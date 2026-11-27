@@ -2572,7 +2572,7 @@ test(
       assert.equal(res.readBefore.sidebarCompact, false);
       assert.equal(res.readBefore.autoArchiveOnExit, true);
       assert.equal(res.readBefore.effortMemory, 'off');
-      assert.equal(res.readBefore.periodicModelPicker, 'on');
+      assert.equal(res.readBefore.periodicModelPicker, 'standard');
       assert.equal(res.readBefore.mascot, 'minis');
       assert.equal(res.readBefore.chatFontCustom, 'InterBadName');
       assert.equal(res.readBefore.codeFontCustom, '');

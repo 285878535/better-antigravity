@@ -17,6 +17,30 @@ const PERIODIC_PICKER_MODULE_FILES = Object.freeze([
   'periodic-picker.js',
 ]);
 
+// Ch8 低功耗 2D 标准元素周期表模块文件清单（默认模式，0 WebGL2 / 0 AudioContext）
+const PERIODIC_PICKER_2D_MODULE_FILES = Object.freeze([
+  'model-catalog.js',
+  'host-bridge.js',
+  'periodic-2d-style.js',
+  'periodic-2d-view.js',
+  'periodic-2d-picker.js',
+]);
+
+const PERIODIC_PICKER_ALL_MODULE_FILES = Object.freeze([
+  ...new Set([...PERIODIC_PICKER_MODULE_FILES, ...PERIODIC_PICKER_2D_MODULE_FILES]),
+]);
+
+function resolvePeriodicPickerMode(cfg) {
+  const raw = cfg && typeof cfg === 'object' ? cfg.periodicModelPicker : undefined;
+  if (raw === 'off' || raw === false) return 'off';
+  if (typeof raw === 'string') {
+    const low = raw.trim().toLowerCase();
+    if (low === 'off' || low === 'false') return 'off';
+    if (low === 'keyboard3d' || low === '3d') return 'keyboard3d';
+  }
+  return 'standard';
+}
+
 function cap(id) {
   return id.charAt(0).toUpperCase() + id.slice(1);
 }
@@ -207,10 +231,10 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   }),
   defineSpec({
     id: 'periodicPicker', channelNumber: 8, order: 80, tier: 'studio',
-    label: 'Periodic 3D Model Picker', configKeys: ['periodicModelPicker'],
+    label: 'Periodic Model Picker', configKeys: ['periodicModelPicker'],
     files: [
       'vendor/periodic-picker/periodic-picker-stub.js',
-      ...PERIODIC_PICKER_MODULE_FILES.map((name) => `vendor/periodic-picker/${name}`),
+      ...PERIODIC_PICKER_ALL_MODULE_FILES.map((name) => `vendor/periodic-picker/${name}`),
     ],
     mountGlobal: '__agPrismPeriodicPicker', budgetBytes: 820 * 1024,
     probeLines: [
@@ -223,8 +247,8 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
       cdpFullBuildFn: 'buildPeriodicPickerExpression',
       cdpRemoveConst: 'PERIODIC_PICKER_REMOVE_EXPRESSION',
     },
-    defaultShouldEnable: (cfg) => cfg?.periodicModelPicker !== 'off' && cfg?.periodicModelPicker !== false,
-    cfgSig: (cfg) => (cfg?.periodicModelPicker === 'off' || cfg?.periodicModelPicker === false ? 'off' : 'on'),
+    defaultShouldEnable: (cfg) => resolvePeriodicPickerMode(cfg) !== 'off',
+    cfgSig: (cfg) => resolvePeriodicPickerMode(cfg),
   }),
   defineSpec({
     id: 'settings', channelNumber: 9, order: 90, tier: 'addon', injectMode: 'on-demand-rpc', precompileOnBoot: false,
@@ -571,6 +595,8 @@ function createChannelRegistry({ builders, readConfig }) {
 
 module.exports = {
   PERIODIC_PICKER_MODULE_FILES,
+  PERIODIC_PICKER_2D_MODULE_FILES,
+  resolvePeriodicPickerMode,
   CHANNEL_STATIC_SPECS,
   CHANNEL_CACHE_NAMES,
   CHANNEL_CACHE_FORMAT_MAP,

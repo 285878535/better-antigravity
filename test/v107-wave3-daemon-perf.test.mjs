@@ -303,7 +303,7 @@ test('Wave3 P1-6b & P2-7a: Channel 2~5 share .bundle-cache.json, detect same-len
       { cachePath, deferCacheWrite: true }
     );
     const periodicPickerCold = cdpCold.buildPeriodicPickerExpression(
-      { ...cdpCold.DEFAULT_CONFIG, periodicModelPicker: 'on' },
+      { ...cdpCold.DEFAULT_CONFIG, periodicModelPicker: 'keyboard3d' },
       { cachePath, deferCacheWrite: true }
     );
     const settingsCold = cdpCold.buildSettingsChannelExpression(null, {
@@ -380,7 +380,7 @@ test('Wave3 P1-6b & P2-7a: Channel 2~5 share .bundle-cache.json, detect same-len
       hostI18nHit = cdpHit.buildHostI18nExpression({ ...cdpHit.DEFAULT_CONFIG, hostLocalization: 'on' }, null, { cachePath });
       thoughtHit = cdpHit.buildThoughtExpression({ ...cdpHit.DEFAULT_CONFIG, thoughtTranslate: 'ai' }, { cachePath });
       inlineDiffHit = cdpHit.buildInlineDiffInjectExpression(cdpHit.DEFAULT_CONFIG, { cachePath });
-      periodicPickerHit = cdpHit.buildPeriodicPickerExpression({ ...cdpHit.DEFAULT_CONFIG, periodicModelPicker: 'on' }, { cachePath });
+      periodicPickerHit = cdpHit.buildPeriodicPickerExpression({ ...cdpHit.DEFAULT_CONFIG, periodicModelPicker: 'keyboard3d' }, { cachePath });
       settingsHit = cdpHit.buildSettingsChannelExpression(null, { cachePath });
       mascotHit = cdpHit.buildMascotChannelExpression({ ...cdpHit.DEFAULT_CONFIG, mascot: 'crab' }, { cachePath });
       homeStudioHit = cdpHit.buildHomeStudioChannelExpression({ ...cdpHit.DEFAULT_CONFIG, homeLayout: 'studio' }, { cachePath });

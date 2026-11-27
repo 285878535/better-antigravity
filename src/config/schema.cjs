@@ -67,7 +67,7 @@ const CONFIG_SCHEMA = Object.freeze({
   telemetryQuotaMode: Object.freeze({ type: 'enum', values: Object.freeze(['compact', 'both']), default: 'compact' }),
   effortSliderModule: Object.freeze({ type: 'enum', values: AUTO_ON_OFF_VALUES, default: 'auto', coerceBoolToOnOff: true }),
   effortMemory: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'on', coerceBoolToOnOff: true }),
-  periodicModelPicker: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'on', coerceBoolToOnOff: true }),
+  periodicModelPicker: Object.freeze({ type: 'enum', values: Object.freeze(['standard', 'keyboard3d', 'off']), default: 'standard', legacyMap: Object.freeze({ on: 'standard', '2d': 'standard', '3d': 'keyboard3d', lowpower: 'standard' }) }),
   thoughtTranslate: Object.freeze({ type: 'enum', values: Object.freeze(['off', 'machine', 'ai']), default: 'off' }),
   thoughtTrigger: Object.freeze({ type: 'enum', values: Object.freeze(['preload', 'expand']), default: 'preload' }),
   homeLayout: Object.freeze({ type: 'enum', values: Object.freeze(['studio', 'classic', 'off']), default: 'studio', aliasPair: 'homeMode', aliasKind: 'string' }),
@@ -235,6 +235,24 @@ function reconcileConfigAliases(raw) {
       if (lowCr === 'true' || lowCr === 'on') out.convRipple = 'medium';
       else if (lowCr === 'false' || lowCr === 'off') out.convRipple = 'off';
       else if (lowCr === 'subtle' || lowCr === 'medium' || lowCr === 'full') out.convRipple = lowCr;
+    }
+  }
+
+  if (has('periodicModelPicker')) {
+    const rawPp = out.periodicModelPicker;
+    if (rawPp === true) {
+      out.periodicModelPicker = 'standard';
+    } else if (rawPp === false) {
+      out.periodicModelPicker = 'off';
+    } else if (typeof rawPp === 'string') {
+      const lowPp = rawPp.trim().toLowerCase();
+      if (lowPp === 'true' || lowPp === 'on' || lowPp === '2d' || lowPp === 'lowpower' || lowPp === 'standard') {
+        out.periodicModelPicker = 'standard';
+      } else if (lowPp === '3d' || lowPp === 'keyboard3d') {
+        out.periodicModelPicker = 'keyboard3d';
+      } else if (lowPp === 'false' || lowPp === 'off') {
+        out.periodicModelPicker = 'off';
+      }
     }
   }
 

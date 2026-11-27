@@ -447,7 +447,7 @@ test('mountOrSyncSettingsSection mounts all 27 settings (including omniModule, l
     assert.equal(exportedObj.settings.convRipple, 'off');
     assert.equal(exportedObj.settings.autoArchiveOnExit, false);
     assert.equal(exportedObj.settings.effortMemory, 'on');
-    assert.equal(exportedObj.settings.periodicModelPicker, 'on');
+    assert.equal(exportedObj.settings.periodicModelPicker, 'standard');
     assert.equal(exportedObj.settings.sidebarNavFold, 'off');
     assert.equal(exportedObj.settings.scrollBottomMotion, 'smooth');
     assert.equal(exportedObj.settings.updateChannel, 'stable');

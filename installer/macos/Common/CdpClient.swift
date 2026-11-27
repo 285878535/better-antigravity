@@ -595,7 +595,7 @@ enum CdpHelper {
         ("darkAuraStyle", "prism", "prism,neon"), ("motionLevel", "ultra", "off,subtle,standard,ultra"),
         ("performanceMode", "balanced", "balanced,performance,quality,auto,eco"), ("targetFps", "180", "60,120,180,native"),
         ("telemetryModule", "auto", "A"), ("telemetryQuotaMode", "compact", "compact,both"),
-        ("effortSliderModule", "auto", "A"), ("effortMemory", "on", "O"), ("periodicModelPicker", "on", "O"),
+        ("effortSliderModule", "auto", "A"), ("effortMemory", "on", "O"), ("periodicModelPicker", "standard", "standard,keyboard3d,off"),
         ("thoughtTranslate", "off", "off,machine,ai"), ("thoughtTrigger", "preload", "preload,expand"),
         ("homeLayout", "studio", "studio,classic,off"), ("homeMode", "studio", "studio,classic,off"),
         ("convRipple", "off", "off,subtle,medium,full"), ("ripple", "on", "O"), ("composer", "on", "O"),
@@ -742,44 +742,34 @@ enum CdpHelper {
         if let hl = out["homeLayout"] { out["homeMode"] = hl }
         else if let hm = out["homeMode"] { out["homeLayout"] = hm }
 
-        if out["homeRipple"] != nil || out["ripple"] != nil {
-            let on = out["homeRipple"] != nil ? toBoolOnOff(out["homeRipple"]) : toBoolOnOff(out["ripple"])
-            out["homeRipple"] = .bool(on)
-            out["ripple"] = .string(on ? "on" : "off")
-        }
-        if out["composerRestyle"] != nil || out["composer"] != nil {
-            let on = out["composerRestyle"] != nil ? toBoolOnOff(out["composerRestyle"]) : toBoolOnOff(out["composer"])
-            out["composerRestyle"] = .bool(on)
-            out["composer"] = .string(on ? "on" : "off")
+        for (bk, sk) in [("homeRipple", "ripple"), ("composerRestyle", "composer"), ("sidebarRestyle", "sidebar")] {
+            if out[bk] != nil || out[sk] != nil {
+                let on = toBoolOnOff(out[bk] ?? out[sk])
+                out[bk] = .bool(on)
+                out[sk] = .string(on ? "on" : "off")
+            }
         }
         if let ps = out["placeholderStyle"] { out["promptStyle"] = ps }
         else if let pr = out["promptStyle"] { out["placeholderStyle"] = pr }
-
-        if out["sidebarRestyle"] != nil || out["sidebar"] != nil {
-            let on = out["sidebarRestyle"] != nil ? toBoolOnOff(out["sidebarRestyle"]) : toBoolOnOff(out["sidebar"])
-            out["sidebarRestyle"] = .bool(on)
-            out["sidebar"] = .string(on ? "on" : "off")
-        }
         if let cr = out["convRipple"] {
-            if case .bool(let b) = cr {
-                out["convRipple"] = .string(b ? "medium" : "off")
-            } else if let s = cr.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            if case .bool(let b) = cr { out["convRipple"] = .string(b ? "medium" : "off") }
+            else if let s = cr.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
                 if s == "on" || s == "true" { out["convRipple"] = .string("medium") }
                 else if s == "off" || s == "false" { out["convRipple"] = .string("off") }
                 else if s == "subtle" || s == "medium" || s == "full" { out["convRipple"] = .string(s) }
             }
         }
-        for k in strictOnBoolKeys {
-            if let v = out[k], (v.boolValue != nil || v.stringValue != nil) {
-                out[k] = .bool(toStrictOnBool(v))
+        if let pp = out["periodicModelPicker"] {
+            if case .bool(let b) = pp { out["periodicModelPicker"] = .string(b ? "standard" : "off") }
+            else if let s = pp.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+                if s == "on" || s == "true" || s == "2d" || s == "lowpower" || s == "standard" { out["periodicModelPicker"] = .string("standard") }
+                else if s == "3d" || s == "keyboard3d" { out["periodicModelPicker"] = .string("keyboard3d") }
+                else if s == "off" || s == "false" { out["periodicModelPicker"] = .string("off") }
             }
         }
-        for k in notOffBoolKeys {
-            if let v = out[k], (v.boolValue != nil || v.stringValue != nil) {
-                out[k] = .bool(toBoolOnOff(v))
-            }
-        }
-        for k in ["telemetryModule", "effortSliderModule", "effortMemory", "periodicModelPicker", "omniModule", "sidebarStudio", "autoUpdate", "sidebarNavFold", "projectPartitions"] {
+        for k in strictOnBoolKeys { if let v = out[k], (v.boolValue != nil || v.stringValue != nil) { out[k] = .bool(toStrictOnBool(v)) } }
+        for k in notOffBoolKeys { if let v = out[k], (v.boolValue != nil || v.stringValue != nil) { out[k] = .bool(toBoolOnOff(v)) } }
+        for k in ["telemetryModule", "effortSliderModule", "effortMemory", "omniModule", "sidebarStudio", "autoUpdate", "sidebarNavFold", "projectPartitions"] {
             if let v = out[k], case .bool(let b) = v { out[k] = .string(b ? "on" : "off") }
         }
         if out["palette"]?.stringValue == "claude" { out["palette"] = .string("warm") }

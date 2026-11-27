@@ -700,7 +700,7 @@ test('inject expression mounts cleanly without model-button or telemetry conflic
     // Verify sidebarNavFold defaults to 'off', toggles data-ag-cs-sb-fold & getState().cfg, and REMOVE_EXPRESSION cleans it + __agPrismInlineDiffResolve
     assert.equal(html.getAttribute('data-ag-cs-sb-fold'), 'off');
     assert.equal(sandbox.window.__agPrism.getState().cfg.sidebarNavFold, 'off');
-    assert.equal(sandbox.window.__agPrism.getState().cfg.periodicModelPicker, 'on');
+    assert.equal(sandbox.window.__agPrism.getState().cfg.periodicModelPicker, 'standard');
     sandbox.window.__agPrism.saveSettingsBatch({ sidebarNavFold: 'on' });
     assert.equal(html.getAttribute('data-ag-cs-sb-fold'), 'on');
     assert.equal(sandbox.window.__agPrism.getState().cfg.sidebarNavFold, 'on');
@@ -4040,11 +4040,19 @@ test('Antigravity v2.33.0+ dual-layer CDP opt-in guard: shortcut lossless patch/
   }
 });
 
-test('Channel 1 budget (< 684,500 B), periodicModelPicker default on, style.css peek rule & 0 top-level :has(', () => {
-  assert.equal(cdp.DEFAULT_CONFIG.periodicModelPicker, 'on');
+test('Channel 1 budget (< 684,500 B), periodicModelPicker default standard, style.css peek rule & 0 top-level :has(', () => {
+  assert.equal(cdp.DEFAULT_CONFIG.periodicModelPicker, 'standard');
   assert.equal(cdp.shouldEnablePeriodicPicker(cdp.DEFAULT_CONFIG), true);
+  assert.equal(cdp.shouldEnablePeriodicPicker({ periodicModelPicker: 'keyboard3d' }), true);
   assert.equal(cdp.shouldEnablePeriodicPicker({ periodicModelPicker: 'off' }), false);
   assert.equal(cdp.buildPeriodicPickerExpression({ ...cdp.DEFAULT_CONFIG, periodicModelPicker: 'off' }), '');
+  assert.deepEqual(cdp.PERIODIC_PICKER_2D_MODULE_FILES, [
+    'model-catalog.js',
+    'host-bridge.js',
+    'periodic-2d-style.js',
+    'periodic-2d-view.js',
+    'periodic-2d-picker.js',
+  ]);
   assert.deepEqual(cdp.PERIODIC_PICKER_MODULE_FILES, [
     'pbr-grain-assets.js',
     'audio-fx.js',

@@ -836,7 +836,7 @@ namespace AgyClaudeStyle
         private static readonly string[] AutoOnOffValues = new string[] { "auto", "on", "off" };
         private static readonly string[] StrictOnBoolKeys = new string[] { "ignoreReducedMotion", "sidebarCompact", "codeLigatures", "autoArchiveOnExit" };
         private static readonly string[] NotOffBoolKeys = new string[] { "homeGlow", "smoothCaret", "contextMenu" };
-        private static readonly string[] BoolToOnOffKeys = new string[] { "telemetryModule", "effortSliderModule", "effortMemory", "periodicModelPicker", "sidebarNavFold", "projectPartitions", "omniModule", "sidebarStudio", "autoUpdate" };
+        private static readonly string[] BoolToOnOffKeys = new string[] { "telemetryModule", "effortSliderModule", "effortMemory", "sidebarNavFold", "projectPartitions", "omniModule", "sidebarStudio", "autoUpdate" };
 
         // Schema 表（与 schema.cjs 56 键对齐）
         private static readonly string[,] EnumSchemaSpecs = new string[,]
@@ -846,7 +846,7 @@ namespace AgyClaudeStyle
             { "darkAuraStyle", "prism", "prism,neon" }, { "motionLevel", "ultra", "off,subtle,standard,ultra" },
             { "performanceMode", "balanced", "balanced,performance,quality,auto,eco" }, { "targetFps", "180", "60,120,180,native" },
             { "telemetryModule", "auto", "A" }, { "telemetryQuotaMode", "compact", "compact,both" },
-            { "effortSliderModule", "auto", "A" }, { "effortMemory", "on", "O" }, { "periodicModelPicker", "on", "O" },
+            { "effortSliderModule", "auto", "A" }, { "effortMemory", "on", "O" }, { "periodicModelPicker", "standard", "standard,keyboard3d,off" },
             { "thoughtTranslate", "off", "off,machine,ai" }, { "thoughtTrigger", "preload", "preload,expand" },
             { "homeLayout", "studio", "studio,classic,off" }, { "homeMode", "studio", "studio,classic,off" },
             { "convRipple", "off", "off,subtle,medium,full" }, { "ripple", "on", "O" }, { "composer", "on", "O" },
@@ -1023,52 +1023,21 @@ namespace AgyClaudeStyle
                 res["sidebarRestyle"] = on;
                 res["sidebar"] = on ? "on" : "off";
             }
-            if (res.ContainsKey("convRipple"))
+            object cr;
+            if (res.TryGetValue("convRipple", out cr))
             {
-                object cr = res["convRipple"];
-                if (cr is bool)
-                {
-                    res["convRipple"] = (bool)cr ? "medium" : "off";
-                }
-                else
-                {
-                    string crs = cr as string;
-                    if (crs != null)
-                    {
-                        string lowCr = crs.Trim().ToLowerInvariant();
-                        if (lowCr == "on" || lowCr == "true") res["convRipple"] = "medium";
-                        else if (lowCr == "off" || lowCr == "false") res["convRipple"] = "off";
-                        else if (lowCr == "subtle" || lowCr == "medium" || lowCr == "full") res["convRipple"] = lowCr;
-                    }
-                }
+                if (cr is bool) res["convRipple"] = (bool)cr ? "medium" : "off";
+                else if (cr is string) { string lc = ((string)cr).Trim().ToLowerInvariant(); if (lc == "on" || lc == "true") res["convRipple"] = "medium"; else if (lc == "off" || lc == "false") res["convRipple"] = "off"; else if (lc == "subtle" || lc == "medium" || lc == "full") res["convRipple"] = lc; }
             }
-            for (int i = 0; i < StrictOnBoolKeys.Length; i++)
+            object pp;
+            if (res.TryGetValue("periodicModelPicker", out pp))
             {
-                string k = StrictOnBoolKeys[i];
-                object sv;
-                if (res.TryGetValue(k, out sv) && (sv is bool || sv is string))
-                {
-                    res[k] = ToStrictOnBool(sv);
-                }
+                if (pp is bool) res["periodicModelPicker"] = (bool)pp ? "standard" : "off";
+                else if (pp is string) { string lp = ((string)pp).Trim().ToLowerInvariant(); if (lp == "on" || lp == "true" || lp == "2d" || lp == "lowpower" || lp == "standard") res["periodicModelPicker"] = "standard"; else if (lp == "3d" || lp == "keyboard3d") res["periodicModelPicker"] = "keyboard3d"; else if (lp == "off" || lp == "false") res["periodicModelPicker"] = "off"; }
             }
-            for (int i = 0; i < NotOffBoolKeys.Length; i++)
-            {
-                string k = NotOffBoolKeys[i];
-                object sv;
-                if (res.TryGetValue(k, out sv) && (sv is bool || sv is string))
-                {
-                    res[k] = ToBoolOnOff(sv);
-                }
-            }
-            for (int i = 0; i < BoolToOnOffKeys.Length; i++)
-            {
-                string k = BoolToOnOffKeys[i];
-                object bv;
-                if (res.TryGetValue(k, out bv) && bv is bool)
-                {
-                    res[k] = (bool)bv ? "on" : "off";
-                }
-            }
+            for (int i = 0; i < StrictOnBoolKeys.Length; i++) { object sv; if (res.TryGetValue(StrictOnBoolKeys[i], out sv) && (sv is bool || sv is string)) res[StrictOnBoolKeys[i]] = ToStrictOnBool(sv); }
+            for (int i = 0; i < NotOffBoolKeys.Length; i++) { object sv; if (res.TryGetValue(NotOffBoolKeys[i], out sv) && (sv is bool || sv is string)) res[NotOffBoolKeys[i]] = ToBoolOnOff(sv); }
+            for (int i = 0; i < BoolToOnOffKeys.Length; i++) { object bv; if (res.TryGetValue(BoolToOnOffKeys[i], out bv) && bv is bool) res[BoolToOnOffKeys[i]] = (bool)bv ? "on" : "off"; }
             object palVal;
             if (res.TryGetValue("palette", out palVal) && string.Equals(palVal as string, "claude", StringComparison.Ordinal))
             {

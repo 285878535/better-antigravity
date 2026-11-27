@@ -36,7 +36,7 @@ const PERSISTENT_SPECS = Object.freeze(
 );
 
 const PERIODIC_STUB_CLEANUP_SNIPPET =
-  "try{window.__agPrismPeriodicStub?.destroy?.()}catch{}for(const k of['__agPrismPeriodicStub','__agPrismPeriodicStubFactory','__agPeriodicPendingOpen','__agPeriodicFullLoaded','__agPeriodicStubHash']){try{delete window[k]}catch{}try{delete globalThis[k]}catch{}}";
+  "try{window.__agPrismPeriodicStub?.destroy?.()}catch{}for(const k of['__agPrismPeriodicStub','__agPrismPeriodicStubFactory','__agPeriodicPendingOpen','__agPeriodicFullLoaded','__agPeriodicStubHash','__prismPickerMode']){try{delete window[k]}catch{}try{delete globalThis[k]}catch{}}";
 
 function isTier2PipelineSpec(spec) {
   return spec.tier === 'core' || spec.tier === 'i18n' || spec.id === 'telemetry' || spec.id === 'homeStudio';
@@ -734,6 +734,14 @@ export async function runBroadcastConfigRefresh(orch) {
               );
               if (enabled && snap) {
                 if (!skippedStale && !entry.session.closed && !isSkipped && (!refreshedFast || changed)) {
+                  if (id === 'periodicPicker' && entry.lastPeriodicPickerSig && entry.lastPeriodicPickerSig !== sig) {
+                    const prevMode = String(entry.lastPeriodicPickerSig).split(':')[0];
+                    const nextMode = String(sig || '').split(':')[0];
+                    if (prevMode && nextMode && prevMode !== nextMode) {
+                      await evalFireAndForgetSafe(entry.session, buildEffectiveCleanupExpr(orch, spec), 0);
+                      entry.periodicPickerFullDelivered = false;
+                    }
+                  }
                   if (BINDING_BY_CHANNEL[id]) await ensureChannelBinding(orch, entry, id);
                   const evalRes = await evalChannelExpressionSafe(entry.session, snap, 0);
                   await recordPersistentEvalOutcome(orch, entry, spec, evalRes, { chHash: hash, chSig: sig, scriptId: entry[f.scriptField], stage: 'broadcast' });

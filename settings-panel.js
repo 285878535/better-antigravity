@@ -173,7 +173,7 @@
     telemetryModule: S_AUTO,
     effortSliderModule: S_AUTO,
     effortMemory: S_ON,
-    periodicModelPicker: S_ON,
+    periodicModelPicker: mkSp(['standard', 'keyboard3d', 'off'], null, { on: 'standard', '2d': 'standard', '3d': 'keyboard3d', lowpower: 'standard' }),
     omniModule: S_ON,
     linkTarget: mkSp(['builtin', 'external']),
     sidebarStudio: S_OFF,
@@ -1487,8 +1487,8 @@
                       : 'en';
       }
     }
-    if ((key === 'periodicModelPicker' || key === 'omniModule' || key === 'sidebarStudio' || key === 'autoUpdate' || key === 'sidebarNavFold') && typeof val === 'boolean') val = val ? 'on' : 'off';
-    if (key === 'convRipple' && typeof val === 'boolean') val = val ? 'medium' : 'off';
+    const bm = typeof val === 'boolean' && { periodicModelPicker: 'standard', convRipple: 'medium', omniModule: 'on', sidebarStudio: 'on', autoUpdate: 'on', sidebarNavFold: 'on' };
+    if (bm && hasOwn(bm, key)) val = val ? bm[key] : 'off';
     if (typeof spec.default === 'string' && typeof val === 'number' && Number.isFinite(val)) val = String(val);
     return spec.allowed.includes(val) ? { valid: true, value: val } : { valid: false };
   };
@@ -1834,10 +1834,8 @@
         const p = parseMascotSpec(v);
         return p ? encodeMascotSpec(p) : PRISM_SETTINGS_SCHEMA.mascot.default;
       }
-      if (k === 'convRipple') {
-        if (v === true || v === 'true' || v === 'on') return 'medium';
-        if (v === false || v === 'false') return 'off';
-      }
+      if (k === 'convRipple') { if (v === true || v === 'true' || v === 'on') return 'medium'; if (v === false || v === 'false') return 'off'; }
+      if (k === 'periodicModelPicker') return v === false || v === 'false' || v === 'off' ? 'off' : v === 'keyboard3d' || v === '3d' ? 'keyboard3d' : 'standard';
       return v !== undefined && v !== null && v !== '' ? v : PRISM_SETTINGS_SCHEMA[k]?.default;
     };
     const matchBtn = (k, valJson, cur) => {
@@ -2393,7 +2391,8 @@
             ]
           ).map((o) => [o.id, o.label]);
 
-          const U = (k, d = '') => ui[k] || d;
+          const uiExt = G.__agPrismI18nExtBeta4?.mergeIntoUiStrings?.(ui, lang) || ui;
+          const U = (k, d = '') => uiExt[k] || d;
           const onOff = [[true, U('onLabel', 'On')], [false, U('offLabel', 'Off')]];
           const autoOnOff = [['auto', U('optAutoCoexist', 'Auto')], ['on', U('onLabel', 'On')], ['off', U('offLabel', 'Off')]];
           const onOffStr = autoOnOff.slice(1);
@@ -2443,7 +2442,7 @@
             RS('telemetryModule', autoOnOff, 'Telemetry'),
             RS('effortSliderModule', autoOnOff, 'EffortSlider'),
             RS('effortMemory', onOffStr, 'EffortMemory'),
-            RS('periodicModelPicker', onOffStr, 'PeriodicPicker'),
+            RS('periodicModelPicker', [['off', U('optPeriodicOff', 'Off')], ['standard', U('optPeriodicStandard', 'Standard 2D')], ['keyboard3d', U('optPeriodic3d', '3D Keyboard')]], 'PeriodicPicker'),
             RS('omniModule', onOffStr, 'Omni'),
             RS('linkTarget', [['builtin', U('optLinkBuiltin')], ['external', U('optLinkExternal')]]),
             RS('sidebarStudio', onOffStr),

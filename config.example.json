@@ -12,7 +12,7 @@
   "telemetryQuotaMode": "compact",
   "effortSliderModule": "auto",
   "effortMemory": "on",
-  "periodicModelPicker": "on",
+  "periodicModelPicker": "standard",
   "thoughtTranslate": "off",
   "thoughtTrigger": "preload",
   "homeLayout": "studio",
