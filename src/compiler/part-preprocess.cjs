@@ -24,6 +24,7 @@ const {
 // 按需独立通道模块（不打入 Channel 1 主包以严控体积 < 390 KB，仍纳入 SYNC_ROOT_FILES 随安装包/热更新同步）
 const DEFERRED_ROOT_MODULES = [
   'i18n-locales.js',
+  'crystal-prism-core.js',
   'dual-mascot-rig.js',
   'settings-panel.js',
   'usage-core.js',
@@ -40,7 +41,6 @@ const RUNTIME_PARTS = [
   'src/runtime/font-customizer.js',
   'src/runtime/ripple-worker.js',
   'i18n-core.js',
-  'crystal-prism-core.js',
   'animated-icons.js',
   'motion-engine.js',
   'ripple-core.js',

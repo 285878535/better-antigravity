@@ -400,7 +400,7 @@ const EFFORT_SLIDER_REMOVE_EXPRESSION = `(() => {
   try { document.querySelector?.('#ag-codex-effort-slider-styles[data-ag-prism-slider="1"]')?.remove?.(); } catch {}
   try { document.getElementById?.('ag-prism-effort-slider-hide')?.remove?.(); } catch {}
   try { document.documentElement?.removeAttribute?.('data-ces-slider-ready'); } catch {}
-  for (const k of ['__agPrismEffortSlider','AntigravityCodexEffortSlider','__agCodexEffortSliderDisableAutoBoot']) {
+  for (const k of ['__agCrystalPrismCore','__agPrismEffortSlider','AntigravityCodexEffortSlider','__agCodexEffortSliderDisableAutoBoot']) {
     try { delete window[k]; } catch {}
     try { delete globalThis[k]; } catch {}
   }

@@ -77,9 +77,12 @@
   };
 
   const createModelGlyphCrystalController = ({
-    animatedIcons, crystalPrismCore, isDestroyed, isComposerRestyleEnabled, isZh, isDarkTheme,
+    animatedIcons, crystalPrismCore, getCrystalPrismCore, isDestroyed, isComposerRestyleEnabled, isZh, isDarkTheme,
     motionReduced, getMinFrameGapMs, canMountRealCanvas, getLastPointerPos, setAttrIfChanged, getCfg,
   }) => {
+    // 优先通过动态 getter 读取由 Ch14（effortSlider）按需加载的 __agCrystalPrismCore，同时兼容旧单测直接传 crystalPrismCore 入参
+    const resolveCrystalPrismCore = () =>
+      (typeof getCrystalPrismCore === 'function' ? getCrystalPrismCore() : null) || crystalPrismCore || null;
     let mPanel = null, mOv = null, mBar = null, mTrk = null, mCv = null, mInst = null,
       mRaf = 0, mMountRaf = 0, mLastMs = 0, mWasOrch = false, mHideLock = false,
       mWakeTrk = null, mWakeFn = null, mMountedAt = 0, mKnob = null, mKnobRect = null,
@@ -390,8 +393,8 @@
       if (isO) {
         const kick = () => {
           if (isDestroyed() || isEffortSliderOff() || !mWasOrch || mPanel !== p || !p[K_IC] || !mCv) return;
-          const red = motionReduced(), amb = readRootAmbientFloat();
-          if (!mInst && crystalPrismCore?.mountCrystalPrismBar && canMountRealCanvas(mCv)) try { mInst = crystalPrismCore.mountCrystalPrismBar(mCv, { reduceMotion: red, getState: () => { const dk = isDarkTheme(); cSt.isDark = dk; cSt.ambientIntensity = readRootAmbientFloat(); cSt.accentTone = resolveCrystalAccentMode(dk); cSt.reduceMotion = motionReduced(); cSt.hideLock = !!mHideLock; cSt.fillRatio = mStepFillRatio !== null ? mStepFillRatio : mHideLock ? readTrackFillRatio(mTrk) : -1; return cSt; } }); } catch { mInst = null; }
+          const red = motionReduced(), amb = readRootAmbientFloat(), core = resolveCrystalPrismCore();
+          if (!mInst && core?.mountCrystalPrismBar && canMountRealCanvas(mCv)) try { mInst = core.mountCrystalPrismBar(mCv, { reduceMotion: red, getState: () => { const dk = isDarkTheme(); cSt.isDark = dk; cSt.ambientIntensity = readRootAmbientFloat(); cSt.accentTone = resolveCrystalAccentMode(dk); cSt.reduceMotion = motionReduced(); cSt.hideLock = !!mHideLock; cSt.fillRatio = mStepFillRatio !== null ? mStepFillRatio : mHideLock ? readTrackFillRatio(mTrk) : -1; return cSt; } }); } catch { mInst = null; }
           if (!mInst) return;
           mInst.setReduceMotion?.(red); mStepFillRatio = mHideLock ? readTrackFillRatio(mTrk) : -1;
           const ptr = getLastPointerPos?.();

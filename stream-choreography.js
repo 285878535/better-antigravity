@@ -91,6 +91,10 @@
     let convEntrySeq = 0;
     const transientTimers = new Set();
 
+    // 会话进入贴底窗口状态（1400ms 覆盖工作详情与宽表格展开）
+    const ENTRY_PIN_MS = 1400, ENTRY_PIN_NEAR_PX = 140;
+    let pinVp = null, lastPinVp = null, pinRo = null, pinTimer = 0, pinRaf = 0, pinDeadline = 0, pinDetach = null, pinAborted = false;
+
     const heroState = {
       routeInitialized: false,
       wasInHome: false,
@@ -270,8 +274,60 @@
       return id;
     };
 
+    const vpMaxScrollTop = (vp) => M.max(0, (vp?.scrollHeight || 0) - (vp?.clientHeight || 0));
+    const isConvEntryPinActive = (vp) => Boolean(pinVp && (!vp || pinVp === vp) && !pinAborted && !isDestroyed());
+    const clearConvEntryPin = () => {
+      pinTimer = cT(pinTimer); pinRaf = cAF(pinRaf);
+      T(() => pinRo?.disconnect?.()); T(() => pinDetach?.());
+      pinRo = pinDetach = pinVp = null; pinDeadline = 0;
+    };
+    const pinVpToBottom = (vp) => {
+      if (!vp || !isConn(vp) || pinAborted || isDestroyed()) return;
+      const maxTop = vpMaxScrollTop(vp);
+      if ((vp.scrollTop || 0) < maxTop - 1) vp.scrollTop = maxTop;
+    };
+    const armPinQuietClose = (delayMs = 320) => {
+      if (!isConvEntryPinActive()) return;
+      pinTimer = cT(pinTimer);
+      const rem = pinDeadline - nowOf();
+      if (rem <= 0) return clearConvEntryPin();
+      pinTimer = ST(() => {
+        pinTimer = 0;
+        if (isConvEntryPinActive() && unfoldQueue.length && nowOf() < pinDeadline) armPinQuietClose(240);
+        else clearConvEntryPin();
+      }, M.min(delayMs, M.max(16, M.round(rem))));
+    };
+    // 进入会话开启 1400ms 贴底窗口：局部 ResizeObserver 跟底、用户输入立即让权、中段历史不误跳底
+    const armConvEntryBottomPin = (convEl) => {
+      clearConvEntryPin();
+      const vp = convEl ? (ga(convEl, A_TID) === 'autoscroll-viewport' ? convEl : qs(convEl, S_VP)) : null;
+      if (!vp || !isConn(vp) || isDestroyed()) return false;
+      const maxTop = vpMaxScrollTop(vp), curTop = vp.scrollTop || 0;
+      if (maxTop > 240 && curTop > 40 && maxTop - curTop > 220) return false;
+      pinVp = lastPinVp = vp; pinAborted = false; pinDeadline = nowOf() + ENTRY_PIN_MS;
+      const onUserInput = () => { pinAborted = true; clearConvEntryPin(); };
+      const bindEv = (fn, opts) => { for (const ev of ['wheel', 'pointerdown', 'touchstart']) vp[fn]?.(ev, onUserInput, opts); };
+      bindEv('addEventListener', { passive: true, once: true });
+      pinDetach = () => bindEv('removeEventListener');
+      if (typeof ResizeObserver === 'function') {
+        try {
+          pinRo = new ResizeObserver(() => {
+            if (!isConvEntryPinActive() || !isConn(pinVp)) clearConvEntryPin();
+            else { pinVpToBottom(pinVp); armPinQuietClose(260); }
+          });
+          pinRo.observe(fec(vp) || vp);
+        } catch { pinRo = null; }
+      }
+      pinVpToBottom(vp);
+      pinRaf = rAF(() => { pinRaf = 0; if (isConvEntryPinActive(vp)) pinVpToBottom(vp); });
+      armPinQuietClose(680);
+      return true;
+    };
+
     const clearTransientTimers = () => {
       convEntrySeq++; convSwapSeq++;
+      clearConvEntryPin();
+      if (isDestroyed()) lastPinVp = null;
       convEntryTimer = cT(convEntryTimer); convEntryRaf = cAF(convEntryRaf);
       wfClickTimer = cT(wfClickTimer); sweepTimer = cT(sweepTimer); runHoldTimer = cT(runHoldTimer);
       convSwapExitTm = cT(convSwapExitTm); convDipEl = null; sentBubbleUntil = 0;
@@ -282,6 +338,7 @@
     };
     const cancelDeferredHydration = () => {
       convEntrySeq++;
+      clearConvEntryPin();
       convEntryTimer = cT(convEntryTimer); convEntryRaf = cAF(convEntryRaf);
       hydrateRaf = cAF(hydrateRaf); unfoldRaf = cAF(unfoldRaf);
       sparkQueue = []; iconQueue = []; unfoldQueue = [];
@@ -362,15 +419,60 @@
 
     const clearWorkedForAutoUnfoldAttrs = () => { const d = docOf(); raAll(d, A_AU); raAll(d, A_OO); };
 
-    const clickClosed = (cb) => {
-      if (!cb || !isConn(cb) || ga(cb, A_EXP) !== 'false' || !isF(cb.click)) return false;
-      T(() => cb.click());
-      return true;
+    // 批量展开工具组并保护滚动：先读后写、防焦点抢滚 blur、同步+rAF 贴底或上方展开 delta 补偿
+    const clickGroupWithScrollSync = (buttons) => {
+      if (!buttons?.length) return;
+      const d = docOf(), prevActive = d?.activeElement || null, validBtns = [], snaps = new Map();
+      for (const btn of buttons) {
+        if (!btn || !isConn(btn) || ga(btn, A_EXP) !== 'false' || !isF(btn.click)) continue;
+        validBtns.push(btn);
+        const vp = closestOf(btn, S_VP);
+        if (!vp || !isConn(vp)) continue;
+        let snap = snaps.get(vp);
+        if (!snap) {
+          const prevMax = vpMaxScrollTop(vp), prevTop = vp.scrollTop || 0;
+          snap = { prevMax, prevTop, pin: isConvEntryPinActive(vp) || prevMax - prevTop <= ENTRY_PIN_NEAR_PX, vr: rectOf(vp), above: 0, doneDelta: 0 };
+          snaps.set(vp, snap);
+        }
+        const br = rectOf(btn);
+        if (snap.vr?.height > 0 && br && br.top < snap.vr.top + snap.vr.height * 0.45) snap.above++;
+      }
+      if (!validBtns.length) return;
+      for (const btn of validBtns) T(() => btn.click());
+      const curActive = d?.activeElement || null;
+      if (curActive && curActive !== prevActive && validBtns.includes(curActive)) T(() => curActive.blur?.());
+      if (!snaps.size) return;
+      const syncScroll = () => {
+        if (isDestroyed()) return;
+        const writes = [];
+        for (const [vp, s] of snaps) {
+          if (!isConn(vp)) continue;
+          const nextMax = vpMaxScrollTop(vp), curTop = vp.scrollTop || 0, delta = nextMax - s.prevMax;
+          if (s.pin && !(pinAborted && lastPinVp === vp)) {
+            if (curTop < nextMax - 1) writes.push([vp, nextMax, true, null, 0]);
+            else if (isConvEntryPinActive(vp)) writes.push([vp, null, true, null, 0]);
+          } else if (delta > s.doneDelta && s.above > 0) {
+            writes.push([vp, s.prevTop + delta, false, s, delta]);
+          }
+        }
+        for (const [vp, nextTop, extend, snapRef, nextDelta] of writes) {
+          if (nextTop !== null) vp.scrollTop = nextTop;
+          if (snapRef) snapRef.doneDelta = nextDelta;
+          if (extend && isConvEntryPinActive(vp)) armPinQuietClose(260);
+        }
+      };
+      syncScroll();
+      if (typeof requestAnimationFrame === 'function') rAF(syncScroll);
     };
     const pumpUnfoldQueue = () => {
       unfoldRaf = 0;
       if (isDestroyed() || !unfoldQueue.length) { unfoldQueue = []; return; }
-      for (let b = 2; unfoldQueue.length && b > 0;) if (clickClosed(unfoldQueue.pop())) b--;
+      const batch = [];
+      while (unfoldQueue.length && batch.length < 2) {
+        const cb = unfoldQueue.pop();
+        if (cb && isConn(cb) && ga(cb, A_EXP) === 'false' && isF(cb.click)) batch.push(cb);
+      }
+      if (batch.length) clickGroupWithScrollSync(batch);
       if (unfoldQueue.length && !isDestroyed()) unfoldRaf = rAF(pumpUnfoldQueue);
     };
     const processOuterWf = (btn, pendingClicks) => {
@@ -395,8 +497,13 @@
     };
     const flushPendingUnfoldClicks = (pendingClicks) => {
       if (!pendingClicks.length) return;
-      if (pendingClicks.length <= 2 || typeof requestAnimationFrame !== 'function') { for (const cb of pendingClicks) clickClosed(cb); return; }
-      for (let k = 0; k < 2 && pendingClicks.length; k++) clickClosed(pendingClicks.pop());
+      if (pendingClicks.length <= 2 || typeof requestAnimationFrame !== 'function') {
+        clickGroupWithScrollSync(pendingClicks);
+        return;
+      }
+      const immediateBatch = [];
+      for (let k = 0; k < 2 && pendingClicks.length; k++) immediateBatch.push(pendingClicks.pop());
+      clickGroupWithScrollSync(immediateBatch);
       unfoldQueue.push(...pendingClicks);
       if (!unfoldRaf && unfoldQueue.length) unfoldRaf = rAF(pumpUnfoldQueue);
     };
@@ -1172,6 +1279,8 @@ syncThinkingSparks,
 clearWorkedForAutoUnfoldAttrs,
 syncWorkedForAutoUnfold,
 scheduleWorkedForClickSync,
+armConvEntryBottomPin,
+isConvEntryPinActive,
 findFormalConvView,
 findFormalConvViews,
 sampleHomeComposerRect,
