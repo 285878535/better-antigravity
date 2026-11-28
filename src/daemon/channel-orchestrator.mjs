@@ -479,6 +479,9 @@ export class ChannelOrchestrator {
       const freshCdp = require(cdpPath);
       this._deps.setCdp?.(freshCdp);
       this._cdpFileSig = nextSig;
+      try {
+        this._deps.onCdpReloaded?.(freshCdp);
+      } catch {}
     }
 
     const cdp = this.getCdp();

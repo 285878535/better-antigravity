@@ -404,6 +404,9 @@ export class DaemonLoop {
           }
           reg._prevAttachedCount = reg.sessions.size;
           tel.releaseIdle(Boolean(tel.isDisabled()));
+          try {
+            upd.checkDiskCoreDriftAndRestart?.({ force: false, reason: 'core-runtime-upgrade' });
+          } catch {}
           return {
             attached: reg.sessions.size,
             port,
@@ -454,8 +457,14 @@ export class DaemonLoop {
           forcedShortcutSyncThisTick = true;
           rg.maybeSyncShortcuts(true, { hasActivePort: true });
         }
+        try {
+          upd.checkDiskCoreDriftAndRestart?.({ force: true, reason: 'port-changed-core-drift' });
+        } catch {}
       } else if (this.timer) {
         rg.maybeSyncShortcuts(false, { hasActivePort: true });
+        try {
+          upd.checkDiskCoreDriftAndRestart?.({ force: false, reason: 'core-runtime-upgrade' });
+        } catch {}
       }
 
       if (this.timer) {
