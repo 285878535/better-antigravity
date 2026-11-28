@@ -202,6 +202,7 @@
     getAmbientIntensity,
     getSpectrumMode,
     isWindowFocused,
+    extPane = false,
     rippleCore,
     setAttrIfChanged,
     runGuardedMut,
@@ -615,7 +616,10 @@
         const flow = isMotionStandardOrUltra() && !isP();
         const lEl = state.liftoffAt > 0 ? now - state.liftoffAt : -1, inLift = flow && lEl >= 0 && lEl < 520;
         if (state.liftoffAt > 0 && !inLift) state.liftoffAt = 0;
-        const pBefore = state.phase, phase = advancePhase(now, true), pChg = phase !== pBefore;
+        const pBefore = state.phase, sc0 = state.convView || getD(), rRec = sc0 && runCache.get(sc0), dRec = sc0 && decCache.get(sc0);
+        const hitT = (r) => !!(r && r.ep === cacheEpoch && r.at >= 0 && M.abs(now - r.at) < 200);
+        const cacheHitRun = !!(pBefore === 'running' && !inLift && !forceImmediateDraw && !externalAwaiting && !externalErrorPending && hitT(rRec) && rRec.val && hitT(dRec) && !dRec.val && cachedErrorAt >= 0 && M.abs(now - cachedErrorAt) < 200);
+        const phase = cacheHitRun ? 'running' : advancePhase(now, true), pChg = phase !== pBefore;
         const dark = isDarkTheme(), spectrum = resolveSpectrum(), da = getHtml()?.getAttribute?.('data-ag-cs-dark-aura') || 'balanced';
         let opt = computeConvAuraOptics(phase, state.phaseAt, now, dark, state.wasRunning, OPTICS_BUF, da);
         if (inLift) {
@@ -732,8 +736,10 @@
       };
       const capOpt = { capture: true, passive: true };
       docRef.addEventListener('visibilitychange', onVis);
-      docRef.addEventListener('focusin', onPaneAct, capOpt);
-      docRef.addEventListener('pointerdown', onPaneAct, capOpt);
+      if (!extPane) {
+        docRef.addEventListener('focusin', onPaneAct, capOpt);
+        docRef.addEventListener('pointerdown', onPaneAct, capOpt);
+      }
       const wRef = typeof window !== 'undefined' ? window : null;
       wRef?.addEventListener?.('blur', onBlur);
       wRef?.addEventListener?.('focus', onFocus);
@@ -748,7 +754,10 @@
       }
       state.uW = () => {
         const d = getD();
-        if (d) { for (const [e, fn, o] of [['visibilitychange', onVis], ['focusin', onPaneAct, capOpt], ['pointerdown', onPaneAct, capOpt]]) d.removeEventListener(e, fn, o); }
+        if (d) {
+          d.removeEventListener('visibilitychange', onVis);
+          if (!extPane) { d.removeEventListener('focusin', onPaneAct, capOpt); d.removeEventListener('pointerdown', onPaneAct, capOpt); }
+        }
         wRef?.removeEventListener?.('blur', onBlur); wRef?.removeEventListener?.('focus', onFocus);
         unBus?.(); bMo?.disconnect();
       };

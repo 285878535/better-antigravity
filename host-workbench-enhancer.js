@@ -120,104 +120,49 @@
     const dlgs = qa(d, '[role="dialog"]');
     if (!dlgs.length) return;
     const run = typeof runMut === 'function' ? runMut : (f) => f();
-    const put =
-      typeof setA === 'function'
-        ? setA
-        : (e, k, v) => {
-            if (e && ga(e, k) !== v) sa(e, k, v);
-          };
-    const clr = (r, a, keep) =>
-      qa(r, `[${a}]`).forEach((e) => {
-        if (e !== keep && ha(e, a)) ra(e, a);
-      });
+    const put = typeof setA === 'function' ? setA : (e, k, v) => { if (e && ga(e, k) !== v) sa(e, k, v); };
+    const clr = (r, a, keep) => qa(r, `[${a}]`).forEach((e) => { if (e !== keep && ha(e, a)) ra(e, a); });
     const navBtnsOf = (c) => {
       const out = [];
       for (const b of qa(c, 'button, [role="tab"], [role="menuitem"]')) {
-        if (
-          !b ||
-          b.hidden ||
-          ga(b, 'aria-hidden') === 'true' ||
-          ga(b, 'role') === 'switch' ||
-          b.classList?.contains?.('agy-select-trigger') ||
-          cl(b, '[data-slot="toggle-group"], .agy-card, #ag-cs-settings-sec')
-        ) {
-          continue;
-        }
+        if (!b || b.hidden || ga(b, 'aria-hidden') === 'true' || ga(b, 'role') === 'switch' || b.classList?.contains?.('agy-select-trigger') || cl(b, '[data-slot="toggle-group"], .agy-card, #ag-cs-settings-sec')) continue;
         if (/\b(?:close|dismiss)\b|关闭|關閉|閉じる/i.test(`${ga(b, 'aria-label') || ''} ${ga(b, 'data-testid') || ''}`)) continue;
         const t = normLbl(b.textContent);
         if (t.length >= 1 && t.length <= 48) out.push(b);
       }
       return out;
     };
-
     run(() => {
       for (const dlg of dlgs) {
         if (!dlg || tagU(dlg) !== 'DIV' || dlg.classList?.contains?.('agy-overlay') || ha(dlg, 'data-hover-card-popup')) continue;
-        const cards = Array.from(qa(dlg, '.agy-card')).filter((c) => c.classList?.contains?.('divide-y'));
-        const pSec = qs(dlg, '#ag-cs-settings-sec');
+        const cards = Array.from(qa(dlg, '.agy-card')).filter((c) => c.classList?.contains?.('divide-y')), pSec = qs(dlg, '#ag-cs-settings-sec');
         let panel = null;
         for (const p of qa(dlg, 'div.p-6')) {
           if (p.hidden) continue;
-          if (qs(p, '#ag-cs-settings-sec') || qs(p, '.agy-card') || qs(p, 'h2') || qs(p, 'div.space-y-2')) {
-            panel = p;
-            if (qs(p, '#ag-cs-settings-sec') || qs(p, '.agy-card')) break;
-          }
+          if (qs(p, '#ag-cs-settings-sec') || qs(p, '.agy-card') || qs(p, 'h2') || qs(p, 'div.space-y-2')) { panel = p; if (qs(p, '#ag-cs-settings-sec') || qs(p, '.agy-card')) break; }
         }
         if (!panel && cards.length) panel = cl(cards[0], 'div.p-6') || cards[0].parentElement;
         if (!panel && pSec) panel = cl(pSec, 'div.p-6') || pSec.parentElement;
-        if (!panel) {
-          const hs = qa(dlg, 'h2');
-          for (let j = hs.length - 1; j >= 0; j--) {
-            if (!hs[j].hidden && !cl(hs[j], 'nav, aside, #ag-cs-settings-sec')) {
-              panel = hs[j].parentElement;
-              break;
-            }
-          }
-        }
-
-        let navCol = null,
-          navBtns = [],
-          rBranch = panel;
+        if (!panel) { const hs = qa(dlg, 'h2'); for (let j = hs.length - 1; j >= 0; j--) if (!hs[j].hidden && !cl(hs[j], 'nav, aside, #ag-cs-settings-sec')) { panel = hs[j].parentElement; break; } }
+        let navCol = null, navBtns = [], rBranch = panel;
         const tryNav = (c) => {
           if (!c || c === dlg || c === panel || (panel && isDescOf(c, panel)) || tagU(c) === 'BUTTON') return false;
           if (c.classList?.contains?.('p-6') && qs(c, 'div.space-y-2')) return false;
           const bs = navBtnsOf(c);
           if (bs.length < 2) return false;
           if (!/^(?:NAV|ASIDE)$/.test(tagU(c)) && bs.length < 3 && !bs.some((b) => S_NAV_KW.test(b.textContent || ''))) return false;
-          navCol = c;
-          navBtns = bs;
-          return true;
+          navCol = c; navBtns = bs; return true;
         };
         for (let cur = panel; cur && cur !== dlg && !navCol; cur = cur.parentElement) {
           const ks = cur.parentElement?.children || [];
-          for (let k = 0; k < ks.length && ks[k] !== cur; k++) {
-            if (tryNav(ks[k])) {
-              rBranch = cur;
-              break;
-            }
-          }
+          for (let k = 0; k < ks.length && ks[k] !== cur; k++) if (tryNav(ks[k])) { rBranch = cur; break; }
         }
         if (!navCol) for (const c of qa(dlg, 'nav, aside')) if (tryNav(c)) break;
-
-        const hs = Array.from(qa(rBranch || panel || dlg, 'h2')).filter(
-          (h) => !h.hidden && !cl(h, '#ag-cs-settings-sec') && (!navCol || !isDescOf(navCol, h))
-        );
+        const hs = Array.from(qa(rBranch || panel || dlg, 'h2')).filter((h) => !h.hidden && !cl(h, '#ag-cs-settings-sec') && (!navCol || !isDescOf(navCol, h)));
         const hTxt = normLbl(hs[0]?.textContent);
-        const isSet = Boolean(
-          (panel && navCol) ||
-            pSec ||
-            cards.length ||
-            (panel && hs.some((h) => S_NAV_KW.test(h.textContent || '')) && qs(panel, 'div.space-y-2'))
-        );
-        if (!isSet) {
-          if (ha(dlg, A_DLG)) ra(dlg, A_DLG);
-          clr(dlg, A_NAV, null);
-          clr(dlg, A_ACT, null);
-          continue;
-        }
-        put(dlg, A_DLG, '1');
-        if (navCol) put(navCol, A_NAV, '1');
-        clr(dlg, A_NAV, navCol);
+        const isSet = Boolean((panel && navCol) || pSec || cards.length || (panel && hs.some((h) => S_NAV_KW.test(h.textContent || '')) && qs(panel, 'div.space-y-2')));
+        if (!isSet) { if (ha(dlg, A_DLG)) ra(dlg, A_DLG); clr(dlg, A_NAV, null); clr(dlg, A_ACT, null); continue; }
+        put(dlg, A_DLG, '1'); if (navCol) put(navCol, A_NAV, '1'); clr(dlg, A_NAV, navCol);
 
         let act = null;
         if (navBtns.length) {
@@ -592,10 +537,8 @@
 
     function querySidecarIframes() {
       if (!doc || typeof doc.querySelectorAll !== 'function') return [];
-      const set = new Set();
-      doc.querySelectorAll('iframe[data-testid="sidecar-iframe"]').forEach((f) => set.add(f));
-      doc.querySelectorAll('[data-testid="sidecar-iframe-slot"] iframe').forEach((f) => set.add(f));
-      return Array.from(set);
+      const list = doc.querySelectorAll('iframe[data-testid="sidecar-iframe"], [data-testid="sidecar-iframe-slot"] iframe');
+      return list && list.length ? Array.from(list) : [];
     }
 
     function isIframeHidden(f, rectHint = null) {
@@ -1053,23 +996,18 @@ return true;
       return false;
     }
 
+    let lastOutModAt = 0, lastOutModRail = null, lastOutModCid = '', lastOutModCnt = -1, lastOutModRes = null;
     function collectOutlineModel(navRail) {
       const conv = cl(navRail, S_CV) || findPrimaryConvView();
-      const chapters = navRail
-        ? Array.from(qa(navRail, S_NG)).map((btn) => ({
-            btn,
-            label: String(ga(btn, 'aria-label') || ga(btn, 'data-group-key') || '').trim(),
-          }))
-        : [];
-      const dots = navRail ? Array.from(qa(navRail, S_NT)) : [],
-        pd = dots.map(parseTurnDotMeta);
-      let total = 0,
-        actTurn = 0;
+      const steps = getMountedUserTurns(conv), now = getNow();
+      if (lastOutModRes && lastOutModRail === navRail && lastOutModCid === lastCascadeId && lastOutModCnt === steps.length && now - lastOutModAt < 100) return lastOutModRes;
+      const chapters = navRail ? Array.from(qa(navRail, S_NG)).map((btn) => ({ btn, label: String(ga(btn, 'aria-label') || ga(btn, 'data-group-key') || '').trim() })) : [];
+      const dots = navRail ? Array.from(qa(navRail, S_NT)) : [], pd = dots.map(parseTurnDotMeta);
+      let total = 0, actTurn = 0;
       for (let i = 0; i < dots.length; i++) {
         if (pd[i].total > total) total = pd[i].total;
         if (!actTurn && pd[i].turn > 0 && isTurnDotActive(dots[i])) actTurn = pd[i].turn;
       }
-      const steps = getMountedUserTurns(conv);
       if (!total) total = steps.length;
       const exact = steps.length > 0 && pd.length === steps.length && pd.every((d) => d.turn > 0);
       let actIdx = steps.length - 1;
@@ -1077,30 +1015,20 @@ return true;
         const dotIdx = pd.findIndex((d) => d.turn === actTurn);
         if (dotIdx >= 0) actIdx = dotIdx;
       } else if (steps.length > 0) {
-        const vr = findScrollViewport(conv)?.getBoundingClientRect?.(),
-          midY = vr && vr.height > 0 ? vr.top + vr.height * 0.35 : 240,
-          bus = getDomBus();
-        const tops = [];
+        const vr = findScrollViewport(conv)?.getBoundingClientRect?.(), midY = vr && vr.height > 0 ? vr.top + vr.height * 0.35 : 240, bus = getDomBus();
         for (let i = 0; i < steps.length; i++) {
           if (bus?.isSkipped?.(steps[i])) continue;
           const r = steps[i].getBoundingClientRect?.();
           if (!r) continue;
-          tops.push([i, r.top]);
-          if (r.top > midY) break;
-        }
-        for (let i = 0; i < tops.length; i++) {
-          if (tops[i][1] <= midY) actIdx = tops[i][0];
+          if (r.top <= midY) actIdx = i;
+          else break;
         }
       }
       let start = Math.max(1, total - steps.length + 1);
       if (!exact && actTurn > 0 && actIdx >= 0 && steps.length > 0) start = Math.max(1, Math.min(start, actTurn - actIdx));
-      const items = steps.map((el, i) => ({
-        el,
-        turnNum: exact ? pd[i].turn : start + i,
-        text: extractPromptSnippet(el),
-        active: i === actIdx,
-      }));
-      return { totalTurns: Math.max(total, items.length), chapters, items };
+      const items = steps.map((el, i) => ({ el, turnNum: exact ? pd[i].turn : start + i, text: extractPromptSnippet(el), active: i === actIdx }));
+      lastOutModRail = navRail; lastOutModCid = lastCascadeId; lastOutModCnt = steps.length; lastOutModAt = now;
+      return (lastOutModRes = { totalTurns: Math.max(total, items.length), chapters, items });
     }
 
     function cancelOpenOutlineRaf() { if (openOutlineRaf) { try { win?.cancelAnimationFrame?.(openOutlineRaf); } catch {} openOutlineRaf = 0; } pendingOpenRail = null; }
@@ -1118,36 +1046,20 @@ return true;
       if (outlinePopover && outlinePopover.parentElement === hostParent) return outlinePopover;
       if (outlinePopover) outlinePopover.remove();
       if (!doc || !hostParent) return null;
-
-      const ui = getStrings();
-      const title = mk('span', 'ag-cs-nav-outline-title');
-      const foldBtn = mk('button', 'ag-cs-nav-fold-steps-btn', ui.foldSteps);
-      foldBtn.type = 'button';
-      sa(foldBtn, 'data-no-press-spring', '1');
+      const ui = getStrings(), title = mk('span', 'ag-cs-nav-outline-title'), foldBtn = mk('button', 'ag-cs-nav-fold-steps-btn', ui.foldSteps);
+      foldBtn.type = 'button'; sa(foldBtn, 'data-no-press-spring', '1');
       foldBtn.addEventListener('click', (ev) => {
-        ev?.preventDefault?.();
-        ev?.stopPropagation?.();
+        ev?.preventDefault?.(); ev?.stopPropagation?.();
         foldBtn.textContent = getStrings().foldedFeedback(foldHistoricalSteps());
         if (foldFeedbackTimer) clearTimeout(foldFeedbackTimer);
-        foldFeedbackTimer = setTimeout(() => {
-          foldFeedbackTimer = 0;
-          if (!isDead() && outlineFoldBtn) outlineFoldBtn.textContent = getStrings().foldSteps;
-        }, 1200);
+        foldFeedbackTimer = setTimeout(() => { foldFeedbackTimer = 0; if (!isDead() && outlineFoldBtn) outlineFoldBtn.textContent = getStrings().foldSteps; }, 1200);
       });
       const search = mk('input', 'ag-cs-nav-outline-search');
-      search.type = 'search';
-      search.placeholder = ui.searchPlaceholder;
-      search.addEventListener('input', () => {
-        outlineFilterText = String(search.value || '').trim().toLowerCase();
-        renderOutlineListOnly();
-      });
+      search.type = 'search'; search.placeholder = ui.searchPlaceholder;
+      search.addEventListener('input', () => { outlineFilterText = String(search.value || '').trim().toLowerCase(); renderOutlineListOnly(); });
       search.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Escape') {
-          ev.stopPropagation();
-          closeNavOutline();
-        } else if (ev.key === 'Enter') {
-          qs(outlineListEl, 'button.ag-cs-nav-outline-item, button.ag-cs-nav-outline-chapter')?.click?.();
-        }
+        if (ev.key === 'Escape') { ev.stopPropagation(); closeNavOutline(); }
+        else if (ev.key === 'Enter') qs(outlineListEl, 'button.ag-cs-nav-outline-item, button.ag-cs-nav-outline-chapter')?.click?.();
       });
       const list = mk('div', 'ag-cs-nav-outline-list');
       const pop = markNoTr(mk('div', 'ag-cs-nav-outline-popover', null, mk('div', 'ag-cs-nav-outline-head', null, title, foldBtn), mk('div', 'ag-cs-nav-outline-search-wrap', null, search), list));
@@ -1168,47 +1080,29 @@ return true;
       if (nextCid === lastCascadeId) return false;
       const hadPrev = Boolean(lastCascadeId); lastCascadeId = nextCid;
       if (!hadPrev && !nextCid) return false;
-      lastOutlineStructSig = ''; lastOutlineActiveIdx = -1; activeOutlineBtn = null; outlineItemBtnByIdx.clear(); outlineFilterText = '';
+      lastOutlineStructSig = ''; lastOutlineActiveIdx = -1; activeOutlineBtn = null; outlineItemBtnByIdx.clear(); outlineFilterText = ''; lastOutModRes = null;
       if (outlineSearchInput?.value) outlineSearchInput.value = '';
       if (closeIfOpen && outlineOpen) closeNavOutline();
       return true;
     }
-
     function renderOutlineListOnly(forceRebuild = false, preModel = null) {
       if (!outlineListEl || !doc) return;
-      const cascadeChanged = syncCascadeChange(false);
-      const ui = getStrings();
-      const model = preModel || collectOutlineModel(activeNavRail);
-      const q = outlineFilterText;
-      const structParts = [lastCascadeId, lastSyncedLang, model.totalTurns, q, model.chapters.length, model.items.length];
-      for (let i = 0; i < model.chapters.length; i++) structParts.push(model.chapters[i].label);
+      const cascadeChanged = syncCascadeChange(false), ui = getStrings(), model = preModel || collectOutlineModel(activeNavRail), q = outlineFilterText;
+      const sp = [lastCascadeId, lastSyncedLang, model.totalTurns, q, model.chapters.length, model.items.length];
+      for (let i = 0; i < model.chapters.length; i++) sp.push(model.chapters[i].label);
       let activeIdx = -1;
-      for (let i = 0; i < model.items.length; i++) {
-        const it = model.items[i];
-        if (it.active) activeIdx = i;
-        structParts.push(`${it.turnNum}:${it.text}`);
-      }
-      const nextStructSig = structParts.join('\x1f');
+      for (let i = 0; i < model.items.length; i++) { const it = model.items[i]; if (it.active) activeIdx = i; sp.push(`${it.turnNum}:${it.text}`); }
+      const nextStructSig = sp.join('\x1f');
       if (!forceRebuild && !cascadeChanged && nextStructSig === lastOutlineStructSig && outlineListEl.firstChild) {
-        for (let i = 0; i < model.items.length; i++) {
-          const btn = outlineItemBtnByIdx.get(i);
-          if (btn) btn.__agTurnEl = model.items[i].el;
-        }
+        for (let i = 0; i < model.items.length; i++) { const btn = outlineItemBtnByIdx.get(i); if (btn) btn.__agTurnEl = model.items[i].el; }
         if (activeIdx !== lastOutlineActiveIdx) {
           const nextBtn = activeIdx >= 0 ? outlineItemBtnByIdx.get(activeIdx) || null : null;
-          mut(() => {
-            if (activeOutlineBtn && activeOutlineBtn !== nextBtn) ra(activeOutlineBtn, 'data-active');
-            if (nextBtn) setA(nextBtn, 'data-active', '1');
-          });
-          activeOutlineBtn = nextBtn;
-          lastOutlineActiveIdx = activeIdx;
+          mut(() => { if (activeOutlineBtn && activeOutlineBtn !== nextBtn) ra(activeOutlineBtn, 'data-active'); if (nextBtn) setA(nextBtn, 'data-active', '1'); });
+          activeOutlineBtn = nextBtn; lastOutlineActiveIdx = activeIdx;
         }
         return;
       }
-      lastOutlineStructSig = nextStructSig;
-      lastOutlineActiveIdx = activeIdx;
-      activeOutlineBtn = null;
-      outlineItemBtnByIdx.clear();
+      lastOutlineStructSig = nextStructSig; lastOutlineActiveIdx = activeIdx; activeOutlineBtn = null; outlineItemBtnByIdx.clear();
       mut(() => {
         if (outlineTitleEl) outlineTitleEl.textContent = ui.outlineTitle(model.totalTurns);
         while (outlineListEl.firstChild) outlineListEl.removeChild(outlineListEl.firstChild);
@@ -1216,65 +1110,33 @@ return true;
         for (let i = 0; i < model.chapters.length; i++) {
           const ch = model.chapters[i];
           if (q && !ch.label.toLowerCase().includes(q)) continue;
-          const row = mk(
-            'button',
-            'ag-cs-nav-outline-chapter',
-            null,
-            mk('span', 'ag-cs-nav-outline-badge', ui.chapterBadge),
-            mk('span', 'ag-cs-nav-outline-text', ch.label)
-          );
-          row.type = 'button';
-          sa(row, 'data-no-press-spring', '1');
-          row.addEventListener('click', (ev) => {
-            ev?.preventDefault?.();
-            ev?.stopPropagation?.();
-            try {
-              ch.btn.click?.();
-            } catch {}
-          });
-          outlineListEl.appendChild(row);
-          renderedCount++;
+          const row = mk('button', 'ag-cs-nav-outline-chapter', null, mk('span', 'ag-cs-nav-outline-badge', ui.chapterBadge), mk('span', 'ag-cs-nav-outline-text', ch.label));
+          row.type = 'button'; sa(row, 'data-no-press-spring', '1');
+          row.addEventListener('click', (ev) => { ev?.preventDefault?.(); ev?.stopPropagation?.(); try { ch.btn.click?.(); } catch {} });
+          outlineListEl.appendChild(row); renderedCount++;
         }
         for (let i = 0; i < model.items.length; i++) {
-          const it = model.items[i];
-          const numStr = `#${it.turnNum}`;
+          const it = model.items[i], numStr = `#${it.turnNum}`;
           if (q && !it.text.toLowerCase().includes(q) && !numStr.includes(q)) continue;
-          const row = mk(
-            'button',
-            'ag-cs-nav-outline-item',
-            null,
-            mk('span', 'ag-cs-nav-outline-num', numStr),
-            mk('span', 'ag-cs-nav-outline-text', it.text)
-          );
-          row.type = 'button';
-          sa(row, 'data-no-press-spring', '1');
-          sa(row, 'data-turn-num', it.turnNum);
-          row.__agTurnEl = it.el;
-          if (it.active) {
-            sa(row, 'data-active', '1');
-            activeOutlineBtn = row;
-          }
+          const row = mk('button', 'ag-cs-nav-outline-item', null, mk('span', 'ag-cs-nav-outline-num', numStr), mk('span', 'ag-cs-nav-outline-text', it.text));
+          row.type = 'button'; sa(row, 'data-no-press-spring', '1'); sa(row, 'data-turn-num', it.turnNum); row.__agTurnEl = it.el;
+          if (it.active) { sa(row, 'data-active', '1'); activeOutlineBtn = row; }
           outlineItemBtnByIdx.set(i, row);
           row.addEventListener('click', (ev) => {
-            ev?.preventDefault?.();
-            ev?.stopPropagation?.();
+            ev?.preventDefault?.(); ev?.stopPropagation?.();
             const targetEl = row.__agTurnEl || it.el;
-            scrollElementToTopInViewport(targetEl);
-            pulseSonarOnElement(targetEl);
-            stats.jumpCount++;
+            scrollElementToTopInViewport(targetEl); pulseSonarOnElement(targetEl); stats.jumpCount++;
           });
-          outlineListEl.appendChild(row);
-          renderedCount++;
+          outlineListEl.appendChild(row); renderedCount++;
         }
         if (!renderedCount) outlineListEl.appendChild(mk('div', 'ag-cs-nav-outline-empty', ui.emptyMatch));
       });
     }
-
     function renderOutlinePopover() {
       const navRail = activeNavRail || qs(doc, '[data-testid="conversation-navigator"]');
       if (!navRail) return null;
       activeNavRail = navRail;
-      const hp = cl(navRail, '[data-testid="conversation-view"]') || navRail.parentElement || doc?.body;
+      const hp = cl(navRail, S_CV) || navRail.parentElement || doc?.body;
       if (!hp) return null;
       const preModel = collectOutlineModel(navRail);
       let pop = null;
@@ -1289,7 +1151,6 @@ return true;
       renderOutlineListOnly(false, preModel);
       return pop;
     }
-
     function openNavOutline(railOverride = null) {
       cancelOpenOutlineRaf();
       if (isDead() || !doc || isHostGroupCardVisible()) return false;
@@ -1308,12 +1169,11 @@ return true;
       if (!outlinePopover) return;
       mut(() => { ra(outlinePopover, 'data-open'); outlinePopover.hidden = true; });
     }
-
+    const hasBaseAttr = (el) => Boolean(el && (ha(el, 'data-base-ui-tooltip-trigger') || ha(el, 'data-trigger-disabled') || ha(el, 'data-turn-index')));
     function syncNavRails() {
       if (isDead() || !doc?.querySelectorAll) return;
       pruneUnsubs(navRailUnsubscribers, false, boundNavRails);
-      const rails = qa(doc, '[data-testid="conversation-navigator"]');
-      const PASSIVE_OPT = { passive: true };
+      const rails = qa(doc, '[data-testid="conversation-navigator"]'), PO = { passive: true };
       for (let i = 0; i < rails.length; i++) {
         const rail = rails[i];
         if (boundNavRails.has(rail) || typeof rail.addEventListener !== 'function') continue;
@@ -1321,129 +1181,97 @@ return true;
         let trigBtn = qs(rail, S_TRIG) || null;
         if (!trigBtn && doc.createElement && rail.appendChild) {
           trigBtn = markNoTr(mk('button', 'ag-cs-nav-outline-trigger', '☰'));
-          trigBtn.type = 'button';
-          sa(trigBtn, 'data-ag-owned', '1');
-          sa(trigBtn, 'aria-label', getStrings().outlineBtn || 'Outline');
-          sa(trigBtn, 'data-no-press-spring', '1');
-          trigBtn.addEventListener('pointerenter', () => scheduleOpenNavOutline(rail), PASSIVE_OPT);
-          trigBtn.addEventListener('click', (ev) => {
-            ev?.stopPropagation?.();
-            outlineOpen ? closeNavOutline() : openNavOutline(rail);
-          });
+          trigBtn.type = 'button'; sa(trigBtn, 'data-ag-owned', '1'); sa(trigBtn, 'aria-label', getStrings().outlineBtn || 'Outline'); sa(trigBtn, 'data-no-press-spring', '1');
+          trigBtn.addEventListener('pointerenter', () => scheduleOpenNavOutline(rail), PO);
+          trigBtn.addEventListener('click', (ev) => { ev?.stopPropagation?.(); outlineOpen ? closeNavOutline() : openNavOutline(rail); });
           mut(() => rail.appendChild(trigBtn));
         }
-        let lastHoverTarget = null;
-        let lastHoverAt = 0;
+        let lHT = null, lHAt = 0, lHTy = '', bEl = null, bAt = -1, bCnt = -1, bHit = false;
+        const hKind = new WeakMap();
+        const kindOf = (t) => {
+          if (!t || typeof t !== 'object') return 0;
+          let k = hKind.get(t);
+          if (k === undefined) { k = cl(t, S_TRIG) ? 1 : cl(t, S_NG) ? 2 : cl(t, S_NT) ? 3 : 0; hKind.set(t, k); }
+          return k;
+        };
+        const hasBaseUi = (now, tgt, k) => {
+          if (k === 3 && hasBaseAttr(tgt)) { bEl = tgt; bAt = now; bCnt = rail.children?.length ?? -1; return (bHit = true); }
+          const cnt = rail.children?.length ?? -1;
+          if (bAt >= 0 && cnt === bCnt && now - bAt < 250) {
+            if (!bHit) return false;
+            if (bEl && bEl.isConnected !== false && hasBaseAttr(bEl)) return true;
+          }
+          bAt = now; bCnt = cnt;
+          bEl = qs(rail, `${S_NT}[data-base-ui-tooltip-trigger],${S_NT}[data-trigger-disabled],${S_NT}[data-turn-index]`);
+          return (bHit = Boolean(bEl));
+        };
         const onPointerHover = (ev) => {
-          const tgt = ev?.target || null;
-          const onTrig = Boolean(cl(tgt, S_TRIG));
-          const onGrp = !onTrig && Boolean(cl(tgt, S_NG));
-          if (
-            !onTrig &&
-            (onGrp ||
-              qs(rail, `${S_NT}[data-base-ui-tooltip-trigger],${S_NT}[data-trigger-disabled],${S_NT}[data-turn-index]`))
-          ) {
-            lastHoverTarget = tgt;
-            if (outlineOpen && doc.activeElement !== outlineSearchInput) {
-              if (onGrp || cl(tgt, S_NT)) closeNavOutline();
-              else scheduleHideOutline();
-            }
+          const tgt = ev?.target || null, evT = ev?.type || '', now = getNow();
+          if (tgt && tgt === lHT && ((evT === 'pointerover' && lHTy === 'pointerenter' && now - lHAt < 60) || (evT === lHTy && now - lHAt < 24))) return;
+          const k = kindOf(tgt), onTrig = k === 1, onGrp = k === 2;
+          lHT = tgt; lHAt = now; lHTy = evT;
+          if (!onTrig && (onGrp || hasBaseUi(now, tgt, k))) {
+            if (outlineOpen && doc.activeElement !== outlineSearchInput) { if (onGrp || k === 3) closeNavOutline(); else scheduleHideOutline(); }
             return;
           }
-          if (outlineOpen && activeNavRail === rail && outlinePopover && outlinePopover.isConnected !== false) {
-            cancelHideOutlineTimer();
-            lastHoverTarget = tgt;
-            return;
-          }
-          const now = getNow();
-          if (tgt && tgt === lastHoverTarget && now - lastHoverAt < 24) return;
-          lastHoverTarget = tgt;
-          lastHoverAt = now;
-          if (isHostGroupCardVisible()) return;
-          scheduleOpenNavOutline(rail);
+          if (outlineOpen && activeNavRail === rail && outlinePopover && outlinePopover.isConnected !== false) { cancelHideOutlineTimer(); return; }
+          if (!isHostGroupCardVisible()) scheduleOpenNavOutline(rail);
         };
-        const onLeave = () => {
-          lastHoverTarget = null;
-          scheduleHideOutline();
-        };
-        rail.addEventListener('pointerenter', onPointerHover, PASSIVE_OPT);
-        rail.addEventListener('pointerover', onPointerHover, PASSIVE_OPT);
-        rail.addEventListener('pointerleave', onLeave, PASSIVE_OPT);
+        const onLeave = () => { lHT = null; lHTy = ''; scheduleHideOutline(); };
+        rail.addEventListener('pointerenter', onPointerHover, PO);
+        rail.addEventListener('pointerover', onPointerHover, PO);
+        rail.addEventListener('pointerleave', onLeave, PO);
         navRailUnsubscribers.push({
           el: rail,
-          unsub: () => {
-            try {
-              rail.removeEventListener('pointerenter', onPointerHover, PASSIVE_OPT);
-              rail.removeEventListener('pointerover', onPointerHover, PASSIVE_OPT);
-              rail.removeEventListener('pointerleave', onLeave, PASSIVE_OPT);
-              trigBtn?.remove?.();
-            } catch {}
-          },
+          unsub: () => { try { rail.removeEventListener('pointerenter', onPointerHover, PO); rail.removeEventListener('pointerover', onPointerHover, PO); rail.removeEventListener('pointerleave', onLeave, PO); trigBtn?.remove?.(); } catch {} },
         });
       }
       if (outlineOpen && outlinePopover && outlinePopover.isConnected !== false) {
-        if (isHostGroupCardVisible() && doc.activeElement !== outlineSearchInput) {
-          closeNavOutline();
-        } else {
-          const now = getNow();
-          if (!checkConvRunning() || now - lastOutlineStreamSyncAt >= 200) {
-            lastOutlineStreamSyncAt = now;
-            renderOutlineListOnly();
-          }
-        }
+        if (isHostGroupCardVisible() && doc.activeElement !== outlineSearchInput) closeNavOutline();
+        else { const now = getNow(); if (!checkConvRunning() || now - lastOutlineStreamSyncAt >= 200) { lastOutlineStreamSyncAt = now; renderOutlineListOnly(); } }
       }
     }
 
-    // ── 4. Permissions Menu, Subagent Ambient, Sidebar Fold, Scroll Glide, Overlay Mirrors & OverviewSection GPU Fold ──
-    function isPermOptionSelected(optEl) {
-      if (!optEl) return false;
-      if (ga(optEl, 'aria-checked') === 'true' || ga(optEl, 'aria-selected') === 'true' || ga(optEl, 'data-selected') === 'true') {
-        return true;
-      }
-      try {
-        const fk = Object.keys(optEl).find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
-        for (let d = 0, f = fk ? optEl[fk] : null; d < 8 && f; d++, f = f.return) {
-          if (f.memoizedProps && typeof f.memoizedProps.selected === 'boolean') return f.memoizedProps.selected;
-        }
-      } catch {}
-      return false;
-    }
-
-    function syncPermissionsMenuState() {
-      if (isDead() || !doc?.querySelectorAll) return;
-      const menus = qa(doc, '[data-testid="permissions-menu"]');
-      if (!menus.length) return;
-      mut(() => {
-        for (const menu of menus) {
-          const opts = qa(menu, '[data-testid^="permissions-preset-option-"]'),
-            hint = qs(menu, '[data-testid="permissions-sandbox-hint"]');
-          for (const o of opts) {
-            if (isPermOptionSelected(o)) setA(o, 'data-ag-perm-selected', '1');
-            else if (ha(o, 'data-ag-perm-selected')) ra(o, 'data-ag-perm-selected');
-          }
-          const prev = hint?.previousElementSibling;
-          if (prev && (ga(prev, 'role') === 'separator' || !ha(prev, 'data-testid'))) setA(prev, 'data-ag-perm-sandbox-sep', '1');
-        }
-      });
-    }
-
-    function hasActiveFiberSubagents(secEl) {
-      if (!secEl) return false;
-      try {
-        const btn = qs(secEl, 'button') || secEl;
-        const fk = Object.keys(btn).find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
-        for (let d = 0, f = fk ? btn[fk] : null; d < 9 && f; d++, f = f.return) {
-          for (let s = 0, st = f.memoizedState; s < 8 && st; s++, st = st.next) {
-            const v = st.memoizedState;
-            if (v && typeof v === 'object' && Array.isArray(v.activeRootIds) && v.activeRootIds.length > 0) return true;
-          }
-        }
-      } catch {}
-      return false;
-    }
-
-    const AMB_SEL = '[data-testid="subagent-node"],[data-testid="running-row"],[data-testid="background-task-row"],[data-testid="step-plan"],[data-testid="overview-panel"],[data-ag-cs-overview-shell="1"]';
-    function syncSubagentRunningAmbient(force = false, scanScopes = null) {
+let cachedFiberKey = '';
+function readReactFiber(el) {
+if (!el || typeof el !== 'object') return null;
+if (cachedFiberKey && el[cachedFiberKey]) return el[cachedFiberKey];
+const ks = Object.keys(el);
+for (let i = 0; i < ks.length; i++) { const k = ks[i]; if (k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')) { cachedFiberKey = k; return el[k]; } }
+return null;
+}
+function isPermOptionSelected(optEl) {
+if (!optEl) return false;
+if (ga(optEl, 'aria-checked') === 'true' || ga(optEl, 'aria-selected') === 'true' || ga(optEl, 'data-selected') === 'true') return true;
+try { for (let d = 0, f = readReactFiber(optEl); d < 8 && f; d++, f = f.return) if (f.memoizedProps && typeof f.memoizedProps.selected === 'boolean') return f.memoizedProps.selected; } catch {}
+return false;
+}
+function syncPermissionsMenuState() {
+if (isDead() || !doc?.querySelectorAll) return;
+const menus = qa(doc, '[data-testid="permissions-menu"]');
+if (!menus.length) return;
+mut(() => {
+for (const menu of menus) {
+const opts = qa(menu, '[data-testid^="permissions-preset-option-"]'), hint = qs(menu, '[data-testid="permissions-sandbox-hint"]');
+for (const o of opts) { if (isPermOptionSelected(o)) setA(o, 'data-ag-perm-selected', '1'); else if (ha(o, 'data-ag-perm-selected')) ra(o, 'data-ag-perm-selected'); }
+const prev = hint?.previousElementSibling;
+if (prev && (ga(prev, 'role') === 'separator' || !ha(prev, 'data-testid'))) setA(prev, 'data-ag-perm-sandbox-sep', '1');
+}
+});
+}
+function hasActiveFiberSubagents(secEl) {
+if (!secEl) return false;
+try {
+const btn = qs(secEl, 'button') || secEl;
+for (let d = 0, f = readReactFiber(btn); d < 9 && f; d++, f = f.return)
+for (let s = 0, st = f.memoizedState; s < 8 && st; s++, st = st.next) { const v = st.memoizedState; if (v && typeof v === 'object' && Array.isArray(v.activeRootIds) && v.activeRootIds.length > 0) return true; }
+} catch {}
+return false;
+}
+const activeOvRun = new Set();
+const isOvVis = (el) => !!(el && el.isConnected !== false && !el.hidden && ga(el, 'aria-hidden') !== 'true' && ga(el, 'data-state') !== 'closed' && !ha(el, 'data-ending-style') && el.style?.display !== 'none' && el.style?.visibility !== 'hidden' && !/(?:^|\s)(?:hidden|invisible|opacity-0|pointer-events-none)(?:\s|$)/.test(el.className || ''));
+const AMB_SEL = '[data-testid="subagent-node"],[data-testid="running-row"],[data-testid="background-task-row"],[data-testid="step-plan"],[data-testid="overview-panel"],[data-ag-cs-overview-shell="1"]';
+function syncSubagentRunningAmbient(force = false, scanScopes = null) {
 if (isDead() || !doc?.querySelectorAll) return;
 const now = getNow();
 if (!force && now - lastAmbientSyncAt < 120) {
@@ -1455,9 +1283,9 @@ return;
 }
 if (ambientThrottleTimer) { clearTimeout(ambientThrottleTimer); nonDiffAnimTimers.delete(ambientThrottleTimer); ambientThrottleTimer = 0; }
 lastAmbientSyncAt = now;
-const SP = '[data-testid="status-loading-spinner"], [data-testid="status-task-running"]';
+const SP = '[data-testid="status-loading-spinner"], [data-testid="status-task-running"]', scoped = !force && scanScopes && scanScopes.length > 0;
 let matched;
-if (!force && scanScopes && scanScopes.length > 0) {
+if (scoped) {
 const seen = new Set();
 matched = [];
 for (let i = 0; i < scanScopes.length; i++) {
@@ -1466,10 +1294,8 @@ if (!sc || sc.isConnected === false) continue;
 if (isM(sc, AMB_SEL) && !seen.has(sc)) { seen.add(sc); matched.push(sc); }
 if (typeof sc.querySelectorAll === 'function') for (const el of qa(sc, AMB_SEL)) if (!seen.has(el)) { seen.add(el); matched.push(el); }
 }
-} else {
-matched = qa(doc, AMB_SEL);
-}
-if (!matched.length) return;
+} else matched = qa(doc, AMB_SEL);
+if (!matched.length && !activeOvRun.size) return;
 const rows = [], sps = [], ovPanels = [], ovShells = [];
 for (let i = 0; i < matched.length; i++) {
 const el = matched[i], tid = ga(el, 'data-testid');
@@ -1482,37 +1308,34 @@ let anyInRun = null;
 const getAnyInRun = () => {
 if (anyInRun !== null) return anyInRun;
 anyInRun = false;
-for (const rp of qa(doc, '[data-testid="running-items-panel"].grid-rows-\\[1fr\\]')) { if (qs(rp, SP)) { anyInRun = true; break; } }
+for (const rp of qa(doc, '[data-testid="running-items-panel"].grid-rows-\\[1fr\\]')) if (qs(rp, SP)) { anyInRun = true; break; }
 return anyInRun;
 };
 mut(() => {
-for (const r of rows) {
-if (qs(r, SP)) setA(r, 'data-ag-sub-running', '1');
-else if (ha(r, 'data-ag-sub-running')) ra(r, 'data-ag-sub-running');
-}
-for (const sp of sps) {
-if (qs(sp, '[data-testid="step-plan-item"][data-status="in_progress"] [data-testid="status-loading-spinner"]')) setA(sp, 'data-ag-sp-running', '1');
-else if (ha(sp, 'data-ag-sp-running')) ra(sp, 'data-ag-sp-running');
-}
-if (!ovPanels.length) {
-for (const sh of ovShells) if (ha(sh, 'data-ag-overview-running')) ra(sh, 'data-ag-overview-running');
-return;
-}
+for (const r of rows) { if (qs(r, SP)) setA(r, 'data-ag-sub-running', '1'); else if (ha(r, 'data-ag-sub-running')) ra(r, 'data-ag-sub-running'); }
+for (const sp of sps) { if (qs(sp, '[data-testid="step-plan-item"][data-status="in_progress"] [data-testid="status-loading-spinner"]')) setA(sp, 'data-ag-sp-running', '1'); else if (ha(sp, 'data-ag-sp-running')) ra(sp, 'data-ag-sp-running'); }
+const liveOv = new Set();
 for (const ovPanel of ovPanels) {
-const ovCv = cl(ovPanel, S_CV);
-const localRun = ovCv ? Boolean(qs(qs(ovCv, '[data-testid="running-items-panel"].grid-rows-\\[1fr\\]'), SP)) : getAnyInRun();
-let ovRun = localRun || Boolean(qs(ovPanel, SP));
+const ovShell = cl(ovPanel, '[data-ag-cs-overview-shell="1"]') || ovPanel.parentElement || null;
+const vis = isOvVis(ovPanel) && (!ovShell || isOvVis(ovShell));
+const ovCv = vis ? cl(ovPanel, S_CV) : null;
+const localRun = vis && (ovCv ? Boolean(qs(qs(ovCv, '[data-testid="running-items-panel"].grid-rows-\\[1fr\\]'), SP)) : getAnyInRun());
+let ovRun = vis && (localRun || Boolean(qs(ovPanel, SP)));
 for (const sec of qa(ovPanel, '.p-1')) {
 const hb = qs(sec, 'button');
 if (!hb) continue;
-if (Boolean(qs(sec, SP)) || hasActiveFiberSubagents(sec)) { setA(hb, 'data-ag-sub-sec-running', '1'); ovRun = true; }
+if (vis && (Boolean(qs(sec, SP)) || hasActiveFiberSubagents(sec))) { setA(hb, 'data-ag-sub-sec-running', '1'); ovRun = true; }
 else if (ha(hb, 'data-ag-sub-sec-running')) ra(hb, 'data-ag-sub-sec-running');
 }
-const ovShell = cl(ovPanel, '[data-ag-cs-overview-shell="1"]') || ovPanel.parentElement || null;
 if (ovShell) {
-if (ovRun) setA(ovShell, 'data-ag-overview-running', '1');
-else if (ha(ovShell, 'data-ag-overview-running')) ra(ovShell, 'data-ag-overview-running');
+if (ovRun) { setA(ovShell, 'data-ag-overview-running', '1'); liveOv.add(ovShell); activeOvRun.add(ovShell); }
+else { if (ha(ovShell, 'data-ag-overview-running')) ra(ovShell, 'data-ag-overview-running'); activeOvRun.delete(ovShell); }
 }
+}
+for (const sh of ovShells) if (!liveOv.has(sh)) { if (ha(sh, 'data-ag-overview-running')) ra(sh, 'data-ag-overview-running'); activeOvRun.delete(sh); }
+for (const sh of [...activeOvRun]) {
+if (liveOv.has(sh)) continue;
+if (!scoped || !isOvVis(sh) || !isOvVis(qs(sh, '[data-testid="overview-panel"]'))) { if (ha(sh, 'data-ag-overview-running')) ra(sh, 'data-ag-overview-running'); activeOvRun.delete(sh); }
 }
 });
 }
@@ -1578,72 +1401,32 @@ if (isDead() || !doc) return;
 const nav = qs(doc, '[data-testid="sidebar-navigation-items"]');
 if (!nav) return;
 const items = Array.from(nav.children || []).filter((ch) => isElementLike(ch) && !ch.classList?.contains('ag-cs-sb-more-wrap'));
-const cfg = getConfig() || {};
-const on = cfg.sidebarRestyle !== false && cfg.sidebarNavFold === 'on',
-ov = on ? items.slice(1) : [];
-const AH = 'data-ag-sb-more-hidden',
-AI = 'data-ag-sb-more-item';
+const cfg = getConfig() || {}, on = cfg.sidebarRestyle !== false && cfg.sidebarNavFold === 'on', ov = on ? items.slice(1) : [];
+const AH = 'data-ag-sb-more-hidden', AI = 'data-ag-sb-more-item';
 if (!on || !ov.length) {
 const old = qs(nav, '.ag-cs-sb-more-wrap');
-if (old || items.some((x) => ha(x, AH) || ha(x, AI))) {
-mut(() => {
-for (const x of items) {
-if (ha(x, AH)) ra(x, AH);
-if (ha(x, AI)) ra(x, AI);
-}
-old?.remove();
-});
-}
-sidebarMoreBtn = null;
-if (!on) sidebarMoreExpanded = false;
-return;
+if (old || items.some((x) => ha(x, AH) || ha(x, AI))) mut(() => { for (const x of items) { if (ha(x, AH)) ra(x, AH); if (ha(x, AI)) ra(x, AI); } old?.remove(); });
+sidebarMoreBtn = null; if (!on) sidebarMoreExpanded = false; return;
 }
 mut(() => {
 for (let i = 0; i < items.length; i++) {
 const x = items[i];
-if (i === 0) {
-if (ha(x, AH)) ra(x, AH);
-if (ha(x, AI)) ra(x, AI);
-} else if (sidebarMoreExpanded) {
-if (ha(x, AH)) ra(x, AH);
-setA(x, AI, '1');
-} else {
-setA(x, AH, '1');
-if (ha(x, AI)) ra(x, AI);
-}
+if (i === 0) { if (ha(x, AH)) ra(x, AH); if (ha(x, AI)) ra(x, AI); }
+else if (sidebarMoreExpanded) { if (ha(x, AH)) ra(x, AH); setA(x, AI, '1'); }
+else { setA(x, AH, '1'); if (ha(x, AI)) ra(x, AI); }
 }
 let wrap = qs(nav, '.ag-cs-sb-more-wrap');
 if (!wrap) {
-const btn = mk(
-'button',
-'ag-cs-sb-more-btn',
-null,
-mk('span', 'ag-cs-sb-more-lead', null, mkSvgIcon('moreDots', 14), mk('span', 'ag-cs-sb-more-lbl')),
-mk('span', 'ag-cs-sb-more-chev', null, mkSvgIcon('chevDown', 13))
-);
-btn.type = 'button';
-sa(btn, 'data-testid', 'ag-sidebar-more-toggle');
-btn.addEventListener('click', (e) => {
-e.preventDefault?.();
-e.stopPropagation?.();
-sidebarMoreExpanded = !sidebarMoreExpanded;
-syncSidebarOverflowTools();
-});
-wrap = markNoTr(mk('div', 'ag-cs-sb-more-wrap', null, btn));
-sa(wrap, 'data-ag-no-i18n', '');
-sa(wrap, 'data-ag-owned', '1');
-nav.appendChild(wrap);
+const btn = mk('button', 'ag-cs-sb-more-btn', null, mk('span', 'ag-cs-sb-more-lead', null, mkSvgIcon('moreDots', 14), mk('span', 'ag-cs-sb-more-lbl')), mk('span', 'ag-cs-sb-more-chev', null, mkSvgIcon('chevDown', 13)));
+btn.type = 'button'; sa(btn, 'data-testid', 'ag-sidebar-more-toggle');
+btn.addEventListener('click', (e) => { e.preventDefault?.(); e.stopPropagation?.(); sidebarMoreExpanded = !sidebarMoreExpanded; syncSidebarOverflowTools(); });
+wrap = markNoTr(mk('div', 'ag-cs-sb-more-wrap', null, btn)); sa(wrap, 'data-ag-no-i18n', ''); sa(wrap, 'data-ag-owned', '1'); nav.appendChild(wrap);
 sidebarMoreBtn = btn;
-} else {
-sidebarMoreBtn = qs(wrap, '.ag-cs-sb-more-btn');
-}
+} else sidebarMoreBtn = qs(wrap, '.ag-cs-sb-more-btn');
 if (sidebarMoreBtn) {
 setA(sidebarMoreBtn, 'aria-expanded', sidebarMoreExpanded ? 'true' : 'false');
 const lbl = qs(sidebarMoreBtn, '.ag-cs-sb-more-lbl');
-if (lbl) {
-            const txt = sidebarMoreExpanded ? getUiText('sidebarLessLabel', 'Less') : `${getUiText('sidebarMoreLabel', 'More')} (${ov.length})`;
-if (lbl.textContent !== txt) lbl.textContent = txt;
-}
+if (lbl) { const txt = sidebarMoreExpanded ? getUiText('sidebarLessLabel', 'Less') : `${getUiText('sidebarMoreLabel', 'More')} (${ov.length})`; if (lbl.textContent !== txt) lbl.textContent = txt; }
 }
 });
 }
@@ -1775,45 +1558,25 @@ if (isDead() || secEl.isConnected === false) return;
 mut(() => {
 if (ha(secEl, A_OVC)) ra(secEl, A_OVC);
 });
-setOvSecSiblingsAnim(secEl, btn, null);
-secEl._agOvBypassClick = true;
-try {
-if (btn.isConnected !== false) btn.click?.();
-} finally {
-secEl._agOvBypassClick = false;
-}
+setOvSecSiblingsAnim(secEl, btn, null); secEl._agOvBypassClick = true;
+try { if (btn.isConnected !== false) btn.click?.(); } finally { secEl._agOvBypassClick = false; }
 }, 130);
-secEl._agOvCloseTimer = closeTid;
-nonDiffAnimTimers.add(closeTid);
-return true;
+secEl._agOvCloseTimer = closeTid; nonDiffAnimTimers.add(closeTid); return true;
 }
 clearOvSecTimers(secEl);
 const tryOpen = (allowRaf) => {
 if (isDead() || secEl.isConnected === false || ga(secEl, A_OVC) === '1') return;
-if ((secEl.children?.length || 0) > 1) {
-if (setOvSecSiblingsAnim(secEl, btn, 'open')) scheduleOvSecOpenCleanup(secEl, btn);
-return;
-}
+if ((secEl.children?.length || 0) > 1) { if (setOvSecSiblingsAnim(secEl, btn, 'open')) scheduleOvSecOpenCleanup(secEl, btn); return; }
 if (allowRaf && typeof win?.requestAnimationFrame === 'function') {
-const rid = win.requestAnimationFrame(() => {
-ovSecAnimRafs.delete(rid);
-if (secEl._agOvOpenRaf === rid) secEl._agOvOpenRaf = 0;
-tryOpen(false);
-});
-secEl._agOvOpenRaf = rid;
-ovSecAnimRafs.add(rid);
+const rid = win.requestAnimationFrame(() => { ovSecAnimRafs.delete(rid); if (secEl._agOvOpenRaf === rid) secEl._agOvOpenRaf = 0; tryOpen(false); });
+secEl._agOvOpenRaf = rid; ovSecAnimRafs.add(rid);
 }
 };
-Promise.resolve().then(() => tryOpen(true));
-return true;
+Promise.resolve().then(() => tryOpen(true)); return true;
 }
 function schedNonDiffTimer(fn, ms) {
-const tid = setTimeout(() => {
-nonDiffAnimTimers.delete(tid);
-if (!isDead()) fn();
-}, ms);
-nonDiffAnimTimers.add(tid);
-return tid;
+const tid = setTimeout(() => { nonDiffAnimTimers.delete(tid); if (!isDead()) fn(); }, ms);
+nonDiffAnimTimers.add(tid); return tid;
 }
 function onDocClickCapture(ev) {
 try {
@@ -1825,30 +1588,17 @@ const pt = cl(t, '[data-testid="permissions-selector-trigger"]');
 if (pt) {
 const dd = ga(pt, 'data-disabled');
 if (pt.disabled || ha(pt, 'disabled') || ga(pt, 'aria-disabled') === 'true' || (dd != null && dd !== 'false')) return;
-win?.requestAnimationFrame?.(() => {
-if (!isDead()) syncPermissionsMenuState();
-});
-schedNonDiffTimer(syncPermissionsMenuState, 20);
-schedNonDiffTimer(syncPermissionsMenuState, 90);
-return;
+win?.requestAnimationFrame?.(() => { if (!isDead()) syncPermissionsMenuState(); });
+schedNonDiffTimer(syncPermissionsMenuState, 20); schedNonDiffTimer(syncPermissionsMenuState, 90); return;
 }
 const sb = cl(t, '.agy-scroll-bottom');
-if (sb) {
-if (runFastScrollToBottom(sb)) {
-ev.preventDefault?.();
-ev.stopPropagation?.();
-}
-return;
-}
+if (sb) { if (runFastScrollToBottom(sb)) { ev.preventDefault?.(); ev.stopPropagation?.(); } return; }
 if (handleOverviewSectionClick(ev)) return;
-const qb = cl(t, 'button'),
-qc = cl(qb, '[data-testid="queued-messages-card"]');
+const qb = cl(t, 'button'), qc = cl(qb, '[data-testid="queued-messages-card"]');
 if (qb && qc) return triggerQueuedRowActionFeedback(qb, qc);
 const dh = cl(t, '[data-ag-cs-settings-dlg="1"] button, [role="dialog"] button, [role="dialog"] [role="tab"]');
 if (dh && !cl(dh, '#ag-cs-settings-sec')) {
-win?.requestAnimationFrame?.(() => {
-if (!isDead()) syncSettingsDialogChrome(doc, mut, setA);
-});
+win?.requestAnimationFrame?.(() => { if (!isDead()) syncSettingsDialogChrome(doc, mut, setA); });
 schedNonDiffTimer(() => syncSettingsDialogChrome(doc, mut, setA), 36);
 }
 } catch {}
@@ -1856,18 +1606,8 @@ schedNonDiffTimer(() => syncSettingsDialogChrome(doc, mut, setA), 36);
 function onWinKeyDown(ev) {
 try {
 if (isDead() || !ev) return;
-if (ev.key === 'Escape') {
-if (win?.__agPrismInlineDiff?.closeMenuIfOpen?.()) return;
-if (outlineOpen) return closeNavOutline();
-}
-if (
-ev.altKey &&
-!ev.ctrlKey &&
-!ev.metaKey &&
-!ev.shiftKey &&
-(ev.key === 'ArrowUp' || ev.key === 'ArrowDown') &&
-!isEditableElement(ev.target)
-) {
+if (ev.key === 'Escape') { if (win?.__agPrismInlineDiff?.closeMenuIfOpen?.()) return; if (outlineOpen) return closeNavOutline(); }
+if (ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') && !isEditableElement(ev.target)) {
 if (jumpUserTurn(ev.key === 'ArrowUp' ? -1 : 1, ev.target)) ev.preventDefault?.();
 }
 } catch {}
@@ -1944,6 +1684,8 @@ lastOutlineStructSig = '';
 lastOutlineActiveIdx = -1;
 activeOutlineBtn = null;
 outlineItemBtnByIdx.clear();
+activeOvRun.clear();
+lastOutModRes = lastOutModRail = null;
 if (doc && typeof doc.querySelectorAll === 'function') {
 mut(() => {
 for (const sel of ['.ag-cs-code-fold-btn', '.ag-cs-nav-outline-popover', '.ag-cs-nav-outline-trigger', '.ag-cs-sb-more-wrap']) {

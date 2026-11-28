@@ -69,8 +69,8 @@
     let szCache = new WeakMap(), skEls = new WeakSet(), ioSkEls = new WeakSet();
     let szRo = null, dvOn = false, dvTgt = null, lastVEv = null;
     let bSeq = 0, tSeq = 0, bSched = false, bRaf = 0, bTmr = 0, bFlush = false;
-    let scBusy = false, scTmr = 0, stBusy = false, mUntil = 0, mTmr = 0;
-    let lsOn = false, curPerf = '', chkEp = 0, mc = null;
+    let scBusy = false, scTmr = 0, scUntil = 0, stBusy = false, mUntil = 0, mTmr = 0;
+    let lsOn = false, curPerf = '', chkEp = 0, mc = null, lastPruneAt = 0;
     const mcQ = [];
 
     const getDoc = (o) => o || bDoc || (typeof document !== 'undefined' ? document : null);
@@ -92,7 +92,8 @@
       return [isS(a1) ? a1 : String(a1 || ''), a2, isO(a3) ? a3 : {}];
     };
     const isStr = (o) => stBusy || getHtml(o)?.getAttribute?.(STREAM_ATTR) === '1';
-    function bumpSc(ms) { scBusy = true; scTmr = clrT(scTmr); scTmr = setTimeout(() => { scTmr = 0; scBusy = false; }, isN(ms) && ms >= 0 ? ms : 200); }
+    const onSc = () => { scTmr = 0; const r = scUntil - nowMs(); r > 4 ? (scTmr = setTimeout(onSc, r)) : (scBusy = !!(scUntil = 0)); };
+    function bumpSc(ms) { const d = isN(ms) && ms >= 0 ? ms : 200, u = nowMs() + d; scBusy = true; if (u > scUntil) scUntil = u; if (!scTmr) scTmr = setTimeout(onSc, d); }
     const onScroll = () => bumpSc(200);
     function toggleLs(on, dO, wO) {
       if (on) { if (dO) bDoc = dO; if (wO) bWin = wO; }
@@ -104,12 +105,13 @@
     const att = (d, w) => { toggleLs(true, d, w); attachDv(d); };
     const detach = () => { toggleLs(false); detachDv(); };
     const setStr = (a) => { stBusy = !!a; };
+    const onMb = () => { mTmr = 0; const r = mUntil - nowMs(); r > 4 ? (mTmr = setTimeout(onMb, r)) : (mUntil = 0); };
     function bumpB(ms) {
       const d = isN(ms) && ms > 0 ? ms : 200, u = nowMs() + d;
       if (u > mUntil) mUntil = u;
-      mTmr = clrT(mTmr);
-      mTmr = setTimeout(() => { mTmr = 0; if (nowMs() >= mUntil) mUntil = 0; }, d + 4);
+      if (!mTmr) mTmr = setTimeout(onMb, d + 4);
     }
+    const pA = (a, b) => { for (const x of b) a.push(x); };
     const isBsy = () => scBusy || isStr() || mUntil > nowMs();
 
     function calcMoOpts(isRa, bodyOnly) {
@@ -163,12 +165,12 @@
         else for (const m of src) if (matchRec(s, m)) (hit || (hit = [])).push(m);
         if (!hit?.length) continue;
         if (s.p === 'low' && (hi || s.th > 0)) {
-          const wMs = hi ? M.max(s.th || 0, caps.lowPriorityThrottleMs || 180) : s.th;
-          s.q.push(...hit);
+          const wMs = hi ? M.max(s.th, caps.lowPriorityThrottleMs || 180) : s.th;
+          pA(s.q, hit);
           const el = now - s.at;
           if (el >= wMs && !s.tm) flushSub(s);
           else if (!s.tm) s.tm = setTimeout(() => flushSub(s), M.max(16, wMs - el));
-        } else if (s.q.length) { s.q.push(...hit); flushSub(s); }
+        } else if (s.q.length) { pA(s.q, hit); flushSub(s); }
         else { s.at = now; T(() => s.h(hit)); }
       }
     }
@@ -360,8 +362,38 @@
       })) || null;
       return szRo;
     }
+    function pruneOffUnsubs(lazy = false) {
+      const now = nowMs();
+      if (lazy && now - lastPruneAt < 3000) return 0;
+      lastPruneAt = now;
+      let removed = 0;
+      for (const el of [...szCbs.keys()]) {
+        if (el?.isConnected === false) {
+          szCbs.delete(el);
+          if (szRo) T(() => szRo.unobserve(el));
+          removed++;
+        }
+      }
+      if (szRo && !szCbs.size) { T(() => szRo.disconnect()); szRo = null; }
+      for (const [el, r] of [...vMap.entries()]) {
+        if (el?.isConnected === false) {
+          vMap.delete(el);
+          if (r.u) T(r.u);
+          if (r.pl) {
+            T(() => r.pl.io.unobserve(el));
+            r.pl.els.delete(el);
+            if (!r.pl.els.size) { T(() => r.pl.io.disconnect()); ioPools.delete(r.pl.k); }
+          }
+          ioSkEls.delete(el);
+          removed++;
+        }
+      }
+      return removed;
+    }
+
     function obsSz(el, cb) {
       if (!el || !isF(cb)) return noop;
+      if (szCbs.size >= 32) pruneOffUnsubs(true);
       let st = szCbs.get(el); const nw = !st;
       if (!st) { st = new Set(); szCbs.set(el, st); }
       st.add(cb);
@@ -420,6 +452,7 @@
     }
     function obsVis(el, cb, o) {
       if (!el || !isF(cb)) return noop;
+      if (vMap.size >= 32) pruneOffUnsubs(true);
       const cfg = isO(o) ? o : {};
       attachDv(cfg.doc);
       let r = vMap.get(el);
@@ -515,7 +548,7 @@
       skEls = new WeakSet(); ioSkEls = new WeakSet(); lastVEv = null;
       cancelBRaf(wO);
       bTmr = clrT(bTmr); scTmr = clrT(scTmr); mTmr = clrT(mTmr);
-      bSched = scBusy = stBusy = false; mUntil = 0; curPerf = '';
+      bSched = scBusy = stBusy = false; scUntil = mUntil = lastPruneAt = 0; curPerf = '';
       mQ.clear(); wQ.clear();
       detach();
       while (mcQ.length) T(() => mcQ.shift()());
@@ -528,7 +561,7 @@
       BUSY_ATTR, PERF_MODE_ATTR, STREAM_ATTR, MOTION_OFF_SCOPED_CSS, PERF_CAPS_TABLE,
       attach: att, subscribe: sub, drainMutations: drainM, discardMutations: discardM, replayRecords: replayM, measure: meas, mutate: mut, flushNow: flushN,
       scheduleTask: schTask, cancelTask: cTask, cancelGroup: cGrp, reprioritizeTask: repriTask, yieldSlice: ySlice, runChunked: runChk,
-      observeSize: obsSz, getSize: getSz, readBoxSize: rdBox, observeVisibility: obsVis, observeViewportVisibility: obsVpVis, isSkipped: isSk,
+      observeSize: obsSz, getSize: getSz, readBoxSize: rdBox, observeVisibility: obsVis, observeViewportVisibility: obsVpVis, isSkipped: isSk, pruneOffUnsubs,
       setStreaming: setStr, bumpBusy: bumpB, bumpScrollBusy: bumpSc, isBusy: isBsy, isPerfBusy: isBsy, isStreaming: isStr,
       detectLowEndHardware: isLowEnd, resolveEffectivePerformanceMode: resEffPm, resolveAutoBootPerfMode: resAutoPm, getAdaptiveDprCap: gDprCap,
       normalizePerformanceMode: normPm, applyPerformanceMode: applyPm, getPerfCaps: gCaps,

@@ -146,7 +146,7 @@
     let cv = null, gc = null, fl = NOOP_F, gl = null, wv = NOOP_W, sw0 = -1, sh0 = -1, slp = false, rid = 0;
     const as = { x: 0, y: 0, active: false };
     mAt = nowOf(); tideAt = 0;
-    let lx = null, ly = null, lsa = 0, lcma = 0, carry = 0, tok = null, cRect = null, cRectAt = 0;
+    let lx = null, ly = null, lsa = 0, lcma = 0, carry = 0, tok = null, cRect = null, cRectAt = 0, ignT = null, ignR = false, ignAt = 0;
     let prev = mAt, lastDraw = 0, lastTs = 0, wanted = false, drawn = false, f1 = true, gZero = false;
     let wb = false, pw = 0, ph = 0, shrunk = false, fLost = false, gLost = false, recN = 0, aT = null, wSlp = 0, aWk = 0;
     let rzPend = false, lastLayAt = -1, lastPM = pMode(), wFail = false, fWFail = false;
@@ -387,42 +387,48 @@
     st.wake = wake; st.reclaim = reclaim;
     refLv = () => { f1 = true; invAll(); d.hidden ? reclaim() : wake(); };
     st.reattach = () => {
-      timer = cT(timer); clrRec(); rzT = cT(rzT); rzPend = false; fLost = gLost = false; recN = 0; prev = nowOf(); wSlp = 1; aWk = 0; wanted = false; f1 = true; as.active = false; lx = ly = null; carry = 0;
+      timer = cT(timer); clrRec(); rzT = cT(rzT); rzPend = false; fLost = gLost = false; recN = 0; prev = nowOf(); wSlp = 1; aWk = 0; wanted = false; f1 = true; as.active = false; lx = ly = cRect = ignT = null; carry = 0;
       const runRe = () => { if (dead()) return; const pw0 = sw0, ph0 = sh0; layout(); if (cv && (sw0 !== pw0 || sh0 !== ph0 || isC())) updateCalm(); invAll(); wake(true); };
       if (!shrunk && hasDim() && !d.hidden && hasRaf()) { setRid(cAF(rid)); setRid(rAF(() => { setRid(0); runRe(); })); } else runRe();
     };
 
     const invNG = () => { if (mOf(fl) !== 'webgl2' && !isW(fl)) fl?.invalidate?.(); };
+    const rectAt = (t) => (!cRect || t - cRectAt > 1500 ? ((cRectAt = t), (cRect = gbr(cv))) : cRect);
     st.onMove = (ev) => {
       if (!cv || mRed()) return;
       if (!isAB()) wb = false;
       if (hP() || isStr()) return;
       const c = isC(), cp = c ? CP[st.convLevel] || CP.medium : null, nr = nowOf();
-      if (c) { if ((lcma > 0 && nr - lcma < cp[4]) || isIgnC(ev.target, false)) return; lcma = nr; }
-      if (!cRect || nr - cRectAt > 1500) { cRect = gbr(cv); cRectAt = nr; }
-      const x = ev.clientX - cRect.left, y = ev.clientY - cRect.top;
-      if (x < 0 || y < 0 || x > cRect.width || y > cRect.height) { lx = ly = null; carry = 0; if (as.active) { as.active = false; f1 = true; invNG(); wake(); } return; }
-      const now = nowOf();
-      if (lx !== null && ly !== null) {
-        const dist = hypot(x - lx, y - ly), spd = dist / max(0.004, (now - lsa) / 1000), ms = cp ? cp[5] : 220, cs = cp ? cp[6] : 42;
-        if (spd >= ms) { carry += dist; if (carry >= cs) { carry = min(20, carry - cs); wv.skimmer?.(floor(x / CW), floor(y / CH), cl((spd - ms) / 1800, 0.05, 1) * (cp ? cp[3] : 1)); } }
-        else carry *= 0.85;
+      if (c) {
+        const t = ev.target;
+        if (t !== ignT || nr - ignAt > 120) { ignT = t; ignR = isIgnC(t, false); ignAt = nr; }
+        if (ignR) return;
       }
-      lx = x; ly = y; lsa = now;
-      if (ambScale() > 0.001) { if (!as.active || slp) aWk = now; as.x = x; as.y = y; as.active = true; if (slp) prev = now; invNG(); wake(); }
-      else if (wv.active()) { if (slp) prev = now; fl.invalidate(); wake(); }
+      const r = rectAt(nr), x = ev.clientX - r.left, y = ev.clientY - r.top;
+      if (x < 0 || y < 0 || x > r.width || y > r.height) { lx = ly = null; carry = 0; if (as.active) { as.active = false; f1 = true; invNG(); wake(); } return; }
+      if (!c || lcma === 0 || nr - lcma >= cp[4]) {
+        if (lx !== null && ly !== null) {
+          const dist = hypot(x - lx, y - ly), spd = dist / max(0.004, (nr - (c ? lcma : lsa)) / 1000), ms = cp ? cp[5] : 220, cs = cp ? cp[6] : 42;
+          if (spd >= ms) { carry += dist; if (carry >= cs) { carry = min(20, carry - cs); wv.skimmer?.(floor(x / CW), floor(y / CH), cl((spd - ms) / 1800, 0.05, 1) * (cp ? cp[3] : 1)); } }
+          else carry *= 0.85;
+        }
+        lx = x; ly = y; if (c) lcma = nr;
+      }
+      lsa = nr;
+      if (ambScale() > 0.001) { if (!as.active || slp) aWk = nr; as.x = x; as.y = y; as.active = true; if (slp) prev = nr; invNG(); wake(); }
+      else if (wv.active()) { if (slp) prev = nr; fl.invalidate(); wake(); }
     };
-    st.onLeave = () => { lx = ly = null; carry = 0; if (as.active) { as.active = false; f1 = true; invNG(); wake(); } };
+    st.onLeave = () => { lx = ly = ignT = null; carry = 0; if (as.active) { as.active = false; f1 = true; invNG(); wake(); } };
     st.onPress = (ev) => {
       if (ev.button !== 0 || mRed() || ambScale() <= 0.001 || hP() || isStr()) return;
       const c = isC();
       if (c && isIgnC(ev.target, true)) return;
       if (!cv) { if (!c) onPointerPressMascot?.(ev.clientX); return; }
-      const cp = c ? CP[st.convLevel] || CP.medium : null, r = gbr(cv);
-      cRect = r; cRectAt = nowOf();
-      if (slp) prev = cRectAt;
+      const cp = c ? CP[st.convLevel] || CP.medium : null, now = nowOf(), r = rectAt(now), wasA = wv.active();
+      if (slp) prev = now;
       wv.disturb(floor((ev.clientX - r.left) / CW), floor((ev.clientY - r.top) / CH), cp && st.convLevel !== 'full' ? { amplitudeScale: cp[3], radiusScale: 0.72 + 0.28 * cp[3], duration: cp[9], loadWeight: cp[10] } : undefined);
-      fl.invalidate(); wake();
+      if (!wasA) fl.invalidate();
+      wake();
       if (!c) onPointerPressMascot?.(ev.clientX);
     };
 

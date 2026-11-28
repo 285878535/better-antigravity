@@ -84,6 +84,9 @@
   ];
   const PRISM_LEVELS = 7;
   const HUE_LEVELS = 32;
+  const TANH_LUT = new Float32Array(513);
+  for (let i = 0; i < 513; i++) TANH_LUT[i] = M.tanh(i * 0.01);
+  const fTanh = (x) => { const a = x < 0 ? -x : x, v = a >= 5.12 ? 1 : TANH_LUT[(a * 100 + 0.5) | 0]; return x < 0 ? -v : v; };
   function hash(a, b) {
     let h = (a * 374761393 + b * 668265263) | 0;
     h = M.imul(h ^ (h >>> 13), 1274126177) | 0;
@@ -313,7 +316,7 @@
           const rG = gain * rExp[r - r0], rB = r * columns;
           for (let c = c0; c <= c1; c++) {
             const i = rB + c; let v = height[i] + rG * cExp[c - c0], av = v < 0 ? -v : v;
-            if (av > knee) v = (v < 0 ? -1 : 1) * (knee + span * M.tanh((av - knee) / span));
+            if (av > knee) v = (v < 0 ? -1 : 1) * (knee + span * fTanh((av - knee) / span));
             height[i] = v;
           }
         }
@@ -1056,7 +1059,7 @@ color = vec4(rgb * a, a);
     const effective = { dark: true, ink: [0, 0, 0], wave: [0, 0, 0], fontFamily: 'monospace', aura: null, nebula: nebulaState, prismStrength: 1, auraPhase: 0, ambientIntensity: 1, spectrumCode: 0, alphaScale: 1, nebulaLiftScale: 1, auraLiftScale: 1, cloudDriftPx: 0, breathSinW: 0, breathCosW: 1 };
     let lastNebulaEnabled = true, instanceZones = normalizeZones(options && options.calmZones);
     let appliedKey = null, lastZonesRef = null, lastZonesNormalized = [];
-    let lastTick = -1, lastDraw = -Infinity, glowing = false, prismBurst = 0, stale = true;
+    let lastTick = -1, lastDrift = -1, lastDraw = -Infinity, glowing = false, prismBurst = 0, stale = true;
     function initGrid(cN, rN) {
       columns = clampDim(cN); rows = clampDim(rN); cells = columns * rows;
       glow = new Float32Array(cells); patch = new Float32Array(cells); glyphs = new Uint8Array(cells);
@@ -1064,7 +1067,7 @@ color = vec4(rgb * a, a);
       breathSin = new Float32Array(cells); breathCos = new Float32Array(cells); wasLit = new Uint8Array(cells);
       colClouds = new Array(M.max(0, columns));
       cloudColumns.clear();
-      appliedKey = null; lastTick = -1; lastIdleRefreshMs = -Infinity; glowing = false; stale = true;
+      appliedKey = null; lastTick = -1; lastDrift = -1; lastIdleRefreshMs = -Infinity; glowing = false; stale = true;
       const featherCols = M.max(1, columns * RIPPLE.edgeFeather), featherRows = M.max(1, rows * RIPPLE.edgeFeather);
       for (let row = 0; row < rows; row++) {
         const y = row * cellHeight + cellHeight / 2;
@@ -1320,8 +1323,9 @@ color = vec4(rgb * a, a);
         const themeScale = (eff.dark ? 1 : RIPPLE.lightAlphaScale) * eff.alphaScale;
         const breathHalf = RIPPLE.breathDepth * 0.5;
         const cap = RIPPLE.waveAlphaCap;
-        const slopeScale = RIPPLE.prismSlopeScale;
+        const slopeScaleSq = RIPPLE.prismSlopeScale * RIPPLE.prismSlopeScale;
         const prismThreshold = M.min(0.95, M.max(0, RIPPLE.prismThreshold * (1 - 0.38 * burst)));
+        const prismThSq = prismThreshold * prismThreshold;
         const crestScale = 0.78 + 0.34 * burst;
         const bandScale = RIPPLE.prismBands / TAU;
         const invCap = 1 / cap;
@@ -1332,8 +1336,12 @@ color = vec4(rgb * a, a);
         const height = waves.height;
         const { data } = renderer;
         if (needCpuCloud) {
-          for (let c = 0; c < columns; c++) {
-            colClouds[c] = cloudColumn(c + drift);
+          if (!isGpuMod) {
+            for (let c = 0; c < columns; c++) colClouds[c] = cloudColumn(c + drift);
+            lastDrift = drift;
+          } else if (drift !== lastDrift) {
+            colClouds.fill(null);
+            lastDrift = drift;
           }
         }
         let brightest = 0;
@@ -1364,19 +1372,19 @@ color = vec4(rgb * a, a);
               continue;
             }
             const breath = 1 - breathHalf * (1 + bs * breathCos[cell] + bc * breathSin[cell]);
-            const strength = M.tanh(RIPPLE.waveGain * (here < 0 ? -here : here));
+            const strength = here === 0 ? 0 : fTanh(RIPPLE.waveGain * (here < 0 ? -here : here));
             const decayed = prevG * decay;
             const shown = decayed > strength ? decayed : strength;
             const lit = shown < 0.01 ? 0 : shown;
             glow[cell] = lit;
             wasLit[cell] = lit > 0 ? 1 : 0;
-            let alpha = isGpuMod && lit === 0 ? idleAlpha : idleAlpha * colClouds[column][row] * breath;
+            let alpha = isGpuMod && lit === 0 ? idleAlpha : idleAlpha * (colClouds[column] || (colClouds[column] = cloudColumn(column + drift)))[row] * breath;
             let packed = 0;
             let waveMix = strength;
             if (lit > 0) {
               if (lit > brightest) brightest = lit;
               const rawRatio = (patch[cell] * (lit * RIPPLE.glowAlpha + strength * RIPPLE.waveAlpha)) * invCap;
-              alpha += cap * M.tanh(rawRatio);
+              alpha += cap * fTanh(rawRatio);
               const sBoost = strength * 1.15;
               const lBoost = lit * 0.42;
               const mixRaw = sBoost > lBoost ? sBoost : lBoost;
@@ -1387,14 +1395,14 @@ color = vec4(rgb * a, a);
               const below = hasBelow ? height[cell + columns] : here;
               const gx = (right - left) * inv2CellW;
               const gy = (below - above) * inv2CellH;
-              const slopeG = M.sqrt(gx * gx + gy * gy) * slopeScale;
-              const crestG = strength * crestScale;
-              const g = slopeG > crestG ? slopeG : crestG;
+              const s2 = (gx * gx + gy * gy) * slopeScaleSq;
+              let g = strength * crestScale;
+              if (s2 > g * g && s2 > prismThSq) g = M.sqrt(s2);
               if (g > prismThreshold) {
                 const amt = smooth((g - prismThreshold) * invPrismSpan);
                 const level = M.round(amt * PRISM_LEVELS);
                 if (level > 0) {
-                  let hue = M.atan2(gy, gx + 1e-6) * bandScale + M.tanh(here * 2.4) * 0.3;
+                  let hue = M.atan2(gy, gx + 1e-6) * bandScale + fTanh(here * 2.4) * 0.3;
                   hue -= M.floor(hue);
                   packed = (level << 5) | (M.floor(hue * HUE_LEVELS) & 31);
                 }
@@ -2105,7 +2113,7 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
     RIPPLE, SPECTRUM, SPECTRUM_LIGHT, HORIZON_SPECTRUM, HORIZON_PRISM_STOPS, HORIZON_DAYLIGHT_STOPS,
     HORIZON_SPECTRUM_MODES, HORIZON_SEMANTIC_MODES, HORIZON_FRAGMENT_SHADER, GLOW_VERT_SHADER, GLOW_FRAG_SHADER,
     VERTEX_SHADER, FRAGMENT_SHADER, WORKER_SHADERS, getGlyphSpectrumStops, computeHorizonUniforms, packFieldDrawParams, detectHostSpectrumCode,
-    DEFAULT_HORIZON_AURA, GLYPHS, hash, valueNoise, fractalNoise, glyphIndex, cloudClear, patchClear,
+    DEFAULT_HORIZON_AURA, GLYPHS, TANH_LUT, fTanh, hash, valueNoise, fractalNoise, glyphIndex, cloudClear, patchClear,
     spectrumRgb, horizonPrismRgb, resolveHorizonSpectrumCode, resolveHorizonSemanticCode, resolveHorizonDpr,
     computeNebulaLobes, createWaveField, parseCssColorToRgb, parseAmbientScale, createGlyphField, mountBrandHorizonGlow,
   };
