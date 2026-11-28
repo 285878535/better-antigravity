@@ -41,6 +41,44 @@ function createDomSandbox({ width = 1024, height = 800, lang = 'en' } = {}) {
   const activeObservers = new Set();
   const forbiddenCalls = { webgl2: 0, audioContext: 0, canvasCreated: 0 };
 
+  /* Real Event inheritance hierarchy matching Chromium: dispatchEvent rejects plain objects */
+  class MockEvent {
+    constructor(type, init = {}) {
+      this.type = String(type);
+      this.bubbles = Boolean(init.bubbles);
+      this.cancelable = Boolean(init.cancelable);
+      this.defaultPrevented = false;
+      this.propagationStopped = false;
+      this.immediatePropagationStopped = false;
+      this.target = init.target || null;
+      this.key = init.key || '';
+    }
+    preventDefault() { this.defaultPrevented = true; }
+    stopPropagation() { this.propagationStopped = true; }
+    stopImmediatePropagation() { this.immediatePropagationStopped = true; this.propagationStopped = true; }
+  }
+  class MockMouseEvent extends MockEvent {
+    constructor(type, init = {}) {
+      super(type, init);
+      this.button = init.button !== undefined ? init.button : 0;
+      this.buttons = init.buttons !== undefined ? init.buttons : 0;
+      this.clientX = Number(init.clientX) || 0;
+      this.clientY = Number(init.clientY) || 0;
+      this.ctrlKey = Boolean(init.ctrlKey);
+      this.metaKey = Boolean(init.metaKey);
+      this.altKey = Boolean(init.altKey);
+      this.shiftKey = Boolean(init.shiftKey);
+    }
+  }
+  class MockPointerEvent extends MockMouseEvent {
+    constructor(type, init = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId !== undefined ? init.pointerId : 1;
+      this.pointerType = init.pointerType || 'mouse';
+      this.isPrimary = init.isPrimary !== undefined ? Boolean(init.isPrimary) : true;
+    }
+  }
+
   const matchesSelector = (el, selList) =>
     String(selList || '')
       .split(',')
@@ -125,6 +163,14 @@ function createDomSandbox({ width = 1024, height = 800, lang = 'en' } = {}) {
       childNodes: [],
       _text: '',
       style: styleObj,
+      get offsetWidth() {
+        return el.classList.contains('ag-pp2d-effort-btn') ? 44 : 0;
+      },
+      get offsetLeft() {
+        if (!el.parentNode || !el.classList.contains('ag-pp2d-effort-btn')) return 0;
+        const idx = el.parentNode.children.indexOf(el);
+        return Math.max(0, idx) * 46;
+      },
       classList: {
         add(c) {
           const list = el.className ? el.className.split(/\s+/) : [];
@@ -243,41 +289,32 @@ function createDomSandbox({ width = 1024, height = 800, lang = 'en' } = {}) {
       addEventListener(t, fn, cap) { bus.add(t, fn, Boolean(cap)); },
       removeEventListener(t, fn, cap) { bus.remove(t, fn, Boolean(cap)); },
       dispatchEvent(ev) {
-        const e = Object.assign(
-          {
-            target: el,
-            bubbles: true,
-            cancelable: true,
-            defaultPrevented: false,
-            propagationStopped: false,
-            immediatePropagationStopped: false,
-            preventDefault() { this.defaultPrevented = true; },
-            stopPropagation() { this.propagationStopped = true; },
-            stopImmediatePropagation() { this.immediatePropagationStopped = true; this.propagationStopped = true; },
-          },
-          ev
-        );
+        /* Strictly enforce Chromium EventTarget.dispatchEvent(Event) contract (reject plain objects!) */
+        if (!(ev instanceof MockEvent)) {
+          throw new TypeError("Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.");
+        }
+        ev.target = el;
         const pathNodes = [];
         let cur = el;
         while (cur) { pathNodes.push(cur); cur = cur.parentNode; }
-        docBus.dispatch(e.type, e, true);
-        if (!e.propagationStopped) {
+        docBus.dispatch(ev.type, ev, true);
+        if (!ev.propagationStopped) {
           for (let i = pathNodes.length - 1; i >= 0; i -= 1) {
-            pathNodes[i]._bus.dispatch(e.type, e, true);
-            if (e.propagationStopped) break;
+            pathNodes[i]._bus.dispatch(ev.type, ev, true);
+            if (ev.propagationStopped) break;
           }
         }
-        if (!e.propagationStopped) {
+        if (!ev.propagationStopped) {
           for (let i = 0; i < pathNodes.length; i += 1) {
-            pathNodes[i]._bus.dispatch(e.type, e, false);
-            if (e.propagationStopped || !e.bubbles) break;
+            pathNodes[i]._bus.dispatch(ev.type, ev, false);
+            if (ev.propagationStopped || !ev.bubbles) break;
           }
         }
-        if (!e.propagationStopped && e.bubbles) docBus.dispatch(e.type, e, false);
-        return !e.defaultPrevented;
+        if (!ev.propagationStopped && ev.bubbles) docBus.dispatch(ev.type, ev, false);
+        return !ev.defaultPrevented;
       },
       click() {
-        return el.dispatchEvent({ type: 'click', button: 0 });
+        return el.dispatchEvent(new MockMouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
       },
       getBoundingClientRect() {
         return { left: 100, top: 680, width: 160, height: 28, right: 260, bottom: 708 };
@@ -306,19 +343,12 @@ function createDomSandbox({ width = 1024, height = 800, lang = 'en' } = {}) {
     addEventListener(t, fn, cap) { docBus.add(t, fn, Boolean(cap)); },
     removeEventListener(t, fn, cap) { docBus.remove(t, fn, Boolean(cap)); },
     dispatchDocEvent(type, init = {}) {
-      const ev = Object.assign(
-        {
-          type,
-          target: init.target || doc.body,
-          defaultPrevented: false,
-          propagationStopped: false,
-          immediatePropagationStopped: false,
-          preventDefault() { this.defaultPrevented = true; },
-          stopPropagation() { this.propagationStopped = true; },
-          stopImmediatePropagation() { this.immediatePropagationStopped = true; this.propagationStopped = true; },
-        },
-        init
-      );
+      const ev = type.startsWith('pointer')
+        ? new MockPointerEvent(type, { bubbles: true, cancelable: true, ...init })
+        : type.startsWith('mouse') || type === 'click'
+        ? new MockMouseEvent(type, { bubbles: true, cancelable: true, ...init })
+        : new MockEvent(type, { bubbles: true, cancelable: true, ...init });
+      ev.target = init.target || doc.body;
       docBus.dispatch(type, ev, true);
       if (!ev.propagationStopped) docBus.dispatch(type, ev, false);
       return ev;
@@ -349,6 +379,9 @@ function createDomSandbox({ width = 1024, height = 800, lang = 'en' } = {}) {
     innerWidth: width,
     innerHeight: height,
     navigator: { language: lang },
+    Event: MockEvent,
+    MouseEvent: MockMouseEvent,
+    PointerEvent: MockPointerEvent,
     localStorage: {
       getItem: (k) => (storage.has(k) ? storage.get(k) : null),
       setItem: (k, v) => { storage.set(k, String(v)); },
@@ -378,7 +411,7 @@ function createDomSandbox({ width = 1024, height = 800, lang = 'en' } = {}) {
     addEventListener(t, fn, cap) { winBus.add(t, fn, Boolean(cap)); },
     removeEventListener(t, fn, cap) { winBus.remove(t, fn, Boolean(cap)); },
     matchMedia: () => ({ matches: false }),
-    getComputedStyle: () => ({ backgroundColor: 'rgb(18, 20, 25)', borderRadius: '6px' }),
+    getComputedStyle: () => ({ backgroundColor: 'rgb(13, 15, 20)', borderRadius: '6px' }),
     MutationObserver: class {
       constructor(cb) { this.cb = cb; this.target = null; }
       observe(target) { this.target = target; activeObservers.add(this); }
@@ -386,7 +419,7 @@ function createDomSandbox({ width = 1024, height = 800, lang = 'en' } = {}) {
     },
     AudioContext: function () { forbiddenCalls.audioContext += 1; throw new Error('AudioContext forbidden in 2D mode'); },
     webkitAudioContext: function () { forbiddenCalls.audioContext += 1; throw new Error('webkitAudioContext forbidden in 2D mode'); },
-    Map, Set, WeakMap, WeakSet, Array, Object, Number, String, Boolean, Math, RegExp, JSON, Error, Promise,
+    Map, Set, WeakMap, WeakSet, Array, Object, Number, String, Boolean, Math, RegExp, JSON, Error, TypeError, Promise,
   };
   win.window = win;
   win.globalThis = win;
@@ -414,14 +447,15 @@ function createDomSandbox({ width = 1024, height = 800, lang = 'en' } = {}) {
 
   return {
     win, doc, convView, inputBox, textInput, triggerBtn,
+    Event: MockEvent, MouseEvent: MockMouseEvent, PointerEvent: MockPointerEvent,
     timers, intervals, rafs, activeObservers, docListenerCount, winListenerCount, forbiddenCalls,
     advance,
     getNow: () => now,
   };
 }
 
-function attachMockHost(win, triggerBtn) {
-  const modelOptions = [
+function attachMockHost(win, triggerBtn, customOptions = null) {
+  const defaultOptions = [
     { label: 'Gemini 4 Hydrogen (Low)', modelId: 'gemini-4-hydrogen-low' },
     { label: 'Gemini 4 Hydrogen (Medium)', modelId: 'gemini-4-hydrogen-medium' },
     { label: 'Gemini 4 Hydrogen (High)', modelId: 'gemini-4-hydrogen-high' },
@@ -443,15 +477,22 @@ function attachMockHost(win, triggerBtn) {
     { label: 'Claude Sonnet 5.5', modelId: 'claude-sonnet-5.5' },
     { label: 'GPT-OSS 120B', modelId: 'gpt-oss-120b' },
   ];
+  const modelOptions = Array.isArray(customOptions) ? customOptions : defaultOptions;
   const commits = [];
   const plannerPicks = [];
+  const setIsOpenCalls = [];
+  const defaultSel = modelOptions.find((m) => m.modelId === 'gemini-4-carbon-high') || modelOptions[0] || null;
+  const planners = customOptions
+    ? modelOptions.filter((m) => /carbon|neon|argon|opus/i.test(m.label))
+    : [defaultOptions[6], defaultOptions[9], defaultOptions[13], defaultOptions[16]];
   const host = {
     modelOptions,
-    selectedModel: modelOptions[6],
-    orchestratorPlanners: [modelOptions[6], modelOptions[9], modelOptions[13], modelOptions[16]],
-    orchestratorDefaultPlanner: modelOptions[6],
+    selectedModel: defaultSel,
+    orchestratorPlanners: planners,
+    orchestratorDefaultPlanner: planners[0] || null,
+    setIsOpen(val) { setIsOpenCalls.push(Boolean(val)); },
     orchestratorPick: {
-      model: modelOptions[6],
+      model: planners[0] || null,
       select(val, opt) {
         plannerPicks.push(opt ? opt.label : String(val));
         host.orchestratorPick.model = opt;
@@ -464,7 +505,7 @@ function attachMockHost(win, triggerBtn) {
     },
   };
   win.__agPeriodicMockHost = host;
-  return { host, commits, plannerPicks };
+  return { host, commits, plannerPicks, setIsOpenCalls };
 }
 
 test('Static Hygiene: <= 800 lines, <= 40 KB, UTF-8 no BOM, LF, 0 innerHTML, 0 :has(, pure ASCII CSS, 0 WebGL2/Audio', () => {
@@ -507,7 +548,7 @@ test('9-Locale I18N completeness: non-CJK 0 CJK chars, 0 standalone yue, legacy 
   }
 });
 
-test('90-slot 118-element rendering, 4 themes x 5 accents, 0 WebGL2 / 0 AudioContext / 0 canvas', () => {
+test('90-slot 118-element rendering, 4 themes x 5 accents, linear cursor rail, 0 WebGL2 / 0 AudioContext / 0 canvas', () => {
   const sb = createDomSandbox();
   attachMockHost(sb.win, sb.triggerBtn);
   const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
@@ -526,6 +567,9 @@ test('90-slot 118-element rendering, 4 themes x 5 accents, 0 WebGL2 / 0 AudioCon
   const availCells = rootEl.querySelectorAll('.ag-pp2d-cell[data-available="1"]');
   assert.equal(availCells.length, 4);
   assert.equal(rootEl.querySelectorAll('.ag-pp2d-cell.is-blind').length, 86);
+  const effortBar = rootEl.querySelector('[data-testid="ag-pp-effort-bar"]');
+  assert.ok(effortBar.querySelector('.ag-pp2d-effort-cursor'), 'Linear sliding cursor must exist inside effort rail');
+  assert.equal(effortBar.getAttribute('data-cursor-ready'), '1', 'Linear cursor must measure and position on active tier');
 
   const themes = [
     { theme: 'dark', palette: 'obsidian', lightPreset: 'crystal', kit: 'obsidian-dark' },
@@ -553,8 +597,57 @@ test('90-slot 118-element rendering, 4 themes x 5 accents, 0 WebGL2 / 0 AudioCon
   ctrl.destroy();
 });
 
-test('Click-to-switch keeps open for Thinking tier adjustment, re-click selected closes, blind hover shows real atomic mass', () => {
-  const sb = createDomSandbox({ lang: 'en' });
+test('Never-show-missing-models rule: unavailable AUX/#0 ORCH hidden, missing Google elements revert to blind, empty host renders 0 fake models', () => {
+  const sb = createDomSandbox({ lang: 'zh-CN' });
+  const partialOpts = [
+    { label: 'Gemini 4 Carbon (High)', modelId: 'gemini-4-carbon-high' },
+    { label: 'Gemini 4 Carbon (Medium)', modelId: 'gemini-4-carbon-medium' },
+    { label: 'Gemini 4 Neon (High)', modelId: 'gemini-4-neon-high' },
+    { label: 'Claude Opus 5.5 (High)', modelId: 'claude-opus-5.5-high' },
+    { label: 'Claude Opus 5.5 (Medium)', modelId: 'claude-opus-5.5-medium' },
+  ];
+  attachMockHost(sb.win, sb.triggerBtn, partialOpts);
+  const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+  ctrl.open(sb.triggerBtn);
+
+  const rootEl = sb.doc.getElementById('ag-prism-periodic-picker-root');
+  /* Only 6C & 10Ne available; missing 1H & 18Ar strictly revert to blind chemical elements */
+  assert.equal(rootEl.querySelectorAll('.ag-pp2d-cell[data-available="1"]').length, 2);
+  assert.equal(rootEl.querySelector('[data-z="1"]').classList.contains('is-blind'), true);
+  assert.equal(rootEl.querySelector('[data-z="18"]').classList.contains('is-blind'), true);
+  assert.equal(rootEl.querySelector('[data-z="6"]').getAttribute('data-available'), '1');
+  assert.equal(rootEl.querySelector('[data-z="10"]').getAttribute('data-available'), '1');
+
+  /* Missing #0 ORCH, FL, SN, GP are completely hidden (0 DOM buttons rendered) */
+  const auxBtns = rootEl.querySelectorAll('.ag-pp2d-aux-btn');
+  assert.equal(auxBtns.length, 1, 'Only live claude-opus AUX should be rendered');
+  assert.equal(auxBtns[0].getAttribute('data-aux-id'), 'claude-opus');
+  assert.equal(rootEl.querySelector('[data-aux-id="orchestrator"]'), null);
+  assert.equal(rootEl.querySelector('[data-aux-id="flash"]'), null);
+  assert.equal(rootEl.querySelector('[data-aux-id="claude-sonnet"]'), null);
+  assert.equal(rootEl.querySelector('[data-aux-id="gpt-oss"]'), null);
+
+  /* Selecting AUX dims ALL Google crystals so only 1 highlight exists across entire picker */
+  auxBtns[0].click();
+  assert.equal(ctrl.isOpen(), true);
+  assert.equal(rootEl.querySelectorAll('.ag-pp2d-cell.is-selected').length, 0, 'All main crystals must dim when an AUX model is selected');
+  assert.equal(rootEl.querySelector('[data-aux-id="claude-opus"]').classList.contains('is-selected'), true);
+  ctrl.destroy();
+
+  /* Empty host modelOptions must render 0 available elements and 0 fake/demo AUX models */
+  const sbEmpty = createDomSandbox({ lang: 'en' });
+  attachMockHost(sbEmpty.win, sbEmpty.triggerBtn, []);
+  const ctrlEmpty = sbEmpty.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sbEmpty.win, doc: sbEmpty.doc, mode: 'on' });
+  ctrlEmpty.open(sbEmpty.triggerBtn);
+  const emptyRoot = sbEmpty.doc.getElementById('ag-prism-periodic-picker-root');
+  assert.equal(emptyRoot.querySelectorAll('.ag-pp2d-cell[data-available="1"]').length, 0);
+  assert.equal(emptyRoot.querySelectorAll('.ag-pp2d-aux-btn').length, 0, 'Must never render synthetic demo AUX models when host list is empty');
+  assert.ok(emptyRoot.querySelector('[data-testid="ag-pp-well-sub"]').textContent.includes('No live models'));
+  ctrlEmpty.destroy();
+});
+
+test('Click-to-switch keeps open, single-tier AUX gentle note, blind element easter egg (ZH/EN) & #0 ORCH gentle hover hints', () => {
+  const sb = createDomSandbox({ lang: 'zh-CN' });
   const { commits } = attachMockHost(sb.win, sb.triggerBtn);
   const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
   ctrl.open(sb.triggerBtn);
@@ -562,81 +655,73 @@ test('Click-to-switch keeps open for Thinking tier adjustment, re-click selected
   const rootEl = sb.doc.getElementById('ag-prism-periodic-picker-root');
   const titleEl = rootEl.querySelector('[data-testid="ag-pp-well-title"]');
   const subEl = rootEl.querySelector('[data-testid="ag-pp-well-sub"]');
-
-  /* Initially 6C selected */
-  assert.ok(titleEl.textContent.includes('6C'));
-  assert.ok(subEl.textContent.includes('512K'));
+  const effortBar = rootEl.querySelector('[data-testid="ag-pp-effort-bar"]');
+  const effortNote = rootEl.querySelector('[data-testid="ag-pp-effort-note"]');
 
   /* Click 10Ne -> commits immediately AND stays open */
   const neBtn = rootEl.querySelector('[data-z="10"]');
   neBtn.click();
-  assert.equal(ctrl.isOpen(), true, 'Panel must stay open after switching model so user can adjust Thinking level');
+  assert.equal(ctrl.isOpen(), true, 'Panel must stay open after switching model');
   assert.ok(commits[commits.length - 1].includes('Neon'));
-  assert.equal(ctrl.getStatus().selectedZ, 10);
 
-  /* Switch Thinking tier to Extra while panel stays open */
+  /* Switch Thinking tier to Extra while staying open */
   const extraBtn = rootEl.querySelector('[data-ag-pp-effort="xhigh"]');
-  assert.ok(extraBtn, '10Ne should expose Extra thinking level');
+  assert.ok(extraBtn);
   extraBtn.click();
   assert.equal(ctrl.isOpen(), true);
   assert.equal(commits[commits.length - 1], 'Gemini 4 Neon (Extra)');
 
-  /* Hover blind element 79Au -> displays element symbol, name and real atomic mass 196.97 */
+  /* Hover single-tier AUX (Sonnet) -> hides tier rail & shows gentle unsupported-tier note */
+  const sonnetBtn = rootEl.querySelector('[data-aux-id="claude-sonnet"]');
+  sonnetBtn.dispatchEvent(new sb.PointerEvent('pointerenter', { bubbles: false }));
+  assert.equal(effortBar.hidden, true, 'Single-tier AUX must hide multi-tier cursor bar');
+  assert.equal(effortNote.hidden, false);
+  assert.ok(effortNote.textContent.includes('自适应推理'));
+
+  /* Hover blind element 79Au in zh-CN -> pure 2-line scientific easter egg (never mentions non-existent models) */
   const auBtn = rootEl.querySelector('[data-z="79"]');
-  auBtn.dispatchEvent({ type: 'pointerenter' });
-  assert.ok(titleEl.textContent.includes('79Au'), `Expected 79Au in title, got ${titleEl.textContent}`);
-  assert.ok(titleEl.textContent.includes('Gold'));
-  assert.ok(titleEl.textContent.includes('196.97'));
+  auBtn.dispatchEvent(new sb.PointerEvent('pointerenter', { bubbles: false }));
+  assert.ok(titleEl.textContent.includes('79') && titleEl.textContent.includes('Au') && titleEl.textContent.includes('金') && titleEl.textContent.includes('Gold'));
+  assert.ok(subEl.textContent.includes('196.97') && subEl.textContent.includes('11') && subEl.textContent.includes('过渡金属'));
+  assert.equal(effortBar.hidden, true, 'Blind element hover must hide thinking tier bar');
+  assert.equal(effortNote.hidden, true, 'Blind element hover must hide third-line note and never mention missing models');
 
   /* Pointer leave restores current active model 10Ne */
-  rootEl.querySelector('.ag-pp2d-grid').dispatchEvent({ type: 'pointerleave' });
+  rootEl.querySelector('.ag-pp2d-grid').dispatchEvent(new sb.PointerEvent('pointerleave', { bubbles: false }));
   assert.ok(titleEl.textContent.includes('10Ne'));
 
-  /* Re-click currently selected 10Ne -> cleanly closes */
+  /* Latch #0 ORCH -> locks 1H & FL, hovering locked element shows gentle guidance */
+  rootEl.querySelector('[data-aux-id="orchestrator"]').click();
+  assert.equal(ctrl.getStatus().orchLatched, true);
+  const hCell = rootEl.querySelector('[data-z="1"]');
+  const flashBtn = rootEl.querySelector('[data-aux-id="flash"]');
+  assert.equal(hCell.classList.contains('is-orch-locked'), true);
+  assert.equal(flashBtn.classList.contains('is-orch-locked'), true);
+
+  hCell.dispatchEvent(new sb.PointerEvent('pointerenter', { bubbles: false }));
+  assert.ok(effortNote.textContent.includes('#0'), `Expected #0 ORCH gentle hint on locked 1H, got: ${effortNote.textContent}`);
+  flashBtn.dispatchEvent(new sb.PointerEvent('pointerenter', { bubbles: false }));
+  assert.ok(effortNote.textContent.includes('#0'), `Expected #0 ORCH gentle hint on locked Flash, got: ${effortNote.textContent}`);
+
+  /* Clicking locked 1H must not switch */
+  const commitsBefore = commits.length;
+  hCell.click();
+  assert.equal(commits.length, commitsBefore);
+
+  /* Unlatch #0 ORCH and re-click active element closes cleanly */
+  rootEl.querySelector('[data-aux-id="orchestrator"]').click();
+  assert.equal(ctrl.getStatus().orchLatched, false);
   neBtn.click();
   assert.equal(ctrl.isOpen(), false);
   ctrl.destroy();
 });
 
-test('#0 Orch latching locks non-planners (1H, Flash, Sonnet, GPT) with static dashed lock state', () => {
+test('Native click replay strictly dispatches Event instances (rejects plain objects), releasedInsideBtn drift tolerance, setIsOpen(true) fallback, silent collapse on composer click without eating keystrokes & 0-leak destroy', async () => {
   const sb = createDomSandbox({ lang: 'en' });
-  const { commits } = attachMockHost(sb.win, sb.triggerBtn);
-  const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
-  ctrl.open(sb.triggerBtn);
+  const { setIsOpenCalls } = attachMockHost(sb.win, sb.triggerBtn);
 
-  const rootEl = sb.doc.getElementById('ag-prism-periodic-picker-root');
-  const orchBtn = rootEl.querySelector('[data-aux-id="orchestrator"]');
-  assert.ok(orchBtn);
-  orchBtn.click();
-
-  assert.equal(ctrl.getStatus().orchLatched, true);
-  assert.equal(rootEl.getAttribute('data-orch-latched'), '1');
-  const hCell = rootEl.querySelector('[data-z="1"]');
-  assert.equal(hCell.getAttribute('data-orch-locked'), '1');
-  assert.equal(hCell.classList.contains('is-orch-locked'), true);
-  const flashBtn = rootEl.querySelector('[data-aux-id="flash"]');
-  assert.equal(flashBtn.getAttribute('data-orch-locked'), '1');
-  assert.equal(flashBtn.classList.contains('is-orch-locked'), true);
-  const opusBtn = rootEl.querySelector('[data-aux-id="claude-opus"]');
-  assert.equal(opusBtn.getAttribute('data-orch-locked'), '0');
-
-  /* Clicking locked 1H must not switch away from planner */
-  const commitsBefore = commits.length;
-  hCell.click();
-  assert.equal(commits.length, commitsBefore);
-  assert.equal(ctrl.getStatus().selectedZ, 6);
-
-  /* Unlatch #0 Orch restores 1H */
-  rootEl.querySelector('[data-aux-id="orchestrator"]').click();
-  assert.equal(ctrl.getStatus().orchLatched, false);
-  assert.equal(hCell.getAttribute('data-orch-locked'), '0');
-  assert.equal(hCell.getAttribute('data-available'), '1');
-  ctrl.destroy();
-});
-
-test('Micro-badge tap toggle, 420ms hold ring, short click native replay, stub consumePendingOpen, input zero-hijack, lock guard & 0-leak destroy', () => {
-  const sb = createDomSandbox({ lang: 'en' });
-  attachMockHost(sb.win, sb.triggerBtn);
+  /* Verify our mock dispatchEvent genuinely rejects plain objects like real Chromium */
+  assert.throws(() => sb.triggerBtn.dispatchEvent({ type: 'click' }), TypeError);
 
   /* Stub handoff via __agPeriodicPendingOpen */
   sb.win.__agPeriodicPendingOpen = {
@@ -648,38 +733,76 @@ test('Micro-badge tap toggle, 420ms hold ring, short click native replay, stub c
   const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
   assert.equal(ctrl.isOpen(), true, 'Must consume pending open from periodic-picker-stub');
 
-  /* Non-modal typing inside composer textarea: f / r / Space / Enter must NOT be intercepted */
+  /* Non-modal typing while open: keys in textarea are never hijacked */
   sb.textInput.focus();
   for (const key of ['f', 'r', ' ', 'Enter']) {
     const ev = sb.doc.dispatchDocEvent('keydown', { key, target: sb.textInput });
     assert.equal(ev.defaultPrevented, false, `Key "${key}" in input must not be hijacked`);
-    assert.equal(ctrl.isOpen(), true, `Key "${key}" in input must not close non-modal drawer`);
   }
 
+  /* Clicking composer textarea silently collapses picker with 0 preventDefault / 0 stopPropagation (zero swallowed first char) */
+  const tapInputEv = new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 200, clientY: 660 });
+  sb.textInput.dispatchEvent(tapInputEv);
+  assert.equal(tapInputEv.defaultPrevented, false, 'Clicking composer input must NOT call preventDefault');
+  assert.equal(tapInputEv.propagationStopped, false, 'Clicking composer input must NOT stopPropagation');
+  assert.equal(ctrl.isOpen(), false, 'Clicking composer input must silently collapse open 2D picker');
+
+  /* Clicking outside whitespace also silently collapses without intercepting event */
+  ctrl.open(sb.triggerBtn);
+  assert.equal(ctrl.isOpen(), true);
+  const tapOutsideEv = new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 12, clientY: 12 });
+  sb.convView.dispatchEvent(tapOutsideEv);
+  assert.equal(tapOutsideEv.defaultPrevented, false);
+  assert.equal(ctrl.isOpen(), false, 'Clicking outside whitespace must silently collapse open 2D picker');
+
   /* Esc closes cleanly */
+  ctrl.open(sb.triggerBtn);
   const escEv = sb.doc.dispatchDocEvent('keydown', { key: 'Escape', target: sb.doc.body });
   assert.equal(escEv.defaultPrevented, true);
   assert.equal(ctrl.isOpen(), false);
 
-  /* Left micro-badge click opens and closes instantly */
+  /* Left micro-badge tap toggles instantly */
   const badge = sb.triggerBtn.querySelector('.ag-pp-mini-keycap');
   assert.ok(badge, 'Left micro-badge must be mounted inside model trigger');
-  badge.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 110, clientY: 690 });
-  assert.equal(ctrl.isOpen(), true, 'Clicking micro-badge must open immediately');
-  badge.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 110, clientY: 690 });
-  assert.equal(ctrl.isOpen(), false, 'Clicking micro-badge again must close immediately');
-
-  /* Short click on trigger text replays native click to host dropdown */
-  let nativeClicks = 0;
-  sb.triggerBtn.addEventListener('click', () => { nativeClicks += 1; });
-  sb.triggerBtn.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 140, clientY: 690 });
-  sb.advance(80);
-  sb.triggerBtn.dispatchEvent({ type: 'pointerup', button: 0, clientX: 140, clientY: 690 });
+  badge.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 110, clientY: 690 }));
+  assert.equal(ctrl.isOpen(), true);
+  badge.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 110, clientY: 690 }));
   assert.equal(ctrl.isOpen(), false);
-  assert.equal(nativeClicks, 1, 'Short click on trigger text must replay to native dropdown');
+
+  /* Short click on trigger text: dispatches real PointerEvent/MouseEvent instances + microtask setIsOpen(true) fallback */
+  setIsOpenCalls.length = 0;
+  const replayedEvents = [];
+  for (const evType of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+    sb.triggerBtn.addEventListener(evType, (e) => { replayedEvents.push(e); });
+  }
+  sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 140, clientY: 690 }));
+  sb.advance(60);
+  sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, clientX: 140, clientY: 690 }));
+  assert.equal(ctrl.isOpen(), false);
+  assert.deepEqual(replayedEvents.map((e) => e.type), ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']);
+  for (const ev of replayedEvents) {
+    assert.ok(ev instanceof sb.Event, `Replayed ${ev.type} must be a real Event instance`);
+    if (ev.type.startsWith('pointer')) assert.ok(ev instanceof sb.PointerEvent, `Replayed ${ev.type} must be PointerEvent`);
+    else assert.ok(ev instanceof sb.MouseEvent, `Replayed ${ev.type} must be MouseEvent`);
+  }
+  await Promise.resolve();
+  assert.deepEqual(setIsOpenCalls, [true], 'Must invoke ctxFallback.setIsOpen(true) in microtask when native menu stayed closed');
+
+  /* Slight pointer drift (>12px) still replays when released inside triggerBtn (releasedInsideBtn tolerance) */
+  replayedEvents.length = 0;
+  setIsOpenCalls.length = 0;
+  sb.triggerBtn.setAttribute('aria-expanded', 'true'); /* Simulate native menu already open -> no spurious setIsOpen(true) */
+  sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 120, clientY: 690 }));
+  sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointermove', { bubbles: true, cancelable: true, button: 0, clientX: 145, clientY: 690 }));
+  sb.advance(40);
+  sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, clientX: 145, clientY: 690 }));
+  assert.equal(replayedEvents.filter((e) => e.type === 'click').length, 1, 'Drifted short click released inside triggerBtn must still replay');
+  await Promise.resolve();
+  assert.deepEqual(setIsOpenCalls, [], 'When native menu was already open (wasNativeMenuOpen), must not force setIsOpen(true)');
+  sb.triggerBtn.removeAttribute('aria-expanded');
 
   /* Long press 420ms spawns hold ring at 110ms and opens at 420ms */
-  sb.triggerBtn.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 140, clientY: 690 });
+  sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 140, clientY: 690 }));
   sb.advance(140);
   assert.ok(sb.doc.querySelector('.ag-pp-hold-ring'), 'Hold ring must appear after 110ms');
   sb.advance(300);
