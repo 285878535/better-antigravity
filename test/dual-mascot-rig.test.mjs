@@ -476,9 +476,11 @@ function createInteractiveStageHarness(opts = {}) {
 
   const host = makeElem('div', mockDoc);
   const stage = rig.mountDualMascotStage(host, {
-    camp: 'gemini',
+    camp: opts.camp || 'gemini',
+    mascot: opts.mascot,
     miniPileEnabled: opts.miniPileEnabled ?? true,
     reducedMotion: opts.reducedMotion ?? false,
+    quietAfterMs: opts.quietAfterMs,
   });
 
   const findActorEl = (id) => host.children.find((c) => c.getAttribute?.('data-mascot-id') === id);
@@ -2347,8 +2349,8 @@ test('Octopath HD-2D 16:9 Mascot Casting Stage sub-panel: Ch9 fallback when masc
   const sp = require('../settings-panel.js');
   const i18nLocales = require('../i18n-locales.js');
 
-  // 1. Strict 40 schema keys (39 baseline + homeGlow) & 5 mascot presets aligned with src/config/schema.cjs
-  assert.equal(Object.keys(sp.PRISM_SETTINGS_SCHEMA).length, 40, 'PRISM_SETTINGS_SCHEMA must remain strictly 40 keys');
+  // 1. Strict 47 schema keys (aligned with user-facing CONFIG_SCHEMA) & 5 mascot presets aligned with src/config/schema.cjs
+  assert.equal(Object.keys(sp.PRISM_SETTINGS_SCHEMA).length, 47, 'PRISM_SETTINGS_SCHEMA must remain strictly 47 keys');
   assert.deepEqual([...sp.PRISM_SETTINGS_SCHEMA.mascot.allowed], ['crab', 'minis', 'quad', 'quad-minis', 'off']);
 
   // 2. 8-language coverage (including all stage keys), /4 cap copy, zero CJK in en/es/fr/de, and 0 new keys leaked into RUNTIME_UI_KEYS
@@ -3556,5 +3558,99 @@ test('Issue #175: leftReserveWidth / rightReserveWidth keep main mascots, patrol
     miniEl.dispatch('pointerup', { clientX: m1.worldCx + 900, clientY: 100 });
   } finally {
     hDrag.stage.dispose();
+  }
+});
+
+test('MRI Top 5: focused quiet-idle prunes redundant skeletal/lighting evals (evalSkips), halts timer after quiet sleep, and wakes in 0ms on pointer/type/stream/grumpy-click', async () => {
+  const h = createInteractiveStageHarness({
+    mascot: 'crab',
+    camp: 'gemini',
+    miniPileEnabled: false,
+    reducedMotion: false,
+    quietAfterMs: 420,
+  });
+  try {
+    // 1) Active idle static ticks skip redundant skeletal + lighting evaluation before buildClipLayers / evalActorHabLight
+    const s0 = h.stage.getLayoutSnapshot();
+    assert.equal(s0.perf.timerIntervalMs, 100);
+    const draws0 = s0.perf.canvasDraws;
+    const evalSkips0 = s0.perf.evalSkips;
+    h.stage.stepTick(1);
+    h.stage.stepTick(1);
+    const s1 = h.stage.getLayoutSnapshot();
+    assert.ok(s1.perf.evalSkips > evalSkips0, `Unchanged idle ticks must prune skeletal/lighting evals (evalSkips ${evalSkips0} -> ${s1.perf.evalSkips})`);
+    assert.equal(s1.perf.canvasDraws, draws0, 'Static idle ticks must cause 0 redundant canvasDraws');
+
+    // 2) Entering doze keeps 400ms Zzz animation initially, then halts timer to 0Hz after quietAfterMs while preserving visible canvas (no VRAM wipe)
+    h.stage.triggerDemo('doze');
+    assert.equal(h.stage.getLayoutSnapshot().dozing, true);
+    assert.equal(h.stage.getLayoutSnapshot().perf.timerIntervalMs, 400, 'Fresh doze keeps 400ms Zzz cadence');
+    assert.equal(h.stage.getLayoutSnapshot().perf.quietPaused, false);
+
+    // Wait past quietAfterMs (420ms) + 1 doze heartbeat (400ms) -> timer halts to 0Hz
+    const deadline = Date.now() + 1800;
+    while (Date.now() < deadline && h.stage.getLayoutSnapshot().perf.timerIntervalMs !== 0) {
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    const sQuiet = h.stage.getLayoutSnapshot();
+    assert.equal(sQuiet.dozing, true, 'Quiet sleep preserves dozing state');
+    assert.equal(sQuiet.perf.quietPaused, true, 'Quiet sleep sets quietPaused=true');
+    assert.equal(sQuiet.perf.timerIntervalMs, 0, 'Quiet sleep must halt interval timer to 0Hz');
+    assert.equal(sQuiet.perf.timerPaused, true);
+    assert.equal(sQuiet.perf.vramReclaimed, false, 'Focused quiet sleep must keep visible sleeping canvas intact (no VRAM wipe)');
+    const tickAtQuiet = sQuiet.actors[0].tick;
+    await new Promise((r) => setTimeout(r, 240));
+    assert.equal(h.stage.getLayoutSnapshot().actors[0].tick, tickAtQuiet, 'Zero ticks may fire during focused quiet sleep');
+
+    // 3) Event wake-up #1: pointerenter wakes in 0ms
+    h.host.dispatch('pointerenter');
+    const sPointerWake = h.stage.getLayoutSnapshot();
+    assert.equal(sPointerWake.dozing, false);
+    assert.equal(sPointerWake.perf.quietPaused, false);
+    assert.equal(sPointerWake.perf.timerIntervalMs, 100, 'pointerenter must wake from quiet sleep to 100ms in 0ms');
+
+    // 4) Event wake-up #2: AI streaming setState({ streaming: true }) wakes from quiet sleep in 0ms
+    h.stage.triggerDemo('doze');
+    const d2 = Date.now() + 1800;
+    while (Date.now() < d2 && h.stage.getLayoutSnapshot().perf.timerIntervalMs !== 0) {
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    assert.equal(h.stage.getLayoutSnapshot().perf.timerIntervalMs, 0);
+    h.stage.setState({ streaming: true });
+    const sStreamWake = h.stage.getLayoutSnapshot();
+    assert.equal(sStreamWake.dozing, false, 'AI streaming must exit dozing immediately');
+    assert.equal(sStreamWake.perf.timerIntervalMs, 100, 'AI streaming must restore 100ms heartbeat in 0ms');
+    assert.equal(sStreamWake.actors.find((a) => a.id === 'cat').pose, 'write');
+    h.stage.setState({ streaming: false });
+
+    // 5) Event wake-up #3: user typing wakes from quiet sleep in 0ms
+    h.stage.triggerDemo('doze');
+    const d3 = Date.now() + 1800;
+    while (Date.now() < d3 && h.stage.getLayoutSnapshot().perf.timerIntervalMs !== 0) {
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    assert.equal(h.stage.getLayoutSnapshot().perf.timerIntervalMs, 0);
+    h.stage.onUserType('hello');
+    assert.equal(h.stage.getLayoutSnapshot().perf.timerIntervalMs, 100, 'onUserType must restore 100ms heartbeat in 0ms');
+
+    // 6) Event wake-up #4: clicking a quiet-sleeping mascot still preserves #162/#163 grumpy wake-up ("起床气")
+    h.stage.triggerDemo('doze');
+    const d4 = Date.now() + 1800;
+    while (Date.now() < d4 && h.stage.getLayoutSnapshot().perf.timerIntervalMs !== 0) {
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    assert.equal(h.stage.getLayoutSnapshot().perf.timerIntervalMs, 0);
+    const clawdQuiet = h.stage.getLayoutSnapshot().actors.find((a) => a.id === 'clawd');
+    const clawdEl = h.findActorEl('clawd');
+    clawdEl.dispatch('pointerdown', { clientX: clawdQuiet.worldCx, clientY: 100 });
+    clawdEl.dispatch('pointerup', { clientX: clawdQuiet.worldCx, clientY: 100 });
+    const sGrumpy = h.stage.getLayoutSnapshot();
+    assert.equal(sGrumpy.dozing, false);
+    assert.equal(sGrumpy.perf.timerIntervalMs, 100, 'Grumpy wake-up click must restore 100ms heartbeat in 0ms');
+    assert.equal(sGrumpy.actors.find((a) => a.id === 'clawd').pose, 'sulk', 'Quiet-sleeping mascot click must still trigger sulk pose');
+    assert.equal(sGrumpy.actors.find((a) => a.id === 'clawd').sym, 'vein', 'Quiet-sleeping mascot click must still show vein symbol');
+    assert.equal(sGrumpy.lastInteraction.type, 'sleepWakeGrumpy');
+  } finally {
+    h.stage.dispose();
   }
 });

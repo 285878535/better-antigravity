@@ -1680,13 +1680,48 @@ test('omni-client omits domBus characterData:true, time-slices scheduleIncrement
         addedNodes.push(p);
       }
       domBusCallback([{ type: 'childList', target: resp, addedNodes, removedNodes: [] }]);
-      await new Promise((r) => origSetT(r, 150));
+      const deadline = Date.now() + 1500;
+      while (Date.now() < deadline && ((window.CSS.highlights.get('ag-omni-url')?.size || 0) < 9 || sliceYields < 2)) {
+        await new Promise((r) => origSetT(r, 20));
+      }
       assert.ok(sliceYields >= 2, `Expected 6ms time-sliced incremental queue to yield via setTimeout(..., 0) >=2 times, got ${sliceYields}`);
       assert.equal(window.CSS.highlights.get('ag-omni-url').size, 9, 'All 8 sliced incremental paragraphs plus initial link must finish highlighting');
     } finally {
       performance.now = origPerfNow;
       globalThis.setTimeout = origSetT;
     }
+  } finally {
+    client.destroy();
+  }
+});
+
+test('omni-client throttles pruneDisconnectedHighlights even at >=256 tracked nodes and deduplicates scanWorkQueue in O(1)', async () => {
+  const { window, document } = createFakeDomEnvironment({ enableCssHighlights: true });
+  mountMockHostRoot(document, { withBrowserCtx: true, withV2: true });
+
+  const resp = document.createElement('div');
+  resp.setAttribute('data-testid', 'agent-response');
+  for (let i = 0; i < 264; i++) {
+    const p = document.createElement('p');
+    p.appendChild(document.createTextNode(`Link https://item-${i}.example.com/doc`));
+    resp.appendChild(p);
+  }
+  document.body.appendChild(resp);
+
+  const client = omniMod.createOmniClient({ window, document });
+  try {
+    client.sync({ omniModule: 'on', linkTarget: 'builtin' }, { baseUrl: 'http://127.0.0.1:45123', token: 'tok' });
+    assert.equal(window.CSS.highlights.get('ag-omni-url').size, 264, 'All 264 links must be highlighted');
+
+    // Disconnect one node and immediately rescan within <1200ms: throttled prune must NOT rescan all 264 nodes yet
+    const firstP = resp.children[0];
+    resp.removeChild(firstP);
+    client._scanRoot(resp);
+    assert.equal(
+      window.CSS.highlights.get('ag-omni-url').size,
+      264,
+      'Prune must remain throttled (<1200ms) even when trackedHighlightNodes.size >= 256'
+    );
   } finally {
     client.destroy();
   }
