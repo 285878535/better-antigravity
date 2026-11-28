@@ -737,7 +737,9 @@ export async function runBroadcastConfigRefresh(orch) {
                   if (id === 'periodicPicker' && entry.lastPeriodicPickerSig && entry.lastPeriodicPickerSig !== sig) {
                     const prevMode = String(entry.lastPeriodicPickerSig).split(':')[0];
                     const nextMode = String(sig || '').split(':')[0];
-                    if (prevMode && nextMode && prevMode !== nextMode) {
+                    const modeChanged = Boolean(prevMode && nextMode && prevMode !== nextMode);
+                    // 模式切换或 keyboard3d 已投递单语全量切片后热切语言，均须清理旧实例并重置投递标记，由轻桩按新语言重新懒加载
+                    if (modeChanged || (nextMode === 'keyboard3d' && entry.periodicPickerFullDelivered)) {
                       await evalFireAndForgetSafe(entry.session, buildEffectiveCleanupExpr(orch, spec), 0);
                       entry.periodicPickerFullDelivered = false;
                     }

@@ -43,6 +43,24 @@ function resolvePeriodicPickerMode(cfg) {
   return 'standard';
 }
 
+function resolveChannelLocaleSig(cfg) {
+  const raw = cfg && typeof cfg === 'object' ? (cfg.language !== undefined ? cfg.language : cfg.lang) : undefined;
+  if (raw === undefined || raw === null) return '';
+  const s = String(raw).trim();
+  if (!s) return '';
+  const lo = s.toLowerCase().replace(/_/g, '-');
+  if (lo === 'auto') return '';
+  if (lo === 'zh-tw' || lo === 'zh-hk' || lo === 'zh-mo' || lo === 'zh-hant' || lo.startsWith('zh-hant')) return 'zh-TW';
+  if (lo === 'yue' || lo.startsWith('yue-') || lo === 'zh-yue' || lo.includes('cantonese') || lo.startsWith('zh')) return 'zh-CN';
+  if (lo.startsWith('ja')) return 'ja';
+  if (lo.startsWith('ko')) return 'ko';
+  if (lo.startsWith('es')) return 'es';
+  if (lo.startsWith('fr')) return 'fr';
+  if (lo.startsWith('de')) return 'de';
+  if (lo.startsWith('tr') || lo === 'turkish' || lo === 'türkçe') return 'tr';
+  return 'en';
+}
+
 function cap(id) {
   return id.charAt(0).toUpperCase() + id.slice(1);
 }
@@ -137,7 +155,12 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
       probeHashField: '', cdpShouldFn: '', cdpBuildFn: 'buildSidebarStudioExpression', cdpRemoveConst: 'SIDEBAR_REMOVE_EXPRESSION',
     },
     defaultShouldEnable: (cfg) => cfg?.sidebarStudio === 'on',
-    cfgSig: (cfg) => (cfg?.sidebarStudio === 'on' ? 'on' : 'off'),
+    cfgSig: (cfg) => {
+      const mode = cfg?.sidebarStudio === 'on' ? 'on' : 'off';
+      if (mode !== 'on') return 'off';
+      const lang = resolveChannelLocaleSig(cfg);
+      return lang ? `${mode}:${lang}` : mode;
+    },
   }),
   defineSpec({
     id: 'hostI18n', cacheFormat: 'runtimeAndDict', channelNumber: 4, order: 40, tier: 'i18n',
@@ -251,7 +274,12 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
       cdpRemoveConst: 'PERIODIC_PICKER_REMOVE_EXPRESSION',
     },
     defaultShouldEnable: (cfg) => resolvePeriodicPickerMode(cfg) !== 'off',
-    cfgSig: (cfg) => resolvePeriodicPickerMode(cfg),
+    cfgSig: (cfg) => {
+      const mode = resolvePeriodicPickerMode(cfg);
+      if (mode !== 'keyboard3d') return mode;
+      const lang = resolveChannelLocaleSig(cfg);
+      return lang ? `${mode}:${lang}` : mode;
+    },
   }),
   defineSpec({
     id: 'settings', channelNumber: 9, order: 90, tier: 'addon', injectMode: 'on-demand-rpc', precompileOnBoot: false,

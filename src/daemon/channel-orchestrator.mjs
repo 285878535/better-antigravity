@@ -376,7 +376,7 @@ export class ChannelOrchestrator {
     return isSpecEnabledForConfig(cdp, spec, cfg);
   }
 
-  buildSidebarExprForCurrentClient(cacheOpts = undefined) {
+  buildSidebarExprForCurrentClient(cacheOpts = undefined, cfgOverride = null) {
     const cdp = this.getCdp();
     if (typeof cdp?.buildSidebarStudioExpression !== 'function') return '';
     const meta = this.services.getSidebarServerMeta();
@@ -384,7 +384,10 @@ export class ChannelOrchestrator {
       return cdp.buildSidebarStudioExpression(meta, '');
     }
     const opts = cacheOpts !== undefined ? cacheOpts : this.getChannelCacheOpts(true);
-    const expr = opts ? cdp.buildSidebarStudioExpression(meta, null, opts) : cdp.buildSidebarStudioExpression(meta);
+    const buildOpts = cfgOverride && typeof cfgOverride === 'object'
+      ? { ...(opts && typeof opts === 'object' ? opts : {}), config: cfgOverride }
+      : opts;
+    const expr = buildOpts ? cdp.buildSidebarStudioExpression(meta, null, buildOpts) : cdp.buildSidebarStudioExpression(meta);
     if (cacheOpts === undefined && opts && this.isRunning()) this.scheduleBundleCacheFlush();
     return expr;
   }
@@ -416,7 +419,7 @@ export class ChannelOrchestrator {
       const shouldBuild =
         typeof cdp?.buildSidebarStudioExpression === 'function' &&
         ((allowSidebarWithoutReadConfig && !hasReadConfig) || this.isChannelEnabled(spec, cfg));
-      return this.setChannelExpr('sidebar', shouldBuild ? this.buildSidebarExprForCurrentClient(cacheOpts) : '');
+      return this.setChannelExpr('sidebar', shouldBuild ? this.buildSidebarExprForCurrentClient(cacheOpts, cfg) : '');
     }
 
     if (id === 'hostI18n') {

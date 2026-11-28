@@ -2,10 +2,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { runBroadcastConfigRefresh } from '../src/daemon/channel-sync-engine.mjs';
+import { computeSpecCfgSig } from '../src/daemon/channel-coordinator.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -647,4 +650,136 @@ test('P1-6: effort-slider supports all 9 locales in settings panel with 0 CJK in
   assert.equal(/function openSettingsPanel[\s\S]*?const zh = isZh\(\);/.test(upstreamSrc), false, 'openSettingsPanel must not use binary zh check');
   const ch14 = cdp.buildEffortSliderChannelExpression({ language: 'tr' }, { noDiskCache: true });
   assert.ok(Buffer.byteLength(ch14, 'utf8') <= 131072, `Ch14 effortSlider exceeded 131,072 B: ${Buffer.byteLength(ch14, 'utf8')}`);
+});
+
+// ── 热切语言指纹收敛与跨语言缓存零串用（Ch3 sidebar & Ch8 keyboard3d）──
+test('Hot-switch language cfgSig convergence, disk/mem cache isolation, and keyboard3d full-slice invalidation', async () => {
+  const cdp = require('../cdp.js');
+  const sbSpec = cdp.findChannel('sidebar');
+  const ppSpec = cdp.findChannel('periodicPicker');
+  assert.ok(sbSpec && ppSpec);
+
+  // 1) cfgSig 必须随语言变化（兼容未传 language 的旧单测调用）
+  assert.equal(sbSpec.cfgSig({ sidebarStudio: 'off', language: 'ja' }), 'off');
+  assert.equal(sbSpec.cfgSig({ sidebarStudio: 'on' }), 'on');
+  assert.equal(ppSpec.cfgSig({ periodicModelPicker: 'off', language: 'ja' }), 'off');
+  assert.equal(ppSpec.cfgSig({ periodicModelPicker: 'standard', language: 'ja' }), 'standard');
+  assert.equal(ppSpec.cfgSig({ periodicModelPicker: 'keyboard3d' }), 'keyboard3d');
+
+  const sbSigs = new Set();
+  const ppSigs = new Set();
+  for (const lang of [...LOCALES_9, 'auto']) {
+    const sSig = sbSpec.cfgSig({ sidebarStudio: 'on', language: lang });
+    const pSig = ppSpec.cfgSig({ periodicModelPicker: 'keyboard3d', language: lang });
+    assert.equal(sSig, lang === 'auto' ? 'on' : `on:${lang}`);
+    assert.equal(pSig, lang === 'auto' ? 'keyboard3d' : `keyboard3d:${lang}`);
+    sbSigs.add(sSig);
+    ppSigs.add(pSig);
+  }
+  assert.equal(sbSigs.size, 10, 'sidebar.cfgSig must distinguish all 9 locales + auto');
+  assert.equal(ppSigs.size, 10, 'periodicPicker.cfgSig (keyboard3d) must distinguish all 9 locales + auto');
+
+  // 2) 同盘缓存路径 + 内存缓存跨语言连续编译绝不串语
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-i18n-cache-'));
+  const cachePath = path.join(tmpDir, 'bundle-cache.json');
+  try {
+    const sbHashes = new Map();
+    const ppHashes = new Map();
+    for (const lang of ['zh-CN', 'ja', 'tr', 'zh-TW', 'en', 'zh-CN']) {
+      const sbExpr = cdp.buildSidebarStudioExpression(null, null, { cachePath, config: { sidebarStudio: 'on', language: lang } });
+      const sbHash = (sbExpr.match(/const sidebarHash = "([^"]+)"/) || [])[1] || '';
+      assert.ok(sbHash, `Ch3 (${lang}) must emit sidebarHash`);
+      assert.ok(sbExpr.includes(`l:${JSON.stringify(lang)}`) || sbExpr.includes(`l:"${lang}"`), `Ch3 (${lang}) must embed target lang slice`);
+      if (sbHashes.has(lang)) {
+        assert.equal(sbHash, sbHashes.get(lang), `Ch3 (${lang}) repeat build must stay deterministic`);
+      } else {
+        for (const [otherLang, otherHash] of sbHashes.entries()) {
+          assert.notEqual(sbHash, otherHash, `Ch3 (${lang}) must not collide with cached ${otherLang}`);
+        }
+        sbHashes.set(lang, sbHash);
+      }
+
+      const ppExpr = cdp.buildPeriodicPickerExpression({ language: lang, periodicModelPicker: 'keyboard3d' }, { cachePath });
+      const ppHash = (ppExpr.match(/const targetHash = "([^"]+)"/) || [])[1] || '';
+      assert.ok(ppHash, `Ch8 3D (${lang}) must emit targetHash`);
+      if (ppHashes.has(lang)) {
+        assert.equal(ppHash, ppHashes.get(lang), `Ch8 3D (${lang}) repeat build must stay deterministic`);
+      } else {
+        for (const [otherLang, otherHash] of ppHashes.entries()) {
+          assert.notEqual(ppHash, otherHash, `Ch8 3D (${lang}) must not collide with cached ${otherLang}`);
+        }
+        ppHashes.set(lang, ppHash);
+      }
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 3) 端到端验证 runBroadcastConfigRefresh：3D 全量已投递状态下热切 language 必须拆旧全量、复位 periodicPickerFullDelivered 并重挂轻桩
+  const stubExpr = cdp.buildPeriodicPickerStubExpression({ periodicModelPicker: 'keyboard3d', language: 'zh-CN' }, { noDiskCache: true });
+  const stubHash = (stubExpr.match(/const targetHash = "([^"]+)"/) || [])[1] || 'stubhash';
+  const prevSig = computeSpecCfgSig(ppSpec, { periodicModelPicker: 'keyboard3d', language: 'zh-CN' }, stubHash);
+  const nextCfg = { ...cdp.DEFAULT_CONFIG, periodicModelPicker: 'keyboard3d', language: 'ja', sidebarStudio: 'off', hostLocalization: 'off' };
+  const evalCalls = [];
+  const entry = {
+    session: {
+      closed: false,
+      evaluate: async (expr) => {
+        evalCalls.push(String(expr || ''));
+        if (String(expr).includes('__agPrismConfigRefresh')) return { ok: true, refreshed: true };
+        return { ok: true, status: 'stub', mode: 'keyboard3d', codeHash: stubHash };
+      },
+      send: async () => ({ identifier: 'script-1' }),
+    },
+    periodicPickerMounted: true,
+    periodicPickerFullDelivered: true,
+    periodicPickerScriptId: 'pp-script-1',
+    lastPeriodicPickerSig: prevSig,
+    lastPeriodicPickerScriptSig: prevSig,
+    channelCircuits: new Map(),
+  };
+  const fakeCdp = {
+    ...cdp,
+    readConfig: () => nextCfg,
+    buildConfigRefreshExpression: () => '(() => ({ ok: true, refreshed: true, __agPrismConfigRefresh: 1 }))()',
+  };
+  const exprMap = new Map([['periodicPicker', stubExpr]]);
+  const orch = {
+    _broadcastPending: false,
+    _broadcastRunning: false,
+    _broadcastWaiters: [],
+    _configSeq: 2,
+    injectExpr: '(() => ({ ok: true }))()',
+    services: { omniServer: null, stopOmniServer: async () => {} },
+    sessionRegistry: {
+      sessions: new Map([['t1', entry]]),
+      runExclusive: async (_e, fn) => fn(),
+    },
+    swarmManager: {
+      syncSwarmSessionsForConfig: async () => {},
+      syncIsolatedHostI18n: async () => ({ ok: true }),
+    },
+    getCdp: () => fakeCdp,
+    getRegisteredChannel: (id) => cdp.findChannel(id),
+    isChannelEnabled: (spec) => spec.id === 'periodicPicker',
+    hasChannelFile: (spec) => spec.id === 'periodicPicker',
+    ensureOmniServer: async () => null,
+    ensureSidebarService: async () => null,
+    getChannelExpr: (id) => exprMap.get(id) || '',
+    setChannelExpr: (id, v) => { exprMap.set(id, v); return v; },
+    buildChannelExpr: (spec) => (spec.id === 'periodicPicker' ? stubExpr : ''),
+    getChannelExprHash: (_spec, expr) => (String(expr).match(/const targetHash = "([^"]+)"/) || [])[1] || '',
+    getChannelCfgSig: (spec, cfg, expr) => computeSpecCfgSig(spec, cfg, (String(expr).match(/const targetHash = "([^"]+)"/) || [])[1] || ''),
+    getChannelCleanupExpression: (spec) => (spec.id === 'periodicPicker' ? cdp.PERIODIC_PICKER_REMOVE_EXPRESSION : ''),
+    invokeRebuildBundle: () => {},
+  };
+
+  await runBroadcastConfigRefresh(orch);
+
+  assert.equal(entry.periodicPickerFullDelivered, false, 'Hot-switching language in keyboard3d must reset periodicPickerFullDelivered');
+  assert.equal(entry.lastPeriodicPickerSig, `keyboard3d:ja:${stubHash}`, 'lastPeriodicPickerSig must update to new language ja');
+  const cleanupCallIdx = evalCalls.findIndex((s) => s.includes('__agPeriodicFullLoaded') && s.includes('__agPeriodicI18n9Loc') && s.includes("status: 'off'"));
+  const stubReevalIdx = evalCalls.findIndex((s, i) => i > cleanupCallIdx && s.includes('__agPrismPeriodicStub'));
+  assert.ok(cleanupCallIdx >= 0, 'Must evaluate Ch8 full cleanup expression before re-arming stub on 3D language hot-switch');
+  assert.ok(stubReevalIdx > cleanupCallIdx, 'Must re-evaluate stub after cleaning up old-locale 3D full bundle');
 });
