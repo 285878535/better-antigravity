@@ -477,9 +477,17 @@ async function main() {
   await runDaemon(cdp, cli.port);
 }
 
+const resolveRealOrAbs = (p) => {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+
 const isEntryCli =
   process.argv[1] &&
-  path.resolve(process.argv[1]).toLowerCase() === path.resolve(__filename).toLowerCase();
+  resolveRealOrAbs(process.argv[1]).toLowerCase() === resolveRealOrAbs(__filename).toLowerCase();
 
 if (isEntryCli) {
   main().catch((err) => {

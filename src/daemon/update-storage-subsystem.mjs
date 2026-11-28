@@ -448,7 +448,8 @@ export class UpdateStorageSubsystem {
           ? path.dirname(entryScript)
           : undefined);
     const spawnArgs = [...execArgv, ...scriptAndArgs];
-    const isElectronHost = ELECTRON_HOST_BIN_RE.test(path.basename(String(execPath || '')));
+    const execBaseName = String(execPath || '').split(/[\\/]/).pop() || '';
+    const isElectronHost = ELECTRON_HOST_BIN_RE.test(execBaseName);
     const spawnEnv =
       hooks?.env && typeof hooks.env === 'object'
         ? hooks.env
