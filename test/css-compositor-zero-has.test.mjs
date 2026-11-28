@@ -728,3 +728,92 @@ test('Sidebar status-loading-spinner rotation regression: explicit 0% rotate(0de
     `status-loading-spinner dot must keep smooth ease-in-out pulse animation: ${dotRule[2]}`
   );
 });
+
+test('PR #183 lite: sidebar background running rows drop row wash & left bar while selected running rows keep dark/light highlight and spinner stays alive', () => {
+  assert.equal(styleCss.includes(':has('), false, 'style.css must contain 0 :has()');
+  assert.equal(styleCss.includes('ag-cs-row-breathe'), false, 'style.css must not introduce ag-cs-row-breathe keyframe');
+  for (const [, body] of styleCss.matchAll(/@keyframes\s+[\w-]+\s*\{([^}]*(?:\{[^}]*\}[^}]*)*)\}/g)) {
+    assert.equal(/box-shadow\s*:/.test(body), false, `no @keyframes may animate non-composited box-shadow: ${body}`);
+  }
+
+  // Keep #101 ignore-rm guard & default-mode live win-blur behavior intact
+  assert.ok(styleCss.includes(':root:not([data-ag-cs-ignore-rm="1"])'), 'reduced-motion rule must preserve #101 :root:not([data-ag-cs-ignore-rm="1"]) guard');
+  assert.ok(
+    styleCss.includes('html[data-ag-cs-style]:is([data-ag-cs-win-blur="1"],[data-ag-pp-open="1"]):is([data-ag-cs-perf-mode="performance"],[data-ag-cs-perf-mode="eco"])'),
+    'win-blur pause must stay strictly scoped to performance/eco so default mode keeps running indicators alive'
+  );
+
+  const flatRules = [...flatStyleCss.matchAll(/([^{}]+)\{([^{}]+)\}/g)];
+  const splitTopSels = (s) => {
+    const out = [];
+    let p = 0;
+    let b = 0;
+    let st = 0;
+    for (let i = 0; i < s.length; i += 1) {
+      const ch = s[i];
+      if (ch === '(') p += 1;
+      else if (ch === ')') p = Math.max(0, p - 1);
+      else if (ch === '[') b += 1;
+      else if (ch === ']') b = Math.max(0, b - 1);
+      else if (ch === ',' && p === 0 && b === 0) {
+        out.push(s.slice(st, i).trim());
+        st = i + 1;
+      }
+    }
+    out.push(s.slice(st).trim());
+    return out.filter(Boolean);
+  };
+  const isSidebarRowSel = (sel) => sel.includes('conversation-row-sidebar') || sel.includes('agy-sidebar-row');
+  const isRunningRule = (rule) =>
+    splitTopSels(rule[1]).some((sel) => isSidebarRowSel(sel) && sel.includes('[data-ag-cs-row-running="1"]'));
+
+  // 1) Unselected background running rows must NOT receive background-image wash or left ::before/::after/border-left bar
+  const unselectedRunningRules = flatRules.filter(
+    (rule) =>
+      isRunningRule(rule) &&
+      splitTopSels(rule[1]).some((sel) => isSidebarRowSel(sel) && sel.includes('[data-ag-cs-row-running="1"]') && !sel.includes('[data-selected="true"]'))
+  );
+  assert.ok(unselectedRunningRules.length > 0, 'flattened CSS must retain foreground running row text clarity rules');
+  for (const [fullRule, sel, body] of unselectedRunningRules) {
+    // Exclude motion/reduced-motion animation:none rules; inspect visual paint rules only
+    if (/animation\s*:\s*none|animation-play-state\s*:\s*paused/.test(body)) continue;
+    assert.equal(
+      /background-image\s*:|border-left\s*:/.test(body),
+      false,
+      `unselected background running row rule must not apply gradient wash or border-left (${sel}): ${fullRule}`
+    );
+    assert.equal(
+      splitTopSels(sel).some((p) => isSidebarRowSel(p) && p.includes('[data-ag-cs-row-running="1"]') && !p.includes('[data-selected="true"]') && /::(?:before|after)/.test(p)),
+      false,
+      `unselected background running row must not get ::before/::after bar (${sel}): ${fullRule}`
+    );
+  }
+
+  // 2) Selected running rows preserve dark & light gradient wash, highlight border, and left --_rb bar
+  const darkSelectedRun = flatRules.find(
+    ([, sel, body]) =>
+      sel.trim() === 'html[data-ag-cs-style][data-ag-cs-sidebar="on"] :is([data-testid="conversation-row-sidebar"],.agy-sidebar-row)[data-ag-cs-row-running="1"][data-selected="true"]' &&
+      body.includes('var(--ag-cs-run-wash)')
+  );
+  assert.ok(darkSelectedRun, 'dark/base selected running row must retain radial-gradient + var(--ag-cs-run-wash) and highlight box-shadow');
+  assert.ok(darkSelectedRun[2].includes('radial-gradient(58% 130% at 0% 50%') && darkSelectedRun[2].includes('box-shadow:inset 0 1px 0 rgba(255,255,255,.18)'), darkSelectedRun[0]);
+
+  const darkSelectedRunBar = flatRules.find(
+    ([, sel]) =>
+      sel.trim() === 'html[data-ag-cs-style][data-ag-cs-sidebar="on"] :is([data-testid="conversation-row-sidebar"],.agy-sidebar-row)[data-ag-cs-row-running="1"][data-selected="true"]::before'
+  );
+  assert.ok(darkSelectedRunBar, 'selected running row must retain left ::before rainbow bar');
+  assert.ok(darkSelectedRunBar[2].includes('background:var(--_rb)'), darkSelectedRunBar[0]);
+
+  const lightSelectedRun = flatRules.find(
+    ([, sel, body]) =>
+      sel.trim() === 'html[data-ag-cs-style][data-ag-cs-theme="light"] :is([data-testid="conversation-row-sidebar"],.agy-sidebar-row)[data-selected="true"][data-ag-cs-row-running="1"]' &&
+      body.includes('var(--ag-cs-run-wash)')
+  );
+  assert.ok(lightSelectedRun, 'light selected running row must retain radial-gradient + var(--ag-cs-run-wash) and highlight box-shadow');
+  assert.ok(lightSelectedRun[2].includes('radial-gradient(54% 130% at 0% 50%') && lightSelectedRun[2].includes('box-shadow:inset 0 1px 0 #FFF'), lightSelectedRun[0]);
+
+  // 3) Spinner animations remain intact for background & selected running rows
+  const spinnerBefore = flatRules.find(([, sel]) => sel.trim() === 'html[data-ag-cs-style] [data-testid="status-loading-spinner"]::before');
+  assert.ok(spinnerBefore && spinnerBefore[2].includes('animation:ag-cs-orbit-spin 2.4s linear infinite'), 'status-loading-spinner::before must keep active spin animation');
+});
