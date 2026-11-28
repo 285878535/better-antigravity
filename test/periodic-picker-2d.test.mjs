@@ -221,6 +221,11 @@ function createDomSandbox({ width = 1024, height = 800, lang = 'en' } = {}) {
       removeAttribute(k) {
         attrs.delete(k);
         if (k === 'disabled') el.disabled = false;
+        if (el === docRef.documentElement) {
+          for (const obs of activeObservers) {
+            if (obs.target === el) obs.cb([{ attributeName: k }]);
+          }
+        }
       },
       appendChild(c) {
         if (c.parentNode) c.parentNode.removeChild(c);
@@ -410,7 +415,19 @@ function createDomSandbox({ width = 1024, height = 800, lang = 'en' } = {}) {
     cancelAnimationFrame(id) { rafs.delete(id); },
     addEventListener(t, fn, cap) { winBus.add(t, fn, Boolean(cap)); },
     removeEventListener(t, fn, cap) { winBus.remove(t, fn, Boolean(cap)); },
-    matchMedia: () => ({ matches: false }),
+    matchMedia(query) {
+      return {
+        matches: Boolean(win._reducedMotion && String(query || '').includes('prefers-reduced-motion')),
+        addEventListener(t, fn) { if (t === 'change') win._rmListeners.add(fn); },
+        removeEventListener(t, fn) { if (t === 'change') win._rmListeners.delete(fn); },
+      };
+    },
+    _reducedMotion: false,
+    _rmListeners: new Set(),
+    setReducedMotion(val) {
+      win._reducedMotion = Boolean(val);
+      for (const fn of [...win._rmListeners]) fn({ matches: win._reducedMotion });
+    },
     getComputedStyle: () => ({ backgroundColor: 'rgb(13, 15, 20)', borderRadius: '6px' }),
     MutationObserver: class {
       constructor(cb) { this.cb = cb; this.target = null; }
@@ -830,4 +847,200 @@ test('Native click replay strictly dispatches Event instances (rejects plain obj
   assert.equal(sb.timers.size, 0, 'Must clear all timers');
   assert.equal(sb.intervals.size, 0, 'Must clear all intervals');
   assert.equal(sb.activeObservers.size, 0, 'Must disconnect all observers');
+});
+
+test('4-Tier motion linkage (off/subtle/standard/ultra), perf-mode cap, prefers-reduced-motion & ignore-rm live hot-update, ultra spotlight/neighbors/ripple cleanup & 0-rAF idle', () => {
+  const sb = createDomSandbox({ lang: 'zh-CN' });
+  attachMockHost(sb.win, sb.triggerBtn);
+  sb.doc.documentElement.setAttribute('data-ag-cs-motion', 'ultra');
+  const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+  ctrl.open(sb.triggerBtn);
+
+  const rootEl = sb.doc.getElementById('ag-prism-periodic-picker-root');
+  assert.equal(rootEl.getAttribute('data-motion'), 'ultra');
+  assert.equal(rootEl.getAttribute('data-enter'), '1', 'Ultra open must arm enter veil/stagger');
+  sb.advance(280);
+  assert.equal(rootEl.hasAttribute('data-enter'), false, 'Enter veil must settle and clear within 260ms');
+
+  /* Ultra hover on 44Ru (row 5, col 8) illuminates 4 orthogonal (data-near="1") + 4 diagonal (data-near="2") blind neighbors */
+  const ruCell = rootEl.querySelector('[data-z="44"]');
+  const gridEl = rootEl.querySelector('.ag-pp2d-grid');
+  ruCell.dispatchEvent(new sb.PointerEvent('pointerenter', { bubbles: false, clientX: 180, clientY: 700 }));
+  assert.equal(rootEl.querySelectorAll('.ag-pp2d-cell[data-near="1"]').length, 4);
+  assert.equal(rootEl.querySelectorAll('.ag-pp2d-cell[data-near="2"]').length, 4);
+
+  /* Pointer move coalesces spotlight into a single rAF that stops immediately once flushed */
+  gridEl.dispatchEvent(new sb.PointerEvent('pointerenter', { bubbles: false, clientX: 180, clientY: 700 }));
+  gridEl.dispatchEvent(new sb.PointerEvent('pointermove', { bubbles: false, clientX: 192, clientY: 702 }));
+  assert.equal(sb.rafs.size, 1, 'Spotlight move must coalesce into at most 1 pending rAF');
+  for (const [id, fn] of [...sb.rafs.entries()]) { sb.rafs.delete(id); fn(sb.getNow()); }
+  assert.equal(sb.rafs.size, 0, 'Spotlight rAF must NOT reschedule itself when mouse stops (0fps idle)');
+  const spotEl = rootEl.querySelector('.ag-pp2d-spot');
+  assert.equal(spotEl.style['--p2-spot-op'], '1');
+
+  /* Leave grid clears neighbors & hides spotlight immediately */
+  gridEl.dispatchEvent(new sb.PointerEvent('pointerleave', { bubbles: false }));
+  assert.equal(rootEl.querySelectorAll('.ag-pp2d-cell[data-near]').length, 0);
+  assert.equal(spotEl.style['--p2-spot-op'], '0');
+
+  /* Clicking 10Ne in ultra triggers ripple + sheen + top beam + well swap, all auto-cleaned <= 350ms */
+  const neCell = rootEl.querySelector('[data-z="10"]');
+  neCell.click();
+  assert.ok(neCell.querySelector('.ag-pp2d-ripple'), 'Ultra switch must spawn single-shot monochrome ripple');
+  assert.equal(neCell.classList.contains('is-sheen'), true);
+  assert.equal(neCell.classList.contains('is-press'), true);
+  assert.equal(rootEl.getAttribute('data-active-z'), '10');
+  sb.advance(360);
+  assert.equal(neCell.querySelector('.ag-pp2d-ripple'), null, 'Ripple DOM must clean up after <= 330ms');
+  assert.equal(neCell.classList.contains('is-sheen'), false);
+  assert.equal(neCell.classList.contains('is-press'), false);
+  assert.equal(sb.rafs.size, 0);
+
+  /* Live hot-update: performance/eco caps ultra -> subtle and clears ultra FX */
+  ruCell.dispatchEvent(new sb.PointerEvent('pointerenter', { bubbles: false }));
+  assert.equal(rootEl.querySelectorAll('.ag-pp2d-cell[data-near]').length, 8);
+  sb.doc.documentElement.setAttribute('data-ag-cs-perf-mode', 'performance');
+  assert.equal(rootEl.getAttribute('data-motion'), 'subtle');
+  assert.equal(rootEl.querySelectorAll('.ag-pp2d-cell[data-near]').length, 0, 'Downgrading from ultra must clear neighbor halos');
+  sb.doc.documentElement.setAttribute('data-ag-cs-perf-mode', 'eco');
+  assert.equal(rootEl.getAttribute('data-motion'), 'subtle');
+  sb.doc.documentElement.setAttribute('data-ag-cs-perf-mode', 'balanced');
+  assert.equal(rootEl.getAttribute('data-motion'), 'ultra');
+
+  /* System prefers-reduced-motion forces off unless data-ag-cs-ignore-rm="1" */
+  sb.win.setReducedMotion(true);
+  assert.equal(rootEl.getAttribute('data-motion'), 'off');
+  sb.doc.documentElement.setAttribute('data-ag-cs-ignore-rm', '1');
+  assert.equal(rootEl.getAttribute('data-motion'), 'ultra');
+  sb.doc.documentElement.removeAttribute('data-ag-cs-ignore-rm');
+  assert.equal(rootEl.getAttribute('data-motion'), 'off');
+  sb.win.setReducedMotion(false);
+
+  /* Direct motion attribute transitions: standard -> subtle -> off */
+  sb.doc.documentElement.setAttribute('data-ag-cs-motion', 'standard');
+  assert.equal(rootEl.getAttribute('data-motion'), 'standard');
+  sb.doc.documentElement.setAttribute('data-ag-cs-motion', 'subtle');
+  assert.equal(rootEl.getAttribute('data-motion'), 'subtle');
+  rootEl.querySelector('[data-z="6"]').click();
+  assert.equal(rootEl.querySelector('.ag-pp2d-ripple'), null, 'Subtle tier must never spawn ripples');
+  sb.doc.documentElement.setAttribute('data-ag-cs-motion', 'off');
+  assert.equal(rootEl.getAttribute('data-motion'), 'off');
+
+  ctrl.destroy();
+  assert.equal(sb.timers.size, 0);
+  assert.equal(sb.rafs.size, 0);
+  assert.equal(sb.win._rmListeners.size, 0, 'Must clean up matchMedia change listener on destroy');
+});
+
+test('Cold-start zero-prewarm first click on trigger text: mid-click handoff never swallows mousedown, auto-opens native dropdown & .ces-ag-section, and never dismisses already-opened native menu', async () => {
+  /* Scenario A: Stub receives pointerdown -> full 2D loads BEFORE mousedown -> mousedown & click pass straight through */
+  {
+    const sb = createDomSandbox({ lang: 'zh-CN' });
+    const { setIsOpenCalls } = attachMockHost(sb.win, sb.triggerBtn);
+    const stubSrc = fs.readFileSync(path.join(PP_DIR, 'periodic-picker-stub.js'), 'utf8');
+    const rpcLog = [];
+    sb.win.__agPrismSetting = (p) => rpcLog.push(p);
+    delete sb.win.__agPeriodicFullLoaded;
+    delete sb.win.__agPrismPeriodicPicker;
+    vm.runInNewContext(stubSrc, sb.win, { filename: 'periodic-picker-stub.js' });
+    const stub = sb.win.__agPrismPeriodicStubFactory.mountPeriodicPickerStub({ root: sb.win, doc: sb.doc });
+    assert.equal(stub.getStatus().status, 'stub');
+
+    const nativeHits = [];
+    sb.triggerBtn.addEventListener('mousedown', (e) => nativeHits.push({ type: e.type, prevented: e.defaultPrevented }));
+    sb.triggerBtn.addEventListener('click', (e) => {
+      nativeHits.push({ type: e.type, prevented: e.defaultPrevented });
+      /* Host opens native model-selector-panel with effort slider .ces-ag-section */
+      const panel = sb.doc.createElement('div');
+      panel.setAttribute('data-testid', 'model-selector-panel');
+      const slider = sb.doc.createElement('div');
+      slider.className = 'ces-ag-section';
+      panel.appendChild(slider);
+      sb.doc.body.appendChild(panel);
+    });
+
+    /* User clicks text area (not mini badge) on cold start */
+    sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 165, clientY: 690 }));
+    assert.ok(rpcLog.some((x) => x.includes('request-periodic-picker')), 'Cold-start click must still request full 2D load');
+
+    /* Full 2D bundle lands mid-click right before mousedown! */
+    stub.destroy(true);
+    const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+
+    const mdEv = new sb.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, clientX: 165, clientY: 690 });
+    sb.triggerBtn.dispatchEvent(mdEv);
+    assert.equal(mdEv.defaultPrevented, false, 'Mid-click cold-start handoff must NEVER swallow native mousedown');
+    assert.equal(mdEv.propagationStopped, false, 'Mid-click cold-start handoff must NEVER stopPropagation on native mousedown');
+
+    sb.advance(55);
+    sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, clientX: 165, clientY: 690 }));
+    sb.triggerBtn.dispatchEvent(new sb.MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0, clientX: 165, clientY: 690 }));
+    sb.triggerBtn.dispatchEvent(new sb.MouseEvent('click', { bubbles: true, cancelable: true, button: 0, clientX: 165, clientY: 690 }));
+    sb.advance(60);
+    await Promise.resolve();
+
+    assert.equal(ctrl.isOpen(), false, 'Short click on text area must not open 2D picker');
+    assert.deepEqual(nativeHits.map((h) => h.type), ['mousedown', 'click'], 'Native mousedown + click must pass through intact');
+    const nativePanel = sb.doc.querySelector('[data-testid="model-selector-panel"]');
+    assert.ok(nativePanel && nativePanel.querySelector('.ces-ag-section'), 'Native panel and .ces-ag-section effort slider must be open');
+    assert.deepEqual(setIsOpenCalls, [], 'Must not double-toggle when native panel already opened');
+    ctrl.destroy();
+  }
+
+  /* Scenario B: Mid-click handoff where host lost native click -> 85ms fallback replays Event + setIsOpen(true) (never prematurely at 40ms) */
+  {
+    const sb = createDomSandbox({ lang: 'en' });
+    const { setIsOpenCalls } = attachMockHost(sb.win, sb.triggerBtn);
+    sb.win.__agPeriodicPendingOpen = { trigger: sb.triggerBtn, pointerDownAt: sb.getNow() - 20, autoOpen: true, releasedEarly: false };
+    const replayedTypes = [];
+    sb.triggerBtn.addEventListener('click', (e) => replayedTypes.push(e.type));
+    const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+
+    sb.advance(45);
+    sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, clientX: 170, clientY: 690 }));
+    sb.advance(40);
+    assert.equal(replayedTypes.length, 0, 'Must wait full 85ms guard before fallback to avoid double-toggling slow React 19 Portal');
+    sb.advance(50);
+    await Promise.resolve();
+
+    assert.equal(ctrl.isOpen(), false, 'Cold-start short click must never open 2D picker');
+    assert.equal(replayedTypes.includes('click'), true, '85ms fallback must replay real click Event when native menu did not open');
+    assert.deepEqual(setIsOpenCalls, [true], 'Must invoke setIsOpen(true) fallback to guarantee native dropdown + effort slider opens');
+    ctrl.destroy();
+  }
+
+  /* Scenario B2: Slow-frame React 19 Portal opens at 55ms -> 85ms fallback sees menu open and skips replay (0 double-close) */
+  {
+    const sb = createDomSandbox({ lang: 'en' });
+    const { setIsOpenCalls } = attachMockHost(sb.win, sb.triggerBtn);
+    sb.win.__agPeriodicPendingOpen = { trigger: sb.triggerBtn, pointerDownAt: sb.getNow() - 20, autoOpen: true, releasedEarly: false };
+    const replayedTypes = [];
+    sb.triggerBtn.addEventListener('click', (e) => replayedTypes.push(e.type));
+    const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+
+    sb.advance(45);
+    sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, clientX: 170, clientY: 690 }));
+    sb.advance(55);
+    sb.triggerBtn.setAttribute('aria-expanded', 'true');
+    sb.advance(40);
+    await Promise.resolve();
+
+    assert.equal(ctrl.isOpen(), false);
+    assert.deepEqual(replayedTypes, [], 'Must NOT replay click when slow-frame native menu opened before 85ms');
+    assert.deepEqual(setIsOpenCalls, [], 'Must NOT call setIsOpen when native menu already opened');
+    ctrl.destroy();
+  }
+
+  /* Scenario C: Cold-start short click finishes BEFORE full 2D loads (releasedEarly=true) -> keeps native menu untouched */
+  {
+    const sb = createDomSandbox({ lang: 'en' });
+    const { setIsOpenCalls } = attachMockHost(sb.win, sb.triggerBtn);
+    sb.triggerBtn.setAttribute('aria-expanded', 'true');
+    sb.win.__agPeriodicPendingOpen = { trigger: sb.triggerBtn, pointerDownAt: sb.getNow() - 90, releasedAt: sb.getNow() - 35, autoOpen: false, releasedEarly: true };
+    const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+    sb.advance(300);
+    assert.equal(ctrl.isOpen(), false);
+    assert.deepEqual(setIsOpenCalls, [], 'Must not disturb native menu opened during stub phase');
+    ctrl.destroy();
+  }
 });
