@@ -15,6 +15,8 @@
   var R = '#' + ROOT_ID, P = R + ' .ag-pp2d-', C = P + 'cell', A = C + '.is-avail';
   var N = R + '[data-compact="narrow"] .ag-pp2d-', X = R + '[data-compact="xs"] .ag-pp2d-';
   var S = R + '[data-short-viewport="1"] .ag-pp2d-';
+  var M_EL = ':is(.ag-pp2d-shell,.ag-pp2d-veil,.ag-pp2d-spot,.ag-pp2d-well,.ag-pp2d-effort-cursor,.ag-pp2d-effort-btn,.ag-pp2d-cell,.ag-pp2d-num,.ag-pp2d-ripple,.ag-pp2d-aux-btn,.ag-pp2d-close-btn)';
+  function noAnim(pre) { return pre + ' ' + M_EL + ',' + pre + ' .ag-pp2d-veil::before,' + pre + ' .ag-pp2d-cell::before,' + pre + ' .ag-pp2d-cell::after'; }
 
   function M(t, sel) { return R + '[data-motion="' + t + '"]' + (sel || ''); }
   function elDef(k, fg, pr, s1, s2, sb, gl, rgb) {
@@ -91,10 +93,11 @@
     '--p2-cur-dur:150ms;--p2-cur-ease:cubic-bezier(0.2,0,0,1);--p2-cell-dur:120ms;--p2-swap-dur:130ms;',
     'transition:grid-template-rows var(--p2-open-dur) var(--p2-open-ease),padding var(--p2-open-dur) var(--p2-open-ease);}',
     R + '[data-open="1"]{grid-template-rows:1fr;padding:5px 10px 6px;}',
+    '@starting-style{' + R + '[data-open="1"]{grid-template-rows:0fr;padding:0 10px;}' + R + '[data-open="1"] .ag-pp2d-shell{opacity:0;transform:translateY(-9px) scale(0.993);}}',
     R + '[data-closing="1"]{grid-template-rows:0fr;padding:0 10px;pointer-events:none;transition-duration:var(--p2-close-dur);transition-timing-function:var(--p2-close-ease);}',
     P + 'drawer{min-height:0;width:100%;overflow:hidden;display:flex;justify-content:center;align-items:stretch;}',
     M('off') + '{--p2-open-dur:0ms;--p2-close-dur:0ms;--p2-cur-dur:0ms;--p2-cell-dur:0ms;--p2-swap-dur:0ms;transition:none !important;}',
-    M('off', ' *') + '{transition:none !important;animation:none !important;}',
+    noAnim(M('off')) + '{transition:none !important;animation:none !important;}',
     M('off', ' .ag-pp2d-shell') + '{transform:none !important;}',
     M('off', ' :is(.ag-pp2d-spot,.ag-pp2d-veil,.ag-pp2d-ripple)') + '{display:none !important;}',
     M('subtle') + '{--p2-open-dur:130ms;--p2-close-dur:110ms;--p2-open-ease:ease-out;--p2-close-ease:ease-in;--p2-cur-dur:120ms;--p2-cur-ease:ease-out;--p2-cell-dur:100ms;}',
@@ -235,8 +238,8 @@
     '.ag-pp-mk-z:empty{display:none;}',
     '.ag-pp-mk-sym{position:relative;font-size:9.5px;font-weight:600;line-height:1;letter-spacing:0.015em;}',
     'html[data-ag-pp-holding="1"] [role="tooltip"],html[data-ag-pp-open="1"] [role="tooltip"]{opacity:0 !important;visibility:hidden !important;pointer-events:none !important;}',
-    'html[data-ag-cs-motion="off"] ' + R + ',html[data-ag-cs-motion="off"] ' + R + ' *{transition:none !important;animation:none !important;}',
-    '@media (prefers-reduced-motion:reduce){:root:not([data-ag-cs-ignore-rm="1"]) ' + R + ',:root:not([data-ag-cs-ignore-rm="1"]) ' + R + ' *{transition:none !important;animation:none !important;}}',
+    'html[data-ag-cs-motion="off"] ' + R + ',' + noAnim('html[data-ag-cs-motion="off"] ' + R) + '{transition:none !important;animation:none !important;}',
+    '@media (prefers-reduced-motion:reduce){:root:not([data-ag-cs-ignore-rm="1"]) ' + R + ',' + noAnim(':root:not([data-ag-cs-ignore-rm="1"]) ' + R) + '{transition:none !important;animation:none !important;}}',
   ].join('\n');
 
   function buildPicker2dCss() { return PICKER_2D_CSS; }
@@ -370,42 +373,12 @@
 
   function isReducedMotion(doc, rt) { return resolveEffectiveMotion(doc, rt) === 'off'; }
 
-  function resolveHoldRingStops(p) {
-    if (p.accent === 'cobalt') return { track: p.isLight ? 'rgba(63,102,133,0.20)' : 'rgba(81,125,159,0.24)', stops: [['0%', '#3F6685'], ['100%', '#7DA4C4']] };
-    if (p.accent === 'iris') return { track: p.isLight ? 'rgba(66,86,139,0.20)' : 'rgba(130,148,204,0.24)', stops: [['0%', '#42568B'], ['100%', '#8B9FD4']] };
-    if (p.accent === 'amber') return { track: p.isLight ? 'rgba(180,108,42,0.22)' : 'rgba(214,162,84,0.24)', stops: [['0%', '#B46928'], ['100%', '#E0B06A']] };
-    if (p.accent === 'mono') return { track: p.isLight ? 'rgba(35,38,44,0.18)' : 'rgba(212,215,224,0.20)', stops: p.isLight ? [['0%', '#23262C'], ['100%', '#525866']] : [['0%', '#F2F4F8'], ['100%', '#8E96A4']] };
-    return { track: p.isLight ? 'rgba(51,65,85,0.18)' : 'rgba(226,232,240,0.22)', stops: [['0%', '#7DD3FC'], ['48%', '#3B82F6'], ['100%', '#8B5CF6']] };
-  }
-
-  function spawnHoldRing(doc, rt, btn, reqRaf, holdOpenDelayMs, holdRingDelayMs) {
-    if (!doc || !doc.body || !btn || typeof btn.getBoundingClientRect !== 'function') return null;
-    var rect = btn.getBoundingClientRect();
-    if (!rect || rect.width <= 0 || rect.height <= 0) return null;
-    var spec = resolveHoldRingStops(resolvePrismThemeProfile(doc, rt));
-    var pad = 3, w = Math.round(rect.width + pad * 2), h = Math.round(rect.height + pad * 2), r = Math.min(Math.round(h / 2), 10);
-    var wrap = markPeriodicOwnedRoot(mkEl(doc, 'div', 'ag-pp-hold-ring'));
-    setStyleVar(wrap, 'left', Math.round(rect.left - pad) + 'px'); setStyleVar(wrap, 'top', Math.round(rect.top - pad) + 'px');
-    setStyleVar(wrap, 'width', w + 'px'); setStyleVar(wrap, 'height', h + 'px');
-    var perim = Math.max(40, Math.round(2 * (w + h)));
-    var svg = mkSvg(doc, 'svg', { viewBox: '0 0 ' + w + ' ' + h, fill: 'none' }), defs = mkSvg(doc, 'defs');
-    var grad = mkSvg(doc, 'linearGradient', { id: 'ag-pp-ring-grad', x1: '0%', y1: '0%', x2: '100%', y2: '100%' });
-    for (var i = 0; i < spec.stops.length; i += 1) grad.appendChild(mkSvg(doc, 'stop', { offset: spec.stops[i][0], 'stop-color': spec.stops[i][1] }));
-    defs.appendChild(grad); svg.appendChild(defs);
-    svg.appendChild(mkSvg(doc, 'rect', { x: '1', y: '1', width: String(Math.max(2, w - 2)), height: String(Math.max(2, h - 2)), rx: String(r), ry: String(r), stroke: spec.track, 'stroke-width': '2' }));
-    var prog = mkSvg(doc, 'rect', { x: '1', y: '1', width: String(Math.max(2, w - 2)), height: String(Math.max(2, h - 2)), rx: String(r), ry: String(r), stroke: 'url(#ag-pp-ring-grad)', 'stroke-width': '2.2', 'stroke-linecap': 'round', 'stroke-dasharray': String(perim), 'stroke-dashoffset': String(perim) });
-    svg.appendChild(prog); wrap.appendChild(svg); doc.body.appendChild(wrap);
-    var remainMs = Math.max(80, (Number(holdOpenDelayMs) || 420) - (Number(holdRingDelayMs) || 110));
-    var raf = reqRaf ? reqRaf(function () { setStyleVar(prog, 'transition', 'stroke-dashoffset ' + remainMs + 'ms linear'); prog.setAttribute('stroke-dashoffset', '0'); }) : 0;
-    return { el: wrap, raf: raf };
-  }
-
   return {
     STYLE_ID: STYLE_ID, ROOT_ID: ROOT_ID, ROOT_MARKER_ATTR: ROOT_MARKER_ATTR, PICKER_2D_CSS: PICKER_2D_CSS,
     buildPicker2dCss: buildPicker2dCss, safeRemove: safeRemove, setStyleVar: setStyleVar, mkEl: mkEl, mkSvg: mkSvg,
     markPeriodicOwnedRoot: markPeriodicOwnedRoot, ensureStyles: ensureStyles, cleanupUiResiduals: cleanupUiResiduals,
     invalidateComputedThemeCache: invalidateComputedThemeCache, detectLightDarkMode: detectLightDarkMode,
     resolvePrismThemeProfile: resolvePrismThemeProfile, resolveEffectiveMotion: resolveEffectiveMotion,
-    isReducedMotion: isReducedMotion, resolveHoldRingStops: resolveHoldRingStops, spawnHoldRing: spawnHoldRing,
+    isReducedMotion: isReducedMotion,
   };
 });

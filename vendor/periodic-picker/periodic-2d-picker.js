@@ -1,5 +1,5 @@
 // Obsidian Prism - Standard 2D Periodic Model Picker Controller (v4)
-// Pure DOM engine: 0 WebGL2, 0 self-owned Canvas, 0 continuous rAF, paired 0fr<->1fr drawer motion & mid-close revive
+// Adapted from RMvdesi/prism-periodic-console (GPL-3.0); pure DOM: 0 WebGL2, 0 Canvas, 0 continuous rAF
 (function (root, factory) {
   var api = factory();
   if (typeof module === 'object' && module && typeof module.exports === 'object') module.exports = api;
@@ -11,7 +11,6 @@
 
   var HOLD_RING_MS = 110, HOLD_OPEN_MS = 420, HOLD_DRIFT_SQ = 144;
   var SUP_CLICK_MS = 650, SUP_TRAIL_MS = 260, SHORT_VP_H = 360, NARROW_W = 620, XS_W = 480, LOCK_GUARD_MS = 280;
-  var MENU_SEL = '[data-testid="model-selector-panel"],[role="menu"],[data-radix-popper-content-wrapper],[data-radix-menu-content]';
   var THEME_ATTRS = ['data-ag-cs-palette', 'data-ag-cs-theme', 'data-theme', 'data-ag-cs-light-preset', 'data-ag-cs-accent', 'data-ag-cs-corners', 'data-ag-cs-motion', 'data-ag-cs-perf-mode', 'data-ag-cs-ignore-rm', 'data-ag-cs-lang', 'class'];
 
   function resolveSibling(rt, key, reqPath) {
@@ -23,82 +22,10 @@
 
   var defCat = resolveSibling(null, '__agPeriodicModelCatalog', './model-catalog.js') || {};
   var defBr = resolveSibling(null, '__agPeriodicHostBridge', './host-bridge.js') || {};
+  var defOrch = resolveSibling(null, '__agPeriodicOrchLiveBadge', './orch-live-badge.js');
   var defSty = resolveSibling(null, '__agPeriodic2dStyle', './periodic-2d-style.js') || {};
   var defView = resolveSibling(null, '__agPeriodic2dView', './periodic-2d-view.js') || {};
-
-  function isFn(v) { return typeof v === 'function'; }
-  function normTarget(n) { return n && n.nodeType === 3 ? n.parentNode : n; }
-  function stopEv(ev) {
-    if (!ev) return;
-    if (isFn(ev.preventDefault)) ev.preventDefault();
-    if (isFn(ev.stopPropagation)) ev.stopPropagation();
-    if (isFn(ev.stopImmediatePropagation)) ev.stopImmediatePropagation();
-  }
-  function isConn(docRef, n) {
-    if (!n || typeof n !== 'object' || n.isConnected === false) return false;
-    if (n.parentNode) {
-      for (var c = n, g = 0; c && g < 64; c = c.parentNode, g += 1) {
-        if (c.isConnected === false) return false;
-        if (docRef && (c === docRef || c === docRef.body || c === docRef.documentElement)) return true;
-      }
-      return false;
-    }
-    return n.isConnected === true || Boolean(docRef && (n === docRef || n === docRef.body || n === docRef.documentElement));
-  }
-  function isIn(node, target) {
-    if (!node || !target) return false;
-    try { return node === target || (isFn(node.contains) && Boolean(node.contains(target))); } catch (e) { return false; }
-  }
-  function isEditable(ev, docRef, ownRoot) {
-    var chk = function (n) {
-      if (!n || typeof n !== 'object' || (ownRoot && isIn(ownRoot, n))) return false;
-      var tag = typeof n.tagName === 'string' ? n.tagName.toUpperCase() : '';
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || n.isContentEditable === true) return true;
-      if (isFn(n.getAttribute)) {
-        var ce = n.getAttribute('contenteditable'), r = n.getAttribute('role');
-        if (ce === '' || ce === 'true' || ce === 'plaintext-only' || r === 'textbox' || r === 'searchbox' || r === 'combobox') return true;
-      }
-      var anc = isFn(n.closest) && n.closest('input,textarea,select,[contenteditable="true"],[contenteditable=""],[role="textbox"]');
-      return Boolean(anc && (!ownRoot || !isIn(ownRoot, anc)));
-    };
-    return chk(ev && ev.target) || Boolean(docRef && chk(docRef.activeElement));
-  }
-
-  function mkSynthEvent(doc, rt, kind, type, init) {
-    var w = (doc && doc.defaultView) || rt || (typeof globalThis !== 'undefined' ? globalThis : null);
-    var Ctor = (kind === 'pointer' && w && isFn(w.PointerEvent) && w.PointerEvent) || (w && isFn(w.MouseEvent) && w.MouseEvent) || (w && isFn(w.Event) && w.Event) || null;
-    if (Ctor) { try { return new Ctor(type, init); } catch (e) {} }
-    return Object.assign({
-      type: type, bubbles: true, cancelable: true, composed: true, defaultPrevented: false, propagationStopped: false, immediatePropagationStopped: false,
-      preventDefault: function () { this.defaultPrevented = true; },
-      stopPropagation: function () { this.propagationStopped = true; },
-      stopImmediatePropagation: function () { this.immediatePropagationStopped = true; this.propagationStopped = true; },
-    }, init);
-  }
-
-  function isNativeMenuOpen(docRef, btn, ownRoot) {
-    try {
-      if (btn && isFn(btn.getAttribute)) {
-        if (btn.getAttribute('aria-expanded') === 'true' || btn.getAttribute('data-state') === 'open') return true;
-        var pop = btn.getAttribute('data-popup-open');
-        if (pop !== null && pop !== 'false') return true;
-      }
-      if (docRef && isFn(docRef.querySelectorAll)) {
-        var ms = docRef.querySelectorAll(MENU_SEL);
-        for (var i = 0; i < ms.length; i += 1) {
-          var m = ms[i];
-          if (!m || (ownRoot && isIn(ownRoot, m))) continue;
-          if (isFn(m.getAttribute) && (m.getAttribute('data-state') === 'closed' || m.getAttribute('aria-hidden') === 'true' || (m.hasAttribute && m.hasAttribute('hidden')))) continue;
-          if (isFn(m.getBoundingClientRect)) {
-            var r = m.getBoundingClientRect();
-            if (r && r.width === 0 && r.height === 0 && !(m.textContent && String(m.textContent).trim())) continue;
-          }
-          return true;
-        }
-      }
-    } catch (e) {}
-    return false;
-  }
+  var defSync = (defView && defView.__sync) || resolveSibling(null, '__agPeriodic2dSync', './periodic-2d-sync.js') || {};
 
   function mountPeriodicPicker(options) {
     var opts = options && typeof options === 'object' ? options : {};
@@ -106,8 +33,11 @@
     var doc = opts.doc || (rt && rt.document) || (typeof document !== 'undefined' ? document : null);
     var cat = resolveSibling(rt, '__agPeriodicModelCatalog', './model-catalog.js') || defCat;
     var br = resolveSibling(rt, '__agPeriodicHostBridge', './host-bridge.js') || defBr;
+    var olb = resolveSibling(rt, '__agPeriodicOrchLiveBadge', './orch-live-badge.js') || defOrch;
     var sty = resolveSibling(rt, '__agPeriodic2dStyle', './periodic-2d-style.js') || defSty;
     var vw = resolveSibling(rt, '__agPeriodic2dView', './periodic-2d-view.js') || defView;
+    var sy = (vw && vw.__sync) || resolveSibling(rt, '__agPeriodic2dSync', './periodic-2d-sync.js') || defSync;
+    var isFn = sy.isFn || function (v) { return typeof v === 'function'; };
 
     var SLOT_BY_Z = cat.SLOT_BY_Z || new Map(), EXCL_RE = cat.EXCLUDED_FAMILY_RE || br.EXCLUDED_FAMILY_RE;
     var setT = rt && isFn(rt.setTimeout) ? rt.setTimeout.bind(rt) : setTimeout;
@@ -137,9 +67,11 @@
     var availEls = [], availByZ = new Map(), orchReg = null, orchOn = false;
     var selZ = null, selAux = null, hovZ = null, hovAux = null;
     var effByZ = new Map(), effByAux = new Map(), comZ = null, comAuxBadge = null, telemetry = null;
-    var hold = null, replaying = false, pendLpBtn = null;
+    var hold = null, ringOn = false, replaying = false, pendLpBtn = null;
     var supMs = 0, supBtn = null, trailMs = 0, trailBtn = null;
-    var badgeTm = 0, lockTm = 0, pendOpenOff = null, pendVerifyTm = 0, themeObs = null, rmMql = null, rmHandler = null;
+    var badgeTm = 0, lockTm = 0, resizeRaf = 0, pendOpenOff = null, pendVerifyTm = 0;
+    var themeObs = null, liveModelMgr = null, rmMql = null, rmHandler = null;
+    var cachedW = (rt && Number(rt.innerWidth)) || 1024, cachedH = (rt && Number(rt.innerHeight)) || 800;
     var dLs = [], rLs = [];
 
     function onD(t, fn, cap) { if (doc && doc.addEventListener) { doc.addEventListener(t, fn, Boolean(cap)); dLs.push([t, fn, Boolean(cap)]); } }
@@ -154,13 +86,31 @@
     function syncRim() { try { if (rt && isFn(rt.__agPrismRimSync)) rt.__agPrismRimSync(); } catch (e) {} syncHost(); }
     function curMotionTier() { return isFn(sty.resolveEffectiveMotion) ? sty.resolveEffectiveMotion(doc, rt) : 'standard'; }
     function closeDelayMs(tier) { return tier === 'subtle' ? 120 : tier === 'ultra' ? 210 : 175; }
+    function cancelResizeRaf() { if (resizeRaf && cRaf) cRaf(resizeRaf); resizeRaf = 0; }
     function flushClosing() {
       if (closeTm) { clrT(closeTm); closeTm = 0; }
       if (closingView) { closingView.destroy(); closingView = null; }
     }
+    function readDims(hostNode) {
+      var rw = (rt && Number(rt.innerWidth)) || 1024;
+      var pw = (hostNode && Number(hostNode.clientWidth)) || rw;
+      cachedW = Math.min(rw, pw > 0 ? pw : rw);
+      cachedH = (rt && Number(rt.innerHeight)) || 800;
+    }
+
+    var badgeEnv = {
+      rt: rt, doc: doc, cat: cat, br: br, vw: vw, sty: sty, olb: olb,
+      slotByZ: SLOT_BY_Z, exclRe: EXCL_RE,
+      getComZ: function () { return comZ; },
+      getComAux: function () { return comAuxBadge; },
+      clearComAux: function () { comAuxBadge = null; },
+      isOpen: function () { return Boolean(view && !dead); },
+    };
+
+    function inferOrchBadge(ctx, rawLbl) { return sy.inferOrchBadge(ctx, rawLbl, cat, br, SLOT_BY_Z, comZ); }
 
     function recomputeAvail() {
-      var reg = orchReg || vw.buildOrchestratorRegistry(hostCtx, cat);
+      var reg = orchReg || sy.buildOrchestratorRegistry(hostCtx, cat);
       if (!orchOn) {
         availEls = fullEls.slice(); availByZ = new Map(fullByZ);
         effAux = fullAux.map(function (s) { return Object.assign({}, s, { available: Boolean(s.available), orchLocked: false, levels: (s.levels || []).slice() }); });
@@ -170,13 +120,13 @@
       for (var i = 0; i < fullEls.length; i += 1) {
         var e = fullEls[i];
         if (!reg.allowedZSet.has(e.slotZ)) continue;
-        var cl = Object.assign({}, e, { levels: vw.mergeOrderedLevels(e.levels, reg.plannerByZ.get(e.slotZ), cat) });
+        var cl = Object.assign({}, e, { levels: sy.mergeOrderedLevels(e.levels, reg.plannerByZ.get(e.slotZ), cat) });
         availEls.push(cl); availByZ.set(e.slotZ, cl);
       }
       effAux = fullAux.map(function (s) {
         if (s.id === 'orchestrator') return Object.assign({}, s, { available: Boolean(s.available), orchLocked: false, levels: [] });
         var ok = Boolean(s.available && reg.allowedAuxIdSet.has(s.id));
-        return Object.assign({}, s, { available: ok, orchLocked: Boolean(s.available && !ok), levels: ok ? vw.mergeOrderedLevels(s.levels, reg.plannerByAuxId.get(s.id), cat) : (s.levels || []).slice() });
+        return Object.assign({}, s, { available: ok, orchLocked: Boolean(s.available && !ok), levels: ok ? sy.mergeOrderedLevels(s.levels, reg.plannerByAuxId.get(s.id), cat) : (s.levels || []).slice() });
       });
     }
 
@@ -190,69 +140,40 @@
       for (var i = 0; i < effAux.length; i += 1) if (effAux[i] && effAux[i].id !== 'orchestrator' && effAux[i].available) { selAux = i; return; }
     }
 
-    function inferOrchBadge(ctx, rawLbl) {
-      var cs = [];
-      if (ctx && ctx.orchestratorPick && ctx.orchestratorPick.model) cs.push(ctx.orchestratorPick.model);
-      var pm = rawLbl ? /\(([^)]+)\)/.exec(String(rawLbl)) : null;
-      if (pm && pm[1]) { cs.push('Gemini 4 ' + pm[1].trim()); cs.push(pm[1].trim()); }
-      if (ctx && ctx.orchestratorDefaultPlanner) cs.push(ctx.orchestratorDefaultPlanner);
-      for (var i = 0; i < cs.length; i += 1) {
-        var p = cat.parseElementModelLabel(cs[i]);
-        if (p) return br.formatOrchElementCompactBadge(p.slotZ, SLOT_BY_Z.get(p.slotZ));
-        var rs = typeof cs[i] === 'string' ? cs[i] : String(cs[i].label || cs[i].modelId || '');
-        if (/\b(?:opus|sonnet|haiku|claude|flash|gpt|codex)\b/i.test(rs)) return br.formatOrchAuxCompactBadge(rs, rs);
+    function scheduleBadgeSync(delayMs, refreshOpen) {
+      if (dead || curMode === 'off') return;
+      if (refreshOpen) {
+        if (badgeTm) clrT(badgeTm);
+        badgeTm = setT(function () {
+          badgeTm = 0;
+          if (!dead && curMode === 'on') { syncBadges(); if (view) { hydrate(anchorBtn); syncView(); } }
+        }, Math.max(16, Number(delayMs) || 40));
+        return;
       }
-      return comZ !== null ? br.formatOrchElementCompactBadge(comZ, SLOT_BY_Z.get(comZ)) : '0·6C';
-    }
-
-    function resolveBadge(btn) {
-      if (!btn) return null;
-      var ctx = br.readHostModelContext(btn, rt, doc), sel = ctx && ctx.selectedModel;
-      var cln = br.readCleanButtonLabel(btn, false), cLbl = sel && typeof sel.label === 'string' ? sel.label.trim() : '';
-      if (comAuxBadge && ((cln && cln === comAuxBadge.label) || (cLbl && cLbl === comAuxBadge.label))) {
-        return { kind: 'aux', auxId: comAuxBadge.id, shortLabel: comAuxBadge.shortLabel, miniKey: comAuxBadge.miniKey || 'fallback' };
-      }
-      var oFn = function () { return inferOrchBadge(ctx, cln || cLbl); };
-      if (cln) {
-        if (!EXCL_RE.test(cln)) {
-          var dir = cat.parseElementModelLabel(cln) || (sel && sel.modelId ? cat.parseElementModelLabel({ label: cln, modelId: sel.modelId }) : null);
-          if (dir) return { kind: 'element', slotZ: dir.slotZ, symbol: dir.symbol };
-        }
-        var ah = vw.classifyDirectAuxBadge(cln, sel && sel.modelId, oFn);
-        if (ah) return ah;
-      }
-      if (sel) {
-        var fp = cat.parseElementModelLabel(sel);
-        return fp ? { kind: 'element', slotZ: fp.slotZ, symbol: fp.symbol } : vw.classifyDirectAuxBadge(sel.label, sel.modelId, oFn);
-      }
-      return null;
+      if (badgeTm) return;
+      badgeTm = setT(function () {
+        badgeTm = 0;
+        if (!dead && curMode === 'on') syncBadges();
+      }, Math.max(16, Number(delayMs) || 40));
     }
 
     function syncBadges() {
       if (dead || curMode === 'off' || !doc) return;
       sty.ensureStyles(doc);
       var prof = sty.resolvePrismThemeProfile(doc, rt), btns = br.collectVisibleModelTriggerButtons(doc);
-      if (anchorBtn && isConn(doc, anchorBtn) && btns.indexOf(anchorBtn) === -1) btns.push(anchorBtn);
-      for (var i = 0; i < btns.length; i += 1) {
-        var btn = btns[i], ex = btn.querySelector ? btn.querySelector('.ag-pp-mini-keycap') : null, d = resolveBadge(btn);
-        if (!d) { if (ex) sty.safeRemove(ex); continue; }
-        var isA = d.kind === 'aux', zT = isA ? '' : String(d.slotZ), sT = isA ? d.shortLabel : d.symbol;
-        var col = cat.resolveThemeNativeMiniBadgeColors(isA ? d.miniKey : d.slotZ, prof);
-        var sig = (isA ? 'aux:' + d.auxId + ':' + sT : d.slotZ + ':' + d.symbol) + ':' + prof.id + ':' + prof.accent;
-        var b = ex || sty.markPeriodicOwnedRoot(sty.mkEl(doc, 'span', 'ag-pp-mini-keycap'));
-        if (!ex) { b.setAttribute('aria-hidden', 'true'); b.appendChild(sty.mkEl(doc, 'span', 'ag-pp-mk-z', zT)); b.appendChild(sty.mkEl(doc, 'span', 'ag-pp-mk-sym', sT)); }
-        vw.placeMiniBadge(btn, b);
-        if (b.getAttribute('data-sig') !== sig) {
-          b.setAttribute('data-sig', sig);
-          var zn = b.querySelector ? b.querySelector('.ag-pp-mk-z') : b.firstChild;
-          var sn = b.querySelector ? b.querySelector('.ag-pp-mk-sym') : b.children && b.children[1];
-          if (zn) zn.textContent = zT; if (sn) sn.textContent = sT;
-          if (isA) { b.removeAttribute('data-z'); b.setAttribute('data-aux-id', d.auxId); }
-          else { b.removeAttribute('data-aux-id'); b.setAttribute('data-z', String(d.slotZ)); }
-          b.setAttribute('data-symbol', sT);
-          sty.setStyleVar(b, '--mk-bg', col.bg); sty.setStyleVar(b, '--mk-fg', col.fg); sty.setStyleVar(b, '--mk-border', col.border);
-        }
+      if (anchorBtn && sy.isConn(doc, anchorBtn) && btns.indexOf(anchorBtn) === -1 && (!isFn(br.isInsideExcludedZone) || !br.isInsideExcludedZone(anchorBtn))) {
+        btns.push(anchorBtn);
       }
+      for (var i = 0; i < btns.length; i += 1) sy.syncMiniKeycapOnButton(btns[i], prof, badgeEnv);
+      if (!liveModelMgr && olb && isFn(olb.createLiveModelObserverManager)) {
+        liveModelMgr = olb.createLiveModelObserverManager({
+          doc: doc, root: rt, hostBridge: br, isNodeConnectedToDoc: sy.isConn,
+          setTimer: setT, clearTimer: clrT,
+          isActive: function () { return !dead && curMode === 'on'; },
+          scheduleBadgeSync: scheduleBadgeSync,
+        });
+      }
+      if (liveModelMgr) liveModelMgr.ensure(btns);
     }
 
     function hydrate(btn) {
@@ -265,7 +186,7 @@
       fullEls = mEl.slice(); fullByZ = mEl.byZ || new Map();
       var mAux = hasOpts ? cat.matchHostAuxModels(mOpts, eIdx, hostCtx && hostCtx.orchestratorPlanners, { zh: lang === 'zh-CN' || lang === 'zh-TW' }) : [];
       fullAux = (Array.isArray(mAux.allAuxModels) ? mAux.allAuxModels : []).filter(function (s) { return s && s.available && s.id && String(s.id).indexOf('blind-') !== 0; });
-      orchReg = vw.buildOrchestratorRegistry(hostCtx, cat);
+      orchReg = sy.buildOrchestratorRegistry(hostCtx, cat);
 
       var hasOrch = fullAux.some(function (s) { return s.id === 'orchestrator' && s.available; });
       var selOpt = hostCtx && hostCtx.selectedModel, cln = btn ? br.readCleanButtonLabel(btn, false) : '';
@@ -307,13 +228,11 @@
 
     function syncView() {
       if (!view || dead) return;
-      var rw = (rt && Number(rt.innerWidth)) || 1024, pw = (view.rootEl.parentElement && Number(view.rootEl.parentElement.clientWidth)) || rw;
-      var w = Math.min(rw, pw > 0 ? pw : rw), h = (rt && Number(rt.innerHeight)) || 800;
       view.sync({
         lang: vw.resolveLocale(doc, rt), profile: sty.resolvePrismThemeProfile(doc, rt), motionTier: curMotionTier(),
         availableByZ: availByZ, fullAvailableByZ: fullByZ, effectiveAuxAll: effAux,
         orchLatched: orchOn, selectedZ: selZ, selectedAuxIndex: selAux, hoveredZ: hovZ, hoveredAuxIndex: hovAux,
-        telemetry: telemetry, compactTier: w < XS_W ? 'xs' : w < NARROW_W ? 'narrow' : 'wide', shortViewport: h < SHORT_VP_H,
+        telemetry: telemetry, compactTier: cachedW < XS_W ? 'xs' : cachedW < NARROW_W ? 'narrow' : 'wide', shortViewport: cachedH < SHORT_VP_H,
         getEffortForZ: function (z, e) { var lv = br.resolveLevelForElement(e, '', effByZ.get(z) || '', br.getRememberedEffort(rt, doc, e.baseName || e.name, orchOn)); return lv ? lv.effort : ''; },
         getEffortForAux: function (idx, s) { var lv = br.resolveLevelForAuxSlot(s, '', effByAux.get(idx) || '', br.getRememberedEffort(rt, doc, s.title || s.shortLabel, orchOn)); return lv ? lv.effort : ''; },
         resolveAuxCode: br.resolveAuxTwoLetterBadgeCode,
@@ -367,15 +286,6 @@
       }
     }
 
-    function resolveHost(trig) {
-      try {
-        var eff = (trig && isConn(doc, trig) ? trig : null) || br.findFallbackModelTrigger(doc, trig);
-        var conv = (eff && eff.closest && eff.closest('[data-testid="conversation-view"]')) || (doc && doc.querySelector && doc.querySelector('[data-testid="conversation-view"]'));
-        if (conv && isFn(conv.appendChild)) return { host: conv, inFlow: true };
-      } catch (e) {}
-      return { host: doc ? doc.body : null, inFlow: false };
-    }
-
     function stopLock() { if (lockTm && clrI) { clrI(lockTm); lockTm = 0; } }
 
     function open(btn) {
@@ -383,7 +293,7 @@
       var trig = btn || br.findFallbackModelTrigger(doc);
       if (isLock(trig)) return false;
       anchorBtn = trig || null; sty.ensureStyles(doc); hydrate(anchorBtn); hovZ = null; hovAux = null;
-      var reviving = Boolean(!view && closingView && isConn(doc, closingView.rootEl));
+      var reviving = Boolean(!view && closingView && sy.isConn(doc, closingView.rootEl));
       if (reviving) {
         if (closeTm) { clrT(closeTm); closeTm = 0; }
         view = closingView; closingView = null;
@@ -401,18 +311,17 @@
           });
         }
       }
-      var m = resolveHost(anchorBtn);
+      var m = sy.resolveHost(doc, br, anchorBtn);
       if (!m.host) return false;
+      /* Read geometry first, then batch all DOM mutations offline before a single appendChild (0 getComputedStyle reflow) */
+      readDims(m.host);
+      var freshMount = view.rootEl.parentNode !== m.host;
       view.rootEl.setAttribute('data-in-flow', m.inFlow ? '1' : '0');
       view.rootEl.removeAttribute('data-closing');
       if (view.setPrismReflect) view.setPrismReflect(true);
-      var freshMount = view.rootEl.parentNode !== m.host;
-      if (freshMount) { view.rootEl.setAttribute('data-open', '0'); m.host.appendChild(view.rootEl); }
       syncView();
-      if (freshMount && curMotionTier() !== 'off') {
-        try { if (rt && isFn(rt.getComputedStyle)) void rt.getComputedStyle(view.rootEl).gridTemplateRows; else void view.rootEl.offsetHeight; } catch (e) {}
-      }
       view.rootEl.setAttribute('data-open', '1');
+      if (freshMount) m.host.appendChild(view.rootEl);
       if (!reviving && view.triggerEnterFx) view.triggerEnterFx();
       if (br.setOpenTooltipSuppression) br.setOpenTooltipSuppression(doc, true);
       if (br.dismissNativeHostMenu) br.dismissNativeHostMenu(hostCtx, doc);
@@ -422,7 +331,7 @@
     }
 
     function close(immediate) {
-      stopLock(); hovZ = null; hovAux = null;
+      stopLock(); cancelResizeRaf(); hovZ = null; hovAux = null;
       if (view) {
         var mTier = curMotionTier();
         if (view.setPrismReflect) view.setPrismReflect(false);
@@ -440,14 +349,15 @@
     }
 
     function cancelHold(willOpen) {
-      var p = hold;
+      var p = hold, chk = ringOn || Boolean(p && p.ring);
       if (p) {
         if (p.rTm) clrT(p.rTm); if (p.oTm) clrT(p.oTm);
         if (p.ring && p.ring.raf && cRaf) cRaf(p.ring.raf);
         if (p.ring && p.ring.el) sty.safeRemove(p.ring.el);
         hold = null;
       }
-      if (doc && doc.querySelectorAll) {
+      ringOn = false;
+      if (chk && doc && doc.querySelectorAll) {
         var rs = doc.querySelectorAll('.ag-pp-hold-ring');
         for (var i = 0; i < rs.length; i += 1) sty.safeRemove(rs[i]);
       }
@@ -479,13 +389,13 @@
           ['mouse', 'mouseup', Object.assign({ buttons: 0 }, mB)],
           ['mouse', 'click', Object.assign({ buttons: 0 }, mB)],
         ];
-        for (var i = 0; i < seq.length; i += 1) { try { btn.dispatchEvent(mkSynthEvent(doc, rt, seq[i][0], seq[i][1], seq[i][2])); ok = true; } catch (e) {} }
+        for (var i = 0; i < seq.length; i += 1) { try { btn.dispatchEvent(sy.mkSynthEvent(doc, rt, seq[i][0], seq[i][1], seq[i][2])); ok = true; } catch (e) {} }
       } finally { replaying = false; }
 
       armTrail(btn);
       if (!m.wasNativeMenuOpen && typeof Promise === 'function') {
         Promise.resolve().then(function () {
-          if (dead || view || !isConn(doc, btn) || isNativeMenuOpen(doc, btn, null)) return;
+          if (dead || view || !sy.isConn(doc, btn) || sy.isNativeMenuOpen(doc, btn, null)) return;
           var fb = br.readHostModelContext(btn, rt, doc);
           if (fb && isFn(fb.setIsOpen)) { try { fb.setIsOpen(true); } catch (e) {} }
         });
@@ -497,37 +407,46 @@
 
     function onDown(ev) {
       if (isMod(ev)) return;
-      var tgt = normTarget(ev.target);
+      var tgt = sy.normTarget(ev.target);
       var hb = tgt && isFn(tgt.closest) ? tgt.closest('.ag-pp-mini-keycap') : null;
       if (hb && !br.isInsideExcludedZone(hb)) {
         var bt = hb.closest('button,[role="button"]') || br.matchModelTriggerButton(hb, rt, doc);
         if (isLock(bt)) { if (view) close(); return; }
-        cancelHold(false); pendLpBtn = null; armSup(bt || hb); stopEv(ev);
+        cancelHold(false); pendLpBtn = null; armSup(bt || hb); sy.stopEv(ev);
         if (view) close(); else open(bt);
         return;
       }
-      if (view && isIn(view.rootEl, tgt)) return;
+      if (view && sy.isIn(view.rootEl, tgt)) return;
       var trig = br.matchModelTriggerButton(tgt, rt, doc);
       if (!trig) { if (view) close(); return; }
       if (isLock(trig)) { cancelHold(false); if (view) close(); return; }
-      stopEv(ev); cancelHold(false); pendLpBtn = null; trailMs = 0; trailBtn = null;
+      sy.stopEv(ev); cancelHold(false); pendLpBtn = null; trailMs = 0; trailBtn = null;
       if (br.setHoldTooltipSuppression) br.setHoldTooltipSuppression(doc, true);
       if (br.suppressNativeTooltip) br.suppressNativeTooltip(doc, trig, true);
-      var sx = Number(ev.clientX) || 0, sy = Number(ev.clientY) || 0;
+      var sx = Number(ev.clientX) || 0, sy0 = Number(ev.clientY) || 0;
       var st = {
-        btn: trig, wasOpen: Boolean(view), wasNativeMenuOpen: isNativeMenuOpen(doc, trig, view ? view.rootEl : null),
+        btn: trig, wasOpen: Boolean(view), wasNativeMenuOpen: sy.isNativeMenuOpen(doc, trig, view ? view.rootEl : null),
         pid: ev.pointerId !== undefined ? ev.pointerId : 1, pt: typeof ev.pointerType === 'string' && ev.pointerType ? ev.pointerType : 'mouse',
-        sx: sx, sy: sy, lx: sx, ly: sy, drifted: false, longP: false, ring: null, rTm: 0, oTm: 0,
+        sx: sx, sy: sy0, lx: sx, ly: sy0, drifted: false, longP: false, ring: null, rTm: 0, oTm: 0,
       };
       hold = st;
-      st.rTm = setT(function () { if (hold !== st || dead || isLock(trig)) { cancelHold(false); return; } st.rTm = 0; st.ring = sty.spawnHoldRing(doc, rt, trig, reqRaf, HOLD_OPEN_MS, HOLD_RING_MS); }, HOLD_RING_MS);
-      st.oTm = setT(function () { if (hold !== st || dead || isLock(trig)) { cancelHold(false); return; } st.longP = true; pendLpBtn = trig; cancelHold(true); armSup(trig); if (st.wasOpen) close(); else open(trig); }, HOLD_OPEN_MS);
+      st.rTm = setT(function () {
+        if (hold !== st || dead || isLock(trig)) { cancelHold(false); return; }
+        st.rTm = 0;
+        st.ring = sy.spawnHoldRing(doc, rt, sty, trig, reqRaf, HOLD_OPEN_MS, HOLD_RING_MS);
+        if (st.ring) ringOn = true;
+      }, HOLD_RING_MS);
+      st.oTm = setT(function () {
+        if (hold !== st || dead || isLock(trig)) { cancelHold(false); return; }
+        st.longP = true; pendLpBtn = trig; cancelHold(true); armSup(trig);
+        if (st.wasOpen) close(); else open(trig);
+      }, HOLD_OPEN_MS);
     }
 
     function onMouseDown(ev) {
-      if (isMod(ev) || (view && isIn(view.rootEl, normTarget(ev.target)))) return;
-      var tgt = normTarget(ev.target), nowMs = Date.now();
-      if ((hold && isIn(hold.btn, tgt)) || (supMs && nowMs <= supMs && (!supBtn || isIn(supBtn, tgt))) || (trailMs && nowMs <= trailMs && isIn(trailBtn, tgt))) stopEv(ev);
+      if (isMod(ev) || (view && sy.isIn(view.rootEl, sy.normTarget(ev.target)))) return;
+      var tgt = sy.normTarget(ev.target), nowMs = Date.now();
+      if ((hold && sy.isIn(hold.btn, tgt)) || (supMs && nowMs <= supMs && (!supBtn || sy.isIn(supBtn, tgt))) || (trailMs && nowMs <= trailMs && sy.isIn(trailBtn, tgt))) sy.stopEv(ev);
     }
 
     function onMove(ev) {
@@ -539,7 +458,11 @@
         hold.drifted = true;
         if (hold.rTm) { clrT(hold.rTm); hold.rTm = 0; }
         if (hold.oTm) { clrT(hold.oTm); hold.oTm = 0; }
-        if (hold.ring && hold.ring.el) { sty.safeRemove(hold.ring.el); hold.ring = null; }
+        if (hold.ring) {
+          if (hold.ring.raf && cRaf) cRaf(hold.ring.raf);
+          if (hold.ring.el) sty.safeRemove(hold.ring.el);
+          hold.ring = null;
+        }
         if (br.setHoldTooltipSuppression) br.setHoldTooltipSuppression(doc, false);
         if (br.suppressNativeTooltip) br.suppressNativeTooltip(doc, hold.btn, false);
       }
@@ -549,7 +472,7 @@
       if (dead || curMode === 'off' || !ev || replaying) return;
       if (pendLpBtn) {
         var lp = pendLpBtn; pendLpBtn = null; armSup(lp);
-        if (!view || !isIn(view.rootEl, normTarget(ev.target))) stopEv(ev);
+        if (!view || !sy.isIn(view.rootEl, sy.normTarget(ev.target))) sy.stopEv(ev);
         return;
       }
       if (!hold) return;
@@ -558,9 +481,9 @@
       var ux = ev.clientX !== undefined ? Number(ev.clientX) || st.sx : st.lx;
       var uy = ev.clientY !== undefined ? Number(ev.clientY) || st.sy : st.ly;
       var dx = ux - st.sx, dy = uy - st.sy, drifted = st.drifted || dx * dx + dy * dy >= HOLD_DRIFT_SQ;
-      stopEv(ev); cancelHold(false);
-      var inBtn = isIn(btn, normTarget(ev.target));
-      if ((!drifted || inBtn) && !st.longP && isConn(doc, btn)) {
+      sy.stopEv(ev); cancelHold(false);
+      var inBtn = sy.isIn(btn, sy.normTarget(ev.target));
+      if ((!drifted || inBtn) && !st.longP && sy.isConn(doc, btn)) {
         if (view) close(true);
         replayNativeClick(btn, { clientX: ux, clientY: uy, pointerId: ev.pointerId !== undefined ? ev.pointerId : st.pid, pointerType: typeof ev.pointerType === 'string' && ev.pointerType ? ev.pointerType : st.pt, wasNativeMenuOpen: st.wasNativeMenuOpen });
       } else armTrail(btn);
@@ -570,27 +493,45 @@
 
     function onSupClick(ev) {
       if (replaying) return;
-      var tgt = normTarget(ev && ev.target);
+      var tgt = sy.normTarget(ev && ev.target);
       if (trailMs) {
         if (Date.now() > trailMs) { trailMs = 0; trailBtn = null; }
-        else if (ev && isIn(trailBtn, tgt)) { stopEv(ev); if (ev.type === 'click') { trailMs = 0; trailBtn = null; } return; }
+        else if (ev && sy.isIn(trailBtn, tgt)) { sy.stopEv(ev); if (ev.type === 'click') { trailMs = 0; trailBtn = null; } return; }
       }
-      if (!supMs) { if (ev && ev.type === 'click' && !view) syncBadges(); return; }
+      if (!supMs) { if (ev && ev.type === 'click' && !view) scheduleBadgeSync(60); return; }
       if (Date.now() > supMs) { supMs = 0; supBtn = null; return; }
-      if (ev && view && isIn(view.rootEl, tgt)) return;
-      stopEv(ev);
+      if (ev && view && sy.isIn(view.rootEl, tgt)) return;
+      sy.stopEv(ev);
       if (ev && ev.type === 'click') { supMs = 0; supBtn = null; }
     }
 
     function onKey(ev) {
       if (hold) cancelHold(false);
       if (!view || !ev) return;
-      if (ev.key === 'Escape') { stopEv(ev); close(); return; }
-      if (isEditable(ev, doc, view.rootEl)) return;
+      if (ev.key === 'Escape') { sy.stopEv(ev); close(); return; }
+      if (sy.isEditable(ev, doc, view.rootEl)) return;
     }
 
-    function onResize() { if (hold) cancelHold(false); if (view) { syncView(); if (view.refreshCursor) view.refreshCursor(); } }
-    function onEnvChange() { if (dead || curMode === 'off') return; sty.invalidateComputedThemeCache(doc); syncBadges(); if (view) syncView(); }
+    function onResize() {
+      if (hold) cancelHold(false);
+      if (!view || dead) return;
+      if (!reqRaf) { readDims(view.rootEl.parentElement); syncView(); if (view.refreshCursor) view.refreshCursor(true); return; }
+      if (resizeRaf) return;
+      resizeRaf = reqRaf(function () {
+        resizeRaf = 0;
+        if (dead || !view) return;
+        readDims(view.rootEl.parentElement);
+        syncView();
+        if (view && view.refreshCursor) view.refreshCursor(true);
+      });
+    }
+
+    function onEnvChange() {
+      if (dead || curMode === 'off') return;
+      sty.invalidateComputedThemeCache(doc);
+      syncBadges();
+      if (view) { readDims(view.rootEl.parentElement); syncView(); }
+    }
 
     function watchTheme() {
       var Obs = (rt && rt.MutationObserver) || (typeof MutationObserver === 'function' ? MutationObserver : null);
@@ -615,7 +556,7 @@
       if (!po.autoOpen || po.releasedEarly || !Number.isFinite(age) || age < 0 || age >= 2500) return;
       if (po.releasedAt) { if (Number(po.releasedAt) - dAt >= 260) try { open(po.trigger || null); } catch (e) {} return; }
       if (!po.trigger || age >= 260 || !doc || !doc.addEventListener) { try { open(po.trigger || null); } catch (e) {} return; }
-      var trig = po.trigger, wasOpenAtMount = isNativeMenuOpen(doc, trig, null), done = false, tm = 0;
+      var trig = po.trigger, wasOpenAtMount = sy.isNativeMenuOpen(doc, trig, null), done = false, tm = 0;
       var off = function () {
         if (done) return; done = true; if (tm) { clrT(tm); tm = 0; }
         try { doc.removeEventListener('pointerup', onPendUp, true); doc.removeEventListener('pointercancel', off, true); } catch (e) {}
@@ -623,13 +564,13 @@
       };
       var onPendUp = function (ev) {
         off();
-        if (dead || view || wasOpenAtMount || !isConn(doc, trig) || isLock(trig)) return;
+        if (dead || view || wasOpenAtMount || !sy.isConn(doc, trig) || isLock(trig)) return;
         var cx = ev && ev.clientX !== undefined ? Number(ev.clientX) || 0 : 0, cy = ev && ev.clientY !== undefined ? Number(ev.clientY) || 0 : 0;
         var pid = ev && ev.pointerId !== undefined ? ev.pointerId : 1, pt = ev && typeof ev.pointerType === 'string' && ev.pointerType ? ev.pointerType : 'mouse';
         if (pendVerifyTm) clrT(pendVerifyTm);
         pendVerifyTm = setT(function () {
           pendVerifyTm = 0;
-          if (dead || view || !isConn(doc, trig) || isLock(trig) || isNativeMenuOpen(doc, trig, null)) return;
+          if (dead || view || !sy.isConn(doc, trig) || isLock(trig) || sy.isNativeMenuOpen(doc, trig, null)) return;
           replayNativeClick(trig, { clientX: cx, clientY: cy, pointerId: pid, pointerType: pt, wasNativeMenuOpen: false });
         }, 85);
       };
@@ -651,8 +592,9 @@
     function deactivate() {
       if (pendOpenOff) pendOpenOff();
       if (pendVerifyTm) { clrT(pendVerifyTm); pendVerifyTm = 0; }
-      cancelHold(false); pendLpBtn = null; replaying = false;
+      cancelHold(false); cancelResizeRaf(); pendLpBtn = null; replaying = false;
       if (badgeTm) { clrT(badgeTm); badgeTm = 0; }
+      if (liveModelMgr) liveModelMgr.disconnect();
       if (themeObs) { try { themeObs.disconnect(); } catch (e) {} themeObs = null; }
       if (rmMql && rmHandler && isFn(rmMql.removeEventListener)) { try { rmMql.removeEventListener('change', rmHandler); } catch (e2) {} }
       rmMql = null; rmHandler = null; supMs = 0; supBtn = null; trailMs = 0; trailBtn = null;
@@ -677,11 +619,7 @@
         return api;
       },
       open: open, close: close, isOpen: function () { return Boolean(view && !dead); }, syncBadges: syncBadges,
-      onHostTriggerChanged: function () {
-        if (dead || curMode === 'off') return;
-        if (badgeTm) clrT(badgeTm);
-        badgeTm = setT(function () { badgeTm = 0; syncBadges(); if (view) { hydrate(anchorBtn); syncView(); } }, 40);
-      },
+      onHostTriggerChanged: function () { scheduleBadgeSync(40, true); },
     };
 
     activate();

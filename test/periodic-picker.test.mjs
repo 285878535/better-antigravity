@@ -8401,8 +8401,10 @@ test('Phase 2 tri-state config compatibility, Ch8 conditional 2D/3D bundling, ho
   const ch8Spec = cdp.findChannel('periodicPicker');
   assert.ok(ch8Spec, 'periodicPicker must be registered in CHANNEL_REGISTRY');
   for (const rel of [
+    'vendor/periodic-picker/orch-live-badge.js',
     'vendor/periodic-picker/periodic-2d-style.js',
     'vendor/periodic-picker/periodic-2d-view.js',
+    'vendor/periodic-picker/periodic-2d-sync.js',
     'vendor/periodic-picker/periodic-2d-picker.js',
   ]) {
     assert.ok(ch8Spec.files.includes(rel), `Ch8 files must include ${rel}`);
@@ -8427,9 +8429,10 @@ test('Phase 2 tri-state config compatibility, Ch8 conditional 2D/3D bundling, ho
   assert.ok(bytes2d > 10000 && bytes2d < 260 * 1024, `Standard 2D Ch8 bundle should stay lightweight (<260 KiB, got ${bytes2d} B)`);
   assert.ok(bytes3d > bytes2d * 3 && bytes3d <= 839680, `Keyboard 3D Ch8 bundle must stay full 3D and <= 839,680 B (got ${bytes3d} B)`);
 
-  // Standard 2D bundle must include 2D modules and contain ZERO 3D/WebGL2/Audio/Bento/Grain implementation source
+  // Standard 2D bundle must include 2D modules + orch-live-badge and contain ZERO 3D/WebGL2/Audio/Bento/Grain implementation source
   assert.equal(expr2d.includes('__agPeriodicModelCatalog'), true);
   assert.equal(expr2d.includes('__agPeriodicHostBridge'), true);
+  assert.equal(expr2d.includes('__agPeriodicOrchLiveBadge'), true);
   assert.equal(expr2d.includes('__agPeriodic2dStyle'), true);
   assert.equal(expr2d.includes('__agPeriodic2dView'), true);
   assert.equal(expr2d.includes('__agPeriodic2dPicker'), true);
@@ -8479,7 +8482,8 @@ test('Phase 2 tri-state config compatibility, Ch8 conditional 2D/3D bundling, ho
   assert.equal(env.window.__agPrismPeriodicPicker.__prismPickerMode, 'standard');
   assert.equal(env.window.__agPrismKeyboard3D, undefined, 'Switching back to standard must clean __agPrismKeyboard3D');
   assert.equal(env.window.__agPrismGrainAssets, undefined, 'Switching back to standard must clean __agPrismGrainAssets');
-  assert.equal(env.window.__agPeriodicOrchLiveBadge, undefined, 'Switching back to standard must clean __agPeriodicOrchLiveBadge');
+  assert.equal(env.window.__agPeriodicBentoUi, undefined, 'Switching back to standard must clean __agPeriodicBentoUi');
+  assert.ok(env.window.__agPeriodicOrchLiveBadge, 'standard mode must keep __agPeriodicOrchLiveBadge mounted for live Orchestrator keycap');
   assert.ok(env.window.__agPeriodic2dPicker);
 
   // Symmetric teardown via PERIODIC_PICKER_REMOVE_EXPRESSION

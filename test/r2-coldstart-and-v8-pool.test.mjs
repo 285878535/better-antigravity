@@ -167,14 +167,26 @@ test('R2 Task 2: Ch8 periodicPicker <2KB stub prewarms/intercepts, upgrades via 
   assert.equal(probeStub.hasPeriodicPicker, true);
   assert.equal(probeStub.periodicPickerCodeHash, stubMountRes.codeHash);
 
-  // 触发 mouseenter（预热）与 pointerdown（拦截并记录 __agPeriodicPendingOpen）
+  // 悬停路过（mouseenter）严禁激进预热（0 监听器、0 RPC），仅在真实交互意图（pointerdown / click / keydown）触发按需加载
+  assert.equal(listeners.get('mouseenter:true')?.size || 0, 0, 'Stub must NOT attach capture mouseenter prewarm listener');
   for (const fn of listeners.get('mouseenter:true') || []) fn({ target: triggerBtn });
-  assert.equal(sentBindingPayloads.length, 1);
-  assert.deepEqual(sentBindingPayloads[0], { action: 'request-periodic-picker', reason: 'prewarm' });
+  assert.equal(sentBindingPayloads.length, 0, 'Hovering model trigger must emit 0 RPCs');
 
+  // 无关按键（非 Enter/Space/ArrowDown）不触发按需注入
+  for (const fn of listeners.get('keydown:true') || []) fn({ target: triggerBtn, key: 'Escape' });
+  assert.equal(sentBindingPayloads.length, 0, 'Non-activation key must emit 0 RPCs');
+
+  // 真实键盘意图（Enter）触发一次按需加载
+  for (const fn of listeners.get('keydown:true') || []) fn({ target: triggerBtn, key: 'Enter' });
+  assert.equal(sentBindingPayloads.length, 1);
+  assert.deepEqual(sentBindingPayloads[0], { action: 'request-periodic-picker', reason: 'keydown' });
+
+  // pointerdown 立即触发按需加载并记录 __agPeriodicPendingOpen（紧随其后的 click 去重不重发）
   for (const fn of listeners.get('pointerdown:true') || []) fn({ target: triggerBtn, button: 0 });
   assert.equal(sentBindingPayloads.length, 2);
   assert.deepEqual(sentBindingPayloads[1], { action: 'request-periodic-picker', reason: 'pointerdown' });
+  for (const fn of listeners.get('click:true') || []) fn({ target: triggerBtn, button: 0 });
+  assert.equal(sentBindingPayloads.length, 2, 'Trailing click within throttle window after pointerdown must not emit duplicate RPC');
   assert.equal(win.__agPeriodicPendingOpen?.trigger, triggerBtn);
   assert.equal(win.__agPeriodicPendingOpen?.autoOpen, true);
   assert.ok(Number.isFinite(win.__agPeriodicPendingOpen?.pointerDownAt));
@@ -229,7 +241,14 @@ test('R2 Task 2: Ch8 periodicPicker <2KB stub prewarms/intercepts, upgrades via 
   assert.equal(fakeEntry.periodicPickerFullDelivered, true);
   assert.equal(win.__agPeriodicFullLoaded, true);
   assert.equal(win.__agPrismPeriodicStub, undefined, 'Stub must be destroyed and removed after upgrade');
-  assert.equal((listeners.get('mouseenter:true')?.size || 0) + (listeners.get('pointerdown:true')?.size || 0), 0, 'Stub listeners must be cleaned');
+  assert.equal(
+    (listeners.get('mouseenter:true')?.size || 0) +
+      (listeners.get('pointerdown:true')?.size || 0) +
+      (listeners.get('click:true')?.size || 0) +
+      (listeners.get('keydown:true')?.size || 0),
+    0,
+    'Stub listeners must be cleaned'
+  );
   assert.deepEqual(openedTriggers, [triggerBtn], 'Pending open must auto-open on trigger after upgrade');
 
   // 升级后探针仍上报 stubHash，防 session-heal 误判 hashMismatch 回退覆盖为 stub

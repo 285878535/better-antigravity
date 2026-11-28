@@ -121,7 +121,7 @@
 
   function getI18nPack(lang) { return I18N_PACKS[normalizePeriodicLang(lang) || 'en'] || I18N_PACKS.en; }
   function clearChildren(n) { if (!n) return; while (n.firstChild) n.removeChild(n.firstChild); }
-  function sa(el, k, v) { el.setAttribute(k, String(v)); }
+  function sa(el, k, v) { var s = String(v); if (el.getAttribute(k) !== s) el.setAttribute(k, s); }
   function mkCloseSvg(doc, mkSvg) {
     var s = mkSvg(doc, 'svg', { width: '12', height: '12', viewBox: '0 0 12 12', fill: 'none', 'aria-hidden': 'true' });
     s.appendChild(mkSvg(doc, 'path', { d: 'M3 3L9 9M9 3L3 9', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round' }));
@@ -257,21 +257,41 @@
     shellEl.appendChild(veilEl); shellEl.appendChild(spotEl); shellEl.appendChild(gridEl); shellEl.appendChild(auxRail);
     drawerEl.appendChild(shellEl); rootEl.appendChild(drawerEl);
 
-    var lastAuxSig = '', lastEffSig = '', effBtns = new Map(), actEffBtn = null;
+    var lastCellsSig = '', lastAuxSig = '', lastEffSig = '', lastCurKey = '', cursorRaf = 0, effBtns = new Map(), actEffBtn = null;
 
-    function posCursor(btn) {
-      if (!btn || effBar.hidden) { effBar.removeAttribute('data-cursor-ready'); return; }
-      var w = Number(btn.offsetWidth) || 0, x = Number(btn.offsetLeft) || 0;
-      if (w <= 0) { effBar.removeAttribute('data-cursor-ready'); return; }
+    function cancelCursorRaf() { if (cursorRaf && cRaf) cRaf(cursorRaf); cursorRaf = 0; }
+
+    function measureCursorNow() {
+      cursorRaf = 0;
+      if (!actEffBtn || effBar.hidden) { lastCurKey = ''; effBar.removeAttribute('data-cursor-ready'); return; }
+      var w = Number(actEffBtn.offsetWidth) || 0, x = Number(actEffBtn.offsetLeft) || 0;
+      if (w <= 0) { lastCurKey = ''; effBar.removeAttribute('data-cursor-ready'); return; }
       var ins = Math.min(6, Math.floor(w * 0.16));
-      sty.setStyleVar(effCur, 'transform', 'translateX(' + (x + ins) + 'px)');
-      sty.setStyleVar(effCur, 'width', Math.max(8, w - ins * 2) + 'px');
+      var tx = x + ins, cw = Math.max(8, w - ins * 2), cKey = tx + ':' + cw;
+      if (cKey === lastCurKey && effBar.getAttribute('data-cursor-ready') === '1') return;
+      lastCurKey = cKey;
+      sty.setStyleVar(effCur, 'transform', 'translateX(' + tx + 'px)');
+      sty.setStyleVar(effCur, 'width', cw + 'px');
       sa(effBar, 'data-cursor-ready', '1');
+    }
+
+    function posCursor(btn, syncNow) {
+      actEffBtn = btn || null;
+      if (!actEffBtn || effBar.hidden) { cancelCursorRaf(); lastCurKey = ''; effBar.removeAttribute('data-cursor-ready'); return; }
+      if (syncNow || !reqRaf) { cancelCursorRaf(); measureCursorNow(); return; }
+      if (!cursorRaf) cursorRaf = reqRaf(measureCursorNow);
     }
 
     function syncCells(st) {
       var av = st.availableByZ, fu = st.fullAvailableByZ, orch = Boolean(st.orchLatched);
-      var selZ = st.selectedAuxIndex === null ? st.selectedZ : null, avIdx = 0;
+      var selZ = st.selectedAuxIndex === null ? st.selectedZ : null;
+      var sig = (orch ? '1' : '0') + '|' + (selZ === null ? '' : selZ) + '|';
+      if (av && av.size) av.forEach(function (_v, z) { sig += z + ','; });
+      sig += '|';
+      if (orch && fu && fu.size) fu.forEach(function (_v, z) { sig += z + ','; });
+      if (sig === lastCellsSig) return;
+      lastCellsSig = sig;
+      var avIdx = 0;
       cellByZ.forEach(function (c, z) {
         var isAv = Boolean(av && av.has(z)), isLk = Boolean(orch && fu && fu.has(z) && !isAv), isSel = isAv && selZ === z;
         var keepPr = c.classList && c.classList.contains('is-press'), keepSh = c.classList && c.classList.contains('is-sheen');
@@ -316,17 +336,19 @@
     }
 
     function syncEffort(levels, actEff, note, pk, key) {
-      if (note) { effRow.hidden = false; effBar.hidden = true; effNote.hidden = false; effNote.textContent = note; actEffBtn = null; return; }
+      if (note) { effRow.hidden = false; effBar.hidden = true; effNote.hidden = false; effNote.textContent = note; posCursor(null); return; }
       if (!Array.isArray(levels) || levels.length < 2) {
-        effBar.hidden = true; actEffBtn = null;
+        effBar.hidden = true; posCursor(null);
         if (Array.isArray(levels) && levels.length === 1) { effRow.hidden = false; effNote.hidden = false; effNote.textContent = pk.noTiersNote; }
         else { effNote.hidden = true; effNote.textContent = ''; effRow.hidden = true; }
         return;
       }
+      var wasHidden = effBar.hidden;
       effRow.hidden = false; effNote.hidden = true; effBar.hidden = false; sa(effBar, 'aria-label', pk.thinkAria);
       var sig = key + ':' + levels.map(function (lv) { return lv.effort; }).join(',');
-      if (sig !== lastEffSig) {
-        lastEffSig = sig; effBtns.clear(); clearChildren(effBar);
+      var rebuilt = sig !== lastEffSig;
+      if (rebuilt) {
+        lastEffSig = sig; lastCurKey = ''; effBtns.clear(); clearChildren(effBar);
         for (var i = 0; i < levels.length; i += 1) {
           (function (lv) {
             var b = mkEl(doc, 'button', 'ag-pp2d-effort-btn', (pk.effLabels && pk.effLabels[lv.effort]) || lv.label || lv.effort);
@@ -337,14 +359,16 @@
         }
         effBar.appendChild(effCur);
       }
+      var prevBtn = actEffBtn;
       actEffBtn = null;
       effBtns.forEach(function (b, code) {
         var isA = code === actEff;
-        b.className = isA ? 'ag-pp2d-effort-btn is-active' : 'ag-pp2d-effort-btn';
+        var cls = isA ? 'ag-pp2d-effort-btn is-active' : 'ag-pp2d-effort-btn';
+        if (b.className !== cls) b.className = cls;
         sa(b, 'aria-checked', isA ? 'true' : 'false');
         if (isA) actEffBtn = b;
       });
-      posCursor(actEffBtn);
+      if (rebuilt || wasHidden || actEffBtn !== prevBtn || effBar.getAttribute('data-cursor-ready') !== '1') posCursor(actEffBtn);
     }
 
     function syncWell(st, pk) {
@@ -423,7 +447,7 @@
     }
 
     function stopFx() {
-      hideSpot(true); clearNear();
+      hideSpot(true); clearNear(); cancelCursorRaf();
       fxTimers.forEach(function (id) { clrT(id); });
       fxTimers.clear(); rootEl.removeAttribute('data-enter'); rootEl.removeAttribute('data-spot');
     }
@@ -448,47 +472,9 @@
     return {
       rootEl: rootEl, drawerEl: drawerEl, shellEl: shellEl, gridEl: gridEl, wellEl: wellEl, spotEl: spotEl, cellByZ: cellByZ,
       sync: sync, setPrismReflect: setPrismReflect, triggerEnterFx: triggerEnterFx, triggerSelectFx: triggerSelectFx, stopFx: stopFx,
-      refreshCursor: function () { shellRect = null; posCursor(actEffBtn); },
-      destroy: function () { setPrismReflect(false); stopFx(); sty.safeRemove(rootEl); cellByZ.clear(); cellByRC.clear(); rcByZ.clear(); auxBtnByIdx.clear(); effBtns.clear(); actEffBtn = null; lastAuxSig = ''; lastEffSig = ''; },
+      refreshCursor: function (syncNow) { shellRect = null; lastCurKey = ''; posCursor(actEffBtn, Boolean(syncNow)); },
+      destroy: function () { setPrismReflect(false); stopFx(); sty.safeRemove(rootEl); cellByZ.clear(); cellByRC.clear(); rcByZ.clear(); auxBtnByIdx.clear(); effBtns.clear(); actEffBtn = null; lastCellsSig = ''; lastAuxSig = ''; lastEffSig = ''; lastCurKey = ''; },
     };
-  }
-
-  function buildOrchestratorRegistry(ctx, cat) {
-    var az = new Set(), aa = new Set(), pz = new Map(), pa = new Map(), lbs = (cat && cat.EFFORT_LABELS) || {};
-    var rec = function (raw, fe) {
-      if (!raw) return;
-      var o = typeof raw === 'string' ? { label: raw, value: raw } : raw;
-      if (!o || typeof o.label !== 'string' || !o.label.trim()) return;
-      var pe = cat.parseElementModelLabel(o);
-      if (pe) {
-        az.add(pe.slotZ);
-        var ec = fe ? cat.normalizeEnEffortWord(fe) : pe.effort || 'high';
-        if (!lbs[ec]) ec = 'high';
-        var zm = pz.get(pe.slotZ) || new Map(); pz.set(pe.slotZ, zm);
-        if (!zm.has(ec)) zm.set(ec, o);
-        return;
-      }
-      var c = cat.classifyNonElementOption(o, fe);
-      if (c && c.groupKey && c.groupKey !== 'orchestrator') {
-        aa.add(c.groupKey);
-        var am = pa.get(c.groupKey) || new Map(); pa.set(c.groupKey, am);
-        if (!am.has(c.variantEffort || 'high')) am.set(c.variantEffort || 'high', o);
-      }
-    };
-    if (ctx && Array.isArray(ctx.orchestratorPlanners)) for (var i = 0; i < ctx.orchestratorPlanners.length; i += 1) rec(ctx.orchestratorPlanners[i], '');
-    if (ctx && ctx.orchestratorPlannerIndex instanceof Map) ctx.orchestratorPlannerIndex.forEach(function (m) { if (m instanceof Map) m.forEach(function (o, k) { rec(o, String(k || '')); }); });
-    if (!az.size && !aa.size) { az.add(6); az.add(10); az.add(18); aa.add('claude-opus'); }
-    return { allowedZSet: az, allowedAuxIdSet: aa, plannerByZ: pz, plannerByAuxId: pa };
-  }
-
-  function mergeOrderedLevels(base, pMap, cat) {
-    var ord = (cat && cat.EFFORT_ORDER) || ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
-    var lbs = (cat && cat.EFFORT_LABELS) || {}, byE = new Map(), out = [];
-    for (var i = 0; Array.isArray(base) && i < base.length; i += 1) if (base[i] && base[i].effort) byE.set(base[i].effort, Object.assign({}, base[i]));
-    if (pMap instanceof Map) pMap.forEach(function (o, e) { if (!byE.has(e)) byE.set(e, { effort: e, label: lbs[e] || e, option: o, modelOption: o }); });
-    for (var k = 0; k < ord.length; k += 1) if (byE.has(ord[k])) out.push(byE.get(ord[k]));
-    byE.forEach(function (lv, k) { if (ord.indexOf(k) === -1) out.push(lv); });
-    return out;
   }
 
   function classifyDirectAuxBadge(rawLbl, mid, oFn) {
@@ -518,7 +504,6 @@
   return {
     I18N_PACKS: I18N_PACKS, normalizePeriodicLang: normalizePeriodicLang, resolveLocale: resolveLocale,
     getI18nPack: getI18nPack, createPeriodic2dView: createPeriodic2dView,
-    buildOrchestratorRegistry: buildOrchestratorRegistry, mergeOrderedLevels: mergeOrderedLevels,
     classifyDirectAuxBadge: classifyDirectAuxBadge, placeMiniBadge: placeMiniBadge,
   };
 });

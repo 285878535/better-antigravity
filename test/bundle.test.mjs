@@ -4049,8 +4049,10 @@ test('Channel 1 budget (< 684,500 B), periodicModelPicker default standard, styl
   assert.deepEqual(cdp.PERIODIC_PICKER_2D_MODULE_FILES, [
     'model-catalog.js',
     'host-bridge.js',
+    'orch-live-badge.js',
     'periodic-2d-style.js',
     'periodic-2d-view.js',
+    'periodic-2d-sync.js',
     'periodic-2d-picker.js',
   ]);
   assert.deepEqual(cdp.PERIODIC_PICKER_MODULE_FILES, [

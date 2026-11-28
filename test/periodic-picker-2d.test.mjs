@@ -14,13 +14,16 @@ const PP_DIR = path.join(ROOT_DIR, 'vendor', 'periodic-picker');
 const NEW_SOURCE_FILES = [
   path.join(PP_DIR, 'periodic-2d-style.js'),
   path.join(PP_DIR, 'periodic-2d-view.js'),
+  path.join(PP_DIR, 'periodic-2d-sync.js'),
   path.join(PP_DIR, 'periodic-2d-picker.js'),
 ];
 const LOAD_ORDER_2D = [
   path.join(PP_DIR, 'model-catalog.js'),
   path.join(PP_DIR, 'host-bridge.js'),
+  path.join(PP_DIR, 'orch-live-badge.js'),
   path.join(PP_DIR, 'periodic-2d-style.js'),
   path.join(PP_DIR, 'periodic-2d-view.js'),
+  path.join(PP_DIR, 'periodic-2d-sync.js'),
   path.join(PP_DIR, 'periodic-2d-picker.js'),
 ];
 
@@ -430,8 +433,8 @@ function createDomSandbox({ width = 1024, height = 800, lang = 'en' } = {}) {
     },
     getComputedStyle: () => ({ backgroundColor: 'rgb(13, 15, 20)', borderRadius: '6px' }),
     MutationObserver: class {
-      constructor(cb) { this.cb = cb; this.target = null; }
-      observe(target) { this.target = target; activeObservers.add(this); }
+      constructor(cb) { this.cb = cb; this.target = null; this.opts = null; }
+      observe(target, opts) { this.target = target; this.opts = opts || {}; activeObservers.add(this); }
       disconnect() { activeObservers.delete(this); }
     },
     AudioContext: function () { forbiddenCalls.audioContext += 1; throw new Error('AudioContext forbidden in 2D mode'); },
@@ -458,6 +461,24 @@ function createDomSandbox({ width = 1024, height = 800, lang = 'en' } = {}) {
     }
   };
 
+  const flushRaf = () => {
+    const batch = [...rafs.entries()];
+    rafs.clear();
+    for (const [, fn] of batch) fn(now);
+  };
+  const triggerMutations = (target, records = []) => {
+    for (const obs of [...activeObservers]) {
+      if (obs.target === target) obs.cb(records, obs);
+    }
+  };
+  const dispatchWinEvent = (type, init = {}) => {
+    const ev = new MockEvent(type, init);
+    ev.target = win;
+    winBus.dispatch(type, ev, true);
+    winBus.dispatch(type, ev, false);
+    return ev;
+  };
+
   for (const fp of LOAD_ORDER_2D) {
     vm.runInNewContext(fs.readFileSync(fp, 'utf8'), win, { filename: path.basename(fp) });
   }
@@ -466,7 +487,7 @@ function createDomSandbox({ width = 1024, height = 800, lang = 'en' } = {}) {
     win, doc, convView, inputBox, textInput, triggerBtn,
     Event: MockEvent, MouseEvent: MockMouseEvent, PointerEvent: MockPointerEvent,
     timers, intervals, rafs, activeObservers, docListenerCount, winListenerCount, forbiddenCalls,
-    advance,
+    advance, flushRaf, triggerMutations, dispatchWinEvent,
     getNow: () => now,
   };
 }
@@ -586,7 +607,10 @@ test('90-slot 118-element rendering, 4 themes x 5 accents, linear cursor rail, 0
   assert.equal(rootEl.querySelectorAll('.ag-pp2d-cell.is-blind').length, 86);
   const effortBar = rootEl.querySelector('[data-testid="ag-pp-effort-bar"]');
   assert.ok(effortBar.querySelector('.ag-pp2d-effort-cursor'), 'Linear sliding cursor must exist inside effort rail');
-  assert.equal(effortBar.getAttribute('data-cursor-ready'), '1', 'Linear cursor must measure and position on active tier');
+  assert.ok(sb.rafs.size <= 1, 'open() must coalesce cursor positioning into at most 1 single-shot rAF');
+  sb.flushRaf();
+  assert.equal(effortBar.getAttribute('data-cursor-ready'), '1', 'Linear cursor must measure and position on active tier on first rAF');
+  assert.equal(sb.rafs.size, 0, 'Must run 0 continuous rAF loops after single-shot cursor flush');
 
   const themes = [
     { theme: 'dark', palette: 'obsidian', lightPreset: 'crystal', kit: 'obsidian-dark' },
@@ -891,6 +915,7 @@ test('4-Tier motion linkage (off/subtle/standard/ultra), perf-mode cap, prefers-
   assert.equal(neCell.classList.contains('is-press'), true);
   assert.equal(rootEl.getAttribute('data-active-z'), '10');
   sb.advance(360);
+  sb.flushRaf();
   assert.equal(neCell.querySelector('.ag-pp2d-ripple'), null, 'Ripple DOM must clean up after <= 330ms');
   assert.equal(neCell.classList.contains('is-sheen'), false);
   assert.equal(neCell.classList.contains('is-press'), false);
@@ -1154,4 +1179,204 @@ test('Phase 2 v4: zero low-power badge/copy across 9 locales, top prism reflecti
   ctrl.destroy();
   assert.equal(sb.timers.size, 0);
   assert.equal(sb.rafs.size, 0);
+});
+
+test('v1.0.8 Opt #1 (PR #157 in 2D): Orchestrator live-invoked keycap badge, single #context-model MO (0 body MO), same-shortLabel data-live-model clear & local-estimate fallback guard', () => {
+  const sb = createDomSandbox({ lang: 'zh-CN' });
+  sb.triggerBtn.textContent = 'Orchestrator Gemini 4 Neon High';
+
+  const pulseBar = sb.doc.createElement('div');
+  pulseBar.setAttribute('id', 'ag-pulse-status-bar');
+  pulseBar.setAttribute('data-ag-pulse-bar', 'true');
+  const shadowRoot = sb.doc.createElement('div');
+  const ctxModel = sb.doc.createElement('dd');
+  ctxModel.setAttribute('id', 'context-model');
+  ctxModel.textContent = 'Gemini 4 Hydrogen (High)';
+  Object.defineProperty(ctxModel, 'isConnected', { get: () => pulseBar.isConnected });
+  shadowRoot.appendChild(ctxModel);
+  shadowRoot.getElementById = (id) => (id === 'context-model' ? ctxModel : null);
+  pulseBar.shadowRoot = shadowRoot;
+  sb.inputBox.appendChild(pulseBar);
+
+  const { host } = attachMockHost(sb.win, sb.triggerBtn);
+  host.selectedModel = { label: 'Orchestrator Gemini 4 Neon High', modelId: 'orchestrator' };
+  host.orchestratorPick.model = { label: 'Gemini 4 Neon (High)', modelId: 'gemini-4-neon-high' };
+
+  const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+  const getBadge = () => sb.triggerBtn.querySelector('.ag-pp-mini-keycap');
+
+  // Strictly scoped MO: 0 document.body MO, exactly 1 characterData MO on #context-model
+  const obsList = [...sb.activeObservers];
+  assert.equal(obsList.some((o) => o.target === sb.doc.body), false, 'Must never attach MO to document.body');
+  const charObs = obsList.filter((o) => o.opts && o.opts.characterData);
+  assert.equal(charObs.length, 1, 'Expected single #context-model characterData observer');
+  assert.equal(charObs[0].target, ctxModel);
+  assert.equal(sb.activeObservers.size, 2, 'Expected themeObserver + single #context-model observer');
+
+  // 1) Live Hydrogen -> 0·1H with sky-blue Hydrogen tint
+  let badge = getBadge();
+  assert.ok(badge);
+  assert.equal(badge.textContent, '0·1H');
+  assert.equal(badge.getAttribute('data-symbol'), '0·1H');
+  assert.equal(badge.getAttribute('data-live-model'), 'Gemini 4 Hydrogen (High)');
+  const hydroBg = badge.style['--mk-bg'];
+
+  // 2) Live model mutations update keycap via scoped MO
+  for (const [liveName, expected] of [
+    ['Gemini 4 Neon (High)', '0·Ne'],
+    ['Gemini 4 Carbon (High)', '0·6C'],
+    ['Claude Opus 4.6 (Thinking)', '0·Op'],
+  ]) {
+    ctxModel.textContent = liveName;
+    sb.triggerMutations(ctxModel, [{ type: 'characterData', target: ctxModel }]);
+    sb.advance(50);
+    badge = getBadge();
+    assert.equal(badge.textContent, expected, `Expected ${expected} for live ${liveName}`);
+    assert.equal(badge.getAttribute('data-live-model'), liveName);
+    if (expected === '0·Ne') assert.notEqual(badge.style['--mk-bg'], hydroBg, 'Hydrogen tint must differ from Orchestrator tint');
+  }
+
+  // 3) Same-shortLabel fallback ('0·Ne' live -> '0·Ne' placeholder) MUST still clear data-live-model
+  ctxModel.textContent = 'Gemini 4 Neon (High)';
+  sb.triggerMutations(ctxModel, [{ type: 'characterData', target: ctxModel }]);
+  sb.advance(50);
+  assert.equal(getBadge().getAttribute('data-live-model'), 'Gemini 4 Neon (High)');
+
+  for (const placeholder of ['—', 'Antigravity Model', 'Orchestrator']) {
+    ctxModel.textContent = placeholder;
+    sb.triggerMutations(ctxModel, [{ type: 'characterData', target: ctxModel }]);
+    sb.advance(50);
+    badge = getBadge();
+    assert.equal(badge.textContent, '0·Ne');
+    assert.equal(badge.getAttribute('data-live-model'), null, `Placeholder "${placeholder}" with same shortLabel must clear data-live-model`);
+  }
+
+  // 4) Fallback bar with local-estimate is ignored
+  pulseBar.setAttribute('data-ag-prism-fallback', '1');
+  ctxModel.textContent = 'Gemini 4 Hydrogen (High)';
+  sb.win.__agPrismTelemetry = {
+    getSnapshotForBar: () => ({ connection: 'local-estimate', speed: { context: { model: 'Gemini 4 Hydrogen (High)' } } }),
+  };
+  ctrl.syncBadges();
+  assert.equal(getBadge().textContent, '0·Ne');
+  assert.equal(getBadge().getAttribute('data-live-model'), null);
+
+  // 5) Leaving Orchestrator immediately disconnects #context-model MO; setMode('off') & destroy() leave 0 observers/timers
+  pulseBar.removeAttribute('data-ag-prism-fallback');
+  delete sb.win.__agPrismTelemetry;
+  sb.triggerBtn.textContent = 'Gemini 4 Carbon (High)';
+  host.selectedModel = { label: 'Gemini 4 Carbon (High)', modelId: 'gemini-4-carbon-high' };
+  ctrl.syncBadges();
+  assert.equal(getBadge().getAttribute('data-z'), '6');
+  assert.equal(getBadge().getAttribute('data-live-model'), null);
+  assert.equal(sb.activeObservers.size, 1, 'Leaving Orchestrator must disconnect #context-model observer immediately');
+
+  ctrl.setMode('off');
+  assert.equal(sb.activeObservers.size, 0);
+  assert.equal(sb.timers.size, 0);
+  ctrl.destroy();
+  assert.equal(sb.activeObservers.size, 0);
+  assert.equal(sb.timers.size, 0);
+});
+
+test('v1.0.8 Opt #2/#3/#4: PR #182 click debounce + ringOn skip, zero-reflow open/hover/syncCells, single-rAF resize+cursor, 0 universal CSS * & stub real-intent trigger', () => {
+  // 1) PR #182 in 2D: unrelated doc click debounces via scheduleBadgeSync(60) & short tap skips .ag-pp-hold-ring QSA sweep
+  const sb = createDomSandbox({ lang: 'en', width: 1024, height: 800 });
+  const { host } = attachMockHost(sb.win, sb.triggerBtn);
+  const otherBtn = sb.doc.createElement('button');
+  otherBtn.textContent = 'Other Button';
+  sb.doc.body.appendChild(otherBtn);
+
+  let computedStyleRootCalls = 0;
+  const origGcs = sb.win.getComputedStyle;
+  sb.win.getComputedStyle = (el) => {
+    if (el && el.id === 'ag-prism-periodic-picker-root') computedStyleRootCalls += 1;
+    return origGcs(el);
+  };
+
+  const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+  const qsaLog = [];
+  const origQsa = sb.doc.querySelectorAll.bind(sb.doc);
+  sb.doc.querySelectorAll = (sel) => { qsaLog.push(sel); return origQsa(sel); };
+
+  host.selectedModel = { label: 'Gemini 4 Neon (High)', modelId: 'gemini-4-neon-high' };
+  sb.triggerBtn.textContent = 'Gemini 4 Neon (High)';
+  otherBtn.dispatchEvent(new sb.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+  assert.equal(qsaLog.length, 0, 'Unrelated click must debounce badge sync instead of synchronous QSA');
+  sb.advance(65);
+  assert.equal(sb.triggerBtn.querySelector('.ag-pp-mini-keycap')?.textContent, '10Ne');
+
+  // Short tap (<110ms) skips .ag-pp-hold-ring QSA
+  qsaLog.length = 0;
+  sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 120, clientY: 690 }));
+  sb.advance(40);
+  sb.triggerBtn.dispatchEvent(new sb.PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, clientX: 120, clientY: 690 }));
+  assert.equal(qsaLog.some((s) => String(s).includes('.ag-pp-hold-ring')), false, 'Short tap must skip .ag-pp-hold-ring sweep when ring never mounted');
+
+  // 2) Zero-reflow open() (0 getComputedStyle on rootEl, @starting-style present, 0 universal * in 2D CSS)
+  const css2d = sb.win.__agPeriodic2dStyle.buildPicker2dCss();
+  assert.equal(css2d.includes('@starting-style{'), true, '2D CSS must use @starting-style for zero-reflow 0fr->1fr mount');
+  assert.equal(/\*\s*\{/.test(css2d), false, '2D CSS must contain 0 universal * selectors');
+
+  computedStyleRootCalls = 0;
+  assert.equal(ctrl.open(sb.triggerBtn), true);
+  assert.equal(computedStyleRootCalls, 0, 'open() must perform 0 synchronous getComputedStyle reflows on picker root');
+  sb.flushRaf();
+  assert.equal(sb.rafs.size, 0, 'Single-shot cursor rAF must settle to 0');
+
+  // 3) syncCells() shallow dirty signature skips all 90 cell setAttribute calls during pure hover sweep
+  const rootEl = sb.doc.getElementById('ag-prism-periodic-picker-root');
+  let cellAttrWrites = 0;
+  for (const cell of rootEl.querySelectorAll('.ag-pp2d-cell')) {
+    const origSetAttr = cell.setAttribute.bind(cell);
+    cell.setAttribute = (k, v) => {
+      if (k === 'data-available' || k === 'data-orch-locked' || k === 'aria-pressed' || k === 'aria-disabled') cellAttrWrites += 1;
+      return origSetAttr(k, v);
+    };
+  }
+  for (const z of ['1', '6', '10', '18', '79', '44']) {
+    rootEl.querySelector(`[data-z="${z}"]`).dispatchEvent(new sb.PointerEvent('pointerenter', { bubbles: false }));
+  }
+  assert.equal(cellAttrWrites, 0, 'Hovering across cells must trigger 0 redundant syncCells DOM attribute writes');
+  sb.flushRaf();
+
+  // 4) onResize() coalesces burst of 10 window resize events into a single rAF + same-frame cursor update
+  sb.win.innerWidth = 540;
+  sb.convView.clientWidth = 540;
+  for (let i = 0; i < 10; i += 1) sb.dispatchWinEvent('resize');
+  assert.equal(sb.rafs.size, 1, 'Burst of 10 resize events must coalesce into strictly 1 rAF');
+  assert.equal(rootEl.getAttribute('data-compact'), 'wide', 'Resize work must defer until rAF flush');
+  sb.flushRaf();
+  assert.equal(rootEl.getAttribute('data-compact'), 'narrow', 'rAF resize flush must update compact tier');
+  assert.equal(sb.rafs.size, 0, 'Single-frame resize + cursor must settle to 0 rAFs');
+
+  ctrl.destroy();
+  assert.equal(sb.rafs.size, 0);
+  assert.equal(sb.timers.size, 0);
+
+  // 5) MRI Top 3: periodic-picker-stub.js <2048 B, 0 mouseenter prewarm, pointerdown/click/keydown real-intent only
+  const stubPath = path.join(PP_DIR, 'periodic-picker-stub.js');
+  const stubSrc = fs.readFileSync(stubPath, 'utf8');
+  assert.ok(Buffer.byteLength(stubSrc, 'utf8') < 2048, `Stub must stay < 2048 B (got ${Buffer.byteLength(stubSrc, 'utf8')} B)`);
+  assert.equal(stubSrc.includes('mouseenter'), false, 'Stub must not contain mouseenter prewarm listener');
+  const sbStub = createDomSandbox({ lang: 'en' });
+  const rpcLog = [];
+  sbStub.win.__agPrismSetting = (p) => rpcLog.push(JSON.parse(p));
+  delete sbStub.win.__agPeriodicFullLoaded;
+  delete sbStub.win.__agPrismPeriodicPicker;
+  vm.runInNewContext(stubSrc, sbStub.win, { filename: 'periodic-picker-stub.js' });
+  const stub = sbStub.win.__agPrismPeriodicStubFactory.mountPeriodicPickerStub({ root: sbStub.win, doc: sbStub.doc });
+
+  sbStub.triggerBtn.dispatchEvent(new sbStub.MouseEvent('mouseenter', { bubbles: false }));
+  assert.equal(rpcLog.length, 0, 'Hovering trigger must trigger 0 RPC injections');
+  sbStub.triggerBtn.dispatchEvent(new sbStub.Event('keydown', { bubbles: true, key: 'a' }));
+  assert.equal(rpcLog.length, 0, 'Non-activation keydown must trigger 0 RPC injections');
+  sbStub.triggerBtn.dispatchEvent(new sbStub.Event('keydown', { bubbles: true, key: 'Enter' }));
+  assert.deepEqual(rpcLog, [{ action: 'request-periodic-picker', reason: 'keydown' }]);
+  // Standalone click after cooldown window triggers click RPC
+  sbStub.advance(2500);
+  sbStub.triggerBtn.dispatchEvent(new sbStub.MouseEvent('click', { bubbles: true, button: 0 }));
+  assert.equal(rpcLog.length, 2);
+  assert.deepEqual(rpcLog[1], { action: 'request-periodic-picker', reason: 'click' });
+  stub.destroy();
 });
