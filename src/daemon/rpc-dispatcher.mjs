@@ -288,24 +288,24 @@ async function handleThoughtBinding(rpc, entry, payload, executionContextId) {
       let streamDone = false;
       const clearFrameTimer = () => {
         if (frameTimer !== null) {
-          clearTimeout(frameTimer);
+          rpc._clearTimeout(frameTimer);
           frameTimer = null;
         }
       };
       const scheduleFlushPartial = () => {
         if (streamDone || sendingPartial || pendingPartial === null || !entry || entry.session.closed) return;
-        const elapsed = lastFrameAt > 0 ? Date.now() - lastFrameAt : THOUGHT_STREAM_FRAME_MS;
+        const elapsed = lastFrameAt > 0 ? rpc._now() - lastFrameAt : THOUGHT_STREAM_FRAME_MS;
         if (elapsed >= THOUGHT_STREAM_FRAME_MS) {
           clearFrameTimer();
           void flushPartial();
           return;
         }
         if (frameTimer === null) {
-          frameTimer = setTimeout(() => {
+          frameTimer = rpc._setTimeout(() => {
             frameTimer = null;
             if (!streamDone && pendingPartial !== null) void flushPartial();
           }, THOUGHT_STREAM_FRAME_MS - elapsed);
-          frameTimer.unref?.();
+          frameTimer?.unref?.();
         }
       };
       const flushPartial = async () => {
@@ -323,11 +323,11 @@ async function handleThoughtBinding(rpc, entry, payload, executionContextId) {
             try {
               await sendFireAndForgetEval(entry.session, chunkExpr, executionContextId, 0, { rethrow: true });
               lastSent = target;
-              lastFrameAt = Date.now();
+              lastFrameAt = rpc._now();
             } catch {
               lastSent = '';
             }
-            if (pendingPartial !== null && !streamDone && Date.now() - lastFrameAt < THOUGHT_STREAM_FRAME_MS) {
+            if (pendingPartial !== null && !streamDone && rpc._now() - lastFrameAt < THOUGHT_STREAM_FRAME_MS) {
               break;
             }
           }
@@ -726,6 +726,7 @@ export class RpcDispatcher {
     invokeExecuteRepoAction = null,
     invokeBroadcastConfigRefresh = null,
     invokeEnsureMainFrameId = null,
+    clock = null,
   } = {}) {
     this._getCdp = getCdp;
     this.sessionRegistry = sessionRegistry;
@@ -735,6 +736,9 @@ export class RpcDispatcher {
     this._invokeExecuteRepoAction = invokeExecuteRepoAction;
     this._invokeBroadcastConfigRefresh = invokeBroadcastConfigRefresh;
     this._invokeEnsureMainFrameId = invokeEnsureMainFrameId;
+    this._now = typeof clock?.now === 'function' ? clock.now : Date.now;
+    this._setTimeout = typeof clock?.setTimeout === 'function' ? clock.setTimeout : setTimeout;
+    this._clearTimeout = typeof clock?.clearTimeout === 'function' ? clock.clearTimeout : clearTimeout;
   }
 
   getCdp() { return this._getCdp(); }

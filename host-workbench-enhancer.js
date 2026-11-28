@@ -263,24 +263,20 @@
   function createHostEnhancerController(options = {}) {
     const doc = options.doc || (typeof document !== 'undefined' ? document : null);
     const win = options.win || (typeof window !== 'undefined' ? window : null);
-    const getLang =
-      typeof options.getLang === 'function'
-        ? options.getLang
-        : () => {
-            const raw = doc?.documentElement?.getAttribute?.('data-ag-cs-lang');
-            return normEnhLang((raw && raw !== 'auto' ? raw : '') || win?.navigator?.language || 'en');
-          };
-    const getConfig = typeof options.getConfig === 'function' ? options.getConfig : () => ({});
-    const extIsDestroyed = typeof options.isDestroyed === 'function' ? options.isDestroyed : () => false;
-    const extIsConvRunning = typeof options.isConvRunning === 'function' ? options.isConvRunning : null;
-    const mut = typeof options.runGuardedMut === 'function' ? options.runGuardedMut : (fn) => fn();
-    const setA =
-      typeof options.setAttrIfChanged === 'function'
-        ? options.setAttrIfChanged
-        : (el, name, val) => {
-            if (el && ga(el, name) !== val) sa(el, name, val);
-          };
-    const tFn = typeof options.t === 'function' ? options.t : null;
+    const optFn = (k, d) => (typeof options[k] === 'function' ? options[k] : d);
+    const getLang = optFn('getLang', () => {
+      const raw = doc?.documentElement?.getAttribute?.('data-ag-cs-lang');
+      return normEnhLang((raw && raw !== 'auto' ? raw : '') || win?.navigator?.language || 'en');
+    });
+    const getConfig = optFn('getConfig', () => ({}));
+    const extIsDestroyed = optFn('isDestroyed', () => false);
+    const extIsConvRunning = optFn('isConvRunning', null);
+    const mut = optFn('runGuardedMut', (fn) => fn());
+    const setA = optFn('setAttrIfChanged', (el, name, val) => {
+      if (el && ga(el, name) !== val) sa(el, name, val);
+    });
+    const tFn = optFn('t', null);
+    const getNow = optFn('now', Date.now);
 
     const mk = (t, c, x, ...ks) => {
       const e = doc.createElement(t);
@@ -1359,7 +1355,7 @@ return true;
             lastHoverTarget = tgt;
             return;
           }
-          const now = Date.now();
+          const now = getNow();
           if (tgt && tgt === lastHoverTarget && now - lastHoverAt < 24) return;
           lastHoverTarget = tgt;
           lastHoverAt = now;
@@ -1389,7 +1385,7 @@ return true;
         if (isHostGroupCardVisible() && doc.activeElement !== outlineSearchInput) {
           closeNavOutline();
         } else {
-          const now = Date.now();
+          const now = getNow();
           if (!checkConvRunning() || now - lastOutlineStreamSyncAt >= 200) {
             lastOutlineStreamSyncAt = now;
             renderOutlineListOnly();
@@ -1449,7 +1445,7 @@ return true;
     const AMB_SEL = '[data-testid="subagent-node"],[data-testid="running-row"],[data-testid="background-task-row"],[data-testid="step-plan"],[data-testid="overview-panel"],[data-ag-cs-overview-shell="1"]';
     function syncSubagentRunningAmbient(force = false, scanScopes = null) {
 if (isDead() || !doc?.querySelectorAll) return;
-const now = Date.now();
+const now = getNow();
 if (!force && now - lastAmbientSyncAt < 120) {
 if (!ambientThrottleTimer) {
 ambientThrottleTimer = setTimeout(() => { nonDiffAnimTimers.delete(ambientThrottleTimer); ambientThrottleTimer = 0; syncSubagentRunningAmbient(true); }, Math.max(16, 120 - (now - lastAmbientSyncAt)));
@@ -1554,7 +1550,7 @@ const maxS = Math.max(0, (vp.scrollHeight || 0) - (vp.clientHeight || 0)), start
 if (dist <= 24 || !win.requestAnimationFrame) { vp.scrollTop = maxS; return true; }
 cancelScrollGlide();
 const dur = Math.max(340, Math.min(540, Math.round(250 + Math.sqrt(dist) * 6.5)));
-const nowFn = typeof win.performance?.now === 'function' ? () => win.performance.now() : () => Date.now();
+const nowFn = typeof win.performance?.now === 'function' ? () => win.performance.now() : getNow;
 const t0 = nowFn();
 sa(btnEl, 'data-ag-scrolling', '1');
 const stop = () => cancelScrollGlide();

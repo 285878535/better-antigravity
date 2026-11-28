@@ -937,7 +937,7 @@ test('7. telemetry-cache 0-JSON.stringify dirty diff, DaemonLogger async buffer 
     assert.ok(fs.readFileSync(logFile, 'utf8').includes('fatal crash line'));
     fs.appendFileSync = origAppendSync;
 
-    // 7c. RpcDispatcher translate-stream 56ms frame coalescing
+    // 7c. RpcDispatcher translate-stream 56ms frame coalescing (deterministic virtual clock)
     const chunkExprs = [];
     const entry = {
       mainFrameId: 'F1',
@@ -951,19 +951,65 @@ test('7. telemetry-cache 0-JSON.stringify dirty diff, DaemonLogger async buffer 
         },
       },
     };
+    let fakeNow = 1000;
+    let nextTimerId = 1;
+    const virtualTimers = new Map();
+    const virtualClock = {
+      now: () => fakeNow,
+      setTimeout: (fn, ms) => {
+        const id = nextTimerId++;
+        virtualTimers.set(id, { fn, due: fakeNow + Math.max(0, Number(ms) || 0) });
+        return id;
+      },
+      clearTimeout: (id) => {
+        virtualTimers.delete(id);
+      },
+    };
+    const drainMicrotasks = async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    const advanceClock = async (deltaMs) => {
+      const target = fakeNow + deltaMs;
+      while (true) {
+        let next = null;
+        for (const [id, item] of virtualTimers.entries()) {
+          if (item.due <= target && (!next || item.due < next.item.due)) next = { id, item };
+        }
+        if (!next) break;
+        virtualTimers.delete(next.id);
+        fakeNow = next.item.due;
+        next.item.fn();
+        await drainMicrotasks();
+      }
+      fakeNow = target;
+    };
+    const countChunks = () => chunkExprs.filter((e) => e.includes('__agPrismThoughtOnChunk')).length;
     const dispatcher = new RpcDispatcher({
+      clock: virtualClock,
       channelOrchestrator: {
         async ensureThoughtService() {
           return {
             async translateThought({ onPartial }) {
               const tokens = ['A', 'AB', 'ABC', 'ABCD', 'ABCDE', 'ABCDEF', 'ABCDEFG', 'ABCDEFGH'];
-              for (const tok of tokens) {
-                onPartial(tok);
-                await new Promise((r) => setImmediate(r));
+              for (let i = 0; i < tokens.length; i++) {
+                if (i > 0) await advanceClock(5);
+                onPartial(tokens[i]);
+                await drainMicrotasks();
               }
-              await new Promise((r) => setTimeout(r, 130));
+              // First token fires immediately; remaining 7 burst partials within 35ms (<56ms) stay coalesced
+              assert.equal(countChunks(), 1, 'Partials arriving inside 56ms window must coalesce without extra immediate frames');
+              // At +55ms (1ms before 56ms boundary), coalesced frame must still be held
+              await advanceClock(20);
+              assert.equal(countChunks(), 1, 'Coalesced frame must not flush before full 56ms interval');
+              // Crossing 56ms flushes exactly 1 coalesced delta frame carrying BCDEFGH
+              await advanceClock(1);
+              assert.equal(countChunks(), 2, 'Crossing 56ms boundary must flush coalesced pending partial');
+              // After idle gap (130ms >= 56ms), next partial flushes immediately as frame #3
+              await advanceClock(130);
               onPartial('ABCDEFGHIJ');
-              await new Promise((r) => setTimeout(r, 20));
+              await drainMicrotasks();
+              assert.equal(countChunks(), 3, 'Partial after >=56ms idle gap must flush immediately');
               return { ok: true, translated: 'ABCDEFGHIJ' };
             },
           };
@@ -976,7 +1022,8 @@ test('7. telemetry-cache 0-JSON.stringify dirty diff, DaemonLogger async buffer 
       executionContextId: 1,
     });
     const onChunkExprs = chunkExprs.filter((e) => e.includes('__agPrismThoughtOnChunk'));
-    assert.ok(onChunkExprs.length >= 2 && onChunkExprs.length <= 4, `Expected 56ms coalescing to compress 9 partials into 2..4 CDP frames, got ${onChunkExprs.length}`);
+    assert.equal(onChunkExprs.length, 3, `Expected 56ms coalescing to compress 9 partials into exactly 3 CDP frames, got ${onChunkExprs.length}`);
+    assert.equal(virtualTimers.size, 0, 'translate-stream finally block must clear any pending coalescing timer');
     // Reconstruct streamed text from delta frames
     let acc = '';
     for (const expr of onChunkExprs) {
@@ -989,7 +1036,7 @@ test('7. telemetry-cache 0-JSON.stringify dirty diff, DaemonLogger async buffer 
         },
       });
     }
-    assert.ok(acc.startsWith('A') && acc.length >= 8, `Coalesced delta frames must preserve ordered content, got "${acc}"`);
+    assert.equal(acc, 'ABCDEFGHIJ', `Coalesced delta frames must preserve ordered content, got "${acc}"`);
   } finally {
     JSON.stringify = origStringify;
     fs.appendFileSync = origAppendSync;

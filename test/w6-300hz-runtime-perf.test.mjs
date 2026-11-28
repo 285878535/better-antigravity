@@ -260,11 +260,13 @@ test('w6-1: host-workbench-enhancer eliminates scroll layout thrashing, skips co
   ovShell.appendChild(ovPanel);
   doc.body.appendChild(ovShell);
 
+  let fakeNow = 1000;
   const ctl = enhancerMod.createHostEnhancerController({
     doc,
     win,
     getLang: () => 'en',
     isConvRunning: () => running,
+    now: () => fakeNow,
   });
 
   try {
@@ -340,11 +342,23 @@ test('w6-1: host-workbench-enhancer eliminates scroll layout thrashing, skips co
     assert.equal(subNode.getAttribute('data-ag-sub-running'), '1');
 
     // Rapid streaming/content incremental syncs within 120ms window are throttled (0 immediate extra scans)
-    for (let i = 0; i < 8; i++) ctl.sync({ c: true });
+    for (let i = 0; i < 8; i++) {
+      fakeNow += 10;
+      ctl.sync({ c: true });
+    }
     assert.equal(ambientQaCalls, 1, 'Incremental ambient syncs inside 120ms window must be throttled');
+    // Still throttled at 119ms elapsed
+    fakeNow += 39;
+    ctl.sync({ c: true });
+    assert.equal(ambientQaCalls, 1, 'Incremental ambient sync at 119ms (<120ms) must still be throttled');
+    // Allowed once clock reaches >=120ms boundary
+    fakeNow += 1;
+    ctl.sync({ c: true });
+    assert.equal(ambientQaCalls, 2, 'Incremental ambient sync at >=120ms boundary must run');
     // Explicit overlay/overview sync ({ o: true }) runs synchronously without 120ms UI lag
+    fakeNow += 10;
     ctl.sync({ o: true });
-    assert.equal(ambientQaCalls, 2, 'Explicit overview sync ({ o: true }) must update synchronously');
+    assert.equal(ambientQaCalls, 3, 'Explicit overview sync ({ o: true }) must update synchronously');
   } finally {
     ctl.destroy();
     bus.dispose(doc, win);

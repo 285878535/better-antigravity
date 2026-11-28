@@ -37,9 +37,13 @@ function mkTmp(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-function runExe(exePath, args, timeoutMs = 20000) {
+function runExe(exePath, args, timeoutMs = 20000, customEnv = null) {
   return new Promise((resolve, reject) => {
-    const child = spawn(exePath, args, { stdio: 'ignore', windowsHide: true });
+    const child = spawn(exePath, args, {
+      stdio: 'ignore',
+      windowsHide: true,
+      env: customEnv || process.env,
+    });
     const timer = setTimeout(() => {
       try { child.kill(); } catch {}
       reject(new Error(`Timeout running ${path.basename(exePath)}`));
@@ -500,10 +504,20 @@ test(
   { skip: process.platform !== 'win32' ? 'Windows-only PE & two-step build verification' : false },
   async () => {
     const tmpDir = mkTmp('prism-twostep-');
+    const watcherExe = path.join(tmpDir, 'step1', 'obsidian-prism-watcher.exe');
+    const installerExe = path.join(tmpDir, 'step2', 'obsidian-prism-installer.exe');
+    const installDir = path.join(tmpDir, 'installed');
+    const cfgDir = path.join(tmpDir, '.gemini', 'config');
+    const pluginDir = path.join(cfgDir, 'plugins', 'obsidian-prism');
+    const testEnv = {
+      ...process.env,
+      APPDATA: path.join(tmpDir, 'appdata'),
+      AG_PRISM_GEMINI_CONFIG_DIR: cfgDir,
+      AG_PRISM_SHORTCUT_DIRS: path.join(tmpDir, 'shortcuts'),
+      PRISM_NO_RELAUNCH_PROMPT: '1',
+    };
+    delete testEnv.AG_CDP_PORT;
     try {
-      const watcherExe = path.join(tmpDir, 'step1', 'obsidian-prism-watcher.exe');
-      const installerExe = path.join(tmpDir, 'step2', 'obsidian-prism-installer.exe');
-
       // Step 1: --watcher-only
       const wRes = buildInstaller({ outputPath: watcherExe, watcherOnly: true });
       assert.equal(wRes.mode, 'watcher-only');
@@ -537,25 +551,28 @@ test(
       assert.equal(pe.i.info, iRes.version);
 
       // Verify installer.exe deploys install-manifest.json and preserves pre-existing custom.css & wallpapers/user.png
-      const installDir = path.join(tmpDir, 'installed');
-      const pluginDir = path.join(tmpDir, 'plugins', 'obsidian-prism');
       fs.mkdirSync(path.join(pluginDir, 'wallpapers'), { recursive: true });
       fs.writeFileSync(path.join(pluginDir, 'custom.css'), '/* win user css */\n', 'utf8');
       fs.writeFileSync(path.join(pluginDir, 'wallpapers', 'user.png'), 'WIN-USER-WP', 'utf8');
       const outJson = path.join(tmpDir, 'install-out.json');
 
-      await runExe(installerExe, [
-        '--silent',
-        '--no-autostart',
-        '--no-kill-legacy',
-        '--no-native-daemon',
-        '--install-dir',
-        installDir,
-        '--plugin-dir',
-        pluginDir,
-        '--out',
-        outJson,
-      ]);
+      await runExe(
+        installerExe,
+        [
+          '--silent',
+          '--no-autostart',
+          '--no-kill-legacy',
+          '--no-native-daemon',
+          '--install-dir',
+          installDir,
+          '--plugin-dir',
+          pluginDir,
+          '--out',
+          outJson,
+        ],
+        25000,
+        testEnv
+      );
 
       const res = JSON.parse(fs.readFileSync(outJson, 'utf8'));
       assert.equal(res.ok, true);
@@ -564,18 +581,39 @@ test(
       assert.equal(fs.existsSync(path.join(pluginDir, 'tools', 'install-plugin.cjs')), true);
       assert.equal(fs.readFileSync(path.join(pluginDir, 'custom.css'), 'utf8'), '/* win user css */\n');
       assert.equal(fs.readFileSync(path.join(pluginDir, 'wallpapers', 'user.png'), 'utf8'), 'WIN-USER-WP');
-
-      // Stop watcher started during install test and wait briefly for Windows handle release
-      const pidFile = path.join(installDir, '.watch.pid');
-      if (fs.existsSync(pidFile)) {
-        const pid = parseInt(fs.readFileSync(pidFile, 'utf8'), 10);
-        if (pid > 0) {
-          try { process.kill(pid); } catch {}
-          await new Promise((r) => setTimeout(r, 200));
-        }
-      }
     } finally {
-      try { fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
+      // Reliably stop the temp installDir watcher via installer --uninstall (StopWatcherInDir matches exact installDir path even before .watch.pid is written, never touching live user watcher)
+      if (fs.existsSync(installerExe) && fs.existsSync(installDir)) {
+        try {
+          await runExe(
+            installerExe,
+            [
+              '--uninstall',
+              '--silent',
+              '--no-autostart',
+              '--install-dir',
+              installDir,
+              '--plugin-dir',
+              pluginDir,
+              '--out',
+              path.join(tmpDir, 'uninstall-cleanup.json'),
+            ],
+            25000,
+            testEnv
+          );
+        } catch {}
+      }
+      try {
+        const pidFile = path.join(installDir, '.watch.pid');
+        if (fs.existsSync(pidFile)) {
+          const pid = parseInt(fs.readFileSync(pidFile, 'utf8'), 10);
+          if (pid > 0) {
+            try { process.kill(pid); } catch {}
+            await new Promise((r) => setTimeout(r, 200));
+          }
+        }
+      } catch {}
+      try { fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 }); } catch {}
     }
   }
 );
