@@ -9,6 +9,11 @@ import {
   normalizeRendererTrajectory,
 } from '../../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs';
 import { FORBIDDEN_SCOPE_SEGMENTS, RPC_ROUTE_STORAGE } from './constants.mjs';
+import serviceLocale from '../utils/service-locale.cjs';
+import storageMessages from '../utils/service-messages-storage.cjs';
+
+const { resolveServiceLocale } = serviceLocale;
+const { getStorageMessage } = storageMessages;
 
 function sanitizeScopeSegment(raw) {
   let s = String(raw || '').trim();
@@ -348,9 +353,13 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
   }
   const asyncCtx = RPC_ROUTE_STORAGE.getStore();
   const routeOpts = opts || (asyncCtx && asyncCtx.owner === tel ? asyncCtx : null);
+  const telLang = resolveServiceLocale(
+    { lang: opts?.lang || opts?.locale || '', getConfig: () => tel?._getCdp?.()?.readConfig?.() },
+    'en'
+  );
   const candidates = tel.getRendererRpcCandidates(routeOpts);
   if (!candidates.length) {
-    throw new Error('等待 Antigravity 主窗口连接');
+    throw new Error(getStorageMessage('waitingMainWindow', telLang));
   }
   const timeoutMs = method === 'Probe' ? 2600 : 12000;
   let lastErr = null;
@@ -411,5 +420,5 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
       lastErr = err;
     }
   }
-  throw lastErr || new Error('Antigravity 渲染器遥测通道暂不可用');
+  throw lastErr || new Error(getStorageMessage('rendererTelemetryUnavailable', telLang));
 }

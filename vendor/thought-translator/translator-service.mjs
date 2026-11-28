@@ -28,6 +28,11 @@ import {
   atomicWriteFileExclusiveAsync,
 } from '../../src/security/net-guard.mjs';
 import { MachineTranslateClient } from './machine-translate-client.mjs';
+import serviceLocale from '../../src/utils/service-locale.cjs';
+import serviceMessagesCore from '../../src/utils/service-messages-core.cjs';
+
+const { resolveServiceLocale } = serviceLocale;
+const { getTranslatorMessage } = serviceMessagesCore;
 import { createSseDeltaScanner } from './sse-delta-scanner.mjs';
 
 export const SYSTEM_PROMPTS = Object.freeze({
@@ -1196,6 +1201,8 @@ export class ThoughtTranslatorService {
     this.cacheFile = opts.cacheFile || path.join(cfgDir, 'obsidian-prism-thought-cache.json');
     this._hasCustomFetch = typeof opts.fetchImpl === 'function';
     this.fetchImpl = this._hasCustomFetch ? opts.fetchImpl : globalThis.fetch;
+    this._getLanguage = typeof opts.getLanguage === 'function' ? opts.getLanguage : null;
+    this._defaultLanguage = typeof (opts.language || opts.lang) === 'string' ? String(opts.language || opts.lang).trim() : '';
     this._customResolveSystemProxy =
       typeof opts.resolveSystemProxy === 'function' ? opts.resolveSystemProxy : null;
     this._proxyEnv = opts.proxyEnv || null;
@@ -1261,6 +1268,21 @@ export class ThoughtTranslatorService {
     });
   }
 
+  _resolveServiceLang(input = null) {
+    return resolveServiceLocale(
+      {
+        lang: input && typeof input === 'object' ? (input.lang || input.targetLang || input.locale) : input,
+        getLanguage: this._getLanguage,
+        configLanguage: this._defaultLanguage,
+      },
+      'en'
+    );
+  }
+
+  _msg(key, input = null, params = null) {
+    return getTranslatorMessage(key, this._resolveServiceLang(input), params);
+  }
+
   _defaultStore() {
     return {
       version: 1,
@@ -1275,7 +1297,7 @@ export class ThoughtTranslatorService {
       profiles: [
         {
           id: 'default',
-          name: 'OpenAI 兼容主力渠道',
+          name: this._msg('defaultProfileName'),
           baseUrl: 'https://api.openai.com/v1',
           apiKey: '',
           model: 'gpt-4o-mini',
@@ -1338,9 +1360,10 @@ export class ThoughtTranslatorService {
           : this._allowInsecureHttp;
       const checkedUrl = validateOpenAiBaseUrl(rawBaseUrl, { allowInsecureHttp: allowHttp });
       const preservedError = !rawBaseUrl && typeof item.baseUrlError === 'string' ? item.baseUrlError.trim() : '';
+      const fallbackName = this._msg('profileFallbackName', null, { n: profiles.length + 1 });
       const profileRec = {
         id,
-        name: String(item.name || `渠道 ${profiles.length + 1}`).trim().slice(0, 48) || `渠道 ${profiles.length + 1}`,
+        name: String(item.name || fallbackName).trim().slice(0, 48) || fallbackName,
         baseUrl: checkedUrl.ok && !preservedError ? checkedUrl.url : '',
         apiKey: typeof item.apiKey === 'string' ? item.apiKey.trim() : '',
         model: String(item.model || '').trim().slice(0, 120),
@@ -2749,13 +2772,14 @@ export class ThoughtTranslatorService {
   }
 
   async testConnection(input = {}) {
+    const lang = this._resolveServiceLang(input);
     const { baseUrl, baseUrlError, apiKey, model } = this._resolveEffectiveCredentials(input);
     if (baseUrlError) return { ok: false, model, error: baseUrlError };
     const proxyCheck = this._extractProxyOverride(input);
     if (!proxyCheck.ok) return { ok: false, model, error: proxyCheck.error };
-    if (!model) return { ok: false, error: '请先选择或输入模型 ID（Model）' };
+    if (!model) return { ok: false, code: 'MISSING_MODEL', error: getTranslatorMessage('missingModel', lang) };
     if (!apiKey && !isKeylessAllowedEndpoint(baseUrl)) {
-      return { ok: false, error: '请先填写 API Key（本地 Ollama / LM Studio / vLLM 渠道可留空）' };
+      return { ok: false, code: 'MISSING_API_KEY', error: getTranslatorMessage('missingApiKey', lang) };
     }
     if (!this.fetchImpl) return { ok: false, error: 'Fetch unavailable' };
 
@@ -2772,7 +2796,7 @@ export class ThoughtTranslatorService {
         messages: [
           {
             role: 'user',
-            content: '请仅用简体中文回复“连通正常”四个字。',
+            content: getTranslatorMessage('testPrompt', lang),
           },
         ],
       };
@@ -2814,14 +2838,15 @@ export class ThoughtTranslatorService {
       try {
         data = JSON.parse(text);
       } catch {
-        return { ok: false, status: res.status, latencyMs, model, error: '响应非合法 JSON' };
+        return { ok: false, code: 'INVALID_JSON', status: res.status, latencyMs, model, error: getTranslatorMessage('invalidJson', lang) };
       }
       const replyRaw = data?.choices?.[0]?.message?.content || data?.choices?.[0]?.text || '';
       const reply = stripThinkTagsAndQuotes(replyRaw).slice(0, 80);
       if (!reply) {
         const reason = data?.choices?.[0]?.finish_reason;
-        const error = reason === 'length' ? '模型达到输出上限，未返回回复正文' : '模型未返回回复正文';
-        return { ok: false, status: res.status, latencyMs, model, error };
+        const code = reason === 'length' ? 'EMPTY_REPLY_LENGTH' : 'EMPTY_REPLY';
+        const error = getTranslatorMessage(reason === 'length' ? 'emptyReplyLength' : 'emptyReply', lang);
+        return { ok: false, code, status: res.status, latencyMs, model, error };
       }
       return { ok: true, status: res.status, latencyMs, model, reply };
     } catch (err) {

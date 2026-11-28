@@ -12,6 +12,21 @@ import {
 } from './constants.mjs';
 import { assertNotSymlinkSync, writeFileAtomicSync } from './fs-atomic.mjs';
 import { resolveUsageScopeKey, hasRealUsageRecord, evalRendererRpcOnEntry } from './telemetry-scope.mjs';
+import serviceLocale from '../utils/service-locale.cjs';
+import storageMessages from '../utils/service-messages-storage.cjs';
+
+const { resolveServiceLocale } = serviceLocale;
+const { getStorageMessage } = storageMessages;
+
+function resolveGuardActionLang(upd, rawInput = null) {
+  return resolveServiceLocale(
+    {
+      lang: rawInput && typeof rawInput === 'object' ? (rawInput.lang || rawInput.locale) : '',
+      getConfig: () => upd?.getCdp?.()?.readConfig?.(),
+    },
+    'en'
+  );
+}
 
 export function getAutoArchiveOnExitSetting(upd) {
   try {
@@ -358,6 +373,7 @@ export function resolveCdpQuitTarget(upd, _testOverrides = null) {
 
 export async function handleStorageAction(upd, action, _testOverrides = null, rawInput = {}) {
   let acquiredArchiveLock = false;
+  const reqLang = resolveGuardActionLang(upd, rawInput);
   if (action === 'archive-and-restart') {
     if (rawInput?.confirm !== true) {
       return { ok: false, action, error: 'confirmation_required' };
@@ -366,7 +382,7 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
       upd._archiveActionInFlight ||
       (!_testOverrides && upd._archiveScheduledAt > 0 && Date.now() - upd._archiveScheduledAt < 15000)
     ) {
-      return { ok: false, action, code: 'ARCHIVE_IN_PROGRESS', error: '已有归档或还原任务正在执行，请勿重复触发。' };
+      return { ok: false, action, code: 'ARCHIVE_IN_PROGRESS', error: getStorageMessage('archiveInProgress', reqLang) };
     }
     upd._archiveActionInFlight = true;
     acquiredArchiveLock = true;
@@ -375,7 +391,6 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
     const arch = conversationArchive;
     const now = Number.isFinite(_testOverrides?.now) ? _testOverrides.now : Date.now();
     const forceFresh = Boolean(rawInput?.force);
-    const reqLang = typeof rawInput?.lang === 'string' && rawInput.lang.trim() ? rawInput.lang.trim() : 'en';
     const labels = typeof arch.getStorageWorkbenchLabels === 'function' ? arch.getStorageWorkbenchLabels(reqLang) : null;
     const fmtBatches = (list) =>
       list.map((b) => [
@@ -430,6 +445,7 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
         restoreBatch: matched.batchName,
         writeArchiveScript: false,
         writeRestoreScript: true,
+        lang: reqLang,
       });
       const chipText = labels?.restoreReadyTpl
         ? labels.restoreReadyTpl.replace('{0}', matched.batchName).replace('{1}', helpers.restoreScriptPath)
@@ -660,6 +676,7 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
         subagentMaxAgeHours: subagentHours,
         writeArchiveScript: true,
         writeRestoreScript: mode !== 'subagents+old-main',
+        lang: reqLang,
       });
       upd.invalidateStorageHealthCache();
       const fmtMbChip = (v) => (Number(v) >= 1024 ? `${(Number(v) / 1024).toFixed(2)} GB` : `${Math.round(Number(v) || 0)} MB`);
@@ -691,7 +708,7 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
             ok: false,
             action,
             code: 'HOST_BUSY',
-            error: '检测到 AI 正在生成或 Swarm 任务运行中，请等待空闲后再执行归档并重启。',
+            error: getStorageMessage('hostBusyArchive', reqLang),
             idleState,
           };
         }
@@ -728,6 +745,7 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
           mode: 'subagents',
           subagentMaxAgeHours: subagentHours,
           settleMs: 4000,
+          lang: reqLang,
         },
         _testOverrides
       );
