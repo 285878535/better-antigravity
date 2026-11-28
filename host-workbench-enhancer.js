@@ -998,37 +998,33 @@ return true;
 
     let lastOutModAt = 0, lastOutModRail = null, lastOutModCid = '', lastOutModCnt = -1, lastOutModRes = null;
     function collectOutlineModel(navRail) {
-      const conv = cl(navRail, S_CV) || findPrimaryConvView();
-      const steps = getMountedUserTurns(conv), now = getNow();
-      if (lastOutModRes && lastOutModRail === navRail && lastOutModCid === lastCascadeId && lastOutModCnt === steps.length && now - lastOutModAt < 100) return lastOutModRes;
-      const chapters = navRail ? Array.from(qa(navRail, S_NG)).map((btn) => ({ btn, label: String(ga(btn, 'aria-label') || ga(btn, 'data-group-key') || '').trim() })) : [];
-      const dots = navRail ? Array.from(qa(navRail, S_NT)) : [], pd = dots.map(parseTurnDotMeta);
-      let total = 0, actTurn = 0;
+      const conv = cl(navRail, S_CV) || findPrimaryConvView(), steps = getMountedUserTurns(conv), now = getNow();
+      const hit = !!(lastOutModRes && lastOutModRail === navRail && lastOutModCid === lastCascadeId && lastOutModCnt === steps.length && now - lastOutModAt < 100);
+      const chapters = hit ? lastOutModRes.chapters : (navRail ? Array.from(qa(navRail, S_NG)).map((btn) => ({ btn, label: String(ga(btn, 'aria-label') || ga(btn, 'data-group-key') || '').trim() })) : []);
+      const dots = hit ? lastOutModRes._d : (navRail ? Array.from(qa(navRail, S_NT)) : []), pd = hit ? lastOutModRes._p : dots.map(parseTurnDotMeta);
+      let total = hit ? lastOutModRes.totalTurns : 0, actTurn = 0;
       for (let i = 0; i < dots.length; i++) {
-        if (pd[i].total > total) total = pd[i].total;
+        if (!hit && pd[i].total > total) total = pd[i].total;
         if (!actTurn && pd[i].turn > 0 && isTurnDotActive(dots[i])) actTurn = pd[i].turn;
       }
       if (!total) total = steps.length;
-      const exact = steps.length > 0 && pd.length === steps.length && pd.every((d) => d.turn > 0);
+      const exact = hit ? lastOutModRes._e : (steps.length > 0 && pd.length === steps.length && pd.every((d) => d.turn > 0));
       let actIdx = steps.length - 1;
-      if (exact && actTurn > 0) {
-        const dotIdx = pd.findIndex((d) => d.turn === actTurn);
-        if (dotIdx >= 0) actIdx = dotIdx;
-      } else if (steps.length > 0) {
+      if (exact && actTurn > 0) { const di = pd.findIndex((d) => d.turn === actTurn); if (di >= 0) actIdx = di; }
+      else if (steps.length > 0) {
         const vr = findScrollViewport(conv)?.getBoundingClientRect?.(), midY = vr && vr.height > 0 ? vr.top + vr.height * 0.35 : 240, bus = getDomBus();
         for (let i = 0; i < steps.length; i++) {
           if (bus?.isSkipped?.(steps[i])) continue;
           const r = steps[i].getBoundingClientRect?.();
-          if (!r) continue;
-          if (r.top <= midY) actIdx = i;
-          else break;
+          if (r) { if (r.top <= midY) actIdx = i; else break; }
         }
       }
+      if (hit) { for (let i = 0; i < lastOutModRes.items.length; i++) lastOutModRes.items[i].active = i === actIdx; return lastOutModRes; }
       let start = Math.max(1, total - steps.length + 1);
       if (!exact && actTurn > 0 && actIdx >= 0 && steps.length > 0) start = Math.max(1, Math.min(start, actTurn - actIdx));
       const items = steps.map((el, i) => ({ el, turnNum: exact ? pd[i].turn : start + i, text: extractPromptSnippet(el), active: i === actIdx }));
       lastOutModRail = navRail; lastOutModCid = lastCascadeId; lastOutModCnt = steps.length; lastOutModAt = now;
-      return (lastOutModRes = { totalTurns: Math.max(total, items.length), chapters, items });
+      return (lastOutModRes = { totalTurns: Math.max(total, items.length), chapters, items, _d: dots, _p: pd, _e: exact });
     }
 
     function cancelOpenOutlineRaf() { if (openOutlineRaf) { try { win?.cancelAnimationFrame?.(openOutlineRaf); } catch {} openOutlineRaf = 0; } pendingOpenRail = null; }

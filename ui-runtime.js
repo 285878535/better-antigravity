@@ -184,6 +184,7 @@ const dirtyCollapsibleTargets = new Set();
 const dirtyBgCmds = new Set();
 const dirtyTurboRoots = new Set();
 const dirtyTableRoots = new Set();
+let dirtyTableRemoved = false;
 let mainObserver = null;
 let lastFormalConvEl = null;
 let lastFormalCascadeId = '';
@@ -1720,7 +1721,7 @@ else if (qs(el, `style:not([id]):not([${TS_A}]),img:not([${TI_A}])`)) dirtyTurbo
 }
 }
 if (tid === T_SP || q(S_SP)) df.o = true;
-if (inc('md-table-host') || (tg === 'TABLE' && inc('md-table-el')) || q('.md-table-host,table.md-table-el')) { df.l = true; if (ia) dirtyTableRoots.add(el); }
+if (inc('md-table-host') || (tg === 'TABLE' && inc('md-table-el')) || q('.md-table-host,table.md-table-el')) { df.l = true; if (ia) dirtyTableRoots.add(el); else dirtyTableRemoved = true; }
 const isTk = tid === T_TH, isCf = tid === T_CF;
 if (isTk || isCf || tg === 'PRE' || COLL_TIDS.has(tid)) {
 df.l = true;
@@ -1810,7 +1811,8 @@ if (hb) dirtyAddedRoots.add(el);
     const flags = { ...dirtyFlags }, addedRoots = AF(dirtyAddedRoots);
     const collapsibleScope = dirtyCollapsibleTargets.size > 0 ? new Set(dirtyCollapsibleTargets) : null;
     const bgCmdNodes = dirtyBgCmds.size > 0 ? AF(dirtyBgCmds) : null, turboRoots = dirtyTurboRoots.size > 0 ? AF(dirtyTurboRoots) : null;
-    const tableRoots = dirtyTableRoots.size > 0 ? AF(dirtyTableRoots) : [];
+    const tableRoots = dirtyTableRoots.size > 0 ? AF(dirtyTableRoots) : [], tableRemoved = dirtyTableRemoved;
+    dirtyTableRemoved = false;
     dirtyAddedRoots.clear(); dirtyCollapsibleTargets.clear(); dirtyBgCmds.clear(); dirtyTurboRoots.clear(); dirtyTableRoots.clear(); setAllDirty(false);
     const prevWasInHome = sc.heroState.wasInHome, prevWasInConv = sc.heroState.wasInFormalConv, effectiveFull = !!(forceFull || flags.f);
     const measured = measureSyncPhase(flags, effectiveFull), { inHome, ih, formalConv: fc, ci, sw, ae: deferHeavyConvWork, mp: modelPanelNow, mc: modelOverlayChanged, sidebarSnap, visibleChangedHeaders, lo } = measured;
@@ -1826,7 +1828,7 @@ if (hb) dirtyAddedRoots.add(el);
         if (fc && !inHome) sc.armConvEntryBottomPin?.(fc);
       }
       if (effectiveFull || m) stampBgCmdWrap(effectiveFull ? D : bgCmdNodes);
-      if (!deferHeavyConvWork && (frc || l)) syncBleedTables(effectiveFull || routeJumped ? null : tableRoots);
+      if (!deferHeavyConvWork && (frc || l)) syncBleedTables(effectiveFull || routeJumped || tableRemoved ? null : tableRoots);
       if (effectiveFull || turboRoots) syncHostTurbo(effectiveFull ? D : turboRoots);
       if (effectiveFull || r || s || a || isDis(axE)) syncAuxSplit();
       if (isStudioHome() && (ih || inHome) && !getHomeStudioMod()) requestHomeStudioChannelIfNeeded();
@@ -2280,6 +2282,7 @@ coreTornDown = destroyed = true;
 activePaneCard = activeConvView = lastNotifiedPaneCard = lastNotifiedConvView = null; latestPaneModelMap.clear(); lastCrystalPrismCore = null;
 cancelScheduledSync(); streamChoreoCtl.clearTransientTimers();
 for (const s of [dirtyAddedRoots, dirtyCollapsibleTargets, dirtyBgCmds, dirtyTurboRoots, dirtyTableRoots, bleedEls]) s.clear();
+dirtyTableRemoved = false;
 clearWinBlur(); finishResizing(false); unmountCrab(); msLastHostSleep = false;
 safe(() => offIo?.disconnect?.()); offIo = null; offObs.clear(); raAll(OFF_A);
 crabRemoveAttrTimer = cT(crabRemoveAttrTimer);

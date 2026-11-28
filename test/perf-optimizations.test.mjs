@@ -619,12 +619,14 @@ test('perf guard 12: prism-rim-canvas skips canvas resize when inactive and stre
 
 test('perf guard 13: thought-client skips checkVisibility on unchanged translated/streaming panels & upstream-client filters streaming/sidebar mutations', () => {
   const thSrc = fs.readFileSync(path.join(ROOT, 'vendor/thought-translator/thought-client.js'), 'utf8');
-  // Verify scanNow checks cache hit & streaming pending BEFORE calling isHiddenByAncestor
-  const scanIdx = thSrc.indexOf('function scanNow()');
-  const scanSlice = thSrc.slice(scanIdx, scanIdx + 1600);
+  // Verify scanNow / runScanSlice checks cache hit & streaming pending BEFORE calling isHiddenByAncestor
+  const scanNowIdx = thSrc.indexOf('function scanNow()');
+  assert.ok(scanNowIdx > 0 && thSrc.slice(scanNowIdx, scanNowIdx + 1200).includes('runScanSlice('), 'scanNow must delegate collect/process to runScanSlice');
+  const scanIdx = thSrc.indexOf('function runScanSlice(');
+  const scanSlice = thSrc.slice(scanIdx, scanIdx + 2000);
   const idxReady = scanSlice.indexOf("ga(panel, A_RDY) === '1'");
   const idxHidden = scanSlice.indexOf('isHiddenByAncestor(btn, panel)');
-  assert.ok(idxReady > 0 && idxHidden > 0 && idxReady < idxHidden, 'scanNow must short-circuit translated unchanged panels BEFORE isHiddenByAncestor (checkVisibility)');
+  assert.ok(idxReady > 0 && idxHidden > 0 && idxReady < idxHidden, 'runScanSlice must short-circuit translated unchanged panels BEFORE isHiddenByAncestor (checkVisibility)');
 
   // Verify upstream-client Antigravity MutationObserver ignores autoscroll-viewport & non-selector characterData
   const upSrc = fs.readFileSync(path.join(ROOT, 'vendor/effort-slider/upstream-client.js'), 'utf8');
@@ -1236,11 +1238,17 @@ test('perf guard 20: Host Turbo alert.css dedup+restore, async img, hidden sidec
     /pre:not\(\[data-ag-cs-rich-pre="1"\]\),pre>div:is\(\.border,\.bg-muted\)>div:nth-child\(2\),\.agy-md-table\.md-table-frame,table:not\(\.md-table-el\)\)\{contain:layout style;?\}/,
     'Read-only code bodies and Markdown tables must have safe contain:layout style without contain:paint'
   );
-  const blurRuleMatch = css.match(/html\[data-ag-cs-style\]:is\(\[data-ag-cs-win-blur="1"\],\[data-ag-pp-open="1"\]\):is\(\[data-ag-cs-perf-mode="performance"\],\[data-ag-cs-perf-mode="eco"\]\)\{[^\n]+\}/);
-  assert.ok(blurRuleMatch, 'style.css must define performance/eco-scoped window-blur & pp-open animation pause rule');
+  const blurRuleMatch = css.match(/html\[data-ag-cs-style\]\[data-ag-cs-blur-p="1"\]\{[^\n]+\}/);
+  assert.ok(blurRuleMatch, 'style.css must define performance/eco-decoupled data-ag-cs-blur-p="1" animation pause rule');
+  assert.equal(
+    css.includes('data-ag-cs-win-blur'),
+    false,
+    'style.css must not match raw data-ag-cs-win-blur directly so default mode blur causes 0 full-tree style recalc'
+  );
+  const uiSrcPre = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
   assert.ok(
-    blurRuleMatch[0].includes(':is([data-ag-cs-win-blur="1"],[data-ag-pp-open="1"]):is([data-ag-cs-perf-mode="performance"],[data-ag-cs-perf-mode="eco"])'),
-    'Window-blur & periodic-picker animation pause must be scoped strictly to performance/eco modes so default mode stays alive'
+    uiSrcPre.includes("tA(h, 'data-ag-cs-blur-p', normPerfMode(cfg.performanceMode) === 'performance' && (ha(h, BLUR_ATTR) || ha(h, 'data-ag-pp-open')))"),
+    'ui-runtime.js must gate data-ag-cs-blur-p strictly to performance/eco modes for window-blur & pp-open so default mode stays alive'
   );
   assert.ok(
     blurRuleMatch[0].includes('animation-play-state:paused !important;') &&
