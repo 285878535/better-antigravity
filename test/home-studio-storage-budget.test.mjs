@@ -361,3 +361,40 @@ test('Ch12 (homeStudio) compiled payload stays strictly within 57,344 B budget, 
   assert.equal(second.reused, true);
   assert.equal(second.codeHash, first.codeHash);
 });
+
+test('home-studio-storage blocks __proto__/constructor/prototype pollution from localStorage and IndexedDB payloads', async () => {
+  const maliciousDayJson = '{"days":{"__proto__":{"calls":7,"total":99},"constructor":{"calls":2,"total":22},"2026-01-01":{"models":{"__proto__":{"calls":3,"total":55},"prototype":{"calls":4,"total":44}}}}}';
+  const maliciousMapJson = `{"__proto__":${maliciousDayJson},"constructor":${maliciousDayJson},"conv-safe":${maliciousDayJson}}`;
+
+  const ls = createMemoryLocalStorage({ 'ag-prism:trajRollup.v1': maliciousMapJson });
+  const idb = createMemoryIndexedDB();
+  // 注入含原型污染键的 IndexedDB 账本，验证异步水合路径同样拦截
+  const preDbReq = idb.open('ag-prism-usage-v1');
+  preDbReq.onupgradeneeded = () => {
+    preDbReq.result.createObjectStore('scopes');
+  };
+  await new Promise((r) => setTimeout(r, 15));
+  const parsedIdbRecords = JSON.parse(`{"__proto__":${maliciousDayJson},"prototype":${maliciousDayJson},"conv-idb-safe":${maliciousDayJson}}`);
+  const tx = preDbReq.result.transaction('scopes', 'readwrite');
+  tx.objectStore('scopes').put({ v: 1, records: parsedIdbRecords }, 'ag-prism:trajRollup.v1');
+  await new Promise((r) => setTimeout(r, 15));
+
+  const { ctl, restore } = makeController(ls, idb);
+  try {
+    // 也直接测试 compactRecord 与 buildTieredLocalPayload
+    const parsedDirect = JSON.parse(maliciousDayJson);
+    homeStorage.compactRecord('conv-direct', parsedDirect);
+    homeStorage.buildTieredLocalPayload(JSON.parse(maliciousMapJson));
+
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(ctl.getUsageRecordsCount(), 2, 'Only conv-safe and conv-idb-safe must be loaded');
+    assert.equal(Object.prototype.calls, undefined, 'Object.prototype.calls must remain undefined');
+    assert.equal(Object.prototype.total, undefined, 'Object.prototype.total must remain undefined');
+    assert.equal(Object.prototype.hasOwnProperty.call(Object.prototype, 'calls'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(Object.prototype, 'total'), false);
+  } finally {
+    restore();
+    delete Object.prototype.calls;
+    delete Object.prototype.total;
+  }
+});

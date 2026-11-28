@@ -1568,7 +1568,7 @@ const rid = win.requestAnimationFrame(() => { ovSecAnimRafs.delete(rid); if (sec
 secEl._agOvOpenRaf = rid; ovSecAnimRafs.add(rid);
 }
 };
-Promise.resolve().then(() => tryOpen(true)); return true;
+Promise.resolve().then(() => tryOpen(true)).catch(() => {}); return true;
 }
 function schedNonDiffTimer(fn, ms) {
 const tid = setTimeout(() => { nonDiffAnimTimers.delete(tid); if (!isDead()) fn(); }, ms);

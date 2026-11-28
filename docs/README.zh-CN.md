@@ -42,7 +42,7 @@
 ## 亮点
 
 - **四套配色，一键换装**：深空黑曜、暖炭玄岩两套深色，白昼冷晶、暖白画册两套浅色，可跟随系统亮暗自动切换，统一 Smoked Obsidian 烟熏切面质感。
-- **默认 2D 扁平元素周期表（-82% 体积载荷，0 WebGL 常驻）+ 可选 3D 键盘模式**：`Ch8` 默认启用纯 DOM **2D Flat Periodic Model Picker**（相比 3D 版体积降低约 **82%**，**0 个常驻 WebGL2 上下文**、0 AudioContext、0 持续 `rAF` 轮询）；喜欢立体按键光效的用户仍可在设置中一键切回 **3D 键盘模式**（`periodicModelPicker: "keyboard3d"`）。
+- **默认 2D 扁平元素周期表（-80%+ 体积载荷，0 WebGL 常驻）+ 可选 3D 键盘模式**：`Ch8` 默认启用纯 DOM **2D Flat Periodic Model Picker**（相比 3D 版体积降低 **80%+**，`~160 KB vs ~831 KB`，**0 个常驻 WebGL2 上下文**、0 AudioContext、0 持续 `rAF` 轮询）；喜欢立体按键光效的用户仍可在设置中一键切回 **3D 键盘模式**（`periodicModelPicker: "keyboard3d"`）。
 - **看得见的上下文与双窗口配额**：输入框旁的小试管实时显示 512K 上下文用量，点开即可查看用量切片、5 小时 + 周度（Weekly）双窗口配额剩余预测、Cache 命中率与主/子代理拆分。
 - **推理等级，一拨就换**：模型菜单里内置星空滑块；选中 Orchestrator 时滑块变为会折射光线的切工水晶，周期表键帽实时同步当前实际调用的子模型。
 - **读得懂的思考过程与标题**：模型思考内容支持实时转译（沉浸 / 双语对照）与**一键诊断**，支持 OS 系统代理自动检测与手动 HTTP/SOCKS5 代理、可选工具摘要与会话标题自动翻译。
@@ -96,7 +96,7 @@
 ### 5. 更多能力
 
 - **外观设置中心（设置 → 外观）**：双栏光学布局、**9 种界面语言**（`en` / `zh-CN` / `zh-TW` / `ja` / `ko` / `es` / `fr` / `de` / `tr`）、面板 `PRISM_SETTINGS_SCHEMA` **47 项**核心设置（底层 `CONFIG_SCHEMA` 共 **56 项**配置契约键，`DEFAULT_CONFIG` 默认键 **54 项**，覆盖侧栏导航折叠 `sidebarNavFold`、滚底动效 `scrollBottomMotion`、首页底部光晕独立开关 `homeGlow`、2D/3D 周期表切换 `periodicModelPicker`、项目分区 `projectPartitions` 与「正式版 / Beta 尝鲜版」双更新通道）、三档场景预设、脱敏配置备份恢复与面板内一键更新。
-- **2D 扁平周期表模型选择器（默认）& 3D 键盘模式（`Ch8`）**：默认启用纯 DOM 2D 扁平模式（载荷 `-82%`、0 WebGL 常驻），同时保留基于原作者独立设计稿仓库 [`RMvdesi/prism-periodic-console`](https://github.com/RMvdesi/prism-periodic-console) 集成并以 `GPL-3.0` 开源的 **3D 键盘模式**随时切回体验。
+- **2D 扁平周期表模型选择器（默认）& 3D 键盘模式（`Ch8`）**：默认启用纯 DOM 2D 扁平模式（载荷 `-80%+`，`~160 KB vs ~831 KB`，0 WebGL 常驻），同时保留基于原作者独立设计稿仓库 [`RMvdesi/prism-periodic-console`](https://github.com/RMvdesi/prism-periodic-console) 集成并以 `GPL-3.0` 开源的 **3D 键盘模式**随时切回体验。
 - **侧栏项目三级分区（`Ch17 projectPartitions`，默认关闭 0 B）**：按需加载模块（关闭态零编译、零注入、零常驻内存），开启后支持自定义项目分区创建/重命名/删除、原生项目菜单移动归类及跨端口重启的 `project-partitions.json` 原子持久化。
 - **思考转译与标题翻译（`Ch5`）**：按需加载模块，关闭态默认零注入；内置免配置机器翻译与本地/兼容模型流式转译，支持 OS 系统代理自动检测与手动 HTTP/SOCKS5 代理、可选工具摘要与会话标题自动翻译、卡片顶部「一键诊断」及源码路径/行号跳转。
 - **自定义静态 / 动态视频壁纸（Beta · `Ch7`）**：实验性按需加载模块，默认关闭零占用；纯本机只读加载图片（JPG/PNG/WebP/GIF/AVIF）与动态视频（MP4/WebM），支持透明度/模糊/护眼遮罩及**对话页蒙版透明度滑块 `convOverlay`（`0%..100%`）** 调节、Browser Hole 自动避让及失焦/隐藏自动 `0fps` 暂停。

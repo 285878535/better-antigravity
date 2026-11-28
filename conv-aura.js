@@ -619,7 +619,7 @@
         const pBefore = state.phase, sc0 = state.convView || getD(), rRec = sc0 && runCache.get(sc0), dRec = sc0 && decCache.get(sc0);
         const hitT = (r) => !!(r && r.ep === cacheEpoch && r.at >= 0 && M.abs(now - r.at) < 200);
         const cacheHitRun = !!(pBefore === 'running' && !inLift && !forceImmediateDraw && !externalAwaiting && !externalErrorPending && hitT(rRec) && rRec.val && hitT(dRec) && !dRec.val && cachedErrorAt >= 0 && M.abs(now - cachedErrorAt) < 200);
-        const phase = cacheHitRun ? 'running' : advancePhase(now, true), pChg = phase !== pBefore;
+        const phase = cacheHitRun ? 'running' : advancePhase(now), pChg = phase !== pBefore;
         const dark = isDarkTheme(), spectrum = resolveSpectrum(), da = getHtml()?.getAttribute?.('data-ag-cs-dark-aura') || 'balanced';
         let opt = computeConvAuraOptics(phase, state.phaseAt, now, dark, state.wasRunning, OPTICS_BUF, da);
         if (inLift) {

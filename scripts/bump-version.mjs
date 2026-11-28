@@ -97,6 +97,7 @@ export function checkChangelogHygiene(changelogText, expectedVersion) {
  */
 function buildAnchorSpecs(parsed) {
   const { version, numeric3, windows4 } = parsed;
+  const shieldsBadgeVer = version.replace(/-/g, '--');
   return [
     {
       rel: 'package.json',
@@ -270,6 +271,90 @@ function buildAnchorSpecs(parsed) {
       rel: 'scripts/build-installer.mjs',
       label: 'build-installer.mjs resolveBuildVersion fallback',
       pattern: /(parseSemver\(raw \|\| cdp\.PLUGIN_VERSION \|\| ')([^']+)('\))/,
+      expected: version,
+      replace: (_, pre, _cur, post) => `${pre}${version}${post}`,
+    },
+    {
+      rel: 'README.md',
+      label: 'README.md version badge URL',
+      pattern: /(img\.shields\.io\/badge\/Version-)([0-9]+\.[0-9]+\.[0-9]+(?:--[0-9A-Za-z.-]+)?)(-0f172a\?style=flat-square)/,
+      expected: shieldsBadgeVer,
+      replace: (_, pre, _cur, post) => `${pre}${shieldsBadgeVer}${post}`,
+    },
+    {
+      rel: 'README.md',
+      label: 'README.md version badge alt',
+      pattern: /(alt="Version )([^"]+)(")/,
+      expected: version,
+      replace: (_, pre, _cur, post) => `${pre}${version}${post}`,
+    },
+    {
+      rel: 'README.md',
+      label: 'README.md showcase alt',
+      pattern: /(alt="Obsidian Prism v)([^"\s]+)( showcase")/,
+      expected: version,
+      replace: (_, pre, _cur, post) => `${pre}${version}${post}`,
+    },
+    {
+      rel: 'README.md',
+      label: 'README.md technical details heading',
+      pattern: /(\*\*Obsidian Prism \(`v)([^`]+)(`\)\*\*)/,
+      expected: version,
+      replace: (_, pre, _cur, post) => `${pre}${version}${post}`,
+    },
+    {
+      rel: 'README.md',
+      label: 'README.md plugin.json layout comment',
+      pattern: /(obsidian-prism@)([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/,
+      expected: version,
+      replace: (_, pre) => `${pre}${version}`,
+    },
+    {
+      rel: 'README.md',
+      label: 'README.md BibTeX citation version',
+      pattern: /(version\s*=\s*\{)([^}]+)(\},)/,
+      expected: version,
+      replace: (_, pre, _cur, post) => `${pre}${version}${post}`,
+    },
+    {
+      rel: 'docs/README.zh-CN.md',
+      label: 'docs/README.zh-CN.md version badge URL',
+      pattern: /(img\.shields\.io\/badge\/Version-)([0-9]+\.[0-9]+\.[0-9]+(?:--[0-9A-Za-z.-]+)?)(-0f172a\?style=flat-square)/,
+      expected: shieldsBadgeVer,
+      replace: (_, pre, _cur, post) => `${pre}${shieldsBadgeVer}${post}`,
+    },
+    {
+      rel: 'docs/README.zh-CN.md',
+      label: 'docs/README.zh-CN.md version badge alt',
+      pattern: /(alt="Version )([^"]+)(")/,
+      expected: version,
+      replace: (_, pre, _cur, post) => `${pre}${version}${post}`,
+    },
+    {
+      rel: 'docs/README.zh-CN.md',
+      label: 'docs/README.zh-CN.md showcase alt',
+      pattern: /(alt="Obsidian Prism v)([^"\s]+)( 界面演示")/,
+      expected: version,
+      replace: (_, pre, _cur, post) => `${pre}${version}${post}`,
+    },
+    {
+      rel: 'docs/README.zh-CN.md',
+      label: 'docs/README.zh-CN.md technical details heading',
+      pattern: /(\*\*Obsidian Prism \(`v)([^`]+)(`\)\*\*)/,
+      expected: version,
+      replace: (_, pre, _cur, post) => `${pre}${version}${post}`,
+    },
+    {
+      rel: 'docs/README.zh-CN.md',
+      label: 'docs/README.zh-CN.md plugin.json layout comment',
+      pattern: /(obsidian-prism@)([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/,
+      expected: version,
+      replace: (_, pre) => `${pre}${version}`,
+    },
+    {
+      rel: 'docs/README.zh-CN.md',
+      label: 'docs/README.zh-CN.md BibTeX citation version',
+      pattern: /(version\s*=\s*\{)([^}]+)(\},)/,
       expected: version,
       replace: (_, pre, _cur, post) => `${pre}${version}${post}`,
     },
