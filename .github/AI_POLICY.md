@@ -1,41 +1,53 @@
 # AI Contribution Policy / AI 贡献与协作政策
 
-> **核心原则 / Core Principle**
-> Obsidian Prism 欢迎合理使用 AI 工具辅助研发与排障提效，但**代码所有权、可读性理解与责任边界永远归属于提交者本人**。本政策参考 Ghostty 与 LLVM 社区实践制定，适用于所有社区 Pull Request、Issue 与技术讨论。
-> *Obsidian Prism welcomes pragmatic use of AI tools to accelerate development and triage, while keeping ownership, comprehension, and accountability strictly human. Inspired by Ghostty and LLVM policies, this document applies to all community PRs, Issues, and Discussions.*
+> **Core Principle / 核心原则**
+> Obsidian Prism welcomes pragmatic use of AI tools to accelerate development and triage, while keeping ownership, comprehension, and accountability strictly human. Inspired by Ghostty and LLVM policies, this document applies to all community PRs, Issues, and Discussions.
+> *Obsidian Prism 欢迎合理使用 AI 工具辅助研发与排障提效，但**代码所有权、可读性理解与责任边界永远归属于提交者本人**。本政策参考 Ghostty 与 LLVM 社区实践制定，适用于所有社区 Pull Request、Issue 与技术讨论。*
 
 ---
 
-## 1. 不反对工具提效，但必须如实披露 / Tool-Agnostic & Mandatory Disclosure
+## 1. Tool-Agnostic & Mandatory Disclosure / 不反对工具提效，但必须如实披露
 
-- **允许辅助，拒绝隐瞒**：你可以使用 Claude、Codex、Gemini、Copilot 或本地模型辅助检索代码、起草补丁、补充多语种翻译或编写单元测试；
-- **PR 必须披露范围**：任何由外部提交的 Pull Request，必须在 [PR 模板](./pull_request_template.md) 中**明确勾选并如实说明**所使用的 AI 工具及辅助范围（例如：仅用于单测/翻译、局部重构、或由 AI 辅助生成初稿并经人工逐行重写与实测）；
-- **Bug 反馈与分析**：若 Issue 中的日志分析或复现总结借助了 AI，也请在提交表单中如实勾选说明，并亲自核实每一条环境版本号与报错摘要。
-
----
-
-## 2. 人类提交者负全责与脱离 AI 解释能力 / Human Accountability & Comprehension
-
-无论补丁是否借助 AI 生成，**提交 PR 的人类贡献者对每一行变更负 100% 责任**：
-
-1. **本人已通读并理解**：提交者必须亲自通读、理解并审核自己提交的每一行代码、CSS 规则与配置变更，绝不能“生成即推送（prompt-and-push）”；
-2. **脱离 AI 独立解释**：在评审过程中，贡献者**必须能够不依赖 AI 即时生成回复，用自己的话清晰解释**修改的动机、控制流、边界条件、性能影响以及是否触及 [`.github/ARCHITECTURE.md`](./ARCHITECTURE.md) 约束；
-3. **本地实测先于提交**：提交前必须在本地真实运行并确认通过 `npm run test:gates`、`npm run version:check` 与 `npm test`，并遵循 [`AGENTS.md`](../AGENTS.md) 中的 300Hz 体验红线与 9 语种规范。
+- **Pragmatic AI use is welcome; secrecy is not**: You may use Claude, Codex, Gemini, Copilot, or local models to search code, draft patches, add localization strings, or write unit tests.
+  - *允许辅助，拒绝隐瞒*：可使用各类 AI 工具辅助检索代码、起草补丁、补充多语种翻译或编写单元测试。
+- **Mandatory PR disclosure**: Every external Pull Request **MUST check the disclosure box and honestly state** which AI tools were used and their scope in the [PR template](./pull_request_template.md) (e.g. `None`, `tests/locales only`, or `AI-drafted, manually reviewed and rewritten`).
+  - *PR 必须披露范围*：所有外部 PR 必须在 [PR 模板](./pull_request_template.md) 中**明确勾选并如实说明**所用 AI 工具及辅助范围。
+- **Bug reports & triage**: If AI assisted in summarizing logs or analyzing an Issue, disclose it in the form and personally verify every version number and error excerpt.
+  - *Bug 反馈与分析*：若借助 AI 总结日志或分析，请同样如实说明并亲自核对每一条版本号与报错摘要。
 
 ---
 
-## 3. 明确拒绝的提交行为 / What Will Be Closed Without Merge
+## 2. Human Accountability & Comprehension / 人类提交者负全责与脱离 AI 解释能力
 
-为保护维护者评审带宽与仓库长期健康，以下行为将被直接礼貌关闭或暂停评审：
+Regardless of whether a patch involved AI assistance, **the human submitter bears 100% responsibility for every changed line**:
 
-1. **AI 对线与低信噪比灌水**：在 Issue / PR 评论区直接复制粘贴 AI 生成的长篇辩论、模板化客套话或虚构事实与维护者对线；
-2. **未对齐方向直接倾倒高耦合代码**：涉及 `> 3` 文件的新功能或新增 `Ch18+` 按需通道时，未经 [`docs/ROADMAP.md`](../docs/ROADMAP.md) 对齐与领号，直接甩出大段 AI 生成的高耦合代码；
-3. **绕过门禁或压扁源码**：擅自放宽 `test/gates/*` 阈值、删除安全/架构断言、往白名单塞入豁免项，或通过删空格/混淆压扁源码来凑体积预算；
-4. **幻觉引用与未验证改动**：包含不存在的 API、未在本地实跑验证、或混入无关格式重写与私密路径/密钥的补丁。
+1. **Personal line-by-line review**: You must read, understand, and verify every line of JS, CSS, and config change yourself — never "prompt-and-push".
+   - *本人已通读并理解*：亲自通读、理解并审核每一行代码、CSS 规则与配置变更，绝不能“生成即推送”。
+2. **Explain without AI**: During review, you **MUST be able to explain in your own words — without relying on AI to generate replies** — the motivation, control flow, edge cases, performance impact, and alignment with [`.github/ARCHITECTURE.md`](./ARCHITECTURE.md).
+   - *脱离 AI 独立解释*：评审过程中必须能脱离 AI 用自己的话清晰解释修改动机、控制流、边界条件、性能影响及架构合规性。
+3. **Local verification before submission**: Run and verify `npm run test:gates`, `npm run version:check`, and `npm test` locally before opening a PR, complying with the 300Hz UX redlines and 9-locale rules in [`AGENTS.md`](../AGENTS.md).
+   - *本地实测先于提交*：提交前必须在本地跑绿 `npm run test:gates`、`npm run version:check` 与 `npm test`，遵守 [`AGENTS.md`](../AGENTS.md) 中的 300Hz 红线与 9 语种规范。
 
 ---
 
-## 4. 核心维护者的审计与集成权 / Maintainer Tooling & Integration Authority
+## 3. What Will Be Closed Without Merge / 明确拒绝的提交行为
 
-- **独立工具使用权**：项目核心维护者在架构演进、多维度代码审计、回归验证、发版运维与双仓治理中，保留独立使用各类自动化与 AI 辅助工具的权利；
-- **安全拆拣与加固**：为确保 [代码签名合规](../docs/CODE_SIGNING_POLICY.md) 与门禁零回归，维护者有权对社区 PR 执行安全拆拣（cherry-pick）、边界加固与全量测试复验后合入主分支，同时严格保留原作者的 `Co-authored-by:` Git 提交署名并在 [`docs/CONTRIBUTORS.md`](../docs/CONTRIBUTORS.md) 致谢。
+To protect maintainer review bandwidth and long-term repository health, the following submissions will be politely closed or paused without review:
+
+1. **AI-generated debate or low-signal spam**: Copy-pasting lengthy AI-generated arguments, boilerplate filler, or fabricated claims into Issue/PR threads.
+   - *AI 对线与低信噪比灌水*：在评论区直接粘贴 AI 生成的长篇辩论、模板化客套话或虚构事实。
+2. **Unaligned high-coupling code dumps**: Submitting large AI-generated patches touching `> 3` files or adding `Ch18+` channels without prior Issue/RFC alignment against [`docs/ROADMAP.md`](../docs/ROADMAP.md).
+   - *未对齐方向直接倾倒高耦合代码*：未经 [`docs/ROADMAP.md`](../docs/ROADMAP.md) 对齐与领号，直接甩出大段高耦合代码。
+3. **Gate tampering or source obfuscation**: Relaxing `test/gates/*` thresholds, deleting safety/architecture assertions, adding allowlist exemptions, or stripping whitespace/obfuscating code to bypass bundle budgets.
+   - *绕过门禁或压扁源码*：擅自放宽门禁阈值、删除断言、往白名单塞豁免项或靠删空格/混淆凑预算。
+4. **Hallucinated APIs & unverified diffs**: Patches referencing non-existent APIs, never tested locally, or polluted with unrelated formatting churn, secrets, or local machine paths.
+   - *幻觉引用与未验证改动*：包含不存在的 API、未在本地实跑验证、或混入无关格式重写与私密路径/密钥。
+
+---
+
+## 4. Maintainer Tooling & Integration Authority / 核心维护者的审计与集成权
+
+- **Independent maintainer tooling**: Core maintainers reserve the right to use automation and AI-assisted tooling for architectural evolution, multi-perspective code audits, regression verification, release engineering, and dual-repo governance.
+  - *独立工具使用权*：核心维护者在架构演进、代码审计、回归验证、发版运维与双仓治理中保留独立使用自动化与 AI 工具的权利。
+- **Safe cherry-pick & hardening**: To uphold [code signing compliance](../docs/CODE_SIGNING_POLICY.md) and zero gate regressions, maintainers may cherry-pick, harden edge cases, and re-verify community PRs before landing on `main`, while preserving original **`Co-authored-by:`** trailers and crediting contributors in [`docs/CONTRIBUTORS.md`](../docs/CONTRIBUTORS.md).
+  - *安全拆拣与加固*：为确保[代码签名合规](../docs/CODE_SIGNING_POLICY.md)与门禁零回归，维护者有权执行安全拆拣、边界加固与全量测试复验后合入主分支，同时严格保留原作者 **`Co-authored-by:`** 署名并在 [`docs/CONTRIBUTORS.md`](../docs/CONTRIBUTORS.md) 致谢。

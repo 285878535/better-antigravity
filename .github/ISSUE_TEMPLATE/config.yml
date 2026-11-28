@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: GitHub Discussions（社区讨论 / 想法提案 / 样式展示 / 使用问答）
+  - name: GitHub Discussions — Q&A, Ideas & Showcases / 社区讨论、提案与样式展示
     url: https://github.com/RMvdesi/obsidian-prism/discussions
-    about: 日常交流、早期点子预沟通（Ideas）、壁纸与界面展示（Show and tell）及使用问答（Q&A）请移步 Discussions。
-  - name: Roadmap & Channel Registry（路线图、Non-Goals 与 Ch18+ 通道预约）
+    about: Ask questions (Q&A), pitch early ideas, or share custom themes & wallpaper setups here. / 日常问答、早期点子预沟通与壁纸样式展示请移步 Discussions。
+  - name: Roadmap & Channel Registry / 路线图、Non-Goals 与 Ch18+ 通道预约
     url: https://github.com/RMvdesi/obsidian-prism/blob/main/docs/ROADMAP.md
-    about: 当前处于 v1.0.8 稳定收口期（新功能排入 v1.0.9-beta.1）；提交大功能或申请 Ch18+ 通道前请先查阅 Non-Goals 与通道预约表。
+    about: Currently in v1.0.8 Release Stabilization (new features target v1.0.9-beta.1). Check Non-Goals and reserve a Ch18+ slot before large PRs. / 当前处于 v1.0.8 稳定收口期，提交大功能或申请 Ch18+ 通道前请先查阅。

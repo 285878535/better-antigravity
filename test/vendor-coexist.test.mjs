@@ -294,14 +294,15 @@ test('Obsidian Prism brand compliance, GPL-3.0 LICENSE, NOTICE, CITATION.cff, TH
   assert.ok(noticesTxt.includes(disclaimer));
   assert.ok(readmeTxt.includes(disclaimer));
 
-  const readmeEnTxt = fs.readFileSync(path.join(ROOT_DIR, 'README.en.md'), 'utf8');
+  const readmeZhTxt = fs.readFileSync(path.join(ROOT_DIR, 'docs', 'README.zh-CN.md'), 'utf8');
+  assert.ok(readmeZhTxt.includes(disclaimer));
   const settingsPanelTxt = fs.readFileSync(path.join(ROOT_DIR, 'settings-panel.js'), 'utf8');
   const settingsPanelMod = require(path.join(ROOT_DIR, 'settings-panel.js'));
   const contributorsTxt = fs.readFileSync(path.join(ROOT_DIR, 'docs', 'CONTRIBUTORS.md'), 'utf8');
 
   const noticeSlugs = extractGithubRepoSlugs(noticesTxt);
   const readmeSlugs = extractGithubRepoSlugs(readmeTxt);
-  const readmeEnSlugs = extractGithubRepoSlugs(readmeEnTxt);
+  const readmeZhSlugs = extractGithubRepoSlugs(readmeZhTxt);
   const settingsSlugs = new Set((settingsPanelMod.UPSTREAM_CREDITS || []).map((c) => c.repo));
   const nineUpstreamSlugs = [
     '0DNANCY/agy-claude-style',
@@ -318,7 +319,7 @@ test('Obsidian Prism brand compliance, GPL-3.0 LICENSE, NOTICE, CITATION.cff, TH
     assert.ok(noticeSlugs.has(slug), `THIRD_PARTY_NOTICES.md must credit ${slug}`);
     assert.ok(noticeFileTxt.includes(slug), `NOTICE must credit ${slug}`);
     assert.ok(readmeSlugs.has(slug), `README.md must credit ${slug}`);
-    assert.ok(readmeEnSlugs.has(slug), `README.en.md must credit ${slug}`);
+    assert.ok(readmeZhSlugs.has(slug), `docs/README.zh-CN.md must credit ${slug}`);
     assert.ok(settingsSlugs.has(slug), `settings-panel.js must credit ${slug}`);
   }
   for (const holder of ['0DNANCY', 'AG Pulse contributors', 'LLYSH-HANNARI', 'Antigravity Chinese Localization Contributors', 'wp3171216237']) {
