@@ -387,7 +387,7 @@ export class UpdateStorageSubsystem {
         this.scheduleDaemonRestart({ reason: recheck.reason || reason });
       }
     }, settleMs);
-    this._driftConfirmTimer?.unref?.();
+    if (!hooks) this._driftConfirmTimer?.unref?.();
     return { ...drift, confirming: true };
   }
 
@@ -484,7 +484,7 @@ export class UpdateStorageSubsystem {
         });
     }, waitMs);
     this._restartTimer = timer;
-    timer.unref?.();
+    if (!hooks) timer.unref?.();
     return { scheduled: true, reason, delayMs: waitMs };
   }
 

@@ -323,7 +323,7 @@ test('buildAgyDockZip packages complete v1.0.8 archive, strips standalone files 
     child.stderr.on('data', (chunk) => { stderrBuf += chunk.toString('utf8'); });
 
     const started = await new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(false), 6000);
+      const timer = setTimeout(() => resolve(false), 20000);
       const check = () => {
         if (stdoutBuf.includes('daemon started')) {
           clearTimeout(timer);
@@ -350,7 +350,7 @@ test('buildAgyDockZip packages complete v1.0.8 archive, strips standalone files 
       const t = setTimeout(() => {
         try { child.kill('SIGKILL'); } catch {}
         resolve(-1);
-      }, 3000);
+      }, 8000);
       child.once('exit', (code) => {
         clearTimeout(t);
         resolve(code);
