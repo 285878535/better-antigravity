@@ -619,7 +619,7 @@ test('W5-3 (domBus attribute switch + LRU 32 cap): detects data-cascade-id mutat
 
 test('W5-4 (Issue #110 i18n): periodic-picker 8-locale tierNonPlanner & unrelNonPlanner clearly guide unlocking #0 Orch with 0 CJK leaks in non-CJK locales', () => {
   const pickerSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'periodic-picker', 'periodic-picker.js'), 'utf8');
-  const startIdx = pickerSrc.indexOf('var PP_I18N = {');
+  const startIdx = pickerSrc.indexOf('var PP_I18N = ');
   assert.ok(startIdx >= 0, 'PP_I18N dictionary must exist in periodic-picker.js');
   const endIdx = pickerSrc.indexOf('function getPpI18nPack', startIdx);
   assert.ok(endIdx > startIdx);

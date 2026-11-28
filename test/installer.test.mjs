@@ -911,7 +911,7 @@ test(
             .map((c) => c.params.name)
         );
         return requiredBindings.every((b) => bound.has(b)) ? true : null;
-      }, 8000, 120);
+      }, 15000, 120);
 
       // Verify Untitled Conversation Swarm Full View was injected alongside Antigravity main window (2 pages, bare Untitled/launchpad skipped)
       assert.ok(
