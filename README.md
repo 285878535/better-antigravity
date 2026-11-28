@@ -8,7 +8,7 @@
 
 四套深浅配色 · 会呼吸的 512K 上下文试管 · 推理等级滑块 · 像素伙伴 · 自定义动静态壁纸（Beta）· Chat 对话模式（Beta）
 
-[**简体中文**](./README.md) · [**English**](./README.en.md) · [**路线图与通道预约 (Roadmap)**](./docs/ROADMAP.md) · [**更新日志 (CHANGELOG)**](./CHANGELOG.md) · [**下载安装包 (Releases)**](https://github.com/RMvdesi/obsidian-prism/releases) · [**问题反馈 (Issues)**](https://github.com/RMvdesi/obsidian-prism/issues)
+[**简体中文**](./README.md) · [**English**](./README.en.md) · [**路线图与通道预约 (Roadmap)**](./docs/ROADMAP.md) · [**更新日志 (CHANGELOG)**](./CHANGELOG.md) · [**下载安装包 (Releases)**](https://github.com/RMvdesi/obsidian-prism/releases) · [**社区讨论 (Discussions)**](https://github.com/RMvdesi/obsidian-prism/discussions) · [**问题反馈 (Issues)**](https://github.com/RMvdesi/obsidian-prism/issues)
 
 <p>
   <a href="https://github.com/RMvdesi/obsidian-prism/releases"><img src="https://img.shields.io/github/v/release/RMvdesi/obsidian-prism?style=flat-square&color=3186ff&label=Release" alt="Latest Release" /></a>
@@ -92,9 +92,10 @@
 
 ### 5. 更多能力
 
-- **外观设置中心**：集成在 **设置 → 外观**，双栏光学布局、**9 种界面语言**（简中/繁中/英/日/韩/西/法/德/土耳其语）、**39 项**端到端可校验面板设置（底层配置契约共 **54 项**键，含侧栏导航折叠 `sidebarNavFold`、滚底动效 `scrollBottomMotion` 与「正式版 / Beta 尝鲜版」双更新通道）、三档场景预设（完整光效 / 专注编码 / 静默省电）、配置备份恢复与面板内一键更新。
+- **外观设置中心**：集成在 **设置 → 外观**，双栏光学布局、**9 种界面语言**（简中/繁中/英/日/韩/西/法/德/土耳其语）、面板 `PRISM_SETTINGS_SCHEMA` **40 项**核心设置（含扩展项；底层 `CONFIG_SCHEMA` 共 **56 项**配置契约键，其中 `DEFAULT_CONFIG` 默认键 **54 项**，覆盖侧栏导航折叠 `sidebarNavFold`、滚底动效 `scrollBottomMotion`、首页底部光晕独立开关 `homeGlow` 与「正式版 / Beta 尝鲜版」双更新通道）、三档场景预设（完整光效 / 专注编码 / 静默省电）、配置备份恢复与面板内一键更新。
+- **侧栏项目三级分区（`Ch17 projectPartitions`，默认关闭 0 B）**：按需加载模块（关闭态零编译、零注入、零常驻内存），开启后支持自定义项目分区创建/重命名/删除、原生项目菜单移动归类及跨端口重启的 `project-partitions.json` 原子持久化。
 - **思考转译与标题翻译**：按需加载模块，关闭态默认零注入并支持热插拔；内置免配置机器翻译与本地/兼容模型流式转译，支持 OS 系统代理自动检测与手动 HTTP/SOCKS5 代理、可选工具摘要与会话标题自动翻译、卡片顶部「一键诊断」及源码路径/行号跳转。
-- **自定义静态 / 动态视频壁纸（Beta）**：实验性按需加载模块，默认关闭零占用；纯本机只读加载图片（JPG/PNG/WebP/GIF/AVIF）与动态视频（MP4/WebM），支持透明度/模糊/护眼遮罩调节、Browser Hole 自动避让及失焦/隐藏自动 `0fps` 暂停。
+- **自定义静态 / 动态视频壁纸（Beta）**：实验性按需加载模块，默认关闭零占用；纯本机只读加载图片（JPG/PNG/WebP/GIF/AVIF）与动态视频（MP4/WebM），支持透明度/模糊/护眼遮罩及**对话页蒙版透明度滑块 `convOverlay`（`0%..100%`）** 调节、Browser Hole 自动避让及失焦/隐藏自动 `0fps` 暂停。
 - **Omni 检视台与行内 Diff 预览**：裸链接、本地路径一键在侧栏打开，文件变更支持行内 Diff 预览；超大视频、音频、PDF、表格、字体流式预览，右键菜单复制路径、定位文件、插入引用。
 - **Smoked Obsidian 切面与工作台增强**：统一烟熏黑曜消息气泡、变更条、Artifact 卡片与石墨键帽；代码块顶栏吸顶、长代码块手动折叠、左侧会话导轨独立大纲入口与悬停大纲、`Alt+↑` / `Alt+↓` 上下轮跳转，以及会话区右键 `/btw` 侧边提问与 `/compact`、`/plan`、`/learn`、`/grill-me` 原生斜杠快捷指令。
 
@@ -111,7 +112,7 @@
 - **双窗口配额遥测与 512K 上下文指示**：遥测引擎对齐上游 [`ATtacK030130/antigrative-dashboard`](https://github.com/ATtacK030130/antigrative-dashboard) `v0.9.1`，支持全模型池 **5 小时 + 周度（Weekly）双窗口配额监控与线性耗尽预测**、**主会话与 Swarm/子代理 Token 消耗拆分**、**Cache 命中率**统计，以及基于 CDP 进程族谱的多实例归属识别；Studio 首页看板提供概览、趋势与模型配额三视图及按工作区筛选；遥测目录独立隔离，检测到外部独立插件时自动礼貌避让（Auto-Yield）。
 - **双模思考转译工作台**：独立按需加载模块（关闭态默认零注入），同时支持免配置**机器翻译**与 **OpenAI 兼容接口流式转译**，新增零依赖异步 OS 系统代理自动检测（Windows/macOS），放行本地免密端点（`localhost` / 局域网 Ollama、LM Studio、vLLM 等无需填写 API Key）；基于 `file://` 协议白名单还原思考内容中的源码路径与 `#L` 行号点击跳转；内置服务端并发限流（上限 `3`）与视口优先调度队列、单块失败重试与强制重译，支持「沉浸纯译文 / 双语上下对照」切换及双端缓存清理；API Key 与提示词以 `0600` 权限仅保存在本机配置目录。
 - **Chat 对话模式 (Beta · 默认关闭)**：默认保持关闭，可在 **设置 → 外观 → Beta 内容** 中随时开启或关闭（`sidebarStudio: "on" | "off"`）。开启后可在侧栏顶部切换工程模式与专注日常交流、文档整理的 Chat 空间，提供独立文件夹/项目组织、多轮阅读视图与 Artifacts 侧边栏预览，并实行项目级权限隔离，避免改动全局工程设置。
-- **按需模块化微内核、零-`eval` LZSS 与毫秒级热刷新**：前端拆解为 `ui-runtime.js` 微内核与 6 个高内聚控制器模块，结合零-`eval` 同步 UTF-16 LZSS 压缩严格控制静态主包体积（Omni 检视台、Chat 侧栏、宿主汉化、思考转译、行内 Diff 与动静态壁纸 Beta 均按独立模块按需加载），配合统一磁盘缓存（`.bundle-cache.json`）跨进程冷启动仅 `~26 ms`；设置中心覆盖 **39 项**面板可校验设置（底层 `src/config/schema.cjs` 共 **54 项**配置键，支持「正式版 / Beta 尝鲜版」双更新通道），内置三档场景预设、分类子标签页与自动剥离私钥凭据的脱敏 JSON 导入/导出备份，配置变更通过单飞增量广播在 `< 10 ms` 内热刷新生效。
+- **按需模块化微内核、零-`eval` LZSS 与毫秒级热刷新**：前端拆解为 `ui-runtime.js` 微内核与 6 个高内聚控制器模块，结合零-`eval` 同步 UTF-16 LZSS 压缩严格控制静态主包体积（Omni 检视台、Chat 侧栏、宿主汉化、思考转译、行内 Diff、动静态壁纸 Beta 与 `Ch17 projectPartitions` 等 **17 条按需通道**均按独立模块延迟加载），配合统一磁盘缓存（`.bundle-cache.json`）跨进程冷启动仅 `~26 ms`；设置中心覆盖面板 `PRISM_SETTINGS_SCHEMA` **40 项**核心设置与扩展项（底层 `src/config/schema.cjs` `CONFIG_SCHEMA` 共 **56 项**配置契约键，其中 `DEFAULT_CONFIG` 默认键 **54 项**，含 `homeGlow` 独立光晕开关与「正式版 / Beta 尝鲜版」双更新通道），内置三档场景预设、分类子标签页与自动剥离私钥凭据的脱敏 JSON 导入/导出备份，配置变更通过单飞增量广播在 `< 10 ms` 内热刷新生效。
 
 </details>
 
@@ -125,6 +126,7 @@ Obsidian Prism 提供 **「免环境图形安装包」** 与 **「源码部署�
 点击下方直链下载对应系统安装包（或前往 [**GitHub Releases**](https://github.com/RMvdesi/obsidian-prism/releases) 查看历史版本与 Beta 预发布版）：
 1. **Windows (`x64`)**：下载 [**`obsidian-prism-installer.exe`**](https://github.com/RMvdesi/obsidian-prism/releases/latest/download/obsidian-prism-installer.exe) 并双击运行，点击安装即可一键部署完整本地插件至 `~/.gemini/config/plugins/obsidian-prism`，自动复用 Antigravity 客户端内置运行时（无需系统预装 Node.js）无窗拉起全套功能与后台守护服务并注册开机自启；再次运行同一程序可一键干净卸载还原。
 2. **macOS (`Apple Silicon & Intel Universal`)**：下载 [**`Obsidian-Prism-macOS-universal.dmg`**](https://github.com/RMvdesi/obsidian-prism/releases/latest/download/Obsidian-Prism-macOS-universal.dmg)，挂载镜像并将 `Obsidian Prism.app` 拖入 `/Applications`（应用程序）文件夹，随后**双击运行一次 `Obsidian Prism.app`** 即可完成全套本地插件部署与 `LaunchAgent` 自启配置（同一应用亦提供一键卸载还原）。
+3. **Linux (`Portable Archive`)**：下载 [**`obsidian-prism-linux-portable.tar.gz`**](https://github.com/RMvdesi/obsidian-prism/releases/latest/download/obsidian-prism-linux-portable.tar.gz)，解压后在目录内执行 `./install.sh` 即可无损部署本地插件并拉起后台守护（需系统已安装 Node.js >= 22，随包附带 `./uninstall.sh` 一键卸载还原）。
 
 > **首次打开系统安全提示（未签名开源构建说明）**
 > - **Windows SmartScreen**：首次运行安装器若弹出「Windows 已保护你的电脑」，请点击 **「更多信息」→「仍要运行」**。Windows 官方发版产物计划由 [SignPath Foundation](https://signpath.org/)（[SignPath.io](https://signpath.io/)）提供免费开源代码签名，待公开 CI 签名管道启用后于官方公开标签发版生效，详见 [**代码签名策略 (`CODE_SIGNING_POLICY.md`)**](./docs/CODE_SIGNING_POLICY.md)。
@@ -163,6 +165,8 @@ node tools/install-plugin.cjs --status
   3. **更新或裸启后样式暂时回退**：若客户端刚完成在线自动更新且当次裸启无调试端口，接受守护进程弹出的温和重开恢复提示，或直接通过桌面/开始菜单快捷方式重启一次 Antigravity 即可恢复。
 
 ### 常见问题与 `Antigravity v2.33.0+` 兼容说明 (FAQ)
+- **当前已验证兼容哪些 Antigravity 宿主版本？**
+  支持自 **`Antigravity v2.33.0+`** 起的客户端版本；各版本 DOM / CSS / RPC 已知变更与实测适配状态见 [**宿主版本兼容矩阵 (`docs/host-compat/matrix.md`)**](./docs/host-compat/matrix.md)。
 - **为什么客户端在线自动更新到 `v2.33.0+` 当次重启后界面暂时回到原生状态？**
   自 `Antigravity v2.33.0` 起，宿主将本地调试桥接改为显式按需启用（`--remote-debugging-port=0`，仅在本地 `127.0.0.1` 随机分配端口并写入受限鉴权文件），且客户端内置在线更新器（`quitAndInstall`）当次拉起进程时不携带命令行参数。Obsidian Prism 内置双层自动恢复机制：
   1. **日常启动零感生效**：安装器、插件脚本与后台守护会自动为桌面、开始菜单及任务栏固定栏的 `Antigravity` 快捷方式维护 `--remote-debugging-port=0` 参数（客户端升级重置快捷方式后会自动补回；卸载插件时精准剥离还原）。
@@ -196,7 +200,7 @@ obsidian-prism/
 ├── smooth-caret.js / dual-mascot-rig.js# 读写分离编辑器光标跟随与桌面像素双宠模块
 ├── usage-core.js / vial-core.js        # 用量统计/双窗口配额预测纯函数与 512K 浅水波胶囊
 ├── pulse-vial-bridge.js                # 上下文切片拆分与 5h/周配额浮窗桥接器
-├── settings-panel.js                   # 外观设置中心（39 项面板设置、场景预设、脱敏 JSON 备份）
+├── settings-panel.js                   # 外观设置中心（PRISM_SETTINGS_SCHEMA 40 项 + 扩展项、场景预设、脱敏备份）
 ├── home-studio-panel.js                # 控制器 1：Studio 新建会话看板（概览/趋势/配额三视图）
 ├── home-ripple-host.js                 # 控制器 2：首页字符波纹矩阵宿主控制器
 ├── model-glyph-crystal.js              # 控制器 3：模型星标与 WebGL2 棱镜状态栏控制器
@@ -204,8 +208,9 @@ obsidian-prism/
 ├── prism-rim-canvas.js                 # 控制器 5：近场指针边框高光控制器
 ├── host-workbench-enhancer.js          # 控制器 6：扩展面板主题同步桥、代码折叠与导轨大纲控制器
 ├── ui-runtime.js                       # 前端微内核：配置热同步、DOM 观察器与生命周期编排
-├── sidecars/daemon/                    # 本地常驻守护服务 (设置/遥测/用量/Git/归档/思考/Omni/行内Diff/壁纸Beta)
-├── vendor/                             # 遥测 (v0.9.1)、滑块、思考转译、行内Diff、壁纸Beta、omni-viewer、sidebar-studio 与 host-i18n
+├── src/                                # 分层核心库 (L0–L3)：config / utils / cdp / compat / compiler / channels (17 条按需通道) / security / runtime / platform / daemon
+├── sidecars/daemon/                    # 本地常驻守护服务 (设置/遥测/用量/Git/归档/思考/Omni/行内Diff/壁纸Beta/项目分区)
+├── vendor/                             # 17 条按需通道实现：pulse-dashboard (v0.9.1)、effort-slider、thought-translator、inline-diff、wallpaper、omni-viewer、sidebar-studio、host-i18n、periodic-picker、clawd-mascot、prompt-suggester 与 project-partitions (Ch17)
 └── installer/ & tools/                 # Windows (C#) / macOS (Swift) 原生插件安装器与工具链
 ```
 </details>
@@ -262,7 +267,7 @@ obsidian-prism/
 衷心感谢所有通过 Pull Request、安全加固、性能剖析与一线缺陷定位推动 Obsidian Prism 持续演进的社区伙伴！
 
 - **完整社区贡献者荣誉名录与贡献详情**：请见 [**`docs/CONTRIBUTORS.md`**](./docs/CONTRIBUTORS.md)（永久收录全部 PR 贡献者与核心 Issue 定位反馈者，并同步留档于 [`CHANGELOG.md`](./CHANGELOG.md)）。
-- 欢迎通过 [Issues](https://github.com/RMvdesi/obsidian-prism/issues) 与 [Pull Requests](https://github.com/RMvdesi/obsidian-prism/pulls) 一起参与打磨！
+- 日常交流、功能想法与壁纸展示欢迎前往 [**Discussions**](https://github.com/RMvdesi/obsidian-prism/discussions)；缺陷反馈与代码贡献欢迎通过 [Issues](https://github.com/RMvdesi/obsidian-prism/issues) 与 [Pull Requests](https://github.com/RMvdesi/obsidian-prism/pulls) 一起参与打磨！
 
 ---
 

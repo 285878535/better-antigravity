@@ -31,7 +31,7 @@
 
 为彻底消灭通道撞号与主包膨胀内耗，所有前端注入均受 [`src/channels/registry.cjs`](../src/channels/registry.cjs) 单一真相源与 [`test/gates/bundle-budget.test.mjs`](../test/gates/bundle-budget.test.mjs) 硬预算约束：
 
-- **主入口 `Ch1`（Core Runtime）**：硬上限 **`< 390,000 B`**（W6 棘轮 `<= 389,200 B`，`crystal-prism-core.js` 已归位 `Ch14`，当前实测 `auto = 374,310 B`），严禁将非首屏重模块塞入 `Ch1`；
+- **主入口 `Ch1`（Core Runtime）**：硬上限 **`< 390,000 B`**（W6 棘轮 `<= 389,200 B`，`crystal-prism-core.js` 已归位 `Ch14`，当前实测 `auto = 374,303 B`），严禁将非首屏重模块塞入 `Ch1`；
 - **已占用按需/延迟通道（共 17 条：`Ch2` ~ `Ch17`，含 `Ch4.5`）**：
 
 | 通道号 | ID | 模块名称 / Label | 分层 Tier | 主要配置键 / Config Keys | 预算上限 (`budgetBytes`) | 默认状态 |
@@ -70,8 +70,8 @@
 2. **提案交流与展示（GitHub Discussions）**：
    - 长期方向探讨、功能 RFC 预沟通、自定义壁纸/工作流展示与经验交流欢迎使用 **GitHub Discussions**；确定纳入排期的缺陷与通道提案再转为 Issue 跟踪；
 3. **特邀评审与代码签名治理（SignPath Security）**：
-   - 欢迎长期稳定贡献且熟悉仓库宪法的社区伙伴受邀担任 **无写权限特邀评审（Invited Reviewer）** 参与 PR Review 与兼容性验证；
-   - 为保障官方二进制的 [`CODE_SIGNING_POLICY.md`](./CODE_SIGNING_POLICY.md)（SignPath Foundation 代码签名）与供应链安全，**仓库合入权、Tag 创建权与发版审批权仍由核心维护者严格保留**。
+   - 欢迎长期稳定贡献且熟悉仓库宪法的社区伙伴作为**特邀社区评审（Invited Reviewer）**参与 PR 评审、方案预审与跨平台兼容性验证；
+   - 正式发版与代码签名按 [`docs/CODE_SIGNING_POLICY.md`](./CODE_SIGNING_POLICY.md)（SignPath Foundation 代码签名与供应链安全策略）由维护者统一把关。
 
 ---
 
