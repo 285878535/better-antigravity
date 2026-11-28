@@ -423,14 +423,12 @@ test('5. style.css .agy-overlay button sizing rule uses zero :has(), skips palet
     ':not([data-testid="agy-stats-popup"])',
     ':not([data-testid^="agy-subagent-ctx-"])',
     ':not([data-testid="agy-subagent-open-btn"])',
-    ':not([data-testid="agy-context-popup"] *)',
-    ':not([data-testid="agy-subagent-popover"] *)',
-    ':not([data-testid="agy-stats-popup"] *)',
+    ':not(:is([data-testid="agy-context-popup"],[data-testid="agy-subagent-popover"],[data-testid="agy-stats-popup"]) :is(.agy-overlay-item,[role],button))',
   ]) {
     assert.ok(rawRuleLine.includes(requiredExcl), `style.css .agy-overlay rule missing exclusion: ${requiredExcl}`);
   }
 
-  // Verify flattened output preserves host-palette guard, all agy-powertools popup/descendant exclusions (with descendant space intact) & normal menu item styling
+  // Verify flattened output preserves host-palette guard, all agy-powertools popup/descendant exclusions (zero universal *) & normal menu item styling
   const flatMatch = flatStyleCss.match(/[^{}]*agy-context-popup[^{}]*\{[^}]*min-height:30px!important[^}]*\}/);
   assert.ok(flatMatch, 'flattened CSS must retain .agy-overlay sizing rule with agy-context-popup exclusion');
   const flatSel = flatMatch[0].slice(0, flatMatch[0].indexOf('{'));
@@ -441,9 +439,10 @@ test('5. style.css .agy-overlay button sizing rule uses zero :has(), skips palet
   );
   assert.ok(flatSel.includes('button:not(.ces-knob):not([data-testid^="permissions-"]):not([data-testid^="agy-subagent-ctx-"]):not([data-testid="agy-subagent-open-btn"])'), 'flattened selector must exempt agy-powertools subagent buttons');
   assert.ok(
-    flatSel.includes(':not([data-testid="agy-context-popup"] *):not([data-testid="agy-subagent-popover"] *):not([data-testid="agy-stats-popup"] *)'),
-    'flattened selector must preserve all 3 complex :not([data-testid="..."] *) descendant exclusions with whitespace intact'
+    flatSel.includes(':not(:is([data-testid="agy-context-popup"],[data-testid="agy-subagent-popover"],[data-testid="agy-stats-popup"]) :is(.agy-overlay-item,[role],button))'),
+    'flattened selector must preserve all 3 agy-powertools descendant exclusions using explicit tags/attrs without universal *'
   );
+  assert.equal(flatSel.replace(/\[[^\]]*\*[^\]]*\]/g, '').includes('*'), false, '.agy-overlay flattened selector must contain 0 universal *');
   assert.ok(flatSel.includes('.agy-overlay-item') && flatSel.includes('[role="menuitem"]'), 'normal host overlay menu items must stay styled');
 });
 
@@ -661,8 +660,8 @@ test('Wave P3-B: overview-panel frosted-glass GPU layer decoupling & Top expensi
   assert.ok(homeChildLine, 'L200 must narrow .agy-home>* to .agy-home>div:not(...)');
   const toolGroupLine = styleCss.split('\n').find((l) => l.includes('[data-testid="tool-group-collapsible"],[data-testid="worked-for-collapsible"])+div{')) || '';
   assert.ok(toolGroupLine.includes('&>:is(span,div){font-size:12.5px!important;line-height:18px!important}'), 'L253 must narrow descendant :is(span,div) to direct child &>:is(span,div)');
-  assert.equal(styleCss.includes(':not([class*="ag-cs-"])'), false, 'L759 must replace expensive [class*="ag-cs-"] substring scan with :not(:where(#ag-cs-settings-sec *))');
-  assert.ok(styleCss.includes(':not(:where(#ag-cs-settings-sec *))'), 'L759 must exempt settings section via zero-specificity :where(#ag-cs-settings-sec *)');
+  assert.equal(styleCss.includes(':not([class*="ag-cs-"])'), false, 'L765 must replace expensive [class*="ag-cs-"] substring scan with zero-universal :not(:where(#ag-cs-settings-sec :is(input,select,textarea)))');
+  assert.ok(styleCss.includes(':not(:where(#ag-cs-settings-sec :is(input,select,textarea)))'), 'L765 must exempt settings section via zero-specificity :where(#ag-cs-settings-sec :is(input,select,textarea)) without universal *');
 });
 
 test('PR #150: classic obsidian home restores obsidian background and hides host wallpaper without :has() or universal rules', () => {
@@ -736,11 +735,11 @@ test('PR #183 lite: sidebar background running rows drop row wash & left bar whi
     assert.equal(/box-shadow\s*:/.test(body), false, `no @keyframes may animate non-composited box-shadow: ${body}`);
   }
 
-  // Keep #101 ignore-rm guard & default-mode live win-blur behavior intact
+  // Keep #101 ignore-rm guard & default-mode live win-blur behavior intact (decoupled onto data-ag-cs-blur-p="1")
   assert.ok(styleCss.includes(':root:not([data-ag-cs-ignore-rm="1"])'), 'reduced-motion rule must preserve #101 :root:not([data-ag-cs-ignore-rm="1"]) guard');
   assert.ok(
-    styleCss.includes('html[data-ag-cs-style]:is([data-ag-cs-win-blur="1"],[data-ag-pp-open="1"]):is([data-ag-cs-perf-mode="performance"],[data-ag-cs-perf-mode="eco"])'),
-    'win-blur pause must stay strictly scoped to performance/eco so default mode keeps running indicators alive'
+    styleCss.includes('html[data-ag-cs-style][data-ag-cs-blur-p="1"]{'),
+    'win-blur pause must bind strictly to decoupled data-ag-cs-blur-p="1" (only set in performance/eco) so default mode keeps running indicators alive with 0 Blink recalc'
   );
 
   const flatRules = [...flatStyleCss.matchAll(/([^{}]+)\{([^{}]+)\}/g)];
@@ -816,4 +815,45 @@ test('PR #183 lite: sidebar background running rows drop row wash & left bar whi
   // 3) Spinner animations remain intact for background & selected running rows
   const spinnerBefore = flatRules.find(([, sel]) => sel.trim() === 'html[data-ag-cs-style] [data-testid="status-loading-spinner"]::before');
   assert.ok(spinnerBefore && spinnerBefore[2].includes('animation:ag-cs-orbit-spin 2.4s linear infinite'), 'status-loading-spinner::before must keep active spin animation');
+});
+
+test('MRI Top 3 & PR #193 CSS decoupling: 0 universal * selectors in style.css & inline-diff, 0 data-ag-cs-win-blur/resizing root selectors, leaf data-ag-cs-rz contract', () => {
+  const inlineDiffMod = require(path.join(ROOT, 'vendor', 'inline-diff', 'inline-diff-client.js'));
+
+  // 1) Strictly 0 universal * selectors across flattened style.css rules (excluding [attr*=] substrings)
+  const flatRules = [...flatStyleCss.matchAll(/([^{}]+)\{([^{}]+)\}/g)];
+  const uniRules = [];
+  for (const [, sel] of flatRules) {
+    const cleaned = sel.replace(/\[[^\]]*\*[^\]]*\]/g, '');
+    if (cleaned.includes('*')) uniRules.push(sel.trim());
+  }
+  assert.deepEqual(uniRules, [], `flattened style.css must contain strictly 0 universal * selectors, found: ${uniRules.join(' | ')}`);
+
+  // .no-transitions session-switch freeze preserves explicit tag list without *
+  assert.ok(
+    styleCss.includes('html[data-ag-cs-style]:not(#_) :is(.no-transitions,.no-transitions :is(div,span,p,a,button,svg,path,circle,section,article,aside,header,footer,main,nav,ul,ol,li,pre,code,input,textarea,select,label,img,canvas,table,tr,td,th,kbd)){transition:none!important;animation:none!important}'),
+    'style.css .no-transitions freeze must enumerate explicit tags with 0 universal *'
+  );
+
+  // 2) PR #193 CSS decoupling contracts in style.css
+  assert.equal(styleCss.includes('data-ag-cs-win-blur'), false, 'style.css must contain 0 data-ag-cs-win-blur selectors');
+  assert.equal(styleCss.includes('data-ag-cs-resizing'), false, 'style.css must contain 0 data-ag-cs-resizing selectors');
+  assert.ok(
+    flatStyleCss.includes('html[data-ag-cs-style][data-ag-cs-blur-p="1"] [data-testid="status-loading-spinner"]::before'),
+    'flattened style.css must pause performance-mode animations via decoupled data-ag-cs-blur-p="1"'
+  );
+  assert.ok(
+    flatStyleCss.includes('html[data-ag-cs-style] [data-ag-cs-rz="1"]{transition:none!important}'),
+    'flattened style.css must freeze resize transitions via direct leaf [data-ag-cs-rz="1"] selector'
+  );
+
+  // 3) inline-diff CSS hygiene: 0 :has(, 0 universal *, 0 non-ASCII, 0 data-ag-cs-win-blur
+  assert.equal(inlineDiffMod.INLINE_DIFF_CSS.includes(':has('), false, 'INLINE_DIFF_CSS must have 0 :has(');
+  assert.equal(/[^\x00-\x7f]/.test(inlineDiffMod.INLINE_DIFF_CSS), false, 'INLINE_DIFF_CSS must be 100% ASCII');
+  assert.equal(inlineDiffMod.INLINE_DIFF_CSS.includes('data-ag-cs-win-blur'), false, 'INLINE_DIFF_CSS must use decoupled data-ag-cs-blur-p="1"');
+  assert.equal(
+    inlineDiffMod.INLINE_DIFF_CSS.replace(/\[[^\]]*\*[^\]]*\]/g, '').includes('*'),
+    false,
+    'INLINE_DIFF_CSS must contain 0 universal * selectors'
+  );
 });
