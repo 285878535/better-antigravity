@@ -709,4 +709,13 @@ test('5. PR #180/#188/#192 dom-bus 惰性 pruneOffUnsubs / 单定时器节流 & 
   // 4) slider-coexist.js 保留 domBus 复用与 isIgnTarget 批缓存
   const scSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'effort-slider', 'slider-coexist.js'), 'utf8');
   assert.ok(scSrc.includes('__agDomBus') && scSrc.includes('isIgnTarget(t, cache)') && scSrc.includes('cache?.get(el)'), 'slider-coexist.js 应包含 domBus 复用与 isIgnTarget 缓存');
+
+  // 5) PR #192 无损增量核验：model-overlay contain:layout style（保平滑入场动效）+ ui-runtime 读取门控与移除 mc 冗余布局触发
+  const styleCss = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  assert.ok(styleCss.includes('.agy-overlay[data-ag-cs-model-overlay="1"]{z-index:60!important;contain:layout style}'), 'model-overlay 应启用 contain:layout style 隔离布局/样式重算');
+  assert.ok(styleCss.includes(':is(.agy-overlay:not([data-hover-card-popup]),div[role="dialog"]){animation:ag-cs-subtle-in'), 'subtle 档应保留浮层平滑入场动效');
+  const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
+  assert.ok(uiSrc.includes('cfg.sidebarRestyle !== false && (flags.f || flags.s || flags.r) ? sc.measureSidebarSelectionSnapshot() : null'), 'sidebarRestyle 关闭时应门控 measureSidebarSelectionSnapshot');
+  assert.ok(uiSrc.includes('const cp = isFullSync || flags.c ? measureCrabClearanceAll(sw) : null;'), 'mc 不应触发多余 measureCrabClearanceAll');
+  assert.ok(uiSrc.includes('if (f || c) syncComposers(measured, deferHeavyConvWork);'), 'modelOverlayChanged 不应触发多余 syncComposers');
 });
