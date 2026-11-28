@@ -983,8 +983,7 @@ test('Main bundle budget <= 704,000 B (< 690 KiB / 706,560 B CI hard limit), sid
   const changelog = fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8');
   assert.ok(
     changelog.includes(`## [${pkgVersion}]`) &&
-      changelog.includes('## [1.0.8-beta.2]') &&
-      changelog.includes('## [1.0.8-beta.1]') &&
+      !changelog.includes('## [1.0.8-beta.') &&
       changelog.includes('## [1.0.7]') &&
       !changelog.includes('## [1.0.7-beta.') &&
       changelog.includes('## [1.0.6]') &&
