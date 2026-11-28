@@ -42,6 +42,8 @@
   let visBound = false;
   let scrollTimer = null;
   let scanTimer = null;
+  let scanBusSeq = 0, scanBusArmedAt = 0, scanBusDelay = 0, scanReschedOnAbort = false, scanReschedDelay = 55;
+  let scanSliceGen = 0, scanSliceRaf = 0, scanSliceTimer = null, scanSliceState = null;
   let streamingWatchTimer = null;
   let cachedConvRoot = null;
   let reqSeq = 0;
@@ -296,7 +298,9 @@
     hydrateQueue.length = 0;
   }
 
+  const SCAN_SLICE_BUDGET_MS = 4;
   const nowMs = () => (W.Date?.now ? W.Date.now() : Date.now());
+  const perfNow = () => (W.performance?.now ? W.performance.now() : typeof performance !== 'undefined' && performance.now ? performance.now() : nowMs());
   const isMotionOff = () => {
     try {
       return ga(docRoot(), 'data-ag-cs-motion') === 'off' || W.__agPrism?.getState?.()?.cfg?.motionLevel === 'off';
@@ -670,12 +674,7 @@ trackedWaitPanels.delete(panel);
   const TITLE_PATH_OR_URL_RE = /^(?:(?:https?|file):\/\/\S+|[A-Za-z]:[\\/]\S+|(?:~\/|\.\.?\/|\/)\S+|[A-Za-z0-9_.-]+\.[A-Za-z][A-Za-z0-9]{0,7}(?:#L\d+(?:-L?\d+)?|:\d+(?:-\d+)?)?)$/i;
   const TITLE_SLUG_RE = /^[A-Za-z0-9]+(?:[-_/][A-Za-z0-9.]+)+$/;
 
-  function isTitleCandidate(raw, targetLang = currentLang) {
-    const norm = trm(raw);
-    if (!norm || norm.length < 4 || norm.length > 200) return false;
-    if (/__\s*OPID/i.test(norm)) return false;
-    if (TITLE_TIME_RE.test(norm) || TITLE_NUM_SYM_RE.test(norm) || TITLE_PATH_OR_URL_RE.test(norm)) return false;
-    if (!/\s/.test(norm) && TITLE_SLUG_RE.test(norm)) return false;
+  function isShortProseTranslatable(norm, targetLang, skipZhCn) {
     const tl = normalizeLangCode(targetLang) || resolveActiveLang();
     const { masked, tokens } = protectToolSummaryTokens(norm);
     const prose = masked.replace(/__OPID_\d+__/g, ' ').replace(/\s+/g, ' ').trim();
@@ -685,10 +684,19 @@ trackedWaitPanels.delete(panel);
     const kana = (prose.match(/[\u3040-\u30ff]/g) || []).length;
     const han = (prose.match(/[\uac00-\ud7af]/g) || []).length;
     if (tl === 'en') return cjk + kana + han >= 2;
-    if (tl === 'ja') return latinWords >= 2 || (latinWords === 1 && tokens.length > 0 && TOOL_VERB_RE.test(prose)) || (cjk >= 4 && kana === 0);
-    if (tl === 'ko') return latinWords >= 2 || (latinWords === 1 && tokens.length > 0 && TOOL_VERB_RE.test(prose)) || cjk >= 4 || kana >= 3;
-    if (tl === 'zh-CN' && cjk >= 2 && latinWords < 2 && kana === 0 && han === 0) return false;
-    return latinWords >= 2 || (latinWords === 1 && tokens.length > 0 && TOOL_VERB_RE.test(prose)) || kana >= 3 || han >= 3 || ((tl === 'es' || tl === 'fr' || tl === 'de' || tl === 'tr') && cjk >= 2);
+    const hasLatin = latinWords >= 2 || (latinWords === 1 && tokens.length > 0 && TOOL_VERB_RE.test(prose));
+    if (tl === 'ja') return hasLatin || (cjk >= 4 && kana === 0);
+    if (tl === 'ko') return hasLatin || cjk >= 4 || kana >= 3;
+    if (skipZhCn && tl === 'zh-CN' && cjk >= 2 && latinWords < 2 && kana === 0 && han === 0) return false;
+    return hasLatin || kana >= 3 || han >= 3 || ((tl === 'es' || tl === 'fr' || tl === 'de' || tl === 'tr') && cjk >= 2);
+  }
+
+  function isTitleCandidate(raw, targetLang = currentLang) {
+    const norm = trm(raw);
+    if (!norm || norm.length < 4 || norm.length > 200 || /__\s*OPID/i.test(norm)) return false;
+    if (TITLE_TIME_RE.test(norm) || TITLE_NUM_SYM_RE.test(norm) || TITLE_PATH_OR_URL_RE.test(norm)) return false;
+    if (!/\s/.test(norm) && TITLE_SLUG_RE.test(norm)) return false;
+    return isShortProseTranslatable(norm, targetLang, true);
   }
 
   function protectToolSummaryTokens(text) {
@@ -705,20 +713,8 @@ trackedWaitPanels.delete(panel);
 
   function isToolSummaryCandidate(raw, targetLang = currentLang) {
     const norm = trm(raw);
-    if (!norm || norm.length < 4 || norm.length > 280) return false;
-    if (/__\s*OPID/i.test(norm)) return false;
-    const tl = normalizeLangCode(targetLang) || resolveActiveLang();
-    const { masked, tokens } = protectToolSummaryTokens(norm);
-    const prose = masked.replace(/__OPID_\d+__/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!prose) return false;
-    const latinWords = (prose.match(/[A-Za-z]{2,}/g) || []).length;
-    const cjk = (prose.match(/[\u4e00-\u9fa5]/g) || []).length;
-    const kana = (prose.match(/[\u3040-\u30ff]/g) || []).length;
-    const han = (prose.match(/[\uac00-\ud7af]/g) || []).length;
-    if (tl === 'en') return cjk + kana + han >= 2;
-    if (tl === 'ja') return latinWords >= 2 || (latinWords === 1 && tokens.length > 0 && TOOL_VERB_RE.test(prose)) || (cjk >= 4 && kana === 0);
-    if (tl === 'ko') return latinWords >= 2 || (latinWords === 1 && tokens.length > 0 && TOOL_VERB_RE.test(prose)) || cjk >= 4 || kana >= 3;
-    return latinWords >= 2 || (latinWords === 1 && tokens.length > 0 && TOOL_VERB_RE.test(prose)) || kana >= 3 || han >= 3 || ((tl === 'es' || tl === 'fr' || tl === 'de' || tl === 'tr') && cjk >= 2);
+    if (!norm || norm.length < 4 || norm.length > 280 || /__\s*OPID/i.test(norm)) return false;
+    return isShortProseTranslatable(norm, targetLang, false);
   }
 
   const getStore = () => W.localStorage || null;
@@ -1242,6 +1238,7 @@ trackedWaitPanels.delete(panel);
   }
 
   function releasePrismOverlays() {
+    cancelScanSlice();
     if (scrollTimer) { clearTimeout(scrollTimer); scrollTimer = null; }
     if (scrollBound && typeof document !== 'undefined' && document.removeEventListener) { document.removeEventListener('scroll', onScrollCapture, { capture: true }); scrollBound = false; }
     if (visBound && typeof document !== 'undefined' && document.removeEventListener) { document.removeEventListener('visibilitychange', onVisibilityChange); visBound = false; }
@@ -3036,24 +3033,54 @@ trackedWaitPanels.delete(panel);
  toolSummaryNodeMap.set(item.tn, rec);
  toolSummaryRecords.add(rec);
  }
- function markToolSummaryFailed(key, until) {
- if (toolSummaryFailedUntil.has(key)) toolSummaryFailedUntil.delete(key);
- toolSummaryFailedUntil.set(key, until);
- while (toolSummaryFailedUntil.size > 512) {
- const oldest = toolSummaryFailedUntil.keys().next().value;
- if (oldest === undefined) break;
- toolSummaryFailedUntil.delete(oldest);
+ function markLruFail(m, k, u) {
+ if (m.has(k)) m.delete(k);
+ m.set(k, u);
+ while (m.size > 512) { const o = m.keys().next().value; if (o === undefined) break; m.delete(o); }
+ }
+ function pruneDetachedRecs(s, nm) {
+ if (!s.size) return;
+ for (const r of Array.from(s)) if (!r || !r.tn || !isConn(r.tn)) { if (r && r.tn) nm.delete(r.tn); s.delete(r); }
+ }
+ function dispatchBatchTranslate(br, o) {
+ const { strings, cands, idxMap, cache, inflight, markFail, applyFn, guardFn, prefix, lang, mode, reqPrefix, pri } = o;
+ const batchKey = `${prefix}${strings.join('\x1f')}`;
+ if (inflight.has(batchKey)) return;
+ const requestId = `${reqPrefix}${nowMs().toString(36)}_${++reqSeq}`;
+ inflight.set(batchKey, requestId);
+ const onFail = () => {
+ const until = nowMs() + 20000;
+ for (let k = 0; k < strings.length; k++) markFail(`${prefix}${strings[k]}`, until);
+ };
+ br.translateStream({ text: JSON.stringify({ v: 1, items: strings }), mode: mode === 'machine' ? 'tool-batch:machine' : 'tool-batch:ai', priority: pri, requestId, targetLang: lang }, null)
+ .then((res) => {
+ inflight.delete(batchKey);
+ if (!guardFn()) return;
+ let outItems = null;
+ if (res && res.ok) {
+ if (Array.isArray(res.items)) outItems = res.items;
+ else if (typeof res.text === 'string' && res.text.trim()) {
+ try { const parsed = JSON.parse(res.text); if (Array.isArray(parsed?.items)) outItems = parsed.items; } catch (_) {}
  }
  }
- function pruneDetachedToolSummaryRecords() {
- if (!toolSummaryRecords.size) return;
- for (const rec of Array.from(toolSummaryRecords)) {
- if (!rec || !rec.tn || !isConn(rec.tn)) {
- if (rec && rec.tn) toolSummaryNodeMap.delete(rec.tn);
- toolSummaryRecords.delete(rec);
+ if (!outItems || outItems.length !== strings.length) return onFail();
+ for (let k = 0; k < strings.length; k++) {
+ const trText = typeof outItems[k] === 'string' ? outItems[k].trim() : '';
+ if (trText && trText !== strings[k]) {
+ if (cache.size >= 600) { const oldest = cache.keys().next().value; if (oldest !== undefined) cache.delete(oldest); }
+ cache.set(`${prefix}${strings[k]}`, trText);
  }
  }
+ for (let i = 0; i < cands.length; i++) {
+ const cand = cands[i], idx = idxMap.get(cand.trimmed);
+ const trText = idx !== undefined && typeof outItems[idx] === 'string' ? outItems[idx].trim() : '';
+ if (trText && trText !== cand.trimmed) applyFn(cand, trText, lang, mode);
  }
+ })
+ .catch(() => { inflight.delete(batchKey); onFail(); });
+ }
+ const markToolSummaryFailed = (k, u) => markLruFail(toolSummaryFailedUntil, k, u);
+ const pruneDetachedToolSummaryRecords = () => pruneDetachedRecs(toolSummaryRecords, toolSummaryNodeMap);
 function collectToolSummaryTargets(vp) {
 const scope = isConn(cachedConvRoot) && cachedConvRoot.querySelectorAll ? cachedConvRoot : document;
 const thoughtPanelSet = new Set(), tBtns = queryTriggers();
@@ -3143,66 +3170,11 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  }
  }
  if (!uniqueTrimmed.length) continue;
- const batchKey = `${modePrefix}${uniqueTrimmed.join('\x1f')}`;
- if (toolBatchInflight.has(batchKey)) continue;
- const requestId = `op_ts_${nowMs().toString(36)}_${++reqSeq}`;
- toolBatchInflight.set(batchKey, requestId);
- br.translateStream(
- {
- text: JSON.stringify({ v: 1, items: uniqueTrimmed }),
- mode: activeMode === 'machine' ? 'tool-batch:machine' : 'tool-batch:ai',
- priority: 8000,
- requestId,
- targetLang: activeLang,
- },
- null
- )
- .then((res) => {
- toolBatchInflight.delete(batchKey);
- if (!translateToolSummaries || currentMode !== activeMode || resolveActiveLang() !== activeLang) return;
- let outItems = null;
- if (res && res.ok) {
- if (Array.isArray(res.items)) {
- outItems = res.items;
- } else if (typeof res.text === 'string' && res.text.trim()) {
- try {
- const parsed = JSON.parse(res.text);
- if (Array.isArray(parsed?.items)) outItems = parsed.items;
- } catch (_) {}
- }
- }
- if (!outItems || outItems.length !== uniqueTrimmed.length) {
- const until = nowMs() + 20000;
- for (let k = 0; k < uniqueTrimmed.length; k++) {
- markToolSummaryFailed(`${modePrefix}${uniqueTrimmed[k]}`, until);
- }
- return;
- }
- for (let k = 0; k < uniqueTrimmed.length; k++) {
- const trText = typeof outItems[k] === 'string' ? outItems[k].trim() : '';
- if (trText && trText !== uniqueTrimmed[k]) {
- if (toolSummaryCache.size >= 600) {
- const oldest = toolSummaryCache.keys().next().value;
- if (oldest !== undefined) toolSummaryCache.delete(oldest);
- }
- toolSummaryCache.set(`${modePrefix}${uniqueTrimmed[k]}`, trText);
- }
- }
- for (let i = 0; i < uncached.length; i++) {
- const cand = uncached[i];
- const idx = uniqueIdxMap.get(cand.trimmed);
- const trText = idx !== undefined && typeof outItems[idx] === 'string' ? outItems[idx].trim() : '';
- if (trText && trText !== cand.trimmed) {
- applyToolSummaryText(cand, trText, activeLang, activeMode);
- }
- }
- })
- .catch(() => {
- toolBatchInflight.delete(batchKey);
- const until = nowMs() + 20000;
- for (let k = 0; k < uniqueTrimmed.length; k++) {
- markToolSummaryFailed(`${modePrefix}${uniqueTrimmed[k]}`, until);
- }
+ dispatchBatchTranslate(br, {
+ strings: uniqueTrimmed, cands: uncached, idxMap: uniqueIdxMap, cache: toolSummaryCache, inflight: toolBatchInflight,
+ markFail: markToolSummaryFailed, applyFn: applyToolSummaryText,
+ guardFn: () => translateToolSummaries && currentMode === activeMode && resolveActiveLang() === activeLang,
+ prefix: modePrefix, lang: activeLang, mode: activeMode, reqPrefix: 'op_ts_', pri: 8000,
  });
  }
  }
@@ -3540,24 +3512,8 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  } catch (_) {}
  }
  }
- function markTitleFailed(key, until) {
- if (titleFailedUntil.has(key)) titleFailedUntil.delete(key);
- titleFailedUntil.set(key, until);
- while (titleFailedUntil.size > 512) {
- const oldest = titleFailedUntil.keys().next().value;
- if (oldest === undefined) break;
- titleFailedUntil.delete(oldest);
- }
- }
- function pruneDetachedTitleRecords() {
- if (!titleRecords.size) return;
- for (const rec of Array.from(titleRecords)) {
- if (!rec || !rec.tn || !isConn(rec.tn)) {
- if (rec && rec.tn) titleNodeMap.delete(rec.tn);
- titleRecords.delete(rec);
- }
- }
- }
+ const markTitleFailed = (k, u) => markLruFail(titleFailedUntil, k, u);
+ const pruneDetachedTitleRecords = () => pruneDetachedRecs(titleRecords, titleNodeMap);
  function scanConversationTitles() {
  pruneDetachedTitleRecords();
  if (!translateTitles || currentMode === 'off' || typeof document === 'undefined') {
@@ -3641,78 +3597,44 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  const batchCands = uncached.filter((c) => batchSet.has(c.trimmed));
  const batchIdxMap = new Map();
  for (let k = 0; k < batchStrings.length; k++) batchIdxMap.set(batchStrings[k], k);
- const batchKey = `${modePrefix}${batchStrings.join('\x1f')}`;
- if (titleBatchInflight.has(batchKey)) continue;
- const requestId = `op_tt_${nowMs().toString(36)}_${++reqSeq}`;
- titleBatchInflight.set(batchKey, requestId);
- br.translateStream(
- {
- text: JSON.stringify({ v: 1, items: batchStrings }),
- mode: activeMode === 'machine' ? 'tool-batch:machine' : 'tool-batch:ai',
- priority: 7000,
- requestId,
- targetLang: activeLang,
- },
- null
- )
- .then((res) => {
- titleBatchInflight.delete(batchKey);
- if (!translateTitles || currentMode !== activeMode || resolveActiveLang() !== activeLang) return;
- let outItems = null;
- if (res && res.ok) {
- if (Array.isArray(res.items)) {
- outItems = res.items;
- } else if (typeof res.text === 'string' && res.text.trim()) {
- try {
- const parsed = JSON.parse(res.text);
- if (Array.isArray(parsed?.items)) outItems = parsed.items;
- } catch (_) {}
- }
- }
- if (!outItems || outItems.length !== batchStrings.length) {
- const until = nowMs() + 20000;
- for (let k = 0; k < batchStrings.length; k++) {
- markTitleFailed(`${modePrefix}${batchStrings[k]}`, until);
- }
- return;
- }
- for (let k = 0; k < batchStrings.length; k++) {
- const trText = typeof outItems[k] === 'string' ? outItems[k].trim() : '';
- if (trText && trText !== batchStrings[k]) {
- if (titleCache.size >= 600) {
- const oldest = titleCache.keys().next().value;
- if (oldest !== undefined) titleCache.delete(oldest);
- }
- titleCache.set(`${modePrefix}${batchStrings[k]}`, trText);
- }
- }
- for (let i = 0; i < batchCands.length; i++) {
- const cand = batchCands[i];
- const idx = batchIdxMap.get(cand.trimmed);
- const trText = idx !== undefined && typeof outItems[idx] === 'string' ? outItems[idx].trim() : '';
- if (trText && trText !== cand.trimmed) {
- applyTitleText(cand, trText, activeLang, activeMode);
- }
- }
- })
- .catch(() => {
- titleBatchInflight.delete(batchKey);
- const until = nowMs() + 20000;
- for (let k = 0; k < batchStrings.length; k++) {
- markTitleFailed(`${modePrefix}${batchStrings[k]}`, until);
- }
+ dispatchBatchTranslate(br, {
+ strings: batchStrings, cands: batchCands, idxMap: batchIdxMap, cache: titleCache, inflight: titleBatchInflight,
+ markFail: markTitleFailed, applyFn: applyTitleText,
+ guardFn: () => translateTitles && currentMode === activeMode && resolveActiveLang() === activeLang,
+ prefix: modePrefix, lang: activeLang, mode: activeMode, reqPrefix: 'op_tt_', pri: 7000,
  });
  }
  }
- function scanNow() {
- scanTimer = null;
- if (currentMode === 'off') return;
- const triggers = queryTriggers();
- if (!triggers.length) { if (translateToolSummaries) scanToolSummaryContainers(); if (translateTitles) scanConversationTitles(); return; }
- const lastIdx = triggers.length - 1, candidates = [], activePanelSet = new Set(), vp = readViewportDims();
- let sawOffscreenLazy = false;
- for (let i = 0; i <= lastIdx; i++) {
- const btn = triggers[i]; if (!btn) continue;
+ function cancelScanSlice() {
+ scanSliceGen++;
+ if (scanSliceRaf) { getCafFn()?.(scanSliceRaf); scanSliceRaf = 0; }
+ if (scanSliceTimer) { clearTimeout(scanSliceTimer); scanSliceTimer = null; }
+ scanSliceState = null;
+ }
+ function isScanSliceStale(st) {
+ if (!st || st.gen !== scanSliceGen || currentMode === 'off') return true;
+ if (!st.convRoot) return false;
+ if (!isConn(st.convRoot)) return true;
+ if (st.convCid && (ga(st.convRoot, 'data-cascade-id') || '') !== st.convCid) return true;
+ const live = typeof document !== 'undefined' && document.querySelector ? document.querySelector('[data-testid="conversation-view"]') : null;
+ return Boolean(live && live !== st.convRoot);
+ }
+ function scheduleScanSlice(gen) {
+ if (gen !== scanSliceGen || currentMode === 'off' || scanSliceRaf || scanSliceTimer) return;
+ const raf = !isDocHiddenOrSleep() ? getRafFn() : null;
+ const run = () => { scanSliceRaf = 0; scanSliceTimer = null; runScanSlice(gen); };
+ if (raf) scanSliceRaf = raf(run);
+ else { scanSliceTimer = setTimeout(run, 0); scanSliceTimer?.unref?.(); }
+ }
+ function runScanSlice(gen) {
+ const st = scanSliceState;
+ if (!st || isScanSliceStale(st)) { if (st && st.gen === scanSliceGen) cancelScanSlice(); return; }
+ const t0 = perfNow();
+ if (st.phase === 'collect') {
+ const { triggers, lastIdx, candidates, activePanelSet, vp } = st;
+ while (st.idx <= lastIdx) {
+ const i = st.idx++, btn = triggers[i];
+ if (!btn || !isConn(btn)) continue;
  const isLatest = i === lastIdx, allowPreload = triggerTiming === 'preload' && isLatest, expanded = ga(btn, A_EXP) === 'true';
  if (!allowPreload && !expanded) continue;
  const panel = nextSib(btn);
@@ -3726,7 +3648,7 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  }
  if (!isLatest) {
  band = expanded ? probeViewportBand(panel || btn, vp, true) : 0;
- if (band === 0) { sawOffscreenLazy = true; watchOff(panel || btn, 'p', btn); continue; }
+ if (band === 0) { st.sawOffscreenLazy = true; watchOff(panel || btn, 'p', btn); continue; }
  if (isHiddenByAncestor(btn, panel)) continue;
  }
  if (em && !streamingNow && em.rs === quickPanelStamp(panel) && isHiddenByAncestor(btn, panel)) {
@@ -3735,37 +3657,103 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  }
  } else if (!isLatest) {
  band = expanded ? probeViewportBand(btn, vp, true) : 0;
- if (band === 0) { sawOffscreenLazy = true; watchOff(btn, 'p', btn); continue; }
+ if (band === 0) { st.sawOffscreenLazy = true; watchOff(btn, 'p', btn); continue; }
  }
  if (panel) activePanelSet.add(panel);
  const tier = isLatest && expanded ? 25 : band === 2 ? 20 : isLatest ? 12 : 10;
  candidates.push({ b: btn, a: allowPreload, p: tier * 1000 + i });
+ if (st.idx <= lastIdx && perfNow() - t0 >= SCAN_SLICE_BUDGET_MS) return scheduleScanSlice(gen);
  }
- const preToolTargets = translateToolSummaries && typeof document !== 'undefined' ? collectToolSummaryTargets(vp) : null;
- hasOffscreenLazyPanels = sawOffscreenLazy;
+ st.preToolTargets = translateToolSummaries && typeof document !== 'undefined' ? collectToolSummaryTargets(vp) : null;
+ hasOffscreenLazyPanels = st.sawOffscreenLazy;
  if (inflightBySig.size > 0) pruneUnneededPendingRequests(activePanelSet);
- if (candidates.length) {
- candidates.sort((x, y) => y.p - x.p);
- syncHydrateBudget = 1;
- try { for (let i = 0; i < candidates.length; i++) processSingleTrigger(candidates[i].b, candidates[i].a, candidates[i].p); }
- finally { syncHydrateBudget = 99; }
+ if (candidates.length > 1) candidates.sort((x, y) => y.p - x.p);
+ st.phase = 'process'; st.idx = 0;
+ if (candidates.length && perfNow() - t0 >= SCAN_SLICE_BUDGET_MS) return scheduleScanSlice(gen);
  }
+ if (st.phase === 'process') {
+ const { candidates } = st;
+ if (st.idx < candidates.length) {
+ syncHydrateBudget = 1;
+ try {
+ while (st.idx < candidates.length) {
+ if (isScanSliceStale(st)) return cancelScanSlice();
+ const c = candidates[st.idx++];
+ if (c && isConn(c.b)) processSingleTrigger(c.b, c.a, c.p);
+ if (st.idx < candidates.length && perfNow() - t0 >= SCAN_SLICE_BUDGET_MS) return scheduleScanSlice(gen);
+ }
+ } finally { syncHydrateBudget = 99; }
+ }
+ st.phase = 'finish';
+ if ((translateToolSummaries || translateTitles) && perfNow() - t0 >= SCAN_SLICE_BUDGET_MS) return scheduleScanSlice(gen);
+ }
+ if (st.gen !== scanSliceGen) return;
+ const preToolTargets = st.preToolTargets;
+ scanSliceState = null;
  if (translateToolSummaries) scanToolSummaryContainers(preToolTargets);
  if (translateTitles) scanConversationTitles();
+ }
+ function scanNow() {
+ scanTimer = null; scanReschedOnAbort = false;
+ cancelScanSlice();
+ if (currentMode === 'off') return;
+ const triggers = queryTriggers();
+ if (!triggers.length) { if (translateToolSummaries) scanToolSummaryContainers(); if (translateTitles) scanConversationTitles(); return; }
+ const convRoot = isConn(cachedConvRoot) ? cachedConvRoot : (typeof document !== 'undefined' && document.querySelector ? document.querySelector('[data-testid="conversation-view"]') : null);
+ const gen = ++scanSliceGen;
+ scanSliceState = {
+ gen, convRoot, convCid: convRoot ? (ga(convRoot, 'data-cascade-id') || '') : '',
+ triggers: Array.from(triggers), lastIdx: triggers.length - 1, idx: 0, phase: 'collect',
+ candidates: [], activePanelSet: new Set(), vp: readViewportDims(), sawOffscreenLazy: false, preToolTargets: null,
+ };
+ runScanSlice(gen);
  }
  function scheduleScan(delayMs = 55) {
  if (currentMode === 'off') return;
  const bus = getDomBus();
  if (bus?.scheduleTask) {
- if (scanTimer === 'bus') { if (delayMs <= 25) bus.reprioritizeTask?.('conv:thought-scan', 'user-visible'); return; }
+ if (scanTimer === 'bus') {
+ const dead = bus.getDebugState?.()?.pendingTasks === 0 || (scanBusArmedAt > 0 && nowMs() - scanBusArmedAt > Math.max(1200, scanBusDelay + 800));
+ if (dead) scanTimer = null;
+ else if (delayMs <= 25 && typeof bus.reprioritizeTask === 'function') {
+ if (bus.reprioritizeTask('conv:thought-scan', 'user-visible') === true) return;
+ scanTimer = null;
+ } else {
+ scanReschedOnAbort = true;
+ scanReschedDelay = Math.min(scanReschedDelay, delayMs);
+ return;
+ }
+ }
  if (scanTimer) return;
- scanTimer = 'bus';
- bus.scheduleTask('conv:thought-scan', scanNow, { priority: delayMs <= 25 ? 'user-visible' : 'background', delay: delayMs });
+ const seq = ++scanBusSeq;
+ let ran = false;
+ scanTimer = 'bus'; scanBusArmedAt = nowMs(); scanBusDelay = delayMs;
+ scanReschedOnAbort = false; scanReschedDelay = delayMs;
+ const ret = bus.scheduleTask('conv:thought-scan', () => {
+ if (seq !== scanBusSeq) return;
+ ran = true; scanTimer = null; scanReschedOnAbort = false;
+ scanNow();
+ }, { priority: delayMs <= 25 ? 'user-visible' : 'background', delay: delayMs });
+ if (ret && typeof ret.then === 'function') {
+ const done = () => {
+ if (seq !== scanBusSeq) return;
+ const retry = !ran && scanReschedOnAbort && currentMode !== 'off', nextMs = scanReschedDelay;
+ if (scanTimer === 'bus') scanTimer = null;
+ scanReschedOnAbort = false;
+ if (retry) scheduleScan(nextMs);
+ };
+ ret.then(done, done);
+ }
  return;
  }
  if (!scanTimer) scanTimer = setTimeout(scanNow, delayMs);
  }
- const clrScan = () => { if (scanTimer === 'bus') getDomBus()?.cancelTask?.('conv:thought-scan'); else if (scanTimer) clearTimeout(scanTimer); scanTimer = null; };
+ const clrScan = () => {
+ scanBusSeq++; scanReschedOnAbort = false; cancelScanSlice();
+ if (scanTimer === 'bus') getDomBus()?.cancelTask?.('conv:thought-scan');
+ else if (scanTimer) clearTimeout(scanTimer);
+ scanTimer = null;
+ };
  const brCall = (action, inp) => {
  const br = getBridge();
  return br ? br.call({ action, ...inp }) : offRes();
@@ -3798,6 +3786,7 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  const changed = currentMode !== nextMode, hadPrevEngine = currentMode !== 'off';
  currentMode = nextMode; ensureInitialized();
  if (changed || langChanged || proxyModeChanged) {
+ cancelScanSlice();
  clearAllFailCooldowns(); clearHydrateQueue(); restoreAllToolSummaries(); restoreAllTitles();
  if (hadPrevEngine) { clearAllWaitTimers(false); for (const entry of inflightBySig.values()) cancelTranslateRequest(entry); inflightBySig.clear(); }
  const resetPanelSig = (p) => {
