@@ -1044,3 +1044,114 @@ test('Cold-start zero-prewarm first click on trigger text: mid-click handoff nev
     ctrl.destroy();
   }
 });
+
+test('Phase 2 v4: zero low-power badge/copy across 9 locales, top prism reflection contract, 0fr<->1fr paired drawer timings, mid-close revive anti-race & 420/560 narrow tiers', () => {
+  const LOW_POWER_RE = /低功耗|low-power|省電力|저전력|bajo consumo|basse conso|energiespar|dusuk guc/i;
+  const sb = createDomSandbox({ lang: 'zh-CN', width: 1024, height: 800 });
+  const rimSyncs = [];
+  sb.win.__agPrismRimSync = () => rimSyncs.push(sb.getNow());
+  attachMockHost(sb.win, sb.triggerBtn);
+
+  /* 1) 9-locale I18N must contain 0 low-power wording & no modePill field */
+  const viewApi = sb.win.__agPeriodic2dView;
+  for (const loc of CANONICAL_9_LOCALES) {
+    const pack = viewApi.I18N_PACKS[loc];
+    assert.equal(pack.modePill, undefined, `${loc} must not expose legacy modePill`);
+    assert.equal(LOW_POWER_RE.test(JSON.stringify(pack)), false, `Low-power wording leaked in ${loc}`);
+  }
+
+  /* 2) CSS must remove legacy top monochrome bar / mode-pill and ship paired 0fr<->1fr drawer timings */
+  const css = sb.win.__agPeriodic2dStyle.buildPicker2dCss();
+  assert.equal(css.includes('mode-pill'), false, 'Legacy .ag-pp2d-mode-pill CSS must be removed');
+  assert.equal(css.includes('shell::before'), false, 'Legacy static top bar shell::before must be removed');
+  assert.equal(css.includes('shell::after'), false, 'Legacy top sweep beam shell::after must be removed');
+  assert.equal(css.includes('agPp2dBeam'), false, 'Legacy top beam keyframes must be removed');
+  for (const token of [
+    'grid-template-rows:0fr',
+    'grid-template-rows:1fr',
+    '--p2-open-dur:130ms;--p2-close-dur:110ms',
+    '--p2-open-dur:190ms;--p2-close-dur:165ms',
+    '--p2-open-dur:230ms;--p2-close-dur:200ms',
+    'cubic-bezier(0.22,1,0.36,1)',
+    'cubic-bezier(0.4,0,0.2,1)',
+  ]) {
+    assert.equal(css.includes(token), true, `Missing v4 drawer CSS token: ${token}`);
+  }
+
+  /* 3) Open mounts drawer + top prism reflection contract, removes bottom-right mode pill */
+  sb.doc.documentElement.setAttribute('data-ag-cs-motion', 'ultra');
+  const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+  assert.equal(ctrl.open(sb.triggerBtn), true);
+  assert.ok(rimSyncs.length >= 1, 'Opening 2D picker must notify __agPrismRimSync');
+
+  const rootEl = sb.doc.getElementById('ag-prism-periodic-picker-root');
+  const drawerEl = rootEl.querySelector('.ag-pp2d-drawer');
+  const shellEl = rootEl.querySelector('.ag-pp2d-shell');
+  assert.ok(drawerEl && shellEl && drawerEl.contains(shellEl), 'Must wrap shell inside .ag-pp2d-drawer for 0fr<->1fr collapse');
+  assert.equal(rootEl.querySelector('.ag-pp2d-mode-pill'), null, 'Bottom-right low-power mode pill must be removed');
+  const metaEl = rootEl.querySelector('.ag-pp2d-aux-meta');
+  assert.equal(metaEl.children.length, 1, 'Bottom-right aux-meta must contain only the minimalist close button');
+  assert.equal(metaEl.children[0].getAttribute('data-testid'), 'ag-pp-close-btn');
+  assert.equal(shellEl.getAttribute('data-ag-cs-prism-box'), '1');
+  assert.equal(shellEl.getAttribute('data-ag-cs-prism-reflect'), 'top');
+  assert.equal(sb.forbiddenCalls.canvasCreated, 0, '2D picker itself must create 0 Canvas nodes');
+
+  /* 4) Closing starts graceful drawer retract & removes data-ag-cs-prism-box immediately to prevent ghost rim */
+  const syncBeforeClose = rimSyncs.length;
+  const badge = sb.triggerBtn.querySelector('.ag-pp-mini-keycap');
+  badge.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 110, clientY: 690 }));
+  assert.equal(ctrl.isOpen(), false);
+  assert.equal(rootEl.getAttribute('data-closing'), '1');
+  assert.equal(rootEl.getAttribute('data-open'), '0');
+  assert.equal(shellEl.hasAttribute('data-ag-cs-prism-box'), false, 'Closing must strip data-ag-cs-prism-box immediately');
+  assert.ok(rimSyncs.length > syncBeforeClose, 'Closing must notify __agPrismRimSync to clear rim');
+
+  /* 5) Mid-close anti-race revive: tapping micro-badge 90ms into 200ms ultra retract reuses SAME rootEl with 0 flicker / 0 duplicate DOM */
+  sb.advance(90);
+  assert.equal(sb.doc.querySelectorAll('#ag-prism-periodic-picker-root').length, 1, 'Closing drawer must stay mounted mid-retract');
+  badge.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 110, clientY: 690 }));
+  assert.equal(ctrl.isOpen(), true, 'Mid-close tap must revive drawer immediately');
+  const rootsAfterRevive = sb.doc.querySelectorAll('#ag-prism-periodic-picker-root');
+  assert.equal(rootsAfterRevive.length, 1, 'Mid-close revive must NEVER leave duplicate DOM roots');
+  assert.equal(rootsAfterRevive[0], rootEl, 'Mid-close revive must reuse existing DOM root in place without remount flicker');
+  assert.equal(rootEl.hasAttribute('data-closing'), false);
+  assert.equal(rootEl.getAttribute('data-open'), '1');
+  assert.equal(shellEl.getAttribute('data-ag-cs-prism-box'), '1', 'Revived drawer must restore data-ag-cs-prism-box="1"');
+  assert.equal(shellEl.getAttribute('data-ag-cs-prism-reflect'), 'top');
+
+  /* Advance past original 210ms unmount deadline -> revived drawer must stay open */
+  sb.advance(260);
+  assert.equal(ctrl.isOpen(), true);
+  assert.equal(sb.doc.getElementById('ag-prism-periodic-picker-root'), rootEl);
+
+  /* 6) Paired close unmount timings across ultra (210ms) / standard (175ms) / subtle (120ms) / off (0ms) */
+  for (const [tier, midMs, doneMs] of [['ultra', 150, 75], ['standard', 120, 70], ['subtle', 80, 55]]) {
+    sb.doc.documentElement.setAttribute('data-ag-cs-motion', tier);
+    ctrl.open(sb.triggerBtn);
+    ctrl.close();
+    sb.advance(midMs);
+    assert.ok(sb.doc.getElementById('ag-prism-periodic-picker-root'), `${tier} drawer must stay alive during retract at ${midMs}ms`);
+    sb.advance(doneMs);
+    assert.equal(sb.doc.getElementById('ag-prism-periodic-picker-root'), null, `${tier} drawer must unmount cleanly after retract`);
+  }
+  sb.doc.documentElement.setAttribute('data-ag-cs-motion', 'off');
+  ctrl.open(sb.triggerBtn);
+  ctrl.close();
+  assert.equal(sb.doc.getElementById('ag-prism-periodic-picker-root'), null, 'off motion tier must unmount synchronously at 0ms');
+
+  /* 7) Responsive narrow tiers: 1024 -> wide, 560 -> narrow, 420 -> xs */
+  sb.doc.documentElement.setAttribute('data-ag-cs-motion', 'standard');
+  ctrl.open(sb.triggerBtn);
+  const r2 = sb.doc.getElementById('ag-prism-periodic-picker-root');
+  assert.equal(r2.getAttribute('data-compact'), 'wide');
+  sb.win.innerWidth = 560; sb.convView.clientWidth = 560;
+  sb.doc.documentElement.setAttribute('data-ag-cs-corners', 'balanced');
+  assert.equal(r2.getAttribute('data-compact'), 'narrow');
+  sb.win.innerWidth = 420; sb.convView.clientWidth = 420;
+  sb.doc.documentElement.setAttribute('data-ag-cs-corners', 'soft');
+  assert.equal(r2.getAttribute('data-compact'), 'xs');
+
+  ctrl.destroy();
+  assert.equal(sb.timers.size, 0);
+  assert.equal(sb.rafs.size, 0);
+});

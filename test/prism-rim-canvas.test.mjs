@@ -546,3 +546,202 @@ test('prism-rim-canvas 切页回流剪枝：侧边栏清 ptr、!ptrIn 零 getCom
     globalThis.devicePixelRatio = prevDpr;
   }
 });
+
+test('data-ag-cs-prism-reflect="top" 对称顶部同源棱镜反射：物理光学、6套accent/mono降权、动态挂载0ms拾取与移除零泄漏、CSS降级', () => {
+  const { doc, html, boxes, makeEl } = createMockRimDom();
+  const prevDoc = globalThis.document;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancel = globalThis.cancelAnimationFrame;
+  const prevPerf = globalThis.performance;
+  const prevDpr = globalThis.devicePixelRatio;
+  const prevBus = globalThis.__agDomBus;
+  const prevSync = globalThis.__agPrismRimSync;
+
+  const rafs = [];
+  let now = 100;
+  let dark = true;
+  let accent = 'follow';
+  const observedSz = new Set();
+  const unsubSzCalls = [];
+
+  globalThis.document = doc;
+  globalThis.requestAnimationFrame = (cb) => { rafs.push(cb); return rafs.length; };
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.performance = { now: () => now };
+  globalThis.devicePixelRatio = 1;
+  globalThis.__agDomBus = {
+    getAdaptiveDprCap: () => 1.5,
+    observeSize: (el) => {
+      observedSz.add(el);
+      return () => { observedSz.delete(el); unsubSzCalls.push(el); };
+    },
+  };
+
+  // 先挂载主输入框（在周期表上方：y=260..356）
+  const composerCard = makeEl(
+    'div',
+    { class: 'surface-composer-card', 'data-ag-cs-prism-box': '1' },
+    { left: 100, top: 260, width: 640, height: 96, right: 740, bottom: 356 }
+  );
+  boxes.push(composerCard);
+
+  const ctl = createPrismRimCanvasController({
+    isDestroyed: () => false,
+    isDarkTheme: () => dark,
+    motionReduced: () => false,
+    getMinFrameGapMs: () => 0,
+    getAmbientIntensity: () => 1,
+    getAccentTone: () => accent,
+    canMountRealCanvas: () => true,
+    setAttrIfChanged: (el, k, v) => { if (el.getAttribute(k) !== v) el.setAttribute(k, v); },
+    runGuardedMut: (fn) => fn(),
+  });
+
+  const drainRafs = () => { while (rafs.length) rafs.shift()(now += 16); };
+
+  try {
+    assert.equal(typeof globalThis.__agPrismRimSync, 'function', '初始化后必须导出轻量只读 hook __agPrismRimSync');
+
+    // 先建立活跃指针（停留在上方输入框中部 y=320）
+    ctl.mountNewBoxes();
+    ctl.onPointerMove({ clientX: 420, clientY: 320, target: composerCard });
+    drainRafs();
+
+    // 1) 动态挂载周期表节点（位于输入框下方 y=366..596），通过 __agPrismRimSync() 0ms 立即拾取并渲染（无需再动鼠标）
+    const scaleOps = [];
+    const gradStops = [];
+    const origCreateEl = doc.createElement;
+    doc.createElement = (tag) => {
+      const el = origCreateEl(tag);
+      if (tag === 'canvas' && el._ctx) {
+        const origRadial = el._ctx.createRadialGradient;
+        const origLinear = el._ctx.createLinearGradient;
+        el._ctx.scale = (...a) => scaleOps.push(a);
+        el._ctx.createRadialGradient = (...a) => {
+          origRadial(...a);
+          const stops = [];
+          gradStops.push({ kind: 'radial', args: a, stops });
+          return { addColorStop: (o, c) => stops.push([o, c]) };
+        };
+        el._ctx.createLinearGradient = (...a) => {
+          origLinear(...a);
+          const stops = [];
+          gradStops.push({ kind: 'linear', args: a, stops });
+          return { addColorStop: (o, c) => stops.push([o, c]) };
+        };
+      }
+      return el;
+    };
+
+    const topCard = makeEl(
+      'div',
+      { class: 'ag-pp2d-shell', 'data-ag-cs-prism-box': '1', 'data-ag-cs-prism-reflect': 'top' },
+      { left: 100, top: 366, width: 640, height: 230, right: 740, bottom: 596 }
+    );
+    boxes.push(topCard);
+    globalThis.__agPrismRimSync();
+    drainRafs();
+
+    const topCv = topCard.querySelector('.ag-cs-prism-rim-cv');
+    assert.ok(topCv, '动态挂载 reflect="top" 节点后 __agPrismRimSync() 必须 0ms 立即挂载 canvas');
+    assert.equal(topCard.getAttribute('data-ag-cs-prism-cv'), '1');
+    assert.equal(observedSz.has(topCard), true, '新节点必须立即纳入尺寸监听');
+
+    const strokeInit = topCv._ctx.ops.find((op) => op[0] === 'stroke');
+    assert.ok(strokeInit, '无需再次移动鼠标，挂载后首帧即应绘制顶缘棱镜彩线');
+    assert.equal(strokeInit[1], 1.15, '顶缘反射线宽应为 1.15*dpr');
+    assert.ok(Math.abs(strokeInit[2] - 0.46) < 0.001, `距顶<=150px 时 aR 应为 0.46，实得 ${strokeInit[2]}`);
+    const trStroke = topCv._ctx.ops.find((op) => op[0] === 'translate');
+    assert.equal(trStroke[2], -16, '顶缘棱镜渐变圆心 y 必须位于顶外 -16*dpr');
+    assert.ok(scaleOps.length >= 1 && Math.abs(scaleOps[0][1] - 16 / (240 * 1.15 * 0.72)) < 0.01, '顶部环境光晕必须以 16*dpr 高度椭圆柔和漫射');
+    assert.ok(gradStops.some((g) => g.kind === 'radial' && g.stops.some(([, c]) => String(c).includes('255,255,255'))), '暗室顶部环境光晕应为柔白');
+
+    // 确认 destination-in 线性渐变自顶向下 (0, 0) -> (0, h)
+    const linOp = topCv._ctx.ops.find((op) => op[0] === 'linear');
+    assert.deepEqual(linOp, ['linear', 0, 0, 0, topCv.height], '顶缘反射必须用自顶向下 0->h 线性渐变裁切');
+
+    // 2) 同主题连续水平移动鼠标 3 次 -> 渐变 100% 复用（0 新增渐变分配）
+    const gradsAfterInit = gradStops.length;
+    for (let i = 1; i <= 3; i++) {
+      ctl.onPointerMove({ clientX: 280 + i * 80, clientY: 306, target: composerCard });
+      drainRafs();
+    }
+    assert.equal(gradStops.length, gradsAfterInit, '顶缘反射连续移动鼠标必须 100% 复用缓存渐变');
+
+    // 3) 距顶 150->340px 线性衰减校验（ly = -245 -> ot = 245 -> 衰减 0.5 -> aR = 0.23）
+    topCv._ctx.ops.length = 0;
+    ctl.onPointerMove({ clientX: 420, clientY: 366 - 245, target: composerCard });
+    drainRafs();
+    const strokeMid = topCv._ctx.ops.find((op) => op[0] === 'stroke');
+    assert.ok(strokeMid && Math.abs(strokeMid[2] - 0.23) < 0.005, `距顶 245px 时 aR 应衰减至 ~0.23，实得 ${strokeMid?.[2]}`);
+
+    // 4) 超出顶外 -340px（y = 366 - 350 = 16）-> 不命中、清空画布
+    topCv._ctx.ops.length = 0;
+    ctl.onPointerMove({ clientX: 420, clientY: 16, target: doc.documentElement });
+    drainRafs();
+    assert.equal(topCv._ctx.ops.some((op) => op[0] === 'stroke'), false, '超出顶外 -340px 时不得绘制');
+
+    // 5) mono 降权 0.58 + 昼光柔蓝环境光晕校验
+    accent = 'mono';
+    dark = false;
+    topCv._ctx.ops.length = 0;
+    gradStops.length = 0;
+    ctl.onPointerMove({ clientX: 420, clientY: 310, target: composerCard });
+    drainRafs();
+    const strokeMono = topCv._ctx.ops.find((op) => op[0] === 'stroke');
+    assert.ok(strokeMono && Math.abs(strokeMono[2] - 0.46 * 0.58) < 0.002, `mono 模式 aR 应按 0.58 降权至 ~0.2668，实得 ${strokeMono?.[2]}`);
+    assert.ok(gradStops.some((g) => g.kind === 'radial' && g.stops.some(([, c]) => String(c).includes('59,130,246'))), '昼光顶部环境光晕应为柔蓝 (59,130,246)');
+
+    // 6) rimOff() 门控（motion=off）下 invalidateMetrics 立即回收画布，且后续移动指针 0 rAF 0 绘制
+    html.setAttribute('data-ag-cs-motion', 'off');
+    ctl.invalidateMetrics();
+    assert.equal(topCv.width, 0, 'rimOff() 时 invalidateMetrics 必须将顶部反射画布收缩为 0x0');
+    ctl.onPointerMove({ clientX: 430, clientY: 310, target: composerCard });
+    assert.equal(rafs.length, 0, 'rimOff() 时指针移动不得调度 rAF');
+    drainRafs();
+    assert.equal(topCv.width, 0, 'rimOff() 时顶部反射画布必须保持 0x0');
+    html.setAttribute('data-ag-cs-motion', 'ultra');
+
+    // 7) 关闭开始移除 data-ag-cs-prism-box（节点仍在做抽屉收拢动画）-> __agPrismRimSync() 0ms 摘除 canvas 并释放尺寸监听，零残影零泄漏
+    topCard.removeAttribute('data-ag-cs-prism-box');
+    globalThis.__agPrismRimSync();
+    assert.equal(topCard.querySelector('.ag-cs-prism-rim-cv'), null, '移除 data-ag-cs-prism-box 后必须 0ms 摘除 canvas 防收拢残影');
+    assert.equal(topCard.hasAttribute('data-ag-cs-prism-cv'), false, '移除后必须清理 data-ag-cs-prism-cv');
+    assert.equal(observedSz.has(topCard), false, '移除后必须同步解绑 bus.observeSize 零泄漏');
+    assert.ok(unsubSzCalls.includes(topCard), '必须实际调用 observeSize 返回的清理函数');
+
+    // 8) 再次动态挂回并通过 markDirty()（模拟 ui-runtime 监听 data-ag-pp-open="1"）也能 0ms 自动拾取
+    topCard.setAttribute('data-ag-cs-prism-box', '1');
+    ctl.markDirty();
+    drainRafs();
+    assert.ok(topCard.querySelector('.ag-cs-prism-rim-cv'), 'markDirty() 触发时必须立即拾取新挂入的 reflect="top" 节点');
+  } finally {
+    ctl.teardown();
+    assert.equal(globalThis.__agPrismRimSync, undefined, 'teardown() 必须清除 __agPrismRimSync 零泄漏');
+    globalThis.document = prevDoc;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancel;
+    globalThis.performance = prevPerf;
+    globalThis.devicePixelRatio = prevDpr;
+    if (prevBus === undefined) delete globalThis.__agDomBus; else globalThis.__agDomBus = prevBus;
+    if (prevSync !== undefined) globalThis.__agPrismRimSync = prevSync;
+  }
+
+  // style.css 对称降级与样式契约校验（100% ASCII，0 :has(）
+  const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  assert.ok(
+    css.includes('& [data-ag-cs-prism-reflect="top"]:not([data-ag-cs-prism-cv="1"])::before{') &&
+      css.includes('clip-path:inset(0 0 52% 0);background:radial-gradient(240px circle at var(--ag-px,-9999px) -16px,var(--_ps));mask-image:linear-gradient(180deg,#000,#000000AD 22%,#0000 48%)'),
+    'style.css 必须对称补齐 [data-ag-cs-prism-reflect="top"] 无 Canvas CSS 降级'
+  );
+  assert.ok(
+    css.includes('& [data-ag-cs-prism-reflect="top"]>.ag-cs-prism-rim-cv,& .surface-composer-card>.ag-cs-prism-rim-cv,& [data-ag-cs-prism-reflect="bottom"]>.ag-cs-prism-rim-cv{'),
+    'style.css 必须为 reflect="top" 挂载共享 .ag-cs-prism-rim-cv 定位样式且不破坏既有 bottom 选择器契约'
+  );
+  assert.ok(
+    css.includes('html[data-ag-cs-style][data-ag-cs-composer="off"] [data-ag-cs-prism-reflect="top"]>.ag-cs-prism-rim-cv'),
+    'style.css 必须在 composer="off" 时同步隐藏 top 反射 canvas'
+  );
+  assert.equal(css.includes(':has('), false, 'style.css 必须 0 :has(');
+  assert.equal(/[^\x09\x0a\x0d\x20-\x7e]/.test(css), false, 'style.css 必须 100% ASCII');
+});

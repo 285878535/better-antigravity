@@ -1,5 +1,5 @@
-// Obsidian Prism - Low-Power Standard 2D Periodic Model Picker Controller (v3)
-// Pure DOM low-power engine: no GPU shaders, no audio synth, no continuous rAF loops, 4-tier motion & cold-start passthrough
+// Obsidian Prism - Standard 2D Periodic Model Picker Controller (v4)
+// Pure DOM engine: 0 WebGL2, 0 self-owned Canvas, 0 continuous rAF, paired 0fr<->1fr drawer motion & mid-close revive
 (function (root, factory) {
   var api = factory();
   if (typeof module === 'object' && module && typeof module.exports === 'object') module.exports = api;
@@ -10,7 +10,7 @@
   'use strict';
 
   var HOLD_RING_MS = 110, HOLD_OPEN_MS = 420, HOLD_DRIFT_SQ = 144;
-  var SUP_CLICK_MS = 650, SUP_TRAIL_MS = 260, SHORT_VP_H = 360, NARROW_W = 620, LOCK_GUARD_MS = 280;
+  var SUP_CLICK_MS = 650, SUP_TRAIL_MS = 260, SHORT_VP_H = 360, NARROW_W = 620, XS_W = 480, LOCK_GUARD_MS = 280;
   var MENU_SEL = '[data-testid="model-selector-panel"],[role="menu"],[data-radix-popper-content-wrapper],[data-radix-menu-content]';
   var THEME_ATTRS = ['data-ag-cs-palette', 'data-ag-cs-theme', 'data-theme', 'data-ag-cs-light-preset', 'data-ag-cs-accent', 'data-ag-cs-corners', 'data-ag-cs-motion', 'data-ag-cs-perf-mode', 'data-ag-cs-ignore-rm', 'data-ag-cs-lang', 'class'];
 
@@ -151,7 +151,9 @@
     }
     function isLock(b) { return isFn(br.isModelTriggerLocked) && Boolean(br.isModelTriggerLocked(b, doc)); }
     function syncHost() { try { if (rt && rt.__agPrism && isFn(rt.__agPrism.sync)) rt.__agPrism.sync(); } catch (e) {} }
+    function syncRim() { try { if (rt && isFn(rt.__agPrismRimSync)) rt.__agPrismRimSync(); } catch (e) {} syncHost(); }
     function curMotionTier() { return isFn(sty.resolveEffectiveMotion) ? sty.resolveEffectiveMotion(doc, rt) : 'standard'; }
+    function closeDelayMs(tier) { return tier === 'subtle' ? 120 : tier === 'ultra' ? 210 : 175; }
     function flushClosing() {
       if (closeTm) { clrT(closeTm); closeTm = 0; }
       if (closingView) { closingView.destroy(); closingView = null; }
@@ -305,13 +307,13 @@
 
     function syncView() {
       if (!view || dead) return;
-      var w = (rt && Number(rt.innerWidth)) || (view.rootEl.parentElement && Number(view.rootEl.parentElement.clientWidth)) || 1024;
-      var h = (rt && Number(rt.innerHeight)) || 800;
+      var rw = (rt && Number(rt.innerWidth)) || 1024, pw = (view.rootEl.parentElement && Number(view.rootEl.parentElement.clientWidth)) || rw;
+      var w = Math.min(rw, pw > 0 ? pw : rw), h = (rt && Number(rt.innerHeight)) || 800;
       view.sync({
         lang: vw.resolveLocale(doc, rt), profile: sty.resolvePrismThemeProfile(doc, rt), motionTier: curMotionTier(),
         availableByZ: availByZ, fullAvailableByZ: fullByZ, effectiveAuxAll: effAux,
         orchLatched: orchOn, selectedZ: selZ, selectedAuxIndex: selAux, hoveredZ: hovZ, hoveredAuxIndex: hovAux,
-        telemetry: telemetry, compactTier: w < NARROW_W ? 'narrow' : 'wide', shortViewport: h < SHORT_VP_H,
+        telemetry: telemetry, compactTier: w < XS_W ? 'xs' : w < NARROW_W ? 'narrow' : 'wide', shortViewport: h < SHORT_VP_H,
         getEffortForZ: function (z, e) { var lv = br.resolveLevelForElement(e, '', effByZ.get(z) || '', br.getRememberedEffort(rt, doc, e.baseName || e.name, orchOn)); return lv ? lv.effort : ''; },
         getEffortForAux: function (idx, s) { var lv = br.resolveLevelForAuxSlot(s, '', effByAux.get(idx) || '', br.getRememberedEffort(rt, doc, s.title || s.shortLabel, orchOn)); return lv ? lv.effort : ''; },
         resolveAuxCode: br.resolveAuxTwoLetterBadgeCode,
@@ -380,46 +382,61 @@
       if (dead || curMode === 'off' || !doc) return false;
       var trig = btn || br.findFallbackModelTrigger(doc);
       if (isLock(trig)) return false;
-      flushClosing(); anchorBtn = trig || null; sty.ensureStyles(doc); hydrate(anchorBtn); hovZ = null; hovAux = null;
-      if (!view) {
-        view = vw.createPeriodic2dView({
-          doc: doc, root: rt, catalog: cat, styleApi: sty,
-          callbacks: {
-            onElementHover: function (z) { if (hovZ !== z || hovAux !== null) { hovZ = z; hovAux = null; syncView(); } },
-            onAuxHover: function (i) { if (hovAux !== i || hovZ !== null) { hovAux = i; hovZ = null; syncView(); } },
-            onHoverClear: function () { if (hovZ !== null || hovAux !== null) { hovZ = null; hovAux = null; syncView(); } },
-            onElementClick: onElClick, onAuxClick: onAuxClick, onEffortClick: onEffClick, onClose: close,
-          },
-        });
+      anchorBtn = trig || null; sty.ensureStyles(doc); hydrate(anchorBtn); hovZ = null; hovAux = null;
+      var reviving = Boolean(!view && closingView && isConn(doc, closingView.rootEl));
+      if (reviving) {
+        if (closeTm) { clrT(closeTm); closeTm = 0; }
+        view = closingView; closingView = null;
+      } else {
+        flushClosing();
+        if (!view) {
+          view = vw.createPeriodic2dView({
+            doc: doc, root: rt, catalog: cat, styleApi: sty,
+            callbacks: {
+              onElementHover: function (z) { if (hovZ !== z || hovAux !== null) { hovZ = z; hovAux = null; syncView(); } },
+              onAuxHover: function (i) { if (hovAux !== i || hovZ !== null) { hovAux = i; hovZ = null; syncView(); } },
+              onHoverClear: function () { if (hovZ !== null || hovAux !== null) { hovZ = null; hovAux = null; syncView(); } },
+              onElementClick: onElClick, onAuxClick: onAuxClick, onEffortClick: onEffClick, onClose: close,
+            },
+          });
+        }
       }
       var m = resolveHost(anchorBtn);
       if (!m.host) return false;
-      view.rootEl.setAttribute('data-in-flow', m.inFlow ? '1' : '0'); view.rootEl.removeAttribute('data-closing');
-      if (view.rootEl.parentNode !== m.host) m.host.appendChild(view.rootEl);
-      syncView(); view.rootEl.setAttribute('data-open', '1');
-      if (view.triggerEnterFx) view.triggerEnterFx();
+      view.rootEl.setAttribute('data-in-flow', m.inFlow ? '1' : '0');
+      view.rootEl.removeAttribute('data-closing');
+      if (view.setPrismReflect) view.setPrismReflect(true);
+      var freshMount = view.rootEl.parentNode !== m.host;
+      if (freshMount) { view.rootEl.setAttribute('data-open', '0'); m.host.appendChild(view.rootEl); }
+      syncView();
+      if (freshMount && curMotionTier() !== 'off') {
+        try { if (rt && isFn(rt.getComputedStyle)) void rt.getComputedStyle(view.rootEl).gridTemplateRows; else void view.rootEl.offsetHeight; } catch (e) {}
+      }
+      view.rootEl.setAttribute('data-open', '1');
+      if (!reviving && view.triggerEnterFx) view.triggerEnterFx();
       if (br.setOpenTooltipSuppression) br.setOpenTooltipSuppression(doc, true);
       if (br.dismissNativeHostMenu) br.dismissNativeHostMenu(hostCtx, doc);
       stopLock();
       if (setI) lockTm = setI(function () { if (dead || !view) stopLock(); else if (isLock(anchorBtn)) close(true); }, LOCK_GUARD_MS);
-      syncHost(); return true;
+      syncRim(); return true;
     }
 
     function close(immediate) {
       stopLock(); hovZ = null; hovAux = null;
       if (view) {
         var mTier = curMotionTier();
+        if (view.setPrismReflect) view.setPrismReflect(false);
         if (immediate || dead || mTier === 'off') { flushClosing(); view.destroy(); view = null; }
         else {
           flushClosing(); closingView = view; view = null;
           if (closingView.stopFx) closingView.stopFx();
           closingView.rootEl.setAttribute('data-closing', '1'); closingView.rootEl.setAttribute('data-open', '0');
-          closeTm = setT(flushClosing, mTier === 'subtle' ? 115 : 150);
+          closeTm = setT(flushClosing, closeDelayMs(mTier));
         }
       } else if (immediate) flushClosing();
       if (br.setOpenTooltipSuppression) br.setOpenTooltipSuppression(doc, false);
       if (br.suppressNativeTooltip) br.suppressNativeTooltip(doc, anchorBtn, false);
-      syncHost();
+      syncRim();
     }
 
     function cancelHold(willOpen) {
@@ -452,12 +469,15 @@
 
       var ok = false; replaying = true;
       try {
+        var b = { bubbles: true, cancelable: true, composed: true, button: 0, clientX: cx, clientY: cy };
+        var pB = Object.assign({ pointerId: pid, pointerType: pt, isPrimary: true }, b);
+        var mB = Object.assign({ detail: 1 }, b);
         var seq = [
-          ['pointer', 'pointerdown', { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1, pointerId: pid, pointerType: pt, clientX: cx, clientY: cy, isPrimary: true }],
-          ['mouse', 'mousedown', { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 1, detail: 1, clientX: cx, clientY: cy }],
-          ['pointer', 'pointerup', { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 0, pointerId: pid, pointerType: pt, clientX: cx, clientY: cy, isPrimary: true }],
-          ['mouse', 'mouseup', { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 0, detail: 1, clientX: cx, clientY: cy }],
-          ['mouse', 'click', { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 0, detail: 1, clientX: cx, clientY: cy }],
+          ['pointer', 'pointerdown', Object.assign({ buttons: 1 }, pB)],
+          ['mouse', 'mousedown', Object.assign({ buttons: 1 }, mB)],
+          ['pointer', 'pointerup', Object.assign({ buttons: 0 }, pB)],
+          ['mouse', 'mouseup', Object.assign({ buttons: 0 }, mB)],
+          ['mouse', 'click', Object.assign({ buttons: 0 }, mB)],
         ];
         for (var i = 0; i < seq.length; i += 1) { try { btn.dispatchEvent(mkSynthEvent(doc, rt, seq[i][0], seq[i][1], seq[i][2])); ok = true; } catch (e) {} }
       } finally { replaying = false; }
@@ -504,7 +524,6 @@
       st.oTm = setT(function () { if (hold !== st || dead || isLock(trig)) { cancelHold(false); return; } st.longP = true; pendLpBtn = trig; cancelHold(true); armSup(trig); if (st.wasOpen) close(); else open(trig); }, HOLD_OPEN_MS);
     }
 
-    /* Never swallow native mousedown during mid-click cold-start handoff when hold is null */
     function onMouseDown(ev) {
       if (isMod(ev) || (view && isIn(view.rootEl, normTarget(ev.target)))) return;
       var tgt = normTarget(ev.target), nowMs = Date.now();
@@ -611,7 +630,6 @@
         pendVerifyTm = setT(function () {
           pendVerifyTm = 0;
           if (dead || view || !isConn(doc, trig) || isLock(trig) || isNativeMenuOpen(doc, trig, null)) return;
-          if (isNativeMenuOpen(doc, trig, null)) return;
           replayNativeClick(trig, { clientX: cx, clientY: cy, pointerId: pid, pointerType: pt, wasNativeMenuOpen: false });
         }, 85);
       };

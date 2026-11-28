@@ -911,3 +911,31 @@ test('PR #50 & PR #41/#49: DEFAULT_CONFIG & config.example.json default to auto,
     fbCtrl.destroy();
   });
 });
+
+test('i18n-ext-beta4 9-locale periodic picker copy removes low-power wording and labels 3D as high-load (0 CJK in non-CJK, 0 yue)', () => {
+  const i18nExt = require('../src/runtime/i18n-ext-beta4.js');
+  const CANONICAL_9 = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr'];
+  const NON_CJK = new Set(['en', 'ko', 'es', 'fr', 'de', 'tr']);
+  const CJK_RE = /[\u3400-\u9FFF\uF900-\uFAFF]/;
+  const LOW_POWER_RE = /低功耗|low[\s-]?power|省電力|저전력|bajo\s+consumo|basse\s+conso|sparsam|düşük\s+güç/i;
+
+  assert.deepEqual([...i18nExt.LOCALES], CANONICAL_9, 'i18n-ext-beta4 must declare exact 9 canonical locales (0 yue)');
+  assert.equal(i18nExt.LOCALES.includes('yue'), false, 'i18n-ext-beta4 must not include standalone yue');
+
+  for (const loc of CANONICAL_9) {
+    const s = i18nExt.getStrings(loc);
+    for (const k of ['setPeriodicPickerDesc', 'optPeriodicOff', 'optPeriodicStandard', 'optPeriodic3d']) {
+      assert.ok(typeof s[k] === 'string' && s[k].trim().length > 0, `i18n-ext-beta4[${loc}].${k} must be non-empty`);
+      assert.equal(LOW_POWER_RE.test(s[k]), false, `i18n-ext-beta4[${loc}].${k} must not contain low-power wording: "${s[k]}"`);
+      if (NON_CJK.has(loc)) {
+        assert.equal(CJK_RE.test(s[k]), false, `i18n-ext-beta4[${loc}].${k} must contain 0 CJK chars: "${s[k]}"`);
+      }
+    }
+    assert.ok(s.optPeriodic3d.includes('3D'), `optPeriodic3d[${loc}] must retain 3D identifier`);
+  }
+
+  assert.equal(i18nExt.getStrings('zh-CN').optPeriodicStandard, '标准（默认）');
+  assert.equal(i18nExt.getStrings('zh-CN').optPeriodic3d, '3D 键盘（高占用）');
+  assert.equal(i18nExt.getStrings('en').optPeriodicStandard, 'Standard (Default)');
+  assert.equal(i18nExt.getStrings('en').optPeriodic3d, '3D Keyboard (High Load)');
+});

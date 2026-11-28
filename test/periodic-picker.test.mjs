@@ -8606,7 +8606,13 @@ test('Phase 2 tri-state config compatibility, Ch8 conditional 2D/3D bundling, ho
       'periodicModelPicker settings row must render 3-state segmented control: off | standard | keyboard3d'
     );
     assert.equal(ppBtns[1].getAttribute('aria-pressed'), 'true', 'standard must be pressed by default');
-    assert.ok(ppBtns[1].textContent.includes('2D') && ppBtns[2].textContent.includes('3D'));
+    assert.ok(
+      ppBtns[1].textContent.includes('标准') &&
+        !ppBtns[1].textContent.includes('低功耗') &&
+        ppBtns[2].textContent.includes('3D') &&
+        ppBtns[2].textContent.includes('高占用'),
+      `periodicModelPicker labels must use clean standard default & high-load 3D wording (got: "${ppBtns[1].textContent}" / "${ppBtns[2].textContent}")`
+    );
     ppBtns[2].click();
     assert.deepEqual(savedSettings[savedSettings.length - 1], ['periodicModelPicker', 'keyboard3d']);
   } finally {

@@ -1,4 +1,4 @@
-// Obsidian Prism - Low-Power 2D Standard Periodic Table View, Astrolabe FX & 9-Locale I18N (v3)
+// Obsidian Prism - Standard 2D Periodic Table View, Astrolabe FX & 9-Locale I18N (v4)
 (function (root, factory) {
   var api = factory();
   if (typeof module === 'object' && module && typeof module.exports === 'object') module.exports = api;
@@ -18,7 +18,7 @@
   function mkObj(ks, vs) { var o = {}; for (var i = 0; i < ks.length; i += 1) o[ks[i]] = vs[i]; return o; }
   function mkPack(a, eff, g, el, ax) {
     return {
-      pickerAria: a[0], modePill: a[1], closeAria: a[2], ctx512k: a[3], thinkAria: a[4],
+      pickerAria: a[0], emptyTitle: a[1], closeAria: a[2], ctx512k: a[3], thinkAria: a[4],
       orchShort: '#0 ORCH', orchActive: a[5], orchTitle: a[6], orchLockedNote: a[7], orch1hNote: a[8],
       noTiersNote: a[9], grpPre: a[10], grpSuf: a[11], noModels: a[12], effLabels: eff,
       groups: mkObj(GRP_K, g), elSub: { 1: el[0], 6: el[1], 10: el[2], 18: el[3] }, auxSub: mkObj(AUX_K, ax),
@@ -27,63 +27,63 @@
 
   var I18N_PACKS = {
     'zh-CN': mkPack(
-      ['标准 2D 元素周期表模型选择器', '低功耗 2D', '关闭模型选择器 (Esc)', '512K 上下文', '思考深度', '#0 ORCH · 激活', '双核编排模式（主规划核 + 1H 执行核）', '当前已开启 #0 编排器，仅规划核可用（点 #0 关闭）', '当前已开启 #0 编排器，1H 任后台执行核（点 #0 关闭）', '自适应推理 · 无多档思考切换', '第 ', ' 族', '当前宿主未返回可用模型'],
+      ['标准元素周期表模型选择器', '元素周期表', '关闭模型选择器 (Esc)', '512K 上下文', '思考深度', '#0 ORCH · 激活', '双核编排模式（主规划核 + 1H 执行核）', '当前已开启 #0 编排器，仅规划核可用（点 #0 关闭）', '当前已开启 #0 编排器，1H 任后台执行核（点 #0 关闭）', '自适应推理 · 无多档思考切换', '第 ', ' 族', '当前宿主未返回可用模型'],
       EFF_ZH,
       ['活泼非金属', '稀有气体', '碱金属', '碱土金属', '类金属', '卤素', '后过渡金属', '过渡金属', '镧系元素', '锕系元素'],
       ['轻量高速推理 · 高吞吐日常任务', '深度推理与复杂工程主力', '低延迟多模态与交互构建', '均衡推理与视觉校验'],
       ['深度代码审计、架构设计与写作', '日常编码与快速迭代', '轻量低延迟日常响应', '极速轻量响应', '通用推理与开放任务', '专注代码生成与重构']
     ),
     'zh-TW': mkPack(
-      ['標準 2D 元素週期表模型選擇器', '低功耗 2D', '關閉模型選擇器 (Esc)', '512K 上下文', '思考深度', '#0 ORCH · 啟用', '雙核編排模式（主規劃核 + 1H 執行核）', '目前已開啟 #0 編排器，僅規劃核可用（點 #0 關閉）', '目前已開啟 #0 編排器，1H 任背景執行核（點 #0 關閉）', '自適應推理 · 無多檔思考切換', '第 ', ' 族', '目前宿主未回傳可用模型'],
+      ['標準元素週期表模型選擇器', '元素週期表', '關閉模型選擇器 (Esc)', '512K 上下文', '思考深度', '#0 ORCH · 啟用', '雙核編排模式（主規劃核 + 1H 執行核）', '目前已開啟 #0 編排器，僅規劃核可用（點 #0 關閉）', '目前已開啟 #0 編排器，1H 任背景執行核（點 #0 關閉）', '自適應推理 · 無多檔思考切換', '第 ', ' 族', '目前宿主未回傳可用模型'],
       EFF_TW,
       ['活潑非金屬', '稀有氣體', '鹼金屬', '鹼土金屬', '類金屬', '鹵素', '後過渡金屬', '過渡金屬', '鑭系元素', '錒系元素'],
       ['輕量高速推理 · 高吞吐日常任務', '深度推理與複雜工程主力', '低延遲多模態與互動建置', '均衡推理與視覺校驗'],
       ['深度程式碼審計、架構設計與寫作', '日常編碼與快速迭代', '輕量低延遲日常回應', '極速輕量回應', '通用推理與開放任務', '專注程式碼生成與重構']
     ),
     en: mkPack(
-      ['Low-Power 2D Periodic Table Model Picker', 'Low-Power 2D', 'Close model picker (Esc)', '512K context', 'Thinking Level', '#0 ORCH · ACTIVE', 'Dual-core planning & 1H background execution', '#0 Orchestrator active · Planners only (click #0 to turn off)', '#0 Orchestrator active · 1H runs background steps (click #0 to turn off)', 'Adaptive reasoning · No thinking tiers', 'Group ', '', 'No live models detected'],
+      ['Periodic Table Model Picker', 'Periodic Table', 'Close model picker (Esc)', '512K context', 'Thinking Level', '#0 ORCH · ACTIVE', 'Dual-core planning & 1H background execution', '#0 Orchestrator active · Planners only (click #0 to turn off)', '#0 Orchestrator active · 1H runs background steps (click #0 to turn off)', 'Adaptive reasoning · No thinking tiers', 'Group ', '', 'No live models detected'],
       EFF_EN,
       ['Reactive Nonmetal', 'Noble Gas', 'Alkali Metal', 'Alkaline Earth', 'Metalloid', 'Halogen', 'Post-Transition', 'Transition Metal', 'Lanthanoid', 'Actinoid'],
       ['Fast lightweight reasoning & high throughput', 'Deep reasoning & complex engineering', 'Low-latency multimodal & UI building', 'Balanced reasoning & visual verification'],
       ['Deep code audit, architecture & writing', 'Everyday coding & fast iteration', 'Lightweight low-latency assistant', 'Fast lightweight responses', 'General reasoning & open tasks', 'Focused code generation & refactoring']
     ),
     ja: mkPack(
-      ['省電力 2D 周期表モデルピッカー', '省電力 2D', 'モデル選択を閉じる (Esc)', '512K コンテキスト', '推論レベル', '#0 ORCH · 有効', 'デュアルコア計画と 1H 実行モード', '#0 ORCH 有効中 · 計画コアのみ選択可（#0 で解除）', '#0 ORCH 有効中 · 1H は高速実行コア担当（#0 で解除）', 'アダプティブ推論 · 推論レベル切替なし', '第 ', ' 族', '利用可能なモデルが見つかりません'],
+      ['標準周期表モデルピッカー', '周期表', 'モデル選択を閉じる (Esc)', '512K コンテキスト', '推論レベル', '#0 ORCH · 有効', 'デュアルコア計画と 1H 実行モード', '#0 ORCH 有効中 · 計画コアのみ選択可（#0 で解除）', '#0 ORCH 有効中 · 1H は高速実行コア担当（#0 で解除）', 'アダプティブ推論 · 推論レベル切替なし', '第 ', ' 族', '利用可能なモデルが見つかりません'],
       mkEff('オフ', '極低'),
       ['非金属元素', '希ガス', 'アルカリ金属', 'アルカリ土類', '半金属', 'ハロゲン', '貧金属', '遷移金属', 'ランタノイド', 'アクチノイド'],
       ['軽量・高スループット推論', '深層推論と複雑な開発タスク', '低遅延マルチモーダルと UI 制作', 'バランスの取れた推論と視覚検証'],
       ['深いコード監査・設計・執筆', '日常的なコーディングと高速反復', '軽量・低遅延アシスタント', '高速・軽量レスポンス', '汎用推論とオープンタスク', 'コード生成とリファクタリング特化']
     ),
     ko: mkPack(
-      ['저전력 2D 주기율표 모델 선택기', '저전력 2D', '모델 선택기 닫기 (Esc)', '512K 컨텍스트', '사고 수준', '#0 ORCH · 활성', '듀얼 코어 계획 및 1H 실행 모드', '#0 오케스트레이터 활성 · 플래너만 선택 가능 (#0 클릭해 해제)', '#0 오케스트레이터 활성 · 1H는 실행기 담당 (#0 클릭해 해제)', '적응형 추론 · 사고 단계 조절 없음', '', '족', '사용 가능한 모델이 없습니다'],
+      ['표준 주기율표 모델 선택기', '주기율표', '모델 선택기 닫기 (Esc)', '512K 컨텍스트', '사고 수준', '#0 ORCH · 활성', '듀얼 코어 계획 및 1H 실행 모드', '#0 오케스트레이터 활성 · 플래너만 선택 가능 (#0 클릭해 해제)', '#0 오케스트레이터 활성 · 1H는 실행기 담당 (#0 클릭해 해제)', '적응형 추론 · 사고 단계 조절 없음', '', '족', '사용 가능한 모델이 없습니다'],
       mkEff('끔', '최소'),
       ['비금속', '비활성 기체', '알칼리 금속', '알칼리 토금속', '준금속', '할로젠', '전이후 금속', '전이 금속', '란타넘족', '악티늄족'],
       ['경량 고속 추론 및 높은 처리량', '심층 추론과 복잡한 엔지니어링', '저지연 멀티모달 및 UI 구현', '균형 잡힌 추론과 시각 검증'],
       ['심층 코드 감사, 아키텍처 설계 및 작문', '일상 코딩과 빠른 반복 작업', '경량 저지연 응답', '빠른 경량 응답', '범용 추론 및 개방형 작업', '코드 생성 및 리팩터링 특화']
     ),
     es: mkPack(
-      ['Selector de modelos Tabla Periodica 2D', 'Bajo consumo 2D', 'Cerrar selector de modelos (Esc)', 'contexto 512K', 'Nivel de pensamiento', '#0 ORCH · ACTIVO', 'Planificacion dual y ejecucion rapida en 1H', '#0 Orch activo · Solo planificadores (clic en #0 para desactivar)', '#0 Orch activo · 1H ejecuta en segundo plano (clic en #0 para desactivar)', 'Razonamiento adaptable · Sin niveles de pensamiento', 'Grupo ', '', 'No se detectaron modelos activos'],
+      ['Selector de modelos Tabla Periodica', 'Tabla Periodica', 'Cerrar selector de modelos (Esc)', 'contexto 512K', 'Nivel de pensamiento', '#0 ORCH · ACTIVO', 'Planificacion dual y ejecucion rapida en 1H', '#0 Orch activo · Solo planificadores (clic en #0 para desactivar)', '#0 Orch activo · 1H ejecuta en segundo plano (clic en #0 para desactivar)', 'Razonamiento adaptable · Sin niveles de pensamiento', 'Grupo ', '', 'No se detectaron modelos activos'],
       EFF_EN,
       ['No metal', 'Gas noble', 'Metal alcalino', 'Alcalinoterreo', 'Metaloide', 'Halogeno', 'Post-transicion', 'Metal de transicion', 'Lantanido', 'Actinido'],
       ['Razonamiento rapido de alto rendimiento', 'Razonamiento profundo e ingenieria compleja', 'Multimodal de baja latencia e interfaces', 'Razonamiento equilibrado y control visual'],
       ['Auditoria de codigo, arquitectura y redaccion', 'Codigo diario e iteracion rapida', 'Asistente ligero de baja latencia', 'Respuestas rapidas y ligeras', 'Razonamiento general y tareas abiertas', 'Generacion y refactorizacion de codigo']
     ),
     fr: mkPack(
-      ['Selecteur de modeles Tableau Periodique 2D', 'Basse conso 2D', 'Fermer le selecteur (Esc)', 'contexte 512K', 'Niveau de reflexion', '#0 ORCH · ACTIF', 'Planification double coeur et execution 1H', '#0 Orch actif · Planificateurs seuls (cliquer #0 pour desactiver)', '#0 Orch actif · 1H execute en arriere-plan (cliquer #0 pour desactiver)', 'Raisonnement adaptatif · Aucun palier de reflexion', 'Groupe ', '', 'Aucun modele actif detecte'],
+      ['Selecteur de modeles Tableau Periodique', 'Tableau Periodique', 'Fermer le selecteur (Esc)', 'contexte 512K', 'Niveau de reflexion', '#0 ORCH · ACTIF', 'Planification double coeur et execution 1H', '#0 Orch actif · Planificateurs seuls (cliquer #0 pour desactiver)', '#0 Orch actif · 1H execute en arriere-plan (cliquer #0 pour desactiver)', 'Raisonnement adaptatif · Aucun palier de reflexion', 'Groupe ', '', 'Aucun modele actif detecte'],
       EFF_EN,
       ['Non-metal', 'Gaz noble', 'Metal alcalin', 'Alcalino-terreux', 'Metaloide', 'Halogene', 'Post-transition', 'Metal de transition', 'Lanthanide', 'Actinide'],
       ['Raisonnement rapide a haut debit', 'Raisonnement profond et ingenierie complexe', 'Multimodal faible latence et interfaces', 'Raisonnement equilibre et verification visuelle'],
       ['Audit de code, architecture et redaction', 'Code quotidien et iteration rapide', 'Assistant leger a faible latence', 'Reponses rapides et legeres', 'Raisonnement general et taches ouvertes', 'Generation et refactorisation de code']
     ),
     de: mkPack(
-      ['Energiesparende 2D-Periodensystem-Modellauswahl', 'Energiespar-2D', 'Modellauswahl schliessen (Esc)', '512K Kontext', 'Denktiefe', '#0 ORCH · AKTIV', 'Dual-Core-Planung und schnelle 1H-Ausfuehrung', '#0 Orch aktiv · Nur Planer verfuegbar (#0 zum Deaktivieren klicken)', '#0 Orch aktiv · 1H laeuft als Hintergrund-Runner (#0 zum Deaktivieren)', 'Adaptives Schlussfolgern · Keine Denkstufen', 'Gruppe ', '', 'Keine aktiven Modelle erkannt'],
+      ['Periodensystem-Modellauswahl', 'Periodensystem', 'Modellauswahl schliessen (Esc)', '512K Kontext', 'Denktiefe', '#0 ORCH · AKTIV', 'Dual-Core-Planung und schnelle 1H-Ausfuehrung', '#0 Orch aktiv · Nur Planer verfuegbar (#0 zum Deaktivieren klicken)', '#0 Orch aktiv · 1H laeuft als Hintergrund-Runner (#0 zum Deaktivieren)', 'Adaptives Schlussfolgern · Keine Denkstufen', 'Gruppe ', '', 'Keine aktiven Modelle erkannt'],
       mkEff('Aus', 'Min'),
       ['Nichtmetall', 'Edelgas', 'Alkalimetall', 'Erdalkalimetall', 'Halbmetall', 'Halogen', 'Nachuebergangsmetall', 'Uebergangsmetall', 'Lanthanoid', 'Actinoid'],
       ['Schnelles Schlussfolgern mit hohem Durchsatz', 'Tiefes Schlussfolgern und komplexe Entwicklung', 'Geringe Latenz, Multimodal und UI', 'Ausgewogenes Schlussfolgern und Sichtpruefung'],
       ['Tiefe Code-Pruefung, Architektur und Texte', 'Alltaegliches Coding und schnelle Iteration', 'Leichter Assistent mit geringer Latenz', 'Schnelle leichte Antworten', 'Allgemeines Schlussfolgern und offene Aufgaben', 'Code-Generierung und Refactoring']
     ),
     tr: mkPack(
-      ['Dusuk Guclu 2D Periyodik Tablo Model Secici', 'Dusuk Guc 2D', 'Model seciciyi kapat (Esc)', '512K baglam', 'Dusunme Duzeyi', '#0 ORCH · AKTIF', 'Cift cekirdek planlama ve 1H hizli yurutme', '#0 Orch etkin · Yalnizca planlayicilar (kapatmak icin #0 tiklayin)', '#0 Orch etkin · 1H arka plan yurutucusudur (kapatmak icin #0)', 'Uyarlanabilir akil yurutme · Dusunme kademesi yok', 'Grup ', '', 'Etkin model algilanmadi'],
+      ['Periyodik Tablo Model Secici', 'Periyodik Tablo', 'Model seciciyi kapat (Esc)', '512K baglam', 'Dusunme Duzeyi', '#0 ORCH · AKTIF', 'Cift cekirdek planlama ve 1H hizli yurutme', '#0 Orch etkin · Yalnizca planlayicilar (kapatmak icin #0 tiklayin)', '#0 Orch etkin · 1H arka plan yurutucusudur (kapatmak icin #0)', 'Uyarlanabilir akil yurutme · Dusunme kademesi yok', 'Grup ', '', 'Etkin model algilanmadi'],
       mkEff('Kapali', 'Min'),
       ['Ametal', 'Soygaz', 'Alkali Metal', 'Toprak Alkali', 'Yari Metal', 'Halojen', 'Gecis Sonrasi', 'Gecis Metali', 'Lantanit', 'Aktinit'],
       ['Hizli hafif akil yurutme ve yuksek verim', 'Derin akil yurutme ve karmasik muhendislik', 'Dusuk gecikmeli cok modlu arayuz', 'Dengeli akil yurutme ve gorsel kontrol'],
@@ -147,7 +147,10 @@
     sa(rootEl, 'aria-modal', 'false'); sa(rootEl, 'data-picker-variant', 'standard');
     sa(rootEl, 'data-open', '0'); sa(rootEl, 'data-motion', 'standard');
 
+    var drawerEl = mkEl(doc, 'div', 'ag-pp2d-drawer');
     var shellEl = mkEl(doc, 'div', 'ag-pp2d-shell');
+    sa(shellEl, 'data-ag-cs-prism-box', '1');
+    sa(shellEl, 'data-ag-cs-prism-reflect', 'top');
     var veilEl = mkEl(doc, 'div', 'ag-pp2d-veil'); sa(veilEl, 'aria-hidden', 'true');
     var spotEl = mkEl(doc, 'div', 'ag-pp2d-spot'); sa(spotEl, 'aria-hidden', 'true');
     var gridEl = mkEl(doc, 'div', 'ag-pp2d-grid'); sa(gridEl, 'role', 'grid');
@@ -166,11 +169,15 @@
     var els90 = cat && Array.isArray(cat.ELEMENTS_90) ? cat.ELEMENTS_90 : [];
     var cellByZ = new Map(), cellByRC = new Map(), rcByZ = new Map(), nearCells = [];
     var curMotion = 'standard', fxTimers = new Set(), spotRaf = 0, spotHideTm = 0, shellRect = null, pendX = 0, pendY = 0;
-    var swapFlip = false, beamFlip = false, auxBtnByIdx = new Map();
+    var swapFlip = false, auxBtnByIdx = new Map();
 
     function trackTimer(fn, ms) {
       var id = setT(function () { fxTimers.delete(id); fn(); }, ms);
       fxTimers.add(id); return id;
+    }
+    function setPrismReflect(active) {
+      if (active) { sa(shellEl, 'data-ag-cs-prism-box', '1'); sa(shellEl, 'data-ag-cs-prism-reflect', 'top'); }
+      else { shellEl.removeAttribute('data-ag-cs-prism-box'); }
     }
     function clearNear() {
       for (var i = 0; i < nearCells.length; i += 1) nearCells[i].removeAttribute('data-near');
@@ -242,12 +249,13 @@
 
     var auxRail = mkEl(doc, 'div', 'ag-pp2d-aux-rail'); sa(auxRail, 'data-testid', 'ag-pp-aux-rail');
     var auxList = mkEl(doc, 'div', 'ag-pp2d-aux-list'), auxMeta = mkEl(doc, 'div', 'ag-pp2d-aux-meta');
-    var modePill = mkEl(doc, 'span', 'ag-pp2d-mode-pill quiet'), closeBtn = mkEl(doc, 'button', 'ag-pp2d-close-btn');
+    var closeBtn = mkEl(doc, 'button', 'ag-pp2d-close-btn');
     closeBtn.type = 'button'; sa(closeBtn, 'data-testid', 'ag-pp-close-btn'); closeBtn.appendChild(mkCloseSvg(doc, mkSvg));
     closeBtn.addEventListener('click', function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); if (cb.onClose) cb.onClose(); });
-    auxMeta.appendChild(modePill); auxMeta.appendChild(closeBtn); auxRail.appendChild(auxList); auxRail.appendChild(auxMeta);
+    auxMeta.appendChild(closeBtn); auxRail.appendChild(auxList); auxRail.appendChild(auxMeta);
     auxList.addEventListener('pointerleave', function () { if (cb.onHoverClear) cb.onHoverClear(); });
-    shellEl.appendChild(veilEl); shellEl.appendChild(spotEl); shellEl.appendChild(gridEl); shellEl.appendChild(auxRail); rootEl.appendChild(shellEl);
+    shellEl.appendChild(veilEl); shellEl.appendChild(spotEl); shellEl.appendChild(gridEl); shellEl.appendChild(auxRail);
+    drawerEl.appendChild(shellEl); rootEl.appendChild(drawerEl);
 
     var lastAuxSig = '', lastEffSig = '', effBtns = new Map(), actEffBtn = null;
 
@@ -384,7 +392,7 @@
         syncEffort(saSlot.levels, st.getEffortForAux(st.selectedAuxIndex, saSlot), '', pk, 'sel-aux-' + saSlot.id);
         return;
       }
-      wTitle.textContent = pk.modePill; wSub.textContent = pk.noModels; syncEffort([], '', '', pk, 'none');
+      wTitle.textContent = pk.emptyTitle; wSub.textContent = pk.noModels; syncEffort([], '', '', pk, 'none');
     }
 
     function triggerEnterFx() {
@@ -412,11 +420,6 @@
           }
         }
       }
-      if (curMotion === 'ultra') {
-        beamFlip = !beamFlip; shellEl.classList.remove('is-beam-a'); shellEl.classList.remove('is-beam-b');
-        var bmCls = beamFlip ? 'is-beam-a' : 'is-beam-b'; shellEl.classList.add(bmCls);
-        trackTimer(function () { shellEl.classList.remove(bmCls); }, 320);
-      }
     }
 
     function stopFx() {
@@ -438,15 +441,15 @@
       var actAux = Boolean((st.hoveredAuxIndex !== null && st.effectiveAuxAll && st.effectiveAuxAll[st.hoveredAuxIndex] && st.effectiveAuxAll[st.hoveredAuxIndex].id !== 'orchestrator') || (st.hoveredZ === null && st.hoveredAuxIndex === null && st.selectedAuxIndex !== null));
       if (actZ !== null) sa(rootEl, 'data-active-z', actZ); else rootEl.removeAttribute('data-active-z');
       if (actAux) sa(rootEl, 'data-active-kind', 'aux'); else rootEl.removeAttribute('data-active-kind');
-      modePill.textContent = pk.modePill; sa(closeBtn, 'aria-label', pk.closeAria); closeBtn.title = pk.closeAria;
+      sa(closeBtn, 'aria-label', pk.closeAria); closeBtn.title = pk.closeAria;
       syncCells(st); syncAux(st, pk); syncWell(st, pk);
     }
 
     return {
-      rootEl: rootEl, shellEl: shellEl, gridEl: gridEl, wellEl: wellEl, spotEl: spotEl, cellByZ: cellByZ, sync: sync,
-      triggerEnterFx: triggerEnterFx, triggerSelectFx: triggerSelectFx, stopFx: stopFx,
+      rootEl: rootEl, drawerEl: drawerEl, shellEl: shellEl, gridEl: gridEl, wellEl: wellEl, spotEl: spotEl, cellByZ: cellByZ,
+      sync: sync, setPrismReflect: setPrismReflect, triggerEnterFx: triggerEnterFx, triggerSelectFx: triggerSelectFx, stopFx: stopFx,
       refreshCursor: function () { shellRect = null; posCursor(actEffBtn); },
-      destroy: function () { stopFx(); sty.safeRemove(rootEl); cellByZ.clear(); cellByRC.clear(); rcByZ.clear(); auxBtnByIdx.clear(); effBtns.clear(); actEffBtn = null; lastAuxSig = ''; lastEffSig = ''; },
+      destroy: function () { setPrismReflect(false); stopFx(); sty.safeRemove(rootEl); cellByZ.clear(); cellByRC.clear(); rcByZ.clear(); auxBtnByIdx.clear(); effBtns.clear(); actEffBtn = null; lastAuxSig = ''; lastEffSig = ''; },
     };
   }
 

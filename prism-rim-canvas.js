@@ -35,7 +35,7 @@
     ctx.fillStyle = addS(ctx.createRadialGradient(cx, cy, 0, cx, cy, r), st);
     ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
   };
-  const PB = 'data-ag-cs-prism-box', PM = 'data-ag-cs-prism-mirror', CV_A = 'data-ag-cs-prism-cv', CV_C = 'ag-cs-prism-rim-cv', CV_S = '.' + CV_C;
+  const PB = 'data-ag-cs-prism-box', PM = 'data-ag-cs-prism-mirror', RF = 'data-ag-cs-prism-reflect', CV_A = 'data-ag-cs-prism-cv', CV_C = 'ag-cs-prism-rim-cv', CV_S = '.' + CV_C;
   const CAP = { capture: true, passive: true };
 
   const parseAmbientScale = (r) =>
@@ -158,6 +158,13 @@
       if (host?.hasAttribute?.(CV_A)) ra(host, CV_A);
     };
 
+    const unobsBox = (box) => {
+      if (!box) return;
+      unobs(boxRo, obsSet, box);
+      const off = szOffs.get(box);
+      if (off) { T(off); szOffs.delete(box); }
+    };
+
     const pruneDet = (trk) => {
       const keepBox = (b) => !dis(b) && ga(b, PB) === '1';
       if (pBoxes.length) {
@@ -168,17 +175,18 @@
           else {
             if (!kept) kept = pBoxes.slice(0, i);
             if (e?.cv) rmCv(e.cv);
-            if (e?.box) unobs(boxRo, obsSet, e.box);
+            if (e?.box) unobsBox(e.box);
           }
         }
         if (kept) pBoxes = kept;
       }
       if (orchE && (dis(orchE.box) || (trk && orchE.box !== trk))) {
         if (orchE.cv) rmCv(orchE.cv);
-        if (orchE.box) unobs(boxRo, obsSet, orchE.box);
+        if (orchE.box) unobsBox(orchE.box);
         orchE = null;
       }
       for (const box of [...obsSet]) if (dis(box) || (ga(box, PB) !== '1' && box !== trk)) unobs(boxRo, obsSet, box);
+      for (const [box, off] of [...szOffs]) if (dis(box) || (ga(box, PB) !== '1' && box !== trk)) { T(off); szOffs.delete(box); }
     };
 
     const prOrp = (fullScan = true) => {
@@ -261,14 +269,14 @@
       if (dragOff()) return true;
       if (!e || !e.ctx || !e.cv || !e.rect) return false;
       if (!active || amb <= 0.001) { clrEnt(e); return true; }
-      const isM = !!e.mm, isRB = !isM && !!e.rb, ip = e.ip || 0;
+      const isM = !!e.mm, isRB = !isM && !!e.rb, isRT = !isM && !!e.rt, ip = e.ip || 0;
       const dprCap = busOf()?.getAdaptiveDprCap?.(1.5) || 1.5;
       const dpr = mn(winOf()?.devicePixelRatio || G.devicePixelRatio || 1, dprCap);
       const w = mx(4, Math.round((e.rect.width + ip) * dpr));
       const h = mx(4, Math.round((e.rect.height + ip) * dpr));
       const cssR = e.br >= 0 ? e.br : 10;
       const effA = mx(0, mn(1, amb * (!isM && toneKey === 'mono' ? 0.58 : 1)));
-      const sig = `${w}|${h}|${radius}|${dark ? 1 : 0}|${isM ? 'm' : toneKey}|${isRB ? 'b' : ''}|${effA.toFixed(3)}|${cssR}|${ip}`;
+      const sig = `${w}|${h}|${radius}|${dark ? 1 : 0}|${isM ? 'm' : toneKey}|${isRB ? 'b' : isRT ? 't' : ''}|${effA.toFixed(3)}|${cssR}|${ip}`;
       const stC = e.cv.style, hCv = stC && stC.display === 'none';
       if (!e.cl && !hCv && e.cv.width === w && e.cv.height === h && e._s === sig && Math.abs(lx - e._x) < 0.5 && Math.abs(ly - e._y) < 0.5) return true;
       if (hCv) stC.display = '';
@@ -306,27 +314,40 @@
         return resA();
       }
 
-      if (isRB) {
-        const gyR = h + 16 * dpr, grR = mx(radius * 1.15, 220) * dpr, ob = ly - e.rect.height;
-        const aR = effA * 0.46 * (ob > 150 ? mx(0, 1 - (ob - 150) / 190) : ly < 0 ? mx(0, 1 + ly / 80) : 1);
+      if (isRB || isRT) {
+        const gyR = isRT ? -16 * dpr : h + 16 * dpr, grR = mx(radius * 1.15, 220) * dpr, ob = ly - e.rect.height, ot = -ly;
+        const att = isRT
+          ? (ot > 150 ? mx(0, 1 - (ot - 150) / 190) : ob > 0 ? mx(0, 1 - ob / 80) : 1)
+          : (ob > 150 ? mx(0, 1 - (ob - 150) / 190) : ly < 0 ? mx(0, 1 + ly / 80) : 1);
+        const aR = effA * 0.46 * att;
         if (aR > 0.004) {
-          strokeRad('rb', `${grR}|${dark ? 1 : 0}|${toneKey}`, gx, gyR, grR, 1.15 * dpr, aR, (x, y, rad) => palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark));
+          strokeRad(isRT ? 'rt' : 'rb', `${grR}|${dark ? 1 : 0}|${toneKey}`, gx, gyR, grR, 1.15 * dpr, aR, (x, y, rad) => palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark));
           if (canClip) {
             ctx.save(); strokeRR(ctx, inset, inset, rw, rh, rr); ctx.clip();
-            const wh = mn(rh, 14 * dpr), wc = dark ? '255,255,255' : '59,130,246', wr = mx(grR * 0.72, 160 * dpr), yTop = mx(0, h - wh);
+            const wh = mn(rh, (isRT ? 16 : 14) * dpr), wc = dark ? '255,255,255' : '59,130,246', wr = mx(grR * 0.72, 160 * dpr);
+            const wy = isRT ? -2 * dpr : h + 2 * dpr, yTop = isRT ? inset : mx(0, h - wh), wa = (isRT ? (dark ? 0.085 : 0.095) : 0.032) * aR;
             if (canTr) {
-              ctx.globalAlpha = 0.032 * aR; ctx.translate(gx, h + 2 * dpr);
-              ctx.fillStyle = cGrad(e, 'rw', `${wr}|${dark ? 1 : 0}`, () => addS(ctx.createRadialGradient(0, 0, 0, 0, 0, wr), [0, `rgba(${wc},1)`, 1, `rgba(${wc},0)`]));
-              ctx.fillRect(-gx, yTop - (h + 2 * dpr), w, wh);
+              ctx.globalAlpha = wa;
+              if (isRT && isFn(ctx.scale) && wr > 0 && wh > 0) {
+                ctx.translate(gx, inset); ctx.scale(1, wh / wr);
+                ctx.fillStyle = cGrad(e, 'rwt', `${wr}|${dark ? 1 : 0}`, () => addS(ctx.createRadialGradient(0, 0, 0, 0, 0, wr), [0, `rgba(${wc},1)`, 0.55, `rgba(${wc},0.32)`, 1, `rgba(${wc},0)`]));
+                ctx.fillRect(-gx, 0, w, wr);
+              } else {
+                ctx.translate(gx, wy);
+                ctx.fillStyle = cGrad(e, isRT ? 'rwt' : 'rw', `${wr}|${dark ? 1 : 0}`, () => addS(ctx.createRadialGradient(0, 0, 0, 0, 0, wr), [0, `rgba(${wc},1)`, 1, `rgba(${wc},0)`]));
+                ctx.fillRect(-gx, yTop - wy, w, wh);
+              }
             } else {
               ctx.globalAlpha = 1;
-              ctx.fillStyle = addS(ctx.createRadialGradient(gx, h + 2 * dpr, 0, gx, h + 2 * dpr, wr), [0, rg(wc, 0.032 * aR), 1, `rgba(${wc},0)`]);
+              ctx.fillStyle = addS(ctx.createRadialGradient(gx, wy, 0, gx, wy, wr), [0, rg(wc, wa), 1, `rgba(${wc},0)`]);
               ctx.fillRect(0, yTop, w, wh);
             }
             ctx.restore();
           }
           if (isFn(ctx.createLinearGradient) && isFn(ctx.save)) {
-            const mkG = cGrad(e, 'mk', `${h}`, () => addS(ctx.createLinearGradient(0, h, 0, 0), [0, 'rgba(0,0,0,1)', .22, 'rgba(0,0,0,.68)', .48, 'rgba(0,0,0,0)', 1, 'rgba(0,0,0,0)']));
+            const mkG = cGrad(e, isRT ? 'mkt' : 'mk', `${h}`, () =>
+              addS(ctx.createLinearGradient(0, isRT ? 0 : h, 0, isRT ? h : 0), [0, 'rgba(0,0,0,1)', .22, 'rgba(0,0,0,.68)', .48, 'rgba(0,0,0,0)', 1, 'rgba(0,0,0,0)'])
+            );
             ctx.save(); ctx.globalCompositeOperation = 'destination-in'; ctx.globalAlpha = 1; ctx.fillStyle = mkG; ctx.fillRect(0, 0, w, h); ctx.restore();
           }
         }
@@ -444,14 +465,14 @@
         return [box, prev, br, sk ? null : (sp.rcs.get(box) || (allowRd && box.getBoundingClientRect ? box.getBoundingClientRect() : null))];
       });
       const oRect = trk && allowRd && !bus?.isSkipped?.(trk) && trk.getBoundingClientRect ? trk.getBoundingClientRect() : null;
-      const mkEntry = (box, rect, prev, ip, br, mm = false, rb = false) => {
+      const mkEntry = (box, rect, prev, ip, br, mm = false, rb = false, rt = false) => {
         nextObs.add(box);
         if (bus?.observeSize) {
           if (!szOffs.has(box)) T(() => szOffs.set(box, bus.observeSize(box, onResize)));
         } else if (ro && !obsSet.has(box)) T(() => { ro.observe(box); obsSet.add(box); });
         const reuse = !!(prev?.cv?.isConnected), rim = reuse ? prev : ensureCv(box);
         return {
-          box, rect, cv: rim ? rim.cv : null, ctx: rim ? rim.ctx : null, ip, mm, rb, br,
+          box, rect, cv: rim ? rim.cv : null, ctx: rim ? rim.ctx : null, ip, mm, rb, rt, br,
           cl: prev ? prev.cl : false, _s: prev?._s || '', _x: prev?._x ?? -9999, _y: prev?._y ?? -9999,
           _gc: reuse ? (prev._gc || null) : null, px: prev ? prev.px : '', py: prev ? prev.py : '',
         };
@@ -461,11 +482,11 @@
         for (const [box, prev, br, rect] of pre) {
           const isHp = !!(box.classList?.contains?.('ag-cs-home-panel'));
           if (isHp && ga(box, PM) !== '1') setAttrIfChanged(box, PM, '1');
-          const mM = ga(box, PM) === '1' || isHp, rB = !mM && ga(box, 'data-ag-cs-prism-reflect') === 'bottom';
+          const mM = ga(box, PM) === '1' || isHp, rf = mM ? '' : ga(box, RF), rB = rf === 'bottom', rT = rf === 'top';
           const pad = mM || isHp || ga(box, 'data-testid') === 'step-plan' ? 0 : 2;
-          next.push(mkEntry(box, rect, prev, pad, br, mM, rB));
+          next.push(mkEntry(box, rect, prev, pad, br, mM, rB, rT));
         }
-        if (trk) nextO = mkEntry(trk, oRect, orchE?.box === trk ? orchE : null, 0, 999, false, false);
+        if (trk) nextO = mkEntry(trk, oRect, orchE?.box === trk ? orchE : null, 0, 999, false, false, false);
         for (const [oldEl, off] of [...szOffs]) if (!nextObs.has(oldEl)) { T(off); szOffs.delete(oldEl); }
         if (ro) for (const oldEl of [...obsSet]) if (!nextObs.has(oldEl)) unobs(ro, obsSet, oldEl);
         prOrp();
@@ -500,7 +521,7 @@
       }
       clrGap(); drawAt = now;
       const { x, y } = ptr, allowRd = ptrIn(), bus = busOf(), hasRo = !!(boxRo || szOffs.size > 0), trk = getActiveCrystalTrack ? getActiveCrystalTrack() : null;
-      if (pDirty || !pBoxes.length || (!hasRo && now - cacheAt > 2500) || trk !== (orchE ? orchE.box : null) || pBoxes.some((e) => dis(e.box) || (e.cv && e.cv.isConnected === false) || (allowRd && (e.br < 0 || (!e.rect && !bus?.isSkipped?.(e.box)))))) {
+      if (pDirty || !pBoxes.length || (!hasRo && now - cacheAt > 2500) || trk !== (orchE ? orchE.box : null) || pBoxes.some((e) => dis(e.box) || ga(e.box, PB) !== '1' || e.rb !== (!e.mm && ga(e.box, RF) === 'bottom') || e.rt !== (!e.mm && ga(e.box, RF) === 'top') || (e.cv && e.cv.isConnected === false) || (allowRd && (e.br < 0 || (!e.rect && !bus?.isSkipped?.(e.box)))))) {
         rfBox(now, allowRd); rectAt = allowRd ? now : 0;
       } else if (allowRd && (!rectAt || (!hasRo && now - rectAt >= 64))) rdRec(now);
       const dark = isDarkTheme(), tk = toneKeyOf(dark);
@@ -511,10 +532,12 @@
         if (r && r.width >= 4 && r.height >= 4 && (!minW || r.width >= minW)) {
           const hit = e.rb
             ? x >= r.left - 240 && x <= r.right + 240 && y >= r.top - 80 && y <= r.bottom + 340
+            : e.rt
+            ? x >= r.left - 240 && x <= r.right + 240 && y >= r.top - 340 && y <= r.bottom + 80
             : x >= r.left - maxR && x <= r.right + maxR && y >= r.top - maxR && y <= r.bottom + maxR;
           if (hit) { inR = true; lx = x - r.left; ly = y - r.top; }
         }
-        if (!e.mm && !e.rb && e.box?.classList?.contains?.('surface-composer-card')) {
+        if (!e.mm && !e.rb && !e.rt && e.box?.classList?.contains?.('surface-composer-card')) {
           const st = inR && Math.abs(ly) < 220 ? mn(1, amb * (tk === 'mono' ? 0.62 : 1)) * (1 - Math.abs(ly) / 220) : 0;
           if (!compRim || st > compRim.strength) compRim = { localX: lx, strength: st, toneKey: tk, dark };
         }
@@ -615,8 +638,9 @@
       pDirty = true; rectAt = 0;
       if (isDestroyed()) return;
       if (isH()) return hidRim();
-      if (!isRimOn()) return runGuardedMut(offRim);
+      if (!isRimOn()) return runGuardedMut(() => { prOrp(false); offRim(); });
       runGuardedMut(() => {
+        prOrp(false);
         for (const box of qsa(`[${PB}="1"]`)) if (!dis(box) && ga(box, CV_A) !== '1') ensureCv(box);
         if (!isWB() && !dragOff() && (ptrIn() || hasLitRim())) { drawAt = 0; schedRaf(); }
       });
@@ -638,10 +662,30 @@
       if (isDestroyed()) return;
       if (deferRaf && prismRaf) { clrRaf(); schedRaf(); }
       syncSp(0);
-      runGuardedMut(() => { prOrp(false); if (!isRimOn()) offRim(); });
+      runGuardedMut(() => {
+        prOrp(false);
+        if (!isRimOn()) return offRim();
+        if (!deferRaf && canDraw()) {
+          let hasNew = false;
+          for (const box of qsa(`[${PB}="1"]`)) if (!dis(box) && ga(box, CV_A) !== '1') { ensureCv(box); hasNew = true; }
+          if (hasNew) { rectAt = 0; drawAt = 0; schedRaf(); }
+        }
+      });
     };
 
+    const syncRimHook = () => { if (!isDestroyed()) rescanNow(); };
+    const setSyncHook = (on) => {
+      const w = winOf();
+      for (const t of [G, w !== G ? w : null]) {
+        if (!t) continue;
+        if (on) T(() => { t.__agPrismRimSync = syncRimHook; });
+        else if (t.__agPrismRimSync === syncRimHook) T(() => { delete t.__agPrismRimSync; });
+      }
+    };
+    setSyncHook(true);
+
     const teardown = () => {
+      setSyncHook(false);
       clrRaf(); emitComp(null); bindEv('removeEventListener'); shrinkRims(1); trkCvs.clear();
       sbT = null; sbAt = 0; rectAt = 0;
       clrOffs(szOffs);
