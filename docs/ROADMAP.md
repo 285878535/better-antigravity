@@ -78,6 +78,7 @@
 ## 4. 相关治理文档 / Governance References
 
 - 最高架构宪法与 10 条铁律：[`.github/ARCHITECTURE.md`](../.github/ARCHITECTURE.md)
+- AI 贡献与人类责任政策：[`.github/AI_POLICY.md`](../.github/AI_POLICY.md)
 - AI 与人类贡献者实战规范：[`AGENTS.md`](../AGENTS.md)
 - 贡献指南与 PR 双闸门：[`.github/CONTRIBUTING.md`](../.github/CONTRIBUTING.md)
 - 不可回退架构决策卡（ADR）：[`docs/adr/README.md`](./adr/README.md)

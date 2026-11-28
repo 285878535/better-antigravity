@@ -1,6 +1,6 @@
 # 贡献指南 / Contributing to Obsidian Prism
 
-> **架构宪法 / Architecture Constitution**：开工修改代码或提交 PR 前，请先阅读仓库最高工程规范 **[`.github/ARCHITECTURE.md`](./ARCHITECTURE.md)**（涵盖零依赖 `L0→L4` DAG、体积棘轮、25 处单一版本源、防杀软与宿主安全红线、9 语种规范及 6 套 28 项自动化适应度门禁）、**[路线图与通道预约表](../docs/ROADMAP.md)** 与 **[`AGENTS.md`](../AGENTS.md)**（300Hz 体验红线与交卷核验表）。
+> **架构宪法 / Architecture Constitution**：开工修改代码或提交 PR 前，请先阅读仓库最高工程规范 **[`.github/ARCHITECTURE.md`](./ARCHITECTURE.md)**（涵盖零依赖 `L0→L4` DAG、体积棘轮、25 处单一版本源、防杀软与宿主安全红线、9 语种规范及 6 套 28 项自动化适应度门禁）、**[AI 贡献政策](./AI_POLICY.md)**、**[路线图与通道预约表](../docs/ROADMAP.md)** 与 **[`AGENTS.md`](../AGENTS.md)**（300Hz 体验红线与交卷核验表）。
 
 感谢你为 **Obsidian Prism（黑曜棱镜）** 贡献代码、问题复现与改进建议！
 
@@ -13,7 +13,8 @@
 ### 1. 先开 Issue / RFC 领号，再写大功能 PR
 - **当前处于 `v1.0.8` 正式版收口稳定期**：仅接收 Bug 修复、宿主兼容适配与 A 类性能减负；新功能与 UI 大改统一排入 `v1.0.9-beta.1`，详见 [`docs/ROADMAP.md`](../docs/ROADMAP.md)。
 - **禁止盲目写大 PR 撞号**：任何 **改动超过 3 个文件的新功能** 或 **需要新增 `Ch18+` 按需通道** 的开发，动手前**必须先开 Issue / RFC 对齐方向**，确认不触及 Non-Goals 并由维护者分配通道槽位；未经对齐直接提交的大型功能 PR **将暂停评审且不承诺排期**。
-- **新 Bug 请单开新 Issue**：遇到新问题或新回归时，请提交一份新的 [Bug Report](./ISSUE_TEMPLATE/bug_report.md)（附版本、系统与复现日志），**勿在已关闭或已修复的旧 Issue 下追报**，以便精准分诊与追踪。
+- **新 Bug 请单开新 Issue**：遇到新问题或新回归时，请提交一份新的 [Bug Report](./ISSUE_TEMPLATE/bug_report.yml)（附版本、系统与复现日志），**勿在已关闭或已修复的旧 Issue 下追报**，以便精准分诊与追踪。
+- **AI 辅助贡献披露与人类负责**：允许合理借助 AI 工具提效，但提交者必须遵守 **[`.github/AI_POLICY.md`](./AI_POLICY.md)**——在 PR 中如实披露 AI 工具与范围，本人通读理解所有改动并能脱离 AI 独立解释，拒绝纯 AI 对线或未经对齐的大段代码倾倒。
 
 ### 2. PR 双闸门审查机制
 所有社区 Pull Request 均须通过两道审查闸门：
@@ -31,7 +32,7 @@
 ## 仓库目录规范（参考 RFC #69）
 
 - **根目录**：仅保留核心元数据（`README.md`、`README.en.md`、`CHANGELOG.md`、`LICENSE`、`NOTICE`、`THIRD_PARTY_NOTICES.md`、`CITATION.cff`、`package.json`、`plugin.json`、`config.example.json`、`AGENTS.md`）及白名单锁定的存量运行时模块；**请勿向根目录新增散落文档、脚本或临时文件**。
-- **`.github/`**：GitHub 工作流、Issue/PR 模板，以及架构/贡献/行为准则/安全治理文档（`ARCHITECTURE.md`、`CONTRIBUTING.md`、`CODE_OF_CONDUCT.md`、`SECURITY.md`）。
+- **`.github/`**：GitHub 工作流、Issue/Discussion/PR 模板，以及架构/贡献/AI 协作/行为准则/安全治理文档（`ARCHITECTURE.md`、`CONTRIBUTING.md`、`AI_POLICY.md`、`CODE_OF_CONDUCT.md`、`SECURITY.md`、`labeler.yml`、`release-drafter.yml`）。
 - **`docs/`**：路线图与通道预约（`docs/ROADMAP.md`）、贡献者名录（`docs/CONTRIBUTORS.md`）、代码签名策略（`docs/CODE_SIGNING_POLICY.md`）、ADR 决策卡（`docs/adr/README.md`）与宿主兼容性矩阵（`docs/host-compat/matrix.md`）。
 - **`scripts/`**：打包构建脚本、测试运行器（`scripts/run-tests.mjs`）、版本同步器（`scripts/bump-version.mjs`）及 Windows 辅助批处理（`scripts/win/*.bat`）。
 - **`src/`、`sidecars/` & `vendor/`**：分层核心库（`.cjs` / `.mjs`）、原生后台守护进程与 17 条独立按需通道模块。
@@ -65,8 +66,9 @@ npm run install:plugin
 ## Pull Request 自检清单
 
 1. 若为 `> 3` 文件新功能或新增按需通道，已提前阅读 [`docs/ROADMAP.md`](../docs/ROADMAP.md) 并通过 Issue / RFC 完成方向对齐与通道领号。
-2. 保持运行时 **0 外部依赖**（纯 Node >= 22 内置能力 + 浏览器原生 Web API）。
-3. 所有修改文件保持 **UTF-8 无 BOM + LF 换行**；`style.css` 保持 **纯 ASCII、0 `:has(`、括号配平**；`Ch1` 全 **9 语种（含 `tr`）** + `auto` 编译体积 **`< 390,000 B`（W6 棘轮 `<= 389,200 B`）**，且未擅改 `test/gates/*` 或暴力压扁源码凑预算。
-4. 非 CJK 语种（`en`/`ko`/`es`/`fr`/`de`/`tr`）保持 **0 汉字**，0 `yue` 独立词典，0 禁用词。
-5. 严格遵守 **300Hz 体验红线**（Wave P3 无回退红线：禁绝 C 类负优化），且严禁提交明文 API Key、私有内网地址、个人本机路径或编译后的 `.exe` / `.dmg` 二进制。
-6. 保留 `GPL-3.0` 协议与 `NOTICE` / `THIRD_PARTY_NOTICES.md` 完整致谢链，并确保 `npm run test:gates`、`npm run version:check` 与 `npm test` 全量 `0 fail`。
+2. 已阅读 [`.github/AI_POLICY.md`](./AI_POLICY.md)，在 PR 描述中如实披露 AI 使用情况并能独立解释全部变更逻辑。
+3. 保持运行时 **0 外部依赖**（纯 Node >= 22 内置能力 + 浏览器原生 Web API）。
+4. 所有修改文件保持 **UTF-8 无 BOM + LF 换行**；`style.css` 保持 **纯 ASCII、0 `:has(`、括号配平**；`Ch1` 全 **9 语种（含 `tr`）** + `auto` 编译体积 **`< 390,000 B`（W6 棘轮 `<= 389,200 B`）**，且未擅改 `test/gates/*` 或暴力压扁源码凑预算。
+5. 非 CJK 语种（`en`/`ko`/`es`/`fr`/`de`/`tr`）保持 **0 汉字**，0 `yue` 独立词典，0 禁用词。
+6. 严格遵守 **300Hz 体验红线**（Wave P3 无回退红线：禁绝 C 类负优化），且严禁提交明文 API Key、私有内网地址、个人本机路径或编译后的 `.exe` / `.dmg` 二进制。
+7. 保留 `GPL-3.0` 协议与 `NOTICE` / `THIRD_PARTY_NOTICES.md` 完整致谢链，并确保 `npm run test:gates`、`npm run version:check` 与 `npm test` 全量 `0 fail`。

@@ -218,9 +218,9 @@ function buildAnchorSpecs(parsed) {
       replace: (_, pre) => `${pre}${version}`,
     },
     {
-      rel: '.github/ISSUE_TEMPLATE/bug_report.md',
-      label: 'bug_report.md version template',
-      pattern: /(\*\*Obsidian Prism Version\*\*:\s*`v)([^`]+)(`)/,
+      rel: '.github/ISSUE_TEMPLATE/bug_report.yml',
+      label: 'bug_report.yml version placeholder',
+      pattern: /(id:\s*prism_version[\s\S]*?placeholder:\s*["']v)([^"'\r\n]+)(["'])/,
       expected: version,
       replace: (_, pre, _cur, post) => `${pre}${version}${post}`,
     },
