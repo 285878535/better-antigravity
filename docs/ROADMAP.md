@@ -31,7 +31,7 @@
 
 为彻底消灭通道撞号与主包膨胀内耗，所有前端注入均受 [`src/channels/registry.cjs`](../src/channels/registry.cjs) 单一真相源与 [`test/gates/bundle-budget.test.mjs`](../test/gates/bundle-budget.test.mjs) 硬预算约束：
 
-- **主入口 `Ch1`（Core Runtime）**：硬上限 **`< 390,000 B`**（W6 棘轮 `<= 389,200 B`），严禁将非首屏重模块塞入 `Ch1`；
+- **主入口 `Ch1`（Core Runtime）**：硬上限 **`< 390,000 B`**（W6 棘轮 `<= 389,200 B`，`crystal-prism-core.js` 已归位 `Ch14`，当前实测 `auto = 374,310 B`），严禁将非首屏重模块塞入 `Ch1`；
 - **已占用按需/延迟通道（共 17 条：`Ch2` ~ `Ch17`，含 `Ch4.5`）**：
 
 | 通道号 | ID | 模块名称 / Label | 分层 Tier | 主要配置键 / Config Keys | 预算上限 (`budgetBytes`) | 默认状态 |
@@ -49,7 +49,7 @@
 | `Ch11` | `suggester` | Prompt Suggester | `addon` | — | `73,728 B` (`72 KB`) | `on` |
 | `Ch12` | `homeStudio` | Home Studio Dashboard | `studio` | `homeLayout` | `57,344 B` (`56 KB`) | `studio` (`on`) |
 | `Ch13` | `telemetry` | Telemetry Bar & Physical Vial | `runtime` | `telemetryModule`, `telemetryQuotaMode`, `language` | `131,072 B` (`128 KB`) | `auto` |
-| `Ch14` | `effortSlider` | Reasoning Effort Slider | `runtime` | `effortSliderModule`, `effortMemory` | `98,304 B` (`96 KB`) | `auto` |
+| `Ch14` | `effortSlider` | Reasoning Effort Slider (incl. `crystal-prism-core.js`) | `runtime` | `effortSliderModule`, `effortMemory` | `131,072 B` (`128 KiB`, 实测 `113,899 B`) | `auto` |
 | `Ch15` | `workbenchEnhancer` | Workbench Deep-Surface Enhancer | `runtime` | `sidebarNavFold`, `scrollBottomMotion`, `sidebarRestyle`, `motionLevel` | `57,344 B` (`56 KB`) | `on` |
 | `Ch16` | `contextMenu` | Context Menu & `/btw` Side Chat | `runtime` | `contextMenu`, `language`, `motionLevel` | `28,672 B` (`28 KB`) | `on` |
 | `Ch17` | `projectPartitions` | Project Partitions 3-Level Hierarchy | `addon` | `projectPartitions`, `language` | `65,536 B` (`64 KB`) | `off` (`0 B`) |
