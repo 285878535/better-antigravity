@@ -80,6 +80,7 @@ const coreBuilders = createCoreChannelBuilders({
   rootDir: ROOT_DIR,
   pluginVersion: PLUGIN_VERSION,
   readConfig: configStore.readConfig,
+  detectSystemUiLocale: localeDialog.detectSystemUiLocale,
   bundleCache,
 });
 const i18nBuilders = createI18nChannelBuilders({
@@ -91,6 +92,7 @@ const i18nBuilders = createI18nChannelBuilders({
 const studioBuilders = createStudioChannelBuilders({
   rootDir: ROOT_DIR,
   readConfig: configStore.readConfig,
+  detectSystemUiLocale: localeDialog.detectSystemUiLocale,
   bundleCache,
 });
 const addonBuilders = createAddonChannelBuilders({

@@ -1612,7 +1612,7 @@
     'See LICENSE, NOTICE, CITATION.cff, and THIRD_PARTY_NOTICES.md in the repository.',
   ].join('\n');
 
-  // Channel 9 内置 8 语种存储明细与归档工作台文案（0 B 进 Ch1，完整 8 语、无废弃 yue、未知语种回退 en）
+  // Channel 9 内置 9 语种存储明细与归档工作台文案（0 B 进 Ch1，完整 9 语、无废弃 yue、未知语种回退 en）
   const STORAGE_WB_UI = O.freeze({
     'zh-CN': O.freeze({
       summary: '存储明细与无损归档工作台',
@@ -1726,6 +1726,20 @@
       restoreScriptBtn: 'Offline-Wiederherstellungsskript',
       restoreScriptReadyTpl: 'Wiederherstellungsskript bereit ({0}). Antigravity schließen & ausführen: {1}',
     }),
+    tr: O.freeze({
+      summary: 'Depolama Ayrıntıları ve Kayıpsız Arşiv Çalışma Alanı',
+      oldMainBtn: '>14 gün eski ana sohbetleri dahil et',
+      oldMainConfirmDesc:
+        'Ayrı bir çevrimdışı betik oluşturur (archive-old-main; varsayılan alt ajan betiğini bozmaz). Biten alt ajanlara ek olarak son 20 dışındaki 14 günden eski ana sohbetleri silmeden taşır (paket bazlı kayıpsız geri yüklenebilir). Çalıştırmadan önce Antigravity’yi kapatın.',
+      oldMainConfirmBtn: 'Eski Ana Sohbet Betiğini Oluştur',
+      oldMainReadyTpl: 'Eski ana sohbet arşiv betiği hazır ({0} öğe / {1}). Antigravity’yi kapatıp çalıştırın: {2}',
+      refreshBtn: 'Yenile',
+      loading: 'Depolama ayrıntıları taranıyor…',
+      batchSelectLabel: 'Geri yükleme paketi:',
+      restoreSelectedDescTpl: 'Antigravity’yi güvenle kapatır, seçili paketi ({0}) kayıpsız geri yükler ve yeniden başlatır.',
+      restoreScriptBtn: 'Çevrimdışı Geri Yükleme Betiği',
+      restoreScriptReadyTpl: 'Geri yükleme betiği hazır ({0}). Antigravity’yi kapatıp çalıştırın: {1}',
+    }),
   });
 
   const getStorageWbUi = (lang) => {
@@ -1737,6 +1751,7 @@
     if (s === 'es' || s.startsWith('es-')) return STORAGE_WB_UI.es;
     if (s === 'fr' || s.startsWith('fr-')) return STORAGE_WB_UI.fr;
     if (s === 'de' || s.startsWith('de-')) return STORAGE_WB_UI.de;
+    if (s === 'tr' || s.startsWith('tr-') || s === 'turkish' || s === 'türkçe' || s === 'turkce') return STORAGE_WB_UI.tr;
     return STORAGE_WB_UI.en;
   };
 

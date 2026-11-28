@@ -22,12 +22,34 @@ const {
 
 const PERIODIC_PICKER_ALL_GLOBALS_STR =
   '__agPrismPeriodicPicker,__agPrismPeriodicPickerFactory,__prismPickerMode,' +
-  '__agPeriodic2dStyle,__agPeriodic2dView,__agPeriodic2dPicker,' +
+  '__agPeriodic2dStyle,__agPeriodic2dView,__agPeriodic2dPicker,__agPeriodicI18n9Loc,' +
   '__agPrismKeyboard3D,__agPrismPeriodicKeyboard3D,__agPrismOledScreen,__agPrismGrainAssets,' +
   '__agPeriodicAudioFx,__agPeriodicModelCatalog,__agPeriodicHostBridge,__agPeriodicOrchLiveBadge,__agPeriodicBentoUi,' +
   '__agPeriodicPbrGrainAssets,__agPeriodicOledScreen,__agPeriodicKeyboard3D';
 
-function createStudioChannelBuilders({ rootDir, readConfig, bundleCache }) {
+function normalizeChannelLocale9(raw, detectSystemUiLocale) {
+  const s0 = String(raw || 'auto').trim().toLowerCase().replace(/_/g, '-');
+  const eff =
+    !s0 || s0 === 'auto'
+      ? String((typeof detectSystemUiLocale === 'function' ? detectSystemUiLocale() : '') || '')
+          .trim()
+          .split(/[.@]/)[0]
+          .toLowerCase()
+          .replace(/_/g, '-')
+      : s0;
+  if (eff === 'yue' || eff.startsWith('yue-') || eff === 'zh-yue' || eff.includes('cantonese')) return 'zh-CN';
+  if (/^zh-(?:tw|hant|hk|mo)/.test(eff)) return 'zh-TW';
+  if (/^zh(?:$|-)/.test(eff)) return 'zh-CN';
+  if (/^(?:ja|jp)(?:$|-)/.test(eff)) return 'ja';
+  if (/^(?:ko|kr)(?:$|-)/.test(eff)) return 'ko';
+  if (/^es(?:$|-)/.test(eff)) return 'es';
+  if (/^fr(?:$|-)/.test(eff)) return 'fr';
+  if (/^de(?:$|-)/.test(eff)) return 'de';
+  if (/^tr(?:$|-)/.test(eff) || eff === 'turkish' || eff === 'türkçe' || eff === 'turkce') return 'tr';
+  return 'en';
+}
+
+function createStudioChannelBuilders({ rootDir, readConfig, detectSystemUiLocale, bundleCache }) {
   function readCompiledWallpaperAssets(opts = null) {
     const clientPath = path.join(rootDir, 'vendor', 'wallpaper', 'wallpaper-client.js');
     const settingsUiPath = path.join(rootDir, 'vendor', 'wallpaper', 'wallpaper-settings-ui.js');
@@ -291,9 +313,10 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   })()`;
   }
 
-  function readCompiledPeriodicPickerAssets(opts = null, mode = 'standard') {
+  function readCompiledPeriodicPickerAssets(opts = null, mode = 'standard', targetLang = 'en') {
     const resolvedMode = mode === 'keyboard3d' || mode === '3d' ? 'keyboard3d' : 'standard';
     const is3d = resolvedMode === 'keyboard3d';
+    const resolvedLang = is3d ? normalizeChannelLocale9(targetLang, detectSystemUiLocale) : '';
     const moduleList = is3d ? PERIODIC_PICKER_MODULE_FILES : PERIODIC_PICKER_2D_MODULE_FILES;
     const entryFile = is3d ? 'periodic-picker.js' : 'periodic-2d-picker.js';
     const cacheChannelName = is3d ? 'periodicPicker' : 'periodicPicker2d';
@@ -303,8 +326,14 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     if (!fs.existsSync(rtPath)) {
       return { sig: '', minRuntime: '', codeHash: '', mode: resolvedMode };
     }
+    const i18n9LocPath = is3d ? path.join(baseDir, 'periodic-i18n-9loc.js') : '';
+    const hasI18n9Loc = Boolean(i18n9LocPath && fs.existsSync(i18n9LocPath));
     const presentModules = [];
     const sigParts = [`mode:${resolvedMode}`];
+    if (is3d) {
+      sigParts.push(`lang:${resolvedLang}`);
+      sigParts.push(`i18n9:${hasI18n9Loc ? getFileSig(i18n9LocPath) : 'none'}`);
+    }
     for (const name of moduleList) {
       const filePath = path.join(baseDir, name);
       if (fs.existsSync(filePath)) {
@@ -325,7 +354,14 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       fullPath: mod.filePath,
       name: mod.name,
     }));
-    const extraTag = `${resolvedMode}:${presentModules.map((mod) => mod.name).join(',')}`;
+    if (hasI18n9Loc) {
+      fileEntries.push({
+        rel: 'vendor/periodic-picker/periodic-i18n-9loc.js',
+        fullPath: i18n9LocPath,
+        name: 'periodic-i18n-9loc.js',
+      });
+    }
+    const extraTag = `${resolvedMode}:${resolvedLang}:${presentModules.map((mod) => mod.name).join(',')}`;
     return bundleCache.resolveChannelAssetsWithDiskCache({
       channelName: cacheChannelName,
       sig,
@@ -334,7 +370,17 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       opts,
       compileFn: () => {
         const parts = [];
+        if (hasI18n9Loc) {
+          try {
+            delete require.cache[require.resolve(i18n9LocPath)];
+            const i18nMod = require(i18n9LocPath);
+            if (i18nMod && typeof i18nMod.sliceRuntimeScript === 'function') {
+              parts.push(i18nMod.sliceRuntimeScript(resolvedLang));
+            }
+          } catch {}
+        }
         for (const item of fileEntries) {
+          if (item.name === 'periodic-i18n-9loc.js') continue;
           const buf = Buffer.isBuffer(item.content) ? item.content : fs.readFileSync(item.fullPath);
           const allowMemberProps = PERIODIC_PICKER_DATA_ONLY_MODULES.has(item.name);
           const minPart = minifySingleSource(buf.toString('utf8'), { allowMemberProps });
@@ -366,7 +412,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     if (targetMode === 'off') {
       return '';
     }
-    const { minRuntime, codeHash } = readCompiledPeriodicPickerAssets(opts, targetMode);
+    const { minRuntime, codeHash } = readCompiledPeriodicPickerAssets(opts, targetMode, cfg.language || cfg.lang || 'auto');
     if (!minRuntime || !codeHash) {
       return '';
     }

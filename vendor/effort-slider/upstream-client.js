@@ -41,7 +41,7 @@ return el;
 }
 var CLAUDE_CELL=28/6,CLAUDE_SWEEP_MS=1600;
 function isClaudeModel(name){return typeof name==="string"&&/claude/i.test(name);}
-// 物理运动参数
+// 物理参数
 var _F=Object.freeze,MOTION=_F({maxSpeed:3.2,accel:28,decel:18,snapEps:0.0015,velEps:0.01}),MOTION_REDUCED=_F({maxSpeed:1e6,accel:1e9,decel:1e9,snapEps:1e-4,velEps:1e6}),MOTION_FAST=_F({maxSpeed:18,accel:260,decel:180,snapEps:0.002,velEps:0.04});
 var _REL_PRJ=0.09,_PS_EMA=0.45,_PS_STL=0.05,_PS_TAU=0.035,SETTINGS_KEY="ag.codexEffortSlider.settings.v1",LEGACY_SETTINGS_KEY="dsh.codexEffortSlider.settings.v1",SETTINGS_EVENT="ag:codex-effort-slider:settings",SETTINGS_VERSION=1;
 var SETTINGS_SCHEMA = _F([
@@ -129,7 +129,7 @@ function clamp01(v) { var n = Number(v); return !Number.isFinite(n) || n <= 0 ? 
 function clampAbs(v, l) { var m = Math.max(0, Number(l) || 0), n = Number(v) || 0; return n > m ? m : n < -m ? -m : n; }
 function pctFromIndex(i, c) { var n = Number(c) || 0; return n <= 1 ? 0 : Math.max(0, Math.min(n - 1, Math.round(Number(i) || 0))) / (n - 1); }
 function indexFromPct(p, c) { var n = Number(c) || 0; return n <= 1 ? 0 : Math.max(0, Math.min(n - 1, Math.round(clamp01(p) * (n - 1)))); }
-// 迟滞棘轮分档器（推进 1/3 切档，回退 2/3 防抖）
+// 迟滞分档器
 function detentTargetIndex(currentIndex, ptrPct, count) {
 var n = Number(count) || 0, p = clamp01(ptrPct);
 if (n <= 1) return 0;
@@ -191,7 +191,7 @@ function starHash01(index, salt) {
 var value = ((index + 1) * (salt || 1) * 2654435761) % 4294967296;
 return ((value >>> 8) % 1000) / 1000;
 }
-// 22 颗黄金比确定性星尘粒子（右向左横穿）
+// 22 星尘粒子
 var PARTICLES = (function () {
 var count = PARTICLE_COUNT, out = [], byPhase = [], i;
 for (i = 0; i < count; i += 1) {
@@ -282,7 +282,7 @@ var ps = ((w.getComputedStyle && w.getComputedStyle(d.body).backgroundColor) || 
 return !ps || ps.length < 3 || (ps.length > 3 && +ps[3] < 0.5) || (0.2126 * ps[0] + 0.7152 * ps[1] + 0.0722 * ps[2]) / 255 < 0.5;
 } catch (e) { return true; }
 }
-// Claude 点阵绘制（intensity ∈ [0,1] 连续控制底晕/密度/亮度）
+// Claude 点阵绘制
 var _ditherWashCache = typeof WeakMap === "function" ? new WeakMap() : null;
 function paintDither(ctx, w, h, dark, progress, timeSec, intensity) {
 if (!ctx) return;
@@ -480,6 +480,8 @@ return s;
 var SET_TITLE_I18N={"zh-CN":"推理等级滑条设置","zh-TW":"推理等級滑桿設定",en:"Effort Slider",ja:"推論スライダー設定",ko:"추론 슬라이더 설정",es:"Ajustes de esfuerzo",fr:"Réglages d’effort",de:"Aufwandsregler-Einstellungen",tr:"Çaba kaydırıcısı ayarları"};
 var SET_HEAD_I18N={"zh-CN":"推理等级滑条","zh-TW":"推理等級滑桿",en:"Effort Slider",ja:"推論スライダー",ko:"추론 슬라이더",es:"Nivel de esfuerzo",fr:"Niveau d’effort",de:"Aufwandsregler",tr:"Çaba kaydırıcısı"};
 var FIXED_I18N={"zh-CN":"固定","zh-TW":"固定",en:"Fixed",ja:"固定",ko:"고정",es:"Fijo",fr:"Fixe",de:"Fest",tr:"Sabit"};
+var _S_K={motion:{l:"motionLbl",o:{fast:["fastLbl","fastHint"],quick:["quickLbl","quickHint"],full:["fullLbl","fullHint"]}},ticks:{l:"ticksLbl",o:{highlight:["hiLbl","hiHint"],dim:["dimLbl","dimHint"],hidden:["hidLbl","hidHint"]}}};
+function _getSlI18n(w,lk){var m=(w&&w.__agEffortSliderI18n)||(typeof globalThis<"u"&&globalThis.__agEffortSliderI18n);if(!m&&typeof require==="function"){try{m=require("./effort-i18n.js");}catch(e){}}return m&&m.getPack?m.getPack(lk):null;}
 function _normSliderLang(raw, win) {
 var v = String(raw || "").trim();
 if (!v || v.toLowerCase() === "auto") { var w = _win(win); var navObj = w && "navigator" in w ? w.navigator : (typeof navigator !== "undefined" ? navigator : null); v = String(navObj?.language || "").trim(); }
@@ -504,6 +506,7 @@ if (!d?.body) return () => {};
 installStyles(d);
 var lk = _normSliderLang(getPrismRootAttr(d, w, "data-ag-cs-lang"), w);
 var zh = lk === "zh-CN" || lk === "zh-TW";
+var sp = _getSlI18n(w, lk);
 d.querySelector(".ces-set")?.remove?.();
 var mk = (t, c, tx) => { var e = d.createElement(t); if (c) e.className = c; if (tx) e.textContent = tx; return e; };
 var p = markNoTranslate(mk("div", "ces-set"));
@@ -526,13 +529,14 @@ it.b.setAttribute("aria-pressed", String(on));
 }
 };
 for (var sc of SETTINGS_SCHEMA) {
-var g = mk("div", "ces-set-group"), r = mk("div", "ces-set-opts");
-g.appendChild(mk("div", "ces-set-label", zh ? sc.label : (sc.labelEn || sc.label)));
+var g = mk("div", "ces-set-group"), r = mk("div", "ces-set-opts"), sm = _S_K[sc.key];
+g.appendChild(mk("div", "ces-set-label", (sp && sm && sp[sm.l]) || (zh ? sc.label : (sc.labelEn || sc.label))));
 for (var op of sc.options) {
 let k = sc.key, v = op.value;
-var b = mk("button", "ces-set-opt", zh ? op.label : (op.labelEn || op.label));
+var om = sm && sm.o && sm.o[v];
+var b = mk("button", "ces-set-opt", (sp && om && sp[om[0]]) || (zh ? op.label : (op.labelEn || op.label)));
 b.type = "button";
-var hTxt = zh ? op.hint : (op.hintEn || op.hint);
+var hTxt = (sp && om && sp[om[1]]) || (zh ? op.hint : (op.hintEn || op.hint));
 if (hTxt) b.title = hTxt;
 b.addEventListener("click", (ev) => { ev.stopPropagation(); writeSettings({ [k]: v }, w); ref(); });
 obs.push({ k, v, b });
@@ -547,9 +551,9 @@ b.type = "button";
 b.addEventListener("click", (ev) => { ev.stopPropagation(); fn(b); });
 acts.appendChild(b);
 };
-mb(zh ? "复制诊断" : "Copy Debug", (b) => { try { w?.navigator?.clipboard?.writeText?.(JSON.stringify(dumpTrace(w), null, 2)); } catch {} b.textContent = zh ? "已复制" : "Copied"; });
-mb(zh ? "恢复默认" : "Reset", () => { resetSettings(w); ref(); });
-mb(zh ? "关闭" : "Close", () => cls());
+mb((sp && sp.copyBtn) || (zh ? "复制诊断" : "Copy Debug"), (b) => { try { w?.navigator?.clipboard?.writeText?.(JSON.stringify(dumpTrace(w), null, 2)); } catch {} b.textContent = (sp && sp.copiedBtn) || (zh ? "已复制" : "Copied"); });
+mb((sp && sp.resetBtn) || (zh ? "恢复默认" : "Reset"), () => { resetSettings(w); ref(); });
+mb((sp && sp.closeBtn) || (zh ? "关闭" : "Close"), () => cls());
 p.appendChild(acts);
 ref();
 var offS = onSettingsChange(ref, w);
@@ -832,7 +836,7 @@ var act = f(ovr) || f(pk.model) || def;
 var oi = ctx.orchIdx || ctx.orchestratorPlannerIndex;
 return act ? { opt: act, def: def, idx: oi instanceof Map && oi.size ? oi : ctx.effortIndex } : null;
 }
-// 向上遍历 React Fiber 提取 effortIndex/modelOptions/selectedModel/setModelConfigByLabelForConversation
+// React Fiber 桥接
 function _rdAgFiber(el) {
 var cur = getReactFiber(el);
 if (!cur) return null;
@@ -1039,7 +1043,7 @@ claudeCanvasEl.height = 28;
 var knobEl = _ce("div", "ces-knob", "knob", trackEl);
 _ce("div", "ces-knob-notch", null, knobEl);
 container.appendChild(rootEl);
-// ── 内部状态机 ──────────────────────────────────────────────────────────
+// 内部状态机
 var destroyed = false;
 var rafId = null;
 var lastFrameMs = 0;
@@ -1567,7 +1571,7 @@ syncFromExternal();
 }
 };
 }
-// ── 通用菜单观察器（兼容预置「推理等级」行的 DOM 结构与独立预览页） ────────────
+// 菜单观察器
 function installMenuObserver(options) {
 var o = options || {}, d = o.document || (typeof document !== "undefined" ? document : null);
 var w = o.window || d?.defaultView || (typeof window !== "undefined" ? window : globalRoot);
@@ -1603,7 +1607,7 @@ var MO = o.MutationObserver || w?.MutationObserver || (typeof MutationObserver =
 if (typeof MO === "function") { obs = new MO(scan); obs.observe(d.body, { childList: true, subtree: true }); }
 return { stop: () => { obs?.disconnect(); obs = null; detach(); }, rescan: scan, getCurrent: () => cur };
 }
-// ── Antigravity 原生模型选择器深度桥接器 ───────────────────────────────────
+// 模型选择器桥接器
 var EFFORT_MEMORY_KEY = "ag.prism.effortMemory.v1", _EFF_V = Object.create(null);
 AG_EFFORT_ORDER.forEach((k) => { _EFF_V[k] = 1; });
 function _loadEffMem(w) {
@@ -2267,7 +2271,7 @@ row.appendChild(head);
 var hostEl = mk("div", "ces-inline", "host");
 row.appendChild(hostEl);
 section.appendChild(row);
-// 挂载位置：模型列表容器 (panel.firstElementChild) 之后、View Usage 分隔线之前
+// 挂载滑条
 var modelListWrapper = panel.firstElementChild;
 if (modelListWrapper && modelListWrapper.nextSibling) {
 panel.insertBefore(section, modelListWrapper.nextSibling);
@@ -2482,7 +2486,7 @@ setRememberEffort: (on) => { agObs.setRememberEffort?.(on); }
 if (w) w.__agCodexEffortSliderInstance = inst;
 return inst;
 }
-// 在浏览器主世界（非 Node 测试环境且非禁用自动启动）下自动挂载
+// 浏览器自动挂载
 if (
 typeof window !== "undefined" &&
 typeof document !== "undefined" &&

@@ -124,8 +124,8 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   }),
   defineSpec({
     id: 'sidebar', cacheFormat: 'minCode', channelNumber: 3, order: 30, tier: 'core', topLevelPack: true,
-    label: 'Sidebar Studio', configKeys: ['sidebarStudio'],
-    files: ['vendor/sidebar-studio/sidebar-client.js'], mountGlobal: '__agPrismSidebar', bindingConst: 'SIDEBAR_BINDING',
+    label: 'Sidebar Studio', configKeys: ['sidebarStudio', 'language'],
+    files: ['vendor/sidebar-studio/sidebar-client.js', 'vendor/sidebar-studio/sidebar-i18n.json'], mountGlobal: '__agPrismSidebar', bindingConst: 'SIDEBAR_BINDING',
     probeHashKey: '', probeExtraKeys: ['hasSidebarBridge'], hashMode: 'none', budgetBytes: 144 * 1024,
     probeLines: [
       "hasSidebarBridge: Boolean(window.__agPrismSidebarBridge && typeof window.__agPrismSidebarBridge.call === 'function')",
@@ -233,9 +233,10 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   }),
   defineSpec({
     id: 'periodicPicker', channelNumber: 8, order: 80, tier: 'studio',
-    label: 'Periodic Model Picker', configKeys: ['periodicModelPicker'],
+    label: 'Periodic Model Picker', configKeys: ['periodicModelPicker', 'language'],
     files: [
       'vendor/periodic-picker/periodic-picker-stub.js',
+      'vendor/periodic-picker/periodic-i18n-9loc.js',
       ...PERIODIC_PICKER_ALL_MODULE_FILES.map((name) => `vendor/periodic-picker/${name}`),
     ],
     mountGlobal: '__agPrismPeriodicPicker', budgetBytes: 820 * 1024,
@@ -342,7 +343,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   defineSpec({
     id: 'effortSlider', channelNumber: 14, order: 140, tier: 'runtime', topLevelPack: true, staticRuntimePack: true,
     label: 'Reasoning Effort Slider', configKeys: ['effortSliderModule', 'effortMemory'],
-    files: ['crystal-prism-core.js', 'vendor/effort-slider/upstream-client.js', 'vendor/effort-slider/slider-coexist.js'],
+    files: ['crystal-prism-core.js', 'vendor/effort-slider/effort-i18n.js', 'vendor/effort-slider/upstream-client.js', 'vendor/effort-slider/slider-coexist.js'],
     mountGlobal: '__agPrismEffortSlider', respectSkippedByLiveCfg: true, budgetBytes: 128 * 1024,
     probeLines: [
       'hasEffortSlider: Boolean(window.__agPrismEffortSlider || globalThis.__agPrismEffortSlider)',
@@ -510,7 +511,7 @@ function createChannelRegistry({ builders, readConfig }) {
       'sidebar',
       null,
       builders.buildSidebarStudioExpression,
-      (_cfg, opts) => builders.buildSidebarStudioExpression(null, null, opts)
+      (cfg, opts) => builders.buildSidebarStudioExpression(null, null, { ...(opts || {}), config: cfg })
     ),
     bindEntry('hostI18n', builders.shouldEnableHostI18n, builders.buildHostI18nExpression, (cfg, opts) => builders.buildHostI18nExpression(cfg, null, opts)),
     bindEntry('swarmI18n', builders.shouldEnableSwarmI18n, builders.buildSwarmI18nExpression, (cfg, opts) => builders.buildSwarmI18nExpression(cfg, null, opts)),

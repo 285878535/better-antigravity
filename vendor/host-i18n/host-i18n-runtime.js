@@ -1433,7 +1433,7 @@
  activeEngine = forwardEngine; translateSingleUnit = forwardEngine.translateUnit || forwardEngine.translate; translatedValues = forwardEngine.translatedValues || Object.create(null); activeCrossNodeRules = [];
  }
  }
- var state = { active: false, mode: mode, status: 'off', reason: null, detectedProvider: null, yielded: false, destroyed: false };
+ var state = { active: false, mode: mode, locale: locale, status: 'off', reason: null, detectedProvider: null, yielded: false, destroyed: false };
  var TIER2_SKIP_ATTRS = [['data-ag-localization-skip', 'true'], ['data-antigravity-zh-skip', '1']];
  var textSnapshots = new WeakMap(), textUntranslatedCache = new WeakMap(), attrSnapshots = new WeakMap(), attrUntranslatedCache = new WeakMap();
  var elementConflictState = new WeakMap(), tier2SkipSnapshots = new WeakMap(), offPendingRetryElements = new WeakMap();
@@ -2053,14 +2053,15 @@
  if (alertSpan && !processedAlerts.has(alertSpan)) {
  for (var alertChild = alertSpan.firstChild; alertChild; alertChild = alertChild.nextSibling) {
  if (alertChild.nodeType === 3 && alertChild.nodeValue && alertChild.nodeValue.trim() === 'Type') {
- applyTextWrite(alertChild, alertChild.nodeValue, alertChild.nodeValue.replace('Type', '输入'));
+ var typeRep = state.locale === 'tr' ? 'Yazın' : state.locale === 'zh-CN' ? '输入' : '';
+ if (typeRep) applyTextWrite(alertChild, alertChild.nodeValue, alertChild.nodeValue.replace('Type', typeRep));
  }
  }
  processedAlerts.add(alertSpan);
  }
  }
  translateAttributes(el, ctx);
- var fwdSw = !isScopedChrome ? matchSandwich(el.firstChild, function (t) { return t === 'Also includes'; }, function (t) { return t === 'when working in this project.'; }) : null;
+ var fwdSw = state.locale !== 'tr' && state.locale === 'zh-CN' && !isScopedChrome ? matchSandwich(el.firstChild, function (t) { return t === 'Also includes'; }, function (t) { return t === 'when working in this project.'; }) : null;
  if (fwdSw) {
  applyTextWrite(fwdSw.lead, fwdSw.lead.nodeValue, '在此项目中工作时，也包含');
  for (var bw = fwdSw.lead.nextSibling; bw && bw !== fwdSw.tail; bw = bw.nextSibling) {
