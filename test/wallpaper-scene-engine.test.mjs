@@ -14,7 +14,8 @@ import {
 } from '../src/daemon/wallpaper-scene-pkg.mjs';
 import { scanSteamWorkshopDir } from '../vendor/wallpaper/steam-connector.mjs';
 import { createWallpaperService } from '../vendor/wallpaper/wallpaper-service.mjs';
-import { WallpaperStudioServer } from '../src/daemon/wallpaper-studio-server.mjs';
+import { WallpaperStudioServer, isEffectiveSceneSlot, broadcastWallpaperConfigToWindows, executeWallpaperRpc } from '../src/daemon/wallpaper-studio-server.mjs';
+import { planChannelsForHeal, healSecondaryChannels } from '../src/daemon/session-heal-channels.mjs';
 import { disableModule } from '../src/daemon/module-lifecycle-service.mjs';
 
 const require = createRequire(import.meta.url);
@@ -25,6 +26,7 @@ const sceneStageMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'scene-stag
 const sceneParticlesMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'scene-particles.js'));
 const runtimeCuratorMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'runtime-curator.js'));
 const opticsVisionMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'optics-vision.js'));
+const admireMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'wallpaper-admire.js'));
 
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const JPG_SAMPLE = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
@@ -633,4 +635,173 @@ test('8. 条件实机冒烟测试：只读解包本地 3 代真实 Steam Scene �
       assert.ok(isPng || isJpg, `${sample.id} 主底图魔数应为 PNG 或 JPG`);
     }
   } finally { rmSafe(tmpCache); }
+});
+
+// 9. P1-1: 读前 stat.size 拦截超大 PKG、单张 >4096 纹理拦截与全场景累计解码 RGBA 内存封顶
+test('9. P1-1: 读前 stat.size 拦截超大 PKG、>4096 纹理拒绝与全场景累计 RGBA 内存封顶', async () => {
+  const tmp = mkTmpDir('prism-scene-p11-');
+  try {
+    const itemDir = path.join(tmp, 'item'), cacheDir = path.join(tmp, 'cache');
+    fs.mkdirSync(itemDir, { recursive: true });
+    fs.writeFileSync(path.join(itemDir, 'scene.pkg'), buildSyntheticRichScenePkg());
+    const tooBig = await prepareSceneBundle({ workshopId: '777101', itemDir, cacheDir, maxPkgBytes: 128 });
+    assert.equal(tooBig.ok, false); assert.equal(tooBig.code, 'PKG_TOO_LARGE');
+    assert.equal(fs.existsSync(path.join(cacheDir, '777101')), false);
+    const dimErr = decodeTexBuffer(buildTexV5B3({ format: 7, texWidth: 4100, texHeight: 4100, imageWidth: 4100, imageHeight: 4100, payload: Buffer.alloc(16) }));
+    assert.equal(dimErr.ok, false); assert.equal(dimErr.code, 'TEX_DIM_EXCEEDED');
+    const memErr = await prepareSceneBundle({ workshopId: '777102', itemDir, cacheDir, maxTotalDecodeBytes: 128 });
+    assert.equal(memErr.ok, false); assert.equal(memErr.code, 'SCENE_MEMORY_LIMIT_EXCEEDED');
+    assert.equal(fs.existsSync(path.join(cacheDir, '777102')), false);
+  } finally { rmSafe(tmp); }
+});
+
+// 10. P1-2: 多图层 parent 递归变换、可见性传递、多 pass 全有效贴图与非标准混合模式
+test('10. P1-2: parent 递归位移/缩放/可见性传递、多 pass 贴图提取与非标准混合模式兼容', () => {
+  const mkTex = (r) => { const b = Buffer.alloc(64); for (let i = 0; i < 16; i++) { b[i * 4] = r; b[i * 4 + 3] = 255; } return buildTexV5B3({ format: 0, payload: b }); };
+  const sceneJson = {
+    general: { orthogonalprojection: { width: 1920, height: 1080 } },
+    objects: [
+      { id: 1, name: 'GroupRoot', origin: '100 200 0', scale: '2 3 1', visible: true },
+      { id: 2, name: 'ChildMultiPass', parent: 1, origin: '10 20 0', scale: '0.5 0.5 1', image: 'models/multi.json', visible: true },
+      { id: 3, name: 'HiddenGroup', origin: '0 0 0', visible: false },
+      { id: 4, name: 'HiddenChild', parent: 3, origin: '10 10 0', image: 'models/multi.json', visible: true },
+    ],
+  };
+  const pkg = buildPkg('PKGV0022', [
+    { name: 'scene.json', data: JSON.stringify(sceneJson) },
+    { name: 'models/multi.json', data: JSON.stringify({ material: 'materials/multi.json' }) },
+    { name: 'materials/multi.json', data: JSON.stringify({ passes: [{ blending: 'translucent', textures: [null, 'base_a'] }, { blending: 'linear_dodge', textures: ['glow_b'] }] }) },
+    { name: 'materials/base_a.tex', data: mkTex(40) }, { name: 'materials/glow_b.tex', data: mkTex(220) },
+  ]);
+  const built = buildSceneBundleFromPkg(parsePkgBuffer(pkg), '888201');
+  assert.equal(built.ok, true); assert.equal(built.bundle.layers.length, 2);
+  assert.deepEqual(built.bundle.layers[0].origin, [120, 260, 0]);
+  assert.deepEqual(built.bundle.layers[0].scale, [1, 1.5, 1]);
+  assert.deepEqual(built.bundle.layers.map((l) => l.blending), ['normal', 'additive']);
+});
+
+// 11. P1-3: LRU 双槽保护 + media-stream 404/preview + scene-stage-webgl 404 封面降级与重解通知
+test('11. P1-3: LRU 同时保护 dark/light 双槽，404 优雅降级 Steam preview 并通知重解', async () => {
+  const tmp = mkTmpDir('prism-scene-p13-'); let svc = null;
+  try {
+    const cacheDir = path.join(tmp, 'lru');
+    for (const [id, age] of [['1001', 300000], ['1002', 200000], ['1003', 100000]]) {
+      const d = path.join(cacheDir, id); fs.mkdirSync(d, { recursive: true });
+      fs.writeFileSync(path.join(d, 'blob.png'), Buffer.alloc(4096, 1));
+      const t = new Date(Date.now() - age); fs.utimesSync(d, t, t);
+    }
+    const lru = enforceSceneCacheLru(cacheDir, 9000, new Set(['1001', '1002']));
+    assert.equal(lru.ok, true); assert.deepEqual(lru.evicted, ['1003']);
+    assert.equal(fs.existsSync(path.join(cacheDir, '1001')), true);
+    assert.equal(fs.existsSync(path.join(cacheDir, '1002')), true);
+
+    const workshopRoot = path.join(tmp, 'workshop'), sceneCacheDir = path.join(tmp, 'svc-cache');
+    writeSceneWorkshopItem(workshopRoot, '910001', 'Dark Scene');
+    writeSceneWorkshopItem(workshopRoot, '910002', 'Light Scene');
+    svc = createWallpaperService({ configPath: path.join(tmp, 'wp.json'), sceneCacheDir });
+    await svc.handleRpc('authorize-steam', { path: workshopRoot });
+    await svc.handleRpc('scan-steam', {});
+    const sDark = await svc.handleRpc('select-steam', { workshopId: '910001', slot: 'dark' });
+    const sLight = await svc.handleRpc('select-steam', { workshopId: '910002', slot: 'light' });
+    assert.equal(sDark.ok, true); assert.equal(sLight.ok, true);
+    const previewUrl = sLight.config.slotMediaMeta.light.previewUrl;
+    assert.match(previewUrl, /\/scene\/910002\/preview$/);
+    const u = new URL(previewUrl);
+    assert.equal((await httpGetRaw({ port: Number(u.port), path: u.pathname, headers: { Host: u.host } })).status, 200);
+    const r404 = await httpGetRaw({ port: Number(u.port), path: u.pathname.replace(/\/preview$/, '/missing.png'), headers: { Host: u.host } });
+    assert.equal(r404.status, 404); assert.equal(r404.headers['x-prism-scene-missing'], '1');
+
+    const gl = createMockWebgl2(), loadedSrcs = []; let missingNotified = null;
+    class MockImg { set src(v) { this._src = v; loadedSrcs.push(v); this.onload?.(); } get src() { return this._src || ''; } }
+    const fakeDoc = { documentElement: { getAttribute: () => '', style: { getPropertyValue: () => '' } }, createElement: () => createMockCanvas('webgl2', gl) };
+    const fakeWin = { document: fakeDoc, innerWidth: 1280, innerHeight: 720, devicePixelRatio: 1, Image: MockImg, performance: { now: () => 1000 }, fetch: async () => ({ ok: false, status: 404 }) };
+    const stage = sceneStageMod.createSceneStage({ window: fakeWin, document: fakeDoc, stageEl: { clientWidth: 1280, clientHeight: 720, appendChild() {} } });
+    const res = await stage.loadBundle({ sceneId: '910002', sceneBundleUrl: 'http://127.0.0.1:43210/wallpaper/tok/1/scene/910002/bundle.json', previewUrl, onAssetMissing: (d) => { missingNotified = d; } });
+    assert.equal(res.fallback, 'preview'); assert.equal(missingNotified?.sceneId, '910002');
+    assert.ok(loadedSrcs.includes(previewUrl) && stage.getDebugState().drawnFrames >= 1);
+    stage.destroy();
+  } finally { if (svc) await svc.dispose(); rmSafe(tmp); }
+});
+
+// 12. P1-4 & P1-5: webglcontextrestored 完整重建 GL 资源 + 休眠/省电强制绘静态首帧后冻结 0fps
+test('12. P1-4 & P1-5: webglcontextrestored 完整重建 GL 资源，休眠/省电强制绘静态首帧冻结 0fps', async () => {
+  const gl = createMockWebgl2();
+  let progBuilds = 0, texCreates = 0, rafCalls = 0;
+  const origP = gl.createProgram, origT = gl.createTexture;
+  gl.createProgram = () => { progBuilds += 1; return origP(); };
+  gl.createTexture = () => { texCreates += 1; return origT(); };
+  const listeners = new Map();
+  const mockCanvas = { ...createMockCanvas('webgl2', gl), addEventListener: (e, f) => listeners.set(e, f), removeEventListener: (e) => listeners.delete(e) };
+  class SyncImg { set src(v) { this._src = v; this.onload?.(); } get src() { return this._src || ''; } }
+  const fakeDoc = { documentElement: { getAttribute: () => '', style: { getPropertyValue: () => '' } }, createElement: () => mockCanvas };
+  const fakeWin = { document: fakeDoc, innerWidth: 1280, innerHeight: 720, devicePixelRatio: 1, Image: SyncImg, performance: { now: () => 2000 }, requestAnimationFrame: () => ++rafCalls, cancelAnimationFrame: () => {} };
+
+  const built = buildSceneBundleFromPkg(parsePkgBuffer(buildSyntheticRichScenePkg()), '888401');
+  const stage = sceneStageMod.createSceneStage({ window: fakeWin, document: fakeDoc, canvas: mockCanvas });
+  stage.syncLifecycle({ eco: true, reducedMotion: true, paused: true });
+  await stage.loadBundle({ sceneId: '888401', sceneBundle: built.bundle, sceneAssetBaseUrl: 'http://127.0.0.1:43210/wallpaper/tok/1/scene/888401' });
+  const dSleep = stage.getDebugState();
+  assert.equal(dSleep.sleeping, true); assert.equal(dSleep.rafActive, false); assert.equal(rafCalls, 0);
+  assert.ok(dSleep.initialFrameDrawn && dSleep.drawnFrames >= 1 && gl._stats().drawCalls >= 4);
+
+  const progBefore = progBuilds, texBefore = texCreates, drawsBefore = gl._stats().drawCalls;
+  listeners.get('webglcontextlost')?.({ preventDefault() {} });
+  listeners.get('webglcontextrestored')?.();
+  assert.ok(progBuilds > progBefore && texCreates >= texBefore + 6);
+  assert.ok(gl._stats().drawCalls > drawsBefore && stage.getDebugState().glRestores === 1);
+  stage.destroy();
+});
+
+// 13. P1-6 & P2-10: Ch21 按有效槽按需注入与卸载、registry configKeys、Admire blur 退出与纯背景双击防护
+test('13. P1-6 & P2-10: Ch21 有效槽判定与清理、自愈清理、configKeys 与 Admire blur/双击选区防护', async () => {
+  const ch21 = cdp.findChannel('wallpaperScene');
+  assert.ok(ch21.configKeys.length >= 1);
+  for (const k of ch21.configKeys) assert.equal(Object.prototype.hasOwnProperty.call(cdp.CONFIG_SCHEMA, k), true);
+
+  const dualCfg = { enabled: true, syncLightDarkSlot: false, effectiveSlotKey: 'light', slotMediaMeta: { dark: { mediaType: 'scene' }, light: { mediaType: 'image' } } };
+  assert.equal(isEffectiveSceneSlot(dualCfg), false);
+  assert.equal(isEffectiveSceneSlot({ ...dualCfg, syncLightDarkSlot: true }), true);
+  assert.equal(isEffectiveSceneSlot({ ...dualCfg, enabled: false }), false);
+
+  const evals = [];
+  const fakeEntry = { wallpaperSceneMounted: true, wallpaperRuntimeMounted: true, sidebarHostVerified: true, session: { closed: false, send: async (_m, p) => { evals.push(p.expression); return { result: { value: { ok: true } } }; } } };
+  const fakeRpc = {
+    getCdp: () => ({ WALLPAPER_SCENE_REMOVE_EXPRESSION: CHANNEL_TEARDOWN_MAP.wallpaperScene, readConfig: () => ({}) }),
+    resolveTrustedBroadcastContextId: () => ({ ok: true, contextId: 1 }),
+    sessionRegistry: { sessions: new Map([['w1', fakeEntry]]) },
+    channelOrchestrator: { ensureWallpaperService: async () => ({ handleAction: async () => ({ ok: true, config: dualCfg }) }) },
+  };
+  await executeWallpaperRpc(fakeRpc, 'set-config', { enabled: true }, { entry: fakeEntry, broadcastAll: true });
+  assert.equal(fakeEntry.wallpaperSceneMounted, false);
+  assert.ok(evals.some((e) => e.includes('__agPrismSceneStage')));
+
+  let cleaned = false;
+  const healEntry = { wallpaperSceneMounted: true, session: { closed: false, evaluate: async () => ({ ok: true }) } };
+  const healOrch = {
+    isChannelEnabled: () => true, hasChannelFile: () => true, buildChannelExpr: () => '', ensureChannelExpr: () => '',
+    ensureSettingsExpr: () => '', getChannelExpr: () => '', getChannelExprHash: () => '', getChannelCfgSig: () => 'on',
+    replaceEntryNewDocScript: async () => '', healSingleChannelOnEntry: async () => false,
+    swarmManager: { getMainFrameIsolatedContextIds: () => [], syncIsolatedHostI18n: async () => null, forceMainWorldHostI18nOffRescan: async () => null },
+    services: { _lazyWallpaperService: { getConfigSync: () => dualCfg } },
+    cleanupChannelOnEntry: async (e, sp) => { if (sp.id === 'wallpaperScene') { cleaned = true; e.wallpaperSceneMounted = false; } },
+  };
+  const plan = planChannelsForHeal(healOrch, healEntry, {}, { hasWallpaperScene: true }, Date.now());
+  assert.equal(plan.items.find((i) => i.spec.id === 'wallpaperScene').needsCleanup, true);
+  await healSecondaryChannels(healOrch, healEntry, {}, { hasWallpaperScene: true }, plan, { afterCh1Heal: false, now: Date.now() });
+  assert.equal(cleaned, true); assert.equal(healEntry.wallpaperSceneMounted, false);
+
+  let selText = '', attrVal = null;
+  const rt = { destroyed: false, state: { enabled: true }, admireActive: false, admireKeyHeld: false, admireEnteredAt: 0, admireKeyDownAt: 0, lastRefractAt: 0 };
+  const ctl = admireMod.createAdmireController({
+    win: { getSelection: () => ({ toString: () => selText }) },
+    doc: { activeElement: null, documentElement: { setAttribute: (_k, v) => { attrVal = v; }, removeAttribute: () => { attrVal = null; } } },
+    rt, alive: () => true, clearT: () => {}, notify: () => {},
+    isBrowserHoleActive: () => false, isReducedMotionActive: () => false, isPerformanceEcoMode: () => false, isEditableTarget: () => false,
+  });
+  const mkTarget = (tag, text, isHost) => ({ tagName: tag, textContent: text, childNodes: text ? [{ nodeType: 3, nodeValue: text }] : [], matches: () => isHost, closest: (s) => (s.includes('agy-shell') ? {} : null) });
+  selText = ' '; ctl.onDocDblClick({ target: mkTarget('DIV', '', true) }); assert.equal(rt.admireActive, false);
+  selText = ''; ctl.onDocDblClick({ target: mkTarget('P', 'Hello', false) }); assert.equal(rt.admireActive, false);
+  ctl.onDocDblClick({ target: mkTarget('DIV', '', true) }); assert.equal(rt.admireActive, true); assert.equal(attrVal, '1');
+  rt.admireKeyHeld = true; ctl.handleWindowBlur();
+  assert.equal(rt.admireActive, false); assert.equal(rt.admireKeyHeld, false); assert.equal(attrVal, null);
 });

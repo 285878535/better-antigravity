@@ -435,12 +435,12 @@ function createDockShell(io={}){
   const chr=()=>{thm();lay();updHead();};
   function patchConfig(patch,opts={}){
     if(!isObj(patch))return;
-    applyCfg(patch);
+    const applied=applyCfg(patch);
     const ks=Object.keys(patch),send=W?.__agPrismSetting||W?.__agClaudeStyleSetting;
     if(isFn(send)&&ks.length&&opts.persist!==false){
       ok(()=>send(JSON.stringify(ks.length===1?{key:ks[0],value:patch[ks[0]],clientEpoch:++epoch}:{action:'patch-batch',entries:patch,clientEpoch:++epoch})));
     }
-    if(opts.syncHost!==false)ok(()=>W?.__agPrism?.sync?.(S.config));
+    if(opts.syncHost!==false&&ks.length)ok(()=>W?.__agPrism?.sync?.(applied||patch));
     chr();
     if(S.open&&opts.silent!==true&&opts.rerender!==false)draw({preserveScroll:true});
   }

@@ -236,7 +236,10 @@
     });
     const commit = () => { const next = String(inp.value || '').trim().slice(0, 160); if (next !== last) { last = next; void patch(ctx, { [key]: next }); } };
     inp.addEventListener('blur', commit);
-    inp.addEventListener('keydown', (ev) => { if (ev?.key === 'Enter') { ev.preventDefault?.(); commit(); } });
+    inp.addEventListener('keydown', (ev) => {
+      if (ev?.isComposing || ev?.keyCode === 229) return;
+      if (ev?.key === 'Enter') { ev.preventDefault?.(); commit(); }
+    });
     const btn = mk(ctx, 'button', { type: 'button', class: 'btn-subtle', text: tx(ctx, 'confirmOk', 'Apply'), 'data-testid': `prism-dock-${key}-apply` });
     btn.addEventListener('click', commit);
     return makeRow(ctx, key, label, mk(ctx, 'div', { style: { display: 'flex', gap: '6px', width: '100%' } }, [inp, btn]), true);

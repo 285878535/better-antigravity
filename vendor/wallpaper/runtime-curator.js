@@ -230,7 +230,7 @@
         (!hasSlotUrl && effKey === 'dark' ? rt.state.mediaType : '') ||
         '';
       if (mType === 'scene' && (meta?.sceneBundleUrl || url || meta?.sceneId || src.steamId)) {
-        return { kind: 'scene', mediaType: 'scene', mediaUrl: url, sceneId: meta?.sceneId || src.steamId || '', sceneBundleUrl: meta?.sceneBundleUrl || '', sceneAssetBaseUrl: meta?.sceneAssetBaseUrl || '', slotKey, effectiveSlotKey: effKey, slot };
+        return { kind: 'scene', mediaType: 'scene', mediaUrl: url, previewUrl: meta?.previewUrl || meta?.primaryImageUrl || '', sceneId: meta?.sceneId || src.steamId || '', sceneBundleUrl: meta?.sceneBundleUrl || '', sceneAssetBaseUrl: meta?.sceneAssetBaseUrl || '', slotKey, effectiveSlotKey: effKey, slot };
       }
       if ((url || rt.activeObjectUrl) && (mType === 'image' || mType === 'video')) {
         return {
@@ -744,53 +744,22 @@
     }
 
     return {
-      detectHostThemeMeta,
-      getThemeProfile,
-      getActiveSlotKey,
-      getEffectiveSlotKey,
-      getActiveSlot,
-      readAgentSignals,
-      resolveActiveMediaSpec,
-      getCurrentMediaKey,
-      isMediaCustomized,
-      applyStoredRecipeForMedia,
-      applyDirectorAutoCurate,
-      saveLocalRecipeCustomization,
-      sampleSourceDna,
-      buildCuratorSnapshot,
-      broadcastCuratorSync,
-      selectSwatch,
-      resetCurator,
-      reconcileRecipesOnConfig,
-      getState,
-      getEnvironmentTone,
-      getDebugState,
-      disposeDnaCanvas,
-      getCachedDna,
-      setCachedDna,
-      clearDnaCache,
+      detectHostThemeMeta, getThemeProfile, getActiveSlotKey, getEffectiveSlotKey, getActiveSlot,
+      readAgentSignals, resolveActiveMediaSpec, getCurrentMediaKey, isMediaCustomized,
+      applyStoredRecipeForMedia, applyDirectorAutoCurate, saveLocalRecipeCustomization,
+      sampleSourceDna, buildCuratorSnapshot, broadcastCuratorSync, selectSwatch, resetCurator,
+      reconcileRecipesOnConfig, getState, getEnvironmentTone, getDebugState, disposeDnaCanvas,
+      getCachedDna, setCachedDna, clearDnaCache,
     };
   }
 
   const exported = {
-    FORBIDDEN_RECIPE_KEYS,
-    MAX_CLIENT_RECIPES,
-    decodeBase64ToBytes,
-    releaseVideoElement,
-    parseHotkeySpec,
-    sanitizeRecipeEntry,
-    sanitizeMediaRecipesMap,
-    getCachedDna,
-    setCachedDna,
-    clearDnaCache,
-    createCuratorHelpers,
+    FORBIDDEN_RECIPE_KEYS, MAX_CLIENT_RECIPES, decodeBase64ToBytes, releaseVideoElement,
+    parseHotkeySpec, sanitizeRecipeEntry, sanitizeMediaRecipesMap, getCachedDna, setCachedDna,
+    clearDnaCache, createCuratorHelpers,
   };
 
   G.__agPrismWpRuntimeCurator = exported;
-  if (typeof window !== 'undefined') {
-    window.__agPrismWpRuntimeCurator = exported;
-  }
-  if (typeof module === 'object' && module.exports) {
-    module.exports = exported;
-  }
+  if (typeof window !== 'undefined') window.__agPrismWpRuntimeCurator = exported;
+  if (typeof module === 'object' && module.exports) module.exports = exported;
 })(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);

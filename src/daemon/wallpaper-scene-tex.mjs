@@ -1,0 +1,296 @@
+// Obsidian Prism 纯 Node 零依赖 Steam Wallpaper Engine PKG / LZ4 / TEX 二进制解码器
+import zlib from 'node:zlib';
+
+export const MAX_PKG_BYTES = 256 * 1024 * 1024;
+export const MAX_PKG_ENTRIES = 10000;
+export const MAX_LZ4_BYTES = 128 * 1024 * 1024;
+export const MAX_TEX_DIM = 16384;
+export const MAX_TEX_PIXEL_DIM = 4096;
+export const MAX_SCENE_DECODE_RGBA_BYTES = 256 * 1024 * 1024;
+
+const fail = (code, error) => ({ ok: false, code, error });
+const toBuf = (x) => (Buffer.isBuffer(x) ? x : (x instanceof Uint8Array ? Buffer.from(x.buffer, x.byteOffset, x.byteLength) : null));
+const posInt = (v, fb) => (Number.isFinite(v) && v > 0 ? v : fb);
+
+const CRC32_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+
+function pngChunk(type, data) {
+  const out = Buffer.allocUnsafe(12 + data.length);
+  out.writeUInt32BE(data.length, 0);
+  out.write(type, 4, 4, 'ascii');
+  data.copy(out, 8);
+  let c = 0xffffffff;
+  for (let i = 4; i < 8 + data.length; i++) c = CRC32_TABLE[(c ^ out[i]) & 0xff] ^ (c >>> 8);
+  out.writeUInt32BE((c ^ 0xffffffff) >>> 0, 8 + data.length);
+  return out;
+}
+
+function encodeRgbaToPng(rgba, width, height) {
+  const stride = width * 4;
+  const raw = Buffer.allocUnsafe((stride + 1) * height);
+  for (let y = 0; y < height; y++) {
+    raw[y * (stride + 1)] = 0;
+    rgba.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
+  }
+  const ihdr = Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 8, 6, 0, 0, 0]);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), pngChunk('IHDR', ihdr), pngChunk('IDAT', zlib.deflateSync(raw, { level: 1 })), pngChunk('IEND', Buffer.alloc(0))]);
+}
+
+function sanitizePkgEntryName(rawName) {
+  if (typeof rawName !== 'string' || !rawName || rawName.length > 1024 || /[\x00-\x1f\x7f]/.test(rawName)) return null;
+  if (/^[A-Za-z]:/.test(rawName) || /^(?:\\\\|\/\/|\/|\\)/.test(rawName)) return null;
+  const norm = rawName.replace(/\\/g, '/');
+  if (norm.endsWith('/')) return null;
+  const parts = norm.split('/');
+  return parts.some((seg) => !seg || seg === '.' || seg === '..' || seg.includes(':')) ? null : parts.join('/');
+}
+
+export function parsePkgBuffer(buf, opts = {}) {
+  const raw = toBuf(buf);
+  if (!raw || raw.length < 12) return fail('INVALID_PKG', 'PKG buffer is empty or truncated');
+  const maxBytes = Number.isFinite(opts.maxBytes) && opts.maxBytes > 0 ? opts.maxBytes : MAX_PKG_BYTES;
+  const maxEntries = Number.isFinite(opts.maxEntries) && opts.maxEntries > 0 ? opts.maxEntries : MAX_PKG_ENTRIES;
+  if (raw.length > maxBytes) return fail('PKG_TOO_LARGE', `PKG size ${raw.length} exceeds ${maxBytes}`);
+  const verLen = raw.readInt32LE(0);
+  if (verLen < 4 || verLen > 32 || 8 + verLen > raw.length) return fail('INVALID_PKG_HEADER', 'Invalid PKG version length');
+  const version = raw.toString('utf8', 4, 4 + verLen);
+  if (!/^PKGV\d{4,}$/.test(version)) return fail('UNSUPPORTED_PKG_VERSION', `Unsupported PKG header: ${version}`);
+  let pos = 4 + verLen;
+  const entryCount = raw.readInt32LE(pos);
+  pos += 4;
+  if (entryCount < 0 || entryCount > maxEntries) return fail('INVALID_ENTRY_COUNT', `Invalid entryCount: ${entryCount}`);
+  const metas = [];
+  for (let i = 0; i < entryCount; i++) {
+    if (pos + 4 > raw.length) return fail('TRUNCATED_PKG', 'Truncated entry name length');
+    const nameLen = raw.readInt32LE(pos);
+    pos += 4;
+    if (nameLen <= 0 || nameLen > 1024 || pos + nameLen + 8 > raw.length) return fail('INVALID_ENTRY_META', 'Invalid entry metadata');
+    const rawName = raw.toString('utf8', pos, pos + nameLen);
+    pos += nameLen;
+    const name = sanitizePkgEntryName(rawName);
+    if (!name) return fail('UNSAFE_ENTRY_PATH', `Rejected unsafe path: ${rawName.slice(0, 80)}`);
+    const offset = raw.readInt32LE(pos), length = raw.readInt32LE(pos + 4);
+    pos += 8;
+    if (offset < 0 || length < 0) return fail('INVALID_ENTRY_BOUNDS', `Negative bounds on ${name}`);
+    metas.push({ name, offset, length });
+  }
+  const dataStart = pos, entries = [];
+  for (const m of metas) {
+    const start = dataStart + m.offset, end = start + m.length;
+    if (start < dataStart || end > raw.length) return fail('ENTRY_OUT_OF_BOUNDS', `Entry ${m.name} out of bounds`);
+    entries.push({ name: m.name, offset: m.offset, length: m.length, data: raw.subarray(start, end) });
+  }
+  return { ok: true, version, entries };
+}
+
+export function decompressLz4Block(src, uncompressedSize) {
+  const input = toBuf(src);
+  if (!input) throw new Error('LZ4 input must be a Buffer or Uint8Array');
+  if (!Number.isInteger(uncompressedSize) || uncompressedSize < 0 || uncompressedSize > MAX_LZ4_BYTES) throw new Error(`Invalid LZ4 uncompressedSize: ${uncompressedSize}`);
+  if (uncompressedSize === 0) return Buffer.alloc(0);
+  const dst = Buffer.allocUnsafe(uncompressedSize), srcLen = input.length;
+  let ip = 0, op = 0;
+  while (ip < srcLen) {
+    const token = input[ip++];
+    let litLen = token >>> 4;
+    if (litLen === 15) {
+      for (let ext = 255; ext === 255; ) {
+        if (ip >= srcLen) throw new Error('LZ4 truncated literal length');
+        ext = input[ip++]; litLen += ext;
+        if (op + litLen > uncompressedSize) throw new Error('LZ4 literal length overflow');
+      }
+    }
+    if (ip + litLen > srcLen || op + litLen > uncompressedSize) throw new Error('LZ4 literal copy out of bounds');
+    if (litLen > 0) { dst.set(input.subarray(ip, ip + litLen), op); ip += litLen; op += litLen; }
+    if (ip >= srcLen) break;
+    if (ip + 2 > srcLen) throw new Error('LZ4 truncated match offset');
+    const offset = input[ip] | (input[ip + 1] << 8);
+    ip += 2;
+    if (offset === 0 || offset > op) throw new Error('LZ4 invalid match offset');
+    let matchLen = (token & 0x0f) + 4;
+    if (matchLen === 19) {
+      for (let ext = 255; ext === 255; ) {
+        if (ip >= srcLen) throw new Error('LZ4 truncated match length');
+        ext = input[ip++]; matchLen += ext;
+        if (op + matchLen > uncompressedSize) throw new Error('LZ4 match length overflow');
+      }
+    }
+    if (op + matchLen > uncompressedSize) throw new Error('LZ4 match copy out of bounds');
+    for (let mPos = op - offset, i = 0; i < matchLen; i++) dst[op++] = dst[mPos++];
+  }
+  if (op !== uncompressedSize) throw new Error(`LZ4 size mismatch: ${op} != ${uncompressedSize}`);
+  return dst;
+}
+
+function decodeDxtToRgba(src, width, height, mode) {
+  const bw = Math.max(1, (width + 3) >> 2), bh = Math.max(1, (height + 3) >> 2);
+  if (src.length < bw * bh * (mode === 1 ? 8 : 16)) throw new Error(`DXT${mode} buffer too short`);
+  const out = Buffer.allocUnsafe(width * height * 4), pal = new Uint8Array(16), aLut = new Uint8Array(8);
+  let off = 0;
+  for (let by = 0; by < bh; by++) {
+    for (let bx = 0; bx < bw; bx++) {
+      const aOff = off;
+      let aLo = 0, aHi = 0;
+      if (mode === 3) { off += 8; } else if (mode === 5) {
+        const a0 = src[off], a1 = src[off + 1];
+        aLut[0] = a0; aLut[1] = a1;
+        if (a0 > a1) { for (let k = 1; k <= 6; k++) aLut[k + 1] = (((7 - k) * a0 + k * a1) / 7) | 0; }
+        else { for (let k = 1; k <= 4; k++) aLut[k + 1] = (((5 - k) * a0 + k * a1) / 5) | 0; aLut[6] = 0; aLut[7] = 255; }
+        aLo = src[off + 2] | (src[off + 3] << 8) | (src[off + 4] << 16);
+        aHi = src[off + 5] | (src[off + 6] << 8) | (src[off + 7] << 16);
+        off += 8;
+      }
+      const c0 = src[off] | (src[off + 1] << 8), c1 = src[off + 2] | (src[off + 3] << 8), bits = src.readUInt32LE(off + 4);
+      off += 8;
+      const r0 = (c0 >>> 11) & 31, g0 = (c0 >>> 5) & 63, b0 = c0 & 31;
+      const r1 = (c1 >>> 11) & 31, g1 = (c1 >>> 5) & 63, b1 = c1 & 31;
+      pal[0] = (r0 << 3) | (r0 >>> 2); pal[1] = (g0 << 2) | (g0 >>> 4); pal[2] = (b0 << 3) | (b0 >>> 2); pal[3] = 255;
+      pal[4] = (r1 << 3) | (r1 >>> 2); pal[5] = (g1 << 2) | (g1 >>> 4); pal[6] = (b1 << 3) | (b1 >>> 2); pal[7] = 255;
+      if (mode !== 1 || c0 > c1) {
+        pal[8] = ((2 * pal[0] + pal[4]) / 3) | 0; pal[9] = ((2 * pal[1] + pal[5]) / 3) | 0; pal[10] = ((2 * pal[2] + pal[6]) / 3) | 0; pal[11] = 255;
+        pal[12] = ((pal[0] + 2 * pal[4]) / 3) | 0; pal[13] = ((pal[1] + 2 * pal[5]) / 3) | 0; pal[14] = ((pal[2] + 2 * pal[6]) / 3) | 0; pal[15] = 255;
+      } else {
+        pal[8] = (pal[0] + pal[4]) >>> 1; pal[9] = (pal[1] + pal[5]) >>> 1; pal[10] = (pal[2] + pal[6]) >>> 1; pal[11] = 255;
+        pal[12] = pal[13] = pal[14] = pal[15] = 0;
+      }
+      for (let py = 0; py < 4; py++) {
+        const y = by * 4 + py;
+        if (y >= height) continue;
+        for (let px = 0; px < 4; px++) {
+          const x = bx * 4 + px;
+          if (x >= width) continue;
+          const pIdx = py * 4 + px, ci = ((bits >>> (pIdx * 2)) & 3) * 4, dst = (y * width + x) * 4;
+          out[dst] = pal[ci]; out[dst + 1] = pal[ci + 1]; out[dst + 2] = pal[ci + 2];
+          if (mode === 1) out[dst + 3] = pal[ci + 3];
+          else if (mode === 3) { const nb = (src[aOff + (pIdx >> 1)] >>> ((pIdx & 1) * 4)) & 0x0f; out[dst + 3] = (nb << 4) | nb; }
+          else { const bo = pIdx * 3; out[dst + 3] = aLut[bo < 24 ? ((aLo >>> bo) & 7) : ((aHi >>> (bo - 24)) & 7)]; }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function cropRgba(rgba, srcW, srcH, dstW, dstH) {
+  if (srcW === dstW && srcH === dstH) return rgba;
+  const out = Buffer.allocUnsafe(dstW * dstH * 4);
+  for (let y = 0; y < dstH; y++) rgba.copy(out, y * dstW * 4, y * srcW * 4, y * srcW * 4 + dstW * 4);
+  return out;
+}
+
+function downsampleRgba2x(rgba, w, h) {
+  const nw = Math.max(1, w >> 1), nh = Math.max(1, h >> 1), out = Buffer.allocUnsafe(nw * nh * 4);
+  for (let y = 0; y < nh; y++) {
+    const sy0 = Math.min(h - 1, y * 2), sy1 = Math.min(h - 1, sy0 + 1);
+    for (let x = 0; x < nw; x++) {
+      const sx0 = Math.min(w - 1, x * 2), sx1 = Math.min(w - 1, sx0 + 1);
+      const i00 = (sy0 * w + sx0) * 4, i10 = (sy0 * w + sx1) * 4, i01 = (sy1 * w + sx0) * 4, i11 = (sy1 * w + sx1) * 4, d = (y * nw + x) * 4;
+      for (let c = 0; c < 4; c++) out[d + c] = (rgba[i00 + c] + rgba[i10 + c] + rgba[i01 + c] + rgba[i11 + c] + 2) >> 2;
+    }
+  }
+  return { rgba: out, width: nw, height: nh };
+}
+
+function detectEmbedded(buf) {
+  if (!buf || buf.length < 12) return null;
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return { ext: '.png', mimeType: 'image/png' };
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { ext: '.jpg', mimeType: 'image/jpeg' };
+  if (buf[4] === 0x66 && buf[5] === 0x74 && buf[6] === 0x79 && buf[7] === 0x70) return { ext: '.mp4', mimeType: 'video/mp4' };
+  return null;
+}
+
+const readNullAscii = (buf, pos) => { const end = buf.indexOf(0, pos); return end < 0 || end - pos > 16 ? null : { str: buf.toString('ascii', pos, end), next: end + 1 }; };
+
+function parseTexMipHeader(buf, pos, texbVer) {
+  const tryRead = (s, hasLz4) => {
+    if (s + (hasLz4 ? 24 : 16) > buf.length) return null;
+    const mipCount = buf.readInt32LE(s), mw = buf.readInt32LE(s + 4), mh = buf.readInt32LE(s + 8);
+    if (mipCount < 1 || mipCount > 32 || mw < 1 || mw > MAX_TEX_DIM || mh < 1 || mh > MAX_TEX_DIM) return null;
+    if (!hasLz4) {
+      const byteSize = buf.readInt32LE(s + 12);
+      return byteSize > 0 && s + 16 + byteSize <= buf.length ? { mw, mh, lz4Flag: 0, uncompressedSize: byteSize, byteSize, dataOff: s + 16 } : null;
+    }
+    const lz4Flag = buf.readInt32LE(s + 12), uncompressedSize = buf.readInt32LE(s + 16), byteSize = buf.readInt32LE(s + 20);
+    if ((lz4Flag !== 0 && lz4Flag !== 1) || byteSize <= 0 || s + 24 + byteSize > buf.length) return null;
+    if (lz4Flag === 1 && (uncompressedSize <= 0 || uncompressedSize > MAX_LZ4_BYTES)) return null;
+    return { mw, mh, lz4Flag, uncompressedSize, byteSize, dataOff: s + 24 };
+  };
+  if (pos + 4 > buf.length) return null;
+  const imageCount = buf.readInt32LE(pos), p = pos + 4;
+  if (imageCount < 1 || imageCount > 64) return null;
+  if (texbVer === 'TEXB0001') return tryRead(p, false);
+  if (texbVer === 'TEXB0002') return tryRead(p, true);
+  if (texbVer === 'TEXB0003') return tryRead(p + 4, true);
+  if (texbVer === 'TEXB0004') { for (const extra of [8, 4, 12, 0]) { const m = tryRead(p + extra, true); if (m) return m; } }
+  return null;
+}
+
+export function decodeTexBuffer(buf, opts = {}) {
+  const raw = toBuf(buf);
+  if (!raw || raw.length < 48) return fail('INVALID_TEX', 'TEX buffer too short');
+  const maxTexDim = Math.min(MAX_TEX_DIM, posInt(opts.maxTexDim, MAX_TEX_PIXEL_DIM));
+  const maxRgba = posInt(opts.maxRgbaBytes, MAX_SCENE_DECODE_RGBA_BYTES);
+  const v1 = readNullAscii(raw, 0);
+  if (!v1 || !/^TEXV000[1-5]$/.test(v1.str)) return fail('INVALID_TEX_MAGIC', 'Invalid TEXV magic');
+  const v2 = readNullAscii(raw, v1.next);
+  if (!v2 || !/^TEXI000\d$/.test(v2.str) || v2.next + 28 > raw.length) return fail('INVALID_TEXI', 'Invalid TEXI header');
+  const format = raw.readInt32LE(v2.next), texWidth = raw.readInt32LE(v2.next + 8), texHeight = raw.readInt32LE(v2.next + 12);
+  const imageWidth = raw.readInt32LE(v2.next + 16), imageHeight = raw.readInt32LE(v2.next + 20);
+  const v3 = readNullAscii(raw, v2.next + 28);
+  if (!v3 || !/^TEXB000[1-4]$/.test(v3.str)) return fail('INVALID_TEXB', 'Invalid TEXB header');
+  const mip = parseTexMipHeader(raw, v3.next, v3.str);
+  if (!mip) return fail('INVALID_TEX_MIP', `Invalid ${v3.str} mip`);
+  let payload = raw.subarray(mip.dataOff, mip.dataOff + mip.byteSize);
+  if (mip.lz4Flag === 1) {
+    try { payload = decompressLz4Block(payload, mip.uncompressedSize); } catch (e) { return fail('LZ4_DECODE_FAILED', e.message); }
+  }
+  const texVersion = `${v1.str}/${v3.str}`;
+  const emb = detectEmbedded(payload);
+  if (emb) {
+    let w = imageWidth > 0 && imageWidth <= mip.mw ? imageWidth : mip.mw, h = imageHeight > 0 && imageHeight <= mip.mh ? imageHeight : mip.mh;
+    if (emb.ext === '.png' && payload.length >= 24) {
+      const pw = payload.readUInt32BE(16), ph = payload.readUInt32BE(20);
+      if (pw > 0 && pw <= MAX_TEX_DIM && ph > 0 && ph <= MAX_TEX_DIM) { w = pw; h = ph; }
+    }
+    if (w > maxTexDim || h > maxTexDim) return fail('TEX_DIM_EXCEEDED', `Texture ${w}x${h} > ${maxTexDim}`);
+    const rgbaBytes = w * h * 4;
+    if (rgbaBytes > maxRgba) return fail('SCENE_MEMORY_LIMIT_EXCEEDED', `RGBA ${rgbaBytes} > ${maxRgba}`);
+    return { ok: true, texVersion, format, texWidth, texHeight, width: w, height: h, origWidth: w, origHeight: h, ext: emb.ext, mimeType: emb.mimeType, data: Buffer.from(payload), isEmbedded: true, decodedRgbaBytes: rgbaBytes };
+  }
+  const { mw, mh } = mip;
+  if (mw > maxTexDim || mh > maxTexDim) return fail('TEX_DIM_EXCEEDED', `TEX ${mw}x${mh} > ${maxTexDim}`);
+  const rgbaBytes = mw * mh * 4;
+  if (rgbaBytes > maxRgba) return fail('SCENE_MEMORY_LIMIT_EXCEEDED', `RGBA ${rgbaBytes} > ${maxRgba}`);
+  let rgba;
+  try {
+    if (format === 0) {
+      if (payload.length < rgbaBytes) throw new Error('RGBA8888 short');
+      rgba = Buffer.from(payload.subarray(0, rgbaBytes));
+    } else if (format === 8) {
+      if (payload.length < mw * mh * 2) throw new Error('RG88 short');
+      rgba = Buffer.allocUnsafe(rgbaBytes);
+      for (let i = 0, j = 0; i < mw * mh * 2; i += 2, j += 4) { rgba[j] = payload[i]; rgba[j + 1] = payload[i + 1]; rgba[j + 2] = 128; rgba[j + 3] = 255; }
+    } else if (format === 9) {
+      if (payload.length < mw * mh) throw new Error('R8 short');
+      rgba = Buffer.allocUnsafe(rgbaBytes);
+      for (let i = 0, j = 0; i < mw * mh; i++, j += 4) { const v = payload[i]; rgba[j] = v; rgba[j + 1] = v; rgba[j + 2] = v; rgba[j + 3] = 255; }
+    } else if (format === 7 || format === 6 || format === 4) {
+      rgba = decodeDxtToRgba(payload, mw, mh, format === 7 ? 1 : (format === 6 ? 3 : 5));
+    } else return fail('UNSUPPORTED_TEX_FORMAT', `Unsupported format ${format}`);
+  } catch (e) { return fail('TEX_PIXEL_DECODE_FAILED', e.message); }
+  let outW = imageWidth > 0 && imageWidth <= mw ? imageWidth : mw, outH = imageHeight > 0 && imageHeight <= mh ? imageHeight : mh;
+  rgba = cropRgba(rgba, mw, mh, outW, outH);
+  const origWidth = outW, origHeight = outH, maxDim = posInt(opts.maxDim, 0);
+  while (maxDim > 0 && (outW > maxDim || outH > maxDim) && (outW > 2 || outH > 2)) ({ rgba, width: outW, height: outH } = downsampleRgba2x(rgba, outW, outH));
+  return { ok: true, texVersion, format, texWidth, texHeight, width: outW, height: outH, origWidth, origHeight, ext: '.png', mimeType: 'image/png', data: encodeRgbaToPng(rgba, outW, outH), isEmbedded: false, decodedRgbaBytes: rgbaBytes };
+}

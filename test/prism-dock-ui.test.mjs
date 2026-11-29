@@ -502,3 +502,235 @@ test('7. Wave C2 mascot Star Tavern on-demand stage & zero raw roster code expos
     assert.equal(lat.includes(bad), false, `dock-i18n-latin.js must not contain jargon: ${bad}`);
   }
 });
+
+test('8. Wave D-Fix P2-2: mediaPresets supports object map & array, syncLightDarkSlot preserves activeSlotKey', async () => {
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js',
+    'dock-i18n-latin.js',
+    'dock-bridges.js',
+    'dock-store.js',
+    'dock-ui-kit.js',
+    'dock-tab-wallpaper-optics.js',
+  ]);
+  const store = sandbox.__agPrismDockStore.createDockStore({
+    resolvedTheme: 'light',
+    wallpaper: {
+      activeSlotKey: 'light',
+      syncLightDarkSlot: false,
+      slots: { dark: { blurPx: 2, exposure: 0.36 }, light: { blurPx: 6, exposure: 0.44 } },
+      mediaPresets: { 'local:hero': { exposure: 0.5, blurPx: 3 } },
+    },
+  });
+
+  // Object map mediaPresets must be preserved & cloned, never discarded
+  const wp0 = store.getState().wallpaper;
+  assert.deepEqual(JSON.parse(JSON.stringify(wp0.mediaPresets)), { 'local:hero': { exposure: 0.5, blurPx: 3 } });
+  wp0.mediaPresets['local:hero'].blurPx = 99;
+  assert.equal(store.getState().wallpaper.mediaPresets['local:hero'].blurPx, 3, 'object map presets must be cloned');
+
+  // Entering syncLightDarkSlot=true keeps activeSlotKey='light' while effectiveSlotKey='dark'
+  store.setWallpaperState({ syncLightDarkSlot: true });
+  assert.equal(store.getState().wallpaper.activeSlotKey, 'light');
+  assert.equal(store.getState().wallpaper.effectiveSlotKey, 'dark');
+  assert.deepEqual(JSON.parse(JSON.stringify(store.getState().wallpaper.mediaPresets)), { 'local:hero': { exposure: 0.5, blurPx: 3 } });
+
+  // Store setConfigKey writes dark slot only & omits activeSlotKey overwrite
+  const wpCalls = [];
+  await store.setConfigKey('wp.blurPx', 10, {
+    callWallpaper: (action, payload) => { wpCalls.push({ action, payload }); return { ok: true }; },
+  });
+  assert.equal(store.getState().wallpaper.activeSlotKey, 'light', 'setConfigKey must preserve activeSlotKey under sync mode');
+  assert.equal(store.getState().wallpaper.effectiveSlotKey, 'dark');
+  assert.equal(store.getState().wallpaper.slots.dark.blurPx, 10);
+  assert.equal(store.getState().wallpaper.slots.light.blurPx, 6);
+  assert.equal(wpCalls[0]?.payload?.slot, 'dark');
+  assert.equal('activeSlotKey' in (wpCalls[0]?.payload || {}), false, 'synced save-config must not overwrite activeSlotKey');
+
+  // Optics subtab in syncLightDarkSlot=true must also keep activeSlotKey='light' and write dark slot only
+  const optPatches = [];
+  const host = doc.createElement('div');
+  const bridges = sandbox.__agPrismDockBridges;
+  const ctx = {
+    doc, win: sandbox, store, el: bridges.createEl(doc),
+    t: (k, fb) => fb || k,
+    state: { resolvedTheme: 'light', wallpaper: store.getState().wallpaper },
+    callWallpaper: async (action, payload) => { optPatches.push({ action, payload }); return { ok: true }; },
+    toast: () => {},
+  };
+  sandbox.__agPrismDockWallpaperOptics.renderOptics(
+    host,
+    ctx,
+    { cfg: { syncLightDarkSlot: true, activeSlotKey: 'light', slots: store.getState().wallpaper.slots }, slotKey: 'light' },
+    (p) => { optPatches.push({ action: 'save', payload: p }); return Promise.resolve({ ok: true }); }
+  );
+  assert.equal(store.getState().wallpaper.activeSlotKey, 'light', 'renderOptics must not clobber activeSlotKey');
+  const blurSlider = host.querySelector('[data-testid="prism-wp-slider-blurPx"]');
+  blurSlider.value = '14';
+  blurSlider.dispatchEvent({ type: 'change', target: blurSlider });
+  assert.equal(store.getState().wallpaper.activeSlotKey, 'light', 'optics slider commit must preserve activeSlotKey');
+  assert.equal(store.getState().wallpaper.slots.dark.blurPx, 14);
+  assert.equal(store.getState().wallpaper.slots.light.blurPx, 6);
+  const saveEntry = optPatches.find((x) => x.action === 'save');
+  assert.equal(saveEntry?.payload?.slot, 'dark');
+  assert.equal('activeSlotKey' in (saveEntry?.payload || {}), false);
+
+  // Leaving sync mode restores effectiveSlotKey back to remembered 'light' & array mediaPresets stays supported
+  store.setWallpaperState({ syncLightDarkSlot: false, mediaPresets: [{ id: 'arr-1' }] });
+  assert.equal(store.getState().wallpaper.effectiveSlotKey, 'light');
+  assert.deepEqual(JSON.parse(JSON.stringify(store.getState().wallpaper.mediaPresets)), [{ id: 'arr-1' }]);
+});
+
+test('9. Wave D-Fix P2-3: dock-shell patchConfig sends only incremental patch to __agPrism.sync', () => {
+  const syncCalls = [];
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js',
+    'dock-i18n-latin.js',
+    'dock-bridges.js',
+    'dock-store.js',
+    'dock-ui-kit.js',
+    'dock-tab-appearance.js',
+    'dock-shell.js',
+  ], {
+    navigator: { language: 'zh-CN' },
+    MutationObserver: class { observe() {} disconnect() {} },
+    addEventListener() {},
+    removeEventListener() {},
+    __agPrism: { sync(p) { syncCalls.push({ ...p }); } },
+  });
+  const dock = sandbox.__agPrismDock;
+  dock.open({ tab: 'appearance' });
+  const hostEl = doc.querySelector('[data-testid="ag-prism-dock-host"]');
+  const cobaltBtn = hostEl.querySelector('[data-testid="prism-dock-accentTone-cobalt"]');
+  assert.ok(cobaltBtn, 'appearance accentTone cobalt button must render');
+  syncCalls.length = 0;
+  cobaltBtn.click();
+  assert.equal(syncCalls.length, 1, 'clicking a setting must call __agPrism.sync once');
+  assert.deepEqual(syncCalls[0], { accentTone: 'cobalt' }, '__agPrism.sync must receive only incremental patch, not full S.config');
+  dock.destroy();
+});
+
+test('10. Wave D-Fix P2-4: mascot openStage aborts if Dock closes or hides during async RPC', async () => {
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js',
+    'dock-i18n-latin.js',
+    'dock-bridges.js',
+    'dock-store.js',
+    'dock-ui-kit.js',
+    'dock-tab-mascot.js',
+  ]);
+  const mascotMod = sandbox.__agPrismDockModules.mascot;
+  let panelOpens = 0;
+  let modalOpens = 0;
+  let rafCalls = 0;
+  sandbox.requestAnimationFrame = () => { rafCalls += 1; return 1; };
+  sandbox.__agStarTavernPanel = { openStage() { panelOpens += 1; return { dispose() {} }; } };
+
+  // Case A: .prism-dock gains .is-closed while mascot-stage-open RPC is in flight
+  const hostAttrEl = doc.createElement('div');
+  hostAttrEl.setAttribute('data-dock-open', '1');
+  const dockAside = doc.createElement('aside');
+  dockAside.className = 'prism-dock is-open';
+  const tabHost = doc.createElement('div');
+  dockAside.appendChild(tabHost);
+  hostAttrEl.appendChild(dockAside);
+  doc.body.appendChild(hostAttrEl);
+
+  let resolveRpcA = null;
+  const ctxA = {
+    doc, win: sandbox, hostEl: hostAttrEl,
+    el: (tag) => doc.createElement(tag),
+    t: (k) => k,
+    state: { open: true, config: { language: 'en', mascot: 'crab' } },
+    callDock: () => new Promise((r) => { resolveRpcA = r; }),
+    openModal: () => { modalOpens += 1; return { close() {} }; },
+    toast: () => {},
+  };
+  mascotMod.render(tabHost, ctxA);
+  tabHost.querySelector('[data-testid="prism-mascot-tavern-open"]').click();
+  dockAside.classList.add('is-closed');
+  resolveRpcA({ ok: true });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(panelOpens, 0, 'closed .prism-dock must abort stage creation after RPC');
+  assert.equal(modalOpens, 0);
+  assert.equal(rafCalls, 0);
+
+  // Case B: host data-dock-open="0" while RPC is in flight (even without .is-closed)
+  dockAside.classList.remove('is-closed');
+  let resolveRpcB = null;
+  ctxA.callDock = () => new Promise((r) => { resolveRpcB = r; });
+  mascotMod.render(tabHost, ctxA);
+  tabHost.querySelector('[data-testid="prism-mascot-tavern-open"]').click();
+  hostAttrEl.setAttribute('data-dock-open', '0');
+  resolveRpcB({ ok: true });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(panelOpens, 0, 'data-dock-open="0" must abort stage creation after RPC');
+  assert.equal(modalOpens, 0);
+});
+
+test('11. Wave D-Fix P2-6: IME composing / keyCode 229 Enter guard on wallpaper & appearance inputs', async () => {
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js',
+    'dock-i18n-latin.js',
+    'dock-bridges.js',
+    'dock-store.js',
+    'dock-ui-kit.js',
+    'dock-tab-wallpaper.js',
+    'dock-tab-appearance.js',
+  ]);
+  const bridges = sandbox.__agPrismDockBridges;
+  const wpCalls = [];
+  const wpHost = doc.createElement('div');
+  const wpState = { config: { enabled: true, slots: { dark: {}, light: {} }, library: { recent: [], favorites: [] } } };
+  const wpCtx = {
+    doc, win: sandbox, lang: 'zh-CN',
+    el: bridges.createEl(doc),
+    t: (k) => k,
+    state: { config: { language: 'zh-CN' }, resolvedTheme: 'dark', activeSubtab: 'gallery', wallpaper: wpState },
+    callWallpaper: async (action, payload) => { wpCalls.push({ action, payload }); return { ok: true }; },
+    refresh: () => {},
+    toast: () => {},
+  };
+  sandbox.__agPrismDockModules.wallpaper.render(wpHost, wpCtx);
+
+  const pathInp = wpHost.querySelector('[data-testid="prism-wp-local-path"]');
+  pathInp.value = 'D:/wallpapers/test.jpg';
+  pathInp.dispatchEvent({ type: 'keydown', key: 'Enter', isComposing: true });
+  pathInp.dispatchEvent({ type: 'keydown', key: 'Enter', keyCode: 229 });
+  assert.equal(wpCalls.length, 0, 'IME Enter in path input must not submit');
+  pathInp.dispatchEvent({ type: 'keydown', key: 'Enter', isComposing: false, keyCode: 13 });
+  assert.equal(wpCalls.filter((c) => c.action === 'save-config').length, 1, 'plain Enter in path input must submit');
+
+  const steamInp = wpHost.querySelector('[data-testid="prism-wp-steam-root"]');
+  steamInp.value = 'D:/Steam/workshop/content/431960';
+  steamInp.dispatchEvent({ type: 'keydown', key: 'Enter', isComposing: true });
+  steamInp.dispatchEvent({ type: 'keydown', key: 'Enter', keyCode: 229 });
+  assert.equal(wpCalls.filter((c) => c.action === 'authorize-steam').length, 0, 'IME Enter in Steam input must not submit');
+  steamInp.dispatchEvent({ type: 'keydown', key: 'Enter', isComposing: false, keyCode: 13 });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(wpCalls.filter((c) => c.action === 'authorize-steam').length, 1, 'plain Enter in Steam input must trigger authorize-steam');
+
+  const appPatches = [];
+  const appHost = doc.createElement('div');
+  const appCtx = {
+    doc, win: sandbox, lang: 'zh-CN',
+    el: bridges.createEl(doc),
+    t: (k) => k,
+    state: { config: { language: 'zh-CN', chatFont: 'custom', codeFont: 'custom', chatFontCustom: '', codeFontCustom: '' }, resolvedTheme: 'dark' },
+    patchConfig: (p) => { appPatches.push({ ...p }); return Promise.resolve({ ok: true }); },
+    toast: () => {},
+    refresh: () => {},
+  };
+  sandbox.__agPrismDockModules.appearance.render(appHost, appCtx);
+  for (const [key, val] of [['chatFontCustom', 'Noto Sans SC'], ['codeFontCustom', 'JetBrains Mono']]) {
+    const inp = appHost.querySelector(`[data-testid="prism-dock-${key}-input"]`);
+    assert.ok(inp, `${key} input must render`);
+    inp.value = val;
+    const before = appPatches.length;
+    inp.dispatchEvent({ type: 'keydown', key: 'Enter', isComposing: true });
+    inp.dispatchEvent({ type: 'keydown', key: 'Enter', keyCode: 229 });
+    assert.equal(appPatches.length, before, `IME Enter in ${key} must not commit`);
+    inp.dispatchEvent({ type: 'keydown', key: 'Enter', isComposing: false, keyCode: 13 });
+    assert.equal(appPatches.length, before + 1, `plain Enter in ${key} must commit`);
+    assert.deepEqual(appPatches.at(-1), { [key]: val });
+  }
+});

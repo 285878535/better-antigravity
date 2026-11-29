@@ -77,17 +77,22 @@
   function normalizeWpState(ctx, wpState) {
     const raw = isObj(wpState) ? wpState : {};
     const cfg = isObj(raw.cfg) ? raw.cfg : (isObj(raw.config) ? raw.config : raw);
-    const slotKey = (raw.slotKey === 'light' || raw.slotKey === 'dark')
-      ? raw.slotKey
-      : ((raw.activeSlotKey || cfg.activeSlotKey || ctx?.state?.resolvedTheme) === 'light' ? 'light' : 'dark');
-    const effSlot = cfg.syncLightDarkSlot ? 'dark' : slotKey;
+    const isSynced = Boolean(raw.syncLightDarkSlot !== undefined ? raw.syncLightDarkSlot : cfg.syncLightDarkSlot);
+    const storeWp = getStore(ctx)?.getState?.()?.wallpaper || null;
+    const rawActive = (raw.activeSlotKey === 'light' || raw.activeSlotKey === 'dark')
+      ? raw.activeSlotKey
+      : ((raw.slotKey === 'light' || raw.slotKey === 'dark')
+        ? raw.slotKey
+        : (cfg.activeSlotKey || storeWp?.activeSlotKey || ctx?.state?.wallpaper?.activeSlotKey || ctx?.state?.resolvedTheme));
+    const activeSlotKey = rawActive === 'light' ? 'light' : 'dark';
+    const effSlot = isSynced ? 'dark' : activeSlotKey;
     let slotCfg = isObj(raw.slotCfg) ? raw.slotCfg : null;
     if (!slotCfg) {
       const slots = isObj(cfg.slots) ? cfg.slots : {};
-      const picked = slots[effSlot] || slots[slotKey] || cfg.activeSlot || {};
+      const picked = slots[effSlot] || (!isSynced ? slots[activeSlotKey] : null) || cfg.activeSlot || {};
       slotCfg = isObj(picked) ? picked : {};
     }
-    return { cfg, slotKey: effSlot, slotCfg };
+    return { cfg, activeSlotKey, slotKey: effSlot, isSynced, slotCfg };
   }
 
   function extractOpticsValues(cfg, slotKey, slotCfg) {
@@ -115,21 +120,23 @@
     const store = getStore(ctx);
     if (!kit) return null;
 
-    const { cfg, slotKey, slotCfg } = normalizeWpState(ctx, wpState);
+    const { cfg, activeSlotKey, slotKey, isSynced, slotCfg } = normalizeWpState(ctx, wpState);
     const vals = extractOpticsValues(cfg, slotKey, slotCfg);
     const coDef = slotKey === 'light' ? 0.66 : 0.52;
     const opDef = slotKey === 'light' ? 0.3 : 0.36;
     const pct = (v) => `${Math.round(v * 100)}%`;
+    const slotMeta = isSynced ? { slot: slotKey } : { activeSlotKey: slotKey, slot: slotKey };
 
     if (store && isFn(store.setWallpaperState)) {
       try {
-        store.setWallpaperState({
-          activeSlotKey: slotKey,
+        const initState = {
           effectiveSlotKey: slotKey,
-          syncLightDarkSlot: Boolean(cfg.syncLightDarkSlot),
+          syncLightDarkSlot: isSynced,
           slots: { [slotKey]: { ...slotCfg, opacity: vals.opacity, exposure: vals.opacity, convOverlay: vals.convOverlay } },
           config: { ...cfg, adaptiveTint: vals.adaptiveTint, pauseOnBlur: vals.pauseOnBlur },
-        });
+        };
+        if (!isSynced) initState.activeSlotKey = activeSlotKey;
+        store.setWallpaperState(initState);
       } catch {}
     }
 
@@ -152,7 +159,11 @@
         Object.assign(w, slotPatch);
       }
       if (store && isFn(store.setWallpaperState)) {
-        try { store.setWallpaperState({ activeSlotKey: slotKey, effectiveSlotKey: slotKey, slots: { [slotKey]: slotPatch }, config: slotPatch }); } catch {}
+        try {
+          const nextSt = { effectiveSlotKey: slotKey, slots: { [slotKey]: slotPatch }, config: slotPatch };
+          if (!isSynced) nextSt.activeSlotKey = activeSlotKey;
+          store.setWallpaperState(nextSt);
+        } catch {}
       }
       return p;
     };
@@ -325,7 +336,7 @@
         { value: 'focus', label: tx(ctx, 'wpMoodFocus', 'Focus') },
         { value: 'immersive', label: tx(ctx, 'wpMoodImmersive', 'Immersive') },
       ],
-      buildPatch: (v) => ({ enabled: true, activeSlotKey: slotKey, slot: slotKey, directorMood: v }),
+      buildPatch: (v) => ({ enabled: true, ...slotMeta, directorMood: v }),
     });
 
     const stageRow = mountSegControl({
@@ -336,7 +347,7 @@
         { value: 'island', label: tx(ctx, 'wpStageIsland', 'Island') },
         { value: 'aperture', label: tx(ctx, 'wpStageAperture', 'Aperture') },
       ],
-      buildPatch: (v) => ({ enabled: true, activeSlotKey: slotKey, slot: slotKey, stage: v }),
+      buildPatch: (v) => ({ enabled: true, ...slotMeta, stage: v }),
     });
 
     const adaptiveTintRow = mountToggleControl({
@@ -349,32 +360,32 @@
       {
         key: 'wp.opacity', field: 'opacity', label: tx(ctx, 'wpOpacity', 'Reveal'),
         min: 0.05, max: 0.95, step: 0.01, defVal: opDef, value: vals.opacity, fmt: pct,
-        buildPatch: (v) => ({ activeSlotKey: slotKey, slot: slotKey, opacity: v, exposure: v }),
+        buildPatch: (v) => ({ ...slotMeta, opacity: v, exposure: v }),
       },
       {
         key: 'wp.blurPx', field: 'blurPx', label: tx(ctx, 'wpBlur', 'Softness'),
         min: 0, max: 24, step: 1, defVal: 0, value: vals.blurPx, fmt: (v) => `${Math.round(v)}px`,
-        buildPatch: (v) => ({ activeSlotKey: slotKey, slot: slotKey, blurPx: Math.round(v) }),
+        buildPatch: (v) => ({ ...slotMeta, blurPx: Math.round(v) }),
       },
       {
         key: 'wp.dimOverlay', field: 'dimOverlay', label: tx(ctx, 'wpDim', 'Shield'),
         min: 0, max: 0.85, step: 0.01, defVal: 0.45, value: vals.dimOverlay, fmt: pct,
-        buildPatch: (v) => ({ activeSlotKey: slotKey, slot: slotKey, dimOverlay: v }),
+        buildPatch: (v) => ({ ...slotMeta, dimOverlay: v }),
       },
       {
         key: 'wp.convOverlay', field: 'convOverlay', label: tx(ctx, 'wpConvOverlay', 'Chat Scrim'),
         min: 0, max: 1, step: 0.01, defVal: coDef, value: vals.convOverlay, fmt: pct,
-        buildPatch: (v) => ({ activeSlotKey: slotKey, slot: slotKey, convOverlay: v }),
+        buildPatch: (v) => ({ ...slotMeta, convOverlay: v }),
       },
       {
         key: 'wp.scale', field: 'scale', label: tx(ctx, 'wpScale', 'Scale'),
         min: 1, max: 1.25, step: 0.01, defVal: 1, value: vals.scale, fmt: pct,
-        buildPatch: (v) => ({ activeSlotKey: slotKey, slot: slotKey, scale: Number(v.toFixed(2)) }),
+        buildPatch: (v) => ({ ...slotMeta, scale: Number(v.toFixed(2)) }),
       },
       {
         key: 'wp.sat', field: 'sat', label: tx(ctx, 'wpSaturation', 'Saturation'),
         min: 0.5, max: 1.6, step: 0.05, defVal: 1, value: vals.sat, fmt: pct,
-        buildPatch: (v) => ({ activeSlotKey: slotKey, slot: slotKey, sat: Number(v.toFixed(2)) }),
+        buildPatch: (v) => ({ ...slotMeta, sat: Number(v.toFixed(2)) }),
       },
     ];
 
@@ -385,7 +396,7 @@
         { value: 'cover', label: tx(ctx, 'wpFitCover', 'Fill Crop') },
         { value: 'contain', label: tx(ctx, 'wpFitContain', 'Fit Whole') },
       ],
-      buildPatch: (v) => ({ activeSlotKey: slotKey, slot: slotKey, fit: v }),
+      buildPatch: (v) => ({ ...slotMeta, fit: v }),
     });
 
     const pauseRow = mountToggleControl({
@@ -415,7 +426,11 @@
               ctx.state.wallpaper = { ...ctx.state.wallpaper, config: nextCfg, ...nextCfg };
             }
             if (store && isFn(store.setWallpaperState)) {
-              try { store.setWallpaperState({ activeSlotKey: slotKey, effectiveSlotKey: slotKey, config: nextCfg, slots: nextCfg.slots }); } catch {}
+              try {
+                const nextSt = { effectiveSlotKey: slotKey, config: nextCfg, slots: nextCfg.slots };
+                if (!isSynced) nextSt.activeSlotKey = activeSlotKey;
+                store.setWallpaperState(nextSt);
+              } catch {}
             }
             for (const [k, fn] of Object.entries(updaters)) {
               if (nextVals[k] !== undefined) fn(nextVals[k]);

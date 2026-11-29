@@ -16,6 +16,22 @@
   ].join(',');
 
   const ADMIRE_HOST_SEL = '[data-ag-cs-conv-seat="1"],[data-testid="conversation-view"],.agy-home,.agy-shell';
+  const ADMIRE_CONTAINER_TAGS = new Set(['DIV', 'SECTION', 'MAIN', 'BODY']);
+
+  function isPureBgTarget(t) {
+    if (!t) return false;
+    if (typeof t.matches === 'function' && t.matches(ADMIRE_HOST_SEL)) return true;
+    const tag = String(t.tagName || '').toUpperCase();
+    if (!ADMIRE_CONTAINER_TAGS.has(tag)) return false;
+    if (Array.isArray(t.childNodes) || (t.childNodes && typeof t.childNodes.length === 'number')) {
+      for (let i = 0; i < t.childNodes.length; i++) {
+        const n = t.childNodes[i];
+        if (n && n.nodeType === 3 && String(n.nodeValue || '').trim()) return false;
+      }
+      if (t.childNodes.length > 0) return false;
+    }
+    return !String(t.textContent || '').trim();
+  }
 
   function createAdmireController(ctx) {
     const {
@@ -64,16 +80,22 @@
       if (rt.admireActive) { setAdmire(false); return; }
       const t = ev.target;
       if (!t || isEditableTarget(t)) return;
-      try { if (win.getSelection?.()?.toString?.().trim()) return; } catch {}
+      try { const sel = win.getSelection?.()?.toString?.(); if (typeof sel === 'string' && sel !== '') return; } catch {}
       if (typeof t.closest === 'function') {
         if (t.closest(ADMIRE_BLOCK_SEL)) return;
         if (!t.closest(ADMIRE_HOST_SEL)) return;
       }
+      if (!isPureBgTarget(t)) return;
       setAdmire(true);
     }
 
     function onDocPointerDown() {
       if (rt.admireActive && Date.now() - rt.admireEnteredAt > 250) setAdmire(false);
+    }
+
+    function handleWindowBlur() {
+      rt.admireKeyHeld = false;
+      if (rt.admireActive) setAdmire(false);
     }
 
     function handleKeyDown(ev, key) {
@@ -109,6 +131,7 @@
       triggerMicroRefract,
       onDocDblClick,
       onDocPointerDown,
+      handleWindowBlur,
       handleKeyDown,
       handleKeyUp,
       cleanup,

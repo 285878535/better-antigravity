@@ -146,6 +146,25 @@
     if (typeof fn === 'function') try { fn(closeModalToo); } catch {}
   }
 
+  function isDockClosedOrHidden(root, ctx) {
+    if (!root || root.isConnected === false) return true;
+    if (ctx?.state?.open === false) return true;
+    const dockEl = typeof root.closest === 'function' ? root.closest('.prism-dock') : null;
+    if (dockEl) {
+      if (dockEl.hidden === true) return true;
+      if (dockEl.classList?.contains?.('is-closed') || dockEl.classList?.contains?.('is-closing')) return true;
+      const srHost = dockEl.getRootNode?.()?.host || null;
+      if (srHost && (srHost.isConnected === false || srHost.getAttribute?.('data-dock-open') === '0')) return true;
+    }
+    const hostEl = ctx?.hostEl || (typeof root.closest === 'function' ? root.closest('[data-dock-open]') : null);
+    if (hostEl) {
+      if (hostEl.isConnected === false || hostEl.hidden === true) return true;
+      if (hostEl.getAttribute?.('data-dock-open') === '0') return true;
+    }
+    if ((ctx?.hostEl || ctx?.shadow) && !dockEl) return true;
+    return false;
+  }
+
   function renderSlots(ct, ctx, tabId) {
     const srcs = [ctx?.slots, typeof globalThis !== 'undefined' ? globalThis.__agPrismDockSlots : null, typeof window !== 'undefined' ? window.__agPrismDockSlots : null].filter(Boolean);
     const list = [], seen = new Set();
@@ -286,7 +305,7 @@
         try { await ctx.callDock('mascot-stage-open', {}); } catch {}
         loading = false; if (btn) { btn.disabled = false; btn.textContent = tr(ctx, 'masTavernOpen'); }
       }
-      if (!tavernOn || root.isConnected === false) return;
+      if (!tavernOn || isDockClosedOrHidden(root, ctx)) return;
       const panel = getPanel(ctx);
       if (panel) {
         const w = getWin(ctx);

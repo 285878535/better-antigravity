@@ -28,24 +28,16 @@ import {
 } from './wallpaper-theme-rpc.mjs';
 
 export {
-  buildStudioMasterMeta,
-  attachStudioMetaToResult,
-  readThemeOverrideFromConfig,
-  detectActiveThemeFromConfig,
-  detectActiveSkinFromConfig,
-  dispatchSetThemeAction,
+  buildStudioMasterMeta, attachStudioMetaToResult, readThemeOverrideFromConfig,
+  detectActiveThemeFromConfig, detectActiveSkinFromConfig, dispatchSetThemeAction,
 };
 
 const STUDIO_LOOPBACK_HOST = '127.0.0.1';
-
 const LOOPBACK_HOST_HEADER_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i;
-const ALLOWED_STUDIO_ORIGIN_RE =
-  /^(?:https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?|vscode-file:\/\/[a-z0-9._-]+|app:\/\/[a-z0-9._-]+|plugin:\/\/[a-z0-9._-]+)$/i;
+const ALLOWED_STUDIO_ORIGIN_RE = /^(?:https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?|vscode-file:\/\/[a-z0-9._-]+|app:\/\/[a-z0-9._-]+|plugin:\/\/[a-z0-9._-]+)$/i;
 const MEDIA_ROUTE_RE = /^\/api\/wallpaper\/(?:media\/(steam-thumb|steam-video|recent|local-thumb)\/([A-Za-z0-9_-]{1,64})|(steam-thumb|local-thumb)(?:\/([A-Za-z0-9_-]{1,64}))?)$/;
 const SCENE_ROUTE_RE = /^\/api\/wallpaper\/scene\/(\d{1,20})\/([A-Za-z0-9._-]{1,128})$/;
-const MAX_STATIC_BYTES = 2 * 1024 * 1024;
-const MAX_PRELOAD_BYTES = 512 * 1024;
-const MAX_TRACKED_CLIENT_SESSIONS = 32;
+const MAX_STATIC_BYTES = 2 * 1024 * 1024, MAX_PRELOAD_BYTES = 512 * 1024, MAX_TRACKED_CLIENT_SESSIONS = 32;
 const MUTATION_SEQ_ACTIONS = new Set(['set-config', 'save-config', 'select-steam', 'select-recent', 'pick-media', 'clear-media']);
 const isAllowedStudioAction = (act) => act === 'set-theme' || WALLPAPER_ALLOWED_ACTIONS.has(act);
 
@@ -56,25 +48,7 @@ export const STUDIO_WEB_CSP = [
   "frame-ancestors 'self' vscode-file: app: plugin: http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:*",
 ].join('; ');
 
-export const STUDIO_FALLBACK_PRELOAD_JS = `(function(){'use strict';
-function rt(){
-try{var q=new URLSearchParams(window.location.search||'').get('token');if(q)return q;}catch(_){}
-try{var a=window.antigravity;if(a&&typeof a.getSidecarToken==='function'&&a.getSidecarToken!==rt){var t=a.getSidecarToken();if(t)return String(t);}}catch(_){}
-try{var s=window.sidecar;if(s&&typeof s.getToken==='function'&&s.getToken!==rt){var k=s.getToken();if(k)return String(k);}}catch(_){}
-return typeof window.__SIDECAR_UI_TOKEN__==='string'?window.__SIDECAR_UI_TOKEN__:'';
-}
-var tok=rt();
-if(typeof window.__SIDECAR_UI_TOKEN__!=='string'||(!window.__SIDECAR_UI_TOKEN__&&tok)){try{window.__SIDECAR_UI_TOKEN__=tok;}catch(_){}}
-if(!window.antigravity||typeof window.antigravity!=='object'){
-var ls=new Set(),seq=0;
-window.addEventListener('message',function(ev){var d=ev&&ev.data;if(d&&typeof d==='object')ls.forEach(function(fn){try{fn(d);}catch(_){}});});
-window.antigravity={isFallbackSdk:true,postMessage:function(p){try{if(window.parent&&window.parent!==window)window.parent.postMessage(p,'*');}catch(_){}},onMessage:function(fn){if(typeof fn!=='function')return function(){};ls.add(fn);return function(){ls.delete(fn);};},getSidecarToken:rt,requestId:function(){seq=(seq+1)%1000000;return 'studio-'+Date.now()+'-'+seq;}};
-}else if(typeof window.antigravity.getSidecarToken!=='function'){try{window.antigravity.getSidecarToken=rt;}catch(_){}}
-if(!window.sidecar||typeof window.sidecar!=='object'){
-window.sidecar={isFallbackSdk:true,getToken:rt,get uiToken(){return rt();},get token(){return rt();}};
-}else if(typeof window.sidecar.getToken!=='function'){try{window.sidecar.getToken=rt;}catch(_){}}
-})();
-`;
+export const STUDIO_FALLBACK_PRELOAD_JS = `(function(){'use strict';function rt(){try{var q=new URLSearchParams(window.location.search||'').get('token');if(q)return q;}catch(_){}try{var a=window.antigravity;if(a&&typeof a.getSidecarToken==='function'&&a.getSidecarToken!==rt){var t=a.getSidecarToken();if(t)return String(t);}}catch(_){}try{var s=window.sidecar;if(s&&typeof s.getToken==='function'&&s.getToken!==rt){var k=s.getToken();if(k)return String(k);}}catch(_){}return typeof window.__SIDECAR_UI_TOKEN__==='string'?window.__SIDECAR_UI_TOKEN__:'';}var tok=rt();if(typeof window.__SIDECAR_UI_TOKEN__!=='string'||(!window.__SIDECAR_UI_TOKEN__&&tok)){try{window.__SIDECAR_UI_TOKEN__=tok;}catch(_){}}if(!window.antigravity||typeof window.antigravity!=='object'){var ls=new Set(),seq=0;window.addEventListener('message',function(ev){var d=ev&&ev.data;if(d&&typeof d==='object')ls.forEach(function(fn){try{fn(d);}catch(_){}});});window.antigravity={isFallbackSdk:true,postMessage:function(p){try{if(window.parent&&window.parent!==window)window.parent.postMessage(p,'*');}catch(_){}},onMessage:function(fn){if(typeof fn!=='function')return function(){};ls.add(fn);return function(){ls.delete(fn);};},getSidecarToken:rt,requestId:function(){seq=(seq+1)%1000000;return 'studio-'+Date.now()+'-'+seq;}};}else if(typeof window.antigravity.getSidecarToken!=='function'){try{window.antigravity.getSidecarToken=rt;}catch(_){}}if(!window.sidecar||typeof window.sidecar!=='object'){window.sidecar={isFallbackSdk:true,getToken:rt,get uiToken(){return rt();},get token(){return rt();}};}else if(typeof window.sidecar.getToken!=='function'){try{window.sidecar.getToken=rt;}catch(_){}}})();\n`;
 
 const MIME_HTML = 'text/html; charset=utf-8';
 const MIME_CSS = 'text/css; charset=utf-8';
@@ -120,7 +94,28 @@ export const deliverWallpaperHudToEntry = (rpc, entry, executionContextId = unde
 export const deliverWallpaperSceneToEntry = (rpc, entry, executionContextId = undefined) =>
   deliverWallpaperBundleToEntry(rpc, entry, executionContextId, { builder: 'buildWallpaperSceneExpression', flag: 'wallpaperSceneMounted', tag: 'scene' });
 
-const hasSceneSlot = (c) => Boolean(c?.enabled && (c.mediaType === 'scene' || c.slotMediaMeta?.dark?.mediaType === 'scene' || c.slotMediaMeta?.light?.mediaType === 'scene' || c.slots?.dark?.source?.mediaType === 'scene' || c.slots?.light?.source?.mediaType === 'scene'));
+export function isEffectiveSceneSlot(c) {
+  if (!c?.enabled) return false;
+  const eff = c.syncLightDarkSlot ? 'dark' : (c.effectiveSlotKey === 'light' || (!c.effectiveSlotKey && c.activeSlotKey === 'light') ? 'light' : 'dark');
+  const meta = c.slotMediaMeta?.[eff];
+  if (meta && typeof meta.mediaType === 'string') return meta.mediaType === 'scene';
+  const slot = c.slots?.[eff];
+  if (slot) return slot.mediaType === 'scene' || slot.source?.mediaType === 'scene';
+  return c.mediaType === 'scene';
+}
+
+export async function removeWallpaperSceneFromEntry(rpc, entry, ctxId = undefined) {
+  if (!entry) return false;
+  const expr = rpc?.getCdp?.()?.WALLPAPER_SCENE_REMOVE_EXPRESSION || rpc?.channelOrchestrator?.getChannelCleanupExpression?.('wallpaperScene') || '';
+  if (expr && !entry.session?.closed) {
+    const p = { expression: expr, returnByValue: true, awaitPromise: false };
+    if (typeof ctxId === 'number') p.contextId = ctxId;
+    else if (typeof entry.sidebarHostContextId === 'number') p.contextId = entry.sidebarHostContextId;
+    await entry.session.send('Runtime.evaluate', p, 2500).catch(() => {});
+  }
+  entry.wallpaperSceneMounted = false;
+  return true;
+}
 
 const DISPATCH_UI_ALLOWED_COMMANDS = new Set(['toggle-hud', 'open-hud', 'close-hud', 'set-peek', 'toggle-split', 'select-swatch', 'reset-curator']);
 
@@ -211,8 +206,10 @@ export async function broadcastWallpaperConfigToWindows(rpc, latestCfg, { exclud
     if (broadcastCfg.enabled && !other.wallpaperRuntimeMounted) {
       await deliverWallpaperRuntimeToEntry(rpc, other, target.contextId).catch(() => null);
     }
-    if (hasSceneSlot(broadcastCfg) && !other.wallpaperSceneMounted) {
-      await deliverWallpaperSceneToEntry(rpc, other, target.contextId).catch(() => null);
+    if (isEffectiveSceneSlot(broadcastCfg)) {
+      if (!other.wallpaperSceneMounted) await deliverWallpaperSceneToEntry(rpc, other, target.contextId).catch(() => null);
+    } else if (other.wallpaperSceneMounted) {
+      await removeWallpaperSceneFromEntry(rpc, other, target.contextId).catch(() => null);
     }
     const p = { expression: peerExpr, returnByValue: true, awaitPromise: false };
     if (typeof target.contextId === 'number') p.contextId = target.contextId;
@@ -297,9 +294,13 @@ export async function executeWallpaperRpc(rpc, action, actionPayload = {}, { ent
         const mountRes = await deliverWallpaperRuntimeToEntry(rpc, entry, executionContextId).catch(() => null);
         if (mountRes && mountRes.ok !== false) justMountedSelfRuntime = true;
       }
-      if (hasSceneSlot(latestCfg) && entry && !entry.session?.closed && !entry.wallpaperSceneMounted) {
-        const scRes = await deliverWallpaperSceneToEntry(rpc, entry, executionContextId).catch(() => null);
-        if (scRes && scRes.ok !== false) justMountedSelfRuntime = true;
+      if (isEffectiveSceneSlot(latestCfg)) {
+        if (entry && !entry.session?.closed && !entry.wallpaperSceneMounted) {
+          const scRes = await deliverWallpaperSceneToEntry(rpc, entry, executionContextId).catch(() => null);
+          if (scRes && scRes.ok !== false) justMountedSelfRuntime = true;
+        }
+      } else if (entry && entry.wallpaperSceneMounted) {
+        await removeWallpaperSceneFromEntry(rpc, entry, executionContextId).catch(() => null);
       }
       const shouldApplyToSelf = Boolean(broadcastAll || justMountedSelfRuntime);
       await broadcastWallpaperConfigToWindows(rpc, latestCfg, {

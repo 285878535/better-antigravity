@@ -429,6 +429,14 @@ export function createMediaStreamController(ctx) {
     const rawUrl = String(req.url || '');
     if (rawUrl.includes('#') || rawUrl.includes('..') || rawUrl.includes('\\')) return deny(404, 'Not Found');
 
+    const scenePreviewMatch = /^\/wallpaper\/([a-f0-9]{1,128})\/(\d{1,12})\/scene\/(\d{1,20})\/preview$/.exec(rawUrl);
+    if (scenePreviewMatch) {
+      const [, sToken, sRev, sceneId] = scenePreviewMatch;
+      if (!token || !timingSafeStrEqual(sToken, token) || sRev !== String(rev)) return deny(403, 'Forbidden');
+      if (!ctx.isConfigEnabled()) return deny(404, 'No active wallpaper');
+      return serveSteamThumb(req, res, sceneId, { ...baseHeaders, 'Cross-Origin-Resource-Policy': 'cross-origin' });
+    }
+
     const sceneMatch = /^\/wallpaper\/([a-f0-9]{1,128})\/(\d{1,12})\/scene\/(\d{1,20})\/([A-Za-z0-9._-]{1,128})$/.exec(rawUrl);
     if (sceneMatch) {
       const [, sToken, sRev, sceneId, assetName] = sceneMatch;
@@ -621,13 +629,13 @@ export function createMediaStreamController(ctx) {
     }
     const targetPath = resolved && resolved.ok ? (resolved.realPath || resolved.filePath || '') : '';
     if (!targetPath) {
-      return sendRouteError(res, 404, 'Scene asset not found', extraHeaders);
+      return sendRouteError(res, 404, 'Scene asset not found', { ...extraHeaders, 'X-Prism-Scene-Missing': '1' });
     }
     if (path.extname(targetPath).toLowerCase() !== ext) {
       return sendRouteError(res, 403, 'Scene asset extension mismatch', extraHeaders);
     }
     let realCacheRoot;
-    try { realCacheRoot = realpathNativeCleanSync(cacheRoot); } catch { return sendRouteError(res, 404, 'Scene cache root not found', extraHeaders); }
+    try { realCacheRoot = realpathNativeCleanSync(cacheRoot); } catch { return sendRouteError(res, 404, 'Scene cache root not found', { ...extraHeaders, 'X-Prism-Scene-Missing': '1' }); }
     if (!isStrictlyWithinDir(targetPath, realCacheRoot)) return sendRouteError(res, 403, 'Scene asset escapes cache root', extraHeaders);
     if (ext === '.json') return serveSceneJsonReadOnly(req, res, targetPath, realCacheRoot, extraHeaders);
     const sceneHeaders = { ...extraHeaders, 'Cache-Control': 'public, max-age=3600', 'Cross-Origin-Resource-Policy': 'cross-origin' };
@@ -649,6 +657,11 @@ export function createMediaStreamController(ctx) {
     const safeName = String(assetName || '').trim();
     if (!base || !SCENE_ASSET_NAME_RE.test(safeName) || safeName.includes('..')) return '';
     return `${base}/${safeName}`;
+  }
+
+  function buildScenePreviewUrl(sceneId) {
+    const base = buildSceneAssetBaseUrl(sceneId);
+    return base ? `${base}/preview` : '';
   }
 
   function buildMediaUrl() {
@@ -696,6 +709,7 @@ export function createMediaStreamController(ctx) {
     getSlotMediaUrl,
     buildSceneAssetBaseUrl,
     buildSceneAssetUrl,
+    buildScenePreviewUrl,
     getActiveCompanionUrls,
     getSlotCompanionUrls,
     ensureMediaServer,

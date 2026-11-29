@@ -243,46 +243,82 @@ void main(){
 
     let gl = null, glVersion = 0, ctx2d = null, program = null, vao = null, vbo = null, uniforms = null;
     let defaultWhiteTex = null, defaultNormalTex = null, contextLost = false, destroyed = false;
-    const onLost = (ev) => { try { ev?.preventDefault?.(); } catch {} contextLost = true; stopLoop(); };
-    const onRestored = () => { contextLost = false; if (!destroyed && !isSleeping()) scheduleLoop(); };
-
-    if (canvas?.getContext) {
-      try { gl = canvas.getContext('webgl2', WEBGL_CONTEXT_OPTS); if (gl) glVersion = 2; } catch { gl = null; }
-      if (!gl) { try { gl = canvas.getContext('webgl', WEBGL_CONTEXT_OPTS); if (gl) glVersion = 1; } catch { gl = null; } }
-      if (!gl) { try { ctx2d = canvas.getContext('2d'); } catch { ctx2d = null; } }
-      else {
-        try { canvas.addEventListener?.('webglcontextlost', onLost); canvas.addEventListener?.('webglcontextrestored', onRestored); } catch {}
-        program = compileProgram(gl, glVersion === 2 ? VERT_300 : VERT_100, glVersion === 2 ? FRAG_300 : FRAG_100);
-        if (!program) { gl = null; glVersion = 0; }
-        else {
-          vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, 1, 1, 1, 1]), gl.STATIC_DRAW);
-          if (glVersion === 2 && typeof gl.createVertexArray === 'function') { vao = gl.createVertexArray(); gl.bindVertexArray(vao); }
-          const aPos = gl.getAttribLocation(program, 'aPos'), aUv = gl.getAttribLocation(program, 'aUv');
-          if (aPos >= 0) { gl.enableVertexAttribArray(aPos); gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 16, 0); }
-          if (aUv >= 0) { gl.enableVertexAttribArray(aUv); gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 16, 8); }
-          if (vao && typeof gl.bindVertexArray === 'function') gl.bindVertexArray(null);
-          uniforms = {};
-          for (const n of ['uViewport', 'uOrtho', 'uFitContain', 'uOrigin', 'uSize', 'uScale', 'uAngle', 'uParallaxDepth', 'uPointer', 'uYieldShiftX', 'uMainTex', 'uMaskTex', 'uNormalTex', 'uTime', 'uAlpha', 'uBlendMode', 'uShake', 'uWater', 'uScroll', 'uPulse', 'uTintColor']) {
-            uniforms[n] = gl.getUniformLocation(program, n);
-          }
-          defaultWhiteTex = makeSolidTex(gl, 255, 255, 255, 255);
-          defaultNormalTex = makeSolidTex(gl, 128, 128, 255, 255);
-        }
-      }
-    }
-
     let bundle = null, loadToken = 0, sceneKey = '', assetBaseUrl = '', fitContain = false, vibe = 'ambient';
     let paused = false, eco = false, reducedMotion = false, targetNx = 0, targetNy = 0, smoothNx = 0, smoothNy = 0, yieldShiftX = 0;
     let width = Math.max(1, Number(stageEl?.clientWidth) || Number(win?.innerWidth) || 1280);
     let height = Math.max(1, Number(stageEl?.clientHeight) || Number(win?.innerHeight) || 720);
     let dpr = cl(win?.devicePixelRatio, 1, maxDpr, 1), rafId = 0, lastDrawMs = 0, startTimeMs = 0, drawnFrames = 0, particleLayer = null;
+    let initialFrameDrawn = false, fallbackPreviewUrl = '', fallbackActive = false, onAssetMissingCb = typeof opts.onAssetMissing === 'function' ? opts.onAssetMissing : null;
+    let glRestores = 0;
     const loadedTexMap = new Map();
 
     const isSleeping = () => Boolean(destroyed || contextLost || paused || eco || reducedMotion);
     const rafFn = () => win?.requestAnimationFrame || (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null);
     const cancelRafFn = () => win?.cancelAnimationFrame || (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null);
     const nowMs = () => (typeof win?.performance?.now === 'function' ? win.performance.now() : Date.now());
+
+    function initGlResources() {
+      if (!canvas?.getContext || destroyed) return false;
+      program = vao = vbo = uniforms = defaultWhiteTex = defaultNormalTex = null;
+      if (!gl) {
+        try { gl = canvas.getContext('webgl2', WEBGL_CONTEXT_OPTS); if (gl) glVersion = 2; } catch { gl = null; }
+        if (!gl) { try { gl = canvas.getContext('webgl', WEBGL_CONTEXT_OPTS); if (gl) glVersion = 1; } catch { gl = null; } }
+      }
+      if (!gl) return false;
+      program = compileProgram(gl, glVersion === 2 ? VERT_300 : VERT_100, glVersion === 2 ? FRAG_300 : FRAG_100);
+      if (!program) return false;
+      vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, 1, 1, 1, 1]), gl.STATIC_DRAW);
+      if (glVersion === 2 && typeof gl.createVertexArray === 'function') { vao = gl.createVertexArray(); gl.bindVertexArray(vao); }
+      const aPos = gl.getAttribLocation(program, 'aPos'), aUv = gl.getAttribLocation(program, 'aUv');
+      if (aPos >= 0) { gl.enableVertexAttribArray(aPos); gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 16, 0); }
+      if (aUv >= 0) { gl.enableVertexAttribArray(aUv); gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 16, 8); }
+      if (vao && typeof gl.bindVertexArray === 'function') gl.bindVertexArray(null);
+      uniforms = {};
+      for (const n of ['uViewport', 'uOrtho', 'uFitContain', 'uOrigin', 'uSize', 'uScale', 'uAngle', 'uParallaxDepth', 'uPointer', 'uYieldShiftX', 'uMainTex', 'uMaskTex', 'uNormalTex', 'uTime', 'uAlpha', 'uBlendMode', 'uShake', 'uWater', 'uScroll', 'uPulse', 'uTintColor']) {
+        uniforms[n] = gl.getUniformLocation(program, n);
+      }
+      defaultWhiteTex = makeSolidTex(gl, 255, 255, 255, 255);
+      defaultNormalTex = makeSolidTex(gl, 128, 128, 255, 255);
+      if (bundle?.layers) {
+        const up = (img, rep) => { if (!img) return null; const t = gl.createTexture(); if (t && uploadTex(t, img, rep)) return t; if (t) try { gl.deleteTexture(t); } catch {} return null; };
+        for (const l of bundle.layers) {
+          l.tex = l.maskTex = l.normalTex = null;
+          if (l.isVideo && l.videoEl) {
+            l.tex = gl.createTexture();
+            if (l.tex && Number(l.videoEl.readyState) >= 2 && uploadTex(l.tex, l.videoEl, l.fx.scroll[2] > 0.5)) { l.texReady = true; l.videoDirty = false; }
+            else l.videoDirty = true;
+          } else {
+            const t = up(l.imgEl || loadedTexMap.get(l.url), l.fx.scroll[2] > 0.5);
+            if (t) { l.tex = t; l.texReady = true; }
+          }
+          if (l.maskUrl) l.maskTex = up(loadedTexMap.get(l.maskUrl), false);
+          if (l.normalUrl) { l.normalTex = up(loadedTexMap.get(l.normalUrl), true); if (l.normalTex) l.fx.water[3] = 1; }
+        }
+      }
+      return true;
+    }
+
+    const onLost = (ev) => { try { ev?.preventDefault?.(); } catch {} contextLost = true; stopLoop(); };
+    const onRestored = () => {
+      if (destroyed) return;
+      contextLost = false;
+      if (initGlResources()) {
+        glRestores += 1;
+        applySize();
+        if (bundle) { renderFrame(nowMs(), true); initialFrameDrawn = true; }
+        if (!isSleeping()) scheduleLoop();
+      }
+    };
+
+    if (canvas?.getContext) {
+      if (initGlResources()) {
+        try { canvas.addEventListener?.('webglcontextlost', onLost); canvas.addEventListener?.('webglcontextrestored', onRestored); } catch {}
+      } else {
+        gl = null; glVersion = 0;
+        try { ctx2d = canvas.getContext('2d'); } catch { ctx2d = null; }
+      }
+    }
 
     function readYieldShift() {
       const h = doc?.documentElement; if (!h) return 0;
@@ -339,7 +375,19 @@ void main(){
       bundle = null;
     }
 
-    function loadImg(url, tok, repeat, cb) {
+    function drawInitialOrLiveFrame(fromAssetLoad = false) {
+      if (destroyed || contextLost || !bundle) return;
+      if (!isSleeping()) {
+        renderFrame(nowMs(), true);
+        initialFrameDrawn = true;
+      } else if (!initialFrameDrawn || fromAssetLoad) {
+        renderFrame(nowMs(), true);
+        initialFrameDrawn = true;
+        stopLoop();
+      }
+    }
+
+    function loadImg(url, tok, repeat, cb, onErr) {
       const Img = win?.Image || (typeof Image === 'function' ? Image : null);
       if (!url || !Img) return null;
       try {
@@ -350,9 +398,12 @@ void main(){
           let tex = null;
           if (gl && !contextLost) { tex = gl.createTexture(); if (tex && !uploadTex(tex, img, repeat)) { try { gl.deleteTexture(tex); } catch {} tex = null; } }
           cb(img, tex);
-          if (!isSleeping()) renderFrame(nowMs(), true);
+          drawInitialOrLiveFrame(true);
         };
-        img.onerror = () => {};
+        img.onerror = () => {
+          if (destroyed || tok !== loadToken) return;
+          if (typeof onErr === 'function') onErr();
+        };
         img.src = url; return img;
       } catch { return null; }
     }
@@ -375,18 +426,45 @@ void main(){
         if (destroyed || tok !== loadToken) return;
         layer.videoDirty = layer.texReady = true;
         if (!isSleeping()) { try { v.play?.()?.catch?.(() => {}); } catch {} pump(); }
+        drawInitialOrLiveFrame(true);
       });
       v.src = layer.url; layer.videoEl = v;
       if (gl && !contextLost) layer.tex = gl.createTexture();
       if (!isSleeping()) { try { v.play?.()?.catch?.(() => {}); } catch {} pump(); }
     }
 
-    function hydrateBundle(parsed, tok) {
+    function notifyMissingAndFallback(tok, reason, sceneId) {
+      if (destroyed || tok !== loadToken || fallbackActive) return false;
+      fallbackActive = true;
+      const detail = { sceneId: String(sceneId || sceneKey || ''), reason: String(reason || 'asset-404'), previewUrl: fallbackPreviewUrl };
+      try { onAssetMissingCb?.(detail); } catch {}
+      try {
+        const CE = win?.CustomEvent || (typeof CustomEvent === 'function' ? CustomEvent : null);
+        if (CE && typeof win?.dispatchEvent === 'function') win.dispatchEvent(new CE('ag-prism-scene-reextract', { detail }));
+      } catch {}
+      if (!fallbackPreviewUrl || !isSafeUrl(fallbackPreviewUrl)) return false;
+      const fbBundle = normalizeSceneBundle({
+        ortho: { width: 1920, height: 1080 },
+        clearColor: [0.043, 0.043, 0.055],
+        layers: [{ id: 'preview-fallback', asset: fallbackPreviewUrl, origin: [960, 540], size: [1920, 1080], scale: [1, 1], alpha: 1, blending: 'normal', parallaxDepth: [0, 0] }],
+        particles: [],
+      }, '');
+      hydrateBundle(fbBundle, tok, true);
+      return true;
+    }
+
+    function hydrateBundle(parsed, tok, isFallback = false) {
       if (destroyed || tok !== loadToken) return;
-      releaseBundle(); bundle = parsed; startTimeMs = nowMs();
+      releaseBundle(); bundle = parsed; startTimeMs = nowMs(); initialFrameDrawn = false;
       for (const l of bundle.layers) {
         if (l.isVideo) attachVideo(l, tok);
-        else l.imgEl = loadImg(l.url, tok, l.fx.scroll[2] > 0.5, (_i, t) => { l.tex = t; l.texReady = true; });
+        else {
+          l.imgEl = loadImg(
+            l.url, tok, l.fx.scroll[2] > 0.5,
+            (_i, t) => { l.tex = t; l.texReady = true; },
+            isFallback ? null : () => { if (!bundle?.layers?.some((it) => it.texReady)) notifyMissingAndFallback(tok, 'asset-404', sceneKey); }
+          );
+        }
         if (l.maskUrl) loadImg(l.maskUrl, tok, false, (_i, t) => { l.maskTex = t; });
         if (l.normalUrl) loadImg(l.normalUrl, tok, true, (_i, t) => { l.normalTex = t; l.fx.water[3] = t ? 1 : 0; });
       }
@@ -398,6 +476,7 @@ void main(){
         }
       }
       applySize();
+      if (bundle.layers.some((l) => l.texReady)) drawInitialOrLiveFrame();
       if (isSleeping()) stopLoop(); else scheduleLoop();
     }
 
@@ -406,6 +485,10 @@ void main(){
       const tok = ++loadToken;
       sceneKey = String(spec.sceneId || spec.sceneBundleUrl || 'inline');
       assetBaseUrl = String(spec.sceneAssetBaseUrl || '');
+      fallbackActive = false;
+      if (typeof spec.onAssetMissing === 'function') onAssetMissingCb = spec.onAssetMissing;
+      const derivedPreview = assetBaseUrl && isSafeUrl(assetBaseUrl) ? `${assetBaseUrl.replace(/\/+$/, '')}/preview` : '';
+      fallbackPreviewUrl = [spec.previewUrl, spec.fallbackPreviewUrl, derivedPreview, spec.mediaUrl].find((u) => u && isSafeUrl(u)) || '';
       if (spec.fit !== undefined) fitContain = spec.fit === 'contain';
       if (spec.vibe !== undefined) vibe = String(spec.vibe || 'ambient');
       yieldShiftX = spec.yieldShiftX !== undefined ? cl(spec.yieldShiftX, -0.35, 0.35, 0) : readYieldShift();
@@ -415,7 +498,13 @@ void main(){
       try {
         const res = await fFn(bUrl, { credentials: 'omit' });
         if (destroyed || tok !== loadToken) return { ok: false, reason: 'stale' };
-        if (!res?.ok) return { ok: false, reason: `http-${res?.status || 0}` };
+        if (!res?.ok) {
+          if (res?.status === 404) {
+            const usedFallback = notifyMissingAndFallback(tok, 'http-404', spec.sceneId || sceneKey);
+            return { ok: false, fallback: usedFallback ? 'preview' : 'none', reason: 'http-404' };
+          }
+          return { ok: false, reason: `http-${res?.status || 0}` };
+        }
         const json = await res.json();
         if (destroyed || tok !== loadToken) return { ok: false, reason: 'stale' };
         hydrateBundle(normalizeSceneBundle(json, assetBaseUrl), tok);
@@ -561,7 +650,7 @@ void main(){
       loadBundle, resize, syncLifecycle, renderFrame, destroy,
       setPointer(nx, ny) { targetNx = cl(nx, -1, 1, 0); targetNy = cl(ny, -1, 1, 0); },
       getCanvas: () => canvas, getSceneKey: () => sceneKey,
-      getDebugState: () => ({ destroyed, sceneKey, glVersion, mode: glVersion === 2 ? 'webgl2' : glVersion === 1 ? 'webgl1' : (ctx2d ? '2d' : 'noop'), layerCount: bundle?.layers?.length || 0, unsupportedCount: bundle?.unsupportedEffects?.length || 0, sleeping: isSleeping(), rafActive: Boolean(rafId), drawnFrames, particles: particleLayer ? particleLayer.getStats() : null }),
+      getDebugState: () => ({ destroyed, sceneKey, glVersion, mode: glVersion === 2 ? 'webgl2' : glVersion === 1 ? 'webgl1' : (ctx2d ? '2d' : 'noop'), layerCount: bundle?.layers?.length || 0, unsupportedCount: bundle?.unsupportedEffects?.length || 0, sleeping: isSleeping(), rafActive: Boolean(rafId), drawnFrames, initialFrameDrawn, fallbackActive, glRestores, particles: particleLayer ? particleLayer.getStats() : null }),
     };
     activeInstances.add(api);
     return api;
@@ -570,7 +659,7 @@ void main(){
   // 统一集成入口：由 wallpaper-runtime.js 极简调用
   function mountIntoWallpaperRuntime(ctx) {
     if (!isObj(ctx) || !ctx.rt || !ctx.spec || ctx.rt.destroyed || !ctx.rt.stageEl) return null;
-    const { rt, spec, win, doc, curator, dom, livingStage, shouldPauseDynamic, isPerformanceEcoMode, isReducedMotionActive, notify } = ctx;
+    const { rt, spec, win, doc, bridge, curator, dom, livingStage, shouldPauseDynamic, isPerformanceEcoMode, isReducedMotionActive, notify } = ctx;
     const slot = spec.slot || curator?.getActiveSlot?.() || {};
     const key = `scene:${spec.sceneId || ''}:${spec.sceneBundleUrl || spec.mediaUrl || ''}`;
     const life = {
@@ -587,16 +676,26 @@ void main(){
     const stage = createSceneStage({ window: win, document: doc, stageEl: rt.stageEl });
     rt.sceneStageHandle = stage; rt.mediaEl = stage.getCanvas(); rt.mediaTag = 'SCENE'; rt.activeSrc = key; rt.renderMode = 'scene'; rt.lastError = '';
     stage.syncLifecycle(life);
-    void stage.loadBundle({ ...spec, fit: life.fit, vibe: life.vibe });
+    const reextractKey = `${rt.state?.rev || 0}:${spec.sceneId || ''}`;
+    const onAssetMissing = () => {
+      if (rt.destroyed || !spec.sceneId || rt._sceneReextractKey === reextractKey) return;
+      rt._sceneReextractKey = reextractKey;
+      const br = bridge || win?.__agPrismWallpaperBridge;
+      if (br?.isOnline?.()) {
+        try { void br.call?.('select-steam', { workshopId: spec.sceneId, slot: spec.effectiveSlotKey || spec.slotKey, autoEnable: Boolean(rt.state?.enabled) })?.catch?.(() => {}); } catch {}
+      }
+    };
+    void stage.loadBundle({ ...spec, fit: life.fit, vibe: life.vibe, onAssetMissing });
     const Img = win?.Image || (typeof Image === 'function' ? Image : null);
-    if (spec.mediaUrl && Img) {
+    const dnaUrl = spec.mediaUrl || spec.previewUrl;
+    if (dnaUrl && Img) {
       try {
         const img = new Img(); img.crossOrigin = 'anonymous';
         img.onload = () => {
           if (rt.destroyed || rt.sceneStageHandle !== stage) return;
           try { curator?.sampleSourceDna?.(img); dom?.applyCssVars?.({ batch: false, forceSync: true }); livingStage?.syncAmbilightLoop?.(); curator?.broadcastCuratorSync?.(); notify?.(); } catch {}
         };
-        img.src = spec.mediaUrl;
+        img.src = dnaUrl;
       } catch {}
     }
     return stage;

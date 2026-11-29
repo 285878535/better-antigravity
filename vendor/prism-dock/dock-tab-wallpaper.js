@@ -421,10 +421,11 @@
     const favSet = new Set(Array.isArray(cfg.library?.favorites) ? cfg.library.favorites : []);
     const recent = Array.isArray(cfg.library?.recent) ? cfg.library.recent : [];
 
+    const slotPatchMeta = cfg.syncLightDarkSlot ? { slot: effSlot } : { activeSlotKey: effSlot, slot: effSlot };
     const worldCard = (w, tid) => buildCard(ctx, {
       kind: 'builtin', id: w.id, title: tx(ctx, w.tKey, w.fb), grad: w.grad, thumbUrl: buildMasterUrl(wp, cfg, w.id),
       selected: src.kind === 'builtin' && src.builtinId === w.id, fav: favSet.has(`builtin:${w.id}`), testId: tid || '',
-      onSelect: () => void callWp(ctx, 'save-config', { enabled: true, activeSlotKey: effSlot, slot: effSlot, source: { kind: 'builtin', builtinId: w.id } }),
+      onSelect: () => void callWp(ctx, 'save-config', { enabled: true, ...slotPatchMeta, source: { kind: 'builtin', builtinId: w.id } }),
       onFav: () => void callWp(ctx, 'toggle-favorite', { key: `builtin:${w.id}` }),
     }, scrollRoot);
 
@@ -468,9 +469,12 @@
     const applyPath = () => {
       const p = String(pathInp.value || '').trim();
       if (!p) { ctx.toast?.(tx(ctx, 'wpPathPlaceholder', 'Enter a media path first'), 'warn'); return; }
-      void callWp(ctx, 'save-config', { enabled: true, activeSlotKey: effSlot, slot: effSlot, source: { kind: 'local', path: p } });
+      void callWp(ctx, 'save-config', { enabled: true, ...slotPatchMeta, source: { kind: 'local', path: p } });
     };
-    pathInp.addEventListener('keydown', (ev) => { if (ev?.key === 'Enter') { ev.preventDefault?.(); applyPath(); } });
+    pathInp.addEventListener('keydown', (ev) => {
+      if (ev?.isComposing || ev?.keyCode === 229) return;
+      if (ev?.key === 'Enter') { ev.preventDefault?.(); applyPath(); }
+    });
     const applyBtn = mk(ctx, 'button', { type: 'button', class: 'btn-subtle', text: tx(ctx, 'wpApplyPath', 'Apply Path'), 'data-testid': 'prism-wp-apply-path-btn' });
     applyBtn.addEventListener('click', applyPath);
 
@@ -499,6 +503,14 @@
       return b;
     };
 
+    const authSteamBtn = makeSteamBtn('prism-wp-steam-authorize', 'wpSteamAuth', 'Authorize', 'wpAuthorizing', 'Authorizing...', async () => {
+      await callWp(ctx, 'authorize-steam', { path: String(steamInp.value || '').trim() });
+    });
+    steamInp.addEventListener('keydown', (ev) => {
+      if (ev?.isComposing || ev?.keyCode === 229) return;
+      if (ev?.key === 'Enter') { ev.preventDefault?.(); authSteamBtn.click(); }
+    });
+
     const steamKids = [
       steamInp,
       mk(ctx, 'div', { class: 'dock-btn-row' }, [
@@ -509,9 +521,7 @@
           if (!ui.steamCandidates.length) ctx.toast?.(tx(ctx, 'wpSteamEmpty', 'No Steam library found'), 'warn');
           ctx.refresh?.();
         }),
-        makeSteamBtn('prism-wp-steam-authorize', 'wpSteamAuth', 'Authorize', 'wpAuthorizing', 'Authorizing...', async () => {
-          await callWp(ctx, 'authorize-steam', { path: String(steamInp.value || '').trim() });
-        }),
+        authSteamBtn,
         makeSteamBtn('prism-wp-steam-scan', 'wpSteamScan', 'Scan', 'wpScanning', 'Scanning...', async () => {
           await callWp(ctx, 'scan-steam', {});
         }),

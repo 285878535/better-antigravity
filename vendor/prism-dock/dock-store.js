@@ -73,13 +73,23 @@
     return out;
   }
 
+  function cloneMediaPresets(raw, fallback) {
+    if (Array.isArray(raw)) return raw.map((it) => (isObj(it) ? { ...it } : it));
+    if (isObj(raw)) {
+      const out = {};
+      for (const [k, v] of Object.entries(raw)) out[k] = isObj(v) ? { ...v } : v;
+      return out;
+    }
+    return fallback !== undefined ? cloneMediaPresets(fallback, {}) : {};
+  }
+
   function cloneWp(wp) {
     return {
       effectiveSlotKey: wp.effectiveSlotKey,
       activeSlotKey: wp.activeSlotKey,
       syncLightDarkSlot: Boolean(wp.syncLightDarkSlot),
       slots: { dark: cloneSlot(wp.slots?.dark), light: cloneSlot(wp.slots?.light) },
-      mediaPresets: Array.isArray(wp.mediaPresets) ? wp.mediaPresets.map((it) => (isObj(it) ? { ...it } : it)) : [],
+      mediaPresets: cloneMediaPresets(wp.mediaPresets, {}),
       config: isObj(wp.config) ? { ...wp.config } : {},
     };
   }
@@ -112,17 +122,21 @@
     const th0 = isTheme(o.resolvedTheme) ? o.resolvedTheme : (isTheme(ov0) ? ov0 : 'dark');
     const wp0 = isObj(o.wallpaper) ? o.wallpaper : {};
 
+    const sync0 = Boolean(wp0.syncLightDarkSlot);
+    const active0 = normSlot(wp0.activeSlotKey || wp0.effectiveSlotKey, th0);
+    const eff0 = sync0 ? 'dark' : normSlot(wp0.effectiveSlotKey, active0);
+
     const state = {
       config: cfg0,
       themeOverride: ov0,
       resolvedTheme: th0,
       lang: typeof o.lang === 'string' && o.lang ? o.lang : (cfg0.language || 'auto'),
       wallpaper: {
-        effectiveSlotKey: normSlot(wp0.effectiveSlotKey, th0),
-        activeSlotKey: normSlot(wp0.activeSlotKey || wp0.effectiveSlotKey, th0),
-        syncLightDarkSlot: Boolean(wp0.syncLightDarkSlot),
+        effectiveSlotKey: eff0,
+        activeSlotKey: active0,
+        syncLightDarkSlot: sync0,
         slots: { dark: cloneSlot(wp0.slots?.dark), light: cloneSlot(wp0.slots?.light) },
-        mediaPresets: Array.isArray(wp0.mediaPresets) ? [...wp0.mediaPresets] : [],
+        mediaPresets: cloneMediaPresets(wp0.mediaPresets, {}),
         config: isObj(wp0.config) ? { ...wp0.config } : {},
       },
     };
@@ -156,11 +170,18 @@
       const slotsSrc = isObj(wpState.slots) ? wpState.slots : (isObj(src.slots) ? src.slots : null);
       const nextDark = slotsSrc && isObj(slotsSrc.dark) ? { ...state.wallpaper.slots.dark, ...cloneSlot(slotsSrc.dark) } : { ...state.wallpaper.slots.dark };
       const nextLight = slotsSrc && isObj(slotsSrc.light) ? { ...state.wallpaper.slots.light, ...cloneSlot(slotsSrc.light) } : { ...state.wallpaper.slots.light };
-      const nextActive = normSlot(wpState.activeSlotKey || wpState.slotKey || src.activeSlotKey || state.wallpaper.activeSlotKey, state.resolvedTheme);
-      if (isObj(wpState.slotCfg)) Object.assign(nextActive === 'light' ? nextLight : nextDark, cloneSlot(wpState.slotCfg));
-      const nextEff = isTheme(wpState.effectiveSlotKey) ? wpState.effectiveSlotKey : (nextSync ? 'dark' : nextActive);
-      const presetsRaw = Array.isArray(wpState.mediaPresets) ? wpState.mediaPresets : (Array.isArray(src.mediaPresets) ? src.mediaPresets : null);
-      const presets = presetsRaw ? presetsRaw.map((it) => (isObj(it) ? { ...it } : it)) : state.wallpaper.mediaPresets;
+      const incomingActive = isTheme(wpState.activeSlotKey)
+        ? wpState.activeSlotKey
+        : (!nextSync && isTheme(wpState.slotKey)
+          ? wpState.slotKey
+          : (isTheme(src.activeSlotKey) ? src.activeSlotKey : null));
+      const nextActive = normSlot(incomingActive || state.wallpaper.activeSlotKey, state.resolvedTheme);
+      const nextEff = nextSync ? 'dark' : (isTheme(wpState.effectiveSlotKey) ? wpState.effectiveSlotKey : nextActive);
+      if (isObj(wpState.slotCfg)) Object.assign(nextEff === 'light' ? nextLight : nextDark, cloneSlot(wpState.slotCfg));
+      const presetsRaw = (Array.isArray(wpState.mediaPresets) || isObj(wpState.mediaPresets))
+        ? wpState.mediaPresets
+        : ((Array.isArray(src.mediaPresets) || isObj(src.mediaPresets)) ? src.mediaPresets : null);
+      const presets = presetsRaw !== null ? cloneMediaPresets(presetsRaw) : cloneMediaPresets(state.wallpaper.mediaPresets, {});
 
       const mergedCfg = { ...state.wallpaper.config };
       for (const [k, v] of Object.entries(src)) {
@@ -240,10 +261,12 @@
       if (typeof key !== 'string' || !key) return Promise.resolve(null);
       if (key.startsWith('wp.')) {
         const sub = key.slice(3);
-        const sk = state.wallpaper.syncLightDarkSlot ? 'dark' : normSlot(state.wallpaper.effectiveSlotKey, state.resolvedTheme);
+        const isSynced = Boolean(state.wallpaper.syncLightDarkSlot);
+        const sk = isSynced ? 'dark' : normSlot(state.wallpaper.effectiveSlotKey, state.resolvedTheme);
         const p = sub === 'opacity' ? { opacity: val, exposure: val } : { [sub]: val };
         applyWallpaper({ slots: { [sk]: p }, config: p }, false);
-        if (isFn(ctx?.callWallpaper)) return Promise.resolve(ctx.callWallpaper('save-config', { activeSlotKey: sk, slot: sk, ...p }));
+        const savePayload = isSynced ? { slot: sk, ...p } : { activeSlotKey: sk, slot: sk, ...p };
+        if (isFn(ctx?.callWallpaper)) return Promise.resolve(ctx.callWallpaper('save-config', savePayload));
         return Promise.resolve({ ok: true });
       }
       state.config[key] = val;

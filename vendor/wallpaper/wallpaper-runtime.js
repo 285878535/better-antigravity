@@ -33,7 +33,7 @@
   const VIDEO_LOAD_TIMEOUT_MS = 6500;
   const NOOP_ADMIRE = Object.freeze({
     setAdmire: () => false, triggerMicroRefract: () => false, onDocDblClick: () => {},
-    onDocPointerDown: () => {}, handleKeyDown: () => false, handleKeyUp: () => {}, cleanup: () => {},
+    onDocPointerDown: () => {}, handleWindowBlur: () => {}, handleKeyDown: () => false, handleKeyUp: () => {}, cleanup: () => {},
   });
 
   function createWallpaperRuntime(opts = {}) {
@@ -130,58 +130,42 @@
       const want = Boolean(active) && rt.state.enabled && !isBrowserHoleActive();
       if (rt.peekActive === want) return rt.peekActive;
       rt.peekActive = want;
-      const html = doc.documentElement;
-      if (html) {
-        if (want) html.setAttribute(C.WALLPAPER_PEEK_ATTR, '1');
-        else html.removeAttribute(C.WALLPAPER_PEEK_ATTR);
-      }
+      const h = doc.documentElement;
+      if (h) want ? h.setAttribute(C.WALLPAPER_PEEK_ATTR, '1') : h.removeAttribute(C.WALLPAPER_PEEK_ATTR);
       notify();
       return rt.peekActive;
     }
 
     const admireCtl = admireMod?.createAdmireController
       ? admireMod.createAdmireController({
-          win, doc, rt, alive, clearT, notify,
-          isBrowserHoleActive, isReducedMotionActive, isPerformanceEcoMode, isEditableTarget,
-          admireAttr: C.WALLPAPER_ADMIRE_ATTR || 'data-ag-wp-admire',
-          refractAttr: C.WALLPAPER_REFRACT_ATTR || 'data-ag-wp-refract',
+          win, doc, rt, alive, clearT, notify, isBrowserHoleActive, isReducedMotionActive, isPerformanceEcoMode, isEditableTarget,
+          admireAttr: C.WALLPAPER_ADMIRE_ATTR || 'data-ag-wp-admire', refractAttr: C.WALLPAPER_REFRACT_ATTR || 'data-ag-wp-refract',
         })
       : NOOP_ADMIRE;
     const { setAdmire, triggerMicroRefract } = admireCtl;
 
-    const helperCtx = {
-      win, doc, bridge, rt, notify, getProceduralMod,
-      isBrowserHoleActive, shouldPauseDynamic, refreshLayout, styleId: C.WALLPAPER_STYLE_ID,
-    };
+    const helperCtx = { win, doc, bridge, rt, notify, getProceduralMod, isBrowserHoleActive, shouldPauseDynamic, refreshLayout, styleId: C.WALLPAPER_STYLE_ID };
     const curator = createCuratorHelpers(helperCtx);
     rt.curator = curator;
-
     const syncCurator = (force) => (isInThemeTransition() ? (schedulePostTransitionSync(400), 0) : curator.broadcastCuratorSync(force));
+    const sharedCtrl = { win, doc, markNoTrOwned, isBrowserHoleActive, isDestroyed: () => rt.destroyed, isEnabled: () => Boolean(rt.state.enabled), getActiveSlot: curator.getActiveSlot, getLayoutMetrics: () => rt.layoutMetrics };
 
     const livingStage = createLivingStageController({
-      win, doc, markNoTrOwned, isBrowserHoleActive, shouldPauseDynamic,
-      isDestroyed: () => rt.destroyed, isEnabled: () => Boolean(rt.state.enabled),
-      getActiveSlot: curator.getActiveSlot, getThemeProfile: curator.getThemeProfile,
-      getLayoutMetrics: () => rt.layoutMetrics, getMediaEl: () => rt.mediaEl, getMediaTag: () => rt.mediaTag,
-      getRenderMode: () => rt.renderMode, isPeekOrSplitActive: () => rt.peekActive || rt.splitActive,
-      readAgentSignals: curator.readAgentSignals, onReapplyVars: () => rt.dom.applyCssVars({ batch: true }),
-      onCuratorSync: () => syncCurator(),
+      ...sharedCtrl, shouldPauseDynamic, getThemeProfile: curator.getThemeProfile,
+      getMediaEl: () => rt.mediaEl, getMediaTag: () => rt.mediaTag, getRenderMode: () => rt.renderMode,
+      isPeekOrSplitActive: () => rt.peekActive || rt.splitActive, readAgentSignals: curator.readAgentSignals,
+      onReapplyVars: () => rt.dom.applyCssVars({ batch: true }), onCuratorSync: () => syncCurator(),
       onActChange: (act) => { rt.stageBridge?.setTheaterAct?.(act); },
       onCompletionRipple: (ms) => { rt.stageBridge?.triggerCompletionRipple?.(ms); rt.procEngine?.triggerRipple?.(ms); },
     });
     rt.livingStage = livingStage;
 
     const homePlaque = createHomePlaqueController({
-      win, doc, markNoTrOwned, isBrowserHoleActive,
-      isDestroyed: () => rt.destroyed, isEnabled: () => Boolean(rt.state.enabled),
-      getStateRef: () => rt.state, getActiveSlotKey: curator.getActiveSlotKey,
-      getActiveSlot: curator.getActiveSlot, getThemeProfile: curator.getThemeProfile,
-      getDnaData: () => rt.dnaData, getLayoutMetrics: () => rt.layoutMetrics,
-      onSelectSwatch: (idx, persist) => curator.selectSwatch(idx, persist),
-      onSetPeek: (active) => setPeek(active),
+      ...sharedCtrl, getStateRef: () => rt.state, getActiveSlotKey: curator.getActiveSlotKey,
+      getThemeProfile: curator.getThemeProfile, getDnaData: () => rt.dnaData,
+      onSelectSwatch: (idx, persist) => curator.selectSwatch(idx, persist), onSetPeek: setPeek,
       onDismissPersist: (slotKey) => {
-        rt.stageBridge?.clearDepthSandwich?.(false, 'plaque-dismissed');
-        syncCurator(); notify();
+        rt.stageBridge?.clearDepthSandwich?.(false, 'plaque-dismissed'); syncCurator(); notify();
         if (bridge.isOnline()) void bridge.saveConfig({ slot: slotKey, advanced: { homePlaque: false } }).catch?.(() => {});
       },
     });
@@ -189,15 +173,11 @@
 
     if (stageBridgeMod?.createStageBridgeController) {
       rt.stageBridge = stageBridgeMod.createStageBridgeController({
-        win, doc, markNoTrOwned, isBrowserHoleActive, shouldPauseDynamic,
-        isDestroyed: () => rt.destroyed, isEnabled: () => Boolean(rt.state.enabled),
-        getStateRef: () => rt.state, getActiveSlot: curator.getActiveSlot,
-        getDnaData: () => rt.dnaData, getLayoutMetrics: () => rt.layoutMetrics,
+        ...sharedCtrl, shouldPauseDynamic, getStateRef: () => rt.state, getDnaData: () => rt.dnaData,
         getStageEl: () => rt.stageEl, getHomePlaque: () => rt.homePlaque,
         onMasterDnaReady: (imgEl) => {
           if (!alive()) return;
-          curator.sampleSourceDna(imgEl); dom.applyCssVars({ batch: false }); dom.syncProceduralState(false);
-          syncCurator(); notify();
+          curator.sampleSourceDna(imgEl); dom.applyCssVars({ batch: false }); dom.syncProceduralState(false); syncCurator(); notify();
         },
         onDepthStateChanged: () => { if (alive()) syncCurator(); },
       });
@@ -210,13 +190,13 @@
 
     const onVisibilityChange = () => {
       if (rt.destroyed) return;
-      if (doc.hidden) { setPeek(false); livingStage.stopAmbilight(false); }
+      if (doc.hidden) { setPeek(false); admireCtl.handleWindowBlur?.(); livingStage.stopAmbilight(false); }
       syncPlayback();
     };
     const onWindowBlur = () => {
       if (rt.destroyed) return;
-      if (isActiveSidecarIframe()) { rt.winBlurred = false; syncPlayback(); return; }
-      rt.winBlurred = true; setPeek(false); livingStage.stopAmbilight(false); syncPlayback();
+      if (isActiveSidecarIframe()) { rt.winBlurred = false; admireCtl.handleWindowBlur?.(); syncPlayback(); return; }
+      rt.winBlurred = true; setPeek(false); admireCtl.handleWindowBlur?.(); livingStage.stopAmbilight(false); syncPlayback();
     };
     const onWindowFocus = () => { if (!rt.destroyed) { rt.winBlurred = false; syncPlayback(); scheduleLayoutRefresh(40); } };
     const onWindowResize = () => { if (alive()) { scheduleLayoutRefresh(48); rt.stageBridge?.resize?.(); rt.sceneStageHandle?.resize?.(); dom.syncProceduralState(true); } };
@@ -302,27 +282,16 @@
     };
 
     const DOC_EVENTS = [
-      ['visibilitychange', onVisibilityChange],
-      ['pointerdown', onDocPointerDown, { passive: true }],
-      ['pointermove', onDocPointerMove, { passive: true }],
-      ['dblclick', onDocDblClick],
-      ['wheel', onDocWheel, { passive: true }],
-      ['focusin', onDocFocusIn, { passive: true }],
-      ['keydown', onKeyDown],
-      ['keyup', onKeyUp],
-      ['ag-prism-rm-change', onPerfOrRmChange],
-      ['ag-prism-perf-mode-change', onPerfOrRmChange],
+      ['visibilitychange', onVisibilityChange], ['pointerdown', onDocPointerDown, { passive: true }],
+      ['pointermove', onDocPointerMove, { passive: true }], ['dblclick', onDocDblClick],
+      ['wheel', onDocWheel, { passive: true }], ['focusin', onDocFocusIn, { passive: true }],
+      ['keydown', onKeyDown], ['keyup', onKeyUp],
+      ['ag-prism-rm-change', onPerfOrRmChange], ['ag-prism-perf-mode-change', onPerfOrRmChange],
     ];
     const WIN_EVENTS = [
-      ['blur', onWindowBlur],
-      ['focus', onWindowFocus],
-      ['resize', onWindowResize, { passive: true }],
-      ['popstate', onRouteChange],
-      ['hashchange', onRouteChange],
-      ['message', onWindowMessage],
-      ['ag-prism-rm-change', onPerfOrRmChange],
-      ['ag-prism-perf-mode-change', onPerfOrRmChange],
-      ['ag-prism-theme-switch', onThemeSwitch],
+      ['blur', onWindowBlur], ['focus', onWindowFocus], ['resize', onWindowResize, { passive: true }],
+      ['popstate', onRouteChange], ['hashchange', onRouteChange], ['message', onWindowMessage],
+      ['ag-prism-rm-change', onPerfOrRmChange], ['ag-prism-perf-mode-change', onPerfOrRmChange], ['ag-prism-theme-switch', onThemeSwitch],
     ];
 
     function bindObserversAndListeners() {
@@ -341,55 +310,38 @@
       }
       const MO = win.MutationObserver || (typeof MutationObserver === 'function' ? MutationObserver : null);
       if (typeof MO !== 'function') return;
-      if (doc.documentElement) {
-        rt.htmlObserver = new MO((records) => {
-          if (rt.destroyed) return;
-          let thChg = false, palChg = false, lpChg = false;
-          for (let i = 0; i < records.length; i++) {
-            const attr = records[i]?.attributeName;
-            if (attr === 'data-ag-cs-win-blur') {
-              rt.winBlurred = doc.documentElement.getAttribute('data-ag-cs-win-blur') === '1' && !isActiveSidecarIframe();
-              if (rt.winBlurred) setPeek(false);
-            } else if (attr === 'data-ag-cs-theme') thChg = true;
-            else if (attr === 'data-ag-cs-palette' || attr === 'data-ag-cs-light-preset' || attr === 'data-ag-cs-accent') palChg = true;
-            else if (attr === 'data-ag-prism-mode' || attr === 'data-ag-cs-sidebar-collapsed' || attr === 'data-ag-cs-lang' || attr === 'data-ag-cs-perf-mode' || attr === 'data-ag-cs-ignore-rm') lpChg = true;
+      const obs = (el, attrs, fn) => { if (!el) return null; const m = new MO(fn); try { m.observe(el, { attributes: true, attributeFilter: attrs }); } catch {} return m; };
+      rt.htmlObserver = obs(doc.documentElement, 'data-ag-cs-win-blur data-ag-prism-mode data-ag-cs-motion data-ag-cs-theme data-ag-cs-palette data-ag-cs-light-preset data-ag-cs-accent data-ag-pp-open data-ag-cs-sidebar-collapsed data-ag-cs-perf-mode data-ag-cs-ignore-rm data-ag-cs-lang'.split(' '), (records) => {
+        if (rt.destroyed) return;
+        let thChg = false, palChg = false, lpChg = false;
+        for (let i = 0; i < records.length; i++) {
+          const a = records[i]?.attributeName;
+          if (a === 'data-ag-cs-win-blur') {
+            rt.winBlurred = doc.documentElement.getAttribute('data-ag-cs-win-blur') === '1' && !isActiveSidecarIframe();
+            if (rt.winBlurred) { setPeek(false); admireCtl.handleWindowBlur?.(); }
+          } else if (a === 'data-ag-cs-theme') thChg = true;
+          else if (a === 'data-ag-cs-palette' || a === 'data-ag-cs-light-preset' || a === 'data-ag-cs-accent') palChg = true;
+          else if (a === 'data-ag-prism-mode' || a === 'data-ag-cs-sidebar-collapsed' || a === 'data-ag-cs-lang' || a === 'data-ag-cs-perf-mode' || a === 'data-ag-cs-ignore-rm') lpChg = true;
+        }
+        const curTh = doc.documentElement.getAttribute('data-ag-cs-theme') || '';
+        const skipDup = thChg && !palChg && curTh === rt.lastThemeSwitchTheme && (Date.now() - rt.lastThemeSwitchAt) < 80;
+        if ((thChg || palChg) && !skipDup && rt.state.enabled) renderMedia();
+        else {
+          if (lpChg && rt.state.enabled) {
+            if (isInThemeTransition()) { dom.applyCssVars({ batch: false }); schedulePostTransitionSync(400); }
+            else { refreshLayout(); dom.applyCssVars(); }
           }
-          const curTh = doc.documentElement.getAttribute('data-ag-cs-theme') || '';
-          const skipDup = thChg && !palChg && curTh === rt.lastThemeSwitchTheme && (Date.now() - rt.lastThemeSwitchAt) < 80;
-          if ((thChg || palChg) && !skipDup && rt.state.enabled) renderMedia();
-          else {
-            if (lpChg && rt.state.enabled) {
-              if (isInThemeTransition()) { dom.applyCssVars({ batch: false }); schedulePostTransitionSync(400); }
-              else { refreshLayout(); dom.applyCssVars(); }
-            }
-            syncPlayback();
-          }
-        });
-        try {
-          rt.htmlObserver.observe(doc.documentElement, {
-            attributes: true,
-            attributeFilter: 'data-ag-cs-win-blur data-ag-prism-mode data-ag-cs-motion data-ag-cs-theme data-ag-cs-palette data-ag-cs-light-preset data-ag-cs-accent data-ag-pp-open data-ag-cs-sidebar-collapsed data-ag-cs-perf-mode data-ag-cs-ignore-rm data-ag-cs-lang'.split(' '),
-          });
-        } catch {}
-      }
+          syncPlayback();
+        }
+      });
       const syncDockObserver = () => {
         if (rt.dockObserver || rt.destroyed) return;
-        const host = doc.querySelector?.('[data-testid="ag-prism-dock-host"]');
-        if (!host) return;
-        rt.dockObserver = new MO(() => { if (alive()) { dom.syncDockOpenAttr?.(); dom.applyCssVars({ batch: true }); } });
-        try { rt.dockObserver.observe(host, { attributes: true, attributeFilter: ['data-dock-open'] }); } catch {}
+        rt.dockObserver = obs(doc.querySelector?.('[data-testid="ag-prism-dock-host"]'), ['data-dock-open'], () => { if (alive()) { dom.syncDockOpenAttr?.(); dom.applyCssVars({ batch: true }); } });
       };
-      if (doc.body) {
-        rt.bodyObserver = new MO(() => { if (!rt.destroyed) { syncDockObserver(); dom.syncHoleAvoidance(); syncPlayback(); } });
-        try { rt.bodyObserver.observe(doc.body, { attributes: true, attributeFilter: ['data-has-browser-hole', 'data-has-drawer-browser-hole'] }); } catch {}
-      }
+      rt.bodyObserver = obs(doc.body, ['data-has-browser-hole', 'data-has-drawer-browser-hole'], () => { if (!rt.destroyed) { syncDockObserver(); dom.syncHoleAvoidance(); syncPlayback(); } });
       syncDockObserver();
       try {
-        const auraEl = doc.querySelector?.('[data-aura-phase]');
-        if (auraEl) {
-          rt.auraObserver = new MO(() => { if (alive()) { livingStage.syncAgentBreathing(shouldPauseDynamic() ? null : curator.readAgentSignals()); dom.syncProceduralState(false); } });
-          rt.auraObserver.observe(auraEl, { attributes: true, attributeFilter: ['data-aura-phase'] });
-        }
+        rt.auraObserver = obs(doc.querySelector?.('[data-aura-phase]'), ['data-aura-phase'], () => { if (alive()) { livingStage.syncAgentBreathing(shouldPauseDynamic() ? null : curator.readAgentSignals()); dom.syncProceduralState(false); } });
       } catch {}
     }
 
@@ -431,7 +383,7 @@
       if (spec.mediaType === 'scene') {
         const sc = win.__agPrismSceneStage || G.__agPrismSceneStage;
         if (sc?.mountIntoWallpaperRuntime) {
-          sc.mountIntoWallpaperRuntime({ rt, spec, win, doc, curator, dom, livingStage, shouldPauseDynamic, isPerformanceEcoMode, isReducedMotionActive, notify });
+          sc.mountIntoWallpaperRuntime({ rt, spec, win, doc, bridge, curator, dom, livingStage, shouldPauseDynamic, isPerformanceEcoMode, isReducedMotionActive, notify });
           dom.applyCssVars({ batch: false, forceSync: true }); dom.syncHoleAvoidance(); syncPlayback();
           if (inTransition) schedulePostTransitionSync(400); else curator.broadcastCuratorSync();
           return notify();

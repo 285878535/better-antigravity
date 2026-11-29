@@ -395,12 +395,14 @@ export function createWallpaperService(opts = {}) {
       const base = { mediaType: m.mediaType, mimeType: m.mimeType, size: m.size, companionFgUrl: comp.companionFgUrl, companionDepthUrl: comp.companionDepthUrl };
       if (m.mediaType === 'scene' && m.sceneId) {
         const thumbUrl = `/api/wallpaper/media/steam-thumb/${encodeURIComponent(m.sceneId)}`;
+        const previewUrl = streamCtrl.buildScenePreviewUrl(m.sceneId) || thumbUrl;
         return {
           ...base,
           sceneId: m.sceneId,
           sceneBundleUrl: streamCtrl.buildSceneAssetUrl(m.sceneId, 'bundle.json'),
           sceneAssetBaseUrl: streamCtrl.buildSceneAssetBaseUrl(m.sceneId),
-          primaryImageUrl: m.isScenePkgFallback ? thumbUrl : (slotUrl || thumbUrl),
+          previewUrl,
+          primaryImageUrl: m.isScenePkgFallback ? previewUrl : (slotUrl || previewUrl),
         };
       }
       return base;
@@ -764,6 +766,19 @@ export function createWallpaperService(opts = {}) {
     return { ok: true, root: scanned.root, items: scanned.items, stats: scanned.stats };
   }
 
+  function collectProtectedSceneIds(extraId = '') {
+    const out = new Set();
+    if (extraId && WORKSHOP_ID_RE.test(String(extraId).trim())) out.add(String(extraId).trim());
+    for (const key of ['dark', 'light']) {
+      const src = config.slots?.[key]?.source;
+      if (src?.kind === 'steam' && src?.mediaType === 'scene') {
+        const sid = String(src.sceneId || src.steamId || '').trim();
+        if (WORKSHOP_ID_RE.test(sid)) out.add(sid);
+      }
+    }
+    return out;
+  }
+
   function selectSteamItem(payload = {}) {
     return enqueueWrite(async () => {
       const idStr = String(payload.workshopId || payload.steamId || payload.id || '').trim();
@@ -781,7 +796,12 @@ export function createWallpaperService(opts = {}) {
       if (info.type === 'scene' && info.scenePkg) {
         let prep;
         try {
-          prep = await prepareSceneBundle({ workshopId: idStr, itemDir: info.itemRealDir, cacheDir: sceneCacheRoot });
+          prep = await prepareSceneBundle({
+            workshopId: idStr,
+            itemDir: info.itemRealDir,
+            cacheDir: sceneCacheRoot,
+            protectedIds: collectProtectedSceneIds(idStr),
+          });
         } catch (err) {
           return { ok: false, code: 'scene-prepare-failed', error: String(err?.message || 'Failed to prepare Steam scene'), config: getConfigSync() };
         }
