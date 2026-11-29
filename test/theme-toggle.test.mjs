@@ -12,6 +12,8 @@ const { createThemeToggleController } = require(path.join(ROOT, 'src', 'runtime'
 
 function makeControllerHarness({
   initialOverride = 'auto',
+  initialClass = 'theme-dark',
+  isD = () => false,
   computedVars = {},
   electronNative = null,
   titlebarRect = { height: 30 },
@@ -36,8 +38,8 @@ function makeControllerHarness({
       return on;
     },
   };
-  doc.body.className = 'theme-dark';
-  doc.body.appendChild(inner);
+  doc.body.className = initialClass;
+  if (initialClass.includes('dark')) doc.body.appendChild(inner);
 
   const origCreate = doc.createElement.bind(doc);
   doc.createElement = (tag) => {
@@ -74,7 +76,7 @@ function makeControllerHarness({
     gC: () => cfg,
     sO: (v) => { cfg.themeOverride = v; },
     gL: () => cfg.language,
-    isD: () => false,
+    isD,
     mR: () => true,
     aR: () => {},
     eO: () => {},
@@ -182,6 +184,25 @@ test('2. syncOverlay() normalizes hex/rgb/fallback colors, deduplicates IPC, and
   });
   customHarness.ctl.syncOverlay(true);
   assert.equal(skippedCalls.length, 0, 'customWindowControls === true must skip setTitleBarOverlay');
+
+  // 7) Destroyed / post-dispose force=true restores host overlay while unforced sync stays gated
+  const destroyCalls = [];
+  let destroyed = false;
+  const destroyHarness = makeControllerHarness({
+    initialClass: 'theme-light',
+    computedVars: { '--sidebar': '#E8EEF6', '--secondary-foreground': '#18181B' },
+    isD: () => destroyed,
+    electronNative: {
+      setTitleBarOverlay(opts) { destroyCalls.push(opts); },
+    },
+  });
+  destroyHarness.ctl.dom('dark', destroyHarness.doc.documentElement);
+  destroyed = true;
+  destroyHarness.ctl.dispose();
+  destroyHarness.ctl.syncOverlay(true);
+  assert.equal(destroyCalls.length, 0, 'unforced syncOverlay must remain skipped after destroyed=true');
+  destroyHarness.ctl.syncOverlay(null, true);
+  assert.deepEqual(destroyCalls, [{ color: '#E8EEF6', symbolColor: '#18181B' }], 'force=true after dispose() must restore host overlay from restored DOM/theme');
 });
 
 test('3. style.css removes blue dot pseudo-element and aligns #ag-prism-theme-toggle, while dock-shell hosts ag-prism-dock-trigger CSS', () => {

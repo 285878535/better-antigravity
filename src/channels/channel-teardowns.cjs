@@ -597,6 +597,7 @@ const PROJECT_PARTITIONS_REMOVE_EXPRESSION = `(() => {
 const PRISM_DOCK_REMOVE_EXPRESSION = `(() => {
   try { (window.__agPrismDock || globalThis.__agPrismDock)?.destroy?.(); } catch {}
   try { (window.__agPrismDockBridge || globalThis.__agPrismDockBridge)?.dispose?.(); } catch {}
+  try { document.getElementById?.('ag-prism-dock-trigger-css')?.remove?.(); } catch {}
   try { document.querySelectorAll?.('[data-testid="ag-prism-dock-trigger"], [data-testid="ag-prism-dock-host"]')?.forEach?.((n) => n.remove()); } catch {}
   try {
     const portal = document.getElementById?.('ag-prism-overlay-portal');

@@ -594,6 +594,10 @@ test('moat-3-dual-palette-and-surfaces: Vibrant+Muted, light Tone 96-99, monochr
   );
   assert.equal(overviewBeforeDark, true, 'Dark overview glass must target [data-ag-cs-overview-shell="1"]::before');
   assert.equal(overviewBeforeLight, true, 'Light overview glass must target [data-ag-cs-overview-shell="1"]::before');
+  const baseOverviewBefore = WALLPAPER_CSS.split('\n').filter(
+    (r) => /\[data-ag-cs-overview-shell="1"\][^{]*::before/.test(r) && r.includes('content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;')
+  );
+  assert.ok(baseOverviewBefore.length >= 4, 'Both optics-css base & adaptive surfaces ::before rules must define full positioned pseudo-element geometry for palette=host & adaptiveTint=false');
 
   // Adaptive CSS vars + sidebar beam pseudo-elements (zero duplicate inset stripe) + running row & 300Hz GPU spinners
   for (const tok of [

@@ -31,12 +31,11 @@
     const clHas = (e, c) => Boolean(e?.classList?.contains?.(c));
     const sp = (e, k, v) => e?.style?.setProperty?.(k, v);
     const gp = (e, k) => e?.style?.getPropertyValue?.(k) || '';
-    const sa = (e, k, v) => e?.setAttribute?.(k, String(v));
 
     let sn = null, gn = 0, pd = null, gT = 0, tT = 0, lp = 0, ld = 0, bt = null, idEl = null, idHad = false, ovKey = '';
     const ov = () => gC().themeOverride || 'auto';
     const rdC = (e) => TC.filter((c) => clHas(e, c));
-    const hd = (a, b) => (a.length ? !a.some((c) => c.includes('l')) : b.length ? !b.some((c) => c.includes('l')) : true);
+    const hd = (a, b) => !(a.length ? a : b).some((c) => c.includes('l'));
     const dk = () => (ov() === 'auto' ? hd(rdC(D.body), rdC(de())) : ov() === 'dark');
     const tx = () => (TI[gL()] || TI.en).split('|');
 
@@ -82,16 +81,17 @@
       return m?.[2] && !(m[3] <= 0) ? '#' + ((1 << 24) | (+m[0] << 16) | (+m[1] << 8) | +m[2]).toString(16).slice(1) : '';
     };
 
-    const syncOverlay = (d = dk()) => {
-      const en = !isD() && W?.electronNative;
+    const syncOverlay = (d = dk(), force) => {
+      const en = (force || !isD()) && W?.electronNative;
       if (!en?.setTitleBarOverlay || en.customWindowControls === true) return;
+      const dark = d == null ? hd(rdC(D.body), rdC(de())) : !!d;
       let bg = '', fg = '';
       try {
         const cs = W.getComputedStyle?.(de());
         if (cs) { bg = toHex(cs.getPropertyValue('--sidebar')); fg = toHex(cs.getPropertyValue('--secondary-foreground')); }
       } catch {}
-      const color = bg || (d ? '#09090B' : '#E8EEF6'), symbolColor = fg || (d ? '#FAFAFA' : '#18181B');
-      const k = `${color}|${symbolColor}`;
+      const color = bg || (dark ? '#09090B' : '#E8EEF6'), symbolColor = fg || (dark ? '#FAFAFA' : '#18181B');
+      const k = color + symbolColor;
       if (k === ovKey) return;
       try { en.setTitleBarOverlay({ color, symbolColor }); ovKey = k; } catch {}
     };
@@ -110,7 +110,7 @@
         if (!t) {
           t = D.createElement('div');
           t.className = 'ag-cs-ctx-toast ag-prism-theme-toast';
-          sa(t, 'data-ag-owned', 1);
+          sA(t, 'data-ag-owned', 1);
           (D.body || de())?.appendChild?.(t);
         }
         t.textContent = tx()[2];
@@ -198,7 +198,7 @@
         const b = D.createElement('button');
         const mk = (t, a) => {
           const n = D.createElementNS('http://www.w3.org/2000/svg', t);
-          for (const k in a) sa(n, k, a[k]);
+          for (const k in a) sA(n, k, a[k]);
           return n;
         };
         const s = mk('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' });
@@ -206,7 +206,7 @@
         const au = () => { tg('auto'); tst(); };
         b.id = 'ag-prism-theme-toggle';
         b.type = 'button';
-        sa(b, 'data-ag-owned', 1);
+        sA(b, 'data-ag-owned', 1);
         s.append(
           mk('path', { class: 'ag-th-moon', d: 'M13 10A5.4 5.4 0 0 1 6 3a5.6 5.6 0 1 0 7 7z' }),
           mk('path', { class: 'ag-th-sun', d: 'M11 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0M8 2v2m0 8v2M2 8h2m8 0h2M4 4l1 1m6 6 1 1m0-8-1 1M5 11l-1 1' })
