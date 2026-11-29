@@ -9,8 +9,66 @@ const { reconcileConfigAliases } = require('../config/schema.cjs');
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
 const { minifyCss, packCssJsExpr } = require('../compiler/css-pack.cjs');
 const { packTextJsExpr } = require('../compiler/js-serializer.cjs');
+const { minifyEmbeddedGlslTemplates } = require('../compiler/part-preprocess.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
+
+const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..', '..');
+const MASCOT_STAGE_BUNDLE_CACHE = new Map();
+
+// 星辰像素酒馆按需舞台包独立编译（禁止合入 Ch20 buildPrismDockExpression，保持关闭态 0 B）
+function buildMascotStageBundleExpression(opts = null) {
+  const o = opts && typeof opts === 'object' ? opts : {};
+  let baseDir = typeof o.rootDir === 'string' && o.rootDir.trim() ? path.resolve(o.rootDir.trim()) : DEFAULT_ROOT_DIR;
+  let atlasPath = path.join(baseDir, 'vendor', 'clawd-mascot', 'tavern-atlas-data.js');
+  let stageGlPath = path.join(baseDir, 'vendor', 'clawd-mascot', 'octopath-stage-webgl.js');
+  let panelPath = path.join(baseDir, 'vendor', 'prism-dock', 'dock-mascot-stage.js');
+  if (!fs.existsSync(stageGlPath) && !o.strictRoot && baseDir !== DEFAULT_ROOT_DIR) {
+    baseDir = DEFAULT_ROOT_DIR;
+    atlasPath = path.join(baseDir, 'vendor', 'clawd-mascot', 'tavern-atlas-data.js');
+    stageGlPath = path.join(baseDir, 'vendor', 'clawd-mascot', 'octopath-stage-webgl.js');
+    panelPath = path.join(baseDir, 'vendor', 'prism-dock', 'dock-mascot-stage.js');
+  }
+  if (!fs.existsSync(stageGlPath)) return '';
+
+  const hasAtlas = fs.existsSync(atlasPath);
+  const hasPanel = fs.existsSync(panelPath);
+  const sig = `${hasAtlas ? getFileSig(atlasPath) : '0'}|${getFileSig(stageGlPath)}|${hasPanel ? getFileSig(panelPath) : '0'}`;
+  const cached = !o.noCache ? MASCOT_STAGE_BUNDLE_CACHE.get(baseDir) : null;
+  if (cached && cached.sig === sig && cached.expr) return cached.expr;
+
+  const parts = [];
+  if (hasAtlas) parts.push(fs.readFileSync(atlasPath, 'utf8').trim());
+  parts.push(minifySingleSource(minifyEmbeddedGlslTemplates(fs.readFileSync(stageGlPath, 'utf8')), { allowMemberProps: false }));
+  if (hasPanel) parts.push(minifySingleSource(fs.readFileSync(panelPath, 'utf8'), { allowMemberProps: false }));
+  const payload = parts.filter(Boolean).join(';\n');
+  if (!payload) return '';
+
+  const codeHash = computeHash(payload);
+  const hashJson = serializeJsonForEval(codeHash);
+  const expr = `(() => {
+  try {
+    const targetHash = ${hashJson};
+    const existing = (typeof window !== 'undefined' && window && window.__agStarTavernStage) || globalThis.__agStarTavernStage;
+    const prevHash = (typeof window !== 'undefined' && window && window.__agStarTavernStageHash) || globalThis.__agStarTavernStageHash;
+    if (existing && typeof existing.createStage === 'function' && prevHash === targetHash) {
+      return { ok: true, injected: false, reused: true, hasStageEngine: true, codeHash: targetHash };
+    }
+    ;${payload};
+    globalThis.__agStarTavernStage = globalThis.__agOctopathStageWebGL;
+    if (typeof window !== 'undefined' && window) window.__agStarTavernStage = window.__agOctopathStageWebGL;
+    globalThis.__agStarTavernStageHash = targetHash;
+    if (typeof window !== 'undefined' && window) window.__agStarTavernStageHash = targetHash;
+    const ready = Boolean(globalThis.__agStarTavernStage && typeof globalThis.__agStarTavernStage.createStage === 'function');
+    return { ok: ready, injected: true, reused: false, hasStageEngine: ready, codeHash: targetHash };
+  } catch (err) {
+    return { ok: false, injected: false, hasStageEngine: false, reason: 'stage_bundle_error', error: String(err && err.message || err).slice(0, 240) };
+  }
+})()`;
+
+  MASCOT_STAGE_BUNDLE_CACHE.set(baseDir, { sig, codeHash, expr });
+  return expr;
+}
 
 const PRISM_DOCK_CSS_FILES = Object.freeze([
   'vendor/prism-dock/dock-tokens.css',
@@ -112,37 +170,40 @@ function createPrismDockChannelBuilders({ rootDir, readConfig, detectSystemUiLoc
     const localeTag = 'all-9loc';
     const sig = `${localeTag}|${sigParts.join('|')}`;
     const cachePath = resolveBundleCachePathOption(opts);
-    const curMem = bundleCache.getChannelMemCache('prismDock');
+    const hasCache = Boolean(bundleCache && typeof bundleCache.getChannelMemCache === 'function' && typeof bundleCache.resolveChannelAssetsWithDiskCache === 'function');
+    const curMem = hasCache ? bundleCache.getChannelMemCache('prismDock') : null;
     if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) return curMem;
 
     const fileEntries = [...cssEntries, ...jsEntries];
+    const compileFn = () => {
+      const rawCss = cssEntries.map((e) => fs.readFileSync(e.fullPath, 'utf8')).join('\n');
+      const minCss = rawCss ? minifyCss(rawCss) : '';
+      const i18nEntries = jsEntries.filter((e) => I18N_REL_SET.has(e.rel));
+      const runtimeEntries = jsEntries.filter((e) => !I18N_REL_SET.has(e.rel));
+      const parts = [];
+      if (minCss) {
+        const cssExpr = packCssJsExpr(minCss, { flatten: false });
+        parts.push(`(()=>{const c=${cssExpr};try{globalThis.__agPrismDockCssText=c}catch{}if(typeof window!=="undefined")try{window.__agPrismDockCssText=c}catch{}})()`);
+      }
+      const i18nChunk = compileCompactI18nChunk(i18nEntries);
+      if (i18nChunk) parts.push(i18nChunk);
+      if (runtimeEntries.length > 0) {
+        const combined = runtimeEntries.map((e) => fs.readFileSync(e.fullPath, 'utf8')).join(';\n');
+        const minCore = minifySingleSource(combined);
+        if (minCore) parts.push(minCore);
+      }
+      const minRuntime = parts.join(';\n');
+      const codeHash = minRuntime ? computeHash(minRuntime) : '';
+      return { minCss, minRuntime, codeHash };
+    };
+    if (!hasCache) return { sig, ...compileFn() };
     return bundleCache.resolveChannelAssetsWithDiskCache({
       channelName: 'prismDock',
       sig,
       fileEntries,
       extraTag: localeTag,
       opts,
-      compileFn: () => {
-        const rawCss = cssEntries.map((e) => fs.readFileSync(e.fullPath, 'utf8')).join('\n');
-        const minCss = rawCss ? minifyCss(rawCss) : '';
-        const i18nEntries = jsEntries.filter((e) => I18N_REL_SET.has(e.rel));
-        const runtimeEntries = jsEntries.filter((e) => !I18N_REL_SET.has(e.rel));
-        const parts = [];
-        if (minCss) {
-          const cssExpr = packCssJsExpr(minCss, { flatten: false });
-          parts.push(`(()=>{const c=${cssExpr};try{globalThis.__agPrismDockCssText=c}catch{}if(typeof window!=="undefined")try{window.__agPrismDockCssText=c}catch{}})()`);
-        }
-        const i18nChunk = compileCompactI18nChunk(i18nEntries);
-        if (i18nChunk) parts.push(i18nChunk);
-        if (runtimeEntries.length > 0) {
-          const combined = runtimeEntries.map((e) => fs.readFileSync(e.fullPath, 'utf8')).join(';\n');
-          const minCore = minifySingleSource(combined);
-          if (minCore) parts.push(minCore);
-        }
-        const minRuntime = parts.join(';\n');
-        const codeHash = minRuntime ? computeHash(minRuntime) : '';
-        return { minCss, minRuntime, codeHash };
-      },
+      compileFn,
       toCacheEntry: (assets, sourceHash) => ({
         sourceHash,
         codeHash: assets.codeHash,
@@ -248,7 +309,20 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   })()`;
   }
 
-  return { shouldEnablePrismDock, readCompiledPrismDockAssets, buildPrismDockExpression };
+  const buildMascotStageBundle = (opts = null) =>
+    buildMascotStageBundleExpression({ rootDir, ...(opts && typeof opts === 'object' ? opts : {}) });
+
+  return {
+    shouldEnablePrismDock,
+    readCompiledPrismDockAssets,
+    buildPrismDockExpression,
+    buildMascotStageBundleExpression: buildMascotStageBundle,
+  };
 }
 
-module.exports = { PRISM_DOCK_CSS_FILES, PRISM_DOCK_JS_FILES, createPrismDockChannelBuilders };
+module.exports = {
+  PRISM_DOCK_CSS_FILES,
+  PRISM_DOCK_JS_FILES,
+  createPrismDockChannelBuilders,
+  buildMascotStageBundleExpression,
+};

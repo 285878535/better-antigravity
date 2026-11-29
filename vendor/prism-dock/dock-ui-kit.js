@@ -170,7 +170,8 @@
     });
     sw.addEventListener?.('click', (ev) => {
       ev?.stopPropagation?.();
-      checked = !checked;
+      const cur = sw.getAttribute?.('aria-checked');
+      checked = !(cur === 'true' || (cur !== 'false' && checked));
       sw.setAttribute?.('aria-checked', checked ? 'true' : 'false');
       sw.classList?.toggle?.('is-on', checked);
       if (isFn(o.onChange)) o.onChange(checked, sw);

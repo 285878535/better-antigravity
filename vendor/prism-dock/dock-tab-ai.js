@@ -184,25 +184,25 @@
     var root = h('div', 'dock-tab-panel dock-tab-ai', '', { 'data-dock-tab': 'ai' });
     container.appendChild(root);
 
-    // Group 1: 宿主原生思考显示桥接
-    var bridgeCard = h('section', 'dock-card', '', { 'data-dock-group': 'host-thinking-bridge' });
-    var bridgeBody = addAll(h('div', 'dock-card-body'), [h('p', 'dock-muted', t('dock.ai.probing', 'Probing Antigravity host settings...'))]);
-    addAll(bridgeCard, [h('h3', 'dock-card-title', t('dock.ai.hostBridgeTitle', 'Host Native Thinking Bridge')), bridgeBody]);
+    // Group 1: 同步 Antigravity 设置
+    var bridgeCard = h('section', 'dock-card', '', { 'data-dock-group': 'host-thinking-bridge', 'data-dock-section': 'host-thinking-bridge' });
+    var bridgeBody = addAll(h('div', 'dock-card-body'), [h('p', 'dock-muted', t('dock.ai.probing', 'Checking settings...'))]);
+    addAll(bridgeCard, [h('h3', 'dock-card-title', t('dock.ai.hostBridgeTitle', 'Sync Antigravity Settings')), bridgeBody]);
 
-    // Group 2: 统一 LLM 配置中心（委派至 __agPrismDockAiProfiles）
-    var profileCard = h('section', 'dock-card', '', { 'data-dock-group': 'llm-profiles' });
+    // Group 2: AI 服务账号（委派至 __agPrismDockAiProfiles）
+    var profileCard = h('section', 'dock-card', '', { 'data-dock-group': 'llm-profiles', 'data-dock-section': 'llm-profiles' });
 
     // Group 3: 思考翻译与提示词建议
-    var featuresCard = h('section', 'dock-card', '', { 'data-dock-group': 'ai-features' });
+    var featuresCard = h('section', 'dock-card', '', { 'data-dock-group': 'ai-features', 'data-dock-section': 'ai-features' });
     var featuresBody = h('div', 'dock-card-body');
-    addAll(featuresCard, [h('h3', 'dock-card-title', t('dock.ai.featuresTitle', 'Thought Translator & Prompt Suggester')), featuresBody]);
+    addAll(featuresCard, [h('h3', 'dock-card-title', t('dock.ai.featuresTitle', 'Translation & Suggestions')), featuresBody]);
 
     // Footer 静默停用区
-    var footer = h('div', 'dock-footer-quiet', '', { 'data-dock-group': 'ai-footer' });
-    var disableBtn = h('button', 'dock-btn dock-btn-quiet', t('dock.ai.disableTab', 'Disable AI & Hide Tab'), {
+    var footer = h('div', 'dock-footer-quiet', '', { 'data-dock-group': 'ai-footer', 'data-dock-section': 'ai-footer' });
+    var disableBtn = h('button', 'dock-btn dock-btn-quiet', t('dock.ai.disableTab', 'Disable AI'), {
       type: 'button', 'data-dock-action': 'disable-ai-module',
     });
-    addAll(footer, [h('span', 'dock-muted', t('dock.ai.footerHint', 'Not using AI helpers? You can pause and hide this tab anytime.')), disableBtn]);
+    addAll(footer, [h('span', 'dock-muted', t('dock.ai.footerHint', 'Hide AI tab anytime')), disableBtn]);
     addAll(root, [bridgeCard, profileCard, featuresCard, footer]);
 
     var llmState = {
@@ -230,17 +230,17 @@
     function renderBridgeFallback() {
       clearNode(bridgeBody);
       var info = addAll(h('div', 'dock-row-info'), [
-        h('div', 'dock-row-title', t('dock.ai.showThinking', 'Show Native Thinking')),
-        h('div', 'dock-muted', t('dock.ai.bridgeFallbackHint', 'Managed inside Antigravity native settings for this view.')),
+        h('div', 'dock-row-title', t('dock.ai.showThinking', 'Show Thinking')),
+        h('div', 'dock-muted', t('dock.ai.bridgeFallbackHint', 'Adjust in Antigravity settings')),
       ]);
-      var openBtn = h('button', 'dock-btn', t('dock.ai.openNativeSettings', 'Open Antigravity Native Settings'), {
+      var openBtn = h('button', 'dock-btn', t('dock.ai.openNativeSettings', 'Open Settings'), {
         type: 'button', 'data-dock-action': 'host-bridge-open-settings',
       });
       openBtn.addEventListener('click', function () {
         openBtn.disabled = true;
         invokeDock(ctx, 'host-bridge-open-settings', {}).then(function (r) {
           openBtn.disabled = false;
-          if (!r || !r.ok) notify(ctx, t('dock.ai.openSettingsUnavailable', 'Could not locate native settings trigger'), 'warn');
+          if (!r || !r.ok) notify(ctx, t('dock.ai.openSettingsUnavailable', 'Settings unavailable'), 'warn');
         }).catch(function () { openBtn.disabled = false; });
       });
       bridgeBody.appendChild(addAll(h('div', 'dock-row dock-bridge-fallback'), [info, openBtn]));
@@ -255,16 +255,15 @@
       }
       clearNode(bridgeBody);
       var info = addAll(h('div', 'dock-row-info'), [
-        h('div', 'dock-row-title', t('dock.ai.showThinking', 'Show Native Thinking')),
-        h('div', 'dock-muted', t('dock.ai.bridgeReadyHint', 'Synced bidirectionally with Antigravity host setting.')),
+        h('div', 'dock-row-title', t('dock.ai.showThinking', 'Show Thinking')),
       ]);
-      var sw = makeSwitch(doc, Boolean(st.checked), t('dock.ai.showThinking', 'Show Native Thinking'), function (nextVal, btn) {
+      var sw = makeSwitch(doc, Boolean(st.checked), t('dock.ai.showThinking', 'Show Thinking'), function (nextVal, btn) {
         btn.disabled = true;
         invokeDock(ctx, 'host-bridge-toggle-thinking', { nextVal: nextVal }).then(function (tRes) {
           if (isStale()) return;
           btn.disabled = false;
           if (tRes && tRes.ok && !tRes.fallbackToNative) setSwitchState(btn, Boolean(tRes.checked));
-          else { notify(ctx, t('dock.ai.bridgeFallbackToast', 'Native toggle unavailable; falling back to native settings.'), 'warn'); renderBridgeFallback(); }
+          else { notify(ctx, t('dock.ai.bridgeFallbackToast', 'Opened Antigravity settings'), 'warn'); renderBridgeFallback(); }
         }).catch(function () { if (!isStale()) { btn.disabled = false; renderBridgeFallback(); } });
       }, { 'data-dock-action': 'host-bridge-toggle-thinking' });
       bridgeBody.appendChild(addAll(h('div', 'dock-row dock-bridge-ready'), [info, sw]));
@@ -283,7 +282,7 @@
           return invokeDock(ctx, 'llm-save-bindings', { bindings: bPatch }).then(function (bRes) {
             if (bRes && bRes.ok && bRes.state) applyLlmState(bRes.state);
             renderAllLlmSections();
-            notify(ctx, t('dock.ai.profileSavedBound', 'Profile saved and bound'), 'ok');
+            notify(ctx, t('dock.ai.profileSavedBound', 'Saved & bound'), 'ok');
             return { toastHandled: true };
           });
         }
@@ -302,8 +301,8 @@
       } else {
         clearNode(profileCard);
         addAll(profileCard, [
-          h('h3', 'dock-card-title', t('dock.ai.profilesTitle', 'Unified LLM Profile Center')),
-          h('p', 'dock-muted', t('dock.ai.profilesUnavailable', 'LLM Profile Center module unavailable.')),
+          h('h3', 'dock-card-title', t('dock.ai.profilesTitle', 'AI Service Accounts')),
+          h('p', 'dock-muted', t('dock.ai.profilesUnavailable', 'Accounts unavailable')),
         ]);
       }
     }
@@ -311,18 +310,18 @@
     function buildBindingControls(featureKey, binding, onBindingChange) {
       var wrap = h('div', 'dock-binding-box', '', { 'data-dock-binding-box': featureKey });
       if (!llmState.profiles.length) {
-        var createBtn = h('button', 'dock-btn dock-btn-primary dock-btn-sm', t('dock.ai.createFirstProfile', '+ Create First Profile'), {
+        var createBtn = h('button', 'dock-btn dock-btn-primary dock-btn-sm', t('dock.ai.createFirstProfile', 'Quick Add'), {
           type: 'button', 'data-dock-action': 'llm-create-first-profile', 'data-feature': featureKey,
         });
         createBtn.addEventListener('click', function () { openCreateAndBindModal(featureKey); });
         wrap.appendChild(addAll(h('div', 'dock-empty-inline'), [
-          h('span', 'dock-muted', t('dock.ai.zeroProfileHint', 'Create a profile first to use this feature.')),
+          h('span', 'dock-muted', t('dock.ai.zeroProfileHint', 'Add an account first')),
           createBtn,
         ]));
         return wrap;
       }
       var sel = h('select', 'dock-input', '', { 'data-binding-feature': featureKey });
-      sel.appendChild(h('option', '', t('dock.ai.selectProfile', '-- Select Profile --'), { value: '' }));
+      sel.appendChild(h('option', '', t('dock.ai.selectProfile', 'Select Account'), { value: '' }));
       llmState.profiles.forEach(function (p) {
         var o = h('option', '', p.name + (p.defaultModel ? ' (' + p.defaultModel + ')' : ''), { value: p.id });
         if (binding.profileId === p.id) o.selected = true;
@@ -330,15 +329,15 @@
       });
       sel.addEventListener('change', function () { onBindingChange({ profileId: sel.value }); });
       var ovInp = h('input', 'dock-input', '', {
-        type: 'text', 'data-model-override': featureKey, placeholder: t('dock.ai.modelOverridePh', 'Leave blank to use profile default'),
+        type: 'text', 'data-model-override': featureKey, placeholder: t('dock.ai.modelOverridePh', 'Blank uses default'),
       });
       ovInp.value = binding.modelOverride || '';
       ovInp.addEventListener('change', function () { onBindingChange({ modelOverride: String(ovInp.value || '').trim() }); });
       var fold = addAll(h('details', 'dock-fold'), [
-        h('summary', 'dock-fold-summary', t('dock.ai.modelOverrideFold', 'Model Override (Optional)')),
+        h('summary', 'dock-fold-summary', t('dock.ai.modelOverrideFold', 'Custom Model')),
         addAll(h('div', 'dock-fold-body'), [ovInp]),
       ]);
-      return addAll(wrap, [addAll(h('div', 'dock-row'), [h('span', 'dock-row-label', t('dock.ai.boundProfile', 'LLM Profile')), sel]), fold]);
+      return addAll(wrap, [addAll(h('div', 'dock-row'), [h('span', 'dock-row-label', t('dock.ai.boundProfile', 'Account')), sel]), fold]);
     }
 
     function saveBindingPatch(patch) {
@@ -359,7 +358,7 @@
       var ttBlock = h('div', 'dock-subblock', '', { 'data-dock-feature': 'thought' });
       var ttSeg = makeSegment(doc, [
         { value: 'off', label: t('dock.common.off', 'Off') },
-        { value: 'machine', label: t('dock.ai.machine', 'Machine') },
+        { value: 'machine', label: t('dock.ai.machine', 'Local') },
         { value: 'ai', label: t('dock.ai.aiMode', 'AI') },
       ], ttMode, function (next) {
         setCfg(ctx, 'thoughtTranslate', next);
@@ -372,14 +371,14 @@
 
       if (ttMode === 'ai') {
         var trigRow = addAll(h('div', 'dock-row is-stacked', '', { 'data-prism-control': 'thoughtTrigger' }), [
-          h('span', 'dock-row-label', t('dock.ai.thoughtTrigger', 'Trigger Timing')),
+          h('span', 'dock-row-label', t('dock.ai.thoughtTrigger', 'Trigger')),
           makeSegment(doc, [
             { value: 'preload', label: t('dock.ai.preload', 'Preload') },
             { value: 'expand', label: t('dock.ai.expand', 'On Expand') },
           ], cfg.thoughtTrigger || 'preload', function (v) { setCfg(ctx, 'thoughtTrigger', v); }, 'thoughtTrigger'),
         ]);
         var viewRow = addAll(h('div', 'dock-row is-stacked', '', { 'data-prism-control': 'thoughtView' }), [
-          h('span', 'dock-row-label', t('dock.ai.thoughtView', 'Display Mode')),
+          h('span', 'dock-row-label', t('dock.ai.thoughtView', 'Layout')),
           makeSegment(doc, [
             { value: 'immersive', label: t('dock.ai.immersive', 'Immersive') },
             { value: 'bilingual', label: t('dock.ai.bilingual', 'Bilingual') },
@@ -419,18 +418,18 @@
       keyCb.checked = false;
       var errEl = h('div', 'dock-form-error');
       var body = addAll(h('div', 'dock-modal-stack'), [
-        h('p', '', t('dock.ai.disableDesc', 'Disable AI features and hide the AI tab from the Prism Dock. You can re-enable it anytime in System > About & Extensions.')),
-        addAll(h('label', 'dock-check-row'), [cacheCb, h('span', '', t('dock.ai.clearCacheOpt', 'Also clear translation & suggestion cache'))]),
-        addAll(h('label', 'dock-check-row dock-check-danger'), [keyCb, h('span', '', t('dock.ai.clearKeysOpt', 'Also erase saved API keys'))]),
+        h('p', '', t('dock.ai.disableDesc', 'Stop translator and suggester')),
+        addAll(h('label', 'dock-check-row'), [cacheCb, h('span', '', t('dock.ai.clearCacheOpt', 'Clear caches'))]),
+        addAll(h('label', 'dock-check-row dock-check-danger'), [keyCb, h('span', '', t('dock.ai.clearKeysOpt', 'Clear API keys'))]),
         errEl,
       ]);
       openDockModal(doc, container, ctx, {
-        title: t('dock.ai.disableTitle', 'Disable AI & Hide Tab'),
+        title: t('dock.ai.disableTitle', 'Disable AI'),
         body: body,
         actions: [
           { label: t('dock.common.cancel', 'Cancel'), onClick: function (close) { close(); } },
           {
-            label: t('dock.ai.disableConfirm', 'Disable & Hide'),
+            label: t('dock.ai.disableConfirm', 'Disable AI'),
             danger: true,
             onClick: function (close) {
               errEl.textContent = '';
@@ -439,7 +438,7 @@
               }).then(function (r) {
                 if (r && r.ok) {
                   close();
-                  notify(ctx, t('dock.ai.disabledToast', 'AI module disabled and hidden'), 'ok');
+                  notify(ctx, t('dock.ai.disabledToast', 'AI hidden'), 'ok');
                   if (ctx && typeof ctx.refresh === 'function') {
                     ctx.refresh(r.config && typeof r.config === 'object' ? { config: r.config, activeTab: 'appearance' } : { activeTab: 'appearance' });
                   } else if (ctx && typeof ctx.rerender === 'function') {
@@ -450,12 +449,12 @@
                   }
                   return true;
                 }
-                var msg = (r && r.error) || t('dock.ai.disableFailed', 'Failed to disable AI module');
+                var msg = (r && r.error) || t('dock.ai.disableFailed', 'Disable failed');
                 errEl.textContent = msg;
                 notify(ctx, msg, 'error');
                 return false;
               }).catch(function (err) {
-                var msg = (err && err.message) || t('dock.ai.disableFailed', 'Failed to disable AI module');
+                var msg = (err && err.message) || t('dock.ai.disableFailed', 'Disable failed');
                 errEl.textContent = msg;
                 notify(ctx, msg, 'error');
                 return false;
@@ -476,11 +475,13 @@
 
   function getSearchItems(ctx) {
     return [
-      { id: 'ai-host-thinking', tab: 'ai', section: 'host-thinking-bridge', label: tr(ctx, 'dock.ai.hostBridgeTitle', 'Host Native Thinking Bridge'), keywords: 'thinking show native bridge host' },
-      { id: 'ai-llm-profiles', tab: 'ai', section: 'llm-profiles', label: tr(ctx, 'dock.ai.profilesTitle', 'Unified LLM Profile Center'), keywords: 'llm api key profile openai gemini anthropic model' },
-      { id: 'ai-thought-translate', tab: 'ai', section: 'ai-features', label: tr(ctx, 'dock.ai.thoughtTranslator', 'Thought Translator'), keywords: 'thought translate machine ai preload expand bilingual immersive' },
-      { id: 'ai-prompt-suggester', tab: 'ai', section: 'ai-features', label: tr(ctx, 'dock.ai.promptSuggester', 'Prompt Suggester'), keywords: 'prompt suggester autocomplete binding model override' },
-      { id: 'ai-disable-module', tab: 'ai', section: 'ai-footer', label: tr(ctx, 'dock.ai.disableTab', 'Disable AI & Hide Tab'), keywords: 'disable hide ai clear cache api keys' },
+      { id: 'ai-host-thinking', tab: 'ai', section: 'host-thinking-bridge', label: tr(ctx, 'dock.ai.hostBridgeTitle', 'Sync Antigravity Settings'), keywords: 'thinking show antigravity settings sync' },
+      { id: 'ai-llm-profiles', tab: 'ai', section: 'llm-profiles', label: tr(ctx, 'dock.ai.profilesTitle', 'AI Service Accounts'), keywords: 'ai api key account openai gemini anthropic model' },
+      { id: 'ai-thought-translate', key: 'thoughtTranslate', tab: 'ai', section: 'ai-features', label: tr(ctx, 'dock.ai.thoughtTranslator', 'Thought Translator'), keywords: 'thought translate local ai preload expand bilingual immersive' },
+      { id: 'ai-thought-trigger', key: 'thoughtTrigger', tab: 'ai', section: 'ai-features', label: tr(ctx, 'dock.ai.thoughtTrigger', 'Trigger'), keywords: 'thought trigger preload expand' },
+      { id: 'ai-thought-view', key: 'thoughtView', tab: 'ai', section: 'ai-features', label: tr(ctx, 'dock.ai.thoughtView', 'Layout'), keywords: 'thought layout bilingual immersive' },
+      { id: 'ai-prompt-suggester', tab: 'ai', section: 'ai-features', label: tr(ctx, 'dock.ai.promptSuggester', 'Prompt Suggester'), keywords: 'prompt suggester autocomplete account custom model' },
+      { id: 'ai-disable-module', tab: 'ai', section: 'ai-footer', label: tr(ctx, 'dock.ai.disableTab', 'Disable AI'), keywords: 'disable hide ai clear cache api keys' },
     ];
   }
 

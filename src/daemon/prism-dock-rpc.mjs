@@ -14,6 +14,7 @@ const require = createRequire(import.meta.url);
 const { CONFIG_SCHEMA, DEFAULT_CONFIG, reconcileConfigAliases, validateConfigEntry } = require('../config/schema.cjs');
 const { CHANNEL_STATIC_SPECS } = require('../channels/registry.cjs');
 const { HOST_SETTINGS_BRIDGE_SPEC, buildLiveBridgeProbeExpression } = require('../compat/host-settings-bridge.cjs');
+const { buildMascotStageBundleExpression } = require('../channels/builders-prism-dock.cjs');
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const SENSITIVE_KEY_RE = /(?:key|token|secret|password|auth)/i;
@@ -291,6 +292,19 @@ export async function executePrismDockAction(action, actionPayload = {}, ctx = {
       case 'host-bridge-open-settings': {
         const res = await evalInHostContext(ctx, buildOpenNativeSettingsExpression(), 3500);
         return isPlainObject(res) ? { ok: Boolean(res.ok), ...res } : { ok: false, fallbackToNative: true, reason: 'trigger_missing' };
+      }
+
+      case 'mascot-stage-open': {
+        const expr = buildMascotStageBundleExpression({ rootDir: baseDir });
+        if (!expr) return { ok: false, fallbackToNative: true, reason: 'stage_bundle_missing' };
+        const res = await evalInHostContext(ctx, expr, 6000);
+        if (isPlainObject(res)) {
+          if (res.ok && res.hasStageEngine !== false) {
+            return { ok: true, injected: res.injected !== false, reused: Boolean(res.reused), hasStageEngine: true, ...(res.codeHash ? { codeHash: res.codeHash } : {}) };
+          }
+          return { ok: false, fallbackToNative: true, reason: String(res.reason || res.error || 'stage_inject_failed') };
+        }
+        return { ok: false, fallbackToNative: true, reason: 'stage_eval_empty' };
       }
 
       case 'config-export':

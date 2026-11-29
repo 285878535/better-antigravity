@@ -29,6 +29,46 @@ const DEFAULT_CONFIG=F({
 const keyToTab=(k)=>(k==='mascot'?'mascot':k.startsWith('thought')?'ai'
   :/^(?:palette|theme|light|dark|motion|accent|corner|chatFont|codeFont|codeLig|ambient|logoInk|home|convRipple)/.test(k)?'appearance'
   :/^(?:telemetry|effort|periodic|composer|placeholder|sidebar|project|smoothCaret|scrollBottom|contextMenu|omni|linkTarget)/.test(k)?'workspace':'system');
+const KEY_I18N=F({
+  language:'sysLanguage',themeOverride:'appThemeMode',themeId:'appThemeId',palette:'appPalette',
+  darkAuraStyle:'appDarkAuraStyle',darkAura:'appDarkAura',lightPreset:'appLightPreset',accentTone:'appAccentTone',
+  ambientIntensity:'appAmbient',cornerStyle:'appCornerStyle',logoInk:'appLogoInk',chatFont:'appChatFont',
+  chatFontCustom:'appChatFontCustom',codeFont:'appCodeFont',codeFontCustom:'appCodeFontCustom',
+  homeLayout:'appHomeLayout',homeGlow:'appHomeGlow',homeRipple:'appHomeRipple',convRipple:'appConvRipple',
+  motionLevel:'appMotionLevel',performanceMode:'appPerfMode',targetFps:'appTargetFps',codeLigatures:'appCodeLigatures',
+  ignoreReducedMotion:'appIgnoreReducedMotion',telemetryModule:'wsTelModule',telemetryQuotaMode:'wsTelQuota',
+  periodicModelPicker:'wsPickerMode',effortSliderModule:'wsEffortModule',effortMemory:'wsEffortMemory',
+  composerRestyle:'wsComposerRestyle',placeholderStyle:'wsPlaceholderStyle',smoothCaret:'wsSmoothCaret',
+  sidebarRestyle:'wsSidebarRestyle',sidebarCompact:'wsSidebarCompact',sidebarNavFold:'wsSidebarNavFold',
+  projectPartitions:'wsProjectPartitions',omniModule:'wsOmniModule',linkTarget:'wsLinkTarget',
+  sidebarStudio:'wsSidebarStudio',scrollBottomMotion:'wsScrollMotion',contextMenu:'wsContextMenu',
+  mascot:'masGrpRoster',thoughtTranslate:'aiThoughtMode',thoughtTrigger:'aiThoughtTrigger',
+  thoughtView:'aiThoughtView',hostLocalization:'sysHostLoc',autoArchiveOnExit:'sysAutoArchive',
+  autoUpdate:'dock.sys.autoUpdate',updateChannel:'dock.sys.updateChannel',showDownloadableContent:'sysShowDlc',
+  prismDockPinned:'actPin',hiddenDockTabs:'sysModulesTitle',
+});
+const VAL_I18N=F({
+  dark:'appThemeDark',light:'appThemeLight',melt:'wpStageMelt',island:'wpStageIsland',aperture:'wpStageAperture',
+  editorial:'wpMoodEditorial',focus:'wpMoodFocus',cover:'wpFitCover',contain:'wpFitContain',
+  obsidian:'ao.obs',warm:'ao.warm',host:'ao.host',prism:'ao.prism',neon:'ao.neon',subtle:'ao.subtle',
+  balanced:'ao.bal',vivid:'ao.vivid',crystal:'ao.crys',alabaster:'ao.alab',follow:'ao.follow',
+  cobalt:'ao.cobalt',iris:'ao.iris',amber:'ao.amber',mono:'ao.mono',sharp:'ao.sharp',soft:'ao.soft',
+  accent:'ao.accent',foreground:'ao.fg',default:'ao.def','system-sans':'ao.sysSans',custom:'ao.custom',
+  studio:'ao.studio',medium:'ao.med',full:'ao.full',ultra:'ao.ultra',performance:'ao.perf',quality:'ao.qual',
+  native:'ao.native',keyboard3d:'wsPicker3d',crab:'masCrab',minis:'masMinis',quad:'masQuad','quad-minis':'masQuadMinis',
+  machine:'aiThoughtMachine',ai:'aiThoughtLlm',llm:'aiThoughtLlm',preload:'dock.ai.preload',expand:'dock.ai.expand',
+  bilingual:'dock.ai.bilingual',stable:'dock.sys.channelStable',beta:'dock.sys.channelBeta',
+});
+const VAL_9LOC=F({
+  compact:['紧凑','精簡','Compact','コンパクト','간략','Compacto','Compact','Kompakt','Kompakt'],
+  both:['双槽','雙槽','Both','両方','모두','Ambas','Les deux','Beide','İkisi'],
+  builtin:['内置面板','內建面板','Side Pane','右パネル','사이드 패널','Panel lateral','Panneau latéral','Seitenpanel','Yan Panel'],
+  external:['浏览器','瀏覽器','External','外部','외부','Externo','Externe','Extern','Harici'],
+  smooth:['顺滑','順滑','Smooth','スムーズ','부드럽게','Suave','Fluide','Sanft','Akıcı'],
+  instant:['瞬移','瞬移','Instant','即時','즉시','Instantáneo','Instantané','Sofort','Anlık'],
+});
+const LOC_IDX=F({'zh-CN':0,'zh-TW':1,en:2,ja:3,ko:4,es:5,fr:6,de:7,tr:8});
+const LANG_NAMES=F({'zh-CN':'简体中文','zh-TW':'繁體中文',en:'English',ja:'日本語',ko:'한국어',es:'Español',fr:'Français',de:'Deutsch',tr:'Türkçe'});
 const FALLBACK_CSS=':host([data-dock-open="0"]),.prism-dock.is-closed,.dock-backdrop-scrim.is-closed,.dock-modal-layer[hidden]{display:none!important}.dock-backdrop-scrim,.prism-dock{position:fixed;pointer-events:auto}.dock-backdrop-scrim{inset:0}.prism-dock{top:0;right:0;bottom:0;display:flex}.rail-tooltip[hidden]{display:none}';
 const ICONS=F({
   prism:'M12 3L3 19h18L12 3z|M12 3v16|M7.5 11h9',theme:'M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z',
@@ -312,17 +352,67 @@ function createDockShell(io={}){
     }
     main.appendChild(list);
   };
+  const fmtVal=(key,val)=>{
+    if(val===true||val==='on')return t('dock.common.on');
+    if(val===false||val==='off')return t('ao.off');
+    if(val==='auto')return t(key==='themeOverride'?'appThemeAuto':'dock.common.auto');
+    if(val===''||val===null||val===void 0)return t('ao.def');
+    const s=String(val);
+    if(key==='language'&&LANG_NAMES[s])return LANG_NAMES[s];
+    if(key==='hiddenDockTabs')return s.split(',').map((id)=>id.trim()).filter(Boolean).map((id)=>tabLbl(id)).join(', ')||t('ao.def');
+    if(key==='ambientIntensity'&&/^\d+$/.test(s))return `${s}%`;
+    if(key==='targetFps'&&/^\d+$/.test(s))return `${s} FPS`;
+    if(s==='immersive')return t(key==='thoughtView'?'dock.ai.immersive':'wpMoodImmersive');
+    if(s==='standard')return t(key==='periodicModelPicker'?'wsPicker2d':'ao.std');
+    if(s==='classic')return t(key==='themeId'?'appThemeClassic':'ao.classic');
+    if(VAL_I18N[s])return t(VAL_I18N[s]);
+    if(VAL_9LOC[s])return VAL_9LOC[s][LOC_IDX[S.lang]??2]||VAL_9LOC[s][2];
+    return s;
+  };
+  const modTitle=(it)=>{
+    const{modules}=reg(W);
+    const xs=isFn(modules[it.tab]?.getSearchItems)?ok(()=>modules[it.tab].getSearchItems(ctx)):null;
+    if(Array.isArray(xs)){
+      const hit=xs.find((x)=>x&&(x.key===it.key||x.id===`${it.tab}:${it.key}`));
+      const lblTxt=hit&&(hit.title||hit.label);
+      if(isStr(lblTxt)&&lblTxt.trim())return lblTxt.trim();
+    }
+    return KEY_I18N[it.key]?t(KEY_I18N[it.key]):it.key;
+  };
   const drawMod=()=>{
     const xs=getMod(),dm='dock-modified-';
     if(!xs.length){empty(t('modifiedFilterEmpty'));return;}
     const list=dv(`${dm}list`);
     for(const it of xs){
+      const title=modTitle(it),defTxt=fmtVal(it.key,it.defVal),curTxt=fmtVal(it.key,it.current);
+      const resetLbl=`${t('btnResetDefault')}: ${defTxt}`;
+      const rBtn=bt('dock-reset-btn',{title:resetLbl,[AL]:`${t('btnResetDefault')} ${title}`,onClick:()=>patchConfig({[it.key]:it.defVal})},
+        el('span',{class:'dot-icon','aria-hidden':'true'},'\u21ba'));
+      sa(rBtn,'title',resetLbl);
       list.appendChild(el('div',{class:`${dm}row`,'data-modified-key':it.key},
         el('div',{class:`${dm}info`,onClick:()=>{S.modifiedOnly=false;switchTab(it.tab,'',{highlightSection:it.key});}},
-          dv(`${dm}key`,it.key),dv(`${dm}diff`,`${tabLbl(it.tab)} · ${String(it.defVal)} -> ${String(it.current)}`)),
-        bt('dock-btn is-sm',{onClick:()=>patchConfig({[it.key]:it.defVal})},t('btnResetDefault'))));
+          dv(`${dm}key`,title),dv(`${dm}diff`,`${tabLbl(it.tab)} · ${defTxt} \u2192 ${curTxt}`)),rBtn));
     }
     main.appendChild(list);
+  };
+  const locateHighlight=()=>{
+    const raw=String(S.highlightSection||'').trim();
+    if(!raw||!main)return;
+    S.highlightSection='';
+    const safe=raw.replace(/[^a-zA-Z0-9_-]/g,'');
+    if(!safe)return;
+    let target=null;
+    for(const attr of['data-prism-control','data-prism-key','data-dock-section','data-dock-control','data-dock-setting','data-dock-group']){
+      target=qs(main,`[${attr}="${safe}"]`);
+      if(target)break;
+    }
+    if(!target)return;
+    const fold=isFn(target.closest)?target.closest('details'):null;
+    if(fold&&!fold.open){fold.open=true;sa(fold,'open','');}
+    ok(()=>target.scrollIntoView?.({behavior:'smooth',block:'center'}));
+    tog(target,'is-highlighted',1);
+    const tid=setTimeout(()=>{tT.delete(tid);if(!dead)tog(target,'is-highlighted',0);},1800);
+    tT.add(tid);
   };
   const draw=(opts={})=>{
     if(!main||dead||!S.open)return;
@@ -338,6 +428,7 @@ function createDockShell(io={}){
       if(mod&&isFn(mod.render)){try{mod.render(main,ctx);}catch(err){empty(String(err?.message||err),' is-error');}}
       else empty(t('searchNoMatch'));
       for(const s of slots)if(s&&s.tab===S.activeTab&&isFn(s.render))renderSlots(s.section?(qs(main,`[data-dock-section="${s.section}"]`)||main):main,S.activeTab,s.section);
+      if(S.highlightSection)locateHighlight();
     }
     if(opts.preserveScroll!==false&&top>0)main.scrollTop=top;
   };

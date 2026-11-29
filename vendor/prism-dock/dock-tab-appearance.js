@@ -74,7 +74,7 @@
   }
 
   function getManifest(ctx, themeId) {
-    if (themeId === 'classic') return { id: 'classic', name: 'Obsidian Classic', capabilities: { ...CLASSIC_CAPS } };
+    if (themeId === 'classic') return { id: 'classic', name: 'Classic Obsidian', capabilities: { ...CLASSIC_CAPS } };
     const st = ctx?.state;
     if (st?.themeManifest && typeof st.themeManifest === 'object' && (!st.themeManifest.id || st.themeManifest.id === themeId)) {
       return st.themeManifest;
@@ -90,7 +90,7 @@
   }
 
   function listThemes(ctx, currentId) {
-    const list = [{ value: 'classic', label: tx(ctx, 'appThemeClassic', 'Obsidian Classic') }];
+    const list = [{ value: 'classic', label: tx(ctx, 'appThemeClassic', 'Classic Obsidian') }];
     const seen = new Set(['classic']);
     const dlc = ctx?.state?.dlcState || ctx?.state?.dlc;
     const pool = [...(dlc?.installed || []), ...(dlc?.packs || []), ...cache.dlcPacks];
@@ -142,7 +142,7 @@
     const st = ctx.state && typeof ctx.state === 'object' ? ctx.state : null;
     if (themeId === 'classic') {
       cache.manifestThemeId = 'classic';
-      cache.manifest = { id: 'classic', name: 'Obsidian Classic', capabilities: { ...CLASSIC_CAPS } };
+      cache.manifest = { id: 'classic', name: 'Classic Obsidian', capabilities: { ...CLASSIC_CAPS } };
     } else if (st?.themeManifest?.id === themeId) {
       cache.manifestThemeId = themeId;
       cache.manifest = st.themeManifest;
@@ -263,7 +263,7 @@
     const onThemeChange = (nextId) => void patch(ctx, { themeId: nextId }).then(() => {
       if (nextId === 'classic') {
         cache.manifestThemeId = 'classic';
-        cache.manifest = { id: 'classic', name: 'Obsidian Classic', capabilities: { ...CLASSIC_CAPS } };
+        cache.manifest = { id: 'classic', name: 'Classic Obsidian', capabilities: { ...CLASSIC_CAPS } };
         if (ctx.state) ctx.state.themeManifest = cache.manifest;
         ctx.refresh?.();
         return;
@@ -276,11 +276,11 @@
       }
     });
 
-    const g1 = makeGroup(ctx, 'appearance-theme', tx(ctx, 'appGrpTheme', 'Theme & Skin'), [
-      makeRow(ctx, 'themeOverride', tx(ctx, 'appThemeMode', 'Theme Mode'), makeSeg(ctx, 'themeOverride', valOf(cfg, 'themeOverride'), [
+    const g1 = makeGroup(ctx, 'appearance-theme', tx(ctx, 'appGrpTheme', 'Theme & Mode'), [
+      makeRow(ctx, 'themeOverride', tx(ctx, 'appThemeMode', 'Color Mode'), makeSeg(ctx, 'themeOverride', valOf(cfg, 'themeOverride'), [
         ['auto', tx(ctx, 'appThemeAuto', 'Auto')], ['dark', tx(ctx, 'appThemeDark', 'Dark')], ['light', tx(ctx, 'appThemeLight', 'Light')],
       ], (v) => void setThemeMode(ctx, v)), true, () => void setThemeMode(ctx, DEFAULTS.themeOverride)),
-      makeRow(ctx, 'themeId', tx(ctx, 'appThemeId', 'Theme Skin'), makeSelect(ctx, 'themeId', themeId, listThemes(ctx, themeId), onThemeChange)),
+      makeRow(ctx, 'themeId', tx(ctx, 'appThemeId', 'Theme Pack'), makeSelect(ctx, 'themeId', themeId, listThemes(ctx, themeId), onThemeChange)),
     ]);
 
     const opt = (id, fb) => tx(ctx, `ao.${id}`, fb);
@@ -288,30 +288,30 @@
     let hidden = 0;
     if (resolvedTheme === 'dark') {
       if (hasCap(themeId, manifest, 'palette')) {
-        colorRows.push(makeRow(ctx, 'palette', tx(ctx, 'appPalette', 'Dark Palette'), makeSeg(ctx, 'palette', valOf(cfg, 'palette'), [['host', opt('host', 'Host')], ['obsidian', opt('obs', 'Obsidian')], ['warm', opt('warm', 'Warm')]]), true));
+        colorRows.push(makeRow(ctx, 'palette', tx(ctx, 'appPalette', 'Palette'), makeSeg(ctx, 'palette', valOf(cfg, 'palette'), [['host', opt('host', 'Host')], ['obsidian', opt('obs', 'Obsidian')], ['warm', opt('warm', 'Warm')]]), true));
       } else hidden += 1;
       if (hasCap(themeId, manifest, 'darkAura')) {
-        colorRows.push(makeRow(ctx, 'darkAuraStyle', tx(ctx, 'appDarkAuraStyle', 'Dark Aura Style'), makeSeg(ctx, 'darkAuraStyle', valOf(cfg, 'darkAuraStyle'), [['prism', opt('prism', 'Prism')], ['neon', opt('neon', 'Neon')]]), true));
-        colorRows.push(makeRow(ctx, 'darkAura', tx(ctx, 'appDarkAura', 'Dark Aura'), makeSeg(ctx, 'darkAura', valOf(cfg, 'darkAura'), [['subtle', opt('subtle', 'Subtle')], ['balanced', opt('bal', 'Balanced')], ['vivid', opt('vivid', 'Vivid')]]), true));
+        colorRows.push(makeRow(ctx, 'darkAuraStyle', tx(ctx, 'appDarkAuraStyle', 'Dark Glow Style'), makeSeg(ctx, 'darkAuraStyle', valOf(cfg, 'darkAuraStyle'), [['prism', opt('prism', 'Prism')], ['neon', opt('neon', 'Neon')]]), true));
+        colorRows.push(makeRow(ctx, 'darkAura', tx(ctx, 'appDarkAura', 'Dark Glow Level'), makeSeg(ctx, 'darkAura', valOf(cfg, 'darkAura'), [['subtle', opt('subtle', 'Subtle')], ['balanced', opt('bal', 'Balanced')], ['vivid', opt('vivid', 'Vivid')]]), true));
       } else hidden += 2;
     } else if (hasCap(themeId, manifest, 'lightPreset')) {
-      colorRows.push(makeRow(ctx, 'lightPreset', tx(ctx, 'appLightPreset', 'Light Preset'), makeSeg(ctx, 'lightPreset', valOf(cfg, 'lightPreset'), [['crystal', opt('crys', 'Crystal')], ['alabaster', opt('alab', 'Alabaster')]]), true));
+      colorRows.push(makeRow(ctx, 'lightPreset', tx(ctx, 'appLightPreset', 'Light Surface'), makeSeg(ctx, 'lightPreset', valOf(cfg, 'lightPreset'), [['crystal', opt('crys', 'Crystal')], ['alabaster', opt('alab', 'Alabaster')]]), true));
     } else hidden += 1;
 
     if (hasCap(themeId, manifest, 'accentTone')) {
       colorRows.push(makeRow(ctx, 'accentTone', tx(ctx, 'appAccentTone', 'Accent Tone'), makeSeg(ctx, 'accentTone', valOf(cfg, 'accentTone'), [['follow', opt('follow', 'Follow')], ['cobalt', opt('cobalt', 'Cobalt')], ['iris', opt('iris', 'Iris')], ['amber', opt('amber', 'Amber')], ['mono', opt('mono', 'Mono')]]), true));
     } else hidden += 1;
-    colorRows.push(makeRow(ctx, 'ambientIntensity', tx(ctx, 'appAmbient', 'Ambient Intensity'), makeSeg(ctx, 'ambientIntensity', valOf(cfg, 'ambientIntensity'), [['0', '0%'], ['35', '35%'], ['70', '70%'], ['100', '100%']]), true));
+    colorRows.push(makeRow(ctx, 'ambientIntensity', tx(ctx, 'appAmbient', 'Ambient Glow'), makeSeg(ctx, 'ambientIntensity', valOf(cfg, 'ambientIntensity'), [['0', '0%'], ['35', '35%'], ['70', '70%'], ['100', '100%']]), true));
     if (hasCap(themeId, manifest, 'cornerStyle')) {
       colorRows.push(makeRow(ctx, 'cornerStyle', tx(ctx, 'appCornerStyle', 'Corner Style'), makeSeg(ctx, 'cornerStyle', valOf(cfg, 'cornerStyle'), [['sharp', opt('sharp', 'Sharp')], ['balanced', opt('bal', 'Balanced')], ['soft', opt('soft', 'Soft')]]), true));
     } else hidden += 1;
     if (hasCap(themeId, manifest, 'logoInk')) {
-      colorRows.push(makeRow(ctx, 'logoInk', tx(ctx, 'appLogoInk', 'Logo Ink'), makeSeg(ctx, 'logoInk', valOf(cfg, 'logoInk'), [['accent', opt('accent', 'Accent')], ['foreground', opt('fg', 'Foreground')]]), true));
+      colorRows.push(makeRow(ctx, 'logoInk', tx(ctx, 'appLogoInk', 'Logo Color'), makeSeg(ctx, 'logoInk', valOf(cfg, 'logoInk'), [['accent', opt('accent', 'Accent')], ['foreground', opt('fg', 'Foreground')]]), true));
     } else hidden += 1;
     if (themeId !== 'classic' && hidden > 0) {
-      colorRows.unshift(mk(ctx, 'div', { class: 'group-notice', text: tx(ctx, 'appThemeHiddenNote', 'Some classic color options are managed by the active theme pack; classic values are preserved.'), 'data-testid': 'prism-dock-theme-cap-notice' }));
+      colorRows.unshift(mk(ctx, 'div', { class: 'group-notice', text: tx(ctx, 'appThemeHiddenNote', 'Some colors managed by theme'), 'data-testid': 'prism-dock-theme-cap-notice' }));
     }
-    const g2 = makeGroup(ctx, 'appearance-atmosphere', tx(ctx, 'appGrpAtmosphere', 'Color & Atmosphere'), colorRows);
+    const g2 = makeGroup(ctx, 'appearance-atmosphere', tx(ctx, 'appGrpAtmosphere', 'Color & Style'), colorRows);
 
     const chatFontVal = valOf(cfg, 'chatFont');
     const codeFontVal = valOf(cfg, 'codeFont');
@@ -322,11 +322,11 @@
       codeFontVal === 'custom' ? makeCustomFont(ctx, 'codeFontCustom', valOf(cfg, 'codeFontCustom'), tx(ctx, 'appCodeFontCustom', 'Custom Code Font'), 'e.g. "JetBrains Mono", "Fira Code"') : null,
     ]);
 
-    const g4 = makeGroup(ctx, 'appearance-motion', tx(ctx, 'appGrpMotion', 'Home & Motion'), [
+    const g4 = makeGroup(ctx, 'appearance-motion', tx(ctx, 'appGrpMotion', 'Motion & Performance'), [
       makeRow(ctx, 'homeLayout', tx(ctx, 'appHomeLayout', 'Home Layout'), makeSeg(ctx, 'homeLayout', valOf(cfg, 'homeLayout'), [['studio', opt('studio', 'Studio')], ['classic', opt('classic', 'Classic')], ['off', opt('off', 'Off')]]), true),
-      makeRow(ctx, 'homeGlow', tx(ctx, 'appHomeGlow', 'Home Glow'), makeSwitch(ctx, 'homeGlow', valOf(cfg, 'homeGlow'))),
+      makeRow(ctx, 'homeGlow', tx(ctx, 'appHomeGlow', 'Home Edge Glow'), makeSwitch(ctx, 'homeGlow', valOf(cfg, 'homeGlow'))),
       makeRow(ctx, 'homeRipple', tx(ctx, 'appHomeRipple', 'Home Ripple'), makeSwitch(ctx, 'homeRipple', valOf(cfg, 'homeRipple'))),
-      makeRow(ctx, 'convRipple', tx(ctx, 'appConvRipple', 'Conversation Ripple'), makeSeg(ctx, 'convRipple', valOf(cfg, 'convRipple'), [['off', opt('off', 'Off')], ['subtle', opt('subtle', 'Subtle')], ['medium', opt('med', 'Medium')], ['full', opt('full', 'Full')]]), true),
+      makeRow(ctx, 'convRipple', tx(ctx, 'appConvRipple', 'Chat Ripple'), makeSeg(ctx, 'convRipple', valOf(cfg, 'convRipple'), [['off', opt('off', 'Off')], ['subtle', opt('subtle', 'Subtle')], ['medium', opt('med', 'Medium')], ['full', opt('full', 'Full')]]), true),
       makeRow(ctx, 'motionLevel', tx(ctx, 'appMotionLevel', 'Motion Level'), makeSeg(ctx, 'motionLevel', valOf(cfg, 'motionLevel'), [['off', opt('off', 'Off')], ['subtle', opt('subtle', 'Subtle')], ['standard', opt('std', 'Standard')], ['ultra', opt('ultra', 'Ultra')]]), true),
       makeRow(ctx, 'performanceMode', tx(ctx, 'appPerfMode', 'Performance Mode'), makeSeg(ctx, 'performanceMode', valOf(cfg, 'performanceMode'), [['balanced', opt('bal', 'Balanced')], ['performance', opt('perf', 'Performance')], ['quality', opt('qual', 'Quality')]]), true),
       makeRow(ctx, 'targetFps', tx(ctx, 'appTargetFps', 'Target FPS'), makeSeg(ctx, 'targetFps', valOf(cfg, 'targetFps'), [['60', '60'], ['120', '120'], ['180', '180'], ['native', opt('native', 'Native')]]), true),
@@ -344,33 +344,33 @@
   }
 
   function getSearchItems(ctx) {
-    const s1 = tx(ctx, 'appGrpTheme', 'Theme & Skin'), s2 = tx(ctx, 'appGrpAtmosphere', 'Color & Atmosphere');
-    const s3 = tx(ctx, 'appGrpTypo', 'Typography'), s4 = tx(ctx, 'appGrpMotion', 'Home & Motion'), s5 = tx(ctx, 'appAdvTitle', 'Advanced');
+    const s1 = tx(ctx, 'appGrpTheme', 'Theme & Mode'), s2 = tx(ctx, 'appGrpAtmosphere', 'Color & Style');
+    const s3 = tx(ctx, 'appGrpTypo', 'Typography'), s4 = tx(ctx, 'appGrpMotion', 'Motion & Performance'), s5 = tx(ctx, 'appAdvTitle', 'Advanced');
     const it = (key, section, tKey, fb, keywords) => {
       const title = tx(ctx, tKey, fb);
       return { id: `appearance:${key}`, key, tab: 'appearance', section, title, label: title, keywords };
     };
     return [
-      it('themeOverride', s1, 'appThemeMode', 'Theme Mode', ['theme', 'dark', 'light', 'auto', 'override']),
-      it('themeId', s1, 'appThemeId', 'Theme Skin', ['theme', 'skin', 'dlc', 'classic', 'pack']),
-      it('palette', s2, 'appPalette', 'Dark Palette', ['palette', 'obsidian', 'warm', 'host', 'dark']),
-      it('darkAuraStyle', s2, 'appDarkAuraStyle', 'Dark Aura Style', ['aura', 'prism', 'neon', 'glow']),
-      it('darkAura', s2, 'appDarkAura', 'Dark Aura', ['aura', 'subtle', 'balanced', 'vivid']),
-      it('lightPreset', s2, 'appLightPreset', 'Light Preset', ['light', 'crystal', 'alabaster']),
+      it('themeOverride', s1, 'appThemeMode', 'Color Mode', ['theme', 'dark', 'light', 'auto']),
+      it('themeId', s1, 'appThemeId', 'Theme Pack', ['theme', 'pack', 'classic']),
+      it('palette', s2, 'appPalette', 'Palette', ['palette', 'obsidian', 'warm', 'host', 'dark']),
+      it('darkAuraStyle', s2, 'appDarkAuraStyle', 'Dark Glow Style', ['glow', 'prism', 'neon']),
+      it('darkAura', s2, 'appDarkAura', 'Dark Glow Level', ['glow', 'subtle', 'balanced', 'vivid']),
+      it('lightPreset', s2, 'appLightPreset', 'Light Surface', ['light', 'crystal', 'alabaster']),
       it('accentTone', s2, 'appAccentTone', 'Accent Tone', ['accent', 'follow', 'cobalt', 'iris', 'amber', 'mono']),
-      it('ambientIntensity', s2, 'appAmbient', 'Ambient Intensity', ['ambient', 'glow', '0', '35', '70', '100']),
+      it('ambientIntensity', s2, 'appAmbient', 'Ambient Glow', ['ambient', 'glow', '0', '35', '70', '100']),
       it('cornerStyle', s2, 'appCornerStyle', 'Corner Style', ['corner', 'radius', 'sharp', 'balanced', 'soft']),
-      it('logoInk', s2, 'appLogoInk', 'Logo Ink', ['logo', 'ink', 'accent', 'foreground']),
+      it('logoInk', s2, 'appLogoInk', 'Logo Color', ['logo', 'color', 'accent', 'foreground']),
       it('chatFont', s3, 'appChatFont', 'Chat Font', ['font', 'chat', 'typography', 'sans', 'noto', 'inter', 'harmony', 'custom']),
       it('chatFontCustom', s3, 'appChatFontCustom', 'Custom Chat Font', ['font', 'chat', 'custom']),
       it('codeFont', s3, 'appCodeFont', 'Code Font', ['font', 'code', 'jetbrains', 'cascadia', 'sfmono', 'custom']),
       it('codeFontCustom', s3, 'appCodeFontCustom', 'Custom Code Font', ['font', 'code', 'custom']),
       it('homeLayout', s4, 'appHomeLayout', 'Home Layout', ['home', 'layout', 'studio', 'classic', 'off']),
-      it('homeGlow', s4, 'appHomeGlow', 'Home Glow', ['home', 'glow', 'halo']),
+      it('homeGlow', s4, 'appHomeGlow', 'Home Edge Glow', ['home', 'glow', 'edge']),
       it('homeRipple', s4, 'appHomeRipple', 'Home Ripple', ['home', 'ripple', 'water']),
-      it('convRipple', s4, 'appConvRipple', 'Conversation Ripple', ['conversation', 'ripple', 'subtle', 'medium', 'full']),
+      it('convRipple', s4, 'appConvRipple', 'Chat Ripple', ['chat', 'ripple', 'subtle', 'medium', 'full']),
       it('motionLevel', s4, 'appMotionLevel', 'Motion Level', ['motion', 'animation', 'off', 'subtle', 'standard', 'ultra']),
-      it('performanceMode', s4, 'appPerfMode', 'Performance Mode', ['performance', 'balanced', 'quality', 'eco']),
+      it('performanceMode', s4, 'appPerfMode', 'Performance Mode', ['performance', 'balanced', 'quality']),
       it('targetFps', s4, 'appTargetFps', 'Target FPS', ['fps', '60', '120', '180', 'native', 'refresh']),
       it('codeLigatures', s5, 'appCodeLigatures', 'Code Ligatures', ['ligatures', 'code', 'font', 'advanced']),
       it('ignoreReducedMotion', s5, 'appIgnoreReducedMotion', 'Ignore Reduced Motion', ['reduced', 'motion', 'accessibility', 'advanced']),

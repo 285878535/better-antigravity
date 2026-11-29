@@ -351,3 +351,154 @@ test('5. All 15 segmented rows across workspace(7), wallpaper-optics(3), ai(3), 
   resetThemeBtn.click();
   assert.deepEqual(toggleCalls, ['light', 'auto', 'auto'], 'themeOverride segment and reset must route through __agPrismToggleTheme and preserve auto');
 });
+
+test('6. Wave C1 wallpaper tab: synced slot hides dual switcher, Steam scene badge localized, and optics sliders update in-place without refresh', async () => {
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js',
+    'dock-i18n-latin.js',
+    'dock-bridges.js',
+    'dock-store.js',
+    'dock-ui-kit.js',
+    'dock-tab-wallpaper-optics.js',
+    'dock-tab-wallpaper.js',
+  ], {
+    Image: class MockImage {
+      set src(_v) { setTimeout(() => this.onload?.(), 0); }
+    },
+  });
+  const i18nPacks = sandbox.__agPrismDockI18n.packs;
+  const wpCalls = [];
+  let refreshCount = 0;
+  const wpState = {
+    enabled: true,
+    syncLightDarkSlot: true,
+    activeSlotKey: 'dark',
+    studioBaseUrl: 'http://127.0.0.1:4567',
+    studioToken: 'tok-test',
+    config: {
+      enabled: true,
+      syncLightDarkSlot: true,
+      adaptiveTint: true,
+      slots: {
+        dark: { source: { kind: 'steam', steamId: '2860663011' }, blurPx: 0, exposure: 0.36 },
+        light: { source: { kind: 'builtin', builtinId: 'daylight-blinds' } },
+      },
+      library: { recent: [], favorites: [] },
+    },
+    steam: {
+      authorizedRoot: 'D:/Steam/workshop/content/431960',
+      items: [{ id: '2860663011', title: 'Cyber Scene', type: 'scene', hasPreview: true }],
+    },
+  };
+  const bridges = sandbox.__agPrismDockBridges;
+  const makeCtx = (subtab = 'gallery') => {
+    const state = { config: { language: 'zh-CN' }, resolvedTheme: 'dark', activeSubtab: subtab, wallpaper: wpState };
+    return {
+      doc,
+      win: sandbox,
+      lang: 'zh-CN',
+      el: bridges.createEl(doc),
+      t: bridges.createTranslator(state, { doc, win: sandbox }),
+      state,
+      callWallpaper: async (action, payload) => {
+        wpCalls.push({ action, payload });
+        return { ok: true, candidates: ['D:/Steam/workshop/content/431960'] };
+      },
+      refresh: () => { refreshCount += 1; },
+      toast: () => {},
+    };
+  };
+
+  // Gallery subtab checks
+  const galHost = doc.createElement('div');
+  sandbox.__agPrismDockModules.wallpaper.render(galHost, makeCtx('gallery'));
+  const slotSeg = galHost.querySelector('[data-testid="prism-wp-slot-dark"]')?.parentElement;
+  assert.ok(slotSeg && slotSeg.hidden === true, 'dual slot switcher must be hidden when syncLightDarkSlot=true');
+  assert.ok(galHost.querySelector('[data-testid="prism-wp-editing-label"]')?.textContent.includes('暗色壁纸'), 'editing label must display localized active slot');
+  assert.ok(galHost.querySelector('[data-testid="prism-wp-path-fold"]')?.tagName.toLowerCase() === 'details', 'manual path input must be tucked into a collapsed details element');
+  const sceneCard = galHost.querySelector('[data-testid="prism-wp-steam-item-2860663011"]');
+  assert.ok(sceneCard && sceneCard.textContent.includes('场景'), 'Steam scene card must render localized scene badge');
+  assert.equal(sceneCard.textContent.includes('Cover'), false, 'Steam card must not hardcode English Cover');
+
+  // Optics subtab checks: adaptiveTint, reset-media-preset, set-peek & in-place slider reset without refresh()
+  const optHost = doc.createElement('div');
+  sandbox.__agPrismDockModules.wallpaper.render(optHost, makeCtx('optics'));
+  const blurSlider = optHost.querySelector('[data-testid="prism-wp-slider-blurPx"]');
+  const blurReset = optHost.querySelectorAll('button').find((b) => b.getAttribute('data-reset-key') === 'wp.blurPx');
+  assert.ok(blurSlider, 'blur slider must render');
+  assert.ok(blurReset, 'wp.blurPx reset button must render');
+  assert.equal(blurReset.hidden, true, 'default blurPx must keep reset button hidden');
+  const prevRefresh = refreshCount;
+  blurSlider.value = '8';
+  blurSlider.dispatchEvent({ type: 'input', target: blurSlider });
+  blurSlider.dispatchEvent({ type: 'change', target: blurSlider });
+  assert.equal(blurReset.hidden, false, 'modified wp.blurPx slider must reveal reset glyph in-place');
+  assert.equal(refreshCount, prevRefresh, 'slider adjustment must NOT call ctx.refresh()');
+  optHost.querySelector('[data-testid="prism-wp-reset-media-preset"]')?.click();
+  optHost.querySelector('[data-testid="prism-wp-peek-btn"]')?.click();
+  assert.ok(wpCalls.some((c) => c.action === 'reset-media-preset'), 'clicking reset media preset must invoke reset-media-preset RPC');
+  assert.ok(wpCalls.some((c) => c.action === 'dispatch-ui' && c.payload?.command === 'set-peek'), 'clicking peek button must invoke set-peek command');
+});
+
+test('7. Wave C2 mascot Star Tavern on-demand stage & zero raw roster code exposure, plus Wave C3 consumer i18n check', async () => {
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js',
+    'dock-i18n-latin.js',
+    'dock-bridges.js',
+    'dock-store.js',
+    'dock-ui-kit.js',
+    'dock-tab-mascot.js',
+  ], {
+    Image: class MockImage {
+      set src(_v) { setTimeout(() => this.onload?.(), 0); }
+    },
+  });
+  const mascotMod = sandbox.__agPrismDockModules.mascot;
+  const dockCalls = [];
+  const patches = [];
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  const ctx = {
+    doc,
+    win: sandbox,
+    el: (tag) => doc.createElement(tag),
+    t: (k) => sandbox.__agPrismDockI18n.packs['zh-CN']?.[k] ?? k,
+    state: { config: { language: 'zh-CN', mascot: 'r:c1,k1+m' } },
+    patchConfig: (p) => { patches.push(p); Object.assign(ctx.state.config, p); },
+    callDock: async (action, payload) => {
+      dockCalls.push({ action, payload });
+      if (action === 'mascot-stage-open') {
+        const stagePath = path.join(DOCK_DIR, 'dock-mascot-stage.js');
+        vm.runInContext(fs.readFileSync(stagePath, 'utf8'), vm.createContext(sandbox));
+        return { ok: true, injected: true, hasStageEngine: true };
+      }
+      return { ok: true };
+    },
+    toast: () => {},
+  };
+  mascotMod.render(host, ctx);
+  assert.equal(host.textContent.includes('r:c1,k1+m'), false, 'mascot tab must never expose raw r:c1,k1+m roster code');
+  const lineup = host.querySelector('[data-testid="prism-mascot-lineup"]');
+  assert.ok(lineup && lineup.textContent.includes('火蟹') && lineup.textContent.includes('迷你蟹'), 'lineup chips must show consumer role names');
+  const openBtn = host.querySelector('[data-testid="prism-mascot-tavern-open"]');
+  assert.ok(openBtn, 'Star Tavern open button must render in mascot tab');
+  await openBtn.click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.ok(dockCalls.some((c) => c.action === 'mascot-stage-open'), 'opening tavern stage must request mascot-stage-open RPC on demand');
+  const slotD = host.querySelector('[data-testid="prism-tavern-slot-d"]');
+  assert.ok(slotD, 'inline fallback stage must render 5 interactive role slots');
+  slotD.click();
+  assert.ok(patches.some((p) => typeof p.mascot === 'string' && p.mascot.includes('d1')), 'clicking tavern slot must update mascot config live');
+  const tavToggle = host.querySelector('[data-testid="prism-mascot-tavern-toggle"]');
+  tavToggle?.click();
+  const inlineHost = host.querySelector('[data-testid="prism-mascot-tavern-inline"]');
+  assert.equal(inlineHost?.hidden, true, 'disabling Star Tavern toggle must collapse and dispose stage cleanly');
+
+  // Wave C3 i18n check: zero engineering jargon in 9-locale consumer packs
+  const cjk = fs.readFileSync(path.join(DOCK_DIR, 'dock-i18n-cjk.js'), 'utf8');
+  const lat = fs.readFileSync(path.join(DOCK_DIR, 'dock-i18n-latin.js'), 'utf8');
+  for (const bad of ['裸启', '轮询间隔', '配置档', '宿主原生桥接', '状态栏遥测', '黑曜焦散', '晴昼百叶', '子午光晷', 'Ch21']) {
+    assert.equal(cjk.includes(bad), false, `dock-i18n-cjk.js must not contain jargon: ${bad}`);
+    assert.equal(lat.includes(bad), false, `dock-i18n-latin.js must not contain jargon: ${bad}`);
+  }
+});

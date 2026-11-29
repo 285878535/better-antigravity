@@ -45,87 +45,70 @@
 
   // Full 9-locale inline table (zh-CN|zh-TW|en|ja|ko|es|fr|de|tr); zero Hanzi in non-CJK columns.
   const I18N = {
-    gTel: '遥测与状态栏|遙測與狀態列|Telemetry & Status Bar|テレメトリとステータスバー|텔레메트리 및 상태 표시줄|Telemetría y barra de estado|Télémétrie et barre d\'état|Telemetrie & Statusleiste|Telemetri ve Durum Çubuğu',
-    gComp: '模型选择器与输入框|模型選擇器與輸入框|Model Picker & Input Box|モデル選択と入力欄|모델 선택기 및 입력창|Selector de modelo y entrada|Sélecteur de modèle et saisie|Modellauswahl & Eingabefeld|Model Seçici ve Giriş Kutusu',
-    gSide: '侧栏与阅读体验|側欄與閱讀體驗|Sidebar & Reading|サイドバーと閲覧体験|사이드바 및 읽기 환경|Barra lateral y lectura|Barre latérale et lecture|Seitenleiste & Lesen|Kenar Çubuğu ve Okuma',
-    gAdv: '高级交互选项|進階互動選項|Advanced Options|詳細操作オプション|고급 상호작용 옵션|Opciones avanzadas|Options avancées|Erweiterte Optionen|Gelişmiş Seçenekler',
-    telT: '底部遥测 HUD|底部遙測 HUD|Telemetry & Context HUD|下部テレメトリ HUD|하단 텔레메트리 HUD|HUD de telemetría|HUD de télémétrie|Telemetrie-HUD|Alt Telemetri HUD',
-    telD: '显示生成速率、缓存与上下文占用|顯示生成速率、快取與上下文佔用|Show speed, cache & context usage|生成速度・キャッシュ・コンテキスト使用量を表示|생성 속도, 캐시 및 컨텍스트 사용량 표시|Muestra velocidad, caché y uso de contexto|Affiche vitesse, cache et contexte|Zeigt Tempo, Cache & Kontextverbrauch|Hız, önbellek ve bağlam kullanımını gösterir',
-    qT: '底栏配额显示|底欄配額顯示|Footer Quota Display|フッター配額表示|하단 할당량 표시|Visualización de cuota|Affichage du quota|Kontingentanzeige|Alt Çubuk Kota Gösterimi',
-    qD: '单槽紧凑或 5h+周双槽显示|精簡單槽或 5h+週雙槽顯示|Tightest window or 5h + Weekly side by side|単一コンパクトまたは 5時間+週間を並列表示|단일 컴팩트 또는 5시간+주간 병렬 표시|Ventana compacta o 5h + semanal juntas|Compact ou fenêtres 5h + hebdo côte à côte|Kompakt oder 5h + Woche nebeneinander|Kompakt veya 5s + Haftalık yan yana',
+    gTel: '底栏与用量|底欄與用量|Status & Quota|ステータスと使用量|하단 상태 및 사용량|Estado y cuota|État et quota|Status & Kontingent|Durum ve Kota',
+    gComp: '模型与输入|模型與輸入|Model & Input|モデルと入力|모델 및 입력|Modelo y entrada|Modèle et saisie|Modell & Eingabe|Model ve Giriş',
+    gSide: '侧栏与工作台|側欄與工作台|Sidebar & Reading|サイドバー|사이드바|Barra lateral|Barre latérale|Seitenleiste|Kenar Çubuğu',
+    gAdv: '高级交互|進階互動|Advanced|詳細操作|고급 옵션|Avanzado|Avancé|Erweitert|Gelişmiş',
+    telT: '底栏状态信息|底欄狀態資訊|Bottom Bar Status|下部バー状態|하단 상태 정보|Estado en barra inferior|État barre inférieure|Statusleiste unten|Alt Çubuk Durumu',
+    qT: '配额展示|配額顯示|Quota Display|クォータ表示|할당량 표시|Vista cuota|Quota|Kontingent|Kota Görünümü',
     oAuto: '自动|自動|Auto|自動|자동|Auto|Auto|Auto|Oto',
     oOn: '开启|開啟|On|オン|켜짐|Activado|Activé|Ein|Açık',
-    oOff: '关闭|關閉|Disabled|オフ|꺼짐|Desactivado|Désactivé|Aus|Kapalı',
+    oOff: '关闭|關閉|Off|オフ|꺼짐|Desactivado|Désactivé|Aus|Kapalı',
     oComp: '紧凑|精簡|Compact|コンパクト|간략|Compacto|Compact|Kompakt|Kompakt',
     oBoth: '双槽|雙槽|Both|両方|모두|Ambas|Les deux|Beide|İkisi',
-    pickT: '元素周期表选择器|元素週期表選擇器|Periodic Model Picker|周期表モデルピッカー|주기율표 모델 선택기|Selector periódico de modelos|Sélecteur périodique|Periodischer Modellwähler|Periyodik Model Seçici',
-    pickD: '2D 标准周期表或 3D 机械键盘 DLC|2D 標準週期表或 3D 機械鍵盤 DLC|2D Standard table or 3D Mechanical Keyboard DLC|2D 標準周期表または 3D メカニカルキーボード DLC|2D 표준 주기율표 또는 3D 기계식 키보드 DLC|Tabla 2D estándar o DLC de teclado mecánico 3D|Tableau 2D standard ou DLC clavier mécanique 3D|2D-Standardtabelle oder 3D-Tastatur-DLC|2D Standart tablo veya 3D Mekanik Klavye DLC',
-    o2d: '2D 标准|2D 標準|2D Standard|2D 標準|2D 표준|2D Estándar|2D Standard|2D-Standard|2D Standart',
-    o3d: '3D 机械键盘 [DLC]|3D 機械鍵盤 [DLC]|3D Mechanical Keyboard [DLC]|3D キーボード [DLC]|3D 기계식 키보드 [DLC]|Teclado 3D [DLC]|Clavier 3D [DLC]|3D-Tastatur [DLC]|3D Klavye [DLC]',
-    dlcNo: '3D 扩展包未安装|3D 擴充包未安裝|3D Keyboard DLC not installed|3D キーボード DLC 未導入|3D 키보드 DLC 미설치|DLC de teclado 3D no instalado|DLC clavier 3D non installé|3D-Tastatur-DLC nicht installiert|3D Klavye DLC kurulu değil',
-    dlcYes: '3D 扩展包已安装|3D 擴充包已安裝|3D Keyboard DLC installed|3D キーボード DLC 導入済み|3D 키보드 DLC 설치됨|DLC de teclado 3D instalado|DLC clavier 3D installé|3D-Tastatur-DLC installiert|3D Klavye DLC kurulu',
-    dlcIn: '安装 3D DLC|安裝 3D DLC|Install 3D DLC|3D DLC を導入|3D DLC 설치|Instalar DLC 3D|Installer DLC 3D|3D-DLC installieren|3D DLC Yükle',
-    dlcIning: '安装中…|安裝中…|Installing…|導入中…|설치 중…|Instalando…|Installation…|Wird installiert…|Yükleniyor…',
-    dlcUn: '卸载 DLC|卸載 DLC|Uninstall DLC|DLC を削除|DLC 제거|Desinstalar DLC|Désinstaller DLC|DLC entfernen|DLC Kaldır',
-    dlcUning: '卸载中…|卸載中…|Uninstalling…|削除中…|제거 중…|Desinstalando…|Désinstallation…|Wird entfernt…|Kaldırılıyor…',
-    dlcInOk: '3D 扩展包已安装|3D 擴充包已安裝|3D Keyboard DLC installed|3D DLC を導入しました|3D DLC가 설치되었습니다|DLC de teclado 3D instalado|DLC clavier 3D installé|3D-Tastatur-DLC installiert|3D Klavye DLC yüklendi',
-    dlcUnOk: '3D 扩展包已卸载|3D 擴充包已卸載|3D Keyboard DLC uninstalled|3D DLC を削除しました|3D DLC가 제거되었습니다|DLC de teclado 3D desinstalado|DLC clavier 3D désinstallé|3D-Tastatur-DLC entfernt|3D Klavye DLC kaldırıldı',
-    dlcErr: '扩展包操作失败|擴充包操作失敗|DLC action failed|DLC 操作に失敗しました|DLC 작업에 실패했습니다|Error en la acción del DLC|Échec de l\'opération DLC|DLC-Aktion fehlgeschlagen|DLC işlemi başarısız',
-    effT: '推理等级滑块|推理等級滑桿|Effort Slider|推論深度スライダー|추론 강도 슬라이더|Control de esfuerzo|Curseur d\'effort|Denktiefe-Regler|Akıl Yürütme Kaydırıcısı',
-    effD: '在模型菜单中调节推理等级|在模型選單中調節推理等級|Reasoning effort slider inside model menu|モデルメニュー内で推論深度を調整|모델 메뉴에서 추론 강도 조절|Ajusta el esfuerzo de razonamiento en el menú|Règle l\'effort de raisonnement dans le menu|Regelt die Denktiefe im Modellmenü|Model menüsünde akıl yürütme düzeyini ayarlar',
-    effMT: '记住推理档位|記住推理檔位|Effort Memory|推論深度を記憶|추론 강도 기억|Recordar esfuerzo|Mémoriser l\'effort|Denktiefe merken|Düzeyi Hatırla',
-    effMD: '按模型恢复上次选过的推理档位|依模型恢復上次選過的推理檔位|Restore last reasoning effort per model|モデル毎に前回の推論深度を復元|모델별 마지막 추론 강도 복원|Restaura el último nivel por modelo|Restaure le dernier niveau par modèle|Stellt letzte Stufe je Modell wieder her|Her model için son düzeyi geri yükler',
-    cmpT: '输入框紧凑排版|輸入框緊湊排版|Composer Restyle|入力欄リスタイル|입력창 리스타일|Estilo compacto del editor|Style épuré de la saisie|Kompaktes Eingabefeld|Kompakt Giriş Kutusu',
-    cmpD: '精简输入区与底部工具栏间距|精簡輸入區與底部工具列間距|Minimalist input box & clean footer spacing|入力欄と下部バーの余白を最適化|입력창과 하단 도구 모음 간격 정돈|Espaciado limpio en entrada y pie|Espacement épuré de la zone de saisie|Schlankes Eingabefeld & Fußleiste|Sade giriş kutusu ve alt araç çubuğu aralığı',
-    phT: '输入框提示语风格|輸入框提示語風格|Placeholder Style|プレースホルダー様式|플레이스홀더 스타일|Estilo del marcador|Style d\'invite|Platzhalter-Stil|Yer Tutucu Stili',
-    phD: '切换 Studio 极简或宿主原生提示|切換 Studio 極簡或宿主原生提示|Switch between Studio copy and host default|Studio 簡潔表記とホスト既定を切替|Studio 미니멀 문구와 호스트 기본 전환|Alterna entre Studio y el texto nativo|Alterne entre Studio et le texte hôte|Wechselt zwischen Studio und Standard|Studio ve yerel metin arasında geçiş',
+    pickT: '选择器形态|選擇器形態|Picker Mode|ピッカー形式|선택기 모드|Selector|Sélecteur|Auswahl|Seçici',
+    o2d: '2D 周期表|2D 週期表|2D Table|2D 周期表|2D 주기율표|Tabla 2D|Tableau 2D|2D-Tabelle|2B Tablo',
+    o3d: '3D 键盘|3D 鍵盤|3D Keyboard|3D キーボード|3D 키보드|Teclado 3D|Clavier 3D|3D-Tastatur|3B Klavye',
+    dlcNo: '3D 扩展未安装|3D 擴充未安裝|3D Pack not installed|3D 拡張未導入|3D 확장 미설치|Paquete 3D no instalado|Pack 3D non installé|3D-Paket nicht installiert|3B Paketi kurulu değil',
+    dlcYes: '3D 扩展已安装|3D 擴充已安裝|3D Pack installed|3D 拡張導入済|3D 확장 설치됨|Paquete 3D instalado|Pack 3D installé|3D-Paket installiert|3B Paketi kurulu',
+    dlcIn: '安装 3D 扩展|安裝 3D 擴充|Install 3D Pack|3D 拡張を導入|3D 확장 설치|Instalar 3D|Installer 3D|3D-Paket laden|3B Paketi Kur',
+    dlcIning: '安装中…|安裝中…|Installing…|導入中…|설치 중…|Instalando…|Installation…|Installiere…|Kuruluyor…',
+    dlcUn: '卸载 3D 扩展|卸載 3D 擴充|Uninstall 3D Pack|3D 拡張を削除|3D 확장 제거|Quitar 3D|Retirer 3D|3D entfernen|3B Kaldır',
+    dlcUning: '卸载中…|卸載中…|Uninstalling…|削除中…|제거 중…|Quitando…|Retrait…|Entferne…|Kaldırılıyor…',
+    dlcInOk: '3D 扩展已安装|3D 擴充已安裝|3D Pack installed|3D 拡張を導入しました|3D 확장 설치됨|Paquete 3D instalado|Pack 3D installé|3D-Paket installiert|3B Paketi kuruldu',
+    dlcUnOk: '3D 扩展已卸载|3D 擴充已卸載|3D Pack removed|3D 拡張を削除しました|3D 확장 제거됨|Paquete 3D quitado|Pack 3D retiré|3D-Paket entfernt|3B Paketi kaldırıldı',
+    dlcErr: '扩展操作失败|擴充操作失敗|Pack action failed|拡張操作に失敗|확장 작업 실패|Error en paquete|Échec opération|Paket-Fehler|Paket işlemi başarısız',
+    effT: '推理深度滑块|推理深度滑桿|Reasoning Slider|推論スライダー|추론 슬라이더|Razonamiento|Effort|Denktiefe|Düşünme Düzeyi',
+    effMT: '记住推理深度|記住推理深度|Remember Effort|モデル毎記憶|모델별 기억|Recordar nivel|Mémoriser effort|Je Modell merken|Düzeyi Hatırla',
+    cmpT: '输入框重塑|輸入框重塑|Input Restyle|入力欄刷新|입력창 개편|Estilo editor|Style saisie|Eingabefeld|Giriş Kutusu',
+    phT: '占位词风格|佔位風格|Placeholder Style|プレースホルダー|플레이스홀더|Estilo guía|Style guide|Platzhalter|Yer Tutucu',
     oStu: 'Studio|Studio|Studio|Studio|Studio|Studio|Studio|Studio|Studio',
     oHst: '原生|原生|Host|標準|호스트|Nativo|Natif|Standard|Yerleşik',
-    crtT: '平滑打字光标|平滑打字游標|Smooth Caret|滑らかカーソル|부드러운 커서|Cursor fluido|Curseur fluide|Sanfter Cursor|Akıcı İmleç',
-    crtD: '启用输入框光标平滑位移过渡|啟用輸入框游標平滑位移過渡|Enable smooth gliding typing caret in composer|入力欄カーソルの滑らかな移動を有効化|입력창 커서의 부드러운 이동 전환 활성화|Activa el desplazamiento suave del cursor|Active la transition fluide du curseur|Aktiviert sanftes Gleiten des Cursors|Giriş kutusunda akıcı imleç geçişini açar',
-    sbT: '侧栏紧凑排版|側邊欄緊湊排版|Sidebar Restyle|サイドバー刷新|사이드바 스타일|Rediseño de barra lateral|Style de barre latérale|Seitenleisten-Stil|Kenar Çubuğu Stili',
-    sbD: '应用紧凑行距与悬停高亮板|套用緊湊行距與懸停高亮板|Apply refined sidebar row height & hover plates|洗練された行高とホバー装飾を適用|세련된 행 높이와 호버 강조 적용|Aplica altura refinada y resalte al pasar|Applique hauteur affinée et survol|Verfeinerte Zeilenhöhe & Hover-Platten|İnce satır yüksekliği ve vurgu uygular',
-    sbcT: '紧凑侧栏间距|緊湊側邊欄間距|Compact Sidebar|コンパクトサイドバー|컴팩트 사이드바|Barra lateral compacta|Barre latérale compacte|Kompakte Seitenleiste|Kompakt Kenar Çubuğu',
-    sbcD: '收紧行高至 24px 展示更多|收緊行高至 24px 顯示更多|Tighten sidebar row height from 28px to 24px|行高を 28px から 24px に詰めて多く表示|행 높이를 28px에서 24px로 줄여 더 표시|Reduce filas de 28px a 24px para ver más|Réduit la hauteur des lignes de 28px à 24px|Reduziert Zeilenhöhe von 28px auf 24px|Daha fazla öğe için satır yüksekliğini 24px yapar',
-    snfT: '紧凑侧栏收纳|緊湊側欄收納|Compact Sidebar Nav|ナビゲーション折り畳み|사이드바 탐색 접기|Contraer navegación|Replier la navigation|Navigation einklappen|Kenar Çubuğunu Katla',
-    snfD: '常驻新建会话并折叠次要导航|常駐新增對話並折疊次要導覽|Pin New Conversation and fold secondary nav|新規会話を固定し補助ナビを折り畳み|새 대화를 고정하고 보조 메뉴 접기|Fija Nueva conversación y oculta extras|Épingle Nouvelle conversation et replie le reste|Fixiert Neuen Chat und klappt Extras ein|Yeni sohbeti sabitler ve ikincil menüyü katlar',
-    prtT: '项目分区|專案分區|Project Partitions|プロジェクト分割|프로젝트 파티션|Particiones de proyecto|Partitions de projet|Projekt-Partitionen|Proje Bölümleri',
-    prtD: '在侧栏按自定义分区归类项目|在側欄依自訂分區歸類專案|Group projects into custom sidebar partitions|サイドバーでプロジェクトを任意グループ分け|사이드바에서 프로젝트를 사용자 그룹으로 분류|Agrupa proyectos en particiones personalizadas|Regroupe les projets par partitions|Gruppiert Projekte in eigene Bereiche|Projeleri özel kenar çubuğu gruplarına ayırır',
-    omnT: '文件检视与右键菜单|檔案檢視與右鍵選單|File Viewer & Context Menu|ファイル表示と右クリック|파일 뷰어 및 컨텍스트 메뉴|Visor y menú contextual|Visionneuse et menu contextuel|Dateiansicht & Kontextmenü|Dosya Görüntüleyici ve Menü',
-    omnD: '链接处理、右键文件操作与预览|連結處理、右鍵檔案操作與預覽|Link handling, file actions & side-pane preview|リンク制御・右クリック操作・横パネル表示|링크 처리, 파일 작업 및 측면 미리보기|Gestión de enlaces, archivos y vista lateral|Gestion des liens, fichiers et aperçu latéral|Link-Steuerung, Dateiaktionen & Vorschau|Bağlantı, dosya işlemleri ve yan önizleme',
-    lnkT: '网页链接打开方式|網頁連結開啟方式|Web Link Target|リンクを開く場所|웹 링크 열기 대상|Destino de enlaces web|Cible des liens web|Weblink-Ziel|Web Bağlantı Hedefi',
-    lnkD: '设置左键点击网页链接默认位置|設定左鍵點擊網頁連結預設位置|Default target when clicking web links|ウェブリンク左クリック時の既定動作|웹 링크 클릭 시 기본 열기 위치|Destino predeterminado al abrir enlaces|Cible par défaut des liens web|Standardziel beim Klicken auf Weblinks|Web bağlantılarına tıklayınca varsayılan hedef',
+    crtT: '顺滑光标|順滑游標|Smooth Caret|滑らかカーソル|부드러운 커서|Cursor suave|Curseur fluide|Weicher Cursor|Akıcı İmleç',
+    sbT: '侧栏重塑|側欄重塑|Sidebar Restyle|サイドバー刷新|사이드바 개편|Estilo barra|Style barre|Leisten-Stil|Çubuk Stili',
+    sbcT: '紧凑行高|緊湊行高|Compact Rows|コンパクト行|컴팩트 행|Filas compactas|Lignes compactes|Kompakte Zeilen|Sıkı Satırlar',
+    snfT: '折叠导航|摺疊導覽|Fold Navigation|ナビ折畳|탐색 접기|Plegar nav.|Replier nav.|Nav einklappen|Menüyü Katla',
+    prtT: '项目分栏|專案分欄|Project Partitions|プロジェクト分割|프로젝트 분할|Particiones|Partitions|Partitionen|Proje Grupları',
+    omnT: '文件预览与右键|檔案預覽與右鍵|File Preview & Menu|ファイル表示と右クリック|파일 미리보기 및 메뉴|Vista y menú|Aperçu et menu|Vorschau & Menü|Önizleme ve Menü',
+    lnkT: '链接打开方式|連結開啟方式|Link Target|リンク先|링크 열기|Abrir enlaces|Liens|Links|Bağlantı Hedefi',
     oIn: '内置面板|內建面板|Side Pane|右パネル|사이드 패널|Panel lateral|Panneau latéral|Seitenpanel|Yan Panel',
     oEx: '浏览器|瀏覽器|External|外部|외부|Externo|Externe|Extern|Harici',
-    stdT: 'Chat 对话模式 (Beta)|Chat 對話模式 (Beta)|Chat Mode (Beta)|Chat モード (Beta)|Chat 모드 (Beta)|Modo Chat (Beta)|Mode Chat (Bêta)|Chat-Modus (Beta)|Sohbet Modu (Beta)',
-    stdD: '在侧栏顶部显示 Code / Chat 切换|在側欄頂部顯示 Code / Chat 切換|Experimental Code / Chat sidebar switcher|サイドバー上部に Code / Chat 切替を表示|사이드바 상단에 Code / Chat 전환 표시|Selector experimental Code / Chat arriba|Sélecteur expérimental Code / Chat en haut|Experimenteller Code-/Chat-Umschalter|Üst kenar çubuğunda deneysel Code / Chat seçici',
-    scrT: '回到底部滚落动效|回到底部滾落動效|Scroll-to-Bottom Motion|最下部スクロール挙動|하단 스크롤 모션|Movimiento al final|Défilement vers le bas|Scroll-zum-Ende-Bewegung|Alta Kaydırma Hareketi',
-    scrD: '点击回到底部时惯性滑落或瞬移|點擊回到底部時慣性滑落或瞬移|Inertial glide on Scroll-to-Bottom or instant jump|最下部ボタン押下時の慣性移動または即時移動|하단 이동 버튼 클릭 시 관성 스크롤 또는 즉시 이동|Deslizamiento inercial o salto instantáneo|Glissement inertiel ou saut instantané|Sanftes Gleiten oder sofortiger Sprung|Eylemsiz kayma veya anlık atlama',
-    oSm: '高速惯性|高速慣性|Fast Glide|高速慣性|고속 관성|Inercial|Glisse|Gleiten|Kayma',
-    oInst: '原生瞬移|原生瞬移|Instant|瞬間移動|즉시 이동|Instantáneo|Instantané|Sofort|Anlık',
-    ctxT: '会话右键菜单 (/btw)|會話右鍵選單 (/btw)|Quick Context Menu (/btw)|クイック右クリック (/btw)|빠른 우클릭 메뉴 (/btw)|Menú rápido (/btw)|Menu rapide (/btw)|Schnellmenü (/btw)|Hızlı Bağlam Menüsü (/btw)',
-    ctxD: '会话内右键直触 /btw 或 /compact|會話內右鍵直觸 /btw 或 /compact|Right-click in chat to launch /btw or /compact|チャット内右クリックで /btw・/compact 実行|채팅 우클릭으로 /btw 또는 /compact 실행|Clic derecho en el chat para /btw o /compact|Clic droit pour lancer /btw ou /compact|Rechtsklick im Chat für /btw oder /compact|Sohbette sağ tıkla /btw veya /compact başlat',
-    err: '操作失败|操作失敗|Action failed|操作に失敗しました|작업 실패|Error de operación|Échec de l\'action|Aktion fehlgeschlagen|İşlem başarısız',
+    stdT: '对话模式切换|對話模式切換|Chat Mode Switch|チャット切替|채팅 모드 전환|Modo Chat|Mode Chat|Chat-Modus|Sohbet Modu',
+    scrT: '回底节奏|捲動回底|Scroll Motion|最下部スクロール|하단 스크롤|Desplazamiento|Défilement|Scroll-Tempo|Alta Kaydırma',
+    oSm: '顺滑|順滑|Smooth|スムーズ|부드럽게|Suave|Fluide|Sanft|Akıcı',
+    oInst: '瞬移|瞬移|Instant|即時|즉시|Instantáneo|Instantané|Sofort|Anlık',
+    ctxT: '右键增强 (/btw)|右鍵增強 (/btw)|Context Menu (/btw)|右クリック拡張 (/btw)|우클릭 메뉴 (/btw)|Menú contextual (/btw)|Menu contextuel (/btw)|Kontextmenü (/btw)|Sağ Tık Menüsü (/btw)',
+    err: '操作失败|操作失敗|Action failed|操作に失敗しました|작업 실패|Error|Échec|Fehlgeschlagen|İşlem başarısız',
   };
 
   const WS_META = [
-    ['telemetryModule', 'telT', 'telD', 'telemetry', false, ['telemetry', 'hud', 'speed', 'context']],
-    ['telemetryQuotaMode', 'qT', 'qD', 'telemetry', false, ['quota', '5h', 'weekly', 'compact', 'both']],
-    ['periodicModelPicker', 'pickT', 'pickD', 'composer', false, ['periodic', 'model picker', 'standard', 'keyboard3d', 'dlc']],
-    ['effortSliderModule', 'effT', 'effD', 'composer', false, ['effort', 'reasoning', 'slider']],
-    ['effortMemory', 'effMT', 'effMD', 'composer', false, ['effort memory', 'remember', 'per model']],
-    ['composerRestyle', 'cmpT', 'cmpD', 'composer', false, ['composer', 'input box', 'restyle']],
-    ['placeholderStyle', 'phT', 'phD', 'composer', false, ['placeholder', 'prompt', 'studio', 'host']],
-    ['smoothCaret', 'crtT', 'crtD', 'composer', false, ['caret', 'cursor', 'smooth']],
-    ['sidebarRestyle', 'sbT', 'sbD', 'sidebar', false, ['sidebar', 'restyle', 'compact']],
-    ['sidebarCompact', 'sbcT', 'sbcD', 'sidebar', false, ['sidebar', 'compact', '24px']],
-    ['sidebarNavFold', 'snfT', 'snfD', 'sidebar', false, ['nav', 'fold', 'more']],
-    ['projectPartitions', 'prtT', 'prtD', 'sidebar', false, ['project', 'partitions', 'groups']],
-    ['omniModule', 'omnT', 'omnD', 'sidebar', false, ['omni', 'viewer', 'context menu', 'preview']],
-    ['linkTarget', 'lnkT', 'lnkD', 'sidebar', false, ['link', 'target', 'builtin', 'external']],
-    ['sidebarStudio', 'stdT', 'stdD', 'sidebar', false, ['sidebar studio', 'chat mode', 'beta']],
-    ['scrollBottomMotion', 'scrT', 'scrD', 'advanced', true, ['scroll', 'bottom', 'smooth', 'instant', 'advanced']],
-    ['contextMenu', 'ctxT', 'ctxD', 'advanced', true, ['context menu', 'btw', 'compact', 'advanced']],
+    ['telemetryModule', 'telT', '', 'telemetry', false, ['telemetry', 'status', 'bottom', 'context']],
+    ['telemetryQuotaMode', 'qT', '', 'telemetry', false, ['quota', '5h', 'weekly', 'compact', 'both']],
+    ['periodicModelPicker', 'pickT', '', 'composer', false, ['periodic', 'model picker', 'standard', 'keyboard3d', 'pack']],
+    ['effortSliderModule', 'effT', '', 'composer', false, ['effort', 'reasoning', 'slider']],
+    ['effortMemory', 'effMT', '', 'composer', false, ['effort memory', 'remember', 'per model']],
+    ['composerRestyle', 'cmpT', '', 'composer', false, ['composer', 'input box', 'restyle']],
+    ['placeholderStyle', 'phT', '', 'composer', false, ['placeholder', 'prompt', 'studio', 'host']],
+    ['smoothCaret', 'crtT', '', 'composer', false, ['caret', 'cursor', 'smooth']],
+    ['sidebarRestyle', 'sbT', '', 'sidebar', false, ['sidebar', 'restyle', 'compact']],
+    ['sidebarCompact', 'sbcT', '', 'sidebar', false, ['sidebar', 'compact', '24px']],
+    ['sidebarNavFold', 'snfT', '', 'sidebar', false, ['nav', 'fold', 'more']],
+    ['projectPartitions', 'prtT', '', 'sidebar', false, ['project', 'partitions', 'groups']],
+    ['omniModule', 'omnT', '', 'sidebar', false, ['file', 'viewer', 'context menu', 'preview']],
+    ['linkTarget', 'lnkT', '', 'sidebar', false, ['link', 'target', 'builtin', 'external']],
+    ['sidebarStudio', 'stdT', '', 'sidebar', false, ['chat mode', 'sidebar', 'beta']],
+    ['scrollBottomMotion', 'scrT', '', 'advanced', true, ['scroll', 'bottom', 'smooth', 'instant', 'advanced']],
+    ['contextMenu', 'ctxT', '', 'advanced', true, ['context menu', 'btw', 'compact', 'advanced']],
   ];
 
   const normLang = (raw) => {
@@ -184,7 +167,7 @@
   }
 
   function rowShell(ctx, key, title, desc, stacked) {
-    const row = mk(ctx, 'div', stacked ? 'prism-row is-stacked' : 'prism-row', null, { 'data-prism-key': key });
+    const row = mk(ctx, 'div', stacked ? 'prism-row is-stacked' : 'prism-row', null, { 'data-prism-key': key, 'data-prism-control': key });
     const meta = mk(ctx, 'div', 'prism-row-meta'), tl = mk(ctx, 'div', 'prism-row-title-line');
     tl.appendChild(mk(ctx, 'span', 'prism-row-title', title));
     const kit = getUiKit(ctx);
@@ -201,7 +184,7 @@
   }
 
   function segRow(ctx, key, tk, dk, opts, cur, onPick) {
-    const title = tr(ctx, tk), { row, ctrl } = rowShell(ctx, key, title, tr(ctx, dk), true);
+    const title = tr(ctx, tk), { row, ctrl } = rowShell(ctx, key, title, dk ? tr(ctx, dk) : '', true);
     const grp = mk(ctx, 'div', 'prism-seg', null, { role: 'group', 'aria-label': title }), btns = [];
     const sync = (val) => {
       for (const b of btns) {
@@ -221,7 +204,7 @@
   }
 
   function swRow(ctx, key, tk, dk, isOn, asOnOff, onToggle) {
-    const title = tr(ctx, tk), { row, ctrl } = rowShell(ctx, key, title, tr(ctx, dk));
+    const title = tr(ctx, tk), { row, ctrl } = rowShell(ctx, key, title, dk ? tr(ctx, dk) : '');
     let checked = Boolean(isOn);
     const btn = mk(ctx, 'button', 'prism-switch', null, { type: 'button', role: 'switch', 'aria-label': title });
     btn.appendChild(mk(ctx, 'span', 'prism-switch-thumb', null, { 'aria-hidden': 'true' }));
@@ -280,9 +263,9 @@
     const gTel = mk(ctx, 'section', 'prism-card prism-card-featured', null, { 'data-prism-group': 'telemetry', 'data-dock-section': 'telemetry' });
     gTel.appendChild(mk(ctx, 'h3', 'prism-card-title', tr(ctx, 'gTel')));
     const telVal = rAOO(cfg, 'telemetryModule', 'auto');
-    const qRow = segRow(ctx, 'telemetryQuotaMode', 'qT', 'qD', [['compact', 'oComp'], ['both', 'oBoth']], cfg.telemetryQuotaMode === 'both' ? 'both' : 'compact');
+    const qRow = segRow(ctx, 'telemetryQuotaMode', 'qT', '', [['compact', 'oComp'], ['both', 'oBoth']], cfg.telemetryQuotaMode === 'both' ? 'both' : 'compact');
     setHide(qRow, telVal === 'off');
-    gTel.appendChild(segRow(ctx, 'telemetryModule', 'telT', 'telD', [['auto', 'oAuto'], ['on', 'oOn'], ['off', 'oOff']], telVal, (n) => setHide(qRow, n === 'off')));
+    gTel.appendChild(segRow(ctx, 'telemetryModule', 'telT', '', [['auto', 'oAuto'], ['on', 'oOn'], ['off', 'oOff']], telVal, (n) => setHide(qRow, n === 'off')));
     gTel.appendChild(qRow); root.appendChild(gTel);
 
     const gComp = mk(ctx, 'section', 'prism-card', null, { 'data-prism-group': 'composer', 'data-dock-section': 'composer' });
@@ -292,7 +275,7 @@
       clear(pickerHost);
       const installed = resolveDlc(dlcSt), opts = [['standard', 'o2d'], ['off', 'oOff']];
       if (installed || showDlc) opts.push(['keyboard3d', 'o3d']);
-      pickerHost.appendChild(segRow(ctx, 'periodicModelPicker', 'pickT', 'pickD', opts, normPick(getCfg(ctx).periodicModelPicker)));
+      pickerHost.appendChild(segRow(ctx, 'periodicModelPicker', 'pickT', '', opts, normPick(getCfg(ctx).periodicModelPicker)));
       if (installed || showDlc) {
         const bar = mk(ctx, 'div', 'prism-dlc-bar', null, { 'data-prism-dlc': DLC_ID });
         bar.appendChild(mk(ctx, 'span', 'prism-dlc-status', tr(ctx, installed ? 'dlcYes' : 'dlcNo')));
@@ -326,31 +309,31 @@
     gComp.appendChild(pickerHost);
 
     const effVal = rAOO(cfg, 'effortSliderModule', 'auto');
-    const effMemRow = swRow(ctx, 'effortMemory', 'effMT', 'effMD', rOO(cfg, 'effortMemory', 'on') === 'on', true);
+    const effMemRow = swRow(ctx, 'effortMemory', 'effMT', '', rOO(cfg, 'effortMemory', 'on') === 'on', true);
     setHide(effMemRow, effVal === 'off');
     for (const r of [
-      segRow(ctx, 'effortSliderModule', 'effT', 'effD', [['auto', 'oAuto'], ['on', 'oOn'], ['off', 'oOff']], effVal, (n) => setHide(effMemRow, n === 'off')),
+      segRow(ctx, 'effortSliderModule', 'effT', '', [['auto', 'oAuto'], ['on', 'oOn'], ['off', 'oOff']], effVal, (n) => setHide(effMemRow, n === 'off')),
       effMemRow,
-      swRow(ctx, 'composerRestyle', 'cmpT', 'cmpD', rBool(cfg, 'composerRestyle', true), false),
-      segRow(ctx, 'placeholderStyle', 'phT', 'phD', [['studio', 'oStu'], ['host', 'oHst']], cfg.placeholderStyle === 'host' ? 'host' : 'studio'),
-      swRow(ctx, 'smoothCaret', 'crtT', 'crtD', rBool(cfg, 'smoothCaret', true), false),
+      swRow(ctx, 'composerRestyle', 'cmpT', '', rBool(cfg, 'composerRestyle', true), false),
+      segRow(ctx, 'placeholderStyle', 'phT', '', [['studio', 'oStu'], ['host', 'oHst']], cfg.placeholderStyle === 'host' ? 'host' : 'studio'),
+      swRow(ctx, 'smoothCaret', 'crtT', '', rBool(cfg, 'smoothCaret', true), false),
     ]) gComp.appendChild(r);
     root.appendChild(gComp);
 
     const gSide = mk(ctx, 'section', 'prism-card', null, { 'data-prism-group': 'sidebar', 'data-dock-section': 'sidebar' });
     gSide.appendChild(mk(ctx, 'h3', 'prism-card-title', tr(ctx, 'gSide')));
     const sbOn = rBool(cfg, 'sidebarRestyle', true), omniOn = rOO(cfg, 'omniModule', 'on') === 'on';
-    const sbCompRow = swRow(ctx, 'sidebarCompact', 'sbcT', 'sbcD', rBool(cfg, 'sidebarCompact', false), false);
-    const lnkRow = segRow(ctx, 'linkTarget', 'lnkT', 'lnkD', [['builtin', 'oIn'], ['external', 'oEx']], cfg.linkTarget === 'external' ? 'external' : 'builtin');
+    const sbCompRow = swRow(ctx, 'sidebarCompact', 'sbcT', '', rBool(cfg, 'sidebarCompact', false), false);
+    const lnkRow = segRow(ctx, 'linkTarget', 'lnkT', '', [['builtin', 'oIn'], ['external', 'oEx']], cfg.linkTarget === 'external' ? 'external' : 'builtin');
     setHide(sbCompRow, !sbOn); setHide(lnkRow, !omniOn);
     for (const r of [
-      swRow(ctx, 'sidebarRestyle', 'sbT', 'sbD', sbOn, false, (n) => setHide(sbCompRow, !n)),
+      swRow(ctx, 'sidebarRestyle', 'sbT', '', sbOn, false, (n) => setHide(sbCompRow, !n)),
       sbCompRow,
-      swRow(ctx, 'sidebarNavFold', 'snfT', 'snfD', rOO(cfg, 'sidebarNavFold', 'off') === 'on', true),
-      swRow(ctx, 'projectPartitions', 'prtT', 'prtD', rOO(cfg, 'projectPartitions', 'off') === 'on', true),
-      swRow(ctx, 'omniModule', 'omnT', 'omnD', omniOn, true, (n) => setHide(lnkRow, !n)),
+      swRow(ctx, 'sidebarNavFold', 'snfT', '', rOO(cfg, 'sidebarNavFold', 'off') === 'on', true),
+      swRow(ctx, 'projectPartitions', 'prtT', '', rOO(cfg, 'projectPartitions', 'off') === 'on', true),
+      swRow(ctx, 'omniModule', 'omnT', '', omniOn, true, (n) => setHide(lnkRow, !n)),
       lnkRow,
-      swRow(ctx, 'sidebarStudio', 'stdT', 'stdD', rOO(cfg, 'sidebarStudio', 'off') === 'on', true),
+      swRow(ctx, 'sidebarStudio', 'stdT', '', rOO(cfg, 'sidebarStudio', 'off') === 'on', true),
     ]) gSide.appendChild(r);
     root.appendChild(gSide);
 
@@ -359,8 +342,8 @@
     if (hl === 'advanced' || hl === 'scrollBottomMotion' || hl === 'contextMenu') { fold.open = true; fold.setAttribute('open', ''); }
     fold.appendChild(mk(ctx, 'summary', 'prism-fold-summary', tr(ctx, 'gAdv')));
     const fBody = mk(ctx, 'div', 'prism-fold-body');
-    fBody.appendChild(segRow(ctx, 'scrollBottomMotion', 'scrT', 'scrD', [['smooth', 'oSm'], ['instant', 'oInst']], cfg.scrollBottomMotion === 'instant' ? 'instant' : 'smooth'));
-    fBody.appendChild(swRow(ctx, 'contextMenu', 'ctxT', 'ctxD', rBool(cfg, 'contextMenu', true), false));
+    fBody.appendChild(segRow(ctx, 'scrollBottomMotion', 'scrT', '', [['smooth', 'oSm'], ['instant', 'oInst']], cfg.scrollBottomMotion === 'instant' ? 'instant' : 'smooth'));
+    fBody.appendChild(swRow(ctx, 'contextMenu', 'ctxT', '', rBool(cfg, 'contextMenu', true), false));
     fold.appendChild(fBody); root.appendChild(fold);
 
     renderSlots(root, ctx, 'workspace');
@@ -377,7 +360,7 @@
     };
     return WS_META.map(([key, tk, dk, group, folded, kw]) => ({
       id: `workspace:${key}`, tab: 'workspace', key, group, section: group,
-      title: tr(ctx, tk), label: tr(ctx, tk), description: tr(ctx, dk),
+      title: tr(ctx, tk), label: tr(ctx, tk), description: dk ? tr(ctx, dk) : '',
       folded, disabled: Boolean(offMap[key]), selector: `[data-prism-key="${key}"]`, keywords: [...kw, key],
     }));
   }

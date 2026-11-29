@@ -249,3 +249,28 @@ test('module-lifecycle-service prevents core lockout, preserves user media/API k
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('mascot-stage-open RPC delivers Star Tavern stage on demand without bloating Ch20 prismDock', async () => {
+  const { buildMascotStageBundleExpression } = require('../src/channels/builders-prism-dock.cjs');
+  const { executePrismDockAction } = await import('../src/daemon/prism-dock-rpc.mjs');
+
+  const ch20Expr = cdp.buildPrismDockExpression({ language: 'zh-CN', prismDock: 'on' }, { rootDir: ROOT });
+  assert.ok(ch20Expr.length > 0, 'Ch20 prismDock expression must build');
+  assert.equal(ch20Expr.includes('__agStarTavernPanel'), false, 'Ch20 must NOT inline on-demand Star Tavern panel');
+
+  const stageExpr = buildMascotStageBundleExpression({ rootDir: ROOT });
+  assert.ok(stageExpr.includes('__agStarTavernStage') && stageExpr.includes('__agStarTavernPanel'), 'on-demand stage bundle must bind __agStarTavernStage and __agStarTavernPanel');
+
+  const evals = [];
+  const res = await executePrismDockAction('mascot-stage-open', {}, {
+    baseDir: ROOT,
+    evaluateInHost: async (expr) => {
+      evals.push(expr);
+      return { ok: true, injected: true, reused: false, hasStageEngine: true };
+    },
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.injected, true);
+  assert.equal(evals.length, 1);
+  assert.equal(evals[0], stageExpr);
+});

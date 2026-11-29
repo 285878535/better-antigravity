@@ -225,8 +225,9 @@
       type: 'button', 'data-dock-action': action,
     }, extraAttrs || {}));
   }
-  function makeRow(doc, labelText, control, stacked) {
-    return add(el(doc, 'div', stacked ? 'dock-row is-stacked' : 'dock-row'), [el(doc, 'span', 'dock-row-label', labelText), control]);
+  function makeRow(doc, labelText, control, stacked, ctrlKey) {
+    var attrs = ctrlKey ? { 'data-prism-control': ctrlKey } : null;
+    return add(el(doc, 'div', stacked ? 'dock-row is-stacked' : 'dock-row', '', attrs), [el(doc, 'span', 'dock-row-label', labelText), control]);
   }
   function formatSnapTime(iso, ts) {
     if (iso && typeof iso === 'string') return iso.replace('T', ' ').slice(0, 19);
@@ -291,13 +292,13 @@
       { value: 'off', label: cm('off', 'Off') },
     ], cfg.hostLocalization || 'auto', function (v) { setCfg(ctx, 'hostLocalization', v); }, 'hostLocalization');
     paneHost.appendChild(add(el(doc, 'section', 'dock-card', '', { 'data-dock-section': 'language' }), [
-      el(doc, 'h3', 'dock-card-title', s('langTitle', 'Language & Host Localization')),
-      makeRow(doc, s('language', 'Interface Language'), langSel),
-      makeRow(doc, s('hostLoc', 'Host UI Localization'), hostLocSeg, true),
+      el(doc, 'h3', 'dock-card-title', s('langTitle', 'Language')),
+      makeRow(doc, s('language', 'Display Language'), langSel, false, 'language'),
+      makeRow(doc, s('hostLoc', 'App UI Language Sync'), hostLocSeg, true, 'hostLocalization'),
     ]));
 
     // 2) 网络与代理（紧凑折叠摘要）
-    var followLbl = s('proxyFollowSystem', 'Follow System');
+    var followLbl = s('proxyFollowSystem', 'System');
     var directLbl = s('proxyDirect', 'Direct');
     var proxyBadge = el(doc, 'span', 'dock-badge', followLbl);
     var proxyModeSel = el(doc, 'select', 'dock-input', '', { 'data-dock-field': 'proxyMode' });
@@ -311,7 +312,7 @@
       var url = String(proxyUrlInp.value || '').trim();
       proxyBadge.textContent = mode === 'custom' && url ? url : mode === 'direct' ? directLbl : followLbl;
       repo('proxy-set', { mode: mode, url: url }).then(function (r) {
-        say(r && r.ok ? s('proxySaved', 'Proxy preference updated') : s('proxyLocalHint', 'Proxy setting noted (Follow System fallback)'), 'info');
+        say(r && r.ok ? s('proxySaved', 'Proxy updated') : s('proxyLocalHint', 'Proxy noted'), 'info');
       });
     });
     paneHost.appendChild(add(el(doc, 'section', 'dock-card', '', { 'data-dock-section': 'network-proxy' }), [
@@ -489,15 +490,15 @@
     });
 
     paneHost.appendChild(add(el(doc, 'section', 'dock-card', '', { 'data-dock-section': 'storage-snapshots' }), [
-      el(doc, 'h3', 'dock-card-title', s('storageTitle', 'Storage, Archive & Config Snapshots')),
-      makeRow(doc, s('autoArchive', 'Auto-Archive on Exit'), autoArchSw),
+      el(doc, 'h3', 'dock-card-title', s('storageTitle', 'Storage & Archive')),
+      makeRow(doc, s('autoArchive', 'Auto-Archive on Exit'), autoArchSw, false, 'autoArchiveOnExit'),
       add(el(doc, 'div', 'dock-btn-row'), [archNowBtn, openDirBtn]),
-      add(el(doc, 'div', 'dock-row dock-snap-head'), [el(doc, 'span', 'dock-row-title', s('snapshotsTitle', 'Config Snapshots (Undo)')), createSnapBtn]),
+      add(el(doc, 'div', 'dock-row dock-snap-head'), [el(doc, 'span', 'dock-row-title', s('snapshotsTitle', 'Snapshots')), createSnapBtn]),
       snapListEl,
       add(el(doc, 'div', 'dock-btn-row dock-cfg-ops'), [exportBtn, importBtn, resetBtn]),
     ]));
 
-    // 4) 引擎高级折叠区（含 data-ag-prism-managed-hide='update'）
+    // 4) 高级设置折叠区（含 data-ag-prism-managed-hide='update'）
     var pollInp = el(doc, 'input', 'dock-input dock-input-sm', '', {
       type: 'number', min: '500', max: '60000', step: '100', 'data-dock-setting': 'pollIntervalMs',
     });
@@ -516,13 +517,13 @@
       { value: 'beta', label: s('channelBeta', 'Beta') },
     ], cfg.updateChannel === 'beta' ? 'beta' : 'stable', function (v) { setCfg(ctx, 'updateChannel', v); }, 'updateChannel');
     var updGroup = add(el(doc, 'div', 'dock-managed-update', '', { 'data-ag-prism-managed-hide': 'update' }), [
-      makeRow(doc, s('autoUpdate', 'Auto Update'), autoUpdSw),
-      makeRow(doc, s('updateChannel', 'Update Channel'), chanSeg, true),
+      makeRow(doc, s('autoUpdate', 'Auto Update'), autoUpdSw, false, 'autoUpdate'),
+      makeRow(doc, s('updateChannel', 'Channel'), chanSeg, true, 'updateChannel'),
     ]);
     paneHost.appendChild(add(el(doc, 'section', 'dock-card', '', { 'data-dock-section': 'engine-advanced' }), [
       add(el(doc, 'details', 'dock-fold'), [
-        el(doc, 'summary', 'dock-fold-summary', s('advTitle', 'Engine Advanced')),
-        add(el(doc, 'div', 'dock-fold-body'), [makeRow(doc, s('pollInterval', 'Poll Interval (ms)'), pollInp), updGroup]),
+        el(doc, 'summary', 'dock-fold-summary', s('advTitle', 'Advanced')),
+        add(el(doc, 'div', 'dock-fold-body'), [makeRow(doc, s('pollInterval', 'Refresh Rate'), pollInp, false, 'pollIntervalMs'), updGroup]),
       ]),
     ]));
   }
@@ -538,7 +539,7 @@
 
     if (ctx && !ctx.state) ctx.state = {};
     var stateObj = (ctx && ctx.state) || {};
-    var activeSubtab = stateObj.highlightSection === 'modules' ? 'about' : (stateObj.activeSubtab === 'about' ? 'about' : 'manage');
+    var activeSubtab = stateObj.highlightSection === 'modules' || stateObj.highlightSection === 'showDownloadableContent' || stateObj.highlightSection === 'hiddenDockTabs' ? 'about' : (stateObj.activeSubtab === 'about' ? 'about' : 'manage');
     stateObj.activeSubtab = activeSubtab;
 
     clearNode(container);
@@ -547,8 +548,8 @@
     container.appendChild(add(el(doc, 'div', 'dock-tab-panel dock-tab-system', '', { 'data-dock-tab': 'system' }), [subtabBar, paneHost]));
 
     var subtabs = [
-      { id: 'manage', label: tr(ctx, 'dock.sys.subManage', 'System Management') },
-      { id: 'about', label: tr(ctx, 'dock.sys.subAbout', 'About & Extensions') },
+      { id: 'manage', label: tr(ctx, 'dock.sys.subManage', 'General') },
+      { id: 'about', label: tr(ctx, 'dock.sys.subAbout', 'Modules & About') },
     ];
     var subtabBtns = {};
 
@@ -559,7 +560,7 @@
           aboutMod.renderAbout(paneHost, ctx);
         } else {
           clearNode(paneHost);
-          paneHost.appendChild(el(doc, 'p', 'dock-muted', tr(ctx, 'dock.sys.aboutUnavailable', 'About & Extensions module is unavailable.')));
+          paneHost.appendChild(el(doc, 'p', 'dock-muted', tr(ctx, 'dock.sys.aboutUnavailable', 'About unavailable')));
         }
       } else {
         renderManagePane(paneHost, container, doc, ctx, stateObj, isStale);
@@ -595,27 +596,30 @@
   }
 
   function getSearchItems(ctx) {
-    function item(id, subtab, section, k, fb, kw, managedHide) {
+    function item(id, subtab, section, k, fb, kw, managedHide, key) {
       var out = { id: id, tab: 'system', subtab: subtab, section: section, label: tr(ctx, 'dock.sys.' + k, fb), keywords: kw };
       if (managedHide) out.managedHide = managedHide;
+      if (key) out.key = key;
       return out;
     }
     var manageItems = [
-      item('sys-language', 'manage', 'language', 'langTitle', 'Language & Host Localization', 'language locale zh en ja ko es fr de tr host localization'),
+      item('sys-language', 'manage', 'language', 'language', 'Display Language', 'language locale zh en ja ko es fr de tr', '', 'language'),
+      item('sys-host-loc', 'manage', 'language', 'hostLoc', 'App UI Language Sync', 'language sync app ui localization', '', 'hostLocalization'),
       item('sys-proxy', 'manage', 'network-proxy', 'proxyTitle', 'Network & Proxy', 'network proxy http system direct'),
-      item('sys-storage', 'manage', 'storage-snapshots', 'storageTitle', 'Storage, Archive & Config Snapshots', 'storage archive undo snapshot diff restore export import reset'),
-      item('sys-advanced', 'manage', 'engine-advanced', 'advTitle', 'Engine Advanced', 'poll interval engine advanced'),
-      item('sys-update-channel', 'manage', 'engine-advanced', 'autoUpdate', 'Auto Update & Channel', 'auto update channel stable beta', 'update'),
+      item('sys-storage', 'manage', 'storage-snapshots', 'autoArchive', 'Auto-Archive on Exit', 'storage archive undo snapshot diff restore export import reset', '', 'autoArchiveOnExit'),
+      item('sys-advanced', 'manage', 'engine-advanced', 'pollInterval', 'Refresh Rate', 'refresh rate poll interval advanced', '', 'pollIntervalMs'),
+      item('sys-update-channel', 'manage', 'engine-advanced', 'autoUpdate', 'Auto Update', 'auto update channel stable beta', 'update', 'autoUpdate'),
+      item('sys-channel', 'manage', 'engine-advanced', 'updateChannel', 'Channel', 'update channel stable beta', 'update', 'updateChannel'),
     ];
     var aboutMod = resolveAboutModule();
     var aboutItems = aboutMod && typeof aboutMod.getAboutSearchItems === 'function'
       ? aboutMod.getAboutSearchItems(ctx)
       : [
-        item('sys-modules', 'about', 'modules', 'modulesTitle', 'Module & Tab Control', 'module tab enable disable overhead budget core locked'),
-        item('sys-dlc', 'about', 'dlc', 'dlcTitle', 'Downloadable Content (DLC)', 'dlc theme pack install uninstall offline zip showDownloadableContent'),
-        item('sys-about', 'about', 'about-version', 'aboutTitle', 'Version & Acknowledgements', 'version native settings acknowledgements periodic console gpl'),
-        item('sys-check-update', 'about', 'about-version', 'checkUpdate', 'Check Update', 'update check apply upgrade latest version', 'update'),
-        item('sys-uninstall', 'about', 'about-version', 'uninstallPlugin', 'Uninstall Plugin', 'uninstall remove plugin', 'uninstall'),
+        item('sys-modules', 'about', 'modules', 'modulesTitle', 'Modules', 'module tab enable disable core', '', 'hiddenDockTabs'),
+        item('sys-dlc', 'about', 'dlc', 'dlcTitle', 'Expansion Packs', 'expansion pack theme install uninstall offline zip showDownloadableContent', '', 'showDownloadableContent'),
+        item('sys-about', 'about', 'about-version', 'aboutTitle', 'About Obsidian Prism', 'version settings credits periodic console gpl'),
+        item('sys-check-update', 'about', 'about-version', 'checkUpdate', 'Check Updates', 'update check apply upgrade latest version', 'update'),
+        item('sys-uninstall', 'about', 'about-version', 'uninstallPlugin', 'Uninstall', 'uninstall remove plugin', 'uninstall'),
       ];
     return manageItems.concat(aboutItems);
   }

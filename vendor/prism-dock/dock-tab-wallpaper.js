@@ -1,4 +1,4 @@
-// Obsidian Prism Dock — Wallpaper Tab (Sticky Strip, Gallery/Steam/Recent, Optics Ghost Sliders, Lifecycle)
+// Obsidian Prism Dock — Wallpaper Tab (uiKit + dock-store, Real Thumb, Steam Scene/Loading, Optics)
 (function (root) {
   'use strict';
 
@@ -16,36 +16,47 @@
   const MAX_CONCURRENT_THUMBS = 4;
   const THUMB_TIMEOUT_MS = 8000;
   const LOOPBACK_RE = /^(http:\/\/127\.0\.0\.1:\d{1,5})(?:\/|$)/i;
+  const VIDEO_EXT_RE = /\.(?:mp4|webm|mov|mkv|m4v)(?:[?#]|$)/i;
 
   const ui = { subtab: 'gallery', activeSlotKey: '', localFilter: 'all', steamCandidates: [], steamItems: [], hydrated: false, hydrating: false, studioToken: '' };
   const pool = { activeCount: 0, queue: [], queuedSet: new Set(), activeTasks: new Set(), observer: null, gen: 0 };
 
+  const isObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+  const isFn = (v) => typeof v === 'function';
+
   function tx(ctx, key, fb) {
-    if (ctx && typeof ctx.t === 'function') {
+    if (ctx && isFn(ctx.t)) {
       try { const r = ctx.t(key); if (typeof r === 'string' && r.trim() && r !== key) return r; } catch {}
     }
     return fb;
   }
 
+  function getUiKit(ctx) {
+    return ctx?.uiKit || G.__agPrismDockUiKit || (typeof window !== 'undefined' ? window.__agPrismDockUiKit : null) || null;
+  }
+
+  function getStore(ctx) {
+    return ctx?.store || G.__agPrismDockStore || (typeof window !== 'undefined' ? window.__agPrismDockStore : null) || null;
+  }
+
   function clearNode(el) { if (el) while (el.firstChild) el.removeChild(el.firstChild); }
 
   function mk(ctx, tag, attrs, children) {
-    const a = attrs && typeof attrs === 'object' ? attrs : {};
-    const node = typeof ctx?.el === 'function' ? ctx.el(tag, a) : null;
+    const a = isObj(attrs) ? attrs : {};
+    const node = isFn(ctx?.el) ? ctx.el(tag, a) : null;
     if (!node) return null;
     if (a.class && node.className !== a.class) node.className = a.class;
     if (Array.isArray(children)) for (const ch of children) if (ch && typeof ch === 'object') node.appendChild(ch);
     return node;
   }
 
-  function clamp(v, lo, hi, fb) { const n = Number(v); return !Number.isFinite(n) ? fb : n < lo ? lo : n > hi ? hi : n; }
   function baseName(p) { const s = String(p || '').trim(); const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\')); return i >= 0 ? s.slice(i + 1) : s; }
+  function normPath(p) { return String(p || '').trim().replace(/\\/g, '/').toLowerCase(); }
 
   function getWp(ctx) {
-    const st = ctx?.state && typeof ctx.state === 'object' ? ctx.state : {};
-    const wp = (st.wallpaper && typeof st.wallpaper === 'object') ? st.wallpaper
-      : (st.wallpaperState && typeof st.wallpaperState === 'object' ? st.wallpaperState : {});
-    return { st, wp, cfg: wp.config && typeof wp.config === 'object' ? wp.config : wp };
+    const st = isObj(ctx?.state) ? ctx.state : {};
+    const wp = isObj(st.wallpaper) ? st.wallpaper : (isObj(st.wallpaperState) ? st.wallpaperState : {});
+    return { st, wp, cfg: isObj(wp.config) ? wp.config : wp };
   }
 
   function resolveSlotKey(ctx, wp, cfg) {
@@ -54,9 +65,9 @@
   }
 
   function getSlotCfg(cfg, slotKey) {
-    const slots = cfg?.slots && typeof cfg.slots === 'object' ? cfg.slots : {};
+    const slots = isObj(cfg?.slots) ? cfg.slots : {};
     const raw = slots[cfg.syncLightDarkSlot && slots.dark ? 'dark' : slotKey] || slots[slotKey] || cfg.activeSlot || {};
-    return raw && typeof raw === 'object' ? raw : {};
+    return isObj(raw) ? raw : {};
   }
 
   function resolveLoopbackBase(wp, cfg) {
@@ -72,7 +83,7 @@
   }
 
   function resolveStudioToken(ctx, wp, cfg) {
-    const winObj = (ctx && ctx.win) || (typeof window !== 'undefined' ? window : null);
+    const winObj = ctx?.win || (typeof window !== 'undefined' ? window : null);
     const direct = wp?.studioToken || cfg?.studioToken || ctx?.state?.studioToken
       || wp?.uiToken || cfg?.uiToken || ctx?.state?.uiToken || '';
     if (typeof direct === 'string' && direct.trim()) {
@@ -103,18 +114,50 @@
     return '';
   }
 
-  // IntersectionObserver lazy loader strictly capped at 4 concurrent image loads (zero hover video elements)
+  function resolveActiveThumb(ctx, wp, cfg, effSlot, slotCfg) {
+    const src = isObj(slotCfg?.source) ? slotCfg.source : {};
+    const world = GOLDEN_WORLDS.find((x) => x.id === src.builtinId) || GOLDEN_WORLDS[0];
+    if (src.kind === 'steam' && src.steamId) {
+      return {
+        grad: world.grad,
+        url: buildThumbUrl(ctx, wp, cfg, `/api/wallpaper/media/steam-thumb/${encodeURIComponent(String(src.steamId))}`),
+      };
+    }
+    if (src.kind === 'local' && src.path) {
+      const recent = Array.isArray(cfg.library?.recent) ? cfg.library.recent : [];
+      const target = normPath(src.path);
+      const hit = recent.find((it) => it && normPath(it.path) === target);
+      if (hit && hit.id && hit.kind !== 'video') {
+        return {
+          grad: world.grad,
+          url: buildThumbUrl(ctx, wp, cfg, `/api/wallpaper/media/recent/${encodeURIComponent(String(hit.id))}`),
+        };
+      }
+      const rawUrl = cfg.slotMediaUrls?.[effSlot] || wp.slotMediaUrls?.[effSlot] || wp.mediaUrl || cfg.mediaUrl || '';
+      const isVid = hit?.kind === 'video' || cfg.mediaType === 'video' || VIDEO_EXT_RE.test(src.path) || VIDEO_EXT_RE.test(rawUrl);
+      if (!isVid && typeof rawUrl === 'string' && LOOPBACK_RE.test(rawUrl.trim())) {
+        return { grad: world.grad, url: rawUrl.trim() };
+      }
+      return { grad: world.grad, url: '' };
+    }
+    return { grad: world.grad, url: buildMasterUrl(wp, cfg, world.id) };
+  }
+
+  // IntersectionObserver lazy loader strictly capped at 4 concurrent image loads
   function resetPool() {
     pool.gen += 1;
     if (pool.observer) try { pool.observer.disconnect(); } catch {}
     for (const t of pool.queue) t.cancelled = true;
-    pool.queue.length = 0; pool.queuedSet.clear();
+    pool.queue.length = 0;
+    pool.queuedSet.clear();
     for (const t of pool.activeTasks) {
-      t.cancelled = true; t.settled = true;
+      t.cancelled = true;
+      t.settled = true;
       if (t.timerId !== null) { try { clearTimeout(t.timerId); } catch {} t.timerId = null; }
       if (t.img) try { t.img.removeAttribute('src'); } catch {}
     }
-    pool.activeTasks.clear(); pool.activeCount = 0;
+    pool.activeTasks.clear();
+    pool.activeCount = 0;
   }
 
   function finishTask(t) {
@@ -131,7 +174,9 @@
       pool.queuedSet.delete(t);
       if (!t || t.cancelled || t.started || t.settled || t.gen !== pool.gen) continue;
       if (t.card && !t.card.parentNode) { t.cancelled = true; continue; }
-      t.started = true; pool.activeCount += 1; pool.activeTasks.add(t);
+      t.started = true;
+      pool.activeCount += 1;
+      pool.activeTasks.add(t);
       t.timerId = setTimeout(() => { if (!t.settled && !t.cancelled) t.onFail(); }, THUMB_TIMEOUT_MS);
       t.img.src = t.url;
     }
@@ -153,7 +198,7 @@
   }
 
   function attachThumb(ctx, host, url, cardEl, scrollRoot) {
-    if (!url || !LOOPBACK_RE.test(url)) return;
+    if (!host || !url || !LOOPBACK_RE.test(url)) return;
     const img = mk(ctx, 'img', { class: 'wp-card-canvas', alt: '', decoding: 'async', loading: 'lazy', style: { objectFit: 'cover' } });
     const t = { card: cardEl || host, img, url, gen: pool.gen, started: false, settled: false, cancelled: false, timerId: null, onFail: null };
     const onFail = () => { finishTask(t); if (img.parentNode) img.parentNode.removeChild(img); };
@@ -167,23 +212,31 @@
     else { pool.queue.push(t); pool.queuedSet.add(t); setTimeout(pumpQueue, 0); }
   }
 
+  function syncStoreWp(ctx, wpObj) {
+    const store = getStore(ctx);
+    if (store && isFn(store.setWallpaperState) && isObj(wpObj)) {
+      try { store.setWallpaperState(wpObj); } catch {}
+    }
+  }
+
   function syncResp(ctx, res) {
-    if (!res || typeof res !== 'object') return;
+    if (!isObj(res)) return;
     const tok = typeof res.studioToken === 'string' && res.studioToken.trim()
       ? res.studioToken.trim()
       : (typeof res.config?.studioToken === 'string' && res.config.studioToken.trim()
         ? res.config.studioToken.trim()
         : (typeof res.uiToken === 'string' && res.uiToken.trim() ? res.uiToken.trim() : ''));
     if (tok) ui.studioToken = tok;
-    if (ctx?.state && typeof ctx.state === 'object') {
-      const next = { ...(ctx.state.wallpaper && typeof ctx.state.wallpaper === 'object' ? ctx.state.wallpaper : {}) };
-      if (res.config && typeof res.config === 'object') { next.config = res.config; Object.assign(next, res.config); }
-      if (res.steam && typeof res.steam === 'object') next.steam = res.steam;
-      if (res.diagnostics && typeof res.diagnostics === 'object') next.diagnostics = res.diagnostics;
+    if (isObj(ctx?.state)) {
+      const next = { ...(isObj(ctx.state.wallpaper) ? ctx.state.wallpaper : {}) };
+      if (isObj(res.config)) { next.config = res.config; Object.assign(next, res.config); }
+      if (isObj(res.steam)) next.steam = res.steam;
+      if (isObj(res.diagnostics)) next.diagnostics = res.diagnostics;
       if (typeof res.studioBaseUrl === 'string' && res.studioBaseUrl) next.studioBaseUrl = res.studioBaseUrl;
       if (tok) { next.studioToken = tok; ctx.state.studioToken = tok; }
-      if (res.masterAssets && typeof res.masterAssets === 'object') next.masterAssets = res.masterAssets;
+      if (isObj(res.masterAssets)) next.masterAssets = res.masterAssets;
       ctx.state.wallpaper = next;
+      syncStoreWp(ctx, next);
     }
     if (Array.isArray(res.items)) ui.steamItems = res.items;
     else if (Array.isArray(res.steam?.items)) ui.steamItems = res.steam.items;
@@ -192,7 +245,7 @@
   }
 
   async function callWp(ctx, action, payload, opts) {
-    if (typeof ctx?.callWallpaper !== 'function') return { ok: false, error: 'wallpaper_rpc_unavailable' };
+    if (!isFn(ctx?.callWallpaper)) return { ok: false, error: 'wallpaper_rpc_unavailable' };
     try {
       const res = await ctx.callWallpaper(action, payload || {});
       if (res && res.ok !== false) syncResp(ctx, res);
@@ -206,7 +259,7 @@
   }
 
   function hydrateOnce(ctx, wp) {
-    if (ui.hydrated || ui.hydrating || typeof ctx?.callWallpaper !== 'function') return;
+    if (ui.hydrated || ui.hydrating || !isFn(ctx?.callWallpaper)) return;
     if (wp && (wp.slots || wp.config)) { ui.hydrated = true; return; }
     ui.hydrating = true;
     const done = () => { ui.hydrating = false; ui.hydrated = true; };
@@ -214,15 +267,16 @@
   }
 
   function activeTitle(ctx, slotCfg, cfg, steamItems) {
-    const src = slotCfg?.source || {};
+    const src = isObj(slotCfg?.source) ? slotCfg.source : {};
     if (src.kind === 'steam' && src.steamId) return steamItems.find((it) => String(it.id) === String(src.steamId))?.title || `Steam #${src.steamId}`;
     if (src.kind === 'local' && src.path) return baseName(src.path);
     const w = GOLDEN_WORLDS.find((x) => x.id === src.builtinId) || GOLDEN_WORLDS[0];
     return (src.kind === 'builtin' || !cfg.mediaPath) ? tx(ctx, w.tKey, w.fb) : (baseName(cfg.mediaPath) || tx(ctx, w.tKey, w.fb));
   }
 
-  function makeSeg(ctx, pfx, cur, opts, onPick, compact) {
-    return mk(ctx, 'div', { class: compact ? 'seg-group is-compact' : 'seg-group', role: 'group' }, opts.map(([v, lbl]) => {
+  function makeSeg(ctx, pfx, cur, opts, onPick, compact, extraCls) {
+    const cls = [compact ? 'seg-group is-compact' : 'seg-group', extraCls || ''].filter(Boolean).join(' ');
+    return mk(ctx, 'div', { class: cls, role: 'group' }, opts.map(([v, lbl]) => {
       const active = String(cur) === String(v);
       const b = mk(ctx, 'button', {
         type: 'button', class: active ? 'seg-btn is-active' : 'seg-btn', text: lbl,
@@ -233,42 +287,96 @@
     }));
   }
 
-  function makeSwitch(ctx, tid, checked, onToggle) {
-    const on = Boolean(checked);
-    const b = mk(ctx, 'button', { type: 'button', class: 'prism-switch', role: 'switch', 'aria-checked': on ? 'true' : 'false', 'data-testid': tid });
-    b.addEventListener('click', () => onToggle(!on));
-    return b;
+  async function runWithLoading(btn, loadingText, fn) {
+    if (!btn || btn.disabled) return null;
+    const origText = btn.textContent;
+    btn.disabled = true;
+    btn.setAttribute?.('disabled', '');
+    btn.classList?.add?.('is-loading');
+    if (loadingText) btn.textContent = loadingText;
+    try {
+      return await fn((nextLabel) => { if (nextLabel) btn.textContent = nextLabel; });
+    } finally {
+      btn.disabled = false;
+      btn.removeAttribute?.('disabled');
+      btn.classList?.remove?.('is-loading');
+      btn.textContent = origText;
+    }
   }
 
-  function buildStickyTop(ctx, cfg, slotKey, slotCfg, steamItems) {
-    const w = GOLDEN_WORLDS.find((x) => x.id === slotCfg?.source?.builtinId) || GOLDEN_WORLDS[0];
+  function buildStickyTop(ctx, kit, wp, cfg, slotKey, slotCfg, steamItems) {
+    const isSynced = Boolean(cfg.syncLightDarkSlot);
+    const effSlot = isSynced ? 'dark' : slotKey;
+    const thumb = resolveActiveThumb(ctx, wp, cfg, effSlot, slotCfg);
     const name = activeTitle(ctx, slotCfg, cfg, steamItems);
+    const editingText = effSlot === 'light'
+      ? tx(ctx, 'wpEditingLight', '正在编辑：浅色壁纸')
+      : tx(ctx, 'wpEditingDark', '正在编辑：深色壁纸');
+
+    const thumbMini = mk(ctx, 'div', { class: 'wp-thumb-mini', style: { backgroundImage: thumb.grad }, 'aria-hidden': 'true' });
+    if (thumb.url) attachThumb(ctx, thumbMini, thumb.url, null, null);
+
     const slotSeg = makeSeg(ctx, 'slot', slotKey, [['dark', tx(ctx, 'wpSlotDark', 'Dark')], ['light', tx(ctx, 'wpSlotLight', 'Light')]], (v) => {
       ui.activeSlotKey = v;
-      if (ctx.state?.wallpaper) ctx.state.wallpaper.activeSlotKey = v;
+      if (isObj(ctx.state?.wallpaper)) ctx.state.wallpaper.activeSlotKey = v;
+      syncStoreWp(ctx, { activeSlotKey: v });
       ctx.refresh?.();
-    }, true);
-    return mk(ctx, 'div', { class: 'dock-group is-subdominant', 'data-testid': 'prism-wp-sticky', style: { position: 'sticky', top: '0', zIndex: '4' } }, [
-      mk(ctx, 'div', { class: 'ctrl-row', 'data-prism-control': 'wp.enabled' }, [
-        mk(ctx, 'div', { class: 'ctrl-label-wrap' }, [mk(ctx, 'span', { class: 'ctrl-label', text: tx(ctx, 'wpMasterEnable', 'Enable Wallpaper') })]),
-        mk(ctx, 'div', { class: 'ctrl-action' }, [makeSwitch(ctx, 'prism-wp-master-enabled', Boolean(cfg.enabled), (v) => void callWp(ctx, 'save-config', { enabled: v }))]),
-      ]),
-      mk(ctx, 'div', { class: 'wp-current-strip', 'data-testid': 'prism-wp-current-strip', 'data-slot': slotKey }, [
-        mk(ctx, 'div', { class: 'wp-thumb-mini', style: { backgroundImage: w.grad }, 'aria-hidden': 'true' }),
-        mk(ctx, 'div', { class: 'wp-strip-meta' }, [
-          mk(ctx, 'div', { class: 'wp-strip-top' }, [mk(ctx, 'span', { class: 'wp-strip-name', text: name, title: name }), slotSeg]),
-          mk(ctx, 'div', { class: 'ctrl-row', 'data-prism-control': 'wp.syncLightDarkSlot' }, [
-            mk(ctx, 'span', { class: 'ctrl-desc', text: tx(ctx, 'wpSlotSync', 'Sync Dark / Light Slot') }),
-            makeSwitch(ctx, 'prism-wp-sync-slots', Boolean(cfg.syncLightDarkSlot), (v) => void callWp(ctx, 'save-config', { syncLightDarkSlot: v })),
+    }, true, 'wp-slot-seg');
+    if (isSynced) {
+      slotSeg.hidden = true;
+      slotSeg.setAttribute?.('hidden', '');
+    }
+
+    const masterRow = kit.toggleRow(ctx, {
+      key: 'wp.enabled',
+      title: tx(ctx, 'wpMasterEnable', 'Enable Wallpaper'),
+      checked: Boolean(cfg.enabled),
+      defaultValue: false,
+      slotKey: effSlot,
+      testId: 'prism-wp-master-enabled',
+      onChange: (v) => void callWp(ctx, 'save-config', { enabled: v }),
+      onReset: (def) => void callWp(ctx, 'save-config', { enabled: Boolean(def) }),
+    });
+
+    const syncRow = kit.toggleRow(ctx, {
+      key: 'wp.syncLightDarkSlot',
+      title: tx(ctx, 'wpSlotSync', 'Sync Dark / Light Slot'),
+      checked: isSynced,
+      defaultValue: false,
+      slotKey: effSlot,
+      rowClass: 'ctrl-row wp-sync-row',
+      testId: 'prism-wp-sync-slots',
+      onChange: (v) => void callWp(ctx, 'save-config', { syncLightDarkSlot: v }),
+      onReset: (def) => void callWp(ctx, 'save-config', { syncLightDarkSlot: Boolean(def) }),
+    });
+
+    const strip = mk(ctx, 'div', { class: 'wp-current-strip', 'data-testid': 'prism-wp-current-strip', 'data-slot': effSlot }, [
+      thumbMini,
+      mk(ctx, 'div', { class: 'wp-strip-meta' }, [
+        mk(ctx, 'div', { class: 'wp-strip-top' }, [
+          mk(ctx, 'div', { class: 'wp-strip-titles' }, [
+            mk(ctx, 'span', { class: 'wp-strip-name', text: name, title: name }),
+            mk(ctx, 'span', { class: 'wp-strip-editing', text: editingText, 'data-testid': 'prism-wp-editing-label' }),
           ]),
+          slotSeg,
         ]),
       ]),
-      mk(ctx, 'div', { class: 'dock-subtabs', 'data-testid': 'prism-wp-subtabs' }, [
-        makeSeg(ctx, 'subtab', ui.subtab, [['gallery', tx(ctx, 'wpSubGallery', 'Gallery')], ['optics', tx(ctx, 'wpSubOptics', 'Optics')]], (v) => {
-          if (ui.subtab !== v) { ui.subtab = v; ctx.refresh?.(); }
-        }),
-      ]),
     ]);
+
+    const subtabs = mk(ctx, 'div', { class: 'dock-subtabs', 'data-testid': 'prism-wp-subtabs' }, [
+      makeSeg(ctx, 'subtab', ui.subtab, [['gallery', tx(ctx, 'wpSubGallery', 'Gallery')], ['optics', tx(ctx, 'wpSubOptics', 'Optics')]], (v) => {
+        if (ui.subtab !== v) { ui.subtab = v; ctx.refresh?.(); }
+      }),
+    ]);
+
+    const stickySec = kit.section(ctx, {
+      id: 'wp-sticky',
+      className: 'dock-group is-subdominant wp-sticky-card',
+      attrs: { 'data-testid': 'prism-wp-sticky' },
+      children: [masterRow, strip, syncRow, subtabs],
+    });
+    if (stickySec?.style) { stickySec.style.position = 'sticky'; stickySec.style.top = '0'; stickySec.style.zIndex = '4'; }
+    return stickySec;
   }
 
   function buildCard(ctx, o, scrollRoot) {
@@ -282,41 +390,51 @@
     if (o.thumbUrl) attachThumb(ctx, btn, o.thumbUrl, btn, scrollRoot);
     const tags = [];
     if (o.badge) tags.push(mk(ctx, 'span', { class: 'wp-card-tag', text: o.badge }));
-    if (typeof o.onFav === 'function') {
-      const f = mk(ctx, 'button', { type: 'button', class: 'wp-card-tag', text: o.fav ? '★' : '☆', 'aria-label': 'Favorite', 'aria-pressed': o.fav ? 'true' : 'false' });
+    if (isFn(o.onFav)) {
+      const favLabel = o.fav ? tx(ctx, 'wpFavRemove', 'Remove from favorites') : tx(ctx, 'wpFavAdd', 'Add to favorites');
+      const f = mk(ctx, 'button', { type: 'button', class: 'wp-card-tag', text: o.fav ? '\u2605' : '\u2606', title: favLabel, 'aria-label': favLabel, 'aria-pressed': o.fav ? 'true' : 'false' });
       f.addEventListener('click', (ev) => { ev.stopPropagation?.(); o.onFav(); });
       tags.push(f);
     }
-    if (typeof o.onRemove === 'function') {
-      const r = mk(ctx, 'button', { type: 'button', class: 'wp-card-tag', text: '×', 'aria-label': 'Remove' });
+    if (isFn(o.onRemove)) {
+      const remLabel = tx(ctx, 'wpFavRemove', 'Remove');
+      const r = mk(ctx, 'button', { type: 'button', class: 'wp-card-tag', text: '\u00d7', title: remLabel, 'aria-label': remLabel });
       r.addEventListener('click', (ev) => { ev.stopPropagation?.(); o.onRemove(); });
       tags.push(r);
     }
     btn.appendChild(mk(ctx, 'div', { class: 'wp-card-overlay' }, [
       mk(ctx, 'span', { class: 'wp-card-title', text: o.title, title: o.title }),
-      mk(ctx, 'div', { style: { display: 'flex', gap: '3px', flexShrink: '0' } }, tags),
+      mk(ctx, 'div', { class: 'wp-card-tags' }, tags),
     ]));
     return btn;
   }
 
-  function buildGallery(ctx, wp, cfg, slotKey, slotCfg, steamItems, scrollRoot) {
-    const src = slotCfg?.source || {};
+  function steamBadge(ctx, it) {
+    if (it?.type === 'scene') return tx(ctx, 'wpTypeScene', 'Scene');
+    if (it?.type === 'video' || it?.playable) return tx(ctx, 'wpTypeVideo', 'Video');
+    return tx(ctx, 'wpTypeImage', 'Image');
+  }
+
+  function buildGallery(ctx, kit, wp, cfg, slotKey, slotCfg, steamItems, scrollRoot) {
+    const effSlot = cfg.syncLightDarkSlot ? 'dark' : slotKey;
+    const src = isObj(slotCfg?.source) ? slotCfg.source : {};
     const favSet = new Set(Array.isArray(cfg.library?.favorites) ? cfg.library.favorites : []);
     const recent = Array.isArray(cfg.library?.recent) ? cfg.library.recent : [];
 
     const worldCard = (w, tid) => buildCard(ctx, {
       kind: 'builtin', id: w.id, title: tx(ctx, w.tKey, w.fb), grad: w.grad, thumbUrl: buildMasterUrl(wp, cfg, w.id),
       selected: src.kind === 'builtin' && src.builtinId === w.id, fav: favSet.has(`builtin:${w.id}`), testId: tid || '',
-      onSelect: () => void callWp(ctx, 'save-config', { enabled: true, activeSlotKey: slotKey, slot: slotKey, source: { kind: 'builtin', builtinId: w.id } }),
+      onSelect: () => void callWp(ctx, 'save-config', { enabled: true, activeSlotKey: effSlot, slot: effSlot, source: { kind: 'builtin', builtinId: w.id } }),
       onFav: () => void callWp(ctx, 'toggle-favorite', { key: `builtin:${w.id}` }),
     }, scrollRoot);
 
     const recentCard = (it, allowRemove) => buildCard(ctx, {
       kind: 'recent', id: it.id, title: it.name || baseName(it.path),
       thumbUrl: it.kind === 'video' ? '' : buildThumbUrl(ctx, wp, cfg, `/api/wallpaper/media/recent/${encodeURIComponent(it.id)}`),
-      badge: it.kind === 'video' ? 'Video' : 'Image', selected: src.kind === 'local' && src.path === it.path,
+      badge: it.kind === 'video' ? tx(ctx, 'wpTypeVideo', 'Video') : tx(ctx, 'wpTypeImage', 'Image'),
+      selected: src.kind === 'local' && src.path === it.path,
       fav: favSet.has(`recent:${it.id}`), testId: allowRemove ? `prism-wp-recent-${it.id}` : '',
-      onSelect: () => void callWp(ctx, 'select-recent', { id: it.id, slot: slotKey, autoEnable: true }),
+      onSelect: () => void callWp(ctx, 'select-recent', { id: it.id, slot: effSlot, autoEnable: true }),
       onFav: () => void callWp(ctx, 'toggle-favorite', { key: `recent:${it.id}` }),
       ...(allowRemove ? { onRemove: () => void callWp(ctx, 'remove-recent', { id: it.id }) } : {}),
     }, scrollRoot);
@@ -326,17 +444,22 @@
       return buildCard(ctx, {
         kind: 'steam', id, title: it.title || `Steam #${id}`,
         thumbUrl: it.hasPreview !== false ? buildThumbUrl(ctx, wp, cfg, `/api/wallpaper/media/steam-thumb/${encodeURIComponent(id)}`) : '',
-        badge: (it.type === 'video' || it.playable) ? 'Video' : 'Cover',
+        badge: steamBadge(ctx, it),
         selected: src.kind === 'steam' && String(src.steamId) === id, fav: favSet.has(`steam:${id}`), testId: tid || '',
-        onSelect: () => void callWp(ctx, 'select-steam', { workshopId: id, id, slot: slotKey, autoEnable: true }),
+        onSelect: () => void callWp(ctx, 'select-steam', { workshopId: id, id, slot: effSlot, autoEnable: true }),
         onFav: () => void callWp(ctx, 'toggle-favorite', { key: `steam:${id}` }),
       }, scrollRoot);
     };
 
-    const worldsGroup = mk(ctx, 'section', { class: 'dock-group', 'data-dock-section': 'wp-worlds', 'data-prism-control': 'wp.gallery' }, [
-      mk(ctx, 'div', { class: 'group-head' }, [mk(ctx, 'h3', { class: 'group-title', text: tx(ctx, 'wpCuratedWorlds', 'Curated Golden Worlds') })]),
-      mk(ctx, 'div', { class: 'wp-gallery-grid', 'data-testid': 'prism-wp-worlds-grid' }, GOLDEN_WORLDS.map((w) => worldCard(w, `prism-wp-world-${w.id}`))),
-    ]);
+    const worldsGroup = kit.section(ctx, {
+      id: 'wp-worlds',
+      title: tx(ctx, 'wpCuratedWorlds', 'Curated Golden Worlds'),
+      attrs: { 'data-prism-control': 'wp.gallery' },
+      children: [mk(ctx, 'div', { class: 'wp-gallery-grid', 'data-testid': 'prism-wp-worlds-grid' }, GOLDEN_WORLDS.map((w) => worldCard(w, `prism-wp-world-${w.id}`)))],
+    });
+
+    const pickBtn = mk(ctx, 'button', { type: 'button', class: 'btn-primary wp-pick-primary', text: tx(ctx, 'wpPickFile', 'Choose Media'), 'data-testid': 'prism-wp-pick-btn' });
+    pickBtn.addEventListener('click', () => void callWp(ctx, 'pick-media', { autoEnable: true, slot: effSlot }));
 
     const pathInp = mk(ctx, 'input', {
       type: 'text', class: 'prism-input is-full', value: src.kind === 'local' ? String(src.path || '') : '',
@@ -345,48 +468,79 @@
     const applyPath = () => {
       const p = String(pathInp.value || '').trim();
       if (!p) { ctx.toast?.(tx(ctx, 'wpPathPlaceholder', 'Enter a media path first'), 'warn'); return; }
-      void callWp(ctx, 'save-config', { enabled: true, activeSlotKey: slotKey, slot: slotKey, source: { kind: 'local', path: p } });
+      void callWp(ctx, 'save-config', { enabled: true, activeSlotKey: effSlot, slot: effSlot, source: { kind: 'local', path: p } });
     };
     pathInp.addEventListener('keydown', (ev) => { if (ev?.key === 'Enter') { ev.preventDefault?.(); applyPath(); } });
-    const pickBtn = mk(ctx, 'button', { type: 'button', class: 'btn-primary', text: tx(ctx, 'wpPickFile', 'Pick Local File'), 'data-testid': 'prism-wp-pick-btn' });
-    pickBtn.addEventListener('click', () => void callWp(ctx, 'pick-media', { autoEnable: true, slot: slotKey }));
-    const applyBtn = mk(ctx, 'button', { type: 'button', class: 'btn-subtle', text: tx(ctx, 'wpApplyPath', 'Apply'), 'data-testid': 'prism-wp-apply-path-btn' });
+    const applyBtn = mk(ctx, 'button', { type: 'button', class: 'btn-subtle', text: tx(ctx, 'wpApplyPath', 'Apply Path'), 'data-testid': 'prism-wp-apply-path-btn' });
     applyBtn.addEventListener('click', applyPath);
-    const localGroup = mk(ctx, 'section', { class: 'dock-group', 'data-dock-section': 'wp-local', 'data-prism-control': 'wp.local' }, [
-      mk(ctx, 'div', { class: 'group-head' }, [mk(ctx, 'h3', { class: 'group-title', text: tx(ctx, 'wpLocalImport', 'Local Media') }), pickBtn]),
-      mk(ctx, 'div', { style: { display: 'flex', gap: '6px' } }, [pathInp, applyBtn]),
+
+    const pathFold = mk(ctx, 'details', { class: 'wp-path-fold', 'data-testid': 'prism-wp-path-fold' }, [
+      mk(ctx, 'summary', { class: 'wp-path-fold-summary' }, [
+        mk(ctx, 'span', { text: tx(ctx, 'wpManualPathToggle', 'Manual file path...') }),
+        mk(ctx, 'span', { class: 'wp-path-fold-chevron', text: '\u25b8', 'aria-hidden': 'true' }),
+      ]),
+      mk(ctx, 'div', { class: 'wp-path-fold-body' }, [pathInp, applyBtn]),
     ]);
+
+    const localGroup = kit.section(ctx, {
+      id: 'wp-local',
+      title: tx(ctx, 'wpLocalImport', 'Local Image / Video'),
+      attrs: { 'data-prism-control': 'wp.local' },
+      children: [pickBtn, pathFold],
+    });
 
     const steamInp = mk(ctx, 'input', {
       type: 'text', class: 'prism-input is-full', value: String(cfg.steam?.authorizedRoot || wp.steam?.authorizedRoot || ''),
       placeholder: 'Steam workshop/content/431960...', autocomplete: 'off', spellcheck: 'false', 'data-testid': 'prism-wp-steam-root',
     });
-    const sBtn = (tid, tKey, fb, fn) => { const b = mk(ctx, 'button', { type: 'button', class: 'btn-subtle', text: tx(ctx, tKey, fb), 'data-testid': tid }); b.addEventListener('click', fn); return b; };
+    const makeSteamBtn = (tid, tKey, fb, loadingKey, loadingFb, handler) => {
+      const b = mk(ctx, 'button', { type: 'button', class: 'btn-subtle', text: tx(ctx, tKey, fb), 'data-testid': tid });
+      b.addEventListener('click', () => void runWithLoading(b, tx(ctx, loadingKey, loadingFb), handler));
+      return b;
+    };
+
     const steamKids = [
-      mk(ctx, 'div', { class: 'group-head' }, [mk(ctx, 'h3', { class: 'group-title', text: tx(ctx, 'wpSteamTitle', 'Steam Workshop') })]),
       steamInp,
-      mk(ctx, 'div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } }, [
-        sBtn('prism-wp-steam-detect', 'wpSteamDetect', 'Detect Steam', () => void callWp(ctx, 'detect-steam', {}).then((res) => {
+      mk(ctx, 'div', { class: 'dock-btn-row' }, [
+        makeSteamBtn('prism-wp-steam-detect', 'wpSteamDetect', 'Detect Steam', 'wpDetecting', 'Detecting...', async () => {
+          const res = await callWp(ctx, 'detect-steam', {}, { skipRefresh: true });
           const cands = res?.candidates || res?.roots || [];
           ui.steamCandidates = Array.isArray(cands) ? cands : [];
           if (!ui.steamCandidates.length) ctx.toast?.(tx(ctx, 'wpSteamEmpty', 'No Steam library found'), 'warn');
           ctx.refresh?.();
-        })),
-        sBtn('prism-wp-steam-authorize', 'wpSteamAuth', 'Authorize', () => void callWp(ctx, 'authorize-steam', { path: String(steamInp.value || '').trim() })),
-        sBtn('prism-wp-steam-scan', 'wpSteamScan', 'Scan', () => void callWp(ctx, 'scan-steam', {})),
+        }),
+        makeSteamBtn('prism-wp-steam-authorize', 'wpSteamAuth', 'Authorize', 'wpAuthorizing', 'Authorizing...', async () => {
+          await callWp(ctx, 'authorize-steam', { path: String(steamInp.value || '').trim() });
+        }),
+        makeSteamBtn('prism-wp-steam-scan', 'wpSteamScan', 'Scan', 'wpScanning', 'Scanning...', async () => {
+          await callWp(ctx, 'scan-steam', {});
+        }),
       ]),
     ];
+
     for (const cand of ui.steamCandidates) {
       const rp = typeof cand === 'string' ? cand : String(cand?.root || cand?.path || '');
       if (!rp) continue;
       const u = mk(ctx, 'button', { type: 'button', class: 'btn-subtle', text: tx(ctx, 'wpSteamAuth', 'Authorize') });
-      u.addEventListener('click', () => void callWp(ctx, 'authorize-steam', { path: rp }));
+      u.addEventListener('click', () => void runWithLoading(u, tx(ctx, 'wpAuthorizing', 'Authorizing...'), async (setLbl) => {
+        steamInp.value = rp;
+        const authRes = await callWp(ctx, 'authorize-steam', { path: rp }, { skipRefresh: true });
+        if (authRes && authRes.ok !== false) {
+          setLbl(tx(ctx, 'wpScanning', 'Scanning...'));
+          await callWp(ctx, 'scan-steam', {});
+        }
+      }));
       steamKids.push(mk(ctx, 'div', { class: 'ctrl-row' }, [mk(ctx, 'span', { class: 'ctrl-desc', text: rp, title: rp }), u]));
     }
     if (steamItems.length) {
       steamKids.push(mk(ctx, 'div', { class: 'wp-gallery-grid', 'data-testid': 'prism-wp-steam-grid' }, steamItems.slice(0, 60).map((it) => steamCard(it, `prism-wp-steam-item-${it.id}`))));
     }
-    const steamGroup = mk(ctx, 'section', { class: 'dock-group', 'data-dock-section': 'wp-steam', 'data-prism-control': 'wp.steam' }, steamKids);
+    const steamGroup = kit.section(ctx, {
+      id: 'wp-steam',
+      title: tx(ctx, 'wpSteamTitle', 'Steam Workshop'),
+      attrs: { 'data-prism-control': 'wp.steam' },
+      children: steamKids,
+    });
 
     const listCards = ui.localFilter === 'favorites'
       ? [
@@ -396,22 +550,30 @@
         ]
       : recent.map((it) => recentCard(it, true));
 
-    const recentGroup = mk(ctx, 'section', { class: 'dock-group', 'data-dock-section': 'wp-recent', 'data-prism-control': 'wp.recent' }, [
-      mk(ctx, 'div', { class: 'group-head' }, [
-        mk(ctx, 'h3', { class: 'group-title', text: tx(ctx, 'wpRecentTitle', 'Recent & Favorites') }),
-        makeSeg(ctx, 'recent-filter', ui.localFilter, [['all', tx(ctx, 'wpRecentTitle', 'Recent')], ['favorites', '★']], (v) => { ui.localFilter = v; ctx.refresh?.(); }, true),
-      ]),
-      listCards.length
-        ? mk(ctx, 'div', { class: 'wp-gallery-grid', 'data-testid': 'prism-wp-recent-grid' }, listCards)
-        : mk(ctx, 'div', { class: 'empty-state-muted', text: ui.localFilter === 'favorites' ? 'No favorites yet.' : 'No recent wallpapers yet.' }),
+    const recentHead = mk(ctx, 'div', { class: 'group-head' }, [
+      mk(ctx, 'h3', { class: 'group-title', text: tx(ctx, 'wpRecentTitle', 'Recent Media') }),
+      makeSeg(ctx, 'recent-filter', ui.localFilter, [['all', tx(ctx, 'wpRecentTitle', 'Recent')], ['favorites', '\u2605']], (v) => { ui.localFilter = v; ctx.refresh?.(); }, true),
     ]);
+    const recentEmptyText = ui.localFilter === 'favorites'
+      ? tx(ctx, 'wpEmptyFav', 'No favorites yet')
+      : tx(ctx, 'wpEmptyRecent', 'No recent wallpapers yet');
+    const recentGroup = kit.section(ctx, {
+      id: 'wp-recent',
+      attrs: { 'data-prism-control': 'wp.recent' },
+      children: [
+        recentHead,
+        listCards.length
+          ? mk(ctx, 'div', { class: 'wp-gallery-grid', 'data-testid': 'prism-wp-recent-grid' }, listCards)
+          : mk(ctx, 'div', { class: 'empty-state-muted', text: recentEmptyText }),
+      ],
+    });
 
     return [worldsGroup, localGroup, steamGroup, recentGroup];
   }
 
   function getOpticsMod() {
     const m = G.__agPrismDockWallpaperOptics || (typeof window !== 'undefined' ? window.__agPrismDockWallpaperOptics : null);
-    if (m && typeof m.renderOptics === 'function') return m;
+    if (m && isFn(m.renderOptics)) return m;
     if (typeof require === 'function') { try { return require('./dock-tab-wallpaper-optics.js'); } catch {} }
     return null;
   }
@@ -419,50 +581,52 @@
   function openDisableModal(ctx) {
     const cb = mk(ctx, 'input', { type: 'checkbox', checked: false, 'data-testid': 'prism-wp-disable-clear-cache' });
     const errEl = mk(ctx, 'div', { class: 'dock-form-error' });
-    const desc = tx(ctx, 'wpDisableDesc', 'Disabling Wallpaper releases media streams and hides this tab. You can re-enable it anytime in System.');
-    const content = mk(ctx, 'div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } }, [
+    const desc = tx(ctx, 'wpDisableDesc', 'Disabling Wallpaper releases media streams and hides this tab.');
+    const content = mk(ctx, 'div', { class: 'dock-modal-stack' }, [
       mk(ctx, 'p', { class: 'modal-desc', text: desc }),
-      mk(ctx, 'label', { class: 'modal-check-row' }, [cb, mk(ctx, 'span', { text: tx(ctx, 'wpDisableClearCache', 'Also clear local thumbnail & media cache') })]),
+      mk(ctx, 'label', { class: 'modal-check-row' }, [cb, mk(ctx, 'span', { text: tx(ctx, 'wpDisableClearCache', 'Also clear wallpaper cache') })]),
       errEl,
     ]);
     const onConfirm = async () => {
-      if (typeof ctx.callDock !== 'function') return false;
+      if (!isFn(ctx.callDock)) return false;
       errEl.textContent = '';
       try {
         const res = await ctx.callDock('module-disable', { moduleId: 'wallpaper', clearCache: Boolean(cb.checked) });
         if (res && res.ok !== false) {
-          ctx.toast?.(tx(ctx, 'statusSaved', 'Wallpaper disabled and tab hidden'), 'ok');
+          ctx.toast?.(tx(ctx, 'statusSaved', 'Saved and applied live'), 'ok');
           await ctx.refresh?.(res.config ? { config: res.config, activeTab: 'appearance' } : { activeTab: 'appearance' });
           if (ctx.state?.activeTab !== 'appearance') ctx.switchTab?.('appearance');
           return true;
         }
-        const msg = String(res?.error || tx(ctx, 'statusOffline', 'Failed to disable module'));
+        const msg = String(res?.error || tx(ctx, 'statusOffline', 'Daemon offline; unavailable'));
         errEl.textContent = msg;
         ctx.toast?.(msg, 'err');
         return false;
       } catch (err) {
-        const msg = String(err?.message || tx(ctx, 'statusOffline', 'Failed to disable module'));
+        const msg = String(err?.message || tx(ctx, 'statusOffline', 'Daemon offline; unavailable'));
         errEl.textContent = msg;
         ctx.toast?.(msg, 'err');
         return false;
       }
     };
-    if (typeof ctx.openModal === 'function') {
-      ctx.openModal({ title: tx(ctx, 'wpDisableTitle', 'Disable Wallpaper & Hide Tab'), content, body: desc, confirmText: tx(ctx, 'wpDisableBtn', 'Disable Wallpaper & Hide Tab'), cancelText: tx(ctx, 'confirmCancel', 'Cancel'), danger: true, onConfirm });
+    if (isFn(ctx.openModal)) {
+      ctx.openModal({ title: tx(ctx, 'wpDisableTitle', 'Disable Wallpaper Module'), content, body: desc, confirmText: tx(ctx, 'wpDisableBtn', 'Disable Wallpaper'), cancelText: tx(ctx, 'confirmCancel', 'Cancel'), danger: true, onConfirm });
     } else void onConfirm();
   }
 
   function buildFooter(ctx) {
-    const btn = mk(ctx, 'button', { type: 'button', class: 'btn-danger-quiet', text: tx(ctx, 'wpDisableBtn', 'Disable Wallpaper & Hide Tab'), 'data-testid': 'prism-wp-disable-btn' });
+    const btn = mk(ctx, 'button', { type: 'button', class: 'btn-danger-quiet', text: tx(ctx, 'wpDisableBtn', 'Disable Wallpaper'), 'data-testid': 'prism-wp-disable-btn' });
     btn.addEventListener('click', () => openDisableModal(ctx));
     return mk(ctx, 'footer', { class: 'dock-footer-note', 'data-prism-control': 'wp.disableModule', 'data-testid': 'prism-wp-quiet-footer' }, [
-      mk(ctx, 'span', { class: 'dock-footer-text', text: tx(ctx, 'wpDisableDesc', 'Wallpaper is an optional module. Disable to hide this tab and free resources.') }),
+      mk(ctx, 'span', { class: 'dock-footer-text', text: tx(ctx, 'wpDisableDesc', 'Unloads injected wallpaper styles and media resources.') }),
       btn,
     ]);
   }
 
   function render(container, ctx) {
     if (!container || !ctx) return;
+    const kit = getUiKit(ctx);
+    if (!kit) return;
     resetPool();
     clearNode(container);
     const { wp, cfg } = getWp(ctx);
@@ -470,16 +634,17 @@
     if (ctx.state?.activeSubtab === 'gallery' || ctx.state?.activeSubtab === 'optics') ui.subtab = ctx.state.activeSubtab;
     const slotKey = resolveSlotKey(ctx, wp, cfg);
     const slotCfg = getSlotCfg(cfg, slotKey);
+    syncStoreWp(ctx, { activeSlotKey: slotKey, syncLightDarkSlot: Boolean(cfg.syncLightDarkSlot), config: cfg, slots: cfg.slots });
     const steamItems = Array.isArray(wp.steam?.items) && wp.steam.items.length ? wp.steam.items : ui.steamItems;
-    const scrollRoot = container.closest ? container.closest('.dock-main') : null;
-    container.appendChild(buildStickyTop(ctx, cfg, slotKey, slotCfg, steamItems));
+    const scrollRoot = isFn(container.closest) ? container.closest('.dock-main') : null;
+    container.appendChild(buildStickyTop(ctx, kit, wp, cfg, slotKey, slotCfg, steamItems));
     if (ui.subtab === 'optics') {
       const opticsMod = getOpticsMod();
-      if (opticsMod && typeof opticsMod.renderOptics === 'function') {
+      if (opticsMod && isFn(opticsMod.renderOptics)) {
         opticsMod.renderOptics(container, ctx, { cfg, slotKey, slotCfg }, (patch, opts) => callWp(ctx, 'save-config', patch, opts));
       }
     } else {
-      for (const sec of buildGallery(ctx, wp, cfg, slotKey, slotCfg, steamItems, scrollRoot)) {
+      for (const sec of buildGallery(ctx, kit, wp, cfg, slotKey, slotCfg, steamItems, scrollRoot)) {
         if (sec) container.appendChild(sec);
       }
     }
@@ -493,7 +658,7 @@
       return { id: `wallpaper:${key}`, key, tab: 'wallpaper', subtab, section, title, label: title, keywords };
     };
     const opticsMod = getOpticsMod();
-    const rawOptics = opticsMod && typeof opticsMod.getOpticsSearchItems === 'function' ? opticsMod.getOpticsSearchItems(ctx) : [];
+    const rawOptics = opticsMod && isFn(opticsMod.getOpticsSearchItems) ? opticsMod.getOpticsSearchItems(ctx) : [];
     const opticsItems = Array.isArray(rawOptics)
       ? rawOptics.map((o) => ({
           ...o,
@@ -509,10 +674,10 @@
       it('wp.syncLightDarkSlot', 'gallery', gGal, 'wpSlotSync', 'Sync Dark / Light Slot', ['wallpaper', 'slot', 'dark', 'light', 'sync']),
       it('wp.gallery', 'gallery', gGal, 'wpCuratedWorlds', 'Curated Golden Worlds', ['caustics', 'daylight', 'blinds', 'mica', 'facets', 'monolith', 'meridian']),
       it('wp.local', 'gallery', gGal, 'wpLocalImport', 'Local Media', ['local', 'pick', 'file', 'image', 'video', 'path']),
-      it('wp.steam', 'gallery', gGal, 'wpSteamTitle', 'Steam Workshop', ['steam', 'workshop', 'detect', 'authorize', 'scan']),
+      it('wp.steam', 'gallery', gGal, 'wpSteamTitle', 'Steam Workshop', ['steam', 'workshop', 'detect', 'authorize', 'scan', 'scene']),
       it('wp.recent', 'gallery', gGal, 'wpRecentTitle', 'Recent & Favorites', ['recent', 'favorites', 'star', 'history']),
       ...opticsItems,
-      it('wp.disableModule', 'gallery', gGal, 'wpDisableBtn', 'Disable Wallpaper & Hide Tab', ['disable', 'hide', 'cache', 'module']),
+      it('wp.disableModule', 'gallery', gGal, 'wpDisableBtn', 'Disable Wallpaper', ['disable', 'hide', 'cache', 'module']),
     ];
   }
 
