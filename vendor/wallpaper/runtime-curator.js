@@ -282,6 +282,14 @@
       if (id === 'daylight-blinds') seedRgb = [204, 162, 108];
       else if ((id === 'liquid-mica' || id === 'monolith-meridian') && !isLight) seedRgb = [122, 167, 248];
       const dna = buildFallbackDna(seedRgb, isLight);
+      const trMap = {
+        'obsidian-caustics': isLight ? [236, 241, 249] : [12, 16, 26],
+        'daylight-blinds': isLight ? [244, 238, 226] : [26, 22, 18],
+        'liquid-mica': isLight ? [238, 242, 249] : [16, 20, 32],
+        'obsidian-facets': isLight ? [240, 243, 248] : [14, 15, 22],
+        'monolith-meridian': isLight ? [237, 241, 248] : [13, 18, 28],
+      };
+      dna.topRightRgb = (trMap[id] || (isLight ? [240, 243, 248] : [14, 16, 24])).slice();
       dna.recommendedStage = 'melt';
       if (id === 'daylight-blinds') {
         dna.archetype = isLight ? 'minimal-editorial' : 'dark-neon';

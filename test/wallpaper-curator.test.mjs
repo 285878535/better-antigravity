@@ -2362,3 +2362,36 @@ test('Phase 1: 左栏无缝贴合、no-transitions 冻结规则与 ag-prism-them
   client.destroy();
   env.clearAllTimers();
 });
+
+test('Wave F Line 2: optics-dna topRightRgb sampling, builtin world topRightRgb & APCA titlebar overlay fg selection', () => {
+  const { analyzeArtworkDna, buildFallbackDna } = require(path.join(WP_DIR, 'optics-dna.js'));
+
+  // 1) Distinct top-right corner color vs dark main canvas
+  const cornerPx = makeRgbaFrame(64, 36, (x, y) => (x >= 49 && y < 5 ? [240, 210, 150, 255] : [14, 18, 28, 255]));
+  const dna = analyzeArtworkDna(cornerPx, 64, 36, { isLight: false });
+  assert.equal(Array.isArray(dna.topRightRgb) && dna.topRightRgb.length, 3);
+  assert.deepEqual(dna.topRightRgb, [240, 210, 150], `Expected exact warm bright topRightRgb, got ${dna.topRightRgb}`);
+
+  const fbDark = buildFallbackDna([91, 137, 214], false);
+  const fbLight = buildFallbackDna([91, 137, 214], true);
+  assert.equal(fbDark.topRightRgb.length, 3);
+  assert.equal(fbLight.topRightRgb.length, 3);
+  assert.ok(fbLight.topRightRgb[0] > fbDark.topRightRgb[0]);
+
+  // 2) Builtin worlds emit topRightRgb and drive APCA-optimal titlebar overlay fg
+  const env = createCuratorSandbox();
+  loadFullRuntimeInSandbox(env);
+  const client = env.sandbox.__agPrismWallpaperFactory({ window: env.sandbox, document: env.doc });
+
+  env.html.setAttribute('data-ag-cs-theme', 'dark');
+  client.applyConfig({ enabled: true, schemaVersion: 2, slots: { dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' } } } });
+  assert.equal(env.html.style.getPropertyValue('--ag-wp-titlebar-overlay-fg'), '#FAFAFA', 'Dark obsidian-caustics must choose light #FAFAFA overlay fg');
+  assert.match(env.html.style.getPropertyValue('--ag-wp-titlebar-overlay-bg'), /^#[0-9a-f]{6}$/i);
+
+  env.html.setAttribute('data-ag-cs-theme', 'light');
+  client.applyConfig({ enabled: true, schemaVersion: 2, slots: { light: { source: { kind: 'builtin', builtinId: 'daylight-blinds' } } } });
+  assert.equal(env.html.style.getPropertyValue('--ag-wp-titlebar-overlay-fg'), '#18181B', 'Light daylight-blinds must choose dark #18181B overlay fg');
+
+  client.destroy();
+  env.clearAllTimers();
+});

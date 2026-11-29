@@ -1,29 +1,15 @@
-// Obsidian Prism — Channel 7 v5 智能视觉艺术指导引擎
-// Zero external dependencies, zero node:* imports, browser IIFE + CommonJS dual export.
+// Obsidian Prism - Ch7 v5 Vision Director Engine (0 deps, IIFE + CJS)
 
 (function (root) {
   'use strict';
   const G = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
   if (!G) return;
 
-  const clamp = (v, lo, hi, fb) => {
-    const n = Number(v);
-    return Number.isFinite(n) ? (n < lo ? lo : (n > hi ? hi : n)) : fb;
-  };
-  const r2 = (v) => Number(v.toFixed(2));
-  const r3 = (v) => Number(v.toFixed(3));
-  const r4 = (v) => Number(v.toFixed(4));
+  const clamp = (v, lo, hi, fb) => { const n = Number(v); return Number.isFinite(n) ? (n < lo ? lo : (n > hi ? hi : n)) : fb; };
+  const r2 = (v) => Number(v.toFixed(2)), r3 = (v) => Number(v.toFixed(3)), r4 = (v) => Number(v.toFixed(4));
   const RAD_TO_DEG = 180 / Math.PI;
-
-  function linearToSrgb255(lin) {
-    const c = clamp(lin, 0, 1, 0);
-    return Math.round(clamp((c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055) * 255, 0, 255, 0));
-  }
-  function rgbToHex(rgb) {
-    const a = parseRgb(rgb, [154, 161, 173]);
-    return '#' + [0, 1, 2].map((i) => Math.round(clamp(a[i], 0, 255, 0)).toString(16).padStart(2, '0')).join('');
-  }
-  // 轻量 sRGB <-> OKLCH / HCT Tone(0..100) 色彩空间转换
+  function linearToSrgb255(lin) { const c = clamp(lin, 0, 1, 0); return Math.round(clamp((c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055) * 255, 0, 255, 0)); }
+  function rgbToHex(rgb) { const a = parseRgb(rgb, [154, 161, 173]); return '#' + [0, 1, 2].map((i) => Math.round(clamp(a[i], 0, 255, 0)).toString(16).padStart(2, '0')).join(''); }
   function srgbToOklch(rgb) {
     const c = parseRgb(rgb, [128, 128, 128]);
     const rl = SRGB_LUT[Math.round(c[0])], gl = SRGB_LUT[Math.round(c[1])], bl = SRGB_LUT[Math.round(c[2])];
@@ -50,7 +36,6 @@
       linearToSrgb255(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s),
     ];
   }
-  // 护城河 ①：画面主体自动避让（Smart Subject Yield）
   function computeSmartSubjectYield(focal, layoutMetrics, dockOpen) {
     const f = focal && typeof focal === 'object' ? focal : {};
     const rFx = Number.isFinite(Number(f.focalX)) ? Number(f.focalX) : (Number.isFinite(Number(f.fx)) ? Number(f.fx) : 0.5);
@@ -62,12 +47,10 @@
     const sbRatio = clamp(clamp(Number(lm.sidebarWidth !== undefined ? lm.sidebarWidth : lm.seatLeft), 0, vw * 0.42, vw * 0.20) / vw, 0, 0.35, 0.20);
     const isDock = dockOpen !== undefined ? Boolean(dockOpen) : Boolean(lm.dockOpen);
     const balX = fx < 0.54 ? clamp(fx * 100 + clamp((0.54 - fx) * sbRatio * 96, 0, 14, 0), 0, 100, 50) : clamp(fx * 100, 0, 100, 50);
-    const balY = clamp(fy * 100 < 16 ? 16 + (fy * 100) * 0.25 : fy * 100, 0, 100, 42);
-    const focalX = r2(balX), focalY = r2(balY);
+    const focalX = r2(balX), focalY = r2(clamp(fy * 100 < 16 ? 16 + fy * 25 : fy * 100, 0, 100, 42));
     const yieldShiftX = isDock ? r2(-(6 + clamp((fx - 0.28) / 0.38, 0, 1, 0.5) * 3)) : 0;
     return { focalX, focalY, focalXCss: `${focalX}%`, focalYCss: `${focalY}%`, yieldShiftX, yieldShiftCss: `${yieldShiftX}%`, dockOpen: isDock };
   }
-  // 护城河 ②：4 区独立空间明暗场（Spatial Luminance Field）
   function solveSpatialZoneAlphas(rawZones, isLight) {
     const light = Boolean(isLight), rz = rawZones && typeof rawZones === 'object' ? rawZones : {};
     const caps = { top: 0.44, left: 0.38, center: 0.42, bottom: 0.44 }, out = {};
@@ -202,139 +185,102 @@
     const sRgb = oklchToSrgb(light ? clamp(mL + 0.004, 0.972, 0.992, 0.980) : clamp(mL - 0.008, 0.160, 0.200, 0.178), light ? Math.min(0.022, mC * 0.82) : Math.min(0.045, mC * 0.95), mHue);
     return fmt(vRgb, mRgb, sRgb, false, srgbToOklch(sRgb).tone);
   }
-
-  // 1. APCA-W3 感知对比度引擎 (0.0.98G-4g)
-  const APCA_TRC = 2.4, RCO = 0.2126729, GCO = 0.7151522, BCO = 0.0721750;
-  const BLK_THRS = 0.022, BLK_CLMP = 1.414, DELTA_Y_MIN = 0.0005;
-  const NORM_BG = 0.56, NORM_TXT = 0.57, REV_BG = 0.65, REV_TXT = 0.62;
-  const SCALE_APCA = 1.14, LO_CLIP = 0.1, LO_OFF = 0.027;
-
-  const APCA_LUT = new Float64Array(256);
-  const SRGB_LUT = new Float64Array(256);
-  for (let i = 0; i < 256; i++) {
-    const c = i / 255;
-    APCA_LUT[i] = Math.pow(c, APCA_TRC);
-    SRGB_LUT[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  function derivePrismSpectrumTokens(swatches, activeRimRgb, isLight, isMono) {
+    const light = Boolean(isLight), mono = Boolean(isMono);
+    const pack = (rgb) => ({ rgb: rgb.slice(), hex: rgbToHex(rgb), tuple: `${rgb[0]},${rgb[1]},${rgb[2]}` });
+    if (mono) {
+      const m = light ? [[74, 80, 92], [98, 104, 116], [124, 130, 142], [150, 156, 168]] : [[224, 227, 233], [192, 197, 207], [156, 162, 174], [122, 128, 140]];
+      return { sp0: pack(m[0]), sp1: pack(m[1]), sp2: pack(m[2]), sp3: pack(m[3]), isMonochrome: true };
+    }
+    const seeds = [], rawList = [activeRimRgb].concat(Array.isArray(swatches) ? swatches.map((s) => (s && s.rgb) || s) : []);
+    for (let i = 0; i < rawList.length && seeds.length < 4; i++) {
+      if (!rawList[i]) continue;
+      const rgb = parseRgb(rawList[i], null);
+      if (!rgb) continue;
+      if (!seeds.some((e) => Math.hypot(e[0] - rgb[0], e[1] - rgb[1], e[2] - rgb[2]) < 26)) seeds.push(rgb);
+    }
+    const baseOk = srgbToOklch(seeds[0] || [91, 137, 214]), baseH = baseOk.C >= 0.015 ? baseOk.H : 220;
+    const hOff = [0, 52, 118, 208], out = [];
+    for (let i = 0; i < 4; i++) {
+      const ok = seeds[i] ? srgbToOklch(seeds[i]) : { L: baseOk.L, C: Math.max(0.11, baseOk.C), H: (baseH + hOff[i]) % 360 };
+      const H = ok.C >= 0.015 ? ok.H : (baseH + hOff[i]) % 360;
+      const L = light ? clamp(0.46 + (ok.L - 0.5) * 0.14, 0.42, 0.58, 0.50) : clamp(0.66 + (ok.L - 0.5) * 0.16, 0.62, 0.78, 0.70);
+      const C = light ? clamp(Math.max(0.075, ok.C * 0.78), 0.075, 0.145, 0.115) : clamp(Math.max(0.085, ok.C * 0.88), 0.085, 0.175, 0.13);
+      out.push(pack(oklchToSrgb(L, C, H)));
+    }
+    return { sp0: out[0], sp1: out[1], sp2: out[2], sp3: out[3], isMonochrome: false };
+  }
+  function classifyWallpaperPersona(dna, isLight, isMono) {
+    const mono = isMono === true || (isMono === undefined && dna && Number.isFinite(dna.meanChroma) && dna.meanChroma < 0.03);
+    return mono ? 'mono' : (isLight ? 'washi' : 'darkroom');
   }
 
+  // APCA-W3 (0.0.98G-4g)
+  const APCA_TRC = 2.4, RCO = 0.2126729, GCO = 0.7151522, BCO = 0.0721750, BLK_THRS = 0.022, BLK_CLMP = 1.414, DELTA_Y_MIN = 0.0005;
+  const NORM_BG = 0.56, NORM_TXT = 0.57, REV_BG = 0.65, REV_TXT = 0.62, SCALE_APCA = 1.14, LO_CLIP = 0.1, LO_OFF = 0.027;
+  const APCA_LUT = new Float64Array(256), SRGB_LUT = new Float64Array(256);
+  for (let i = 0; i < 256; i++) { const c = i / 255; APCA_LUT[i] = Math.pow(c, APCA_TRC); SRGB_LUT[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
   function parseRgb(rgb, fb) {
     if (Array.isArray(rgb) && rgb.length >= 3) return [clamp(rgb[0], 0, 255, 0), clamp(rgb[1], 0, 255, 0), clamp(rgb[2], 0, 255, 0)];
-    if (typeof rgb === 'string') {
-      const m = /^#?([0-9a-f]{6})$/i.exec(rgb.trim());
-      if (m) { const v = parseInt(m[1], 16); return [(v >> 16) & 255, (v >> 8) & 255, v & 255]; }
-    }
+    if (typeof rgb === 'string') { const m = /^#?([0-9a-f]{6})$/i.exec(rgb.trim()); if (m) { const v = parseInt(m[1], 16); return [(v >> 16) & 255, (v >> 8) & 255, v & 255]; } }
     if (rgb && typeof rgb === 'object' && 'r' in rgb) return [clamp(rgb.r, 0, 255, 0), clamp(rgb.g, 0, 255, 0), clamp(rgb.b, 0, 255, 0)];
     return fb ? fb.slice() : [0, 0, 0];
   }
-
   const apcaCh = (v) => { const c = clamp(v, 0, 255, 0), idx = c | 0; return idx === c ? APCA_LUT[idx] : Math.pow(c / 255, APCA_TRC); };
-
-  function apcaY(rgb) {
-    const y = RCO * apcaCh(rgb[0]) + GCO * apcaCh(rgb[1]) + BCO * apcaCh(rgb[2]);
-    if (y <= 0) return Math.pow(BLK_THRS, BLK_CLMP);
-    return y > BLK_THRS ? y : y + Math.pow(BLK_THRS - y, BLK_CLMP);
-  }
-
+  function apcaY(rgb) { const y = RCO * apcaCh(rgb[0]) + GCO * apcaCh(rgb[1]) + BCO * apcaCh(rgb[2]); return y <= 0 ? Math.pow(BLK_THRS, BLK_CLMP) : (y > BLK_THRS ? y : y + Math.pow(BLK_THRS - y, BLK_CLMP)); }
   function apcaRaw(txt, bg) {
     const tY = apcaY(txt), bY = apcaY(bg);
     if (Math.abs(bY - tY) < DELTA_Y_MIN) return 0;
-    if (bY > tY) {
-      const s = (Math.pow(bY, NORM_BG) - Math.pow(tY, NORM_TXT)) * SCALE_APCA;
-      return s < LO_CLIP ? 0 : (s - LO_OFF) * 100;
-    }
+    if (bY > tY) { const s = (Math.pow(bY, NORM_BG) - Math.pow(tY, NORM_TXT)) * SCALE_APCA; return s < LO_CLIP ? 0 : (s - LO_OFF) * 100; }
     const s = (Math.pow(bY, REV_BG) - Math.pow(tY, REV_TXT)) * SCALE_APCA;
     return s > -LO_CLIP ? 0 : (s + LO_OFF) * 100;
   }
-
-  function computeApcaLc(txtRgb, bgRgb) {
-    return r2(apcaRaw(parseRgb(txtRgb, [236, 236, 239]), parseRgb(bgRgb, [11, 11, 14])));
-  }
-
-  // 二分求解最小叠层透明度，保证极性一致且 |Lc| >= targetLc
+  function computeApcaLc(txtRgb, bgRgb) { return r2(apcaRaw(parseRgb(txtRgb, [236, 236, 239]), parseRgb(bgRgb, [11, 11, 14]))); }
   function solveApcaSafeReaderAlpha(panelRgb, bgRgb, textRgb, targetLc) {
-    const goal = clamp(targetLc !== undefined ? targetLc : 85, 15, 105, 85);
-    const panel = parseRgb(panelRgb, [14, 14, 18]);
-    const bg = parseRgb(bgRgb, [128, 128, 128]);
-    const txt = parseRgb(textRgb, [236, 236, 239]);
-    const pLc = apcaRaw(txt, panel);
-    const wantPos = pLc >= 0, enforceSign = Math.abs(pLc) >= 12;
-    const blend = [0, 0, 0];
+    const goal = clamp(targetLc !== undefined ? targetLc : 85, 15, 105, 85), panel = parseRgb(panelRgb, [14, 14, 18]), bg = parseRgb(bgRgb, [128, 128, 128]), txt = parseRgb(textRgb, [236, 236, 239]);
+    const pLc = apcaRaw(txt, panel), wantPos = pLc >= 0, enforceSign = Math.abs(pLc) >= 12, blend = [0, 0, 0];
     const ok = (a) => {
-      const inv = 1 - a;
-      blend[0] = panel[0] * a + bg[0] * inv;
-      blend[1] = panel[1] * a + bg[1] * inv;
-      blend[2] = panel[2] * a + bg[2] * inv;
+      const inv = 1 - a; blend[0] = panel[0] * a + bg[0] * inv; blend[1] = panel[1] * a + bg[1] * inv; blend[2] = panel[2] * a + bg[2] * inv;
       const lc = apcaRaw(txt, blend);
       return (!enforceSign || (wantPos ? lc >= 0 : lc <= 0)) && Math.abs(lc) >= goal;
     };
     let lo = 0.06, hi = 0.98;
-    if (ok(lo)) return lo;
-    if (!ok(hi)) return hi;
-    for (let i = 0; i < 18; i++) {
-      const mid = (lo + hi) * 0.5;
-      if (ok(mid)) hi = mid; else lo = mid;
-    }
+    if (ok(lo)) return lo; if (!ok(hi)) return hi;
+    for (let i = 0; i < 18; i++) { const mid = (lo + hi) * 0.5; if (ok(mid)) hi = mid; else lo = mid; }
     return r4(hi);
   }
-
-  // 共享 CIE Lab (D65) 采样与 3x3 可分离高斯平滑
   const LAB_EPS = 216 / 24389, LAB_K = 24389 / 27;
-
   function extractLab(rgba, width, height, maxW, maxH) {
-    const rawW = Math.max(1, Math.floor(Number(width) || 0));
-    const rawH = Math.max(1, Math.floor(Number(height) || 0));
+    const rawW = Math.max(1, Math.floor(Number(width) || 0)), rawH = Math.max(1, Math.floor(Number(height) || 0));
     if (!rgba || rgba.length < 16 || rawW < 2 || rawH < 2) return null;
-    const avail = Math.floor(rgba.length / 4);
-    const srcW = Math.min(rawW, avail);
-    const srcH = Math.max(1, Math.min(rawH, Math.floor(avail / srcW)));
+    const avail = Math.floor(rgba.length / 4), srcW = Math.min(rawW, avail), srcH = Math.max(1, Math.min(rawH, Math.floor(avail / srcW)));
     if (srcW < 2 || srcH < 2) return null;
-
-    const sc = Math.min(1, maxW / srcW, maxH / srcH);
-    const w = Math.max(2, Math.round(srcW * sc)), h = Math.max(2, Math.round(srcH * sc));
-    const n = w * h, L = new Float32Array(n), A = new Float32Array(n), B = new Float32Array(n);
-    const skin = new Float32Array(n), valid = new Uint8Array(n);
+    const sc = Math.min(1, maxW / srcW, maxH / srcH), w = Math.max(2, Math.round(srcW * sc)), h = Math.max(2, Math.round(srcH * sc));
+    const n = w * h, L = new Float32Array(n), A = new Float32Array(n), B = new Float32Array(n), skin = new Float32Array(n), valid = new Uint8Array(n);
     const sxStep = srcW / w, syStep = srcH / h;
     let sL = 0, sA = 0, sB = 0, cnt = 0;
-
     for (let y = 0; y < h; y++) {
-      const sRow = Math.min(srcH - 1, Math.floor((y + 0.5) * syStep)) * srcW;
-      const dRow = y * w;
+      const sRow = Math.min(srcH - 1, Math.floor((y + 0.5) * syStep)) * srcW, dRow = y * w;
       for (let x = 0; x < w; x++) {
         const off = (sRow + Math.min(srcW - 1, Math.floor((x + 0.5) * sxStep))) * 4;
         if (rgba[off + 3] < 20) continue;
-        const r = rgba[off], g = rgba[off + 1], b = rgba[off + 2];
-        const rl = SRGB_LUT[r], gl = SRGB_LUT[g], bl = SRGB_LUT[b];
-        const xn = 0.4339499 * rl + 0.3762098 * gl + 0.1898403 * bl;
-        const yn = 0.2126729 * rl + 0.7151522 * gl + 0.0721750 * bl;
-        const zn = 0.0177566 * rl + 0.1094680 * gl + 0.8727755 * bl;
+        const r = rgba[off], g = rgba[off + 1], b = rgba[off + 2], rl = SRGB_LUT[r], gl = SRGB_LUT[g], bl = SRGB_LUT[b];
+        const xn = 0.4339499 * rl + 0.3762098 * gl + 0.1898403 * bl, yn = 0.2126729 * rl + 0.7151522 * gl + 0.0721750 * bl, zn = 0.0177566 * rl + 0.1094680 * gl + 0.8727755 * bl;
         const fx = xn > LAB_EPS ? Math.cbrt(xn) : (LAB_K * (xn > 0 ? xn : 0) + 16) * (1 / 116);
         const fy = yn > LAB_EPS ? Math.cbrt(yn) : (LAB_K * (yn > 0 ? yn : 0) + 16) * (1 / 116);
         const fz = zn > LAB_EPS ? Math.cbrt(zn) : (LAB_K * (zn > 0 ? zn : 0) + 16) * (1 / 116);
-        const dst = dRow + x;
-        const lv = 116 * fy - 16, av = 500 * (fx - fy), bv = 200 * (fy - fz);
-        L[dst] = lv; A[dst] = av; B[dst] = bv; valid[dst] = 1;
-        sL += lv; sA += av; sB += bv; cnt++;
-        const cb = 128 - 0.1687 * r - 0.3313 * g + 0.5 * b;
-        const cr = 128 + 0.5 * r - 0.4187 * g - 0.0813 * b;
+        const dst = dRow + x, lv = 116 * fy - 16, av = 500 * (fx - fy), bv = 200 * (fy - fz);
+        L[dst] = lv; A[dst] = av; B[dst] = bv; valid[dst] = 1; sL += lv; sA += av; sB += bv; cnt++;
+        const cb = 128 - 0.1687 * r - 0.3313 * g + 0.5 * b, cr = 128 + 0.5 * r - 0.4187 * g - 0.0813 * b;
         skin[dst] = cb >= 77 && cb <= 127 && cr >= 131 && cr <= 175 && r > g && g >= b * 0.75 ? 1.42 : 1.0;
       }
     }
-    if (cnt < 4) return null;
-    return { w, h, L, A, B, skin, valid, cnt, mL: sL / cnt, mA: sA / cnt, mB: sB / cnt };
+    return cnt < 4 ? null : { w, h, L, A, B, skin, valid, cnt, mL: sL / cnt, mA: sA / cnt, mB: sB / cnt };
   }
-
   function blur3x3(src, w, h, tmp, out) {
-    for (let y = 0; y < h; y++) {
-      const r = y * w;
-      for (let x = 0; x < w; x++) tmp[r + x] = (src[r + (x > 0 ? x - 1 : 0)] + src[r + x] * 2 + src[r + (x + 1 < w ? x + 1 : w - 1)]) * 0.25;
-    }
-    for (let y = 0; y < h; y++) {
-      const ym = (y > 0 ? y - 1 : 0) * w, yc = y * w, yp = (y + 1 < h ? y + 1 : h - 1) * w;
-      for (let x = 0; x < w; x++) out[yc + x] = (tmp[ym + x] + tmp[yc + x] * 2 + tmp[yp + x]) * 0.25;
-    }
+    for (let y = 0; y < h; y++) { const r = y * w; for (let x = 0; x < w; x++) tmp[r + x] = (src[r + (x > 0 ? x - 1 : 0)] + src[r + x] * 2 + src[r + (x + 1 < w ? x + 1 : w - 1)]) * 0.25; }
+    for (let y = 0; y < h; y++) { const ym = (y > 0 ? y - 1 : 0) * w, yc = y * w, yp = (y + 1 < h ? y + 1 : h - 1) * w; for (let x = 0; x < w; x++) out[yc + x] = (tmp[ym + x] + tmp[yc + x] * 2 + tmp[yp + x]) * 0.25; }
   }
-
-  // 2. 混合显著性构图避让引擎 (FT + smartcrop 启发式 + 闭式避让, <15ms)
   function analyzeSmartComposition(rgba, w, h, layoutMetrics) {
     const nowFn = typeof performance !== 'undefined' && typeof performance.now === 'function' ? () => performance.now() : () => Date.now();
     const t0 = nowFn();
@@ -467,32 +413,15 @@
     };
   }
 
-  // 3. 跨极性双轨压暗压力检测（仅出轻建议，绝不强翻宿主主题）
+  // Cross-polarity pressure detector
   function detectCrossPolarityPressure(dna, isDarkHost) {
-    const dark = Boolean(isDarkHost);
-    const d = dna && typeof dna === 'object' ? dna : {};
-    const mL = clamp(d.meanLuma, 0, 1, dark ? 0.14 : 0.78);
-    const p85 = clamp(d.p85Luma, 0, 1, mL), p15 = clamp(d.p15Luma, 0, 1, mL);
-    const topG = clamp(d.topRowGlare, 0, 1, mL);
-    let ratio, gap;
-    if (dark) {
-      const sig = mL * 0.52 + p85 * 0.36 + topG * 0.12;
-      gap = clamp(sig - 0.16, 0, 1, 0);
-      ratio = clamp((sig - 0.26) / 0.68, 0, 1, 0);
-    } else {
-      const sig = mL * 0.60 + p15 * 0.40;
-      gap = clamp(0.84 - sig, 0, 1, 0);
-      ratio = clamp((0.60 - sig) / 0.58, 0, 1, 0);
-    }
-    const r = r3(ratio), nudge = r > 0.35;
-    return {
-      shouldNudge: nudge, requiredDimRatio: r, recommendedPolarity: dark ? 'light' : 'dark',
-      toneContrastGap: r3(gap),
-      reason: nudge ? (dark ? 'bright-artwork-on-dark-host' : 'dark-artwork-on-light-host') : 'polarity-aligned',
-    };
+    const dark = Boolean(isDarkHost), d = dna && typeof dna === 'object' ? dna : {};
+    const mL = clamp(d.meanLuma, 0, 1, dark ? 0.14 : 0.78), p85 = clamp(d.p85Luma, 0, 1, mL), p15 = clamp(d.p15Luma, 0, 1, mL), topG = clamp(d.topRowGlare, 0, 1, mL);
+    const sig = dark ? (mL * 0.52 + p85 * 0.36 + topG * 0.12) : (mL * 0.60 + p15 * 0.40);
+    const gap = dark ? clamp(sig - 0.16, 0, 1, 0) : clamp(0.84 - sig, 0, 1, 0);
+    const r = r3(dark ? clamp((sig - 0.26) / 0.68, 0, 1, 0) : clamp((0.60 - sig) / 0.58, 0, 1, 0)), nudge = r > 0.35;
+    return { shouldNudge: nudge, requiredDimRatio: r, recommendedPolarity: dark ? 'light' : 'dark', toneContrastGap: r3(gap), reason: nudge ? (dark ? 'bright-artwork-on-dark-host' : 'dark-artwork-on-light-host') : 'polarity-aligned' };
   }
-
-  // 4. 4 重严苛门控前景景深夹层提取（Tier 2 自动彩蛋，防翻车零锯齿）
   function morph3x3(src, dst, w, h, erode) {
     for (let y = 0; y < h; y++) {
       const y0 = y > 0 ? y - 1 : 0, y1 = y + 1 < h ? y + 1 : h - 1;
@@ -501,10 +430,7 @@
         let acc = erode ? 1 : 0;
         for (let yy = y0; yy <= y1; yy++) {
           const row = yy * w;
-          for (let xx = x0; xx <= x1; xx++) {
-            const v = src[row + xx];
-            if (erode ? !v : v) { acc = erode ? 0 : 1; break; }
-          }
+          for (let xx = x0; xx <= x1; xx++) if (erode ? !src[row + xx] : src[row + xx]) { acc = erode ? 0 : 1; break; }
           if (erode ? !acc : acc) break;
         }
         dst[y * w + x] = acc;
@@ -647,8 +573,9 @@
   const exported = {
     APCA_VERSION: '0.0.98G-4g', DIRECTOR_MOOD_IDS, DIRECTOR_MOODS, computeApcaLc, solveApcaSafeReaderAlpha,
     srgbToOklch, oklchToSrgb, rgbToHex, computeSmartSubjectYield, solveSpatialZoneAlphas, analyzeSpatialLuminanceField,
-    estimateSpatialZonesFromDna, extractDualPaletteFromRgba, resolveDualPaletteTokens, analyzeSmartComposition,
-    detectCrossPolarityPressure, extractForegroundDepthMask, normalizeDirectorMood, resolveDirectorMoodProfile,
+    estimateSpatialZonesFromDna, extractDualPaletteFromRgba, resolveDualPaletteTokens, derivePrismSpectrumTokens,
+    classifyWallpaperPersona, analyzeSmartComposition, detectCrossPolarityPressure, extractForegroundDepthMask,
+    normalizeDirectorMood, resolveDirectorMoodProfile,
   };
 
   G.__agPrismWpOpticsVision = exported;

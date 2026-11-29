@@ -58,12 +58,14 @@
   const WALLPAPER_SURFACE_ATTR = 'data-ag-wp-surface';
   const WALLPAPER_DOCK_OPEN_ATTR = 'data-ag-dock-open';
   const WALLPAPER_ADAPTIVE_TINT_ATTR = 'data-ag-wp-adaptive-tint';
+  const WALLPAPER_TINT_ATTR = 'data-ag-wp-tint';
+  const WALLPAPER_PERSONA_ATTR = 'data-ag-wp-persona';
   const WALLPAPER_MONO_ATTR = 'data-ag-wp-mono';
   const WALLPAPER_REFRACT_ATTR = 'data-ag-wp-refract';
   const WALLPAPER_ADMIRE_ATTR = 'data-ag-wp-admire';
   const SURFACE_HTML_ATTRS = Array.isArray(surfacesMod && surfacesMod.SURFACE_HTML_ATTRS)
     ? surfacesMod.SURFACE_HTML_ATTRS.slice()
-    : [WALLPAPER_DOCK_OPEN_ATTR, WALLPAPER_ADAPTIVE_TINT_ATTR, WALLPAPER_MONO_ATTR, WALLPAPER_REFRACT_ATTR, WALLPAPER_ADMIRE_ATTR];
+    : [WALLPAPER_DOCK_OPEN_ATTR, WALLPAPER_ADAPTIVE_TINT_ATTR, WALLPAPER_TINT_ATTR, WALLPAPER_PERSONA_ATTR, WALLPAPER_MONO_ATTR, WALLPAPER_REFRACT_ATTR, WALLPAPER_ADMIRE_ATTR];
 
   const HTML_ATTRS = [
     WALLPAPER_HTML_ATTR,
@@ -316,6 +318,18 @@
     '--ag-wp-glass-aux-a',
     '--ag-wp-glass-input-a',
     '--ag-wp-dim-alpha',
+    '--ag-wp-prism-0',
+    '--ag-wp-prism-1',
+    '--ag-wp-prism-2',
+    '--ag-wp-prism-3',
+    '--ag-wp-prism-0-rgb',
+    '--ag-wp-prism-1-rgb',
+    '--ag-wp-prism-2-rgb',
+    '--ag-wp-prism-3-rgb',
+    '--ag-wp-titlebar-overlay-bg',
+    '--ag-wp-titlebar-overlay-rgb',
+    '--ag-wp-titlebar-overlay-fg',
+    '--ag-wp-washi-rgb',
   ];
 
   const exported = {
@@ -355,6 +369,8 @@
     WALLPAPER_SURFACE_ATTR,
     WALLPAPER_DOCK_OPEN_ATTR,
     WALLPAPER_ADAPTIVE_TINT_ATTR,
+    WALLPAPER_TINT_ATTR,
+    WALLPAPER_PERSONA_ATTR,
     WALLPAPER_MONO_ATTR,
     WALLPAPER_REFRACT_ATTR,
     WALLPAPER_ADMIRE_ATTR,

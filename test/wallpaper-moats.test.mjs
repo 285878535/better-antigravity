@@ -697,3 +697,153 @@ test('moat-5-hold-to-admire: Alt+Shift+V and double-click blank toggle data-ag-w
   assert.equal(env.getActiveObservers(), 0, 'destroy() must disconnect all observers');
   assert.equal(env.getListenerCount(), 0, 'destroy() must remove all listeners');
 });
+
+// ── g) Wave F 线 2：和纸浮岛、4 色珍珠棱镜光谱、气质导演、右上角羽化与 0 残留 ────
+test('wave-f-line2: prism 4-color spectrum, persona director, washi floating islands, titlebar air-feather & zero residue', () => {
+  const vision = require(path.join(WP_DIR, 'optics-vision.js'));
+  const { STAGE_CSS_RULES } = require(path.join(WP_DIR, 'optics-css-stages.js'));
+  const { SURFACE_CSS_RULES } = require(path.join(WP_DIR, 'optics-css-surfaces.js'));
+  const { WALLPAPER_CSS, HTML_ATTRS, CSS_VARS } = require(path.join(WP_DIR, 'optics-css.js'));
+
+  // 1) derivePrismSpectrumTokens (chromatic dark/light + monochrome Leica silver) & classifyWallpaperPersona
+  const sw = [
+    { rgb: [240, 82, 138], hex: '#f0528a' },
+    { rgb: [66, 152, 245], hex: '#4298f5' },
+    { rgb: [245, 178, 66], hex: '#f5b242' },
+    { rgb: [72, 202, 158], hex: '#48ca9e' },
+  ];
+  const spDark = vision.derivePrismSpectrumTokens(sw, [240, 82, 138], false, false);
+  const spLight = vision.derivePrismSpectrumTokens(sw, [240, 82, 138], true, false);
+  const spMonoDark = vision.derivePrismSpectrumTokens(sw, [160, 160, 160], false, true);
+  const spMonoLight = vision.derivePrismSpectrumTokens(sw, [160, 160, 160], true, true);
+  for (const key of ['sp0', 'sp1', 'sp2', 'sp3']) {
+    for (const sp of [spDark, spLight, spMonoDark, spMonoLight]) {
+      assert.match(sp[key].hex, /^#[0-9a-f]{6}$/i);
+      assert.match(sp[key].tuple, /^\d+,\d+,\d+$/);
+      assert.equal(sp[key].rgb.length, 3);
+    }
+    const okL = vision.srgbToOklch(spLight[key].rgb);
+    assert.ok(okL.C <= 0.155 && okL.L >= 0.40 && okL.L <= 0.60, `Light prism ${key} must be safely clamped (L=${okL.L}, C=${okL.C})`);
+    const dSpread = Math.max(...spMonoDark[key].rgb) - Math.min(...spMonoDark[key].rgb);
+    const lSpread = Math.max(...spMonoLight[key].rgb) - Math.min(...spMonoLight[key].rgb);
+    assert.ok(dSpread <= 18 && lSpread <= 18, `Mono prism ${key} must stay Leica silver-gray`);
+  }
+  assert.equal(vision.classifyWallpaperPersona({ meanChroma: 0.01 }, false, true), 'mono');
+  assert.equal(vision.classifyWallpaperPersona({ meanChroma: 0.01 }, true, true), 'mono');
+  assert.equal(vision.classifyWallpaperPersona({ meanChroma: 0.10 }, true, false), 'washi');
+  assert.equal(vision.classifyWallpaperPersona({ meanChroma: 0.10 }, false, false), 'darkroom');
+
+  // 2) HTML_ATTRS & CSS_VARS contract completeness
+  for (const attr of ['data-ag-wp-tint', 'data-ag-wp-persona']) {
+    assert.equal(HTML_ATTRS.includes(attr), true, `HTML_ATTRS must include ${attr}`);
+  }
+  for (const v of [
+    '--ag-wp-prism-0', '--ag-wp-prism-1', '--ag-wp-prism-2', '--ag-wp-prism-3',
+    '--ag-wp-prism-0-rgb', '--ag-wp-prism-1-rgb', '--ag-wp-prism-2-rgb', '--ag-wp-prism-3-rgb',
+    '--ag-wp-titlebar-overlay-bg', '--ag-wp-titlebar-overlay-rgb', '--ag-wp-titlebar-overlay-fg', '--ag-wp-washi-rgb',
+  ]) {
+    assert.equal(CSS_VARS.includes(v), true, `CSS_VARS must include ${v}`);
+  }
+
+  // 3) CSS rules: topbar 120px air-feather, light washi floating islands, 4-color prism token overrides & strict hygiene
+  const stageCss = STAGE_CSS_RULES.join('\n');
+  const surfCss = SURFACE_CSS_RULES.join('\n');
+  assertCssHygiene(stageCss, 'STAGE_CSS_RULES');
+  assertCssHygiene(surfCss, 'SURFACE_CSS_RULES');
+  assert.equal(WALLPAPER_CSS.includes('text-shadow:0 1px 2px rgba(255,255,255,0.78)'), true);
+  assert.equal(WALLPAPER_CSS.includes('calc(100% - 220px)'), false);
+  assert.equal(WALLPAPER_CSS.includes('calc(100% - 130px)'), false);
+  for (const tok of [
+    'calc(100% - 260px)',
+    'calc(100% - 145px)',
+    'calc(100% - 137px)',
+    '--ag-wp-titlebar-overlay-rgb',
+    '--ag-wp-titlebar-overlay-bg',
+  ]) {
+    assert.equal(stageCss.includes(tok), true, `STAGE_CSS_RULES must include topbar air-feather token ${tok}`);
+  }
+  for (const tok of [
+    '--ag-prism-cobalt:', '--ag-prism-iris:', '--ag-prism-coral:', '--ag-prism-amber:',
+    '--_ps:', '--_x4:', '--_sb:', '--_rr:', '--_rb:',
+    '.agy-user-bubble-frame',
+    '[data-testid="user-message-bubble"]', '.agy-user-bubble',
+    '[data-testid="planner-response-text"]',
+    '[data-testid="thinking-collapsible-trigger"]',
+    '[data-testid="worked-for-collapsible"]',
+    '[data-testid="tool-group-collapsible"]',
+    '[data-testid="thinking-collapsible-trigger"][aria-expanded="true"]+div',
+    '[data-testid="tool-group-collapsible"][aria-expanded="true"]+div',
+    '[data-step-index]>div.min-w-0.grow>div.rounded-xl.border',
+    '[data-testid="artifact-card"]', '[data-testid="bubble-artifact-card"]', '.artifact-card',
+    '[data-testid="running-items-panel"]', '[data-testid="step-plan-card"]', '[data-testid="step-plan"]',
+    '[data-testid="system-message-row"]', '[data-testid="turn-cards-container"]>div', '[data-testid="agent-status-done"]',
+    '--ag-wp-washi-rgb',
+  ]) {
+    assert.equal(surfCss.includes(tok), true, `SURFACE_CSS_RULES must include ${tok}`);
+  }
+  // Never paint overview-panel-host (only 1 protection rule), conversation-view, agent-response, or turn-content
+  assert.equal(SURFACE_CSS_RULES.filter((r) => r.includes('[data-testid="overview-panel-host"]')).length, 1);
+  for (const forbidden of ['[data-testid="conversation-view"]', '[data-testid="agent-response"]', '[data-turn-content]']) {
+    assert.equal(surfCss.includes(forbidden), false, `SURFACE_CSS_RULES must never paint ${forbidden}`);
+  }
+  for (const rule of SURFACE_CSS_RULES) {
+    if (rule.startsWith('@keyframes') || rule.startsWith('@media')) continue;
+    assert.ok(rule.startsWith('html[data-ag-prism-wallpaper="on"]'));
+    const selPart = rule.split('{')[0].replace(/\[[^\]]*\]/g, '');
+    assert.equal(/\*/.test(selPart), false, `0 bare * selector in ${selPart}`);
+  }
+
+  // 4) Runtime emission of prism/overlay/washi vars, data-ag-wp-tint & persona, CustomEvent dispatch, and 0-residue teardown
+  const events = [];
+  const env = createMoatSandbox({
+    framePainter: (x, y, w, h) => (x >= w * 0.78 && y < h * 0.12 ? [242, 232, 218, 255] : [220, 74, 148, 255]),
+  });
+  env.loadFullL1();
+  env.sandbox.addEventListener('ag-prism-wp-vars-updated', (ev) => events.push(ev.detail));
+  env.html.setAttribute('data-ag-cs-theme', 'dark');
+
+  const client = env.sandbox.__agPrismWallpaperFactory({ window: env.sandbox, document: env.doc });
+  client.applyConfig({
+    enabled: true, schemaVersion: 2, adaptiveTint: true,
+    slots: {
+      dark: { source: { kind: 'local', path: 'C:/art/prism.png', assetId: 'prism-1' }, mediaUrl: 'http://127.0.0.1:45555/wp/prism/1', mediaType: 'image' },
+      light: { source: { kind: 'local', path: 'C:/art/prism-l.png', assetId: 'prism-2' }, mediaUrl: 'http://127.0.0.1:45555/wp/prism/2', mediaType: 'image' },
+    },
+  });
+  env.doc.querySelector('#ag-prism-wallpaper-root img.ag-prism-wp-media').dispatchEvent({ type: 'load' });
+  assert.equal(env.html.getAttribute('data-ag-wp-tint'), '1');
+  assert.equal(env.html.getAttribute('data-ag-wp-persona'), 'darkroom');
+  for (let i = 0; i < 4; i++) {
+    assert.match(env.html.style.getPropertyValue(`--ag-wp-prism-${i}`), /^#[0-9a-f]{6}$/i);
+    assert.match(env.html.style.getPropertyValue(`--ag-wp-prism-${i}-rgb`), /^\d+,\d+,\d+$/);
+  }
+  assert.match(env.html.style.getPropertyValue('--ag-wp-titlebar-overlay-bg'), /^#[0-9a-f]{6}$/i);
+  assert.match(env.html.style.getPropertyValue('--ag-wp-titlebar-overlay-rgb'), /^\d+,\d+,\d+$/);
+  assert.ok(['#FAFAFA', '#18181B'].includes(env.html.style.getPropertyValue('--ag-wp-titlebar-overlay-fg')));
+  assert.match(env.html.style.getPropertyValue('--ag-wp-washi-rgb'), /^\d+,\d+,\d+$/);
+  assert.ok(events.length >= 1, 'Must dispatch ag-prism-wp-vars-updated event');
+  const lastDark = events[events.length - 1];
+  assert.equal(lastDark.tint, '1');
+  assert.equal(lastDark.persona, 'darkroom');
+  assert.match(lastDark.overlayBg, /^#[0-9a-f]{6}$/i);
+  assert.ok(['#FAFAFA', '#18181B'].includes(lastDark.overlayFg));
+
+  // Switch to light host -> persona becomes washi & washi-rgb keeps C <= 0.025
+  env.html.setAttribute('data-ag-cs-theme', 'light');
+  client.previewVisualVars({});
+  assert.equal(env.html.getAttribute('data-ag-wp-persona'), 'washi');
+  const wRgb = env.html.style.getPropertyValue('--ag-wp-washi-rgb').split(',').map(Number);
+  assert.ok(vision.srgbToOklch(wRgb).C <= 0.025, `Washi surface chroma must stay <= 0.025 (got ${vision.srgbToOklch(wRgb).C})`);
+
+  // adaptiveTint=false -> data-ag-wp-tint="0"
+  client.applyConfig({ enabled: true, schemaVersion: 2, adaptiveTint: false, slots: { light: { source: { kind: 'builtin', builtinId: 'daylight-blinds' } } } });
+  assert.equal(env.html.getAttribute('data-ag-wp-tint'), '0');
+
+  // destroy() -> 0 residue across all new vars & attrs
+  client.destroy();
+  assert.equal(env.html.getAttribute('data-ag-wp-tint'), null);
+  assert.equal(env.html.getAttribute('data-ag-wp-persona'), null);
+  for (const k of ['--ag-wp-prism-0', '--ag-wp-prism-3-rgb', '--ag-wp-titlebar-overlay-bg', '--ag-wp-titlebar-overlay-fg', '--ag-wp-washi-rgb']) {
+    assert.equal(env.html.style.getPropertyValue(k), '', `destroy() must clear ${k}`);
+  }
+});

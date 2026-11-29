@@ -176,6 +176,12 @@
     const archetype = isLight ? 'minimal-editorial' : 'dark-neon';
     const baseRgb = (pal.swatches[0] && pal.swatches[0].rgb) || [91, 137, 214];
     const edgeRgb = baseRgb.slice();
+    const trBase = isLight ? [242, 245, 249] : [16, 19, 27];
+    const topRightRgb = [
+      Math.round(trBase[0] * 0.85 + edgeRgb[0] * 0.15),
+      Math.round(trBase[1] * 0.85 + edgeRgb[1] * 0.15),
+      Math.round(trBase[2] * 0.85 + edgeRgb[2] * 0.15),
+    ];
     const warmth = Number(((edgeRgb[0] - edgeRgb[2]) / 255).toFixed(3));
     const focal = { fx: 0.5, fy: 0.42 };
     const smartComposition = buildDefaultSmartComposition(focal);
@@ -205,6 +211,7 @@
         bottom: edgeRgb.slice(),
         left: edgeRgb.slice(),
       },
+      topRightRgb,
       focal,
       smartComposition,
       polarityPressure,
@@ -311,6 +318,7 @@
     let rightR = 0, rightG = 0, rightB = 0, rightN = 0;
     let botR = 0, botG = 0, botB = 0, botN = 0;
     let leftR = 0, leftG = 0, leftB = 0, leftN = 0;
+    let trR = 0, trG = 0, trB = 0, trN = 0;
 
     // 13 hue bins (-1 neutral + 0..11 chromatic) x 3 lightness bins = 39 flat slots (0 GC allocations)
     const bkR = new Float64Array(39);
@@ -330,6 +338,8 @@
     const botBand = Math.max(0, effH - topBand);
     const sideBand = Math.max(1, Math.ceil(effW * 0.14));
     const rightBand = Math.max(0, effW - sideBand);
+    const trStartX = Math.min(effW - 1, Math.floor(effW * 0.78));
+    const trEndY = Math.max(1, Math.ceil(effH * 0.12));
     const RAD_TO_DEG = 180 / Math.PI;
 
     for (let y = 0; y < effH; y++) {
@@ -338,6 +348,7 @@
       const rowOff = y * effW;
       const inTop = y < topBand;
       const inBot = y >= botBand;
+      const inTrY = y < trEndY;
       for (let x = 0; x < effW; x++) {
         const i = rowOff + x;
         const off = i * 4;
@@ -392,6 +403,7 @@
         if (inBot) { botR += r; botG += g; botB += b; botN += 1; }
         if (x < sideBand) { leftR += r; leftG += g; leftB += b; leftN += 1; }
         if (x >= rightBand) { rightR += r; rightG += g; rightB += b; rightN += 1; }
+        if (inTrY && x >= trStartX) { trR += r; trG += g; trB += b; trN += 1; }
 
         const hBin = okC < 0.028 ? 0 : Math.min(11, (okH / 30) | 0) + 1;
         const lBin = okL < 0.333 ? 0 : (okL < 0.666 ? 1 : 2);
@@ -457,6 +469,9 @@
       bottom: edgeTemp.bottom.rgb.slice(),
       left: edgeTemp.left.rgb.slice(),
     };
+    const topRightRgb = trN > 0
+      ? [Math.round(trR / trN), Math.round(trG / trN), Math.round(trB / trN)]
+      : edgeTemp.top.rgb.slice();
 
     // Upper-mid weighted character/foreground saliency (fx, fy) + edge density
     let sumW = 0;
@@ -622,6 +637,7 @@
       colGlare,
       edgeTemp,
       edgeColors,
+      topRightRgb,
       focal,
       smartComposition,
       polarityPressure,

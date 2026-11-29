@@ -10,15 +10,20 @@
   const BODY_NO_HOLE = '>body:not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"])';
   const NO_HOLE = ':not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"])';
   const WP_NO_PEEK = `${WP_ON}:not([data-ag-prism-wp-peek="1"])${BODY_NO_HOLE}`;
-  const WP_TINT_SCOPE = `${WP_ON}[data-ag-wp-adaptive-tint="1"]:not([data-ag-prism-wp-peek="1"])`;
-  const WP_TINT_L_SCOPE = `${WP_ON}[data-ag-wp-adaptive-tint="1"][data-ag-cs-theme="light"]:not([data-ag-prism-wp-peek="1"])`;
+  const WP_TINT_SCOPE = `${WP_ON}:is([data-ag-wp-adaptive-tint="1"],[data-ag-wp-tint="1"]):not([data-ag-prism-wp-peek="1"])`;
+  const WP_TINT_L_SCOPE = `${WP_ON}:is([data-ag-wp-adaptive-tint="1"],[data-ag-wp-tint="1"])[data-ag-cs-theme="light"]:not([data-ag-prism-wp-peek="1"])`;
   const WP_TINT = `${WP_TINT_SCOPE}${BODY_NO_HOLE}`;
   const WP_TINT_L = `${WP_TINT_L_SCOPE}${BODY_NO_HOLE}`;
-  const WP_MONO = `${WP_ON}[data-ag-wp-adaptive-tint="1"][data-ag-wp-mono="1"]:not([data-ag-prism-wp-peek="1"])${BODY_NO_HOLE}`;
+  const WP_WASHI = `${WP_ON}:is([data-ag-cs-theme="light"],[data-ag-wp-persona="washi"]):not([data-ag-prism-wp-peek="1"]):not([data-ag-wp-admire="1"])${BODY_NO_HOLE}`;
+  const WP_WASHI_VEIL = `${WP_ON}[data-ag-cs-theme="light"][data-ag-prism-wp-paper-veil="1"]:not([data-ag-prism-wp-peek="1"]):not([data-ag-wp-admire="1"])${BODY_NO_HOLE}`;
+  const WP_WASHI_ECO = `${WP_ON}:is([data-ag-cs-theme="light"],[data-ag-wp-persona="washi"]):is([data-ag-cs-perf-mode="performance"],[data-ag-cs-motion="off"]):not([data-ag-prism-wp-peek="1"])${BODY_NO_HOLE}`;
+  const WP_DARKROOM = `${WP_ON}[data-ag-wp-persona="darkroom"]:not([data-ag-prism-wp-peek="1"])${BODY_NO_HOLE}`;
+  const WP_MONO = `${WP_ON}:is([data-ag-wp-adaptive-tint="1"],[data-ag-wp-tint="1"])[data-ag-wp-mono="1"]:not([data-ag-prism-wp-peek="1"])${BODY_NO_HOLE}`;
+  const WP_PERSONA_MONO = `${WP_ON}[data-ag-wp-persona="mono"]:not([data-ag-prism-wp-peek="1"])${BODY_NO_HOLE}`;
   const WP_REFRACT = `${WP_ON}[data-ag-wp-refract="1"]:not([data-ag-cs-motion="off"]):not([data-ag-prism-wp-peek="1"])${BODY_NO_HOLE}`;
   const WP_ADMIRE = `${WP_ON}[data-ag-wp-admire="1"]`;
-  const WP_ECO = `${WP_ON}[data-ag-wp-adaptive-tint="1"]:is([data-ag-cs-perf-mode="performance"],[data-ag-cs-motion="off"])${BODY_NO_HOLE}`;
-  const WP_ECO_L = `${WP_ON}[data-ag-wp-adaptive-tint="1"][data-ag-cs-theme="light"]:is([data-ag-cs-perf-mode="performance"],[data-ag-cs-motion="off"])${BODY_NO_HOLE}`;
+  const WP_ECO = `${WP_ON}:is([data-ag-wp-adaptive-tint="1"],[data-ag-wp-tint="1"]):is([data-ag-cs-perf-mode="performance"],[data-ag-cs-motion="off"])${BODY_NO_HOLE}`;
+  const WP_ECO_L = `${WP_ON}:is([data-ag-wp-adaptive-tint="1"],[data-ag-wp-tint="1"])[data-ag-cs-theme="light"]:is([data-ag-cs-perf-mode="performance"],[data-ag-cs-motion="off"])${BODY_NO_HOLE}`;
 
   const V_RGB = 'var(--ag-wp-vibrant-rgb,154,161,173)';
   const V_HEX = 'var(--ag-wp-vibrant-hex,#9aa1ad)';
@@ -26,6 +31,18 @@
   const S_RGB = 'var(--ag-wp-surface-tint-rgb,24,27,34)';
   const S_PAPER = 'var(--ag-wp-surface-paper-bg,rgba(248,249,251,0.64))';
   const S_BD = 'var(--ag-wp-surface-border,rgba(255,255,255,0.12))';
+  const P0 = 'var(--ag-wp-prism-0,var(--ag-wp-vibrant-hex,#9aa1ad))';
+  const P1 = 'var(--ag-wp-prism-1,var(--ag-wp-vibrant-hex,#9aa1ad))';
+  const P2 = 'var(--ag-wp-prism-2,var(--ag-wp-vibrant-hex,#9aa1ad))';
+  const P3 = 'var(--ag-wp-prism-3,var(--ag-wp-vibrant-hex,#9aa1ad))';
+  const P0_RGB = 'var(--ag-wp-prism-0-rgb,var(--ag-wp-vibrant-rgb,154,161,173))';
+  const P1_RGB = 'var(--ag-wp-prism-1-rgb,var(--ag-wp-vibrant-rgb,154,161,173))';
+  const W_RGB = 'var(--ag-wp-washi-rgb,253,251,247)';
+  const WASHI_BLUR = 'backdrop-filter:blur(18px) saturate(122%) !important;-webkit-backdrop-filter:blur(18px) saturate(122%) !important;';
+  const WASHI_MAIN = ':is([data-testid="user-message-bubble"],.agy-user-bubble,[data-testid="planner-response-text"],[data-step-index]>div.min-w-0.grow>div.rounded-xl.border,[data-testid="artifact-card"],[data-testid="bubble-artifact-card"],.artifact-card,[data-testid="running-items-panel"],[data-testid="step-plan-card"],[data-testid="step-plan"],[data-testid="system-message-row"],[data-testid="turn-cards-container"]>div,[data-testid="agent-status-done"])';
+  const WASHI_COLLAPSE = ':is([data-testid="thinking-collapsible-trigger"],[data-testid="worked-for-collapsible"],[data-testid="tool-group-collapsible"])';
+  const WASHI_EXPAND = ':is([data-testid="thinking-collapsible-trigger"][aria-expanded="true"]+div,[data-testid="tool-group-collapsible"][aria-expanded="true"]+div)';
+  const WASHI_TXT = ':is(p,span,div,li,a,strong,em,blockquote,h1,h2,h3,h4,td,th,button,label)';
   const T_SMOOTH = '350ms cubic-bezier(0.22,1,0.36,1)';
   const BLUR_D = 'backdrop-filter:blur(var(--ag-wp-glass-blur,14px)) saturate(132%) !important;-webkit-backdrop-filter:blur(var(--ag-wp-glass-blur,14px)) saturate(132%) !important;';
   const BLUR_L = 'backdrop-filter:blur(var(--ag-wp-glass-blur,14px)) saturate(126%) !important;-webkit-backdrop-filter:blur(var(--ag-wp-glass-blur,14px)) saturate(126%) !important;';
@@ -49,6 +66,8 @@
   const SURFACE_HTML_ATTRS = Object.freeze([
     'data-ag-dock-open',
     'data-ag-wp-adaptive-tint',
+    'data-ag-wp-tint',
+    'data-ag-wp-persona',
     'data-ag-wp-mono',
     'data-ag-wp-refract',
     'data-ag-wp-admire',
@@ -67,9 +86,9 @@
     // Protection guard: [data-testid="overview-panel-host"] is a full-workspace container, NEVER paint or blur it
     `${WP_NO_PEEK} [data-testid="overview-panel-host"]${NO_HOLE}{background:transparent !important;background-color:transparent !important;background-image:none !important;${BLUR_NONE}border:none !important;box-shadow:none !important;}`,
 
-    // Adaptive CSS var resonance on html & body (overrides style.css sidebar beam, running wash & 300Hz GPU spinner tokens)
-    `${WP_TINT_SCOPE},${WP_TINT_SCOPE}${BODY_NO_HOLE}{--_sb:linear-gradient(180deg,rgba(${V_RGB},0.96),${V_HEX}) !important;--_sg:0 0 9px rgba(${V_RGB},0.68),0 0 3px rgba(255,255,255,0.34) !important;--_rb:linear-gradient(180deg,rgba(255,255,255,0.92),${V_HEX} 45%,rgba(${V_RGB},0.72)) !important;--ag-cs-run-wash:linear-gradient(90deg,rgba(${V_RGB},0.16),rgba(${V_RGB},0.05) 55%,transparent) !important;--_rr:conic-gradient(rgba(${V_RGB},0.28),${V_HEX} 150deg,rgba(255,255,255,0.88) 260deg,rgba(${V_RGB},0.82) 325deg,rgba(${V_RGB},0.28)) !important;--ag-cs-run-core:rgba(${S_RGB},0.92) !important;--ag-cs-run-star:${V_HEX} !important;--_rs:0 0 6px rgba(${V_RGB},0.78) !important;--_ro:0 0 8px rgba(${V_RGB},0.36) !important;}`,
-    `${WP_TINT_L_SCOPE},${WP_TINT_L_SCOPE}${BODY_NO_HOLE}{--_sb:linear-gradient(180deg,${V_HEX},rgba(${V_RGB},0.82)) !important;--_sg:0 0 8px rgba(${V_RGB},0.48) !important;--_rb:linear-gradient(180deg,${V_HEX},rgba(${V_RGB},0.65) 55%,rgba(${V_RGB},0.92)) !important;--ag-cs-run-wash:linear-gradient(90deg,rgba(${V_RGB},0.14),rgba(${V_RGB},0.04) 55%,transparent) !important;--_rr:conic-gradient(rgba(${V_RGB},0.26),${V_HEX} 145deg,rgba(${V_RGB},0.52) 250deg,${V_HEX} 325deg,rgba(${V_RGB},0.26)) !important;--ag-cs-run-core:rgba(${S_RGB},0.94) !important;--ag-cs-run-star:${V_HEX} !important;--_rs:0 0 6px rgba(${V_RGB},0.62) !important;--_ro:0 1px 3px rgba(15,23,42,0.12),0 0 8px rgba(${V_RGB},0.28) !important;}`,
+    // Adaptive 4-color pearlescent prism spectrum & style.css token resonance on html & body (zero residue when wallpaper off)
+    `${WP_TINT_SCOPE},${WP_TINT_SCOPE}${BODY_NO_HOLE}{--ag-prism-cobalt:${P0} !important;--ag-prism-iris:${P1} !important;--ag-prism-coral:${P2} !important;--ag-prism-amber:${P3} !important;--_ps:#FFFFFFE8,${P0} 24%,${P1} 50%,${P2} 75%,${P3} 92%,transparent !important;--_x4:conic-gradient(${P0},${P1} 95deg,${P2} 185deg,${P3} 275deg,${P0}) !important;--_sb:linear-gradient(180deg,${P0},${P1} 58%,${P2}) !important;--_sg:0 0 9px rgba(${P0_RGB},0.68),0 0 3px rgba(255,255,255,0.34) !important;--_rb:linear-gradient(180deg,${P3},${P2} 28%,${P1} 64%,${P0}) !important;--ag-cs-run-wash:linear-gradient(90deg,rgba(${P0_RGB},0.16),rgba(${P1_RGB},0.06) 55%,transparent) !important;--_rr:conic-gradient(rgba(${P0_RGB},0.30),${P0} 112deg,${P1} 204deg,${P2} 276deg,${P3} 330deg,rgba(${P0_RGB},0.30)) !important;--ag-cs-run-core:rgba(${S_RGB},0.92) !important;--ag-cs-run-star:${P0} !important;--_rs:0 0 6px rgba(${P0_RGB},0.78) !important;--_ro:0 0 8px rgba(${P0_RGB},0.36) !important;}`,
+    `${WP_TINT_L_SCOPE},${WP_TINT_L_SCOPE}${BODY_NO_HOLE}{--ag-prism-cobalt:${P0} !important;--ag-prism-iris:${P1} !important;--ag-prism-coral:${P2} !important;--ag-prism-amber:${P3} !important;--_ps:${P0},${P1} 32%,${P2} 65%,${P3} 89%,transparent !important;--_x4:conic-gradient(${P0},${P1} 95deg,${P2} 185deg,${P3} 275deg,${P0}) !important;--_sb:linear-gradient(180deg,${P0},${P1} 58%,${P2}) !important;--_sg:0 0 8px rgba(${P0_RGB},0.48) !important;--_rb:linear-gradient(180deg,${P3},${P2} 28%,${P1} 64%,${P0}) !important;--ag-cs-run-wash:linear-gradient(90deg,rgba(${P0_RGB},0.14),rgba(${P1_RGB},0.05) 55%,transparent) !important;--_rr:conic-gradient(rgba(${P0_RGB},0.28),${P0} 110deg,${P1} 202deg,${P2} 278deg,${P3} 330deg,rgba(${P0_RGB},0.28)) !important;--ag-cs-run-core:rgba(${S_RGB},0.94) !important;--ag-cs-run-star:${P0} !important;--_rs:0 0 6px rgba(${P0_RGB},0.62) !important;--_ro:0 1px 3px rgba(15,23,42,0.12),0 0 8px rgba(${P0_RGB},0.28) !important;}`,
 
     // Moat 3 - Surface 1 (Left Sidebar): Active pill + pseudo-element beam override (zero duplicate inset stripe) + running rows & 300Hz GPU spinners
     `${WP_TINT} :is([data-testid="conversation-row-sidebar"],.agy-sidebar-row)[data-selected="true"]${NO_HOLE}{background-color:rgba(${V_RGB},0.16) !important;background-image:radial-gradient(58% 130% at 0% 50%,rgba(${V_RGB},0.18),transparent 68%) !important;border-color:rgba(${V_RGB},0.34) !important;box-shadow:inset 0 1px 0 0 rgba(255,255,255,0.12),0 0 14px -6px rgba(${V_RGB},0.42) !important;transition:background-color ${T_SMOOTH},border-color ${T_SMOOTH},box-shadow ${T_SMOOTH} !important;}`,
@@ -132,8 +151,22 @@
     `${WP_TINT} ::-webkit-scrollbar-thumb{background-color:rgba(${V_RGB},0.28) !important;}`,
     `${WP_TINT} ::-webkit-scrollbar-thumb:hover{background-color:rgba(${V_RGB},0.56) !important;}`,
 
-    // Monochrome Leica silver refinement (zero default blue fallback, zero duplicate inset stripe)
-    `${WP_MONO} :is([data-testid="conversation-row-sidebar"],.agy-sidebar-row)[data-selected="true"]${NO_HOLE}{border-color:rgba(212,216,224,0.34) !important;box-shadow:inset 0 1px 0 0 rgba(255,255,255,0.14),0 0 12px -6px rgba(212,216,224,0.32) !important;}`,
+    // Monochrome Leica silver & persona differentiation (darkroom / washi / mono; zero residue when wallpaper off)
+    `${WP_MONO} :is([data-testid="conversation-row-sidebar"],.agy-sidebar-row)[data-selected="true"]${NO_HOLE},${WP_PERSONA_MONO} :is([data-testid="conversation-row-sidebar"],.agy-sidebar-row)[data-selected="true"]${NO_HOLE}{border-color:rgba(212,216,224,0.34) !important;box-shadow:inset 0 1px 0 0 rgba(255,255,255,0.14),0 0 12px -6px rgba(212,216,224,0.32) !important;}`,
+    `${WP_DARKROOM} .surface-composer-card${NO_HOLE}{border-color:rgba(${P0_RGB},0.26) !important;box-shadow:inset 0 1px 0 0 rgba(${P1_RGB},0.16),0 10px 28px -12px rgba(0,0,0,0.40) !important;}`,
+    `${WP_PERSONA_MONO} .surface-composer-card${NO_HOLE}{border-color:rgba(212,216,224,0.22) !important;}`,
+
+    // Wave F Light Washi Borrowed-Scenery Per-Message Floating Islands (zero whole-column painting, crystal clear between blocks)
+    `${WP_WASHI} .agy-user-bubble-frame${NO_HOLE}{background:transparent !important;background-color:transparent !important;background-image:none !important;border:none !important;box-shadow:none !important;}`,
+    `${WP_WASHI} ${WASHI_MAIN}${NO_HOLE}{background-color:rgba(${W_RGB},0.82) !important;background-image:none !important;${WASHI_BLUR}border-radius:14px !important;border-width:1px !important;border-style:solid !important;border-color:rgba(${P0_RGB},0.18) !important;box-shadow:inset 0 1px 0 0 rgba(255,255,255,0.88),0 2px 10px -4px rgba(15,23,42,0.08) !important;color:#181a1f !important;text-shadow:none !important;}`,
+    `${WP_WASHI} [data-testid="planner-response-text"]${NO_HOLE}{padding:12px 16px !important;margin:4px 0 !important;}`,
+    `${WP_WASHI} :is([data-testid="system-message-row"],[data-testid="agent-status-done"])${NO_HOLE}{padding:6px 12px !important;}`,
+    `${WP_WASHI} ${WASHI_COLLAPSE}${NO_HOLE}{background-color:rgba(${W_RGB},0.80) !important;background-image:none !important;${WASHI_BLUR}border-radius:10px !important;border-width:1px 1px 1px 2px !important;border-style:solid !important;border-color:rgba(${P0_RGB},0.18) !important;border-left-color:rgba(${P0_RGB},0.62) !important;box-shadow:inset 0 1px 0 0 rgba(255,255,255,0.88),0 2px 10px -4px rgba(15,23,42,0.08) !important;color:#181a1f !important;text-shadow:none !important;}`,
+    `${WP_WASHI} ${WASHI_EXPAND}${NO_HOLE}{background-color:rgba(${W_RGB},0.82) !important;background-image:none !important;${WASHI_BLUR}border-radius:12px !important;border-width:1px !important;border-style:solid !important;border-color:rgba(${P0_RGB},0.18) !important;box-shadow:inset 0 1px 0 0 rgba(255,255,255,0.88),0 2px 10px -4px rgba(15,23,42,0.08) !important;padding:10px 14px !important;margin-top:4px !important;color:#181a1f !important;text-shadow:none !important;}`,
+    `${WP_WASHI} :is(${WASHI_MAIN},${WASHI_COLLAPSE},${WASHI_EXPAND}) ${WASHI_TXT}{text-shadow:none !important;}`,
+    `${WP_WASHI_VEIL} :is(${WASHI_MAIN},${WASHI_COLLAPSE},${WASHI_EXPAND})${NO_HOLE}{background-color:rgba(${W_RGB},0.84) !important;}`,
+    `${WP_ON}[data-ag-cs-theme="light"][data-ag-wp-persona="mono"]:not([data-ag-prism-wp-peek="1"]):not([data-ag-wp-admire="1"])${BODY_NO_HOLE} :is(${WASHI_MAIN},${WASHI_COLLAPSE},${WASHI_EXPAND})${NO_HOLE}{border-color:rgba(74,80,92,0.18) !important;}`,
+    `${WP_WASHI_ECO} :is(${WASHI_MAIN},${WASHI_COLLAPSE},${WASHI_EXPAND})${NO_HOLE}{${BLUR_NONE}background-color:rgba(${W_RGB},0.92) !important;}`,
 
     // Moat 3 - Micro Ambient Refraction (420ms crystal sheen ONLY on focus/wallpaper switch; strictly 0 animation at rest)
     '@keyframes ag-prism-wp-refract-sweep{0%{opacity:0;transform:translate3d(-32%,0,0);}32%{opacity:0.92;}100%{opacity:0;transform:translate3d(38%,0,0);}}',
