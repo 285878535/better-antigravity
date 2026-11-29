@@ -348,7 +348,10 @@
       if (spec.fit !== undefined) fitContain = spec.fit === 'contain';
       if (spec.vibe !== undefined) vibe = String(spec.vibe || 'ambient');
       yieldShiftX = spec.yieldShiftX !== undefined ? cl(spec.yieldShiftX, -0.35, 0.35, 0) : readYieldShift();
-      if (isObj(spec.sceneBundle)) { hydrateBundle(normalizeSceneBundle(spec.sceneBundle, assetBaseUrl), tok); return { ok: true, layers: bundle?.layers?.length || 0 }; }
+      if (isObj(spec.sceneBundle)) {
+        try { hydrateBundle(normalizeSceneBundle(spec.sceneBundle, assetBaseUrl), tok); return { ok: true, layers: bundle?.layers?.length || 0 }; }
+        catch (e) { return { ok: false, fallback: notifyMissingAndFallback(tok, 'bundle-error', spec.sceneId || sceneKey) ? 'preview' : 'none', reason: String(e?.message || e || 'bundle-error') }; }
+      }
       const bUrl = String(spec.sceneBundleUrl || '').trim(), fFn = win?.fetch || (typeof fetch === 'function' ? fetch : null);
       if (!bUrl || !isSafeUrl(bUrl) || typeof fFn !== 'function') return { ok: false, reason: 'invalid-bundle-url' };
       try {

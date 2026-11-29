@@ -61,8 +61,8 @@ export function parseMdlBuffer(rawBuf, opts = {}) {
   }
   const vertexCount = vbBytes / MDL_VERTEX_STRIDE;
   const maxVertices = Math.min(MAX_MDL_VERTICES, posInt(opts.maxVertices, MAX_MDL_VERTICES));
-  if (vertexCount < 1 || vertexCount > maxVertices) {
-    return fail('MDL_VERTEX_LIMIT_EXCEEDED', `MDL vertexCount ${vertexCount} exceeds limit ${maxVertices}`);
+  if (vertexCount < 3 || vertexCount > maxVertices) {
+    return fail('MDL_VERTEX_LIMIT_EXCEEDED', `MDL vertexCount ${vertexCount} out of [3, ${maxVertices}]`);
   }
 
   const vbStart = vtxPos + 8;

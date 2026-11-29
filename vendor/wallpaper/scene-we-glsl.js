@@ -300,19 +300,24 @@ vec3 applyColorBlend(vec3 d,vec3 s,int m){
 
   function decodeMesh(raw) {
     if (!isObj(raw)) return null;
+    const MAX_V = 16384, MAX_I = 65536;
     let verts = null, indices = null;
     if (typeof raw.vb64 === 'string' && typeof raw.ib64 === 'string') {
+      if (raw.vb64.length > 350000 || raw.ib64.length > 175000) return null;
       const vb = b64ToU8(raw.vb64), ib = b64ToU8(raw.ib64);
-      if (!vb || !ib || vb.byteLength < 16 || vb.byteLength % 16 !== 0 || ib.byteLength < 6 || ib.byteLength % 6 !== 0) return null;
+      if (!vb || !ib || vb.byteLength < 48 || vb.byteLength % 16 !== 0 || ib.byteLength < 6 || ib.byteLength % 6 !== 0) return null;
       verts = new Float32Array(vb.buffer, vb.byteOffset, vb.byteLength >> 2);
       indices = new Uint16Array(ib.buffer, ib.byteOffset, ib.byteLength >> 1);
     } else if (Array.isArray(raw.v || raw.vertices) && Array.isArray(raw.i || raw.indices)) {
       const rv = raw.v || raw.vertices, ri = raw.i || raw.indices;
-      if (rv.length < 12 || rv.length % 4 !== 0 || ri.length < 3 || ri.length % 3 !== 0) return null;
+      if (rv.length < 12 || rv.length > MAX_V * 4 || rv.length % 4 !== 0 || ri.length < 3 || ri.length > MAX_I || ri.length % 3 !== 0) return null;
+      const vc0 = rv.length >> 2;
+      for (let i = 0; i < ri.length; i++) if (!Number.isInteger(ri[i]) || ri[i] < 0 || ri[i] >= vc0) return null;
       verts = new Float32Array(rv); indices = new Uint16Array(ri);
     } else return null;
     const vc = verts.length >> 2, ic = indices.length;
-    if (vc < 3 || ic < 3) return null;
+    if (vc < 3 || vc > MAX_V || ic < 3 || ic > MAX_I) return null;
+    for (let j = 0; j < verts.length; j++) if (!Number.isFinite(verts[j])) return null;
     for (let i = 0; i < ic; i++) if (indices[i] >= vc) return null;
     return { vc, ic, verts, indices };
   }
@@ -326,12 +331,18 @@ vec3 applyColorBlend(vec3 d,vec3 s,int m){
     const camOffset = [cl(camEye[0] || camCtr[0], -ow, ow, 0), cl(camEye[1] || camCtr[1], -oh, oh, 0)];
     const rawLayers = Array.isArray(b.layers) ? b.layers : (Array.isArray(b.objects) ? b.objects : []);
     const layers = [], unsup = Array.isArray(b.unsupportedEffects) ? b.unsupportedEffects.slice() : [];
+    let puppetFallback = Boolean(b.puppetFallback), fallbackReason = b.fallbackReason ? String(b.fallbackReason) : '';
     for (let i = 0; i < rawLayers.length; i++) {
       const l = rawLayers[i]; if (!isObj(l) || l.visible === false || l.kind === 'sound' || l.type === 'sound' || l.audio) continue;
       const layerKind = String(l.layerKind || (l.text ? 'text' : 'image')).toLowerCase();
       const srcPath = String(l.video || l.asset || l.image || l.texture || l.src || l.file || '').trim();
-      const mesh = decodeMesh(l.mesh);
-      if (!mesh && /\.mdl$/i.test(srcPath)) { unsup.push(`mdl:${l.name || i}`); continue; }
+      const hasMesh = l.mesh !== undefined && l.mesh !== null;
+      const mesh = hasMesh ? decodeMesh(l.mesh) : null;
+      if (!mesh && (hasMesh || /\.mdl$/i.test(srcPath))) {
+        unsup.push(`mdl:${l.name || i}`); puppetFallback = true;
+        if (!fallbackReason) fallbackReason = 'MDL_INVALID_MESH';
+        continue;
+      }
       const builtinTex = l.builtinTex || (srcPath.startsWith('__builtin:') ? srcPath.slice(10) : '');
       const url = builtinTex || layerKind === 'text' || layerKind === 'compose' || layerKind === 'fullscreen' ? '' : joinAssetUrl(assetBaseUrl, srcPath);
       if (!url && !builtinTex && layerKind !== 'text' && layerKind !== 'compose' && layerKind !== 'fullscreen') continue;
@@ -382,7 +393,7 @@ vec3 applyColorBlend(vec3 d,vec3 s,int m){
     return {
       ortho: { width: ow, height: oh }, camOffset, clearColor,
       camera: isObj(b.camera) ? b.camera : { eye: [camEye[0], camEye[1], 1], center: [camCtr[0], camCtr[1], 0], up: [0, 1, 0] },
-      puppetFallback: Boolean(b.puppetFallback), fallbackReason: b.fallbackReason ? String(b.fallbackReason) : '',
+      puppetFallback, fallbackReason,
       layers, particles: Array.isArray(b.particles) ? b.particles : [], unsupportedEffects: unsup,
     };
   }

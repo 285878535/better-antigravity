@@ -1302,6 +1302,7 @@ test('20. Wave G: parseMdlBuffer 80B 顶点步长、UV Y 翻转及未知版本/�
   }
   assert.equal(parseMdlBuffer(buildSyntheticMdl({ version: 'MDLV0099', vertices: verts, indices: idxs })).code, 'MDL_UNSUPPORTED_VERSION');
   assert.equal(parseMdlBuffer(buildSyntheticMdl({ vertices: verts, indices: [0, 1, 3] })).code, 'MDL_INDEX_OUT_OF_RANGE');
+  assert.equal(parseMdlBuffer(buildSyntheticMdl({ vertices: verts.slice(0, 2), indices: [0, 1, 0] })).code, 'MDL_VERTEX_LIMIT_EXCEEDED');
   assert.equal(parseMdlBuffer(buildSyntheticMdl({ vertices: verts, indices: idxs }), { maxVertices: 2 }).code, 'MDL_VERTEX_LIMIT_EXCEEDED');
   assert.equal(parseMdlBuffer(buildSyntheticMdl({ vertices: [[NaN, 0, 0, 0, 0], [1, 0, 0, 1, 0], [0, 1, 0, 0.5, 1]], indices: idxs })).code, 'MDL_NON_FINITE_VERTEX');
 });
@@ -1442,13 +1443,18 @@ test('22. Wave G: 原版公式校准、colorkey 注释映射、camOffset 护栏�
   assert.ok(stopAlphas.length > 0 && stopAlphas.every((a) => a <= 0.46), `无贴图 soft 粒子透明度应柔和至 <= 0.45，实测最大=${Math.max(...stopAlphas)}`);
   pSoft.destroy();
 
-  // 22E: scene-stage-webgl.js WebGL2 drawElements 网格绘制 + 释放 _vbo/_ibo + puppetFallback 预览兜底
+  // 22E: scene-stage-webgl.js WebGL2 drawElements 网格绘制 + VAO/EBO 状态隔离 + 释放 _vbo/_ibo + puppetFallback 预览兜底
   const glMesh = createMockWebgl2();
-  const elemCalls = [], delBufs = [], uLog = {};
-  glMesh.ELEMENT_ARRAY_BUFFER = 0x8893; glMesh.TRIANGLES = 4; glMesh.UNSIGNED_SHORT = 0x1403;
+  const elemCalls = [], arrDraws = [], delBufs = [], uLog = {}, glState = { vao: null, ab: null, eab: null };
+  const qVao = { id: 'quad-vao' };
+  glMesh.ARRAY_BUFFER = 0x8892; glMesh.ELEMENT_ARRAY_BUFFER = 0x8893; glMesh.TRIANGLES = 4; glMesh.TRIANGLE_STRIP = 5; glMesh.UNSIGNED_SHORT = 0x1403;
+  glMesh.createVertexArray = () => qVao;
+  glMesh.bindVertexArray = (v) => { glState.vao = v; };
+  glMesh.bindBuffer = (t, b) => { if (t === glMesh.ARRAY_BUFFER) glState.ab = b; else if (t === glMesh.ELEMENT_ARRAY_BUFFER) glState.eab = b; };
   glMesh.uniform1f = (l, v) => { if (l?.name) uLog[l.name] = v; };
   glMesh.deleteBuffer = (b) => { delBufs.push(b); };
-  glMesh.drawElements = (mode, count, type, off) => { elemCalls.push({ mode, count, type, off, meshMode: uLog.uMeshMode }); };
+  glMesh.drawArrays = (mode, first, count) => { arrDraws.push({ mode, first, count, vao: glState.vao, meshMode: uLog.uMeshMode }); };
+  glMesh.drawElements = (mode, count, type, off) => { elemCalls.push({ mode, count, type, off, vao: glState.vao, ab: glState.ab, eab: glState.eab, meshMode: uLog.uMeshMode }); };
   class SyncImg3 { set src(v) { this._src = v; this.onload?.(); } get src() { return this._src || ''; } }
   const fakeDoc3 = { documentElement: { getAttribute: () => '', style: { getPropertyValue: () => '' } }, createElement: () => createMockCanvas('2d', ctxSoft) };
   const fakeWin3 = { document: fakeDoc3, innerWidth: 1280, innerHeight: 720, devicePixelRatio: 1, Image: SyncImg3, __agPrismSceneParticles: sceneParticlesMod, performance: { now: () => 4000 } };
@@ -1458,12 +1464,37 @@ test('22. Wave G: 原版公式校准、colorkey 注释映射、camOffset 护栏�
     sceneId: '950010', sceneAssetBaseUrl: 'http://127.0.0.1:43210/scene/950010',
     sceneBundle: {
       ortho: { width: 1920, height: 1080 },
-      layers: [{ id: 'puppet1', asset: 'atlas.png', origin: [960, 540], size: [256, 256], scale: [1, 1], alpha: 1, mesh: { vc: mdlParsed.vertexCount, ic: mdlParsed.indexCount, vb64: mdlParsed.vb64, ib64: mdlParsed.ib64 } }],
+      layers: [
+        { id: 'puppet1', asset: 'atlas1.png', origin: [960, 540], size: [256, 256], scale: [1, 1], alpha: 1, mesh: { vc: mdlParsed.vertexCount, ic: mdlParsed.indexCount, vb64: mdlParsed.vb64, ib64: mdlParsed.ib64 } },
+        { id: 'quad1', asset: 'bg.png', origin: [960, 540], size: [1920, 1080], scale: [1, 1], alpha: 1 },
+        { id: 'puppet2', asset: 'atlas2.png', origin: [960, 540], size: [256, 256], scale: [1, 1], alpha: 1, mesh: { vc: mdlParsed.vertexCount, ic: mdlParsed.indexCount, vb64: mdlParsed.vb64, ib64: mdlParsed.ib64 } },
+      ],
       particles: [],
     },
   });
+  elemCalls.length = 0; arrDraws.length = 0;
   stageMesh.renderFrame(4100, true);
-  assert.ok(elemCalls.length >= 1 && elemCalls[0].count === 3 && elemCalls[0].meshMode === 1, '带 mesh 的图层必须调用 drawElements 且 uMeshMode=1');
+  assert.equal(elemCalls.length, 2, '两个 mesh 图层应各调用一次 drawElements');
+  assert.equal(arrDraws.length, 1, '中间 quad 图层应调用 drawArrays');
+  assert.equal(elemCalls[0].vao, null, 'drawMesh 必须解绑 quad VAO');
+  assert.ok(elemCalls[0].ab && elemCalls[0].eab && elemCalls[0].meshMode === 1);
+  assert.equal(arrDraws[0].vao, qVao, 'mesh -> quad 必须恢复绑定 quad VAO 且 uMeshMode=0');
+  assert.equal(arrDraws[0].meshMode, 0);
+  assert.equal(elemCalls[1].vao, null, 'quad -> mesh 必须再次解绑 VAO 且 uMeshMode=1');
+  assert.equal(elemCalls[1].meshMode, 1);
+
+  // 客户端 decodeMesh 越界/NaN 拦截（禁止回退平铺 Quad，直接置 puppetFallback）
+  for (const badMesh of [
+    { v: [0, 0, 0, 0, 10, 0, 1, 0, 0, 10, 0.5, 1], i: [0, 1, 65536] },
+    { v: [NaN, 0, 0, 0, 10, 0, 1, 0, 0, 10, 0.5, 1], i: [0, 1, 2] },
+  ]) {
+    const nb = sceneWeGlslMod.normalizeSceneBundle({
+      ortho: { width: 1920, height: 1080 },
+      layers: [{ id: 'badMesh', asset: 'atlas.png', origin: [960, 540], size: [256, 256], mesh: badMesh }],
+    }, 'http://127.0.0.1:43210/scene/bad');
+    assert.equal(nb.layers.length, 0, '非法 mesh 绝不能回退为普通 Quad');
+    assert.equal(nb.puppetFallback, true);
+  }
 
   // puppetFallback=true 时仅加载预览图并保留原版粒子层，绝不渲染残缺骨架
   const previewUrl = 'http://127.0.0.1:43210/scene/950011/preview';
