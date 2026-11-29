@@ -704,10 +704,11 @@ if (flat) runGuardedMut(() => { el.textContent = flat; el.setAttribute?.('data-a
 const syncMotionOffStyle = (isOff) => {
 const el = byId(MOTION_OFF_STYLE_ID);
 if (!isOff) return el?.remove?.();
-const s = !el && mkEl('style');
+const css = getDomBus()?.MOTION_OFF_SCOPED_CSS;
+const s = !el && css && mkEl('style');
 if (s) {
 s.id = MOTION_OFF_STYLE_ID; sa(s, 'data-ag-owned', '1');
-s.textContent = getDomBus()?.MOTION_OFF_SCOPED_CSS || 'html[data-ag-cs-style][data-ag-cs-motion="off"] :is(button,[role="button"],.agy-overlay,.surface-composer-card,.ag-cs-stream-chunk,.ag-cs-thought-chunk,.ag-cs-code-scan,[data-testid="status-loading-spinner"]){animation:none!important;transition:none!important}';
+s.textContent = css;
 (D.head || de())?.appendChild?.(s);
 }
 };

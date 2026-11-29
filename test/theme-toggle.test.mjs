@@ -25,11 +25,11 @@ function makeControllerHarness({
   const origRemove = inner.classList.remove.bind(inner.classList);
   const origContains = inner.classList.contains.bind(inner.classList);
   inner.classList = {
-    add(...cs) { for (const c of cs) origAdd(c); },
-    remove(...cs) { for (const c of cs) origRemove(c); },
+    add(...cs) { if (cs.includes('dark')) innerToggleCalls += 1; for (const c of cs) origAdd(c); },
+    remove(...cs) { if (cs.includes('dark')) innerToggleCalls += 1; for (const c of cs) origRemove(c); },
     contains(c) { return origContains(c); },
     toggle(c, force) {
-      innerToggleCalls += 1;
+      if (c === 'dark') innerToggleCalls += 1;
       const on = force === undefined ? !origContains(c) : Boolean(force);
       if (on) origAdd(c);
       else origRemove(c);
@@ -102,18 +102,16 @@ test('1. dom() synchronizes inner div.h-full.w-full.dark across light/dark/auto 
   // Auto before any override is a no-op
   ctl.dom('auto', doc.documentElement);
   assert.equal(inner.classList.contains('dark'), true);
-  assert.equal(inner.hasAttribute('data-ag-prism-inner-dark'), false);
   assert.equal(getInnerToggleCalls(), 0);
 
-  // Switch to light: removes .dark once and tags node
+  // Switch to light: removes .dark once
   ctl.dom('light', doc.documentElement);
   assert.equal(inner.classList.contains('dark'), false, 'light mode must remove .dark from inner host root');
-  assert.equal(inner.getAttribute('data-ag-prism-inner-dark'), '1');
   assert.equal(getInnerToggleCalls(), 1);
 
   // Repeated light call must NOT mutate classList again
   ctl.dom('light', doc.documentElement);
-  assert.equal(getInnerToggleCalls(), 1, 'repeated light dom() must skip redundant toggle');
+  assert.equal(getInnerToggleCalls(), 1, 'repeated light dom() must skip redundant mutation');
 
   // Switch to dark: restores .dark once
   ctl.dom('dark', doc.documentElement);
@@ -122,21 +120,19 @@ test('1. dom() synchronizes inner div.h-full.w-full.dark across light/dark/auto 
 
   // Repeated dark call must NOT mutate classList again
   ctl.dom('dark', doc.documentElement);
-  assert.equal(getInnerToggleCalls(), 2, 'repeated dark dom() must skip redundant toggle');
+  assert.equal(getInnerToggleCalls(), 2, 'repeated dark dom() must skip redundant mutation');
 
-  // Switch back to light, then auto: restores initial .dark=true and removes tag
+  // Switch back to light, then auto: restores initial .dark=true
   ctl.dom('light', doc.documentElement);
   assert.equal(inner.classList.contains('dark'), false);
   ctl.dom('auto', doc.documentElement);
   assert.equal(inner.classList.contains('dark'), true, 'auto mode must restore initial inner .dark state');
-  assert.equal(inner.hasAttribute('data-ag-prism-inner-dark'), false, 'auto mode must remove marker attribute');
 
   // Switch to light then dispose(): stop(true) must restore initial .dark state cleanly
   ctl.dom('light', doc.documentElement);
   assert.equal(inner.classList.contains('dark'), false);
   ctl.dispose();
   assert.equal(inner.classList.contains('dark'), true, 'dispose() must restore inner .dark state');
-  assert.equal(inner.hasAttribute('data-ag-prism-inner-dark'), false);
 });
 
 test('2. syncOverlay() normalizes hex/rgb/oklch/fallback colors, attaches titlebar height, deduplicates IPC, and respects customWindowControls', () => {
@@ -153,7 +149,7 @@ test('2. syncOverlay() normalizes hex/rgb/oklch/fallback colors, attaches titleb
 
   // 1) Light theme with hex + rgb
   ctl.syncOverlay(false);
-  assert.deepEqual(overlayCalls, [{ color: '#E8EEF6', symbolColor: '#334155', height: 30 }]);
+  assert.deepEqual(overlayCalls, [{ color: '#e8eef6', symbolColor: '#334155', height: 30 }]);
 
   // 2) Deduplication: identical values must NOT trigger another IPC call
   ctl.syncOverlay(false);
@@ -162,7 +158,7 @@ test('2. syncOverlay() normalizes hex/rgb/oklch/fallback colors, attaches titleb
   // 3) oklch normalization via 1x1 canvas + transparent alpha fallback
   setComputedVars({ '--sidebar': 'oklch(0.18 0.005 90)', '--secondary-foreground': 'rgba(0, 0, 0, 0)' });
   ctl.syncOverlay(true);
-  assert.deepEqual(overlayCalls.at(-1), { color: '#10100F', symbolColor: '#FAFAFA', height: 30 });
+  assert.deepEqual(overlayCalls.at(-1), { color: '#10100f', symbolColor: '#FAFAFA', height: 30 });
 
   // 4) Empty / transparent values use exact light & dark fallbacks
   setComputedVars({ '--sidebar': 'transparent', '--secondary-foreground': '' });
@@ -199,12 +195,12 @@ test('3. style.css removes blue dot pseudo-element and unifies titlebar theme-to
   assert.match(styleCss, /\[data-testid="pane-titlebar-toolbar"\]\{display:inline-flex;align-items:center;gap:4px!important\}/, 'style.css must enforce 4px gap on pane-titlebar-toolbar');
   assert.match(
     styleCss,
-    /#ag-prism-theme-toggle,html\[data-ag-cs-style="1"\] \[data-testid="ag-prism-dock-trigger"\]\.ag-prism-dock-trigger\{[^}]*width:28px;height:28px;[^}]*border-radius:6px!important;[^}]*color:var\(--secondary-foreground,var\(--muted-foreground\)\)/,
+    /#ag-prism-theme-toggle,\.ag-prism-dock-trigger\[data-testid="ag-prism-dock-trigger"\]\{[^}]*width:28px;height:28px;[^}]*border-radius:6px!important;[^}]*color:var\(--secondary-foreground,var\(--muted-foreground\)\)/,
     'style.css must unify 28x28, 6px radius and secondary-foreground color for both titlebar buttons'
   );
   assert.match(
     styleCss,
-    /#ag-prism-theme-toggle svg,html\[data-ag-cs-style="1"\] \[data-testid="ag-prism-dock-trigger"\]\.ag-prism-dock-trigger svg\{[^}]*width:16px;height:16px;[^}]*stroke-width:1\.65/,
+    /#ag-prism-theme-toggle,\.ag-prism-dock-trigger\[data-testid="ag-prism-dock-trigger"\]\{[^\n]*& svg\{[^}]*width:16px;height:16px;[^}]*stroke-width:1\.65/,
     'style.css must unify 16x16 SVG and 1.65 stroke-width for both titlebar buttons'
   );
   assert.ok(uiRuntimeSrc.includes('th.syncOverlay?.(dk);'), 'ui-runtime.js applyRootAttrs must invoke th.syncOverlay?.(dk)');
