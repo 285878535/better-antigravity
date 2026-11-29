@@ -18,43 +18,31 @@
     de: 'Hell|Dunkel|Rechtsklick: Auto',
     tr: 'Açık|Koyu|Sağ tık: Oto',
   };
-  const TC = ['theme-dark', 'theme-light', 'dark', 'light', 'dark-theme', 'light-theme'];
+  const TC = 'theme-dark|theme-light|dark|light|dark-theme|light-theme'.split('|');
   const NT = 'no-transitions';
   const CS = 'color-scheme';
 
   function createThemeToggleController(ctx) {
-    const W = ctx.W, D = ctx.D;
-    const getCfg = ctx.getCfg || ctx.gC;
-    const setThemeOverride = ctx.setThemeOverride || ctx.sO;
-    const getLang = ctx.getLang || ctx.gL;
-    const isDestroyed = ctx.isDestroyed || ctx.isD;
-    const motionReduced = ctx.motionReduced || ctx.mR;
-    const applyRootAttrs = ctx.applyRootAttrs || ctx.aR;
-    const emitThemeOverride = ctx.emitThemeOverride || ctx.eO;
-    const onThemeChange = ctx.onThemeChange || ctx.oT;
-    const runGuardedMut = ctx.runGuardedMut || ctx.gM;
-    const setAttrIfChanged = ctx.setAttrIfChanged || ctx.sA;
+    const { W, D, gC, sO, gL, isD, mR, aR, eO, oT, gM, sA } = ctx;
     const ST = setTimeout, CT = clearTimeout;
     const rAF = (f) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(f) : ST(f, 0));
     const de = () => D.documentElement;
     const qs = (s, r = D) => r?.querySelector?.(s) || null;
     const clHas = (e, c) => Boolean(e?.classList?.contains?.(c));
     const sp = (e, k, v) => e?.style?.setProperty?.(k, v);
-    const rp = (e, k) => e?.style?.removeProperty?.(k);
     const gp = (e, k) => e?.style?.getPropertyValue?.(k) || '';
     const sa = (e, k, v) => e?.setAttribute?.(k, String(v));
-    const rc = (e) => (typeof e?.getBoundingClientRect === 'function' ? e.getBoundingClientRect() : null);
 
-    let sn = null, gn = 0, pd = null, gT = 0, tT = 0, lp = 0, ld = 0, bt = null, idEl = null, idHad = false, ovKey = '', cv = null;
-    const ov = () => getCfg().themeOverride || 'auto';
+    let sn = null, gn = 0, pd = null, gT = 0, tT = 0, lp = 0, ld = 0, bt = null, idEl = null, idHad = false, ovKey = '';
+    const ov = () => gC().themeOverride || 'auto';
     const rdC = (e) => TC.filter((c) => clHas(e, c));
     const hd = (a, b) => (a.length ? !a.some((c) => c.includes('l')) : b.length ? !b.some((c) => c.includes('l')) : true);
     const dk = () => (ov() === 'auto' ? hd(rdC(D.body), rdC(de())) : ov() === 'dark');
-    const tx = () => (TI[getLang()] || TI.en).split('|');
+    const tx = () => (TI[gL()] || TI.en).split('|');
 
     const dom = (o, h) => {
-      const es = [D.body, h || de()];
-      if (o === 'auto') {
+      const es = [D.body, h || de()], au = o === 'auto';
+      if (au) {
         if (!sn && !idEl) return;
       } else if (!sn) {
         sn = [rdC(es[0]), rdC(es[1]), gp(es[0], CS), gp(es[1], CS)];
@@ -63,11 +51,11 @@
         es.forEach((e, i) => {
           if (!e) return;
           const l = e.classList;
-          if (o === 'auto') {
+          if (au) {
             l?.remove?.(...TC);
             l?.add?.(...sn[i]);
             if (sn[i + 2]) sp(e, CS, sn[i + 2]);
-            else rp(e, CS);
+            else e?.style?.removeProperty?.(CS);
           } else {
             l?.remove?.(...TC.filter((c) => c.includes('l') === (o === 'dark')));
             l?.add?.('theme-' + o);
@@ -75,60 +63,45 @@
           }
         });
       }
-      if (o !== 'auto' && (!idEl || idEl.isConnected === false)) {
+      if (!au && (!idEl || idEl.isConnected === false)) {
         const e = qs('div.h-full.w-full.dark');
         if (e && e !== D.body && e !== de()) { idEl = e; idHad = clHas(e, 'dark'); }
       }
       if (idEl) {
-        const w = o === 'auto' ? idHad : o === 'dark';
+        const w = au ? idHad : o === 'dark';
         if (clHas(idEl, 'dark') !== w) w ? idEl.classList?.add?.('dark') : idEl.classList?.remove?.('dark');
-        if (o === 'auto') { idEl = null; idHad = false; }
+        if (au) { idEl = null; idHad = false; }
       }
-      if (o === 'auto') sn = null;
+      if (au) sn = null;
     };
 
-    const toHex = (r) => {
-      const s = String(r || '').trim();
+    const toHex = (raw) => {
+      const s = String(raw || '').trim();
       if (/^#[0-9a-f]{6}$/i.test(s)) return s;
-      const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?\s*\)$/i.exec(s);
-      if (m) return m[4] === void 0 || +m[4] > 0 ? '#' + ((1 << 24) | (+m[1] << 16) | (+m[2] << 8) | +m[3]).toString(16).slice(1) : '';
-      try {
-        const c = cv || (cv = D.createElement?.('canvas')), x = c?.getContext?.('2d');
-        if (x) {
-          c.width = c.height = 1;
-          x.fillStyle = 'rgba(0,0,0,0)';
-          x.fillStyle = s;
-          x.fillRect?.(0, 0, 1, 1);
-          const p = x.getImageData?.(0, 0, 1, 1)?.data;
-          if (p?.[3]) return '#' + ((1 << 24) | (p[0] << 16) | (p[1] << 8) | p[2]).toString(16).slice(1);
-        }
-      } catch {}
-      return '';
+      const m = /^rgba?\(/i.test(s) && s.match(/[\d.]+/g);
+      return m?.[2] && !(m[3] <= 0) ? '#' + ((1 << 24) | (+m[0] << 16) | (+m[1] << 8) | +m[2]).toString(16).slice(1) : '';
     };
 
-    const syncOverlay = (isDark) => {
-      const en = !isDestroyed() && W?.electronNative;
+    const syncOverlay = (d = dk()) => {
+      const en = !isD() && W?.electronNative;
       if (!en?.setTitleBarOverlay || en.customWindowControls === true) return;
-      const d = isDark === void 0 ? dk() : !!isDark;
-      let bg = '', fg = '', h = 0;
+      let bg = '', fg = '';
       try {
         const cs = W.getComputedStyle?.(de());
         if (cs) { bg = toHex(cs.getPropertyValue('--sidebar')); fg = toHex(cs.getPropertyValue('--secondary-foreground')); }
-        const r = W.navigator?.windowControlsOverlay?.getTitlebarAreaRect?.();
-        if (r?.height > 0) h = Math.round(r.height);
       } catch {}
       const color = bg || (d ? '#09090B' : '#E8EEF6'), symbolColor = fg || (d ? '#FAFAFA' : '#18181B');
-      const k = `${color}|${symbolColor}|${h}`;
+      const k = `${color}|${symbolColor}`;
       if (k === ovKey) return;
-      try { en.setTitleBarOverlay(h ? { color, symbolColor, height: h } : { color, symbolColor }); ovKey = k; } catch {}
+      try { en.setTitleBarOverlay({ color, symbolColor }); ovKey = k; } catch {}
     };
 
     const syncBtn = () => {
       if (!bt?.isConnected) return;
       const t = tx(), p = `${t[dk() ? 0 : 1]} (${t[2]})`;
-      setAttrIfChanged(bt, 'data-override', ov());
-      setAttrIfChanged(bt, 'title', p);
-      setAttrIfChanged(bt, 'aria-label', p);
+      sA(bt, 'data-override', ov());
+      sA(bt, 'title', p);
+      sA(bt, 'aria-label', p);
     };
 
     const tst = () => {
@@ -148,25 +121,25 @@
 
     const tg = (m = 'toggle', ox, oy) => {
       const h = de();
-      if (isDestroyed() || !h) return { ok: false };
+      if (isD() || !h) return { ok: false };
       const nv = m === 'dark' || m === 'light' || m === 'auto' ? m : (pd ?? dk()) ? 'light' : 'dark';
       const ed = nv === 'auto' ? (sn ? hd(sn[0], sn[1]) : hd(rdC(D.body), rdC(h))) : nv === 'dark';
       const rt = ed ? 'dark' : 'light';
       const d = { mode: nv, resolvedTheme: rt, themeOverride: nv, effectiveTheme: rt };
       const g = ++gn;
-      const r = bt?.isConnected ? rc(bt) : null;
+      const r = bt?.isConnected ? bt.getBoundingClientRect?.() : null;
       const iw = W.innerWidth || 1280, ih = W.innerHeight || 800;
       const x = ox > 0 || ox === 0 ? ox : r?.width ? (r.left + r.width / 2) | 0 : iw - 110;
       const y = oy > 0 || oy === 0 ? oy : r?.height ? (r.top + r.height / 2) | 0 : 48;
-      const ok = () => !isDestroyed() && g === gn;
+      const ok = () => !isD() && g === gn;
       pd = ed;
       CT(gT);
       h.classList?.add?.(NT);
 
       const cm = () => {
         if (!ok()) return;
-        setThemeOverride(nv);
-        applyRootAttrs();
+        sO(nv);
+        aR();
         try {
           W.dispatchEvent?.(new CustomEvent('ag-prism-theme-switch', { detail: { ...d, forceSlotSync: true } }));
         } catch {}
@@ -180,18 +153,18 @@
         gT = 0;
         if (g !== gn) return;
         pd = null;
-        de()?.classList?.remove?.(NT);
-        if (!isDestroyed()) {
+        h.classList?.remove?.(NT);
+        if (!isD()) {
           rAF(() => ST(() => {
             if (ok()) {
-              emitThemeOverride(nv);
-              try { onThemeChange(); } catch {}
+              eO(nv);
+              try { oT(); } catch {}
             }
           }, 0));
         }
       };
 
-      if (typeof D.startViewTransition === 'function' && !motionReduced() && getCfg().performanceMode !== 'performance') {
+      if (typeof D.startViewTransition === 'function' && !mR() && gC().performanceMode !== 'performance') {
         let vt;
         try { vt = D.startViewTransition(cm); } catch { cm(); }
         if (vt?.ready?.then) {
@@ -218,7 +191,7 @@
     };
 
     const mount = () => {
-      if (isDestroyed() || typeof D.createElement !== 'function') return;
+      if (isD() || typeof D.createElement !== 'function') return;
       const ho = qs('[data-testid="pane-titlebar-toolbar"]') || qs('[data-testid="title-menu-bar"]');
       if (!ho) return;
       if (!bt) {
@@ -248,7 +221,7 @@
       const ref = qs('[data-testid="ag-prism-dock-trigger"]', ho) || qs('[data-testid="toggle-overview-panel"]', ho);
       const ch = ho.children, okPos = bt.parentElement === ho && (!ref || (bt.nextElementSibling !== void 0 ? bt.nextElementSibling === ref : Array.isArray(ch) && ch.indexOf(bt) === ch.indexOf(ref) - 1));
       if (!okPos) {
-        runGuardedMut(() => {
+        gM(() => {
           if (ref) ho.insertBefore(bt, ref);
           else ho.appendChild(bt);
         });
@@ -264,7 +237,6 @@
       if (full) {
         bt = null;
         ovKey = '';
-        cv = null;
         dom('auto');
         try { if (W.__agPrismToggleTheme === tg) delete W.__agPrismToggleTheme; } catch {}
       }

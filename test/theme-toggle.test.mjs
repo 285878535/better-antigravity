@@ -71,16 +71,16 @@ function makeControllerHarness({
   const ctl = createThemeToggleController({
     W,
     D: doc,
-    getCfg: () => cfg,
-    setThemeOverride: (v) => { cfg.themeOverride = v; },
-    getLang: () => cfg.language,
-    isDestroyed: () => false,
-    motionReduced: () => true,
-    applyRootAttrs: () => {},
-    emitThemeOverride: () => {},
-    onThemeChange: () => {},
-    runGuardedMut: (fn) => fn(),
-    setAttrIfChanged: (el, k, v) => {
+    gC: () => cfg,
+    sO: (v) => { cfg.themeOverride = v; },
+    gL: () => cfg.language,
+    isD: () => false,
+    mR: () => true,
+    aR: () => {},
+    eO: () => {},
+    oT: () => {},
+    gM: (fn) => fn(),
+    sA: (el, k, v) => {
       if (el.getAttribute(k) !== String(v)) el.setAttribute(k, String(v));
     },
   });
@@ -135,7 +135,7 @@ test('1. dom() synchronizes inner div.h-full.w-full.dark across light/dark/auto 
   assert.equal(inner.classList.contains('dark'), true, 'dispose() must restore inner .dark state');
 });
 
-test('2. syncOverlay() normalizes hex/rgb/oklch/fallback colors, attaches titlebar height, deduplicates IPC, and respects customWindowControls', () => {
+test('2. syncOverlay() normalizes hex/rgb/fallback colors, deduplicates IPC, and respects customWindowControls', () => {
   const overlayCalls = [];
   const { ctl, setComputedVars } = makeControllerHarness({
     computedVars: { '--sidebar': '#e8eef6', '--secondary-foreground': 'rgb(51, 65, 85)' },
@@ -143,29 +143,27 @@ test('2. syncOverlay() normalizes hex/rgb/oklch/fallback colors, attaches titleb
       customWindowControls: false,
       setTitleBarOverlay(opts) { overlayCalls.push(opts); },
     },
-    titlebarRect: { height: 30.4 },
-    canvasPixel: (fill) => (fill.startsWith('oklch') ? [16, 16, 15, 255] : [0, 0, 0, 0]),
   });
 
   // 1) Light theme with hex + rgb
   ctl.syncOverlay(false);
-  assert.deepEqual(overlayCalls, [{ color: '#e8eef6', symbolColor: '#334155', height: 30 }]);
+  assert.deepEqual(overlayCalls, [{ color: '#e8eef6', symbolColor: '#334155' }]);
 
   // 2) Deduplication: identical values must NOT trigger another IPC call
   ctl.syncOverlay(false);
-  assert.equal(overlayCalls.length, 1, 'identical color/symbolColor/height must be deduplicated');
+  assert.equal(overlayCalls.length, 1, 'identical color/symbolColor must be deduplicated');
 
-  // 3) oklch normalization via 1x1 canvas + transparent alpha fallback
-  setComputedVars({ '--sidebar': 'oklch(0.18 0.005 90)', '--secondary-foreground': 'rgba(0, 0, 0, 0)' });
+  // 3) rgba solid + transparent alpha fallback
+  setComputedVars({ '--sidebar': 'rgba(16, 16, 15, 1)', '--secondary-foreground': 'rgba(0, 0, 0, 0)' });
   ctl.syncOverlay(true);
-  assert.deepEqual(overlayCalls.at(-1), { color: '#10100f', symbolColor: '#FAFAFA', height: 30 });
+  assert.deepEqual(overlayCalls.at(-1), { color: '#10100f', symbolColor: '#FAFAFA' });
 
   // 4) Empty / transparent values use exact light & dark fallbacks
   setComputedVars({ '--sidebar': 'transparent', '--secondary-foreground': '' });
   ctl.syncOverlay(false);
-  assert.deepEqual(overlayCalls.at(-1), { color: '#E8EEF6', symbolColor: '#18181B', height: 30 });
+  assert.deepEqual(overlayCalls.at(-1), { color: '#E8EEF6', symbolColor: '#18181B' });
   ctl.syncOverlay(true);
-  assert.deepEqual(overlayCalls.at(-1), { color: '#09090B', symbolColor: '#FAFAFA', height: 30 });
+  assert.deepEqual(overlayCalls.at(-1), { color: '#09090B', symbolColor: '#FAFAFA' });
 
   // 5) dispose() clears dedup cache key so a subsequent call writes again
   const prevLen = overlayCalls.length;
@@ -186,22 +184,29 @@ test('2. syncOverlay() normalizes hex/rgb/oklch/fallback colors, attaches titleb
   assert.equal(skippedCalls.length, 0, 'customWindowControls === true must skip setTitleBarOverlay');
 });
 
-test('3. style.css removes blue dot pseudo-element and unifies titlebar theme-toggle & dock-trigger geometry, and ui-runtime wires syncOverlay', () => {
+test('3. style.css removes blue dot pseudo-element and aligns #ag-prism-theme-toggle, while dock-shell hosts ag-prism-dock-trigger CSS', () => {
   const styleCss = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  const shellSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'prism-dock', 'dock-shell.js'), 'utf8');
   const uiRuntimeSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
 
   assertCssHygiene(styleCss, 'style.css');
   assert.equal(styleCss.includes('[data-override]:not([data-override="auto"])::after'), false, 'style.css must remove the misleading blue dot pseudo-element');
-  assert.match(styleCss, /\[data-testid="pane-titlebar-toolbar"\]\{display:inline-flex;align-items:center;gap:4px!important\}/, 'style.css must enforce 4px gap on pane-titlebar-toolbar');
+  assert.equal(styleCss.includes('ag-prism-dock-trigger'), false, 'style.css must offload dock-trigger rules to Ch20 dock-shell.js');
+  assert.match(styleCss, /\[data-testid="pane-titlebar-toolbar"\]\{[^}]*gap:4px!important\}/, 'style.css must enforce 4px gap on pane-titlebar-toolbar');
   assert.match(
     styleCss,
-    /#ag-prism-theme-toggle,\.ag-prism-dock-trigger\[data-testid="ag-prism-dock-trigger"\]\{[^}]*width:28px;height:28px;[^}]*border-radius:6px!important;[^}]*color:var\(--secondary-foreground,var\(--muted-foreground\)\)/,
-    'style.css must unify 28x28, 6px radius and secondary-foreground color for both titlebar buttons'
+    /#ag-prism-theme-toggle\{[^\n]*width:28px;height:28px;[^\n]*border-radius:6px!important;[^\n]*color:var\(--secondary-foreground,var\(--muted-foreground\)\)/,
+    'style.css must style #ag-prism-theme-toggle with 28x28, 6px radius and secondary-foreground color'
   );
   assert.match(
     styleCss,
-    /#ag-prism-theme-toggle,\.ag-prism-dock-trigger\[data-testid="ag-prism-dock-trigger"\]\{[^\n]*& svg\{[^}]*width:16px;height:16px;[^}]*stroke-width:1\.65/,
-    'style.css must unify 16x16 SVG and 1.65 stroke-width for both titlebar buttons'
+    /#ag-prism-theme-toggle\{[^\n]*& svg\{[^}]*width:16px;height:16px;[^}]*stroke-width:1\.65/,
+    'style.css must style #ag-prism-theme-toggle svg with 16x16 and 1.65 stroke-width'
+  );
+  assert.match(
+    shellSrc,
+    /ag-prism-dock-trigger-css[\s\S]*\.ag-prism-dock-trigger\[data-testid="ag-prism-dock-trigger"\][\s\S]*width:28px;height:28px;[\s\S]*border-radius:6px!important;[\s\S]*width:16px;height:16px;[\s\S]*stroke-width:1\.65/,
+    'dock-shell.js must inject unified 28x28, 6px radius, 16x16 SVG styles for ag-prism-dock-trigger'
   );
   assert.ok(uiRuntimeSrc.includes('th.syncOverlay?.(dk);'), 'ui-runtime.js applyRootAttrs must invoke th.syncOverlay?.(dk)');
 });

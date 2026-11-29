@@ -558,8 +558,21 @@ function createDockShell(io={}){
     if(Array.isArray(ch)){const ai=ch.indexOf(a),bi=ch.indexOf(b);return ai>=0&&bi>=0&&ai===bi-1;}
     return false;
   };
+  const TRIG_CSS_ID='ag-prism-dock-trigger-css';
+  const TRIG_CSS='[data-testid="pane-titlebar-toolbar"]{display:inline-flex;align-items:center;gap:4px!important}html[data-ag-cs-style] .ag-prism-dock-trigger[data-testid="ag-prism-dock-trigger"],.ag-prism-dock-trigger[data-testid="ag-prism-dock-trigger"]{appearance:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;margin:0;border:0;border-radius:6px!important;background:0 0!important;color:var(--secondary-foreground,var(--muted-foreground));cursor:pointer;flex:none;outline:0;transition:background-color .12s ease,color .12s ease,transform .12s ease}html[data-ag-cs-style] .ag-prism-dock-trigger[data-testid="ag-prism-dock-trigger"]:hover,.ag-prism-dock-trigger[data-testid="ag-prism-dock-trigger"]:hover{background:rgba(255,255,255,.1)!important;color:var(--foreground)}html[data-ag-cs-theme="light"] .ag-prism-dock-trigger[data-testid="ag-prism-dock-trigger"]:hover{background:rgba(15,23,42,.08)!important}html[data-ag-cs-style] .ag-prism-dock-trigger[data-testid="ag-prism-dock-trigger"]:active,.ag-prism-dock-trigger[data-testid="ag-prism-dock-trigger"]:active{transform:scale(.94)}html[data-ag-cs-style] .ag-prism-dock-trigger[data-testid="ag-prism-dock-trigger"]:focus-visible,.ag-prism-dock-trigger[data-testid="ag-prism-dock-trigger"]:focus-visible{outline:2px solid var(--primary,#669DF6);outline-offset:1px}.ag-prism-dock-trigger[data-testid="ag-prism-dock-trigger"] svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}';
+  const ensureTrigCss=()=>{
+    if(dead||!D)return;
+    let s=D.getElementById?.(TRIG_CSS_ID);
+    if(!s){
+      if(!el)el=B.createEl(D);
+      s=el('style',{id:TRIG_CSS_ID,'data-ag-owned':'1'});
+      s.textContent=TRIG_CSS;
+      (D.head||D.documentElement)?.appendChild?.(s);
+    }else if(s.textContent!==TRIG_CSS)s.textContent=TRIG_CSS;
+  };
   const trig=()=>{
     if(dead||!D)return false;
+    ensureTrigCss();
     const bar=qs(D,'[data-testid="pane-titlebar-toolbar"]');
     if(!bar)return false;
     const dup=qs(bar,'[data-testid="ag-prism-dock-trigger"]');
@@ -669,7 +682,7 @@ function createDockShell(io={}){
     if(thObs){ok(()=>thObs.disconnect());thObs=null;}
     if(bound)setEv(false);
     B.disposeWindowRpcs?.(W);
-    ok(()=>{trB?.remove?.();host?.remove?.();});
+    ok(()=>{trB?.remove?.();host?.remove?.();D?.getElementById?.(TRIG_CSS_ID)?.remove?.();});
     trB=host=sr=null;mnt=false;
   }
   if(D)init();
