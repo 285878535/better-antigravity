@@ -21,7 +21,7 @@
     'zh-CN': [
       '壁纸光学栏', '调光', '切换壁纸开关', '开', '关',
       '自动', '画报', '专注', '沉浸',
-      '按住透视原图', '工坊', '打开策展工坊', '请在右侧插件栏打开 Wallpaper Studio',
+      '按住透视原图', '壁纸栏', '打开黑曜棱镜壁纸面板', '请点击右上角黑曜棱镜图标（或按 Alt+Shift+P）打开壁纸设置栏',
       '还原自动策展', '已还原自动策展最佳成片',
       '暗房微控', '折叠为迷你胶囊', '展开光学胶囊', '关闭悬浮栏',
       '融溶', '纸岛', '取景',
@@ -33,7 +33,7 @@
     'zh-TW': [
       '桌布光學欄', '調光', '切換桌布開關', '開', '關',
       '自動', '畫報', '專注', '沉浸',
-      '按住透視原圖', '工坊', '開啟策展工坊', '請在右側外掛欄開啟 Wallpaper Studio',
+      '按住透視原圖', '桌布欄', '開啟黑曜稜鏡桌布面板', '請點擊右上角黑曜稜鏡圖示（或按 Alt+Shift+P）開啟桌布設定欄',
       '還原自動策展', '已還原自動策展最佳成片',
       '暗房微控', '摺疊為迷你膠囊', '展開光學膠囊', '關閉懸浮欄',
       '融溶', '紙島', '取景',
@@ -45,7 +45,7 @@
     en: [
       'Wallpaper Optics', 'Optics', 'Toggle Wallpaper', 'On', 'Off',
       'Auto', 'Editorial', 'Focus', 'Immersive',
-      'Hold to Peek', 'Studio', 'Open Wallpaper Studio', 'Open Wallpaper Studio in the Plugins sidebar',
+      'Hold to Peek', 'Dock', 'Open Prism Dock Wallpaper', 'Click the Obsidian Prism icon at the top-right (or press Alt+Shift+P) to open Wallpaper settings',
       'Reset to Auto Curated', 'Restored auto-curated look',
       'Darkroom', 'Collapse Pill', 'Expand Optics Pill', 'Close HUD',
       'Melt', 'Island', 'Aperture',
@@ -57,7 +57,7 @@
     ja: [
       '壁紙光学バー', '調光', '壁紙オン/オフ切替', 'オン', 'オフ',
       '自動', '画報', '集中', '没入',
-      '長押しで原画表示', '工房', 'キュレーション工房を開く', '右側プラグイン欄から Wallpaper Studio を開いてください',
+      '長押しで原画表示', '壁紙欄', 'Prism Dock の壁紙パネルを開く', '右上の Obsidian Prism アイコン（または Alt+Shift+P）から壁紙設定を開いてください',
       '自動演出に戻す', '自動演出の最適設定に戻しました',
       '暗室微調整', 'ミニカプセルに畳む', '光学バーを展開', 'バーを閉じる',
       '融溶', 'ペーパー島', '額縁窓',
@@ -69,7 +69,7 @@
     ko: [
       '배경 광학 바', '조광', '배경화면 켜기/끄기', '켬', '끔',
       '자동', '화보', '집중', '몰입',
-      '길게 눌러 원본 보기', '공방', '큐레이션 공방 열기', '오른쪽 플러그인 패널에서 Wallpaper Studio를 여세요',
+      '길게 눌러 원본 보기', '배경 패널', 'Prism Dock 배경화면 패널 열기', '오른쪽 상단 Obsidian Prism 아이콘(또는 Alt+Shift+P)으로 배경화면 설정을 여세요',
       '자동 큐레이션 복원', '자동 큐레이션 최적 화면으로 복원했습니다',
       '암실 미세 조정', '미니 캡슐로 접기', '광학 캡슐 펼치기', '플로팅 바 닫기',
       '용융', '종이섬', '뷰파인더',
@@ -81,7 +81,7 @@
     es: [
       'Barra óptica', 'Óptica', 'Activar o pausar fondo', 'Sí', 'No',
       'Auto', 'Editorial', 'Enfoque', 'Inmersivo',
-      'Mantener para ver', 'Estudio', 'Abrir Wallpaper Studio', 'Abre Wallpaper Studio en la barra de Plugins',
+      'Mantener para ver', 'Panel', 'Abrir panel de fondo Prism Dock', 'Haz clic en el icono de Obsidian Prism arriba a la derecha (o pulsa Alt+Shift+P) para abrir los ajustes de fondo',
       'Restaurar curado auto', 'Aspecto automático restaurado',
       'Cuarto oscuro', 'Plegar cápsula', 'Expandir barra óptica', 'Cerrar barra',
       'Fusión', 'Isla', 'Visor',
@@ -93,7 +93,7 @@
     fr: [
       'Barre optique', 'Optique', 'Activer ou couper le fond', 'Oui', 'Non',
       'Auto', 'Éditorial', 'Focus', 'Immersif',
-      'Maintenir pour voir', 'Atelier', 'Ouvrir Wallpaper Studio', 'Ouvrez Wallpaper Studio dans le panneau Plugins',
+      'Maintenir pour voir', 'Panneau', 'Ouvrir le panneau Fond Prism Dock', 'Cliquez sur l’icône Obsidian Prism en haut à droite (ou Alt+Shift+P) pour ouvrir les réglages du fond',
       'Rétablir l’auto-curation', 'Rendu auto-curaté rétabli',
       'Chambre noire', 'Réduire en pilule', 'Déplier la barre', 'Fermer la barre',
       'Fondu', 'Îlot', 'Cadre',
@@ -105,7 +105,7 @@
     de: [
       'Optik-Leiste', 'Optik', 'Hintergrund umschalten', 'Ein', 'Aus',
       'Auto', 'Editorial', 'Fokus', 'Immersiv',
-      'Halten für Vorschau', 'Studio', 'Wallpaper Studio öffnen', 'Öffne Wallpaper Studio in der Plugin-Leiste',
+      'Halten für Vorschau', 'Panel', 'Prism-Dock-Hintergrund öffnen', 'Klicke oben rechts auf das Obsidian-Prism-Symbol (oder Alt+Shift+P), um die Hintergrundeinstellungen zu öffnen',
       'Auf Auto zurücksetzen', 'Auto-Abstimmung wiederhergestellt',
       'Dunkelkammer', 'Als Kapsel falten', 'Optik-Leiste öffnen', 'Leiste schließen',
       'Fließend', 'Insel', 'Fenster',
@@ -117,7 +117,7 @@
     tr: [
       'Optik Çubuğu', 'Optik', 'Duvar kağıdını aç/kapat', 'Açık', 'Kapalı',
       'Oto', 'Editoryal', 'Odak', 'Sürükleyici',
-      'Aslını görmek için basılı tutun', 'Stüdyo', 'Wallpaper Studio’yu aç', 'Eklentiler kenar çubuğundan Wallpaper Studio’yu açın',
+      'Aslını görmek için basılı tutun', 'Panel', 'Prism Dock duvar kağıdı panelini aç', 'Duvar kağıdı ayarlarını açmak için sağ üstteki Obsidian Prism simgesine tıklayın (veya Alt+Shift+P)',
       'Oto kürasyona sıfırla', 'Oto kürasyon görünümü geri yüklendi',
       'Karanlık Oda', 'Kapsüle küçült', 'Optik çubuğunu aç', 'Çubuğu kapat',
       'Eriyik', 'Ada', 'Kadraj',

@@ -76,11 +76,7 @@ import {
   resolveTrustedBroadcastContextId,
   executeWallpaperRpc,
 } from './rpc-dispatcher.mjs';
-import {
-  WallpaperStudioServer,
-  STUDIO_WEB_CSP,
-  STUDIO_FALLBACK_PRELOAD_JS,
-} from './wallpaper-studio-server.mjs';
+import { WallpaperStudioServer } from './wallpaper-studio-server.mjs';
 import { deliverPeriodicPickerFullToEntry } from './channel-sync-engine.mjs';
 import { DaemonLoop } from './daemon-loop.mjs';
 import { SwarmSessionManager } from './swarm-session-manager.mjs';
@@ -111,7 +107,6 @@ export class PrismDaemon extends PrismDaemonCompatBase {
       wallpaperStudioServer = null,
       studioWebPort = null,
       studioUiToken = null,
-      studioPreloadPath = null,
       suggesterService = null,
       omniExecHooks = null,
       sidebarService = null,
@@ -295,7 +290,6 @@ export class PrismDaemon extends PrismDaemonCompatBase {
         rootDir: this._rootDir,
         studioWebPort,
         studioUiToken,
-        studioPreloadPath,
         executeWallpaperRpc: (act, payload, callOpts) => this.executeWallpaperRpc(act, payload, callOpts),
         ensureWallpaperService: () => this.ensureWallpaperService(),
         log: (m) => this.log(m),
@@ -612,8 +606,6 @@ export {
   UpdateStorageSubsystem,
   RpcDispatcher,
   WallpaperStudioServer,
-  STUDIO_WEB_CSP,
-  STUDIO_FALLBACK_PRELOAD_JS,
   executeWallpaperRpc,
   WALLPAPER_ALLOWED_ACTIONS,
   WALLPAPER_MUTATING_ACTIONS,

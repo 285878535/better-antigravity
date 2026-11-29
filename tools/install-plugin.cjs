@@ -1795,7 +1795,6 @@ async function installPlugin(opts = {}) {
   const selfCheck = {
     hasThoughtTranslator: statusSnap.hasThoughtTranslator,
     hasWallpaperChannel: statusSnap.hasWallpaperChannel,
-    hasWallpaperStudioUi: statusSnap.hasWallpaperStudioUi,
     bareAntigravityRunning: statusSnap.bareAntigravityRunning,
     watcherInstalled: statusSnap.watcherInstalled,
     thoughtTranslateMode: statusSnap.thoughtTranslateMode,
@@ -2126,7 +2125,6 @@ function getPluginInstallStatus(opts = {}) {
 
   const hasThoughtTranslator = fs.existsSync(thoughtServicePath);
   const hasWallpaperChannel = fs.existsSync(wallpaperServicePath);
-  const hasWallpaperStudioUi = fs.existsSync(path.join(targetDir, "vendor", "wallpaper", "studio-ui", "index.html"));
   const bareAntigravityRunning = detectBareAntigravityRunningSync(opts);
   const watcherInstalled = isStandaloneWatcherInstalled(opts);
   const thoughtTranslateMode = readThoughtTranslateMode(targetDir);
@@ -2140,7 +2138,6 @@ function getPluginInstallStatus(opts = {}) {
     hasSidebarClient: fs.existsSync(sidebarClientPath),
     hasThoughtTranslator,
     hasWallpaperChannel,
-    hasWallpaperStudioUi,
     bareAntigravityRunning,
     watcherInstalled,
     thoughtTranslateMode,

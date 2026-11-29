@@ -261,15 +261,8 @@ test('Obsidian Prism brand compliance, GPL-3.0 LICENSE, NOTICE, CITATION.cff, TH
   assert.deepEqual(sidecarJson.args, ['main.mjs']);
   assert.equal(sidecarJson.restart_policy, 'always');
   assert.equal(sidecarJson.display_name, 'Obsidian Prism Daemon');
-  assert.equal(sidecarJson.has_web_ui, true);
-  assert.equal(sidecarJson.ui_config?.display_name, 'Wallpaper Studio');
-  assert.deepEqual(sidecarJson.ui_config?.views, [
-    {
-      path: '/',
-      entrypoint: 'SIDECAR_UI_ENTRYPOINT_AUX_PANE',
-      title: 'Wallpaper Studio',
-    },
-  ]);
+  assert.equal(sidecarJson.has_web_ui, undefined);
+  assert.equal(sidecarJson.ui_config, undefined);
 
   // Verify GPL-3.0 LICENSE, NOTICE, CITATION.cff & upstream MIT credits + non-affiliation disclaimer
   const licenseTxt = fs.readFileSync(path.join(ROOT_DIR, 'LICENSE'), 'utf8');

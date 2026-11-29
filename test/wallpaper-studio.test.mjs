@@ -26,8 +26,6 @@ import {
 } from '../src/security/win-picker.mjs';
 import { WALLPAPER_ALLOWED_ACTIONS } from '../src/daemon/constants.mjs';
 import {
-  STUDIO_FALLBACK_PRELOAD_JS,
-  STUDIO_WEB_CSP,
   WallpaperStudioServer,
   broadcastWallpaperConfigToWindows,
   dispatchWallpaperUiCommand,
@@ -610,7 +608,7 @@ test('Steam 431960 连接器：VDF 解析、authorize-steam、scan-steam（越�
 // 3. 原生 Sidecar WallpaperStudioServer 安全边界与媒体流路由
 // ---------------------------------------------------------------------------
 
-test('WallpaperStudioServer: 127.0.0.1 绑定、静态白名单+CSP、路径穿越404、Host/Origin 403、API Fail-Closed、媒体流路由与 stop() 清理', async () => {
+test('WallpaperStudioServer: 127.0.0.1 绑定、废弃静态路由404+API安全CSP、路径穿越404、Host/Origin 403、API Fail-Closed、媒体流路由与 stop() 清理', async () => {
   const tmpDir = mkTempDir('prism-wp-sidecar-');
   const configPath = path.join(tmpDir, 'obsidian-prism-wallpaper.json');
   const recentPng = path.join(tmpDir, 'studio-recent.png');
@@ -675,26 +673,14 @@ test('WallpaperStudioServer: 127.0.0.1 绑定、静态白名单+CSP、路径穿�
 
     const port = srv.getPort();
 
-    // 静态白名单全部 200 + 严格 CSP + nosniff
-    const staticWhitelist = [
-      '/',
-      '/index.html',
-      '/preload.js',
-      '/studio-tokens.css',
-      '/studio-layout.css',
-      '/studio-components.css',
-      '/studio-i18n.js',
-      '/studio-api.js',
-      '/studio-state.js',
-      '/studio-pad.js',
-      '/studio-gallery.js',
-      '/studio-app.js',
-    ];
-    for (const p of staticWhitelist) {
+    // 已下架的废弃 Studio 静态页路由全部返回 404 + 严格 API CSP + nosniff
+    const expectedApiCsp = "default-src 'none'; base-uri 'none'; form-action 'none'";
+    for (const p of ['/', '/index.html', '/preload.js', '/studio-tokens.css', '/studio-app.js']) {
       const res = await httpRequest({ port, reqPath: p });
-      assert.equal(res.statusCode, 200, `Static route ${p} must return 200`);
-      assert.equal(res.headers['content-security-policy'], STUDIO_WEB_CSP);
+      assert.equal(res.statusCode, 404, `Retired studio route ${p} must return 404`);
+      assert.equal(res.headers['content-security-policy'], expectedApiCsp);
       assert.equal(res.headers['x-content-type-options'], 'nosniff');
+      assert.deepEqual(JSON.parse(res.body.toString('utf8')), { ok: false, error: 'not_found' });
     }
 
     // 路径穿越 -> 404
@@ -1595,7 +1581,7 @@ test('savePatch: 显式 slots.source 不被遗留 mediaPath 覆写、enabled:fal
   }
 });
 
-test('WallpaperStudioServer: /masters/* 无 Origin 恒带 Vary/ACAO、cross-site image 200 与 STUDIO_FALLBACK_PRELOAD_JS 双令牌注入', async () => {
+test('WallpaperStudioServer: /masters/* 无 Origin 恒带 Vary/ACAO 与 cross-site image 200', async () => {
   const srv = new WallpaperStudioServer({
     rootDir: ROOT,
     studioWebPort: 0,
@@ -1635,46 +1621,6 @@ test('WallpaperStudioServer: /masters/* 无 Origin 恒带 Vary/ACAO、cross-site
     assert.equal(crossSiteImage.headers.vary, 'Origin');
     assert.equal(crossSiteImage.headers['access-control-allow-origin'], '*');
     assert.deepEqual(crossSiteImage.body, expectedAvif);
-
-    // 3) STUDIO_FALLBACK_PRELOAD_JS 同时暴露 window.antigravity.getSidecarToken 与 window.sidecar.getToken
-    assert.doesNotThrow(() => new vm.Script(STUDIO_FALLBACK_PRELOAD_JS, { filename: 'studio-fallback-preload.js' }));
-    const mkSandbox = (extra = {}) => {
-      const listeners = new Map();
-      const sb = {
-        URLSearchParams,
-        Set,
-        Date,
-        String,
-        location: { search: '?token=tok-fallback-99' },
-        parent: null,
-        addEventListener(type, fn) {
-          if (!listeners.has(type)) listeners.set(type, new Set());
-          listeners.get(type).add(fn);
-        },
-        ...extra,
-      };
-      sb.window = sb;
-      sb.globalThis = sb;
-      return sb;
-    };
-
-    const freshSb = mkSandbox();
-    vm.runInNewContext(STUDIO_FALLBACK_PRELOAD_JS, freshSb);
-    assert.equal(typeof freshSb.antigravity?.getSidecarToken, 'function');
-    assert.equal(typeof freshSb.sidecar?.getToken, 'function');
-    assert.equal(freshSb.antigravity.getSidecarToken(), 'tok-fallback-99');
-    assert.equal(freshSb.sidecar.getToken(), 'tok-fallback-99');
-
-    // 当宿主的 window.antigravity 或 window.sidecar 仅存在部分对象时，仍补齐缺失方法
-    const partialSb = mkSandbox({
-      antigravity: { postMessage() {} },
-      sidecar: {},
-    });
-    vm.runInNewContext(STUDIO_FALLBACK_PRELOAD_JS, partialSb);
-    assert.equal(typeof partialSb.antigravity.getSidecarToken, 'function');
-    assert.equal(typeof partialSb.sidecar.getToken, 'function');
-    assert.equal(partialSb.antigravity.getSidecarToken(), 'tok-fallback-99');
-    assert.equal(partialSb.sidecar.getToken(), 'tok-fallback-99');
   } finally {
     await srv.stop();
   }
@@ -1932,141 +1878,175 @@ test('WallpaperService: _writeQueue 20 并发 savePatch 严格 FIFO 串行不丢
   }
 });
 
-test('studio-api: resolveDirectBaseUrl 推导 --daemon-4861 与 fetch 超时熔断解锁 syncInFlight 并立即恢复', async () => {
-  let timerSeq = 1;
-  const timers = new Map();
-  let fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) });
-  const fetchCalls = [];
+test('WallpaperStudioServer: 无宿主环境变量自举（127.0.0.1:0 + 48位随机token + stop刷新 + get-state透传可直访media/scene/masters）', async () => {
+  const prevEnvPort = process.env.ANTIGRAVITY_SIDECAR_WEB_PORT;
+  const prevEnvToken = process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN;
+  delete process.env.ANTIGRAVITY_SIDECAR_WEB_PORT;
+  delete process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN;
 
-  class MockAbortController {
-    constructor() {
-      const listeners = new Set();
-      this.signal = {
-        aborted: false,
-        addEventListener(type, fn) { if (type === 'abort') listeners.add(fn); },
-        removeEventListener(type, fn) { if (type === 'abort') listeners.delete(fn); },
-      };
-      this._listeners = listeners;
-    }
-    abort() {
-      if (this.signal.aborted) return;
-      this.signal.aborted = true;
-      for (const fn of [...this._listeners]) fn();
-    }
+  const tmpDir = mkTempDir('prism-wp-self-bootstrap-');
+  const configPath = path.join(tmpDir, 'obsidian-prism-wallpaper.json');
+  const sceneCacheDir = path.join(tmpDir, 'scene-cache');
+  const recentPng = path.join(tmpDir, 'recent-self-boot.png');
+  const recentBuf = makePngBytes(44);
+  fs.writeFileSync(recentPng, recentBuf);
+
+  const workshopRoot = path.join(tmpDir, '431960');
+  const itemDir = path.join(workshopRoot, '882244');
+  fs.mkdirSync(itemDir, { recursive: true });
+  const thumbBuf = makePngBytes(32);
+  fs.writeFileSync(path.join(itemDir, 'project.json'), JSON.stringify({ title: 'SelfBoot Scene', type: 'scene', preview: 'preview.png' }));
+  fs.writeFileSync(path.join(itemDir, 'preview.png'), thumbBuf);
+
+  const sceneItemDir = path.join(sceneCacheDir, '882244');
+  fs.mkdirSync(sceneItemDir, { recursive: true });
+  const bundleObj = { workshopId: '882244', schemaVersion: 1, layers: [] };
+  fs.writeFileSync(path.join(sceneItemDir, 'scene-bundle.json'), JSON.stringify(bundleObj), 'utf8');
+
+  const svc = createWallpaperService({ configPath, sceneCacheDir });
+  let dispatcher;
+  const srv = new WallpaperStudioServer({
+    rootDir: ROOT,
+    ensureWallpaperService: async () => svc,
+    executeWallpaperRpc: (action, payload, opts) => executeWallpaperRpc(dispatcher, action, payload, opts),
+  });
+  dispatcher = new RpcDispatcher({
+    getCdp: () => ({ readConfig: () => ({ theme: 'dark', skin: 'prism-obsidian' }) }),
+    sessionRegistry: { sessions: new Map() },
+    channelOrchestrator: {
+      ensureWallpaperService: async () => svc,
+      services: { wallpaperStudioServer: srv },
+    },
+  });
+
+  try {
+    await svc.handleRpc('save-config', { enabled: true, slot: 'dark', mediaPath: recentPng });
+    await svc.handleRpc('authorize-steam', { path: workshopRoot });
+    await svc.handleRpc('scan-steam');
+    const seeded = await svc.handleRpc('get-state');
+    const recentId = seeded.config.library.recent[0].id;
+
+    // 1) 无 env、无显式端口/令牌 -> 自动绑定 127.0.0.1:<port> 并生成 48 位随机十六进制令牌
+    const started1 = await srv.start();
+    assert.equal(started1.started, true);
+    assert.ok(started1.port > 0);
+    assert.equal(srv.server.address().address, '127.0.0.1');
+
+    const tok1 = srv.getToken();
+    assert.match(tok1, /^[0-9a-f]{48}$/);
+    assert.equal(srv.getToken(), tok1, 'Auto token must stay stable within one run');
+
+    // 2) executeWallpaperRpc(dispatcher, 'get-state') 透出 studioBaseUrl / studioToken / masterAssets
+    const rpcState = await executeWallpaperRpc(dispatcher, 'get-state', {});
+    assert.equal(rpcState.ok, true);
+    assert.equal(rpcState.studioBaseUrl, `http://127.0.0.1:${started1.port}`);
+    assert.equal(rpcState.studioToken, tok1);
+    assert.equal(rpcState.masterAssets['daylight-blinds'].beauty, `http://127.0.0.1:${started1.port}/masters/daylight-blinds.avif`);
+
+    const port = started1.port;
+    const tokQ = encodeURIComponent(rpcState.studioToken);
+    const expectedAvif = fs.readFileSync(path.join(ROOT, 'vendor', 'wallpaper', 'masters', 'daylight-blinds.avif'));
+
+    // 3) 透出的 studioBaseUrl + studioToken 可直接鉴权访问 steam-thumb / recent / scene / masters
+    const steamThumbRes = await httpRequest({
+      port,
+      reqPath: `/api/wallpaper/media/steam-thumb/882244?token=${tokQ}`,
+      headers: { Host: `127.0.0.1:${port}`, 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Dest': 'image' },
+    });
+    assert.equal(steamThumbRes.statusCode, 200);
+    assert.deepEqual(steamThumbRes.body, thumbBuf);
+
+    const recentRes = await httpRequest({
+      port,
+      reqPath: `/api/wallpaper/media/recent/${recentId}?token=${tokQ}`,
+      headers: { Host: `127.0.0.1:${port}`, 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Dest': 'image' },
+    });
+    assert.equal(recentRes.statusCode, 200);
+    assert.deepEqual(recentRes.body, recentBuf);
+
+    const sceneRes = await httpRequest({
+      port,
+      reqPath: `/api/wallpaper/scene/882244/bundle.json?token=${tokQ}`,
+      headers: { Host: `127.0.0.1:${port}` },
+    });
+    assert.equal(sceneRes.statusCode, 200);
+    assert.deepEqual(JSON.parse(sceneRes.body.toString('utf8')), bundleObj);
+
+    const masterRes = await httpRequest({
+      port,
+      reqPath: '/masters/daylight-blinds.avif',
+      headers: { Host: `127.0.0.1:${port}` },
+    });
+    assert.equal(masterRes.statusCode, 200);
+    assert.deepEqual(masterRes.body, expectedAvif);
+
+    // 缺 token 访问 API/媒体/场景仍 403
+    assert.equal((await httpRequest({ port, reqPath: '/api/wallpaper/media/steam-thumb/882244' })).statusCode, 403);
+    assert.equal((await httpRequest({ port, reqPath: '/api/wallpaper/scene/882244/bundle.json' })).statusCode, 403);
+
+    // 4) stop() 重置自举令牌，下次 start() 生成全新的 48 位随机 token
+    await srv.stop();
+    assert.equal(srv.getPort(), 0);
+    const started2 = await srv.start();
+    assert.equal(started2.started, true);
+    assert.ok(started2.port > 0);
+    const tok2 = srv.getToken();
+    assert.match(tok2, /^[0-9a-f]{48}$/);
+    assert.notEqual(tok2, tok1, 'stop() must reset auto token so next start() rotates it');
+  } finally {
+    await srv.stop();
+    await svc.dispose();
+    if (prevEnvPort === undefined) delete process.env.ANTIGRAVITY_SIDECAR_WEB_PORT;
+    else process.env.ANTIGRAVITY_SIDECAR_WEB_PORT = prevEnvPort;
+    if (prevEnvToken === undefined) delete process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN;
+    else process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN = prevEnvToken;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
 
-  const sb = {
-    window: null,
-    globalThis: null,
-    URLSearchParams,
-    AbortController: MockAbortController,
-    Date,
-    Math,
-    JSON,
-    Set,
-    Map,
-    Array,
-    Object,
-    String,
-    Number,
-    Boolean,
-    Promise,
-    Error,
-    location: { hostname: 'obsidian-prism--daemon-4861', search: '?token=studio-tok-4861' },
-    navigator: { language: 'zh-CN' },
-    setTimeout(fn, ms = 0) {
-      const id = timerSeq++;
-      timers.set(id, { fn, ms: Number(ms) || 0 });
-      return id;
-    },
-    clearTimeout(id) {
-      timers.delete(id);
-    },
-    fetch(url, opts) {
-      fetchCalls.push({ url, opts });
-      return fetchImpl(url, opts);
-    },
-  };
-  sb.window = sb.globalThis = sb;
-
-  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'vendor', 'wallpaper', 'studio-ui', 'studio-i18n.js'), 'utf8'), sb, {
-    filename: 'studio-i18n.js',
-  });
-  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'vendor', 'wallpaper', 'studio-ui', 'studio-state.js'), 'utf8'), sb, {
-    filename: 'studio-state.js',
-  });
-  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'vendor', 'wallpaper', 'studio-ui', 'studio-api.js'), 'utf8'), sb, {
-    filename: 'studio-api.js',
-  });
-
-  const PS = sb.__prismStudio;
-  const noop = () => {};
-  PS.app = { renderTopbar: noop, renderConsole: noop, renderAdvancedDrawer: noop, renderContrastHint: noop, renderAll: noop, showToast: noop };
-  PS.gallery = { renderActiveGalleryTab: noop, syncSelectionClasses: noop, getGalleryDataSignature: () => 'sig-1' };
-
-  // 1) 从 plugin://obsidian-prism--daemon-4861 自动推导 http://127.0.0.1:4861
-  assert.equal(PS.api.resolveDirectBaseUrl(), 'http://127.0.0.1:4861');
-  assert.equal(PS.api.getApiBaseUrl(), 'http://127.0.0.1:4861');
-  assert.equal(PS.api.buildStudioUrl('/api/wallpaper/state'), 'http://127.0.0.1:4861/api/wallpaper/state');
-
-  // 2) fetch 永久挂起 -> 触发超时熔断解锁 syncInFlight === false
-  let abortedSignals = 0;
-  fetchImpl = (_url, opts) => new Promise(() => {
-    opts?.signal?.addEventListener?.('abort', () => { abortedSignals += 1; });
-  });
-
-  const failedCommitPromise = PS.api.commitConfigImmediate({ enabled: true, slots: { dark: { blurPx: 7 } } });
-  assert.equal(PS.state.state.syncInFlight, true);
-
-  let settled = false;
-  let firstCommitResult = null;
-  failedCommitPromise.then((res) => { settled = true; firstCommitResult = res; });
-
-  for (let guard = 0; guard < 20 && !settled; guard += 1) {
-    await Promise.resolve();
-    const entries = [...timers.entries()];
-    if (!entries.length) {
-      await new Promise((r) => setTimeout(r, 0));
-      continue;
-    }
-    for (const [id, entry] of entries) {
-      timers.delete(id);
-      entry.fn();
-    }
-  }
-
-  assert.equal(settled, true, 'Hung fetch commit must settle after timeout');
-  assert.equal(firstCommitResult, false);
-  assert.equal(PS.state.state.syncInFlight, false, 'syncInFlight must unlock after timeout');
-  assert.equal(PS.state.state.offlineMode, true);
-  assert.ok(abortedSignals >= 2, 'Timeout circuit breaker must abort hung fetch signals');
-  assert.ok(fetchCalls.some((c) => c.url.startsWith('http://127.0.0.1:4861/api/wallpaper')), 'Direct base URL must be attempted first');
-  assert.ok(fetchCalls.some((c) => c.url.startsWith('/api/wallpaper')), 'Direct timeout must fall back to relative URL');
-
-  // 3) 恢复网络后，后续提交立即恢复成功
-  fetchCalls.length = 0;
-  fetchImpl = async (_url, opts) => {
-    const parsed = JSON.parse(opts.body);
-    assert.equal(parsed.action, 'set-config');
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({
-        ok: true,
-        config: {
-          enabled: true,
-          slots: { dark: { blurPx: 11 } },
-        },
-      }),
+test('dispatchWallpaperUiCommand(target=settings) 优先打开 Prism Dock wallpaper Tab，且 HUD/设置卡片 9 语种无 Wallpaper Studio 残留', async () => {
+  const entry = createTrustedMockEntry({ id: 'win-dock-open', contextId: 21 });
+  const openedTabs = [];
+  entry.session.send = async (method, params) => {
+    entry.calls.push({ method, params });
+    const sb = {
+      window: null,
+      globalThis: null,
+      document: { querySelector: () => null, getElementById: () => null },
+      __agPrismDock: { open: (opts) => openedTabs.push(opts) },
     };
+    sb.window = sb.globalThis = sb;
+    return { result: { value: vm.runInNewContext(params.expression, sb) } };
   };
+  const rpc = new RpcDispatcher({
+    getCdp: () => ({ readConfig: () => ({ theme: 'dark' }) }),
+    sessionRegistry: { sessions: new Map([[entry.id, entry]]) },
+    channelOrchestrator: {},
+  });
 
-  const recovered = await PS.api.commitConfigImmediate({ enabled: true, slots: { dark: { blurPx: 11 } } });
-  assert.equal(recovered, true);
-  assert.equal(PS.state.state.syncInFlight, false);
-  assert.equal(PS.state.state.offlineMode, false);
-  assert.equal(PS.state.state.config.slots.dark.blurPx, 11);
-  assert.equal(fetchCalls.length, 1);
+  const res = await dispatchWallpaperUiCommand(rpc, { target: 'settings' });
+  assert.equal(res.ok, true);
+  assert.equal(res.target, 'settings');
+  assert.equal(res.via, 'prism-dock');
+  assert.deepEqual(JSON.parse(JSON.stringify(openedTabs)), [{ tab: 'wallpaper' }]);
+
+  // 校验 9 语种 hud-i18n 与 settings-ui-i18n 无 "Wallpaper Studio" 残留且非 CJK 0 汉字
+  const hudI18n = require(path.join(ROOT, 'vendor', 'wallpaper', 'hud-i18n.js'));
+  const setI18n = require(path.join(ROOT, 'vendor', 'wallpaper', 'settings-ui-i18n.js'));
+  const locales = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr'];
+  const nonCjk = ['en', 'ko', 'es', 'fr', 'de', 'tr'];
+  for (const [name, dict] of [['hud-i18n', hudI18n.HUD_I18N], ['settings-ui-i18n', setI18n.WALLPAPER_I18N]]) {
+    assert.deepEqual(Object.keys(dict).sort(), [...locales].sort(), `${name} must cover exact 9 locales`);
+    for (const loc of locales) {
+      for (const [k, v] of Object.entries(dict[loc])) {
+        assert.ok(typeof v === 'string' && v.trim().length > 0, `${name}[${loc}].${k} must be non-empty`);
+        assert.equal(/Wallpaper Studio/i.test(v), false, `${name}[${loc}].${k} must not mention retired Wallpaper Studio`);
+        if (nonCjk.includes(loc)) {
+          assert.equal(/[\u4e00-\u9fff]/.test(v), false, `${name}[${loc}].${k} must contain 0 Han characters`);
+        }
+      }
+    }
+  }
 });
 
 test('Phase 1: POST /api/wallpaper set-theme 与 GET /api/wallpaper/state 返回 themeOverride/hostTheme', async () => {

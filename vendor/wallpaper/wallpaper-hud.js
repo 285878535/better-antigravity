@@ -300,9 +300,27 @@
       const studioLbl = el('span'), studioBtn = btn(`${C}chip`, `${T}studio`, 'studio');
       studioBtn.appendChild(studioLbl);
       studioBtn.addEventListener('click', () => {
-        const iframe = doc.querySelector?.('iframe[data-testid="sidecar-iframe"]');
-        if (iframe?.focus) { try { iframe.focus(); } catch {} }
-        showToast(pack.studioHintToast);
+        let openedDock = false;
+        const dock = win?.__agPrismDock || G?.__agPrismDock;
+        if (dock && typeof dock.open === 'function') {
+          try { dock.open({ tab: 'wallpaper' }); openedDock = true; } catch {}
+        }
+        if (!openedDock) {
+          const hasDock = Boolean(
+            doc?.querySelector?.('[data-testid="ag-prism-dock-trigger"], [data-testid="ag-prism-dock-root"]')
+            || win?.__agPrismDockModules || G?.__agPrismDockModules
+          );
+          const CE = win?.CustomEvent || G?.CustomEvent;
+          if (typeof win?.dispatchEvent === 'function') {
+            try {
+              win.dispatchEvent(CE
+                ? new CE('ag-prism-open-dock', { detail: { tab: 'wallpaper' } })
+                : { type: 'ag-prism-open-dock', detail: { tab: 'wallpaper' } });
+              if (hasDock) openedDock = true;
+            } catch {}
+          }
+        }
+        if (!openedDock) showToast(pack.studioHintToast);
       });
 
       const geneResetBtn = btn(`${C}ico`, `${T}gene-reset`, 'reset');

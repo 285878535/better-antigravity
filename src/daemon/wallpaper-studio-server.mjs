@@ -1,6 +1,5 @@
-// Obsidian Prism 原生 Sidecar Wallpaper Studio 本地环回服务与三端 RPC 广播引擎（Tier 2，无原型 Mixin）
+// Obsidian Prism 壁纸本地回环媒体/场景/母带服务与三端 RPC 广播引擎（Tier 2，无原型 Mixin）
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -37,32 +36,10 @@ const LOOPBACK_HOST_HEADER_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})
 const ALLOWED_STUDIO_ORIGIN_RE = /^(?:https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?|vscode-file:\/\/[a-z0-9._-]+|app:\/\/[a-z0-9._-]+|plugin:\/\/[a-z0-9._-]+)$/i;
 const MEDIA_ROUTE_RE = /^\/api\/wallpaper\/(?:media\/(steam-thumb|steam-video|recent|local-thumb)\/([A-Za-z0-9_-]{1,64})|(steam-thumb|local-thumb)(?:\/([A-Za-z0-9_-]{1,64}))?)$/;
 const SCENE_ROUTE_RE = /^\/api\/wallpaper\/scene\/(\d{1,20})\/([A-Za-z0-9._-]{1,128})$/;
-const MAX_STATIC_BYTES = 2 * 1024 * 1024, MAX_PRELOAD_BYTES = 512 * 1024, MAX_TRACKED_CLIENT_SESSIONS = 32;
+const MAX_TRACKED_CLIENT_SESSIONS = 32;
 const MUTATION_SEQ_ACTIONS = new Set(['set-config', 'save-config', 'select-steam', 'select-recent', 'pick-media', 'clear-media']);
 const isAllowedStudioAction = (act) => act === 'set-theme' || WALLPAPER_ALLOWED_ACTIONS.has(act);
-
-export const STUDIO_WEB_CSP = [
-  "default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' http://127.0.0.1:* data: blob:", "media-src 'self' http://127.0.0.1:* blob:",
-  "connect-src 'self' http://127.0.0.1:*", "font-src 'self' data:", "base-uri 'none'", "form-action 'none'",
-  "frame-ancestors 'self' vscode-file: app: plugin: http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:*",
-].join('; ');
-
-export const STUDIO_FALLBACK_PRELOAD_JS = `(function(){'use strict';function rt(){try{var q=new URLSearchParams(window.location.search||'').get('token');if(q)return q;}catch(_){}try{var a=window.antigravity;if(a&&typeof a.getSidecarToken==='function'&&a.getSidecarToken!==rt){var t=a.getSidecarToken();if(t)return String(t);}}catch(_){}try{var s=window.sidecar;if(s&&typeof s.getToken==='function'&&s.getToken!==rt){var k=s.getToken();if(k)return String(k);}}catch(_){}return typeof window.__SIDECAR_UI_TOKEN__==='string'?window.__SIDECAR_UI_TOKEN__:'';}var tok=rt();if(typeof window.__SIDECAR_UI_TOKEN__!=='string'||(!window.__SIDECAR_UI_TOKEN__&&tok)){try{window.__SIDECAR_UI_TOKEN__=tok;}catch(_){}}if(!window.antigravity||typeof window.antigravity!=='object'){var ls=new Set(),seq=0;window.addEventListener('message',function(ev){var d=ev&&ev.data;if(d&&typeof d==='object')ls.forEach(function(fn){try{fn(d);}catch(_){}});});window.antigravity={isFallbackSdk:true,postMessage:function(p){try{if(window.parent&&window.parent!==window)window.parent.postMessage(p,'*');}catch(_){}},onMessage:function(fn){if(typeof fn!=='function')return function(){};ls.add(fn);return function(){ls.delete(fn);};},getSidecarToken:rt,requestId:function(){seq=(seq+1)%1000000;return 'studio-'+Date.now()+'-'+seq;}};}else if(typeof window.antigravity.getSidecarToken!=='function'){try{window.antigravity.getSidecarToken=rt;}catch(_){}}if(!window.sidecar||typeof window.sidecar!=='object'){window.sidecar={isFallbackSdk:true,getToken:rt,get uiToken(){return rt();},get token(){return rt();}};}else if(typeof window.sidecar.getToken!=='function'){try{window.sidecar.getToken=rt;}catch(_){}}})();\n`;
-
-const MIME_HTML = 'text/html; charset=utf-8';
-const MIME_CSS = 'text/css; charset=utf-8';
-const MIME_JS = 'application/javascript; charset=utf-8';
-const sf = (file, mime) => Object.freeze({ file, mime });
-const STATIC_ROUTE_TABLE = Object.freeze({
-  '/': sf('index.html', MIME_HTML), '/index.html': sf('index.html', MIME_HTML),
-  '/studio.css': sf('studio.css', MIME_CSS), '/studio.js': sf('studio.js', MIME_JS),
-  '/studio-tokens.css': sf('studio-tokens.css', MIME_CSS), '/studio-layout.css': sf('studio-layout.css', MIME_CSS),
-  '/studio-components.css': sf('studio-components.css', MIME_CSS), '/studio-i18n.js': sf('studio-i18n.js', MIME_JS),
-  '/studio-api.js': sf('studio-api.js', MIME_JS), '/studio-state.js': sf('studio-state.js', MIME_JS),
-  '/studio-pad.js': sf('studio-pad.js', MIME_JS), '/studio-gallery.js': sf('studio-gallery.js', MIME_JS),
-  '/studio-app.js': sf('studio-app.js', MIME_JS),
-});
+const API_SECURITY_CSP = "default-src 'none'; base-uri 'none'; form-action 'none'";
 
 export const MASTER_ROUTE_TABLE = Object.freeze({
   '/masters/daylight-blinds.avif': Object.freeze({ file: 'daylight-blinds.avif', contentType: 'image/avif', maxBytes: 1024 * 1024 }),
@@ -151,6 +128,11 @@ export async function dispatchWallpaperUiCommand(rpc, rawCmd = {}, { preferredEn
     const r = await deliverWallpaperHudToEntry(rpc, chosen, ctxId, { autoOpen: true });
     return { ok: Boolean(r && r.ok !== false), target: 'hud', status: r?.status || 'dispatched' };
   }
+  const dockExpr = `(()=>{try{const d=window.__agPrismDock||globalThis.__agPrismDock;if(d&&typeof d.open==='function'){d.open({tab:'wallpaper'});return{ok:true,via:'prism-dock'};}const hasDock=Boolean(document.querySelector?.('[data-testid="ag-prism-dock-trigger"],[data-testid="ag-prism-dock-root"]')||window.__agPrismDockModules);const CE=window.CustomEvent||globalThis.CustomEvent;if(typeof window.dispatchEvent==='function'){window.dispatchEvent(CE?new CE('ag-prism-open-dock',{detail:{tab:'wallpaper'}}):{type:'ag-prism-open-dock',detail:{tab:'wallpaper'}});if(hasDock)return{ok:true,via:'prism-dock-event'};}}catch{}return{ok:false};})()`;
+  const dockP = { expression: dockExpr, returnByValue: true, awaitPromise: false };
+  if (typeof ctxId === 'number') dockP.contextId = ctxId;
+  const dockRes = (await chosen.session.send('Runtime.evaluate', dockP, 2500).catch(() => null))?.result?.value;
+  if (dockRes && dockRes.ok) return { ok: true, target: 'settings', via: dockRes.via || 'prism-dock' };
   await rpc.channelOrchestrator?.deliverSettingsChannelToEntry?.(chosen, ctxId)?.catch?.(() => null);
   const p = { expression: `(()=>{try{const s=document.querySelector?.('[data-testid="prism-wallpaper-settings"]')||document.getElementById?.('ag-cs-settings-sec');s?.scrollIntoView?.({behavior:'smooth',block:'center'});return{ok:true,found:Boolean(s)};}catch{return{ok:false};}})()`, returnByValue: true, awaitPromise: false };
   if (typeof ctxId === 'number') p.contextId = ctxId;
@@ -334,30 +316,15 @@ function readSafeRegularBuffer(filePath, maxBytes, expectedRootReal = '') {
   } catch { return null; }
 }
 
-function discoverHostPreloadCandidates(explicitPath = '') {
-  const out = [];
-  if (typeof explicitPath === 'string' && explicitPath.trim()) out.push(path.resolve(explicitPath.trim()));
-  const envPath = String(process.env.ANTIGRAVITY_SIDECAR_PRELOAD_PATH || '').trim();
-  if (envPath) out.push(path.resolve(envPath));
-  out.push(path.join(os.homedir(), '.gemini', 'antigravity', 'lib', 'node_modules', 'sidecar_sdk', 'preload.js'));
-  const relSdk = path.join('resources', 'app', 'extensions', 'antigravity', 'sidecar_sdk', 'preload.js');
-  if (process.platform === 'win32') out.push(path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Programs', 'Antigravity', relSdk));
-  else if (process.platform === 'darwin') {
-    const macRel = path.join('Antigravity.app', 'Contents', 'Resources', 'app', 'extensions', 'antigravity', 'sidecar_sdk', 'preload.js');
-    out.push(path.join('/Applications', macRel), path.join(os.homedir(), 'Applications', macRel));
-  } else out.push(path.join('/usr', 'share', 'antigravity', relSdk), path.join('/opt', 'Antigravity', relSdk));
-  return out;
-}
-
 export class WallpaperStudioServer {
   constructor({
-    rootDir = DEFAULT_ROOT_DIR, studioWebPort = null, studioUiToken = null, studioPreloadPath = null,
+    rootDir = DEFAULT_ROOT_DIR, studioWebPort = null, studioUiToken = null,
     executeWallpaperRpc: rpcFn = null, ensureWallpaperService = null, cdp = null, log = () => {},
   } = {}) {
     this._rootDir = path.resolve(rootDir || DEFAULT_ROOT_DIR);
     this._explicitPort = studioWebPort;
     this._explicitToken = typeof studioUiToken === 'string' ? studioUiToken : null;
-    this._explicitPreloadPath = typeof studioPreloadPath === 'string' ? studioPreloadPath : '';
+    this._autoToken = '';
     this._executeWallpaperRpc = rpcFn;
     this._ensureWallpaperService = ensureWallpaperService;
     this._cdp = cdp;
@@ -376,12 +343,19 @@ export class WallpaperStudioServer {
     return { themeOverride, hostTheme: themeOverride === 'dark' || themeOverride === 'light' ? themeOverride : detectActiveThemeFromConfig(c), studioToken: this.getToken() };
   }
   _resolveTargetPort() {
-    return this._explicitPort !== null && this._explicitPort !== undefined && this._explicitPort !== ''
-      ? parseValidStudioPort(this._explicitPort, { allowZero: true })
-      : parseValidStudioPort(process.env.ANTIGRAVITY_SIDECAR_WEB_PORT, { allowZero: false });
+    if (this._explicitPort !== null && this._explicitPort !== undefined && this._explicitPort !== '') {
+      return parseValidStudioPort(this._explicitPort, { allowZero: true });
+    }
+    const rawEnv = process.env.ANTIGRAVITY_SIDECAR_WEB_PORT;
+    if (rawEnv === undefined || rawEnv === null || String(rawEnv).trim() === '') return 0;
+    return parseValidStudioPort(rawEnv, { allowZero: false });
   }
   _resolveExpectedToken() {
-    return this._explicitToken !== null ? this._explicitToken.trim() : String(process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN || '').trim();
+    if (this._explicitToken !== null) return this._explicitToken.trim();
+    const envTok = String(process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN || '').trim();
+    if (envTok) return envTok;
+    if (!this._autoToken) this._autoToken = crypto.randomBytes(24).toString('hex');
+    return this._autoToken;
   }
   _hdr(req, k) { const v = req?.headers?.[k]; return typeof v === 'string' ? v.trim() : ''; }
 
@@ -465,7 +439,7 @@ export class WallpaperStudioServer {
 
   _buildBaseHeaders(extra = {}, echoOrigin = '') {
     const h = {
-      'Content-Security-Policy': STUDIO_WEB_CSP, 'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': API_SECURITY_CSP, 'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'no-store', 'Cross-Origin-Resource-Policy': 'cross-origin', ...extra,
     };
     if (echoOrigin) {
@@ -486,14 +460,6 @@ export class WallpaperStudioServer {
   _sendBuffer(res, code, mime, buf, echoOrigin = '', headOnly = false, extra = {}) {
     res.writeHead(code, this._buildBaseHeaders({ 'Content-Type': mime, 'Content-Length': String(buf.length), ...extra }, echoOrigin));
     res.end(headOnly ? undefined : buf);
-  }
-
-  _readPreloadBuffer() {
-    for (const c of discoverHostPreloadCandidates(this._explicitPreloadPath)) {
-      const buf = readSafeRegularBuffer(c, MAX_PRELOAD_BYTES);
-      if (buf) return buf;
-    }
-    return Buffer.from(STUDIO_FALLBACK_PRELOAD_JS, 'utf8');
   }
 
   _readDirAssetBuffer(subDir, fileName, maxBytes) {
@@ -547,13 +513,6 @@ export class WallpaperStudioServer {
     if (!this._verifyFetchSiteHeader(req, echoOrigin, { pathname, method })) return deny403('forbidden_fetch_site', '', false, pathname);
     if (method === 'OPTIONS') { res.writeHead(204, this._buildBaseHeaders({ 'Content-Length': '0' }, echoOrigin)); res.end(); return; }
 
-    if (pathname === '/preload.js') return isGetOrHead ? this._sendBuffer(res, 200, MIME_JS, this._readPreloadBuffer(), echoOrigin, headOnly) : err405();
-    if (Object.prototype.hasOwnProperty.call(STATIC_ROUTE_TABLE, pathname)) {
-      if (!isGetOrHead) return err405();
-      const spec = STATIC_ROUTE_TABLE[pathname];
-      const buf = this._readDirAssetBuffer('studio-ui', spec.file, MAX_STATIC_BYTES);
-      return buf ? this._sendBuffer(res, 200, spec.mime, buf, echoOrigin, headOnly) : json(404, { ok: false, error: 'asset_not_found' }, headOnly);
-    }
     if (Object.prototype.hasOwnProperty.call(MASTER_ROUTE_TABLE, pathname)) {
       if (!isGetOrHead) return err405();
       const spec = MASTER_ROUTE_TABLE[pathname];
@@ -651,7 +610,7 @@ export class WallpaperStudioServer {
   async stop() {
     if (this._startingPromise) await this._startingPromise.catch(() => null);
     const srv = this.server;
-    this.server = null; this.port = 0; this._clientMutationSeqs.clear();
+    this.server = null; this.port = 0; this._autoToken = ''; this._clientMutationSeqs.clear();
     for (const sock of this._sockets) { try { sock.destroy(); } catch {} }
     this._sockets.clear();
     if (!srv) return;
