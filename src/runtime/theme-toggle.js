@@ -46,34 +46,155 @@
     const rc = (e) => (typeof e?.getBoundingClientRect === 'function' ? e.getBoundingClientRect() : null);
 
     let sn = null, gn = 0, pd = null, gT = 0, tT = 0, lp = 0, ld = 0, bt = null;
+    let idEl = null, idHad = false, ovKey = '', cv = null;
     const ov = () => getCfg().themeOverride || 'auto';
     const rdC = (e) => TC.filter((c) => clHas(e, c));
     const hd = (a, b) => (a.length ? !a.some((c) => c.includes('l')) : b.length ? !b.some((c) => c.includes('l')) : true);
     const dk = () => (ov() === 'auto' ? hd(rdC(D.body), rdC(de())) : ov() === 'dark');
     const tx = () => (TI[getLang()] || TI.en).split('|');
+    const togDark = (e, w) => {
+      const l = e?.classList;
+      if (!l || clHas(e, 'dark') === w) return;
+      if (typeof l.toggle === 'function') l.toggle('dark', w);
+      else if (w) l.add?.('dark');
+      else l.remove?.('dark');
+    };
+    const findId = () => {
+      if (idEl && idEl.isConnected !== false) return idEl;
+      const e = qs('[data-ag-prism-inner-dark="1"]') || qs('div.h-full.w-full.dark');
+      if (e && e !== D.body && e !== de()) {
+        if (!e.hasAttribute?.('data-ag-prism-inner-dark')) {
+          idHad = clHas(e, 'dark');
+          sa(e, 'data-ag-prism-inner-dark', 1);
+        }
+        idEl = e;
+        return e;
+      }
+      idEl = null;
+      return null;
+    };
 
     const dom = (o, h) => {
       const es = [D.body, h || de()];
       if (o === 'auto') {
-        if (!sn) return;
+        if (!sn && !idEl) return;
       } else if (!sn) {
         sn = [rdC(es[0]), rdC(es[1]), gp(es[0], CS), gp(es[1], CS)];
       }
-      es.forEach((e, i) => {
-        if (!e) return;
-        const l = e.classList;
+      if (sn) {
+        es.forEach((e, i) => {
+          if (!e) return;
+          const l = e.classList;
+          if (o === 'auto') {
+            l?.remove?.(...TC);
+            l?.add?.(...sn[i]);
+            if (sn[i + 2]) sp(e, CS, sn[i + 2]);
+            else rp(e, CS);
+          } else {
+            l?.remove?.(...TC.filter((c) => c.includes('l') === (o === 'dark')));
+            l?.add?.('theme-' + o);
+            sp(e, CS, o);
+          }
+        });
+      }
+      const id = o === 'auto' ? (idEl && idEl.isConnected !== false ? idEl : qs('[data-ag-prism-inner-dark="1"]')) : findId();
+      if (id) {
         if (o === 'auto') {
-          l?.remove?.(...TC);
-          l?.add?.(...sn[i]);
-          if (sn[i + 2]) sp(e, CS, sn[i + 2]);
-          else rp(e, CS);
+          togDark(id, idHad);
+          id.removeAttribute?.('data-ag-prism-inner-dark');
         } else {
-          l?.remove?.(...TC.filter((c) => c.includes('l') === (o === 'dark')));
-          l?.add?.('theme-' + o);
-          sp(e, CS, o);
+          togDark(id, o === 'dark');
         }
-      });
-      if (o === 'auto') sn = null;
+      }
+      if (o === 'auto') {
+        sn = null;
+        idEl = null;
+        idHad = false;
+      }
+    };
+
+    const h2 = (n) => Math.max(0, Math.min(255, Math.round(Number(n)))).toString(16).padStart(2, '0');
+    const pHexRgb = (raw) => {
+      const s = String(raw || '').trim();
+      if (!s || s === 'transparent') return '';
+      if (/^#[0-9a-f]{6}$/i.test(s)) return s.toUpperCase();
+      if (/^#[0-9a-f]{3}$/i.test(s)) return ('#' + s[1] + s[1] + s[2] + s[2] + s[3] + s[3]).toUpperCase();
+      if (/^#[0-9a-f]{8}$/i.test(s)) return parseInt(s.slice(7), 16) > 0 ? s.slice(0, 7).toUpperCase() : '';
+      if (/^#[0-9a-f]{4}$/i.test(s)) return parseInt(s[4], 16) > 0 ? ('#' + s[1] + s[1] + s[2] + s[2] + s[3] + s[3]).toUpperCase() : '';
+      const m = /^rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/i.exec(s);
+      if (!m) return '';
+      if (m[4] !== void 0) {
+        const a = m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+        if (!(a > 0)) return '';
+      }
+      return ('#' + h2(m[1]) + h2(m[2]) + h2(m[3])).toUpperCase();
+    };
+    const toHex = (raw) => {
+      const s = String(raw || '').trim();
+      const d = pHexRgb(s);
+      if (d || !s || s === 'transparent') return d;
+      try {
+        if (!cv && typeof D.createElement === 'function') {
+          const c = D.createElement('canvas');
+          if (c) { c.width = 1; c.height = 1; cv = c; }
+        }
+        const x = cv?.getContext?.('2d', { willReadFrequently: true }) || cv?.getContext?.('2d');
+        if (x) {
+          x.clearRect?.(0, 0, 1, 1);
+          x.fillStyle = 'rgba(0,0,0,0)';
+          x.fillStyle = s;
+          if (typeof x.fillRect === 'function' && typeof x.getImageData === 'function') {
+            x.fillRect(0, 0, 1, 1);
+            const p = x.getImageData(0, 0, 1, 1)?.data;
+            if (p && p.length >= 4) return p[3] > 0 ? ('#' + h2(p[0]) + h2(p[1]) + h2(p[2])).toUpperCase() : '';
+          }
+          const n = pHexRgb(x.fillStyle);
+          if (n) return n;
+        }
+      } catch {}
+      try {
+        if (typeof D.createElement === 'function' && typeof W?.getComputedStyle === 'function' && (D.body || de())) {
+          let out = '';
+          const p = D.body || de();
+          runGuardedMut(() => {
+            const el = D.createElement('span');
+            sp(el, 'color', s);
+            p.appendChild?.(el);
+            out = pHexRgb(W.getComputedStyle(el)?.color);
+            el.remove?.();
+          });
+          return out;
+        }
+      } catch {}
+      return '';
+    };
+
+    const syncOverlay = (isDark) => {
+      if (isDestroyed()) return;
+      const en = W?.electronNative;
+      if (!en || typeof en.setTitleBarOverlay !== 'function' || en.customWindowControls === true) return;
+      const dark = isDark === void 0 ? dk() : Boolean(isDark);
+      let bg = '', fg = '', h = 0;
+      try {
+        const cs = typeof W?.getComputedStyle === 'function' ? W.getComputedStyle(de()) : null;
+        if (cs) {
+          bg = toHex(cs.getPropertyValue?.('--sidebar'));
+          fg = toHex(cs.getPropertyValue?.('--secondary-foreground'));
+        }
+      } catch {}
+      const color = bg || (dark ? '#09090B' : '#E8EEF6');
+      const symbolColor = fg || (dark ? '#FAFAFA' : '#18181B');
+      try {
+        const r = W.navigator?.windowControlsOverlay?.getTitlebarAreaRect?.();
+        if (r && Number.isFinite(r.height) && r.height > 0) h = Math.round(r.height);
+      } catch {}
+      const key = `${color}|${symbolColor}|${h}`;
+      if (key === ovKey) return;
+      const o = h > 0 ? { color, symbolColor, height: h } : { color, symbolColor };
+      try {
+        en.setTitleBarOverlay(o);
+        ovKey = key;
+      } catch {}
     };
 
     const syncBtn = () => {
@@ -216,13 +337,15 @@
       de()?.classList?.remove?.(NT);
       if (full) {
         bt = null;
+        ovKey = '';
+        cv = null;
         dom('auto');
         try { if (W.__agPrismToggleTheme === tg) delete W.__agPrismToggleTheme; } catch {}
       }
     };
 
     W.__agPrismToggleTheme = tg;
-    return { ov, dk, dom, syncBtn, mount, hasBtn: () => Boolean(bt && bt.isConnected), stop, dispose: () => stop(true) };
+    return { ov, dk, dom, syncBtn, syncOverlay, mount, hasBtn: () => Boolean(bt && bt.isConnected), stop, dispose: () => stop(true) };
   }
 
   return { createThemeToggleController };

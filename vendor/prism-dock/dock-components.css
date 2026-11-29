@@ -187,7 +187,33 @@
 .inline-fold-summary::-webkit-details-marker { display: none; }
 .inline-fold-body { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
 
-/* Wallpaper studio: current strip, local fold and frameless gallery */
+/* Wallpaper studio: sticky header shield, current strip, local fold and frameless gallery */
+.wp-sticky-card {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: linear-gradient(var(--group-bg), var(--group-bg)), var(--dock-solid);
+}
+.wp-sticky-card::before {
+  content: "";
+  position: absolute;
+  left: -16px;
+  right: -16px;
+  top: -14px;
+  height: 28px;
+  background: var(--dock-solid);
+  z-index: -1;
+  pointer-events: none;
+}
+.wp-sticky-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(var(--group-bg), var(--group-bg)), var(--dock-solid);
+  z-index: -1;
+  pointer-events: none;
+}
 .wp-current-strip { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 10px; align-items: center; padding: 8px; border-radius: 10px; background: var(--recessed); }
 .wp-thumb-mini {
   position: relative; width: 56px; height: 36px; border-radius: 6px; display: block;

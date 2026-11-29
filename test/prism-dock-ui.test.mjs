@@ -744,3 +744,70 @@ test('11. Wave D-Fix P2-6: IME composing / keyCode 229 Enter guard on wallpaper 
     assert.deepEqual(appPatches.at(-1), { [key]: val });
   }
 });
+
+test('12. Wallpaper tab immediate slot sync on theme switch + sticky header shield + 16px dock trigger icon', () => {
+  const listeners = new Map();
+  let curTheme = 'dark';
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js',
+    'dock-i18n-latin.js',
+    'dock-bridges.js',
+    'dock-store.js',
+    'dock-ui-kit.js',
+    'dock-tab-wallpaper-optics.js',
+    'dock-tab-wallpaper.js',
+    'dock-shell.js',
+  ], {
+    navigator: { language: 'zh-CN' },
+    MutationObserver: class { observe() {} disconnect() {} },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    __agPrismToggleTheme(mode) {
+      const next = mode === 'toggle' ? (curTheme === 'dark' ? 'light' : 'dark') : (mode === 'auto' ? 'dark' : mode);
+      curTheme = next;
+      doc.documentElement.setAttribute('data-ag-cs-theme', next);
+      doc.documentElement.setAttribute('data-ag-cs-theme-override', mode === 'toggle' ? next : mode);
+      return { ok: true, mode: mode === 'toggle' ? next : mode, resolvedTheme: next, themeOverride: mode === 'toggle' ? next : mode, effectiveTheme: next };
+    },
+  });
+  doc.documentElement.setAttribute('data-ag-cs-theme', 'dark');
+  doc.documentElement.setAttribute('data-ag-cs-theme-override', 'dark');
+
+  const dock = sandbox.__agPrismDock;
+  dock.open({ tab: 'wallpaper' });
+  const hostEl = doc.querySelector('[data-testid="ag-prism-dock-host"]');
+  assert.equal(hostEl.querySelector('[data-testid="prism-wp-current-strip"]')?.getAttribute('data-slot'), 'dark', 'initial wallpaper slot should be dark');
+
+  // 1) Staying on wallpaper tab and toggling theme via Dock header button (setThemeMode) must redraw and switch to light slot immediately
+  const themeBtn = hostEl.querySelector('[data-dock-action="theme"]');
+  assert.ok(themeBtn, 'dock header theme button must exist');
+  themeBtn.click();
+  assert.equal(hostEl.querySelector('[data-testid="prism-wp-current-strip"]')?.getAttribute('data-slot'), 'light', 'setThemeMode(toggle->light) must flip wallpaper slot to light immediately');
+  assert.ok(hostEl.querySelector('[data-testid="prism-wp-editing-label"]')?.textContent.includes('浅色壁纸'), 'editing label must reflect light slot');
+
+  // 2) Dispatching ag-prism-theme-switch (onThemeSwitch) back to dark must redraw and flip back to dark slot immediately
+  curTheme = 'dark';
+  doc.documentElement.setAttribute('data-ag-cs-theme', 'dark');
+  doc.documentElement.setAttribute('data-ag-cs-theme-override', 'dark');
+  for (const fn of listeners.get('ag-prism-theme-switch') || []) {
+    fn({ detail: { mode: 'dark', resolvedTheme: 'dark' } });
+  }
+  assert.equal(hostEl.querySelector('[data-testid="prism-wp-current-strip"]')?.getAttribute('data-slot'), 'dark', 'ag-prism-theme-switch must flip wallpaper slot back to dark immediately');
+  assert.ok(hostEl.querySelector('[data-testid="prism-wp-editing-label"]')?.textContent.includes('暗色壁纸'), 'editing label must reflect dark slot');
+  dock.destroy();
+
+  // 3) CSS sticky shield & 16px dock trigger icon contract
+  const compCss = fs.readFileSync(path.join(DOCK_DIR, 'dock-components.css'), 'utf8');
+  const shellSrc = fs.readFileSync(path.join(DOCK_DIR, 'dock-shell.js'), 'utf8');
+  const wpSrc = fs.readFileSync(path.join(DOCK_DIR, 'dock-tab-wallpaper.js'), 'utf8');
+  assertCssHygiene(compCss, 'dock-components.css');
+  assert.match(compCss, /\.wp-sticky-card\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;[^}]*z-index:\s*6;[^}]*background:\s*linear-gradient\(var\(--group-bg\),\s*var\(--group-bg\)\),\s*var\(--dock-solid\);/, 'dock-components.css must define opaque .wp-sticky-card at z-index 6');
+  assert.match(compCss, /\.wp-sticky-card::before\s*\{[^}]*top:\s*-14px;[^}]*height:\s*28px;[^}]*background:\s*var\(--dock-solid\);[^}]*z-index:\s*-1;/, 'dock-components.css must define .wp-sticky-card::before top mask');
+  assert.ok(shellSrc.includes("ic('prism',16)"), 'dock-shell.js must render 16px prism icon in titlebar trigger');
+  assert.ok(wpSrc.includes("stickySec.style.zIndex = '6'"), 'dock-tab-wallpaper.js must align inline sticky zIndex to 6');
+});

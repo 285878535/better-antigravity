@@ -380,7 +380,7 @@
       attrs: { 'data-testid': 'prism-wp-sticky' },
       children: [masterRow, strip, syncRow, subtabs],
     });
-    if (stickySec?.style) { stickySec.style.position = 'sticky'; stickySec.style.top = '0'; stickySec.style.zIndex = '4'; }
+    if (stickySec?.style) { stickySec.style.position = 'sticky'; stickySec.style.top = '0'; stickySec.style.zIndex = '6'; }
     return stickySec;
   }
 

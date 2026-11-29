@@ -477,7 +477,7 @@ function createDockShell(io={}){
     syncStore();
     if(S.theme!==prevTh||S.config.themeOverride!==prevOv){
       updHead();
-      if(S.open&&(S.activeTab==='appearance'||S.modifiedOnly))draw({preserveScroll:true});
+      if(S.open&&(S.activeTab==='appearance'||S.activeTab==='wallpaper'||S.modifiedOnly))draw({preserveScroll:true});
     }
   };
   function setThemeMode(mode){
@@ -567,7 +567,7 @@ function createDockShell(io={}){
     if(!trB){
       if(!el)el=B.createEl(D);
       const tt=t('dockTriggerTooltip');
-      trB=bt('ag-prism-dock-trigger',{'data-testid':'ag-prism-dock-trigger','data-ag-no-i18n':'1','data-ag-owned':'1',[AL]:tt,title:tt,'aria-expanded':yn(S.open),[OPEN]:S.open?'1':'0',onClick:(e)=>{e?.preventDefault?.();e?.stopPropagation?.();toggle();}},ic('prism',15));
+      trB=bt('ag-prism-dock-trigger',{'data-testid':'ag-prism-dock-trigger','data-ag-no-i18n':'1','data-ag-owned':'1',[AL]:tt,title:tt,'aria-expanded':yn(S.open),[OPEN]:S.open?'1':'0',onClick:(e)=>{e?.preventDefault?.();e?.stopPropagation?.();toggle();}},ic('prism',16));
     }else sas(trB,{'aria-expanded':yn(S.open),[OPEN]:S.open?'1':'0'});
     const ov=qs(bar,'[data-testid="toggle-overview-panel"]');
     const thT=qs(bar,'#ag-prism-theme-toggle');
