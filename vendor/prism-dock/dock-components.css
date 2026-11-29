@@ -29,15 +29,12 @@
 
 /* Per-item modified dot -> hover reset icon */
 .reset-dot-btn, .dock-reset-dot { position: relative; width: 18px; height: 18px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--accent); flex-shrink: 0; }
-.dock-reset-dot[hidden] { display: none; }
-.dock-reset-dot::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); transition: transform 100ms ease; }
-.dock-reset-dot.is-modified::before { background: var(--accent); }
-.dock-reset-dot:hover::before { transform: scale(1.25); }
-.reset-dot-btn .dot-core { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); transition: opacity 100ms ease, transform 100ms ease; }
-.reset-dot-btn .dot-icon { position: absolute; inset: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; opacity: 0; transform: rotate(-35deg); transition: opacity 100ms ease, transform 100ms ease; }
+.reset-dot-btn[hidden], .dock-reset-dot[hidden] { display: none; }
+.reset-dot-btn .dot-core, .dock-reset-dot .dot-core { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); transition: opacity 120ms ease, transform 120ms ease; }
+.reset-dot-btn .dot-icon, .dock-reset-dot .dot-icon { position: absolute; inset: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; line-height: 1; opacity: 0; transform: rotate(-35deg); transition: opacity 120ms ease, transform 120ms ease; pointer-events: none; }
 .reset-dot-btn:hover, .reset-dot-btn:focus-visible, .dock-reset-dot:hover, .dock-reset-dot:focus-visible { background: var(--accent-soft); }
-.reset-dot-btn:hover .dot-core, .reset-dot-btn:focus-visible .dot-core { opacity: 0; transform: scale(0.5); }
-.reset-dot-btn:hover .dot-icon, .reset-dot-btn:focus-visible .dot-icon { opacity: 1; transform: rotate(0deg); }
+.reset-dot-btn:hover .dot-core, .reset-dot-btn:focus-visible .dot-core, .dock-reset-dot:hover .dot-core, .dock-reset-dot:focus-visible .dot-core { opacity: 0; transform: scale(0.45); }
+.reset-dot-btn:hover .dot-icon, .reset-dot-btn:focus-visible .dot-icon, .dock-reset-dot:hover .dot-icon, .dock-reset-dot:focus-visible .dot-icon { opacity: 1; transform: rotate(0deg); }
 
 /* Switch */
 .prism-switch, .dock-switch {

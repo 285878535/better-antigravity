@@ -2,19 +2,9 @@
 import { OMNI_BINDING } from '../../vendor/omni-viewer/omni-server.mjs';
 import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
 import {
-  METRICS_BINDING,
-  REPO_BINDING,
-  THOUGHT_BINDING,
-  USAGE_BINDING,
-  INLINE_DIFF_BINDING,
-  SIDEBAR_BINDING,
-  WALLPAPER_BINDING,
-  SUGGESTER_BINDING,
-  PARTITIONS_BINDING, PRISM_DOCK_BINDING,
-  WALLPAPER_MAX_PAYLOAD_BYTES,
-  WALLPAPER_ALLOWED_ACTIONS,
-  SUGGESTER_MAX_PAYLOAD_BYTES,
-  SUGGESTER_ALLOWED_ACTIONS,
+  METRICS_BINDING, REPO_BINDING, THOUGHT_BINDING, USAGE_BINDING, INLINE_DIFF_BINDING,
+  SIDEBAR_BINDING, WALLPAPER_BINDING, SUGGESTER_BINDING, PARTITIONS_BINDING, PRISM_DOCK_BINDING,
+  WALLPAPER_MAX_PAYLOAD_BYTES, WALLPAPER_ALLOWED_ACTIONS, SUGGESTER_MAX_PAYLOAD_BYTES, SUGGESTER_ALLOWED_ACTIONS,
 } from './constants.mjs';
 import { serializeJsonForEval, formatJsonArgForEval } from './fs-atomic.mjs';
 import { isAutomatedTestRuntime } from './pid-lock.mjs';
@@ -585,7 +575,7 @@ async function handleWallpaperBinding(rpc, entry, payload, executionContextId) {
   const result = await rpc.executeWallpaperRpc(action, actionPayload, {
     entry,
     executionContextId,
-    broadcastAll: false,
+    broadcastAll: true,
   });
 
   if (checkCtx()) {
@@ -710,16 +700,9 @@ const STATIC_BINDING_TABLE = Object.freeze({
 
 export class RpcDispatcher {
   constructor({
-    getCdp = () => null,
-    sessionRegistry = null,
-    channelOrchestrator = null,
-    telemetrySubsystem = null,
-    updateStorageSubsystem = null,
-    invokeExecuteRepoAction = null,
-    invokeBroadcastConfigRefresh = null,
-    invokeEnsureMainFrameId = null,
-    invokeVerifyAndHealEntry = null,
-    clock = null,
+    getCdp = () => null, sessionRegistry = null, channelOrchestrator = null, telemetrySubsystem = null,
+    updateStorageSubsystem = null, invokeExecuteRepoAction = null, invokeBroadcastConfigRefresh = null,
+    invokeEnsureMainFrameId = null, invokeVerifyAndHealEntry = null, clock = null,
   } = {}) {
     this._getCdp = getCdp;
     this.sessionRegistry = sessionRegistry;

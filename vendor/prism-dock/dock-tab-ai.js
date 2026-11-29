@@ -94,8 +94,15 @@
             primary: Boolean(a.primary), danger: Boolean(a.danger),
             onClick: function (sc) {
               if (a === pAct) doneByAct = true;
-              var res = a.onClick ? a.onClick(sc || closeProxy) : (sc || closeProxy)();
-              if (a === pAct) Promise.resolve(res).finally(function () { doneByAct = false; });
+              var reset = function () { doneByAct = false; };
+              var res;
+              try {
+                res = a.onClick ? a.onClick(sc || closeProxy) : (sc || closeProxy)();
+              } catch (err) {
+                if (a === pAct) reset();
+                throw err;
+              }
+              if (a === pAct) Promise.resolve(res).then(reset, reset);
               return res;
             },
           };

@@ -16,6 +16,7 @@ import { serializeJsonForEval } from './fs-atomic.mjs';
 import {
   buildStudioMasterMeta,
   resolveStudioPortFromRpc,
+  resolveStudioTokenFromRpc,
   mergeStudioMetaObj,
   readThemeOverrideFromConfig,
   detectActiveThemeFromConfig,
@@ -28,6 +29,7 @@ import {
 
 export {
   buildStudioMasterMeta,
+  attachStudioMetaToResult,
   readThemeOverrideFromConfig,
   detectActiveThemeFromConfig,
   detectActiveSkinFromConfig,
@@ -39,7 +41,7 @@ const STUDIO_LOOPBACK_HOST = '127.0.0.1';
 const LOOPBACK_HOST_HEADER_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i;
 const ALLOWED_STUDIO_ORIGIN_RE =
   /^(?:https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?|vscode-file:\/\/[a-z0-9._-]+|app:\/\/[a-z0-9._-]+|plugin:\/\/[a-z0-9._-]+)$/i;
-const MEDIA_ROUTE_RE = /^\/api\/wallpaper\/(?:media\/(steam-thumb|steam-video|recent)\/([A-Za-z0-9_-]{1,64})|(steam-thumb|local-thumb)(?:\/([A-Za-z0-9_-]{1,64}))?)$/;
+const MEDIA_ROUTE_RE = /^\/api\/wallpaper\/(?:media\/(steam-thumb|steam-video|recent|local-thumb)\/([A-Za-z0-9_-]{1,64})|(steam-thumb|local-thumb)(?:\/([A-Za-z0-9_-]{1,64}))?)$/;
 const MAX_STATIC_BYTES = 2 * 1024 * 1024;
 const MAX_PRELOAD_BYTES = 512 * 1024;
 const MAX_TRACKED_CLIENT_SESSIONS = 32;
@@ -103,7 +105,7 @@ async function deliverWallpaperBundleToEntry(rpc, entry, ctxId, spec) {
   else if (typeof entry.sidebarHostContextId === 'number') p.contextId = entry.sidebarHostContextId;
   try {
     const val = (await entry.session.send('Runtime.evaluate', p, 4500))?.result?.value;
-    if (val && val.ok !== false) { entry[spec.flag] = true; return val; }
+    if (val && val.ok !== false) { if (val.status !== 'deferred') entry[spec.flag] = true; return val; }
     return val || { ok: false, error: `${spec.tag}_eval_failed` };
   } catch (err) { return { ok: false, error: sanitizeSecretText(err?.message || err) }; }
 }
@@ -155,7 +157,7 @@ export async function dispatchWallpaperUiCommand(rpc, rawCmd = {}, { preferredEn
   return { ok: true, target: 'settings' };
 }
 
-export async function broadcastWallpaperConfigToWindows(rpc, latestCfg, { excludeEntry = null } = {}) {
+export async function broadcastWallpaperConfigToWindows(rpc, latestCfg, { excludeEntry = null, includeEntry = null, includeContextId = undefined } = {}) {
   if (!latestCfg || typeof latestCfg !== 'object') return 0;
   const cdp = rpc.getCdp();
   const studioPort = resolveStudioPortFromRpc(rpc);
@@ -185,24 +187,34 @@ export async function broadcastWallpaperConfigToWindows(rpc, latestCfg, { exclud
 
   const peerExpr = `(()=>{try{window.__agPrismWallpaper?.applyConfig?.(${serializeJsonForEval(broadcastCfg)});}catch{}${iframeStmt}})()`;
   let delivered = 0;
+  let sawInclude = false;
 
-  for (const other of rpc.sessionRegistry.sessions.values()) {
-    if (!other || other === excludeEntry || other.session?.closed || other.wallpaperSkipped) continue;
+  const deliverOne = async (other, fallbackCtxId = undefined) => {
+    if (!other || other === excludeEntry || other.session?.closed || other.wallpaperSkipped) return;
     if (!other.sidebarHostVerified && other.verifyDirty) {
       let tid = null;
       const guard = new Promise((r) => { tid = setTimeout(() => r(null), 2500); tid.unref?.(); });
       await Promise.race([rpc.invokeVerifyAndHealEntry(other, true), guard]).catch(() => null);
       if (tid) clearTimeout(tid);
     }
-    const target = rpc.resolveTrustedBroadcastContextId(other);
-    if (!target.ok) continue;
+    let target = rpc.resolveTrustedBroadcastContextId(other);
+    if (!target.ok && other === includeEntry && other.sidebarHostVerified === true && typeof fallbackCtxId === 'number') {
+      target = { ok: true, contextId: fallbackCtxId };
+    }
+    if (!target.ok) return;
     if (broadcastCfg.enabled && !other.wallpaperRuntimeMounted) {
       await deliverWallpaperRuntimeToEntry(rpc, other, target.contextId).catch(() => null);
     }
     const p = { expression: peerExpr, returnByValue: true, awaitPromise: false };
     if (typeof target.contextId === 'number') p.contextId = target.contextId;
     if (await other.session.send('Runtime.evaluate', p, 2500).then(() => true).catch(() => false)) delivered += 1;
+  };
+
+  for (const other of rpc.sessionRegistry?.sessions?.values?.() || []) {
+    if (other === includeEntry) sawInclude = true;
+    await deliverOne(other);
   }
+  if (includeEntry && !sawInclude) await deliverOne(includeEntry, includeContextId);
   return delivered;
 }
 
@@ -240,6 +252,7 @@ export async function executeWallpaperRpc(rpc, action, actionPayload = {}, { ent
   }
 
   const studioPort = resolveStudioPortFromRpc(rpc);
+  const studioToken = resolveStudioTokenFromRpc(rpc);
   const cdp = rpc.getCdp();
   const themeOverride = readThemeOverrideFromConfig(cdp);
   const activeTheme = themeOverride === 'dark' || themeOverride === 'light'
@@ -252,10 +265,10 @@ export async function executeWallpaperRpc(rpc, action, actionPayload = {}, { ent
     result = attachStudioMetaToResult(
       { ...result, activeTheme, hostTheme, themeOverride, activeSkin: result.activeSkin || detectActiveSkinFromConfig(cdp) },
       studioPort,
-      { themeOverride, hostTheme }
+      { themeOverride, hostTheme, studioToken }
     );
   } else if (result && result.ok && studioPort > 0) {
-    result = attachStudioMetaToResult(result, studioPort, { themeOverride, hostTheme });
+    result = attachStudioMetaToResult(result, studioPort, { themeOverride, hostTheme, studioToken });
   }
 
   if (result && result.ok && WALLPAPER_MUTATING_ACTIONS.has(act)) {
@@ -269,10 +282,16 @@ export async function executeWallpaperRpc(rpc, action, actionPayload = {}, { ent
       } catch {}
     }
     if (latestCfg && typeof latestCfg === 'object') {
+      let justMountedSelfRuntime = false;
       if (latestCfg.enabled && entry && !entry.session?.closed && !entry.wallpaperRuntimeMounted) {
-        await deliverWallpaperRuntimeToEntry(rpc, entry, executionContextId).catch(() => null);
+        const mountRes = await deliverWallpaperRuntimeToEntry(rpc, entry, executionContextId).catch(() => null);
+        if (mountRes && mountRes.ok !== false) justMountedSelfRuntime = true;
       }
-      await broadcastWallpaperConfigToWindows(rpc, latestCfg, { excludeEntry: broadcastAll ? null : entry });
+      const shouldApplyToSelf = Boolean(broadcastAll || justMountedSelfRuntime);
+      await broadcastWallpaperConfigToWindows(rpc, latestCfg, {
+        excludeEntry: shouldApplyToSelf ? null : entry,
+        ...(shouldApplyToSelf && entry ? { includeEntry: entry, includeContextId: executionContextId } : {}),
+      });
     }
   }
   return result;
@@ -335,10 +354,11 @@ export class WallpaperStudioServer {
 
   setRootDir(dir) { if (dir) this._rootDir = path.resolve(dir); }
   getPort() { return this.port || 0; }
+  getToken() { return this._resolveExpectedToken(); }
   _readThemeMeta() {
     const c = this._cdp || defaultCdp;
     const themeOverride = readThemeOverrideFromConfig(c);
-    return { themeOverride, hostTheme: themeOverride === 'dark' || themeOverride === 'light' ? themeOverride : detectActiveThemeFromConfig(c) };
+    return { themeOverride, hostTheme: themeOverride === 'dark' || themeOverride === 'light' ? themeOverride : detectActiveThemeFromConfig(c), studioToken: this.getToken() };
   }
   _resolveTargetPort() {
     return this._explicitPort !== null && this._explicitPort !== undefined && this._explicitPort !== ''
@@ -560,7 +580,8 @@ export class WallpaperStudioServer {
         const svc = typeof this._ensureWallpaperService === 'function' ? await this._ensureWallpaperService() : null;
         if (!svc) return json(503, { ok: false, error: 'wallpaper_service_unavailable' }, headOnly);
         const hdr = { 'Cross-Origin-Resource-Policy': 'cross-origin', ...(echoOrigin ? { 'Access-Control-Allow-Origin': echoOrigin, Vary: 'Origin' } : {}) };
-        const kind = mediaMatch[1] || (mediaMatch[3] === 'local-thumb' ? 'recent' : mediaMatch[3]);
+        const rawKind = mediaMatch[1] || mediaMatch[3];
+        const kind = rawKind === 'local-thumb' ? 'recent' : rawKind;
         const mediaId = mediaMatch[2] || mediaMatch[4] || String(urlObj.searchParams.get('id') || '').trim();
         if (!mediaId || !/^[A-Za-z0-9_-]{1,64}$/.test(mediaId)) return json(400, { ok: false, error: 'invalid_media_id' }, headOnly);
         if (kind === 'steam-thumb' && typeof svc.serveSteamThumb === 'function') return svc.serveSteamThumb(req, res, mediaId, hdr);

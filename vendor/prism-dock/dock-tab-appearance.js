@@ -246,29 +246,30 @@
       makeRow(ctx, 'themeId', tx(ctx, 'appThemeId', 'Theme Skin'), makeSelect(ctx, 'themeId', themeId, listThemes(ctx, themeId), onThemeChange)),
     ]);
 
+    const opt = (id, fb) => tx(ctx, `ao.${id}`, fb);
     const colorRows = [];
     let hidden = 0;
     if (resolvedTheme === 'dark') {
       if (hasCap(themeId, manifest, 'palette')) {
-        colorRows.push(makeRow(ctx, 'palette', tx(ctx, 'appPalette', 'Dark Palette'), makeSeg(ctx, 'palette', valOf(cfg, 'palette'), [['host', 'Host'], ['obsidian', 'Obsidian'], ['warm', 'Warm']]), true));
+        colorRows.push(makeRow(ctx, 'palette', tx(ctx, 'appPalette', 'Dark Palette'), makeSeg(ctx, 'palette', valOf(cfg, 'palette'), [['host', opt('host', 'Host')], ['obsidian', opt('obs', 'Obsidian')], ['warm', opt('warm', 'Warm')]]), true));
       } else hidden += 1;
       if (hasCap(themeId, manifest, 'darkAura')) {
-        colorRows.push(makeRow(ctx, 'darkAuraStyle', tx(ctx, 'appDarkAuraStyle', 'Dark Aura Style'), makeSeg(ctx, 'darkAuraStyle', valOf(cfg, 'darkAuraStyle'), [['prism', 'Prism'], ['neon', 'Neon']]), true));
-        colorRows.push(makeRow(ctx, 'darkAura', tx(ctx, 'appDarkAura', 'Dark Aura'), makeSeg(ctx, 'darkAura', valOf(cfg, 'darkAura'), [['subtle', 'Subtle'], ['balanced', 'Balanced'], ['vivid', 'Vivid']]), true));
+        colorRows.push(makeRow(ctx, 'darkAuraStyle', tx(ctx, 'appDarkAuraStyle', 'Dark Aura Style'), makeSeg(ctx, 'darkAuraStyle', valOf(cfg, 'darkAuraStyle'), [['prism', opt('prism', 'Prism')], ['neon', opt('neon', 'Neon')]]), true));
+        colorRows.push(makeRow(ctx, 'darkAura', tx(ctx, 'appDarkAura', 'Dark Aura'), makeSeg(ctx, 'darkAura', valOf(cfg, 'darkAura'), [['subtle', opt('subtle', 'Subtle')], ['balanced', opt('bal', 'Balanced')], ['vivid', opt('vivid', 'Vivid')]]), true));
       } else hidden += 2;
     } else if (hasCap(themeId, manifest, 'lightPreset')) {
-      colorRows.push(makeRow(ctx, 'lightPreset', tx(ctx, 'appLightPreset', 'Light Preset'), makeSeg(ctx, 'lightPreset', valOf(cfg, 'lightPreset'), [['crystal', 'Crystal'], ['alabaster', 'Alabaster']]), true));
+      colorRows.push(makeRow(ctx, 'lightPreset', tx(ctx, 'appLightPreset', 'Light Preset'), makeSeg(ctx, 'lightPreset', valOf(cfg, 'lightPreset'), [['crystal', opt('crys', 'Crystal')], ['alabaster', opt('alab', 'Alabaster')]]), true));
     } else hidden += 1;
 
     if (hasCap(themeId, manifest, 'accentTone')) {
-      colorRows.push(makeRow(ctx, 'accentTone', tx(ctx, 'appAccentTone', 'Accent Tone'), makeSeg(ctx, 'accentTone', valOf(cfg, 'accentTone'), [['follow', 'Follow'], ['cobalt', 'Cobalt'], ['iris', 'Iris'], ['amber', 'Amber'], ['mono', 'Mono']]), true));
+      colorRows.push(makeRow(ctx, 'accentTone', tx(ctx, 'appAccentTone', 'Accent Tone'), makeSeg(ctx, 'accentTone', valOf(cfg, 'accentTone'), [['follow', opt('follow', 'Follow')], ['cobalt', opt('cobalt', 'Cobalt')], ['iris', opt('iris', 'Iris')], ['amber', opt('amber', 'Amber')], ['mono', opt('mono', 'Mono')]]), true));
     } else hidden += 1;
     colorRows.push(makeRow(ctx, 'ambientIntensity', tx(ctx, 'appAmbient', 'Ambient Intensity'), makeSeg(ctx, 'ambientIntensity', valOf(cfg, 'ambientIntensity'), [['0', '0%'], ['35', '35%'], ['70', '70%'], ['100', '100%']]), true));
     if (hasCap(themeId, manifest, 'cornerStyle')) {
-      colorRows.push(makeRow(ctx, 'cornerStyle', tx(ctx, 'appCornerStyle', 'Corner Style'), makeSeg(ctx, 'cornerStyle', valOf(cfg, 'cornerStyle'), [['sharp', 'Sharp'], ['balanced', 'Balanced'], ['soft', 'Soft']]), true));
+      colorRows.push(makeRow(ctx, 'cornerStyle', tx(ctx, 'appCornerStyle', 'Corner Style'), makeSeg(ctx, 'cornerStyle', valOf(cfg, 'cornerStyle'), [['sharp', opt('sharp', 'Sharp')], ['balanced', opt('bal', 'Balanced')], ['soft', opt('soft', 'Soft')]]), true));
     } else hidden += 1;
     if (hasCap(themeId, manifest, 'logoInk')) {
-      colorRows.push(makeRow(ctx, 'logoInk', tx(ctx, 'appLogoInk', 'Logo Ink'), makeSeg(ctx, 'logoInk', valOf(cfg, 'logoInk'), [['accent', 'Accent'], ['foreground', 'Foreground']]), true));
+      colorRows.push(makeRow(ctx, 'logoInk', tx(ctx, 'appLogoInk', 'Logo Ink'), makeSeg(ctx, 'logoInk', valOf(cfg, 'logoInk'), [['accent', opt('accent', 'Accent')], ['foreground', opt('fg', 'Foreground')]]), true));
     } else hidden += 1;
     if (themeId !== 'classic' && hidden > 0) {
       colorRows.unshift(mk(ctx, 'div', { class: 'group-notice', text: tx(ctx, 'appThemeHiddenNote', 'Some classic color options are managed by the active theme pack; classic values are preserved.'), 'data-testid': 'prism-dock-theme-cap-notice' }));
@@ -278,20 +279,20 @@
     const chatFontVal = valOf(cfg, 'chatFont');
     const codeFontVal = valOf(cfg, 'codeFont');
     const g3 = makeGroup(ctx, 'appearance-typo', tx(ctx, 'appGrpTypo', 'Typography'), [
-      makeRow(ctx, 'chatFont', tx(ctx, 'appChatFont', 'Chat Font'), makeSelect(ctx, 'chatFont', chatFontVal, [['default', 'Default'], ['system-sans', 'System Sans'], ['noto-sans', 'Noto Sans'], ['inter', 'Inter'], ['harmony', 'HarmonyOS Sans'], ['custom', 'Custom']])),
+      makeRow(ctx, 'chatFont', tx(ctx, 'appChatFont', 'Chat Font'), makeSelect(ctx, 'chatFont', chatFontVal, [['default', opt('def', 'Default')], ['system-sans', opt('sysSans', 'System Sans')], ['noto-sans', 'Noto Sans'], ['inter', 'Inter'], ['harmony', 'HarmonyOS Sans'], ['custom', opt('custom', 'Custom')]])),
       chatFontVal === 'custom' ? makeCustomFont(ctx, 'chatFontCustom', valOf(cfg, 'chatFontCustom'), tx(ctx, 'appChatFontCustom', 'Custom Chat Font'), 'e.g. "Inter", "Noto Sans"') : null,
-      makeRow(ctx, 'codeFont', tx(ctx, 'appCodeFont', 'Code Font'), makeSelect(ctx, 'codeFont', codeFontVal, [['default', 'Default'], ['jetbrains', 'JetBrains Mono'], ['cascadia', 'Cascadia Code'], ['sfmono', 'SF Mono'], ['custom', 'Custom']])),
+      makeRow(ctx, 'codeFont', tx(ctx, 'appCodeFont', 'Code Font'), makeSelect(ctx, 'codeFont', codeFontVal, [['default', opt('def', 'Default')], ['jetbrains', 'JetBrains Mono'], ['cascadia', 'Cascadia Code'], ['sfmono', 'SF Mono'], ['custom', opt('custom', 'Custom')]])),
       codeFontVal === 'custom' ? makeCustomFont(ctx, 'codeFontCustom', valOf(cfg, 'codeFontCustom'), tx(ctx, 'appCodeFontCustom', 'Custom Code Font'), 'e.g. "JetBrains Mono", "Fira Code"') : null,
     ]);
 
     const g4 = makeGroup(ctx, 'appearance-motion', tx(ctx, 'appGrpMotion', 'Home & Motion'), [
-      makeRow(ctx, 'homeLayout', tx(ctx, 'appHomeLayout', 'Home Layout'), makeSeg(ctx, 'homeLayout', valOf(cfg, 'homeLayout'), [['studio', 'Studio'], ['classic', 'Classic'], ['off', 'Off']]), true),
+      makeRow(ctx, 'homeLayout', tx(ctx, 'appHomeLayout', 'Home Layout'), makeSeg(ctx, 'homeLayout', valOf(cfg, 'homeLayout'), [['studio', opt('studio', 'Studio')], ['classic', opt('classic', 'Classic')], ['off', opt('off', 'Off')]]), true),
       makeRow(ctx, 'homeGlow', tx(ctx, 'appHomeGlow', 'Home Glow'), makeSwitch(ctx, 'homeGlow', valOf(cfg, 'homeGlow'))),
       makeRow(ctx, 'homeRipple', tx(ctx, 'appHomeRipple', 'Home Ripple'), makeSwitch(ctx, 'homeRipple', valOf(cfg, 'homeRipple'))),
-      makeRow(ctx, 'convRipple', tx(ctx, 'appConvRipple', 'Conversation Ripple'), makeSeg(ctx, 'convRipple', valOf(cfg, 'convRipple'), [['off', 'Off'], ['subtle', 'Subtle'], ['medium', 'Medium'], ['full', 'Full']]), true),
-      makeRow(ctx, 'motionLevel', tx(ctx, 'appMotionLevel', 'Motion Level'), makeSeg(ctx, 'motionLevel', valOf(cfg, 'motionLevel'), [['off', 'Off'], ['subtle', 'Subtle'], ['standard', 'Standard'], ['ultra', 'Ultra']]), true),
-      makeRow(ctx, 'performanceMode', tx(ctx, 'appPerfMode', 'Performance Mode'), makeSeg(ctx, 'performanceMode', valOf(cfg, 'performanceMode'), [['balanced', 'Balanced'], ['performance', 'Performance'], ['quality', 'Quality']]), true),
-      makeRow(ctx, 'targetFps', tx(ctx, 'appTargetFps', 'Target FPS'), makeSeg(ctx, 'targetFps', valOf(cfg, 'targetFps'), [['60', '60'], ['120', '120'], ['180', '180'], ['native', 'Native']]), true),
+      makeRow(ctx, 'convRipple', tx(ctx, 'appConvRipple', 'Conversation Ripple'), makeSeg(ctx, 'convRipple', valOf(cfg, 'convRipple'), [['off', opt('off', 'Off')], ['subtle', opt('subtle', 'Subtle')], ['medium', opt('med', 'Medium')], ['full', opt('full', 'Full')]]), true),
+      makeRow(ctx, 'motionLevel', tx(ctx, 'appMotionLevel', 'Motion Level'), makeSeg(ctx, 'motionLevel', valOf(cfg, 'motionLevel'), [['off', opt('off', 'Off')], ['subtle', opt('subtle', 'Subtle')], ['standard', opt('std', 'Standard')], ['ultra', opt('ultra', 'Ultra')]]), true),
+      makeRow(ctx, 'performanceMode', tx(ctx, 'appPerfMode', 'Performance Mode'), makeSeg(ctx, 'performanceMode', valOf(cfg, 'performanceMode'), [['balanced', opt('bal', 'Balanced')], ['performance', opt('perf', 'Performance')], ['quality', opt('qual', 'Quality')]]), true),
+      makeRow(ctx, 'targetFps', tx(ctx, 'appTargetFps', 'Target FPS'), makeSeg(ctx, 'targetFps', valOf(cfg, 'targetFps'), [['60', '60'], ['120', '120'], ['180', '180'], ['native', opt('native', 'Native')]]), true),
     ]);
 
     const adv = mk(ctx, 'details', { class: 'prism-fold', 'data-dock-section': 'appearance-advanced', 'data-testid': 'prism-dock-appearance-advanced' }, [

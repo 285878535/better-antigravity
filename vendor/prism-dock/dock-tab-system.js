@@ -128,8 +128,15 @@
           danger: Boolean(a.danger),
           onClick: function (sc) {
             if (a === primaryAct) confirmedByAction = true;
-            var res = typeof a.onClick === 'function' ? a.onClick(sc || closeProxy) : (sc || closeProxy)();
-            if (a === primaryAct) Promise.resolve(res).finally(function () { confirmedByAction = false; });
+            var reset = function () { confirmedByAction = false; };
+            var res;
+            try {
+              res = typeof a.onClick === 'function' ? a.onClick(sc || closeProxy) : (sc || closeProxy)();
+            } catch (err) {
+              if (a === primaryAct) reset();
+              throw err;
+            }
+            if (a === primaryAct) Promise.resolve(res).then(reset, reset);
             return res;
           },
         };
@@ -145,7 +152,7 @@
           }
           return true;
         },
-        onCancel: function () { if (typeof opts.onClose === 'function') opts.onClose(); },
+        onCancel: opts.onClose,
       });
       return handle;
     }

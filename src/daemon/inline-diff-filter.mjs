@@ -124,11 +124,30 @@ export function isSensitiveInlineDiffPath(filePath) {
   ) {
     return true;
   }
-  const segs = lower.split('/').filter(Boolean);
+  const rawSegs = lower.split('/').filter(Boolean);
+  const segPairs = rawSegs
+    .map((raw) => ({ raw, clean: raw.replace(/[. ]+$/, '') }))
+    .filter((p) => p.clean);
+  const segs = segPairs.map((p) => p.clean);
+  const cleanRelPath = (lower.startsWith('/') ? '/' : '') + segs.join('/');
+  if (
+    cleanRelPath !== lower &&
+    (INLINE_DIFF_SENSITIVE_SYS_PREFIX_RE.test(cleanRelPath) ||
+      INLINE_DIFF_SENSITIVE_SUBPATH_RE.test(cleanRelPath))
+  ) {
+    return true;
+  }
   for (let i = 0; i < segs.length; i += 1) {
     const seg = segs[i];
     if (seg === '.gemini') {
-      if (!isAllowedGeminiSubpath(segs, i)) return true;
+      if (
+        segPairs[i].raw !== '.gemini' ||
+        (segPairs[i + 1] && segPairs[i + 1].raw !== segPairs[i + 1].clean) ||
+        (segPairs[i + 2] && segPairs[i + 2].raw !== segPairs[i + 2].clean) ||
+        !isAllowedGeminiSubpath(segs, i)
+      ) {
+        return true;
+      }
       continue;
     }
     if (INLINE_DIFF_SENSITIVE_DIRS.has(seg)) return true;
@@ -136,7 +155,14 @@ export function isSensitiveInlineDiffPath(filePath) {
     if (seg === 'thought-translator' && basesToCheck.some((b) => b.endsWith('.json'))) return true;
   }
   for (const suffix of INLINE_DIFF_SENSITIVE_SYS_SUFFIXES) {
-    if (lower === suffix || lower.endsWith(suffix) || cleanLower === suffix || cleanLower.endsWith(suffix)) {
+    if (
+      lower === suffix ||
+      lower.endsWith(suffix) ||
+      cleanLower === suffix ||
+      cleanLower.endsWith(suffix) ||
+      cleanRelPath === suffix ||
+      cleanRelPath.endsWith(suffix)
+    ) {
       return true;
     }
   }

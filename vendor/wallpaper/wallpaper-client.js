@@ -215,7 +215,9 @@
     };
   }
 
-  function createWallpaperBridge(win) {
+  const MUTATING_BRIDGE_ACTIONS = new Set(['save-config', 'set-config', 'select-steam', 'select-recent', 'pick-media', 'clear-media']);
+
+  function createWallpaperBridge(win, onMutate) {
     const pending = new Map();
     let seq = 1, disposed = false;
 
@@ -224,7 +226,11 @@
       if (!entry) return false;
       pending.delete(numId);
       if (entry.timer) { try { clearTimeout(entry.timer); } catch {} }
-      entry.resolve(resp && typeof resp === 'object' ? resp : { ok: false, error: 'invalid-response' });
+      const out = resp && typeof resp === 'object' ? resp : { ok: false, error: 'invalid-response' };
+      if (typeof onMutate === 'function' && out.ok && isObj(out.config) && MUTATING_BRIDGE_ACTIONS.has(entry.action)) {
+        try { onMutate(out.config); } catch {}
+      }
+      entry.resolve(out);
       return true;
     }
 
@@ -243,7 +249,7 @@
             res({ ok: false, timeout: true, code: 'rpc-timeout', error: 'Wallpaper request timed out' });
           }
         }, timeoutMs);
-        pending.set(id, { resolve: res, timer });
+        pending.set(id, { resolve: res, timer, action });
         try {
           const ret = rawFn(JSON.stringify({ id, action, payload: payload || {} }));
           if (ret && typeof ret.then === 'function') {
@@ -295,7 +301,7 @@
     const doc = opts.document || (win && win.document) || (typeof document !== 'undefined' ? document : null);
     if (!win || !doc) return null;
 
-    const bridge = opts.bridge || createWallpaperBridge(win);
+    const bridge = opts.bridge || createWallpaperBridge(win, (cfg) => { if (!destroyed) applyConfig(cfg); });
     const subscribers = new Set();
     let state = normalizeWallpaperConfig({ enabled: false });
     let destroyed = false, winBlurred = false, l1Runtime = null, runtimeRequested = false, lastError = '';
@@ -433,9 +439,9 @@
       if (state.enabled && !runtimeRequested && bridge.isOnline()) {
         runtimeRequested = true;
         void bridge.requestRuntimeBundle().then((res) => {
-          if (!res || !res.ok) runtimeRequested = false;
           const f2 = (win && win.__agPrismWallpaperRuntimeFactory) || G.__agPrismWallpaperRuntimeFactory || bundledRuntimeFactory;
           if (!destroyed && !l1Runtime && typeof f2 === 'function') attachRuntimeModules(f2);
+          if (!l1Runtime && (!res || !res.ok || res.status === 'deferred')) runtimeRequested = false;
         }).catch?.(() => { runtimeRequested = false; });
       }
       return null;

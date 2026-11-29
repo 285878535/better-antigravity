@@ -11,12 +11,15 @@ import zlib from 'node:zlib';
 import { createRequire } from 'node:module';
 import { createSettingsMiniDom } from './helpers/mini-dom.mjs';
 import { AGY_DOCK_MANAGED_HIDE_CSS } from '../scripts/build-agy-dock-zip.mjs';
-import { PRISM_DOCK_BINDING, PRISM_DOCK_MAX_PAYLOAD_BYTES } from '../src/daemon/constants.mjs';
+import { PRISM_DOCK_BINDING, PRISM_DOCK_MAX_PAYLOAD_BYTES, WALLPAPER_BINDING } from '../src/daemon/constants.mjs';
 import { executePrismDockAction, handlePrismDockBinding } from '../src/daemon/prism-dock-rpc.mjs';
 import { RpcDispatcher } from '../src/daemon/rpc-dispatcher.mjs';
 import { createLlmProfilesService } from '../src/daemon/llm-profiles-service.mjs';
 import { DLC_MANIFEST_URL, isTrustedDlcUrl, installRemotePack } from '../src/daemon/dlc-manager-service.mjs';
 import { isSensitiveInlineDiffPath, resolveInlineDiffCandidatePath } from '../src/daemon/inline-diff-filter.mjs';
+import { attachStudioMetaToResult } from '../src/daemon/wallpaper-theme-rpc.mjs';
+import { WallpaperStudioServer, executeWallpaperRpc } from '../src/daemon/wallpaper-studio-server.mjs';
+import { createWallpaperService } from '../vendor/wallpaper/wallpaper-service.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -683,7 +686,98 @@ test('P1-7: inline-diff-filter & sensitive-path-rules.json consistently block .g
     'C:\\Users\\Administrator\\.gemini\\config\\plugins\\obsidian-prism\\ui-runtime.js',
     '/home/alice/.gemini/config/plugins/obsidian-prism/src/daemon/dlc-manager-service.mjs',
   ];
-  for (const p of allowedPluginPaths) {
-    assert.equal(isSensitiveInlineDiffPath(p), false, `Normal plugin source must stay allowed: ${p}`);
+  for (const p of allowedPluginPaths) assert.equal(isSensitiveInlineDiffPath(p), false, `Must stay allowed: ${p}`);
+
+  // Item #1: trailing dot/space segment normalization bypasses must be 100% blocked
+  for (const p of [
+    'C:\\Users\\Administrator\\.gemini. \\config\\plugins\\obsidian-prism\\dlc\\foo.json',
+    '/home/alice/.gemini. /config/plugins/obsidian-prism/dlc/foo.json',
+    'C:\\Users\\Administrator\\.gemini\\config. \\plugins\\obsidian-prism\\dlc\\foo.json',
+    'C:\\Users\\Administrator\\.gemini\\config\\plugins. \\obsidian-prism\\dlc\\foo.json',
+    'C:\\Users\\Administrator\\.gemini. \\config\\plugins\\obsidian-prism\\ui-runtime.js',
+    'C:\\Users\\Administrator\\.gemini\\config. \\plugins\\obsidian-prism\\ui-runtime.js',
+    'C:\\Users\\Administrator\\.gemini\\config\\plugins. \\obsidian-prism\\ui-runtime.js',
+    'C:\\Windows. \\System32\\config\\sam', '/etc. /shadow', 'C:\\Users\\Administrator\\.ssh. \\custom_file',
+  ]) assert.equal(isSensitiveInlineDiffPath(p), true, `Bypass must be blocked: ${p}`);
+});
+
+test('Stage 4 #5 & #6: studioToken passes media thumb auth, and enabled:false->true mounts live without reload', async () => {
+  const tmpDir = makeTempDir('ag-prism-s4-wp-');
+  const wpRoot = path.join(tmpDir, '431960'), itemDir = path.join(wpRoot, '556677');
+  fs.mkdirSync(itemDir, { recursive: true });
+  const pngBuf = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16, 0x33)]);
+  fs.writeFileSync(path.join(itemDir, 'project.json'), JSON.stringify({ title: 'S4 Thumb', type: 'scene', preview: 'preview.png' }));
+  fs.writeFileSync(path.join(itemDir, 'preview.png'), pngBuf);
+  const svc = createWallpaperService({ configPath: path.join(tmpDir, 'obsidian-prism-wallpaper.json') });
+  const token = 's4-live-loopback-tok-9012';
+  const srv = new WallpaperStudioServer({
+    rootDir: ROOT, studioWebPort: 0, studioUiToken: token,
+    ensureWallpaperService: async () => svc, executeWallpaperRpc: (a, p, o) => executeWallpaperRpc(dispatcher, a, p, o),
+  });
+  const evals = [];
+  const entry = {
+    id: 'main-win', mainFrameId: 'F-MAIN', hasFrameTree: true, sidebarHostVerified: true,
+    sidebarDocument: 1, sidebarVerifiedDocument: 1, sidebarHostContextId: 10, wallpaperSkipped: false, wallpaperRuntimeMounted: false,
+    contextFrames: new Map([[10, { frameId: 'F-MAIN', isDefault: true, type: 'default', docGen: 1 }]]),
+    session: { closed: false, async send(m, p) { if (m === 'Runtime.evaluate') evals.push(p); return { result: { value: { ok: true, status: 'mounted-runtime' } } }; } },
+  };
+  let runtimeBuilds = 0;
+  const dispatcher = new RpcDispatcher({
+    getCdp: () => ({ ...cdp, readConfig: () => ({ ...cdp.DEFAULT_CONFIG }), buildWallpaperRuntimeExpression: () => { runtimeBuilds += 1; return '(() => ({ ok: true, status: "mounted-runtime" }))()'; } }),
+    sessionRegistry: { sessions: new Map([[entry.id, entry]]) },
+    channelOrchestrator: { ensureWallpaperService: async () => svc, services: { wallpaperStudioServer: srv } },
+  });
+  try {
+    await srv.start();
+    const port = srv.getPort();
+    await svc.handleRpc('authorize-steam', { path: wpRoot });
+    await svc.handleRpc('scan-steam');
+    const directMeta = attachStudioMetaToResult({ ok: true, config: { enabled: false } }, port, { studioToken: token });
+    assert.equal(directMeta.studioBaseUrl, `http://127.0.0.1:${port}`);
+    assert.equal(directMeta.studioToken, token);
+    assert.equal(directMeta.config.studioToken, undefined);
+    const stRes = await executeWallpaperRpc(dispatcher, 'get-state', {}, { entry, executionContextId: 10 });
+    assert.equal(stRes.ok, true);
+    assert.equal(stRes.studioToken, token);
+    assert.equal(stRes.config.studioToken, undefined);
+    const thumbReq = (reqPath) => new Promise((resolve, reject) => {
+      const req = http.request({
+        host: '127.0.0.1', port, path: reqPath, agent: false,
+        headers: { Host: `127.0.0.1:${port}`, 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Dest': 'image' },
+      }, (res) => { const cs = []; res.on('data', (c) => cs.push(c)); res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(cs) })); });
+      req.on('error', reject); req.end();
+    });
+    const okThumb = await thumbReq(`/api/wallpaper/media/steam-thumb/556677?token=${encodeURIComponent(stRes.studioToken)}`);
+    assert.equal(okThumb.status, 200);
+    assert.deepEqual(okThumb.body, pngBuf);
+    assert.equal((await thumbReq('/api/wallpaper/media/steam-thumb/556677')).status, 403);
+    assert.equal(entry.wallpaperRuntimeMounted, false);
+    const enRes = await dispatcher.handleBindingCall(entry, {
+      name: WALLPAPER_BINDING,
+      payload: JSON.stringify({ id: 7, action: 'save-config', payload: { enabled: true, slot: 'dark', source: { kind: 'builtin', builtinId: 'liquid-mica' } } }),
+      executionContextId: 10,
+    });
+    assert.equal(enRes.ok, true);
+    assert.equal(enRes.config.enabled, true);
+    assert.equal(runtimeBuilds, 1);
+    assert.equal(entry.wallpaperRuntimeMounted, true);
+    assert.ok(evals.some((e) => String(e.expression).includes('window.__agPrismWallpaper?.applyConfig')));
+    const wpMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'wallpaper-client.js'));
+    const { doc } = createSettingsMiniDom();
+    const mockWin = {
+      document: doc,
+      __agPrismWallpaperCall: (raw) => Promise.resolve(JSON.parse(raw).action === 'save-config'
+        ? { ok: true, config: { enabled: true, mediaUrl: 'http://127.0.0.1:1/a.png', mediaType: 'image' } }
+        : { ok: true }),
+    };
+    const client = wpMod.createWallpaperClient({ window: mockWin, document: doc });
+    assert.equal(client.getDebugState().hasRoot, false);
+    await client.bridge.call('save-config', { enabled: true });
+    assert.equal(client.getDebugState().hasRoot, true);
+    client.destroy();
+  } finally {
+    await srv.stop();
+    await svc.dispose();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

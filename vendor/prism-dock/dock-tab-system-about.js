@@ -159,8 +159,15 @@
           danger: Boolean(a.danger),
           onClick: function (shellClose) {
             if (a === primaryAct) confirmedByAction = true;
-            var res = typeof a.onClick === 'function' ? a.onClick(shellClose || closeProxy) : (shellClose || closeProxy)();
-            if (a === primaryAct) Promise.resolve(res).finally(function () { confirmedByAction = false; });
+            var reset = function () { confirmedByAction = false; };
+            var res;
+            try {
+              res = typeof a.onClick === 'function' ? a.onClick(shellClose || closeProxy) : (shellClose || closeProxy)();
+            } catch (err) {
+              if (a === primaryAct) reset();
+              throw err;
+            }
+            if (a === primaryAct) Promise.resolve(res).then(reset, reset);
             return res;
           },
         };

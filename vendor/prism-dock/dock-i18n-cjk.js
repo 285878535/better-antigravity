@@ -15,7 +15,8 @@
     P('dock.ai.', 'bilingual|bindingFailed|bridgeFallbackToast|bridgeReadyHint|deleteConfirm|deleteFailed|deleteProfileTitle|disableFailed|disabledToast|editProfile|errNameRequired|errUrlRequired|expand|featuresTitle|footerHint|immersive|modelPh|noKey|openSettingsUnavailable|pauseAndDelete|preload|probing|profileDeleted|profileNamePh|profileSaved|profileSavedBound|profilesUnavailable|promptEnhancer|saveFailed|zeroProfileHint'),
     P('dock.sys.', 'aboutUnavailable|applyUpdate|archiveDone|archiveFail|autoUpdate|checkingUpdate|diffFailed|diffNoChanges|dlcAvailable|dlcHiddenQuiet|dlcImportFail|dlcImported|dlcInstallFail|dlcInstalled|dlcInstalledToast|dlcNoneQuiet|dlcRemoveFail|dlcRemoved|dlcZipEmpty|dlcZipPh|exportFail|exportedToast|importApply|importEmpty|importFail|importHint|importedToast|langUpdated|loadingModules|moduleToggleFail|noModules|openDirFail|proxyCustom|proxyDirect|proxyFollowSystem|proxyLocalHint|proxySaved|resetConfirm|resetDone|resetFail|resetWarn|restoreConfirm|restoreFail|restoredToast|showDlcHint|snapCreated|snapFail|uninstallDone|uninstallFail|upToDate|updateApplied|updateApplyFail|updateAvailable|updateChannel|updateCheckFail|updateIdle'),
     P('wallpaper.', 'opticsDirectorTitle|opticsPlaybackTitle|opticsSlidersTitle'),
-    'masDisableOk|aiEnablePrompt|aiDisabledHint|sysFirstRunHint'.split('|')
+    'masDisableOk|aiEnablePrompt|aiDisabledHint|sysFirstRunHint'.split('|'),
+    P('ao.', 'host|obs|warm|prism|neon|subtle|bal|vivid|crys|alab|follow|cobalt|iris|amber|mono|sharp|soft|accent|fg|def|sysSans|custom|studio|classic|off|med|full|std|ultra|perf|qual|native')
   );
 
   var ROWS = {
@@ -30,6 +31,7 @@
       '双语对照|更新绑定失败|未定位开关，已开原生设置|与宿主设置双向同步|确定删除此配置档？不可撤销。|删除失败|删除 LLM 配置档|停用 AI 失败|AI 已停用并隐藏|编辑 LLM 配置档|请填配置名称|请填 Base URL|展开时|思考翻译与建议|不用 AI？可随时停用并隐藏此页。|沉浸替换|例：gpt-4o-mini|未设密钥|未找到原生设置入口|暂停并删除|预加载|正在探测宿主设置…|已删除配置档|例：DeepSeek / Gemini Flash|已保存配置档|已保存并绑定|LLM 配置模块不可用|提示词增强|保存配置失败|请先创建配置档',
       '关于页暂不可用|立即更新|归档完成|归档失败|自动更新|检查中…|差异计算失败|与当前配置无差异|可安装|远程目录已隐藏，支持离线导入|离线导入失败|扩展包已导入|安装失败|已安装|扩展包已安装|暂无远程扩展包|卸载失败|扩展包已卸载|请先输入 ZIP 路径|.prism-dlc.zip 路径|导出失败|已导出安全配置 (0 密钥)|导入|请先粘贴 JSON|配置 JSON 无效|粘贴导出配置 JSON（忽略密钥）|配置已导入|语言已保存|加载模块开销…|操作失败|无模块元数据|无法打开目录|自定义代理|直连|跟随系统|已记录代理（默认跟随系统）|代理已更新|恢复默认|已恢复默认|恢复默认失败|确认全部恢复默认？先自动创建快照。|还原快照|还原失败|已还原快照|按需加载可选主题与功能包；关闭后纯本地零远端请求。|快照已创建|创建快照失败|已安排卸载|卸载失败|已是最新|更新已应用|更新失败|发现新版本|更新通道|检查更新不可用|检查插件更新',
       '导演与舞台|构图与播放|光学精调|已停用桌宠并隐藏|重新启用 AI 恢复翻译与建议|AI 已停用，可在系统设置开启|点击棱镜图标或 Alt+Shift+P 打开控制坞',
+      '宿主|黑曜|暖炭|棱镜|霓虹|轻柔|均衡|鲜明|晶莹|暖玉|跟随|钴蓝|鸢尾|琥珀|素灰|利落|圆润|强调色|前景色|默认|系统无衬线|自定义|工作室|经典|关闭|适中|完整|标准|极致|性能|画质|原生',
     ].join('|').split('|'),
     'zh-TW': [
       '稜鏡控制塢|開啟 / 收合 Prism 控制塢|外觀|桌布|工作區|桌寵|AI|系統|啟用可選模組|切換深淺主題|釘選控制塢|取消釘選|按住透視原圖|關閉控制塢|搜尋全部設定…|清除搜尋|已改 {n}|目前無已修改設定|找不到符合項目|符合項位於停用模組|重新啟用模組|恢復預設|取消|確認|守護行程離線|已儲存並生效',
@@ -42,6 +44,7 @@
       '雙語對照|更新綁定失敗|未定位開關，已開原生設定|與宿主設定雙向同步|確定刪除此設定檔？不可復原。|刪除失敗|刪除 LLM 設定檔|停用 AI 失敗|AI 已停用並隱藏|編輯 LLM 設定檔|請填設定名稱|請填 Base URL|展開時|思考翻譯與建議|不用 AI？可隨時停用並隱藏此分頁。|沉浸替換|例：gpt-4o-mini|未設金鑰|找不到原生設定入口|暫停並刪除|預先載入|正在偵測宿主設定…|已刪除設定檔|例：DeepSeek / Gemini Flash|已儲存設定檔|已儲存並綁定|LLM 設定模組不可用|提示詞增強|儲存設定失敗|請先建立設定檔',
       '關於頁暫不可用|立即更新|封存完成|封存失敗|自動更新|檢查中…|差異計算失敗|與目前設定無差異|可安裝|遠端目錄已隱藏，支援離線匯入|離線匯入失敗|擴充包已匯入|安裝失敗|已安裝|擴充包已安裝|尚無遠端擴充包|移除失敗|擴充包已移除|請先輸入 ZIP 路徑|.prism-dlc.zip 路徑|匯出失敗|已匯出安全設定 (0 金鑰)|匯入|請先貼上 JSON|設定 JSON 無效|貼上匯出設定 JSON（忽略金鑰）|設定已匯入|語言已儲存|載入模組開銷…|操作失敗|無模組中繼資料|無法開啟目錄|自訂代理|直連|跟隨系統|已記錄代理（預設跟隨系統）|代理已更新|恢復預設|已恢復預設|恢復預設失敗|確認全部恢復預設？先自動建立快照。|還原快照|還原失敗|已還原快照|按需載入可選主題與功能包；關閉後純本機零遠端請求。|快照已建立|建立快照失敗|已排程解除安裝|解除安裝失敗|已是最新|更新已套用|更新失敗|發現新版本|更新頻道|檢查更新不可用|檢查外掛更新',
       '導演與舞台|構圖與播放|光學精調|已停用桌寵並隱藏|重新啟用 AI 恢復翻譯與建議|AI 已停用，可在系統設定開啟|點擊稜鏡圖示或 Alt+Shift+P 開啟控制塢',
+      '宿主|黑曜|暖炭|稜鏡|霓虹|輕柔|均衡|鮮明|晶瑩|暖玉|跟隨|鈷藍|鳶尾|琥珀|素灰|俐落|圓潤|強調色|前景色|預設|系統無襯線|自訂|工作室|經典|關閉|適中|完整|標準|極致|效能|畫質|原生',
     ].join('|').split('|'),
     ja: [
       'Prism ドック|Prism ドックを開閉|外観|壁紙|ワークスペース|マスコット|AI|システム|モジュールを追加|明暗切替|固定|固定解除|長押しプレビュー|閉じる|設定を検索…|クリア|変更 {n}|変更項目なし|一致なし|無効モジュール内に一致|再有効化|既定に戻す|キャンセル|確認|デーモン未接続|保存して反映',
@@ -54,6 +57,7 @@
       '二言語|バインド更新失敗|切替不可のため設定画面を開きます|ホスト設定と双方向同期中|このプロファイルを削除しますか？復元不可。|削除失敗|プロファイル削除|AI 無効化失敗|AI を無効化し非表示にしました|プロファイル編集|名前を入力|Base URL を入力|展開時|思考翻訳と提案|不要時はタブを非表示にできます。|没入|例: gpt-4o-mini|キー未設定|ネイティブ設定ボタン未検出|一時停止して削除|先読み|ホスト設定を確認中…|削除しました|例: DeepSeek / Gemini Flash|保存しました|保存して適用しました|プロファイル機能不可|プロンプト強化|保存失敗|先にプロファイル作成',
       '情報画面は利用不可|今すぐ更新|アーカイブ完了|アーカイブ失敗|自動更新|確認中…|差分計算失敗|現在設定と差分なし|導入可能|リモート DLC 非表示（ZIP 導入可）|ZIP 導入失敗|DLC を導入しました|導入失敗|導入済|DLC 導入完了|追加リモート DLC なし|削除失敗|DLC 削除完了|ZIP パスを入力|.prism-dlc.zip パス|出力失敗|安全設定を出力 (キー除外)|インポート|JSON を貼付|設定 JSON 無効|設定 JSON を貼付（キー除外）|設定をインポート|言語を保存|負荷を読込中…|操作失敗|モジュール情報なし|フォルダを開けません|カスタム|直接接続|システム|プロキシ記録 (既定システム)|プロキシ更新|初期化|既定値に戻しました|初期化失敗|すべて初期化しますか？先にスナップショット作成。|復元|復元失敗|スナップショットから復元|追加パックをオンデマンド読込。切時は完全ローカル動作。|作成しました|作成失敗|削除を予定しました|削除失敗|最新です|更新を適用|更新失敗|新バージョンあり|更新チャンネル|更新確認不可|更新を確認',
       '演出とステージ|構図と再生|光学微調整|マスコットを無効化し非表示|AI 再有効化で翻訳と提案が復帰|AI 無効中。システム設定で有効化可|右上プリズムか Alt+Shift+P で開閉',
+      'ホスト|黒曜|ウォーム|プリズム|ネオン|控えめ|バランス|鮮明|クリスタル|アラバスター|連動|コバルト|アイリス|アンバー|モノ|シャープ|ソフト|アクセント|前景色|既定|システム|カスタム|Studio|クラシック|オフ|中|フル|標準|ウルトラ|性能|高品質|ネイティブ',
     ].join('|').split('|'),
     ko: [
       '프리즘 도크|Prism 도크 열기/닫기|화면 테마|배경화면|작업 공간|마스코트|AI|시스템|선택 모듈 추가|명암 전환|도크 고정|고정 해제|길게 눌러 원본 보기|닫기|전체 설정 검색…|지우기|변경 {n}|변경 항목 없음|일치 항목 없음|꺼진 모듈에 일치 항목|모듈 다시 켜기|기본값 복원|취소|확인|데몬 오프라인|저장 후 즉시 적용',
@@ -66,6 +70,7 @@
       '이중 언어|연결 업데이트 실패|스위치 없음, 기본 설정 열기|호스트 설정과 양방향 동기화|이 프로필을 삭제할까요? 되돌릴 수 없음.|삭제 실패|LLM 프로필 삭제|AI 끄기 실패|AI 비활성화 및 탭 숨김|LLM 프로필 편집|이름 입력 필요|Base URL 입력 필요|펼칠 때|사고 번역 및 제안|AI 미사용 시 탭을 숨길 수 있습니다.|몰입형|예: gpt-4o-mini|키 없음|기본 설정 버튼 없음|일시중지 및 삭제|미리 불러오기|호스트 설정 확인 중…|프로필 삭제됨|예: DeepSeek / Gemini Flash|프로필 저장됨|저장 및 연결됨|LLM 프로필 모듈 불가|프롬프트 향상|저장 실패|먼저 프로필을 만드세요',
       '정보 탭 사용 불가|업데이트 적용|보관 완료|보관 실패|자동 업데이트|확인 중…|차이 계산 실패|현재 설정과 차이 없음|설치 가능|원격 DLC 숨김 (오프라인 가져오기 가능)|가져오기 실패|DLC 가져옴|설치 실패|설치됨|DLC 설치 완료|추가 원격 DLC 없음|제거 실패|DLC 제거 완료|ZIP 경로 입력 필요|.prism-dlc.zip 경로|내보내기 실패|안전 설정 내보냄 (키 제외)|가져오기|JSON을 먼저 붙여넣으세요|잘못된 JSON|내보낸 설정 JSON 붙여넣기 (키 제외)|설정 가져옴|언어 저장됨|모듈 부하 확인 중…|작업 실패|모듈 정보 없음|폴더 열기 실패|맞춤 프록시|직접 연결|시스템 따름|프록시 기록됨 (기본 시스템)|프록시 업데이트됨|초기화|기본값으로 초기화됨|초기화 실패|모두 초기화할까요? 안전 스냅샷을 먼저 생성합니다.|복원|복원 실패|스냅샷에서 복원됨|선택 테마/기능 팩을 필요 시 불러옵니다. 끄면 로컬 전용으로 동작합니다.|스냅샷 생성됨|생성 실패|제거 예약됨|제거 실패|최신 버전|업데이트 적용됨|업데이트 실패|업데이트 있음|업데이트 채널|업데이트 확인 불가|업데이트 확인',
       '연출 및 스테이지|화면 및 재생|광학 세부 조정|마스코트 비활성화 및 탭 숨김|AI를 다시 켜면 번역과 제안이 복원됩니다|AI 꺼짐. 시스템 설정에서 다시 켤 수 있음|오른쪽 위 프리즘이나 Alt+Shift+P로 도크 열기',
+      '호스트|옵시디언|웜톤|프리즘|네온|은은함|균형|선명함|크리스탈|앨러배스터|따름|코발트|아이리스|앰버|모노|각짐|부드러움|강조색|전경색|기본값|시스템 산스|맞춤|스튜디오|클래식|끔|보통|전체|표준|울트라|성능|고품질|네이티브',
     ].join('|').split('|'),
   };
 

@@ -28,6 +28,16 @@ export function resolveStudioPortFromRpc(rpc) {
   return Number.isInteger(p) && p > 0 && p <= 65535 ? p : 0;
 }
 
+export function resolveStudioTokenFromRpc(rpc) {
+  const srv = rpc?.channelOrchestrator?.services?.wallpaperStudioServer
+    || rpc?.channelOrchestrator?.wallpaperStudioServer
+    || rpc?.wallpaperStudioServer || null;
+  const tok = typeof srv?.getToken === 'function'
+    ? srv.getToken()
+    : (typeof srv?._resolveExpectedToken === 'function' ? srv._resolveExpectedToken() : '');
+  return typeof tok === 'string' ? tok.trim() : '';
+}
+
 export function mergeStudioMetaObj(obj, meta) {
   const studioBaseUrl = obj.studioBaseUrl || meta.studioBaseUrl;
   const masterAssets = obj.masterAssets && Object.keys(obj.masterAssets).length > 0 ? obj.masterAssets : meta.masterAssets;
@@ -64,10 +74,18 @@ export function detectActiveSkinFromConfig(cdp) {
   }
 }
 
-export function attachStudioMetaToResult(result, port, themeMeta = null) {
+export function attachStudioMetaToResult(result, port, themeMeta = null, studioToken = '') {
   if (!result || typeof result !== 'object' || !result.ok) return result;
   const meta = buildStudioMasterMeta(port);
   const next = mergeStudioMetaObj(result, meta);
+  const rawTok = typeof studioToken === 'string' && studioToken.trim()
+    ? studioToken.trim()
+    : (typeof themeMeta?.studioToken === 'string' && themeMeta.studioToken.trim()
+      ? themeMeta.studioToken.trim()
+      : (typeof next.studioToken === 'string' ? next.studioToken.trim() : ''));
+  if (rawTok && next.studioBaseUrl) {
+    next.studioToken = rawTok;
+  }
   const rawOv = next.themeOverride || themeMeta?.themeOverride || '';
   const themeOverride = rawOv === 'dark' || rawOv === 'light' || rawOv === 'auto' ? rawOv : 'auto';
   const fallbackHost = next.hostTheme === 'light' || next.hostTheme === 'dark'
@@ -155,6 +173,7 @@ export async function dispatchSetThemeAction(rpc, rawPayload = {}, { preferredEn
   }
 
   const studioPort = resolveStudioPortFromRpc(rpc);
+  const studioToken = resolveStudioTokenFromRpc(rpc);
   const studioMeta = buildStudioMasterMeta(studioPort);
   let latestCfg = null;
   try {
@@ -187,6 +206,6 @@ export async function dispatchSetThemeAction(rpc, rawPayload = {}, { preferredEn
   return attachStudioMetaToResult(
     { ok: true, mode, themeOverride: nextOv, effectiveTheme: effTheme, hostTheme: effTheme, activeTheme: effTheme, activeSkin },
     studioPort,
-    { themeOverride: nextOv, hostTheme: effTheme }
+    { themeOverride: nextOv, hostTheme: effTheme, studioToken }
   );
 }

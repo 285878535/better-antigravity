@@ -17,7 +17,7 @@
   const THUMB_TIMEOUT_MS = 8000;
   const LOOPBACK_RE = /^(http:\/\/127\.0\.0\.1:\d{1,5})(?:\/|$)/i;
 
-  const ui = { subtab: 'gallery', activeSlotKey: '', localFilter: 'all', steamCandidates: [], steamItems: [], hydrated: false, hydrating: false };
+  const ui = { subtab: 'gallery', activeSlotKey: '', localFilter: 'all', steamCandidates: [], steamItems: [], hydrated: false, hydrating: false, studioToken: '' };
   const pool = { activeCount: 0, queue: [], queuedSet: new Set(), activeTasks: new Set(), observer: null, gen: 0 };
 
   function tx(ctx, key, fb) {
@@ -71,12 +71,26 @@
     return Number.isInteger(port) && port > 0 && port <= 65535 ? `http://127.0.0.1:${port}` : '';
   }
 
+  function resolveStudioToken(ctx, wp, cfg) {
+    const winObj = (ctx && ctx.win) || (typeof window !== 'undefined' ? window : null);
+    const direct = wp?.studioToken || cfg?.studioToken || ctx?.state?.studioToken
+      || wp?.uiToken || cfg?.uiToken || ctx?.state?.uiToken || '';
+    if (typeof direct === 'string' && direct.trim()) {
+      ui.studioToken = direct.trim();
+      return ui.studioToken;
+    }
+    const fallback = winObj?.__SIDECAR_UI_TOKEN__ || G?.__SIDECAR_UI_TOKEN__ || ui.studioToken || '';
+    return typeof fallback === 'string' ? fallback.trim() : '';
+  }
+
   function buildThumbUrl(ctx, wp, cfg, route) {
     const base = resolveLoopbackBase(wp, cfg);
     if (!base || !LOOPBACK_RE.test(base)) return '';
     const rel = route.startsWith('/') ? route : `/${route}`;
-    const tok = String(wp.uiToken || cfg.uiToken || ctx?.state?.uiToken || G.__SIDECAR_UI_TOKEN__ || '').trim();
-    return tok ? `${base}${rel}${rel.includes('?') ? '&' : '?'}token=${encodeURIComponent(tok)}` : `${base}${rel}`;
+    const tok = resolveStudioToken(ctx, wp, cfg);
+    if (!tok || /[?&]token=/.test(rel)) return `${base}${rel}`;
+    const sep = rel.includes('?') ? (rel.endsWith('?') || rel.endsWith('&') ? '' : '&') : '?';
+    return `${base}${rel}${sep}token=${encodeURIComponent(tok)}`;
   }
 
   function buildMasterUrl(wp, cfg, worldId) {
@@ -155,12 +169,19 @@
 
   function syncResp(ctx, res) {
     if (!res || typeof res !== 'object') return;
+    const tok = typeof res.studioToken === 'string' && res.studioToken.trim()
+      ? res.studioToken.trim()
+      : (typeof res.config?.studioToken === 'string' && res.config.studioToken.trim()
+        ? res.config.studioToken.trim()
+        : (typeof res.uiToken === 'string' && res.uiToken.trim() ? res.uiToken.trim() : ''));
+    if (tok) ui.studioToken = tok;
     if (ctx?.state && typeof ctx.state === 'object') {
       const next = { ...(ctx.state.wallpaper && typeof ctx.state.wallpaper === 'object' ? ctx.state.wallpaper : {}) };
       if (res.config && typeof res.config === 'object') { next.config = res.config; Object.assign(next, res.config); }
       if (res.steam && typeof res.steam === 'object') next.steam = res.steam;
       if (res.diagnostics && typeof res.diagnostics === 'object') next.diagnostics = res.diagnostics;
       if (typeof res.studioBaseUrl === 'string' && res.studioBaseUrl) next.studioBaseUrl = res.studioBaseUrl;
+      if (tok) { next.studioToken = tok; ctx.state.studioToken = tok; }
       if (res.masterAssets && typeof res.masterAssets === 'object') next.masterAssets = res.masterAssets;
       ctx.state.wallpaper = next;
     }
@@ -188,7 +209,8 @@
     if (ui.hydrated || ui.hydrating || typeof ctx?.callWallpaper !== 'function') return;
     if (wp && (wp.slots || wp.config)) { ui.hydrated = true; return; }
     ui.hydrating = true;
-    void callWp(ctx, 'get-state', {}, { silentError: true }).finally(() => { ui.hydrating = false; ui.hydrated = true; });
+    const done = () => { ui.hydrating = false; ui.hydrated = true; };
+    void callWp(ctx, 'get-state', {}, { silentError: true }).then(done, done);
   }
 
   function activeTitle(ctx, slotCfg, cfg, steamItems) {

@@ -331,6 +331,8 @@
         let actionsRow;
         if (Array.isArray(opts.actions) && opts.actions.length > 0) {
           actionsRow = el('div', { class: 'dock-modal-actions' });
+          const actionBtns = [];
+          const setBtnsDisabled = (flag) => { for (const b of actionBtns) b.disabled = flag; };
           for (const act of opts.actions) {
             if (!isObj(act)) continue;
             const v = act.variant || act.tone || (act.danger ? 'danger' : act.primary ? 'primary' : '');
@@ -345,15 +347,21 @@
                   finish(isPos, !isPos);
                   return;
                 }
+                busy = true;
+                setBtnsDisabled(true);
                 clearErr();
                 try {
                   const r = await act.onClick(closeFromCaller);
                   if (r === false) return;
                 } catch (err) {
                   showErr(err?.message || err);
+                } finally {
+                  busy = false;
+                  if (!done) setBtnsDisabled(false);
                 }
               },
             }, String(act.label || ''));
+            actionBtns.push(btn);
             actionsRow.appendChild(btn);
           }
         } else {
@@ -470,16 +478,23 @@
     );
   }
 
-  function resolveTheme(cfg, doc) {
-    if (cfg?.themeOverride === 'dark' || cfg?.themeOverride === 'light') return cfg.themeOverride;
-    const html = doc?.documentElement, attr = html?.getAttribute?.('data-theme') || html?.getAttribute?.('data-ag-cs-theme') || '';
-    if (attr === 'light' || attr === 'dark') return attr;
+  function resolveHostTheme(doc) {
+    const html = doc?.documentElement;
+    for (const k of ['data-ag-cs-theme', 'data-theme', 'data-ag-theme-override']) {
+      const v = html?.getAttribute?.(k);
+      if (v === 'light' || v === 'dark') return v;
+    }
     for (const n of [doc?.body, html]) {
       const c = n?.classList; if (!c || !isFn(c.contains)) continue;
       if (c.contains('theme-light') || c.contains('light-theme') || c.contains('light')) return 'light';
       if (c.contains('theme-dark') || c.contains('dark-theme') || c.contains('dark')) return 'dark';
     }
     return 'dark';
+  }
+
+  function resolveTheme(cfg, doc) {
+    if (cfg?.themeOverride === 'dark' || cfg?.themeOverride === 'light') return cfg.themeOverride;
+    return resolveHostTheme(doc);
   }
 
   function resolveThemeAttrs(cfg = {}, doc, win, initOpts = {}) {
@@ -500,7 +515,7 @@
 
   return {
     normalizeLang, resolveLang, createTranslator, createEl, callDock, callWallpaper, callRepo,
-    openModal, closeModal, hasOpenModal, showToast, bindGhostSlider, renderResetDot, resolveThemeAttrs,
-    ensureDockBridge, disposeWindowRpcs,
+    openModal, closeModal, hasOpenModal, showToast, bindGhostSlider, renderResetDot, resolveHostTheme,
+    resolveTheme, resolveThemeAttrs, ensureDockBridge, disposeWindowRpcs,
   };
 });
