@@ -1210,3 +1210,70 @@ test('settings-panel export/import/reset regression for ext-beta4 settings and p
   assert.equal(importedInvalid.ok, false);
   assert.equal(importedInvalid.error, 'no-valid-keys');
 });
+
+test('mountOrSyncSettingsSection mounts via Turkish Görünüm fallback and prioritizes data-prism-anchor="appearance"', () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevStorage = globalThis.localStorage;
+
+  const runMount = (setupDialog) => {
+    const { doc, win, storage } = createMockDomEnv('dark');
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.localStorage = storage;
+    setupDialog(doc);
+    const state = settingsPanel.getDefaultSettingsPatch();
+    state.language = 'tr';
+    settingsPanel.mountOrSyncSettingsSection({
+      version: '1.0.9-beta.1',
+      getLang: () => 'tr',
+      uiText: (l) => i18nLocales.getUiStrings(l),
+      isZh: () => false,
+      i18nCore,
+      formatSettingsSummary: () => 'tr',
+      resolveSettingRowActiveValue: (k) => state[k],
+      isSettingButtonMatch: () => false,
+      saveSetting: (k, v) => { state[k] = v; },
+      saveSettingsBatch: (p) => Object.assign(state, p),
+      getThoughtTranslateMode: () => 'off',
+      handledGroupClicks: new WeakSet(),
+      runSettingsGroupGlide: () => {},
+      runGuardedMut: (fn) => fn(),
+    });
+    return doc;
+  };
+
+  try {
+    // 1) Ch4 off / fallback title match with Turkish 'Görünüm'
+    const docTr = runMount((doc) => {
+      const h2 = doc.querySelector('[role="dialog"] h2');
+      h2.textContent = 'Görünüm';
+    });
+    assert.ok(docTr.getElementById(settingsPanel.SETTINGS_SEC_ID), 'Settings panel must mount on Turkish Görünüm heading');
+
+    // 2) Stable anchor attribute priority beats earlier title-matched panel and arbitrary future wordings
+    const docAnchored = runMount((doc) => {
+      const dlg = doc.querySelector('[role="dialog"]');
+      const firstH2 = dlg.querySelector('h2');
+      firstH2.textContent = 'Appearance';
+      const secondPanel = doc.createElement('div');
+      secondPanel.className = 'p-6';
+      secondPanel.id = 'anchored-target-panel';
+      const anchoredH2 = doc.createElement('h2');
+      anchoredH2.textContent = 'Custom Renamed Appearance';
+      anchoredH2.setAttribute('data-prism-anchor', 'appearance');
+      const space = doc.createElement('div');
+      space.className = 'space-y-2';
+      secondPanel.appendChild(anchoredH2);
+      secondPanel.appendChild(space);
+      dlg.appendChild(secondPanel);
+    });
+    const mounted = docAnchored.getElementById(settingsPanel.SETTINGS_SEC_ID);
+    assert.ok(mounted, 'Settings panel must mount via data-prism-anchor="appearance"');
+    assert.equal(mounted.closest('div.p-6')?.id, 'anchored-target-panel', 'Anchored heading must take priority over targetTitles fallback');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.localStorage = prevStorage;
+  }
+});

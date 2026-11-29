@@ -27,6 +27,7 @@ const STORAGE_CORE_MESSAGES = Object.freeze({
     hostExitTimeout: '等待 Antigravity 与 language_server 退出超时，已安全中止，未移动任何文件。',
     restartedDuringSettle: '静置等待期间检测到 Antigravity 重新启动，已安全中止。',
     restartedDuringRecheck: '二次复检期间检测到 Antigravity 重新启动，已安全中止。',
+    watcherRequiredWin32Sidecar: 'Windows Sidecar 运行在 Antigravity 不可脱离的 Job Object 中；请先安装并启动 Obsidian Prism Watcher，或在完全退出 Antigravity 后运行离线归档助手。',
   },
   'zh-TW': {
     archiveInProgress: '已有封存或還原任務正在執行，請勿重複觸發。',
@@ -50,6 +51,7 @@ const STORAGE_CORE_MESSAGES = Object.freeze({
     hostExitTimeout: '等待 Antigravity 與 language_server 退出逾時，已安全中止，未移動任何檔案。',
     restartedDuringSettle: '靜置等待期間偵測到 Antigravity 重新啟動，已安全中止。',
     restartedDuringRecheck: '二次複檢期間偵測到 Antigravity 重新啟動，已安全中止。',
+    watcherRequiredWin32Sidecar: 'Windows Sidecar 執行於 Antigravity 不可脫離的 Job Object 中；請先安裝並啟動 Obsidian Prism Watcher，或在完全退出 Antigravity 後執行離線封存輔助程式。',
   },
   en: {
     archiveInProgress: 'An archive or restore task is already in progress. Please do not trigger it again.',
@@ -73,6 +75,7 @@ const STORAGE_CORE_MESSAGES = Object.freeze({
     hostExitTimeout: 'Timed out waiting for Antigravity and language_server to exit. Aborted safely; no files were moved.',
     restartedDuringSettle: 'Detected Antigravity restarting during the settle wait. Aborted safely.',
     restartedDuringRecheck: 'Detected Antigravity restarting during the second safety check. Aborted safely.',
+    watcherRequiredWin32Sidecar: 'Windows sidecar runs inside Antigravity\'s non-breakaway Job Object; install Obsidian Prism Watcher or run the offline archive helper after quitting Antigravity.',
   },
   ja: {
     archiveInProgress: 'アーカイブまたは復元タスクが既に実行中です。重複実行しないでください。',
@@ -96,6 +99,7 @@ const STORAGE_CORE_MESSAGES = Object.freeze({
     hostExitTimeout: 'Antigravity と language_server の終了待機がタイムアウトしました。安全に中断し、ファイルは移動していません。',
     restartedDuringSettle: '待機中に Antigravity の再起動を検知したため安全に中断しました。',
     restartedDuringRecheck: '再確認中に Antigravity の再起動を検知したため安全に中断しました。',
+    watcherRequiredWin32Sidecar: 'Windows Sidecar は Antigravity の分離不可 Job Object 内で動作しています。Obsidian Prism Watcher を導入するか、Antigravity を完全終了してからオフラインアーカイブ補助を実行してください。',
   },
   ko: {
     archiveInProgress: '아카이브 또는 복원 작업이 이미 실행 중입니다. 중복 실행하지 마세요.',
@@ -119,6 +123,7 @@ const STORAGE_CORE_MESSAGES = Object.freeze({
     hostExitTimeout: 'Antigravity 및 language_server 종료 대기 시간이 초과되어 안전하게 중단했습니다 (이동된 파일 없음).',
     restartedDuringSettle: '안정화 대기 중 Antigravity 재시작이 감지되어 안전하게 중단했습니다.',
     restartedDuringRecheck: '2차 안전 확인 중 Antigravity 재시작이 감지되어 안전하게 중단했습니다.',
+    watcherRequiredWin32Sidecar: 'Windows Sidecar는 Antigravity의 분리 불가 Job Object 내부에서 실행됩니다. Obsidian Prism Watcher를 설치하거나 Antigravity를 완전히 종료한 뒤 오프라인 아카이브 도우미를 실행하세요.',
   },
   es: {
     archiveInProgress: 'Ya hay una tarea de archivado o restauración en curso. No la inicies de nuevo.',
@@ -142,6 +147,7 @@ const STORAGE_CORE_MESSAGES = Object.freeze({
     hostExitTimeout: 'Se agotó el tiempo de espera para que Antigravity y language_server se cerraran. Abortado de forma segura sin mover archivos.',
     restartedDuringSettle: 'Se detectó el reinicio de Antigravity durante la espera de estabilización. Abortado de forma segura.',
     restartedDuringRecheck: 'Se detectó el reinicio de Antigravity durante la segunda verificación. Abortado de forma segura.',
+    watcherRequiredWin32Sidecar: 'El sidecar de Windows se ejecuta dentro del Job Object sin separación de Antigravity; instala Obsidian Prism Watcher o ejecuta el asistente de archivo sin conexión tras cerrar Antigravity.',
   },
   fr: {
     archiveInProgress: 'Une tâche d’archivage ou de restauration est déjà en cours. Veuillez ne pas la relancer.',
@@ -165,6 +171,7 @@ const STORAGE_CORE_MESSAGES = Object.freeze({
     hostExitTimeout: 'Délai dépassé en attendant la fermeture d’Antigravity et language_server. Interrompu sans déplacer de fichiers.',
     restartedDuringSettle: 'Redémarrage d’Antigravity détecté pendant l’attente de stabilisation. Interrompu en toute sécurité.',
     restartedDuringRecheck: 'Redémarrage d’Antigravity détecté lors de la seconde vérification. Interrompu en toute sécurité.',
+    watcherRequiredWin32Sidecar: 'Le sidecar Windows s’exécute dans le Job Object non détachable d’Antigravity ; installez Obsidian Prism Watcher ou lancez l’assistant d’archivage hors ligne après avoir quitté Antigravity.',
   },
   de: {
     archiveInProgress: 'Eine Archivierungs- oder Wiederherstellungsaufgabe läuft bereits. Bitte nicht erneut auslösen.',
@@ -188,6 +195,7 @@ const STORAGE_CORE_MESSAGES = Object.freeze({
     hostExitTimeout: 'Zeitüberschreitung beim Warten auf das Beenden von Antigravity und language_server. Sicher abgebrochen; keine Dateien verschoben.',
     restartedDuringSettle: 'Neustart von Antigravity während der Ruhephase erkannt. Sicher abgebrochen.',
     restartedDuringRecheck: 'Neustart von Antigravity bei der zweiten Sicherheitsprüfung erkannt. Sicher abgebrochen.',
+    watcherRequiredWin32Sidecar: 'Der Windows-Sidecar läuft im nicht verlassbaren Job Object von Antigravity; installiere den Obsidian Prism Watcher oder starte den Offline-Archivhelfer nach dem Beenden von Antigravity.',
   },
   tr: {
     archiveInProgress: 'Bir arşivleme veya geri yükleme görevi zaten çalışıyor. Lütfen tekrar tetiklemeyin.',
@@ -211,6 +219,7 @@ const STORAGE_CORE_MESSAGES = Object.freeze({
     hostExitTimeout: 'Antigravity ve language_server kapanışı beklenirken zaman aşımı oluştu. Güvenle iptal edildi; hiçbir dosya taşınmadı.',
     restartedDuringSettle: 'Bekleme aşamasında Antigravity yeniden başlatıldığı algılandı. Güvenle iptal edildi.',
     restartedDuringRecheck: 'İkinci güvenlik kontrolünde Antigravity yeniden başlatıldığı algılandı. Güvenle iptal edildi.',
+    watcherRequiredWin32Sidecar: 'Windows sidecar, Antigravity’nin ayrılamaz Job Object ortamında çalışıyor; Obsidian Prism Watcher’ı kurun veya Antigravity’yi kapattıktan sonra çevrimdışı arşiv yardımcısını çalıştırın.',
   },
 });
 

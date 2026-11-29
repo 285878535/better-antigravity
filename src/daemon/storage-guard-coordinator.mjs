@@ -132,7 +132,13 @@ export async function handleRestoreArchiveAction(upd, rawInput = {}, _testOverri
       upd.invalidateStorageHealthCache();
       return {
         ok: Boolean(spawnRes?.spawned),
-        ...(spawnRes?.spawned ? {} : { code: spawnRes?.code || 'SPAWN_FAILED', error: spawnRes?.error || 'Failed to launch detached restore task' }),
+        ...(spawnRes?.spawned
+          ? {}
+          : {
+              code: spawnRes?.code || 'SPAWN_FAILED',
+              error: spawnRes?.error || 'Failed to launch detached restore task',
+              ...(spawnRes?.watcherRequired ? { watcherRequired: true } : {}),
+            }),
         action: 'restore-archive',
         scheduled: Boolean(spawnRes?.spawned),
         batchName: resolvedBatchName,

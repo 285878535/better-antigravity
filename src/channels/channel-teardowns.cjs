@@ -41,6 +41,7 @@ const SIDEBAR_REMOVE_EXPRESSION = `(() => {
 const HOST_I18N_REMOVE_EXPRESSION = `(() => {
   try { window.__agPrismHostI18n?.destroy?.(); } catch {}
   try { document.documentElement?.removeAttribute?.('data-ag-prism-host-i18n'); } catch {}
+  try { document.querySelectorAll?.('[data-prism-anchor="appearance"]')?.forEach?.((n) => n.removeAttribute?.('data-prism-anchor')); } catch {}
   try { delete window.__agPrismHostI18n; } catch {}
   try { delete globalThis.__agPrismHostI18n; } catch {}
   try { delete window.__agPrismHostI18nFactory; } catch {}

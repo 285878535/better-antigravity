@@ -1,11 +1,23 @@
 # Obsidian Prism Roadmap & Channel Registry / 路线图与通道预约
 
-> **Current Release Status / 当前版本状态灯**
+> **Current Release Status & Cycle Policy / 当前版本状态灯与周期定位**
 >
-> 🟡 **v1.0.8 Release Stabilization / v1.0.8 正式版收口稳定期**
+> 🔵 **v1.0.9 Transition Cycle — Architecture Realignment & Backlog Settlement / `v1.0.9`「架构转轨 + 守诺清旧账」周期**
 >
-> Only bug fixes, Antigravity host compatibility adaptations, and Class-A zero-degradation performance optimizations are accepted during `v1.0.8` stabilization. All new feature proposals, new on-demand channels, and major UI changes are queued for **`v1.0.9-beta.1`**.
-> *当前阶段仅接收 Bug 修复、Antigravity 宿主兼容适配与 A 类真实性能减负（Zero-Regression / Zero-Quality-Loss）；所有新功能提案、新按需通道与 UI 大改统一排入 `v1.0.9-beta.1`。*
+> - **`v1.0.9` Cycle Charter**: `v1.0.9` is dedicated to **architectural transition and honoring pre-`v1.0.8` scheduled backlog PRs**. Backlog PRs committed prior to `v1.0.8` will be onboarded under the **default-off + hideable tab** discipline; all new feature proposals going forward strictly follow the **Issue / RFC slot-reservation first** and restrained admission policy. *(本周期专注架构转轨与兑现 `v1.0.8` 前已承诺排期的存量 PR：存量 PR 按「默认关闭 + 可隐藏 Tab」规范收编，此后新功能严格执行 RFC 先领号与克制准入。)*
+> - **Pinned Live Tracking Board / 置顶动态看板**: Follow real-time construction progress, freeze updates, and slot allocations in [GitHub Discussions #205](https://github.com/RMvdesi/obsidian-prism/discussions/205). *(实时施工进度与槽位动态请见置顶看板 [Discussions #205](https://github.com/RMvdesi/obsidian-prism/discussions/205)。)*
+
+---
+
+## 0. Current Construction & Freeze Zones / 当前施工冻结区
+
+> **Contributors: Check this table before opening a PR.** Modifying frozen zones with new features or overlapping refactors risks merge conflicts and pause status. *(贡献者动手前请先核对下表；冻结区内除关键 Bug 修复外暂不接收新功能或重叠重构。)*
+
+| Module / Area (`通道 / 模块`) | Status (`当前状态`) | Scope & Rules (`当前边界与规则`) | Target Milestone (`演进节点`) |
+| --- | --- | --- | --- |
+| **`settings-panel.js` (`Ch9`)** | 🔒 **Feature Frozen (Critical Bug Fixes Only)**<br>*功能冻结（仅收关键 Bug 修复）* | Settings UI is being consolidated into the unified right-hand Prism Sidebar Dock (`prismDock`). `v1.0.9` keeps the legacy modal on a **dual-track** basis; **no new controls or tabs** are accepted in `settings-panel.js`. *(新版设置正重整迁往右侧统一棱镜侧边栏；`v1.0.9` 双轨保留旧设置，不新增控件或页签。)* | Dual-track in `v1.0.9`; formal migration in **`v1.1.0`** *(双轨至 `v1.0.9`，`v1.1.0` 正式迁移)* |
+| **Wallpaper System (`Ch7` / `vendor/wallpaper`)** | 🚧 **Graduating & Sidebar Consolidation**<br>*推进转正并合入右侧侧边栏* | Promoting from experimental studio to standard release and unifying controls into the right-hand Prism Sidebar Dock. Coordinate via [Discussions #205](https://github.com/RMvdesi/obsidian-prism/discussions/205) before touching wallpaper UI. *(正推进转正并统一合入右侧侧边栏，避免平行另起炉灶。)* | `v1.0.9` → `v1.1.0` |
+| **Heavy Themes & 3D Periodic Picker (`Ch8` `keyboard3d`)** | 📦 **Planned Official Downloadable DLC Migration**<br>*规划迁移为官方可下载 DLC* | Core runtime keeps lightweight defaults (2D standard picker); heavyweight themes and 3D periodic stage assets are scheduled to decouple into official downloadable DLC packages. *(主包坚守轻量默认态，大主题与 3D 周期表规划剥离为官方可下载 DLC。)* | Post-`v1.0.9` / `v1.1.0+` |
 
 ---
 
@@ -54,9 +66,19 @@ To prevent channel collisions and core bundle bloat, every injected module is go
 | `Ch16` | `contextMenu` | Context Menu & `/btw` Side Chat | `runtime` | `contextMenu`, `language`, `motionLevel` | `28,672 B` (`28 KB`) | `on` |
 | `Ch17` | `projectPartitions` | Project Partitions 3-Level Hierarchy | `addon` | `projectPartitions`, `language` | `65,536 B` (`64 KB`) | `off` (`0 B`) |
 
-### `Ch18+` Channel Reservation Rules / `Ch18+` 预约与准入规则
+### `Ch18+` Reserved Channel Slot Registry / `Ch18+` 预留通道槽位表 & 准入规则
 
-1. **Issue / RFC First**: Any proposal touching **> 3 files** or adding a **`Ch18+` on-demand channel** **MUST first submit a GitHub Issue / RFC** to align on product necessity, Non-Goals, config keys, and byte budget before implementation, and receive an assigned channel slot from maintainers. *(先领号，再开工：>3 文件新功能或新增 `Ch18+` 通道须先提 Issue/RFC 对齐并领号)*
+To prevent channel slot collisions across parallel backlog PRs and upcoming architecture modules, `Ch18+` slots are publicly locked as follows *(为避免并行 PR 与架构演进撞号，`Ch18+` 槽位公开锁定如下)*:
+
+| Reserved Channel | ID | Assigned Owner / Source (`归属来源`) | Purpose & Notes (`定位与备注`) |
+| --- | --- | --- | --- |
+| `Ch18` | `sidePanelVtabs` | [PR #104](https://github.com/RMvdesi/obsidian-prism/pull/104) (`@Chil1T`) | Side-panel vertical tabs *(default-off + hideable tab compliant)* |
+| `Ch19` | `customStyle` | [PR #185](https://github.com/RMvdesi/obsidian-prism/pull/185) (`@Chil1T`) | Custom stylesheet channel *(default-off + hideable tab compliant)* |
+| `Ch20` | `prismDock` | Core Team (`自研`) | Unified right-hand Prism Settings & Control Sidebar Dock *(右侧统一棱镜设置控制板)* |
+| `Ch21` | `wallpaperStudio` | Core Team (`预留`) | Wallpaper graduation slot *(or consolidated into `Ch11` / `prismDock`)* *(Wallpaper 转正预留 / 或与 `Ch11` 融合)* |
+| `Ch22+` | *Queue / RFC* | Scheduled Backlog ([PR #118](https://github.com/RMvdesi/obsidian-prism/pull/118) / [PR #141](https://github.com/RMvdesi/obsidian-prism/pull/141)) & New RFCs | Reserved for pre-`v1.0.8` scheduled backlog PRs (`#118` / `#141`) and future approved RFC reservations *(预留给已排期存量 PR 及后续 RFC 领号)* |
+
+1. **Issue / RFC First**: Any proposal touching **> 3 files** or adding a **`Ch18+` on-demand channel** **MUST first submit a GitHub Issue / RFC** to align on product necessity, Non-Goals, config keys, and byte budget before implementation, and receive an assigned channel slot from maintainers (see [Discussions #205](https://github.com/RMvdesi/obsidian-prism/discussions/205)). *(先领号，再开工：>3 文件新功能或新增 `Ch18+` 通道须先提 Issue/RFC 对齐并领号)*
 2. **Pause Policy for Unaligned Large PRs**: Large feature PRs opened without prior direction alignment and slot reservation will be paused without a review schedule to protect architecture hygiene and maintainer bandwidth. *(未对齐大 PR 暂停评审且不承诺排期)*
 3. **Triple-Zero Off-State Requirement**: Every new channel must register a cleanup handler in [`src/channels/channel-teardowns.cjs`](../src/channels/channel-teardowns.cjs) and guarantee **0 compile, 0 inject, and 0 resident memory** when disabled. *(关闭态三零硬要求：0 编译、0 注入、0 常驻内存)*
 

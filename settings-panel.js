@@ -1831,12 +1831,22 @@
     if (isFn(syncChrome)) syncChrome(doc, runGuardedMut);
     const lang = getLang();
     const ui = uiText(lang);
-    const targetTitles = ['Appearance', '外观', '外觀', '外観', '외관', '모양', 'Apariencia', 'Apparence', 'Darstellung', 'Erscheinungsbild'];
+    const targetTitles = ['Appearance', '外观', '外觀', '外観', '외관', '모양', 'Apariencia', 'Apparence', 'Darstellung', 'Erscheinungsbild', 'Görünüm'];
     let panel = null;
-    for (const h2 of doc.querySelectorAll('[role="dialog"] h2')) {
-      if (targetTitles.includes((h2.textContent || '').trim())) {
-        panel = h2.closest('div.p-6') || h2.parentElement?.parentElement;
-        if (panel) break;
+    const h2List = Array.from(doc.querySelectorAll('[role="dialog"] h2') || []);
+    const anchorEl =
+      h2List.find((h2) => h2.getAttribute?.('data-prism-anchor') === 'appearance') ||
+      doc.querySelector?.('[role="dialog"] [data-prism-anchor="appearance"]') ||
+      null;
+    if (anchorEl) {
+      panel = anchorEl.closest('div.p-6') || anchorEl.parentElement?.parentElement;
+    }
+    if (!panel) {
+      for (const h2 of h2List) {
+        if (targetTitles.includes((h2.textContent || '').trim())) {
+          panel = h2.closest('div.p-6') || h2.parentElement?.parentElement;
+          if (panel) break;
+        }
       }
     }
     if (!panel) return;

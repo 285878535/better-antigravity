@@ -60,6 +60,7 @@ const REMOVE_EXPRESSION = `(() => {
     if (window.__agPrismHostI18n && typeof window.__agPrismHostI18n.destroy === 'function') {
       window.__agPrismHostI18n.destroy();
     }
+    document.querySelectorAll?.('[data-prism-anchor="appearance"]')?.forEach?.((n) => n.removeAttribute?.('data-prism-anchor'));
   } catch (e) {}
   try {
     if (window.__agPrismPeriodicStub && typeof window.__agPrismPeriodicStub.destroy === 'function') {

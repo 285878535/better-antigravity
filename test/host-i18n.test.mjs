@@ -4546,3 +4546,50 @@ test('Launcher input placeholder-only translation protects value/other attrs, en
     inst.destroy();
   }
 });
+
+test('host-i18n marks translated Appearance h2 with data-prism-anchor="appearance" and removes it cleanly on rollback/teardown', () => {
+  const env = createTestEnv();
+  const dlg = env.makeEl('div', { attrs: { role: 'dialog' } });
+  const navBtn = env.makeEl('button', { text: 'Appearance' });
+  const heading = env.makeEl('h2', { text: 'Appearance' });
+  dlg.append(navBtn, heading);
+  env.doc.body.append(dlg);
+
+  const inst = runtime.mountHostI18n({
+    root: env.win,
+    doc: env.doc,
+    locale: 'tr',
+    dict: { exact: { Appearance: 'Görünüm' }, patterns: [] },
+    mode: 'on',
+    nowFn: env.nowFn,
+    setTimeoutFn: env.setTimeoutFn,
+    clearTimeoutFn: env.clearTimeoutFn,
+    rafFn: env.rafFn,
+    cancelRafFn: env.cancelRafFn,
+  });
+
+  try {
+    assert.equal(heading.textContent, 'Görünüm');
+    assert.equal(heading.getAttribute('data-prism-anchor'), 'appearance');
+    assert.equal(navBtn.textContent, 'Görünüm');
+    assert.equal(navBtn.getAttribute('data-prism-anchor'), null, 'Non-heading nav element must not receive appearance anchor');
+
+    inst.setMode('off');
+    env.advanceTime(60);
+    assert.equal(heading.textContent, 'Appearance');
+    assert.equal(heading.getAttribute('data-prism-anchor'), null, 'Off mode rollback must remove data-prism-anchor');
+
+    inst.setMode('on');
+    env.advanceTime(60);
+    assert.equal(heading.textContent, 'Görünüm');
+    assert.equal(heading.getAttribute('data-prism-anchor'), 'appearance');
+  } finally {
+    inst.destroy();
+  }
+
+  assert.equal(heading.getAttribute('data-prism-anchor'), null, 'destroy() must remove data-prism-anchor');
+  const teardownSrc = fs.readFileSync(path.join(ROOT, 'src', 'channels', 'teardown.cjs'), 'utf8');
+  const chTeardownSrc = fs.readFileSync(path.join(ROOT, 'src', 'channels', 'channel-teardowns.cjs'), 'utf8');
+  assert.ok(teardownSrc.includes('data-prism-anchor'), 'teardown.cjs must clear data-prism-anchor');
+  assert.ok(chTeardownSrc.includes('data-prism-anchor'), 'channel-teardowns.cjs must clear data-prism-anchor');
+});

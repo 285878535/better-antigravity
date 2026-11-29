@@ -296,44 +296,35 @@ export function isLocalWatcherAlive(_testOverrides = null) {
   }
 }
 
+export function isWindowsHostSidecarJobObject(_testOverrides = null) {
+  if ((_testOverrides?.platform || process.platform) !== 'win32') return false;
+  if (typeof _testOverrides?.inHostJobObject === 'boolean') return _testOverrides.inHostJobObject;
+  const argv = Array.isArray(_testOverrides?.execArgv) ? _testOverrides.execArgv : process.execArgv || [];
+  if (argv.some((a) => /sidecar_sdk/i.test(String(a || '')))) return true;
+  return /^(?:antigravity|agy)\.exe$/i.test(path.win32.basename(String(_testOverrides?.execPath || process.execPath || '')));
+}
+
 export function scheduleOfflineArchiveTask(upd, arch, taskPayload, _testOverrides = null) {
   const payload = {
     ...taskPayload,
-    ownDaemonPid: Number.isInteger(Number(taskPayload?.ownDaemonPid)) && Number(taskPayload.ownDaemonPid) > 0
-      ? Number(taskPayload.ownDaemonPid)
-      : process.pid,
+    ownDaemonPid: Number.isInteger(Number(taskPayload?.ownDaemonPid)) && Number(taskPayload.ownDaemonPid) > 0 ? Number(taskPayload.ownDaemonPid) : process.pid,
     ...(upd?.rootDir ? { pluginDir: upd.rootDir } : {}),
   };
   if (isLocalWatcherAlive(_testOverrides)) {
     try {
       const handed = arch.writePendingArchiveTask(payload.archiveDir, payload);
-      arch.writeActiveArchiveTask(payload.archiveDir, {
-        action: payload.action,
-        pid: 0,
-        handoff: true,
-        id: handed.payload.id,
-      });
-      return {
-        spawned: true,
-        method: 'watcher-handoff',
-        taskId: handed.payload.id,
-        pendingFile: handed.filePath,
-      };
+      arch.writeActiveArchiveTask(payload.archiveDir, { action: payload.action, pid: 0, handoff: true, id: handed.payload.id });
+      return { spawned: true, method: 'watcher-handoff', taskId: handed.payload.id, pendingFile: handed.filePath };
     } catch (err) {
-      return {
-        spawned: false,
-        code: 'WATCHER_HANDOFF_FAILED',
-        error: sanitizeSecretText(err?.message || err),
-        method: 'watcher-handoff',
-      };
+      return { spawned: false, code: 'WATCHER_HANDOFF_FAILED', error: sanitizeSecretText(err?.message || err), method: 'watcher-handoff' };
     }
   }
+  if (payload.gracefulQuit && typeof _testOverrides?.spawnHook !== 'function' && isWindowsHostSidecarJobObject(_testOverrides)) {
+    const reqLang = resolveGuardActionLang(upd, { lang: payload.lang });
+    return { spawned: false, code: 'WATCHER_REQUIRED_WIN32_SIDECAR', method: 'watcher-required', watcherRequired: true, error: getStorageMessage('watcherRequiredWin32Sidecar', reqLang) };
+  }
   const scriptPath = path.join(upd.rootDir, 'sidecars', 'daemon', 'conversation-archive.mjs');
-  return arch.spawnDetachedArchiveTask(payload, {
-    scriptPath,
-    spawnHook: _testOverrides?.spawnHook,
-    disableWmiBreakaway: Boolean(_testOverrides?.disableWmiBreakaway),
-  });
+  return arch.spawnDetachedArchiveTask(payload, { scriptPath, spawnHook: _testOverrides?.spawnHook, disableWmiBreakaway: Boolean(_testOverrides?.disableWmiBreakaway) });
 }
 
 export function resolveCdpQuitTarget(upd, _testOverrides = null) {
@@ -757,7 +748,13 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
       return {
         ...base,
         ok: Boolean(spawnRes?.spawned),
-        ...(spawnRes?.spawned ? {} : { code: spawnRes?.code || 'SPAWN_FAILED', error: spawnRes?.error || 'Failed to launch detached archive task' }),
+        ...(spawnRes?.spawned
+          ? {}
+          : {
+              code: spawnRes?.code || 'SPAWN_FAILED',
+              error: spawnRes?.error || 'Failed to launch detached archive task',
+              ...(spawnRes?.watcherRequired ? { watcherRequired: true } : {}),
+            }),
         scheduled: Boolean(spawnRes?.spawned),
         method: spawnRes?.method || 'custom',
         snapshottedUsageCount: snapRes.fetched || 0,
