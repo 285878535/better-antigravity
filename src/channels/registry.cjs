@@ -273,7 +273,12 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   defineSpec({
     id: 'wallpaperScene', channelNumber: 21, order: 75, tier: 'studio', injectMode: 'on-demand-rpc', precompileOnBoot: false,
     label: 'Steam Scene WebGL2 Stage', configKeys: ['themeOverride', 'performanceMode', 'motionLevel', 'ignoreReducedMotion'],
-    files: ['vendor/wallpaper/scene-particles.js', 'vendor/wallpaper/scene-stage-webgl.js'],
+    files: [
+      'vendor/wallpaper/scene-particles.js',
+      'vendor/wallpaper/scene-we-glsl.js',
+      'vendor/wallpaper/scene-fbo-effects.js',
+      'vendor/wallpaper/scene-stage-webgl.js',
+    ],
     mountGlobal: '__agPrismSceneStage', budgetBytes: 80 * 1024,
     probeLines: [
       'hasWallpaperScene: Boolean(window.__agPrismSceneStage)',
