@@ -15,6 +15,11 @@ const {
   evaluateSelectorsInDoc,
   buildLiveProbeExpression,
 } = require(path.join(ROOT_DIR, 'src', 'compat', 'host-selectors.cjs'));
+const {
+  HOST_SETTINGS_BRIDGE_SPEC,
+  evaluateSettingsBridgeInDoc,
+  buildLiveBridgeProbeExpression,
+} = require(path.join(ROOT_DIR, 'src', 'compat', 'host-settings-bridge.cjs'));
 
 const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 const decodeHtmlAttr = (s) =>
@@ -261,6 +266,7 @@ export function runSnapshotProbe(htmlPath, opts = {}) {
     snapshotPath: path.relative(ROOT_DIR, absPath).replace(/\\/g, '/'),
     title: doc.title,
     ...evaluateSelectorsInDoc(doc, { contracts: opts.contracts || HOST_SELECTOR_CONTRACTS, snapshotShellOnly }),
+    settingsBridge: evaluateSettingsBridgeInDoc(doc, HOST_SETTINGS_BRIDGE_SPEC),
   };
 }
 
@@ -290,11 +296,18 @@ export async function runLiveProbe(opts = {}) {
   try {
     const expr = buildLiveProbeExpression(opts.contracts || HOST_SELECTOR_CONTRACTS, { snapshotShellOnly: opts.shellOnly === true });
     const probeRes = await session.evaluate(expr, false, 4000);
+    let settingsBridge = null;
+    try {
+      settingsBridge = await session.evaluate(buildLiveBridgeProbeExpression(), false, 2500);
+    } catch {
+      settingsBridge = { advisory: true, nonGating: true, status: 'UNAVAILABLE', entries: [] };
+    }
     return {
       source: 'live', port, targetTitle: target.title || '',
       browser: versionInfo?.Browser || '',
       userAgent: versionInfo?.['User-Agent'] || probeRes?.host?.userAgent || '',
       ...probeRes,
+      settingsBridge,
     };
   } finally {
     session.close();
@@ -313,11 +326,20 @@ export function formatCompatReport(report) {
     const countInfo = r.count > 0 ? `n=${r.count}${r.visibleCount > 0 ? ` vis=${r.visibleCount}` : ''}` : 'n=0';
     lines.push(`${badge(r.status).padEnd(11)} ${r.id.padEnd(22)} ${r.tier.padEnd(9)} ${r.scope.padEnd(13)} ${r.matchedLayer.padEnd(11)} ${countInfo.padEnd(12)} >=${r.sinceHostVersion}${r.fragile ? ' [FRAGILE]' : ''}`);
   }
+  if (report.settingsBridge && Array.isArray(report.settingsBridge.entries)) {
+    lines.push('-'.repeat(86));
+    lines.push(`Settings Bridge (Advisory / Non-gating) : ${report.settingsBridge.status || 'UNKNOWN'}`);
+    for (const e of report.settingsBridge.entries) {
+      const b = e.found ? '[READY]' : '[FALLBACK]';
+      const detail = e.id === 'showThinking' ? `checked=${String(e.checked)}` : `method=${e.method || 'none'}`;
+      lines.push(`${b.padEnd(11)} ${String(e.id || '').padEnd(22)} ${String(e.tier || 'advisory').padEnd(9)} ${String(e.scope || '').padEnd(13)} ${detail} fallbackToNative=${Boolean(e.fallbackToNative)}`);
+    }
+  }
   return lines.join('\n');
 }
 
 function parseCliArgs(argv) {
-  const args = { snapshot: '', live: false, json: false, strictAll: false, shellOnly: false, failOnFallback: false, port: 0 };
+  const args = { snapshot: '', live: false, json: false, strictAll: false, shellOnly: false, failOnFallback: false, help: false, port: 0 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--snapshot' && argv[i + 1]) args.snapshot = argv[++i];
@@ -326,6 +348,7 @@ function parseCliArgs(argv) {
     else if (a === '--strict-all') args.strictAll = true;
     else if (a === '--shell-only') args.shellOnly = true;
     else if (a === '--fail-on-fallback') args.failOnFallback = true;
+    else if (a === '--help' || a === '-h') args.help = true;
     else if (a === '--port' && argv[i + 1]) args.port = Number(argv[++i]) || 0;
   }
   return args;
@@ -333,8 +356,13 @@ function parseCliArgs(argv) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {
   const args = parseCliArgs(process.argv.slice(2));
+  const usage = '用法: node scripts/probe-host-compat.mjs --snapshot <htmlPath> [--json] [--strict-all] | --live [--json] [--port <n>] [--help]';
+  if (args.help) {
+    console.log(usage);
+    process.exit(0);
+  }
   if (!args.snapshot && !args.live) {
-    console.error('用法: node scripts/probe-host-compat.mjs --snapshot <htmlPath> [--json] [--strict-all] | --live [--json] [--port <n>]');
+    console.error(usage);
     process.exit(1);
   }
   (async () => {

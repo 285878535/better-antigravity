@@ -60,6 +60,37 @@ function createStudioChannelBuilders({ rootDir, readConfig, detectSystemUiLocale
 
   // 纯数据表模块（非热渲染循环）保留属性键池化，给 Ch8 820 KB 预算留足充裕安全余量，其余热交互/渲染模块恢复原生 V8 .prop IC
   const PERIODIC_PICKER_DATA_ONLY_MODULES = new Set(['pbr-grain-assets.js', 'model-catalog.js']);
+  // 3D 模式必需核心资源清单：任一缺失或不可读时自动平滑降级回 standard（2D 模块列表）防止白屏报错
+  const PERIODIC_PICKER_3D_REQUIRED_FILES = Object.freeze([
+    'pbr-grain-assets.js',
+    'oled-cyber-screen.js',
+    'keyboard-3d-gl.js',
+    'bento-ui.js',
+    'periodic-picker.js',
+  ]);
+
+  function hasPeriodicPicker3dAssets() {
+    const baseDir = path.join(rootDir, 'vendor', 'periodic-picker');
+    for (const name of PERIODIC_PICKER_3D_REQUIRED_FILES) {
+      const fp = path.join(baseDir, name);
+      try {
+        fs.accessSync(fp, fs.constants.R_OK);
+        const st = fs.statSync(fp);
+        if (!st || !st.isFile() || st.size <= 0) return false;
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function resolveEffectivePeriodicPickerMode(cfg) {
+    const requested = resolvePeriodicPickerMode(cfg);
+    if (requested === 'keyboard3d' && !hasPeriodicPicker3dAssets()) {
+      return 'standard';
+    }
+    return requested;
+  }
 
   function readCompiledPeriodicPickerStubAssets(opts = null) {
     const stubPath = path.join(rootDir, 'vendor', 'periodic-picker', 'periodic-picker-stub.js');
@@ -98,10 +129,10 @@ function createStudioChannelBuilders({ rootDir, readConfig, detectSystemUiLocale
     });
   }
 
-  // 第八通道首帧轻触发桩（<2 KB）：三态识别（standard/keyboard3d 启轻桩，off 零注入）；若页面已挂载模式与目标模式不一致则先对称拆旧再挂桩
+  // 第八通道首帧轻触发桩（<2 KB）：三态识别（standard/keyboard3d 启轻桩，off 零注入）；3D 资源缺失时自动平滑降级为 standard；若页面已挂载模式与目标模式不一致则先对称拆旧再挂桩
   function buildPeriodicPickerStubExpression(config = null, opts = null) {
     const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
-    const targetMode = resolvePeriodicPickerMode(cfg);
+    const targetMode = resolveEffectivePeriodicPickerMode(cfg);
     if (targetMode === 'off') {
       return '';
     }
@@ -145,7 +176,10 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   }
 
   function readCompiledPeriodicPickerAssets(opts = null, mode = 'standard', targetLang = 'en') {
-    const resolvedMode = mode === 'keyboard3d' || mode === '3d' ? 'keyboard3d' : 'standard';
+    let resolvedMode = mode === 'keyboard3d' || mode === '3d' ? 'keyboard3d' : 'standard';
+    if (resolvedMode === 'keyboard3d' && !hasPeriodicPicker3dAssets()) {
+      resolvedMode = 'standard';
+    }
     const is3d = resolvedMode === 'keyboard3d';
     const resolvedLang = is3d ? normalizeChannelLocale9(targetLang, detectSystemUiLocale) : '';
     const moduleList = is3d ? PERIODIC_PICKER_MODULE_FILES : PERIODIC_PICKER_2D_MODULE_FILES;
@@ -236,14 +270,19 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     });
   }
 
-  // 第八通道按模式条件编译按需注入：standard 仅打 5 个轻量 2D 模块，keyboard3d 打完整 9 模块 3D 包，off 返回 ''；支持跨模式无缝对称热切
+  // 第八通道按模式条件编译按需注入：standard 仅打 2D 模块，keyboard3d 打完整 3D 包（3D 核心资源缺失/不可读时自动平滑降级回 standard 2D），off 返回 ''；支持跨模式无缝对称热切
   function buildPeriodicPickerExpression(config = null, opts = null) {
     const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
-    const targetMode = resolvePeriodicPickerMode(cfg);
+    let targetMode = resolveEffectivePeriodicPickerMode(cfg);
     if (targetMode === 'off') {
       return '';
     }
-    const { minRuntime, codeHash } = readCompiledPeriodicPickerAssets(opts, targetMode, cfg.language || cfg.lang || 'auto');
+    let assets = readCompiledPeriodicPickerAssets(opts, targetMode, cfg.language || cfg.lang || 'auto');
+    if (targetMode === 'keyboard3d' && (!assets.minRuntime || !assets.codeHash)) {
+      targetMode = 'standard';
+      assets = readCompiledPeriodicPickerAssets(opts, targetMode, cfg.language || cfg.lang || 'auto');
+    }
+    const { minRuntime, codeHash } = assets;
     if (!minRuntime || !codeHash) {
       return '';
     }
@@ -512,6 +551,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     PERIODIC_PICKER_2D_MODULE_FILES,
     ...wallpaperBuilders,
     shouldEnablePeriodicPicker,
+    hasPeriodicPicker3dAssets,
     buildPeriodicPickerStubExpression,
     buildPeriodicPickerExpression,
     shouldEnableHomeStudio,

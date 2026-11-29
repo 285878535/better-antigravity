@@ -52,6 +52,27 @@ function normalizeMascotConfigValue(raw) {
   return 'r:' + parts.join(',') + (minis ? '+m' : '');
 }
 
+const THEME_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const DOCK_TAB_ORDER = Object.freeze(['wallpaper', 'mascot', 'ai']);
+
+function normalizeThemeId(raw) {
+  if (typeof raw !== 'string' || raw.length > 64) return null;
+  return THEME_ID_RE.test(raw) ? raw : null;
+}
+
+function normalizeHiddenDockTabs(raw) {
+  if (typeof raw !== 'string' || raw.length > 64 || /[\0\r\n]/.test(raw)) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const seen = new Set();
+  for (const part of trimmed.split(',')) {
+    const tok = part.trim();
+    if (!tok || !DOCK_TAB_ORDER.includes(tok)) return null;
+    seen.add(tok);
+  }
+  return DOCK_TAB_ORDER.filter((t) => seen.has(t)).join(',');
+}
+
 // 声明式配置 Schema：保持字段顺序与历史 DEFAULT_CONFIG / VALIDATORS / config.example.json 100% 对齐
 const CONFIG_SCHEMA = Object.freeze({
   language: Object.freeze({ type: 'enum', values: CANONICAL_LANG_VALUES, default: 'auto', aliasPair: 'lang', aliasKind: 'string' }),
@@ -111,6 +132,10 @@ const CONFIG_SCHEMA = Object.freeze({
   pollIntervalMs: Object.freeze({ type: 'integer', default: 2500, min: 500, max: 60000, inValidators: false }),
   autoPromptCdpRelaunch: Object.freeze({ type: 'boolean', optional: true, strictBoolean: true, inValidators: false }),
   autoRelaunchOnBareLaunch: Object.freeze({ type: 'boolean', optional: true, strictBoolean: true, inValidators: false }),
+  themeId: Object.freeze({ type: 'string', default: 'classic', maxLength: 64, customValidate: normalizeThemeId }),
+  showDownloadableContent: Object.freeze({ type: 'boolean', default: true, stringBoolMode: 'notOff' }),
+  hiddenDockTabs: Object.freeze({ type: 'string', default: '', maxLength: 64, customValidate: normalizeHiddenDockTabs }),
+  prismDockPinned: Object.freeze({ type: 'boolean', default: false, stringBoolMode: 'strictOn' }),
 });
 
 const DEFAULT_CONFIG = {};
@@ -283,6 +308,11 @@ function reconcileConfigAliases(raw) {
     if (normMascot !== null) out.mascot = normMascot;
   }
 
+  if (has('hiddenDockTabs') && typeof out.hiddenDockTabs === 'string') {
+    const normTabs = normalizeHiddenDockTabs(out.hiddenDockTabs);
+    if (normTabs !== null) out.hiddenDockTabs = normTabs;
+  }
+
   for (const strKey of ['chatFontCustom', 'codeFontCustom']) {
     if (has(strKey)) {
       const maxLen = CONFIG_SCHEMA[strKey].maxLength || 160;
@@ -309,6 +339,8 @@ module.exports = {
   DEFAULT_CONFIG,
   VALIDATORS,
   normalizeMascotConfigValue,
+  normalizeThemeId,
+  normalizeHiddenDockTabs,
   validateConfigEntry,
   isPerformanceModeExplicit,
   wasPerformanceModeAuto,

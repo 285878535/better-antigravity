@@ -834,11 +834,11 @@ namespace AgyClaudeStyle
         private static readonly string[] CanonicalLangValues = new string[] { "auto", "zh-CN", "zh-TW", "en", "ja", "ko", "es", "fr", "de", "tr" };
         private static readonly string[] OnOffValues = new string[] { "on", "off" };
         private static readonly string[] AutoOnOffValues = new string[] { "auto", "on", "off" };
-        private static readonly string[] StrictOnBoolKeys = new string[] { "ignoreReducedMotion", "sidebarCompact", "codeLigatures", "autoArchiveOnExit" };
-        private static readonly string[] NotOffBoolKeys = new string[] { "homeGlow", "smoothCaret", "contextMenu" };
+        private static readonly string[] StrictOnBoolKeys = new string[] { "ignoreReducedMotion", "sidebarCompact", "codeLigatures", "autoArchiveOnExit", "prismDockPinned" };
+        private static readonly string[] NotOffBoolKeys = new string[] { "homeGlow", "smoothCaret", "contextMenu", "showDownloadableContent" };
         private static readonly string[] BoolToOnOffKeys = new string[] { "telemetryModule", "effortSliderModule", "effortMemory", "sidebarNavFold", "projectPartitions", "omniModule", "sidebarStudio", "autoUpdate" };
 
-        // Schema 表（与 schema.cjs 57 键对齐）
+        // Schema 表（与 schema.cjs 61 键对齐）
         private static readonly string[,] EnumSchemaSpecs = new string[,]
         {
             { "language", "auto", "L" }, { "lang", "auto", "L" },
@@ -861,9 +861,9 @@ namespace AgyClaudeStyle
             { "sidebarStudio", "off", "O" }, { "hostLocalization", "auto", "A" },
             { "autoUpdate", "off", "O" }, { "updateChannel", "stable", "stable,beta" }
         };
-        private static readonly string[] BoolSchemaDefaultTrueKeys = new string[] { "homeRipple", "homeGlow", "composerRestyle", "sidebarRestyle", "smoothCaret", "contextMenu" };
-        private static readonly string[] BoolSchemaDefaultFalseKeys = new string[] { "ignoreReducedMotion", "sidebarCompact", "codeLigatures", "autoArchiveOnExit" };
-        private static readonly string[] StringSchemaKeys = new string[] { "chatFontCustom", "codeFontCustom" };
+        private static readonly string[] BoolSchemaDefaultTrueKeys = new string[] { "homeRipple", "homeGlow", "composerRestyle", "sidebarRestyle", "smoothCaret", "contextMenu", "showDownloadableContent" };
+        private static readonly string[] BoolSchemaDefaultFalseKeys = new string[] { "ignoreReducedMotion", "sidebarCompact", "codeLigatures", "autoArchiveOnExit", "prismDockPinned" };
+        private static readonly string[] StringSchemaKeys = new string[] { "chatFontCustom", "codeFontCustom", "themeId", "hiddenDockTabs" };
 
         private static List<object> ExpandEnumSpec(string spec)
         {
@@ -880,6 +880,7 @@ namespace AgyClaudeStyle
             for (int i = 0; i < BoolSchemaDefaultTrueKeys.Length; i++) d[BoolSchemaDefaultTrueKeys[i]] = true;
             for (int i = 0; i < BoolSchemaDefaultFalseKeys.Length; i++) d[BoolSchemaDefaultFalseKeys[i]] = false;
             for (int i = 0; i < StringSchemaKeys.Length; i++) d[StringSchemaKeys[i]] = "";
+            d["themeId"] = "classic";
             d["pollIntervalMs"] = 2500L;
             return d;
         }
@@ -964,6 +965,32 @@ namespace AgyClaudeStyle
             if (s == null) return "";
             string cleaned = s.Replace("\0", "").Replace("\r", "").Replace("\n", "");
             return cleaned.Length > 160 ? cleaned.Substring(0, 160) : cleaned;
+        }
+
+        public static bool IsValidThemeId(string s) {
+            if (string.IsNullOrEmpty(s) || s.Length > 64) return false;
+            for (int i = 0; i < s.Length; i++) {
+                char c = s[i];
+                bool an = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+                if (i == 0 ? !an : (!an && c != '-')) return false;
+            }
+            return true;
+        }
+        public static string NormalizeHiddenDockTabs(string raw) {
+            if (raw == null || raw.Length > 64 || raw.IndexOfAny(new char[] { '\0', '\r', '\n' }) >= 0) return null;
+            string t = raw.Trim();
+            if (t.Length == 0) return "";
+            string[] order = new string[] { "wallpaper", "mascot", "ai" };
+            bool[] seen = new bool[3];
+            foreach (string p in t.Split(',')) {
+                string tok = p.Trim();
+                int idx = Array.IndexOf(order, tok);
+                if (tok.Length == 0 || idx < 0) return null;
+                seen[idx] = true;
+            }
+            List<string> o = new List<string>(3);
+            for (int i = 0; i < 3; i++) if (seen[i]) o.Add(order[i]);
+            return string.Join(",", o.ToArray());
         }
 
         private static bool ToBoolOnOff(object v)
@@ -1066,12 +1093,10 @@ namespace AgyClaudeStyle
             }
             if (res.ContainsKey("chatFontCustom")) res["chatFontCustom"] = SanitizeCustomFont(res["chatFontCustom"]);
             if (res.ContainsKey("codeFontCustom")) res["codeFontCustom"] = SanitizeCustomFont(res["codeFontCustom"]);
-            object pollObj;
-            long pollInt;
-            if (res.TryGetValue("pollIntervalMs", out pollObj) && TryGetSchemaInteger(pollObj, out pollInt))
-            {
-                res["pollIntervalMs"] = pollInt;
-            }
+            object htObj; string normTabs;
+            if (res.TryGetValue("hiddenDockTabs", out htObj) && htObj is string && (normTabs = NormalizeHiddenDockTabs((string)htObj)) != null) res["hiddenDockTabs"] = normTabs;
+            object pollObj; long pollInt;
+            if (res.TryGetValue("pollIntervalMs", out pollObj) && TryGetSchemaInteger(pollObj, out pollInt)) res["pollIntervalMs"] = pollInt;
             return res;
         }
 
@@ -1138,51 +1163,28 @@ namespace AgyClaudeStyle
             catch { return 1; }
         }
 
-        public static bool ValidateConfigEntry(PluginManifest manifest, string key, object value)
-        {
+        public static bool ValidateConfigEntry(PluginManifest manifest, string key, object value) {
             if (string.IsNullOrEmpty(key)) return false;
-            if (key == "mascot")
-            {
-                return value is string && NormalizeMascotConfigValue((string)value) != null;
-            }
-            if (key == "pollIntervalMs")
-            {
-                long iv;
-                return TryGetSchemaInteger(value, out iv) && iv >= 500L && iv <= 60000L;
-            }
-            if (key == "autoPromptCdpRelaunch" || key == "autoRelaunchOnBareLaunch")
-            {
-                return value is bool;
-            }
+            if (key == "mascot") return value is string && NormalizeMascotConfigValue((string)value) != null;
+            if (key == "themeId") return value is string && IsValidThemeId((string)value);
+            if (key == "hiddenDockTabs") return value is string && NormalizeHiddenDockTabs((string)value) != null;
+            if (key == "pollIntervalMs") { long iv; return TryGetSchemaInteger(value, out iv) && iv >= 500L && iv <= 60000L; }
+            if (key == "autoPromptCdpRelaunch" || key == "autoRelaunchOnBareLaunch") return value is bool;
             object rule = null;
-            if (manifest == null || manifest.Validators == null || !manifest.Validators.TryGetValue(key, out rule))
-            {
-                if (!BuiltinValidators.TryGetValue(key, out rule)) return false;
-            }
+            if ((manifest == null || manifest.Validators == null || !manifest.Validators.TryGetValue(key, out rule)) && !BuiltinValidators.TryGetValue(key, out rule)) return false;
             string ruleStr = rule as string;
-            if (ruleStr == "boolean")
-            {
-                if (!(value is bool))
-                {
-                    string sv = value as string;
-                    if (sv != "on" && sv != "off") return false;
-                }
+            if (ruleStr == "boolean") {
+                if (!(value is bool)) { string sv = value as string; if (sv != "on" && sv != "off") return false; }
                 return true;
             }
-            if (ruleStr == "string")
-            {
+            if (ruleStr == "string") {
                 string sv = value as string;
-                return sv != null && sv.Length <= 160 && sv.IndexOf('\0') < 0 && sv.IndexOf('\r') < 0 && sv.IndexOf('\n') < 0;
+                return sv != null && sv.Length <= 160 && sv.IndexOfAny(new char[] { '\0', '\r', '\n' }) < 0;
             }
-            if (rule is List<object>)
-            {
+            if (rule is List<object>) {
                 string strVal = value as string;
                 if (strVal == null) return false;
-                List<object> allowed = (List<object>)rule;
-                for (int i = 0; i < allowed.Count; i++)
-                {
-                    if (string.Equals(allowed[i] as string, strVal, StringComparison.Ordinal)) return true;
-                }
+                foreach (object item in (List<object>)rule) if (string.Equals(item as string, strVal, StringComparison.Ordinal)) return true;
             }
             return false;
         }

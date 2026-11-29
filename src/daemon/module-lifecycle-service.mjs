@@ -1,0 +1,318 @@
+// Obsidian Prism 模块生命周期服务：仅允许 wallpaper/mascot/ai 停用隐藏与恢复，防核心模块自锁与缓存/密钥边界隔离
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  assertNotSymlinkSync,
+  hasSymlinkSegment,
+  isPathWithinRoot,
+  writeFileAtomicSync,
+} from './fs-atomic.mjs';
+import {
+  MODULE_MEMORY_FILENAME,
+  createSnapshot,
+} from './config-snapshot-service.mjs';
+
+export const ALLOWED_DOCK_MODULES = Object.freeze(['wallpaper', 'mascot', 'ai']);
+export const PROTECTED_CORE_MODULES = Object.freeze(['appearance', 'workspace', 'system']);
+
+const SENSITIVE_KEY_RE = /(?:key|token|secret|password|auth)/i;
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function makeModuleError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+function assertValidModuleId(moduleId) {
+  if (typeof moduleId !== 'string' || !moduleId.trim()) {
+    throw makeModuleError('INVALID_MODULE', 'Module id must be a non-empty string');
+  }
+  const id = moduleId.trim();
+  if (PROTECTED_CORE_MODULES.includes(id)) {
+    throw makeModuleError('PROTECTED_MODULE', `Refusing to modify protected core module: ${id}`);
+  }
+  if (!ALLOWED_DOCK_MODULES.includes(id)) {
+    throw makeModuleError('UNKNOWN_MODULE', `Unknown module id: ${id}`);
+  }
+  return id;
+}
+
+function normalizeHiddenDockTabsList(raw, mutateFn = null) {
+  const seen = new Set();
+  const items = typeof raw === 'string' && raw.trim() ? raw.split(',') : (Array.isArray(raw) ? raw : []);
+  for (const part of items) {
+    const tok = typeof part === 'string' ? part.trim() : '';
+    if (ALLOWED_DOCK_MODULES.includes(tok)) seen.add(tok);
+  }
+  if (typeof mutateFn === 'function') mutateFn(seen);
+  return ALLOWED_DOCK_MODULES.filter((m) => seen.has(m)).join(',');
+}
+
+function resolveDirs(baseDir, opts = {}) {
+  if (typeof baseDir !== 'string' || !baseDir.trim()) throw new Error('baseDir must be a non-empty string');
+  const root = path.resolve(baseDir.trim());
+  assertNotSymlinkSync(root, 'base directory');
+  const configDir = typeof opts?.configDir === 'string' && opts.configDir.trim()
+    ? path.resolve(opts.configDir.trim())
+    : root;
+  if (configDir !== root) assertNotSymlinkSync(configDir, 'config directory');
+  const snapshotsDir = path.join(root, 'backups', 'snapshots');
+  return { root, configDir, snapshotsDir, memoryPath: path.join(snapshotsDir, MODULE_MEMORY_FILENAME) };
+}
+
+function readJsonSafeSync(filePath, label) {
+  const st = assertNotSymlinkSync(filePath, label);
+  if (!st || !st.isFile()) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeJsonSafeSync(filePath, data, label) {
+  assertNotSymlinkSync(filePath, label);
+  writeFileAtomicSync(filePath, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
+}
+
+function readMainConfig(root, currentCfg) {
+  return currentCfg && typeof currentCfg === 'object' && !Array.isArray(currentCfg)
+    ? { ...currentCfg }
+    : (readJsonSafeSync(path.join(root, 'config.json'), 'config.json') || {});
+}
+
+function readModuleMemory(root, snapshotsDir, memoryPath) {
+  if (!fs.existsSync(memoryPath)) return { version: 1, modules: {} };
+  if (hasSymlinkSegment(root, snapshotsDir)) {
+    throw new Error(`Refusing symbolic link segment in snapshots path: ${snapshotsDir}`);
+  }
+  const parsed = readJsonSafeSync(memoryPath, MODULE_MEMORY_FILENAME);
+  if (!parsed || typeof parsed.modules !== 'object' || Array.isArray(parsed.modules)) {
+    return { version: 1, modules: {} };
+  }
+  return { version: 1, modules: { ...parsed.modules } };
+}
+
+function stripSecretsShallow(obj) {
+  const out = {};
+  for (const [k, v] of Object.entries(obj || {})) {
+    if (!FORBIDDEN_KEYS.has(k) && !SENSITIVE_KEY_RE.test(k)) out[k] = v;
+  }
+  return out;
+}
+
+function findSidecarFiles(dirs, fileName) {
+  const paths = [];
+  const seen = new Set();
+  for (const dir of dirs) {
+    const p = path.join(dir, fileName);
+    if (seen.has(p)) continue;
+    seen.add(p);
+    const st = assertNotSymlinkSync(p, fileName);
+    if (st && st.isFile()) paths.push(p);
+  }
+  return paths;
+}
+
+function removeCacheTargetSafe(rootDir, targetPath) {
+  if (!isPathWithinRoot(rootDir, targetPath) || hasSymlinkSegment(rootDir, targetPath)) return false;
+  const st = assertNotSymlinkSync(targetPath, 'cache target');
+  if (!st) return false;
+  if (st.isDirectory()) { fs.rmSync(targetPath, { recursive: true, force: true }); return true; }
+  if (st.isFile()) { fs.unlinkSync(targetPath); return true; }
+  return false;
+}
+
+function clearModuleCaches(moduleId, root, configDir) {
+  const cleared = [];
+  const searchRoots = configDir !== root ? [root, configDir] : [root];
+  const relByModule = {
+    // 严格只清缩略图与 .cache，绝不删用户 wallpapers 原图或任何 Steam 目录
+    wallpaper: [path.join('wallpapers', '.cache'), path.join('wallpapers', 'thumbnails'), path.join('.cache', 'wallpaper'), 'thumbnails'],
+    mascot: [path.join('.cache', 'mascot'), 'obsidian-prism-mascot-cache.json', 'mascot-cache.json'],
+    ai: ['obsidian-prism-thought-cache.json', 'obsidian-prism-suggester-cache.json', path.join('.cache', 'ai'), path.join('.cache', 'thought'), path.join('.cache', 'suggester')],
+  };
+  const dirs = moduleId === 'wallpaper' ? [root] : searchRoots;
+  for (const dir of dirs) {
+    for (const rel of relByModule[moduleId] || []) {
+      const target = path.join(dir, rel);
+      if (removeCacheTargetSafe(dir, target)) cleared.push(target);
+    }
+  }
+  return cleared;
+}
+
+function clearProfileApiKeysInFile(filePath) {
+  const parsed = readJsonSafeSync(filePath, path.basename(filePath));
+  if (!parsed) return false;
+  let touched = false;
+  if (Array.isArray(parsed.profiles)) {
+    for (const prof of parsed.profiles) {
+      if (!prof || typeof prof !== 'object' || Array.isArray(prof)) continue;
+      for (const field of ['apiKey', 'key', 'token', 'secret']) {
+        if (Object.prototype.hasOwnProperty.call(prof, field) && prof[field] !== '') {
+          prof[field] = '';
+          touched = true;
+        }
+      }
+    }
+  }
+  if (typeof parsed.apiKey === 'string' && parsed.apiKey !== '') {
+    parsed.apiKey = '';
+    touched = true;
+  }
+  if (touched) {
+    writeJsonSafeSync(filePath, parsed, path.basename(filePath));
+  }
+  return touched;
+}
+
+/** 停用指定专享模块：先落盘快照与记忆，再关停开关、写入 hiddenDockTabs 并按选项隔离清理缓存/密钥。 */
+export function disableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
+  const id = assertValidModuleId(moduleId);
+  const { root, configDir, snapshotsDir, memoryPath } = resolveDirs(baseDir, opts);
+  const cfg = readMainConfig(root, currentCfg);
+
+  const snapshot = createSnapshot(root, `disable:${id}`, cfg);
+  const memoryStore = readModuleMemory(root, snapshotsDir, memoryPath);
+
+  const nextCfg = { ...cfg };
+  const rememberedConfig = {};
+  const rememberedSidecar = {};
+  const sidecarRoots = configDir !== root ? [configDir, root] : [root];
+
+  if (id === 'mascot') {
+    rememberedConfig.mascot = typeof cfg.mascot === 'string' && cfg.mascot ? cfg.mascot : 'crab';
+    nextCfg.mascot = 'off';
+  } else if (id === 'ai') {
+    rememberedConfig.thoughtTranslate = typeof cfg.thoughtTranslate === 'string' ? cfg.thoughtTranslate : 'off';
+    if (cfg.thoughtTrigger !== undefined) rememberedConfig.thoughtTrigger = cfg.thoughtTrigger;
+    if (cfg.thoughtView !== undefined) rememberedConfig.thoughtView = cfg.thoughtView;
+    nextCfg.thoughtTranslate = 'off';
+    for (const suggPath of findSidecarFiles(sidecarRoots, 'obsidian-prism-suggester.json')) {
+      const suggCfg = readJsonSafeSync(suggPath, 'obsidian-prism-suggester.json');
+      if (suggCfg) {
+        rememberedSidecar.suggesterEnabled = Boolean(suggCfg.enabled);
+        suggCfg.enabled = false;
+        writeJsonSafeSync(suggPath, suggCfg, 'obsidian-prism-suggester.json');
+      }
+    }
+  } else if (id === 'wallpaper') {
+    for (const wpPath of findSidecarFiles(sidecarRoots, 'obsidian-prism-wallpaper.json')) {
+      const wpCfg = readJsonSafeSync(wpPath, 'obsidian-prism-wallpaper.json');
+      if (wpCfg) {
+        rememberedSidecar.wallpaperEnabled = wpCfg.enabled !== false;
+        wpCfg.enabled = false;
+        writeJsonSafeSync(wpPath, wpCfg, 'obsidian-prism-wallpaper.json');
+      }
+    }
+  }
+
+  nextCfg.hiddenDockTabs = normalizeHiddenDockTabsList(cfg.hiddenDockTabs, (set) => set.add(id));
+
+  const memEntry = {
+    disabledAt: new Date().toISOString(),
+    config: stripSecretsShallow(rememberedConfig),
+    sidecar: stripSecretsShallow(rememberedSidecar),
+  };
+  memoryStore.modules[id] = memEntry;
+  writeJsonSafeSync(memoryPath, memoryStore, MODULE_MEMORY_FILENAME);
+  writeJsonSafeSync(path.join(root, 'config.json'), nextCfg, 'config.json');
+
+  const clearedCaches = opts?.clearCache === true ? clearModuleCaches(id, root, configDir) : [];
+
+  let apiKeysCleared = false;
+  if (id === 'ai' && opts?.clearApiKeys === true) {
+    for (const fileName of ['llm-profiles.json', 'obsidian-prism-thought.json']) {
+      for (const filePath of findSidecarFiles(sidecarRoots, fileName)) {
+        if (clearProfileApiKeysInFile(filePath)) apiKeysCleared = true;
+      }
+    }
+    if (typeof opts.resetProfiles === 'function') {
+      opts.resetProfiles({ baseDir: root, configDir });
+      apiKeysCleared = true;
+    }
+  }
+
+  return {
+    ok: true,
+    moduleId: id,
+    config: nextCfg,
+    snapshotId: snapshot.id,
+    memory: memEntry,
+    cacheCleared: opts?.clearCache === true,
+    clearedCaches,
+    apiKeysCleared,
+  };
+}
+
+/** 恢复指定专享模块：从 module-memory.json 回填停用前记忆子开关并移出 hiddenDockTabs。 */
+export function enableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
+  const id = assertValidModuleId(moduleId);
+  const { root, configDir, snapshotsDir, memoryPath } = resolveDirs(baseDir, opts);
+  const cfg = readMainConfig(root, currentCfg);
+  const memoryStore = readModuleMemory(root, snapshotsDir, memoryPath);
+  const memEntry = memoryStore.modules[id] && typeof memoryStore.modules[id] === 'object'
+    ? memoryStore.modules[id]
+    : null;
+
+  const nextCfg = { ...cfg };
+  const restoredKeys = [];
+  const memConfig = memEntry?.config && typeof memEntry.config === 'object' ? memEntry.config : {};
+  const memSidecar = memEntry?.sidecar && typeof memEntry.sidecar === 'object' ? memEntry.sidecar : {};
+  const sidecarRoots = configDir !== root ? [configDir, root] : [root];
+
+  if (id === 'mascot') {
+    const prevMascot = typeof memConfig.mascot === 'string' && memConfig.mascot && memConfig.mascot !== 'off'
+      ? memConfig.mascot
+      : 'crab';
+    nextCfg.mascot = prevMascot;
+    restoredKeys.push('mascot');
+  } else if (id === 'ai') {
+    for (const key of ['thoughtTranslate', 'thoughtTrigger', 'thoughtView']) {
+      if (Object.prototype.hasOwnProperty.call(memConfig, key)) {
+        nextCfg[key] = memConfig[key];
+        restoredKeys.push(key);
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(memSidecar, 'suggesterEnabled')) {
+      for (const suggPath of findSidecarFiles(sidecarRoots, 'obsidian-prism-suggester.json')) {
+        const suggCfg = readJsonSafeSync(suggPath, 'obsidian-prism-suggester.json');
+        if (suggCfg) {
+          suggCfg.enabled = Boolean(memSidecar.suggesterEnabled);
+          writeJsonSafeSync(suggPath, suggCfg, 'obsidian-prism-suggester.json');
+        }
+      }
+    }
+  } else if (id === 'wallpaper') {
+    if (Object.prototype.hasOwnProperty.call(memSidecar, 'wallpaperEnabled')) {
+      for (const wpPath of findSidecarFiles(sidecarRoots, 'obsidian-prism-wallpaper.json')) {
+        const wpCfg = readJsonSafeSync(wpPath, 'obsidian-prism-wallpaper.json');
+        if (wpCfg) {
+          wpCfg.enabled = Boolean(memSidecar.wallpaperEnabled);
+          writeJsonSafeSync(wpPath, wpCfg, 'obsidian-prism-wallpaper.json');
+        }
+      }
+    }
+  }
+
+  nextCfg.hiddenDockTabs = normalizeHiddenDockTabsList(cfg.hiddenDockTabs, (set) => set.delete(id));
+  writeJsonSafeSync(path.join(root, 'config.json'), nextCfg, 'config.json');
+
+  if (memEntry) {
+    delete memoryStore.modules[id];
+    if (fs.existsSync(memoryPath) || Object.keys(memoryStore.modules).length > 0) {
+      writeJsonSafeSync(memoryPath, memoryStore, MODULE_MEMORY_FILENAME);
+    }
+  }
+
+  return {
+    ok: true,
+    moduleId: id,
+    config: nextCfg,
+    restoredKeys,
+    memoryRestored: Boolean(memEntry),
+  };
+}

@@ -10,7 +10,7 @@ import {
   SIDEBAR_BINDING,
   WALLPAPER_BINDING,
   SUGGESTER_BINDING,
-  PARTITIONS_BINDING,
+  PARTITIONS_BINDING, PRISM_DOCK_BINDING,
   WALLPAPER_MAX_PAYLOAD_BYTES,
   WALLPAPER_ALLOWED_ACTIONS,
   SUGGESTER_MAX_PAYLOAD_BYTES,
@@ -23,6 +23,7 @@ import { readSafeInlineDiff } from './inline-diff-service.mjs';
 import { deliverPeriodicPickerFullToEntry } from './channel-sync-engine.mjs';
 import { buildMetricsBindingReply } from './metrics-delta.mjs';
 import { handleProjectPartitionsBinding } from './project-partitions-rpc.mjs';
+import { handlePrismDockBinding } from './prism-dock-rpc.mjs';
 import {
   detectActiveThemeFromConfig, detectActiveSkinFromConfig, deliverWallpaperRuntimeToEntry,
   deliverWallpaperHudToEntry, dispatchWallpaperUiCommand, broadcastWallpaperConfigToWindows, executeWallpaperRpc,
@@ -691,6 +692,7 @@ async function handleSuggesterBinding(rpc, entry, payload, executionContextId) {
 
 const PARTITIONS_RPC_HELPERS = Object.freeze({ isTrustedHostContext, resolveTrustedBroadcastContextId, sendFireAndForgetEval });
 const dispatchProjectPartitionsBinding = (rpc, entry, payload, ctxId) => handleProjectPartitionsBinding(rpc, entry, payload, ctxId, PARTITIONS_RPC_HELPERS);
+const dispatchPrismDockBinding = (rpc, entry, payload, ctxId) => handlePrismDockBinding(rpc, entry, payload, ctxId, PARTITIONS_RPC_HELPERS);
 
 const STATIC_BINDING_TABLE = Object.freeze({
   [REPO_BINDING]: handleRepoBinding,
@@ -703,6 +705,7 @@ const STATIC_BINDING_TABLE = Object.freeze({
   [WALLPAPER_BINDING]: handleWallpaperBinding,
   [SUGGESTER_BINDING]: handleSuggesterBinding,
   [PARTITIONS_BINDING]: dispatchProjectPartitionsBinding,
+  [PRISM_DOCK_BINDING]: dispatchPrismDockBinding,
 });
 
 export class RpcDispatcher {

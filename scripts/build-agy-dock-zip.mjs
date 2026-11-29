@@ -471,9 +471,9 @@ export function adaptSettingsPanelForAgyDock(sourceText) {
   return text;
 }
 
-const AGY_DOCK_MANAGED_HIDE_CSS =
+export const AGY_DOCK_MANAGED_HIDE_CSS =
   '\n/* AGY Dock managed mode: hide built-in updater & uninstall controls */\n' +
-  '[data-ag-cs-update-row],[data-ag-cs-update-note],[data-ag-cs-update-badge],[data-ag-cs-uninstall],[data-ag-cs-uninstall-box]{display:none!important}\n';
+  '[data-ag-cs-update-row],[data-ag-cs-update-note],[data-ag-cs-update-badge],[data-ag-cs-uninstall],[data-ag-cs-uninstall-box],[data-ag-prism-managed-hide=update],[data-ag-prism-managed-hide=uninstall]{display:none!important}\n';
 
 export function buildAgyPluginManifest({ version, description = AGY_DOCK_DESCRIPTION } = {}) {
   const cleanVer = String(version || '1.0.0').trim().replace(/^v/i, '');

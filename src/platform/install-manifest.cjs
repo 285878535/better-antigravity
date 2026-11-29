@@ -20,9 +20,9 @@ const INSTALL_MANIFEST_LAYOUT_VERSION = 2;
 const VALID_SCOPES = Object.freeze(['install', 'plugin', 'both']);
 
 const PROTECTED_USER_PATHS = Object.freeze([
-  'config.json', 'project-partitions.json', 'custom.css', '.bundle-cache.json', '.bundle-cache/', '.daemon.pid', '.watch.pid',
+  'config.json', 'project-partitions.json', 'llm-profiles.json', 'custom.css', '.bundle-cache.json', '.bundle-cache/', '.daemon.pid', '.watch.pid',
   '.relaunch-prompt-state.json', '.pending-restore-run-in-bg.json', 'repo-meta.json',
-  'wallpapers/', 'backups/',
+  'wallpapers/', 'backups/', 'backups/snapshots/', 'dlc/',
 ]);
 const USER_OWNED_ASSET_PATHS = Object.freeze(['custom.css', 'wallpapers/', 'backups/']);
 const PURGE_DATA_FILES = Object.freeze([

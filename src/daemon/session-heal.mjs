@@ -5,6 +5,7 @@ import {
   REPO_BINDING,
   THOUGHT_BINDING,
   USAGE_BINDING,
+  PRISM_DOCK_BINDING,
 } from './constants.mjs';
 import { normalizeUsageScopeKey } from './telemetry-scope.mjs';
 import {
@@ -156,6 +157,7 @@ export async function verifyAndHealEntryUnlocked(orch, entry, force = false) {
           bindTask(REPO_BINDING),
           bindTask(THOUGHT_BINDING),
           bindTask(USAGE_BINDING),
+          bindTask(PRISM_DOCK_BINDING),
           orch.ensureBinding(entry, 'inlineDiff', 2600, true),
           omniEnabled ? bindTask(OMNI_BINDING) : null,
           sidebarEnabled ? orch.ensureBinding(entry, 'sidebar', 2600, true) : null,

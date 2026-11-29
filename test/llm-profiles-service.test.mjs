@@ -1,0 +1,524 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+import {
+  DEFAULT_LLM_PROFILES_FILENAME,
+  LEGACY_THOUGHT_FILENAME,
+  LEGACY_SUGGESTER_FILENAME,
+  LlmProfilesService,
+  createLlmProfilesService,
+  maskApiKey,
+  redactProfileSecrets,
+  validateOutboundProfileUrl,
+} from '../src/daemon/llm-profiles-service.mjs';
+
+const require = createRequire(import.meta.url);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+const { PROTECTED_USER_PATHS, isProtectedUserPath } = require(path.join(ROOT, 'src', 'platform', 'install-manifest.cjs'));
+
+function mkTmp(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+test('首次加载无感迁移旧版 multi-profile thought + suggester 配置且绝不删除旧文件', () => {
+  const dir = mkTmp('prism-llm-mig-multi-');
+  try {
+    const legacyThoughtPath = path.join(dir, LEGACY_THOUGHT_FILENAME);
+    const legacySugPath = path.join(dir, LEGACY_SUGGESTER_FILENAME);
+    const thoughtRaw = JSON.stringify(
+      {
+        version: 1,
+        proxyMode: 'direct',
+        activeProfileId: 'gem',
+        profiles: [
+          {
+            id: 'openai',
+            name: 'OpenAI Main',
+            baseUrl: 'https://api.openai.com/v1',
+            apiKey: 'sk-openai-legacy-secret-111111',
+            model: 'gpt-4o-mini',
+          },
+          {
+            id: 'gem',
+            name: 'Gemini Cloud',
+            baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+            apiKey: 'AIzaSyLegacyGeminiKey1234567890',
+            model: 'gemini-2.5-flash',
+          },
+        ],
+      },
+      null,
+      2
+    );
+    const sugRaw = JSON.stringify(
+      {
+        version: 1,
+        enabled: true,
+        activeProfileId: 'openai',
+        modelsByProfile: {
+          openai: 'gpt-4.1-nano',
+        },
+      },
+      null,
+      2
+    );
+    fs.writeFileSync(legacyThoughtPath, thoughtRaw, 'utf8');
+    fs.writeFileSync(legacySugPath, sugRaw, 'utf8');
+
+    const svc = createLlmProfilesService({ configDir: dir });
+    const state = svc.getSanitizedState();
+
+    // 1) 两个旧 profile 均正确迁移且推断协议/代理
+    assert.equal(state.profiles.length, 2);
+    const pOpenai = state.profiles.find((p) => p.id === 'openai');
+    const pGem = state.profiles.find((p) => p.id === 'gem');
+    assert.ok(pOpenai && pGem);
+    assert.equal(pOpenai.protocol, 'openai-compat');
+    assert.equal(pOpenai.defaultModel, 'gpt-4o-mini');
+    assert.equal(pOpenai.useProxy, false);
+    assert.equal(pOpenai.hasApiKey, true);
+    assert.ok(pOpenai.apiKey.includes('****'));
+    assert.equal(pOpenai.apiKey.includes('legacy-secret'), false);
+
+    assert.equal(pGem.protocol, 'gemini');
+    assert.equal(pGem.defaultModel, 'gemini-2.5-flash');
+    assert.equal(pGem.hasApiKey, true);
+
+    // 2) bindings 正确映射 thought 与 suggester
+    assert.equal(state.bindings.thought.mode, 'llm');
+    assert.equal(state.bindings.thought.profileId, 'gem');
+    assert.equal(state.bindings.suggester.enabled, true);
+    assert.equal(state.bindings.suggester.profileId, 'openai');
+    assert.equal(state.bindings.suggester.modelOverride, 'gpt-4.1-nano');
+    assert.equal(state.bindings.promptEnhancer.enabled, false);
+    assert.deepEqual(pGem.usedBy, ['thought']);
+    assert.deepEqual(pOpenai.usedBy, ['suggester']);
+
+    // 3) 自动落盘新文件，且旧文件完好无损未删除
+    const newPath = path.join(dir, DEFAULT_LLM_PROFILES_FILENAME);
+    assert.equal(fs.existsSync(newPath), true);
+    assert.equal(fs.readFileSync(legacyThoughtPath, 'utf8'), thoughtRaw);
+    assert.equal(fs.readFileSync(legacySugPath, 'utf8'), sugRaw);
+
+    // 4) 真实密文通过内部接口可读取
+    assert.equal(svc.getProfileSecret('openai')?.apiKey, 'sk-openai-legacy-secret-111111');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('首次加载兼容单配置格式旧版 obsidian-prism-thought.json 无感迁移', () => {
+  const dir = mkTmp('prism-llm-mig-single-');
+  try {
+    const legacyThoughtPath = path.join(dir, LEGACY_THOUGHT_FILENAME);
+    fs.writeFileSync(
+      legacyThoughtPath,
+      JSON.stringify({
+        name: 'Claude Direct',
+        baseUrl: 'https://api.anthropic.com/v1',
+        apiKey: 'sk-ant-single-secret-999999',
+        model: 'claude-3-5-haiku-latest',
+      }),
+      'utf8'
+    );
+
+    const svc = new LlmProfilesService({ configDir: dir });
+    const state = svc.getSanitizedState();
+    assert.equal(state.profiles.length, 1);
+    assert.equal(state.profiles[0].id, 'default');
+    assert.equal(state.profiles[0].protocol, 'anthropic');
+    assert.equal(state.profiles[0].defaultModel, 'claude-3-5-haiku-latest');
+    assert.equal(state.bindings.thought.profileId, 'default');
+    assert.equal(state.bindings.thought.mode, 'llm');
+    assert.equal(fs.existsSync(legacyThoughtPath), true, '旧配置文件必须保留作为退路备份');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('0o600 原子写盘（无 .tmp 残留）与符号链接目录/文件严格拒绝', () => {
+  const dir = mkTmp('prism-llm-atomic-');
+  try {
+    const cfgDir = path.join(dir, 'cfg');
+    const svc = createLlmProfilesService({ configDir: cfgDir });
+    const saved = svc.saveProfile({
+      id: 'local-ollama',
+      name: 'Local Ollama',
+      protocol: 'openai-compat',
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      apiKey: 'sk-local-test-123456',
+      defaultModel: 'qwen2.5:7b',
+      timeoutMs: 8000,
+      useProxy: false,
+    });
+    assert.equal(saved.ok, true);
+
+    const filePath = path.join(cfgDir, DEFAULT_LLM_PROFILES_FILENAME);
+    assert.equal(fs.existsSync(filePath), true);
+    const entries = fs.readdirSync(cfgDir);
+    assert.equal(entries.some((n) => n.endsWith('.tmp')), false, '原子写后不得遗留 .tmp 临时文件');
+
+    if (process.platform !== 'win32') {
+      const mode = fs.statSync(filePath).mode & 0o777;
+      assert.equal(mode, 0o600, `POSIX 权限必须为 0o600，实测 0o${mode.toString(8)}`);
+    }
+
+    // 符号链接防御测试：Windows 用目录 junction（无需管理员权限），POSIX 用文件 symlink
+    const realTargetDir = path.join(dir, 'real-target');
+    fs.mkdirSync(realTargetDir, { recursive: true });
+    const linkDir = path.join(dir, 'link-dir');
+    fs.symlinkSync(realTargetDir, linkDir, process.platform === 'win32' ? 'junction' : 'dir');
+
+    const linkedSvc = createLlmProfilesService({ configDir: linkDir });
+    assert.throws(
+      () =>
+        linkedSvc.saveProfile({
+          id: 'evil',
+          name: 'Evil',
+          protocol: 'openai-compat',
+          baseUrl: 'https://api.openai.com/v1',
+          apiKey: 'sk-1234567890',
+        }),
+      /symbolic link/i
+    );
+
+    // 若环境支持文件 symlink，额外验证文件级 symlink 也被拒绝
+    const realFile = path.join(dir, 'outside-secret.json');
+    fs.writeFileSync(realFile, '{"profiles":[]}\n', 'utf8');
+    const fileLinkPath = path.join(dir, 'linked-profiles.json');
+    let createdFileLink = false;
+    try {
+      fs.symlinkSync(realFile, fileLinkPath, 'file');
+      createdFileLink = true;
+    } catch {}
+    if (createdFileLink) {
+      const fileLinkSvc = createLlmProfilesService({ filePath: fileLinkPath });
+      assert.throws(() => fileLinkSvc.loadStore(), /symbolic link/i);
+      assert.throws(
+        () =>
+          fileLinkSvc.saveProfile({
+            id: 'p1',
+            name: 'P1',
+            protocol: 'openai-compat',
+            baseUrl: 'https://api.openai.com/v1',
+          }),
+        /symbolic link/i
+      );
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('apiKey 掩码展示、编辑保留原密文、显式 clearApiKey 与 clearAllApiKeys', () => {
+  const dir = mkTmp('prism-llm-mask-');
+  try {
+    const svc = createLlmProfilesService({ configDir: dir });
+    const secret1 = 'sk-proj-RealSecretKey987654321';
+    const secret2 = 'shortkey';
+
+    svc.saveProfile({
+      id: 'p1',
+      name: 'Primary',
+      protocol: 'openai-compat',
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: secret1,
+      defaultModel: 'gpt-4o-mini',
+    });
+    svc.saveProfile({
+      id: 'p2',
+      name: 'Secondary',
+      protocol: 'gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+      apiKey: secret2,
+      defaultModel: 'gemini-2.5-flash',
+    });
+
+    const s1 = svc.getSanitizedState();
+    const p1 = s1.profiles.find((p) => p.id === 'p1');
+    const p2 = s1.profiles.find((p) => p.id === 'p2');
+    assert.equal(p1.hasApiKey, true);
+    assert.equal(p1.apiKey, maskApiKey(secret1));
+    assert.ok(p1.apiKey.includes('****'));
+    assert.equal(p1.apiKey.includes('RealSecretKey'), false);
+    assert.equal(p2.apiKey, '****');
+
+    // 1) 编辑时传空串 apiKey -> 保留原密文
+    svc.saveProfile({ id: 'p1', name: 'Primary Renamed', apiKey: '' });
+    assert.equal(svc.getProfileSecret('p1')?.apiKey, secret1);
+
+    // 2) 编辑时回传掩码值 -> 保留原密文
+    svc.saveProfile({ id: 'p1', defaultModel: 'gpt-4.1-mini', apiKey: p1.apiKey });
+    assert.equal(svc.getProfileSecret('p1')?.apiKey, secret1);
+
+    // 3) 编辑时传自定义含 **** 掩码 -> 保留原密文
+    svc.saveProfile({ id: 'p1', apiKey: 'sk-****keep' });
+    assert.equal(svc.getProfileSecret('p1')?.apiKey, secret1);
+
+    // 4) 编辑时传新真实密文 -> 正确更新
+    const rotated = 'sk-proj-RotatedSecret555555';
+    svc.saveProfile({ id: 'p1', apiKey: rotated });
+    assert.equal(svc.getProfileSecret('p1')?.apiKey, rotated);
+
+    // 5) 显式 clearApiKey: true -> 清空该项密文
+    svc.saveProfile({ id: 'p1', clearApiKey: true });
+    assert.equal(svc.getProfileSecret('p1')?.apiKey, '');
+    assert.equal(svc.getSanitizedState().profiles.find((p) => p.id === 'p1')?.hasApiKey, false);
+
+    // 6) clearAllApiKeys -> 清空全部密文
+    svc.saveProfile({ id: 'p1', apiKey: rotated });
+    const cleared = svc.clearAllApiKeys();
+    assert.equal(cleared.ok, true);
+    assert.equal(cleared.clearedCount, 2);
+    assert.equal(svc.getProfileSecret('p1')?.apiKey, '');
+    assert.equal(svc.getProfileSecret('p2')?.apiKey, '');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('usedBy 引用追踪、saveBindings 完整性校验与 deleteProfile 自动安全暂停绑定', () => {
+  const dir = mkTmp('prism-llm-refs-');
+  try {
+    const svc = createLlmProfilesService({ configDir: dir });
+    svc.saveProfile({
+      id: 'shared',
+      name: 'Shared Provider',
+      protocol: 'openai-compat',
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: 'sk-shared-1234567890',
+      defaultModel: 'gpt-4o-mini',
+    });
+    svc.saveProfile({
+      id: 'backup',
+      name: 'Backup Provider',
+      protocol: 'anthropic',
+      baseUrl: 'https://api.anthropic.com/v1',
+      apiKey: 'sk-ant-backup-1234567890',
+      defaultModel: 'claude-3-5-haiku-latest',
+    });
+
+    // 引用不存在的 profileId 必须被拒绝
+    const badBind = svc.saveBindings({ suggester: { enabled: true, profileId: 'missing-id' } });
+    assert.equal(badBind.ok, false);
+
+    // 同时绑定全部三个功能槽位
+    const bound = svc.saveBindings({
+      thought: { mode: 'llm', profileId: 'shared', modelOverride: 'gpt-4.1-mini' },
+      suggester: { enabled: true, profileId: 'shared', modelOverride: 'gpt-4.1-nano' },
+      promptEnhancer: { enabled: true, profileId: 'shared', modelOverride: '' },
+    });
+    assert.equal(bound.ok, true);
+
+    const pShared = bound.state.profiles.find((p) => p.id === 'shared');
+    const pBackup = bound.state.profiles.find((p) => p.id === 'backup');
+    assert.deepEqual(pShared.usedBy, ['thought', 'suggester', 'promptEnhancer']);
+    assert.deepEqual(pBackup.usedBy, []);
+
+    const resolved = svc.resolveBinding('suggester');
+    assert.equal(resolved?.effectiveModel, 'gpt-4.1-nano');
+    assert.equal(resolved?.profile.apiKey, 'sk-shared-1234567890');
+
+    // 删除被占用的 profile -> 全部三个绑定自动暂停并清空 profileId
+    const del = svc.deleteProfile('shared');
+    assert.equal(del.ok, true);
+    assert.deepEqual(del.pausedBindings, ['thought', 'suggester', 'promptEnhancer']);
+    assert.equal(del.state.bindings.thought.mode, 'off');
+    assert.equal(del.state.bindings.thought.profileId, '');
+    assert.equal(del.state.bindings.thought.modelOverride, '');
+    assert.equal(del.state.bindings.suggester.enabled, false);
+    assert.equal(del.state.bindings.suggester.profileId, '');
+    assert.equal(del.state.bindings.promptEnhancer.enabled, false);
+    assert.equal(del.state.bindings.promptEnhancer.profileId, '');
+
+    // thought 处于 machine 模式时删除 profile：清空 profileId 但保持 machine 模式不误停
+    svc.saveBindings({ thought: { mode: 'machine', profileId: 'backup' } });
+    const delBackup = svc.deleteProfile('backup');
+    assert.equal(delBackup.ok, true);
+    assert.deepEqual(delBackup.pausedBindings, []);
+    assert.equal(delBackup.state.bindings.thought.mode, 'machine');
+    assert.equal(delBackup.state.bindings.thought.profileId, '');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('testProfile SSRF 拦截（放行 127.0.0.1 / 拦截 http://example.com 与 169.254.169.254）与错误/日志彻底脱敏', async () => {
+  const dir = mkTmp('prism-llm-ssrf-');
+  const logs = [];
+  try {
+    const svc = createLlmProfilesService({
+      configDir: dir,
+      logger: (line) => logs.push(line),
+    });
+
+    // 1) 放行显式本地回环 http://127.0.0.1
+    let calledUrl = '';
+    let calledHeaders = null;
+    const okLocal = await svc.testProfile(
+      {
+        protocol: 'openai-compat',
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        apiKey: 'sk-local-ollama-secret',
+      },
+      {
+        fetchImpl: async (url, init) => {
+          calledUrl = url;
+          calledHeaders = init.headers;
+          return { ok: true, status: 200, text: async () => '{"data":[]}' };
+        },
+      }
+    );
+    assert.equal(okLocal.ok, true);
+    assert.equal(okLocal.status, 200);
+    assert.equal(calledUrl, 'http://127.0.0.1:11434/v1/models');
+    assert.equal(calledHeaders.Authorization, 'Bearer sk-local-ollama-secret');
+
+    // 2) 拦截远端明文 http://example.com（绝不调用 fetchImpl）
+    let fetchCalledOnBlocked = false;
+    const blockedHttp = await svc.testProfile(
+      {
+        protocol: 'openai-compat',
+        baseUrl: 'http://example.com/v1',
+        apiKey: 'sk-remote-plain-http-key',
+      },
+      {
+        fetchImpl: async () => {
+          fetchCalledOnBlocked = true;
+          return { ok: true, status: 200 };
+        },
+      }
+    );
+    assert.equal(blockedHttp.ok, false);
+    assert.equal(blockedHttp.blocked, true);
+    assert.match(blockedHttp.error, /HTTPS/i);
+    assert.equal(fetchCalledOnBlocked, false);
+
+    // 3) 拦截云元数据 http://169.254.169.254 与内网私有 IP https://10.0.0.5/v1
+    for (const badUrl of [
+      'http://169.254.169.254/latest/meta-data',
+      'https://169.254.169.254/v1',
+      'https://10.0.0.5/v1',
+      'https://metadata.google.internal/v1',
+    ]) {
+      const res = await svc.testProfile(
+        { protocol: 'openai-compat', baseUrl: badUrl },
+        {
+          fetchImpl: async () => {
+            fetchCalledOnBlocked = true;
+            return { ok: true, status: 200 };
+          },
+        }
+      );
+      assert.equal(res.ok, false, `Expected SSRF URL to be blocked: ${badUrl}`);
+      assert.equal(res.blocked, true, `Expected blocked=true for ${badUrl}`);
+    }
+    assert.equal(fetchCalledOnBlocked, false);
+
+    // 4) DNS Rebinding 拦截（远端域名解析为 127.0.0.1）
+    const rebind = await svc.testProfile(
+      { protocol: 'openai-compat', baseUrl: 'https://rebind.example/v1' },
+      {
+        dnsLookup: async () => [{ address: '127.0.0.1', family: 4 }],
+        fetchImpl: async () => {
+          fetchCalledOnBlocked = true;
+          return { ok: true, status: 200 };
+        },
+      }
+    );
+    assert.equal(rebind.ok, false);
+    assert.equal(rebind.blocked, true);
+    assert.equal(fetchCalledOnBlocked, false);
+
+    // 5) 3xx 重定向防绕过拦截
+    const redir = await svc.testProfile(
+      { protocol: 'openai-compat', baseUrl: 'https://api.openai.com/v1' },
+      {
+        dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+        fetchImpl: async () => ({ ok: false, status: 302 }),
+      }
+    );
+    assert.equal(redir.ok, false);
+    assert.equal(redir.blocked, true);
+
+    // 6) 错误响应与抛异常彻底脱敏（涵盖 sk-*、AIza*、自定义密钥与 URL query key）
+    const customSecret = 'custom-tok-verysecret9999';
+    const openaiSecret = 'sk-leaktest-abcdef123456';
+    const geminiSecret = 'AIzaSyLeakTestSecret1234567890';
+    svc.saveProfile({
+      id: 'cloud',
+      name: 'Cloud',
+      protocol: 'openai-compat',
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: customSecret,
+    });
+
+    const errHttp = await svc.testProfile('cloud', {
+      dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      fetchImpl: async () => ({
+        ok: false,
+        status: 401,
+        text: async () =>
+          `Invalid token ${customSecret} / Bearer ${openaiSecret} / https://api.example.com?key=${geminiSecret}`,
+      }),
+    });
+    assert.equal(errHttp.ok, false);
+    assert.equal(errHttp.status, 401);
+    for (const secret of [customSecret, openaiSecret, geminiSecret]) {
+      assert.equal(errHttp.error.includes(secret), false, `Returned error leaked secret: ${secret}`);
+    }
+
+    const errThrow = await svc.testProfile(
+      { protocol: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com', apiKey: geminiSecret },
+      {
+        dnsLookup: async () => [{ address: '142.250.190.74', family: 4 }],
+        fetchImpl: async () => {
+          throw new Error(`connect ECONNREFUSED using key=${geminiSecret} and ${openaiSecret}`);
+        },
+      }
+    );
+    assert.equal(errThrow.ok, false);
+    assert.equal(errThrow.error.includes(geminiSecret), false);
+    assert.equal(errThrow.error.includes(openaiSecret), false);
+
+    // 全部日志行同样绝不能泄漏明文密钥
+    assert.ok(logs.length > 0);
+    for (const line of logs) {
+      for (const secret of [customSecret, openaiSecret, geminiSecret, 'sk-remote-plain-http-key']) {
+        assert.equal(line.includes(secret), false, `Log line leaked secret ${secret}: ${line}`);
+      }
+    }
+
+    // 辅助函数直测
+    await assert.rejects(() => validateOutboundProfileUrl('http://example.com/v1'), /HTTPS/i);
+    assert.equal(redactProfileSecrets(`err ${customSecret}`, [customSecret]).includes(customSecret), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('PROTECTED_USER_PATHS 与 sensitive-path-rules.json 覆盖新配置资产且无重复', () => {
+  assert.ok(PROTECTED_USER_PATHS.includes('llm-profiles.json'));
+  assert.ok(PROTECTED_USER_PATHS.includes('dlc/'));
+  assert.ok(PROTECTED_USER_PATHS.includes('backups/snapshots/'));
+
+  assert.equal(isProtectedUserPath('llm-profiles.json'), true);
+  assert.equal(isProtectedUserPath('LLM-PROFILES.JSON'), true);
+  assert.equal(isProtectedUserPath('llm-profiles.json.example'), false);
+  assert.equal(isProtectedUserPath('dlc/pack-a/manifest.json'), true);
+  assert.equal(isProtectedUserPath('dlc-extra/file.json'), false);
+  assert.equal(isProtectedUserPath('backups/snapshots/snap-1.json'), true);
+
+  const rules = JSON.parse(
+    fs.readFileSync(path.join(ROOT, 'sidecars', 'daemon', 'sensitive-path-rules.json'), 'utf8')
+  );
+  assert.ok(rules.basenames.includes('obsidian-prism-thought.json'));
+  assert.ok(rules.basenames.includes('llm-profiles.json'));
+  assert.equal(new Set(rules.basenames).size, rules.basenames.length, 'basenames 不得含重复条目');
+});
