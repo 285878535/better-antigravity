@@ -201,6 +201,7 @@ function makeMinimalDaemon({
   daemon._hasHomeStudioFile = () => false;
   daemon._hasOmniClientFile = () => false;
   daemon._hasSafeV2SidebarClientFile = () => false;
+  daemon.channelOrchestrator._fileCheckOverrides.set('prismDock', () => false);
   daemon.log = () => {};
   return daemon;
 }
@@ -868,6 +869,7 @@ test('Phase 4D: all 16 channel builders wrap execution in structured try/catch e
       __agPrismHostEnhancer: trapExisting,
       __agPrismContextMenu: trapExisting,
       __agPrismProjectPartitions: trapExisting,
+      __agPrismDock: trapExisting,
     };
     hostileWin.self = hostileWin;
     hostileWin.top = hostileWin;

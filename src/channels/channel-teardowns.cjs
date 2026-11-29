@@ -594,6 +594,17 @@ const PROJECT_PARTITIONS_REMOVE_EXPRESSION = `(() => {
   return { ok: true, status: 'off' };
 })()`;
 
+const PRISM_DOCK_REMOVE_EXPRESSION = `(() => {
+  try { (window.__agPrismDock || globalThis.__agPrismDock)?.destroy?.(); } catch {}
+  try { (window.__agPrismDockBridge || globalThis.__agPrismDockBridge)?.dispose?.(); } catch {}
+  try { document.querySelectorAll?.('[data-testid="ag-prism-dock-trigger"], [data-testid="ag-prism-dock-host"], #ag-prism-overlay-portal')?.forEach?.((n) => n.remove()); } catch {}
+  for (const k of ['__agPrismDock', '__agPrismDockModules', '__agPrismDockSlots', '__agPrismDockI18n', '__agPrismDockBridges', '__agPrismDockCssText', '__agPrismDockCodeHash', '__agPrismDockBridge', '__agPrismDockResolve', '__agPrismAgyDockManaged']) {
+    try { delete window[k]; } catch {}
+    try { delete globalThis[k]; } catch {}
+  }
+  return { ok: true, status: 'off' };
+})()`;
+
 const CHANNEL_TEARDOWN_MAP = Object.freeze({
   omni: OMNI_REMOVE_EXPRESSION,
   sidebar: SIDEBAR_REMOVE_EXPRESSION,
@@ -612,6 +623,7 @@ const CHANNEL_TEARDOWN_MAP = Object.freeze({
   workbenchEnhancer: WORKBENCH_ENHANCER_REMOVE_EXPRESSION,
   contextMenu: CONTEXT_MENU_REMOVE_EXPRESSION,
   projectPartitions: PROJECT_PARTITIONS_REMOVE_EXPRESSION,
+  prismDock: PRISM_DOCK_REMOVE_EXPRESSION,
 });
 
 module.exports = {
@@ -634,5 +646,6 @@ module.exports = {
   WORKBENCH_ENHANCER_REMOVE_EXPRESSION,
   CONTEXT_MENU_REMOVE_EXPRESSION,
   PROJECT_PARTITIONS_REMOVE_EXPRESSION,
+  PRISM_DOCK_REMOVE_EXPRESSION,
   CHANNEL_TEARDOWN_MAP,
 };

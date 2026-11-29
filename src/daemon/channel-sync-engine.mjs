@@ -7,6 +7,7 @@ import {
   WALLPAPER_BINDING,
   SUGGESTER_BINDING,
   PARTITIONS_BINDING,
+  PRISM_DOCK_BINDING,
 } from './constants.mjs';
 import {
   ENTRY_FSM_STATES,
@@ -29,6 +30,7 @@ const BINDING_BY_CHANNEL = Object.freeze({
   wallpaper: { name: (cdp) => cdp?.WALLPAPER_BINDING || WALLPAPER_BINDING, addedField: 'wallpaperBindingAdded' },
   suggester: { name: (cdp) => cdp?.SUGGESTER_BINDING || SUGGESTER_BINDING, addedField: 'suggesterBindingAdded' },
   projectPartitions: { name: (cdp) => cdp?.PARTITIONS_BINDING || PARTITIONS_BINDING, addedField: 'projectPartitionsBindingAdded' },
+  prismDock: { name: (cdp) => cdp?.PRISM_DOCK_BINDING || PRISM_DOCK_BINDING, addedField: 'prismDockBindingAdded' },
 });
 
 const PERSISTENT_SPECS = Object.freeze(

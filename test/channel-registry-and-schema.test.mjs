@@ -210,6 +210,7 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
     'workbenchEnhancer',
     'contextMenu',
     'projectPartitions',
+    'prismDock',
   ];
 
   const descriptors = cdp.getChannelDescriptors();

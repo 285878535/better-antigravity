@@ -479,6 +479,7 @@ export class SessionRegistry {
       await Promise.all(handshakeTasks);
       entry.thoughtBindingAdded = true;
       entry.inlineDiffBindingAdded = true;
+      entry.prismDockBindingAdded = true;
       if (omniEnabled) entry.omniBindingAdded = true;
       if (sidebarEnabled) entry.sidebarBindingAdded = true;
 

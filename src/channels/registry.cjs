@@ -464,6 +464,48 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
     defaultShouldEnable: (cfg) => cfg?.projectPartitions === 'on' || cfg?.projectPartitions === true,
     cfgSig: (cfg) => (cfg?.projectPartitions === 'on' || cfg?.projectPartitions === true ? 'on' : 'off'),
   }),
+  defineSpec({
+    id: 'prismDock', channelNumber: 20, order: 200, tier: 'addon', topLevelPack: true,
+    label: 'Unified Prism Dock & Settings Studio',
+    configKeys: ['language', 'themeOverride', 'themeId', 'showDownloadableContent', 'hiddenDockTabs', 'prismDockPinned'],
+    files: [
+      'vendor/prism-dock/dock-shell.js',
+      'vendor/prism-dock/dock-tokens.css',
+      'vendor/prism-dock/dock-layout.css',
+      'vendor/prism-dock/dock-components.css',
+      'vendor/prism-dock/dock-i18n-cjk.js',
+      'vendor/prism-dock/dock-i18n-latin.js',
+      'vendor/prism-dock/dock-bridges.js',
+      'vendor/prism-dock/dock-tab-appearance.js',
+      'vendor/prism-dock/dock-tab-wallpaper-optics.js',
+      'vendor/prism-dock/dock-tab-wallpaper.js',
+      'vendor/prism-dock/dock-tab-workspace.js',
+      'vendor/prism-dock/dock-tab-mascot.js',
+      'vendor/prism-dock/dock-tab-ai-profiles.js',
+      'vendor/prism-dock/dock-tab-ai.js',
+      'vendor/prism-dock/dock-tab-system-about.js',
+      'vendor/prism-dock/dock-tab-system.js',
+      'src/compat/host-settings-bridge.cjs',
+    ],
+    mountGlobal: '__agPrismDock', bindingConst: 'PRISM_DOCK_BINDING',
+    tracksSkippedNonHost: true, budgetBytes: 262144,
+    probeLines: [
+      'hasPrismDock: Boolean(window.__agPrismDock && !window.__agPrismDock.getState?.()?.destroyed)',
+      "prismDockCodeHash: String((window.__agPrismDock || globalThis.__agPrismDock)?.__prismCodeHash || '')",
+    ],
+    fieldOverrides: {
+      skippedField: 'prismDockSkipped',
+      bindingAddedField: 'prismDockBindingAdded',
+      cdpShouldFn: '',
+      cdpBuildFn: 'buildPrismDockExpression',
+      cdpRemoveConst: 'PRISM_DOCK_REMOVE_EXPRESSION',
+    },
+    defaultShouldEnable: (cfg) => cfg?.prismDock !== 'off' && cfg?.prismDock !== false,
+    cfgSig: (cfg) => {
+      const lang = resolveChannelLocaleSig(cfg);
+      return lang ? `on:${lang}` : 'on';
+    },
+  }),
 ]);
 
 // 从唯一真相源自动派生：磁盘缓存键清单、缓存格式映射、Runtime 下沉通道 ID 清单
@@ -572,6 +614,7 @@ function createChannelRegistry({ builders, readConfig }) {
     bindEntry('workbenchEnhancer', builders.shouldEnableWorkbenchEnhancer, builders.buildWorkbenchEnhancerChannelExpression),
     bindEntry('contextMenu', builders.shouldEnableContextMenu, builders.buildContextMenuChannelExpression),
     bindEntry('projectPartitions', builders.shouldEnableProjectPartitions, builders.buildProjectPartitionsExpression),
+    bindEntry('prismDock', builders.shouldEnablePrismDock, builders.buildPrismDockExpression),
   ]);
 
   const registryById = new Map(CHANNEL_REGISTRY.map((ch) => [ch.id, ch]));

@@ -535,6 +535,12 @@ function transformArchiveFile(normRel, rawBuf, cleanVer) {
   if (normRel === 'style.css') {
     return Buffer.from(rawBuf.toString('utf8') + AGY_DOCK_MANAGED_HIDE_CSS, 'utf8');
   }
+  if (normRel === 'vendor/prism-dock/dock-components.css') {
+    return Buffer.from(rawBuf.toString('utf8') + '\n[data-ag-prism-managed-hide="update"],[data-ag-prism-managed-hide="uninstall"]{display:none!important}\n', 'utf8');
+  }
+  if (normRel === 'vendor/prism-dock/dock-shell.js') {
+    return Buffer.from('globalThis.__agPrismAgyDockManaged=true;\n' + rawBuf.toString('utf8'), 'utf8');
+  }
   if (normRel === 'sidecars/daemon/update-service.mjs') {
     return Buffer.from(createManagedUpdateServiceSource(cleanVer), 'utf8');
   }

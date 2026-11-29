@@ -36,6 +36,7 @@ const { createI18nChannelBuilders } = require('./src/channels/builders-i18n.cjs'
 const { createStudioChannelBuilders } = require('./src/channels/builders-studio.cjs');
 const { createAddonChannelBuilders } = require('./src/channels/builders-addons.cjs');
 const { createRuntimeChannelBuilders } = require('./src/channels/builders-runtime.cjs');
+const { createPrismDockChannelBuilders } = require('./src/channels/builders-prism-dock.cjs');
 const { createChannelRegistry } = require('./src/channels/registry.cjs');
 
 const PLUGIN_VERSION = fsSafe.readPkgVersionSafe(ROOT_DIR);
@@ -102,8 +103,14 @@ const addonBuilders = createAddonChannelBuilders({
   bundleCache,
 });
 const runtimeBuilders = createRuntimeChannelBuilders({ rootDir: ROOT_DIR, readConfig: configStore.readConfig, bundleCache });
+const prismDockBuilders = createPrismDockChannelBuilders({
+  rootDir: ROOT_DIR,
+  readConfig: configStore.readConfig,
+  detectSystemUiLocale: localeDialog.detectSystemUiLocale,
+  bundleCache,
+});
 const channelRegistry = createChannelRegistry({
-  builders: { ...coreBuilders, ...i18nBuilders, ...studioBuilders, ...addonBuilders, ...runtimeBuilders },
+  builders: { ...coreBuilders, ...i18nBuilders, ...studioBuilders, ...addonBuilders, ...runtimeBuilders, ...prismDockBuilders },
   readConfig: configStore.readConfig,
 });
 
@@ -134,6 +141,7 @@ module.exports = {
   WALLPAPER_BINDING: schema.WALLPAPER_BINDING,
   SUGGESTER_BINDING: schema.SUGGESTER_BINDING,
   PARTITIONS_BINDING: schema.PARTITIONS_BINDING,
+  PRISM_DOCK_BINDING: schema.PRISM_DOCK_BINDING,
   PORT_FILE: fsSafe.PORT_FILE,
   PID_FILE,
   CONFIG_FILE: configStore.CONFIG_FILE,
@@ -253,6 +261,7 @@ module.exports = {
   DEFERRED_ROOT_MODULES: partPreprocess.DEFERRED_ROOT_MODULES,
   ...publicTeardown,
   ...runtimeBuilders,
+  ...prismDockBuilders,
   ...publicChannelRegistry,
 };
 
