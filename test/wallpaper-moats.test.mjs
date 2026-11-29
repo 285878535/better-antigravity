@@ -774,6 +774,9 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
     '[data-testid="thinking-collapsible-trigger"][aria-expanded="true"]+div',
     '[data-testid="tool-group-collapsible"][aria-expanded="true"]+div',
     '[data-step-index]>div.min-w-0.grow>div.rounded-xl.border',
+    '[data-step-rows="true"]>[data-step-index]>div.min-w-0.grow>div.flex.flex-col>div.group.min-h-8',
+    '[data-step-rows="true"]>[data-step-index]>div.min-w-0.grow>div.flex.flex-col>div.flex.text-muted-foreground',
+    '[data-testid="cascade-system-message-toolbar"]',
     '[data-testid="artifact-card"]', '[data-testid="bubble-artifact-card"]', '.artifact-card',
     '[data-testid="running-items-panel"]', '[data-testid="step-plan-card"]', '[data-testid="step-plan"]',
     '[data-testid="system-message-row"]', '[data-testid="turn-cards-container"]>div', '[data-testid="agent-status-done"]',
@@ -781,6 +784,8 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   ]) {
     assert.equal(surfCss.includes(tok), true, `SURFACE_CSS_RULES must include ${tok}`);
   }
+  const personaTintRules = SURFACE_CSS_RULES.filter((r) => r.includes('[data-ag-wp-persona="darkroom"]') || r.includes('[data-ag-wp-persona="mono"]'));
+  assert.ok(personaTintRules.length > 0 && personaTintRules.every((r) => r.includes('[data-ag-wp-tint="1"]') && r.includes('[data-ag-wp-adaptive-tint="1"]')), 'Persona tint rules must be gated by adaptive tint');
   // Never paint overview-panel-host (only 1 protection rule), conversation-view, agent-response, or turn-content
   assert.equal(SURFACE_CSS_RULES.filter((r) => r.includes('[data-testid="overview-panel-host"]')).length, 1);
   for (const forbidden of ['[data-testid="conversation-view"]', '[data-testid="agent-response"]', '[data-turn-content]']) {
@@ -835,12 +840,22 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   const wRgb = env.html.style.getPropertyValue('--ag-wp-washi-rgb').split(',').map(Number);
   assert.ok(vision.srgbToOklch(wRgb).C <= 0.025, `Washi surface chroma must stay <= 0.025 (got ${vision.srgbToOklch(wRgb).C})`);
 
-  // adaptiveTint=false -> data-ag-wp-tint="0"
+  // adaptiveTint=false -> data-ag-wp-tint="0", clears data-ag-wp-persona & --ag-wp-prism-*
   client.applyConfig({ enabled: true, schemaVersion: 2, adaptiveTint: false, slots: { light: { source: { kind: 'builtin', builtinId: 'daylight-blinds' } } } });
   assert.equal(env.html.getAttribute('data-ag-wp-tint'), '0');
+  assert.equal(env.html.getAttribute('data-ag-wp-persona'), null, 'adaptiveTint=false must clear data-ag-wp-persona');
+  for (let i = 0; i < 4; i++) {
+    assert.equal(env.html.style.getPropertyValue(`--ag-wp-prism-${i}`), '', `adaptiveTint=false must clear --ag-wp-prism-${i}`);
+    assert.equal(env.html.style.getPropertyValue(`--ag-wp-prism-${i}-rgb`), '', `adaptiveTint=false must clear --ag-wp-prism-${i}-rgb`);
+  }
 
-  // destroy() -> 0 residue across all new vars & attrs
+  // destroy() -> 0 residue across all new vars & attrs + dispatches cleared ag-prism-wp-vars-updated
+  const eventsBeforeDestroy = events.length;
   client.destroy();
+  assert.ok(events.length > eventsBeforeDestroy, 'destroy() must dispatch ag-prism-wp-vars-updated for overlay/rim restore');
+  assert.equal(events[events.length - 1].tint, '0');
+  assert.equal(events[events.length - 1].persona, null);
+  assert.equal(events[events.length - 1].overlayBg, '');
   assert.equal(env.html.getAttribute('data-ag-wp-tint'), null);
   assert.equal(env.html.getAttribute('data-ag-wp-persona'), null);
   for (const k of ['--ag-wp-prism-0', '--ag-wp-prism-3-rgb', '--ag-wp-titlebar-overlay-bg', '--ag-wp-titlebar-overlay-fg', '--ag-wp-washi-rgb']) {
