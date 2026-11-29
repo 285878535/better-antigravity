@@ -32,7 +32,7 @@
 
   const VIDEO_LOAD_TIMEOUT_MS = 6500;
   const NOOP_ADMIRE = Object.freeze({
-    setAdmire: () => false, triggerMicroRefract: () => false, onDocDblClick: () => {},
+    setAdmire: () => false, onDocDblClick: () => {},
     onDocPointerDown: () => {}, handleWindowBlur: () => {}, handleKeyDown: () => false, handleKeyUp: () => {}, cleanup: () => {},
   });
 
@@ -52,9 +52,9 @@
       videoRetryCount: 0, videoRetryTimer: null, videoLoadTimer: null, videoResampleTimer: null, videoPausedByRule: false,
       htmlObserver: null, bodyObserver: null, auraObserver: null, dockObserver: null, resizeObserver: null,
       observedResizeNodes: new Set(), listenersBound: false,
-      pointerIdleTimer: null, layoutThrottleTimer: null, sceneFollowupTimer: null, postTransitionTimer: null, refractTimer: null,
+      pointerIdleTimer: null, layoutThrottleTimer: null, sceneFollowupTimer: null, postTransitionTimer: null,
       parallaxRafId: 0, cssBatchRafId: 0, pendingParallax: null, currentParallaxScale: 1,
-      lastHoleState: null, lastTelemetrySig: '', lastThemeSwitchTheme: '', lastThemeSwitchAt: 0, lastRefractAt: 0,
+      lastHoleState: null, lastTelemetrySig: '', lastThemeSwitchTheme: '', lastThemeSwitchAt: 0,
       peekActive: false, admireActive: false, admireEnteredAt: 0, admireKeyDownAt: 0, admireKeyHeld: false, splitActive: false, splitPct: 50, varsCssText: '',
       paletteData: null, dnaData: null, focalPoint: { fx: 0.5, fy: 0.42 },
       smartComposition: null, polarityPressure: null, apcaDiagnostics: null, currentApcaLc: 0,
@@ -138,11 +138,11 @@
 
     const admireCtl = admireMod?.createAdmireController
       ? admireMod.createAdmireController({
-          win, doc, rt, alive, clearT, notify, isBrowserHoleActive, isReducedMotionActive, isPerformanceEcoMode, isEditableTarget,
-          admireAttr: C.WALLPAPER_ADMIRE_ATTR || 'data-ag-wp-admire', refractAttr: C.WALLPAPER_REFRACT_ATTR || 'data-ag-wp-refract',
+          win, doc, rt, alive, notify, isBrowserHoleActive, isEditableTarget,
+          admireAttr: C.WALLPAPER_ADMIRE_ATTR || 'data-ag-wp-admire',
         })
       : NOOP_ADMIRE;
-    const { setAdmire, triggerMicroRefract } = admireCtl;
+    const { setAdmire } = admireCtl;
 
     const helperCtx = { win, doc, bridge, rt, notify, getProceduralMod, isBrowserHoleActive, shouldPauseDynamic, refreshLayout, styleId: C.WALLPAPER_STYLE_ID };
     const curator = createCuratorHelpers(helperCtx);
@@ -216,7 +216,7 @@
     };
     const onDocWheel = () => { if (alive()) livingStage.notifyUserActivity?.(); };
     const onDocFocusIn = (ev) => {
-      if (alive() && ev && isEditableTarget(ev.target)) { livingStage.notifyUserActivity?.(); triggerMicroRefract(false); }
+      if (alive() && ev && isEditableTarget(ev.target)) livingStage.notifyUserActivity?.();
     };
     const onDocDblClick = (ev) => admireCtl.onDocDblClick(ev);
     const onDocPointerDown = () => {
@@ -419,7 +419,6 @@
         const switchedMedia = Boolean(rt.activeSrc && rt.activeSrc !== targetKey);
         if (switchedMedia) rt.dnaData = rt.paletteData = null;
         dom.unmountMediaNode({ preserveWebgl: nextUsesStageWebgl });
-        if (switchedMedia) triggerMicroRefract(true);
         rt.blobFallbackInFlight = false;
         if (blobKey !== rt.blobFallbackTriedKey) rt.blobFallbackTriedKey = '';
         const isCur = (el) => alive() && el === rt.mediaEl;
@@ -596,7 +595,7 @@
     return {
       applyConfig, previewVisualVars, syncHoleAvoidance: dom.syncHoleAvoidance, syncVideoPlayback: syncPlayback,
       shouldPauseVideo: () => (curator.resolveActiveMediaSpec().mediaType !== 'video' && rt.state.mediaType !== 'video' ? true : shouldPauseDynamic()),
-      setPeek, setAdmire, triggerMicroRefract, setSplit: dom.setSplit, handleCommand,
+      setPeek, setAdmire, setSplit: dom.setSplit, handleCommand,
       attachProceduralEngine(mod) {
         if (rt.destroyed || !mod) return;
         try { win.__agPrismWallpaperProcedural = mod; G.__agPrismWallpaperProcedural = mod; } catch {}

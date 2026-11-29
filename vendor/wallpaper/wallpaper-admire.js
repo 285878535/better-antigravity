@@ -1,5 +1,5 @@
-// Obsidian Prism — Channel 7 L1 Hold-to-Admire (Moat 5) & Micro Ambient Refraction Helper
-// Encapsulates Alt+Shift+V / double-click blank showcase mode and 420ms focus/switch refraction sheen.
+// Obsidian Prism — Channel 7 L1 Hold-to-Admire (Moat 5) Helper
+// Encapsulates Alt+Shift+V / double-click blank showcase mode.
 
 (function (root) {
   'use strict';
@@ -35,10 +35,9 @@
 
   function createAdmireController(ctx) {
     const {
-      win, doc, rt, alive, clearT, notify,
-      isBrowserHoleActive, isReducedMotionActive, isPerformanceEcoMode, isEditableTarget,
+      win, doc, rt, alive, notify,
+      isBrowserHoleActive, isEditableTarget,
       admireAttr = 'data-ag-wp-admire',
-      refractAttr = 'data-ag-wp-refract',
     } = ctx;
 
     function setAdmire(active) {
@@ -55,24 +54,6 @@
       }
       notify();
       return rt.admireActive;
-    }
-
-    function triggerMicroRefract(force) {
-      if (!alive() || isBrowserHoleActive() || isReducedMotionActive(doc, win) || isPerformanceEcoMode(doc, win)) {
-        return false;
-      }
-      const now = Date.now();
-      if (!force && now - rt.lastRefractAt < 800) return false;
-      rt.lastRefractAt = now;
-      const html = doc.documentElement;
-      if (!html) return false;
-      clearT('refractTimer');
-      html.setAttribute(refractAttr, '1');
-      rt.refractTimer = setTimeout(() => {
-        rt.refractTimer = null;
-        if (!rt.destroyed) doc.documentElement?.removeAttribute?.(refractAttr);
-      }, 420);
-      return true;
     }
 
     function onDocDblClick(ev) {
@@ -118,17 +99,14 @@
     }
 
     function cleanup() {
-      clearT('refractTimer');
       rt.admireActive = false;
       rt.admireKeyHeld = false;
       rt.admireEnteredAt = 0;
-      doc.documentElement?.removeAttribute?.(refractAttr);
       doc.documentElement?.removeAttribute?.(admireAttr);
     }
 
     return {
       setAdmire,
-      triggerMicroRefract,
       onDocDblClick,
       onDocPointerDown,
       handleWindowBlur,
