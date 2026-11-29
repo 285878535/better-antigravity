@@ -44,6 +44,7 @@ function makeControllerHarness({
   const origCreate = doc.createElement.bind(doc);
   doc.createElement = (tag) => {
     const el = origCreate(tag);
+    if (typeof el.append !== 'function') el.append = (...ns) => { for (const n of ns) if (n) el.appendChild(n); };
     if (String(tag).toLowerCase() === 'canvas' && canvasPixel) {
       el.getContext = () => ({
         fillStyle: '',
@@ -56,6 +57,7 @@ function makeControllerHarness({
     }
     return el;
   };
+  doc.createElementNS = (_ns, tag) => doc.createElement(tag);
 
   let curVars = { ...computedVars };
   const cfg = { themeOverride: initialOverride, language: 'zh-CN', performanceMode: 'balanced' };
@@ -221,13 +223,88 @@ test('3. style.css removes blue dot pseudo-element and aligns #ag-prism-theme-to
   );
   assert.match(
     styleCss,
-    /#ag-prism-theme-toggle\{[^\n]*& svg\{[^}]*width:16px;height:16px;[^}]*stroke-width:1\.65/,
-    'style.css must style #ag-prism-theme-toggle svg with 16x16 and 1.65 stroke-width'
+    /#ag-prism-theme-toggle\{[^\n]*& svg\{[^}]*width:18px;height:18px;[^}]*stroke-width:1\.8/,
+    'style.css must style #ag-prism-theme-toggle svg with 18x18 and 1.8 stroke-width'
   );
   assert.match(
     shellSrc,
-    /ag-prism-dock-trigger-css[\s\S]*\.ag-prism-dock-trigger\[data-testid="ag-prism-dock-trigger"\][\s\S]*width:28px;height:28px;[\s\S]*border-radius:6px!important;[\s\S]*width:16px;height:16px;[\s\S]*stroke-width:1\.65/,
-    'dock-shell.js must inject unified 28x28, 6px radius, 16x16 SVG styles for ag-prism-dock-trigger'
+    /ag-prism-dock-trigger-css[\s\S]*\.ag-prism-dock-trigger\[data-testid="ag-prism-dock-trigger"\][\s\S]*width:28px;height:28px;[\s\S]*border-radius:6px!important;[\s\S]*width:18px;height:18px;[\s\S]*stroke-width:1\.8/,
+    'dock-shell.js must inject unified 28x28, 6px radius, 18x18 SVG styles for ag-prism-dock-trigger'
   );
   assert.ok(uiRuntimeSrc.includes('th.syncOverlay?.(dk);'), 'ui-runtime.js applyRootAttrs must invoke th.syncOverlay?.(dk)');
+  assert.ok(uiRuntimeSrc.includes("'ag-prism-wp-vars-updated'"), 'ui-runtime.js must bind ag-prism-wp-vars-updated listener');
+});
+
+test('4. Wave F: 24x24 optically aligned SVG paths & wallpaper-aware TitleBarOverlay with hole/off/destroy fallback', () => {
+  const overlayCalls = [];
+  let destroyed = false;
+  const { doc, ctl, setComputedVars } = makeControllerHarness({
+    initialClass: 'theme-dark',
+    isD: () => destroyed,
+    computedVars: {
+      '--sidebar': '#0B0D14',
+      '--secondary-foreground': '#C4C8D4',
+      '--ag-wp-titlebar-overlay-bg': '#1F2A38',
+      '--ag-wp-titlebar-overlay-fg': '#F8FAFC',
+    },
+    electronNative: {
+      customWindowControls: false,
+      setTitleBarOverlay(opts) { overlayCalls.push(opts); },
+    },
+  });
+
+  // 1) Mount SVG uses 24x24 viewBox and optically centered moon/sun paths
+  const toolbar = doc.createElement('div');
+  toolbar.setAttribute('data-testid', 'pane-titlebar-toolbar');
+  doc.body.appendChild(toolbar);
+  ctl.mount();
+  const btn = toolbar.querySelector('#ag-prism-theme-toggle');
+  assert.ok(btn, '#ag-prism-theme-toggle must mount into pane-titlebar-toolbar');
+  const svg = btn.querySelector('svg');
+  assert.equal(svg?.getAttribute('viewBox'), '0 0 24 24', 'theme toggle SVG must use 0 0 24 24 viewBox');
+  const moon = svg?.children?.find((n) => n.getAttribute('class') === 'ag-th-moon');
+  const sun = svg?.children?.find((n) => n.getAttribute('class') === 'ag-th-sun');
+  assert.ok(moon && sun, 'theme toggle SVG must render both moon and sun paths');
+  assert.ok(moon.getAttribute('d')?.includes('20.2 12') && moon.getAttribute('d')?.includes('4.2'), 'moon path must be calibrated to 24x24 optical center');
+  assert.ok(sun.getAttribute('d')?.includes('M16 12a4 4') && sun.getAttribute('d')?.includes('V20'), 'sun path must be calibrated to 24x24 optical center');
+
+  // 2) Wallpaper on (no hole) prefers --ag-wp-titlebar-overlay-bg/fg
+  const h = doc.documentElement;
+  h.setAttribute('data-ag-prism-wallpaper', 'on');
+  ctl.syncOverlay(true, true);
+  assert.deepEqual(overlayCalls.at(-1), { color: '#1F2A38', symbolColor: '#F8FAFC' });
+
+  // 3) Missing --ag-wp-titlebar-overlay-fg falls back to dark/light default symbol color (not --secondary-foreground)
+  setComputedVars({
+    '--sidebar': '#0B0D14',
+    '--secondary-foreground': '#C4C8D4',
+    '--ag-wp-titlebar-overlay-bg': '#223344',
+    '--ag-wp-titlebar-overlay-fg': '',
+  });
+  ctl.syncOverlay(false, true);
+  assert.deepEqual(overlayCalls.at(-1), { color: '#223344', symbolColor: '#18181B' });
+  ctl.syncOverlay(true, true);
+  assert.deepEqual(overlayCalls.at(-1), { color: '#223344', symbolColor: '#FAFAFA' });
+
+  // 4) Hole state immediately reverts to native --sidebar / --secondary-foreground
+  h.setAttribute('data-ag-prism-wallpaper-hole', '1');
+  ctl.syncOverlay(true, true);
+  assert.deepEqual(overlayCalls.at(-1), { color: '#0B0D14', symbolColor: '#C4C8D4' });
+
+  // 5) Clearing hole restores wallpaper overlay, turning wallpaper off reverts cleanly
+  h.removeAttribute('data-ag-prism-wallpaper-hole');
+  ctl.syncOverlay(true, true);
+  assert.deepEqual(overlayCalls.at(-1), { color: '#223344', symbolColor: '#FAFAFA' });
+  h.removeAttribute('data-ag-prism-wallpaper');
+  ctl.syncOverlay(true, true);
+  assert.deepEqual(overlayCalls.at(-1), { color: '#0B0D14', symbolColor: '#C4C8D4' });
+
+  // 6) Destroyed + force=true ignores lingering wallpaper attrs and restores native host overlay
+  h.setAttribute('data-ag-prism-wallpaper', 'on');
+  ctl.syncOverlay(true, true);
+  assert.deepEqual(overlayCalls.at(-1), { color: '#223344', symbolColor: '#FAFAFA' });
+  destroyed = true;
+  ctl.dispose();
+  ctl.syncOverlay(null, true);
+  assert.deepEqual(overlayCalls.at(-1), { color: '#0B0D14', symbolColor: '#C4C8D4' });
 });

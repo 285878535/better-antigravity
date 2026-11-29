@@ -84,11 +84,14 @@
     const syncOverlay = (d = dk(), force) => {
       const en = (force || !isD()) && W?.electronNative;
       if (!en?.setTitleBarOverlay || en.customWindowControls === true) return;
-      const dark = d == null ? hd(rdC(D.body), rdC(de())) : !!d;
+      const h = de(), dark = d == null ? hd(rdC(D.body), rdC(h)) : !!d, wpA = 'data-ag-prism-wallpaper', ovP = '--ag-wp-titlebar-overlay-';
       let bg = '', fg = '';
       try {
-        const cs = W.getComputedStyle?.(de());
-        if (cs) { bg = toHex(cs.getPropertyValue('--sidebar')); fg = toHex(cs.getPropertyValue('--secondary-foreground')); }
+        const cs = W.getComputedStyle?.(h), g = (k) => toHex(cs.getPropertyValue(k));
+        if (cs) {
+          bg = !isD() && h?.getAttribute?.(wpA) === 'on' && h.getAttribute(wpA + '-hole') !== '1' ? g(ovP + 'bg') : '';
+          fg = bg ? g(ovP + 'fg') : (bg = g('--sidebar'), g('--secondary-foreground'));
+        }
       } catch {}
       const color = bg || (dark ? '#09090B' : '#E8EEF6'), symbolColor = fg || (dark ? '#FAFAFA' : '#18181B');
       const k = color + symbolColor;
@@ -201,15 +204,15 @@
           for (const k in a) sA(n, k, a[k]);
           return n;
         };
-        const s = mk('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' });
+        const s = mk('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
         const clr = () => { CT(lp); lp = 0; };
         const au = () => { tg('auto'); tst(); };
         b.id = 'ag-prism-theme-toggle';
         b.type = 'button';
         sA(b, 'data-ag-owned', 1);
         s.append(
-          mk('path', { class: 'ag-th-moon', d: 'M13 10A5.4 5.4 0 0 1 6 3a5.6 5.6 0 1 0 7 7z' }),
-          mk('path', { class: 'ag-th-sun', d: 'M11 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0M8 2v2m0 8v2M2 8h2m8 0h2M4 4l1 1m6 6 1 1m0-8-1 1M5 11l-1 1' })
+          mk('path', { class: 'ag-th-moon', d: 'M20.2 12A6.2 6.2 0 0 1 12.4 4.2a7.8 7.8 0 1 0 7.8 7.8z' }),
+          mk('path', { class: 'ag-th-sun', d: 'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 4v1.8m0 12.4V20M4 12h1.8m12.4 0H20M6.3 6.3l1.3 1.3m8.8 8.8 1.3 1.3m0-11.4-1.3 1.3M7.6 16.4l-1.3 1.3' })
         );
         b.appendChild(s);
         b.onpointerdown = (e) => { if (!e.button) { ld = 0; clr(); lp = ST(() => { lp = 0; ld = 1; au(); }, 550); } };

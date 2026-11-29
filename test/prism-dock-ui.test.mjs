@@ -801,13 +801,31 @@ test('12. Wallpaper tab immediate slot sync on theme switch + sticky header shie
   assert.ok(hostEl.querySelector('[data-testid="prism-wp-editing-label"]')?.textContent.includes('暗色壁纸'), 'editing label must reflect dark slot');
   dock.destroy();
 
-  // 3) CSS sticky shield & 16px dock trigger icon contract
+  // 3) CSS sticky shield & Wave F 18px optically aligned dock trigger icon contract
   const compCss = fs.readFileSync(path.join(DOCK_DIR, 'dock-components.css'), 'utf8');
-  const shellSrc = fs.readFileSync(path.join(DOCK_DIR, 'dock-shell.js'), 'utf8');
+  const shellPath = path.join(DOCK_DIR, 'dock-shell.js');
+  const shellSrc = fs.readFileSync(shellPath, 'utf8');
   const wpSrc = fs.readFileSync(path.join(DOCK_DIR, 'dock-tab-wallpaper.js'), 'utf8');
   assertCssHygiene(compCss, 'dock-components.css');
   assert.match(compCss, /\.wp-sticky-card\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;[^}]*z-index:\s*6;[^}]*background:\s*linear-gradient\(var\(--group-bg\),\s*var\(--group-bg\)\),\s*var\(--dock-solid\);/, 'dock-components.css must define opaque .wp-sticky-card at z-index 6');
   assert.match(compCss, /\.wp-sticky-card::before\s*\{[^}]*top:\s*-14px;[^}]*height:\s*28px;[^}]*background:\s*var\(--dock-solid\);[^}]*z-index:\s*-1;/, 'dock-components.css must define .wp-sticky-card::before top mask');
-  assert.ok(shellSrc.includes("ic('prism',16)"), 'dock-shell.js must render 16px prism icon in titlebar trigger');
+  assert.ok(shellSrc.includes("ic('prism',18)"), 'dock-shell.js must render 18px prism icon in titlebar trigger');
+  assert.ok(shellSrc.includes("prism:'M12 4.2L3.2 19.8h17.6L12 4.2z|M12 4.2v15.6|M7.6 12h8.8'"), 'dock-shell.js ICONS.prism must use y=4.2..19.8 optical alignment path');
+  assert.match(shellSrc, /& svg\{width:18px;height:18px;[^}]*stroke-width:1\.8;/, 'dock-shell.js TRIG_CSS must use 18x18 SVG with 1.8 stroke-width');
+  assert.ok(Buffer.byteLength(shellSrc, 'utf8') <= 40960, 'dock-shell.js must remain <= 40,960 B');
+  assert.ok(shellSrc.trimEnd().split('\n').length <= 800, 'dock-shell.js must remain <= 800 lines');
   assert.ok(wpSrc.includes("stickySec.style.zIndex = '6'"), 'dock-tab-wallpaper.js must align inline sticky zIndex to 6');
+
+  // 4) Live mounted titlebar trigger SVG attributes check (viewBox 0 0 24 24, 18x18)
+  const bar = doc.createElement('div');
+  bar.setAttribute('data-testid', 'pane-titlebar-toolbar');
+  doc.body.appendChild(bar);
+  const dock2 = sandbox.__agPrismDock.createDockShell({ window: sandbox, document: doc });
+  const trigBtn = bar.querySelector('[data-testid="ag-prism-dock-trigger"]');
+  const trigSvg = trigBtn?.querySelector('svg');
+  assert.ok(trigSvg, 'titlebar trigger must mount an SVG inside pane-titlebar-toolbar');
+  assert.equal(trigSvg.getAttribute('viewBox'), '0 0 24 24');
+  assert.equal(trigSvg.getAttribute('width'), '18');
+  assert.equal(trigSvg.getAttribute('height'), '18');
+  dock2.destroy();
 });

@@ -71,7 +71,7 @@ const LOC_IDX=F({'zh-CN':0,'zh-TW':1,en:2,ja:3,ko:4,es:5,fr:6,de:7,tr:8});
 const LANG_NAMES=F({'zh-CN':'简体中文','zh-TW':'繁體中文',en:'English',ja:'日本語',ko:'한국어',es:'Español',fr:'Français',de:'Deutsch',tr:'Türkçe'});
 const FALLBACK_CSS=':host([data-dock-open="0"]),.prism-dock.is-closed,.dock-backdrop-scrim.is-closed,.dock-modal-layer[hidden]{display:none!important}.dock-backdrop-scrim,.prism-dock{position:fixed;pointer-events:auto}.dock-backdrop-scrim{inset:0}.prism-dock{top:0;right:0;bottom:0;display:flex}.rail-tooltip[hidden]{display:none}';
 const ICONS=F({
-  prism:'M12 3L3 19h18L12 3z|M12 3v16|M7.5 11h9',theme:'M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z',sun:'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 3v3m0 12v3M3 12h3m12 0h3M6 6l1.5 1.5m9 9L18 18m0-12-1.5 1.5M7.5 16.5 6 18',
+  prism:'M12 4.2L3.2 19.8h17.6L12 4.2z|M12 4.2v15.6|M7.6 12h8.8',theme:'M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z',sun:'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 3v3m0 12v3M3 12h3m12 0h3M6 6l1.5 1.5m9 9L18 18m0-12-1.5 1.5M7.5 16.5 6 18',
   pin:'M12 17v5|M9 11V4h6v7l2 2v2H7v-2l2-2z',close:'M18 6L6 18|M6 6l12 12',plus:'M12 5v14|M5 12h14',
   peek:'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z|M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
   search:'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z|M21 21l-4.35-4.35',
@@ -560,7 +560,7 @@ function createDockShell(io={}){
     return false;
   };
   const TRIG_CSS_ID='ag-prism-dock-trigger-css';
-  const TRIG_CSS='[data-testid="pane-titlebar-toolbar"]{display:inline-flex;align-items:center;gap:4px!important}html[data-ag-cs-style] .ag-prism-dock-trigger[data-testid="ag-prism-dock-trigger"],.ag-prism-dock-trigger[data-testid="ag-prism-dock-trigger"]{appearance:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;margin:0;border:0;border-radius:6px!important;background:0 0!important;color:var(--secondary-foreground,var(--muted-foreground));cursor:pointer;flex:none;outline:0;transition:background-color .12s ease,color .12s ease,transform .12s ease;&:hover{background:rgba(255,255,255,.1)!important;color:var(--foreground)}html[data-ag-cs-theme="light"] &:hover{background:rgba(15,23,42,.08)!important}&:active{transform:scale(.94)}&:focus-visible{outline:2px solid var(--primary,#669DF6);outline-offset:1px}& svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}}';
+  const TRIG_CSS='[data-testid="pane-titlebar-toolbar"]{display:inline-flex;align-items:center;gap:4px!important}html[data-ag-cs-style] .ag-prism-dock-trigger[data-testid="ag-prism-dock-trigger"],.ag-prism-dock-trigger[data-testid="ag-prism-dock-trigger"]{appearance:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;margin:0;border:0;border-radius:6px!important;background:0 0!important;color:var(--secondary-foreground,var(--muted-foreground));cursor:pointer;flex:none;outline:0;transition:background-color .12s ease,color .12s ease,transform .12s ease;&:hover{background:rgba(255,255,255,.1)!important;color:var(--foreground)}html[data-ag-cs-theme="light"] &:hover{background:rgba(15,23,42,.08)!important}&:active{transform:scale(.94)}&:focus-visible{outline:2px solid var(--primary,#669DF6);outline-offset:1px}& svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}}';
   const ensureTrigCss=()=>{
     if(dead||!D)return;
     let s=D.getElementById?.(TRIG_CSS_ID);
@@ -581,7 +581,7 @@ function createDockShell(io={}){
     if(!trB){
       if(!el)el=B.createEl(D);
       const tt=t('dockTriggerTooltip');
-      trB=bt('ag-prism-dock-trigger',{'data-testid':'ag-prism-dock-trigger','data-ag-no-i18n':'1','data-ag-owned':'1',[AL]:tt,title:tt,'aria-expanded':yn(S.open),[OPEN]:S.open?'1':'0',onClick:(e)=>{e?.preventDefault?.();e?.stopPropagation?.();toggle();}},ic('prism',16));
+      trB=bt('ag-prism-dock-trigger',{'data-testid':'ag-prism-dock-trigger','data-ag-no-i18n':'1','data-ag-owned':'1',[AL]:tt,title:tt,'aria-expanded':yn(S.open),[OPEN]:S.open?'1':'0',onClick:(e)=>{e?.preventDefault?.();e?.stopPropagation?.();toggle();}},ic('prism',18));
     }else sas(trB,{'aria-expanded':yn(S.open),[OPEN]:S.open?'1':'0'});
     const ov=qs(bar,'[data-testid="toggle-overview-panel"]');
     const thT=qs(bar,'#ag-prism-theme-toggle');

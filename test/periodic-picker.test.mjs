@@ -8626,3 +8626,44 @@ test('Phase 2 tri-state config compatibility, Ch8 conditional 2D/3D bundling, ho
     delete globalThis.__agPrismI18nExtBeta4;
   }
 });
+
+test('Wave F: 2D periodic-2d-style & 3D bento-ui wallpaper adaptive prism CSS (0 :has(, 100% ASCII, budget safe)', () => {
+  const style2dPath = path.join(PERIODIC_PICKER_DIR, 'periodic-2d-style.js');
+  const style2dMod = require(style2dPath);
+  const css2d = style2dMod.buildPicker2dCss();
+  const bentoSrc = fs.readFileSync(BENTO_UI_FILE, 'utf8');
+  const style2dSrc = fs.readFileSync(style2dPath, 'utf8');
+
+  // 1) Hygiene & ratchet limits
+  assert.equal(css2d.includes(':has('), false, 'periodic-2d-style CSS must contain 0 :has(');
+  assert.equal(/[^\x09\x0a\x0d\x20-\x7e]/.test(css2d), false, 'periodic-2d-style CSS must be 100% ASCII');
+  assert.ok(Buffer.byteLength(style2dSrc, 'utf8') <= 40960, 'periodic-2d-style.js must stay <= 40,960 B');
+  assert.ok(Buffer.byteLength(bentoSrc, 'utf8') <= 194699, 'bento-ui.js must stay <= 194,699 B');
+
+  // 2) 2D periodic wallpaper scope maps --p2-spot-rgb, --p2-cursor, --p2-focus, --p2-active-rgb, --p2-orch-line & 4-family jewel steps
+  const wpScope = 'html[data-ag-prism-wallpaper="on"][data-ag-wp-tint="1"] #ag-prism-periodic-picker-root';
+  assert.ok(css2d.includes(wpScope + '{'), '2D CSS must scope wallpaper prism overrides to wp+tint root');
+  assert.ok(css2d.includes(wpScope + '[data-theme="light"]{'), '2D CSS must include light theme readability calibration under wallpaper tint');
+  for (const tok of [
+    '--p2-spot-rgb:var(--ag-wp-prism-0-rgb',
+    '--p2-cursor:var(--ag-wp-prism-0',
+    '--p2-focus:var(--ag-wp-prism-1',
+    '--p2-active-rgb:var(--ag-wp-prism-0-rgb',
+    '--p2-orch-line:linear-gradient(90deg,var(--ag-wp-prism-0',
+    '--p2-el1-rgb:var(--ag-wp-prism-0-rgb',
+    '--p2-el6-rgb:var(--ag-wp-prism-1-rgb',
+    '--p2-el10-rgb:var(--ag-wp-prism-2-rgb',
+    '--p2-el18-rgb:var(--ag-wp-prism-3-rgb',
+    '--p2-elf-rgb:var(--ag-wp-prism-0-rgb',
+    '.ag-pp2d-cell.is-avail:not(.is-selected):hover::before{background:var(--p2-wp-bar);}',
+  ]) {
+    assert.ok(css2d.includes(tok), `periodic-2d-style CSS must include ${tok}`);
+  }
+
+  // 3) 3D bento-ui wallpaper scope maps --pp-rim-core/ice/violet to --ag-wp-prism-0..2-rgb
+  assert.ok(
+    bentoSrc.includes(wpScope + '{--pp-rim-core:rgba(var(--ag-wp-prism-0-rgb),.92);--pp-rim-ice:rgba(var(--ag-wp-prism-1-rgb),.48);--pp-rim-violet:rgba(var(--ag-wp-prism-2-rgb),.18);}'),
+    'bento-ui.js must bind --pp-rim-core/ice/violet to --ag-wp-prism-0..2-rgb under wallpaper tint scope'
+  );
+  assert.equal(bentoSrc.includes(':has('), false, 'bento-ui.js must contain 0 :has(');
+});

@@ -26,7 +26,7 @@
   const ra = (e, k) => e?.removeAttribute?.(k);
   const dis = (e) => !e || e.isConnected === false;
   const addS = (g, a) => { for (let i = 0; i < a.length; i += 2) g.addColorStop(a[i], a[i + 1]); return g; };
-  const palS = (g, tk, dk) => { for (const [o, c] of (RIM_PALETTES[tk] || RIM_PALETTES.default)[dk ? 'dark' : 'light']) g.addColorStop(o, c); return g; };
+  const palS = (g, tk, dk, ws) => { for (const [o, c] of (ws ? ws[dk ? 0 : 1] : (RIM_PALETTES[tk] || RIM_PALETTES.default)[dk ? 'dark' : 'light'])) g.addColorStop(o, c); return g; };
   const rg = (rgb, a) => `rgba(${rgb},${a.toFixed(4)})`;
   const fillRad = (ctx, cx, cy, r, w, h, st) => {
     const x0 = cx > r ? (cx - r) | 0 : 0, y0 = cy > r ? (cy - r) | 0 : 0;
@@ -52,7 +52,7 @@
   }) {
     const ptr = { x: -9999, y: -9999 };
     let prismRaf = 0, idleT = 0, gapT = 0, drawAt = 0, pDirty = true, cacheAt = 0, rectAt = 0;
-    let pBoxes = [], orchE = null, boxRo = null, spIoI = null, cSig = '0';
+    let pBoxes = [], orchE = null, boxRo = null, spIoI = null, cSig = '0', wpSpec = null, wpSig = '';
     const obsSet = new Set(), trkCvs = new Set(), spObs = new Set(), spVis = new Map(), spOn = new Set();
 
     const getDoc = () => (typeof document !== 'undefined' ? document : null);
@@ -71,6 +71,27 @@
       cSig = sig;
       try { onComposerRimUpdate(on ? { active: true, ...v } : { active: false, localX: -9999, strength: 0, toneKey: 'default', dark: true }); } catch {}
     };
+
+    const readWpSpec = () => {
+      const h = getHtml(), gcs = winOf()?.getComputedStyle || G.getComputedStyle, wa = 'data-ag-prism-wallpaper';
+      let next = null, sig = '';
+      if (h && isFn(gcs) && ga(h, wa) === 'on' && ga(h, 'data-ag-wp-tint') === '1' && ga(h, wa + '-hole') !== '1') {
+        T(() => {
+          const cs = gcs(h), sp = [0, 1, 2, 3].map((i) => (cs?.getPropertyValue?.('--ag-wp-prism-' + i) || '').trim());
+          if (sp.every((v) => /^(?:#[0-9a-f]{3,8}|rgba?\()/i.test(v))) {
+            sig = sp.join('|');
+            const z = sp[3][0] === '#' && sp[3].length === 7 ? sp[3] + '00' : 'rgba(0,0,0,0)', mk = (o, a) => o.map((t, i) => [t, a[i]]);
+            next = [mk([0, .24, .5, .74, .92, 1], ['rgba(255,255,255,.96)', ...sp, z]), mk([0, .32, .64, .88, 1], [...sp, z])];
+          }
+        });
+      }
+      if (sig === wpSig) return false;
+      wpSpec = next; wpSig = sig;
+      for (const e of pBoxes) e._gc = null;
+      if (orchE) orchE._gc = null;
+      return true;
+    };
+    const onWpVars = () => { if (!isDestroyed() && readWpSpec() && canDraw()) { drawAt = 0; schedRaf(); } };
 
     const readAmb = () => parseAmbientScale(getAmbientIntensity ? getAmbientIntensity() : ga(getHtml(), 'data-ag-cs-ambient'));
 
@@ -215,10 +236,7 @@
         cv.setAttribute('aria-hidden', 'true');
         cv.setAttribute('data-ag-no-i18n', '');
         const st = cv.style;
-        if (st?.setProperty) {
-          for (const p of 'position:absolute|inset:0|width:100%|height:100%|pointer-events:none'.split('|')) { const [k, v] = p.split(':'); st.setProperty(k, v); }
-          for (const k of ['margin', 'padding', 'border']) st.setProperty(k, '0', 'important');
-        }
+        if (st?.setProperty) for (const p of 'position:absolute|inset:0|width:100%|height:100%|pointer-events:none|margin:0!|padding:0!|border:0!'.split('|')) { const [k, v] = p.split(':'); st.setProperty(k, v.replace('!', ''), v.endsWith('!') ? 'important' : ''); }
         if (st) st.display = 'none';
         hostEl.appendChild(cv);
       }
@@ -286,7 +304,8 @@
       const h = mx(4, Math.round((e.rect.height + ip) * dpr));
       const cssR = e.br >= 0 ? e.br : 10;
       const effA = mx(0, mn(1, amb * (!isM && toneKey === 'mono' ? 0.58 : 1)));
-      const sig = `${w}|${h}|${radius}|${dark ? 1 : 0}|${isM ? 'm' : toneKey}|${isRB ? 'b' : isRT ? 't' : ''}|${effA.toFixed(3)}|${cssR}|${ip}`;
+      const tkK = `${dark ? 1 : 0}|${toneKey}|${wpSig}`;
+      const sig = `${w}|${h}|${radius}|${isM ? (dark ? '1|m|' : '0|m|') : tkK}|${isRB ? 'b' : isRT ? 't' : ''}|${effA.toFixed(3)}|${cssR}|${ip}`;
       const stC = e.cv.style, hCv = stC && stC.display === 'none';
       if (!e.cl && !hCv && e.cv.width === w && e.cv.height === h && e._s === sig && Math.abs(lx - e._x) < 0.5 && Math.abs(ly - e._y) < 0.5) return true;
       if (hCv) stC.display = '';
@@ -331,7 +350,7 @@
           : (ob > 150 ? mx(0, 1 - (ob - 150) / 190) : ly < 0 ? mx(0, 1 + ly / 80) : 1);
         const aR = effA * 0.46 * att;
         if (aR > 0.004) {
-          strokeRad(isRT ? 'rt' : 'rb', `${grR}|${dark ? 1 : 0}|${toneKey}`, gx, gyR, grR, 1.15 * dpr, aR, (x, y, rad) => palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark));
+          strokeRad(isRT ? 'rt' : 'rb', `${grR}|${tkK}`, gx, gyR, grR, 1.15 * dpr, aR, (x, y, rad) => palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark, wpSpec));
           if (canClip) {
             ctx.save(); strokeRR(ctx, inset, inset, rw, rh, rr); ctx.clip();
             const wh = mn(rh, (isRT ? 16 : 14) * dpr), wc = dark ? '255,255,255' : '59,130,246', wr = mx(grR * 0.72, 160 * dpr);
@@ -364,7 +383,7 @@
         return resA();
       }
 
-      strokeRad('nm', `${gr}|${dark ? 1 : 0}|${toneKey}`, gx, gy, gr, 1.45 * dpr, effA, (x, y, rad) => palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark));
+      strokeRad('nm', `${gr}|${tkK}`, gx, gy, gr, 1.45 * dpr, effA, (x, y, rad) => palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark, wpSpec));
       return resA();
     };
 
@@ -634,12 +653,14 @@
         w[m]('blur', onWinBlur);
         w[m]('scroll', onScroll, CAP);
         w[m]('resize', onResize, CAP);
+        w[m]('ag-prism-wp-vars-updated', onWpVars);
       }
     };
+    readWpSpec();
     bindEv('addEventListener');
 
     const invalidateMetrics = () => {
-      pDirty = true; rectAt = 0; rstBr();
+      pDirty = true; rectAt = 0; rstBr(); readWpSpec();
       if (isDestroyed()) return;
       runGuardedMut(() => { prOrp(); if (isH()) hidRim(); else if (!isRimOn()) offRim(); else wake(); });
     };
@@ -657,7 +678,7 @@
     };
 
     const rescanNow = () => {
-      pDirty = true; rectAt = 0; sbT = null; sbAt = 0;
+      pDirty = true; rectAt = 0; sbT = null; sbAt = 0; readWpSpec();
       if (isDestroyed()) return;
       if (isH()) return hidRim();
       if (!isRimOn()) return runGuardedMut(() => { prOrp(false); offRim(); });
@@ -712,13 +733,13 @@
         qsa(CV_S).forEach?.((n) => n.remove?.());
         qsa(`[${CV_A}]`).forEach?.((e) => ra(e, CV_A));
       }
-      pBoxes = []; orchE = null;
+      pBoxes = []; orchE = null; wpSpec = null; wpSig = '';
     };
 
     return {
       onPointerMove, cancelPendingRaf: clrRaf,
       pauseForOverlay: () => { if (!isDestroyed() && isWB()) { clrRaf(); clrAll(isH()); } },
-      teardown, markDirty, invalidateMetrics, mountNewBoxes, rescanNow, getLastPointerPos: () => ptr,
+      teardown, markDirty, invalidateMetrics, mountNewBoxes, rescanNow, refreshWpSpec: onWpVars, getLastPointerPos: () => ptr,
     };
   }
 

@@ -745,3 +745,153 @@ test('data-ag-cs-prism-reflect="top" 对称顶部同源棱镜反射：物理光�
   assert.equal(css.includes(':has('), false, 'style.css 必须 0 :has(');
   assert.equal(/[^\x09\x0a\x0d\x20-\x7e]/.test(css), false, 'style.css 必须 100% ASCII');
 });
+
+test('Wave F: prism-rim-canvas 消费 --ag-wp-prism-0..3 壁纸四色光谱（热路径 0 getComputedStyle + 事件刷新 + 孔态/关闭复原）及 side-question 挂载契约', () => {
+  const { doc, html, makeEl, boxes } = createMockRimDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancel = globalThis.cancelAnimationFrame;
+  const prevPerf = globalThis.performance;
+  const prevDpr = globalThis.devicePixelRatio;
+  const prevGcs = globalThis.getComputedStyle;
+  const prevSync = globalThis.__agPrismRimSync;
+
+  const rafs = [];
+  let now = 2000;
+  const drainRafs = () => { while (rafs.length) rafs.shift()(now += 16); };
+
+  const gradStops = [];
+  const origCreateEl = doc.createElement;
+  doc.createElement = (tag) => {
+    const el = origCreateEl(tag);
+    if (tag === 'canvas' && el._ctx) {
+      const origRad = el._ctx.createRadialGradient;
+      el._ctx.createRadialGradient = (...args) => {
+        const g = origRad.apply(el._ctx, args);
+        const entry = { kind: 'radial', stops: [] };
+        gradStops.push(entry);
+        const origAdd = g.addColorStop.bind(g);
+        g.addColorStop = (o, c) => { entry.stops.push([o, c]); return origAdd(o, c); };
+        return g;
+      };
+    }
+    return el;
+  };
+
+  let curVars = {
+    '--ag-wp-prism-0': '#11AAFF',
+    '--ag-wp-prism-1': '#6633EE',
+    '--ag-wp-prism-2': '#FF5588',
+    '--ag-wp-prism-3': '#FFCC22',
+  };
+  let gcsCalls = 0;
+  const mockGcs = (el) => {
+    gcsCalls += 1;
+    if (el === html) return { getPropertyValue: (k) => curVars[k] || '' };
+    return { borderTopLeftRadius: '12px', getPropertyValue: () => '' };
+  };
+
+  const winListeners = new Map();
+  const mockWin = {
+    document: doc,
+    devicePixelRatio: 1,
+    getComputedStyle: mockGcs,
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      winListeners.get(type)?.delete(fn);
+    },
+  };
+  doc.defaultView = mockWin;
+
+  const composer = makeEl('div', { class: 'surface-composer-card', 'data-ag-cs-prism-box': '1' }, { left: 100, top: 200, right: 500, bottom: 280, width: 400, height: 80 });
+  boxes.push(composer);
+
+  const orchTrack = makeEl('div', { class: 'ag-cs-orch-track' }, { left: 120, top: 290, right: 320, bottom: 306, width: 200, height: 16 });
+
+  html.setAttribute('data-ag-cs-motion', 'ultra');
+  html.setAttribute('data-ag-cs-perf-mode', 'balanced');
+  html.setAttribute('data-ag-prism-wallpaper', 'on');
+  html.setAttribute('data-ag-wp-tint', '1');
+
+  globalThis.document = doc;
+  globalThis.window = mockWin;
+  globalThis.getComputedStyle = mockGcs;
+  globalThis.devicePixelRatio = 1;
+  globalThis.performance = { now: () => now };
+  globalThis.requestAnimationFrame = (cb) => { rafs.push(cb); return rafs.length; };
+  globalThis.cancelAnimationFrame = () => {};
+
+  let dark = true;
+  const ctl = createPrismRimCanvasController({
+    isDestroyed: () => false,
+    isDarkTheme: () => dark,
+    motionReduced: () => false,
+    getMinFrameGapMs: () => 0,
+    getAmbientIntensity: () => 1,
+    getAccentTone: () => 'follow',
+    canMountRealCanvas: () => true,
+    setAttrIfChanged: (el, k, v) => { if (el.getAttribute(k) !== v) el.setAttribute(k, v); },
+    runGuardedMut: (fn) => fn(),
+    getActiveCrystalTrack: () => orchTrack,
+    setCrystalPointerClient: () => {},
+  });
+
+  try {
+    assert.ok((winListeners.get('ag-prism-wp-vars-updated')?.size || 0) >= 1, 'prism-rim-canvas 必须监听 ag-prism-wp-vars-updated');
+
+    // 1) 首次绘制命中壁纸四色光谱（包含主框与 Orchestrator 轨道）
+    ctl.onPointerMove({ clientX: 220, clientY: 240, target: composer });
+    drainRafs();
+    assert.ok(gradStops.some((g) => g.stops.some(([, c]) => c === '#11AAFF') && g.stops.some(([, c]) => c === '#FFCC22')), '暗色壁纸态必须消费 --ag-wp-prism-0..3 四色光谱');
+
+    // 2) 热路径 0 getComputedStyle 校验：连续移动鼠标并绘制 5 帧，getComputedStyle 计数必须严格保持不变
+    const gcsBeforeHot = gcsCalls;
+    for (let i = 1; i <= 5; i++) {
+      ctl.onPointerMove({ clientX: 220 + i * 20, clientY: 245, target: composer });
+      drainRafs();
+    }
+    assert.equal(gcsCalls, gcsBeforeHot, 'onPointerMove + rAF paintRim 热路径禁止调用 getComputedStyle');
+
+    // 3) 壁纸切图派发 ag-prism-wp-vars-updated 后自动失效缓存并重绘新四色
+    curVars = {
+      '--ag-wp-prism-0': '#22DD99',
+      '--ag-wp-prism-1': '#0099CC',
+      '--ag-wp-prism-2': '#EE7733',
+      '--ag-wp-prism-3': '#AA44FF',
+    };
+    gradStops.length = 0;
+    for (const fn of winListeners.get('ag-prism-wp-vars-updated') || []) fn({ type: 'ag-prism-wp-vars-updated' });
+    drainRafs();
+    assert.ok(gradStops.some((g) => g.stops.some(([, c]) => c === '#22DD99') && g.stops.some(([, c]) => c === '#AA44FF')), 'ag-prism-wp-vars-updated 必须触发新壁纸光谱重绘');
+
+    // 4) 穿透孔态或关闭壁纸后立即回落原生 RIM_PALETTES (#4285F4)
+    html.setAttribute('data-ag-prism-wallpaper-hole', '1');
+    gradStops.length = 0;
+    for (const fn of winListeners.get('ag-prism-wp-vars-updated') || []) fn({ type: 'ag-prism-wp-vars-updated' });
+    drainRafs();
+    assert.ok(gradStops.some((g) => g.stops.some(([, c]) => c === '#4285F4')), '穿透孔态必须回落原生 RIM_PALETTES');
+    assert.equal(gradStops.some((g) => g.stops.some(([, c]) => c === '#22DD99')), false, '穿透孔态不得残留壁纸光谱');
+  } finally {
+    ctl.teardown();
+    assert.equal(winListeners.get('ag-prism-wp-vars-updated')?.size || 0, 0, 'teardown() 必须解绑 ag-prism-wp-vars-updated 零泄漏');
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancel;
+    globalThis.performance = prevPerf;
+    globalThis.devicePixelRatio = prevDpr;
+    globalThis.getComputedStyle = prevGcs;
+    if (prevSync !== undefined) globalThis.__agPrismRimSync = prevSync;
+  }
+
+  // ui-runtime.js side-question-panel & side-question-card 棱镜边挂载与清理契约校验
+  const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
+  assert.ok(uiSrc.includes("T_SQ = 'side-question-panel'") && uiSrc.includes("T_SQC = 'side-question-card'"), 'ui-runtime.js 必须声明 side-question-panel 与 side-question-card 常量');
+  assert.ok(uiSrc.includes('Q_RIM_SEL') && uiSrc.includes('_ts(T_SQ)},${_ts(T_SQC)}'), 'Q_RIM_SEL 必须纳入 side-question-panel 与 side-question-card');
+  assert.ok(uiSrc.includes('ATTR_OBSERVED_TIDS') && uiSrc.includes('T_SQ, T_SQC'), 'ATTR_OBSERVED_TIDS 必须包含 T_SQ 与 T_SQC');
+  assert.ok(uiSrc.includes("['ag-prism-wp-vars-updated', onWpVars"), 'WIN_LISTENERS 必须注册 ag-prism-wp-vars-updated 并在 teardownCore 对称解绑');
+});
