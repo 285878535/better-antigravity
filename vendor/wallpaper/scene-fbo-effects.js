@@ -329,8 +329,15 @@ void main(){
       return { fbo, tex, w: rw, h: rh };
     }
 
+    function fitTargetDims(w, h) {
+      const rw = Math.max(1, Math.round(w)), rh = Math.max(1, Math.round(h));
+      if (rw <= maxTexSize && rh <= maxTexSize) return [rw, rh];
+      const s = Math.min(maxTexSize / rw, maxTexSize / rh);
+      return [Math.max(1, Math.round(rw * s)), Math.max(1, Math.round(rh * s))];
+    }
+
     function allocTarget(key, w, h) {
-      const rw = Math.max(1, Math.min(maxTexSize, Math.round(w))), rh = Math.max(1, Math.min(maxTexSize, Math.round(h)));
+      const [rw, rh] = fitTargetDims(w, h);
       const prev = targets.get(key);
       if (prev && prev.w === rw && prev.h === rh) return prev;
       if (prev) freeTarget(prev);
@@ -342,7 +349,7 @@ void main(){
 
     // 按分辨率分槽的 Ping-Pong FBO LRU 池（最多保留 6 对 = 12 个 FBO）
     function acquirePingPong(w, h) {
-      const rw = Math.max(1, Math.min(maxTexSize, Math.round(w))), rh = Math.max(1, Math.min(maxTexSize, Math.round(h)));
+      const [rw, rh] = fitTargetDims(w, h);
       const key = `${rw}x${rh}`;
       const hit = pingPongPool.get(key);
       if (hit) { hit.lastUsed = ++poolTick; return hit; }
@@ -532,14 +539,17 @@ void main(){
 
     function copySceneToDst(w, h) {
       if (typeof gl.copyTexSubImage2D !== 'function') return null;
-      const t = allocTarget('sceneDst', w, h);
+      const rw = Math.round(w), rh = Math.round(h);
+      if (!(rw > 0 && rh > 0) || rw > maxTexSize || rh > maxTexSize) return null;
+      const t = allocTarget('sceneDst', rw, rh);
       if (!t) return null;
       gl.bindTexture(gl.TEXTURE_2D, t.tex);
       gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, t.w, t.h);
       return t.tex;
     }
 
-    function needsDstCopy(colorBlendMode) {
+    function needsDstCopy(colorBlendMode, w, h) {
+      if (w > 0 && h > 0 && (Math.round(w) > maxTexSize || Math.round(h) > maxTexSize)) return false;
       const m = Number(colorBlendMode) || 0;
       return m > 0 && m !== 2 && m !== 7 && m !== 9 && m !== 26 && m !== 27 && m !== 31;
     }

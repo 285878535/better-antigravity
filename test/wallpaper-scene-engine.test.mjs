@@ -1122,13 +1122,17 @@ test('19. Wave F 收口: >2048 FBO/LRU 池/fragSrc 哈希/Alpha 模糊/waterwave
   assert.ok(fxFrag.includes('src.a<=0.002'), 'color_grading 必须对透明像素早退');
   assert.ok(fxFrag.includes('sumRgb/sumA'), 'blur 必须做 Alpha 加权模糊消除黑边');
 
-  // 验证 >2048px（最高 4096）sceneDst / compose FBO 不再被 2048 截断
+  // 验证 >2048px（最高 4096）sceneDst / compose FBO 不再被 2048 截断；>maxTexSize（5K/超宽屏）sceneDst 安全跳过防边缘拉伸，compose 等比缩放保宽高比
   texSizes.length = 0;
-  pipe.copySceneToDst(3840, 2160);
-  pipe.beginCompose(3000, 2200);
+  assert.ok(pipe.copySceneToDst(3840, 2160));
+  assert.equal(pipe.beginCompose(3000, 2200), true);
   pipe.endCompose();
-  pipe.copySceneToDst(5120, 2880);
-  assert.deepEqual(texSizes, [[3840, 2160], [3000, 2200], [4096, 2880]]);
+  assert.ok(pipe.copySceneToDst(4096, 2160));
+  assert.equal(pipe.copySceneToDst(5120, 2880), null, '>maxTexSize (5120x2880) sceneDst 必须安全跳过，避免 copyTexSubImage2D 截断后边缘拉伸');
+  assert.equal(pipe.needsDstCopy(11, 5120, 2880), false, '>maxTexSize 时 needsDstCopy(mode, w, h) 必须返回 false');
+  assert.equal(pipe.beginCompose(5120, 2880), true);
+  pipe.endCompose();
+  assert.deepEqual(texSizes, [[3840, 2160], [3000, 2200], [4096, 2160], [4096, 2304]]);
 
   // 验证 Ping-Pong FBO LRU 池（上限 6 对=12 FBO，命中复用，第 7 种尺寸淘汰最久未用一对）
   const fxOpacity = [{ type: 'opacity', passes: [{ params: { alpha: 0.9 }, combos: {} }] }];
