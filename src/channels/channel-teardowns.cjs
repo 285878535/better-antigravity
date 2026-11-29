@@ -597,8 +597,12 @@ const PROJECT_PARTITIONS_REMOVE_EXPRESSION = `(() => {
 const PRISM_DOCK_REMOVE_EXPRESSION = `(() => {
   try { (window.__agPrismDock || globalThis.__agPrismDock)?.destroy?.(); } catch {}
   try { (window.__agPrismDockBridge || globalThis.__agPrismDockBridge)?.dispose?.(); } catch {}
-  try { document.querySelectorAll?.('[data-testid="ag-prism-dock-trigger"], [data-testid="ag-prism-dock-host"], #ag-prism-overlay-portal')?.forEach?.((n) => n.remove()); } catch {}
-  for (const k of ['__agPrismDock', '__agPrismDockModules', '__agPrismDockSlots', '__agPrismDockI18n', '__agPrismDockBridges', '__agPrismDockCssText', '__agPrismDockCodeHash', '__agPrismDockBridge', '__agPrismDockResolve', '__agPrismAgyDockManaged']) {
+  try { document.querySelectorAll?.('[data-testid="ag-prism-dock-trigger"], [data-testid="ag-prism-dock-host"]')?.forEach?.((n) => n.remove()); } catch {}
+  try {
+    const portal = document.getElementById?.('ag-prism-overlay-portal');
+    if (portal && (typeof portal.childElementCount === 'number' ? portal.childElementCount === 0 : Array.isArray(portal.children) && portal.children.length === 0)) portal.remove();
+  } catch {}
+  for (const k of ['__agPrismDock', '__agPrismDockModules', '__agPrismDockSlots', '__agPrismDockI18n', '__agPrismDockBridges', '__agPrismDockCssText', '__agPrismDockCodeHash', '__agPrismDockBridge', '__agPrismDockResolve', '__agPrismAgyDockManaged', '__agPrismHostSettingsBridge', '__agPrismDockSystemAbout', '__agPrismDockAiProfiles', '__agPrismDockWallpaperOptics']) {
     try { delete window[k]; } catch {}
     try { delete globalThis[k]; } catch {}
   }

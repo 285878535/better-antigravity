@@ -33,6 +33,8 @@
     "obsidian-prism-storage-guard.json",
     "obsidian-prism-usage-rollup.json",
     "obsidian-prism-usage-rollup-cache.json",
+    "module-memory.json",
+    "project-partitions.json",
     "config.backup.json",
     "daemon.log"
   ],
@@ -71,7 +73,7 @@
     "id_ecdsa_sk"
   ],
   "sysPrefixPattern": "^(?:\\/(?:proc|sys|dev|etc)(?:\\/|$)|(?:[a-z]:)?\\/(?:windows|program files(?: \\(x86\\))?|programdata)(?:\\/|$))",
-  "subpathPattern": "(?:^|\\/)(?:\\.config\\/(?:gcloud|gh)|appdata\\/roaming|appdata\\/local\\/google|library\\/application support\\/google|library\\/keychains)(?:\\/|$)",
+  "subpathPattern": "(?:^|\\/)(?:\\.config\\/(?:gcloud|gh)|appdata\\/roaming|appdata\\/local\\/google|library\\/application support\\/google|library\\/keychains|\\.gemini\\/config\\/plugins\\/(?:[^\\/]+\\/)*(?:backups\\/snapshots|dlc|wallpapers|module-memory\\.json(?:\\.tmp)?|project-partitions\\.json(?:\\.tmp)?))(?:\\/|$)",
   "sysSuffixes": [
     "/etc/shadow",
     "/etc/gshadow",

@@ -206,27 +206,43 @@
     disBtn.addEventListener('click', (ev) => {
       ev?.stopPropagation?.();
       if (typeof ctx?.openModal !== 'function') return;
-      ctx.openModal((box, close) => {
-        const closeFn = typeof close === 'function' ? close : () => {};
-        const wrap = mk(ctx, 'div', 'prism-modal-body');
-        wrap.appendChild(mk(ctx, 'h4', 'prism-modal-title', tr(ctx, 'mModT')));
-        wrap.appendChild(mk(ctx, 'p', 'prism-modal-desc', tr(ctx, 'mModD')));
-        const chkLbl = mk(ctx, 'label', 'prism-modal-check'), chk = mk(ctx, 'input', 'prism-modal-checkbox', null, { type: 'checkbox' });
-        chkLbl.appendChild(chk); chkLbl.appendChild(mk(ctx, 'span', null, tr(ctx, 'mChk'))); wrap.appendChild(chkLbl);
-        const acts = mk(ctx, 'div', 'prism-modal-actions');
-        const cBtn = mk(ctx, 'button', 'prism-btn-ghost', tr(ctx, 'cancel'), { type: 'button' });
-        cBtn.addEventListener('click', () => closeFn());
-        const okBtn = mk(ctx, 'button', 'prism-btn-danger', tr(ctx, 'mDis'), { type: 'button', 'data-prism-action': 'confirm-disable-mascot' });
-        okBtn.addEventListener('click', async () => {
-          if (typeof ctx.callDock !== 'function') return;
-          okBtn.disabled = true;
+      const body = mk(ctx, 'div', 'dock-modal-body prism-modal-body');
+      body.appendChild(mk(ctx, 'p', 'prism-modal-desc', tr(ctx, 'mModD')));
+      const chkLbl = mk(ctx, 'label', 'prism-modal-check');
+      const chk = mk(ctx, 'input', 'prism-modal-checkbox', null, { type: 'checkbox', 'data-testid': 'prism-mascot-disable-clear-cache' });
+      chkLbl.appendChild(chk);
+      chkLbl.appendChild(mk(ctx, 'span', null, tr(ctx, 'mChk')));
+      body.appendChild(chkLbl);
+      const errEl = mk(ctx, 'div', 'dock-form-error');
+      body.appendChild(errEl);
+      ctx.openModal({
+        title: tr(ctx, 'mModT'),
+        content: body,
+        confirmText: tr(ctx, 'mDis'),
+        cancelText: tr(ctx, 'cancel'),
+        danger: true,
+        onConfirm: async () => {
+          if (typeof ctx.callDock !== 'function') return false;
+          errEl.textContent = '';
           try {
             const res = await ctx.callDock('module-disable', { moduleId: 'mascot', clearCache: Boolean(chk.checked) });
-            if (res?.ok) { closeFn(); ctx.toast?.(tr(ctx, 'mDisOk'), 'info'); await ctx.refresh?.(); }
-            else { okBtn.disabled = false; ctx.toast?.(res?.error || tr(ctx, 'err'), 'error'); }
-          } catch (e) { okBtn.disabled = false; ctx.toast?.(e?.message || tr(ctx, 'err'), 'error'); }
-        });
-        acts.appendChild(cBtn); acts.appendChild(okBtn); wrap.appendChild(acts); box.appendChild(wrap);
+            if (res?.ok) {
+              ctx.toast?.(tr(ctx, 'mDisOk'), 'info');
+              await ctx.refresh?.(res.config ? { config: res.config, activeTab: 'appearance' } : { activeTab: 'appearance' });
+              if (ctx.state?.activeTab !== 'appearance') ctx.switchTab?.('appearance');
+              return true;
+            }
+            const msg = res?.error || tr(ctx, 'err');
+            errEl.textContent = msg;
+            ctx.toast?.(msg, 'error');
+            return false;
+          } catch (e) {
+            const msg = e?.message || tr(ctx, 'err');
+            errEl.textContent = msg;
+            ctx.toast?.(msg, 'error');
+            return false;
+          }
+        },
       });
     });
     footer.appendChild(disBtn); root.appendChild(footer);

@@ -254,11 +254,13 @@ export async function executePrismDockAction(action, actionPayload = {}, ctx = {
         return { ok: true, themeId, manifest: getDlcService(ctx, baseDir).getThemeManifest(themeId, ctx.dlcOpts || {}) };
       }
 
-      case 'dlc-install':
-        return await getDlcService(ctx, baseDir).installRemotePack(payload.packId ?? payload.id, {
-          ...(ctx.dlcOpts || {}),
-          ...(isPlainObject(payload.packMeta) ? { packMeta: payload.packMeta } : {}),
-        });
+      case 'dlc-install': {
+        // 严禁透传不可信 CDP/RPC 客户端提交的 payload.packMeta / payload.manifest，强制走官方 DLC_MANIFEST_URL 校验
+        const safeDlcOpts = isPlainObject(ctx.dlcOpts) ? { ...ctx.dlcOpts } : {};
+        delete safeDlcOpts.packMeta;
+        delete safeDlcOpts.manifest;
+        return await getDlcService(ctx, baseDir).installRemotePack(payload.packId ?? payload.id, safeDlcOpts);
+      }
 
       case 'dlc-import-zip':
         return getDlcService(ctx, baseDir).importOfflineZip(payload.zipPath ?? payload.path, {

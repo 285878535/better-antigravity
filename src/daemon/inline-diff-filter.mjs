@@ -63,12 +63,26 @@ export function hasDotDotPathSegment(rawPath) {
 }
 
 const ARCHIVE_TOPLEVEL_SCRIPT_EXTS = new Set(['.mjs', '.js', '.cmd', '.sh', '.md']);
+const BLOCKED_GEMINI_PLUGIN_SEGMENTS = new Set(['dlc', 'wallpapers', 'module-memory.json', 'module-memory.json.tmp', 'project-partitions.json', 'project-partitions.json.tmp']);
+
+function isBlockedGeminiPluginSubpath(segs, geminiIdx) {
+  const relSegs = segs.slice(geminiIdx + 3).map((seg) => String(seg || '').replace(/[. ]+$/, ''));
+  for (let i = 0; i < relSegs.length; i += 1) {
+    const cur = relSegs[i];
+    if (BLOCKED_GEMINI_PLUGIN_SEGMENTS.has(cur)) return true;
+    if (cur === 'backups' && relSegs[i + 1] === 'snapshots') return true;
+  }
+  return false;
+}
 
 function isAllowedGeminiSubpath(segs, geminiIdx) {
   if (geminiIdx + 3 >= segs.length) return false;
   const s1 = segs[geminiIdx + 1];
   const s2 = segs[geminiIdx + 2];
-  if (s1 === 'config' && (s2 === 'skills' || s2 === 'rules' || s2 === 'plugins')) return true;
+  if (s1 === 'config' && s2 === 'plugins') {
+    return !isBlockedGeminiPluginSubpath(segs, geminiIdx);
+  }
+  if (s1 === 'config' && (s2 === 'skills' || s2 === 'rules')) return true;
   if (s1 === 'antigravity' && (s2 === 'worktrees' || s2 === 'brain')) return true;
   if (s1 === 'antigravity' && s2 === 'conversations_archive' && segs.length === geminiIdx + 4) {
     const leaf = String(segs[geminiIdx + 3] || '').replace(/[. ]+$/, '');

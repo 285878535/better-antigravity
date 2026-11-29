@@ -128,7 +128,9 @@
           danger: Boolean(a.danger),
           onClick: function (sc) {
             if (a === primaryAct) confirmedByAction = true;
-            return typeof a.onClick === 'function' ? a.onClick(sc || closeProxy) : (sc || closeProxy)();
+            var res = typeof a.onClick === 'function' ? a.onClick(sc || closeProxy) : (sc || closeProxy)();
+            if (a === primaryAct) Promise.resolve(res).finally(function () { confirmedByAction = false; });
+            return res;
           },
         };
       });
@@ -137,7 +139,12 @@
         confirmText: primaryAct ? primaryAct.label : undefined,
         cancelText: cancelAct ? cancelAct.label : undefined,
         danger: Boolean(primaryAct && primaryAct.danger),
-        onConfirm: function () { if (!confirmedByAction && primaryAct && typeof primaryAct.onClick === 'function') primaryAct.onClick(closeProxy); },
+        onConfirm: function () {
+          if (!confirmedByAction && primaryAct && typeof primaryAct.onClick === 'function') {
+            return primaryAct.onClick(closeProxy);
+          }
+          return true;
+        },
         onCancel: function () { if (typeof opts.onClose === 'function') opts.onClose(); },
       });
       return handle;
@@ -250,7 +257,13 @@
     var dock = function (a, p) { return callBridge(ctx, 'callDock', '__agPrismDockBridge', 'dock_bridge_unavailable', a, p); };
     var repo = function (a, p) { return callBridge(ctx, 'callRepo', '__agPrismRepoBridge', 'repo_bridge_unavailable', a, p); };
     var say = function (m, tn) { notify(ctx, m, tn); };
-    var rerender = function () { if (ctx && typeof ctx.rerender === 'function') ctx.rerender(); };
+    var syncAfterConfig = function (r) {
+      if (ctx && typeof ctx.refresh === 'function') {
+        ctx.refresh(r && r.config && typeof r.config === 'object' ? { config: r.config } : undefined);
+      } else if (ctx && typeof ctx.rerender === 'function') {
+        ctx.rerender();
+      }
+    };
     var cancelAct = { label: cm('cancel', 'Cancel'), onClick: function (close) { close(); } };
 
     // 1) 语言与宿主本地化
@@ -329,10 +342,19 @@
     var createSnapBtn = makeBtn(doc, s('createSnapshot', 'Create Snapshot'), 'snapshot-create', 'dock-btn-primary');
     var snapListEl = el(doc, 'div', 'dock-snapshot-list');
 
-    function applyAndClose(promise, close, okMsg, failMsg) {
-      promise.then(function (r) {
-        if (r && r.ok) { close(); say(okMsg, 'ok'); rerender(); }
-        else say((r && r.error) || failMsg, 'error');
+    function applyAndClose(promise, close, okMsg, failMsg, errEl) {
+      if (errEl) errEl.textContent = '';
+      return promise.then(function (r) {
+        if (r && r.ok) { close(); say(okMsg, 'ok'); syncAfterConfig(r); return true; }
+        var msg = (r && r.error) || failMsg;
+        if (errEl) errEl.textContent = msg;
+        say(msg, 'error');
+        return false;
+      }).catch(function (err) {
+        var msg = (err && err.message) || failMsg;
+        if (errEl) errEl.textContent = msg;
+        say(msg, 'error');
+        return false;
       });
     }
 
@@ -348,8 +370,9 @@
         (diff.added || []).forEach(function (item) { lines.push('- ' + item.key + ': ' + JSON.stringify(item.value)); });
         if (!lines.length) pre.appendChild(el(doc, 'p', 'dock-muted', s('diffNoChanges', 'No differences from current configuration.')));
         else lines.forEach(function (ln) { pre.appendChild(el(doc, 'div', 'dock-diff-line dock-mono', ln)); });
+        var errEl = el(doc, 'div', 'dock-form-error');
         var body = add(el(doc, 'div', 'dock-modal-stack'), [
-          el(doc, 'div', 'dock-muted', (snap.reason || 'manual') + ' · ' + formatSnapTime(snap.createdAt, snap.timestampMs)), pre,
+          el(doc, 'div', 'dock-muted', (snap.reason || 'manual') + ' · ' + formatSnapTime(snap.createdAt, snap.timestampMs)), pre, errEl,
         ]);
         openDockModal(doc, container, ctx, {
           title: s('previewRestoreTitle', 'Preview Diff & Restore'),
@@ -358,7 +381,7 @@
             label: s('restoreConfirm', 'Restore Snapshot'),
             primary: true,
             onClick: function (close) {
-              applyAndClose(dock('snapshot-restore', { id: snap.id }), close, s('restoredToast', 'Configuration restored from snapshot'), s('restoreFail', 'Restore failed'));
+              return applyAndClose(dock('snapshot-restore', { id: snap.id }), close, s('restoredToast', 'Configuration restored from snapshot'), s('restoreFail', 'Restore failed'), errEl);
             },
           }],
         });
@@ -421,10 +444,15 @@
           primary: true,
           onClick: function (close) {
             var raw = String(ta.value || '').trim();
-            if (!raw) { err.textContent = s('importEmpty', 'Please paste JSON first'); return; }
-            dock('config-import', { json: raw }).then(function (r) {
-              if (r && r.ok) { close(); say(s('importedToast', 'Configuration imported'), 'ok'); rerender(); }
-              else err.textContent = (r && r.error) || s('importFail', 'Invalid configuration JSON');
+            if (!raw) { err.textContent = s('importEmpty', 'Please paste JSON first'); return false; }
+            err.textContent = '';
+            return dock('config-import', { json: raw }).then(function (r) {
+              if (r && r.ok) { close(); say(s('importedToast', 'Configuration imported'), 'ok'); syncAfterConfig(r); return true; }
+              err.textContent = (r && r.error) || s('importFail', 'Invalid configuration JSON');
+              return false;
+            }).catch(function (e) {
+              err.textContent = (e && e.message) || s('importFail', 'Invalid configuration JSON');
+              return false;
             });
           },
         }],
@@ -432,9 +460,14 @@
     });
 
     resetBtn.addEventListener('click', function () {
+      var errEl = el(doc, 'div', 'dock-form-error');
+      var body = add(el(doc, 'div', 'dock-modal-stack'), [
+        el(doc, 'p', '', s('resetWarn', 'Reset Obsidian Prism settings to defaults? A safety snapshot will be created automatically so you can undo.')),
+        errEl,
+      ]);
       openDockModal(doc, container, ctx, {
         title: s('resetDefaults', 'Reset to Defaults'),
-        body: el(doc, 'p', '', s('resetWarn', 'Reset Obsidian Prism settings to defaults? A safety snapshot will be created automatically so you can undo.')),
+        body: body,
         actions: [cancelAct, {
           label: s('resetConfirm', 'Reset'),
           danger: true,
@@ -442,7 +475,7 @@
             var p = dock('snapshot-create', { reason: 'before-reset' }).catch(function () {}).then(function () {
               return dock('config-import', { json: JSON.stringify(SAFE_DEFAULT_RESET) });
             });
-            applyAndClose(p, close, s('resetDone', 'Settings reset to defaults'), s('resetFail', 'Reset failed'));
+            return applyAndClose(p, close, s('resetDone', 'Settings reset to defaults'), s('resetFail', 'Reset failed'), errEl);
           },
         }],
       });
@@ -555,22 +588,27 @@
   }
 
   function getSearchItems(ctx) {
-    function item(id, subtab, section, k, fb, kw) {
-      return { id: id, tab: 'system', subtab: subtab, section: section, label: tr(ctx, 'dock.sys.' + k, fb), keywords: kw };
+    function item(id, subtab, section, k, fb, kw, managedHide) {
+      var out = { id: id, tab: 'system', subtab: subtab, section: section, label: tr(ctx, 'dock.sys.' + k, fb), keywords: kw };
+      if (managedHide) out.managedHide = managedHide;
+      return out;
     }
     var manageItems = [
       item('sys-language', 'manage', 'language', 'langTitle', 'Language & Host Localization', 'language locale zh en ja ko es fr de tr host localization'),
       item('sys-proxy', 'manage', 'network-proxy', 'proxyTitle', 'Network & Proxy', 'network proxy http system direct'),
       item('sys-storage', 'manage', 'storage-snapshots', 'storageTitle', 'Storage, Archive & Config Snapshots', 'storage archive undo snapshot diff restore export import reset'),
-      item('sys-advanced', 'manage', 'engine-advanced', 'advTitle', 'Engine Advanced', 'poll interval update channel stable beta auto update'),
+      item('sys-advanced', 'manage', 'engine-advanced', 'advTitle', 'Engine Advanced', 'poll interval engine advanced'),
+      item('sys-update-channel', 'manage', 'engine-advanced', 'autoUpdate', 'Auto Update & Channel', 'auto update channel stable beta', 'update'),
     ];
     var aboutMod = resolveAboutModule();
     var aboutItems = aboutMod && typeof aboutMod.getAboutSearchItems === 'function'
       ? aboutMod.getAboutSearchItems(ctx)
       : [
         item('sys-modules', 'about', 'modules', 'modulesTitle', 'Module & Tab Control', 'module tab enable disable overhead budget core locked'),
-        item('sys-dlc', 'about', 'dlc', 'dlcTitle', 'Downloadable Content (DLC)', 'dlc theme pack install uninstall offline zip'),
-        item('sys-about', 'about', 'about-version', 'aboutTitle', 'Version, Update & Acknowledgements', 'version update native settings acknowledgements periodic console gpl uninstall'),
+        item('sys-dlc', 'about', 'dlc', 'dlcTitle', 'Downloadable Content (DLC)', 'dlc theme pack install uninstall offline zip showDownloadableContent'),
+        item('sys-about', 'about', 'about-version', 'aboutTitle', 'Version & Acknowledgements', 'version native settings acknowledgements periodic console gpl'),
+        item('sys-check-update', 'about', 'about-version', 'checkUpdate', 'Check Update', 'update check apply upgrade latest version', 'update'),
+        item('sys-uninstall', 'about', 'about-version', 'uninstallPlugin', 'Uninstall Plugin', 'uninstall remove plugin', 'uninstall'),
       ];
     return manageItems.concat(aboutItems);
   }

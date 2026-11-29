@@ -1,106 +1,111 @@
-// Obsidian Prism Dock tabs: 'workspace' (core permanent) & 'mascot' (optional hideable).
-// Zero HTML-sink writes, zero external deps, LF / no-BOM.
+// Obsidian Prism Dock tab: 'workspace' (core permanent).
+// Zero HTML-sink writes, zero external deps, 9-locale parity, LF / no-BOM.
 (function (root, factory) {
-  const mods = factory();
+  const mod = factory();
   root.__agPrismDockModules = root.__agPrismDockModules || {};
-  root.__agPrismDockModules.workspace = mods.workspace;
-  root.__agPrismDockModules.mascot = mods.mascot;
+  root.__agPrismDockModules.workspace = mod;
   if (typeof window !== 'undefined' && window && window !== root) {
     window.__agPrismDockModules = window.__agPrismDockModules || {};
-    window.__agPrismDockModules.workspace = mods.workspace;
-    window.__agPrismDockModules.mascot = mods.mascot;
+    window.__agPrismDockModules.workspace = mod;
   }
-  if (typeof module === 'object' && module.exports) module.exports = mods;
+  if (typeof module === 'object' && module.exports) module.exports = mod;
 })(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function () {
   'use strict';
 
   const LOC_IDX = { 'zh-CN': 0, 'zh-TW': 1, en: 2, ja: 3, ko: 4, es: 5, fr: 6, de: 7, tr: 8 };
   const DLC_ID = 'periodic-keyboard-3d';
 
+  const DICT_KEYS = {
+    gTel: 'wsGrpTelemetry',
+    gComp: 'wsGrpModelInput',
+    gSide: 'wsGrpSidebar',
+    gAdv: 'wsAdvTitle',
+    telT: 'wsTelModule',
+    qT: 'wsTelQuota',
+    pickT: 'wsPickerMode',
+    o2d: 'wsPicker2d',
+    o3d: 'wsPicker3d',
+    dlcIn: 'wsDlcInstall',
+    dlcUn: 'wsDlcUninstall',
+    effT: 'wsEffortModule',
+    effMT: 'wsEffortMemory',
+    cmpT: 'wsComposerRestyle',
+    phT: 'wsPlaceholderStyle',
+    crtT: 'wsSmoothCaret',
+    sbT: 'wsSidebarRestyle',
+    sbcT: 'wsSidebarCompact',
+    snfT: 'wsSidebarNavFold',
+    prtT: 'wsProjectPartitions',
+    omnT: 'wsOmniModule',
+    lnkT: 'wsLinkTarget',
+    stdT: 'wsSidebarStudio',
+    scrT: 'wsScrollMotion',
+    ctxT: 'wsContextMenu',
+  };
+
+  // Full 9-locale inline table (zh-CN|zh-TW|en|ja|ko|es|fr|de|tr); zero Hanzi in non-CJK columns.
   const I18N = {
-    gTel: '遥测与状态栏|遙測與狀態列|Telemetry & Status Bar',
-    gComp: '模型选择器与输入框|模型選擇器與輸入框|Model Picker & Input Box',
-    gSide: '侧栏与阅读体验|側欄與閱讀體驗|Sidebar & Reading',
-    gAdv: '高级交互选项|進階互動選項|Advanced Options',
-    telT: '底部遥测 HUD|底部遙測 HUD|Telemetry & Context HUD',
-    telD: '显示生成速率、缓存与上下文占用|顯示生成速率、快取與上下文佔用|Show speed, cache & context usage',
-    qT: '底栏配额显示|底欄配額顯示|Footer Quota Display',
-    qD: '单槽紧凑或 5h+周双槽显示|精簡單槽或 5h+週雙槽顯示|Tightest window or 5h + Weekly side by side',
+    gTel: '遥测与状态栏|遙測與狀態列|Telemetry & Status Bar|テレメトリとステータスバー|텔레메트리 및 상태 표시줄|Telemetría y barra de estado|Télémétrie et barre d\'état|Telemetrie & Statusleiste|Telemetri ve Durum Çubuğu',
+    gComp: '模型选择器与输入框|模型選擇器與輸入框|Model Picker & Input Box|モデル選択と入力欄|모델 선택기 및 입력창|Selector de modelo y entrada|Sélecteur de modèle et saisie|Modellauswahl & Eingabefeld|Model Seçici ve Giriş Kutusu',
+    gSide: '侧栏与阅读体验|側欄與閱讀體驗|Sidebar & Reading|サイドバーと閲覧体験|사이드바 및 읽기 환경|Barra lateral y lectura|Barre latérale et lecture|Seitenleiste & Lesen|Kenar Çubuğu ve Okuma',
+    gAdv: '高级交互选项|進階互動選項|Advanced Options|詳細操作オプション|고급 상호작용 옵션|Opciones avanzadas|Options avancées|Erweiterte Optionen|Gelişmiş Seçenekler',
+    telT: '底部遥测 HUD|底部遙測 HUD|Telemetry & Context HUD|下部テレメトリ HUD|하단 텔레메트리 HUD|HUD de telemetría|HUD de télémétrie|Telemetrie-HUD|Alt Telemetri HUD',
+    telD: '显示生成速率、缓存与上下文占用|顯示生成速率、快取與上下文佔用|Show speed, cache & context usage|生成速度・キャッシュ・コンテキスト使用量を表示|생성 속도, 캐시 및 컨텍스트 사용량 표시|Muestra velocidad, caché y uso de contexto|Affiche vitesse, cache et contexte|Zeigt Tempo, Cache & Kontextverbrauch|Hız, önbellek ve bağlam kullanımını gösterir',
+    qT: '底栏配额显示|底欄配額顯示|Footer Quota Display|フッター配額表示|하단 할당량 표시|Visualización de cuota|Affichage du quota|Kontingentanzeige|Alt Çubuk Kota Gösterimi',
+    qD: '单槽紧凑或 5h+周双槽显示|精簡單槽或 5h+週雙槽顯示|Tightest window or 5h + Weekly side by side|単一コンパクトまたは 5時間+週間を並列表示|단일 컴팩트 또는 5시간+주간 병렬 표시|Ventana compacta o 5h + semanal juntas|Compact ou fenêtres 5h + hebdo côte à côte|Kompakt oder 5h + Woche nebeneinander|Kompakt veya 5s + Haftalık yan yana',
     oAuto: '自动|自動|Auto|自動|자동|Auto|Auto|Auto|Oto',
     oOn: '开启|開啟|On|オン|켜짐|Activado|Activé|Ein|Açık',
     oOff: '关闭|關閉|Disabled|オフ|꺼짐|Desactivado|Désactivé|Aus|Kapalı',
     oComp: '紧凑|精簡|Compact|コンパクト|간략|Compacto|Compact|Kompakt|Kompakt',
     oBoth: '双槽|雙槽|Both|両方|모두|Ambas|Les deux|Beide|İkisi',
-    pickT: '元素周期表选择器|元素週期表選擇器|Periodic Model Picker',
-    pickD: '2D 标准周期表或 3D 机械键盘 DLC|2D 標準週期表或 3D 機械鍵盤 DLC|2D Standard table or 3D Mechanical Keyboard DLC',
-    o2d: '2D 标准|2D 標準|2D Standard',
-    o3d: '3D 机械键盘 [DLC]|3D 機械鍵盤 [DLC]|3D Mechanical Keyboard [DLC]',
-    dlcNo: '3D 扩展包未安装|3D 擴充包未安裝|3D Keyboard DLC not installed',
-    dlcYes: '3D 扩展包已安装|3D 擴充包已安裝|3D Keyboard DLC installed',
-    dlcIn: '安装 3D DLC|安裝 3D DLC|Install 3D DLC',
-    dlcIning: '安装中…|安裝中…|Installing…',
-    dlcUn: '卸载 DLC|卸載 DLC|Uninstall DLC',
-    dlcUning: '卸载中…|卸載中…|Uninstalling…',
-    dlcInOk: '3D 扩展包已安装|3D 擴充包已安裝|3D Keyboard DLC installed',
-    dlcUnOk: '3D 扩展包已卸载|3D 擴充包已卸載|3D Keyboard DLC uninstalled',
-    dlcErr: '扩展包操作失败|擴充包操作失敗|DLC action failed',
-    effT: '推理等级滑块|推理等級滑桿|Effort Slider',
-    effD: '在模型菜单中调节推理等级|在模型選單中調節推理等級|Reasoning effort slider inside model menu',
-    effMT: '记住推理档位|記住推理檔位|Effort Memory',
-    effMD: '按模型恢复上次选过的推理档位|依模型恢復上次選過的推理档位|Restore last reasoning effort per model',
-    cmpT: '输入框紧凑排版|輸入框緊湊排版|Composer Restyle',
-    cmpD: '精简输入区与底部工具栏间距|精簡輸入區與底部工具列間距|Minimalist input box & clean footer spacing',
-    phT: '输入框提示语风格|輸入框提示語風格|Placeholder Style',
-    phD: '切换 Studio 极简或宿主原生提示|切換 Studio 極簡或宿主原生提示|Switch between Studio copy and host default',
-    oStu: 'Studio|Studio|Studio',
+    pickT: '元素周期表选择器|元素週期表選擇器|Periodic Model Picker|周期表モデルピッカー|주기율표 모델 선택기|Selector periódico de modelos|Sélecteur périodique|Periodischer Modellwähler|Periyodik Model Seçici',
+    pickD: '2D 标准周期表或 3D 机械键盘 DLC|2D 標準週期表或 3D 機械鍵盤 DLC|2D Standard table or 3D Mechanical Keyboard DLC|2D 標準周期表または 3D メカニカルキーボード DLC|2D 표준 주기율표 또는 3D 기계식 키보드 DLC|Tabla 2D estándar o DLC de teclado mecánico 3D|Tableau 2D standard ou DLC clavier mécanique 3D|2D-Standardtabelle oder 3D-Tastatur-DLC|2D Standart tablo veya 3D Mekanik Klavye DLC',
+    o2d: '2D 标准|2D 標準|2D Standard|2D 標準|2D 표준|2D Estándar|2D Standard|2D-Standard|2D Standart',
+    o3d: '3D 机械键盘 [DLC]|3D 機械鍵盤 [DLC]|3D Mechanical Keyboard [DLC]|3D キーボード [DLC]|3D 기계식 키보드 [DLC]|Teclado 3D [DLC]|Clavier 3D [DLC]|3D-Tastatur [DLC]|3D Klavye [DLC]',
+    dlcNo: '3D 扩展包未安装|3D 擴充包未安裝|3D Keyboard DLC not installed|3D キーボード DLC 未導入|3D 키보드 DLC 미설치|DLC de teclado 3D no instalado|DLC clavier 3D non installé|3D-Tastatur-DLC nicht installiert|3D Klavye DLC kurulu değil',
+    dlcYes: '3D 扩展包已安装|3D 擴充包已安裝|3D Keyboard DLC installed|3D キーボード DLC 導入済み|3D 키보드 DLC 설치됨|DLC de teclado 3D instalado|DLC clavier 3D installé|3D-Tastatur-DLC installiert|3D Klavye DLC kurulu',
+    dlcIn: '安装 3D DLC|安裝 3D DLC|Install 3D DLC|3D DLC を導入|3D DLC 설치|Instalar DLC 3D|Installer DLC 3D|3D-DLC installieren|3D DLC Yükle',
+    dlcIning: '安装中…|安裝中…|Installing…|導入中…|설치 중…|Instalando…|Installation…|Wird installiert…|Yükleniyor…',
+    dlcUn: '卸载 DLC|卸載 DLC|Uninstall DLC|DLC を削除|DLC 제거|Desinstalar DLC|Désinstaller DLC|DLC entfernen|DLC Kaldır',
+    dlcUning: '卸载中…|卸載中…|Uninstalling…|削除中…|제거 중…|Desinstalando…|Désinstallation…|Wird entfernt…|Kaldırılıyor…',
+    dlcInOk: '3D 扩展包已安装|3D 擴充包已安裝|3D Keyboard DLC installed|3D DLC を導入しました|3D DLC가 설치되었습니다|DLC de teclado 3D instalado|DLC clavier 3D installé|3D-Tastatur-DLC installiert|3D Klavye DLC yüklendi',
+    dlcUnOk: '3D 扩展包已卸载|3D 擴充包已卸載|3D Keyboard DLC uninstalled|3D DLC を削除しました|3D DLC가 제거되었습니다|DLC de teclado 3D desinstalado|DLC clavier 3D désinstallé|3D-Tastatur-DLC entfernt|3D Klavye DLC kaldırıldı',
+    dlcErr: '扩展包操作失败|擴充包操作失敗|DLC action failed|DLC 操作に失敗しました|DLC 작업에 실패했습니다|Error en la acción del DLC|Échec de l\'opération DLC|DLC-Aktion fehlgeschlagen|DLC işlemi başarısız',
+    effT: '推理等级滑块|推理等級滑桿|Effort Slider|推論深度スライダー|추론 강도 슬라이더|Control de esfuerzo|Curseur d\'effort|Denktiefe-Regler|Akıl Yürütme Kaydırıcısı',
+    effD: '在模型菜单中调节推理等级|在模型選單中調節推理等級|Reasoning effort slider inside model menu|モデルメニュー内で推論深度を調整|모델 메뉴에서 추론 강도 조절|Ajusta el esfuerzo de razonamiento en el menú|Règle l\'effort de raisonnement dans le menu|Regelt die Denktiefe im Modellmenü|Model menüsünde akıl yürütme düzeyini ayarlar',
+    effMT: '记住推理档位|記住推理檔位|Effort Memory|推論深度を記憶|추론 강도 기억|Recordar esfuerzo|Mémoriser l\'effort|Denktiefe merken|Düzeyi Hatırla',
+    effMD: '按模型恢复上次选过的推理档位|依模型恢復上次選過的推理檔位|Restore last reasoning effort per model|モデル毎に前回の推論深度を復元|모델별 마지막 추론 강도 복원|Restaura el último nivel por modelo|Restaure le dernier niveau par modèle|Stellt letzte Stufe je Modell wieder her|Her model için son düzeyi geri yükler',
+    cmpT: '输入框紧凑排版|輸入框緊湊排版|Composer Restyle|入力欄リスタイル|입력창 리스타일|Estilo compacto del editor|Style épuré de la saisie|Kompaktes Eingabefeld|Kompakt Giriş Kutusu',
+    cmpD: '精简输入区与底部工具栏间距|精簡輸入區與底部工具列間距|Minimalist input box & clean footer spacing|入力欄と下部バーの余白を最適化|입력창과 하단 도구 모음 간격 정돈|Espaciado limpio en entrada y pie|Espacement épuré de la zone de saisie|Schlankes Eingabefeld & Fußleiste|Sade giriş kutusu ve alt araç çubuğu aralığı',
+    phT: '输入框提示语风格|輸入框提示語風格|Placeholder Style|プレースホルダー様式|플레이스홀더 스타일|Estilo del marcador|Style d\'invite|Platzhalter-Stil|Yer Tutucu Stili',
+    phD: '切换 Studio 极简或宿主原生提示|切換 Studio 極簡或宿主原生提示|Switch between Studio copy and host default|Studio 簡潔表記とホスト既定を切替|Studio 미니멀 문구와 호스트 기본 전환|Alterna entre Studio y el texto nativo|Alterne entre Studio et le texte hôte|Wechselt zwischen Studio und Standard|Studio ve yerel metin arasında geçiş',
+    oStu: 'Studio|Studio|Studio|Studio|Studio|Studio|Studio|Studio|Studio',
     oHst: '原生|原生|Host|標準|호스트|Nativo|Natif|Standard|Yerleşik',
-    crtT: '平滑打字光标|平滑打字游標|Smooth Caret',
-    crtD: '启用输入框光标平滑位移过渡|啟用輸入框游標平滑位移過渡|Enable smooth gliding typing caret in composer',
-    sbT: '侧栏紧凑排版|側邊欄緊湊排版|Sidebar Restyle',
-    sbD: '应用紧凑行距与悬停高亮板|套用緊湊行距與懸停高亮板|Apply refined sidebar row height & hover plates',
-    sbcT: '紧凑侧栏间距|緊湊側邊欄間距|Compact Sidebar',
-    sbcD: '收紧行高至 24px 展示更多|收緊行高至 24px 顯示更多|Tighten sidebar row height from 28px to 24px',
-    snfT: '紧凑侧栏收纳|緊湊側欄收納|Compact Sidebar Nav',
-    snfD: '常驻新建会话并折叠次要导航|常駐新增對話並折疊次要導覽|Pin New Conversation and fold secondary nav',
-    prtT: '项目分区|專案分區|Project Partitions',
-    prtD: '在侧栏按自定义分区归类项目|在側欄依自訂分區歸類專案|Group projects into custom sidebar partitions',
-    omnT: '文件检视与右键菜单|檔案檢視與右鍵選單|File Viewer & Context Menu',
-    omnD: '链接处理、右键文件操作与预览|連結處理、右鍵檔案操作與預覽|Link handling, file actions & side-pane preview',
-    lnkT: '网页链接打开方式|網頁連結開啟方式|Web Link Target',
-    lnkD: '设置左键点击网页链接默认位置|設定左鍵點擊網頁連結預設位置|Default target when clicking web links',
+    crtT: '平滑打字光标|平滑打字游標|Smooth Caret|滑らかカーソル|부드러운 커서|Cursor fluido|Curseur fluide|Sanfter Cursor|Akıcı İmleç',
+    crtD: '启用输入框光标平滑位移过渡|啟用輸入框游標平滑位移過渡|Enable smooth gliding typing caret in composer|入力欄カーソルの滑らかな移動を有効化|입력창 커서의 부드러운 이동 전환 활성화|Activa el desplazamiento suave del cursor|Active la transition fluide du curseur|Aktiviert sanftes Gleiten des Cursors|Giriş kutusunda akıcı imleç geçişini açar',
+    sbT: '侧栏紧凑排版|側邊欄緊湊排版|Sidebar Restyle|サイドバー刷新|사이드바 스타일|Rediseño de barra lateral|Style de barre latérale|Seitenleisten-Stil|Kenar Çubuğu Stili',
+    sbD: '应用紧凑行距与悬停高亮板|套用緊湊行距與懸停高亮板|Apply refined sidebar row height & hover plates|洗練された行高とホバー装飾を適用|세련된 행 높이와 호버 강조 적용|Aplica altura refinada y resalte al pasar|Applique hauteur affinée et survol|Verfeinerte Zeilenhöhe & Hover-Platten|İnce satır yüksekliği ve vurgu uygular',
+    sbcT: '紧凑侧栏间距|緊湊側邊欄間距|Compact Sidebar|コンパクトサイドバー|컴팩트 사이드바|Barra lateral compacta|Barre latérale compacte|Kompakte Seitenleiste|Kompakt Kenar Çubuğu',
+    sbcD: '收紧行高至 24px 展示更多|收緊行高至 24px 顯示更多|Tighten sidebar row height from 28px to 24px|行高を 28px から 24px に詰めて多く表示|행 높이를 28px에서 24px로 줄여 더 표시|Reduce filas de 28px a 24px para ver más|Réduit la hauteur des lignes de 28px à 24px|Reduziert Zeilenhöhe von 28px auf 24px|Daha fazla öğe için satır yüksekliğini 24px yapar',
+    snfT: '紧凑侧栏收纳|緊湊側欄收納|Compact Sidebar Nav|ナビゲーション折り畳み|사이드바 탐색 접기|Contraer navegación|Replier la navigation|Navigation einklappen|Kenar Çubuğunu Katla',
+    snfD: '常驻新建会话并折叠次要导航|常駐新增對話並折疊次要導覽|Pin New Conversation and fold secondary nav|新規会話を固定し補助ナビを折り畳み|새 대화를 고정하고 보조 메뉴 접기|Fija Nueva conversación y oculta extras|Épingle Nouvelle conversation et replie le reste|Fixiert Neuen Chat und klappt Extras ein|Yeni sohbeti sabitler ve ikincil menüyü katlar',
+    prtT: '项目分区|專案分區|Project Partitions|プロジェクト分割|프로젝트 파티션|Particiones de proyecto|Partitions de projet|Projekt-Partitionen|Proje Bölümleri',
+    prtD: '在侧栏按自定义分区归类项目|在側欄依自訂分區歸類專案|Group projects into custom sidebar partitions|サイドバーでプロジェクトを任意グループ分け|사이드바에서 프로젝트를 사용자 그룹으로 분류|Agrupa proyectos en particiones personalizadas|Regroupe les projets par partitions|Gruppiert Projekte in eigene Bereiche|Projeleri özel kenar çubuğu gruplarına ayırır',
+    omnT: '文件检视与右键菜单|檔案檢視與右鍵選單|File Viewer & Context Menu|ファイル表示と右クリック|파일 뷰어 및 컨텍스트 메뉴|Visor y menú contextual|Visionneuse et menu contextuel|Dateiansicht & Kontextmenü|Dosya Görüntüleyici ve Menü',
+    omnD: '链接处理、右键文件操作与预览|連結處理、右鍵檔案操作與預覽|Link handling, file actions & side-pane preview|リンク制御・右クリック操作・横パネル表示|링크 처리, 파일 작업 및 측면 미리보기|Gestión de enlaces, archivos y vista lateral|Gestion des liens, fichiers et aperçu latéral|Link-Steuerung, Dateiaktionen & Vorschau|Bağlantı, dosya işlemleri ve yan önizleme',
+    lnkT: '网页链接打开方式|網頁連結開啟方式|Web Link Target|リンクを開く場所|웹 링크 열기 대상|Destino de enlaces web|Cible des liens web|Weblink-Ziel|Web Bağlantı Hedefi',
+    lnkD: '设置左键点击网页链接默认位置|設定左鍵點擊網頁連結預設位置|Default target when clicking web links|ウェブリンク左クリック時の既定動作|웹 링크 클릭 시 기본 열기 위치|Destino predeterminado al abrir enlaces|Cible par défaut des liens web|Standardziel beim Klicken auf Weblinks|Web bağlantılarına tıklayınca varsayılan hedef',
     oIn: '内置面板|內建面板|Side Pane|右パネル|사이드 패널|Panel lateral|Panneau latéral|Seitenpanel|Yan Panel',
     oEx: '浏览器|瀏覽器|External|外部|외부|Externo|Externe|Extern|Harici',
-    stdT: 'Chat 对话模式 (Beta)|Chat 對話模式 (Beta)|Chat Mode (Beta)',
-    stdD: '在侧栏顶部显示 Code / Chat 切换|在側欄頂部顯示 Code / Chat 切換|Experimental Code / Chat sidebar switcher',
-    scrT: '回到底部滚落动效|回到底部滾落動效|Scroll-to-Bottom Motion',
-    scrD: '点击回到底部时惯性滑落或瞬移|點擊回到底部時慣性滑落或瞬移|Inertial glide on Scroll-to-Bottom or instant jump',
+    stdT: 'Chat 对话模式 (Beta)|Chat 對話模式 (Beta)|Chat Mode (Beta)|Chat モード (Beta)|Chat 모드 (Beta)|Modo Chat (Beta)|Mode Chat (Bêta)|Chat-Modus (Beta)|Sohbet Modu (Beta)',
+    stdD: '在侧栏顶部显示 Code / Chat 切换|在側欄頂部顯示 Code / Chat 切換|Experimental Code / Chat sidebar switcher|サイドバー上部に Code / Chat 切替を表示|사이드바 상단에 Code / Chat 전환 표시|Selector experimental Code / Chat arriba|Sélecteur expérimental Code / Chat en haut|Experimenteller Code-/Chat-Umschalter|Üst kenar çubuğunda deneysel Code / Chat seçici',
+    scrT: '回到底部滚落动效|回到底部滾落動效|Scroll-to-Bottom Motion|最下部スクロール挙動|하단 스크롤 모션|Movimiento al final|Défilement vers le bas|Scroll-zum-Ende-Bewegung|Alta Kaydırma Hareketi',
+    scrD: '点击回到底部时惯性滑落或瞬移|點擊回到底部時慣性滑落或瞬移|Inertial glide on Scroll-to-Bottom or instant jump|最下部ボタン押下時の慣性移動または即時移動|하단 이동 버튼 클릭 시 관성 스크롤 또는 즉시 이동|Deslizamiento inercial o salto instantáneo|Glissement inertiel ou saut instantané|Sanftes Gleiten oder sofortiger Sprung|Eylemsiz kayma veya anlık atlama',
     oSm: '高速惯性|高速慣性|Fast Glide|高速慣性|고속 관성|Inercial|Glisse|Gleiten|Kayma',
     oInst: '原生瞬移|原生瞬移|Instant|瞬間移動|즉시 이동|Instantáneo|Instantané|Sofort|Anlık',
-    ctxT: '会话右键菜单 (/btw)|會話右鍵選單 (/btw)|Quick Context Menu (/btw)',
-    ctxD: '会话内右键直触 /btw 或 /compact|會話內右鍵直觸 /btw 或 /compact|Right-click in chat to launch /btw or /compact',
-    gMas: '桌面像素宠物阵容|桌面像素寵物陣容|Mascot Squad',
-    gMasD: '选择输入框上方的像素宠物预设|選擇輸入框上方的像素寵物預設|Choose interactive pixel mascot preset above composer',
-    mCrab: '经典双宠|經典雙寵|Classic Dual|定番ペア|클래식 듀얼|Dúo clásico|Duo classique|Klassisches Duo|Klasik İkili',
-    mCrabS: 'Claude 蟹 + Gemini 猫|Claude 蟹 + Gemini 貓|Crab + Cat',
-    mMini: '双宠 + 三迷你蟹|雙寵 + 三迷你蟹|Dual + Minis|ペア + ミニ蟹|듀얼 + 미니 크랩|Dúo + Minis|Duo + Minis|Duo + Minis|İkili + Miniler',
-    mMiniS: '经典双宠外加迷你护卫蟹|經典雙寵外加迷你護衛蟹|Classic dual with 3 mini crabs',
-    mQuad: '四宠全员|四寵全員|Quad Squad|4匹全員|4마리 합동|Cuarteto|Quatuor|Quartett|Dörtlü Kadro',
-    mQuadS: '蟹 · 猫 · 白龙 · 蓝鲸|蟹 · 貓 · 白龍 · 藍鯨|Crab · Cat · Dragon · Whale',
-    mQMin: '四宠 + 三迷你蟹|四寵 + 三迷你蟹|Quad + Minis|4匹 + ミニ蟹|4마리 + 미니 크랩|Cuarteto + Minis|Quatuor + Minis|Quartett + Minis|Dörtlü + Miniler',
-    mQMinS: '全员满编与迷你护卫蟹|全員滿編與迷你護衛蟹|All four mascots + 3 mini crabs',
-    mOff: '全员休息|全員休息|All Resting (Off)|全員お休み|전원 휴식|Desactivado|Désactivé|Aus (Ruhend)|Kapalı',
-    mOffS: '隐藏桌面宠物并保留标签页|隱藏桌面寵物並保留分頁|Hide mascots while keeping this dock tab',
-    rLbl: '自定义阵容|自訂陣容|Custom Roster',
-    rHint: '点击上方预设卡可切回预设模式|點擊上方預設卡可切回預設模式|Click any preset card above to switch back',
-    spC: 'Claude 蟹|Claude 蟹|Crab', spK: 'Gemini 猫|Gemini 貓|Cat', spD: 'GPT 白龙|GPT 白龍|Dragon', spW: 'DeepSeek 蓝鲸|DeepSeek 藍鯨|Whale', spM: '+3 迷你蟹|+3 迷你蟹|+3 Minis',
-    mNote: '不用桌宠时可停用并隐藏本页签|不用桌寵時可停用並隱藏此分頁|Not using pixel mascots? Disable module & hide this tab.',
-    mDis: '停用桌宠并隐藏标签页|停用桌寵並隱藏分頁|Disable Mascot & Hide Tab',
-    mModT: '停用并隐藏桌面宠物？|停用並隱藏桌面寵物？|Disable Mascot & Hide Tab?',
-    mModD: '系统将先保存配置快照，再关闭宠物并隐藏本标签页|系統將先儲存設定快照，再關閉寵物並隱藏本分頁|Saves a config snapshot before disabling mascots and hiding this tab.',
-    mChk: '同时重置桌面宠物互动记录与本地缓存|同時重設桌面寵物互動紀錄與本機快取|Also reset mascot interaction history & local cache',
-    cancel: '取消|取消|Cancel|キャンセル|취소|Cancelar|Annuler|Abbrechen|İptal',
-    mDisOk: '已停用桌面宠物并隐藏标签页|已停用桌面寵物並隱藏分頁|Mascot disabled & tab hidden',
-    err: '操作失败|操作失敗|Action failed',
+    ctxT: '会话右键菜单 (/btw)|會話右鍵選單 (/btw)|Quick Context Menu (/btw)|クイック右クリック (/btw)|빠른 우클릭 메뉴 (/btw)|Menú rápido (/btw)|Menu rapide (/btw)|Schnellmenü (/btw)|Hızlı Bağlam Menüsü (/btw)',
+    ctxD: '会话内右键直触 /btw 或 /compact|會話內右鍵直觸 /btw 或 /compact|Right-click in chat to launch /btw or /compact|チャット内右クリックで /btw・/compact 実行|채팅 우클릭으로 /btw 또는 /compact 실행|Clic derecho en el chat para /btw o /compact|Clic droit pour lancer /btw ou /compact|Rechtsklick im Chat für /btw oder /compact|Sohbette sağ tıkla /btw veya /compact başlat',
+    err: '操作失败|操作失敗|Action failed|操作に失敗しました|작업 실패|Error de operación|Échec de l\'action|Aktion fehlgeschlagen|İşlem başarısız',
   };
 
   const WS_META = [
@@ -135,11 +140,15 @@
 
   function tr(ctx, key) {
     if (typeof ctx?.t === 'function') {
+      const dictKey = DICT_KEYS[key];
+      if (dictKey) {
+        try { const d = ctx.t(dictKey); if (typeof d === 'string' && d.trim() && d !== dictKey) return d; } catch {}
+      }
       try { const r = ctx.t(key); if (typeof r === 'string' && r.trim() && r !== key) return r; } catch {}
     }
     const cfg = getCfg(ctx), st = ctx?.state || {}, raw = I18N[key];
     if (!raw) return key;
-    const p = raw.split('|'), i = LOC_IDX[normLang(st.lang || st.locale || cfg.language || cfg.lang)] ?? 2;
+    const p = raw.split('|'), i = LOC_IDX[normLang(ctx?.lang || st.lang || st.locale || cfg.language || cfg.lang)] ?? 2;
     return p[i] !== undefined ? p[i] : (p[2] ?? p[0]);
   }
 
@@ -347,104 +356,6 @@
     container.appendChild(root);
   }
 
-  function makeGeoBadge(ctx, id) {
-    const b = mk(ctx, 'div', `prism-mascot-badge prism-mascot-badge-${id}`, null, { 'aria-hidden': 'true' });
-    if (b.style) Object.assign(b.style, { display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '5px 8px', borderRadius: '8px' });
-    const cols = id === 'off' ? ['#64748b'] : (id === 'quad' || id === 'quad-minis') ? ['#d97757', '#947fd6', '#d7dfef', '#4e6fff'] : ['#d97757', '#947fd6'];
-    for (const hex of cols) {
-      const p = mk(ctx, 'span', 'prism-geo-pip');
-      if (p.style) Object.assign(p.style, { display: 'inline-block', width: id === 'off' ? '12px' : '9px', height: id === 'off' ? '4px' : '9px', borderRadius: id === 'off' ? '999px' : '2px', background: hex });
-      b.appendChild(p);
-    }
-    if (id === 'minis' || id === 'quad-minis') {
-      for (let i = 0; i < 3; i++) {
-        const m = mk(ctx, 'span', 'prism-geo-mini');
-        if (m.style) Object.assign(m.style, { display: 'inline-block', width: '5px', height: '5px', borderRadius: '999px', background: '#fb923c' });
-        b.appendChild(m);
-      }
-    }
-    return b;
-  }
-
-  function parseRoster(raw) {
-    const m = typeof raw === 'string' && raw.startsWith('r:') ? /^r:(?:([ckdw][0-4](?:,[ckdw][0-4])*)?(\+m)?)$/.exec(raw) : null;
-    if (!m) return null;
-    const map = { c: ['spC', '#d97757'], k: ['spK', '#947fd6'], d: ['spD', '#d7dfef'], w: ['spW', '#4e6fff'] }, tokens = [];
-    if (m[1]) for (const p of m[1].split(',')) if (Number(p.slice(1)) > 0 && map[p[0]]) tokens.push({ k: map[p[0]][0], c: map[p[0]][1] });
-    return { raw, tokens, minis: Boolean(m[2]) };
-  }
-
-  function renderMascot(container, ctx) {
-    if (!container) return;
-    clear(container);
-    const cfg = getCfg(ctx), rawM = cfg.mascot === 'dual' ? 'crab' : (typeof cfg.mascot === 'string' && cfg.mascot ? cfg.mascot : 'crab');
-    const roster = parseRoster(rawM), root = mk(ctx, 'div', 'prism-tab-body', null, { 'data-prism-tab': 'mascot' });
-
-    const gSquad = mk(ctx, 'section', 'prism-card', null, { 'data-prism-group': 'mascot-squad' });
-    const hdr = mk(ctx, 'div', 'prism-row-title-line');
-    hdr.appendChild(mk(ctx, 'h3', 'prism-card-title', tr(ctx, 'gMas')));
-    try { const d = ctx?.renderResetDot?.('mascot'); if (d?.nodeType === 1) hdr.appendChild(d); } catch {}
-    gSquad.appendChild(hdr); gSquad.appendChild(mk(ctx, 'div', 'prism-row-desc', tr(ctx, 'gMasD')));
-
-    const rosterBox = mk(ctx, 'div', 'prism-roster-badge', null, { 'data-prism-custom-roster': roster ? rawM : '' });
-    if (roster) {
-      rosterBox.appendChild(mk(ctx, 'span', 'prism-roster-code', `${tr(ctx, 'rLbl')}: ${rawM}`));
-      const chips = mk(ctx, 'div', 'prism-roster-chips');
-      for (const tk of roster.tokens) {
-        const ch = mk(ctx, 'span', 'prism-roster-chip', tr(ctx, tk.k));
-        if (ch.style) ch.style.borderColor = tk.c;
-        chips.appendChild(ch);
-      }
-      if (roster.minis) chips.appendChild(mk(ctx, 'span', 'prism-roster-chip', tr(ctx, 'spM')));
-      rosterBox.appendChild(chips); rosterBox.appendChild(mk(ctx, 'div', 'prism-row-desc', tr(ctx, 'rHint')));
-      gSquad.appendChild(rosterBox);
-    }
-
-    const presets = [['crab', 'mCrab', 'mCrabS'], ['minis', 'mMini', 'mMiniS'], ['quad', 'mQuad', 'mQuadS'], ['quad-minis', 'mQMin', 'mQMinS'], ['off', 'mOff', 'mOffS']];
-    const grid = mk(ctx, 'div', 'mascot-grid', null, { role: 'radiogroup', 'aria-label': tr(ctx, 'gMas') }), cards = [];
-    const sync = (id) => {
-      for (const c of cards) {
-        const act = c.getAttribute('data-mascot-preset') === id;
-        c.setAttribute('aria-checked', act ? 'true' : 'false');
-        if (act) c.setAttribute('data-active', '1'); else c.removeAttribute('data-active');
-      }
-    };
-    for (const [id, tk, sk] of presets) {
-      const card = mk(ctx, 'button', 'prism-mascot-card', null, { type: 'button', role: 'radio', 'data-mascot-preset': id });
-      card.appendChild(makeGeoBadge(ctx, id)); card.appendChild(mk(ctx, 'span', 'prism-mascot-title', tr(ctx, tk))); card.appendChild(mk(ctx, 'span', 'prism-mascot-sub', tr(ctx, sk)));
-      card.addEventListener('click', (ev) => { ev?.stopPropagation?.(); sync(id); setHide(rosterBox, true); doPatch(ctx, { mascot: id }); });
-      cards.push(card); grid.appendChild(card);
-    }
-    sync(roster ? '' : rawM);
-    gSquad.appendChild(grid); root.appendChild(gSquad);
-
-    const footer = mk(ctx, 'footer', 'prism-quiet-strip', null, { 'data-prism-group': 'mascot-footer' });
-    footer.appendChild(mk(ctx, 'p', 'prism-quiet-note', tr(ctx, 'mNote')));
-    const disBtn = mk(ctx, 'button', 'prism-btn-danger-ghost', tr(ctx, 'mDis'), { type: 'button', 'data-prism-action': 'disable-mascot' });
-    disBtn.addEventListener('click', (ev) => {
-      ev?.stopPropagation?.();
-      if (typeof ctx?.openModal !== 'function') return;
-      const body = mk(ctx, 'div', 'dock-modal-body prism-modal-body');
-      body.appendChild(mk(ctx, 'p', 'prism-modal-desc', tr(ctx, 'mModD')));
-      const chkLbl = mk(ctx, 'label', 'prism-modal-check'), chk = mk(ctx, 'input', 'prism-modal-checkbox', null, { type: 'checkbox' });
-      chkLbl.appendChild(chk); chkLbl.appendChild(mk(ctx, 'span', null, tr(ctx, 'mChk'))); body.appendChild(chkLbl);
-      ctx.openModal({
-        title: tr(ctx, 'mModT'), content: body, confirmText: tr(ctx, 'mDis'), cancelText: tr(ctx, 'cancel'), danger: true,
-        onConfirm: async () => {
-          if (typeof ctx.callDock !== 'function') return;
-          try {
-            const res = await ctx.callDock('module-disable', { moduleId: 'mascot', clearCache: Boolean(chk.checked) });
-            if (res?.ok) { ctx.toast?.(tr(ctx, 'mDisOk'), 'info'); await ctx.refresh?.(res.config ? { config: res.config } : undefined); }
-            else ctx.toast?.(res?.error || tr(ctx, 'err'), 'error');
-          } catch (e) { ctx.toast?.(e?.message || tr(ctx, 'err'), 'error'); }
-        },
-      });
-    });
-    footer.appendChild(disBtn); root.appendChild(footer);
-    renderSlots(root, ctx, 'mascot');
-    container.appendChild(root);
-  }
-
   function getWorkspaceSearchItems(ctx) {
     const cfg = getCfg(ctx);
     const offMap = {
@@ -460,26 +371,5 @@
     }));
   }
 
-  function getMascotSearchItems(ctx) {
-    return [
-      ['crab', 'mCrab', 'mCrabS', ['crab', 'cat', 'dual']],
-      ['minis', 'mMini', 'mMiniS', ['minis', 'mini crabs']],
-      ['quad', 'mQuad', 'mQuadS', ['quad', 'dragon', 'whale']],
-      ['quad-minis', 'mQMin', 'mQMinS', ['quad-minis', 'full squad']],
-      ['off', 'mOff', 'mOffS', ['off', 'resting', 'disable']],
-    ].map(([id, tk, sk, kw]) => ({
-      id: `mascot:${id}`, tab: 'mascot', key: 'mascot', value: id, group: 'mascot-squad', section: 'mascot-squad',
-      title: tr(ctx, tk), label: tr(ctx, tk), description: tr(ctx, sk),
-      folded: false, disabled: false, selector: `[data-mascot-preset="${id}"]`, keywords: [...kw, 'mascot', id],
-    })).concat([{
-      id: 'mascot:disable-tab', tab: 'mascot', key: 'hiddenDockTabs', group: 'mascot-footer', section: 'mascot-footer',
-      title: tr(ctx, 'mDis'), label: tr(ctx, 'mDis'), description: tr(ctx, 'mNote'),
-      folded: false, disabled: false, selector: '[data-prism-action="disable-mascot"]', keywords: ['disable', 'hide tab', 'clear cache', 'mascot'],
-    }]);
-  }
-
-  return {
-    workspace: { render: renderWorkspace, getSearchItems: getWorkspaceSearchItems },
-    mascot: { render: renderMascot, getSearchItems: getMascotSearchItems },
-  };
+  return { render: renderWorkspace, getSearchItems: getWorkspaceSearchItems };
 });

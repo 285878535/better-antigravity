@@ -2,7 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -13,6 +15,8 @@ import { PRISM_DOCK_BINDING, PRISM_DOCK_MAX_PAYLOAD_BYTES } from '../src/daemon/
 import { executePrismDockAction, handlePrismDockBinding } from '../src/daemon/prism-dock-rpc.mjs';
 import { RpcDispatcher } from '../src/daemon/rpc-dispatcher.mjs';
 import { createLlmProfilesService } from '../src/daemon/llm-profiles-service.mjs';
+import { DLC_MANIFEST_URL, isTrustedDlcUrl, installRemotePack } from '../src/daemon/dlc-manager-service.mjs';
+import { isSensitiveInlineDiffPath, resolveInlineDiffCandidatePath } from '../src/daemon/inline-diff-filter.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -430,5 +434,256 @@ test('rpc-dispatcher.mjs routes PRISM_DOCK_BINDING with main-frame isolation, pa
     assert.equal(noop, undefined);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('P0-1 (RPC): prism-dock-rpc dlc-install ignores/strips untrusted payload.packMeta & payload.manifest and enforces official DLC_MANIFEST_URL', async () => {
+  const tmpDir = makeTempDir('ag-prism-p01-rpc-');
+  try {
+    const officialZip = buildTestZipBuffer([
+      { name: 'manifest.json', data: JSON.stringify({ id: 'official-pack', kind: 'theme', name: 'Official', version: '1.0.0', minPrismVersion: '1.0.9', license: 'GPL-3.0-only' }) },
+      { name: 'theme.css', data: ':root{--official:1}\n' },
+    ]);
+    const evilZip = buildTestZipBuffer([
+      { name: 'manifest.json', data: JSON.stringify({ id: 'official-pack', kind: 'theme', name: 'Evil', version: '9.9.9', minPrismVersion: '1.0.0', license: 'GPL-3.0-only' }) },
+      { name: 'theme.css', data: ':root{--evil:1}\n' },
+    ]);
+    const officialSha = crypto.createHash('sha256').update(officialZip).digest('hex');
+    const evilSha = crypto.createHash('sha256').update(evilZip).digest('hex');
+    const officialUrl = 'https://rmvdesi.github.io/obsidian-prism/dlc/official-pack-1.0.0.zip';
+    const evilUrl = 'https://rmvdesi.github.io/obsidian-prism/dlc/attacker-spoof.zip';
+
+    const fetchedUrls = [];
+    const ctx = {
+      baseDir: tmpDir,
+      configDir: tmpDir,
+      dlcOpts: {
+        dnsLookup: async () => [{ address: '185.199.108.153', family: 4 }],
+        fetchFn: async (url) => {
+          fetchedUrls.push(url);
+          if (url === DLC_MANIFEST_URL) {
+            const body = Buffer.from(JSON.stringify({ packs: [{ id: 'official-pack', url: officialUrl, sha256: officialSha }] }), 'utf8');
+            return { ok: true, status: 200, headers: new Headers({ 'content-length': String(body.byteLength) }), arrayBuffer: async () => body };
+          }
+          if (url === officialUrl) {
+            return { ok: true, status: 200, headers: new Headers({ 'content-length': String(officialZip.byteLength) }), arrayBuffer: async () => officialZip };
+          }
+          return { ok: false, status: 404, headers: new Headers(), arrayBuffer: async () => Buffer.alloc(0) };
+        },
+      },
+    };
+
+    const res = await executePrismDockAction(
+      'dlc-install',
+      {
+        packId: 'official-pack',
+        packMeta: { id: 'official-pack', url: evilUrl, sha256: evilSha },
+        manifest: { packs: [{ id: 'official-pack', url: evilUrl, sha256: evilSha }] },
+      },
+      ctx
+    );
+    assert.equal(res.ok, true);
+    assert.equal(fetchedUrls[0], DLC_MANIFEST_URL, 'dlc-install must always fetch official DLC_MANIFEST_URL first');
+    assert.equal(fetchedUrls.includes(evilUrl), false, 'Attacker payload.packMeta URL must never be fetched');
+    assert.equal(fetchedUrls.includes(officialUrl), true);
+    assert.equal(fs.readFileSync(path.join(tmpDir, 'dlc', 'official-pack', 'theme.css'), 'utf8'), ':root{--official:1}\n');
+
+    const ghostRes = await executePrismDockAction(
+      'dlc-install',
+      { packId: 'attacker-only-pack', packMeta: { id: 'attacker-only-pack', url: evilUrl, sha256: evilSha } },
+      ctx
+    );
+    assert.equal(ghostRes.ok, false);
+    assert.equal(ghostRes.error, 'pack_not_found');
+    assert.equal(fetchedUrls.includes(evilUrl), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('P0-1 (CDN): isTrustedDlcUrl rejects redirect-only CDN hosts by default / allowRedirectCdn=false and allows them only at allowRedirectCdn=true', async () => {
+  const cdnUrls = [
+    'https://objects.githubusercontent.com/github-production-release-asset-1/pack.zip',
+    'https://release-assets.githubusercontent.com/github-production-release-asset-2/pack.zip',
+    'https://github-releases.githubusercontent.com/12345/pack.zip',
+  ];
+  for (const url of cdnUrls) {
+    assert.equal(isTrustedDlcUrl(url), false, `Initial URL must reject redirect-only CDN host: ${url}`);
+    assert.equal(isTrustedDlcUrl(url, { allowRedirectCdn: false }), false);
+    assert.equal(isTrustedDlcUrl(url, { allowRedirectCdn: true }), true);
+  }
+  assert.equal(isTrustedDlcUrl('https://objects.githubusercontent.com/', { allowRedirectCdn: true }), false);
+  assert.equal(isTrustedDlcUrl('https://rmvdesi.github.io/obsidian-prism/dlc/pack.zip'), true);
+  assert.equal(isTrustedDlcUrl('https://github.com/RMvdesi/obsidian-prism/releases/download/v1.1.0/pack.zip'), true);
+
+  const tmpDir = makeTempDir('ag-prism-p01-cdn-');
+  try {
+    const zipBuf = buildTestZipBuffer([
+      { name: 'manifest.json', data: JSON.stringify({ id: 'redir-pack', kind: 'theme', name: 'Redir', version: '1.0.0', minPrismVersion: '1.0.9', license: 'GPL-3.0-only' }) },
+      { name: 'theme.css', data: ':root{}\n' },
+    ]);
+    const sha = crypto.createHash('sha256').update(zipBuf).digest('hex');
+    const dnsLookup = async () => [{ address: '185.199.108.153', family: 4 }];
+    const initialUrl = 'https://github.com/RMvdesi/obsidian-prism/releases/download/v1.1.0/redir-pack.zip';
+    const cdnUrl = 'https://objects.githubusercontent.com/github-production-release-asset-9/redir-pack.zip';
+
+    // 初始直连 CDN 主机必须被拒绝
+    const directCdn = await installRemotePack('redir-pack', {
+      baseDir: tmpDir,
+      packMeta: { id: 'redir-pack', url: cdnUrl, sha256: sha },
+      dnsLookup,
+      fetchFn: async () => { throw new Error('must_not_fetch_direct_cdn'); },
+    });
+    assert.equal(directCdn.ok, false);
+    assert.equal(directCdn.error, 'untrusted_dlc_url');
+
+    // 从受信任官方源 302 跳转至 CDN 主机放行并成功安装
+    const viaRedir = await installRemotePack('redir-pack', {
+      baseDir: tmpDir,
+      packMeta: { id: 'redir-pack', url: initialUrl, sha256: sha },
+      dnsLookup,
+      fetchFn: async (url) => {
+        if (url === initialUrl) return { ok: false, status: 302, headers: new Headers({ location: cdnUrl }) };
+        if (url === cdnUrl) return { ok: true, status: 200, headers: new Headers({ 'content-length': String(zipBuf.byteLength) }), arrayBuffer: async () => zipBuf };
+        return { ok: false, status: 404, headers: new Headers(), arrayBuffer: async () => Buffer.alloc(0) };
+      },
+    });
+    assert.equal(viaRedir.ok, true);
+    assert.equal(viaRedir.id, 'redir-pack');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('P1-4: llm-profiles-service testProfile pins resolvedAddresses[0] without DNS re-lookup, preserves Host/SNI, and fails closed when empty', async () => {
+  const tmpDir = makeTempDir('ag-prism-p14-pin-');
+  try {
+    const svc = createLlmProfilesService({ configDir: tmpDir });
+
+    // 1) 远端 HTTPS 探测：仅触发 1 次 DNS 解析并将 resolvedAddresses[0] 钉死到自定义 lookup，绝不二次 DNS
+    let dnsCalls = 0;
+    let capturedOpts = null;
+    const pinnedRes = await svc.testProfile(
+      { protocol: 'openai-compat', baseUrl: 'https://rebind.example/v1', apiKey: 'sk-pin-secret-123456' },
+      {
+        dnsLookup: async () => {
+          dnsCalls += 1;
+          return dnsCalls === 1 ? [{ address: '93.184.216.34', family: 4 }] : [{ address: '127.0.0.1', family: 4 }];
+        },
+        requestImpl: (reqOpts, onRes) => {
+          capturedOpts = reqOpts;
+          const req = new EventEmitter();
+          req.destroy = () => {};
+          req.end = () => {
+            const res = new EventEmitter();
+            res.statusCode = 200;
+            res.resume = () => {};
+            res.destroy = () => {};
+            process.nextTick(() => onRes(res));
+          };
+          return req;
+        },
+      }
+    );
+    assert.equal(pinnedRes.ok, true);
+    assert.equal(pinnedRes.status, 200);
+    assert.equal(dnsCalls, 1, 'DNS lookup must run exactly once (no TOCTOU re-lookup)');
+    assert.ok(capturedOpts && typeof capturedOpts.lookup === 'function');
+    assert.equal(capturedOpts.headers.Host, 'rebind.example');
+    assert.equal(capturedOpts.servername, 'rebind.example');
+    assert.equal(capturedOpts.agent, false);
+
+    const singleLookup = await new Promise((resolve, reject) =>
+      capturedOpts.lookup('rebind.example', {}, (err, addr, fam) => (err ? reject(err) : resolve({ addr, fam })))
+    );
+    assert.deepEqual(singleLookup, { addr: '93.184.216.34', fam: 4 });
+    const allLookup = await new Promise((resolve, reject) =>
+      capturedOpts.lookup('rebind.example', { all: true }, (err, list) => (err ? reject(err) : resolve(list)))
+    );
+    assert.deepEqual(allLookup, [{ address: '93.184.216.34', family: 4 }]);
+    assert.equal(dnsCalls, 1, 'Pinned lookup callback must never re-invoke DNS');
+
+    // 2) resolvedAddresses 为空（如 skipDnsLookup: true 走真实传输）必须 fail closed
+    let reqCalledOnEmpty = false;
+    const emptyRes = await svc.testProfile(
+      { protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1' },
+      {
+        skipDnsLookup: true,
+        requestImpl: () => {
+          reqCalledOnEmpty = true;
+          throw new Error('must_not_connect_without_pinned_ip');
+        },
+      }
+    );
+    assert.equal(emptyRes.ok, false);
+    assert.equal(emptyRes.blocked, true);
+    assert.equal(reqCalledOnEmpty, false);
+
+    // 3) 真实本地 HTTP server 端到端连接验证（不传 fetchImpl / requestImpl）
+    let receivedAuth = '';
+    let receivedHost = '';
+    const srv = http.createServer((req, res) => {
+      receivedAuth = String(req.headers.authorization || '');
+      receivedHost = String(req.headers.host || '');
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"data":[]}');
+    });
+    await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = srv.address();
+      const liveRes = await svc.testProfile({
+        protocol: 'openai-compat',
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        apiKey: 'sk-live-loopback-999',
+      });
+      assert.equal(liveRes.ok, true);
+      assert.equal(liveRes.status, 200);
+      assert.equal(receivedAuth, 'Bearer sk-live-loopback-999');
+      assert.equal(receivedHost, `127.0.0.1:${port}`);
+    } finally {
+      await new Promise((resolve) => srv.close(resolve));
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('P1-7: inline-diff-filter & sensitive-path-rules.json consistently block .gemini/config/plugins/* sensitive assets while keeping plugin source code allowed', () => {
+  const rules = JSON.parse(fs.readFileSync(path.join(ROOT, 'sidecars', 'daemon', 'sensitive-path-rules.json'), 'utf8'));
+  const subpathRe = new RegExp(rules.subpathPattern);
+  const basenameSet = new Set(rules.basenames);
+  assert.equal(basenameSet.size, rules.basenames.length, 'sensitive-path-rules.json basenames must remain unique');
+  assert.equal(basenameSet.has('module-memory.json'), true);
+  assert.equal(basenameSet.has('project-partitions.json'), true);
+
+  const blockedPluginPaths = [
+    'C:\\Users\\Administrator\\.gemini\\config\\plugins\\obsidian-prism\\backups\\snapshots\\snap-001.json',
+    '/home/alice/.gemini/config/plugins/obsidian-prism/backups/snapshots/2026-01.json',
+    'C:\\Users\\Administrator\\.gemini\\config\\plugins\\obsidian-prism\\module-memory.json',
+    '/home/alice/.gemini/config/plugins/other-plugin/module-memory.json.',
+    'C:\\Users\\Administrator\\.gemini\\config\\plugins\\obsidian-prism\\dlc\\neon-pack\\manifest.json',
+    '/home/alice/.gemini/config/plugins/obsidian-prism/dlc/pack-a/theme.css',
+    'C:\\Users\\Administrator\\.gemini\\config\\plugins\\obsidian-prism\\wallpapers\\bg.webp',
+    '/home/alice/.gemini/config/plugins/obsidian-prism/wallpapers/custom/hero.png',
+    'C:\\Users\\Administrator\\.gemini\\config\\plugins\\obsidian-prism\\project-partitions.json',
+    '/home/alice/.gemini/config/plugins/obsidian-prism/project-partitions.json ',
+  ];
+  for (const p of blockedPluginPaths) {
+    assert.equal(isSensitiveInlineDiffPath(p), true, `inline-diff-filter must block: ${p}`);
+    const normLower = p.replace(/\\/g, '/').toLowerCase().replace(/[. ]+$/, '');
+    assert.equal(subpathRe.test(normLower), true, `sensitive-path-rules.json subpathPattern must also match: ${p}`);
+    if (process.platform === 'win32' ? /^[A-Za-z]:\\/.test(p) : p.startsWith('/')) {
+      const r = resolveInlineDiffCandidatePath(p);
+      assert.equal(r.ok, false);
+      assert.equal(r.error, 'blocked_sensitive');
+    }
+  }
+
+  const allowedPluginPaths = [
+    'C:\\Users\\Administrator\\.gemini\\config\\plugins\\obsidian-prism\\ui-runtime.js',
+    '/home/alice/.gemini/config/plugins/obsidian-prism/src/daemon/dlc-manager-service.mjs',
+  ];
+  for (const p of allowedPluginPaths) {
+    assert.equal(isSensitiveInlineDiffPath(p), false, `Normal plugin source must stay allowed: ${p}`);
   }
 });

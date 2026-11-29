@@ -46,6 +46,7 @@ export class SessionRegistry {
   constructor(deps = {}) {
     this._deps = deps;
     this.sessions = new Map();
+    this._attachingTargets = new Map();
     this.ignoredTargets = new Map();
     this.browserSession = null;
     this.browserPort = null;
@@ -238,8 +239,22 @@ export class SessionRegistry {
   async attachTarget(target) {
     const wsUrl = target.webSocketDebuggerUrl;
     if (this.isTargetIgnored(target)) return null;
+    const inFlight = this._attachingTargets.get(wsUrl);
+    if (inFlight) return inFlight;
     if (this.sessions.has(wsUrl)) return this.sessions.get(wsUrl);
 
+    const task = this._attachTargetInner(target, wsUrl);
+    this._attachingTargets.set(wsUrl, task);
+    try {
+      return await task;
+    } finally {
+      if (this._attachingTargets.get(wsUrl) === task) {
+        this._attachingTargets.delete(wsUrl);
+      }
+    }
+  }
+
+  async _attachTargetInner(target, wsUrl) {
     const cdp = this._deps.getCdp();
     const session = await cdp.CdpSession.connect(wsUrl, 3500);
     const entry = ensureEntryFsm(
@@ -312,6 +327,7 @@ export class SessionRegistry {
         entry.wallpaperHudMounted = false;
         entry.suggesterSkipped = false;
         entry.projectPartitionsSkipped = false;
+        entry.prismDockSkipped = false;
         resetEntryForNewDocument(entry);
       };
 

@@ -84,12 +84,20 @@
         title: opts.title || '', body: opts.body, content: opts.body,
         confirmText: pAct ? pAct.label : undefined, cancelText: cAct ? cAct.label : undefined,
         danger: Boolean(pAct && pAct.danger), onCancel: opts.onClose, onClose: opts.onClose,
-        onConfirm: function () { if (!doneByAct && pAct && pAct.onClick) pAct.onClick(closeProxy); },
+        onConfirm: function () {
+          if (!doneByAct && pAct && pAct.onClick) return pAct.onClick(closeProxy);
+          return true;
+        },
         actions: actions.map(function (a) {
           return {
             label: a.label, tone: a.tone || (a.danger ? 'danger' : a.primary ? 'primary' : 'secondary'),
             primary: Boolean(a.primary), danger: Boolean(a.danger),
-            onClick: function (sc) { if (a === pAct) doneByAct = true; return a.onClick ? a.onClick(sc || closeProxy) : (sc || closeProxy)(); },
+            onClick: function (sc) {
+              if (a === pAct) doneByAct = true;
+              var res = a.onClick ? a.onClick(sc || closeProxy) : (sc || closeProxy)();
+              if (a === pAct) Promise.resolve(res).finally(function () { doneByAct = false; });
+              return res;
+            },
           };
         }),
       });
@@ -402,10 +410,12 @@
       var keyCb = h('input', '', '', { type: 'checkbox', 'data-dock-field': 'clearApiKeys' });
       cacheCb.checked = false;
       keyCb.checked = false;
+      var errEl = h('div', 'dock-form-error');
       var body = addAll(h('div', 'dock-modal-stack'), [
         h('p', '', t('dock.ai.disableDesc', 'Disable AI features and hide the AI tab from the Prism Dock. You can re-enable it anytime in System > About & Extensions.')),
         addAll(h('label', 'dock-check-row'), [cacheCb, h('span', '', t('dock.ai.clearCacheOpt', 'Also clear translation & suggestion cache'))]),
         addAll(h('label', 'dock-check-row dock-check-danger'), [keyCb, h('span', '', t('dock.ai.clearKeysOpt', 'Also erase saved API keys'))]),
+        errEl,
       ]);
       openDockModal(doc, container, ctx, {
         title: t('dock.ai.disableTitle', 'Disable AI & Hide Tab'),
@@ -416,17 +426,32 @@
             label: t('dock.ai.disableConfirm', 'Disable & Hide'),
             danger: true,
             onClick: function (close) {
-              invokeDock(ctx, 'module-disable', {
+              errEl.textContent = '';
+              return invokeDock(ctx, 'module-disable', {
                 moduleId: 'ai', clearCache: Boolean(cacheCb.checked), clearApiKeys: Boolean(keyCb.checked),
               }).then(function (r) {
                 if (r && r.ok) {
                   close();
                   notify(ctx, t('dock.ai.disabledToast', 'AI module disabled and hidden'), 'ok');
-                  if (ctx && typeof ctx.rerender === 'function') ctx.rerender();
-                  else if (ctx && typeof ctx.refresh === 'function') ctx.refresh();
-                } else {
-                  notify(ctx, (r && r.error) || t('dock.ai.disableFailed', 'Failed to disable AI module'), 'error');
+                  if (ctx && typeof ctx.refresh === 'function') {
+                    ctx.refresh(r.config && typeof r.config === 'object' ? { config: r.config, activeTab: 'appearance' } : { activeTab: 'appearance' });
+                  } else if (ctx && typeof ctx.rerender === 'function') {
+                    ctx.rerender();
+                  }
+                  if (ctx && (!ctx.state || ctx.state.activeTab !== 'appearance') && typeof ctx.switchTab === 'function') {
+                    ctx.switchTab('appearance');
+                  }
+                  return true;
                 }
+                var msg = (r && r.error) || t('dock.ai.disableFailed', 'Failed to disable AI module');
+                errEl.textContent = msg;
+                notify(ctx, msg, 'error');
+                return false;
+              }).catch(function (err) {
+                var msg = (err && err.message) || t('dock.ai.disableFailed', 'Failed to disable AI module');
+                errEl.textContent = msg;
+                notify(ctx, msg, 'error');
+                return false;
               });
             },
           },

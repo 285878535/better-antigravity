@@ -36,6 +36,9 @@ export const TRUSTED_DLC_HOSTS = Object.freeze([
   'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'github-releases.githubusercontent.com',
 ]);
 const TRUSTED_HOST_SET = new Set(TRUSTED_DLC_HOSTS);
+const REDIRECT_ONLY_CDN_HOSTS = new Set([
+  'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'github-releases.githubusercontent.com',
+]);
 const HOST_PREFIX_ALLOWLIST = Object.freeze({
   'rmvdesi.github.io': ['/obsidian-prism/', '/prism-periodic-console/'],
   'github.com': ['/rmvdesi/obsidian-prism/', '/rmvdesi/prism-periodic-console/'],
@@ -122,7 +125,7 @@ function resolveSafePackTarget(dlcDir, packId, { createDlcDir = false } = {}) {
   return { realDlc, targetDir, exists };
 }
 
-export function isTrustedDlcUrl(rawUrl) {
+export function isTrustedDlcUrl(rawUrl, opts = {}) {
   const s = typeof rawUrl === 'string' ? rawUrl.trim() : '';
   if (!s || s.length > 4096 || /[\x00-\x1f\x7f\s\\]/.test(s) || EXPLICIT_PORT_RE.test(s)) return false;
   let u;
@@ -130,13 +133,16 @@ export function isTrustedDlcUrl(rawUrl) {
   if (u.protocol !== 'https:' || u.username || u.password || u.port) return false;
   const host = u.hostname.toLowerCase();
   if (!TRUSTED_HOST_SET.has(host)) return false;
+  const allowRedirectCdn = Boolean(opts && opts.allowRedirectCdn === true);
+  if (REDIRECT_ONLY_CDN_HOSTS.has(host) && !allowRedirectCdn) return false;
   const pStart = s.indexOf('/', s.indexOf('://') + 3);
   if (pStart < 0) return false;
   const rawPath = s.slice(pStart).split(/[?#]/)[0];
   if (ENCODED_TRAVERSAL_RE.test(rawPath) || rawPath.split('/').some((seg) => seg === '..' || seg === '.')) return false;
   if (!u.pathname || u.pathname.includes('\\') || u.pathname.includes('\0') || u.pathname.split('/').some((seg) => seg === '..' || seg === '.')) return false;
+  if (REDIRECT_ONLY_CDN_HOSTS.has(host)) return u.pathname.length > 1;
   const prefixes = HOST_PREFIX_ALLOWLIST[host];
-  return !prefixes || prefixes.some((pre) => u.pathname.toLowerCase().startsWith(pre) && u.pathname.length > pre.length);
+  return Array.isArray(prefixes) && prefixes.some((pre) => u.pathname.toLowerCase().startsWith(pre) && u.pathname.length > pre.length);
 }
 
 export function validateZipEntryPath(rawName, { isDir = false } = {}) {
@@ -335,7 +341,9 @@ async function readResWithLimit(res, maxBytes) {
 async function safeTrustedFetch(rawUrl, opts = {}, redirectCount = 0) {
   const fetchFn = opts.fetchFn || globalThis.fetch;
   if (typeof fetchFn !== 'function') throw new Error('fetch_unavailable');
-  if (!isTrustedDlcUrl(rawUrl)) throw new Error(redirectCount > 0 ? 'untrusted_redirect_url' : 'untrusted_dlc_url');
+  if (!isTrustedDlcUrl(rawUrl, { allowRedirectCdn: redirectCount > 0 })) {
+    throw new Error(redirectCount > 0 ? 'untrusted_redirect_url' : 'untrusted_dlc_url');
+  }
   const safety = await verifyOutboundUrlSafety(rawUrl, {
     dnsLookup: opts.dnsLookup, skipDnsLookup: Boolean(opts.skipDnsLookup), allowUnresolvedForProxy: Boolean(opts.allowUnresolvedForProxy),
   });

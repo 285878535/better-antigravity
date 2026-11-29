@@ -139,25 +139,45 @@
   }
 
   function openDockModal(doc, container, ctx, opts) {
+    var actions = opts.actions || [];
     if (ctx && typeof ctx.openModal === 'function') {
-      var handle = null;
+      var handle = null, confirmedByAction = false, primaryAct = null, cancelAct = null;
+      for (var i = 0; i < actions.length; i += 1) {
+        if (actions[i].primary || actions[i].danger) primaryAct = actions[i];
+        else if (!cancelAct) cancelAct = actions[i];
+      }
       var closeProxy = function () {
         if (typeof handle === 'function') handle();
         else if (handle && typeof handle.close === 'function') handle.close();
         else if (typeof ctx.closeModal === 'function') ctx.closeModal();
       };
-      var wrapped = (opts.actions || []).map(function (a) {
+      var wrapped = actions.map(function (a) {
         return {
           label: a.label,
           tone: a.tone || (a.danger ? 'danger' : a.primary ? 'primary' : 'secondary'),
           primary: Boolean(a.primary),
           danger: Boolean(a.danger),
           onClick: function (shellClose) {
-            return typeof a.onClick === 'function' ? a.onClick(shellClose || closeProxy) : (shellClose || closeProxy)();
+            if (a === primaryAct) confirmedByAction = true;
+            var res = typeof a.onClick === 'function' ? a.onClick(shellClose || closeProxy) : (shellClose || closeProxy)();
+            if (a === primaryAct) Promise.resolve(res).finally(function () { confirmedByAction = false; });
+            return res;
           },
         };
       });
-      handle = ctx.openModal({ title: opts.title || '', body: opts.body, content: opts.body, actions: wrapped, onClose: opts.onClose });
+      handle = ctx.openModal({
+        title: opts.title || '', body: opts.body, content: opts.body, actions: wrapped, onClose: opts.onClose,
+        confirmText: primaryAct ? primaryAct.label : undefined,
+        cancelText: cancelAct ? cancelAct.label : undefined,
+        danger: Boolean(primaryAct && primaryAct.danger),
+        onConfirm: function () {
+          if (!confirmedByAction && primaryAct && typeof primaryAct.onClick === 'function') {
+            return primaryAct.onClick(closeProxy);
+          }
+          return true;
+        },
+        onCancel: opts.onClose,
+      });
       return handle;
     }
     var backdrop = el(doc, 'div', 'dock-modal-backdrop', '', { role: 'dialog', 'aria-modal': 'true' });
@@ -255,7 +275,11 @@
               if (res && res.ok) {
                 setSwitchState(btn, next);
                 notify(ctx, displayName + ': ' + (next ? tr(ctx, 'dock.common.enabled', 'Enabled') : tr(ctx, 'dock.common.disabled', 'Disabled')), 'ok');
-                if (ctx && typeof ctx.rerender === 'function') ctx.rerender();
+                if (ctx && typeof ctx.refresh === 'function') {
+                  ctx.refresh(res.config && typeof res.config === 'object' ? { config: res.config } : undefined);
+                } else if (ctx && typeof ctx.rerender === 'function') {
+                  ctx.rerender();
+                }
               } else {
                 notify(ctx, (res && res.error) || tr(ctx, 'dock.sys.moduleToggleFail', 'Action failed'), 'error');
               }
@@ -279,6 +303,14 @@
       refreshDlc(next);
     }, { 'data-dock-setting': 'showDownloadableContent' });
     dlcHead.appendChild(dlcSw);
+    var dlcHintText = tr(
+      ctx,
+      'dock.sys.showDlcHint',
+      'Optional theme and feature packs load on demand. Turn off to stay strictly local with zero catalog checks.'
+    );
+    var dlcSoftHint = (ctx && typeof ctx.el === 'function')
+      ? ctx.el('p', { class: 'dock-muted dock-dlc-soft-hint', 'data-dock-hint': 'showDownloadableContent' }, dlcHintText)
+      : el(doc, 'p', 'dock-muted dock-dlc-soft-hint', dlcHintText, { 'data-dock-hint': 'showDownloadableContent' });
     var dlcBody = el(doc, 'div', 'dock-dlc-body');
 
     // 离线导入 .prism-dlc.zip
@@ -305,7 +337,7 @@
       }).catch(function () { zipBtn.disabled = false; });
     });
     appendAll(offRow, [zipInp, zipBtn]);
-    appendAll(dlcCard, [dlcHead, dlcBody, offRow]);
+    appendAll(dlcCard, [dlcHead, dlcSoftHint, dlcBody, offRow]);
     container.appendChild(dlcCard);
 
     function renderDlcRow(pack, isInstalled) {
@@ -440,7 +472,11 @@
       type: 'button', 'data-dock-action': 'uninstall-plugin',
     });
     uninstBtn.addEventListener('click', function () {
-      var body = el(doc, 'p', '', tr(ctx, 'dock.sys.uninstallWarn', 'Uninstall Obsidian Prism from Antigravity? Your local backups will not be touched unless purged manually.'));
+      var errEl = el(doc, 'div', 'dock-form-error');
+      var body = appendAll(el(doc, 'div', 'dock-modal-stack'), [
+        el(doc, 'p', '', tr(ctx, 'dock.sys.uninstallWarn', 'Uninstall Obsidian Prism from Antigravity? Your local backups will not be touched unless purged manually.')),
+        errEl,
+      ]);
       openDockModal(doc, container, ctx, {
         title: tr(ctx, 'dock.sys.uninstallPlugin', 'Uninstall Plugin'),
         body: body,
@@ -450,9 +486,22 @@
             label: tr(ctx, 'dock.sys.uninstallConfirm', 'Confirm Uninstall'),
             danger: true,
             onClick: function (close) {
-              invokeRepo(ctx, 'uninstall', { confirm: true }).then(function (r) {
-                close();
-                notify(ctx, r && r.ok ? tr(ctx, 'dock.sys.uninstallDone', 'Uninstall scheduled') : ((r && r.error) || tr(ctx, 'dock.sys.uninstallFail', 'Uninstall failed')), r && r.ok ? 'ok' : 'error');
+              errEl.textContent = '';
+              return invokeRepo(ctx, 'uninstall', { confirm: true }).then(function (r) {
+                if (r && r.ok) {
+                  close();
+                  notify(ctx, tr(ctx, 'dock.sys.uninstallDone', 'Uninstall scheduled'), 'ok');
+                  return true;
+                }
+                var msg = (r && r.error) || tr(ctx, 'dock.sys.uninstallFail', 'Uninstall failed');
+                errEl.textContent = msg;
+                notify(ctx, msg, 'error');
+                return false;
+              }).catch(function (err) {
+                var msg = (err && err.message) || tr(ctx, 'dock.sys.uninstallFail', 'Uninstall failed');
+                errEl.textContent = msg;
+                notify(ctx, msg, 'error');
+                return false;
               });
             },
           },
@@ -468,8 +517,10 @@
   function getAboutSearchItems(ctx) {
     return [
       { id: 'sys-modules', tab: 'system', subtab: 'about', section: 'modules', label: tr(ctx, 'dock.sys.modulesTitle', 'Module & Tab Control'), keywords: 'module tab enable disable overhead budget core locked' },
-      { id: 'sys-dlc', tab: 'system', subtab: 'about', section: 'dlc', label: tr(ctx, 'dock.sys.dlcTitle', 'Downloadable Content (DLC)'), keywords: 'dlc theme pack install uninstall offline zip' },
-      { id: 'sys-about', tab: 'system', subtab: 'about', section: 'about-version', label: tr(ctx, 'dock.sys.aboutTitle', 'Version, Update & Acknowledgements'), keywords: 'version update native settings acknowledgements periodic console gpl uninstall' },
+      { id: 'sys-dlc', tab: 'system', subtab: 'about', section: 'dlc', label: tr(ctx, 'dock.sys.dlcTitle', 'Downloadable Content (DLC)'), keywords: 'dlc theme pack install uninstall offline zip showDownloadableContent' },
+      { id: 'sys-about', tab: 'system', subtab: 'about', section: 'about-version', label: tr(ctx, 'dock.sys.aboutTitle', 'Version & Acknowledgements'), keywords: 'version native settings acknowledgements periodic console gpl' },
+      { id: 'sys-check-update', tab: 'system', subtab: 'about', section: 'about-version', label: tr(ctx, 'dock.sys.checkUpdate', 'Check Update'), keywords: 'update check apply upgrade latest version', managedHide: 'update' },
+      { id: 'sys-uninstall', tab: 'system', subtab: 'about', section: 'about-version', label: tr(ctx, 'dock.sys.uninstallPlugin', 'Uninstall Plugin'), keywords: 'uninstall remove plugin', managedHide: 'uninstall' },
     ];
   }
 

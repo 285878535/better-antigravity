@@ -294,9 +294,20 @@ test('1. Ch20 prismDock registration, compiled budget (<= 262,144 B), and PRISM_
     '__agPrismDock', '__agPrismDockModules', '__agPrismDockSlots', '__agPrismDockI18n',
     '__agPrismDockBridges', '__agPrismDockCssText', '__agPrismDockCodeHash',
     '__agPrismDockBridge', '__agPrismDockResolve', '__agPrismAgyDockManaged',
+    '__agPrismHostSettingsBridge', '__agPrismDockSystemAbout',
+    '__agPrismDockAiProfiles', '__agPrismDockWallpaperOptics',
   ]) {
     assert.equal(sandbox[key], undefined, `${key} must be deleted by PRISM_DOCK_REMOVE_EXPRESSION`);
   }
+
+  // Non-empty #ag-prism-overlay-portal (shared by other channels) MUST be preserved
+  const sharedPortal = doc.createElement('div');
+  sharedPortal.setAttribute('id', 'ag-prism-overlay-portal');
+  sharedPortal.appendChild(doc.createElement('div'));
+  doc.body.appendChild(sharedPortal);
+  const res2 = vm.runInNewContext(cdp.PRISM_DOCK_REMOVE_EXPRESSION, sandbox);
+  assert.deepEqual({ ...res2 }, { ok: true, status: 'off' });
+  assert.ok(doc.getElementById('ag-prism-overlay-portal'), 'non-empty #ag-prism-overlay-portal must be preserved');
 });
 
 test('2. File & CSS hygiene for vendor/prism-dock/* and src/channels/builders-prism-dock.cjs', () => {
@@ -472,4 +483,134 @@ test('4. Runtime Shadow DOM integration: trigger mount, shortcuts, pin, hidden t
   );
 
   dock.destroy();
+});
+
+test('5. Stage 4 frontend regressions: P0-2 mascot modal, P0-3 openModal error retention, P1-5 lifecycle, P1-6 rerender, P1-8 polish & AGY Dock guard', async () => {
+  const { doc, sandbox, dockCalls, advanceTimersBy } = createDockTestEnv();
+  // Enable 220ms animated close by simulating prefers-reduced-motion: false
+  sandbox.matchMedia = () => ({ matches: false });
+  const prevCall = sandbox.__agPrismDockCall;
+  sandbox.__agPrismDockCall = (raw) => {
+    const req = JSON.parse(raw);
+    if (req.action === 'module-disable') {
+      dockCalls.push(req);
+      const cur = String(sandbox.__agPrismDock?.getState?.()?.config?.hiddenDockTabs || '');
+      const list = cur.split(',').map((s) => s.trim()).filter(Boolean);
+      if (req.payload?.moduleId && !list.includes(req.payload.moduleId)) list.push(req.payload.moduleId);
+      sandbox.__agPrismDockResolve?.(req.id, { ok: true, config: { hiddenDockTabs: list.join(',') } });
+      return;
+    }
+    if (req.action === 'repo-command') {
+      dockCalls.push(req);
+      sandbox.__agPrismDockResolve?.(req.id, { ok: true, fromRepo: true });
+      return;
+    }
+    return prevCall(raw);
+  };
+
+  const dock = sandbox.__agPrismDock;
+  const bridges = sandbox.__agPrismDockBridges;
+  const hostEl = doc.querySelector('[data-testid="ag-prism-dock-host"]');
+  const shadow = hostEl.shadowRoot;
+  const dockEl = shadow.querySelector('.prism-dock');
+
+  // P1-8: modifiedPill starts hidden when modifiedCount === 0, un-hides when modified
+  const modPill = shadow.querySelector('.modified-pill');
+  assert.ok(modPill, 'modified-pill must exist');
+  assert.equal(modPill.classList.contains('is-hidden'), true, 'modifiedPill must have .is-hidden at 0 modified');
+  dock.sync({ themeOverride: 'light' });
+  assert.equal(modPill.classList.contains('is-hidden'), false, 'modifiedPill must show when config differs from default');
+  dock.sync({ themeOverride: cdp.DEFAULT_CONFIG.themeOverride || 'auto' });
+
+  // P1-8: renderResetDot creates .dot-core and .dot-icon ('\u21ba')
+  const dot = bridges.renderResetDot(doc, 'themeMode', 'auto', () => {});
+  assert.ok(dot.querySelector('.dot-core'), 'reset dot must include .dot-core');
+  assert.equal(dot.querySelector('.dot-icon')?.textContent, '\u21ba', 'reset dot must include .dot-icon');
+
+  // P0-3: openModal keeps modal open and shows .dock-modal-error when onConfirm returns false or rejects
+  const modalLayer = shadow.querySelector('.dock-modal-layer');
+  let failMode = 'false';
+  bridges.openModal(modalLayer, {
+    title: 'Test Modal',
+    body: 'Body text',
+    confirmText: 'Save',
+    cancelText: 'Cancel',
+    async onConfirm() {
+      if (failMode === 'false') return false;
+      if (failMode === 'reject') throw new Error('Validation boom');
+      return true;
+    },
+  }, { doc });
+  assert.equal(modalLayer.hidden, false);
+  const modalBtns = modalLayer.querySelectorAll('button');
+  const confirmBtn = modalLayer.querySelector('.is-primary') || modalBtns[modalBtns.length - 1];
+  assert.ok(confirmBtn, 'modal confirm button must render');
+  confirmBtn.click();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(modalLayer.hidden, false, 'modal must stay open when onConfirm returns false');
+
+  failMode = 'reject';
+  confirmBtn.click();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(modalLayer.hidden, false, 'modal must stay open when onConfirm rejects');
+  assert.ok(modalLayer.querySelector('.dock-modal-error')?.textContent.includes('Validation boom'));
+
+  failMode = 'pass';
+  confirmBtn.click();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(modalLayer.hidden, true, 'modal must close once onConfirm succeeds');
+
+  // P0-2 & P1-6: Mascot disable modal renders DOM checkbox (no "undefined") & refreshes immediately
+  dock.open();
+  dock.switchTab('mascot');
+  assert.equal(dock.getState().activeTab, 'mascot');
+  const mascotDisableBtn = shadow.querySelector('[data-mascot-disable]') ||
+    Array.from(shadow.querySelectorAll('button')).find((b) => /Disable|停用/.test(b.textContent));
+  assert.ok(mascotDisableBtn, 'mascot disable button must exist');
+  mascotDisableBtn.click();
+  assert.equal(modalLayer.hidden, false, 'mascot disable must open modal');
+  assert.equal(modalLayer.textContent.includes('undefined'), false, 'mascot modal must never render "undefined"');
+  assert.ok(modalLayer.querySelector('input[type="checkbox"]'), 'mascot modal must render clearCache checkbox');
+  const mascotBtns = modalLayer.querySelectorAll('button');
+  const mascotConfirm = modalLayer.querySelector('.is-danger') ||
+    modalLayer.querySelector('.is-primary') ||
+    mascotBtns[mascotBtns.length - 1];
+  assert.ok(mascotConfirm, 'mascot modal confirm button must render');
+  mascotConfirm.click();
+  await new Promise((r) => setImmediate(r));
+  assert.ok(dockCalls.some((c) => c.action === 'module-disable' && c.payload?.moduleId === 'mascot'));
+  assert.equal(shadow.querySelector('.rail-btn[data-tab="mascot"]').hidden, true, 'mascot tab must hide immediately');
+  assert.equal(dock.getState().activeTab, 'appearance', 'hidden activeTab must fall back to appearance');
+
+  // P1-5: Animated close adds .is-closing then .is-closed after 220ms; destroy() closes before dead=true
+  dock.open();
+  dock.switchTab('appearance');
+  assert.equal(dockEl.classList.contains('is-open'), true);
+  dock.close();
+  assert.equal(dockEl.classList.contains('is-closing'), true, 'close() must play .is-closing when reducedMotion=false');
+  advanceTimersBy(230);
+  assert.equal(dockEl.classList.contains('is-closed'), true, 'close() must transition to .is-closed after 220ms');
+
+  dock.open();
+  dock.destroy();
+  assert.equal(dock.getState().open, false, 'destroy() must close dock before setting dead=true');
+  assert.equal(dockEl.classList.contains('is-closed'), true, 'destroy() must close immediately');
+
+  // P1-8: AGY Dock managed short-circuit in callRepo + search filter skips managedHide items
+  sandbox.__agPrismAgyDockManaged = true;
+  const managedDock = dock.createDockShell({ agyDockManaged: true });
+  managedDock.open();
+  const managedShadow = doc.querySelector('[data-testid="ag-prism-dock-host"]').shadowRoot;
+  const repoCallsBefore = dockCalls.filter((c) => c.action === 'repo-command').length;
+  const updRes = await bridges.callRepo('update', {}, sandbox);
+  assert.equal(updRes.ok, false);
+  assert.equal(updRes.managedByAgyDock, true);
+  assert.equal(dockCalls.filter((c) => c.action === 'repo-command').length, repoCallsBefore, 'AGY Dock managed mode must short-circuit callRepo update');
+
+  const searchInput = managedShadow.querySelector('.dock-search-input');
+  searchInput.value = 'uninstall';
+  searchInput.dispatchEvent({ type: 'input', target: searchInput });
+  const searchCards = managedShadow.querySelectorAll('.dock-search-card');
+  assert.equal(searchCards.some((c) => /uninstall|卸载|解除安裝/i.test(c.textContent)), false, 'managedHide search items must be hidden when agyDockManaged=true');
+  managedDock.destroy();
 });

@@ -110,7 +110,7 @@ function createDockShell(io={}){
   let tit=null,thB=null,pnB=null,pkB=null,clB=null;
   let qEl=null,cBtn=null,mPill=null,addB=null;
   let main=null,rail=null,tip=null,modL=null,tstL=null;
-  let trB=null,obs=null,raf=0,tWait=false,tipT=0;
+  let trB=null,obs=null,raf=0,tWait=false,tipT=0,closeT=0;
   const iCss=isStr(io.cssText)?io.cssText:'';
   const clns=[],gT=new Set(),tT=new Set(),rBtns=new Map();
   const cfg0={...DEFAULT_CONFIG,...(isObj(io.config)?normPatch(io.config):null)};
@@ -130,9 +130,13 @@ function createDockShell(io={}){
   const tabLbl=(id)=>t(id?'tab'+id[0].toUpperCase()+id.slice(1):'dockTitle');
   const lbl=(b,s)=>sas(b,{title:s,[AL]:s});
   const empty=(txt,ex='')=>main.appendChild(dv('dock-empty-state'+ex,txt));
-  const callDock=(a,p={})=>B.callDock(a,p,W);
+  const callDock=async(a,p={})=>{
+    const r=await B.callDock(a,p,W);
+    if(r&&r.ok!==false&&isObj(r.config)&&(a==='module-disable'||a==='module-enable'||a==='snapshot-restore'||a==='config-import'))applyCfg(r.config);
+    return r;
+  };
   const callWallpaper=(a,p={})=>B.callWallpaper(a,p,W);
-  const callRepo=(a,p={})=>B.callRepo(a,p,W);
+  const callRepo=(a,p={})=>B.callRepo(a,p,W,S);
   const bindGhostSlider=(r,g,cb)=>B.bindGhostSlider(dock,r,g,cb,{ghostTimers:gT,tabCleanups:clns,isOpen:()=>S.open,isDestroyed:()=>dead});
   const renderResetDot=(k,def,cb)=>B.renderResetDot({state:S,el,t,doc:D,defaultConfig:DEFAULT_CONFIG,patchConfig},k,def,cb);
   const toast=(m,tone='info')=>B.showToast(tstL,m,tone,{el,doc:D,toastTimers:tT,isDestroyed:()=>dead});
@@ -156,6 +160,12 @@ function createDockShell(io={}){
     return out;
   };
   const clrTab=()=>{while(clns.length)ok(()=>clns.pop()());clrT(gT);dock?.classList?.remove?.('is-ghosting','has-ghost-anchor');};
+  const clrCloseT=()=>{if(closeT){ok(()=>clearTimeout(closeT));closeT=0;}};
+  const syncActiveTab=()=>{
+    const hid=hidSet(S.config.hiddenDockTabs);S.hiddenTabs=[...hid];
+    if(!ALL_TABS.includes(S.activeTab)||(hid.has(S.activeTab)&&!CORE_TABS.has(S.activeTab))){S.activeTab='appearance';S.activeSubtab='';}
+    return hid;
+  };
   const hideTip=()=>{if(tipT){ok(()=>clearTimeout(tipT));tipT=0;}if(tip){tip.hidden=true;tog(tip,'is-visible',0);}};
   const showTip=(btn,text)=>{
     hideTip();
@@ -178,7 +188,7 @@ function createDockShell(io={}){
     const par=anc||getPortal(D)||D.body,layout=anc?'pinned':'overlay';
     S.layout=layout;sa(host,'data-dock-layout',layout);
     if(par&&host.parentNode!==par)par.appendChild(host);
-    tog(scrim,CL,!S.open||layout==='pinned');
+    tog(scrim,CL,!S.open||layout==='pinned');tog(scrim,'is-open',S.open&&layout!=='pinned');
     if(pnB){tog(pnB,ACT,S.pinned);sa(pnB,'aria-pressed',yn(S.pinned));lbl(pnB,t(S.pinned?'actUnpin':'actPin'));}
   };
   const thm=()=>{
@@ -195,8 +205,7 @@ function createDockShell(io={}){
     if(sty.textContent!==next)sty.textContent=next;
   };
   const updHead=()=>{
-    const hid=hidSet(S.config.hiddenDockTabs);S.hiddenTabs=[...hid];
-    if(hid.has(S.activeTab)&&!CORE_TABS.has(S.activeTab)){S.activeTab='appearance';S.activeSubtab='';}
+    const hid=syncActiveTab();
     sa(dock,'data-active-tab',S.activeTab);
     if(tit)tit.textContent=tabLbl(S.activeTab)||t('dockTitle');
     for(const[b,k]of[[thB,'actToggleTheme'],[pkB,'actPeek'],[clB,'actClose'],[trB,'dockTriggerTooltip']])if(b)lbl(b,t(k));
@@ -206,7 +215,7 @@ function createDockShell(io={}){
     if(mPill){
       const l=t('modifiedPill',{n});mPill.textContent=l;
       sas(mPill,{'data-count':n,title:l,[AL]:l,'aria-pressed':yn(S.modifiedOnly)});
-      tog(mPill,ACT,S.modifiedOnly);tog(mPill,'has-modified',n>0);
+      tog(mPill,ACT,S.modifiedOnly);tog(mPill,'has-modified',n>0);tog(mPill,'is-hidden',n===0);
     }
     for(const[id,b]of rBtns.entries()){
       const isHid=!CORE_TABS.has(id)&&hid.has(id);b.hidden=isHid;tog(b,'is-hidden-module',isHid);
@@ -245,6 +254,7 @@ function createDockShell(io={}){
       else if(hid.has(id))pool.push({id:`module-${id}`,tab:id,title:tabLbl(id),desc:t('searchDisabledModule'),keywords:[id,tabLbl(id)],hiddenModule:true});
     }
     const hits=pool.filter((it)=>{
+      if(S.agyDockManaged&&it.managedHide)return false;
       const kw=Array.isArray(it.keywords)?it.keywords:isStr(it.keywords)?[it.keywords]:[];
       return[it.title,it.label,it.desc,it.description,it.key,it.section,it.tab,tabLbl(it.tab),...kw].filter(Boolean).join(' ').toLowerCase().includes(q);
     });
@@ -280,6 +290,7 @@ function createDockShell(io={}){
   };
   const draw=(opts={})=>{
     if(!main||dead||!S.open)return;
+    syncActiveTab();
     const top=opts.preserveScroll!==false?main.scrollTop||0:0;
     clrTab();main.replaceChildren?.();
     if(main.children?.length)while(main.firstChild)main.removeChild(main.firstChild);
@@ -317,13 +328,13 @@ function createDockShell(io={}){
   }
   function refresh(opts={}){
     if(isObj(opts.config))applyCfg(opts.config);
-    css();chr();if(S.open)draw({preserveScroll:opts.preserveScroll!==false});
+    syncActiveTab();css();chr();if(S.open)draw({preserveScroll:opts.preserveScroll!==false});
   }
   const ctx={
     get doc(){return D;},get shadow(){return sr;},get win(){return W;},
     get hostEl(){return host;},get lang(){return S.lang;},get slots(){return reg(W).slots;},
     state:S,get el(){return el;},t,patchConfig,callDock,callWallpaper,callRepo,openModal,closeModal,toast,
-    bindGhostSlider,renderResetDot,switchTab,refresh,renderSlots,
+    bindGhostSlider,renderResetDot,switchTab,refresh,rerender:refresh,renderSlots,
   };
   const setPeek=(on)=>{tog(dock,'is-peeking',on);tog(scrim,'is-peeking',on);};
   const stopPeek=()=>setPeek(false);
@@ -343,7 +354,7 @@ function createDockShell(io={}){
     clB=mkH('close','close',{onClick:()=>close()});
     qEl=el('input',{type:'search',class:'dock-search-input',onInput:(e)=>{S.searchQuery=String(e?.target?.value||'');if(cBtn)cBtn.hidden=!S.searchQuery;onFilter();}});
     cBtn=bt('dock-search-clear',{hidden:true,onClick:()=>{clrQ();onFilter();ok(()=>qEl.focus());}},ic('close',12));
-    mPill=bt('modified-pill',{'aria-pressed':'false',onClick:()=>{S.modifiedOnly=!S.modifiedOnly;onFilter();}},'0');
+    mPill=bt('modified-pill is-hidden',{'aria-pressed':'false',onClick:()=>{S.modifiedOnly=!S.modifiedOnly;onFilter();}},'0');
     const head=dv('dock-head',dv('dock-head-top',tit,dv('dock-head-actions',thB,pnB,pkB,clB)),dv('dock-search-wrap',ic('search',14),qEl,cBtn,mPill));
     main=el('div',{class:'dock-main',role:'tabpanel'});
     tip=el('div',{class:'rail-tooltip',role:'tooltip',hidden:true});
@@ -410,17 +421,28 @@ function createDockShell(io={}){
   };
   function open(opts={}){
     if(dead||!init())return false;
+    clrCloseT();
     if(isBool(opts?.pinned))S.pinned=opts.pinned;
-    S.open=true;css();thm();lay();tog(dock,CL,0);
+    S.open=true;css();thm();lay();tog(dock,'is-closing',0);tog(dock,CL,0);tog(dock,'is-open',1);
     if(isStr(opts?.tab)&&ALL_TABS.includes(opts.tab))switchTab(opts.tab,opts.subtab||'',{highlightSection:opts.highlightSection||''});
     else{updHead();draw({preserveScroll:false});}
     trig();return true;
   }
-  function close(){
+  function close(opts={}){
     if(dead)return false;
+    clrCloseT();
+    const wasOpen=S.open;
     S.open=false;stopPeek();hideTip();closeModal();clrTab();
-    tog(dock,CL,1);tog(scrim,CL,1);
+    tog(scrim,'is-open',0);tog(scrim,CL,1);
     sa(host,OPEN,'0');sas(trB,{'aria-expanded':'false',[OPEN]:'0'});
+    const hasMM=isFn(W?.matchMedia);
+    const reduced=!S.config.ignoreReducedMotion&&hasMM&&!!ok(()=>W.matchMedia('(prefers-reduced-motion: reduce)')?.matches);
+    if(opts?.immediate||!wasOpen||!hasMM||reduced){
+      tog(dock,'is-open',0);tog(dock,'is-closing',0);tog(dock,CL,1);
+    }else{
+      tog(dock,'is-open',0);tog(dock,CL,0);tog(dock,'is-closing',1);
+      closeT=setTimeout(()=>{closeT=0;if(S.open)return;tog(dock,'is-closing',0);tog(dock,CL,1);},220);
+    }
     return true;
   }
   const toggle=(opts)=>(S.open?close():open(opts));
@@ -440,7 +462,8 @@ function createDockShell(io={}){
   const getState=()=>({...S,hiddenTabs:[...S.hiddenTabs],destroyed:dead,config:{...S.config}});
   function destroy(){
     if(dead)return;
-    dead=true;close();
+    close({immediate:true});
+    dead=true;clrCloseT();
     if(raf){ok(()=>(isFn(W?.cancelAnimationFrame)?W.cancelAnimationFrame:clearTimeout)(raf));raf=0;}
     tWait=false;clrT(tT);
     if(obs){ok(()=>obs.disconnect());obs=null;}

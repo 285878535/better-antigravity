@@ -2,6 +2,9 @@
 // 独立存盘 <configDir>/llm-profiles.json（0o600 原子写 + 防符号链接），支持旧版无感迁移与 SSRF 防护。
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -25,6 +28,7 @@ const MIN_TIMEOUT_MS = 1000;
 const MAX_TIMEOUT_MS = 120000;
 const MAX_PROFILES = 32;
 const MAX_ERROR_BODY_BYTES = 512;
+const MAX_PROBE_RESPONSE_BYTES = 8192;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const CTRL_CHAR_RE = /[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
@@ -181,7 +185,124 @@ export async function validateOutboundProfileUrl(rawUrl, opts = {}) {
     skipDnsLookup: opts.skipDnsLookup,
     allowUnresolvedForProxy: opts.allowUnresolvedForProxy,
   });
-  return { ok: true, url: parsed.toString(), ...safety };
+  let resolvedAddresses = Array.isArray(safety.resolvedAddresses) ? safety.resolvedAddresses : [];
+  if (resolvedAddresses.length === 0 && safety.loopback) {
+    if (net.isIP(safety.host) !== 0) resolvedAddresses = [safety.host];
+    else if (!opts.skipDnsLookup) resolvedAddresses = ['127.0.0.1'];
+  }
+  return { ok: true, url: parsed.toString(), ...safety, ...(resolvedAddresses.length > 0 ? { resolvedAddresses } : {}) };
+}
+
+/** 将已校验的 resolvedAddresses[0] 钉死在真实 TCP/TLS 连接中，防 DNS Rebinding TOCTOU，同时保留原始 Host 与 TLS SNI。 */
+function pinnedProbeRequest(probeUrl, headers, pinnedIp, family, { timeoutMs, signal, requestImpl } = {}) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(probeUrl);
+    const isHttps = parsed.protocol === 'https:';
+    const hostname = parsed.hostname.replace(/^\[|\]$/g, '');
+    const port = parsed.port ? Number(parsed.port) : isHttps ? 443 : 80;
+    const reqFn = typeof requestImpl === 'function' ? requestImpl : isHttps ? https.request : http.request;
+    const pinnedLookup = (_host, lookupOpts, cb) => {
+      const callback = typeof lookupOpts === 'function' ? lookupOpts : cb;
+      if (typeof callback !== 'function') return;
+      process.nextTick(() => {
+        if (lookupOpts && typeof lookupOpts === 'object' && lookupOpts.all) {
+          callback(null, [{ address: pinnedIp, family }]);
+        } else {
+          callback(null, pinnedIp, family);
+        }
+      });
+    };
+    const reqOptions = {
+      protocol: parsed.protocol,
+      hostname,
+      port,
+      path: `${parsed.pathname}${parsed.search}`,
+      method: 'GET',
+      headers: { ...headers, Host: parsed.host },
+      agent: false,
+      autoSelectFamily: false,
+      lookup: pinnedLookup,
+      timeout: timeoutMs,
+      ...(isHttps && net.isIP(hostname) === 0 ? { servername: hostname } : {}),
+    };
+
+    let settled = false;
+    let req = null;
+    const cleanup = () => {
+      if (signal) {
+        try { signal.removeEventListener('abort', onAbort); } catch {}
+      }
+    };
+    const finishResolve = (val) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(val);
+    };
+    const finishReject = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+    const onAbort = () => {
+      const reason = signal?.reason instanceof Error ? signal.reason : new Error(`Request timed out after ${timeoutMs}ms`);
+      if (req && typeof req.destroy === 'function') req.destroy(reason);
+      finishReject(reason);
+    };
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+    try {
+      req = reqFn(reqOptions, (res) => {
+        const status = Number(res?.statusCode || 0);
+        const ok = status >= 200 && status < 300;
+        if (ok || (status >= 300 && status < 400)) {
+          try { res.resume?.(); res.destroy?.(); } catch {}
+          finishResolve({ ok, status, text: async () => '' });
+          return;
+        }
+        const chunks = [];
+        let total = 0;
+        const doneBody = () => {
+          const textStr = Buffer.concat(chunks, total).toString('utf8');
+          finishResolve({ ok, status, text: async () => textStr });
+        };
+        res.on('data', (chunk) => {
+          if (settled) return;
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          const rem = MAX_PROBE_RESPONSE_BYTES - total;
+          if (rem > 0) {
+            const slice = buf.byteLength > rem ? buf.subarray(0, rem) : buf;
+            chunks.push(slice);
+            total += slice.byteLength;
+          }
+          if (total >= MAX_PROBE_RESPONSE_BYTES) {
+            try { res.destroy?.(); } catch {}
+            doneBody();
+          }
+        });
+        res.on('end', doneBody);
+        res.on('close', doneBody);
+        res.on('error', (err) => {
+          if (total > 0) doneBody();
+          else finishReject(err);
+        });
+      });
+      req.on('timeout', () => {
+        const err = new Error(`Request timed out after ${timeoutMs}ms`);
+        req.destroy(err);
+        finishReject(err);
+      });
+      req.on('error', finishReject);
+      req.end();
+    } catch (err) {
+      finishReject(err);
+    }
+  });
 }
 
 function buildProbeRequest(profile) {
@@ -494,9 +615,10 @@ export class LlmProfilesService {
     if (!target.baseUrl) return { ok: false, error: 'Base URL is required', latencyMs: 0 };
 
     let probe;
+    let safety;
     try {
       probe = buildProbeRequest(target);
-      await validateOutboundProfileUrl(probe.url, {
+      safety = await validateOutboundProfileUrl(probe.url, {
         dnsLookup: opts.dnsLookup || this._dnsLookup || undefined,
         skipDnsLookup: Boolean(opts.skipDnsLookup),
         allowUnresolvedForProxy: Boolean(opts.allowUnresolvedForProxy),
@@ -507,8 +629,21 @@ export class LlmProfilesService {
       return { ok: false, blocked: true, error: safeErr, latencyMs: 0 };
     }
 
-    const fetchFn = typeof opts.fetchImpl === 'function' ? opts.fetchImpl : this._fetchImpl || globalThis.fetch;
-    if (typeof fetchFn !== 'function') return { ok: false, error: 'Fetch implementation unavailable', latencyMs: 0 };
+    const customFetch = typeof opts.fetchImpl === 'function' ? opts.fetchImpl : this._fetchImpl;
+    let pinnedIp = '';
+    let pinnedFamily = 0;
+    if (!customFetch) {
+      pinnedIp =
+        Array.isArray(safety?.resolvedAddresses) && safety.resolvedAddresses.length > 0
+          ? String(safety.resolvedAddresses[0] || '').trim().replace(/^\[|\]$/g, '')
+          : '';
+      pinnedFamily = net.isIP(pinnedIp);
+      if (pinnedFamily !== 4 && pinnedFamily !== 6) {
+        const safeErr = 'Blocked outbound request: no validated resolved IP address for DNS pinning';
+        this._logError('test-blocked', safeErr, target.apiKey);
+        return { ok: false, blocked: true, error: safeErr, latencyMs: 0 };
+      }
+    }
 
     const timeoutMs = clampTimeoutMs(opts.timeoutMs ?? target.timeoutMs, DEFAULT_TIMEOUT_MS);
     const controller = new AbortController();
@@ -516,7 +651,13 @@ export class LlmProfilesService {
     const startedAt = performance.now();
 
     try {
-      const res = await fetchFn(probe.url, { method: 'GET', headers: probe.headers, redirect: 'manual', signal: controller.signal });
+      const res = customFetch
+        ? await customFetch(probe.url, { method: 'GET', headers: probe.headers, redirect: 'manual', signal: controller.signal })
+        : await pinnedProbeRequest(probe.url, probe.headers, pinnedIp, pinnedFamily, {
+            timeoutMs,
+            signal: controller.signal,
+            requestImpl: opts.requestImpl,
+          });
       const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
       if (res.status >= 300 && res.status < 400) {
         const msg = `Blocked redirect response (HTTP ${res.status})`;

@@ -1,24 +1,12 @@
-// Obsidian Prism 全 17 通道表驱动挂载、3 级关键路径流水线、按需 Ch8 下发、配置广播收敛与拆卸引擎（消费 CHANNEL_REGISTRY）
+// Obsidian Prism 全 18 通道表驱动挂载、3 级关键路径流水线、按需 Ch8 下发、配置广播收敛与拆卸引擎（消费 CHANNEL_REGISTRY）
 import { OMNI_BINDING } from '../../vendor/omni-viewer/omni-server.mjs';
 import {
-  THOUGHT_BINDING,
-  SIDEBAR_BINDING,
-  INLINE_DIFF_BINDING,
-  WALLPAPER_BINDING,
-  SUGGESTER_BINDING,
-  PARTITIONS_BINDING,
-  PRISM_DOCK_BINDING,
+  THOUGHT_BINDING, SIDEBAR_BINDING, INLINE_DIFF_BINDING,
+  WALLPAPER_BINDING, SUGGESTER_BINDING, PARTITIONS_BINDING, PRISM_DOCK_BINDING,
 } from './constants.mjs';
 import {
-  ENTRY_FSM_STATES,
-  ensureEntryFsm,
-  transitionEntryState,
-  recordEntryCh1Outcome,
-  resetAllChannelCircuits,
-  recordChannelSuccess,
-  recordChannelSkipped,
-  recordChannelOff,
-  recordChannelFailure,
+  ENTRY_FSM_STATES, ensureEntryFsm, transitionEntryState, recordEntryCh1Outcome,
+  resetAllChannelCircuits, recordChannelSuccess, recordChannelSkipped, recordChannelOff, recordChannelFailure,
 } from './session-fsm.mjs';
 import { CHANNEL_STATIC_SPECS, buildSidebarCleanupExpression } from './channel-coordinator.mjs';
 
@@ -32,6 +20,10 @@ const BINDING_BY_CHANNEL = Object.freeze({
   projectPartitions: { name: (cdp) => cdp?.PARTITIONS_BINDING || PARTITIONS_BINDING, addedField: 'projectPartitionsBindingAdded' },
   prismDock: { name: (cdp) => cdp?.PRISM_DOCK_BINDING || PRISM_DOCK_BINDING, addedField: 'prismDockBindingAdded' },
 });
+const BINDING_MANAGED_CHANNELS = Object.freeze(['wallpaper', 'suggester', 'projectPartitions', 'prismDock']);
+const BINDING_MANAGED_SET = new Set(BINDING_MANAGED_CHANNELS);
+const TEARDOWN_BINDING_CHANNELS = Object.freeze(['sidebar', 'inlineDiff', ...BINDING_MANAGED_CHANNELS]);
+const HASH_RECONCILE_CHANNELS = new Set(['wallpaper', 'projectPartitions', 'prismDock']);
 
 const PERSISTENT_SPECS = Object.freeze(
   CHANNEL_STATIC_SPECS.filter((s) => s.injectMode === 'main-page-persistent').sort((a, b) => a.order - b.order)
@@ -337,9 +329,7 @@ export async function cleanupChannelOnEntry(orch, entry, spec, { forceSidebarCle
   if (!entry || !spec) return;
   const f = spec.fields;
   if (f.scriptField) await replaceEntryNewDocScript(entry, f.scriptField, '');
-  if (spec.id === 'sidebar' || spec.id === 'wallpaper' || spec.id === 'suggester' || spec.id === 'projectPartitions') {
-    await removeChannelBinding(orch, entry, spec.id);
-  }
+  if (spec.id === 'sidebar' || BINDING_MANAGED_SET.has(spec.id)) await removeChannelBinding(orch, entry, spec.id);
   if (!entry.session.closed) {
     const cleanupExpr = buildEffectiveCleanupExpr(orch, spec, forceSidebarCleanup);
     if (cleanupExpr) await evalFireAndForgetSafe(entry.session, cleanupExpr, timeoutMs);
@@ -359,16 +349,12 @@ export async function teardownAllEntryChannelScripts(
   for (const spec of PERSISTENT_SPECS) {
     if ((spec.id === 'mascot' && !resetMascot) || (spec.id === 'homeStudio' && !resetHomeStudio)) continue;
     const f = spec.fields;
-    if (f.scriptField) {
-      await replaceEntryNewDocScript(entry, f.scriptField, '', session);
-    }
+    if (f.scriptField) await replaceEntryNewDocScript(entry, f.scriptField, '', session);
     resetEntryChannelState(entry, spec, markSkippedNonHost);
   }
 
   if (removeBindings) {
-    for (const id of ['sidebar', 'inlineDiff', 'wallpaper', 'suggester', 'projectPartitions']) {
-      await removeChannelBinding(orch, entry, id);
-    }
+    for (const id of TEARDOWN_BINDING_CHANNELS) await removeChannelBinding(orch, entry, id);
   }
 }
 
@@ -384,7 +370,7 @@ export async function healSingleChannelOnEntry(orch, entry, spec, cfg, probe, { 
     await ensureChannelBinding(orch, entry, 'sidebar', 2600, true);
   } else if ((id === 'thought' || id === 'inlineDiff') && !afterCh1Heal) {
     await ensureChannelBinding(orch, entry, id, 2600, true);
-  } else if (id === 'wallpaper' || id === 'suggester' || id === 'projectPartitions') {
+  } else if (BINDING_MANAGED_SET.has(id)) {
     await ensureChannelBinding(orch, entry, id, 2600, true);
   }
 
@@ -397,7 +383,7 @@ export async function healSingleChannelOnEntry(orch, entry, spec, cfg, probe, { 
   if (f.scriptField && id !== 'sidebar') {
     const needScriptReplace =
       !entry[f.scriptField] ||
-      ((id === 'wallpaper' || id === 'projectPartitions') && Boolean(chHash && entry[f.scriptSigField] !== chHash)) ||
+      (HASH_RECONCILE_CHANNELS.has(id) && Boolean(chHash && entry[f.scriptSigField] !== chHash)) ||
       (id !== 'omni' && id !== 'thought' && !spec.tracksSkippedNonHost && Boolean(chSig && entry[f.scriptSigField] !== chSig));
     if (needScriptReplace) {
       const addedId = await replaceEntryNewDocScript(entry, f.scriptField, activeExpr);
@@ -758,7 +744,7 @@ export async function runBroadcastConfigRefresh(orch) {
                   await recordPersistentEvalOutcome(orch, entry, spec, evalRes, { chHash: hash, chSig: sig, scriptId: entry[f.scriptField], stage: 'broadcast' });
                 }
               } else if ((hadBefore || (!isAlwaysOnTrackable(spec) && id !== 'omni' && id !== 'thought' && !orch.isChannelEnabled(spec, currentCfg))) && !skippedStale && !entry.session.closed) {
-                if (id === 'wallpaper' || id === 'suggester' || id === 'projectPartitions') await removeChannelBinding(orch, entry, id);
+                if (BINDING_MANAGED_SET.has(id)) await removeChannelBinding(orch, entry, id);
                 if (hadBefore) await evalFireAndForgetSafe(entry.session, buildEffectiveCleanupExpr(orch, spec), 0);
                 resetEntryChannelState(entry, spec, false);
               }

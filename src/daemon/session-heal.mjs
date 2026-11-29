@@ -164,6 +164,7 @@ export async function verifyAndHealEntryUnlocked(orch, entry, force = false) {
         ].filter(Boolean)
       );
       entry.thoughtBindingAdded = true;
+      entry.prismDockBindingAdded = true;
       if (omniEnabled) entry.omniBindingAdded = true;
 
       const sidebarDocument = entry.sidebarDocument;

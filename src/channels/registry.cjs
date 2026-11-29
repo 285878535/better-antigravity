@@ -1,4 +1,4 @@
-// 声明式多通道微内核注册表（全仓 17 通道唯一真相源：CHANNEL_REGISTRY / 磁盘缓存格式 / 探针片段 / 打包清单 / 预算报表）
+// 声明式多通道微内核注册表（全仓 18 通道唯一真相源：CHANNEL_REGISTRY / 磁盘缓存格式 / 探针片段 / 打包清单 / 预算报表）
 'use strict';
 
 const fs = require('fs');
@@ -135,7 +135,7 @@ function defineSpec(cfg) {
   });
 }
 
-// 静态元数据清单（全部 17 条延迟/按需通道 Ch2~Ch17 唯一真相源）
+// 静态元数据清单（全部 18 条延迟/按需通道 Ch2~Ch17 + Ch20 唯一真相源）
 const CHANNEL_STATIC_SPECS = Object.freeze([
   defineSpec({
     id: 'omni', cacheFormat: 'minCode', channelNumber: 2, order: 20, tier: 'core', topLevelPack: true,
@@ -500,7 +500,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
       cdpBuildFn: 'buildPrismDockExpression',
       cdpRemoveConst: 'PRISM_DOCK_REMOVE_EXPRESSION',
     },
-    defaultShouldEnable: (cfg) => cfg?.prismDock !== 'off' && cfg?.prismDock !== false,
+    defaultShouldEnable: () => true,
     cfgSig: (cfg) => {
       const lang = resolveChannelLocaleSig(cfg);
       return lang ? `on:${lang}` : 'on';
@@ -614,7 +614,7 @@ function createChannelRegistry({ builders, readConfig }) {
     bindEntry('workbenchEnhancer', builders.shouldEnableWorkbenchEnhancer, builders.buildWorkbenchEnhancerChannelExpression),
     bindEntry('contextMenu', builders.shouldEnableContextMenu, builders.buildContextMenuChannelExpression),
     bindEntry('projectPartitions', builders.shouldEnableProjectPartitions, builders.buildProjectPartitionsExpression),
-    bindEntry('prismDock', builders.shouldEnablePrismDock, builders.buildPrismDockExpression),
+    bindEntry('prismDock', alwaysEnabled, builders.buildPrismDockExpression),
   ]);
 
   const registryById = new Map(CHANNEL_REGISTRY.map((ch) => [ch.id, ch]));

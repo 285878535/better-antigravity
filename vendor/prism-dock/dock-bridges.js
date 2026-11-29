@@ -77,6 +77,15 @@
     'dock.sys.checkUpdate': 'sysCheckUpdate', 'dock.sys.hostSettings': 'sysOpenNativeSettings',
     'dock.sys.ackTitle': 'sysAckTitle', 'dock.sys.uninstallPlugin': 'sysUninstallBtn',
     'dock.sys.uninstallWarn': 'sysUninstallConfirm', 'dock.sys.uninstallConfirm': 'sysUninstallBtn',
+    'dock.mod.appearance': 'tabAppearance', 'dock.mod.wallpaper': 'tabWallpaper',
+    'dock.mod.workspace': 'tabWorkspace', 'dock.mod.mascot': 'tabMascot',
+    'dock.mod.ai': 'tabAi', 'dock.mod.system': 'tabSystem',
+    'dock.mascot.disableTitle': 'masDisableTitle', 'dock.mascot.disableBody': 'masDisableDesc',
+    'dock.mascot.clearCache': 'masDisableClearCache', 'dock.mascot.disableConfirm': 'masDisableBtn',
+    'dock.mascot.disableSuccess': 'masDisableOk', 'dock.wallpaper.disablePrompt': 'wpDisableDesc',
+    'dock.wallpaper.disableFail': 'statusOffline', 'dock.ai.enablePrompt': 'aiEnablePrompt',
+    'dock.ai.disabledHint': 'aiDisabledHint', 'dock.system.firstRunHint': 'sysFirstRunHint',
+    'dock.system.about.firstRunHint': 'sysFirstRunHint',
   });
 
   const COMMON_9LOC = Object.freeze({
@@ -236,13 +245,33 @@
     return b.wp.call(action, payload);
   }
 
-  function callRepo(action, payload = {}, win) {
+  const AGY_MANAGED_BLOCKED_REPO_ACTIONS = new Set([
+    'update', 'uninstall', 'update-status', 'check-update', 'apply-update', 'pull', 'sync', 'status',
+  ]);
+
+  function isAgyDockManaged(win, stateOrOpts) {
+    const target = defWin(win);
+    const doc = target?.document || (typeof document !== 'undefined' ? document : null);
+    return Boolean(
+      stateOrOpts?.agyDockManaged ||
+      target?.__agPrismAgyDockManaged ||
+      G.__agPrismAgyDockManaged ||
+      doc?.documentElement?.getAttribute?.('data-agy-dock') === '1' ||
+      target?.__agPrismDock?.getState?.()?.agyDockManaged
+    );
+  }
+
+  function callRepo(action, payload = {}, win, stateOrOpts = null) {
+    const act = String(action || '');
+    if (AGY_MANAGED_BLOCKED_REPO_ACTIONS.has(act) && isAgyDockManaged(win, stateOrOpts)) {
+      return Promise.resolve({ ok: false, managedByAgyDock: true, error: 'Managed by Antigravity Dock' });
+    }
     const { target, b } = getBucket(win), ext = target?.__agPrismRepoBridge || G.__agPrismRepoBridge;
-    const arg = isObj(payload) ? { ...payload, action } : { action };
+    const arg = isObj(payload) ? { ...payload, action: act } : { action: act };
     if (isFn(ext)) return Promise.resolve(ext(arg));
     if (ext && isFn(ext.call)) return Promise.resolve(ext.call(arg));
     if (!b.repo) b.repo = createPendingRpc(() => target?.__agPrismRepoCall, '__agPrismRepoResolve', null, target, 15000);
-    return b.repo.call(action, payload);
+    return b.repo.call(act, payload);
   }
 
   function disposeWindowRpcs(win) {
@@ -261,35 +290,119 @@
 
   function openModal(a, b, c = {}) {
     const isLayer = Boolean(a && (a.nodeType || isFn(a.appendChild)));
-    const layer = isLayer ? a : a?.modalLayer, opts = isLayer ? (b || {}) : (a || {}), cfg = isLayer ? (c || {}) : (b || {});
+    const layer = isLayer ? a : a?.modalLayer;
+    const rawOpts = isLayer ? b : a;
+    const cfg = isLayer ? (c || {}) : (b || {});
     if (!layer || cfg.isDestroyed?.()) return Promise.resolve(false);
     const el = isFn(cfg.el) ? cfg.el : createEl(cfg.doc || layer.ownerDocument);
     const t = isFn(cfg.t) ? cfg.t : createTranslator(cfg.state || {});
+    const isCustomRender = isFn(rawOpts);
+    const opts = isCustomRender ? {} : (rawOpts || {});
     closeModal(layer);
-    return new Promise((resolve) => {
+    let cancelFn = () => {};
+    const promise = new Promise((resolve) => {
       let done = false;
-      const finish = (ok) => {
-        if (done) return; done = true;
+      let busy = false;
+      const finish = (ok, invokeCancel) => {
+        if (done) return;
+        done = true;
         if (activeModals.get(layer) === cancel) activeModals.delete(layer);
-        layer.replaceChildren?.(); layer.hidden = true;
-        try { if (ok) opts.onConfirm?.(); else opts.onCancel?.(); } catch {}
+        layer.replaceChildren?.();
+        layer.hidden = true;
+        if (invokeCancel && isFn(opts.onCancel)) { try { opts.onCancel(); } catch {} }
+        if (isFn(opts.onClose) && (!invokeCancel || opts.onClose !== opts.onCancel)) { try { opts.onClose(); } catch {} }
         resolve(Boolean(ok));
       };
-      const cancel = () => finish(false);
+      const cancel = () => finish(false, true);
+      const closeFromCaller = (ok = true) => finish(Boolean(ok), false);
+      cancelFn = cancel;
       activeModals.set(layer, cancel);
-      const body = opts.content?.nodeType ? opts.content : el('div', { class: 'dock-modal-body' }, String(opts.body || ''));
-      const card = el('div', { class: 'dock-modal-card', role: 'dialog', 'aria-modal': 'true' },
-        opts.title ? el('h3', { class: 'dock-modal-title' }, String(opts.title)) : null, body,
-        el('div', { class: 'dock-modal-actions' },
-          opts.hideCancel ? null : el('button', { type: 'button', class: 'dock-btn', onClick: () => finish(false) }, opts.cancelText || t('confirmCancel')),
-          el('button', { type: 'button', class: opts.danger ? 'dock-btn is-danger' : 'dock-btn is-primary', onClick: () => finish(true) }, opts.confirmText || t('confirmOk'))
-        )
-      );
-      const bd = el('div', { class: 'dock-modal-backdrop', onClick: (e) => { if (e.target === bd) finish(false); } }, card);
+
+      const errBox = el('div', { class: 'dock-modal-error dock-inline-status is-err', role: 'alert', hidden: true });
+      const showErr = (msg) => { errBox.textContent = String(msg || 'Action failed'); errBox.hidden = false; };
+      const clearErr = () => { errBox.textContent = ''; errBox.hidden = true; };
+
+      let card;
+      if (isCustomRender) {
+        card = el('div', { class: 'dock-modal-card', role: 'dialog', 'aria-modal': 'true' });
+        try { rawOpts(card, closeFromCaller); } catch (err) { showErr(err?.message || err); card.appendChild(errBox); }
+      } else {
+        const body = opts.content?.nodeType ? opts.content : el('div', { class: 'dock-modal-body' }, String(opts.body || ''));
+        let actionsRow;
+        if (Array.isArray(opts.actions) && opts.actions.length > 0) {
+          actionsRow = el('div', { class: 'dock-modal-actions' });
+          for (const act of opts.actions) {
+            if (!isObj(act)) continue;
+            const v = act.variant || act.tone || (act.danger ? 'danger' : act.primary ? 'primary' : '');
+            const cls = v === 'danger' ? 'dock-btn is-danger' : v === 'primary' ? 'dock-btn is-primary' : 'dock-btn';
+            const btn = el('button', {
+              type: 'button',
+              class: cls,
+              onClick: async () => {
+                if (done || busy) return;
+                if (!isFn(act.onClick)) {
+                  const isPos = v === 'primary' || v === 'danger';
+                  finish(isPos, !isPos);
+                  return;
+                }
+                clearErr();
+                try {
+                  const r = await act.onClick(closeFromCaller);
+                  if (r === false) return;
+                } catch (err) {
+                  showErr(err?.message || err);
+                }
+              },
+            }, String(act.label || ''));
+            actionsRow.appendChild(btn);
+          }
+        } else {
+          let okBtn = null;
+          const runConfirm = async () => {
+            if (done || busy) return;
+            if (!isFn(opts.onConfirm)) { finish(true, false); return; }
+            busy = true;
+            clearErr();
+            if (okBtn) okBtn.disabled = true;
+            try {
+              const r = await opts.onConfirm(closeFromCaller);
+              if (done) return;
+              if (r === false) {
+                busy = false;
+                if (okBtn) okBtn.disabled = false;
+                return;
+              }
+              finish(true, false);
+            } catch (err) {
+              busy = false;
+              if (okBtn) okBtn.disabled = false;
+              showErr(err?.message || err);
+            }
+          };
+          okBtn = el('button', {
+            type: 'button',
+            class: opts.danger ? 'dock-btn is-danger' : 'dock-btn is-primary',
+            onClick: runConfirm,
+          }, opts.confirmText || t('confirmOk'));
+          actionsRow = el('div', { class: 'dock-modal-actions' },
+            opts.hideCancel ? null : el('button', { type: 'button', class: 'dock-btn', onClick: cancel }, opts.cancelText || t('confirmCancel')),
+            okBtn
+          );
+        }
+        card = el('div', { class: 'dock-modal-card', role: 'dialog', 'aria-modal': 'true' },
+          opts.title ? el('h3', { class: 'dock-modal-title' }, String(opts.title)) : null,
+          body,
+          errBox,
+          actionsRow
+        );
+      }
+      const bd = el('div', { class: 'dock-modal-backdrop', onClick: (e) => { if (e.target === bd) cancel(); } }, card);
       layer.replaceChildren?.(bd);
       if (!layer.children?.length) layer.appendChild(bd);
       layer.hidden = false;
     });
+    promise.close = cancelFn;
+    return promise;
   }
 
   function showToast(a, msg, tone = 'info', helpers = {}) {
@@ -348,10 +461,13 @@
     const cur = state.config?.[key], mod = cur !== undefined && cur !== targetDef;
     const el = isFn(ctx?.el) ? ctx.el : createEl(ctx?.doc), t = isFn(ctx?.t) ? ctx.t : createTranslator(state), lbl = t('btnResetDefault');
     return el('button', {
-      type: 'button', class: mod ? 'dock-reset-dot is-modified' : 'dock-reset-dot', hidden: !mod,
+      type: 'button', class: mod ? 'dock-reset-dot reset-dot-btn is-modified' : 'dock-reset-dot reset-dot-btn', hidden: !mod,
       title: `${lbl}: ${String(targetDef ?? '')}`, 'aria-label': `${lbl} ${key}`, 'data-reset-key': key,
       onClick: (ev) => { ev?.stopPropagation?.(); if (isFn(onReset)) onReset(targetDef, key); else ctx?.patchConfig?.({ [key]: targetDef }); },
-    });
+    },
+      el('span', { class: 'dot-core', 'aria-hidden': 'true' }),
+      el('span', { class: 'dot-icon', 'aria-hidden': 'true' }, '\u21ba')
+    );
   }
 
   function resolveTheme(cfg, doc) {

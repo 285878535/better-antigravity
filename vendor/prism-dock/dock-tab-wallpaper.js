@@ -387,102 +387,43 @@
     return [worldsGroup, localGroup, steamGroup, recentGroup];
   }
 
-  function buildGhostSlider(ctx, sp, slotKey) {
-    const valEl = mk(ctx, 'span', { class: 'slider-val', text: sp.fmt(sp.val) });
-    const lblLine = mk(ctx, 'div', { class: 'ctrl-label-line' }, [mk(ctx, 'span', { class: 'ctrl-label', text: sp.label })]);
-    const rangeEl = mk(ctx, 'input', {
-      type: 'range', class: 'prism-slider', min: String(sp.min), max: String(sp.max), step: String(sp.step), value: String(sp.val),
-      'aria-label': sp.label, 'data-testid': `prism-wp-slider-${sp.key}`,
-    });
-    if (typeof ctx.renderResetDot === 'function') {
-      try {
-        const dot = ctx.renderResetDot(sp.key, sp.defVal, (v) => {
-          rangeEl.value = String(v); valEl.textContent = sp.fmt(v);
-          void callWp(ctx, 'save-config', sp.patch(v, slotKey), { skipRefresh: true });
-        });
-        if (dot && typeof dot === 'object') lblLine.appendChild(dot);
-      } catch {}
-    }
-    const rowEl = mk(ctx, 'div', { class: 'ctrl-row is-stacked', 'data-prism-control': `wp.${sp.key}`, 'data-testid': `prism-dock-ctrl-wp-${sp.key}` }, [
-      mk(ctx, 'div', { class: 'slider-head' }, [lblLine, valEl]), rangeEl,
-    ]);
-    let lastSent = Number(sp.val);
-    const commit = (raw) => {
-      const next = clamp(raw !== undefined ? raw : rangeEl.value, sp.min, sp.max, sp.defVal);
-      valEl.textContent = sp.fmt(next);
-      if (next === lastSent) return;
-      lastSent = next;
-      void callWp(ctx, 'save-config', sp.patch(next, slotKey), { skipRefresh: true });
-    };
-    rangeEl.addEventListener('input', () => {
-      const next = clamp(rangeEl.value, sp.min, sp.max, sp.defVal);
-      valEl.textContent = sp.fmt(next);
-      try { G.__agPrismWallpaper?.previewVisualVars?.({ [sp.key]: next }); } catch {}
-    });
-    if (typeof ctx.bindGhostSlider === 'function') ctx.bindGhostSlider(rowEl, rangeEl, (v) => commit(v));
-    else rangeEl.addEventListener('change', () => commit(rangeEl.value));
-    return rowEl;
-  }
-
-  function buildOptics(ctx, cfg, slotKey, slotCfg) {
-    const mood = ['auto', 'editorial', 'focus', 'immersive'].includes(slotCfg.directorMood) ? slotCfg.directorMood : 'auto';
-    const stage = ['melt', 'island', 'aperture'].includes(slotCfg.stage) ? slotCfg.stage : 'melt';
-    const fit = (slotCfg.fit || cfg.fit) === 'contain' ? 'contain' : 'cover';
-    const coDef = slotKey === 'light' ? 0.66 : 0.52;
-    const pct = (v) => `${Math.round(v * 100)}%`;
-
-    const dirGroup = mk(ctx, 'section', { class: 'dock-group', 'data-dock-section': 'wp-director' }, [
-      mk(ctx, 'div', { class: 'group-head' }, [mk(ctx, 'h3', { class: 'group-title', text: tx(ctx, 'wpOpticsMood', 'Director & Stage') })]),
-      mk(ctx, 'div', { class: 'ctrl-row is-stacked', 'data-prism-control': 'wp.directorMood' }, [
-        mk(ctx, 'span', { class: 'ctrl-label', text: tx(ctx, 'wpOpticsMood', 'Director Mood') }),
-        makeSeg(ctx, 'mood', mood, [['auto', tx(ctx, 'wpMoodAuto', 'Auto')], ['editorial', tx(ctx, 'wpMoodEditorial', 'Editorial')], ['focus', tx(ctx, 'wpMoodFocus', 'Focus')], ['immersive', tx(ctx, 'wpMoodImmersive', 'Immersive')]], (v) => void callWp(ctx, 'save-config', { enabled: true, activeSlotKey: slotKey, slot: slotKey, directorMood: v })),
-      ]),
-      mk(ctx, 'div', { class: 'ctrl-row is-stacked', 'data-prism-control': 'wp.stage' }, [
-        mk(ctx, 'span', { class: 'ctrl-label', text: tx(ctx, 'wpOpticsStage', 'Stage') }),
-        makeSeg(ctx, 'stage', stage, [['melt', tx(ctx, 'wpStageMelt', 'Melt')], ['island', tx(ctx, 'wpStageIsland', 'Island')], ['aperture', tx(ctx, 'wpStageAperture', 'Aperture')]], (v) => void callWp(ctx, 'save-config', { enabled: true, activeSlotKey: slotKey, slot: slotKey, stage: v })),
-      ]),
-    ]);
-
-    const sliders = [
-      { key: 'opacity', label: tx(ctx, 'wpOpacity', 'Opacity'), min: 0.05, max: 0.95, step: 0.01, defVal: slotKey === 'light' ? 0.3 : 0.36, val: clamp(slotCfg.exposure ?? cfg.opacity, 0.05, 0.95, 0.36), fmt: pct, patch: (v, sk) => ({ activeSlotKey: sk, slot: sk, opacity: v, exposure: v }) },
-      { key: 'blurPx', label: tx(ctx, 'wpBlur', 'Blur'), min: 0, max: 24, step: 1, defVal: 0, val: Math.round(clamp(slotCfg.blurPx ?? cfg.blurPx, 0, 24, 0)), fmt: (v) => `${Math.round(v)}px`, patch: (v, sk) => ({ activeSlotKey: sk, slot: sk, blurPx: Math.round(v) }) },
-      { key: 'dimOverlay', label: tx(ctx, 'wpDim', 'Dim Overlay'), min: 0, max: 0.85, step: 0.01, defVal: 0.45, val: clamp(cfg.dimOverlay, 0, 0.85, 0.45), fmt: pct, patch: (v, sk) => ({ activeSlotKey: sk, slot: sk, dimOverlay: v }) },
-      { key: 'convOverlay', label: tx(ctx, 'wpConvOverlay', 'Conversation Scrim'), min: 0, max: 1, step: 0.01, defVal: coDef, val: cfg.convOverlay == null ? coDef : clamp(cfg.convOverlay, 0, 1, coDef), fmt: pct, patch: (v, sk) => ({ activeSlotKey: sk, slot: sk, convOverlay: v }) },
-      { key: 'scale', label: tx(ctx, 'wpScale', 'Scale'), min: 1, max: 1.25, step: 0.01, defVal: 1, val: clamp(slotCfg.scale ?? cfg.scale, 1, 1.25, 1), fmt: pct, patch: (v, sk) => ({ activeSlotKey: sk, slot: sk, scale: Number(v.toFixed(2)) }) },
-      { key: 'sat', label: tx(ctx, 'wpSaturation', 'Saturation'), min: 0.5, max: 1.6, step: 0.05, defVal: 1, val: clamp(slotCfg.sat ?? cfg.sat, 0.5, 1.6, 1), fmt: pct, patch: (v, sk) => ({ activeSlotKey: sk, slot: sk, sat: Number(v.toFixed(2)) }) },
-    ];
-
-    const sliderGroup = mk(ctx, 'section', { class: 'dock-group', 'data-dock-section': 'wp-optics' }, [
-      mk(ctx, 'div', { class: 'group-head' }, [mk(ctx, 'h3', { class: 'group-title', text: tx(ctx, 'wpSubOptics', 'Optics') })]),
-      ...sliders.map((s) => buildGhostSlider(ctx, s, slotKey)),
-    ]);
-
-    const playGroup = mk(ctx, 'section', { class: 'dock-group', 'data-dock-section': 'wp-playback' }, [
-      mk(ctx, 'div', { class: 'ctrl-row is-stacked', 'data-prism-control': 'wp.fit' }, [
-        mk(ctx, 'span', { class: 'ctrl-label', text: tx(ctx, 'wpFit', 'Fit') }),
-        makeSeg(ctx, 'fit', fit, [['cover', tx(ctx, 'wpFitCover', 'Cover')], ['contain', tx(ctx, 'wpFitContain', 'Contain')]], (v) => void callWp(ctx, 'save-config', { activeSlotKey: slotKey, slot: slotKey, fit: v })),
-      ]),
-      mk(ctx, 'div', { class: 'ctrl-row', 'data-prism-control': 'wp.pauseOnBlur' }, [
-        mk(ctx, 'span', { class: 'ctrl-label', text: tx(ctx, 'wpPauseBlur', 'Pause on Window Blur') }),
-        makeSwitch(ctx, 'prism-wp-pause-blur', cfg.pauseOnBlur !== false, (v) => void callWp(ctx, 'save-config', { pauseOnBlur: v })),
-      ]),
-    ]);
-
-    return [dirGroup, sliderGroup, playGroup];
+  function getOpticsMod() {
+    const m = G.__agPrismDockWallpaperOptics || (typeof window !== 'undefined' ? window.__agPrismDockWallpaperOptics : null);
+    if (m && typeof m.renderOptics === 'function') return m;
+    if (typeof require === 'function') { try { return require('./dock-tab-wallpaper-optics.js'); } catch {} }
+    return null;
   }
 
   function openDisableModal(ctx) {
     const cb = mk(ctx, 'input', { type: 'checkbox', checked: false, 'data-testid': 'prism-wp-disable-clear-cache' });
+    const errEl = mk(ctx, 'div', { class: 'dock-form-error' });
     const desc = tx(ctx, 'wpDisableDesc', 'Disabling Wallpaper releases media streams and hides this tab. You can re-enable it anytime in System.');
     const content = mk(ctx, 'div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } }, [
       mk(ctx, 'p', { class: 'modal-desc', text: desc }),
       mk(ctx, 'label', { class: 'modal-check-row' }, [cb, mk(ctx, 'span', { text: tx(ctx, 'wpDisableClearCache', 'Also clear local thumbnail & media cache') })]),
+      errEl,
     ]);
     const onConfirm = async () => {
-      if (typeof ctx.callDock !== 'function') return;
-      const res = await ctx.callDock('module-disable', { moduleId: 'wallpaper', clearCache: Boolean(cb.checked) });
-      if (res && res.ok !== false) { ctx.toast?.(tx(ctx, 'statusSaved', 'Wallpaper disabled and tab hidden'), 'ok'); ctx.switchTab?.('appearance'); ctx.refresh?.(); }
-      else ctx.toast?.(String(res?.error || tx(ctx, 'statusOffline', 'Failed to disable module')), 'err');
+      if (typeof ctx.callDock !== 'function') return false;
+      errEl.textContent = '';
+      try {
+        const res = await ctx.callDock('module-disable', { moduleId: 'wallpaper', clearCache: Boolean(cb.checked) });
+        if (res && res.ok !== false) {
+          ctx.toast?.(tx(ctx, 'statusSaved', 'Wallpaper disabled and tab hidden'), 'ok');
+          await ctx.refresh?.(res.config ? { config: res.config, activeTab: 'appearance' } : { activeTab: 'appearance' });
+          if (ctx.state?.activeTab !== 'appearance') ctx.switchTab?.('appearance');
+          return true;
+        }
+        const msg = String(res?.error || tx(ctx, 'statusOffline', 'Failed to disable module'));
+        errEl.textContent = msg;
+        ctx.toast?.(msg, 'err');
+        return false;
+      } catch (err) {
+        const msg = String(err?.message || tx(ctx, 'statusOffline', 'Failed to disable module'));
+        errEl.textContent = msg;
+        ctx.toast?.(msg, 'err');
+        return false;
+      }
     };
     if (typeof ctx.openModal === 'function') {
       ctx.openModal({ title: tx(ctx, 'wpDisableTitle', 'Disable Wallpaper & Hide Tab'), content, body: desc, confirmText: tx(ctx, 'wpDisableBtn', 'Disable Wallpaper & Hide Tab'), cancelText: tx(ctx, 'confirmCancel', 'Cancel'), danger: true, onConfirm });
@@ -510,8 +451,15 @@
     const steamItems = Array.isArray(wp.steam?.items) && wp.steam.items.length ? wp.steam.items : ui.steamItems;
     const scrollRoot = container.closest ? container.closest('.dock-main') : null;
     container.appendChild(buildStickyTop(ctx, cfg, slotKey, slotCfg, steamItems));
-    for (const sec of (ui.subtab === 'optics' ? buildOptics(ctx, cfg, slotKey, slotCfg) : buildGallery(ctx, wp, cfg, slotKey, slotCfg, steamItems, scrollRoot))) {
-      if (sec) container.appendChild(sec);
+    if (ui.subtab === 'optics') {
+      const opticsMod = getOpticsMod();
+      if (opticsMod && typeof opticsMod.renderOptics === 'function') {
+        opticsMod.renderOptics(container, ctx, { cfg, slotKey, slotCfg }, (patch, opts) => callWp(ctx, 'save-config', patch, opts));
+      }
+    } else {
+      for (const sec of buildGallery(ctx, wp, cfg, slotKey, slotCfg, steamItems, scrollRoot)) {
+        if (sec) container.appendChild(sec);
+      }
     }
     container.appendChild(buildFooter(ctx));
   }
@@ -522,6 +470,18 @@
       const title = tx(ctx, tKey, fb);
       return { id: `wallpaper:${key}`, key, tab: 'wallpaper', subtab, section, title, label: title, keywords };
     };
+    const opticsMod = getOpticsMod();
+    const rawOptics = opticsMod && typeof opticsMod.getOpticsSearchItems === 'function' ? opticsMod.getOpticsSearchItems(ctx) : [];
+    const opticsItems = Array.isArray(rawOptics)
+      ? rawOptics.map((o) => ({
+          ...o,
+          key: o.key || o.controlKey,
+          tab: o.tab || 'wallpaper',
+          subtab: o.subtab || 'optics',
+          section: o.section || o.group || gOpt,
+          title: o.title || o.label,
+        }))
+      : [];
     return [
       it('wp.enabled', 'gallery', gGal, 'wpMasterEnable', 'Enable Wallpaper', ['wallpaper', 'enable', 'background']),
       it('wp.syncLightDarkSlot', 'gallery', gGal, 'wpSlotSync', 'Sync Dark / Light Slot', ['wallpaper', 'slot', 'dark', 'light', 'sync']),
@@ -529,16 +489,7 @@
       it('wp.local', 'gallery', gGal, 'wpLocalImport', 'Local Media', ['local', 'pick', 'file', 'image', 'video', 'path']),
       it('wp.steam', 'gallery', gGal, 'wpSteamTitle', 'Steam Workshop', ['steam', 'workshop', 'detect', 'authorize', 'scan']),
       it('wp.recent', 'gallery', gGal, 'wpRecentTitle', 'Recent & Favorites', ['recent', 'favorites', 'star', 'history']),
-      it('wp.directorMood', 'optics', gOpt, 'wpOpticsMood', 'Director Mood', ['mood', 'auto', 'editorial', 'focus', 'immersive']),
-      it('wp.stage', 'optics', gOpt, 'wpOpticsStage', 'Stage', ['stage', 'melt', 'island', 'aperture']),
-      it('wp.opacity', 'optics', gOpt, 'wpOpacity', 'Opacity', ['opacity', 'exposure', 'slider']),
-      it('wp.blurPx', 'optics', gOpt, 'wpBlur', 'Blur', ['blur', 'px', 'slider']),
-      it('wp.dimOverlay', 'optics', gOpt, 'wpDim', 'Dim Overlay', ['dim', 'overlay', 'scrim', 'slider']),
-      it('wp.convOverlay', 'optics', gOpt, 'wpConvOverlay', 'Conversation Scrim', ['conversation', 'overlay', 'scrim', 'slider']),
-      it('wp.scale', 'optics', gOpt, 'wpScale', 'Scale', ['scale', 'zoom', 'slider']),
-      it('wp.sat', 'optics', gOpt, 'wpSaturation', 'Saturation', ['saturation', 'sat', 'color', 'slider']),
-      it('wp.fit', 'optics', gOpt, 'wpFit', 'Fit', ['fit', 'cover', 'contain']),
-      it('wp.pauseOnBlur', 'optics', gOpt, 'wpPauseBlur', 'Pause on Window Blur', ['pause', 'blur', 'video']),
+      ...opticsItems,
       it('wp.disableModule', 'gallery', gGal, 'wpDisableBtn', 'Disable Wallpaper & Hide Tab', ['disable', 'hide', 'cache', 'module']),
     ];
   }

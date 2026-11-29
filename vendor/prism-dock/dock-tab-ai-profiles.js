@@ -148,7 +148,9 @@
           danger: Boolean(a.danger),
           onClick: function (sc) {
             if (a === primaryAct) confirmedByAction = true;
-            return typeof a.onClick === 'function' ? a.onClick(sc || closeProxy) : (sc || closeProxy)();
+            var res = typeof a.onClick === 'function' ? a.onClick(sc || closeProxy) : (sc || closeProxy)();
+            if (a === primaryAct) Promise.resolve(res).finally(function () { confirmedByAction = false; });
+            return res;
           },
         };
       });
@@ -157,7 +159,12 @@
         confirmText: primaryAct ? primaryAct.label : undefined,
         cancelText: cancelAct ? cancelAct.label : undefined,
         danger: Boolean(primaryAct && primaryAct.danger),
-        onConfirm: function () { if (!confirmedByAction && primaryAct && typeof primaryAct.onClick === 'function') primaryAct.onClick(closeProxy); },
+        onConfirm: function () {
+          if (!confirmedByAction && primaryAct && typeof primaryAct.onClick === 'function') {
+            return primaryAct.onClick(closeProxy);
+          }
+          return true;
+        },
         onCancel: opts.onClose, onClose: opts.onClose,
       });
       return handle;
@@ -262,8 +269,8 @@
           onClick: function (close) {
             var nameVal = String(nameInp.value || '').trim();
             var urlVal = String(urlInp.value || '').trim();
-            if (!nameVal) { errMsg.textContent = tr(ctx, 'dock.ai.errNameRequired', 'Profile name is required'); return; }
-            if (!urlVal) { errMsg.textContent = tr(ctx, 'dock.ai.errUrlRequired', 'Base URL is required'); return; }
+            if (!nameVal) { errMsg.textContent = tr(ctx, 'dock.ai.errNameRequired', 'Profile name is required'); return false; }
+            if (!urlVal) { errMsg.textContent = tr(ctx, 'dock.ai.errUrlRequired', 'Base URL is required'); return false; }
             var draft = {
               protocol: protoSel.value || 'openai-compat',
               name: nameVal,
@@ -277,17 +284,21 @@
             var rawKey = String(keyInp.value || '').trim();
             if (rawKey || !isEdit) draft.apiKey = rawKey;
             errMsg.textContent = '';
-            invokeDock(ctx, 'llm-save-profile', { profile: draft }).then(function (res) {
+            return invokeDock(ctx, 'llm-save-profile', { profile: draft }).then(function (res) {
               if (!res || !res.ok) {
                 errMsg.textContent = (res && res.error) || tr(ctx, 'dock.ai.saveFailed', 'Failed to save profile');
-                return;
+                return false;
               }
               var finish = function (cbRes) {
                 close();
                 if (!cbRes || !cbRes.toastHandled) notify(ctx, tr(ctx, 'dock.ai.profileSaved', 'Profile saved'), 'ok');
+                return true;
               };
-              if (typeof onSaved === 'function') Promise.resolve(onSaved(res, res.profile)).then(finish, function () { finish(); });
-              else finish();
+              if (typeof onSaved === 'function') return Promise.resolve(onSaved(res, res.profile)).then(finish, function () { return finish(); });
+              return finish();
+            }).catch(function (err) {
+              errMsg.textContent = (err && err.message) || tr(ctx, 'dock.ai.saveFailed', 'Failed to save profile');
+              return false;
             });
           },
         },
@@ -307,6 +318,8 @@
       body.appendChild(el(doc, 'p', '', tr(ctx, 'dock.ai.deleteConfirm', 'Delete this LLM profile? This action cannot be undone.')));
     }
     body.appendChild(el(doc, 'div', 'dock-muted', (profile.name || profile.id || '') + (profile.baseUrl ? ' (' + profile.baseUrl + ')' : '')));
+    var errMsg = el(doc, 'div', 'dock-form-error');
+    body.appendChild(errMsg);
 
     return openDockModal(doc, modalContainer, ctx, {
       title: tr(ctx, 'dock.ai.deleteProfileTitle', 'Delete LLM Profile'),
@@ -317,15 +330,24 @@
           label: bound.length > 0 ? tr(ctx, 'dock.ai.pauseAndDelete', 'Pause Features & Delete') : tr(ctx, 'dock.common.delete', 'Delete'),
           danger: true,
           onClick: function (close) {
-            invokeDock(ctx, 'llm-delete-profile', { id: profile.id }).then(function (res) {
+            errMsg.textContent = '';
+            return invokeDock(ctx, 'llm-delete-profile', { id: profile.id }).then(function (res) {
               if (res && res.ok) {
                 if (Array.isArray(res.pausedBindings) && res.pausedBindings.indexOf('thought') >= 0) setCfg(ctx, 'thoughtTranslate', 'off');
                 close();
                 if (opts && typeof opts.onStateChange === 'function') opts.onStateChange(res.state, { action: 'delete', res: res });
                 notify(ctx, tr(ctx, 'dock.ai.profileDeleted', 'Profile deleted'), 'ok');
-              } else {
-                notify(ctx, (res && res.error) || tr(ctx, 'dock.ai.deleteFailed', 'Delete failed'), 'error');
+                return true;
               }
+              var msg = (res && res.error) || tr(ctx, 'dock.ai.deleteFailed', 'Delete failed');
+              errMsg.textContent = msg;
+              notify(ctx, msg, 'error');
+              return false;
+            }).catch(function (err) {
+              var msg = (err && err.message) || tr(ctx, 'dock.ai.deleteFailed', 'Delete failed');
+              errMsg.textContent = msg;
+              notify(ctx, msg, 'error');
+              return false;
             });
           },
         },
