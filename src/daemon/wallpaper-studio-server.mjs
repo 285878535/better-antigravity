@@ -236,11 +236,51 @@ export async function executeWallpaperRpc(rpc, action, actionPayload = {}, { ent
     result = !svc || typeof svc.handleAction !== 'function'
       ? { ok: false, error: 'wallpaper_service_unavailable' }
       : await svc.handleAction(act, safePayload, { getActiveTheme: () => detectActiveThemeFromConfig(cdpT) });
+    if (
+      act === 'get-state'
+      && result
+      && result.ok
+      && result.steam?.authorized
+      && result.steam?.authorizedRoot
+      && !result.steam?.scanned
+      && !(Array.isArray(result.steam?.items) && result.steam.items.length > 0)
+      && typeof svc?.handleAction === 'function'
+    ) {
+      const scanRes = await svc.handleAction('scan-steam', {}).catch(() => null);
+      if (scanRes && scanRes.ok) {
+        const refreshed = await svc.handleAction(act, safePayload, { getActiveTheme: () => detectActiveThemeFromConfig(cdpT) }).catch(() => null);
+        if (refreshed && refreshed.ok) result = refreshed;
+        else {
+          result = {
+            ...result,
+            steam: {
+              ...result.steam,
+              scanned: true,
+              scannedAt: Date.now(),
+              items: Array.isArray(scanRes.items) ? scanRes.items : [],
+              ...(scanRes.stats ? { stats: scanRes.stats } : {}),
+            },
+          };
+        }
+      }
+    }
   } catch (err) {
     result = { ok: false, error: sanitizeSecretText(err?.message || err) };
   }
 
-  const studioPort = resolveStudioPortFromRpc(rpc);
+  let studioPort = resolveStudioPortFromRpc(rpc);
+  if (!studioPort) {
+    const srv = rpc?.channelOrchestrator?.services?.wallpaperStudioServer
+      || rpc?.channelOrchestrator?.wallpaperStudioServer
+      || rpc?.wallpaperStudioServer || null;
+    if (srv?._startingPromise) {
+      await srv._startingPromise.catch(() => null);
+      studioPort = resolveStudioPortFromRpc(rpc);
+    } else if (typeof rpc?.channelOrchestrator?.services?.startWallpaperStudioServer === 'function') {
+      await rpc.channelOrchestrator.services.startWallpaperStudioServer().catch(() => null);
+      studioPort = resolveStudioPortFromRpc(rpc);
+    }
+  }
   const studioToken = resolveStudioTokenFromRpc(rpc);
   const cdp = rpc.getCdp();
   const themeOverride = readThemeOverrideFromConfig(cdp);

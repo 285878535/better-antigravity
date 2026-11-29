@@ -2155,3 +2155,58 @@ test('Phase 1: POST /api/wallpaper set-theme 与 GET /api/wallpaper/state 返回
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('P0-1: WallpaperStudioServer 自举监听后 get-state 返回 diagnostics.serverRunning: true 且惰性扫描已授权 Steam 壁纸', async () => {
+  const tmpDir = mkTempDir('prism-wp-p01-autostate-');
+  const configPath = path.join(tmpDir, 'obsidian-prism-wallpaper.json');
+  const workshopRoot = path.join(tmpDir, '431960');
+  const itemDir = path.join(workshopRoot, '334455');
+  fs.mkdirSync(itemDir, { recursive: true });
+  fs.writeFileSync(path.join(itemDir, 'project.json'), JSON.stringify({ title: 'Lazy Auto Item', type: 'scene', preview: 'preview.png' }));
+  fs.writeFileSync(path.join(itemDir, 'preview.png'), makePngBytes(24));
+
+  const seedSvc = createWallpaperService({ configPath });
+  await seedSvc.handleRpc('authorize-steam', { path: workshopRoot });
+  await seedSvc.dispose();
+
+  // Simulate daemon restart: fresh createWallpaperService with empty in-memory steamCache & enabled=false
+  const svc = createWallpaperService({ configPath });
+  const rpc = new RpcDispatcher({
+    getCdp: () => ({ readConfig: () => ({ theme: 'dark', skin: 'prism-obsidian' }) }),
+    sessionRegistry: { sessions: new Map() },
+    channelOrchestrator: { ensureWallpaperService: async () => svc },
+  });
+  const token = 'p01-autostate-tok';
+  const srv = new WallpaperStudioServer({
+    rootDir: ROOT,
+    studioWebPort: 0,
+    studioUiToken: token,
+    ensureWallpaperService: async () => svc,
+    executeWallpaperRpc: (action, payload, opts) => executeWallpaperRpc(rpc, action, payload, opts),
+  });
+  rpc.channelOrchestrator.wallpaperStudioServer = srv;
+
+  try {
+    await srv.start();
+    const port = srv.getPort();
+    assert.ok(port > 0);
+    const stateRes = await httpRequest({
+      port,
+      reqPath: '/api/wallpaper/state',
+      headers: { Host: `127.0.0.1:${port}`, 'x-sidecar-token': token },
+    });
+    assert.equal(stateRes.statusCode, 200);
+    const json = JSON.parse(stateRes.body.toString('utf8'));
+    assert.equal(json.ok, true);
+    assert.equal(json.serverRunning, true);
+    assert.equal(json.diagnostics?.serverRunning, true);
+    assert.equal(json.steam?.authorized, true);
+    assert.equal(json.steam?.scanned, true);
+    assert.equal(json.steam?.items?.length, 1);
+    assert.equal(json.steam?.items?.[0]?.id, '334455');
+  } finally {
+    await srv.stop();
+    await svc.dispose();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

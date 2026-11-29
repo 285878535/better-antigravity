@@ -169,8 +169,9 @@
         vibrantSoft: `rgba(${vT},${light ? (mono ? '0.11' : '0.12') : (mono ? '0.14' : '0.16')})`,
         vibrantBorder: `rgba(${vT},${light ? (mono ? '0.26' : '0.32') : (mono ? '0.32' : '0.38')})`,
         mutedRgb: mRgb, mutedTuple: mT, mutedHex: rgbToHex(mRgb), surfaceTintRgb: sRgb, surfaceTintTuple: sT,
-        surfacePaperBg: light ? `rgba(${sT},${mono ? '0.42' : '0.40'})` : `rgba(${sT},${mono ? '0.78' : '0.76'})`,
-        surfaceBorder: mono ? (light ? 'rgba(255,255,255,0.55)' : 'rgba(212,216,224,0.14)') : (light ? 'rgba(255,255,255,0.55)' : `rgba(${vT},0.22)`),
+        surfacePaperBg: light ? `rgba(${sT},${mono ? '0.66' : '0.64'})` : `rgba(${sT},${mono ? '0.78' : '0.76'})`,
+        surfaceBorder: mono ? (light ? 'rgba(74,81,94,0.14)' : 'rgba(212,216,224,0.14)') : `rgba(${vT},${light ? '0.18' : '0.22'})`,
+        refractColor: mono ? (light ? 'rgba(154,161,173,0.28)' : 'rgba(212,216,224,0.24)') : `rgba(${vT},${light ? '0.26' : '0.32'})`,
         lightTone: tone,
       };
     };

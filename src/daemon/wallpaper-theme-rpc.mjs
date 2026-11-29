@@ -76,8 +76,22 @@ export function detectActiveSkinFromConfig(cdp) {
 
 export function attachStudioMetaToResult(result, port, themeMeta = null, studioToken = '') {
   if (!result || typeof result !== 'object' || !result.ok) return result;
-  const meta = buildStudioMasterMeta(port);
+  const p = Number.isInteger(port) && port > 0 && port <= 65535 ? port : 0;
+  const meta = buildStudioMasterMeta(p);
   const next = mergeStudioMetaObj(result, meta);
+  if (p > 0) {
+    next.studioPort = next.studioPort || p;
+    next.serverRunning = true;
+    if (next.diagnostics && typeof next.diagnostics === 'object') {
+      next.diagnostics = {
+        ...next.diagnostics,
+        serverRunning: true,
+        studioRunning: true,
+        studioPort: p,
+        serverPort: next.diagnostics.serverPort || p,
+      };
+    }
+  }
   const rawTok = typeof studioToken === 'string' && studioToken.trim()
     ? studioToken.trim()
     : (typeof themeMeta?.studioToken === 'string' && themeMeta.studioToken.trim()

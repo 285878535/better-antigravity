@@ -83,7 +83,13 @@
     return fallback !== undefined ? cloneMediaPresets(fallback, {}) : {};
   }
 
+  function cloneSteam(st) {
+    if (!isObj(st)) return null;
+    return { ...st, ...(Array.isArray(st.items) ? { items: st.items.map((it) => (isObj(it) ? { ...it } : it)) } : {}) };
+  }
+
   function cloneWp(wp) {
+    const st = cloneSteam(wp.steam);
     return {
       effectiveSlotKey: wp.effectiveSlotKey,
       activeSlotKey: wp.activeSlotKey,
@@ -91,6 +97,11 @@
       slots: { dark: cloneSlot(wp.slots?.dark), light: cloneSlot(wp.slots?.light) },
       mediaPresets: cloneMediaPresets(wp.mediaPresets, {}),
       config: isObj(wp.config) ? { ...wp.config } : {},
+      ...(st ? { steam: st } : {}),
+      ...(isObj(wp.diagnostics) ? { diagnostics: { ...wp.diagnostics } } : {}),
+      ...(typeof wp.studioBaseUrl === 'string' && wp.studioBaseUrl ? { studioBaseUrl: wp.studioBaseUrl } : {}),
+      ...(typeof wp.studioToken === 'string' && wp.studioToken ? { studioToken: wp.studioToken } : {}),
+      ...(wp.serverRunning !== undefined ? { serverRunning: Boolean(wp.serverRunning) } : {}),
     };
   }
 
@@ -197,6 +208,11 @@
         slots: { dark: nextDark, light: nextLight },
         mediaPresets: presets,
         config: mergedCfg,
+        ...(isObj(wpState.steam) ? { steam: cloneSteam(wpState.steam) } : (state.wallpaper.steam ? { steam: state.wallpaper.steam } : {})),
+        ...(isObj(wpState.diagnostics) ? { diagnostics: { ...wpState.diagnostics } } : (state.wallpaper.diagnostics ? { diagnostics: state.wallpaper.diagnostics } : {})),
+        ...(typeof wpState.studioBaseUrl === 'string' && wpState.studioBaseUrl ? { studioBaseUrl: wpState.studioBaseUrl } : (state.wallpaper.studioBaseUrl ? { studioBaseUrl: state.wallpaper.studioBaseUrl } : {})),
+        ...(typeof wpState.studioToken === 'string' && wpState.studioToken ? { studioToken: wpState.studioToken } : (state.wallpaper.studioToken ? { studioToken: state.wallpaper.studioToken } : {})),
+        ...(wpState.serverRunning !== undefined ? { serverRunning: Boolean(wpState.serverRunning) } : (state.wallpaper.serverRunning !== undefined ? { serverRunning: state.wallpaper.serverRunning } : {})),
       };
       if (!silent) notify({ type: 'wallpaper' });
       return getState().wallpaper;

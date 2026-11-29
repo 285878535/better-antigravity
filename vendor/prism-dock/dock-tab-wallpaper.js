@@ -18,7 +18,11 @@
   const LOOPBACK_RE = /^(http:\/\/127\.0\.0\.1:\d{1,5})(?:\/|$)/i;
   const VIDEO_EXT_RE = /\.(?:mp4|webm|mov|mkv|m4v)(?:[?#]|$)/i;
 
-  const ui = { subtab: 'gallery', activeSlotKey: '', lastHostTheme: '', localFilter: 'all', steamCandidates: [], steamItems: [], hydrated: false, hydrating: false, studioToken: '' };
+  const ui = {
+    subtab: 'gallery', activeSlotKey: '', lastHostTheme: '', localFilter: 'all',
+    steamCandidates: [], steamItems: [], hydrated: false, hydrating: false,
+    autoScanTried: false, autoScanRoot: '', steamBusy: false, studioToken: '', lastContainer: null,
+  };
   const pool = { activeCount: 0, queue: [], queuedSet: new Set(), activeTasks: new Set(), observer: null, gen: 0 };
 
   const isObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
@@ -232,19 +236,29 @@
         ? res.config.studioToken.trim()
         : (typeof res.uiToken === 'string' && res.uiToken.trim() ? res.uiToken.trim() : ''));
     if (tok) ui.studioToken = tok;
+    if (Array.isArray(res.items)) ui.steamItems = res.items;
+    else if (Array.isArray(res.steam?.items)) ui.steamItems = res.steam.items;
+    else if (res.authorizedRoot === '') ui.steamItems = [];
     if (isObj(ctx?.state)) {
       const next = { ...(isObj(ctx.state.wallpaper) ? ctx.state.wallpaper : {}) };
       if (isObj(res.config)) { next.config = res.config; Object.assign(next, res.config); }
-      if (isObj(res.steam)) next.steam = res.steam;
+      if (isObj(res.steam)) next.steam = { ...(isObj(next.steam) ? next.steam : {}), ...res.steam };
+      if (typeof res.authorizedRoot === 'string') {
+        next.steam = { ...(isObj(next.steam) ? next.steam : {}), authorized: Boolean(res.authorizedRoot), authorizedRoot: res.authorizedRoot };
+      }
+      if (Array.isArray(res.items)) {
+        const root = res.root || next.steam?.authorizedRoot || next.config?.steam?.authorizedRoot || '';
+        next.steam = { ...(isObj(next.steam) ? next.steam : {}), authorized: Boolean(root || next.steam?.authorized), authorizedRoot: root, scanned: true, items: res.items, ...(isObj(res.stats) ? { stats: res.stats } : {}) };
+      }
       if (isObj(res.diagnostics)) next.diagnostics = res.diagnostics;
+      if (res.serverRunning !== undefined) next.serverRunning = Boolean(res.serverRunning);
+      if (typeof res.studioPort === 'number' && res.studioPort > 0) next.studioPort = res.studioPort;
       if (typeof res.studioBaseUrl === 'string' && res.studioBaseUrl) next.studioBaseUrl = res.studioBaseUrl;
       if (tok) { next.studioToken = tok; ctx.state.studioToken = tok; }
       if (isObj(res.masterAssets)) next.masterAssets = res.masterAssets;
       ctx.state.wallpaper = next;
       syncStoreWp(ctx, next);
     }
-    if (Array.isArray(res.items)) ui.steamItems = res.items;
-    else if (Array.isArray(res.steam?.items)) ui.steamItems = res.steam.items;
     if (Array.isArray(res.candidates)) ui.steamCandidates = res.candidates;
     else if (Array.isArray(res.roots)) ui.steamCandidates = res.roots;
   }
@@ -263,11 +277,29 @@
     }
   }
 
-  function hydrateOnce(ctx, wp) {
+  function needsAutoSteamScan(wp) {
+    const st = wp?.steam;
+    if (!isObj(st) || !st.authorized || !st.authorizedRoot || st.scanned) return false;
+    if (Array.isArray(st.items) && st.items.length > 0) return false;
+    return !ui.steamItems.length;
+  }
+
+  function steamStatusLabel(ctx, wp, items) {
+    if (ui.steamBusy) return tx(ctx, 'wpScanning', 'Scanning...');
+    if (items.length) return `${items.length}`;
+    if (wp?.steam?.authorized && wp?.steam?.authorizedRoot) return wp.steam.scanned ? '0' : tx(ctx, 'wpSteamScan', 'Scan');
+    return '';
+  }
+
+  function hydrateOnce(ctx, wp, container) {
     if (ui.hydrated || ui.hydrating || !isFn(ctx?.callWallpaper)) return;
     if (wp && (wp.slots || wp.config)) { ui.hydrated = true; return; }
     ui.hydrating = true;
-    const done = () => { ui.hydrating = false; ui.hydrated = true; };
+    const done = () => {
+      ui.hydrating = false;
+      ui.hydrated = true;
+      maybeAutoSteamScan(ctx, getWp(ctx).wp, container || ui.lastContainer);
+    };
     void callWp(ctx, 'get-state', {}, { silentError: true }).then(done, done);
   }
 
@@ -420,6 +452,59 @@
     return tx(ctx, 'wpTypeImage', 'Image');
   }
 
+  function makeSteamCard(ctx, wp, cfg, effSlot, src, favSet, scrollRoot, it, tid) {
+    const id = String(it.id || '');
+    return buildCard(ctx, {
+      kind: 'steam', id, title: it.title || `Steam #${id}`,
+      thumbUrl: it.hasPreview !== false ? buildThumbUrl(ctx, wp, cfg, `/api/wallpaper/media/steam-thumb/${encodeURIComponent(id)}`) : '',
+      badge: steamBadge(ctx, it),
+      selected: src.kind === 'steam' && String(src.steamId) === id, fav: favSet.has(`steam:${id}`), testId: tid || '',
+      onSelect: () => { ui.autoScanTried = false; void callWp(ctx, 'select-steam', { workshopId: id, id, slot: effSlot, autoEnable: true }); },
+      onFav: () => void callWp(ctx, 'toggle-favorite', { key: `steam:${id}` }),
+    }, scrollRoot);
+  }
+
+  function updateSteamSectionInPlace(ctx, container) {
+    const sec = container?.querySelector?.('[data-dock-section="wp-steam"]') || container?.querySelector?.('[data-prism-control="wp.steam"]');
+    if (!sec) return;
+    const { wp, cfg } = getWp(ctx);
+    const slotKey = resolveSlotKey(ctx, wp, cfg);
+    const effSlot = cfg.syncLightDarkSlot ? 'dark' : slotKey;
+    const slotCfg = getSlotCfg(cfg, slotKey);
+    const src = isObj(slotCfg?.source) ? slotCfg.source : {};
+    const favSet = new Set(Array.isArray(cfg.library?.favorites) ? cfg.library.favorites : []);
+    const items = Array.isArray(wp.steam?.items) && wp.steam.items.length ? wp.steam.items : ui.steamItems;
+    const statusEl = sec.querySelector?.('[data-testid="prism-wp-steam-status"]');
+    if (statusEl) statusEl.textContent = steamStatusLabel(ctx, wp, items);
+    const oldGrid = sec.querySelector?.('[data-testid="prism-wp-steam-grid"]');
+    if (oldGrid) oldGrid.parentNode?.removeChild?.(oldGrid);
+    if (items.length) {
+      const scrollRoot = isFn(container.closest) ? container.closest('.dock-main') : null;
+      sec.appendChild(mk(ctx, 'div', { class: 'wp-gallery-grid', 'data-testid': 'prism-wp-steam-grid' },
+        items.slice(0, 60).map((it) => makeSteamCard(ctx, wp, cfg, effSlot, src, favSet, scrollRoot, it, `prism-wp-steam-item-${it.id}`))));
+    }
+  }
+
+  function maybeAutoSteamScan(ctx, wp, container) {
+    if (!isFn(ctx?.callWallpaper) || ui.steamBusy) return;
+    const rootPath = String(wp?.steam?.authorizedRoot || '').trim();
+    if (rootPath && ui.autoScanRoot && ui.autoScanRoot !== rootPath) ui.autoScanTried = false;
+    if (ui.autoScanTried || !needsAutoSteamScan(wp)) return;
+    ui.autoScanTried = true;
+    ui.autoScanRoot = rootPath;
+    ui.steamBusy = true;
+    const target = container || ui.lastContainer;
+    updateSteamSectionInPlace(ctx, target);
+    void callWp(ctx, 'scan-steam', {}, { silentError: true, skipRefresh: true }).then(() => {
+      ui.steamBusy = false;
+      updateSteamSectionInPlace(ctx, target);
+      ctx.refresh?.();
+    }, () => {
+      ui.steamBusy = false;
+      updateSteamSectionInPlace(ctx, target);
+    });
+  }
+
   function buildGallery(ctx, kit, wp, cfg, slotKey, slotCfg, steamItems, scrollRoot) {
     const effSlot = cfg.syncLightDarkSlot ? 'dark' : slotKey;
     const src = isObj(slotCfg?.source) ? slotCfg.source : {};
@@ -430,7 +515,7 @@
     const worldCard = (w, tid) => buildCard(ctx, {
       kind: 'builtin', id: w.id, title: tx(ctx, w.tKey, w.fb), grad: w.grad, thumbUrl: buildMasterUrl(wp, cfg, w.id),
       selected: src.kind === 'builtin' && src.builtinId === w.id, fav: favSet.has(`builtin:${w.id}`), testId: tid || '',
-      onSelect: () => void callWp(ctx, 'save-config', { enabled: true, ...slotPatchMeta, source: { kind: 'builtin', builtinId: w.id } }),
+      onSelect: () => { ui.autoScanTried = false; void callWp(ctx, 'save-config', { enabled: true, ...slotPatchMeta, source: { kind: 'builtin', builtinId: w.id } }); },
       onFav: () => void callWp(ctx, 'toggle-favorite', { key: `builtin:${w.id}` }),
     }, scrollRoot);
 
@@ -440,22 +525,12 @@
       badge: it.kind === 'video' ? tx(ctx, 'wpTypeVideo', 'Video') : tx(ctx, 'wpTypeImage', 'Image'),
       selected: src.kind === 'local' && src.path === it.path,
       fav: favSet.has(`recent:${it.id}`), testId: allowRemove ? `prism-wp-recent-${it.id}` : '',
-      onSelect: () => void callWp(ctx, 'select-recent', { id: it.id, slot: effSlot, autoEnable: true }),
+      onSelect: () => { ui.autoScanTried = false; void callWp(ctx, 'select-recent', { id: it.id, slot: effSlot, autoEnable: true }); },
       onFav: () => void callWp(ctx, 'toggle-favorite', { key: `recent:${it.id}` }),
       ...(allowRemove ? { onRemove: () => void callWp(ctx, 'remove-recent', { id: it.id }) } : {}),
     }, scrollRoot);
 
-    const steamCard = (it, tid) => {
-      const id = String(it.id || '');
-      return buildCard(ctx, {
-        kind: 'steam', id, title: it.title || `Steam #${id}`,
-        thumbUrl: it.hasPreview !== false ? buildThumbUrl(ctx, wp, cfg, `/api/wallpaper/media/steam-thumb/${encodeURIComponent(id)}`) : '',
-        badge: steamBadge(ctx, it),
-        selected: src.kind === 'steam' && String(src.steamId) === id, fav: favSet.has(`steam:${id}`), testId: tid || '',
-        onSelect: () => void callWp(ctx, 'select-steam', { workshopId: id, id, slot: effSlot, autoEnable: true }),
-        onFav: () => void callWp(ctx, 'toggle-favorite', { key: `steam:${id}` }),
-      }, scrollRoot);
-    };
+    const steamCard = (it, tid) => makeSteamCard(ctx, wp, cfg, effSlot, src, favSet, scrollRoot, it, tid);
 
     const worldsGroup = kit.section(ctx, {
       id: 'wp-worlds',
@@ -509,6 +584,7 @@
     };
 
     const authSteamBtn = makeSteamBtn('prism-wp-steam-authorize', 'wpSteamAuth', 'Authorize', 'wpAuthorizing', 'Authorizing...', async () => {
+      ui.autoScanTried = false;
       await callWp(ctx, 'authorize-steam', { path: String(steamInp.value || '').trim() });
     });
     steamInp.addEventListener('keydown', (ev) => {
@@ -528,9 +604,12 @@
         }),
         authSteamBtn,
         makeSteamBtn('prism-wp-steam-scan', 'wpSteamScan', 'Scan', 'wpScanning', 'Scanning...', async () => {
-          await callWp(ctx, 'scan-steam', {});
+          ui.autoScanTried = false;
+          ui.steamBusy = true;
+          try { await callWp(ctx, 'scan-steam', {}); } finally { ui.steamBusy = false; }
         }),
       ]),
+      mk(ctx, 'div', { class: 'ctrl-desc', 'data-testid': 'prism-wp-steam-status', text: steamStatusLabel(ctx, wp, steamItems) }),
     ];
 
     for (const cand of ui.steamCandidates) {
@@ -644,8 +723,9 @@
     if (!kit) return;
     resetPool();
     clearNode(container);
+    ui.lastContainer = container;
     const { wp, cfg } = getWp(ctx);
-    hydrateOnce(ctx, wp);
+    hydrateOnce(ctx, wp, container);
     if (ctx.state?.activeSubtab === 'gallery' || ctx.state?.activeSubtab === 'optics') ui.subtab = ctx.state.activeSubtab;
     const slotKey = resolveSlotKey(ctx, wp, cfg);
     const slotCfg = getSlotCfg(cfg, slotKey);
@@ -662,6 +742,7 @@
       for (const sec of buildGallery(ctx, kit, wp, cfg, slotKey, slotCfg, steamItems, scrollRoot)) {
         if (sec) container.appendChild(sec);
       }
+      maybeAutoSteamScan(ctx, wp, container);
     }
     container.appendChild(buildFooter(ctx));
   }

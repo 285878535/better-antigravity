@@ -829,3 +829,82 @@ test('12. Wallpaper tab immediate slot sync on theme switch + sticky header shie
   assert.equal(trigSvg.getAttribute('height'), '18');
   dock2.destroy();
 });
+
+test('13. Wallpaper tab auto-scans authorized unscanned Steam library once, renders cards in-place, and selects card when disabled', async () => {
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js',
+    'dock-i18n-latin.js',
+    'dock-bridges.js',
+    'dock-store.js',
+    'dock-ui-kit.js',
+    'dock-tab-wallpaper-optics.js',
+    'dock-tab-wallpaper.js',
+  ]);
+  const bridges = sandbox.__agPrismDockBridges;
+  const store = sandbox.__agPrismDockStore;
+  const wpCalls = [];
+  const steamItems = [
+    { id: '2860663011', title: 'Auto Scene 1', type: 'scene', hasPreview: true },
+    { id: '2999888777', title: 'Auto Video 2', type: 'video', playable: true, hasPreview: true },
+  ];
+  const state = {
+    config: { language: 'zh-CN' },
+    resolvedTheme: 'dark',
+    activeSubtab: 'gallery',
+  };
+  const ctx = {
+    doc,
+    win: sandbox,
+    lang: 'zh-CN',
+    store,
+    el: bridges.createEl(doc),
+    t: bridges.createTranslator(state, { doc, win: sandbox }),
+    state,
+    callWallpaper: async (action, payload) => {
+      wpCalls.push({ action, payload });
+      if (action === 'get-state') {
+        return {
+          ok: true,
+          studioBaseUrl: 'http://127.0.0.1:4567',
+          studioToken: 'tok-auto',
+          serverRunning: true,
+          diagnostics: { serverRunning: true },
+          config: { enabled: false, syncLightDarkSlot: false, slots: { dark: {}, light: {} }, library: { recent: [], favorites: [] } },
+          steam: { authorized: true, authorizedRoot: 'D:/Steam/workshop/content/431960', scanned: false, items: [] },
+        };
+      }
+      if (action === 'scan-steam') {
+        return { ok: true, root: 'D:/Steam/workshop/content/431960', items: steamItems, stats: { total: 2, video: 1, scene: 1, web: 0, filtered: 0 } };
+      }
+      return { ok: true };
+    },
+    refresh: () => {},
+    toast: () => {},
+  };
+
+  const host = doc.createElement('div');
+  sandbox.__agPrismDockModules.wallpaper.render(host, ctx);
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.equal(wpCalls.filter((c) => c.action === 'get-state').length, 1, 'hydrateOnce must fetch get-state');
+  assert.equal(wpCalls.filter((c) => c.action === 'scan-steam').length, 1, 'authorized && !scanned must auto-trigger scan-steam once');
+  const steamGrid = host.querySelector('[data-testid="prism-wp-steam-grid"]');
+  assert.ok(steamGrid, 'Steam gallery grid must render in-place after auto scan-steam');
+  assert.ok(host.querySelector('[data-testid="prism-wp-steam-item-2860663011"]'), 'Steam item 2860663011 card must render in-place');
+  assert.ok(host.querySelector('[data-testid="prism-wp-steam-item-2999888777"]'), 'Steam item 2999888777 card must render in-place');
+  assert.equal(store.getState().wallpaper.steam?.scanned, true, 'dock-store wallpaper.steam.scanned must update to true');
+  assert.equal(store.getState().wallpaper.steam?.items?.length, 2, 'dock-store wallpaper.steam.items must populate');
+
+  // Re-rendering must NOT trigger duplicate scan-steam
+  sandbox.__agPrismDockModules.wallpaper.render(host, ctx);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(wpCalls.filter((c) => c.action === 'scan-steam').length, 1, 're-render must not duplicate scan-steam');
+
+  // Clicking a Steam card while wallpaper is disabled must call select-steam with autoEnable: true
+  host.querySelector('[data-testid="prism-wp-steam-item-2860663011"]')?.click();
+  await new Promise((r) => setTimeout(r, 0));
+  const selCall = wpCalls.find((c) => c.action === 'select-steam');
+  assert.ok(selCall, 'clicking Steam card while disabled must invoke select-steam');
+  assert.equal(selCall.payload.autoEnable, true);
+  assert.equal(selCall.payload.workshopId, '2860663011');
+});

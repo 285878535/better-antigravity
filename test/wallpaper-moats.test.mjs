@@ -508,7 +508,7 @@ test('moat-3-dual-palette-and-surfaces: Vibrant+Muted, light Tone 96-99, monochr
   const palLight = vision.resolveDualPaletteTokens(rawAnime, true);
   const palDark = vision.resolveDualPaletteTokens(rawAnime, false);
   assert.ok(palLight.lightTone >= 96 && palLight.lightTone <= 99.5, `Light paper tone must stay in 96-99 (got ${palLight.lightTone})`);
-  assert.match(palLight.surfacePaperBg, /,0\.40\)$/, `Light colorful surfacePaperBg must use airy liquid crystal 0.40 glass (got ${palLight.surfacePaperBg})`);
+  assert.match(palLight.surfacePaperBg, /,0\.64\)$/, `Light colorful surfacePaperBg must use airy 0.64 glass (got ${palLight.surfacePaperBg})`);
   assert.match(palDark.surfacePaperBg, /,0\.76\)$/, `Dark colorful surfacePaperBg must stay 0.76 (got ${palDark.surfacePaperBg})`);
   const surfLightOklch = vision.srgbToOklch(palLight.surfaceTintRgb);
   const surfDarkOklch = vision.srgbToOklch(palDark.surfaceTintRgb);
@@ -527,7 +527,7 @@ test('moat-3-dual-palette-and-surfaces: Vibrant+Muted, light Tone 96-99, monochr
   const monoDark = vision.resolveDualPaletteTokens(rawMono, false);
   const monoLight = vision.resolveDualPaletteTokens(rawMono, true);
   assert.equal(monoDark.isMonochrome, true);
-  assert.match(monoLight.surfacePaperBg, /,0\.42\)$/, `Light monochrome surfacePaperBg must use airy 0.42 glass (got ${monoLight.surfacePaperBg})`);
+  assert.match(monoLight.surfacePaperBg, /,0\.66\)$/, `Light monochrome surfacePaperBg must use airy 0.66 glass (got ${monoLight.surfacePaperBg})`);
   assert.match(monoDark.surfacePaperBg, /,0\.78\)$/, `Dark monochrome surfacePaperBg must stay 0.78 (got ${monoDark.surfacePaperBg})`);
   const maxSpread = Math.max(...monoDark.vibrantRgb) - Math.min(...monoDark.vibrantRgb);
   assert.ok(maxSpread <= 18, `Monochrome vibrantRgb must be neutral silver, not default blue (got ${monoDark.vibrantRgb})`);
@@ -591,7 +591,7 @@ test('moat-3-dual-palette-and-surfaces: Vibrant+Muted, light Tone 96-99, monochr
     (r) => !r.includes('[data-ag-cs-theme="light"]') && /\[data-ag-cs-overview-shell="1"\][^{]*::before/.test(r) && r.includes('blur(22px)')
   );
   const overviewBeforeLight = SURFACE_CSS_RULES.some(
-    (r) => r.includes('[data-ag-cs-theme="light"]') && /\[data-ag-cs-overview-shell="1"\][^{]*::before/.test(r) && r.includes('blur(24px)') && r.includes('saturate(')
+    (r) => r.includes('[data-ag-cs-theme="light"]') && /\[data-ag-cs-overview-shell="1"\][^{]*::before/.test(r) && r.includes('blur(22px)') && r.includes('saturate(')
   );
   assert.equal(overviewBeforeDark, true, 'Dark overview glass must target [data-ag-cs-overview-shell="1"]::before');
   assert.equal(overviewBeforeLight, true, 'Light overview glass must target [data-ag-cs-overview-shell="1"]::before');
@@ -746,19 +746,21 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
     assert.equal(CSS_VARS.includes(v), true, `CSS_VARS must include ${v}`);
   }
 
-  // 3) CSS rules: topbar 120px air-feather, Wave G borderless mist + map halo + liquid vibrancy, 4-color prism & Fig.1/2/3/4/7/8
+  // 3) CSS rules: 95f8e03 crisp baseline + P0-0 zero autoscroll-viewport mask-image + Fig.2/3/4/7 safe micro-ports
   const stageCss = STAGE_CSS_RULES.join('\n');
   const surfCss = SURFACE_CSS_RULES.join('\n');
   assertCssHygiene(stageCss, 'STAGE_CSS_RULES');
   assertCssHygiene(surfCss, 'SURFACE_CSS_RULES');
-  assert.equal(WALLPAPER_CSS.includes('text-shadow:0 0 12px rgba(255,255,255,0.92),0 0 4px rgba(255,255,255,0.96),0 1px 2px rgba(255,255,255,0.85)'), true);
+  assert.equal(WALLPAPER_CSS.includes('text-shadow:0 1px 2px rgba(255,255,255,0.78)'), true);
+  assert.equal(WALLPAPER_CSS.includes('0 0 12px rgba(255,255,255,0.92)'), false, 'WALLPAPER_CSS must not include 3-layer white LIGHT_HALO');
   assert.equal(WALLPAPER_CSS.includes('calc(100% - 220px)'), false);
   assert.equal(WALLPAPER_CSS.includes('calc(100% - 130px)'), false);
-  // Fig.1: top scroll feather restored & header gray band removed
-  assert.equal(WALLPAPER_CSS.includes('[data-testid="conversation-view"] [data-testid="autoscroll-viewport"]'), true);
-  assert.equal(WALLPAPER_CSS.includes('mask-image:linear-gradient(to bottom,transparent 0px,#000 28px) !important;'), true);
-  const headerSurfRules = SURFACE_CSS_RULES.filter((r) => r.includes('[data-main-content-header="true"]'));
-  assert.ok(headerSurfRules.length >= 2 && headerSurfRules.every((r) => r.includes('background-image:none !important;')), 'Header bar must stay transparent with zero gray gradient band');
+  // P0-0: autoscroll-viewport must NEVER receive mask-image (preserves ClearType on Windows 1.5x)
+  assert.equal(WALLPAPER_CSS.includes('autoscroll-viewport'), false, 'WALLPAPER_CSS must never inject mask-image or overrides onto autoscroll-viewport');
+  assert.equal(/\[data-testid="autoscroll-viewport"\][^}]*mask-image/i.test(WALLPAPER_CSS), false, 'autoscroll-viewport must have 0 mask-image rules');
+  for (const m of WALLPAPER_CSS.matchAll(/saturate\((\d+)%\)/g)) {
+    assert.ok(Number(m[1]) <= 135, `WALLPAPER_CSS saturate must stay <= 135% (got ${m[0]})`);
+  }
   // Fig.2: composer placeholder ghost-text fix in style.css + text-shadow exemption in stages
   const styleCss = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
   assert.equal(styleCss.includes('p[data-ag-cs-placeholder]{font-size:0!important;line-height:0!important;color:transparent!important;text-shadow:none!important;opacity:1!important}'), true);
@@ -775,12 +777,6 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   // Fig.7: zero refract attribute or sweep animation in HTML_ATTRS / CSS
   assert.equal(HTML_ATTRS.includes('data-ag-wp-refract'), false, 'HTML_ATTRS must drop data-ag-wp-refract');
   assert.equal(WALLPAPER_CSS.includes('ag-prism-wp-refract-sweep'), false, 'WALLPAPER_CSS must drop ag-prism-wp-refract-sweep');
-  // Fig.8: zero opaque white slabs on light AI replies & tool rows; only compact cards/capsules use vibrant light crystal
-  const lightFlowRule = SURFACE_CSS_RULES.find((r) => r.includes('[data-testid="planner-response-text"]') && r.includes('[data-testid="cascade-system-message-toolbar"]'));
-  assert.ok(lightFlowRule, 'Must have explicit light borderless flow reset rule for AI replies and tool rows');
-  assert.equal(lightFlowRule.includes('background:transparent !important;') && lightFlowRule.includes('border:none !important;') && lightFlowRule.includes('box-shadow:none !important;'), true);
-  assert.equal(surfCss.includes('rgba(var(--ag-wp-washi-rgb,253,251,247),0.82)'), false, 'Must not retain opaque 0.82 white slabs');
-  assert.equal(surfCss.includes('rgba(var(--ag-wp-washi-rgb,253,251,247),0.38)') && surfCss.includes('blur(20px) saturate(185%)'), true, 'Compact light cards must use airy liquid vibrancy crystal');
   for (const tok of [
     'calc(100% - 260px)',
     'calc(100% - 145px)',

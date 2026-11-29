@@ -2157,14 +2157,15 @@ test('runtime-curator & optics-css-stages: broadcastCuratorSync 仅发 readonlyT
     '[data-ag-wp-surface="clear"]',
     '[data-ag-wp-surface="smoked"]',
     'text-shadow:0 1px 3px rgba(0,0,0,0.62),0 0 10px rgba(0,0,0,0.28)',
-    'text-shadow:0 0 12px rgba(255,255,255,0.92),0 0 4px rgba(255,255,255,0.96),0 1px 2px rgba(255,255,255,0.85)',
+    'text-shadow:0 1px 2px rgba(255,255,255,0.78)',
   ]) {
     assert.equal(WALLPAPER_CSS.includes(requiredToken), true, `WALLPAPER_CSS must include ${requiredToken}`);
   }
+  assert.equal(WALLPAPER_CSS.includes('0 0 12px rgba(255,255,255,0.92)'), false, 'WALLPAPER_CSS must not contain 3-layer white LIGHT_HALO');
   assert.equal(WALLPAPER_CSS.includes('calc(100% - 220px)'), false, 'Topbar must not retain old right-side dark brick gradient');
   assert.equal(WALLPAPER_CSS.includes('calc(100% - 130px)'), false, 'Topbar must not retain old right-side dark brick stop');
 
-  // 1b) Wave G 浅色晴空 clear 态：无框晨雾羽化 + 液态增艳浅晶通透区间验收
+  // 1b) 稳态 95f8e03 浅色晴空 clear 态通透区间 + 克制饱和度验收
   const lightSkyDna = {
     meanLuma: 0.78,
     p85Luma: 0.90,
@@ -2177,12 +2178,12 @@ test('runtime-curator & optics-css-stages: broadcastCuratorSync 仅发 readonlyT
     ],
   };
   const lightClearAuto = env.sandbox.__agPrismWpOpticsTokens.computeZonalSmokedGlassAlphas(lightSkyDna, 'auto', 0.40, true, true, 'clear');
-  assert.ok(lightClearAuto.readingAlpha >= 0.22 && lightClearAuto.readingAlpha <= 0.36, `light clear auto readingAlpha=${lightClearAuto.readingAlpha}`);
-  assert.ok(lightClearAuto.sidebarAlpha >= 0.30 && lightClearAuto.sidebarAlpha <= 0.40, `light clear auto sidebarAlpha=${lightClearAuto.sidebarAlpha}`);
-  assert.ok(lightClearAuto.topbarAlpha >= 0.18 && lightClearAuto.topbarAlpha <= 0.32, `light clear auto topbarAlpha=${lightClearAuto.topbarAlpha}`);
-  assert.ok(lightClearAuto.auxAlpha >= 0.34 && lightClearAuto.auxAlpha <= 0.44, `light clear auto auxAlpha=${lightClearAuto.auxAlpha}`);
-  assert.ok(lightClearAuto.inputAlpha >= 0.42 && lightClearAuto.inputAlpha <= 0.52, `light clear auto inputAlpha=${lightClearAuto.inputAlpha}`);
-  assert.ok(lightClearAuto.glassSaturatePct >= 185 && lightClearAuto.glassSaturatePct <= 200, `light liquid vibrancy saturate=${lightClearAuto.glassSaturatePct}`);
+  assert.ok(lightClearAuto.readingAlpha >= 0.16 && lightClearAuto.readingAlpha <= 0.28, `light clear auto readingAlpha=${lightClearAuto.readingAlpha}`);
+  assert.ok(lightClearAuto.sidebarAlpha >= 0.42 && lightClearAuto.sidebarAlpha <= 0.52, `light clear auto sidebarAlpha=${lightClearAuto.sidebarAlpha}`);
+  assert.ok(lightClearAuto.topbarAlpha >= 0.22 && lightClearAuto.topbarAlpha <= 0.38, `light clear auto topbarAlpha=${lightClearAuto.topbarAlpha}`);
+  assert.ok(lightClearAuto.auxAlpha >= 0.48 && lightClearAuto.auxAlpha <= 0.60, `light clear auto auxAlpha=${lightClearAuto.auxAlpha}`);
+  assert.ok(lightClearAuto.inputAlpha >= 0.58 && lightClearAuto.inputAlpha <= 0.68, `light clear auto inputAlpha=${lightClearAuto.inputAlpha}`);
+  assert.ok(lightClearAuto.glassSaturatePct <= 135, `light glassSaturatePct must stay <= 135 (got ${lightClearAuto.glassSaturatePct})`);
 
   // 2) 运行时 data-ag-wp-surface 双形态切换与关闭零残留验收
   const surfEnv = createCuratorSandbox();
