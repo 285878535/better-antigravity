@@ -70,7 +70,8 @@ function collectSceneObjectsFlat(rawObjects) {
 export function buildSceneBundleFromPkg(parsedPkg, workshopId, opts = {}) {
   if (!WORKSHOP_ID_RE.test(String(workshopId || ''))) return fail('INVALID_WORKSHOP_ID', 'Invalid workshopId');
   if (!parsedPkg?.ok || !Array.isArray(parsedPkg.entries)) return fail('INVALID_PARSED_PKG', 'Invalid parsed PKG');
-  const maxTexDim = posInt(opts.maxTexDim, MAX_TEX_PIXEL_DIM), maxTotalRgba = posInt(opts.maxTotalDecodeBytes, MAX_SCENE_DECODE_RGBA_BYTES);
+  const maxTexDim = Math.min(MAX_TEX_PIXEL_DIM, posInt(opts.maxTexDim, MAX_TEX_PIXEL_DIM));
+  const maxTotalRgba = Math.min(MAX_SCENE_DECODE_RGBA_BYTES, posInt(opts.maxTotalDecodeBytes, MAX_SCENE_DECODE_RGBA_BYTES));
   const entryMap = new Map();
   for (const e of parsedPkg.entries) { if (!AUDIO_EXT_RE.test(e.name)) entryMap.set(e.name.toLowerCase(), e); }
   const getJson = (rel) => {
@@ -344,7 +345,7 @@ export async function prepareSceneBundle({
   const idStr = String(workshopId || '');
   if (!WORKSHOP_ID_RE.test(idStr)) return fail('INVALID_WORKSHOP_ID', 'Invalid workshopId');
   if (!itemDir || !cacheDir) return fail('MISSING_ARGS', 'itemDir and cacheDir required');
-  const pkgLimit = posInt(maxPkgBytes, MAX_PKG_BYTES), pkgPath = path.join(itemDir, 'scene.pkg');
+  const pkgLimit = Math.min(MAX_PKG_BYTES, posInt(maxPkgBytes, MAX_PKG_BYTES)), pkgPath = path.join(itemDir, 'scene.pkg');
   let pkgStat;
   try { assertNotSymlinkSync(itemDir, 'item dir'); assertNotSymlinkSync(pkgPath, 'scene.pkg'); pkgStat = await fs.promises.stat(pkgPath); }
   catch (e) { return fail(e?.code === 'ENOENT' ? 'PKG_NOT_FOUND' : 'UNSAFE_PKG_PATH', e.message); }
@@ -364,7 +365,12 @@ export async function prepareSceneBundle({
   } catch {}
   const parsed = parsePkgBuffer(await fs.promises.readFile(pkgPath), { maxBytes: pkgLimit });
   if (!parsed.ok) return parsed;
-  const built = buildSceneBundleFromPkg(parsed, idStr, { sourceMtimeMs: pkgStat.mtimeMs, sourceSize: pkgStat.size, maxTexDim, maxTotalDecodeBytes });
+  const built = buildSceneBundleFromPkg(parsed, idStr, {
+    sourceMtimeMs: pkgStat.mtimeMs,
+    sourceSize: pkgStat.size,
+    maxTexDim: Math.min(MAX_TEX_PIXEL_DIM, posInt(maxTexDim, MAX_TEX_PIXEL_DIM)),
+    maxTotalDecodeBytes: Math.min(MAX_SCENE_DECODE_RGBA_BYTES, posInt(maxTotalDecodeBytes, MAX_SCENE_DECODE_RGBA_BYTES)),
+  });
   if (!built.ok) return built;
   const existed = fs.existsSync(itemCacheDir);
   try {

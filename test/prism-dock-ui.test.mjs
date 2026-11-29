@@ -438,6 +438,16 @@ test('6. Wave C1 wallpaper tab: synced slot hides dual switcher, Steam scene bad
   optHost.querySelector('[data-testid="prism-wp-peek-btn"]')?.click();
   assert.ok(wpCalls.some((c) => c.action === 'reset-media-preset'), 'clicking reset media preset must invoke reset-media-preset RPC');
   assert.ok(wpCalls.some((c) => c.action === 'dispatch-ui' && c.payload?.command === 'set-peek'), 'clicking peek button must invoke set-peek command');
+
+  // Theme switch auto-follows current light/dark slot when syncLightDarkSlot=false
+  wpState.syncLightDarkSlot = false;
+  wpState.config.syncLightDarkSlot = false;
+  wpState.activeSlotKey = 'dark';
+  const lightCtx = makeCtx('gallery');
+  lightCtx.state.resolvedTheme = 'light';
+  const lightGal = doc.createElement('div');
+  sandbox.__agPrismDockModules.wallpaper.render(lightGal, lightCtx);
+  assert.ok(lightGal.querySelector('[data-testid="prism-wp-editing-label"]')?.textContent.includes('浅色壁纸'), 'switching host theme to light must auto-select light slot');
 });
 
 test('7. Wave C2 mascot Star Tavern on-demand stage & zero raw roster code exposure, plus Wave C3 consumer i18n check', async () => {

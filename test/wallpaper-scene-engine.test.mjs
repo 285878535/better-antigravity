@@ -645,13 +645,13 @@ test('9. P1-1: 读前 stat.size 拦截超大 PKG、>4096 纹理拒绝与全场�
     fs.mkdirSync(itemDir, { recursive: true });
     fs.writeFileSync(path.join(itemDir, 'scene.pkg'), buildSyntheticRichScenePkg());
     const tooBig = await prepareSceneBundle({ workshopId: '777101', itemDir, cacheDir, maxPkgBytes: 128 });
-    assert.equal(tooBig.ok, false); assert.equal(tooBig.code, 'PKG_TOO_LARGE');
-    assert.equal(fs.existsSync(path.join(cacheDir, '777101')), false);
+    assert.equal(tooBig.ok, false); assert.equal(tooBig.code, 'PKG_TOO_LARGE'); assert.equal(fs.existsSync(path.join(cacheDir, '777101')), false);
     const dimErr = decodeTexBuffer(buildTexV5B3({ format: 7, texWidth: 4100, texHeight: 4100, imageWidth: 4100, imageHeight: 4100, payload: Buffer.alloc(16) }));
     assert.equal(dimErr.ok, false); assert.equal(dimErr.code, 'TEX_DIM_EXCEEDED');
+    const clampedErr = decodeTexBuffer(buildTexV5B3({ format: 7, texWidth: 4100, texHeight: 4100, imageWidth: 4100, imageHeight: 4100, payload: Buffer.alloc(16) }), { maxTexDim: 16384 });
+    assert.equal(clampedErr.ok, false); assert.equal(clampedErr.code, 'TEX_DIM_EXCEEDED');
     const memErr = await prepareSceneBundle({ workshopId: '777102', itemDir, cacheDir, maxTotalDecodeBytes: 128 });
-    assert.equal(memErr.ok, false); assert.equal(memErr.code, 'SCENE_MEMORY_LIMIT_EXCEEDED');
-    assert.equal(fs.existsSync(path.join(cacheDir, '777102')), false);
+    assert.equal(memErr.ok, false); assert.equal(memErr.code, 'SCENE_MEMORY_LIMIT_EXCEEDED'); assert.equal(fs.existsSync(path.join(cacheDir, '777102')), false);
   } finally { rmSafe(tmp); }
 });
 
@@ -675,8 +675,7 @@ test('10. P1-2: parent 递归位移/缩放/可见性传递、多 pass 贴图提�
   ]);
   const built = buildSceneBundleFromPkg(parsePkgBuffer(pkg), '888201');
   assert.equal(built.ok, true); assert.equal(built.bundle.layers.length, 2);
-  assert.deepEqual(built.bundle.layers[0].origin, [120, 260, 0]);
-  assert.deepEqual(built.bundle.layers[0].scale, [1, 1.5, 1]);
+  assert.deepEqual(built.bundle.layers[0].origin, [120, 260, 0]); assert.deepEqual(built.bundle.layers[0].scale, [1, 1.5, 1]);
   assert.deepEqual(built.bundle.layers.map((l) => l.blending), ['normal', 'additive']);
 });
 
@@ -686,27 +685,22 @@ test('11. P1-3: LRU 同时保护 dark/light 双槽，404 优雅降级 Steam prev
   try {
     const cacheDir = path.join(tmp, 'lru');
     for (const [id, age] of [['1001', 300000], ['1002', 200000], ['1003', 100000]]) {
-      const d = path.join(cacheDir, id); fs.mkdirSync(d, { recursive: true });
-      fs.writeFileSync(path.join(d, 'blob.png'), Buffer.alloc(4096, 1));
+      const d = path.join(cacheDir, id); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'blob.png'), Buffer.alloc(4096, 1));
       const t = new Date(Date.now() - age); fs.utimesSync(d, t, t);
     }
     const lru = enforceSceneCacheLru(cacheDir, 9000, new Set(['1001', '1002']));
     assert.equal(lru.ok, true); assert.deepEqual(lru.evicted, ['1003']);
-    assert.equal(fs.existsSync(path.join(cacheDir, '1001')), true);
-    assert.equal(fs.existsSync(path.join(cacheDir, '1002')), true);
+    assert.ok(fs.existsSync(path.join(cacheDir, '1001')) && fs.existsSync(path.join(cacheDir, '1002')));
 
     const workshopRoot = path.join(tmp, 'workshop'), sceneCacheDir = path.join(tmp, 'svc-cache');
-    writeSceneWorkshopItem(workshopRoot, '910001', 'Dark Scene');
-    writeSceneWorkshopItem(workshopRoot, '910002', 'Light Scene');
+    writeSceneWorkshopItem(workshopRoot, '910001', 'Dark Scene'); writeSceneWorkshopItem(workshopRoot, '910002', 'Light Scene');
     svc = createWallpaperService({ configPath: path.join(tmp, 'wp.json'), sceneCacheDir });
-    await svc.handleRpc('authorize-steam', { path: workshopRoot });
-    await svc.handleRpc('scan-steam', {});
+    await svc.handleRpc('authorize-steam', { path: workshopRoot }); await svc.handleRpc('scan-steam', {});
     const sDark = await svc.handleRpc('select-steam', { workshopId: '910001', slot: 'dark' });
     const sLight = await svc.handleRpc('select-steam', { workshopId: '910002', slot: 'light' });
     assert.equal(sDark.ok, true); assert.equal(sLight.ok, true);
-    const previewUrl = sLight.config.slotMediaMeta.light.previewUrl;
+    const previewUrl = sLight.config.slotMediaMeta.light.previewUrl, u = new URL(previewUrl);
     assert.match(previewUrl, /\/scene\/910002\/preview$/);
-    const u = new URL(previewUrl);
     assert.equal((await httpGetRaw({ port: Number(u.port), path: u.pathname, headers: { Host: u.host } })).status, 200);
     const r404 = await httpGetRaw({ port: Number(u.port), path: u.pathname.replace(/\/preview$/, '/missing.png'), headers: { Host: u.host } });
     assert.equal(r404.status, 404); assert.equal(r404.headers['x-prism-scene-missing'], '1');
@@ -725,11 +719,9 @@ test('11. P1-3: LRU 同时保护 dark/light 双槽，404 优雅降级 Steam prev
 
 // 12. P1-4 & P1-5: webglcontextrestored 完整重建 GL 资源 + 休眠/省电强制绘静态首帧后冻结 0fps
 test('12. P1-4 & P1-5: webglcontextrestored 完整重建 GL 资源，休眠/省电强制绘静态首帧冻结 0fps', async () => {
-  const gl = createMockWebgl2();
-  let progBuilds = 0, texCreates = 0, rafCalls = 0;
+  const gl = createMockWebgl2(); let progBuilds = 0, texCreates = 0, rafCalls = 0;
   const origP = gl.createProgram, origT = gl.createTexture;
-  gl.createProgram = () => { progBuilds += 1; return origP(); };
-  gl.createTexture = () => { texCreates += 1; return origT(); };
+  gl.createProgram = () => (++progBuilds, origP()); gl.createTexture = () => (++texCreates, origT());
   const listeners = new Map();
   const mockCanvas = { ...createMockCanvas('webgl2', gl), addEventListener: (e, f) => listeners.set(e, f), removeEventListener: (e) => listeners.delete(e) };
   class SyncImg { set src(v) { this._src = v; this.onload?.(); } get src() { return this._src || ''; } }
@@ -745,17 +737,14 @@ test('12. P1-4 & P1-5: webglcontextrestored 完整重建 GL 资源，休眠/省�
   assert.ok(dSleep.initialFrameDrawn && dSleep.drawnFrames >= 1 && gl._stats().drawCalls >= 4);
 
   const progBefore = progBuilds, texBefore = texCreates, drawsBefore = gl._stats().drawCalls;
-  listeners.get('webglcontextlost')?.({ preventDefault() {} });
-  listeners.get('webglcontextrestored')?.();
-  assert.ok(progBuilds > progBefore && texCreates >= texBefore + 6);
-  assert.ok(gl._stats().drawCalls > drawsBefore && stage.getDebugState().glRestores === 1);
+  listeners.get('webglcontextlost')?.({ preventDefault() {} }); listeners.get('webglcontextrestored')?.();
+  assert.ok(progBuilds > progBefore && texCreates >= texBefore + 6 && gl._stats().drawCalls > drawsBefore && stage.getDebugState().glRestores === 1);
   stage.destroy();
 });
 
 // 13. P1-6 & P2-10: Ch21 按有效槽按需注入与卸载、registry configKeys、Admire blur 退出与纯背景双击防护
 test('13. P1-6 & P2-10: Ch21 有效槽判定与清理、自愈清理、configKeys 与 Admire blur/双击选区防护', async () => {
-  const ch21 = cdp.findChannel('wallpaperScene');
-  assert.ok(ch21.configKeys.length >= 1);
+  const ch21 = cdp.findChannel('wallpaperScene'); assert.ok(ch21.configKeys.length >= 1);
   for (const k of ch21.configKeys) assert.equal(Object.prototype.hasOwnProperty.call(cdp.CONFIG_SCHEMA, k), true);
 
   const dualCfg = { enabled: true, syncLightDarkSlot: false, effectiveSlotKey: 'light', slotMediaMeta: { dark: { mediaType: 'scene' }, light: { mediaType: 'image' } } };
@@ -764,7 +753,7 @@ test('13. P1-6 & P2-10: Ch21 有效槽判定与清理、自愈清理、configKey
   assert.equal(isEffectiveSceneSlot({ ...dualCfg, enabled: false }), false);
 
   const evals = [];
-  const fakeEntry = { wallpaperSceneMounted: true, wallpaperRuntimeMounted: true, sidebarHostVerified: true, session: { closed: false, send: async (_m, p) => { evals.push(p.expression); return { result: { value: { ok: true } } }; } } };
+  const fakeEntry = { wallpaperSceneMounted: true, wallpaperRuntimeMounted: true, sidebarHostVerified: true, session: { closed: false, send: async (_m, p) => (evals.push(p.expression), { result: { value: { ok: true } } }) } };
   const fakeRpc = {
     getCdp: () => ({ WALLPAPER_SCENE_REMOVE_EXPRESSION: CHANNEL_TEARDOWN_MAP.wallpaperScene, readConfig: () => ({}) }),
     resolveTrustedBroadcastContextId: () => ({ ok: true, contextId: 1 }),
@@ -772,8 +761,7 @@ test('13. P1-6 & P2-10: Ch21 有效槽判定与清理、自愈清理、configKey
     channelOrchestrator: { ensureWallpaperService: async () => ({ handleAction: async () => ({ ok: true, config: dualCfg }) }) },
   };
   await executeWallpaperRpc(fakeRpc, 'set-config', { enabled: true }, { entry: fakeEntry, broadcastAll: true });
-  assert.equal(fakeEntry.wallpaperSceneMounted, false);
-  assert.ok(evals.some((e) => e.includes('__agPrismSceneStage')));
+  assert.equal(fakeEntry.wallpaperSceneMounted, false); assert.ok(evals.some((e) => e.includes('__agPrismSceneStage')));
 
   let cleaned = false;
   const healEntry = { wallpaperSceneMounted: true, session: { closed: false, evaluate: async () => ({ ok: true }) } };

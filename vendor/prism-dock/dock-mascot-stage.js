@@ -207,7 +207,7 @@
     });
 
     for (const [pid, tk] of [['crab', 'masCrab'], ['quad', 'masQuad'], ['quad-minis', 'masQuadMinis'], ['off', 'masOff']]) {
-      const pb = mk(ctx, 'button', 'dock-btn is-sm', tr(tk), { type: 'button', 'data-tavern-preset': pid });
+      const pb = css(mk(ctx, 'button', 'dock-btn is-sm', tr(tk), { type: 'button', 'data-tavern-preset': pid }), { whiteSpace: 'nowrap', flexShrink: '0' });
       pb.addEventListener('click', (ev) => { ev?.stopPropagation?.(); commitRoster(parseRosterSpec(pid)); });
       presetBtns.push({ id: pid, btn: pb });
       presetBar.appendChild(pb);

@@ -238,8 +238,8 @@ function parseTexMipHeader(buf, pos, texbVer) {
 export function decodeTexBuffer(buf, opts = {}) {
   const raw = toBuf(buf);
   if (!raw || raw.length < 48) return fail('INVALID_TEX', 'TEX buffer too short');
-  const maxTexDim = Math.min(MAX_TEX_DIM, posInt(opts.maxTexDim, MAX_TEX_PIXEL_DIM));
-  const maxRgba = posInt(opts.maxRgbaBytes, MAX_SCENE_DECODE_RGBA_BYTES);
+  const maxTexDim = Math.min(MAX_TEX_PIXEL_DIM, posInt(opts.maxTexDim, MAX_TEX_PIXEL_DIM));
+  const maxRgba = Math.min(MAX_SCENE_DECODE_RGBA_BYTES, posInt(opts.maxRgbaBytes, MAX_SCENE_DECODE_RGBA_BYTES));
   const v1 = readNullAscii(raw, 0);
   if (!v1 || !/^TEXV000[1-5]$/.test(v1.str)) return fail('INVALID_TEX_MAGIC', 'Invalid TEXV magic');
   const v2 = readNullAscii(raw, v1.next);

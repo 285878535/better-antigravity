@@ -18,7 +18,7 @@
   const LOOPBACK_RE = /^(http:\/\/127\.0\.0\.1:\d{1,5})(?:\/|$)/i;
   const VIDEO_EXT_RE = /\.(?:mp4|webm|mov|mkv|m4v)(?:[?#]|$)/i;
 
-  const ui = { subtab: 'gallery', activeSlotKey: '', localFilter: 'all', steamCandidates: [], steamItems: [], hydrated: false, hydrating: false, studioToken: '' };
+  const ui = { subtab: 'gallery', activeSlotKey: '', lastHostTheme: '', localFilter: 'all', steamCandidates: [], steamItems: [], hydrated: false, hydrating: false, studioToken: '' };
   const pool = { activeCount: 0, queue: [], queuedSet: new Set(), activeTasks: new Set(), observer: null, gen: 0 };
 
   const isObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
@@ -60,8 +60,13 @@
   }
 
   function resolveSlotKey(ctx, wp, cfg) {
+    const rawTheme = ctx?.state?.resolvedTheme || ctx?.state?.theme || wp.effectiveSlotKey || wp.activeSlotKey || cfg.activeSlotKey;
+    const curTheme = rawTheme === 'light' ? 'light' : 'dark';
+    if (ui.lastHostTheme && ui.lastHostTheme !== curTheme) ui.activeSlotKey = '';
+    ui.lastHostTheme = curTheme;
+    if (cfg.syncLightDarkSlot) return 'dark';
     if (ui.activeSlotKey === 'dark' || ui.activeSlotKey === 'light') return ui.activeSlotKey;
-    return (wp.activeSlotKey || cfg.activeSlotKey || ctx?.state?.resolvedTheme || ctx?.state?.theme) === 'light' ? 'light' : 'dark';
+    return curTheme;
   }
 
   function getSlotCfg(cfg, slotKey) {
@@ -354,7 +359,7 @@
       thumbMini,
       mk(ctx, 'div', { class: 'wp-strip-meta' }, [
         mk(ctx, 'div', { class: 'wp-strip-top' }, [
-          mk(ctx, 'div', { class: 'wp-strip-titles' }, [
+          mk(ctx, 'div', { class: 'wp-strip-titles wp-strip-info' }, [
             mk(ctx, 'span', { class: 'wp-strip-name', text: name, title: name }),
             mk(ctx, 'span', { class: 'wp-strip-editing', text: editingText, 'data-testid': 'prism-wp-editing-label' }),
           ]),

@@ -196,9 +196,11 @@
 .wp-thumb-mini img { width: 100%; height: 100%; display: block; object-fit: cover; }
 .wp-strip-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .wp-strip-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
-.wp-strip-titles { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 auto; }
+.wp-strip-titles, .wp-strip-info { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 0; overflow: hidden; }
 .wp-strip-name { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wp-strip-editing { font-size: 10.5px; line-height: 1.35; color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wp-slot-seg { flex: 0 0 auto; flex-shrink: 0; }
+.wp-slot-seg .seg-btn { white-space: nowrap; flex: 0 0 auto; padding: 0 8px; }
 .wp-slot-seg[hidden] { display: none; }
 .wp-sync-row { padding-top: 2px; }
 .wp-pick-primary { width: 100%; height: 34px; font-size: 12.5px; }
