@@ -469,18 +469,17 @@
     const cur = state.config?.[key], mod = cur !== undefined && cur !== targetDef;
     const el = isFn(ctx?.el) ? ctx.el : createEl(ctx?.doc), t = isFn(ctx?.t) ? ctx.t : createTranslator(state), lbl = t('btnResetDefault');
     return el('button', {
-      type: 'button', class: mod ? 'dock-reset-dot reset-dot-btn is-modified' : 'dock-reset-dot reset-dot-btn', hidden: !mod,
+      type: 'button', class: mod ? 'dock-reset-dot reset-dot-btn dock-reset-btn is-modified' : 'dock-reset-dot reset-dot-btn dock-reset-btn', hidden: !mod,
       title: `${lbl}: ${String(targetDef ?? '')}`, 'aria-label': `${lbl} ${key}`, 'data-reset-key': key,
       onClick: (ev) => { ev?.stopPropagation?.(); if (isFn(onReset)) onReset(targetDef, key); else ctx?.patchConfig?.({ [key]: targetDef }); },
     },
-      el('span', { class: 'dot-core', 'aria-hidden': 'true' }),
       el('span', { class: 'dot-icon', 'aria-hidden': 'true' }, '\u21ba')
     );
   }
 
   function resolveHostTheme(doc) {
     const html = doc?.documentElement;
-    for (const k of ['data-ag-cs-theme', 'data-theme', 'data-ag-theme-override']) {
+    for (const k of ['data-ag-cs-theme', 'data-theme', 'data-ag-cs-theme-override']) {
       const v = html?.getAttribute?.(k);
       if (v === 'light' || v === 'dark') return v;
     }

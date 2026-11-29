@@ -21,6 +21,7 @@ const DOM_SINK_RE = /\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/;
 
 const DOCK_RUNTIME_FILES = [
   'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-bridges.js',
+  'dock-store.js', 'dock-ui-kit.js',
   'dock-tab-appearance.js', 'dock-tab-wallpaper-optics.js', 'dock-tab-wallpaper.js',
   'dock-tab-workspace.js', 'dock-tab-mascot.js', 'dock-tab-ai-profiles.js',
   'dock-tab-ai.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
@@ -276,6 +277,8 @@ test('1. Ch20 prismDock registration, compiled budget (<= 262,144 B), and PRISM_
     __agPrismDockSlots: [],
     __agPrismDockI18n: { packs: {} },
     __agPrismDockBridges: {},
+    __agPrismDockStore: {},
+    __agPrismDockUiKit: {},
     __agPrismDockCssText: '.prism-dock{}',
     __agPrismDockCodeHash: 'abc123',
     __agPrismDockResolve: () => {},
@@ -292,7 +295,7 @@ test('1. Ch20 prismDock registration, compiled budget (<= 262,144 B), and PRISM_
   assert.equal(doc.getElementById('ag-prism-overlay-portal'), null);
   for (const key of [
     '__agPrismDock', '__agPrismDockModules', '__agPrismDockSlots', '__agPrismDockI18n',
-    '__agPrismDockBridges', '__agPrismDockCssText', '__agPrismDockCodeHash',
+    '__agPrismDockBridges', '__agPrismDockStore', '__agPrismDockUiKit', '__agPrismDockCssText', '__agPrismDockCodeHash',
     '__agPrismDockBridge', '__agPrismDockResolve', '__agPrismAgyDockManaged',
     '__agPrismHostSettingsBridge', '__agPrismDockSystemAbout',
     '__agPrismDockAiProfiles', '__agPrismDockWallpaperOptics',
@@ -522,10 +525,10 @@ test('5. Stage 4 frontend regressions: P0-2 mascot modal, P0-3 openModal error r
   assert.equal(modPill.classList.contains('is-hidden'), false, 'modifiedPill must show when config differs from default');
   dock.sync({ themeOverride: cdp.DEFAULT_CONFIG.themeOverride || 'auto' });
 
-  // P1-8: renderResetDot creates .dot-core and .dot-icon ('\u21ba')
+  // P1-8: renderResetDot uses subtle '\u21ba' button without .dot-core
   const dot = bridges.renderResetDot(doc, 'themeMode', 'auto', () => {});
-  assert.ok(dot.querySelector('.dot-core'), 'reset dot must include .dot-core');
-  assert.equal(dot.querySelector('.dot-icon')?.textContent, '\u21ba', 'reset dot must include .dot-icon');
+  assert.equal(dot.querySelector('.dot-core'), null, 'reset button must NOT include .dot-core');
+  assert.ok(String(dot.textContent || '').includes('\u21ba'), 'reset button must include \\u21ba');
 
   // P0-3: openModal keeps modal open and shows .dock-modal-error when onConfirm returns false or rejects
   const modalLayer = shadow.querySelector('.dock-modal-layer');

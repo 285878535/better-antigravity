@@ -23,6 +23,8 @@ const PRISM_DOCK_JS_FILES = Object.freeze([
   'vendor/prism-dock/dock-i18n-cjk.js',
   'vendor/prism-dock/dock-i18n-latin.js',
   'vendor/prism-dock/dock-bridges.js',
+  'vendor/prism-dock/dock-store.js',
+  'vendor/prism-dock/dock-ui-kit.js',
   'vendor/prism-dock/dock-tab-appearance.js',
   'vendor/prism-dock/dock-tab-wallpaper-optics.js',
   'vendor/prism-dock/dock-tab-wallpaper.js',
@@ -190,7 +192,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       try { (window.__agPrismDock || globalThis.__agPrismDock)?.destroy?.(); } catch {}
       try { document.querySelector?.('[data-testid="ag-prism-dock-host"]')?.remove?.(); } catch {}
       try { document.querySelector?.('[data-testid="ag-prism-dock-trigger"]')?.remove?.(); } catch {}
-      for (const k of ['__agPrismDock', '__agPrismDockBridges', '__agPrismDockI18n', '__agPrismDockModules', '__agPrismDockCssText', '__agPrismDockCodeHash']) {
+      for (const k of ['__agPrismDock', '__agPrismDockBridges', '__agPrismDockStore', '__agPrismDockUiKit', '__agPrismDockI18n', '__agPrismDockModules', '__agPrismDockCssText', '__agPrismDockCodeHash']) {
         try { delete window[k]; } catch {}
         try { delete globalThis[k]; } catch {}
       }

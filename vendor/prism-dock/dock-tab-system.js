@@ -225,8 +225,8 @@
       type: 'button', 'data-dock-action': action,
     }, extraAttrs || {}));
   }
-  function makeRow(doc, labelText, control) {
-    return add(el(doc, 'div', 'dock-row'), [el(doc, 'span', 'dock-row-label', labelText), control]);
+  function makeRow(doc, labelText, control, stacked) {
+    return add(el(doc, 'div', stacked ? 'dock-row is-stacked' : 'dock-row'), [el(doc, 'span', 'dock-row-label', labelText), control]);
   }
   function formatSnapTime(iso, ts) {
     if (iso && typeof iso === 'string') return iso.replace('T', ' ').slice(0, 19);
@@ -293,7 +293,7 @@
     paneHost.appendChild(add(el(doc, 'section', 'dock-card', '', { 'data-dock-section': 'language' }), [
       el(doc, 'h3', 'dock-card-title', s('langTitle', 'Language & Host Localization')),
       makeRow(doc, s('language', 'Interface Language'), langSel),
-      makeRow(doc, s('hostLoc', 'Host UI Localization'), hostLocSeg),
+      makeRow(doc, s('hostLoc', 'Host UI Localization'), hostLocSeg, true),
     ]));
 
     // 2) 网络与代理（紧凑折叠摘要）
@@ -517,7 +517,7 @@
     ], cfg.updateChannel === 'beta' ? 'beta' : 'stable', function (v) { setCfg(ctx, 'updateChannel', v); }, 'updateChannel');
     var updGroup = add(el(doc, 'div', 'dock-managed-update', '', { 'data-ag-prism-managed-hide': 'update' }), [
       makeRow(doc, s('autoUpdate', 'Auto Update'), autoUpdSw),
-      makeRow(doc, s('updateChannel', 'Update Channel'), chanSeg),
+      makeRow(doc, s('updateChannel', 'Update Channel'), chanSeg, true),
     ]);
     paneHost.appendChild(add(el(doc, 'section', 'dock-card', '', { 'data-dock-section': 'engine-advanced' }), [
       add(el(doc, 'details', 'dock-fold'), [

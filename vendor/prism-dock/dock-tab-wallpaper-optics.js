@@ -102,6 +102,23 @@
     return { cfg, slotKey, slotCfg };
   }
 
+  function getUiKit(ctx) {
+    return ctx?.uiKit || G.__agPrismDockUiKit || (typeof window !== 'undefined' ? window.__agPrismDockUiKit : null) || null;
+  }
+
+  function makeResetEl(ctx, key, defVal, curVal, slotKey, onReset) {
+    const kit = getUiKit(ctx);
+    if (kit && typeof kit.resetButton === 'function') {
+      try {
+        return kit.resetButton(ctx, { key, defaultValue: defVal, value: curVal, slotKey, onReset });
+      } catch {}
+    }
+    if (typeof ctx?.renderResetDot === 'function') {
+      try { return ctx.renderResetDot(key, defVal, onReset); } catch {}
+    }
+    return null;
+  }
+
   function buildGhostSliderRow(ctx, spec, slotKey, persist) {
     const valEl = makeEl(ctx, 'span', { class: 'prism-slider-val', text: spec.fmt(spec.value) });
     const titleWrap = makeEl(ctx, 'div', { class: 'prism-row-title-wrap' }, [
@@ -129,15 +146,11 @@
       persist(spec.buildPatch(next, slotKey), { silentBusy: true, skipRefresh: true });
     };
 
-    if (typeof ctx?.renderResetDot === 'function') {
-      try {
-        const dot = ctx.renderResetDot(spec.resetKey, spec.defVal, () => {
-          rangeEl.value = String(spec.defVal);
-          commit(spec.defVal);
-        });
-        if (dot && typeof dot === 'object') titleWrap.appendChild(dot);
-      } catch {}
-    }
+    const resetBtn = makeResetEl(ctx, spec.resetKey, spec.defVal, spec.value, slotKey, () => {
+      rangeEl.value = String(spec.defVal);
+      commit(spec.defVal);
+    });
+    if (resetBtn && typeof resetBtn === 'object') titleWrap.appendChild(resetBtn);
 
     const rowEl = makeEl(ctx, 'div', {
       class: 'prism-row prism-slider-row',
@@ -174,8 +187,11 @@
     const fit = (slotCfg.fit || cfg.fit) === 'contain' ? 'contain' : 'cover';
     const pauseOnBlur = cfg.pauseOnBlur !== false;
 
-    const moodRow = makeEl(ctx, 'div', { class: 'prism-row', attrs: { 'data-prism-control': 'wp.directorMood' } }, [
-      makeEl(ctx, 'span', { class: 'prism-row-label', text: tx(ctx, 'wallpaper.directorMood', 'Director Mood') }),
+    const moodRow = makeEl(ctx, 'div', { class: 'prism-row is-stacked', attrs: { 'data-prism-control': 'wp.directorMood' } }, [
+      makeEl(ctx, 'div', { class: 'prism-row-title-line' }, [
+        makeEl(ctx, 'span', { class: 'prism-row-label', text: tx(ctx, 'wallpaper.directorMood', 'Director Mood') }),
+        makeResetEl(ctx, 'wp.directorMood', 'auto', mood, slotKey, () => void persist({ enabled: true, activeSlotKey: slotKey, slot: slotKey, directorMood: 'auto' })),
+      ]),
       buildSeg(ctx, 'mood', mood, [
         { value: 'auto', label: tx(ctx, 'wallpaper.moodAuto', 'Auto') },
         { value: 'editorial', label: tx(ctx, 'wallpaper.moodEditorial', 'Editorial') },
@@ -184,8 +200,11 @@
       ], (v) => void persist({ enabled: true, activeSlotKey: slotKey, slot: slotKey, directorMood: v })),
     ]);
 
-    const stageRow = makeEl(ctx, 'div', { class: 'prism-row', attrs: { 'data-prism-control': 'wp.stage' } }, [
-      makeEl(ctx, 'span', { class: 'prism-row-label', text: tx(ctx, 'wallpaper.stage', 'Stage Composition') }),
+    const stageRow = makeEl(ctx, 'div', { class: 'prism-row is-stacked', attrs: { 'data-prism-control': 'wp.stage' } }, [
+      makeEl(ctx, 'div', { class: 'prism-row-title-line' }, [
+        makeEl(ctx, 'span', { class: 'prism-row-label', text: tx(ctx, 'wallpaper.stage', 'Stage Composition') }),
+        makeResetEl(ctx, 'wp.stage', 'melt', stage, slotKey, () => void persist({ enabled: true, activeSlotKey: slotKey, slot: slotKey, stage: 'melt' })),
+      ]),
       buildSeg(ctx, 'stage', stage, [
         { value: 'melt', label: tx(ctx, 'wallpaper.stageMelt', 'Melt') },
         { value: 'island', label: tx(ctx, 'wallpaper.stageIsland', 'Island') },
@@ -234,8 +253,11 @@
       },
     ];
 
-    const fitRow = makeEl(ctx, 'div', { class: 'prism-row', attrs: { 'data-prism-control': 'wp.fit' } }, [
-      makeEl(ctx, 'span', { class: 'prism-row-label', text: tx(ctx, 'wallpaper.fit', 'Media Fit') }),
+    const fitRow = makeEl(ctx, 'div', { class: 'prism-row is-stacked', attrs: { 'data-prism-control': 'wp.fit' } }, [
+      makeEl(ctx, 'div', { class: 'prism-row-title-line' }, [
+        makeEl(ctx, 'span', { class: 'prism-row-label', text: tx(ctx, 'wallpaper.fit', 'Media Fit') }),
+        makeResetEl(ctx, 'wp.fit', 'cover', fit, slotKey, () => void persist({ activeSlotKey: slotKey, slot: slotKey, fit: 'cover' })),
+      ]),
       buildSeg(ctx, 'fit', fit, [
         { value: 'cover', label: tx(ctx, 'wallpaper.fitCover', 'Cover') },
         { value: 'contain', label: tx(ctx, 'wallpaper.fitContain', 'Contain') },

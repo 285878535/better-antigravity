@@ -242,17 +242,8 @@ if (lf) { O.assign(lf, patch); LS.setItem(STORAGE_FILE_CFG_KEY, SJ(lf)); }
 });
 const sendWire = (obj) => safe(() => { const send = W[cfg.binding] || W.__agPrismSetting || W.__agClaudeStyleSetting; if (isFn(send)) send(SJ({ ...obj, clientEpoch: ++localWriteEpoch })); });
 const emitWire = (key, value) => { const [wk, wv] = resolveWireSettingPair(key, value); sendWire({ key: wk, value: wv }); };
-const persistAndApplyConfigPatch = (rawPatch, emitSingleKey = null) => {
-const prevCfg = { ...cfg }, patch = expandSettingAliases(rawPatch);
-O.assign(currentBaseConfig, stripRuntimeMetaKeys(patch));
-cfg = normalizeConfigShape({ ...cfg, ...patch });
-writeLsPatch(patch);
-if (emitSingleKey !== null) emitWire(emitSingleKey, rawPatch[emitSingleKey]);
-else { const entries = {}; for (const [k, v] of O.entries(rawPatch || {})) { const [wk, wv] = resolveWireSettingPair(k, v); entries[wk] = wv; } if (O.keys(entries).length) sendWire({ action: 'patch-batch', entries }); }
-routeConfigDirtyFlags(prevCfg, cfg, patch);
-applyRootAttrs();
-scheduleSync();
-};
+const applyLocalPatch=(r)=>{const p={...cfg},c=expandSettingAliases(r);O.assign(currentBaseConfig,stripRuntimeMetaKeys(c));cfg=normalizeConfigShape({...cfg,...c});writeLsPatch(c);routeConfigDirtyFlags(p,cfg,c);applyRootAttrs();};
+const persistAndApplyConfigPatch=(r,e=null)=>{applyLocalPatch(r);if(e!==null)emitWire(e,r[e]);else{const m={};for(const[k,v]of O.entries(r||{})){const[wk,wv]=resolveWireSettingPair(k,v);m[wk]=wv;}if(O.keys(m).length)sendWire({action:'patch-batch',entries:m});}scheduleSync();};
 
 const saveSetting = (key, value) => persistAndApplyConfigPatch({ [key]: value }, key);
 const saveSettingsBatch = (patchObj) => { if (patchObj && typeof patchObj === 'object') persistAndApplyConfigPatch(patchObj, null); };
@@ -2348,50 +2339,50 @@ markAllDirty();
 runSync(true);
 if (homeStudioCtl.wasHero() && isStudioHome()) refUsage();
 };
-const prismRuntimeApi = {
-brand: 'Obsidian Prism', version: VERSION, legacyApiVersion: LEGACY_API_VERSION, codeHash: CODE_HASH,
-flattenCss: flattenMainStyleSheet, saveSettingsBatch,
-refreshConfig(next) {
-if (next && typeof next === 'object') {
-if (next.__uiSlice) ensureLiteLocalesShim(next.__uiSlice);
-const fromFile = !!(next.__fromFile), ackEpoch = Number(next.__ackEpoch) || 0;
-if (fromFile && ackEpoch > 0 && ackEpoch < localWriteEpoch) return false;
-const cleanNext = expandSettingAliases(stripRuntimeMetaKeys(next));
-currentBaseConfig = { ...currentBaseConfig, ...cleanNext };
-if (next.pollIntervalMs !== undefined) currentBaseConfig.pollIntervalMs = next.pollIntervalMs;
-if (next.binding !== undefined) currentBaseConfig.binding = next.binding;
-cfg = loadSettings(currentBaseConfig, fromFile ? null : cleanNext);
-} else cfg = loadSettings(currentBaseConfig);
-if (lifecycleStarted && !destroyed) restartPollTimer();
-markAllDirty(); lastAbsorbedSyncKey = ''; applyRootAttrs(true); runSync(true);
+const prismRuntimeApi={
+brand:'Obsidian Prism',version:VERSION,legacyApiVersion:LEGACY_API_VERSION,codeHash:CODE_HASH,
+flattenCss:flattenMainStyleSheet,saveSettingsBatch,
+refreshConfig(n){
+if(n&&typeof n==='object'){
+if(n.__uiSlice)ensureLiteLocalesShim(n.__uiSlice);
+const ff=!!n.__fromFile,ae=Number(n.__ackEpoch)||0;
+if(ff&&ae>0&&ae<localWriteEpoch)return false;
+const cn=expandSettingAliases(stripRuntimeMetaKeys(n));
+currentBaseConfig={...currentBaseConfig,...cn};
+if(n.pollIntervalMs!==undefined)currentBaseConfig.pollIntervalMs=n.pollIntervalMs;
+if(n.binding!==undefined)currentBaseConfig.binding=n.binding;
+cfg=loadSettings(currentBaseConfig,ff?null:cn);
+}else cfg=loadSettings(currentBaseConfig);
+if(lifecycleStarted&&!destroyed)restartPollTimer();
+markAllDirty();lastAbsorbedSyncKey='';applyRootAttrs(true);runSync(true);
 return true;
 },
-sync() { if (!destroyed) { lastAbsorbedSyncKey = ''; runSync(true); } },
-syncHomeStudio() { if (destroyed) return; resolveHomeStudioCtl(); if (!lifecycleStarted) return; markAllDirty(); runSync(true); },
-detachHomeStudio: disposeActiveHomeStudio,
-syncTelemetry() { if (destroyed) return; ensurePulseBridge(true); syncAbsorbedModules(true); },
-detachTelemetry: detachPulseBridge,
-syncHostEnhancer() { if (destroyed) return; const c = resolveHostEnhancerCtl(); safe(() => { c.onThemeChange?.(false); c.sync?.(); }); },
-detachHostEnhancer: disposeActiveHostEnhancer,
-syncAbsorbed: () => syncAbsorbedModules(true),
-getState() {
-const ca = convAuraCtl.getInstance(), ac = !!(ca?.host?.[K_IC]), rm = rippleCtl.getMount(), rmOn = !!(rm?.canvas?.[K_IC]);
-return {
-brand: 'Obsidian Prism', version: VERSION, cfg: normalizeConfigShape(cfg), motionLevel: getMotionLevel(), lightPreset: getLightPreset(),
-hasThoughtModule: !!getTh(), hasOmniModule: !!W.__agPrismOmni, hasSidebarStudio: !!W.__agPrismSidebar,
-hasContextMenu: !!getCtx(), hasHostEnhancer: isFn(hostEnhancerCtl?.getDebugState),
-usageRecordsCount: homeStudioCtl.getUsageRecordsCount(), hasPanel: homeStudioCtl.hasConnectedPanel(),
-hasRipple: rmOn, rippleMode: rmOn ? (rm.mode || 'home') : 'off', rippleSleeping: !rm || !!rm.sleeping,
-rippleAura: rm ? { ...rm.aura } : null, hasConvAura: ac, convAuraPhase: ac ? convAuraCtl.advancePhase(pNow()) : 'off',
-convAuraSleeping: !ca || !!ca.sleeping, convAuraDrawCount: ca ? ca.drawCount : 0,
-convAuraCanvasSize: ca ? { width: ca.width, height: ca.height } : null,
-convAuraOptics: ca?.lastOptics ? { ...ca.lastOptics } : null,
-hasCrab: !!(msRoot && msRoot[K_IC]), hasDualRig: !!msRig, hasSmoothCaret: !!qs(D, '.ag-cs-smooth-caret'),
-hasPulseBridge: !!pulseBridgeInst?.getDebugState?.()?.attached, hasStreamObserver: streamChoreoCtl.hasStreamObserver(),
-modelInfo: latestPrimaryModelInfo ? { ...latestPrimaryModelInfo } : null, perf: { ...perfStats },
+sync(n){if(destroyed)return;if(n&&typeof n==='object')applyLocalPatch(n);lastAbsorbedSyncKey='';runSync(true);},
+syncHomeStudio(){if(destroyed)return;resolveHomeStudioCtl();if(!lifecycleStarted)return;markAllDirty();runSync(true);},
+detachHomeStudio:disposeActiveHomeStudio,
+syncTelemetry(){if(destroyed)return;ensurePulseBridge(true);syncAbsorbedModules(true);},
+detachTelemetry:detachPulseBridge,
+syncHostEnhancer(){if(destroyed)return;const c=resolveHostEnhancerCtl();safe(()=>{c.onThemeChange?.(false);c.sync?.();});},
+detachHostEnhancer:disposeActiveHostEnhancer,
+syncAbsorbed:()=>syncAbsorbedModules(true),
+getState(){
+const ca=convAuraCtl.getInstance(),ac=!!ca?.host?.[K_IC],rm=rippleCtl.getMount(),rmOn=!!rm?.canvas?.[K_IC];
+return{
+brand:'Obsidian Prism',version:VERSION,cfg:normalizeConfigShape(cfg),motionLevel:getMotionLevel(),lightPreset:getLightPreset(),
+hasThoughtModule:!!getTh(),hasOmniModule:!!W.__agPrismOmni,hasSidebarStudio:!!W.__agPrismSidebar,
+hasContextMenu:!!getCtx(),hasHostEnhancer:isFn(hostEnhancerCtl?.getDebugState),
+usageRecordsCount:homeStudioCtl.getUsageRecordsCount(),hasPanel:homeStudioCtl.hasConnectedPanel(),
+hasRipple:rmOn,rippleMode:rmOn?rm.mode||'home':'off',rippleSleeping:!rm||!!rm.sleeping,
+rippleAura:rm?{...rm.aura}:null,hasConvAura:ac,convAuraPhase:ac?convAuraCtl.advancePhase(pNow()):'off',
+convAuraSleeping:!ca||!!ca.sleeping,convAuraDrawCount:ca?ca.drawCount:0,
+convAuraCanvasSize:ca?{width:ca.width,height:ca.height}:null,
+convAuraOptics:ca?.lastOptics?{...ca.lastOptics}:null,
+hasCrab:!!(msRoot&&msRoot[K_IC]),hasDualRig:!!msRig,hasSmoothCaret:!!qs(D,'.ag-cs-smooth-caret'),
+hasPulseBridge:!!pulseBridgeInst?.getDebugState?.()?.attached,hasStreamObserver:streamChoreoCtl.hasStreamObserver(),
+modelInfo:latestPrimaryModelInfo?{...latestPrimaryModelInfo}:null,perf:{...perfStats},
 };
 },
-suppressEntryMotion(ms) { streamChoreoCtl.suppressEntryMotion?.(ms); },
+suppressEntryMotion(ms){streamChoreoCtl.suppressEntryMotion?.(ms);},
 destroy() {
 teardownCore();
 for (const k of 'Telemetry,EffortSlider,Thought,Omni,Sidebar,PeriodicStub,PeriodicPicker,ProjectPartitions,HostI18n,Wallpaper,Suggester'.split(',')) safe(() => wMod('__agPrism' + k)?.destroy?.());

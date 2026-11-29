@@ -368,17 +368,17 @@
         else if (next !== 'ai') saveBindingPatch({ thought: { mode: next } });
         else renderFeaturesSection();
       }, 'thoughtTranslate');
-      ttBlock.appendChild(addAll(h('div', 'dock-row'), [h('span', 'dock-row-title', t('dock.ai.thoughtTranslator', 'Thought Translator')), ttSeg]));
+      ttBlock.appendChild(addAll(h('div', 'dock-row is-stacked', '', { 'data-prism-control': 'thoughtTranslate' }), [h('span', 'dock-row-title', t('dock.ai.thoughtTranslator', 'Thought Translator')), ttSeg]));
 
       if (ttMode === 'ai') {
-        var trigRow = addAll(h('div', 'dock-row'), [
+        var trigRow = addAll(h('div', 'dock-row is-stacked', '', { 'data-prism-control': 'thoughtTrigger' }), [
           h('span', 'dock-row-label', t('dock.ai.thoughtTrigger', 'Trigger Timing')),
           makeSegment(doc, [
             { value: 'preload', label: t('dock.ai.preload', 'Preload') },
             { value: 'expand', label: t('dock.ai.expand', 'On Expand') },
           ], cfg.thoughtTrigger || 'preload', function (v) { setCfg(ctx, 'thoughtTrigger', v); }, 'thoughtTrigger'),
         ]);
-        var viewRow = addAll(h('div', 'dock-row'), [
+        var viewRow = addAll(h('div', 'dock-row is-stacked', '', { 'data-prism-control': 'thoughtView' }), [
           h('span', 'dock-row-label', t('dock.ai.thoughtView', 'Display Mode')),
           makeSegment(doc, [
             { value: 'immersive', label: t('dock.ai.immersive', 'Immersive') },

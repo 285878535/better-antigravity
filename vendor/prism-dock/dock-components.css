@@ -8,7 +8,8 @@
 
 /* Control rows */
 .ctrl-row, .prism-row, .dock-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; transition: opacity 160ms ease; }
-.ctrl-row.is-stacked, .prism-slider-row { flex-direction: column; align-items: stretch; gap: 8px; }
+.ctrl-row.is-stacked, .prism-row.is-stacked, .dock-row.is-stacked, .prism-slider-row { flex-direction: column; align-items: stretch; gap: 8px; }
+.is-stacked > .prism-row-ctrl, .is-stacked > .ctrl-action, .is-stacked > .seg-group, .is-stacked > .prism-seg, .is-stacked > .dock-segment { width: 100%; }
 .ctrl-label-wrap, .prism-row-title-wrap, .prism-row-meta, .dock-row-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
 .ctrl-label-line, .prism-row-title-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ctrl-label, .prism-row-label, .prism-row-title, .dock-row-label, .dock-row-title { font-size: 13px; line-height: 1.56; color: var(--ink-primary); font-weight: 500; }
@@ -27,14 +28,24 @@
 .dock-inline-status.is-ok { color: var(--ok); }
 .dock-inline-status.is-err { color: var(--danger); }
 
-/* Per-item modified dot -> hover reset icon */
-.reset-dot-btn, .dock-reset-dot { position: relative; width: 18px; height: 18px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--accent); flex-shrink: 0; }
-.reset-dot-btn[hidden], .dock-reset-dot[hidden] { display: none; }
-.reset-dot-btn .dot-core, .dock-reset-dot .dot-core { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); transition: opacity 120ms ease, transform 120ms ease; }
-.reset-dot-btn .dot-icon, .dock-reset-dot .dot-icon { position: absolute; inset: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; line-height: 1; opacity: 0; transform: rotate(-35deg); transition: opacity 120ms ease, transform 120ms ease; pointer-events: none; }
-.reset-dot-btn:hover, .reset-dot-btn:focus-visible, .dock-reset-dot:hover, .dock-reset-dot:focus-visible { background: var(--accent-soft); }
-.reset-dot-btn:hover .dot-core, .reset-dot-btn:focus-visible .dot-core, .dock-reset-dot:hover .dot-core, .dock-reset-dot:focus-visible .dot-core { opacity: 0; transform: scale(0.45); }
-.reset-dot-btn:hover .dot-icon, .reset-dot-btn:focus-visible .dot-icon, .dock-reset-dot:hover .dot-icon, .dock-reset-dot:focus-visible .dot-icon { opacity: 1; transform: rotate(0deg); }
+/* Per-item modified subtle reset glyph */
+.dock-reset-btn, .reset-dot-btn, .dock-reset-dot {
+  position: relative; width: 20px; height: 20px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 600; line-height: 1;
+  color: var(--ink-muted); opacity: 0.48; flex-shrink: 0;
+  transition: opacity 140ms ease, color 140ms ease, background 140ms ease, transform 140ms ease;
+}
+.dock-reset-btn[hidden], .reset-dot-btn[hidden], .dock-reset-dot[hidden] { display: none; }
+.dock-reset-btn .dot-icon, .reset-dot-btn .dot-icon, .dock-reset-dot .dot-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 600; line-height: 1; opacity: 1; pointer-events: none;
+}
+.dock-reset-btn:hover, .dock-reset-btn:focus-visible,
+.reset-dot-btn:hover, .reset-dot-btn:focus-visible,
+.dock-reset-dot:hover, .dock-reset-dot:focus-visible {
+  opacity: 1; color: var(--accent); background: var(--accent-soft); transform: rotate(-20deg);
+}
 
 /* Switch */
 .prism-switch, .dock-switch {
@@ -60,7 +71,7 @@
 }
 .seg-btn, .prism-seg-btn, .dock-seg-btn {
   height: 28px; padding: 0 8px; border-radius: 7px; font-size: 12px; font-weight: 500;
-  color: var(--ink-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  color: var(--ink-secondary); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   transition: background 140ms ease, color 140ms ease;
 }
 .seg-btn:hover, .prism-seg-btn:hover, .dock-seg-btn:hover { color: var(--ink-primary); }

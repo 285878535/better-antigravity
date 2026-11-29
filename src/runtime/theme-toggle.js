@@ -37,7 +37,7 @@
     const ST = setTimeout, CT = clearTimeout;
     const rAF = (f) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(f) : ST(f, 0));
     const de = () => D.documentElement;
-    const qs = (s) => D.querySelector?.(s) || null;
+    const qs = (s, r = D) => r?.querySelector?.(s) || null;
     const clHas = (e, c) => Boolean(e?.classList?.contains?.(c));
     const sp = (e, k, v) => e?.style?.setProperty?.(k, v);
     const rp = (e, k) => e?.style?.removeProperty?.(k);
@@ -104,6 +104,8 @@
       if (isDestroyed() || !h) return { ok: false };
       const nv = m === 'dark' || m === 'light' || m === 'auto' ? m : (pd ?? dk()) ? 'light' : 'dark';
       const ed = nv === 'auto' ? (sn ? hd(sn[0], sn[1]) : hd(rdC(D.body), rdC(h))) : nv === 'dark';
+      const rt = ed ? 'dark' : 'light';
+      const d = { mode: nv, resolvedTheme: rt, themeOverride: nv, effectiveTheme: rt };
       const g = ++gn;
       const r = bt?.isConnected ? rc(bt) : null;
       const iw = W.innerWidth || 1280, ih = W.innerHeight || 800;
@@ -119,9 +121,7 @@
         setThemeOverride(nv);
         applyRootAttrs();
         try {
-          W.dispatchEvent?.(new CustomEvent('ag-prism-theme-switch', {
-            detail: { themeOverride: nv, effectiveTheme: dk() ? 'dark' : 'light', forceSlotSync: true },
-          }));
+          W.dispatchEvent?.(new CustomEvent('ag-prism-theme-switch', { detail: { ...d, forceSlotSync: true } }));
         } catch {}
       };
 
@@ -167,13 +167,12 @@
         cm();
         rAF(fn);
       }
-      return { ok: true, themeOverride: nv, effectiveTheme: ed ? 'dark' : 'light' };
+      return { ok: true, ...d };
     };
 
     const mount = () => {
       if (isDestroyed() || typeof D.createElement !== 'function') return;
-      const pf = qs('.agy-inset-shell > div.absolute.right-0');
-      const ho = pf || qs('[data-testid="pane-titlebar-toolbar"]');
+      const ho = qs('[data-testid="pane-titlebar-toolbar"]') || qs('[data-testid="title-menu-bar"]');
       if (!ho) return;
       if (!bt) {
         const b = D.createElement('button');
@@ -199,9 +198,11 @@
         b.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); clr(); au(); };
         bt = b;
       }
-      if (bt.parentElement !== ho || (pf && ho.firstElementChild !== bt)) {
+      const ref = qs('[data-testid="ag-prism-dock-trigger"]', ho) || qs('[data-testid="toggle-overview-panel"]', ho);
+      const ch = ho.children, okPos = bt.parentElement === ho && (!ref || (bt.nextElementSibling !== void 0 ? bt.nextElementSibling === ref : Array.isArray(ch) && ch.indexOf(bt) === ch.indexOf(ref) - 1));
+      if (!okPos) {
         runGuardedMut(() => {
-          if (pf) ho.insertBefore(bt, ho.firstChild);
+          if (ref) ho.insertBefore(bt, ref);
           else ho.appendChild(bt);
         });
       }

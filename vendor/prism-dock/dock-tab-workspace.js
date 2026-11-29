@@ -178,11 +178,21 @@
     catch (e) { ctx?.toast?.(e?.message || tr(ctx, 'err'), 'error'); }
   }
 
-  function rowShell(ctx, key, title, desc) {
-    const row = mk(ctx, 'div', 'prism-row', null, { 'data-prism-key': key });
+  function getUiKit(ctx) {
+    return ctx?.uiKit || (typeof globalThis !== 'undefined' ? globalThis.__agPrismDockUiKit : null)
+      || (typeof window !== 'undefined' ? window.__agPrismDockUiKit : null) || null;
+  }
+
+  function rowShell(ctx, key, title, desc, stacked) {
+    const row = mk(ctx, 'div', stacked ? 'prism-row is-stacked' : 'prism-row', null, { 'data-prism-key': key });
     const meta = mk(ctx, 'div', 'prism-row-meta'), tl = mk(ctx, 'div', 'prism-row-title-line');
     tl.appendChild(mk(ctx, 'span', 'prism-row-title', title));
-    try { const d = ctx?.renderResetDot?.(key); if (d?.nodeType === 1) tl.appendChild(d); } catch {}
+    const kit = getUiKit(ctx);
+    if (kit && typeof kit.resetButton === 'function') {
+      try { const b = kit.resetButton(ctx, { key }); if (b?.nodeType === 1) tl.appendChild(b); } catch {}
+    } else {
+      try { const d = ctx?.renderResetDot?.(key); if (d?.nodeType === 1) tl.appendChild(d); } catch {}
+    }
     meta.appendChild(tl);
     if (desc) meta.appendChild(mk(ctx, 'div', 'prism-row-desc', desc));
     const ctrl = mk(ctx, 'div', 'prism-row-ctrl');
@@ -191,12 +201,13 @@
   }
 
   function segRow(ctx, key, tk, dk, opts, cur, onPick) {
-    const title = tr(ctx, tk), { row, ctrl } = rowShell(ctx, key, title, tr(ctx, dk));
+    const title = tr(ctx, tk), { row, ctrl } = rowShell(ctx, key, title, tr(ctx, dk), true);
     const grp = mk(ctx, 'div', 'prism-seg', null, { role: 'group', 'aria-label': title }), btns = [];
     const sync = (val) => {
       for (const b of btns) {
         const a = b.getAttribute('data-value') === val;
         b.setAttribute('aria-pressed', a ? 'true' : 'false');
+        b.classList?.toggle?.('is-active', a);
         if (a) b.setAttribute('data-active', '1'); else b.removeAttribute('data-active');
       }
     };

@@ -110,7 +110,7 @@ function createDockShell(io={}){
   let tit=null,thB=null,pnB=null,pkB=null,clB=null;
   let qEl=null,cBtn=null,mPill=null,addB=null;
   let main=null,rail=null,tip=null,modL=null,tstL=null;
-  let trB=null,obs=null,thObs=null,raf=0,tWait=false,tipT=0,closeT=0;
+  let trB=null,obs=null,thObs=null,raf=0,rzRaf=0,tWait=false,tipT=0,closeT=0,inStoreSync=false;
   const iCss=isStr(io.cssText)?io.cssText:'';
   const clns=[],gT=new Set(),tT=new Set(),rBtns=new Map();
   const cfg0={...DEFAULT_CONFIG,...(isObj(io.config)?normPatch(io.config):null)};
@@ -144,10 +144,21 @@ function createDockShell(io={}){
   const openModal=(o={})=>B.openModal(modL,o,{el,t,doc:D,state:S,isDestroyed:()=>dead});
   const clrQ=()=>{S.searchQuery='';if(qEl)qEl.value='';if(cBtn)cBtn.hidden=true;};
 
+  const getStore=()=>G.__agPrismDockStore||W?.__agPrismDockStore||null;
+  const getUiKit=()=>G.__agPrismDockUiKit||W?.__agPrismDockUiKit||null;
+  const syncStore=()=>{
+    if(inStoreSync||dead)return;
+    const st=getStore();
+    if(!isFn(st?.syncFromShell))return;
+    inStoreSync=true;
+    try{ok(()=>st.syncFromShell({config:S.config,themeOverride:S.config.themeOverride,resolvedTheme:S.theme,lang:S.lang}));}
+    finally{inStoreSync=false;}
+  };
   const applyCfg=(raw)=>{
     if(!isObj(raw))return null;
     const n=normPatch(raw);S.config={...S.config,...n};
     if(n.prismDockPinned!==void 0)S.pinned=!!n.prismDockPinned;
+    syncStore();
     return n;
   };
   const getMod=()=>{
@@ -182,11 +193,35 @@ function createDockShell(io={}){
     },120);
   };
   const tipEv=(gB,gL)=>({onPointerenter:()=>showTip(gB(),gL()),onPointerleave:hideTip,onFocus:()=>showTip(gB(),gL()),onBlur:hideTip});
+  const isMac=()=>{
+    const nav=W?.navigator,p=String(nav?.userAgentData?.platform||nav?.platform||nav?.userAgent||'');
+    return /mac|darwin/i.test(p)&&!/win/i.test(p);
+  };
+  const measureTitlebarInset=()=>{
+    if(isMac())return 0;
+    if(D){
+      for(const sel of['[data-testid="pane-titlebar-toolbar"]','.agy-inset-shell > div.absolute.right-0','[data-testid="title-menu-bar"]']){
+        const n=qs(D,sel);
+        if(!n||!isFn(n.getBoundingClientRect))continue;
+        const r=ok(()=>n.getBoundingClientRect());
+        const b=r&&r.height>0?Math.round(Number(r.bottom)||((Number(r.top)||0)+(Number(r.height)||0))):0;
+        if(b>=24&&b<=64)return b;
+      }
+    }
+    return 36;
+  };
+  const syncInset=()=>{
+    if(!host?.style||!isFn(host.style.setProperty))return 0;
+    const px=measureTitlebarInset();
+    host.style.setProperty('--dock-titlebar-inset',`${px}px`);
+    return px;
+  };
   const lay=()=>{
     if(!host||!D)return;
     const anc=S.pinned?(qs(D,'[data-testid="aux-pane-split"]')||qs(D,'[data-testid="overview-panel-host"]')?.parentNode):null;
     const par=anc||getPortal(D)||D.body,layout=anc?'pinned':'overlay';
     S.layout=layout;sa(host,'data-dock-layout',layout);
+    syncInset();
     if(par&&host.parentNode!==par)par.appendChild(host);
     tog(scrim,CL,!S.open||layout==='pinned');tog(scrim,'is-open',S.open&&layout!=='pinned');
     if(pnB){tog(pnB,ACT,S.pinned);sa(pnB,'aria-pressed',yn(S.pinned));lbl(pnB,t(S.pinned?'actUnpin':'actPin'));}
@@ -197,6 +232,7 @@ function createDockShell(io={}){
     S.theme=a.theme;S.lang=a.lang;S.agyDockManaged=a.agyDockManaged;
     sas(host,{'data-theme':a.theme,'data-accent':a.accent,'data-dark-tone':a.darkTone,'data-light-paper':a.lightPaper,'data-skin':a.skin,[OPEN]:S.open?'1':'0'});
     optA(host,'data-glass',a.glass);optA(host,'data-agy-dock',a.agyDockManaged?'1':'');
+    syncStore();
   };
   const css=()=>{
     if(!sty)return;
@@ -333,7 +369,8 @@ function createDockShell(io={}){
   const ctx={
     get doc(){return D;},get shadow(){return sr;},get win(){return W;},
     get hostEl(){return host;},get lang(){return S.lang;},get slots(){return reg(W).slots;},
-    state:S,get el(){return el;},t,patchConfig,callDock,callWallpaper,callRepo,openModal,closeModal,toast,
+    get store(){return getStore();},get uiKit(){return getUiKit();},
+    state:S,get el(){return el;},t,patchConfig,setThemeMode,callDock,callWallpaper,callRepo,openModal,closeModal,toast,
     bindGhostSlider,renderResetDot,switchTab,refresh,rerender:refresh,renderSlots,
   };
   const setPeek=(on)=>{tog(dock,'is-peeking',on);tog(scrim,'is-peeking',on);};
@@ -343,18 +380,38 @@ function createDockShell(io={}){
     if(dead)return;
     const prevTh=S.theme,prevOv=S.config.themeOverride;
     if(ov==='dark'||ov==='light'||ov==='auto')S.config.themeOverride=ov;
-    else if(eff==='dark'||eff==='light')S.config.themeOverride=eff;
+    else if(S.config.themeOverride!=='auto'&&(eff==='dark'||eff==='light'))S.config.themeOverride=eff;
     thm();
     if((eff==='dark'||eff==='light')&&S.config.themeOverride==='auto'&&S.theme!==eff){S.theme=eff;sa(host,'data-theme',eff);}
+    syncStore();
     if(S.theme!==prevTh||S.config.themeOverride!==prevOv){
       updHead();
       if(S.open&&(S.activeTab==='appearance'||S.modifiedOnly))draw({preserveScroll:true});
     }
   };
+  function setThemeMode(mode){
+    if(dead)return null;
+    const req=(mode==='auto'||mode==='dark'||mode==='light')?mode:'toggle';
+    if(isFn(W?.__agPrismToggleTheme)){
+      const prevTh=S.theme,r=ok(()=>W.__agPrismToggleTheme(req));
+      const ov=r?.mode||r?.themeOverride,eff=r?.resolvedTheme||r?.effectiveTheme;
+      if(ov==='dark'||ov==='light'||ov==='auto')syncHostTheme(ov,eff);
+      else if(req!=='toggle')syncHostTheme(req,eff||(req==='auto'?B.resolveHostTheme?.(D):req));
+      else{
+        const hostTh=(eff==='dark'||eff==='light')?eff:(B.resolveHostTheme?.(D)||'');
+        const nextTh=(hostTh==='dark'||hostTh==='light')&&hostTh!==prevTh?hostTh:(prevTh==='dark'?'light':'dark');
+        syncHostTheme(nextTh,nextTh);
+      }
+      return{mode:S.config.themeOverride,resolvedTheme:S.theme};
+    }
+    const nextOv=req==='toggle'?(S.theme==='dark'?'light':'dark'):req;
+    patchConfig({themeOverride:nextOv});
+    return{mode:S.config.themeOverride,resolvedTheme:S.theme};
+  }
   const onHostThemeAttr=()=>{
     if(dead||!D?.documentElement)return;
     const h=D.documentElement;
-    const attrOv=h.getAttribute?.('data-ag-theme-override');
+    const attrOv=h.getAttribute?.('data-ag-cs-theme-override');
     const attrTh=h.getAttribute?.('data-ag-cs-theme');
     if(attrOv==='dark'||attrOv==='light'||attrOv==='auto')syncHostTheme(attrOv,attrTh);
     else if(attrTh==='dark'||attrTh==='light'){
@@ -365,7 +422,7 @@ function createDockShell(io={}){
   const onThemeSwitch=(ev)=>{
     if(dead)return;
     const d=isObj(ev?.detail)?ev.detail:{};
-    const ov=d.themeOverride,eff=d.effectiveTheme;
+    const ov=d.mode||d.themeOverride,eff=d.resolvedTheme||d.effectiveTheme;
     if(ov==='dark'||ov==='light'||ov==='auto'||eff==='dark'||eff==='light')syncHostTheme(ov,eff);
     else onHostThemeAttr();
   };
@@ -378,19 +435,7 @@ function createDockShell(io={}){
     scrim=el('div',{class:`dock-backdrop-scrim ${CL}`,onClick:()=>{if(S.open&&S.layout!=='pinned')close();}});
     tit=el('h2',{class:'dock-title'},t('dockTitle'));
     const mkH=(act,i,ex,c='head-btn')=>bt(c,{'data-dock-action':act,...ex},ic(i,15));
-    thB=mkH('theme','theme',{onClick:()=>{
-      if(isFn(W?.__agPrismToggleTheme)){
-        const prevTh=S.theme,r=ok(()=>W.__agPrismToggleTheme());
-        const ov=r?.themeOverride,eff=r?.effectiveTheme;
-        if(ov==='dark'||ov==='light'||ov==='auto')syncHostTheme(ov,eff);
-        else{
-          const hostTh=(eff==='dark'||eff==='light')?eff:(B.resolveHostTheme?.(D)||'');
-          const nextTh=(hostTh==='dark'||hostTh==='light')&&hostTh!==prevTh?hostTh:(prevTh==='dark'?'light':'dark');
-          syncHostTheme(nextTh,nextTh);
-        }
-      }else patchConfig({themeOverride:S.theme==='dark'?'light':'dark'});
-      thm();
-    }});
+    thB=mkH('theme','theme',{onClick:()=>{setThemeMode('toggle');}});
     pnB=mkH('pin','pin',{'aria-pressed':'false',onClick:()=>setPinned(!S.pinned)});
     pkB=mkH('peek','peek',{onPointerdown:()=>setPeek(true),onPointerup:stopPeek,onPointercancel:stopPeek,onPointerleave:stopPeek},'head-btn is-peek-btn');
     clB=mkH('close','close',{onClick:()=>close()});
@@ -415,20 +460,29 @@ function createDockShell(io={}){
     for(const n of[scrim,dock,modL,tstL])sr.appendChild(n);
     mnt=true;chr();
   };
+  const isPrev=(par,a,b)=>{
+    if(!par||!a||!b||a.parentNode!==par||b.parentNode!==par)return false;
+    if(a.nextElementSibling!==void 0)return a.nextElementSibling===b;
+    const ch=par.children;
+    if(Array.isArray(ch)){const ai=ch.indexOf(a),bi=ch.indexOf(b);return ai>=0&&bi>=0&&ai===bi-1;}
+    return false;
+  };
   const trig=()=>{
     if(dead||!D)return false;
     const bar=qs(D,'[data-testid="pane-titlebar-toolbar"]');
     if(!bar)return false;
-    if(trB?.isConnected&&trB.parentNode===bar){sas(trB,{'aria-expanded':yn(S.open),[OPEN]:S.open?'1':'0'});return true;}
     const dup=qs(bar,'[data-testid="ag-prism-dock-trigger"]');
     if(dup&&dup!==trB)ok(()=>dup.remove());
     if(!trB){
       if(!el)el=B.createEl(D);
       const tt=t('dockTriggerTooltip');
       trB=bt('ag-prism-dock-trigger',{'data-testid':'ag-prism-dock-trigger','data-ag-no-i18n':'1','data-ag-owned':'1',[AL]:tt,title:tt,'aria-expanded':yn(S.open),[OPEN]:S.open?'1':'0',onClick:(e)=>{e?.preventDefault?.();e?.stopPropagation?.();toggle();}},ic('prism',15));
-    }
+    }else sas(trB,{'aria-expanded':yn(S.open),[OPEN]:S.open?'1':'0'});
     const ov=qs(bar,'[data-testid="toggle-overview-panel"]');
-    if(ov&&ov.parentNode===bar)bar.insertBefore(trB,ov);else bar.appendChild(trB);
+    const thT=qs(bar,'#ag-prism-theme-toggle');
+    if(ov&&ov.parentNode===bar){if(!isPrev(bar,trB,ov))bar.insertBefore(trB,ov);}
+    else if(trB.parentNode!==bar)bar.appendChild(trB);
+    if(thT&&thT.parentNode===bar&&!isPrev(bar,thT,trB))bar.insertBefore(thT,trB);
     return true;
   };
   const onKey=(e)=>{
@@ -439,7 +493,12 @@ function createDockShell(io={}){
     if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!inEdit(e,sr)){e.preventDefault?.();ok(()=>{qEl?.focus?.();qEl?.select?.();});}
   };
   const onOpenEv=(ev)=>{if(!dead)open(isObj(ev?.detail)?ev.detail:{});};
-  const winEvs=[['keydown',onKey],['ag-prism-open-dock',onOpenEv],['ag-prism-theme-switch',onThemeSwitch],['blur',stopPeek]];
+  const onResize=()=>{
+    if(dead||!S.open||rzRaf)return;
+    const run=()=>{rzRaf=0;if(!dead)syncInset();};
+    rzRaf=isFn(W?.requestAnimationFrame)?W.requestAnimationFrame(run):setTimeout(run,16);
+  };
+  const winEvs=[['keydown',onKey],['ag-prism-open-dock',onOpenEv],['ag-prism-theme-switch',onThemeSwitch],['resize',onResize],['blur',stopPeek]];
   const setEv=(add)=>{const m=add?'addEventListener':'removeEventListener';if(W&&isFn(W[m])){for(const[e,f]of winEvs)W[m](e,f);bound=add;}};
   const init=()=>{
     if(!D){W=io.window||WIN||G;D=io.document||W?.document||DOC;if(D&&!el)el=B.createEl(D);}
@@ -450,7 +509,7 @@ function createDockShell(io={}){
     if(!thObs&&D.documentElement&&isFn(W?.MutationObserver)){
       ok(()=>{
         thObs=new W.MutationObserver(()=>{onHostThemeAttr();});
-        thObs.observe(D.documentElement,{attributes:true,attributeFilter:['data-ag-cs-theme','data-ag-theme-override']});
+        thObs.observe(D.documentElement,{attributes:true,attributeFilter:['data-ag-cs-theme','data-ag-cs-theme-override']});
       });
     }
     if(!obs&&D.body&&isFn(W?.MutationObserver)){
@@ -471,7 +530,7 @@ function createDockShell(io={}){
     if(dead||!init())return false;
     clrCloseT();
     if(isBool(opts?.pinned))S.pinned=opts.pinned;
-    S.open=true;css();thm();lay();tog(dock,'is-closing',0);tog(dock,CL,0);tog(dock,'is-open',1);
+    S.open=true;css();thm();lay();syncInset();tog(dock,'is-closing',0);tog(dock,CL,0);tog(dock,'is-open',1);
     if(isStr(opts?.tab)&&ALL_TABS.includes(opts.tab))switchTab(opts.tab,opts.subtab||'',{highlightSection:opts.highlightSection||''});
     else{updHead();draw({preserveScroll:false});}
     trig();return true;
@@ -513,6 +572,7 @@ function createDockShell(io={}){
     close({immediate:true});
     dead=true;clrCloseT();
     if(raf){ok(()=>(isFn(W?.cancelAnimationFrame)?W.cancelAnimationFrame:clearTimeout)(raf));raf=0;}
+    if(rzRaf){ok(()=>(isFn(W?.cancelAnimationFrame)?W.cancelAnimationFrame:clearTimeout)(rzRaf));rzRaf=0;}
     tWait=false;clrT(tT);
     if(obs){ok(()=>obs.disconnect());obs=null;}
     if(thObs){ok(()=>thObs.disconnect());thObs=null;}

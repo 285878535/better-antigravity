@@ -112,6 +112,31 @@
     });
   }
 
+  function getUiKit(ctx) {
+    return ctx?.uiKit || G.__agPrismDockUiKit || (typeof window !== 'undefined' ? window.__agPrismDockUiKit : null) || null;
+  }
+
+  function setThemeMode(ctx, v) {
+    const mode = (v === 'dark' || v === 'light' || v === 'auto') ? v : 'auto';
+    if (typeof ctx?.setThemeMode === 'function') {
+      return Promise.resolve(ctx.setThemeMode(mode));
+    }
+    const win = ctx?.win || (typeof window !== 'undefined' ? window : G);
+    if (typeof win?.__agPrismToggleTheme === 'function') {
+      try {
+        const res = win.__agPrismToggleTheme(mode);
+        const store = G.__agPrismDockStore || win?.__agPrismDockStore;
+        store?.syncFromShell?.({
+          config: { ...getCfg(ctx), themeOverride: res?.themeOverride || mode },
+          themeOverride: res?.themeOverride || mode,
+          resolvedTheme: res?.effectiveTheme,
+        });
+        return Promise.resolve(res);
+      } catch {}
+    }
+    return patch(ctx, { themeOverride: mode });
+  }
+
   function syncAsync(ctx, themeId) {
     if (typeof ctx?.callDock !== 'function') return;
     const st = ctx.state && typeof ctx.state === 'object' ? ctx.state : null;
@@ -146,10 +171,19 @@
     }
   }
 
-  function makeRow(ctx, key, label, ctrl, stacked) {
+  function makeRow(ctx, key, label, ctrl, stacked, onReset) {
     const labelLine = mk(ctx, 'div', { class: 'ctrl-label-line' }, [mk(ctx, 'span', { class: 'ctrl-label', text: label })]);
-    if (typeof ctx.renderResetDot === 'function') {
-      try { const dot = ctx.renderResetDot(key, DEFAULTS[key]); if (dot && typeof dot === 'object') labelLine.appendChild(dot); } catch {}
+    const kit = getUiKit(ctx);
+    const resetCb = typeof onReset === 'function'
+      ? onReset
+      : (key === 'themeOverride' ? () => void setThemeMode(ctx, DEFAULTS.themeOverride) : undefined);
+    if (kit && typeof kit.resetButton === 'function') {
+      try {
+        const btn = kit.resetButton(ctx, { key, defaultValue: DEFAULTS[key], value: valOf(getCfg(ctx), key), onReset: resetCb });
+        if (btn && typeof btn === 'object') labelLine.appendChild(btn);
+      } catch {}
+    } else if (typeof ctx.renderResetDot === 'function') {
+      try { const dot = ctx.renderResetDot(key, DEFAULTS[key], resetCb); if (dot && typeof dot === 'object') labelLine.appendChild(dot); } catch {}
     }
     return mk(ctx, 'div', { class: stacked ? 'ctrl-row is-stacked' : 'ctrl-row', 'data-prism-control': key, 'data-testid': `prism-dock-ctrl-${key}` }, [
       mk(ctx, 'div', { class: 'ctrl-label-wrap' }, [labelLine]),
@@ -157,14 +191,17 @@
     ]);
   }
 
-  function makeSeg(ctx, key, cur, opts) {
+  function makeSeg(ctx, key, cur, opts, onPick) {
     return mk(ctx, 'div', { class: 'seg-group', role: 'group', 'aria-label': key }, opts.map(([v, lbl]) => {
       const active = String(cur) === String(v);
       const b = mk(ctx, 'button', {
         type: 'button', class: active ? 'seg-btn is-active' : 'seg-btn', text: lbl,
         'aria-pressed': active ? 'true' : 'false', 'data-value': String(v), 'data-testid': `prism-dock-${key}-${v}`,
       });
-      b.addEventListener('click', () => void patch(ctx, { [key]: v }));
+      b.addEventListener('click', () => {
+        if (typeof onPick === 'function') onPick(v);
+        else void patch(ctx, { [key]: v });
+      });
       return b;
     }));
   }
@@ -242,7 +279,7 @@
     const g1 = makeGroup(ctx, 'appearance-theme', tx(ctx, 'appGrpTheme', 'Theme & Skin'), [
       makeRow(ctx, 'themeOverride', tx(ctx, 'appThemeMode', 'Theme Mode'), makeSeg(ctx, 'themeOverride', valOf(cfg, 'themeOverride'), [
         ['auto', tx(ctx, 'appThemeAuto', 'Auto')], ['dark', tx(ctx, 'appThemeDark', 'Dark')], ['light', tx(ctx, 'appThemeLight', 'Light')],
-      ]), true),
+      ], (v) => void setThemeMode(ctx, v)), true, () => void setThemeMode(ctx, DEFAULTS.themeOverride)),
       makeRow(ctx, 'themeId', tx(ctx, 'appThemeId', 'Theme Skin'), makeSelect(ctx, 'themeId', themeId, listThemes(ctx, themeId), onThemeChange)),
     ]);
 
