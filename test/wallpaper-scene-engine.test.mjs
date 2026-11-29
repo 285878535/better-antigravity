@@ -12,6 +12,9 @@ import {
   parsePkgBuffer, openPkgIndex, decompressLz4Block, decodeTexBuffer, buildSceneBundleFromPkg,
   prepareSceneBundle, enforceSceneCacheLru, clearSceneCache,
 } from '../src/daemon/wallpaper-scene-pkg.mjs';
+import {
+  MAX_PKG_STREAM_BYTES, MAX_PKG_ENTRIES, MAX_PKG_ENTRY_BYTES,
+} from '../src/daemon/wallpaper-scene-tex.mjs';
 import { scanSteamWorkshopDir } from '../vendor/wallpaper/steam-connector.mjs';
 import { createWallpaperService } from '../vendor/wallpaper/wallpaper-service.mjs';
 import { WallpaperStudioServer, isEffectiveSceneSlot, broadcastWallpaperConfigToWindows, executeWallpaperRpc } from '../src/daemon/wallpaper-studio-server.mjs';
@@ -998,4 +1001,250 @@ test('17. Wave F: scene-particles.js Y-up 重力/速度翻转、拖尾、控制�
   pLayer.stepAndRender(1040);
   assert.ok(strokeCalls > 0, 'spritetrail 应绘制拖尾线段');
   pLayer.destroy();
+});
+
+// 18. Wave F 线 3 收口：openPkgIndex 硬常量钳制 + 超 4K R8/RG88/RGBA8888 边解码边盒式降采样
+test('18. Wave F 收口: openPkgIndex/readEntry 硬上限钳制与超 4K R8/RG88/RGBA8888 边解码边盒式降采样', async () => {
+  const tmp = mkTmpDir('prism-scene-wf18-');
+  try {
+    // 18A: openPkgIndex 与 readEntry 外部传入超大参数必须受硬常量钳制
+    const verBuf = Buffer.from('PKGV0022', 'utf8');
+    const hugeEntPkg = Buffer.alloc(8 + verBuf.length);
+    hugeEntPkg.writeInt32LE(verBuf.length, 0);
+    verBuf.copy(hugeEntPkg, 4);
+    hugeEntPkg.writeInt32LE(MAX_PKG_ENTRIES + 1, 4 + verBuf.length);
+    const hugeEntPath = path.join(tmp, 'huge-entries.pkg');
+    fs.writeFileSync(hugeEntPath, hugeEntPkg);
+    const rEnt = await openPkgIndex(hugeEntPath, {
+      maxBytes: MAX_PKG_STREAM_BYTES * 10,
+      maxEntries: MAX_PKG_ENTRIES * 10,
+      maxEntryBytes: MAX_PKG_ENTRY_BYTES * 10,
+    });
+    assert.equal(rEnt.ok, false);
+    assert.equal(rEnt.code, 'INVALID_ENTRY_COUNT');
+
+    const okPath = path.join(tmp, 'ok.pkg');
+    fs.writeFileSync(okPath, buildPkg('PKGV0022', [{ name: 'scene.json', data: '{"general":{},"objects":[]}' }]));
+    const idx1 = await openPkgIndex(okPath, { maxEntryBytes: MAX_PKG_ENTRY_BYTES * 10 });
+    assert.equal(idx1.ok, true);
+    const overHard = await idx1.readEntry({ name: 'fake.bin', offset: 0, length: MAX_PKG_ENTRY_BYTES + 1 }, MAX_PKG_ENTRY_BYTES * 10);
+    assert.equal(overHard.ok, false);
+    assert.equal(overHard.code, 'PKG_ENTRY_TOO_LARGE');
+    await idx1.close();
+
+    const idx2 = await openPkgIndex(okPath, { maxEntryBytes: 8 });
+    assert.equal(idx2.ok, true);
+    const overOpt = await idx2.readEntry(idx2.entries[0], MAX_PKG_ENTRY_BYTES * 10);
+    assert.equal(overOpt.ok, false);
+    assert.equal(overOpt.code, 'PKG_ENTRY_TOO_LARGE');
+    await idx2.close();
+
+    // 18B: 超 4K (8192x8192) 单级 R8 边解码边盒式降采样（禁止分配 8192*8192*4=256MiB 全尺寸缓冲）
+    const r8Payload = Buffer.alloc(8192 * 8192, 40);
+    for (let y = 0; y < 128; y++) r8Payload.fill(200, y * 8192, y * 8192 + 64);
+    const r8Tex = buildTexV5B3({ format: 9, texWidth: 8192, texHeight: 8192, imageWidth: 8192, imageHeight: 8192, payload: r8Payload });
+    let maxAllocSeen = 0;
+    const origAllocUnsafe = Buffer.allocUnsafe;
+    Buffer.allocUnsafe = function patchedAllocUnsafe(size) {
+      if (typeof size === 'number' && size > maxAllocSeen) maxAllocSeen = size;
+      return origAllocUnsafe.call(Buffer, size);
+    };
+    let decR8, decRg88, decRgba;
+    try {
+      decR8 = decodeTexBuffer(r8Tex, { maxTexDim: 64, maxRgbaBytes: 1024 * 1024 });
+      assert.equal(decR8.ok, true);
+      assert.deepEqual([decR8.width, decR8.height, decR8.origWidth, decR8.origHeight], [64, 64, 8192, 8192]);
+      assert.ok(maxAllocSeen <= 64 * 64 * 4 + 4096, `R8 8K 降采样不应分配全尺寸缓冲，实测最大分配=${maxAllocSeen}`);
+      const pR8 = decodePngToRgba(decR8.data);
+      // 左上 128x128 块左半(64列)=200、右半(64列)=40 => 均值 120
+      assert.deepEqual([...pR8.rgba.subarray(0, 4)], [120, 120, 120, 255]);
+      assert.deepEqual([...pR8.rgba.subarray(4, 8)], [40, 40, 40, 255]);
+
+      // 超 4K 单级 RG88 (8192x8 -> shift=1 -> 4096x4，按 imageWidth=6000 等比裁为 3000x4)
+      maxAllocSeen = 0;
+      const rgPayload = Buffer.alloc(8192 * 8 * 2);
+      const setRg = (x, y, r, g) => { const o = (y * 8192 + x) * 2; rgPayload[o] = r; rgPayload[o + 1] = g; };
+      setRg(0, 0, 10, 20); setRg(1, 0, 30, 40); setRg(0, 1, 50, 60); setRg(1, 1, 70, 80);
+      decRg88 = decodeTexBuffer(buildTexV5B3({ format: 8, texWidth: 8192, texHeight: 8, imageWidth: 6000, imageHeight: 8, payload: rgPayload }), { maxTexDim: 4096 });
+      assert.equal(decRg88.ok, true);
+      assert.deepEqual([decRg88.width, decRg88.height], [3000, 4]);
+      assert.ok(maxAllocSeen <= 4096 * 4 * 4 + 4096, `RG88 超 4K 不应分配全尺寸 8192x8x4 缓冲，实测=${maxAllocSeen}`);
+      const pRg = decodePngToRgba(decRg88.data);
+      assert.deepEqual([...pRg.rgba.subarray(0, 4)], [40, 50, 128, 255]);
+
+      // 超 4K 单级 RGBA8888 (8192x8 -> shift=1 -> 4096x4)
+      maxAllocSeen = 0;
+      const rgbaPayload = Buffer.alloc(8192 * 8 * 4);
+      const setRgba = (x, y, r, g, b, a) => {
+        const o = (y * 8192 + x) * 4;
+        rgbaPayload[o] = r; rgbaPayload[o + 1] = g; rgbaPayload[o + 2] = b; rgbaPayload[o + 3] = a;
+      };
+      setRgba(0, 0, 20, 40, 60, 80); setRgba(1, 0, 60, 80, 100, 120);
+      setRgba(0, 1, 100, 120, 140, 160); setRgba(1, 1, 140, 160, 180, 200);
+      decRgba = decodeTexBuffer(buildTexV5B3({ format: 0, texWidth: 8192, texHeight: 8, imageWidth: 8192, imageHeight: 8, payload: rgbaPayload }), { maxTexDim: 4096 });
+      assert.equal(decRgba.ok, true);
+      assert.deepEqual([decRgba.width, decRgba.height], [4096, 4]);
+      assert.ok(maxAllocSeen <= 4096 * 4 * 4 + 4096, `RGBA8888 超 4K 不应分配全尺寸缓冲，实测=${maxAllocSeen}`);
+      const pRgba = decodePngToRgba(decRgba.data);
+      assert.deepEqual([...pRgba.rgba.subarray(0, 4)], [80, 100, 120, 140]);
+    } finally {
+      Buffer.allocUnsafe = origAllocUnsafe;
+    }
+  } finally { rmSafe(tmp); }
+});
+
+// 19. Wave F 线 3 收口：>2048 FBO + LRU 6 对池淘汰 + fragSrc 哈希防碰撞 + compose 全屏回贴 + spritesheet 前置裁切 + 粒子圆头拖尾
+test('19. Wave F 收口: >2048 FBO/LRU 池/fragSrc 哈希/Alpha 模糊/waterwaves/compose 回贴/spritesheet 裁切与圆头拖尾', async () => {
+  const gl = createMockWebgl2();
+  const texSizes = [], deletedFbos = [], deletedTexs = [], compiledFrags = [];
+  let createdFbos = 0, createdProgs = 0;
+  gl.FRAMEBUFFER = 0x8d40; gl.COLOR_ATTACHMENT0 = 0x8ce0; gl.UNPACK_FLIP_Y_WEBGL = 0x9240;
+  gl.NEAREST = 0x2600; gl.MAX_TEXTURE_SIZE = 0x0d33;
+  gl.getParameter = (p) => (p === gl.MAX_TEXTURE_SIZE ? 8192 : 0);
+  const origCreateProg = gl.createProgram;
+  gl.createProgram = () => (++createdProgs, origCreateProg());
+  gl.createFramebuffer = () => ({ id: ++createdFbos });
+  gl.deleteFramebuffer = (f) => { deletedFbos.push(f); };
+  gl.deleteTexture = (t) => { deletedTexs.push(t); };
+  gl.bindFramebuffer = () => {};
+  gl.framebufferTexture2D = () => {};
+  gl.pixelStorei = () => {};
+  gl.disable = () => {};
+  gl.copyTexSubImage2D = () => {};
+  gl.texImage2D = (_t, _l, _i, w, h) => { if (typeof w === 'number' && typeof h === 'number') texSizes.push([w, h]); };
+  gl.shaderSource = (sh, src) => { sh._src = src; if (src.includes('fragColor')) compiledFrags.push(src); };
+
+  const pipe = sceneFboMod.createFboEffectsPipeline(gl, 2, () => gl.drawArrays(5, 0, 4), { id: 1 }, { id: 2 }, sceneWeGlslMod);
+  // 验证 FX_FRAG_300 修复：Alpha 加权模糊、waterwaves 柔和位移 + tx.a 高光保护、color_grading 透明早退、kind==15 裁切 pass
+  const fxFrag = compiledFrags.find((s) => s.includes('uFxKind==15'));
+  assert.ok(fxFrag, 'FX_FRAG_300 必须包含 uFxKind==15 精灵单帧裁切 pass');
+  assert.ok(fxFrag.includes('uP0.x*0.16') && fxFrag.includes('uP0.x*0.35*mask)*tx.a'), 'waterwaves 必须柔和位移且透明区不染灰白');
+  assert.ok(fxFrag.includes('src.a<=0.002'), 'color_grading 必须对透明像素早退');
+  assert.ok(fxFrag.includes('sumRgb/sumA'), 'blur 必须做 Alpha 加权模糊消除黑边');
+
+  // 验证 >2048px（最高 4096）sceneDst / compose FBO 不再被 2048 截断
+  texSizes.length = 0;
+  pipe.copySceneToDst(3840, 2160);
+  pipe.beginCompose(3000, 2200);
+  pipe.endCompose();
+  pipe.copySceneToDst(5120, 2880);
+  assert.deepEqual(texSizes, [[3840, 2160], [3000, 2200], [4096, 2880]]);
+
+  // 验证 Ping-Pong FBO LRU 池（上限 6 对=12 FBO，命中复用，第 7 种尺寸淘汰最久未用一对）
+  const fxOpacity = [{ type: 'opacity', passes: [{ params: { alpha: 0.9 }, combos: {} }] }];
+  const fboBase = createdFbos, delBase = deletedFbos.length;
+  for (let i = 1; i <= 6; i++) pipe.runEffects({ id: 10 }, fxOpacity, 100 * i, 100, 0.5, [0, 0], 'full');
+  assert.equal(createdFbos - fboBase, 12, '6 种不同分辨率应创建 6 对共 12 个 FBO');
+  assert.equal(deletedFbos.length, delBase, '未超 6 对不应淘汰');
+  // 再次访问第 1 种分辨率 (100x100) 应命中缓存且刷新 lastUsed，使 (200x100) 成为最久未用
+  pipe.runEffects({ id: 10 }, fxOpacity, 100, 100, 0.6, [0, 0], 'full');
+  assert.equal(createdFbos - fboBase, 12, '命中 LRU 池不得新建 FBO');
+  // 加入第 7 种分辨率 (700x100) 应淘汰 (200x100) 一对并新建一对
+  pipe.runEffects({ id: 10 }, fxOpacity, 700, 100, 0.7, [0, 0], 'full');
+  assert.equal(deletedFbos.length - delBase, 2, '超出 6 对上限必须立即释放最久未用的一对 FBO');
+  assert.equal(createdFbos - fboBase, 14);
+  // 验证第 1 种 (100x100) 仍在池中未淘汰
+  pipe.runEffects({ id: 10 }, fxOpacity, 100, 100, 0.8, [0, 0], 'full');
+  assert.equal(createdFbos - fboBase, 14, '刷新过 lastUsed 的槽位应保留在池中');
+
+  // 验证 getCustomProgram 缓存键加入 fragSrc 哈希，同 combos 不同源码不碰撞
+  const progsBefore = createdProgs;
+  const customA = { type: 'custom_shader', file: 'effects/shared/effect.json', fragSrc: 'void main(){ gl_FragColor=vec4(1.0,0.0,0.0,1.0); }', passes: [{ params: {}, combos: { MODE: 1 } }] };
+  const customB = { type: 'custom_shader', file: 'effects/shared/effect.json', fragSrc: 'void main(){ gl_FragColor=vec4(0.0,1.0,0.0,1.0); }', passes: [{ params: {}, combos: { MODE: 1 } }] };
+  pipe.runEffects({ id: 10 }, [customA], 100, 100, 0.9, [0, 0], 'full');
+  pipe.runEffects({ id: 10 }, [customB], 100, 100, 1.0, [0, 0], 'full');
+  assert.equal(createdProgs - progsBefore, 2, '同 file/combos 不同 fragSrc 必须编译为不同 Program');
+  pipe.runEffects({ id: 10 }, [customA], 100, 100, 1.1, [0, 0], 'full');
+  assert.equal(createdProgs - progsBefore, 2, '相同 fragSrc 应命中 Program 缓存');
+
+  const delBeforeResize = deletedFbos.length;
+  pipe.resize();
+  assert.ok(deletedFbos.length - delBeforeResize >= 12, 'resize() 必须释放池中全部 FBO');
+  pipe.destroy();
+
+  // 验证 scene-stage-webgl.js：compose 全屏回贴 ortho 尺寸 + spritesheet 前置裁切 + onLost 释放 FBO 池
+  const gl2 = createMockWebgl2();
+  const draws = [], curU = {};
+  let activeProg = null, stageDelFbos = 0;
+  const listeners = new Map();
+  gl2.FRAMEBUFFER = 0x8d40; gl2.COLOR_ATTACHMENT0 = 0x8ce0; gl2.UNPACK_FLIP_Y_WEBGL = 0x9240;
+  gl2.NEAREST = 0x2600; gl2.MAX_TEXTURE_SIZE = 0x0d33;
+  gl2.getParameter = (p) => (p === gl2.MAX_TEXTURE_SIZE ? 4096 : 0);
+  gl2.createFramebuffer = () => ({ id: ++createdFbos });
+  gl2.deleteFramebuffer = () => { stageDelFbos++; };
+  gl2.bindFramebuffer = () => {};
+  gl2.framebufferTexture2D = () => {};
+  gl2.pixelStorei = () => {};
+  gl2.disable = () => {};
+  gl2.copyTexSubImage2D = () => {};
+  gl2.useProgram = (p) => { activeProg = p; };
+  gl2.uniform1i = (loc, v) => { if (loc?.name) curU[loc.name] = v; };
+  gl2.uniform2f = (loc, a, b) => { if (loc?.name) curU[loc.name] = [a, b]; };
+  gl2.uniform4f = (loc, a, b, c, d) => { if (loc?.name) curU[loc.name] = [a, b, c, d]; };
+  gl2.drawArrays = () => { draws.push({ prog: activeProg, u: { ...curU } }); };
+  const mockCanvas = { ...createMockCanvas('webgl2', gl2), addEventListener: (e, f) => listeners.set(e, f), removeEventListener: (e) => listeners.delete(e) };
+  class SyncImg2 { set src(v) { this._src = v; this.onload?.(); } get src() { return this._src || ''; } }
+  const fakeDoc = { documentElement: { getAttribute: () => '', style: { getPropertyValue: () => '' } }, createElement: () => mockCanvas };
+  const fakeWin = { document: fakeDoc, innerWidth: 1920, innerHeight: 1080, devicePixelRatio: 1, Image: SyncImg2, performance: { now: () => 3000 } };
+
+  const stage = sceneStageMod.createSceneStage({ window: fakeWin, document: fakeDoc, canvas: mockCanvas });
+  await stage.loadBundle({
+    sceneId: '999001',
+    sceneAssetBaseUrl: 'http://127.0.0.1:43210/scene/999001',
+    sceneBundle: {
+      ortho: { width: 1920, height: 1080 },
+      layers: [
+        { id: 'comp1', layerKind: 'compose', size: [320, 180], alignment: 'topleft', alpha: 1 },
+        { id: 'kid1', parent: 'comp1', asset: 'kid.png', origin: [400, 300], size: [200, 200], alpha: 1 },
+        {
+          id: 'sp1', asset: 'sheet.png', origin: [960, 540], size: [128, 128], texWidth: 128, texHeight: 64, alpha: 1,
+          spritesheet: { frames: [{ x: 0, y: 0, width: 64, height: 64, frametime: 1 }, { x: 64, y: 0, width: 64, height: 64, frametime: 1 }] },
+          effects: [{ type: 'opacity', passes: [{ params: { alpha: 0.8 }, combos: {} }] }],
+        },
+      ],
+      particles: [],
+    },
+  });
+  draws.length = 0;
+  stage.renderFrame(3100, true);
+  // compose 回贴必须使用 ortho 全屏尺寸 [1920, 1080] 与居中 alignOff [0, 0]
+  assert.ok(draws.some((d) => Array.isArray(d.u.uSize) && d.u.uSize[0] === 1920 && d.u.uSize[1] === 1080 && d.u.uAlignOff?.[0] === 0 && d.u.uAlignOff?.[1] === 0), 'compose 回贴必须使用 ortho 全屏尺寸而非 l.size 小方块');
+  // spritesheet + effects 必须先执行 uFxKind==15 单帧裁切 pass，再执行 opacity，最终主屏绘制传 [0,0,1,1]
+  const cropIdx = draws.findIndex((d) => d.u.uFxKind === 15);
+  const opIdx = draws.findIndex((d, idx) => idx > cropIdx && d.u.uFxKind === 1);
+  assert.ok(cropIdx >= 0 && opIdx > cropIdx, 'spritesheet + effects 必须先跑 uFxKind==15 前置裁切再跑特效');
+  assert.deepEqual(draws[cropIdx].u.uP0, [0, 0, 0.5, 1]);
+  const finalDraw = draws[draws.length - 1];
+  assert.deepEqual(finalDraw.u.uUvRect, [0, 0, 1, 1], '裁切后回贴主屏 uUvRect 必须为 [0,0,1,1]');
+
+  // onLost 清理 FBO 池资源
+  stageDelFbos = 0;
+  listeners.get('webglcontextlost')?.({ preventDefault() {} });
+  assert.ok(stageDelFbos >= 2, 'webglcontextlost 必须释放 FBO 池资源');
+  stage.destroy();
+
+  // 验证 scene-particles.js：大尺寸 spritetrail 拖尾使用 lineCap='round'、lineJoin='round' 且线宽严格 <= 8
+  const trailStrokes = [];
+  const noop = () => {};
+  const ctxTrail = {
+    globalCompositeOperation: 'source-over', globalAlpha: 1, strokeStyle: '', lineWidth: 1, lineCap: 'butt', lineJoin: 'miter',
+    setTransform: noop, clearRect: noop, save: noop, restore: noop, beginPath: noop, moveTo: noop, lineTo: noop,
+    stroke() { trailStrokes.push({ cap: this.lineCap, join: this.lineJoin, width: this.lineWidth, style: this.strokeStyle }); },
+  };
+  const pTrail = sceneParticlesMod.createSceneParticleLayer({ canvas: createMockCanvas('2d', ctxTrail), width: 1280, height: 720 });
+  pTrail.configure({ ortho: { width: 1920, height: 1080 }, particles: [{
+    name: 'YellowTrail', source: 'particles/trail.json', origin: [1600, 900, 0], maxCount: 8,
+    renderer: { type: 'spritetrail', maxLength: 5 },
+    initializers: [{ name: 'sizerandom', min: 64, max: 96 }, { name: 'velocityrandom', min: [30, 30, 0], max: [50, 50, 0] }],
+    operators: [{ name: 'movement', gravity: [0, -10, 0] }],
+  }] });
+  pTrail.stepAndRender(1000);
+  pTrail.stepAndRender(1040);
+  assert.ok(trailStrokes.length >= 2, 'spritetrail 应绘制外晕+亮芯双层拖尾');
+  for (const s of trailStrokes) {
+    assert.equal(s.cap, 'round', '拖尾必须设置 lineCap=round 防纯色方块');
+    assert.equal(s.join, 'round', '拖尾必须设置 lineJoin=round');
+    assert.ok(s.width >= 1 && s.width <= 8, `拖尾线宽必须被钳制在 [1, 8]，实测=${s.width}`);
+  }
+  pTrail.destroy();
 });

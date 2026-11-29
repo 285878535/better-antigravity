@@ -145,7 +145,12 @@
       return true;
     }
 
-    const onLost = (ev) => { try { ev?.preventDefault?.(); } catch {} contextLost = true; stopLoop(); };
+    const onLost = (ev) => {
+      try { ev?.preventDefault?.(); } catch {}
+      contextLost = true;
+      stopLoop();
+      if (fboPipe) { try { fboPipe.destroy(); } catch {} fboPipe = null; }
+    };
     const onRestored = () => {
       if (destroyed) return;
       contextLost = false;
@@ -341,7 +346,9 @@
 
     const evalLayerProps = (l, tSec) => (weGlsl?.evalLayerProps ? weGlsl.evalLayerProps(l, tSec) : { org: l.origin, scl: l.scale, ang: l.angles, alp: l.alpha, col: l.color });
 
-    function drawLayerWithProgram(l, tex, uvRect, bw, bh, useInlineFx, org, scl, ang, alp, col) {
+    function drawLayerWithProgram(l, tex, uvRect, bw, bh, useInlineFx, org, scl, ang, alp, col, overrideSize = null) {
+      const sz = overrideSize || l.size;
+      const aOff = overrideSize ? [0, 0] : l.alignOff;
       const bProg = fboPipe?.supported && fboPipe.needsDstCopy(l.colorBlendMode) ? fboPipe.getBlendProgram() : null;
       if (bProg) {
         const dstTex = fboPipe.copySceneToDst(bw, bh);
@@ -358,9 +365,9 @@
           if (bu.uCamOffset) gl.uniform2f(bu.uCamOffset, bundle.camOffset[0], bundle.camOffset[1]);
           if (bu.uFitContain) gl.uniform1f(bu.uFitContain, fitContain ? 1 : 0);
           if (bu.uOrigin) gl.uniform2f(bu.uOrigin, org[0], org[1]);
-          if (bu.uSize) gl.uniform2f(bu.uSize, l.size[0], l.size[1]);
+          if (bu.uSize) gl.uniform2f(bu.uSize, sz[0], sz[1]);
           if (bu.uScale) gl.uniform2f(bu.uScale, scl[0], scl[1]);
-          if (bu.uAlignOff) gl.uniform2f(bu.uAlignOff, l.alignOff[0], l.alignOff[1]);
+          if (bu.uAlignOff) gl.uniform2f(bu.uAlignOff, aOff[0], aOff[1]);
           if (bu.uAngles) gl.uniform3f(bu.uAngles, ang[0], ang[1], ang[2]);
           if (bu.uParallaxDepth) gl.uniform2f(bu.uParallaxDepth, l.parallaxDepth[0], l.parallaxDepth[1]);
           if (bu.uPointer) gl.uniform2f(bu.uPointer, smoothNx, smoothNy);
@@ -373,8 +380,8 @@
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, useInlineFx ? (l.maskTex || defaultWhiteTex) : defaultWhiteTex);
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, useInlineFx ? (l.normalTex || defaultNormalTex) : defaultNormalTex);
-      gl.uniform2f(u.uOrigin, org[0], org[1]); gl.uniform2f(u.uSize, l.size[0], l.size[1]);
-      gl.uniform2f(u.uScale, scl[0], scl[1]); gl.uniform2f(u.uAlignOff, l.alignOff[0], l.alignOff[1]);
+      gl.uniform2f(u.uOrigin, org[0], org[1]); gl.uniform2f(u.uSize, sz[0], sz[1]);
+      gl.uniform2f(u.uScale, scl[0], scl[1]); gl.uniform2f(u.uAlignOff, aOff[0], aOff[1]);
       gl.uniform3f(u.uAngles, ang[0], ang[1], ang[2]); gl.uniform2f(u.uParallaxDepth, l.parallaxDepth[0], l.parallaxDepth[1]);
       gl.uniform1f(u.uAlpha, alp); gl.uniform1i(u.uBlendMode, l.blendMode);
       gl.uniform4f(u.uUvRect, uvRect[0], uvRect[1], uvRect[2], uvRect[3]); gl.uniform3f(u.uLayerColor, col[0], col[1], col[2]);
@@ -439,7 +446,7 @@
               const outTex = l.fx.list.length ? fboPipe.runEffects(compTex, l.fx.list, bw, bh, tSec, [smoothNx, smoothNy], 'full') : compTex;
               gl.viewport(0, 0, bw, bh);
               const { alp, col } = evalLayerProps(l, tSec);
-              drawLayerWithProgram(l, outTex, [0, 0, 1, 1], bw, bh, false, [bundle.ortho.width * 0.5, bundle.ortho.height * 0.5], [1, 1], [0, 0, 0], alp, col);
+              drawLayerWithProgram(l, outTex, [0, 0, 1, 1], bw, bh, false, [bundle.ortho.width * 0.5, bundle.ortho.height * 0.5], [1, 1], [0, 0, 0], alp, col, [bundle.ortho.width, bundle.ortho.height]);
             }
             continue;
           }
@@ -449,12 +456,15 @@
           if (!l.tex || !l.texReady) continue;
           const { org, scl, ang, alp, col } = evalLayerProps(l, tSec);
           const uvRect = calcSpriteUvRect(l.spritesheet, l.texWidth, l.texHeight, tSec);
-          let drawTex = l.tex, useInlineFx = true;
+          let drawTex = l.tex, drawUv = uvRect, useInlineFx = true;
           if (fboPipe?.supported && l.fx.list.length) {
-            drawTex = fboPipe.runEffects(l.tex, l.fx.list, Math.min(bw, l.texWidth || bw), Math.min(bh, l.texHeight || bh), tSec, [smoothNx, smoothNy], 'full');
-            gl.viewport(0, 0, bw, bh); useInlineFx = false;
+            const effW = l.spritesheet ? Math.max(1, Math.round((l.texWidth || bw) * uvRect[2])) : (l.texWidth || bw);
+            const effH = l.spritesheet ? Math.max(1, Math.round((l.texHeight || bh) * uvRect[3])) : (l.texHeight || bh);
+            const nextTex = fboPipe.runEffects(l.tex, l.fx.list, Math.min(bw, effW), Math.min(bh, effH), tSec, [smoothNx, smoothNy], 'full', uvRect);
+            gl.viewport(0, 0, bw, bh);
+            if (nextTex && nextTex !== l.tex) { drawTex = nextTex; drawUv = [0, 0, 1, 1]; useInlineFx = false; }
           }
-          drawLayerWithProgram(l, drawTex, uvRect, bw, bh, useInlineFx, org, scl, ang, alp, col);
+          drawLayerWithProgram(l, drawTex, drawUv, bw, bh, useInlineFx, org, scl, ang, alp, col);
         }
         if (vao && typeof gl.bindVertexArray === 'function') gl.bindVertexArray(null);
       } else if (ctx2d && canvas) {

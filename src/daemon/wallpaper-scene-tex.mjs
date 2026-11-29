@@ -19,7 +19,7 @@ export const TEX_FLAG_IS_VIDEO_MP4 = 32;
 
 const fail = (code, error) => ({ ok: false, code, error });
 const toBuf = (x) => (Buffer.isBuffer(x) ? x : (x instanceof Uint8Array ? Buffer.from(x.buffer, x.byteOffset, x.byteLength) : null));
-const posInt = (v, fb) => (Number.isFinite(v) && v > 0 ? v : fb);
+const posInt = (v, fb) => (Number.isFinite(v) && v >= 1 ? Math.floor(v) : fb);
 
 const CRC32_TABLE = (() => {
   const t = new Uint32Array(256);
@@ -107,8 +107,8 @@ function parsePkgDirectory(raw, totalFileSize, maxEntries) {
 export function parsePkgBuffer(buf, opts = {}) {
   const raw = toBuf(buf);
   if (!raw || raw.length < 12) return fail('INVALID_PKG', 'PKG buffer is empty or truncated');
-  const maxBytes = posInt(opts.maxBytes, MAX_PKG_BYTES);
-  const maxEntries = posInt(opts.maxEntries, MAX_PKG_ENTRIES);
+  const maxBytes = Math.min(MAX_PKG_BYTES, posInt(opts.maxBytes, MAX_PKG_BYTES));
+  const maxEntries = Math.min(MAX_PKG_ENTRIES, posInt(opts.maxEntries, MAX_PKG_ENTRIES));
   if (raw.length > maxBytes) return fail('PKG_TOO_LARGE', `PKG size ${raw.length} exceeds ${maxBytes}`);
   const dir = parsePkgDirectory(raw, raw.length, maxEntries);
   if (!dir.ok) {
@@ -136,9 +136,9 @@ async function readExactRange(fh, fileOffset, byteLength) {
 
 // 流式打开 PKG 目录索引，仅按需读取指定条目切片（彻底解禁 >256MB 超大包）
 export async function openPkgIndex(pkgPath, opts = {}) {
-  const maxBytes = posInt(opts.maxBytes, MAX_PKG_STREAM_BYTES);
-  const maxEntries = posInt(opts.maxEntries, MAX_PKG_ENTRIES);
-  const maxEntryBytes = posInt(opts.maxEntryBytes, MAX_PKG_ENTRY_BYTES);
+  const maxBytes = Math.min(MAX_PKG_STREAM_BYTES, posInt(opts.maxBytes, MAX_PKG_STREAM_BYTES));
+  const maxEntries = Math.min(MAX_PKG_ENTRIES, posInt(opts.maxEntries, MAX_PKG_ENTRIES));
+  const maxEntryBytes = Math.min(MAX_PKG_ENTRY_BYTES, posInt(opts.maxEntryBytes, MAX_PKG_ENTRY_BYTES));
   let fh = null;
   try {
     fh = await fs.promises.open(pkgPath, 'r');
@@ -175,7 +175,14 @@ export async function openPkgIndex(pkgPath, opts = {}) {
       entries,
       async readEntry(entry, limit = maxEntryBytes) {
         if (closed || !entry) return null;
-        if (entry.length > limit) return fail('PKG_ENTRY_TOO_LARGE', `Entry ${entry.name} ${entry.length} > ${limit}`);
+        if (!Number.isInteger(entry.offset) || entry.offset < 0 || !Number.isInteger(entry.length) || entry.length < 0) {
+          return fail('INVALID_ENTRY_BOUNDS', `Invalid bounds on ${entry.name || ''}`);
+        }
+        const effLimit = Math.min(maxEntryBytes, MAX_PKG_ENTRY_BYTES, posInt(limit, maxEntryBytes));
+        if (entry.length > effLimit) return fail('PKG_ENTRY_TOO_LARGE', `Entry ${entry.name} ${entry.length} > ${effLimit}`);
+        if (dataStart + entry.offset + entry.length > st.size) {
+          return fail('ENTRY_OUT_OF_BOUNDS', `Entry ${entry.name} out of bounds`);
+        }
         if (entry.length === 0) return Buffer.alloc(0);
         return readExactRange(handle, dataStart + entry.offset, entry.length);
       },
@@ -316,6 +323,69 @@ function decodeDxtToRgba(src, width, height, mode, shift = 0) {
   let res = { rgba: out, width: hw, height: hh };
   for (let s = 1; s < shift; s++) res = downsampleRgba2x(res.rgba, res.width, res.height);
   return res;
+}
+
+// 未压缩纹理（RGBA8888/RG88/R8）在 shift > 0 时直接按目标尺寸边解码边盒式降采样，杜绝超 4K 分配全尺寸 RGBA 缓冲
+function decodeRawToRgba(payload, mw, mh, format, shift = 0) {
+  const bpp = format === 0 ? 4 : (format === 8 ? 2 : 1);
+  if (payload.length < mw * mh * bpp) {
+    throw new Error(format === 0 ? 'RGBA8888 short' : (format === 8 ? 'RG88 short' : 'R8 short'));
+  }
+  if (shift <= 0) {
+    if (format === 0) return { rgba: Buffer.from(payload.subarray(0, mw * mh * 4)), width: mw, height: mh };
+    const out = Buffer.allocUnsafe(mw * mh * 4);
+    if (format === 8) {
+      for (let i = 0, j = 0, len = mw * mh * 2; i < len; i += 2, j += 4) {
+        out[j] = payload[i]; out[j + 1] = payload[i + 1]; out[j + 2] = 128; out[j + 3] = 255;
+      }
+    } else {
+      for (let i = 0, j = 0, len = mw * mh; i < len; i++, j += 4) {
+        const v = payload[i]; out[j] = v; out[j + 1] = v; out[j + 2] = v; out[j + 3] = 255;
+      }
+    }
+    return { rgba: out, width: mw, height: mh };
+  }
+  const dw = Math.max(1, mw >> shift), dh = Math.max(1, mh >> shift), step = 1 << shift;
+  const out = Buffer.allocUnsafe(dw * dh * 4);
+  const rowStride = mw * bpp;
+  let di = 0;
+  for (let y = 0; y < dh; y++) {
+    const sy0 = y * step, syEnd = sy0 + step < mh ? sy0 + step : mh;
+    const hCnt = syEnd - sy0;
+    for (let x = 0; x < dw; x++) {
+      const sx0 = x * step, sxEnd = sx0 + step < mw ? sx0 + step : mw;
+      const cnt = hCnt * (sxEnd - sx0), half = cnt >> 1;
+      if (format === 0) {
+        let sr = 0, sg = 0, sb = 0, sa = 0;
+        for (let sy = sy0; sy < syEnd; sy++) {
+          let o = sy * rowStride + sx0 * 4;
+          for (let sx = sx0; sx < sxEnd; sx++, o += 4) {
+            sr += payload[o]; sg += payload[o + 1]; sb += payload[o + 2]; sa += payload[o + 3];
+          }
+        }
+        out[di] = ((sr + half) / cnt) | 0; out[di + 1] = ((sg + half) / cnt) | 0;
+        out[di + 2] = ((sb + half) / cnt) | 0; out[di + 3] = ((sa + half) / cnt) | 0;
+      } else if (format === 8) {
+        let sr = 0, sg = 0;
+        for (let sy = sy0; sy < syEnd; sy++) {
+          let o = sy * rowStride + sx0 * 2;
+          for (let sx = sx0; sx < sxEnd; sx++, o += 2) { sr += payload[o]; sg += payload[o + 1]; }
+        }
+        out[di] = ((sr + half) / cnt) | 0; out[di + 1] = ((sg + half) / cnt) | 0;
+        out[di + 2] = 128; out[di + 3] = 255;
+      } else {
+        let sv = 0;
+        for (let sy = sy0; sy < syEnd; sy++) {
+          let o = sy * rowStride + sx0;
+          for (let sx = sx0; sx < sxEnd; sx++, o++) sv += payload[o];
+        }
+        const v = ((sv + half) / cnt) | 0;
+        out[di] = v; out[di + 1] = v; out[di + 2] = v; out[di + 3] = 255;
+      }
+      di += 4;
+    }
+  }
+  return { rgba: out, width: dw, height: dh };
 }
 
 function cropRgba(rgba, srcW, srcH, dstW, dstH) {
@@ -532,21 +602,9 @@ export function decodeTexBuffer(buf, opts = {}) {
 
   let rgba, curW = mw, curH = mh;
   try {
-    if (format === 0) {
-      if (payload.length < mw * mh * 4) throw new Error('RGBA8888 short');
-      rgba = Buffer.from(payload.subarray(0, mw * mh * 4));
-    } else if (format === 8) {
-      if (payload.length < mw * mh * 2) throw new Error('RG88 short');
-      rgba = Buffer.allocUnsafe(mw * mh * 4);
-      for (let i = 0, j = 0; i < mw * mh * 2; i += 2, j += 4) {
-        rgba[j] = payload[i]; rgba[j + 1] = payload[i + 1]; rgba[j + 2] = 128; rgba[j + 3] = 255;
-      }
-    } else if (format === 9) {
-      if (payload.length < mw * mh) throw new Error('R8 short');
-      rgba = Buffer.allocUnsafe(mw * mh * 4);
-      for (let i = 0, j = 0; i < mw * mh; i++, j += 4) {
-        const v = payload[i]; rgba[j] = v; rgba[j + 1] = v; rgba[j + 2] = v; rgba[j + 3] = 255;
-      }
+    if (format === 0 || format === 8 || format === 9) {
+      const dec = decodeRawToRgba(payload, mw, mh, format, shift);
+      rgba = dec.rgba; curW = dec.width; curH = dec.height;
     } else if (format === 7 || format === 6 || format === 4) {
       const dec = decodeDxtToRgba(payload, mw, mh, format === 7 ? 1 : (format === 6 ? 3 : 5), shift);
       rgba = dec.rgba; curW = dec.width; curH = dec.height;

@@ -5,6 +5,19 @@
   if (!G) return;
 
   const cl = (v, lo, hi, fb) => { const n = Number(v); return Number.isFinite(n) ? (n < lo ? lo : n > hi ? hi : n) : fb; };
+  const MAX_PING_PONG_PAIRS = 6;
+  const EMPTY_FX = Object.freeze({ passes: [] });
+
+  // 轻量 FNV-1a 32-bit 字符串哈希，防止同名自定义 Shader 在相同 combos 下缓存碰撞
+  function hashStr(s) {
+    let h = 2166136261 >>> 0;
+    const str = String(s || '');
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h.toString(36);
+  }
 
   const FBO_VERT_300 = `#version 300 es
 precision highp float;
@@ -27,6 +40,9 @@ vec3 _hueShift(vec3 c,float a){
 }
 void main(){
   vec2 uv=v_TexCoord;
+  if(uFxKind==15){
+    fragColor=texture(uSrcTex,clamp(uP0.xy+uv*uP0.zw,0.0,1.0));return;
+  }
   float mask=uHasMask>0.5?texture(uMaskTex,clamp(uv,0.0,1.0)).r:1.0;
   vec4 src=texture(uSrcTex,uv);
   if(uFxKind==1){
@@ -51,9 +67,9 @@ void main(){
     float persp=mix(1.0,0.45+uv.y*1.1,uP1.y);
     float w1=sin(ruv.y*uP0.z*20.0*persp+uTime*uP0.y*2.4+ruv.x*6.0);
     float w2=cos(ruv.x*uP0.z*16.0*persp-uTime*uP0.y*1.9+ruv.y*9.0);
-    vec2 d=vec2(w1,w2*0.65)*uP0.x*mask;
+    vec2 d=vec2(w1,w2*0.65)*(uP0.x*0.16)*mask;
     vec4 tx=texture(uSrcTex,clamp(uv+d,0.001,0.999));
-    tx.rgb+=vec3(max(0.0,w1+w2)*uP0.x*0.9*mask);
+    tx.rgb+=vec3(max(0.0,w1+w2)*uP0.x*0.35*mask)*tx.a;
     fragColor=tx;return;
   }
   if(uFxKind==5){
@@ -62,7 +78,7 @@ void main(){
     vec2 no=uHasAux1>0.5?((texture(uAuxTex1,n1).rg+texture(uAuxTex1,n2).rg)-1.0)
       :vec2(sin(uv.y*28.0*uP0.z+uTime*uP0.y*2.5),cos(uv.x*24.0*uP0.z-uTime*uP0.y*2.0))*0.5;
     vec4 tx=texture(uSrcTex,clamp(uv+no*uP0.x*mask,0.001,0.999));
-    tx.rgb+=vec3(max(0.0,no.x+no.y)*uP0.x*1.1*mask);
+    tx.rgb+=vec3(max(0.0,no.x+no.y)*uP0.x*1.1*mask)*tx.a;
     fragColor=tx;return;
   }
   if(uFxKind==6){
@@ -80,14 +96,18 @@ void main(){
   }
   if(uFxKind==8){
     vec2 stepUv=(vec2(uP0.z,uP0.w)*uP0.x*mask)/max(uRes,vec2(1.0));
-    vec4 acc=src*0.227027;
-    acc+=texture(uSrcTex,clamp(uv+stepUv*1.3846,0.001,0.999))*0.316216;
-    acc+=texture(uSrcTex,clamp(uv-stepUv*1.3846,0.001,0.999))*0.316216;
-    acc+=texture(uSrcTex,clamp(uv+stepUv*3.2307,0.001,0.999))*0.070270;
-    acc+=texture(uSrcTex,clamp(uv-stepUv*3.2307,0.001,0.999))*0.070270;
-    fragColor=acc;return;
+    vec4 s1=texture(uSrcTex,clamp(uv+stepUv*1.3846,0.001,0.999));
+    vec4 s2=texture(uSrcTex,clamp(uv-stepUv*1.3846,0.001,0.999));
+    vec4 s3=texture(uSrcTex,clamp(uv+stepUv*3.2307,0.001,0.999));
+    vec4 s4=texture(uSrcTex,clamp(uv-stepUv*3.2307,0.001,0.999));
+    float w0=0.227027,w1=0.316216,w2=0.070270;
+    float sumA=src.a*w0+(s1.a+s2.a)*w1+(s3.a+s4.a)*w2;
+    vec3 sumRgb=src.rgb*src.a*w0+(s1.rgb*s1.a+s2.rgb*s2.a)*w1+(s3.rgb*s3.a+s4.rgb*s4.a)*w2;
+    vec3 outRgb=sumA>1e-4?sumRgb/sumA:vec3(0.0);
+    fragColor=vec4(outRgb,sumA);return;
   }
   if(uFxKind==9){
+    if(src.a<=0.002){fragColor=src;return;}
     vec3 c=src.rgb*uP0.x;
     c=(c-0.5)*uP0.y+0.5;
     float l=dot(c,vec3(0.299,0.587,0.114));
@@ -277,20 +297,26 @@ void main(){
       }
     }
 
+    const maxTexSize = Math.min(4096, Number(gl.getParameter?.(gl.MAX_TEXTURE_SIZE)) || 4096);
     const targets = new Map();
+    const pingPongPool = new Map();
+    let poolTick = 0;
     const customProgs = new Map();
     const failedCustom = new Set();
 
-    function allocTarget(key, w, h) {
-      const rw = Math.max(1, Math.min(2048, Math.round(w))), rh = Math.max(1, Math.min(2048, Math.round(h)));
-      const prev = targets.get(key);
-      if (prev && prev.w === rw && prev.h === rh) return prev;
-      if (prev) {
-        try { gl.deleteFramebuffer(prev.fbo); } catch {}
-        try { gl.deleteTexture(prev.tex); } catch {}
-      }
+    function freeTarget(rec) {
+      if (!rec) return;
+      try { gl.deleteFramebuffer(rec.fbo); } catch {}
+      try { gl.deleteTexture(rec.tex); } catch {}
+    }
+
+    function makeTarget(rw, rh) {
       const tex = gl.createTexture(), fbo = gl.createFramebuffer();
-      if (!tex || !fbo) return null;
+      if (!tex || !fbo) {
+        if (tex) try { gl.deleteTexture(tex); } catch {}
+        if (fbo) try { gl.deleteFramebuffer(fbo); } catch {}
+        return null;
+      }
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -300,15 +326,48 @@ void main(){
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      const rec = { fbo, tex, w: rw, h: rh };
+      return { fbo, tex, w: rw, h: rh };
+    }
+
+    function allocTarget(key, w, h) {
+      const rw = Math.max(1, Math.min(maxTexSize, Math.round(w))), rh = Math.max(1, Math.min(maxTexSize, Math.round(h)));
+      const prev = targets.get(key);
+      if (prev && prev.w === rw && prev.h === rh) return prev;
+      if (prev) freeTarget(prev);
+      const rec = makeTarget(rw, rh);
+      if (!rec) { targets.delete(key); return null; }
       targets.set(key, rec);
       return rec;
+    }
+
+    // 按分辨率分槽的 Ping-Pong FBO LRU 池（最多保留 6 对 = 12 个 FBO）
+    function acquirePingPong(w, h) {
+      const rw = Math.max(1, Math.min(maxTexSize, Math.round(w))), rh = Math.max(1, Math.min(maxTexSize, Math.round(h)));
+      const key = `${rw}x${rh}`;
+      const hit = pingPongPool.get(key);
+      if (hit) { hit.lastUsed = ++poolTick; return hit; }
+      if (pingPongPool.size >= MAX_PING_PONG_PAIRS) {
+        let oldKey = null, oldTick = Infinity;
+        for (const [k, v] of pingPongPool.entries()) {
+          if (v.lastUsed < oldTick) { oldTick = v.lastUsed; oldKey = k; }
+        }
+        if (oldKey !== null) {
+          const ev = pingPongPool.get(oldKey);
+          freeTarget(ev?.ping); freeTarget(ev?.pong);
+          pingPongPool.delete(oldKey);
+        }
+      }
+      const ping = makeTarget(rw, rh), pong = makeTarget(rw, rh);
+      if (!ping || !pong) { freeTarget(ping); freeTarget(pong); return null; }
+      const entry = { ping, pong, lastUsed: ++poolTick };
+      pingPongPool.set(key, entry);
+      return entry;
     }
 
     function getCustomProgram(fx) {
       if (!fx?.fragSrc || !weGlsl?.transpileWeFragToGlsl300) return null;
       const p0 = fx.passes?.[0] || {};
-      const key = `${fx.file || fx.name || 'custom'}:${JSON.stringify(p0.combos || {})}`;
+      const key = `${fx.file || fx.name || 'custom'}:${hashStr(fx.fragSrc)}:${JSON.stringify(p0.combos || {})}`;
       if (failedCustom.has(key)) return null;
       if (customProgs.has(key)) return customProgs.get(key);
       const tr = weGlsl.transpileWeFragToGlsl300(fx.fragSrc, p0.combos, p0.params);
@@ -377,6 +436,8 @@ void main(){
         v0 = [cl(p0.scale ?? p0.depth ?? 0.03, 0.001, 0.12, 0.03), 0, 0, 0];
       } else if (kind === 14) {
         v0 = [cl(p0.chromatic ?? p0.strength ?? 0.4, 0.05, 2, 0.4), 0, 0, 0];
+      } else if (kind === 15) {
+        v0 = [cl(passDir?.[0], 0, 1, 0), cl(passDir?.[1], 0, 1, 0), cl(passDir?.[2], 0.0001, 1, 1), cl(passDir?.[3], 0.0001, 1, 1)];
       }
       gl.uniform4f(fxU.uP0, v0[0], v0[1], v0[2], v0[3]);
       gl.uniform4f(fxU.uP1, v1[0], v1[1], v1[2], v1[3]);
@@ -418,14 +479,21 @@ void main(){
       return true;
     }
 
-    function runEffects(srcTex, effects, w, h, timeSec, pointer, resScale = 'full') {
+    function runEffects(srcTex, effects, w, h, timeSec, pointer, resScale = 'full', uvRect = null) {
       if (!srcTex || !Array.isArray(effects) || !effects.length) return srcTex;
       const div = resScale === 'quarter' ? 4 : (resScale === 'half' ? 2 : 1);
       const pw = Math.max(1, Math.round(w / div)), ph = Math.max(1, Math.round(h / div));
-      const ping = allocTarget(`ping_${resScale}`, pw, ph);
-      const pong = allocTarget(`pong_${resScale}`, pw, ph);
-      if (!ping || !pong) return srcTex;
+      const pair = acquirePingPong(pw, ph);
+      if (!pair) return srcTex;
+      const { ping, pong } = pair;
       let curTex = srcTex, slot = 0;
+      const needsCrop = Array.isArray(uvRect) && uvRect.length >= 4 && (
+        Math.abs(uvRect[0]) > 1e-4 || Math.abs(uvRect[1]) > 1e-4 ||
+        Math.abs(uvRect[2] - 1) > 1e-4 || Math.abs(uvRect[3] - 1) > 1e-4
+      );
+      if (needsCrop && runSinglePass(15, curTex, ping, EMPTY_FX, timeSec, pointer, uvRect)) {
+        curTex = ping.tex; slot = 1;
+      }
       for (let i = 0; i < effects.length; i++) {
         const fx = effects[i];
         if (!fx) continue;
@@ -477,11 +545,10 @@ void main(){
     }
 
     function releaseTargets() {
-      for (const rec of targets.values()) {
-        try { gl.deleteFramebuffer(rec.fbo); } catch {}
-        try { gl.deleteTexture(rec.tex); } catch {}
-      }
+      for (const rec of targets.values()) freeTarget(rec);
       targets.clear();
+      for (const pair of pingPongPool.values()) { freeTarget(pair.ping); freeTarget(pair.pong); }
+      pingPongPool.clear();
     }
 
     function destroy() {

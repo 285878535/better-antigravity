@@ -363,12 +363,28 @@
       ctx.globalCompositeOperation = em.blend;
 
       if (em.isTrail && p.trail && p.trail.length >= 2) {
-        ctx.strokeStyle = `rgba(${r},${g},${b},${a.toFixed(3)})`;
-        ctx.lineWidth = Math.max(1, sz * 0.7);
+        const lw = Math.max(1, Math.min(8, sz * 0.35));
+        ctx.save?.();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = `rgba(${r},${g},${b},${(a * 0.35).toFixed(3)})`;
+        ctx.lineWidth = lw;
         ctx.beginPath?.();
         ctx.moveTo?.(p.trail[0][0] + ox, p.trail[0][1] + oy);
         for (let k = 1; k < p.trail.length; k++) ctx.lineTo?.(p.trail[k][0] + ox, p.trail[k][1] + oy);
         ctx.stroke?.();
+        ctx.strokeStyle = `rgba(${Math.min(255, r + 48)},${Math.min(255, g + 48)},${Math.min(255, b + 48)},${a.toFixed(3)})`;
+        ctx.lineWidth = Math.max(1, lw * 0.5);
+        ctx.beginPath?.();
+        ctx.moveTo?.(p.trail[0][0] + ox, p.trail[0][1] + oy);
+        for (let k = 1; k < p.trail.length; k++) ctx.lineTo?.(p.trail[k][0] + ox, p.trail[k][1] + oy);
+        ctx.stroke?.();
+        if (tex && typeof ctx.drawImage === 'function') {
+          const hr = Math.max(2, Math.min(12, lw * 1.5));
+          ctx.globalAlpha = a * 0.65;
+          ctx.drawImage(tex, x - hr, y - hr, hr * 2, hr * 2);
+        }
+        ctx.restore?.();
         return;
       }
       if (tex && typeof ctx.drawImage === 'function') {
