@@ -6,6 +6,7 @@ import {
   MAX_PKG_STREAM_BYTES, MAX_TEX_PIXEL_DIM, MAX_TEX_DIM, MAX_SCENE_DECODE_RGBA_BYTES,
   parsePkgBuffer, openPkgIndex, decompressLz4Block, decodeTexBuffer,
 } from './wallpaper-scene-tex.mjs';
+import { parseMdlBuffer } from './wallpaper-scene-mdl.mjs';
 import {
   AUDIO_EXT_RE, WORKSHOP_ID_RE, unwrapProp, parseNum, parseVec, normalizeBlending, parseColorBlendMode,
   detectVirtualModelKind, detectBuiltinTex, makeBuiltinTexMeta, makeFlatAssetName, extractSafeParams,
@@ -15,9 +16,9 @@ import {
   writeBufferAtomicSync, calcDirBytesSync, listCacheItemDirs, normalizeProtectedIdSet,
 } from './wallpaper-scene-util.mjs';
 
-export { parsePkgBuffer, openPkgIndex, decompressLz4Block, decodeTexBuffer };
+export { parsePkgBuffer, openPkgIndex, decompressLz4Block, decodeTexBuffer, parseMdlBuffer };
 export const SCENE_CACHE_MAX_BYTES = 512 * 1024 * 1024;
-export const SCENE_BUNDLE_SCHEMA_VERSION = 2;
+export const SCENE_BUNDLE_SCHEMA_VERSION = 3;
 
 const SAFE_ASSET_RE = /^[A-Za-z0-9._-]{1,128}$/;
 const ALLOWED_EXTS = new Set(['.json', '.png', '.jpg', '.jpeg', '.mp4']);
@@ -48,6 +49,7 @@ function makeStats() {
     totalObjects: 0, decodedTextures: 0, failedTextures: 0, skippedAudio: 0,
     skippedAudioVis: 0, decodedRgbaBytes: 0, videoCount: 0, spritesheetCount: 0,
     effectCount: 0, textLayerCount: 0, virtualLayerCount: 0,
+    puppetMeshCount: 0, puppetFallbackCount: 0,
   };
 }
 
@@ -97,7 +99,7 @@ export async function buildSceneBundleFromPkgAsync(pkgSource, workshopId, opts =
   if (!scene || typeof scene !== 'object') return fail('MISSING_SCENE_JSON', 'scene.json not found');
   const { ortho, clearColor, camera, bloom } = extractSceneGlobals(scene);
   const assets = new Map(), decodedCache = new Map(), unsupportedEffects = [], stats = makeStats();
-  let totalRgba = 0, memErr = null;
+  let totalRgba = 0, memErr = null, puppetFallback = false, fallbackReason = null;
 
   const resolveTexAsset = async (texRef, decodeOpts = {}) => {
     if (memErr || typeof texRef !== 'string' || !texRef.trim()) return null;
@@ -172,9 +174,31 @@ export async function buildSceneBundleFromPkgAsync(pkgSource, workshopId, opts =
 
   const processImageItem = async (item, world) => {
     const obj = item.obj, virtualKind = detectVirtualModelKind(obj.image);
-    const model = await getJson(obj.image);
-    const mat = model?.material ? await getJson(model.material) : (typeof obj.material === 'string' ? await getJson(obj.material) : null);
+    const isDirectMdl = /\.mdl$/i.test(obj.image);
+    const model = isDirectMdl ? null : await getJson(obj.image);
     if (isAudioVisualizerLayer(obj, virtualKind || 'image', obj.effects)) { stats.skippedAudioVis += 1; return; }
+
+    // 骨骼模型（.mdl）Bind Pose 网格提取 + 零散架硬门禁
+    const puppetRef = (typeof model?.puppet === 'string' && model.puppet.trim()) ? model.puppet.trim() : (isDirectMdl ? obj.image.trim() : '');
+    let mesh = null, mdlMatPath = '';
+    if (puppetRef) {
+      const normP = puppetRef.replace(/\\/g, '/').replace(/^\/+/, '');
+      const mdlBuf = (await readEntryBuf(normP)) || (await readEntryBuf(`models/${normP}`));
+      const mdlRes = mdlBuf ? parseMdlBuffer(mdlBuf) : fail('MDL_NOT_FOUND', `Missing MDL: ${puppetRef}`);
+      if (!mdlRes.ok) {
+        stats.puppetFallbackCount += 1;
+        puppetFallback = true;
+        if (!fallbackReason) fallbackReason = mdlRes.code || 'MDL_PARSE_FAILED';
+        return;
+      }
+      stats.puppetMeshCount += 1;
+      mesh = { vc: mdlRes.vertexCount, ic: mdlRes.indexCount, vb64: mdlRes.vb64, ib64: mdlRes.ib64 };
+      mdlMatPath = mdlRes.materialPath || '';
+    }
+
+    const mat = model?.material
+      ? await getJson(model.material)
+      : (typeof obj.material === 'string' ? await getJson(obj.material) : (mdlMatPath ? await getJson(mdlMatPath) : null));
     const passes = Array.isArray(mat?.passes) && mat.passes.length ? mat.passes : (Array.isArray(model?.passes) ? model.passes : []);
     const passEntries = [], seenPk = new Set();
     for (const ps of passes) {
@@ -214,7 +238,7 @@ export async function buildSceneBundleFromPkgAsync(pkgSource, workshopId, opts =
       return;
     }
     for (let pi = 0; pi < passEntries.length; pi++) {
-      layers.push(buildImageLayerRecord(obj, item, world, pi, passEntries[pi], virtualKind, alignment, color, effects, animations, autosize));
+      layers.push(buildImageLayerRecord(obj, item, world, pi, passEntries[pi], virtualKind, alignment, color, effects, animations, autosize, mesh));
     }
   };
 
@@ -250,8 +274,8 @@ export async function buildSceneBundleFromPkgAsync(pkgSource, workshopId, opts =
     }
   }
 
-  // 多时段/脚本控显隐兜底：可见图像为空时激活首张有效图像/视频防黑屏
-  if (!memErr && !layers.some((l) => l.asset && !l.builtinTex) && hiddenImageFallback.length) {
+  // 多时段/脚本控显隐兜底：可见图像为空时激活首张有效图像/视频防黑屏（骨骼降级时不强拉隐藏层）
+  if (!memErr && !puppetFallback && !layers.some((l) => l.asset && !l.builtinTex) && hiddenImageFallback.length) {
     for (const cand of hiddenImageFallback) {
       if (memErr) break;
       await processImageItem(cand.item, { ...cand.world, visible: true });
@@ -263,6 +287,7 @@ export async function buildSceneBundleFromPkgAsync(pkgSource, workshopId, opts =
   return finalizeSceneBundle({
     schemaVersion: SCENE_BUNDLE_SCHEMA_VERSION, workshopId, pkgVersion: pkgSource.version, opts,
     ortho, clearColor, camera, bloom, layers, particles, unsupportedEffects, stats, assets, decodedCache,
+    puppetFallback, fallbackReason,
   });
 }
 
@@ -284,7 +309,11 @@ export function buildSceneBundleFromPkg(parsedPkg, workshopId, opts = {}) {
   if (!scene || typeof scene !== 'object') return fail('MISSING_SCENE_JSON', 'scene.json not found');
   const { ortho, clearColor, camera, bloom } = extractSceneGlobals(scene);
   const assets = new Map(), decodedCache = new Map(), unsupportedEffects = [], stats = makeStats();
-  let totalRgba = 0, memErr = null;
+  let totalRgba = 0, memErr = null, puppetFallback = false, fallbackReason = null;
+  const getBuf = (rel) => {
+    const hit = typeof rel === 'string' && rel ? entryMap.get(rel.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase()) : null;
+    return hit?.data || null;
+  };
 
   const resolveTexAsset = (texRef, decodeOpts = {}) => {
     if (memErr || typeof texRef !== 'string' || !texRef.trim()) return null;
@@ -328,9 +357,30 @@ export function buildSceneBundleFromPkg(parsedPkg, workshopId, opts = {}) {
     if (!world.visible) continue;
 
     if (typeof obj.image === 'string' && obj.image) {
-      const virtualKind = detectVirtualModelKind(obj.image), model = getJson(obj.image);
-      const mat = model?.material ? getJson(model.material) : (typeof obj.material === 'string' ? getJson(obj.material) : null);
+      const virtualKind = detectVirtualModelKind(obj.image), isDirectMdl = /\.mdl$/i.test(obj.image);
+      const model = isDirectMdl ? null : getJson(obj.image);
       if (isAudioVisualizerLayer(obj, virtualKind || 'image', obj.effects)) { stats.skippedAudioVis += 1; continue; }
+
+      const puppetRef = (typeof model?.puppet === 'string' && model.puppet.trim()) ? model.puppet.trim() : (isDirectMdl ? obj.image.trim() : '');
+      let mesh = null, mdlMatPath = '';
+      if (puppetRef) {
+        const normP = puppetRef.replace(/\\/g, '/').replace(/^\/+/, '');
+        const mdlBuf = getBuf(normP) || getBuf(`models/${normP}`);
+        const mdlRes = mdlBuf ? parseMdlBuffer(mdlBuf) : fail('MDL_NOT_FOUND', `Missing MDL: ${puppetRef}`);
+        if (!mdlRes.ok) {
+          stats.puppetFallbackCount += 1;
+          puppetFallback = true;
+          if (!fallbackReason) fallbackReason = mdlRes.code || 'MDL_PARSE_FAILED';
+          continue;
+        }
+        stats.puppetMeshCount += 1;
+        mesh = { vc: mdlRes.vertexCount, ic: mdlRes.indexCount, vb64: mdlRes.vb64, ib64: mdlRes.ib64 };
+        mdlMatPath = mdlRes.materialPath || '';
+      }
+
+      const mat = model?.material
+        ? getJson(model.material)
+        : (typeof obj.material === 'string' ? getJson(obj.material) : (mdlMatPath ? getJson(mdlMatPath) : null));
       const passes = Array.isArray(mat?.passes) && mat.passes.length ? mat.passes : (Array.isArray(model?.passes) ? model.passes : []);
       const passEntries = [], seenPk = new Set();
       for (const ps of passes) {
@@ -391,7 +441,7 @@ export function buildSceneBundleFromPkg(parsedPkg, workshopId, opts = {}) {
         continue;
       }
       for (let pi = 0; pi < passEntries.length; pi++) {
-        layers.push(buildImageLayerRecord(obj, item, world, pi, passEntries[pi], virtualKind, alignment, color, effects, animations, autosize));
+        layers.push(buildImageLayerRecord(obj, item, world, pi, passEntries[pi], virtualKind, alignment, color, effects, animations, autosize, mesh));
       }
     } else if (typeof obj.particle === 'string' && obj.particle) {
       const pJson = getJson(obj.particle);
@@ -418,6 +468,7 @@ export function buildSceneBundleFromPkg(parsedPkg, workshopId, opts = {}) {
   return finalizeSceneBundle({
     schemaVersion: SCENE_BUNDLE_SCHEMA_VERSION, workshopId, pkgVersion: parsedPkg.version, opts,
     ortho, clearColor, camera, bloom, layers, particles, unsupportedEffects, stats, assets, decodedCache,
+    puppetFallback, fallbackReason,
   });
 }
 

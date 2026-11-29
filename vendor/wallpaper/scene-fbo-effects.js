@@ -77,8 +77,9 @@ void main(){
     vec2 n2=fract(uv*uP0.z*1.37+vec2(-uTime*uP0.y*0.11,uTime*uP0.y*0.13));
     vec2 no=uHasAux1>0.5?((texture(uAuxTex1,n1).rg+texture(uAuxTex1,n2).rg)-1.0)
       :vec2(sin(uv.y*28.0*uP0.z+uTime*uP0.y*2.5),cos(uv.x*24.0*uP0.z-uTime*uP0.y*2.0))*0.5;
-    vec4 tx=texture(uSrcTex,clamp(uv+no*uP0.x*mask,0.001,0.999));
-    tx.rgb+=vec3(max(0.0,no.x+no.y)*uP0.x*1.1*mask)*tx.a;
+    vec2 asp=vec2(uRes.y/max(uRes.x,1.0),1.0);
+    vec4 tx=texture(uSrcTex,clamp(uv+no*asp*uP0.x*mask,0.001,0.999));
+    tx.rgb+=vec3(max(0.0,no.x+no.y)*uP0.x*0.35*mask)*tx.a;
     fragColor=tx;return;
   }
   if(uFxKind==6){
@@ -291,7 +292,7 @@ void main(){
     if (blendProg) {
       for (const n of [
         'uSrcTex', 'uDstTex', 'uBlendMode', 'uAlpha', 'uColor', 'uUvRect',
-        'uViewport', 'uOrtho', 'uCamOffset', 'uFitContain', 'uOrigin', 'uSize', 'uScale', 'uAlignOff', 'uAngles', 'uParallaxDepth', 'uPointer', 'uYieldShiftX',
+        'uViewport', 'uOrtho', 'uCamOffset', 'uFitContain', 'uOrigin', 'uSize', 'uScale', 'uAlignOff', 'uAngles', 'uParallaxDepth', 'uPointer', 'uYieldShiftX', 'uMeshMode',
       ]) {
         blendU[n] = gl.getUniformLocation(blendProg, n);
       }
@@ -412,12 +413,19 @@ void main(){
       } else if (kind === 2) {
         v0 = [cl(p0.radius ?? p0.corner ?? 0.06, 0.005, 0.5, 0.06), cl(p0.feather ?? p0.smooth ?? 0.015, 0.001, 0.2, 0.015), 0, 0];
       } else if (kind === 3) {
-        v0 = [cl(p0.strength ?? p0.amplitude ?? p0.amount, 0.0005, 0.06, 0.008), cl(p0.speed ?? p0.rate, 0.1, 12, 1.6), cl(p0.frequency ?? p0.scale, 1, 40, 7.5), cl(p0.phase, 0, 6.283, 0)];
+        const isFol = /foliage|auto_sway/.test(String(fx.type || '').toLowerCase());
+        const rawS = Number(p0.strength ?? p0.amplitude ?? p0.amount);
+        const amp = isFol
+          ? (Number.isFinite(rawS) ? cl(rawS * rawS * 0.005, 0.0001, 0.025, 0.0008) : 0.0008)
+          : cl(p0.strength ?? p0.amplitude ?? p0.amount, 0.0005, 0.02, 0.004);
+        v0 = [amp, cl(p0.speed ?? p0.rate, 0.1, 12, 1.6), cl(p0.frequency ?? p0.freq ?? p0.scale, 1, 40, 7.5), cl(p0.phase, 0, 6.283, 0)];
       } else if (kind === 4) {
         v0 = [cl(p0.strength ?? p0.scale ?? p0.amplitude, 0.001, 0.06, 0.012), cl(p0.speed, 0.1, 10, 1.2), cl(p0.tiling ?? p0.scale ?? 1.8, 0.3, 12, 1.8), 0];
         v1 = [cl(p0.direction, -6.28, 6.28, 0), cl(p0.perspective, 0, 1, 0), 0, 0];
       } else if (kind === 5) {
-        v0 = [cl(p0.strength ?? p0.scale ?? p0.amplitude, 0.001, 0.05, 0.01), cl(p0.speed, 0.1, 10, 1.1), cl(p0.tiling ?? p0.ratio ?? 2.0, 0.3, 12, 2.0), 0];
+        const rawR = Number(p0.ripplestrength ?? p0.strength ?? p0.scale ?? p0.amplitude);
+        const rAmp = Number.isFinite(rawR) ? cl(rawR * rawR, 0.0005, 0.025, 0.008) : 0.008;
+        v0 = [rAmp, cl(p0.speed ?? p0.animationspeed, 0.1, 10, 1.1), cl(p0.tiling ?? p0.ratio ?? 2.0, 0.3, 12, 2.0), 0];
       } else if (kind === 6) {
         v0 = [cl(p0.strength ?? p0.amount ?? 0.03, 0.001, 0.12, 0.03), cl(p0.speed ?? 0.6, 0.05, 8, 0.6), 0, 0];
       } else if (kind === 7) {

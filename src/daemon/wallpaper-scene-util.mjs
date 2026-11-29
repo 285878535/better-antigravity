@@ -314,7 +314,7 @@ export function buildVirtualLayerRecord(obj, item, world, virtualKind, ortho, al
   };
 }
 
-export function buildImageLayerRecord(obj, item, world, pi, entry, virtualKind, alignment, color, effects, animations, autosize) {
+export function buildImageLayerRecord(obj, item, world, pi, entry, virtualKind, alignment, color, effects, animations, autosize, mesh = null) {
   const { texMeta, blending, colorBlendMode, extraAssets, normalAsset, maskAsset } = entry;
   return {
     id: pi === 0 ? (obj.id ?? null) : `${obj.id ?? obj.name ?? 'layer'}:p${pi}`,
@@ -328,6 +328,7 @@ export function buildImageLayerRecord(obj, item, world, pi, entry, virtualKind, 
     autosize: Boolean(autosize), alignment, scale: world.scale, angles: world.angles, alpha: world.alpha, color,
     blending, colorBlendMode, parallaxDepth: world.parallaxDepth, visible: true, isMaskOrNormal: texMeta.isMaskOrNormal,
     ...(extraAssets.length ? { extraAssets } : {}), ...(normalAsset ? { normalAsset } : {}), ...(maskAsset ? { maskAsset } : {}),
+    ...(mesh ? { mesh } : {}),
     effects: pi === 0 ? effects : [], ...(pi === 0 && animations ? { animations } : {}),
   };
 }
@@ -335,6 +336,7 @@ export function buildImageLayerRecord(obj, item, world, pi, entry, virtualKind, 
 export function finalizeSceneBundle({
   schemaVersion, workshopId, pkgVersion, opts, ortho, clearColor, camera, bloom,
   layers, particles, unsupportedEffects, stats, assets, decodedCache,
+  puppetFallback = false, fallbackReason = null,
 }) {
   let primaryImageAsset = null, bestArea = -1;
   for (const l of layers) {
@@ -353,6 +355,8 @@ export function finalizeSceneBundle({
     schemaVersion, workshopId: String(workshopId), pkgVersion,
     sourceMtimeMs: opts.sourceMtimeMs ?? 0, sourceSize: opts.sourceSize ?? 0,
     ortho, clearColor, camera, bloom, primaryImageAsset, layers, particles, unsupportedEffects,
+    puppetFallback: Boolean(puppetFallback),
+    ...(puppetFallback && fallbackReason ? { fallbackReason: String(fallbackReason) } : {}),
     stats: { ...stats, layerCount: layers.length, particleCount: particles.length, assetCount: assets.size },
   };
   return { ok: true, bundle, assets, primaryImageAsset };

@@ -10,8 +10,10 @@ import zlib from 'node:zlib';
 import { createRequire } from 'node:module';
 import {
   parsePkgBuffer, openPkgIndex, decompressLz4Block, decodeTexBuffer, buildSceneBundleFromPkg,
-  prepareSceneBundle, enforceSceneCacheLru, clearSceneCache,
+  buildSceneBundleFromPkgAsync, prepareSceneBundle, enforceSceneCacheLru, clearSceneCache,
+  SCENE_BUNDLE_SCHEMA_VERSION,
 } from '../src/daemon/wallpaper-scene-pkg.mjs';
+import { parseMdlBuffer } from '../src/daemon/wallpaper-scene-mdl.mjs';
 import {
   MAX_PKG_STREAM_BYTES, MAX_PKG_ENTRIES, MAX_PKG_ENTRY_BYTES,
 } from '../src/daemon/wallpaper-scene-tex.mjs';
@@ -1251,4 +1253,236 @@ test('19. Wave F 收口: >2048 FBO/LRU 池/fragSrc 哈希/Alpha 模糊/waterwave
     assert.ok(s.width >= 1 && s.width <= 8, `拖尾线宽必须被钳制在 [1, 8]，实测=${s.width}`);
   }
   pTrail.destroy();
+});
+
+// 构造合成 MDLV 二进制网格（80B 顶点步长 + uint16 索引）
+function buildSyntheticMdl({ version = 'MDLV0023', materialPath = 'materials/puppet.json', padBytes = 28, vertices, indices }) {
+  const verBuf = Buffer.from(`${version}\0`, 'ascii');
+  const hdr = Buffer.alloc(12);
+  hdr.writeUInt32LE(0x01800009, 0); hdr.writeUInt32LE(1, 4); hdr.writeUInt32LE(1, 8);
+  const matBuf = Buffer.from(`${materialPath}\0`, 'utf8');
+  const pad = Buffer.alloc(padBytes, 0);
+  const vb = Buffer.alloc(vertices.length * 80, 0);
+  for (let i = 0; i < vertices.length; i++) {
+    const [x, y, z, u, v] = vertices[i];
+    const o = i * 80;
+    vb.writeFloatLE(x, o); vb.writeFloatLE(y, o + 4); vb.writeFloatLE(z || 0, o + 8);
+    vb.writeUInt32LE(0, o + 40); vb.writeFloatLE(1, o + 56);
+    vb.writeFloatLE(u, o + 72); vb.writeFloatLE(v, o + 76);
+  }
+  const vHead = Buffer.alloc(8);
+  vHead.writeUInt32LE(0x0180000f, 0); vHead.writeUInt32LE(vb.length, 4);
+  const ib = Buffer.alloc(indices.length * 2);
+  for (let i = 0; i < indices.length; i++) ib.writeUInt16LE(indices[i], i * 2);
+  const iHead = Buffer.alloc(4);
+  iHead.writeUInt32LE(ib.length, 0);
+  return Buffer.concat([verBuf, hdr, matBuf, pad, vHead, vb, iHead, ib]);
+}
+
+// 20. Wave G: parseMdlBuffer 真实 80B 顶点/UV Y 翻转与严格越界/版本/上限拒收
+test('20. Wave G: parseMdlBuffer 80B 顶点步长、UV Y 翻转及未知版本/越界索引/超限顶点拒收', () => {
+  const verts = [[-100, -50, 0, 0.0, 0.25], [100, -50, 0, 1.0, 0.25], [0, 80, 0, 0.5, 0.75]];
+  const idxs = [0, 1, 2];
+  for (const version of ['MDLV0021', 'MDLV0023']) {
+    const mdl = parseMdlBuffer(buildSyntheticMdl({ version, vertices: verts, indices: idxs }));
+    assert.equal(mdl.ok, true, `${version} 应解析成功`);
+    assert.equal(mdl.version, version);
+    assert.equal(mdl.vertexCount, 3);
+    assert.equal(mdl.indexCount, 3);
+    assert.deepEqual(mdl.bounds, { minX: -100, minY: -50, maxX: 100, maxY: 80 });
+    const vbRaw = Buffer.from(mdl.vb64, 'base64');
+    assert.equal(vbRaw.length, 3 * 16);
+    assert.ok(Math.abs(vbRaw.readFloatLE(0) - (-100)) < 1e-4);
+    assert.ok(Math.abs(vbRaw.readFloatLE(4) - (-50)) < 1e-4);
+    assert.ok(Math.abs(vbRaw.readFloatLE(8) - 0.0) < 1e-4);
+    assert.ok(Math.abs(vbRaw.readFloatLE(12) - 0.75) < 1e-4, 'v=0.25 经 1-v 翻转应为 0.75');
+    assert.ok(Math.abs(vbRaw.readFloatLE(2 * 16 + 12) - 0.25) < 1e-4, 'v=0.75 经 1-v 翻转应为 0.25');
+    const ibRaw = Buffer.from(mdl.ib64, 'base64');
+    assert.deepEqual([ibRaw.readUInt16LE(0), ibRaw.readUInt16LE(2), ibRaw.readUInt16LE(4)], [0, 1, 2]);
+  }
+  assert.equal(parseMdlBuffer(buildSyntheticMdl({ version: 'MDLV0099', vertices: verts, indices: idxs })).code, 'MDL_UNSUPPORTED_VERSION');
+  assert.equal(parseMdlBuffer(buildSyntheticMdl({ vertices: verts, indices: [0, 1, 3] })).code, 'MDL_INDEX_OUT_OF_RANGE');
+  assert.equal(parseMdlBuffer(buildSyntheticMdl({ vertices: verts, indices: idxs }), { maxVertices: 2 }).code, 'MDL_VERTEX_LIMIT_EXCEEDED');
+  assert.equal(parseMdlBuffer(buildSyntheticMdl({ vertices: [[NaN, 0, 0, 0, 0], [1, 0, 0, 1, 0], [0, 1, 0, 0.5, 1]], indices: idxs })).code, 'MDL_NON_FINITE_VERTEX');
+});
+
+// 21. Wave G: buildSceneBundleFromPkg(.Async) .mdl Bind Pose 提取与零散架硬门禁
+test('21. Wave G: .mdl Bind Pose 网格提取、schemaVersion=3 与坏 .mdl 零散架硬门禁', async () => {
+  assert.equal(SCENE_BUNDLE_SCHEMA_VERSION, 3);
+  const mkTex = (r) => { const b = Buffer.alloc(64); for (let i = 0; i < 16; i++) { b[i * 4] = r; b[i * 4 + 3] = 255; } return buildTexV5B3({ format: 0, payload: b }); };
+  const goodMdl = buildSyntheticMdl({ vertices: [[-50, -50, 0, 0, 0], [50, -50, 0, 1, 0], [0, 50, 0, 0.5, 1]], indices: [0, 1, 2] });
+  const badMdl = buildSyntheticMdl({ version: 'MDLV0099', vertices: [[-50, -50, 0, 0, 0], [50, -50, 0, 1, 0], [0, 50, 0, 0.5, 1]], indices: [0, 1, 2] });
+
+  const makePuppetPkg = (mdlData) => buildPkg('PKGV0022', [
+    { name: 'scene.json', data: JSON.stringify({ general: { orthogonalprojection: { width: 1920, height: 1080 } }, objects: [{ id: 1, name: 'CharPuppet', image: 'models/char.json', origin: '960 540 0', scale: '1 1 1', visible: true }] }) },
+    { name: 'models/char.json', data: JSON.stringify({ material: 'materials/char.json', puppet: 'models/char.mdl' }) },
+    { name: 'materials/char.json', data: JSON.stringify({ passes: [{ blending: 'normal', textures: ['char_atlas'] }] }) },
+    { name: 'materials/char_atlas.tex', data: mkTex(180) },
+    ...(mdlData ? [{ name: 'models/char.mdl', data: mdlData }] : []),
+  ]);
+
+  // 正常 .mdl（同步 & 异步双路径）
+  const parsedGood = parsePkgBuffer(makePuppetPkg(goodMdl));
+  for (const res of [buildSceneBundleFromPkg(parsedGood, '950001'), await buildSceneBundleFromPkgAsync(parsedGood, '950001')]) {
+    assert.equal(res.ok, true);
+    assert.equal(res.bundle.schemaVersion, 3);
+    assert.equal(res.bundle.puppetFallback, false);
+    assert.equal(res.bundle.stats.puppetMeshCount, 1);
+    assert.equal(res.bundle.stats.puppetFallbackCount, 0);
+    assert.equal(res.bundle.layers.length, 1);
+    assert.equal(res.bundle.layers[0].mesh?.vc, 3);
+    assert.equal(res.bundle.layers[0].mesh?.ic, 3);
+    assert.ok(res.bundle.layers[0].mesh?.vb64 && res.bundle.layers[0].mesh?.ib64);
+  }
+
+  // 坏 .mdl 与缺失 .mdl：绝不输出散件矩形，置 puppetFallback=true
+  for (const rawPkg of [makePuppetPkg(badMdl), makePuppetPkg(null)]) {
+    const parsedBad = parsePkgBuffer(rawPkg);
+    for (const res of [buildSceneBundleFromPkg(parsedBad, '950002'), await buildSceneBundleFromPkgAsync(parsedBad, '950002')]) {
+      assert.equal(res.ok, true);
+      assert.equal(res.bundle.puppetFallback, true);
+      assert.ok(res.bundle.fallbackReason);
+      assert.equal(res.bundle.stats.puppetFallbackCount, 1);
+      assert.equal(res.bundle.stats.puppetMeshCount, 0);
+      assert.equal(res.bundle.layers.length, 0, '损坏/缺失 .mdl 严禁将散件图集作为普通矩形推入 layers');
+    }
+  }
+});
+
+// 22. Wave G: foliagesway/waterripple 原版公式 + colorkey 注释 material 绑定 + camOffset 保护 + 粒子缩放柔化 + WebGL2 drawElements & puppetFallback
+test('22. Wave G: 原版公式校准、colorkey 注释映射、camOffset 护栏、粒子缩放柔化与 Indexed Mesh 绘制', async () => {
+  // 22A: foliagesway 二次方标度 & waterripple 优先 ripplestrength 二次方 & camOffset 背景余量钳制
+  const normA = sceneWeGlslMod.normalizeSceneBundle({
+    ortho: { width: 3840, height: 2160 },
+    camera: { eye: [111.65, -87.54, 0], center: [111.65, -87.54, -1], up: [0, 1, 0] },
+    layers: [{
+      id: 'bg', asset: 'bg.png', origin: [1920, 1080], size: [3840, 2160], scale: [1, 1], alpha: 1,
+      effects: [
+        { type: 'foliagesway', passes: [{ params: { strength: 0.4, speed: 1.2 }, combos: {} }] },
+        { type: 'waterripple', passes: [{ params: { ripplestrength: 0.1, scale: 1.0, animationspeed: 0.15 }, combos: {} }] },
+      ],
+    }],
+  }, 'http://127.0.0.1:43210/scene/1');
+  assert.deepEqual(normA.camOffset, [0, 0], '铺满背景余量不足时 camOffset 必须钳制归零防露灰边');
+  assert.deepEqual(normA.camera.eye, [111.65, -87.54, 0], '原始 camera.eye 元数据必须透传保留');
+  assert.ok(Math.abs(normA.layers[0].fx.shake[0] - 0.0008) < 1e-6, `foliagesway 0.4^2*0.005 应为 0.0008，实测=${normA.layers[0].fx.shake[0]}`);
+  assert.ok(Math.abs(normA.layers[0].fx.water[0] - 0.01) < 1e-6, `waterripple 0.1^2 应为 0.01，实测=${normA.layers[0].fx.water[0]}`);
+
+  // 有足够背景覆盖余量时保留合理 camOffset 并钳制超限分量
+  const normB = sceneWeGlslMod.normalizeSceneBundle({
+    ortho: { width: 1920, height: 1080 },
+    camera: { eye: [300, -50, 1] },
+    layers: [{ id: 'bg', asset: 'bg.png', origin: [960, 540], size: [2320, 1280], scale: [1, 1], alpha: 1 }],
+  }, 'http://127.0.0.1:43210/scene/2');
+  assert.deepEqual(normB.camOffset, [200, -50], '背景余量 [200,100] 应钳制 X 到 200 并保留 Y=-50');
+
+  // 22B: colorkey.frag 注释 material 映射与 default 回落
+  const colorkeySrc = `
+    varying vec2 v_TexCoord;
+    uniform sampler2D g_Texture0; // {"hidden":true}
+    uniform float g_KeyAlpha; // {"material":"alpha","default":0}
+    uniform float g_KeyFuzz; // {"material":"fuzziness","default":0}
+    uniform float g_KeyTolerance; // {"material":"tolerance","default":0.1}
+    uniform vec3 g_KeyColor; // {"material":"color","type":"color","default":"1 1 1"}
+    void main() { gl_FragColor = texSample2D(g_Texture0, v_TexCoord); }
+  `;
+  const trCk = sceneWeGlslMod.transpileWeFragToGlsl300(colorkeySrc, { FLATTEN: 1 }, { alpha: 0.32, fuzziness: 0.02, color: '0.5 0.6 0.7' });
+  assert.ok(trCk);
+  assert.equal(trCk.boundParams.g_KeyAlpha, 0.32);
+  assert.equal(trCk.boundParams.g_KeyFuzz, 0.02);
+  assert.equal(trCk.boundParams.g_KeyTolerance, 0.1, '缺失的 tolerance 应回落至注释 default=0.1');
+  assert.deepEqual(trCk.boundParams.g_KeyColor, [0.5, 0.6, 0.7]);
+
+  // 22C: scene-fbo-effects.js waterripple 宽高比与 0.35 高光 + foliagesway/waterripple uniform 实测
+  const glFbo = createMockWebgl2();
+  const fboFrags = [], fboU = {}, fboDraws = [];
+  glFbo.FRAMEBUFFER = 0x8d40; glFbo.COLOR_ATTACHMENT0 = 0x8ce0; glFbo.MAX_TEXTURE_SIZE = 0x0d33;
+  glFbo.getParameter = () => 4096;
+  glFbo.createFramebuffer = () => ({ id: 1 }); glFbo.deleteFramebuffer = () => {};
+  glFbo.bindFramebuffer = () => {}; glFbo.framebufferTexture2D = () => {}; glFbo.disable = () => {};
+  glFbo.shaderSource = (s, src) => { s._src = src; if (src.includes('uFxKind==5')) fboFrags.push(src); };
+  glFbo.uniform1i = (l, v) => { if (l?.name) fboU[l.name] = v; };
+  glFbo.uniform4f = (l, a, b, c, d) => { if (l?.name) fboU[l.name] = [a, b, c, d]; };
+  glFbo.drawArrays = () => { fboDraws.push({ kind: fboU.uFxKind, p0: fboU.uP0?.slice() }); };
+  const fboPipe = sceneFboMod.createFboEffectsPipeline(glFbo, 2, () => glFbo.drawArrays(), { id: 1 }, { id: 2 }, sceneWeGlslMod);
+  assert.ok(fboFrags[0]?.includes('vec2(uRes.y/max(uRes.x,1.0),1.0)'), 'waterripple 必须含宽高比校正');
+  assert.ok(fboFrags[0]?.includes('no.x+no.y)*uP0.x*0.35*mask'), 'waterripple 高光系数必须降至 0.35');
+  fboPipe.runEffects({ id: 9 }, [
+    { type: 'foliagesway', passes: [{ params: { strength: 0.4 }, combos: {} }] },
+    { type: 'waterripple', passes: [{ params: { ripplestrength: 0.1, scale: 1.0 }, combos: {} }] },
+  ], 1280, 720, 1.0, [0, 0], 'full');
+  assert.ok(Math.abs(fboDraws[0].p0[0] - 0.0008) < 1e-6);
+  assert.ok(Math.abs(fboDraws[1].p0[0] - 0.01) < 1e-6);
+  fboPipe.destroy();
+
+  // 22D: 粒子 orthoScale 缩放与无贴图 soft 柔和化
+  const gradCalls = [], stopAlphas = [];
+  const noop = () => {};
+  const ctxSoft = {
+    globalCompositeOperation: 'source-over', globalAlpha: 1, fillStyle: '',
+    setTransform: noop, clearRect: noop, beginPath: noop, arc: noop, fill: noop,
+    createRadialGradient(_x0, _y0, _r0, _x1, _y1, r1) {
+      gradCalls.push(r1);
+      return { addColorStop(t, s) { if (t === 0) { const m = /,([0-9.]+)\)$/.exec(s); if (m) stopAlphas.push(Number(m[1])); } } };
+    },
+  };
+  const pSoft = sceneParticlesMod.createSceneParticleLayer({ canvas: createMockCanvas('2d', ctxSoft), width: 1280, height: 720 });
+  pSoft.configure({
+    ortho: { width: 3840, height: 2160 },
+    particles: [{
+      name: 'CyanHalo', source: 'particles/halo.json', maxCount: 10, origin: [1920, 1080, 0],
+      renderer: { type: 'sprite', textureAsset: null },
+      initializers: [{ name: 'sizerandom', min: 60, max: 60 }, { name: 'alpharandom', min: 1, max: 1 }, { name: 'lifetimerandom', min: 10, max: 10 }],
+      operators: [{ name: 'alphafade', fadeInTime: 0, fadeOutTime: 1 }],
+    }],
+  });
+  assert.ok(Math.abs(pSoft.getStats().orthoScale - 1 / 3) < 1e-4, '3840x2160 -> 1280x720 的 orthoScale 应为 1/3');
+  pSoft.stepAndRender(1000);
+  assert.ok(gradCalls.length > 0 && gradCalls.every((r) => r <= 12.5), `无贴图 soft 粒子经 orthoScale(1/3)*0.55 缩放后半径应 <= 12.5，实测最大=${Math.max(...gradCalls)}`);
+  assert.ok(stopAlphas.length > 0 && stopAlphas.every((a) => a <= 0.46), `无贴图 soft 粒子透明度应柔和至 <= 0.45，实测最大=${Math.max(...stopAlphas)}`);
+  pSoft.destroy();
+
+  // 22E: scene-stage-webgl.js WebGL2 drawElements 网格绘制 + 释放 _vbo/_ibo + puppetFallback 预览兜底
+  const glMesh = createMockWebgl2();
+  const elemCalls = [], delBufs = [], uLog = {};
+  glMesh.ELEMENT_ARRAY_BUFFER = 0x8893; glMesh.TRIANGLES = 4; glMesh.UNSIGNED_SHORT = 0x1403;
+  glMesh.uniform1f = (l, v) => { if (l?.name) uLog[l.name] = v; };
+  glMesh.deleteBuffer = (b) => { delBufs.push(b); };
+  glMesh.drawElements = (mode, count, type, off) => { elemCalls.push({ mode, count, type, off, meshMode: uLog.uMeshMode }); };
+  class SyncImg3 { set src(v) { this._src = v; this.onload?.(); } get src() { return this._src || ''; } }
+  const fakeDoc3 = { documentElement: { getAttribute: () => '', style: { getPropertyValue: () => '' } }, createElement: () => createMockCanvas('2d', ctxSoft) };
+  const fakeWin3 = { document: fakeDoc3, innerWidth: 1280, innerHeight: 720, devicePixelRatio: 1, Image: SyncImg3, __agPrismSceneParticles: sceneParticlesMod, performance: { now: () => 4000 } };
+  const stageMesh = sceneStageMod.createSceneStage({ window: fakeWin3, document: fakeDoc3, canvas: createMockCanvas('webgl2', glMesh) });
+  const mdlParsed = parseMdlBuffer(buildSyntheticMdl({ vertices: [[-80, -80, 0, 0, 0], [80, -80, 0, 1, 0], [0, 80, 0, 0.5, 1]], indices: [0, 1, 2] }));
+  await stageMesh.loadBundle({
+    sceneId: '950010', sceneAssetBaseUrl: 'http://127.0.0.1:43210/scene/950010',
+    sceneBundle: {
+      ortho: { width: 1920, height: 1080 },
+      layers: [{ id: 'puppet1', asset: 'atlas.png', origin: [960, 540], size: [256, 256], scale: [1, 1], alpha: 1, mesh: { vc: mdlParsed.vertexCount, ic: mdlParsed.indexCount, vb64: mdlParsed.vb64, ib64: mdlParsed.ib64 } }],
+      particles: [],
+    },
+  });
+  stageMesh.renderFrame(4100, true);
+  assert.ok(elemCalls.length >= 1 && elemCalls[0].count === 3 && elemCalls[0].meshMode === 1, '带 mesh 的图层必须调用 drawElements 且 uMeshMode=1');
+
+  // puppetFallback=true 时仅加载预览图并保留原版粒子层，绝不渲染残缺骨架
+  const previewUrl = 'http://127.0.0.1:43210/scene/950011/preview';
+  const loadedUrls = [];
+  class TrackImg { set src(v) { this._src = v; loadedUrls.push(v); this.onload?.(); } get src() { return this._src || ''; } }
+  fakeWin3.Image = TrackImg;
+  const delBeforeFb = delBufs.length;
+  await stageMesh.loadBundle({
+    sceneId: '950011', sceneAssetBaseUrl: 'http://127.0.0.1:43210/scene/950011', previewUrl,
+    sceneBundle: {
+      ortho: { width: 1920, height: 1080 }, puppetFallback: true, fallbackReason: 'MDL_UNSUPPORTED_VERSION',
+      layers: [{ id: 'broken-atlas', asset: 'broken.png', origin: [960, 540], size: [512, 512], alpha: 1 }],
+      particles: [{ preset: 'snow', maxCount: 12 }],
+    },
+  });
+  assert.ok(delBufs.length - delBeforeFb >= 2, '切换/释放场景时必须 deleteBuffer 清理 mesh _vbo/_ibo');
+  assert.deepEqual(loadedUrls, [previewUrl], 'puppetFallback 必须仅加载 previewUrl 而绝不加载散件图集');
+  assert.equal(stageMesh.getDebugState().fallbackActive, true);
+  assert.equal(stageMesh.getDebugState().layerCount, 1);
+  assert.ok(stageMesh.getDebugState().particles && stageMesh.getDebugState().particles.emitterCount === 1, 'puppetFallback 必须保留原版粒子层');
+  stageMesh.destroy();
 });

@@ -253,6 +253,8 @@
     try { ctx = canvas?.getContext?.('2d') || null; } catch { ctx = null; }
     let width = Math.max(1, Number(opts.width) || Number(canvas?.clientWidth) || Number(win?.innerWidth) || 1280);
     let height = Math.max(1, Number(opts.height) || Number(canvas?.clientHeight) || Number(win?.innerHeight) || 720);
+    let orthoW = Math.max(1, Number(opts.ortho?.width) || 1920);
+    let orthoH = Math.max(1, Number(opts.ortho?.height) || 1080);
     let dpr = cl(opts.dpr ?? win?.devicePixelRatio, 1, maxDpr, 1);
     let destroyed = false, paused = false, reducedMotion = false, eco = false;
     let pointerX = 0, pointerY = 0, yieldShiftX = 0, lastTimeMs = 0, configSig = '';
@@ -335,6 +337,10 @@
         pointerY = cl(cfg.pointer.ny ?? cfg.pointer.y, -1, 1, pointerY);
       }
       if (cfg.yieldShiftX !== undefined) yieldShiftX = cl(cfg.yieldShiftX, -0.5, 0.5, 0);
+      if (cfg.ortho && typeof cfg.ortho === 'object') {
+        orthoW = Math.max(1, Number(cfg.ortho.width) || orthoW);
+        orthoH = Math.max(1, Number(cfg.ortho.height) || orthoH);
+      }
       if (cfg.viewport && typeof cfg.viewport === 'object') resize(cfg.viewport.width, cfg.viewport.height, cfg.viewport.dpr);
       if (cfg.particles !== undefined) {
         let sig = ''; try { sig = JSON.stringify(cfg.particles); } catch { sig = String(Date.now()); }
@@ -410,15 +416,18 @@
         if (typeof ctx.ellipse === 'function') ctx.ellipse(0, 0, sz, sz * 0.52 * wb, 0, 0, TWO_PI); else ctx.arc?.(0, 0, sz * 0.7, 0, TWO_PI);
         ctx.fill?.(); ctx.restore?.(); return;
       }
+      const softNoTex = !tex && em.shape === 'soft';
+      const da = softNoTex ? a * 0.45 : a;
       if (typeof ctx.createRadialGradient === 'function') {
-        const rad = Math.max(0.5, sz * (em.shape === 'spark' ? 1.4 : 1.65));
+        const rad = Math.max(0.5, sz * (em.shape === 'spark' ? 1.4 : (softNoTex ? 0.55 : 1.65)));
         const gr = ctx.createRadialGradient(x, y, 0, x, y, rad);
-        gr.addColorStop(0, `rgba(${r},${g},${b},${a.toFixed(3)})`);
-        gr.addColorStop(0.45, `rgba(${r},${g},${b},${(a * 0.48).toFixed(3)})`);
+        gr.addColorStop(0, `rgba(${r},${g},${b},${da.toFixed(3)})`);
+        gr.addColorStop(0.45, `rgba(${r},${g},${b},${(da * 0.48).toFixed(3)})`);
         gr.addColorStop(1, `rgba(${r},${g},${b},0)`);
         ctx.fillStyle = gr; ctx.beginPath?.(); ctx.arc?.(x, y, rad, 0, TWO_PI); ctx.fill?.();
       } else {
-        ctx.fillStyle = `rgba(${r},${g},${b},${a.toFixed(3)})`; ctx.beginPath?.(); ctx.arc?.(x, y, sz, 0, TWO_PI); ctx.fill?.();
+        const rad = Math.max(0.5, softNoTex ? sz * 0.55 : sz);
+        ctx.fillStyle = `rgba(${r},${g},${b},${da.toFixed(3)})`; ctx.beginPath?.(); ctx.arc?.(x, y, rad, 0, TWO_PI); ctx.fill?.();
       }
     }
 
@@ -427,6 +436,7 @@
       const tMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
       const dt = lastTimeMs > 0 ? cl((tMs - lastTimeMs) / 1000, 0.001, 0.08, 0.033) : 0.033;
       lastTimeMs = tMs;
+      const orthoScale = cl(Math.min(width / Math.max(1, orthoW), height / Math.max(1, orthoH)), 0.1, 4, 1);
       for (let i = 0; i < emitters.length; i++) {
         emitAccum[i] = (emitAccum[i] || 0) + emitters[i].rate * dt;
         const want = Math.floor(emitAccum[i]);
@@ -454,19 +464,19 @@
           p.vx += (-dy / d) * sw * dt; p.vy += (dx / d) * sw * dt;
         }
         if (em.attract) {
-          const cx = (em.spawnBox ? em.spawnBox.cx * width : width * 0.5) + em.attract.ox;
-          const cy = (em.spawnBox ? em.spawnBox.cy * height : height * 0.5) + em.attract.oy;
-          const dx = cx - p.x, dy = cy - p.y, d = Math.max(20, Math.hypot(dx, dy));
-          if (d < em.attract.threshold) {
-            const pull = em.attract.scale * (1 - d / em.attract.threshold) * dt;
+          const cx = (em.spawnBox ? em.spawnBox.cx * width : width * 0.5) + em.attract.ox * orthoScale;
+          const cy = (em.spawnBox ? em.spawnBox.cy * height : height * 0.5) + em.attract.oy * orthoScale;
+          const dx = cx - p.x, dy = cy - p.y, d = Math.max(20, Math.hypot(dx, dy)), thr = em.attract.threshold * orthoScale;
+          if (d < thr) {
+            const pull = em.attract.scale * (1 - d / thr) * dt;
             p.vx += (dx / d) * pull; p.vy += (dy / d) * pull;
           }
         }
         if (em.drag > 0) { const dm = Math.max(0.2, 1 - em.drag * dt); p.vx *= dm; p.vy *= dm; }
-        p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.spin * dt;
+        p.x += p.vx * dt * orthoScale; p.y += p.vy * dt * orthoScale; p.rot += p.spin * dt;
         if (em.oscPos) {
           const ph = p.age * em.oscPos.freq * TWO_PI + p.phase;
-          p.x += Math.cos(ph) * em.oscPos.amp * dt; p.y += Math.sin(ph) * em.oscPos.amp * 0.5 * dt;
+          p.x += Math.cos(ph) * em.oscPos.amp * dt * orthoScale; p.y += Math.sin(ph) * em.oscPos.amp * 0.5 * dt * orthoScale;
         }
         if (p.trail) {
           p.trail.push([p.x, p.y]);
@@ -476,7 +486,7 @@
         const tN = cl(p.age / p.life, 0, 1, 0);
         const env = em.fadeIn > 0 && tN < em.fadeIn ? tN / em.fadeIn : (em.fadeOut > 0 && tN > 1 - em.fadeOut ? Math.max(0, (1 - tN) / em.fadeOut) : 1);
         const oscA = em.oscAlpha ? lerp(em.oscAlpha.min, em.oscAlpha.max, 0.5 + 0.5 * Math.sin(p.age * em.oscAlpha.freq * TWO_PI + p.phase)) : 1;
-        const a = cl(p.alpha * env * oscA, 0, 1, 0), sz = Math.max(0.6, p.size * lerp(1, em.sizeEndScale, tN));
+        const a = cl(p.alpha * env * oscA, 0, 1, 0), sz = Math.max(0.6, p.size * lerp(1, em.sizeEndScale, tN) * orthoScale);
         if (ctx && a > 0.01) drawOne(p, em, tN, a, sz, -pointerX * 18 * em.parallax + shiftX * (0.35 + em.parallax * 0.5), -pointerY * 14 * em.parallax);
         particles[wIdx++] = p;
       }
@@ -495,7 +505,11 @@
     applySize();
     return {
       configure, stepAndRender, resize, clear, destroy, getCanvas: () => canvas,
-      getStats: () => ({ activeCount: particles.length, maxParticles: maxCap, emitterCount: emitters.length, paused: paused || eco || reducedMotion, destroyed }),
+      getStats: () => ({
+        activeCount: particles.length, maxParticles: maxCap, emitterCount: emitters.length,
+        orthoScale: cl(Math.min(width / Math.max(1, orthoW), height / Math.max(1, orthoH)), 0.1, 4, 1),
+        paused: paused || eco || reducedMotion, destroyed,
+      }),
     };
   }
 

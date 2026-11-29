@@ -67,9 +67,31 @@ vec3 applyColorBlend(vec3 d,vec3 s,int m){
   const SAFE_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
   const fmtDef = (v) => (typeof v === 'boolean' ? (v ? '1' : '0') : (typeof v === 'number' && Number.isFinite(v) ? (Number.isInteger(v) ? String(v) : v.toFixed(5)) : null));
 
+  const parseParamVal = (v) => {
+    if (typeof v === 'number' && Number.isFinite(v)) return v;
+    if (typeof v === 'boolean') return v ? 1 : 0;
+    if (typeof v === 'string') {
+      const ns = v.trim().split(/[\s,]+/).map(Number);
+      if (ns.length >= 1 && ns.length <= 4 && ns.every(Number.isFinite)) return ns.length === 1 ? ns[0] : ns;
+    } else if (Array.isArray(v) && v.length >= 1 && v.length <= 4 && v.every((x) => typeof x === 'number' && Number.isFinite(x))) {
+      return v.length === 1 ? v[0] : v.slice();
+    }
+    return null;
+  };
+
   function transpileWeFragToGlsl300(rawFragSrc, combos = null, params = null) {
     if (typeof rawFragSrc !== 'string' || rawFragSrc.trim().length < 12) return null;
-    let src = rawFragSrc.replace(/\r\n?/g, '\n')
+    const normRaw = rawFragSrc.replace(/\r\n?/g, '\n');
+    const matMeta = [];
+    for (const m of normRaw.matchAll(/\buniform\s+[A-Za-z0-9_]+\s+([A-Za-z_][A-Za-z0-9_]*)\s*;\s*\/\/([^\n]*)/g)) {
+      const cmt = m[2], j0 = cmt.indexOf('{'), j1 = cmt.lastIndexOf('}');
+      if (j0 < 0 || j1 <= j0) continue;
+      try {
+        const meta = JSON.parse(cmt.slice(j0, j1 + 1));
+        if (meta && typeof meta === 'object') matMeta.push({ u: m[1], k: typeof meta.material === 'string' ? meta.material : '', d: meta.default });
+      } catch {}
+    }
+    let src = normRaw
       .replace(/^\s*#\s*(?:version|include|pragma)\b[^\n]*/gm, '')
       .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
       .replace(/\bfloat2\b/g, 'vec2').replace(/\bfloat3\b/g, 'vec3').replace(/\bfloat4\b/g, 'vec4')
@@ -109,18 +131,22 @@ vec3 applyColorBlend(vec3 d,vec3 s,int m){
       ensureUni(`g_Texture${i}`, `uniform sampler2D g_Texture${i};`);
       ensureUni(`g_Texture${i}Resolution`, `uniform vec4 g_Texture${i}Resolution;`);
     }
-    const boundParams = {};
+    const boundParams = {}, pLower = {};
     if (params && typeof params === 'object') {
       for (const [k, v] of Object.entries(params)) {
-        if (!SAFE_IDENT_RE.test(k)) continue;
-        if (typeof v === 'number' && Number.isFinite(v)) boundParams[k] = v;
-        else if (typeof v === 'string') {
-          const ns = v.trim().split(/\s+/).map(Number);
-          if (ns.length >= 1 && ns.length <= 4 && ns.every(Number.isFinite)) boundParams[k] = ns.length === 1 ? ns[0] : ns;
-        } else if (Array.isArray(v) && v.length >= 1 && v.length <= 4 && v.every((x) => typeof x === 'number' && Number.isFinite(x))) {
-          boundParams[k] = v.length === 1 ? v[0] : v;
-        }
+        const pv = parseParamVal(v);
+        if (pv === null) continue;
+        pLower[k.toLowerCase()] = pv;
+        if (SAFE_IDENT_RE.test(k)) boundParams[k] = pv;
       }
+    }
+    for (let i = 0; i < matMeta.length; i++) {
+      const mm = matMeta[i];
+      if (!SAFE_IDENT_RE.test(mm.u)) continue;
+      if (Object.prototype.hasOwnProperty.call(boundParams, mm.u)) continue;
+      const fromKey = mm.k ? (params && Object.prototype.hasOwnProperty.call(params, mm.k) ? parseParamVal(params[mm.k]) : pLower[mm.k.toLowerCase()]) : null;
+      const val = fromKey !== null && fromKey !== undefined ? fromKey : (mm.d !== undefined ? parseParamVal(mm.d) : null);
+      if (val !== null) boundParams[mm.u] = val;
     }
     const header = [
       '#version 300 es', 'precision highp float;', ...defines,
@@ -234,11 +260,19 @@ vec3 applyColorBlend(vec3 d,vec3 s,int m){
         _maskTex: null, _auxTex1: null, _auxTex2: null, _tintColor: p0.color || p0.tint ? parseV3(p0.color || p0.tint, [1, 1, 1]) : [1, 1, 1],
       });
       if (/shake|sway|swing|foliage|wind/.test(type)) {
-        o.shake[0] = Math.max(o.shake[0], cl(p0.strength ?? p0.amplitude ?? p0.amount, 0.0005, 0.06, 0.008));
+        const isFol = /foliage|auto_sway/.test(type);
+        const rawS = Number(p0.strength ?? p0.amplitude ?? p0.amount);
+        const amp = isFol
+          ? (Number.isFinite(rawS) ? cl(rawS * rawS * 0.005, 0.0001, 0.025, 0.0008) : 0.0008)
+          : cl(p0.strength ?? p0.amplitude ?? p0.amount, 0.0005, 0.02, 0.004);
+        o.shake[0] = Math.max(o.shake[0], amp);
         o.shake[1] = cl(p0.speed ?? p0.rate, 0.1, 12, 1.6); o.shake[2] = cl(p0.frequency ?? p0.freq ?? p0.scale, 1, 40, 7.5); o.shake[3] = cl(p0.phase ?? i * 1.1, 0, 6.283, i * 1.1);
       } else if (/waterwaves|waterripple|ripple|water/.test(type)) {
-        o.water[0] = Math.max(o.water[0], cl(p0.strength ?? p0.scale ?? p0.amplitude, 0.001, 0.05, 0.01));
-        o.water[1] = cl(p0.speed, 0.1, 10, 1.1); o.water[2] = cl(p0.tiling ?? p0.freq ?? p0.waveScale, 0.3, 12, 2.2);
+        const isRip = /ripple/.test(type);
+        const rawW = Number(isRip ? (p0.ripplestrength ?? p0.strength ?? p0.scale ?? p0.amplitude) : (p0.strength ?? p0.scale ?? p0.amplitude));
+        const wAmp = isRip ? (Number.isFinite(rawW) ? cl(rawW * rawW, 0.0005, 0.025, 0.008) : 0.008) : cl(rawW, 0.001, 0.05, 0.01);
+        o.water[0] = Math.max(o.water[0], wAmp);
+        o.water[1] = cl(p0.speed ?? p0.animationspeed, 0.1, 10, 1.1); o.water[2] = cl(p0.tiling ?? p0.freq ?? p0.waveScale, 0.3, 12, 2.2);
       } else if (/scroll/.test(type)) {
         const sp = parseV2(p0.speed ?? [p0.speedX ?? p0.speedx ?? p0.x, p0.speedY ?? p0.speedy ?? p0.y], 0.03, 0);
         o.scroll = [cl(sp[0], -2, 2, 0.03), cl(sp[1], -2, 2, 0), 1, mk ? 1 : 0];
@@ -255,6 +289,34 @@ vec3 applyColorBlend(vec3 d,vec3 s,int m){
     return o;
   }
 
+  function b64ToU8(s) {
+    if (typeof s !== 'string' || !s) return null;
+    try {
+      if (typeof atob === 'function') { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
+      if (typeof Buffer === 'function') return new Uint8Array(Buffer.from(s, 'base64'));
+    } catch {}
+    return null;
+  }
+
+  function decodeMesh(raw) {
+    if (!isObj(raw)) return null;
+    let verts = null, indices = null;
+    if (typeof raw.vb64 === 'string' && typeof raw.ib64 === 'string') {
+      const vb = b64ToU8(raw.vb64), ib = b64ToU8(raw.ib64);
+      if (!vb || !ib || vb.byteLength < 16 || vb.byteLength % 16 !== 0 || ib.byteLength < 6 || ib.byteLength % 6 !== 0) return null;
+      verts = new Float32Array(vb.buffer, vb.byteOffset, vb.byteLength >> 2);
+      indices = new Uint16Array(ib.buffer, ib.byteOffset, ib.byteLength >> 1);
+    } else if (Array.isArray(raw.v || raw.vertices) && Array.isArray(raw.i || raw.indices)) {
+      const rv = raw.v || raw.vertices, ri = raw.i || raw.indices;
+      if (rv.length < 12 || rv.length % 4 !== 0 || ri.length < 3 || ri.length % 3 !== 0) return null;
+      verts = new Float32Array(rv); indices = new Uint16Array(ri);
+    } else return null;
+    const vc = verts.length >> 2, ic = indices.length;
+    if (vc < 3 || ic < 3) return null;
+    for (let i = 0; i < ic; i++) if (indices[i] >= vc) return null;
+    return { vc, ic, verts, indices };
+  }
+
   function normalizeSceneBundle(rawBundle, assetBaseUrl) {
     const b = isObj(rawBundle) ? rawBundle : {}, or = isObj(b.ortho) ? b.ortho : {};
     const ow = cl(or.width ?? b.width, 64, 16384, 1920), oh = cl(or.height ?? b.height, 64, 16384, 1080);
@@ -268,7 +330,8 @@ vec3 applyColorBlend(vec3 d,vec3 s,int m){
       const l = rawLayers[i]; if (!isObj(l) || l.visible === false || l.kind === 'sound' || l.type === 'sound' || l.audio) continue;
       const layerKind = String(l.layerKind || (l.text ? 'text' : 'image')).toLowerCase();
       const srcPath = String(l.video || l.asset || l.image || l.texture || l.src || l.file || '').trim();
-      if (/\.mdl$/i.test(srcPath)) { unsup.push(`mdl:${l.name || i}`); continue; }
+      const mesh = decodeMesh(l.mesh);
+      if (!mesh && /\.mdl$/i.test(srcPath)) { unsup.push(`mdl:${l.name || i}`); continue; }
       const builtinTex = l.builtinTex || (srcPath.startsWith('__builtin:') ? srcPath.slice(10) : '');
       const url = builtinTex || layerKind === 'text' || layerKind === 'compose' || layerKind === 'fullscreen' ? '' : joinAssetUrl(assetBaseUrl, srcPath);
       if (!url && !builtinTex && layerKind !== 'text' && layerKind !== 'compose' && layerKind !== 'fullscreen') continue;
@@ -289,7 +352,7 @@ vec3 applyColorBlend(vec3 d,vec3 s,int m){
         parallaxDepth: parseV2(l.parallaxDepth ?? l.parallax, 0.15, 0.15),
         texFlags: isObj(l.texFlags) ? l.texFlags : null, spritesheet: isObj(l.spritesheet) ? l.spritesheet : null,
         texWidth: Number(l.texWidth || l.width) || 0, texHeight: Number(l.texHeight || l.height) || 0,
-        animations: isObj(l.animations) ? l.animations : null, fx,
+        animations: isObj(l.animations) ? l.animations : null, mesh, _vbo: null, _ibo: null, fx,
         maskUrl: fx.maskPath && !fx.maskPath.startsWith('__builtin:') ? joinAssetUrl(assetBaseUrl, fx.maskPath) : '',
         normalUrl: fx.normalPath && !fx.normalPath.startsWith('__builtin:') ? joinAssetUrl(assetBaseUrl, fx.normalPath) : '',
         tex: null, maskTex: null, normalTex: null, videoEl: null, imgEl: null, textCanvas: null,
@@ -297,7 +360,31 @@ vec3 applyColorBlend(vec3 d,vec3 s,int m){
       });
     }
     layers.sort((a, c) => (a.zIndex - c.zIndex) || (a.orderIndex - c.orderIndex));
-    return { ortho: { width: ow, height: oh }, camOffset, clearColor, layers, particles: Array.isArray(b.particles) ? b.particles : [], unsupportedEffects: unsup };
+    // 相机偏移背景安全边界保护：若铺满视口的背景层余量不足，钳制 camOffset 防止露出灰边
+    let minCx = -Infinity, maxCx = Infinity, minCy = -Infinity, maxCy = Infinity, hasBg = false;
+    for (let i = 0; i < layers.length; i++) {
+      const ly = layers[i];
+      if (ly.mesh || (ly.layerKind !== 'image' && ly.layerKind !== 'video') || ly.alpha < 0.85 || Math.abs(ly.angle) > 0.25) continue;
+      const w = Math.abs(ly.size[0] * ly.scale[0]), h = Math.abs(ly.size[1] * ly.scale[1]);
+      if (w < ow * 0.95 || h < oh * 0.95) continue;
+      hasBg = true;
+      const lf = ly.origin[0] + (ly.alignOff[0] - 0.5) * w, rt = ly.origin[0] + (ly.alignOff[0] + 0.5) * w;
+      const bt = ly.origin[1] + (ly.alignOff[1] - 0.5) * h, tp = ly.origin[1] + (ly.alignOff[1] + 0.5) * h;
+      if (lf > minCx) minCx = lf;
+      if (rt - ow < maxCx) maxCx = rt - ow;
+      if (bt > minCy) minCy = bt;
+      if (tp - oh < maxCy) maxCy = tp - oh;
+    }
+    if (hasBg) {
+      camOffset[0] = minCx <= maxCx ? cl(camOffset[0], minCx, maxCx, 0) : 0;
+      camOffset[1] = minCy <= maxCy ? cl(camOffset[1], minCy, maxCy, 0) : 0;
+    }
+    return {
+      ortho: { width: ow, height: oh }, camOffset, clearColor,
+      camera: isObj(b.camera) ? b.camera : { eye: [camEye[0], camEye[1], 1], center: [camCtr[0], camCtr[1], 0], up: [0, 1, 0] },
+      puppetFallback: Boolean(b.puppetFallback), fallbackReason: b.fallbackReason ? String(b.fallbackReason) : '',
+      layers, particles: Array.isArray(b.particles) ? b.particles : [], unsupportedEffects: unsup,
+    };
   }
 
   function rasterizeTextCanvas(doc, layer) {
@@ -319,18 +406,18 @@ vec3 applyColorBlend(vec3 d,vec3 s,int m){
     } catch { return null; }
   }
 
-  // 正统 Y-up 正交投影顶点/片元着色器（origin.y=0 在底部，ortho.height 在顶部；支持 9 宫格锚点、负 scale 镜像、3D angles 与相机偏移）
+  // 正统 Y-up 正交投影顶点/片元着色器（origin.y=0 在底部，ortho.height 在顶部；支持 9 宫格锚点、负 scale 镜像、3D angles、相机偏移与 .mdl Bind Pose 网格）
   const STAGE_VERT_300 = `#version 300 es
 precision highp float;
 in vec2 aPos;in vec2 aUv;
 uniform vec2 uViewport,uOrtho,uCamOffset,uOrigin,uSize,uScale,uAlignOff,uParallaxDepth,uPointer;
 uniform vec3 uAngles;
-uniform float uFitContain,uYieldShiftX;
+uniform float uFitContain,uYieldShiftX,uMeshMode;
 out vec2 vUv;
 void main(){
   float sx=uViewport.x/max(1.0,uOrtho.x),sy=uViewport.y/max(1.0,uOrtho.y);
   float fit=uFitContain>0.5?min(sx,sy):max(sx,sy);
-  vec2 loc=(aPos*0.5+uAlignOff)*(uSize*uScale);
+  vec2 loc=uMeshMode>0.5?(aPos*uScale):((aPos*0.5+uAlignOff)*(uSize*uScale));
   float cx=cos(uAngles.x),cy=cos(uAngles.y);
   loc=vec2(loc.x*mix(1.0,cy,0.85),loc.y*mix(1.0,cx,0.85));
   float cz=cos(uAngles.z),sz=sin(uAngles.z);

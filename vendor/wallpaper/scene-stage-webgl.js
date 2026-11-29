@@ -71,16 +71,37 @@
     const rafFn = () => win?.requestAnimationFrame || (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null);
     const cancelRafFn = () => win?.cancelAnimationFrame || (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null);
     const nowMs = () => (typeof win?.performance?.now === 'function' ? win.performance.now() : Date.now());
+    const delTex = (t) => { if (t) try { gl.deleteTexture(t); } catch {} };
+    const delBuf = (b) => { if (b) try { gl.deleteBuffer(b); } catch {} };
+    const bindAttribs = (prog, buf) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      const aP = gl.getAttribLocation(prog, 'aPos'), aU = gl.getAttribLocation(prog, 'aUv');
+      if (aP >= 0) { gl.enableVertexAttribArray(aP); gl.vertexAttribPointer(aP, 2, gl.FLOAT, false, 16, 0); }
+      if (aU >= 0) { gl.enableVertexAttribArray(aU); gl.vertexAttribPointer(aU, 2, gl.FLOAT, false, 16, 8); }
+    };
 
     function drawQuad() {
       if (vao && typeof gl.bindVertexArray === 'function') gl.bindVertexArray(vao);
-      else if (vbo) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-        const aPos = gl.getAttribLocation(program, 'aPos'), aUv = gl.getAttribLocation(program, 'aUv');
-        if (aPos >= 0) { gl.enableVertexAttribArray(aPos); gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 16, 0); }
-        if (aUv >= 0) { gl.enableVertexAttribArray(aUv); gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 16, 8); }
-      }
+      else if (vbo) bindAttribs(program, vbo);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+
+    function ensureMesh(l) {
+      if (!l.mesh || !gl || contextLost || typeof gl.drawElements !== 'function') return false;
+      if (l._vbo && l._ibo) return true;
+      const vb = gl.createBuffer(), ib = gl.createBuffer();
+      if (!vb || !ib) { delBuf(vb); delBuf(ib); return false; }
+      if (vao && typeof gl.bindVertexArray === 'function') gl.bindVertexArray(null);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, l.mesh.verts, gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, l.mesh.indices, gl.STATIC_DRAW);
+      l._vbo = vb; l._ibo = ib; return true;
+    }
+
+    function drawMesh(l, prog) {
+      if (vao && typeof gl.bindVertexArray === 'function') gl.bindVertexArray(null);
+      bindAttribs(prog, l._vbo);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, l._ibo);
+      gl.drawElements(gl.TRIANGLES, l.mesh.ic, gl.UNSIGNED_SHORT, 0);
     }
 
     function uploadTex(tex, src, repeat, texFlags = null) {
@@ -116,7 +137,7 @@
       if (aUv >= 0) { gl.enableVertexAttribArray(aUv); gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 16, 8); }
       if (vao && typeof gl.bindVertexArray === 'function') gl.bindVertexArray(null);
       uniforms = {};
-      for (const n of ['uViewport', 'uOrtho', 'uCamOffset', 'uFitContain', 'uOrigin', 'uSize', 'uScale', 'uAlignOff', 'uAngles', 'uParallaxDepth', 'uPointer', 'uYieldShiftX', 'uMainTex', 'uMaskTex', 'uNormalTex', 'uTime', 'uAlpha', 'uBlendMode', 'uShake', 'uWater', 'uScroll', 'uPulse', 'uUvRect', 'uTintColor', 'uLayerColor']) {
+      for (const n of ['uViewport', 'uOrtho', 'uCamOffset', 'uFitContain', 'uOrigin', 'uSize', 'uScale', 'uAlignOff', 'uAngles', 'uParallaxDepth', 'uPointer', 'uYieldShiftX', 'uMeshMode', 'uMainTex', 'uMaskTex', 'uNormalTex', 'uTime', 'uAlpha', 'uBlendMode', 'uShake', 'uWater', 'uScroll', 'uPulse', 'uUvRect', 'uTintColor', 'uLayerColor']) {
         uniforms[n] = gl.getUniformLocation(program, n);
       }
       defaultWhiteTex = weGlsl.makeSolidTex(gl, 255, 255, 255, 255);
@@ -124,9 +145,9 @@
       const fboMod = getFboMod(win);
       if (fboMod?.createFboEffectsPipeline) fboPipe = fboMod.createFboEffectsPipeline(gl, glVersion, drawQuad, defaultWhiteTex, defaultNormalTex, weGlsl);
       if (bundle?.layers) {
-        const up = (img, rep, flg) => { if (!img) return null; const t = gl.createTexture(); if (t && uploadTex(t, img, rep, flg)) return t; if (t) try { gl.deleteTexture(t); } catch {} return null; };
+        const up = (img, rep, flg) => { if (!img) return null; const t = gl.createTexture(); if (t && uploadTex(t, img, rep, flg)) return t; delTex(t); return null; };
         for (const l of bundle.layers) {
-          l.tex = l.maskTex = l.normalTex = null;
+          l.tex = l.maskTex = l.normalTex = l._vbo = l._ibo = null;
           if (l.builtinTex) { l.tex = fboPipe?.getBuiltinTex(l.builtinTex) || defaultWhiteTex; l.texReady = true; }
           else if (l.layerKind === 'text' && l.textCanvas) { l.tex = up(l.textCanvas, false); if (l.tex) l.texReady = true; }
           else if (l.isVideo && l.videoEl) {
@@ -193,17 +214,16 @@
           if (l.imgEl) { try { l.imgEl.onload = l.imgEl.onerror = null; l.imgEl.src = ''; } catch {} l.imgEl = null; }
           l.textCanvas = null;
           if (gl && !contextLost) {
-            if (l.tex && !l.builtinTex) try { gl.deleteTexture(l.tex); } catch {}
-            if (l.maskTex) try { gl.deleteTexture(l.maskTex); } catch {}
-            if (l.normalTex) try { gl.deleteTexture(l.normalTex); } catch {}
-            for (const fxItem of l.fx.list) {
-              if (fxItem._maskTex && !fxItem.maskBuiltin) try { gl.deleteTexture(fxItem._maskTex); } catch {}
-              if (fxItem._auxTex1 && !fxItem.aux1Builtin) try { gl.deleteTexture(fxItem._auxTex1); } catch {}
-              if (fxItem._auxTex2 && !fxItem.aux2Builtin) try { gl.deleteTexture(fxItem._auxTex2); } catch {}
-              fxItem._maskTex = fxItem._auxTex1 = fxItem._auxTex2 = null;
+            if (!l.builtinTex) delTex(l.tex);
+            delTex(l.maskTex); delTex(l.normalTex); delBuf(l._vbo); delBuf(l._ibo);
+            for (const f of l.fx.list) {
+              if (!f.maskBuiltin) delTex(f._maskTex);
+              if (!f.aux1Builtin) delTex(f._auxTex1);
+              if (!f.aux2Builtin) delTex(f._auxTex2);
+              f._maskTex = f._auxTex1 = f._auxTex2 = null;
             }
           }
-          l.tex = l.maskTex = l.normalTex = null;
+          l.tex = l.maskTex = l.normalTex = l._vbo = l._ibo = null;
         }
       }
       loadedTexMap.clear();
@@ -273,6 +293,15 @@
 
     function hydrateBundle(parsed, tok, isFallback = false) {
       if (destroyed || tok !== loadToken) return;
+      if (!isFallback && parsed?.puppetFallback && fallbackPreviewUrl && isSafeUrl(fallbackPreviewUrl)) {
+        fallbackActive = true;
+        const ow = parsed.ortho?.width || 1920, oh = parsed.ortho?.height || 1080;
+        parsed = normalizeSceneBundle({
+          ortho: { width: ow, height: oh }, clearColor: parsed.clearColor || [0.043, 0.043, 0.055],
+          layers: [{ id: 'puppet-preview-fallback', asset: fallbackPreviewUrl, origin: [ow * 0.5, oh * 0.5], size: [ow, oh], scale: [1, 1], alpha: 1, blending: 'normal', parallaxDepth: [0.06, 0.06] }],
+          particles: parsed.particles || [],
+        }, '');
+      }
       releaseBundle(); bundle = parsed; startTimeMs = nowMs(); initialFrameDrawn = false;
       for (const l of bundle.layers) {
         if (l.builtinTex) { l.tex = fboPipe?.getBuiltinTex(l.builtinTex) || defaultWhiteTex; l.texReady = true; }
@@ -347,8 +376,8 @@
     const evalLayerProps = (l, tSec) => (weGlsl?.evalLayerProps ? weGlsl.evalLayerProps(l, tSec) : { org: l.origin, scl: l.scale, ang: l.angles, alp: l.alpha, col: l.color });
 
     function drawLayerWithProgram(l, tex, uvRect, bw, bh, useInlineFx, org, scl, ang, alp, col, overrideSize = null) {
-      const sz = overrideSize || l.size;
-      const aOff = overrideSize ? [0, 0] : l.alignOff;
+      const sz = overrideSize || l.size, aOff = overrideSize ? [0, 0] : l.alignOff;
+      const isMesh = Boolean(!overrideSize && l.mesh && ensureMesh(l));
       const bProg = fboPipe?.supported && fboPipe.needsDstCopy(l.colorBlendMode) ? fboPipe.getBlendProgram() : null;
       if (bProg) {
         const dstTex = fboPipe.copySceneToDst(bw, bh);
@@ -360,19 +389,16 @@
           gl.uniform1i(bu.uSrcTex, 0); gl.uniform1i(bu.uDstTex, 1);
           gl.uniform1i(bu.uBlendMode, l.colorBlendMode); gl.uniform1f(bu.uAlpha, alp);
           gl.uniform3f(bu.uColor, col[0], col[1], col[2]); gl.uniform4f(bu.uUvRect, uvRect[0], uvRect[1], uvRect[2], uvRect[3]);
-          if (bu.uViewport) gl.uniform2f(bu.uViewport, width, height);
-          if (bu.uOrtho) gl.uniform2f(bu.uOrtho, bundle.ortho.width, bundle.ortho.height);
-          if (bu.uCamOffset) gl.uniform2f(bu.uCamOffset, bundle.camOffset[0], bundle.camOffset[1]);
-          if (bu.uFitContain) gl.uniform1f(bu.uFitContain, fitContain ? 1 : 0);
-          if (bu.uOrigin) gl.uniform2f(bu.uOrigin, org[0], org[1]);
-          if (bu.uSize) gl.uniform2f(bu.uSize, sz[0], sz[1]);
-          if (bu.uScale) gl.uniform2f(bu.uScale, scl[0], scl[1]);
-          if (bu.uAlignOff) gl.uniform2f(bu.uAlignOff, aOff[0], aOff[1]);
+          const u2 = (loc, a, b) => { if (loc) gl.uniform2f(loc, a, b); };
+          const u1 = (loc, a) => { if (loc) gl.uniform1f(loc, a); };
+          u2(bu.uViewport, width, height); u2(bu.uOrtho, bundle.ortho.width, bundle.ortho.height);
+          u2(bu.uCamOffset, bundle.camOffset[0], bundle.camOffset[1]); u1(bu.uFitContain, fitContain ? 1 : 0);
+          u2(bu.uOrigin, org[0], org[1]); u2(bu.uSize, sz[0], sz[1]); u2(bu.uScale, scl[0], scl[1]); u2(bu.uAlignOff, aOff[0], aOff[1]);
           if (bu.uAngles) gl.uniform3f(bu.uAngles, ang[0], ang[1], ang[2]);
-          if (bu.uParallaxDepth) gl.uniform2f(bu.uParallaxDepth, l.parallaxDepth[0], l.parallaxDepth[1]);
-          if (bu.uPointer) gl.uniform2f(bu.uPointer, smoothNx, smoothNy);
-          if (bu.uYieldShiftX) gl.uniform1f(bu.uYieldShiftX, yieldShiftX);
-          drawQuad(); gl.useProgram(program); return;
+          u2(bu.uParallaxDepth, l.parallaxDepth[0], l.parallaxDepth[1]); u2(bu.uPointer, smoothNx, smoothNy);
+          u1(bu.uYieldShiftX, yieldShiftX); u1(bu.uMeshMode, isMesh ? 1 : 0);
+          if (isMesh) drawMesh(l, bProg.prog); else drawQuad();
+          gl.useProgram(program); return;
         }
       }
       applyBlend(l.blendMode); gl.useProgram(program);
@@ -385,6 +411,7 @@
       gl.uniform3f(u.uAngles, ang[0], ang[1], ang[2]); gl.uniform2f(u.uParallaxDepth, l.parallaxDepth[0], l.parallaxDepth[1]);
       gl.uniform1f(u.uAlpha, alp); gl.uniform1i(u.uBlendMode, l.blendMode);
       gl.uniform4f(u.uUvRect, uvRect[0], uvRect[1], uvRect[2], uvRect[3]); gl.uniform3f(u.uLayerColor, col[0], col[1], col[2]);
+      if (u.uMeshMode) gl.uniform1f(u.uMeshMode, isMesh ? 1 : 0);
       if (useInlineFx) {
         gl.uniform4f(u.uShake, fx.shake[0], fx.shake[1], fx.shake[2], fx.shake[3]);
         gl.uniform4f(u.uWater, fx.water[0], fx.water[1], fx.water[2], fx.water[3]);
@@ -395,7 +422,7 @@
         gl.uniform4f(u.uShake, 0, 1, 1, 0); gl.uniform4f(u.uWater, 0, 1, 1, 0); gl.uniform4f(u.uScroll, 0, 0, 0, 0);
         gl.uniform4f(u.uPulse, 0, 1, 1, 0); gl.uniform3f(u.uTintColor, 1, 1, 1);
       }
-      drawQuad();
+      if (isMesh) drawMesh(l, program); else drawQuad();
     }
 
     function renderFrame(tMs, force) {
