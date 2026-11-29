@@ -49,6 +49,8 @@ const WALLPAPER_L2_HUD_FILES = Object.freeze([
 
 const WALLPAPER_SCENE_FILES = Object.freeze([
   'vendor/wallpaper/scene-particles.js',
+  'vendor/wallpaper/scene-we-glsl.js',
+  'vendor/wallpaper/scene-fbo-effects.js',
   'vendor/wallpaper/scene-stage-webgl.js',
 ]);
 
@@ -447,31 +449,36 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   }
 
   function readCompiledWallpaperSceneAssets(opts = null) {
-    const particlesPath = path.join(rootDir, 'vendor', 'wallpaper', 'scene-particles.js');
-    const stagePath = path.join(rootDir, 'vendor', 'wallpaper', 'scene-stage-webgl.js');
-    if (!fs.existsSync(particlesPath) || !fs.existsSync(stagePath)) {
-      return { sig: '', minRuntime: '', codeHash: '' };
+    const fileEntries = [];
+    const sigParts = [];
+    for (const rel of WALLPAPER_SCENE_FILES) {
+      const fullPath = path.join(rootDir, ...rel.split('/'));
+      if (!fs.existsSync(fullPath)) {
+        return { sig: '', minRuntime: '', codeHash: '' };
+      }
+      fileEntries.push({ rel, fullPath });
+      sigParts.push(getFileSig(fullPath));
     }
-    const sig = `${getFileSig(particlesPath)}|${getFileSig(stagePath)}`;
+    const sig = sigParts.join('|');
     const cachePath = resolveBundleCachePathOption(opts);
     const curMem = bundleCache.getChannelMemCache('wallpaperScene');
     if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
       return curMem;
     }
-    const fileEntries = [
-      { rel: 'vendor/wallpaper/scene-particles.js', fullPath: particlesPath },
-      { rel: 'vendor/wallpaper/scene-stage-webgl.js', fullPath: stagePath },
-    ];
     return bundleCache.resolveChannelAssetsWithDiskCache({
       channelName: 'wallpaperScene',
       sig,
       fileEntries,
-      extraTag: 'ch21-webgl2-v1',
+      extraTag: 'ch21-webgl2-v2',
       opts,
       compileFn: () => {
-        const minParticles = minifySingleSource(fs.readFileSync(particlesPath, 'utf8'));
-        const minStage = minifySingleSource(fs.readFileSync(stagePath, 'utf8'));
-        const minRuntime = minParticles && minStage ? `${minParticles};\n${minStage}` : '';
+        const chunks = [];
+        for (const item of fileEntries) {
+          const part = minifySingleSource(fs.readFileSync(item.fullPath, 'utf8'));
+          if (!part) return { minRuntime: '', codeHash: '' };
+          chunks.push(part);
+        }
+        const minRuntime = chunks.join(';\n');
         const codeHash = minRuntime ? computeHash(minRuntime) : '';
         return { minRuntime, codeHash };
       },

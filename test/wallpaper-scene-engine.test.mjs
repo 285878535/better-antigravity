@@ -9,7 +9,7 @@ import vm from 'node:vm';
 import zlib from 'node:zlib';
 import { createRequire } from 'node:module';
 import {
-  parsePkgBuffer, decompressLz4Block, decodeTexBuffer, buildSceneBundleFromPkg,
+  parsePkgBuffer, openPkgIndex, decompressLz4Block, decodeTexBuffer, buildSceneBundleFromPkg,
   prepareSceneBundle, enforceSceneCacheLru, clearSceneCache,
 } from '../src/daemon/wallpaper-scene-pkg.mjs';
 import { scanSteamWorkshopDir } from '../vendor/wallpaper/steam-connector.mjs';
@@ -24,6 +24,8 @@ const cdp = require(path.join(ROOT, 'cdp.js'));
 const { CHANNEL_TEARDOWN_MAP } = require(path.join(ROOT, 'src', 'channels', 'channel-teardowns.cjs'));
 const sceneStageMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'scene-stage-webgl.js'));
 const sceneParticlesMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'scene-particles.js'));
+const sceneWeGlslMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'scene-we-glsl.js'));
+const sceneFboMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'scene-fbo-effects.js'));
 const runtimeCuratorMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'runtime-curator.js'));
 const opticsVisionMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'optics-vision.js'));
 const admireMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'wallpaper-admire.js'));
@@ -497,10 +499,11 @@ function createMockCanvas(ctxKind, ctxObj) {
 
 test('7. scene-stage-webgl.js & scene-particles.js 双层渲染器与 optics-vision 共振', async () => {
   assert.equal(sceneStageMod.WEBGL_CONTEXT_OPTS.preserveDrawingBuffer, false);
-  for (const rel of ['vendor/wallpaper/scene-stage-webgl.js', 'vendor/wallpaper/scene-particles.js']) {
+  for (const rel of ['vendor/wallpaper/scene-stage-webgl.js', 'vendor/wallpaper/scene-particles.js', 'vendor/wallpaper/scene-we-glsl.js', 'vendor/wallpaper/scene-fbo-effects.js']) {
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.equal(/innerHTML/i.test(src), false, `${rel} 严禁使用 innerHTML`);
     assert.equal(/AudioContext|<audio\b/i.test(src), false, `${rel} 严禁引入音频上下文或 <audio>`);
+    assert.equal(/\beval\s*\(|\bnew\s+Function\b/.test(src), false, `${rel} 严禁动态执行 JS`);
   }
 
   const built = buildSceneBundleFromPkg(parsePkgBuffer(buildSyntheticRichScenePkg()), '888001');
@@ -637,8 +640,8 @@ test('8. 条件实机冒烟测试：只读解包本地 3 代真实 Steam Scene �
   } finally { rmSafe(tmpCache); }
 });
 
-// 9. P1-1: 读前 stat.size 拦截超大 PKG、单张 >4096 纹理拦截与全场景累计解码 RGBA 内存封顶
-test('9. P1-1: 读前 stat.size 拦截超大 PKG、>4096 纹理拒绝与全场景累计 RGBA 内存封顶', async () => {
+// 9. P1-1: 读前 stat.size 拦截超大 PKG、单张 >16384 纹理硬拦截（<=16384 自动 mipmap/降采样）与全场景累计解码 RGBA 内存封顶
+test('9. P1-1: 读前 stat.size 拦截超大 PKG、>16384 纹理拒绝与全场景累计 RGBA 内存封顶', async () => {
   const tmp = mkTmpDir('prism-scene-p11-');
   try {
     const itemDir = path.join(tmp, 'item'), cacheDir = path.join(tmp, 'cache');
@@ -646,10 +649,8 @@ test('9. P1-1: 读前 stat.size 拦截超大 PKG、>4096 纹理拒绝与全场�
     fs.writeFileSync(path.join(itemDir, 'scene.pkg'), buildSyntheticRichScenePkg());
     const tooBig = await prepareSceneBundle({ workshopId: '777101', itemDir, cacheDir, maxPkgBytes: 128 });
     assert.equal(tooBig.ok, false); assert.equal(tooBig.code, 'PKG_TOO_LARGE'); assert.equal(fs.existsSync(path.join(cacheDir, '777101')), false);
-    const dimErr = decodeTexBuffer(buildTexV5B3({ format: 7, texWidth: 4100, texHeight: 4100, imageWidth: 4100, imageHeight: 4100, payload: Buffer.alloc(16) }));
+    const dimErr = decodeTexBuffer(buildTexV5B3({ format: 7, texWidth: 20000, texHeight: 20000, imageWidth: 20000, imageHeight: 20000, payload: Buffer.alloc(16) }));
     assert.equal(dimErr.ok, false); assert.equal(dimErr.code, 'TEX_DIM_EXCEEDED');
-    const clampedErr = decodeTexBuffer(buildTexV5B3({ format: 7, texWidth: 4100, texHeight: 4100, imageWidth: 4100, imageHeight: 4100, payload: Buffer.alloc(16) }), { maxTexDim: 16384 });
-    assert.equal(clampedErr.ok, false); assert.equal(clampedErr.code, 'TEX_DIM_EXCEEDED');
     const memErr = await prepareSceneBundle({ workshopId: '777102', itemDir, cacheDir, maxTotalDecodeBytes: 128 });
     assert.equal(memErr.ok, false); assert.equal(memErr.code, 'SCENE_MEMORY_LIMIT_EXCEEDED'); assert.equal(fs.existsSync(path.join(cacheDir, '777102')), false);
   } finally { rmSafe(tmp); }
@@ -792,4 +793,209 @@ test('13. P1-6 & P2-10: Ch21 有效槽判定与清理、自愈清理、configKey
   ctl.onDocDblClick({ target: mkTarget('DIV', '', true) }); assert.equal(rt.admireActive, true); assert.equal(attrVal, '1');
   rt.admireKeyHeld = true; ctl.handleWindowBlur();
   assert.equal(rt.admireActive, false); assert.equal(rt.admireKeyHeld, false); assert.equal(attrVal, null);
+});
+
+// 14. Wave F: 流式 openPkgIndex 按需切片读取 + 多级 Mipmap / 单级超 4096 降采样 + TexFlags / TEXS0003
+test('14. Wave F: 流式 openPkgIndex 按需切片、超 maxTexDim 多级 Mipmap / 单级降采样、TexFlags 与 TEXS0003 精灵帧表', async () => {
+  const tmp = mkTmpDir('prism-scene-wf14-');
+  try {
+    const pkgPath = path.join(tmp, 'scene.pkg');
+    const pkgBuf = buildSyntheticRichScenePkg();
+    fs.writeFileSync(pkgPath, pkgBuf);
+    const idx = await openPkgIndex(pkgPath);
+    assert.equal(idx.ok, true);
+    assert.equal(idx.version, 'PKGV0018');
+    const sceneEnt = idx.entries.find((e) => e.name === 'scene.json');
+    assert.ok(sceneEnt);
+    const sceneRaw = await idx.readEntry(sceneEnt);
+    assert.ok(Buffer.isBuffer(sceneRaw) && JSON.parse(sceneRaw.toString('utf8')).objects.length >= 4);
+    await idx.close();
+
+    // 构造多级 mipmap + TexFlags(NoInterpolation=1|ClampUVs=2|IsGif=4) + TEXS0003 精灵表
+    const mip0Buf = Buffer.alloc(64 * 64 * 4, 100);
+    const mip1Buf = Buffer.alloc(32 * 32 * 4, 210);
+    const texi = Buffer.alloc(28);
+    texi.writeInt32LE(0, 0); texi.writeInt32LE(1 | 2 | 4, 4);
+    texi.writeInt32LE(64, 8); texi.writeInt32LE(64, 12); texi.writeInt32LE(64, 16); texi.writeInt32LE(64, 20);
+    const texbHead = Buffer.alloc(12);
+    texbHead.writeInt32LE(1, 0); texbHead.writeInt32LE(0, 4); texbHead.writeInt32LE(2, 8);
+    const mkMip = (w, h, data) => {
+      const hBuf = Buffer.alloc(20);
+      hBuf.writeInt32LE(w, 0); hBuf.writeInt32LE(h, 4); hBuf.writeInt32LE(0, 8); hBuf.writeInt32LE(0, 12); hBuf.writeInt32LE(data.length, 16);
+      return Buffer.concat([hBuf, data]);
+    };
+    const texsHead = Buffer.alloc(12);
+    texsHead.writeInt32LE(2, 0); texsHead.writeInt32LE(32, 4); texsHead.writeInt32LE(32, 8);
+    const mkFrame = (id, ft, x, y, w, h) => {
+      const f = Buffer.alloc(32);
+      f.writeInt32LE(id, 0); f.writeFloatLE(ft, 4); f.writeFloatLE(x, 8); f.writeFloatLE(y, 12);
+      f.writeFloatLE(w, 16); f.writeFloatLE(0, 20); f.writeFloatLE(0, 24); f.writeFloatLE(h, 28);
+      return f;
+    };
+    const multiMipTex = Buffer.concat([
+      Buffer.from('TEXV0005\0', 'ascii'), Buffer.from('TEXI0001\0', 'ascii'), texi,
+      Buffer.from('TEXB0003\0', 'ascii'), texbHead, mkMip(64, 64, mip0Buf), mkMip(32, 32, mip1Buf),
+      Buffer.from('TEXS0003\0', 'ascii'), texsHead, mkFrame(0, 0.2, 0, 0, 32, 32), mkFrame(0, 0.2, 32, 0, 32, 32),
+    ]);
+    // 设 maxTexDim=48 触发自动选 mip1 (32x32)
+    const decMip = decodeTexBuffer(multiMipTex, { maxTexDim: 48 });
+    assert.equal(decMip.ok, true);
+    assert.equal(decMip.mipIndex, 1); assert.equal(decMip.mipCount, 2);
+    assert.deepEqual([decMip.width, decMip.height, decMip.origWidth, decMip.origHeight], [32, 32, 64, 64]);
+    assert.deepEqual(decMip.texFlags, { raw: 7, noInterpolation: true, clampUVs: true, isGif: true, isVideoMp4: false });
+    assert.equal(decMip.spritesheet?.version, 'TEXS0003');
+    assert.equal(decMip.spritesheet?.frames.length, 2);
+
+    // 单级 DXT1 超限 (16x16, maxTexDim=8) 走块内 2x 降采样不报 TEX_DIM_EXCEEDED
+    const dxt16 = Buffer.alloc((16 / 4) * (16 / 4) * 8);
+    for (let i = 0; i < 16; i++) { dxt16.writeUInt16LE(0xf800, i * 8); dxt16.writeUInt16LE(0xf800, i * 8 + 2); }
+    const decSingle = decodeTexBuffer(buildTexV5B3({ format: 7, texWidth: 16, texHeight: 16, imageWidth: 16, imageHeight: 16, payload: dxt16 }), { maxTexDim: 8 });
+    assert.equal(decSingle.ok, true);
+    assert.deepEqual([decSingle.width, decSingle.height], [8, 8]);
+  } finally { rmSafe(tmp); }
+});
+
+// 15. Wave F: 虚拟模型 / 内置纹理 / 静音黑方片过滤 / 多纹理防污染 / 关键帧 / 静态文本 / 负 scale 与 camera/bloom 透传
+test('15. Wave F: 虚拟模型、内置纹理、静音黑方片过滤、多纹理防污染、关键帧、静态文本与完整元数据透传', () => {
+  const mkTex = (r) => { const b = Buffer.alloc(64); for (let i = 0; i < 16; i++) { b[i * 4] = r; b[i * 4 + 3] = 255; } return buildTexV5B3({ format: 0, payload: b }); };
+  const maskTex = buildTexV5B3({ format: 9, payload: Buffer.alloc(16, 180) });
+  const sceneJson = {
+    camera: { eye: '10 20 1', center: '10 20 0', up: '0 1 0' },
+    general: { orthogonalprojection: { width: 1920, height: 1080 }, bloom: true, bloomstrength: 0.8 },
+    objects: [
+      {
+        id: 1, name: 'MainFlipped', image: 'models/main.json', origin: '960 540 0', size: '1920 1080',
+        scale: '-1 1 1', angles: '0 0 0.5', alignment: 'topleft', colorBlendMode: 11, visible: true,
+        alpha: { value: 0.9, script: 'badScript()', animation: { options: { fps: 30, length: 60, mode: 'loop' }, c0: [{ frame: 0, value: 0.2 }, { frame: 60, value: 1.0 }] } },
+        effects: [{ file: 'effects/opacity/effect.json', name: 'opacity', visible: true, passes: [{ constantshadervalues: { alpha: 0.8 }, textures: [null, 'masks/cutout_mask'] }] }],
+      },
+      { id: 2, name: 'AudioBarsSolid', image: 'models/util/solidlayer.json', visible: true, effects: [{ file: 'effects/workshop/123/simple_audio_bars/effect.json', visible: true }] },
+      { id: 3, name: 'ComposeGroup', image: 'models/util/composelayer.json', size: '1920 1080', visible: true, effects: [{ file: 'effects/blurprecise/effect.json', visible: true, passes: [{ constantshadervalues: { scale: 2.0 } }] }] },
+      { id: 4, name: 'FullscreenPost', image: 'models/util/fullscreenlayer.json', visible: true },
+      { id: 5, name: 'StaticLabel', text: { value: 'Prism Title', script: 'return Date.now()' }, pointsize: 42, color: '1 0.9 0.8', origin: '500 300 0', visible: true },
+    ],
+  };
+  const pkg = buildPkg('PKGV0022', [
+    { name: 'scene.json', data: JSON.stringify(sceneJson) },
+    { name: 'models/main.json', data: JSON.stringify({ material: 'materials/main.json' }) },
+    // 同一 pass 含主贴图 + 副 mask 贴图，绝不能生成两个独立图层
+    { name: 'materials/main.json', data: JSON.stringify({ passes: [{ blending: 'normal', textures: ['main_albedo', 'masks/cutout_mask', 'util/white'] }] }) },
+    { name: 'materials/main_albedo.tex', data: mkTex(120) },
+    { name: 'materials/masks/cutout_mask.tex', data: maskTex },
+  ]);
+  const built = buildSceneBundleFromPkg(parsePkgBuffer(pkg), '889001');
+  assert.equal(built.ok, true);
+  const { bundle } = built;
+  assert.deepEqual(bundle.camera.eye, [10, 20, 1]);
+  assert.equal(bundle.bloom.enabled, true);
+  assert.equal(bundle.stats.skippedAudioVis, 1, '静音音频频谱 solidlayer 必须过滤');
+  assert.equal(bundle.layers.filter((l) => l.name === 'MainFlipped').length, 1, '副贴图不得污染为独立图层');
+  const mainL = bundle.layers.find((l) => l.name === 'MainFlipped');
+  assert.deepEqual(mainL.scale, [-1, 1, 1], '必须保留负 scale 镜像符号');
+  assert.equal(mainL.alignment, 'topleft');
+  assert.equal(mainL.colorBlendMode, 11);
+  assert.ok(mainL.maskAsset && mainL.extraAssets.length === 2);
+  assert.equal(mainL.effects[0].type, 'opacity');
+  assert.ok(mainL.animations?.alpha?.channels?.c0?.length === 2);
+  assert.equal(JSON.stringify(bundle).includes('badScript'), false);
+  assert.ok(bundle.layers.some((l) => l.layerKind === 'compose'));
+  assert.ok(bundle.layers.some((l) => l.layerKind === 'fullscreen'));
+  const txtL = bundle.layers.find((l) => l.layerKind === 'text');
+  assert.equal(txtL?.text, 'Prism Title');
+});
+
+// 16. Wave F: WE .frag 安全宏转译 + 32 种混合模式 + Y-up 投影 + Ping-Pong FBO 特效链与安全回退
+test('16. Wave F: WE .frag 转译与失败回退、32 种混合模式、Y-up 投影、关键帧/精灵 UV 与 FBO 特效管线', async () => {
+  // 验证 Y-up 正交投影无 -ndc.y 翻转
+  assert.equal(sceneWeGlslMod.STAGE_VERT_300.includes('gl_Position=vec4(ndc.x,ndc.y,0.0,1.0)'), true);
+  assert.equal(sceneWeGlslMod.STAGE_VERT_300.includes('-ndc.y'), false);
+  assert.equal(sceneWeGlslMod.BLEND_MODE_NAMES.length, 32);
+  assert.ok(sceneWeGlslMod.BLEND_GLSL_FN.includes('applyColorBlend') && sceneWeGlslMod.BLEND_GLSL_FN.includes('m==22'));
+
+  // WE .frag 宏转译验证（0 eval）
+  const tr = sceneWeGlslMod.transpileWeFragToGlsl300(`
+    // [COMBO] {"material":"ui_editor_properties_mode","combo":"MODE","type":"options"}
+    varying vec2 v_TexCoord;
+    void main() {
+      float4 c = texSample2D(g_Texture0, v_TexCoord);
+      float k = saturate(frac(g_Time));
+      gl_FragColor = lerp(c, float4(1.0), k);
+    }
+  `, { MODE: 2, ENABLE_GLOW: true }, { uStrength: 0.5 });
+  assert.ok(tr && tr.glsl300.includes('#version 300 es') && tr.glsl300.includes('#define MODE 2') && tr.glsl300.includes('#define ENABLE_GLOW 1'));
+  assert.ok(tr.glsl300.includes('texture(g_Texture0') && tr.glsl300.includes('fract(g_Time)') && tr.glsl300.includes('mix(c, vec4(1.0), k)'));
+
+  // 关键帧与精灵 UV 计算验证
+  const kfVal = sceneStageMod.evalKeyframes({ fps: 30, length: 60, mode: 'loop', channels: { c0: [{ f: 0, v: 0 }, { f: 60, v: 100 }] } }, 1.0);
+  assert.ok(Math.abs(kfVal.c0 - 50) < 0.01);
+  const uv0 = sceneStageMod.calcSpriteUvRect({ frames: [{ x: 0, y: 0, width: 64, height: 64, frametime: 0.5 }, { x: 64, y: 0, width: 64, height: 64, frametime: 0.5 }] }, 128, 64, 0.75);
+  assert.deepEqual(uv0, [0.5, 0, 0.5, 1]);
+
+  // 完整 FBO Mock WebGL2：验证 Ping-Pong FBO 特效链 + 独立遮罩 + 自定义 Shader 编译失败静默跳过 + 32 混合 dst 拷贝
+  const gl = createMockWebgl2();
+  let fboBinds = 0, copyTexCalls = 0, failNextCustom = false;
+  gl.FRAMEBUFFER = 0x8d40; gl.COLOR_ATTACHMENT0 = 0x8ce0; gl.UNPACK_FLIP_Y_WEBGL = 0x9240; gl.NEAREST = 0x2600;
+  gl.createFramebuffer = () => ({ id: 99 });
+  gl.deleteFramebuffer = () => {};
+  gl.bindFramebuffer = () => { fboBinds++; };
+  gl.framebufferTexture2D = () => {};
+  gl.pixelStorei = () => {};
+  gl.disable = () => {};
+  gl.copyTexSubImage2D = () => { copyTexCalls++; };
+  gl.shaderSource = (sh, src) => { sh._src = src; };
+  gl.getShaderParameter = (sh) => !(failNextCustom && sh?._src?.includes('BROKEN_SYNTAX'));
+
+  const pipe = sceneFboMod.createFboEffectsPipeline(gl, 2, () => gl.drawArrays(5, 0, 4), { id: 1 }, { id: 2 }, sceneWeGlslMod);
+  assert.equal(pipe.supported, true);
+  assert.equal(pipe.needsDstCopy(11), true, 'Overlay (11) 需要读取 dst 混合');
+  assert.equal(pipe.needsDstCopy(0), false, 'Normal (0) 不需要 dst 拷贝');
+
+  failNextCustom = true;
+  const outTex = pipe.runEffects({ id: 10 }, [
+    { type: 'opacity', _maskTex: { id: 21 }, passes: [{ params: { alpha: 0.9 }, combos: {} }] },
+    { type: 'blurprecise', passes: [{ params: { scale: 2 }, combos: {} }] },
+    { type: 'custom_shader', file: 'effects/broken/effect.json', fragSrc: 'void main(){ BROKEN_SYNTAX }', passes: [{ params: {}, combos: {} }] },
+  ], 640, 360, 1.2, [0, 0], 'full');
+  assert.ok(outTex && fboBinds >= 4, 'Ping-Pong FBO 应执行 opacity + 2-pass blur 且静默跳过损坏自定义 shader');
+  assert.ok(pipe.copySceneToDst(640, 360) && copyTexCalls === 1);
+  pipe.destroy();
+});
+
+// 17. Wave F: 粒子 Y-up 坐标翻转、spritetrail 拖尾、controlpointattract、oscillatealpha 与 TEXS 序列帧
+test('17. Wave F: scene-particles.js Y-up 重力/速度翻转、拖尾、控制点吸引与 TEXS 序列帧', () => {
+  const defs = sceneParticlesMod.normalizeParticlePresets([{
+    name: 'WeSnow', source: 'particles/snow.json', origin: [960, 900, 0],
+    renderer: { type: 'spritetrail', maxLength: 6, textureAsset: 'p.png', spritesheet: { frames: [{ x: 0, y: 0, width: 32, height: 32, frametime: 0.1 }] } },
+    controlPoints: [{ id: 0, offset: [0, 0, 0] }],
+    initializers: [{ name: 'velocityrandom', min: [-10, -80, 0], max: [10, -40, 0] }],
+    operators: [
+      { name: 'movement', gravity: [0, -30, 0], drag: 0.1 },
+      { name: 'controlpointattract', controlPoint: 0, scale: 50, threshold: 400 },
+      { name: 'oscillatealpha', frequencyMin: 1, frequencyMax: 2, scaleMin: 0.2, scaleMax: 1 },
+      { name: 'oscillateposition', frequencyMin: 1, frequencyMax: 2, scaleMax: 12 },
+    ],
+  }], { width: 1920, height: 1080 });
+  assert.equal(defs.length, 1);
+  // WE Y-up 下负重力 -30 与负速度 -80..-40 翻转到 Canvas Y-down 后必须为正（向下坠落！）
+  assert.equal(defs[0].gy, 30);
+  assert.equal(defs[0].vyMin, 40);
+  assert.equal(defs[0].vyMax, 80);
+  assert.ok(defs[0].spawnBox.cy < 0.2, 'Y-up origin.y=900 应映射到屏幕上边缘附近');
+  assert.equal(defs[0].isTrail, true);
+  assert.ok(defs[0].attract && defs[0].oscAlpha && defs[0].oscPos);
+
+  let strokeCalls = 0;
+  const noop = () => {};
+  const ctx2d = { globalCompositeOperation: 'source-over', globalAlpha: 1, strokeStyle: '', lineWidth: 1, setTransform: noop, clearRect: noop, beginPath: noop, moveTo: noop, lineTo: noop, stroke: () => { strokeCalls++; } };
+  const pLayer = sceneParticlesMod.createSceneParticleLayer({ canvas: createMockCanvas('2d', ctx2d), width: 1280, height: 720 });
+  pLayer.configure({ ortho: { width: 1920, height: 1080 }, particles: [{
+    name: 'WeTrail', source: 'particles/trail.json', origin: [960, 540, 0], maxCount: 20,
+    renderer: { type: 'spritetrail', maxLength: 5 },
+    initializers: [{ name: 'velocityrandom', min: [20, 20, 0], max: [40, 40, 0] }],
+    operators: [{ name: 'movement', gravity: [0, -10, 0] }],
+  }] });
+  pLayer.stepAndRender(1000);
+  pLayer.stepAndRender(1040);
+  assert.ok(strokeCalls > 0, 'spritetrail 应绘制拖尾线段');
+  pLayer.destroy();
 });

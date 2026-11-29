@@ -1,4 +1,4 @@
-// Obsidian Prism — Channel 21 Steam Scene 声明式粒子渲染引擎（硬封顶 240 粒子，0fps 休眠，零外部依赖）
+// Obsidian Prism — Channel 21 Steam Scene 声明式粒子渲染引擎（Y-up 统一、拖尾/控制点/振荡/TEXS、硬封顶 240 粒子、0fps 休眠）
 (function (root) {
   'use strict';
   const G = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
@@ -35,7 +35,7 @@
     return [fx, fy];
   }
 
-  // 5 类内置场景粒子预设（雪花 / 樱花 / 光尘 / 雨滴 / 火花）
+  // 5 类内置场景粒子预设（Canvas 2D Y-down 坐标，向下为正）
   const BUILTIN_PRESETS = Object.freeze({
     snow: { shape: 'snow', blend: 'screen', rate: 20, count: 96, lifeMin: 5.5, lifeMax: 10.5, sizeMin: 2.2, sizeMax: 6.2, vxMin: -18, vxMax: 18, vyMin: 24, vyMax: 58, gravity: [0, 6], drag: 0.08, turbAmp: 22, turbFreq: 0.9, vortexAmp: 0, rotMin: 0, rotMax: TWO_PI, spinMin: -0.7, spinMax: 0.7, alphaMin: 0.35, alphaMax: 0.88, fadeIn: 0.14, fadeOut: 0.25, colorStart: [236, 245, 255], colorEnd: [204, 224, 255], sizeEndScale: 0.85, spawnEdge: 'top', parallax: 0.35 },
     sakura: { shape: 'petal', blend: 'source-over', rate: 14, count: 72, lifeMin: 5.0, lifeMax: 9.5, sizeMin: 5.0, sizeMax: 11.5, vxMin: -46, vxMax: -10, vyMin: 28, vyMax: 64, gravity: [-8, 12], drag: 0.16, turbAmp: 34, turbFreq: 1.35, vortexAmp: 12, rotMin: 0, rotMax: TWO_PI, spinMin: -2.2, spinMax: 2.2, alphaMin: 0.55, alphaMax: 0.92, fadeIn: 0.12, fadeOut: 0.22, colorStart: [255, 206, 224], colorEnd: [255, 168, 198], sizeEndScale: 0.92, spawnEdge: 'top-right', parallax: 0.5 },
@@ -65,16 +65,22 @@
     const s = raw && typeof raw === 'object' ? raw : {};
     const key = resolvePresetKey(s.preset || s.type || s.kind || s.name || s.source);
     const b = BUILTIN_PRESETS[key] || BUILTIN_PRESETS.dust;
+    // 来自 Steam WE scene.pkg 的粒子为 Y-up（正 Y 向上，负重力向下），需要统一翻转至 Canvas Y-down
+    const isWeYUp = Boolean(s.yUp !== false && (s.source || Array.isArray(s.initializers) || Array.isArray(s.operators) || Array.isArray(s.emitters)));
+    const ySign = isWeYUp ? -1 : 1;
+
     const em = (Array.isArray(s.emitters) && s.emitters[0]) || (s.emitter && typeof s.emitter === 'object' ? s.emitter : {});
     const ini = s.initializer && typeof s.initializer === 'object' ? { ...s.initializer } : {};
     const op = s.operator && typeof s.operator === 'object' ? { ...s.operator } : {};
-    // 兼容 wallpaper-scene-pkg.mjs 解包的 initializers[] / operators[] 数组格式
+    let hasVelIni = false, hasGravOp = false;
+    let oscAlpha = null, oscPos = null, attract = null;
+
     if (Array.isArray(s.initializers)) {
       for (const it of s.initializers) {
         const nm = String(it?.name || '').toLowerCase();
         if (nm.includes('lifetime')) { ini.lifeMin = it.min; ini.lifeMax = it.max; }
         else if (nm.includes('size')) { ini.sizeMin = it.min; ini.sizeMax = it.max; }
-        else if (nm.includes('velocity')) { ini.velocityMin = it.min; ini.velocityMax = it.max; }
+        else if (nm.includes('velocity')) { ini.velocityMin = it.min; ini.velocityMax = it.max; hasVelIni = true; }
         else if (nm.includes('alpha')) { ini.alphaMin = it.min; ini.alphaMax = it.max; }
         else if (nm.includes('color')) { ini.color = it.min; ini.colorEnd = it.max; }
         else if (nm.includes('angular')) { ini.angularVelocityMin = it.min; ini.angularVelocityMax = it.max; }
@@ -84,42 +90,80 @@
     if (Array.isArray(s.operators)) {
       for (const it of s.operators) {
         const nm = String(it?.name || '').toLowerCase();
-        if (nm.includes('movement')) { if (it.gravity !== undefined) op.gravity = it.gravity; if (it.drag !== undefined) op.drag = it.drag; }
-        else if (nm.includes('turbulence')) op.turbulence = { strength: it.speedMax ?? it.speedMin ?? 24, speed: it.scale ?? 1 };
-        else if (nm.includes('vortex')) op.vortex = { strength: it.speedMax ?? it.speedMin ?? 16 };
-        else if (nm.includes('alphafade')) op.alphaFade = { fadeIn: it.fadeInTime, fadeOut: it.fadeOutTime !== undefined ? 1 - it.fadeOutTime : undefined };
+        if (nm.includes('movement')) {
+          if (it.gravity !== undefined) { op.gravity = it.gravity; hasGravOp = true; }
+          if (it.drag !== undefined) op.drag = it.drag;
+        } else if (nm.includes('turbulence')) {
+          op.turbulence = { strength: it.speedMax ?? it.speedMin ?? 24, speed: it.scale ?? 1 };
+        } else if (nm.includes('vortex')) {
+          op.vortex = { strength: it.speedMax ?? it.speedMin ?? 16 };
+        } else if (nm.includes('alphafade')) {
+          op.alphaFade = { fadeIn: it.fadeInTime, fadeOut: it.fadeOutTime !== undefined ? 1 - it.fadeOutTime : undefined };
+        } else if (nm.includes('sizechange')) {
+          op.sizeChange = { end: it.endValue ?? 1 };
+        } else if (nm.includes('colorchange')) {
+          op.colorChange = { start: it.startValue, end: it.endValue };
+        } else if (nm.includes('oscillatealpha')) {
+          oscAlpha = { freq: cl(it.frequencyMax ?? it.frequencyMin, 0.1, 12, 2), min: cl(it.scaleMin, 0, 1, 0.25), max: cl(it.scaleMax, 0.1, 1, 1) };
+        } else if (nm.includes('oscillateposition')) {
+          oscPos = { freq: cl(it.frequencyMax ?? it.frequencyMin, 0.1, 12, 1.5), amp: cl(it.scaleMax ?? it.scaleMin, 0, 200, 18) };
+        } else if (nm.includes('controlpointattract')) {
+          const cpIdx = Math.max(0, Math.round(Number(it.controlPoint) || 0));
+          const cp = Array.isArray(s.controlPoints) ? s.controlPoints.find((c) => c.id === cpIdx) || s.controlPoints[cpIdx] : null;
+          const off = parseV2(it.origin || cp?.offset, 0, 0);
+          attract = {
+            scale: cl(it.scale, -500, 500, 60),
+            threshold: cl(it.threshold, 20, 4000, 500),
+            ox: off[0], oy: off[1] * ySign,
+          };
+        }
       }
     }
+
     const lifeMin = cl(ini.lifeMin ?? ini.lifetimeMin ?? s.lifeMin ?? ini.lifetime, 0.25, 25, b.lifeMin);
-    const sizeMin = cl(ini.sizeMin ?? s.sizeMin ?? ini.size, 0.8, 64, b.sizeMin);
-    const v0 = parseV2(ini.velocityMin ?? ini.velMin ?? s.velocityMin, b.vxMin, b.vyMin);
-    const v1 = parseV2(ini.velocityMax ?? ini.velMax ?? s.velocityMax, b.vxMax, b.vyMax);
-    const g = parseV2(op.gravity ?? s.gravity, b.gravity[0], b.gravity[1]);
+    const sizeMin = cl(ini.sizeMin ?? s.sizeMin ?? ini.size, 0.8, 96, b.sizeMin);
+    const rawV0 = parseV2(ini.velocityMin ?? ini.velMin ?? s.velocityMin, b.vxMin, hasVelIni ? 0 : b.vyMin);
+    const rawV1 = parseV2(ini.velocityMax ?? ini.velMax ?? s.velocityMax, b.vxMax, hasVelIni ? 0 : b.vyMax);
+    const v0 = [rawV0[0], hasVelIni ? rawV0[1] * ySign : rawV0[1]];
+    const v1 = [rawV1[0], hasVelIni ? rawV1[1] * ySign : rawV1[1]];
+    const rawG = parseV2(op.gravity ?? s.gravity, b.gravity[0], hasGravOp ? 0 : b.gravity[1]);
+    const g = [rawG[0], hasGravOp ? rawG[1] * ySign : rawG[1]];
+
     let spawnBox = null;
     if (em.origin || em.area || em.size || em.distanceMax || s.origin || s.area) {
       const o = parseV2(s.origin ?? em.origin, ow * 0.5, oh * 0.5);
       const a = parseV2(em.area ?? em.size ?? em.distanceMax ?? s.area, ow, oh);
       const normO = Math.abs(o[0]) <= 1.01 && Math.abs(o[1]) <= 1.01;
+      const ny = normO ? o[1] : o[1] / Math.max(1, oh);
       spawnBox = {
-        cx: cl(normO ? o[0] : o[0] / Math.max(1, ow), 0, 1, 0.5),
-        cy: cl(normO ? o[1] : o[1] / Math.max(1, oh), 0, 1, 0.5),
-        w: cl(a[0] <= 1.01 ? a[0] : (a[0] * (em.distanceMax ? 2 : 1)) / Math.max(1, ow), 0.02, 1.5, 1),
-        h: cl(a[1] <= 1.01 ? a[1] : (a[1] * (em.distanceMax ? 2 : 1)) / Math.max(1, oh), 0.02, 1.5, 1),
+        cx: cl(normO ? o[0] : o[0] / Math.max(1, ow), -0.5, 1.5, 0.5),
+        cy: cl(isWeYUp ? 1 - ny : ny, -0.5, 1.5, 0.5),
+        w: cl(a[0] <= 1.01 ? a[0] : (a[0] * (em.distanceMax ? 2 : 1)) / Math.max(1, ow), 0.02, 2.0, 1),
+        h: cl(a[1] <= 1.01 ? a[1] : (a[1] * (em.distanceMax ? 2 : 1)) / Math.max(1, oh), 0.02, 2.0, 1),
       };
     }
+
+    const rType = String(s.renderer?.type || s.shape || b.shape).toLowerCase();
+    const isTrail = /spritetrail|ropetrail|rope/.test(rType);
     const tb = op.turbulence && typeof op.turbulence === 'object' ? op.turbulence : null;
     const vx = op.vortex && typeof op.vortex === 'object' ? op.vortex : null;
     const fd = op.alphaFade && typeof op.alphaFade === 'object' ? op.alphaFade : null;
     const sc = op.sizeChange && typeof op.sizeChange === 'object' ? op.sizeChange : null;
     const cc = op.colorChange && typeof op.colorChange === 'object' ? op.colorChange : null;
+    const ss = s.renderer?.spritesheet && Array.isArray(s.renderer.spritesheet.frames) && s.renderer.spritesheet.frames.length
+      ? s.renderer.spritesheet : null;
+
     return {
-      id: String(s.id || s.name || key), preset: key, shape: s.shape || b.shape,
+      id: String(s.id || s.name || key), preset: key, isWeYUp,
+      shape: isTrail ? 'trail' : (s.shape || b.shape), isTrail,
+      trailLen: isTrail ? Math.max(3, Math.min(8, Math.round(cl(s.renderer?.maxLength, 3, 8, 5)))) : 0,
       blend: normBlend(s.renderer?.blending || s.blendMode || s.blend, b.blend),
       texture: String(s.renderer?.textureAsset || s.texture || s.image || s.material || ''),
+      spritesheet: ss, texW: Number(s.renderer?.texWidth) || 0, texH: Number(s.renderer?.texHeight) || 0,
       count: Math.max(4, Math.min(MAX_SCENE_PARTICLES, Math.round(cl(s.maxCount ?? s.count ?? em.maxCount ?? em.count, 4, MAX_SCENE_PARTICLES, b.count)))),
       rate: cl(s.rate ?? em.rate, 1, 180, b.rate),
       lifeMin, lifeMax: Math.max(lifeMin, cl(ini.lifeMax ?? ini.lifetimeMax ?? s.lifeMax ?? ini.lifetime, lifeMin, 30, b.lifeMax)),
-      sizeMin, sizeMax: Math.max(sizeMin, cl(ini.sizeMax ?? s.sizeMax ?? ini.size, sizeMin, 96, b.sizeMax)),
+      sizeMin, sizeMax: Math.max(sizeMin, cl(ini.sizeMax ?? s.sizeMax ?? ini.size, sizeMin, 128, b.sizeMax)),
       vxMin: Math.min(v0[0], v1[0]), vxMax: Math.max(v0[0], v1[0]),
       vyMin: Math.min(v0[1], v1[1]), vyMax: Math.max(v0[1], v1[1]),
       gx: g[0], gy: g[1], drag: cl(op.drag ?? s.drag, 0, 2.5, b.drag),
@@ -127,6 +171,7 @@
       turbFreq: cl(tb ? tb.speed : s.turbulenceFreq, 0.1, 8, b.turbFreq),
       vortexAmp: cl(vx ? vx.strength : (op.vortex ?? s.vortex), -180, 180, b.vortexAmp),
       vortexCx: cl(vx?.center?.[0], 0, 1, 0.5), vortexCy: cl(vx?.center?.[1], 0, 1, 0.5),
+      oscAlpha, oscPos, attract,
       rotMin: cl(ini.rotationMin, -TWO_PI, TWO_PI, b.rotMin), rotMax: cl(ini.rotationMax, -TWO_PI, TWO_PI, b.rotMax),
       spinMin: cl(ini.angularVelocityMin, -8, 8, b.spinMin), spinMax: cl(ini.angularVelocityMax, -8, 8, b.spinMax),
       alphaMin: cl(ini.alphaMin ?? s.alphaMin ?? s.alpha, 0.05, 1, b.alphaMin),
@@ -141,7 +186,6 @@
     };
   }
 
-  // 归一化列表并将全局粒子总数硬封顶 <= MAX_SCENE_PARTICLES (240)
   function normalizeParticlePresets(list, ortho) {
     if (!Array.isArray(list) || !list.length) return [];
     const ow = Math.max(1, Number(ortho?.width) || 1920), oh = Math.max(1, Number(ortho?.height) || 1080);
@@ -165,13 +209,26 @@
 
   function joinAsset(baseUrl, rel) {
     const s = String(rel || '').trim();
-    if (!s) return '';
+    if (!s || s.startsWith('__builtin:')) return '';
     if (/^(?:https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/|blob:|data:image\/)/i.test(s)) return s;
     const base = String(baseUrl || '').trim();
     if (!base) return '';
     const qi = base.indexOf('?'), head = (qi >= 0 ? base.slice(0, qi) : base).replace(/\/+$/, ''), q = qi >= 0 ? base.slice(qi) : '';
     const clean = s.replace(/^\/+/, '').replace(/\\/g, '/');
     return clean.includes('..') ? '' : `${head}/${clean}${q}`;
+  }
+
+  function pickSpriteFrame(ss, age) {
+    if (!ss || !Array.isArray(ss.frames) || !ss.frames.length) return null;
+    let total = 0;
+    for (let i = 0; i < ss.frames.length; i++) total += Math.max(0.01, ss.frames[i].frametime || 0.1);
+    let t = total > 0 ? (age % total) : 0;
+    for (let i = 0; i < ss.frames.length; i++) {
+      const ft = Math.max(0.01, ss.frames[i].frametime || 0.1);
+      if (t <= ft) return ss.frames[i];
+      t -= ft;
+    }
+    return ss.frames[0];
   }
 
   function createSceneParticleLayer(opts = {}) {
@@ -255,7 +312,13 @@
         } else if (em.spawnEdge === 'bottom') { x = rnd(0, width); y = rnd(height + 4, height + 28); }
       }
       const life = rnd(em.lifeMin, em.lifeMax);
-      const p = { emIdx, x, y, vx: rnd(em.vxMin, em.vxMax), vy: rnd(em.vyMin, em.vyMax), age: prewarm > 0 ? life * prewarm : 0, life, size: rnd(em.sizeMin, em.sizeMax), alpha: rnd(em.alphaMin, em.alphaMax), rot: rnd(em.rotMin, em.rotMax), spin: rnd(em.spinMin, em.spinMax), phase: rnd(0, TWO_PI) };
+      const p = {
+        emIdx, x, y, vx: rnd(em.vxMin, em.vxMax), vy: rnd(em.vyMin, em.vyMax),
+        age: prewarm > 0 ? life * prewarm : 0, life, size: rnd(em.sizeMin, em.sizeMax),
+        alpha: rnd(em.alphaMin, em.alphaMax), rot: rnd(em.rotMin, em.rotMax),
+        spin: rnd(em.spinMin, em.spinMax), phase: rnd(0, TWO_PI),
+        trail: em.isTrail ? [[x, y]] : null,
+      };
       particles.push(p);
       return p;
     }
@@ -298,9 +361,26 @@
       const b = Math.round(lerp(em.colorStart[2], em.colorEnd[2], tN));
       const x = p.x + ox, y = p.y + oy, tex = em.texture ? getTex(em.texture) : null;
       ctx.globalCompositeOperation = em.blend;
+
+      if (em.isTrail && p.trail && p.trail.length >= 2) {
+        ctx.strokeStyle = `rgba(${r},${g},${b},${a.toFixed(3)})`;
+        ctx.lineWidth = Math.max(1, sz * 0.7);
+        ctx.beginPath?.();
+        ctx.moveTo?.(p.trail[0][0] + ox, p.trail[0][1] + oy);
+        for (let k = 1; k < p.trail.length; k++) ctx.lineTo?.(p.trail[k][0] + ox, p.trail[k][1] + oy);
+        ctx.stroke?.();
+        return;
+      }
       if (tex && typeof ctx.drawImage === 'function') {
         ctx.save?.(); ctx.globalAlpha = a; ctx.translate?.(x, y); if (p.rot) ctx.rotate?.(p.rot);
-        ctx.drawImage(tex, -sz, -sz, sz * 2, sz * 2); ctx.restore?.(); return;
+        const fr = em.spritesheet ? pickSpriteFrame(em.spritesheet, p.age) : null;
+        if (fr && fr.width > 0 && fr.height > 0) {
+          const sx = Math.max(0, fr.x), sy = Math.max(0, fr.y);
+          ctx.drawImage(tex, sx, sy, fr.width, fr.height, -sz, -sz, sz * 2, sz * 2);
+        } else {
+          ctx.drawImage(tex, -sz, -sz, sz * 2, sz * 2);
+        }
+        ctx.restore?.(); return;
       }
       if (em.shape === 'rain') {
         const len = Math.max(10, Math.hypot(p.vx, p.vy) * 0.036), ang = Math.atan2(p.vy, p.vx);
@@ -357,12 +437,30 @@
           const sw = (em.vortexAmp * 120) / (d + 120);
           p.vx += (-dy / d) * sw * dt; p.vy += (dx / d) * sw * dt;
         }
+        if (em.attract) {
+          const cx = (em.spawnBox ? em.spawnBox.cx * width : width * 0.5) + em.attract.ox;
+          const cy = (em.spawnBox ? em.spawnBox.cy * height : height * 0.5) + em.attract.oy;
+          const dx = cx - p.x, dy = cy - p.y, d = Math.max(20, Math.hypot(dx, dy));
+          if (d < em.attract.threshold) {
+            const pull = em.attract.scale * (1 - d / em.attract.threshold) * dt;
+            p.vx += (dx / d) * pull; p.vy += (dy / d) * pull;
+          }
+        }
         if (em.drag > 0) { const dm = Math.max(0.2, 1 - em.drag * dt); p.vx *= dm; p.vy *= dm; }
         p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.spin * dt;
-        if (p.x < -80 || p.x > width + 80 || p.y < -80 || p.y > height + 80) continue;
+        if (em.oscPos) {
+          const ph = p.age * em.oscPos.freq * TWO_PI + p.phase;
+          p.x += Math.cos(ph) * em.oscPos.amp * dt; p.y += Math.sin(ph) * em.oscPos.amp * 0.5 * dt;
+        }
+        if (p.trail) {
+          p.trail.push([p.x, p.y]);
+          if (p.trail.length > em.trailLen) p.trail.shift();
+        }
+        if (p.x < -120 || p.x > width + 120 || p.y < -120 || p.y > height + 120) continue;
         const tN = cl(p.age / p.life, 0, 1, 0);
         const env = em.fadeIn > 0 && tN < em.fadeIn ? tN / em.fadeIn : (em.fadeOut > 0 && tN > 1 - em.fadeOut ? Math.max(0, (1 - tN) / em.fadeOut) : 1);
-        const a = cl(p.alpha * env, 0, 1, 0), sz = Math.max(0.6, p.size * lerp(1, em.sizeEndScale, tN));
+        const oscA = em.oscAlpha ? lerp(em.oscAlpha.min, em.oscAlpha.max, 0.5 + 0.5 * Math.sin(p.age * em.oscAlpha.freq * TWO_PI + p.phase)) : 1;
+        const a = cl(p.alpha * env * oscA, 0, 1, 0), sz = Math.max(0.6, p.size * lerp(1, em.sizeEndScale, tN));
         if (ctx && a > 0.01) drawOne(p, em, tN, a, sz, -pointerX * 18 * em.parallax + shiftX * (0.35 + em.parallax * 0.5), -pointerY * 14 * em.parallax);
         particles[wIdx++] = p;
       }
