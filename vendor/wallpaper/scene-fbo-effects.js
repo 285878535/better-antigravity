@@ -134,11 +134,11 @@ uniform int uBlendMode;
 uniform float uAlpha;
 uniform vec3 uColor;
 uniform vec4 uUvRect;
-in vec2 v_TexCoord;
+in vec2 vUv;
 out vec4 fragColor;
 ${fn}
 void main(){
-  vec2 uv=uUvRect.xy+v_TexCoord*uUvRect.zw;
+  vec2 uv=uUvRect.xy+vUv*uUvRect.zw;
   vec4 src=texture(uSrcTex,clamp(uv,0.0,1.0));
   src.rgb*=uColor;
   float a=clamp(src.a*uAlpha,0.0,1.0);
@@ -259,7 +259,8 @@ void main(){
     }
 
     const fxProg = compileProg(gl, FBO_VERT_300, FX_FRAG_300);
-    const blendProg = compileProg(gl, FBO_VERT_300, buildBlendFrag300(weGlsl));
+    const blendVert = weGlsl?.STAGE_VERT_300 || FBO_VERT_300.replace(/v_TexCoord/g, 'vUv');
+    const blendProg = compileProg(gl, blendVert, buildBlendFrag300(weGlsl));
     const fxU = fxProg ? {} : null;
     if (fxProg) {
       for (const n of ['uSrcTex', 'uMaskTex', 'uAuxTex1', 'uAuxTex2', 'uFxKind', 'uTime', 'uHasMask', 'uHasAux1', 'uHasAux2', 'uRes', 'uPointer', 'uP0', 'uP1', 'uP2']) {
@@ -268,7 +269,10 @@ void main(){
     }
     const blendU = blendProg ? {} : null;
     if (blendProg) {
-      for (const n of ['uSrcTex', 'uDstTex', 'uBlendMode', 'uAlpha', 'uColor', 'uUvRect']) {
+      for (const n of [
+        'uSrcTex', 'uDstTex', 'uBlendMode', 'uAlpha', 'uColor', 'uUvRect',
+        'uViewport', 'uOrtho', 'uCamOffset', 'uFitContain', 'uOrigin', 'uSize', 'uScale', 'uAlignOff', 'uAngles', 'uParallaxDepth', 'uPointer', 'uYieldShiftX',
+      ]) {
         blendU[n] = gl.getUniformLocation(blendProg, n);
       }
     }

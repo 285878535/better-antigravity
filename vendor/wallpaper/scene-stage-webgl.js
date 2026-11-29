@@ -346,12 +346,25 @@
       if (bProg) {
         const dstTex = fboPipe.copySceneToDst(bw, bh);
         if (dstTex) {
+          const bu = bProg.u;
           gl.disable?.(gl.BLEND); gl.useProgram(bProg.prog);
           gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
           gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, dstTex);
-          gl.uniform1i(bProg.u.uSrcTex, 0); gl.uniform1i(bProg.u.uDstTex, 1);
-          gl.uniform1i(bProg.u.uBlendMode, l.colorBlendMode); gl.uniform1f(bProg.u.uAlpha, alp);
-          gl.uniform3f(bProg.u.uColor, col[0], col[1], col[2]); gl.uniform4f(bProg.u.uUvRect, uvRect[0], uvRect[1], uvRect[2], uvRect[3]);
+          gl.uniform1i(bu.uSrcTex, 0); gl.uniform1i(bu.uDstTex, 1);
+          gl.uniform1i(bu.uBlendMode, l.colorBlendMode); gl.uniform1f(bu.uAlpha, alp);
+          gl.uniform3f(bu.uColor, col[0], col[1], col[2]); gl.uniform4f(bu.uUvRect, uvRect[0], uvRect[1], uvRect[2], uvRect[3]);
+          if (bu.uViewport) gl.uniform2f(bu.uViewport, width, height);
+          if (bu.uOrtho) gl.uniform2f(bu.uOrtho, bundle.ortho.width, bundle.ortho.height);
+          if (bu.uCamOffset) gl.uniform2f(bu.uCamOffset, bundle.camOffset[0], bundle.camOffset[1]);
+          if (bu.uFitContain) gl.uniform1f(bu.uFitContain, fitContain ? 1 : 0);
+          if (bu.uOrigin) gl.uniform2f(bu.uOrigin, org[0], org[1]);
+          if (bu.uSize) gl.uniform2f(bu.uSize, l.size[0], l.size[1]);
+          if (bu.uScale) gl.uniform2f(bu.uScale, scl[0], scl[1]);
+          if (bu.uAlignOff) gl.uniform2f(bu.uAlignOff, l.alignOff[0], l.alignOff[1]);
+          if (bu.uAngles) gl.uniform3f(bu.uAngles, ang[0], ang[1], ang[2]);
+          if (bu.uParallaxDepth) gl.uniform2f(bu.uParallaxDepth, l.parallaxDepth[0], l.parallaxDepth[1]);
+          if (bu.uPointer) gl.uniform2f(bu.uPointer, smoothNx, smoothNy);
+          if (bu.uYieldShiftX) gl.uniform1f(bu.uYieldShiftX, yieldShiftX);
           drawQuad(); gl.useProgram(program); return;
         }
       }
