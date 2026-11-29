@@ -281,6 +281,7 @@
     let openOutlineRaf = 0;
     let pendingOpenRail = null;
     let foldFeedbackTimer = 0;
+    let deferredThemeTimer = null;
     const sonarTimers = new Set();
 
     // Dedicated timer/rAF sets for non-Diff animations (strictly decoupled from Channel 6 Inline Diff)
@@ -444,43 +445,21 @@
       const html = doc?.documentElement;
       if (!html || !win || typeof win.getComputedStyle !== 'function') return null;
       const nextAttrKey = readRootAttrKey();
-      if (!force && cachedThemeSample && cachedAttrKey === nextAttrKey) {
-        return cachedThemeSample;
-      }
-
+      if (!force && cachedThemeSample && cachedAttrKey === nextAttrKey) return cachedThemeSample;
       stats.themeSampleCount += 1;
-      const cs = win.getComputedStyle(html);
-      const vars = {};
-      const sigParts = [];
+      const cs = win.getComputedStyle(html), vars = {}, sigParts = [];
       for (let i = 0; i < SIDECAR_THEME_VARS.length; i++) {
-        const key = SIDECAR_THEME_VARS[i];
-        const val = String(cs.getPropertyValue(key) || '').trim();
-        if (val) {
-          vars[key] = val;
-          sigParts.push(`${key}:${val}`);
-        }
+        const key = SIDECAR_THEME_VARS[i], val = String(cs.getPropertyValue(key) || '').trim();
+        if (val) { vars[key] = val; sigParts.push(`${key}:${val}`); }
       }
-      if (!vars['--accent'] && vars['--primary']) {
-        vars['--accent'] = vars['--primary'];
-        sigParts.push(`--accent:${vars['--accent']}`);
-      }
-
-      const explicitTheme = ga(html, 'data-ag-cs-theme');
-      const bodyCls = String(doc?.body?.className || '');
-      const scheme = String(cs.getPropertyValue('color-scheme') || '').toLowerCase();
-      const isLight =
-        explicitTheme === 'light' ||
-        /\b(?:theme-light|light-theme|light)\b/.test(bodyCls) ||
-        (explicitTheme !== 'dark' && scheme.includes('light') && !scheme.includes('dark'));
-      const themeType = isLight ? 'light' : 'dark';
-      const pal = ga(html, 'data-ag-cs-palette') || 'obsidian';
-      const lp = ga(html, 'data-ag-cs-light-preset') || 'crystal';
+      if (!vars['--accent'] && vars['--primary']) { vars['--accent'] = vars['--primary']; sigParts.push(`--accent:${vars['--accent']}`); }
+      const explicitTheme = ga(html, 'data-ag-cs-theme'), bodyCls = String(doc?.body?.className || ''), scheme = String(cs.getPropertyValue('color-scheme') || '').toLowerCase();
+      const isLight = explicitTheme === 'light' || /\b(?:theme-light|light-theme|light)\b/.test(bodyCls) || (explicitTheme !== 'dark' && scheme.includes('light') && !scheme.includes('dark'));
+      const themeType = isLight ? 'light' : 'dark', pal = ga(html, 'data-ag-cs-palette') || 'obsidian', lp = ga(html, 'data-ag-cs-light-preset') || 'crystal';
       const effectiveLp = pal === 'warm' || pal === 'claude' ? 'alabaster' : lp;
       const themeLabel = isLight ? (pal === 'host' ? 'prism-host-light' : `prism-${effectiveLp}`) : `prism-${pal}`;
-      const sig = `${themeType}|${themeLabel}|${sigParts.join(';')}`;
-
       cachedAttrKey = nextAttrKey;
-      cachedThemeSample = { themeType, themeLabel, vars, sig };
+      cachedThemeSample = { themeType, themeLabel, vars, sig: `${themeType}|${themeLabel}|${sigParts.join(';')}` };
       return cachedThemeSample;
     }
 
@@ -493,13 +472,7 @@
         const m = /^(https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)(?:[/?#]|$)/i.exec(raw);
         if (!m) return null;
         if (typeof URL === 'function') {
-          try {
-            const u = new URL(raw);
-            const h = u.hostname.toLowerCase();
-            return h === '127.0.0.1' || h === 'localhost' ? u.origin : null;
-          } catch {
-            return null;
-          }
+          try { const u = new URL(raw), h = u.hostname.toLowerCase(); return h === '127.0.0.1' || h === 'localhost' ? u.origin : null; } catch { return null; }
         }
         return m[1].toLowerCase();
       }
@@ -509,30 +482,13 @@
     }
 
     function pushThemeToIframe(iframe, sample, force = false) {
-      if (!iframe || !sample) return false;
-      if (!force && iframePushedSig.get(iframe) === sample.sig) return false;
-      const targetOrigin = resolveIframeTargetOrigin(iframe);
-      if (!targetOrigin) return false;
-      const cw = iframe.contentWindow;
-      if (!cw || typeof cw.postMessage !== 'function') return false;
+      if (!iframe || !sample || (!force && iframePushedSig.get(iframe) === sample.sig)) return false;
+      const targetOrigin = resolveIframeTargetOrigin(iframe), cw = iframe.contentWindow;
+      if (!targetOrigin || !cw || typeof cw.postMessage !== 'function') return false;
       try {
-        cw.postMessage(
-          {
-            type: 'theme-change',
-            payload: {
-              theme: sample.themeLabel,
-              themeType: sample.themeType,
-              cssVariables: { ...sample.vars },
-            },
-          },
-          targetOrigin
-        );
-        iframePushedSig.set(iframe, sample.sig);
-        stats.postMessageCount += 1;
-        return true;
-      } catch {
-        return false;
-      }
+        cw.postMessage({ type: 'theme-change', payload: { theme: sample.themeLabel, themeType: sample.themeType, cssVariables: { ...sample.vars } } }, targetOrigin);
+        iframePushedSig.set(iframe, sample.sig); stats.postMessageCount += 1; return true;
+      } catch { return false; }
     }
 
     function querySidecarIframes() {
@@ -578,55 +534,32 @@
     };
 
     function syncSidecarThemeBridge(forceSample = false) {
-      if (isDead() || !doc) return;
+      if (isDead() || !doc || doc.documentElement?.classList?.contains?.('no-transitions')) return;
       const iframes = querySidecarIframes();
-      if (!iframes.length) {
-        if (forceSample) sampleRootTheme(true);
-        return;
-      }
+      if (!iframes.length) { if (forceSample) sampleRootTheme(true); return; }
       pruneUnsubs(iframeUnsubscribers, false, boundIframes);
       const bus = getDomBus();
       if (!bus?.observeSize && !iframeRo && win?.ResizeObserver) {
-        iframeRo = new win.ResizeObserver((es) => {
-          if (isDead()) return;
-          for (const e of es || []) onIframeResizeEntry(e?.target, readRoSize(e));
-        });
+        iframeRo = new win.ResizeObserver((es) => { if (!isDead()) for (const e of es || []) onIframeResizeEntry(e?.target, readRoSize(e)); });
       }
       const vis = [];
       for (const frame of iframes) {
         if (!boundIframes.has(frame) && frame.addEventListener) {
           boundIframes.add(frame);
-          const onLoad = () => {
-            iframePushedSig.delete(frame);
-            pushIfVis(frame, true);
-          };
+          const onLoad = () => { iframePushedSig.delete(frame); pushIfVis(frame, true); };
           frame.addEventListener('load', onLoad);
           let offSize = null;
-          if (bus?.observeSize) {
-            try { offSize = bus.observeSize(frame, (sz) => onIframeResizeEntry(frame, { width: sz.width, height: sz.height })); } catch {}
-          } else {
-            try { iframeRo?.observe?.(frame); } catch {}
-          }
+          if (bus?.observeSize) { try { offSize = bus.observeSize(frame, (sz) => onIframeResizeEntry(frame, { width: sz.width, height: sz.height })); } catch {} }
+          else { try { iframeRo?.observe?.(frame); } catch {} }
           iframeUnsubscribers.push({
             el: frame,
-            unsub: () => {
-              iframeSizeCache.delete(frame);
-              try { frame.removeEventListener('load', onLoad); } catch {}
-              try { if (offSize) offSize(); else iframeRo?.unobserve?.(frame); } catch {}
-            },
+            unsub: () => { iframeSizeCache.delete(frame); try { frame.removeEventListener('load', onLoad); } catch {} try { if (offSize) offSize(); else iframeRo?.unobserve?.(frame); } catch {} },
           });
         }
         if (!isIframeHidden(frame)) vis.push(frame);
       }
-      if (!vis.length) {
-        if (forceSample) sampleRootTheme(true);
-        return;
-      }
-      const need =
-        forceSample ||
-        !cachedThemeSample ||
-        cachedAttrKey !== readRootAttrKey() ||
-        vis.some((f) => iframePushedSig.get(f) !== cachedThemeSample.sig);
+      if (!vis.length) { if (forceSample) sampleRootTheme(true); return; }
+      const need = forceSample || !cachedThemeSample || cachedAttrKey !== readRootAttrKey() || vis.some((f) => iframePushedSig.get(f) !== cachedThemeSample.sig);
       const sample = need ? sampleRootTheme(forceSample) : cachedThemeSample;
       if (sample) for (const f of vis) pushThemeToIframe(f, sample, false);
     }
@@ -638,14 +571,11 @@
         if (outlineFoldBtn && !foldFeedbackTimer) outlineFoldBtn.textContent = ui.foldSteps;
         qa(doc, S_TRIG).forEach((b) => setA(b, 'aria-label', ui.outlineBtn || 'Outline'));
       });
-      if (outlineOpen) {
-        renderOutlinePopover();
-      } else if (outlinePopover && outlineListEl) {
-        renderOutlineListOnly();
-      }
+      if (outlineOpen) renderOutlinePopover();
+      else if (outlinePopover && outlineListEl) renderOutlineListOnly();
     }
 
-    function onThemeChange(force = true) {
+    function flushThemeChangeNow(force) {
       if (isDead()) return;
       lastSyncedLang = String(getLang() || '');
       if (force) iframePushedSig = new WeakMap();
@@ -653,14 +583,23 @@
       refreshCodeFoldLabels();
       refreshOutlineLocaleTexts();
       syncSidebarOverflowTools();
-      try {
-        win?.__agPrismInlineDiff?.sync?.(getConfig(), {
-          t: tFn,
-          getLang,
-          runGuardedMut: mut,
-          setAttrIfChanged: setA,
-        });
-      } catch {}
+      try { win?.__agPrismInlineDiff?.sync?.(getConfig(), { t: tFn, getLang, runGuardedMut: mut, setAttrIfChanged: setA }); } catch {}
+    }
+
+    function onThemeChange(force = true) {
+      if (isDead()) return;
+      if (doc?.documentElement?.classList?.contains?.('no-transitions')) {
+        if (deferredThemeTimer) { try { clearTimeout(deferredThemeTimer); } catch {} }
+        deferredThemeTimer = setTimeout(() => {
+          deferredThemeTimer = null;
+          if (isDead()) return;
+          if (typeof win?.requestIdleCallback === 'function') win.requestIdleCallback(() => flushThemeChangeNow(force), { timeout: 240 });
+          else flushThemeChangeNow(force);
+        }, 380);
+        return;
+      }
+      if (deferredThemeTimer) { try { clearTimeout(deferredThemeTimer); } catch {} deferredThemeTimer = null; }
+      flushThemeChangeNow(force);
     }
 
     // ── 2. Code Block Sticky Header & Manual Fold (>= 48 Lines) ────────────
@@ -1660,6 +1599,7 @@ cancelOpenOutlineRaf();
 cancelHideOutlineTimer();
 cancelScrollGlide();
 if (foldFeedbackTimer) { clearTimeout(foldFeedbackTimer); foldFeedbackTimer = 0; }
+if (deferredThemeTimer) { clearTimeout(deferredThemeTimer); deferredThemeTimer = null; }
 for (const tid of sonarTimers) clearTimeout(tid);
 sonarTimers.clear();
 for (const tid of nonDiffAnimTimers) clearTimeout(tid);

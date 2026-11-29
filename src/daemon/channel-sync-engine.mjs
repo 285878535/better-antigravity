@@ -92,6 +92,10 @@ function resetEntryChannelState(entry, spec, markSkipped = false) {
   if (f.skippedField) entry[f.skippedField] = Boolean(markSkipped);
   if (spec.id === 'hostI18n') entry.hostI18nSkippedByLiveCfg = false;
   if (spec.id === 'periodicPicker') entry.periodicPickerFullDelivered = false;
+  if (spec.id === 'wallpaper') {
+    entry.wallpaperRuntimeMounted = false;
+    entry.wallpaperHudMounted = false;
+  }
   recordChannelOff(entry, spec.id);
 }
 
@@ -395,7 +399,8 @@ export async function healSingleChannelOnEntry(orch, entry, spec, cfg, probe, { 
       (id !== 'omni' && id !== 'thought' && !spec.tracksSkippedNonHost && Boolean(chSig && entry[f.scriptSigField] !== chSig));
     if (needScriptReplace) {
       const addedId = await replaceEntryNewDocScript(entry, f.scriptField, activeExpr);
-      if (f.scriptSigField) entry[f.scriptSigField] = addedId ? chSig : '';
+      const nextScriptSig = id === 'wallpaper' && chHash ? chHash : chSig;
+      if (f.scriptSigField) entry[f.scriptSigField] = addedId ? nextScriptSig : '';
     }
   }
 
@@ -445,7 +450,8 @@ async function applySinglePersistentChannel(orch, entry, spec, getCurrentCfg) {
       const chHash = orch.getChannelExprHash(spec, activeExpr);
       const chSig = id === 'omni' ? activeExpr : orch.getChannelCfgSig(spec, cfgNow, activeExpr);
       const addedId = f.scriptField ? await replaceEntryNewDocScript(entry, f.scriptField, activeExpr) : null;
-      if (f.scriptSigField) entry[f.scriptSigField] = addedId ? chSig : '';
+      const nextScriptSig = id === 'wallpaper' && chHash ? chHash : chSig;
+      if (f.scriptSigField) entry[f.scriptSigField] = addedId ? nextScriptSig : '';
       const evalRes = await evalChannelExpressionSafe(entry.session, activeExpr, 0);
       await recordPersistentEvalOutcome(orch, entry, spec, evalRes, {
         chHash,
@@ -769,7 +775,8 @@ export async function runBroadcastConfigRefresh(orch) {
               if (cs.spec.id === 'sidebar') {
                 await replaceEntryNewDocScript(entry, 'sidebarScriptId', cs.enabled && cs.snap ? cs.snap : '');
               } else {
-                await syncPersistentNewDocScript(entry, Boolean(cs.enabled && cs.snap), cs.snap, f.scriptField, f.scriptSigField, cs.sig);
+                const targetScriptSig = cs.spec.id === 'wallpaper' && cs.hash ? cs.hash : cs.sig;
+                await syncPersistentNewDocScript(entry, Boolean(cs.enabled && cs.snap), cs.snap, f.scriptField, f.scriptSigField, targetScriptSig);
               }
             }
 

@@ -516,10 +516,10 @@ test('Phase 4D: settings-panel schema aligns with schema.cjs, cdp.js prunes 8 zo
   assert.equal(rootAttrs.get('data-theme'), 'dark', 'REMOVE_EXPRESSION must NEVER delete host documentElement[data-theme]');
 });
 
-test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 56 keys in src/config/schema.cjs', () => {
+test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 57 keys in src/config/schema.cjs', () => {
   const schema = cdp.CONFIG_SCHEMA;
   const allSchemaKeys = Object.keys(schema).sort();
-  assert.equal(allSchemaKeys.length, 56, 'CONFIG_SCHEMA expected 56 keys');
+  assert.equal(allSchemaKeys.length, 57, 'CONFIG_SCHEMA expected 57 keys');
 
   const canonicalLangs = [...schema.language.values];
   const autoOnOff = ['auto', 'on', 'off'];
@@ -665,6 +665,7 @@ test('settings-panel PRISM_SETTINGS_SCHEMA stays 100% in sync with all 47 user-f
 
   const INTERNAL_ALIASES = new Set(['lang', 'homeMode', 'ripple', 'composer', 'promptStyle', 'sidebar']);
   const DAEMON_ONLY_KEYS = new Set(['pollIntervalMs', 'autoPromptCdpRelaunch', 'autoRelaunchOnBareLaunch']);
+  const RUNTIME_TOGGLE_KEYS = new Set(['themeOverride']);
 
   // Verify exclusion sets match schema.cjs metadata exactly
   const actualAliases = Object.entries(cfgSchema).filter(([, s]) => Boolean(s.aliasOf)).map(([k]) => k).sort();
@@ -672,16 +673,16 @@ test('settings-panel PRISM_SETTINGS_SCHEMA stays 100% in sync with all 47 user-f
   assert.deepEqual(actualAliases, [...INTERNAL_ALIASES].sort(), 'Internal alias exclusion list must match schema.cjs aliasOf keys');
   assert.deepEqual(actualDaemonOnly, [...DAEMON_ONLY_KEYS].sort(), 'Daemon-only exclusion list must match schema.cjs inValidators:false keys');
 
-  for (const excluded of [...INTERNAL_ALIASES, ...DAEMON_ONLY_KEYS]) {
+  for (const excluded of [...INTERNAL_ALIASES, ...DAEMON_ONLY_KEYS, ...RUNTIME_TOGGLE_KEYS]) {
     assert.equal(
       Object.prototype.hasOwnProperty.call(panelSchema, excluded),
       false,
-      `PRISM_SETTINGS_SCHEMA must exclude internal/daemon-only key '${excluded}'`
+      `PRISM_SETTINGS_SCHEMA must exclude internal/daemon-only/runtime-toggle key '${excluded}'`
     );
   }
 
   const expectedUserFacingKeys = Object.keys(cfgSchema)
-    .filter((k) => !INTERNAL_ALIASES.has(k) && !DAEMON_ONLY_KEYS.has(k))
+    .filter((k) => !INTERNAL_ALIASES.has(k) && !DAEMON_ONLY_KEYS.has(k) && !RUNTIME_TOGGLE_KEYS.has(k))
     .sort();
   assert.deepEqual(
     Object.keys(panelSchema).sort(),

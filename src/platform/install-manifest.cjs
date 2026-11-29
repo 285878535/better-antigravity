@@ -37,17 +37,14 @@ const PURGE_DATA_FILES = Object.freeze([
   'obsidian-prism-suggester.json',
 ]);
 const DEFAULT_OBSOLETE_PATHS = Object.freeze([
-  // 历史已退役模块（10 项：原 Swarm 独立包与旧版壁纸 Studio/HUD/程序化脚本，仓内已清零）
+  // 历史已退役模块（原 Swarm 独立包与旧版单文件壁纸 Studio CSS/JS，仓内已清零）
   'vendor/swarm-prism/index.js',
   'vendor/swarm-prism/swarm-assets.js',
   'vendor/swarm-prism/swarm-i18n.js',
   'vendor/swarm-prism/swarm-prism.css',
   'vendor/swarm-prism/swarm-runtime.js',
-  'vendor/wallpaper/studio-ui/index.html',
   'vendor/wallpaper/studio-ui/studio.css',
   'vendor/wallpaper/studio-ui/studio.js',
-  'vendor/wallpaper/wallpaper-hud.js',
-  'vendor/wallpaper/wallpaper-procedural.js',
   // 已彻底退役的旧版 app.asar 补丁与旧多通道注入文件
   'tools/patch-asar.cjs',
   'src/channels/inject-runtime-channels.cjs',

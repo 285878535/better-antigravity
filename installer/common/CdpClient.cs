@@ -838,11 +838,11 @@ namespace AgyClaudeStyle
         private static readonly string[] NotOffBoolKeys = new string[] { "homeGlow", "smoothCaret", "contextMenu" };
         private static readonly string[] BoolToOnOffKeys = new string[] { "telemetryModule", "effortSliderModule", "effortMemory", "sidebarNavFold", "projectPartitions", "omniModule", "sidebarStudio", "autoUpdate" };
 
-        // Schema 表（与 schema.cjs 56 键对齐）
+        // Schema 表（与 schema.cjs 57 键对齐）
         private static readonly string[,] EnumSchemaSpecs = new string[,]
         {
             { "language", "auto", "L" }, { "lang", "auto", "L" },
-            { "palette", "obsidian", "host,obsidian,warm,claude" }, { "lightPreset", "crystal", "crystal,alabaster" },
+            { "palette", "obsidian", "host,obsidian,warm,claude" }, { "themeOverride", "auto", "auto,dark,light" }, { "lightPreset", "crystal", "crystal,alabaster" },
             { "darkAuraStyle", "prism", "prism,neon" }, { "motionLevel", "ultra", "off,subtle,standard,ultra" },
             { "performanceMode", "balanced", "balanced,performance,quality,auto,eco" }, { "targetFps", "180", "60,120,180,native" },
             { "telemetryModule", "auto", "A" }, { "telemetryQuotaMode", "compact", "compact,both" },

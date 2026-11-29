@@ -100,7 +100,7 @@ out.performanceMode = normPerfMode(out.performanceMode);
 out.homeLayout = out.homeMode = pickOf(out.homeLayout ?? out.homeMode, 'classic|off', 'studio');
 out.ambientIntensity = String(out.ambientIntensity ?? '100');
 for (const [k, s, d] of [
-['palette', 'host|obsidian|warm', 'obsidian'], ['motionLevel', 'off|subtle|standard|ultra', 'ultra'],
+['palette', 'host|obsidian|warm', 'obsidian'], ['themeOverride', 'dark|light', 'auto'], ['motionLevel', 'off|subtle|standard|ultra', 'ultra'],
 ['targetFps', '60|120|180|native', '180'], ['telemetryModule', 'on|off', 'auto'],
 ['effortSliderModule', 'on|off', 'auto'], ['hostLocalization', 'on|off', 'auto'],
 ['thoughtTranslate', 'machine|ai', 'off'], ['accentTone', 'follow|cobalt|iris|amber|mono', 'follow'],
@@ -226,7 +226,7 @@ const routeConfigDirtyFlags = (prevCfg, nextCfg, patch) => {
 dirtyFlags.g = true;
 for (const [fs, ks] of [
 ['tcr', 'performanceMode'],
-['t', 'palette|lightPreset|accentTone|ambientIntensity|darkAura|darkAuraStyle|cornerStyle|chatFont|chatFontCustom|codeFont|codeFontCustom|codeLigatures'],
+['t', 'themeOverride|palette|lightPreset|accentTone|ambientIntensity|darkAura|darkAuraStyle|cornerStyle|chatFont|chatFontCustom|codeFont|codeFontCustom|codeLigatures'],
 ['c', 'accentTone|composerRestyle|placeholderStyle|mascot|smoothCaret|telemetryModule|motionLevel|ignoreReducedMotion|language'],
 ['r', 'homeLayout|homeRipple|homeGlow|convRipple|motionLevel|ignoreReducedMotion|language'],
 ['s', 'sidebarRestyle|sidebarCompact|sidebarNavFold'],
@@ -234,23 +234,21 @@ for (const [fs, ks] of [
 ]) if (ks.split('|').some((k) => prevCfg[k] !== nextCfg[k] || O.hasOwn(patch, k))) for (const f of incS(fs, ',') ? fs.split(',') : fs) dirtyFlags[f] = true;
 };
 
-const persistAndApplyConfigPatch = (rawPatch, emitSingleKey = null) => {
-const prevCfg = { ...cfg }, patch = expandSettingAliases(rawPatch);
-O.assign(currentBaseConfig, stripRuntimeMetaKeys(patch));
-cfg = normalizeConfigShape({ ...cfg, ...patch });
-safe(() => {
+const writeLsPatch = (patch) => safe(() => {
 const saved = readLsObj(STORAGE_PRISM_KEY) || {};
 O.assign(saved, patch); writeSavedCfg(saved); LS.removeItem?.(STORAGE_LEGACY_COLON_KEY);
 const lf = readLsObj(STORAGE_FILE_CFG_KEY);
 if (lf) { O.assign(lf, patch); LS.setItem(STORAGE_FILE_CFG_KEY, SJ(lf)); }
 });
-const writeEp = ++localWriteEpoch;
-safe(() => {
-const send = W[cfg.binding] || W.__agPrismSetting || W.__agClaudeStyleSetting;
-if (!isFn(send)) return;
-if (emitSingleKey !== null) { const [key, value] = resolveWireSettingPair(emitSingleKey, rawPatch[emitSingleKey]); send(SJ({ key, value, clientEpoch: writeEp })); }
-else { const entries = {}; for (const [k, v] of O.entries(rawPatch || {})) { const [wk, wv] = resolveWireSettingPair(k, v); entries[wk] = wv; } if (O.keys(entries).length) send(SJ({ action: 'patch-batch', entries, clientEpoch: writeEp })); }
-});
+const sendWire = (obj) => safe(() => { const send = W[cfg.binding] || W.__agPrismSetting || W.__agClaudeStyleSetting; if (isFn(send)) send(SJ({ ...obj, clientEpoch: ++localWriteEpoch })); });
+const emitWire = (key, value) => { const [wk, wv] = resolveWireSettingPair(key, value); sendWire({ key: wk, value: wv }); };
+const persistAndApplyConfigPatch = (rawPatch, emitSingleKey = null) => {
+const prevCfg = { ...cfg }, patch = expandSettingAliases(rawPatch);
+O.assign(currentBaseConfig, stripRuntimeMetaKeys(patch));
+cfg = normalizeConfigShape({ ...cfg, ...patch });
+writeLsPatch(patch);
+if (emitSingleKey !== null) emitWire(emitSingleKey, rawPatch[emitSingleKey]);
+else { const entries = {}; for (const [k, v] of O.entries(rawPatch || {})) { const [wk, wv] = resolveWireSettingPair(k, v); entries[wk] = wv; } if (O.keys(entries).length) sendWire({ action: 'patch-batch', entries }); }
 routeConfigDirtyFlags(prevCfg, cfg, patch);
 applyRootAttrs();
 scheduleSync();
@@ -274,13 +272,8 @@ return low.match(/^(en|ja|ko|es|fr|de)(?:-|$)/)?.[1] || 'en';
 const uiText = (lang = getLang()) => getLocalesMod()?.getUiStrings?.(lang) || {};
 const isZh = () => { const l = getLang(); return l === 'zh-CN' || l === 'zh-TW'; };
 
-const isDarkTheme = () => {
-for (const l of [D.body?.[K_CL], de()?.[K_CL]]) if (l) {
-if (['theme-light', 'light-theme', 'light'].some((c) => l.contains(c))) return false;
-if (['theme-dark', 'dark', 'dark-theme'].some((c) => l.contains(c))) return true;
-}
-return true;
-};
+const th=(gMod('__agPrismThemeToggle')||(typeof require==='function'?safe(()=>require('./src/runtime/theme-toggle.js')):null))?.createThemeToggleController?.({W,D,gC:()=>cfg,sO:(v)=>{cfg.themeOverride=currentBaseConfig.themeOverride=v;writeLsPatch({themeOverride:v});},gL:getLang,isD:()=>destroyed,mR:()=>motionReduced(),aR:()=>applyRootAttrs(),eO:(v)=>emitWire('themeOverride',v),oT:()=>hostEnhancerCtl.onThemeChange?.(),gM:(f)=>runGuardedMut(f),sA:(e,k,v)=>setAttrIfChanged(e,k,v)})||{ov:()=>cfg.themeOverride||'auto',dk:()=>cfg.themeOverride==='auto'?![D.body,de()].some((e)=>['theme-light','light-theme','light'].some((c)=>clHas(e,c))):cfg.themeOverride==='dark',dom(){},syncBtn(){},mount(){},hasBtn:()=>1,stop(){},dispose(){}};
+const isDarkTheme=th.dk;
 
 const getEffectivePalette = () => pickOf(cfg.palette === 'claude' ? 'warm' : cfg.palette, 'obsidian|warm|host', 'obsidian');
 const getLightPreset = () => (cfg.lightPreset === 'alabaster' ? 'alabaster' : 'crystal');
@@ -732,7 +725,7 @@ const inHero = !!(qs(D, '.agy-home [data-testid="home-greeting"]'));
 if (inHero && isStudioHome() && !getHomeStudioMod()) requestHomeStudioChannelIfNeeded();
 homeStudioCtl.syncGreeting(inHero);
 if (inHero && isStudioHome()) { homeStudioCtl.renderHomePanel(true); const hp = qs(D, '.ag-cs-home-panel'); if (hp) { setAttrIfChanged(hp, A_PB, '1'); setAttrIfChanged(hp, A_PM, '1'); } }
-syncComposers(null); ensureSettingsSection();
+syncComposers(null); ensureSettingsSection(); th.syncBtn();
 safe(() => { hostEnhancerCtl.onThemeChange?.(false); hostEnhancerCtl.sync?.(); });
 syncAbsorbedModules(); syncMP(latestPrimaryModelInfo); ensurePulseBridge(true);
 };
@@ -762,16 +755,18 @@ safe(() => byId(SETTINGS_SEC_ID)?.__prismMountThoughtUi?.());
 }
 
 const markRim = (d) => prismRimCtl.markDirty(d), invRim = () => { prismRimCtl.invalidateMetrics?.(); markRim(); };
-const getThemeKey = () => `${getEffectivePalette()}|${getLightPreset()}|${isDarkTheme() ? 'd' : 'l'}|${getAccentTone()}|${getAmbientIntensitySetting()}|${cfg.darkAura}|${cfg.darkAuraStyle}|${getCornerStyle()}`;
+const getThemeKey = () => `${getEffectivePalette()}|${getLightPreset()}|${isDarkTheme() ? 'd' : 'l'}|${th.ov()}|${getAccentTone()}|${getAmbientIntensitySetting()}|${cfg.darkAura}|${cfg.darkAuraStyle}|${getCornerStyle()}`;
 function applyRootAttrs(forceAbsorbed = false) {
 const html = de();
 if (!html) return;
-const pal = getEffectivePalette(), lp = getLightPreset(), lang = getLang(), mLv = getMotionLevel(), pm = normPerfMode(cfg.performanceMode);
-const tf = getTargetFps(), tel = getTelemetryMode(), eff = aoMode('effortSliderModule'), dk = isDarkTheme();
+const pal = getEffectivePalette(), lp = getLightPreset(), lang = getLang(), mLv = getMotionLevel(), pm = normPerfMode(cfg.performanceMode), themeOv = th.ov();
+const tf = getTargetFps(), tel = getTelemetryMode(), eff = aoMode('effortSliderModule');
 const acc = getAccentTone(), cn = getCornerStyle(), cf = getCodeFont(), lig = isCodeLigaturesEnabled() ? '1' : '0', amb = getAmbientIntensitySetting();
 runGuardedMut(() => {
+th.dom(themeOv, html);
+const dk = isDarkTheme(), thStr = dk ? 'dark' : 'light';
 const csA = {
-style: '1', theme: dk ? 'dark' : 'light', palette: pal, 'light-preset': lp, motion: mLv,
+style: '1', theme: thStr, 'theme-override': themeOv, palette: pal, 'light-preset': lp, motion: mLv,
 'perf-mode': pm, 'target-fps': tf, telemetry: tel, 'telemetry-quota': cfg.telemetryQuotaMode, 'effort-slider': eff,
 'thought-translate': getThoughtTranslateMode(), accent: acc, corners: cn,
 'scroll-bottom': cfg.scrollBottomMotion, 'code-font': cf, ligatures: lig,
@@ -780,6 +775,7 @@ composer: cfg.composer, 'logo-ink': cfg.logoInk === 'foreground' ? 'foreground' 
 sidebar: cfg.sidebar, 'sidebar-compact': cfg.sidebarCompact ? 'on' : 'off', 'sb-fold': cfg.sidebarNavFold, lang,
 };
 for (const [k, v] of O.entries(csA)) setAttrIfChanged(html, 'data-ag-cs-' + k, v);
+if (D.body) { setAttrIfChanged(D.body, 'data-ag-cs-theme', thStr); setAttrIfChanged(D.body, 'data-ag-cs-theme-override', themeOv); }
 for (const [k, v] of [['', VERSION], ['-omni', onOffMode('omniModule')], ['-link-target', getLinkTarget()], ['-sidebar-studio', cfg.sidebarStudio]]) setAttrIfChanged(html, 'data-ag-prism' + k, v);
 if (cfg.sidebarRestyle === false) { tA(html, 'data-ag-cs-sidebar-collapsed', false); rmAll('.ag-cs-sidebar-glide-pill'); }
 tA(html, 'data-ag-cs-cjk', isFn(i18nCore?.isCjkLanguage) ? i18nCore.isCjkLanguage(lang) : isZh());
@@ -792,6 +788,7 @@ else tA(html, 'data-ag-cs-ignore-rm', igRm);
 safe(() => wMod('__agPrismFontCustomizer')?.applyCustomFonts?.(cfg, D));
 safe(() => wMod('__agPrismCssMgr')?.sync?.(cfg));
 syncAbsorbedModules(forceAbsorbed);
+th.syncBtn();
 tA(html, 'data-ag-prism-thought-view', getThoughtTranslateMode() !== 'off', getThoughtView());
 syncCaretListeners(isCaretOn());
 if (tel !== lastAppliedTelemetry) { const p = lastAppliedTelemetry; lastAppliedTelemetry = tel; if (p) ensurePulseBridge(tel !== 'off'); }
@@ -1830,6 +1827,7 @@ if (hb) dirtyAddedRoots.add(el);
       if (effectiveFull || m) stampBgCmdWrap(effectiveFull ? D : bgCmdNodes);
       if (!deferHeavyConvWork && (frc || l)) syncBleedTables(effectiveFull || routeJumped || tableRemoved ? null : tableRoots);
       if (effectiveFull || turboRoots) syncHostTurbo(effectiveFull ? D : turboRoots);
+      if (effectiveFull || r || t || a || !th.hasBtn()) th.mount();
       if (effectiveFull || r || s || a || isDis(axE)) syncAuxSplit();
       if (isStudioHome() && (ih || inHome) && !getHomeStudioMod()) requestHomeStudioChannelIfNeeded();
       if (f || r || ih !== homeStudioCtl.wasHero()) {
@@ -2287,7 +2285,7 @@ clearWinBlur(); finishResizing(false); unmountCrab(); msLastHostSleep = false;
 safe(() => offIo?.disconnect?.()); offIo = null; offObs.clear(); raAll(OFF_A);
 crabRemoveAttrTimer = cT(crabRemoveAttrTimer);
 for (const t of pulseHealTimers) CT(t);
-pulseHealTimers.clear(); syncMotionOffStyle(false); streamChoreoCtl.disconnectStreamObserver();
+pulseHealTimers.clear(); th.stop(); syncMotionOffStyle(false); streamChoreoCtl.disconnectStreamObserver();
 cPoll();
 cancelHostEnhancerSync(); resetEnhancerDirty();
 storeDebounce = cT(storeDebounce) || null;
@@ -2411,11 +2409,13 @@ for (const s of 'placeholder|orch-active|model-overlay|aux-dual|overview-shell|p
 for (const a of 'data-has-sep,data-pv-warn,data-ag-sp-running,data-ag-no-thead'.split(',')) raAll(a);
 safe(() => { getDomBus()?.dispose?.(D, W); getMascotHop()?.dispose?.(D); for (const k of ['__agPrismFontCustomizer', '__agPrismReducedMotionGuard']) wMod(k)?.dispose?.(D); });
 const pfx = (p, s) => s.split(',').map((x) => p + x).join(',');
-rmAll(pfx('#ag-prism-', 'overlay-portal,mascot-hop-style,periodic-picker-css,periodic-picker-root,custom-fonts-style,settings-ext-beta4-css,settings-v101-css,studio-v101-css,omni-css,motion-off-css,periodic-stub-css,project-partitions-css,part-hide-css,wallpaper-root,wallpaper-css,suggester-css') + ',[data-ag-prism-partitions="1"],.ag-prism-mascot-hop-layer,.ag-pp-hold-ring,.ag-pp-mini-keycap,.ag-omni-dock,.ag-omni-menu,.ag-prism-omni-menu,.ag-prism-omni-pane,[data-ag-prism-omni-owned="1"],' + pfx('.ag-cs-', 'ctx-menu,ctx-toast,sb-more-wrap,code-fold-btn,nav-outline-popover,panel-row-glyph,orbital-backdrop,home-panel,home-panel-seat,liftoff-veil,sidebar-glide-pill,pill-glide,conv-aura-host,conv-glow,prism-rim-cv,model-glyph,thinking-spark,perf-backdrop') + ',[data-testid="orchestrator-effort-bar"],.ag-v2-habitat-prop,#' + SETTINGS_SEC_ID);
+rmAll(pfx('#ag-prism-', 'theme-toggle,overlay-portal,mascot-hop-style,periodic-picker-css,periodic-picker-root,custom-fonts-style,settings-ext-beta4-css,settings-v101-css,studio-v101-css,omni-css,motion-off-css,periodic-stub-css,project-partitions-css,part-hide-css,wallpaper-root,wallpaper-css,suggester-css') + ',.ag-prism-theme-toast,[data-ag-prism-partitions="1"],.ag-prism-mascot-hop-layer,.ag-pp-hold-ring,.ag-pp-mini-keycap,.ag-omni-dock,.ag-omni-menu,.ag-prism-omni-menu,.ag-prism-omni-pane,[data-ag-prism-omni-owned="1"],' + pfx('.ag-cs-', 'ctx-menu,ctx-toast,sb-more-wrap,code-fold-btn,nav-outline-popover,panel-row-glyph,orbital-backdrop,home-panel,home-panel-seat,liftoff-veil,sidebar-glide-pill,pill-glide,conv-aura-host,conv-glow,prism-rim-cv,model-glyph,thinking-spark,perf-backdrop') + ',[data-testid="orchestrator-effort-bar"],.ag-v2-habitat-prop,#' + SETTINGS_SEC_ID);
+th.dispose();
+if (D.body) { ra(D.body, 'data-ag-cs-theme'); ra(D.body, 'data-ag-cs-theme-override'); }
 const html = de();
 if (html) {
 ra(html, 'data-ag-perf-busy');
-for (const s of 'style|theme|palette|light-preset|motion|ignore-rm|perf-mode|stream-active|target-fps|telemetry|effort-slider|thought-translate|home|composer|logo-ink|sidebar|sidebar-compact|sidebar-collapsed|sb-fold|has-crab|model-menu|takeover-open|lang|cjk|accent|corners|chat-font|code-font|ligatures|ambient|win-blur|blur-p|scroll-bottom|resizing|mascot-drag|conv-ripple'.split('|')) ra(html, 'data-ag-cs-' + s);
+for (const s of 'style|theme|theme-override|palette|light-preset|motion|ignore-rm|perf-mode|stream-active|target-fps|telemetry|effort-slider|thought-translate|home|composer|logo-ink|sidebar|sidebar-compact|sidebar-collapsed|sb-fold|has-crab|model-menu|takeover-open|lang|cjk|accent|corners|chat-font|code-font|ligatures|ambient|win-blur|blur-p|scroll-bottom|resizing|mascot-drag|conv-ripple'.split('|')) ra(html, 'data-ag-cs-' + s);
 for (const s of '|thought-view|omni|link-target|sidebar-studio|sidebar-host-sync|project-partitions'.split('|')) ra(html, s ? 'data-ag-prism-' + s : 'data-ag-prism');
 rp(html, '--ag-spring-sidebar-ease'); rp(html, '--ag-spring-sidebar-dur');
 }

@@ -588,10 +588,10 @@ enum CdpHelper {
     private static let strictOnBoolKeys = ["ignoreReducedMotion", "sidebarCompact", "codeLigatures", "autoArchiveOnExit"]
     private static let notOffBoolKeys = ["homeGlow", "smoothCaret", "contextMenu"]
 
-    // 单源声明式 Schema 表（与 src/config/schema.cjs 全部 56 键 100% 对齐）
+    // 单源声明式 Schema 表（与 src/config/schema.cjs 全部 57 键 100% 对齐）
     private static let enumSchemaSpecs: [(String, String, String)] = [
         ("language", "auto", "L"), ("lang", "auto", "L"),
-        ("palette", "obsidian", "host,obsidian,warm,claude"), ("lightPreset", "crystal", "crystal,alabaster"),
+        ("palette", "obsidian", "host,obsidian,warm,claude"), ("themeOverride", "auto", "auto,dark,light"), ("lightPreset", "crystal", "crystal,alabaster"),
         ("darkAuraStyle", "prism", "prism,neon"), ("motionLevel", "ultra", "off,subtle,standard,ultra"),
         ("performanceMode", "balanced", "balanced,performance,quality,auto,eco"), ("targetFps", "180", "60,120,180,native"),
         ("telemetryModule", "auto", "A"), ("telemetryQuotaMode", "compact", "compact,both"),

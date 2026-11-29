@@ -36,10 +36,34 @@ export const WALLPAPER_MAX_PAYLOAD_BYTES = 131072;
 export const WALLPAPER_ALLOWED_ACTIONS = new Set([
   'get-config',
   'save-config',
+  'get-state',
+  'set-config',
   'pick-media',
   'clear-media',
   'get-media-blob',
   'status',
+  'detect-steam',
+  'authorize-steam',
+  'scan-steam',
+  'select-steam',
+  'toggle-favorite',
+  'remove-recent',
+  'select-recent',
+  'dispatch-ui',
+  'request-runtime-bundle',
+  'request-hud-bundle',
+]);
+
+export const WALLPAPER_MUTATING_ACTIONS = new Set([
+  'save-config',
+  'set-config',
+  'pick-media',
+  'clear-media',
+  'authorize-steam',
+  'select-steam',
+  'toggle-favorite',
+  'remove-recent',
+  'select-recent',
 ]);
 
 export const SUGGESTER_MAX_PAYLOAD_BYTES = 131072;

@@ -1,8 +1,24 @@
 // 声明式多通道微内核注册表（全仓 17 通道唯一真相源：CHANNEL_REGISTRY / 磁盘缓存格式 / 探针片段 / 打包清单 / 预算报表）
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const { reconcileConfigAliases } = require('../config/schema.cjs');
 const { CHANNEL_TEARDOWN_MAP } = require('./channel-teardowns.cjs');
+
+const REPO_ROOT_DIR = path.resolve(__dirname, '..', '..');
+
+// Ch7 Wallpaper L0 声明文件列表（settings-ui-i18n.js 存在时自动并入，未合并时优雅回退两文件确保单分支门禁全绿）
+const WALLPAPER_L0_CANDIDATE_FILES = Object.freeze([
+  'vendor/wallpaper/wallpaper-client.js',
+  'vendor/wallpaper/settings-ui-i18n.js',
+  'vendor/wallpaper/wallpaper-settings-ui.js',
+]);
+const WALLPAPER_CHANNEL_FILES = Object.freeze(
+  WALLPAPER_L0_CANDIDATE_FILES.filter(
+    (rel) => rel !== 'vendor/wallpaper/settings-ui-i18n.js' || fs.existsSync(path.join(REPO_ROOT_DIR, rel))
+  )
+);
 
 // Ch8 3D 元素周期表模块文件清单（唯一声明源，打破 registry <-> builders-studio 环依赖）
 const PERIODIC_PICKER_MODULE_FILES = Object.freeze([
@@ -238,7 +254,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   defineSpec({
     id: 'wallpaper', cacheFormat: 'clientAndUi', channelNumber: 7, order: 70, tier: 'studio', topLevelPack: true,
     label: 'Background Wallpaper Studio',
-    files: ['vendor/wallpaper/wallpaper-client.js', 'vendor/wallpaper/wallpaper-settings-ui.js'],
+    files: WALLPAPER_CHANNEL_FILES,
     mountGlobal: '__agPrismWallpaper', bindingConst: 'WALLPAPER_BINDING',
     probeExtraKeys: ['hasWallpaperUi'], tracksSkippedNonHost: true, budgetBytes: 64 * 1024,
     probeLines: [

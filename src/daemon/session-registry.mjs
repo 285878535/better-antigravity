@@ -262,6 +262,8 @@ export class SessionRegistry {
           sidebarVerifiedDocument: -1,
           sidebarHostContextId: null,
           sidebarDocument: 0,
+          wallpaperRuntimeMounted: false,
+          wallpaperHudMounted: false,
           _rendererRpcInstalledDocGen: -1,
           lastOmniExpr: '',
           lastVerifyAt: 0,
@@ -305,6 +307,8 @@ export class SessionRegistry {
         entry._rendererRpcInstalledDocGen = -1;
         entry.inlineDiffSkipped = false;
         entry.wallpaperSkipped = false;
+        entry.wallpaperRuntimeMounted = false;
+        entry.wallpaperHudMounted = false;
         entry.suggesterSkipped = false;
         entry.projectPartitionsSkipped = false;
         resetEntryForNewDocument(entry);

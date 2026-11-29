@@ -1,0 +1,656 @@
+// Obsidian Prism — Channel 7 v4 64x36 Visual DNA Analyzer & 12-Grid Heatmap Module
+// Single-pass TypedArray pixel scanner: 12-grid luma/sat, 4 archetypes, upper-mid portrait saliency, 4 swatches & 8 toneKeys.
+
+(function (root) {
+  'use strict';
+  const G = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
+  if (!G) return;
+
+  const colorMod =
+    G.__agPrismWpOpticsColor ||
+    (typeof window !== 'undefined' && window.__agPrismWpOpticsColor) ||
+    (typeof require === 'function' ? require('./optics-color.js') : null);
+
+  const {
+    SRGB_LUT,
+    clampNum,
+    linearToSrgb255,
+    rgbToOklch,
+    oklchToRgb,
+    rgbToHex,
+    classifyToneKey,
+    computeApcaLc,
+    solveApcaSafeReaderAlpha,
+  } = colorMod;
+
+  let _cachedVisionMod = null;
+  function getVisionMod() {
+    if (_cachedVisionMod) return _cachedVisionMod;
+    const mod =
+      G.__agPrismWpOpticsVision ||
+      (typeof window !== 'undefined' && window.__agPrismWpOpticsVision) ||
+      null;
+    if (mod) {
+      _cachedVisionMod = mod;
+      return mod;
+    }
+    if (typeof require === 'function') {
+      try {
+        const reqMod = require('./optics-vision.js');
+        if (reqMod) {
+          _cachedVisionMod = reqMod;
+          return reqMod;
+        }
+      } catch {}
+    }
+    return null;
+  }
+
+  function extractForegroundDepthMask(rgba, w, h, saliencyRes, plaqueRect) {
+    const vm = getVisionMod();
+    if (vm && typeof vm.extractForegroundDepthMask === 'function') {
+      return vm.extractForegroundDepthMask(rgba, w, h, saliencyRes, plaqueRect);
+    }
+    return { eligible: false, reason: 'vision-module-unavailable', metrics: {} };
+  }
+
+  function fallbackPolarityPressure(dnaSummary, isDarkHost) {
+    const vm = getVisionMod();
+    if (vm && typeof vm.detectCrossPolarityPressure === 'function') {
+      return vm.detectCrossPolarityPressure(dnaSummary, isDarkHost);
+    }
+    const meanL = clampNum(dnaSummary && dnaSummary.meanLuma, 0, 1, isDarkHost ? 0.14 : 0.78);
+    const p85 = clampNum(dnaSummary && dnaSummary.p85Luma, 0, 1, meanL);
+    const p15 = clampNum(dnaSummary && dnaSummary.p15Luma, 0, 1, meanL);
+    const topGlare = clampNum(dnaSummary && dnaSummary.topRowGlare, 0, 1, meanL);
+    const ratio = isDarkHost
+      ? clampNum((meanL * 0.52 + p85 * 0.36 + topGlare * 0.12 - 0.26) / 0.68, 0, 1, 0)
+      : clampNum((0.60 - (meanL * 0.60 + p15 * 0.40)) / 0.58, 0, 1, 0);
+    const gap = isDarkHost
+      ? clampNum(meanL * 0.52 + p85 * 0.36 + topGlare * 0.12 - 0.16, 0, 1, 0)
+      : clampNum(0.84 - (meanL * 0.60 + p15 * 0.40), 0, 1, 0);
+    const r = Number(ratio.toFixed(3));
+    return {
+      shouldNudge: r > 0.35,
+      requiredDimRatio: r,
+      recommendedPolarity: isDarkHost ? 'light' : 'dark',
+      toneContrastGap: Number(gap.toFixed(3)),
+      reason: r > 0.35 ? (isDarkHost ? 'bright-artwork-on-dark-host' : 'dark-artwork-on-light-host') : 'polarity-aligned',
+    };
+  }
+
+  function computeDnaApcaDiagnostics(meanLuma, p85Luma, p15Luma, isLight) {
+    const panelRgb = isLight ? [244, 247, 251] : [11, 11, 14];
+    const fgRgb = isLight ? [15, 23, 42] : [236, 236, 239];
+    const effWallLuma = isLight ? meanLuma * 0.55 + p15Luma * 0.45 : meanLuma * 0.55 + p85Luma * 0.45;
+    const gray = typeof linearToSrgb255 === 'function' ? linearToSrgb255(effWallLuma) : Math.round(clampNum(effWallLuma, 0, 1, 0.5) * 255);
+    const wallRgb = [gray, gray, gray];
+    const rawWallLc = typeof computeApcaLc === 'function' ? computeApcaLc(fgRgb, wallRgb) : 0;
+    const readerSurfaceLc = typeof computeApcaLc === 'function' ? computeApcaLc(fgRgb, panelRgb) : (isLight ? 98 : -96);
+    const minSafeAlpha = typeof solveApcaSafeReaderAlpha === 'function'
+      ? solveApcaSafeReaderAlpha(panelRgb, wallRgb, fgRgb, 85)
+      : 0.82;
+    return {
+      rawWallLc,
+      readerSurfaceLc,
+      minSafeAlpha,
+      targetLc: 85,
+      meetsFloor: Math.abs(readerSurfaceLc) >= 85,
+    };
+  }
+
+  function selectRecommendedDirectorMood(archetype, polarityPressure, edgeDensity, isLight, smartComp) {
+    if (polarityPressure && polarityPressure.shouldNudge) return 'focus';
+    if (archetype === 'minimal-editorial') return 'editorial';
+    if (archetype === 'dark-neon' && !isLight && edgeDensity < 0.08) return 'immersive';
+    if (archetype === 'anime-vibrant' && smartComp && smartComp.confidence >= 0.42) return 'editorial';
+    return 'auto';
+  }
+
+  function buildDefaultSmartComposition(focal) {
+    const fx = clampNum(focal && focal.fx, 0.12, 0.88, 0.5);
+    const fy = clampNum(focal && focal.fy, 0.15, 0.85, 0.42);
+    const objX = Math.round(fx * 100);
+    const objY = Math.round(fy * 100);
+    return {
+      focalX: Number(fx.toFixed(4)),
+      focalY: Number(fy.toFixed(4)),
+      saliencyBox: { x: 0.25, y: 0.18, w: 0.5, h: 0.56 },
+      confidence: 0,
+      objectPositionX: objX,
+      objectPositionY: objY,
+      objectPositionCss: `${objX}% ${objY}%`,
+      avoidanceMode: 'center-balanced',
+      elapsedMs: 0,
+    };
+  }
+
+  // Unified mediaKey rule shared across client / backend / Studio
+  function computeMediaKey(slotOrSource, slotKeyOrIsLight) {
+    const isLight = typeof slotKeyOrIsLight === 'string'
+      ? slotKeyOrIsLight === 'light'
+      : Boolean(slotKeyOrIsLight);
+    const obj = slotOrSource && typeof slotOrSource === 'object' ? slotOrSource : {};
+    const src = obj.source && typeof obj.source === 'object' ? obj.source : obj;
+    const kind = typeof src.kind === 'string' ? src.kind : 'builtin';
+    if (kind === 'steam' && typeof src.steamId === 'string' && src.steamId.trim()) {
+      return `steam:${src.steamId.trim()}`;
+    }
+    if (kind === 'local') {
+      const assetId = typeof src.assetId === 'string' && src.assetId.trim() ? src.assetId.trim() : '';
+      if (assetId) return `local:${assetId}`;
+      const p = typeof src.path === 'string' ? src.path.trim() : '';
+      return `path:${p.toLowerCase()}`;
+    }
+    if (kind === 'none') return 'none';
+    const bid = typeof src.builtinId === 'string' && src.builtinId.trim()
+      ? src.builtinId.trim()
+      : (isLight ? 'daylight-blinds' : 'obsidian-caustics');
+    return `builtin:${bid}`;
+  }
+
+  function buildFallbackPalette(accentRgb, isLight) {
+    const seed0 = accentRgb || [91, 137, 214];
+    const seeds = [seed0, [155, 114, 203], [217, 119, 87], [80, 163, 123]];
+    return {
+      meanLuma: isLight ? 0.78 : 0.12,
+      p85Luma: isLight ? 0.88 : 0.22,
+      p15Luma: isLight ? 0.62 : 0.04,
+      swatches: seeds.map((s) => ({ rgb: s.slice(), hex: rgbToHex(s), oklch: rgbToOklch(s) })),
+    };
+  }
+
+  function buildFallbackDna(accentRgb, isLight) {
+    const pal = buildFallbackPalette(accentRgb, isLight);
+    const baseL = pal.meanLuma;
+    const gridLuma = [
+      [baseL, baseL, baseL, baseL],
+      [baseL, baseL, baseL, baseL],
+      [baseL, baseL, baseL, baseL],
+    ];
+    const gridSat = [
+      [0.06, 0.06, 0.06, 0.06],
+      [0.06, 0.06, 0.06, 0.06],
+      [0.06, 0.06, 0.06, 0.06],
+    ];
+    const archetype = isLight ? 'minimal-editorial' : 'dark-neon';
+    const baseRgb = (pal.swatches[0] && pal.swatches[0].rgb) || [91, 137, 214];
+    const edgeRgb = baseRgb.slice();
+    const warmth = Number(((edgeRgb[0] - edgeRgb[2]) / 255).toFixed(3));
+    const focal = { fx: 0.5, fy: 0.42 };
+    const smartComposition = buildDefaultSmartComposition(focal);
+    const polarityPressure = fallbackPolarityPressure({ meanLuma: pal.meanLuma, p85Luma: pal.p85Luma, p15Luma: pal.p15Luma, topRowGlare: baseL }, !isLight);
+    const apcaDiagnostics = computeDnaApcaDiagnostics(pal.meanLuma, pal.p85Luma, pal.p15Luma, isLight);
+    return {
+      meanLuma: pal.meanLuma,
+      p85Luma: pal.p85Luma,
+      p15Luma: pal.p15Luma,
+      meanChroma: 0.06,
+      highSatRatio: 0.08,
+      edgeDensity: 0.04,
+      pixelCount: 0,
+      gridLuma,
+      gridSat,
+      topRowGlare: baseL,
+      colGlare: [baseL, baseL, baseL, baseL],
+      edgeTemp: {
+        top: { rgb: edgeRgb.slice(), warmth },
+        right: { rgb: edgeRgb.slice(), warmth },
+        bottom: { rgb: edgeRgb.slice(), warmth },
+        left: { rgb: edgeRgb.slice(), warmth },
+      },
+      edgeColors: {
+        top: edgeRgb.slice(),
+        right: edgeRgb.slice(),
+        bottom: edgeRgb.slice(),
+        left: edgeRgb.slice(),
+      },
+      focal,
+      smartComposition,
+      polarityPressure,
+      recommendedDirectorMood: selectRecommendedDirectorMood(archetype, polarityPressure, 0.04, isLight, smartComposition),
+      apcaDiagnostics,
+      swatches: pal.swatches,
+      toneKey: classifyToneKey(baseRgb, 0.06),
+      archetype,
+      recommendedStage: 'melt',
+      recommendedExposure: isLight ? 0.34 : 0.40,
+      recommendedFocal: 'auto',
+      recommendedTopSpanPx: isLight ? 96 : 82,
+    };
+  }
+
+  // Zero-AI single-pass edge-gradient + saturation saliency focal detector
+  function analyzeImageSaliency(rgbaData, width, height) {
+    const w = Math.max(1, Math.floor(Number(width) || 0));
+    const h = Math.max(1, Math.floor(Number(height) || 0));
+    if (!rgbaData || rgbaData.length < 16) return { fx: 0.5, fy: 0.42 };
+    const totalPixels = Math.min(w * h, Math.floor(rgbaData.length / 4));
+    if (totalPixels < 4) return { fx: 0.5, fy: 0.42 };
+    const effW = Math.min(w, totalPixels);
+    const effH = Math.max(1, Math.floor(totalPixels / effW));
+    const luma = new Float32Array(effW * effH);
+    const sat = new Float32Array(effW * effH);
+    const skin = new Float32Array(effW * effH);
+
+    for (let i = 0; i < effW * effH; i++) {
+      const idx = i * 4;
+      const r = rgbaData[idx];
+      const g = rgbaData[idx + 1];
+      const b = rgbaData[idx + 2];
+      const a = rgbaData[idx + 3];
+      if (a < 20) continue;
+      luma[i] = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      sat[i] = (mx - mn) / 255;
+      const cb = 128 - 0.1687 * r - 0.3313 * g + 0.5 * b;
+      const cr = 128 + 0.5 * r - 0.4187 * g - 0.0813 * b;
+      skin[i] = cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173 ? 1.25 : 1.0;
+    }
+
+    let sumW = 0;
+    let sumWX = 0;
+    let sumWY = 0;
+    for (let y = 0; y < effH; y++) {
+      const rowOff = y * effW;
+      const nextRowOff = y + 1 < effH ? (y + 1) * effW : rowOff;
+      for (let x = 0; x < effW; x++) {
+        const cur = rowOff + x;
+        const right = x + 1 < effW ? cur + 1 : cur;
+        const down = nextRowOff + x;
+        const gx = Math.abs(luma[right] - luma[cur]);
+        const gy = Math.abs(luma[down] - luma[cur]);
+        const sal = ((gx + gy) * 1.15 + sat[cur] * 0.48) * skin[cur];
+        if (sal < 0.065) continue;
+        const weight = sal * sal;
+        sumW += weight;
+        sumWX += weight * ((x + 0.5) / effW);
+        sumWY += weight * ((y + 0.5) / effH);
+      }
+    }
+    if (sumW <= 1e-5) return { fx: 0.5, fy: 0.42 };
+    return {
+      fx: clampNum(sumWX / sumW, 0.12, 0.88, 0.5),
+      fy: clampNum(sumWY / sumW, 0.15, 0.85, 0.42),
+    };
+  }
+
+  // Single-pass 64x36 Visual DNA Analyzer (<3ms):
+  // - 4x3 (12-grid) luma & saturation matrices, topRowGlare, colGlare, 4-edge color temperatures
+  // - Upper-mid character/portrait weighted saliency (fx, fy) with y in [0.15, 0.55] boost
+  // - 4 hue-separated OKLCH swatches + canonical toneKey
+  // - 4-archetype optical director classification & auto-curated stage/exposure/focal/topSpan
+  function analyzeArtworkDna(rgbaData, width, height, opts = {}) {
+    const isLight = Boolean(opts && opts.isLight);
+    const fallbackAccent = (opts && opts.fallbackAccentRgb) || [91, 137, 214];
+    const reqW = Math.max(1, Math.floor(Number(width) || 64));
+    const reqH = Math.max(1, Math.floor(Number(height) || 36));
+    if (!rgbaData || rgbaData.length < 16) {
+      return buildFallbackDna(fallbackAccent, isLight);
+    }
+    const maxPixels = Math.floor(rgbaData.length / 4);
+    const totalPixels = Math.min(reqW * reqH, maxPixels);
+    if (totalPixels < 4) {
+      return buildFallbackDna(fallbackAccent, isLight);
+    }
+    const effW = totalPixels === reqW * reqH ? reqW : Math.min(reqW, totalPixels);
+    const effH = Math.max(1, Math.floor(totalPixels / effW));
+    const count = effW * effH;
+
+    const percepLuma = new Float32Array(count);
+    const satArr = new Float32Array(count);
+    const skinArr = new Float32Array(count);
+    const lumas = new Float64Array(count);
+
+    const gLumaSum = new Float64Array(12);
+    const gSatSum = new Float64Array(12);
+    const gCnt = new Int32Array(12);
+
+    let topR = 0, topG = 0, topB = 0, topN = 0;
+    let rightR = 0, rightG = 0, rightB = 0, rightN = 0;
+    let botR = 0, botG = 0, botB = 0, botN = 0;
+    let leftR = 0, leftG = 0, leftB = 0, leftN = 0;
+
+    // 13 hue bins (-1 neutral + 0..11 chromatic) x 3 lightness bins = 39 flat slots (0 GC allocations)
+    const bkR = new Float64Array(39);
+    const bkG = new Float64Array(39);
+    const bkB = new Float64Array(39);
+    const bkW = new Float64Array(39);
+    const bkCnt = new Int32Array(39);
+
+    let chromaSum = 0;
+    let maxChroma = 0;
+    let highSatCnt = 0;
+    let vividCnt = 0;
+    let validCnt = 0;
+    let lumaSum = 0;
+
+    const topBand = Math.max(1, Math.ceil(effH * 0.16));
+    const botBand = Math.max(0, effH - topBand);
+    const sideBand = Math.max(1, Math.ceil(effW * 0.14));
+    const rightBand = Math.max(0, effW - sideBand);
+    const RAD_TO_DEG = 180 / Math.PI;
+
+    for (let y = 0; y < effH; y++) {
+      const gRow = Math.min(2, ((y * 3) / effH) | 0);
+      const gRowOff = gRow * 4;
+      const rowOff = y * effW;
+      const inTop = y < topBand;
+      const inBot = y >= botBand;
+      for (let x = 0; x < effW; x++) {
+        const i = rowOff + x;
+        const off = i * 4;
+        const a = rgbaData[off + 3];
+        if (a < 20) continue;
+        const r = rgbaData[off];
+        const g = rgbaData[off + 1];
+        const b = rgbaData[off + 2];
+
+        const rl = SRGB_LUT[r];
+        const gl = SRGB_LUT[g];
+        const bl = SRGB_LUT[b];
+        const relL = 0.2126 * rl + 0.7152 * gl + 0.0722 * bl;
+        const pL = (0.299 * r + 0.587 * g + 0.114 * b) * (1 / 255);
+        const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+        const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+        const hsvSat = (mx - mn) * (1 / 255);
+
+        const lm = 0.4122214708 * rl + 0.5363325363 * gl + 0.0514459929 * bl;
+        const mm = 0.2119034982 * rl + 0.6806995451 * gl + 0.1073969566 * bl;
+        const sm = 0.0883024619 * rl + 0.2817188376 * gl + 0.6299787005 * bl;
+        const l_ = Math.cbrt(lm > 0 ? lm : 0);
+        const m_ = Math.cbrt(mm > 0 ? mm : 0);
+        const s_ = Math.cbrt(sm > 0 ? sm : 0);
+        const okL = 0.2104542553 * l_ + 0.793617785 * m_ - 0.0040720468 * s_;
+        const okA = 1.9779984951 * l_ - 2.428592205 * m_ + 0.4505937099 * s_;
+        const okB = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.808675766 * s_;
+        const okC = Math.sqrt(okA * okA + okB * okB);
+        let okH = Math.atan2(okB, okA) * RAD_TO_DEG;
+        if (okH < 0) okH += 360;
+
+        percepLuma[i] = pL;
+        satArr[i] = hsvSat;
+        const cb = 128 - 0.1687 * r - 0.3313 * g + 0.5 * b;
+        const cr = 128 + 0.5 * r - 0.4187 * g - 0.0813 * b;
+        skinArr[i] = cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173 ? 1.35 : 1.0;
+
+        lumas[validCnt] = relL;
+        lumaSum += relL;
+        validCnt += 1;
+        chromaSum += okC;
+        if (okC > maxChroma) maxChroma = okC;
+        if (okC >= 0.10 || hsvSat >= 0.42) highSatCnt += 1;
+        if (okC >= 0.14 || hsvSat >= 0.58) vividCnt += 1;
+
+        const gIdx = gRowOff + Math.min(3, ((x * 4) / effW) | 0);
+        gLumaSum[gIdx] += relL;
+        gSatSum[gIdx] += okC;
+        gCnt[gIdx] += 1;
+
+        if (inTop) { topR += r; topG += g; topB += b; topN += 1; }
+        if (inBot) { botR += r; botG += g; botB += b; botN += 1; }
+        if (x < sideBand) { leftR += r; leftG += g; leftB += b; leftN += 1; }
+        if (x >= rightBand) { rightR += r; rightG += g; rightB += b; rightN += 1; }
+
+        const hBin = okC < 0.028 ? 0 : Math.min(11, (okH / 30) | 0) + 1;
+        const lBin = okL < 0.333 ? 0 : (okL < 0.666 ? 1 : 2);
+        const slotIdx = hBin * 3 + lBin;
+        const extremePenalty = okL < 0.14 || okL > 0.94 ? 0.55 : 1.0;
+        const wt = (1 + okC * 14) * extremePenalty;
+        bkR[slotIdx] += r * wt;
+        bkG[slotIdx] += g * wt;
+        bkB[slotIdx] += b * wt;
+        bkW[slotIdx] += wt;
+        bkCnt[slotIdx] += 1;
+      }
+    }
+
+    if (!validCnt) {
+      return buildFallbackDna(fallbackAccent, isLight);
+    }
+
+    const sortedLumas = lumas.subarray(0, validCnt);
+    sortedLumas.sort();
+    const meanLuma = lumaSum / validCnt;
+    const p85Luma = sortedLumas[Math.min(validCnt - 1, Math.floor(validCnt * 0.85))];
+    const p15Luma = sortedLumas[Math.floor(validCnt * 0.15)];
+    const meanChroma = chromaSum / validCnt;
+    const highSatRatio = highSatCnt / validCnt;
+    const vividRatio = vividCnt / validCnt;
+
+    const gridLuma = [[], [], []];
+    const gridSat = [[], [], []];
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 4; c++) {
+        const idx = r * 4 + c;
+        const n = gCnt[idx];
+        gridLuma[r][c] = Number((n > 0 ? gLumaSum[idx] / n : meanLuma).toFixed(4));
+        gridSat[r][c] = Number((n > 0 ? gSatSum[idx] / n : meanChroma).toFixed(4));
+      }
+    }
+    const topMax = Math.max(gridLuma[0][0], gridLuma[0][1], gridLuma[0][2], gridLuma[0][3]);
+    const topAvg = (gridLuma[0][0] + gridLuma[0][1] + gridLuma[0][2] + gridLuma[0][3]) * 0.25;
+    const topRowGlare = Number((topMax * 0.65 + topAvg * 0.35).toFixed(4));
+    const colGlare = [0, 1, 2, 3].map((c) =>
+      Number((gridLuma[0][c] * 0.25 + gridLuma[1][c] * 0.50 + gridLuma[2][c] * 0.25).toFixed(4))
+    );
+
+    const finalizeEdge = (er, eg, eb, en) => {
+      const rgb = en > 0
+        ? [Math.round(er / en), Math.round(eg / en), Math.round(eb / en)]
+        : fallbackAccent.slice();
+      return {
+        rgb,
+        warmth: Number(((rgb[0] - rgb[2]) / 255).toFixed(3)),
+      };
+    };
+    const edgeTemp = {
+      top: finalizeEdge(topR, topG, topB, topN),
+      right: finalizeEdge(rightR, rightG, rightB, rightN),
+      bottom: finalizeEdge(botR, botG, botB, botN),
+      left: finalizeEdge(leftR, leftG, leftB, leftN),
+    };
+    const edgeColors = {
+      top: edgeTemp.top.rgb.slice(),
+      right: edgeTemp.right.rgb.slice(),
+      bottom: edgeTemp.bottom.rgb.slice(),
+      left: edgeTemp.left.rgb.slice(),
+    };
+
+    // Upper-mid weighted character/foreground saliency (fx, fy) + edge density
+    let sumW = 0;
+    let sumWX = 0;
+    let sumWY = 0;
+    let edgeGradSum = 0;
+    for (let y = 0; y < effH; y++) {
+      const ny = (y + 0.5) / effH;
+      const inUpperMid = ny >= 0.15 && ny <= 0.55;
+      const upperMidBoost = inUpperMid ? 1.65 : (ny > 0.85 ? 0.65 : 1.0);
+      const rowOff = y * effW;
+      const nextRowOff = y + 1 < effH ? (y + 1) * effW : rowOff;
+      for (let x = 0; x < effW; x++) {
+        const cur = rowOff + x;
+        const right = x + 1 < effW ? cur + 1 : cur;
+        const down = nextRowOff + x;
+        const grad = Math.abs(percepLuma[right] - percepLuma[cur]) + Math.abs(percepLuma[down] - percepLuma[cur]);
+        edgeGradSum += grad;
+        const faceBoost = inUpperMid && (skinArr[cur] > 1.0 || satArr[cur] > 0.28) ? 1.35 : 1.0;
+        const sal = (grad * 1.25 + satArr[cur] * 0.52) * skinArr[cur] * upperMidBoost * faceBoost;
+        if (sal < 0.065) continue;
+        const weight = sal * sal;
+        sumW += weight;
+        sumWX += weight * ((x + 0.5) / effW);
+        sumWY += weight * ny;
+      }
+    }
+    const edgeDensity = Number((edgeGradSum / Math.max(1, count)).toFixed(4));
+    const focal = sumW <= 1e-5
+      ? { fx: 0.5, fy: 0.42 }
+      : {
+          fx: clampNum(sumWX / sumW, 0.12, 0.88, 0.5),
+          fy: clampNum(sumWY / sumW, 0.15, 0.85, 0.42),
+        };
+
+    // 4 hue-separated aesthetic OKLCH swatches
+    const ranked = [];
+    for (let s = 0; s < 39; s++) {
+      const cnt = bkCnt[s];
+      if (cnt <= 0 || bkW[s] <= 0) continue;
+      const rgb = [Math.round(bkR[s] / bkW[s]), Math.round(bkG[s] / bkW[s]), Math.round(bkB[s] / bkW[s])];
+      const oklch = rgbToOklch(rgb);
+      const isDullBackdrop = oklch.C < 0.05 && (oklch.L < 0.22 || oklch.L > 0.92);
+      const lQual = isDullBackdrop ? 0.14 : (oklch.L >= 0.24 && oklch.L <= 0.86 ? 1.25 : 0.78);
+      const pop = Math.pow(cnt, 0.72);
+      ranked.push({ rgb, hex: rgbToHex(rgb), oklch, score: pop * (0.32 + oklch.C * 15.0) * lQual });
+    }
+    ranked.sort((a, b) => b.score - a.score);
+
+    const swatches = [];
+    for (let i = 0; i < ranked.length && swatches.length < 4; i++) {
+      const cand = ranked[i];
+      const dup = swatches.some((s) => {
+        const dr = s.rgb[0] - cand.rgb[0];
+        const dg = s.rgb[1] - cand.rgb[1];
+        const db = s.rgb[2] - cand.rgb[2];
+        const dist = Math.sqrt(dr * dr + dg * dg + db * db);
+        let dh = Math.abs(s.oklch.H - cand.oklch.H);
+        if (dh > 180) dh = 360 - dh;
+        const bothChromatic = s.oklch.C >= 0.04 && cand.oklch.C >= 0.04;
+        return dist < 40 || (bothChromatic && dh < 26 && Math.abs(s.oklch.L - cand.oklch.L) < 0.22);
+      });
+      if (!dup) swatches.push({ rgb: cand.rgb, hex: cand.hex, oklch: cand.oklch });
+    }
+    const baseSwatch = swatches[0] || { rgb: fallbackAccent.slice(), oklch: rgbToOklch(fallbackAccent) };
+    const isLowChroma = meanChroma < 0.036 && maxChroma < 0.085;
+    while (swatches.length < 4) {
+      const idx = swatches.length;
+      let rgb;
+      if (isLowChroma) {
+        const lStep = clampNum(0.32 + idx * 0.16, 0.24, 0.82, 0.56);
+        rgb = oklchToRgb(lStep, 0.014, baseSwatch.oklch.H || 252);
+      } else {
+        const nextH = (baseSwatch.oklch.H + idx * 52) % 360;
+        const nextL = clampNum(baseSwatch.oklch.L + (idx % 2 === 0 ? 0.08 : -0.06), 0.34, 0.78, 0.58);
+        const nextC = clampNum(Math.max(0.08, baseSwatch.oklch.C * 0.88), 0.06, 0.18, 0.12);
+        rgb = oklchToRgb(nextL, nextC, nextH);
+      }
+      swatches.push({ rgb, hex: rgbToHex(rgb), oklch: rgbToOklch(rgb) });
+    }
+
+    const toneKey = classifyToneKey(swatches[0].rgb, meanChroma);
+
+    // 4-archetype optical director classification
+    const hasNeonAccents = vividRatio >= 0.012 || (highSatRatio >= 0.025 && maxChroma >= 0.11);
+    let archetype;
+    if (meanLuma < 0.24 && p85Luma < 0.58 && (hasNeonAccents || maxChroma >= 0.08)) {
+      archetype = 'dark-neon';
+    } else if (
+      (meanChroma < 0.036 && highSatRatio < 0.08 && maxChroma < 0.095) ||
+      (meanLuma >= 0.22 && meanChroma < 0.044 && edgeDensity < 0.045 && highSatRatio < 0.08)
+    ) {
+      archetype = 'minimal-editorial';
+    } else if (meanLuma < 0.24 && p85Luma < 0.58) {
+      archetype = 'dark-neon';
+    } else if (vividRatio >= 0.24 || (highSatRatio >= 0.36 && edgeDensity >= 0.055) || (meanChroma >= 0.115 && highSatRatio >= 0.26)) {
+      archetype = 'anime-vibrant';
+    } else if (meanLuma >= 0.46 || (topRowGlare >= 0.60 && meanLuma >= 0.32)) {
+      archetype = 'bright-scenic';
+    } else if (meanChroma >= 0.075) {
+      archetype = 'anime-vibrant';
+    } else if (meanLuma < 0.28) {
+      archetype = 'dark-neon';
+    } else {
+      archetype = 'minimal-editorial';
+    }
+
+    let recommendedStage = 'melt';
+    let recommendedExposure = isLight ? 0.36 : 0.44;
+    let recommendedFocal = 'auto';
+    let recommendedTopSpanPx = Math.round(clampNum(74 + topRowGlare * 56, 74, 132, 96));
+
+    if (archetype === 'anime-vibrant') {
+      recommendedStage = 'melt';
+      recommendedExposure = isLight ? 0.36 : 0.46;
+      recommendedFocal = 'auto';
+      recommendedTopSpanPx = Math.round(clampNum(76 + topRowGlare * 56, 76, 132, 108));
+    } else if (archetype === 'dark-neon') {
+      recommendedStage = 'melt';
+      recommendedExposure = isLight ? 0.32 : 0.56;
+      recommendedFocal = 'auto';
+      recommendedTopSpanPx = Math.round(clampNum(74 + topRowGlare * 52, 74, 126, 80));
+    } else if (archetype === 'bright-scenic') {
+      recommendedStage = 'melt';
+      recommendedExposure = isLight ? 0.42 : 0.34;
+      recommendedFocal = 'auto';
+      recommendedTopSpanPx = Math.round(clampNum(88 + topRowGlare * 44, 88, 132, 122));
+    } else {
+      recommendedStage = 'island';
+      recommendedExposure = isLight ? 0.44 : 0.50;
+      recommendedFocal = 'center';
+      recommendedTopSpanPx = Math.round(clampNum(74 + topRowGlare * 50, 74, 124, 84));
+    }
+
+    const vm = getVisionMod();
+    const smartComposition = vm && typeof vm.analyzeSmartComposition === 'function'
+      ? vm.analyzeSmartComposition(rgbaData, effW, effH, opts && opts.layoutMetrics)
+      : buildDefaultSmartComposition(focal);
+    const polarityPressure = fallbackPolarityPressure(
+      { meanLuma, p85Luma, p15Luma, topRowGlare },
+      !isLight
+    );
+    const apcaDiagnostics = computeDnaApcaDiagnostics(meanLuma, p85Luma, p15Luma, isLight);
+    const recommendedDirectorMood = selectRecommendedDirectorMood(
+      archetype,
+      polarityPressure,
+      edgeDensity,
+      isLight,
+      smartComposition
+    );
+
+    return {
+      meanLuma: Number(meanLuma.toFixed(4)),
+      p85Luma: Number(p85Luma.toFixed(4)),
+      p15Luma: Number(p15Luma.toFixed(4)),
+      meanChroma: Number(meanChroma.toFixed(4)),
+      highSatRatio: Number(highSatRatio.toFixed(4)),
+      edgeDensity,
+      pixelCount: validCnt,
+      gridLuma,
+      gridSat,
+      topRowGlare,
+      colGlare,
+      edgeTemp,
+      edgeColors,
+      focal,
+      smartComposition,
+      polarityPressure,
+      recommendedDirectorMood,
+      apcaDiagnostics,
+      swatches,
+      toneKey,
+      archetype,
+      recommendedStage,
+      recommendedExposure,
+      recommendedFocal,
+      recommendedTopSpanPx,
+    };
+  }
+
+  const exported = {
+    computeMediaKey,
+    buildFallbackPalette,
+    buildFallbackDna,
+    analyzeImageSaliency,
+    analyzeArtworkDna,
+    extractForegroundDepthMask,
+  };
+
+  G.__agPrismWpOpticsDna = exported;
+  if (typeof window !== 'undefined') {
+    window.__agPrismWpOpticsDna = exported;
+  }
+  if (typeof module === 'object' && module.exports) {
+    module.exports = exported;
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);

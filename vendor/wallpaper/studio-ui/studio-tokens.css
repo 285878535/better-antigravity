@@ -1,0 +1,206 @@
+/* ==========================================================================
+   Obsidian Prism - Wallpaper Studio v5 Gestalt Tokens (4 Skins + Dual Theme)
+   3-tier tonal steps (Delta-L* >= 6.1), APCA |Lc| >= 67 muted, >= 90 main, >= 77 primary
+   Rules: Pure ASCII, zero relational pseudo-class selectors, zero oklch color-mix
+   ========================================================================== */
+
+*, *::before, *::after { box-sizing: border-box; }
+html { interpolate-size: allow-keywords; }
+
+/* Skin 1 (Default Dark): prism-obsidian */
+:root,
+html[data-skin="prism-obsidian"],
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --surface-canvas: #090a0e;
+  --surface-recessed: #161922;
+  --surface-elevated: #232836;
+  --surface-hover: #2d3345;
+  --surface-floating: #2a3040;
+
+  --ag-cs-tonal-0: var(--surface-canvas);
+  --ag-cs-tonal-1: var(--surface-canvas);
+  --ag-cs-tonal-2: var(--surface-recessed);
+  --ag-cs-tonal-3: var(--surface-elevated);
+  --ag-cs-tonal-4: var(--surface-hover);
+
+  --background: var(--surface-canvas);
+  --foreground: #f5f6fa;
+  --secondary-foreground: #d8dce8;
+  --muted-foreground: #c5cad9;
+
+  --primary: #2e62cc;
+  --primary-ink: #8cb7ff;
+  --primary-soft: color-mix(in oklab, #4c8df6 18%, #161922);
+  --primary-foreground: #ffffff;
+  --focus-ring: #82b3ff;
+
+  --pad-bg: #0f1118;
+  --pad-edge: rgba(255, 255, 255, 0.16);
+  --specular-color: rgba(255, 255, 255, 0.08);
+  --nudge-bg: #221d14;
+  --nudge-fg: #f4cf86;
+  --nudge-edge: rgba(244, 207, 134, 0.34);
+
+  --warning: #f4cf86;
+  --warning-soft: #261f12;
+  --warning-border: rgba(244, 207, 134, 0.42);
+  --danger: #f47a74;
+  --danger-soft: rgba(229, 83, 75, 0.18);
+  --toast-bg: rgba(34, 38, 50, 0.96);
+
+  --font-sans: "Google Sans", "Google Sans Text", "Inter", "Segoe UI Variable", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: "Google Sans Mono", "JetBrains Mono", "SF Mono", Consolas, monospace;
+
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-pill: 999px;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-std: cubic-bezier(0.2, 0, 0, 1);
+  --ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+}
+
+/* Skin 2 (Warm Dark): prism-warm */
+html[data-skin="prism-warm"] {
+  color-scheme: dark;
+  --surface-canvas: #0b0a08;
+  --surface-recessed: #1b1916;
+  --surface-elevated: #292622;
+  --surface-hover: #35312c;
+  --surface-floating: #302c27;
+
+  --foreground: #f6f3ed;
+  --secondary-foreground: #dfd9ce;
+  --muted-foreground: #c9c2b5;
+
+  --primary: #bd5635;
+  --primary-ink: #f09e82;
+  --primary-soft: color-mix(in oklab, #d97757 18%, #1b1916);
+  --primary-foreground: #ffffff;
+  --focus-ring: #f09e82;
+
+  --pad-bg: #13110e;
+  --pad-edge: rgba(246, 243, 237, 0.16);
+  --nudge-bg: #272015;
+  --nudge-fg: #f3ce88;
+  --nudge-edge: rgba(243, 206, 136, 0.34);
+  --toast-bg: rgba(40, 36, 31, 0.96);
+}
+
+/* Skin 3 (Cool Paper Light): prism-crystal & generic light host */
+html[data-theme="light"],
+html[data-skin="prism-crystal"] {
+  color-scheme: light;
+  --surface-canvas: #f7f9fc;
+  --surface-recessed: #dfe6f2;
+  --surface-elevated: #ffffff;
+  --surface-hover: #d1dceb;
+  --surface-floating: #ffffff;
+
+  --foreground: #070b14;
+  --secondary-foreground: #222e42;
+  --muted-foreground: #3b4b63;
+
+  --primary: #1d58d8;
+  --primary-ink: #1a4fc4;
+  --primary-soft: color-mix(in oklab, #2563eb 13%, #f7f9fc);
+  --primary-foreground: #ffffff;
+  --focus-ring: #1d58d8;
+
+  --pad-bg: #e7edf6;
+  --pad-edge: rgba(15, 23, 42, 0.18);
+  --specular-color: rgba(255, 255, 255, 0.92);
+  --nudge-bg: #f6ead4;
+  --nudge-fg: #6b4308;
+  --nudge-edge: rgba(120, 74, 12, 0.30);
+
+  --warning: #7c4805;
+  --warning-soft: #f6ead4;
+  --warning-border: rgba(146, 86, 10, 0.34);
+  --danger: #b91c1c;
+  --danger-soft: rgba(185, 28, 28, 0.12);
+  --toast-bg: rgba(255, 255, 255, 0.97);
+}
+
+/* Skin 4 (Warm Folio Paper Light): prism-alabaster */
+html[data-skin="prism-alabaster"] {
+  color-scheme: light;
+  --surface-canvas: #faf7f1;
+  --surface-recessed: #eae4d8;
+  --surface-elevated: #fffdf9;
+  --surface-hover: #ddd5c6;
+  --surface-floating: #fffdf9;
+
+  --foreground: #0b0907;
+  --secondary-foreground: #2e2a25;
+  --muted-foreground: #474139;
+
+  --primary: #b54f2d;
+  --primary-ink: #963b1c;
+  --primary-soft: color-mix(in oklab, #c96442 15%, #faf7f1);
+  --primary-foreground: #ffffff;
+  --focus-ring: #963b1c;
+
+  --pad-bg: #ece6da;
+  --pad-edge: rgba(24, 22, 19, 0.18);
+  --nudge-bg: #f3e6cf;
+  --nudge-fg: #684008;
+  --nudge-edge: rgba(114, 70, 10, 0.30);
+  --toast-bg: rgba(255, 253, 248, 0.97);
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--surface-canvas);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.68;
+  text-autospace: normal;
+  text-spacing-trim: space-first;
+  font-feature-settings: "chws" 1;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+.tabular { font-variant-numeric: tabular-nums; }
+.is-hidden { display: none !important; }
+
+.studio-app {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  min-width: 0;
+  overflow: hidden;
+  background-color: var(--surface-canvas);
+}
+
+/* Global accessible keyboard focus indicator (never suppressed) */
+:is(button, input, summary, canvas, [tabindex], [role="slider"]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  :is(button, input, summary, canvas, [tabindex], [role="slider"]):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}

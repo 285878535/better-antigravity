@@ -40,6 +40,7 @@ const RUNTIME_PARTS = [
   'src/runtime/reduced-motion-guard.js',
   'src/runtime/font-customizer.js',
   'src/runtime/ripple-worker.js',
+  'src/runtime/theme-toggle.js',
   'i18n-core.js',
   'animated-icons.js',
   'motion-engine.js',

@@ -210,11 +210,35 @@ const WALLPAPER_REMOVE_EXPRESSION = `(() => {
       try { v.src = ''; } catch {}
       try { v.load?.(); } catch {}
     });
+    document.querySelectorAll?.('#ag-prism-wallpaper-root canvas, #ag-prism-wp-hud canvas, #ag-prism-wp-fg-canvas')?.forEach?.((c) => {
+      try { c.width = 0; c.height = 0; } catch {}
+    });
   } catch {}
+  try { (window.__agPrismWallpaperHud || globalThis.__agPrismWallpaperHud)?.destroy?.(); } catch {}
   try { (window.__agPrismWallpaper || globalThis.__agPrismWallpaper)?.destroy?.(); } catch {}
   try { (window.__agPrismWallpaperBridge || globalThis.__agPrismWallpaperBridge)?.dispose?.(); } catch {}
-  try { document.getElementById?.('ag-prism-wallpaper-root')?.remove?.(); } catch {}
-  try { document.getElementById?.('ag-prism-wallpaper-css')?.remove?.(); } catch {}
+  [
+    'ag-prism-wallpaper-root',
+    'ag-prism-wallpaper-css',
+    'ag-prism-wallpaper-ui-css',
+    'ag-prism-wp-optics-css',
+    'ag-prism-wp-hud',
+    'ag-prism-wp-hud-css',
+    'ag-prism-wp-plaque',
+    'ag-prism-wp-plaque-css',
+    'ag-prism-wp-pulse-line',
+    'ag-prism-wp-split-curtain',
+    'ag-prism-wp-fg-canvas',
+    'ag-prism-wp-hitl-rim',
+    'ag-prism-wp-ripple-ring',
+  ].forEach((id) => {
+    try { document.getElementById?.(id)?.remove?.(); } catch {}
+  });
+  try {
+    document.querySelectorAll?.('[data-ag-prism-wp-hidden]')?.forEach?.((el) => {
+      el.removeAttribute?.('data-ag-prism-wp-hidden');
+    });
+  } catch {}
   try {
     const slot = document.querySelector?.('[data-testid="prism-wallpaper-slot"]');
     if (slot) {
@@ -226,27 +250,155 @@ const WALLPAPER_REMOVE_EXPRESSION = `(() => {
   try {
     const de = document.documentElement;
     if (de) {
-      de.removeAttribute?.('data-ag-prism-wallpaper');
-      de.removeAttribute?.('data-ag-prism-wallpaper-hole');
+      [
+        'data-ag-prism-wallpaper',
+        'data-ag-prism-wallpaper-hole',
+        'data-ag-prism-wp-peek',
+        'data-ag-prism-wp-split',
+        'data-ag-prism-wp-rim',
+        'data-ag-prism-wp-stage',
+        'data-ag-prism-wp-scene',
+        'data-ag-prism-wp-narrow',
+        'data-ag-prism-wp-grain',
+        'data-ag-prism-wp-breath',
+        'data-ag-prism-wp-ap-right',
+        'data-ag-prism-wp-ap-side',
+        'data-ag-prism-wp-paper-veil',
+        'data-ag-prism-wp-brand',
+        'data-ag-prism-wp-amb',
+        'data-ag-prism-wp-curated',
+        'data-ag-prism-wp-curtain',
+        'data-ag-prism-wp-focus',
+        'data-ag-prism-wp-pulse',
+        'data-ag-wp-act',
+        'data-ag-wp-depth-sandwich',
+        'data-ag-wp-ripple',
+        'data-ag-wp-mood',
+      ].forEach((a) => de.removeAttribute?.(a));
+      if (de.attributes && typeof de.attributes.length === 'number') {
+        Array.from(de.attributes).forEach((attr) => {
+          if (attr && typeof attr.name === 'string' && (attr.name.startsWith('data-ag-prism-wp-') || attr.name.startsWith('data-ag-wp-'))) {
+            de.removeAttribute?.(attr.name);
+          }
+        });
+      }
       if (de.style && typeof de.style.removeProperty === 'function') {
-        ['--ag-prism-wp-opacity', '--ag-prism-wp-blur', '--ag-prism-wp-blur-pad', '--ag-prism-wp-dim', '--ag-prism-wp-fit'].forEach((p) =>
-          de.style.removeProperty(p)
-        );
+        [
+          '--ag-prism-wp-opacity',
+          '--ag-prism-wp-media-opacity',
+          '--ag-prism-wp-blur',
+          '--ag-prism-wp-filter',
+          '--ag-prism-wp-blur-pad',
+          '--ag-prism-wp-dim',
+          '--ag-prism-wp-fit',
+          '--ag-prism-wp-scrim-rgb',
+          '--ag-prism-wp-sidebar-rgb',
+          '--ag-prism-wp-tint-rgb',
+          '--ag-prism-wp-rim-rgb',
+          '--ag-prism-wp-reading-alpha',
+          '--ag-prism-wp-sidebar-alpha',
+          '--ag-prism-wp-home-alpha',
+          '--ag-prism-wp-shell-alpha',
+          '--ag-prism-wp-split-x',
+          '--ag-prism-wp-px',
+          '--ag-prism-wp-py',
+          '--ag-prism-wp-scale',
+          '--ag-prism-wp-l0',
+          '--ag-prism-wp-l1',
+          '--ag-prism-wp-l2',
+          '--ag-prism-wp-l3',
+          '--ag-prism-wp-l4',
+          '--ag-prism-wp-l0-rgb',
+          '--ag-prism-wp-l1-rgb',
+          '--ag-prism-wp-l2-rgb',
+          '--ag-prism-wp-l3-rgb',
+          '--ag-prism-wp-l4-rgb',
+          '--ag-prism-wp-code-bg',
+          '--ag-prism-wp-code-rgb',
+          '--ag-prism-wp-code-head-rgb',
+          '--ag-prism-wp-border',
+          '--ag-prism-wp-border-strong',
+          '--ag-prism-wp-divider',
+          '--ag-prism-wp-rim-top',
+          '--ag-prism-wp-shadow',
+          '--ag-prism-wp-island-shadow',
+          '--ag-prism-wp-surf-alpha',
+          '--ag-prism-wp-comp-alpha',
+          '--ag-prism-wp-code-alpha',
+          '--ag-prism-wp-focal-x',
+          '--ag-prism-wp-focal-y',
+          '--ag-prism-wp-obj-pos',
+          '--ag-prism-wp-col-left',
+          '--ag-prism-wp-col-right',
+          '--ag-prism-wp-col-width',
+          '--ag-prism-wp-melt-bg',
+          '--ag-prism-wp-sidebar-melt',
+          '--ag-prism-wp-top-guard',
+          '--ag-prism-wp-local-cloud',
+          '--ag-prism-wp-ap-l',
+          '--ag-prism-wp-ap-t',
+          '--ag-prism-wp-ap-r',
+          '--ag-prism-wp-ap-b',
+          '--ag-prism-wp-ap-w',
+          '--ag-prism-wp-ap-h',
+          '--ag-prism-wp-sb-ap-t',
+          '--ag-prism-wp-sb-ap-b',
+          '--ag-prism-wp-sb-ap-h',
+          '--ag-prism-wp-amb-rgb',
+          '--ag-prism-wp-amb-top',
+          '--ag-prism-wp-amb-rim',
+          '--ag-prism-wp-brand-rgb',
+          '--ag-prism-wp-brand-hex',
+          '--ag-prism-wp-brand-fg',
+          '--ag-prism-wp-brand-soft',
+          '--ag-prism-wp-brand-border',
+        ].forEach((p) => de.style.removeProperty(p));
+        if (typeof de.style.length === 'number' && typeof de.style.item === 'function') {
+          const extra = [];
+          for (let i = 0; i < de.style.length; i++) {
+            const k = de.style.item(i);
+            if (k && k.startsWith('--ag-prism-wp-')) extra.push(k);
+          }
+          extra.forEach((p) => de.style.removeProperty(p));
+        }
       }
     }
   } catch {}
-  try { delete window.__agPrismWallpaper; } catch {}
-  try { delete globalThis.__agPrismWallpaper; } catch {}
-  try { delete window.__agPrismWallpaperFactory; } catch {}
-  try { delete globalThis.__agPrismWallpaperFactory; } catch {}
-  try { delete window.__agPrismWallpaperSettingsUi; } catch {}
-  try { delete globalThis.__agPrismWallpaperSettingsUi; } catch {}
-  try { delete window.__prismMountWallpaperUi; } catch {}
-  try { delete globalThis.__prismMountWallpaperUi; } catch {}
-  try { delete window.__agPrismWallpaperBridge; } catch {}
-  try { delete globalThis.__agPrismWallpaperBridge; } catch {}
-  try { delete window.__agPrismWallpaperResolve; } catch {}
-  try { delete globalThis.__agPrismWallpaperResolve; } catch {}
+  [
+    '__agPrismWallpaper',
+    '__agPrismWallpaperFactory',
+    '__agPrismWallpaperRuntime',
+    '__agPrismWallpaperRuntimeFactory',
+    '__agPrismWallpaperSettingsUi',
+    '__agPrismWallpaperSettingsI18n',
+    '__agPrismWpSettingsI18n',
+    '__prismMountWallpaperUi',
+    '__agPrismWallpaperBridge',
+    '__agPrismWallpaperResolve',
+    '__agPrismWallpaperProcedural',
+    '__agPrismWallpaperOpticsColor',
+    '__agPrismWallpaperOpticsDna',
+    '__agPrismWallpaperOpticsTokens',
+    '__agPrismWallpaperOpticsCss',
+    '__agPrismWallpaperOpticsLayout',
+    '__agPrismWallpaperLivingStage',
+    '__agPrismWallpaperHomePlaque',
+    '__agPrismWallpaperHud',
+    '__agPrismWallpaperHudFactory',
+    '__agPrismWallpaperHudI18n',
+    '__agPrismWallpaperHudStyles',
+  ].forEach((k) => {
+    try { delete window[k]; } catch {}
+    try { delete globalThis[k]; } catch {}
+  });
+  try {
+    for (const k of Object.keys(window)) {
+      if ((k.startsWith('__agPrismWallpaper') || k.startsWith('__agPrismWp')) && k !== '__agPrismWallpaperCall') {
+        try { delete window[k]; } catch {}
+        try { delete globalThis[k]; } catch {}
+      }
+    }
+  } catch {}
   return { ok: true, status: 'off' };
 })()`;
 

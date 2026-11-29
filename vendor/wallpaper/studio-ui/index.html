@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-skin="prism-obsidian" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark light">
+  <title>Wallpaper Studio</title>
+  <link rel="stylesheet" href="./studio-tokens.css">
+  <link rel="stylesheet" href="./studio-layout.css">
+  <link rel="stylesheet" href="./studio-components.css">
+  <script src="/preload.js"></script>
+  <script src="./studio-i18n.js" defer></script>
+  <script src="./studio-api.js" defer></script>
+  <script src="./studio-state.js" defer></script>
+  <script src="./studio-pad.js" defer></script>
+  <script src="./studio-gallery.js" defer></script>
+  <script src="./studio-app.js" defer></script>
+</head>
+<body>
+  <div id="studio-app" class="studio-app" data-enabled="false">
+    <!-- Layer 1 Topbar: Minimal Title, Master Switch, Slot & HUD Entry -->
+    <header class="studio-topbar">
+      <div class="topbar-row">
+        <div class="brand-group">
+          <h1 id="brand-title" class="brand-title">Wallpaper Studio</h1>
+        </div>
+        <div class="power-wrap">
+          <button
+            id="btn-theme-toggle"
+            class="theme-toggle-pill"
+            type="button"
+            data-theme-mode="auto"
+            aria-pressed="false"
+            aria-label="暗色"
+          >
+            <span id="theme-toggle-icon" class="btn-icon" aria-hidden="true"></span>
+            <span id="theme-toggle-label" class="btn-text">暗色</span>
+          </button>
+          <span id="power-label" class="power-label">已关闭</span>
+          <button
+            id="master-toggle"
+            class="toggle-switch"
+            type="button"
+            role="switch"
+            aria-checked="false"
+            aria-labelledby="power-label"
+          >
+            <span class="toggle-thumb" aria-hidden="true"></span>
+          </button>
+        </div>
+      </div>
+
+      <div class="topbar-row">
+        <button id="btn-floating-hud" class="hud-cta-btn" type="button">
+          <span id="hud-cta-icon" class="btn-icon" aria-hidden="true"></span>
+          <span id="hud-cta-label" class="btn-text">悬浮调光</span>
+        </button>
+
+        <div id="slot-segmented" class="slot-capsule" role="tablist" aria-label="Theme Slot">
+          <button
+            id="slot-btn-dark"
+            class="slot-pill is-active"
+            type="button"
+            role="tab"
+            aria-selected="true"
+            data-slot="dark"
+          >
+            <span id="slot-label-dark">暗色槽</span>
+          </button>
+          <button
+            id="slot-btn-light"
+            class="slot-pill"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            data-slot="light"
+          >
+            <span id="slot-label-light">浅色槽</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Cross-Polarity Gentle Nudge Capsule (hidden by default; never forces theme switch) -->
+      <div id="polarity-nudge-bar" class="polarity-nudge-bar is-hidden" role="note">
+        <span id="polarity-nudge-text" class="polarity-nudge-text"></span>
+        <div class="polarity-nudge-actions">
+          <button id="btn-nudge-preview" class="nudge-btn" type="button">预览</button>
+          <button id="btn-nudge-dismiss" class="nudge-btn" type="button">知晓</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Single-Axis Vertical F-Pattern Workspace -->
+    <main class="studio-scroll">
+      <!-- Dormant Wake Banner (visible only when wallpaper is off) -->
+      <section id="wake-banner" class="wake-banner">
+        <span id="wake-banner-text" class="wake-text">已暂停 · 点选任意壁纸或开启开关即刻启用</span>
+        <button id="btn-wake-enable" class="wake-btn" type="button">立即开启</button>
+      </section>
+
+      <!-- Layer 1: Frameless Gallery Curation (3 Source Tabs) -->
+      <section class="studio-section section-gallery" aria-labelledby="gallery-heading">
+        <div class="section-head">
+          <h2 id="gallery-heading" class="section-title">壁纸画廊</h2>
+          <span id="active-source-pill" class="source-pill">黑曜焦散</span>
+        </div>
+
+        <div id="gallery-tabs" class="segmented-bar segmented-3" role="tablist">
+          <button
+            id="tab-btn-builtin"
+            class="seg-btn is-active"
+            type="button"
+            role="tab"
+            aria-selected="true"
+            data-tab="builtin"
+          >内置母带</button>
+          <button
+            id="tab-btn-local"
+            class="seg-btn"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            data-tab="local"
+          >本地壁纸</button>
+          <button
+            id="tab-btn-steam"
+            class="seg-btn"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            data-tab="steam"
+          >Steam 工坊</button>
+        </div>
+
+        <!-- Tab 1: Built-in Optical Masters (Golden Trio) -->
+        <div id="panel-builtin" class="tab-panel is-active" role="tabpanel" aria-labelledby="tab-btn-builtin">
+          <div id="builtin-grid" class="card-grid card-grid-trio"></div>
+        </div>
+
+        <!-- Tab 2: Local Wallpapers & Starred Filter -->
+        <div id="panel-local" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-local" hidden>
+          <div class="local-actions-row">
+            <button id="btn-pick-media" class="pick-media-btn" type="button">
+              <span id="pick-media-icon" class="pick-icon" aria-hidden="true"></span>
+              <span class="pick-copy">
+                <span id="pick-media-title" class="pick-title">添加本地壁纸</span>
+                <span id="pick-media-sub" class="pick-sub">JPG · PNG · WebP · MP4 · WebM</span>
+              </span>
+            </button>
+            <button id="btn-clear-media" class="clear-media-btn is-hidden" type="button" title="清除当前壁纸">
+              <span id="clear-media-icon" class="btn-icon" aria-hidden="true"></span>
+            </button>
+          </div>
+
+          <div id="local-filter-bar" class="filter-pills" role="group">
+            <button id="local-filter-all" class="filter-pill is-active" type="button" data-local-filter="all">全部历史</button>
+            <button id="local-filter-fav" class="filter-pill" type="button" data-local-filter="favorites">已收藏</button>
+          </div>
+
+          <div id="recent-block" class="recent-block">
+            <div class="subhead-row">
+              <span id="recent-subhead" class="subhead-label">本地历史</span>
+              <span id="recent-count" class="subhead-meta tabular">0</span>
+            </div>
+            <div id="recent-grid" class="card-grid"></div>
+            <div id="recent-empty" class="empty-note">尚未添加本地图片或视频</div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Steam Wallpaper Engine (431960) -->
+        <div id="panel-steam" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-steam" hidden>
+          <div id="steam-onboard" class="steam-onboard">
+            <div class="steam-onboard-head">
+              <span id="steam-brand-icon" class="steam-icon-badge" aria-hidden="true"></span>
+              <div class="steam-onboard-titles">
+                <div id="steam-onboard-title" class="steam-title">连接本机 Steam Wallpaper Engine</div>
+                <div id="steam-onboard-desc" class="steam-desc">纯本机只读访问已订阅内容，绝不上传或改动任何文件。</div>
+              </div>
+            </div>
+
+            <button id="btn-detect-steam" class="primary-soft-btn" type="button">
+              <span id="detect-steam-label">探测本机 Steam 库</span>
+            </button>
+
+            <div id="steam-candidates" class="steam-candidates is-hidden"></div>
+
+            <div class="steam-manual-wrap">
+              <button id="btn-toggle-manual-steam" class="text-link-btn" type="button">手动输入库目录</button>
+              <div id="steam-manual-form" class="steam-manual-form is-hidden">
+                <input
+                  id="steam-manual-input"
+                  class="studio-input"
+                  type="text"
+                  spellcheck="false"
+                  autocomplete="off"
+                  placeholder=".../steamapps/workshop/content/431960"
+                >
+                <button id="btn-authorize-manual" class="compact-action-btn" type="button">连接</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="steam-connected" class="steam-connected is-hidden">
+            <div class="steam-stats-bar">
+              <span id="steam-stats-text" class="steam-stats-text tabular"></span>
+            </div>
+
+            <div id="steam-filter-bar" class="filter-pills" role="group">
+              <button class="filter-pill is-active" type="button" data-filter="all" id="filter-btn-all">全部可用</button>
+              <button class="filter-pill" type="button" data-filter="video" id="filter-btn-video">动态视频</button>
+              <button class="filter-pill" type="button" data-filter="scene" id="filter-btn-scene">仅封面场景</button>
+            </div>
+
+            <div id="steam-grid" class="card-grid"></div>
+            <div id="steam-empty" class="empty-note is-hidden">当前筛选下暂无壁纸</div>
+
+            <div class="steam-footer-actions">
+              <button id="btn-rescan-steam" class="subtle-action-btn" type="button">重新扫描</button>
+              <button id="btn-disconnect-steam" class="subtle-action-btn is-danger-subtle" type="button">断开连接</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Layer 2: Sole First-Screen Core Interaction — 4-Mood Director Capsule -->
+      <section class="studio-section section-mood" aria-labelledby="mood-heading">
+        <div class="section-head">
+          <h2 id="mood-heading" class="section-title">导演气质</h2>
+          <span id="curator-badge-text" class="section-meta">自动策展</span>
+        </div>
+
+        <div id="director-mood-bar" class="segmented-bar segmented-4" role="radiogroup" aria-labelledby="mood-heading">
+          <button id="mood-auto" class="seg-btn mood-pill is-active" type="button" role="radio" aria-checked="true" data-mood="auto">自动</button>
+          <button id="mood-editorial" class="seg-btn mood-pill" type="button" role="radio" aria-checked="false" data-mood="editorial">画报</button>
+          <button id="mood-focus" class="seg-btn mood-pill" type="button" role="radio" aria-checked="false" data-mood="focus">专注</button>
+          <button id="mood-immersive" class="seg-btn mood-pill" type="button" role="radio" aria-checked="false" data-mood="immersive">沉浸</button>
+        </div>
+
+        <div class="quick-actions-row">
+          <button id="btn-peek" class="micro-action-btn" type="button">
+            <span id="peek-icon" class="btn-icon" aria-hidden="true"></span>
+            <span id="peek-label">长按透视原图</span>
+          </button>
+          <button id="btn-split" class="micro-action-btn" type="button" aria-pressed="false">
+            <span id="split-icon" class="btn-icon" aria-hidden="true"></span>
+            <span id="split-label">刀锋分屏对比</span>
+          </button>
+        </div>
+
+        <div id="contrast-hint-bar" class="contrast-hint-bar is-hidden" role="note">
+          <span id="contrast-hint-text" class="contrast-hint-text">文字略浅 · 一键清晰</span>
+          <button id="btn-fix-contrast" class="contrast-fix-btn" type="button">一键清晰</button>
+        </div>
+      </section>
+
+      <!-- Layer 3: Collapsed-by-Default Darkroom Drawer -->
+      <section class="studio-section section-darkroom" aria-labelledby="btn-darkroom-toggle">
+        <button
+          id="btn-darkroom-toggle"
+          class="darkroom-trigger"
+          type="button"
+          aria-expanded="false"
+          aria-controls="darkroom-drawer"
+        >
+          <span id="darkroom-title">暗房工坊</span>
+          <span id="darkroom-chevron" class="darkroom-chevron" aria-hidden="true"></span>
+        </button>
+
+        <div id="darkroom-drawer" class="darkroom-drawer" hidden>
+          <!-- Artwork 4 Swatches, APCA Diagnostic Micro-Badge & Auto-Curated Reset -->
+          <div id="curator-gene-strip" class="curator-strip" data-customized="false">
+            <div id="curator-swatches" class="curator-swatches" role="radiogroup" aria-label="原画色卡"></div>
+            <span id="darkroom-diag-badge" class="darkroom-diag-badge tabular">Lc 90</span>
+            <button id="btn-curator-reset" class="curator-reset-btn" type="button">
+              <span id="curator-reset-icon" class="btn-icon" aria-hidden="true"></span>
+              <span id="curator-reset-label">还原自动策展</span>
+            </button>
+          </div>
+
+          <!-- 2D Optical Lightfield Pad -->
+          <div class="xy-pad-block">
+            <div class="xy-readout-row">
+              <div class="xy-metric">
+                <span id="xy-x-label" class="metric-name">画面显露</span>
+                <span id="xy-x-value" class="metric-val tabular">36%</span>
+              </div>
+              <div class="xy-metric">
+                <span id="xy-y-label" class="metric-name">柔化度</span>
+                <span id="xy-y-value" class="metric-val tabular is-crisp">高清 0px</span>
+              </div>
+            </div>
+
+            <div id="xy-pad-frame" class="darkroom-xy-pad">
+              <canvas
+                id="xy-pad-canvas"
+                class="xy-pad-canvas"
+                tabindex="0"
+                role="application"
+                aria-label="Optical Touchpad"
+              ></canvas>
+              <span id="xy-corner-bl" class="xy-corner xy-corner-bl" aria-hidden="true">高清 0px</span>
+              <span id="xy-corner-br" class="xy-corner xy-corner-br" aria-hidden="true">显露</span>
+              <span id="xy-corner-tl" class="xy-corner xy-corner-tl" aria-hidden="true">柔焦</span>
+              <span id="xy-guard-pill" class="xy-guard-pill is-hidden">护眼边界</span>
+            </div>
+            <div id="xy-pad-hint" class="xy-pad-hint">拖动调光 · 按住 Shift 精细微调</div>
+          </div>
+
+          <!-- Foreground Depth Sandwich Toggle (auto / off) -->
+          <div class="adv-row">
+            <div class="adv-copy">
+              <span id="adv-depth-label" class="adv-label">前景景深夹层</span>
+              <span id="adv-depth-sub" class="adv-sub">在首页立体穿插前景与铭牌</span>
+            </div>
+            <div id="depth-sandwich-bar" class="segmented-bar segmented-2 segmented-compact" role="radiogroup" aria-labelledby="adv-depth-label">
+              <button id="depth-auto" class="seg-btn is-active" type="button" role="radio" aria-checked="true" data-depth="auto">自动</button>
+              <button id="depth-off" class="seg-btn" type="button" role="radio" aria-checked="false" data-depth="off">关闭</button>
+            </div>
+          </div>
+
+          <!-- Spatial Stage & Dynamic Atmosphere -->
+          <div class="adv-block">
+            <span id="console-heading" class="adv-label">空间舞台</span>
+            <div id="stage-bar" class="segmented-bar segmented-3" role="radiogroup" aria-labelledby="console-heading">
+              <button id="stage-melt" class="seg-btn stage-btn is-active" type="button" role="radio" aria-checked="true" data-stage="melt">
+                <span id="stage-icon-melt" class="stage-icon" aria-hidden="true"></span>
+                <span id="stage-label-melt" class="stage-label">融溶</span>
+              </button>
+              <button id="stage-island" class="seg-btn stage-btn" type="button" role="radio" aria-checked="false" data-stage="island">
+                <span id="stage-icon-island" class="stage-icon" aria-hidden="true"></span>
+                <span id="stage-label-island" class="stage-label">纸岛</span>
+              </button>
+              <button id="stage-aperture" class="seg-btn stage-btn" type="button" role="radio" aria-checked="false" data-stage="aperture">
+                <span id="stage-icon-aperture" class="stage-icon" aria-hidden="true"></span>
+                <span id="stage-label-aperture" class="stage-label">取景</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="adv-block">
+            <span id="vibe-label" class="adv-label">动态氛围</span>
+            <div id="vibe-bar" class="segmented-bar segmented-3" role="group" aria-labelledby="vibe-label">
+              <button id="vibe-static" class="seg-btn" type="button" data-vibe="static">静谧</button>
+              <button id="vibe-ambient" class="seg-btn is-active" type="button" data-vibe="ambient">微活</button>
+              <button id="vibe-reactive" class="seg-btn" type="button" data-vibe="reactive">气象</button>
+            </div>
+          </div>
+
+          <!-- Framing & Fill Mode -->
+          <div class="adv-block">
+            <span id="adv-focal-label" class="adv-label">构图避让</span>
+            <div id="focal-bar" class="segmented-bar segmented-4" role="radiogroup" aria-labelledby="adv-focal-label">
+              <button id="focal-auto" class="seg-btn is-active" type="button" role="radio" aria-checked="true" data-focal="auto">智能</button>
+              <button id="focal-left" class="seg-btn" type="button" role="radio" aria-checked="false" data-focal="left">偏左</button>
+              <button id="focal-center" class="seg-btn" type="button" role="radio" aria-checked="false" data-focal="center">居中</button>
+              <button id="focal-right" class="seg-btn" type="button" role="radio" aria-checked="false" data-focal="right">偏右</button>
+            </div>
+          </div>
+
+          <div class="adv-row">
+            <span id="adv-fit-label" class="adv-label">填充模式</span>
+            <div id="fit-bar" class="segmented-bar segmented-2 segmented-compact" role="group" aria-labelledby="adv-fit-label">
+              <button id="fit-cover" class="seg-btn is-active" type="button" data-fit="cover">铺满裁切</button>
+              <button id="fit-contain" class="seg-btn" type="button" data-fit="contain">完整显示</button>
+            </div>
+          </div>
+
+          <!-- Fine-Tune Vernier Sliders -->
+          <div class="adv-slider-block">
+            <div class="slider-head">
+              <span id="slider-cohesion-label" class="adv-label">界面融色</span>
+              <span id="slider-cohesion-val" class="metric-val tabular">75%</span>
+            </div>
+            <div id="slider-cohesion" class="darkroom-slider vernier-slider" role="slider" tabindex="0" aria-labelledby="slider-cohesion-label" aria-valuemin="0" aria-valuemax="100" aria-valuenow="75">
+              <div class="vernier-track"><div class="vernier-fill"></div></div>
+              <div class="vernier-thumb" aria-hidden="true"></div>
+            </div>
+          </div>
+
+          <div class="adv-slider-block">
+            <div class="slider-head">
+              <span id="slider-reading-label" class="adv-label">阅读区遮蔽</span>
+              <span id="slider-reading-val" class="metric-val tabular">86%</span>
+            </div>
+            <div id="slider-reading" class="darkroom-slider vernier-slider" role="slider" tabindex="0" aria-labelledby="slider-reading-label" aria-valuemin="35" aria-valuemax="96" aria-valuenow="86">
+              <div class="vernier-track"><div class="vernier-fill"></div></div>
+              <div class="vernier-thumb" aria-hidden="true"></div>
+            </div>
+          </div>
+
+          <div class="adv-slider-block">
+            <div class="slider-head">
+              <span id="slider-sidebar-label" class="adv-label">侧栏通透</span>
+              <span id="slider-sidebar-val" class="metric-val tabular">64%</span>
+            </div>
+            <div id="slider-sidebar" class="darkroom-slider vernier-slider" role="slider" tabindex="0" aria-labelledby="slider-sidebar-label" aria-valuemin="15" aria-valuemax="95" aria-valuenow="64">
+              <div class="vernier-track"><div class="vernier-fill"></div></div>
+              <div class="vernier-thumb" aria-hidden="true"></div>
+            </div>
+          </div>
+
+          <!-- Secondary Optics & Power Switches (native details disclosure) -->
+          <details id="darkroom-more" class="darkroom-more">
+            <summary id="darkroom-more-summary" class="darkroom-more-summary">更多光学与节能选项</summary>
+            <div class="darkroom-more-body">
+              <div class="adv-row">
+                <div class="adv-copy">
+                  <span id="adv-guard-label" class="adv-label">护眼自动清晰锁</span>
+                  <span id="adv-guard-sub" class="adv-sub">自动守住正文清晰可读边界</span>
+                </div>
+                <button id="toggle-wcag-lock" class="toggle-switch toggle-sm" type="button" role="switch" aria-checked="true" aria-labelledby="adv-guard-label"><span class="toggle-thumb" aria-hidden="true"></span></button>
+              </div>
+              <div class="adv-row">
+                <div class="adv-copy">
+                  <span id="adv-brand-resonance-label" class="adv-label">全站主色共振</span>
+                  <span id="adv-brand-resonance-sub" class="adv-sub">按钮与开关随原画自动配主题色</span>
+                </div>
+                <button id="toggle-brand-resonance" class="toggle-switch toggle-sm" type="button" role="switch" aria-checked="true" aria-labelledby="adv-brand-resonance-label"><span class="toggle-thumb" aria-hidden="true"></span></button>
+              </div>
+              <div class="adv-row">
+                <div class="adv-copy">
+                  <span id="adv-ambilight-label" class="adv-label">视频实时环境光</span>
+                  <span id="adv-ambilight-sub" class="adv-sub">动态壁纸变色时柔和照亮边沿</span>
+                </div>
+                <button id="toggle-ambilight" class="toggle-switch toggle-sm" type="button" role="switch" aria-checked="true" aria-labelledby="adv-ambilight-label"><span class="toggle-thumb" aria-hidden="true"></span></button>
+              </div>
+              <div class="adv-row">
+                <div class="adv-copy">
+                  <span id="adv-gallery-curtain-label" class="adv-label">画廊悬停掀幕布</span>
+                  <span id="adv-gallery-curtain-sub" class="adv-sub">鼠标停在右侧空白画廊区轻柔露画</span>
+                </div>
+                <button id="toggle-gallery-curtain" class="toggle-switch toggle-sm" type="button" role="switch" aria-checked="true" aria-labelledby="adv-gallery-curtain-label"><span class="toggle-thumb" aria-hidden="true"></span></button>
+              </div>
+              <div class="adv-row">
+                <div class="adv-copy">
+                  <span id="adv-focus-sink-label" class="adv-label">专注态微沉</span>
+                  <span id="adv-focus-sink-sub" class="adv-sub">打字与高速输出时柔和加深遮蔽</span>
+                </div>
+                <button id="toggle-focus-sink" class="toggle-switch toggle-sm" type="button" role="switch" aria-checked="true" aria-labelledby="adv-focus-sink-label"><span class="toggle-thumb" aria-hidden="true"></span></button>
+              </div>
+              <div class="adv-row">
+                <div class="adv-copy">
+                  <span id="adv-home-plaque-label" class="adv-label">首页美术馆铭牌</span>
+                  <span id="adv-home-plaque-sub" class="adv-sub">在首页左下角展示极简名片与色卡</span>
+                </div>
+                <button id="toggle-home-plaque" class="toggle-switch toggle-sm" type="button" role="switch" aria-checked="true" aria-labelledby="adv-home-plaque-label"><span class="toggle-thumb" aria-hidden="true"></span></button>
+              </div>
+              <div class="adv-row">
+                <div class="adv-copy">
+                  <span id="adv-grain-label" class="adv-label">暗场胶片微粒</span>
+                  <span id="adv-grain-sub" class="adv-sub">细腻过渡暗部层次，减少色带</span>
+                </div>
+                <button id="toggle-film-grain" class="toggle-switch toggle-sm" type="button" role="switch" aria-checked="true" aria-labelledby="adv-grain-label"><span class="toggle-thumb" aria-hidden="true"></span></button>
+              </div>
+              <div class="adv-row">
+                <span id="adv-sync-label" class="adv-label">深浅共用同一壁纸</span>
+                <button id="toggle-sync-slots" class="toggle-switch toggle-sm" type="button" role="switch" aria-checked="false" aria-labelledby="adv-sync-label"><span class="toggle-thumb" aria-hidden="true"></span></button>
+              </div>
+              <div class="adv-row">
+                <span id="adv-mascot-label" class="adv-label">像素伙伴边光共振</span>
+                <button id="toggle-mascot-res" class="toggle-switch toggle-sm" type="button" role="switch" aria-checked="true" aria-labelledby="adv-mascot-label"><span class="toggle-thumb" aria-hidden="true"></span></button>
+              </div>
+              <div class="adv-row">
+                <span id="adv-blur-pause-label" class="adv-label">窗口失焦自动省电</span>
+                <button id="toggle-pause-blur" class="toggle-switch toggle-sm" type="button" role="switch" aria-checked="true" aria-labelledby="adv-blur-pause-label"><span class="toggle-thumb" aria-hidden="true"></span></button>
+              </div>
+            </div>
+          </details>
+        </div>
+      </section>
+    </main>
+
+    <!-- Single aria-live Status Region -->
+    <div id="studio-toast" class="studio-toast is-hidden" role="status" aria-live="polite"></div>
+  </div>
+</body>
+</html>

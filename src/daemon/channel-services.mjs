@@ -17,6 +17,7 @@ export class ChannelServiceManager {
     sidebarService = null,
     thoughtService = null,
     wallpaperService = null,
+    wallpaperStudioServer = null,
     suggesterService = null,
   } = {}) {
     this._rootDir = rootDir;
@@ -36,6 +37,7 @@ export class ChannelServiceManager {
     this._lazyWallpaperService = wallpaperService;
     this._wallpaperServicePromise = null;
     this._wallpaperStopped = false;
+    this.wallpaperStudioServer = wallpaperStudioServer;
     this._lazySuggesterService = suggesterService;
     this._suggesterServicePromise = null;
     this._suggesterStopped = false;
@@ -43,6 +45,23 @@ export class ChannelServiceManager {
 
   setRootDir(dir) {
     this._rootDir = dir;
+    this.wallpaperStudioServer?.setRootDir?.(dir);
+  }
+
+  attachWallpaperStudioServer(server) {
+    this.wallpaperStudioServer = server || null;
+  }
+
+  async startWallpaperStudioServer() {
+    if (this._wallpaperStopped || !this.wallpaperStudioServer) {
+      return { started: false, port: 0 };
+    }
+    return this.wallpaperStudioServer.start();
+  }
+
+  async stopWallpaperStudioServer() {
+    if (!this.wallpaperStudioServer) return;
+    await this.wallpaperStudioServer.stop?.().catch?.(() => {});
   }
 
   markStarted() {
@@ -90,7 +109,7 @@ export class ChannelServiceManager {
       const mod = await import(pathToFileURL(svcPath).href);
       const factory = mod?.createWallpaperService || mod?.default;
       if (this._wallpaperStopped || typeof factory !== 'function') return null;
-      const svc = factory({ logger: (m) => this._log(m) });
+      const svc = factory({ logger: (m) => this._log(m), rootDir: this._rootDir });
       if (this._wallpaperStopped) {
         try {
           if (typeof svc?.dispose === 'function') await svc.dispose();
@@ -216,6 +235,7 @@ export class ChannelServiceManager {
       } catch {}
     }
     await this.stopOmniServer();
+    await this.stopWallpaperStudioServer();
     await this._sidebarServicePromise?.catch(() => null);
     if (this.sidebarService) {
       const sb = this.sidebarService;

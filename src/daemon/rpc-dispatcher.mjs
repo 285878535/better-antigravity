@@ -23,6 +23,14 @@ import { readSafeInlineDiff } from './inline-diff-service.mjs';
 import { deliverPeriodicPickerFullToEntry } from './channel-sync-engine.mjs';
 import { buildMetricsBindingReply } from './metrics-delta.mjs';
 import { handleProjectPartitionsBinding } from './project-partitions-rpc.mjs';
+import {
+  detectActiveThemeFromConfig, detectActiveSkinFromConfig, deliverWallpaperRuntimeToEntry,
+  deliverWallpaperHudToEntry, dispatchWallpaperUiCommand, broadcastWallpaperConfigToWindows, executeWallpaperRpc,
+} from './wallpaper-studio-server.mjs';
+export {
+  detectActiveThemeFromConfig, detectActiveSkinFromConfig, deliverWallpaperRuntimeToEntry,
+  deliverWallpaperHudToEntry, dispatchWallpaperUiCommand, broadcastWallpaperConfigToWindows, executeWallpaperRpc,
+};
 
 // 统一 Fire-and-Forget 回调派发：强制 returnByValue:false / awaitPromise:false 且表达式末尾 ;void 0，防 V8 Inspector objectId 泄漏
 function sendFireAndForgetEval(session, expr, executionContextId = null, timeoutMs = 0, { rethrow = false } = {}) {
@@ -557,7 +565,7 @@ async function handleWallpaperBinding(rpc, entry, payload, executionContextId) {
   const reqId = Number.isSafeInteger(parsed.id) && parsed.id >= 0 ? parsed.id : null;
   if (reqId === null) return;
   const action = typeof parsed.action === 'string' ? parsed.action.trim() : '';
-  if (!WALLPAPER_ALLOWED_ACTIONS.has(action)) {
+  if (action !== 'set-theme' && !WALLPAPER_ALLOWED_ACTIONS.has(action)) {
     const errRes = { ok: false, error: `Unknown wallpaper action: ${action || 'empty'}` };
     if (checkCtx()) {
       const safeId = Number(reqId) | 0;
@@ -570,40 +578,20 @@ async function handleWallpaperBinding(rpc, entry, payload, executionContextId) {
     parsed.payload && typeof parsed.payload === 'object' && !Array.isArray(parsed.payload)
       ? parsed.payload
       : parsed.input && typeof parsed.input === 'object' && !Array.isArray(parsed.input)
-      ? parsed.input
-      : {};
+        ? parsed.input
+        : {};
 
-  let result;
-  let svc = null;
-  try {
-    svc = await rpc.channelOrchestrator.ensureWallpaperService();
-    result = !svc || typeof svc.handleAction !== 'function'
-      ? { ok: false, error: 'wallpaper_service_unavailable' }
-      : await svc.handleAction(action, actionPayload);
-  } catch (err) {
-    result = { ok: false, error: sanitizeSecretText(err?.message || err) };
-  }
+  const result = await rpc.executeWallpaperRpc(action, actionPayload, {
+    entry,
+    executionContextId,
+    broadcastAll: false,
+  });
 
   if (checkCtx()) {
     const safeId = Number(reqId) | 0;
     const payloadExpr = formatJsonArgForEval(result);
     const resolveExpr = `(() => { const r = ${payloadExpr}; if (typeof window.__agPrismWallpaperResolve === 'function') window.__agPrismWallpaperResolve(${safeId}, r); else if (window.__agPrismWallpaperBridge && typeof window.__agPrismWallpaperBridge.resolve === 'function') window.__agPrismWallpaperBridge.resolve(${safeId}, r); })()`;
     await sendFireAndForgetEval(entry.session, resolveExpr, executionContextId);
-  }
-
-  if (result && result.ok && (action === 'save-config' || action === 'pick-media' || action === 'clear-media')) {
-    let latestCfg = result.config || null;
-    if (!latestCfg && svc && typeof svc.getConfigSync === 'function') {
-      try { latestCfg = svc.getConfigSync(); } catch {}
-    }
-    if (latestCfg && typeof latestCfg === 'object') {
-      const syncExpr = `window.__agPrismWallpaper?.applyConfig?.(${serializeJsonForEval(latestCfg)})`;
-      for (const other of rpc.sessionRegistry.sessions.values()) {
-        if (!other || other === entry || other.wallpaperSkipped) continue;
-        if (!isTrustedHostContext(other, other.sidebarHostContextId, null, { requireTrackedFrames: true })) continue;
-        void sendFireAndForgetEval(other.session, syncExpr, other.sidebarHostContextId, 2000);
-      }
-    }
   }
   return result;
 }
@@ -727,6 +715,7 @@ export class RpcDispatcher {
     invokeExecuteRepoAction = null,
     invokeBroadcastConfigRefresh = null,
     invokeEnsureMainFrameId = null,
+    invokeVerifyAndHealEntry = null,
     clock = null,
   } = {}) {
     this._getCdp = getCdp;
@@ -737,12 +726,14 @@ export class RpcDispatcher {
     this._invokeExecuteRepoAction = invokeExecuteRepoAction;
     this._invokeBroadcastConfigRefresh = invokeBroadcastConfigRefresh;
     this._invokeEnsureMainFrameId = invokeEnsureMainFrameId;
+    this._invokeVerifyAndHealEntry = invokeVerifyAndHealEntry;
     this._now = typeof clock?.now === 'function' ? clock.now : Date.now;
     this._setTimeout = typeof clock?.setTimeout === 'function' ? clock.setTimeout : setTimeout;
     this._clearTimeout = typeof clock?.clearTimeout === 'function' ? clock.clearTimeout : clearTimeout;
   }
 
   getCdp() { return this._getCdp(); }
+  resolveTrustedBroadcastContextId(other) { return resolveTrustedBroadcastContextId(other); }
 
   invokeExecuteRepoAction(payload) {
     if (typeof this._invokeExecuteRepoAction === 'function') return this._invokeExecuteRepoAction(payload);
@@ -758,6 +749,15 @@ export class RpcDispatcher {
     if (typeof this._invokeEnsureMainFrameId === 'function') return this._invokeEnsureMainFrameId(entry, timeoutMs, retries);
     return this.sessionRegistry.ensureMainFrameId(entry, timeoutMs, retries);
   }
+
+  invokeVerifyAndHealEntry(entry, force = false) {
+    return typeof this._invokeVerifyAndHealEntry === 'function' ? this._invokeVerifyAndHealEntry(entry, force) : this.channelOrchestrator?.verifyAndHealEntry?.(entry, force);
+  }
+  deliverWallpaperRuntimeToEntry(e, ctx) { return deliverWallpaperRuntimeToEntry(this, e, ctx); }
+  deliverWallpaperHudToEntry(e, ctx, opts) { return deliverWallpaperHudToEntry(this, e, ctx, opts); }
+  dispatchWallpaperUiCommand(cmd, opts) { return dispatchWallpaperUiCommand(this, cmd, opts); }
+  broadcastWallpaperConfigToWindows(cfg, opts) { return broadcastWallpaperConfigToWindows(this, cfg, opts); }
+  executeWallpaperRpc(action, payload, opts) { return executeWallpaperRpc(this, action, payload, opts); }
 
   async handleBindingCall(entry, { name, payload, executionContextId }) {
     if (!isTrustedMainFrameBindingCall(entry, executionContextId)) {

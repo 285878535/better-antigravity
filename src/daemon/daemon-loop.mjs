@@ -566,6 +566,7 @@ export class DaemonLoop {
     const initialPort = discoverActivePort(this._getOverridePort(), this._getPortFile());
     this.log(`[boot] PrismDaemon started (pid=${process.pid}, activePort=${initialPort || 'none'}, root=${rootDir})`);
     this._rebuildBundle();
+    void ch.services?.startWallpaperStudioServer?.()?.catch?.(() => {});
     const configPath = ch.resolveWatchedConfigPath();
     ch.syncConfigFingerprintFromDisk(configPath);
 

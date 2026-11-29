@@ -1,0 +1,750 @@
+// Obsidian Prism — Channel 7 Schema v2/v4 配方存储、LRU 64 淘汰与 0o600 原子落盘
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  ALLOWED_MEDIA_EXTENSIONS,
+  CONTROL_CHAR_RE,
+  FORBIDDEN_OBJECT_KEYS,
+  MAX_CONFIG_FILE_BYTES,
+  RECENT_ID_RE,
+  WORKSHOP_ID_RE,
+  clampNumber,
+  collectAllowedConfigRoots,
+  hasOwn,
+  hasRedlineSegment,
+  hasSymlinkInChain,
+  isPlainObject,
+  isSymlinkPathSync,
+  isUncOrDevicePath,
+  isWithinOrEqualDir,
+  normalizeCmpPath,
+  readSmallTextFileSingleFdSync,
+} from './media-security.mjs';
+
+export const WALLPAPER_SCHEMA_VERSION = 2;
+export const MAX_RECENT_ITEMS = 24;
+export const MAX_FAVORITE_ITEMS = 200;
+export const MAX_MEDIA_RECIPES = 64;
+
+const DEFAULT_DARK_BUILTIN_ID = 'obsidian-caustics';
+const DEFAULT_LIGHT_BUILTIN_ID = 'daylight-blinds';
+const ALLOWED_BUILTIN_IDS = new Set([
+  'obsidian-caustics', 'daylight-blinds', 'liquid-mica', 'obsidian-facets', 'monolith-meridian',
+]);
+const ALLOWED_STAGES = new Set(['melt', 'island', 'aperture']);
+const ALLOWED_DIRECTOR_MOODS = new Set(['auto', 'editorial', 'focus', 'immersive']);
+const ALLOWED_DEPTH_SANDWICH = new Set(['auto', 'off']);
+const ALLOWED_FOCAL_MODES = new Set(['auto', 'left', 'center', 'right']);
+const ALLOWED_PRESETS = new Set(['focus', 'balanced', 'airy', 'custom']);
+const ALLOWED_VIBES = new Set(['static', 'ambient', 'reactive']);
+export const ALLOWED_STEAM_FILTERS = new Set(['all', 'video', 'scene']);
+const MEDIA_RECIPE_KEY_RE = /^(?:steam:\d{1,16}|local:[a-zA-Z0-9_-]{4,64}|builtin:[a-z0-9-]{2,48}|path:.{1,240})$/;
+export const PEEK_HOTKEY_RE = /^[A-Za-z0-9+\-_ ]{1,32}$/;
+const ADVANCED_CURATOR_BOOL_KEYS = ['brandResonance', 'ambilight', 'galleryCurtain', 'focusSink', 'homePlaque'];
+
+function buildFrozenSlot(builtinId, exposure, zonalReadingMask, zonalSidebarTrans, oklchTintStrength) {
+  return Object.freeze({
+    source: Object.freeze({ kind: 'builtin', builtinId, path: '', steamId: '' }),
+    stage: 'melt',
+    directorMood: 'auto',
+    fit: 'cover',
+    preset: 'balanced',
+    vibe: 'ambient',
+    exposure,
+    blurPx: 0,
+    advanced: Object.freeze({
+      wcagLock: true,
+      zonalReadingMask,
+      zonalSidebarTrans,
+      oklchTintStrength,
+      selectedSwatchIndex: 0,
+      mascotResonance: true,
+      focalMode: 'auto',
+      depthSandwich: 'auto',
+      surfaceCohesion: 0.75,
+      filmGrain: true,
+      brandResonance: true,
+      ambilight: true,
+      galleryCurtain: true,
+      focusSink: true,
+      homePlaque: true,
+    }),
+  });
+}
+
+export const DEFAULT_DARK_SLOT = buildFrozenSlot(DEFAULT_DARK_BUILTIN_ID, 0.36, 0.86, 0.64, 0.1);
+export const DEFAULT_LIGHT_SLOT = buildFrozenSlot(DEFAULT_LIGHT_BUILTIN_ID, 0.3, 0.88, 0.62, 0.08);
+
+export const PRESET_PROFILES = Object.freeze({
+  focus: Object.freeze({
+    dark: Object.freeze({ exposure: 0.2, blurPx: 10, zonalReadingMask: 0.92, zonalSidebarTrans: 0.72 }),
+    light: Object.freeze({ exposure: 0.18, blurPx: 12, zonalReadingMask: 0.93, zonalSidebarTrans: 0.7 }),
+  }),
+  balanced: Object.freeze({
+    dark: Object.freeze({ exposure: 0.36, blurPx: 6, zonalReadingMask: 0.86, zonalSidebarTrans: 0.64 }),
+    light: Object.freeze({ exposure: 0.3, blurPx: 8, zonalReadingMask: 0.88, zonalSidebarTrans: 0.62 }),
+  }),
+  airy: Object.freeze({
+    dark: Object.freeze({ exposure: 0.56, blurPx: 2, zonalReadingMask: 0.78, zonalSidebarTrans: 0.48 }),
+    light: Object.freeze({ exposure: 0.48, blurPx: 3, zonalReadingMask: 0.8, zonalSidebarTrans: 0.48 }),
+  }),
+});
+
+// 保持 v1 导出的纯平默认配置对象
+export const DEFAULT_WALLPAPER_CONFIG = Object.freeze({
+  version: 1,
+  enabled: false,
+  mediaPath: '',
+  mediaType: '',
+  opacity: 0.28,
+  blurPx: 4,
+  dimOverlay: 0.45,
+  convOverlay: null,
+  fit: 'cover',
+  pauseOnBlur: true,
+});
+
+export const DEFAULT_WALLPAPER_CONFIG_V2 = Object.freeze({
+  version: 1,
+  schemaVersion: WALLPAPER_SCHEMA_VERSION,
+  enabled: false,
+  syncLightDarkSlot: false,
+  mediaPath: '',
+  path: '',
+  mediaType: '',
+  opacity: 0.36,
+  blurPx: 0,
+  dimOverlay: 0.45,
+  convOverlay: null,
+  fit: 'cover',
+  pauseOnBlur: true,
+  peekHotkey: 'Alt+Shift+P',
+  steam: Object.freeze({ authorizedRoot: '', filter: 'all' }),
+  library: Object.freeze({ recent: Object.freeze([]), favorites: Object.freeze([]) }),
+  slots: Object.freeze({ dark: DEFAULT_DARK_SLOT, light: DEFAULT_LIGHT_SLOT }),
+  mediaRecipes: Object.freeze({}),
+});
+
+export function normalizeConvOverlay(val, fallback = null) {
+  if (val === null || val === '') return null;
+  if (val === undefined) return fallback;
+  const n = Number(val);
+  return Number.isFinite(n) ? clampNumber(n, 0, 1, fallback, 2) : fallback;
+}
+
+export function normalizeSlotName(raw) {
+  return String(raw || '').trim().toLowerCase() === 'light' ? 'light' : 'dark';
+}
+
+export function makeRecentId(realPath) {
+  const hash = crypto.createHash('sha256').update(normalizeCmpPath(realPath)).digest('hex').slice(0, 16);
+  return `loc_${hash}`;
+}
+
+export function computeMediaKey(slotOrSource, slotKeyOrIsLight = 'dark') {
+  const isLight = typeof slotKeyOrIsLight === 'string' ? slotKeyOrIsLight === 'light' : Boolean(slotKeyOrIsLight);
+  const obj = isPlainObject(slotOrSource) ? slotOrSource : {};
+  const src = isPlainObject(obj.source) ? obj.source : obj;
+  const kind = typeof src.kind === 'string' ? src.kind : 'builtin';
+  if (kind === 'steam' && typeof src.steamId === 'string' && src.steamId.trim()) return `steam:${src.steamId.trim()}`;
+  if (kind === 'local') {
+    const assetId = typeof src.assetId === 'string' && src.assetId.trim() ? src.assetId.trim() : '';
+    if (assetId) return `local:${assetId}`;
+    return `path:${(typeof src.path === 'string' ? src.path.trim() : '').toLowerCase()}`;
+  }
+  if (kind === 'none') return 'none';
+  const bid = typeof src.builtinId === 'string' && src.builtinId.trim()
+    ? src.builtinId.trim()
+    : (isLight ? DEFAULT_LIGHT_BUILTIN_ID : DEFAULT_DARK_BUILTIN_ID);
+  return `builtin:${bid}`;
+}
+
+export function cloneDefaultSlot(slotKey) {
+  const def = slotKey === 'light' ? DEFAULT_LIGHT_SLOT : DEFAULT_DARK_SLOT;
+  return { ...def, source: { ...def.source }, advanced: { ...def.advanced } };
+}
+
+function pickAllowedStr(raw, allowed, fallback) {
+  if (typeof raw !== 'string') return fallback;
+  const v = raw.trim().toLowerCase();
+  return allowed.has(v) ? v : fallback;
+}
+
+function normalizeDepthSandwich(raw, fallback = 'auto') {
+  if (typeof raw === 'boolean') return raw ? 'auto' : 'off';
+  return pickAllowedStr(raw, ALLOWED_DEPTH_SANDWICH, fallback);
+}
+
+export function sanitizeSlotConfig(raw, slotKey, fallbackSlot = null) {
+  const base = fallbackSlot || cloneDefaultSlot(slotKey);
+  const src = isPlainObject(raw) ? raw : {};
+  const rawSource = isPlainObject(src.source) ? src.source : {};
+  const defBuiltin = slotKey === 'light' ? DEFAULT_LIGHT_BUILTIN_ID : DEFAULT_DARK_BUILTIN_ID;
+
+  const rawKind = typeof rawSource.kind === 'string' ? rawSource.kind.trim().toLowerCase() : base.source.kind;
+  const kind = rawKind === 'local' || rawKind === 'steam' || rawKind === 'builtin' ? rawKind : 'builtin';
+  const rawBuiltin = typeof rawSource.builtinId === 'string' && ALLOWED_BUILTIN_IDS.has(rawSource.builtinId.trim())
+    ? rawSource.builtinId.trim() : base.source.builtinId || defBuiltin;
+  const srcPath = typeof rawSource.path === 'string' && !CONTROL_CHAR_RE.test(rawSource.path)
+    ? rawSource.path.trim().slice(0, 4096) : base.source.path || '';
+  const rawSteamId = typeof rawSource.steamId === 'string' && WORKSHOP_ID_RE.test(rawSource.steamId.trim())
+    ? rawSource.steamId.trim() : base.source.steamId || '';
+
+  const stage = pickAllowedStr(hasOwn(src, 'stage') ? src.stage : '', ALLOWED_STAGES,
+    typeof base.stage === 'string' && ALLOWED_STAGES.has(base.stage) ? base.stage : 'melt');
+  const directorMood = pickAllowedStr(hasOwn(src, 'directorMood') ? src.directorMood : '', ALLOWED_DIRECTOR_MOODS,
+    typeof base.directorMood === 'string' && ALLOWED_DIRECTOR_MOODS.has(base.directorMood) ? base.directorMood : 'auto');
+  const fit = src.fit === 'contain' ? 'contain' : src.fit === 'cover' ? 'cover' : base.fit;
+  const preset = typeof src.preset === 'string' && ALLOWED_PRESETS.has(src.preset.trim()) ? src.preset.trim() : base.preset;
+  const vibe = typeof src.vibe === 'string' && ALLOWED_VIBES.has(src.vibe.trim()) ? src.vibe.trim() : base.vibe;
+  const exposure = clampNumber(hasOwn(src, 'exposure') ? src.exposure : base.exposure, 0.05, 0.95, base.exposure, 2);
+  const blurPx = clampNumber(hasOwn(src, 'blurPx') ? src.blurPx : base.blurPx, 0, 24, base.blurPx, 0);
+
+  const rawAdv = isPlainObject(src.advanced) ? src.advanced : {};
+  const baseAdv = base.advanced;
+  const focalMode = pickAllowedStr(hasOwn(rawAdv, 'focalMode') ? rawAdv.focalMode : '', ALLOWED_FOCAL_MODES,
+    typeof baseAdv.focalMode === 'string' && ALLOWED_FOCAL_MODES.has(baseAdv.focalMode) ? baseAdv.focalMode : 'auto');
+  const depthSandwich = normalizeDepthSandwich(
+    hasOwn(rawAdv, 'depthSandwich') ? rawAdv.depthSandwich : undefined,
+    normalizeDepthSandwich(baseAdv.depthSandwich, 'auto')
+  );
+
+  const advanced = {
+    wcagLock: hasOwn(rawAdv, 'wcagLock') ? Boolean(rawAdv.wcagLock) : Boolean(baseAdv.wcagLock),
+    zonalReadingMask: clampNumber(hasOwn(rawAdv, 'zonalReadingMask') ? rawAdv.zonalReadingMask : baseAdv.zonalReadingMask, 0.35, 0.96, baseAdv.zonalReadingMask, 2),
+    zonalSidebarTrans: clampNumber(hasOwn(rawAdv, 'zonalSidebarTrans') ? rawAdv.zonalSidebarTrans : baseAdv.zonalSidebarTrans, 0.15, 0.95, baseAdv.zonalSidebarTrans, 2),
+    oklchTintStrength: clampNumber(hasOwn(rawAdv, 'oklchTintStrength') ? rawAdv.oklchTintStrength : baseAdv.oklchTintStrength, 0, 0.25, baseAdv.oklchTintStrength, 2),
+    selectedSwatchIndex: clampNumber(hasOwn(rawAdv, 'selectedSwatchIndex') ? rawAdv.selectedSwatchIndex : baseAdv.selectedSwatchIndex, 0, 3, baseAdv.selectedSwatchIndex, 0),
+    mascotResonance: hasOwn(rawAdv, 'mascotResonance') ? Boolean(rawAdv.mascotResonance) : Boolean(baseAdv.mascotResonance),
+    focalMode,
+    depthSandwich,
+    surfaceCohesion: clampNumber(hasOwn(rawAdv, 'surfaceCohesion') ? rawAdv.surfaceCohesion : baseAdv.surfaceCohesion, 0, 1, baseAdv.surfaceCohesion, 2),
+    filmGrain: hasOwn(rawAdv, 'filmGrain') && typeof rawAdv.filmGrain === 'boolean' ? rawAdv.filmGrain : Boolean(baseAdv.filmGrain),
+  };
+  for (const k of ADVANCED_CURATOR_BOOL_KEYS) {
+    advanced[k] = hasOwn(rawAdv, k) && typeof rawAdv[k] === 'boolean' ? rawAdv[k] : Boolean(hasOwn(baseAdv, k) ? baseAdv[k] : true);
+  }
+
+  return {
+    source: {
+      kind,
+      builtinId: rawBuiltin,
+      path: kind === 'builtin' ? '' : srcPath,
+      steamId: kind === 'steam' ? rawSteamId : '',
+      ...(kind === 'steam' && Boolean(rawSource.coverOnly) ? { coverOnly: true } : {}),
+    },
+    stage, directorMood, fit, preset, vibe, exposure, blurPx, advanced,
+  };
+}
+
+function sanitizeRecentList(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const out = [];
+  const seenId = new Set();
+  const seenPath = new Set();
+  for (const item of rawList) {
+    if (out.length >= MAX_RECENT_ITEMS) break;
+    if (!isPlainObject(item)) continue;
+    const p = typeof item.path === 'string' ? item.path.trim() : '';
+    if (!p || p.length > 4096 || CONTROL_CHAR_RE.test(p) || isUncOrDevicePath(p)) continue;
+    const ext = path.extname(p).toLowerCase();
+    const spec = hasOwn(ALLOWED_MEDIA_EXTENSIONS, ext) ? ALLOWED_MEDIA_EXTENSIONS[ext] : null;
+    if (!spec) continue;
+    const id = typeof item.id === 'string' && RECENT_ID_RE.test(item.id.trim()) ? item.id.trim() : makeRecentId(p);
+    const pKey = normalizeCmpPath(p);
+    if (seenId.has(id) || seenPath.has(pKey)) continue;
+    seenId.add(id);
+    seenPath.add(pKey);
+    const kind = item.kind === 'video' || item.kind === 'image' ? item.kind : spec.mediaType;
+    const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, 120) : path.basename(p).slice(0, 120);
+    const addedAt = Number.isFinite(Number(item.addedAt)) && Number(item.addedAt) > 0 ? Math.floor(Number(item.addedAt)) : Date.now();
+    out.push({ id, path: p, kind, name, addedAt });
+  }
+  return out;
+}
+
+function sanitizeFavoritesList(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const raw of rawList) {
+    if (out.length >= MAX_FAVORITE_ITEMS) break;
+    if (typeof raw !== 'string') continue;
+    const key = raw.trim();
+    if (!key || key.length > 128 || CONTROL_CHAR_RE.test(key) || seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+  }
+  return out;
+}
+
+function inferMediaTypeFromPath(p) {
+  if (typeof p !== 'string' || !p.trim()) return '';
+  const ext = path.extname(p.trim()).toLowerCase();
+  const spec = hasOwn(ALLOWED_MEDIA_EXTENSIONS, ext) ? ALLOWED_MEDIA_EXTENSIONS[ext] : null;
+  return spec ? spec.mediaType : '';
+}
+
+export function isValidMediaRecipeKey(rawKey) {
+  if (typeof rawKey !== 'string' || !rawKey || FORBIDDEN_OBJECT_KEYS.has(rawKey) || CONTROL_CHAR_RE.test(rawKey)) return false;
+  return rawKey.trim() === rawKey && MEDIA_RECIPE_KEY_RE.test(rawKey);
+}
+
+export function sanitizeMediaRecipeEntry(raw, fallback = null) {
+  const src = isPlainObject(raw) ? raw : {};
+  const base = isPlainObject(fallback) ? fallback : null;
+  const stage = pickAllowedStr(hasOwn(src, 'stage') ? src.stage : '', ALLOWED_STAGES,
+    base && ALLOWED_STAGES.has(base.stage) ? base.stage : 'melt');
+  const directorMood = pickAllowedStr(hasOwn(src, 'directorMood') ? src.directorMood : '', ALLOWED_DIRECTOR_MOODS,
+    base && ALLOWED_DIRECTOR_MOODS.has(base.directorMood) ? base.directorMood : 'auto');
+  const exposure = clampNumber(hasOwn(src, 'exposure') ? src.exposure : (base ? base.exposure : 0.36), 0.05, 0.95, base ? base.exposure : 0.36, 2);
+  const blurPx = clampNumber(hasOwn(src, 'blurPx') ? src.blurPx : (base ? base.blurPx : 0), 0, 24, base ? base.blurPx : 0, 0);
+  const focalMode = pickAllowedStr(hasOwn(src, 'focalMode') ? src.focalMode : '', ALLOWED_FOCAL_MODES,
+    base && ALLOWED_FOCAL_MODES.has(base.focalMode) ? base.focalMode : 'auto');
+  const depthSandwich = normalizeDepthSandwich(
+    hasOwn(src, 'depthSandwich') ? src.depthSandwich : undefined,
+    base ? normalizeDepthSandwich(base.depthSandwich, 'auto') : 'auto'
+  );
+  const selectedSwatchIndex = clampNumber(
+    hasOwn(src, 'selectedSwatchIndex') ? src.selectedSwatchIndex : (base ? base.selectedSwatchIndex : 0),
+    0, 3, base ? base.selectedSwatchIndex : 0, 0
+  );
+  const customized = hasOwn(src, 'customized') ? Boolean(src.customized) : (base ? Boolean(base.customized) : false);
+  const rawTs = hasOwn(src, 'updatedAt') ? Number(src.updatedAt) : NaN;
+  const updatedAt = Number.isFinite(rawTs) && rawTs > 0
+    ? Math.floor(rawTs)
+    : (base && Number.isFinite(base.updatedAt) && base.updatedAt > 0 ? Math.floor(base.updatedAt) : Date.now());
+  return { stage, directorMood, exposure, blurPx, focalMode, depthSandwich, selectedSwatchIndex, customized, updatedAt };
+}
+
+export function enforceMediaRecipesLru(entries) {
+  const slice = entries.length <= MAX_MEDIA_RECIPES
+    ? entries
+    : entries.slice().sort((a, b) => a[1].updatedAt - b[1].updatedAt).slice(-MAX_MEDIA_RECIPES);
+  const out = {};
+  for (const [k, v] of slice) out[k] = v;
+  return out;
+}
+
+function sanitizeMediaRecipes(rawRecipes) {
+  if (!isPlainObject(rawRecipes)) return {};
+  const entries = [];
+  for (const key of Object.keys(rawRecipes)) {
+    if (!hasOwn(rawRecipes, key) || !isValidMediaRecipeKey(key)) continue;
+    if (isPlainObject(rawRecipes[key])) entries.push([key, sanitizeMediaRecipeEntry(rawRecipes[key])]);
+  }
+  return enforceMediaRecipesLru(entries);
+}
+
+export function sanitizeStoredConfig(raw) {
+  const src = isPlainObject(raw) ? raw : {};
+  const isLegacyV1 = Number(src.schemaVersion || 0) < WALLPAPER_SCHEMA_VERSION && !isPlainObject(src.slots);
+  const legacyMediaPath = typeof src.mediaPath === 'string' && src.mediaPath.trim()
+    ? src.mediaPath.trim()
+    : (typeof src.path === 'string' && src.path.trim() ? src.path.trim() : '');
+  const legacyFit = src.fit === 'contain' ? 'contain' : 'cover';
+  const legacyOpacity = clampNumber(src.opacity, 0.05, 0.85, DEFAULT_WALLPAPER_CONFIG.opacity, 2);
+  const legacyBlurPx = clampNumber(src.blurPx, 0, 24, DEFAULT_WALLPAPER_CONFIG.blurPx, 0);
+  const legacyDimOverlay = clampNumber(src.dimOverlay, 0, 0.85, DEFAULT_WALLPAPER_CONFIG.dimOverlay, 2);
+
+  let darkSlot;
+  let lightSlot;
+  if (isLegacyV1) {
+    darkSlot = cloneDefaultSlot('dark');
+    lightSlot = cloneDefaultSlot('light');
+    darkSlot.stage = pickAllowedStr(hasOwn(src, 'stage') ? src.stage : '', ALLOWED_STAGES, darkSlot.stage);
+    darkSlot.fit = legacyFit;
+    if (legacyMediaPath) {
+      darkSlot.source = { kind: 'local', builtinId: DEFAULT_DARK_BUILTIN_ID, path: legacyMediaPath, steamId: '' };
+      darkSlot.exposure = legacyOpacity;
+      darkSlot.blurPx = legacyBlurPx;
+    } else {
+      if (hasOwn(src, 'blurPx')) darkSlot.blurPx = legacyBlurPx;
+      if (hasOwn(src, 'opacity')) darkSlot.exposure = legacyOpacity;
+    }
+  } else {
+    const rawSlots = isPlainObject(src.slots) ? src.slots : {};
+    darkSlot = sanitizeSlotConfig(rawSlots.dark, 'dark');
+    lightSlot = sanitizeSlotConfig(rawSlots.light, 'light');
+  }
+
+  const rawSteam = isPlainObject(src.steam) ? src.steam : {};
+  const rawAuthRoot = typeof rawSteam.authorizedRoot === 'string' && !CONTROL_CHAR_RE.test(rawSteam.authorizedRoot)
+    ? rawSteam.authorizedRoot.trim().slice(0, 4096) : '';
+  const steamFilter = typeof rawSteam.filter === 'string' && ALLOWED_STEAM_FILTERS.has(rawSteam.filter.trim())
+    ? rawSteam.filter.trim() : 'all';
+  const rawLib = isPlainObject(src.library) ? src.library : {};
+  const rawHotkey = typeof src.peekHotkey === 'string' ? src.peekHotkey.trim() : '';
+
+  const darkPath = darkSlot.source.kind !== 'builtin' && darkSlot.source.path ? darkSlot.source.path : '';
+  const lightPath = lightSlot.source.kind !== 'builtin' && lightSlot.source.path ? lightSlot.source.path : '';
+  const primarySlotPath = darkPath || lightPath;
+  let mirroredMediaPath = '';
+  if (isLegacyV1) {
+    mirroredMediaPath = primarySlotPath || legacyMediaPath;
+  } else if (hasOwn(src, 'mediaPath') || hasOwn(src, 'path')) {
+    const rawMirror = typeof src.mediaPath === 'string' ? src.mediaPath.trim() : (typeof src.path === 'string' ? src.path.trim() : '');
+    if (!rawMirror) mirroredMediaPath = '';
+    else if (rawMirror === darkPath || rawMirror === lightPath) mirroredMediaPath = rawMirror;
+    else mirroredMediaPath = primarySlotPath;
+  } else {
+    mirroredMediaPath = primarySlotPath;
+  }
+  const inferredType = inferMediaTypeFromPath(mirroredMediaPath);
+  const mirroredMediaType = mirroredMediaPath
+    ? (inferredType || (src.mediaType === 'image' || src.mediaType === 'video' ? src.mediaType : ''))
+    : '';
+
+  return {
+    version: 1,
+    schemaVersion: WALLPAPER_SCHEMA_VERSION,
+    enabled: Boolean(src.enabled),
+    syncLightDarkSlot: Boolean(src.syncLightDarkSlot),
+    pauseOnBlur: src.pauseOnBlur === undefined ? true : Boolean(src.pauseOnBlur),
+    peekHotkey: PEEK_HOTKEY_RE.test(rawHotkey) ? rawHotkey : 'Alt+Shift+P',
+    mediaPath: mirroredMediaPath,
+    path: mirroredMediaPath,
+    mediaType: mirroredMediaType,
+    fit: darkSlot.fit || legacyFit,
+    opacity: clampNumber(hasOwn(src, 'opacity') ? src.opacity : darkSlot.exposure, 0.05, 0.85, DEFAULT_WALLPAPER_CONFIG.opacity, 2),
+    blurPx: clampNumber(hasOwn(src, 'blurPx') ? src.blurPx : darkSlot.blurPx, 0, 24, DEFAULT_WALLPAPER_CONFIG.blurPx, 0),
+    dimOverlay: clampNumber(hasOwn(src, 'dimOverlay') ? src.dimOverlay : legacyDimOverlay, 0, 0.85, DEFAULT_WALLPAPER_CONFIG.dimOverlay, 2),
+    convOverlay: normalizeConvOverlay(src.convOverlay, null),
+    steam: { authorizedRoot: rawAuthRoot, filter: steamFilter },
+    library: { recent: sanitizeRecentList(rawLib.recent), favorites: sanitizeFavoritesList(rawLib.favorites) },
+    slots: { dark: darkSlot, light: lightSlot },
+    mediaRecipes: sanitizeMediaRecipes(src.mediaRecipes),
+  };
+}
+
+export function readConfigFileSync(configPath) {
+  try {
+    const resolved = path.resolve(configPath);
+    if (isSymlinkPathSync(path.dirname(resolved)) || isSymlinkPathSync(resolved)) {
+      return sanitizeStoredConfig(DEFAULT_WALLPAPER_CONFIG_V2);
+    }
+    const rawText = readSmallTextFileSingleFdSync(resolved, MAX_CONFIG_FILE_BYTES);
+    if (!rawText) return sanitizeStoredConfig(DEFAULT_WALLPAPER_CONFIG_V2);
+    return sanitizeStoredConfig(JSON.parse(rawText.replace(/^\uFEFF/, '')));
+  } catch {
+    return sanitizeStoredConfig(DEFAULT_WALLPAPER_CONFIG_V2);
+  }
+}
+
+export function writeConfigFileAtomicSync(configPath, cfg, fsImpl = fs) {
+  const resolved = path.resolve(configPath);
+  if (isUncOrDevicePath(resolved)) throw new Error(`Refusing UNC or device wallpaper config path: ${resolved}`);
+  if (hasRedlineSegment(resolved)) throw new Error(`Refusing protected user data directory for wallpaper config: ${resolved}`);
+  const dir = path.dirname(resolved);
+  const matchedRoot = collectAllowedConfigRoots().allRoots.find((root) => isWithinOrEqualDir(dir, root)) || '';
+  const assertNoSymlink = () => {
+    if (isSymlinkPathSync(dir) || isSymlinkPathSync(resolved) || hasSymlinkInChain(resolved, matchedRoot)) {
+      throw new Error(`Refusing symbolic link wallpaper config path: ${resolved}`);
+    }
+  };
+  assertNoSymlink();
+  fsImpl.mkdirSync(dir, { recursive: true });
+  assertNoSymlink();
+
+  const content = JSON.stringify(sanitizeStoredConfig(cfg), null, 2) + '\n';
+  if (Buffer.byteLength(content, 'utf8') > MAX_CONFIG_FILE_BYTES) {
+    throw new Error(`Wallpaper config exceeds ${MAX_CONFIG_FILE_BYTES} bytes limit`);
+  }
+  const tmpPath = path.join(dir, `.obsidian-prism-wallpaper.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`);
+  let fd = null;
+  try {
+    fd = fsImpl.openSync(tmpPath, 'wx', 0o600);
+    fsImpl.writeFileSync(fd, content, 'utf8');
+    fsImpl.closeSync(fd);
+    fd = null;
+    try { fsImpl.chmodSync(tmpPath, 0o600); } catch {}
+
+    let renamed = false;
+    let lastErr = null;
+    const isWin = process.platform === 'win32';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        fsImpl.renameSync(tmpPath, resolved);
+        renamed = true;
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (!isWin || !['EBUSY', 'EPERM', 'EACCES', 'EEXIST'].includes(err && err.code)) throw err;
+      }
+    }
+    if (!renamed) {
+      if (!(isWin && ['EBUSY', 'EPERM', 'EACCES', 'EEXIST'].includes(lastErr && lastErr.code))) throw lastErr;
+      assertNoSymlink();
+      try {
+        const dstStat = fsImpl.lstatSync(resolved);
+        if (dstStat.isSymbolicLink()) throw new Error(`Refusing symbolic link wallpaper config path: ${resolved}`);
+        if (typeof dstStat.nlink === 'number' && dstStat.nlink > 1) {
+          throw new Error(`Refusing hardlinked wallpaper config path (nlink=${dstStat.nlink}): ${resolved}`);
+        }
+      } catch (statErr) {
+        if (!statErr || statErr.code !== 'ENOENT') throw statErr;
+      }
+      fsImpl.copyFileSync(tmpPath, resolved);
+      try { fsImpl.unlinkSync(tmpPath); } catch {}
+    }
+    try { fsImpl.chmodSync(resolved, 0o600); } catch {}
+  } catch (err) {
+    if (fd !== null) { try { fsImpl.closeSync(fd); } catch {} }
+    try { fsImpl.unlinkSync(tmpPath); } catch {}
+    throw err;
+  }
+}
+
+export function recordRecentMedia(targetCfg, checked) {
+  if (!checked || !checked.ok || !checked.realPath) return null;
+  const id = makeRecentId(checked.realPath);
+  const entry = {
+    id, path: checked.realPath, kind: checked.mediaType,
+    name: path.basename(checked.realPath).slice(0, 120), addedAt: Date.now(),
+  };
+  const cmpNew = normalizeCmpPath(checked.realPath);
+  const filtered = (targetCfg.library?.recent || []).filter((r) => r.id !== id && normalizeCmpPath(r.path) !== cmpNew);
+  targetCfg.library = { recent: [entry, ...filtered].slice(0, MAX_RECENT_ITEMS), favorites: [...(targetCfg.library?.favorites || [])] };
+  return entry;
+}
+
+export function applySlotPatchObject(baseSlot, patchObj, slotKey) {
+  if (!isPlainObject(patchObj)) return baseSlot;
+  const merged = { ...baseSlot, source: { ...baseSlot.source }, advanced: { ...baseSlot.advanced } };
+  if (hasOwn(patchObj, 'stage')) merged.stage = pickAllowedStr(patchObj.stage, ALLOWED_STAGES, merged.stage);
+  if (hasOwn(patchObj, 'directorMood')) merged.directorMood = pickAllowedStr(patchObj.directorMood, ALLOWED_DIRECTOR_MOODS, merged.directorMood);
+  if (hasOwn(patchObj, 'fit')) merged.fit = patchObj.fit === 'contain' ? 'contain' : 'cover';
+  if (hasOwn(patchObj, 'vibe') && typeof patchObj.vibe === 'string' && ALLOWED_VIBES.has(patchObj.vibe.trim())) {
+    merged.vibe = patchObj.vibe.trim();
+  }
+  if (hasOwn(patchObj, 'preset') && typeof patchObj.preset === 'string' && ALLOWED_PRESETS.has(patchObj.preset.trim())) {
+    const nextPreset = patchObj.preset.trim();
+    merged.preset = nextPreset;
+    if (hasOwn(PRESET_PROFILES, nextPreset)) {
+      const prof = PRESET_PROFILES[nextPreset][slotKey];
+      if (!hasOwn(patchObj, 'exposure')) merged.exposure = prof.exposure;
+      if (!hasOwn(patchObj, 'blurPx')) merged.blurPx = prof.blurPx;
+      if (!isPlainObject(patchObj.advanced) || !hasOwn(patchObj.advanced, 'zonalReadingMask')) merged.advanced.zonalReadingMask = prof.zonalReadingMask;
+      if (!isPlainObject(patchObj.advanced) || !hasOwn(patchObj.advanced, 'zonalSidebarTrans')) merged.advanced.zonalSidebarTrans = prof.zonalSidebarTrans;
+    }
+  }
+  if (hasOwn(patchObj, 'exposure')) merged.exposure = clampNumber(patchObj.exposure, 0.05, 0.95, merged.exposure, 2);
+  if (hasOwn(patchObj, 'blurPx')) merged.blurPx = clampNumber(patchObj.blurPx, 0, 24, merged.blurPx, 0);
+  if (isPlainObject(patchObj.advanced)) {
+    const adv = patchObj.advanced;
+    if (hasOwn(adv, 'wcagLock')) merged.advanced.wcagLock = Boolean(adv.wcagLock);
+    if (hasOwn(adv, 'zonalReadingMask')) merged.advanced.zonalReadingMask = clampNumber(adv.zonalReadingMask, 0.35, 0.96, merged.advanced.zonalReadingMask, 2);
+    if (hasOwn(adv, 'zonalSidebarTrans')) merged.advanced.zonalSidebarTrans = clampNumber(adv.zonalSidebarTrans, 0.15, 0.95, merged.advanced.zonalSidebarTrans, 2);
+    if (hasOwn(adv, 'oklchTintStrength')) merged.advanced.oklchTintStrength = clampNumber(adv.oklchTintStrength, 0, 0.25, merged.advanced.oklchTintStrength, 2);
+    if (hasOwn(adv, 'selectedSwatchIndex')) merged.advanced.selectedSwatchIndex = clampNumber(adv.selectedSwatchIndex, 0, 3, merged.advanced.selectedSwatchIndex, 0);
+    if (hasOwn(adv, 'mascotResonance')) merged.advanced.mascotResonance = Boolean(adv.mascotResonance);
+    if (hasOwn(adv, 'focalMode')) merged.advanced.focalMode = pickAllowedStr(adv.focalMode, ALLOWED_FOCAL_MODES, merged.advanced.focalMode);
+    if (hasOwn(adv, 'depthSandwich')) merged.advanced.depthSandwich = normalizeDepthSandwich(adv.depthSandwich, merged.advanced.depthSandwich);
+    if (hasOwn(adv, 'surfaceCohesion')) merged.advanced.surfaceCohesion = clampNumber(adv.surfaceCohesion, 0, 1, merged.advanced.surfaceCohesion, 2);
+    if (hasOwn(adv, 'filmGrain') && typeof adv.filmGrain === 'boolean') merged.advanced.filmGrain = adv.filmGrain;
+    for (const k of ADVANCED_CURATOR_BOOL_KEYS) {
+      if (hasOwn(adv, k) && typeof adv[k] === 'boolean') merged.advanced[k] = adv[k];
+    }
+  }
+  if (isPlainObject(patchObj.source)) {
+    const s = patchObj.source;
+    const defBuiltin = slotKey === 'light' ? DEFAULT_LIGHT_BUILTIN_ID : DEFAULT_DARK_BUILTIN_ID;
+    const nextKind = typeof s.kind === 'string' ? s.kind.trim().toLowerCase() : merged.source.kind;
+    if (nextKind === 'builtin') {
+      const bId = typeof s.builtinId === 'string' && ALLOWED_BUILTIN_IDS.has(s.builtinId.trim()) ? s.builtinId.trim() : merged.source.builtinId || defBuiltin;
+      merged.source = { kind: 'builtin', builtinId: bId, path: '', steamId: '' };
+    } else if (nextKind === 'local') {
+      merged.source = { kind: 'local', builtinId: merged.source.builtinId || defBuiltin, path: typeof s.path === 'string' ? s.path.trim() : merged.source.path || '', steamId: '' };
+    } else if (nextKind === 'steam') {
+      merged.source = {
+        kind: 'steam', builtinId: merged.source.builtinId || defBuiltin,
+        path: typeof s.path === 'string' ? s.path.trim() : merged.source.path || '',
+        steamId: typeof s.steamId === 'string' ? s.steamId.trim() : merged.source.steamId || '',
+        ...(s.coverOnly ? { coverOnly: true } : {}),
+      };
+    }
+  }
+  return sanitizeSlotConfig(merged, slotKey, merged);
+}
+
+export function isSameSlotSource(a, b) {
+  if (!a || !b || a.kind !== b.kind) return false;
+  if (a.kind === 'builtin') return (a.builtinId || '') === (b.builtinId || '');
+  if (a.kind === 'steam') return (a.steamId || '') === (b.steamId || '');
+  if (a.kind === 'local') return (!a.path && !b.path) || (Boolean(a.path && b.path) && normalizeCmpPath(a.path) === normalizeCmpPath(b.path));
+  return false;
+}
+
+export function getSlotMediaRecipeKeys(slotCfg, cfg, slotKey) {
+  const candidates = [];
+  if (!slotCfg?.source) return candidates;
+  const s = slotCfg.source;
+  if (s.kind === 'steam' && s.steamId) {
+    candidates.push(`steam:${s.steamId}`);
+  } else if (s.kind === 'builtin') {
+    candidates.push(`builtin:${s.builtinId || (slotKey === 'light' ? DEFAULT_LIGHT_BUILTIN_ID : DEFAULT_DARK_BUILTIN_ID)}`);
+  } else if (s.kind === 'local' && s.path) {
+    const cmp = normalizeCmpPath(s.path);
+    const recentMatch = (cfg.library?.recent || []).find((r) => r && r.path && normalizeCmpPath(r.path) === cmp && RECENT_ID_RE.test(r.id || ''));
+    if (recentMatch) candidates.push(`local:${recentMatch.id}`);
+    const derivedId = makeRecentId(s.path);
+    if (derivedId) candidates.push(`local:${derivedId}`);
+    const pathKey = `path:${String(s.path).toLowerCase()}`;
+    if (isValidMediaRecipeKey(pathKey)) candidates.push(pathKey);
+  }
+  return candidates;
+}
+
+function resolveSlotRecipe(slotCfg, cfg, slotKey) {
+  const recipes = cfg?.mediaRecipes;
+  if (!isPlainObject(recipes) || !slotCfg?.source) return null;
+  for (const key of getSlotMediaRecipeKeys(slotCfg, cfg, slotKey)) {
+    if (hasOwn(recipes, key) && isPlainObject(recipes[key])) return recipes[key];
+  }
+  return null;
+}
+
+function getExplicitSlotPatchFlags(src, slotKey, targetSlot) {
+  const hasSlots = isPlainObject(src.slots);
+  const sp = hasSlots && isPlainObject(src.slots[slotKey]) ? src.slots[slotKey] : null;
+  const dp = hasOwn(src, 'slot') && targetSlot === slotKey ? (isPlainObject(src.patch) ? src.patch : src) : null;
+  const sa = sp && isPlainObject(sp.advanced) ? sp.advanced : null;
+  const da = dp && isPlainObject(dp.advanced) ? dp.advanced : null;
+  const top = !hasSlots && !hasOwn(src, 'slot') && targetSlot === slotKey;
+  return {
+    stage: Boolean((sp && hasOwn(sp, 'stage')) || (dp && hasOwn(dp, 'stage')) || (top && hasOwn(src, 'stage'))),
+    directorMood: Boolean((sp && hasOwn(sp, 'directorMood')) || (dp && hasOwn(dp, 'directorMood')) || (top && hasOwn(src, 'directorMood'))),
+    exposure: Boolean((sp && hasOwn(sp, 'exposure')) || (dp && hasOwn(dp, 'exposure')) || (!hasSlots && targetSlot === slotKey && hasOwn(src, 'opacity'))),
+    blurPx: Boolean((sp && hasOwn(sp, 'blurPx')) || (dp && hasOwn(dp, 'blurPx')) || (!hasSlots && targetSlot === slotKey && hasOwn(src, 'blurPx'))),
+    focalMode: Boolean((sa && hasOwn(sa, 'focalMode')) || (da && hasOwn(da, 'focalMode'))),
+    depthSandwich: Boolean((sa && hasOwn(sa, 'depthSandwich')) || (da && hasOwn(da, 'depthSandwich'))),
+    selectedSwatchIndex: Boolean((sa && hasOwn(sa, 'selectedSwatchIndex')) || (da && hasOwn(da, 'selectedSwatchIndex'))),
+  };
+}
+
+export function mergeRecipesPatch(nextCfg, src) {
+  if (isPlainObject(src.mediaRecipes)) {
+    const working = new Map();
+    for (const k of Object.keys(nextCfg.mediaRecipes || {})) {
+      if (hasOwn(nextCfg.mediaRecipes, k) && isValidMediaRecipeKey(k)) working.set(k, { ...nextCfg.mediaRecipes[k] });
+    }
+    for (const rawKey of Object.keys(src.mediaRecipes)) {
+      if (!hasOwn(src.mediaRecipes, rawKey) || !isValidMediaRecipeKey(rawKey)) continue;
+      const rawVal = src.mediaRecipes[rawKey];
+      if (rawVal === null) {
+        working.delete(rawKey);
+      } else if (isPlainObject(rawVal)) {
+        const existing = working.get(rawKey) || null;
+        working.delete(rawKey);
+        working.set(rawKey, sanitizeMediaRecipeEntry(hasOwn(rawVal, 'updatedAt') ? rawVal : { ...rawVal, updatedAt: Date.now() }, existing));
+      }
+    }
+    nextCfg.mediaRecipes = enforceMediaRecipesLru([...working.entries()]);
+  }
+  if (hasOwn(src, 'resetRecipeKey') && typeof src.resetRecipeKey === 'string') {
+    const resetKey = src.resetRecipeKey.trim();
+    if (isValidMediaRecipeKey(resetKey) && hasOwn(nextCfg.mediaRecipes, resetKey)) delete nextCfg.mediaRecipes[resetKey];
+  }
+}
+
+export function applySourceSwitchRecipesAndReset(nextCfg, src, prevSlotSources, targetSlot) {
+  for (const key of ['dark', 'light']) {
+    if (isSameSlotSource(prevSlotSources[key], nextCfg.slots[key].source)) continue;
+    const explicit = getExplicitSlotPatchFlags(src, key, targetSlot);
+    const matched = resolveSlotRecipe(nextCfg.slots[key], nextCfg, key);
+    if (matched && matched.customized === true) {
+      if (!explicit.stage) nextCfg.slots[key].stage = matched.stage;
+      if (!explicit.directorMood) nextCfg.slots[key].directorMood = matched.directorMood;
+      if (!explicit.exposure) nextCfg.slots[key].exposure = matched.exposure;
+      if (!explicit.blurPx) nextCfg.slots[key].blurPx = matched.blurPx;
+      if (!explicit.focalMode) nextCfg.slots[key].advanced.focalMode = matched.focalMode;
+      if (!explicit.depthSandwich) nextCfg.slots[key].advanced.depthSandwich = matched.depthSandwich;
+      if (!explicit.selectedSwatchIndex) nextCfg.slots[key].advanced.selectedSwatchIndex = matched.selectedSwatchIndex;
+    } else if (!explicit.blurPx) {
+      nextCfg.slots[key].blurPx = 0;
+    }
+  }
+
+  if (!hasOwn(src, 'resetRecipeKey') || typeof src.resetRecipeKey !== 'string') return;
+  const resetKey = src.resetRecipeKey.trim();
+  if (!isValidMediaRecipeKey(resetKey)) return;
+  const resetVals = isPlainObject(src.resetSlotValues) ? src.resetSlotValues : null;
+  const resetAdv = resetVals && isPlainObject(resetVals.advanced) ? resetVals.advanced : null;
+  for (const key of ['dark', 'light']) {
+    const slotForMatch = key === 'light' && nextCfg.syncLightDarkSlot ? nextCfg.slots.dark : nextCfg.slots[key];
+    const matched = getSlotMediaRecipeKeys(slotForMatch, nextCfg, key).some(
+      (k) => k === resetKey || (k.startsWith('path:') && resetKey.startsWith('path:') && k.toLowerCase() === resetKey.toLowerCase())
+    );
+    if (!matched) continue;
+    const explicit = getExplicitSlotPatchFlags(src, key, targetSlot);
+    const slotObj = nextCfg.slots[key];
+    if (!explicit.stage && resetVals && hasOwn(resetVals, 'stage')) slotObj.stage = pickAllowedStr(resetVals.stage, ALLOWED_STAGES, slotObj.stage);
+    if (!explicit.directorMood) {
+      const rawMood = resetVals && hasOwn(resetVals, 'directorMood') ? resetVals.directorMood : '';
+      slotObj.directorMood = pickAllowedStr(rawMood, ALLOWED_DIRECTOR_MOODS, 'auto');
+    }
+    if (!explicit.exposure && resetVals && hasOwn(resetVals, 'exposure')) slotObj.exposure = clampNumber(resetVals.exposure, 0.05, 0.95, slotObj.exposure, 2);
+    if (!explicit.blurPx) slotObj.blurPx = resetVals && hasOwn(resetVals, 'blurPx') ? clampNumber(resetVals.blurPx, 0, 24, 0, 0) : 0;
+    if (!explicit.focalMode) {
+      const rawFocal = resetVals && hasOwn(resetVals, 'focalMode') ? resetVals.focalMode : (resetAdv && hasOwn(resetAdv, 'focalMode') ? resetAdv.focalMode : '');
+      slotObj.advanced.focalMode = pickAllowedStr(rawFocal, ALLOWED_FOCAL_MODES, 'auto');
+    }
+    if (!explicit.depthSandwich) {
+      const rawDepth = resetVals && hasOwn(resetVals, 'depthSandwich')
+        ? resetVals.depthSandwich
+        : (resetAdv && hasOwn(resetAdv, 'depthSandwich') ? resetAdv.depthSandwich : undefined);
+      slotObj.advanced.depthSandwich = normalizeDepthSandwich(rawDepth, 'auto');
+    }
+    if (!explicit.selectedSwatchIndex) {
+      const rawSw = resetVals && hasOwn(resetVals, 'selectedSwatchIndex') ? resetVals.selectedSwatchIndex : (resetAdv && hasOwn(resetAdv, 'selectedSwatchIndex') ? resetAdv.selectedSwatchIndex : 0);
+      slotObj.advanced.selectedSwatchIndex = clampNumber(rawSw, 0, 3, 0, 0);
+    }
+  }
+}
+
+export function applyTopAndSlotPatches(nextCfg, src, targetSlot) {
+  if (hasOwn(src, 'enabled')) nextCfg.enabled = Boolean(src.enabled);
+  if (hasOwn(src, 'syncLightDarkSlot')) nextCfg.syncLightDarkSlot = Boolean(src.syncLightDarkSlot);
+  if (hasOwn(src, 'pauseOnBlur')) nextCfg.pauseOnBlur = Boolean(src.pauseOnBlur);
+  if (hasOwn(src, 'peekHotkey') && typeof src.peekHotkey === 'string' && PEEK_HOTKEY_RE.test(src.peekHotkey.trim())) {
+    nextCfg.peekHotkey = src.peekHotkey.trim();
+  }
+  if (isPlainObject(src.steam) && hasOwn(src.steam, 'filter')) {
+    const f = String(src.steam.filter || '').trim();
+    if (ALLOWED_STEAM_FILTERS.has(f)) nextCfg.steam.filter = f;
+  }
+  mergeRecipesPatch(nextCfg, src);
+
+  const hasSlotsPatch = isPlainObject(src.slots);
+  const hasTopOpacity = !hasSlotsPatch && hasOwn(src, 'opacity');
+  const hasTopBlur = !hasSlotsPatch && hasOwn(src, 'blurPx');
+  const hasTopFit = !hasSlotsPatch && hasOwn(src, 'fit');
+  if (hasTopOpacity) {
+    nextCfg.opacity = clampNumber(src.opacity, 0.05, 0.85, nextCfg.opacity, 2);
+    nextCfg.slots[targetSlot].exposure = nextCfg.opacity;
+  }
+  if (hasTopBlur) {
+    nextCfg.blurPx = clampNumber(src.blurPx, 0, 24, nextCfg.blurPx, 0);
+    nextCfg.slots[targetSlot].blurPx = nextCfg.blurPx;
+  }
+  if (hasOwn(src, 'dimOverlay')) nextCfg.dimOverlay = clampNumber(src.dimOverlay, 0, 0.85, nextCfg.dimOverlay, 2);
+  if (hasOwn(src, 'convOverlay')) nextCfg.convOverlay = normalizeConvOverlay(src.convOverlay, nextCfg.convOverlay);
+  if (hasTopFit) {
+    nextCfg.fit = src.fit === 'contain' ? 'contain' : 'cover';
+    nextCfg.slots[targetSlot].fit = nextCfg.fit;
+  }
+  if (isPlainObject(src.slots)) {
+    if (isPlainObject(src.slots.dark)) nextCfg.slots.dark = applySlotPatchObject(nextCfg.slots.dark, src.slots.dark, 'dark');
+    if (isPlainObject(src.slots.light)) nextCfg.slots.light = applySlotPatchObject(nextCfg.slots.light, src.slots.light, 'light');
+  }
+  if (hasOwn(src, 'slot')) {
+    nextCfg.slots[targetSlot] = applySlotPatchObject(nextCfg.slots[targetSlot], isPlainObject(src.patch) ? src.patch : src, targetSlot);
+  } else if (!isPlainObject(src.slots)) {
+    if (hasOwn(src, 'stage')) nextCfg.slots[targetSlot].stage = pickAllowedStr(src.stage, ALLOWED_STAGES, nextCfg.slots[targetSlot].stage);
+    if (hasOwn(src, 'directorMood')) {
+      nextCfg.slots[targetSlot].directorMood = pickAllowedStr(src.directorMood, ALLOWED_DIRECTOR_MOODS, nextCfg.slots[targetSlot].directorMood);
+    }
+  }
+  return { hasTopOpacity, hasTopBlur, hasTopFit };
+}

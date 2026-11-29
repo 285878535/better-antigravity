@@ -1,0 +1,652 @@
+// Obsidian Prism — Channel 7 L1 Optical Curator Runtime Factory
+// Registers globalThis.__agPrismWallpaperRuntimeFactory and auto-attaches to mounted L0 window.__agPrismWallpaper.
+// Composes runtime-curator.js + runtime-dom.js + living-stage.js + home-plaque.js with full leak-free teardown.
+
+(function (root) {
+  'use strict';
+  const G = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
+  if (!G) return;
+
+  const req = typeof require === 'function' ? require : null;
+  const pick = (k, rel, opt) =>
+    G[k] || (typeof window !== 'undefined' && window[k]) || (req ? (opt ? (() => { try { return req(rel); } catch { return null; } })() : req(rel)) : null);
+  const colorMod = pick('__agPrismWpOpticsColor', './optics-color.js');
+  const cssMod = pick('__agPrismWpOpticsCss', './optics-css.js');
+  const layoutMod = pick('__agPrismWpOpticsLayout', './optics-layout.js');
+  const livingMod = pick('__agPrismWpLivingStage', './living-stage.js');
+  const plaqueMod = pick('__agPrismWpHomePlaque', './home-plaque.js');
+  const curatorMod = pick('__agPrismWpRuntimeCurator', './runtime-curator.js');
+  const stageBridgeMod = pick('__agPrismWpStageBridge', './stage-bridge.js', true);
+  const domMod = pick('__agPrismWpRuntimeDom', './runtime-dom.js');
+  if (req && !G.__agPrismWallpaperProcedural) { try { req('./wallpaper-procedural.js'); } catch {} }
+
+  const { OPTICAL_PRESETS, clampNum } = colorMod;
+  const {
+    WALLPAPER_STYLE_ID, WALLPAPER_SPLIT_ID, WALLPAPER_PULSE_ID, WALLPAPER_PLAQUE_ID,
+    WALLPAPER_FG_CANVAS_ID, WALLPAPER_HITL_RIM_ID, WALLPAPER_RIPPLE_RING_ID,
+    WALLPAPER_HTML_ATTR, WALLPAPER_PEEK_ATTR, markNoTrOwned,
+  } = cssMod;
+  const { createDefaultLayoutMetrics, getSplitChildDivs, measureLayoutMetrics } = layoutMod;
+  const { isReducedMotionActive, isPerformanceEcoMode, isEditableTarget, createLivingStageController } = livingMod;
+  const { createHomePlaqueController } = plaqueMod;
+  const { releaseVideoElement, parseHotkeySpec, createCuratorHelpers } = curatorMod;
+  const { createRuntimeDomHelpers } = domMod;
+
+  const VIDEO_LOAD_TIMEOUT_MS = 6500;
+
+  function createWallpaperRuntime(opts = {}) {
+    const { window: win, document: doc, bridge, normalizeWallpaperConfig, onNotify } = opts;
+    const notify = () => { if (typeof onNotify === 'function') onNotify(); };
+    const getProceduralMod = () => (win && win.__agPrismWallpaperProcedural) || G.__agPrismWallpaperProcedural || null;
+
+    const rt = {
+      state: opts.initialState || normalizeWallpaperConfig({ enabled: false }),
+      destroyed: false,
+      winBlurred: Boolean(opts.initialWinBlurred),
+      rootEl: null, stageEl: null, dimEl: null, grainEl: null, adoptedSheet: null,
+      mediaEl: null, rawMirrorEl: null, fxCanvasEl: null, splitCurtainEl: null,
+      mediaTag: '', activeSrc: '', activeObjectUrl: '', renderMode: 'idle', lastError: '',
+      blobFallbackTriedKey: '', blobFallbackInFlight: false, explicitStageSlots: { dark: false, light: false },
+      videoRetryCount: 0, videoRetryTimer: null, videoLoadTimer: null, videoResampleTimer: null, videoPausedByRule: false,
+      htmlObserver: null, bodyObserver: null, auraObserver: null, resizeObserver: null,
+      observedResizeNodes: new Set(), listenersBound: false,
+      pointerIdleTimer: null, layoutThrottleTimer: null, sceneFollowupTimer: null, postTransitionTimer: null,
+      parallaxRafId: 0, cssBatchRafId: 0, pendingParallax: null, currentParallaxScale: 1,
+      lastHoleState: null, lastTelemetrySig: '', lastThemeSwitchTheme: '', lastThemeSwitchAt: 0,
+      peekActive: false, splitActive: false, splitPct: 50,
+      paletteData: null, dnaData: null, focalPoint: { fx: 0.5, fy: 0.42 },
+      smartComposition: null, polarityPressure: null, apcaDiagnostics: null, currentApcaLc: 0,
+      currentContrast: 14.0, lowContrastWarning: false, activeRimRgb: [91, 137, 214],
+      activeMediaKey: '', lastCuratedMediaKey: '', pendingCuratorResetKey: '', highlightRolloff: 0,
+      procEngine: null, dnaCanvas: null, dnaCtx: null,
+      layoutMetrics: createDefaultLayoutMetrics(),
+      brandApplied: false, savedInlineBrand: null,
+      curator: null, dom: null, livingStage: null, homePlaque: null, stageBridge: null,
+    };
+
+    function isBrowserHoleActive() {
+      const body = doc.body;
+      if (!body || typeof body.getAttribute !== 'function') return false;
+      return body.getAttribute('data-has-browser-hole') === 'true' || body.getAttribute('data-has-drawer-browser-hole') === 'true';
+    }
+
+    function isActiveSidecarIframe() {
+      const ae = doc && doc.activeElement;
+      if (!ae || String(ae.tagName || '').toUpperCase() !== 'IFRAME') return false;
+      const tid = String(ae.getAttribute?.('data-testid') || '');
+      if (tid === 'sidecar-iframe' || tid.includes('sidecar-iframe')) return true;
+      return /^plugin:\/\//i.test(String(ae.src || ae.getAttribute?.('src') || ''));
+    }
+
+    function shouldPauseDynamic() {
+      if (rt.destroyed || !rt.state.enabled || isBrowserHoleActive() || doc.hidden === true || isReducedMotionActive(doc, win)) return true;
+      const html = doc.documentElement, sidecar = isActiveSidecarIframe();
+      if (html && typeof html.getAttribute === 'function') {
+        if (html.getAttribute('data-ag-prism-mode') === 'chat') return true;
+        if (html.getAttribute('data-ag-pp-open') === '1') {
+          const pm = String(html.dataset?.agCsPerfMode || html.getAttribute('data-ag-cs-perf-mode') || '').trim().toLowerCase();
+          if (pm === 'performance' || pm === 'eco') return true;
+        }
+        if (rt.state.pauseOnBlur !== false && !sidecar && html.getAttribute('data-ag-cs-win-blur') === '1') return true;
+      }
+      return Boolean(rt.state.pauseOnBlur !== false && !sidecar && rt.winBlurred);
+    }
+
+    const alive = () => !rt.destroyed && rt.state.enabled;
+    const clearT = (k) => { if (rt[k]) { try { clearTimeout(rt[k]); } catch {} rt[k] = null; } };
+    const isInThemeTransition = () => Boolean(doc.documentElement?.classList?.contains?.('no-transitions'));
+
+    function schedulePostTransitionSync(delayMs = 400) {
+      if (!alive()) return;
+      clearT('postTransitionTimer');
+      rt.postTransitionTimer = setTimeout(() => {
+        rt.postTransitionTimer = null;
+        if (!alive()) return;
+        const run = () => { if (!alive()) return; refreshLayout(); rt.dom.applyCssVars({ batch: true }); rt.curator.broadcastCuratorSync(); };
+        if (typeof win.requestIdleCallback === 'function') win.requestIdleCallback(run, { timeout: 120 });
+        else run();
+      }, Number.isFinite(delayMs) ? delayMs : 400);
+    }
+
+    function refreshLayout() {
+      rt.layoutMetrics = measureLayoutMetrics(doc, win, {
+        resizeObserver: rt.resizeObserver, observedResizeNodes: rt.observedResizeNodes, enabled: rt.state.enabled,
+      });
+      return rt.layoutMetrics;
+    }
+
+    function scheduleLayoutRefresh(delayMs) {
+      if (!alive() || rt.layoutThrottleTimer) return;
+      const base = Number.isFinite(delayMs) ? delayMs : 64;
+      rt.layoutThrottleTimer = setTimeout(() => {
+        rt.layoutThrottleTimer = null;
+        if (!alive()) return;
+        refreshLayout(); rt.dom.applyCssVars({ batch: true });
+      }, isInThemeTransition() ? Math.max(base, 400) : base);
+    }
+
+    function setPeek(active) {
+      if (rt.destroyed) return false;
+      const want = Boolean(active) && rt.state.enabled && !isBrowserHoleActive();
+      if (rt.peekActive === want) return rt.peekActive;
+      rt.peekActive = want;
+      if (want) rt.livingStage.clearGalleryCurtain(true);
+      const html = doc.documentElement;
+      if (html) {
+        if (want) html.setAttribute(WALLPAPER_PEEK_ATTR, '1');
+        else html.removeAttribute(WALLPAPER_PEEK_ATTR);
+      }
+      notify();
+      return rt.peekActive;
+    }
+
+    const helperCtx = {
+      win, doc, bridge, rt, notify, getProceduralMod,
+      isBrowserHoleActive, shouldPauseDynamic, refreshLayout, styleId: WALLPAPER_STYLE_ID,
+    };
+    const curator = createCuratorHelpers(helperCtx);
+    rt.curator = curator;
+
+    const syncCurator = (force) => {
+      if (isInThemeTransition()) { schedulePostTransitionSync(400); return 0; }
+      return curator.broadcastCuratorSync(force);
+    };
+
+    const livingStage = createLivingStageController({
+      win, doc, markNoTrOwned, isBrowserHoleActive, shouldPauseDynamic,
+      isDestroyed: () => rt.destroyed, isEnabled: () => Boolean(rt.state.enabled),
+      getActiveSlot: curator.getActiveSlot, getThemeProfile: curator.getThemeProfile,
+      getLayoutMetrics: () => rt.layoutMetrics, getMediaEl: () => rt.mediaEl, getMediaTag: () => rt.mediaTag,
+      getRenderMode: () => rt.renderMode, isPeekOrSplitActive: () => rt.peekActive || rt.splitActive,
+      readAgentSignals: curator.readAgentSignals, onReapplyVars: () => rt.dom.applyCssVars({ batch: true }),
+      onCuratorSync: () => syncCurator(),
+      onActChange: (act) => { rt.stageBridge?.setTheaterAct?.(act); },
+      onCompletionRipple: (ms) => { rt.stageBridge?.triggerCompletionRipple?.(ms); rt.procEngine?.triggerRipple?.(ms); },
+    });
+    rt.livingStage = livingStage;
+
+    const homePlaque = createHomePlaqueController({
+      win, doc, markNoTrOwned, isBrowserHoleActive,
+      isDestroyed: () => rt.destroyed, isEnabled: () => Boolean(rt.state.enabled),
+      getStateRef: () => rt.state, getActiveSlotKey: curator.getActiveSlotKey,
+      getActiveSlot: curator.getActiveSlot, getThemeProfile: curator.getThemeProfile,
+      getDnaData: () => rt.dnaData, getLayoutMetrics: () => rt.layoutMetrics,
+      onSelectSwatch: (idx, persist) => curator.selectSwatch(idx, persist),
+      onSetPeek: (active) => setPeek(active),
+      onDismissPersist: (slotKey) => {
+        rt.stageBridge?.clearDepthSandwich?.(false, 'plaque-dismissed');
+        syncCurator(); notify();
+        if (bridge.isOnline()) void bridge.saveConfig({ slot: slotKey, advanced: { homePlaque: false } }).catch?.(() => {});
+      },
+    });
+    rt.homePlaque = homePlaque;
+
+    if (stageBridgeMod && typeof stageBridgeMod.createStageBridgeController === 'function') {
+      rt.stageBridge = stageBridgeMod.createStageBridgeController({
+        win, doc, markNoTrOwned, isBrowserHoleActive, shouldPauseDynamic,
+        isDestroyed: () => rt.destroyed, isEnabled: () => Boolean(rt.state.enabled),
+        getStateRef: () => rt.state, getActiveSlot: curator.getActiveSlot,
+        getDnaData: () => rt.dnaData, getLayoutMetrics: () => rt.layoutMetrics,
+        getStageEl: () => rt.stageEl, getHomePlaque: () => rt.homePlaque,
+        onMasterDnaReady: (imgEl) => {
+          if (!alive()) return;
+          curator.sampleSourceDna(imgEl); dom.applyCssVars({ batch: false }); dom.syncProceduralState(false);
+          syncCurator(); notify();
+        },
+        onDepthStateChanged: () => { if (alive()) syncCurator(); },
+      });
+    }
+
+    const dom = createRuntimeDomHelpers(helperCtx);
+    rt.dom = dom;
+
+    const onVisibilityChange = () => {
+      if (rt.destroyed) return;
+      if (doc.hidden) { setPeek(false); livingStage.clearGalleryCurtain(false); livingStage.stopAmbilight(false); }
+      dom.syncVideoPlayback();
+    };
+    const onWindowBlur = () => {
+      if (rt.destroyed) return;
+      if (isActiveSidecarIframe()) { rt.winBlurred = false; dom.syncVideoPlayback(); return; }
+      rt.winBlurred = true; setPeek(false); livingStage.clearGalleryCurtain(false); livingStage.stopAmbilight(false); dom.syncVideoPlayback();
+    };
+    const onWindowFocus = () => { if (!rt.destroyed) { rt.winBlurred = false; dom.syncVideoPlayback(); scheduleLayoutRefresh(40); } };
+    const onWindowResize = () => { if (alive()) { livingStage.clearGalleryCurtain(true); scheduleLayoutRefresh(48); rt.stageBridge?.resize?.(); dom.syncProceduralState(true); } };
+    const onRouteChange = () => { if (alive()) { livingStage.clearGalleryCurtain(true); scheduleLayoutRefresh(60); } };
+    const onWindowMessage = (ev) => { if (!rt.destroyed && ev?.data?.type === 'wallpaper-studio-ready') curator.broadcastCuratorSync(true); };
+    const onPerfOrRmChange = () => { if (alive()) { dom.applyCssVars({ batch: true }); dom.syncVideoPlayback(); } };
+    const onThemeSwitch = (ev) => {
+      if (!alive()) return;
+      const d = ev?.detail && typeof ev.detail === 'object' ? ev.detail : {};
+      const eff = d.effectiveTheme === 'light' || d.effectiveTheme === 'dark' ? d.effectiveTheme : '';
+      if (eff && doc.documentElement?.getAttribute?.('data-ag-cs-theme') !== eff) doc.documentElement?.setAttribute?.('data-ag-cs-theme', eff);
+      if (d.forceSlotSync === true && rt.state.syncLightDarkSlot) rt.state.syncLightDarkSlot = false;
+      rt.lastThemeSwitchTheme = eff || curator.detectHostThemeMeta().theme;
+      rt.lastThemeSwitchAt = Date.now();
+      dom.cancelCssBatchRaf?.(); renderMedia(); dom.applyCssVars({ batch: false, forceSync: true });
+      if (isInThemeTransition()) schedulePostTransitionSync(400);
+    };
+    const onDocWheel = () => { if (alive()) { livingStage.notifyUserActivity?.(); livingStage.clearGalleryCurtain(false); } };
+    const onDocFocusOrInput = (ev) => {
+      if (alive() && ev && isEditableTarget(ev.target)) { livingStage.notifyUserActivity?.(); livingStage.clearGalleryCurtain(false); livingStage.engageFocusSink(2000); }
+    };
+    const onDocFocusOut = (ev) => {
+      if (alive() && ev && livingStage.getStatus().focusSinkActive && isEditableTarget(ev.target)) livingStage.scheduleFocusSinkRelease(2000);
+    };
+    const onDocPointerDown = () => {
+      if (rt.destroyed) return;
+      livingStage.notifyUserActivity?.(); livingStage.clearGalleryCurtain(false);
+      if (rt.winBlurred) { rt.winBlurred = false; dom.syncVideoPlayback(); }
+      if (!rt.state.enabled) return;
+      scheduleLayoutRefresh(90); clearT('sceneFollowupTimer');
+      rt.sceneFollowupTimer = setTimeout(() => {
+        rt.sceneFollowupTimer = null;
+        if (!alive()) return;
+        const { scene: pS, narrow: pN, apT: pA, plaqueLeft: pP } = rt.layoutMetrics;
+        const lm = refreshLayout();
+        if (lm.scene !== pS || lm.narrow !== pN || lm.apT !== pA || lm.plaqueLeft !== pP) dom.applyCssVars();
+      }, 280);
+    };
+    const flushParallaxFrame = () => {
+      rt.parallaxRafId = 0;
+      const next = rt.pendingParallax; rt.pendingParallax = null;
+      if (!alive() || shouldPauseDynamic() || !next) return;
+      const meta = curator.detectHostThemeMeta(), slot = curator.getActiveSlot();
+      if (slot.vibe === 'static' || meta.motion === 'off' || meta.motion === 'subtle' || isPerformanceEcoMode(doc, win) || isReducedMotionActive(doc, win)) {
+        dom.resetStageTransform(); return;
+      }
+      if (rt.stageEl?.style) rt.stageEl.style.transform = `translate3d(${next.px}px,${next.py}px,0) scale(${next.scale})`;
+      if (rt.mediaTag !== 'VIDEO') { rt.procEngine?.setPointer?.(next.nx, next.ny); rt.stageBridge?.setPointer?.(next.nx, next.ny); }
+    };
+    const onDocPointerMove = (ev) => {
+      if (!alive() || shouldPauseDynamic()) return;
+      livingStage.notifyUserActivity?.(); livingStage.handleGalleryCurtainMove(ev);
+      const meta = curator.detectHostThemeMeta(), slot = curator.getActiveSlot();
+      if (slot.vibe === 'static' || meta.motion === 'off' || meta.motion === 'subtle' || isPerformanceEcoMode(doc, win)) return;
+      const nx = clampNum((Number(ev?.clientX) / Math.max(1, Number(win.innerWidth) || 1280)) * 2 - 1, -1, 1, 0);
+      const ny = clampNum((Number(ev?.clientY) / Math.max(1, Number(win.innerHeight) || 720)) * 2 - 1, -1, 1, 0);
+      const maxShift = meta.motion === 'ultra' ? 6 : 4.5;
+      rt.pendingParallax = { px: (-nx * maxShift).toFixed(2), py: (-ny * maxShift).toFixed(2), scale: rt.currentParallaxScale || 1.022, nx, ny };
+      if (!rt.parallaxRafId) {
+        const raf = win.requestAnimationFrame || (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null);
+        if (typeof raf === 'function') rt.parallaxRafId = raf(flushParallaxFrame); else flushParallaxFrame();
+      }
+      clearT('pointerIdleTimer');
+      rt.pointerIdleTimer = setTimeout(() => { rt.pointerIdleTimer = null; }, 1200);
+    };
+    const onKeyDown = (ev) => {
+      if (!alive() || !ev) return;
+      livingStage.notifyUserActivity?.(); livingStage.clearGalleryCurtain(false);
+      if (isEditableTarget(doc.activeElement) || isEditableTarget(ev.target)) { livingStage.engageFocusSink(2000); return; }
+      const hk = parseHotkeySpec(rt.state.peekHotkey), key = String(ev.key || '').toLowerCase();
+      if (Boolean(ev.altKey) === hk.alt && Boolean(ev.shiftKey) === hk.shift && Boolean(ev.ctrlKey) === hk.ctrl && Boolean(ev.metaKey) === hk.meta && key === hk.key && !rt.peekActive) setPeek(true);
+    };
+    const onKeyUp = (ev) => {
+      if (rt.destroyed || !ev) return;
+      if (rt.peekActive) {
+        const hk = parseHotkeySpec(rt.state.peekHotkey), key = String(ev.key || '').toLowerCase();
+        if (key === hk.key || key === 'alt' || key === 'shift' || key === 'control' || key === 'meta') setPeek(false);
+      }
+      if (rt.state.enabled && (ev.ctrlKey || ev.metaKey || ev.altKey)) scheduleLayoutRefresh(120);
+    };
+
+    const DOC_EVENTS = [
+      ['visibilitychange', onVisibilityChange],
+      ['pointerdown', onDocPointerDown, { passive: true }],
+      ['pointermove', onDocPointerMove, { passive: true }],
+      ['wheel', onDocWheel, { passive: true }],
+      ['focusin', onDocFocusOrInput, { passive: true }],
+      ['focusout', onDocFocusOut, { passive: true }],
+      ['input', onDocFocusOrInput, { passive: true }],
+      ['keydown', onKeyDown],
+      ['keyup', onKeyUp],
+      ['ag-prism-rm-change', onPerfOrRmChange],
+      ['ag-prism-perf-mode-change', onPerfOrRmChange],
+    ];
+    const WIN_EVENTS = [
+      ['blur', onWindowBlur],
+      ['focus', onWindowFocus],
+      ['resize', onWindowResize, { passive: true }],
+      ['popstate', onRouteChange],
+      ['hashchange', onRouteChange],
+      ['message', onWindowMessage],
+      ['ag-prism-rm-change', onPerfOrRmChange],
+      ['ag-prism-perf-mode-change', onPerfOrRmChange],
+      ['ag-prism-theme-switch', onThemeSwitch],
+    ];
+
+    function bindObserversAndListeners() {
+      if (rt.destroyed || rt.listenersBound) return;
+      rt.listenersBound = true;
+      try { for (const [ev, fn, opt] of DOC_EVENTS) doc.addEventListener?.(ev, fn, opt); } catch {}
+      try { for (const [ev, fn, opt] of WIN_EVENTS) win.addEventListener?.(ev, fn, opt); } catch {}
+      const RO = win.ResizeObserver || (typeof ResizeObserver === 'function' ? ResizeObserver : null);
+      if (typeof RO === 'function') {
+        try {
+          rt.resizeObserver = new RO(() => { if (alive()) scheduleLayoutRefresh(64); });
+          rt.observedResizeNodes.clear();
+          const aS = getSplitChildDivs(doc, 'aux-pane-split'), sS = getSplitChildDivs(doc, 'sidebar-split');
+          for (const n of [doc.body, aS.first, aS.last, sS.first].filter(Boolean)) { rt.resizeObserver.observe(n); rt.observedResizeNodes.add(n); }
+        } catch { rt.resizeObserver = null; }
+      }
+      const MO = win.MutationObserver || (typeof MutationObserver === 'function' ? MutationObserver : null);
+      if (typeof MO !== 'function') return;
+      if (doc.documentElement) {
+        rt.htmlObserver = new MO((records) => {
+          if (rt.destroyed) return;
+          let thChg = false, palChg = false, lpChg = false;
+          for (let i = 0; i < records.length; i++) {
+            const attr = records[i]?.attributeName;
+            if (attr === 'data-ag-cs-win-blur') {
+              rt.winBlurred = doc.documentElement.getAttribute('data-ag-cs-win-blur') === '1' && !isActiveSidecarIframe();
+              if (rt.winBlurred) setPeek(false);
+            } else if (attr === 'data-ag-cs-theme') thChg = true;
+            else if (attr === 'data-ag-cs-palette' || attr === 'data-ag-cs-light-preset' || attr === 'data-ag-cs-accent') palChg = true;
+            else if (attr === 'data-ag-prism-mode' || attr === 'data-ag-cs-sidebar-collapsed' || attr === 'data-ag-cs-lang' || attr === 'data-ag-cs-perf-mode' || attr === 'data-ag-cs-ignore-rm') lpChg = true;
+          }
+          const curTh = doc.documentElement.getAttribute('data-ag-cs-theme') || '';
+          const skipDup = thChg && !palChg && curTh === rt.lastThemeSwitchTheme && (Date.now() - rt.lastThemeSwitchAt) < 80;
+          if ((thChg || palChg) && !skipDup && rt.state.enabled) renderMedia();
+          else {
+            if (lpChg && rt.state.enabled) {
+              if (isInThemeTransition()) { dom.applyCssVars({ batch: false }); schedulePostTransitionSync(400); }
+              else { refreshLayout(); dom.applyCssVars(); }
+            }
+            dom.syncVideoPlayback();
+          }
+        });
+        try {
+          rt.htmlObserver.observe(doc.documentElement, {
+            attributes: true,
+            attributeFilter: 'data-ag-cs-win-blur data-ag-prism-mode data-ag-cs-motion data-ag-cs-theme data-ag-cs-palette data-ag-cs-light-preset data-ag-cs-accent data-ag-pp-open data-ag-cs-sidebar-collapsed data-ag-cs-perf-mode data-ag-cs-ignore-rm data-ag-cs-lang'.split(' '),
+          });
+        } catch {}
+      }
+      if (doc.body) {
+        rt.bodyObserver = new MO(() => { if (!rt.destroyed) { dom.syncHoleAvoidance(); dom.syncVideoPlayback(); } });
+        try { rt.bodyObserver.observe(doc.body, { attributes: true, attributeFilter: ['data-has-browser-hole', 'data-has-drawer-browser-hole'] }); } catch {}
+      }
+      try {
+        const auraEl = doc.querySelector?.('[data-aura-phase]');
+        if (auraEl) {
+          rt.auraObserver = new MO(() => { if (alive()) { livingStage.syncAgentBreathing(shouldPauseDynamic() ? null : curator.readAgentSignals()); dom.syncProceduralState(false); } });
+          rt.auraObserver.observe(auraEl, { attributes: true, attributeFilter: ['data-aura-phase'] });
+        }
+      } catch {}
+    }
+
+    function unbindObserversAndListeners() {
+      dom.cancelParallaxRaf(); dom.cancelCssBatchRaf?.(); livingStage.teardownAll(false);
+      for (const k of ['pointerIdleTimer', 'layoutThrottleTimer', 'sceneFollowupTimer', 'postTransitionTimer']) clearT(k);
+      for (const obs of [rt.htmlObserver, rt.bodyObserver, rt.auraObserver, rt.resizeObserver]) { try { obs?.disconnect?.(); } catch {} }
+      rt.htmlObserver = rt.bodyObserver = rt.auraObserver = rt.resizeObserver = null;
+      rt.observedResizeNodes.clear();
+      if (rt.listenersBound) {
+        rt.listenersBound = false;
+        try { for (const [ev, fn] of DOC_EVENTS) doc.removeEventListener?.(ev, fn); } catch {}
+        try { for (const [ev, fn] of WIN_EVENTS) win.removeEventListener?.(ev, fn); } catch {}
+      }
+    }
+
+    function renderMedia() {
+      if (rt.destroyed) return;
+      const teardownIdle = (err) => {
+        rt.blobFallbackInFlight = false; rt.blobFallbackTriedKey = '';
+        unbindObserversAndListeners(); dom.unmountRootLayer(true);
+        rt.renderMode = 'idle'; if (err !== undefined) rt.lastError = err;
+        curator.broadcastCuratorSync(); notify();
+      };
+      if (!rt.state.enabled) return teardownIdle('');
+      const spec = curator.resolveActiveMediaSpec();
+      if (spec.kind === 'none') return teardownIdle(rt.state.mediaError || undefined);
+
+      dom.ensureStyleTag();
+      bindObserversAndListeners();
+      const layer = dom.ensureRootLayer();
+      if (!layer || !rt.stageEl) return;
+
+      if (doc.documentElement) doc.documentElement.setAttribute(WALLPAPER_HTML_ATTR, 'on');
+      const inTransition = isInThemeTransition();
+      if (!inTransition) refreshLayout();
+
+      const wantTag = spec.kind === 'builtin' ? 'CANVAS' : (spec.mediaType === 'video' ? 'VIDEO' : 'IMG');
+      const targetKey = spec.kind === 'builtin' ? `builtin:${spec.builtinId}` : (spec.mediaUrl || '');
+      const blobKey = `${rt.state.rev}:${spec.slotKey}:${targetKey}`;
+      const nextUsesStageWebgl = wantTag === 'IMG' || (wantTag === 'CANVAS' && spec.builtinId === 'daylight-blinds');
+      const needRebuild =
+        !rt.mediaEl || rt.mediaTag !== wantTag ||
+        (wantTag === 'CANVAS' && (rt.activeSrc !== targetKey || rt.renderMode === 'fallback-builtin')) ||
+        (wantTag !== 'CANVAS' && rt.renderMode !== 'blob-fallback' && rt.activeSrc !== targetKey) ||
+        (wantTag === 'IMG' && rt.renderMode === 'blob-fallback' && blobKey !== rt.blobFallbackTriedKey && targetKey && targetKey !== rt.activeSrc);
+
+      const mountStageNode = (node, first) => {
+        if (first && rt.stageEl.firstChild && typeof rt.stageEl.insertBefore === 'function') rt.stageEl.insertBefore(node, rt.stageEl.firstChild);
+        else rt.stageEl.appendChild(node);
+      };
+      const mkMedia = (tag, attrs) => {
+        const el = markNoTrOwned(doc.createElement(tag));
+        el.className = 'ag-prism-wp-media'; el.setAttribute('aria-hidden', 'true');
+        for (const [k, v] of attrs) el.setAttribute(k, v);
+        return el;
+      };
+
+      if (needRebuild) {
+        if (rt.activeSrc && rt.activeSrc !== targetKey) rt.dnaData = rt.paletteData = null;
+        dom.unmountMediaNode({ preserveWebgl: nextUsesStageWebgl });
+        rt.blobFallbackInFlight = false;
+        if (blobKey !== rt.blobFallbackTriedKey) rt.blobFallbackTriedKey = '';
+        const isCur = (el) => alive() && el === rt.mediaEl;
+        const syncSyncOrDefer = () => { if (isInThemeTransition()) schedulePostTransitionSync(400); else curator.broadcastCuratorSync(); notify(); };
+
+        if (wantTag === 'CANVAS') {
+          const cv = mkMedia('canvas', []); mountStageNode(cv, true);
+          rt.mediaEl = cv; rt.mediaTag = 'CANVAS'; rt.activeSrc = targetKey; rt.renderMode = 'builtin'; rt.lastError = '';
+          const usingMaster = spec.builtinId === 'daylight-blinds' && rt.stageBridge?.attachDaylightBlindsMaster?.(() => { if (isCur(cv)) dom.attachFxAndProcedural(cv); });
+          if (!usingMaster) dom.attachFxAndProcedural(cv);
+        } else if (wantTag === 'VIDEO') {
+          const el = mkMedia('video', [['draggable', 'false'], ['muted', ''], ['loop', ''], ['playsinline', ''], ['preload', 'metadata'], ['tabindex', '-1'], ['crossorigin', 'anonymous']]);
+          el.muted = el.loop = el.playsInline = true;
+          const handleVideoFailure = () => {
+            if (!isCur(el)) return;
+            dom.clearVideoTimers();
+            if (rt.videoRetryCount < 1) {
+              rt.videoRetryCount += 1;
+              rt.videoRetryTimer = setTimeout(() => {
+                if (!isCur(el)) return;
+                try { el.src = targetKey; el.load?.(); dom.syncVideoPlayback(); } catch { dom.activateBuiltinFallback('video-stream-blocked'); }
+              }, 240);
+              return;
+            }
+            dom.activateBuiltinFallback('video-stream-blocked');
+          };
+          let resampled = false;
+          const doResample = () => {
+            if (resampled || !isCur(el)) return;
+            resampled = true;
+            curator.sampleSourceDna(el); dom.applyCssVars(); livingStage.syncAmbilightLoop(); dom.syncProceduralState(false); syncSyncOrDefer();
+          };
+          el.addEventListener('loadeddata', () => {
+            if (!isCur(el)) return;
+            dom.clearVideoTimers(); rt.videoRetryCount = 0;
+            const p = curator.sampleSourceDna(el);
+            if (p && p.meanLuma < 0.015) { resampled = false; rt.videoResampleTimer = setTimeout(doResample, 820); } else resampled = true;
+            dom.applyCssVars(); livingStage.syncAmbilightLoop(); dom.syncProceduralState(false); syncSyncOrDefer();
+          });
+          el.addEventListener('play', () => { if (isCur(el)) livingStage.syncAmbilightLoop(); });
+          el.addEventListener('pause', () => { if (!rt.destroyed && el === rt.mediaEl) livingStage.stopAmbilight(false); });
+          el.addEventListener('ended', () => { if (!rt.destroyed && el === rt.mediaEl) livingStage.stopAmbilight(false); });
+          el.addEventListener('timeupdate', () => { if (!resampled && isCur(el) && Number(el.currentTime) >= 0.8) { clearT('videoResampleTimer'); doResample(); } });
+          el.addEventListener('error', handleVideoFailure);
+          el.src = targetKey; mountStageNode(el, false);
+          rt.mediaEl = el; rt.mediaTag = 'VIDEO'; rt.activeSrc = targetKey; rt.renderMode = 'http'; rt.lastError = '';
+          dom.releaseFxCanvas();
+          if (typeof el.readyState === 'number') {
+            rt.videoLoadTimer = setTimeout(() => { if (isCur(el) && el.readyState < 2 && !shouldPauseDynamic()) handleVideoFailure(); }, VIDEO_LOAD_TIMEOUT_MS);
+          }
+        } else {
+          const el = mkMedia('img', [['draggable', 'false'], ['alt', ''], ['decoding', 'async'], ['crossorigin', 'anonymous']]);
+          const curRev = rt.state.rev;
+          el.addEventListener('load', () => {
+            if (!isCur(el)) return;
+            curator.sampleSourceDna(el); dom.applyCssVars(); rt.stageBridge?.attachStaticImage?.(el, spec); dom.syncProceduralState(false); syncSyncOrDefer();
+          });
+          el.addEventListener('error', () => {
+            if (!isCur(el)) return;
+            if (rt.activeObjectUrl && el.src === rt.activeObjectUrl) { rt.renderMode = 'error'; rt.lastError = 'image-decode-failed'; notify(); return; }
+            void dom.tryImageBlobFallback(el, curRev, blobKey);
+          });
+          el.src = targetKey; mountStageNode(el, true);
+          rt.mediaEl = el; rt.mediaTag = 'IMG'; rt.activeSrc = targetKey; rt.renderMode = 'http'; rt.lastError = '';
+          dom.releaseFxCanvas();
+        }
+        dom.applyCssVars({ batch: false, forceSync: true });
+      } else {
+        dom.applyCssVars({ batch: false, forceSync: true });
+        dom.syncProceduralState(false);
+      }
+
+      if (rt.splitActive) dom.ensureSplitCurtain();
+      dom.syncHoleAvoidance(); dom.syncVideoPlayback();
+      if (inTransition) schedulePostTransitionSync(400); else curator.broadcastCuratorSync();
+      notify();
+    }
+
+    function applyConfig(nextCfg) {
+      if (rt.destroyed || !nextCfg || typeof nextCfg !== 'object') return curator.getState();
+      if (bridge.isOnline() && rt.lastError === 'bridge-offline') rt.lastError = '';
+      const prevRev = rt.state.rev, prevUrl = rt.state.mediaUrl;
+      const prevSpec = curator.resolveActiveMediaSpec();
+      const prevBlobKey = `${prevRev}:${prevSpec.slotKey}:${prevSpec.kind === 'builtin' ? `builtin:${prevSpec.builtinId}` : (prevSpec.mediaUrl || '')}`;
+      const prevMediaKey = curator.getCurrentMediaKey(), prevRecipes = rt.state.mediaRecipes;
+      if (nextCfg.slots && typeof nextCfg.slots === 'object') {
+        for (const k of ['dark', 'light']) {
+          const stg = nextCfg.slots[k]?.stage;
+          if (stg === 'melt' || stg === 'island' || stg === 'aperture') rt.explicitStageSlots[k] = true;
+        }
+      }
+      rt.state = normalizeWallpaperConfig(nextCfg, rt.state);
+      curator.reconcileRecipesOnConfig(nextCfg, prevMediaKey, prevRecipes);
+      const nextSpec = curator.resolveActiveMediaSpec();
+      const nextBlobKey = `${rt.state.rev}:${nextSpec.slotKey}:${nextSpec.kind === 'builtin' ? `builtin:${nextSpec.builtinId}` : (nextSpec.mediaUrl || '')}`;
+      if (rt.state.rev !== prevRev || rt.state.mediaUrl !== prevUrl || nextBlobKey !== prevBlobKey) {
+        rt.blobFallbackTriedKey = '';
+        if (rt.renderMode === 'blob-fallback') { dom.revokeActiveObjectUrl(); rt.renderMode = 'idle'; }
+      }
+      renderMedia();
+      return curator.getState();
+    }
+
+    function previewVisualVars(patch = {}) {
+      if (rt.destroyed || !patch || typeof patch !== 'object') return;
+      const slot = curator.getActiveSlot();
+      let touched = false;
+      if (patch.opacity !== undefined) { slot.exposure = rt.state.opacity = clampNum(patch.opacity, 0.05, 0.95, rt.state.opacity); touched = true; }
+      if (patch.exposure !== undefined) { rt.state.opacity = slot.exposure = clampNum(patch.exposure, 0.05, 0.95, slot.exposure); touched = true; }
+      if (patch.blurPx !== undefined) { slot.blurPx = rt.state.blurPx = clampNum(patch.blurPx, 0, 24, rt.state.blurPx); touched = true; }
+      if (patch.dimOverlay !== undefined) slot.dimOverlay = rt.state.dimOverlay = clampNum(patch.dimOverlay, 0, 0.85, rt.state.dimOverlay);
+      if ('convOverlay' in patch) {
+        rt.state.convOverlay = patch.convOverlay === null || patch.convOverlay === '' ? null : clampNum(patch.convOverlay, 0, 1, rt.state.convOverlay);
+        touched = true;
+      }
+      if (patch.fit === 'cover' || patch.fit === 'contain') slot.fit = rt.state.fit = patch.fit;
+      if (/^(?:melt|island|aperture)$/.test(String(patch.stage || ''))) { slot.stage = patch.stage; rt.explicitStageSlots[curator.getActiveSlotKey()] = true; touched = true; }
+      if (/^(?:auto|editorial|focus|immersive)$/.test(String(patch.directorMood || ''))) { slot.directorMood = patch.directorMood; touched = true; }
+      if (/^(?:focus|balanced|airy|custom)$/.test(String(patch.preset || ''))) slot.preset = patch.preset;
+      if (/^(?:static|ambient|reactive)$/.test(String(patch.vibe || ''))) slot.vibe = patch.vibe;
+      if (patch.advanced && typeof patch.advanced === 'object') {
+        const adv = { ...slot.advanced, ...patch.advanced }, ds = patch.advanced.depthSandwich;
+        if (ds !== undefined) { adv.depthSandwich = typeof ds === 'boolean' ? (ds ? 'auto' : 'off') : (ds === 'off' ? 'off' : 'auto'); touched = true; }
+        slot.advanced = adv;
+        if (patch.advanced.homePlaque === true) homePlaque.resetDismissed();
+        if (patch.advanced.focalMode !== undefined || patch.advanced.selectedSwatchIndex !== undefined) touched = true;
+      }
+      if (touched) { rt.lastCuratedMediaKey = curator.getCurrentMediaKey(); rt.pendingCuratorResetKey = ''; }
+      if (rt.state.enabled) { refreshLayout(); dom.applyCssVars({ forceSync: true }); livingStage.syncAmbilightLoop(); dom.syncProceduralState(false); curator.broadcastCuratorSync(); }
+    }
+
+    function handleCommand(cmd, openHudFn) {
+      if (rt.destroyed || !cmd || typeof cmd !== 'object') return { ok: false };
+      const c = String(cmd.command || cmd.action || '');
+      if (c === 'toggle-hud') return void openHudFn?.(), { ok: true };
+      if (c === 'open-hud') return void openHudFn?.(true), { ok: true };
+      if (c === 'close-hud') return void openHudFn?.(false), { ok: true };
+      if (c === 'set-peek') return { ok: true, active: setPeek(Boolean(cmd.active)) };
+      if (c === 'toggle-split') return { ok: true, active: dom.setSplit(!rt.splitActive, cmd.pct) };
+      if (c === 'set-split') return { ok: true, active: dom.setSplit(Boolean(cmd.active), cmd.pct) };
+      if (c === 'sync-config' && cmd.config) return applyConfig(cmd.config), { ok: true };
+      if (c === 'set-stage' && /^(?:melt|island|aperture)$/.test(String(cmd.stage || ''))) {
+        previewVisualVars({ stage: cmd.stage, ...(cmd.resetBlur ? { blurPx: 0 } : {}) });
+        return { ok: true, stage: cmd.stage };
+      }
+      if (c === 'set-director-mood' && /^(?:auto|editorial|focus|immersive)$/.test(String(cmd.directorMood || ''))) {
+        previewVisualVars({ directorMood: cmd.directorMood }); return { ok: true, directorMood: cmd.directorMood };
+      }
+      if (c === 'set-depth-sandwich') {
+        const mode = typeof cmd.depthSandwich === 'boolean' ? (cmd.depthSandwich ? 'auto' : 'off') : (cmd.depthSandwich === 'off' ? 'off' : 'auto');
+        previewVisualVars({ advanced: { depthSandwich: mode } }); return { ok: true, depthSandwich: mode };
+      }
+      if (c === 'trigger-ripple') return { ok: Boolean(livingStage.triggerCompletionRipple?.(cmd.durationMs)) };
+      if (c === 'apply-preset' && OPTICAL_PRESETS[cmd.preset]) {
+        const p = OPTICAL_PRESETS[cmd.preset];
+        previewVisualVars({ preset: cmd.preset, exposure: p.exposure, blurPx: p.blurPx, dimOverlay: p.dimOverlay, advanced: { zonalReadingMask: p.zonalReadingMask, zonalSidebarTrans: p.zonalSidebarTrans } });
+        return { ok: true };
+      }
+      if (c === 'set-vibe' && /^(?:static|ambient|reactive)$/.test(String(cmd.vibe || ''))) return previewVisualVars({ vibe: cmd.vibe }), { ok: true };
+      if (c === 'select-swatch') return { ok: true, index: curator.selectSwatch(cmd.index, Boolean(cmd.persist)), curator: curator.buildCuratorSnapshot() };
+      if (c === 'reset-curator') return curator.resetCurator(Boolean(cmd.persist));
+      return { ok: false, code: 'unknown-command' };
+    }
+
+    function destroy() {
+      if (rt.destroyed) return;
+      rt.destroyed = true;
+      unbindObserversAndListeners();
+      rt.stageBridge?.teardownAll?.();
+      dom.unmountRootLayer(true);
+      livingStage.teardownAll(true);
+      for (const id of [WALLPAPER_SPLIT_ID, WALLPAPER_PULSE_ID, WALLPAPER_PLAQUE_ID, WALLPAPER_FG_CANVAS_ID, WALLPAPER_HITL_RIM_ID, WALLPAPER_RIPPLE_RING_ID, WALLPAPER_STYLE_ID, 'ag-prism-wallpaper-ui-css', 'ag-prism-wp-hud-css'].filter(Boolean)) {
+        try { doc.getElementById?.(id)?.remove?.(); } catch {}
+      }
+      curator.disposeDnaCanvas();
+    }
+
+    return {
+      applyConfig,
+      previewVisualVars,
+      syncHoleAvoidance: dom.syncHoleAvoidance,
+      syncVideoPlayback: dom.syncVideoPlayback,
+      shouldPauseVideo: () => {
+        const spec = curator.resolveActiveMediaSpec();
+        return spec.mediaType !== 'video' && rt.state.mediaType !== 'video' ? true : shouldPauseDynamic();
+      },
+      setPeek,
+      setSplit: dom.setSplit,
+      handleCommand,
+      attachProceduralEngine(mod) {
+        if (rt.destroyed || !mod) return;
+        try { win.__agPrismWallpaperProcedural = mod; } catch {}
+        try { G.__agPrismWallpaperProcedural = mod; } catch {}
+        if (rt.state.enabled && rt.rootEl && rt.mediaTag === 'CANVAS') dom.attachFxAndProcedural(rt.mediaEl);
+      },
+      setLastError(err) { rt.lastError = err || ''; },
+      getLastError: () => rt.lastError,
+      getEnvironmentTone: curator.getEnvironmentTone,
+      getState: curator.getState,
+      getDebugState: curator.getDebugState,
+      destroy,
+    };
+  }
+
+  G.__agPrismWallpaperRuntimeFactory = createWallpaperRuntime;
+  if (typeof window !== 'undefined') {
+    window.__agPrismWallpaperRuntimeFactory = createWallpaperRuntime;
+  }
+  const existingClient = (typeof window !== 'undefined' && window.__agPrismWallpaper) || G.__agPrismWallpaper;
+  if (existingClient && typeof existingClient.attachRuntimeModules === 'function') {
+    try { existingClient.attachRuntimeModules(createWallpaperRuntime); } catch {}
+  }
+
+  if (typeof module === 'object' && module.exports) {
+    module.exports = { createWallpaperRuntime, releaseVideoElement };
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);

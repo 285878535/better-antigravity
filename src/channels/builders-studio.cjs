@@ -19,6 +19,7 @@ const {
   PERIODIC_PICKER_2D_MODULE_FILES,
   resolvePeriodicPickerMode,
 } = require('./registry.cjs');
+const { createWallpaperChannelBuilders } = require('./builders-wallpaper.cjs');
 
 const PERIODIC_PICKER_ALL_GLOBALS_STR =
   '__agPrismPeriodicPicker,__agPrismPeriodicPickerFactory,__prismPickerMode,' +
@@ -50,177 +51,7 @@ function normalizeChannelLocale9(raw, detectSystemUiLocale) {
 }
 
 function createStudioChannelBuilders({ rootDir, readConfig, detectSystemUiLocale, bundleCache }) {
-  function readCompiledWallpaperAssets(opts = null) {
-    const clientPath = path.join(rootDir, 'vendor', 'wallpaper', 'wallpaper-client.js');
-    const settingsUiPath = path.join(rootDir, 'vendor', 'wallpaper', 'wallpaper-settings-ui.js');
-    if (!fs.existsSync(clientPath) || !fs.existsSync(settingsUiPath)) {
-      return { sig: '', minClient: '', minSettingsUi: '', codeHash: '' };
-    }
-    const sig = `${getFileSig(clientPath)}|${getFileSig(settingsUiPath)}`;
-    const cachePath = resolveBundleCachePathOption(opts);
-    const curMem = bundleCache.getChannelMemCache('wallpaper');
-    if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
-      return curMem;
-    }
-    return bundleCache.resolveChannelAssetsWithDiskCache({
-      channelName: 'wallpaper',
-      sig,
-      fileEntries: [
-        { rel: 'vendor/wallpaper/wallpaper-client.js', fullPath: clientPath },
-        { rel: 'vendor/wallpaper/wallpaper-settings-ui.js', fullPath: settingsUiPath },
-      ],
-      opts,
-      compileFn: () => {
-        const minClient = minifySingleSource(fs.readFileSync(clientPath, 'utf8'), { allowMemberProps: false });
-        const minSettingsUi = minifySingleSource(fs.readFileSync(settingsUiPath, 'utf8'), { allowMemberProps: false });
-        const codeHash = computeHash(`${minClient}\n${minSettingsUi}`);
-        return { minClient, minSettingsUi, codeHash };
-      },
-      toCacheEntry: (assets, sourceHash) => ({
-        sourceHash,
-        codeHash: assets.codeHash,
-        minClient: assets.minClient,
-        minSettingsUi: assets.minSettingsUi,
-        payloadSha256: sha256Text(`${assets.codeHash}\0${assets.minClient}\0${assets.minSettingsUi}`),
-        updatedAt: Date.now(),
-      }),
-      fromCacheEntry: (entry) => ({
-        minClient: entry.minClient,
-        minSettingsUi: entry.minSettingsUi,
-        codeHash: entry.codeHash,
-      }),
-    });
-  }
-
-  // 第七通道独立注入（本地静态/动态背景壁纸引擎 + 5 语种设置卡片）：完全独立于 Channel 1，缺文件时安全返回 ''，支持 codeHash 幂等复用与零泄漏热卸载
-  function buildWallpaperExpression(config = null, opts = null) {
-    let minClient = '';
-    let minSettingsUi = '';
-    let codeHash = '';
-    if (opts && typeof opts.customClientSource === 'string' && typeof opts.customSettingsUiSource === 'string') {
-      minClient = opts.customClientSource ? minifySingleSource(opts.customClientSource, { allowMemberProps: false }) : '';
-      minSettingsUi = opts.customSettingsUiSource ? minifySingleSource(opts.customSettingsUiSource, { allowMemberProps: false }) : '';
-      codeHash = minClient && minSettingsUi ? computeHash(`${minClient}\n${minSettingsUi}`) : '';
-    } else {
-      const compiled = readCompiledWallpaperAssets(opts);
-      minClient = compiled.minClient;
-      minSettingsUi = compiled.minSettingsUi;
-      codeHash = compiled.codeHash;
-    }
-    if (!minClient || !minSettingsUi || !codeHash) {
-      return '';
-    }
-
-    const hashJson = serializeJsonForEval(codeHash);
-
-    return `(() => {
-  try {
-${CHANNEL_MAIN_FRAME_HOST_GUARD}
-
-    const mountSettingsSlot = () => {
-      try {
-        const sec = document.getElementById?.('ag-cs-settings-sec') || document.getElementById?.('ag-prism-settings-sec');
-        if (sec && typeof sec.__prismMountWp === 'function') {
-          sec.__prismMountWp();
-          return;
-        }
-        const slot = document.querySelector?.('[data-testid="prism-wallpaper-slot"]');
-        const fn = window.__prismMountWallpaperUi || globalThis.__prismMountWallpaperUi;
-        if (slot && typeof fn === 'function') fn(slot, {});
-      } catch {}
-    };
-
-    const cleanupWallpaper = () => {
-      try {
-        document.querySelectorAll?.('#ag-prism-wallpaper-root video')?.forEach?.((v) => {
-          try { v.pause?.(); } catch {}
-          try { v.removeAttribute?.('src'); } catch {}
-          try { v.src = ''; } catch {}
-          try { v.load?.(); } catch {}
-        });
-      } catch {}
-      try { (window.__agPrismWallpaper || globalThis.__agPrismWallpaper)?.destroy?.(); } catch {}
-      try { (window.__agPrismWallpaperBridge || globalThis.__agPrismWallpaperBridge)?.dispose?.(); } catch {}
-      try { document.getElementById?.('ag-prism-wallpaper-root')?.remove?.(); } catch {}
-      try { document.getElementById?.('ag-prism-wallpaper-css')?.remove?.(); } catch {}
-      try {
-        const slot = document.querySelector?.('[data-testid="prism-wallpaper-slot"]');
-        if (slot) {
-          try { slot.__agPrismWpUiHandle?.destroy?.(); } catch {}
-          slot.__agPrismWpUiHandle = null;
-          while (slot.firstChild) slot.removeChild(slot.firstChild);
-        }
-      } catch {}
-      try { delete window.__agPrismWallpaper; } catch {}
-      try { delete globalThis.__agPrismWallpaper; } catch {}
-      try { delete window.__agPrismWallpaperFactory; } catch {}
-      try { delete globalThis.__agPrismWallpaperFactory; } catch {}
-      try { delete window.__agPrismWallpaperSettingsUi; } catch {}
-      try { delete globalThis.__agPrismWallpaperSettingsUi; } catch {}
-      try { delete window.__prismMountWallpaperUi; } catch {}
-      try { delete globalThis.__prismMountWallpaperUi; } catch {}
-      try { delete window.__agPrismWallpaperBridge; } catch {}
-      try { delete globalThis.__agPrismWallpaperBridge; } catch {}
-      try { delete window.__agPrismWallpaperResolve; } catch {}
-      try { delete globalThis.__agPrismWallpaperResolve; } catch {}
-    };
-
-    const targetHash = ${hashJson};
-    const mountOrReuse = () => {
-      if (needDomMarkerOnReady && !hasDomMarker() && (isPlainHttpLocalhost || !/\\bantigravity\\b/i.test(String(document.title || '')))) {
-        return { ok: false, status: 'skipped-non-host' };
-      }
-      const existing = window.__agPrismWallpaper || globalThis.__agPrismWallpaper;
-      const existingUi = window.__agPrismWallpaperSettingsUi || globalThis.__agPrismWallpaperSettingsUi;
-      if (
-        existing &&
-        !existing.getDebugState?.()?.destroyed &&
-        existing.__prismCodeHash === targetHash &&
-        existingUi &&
-        existingUi.__prismCodeHash === targetHash
-      ) {
-        try { existing.sync?.(); } catch {}
-        mountSettingsSlot();
-        return { ok: true, reused: true, codeHash: targetHash };
-      }
-
-      cleanupWallpaper();
-      ;${minClient};
-      ;${minSettingsUi};
-
-      let mounted = window.__agPrismWallpaper || globalThis.__agPrismWallpaper;
-      const factory = window.__agPrismWallpaperFactory || globalThis.__agPrismWallpaperFactory;
-      if (!mounted && typeof factory === 'function') {
-        try {
-          mounted = factory({ window, document });
-        } catch {}
-      }
-      if (mounted && typeof mounted === 'object') {
-        mounted.__prismCodeHash = targetHash;
-        try { window.__agPrismWallpaper = mounted; } catch {}
-        try { globalThis.__agPrismWallpaper = mounted; } catch {}
-      }
-      const mountedUi = window.__agPrismWallpaperSettingsUi || globalThis.__agPrismWallpaperSettingsUi;
-      if (mountedUi && typeof mountedUi === 'object') {
-        mountedUi.__prismCodeHash = targetHash;
-        try { window.__agPrismWallpaperSettingsUi = mountedUi; } catch {}
-        try { globalThis.__agPrismWallpaperSettingsUi = mountedUi; } catch {}
-      }
-      try { mounted?.sync?.(); } catch {}
-      mountSettingsSlot();
-      return { ok: true, status: 'mounted', codeHash: targetHash };
-    };
-
-    if ((needDomMarkerOnReady || !document.documentElement) && typeof document.addEventListener === 'function') {
-      document.addEventListener('DOMContentLoaded', () => { try { mountOrReuse(); } catch {} }, { once: true });
-      return { ok: true, status: 'deferred', codeHash: targetHash };
-    }
-    return mountOrReuse();
-  } catch (err) {
-    return { ok: false, status: 'error', channel: 'wallpaper', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
-  }
-  })()`;
-  }
+  const wallpaperBuilders = createWallpaperChannelBuilders({ rootDir, readConfig, bundleCache });
 
   function shouldEnablePeriodicPicker(config) {
     const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
@@ -679,7 +510,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   return {
     PERIODIC_PICKER_MODULE_FILES,
     PERIODIC_PICKER_2D_MODULE_FILES,
-    buildWallpaperExpression,
+    ...wallpaperBuilders,
     shouldEnablePeriodicPicker,
     buildPeriodicPickerStubExpression,
     buildPeriodicPickerExpression,
