@@ -5,6 +5,28 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.0.9-beta.1] - 2026-11-29
+
+> **Pre-release Beta Train (`v1.0.9-beta.1`)**: First batched Beta release of the `v1.0.9` transition cycle. Fixes Turkish host localization settings mounting ([#207](https://github.com/RMvdesi/obsidian-prism/issues/207)), hardens Windows sidecar offline archive fast-fail & cross-platform CI parity ([PR #206](https://github.com/RMvdesi/obsidian-prism/pull/206)), and publishes the `v1.0.9` construction freeze zones & `Ch18+` reserved channel table ([`docs/ROADMAP.md`](./docs/ROADMAP.md)). **`v1.0.8` remains the active Stable release**; this pre-release does **not** ship an AGY Dock `.zip` package (stable releases only).
+>
+> **预发布 Beta 班车（`v1.0.9-beta.1`）**：`v1.0.9` 架构转轨周期首趟 Beta 班车。根治土耳其语宿主本地化设置面板不挂载问题（[#207](https://github.com/RMvdesi/obsidian-prism/issues/207)），加固 Windows sidecar 无 Watcher 离线归档快速失败与跨平台 CI 一致性（[PR #206](https://github.com/RMvdesi/obsidian-prism/pull/206)），并上线 `docs/ROADMAP.md` 施工冻结区与 `Ch18+` 通道预留表。**`v1.0.8` 仍为当前最新正式版**；按发版铁律，Beta 预发布版不构建 AGY Dock 托管 `.zip` 包。
+
+### Fixes & Cross-Platform Hardening / 缺陷修复与跨平台加固
+
+- **Turkish Host Localization Settings Mount Fix ([#207](https://github.com/RMvdesi/obsidian-prism/issues/207), thanks [@ColorTR](https://github.com/ColorTR))**:
+  - Adds `'Görünüm'` to `settings-panel.js` `targetTitles` and stamps a stable, locale-agnostic `data-prism-anchor="appearance"` attribute in `vendor/host-i18n/host-i18n-runtime.js` when translating the host Appearance heading (cleaned up symmetrically on rollback/teardown, while keeping `host-i18n-runtime.js` within its monolith ratchet via `isFn` helper extraction), with regression coverage in `test/host-i18n.test.mjs` and `test/thought-and-settings.test.mjs`.
+  - **土耳其语宿主本地化设置面板挂载双保险根治（#207，致谢 @ColorTR）**：为 `settings-panel.js` 补全 `'Görünüm'` 标题匹配，并在 `vendor/host-i18n/host-i18n-runtime.js` 翻译 Appearance 标题时写入与语种无关的稳定锚点 `data-prism-anchor="appearance"`（回退与卸载时自动清除），同时补充回归单测。
+- **Windows Sidecar Archive Guard & Cross-Platform CI Parity ([PR #206](https://github.com/RMvdesi/obsidian-prism/pull/206), thanks [@Kaankrby](https://github.com/Kaankrby))**:
+  - Adds `isWindowsHostSidecarJobObject()` in `src/daemon/storage-guard-actions.mjs` using `path.win32.basename` for identical behavior across Linux, macOS, and Windows CI runners; fails fast with `WATCHER_REQUIRED_WIN32_SIDECAR` (`watcherRequired: true` across `storage-guard-actions.mjs` / `storage-guard-coordinator.mjs`) and 9-locale guidance in `src/utils/service-messages-storage.cjs` whenever a Windows host sidecar lacks an external out-of-job `obsidian-prism-watcher.exe` (`test/storage-archive-workbench.test.mjs`).
+  - Also includes daemon & AGY Dock cross-platform `execPath` basename and POSIX symlink CLI entrypoint hardening.
+  - **Windows Sidecar 无 Watcher 快速失败与跨平台加固（PR #206，致谢 @Kaankrby）**：新增 `isWindowsHostSidecarJobObject()`（采用 `path.win32.basename` 保证三端 CI 行为一致），在无独立外部 Watcher 时快速失败返回 `WATCHER_REQUIRED_WIN32_SIDECAR`、透传 `watcherRequired` 并补齐 9 语种本地化引导，同步包含 daemon 与 AGY Dock 跨平台入口加固。
+
+### Roadmap, Freeze Zones & Community Governance / 路线图、冻结区与社区治理
+
+- **`v1.0.9` Construction Freeze Zones & `Ch18+` Slot Registry ([`docs/ROADMAP.md`](./docs/ROADMAP.md) · [Discussions #205](https://github.com/RMvdesi/obsidian-prism/discussions/205))**:
+  - Establishes the `v1.0.9` transition charter ("architecture realignment + honoring pre-`v1.0.8` scheduled backlog PRs" under default-off + hideable tab rules); freezes new features in legacy `settings-panel.js` (`Ch9`, critical bug fixes only) ahead of the unified right-hand Prism Sidebar Dock (`prismDock`); documents Wallpaper (`Ch7`) sidebar consolidation and future official DLC decoupling for heavy themes & the 3D periodic picker; locks `Ch18–Ch22+` reserved slots; and updates Issue/PR templates plus [`docs/CONTRIBUTORS.md`](./docs/CONTRIBUTORS.md).
+  - **上线 `v1.0.9` 施工冻结区与 `Ch18+` 预留表（`docs/ROADMAP.md` · Discussions #205）**：确立 `v1.0.9`“架构转轨 + 守诺清旧账”周期定位，宣布旧版 `settings-panel.js`（`Ch9`）进入功能冻结（仅收关键修复），推进右侧统一可隐藏棱镜设置栏、Wallpaper 转正与重型主题/3D 周期表 DLC 剥离，公开锁定 `Ch18–Ch22+` 通道槽位并同步更新模板与贡献者致谢表。
+
 ## [1.0.8] - 2026-11-29
 
 > **Obsidian Prism `v1.0.8` (Stable)** consolidates all `v1.0.8-beta.1` through `v1.0.8-beta.6` milestones together with final release stabilization: a **default pure-DOM 2D Flat Periodic Model Picker (`Ch8`, -80%+ payload, 0 resident WebGL2) with selectable 3D Keyboard Mode**, **full-stack Class-A 300Hz zero-degradation performance engineering & tiered `localStorage` (`1.44 MB -> 68.7 KB`) + IndexedDB storage**, **microkernel architecture (17 on-demand channels `Ch2–Ch17`, `Ch1 < 390 KB`)**, **9 first-class UI languages with English-primary docs & language hot-switch sync**, **AGY Dock managed plugin packaging (`rmvdesi.obsidian-prism-v1.0.8.zip`)**, **4-layer zero-risk `language_server` memory governance**, **native Linux support**, **four-species pixel companions & 3D Parallax Obsidian Star Tavern Pixel Stage**, **Antigravity `v2.34–v2.36` compatibility**, **10.5x faster Kaspersky-clean installers**, and **35+ absorbed community PRs**.
