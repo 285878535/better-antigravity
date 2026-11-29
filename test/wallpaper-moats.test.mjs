@@ -507,6 +507,8 @@ test('moat-3-dual-palette-and-surfaces: Vibrant+Muted, light Tone 96-99, monochr
   const palLight = vision.resolveDualPaletteTokens(rawAnime, true);
   const palDark = vision.resolveDualPaletteTokens(rawAnime, false);
   assert.ok(palLight.lightTone >= 96 && palLight.lightTone <= 99.5, `Light paper tone must stay in 96-99 (got ${palLight.lightTone})`);
+  assert.match(palLight.surfacePaperBg, /,0\.64\)$/, `Light colorful surfacePaperBg must use airy 0.64 glass (got ${palLight.surfacePaperBg})`);
+  assert.match(palDark.surfacePaperBg, /,0\.76\)$/, `Dark colorful surfacePaperBg must stay 0.76 (got ${palDark.surfacePaperBg})`);
   const surfLightOklch = vision.srgbToOklch(palLight.surfaceTintRgb);
   const surfDarkOklch = vision.srgbToOklch(palDark.surfaceTintRgb);
   const vibDarkOklch = vision.srgbToOklch(palDark.vibrantRgb);
@@ -522,7 +524,10 @@ test('moat-3-dual-palette-and-surfaces: Vibrant+Muted, light Tone 96-99, monochr
   const rawMono = vision.extractDualPaletteFromRgba(monoPx, 128, 72);
   assert.equal(rawMono.isMonochrome, true);
   const monoDark = vision.resolveDualPaletteTokens(rawMono, false);
+  const monoLight = vision.resolveDualPaletteTokens(rawMono, true);
   assert.equal(monoDark.isMonochrome, true);
+  assert.match(monoLight.surfacePaperBg, /,0\.66\)$/, `Light monochrome surfacePaperBg must use 0.66 glass (got ${monoLight.surfacePaperBg})`);
+  assert.match(monoDark.surfacePaperBg, /,0\.78\)$/, `Dark monochrome surfacePaperBg must stay 0.78 (got ${monoDark.surfacePaperBg})`);
   const maxSpread = Math.max(...monoDark.vibrantRgb) - Math.min(...monoDark.vibrantRgb);
   assert.ok(maxSpread <= 18, `Monochrome vibrantRgb must be neutral silver, not default blue (got ${monoDark.vibrantRgb})`);
 
@@ -558,9 +563,10 @@ test('moat-3-dual-palette-and-surfaces: Vibrant+Muted, light Tone 96-99, monochr
   }
   assert.equal(/\bsteps\s*\(/i.test(cssText), false, '0 stepped animations');
 
+  const { WALLPAPER_CSS } = require(path.join(WP_DIR, 'optics-css.js'));
   const sevenSurfaces = [
     '[data-testid="conversation-row-sidebar"]',
-    '[data-testid="overview-panel-host"]',
+    '[data-ag-cs-overview-shell="1"]',
     '.surface-composer-card',
     '[role="menu"]',
     '[role="dialog"]',
@@ -571,6 +577,61 @@ test('moat-3-dual-palette-and-surfaces: Vibrant+Muted, light Tone 96-99, monochr
     assert.ok(cssText.includes(sel), `optics-css-surfaces.js must style surface ${sel}`);
     const hasLightRule = SURFACE_CSS_RULES.some((r) => r.includes('[data-ag-cs-theme="light"]') && r.includes(sel));
     assert.ok(hasLightRule, `optics-css-surfaces.js must include light-theme rule for ${sel}`);
+  }
+  // Overview panel host protection: NEVER painted or blurred; real frosted glass lives on [data-ag-cs-overview-shell="1"]::before
+  const hostRules = SURFACE_CSS_RULES.filter((r) => r.includes('[data-testid="overview-panel-host"]'));
+  assert.equal(hostRules.length, 1, 'overview-panel-host must only appear in its explicit transparent protection rule');
+  assert.ok(
+    hostRules[0].includes('background:transparent !important;') &&
+    hostRules[0].includes('backdrop-filter:none !important;'),
+    'overview-panel-host protection rule must force transparent background and backdrop-filter:none'
+  );
+  const overviewBeforeDark = SURFACE_CSS_RULES.some(
+    (r) => !r.includes('[data-ag-cs-theme="light"]') && /\[data-ag-cs-overview-shell="1"\][^{]*::before/.test(r) && r.includes('blur(22px)')
+  );
+  const overviewBeforeLight = SURFACE_CSS_RULES.some(
+    (r) => r.includes('[data-ag-cs-theme="light"]') && /\[data-ag-cs-overview-shell="1"\][^{]*::before/.test(r) && r.includes('blur(22px)')
+  );
+  assert.equal(overviewBeforeDark, true, 'Dark overview glass must target [data-ag-cs-overview-shell="1"]::before');
+  assert.equal(overviewBeforeLight, true, 'Light overview glass must target [data-ag-cs-overview-shell="1"]::before');
+
+  // Adaptive CSS vars + sidebar beam pseudo-elements (zero duplicate inset stripe) + running row & 300Hz GPU spinners
+  for (const tok of [
+    '--_sb:', '--_sg:', '--_rb:', '--ag-cs-run-wash:', '--_rr:', '--ag-cs-run-core:', '--ag-cs-run-star:', '--_rs:', '--_ro:',
+    '[data-ag-cs-row-running="1"]',
+    '[data-testid="status-loading-spinner"]',
+    '[data-agent-state-dot]',
+  ]) {
+    assert.ok(cssText.includes(tok), `SURFACE_CSS_RULES must override ${tok}`);
+  }
+  assert.equal(cssText.includes('inset 2.5px 0 0 0'), false, 'Sidebar selected host must not draw duplicate inset 2.5px stripe');
+  assert.equal(
+    SURFACE_CSS_RULES.some((r) => /\[data-selected="true"\]:not\(\[data-ag-cs-row-running="1"\]\)[^{]*::after/.test(r) && r.includes('var(--_sb)')),
+    true,
+    'Selected sidebar row ::after must explicitly override background with var(--_sb)'
+  );
+  assert.equal(
+    SURFACE_CSS_RULES.some((r) => /\[data-ag-cs-row-running="1"\]\[data-selected="true"\][^{]*::before/.test(r) && r.includes('var(--_rb)')),
+    true,
+    'Running selected sidebar row ::before must explicitly override background with var(--_rb)'
+  );
+  assert.equal(
+    SURFACE_CSS_RULES.some((r) => r.includes('[data-ag-cs-theme="light"]') && r.includes('.surface-composer-card') && r.includes('background-image:none !important;')),
+    true,
+    'Light .surface-composer-card must clear background-image:var(--_sh) with background-image:none !important'
+  );
+  assert.equal(
+    WALLPAPER_CSS.includes('[data-testid="right-cluster-fade"]') && WALLPAPER_CSS.includes('div.right-full'),
+    true,
+    'WALLPAPER_CSS must clear right-cluster-fade and right-full dark blocks'
+  );
+  // Zero residue when wallpaper is off: every non-at-rule in SURFACE_CSS_RULES must be scoped to html[data-ag-prism-wallpaper="on"]
+  for (const rule of SURFACE_CSS_RULES) {
+    if (rule.startsWith('@keyframes') || rule.startsWith('@media')) continue;
+    assert.ok(
+      rule.startsWith('html[data-ag-prism-wallpaper="on"]'),
+      `Every SURFACE_CSS_RULES rule must stay strictly scoped under wallpaper=on: ${rule.slice(0, 80)}`
+    );
   }
   assert.ok(cssText.includes('ag-prism-wp-refract-sweep 420ms'), 'Micro refraction must use 420ms sweep');
   const refractRules = SURFACE_CSS_RULES.filter((r) => r.includes('ag-prism-wp-refract-sweep') && !r.startsWith('@keyframes'));

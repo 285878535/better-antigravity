@@ -2145,6 +2145,8 @@ test('runtime-curator & optics-css-stages: broadcastCuratorSync 仅发 readonlyT
     '[data-testid="pane-titlebar-toolbar"]>div.absolute.right-0',
     '[data-testid="pane-titlebar-toolbar"] [class*="shell-canvas"]',
     '[data-testid="pane-titlebar-toolbar"]>div>div',
+    '[data-testid="right-cluster-fade"]',
+    '[data-testid="pane-titlebar-toolbar"] div.right-full',
     '.agy-inset-shell>div.absolute.right-0',
     '.agy-inset-shell>div.absolute.right-0>div',
     '.agy-inset-shell>div.absolute.right-0 [class*="shell-canvas"]',
@@ -2158,8 +2160,7 @@ test('runtime-curator & optics-css-stages: broadcastCuratorSync 仅发 readonlyT
     '[data-testid="breadcrumb-segment"]',
     'rgba(246,247,251,0.96)',
     'rgba(18,22,30,0.94)',
-    'calc(100% - 220px)',
-    'calc(100% - 130px)',
+    ':is([data-main-content-body],[data-side-panel-body])',
     '[data-ag-wp-surface="clear"]',
     '[data-ag-wp-surface="smoked"]',
     'text-shadow:0 1px 3px rgba(0,0,0,0.62),0 0 10px rgba(0,0,0,0.28)',
@@ -2167,6 +2168,27 @@ test('runtime-curator & optics-css-stages: broadcastCuratorSync 仅发 readonlyT
   ]) {
     assert.equal(WALLPAPER_CSS.includes(requiredToken), true, `WALLPAPER_CSS must include ${requiredToken}`);
   }
+  assert.equal(WALLPAPER_CSS.includes('calc(100% - 220px)'), false, 'Topbar must not retain old right-side dark brick gradient');
+  assert.equal(WALLPAPER_CSS.includes('calc(100% - 130px)'), false, 'Topbar must not retain old right-side dark brick stop');
+
+  // 1b) A1 浅色晴空 clear 态通透区间验收
+  const lightSkyDna = {
+    meanLuma: 0.78,
+    p85Luma: 0.90,
+    p15Luma: 0.62,
+    topRowGlare: 0.82,
+    gridLuma: [
+      [0.78, 0.80, 0.82, 0.76],
+      [0.74, 0.78, 0.80, 0.75],
+      [0.72, 0.76, 0.78, 0.74],
+    ],
+  };
+  const lightClearAuto = env.sandbox.__agPrismWpOpticsTokens.computeZonalSmokedGlassAlphas(lightSkyDna, 'auto', 0.40, true, true, 'clear');
+  assert.ok(lightClearAuto.readingAlpha >= 0.16 && lightClearAuto.readingAlpha <= 0.28, `light clear auto readingAlpha=${lightClearAuto.readingAlpha}`);
+  assert.ok(lightClearAuto.sidebarAlpha >= 0.42 && lightClearAuto.sidebarAlpha <= 0.52, `light clear auto sidebarAlpha=${lightClearAuto.sidebarAlpha}`);
+  assert.ok(lightClearAuto.topbarAlpha >= 0.22 && lightClearAuto.topbarAlpha <= 0.38, `light clear auto topbarAlpha=${lightClearAuto.topbarAlpha}`);
+  assert.ok(lightClearAuto.auxAlpha >= 0.48 && lightClearAuto.auxAlpha <= 0.60, `light clear auto auxAlpha=${lightClearAuto.auxAlpha}`);
+  assert.ok(lightClearAuto.inputAlpha >= 0.58 && lightClearAuto.inputAlpha <= 0.68, `light clear auto inputAlpha=${lightClearAuto.inputAlpha}`);
 
   // 2) 运行时 data-ag-wp-surface 双形态切换与关闭零残留验收
   const surfEnv = createCuratorSandbox();
@@ -2254,21 +2276,32 @@ test('Phase 1: 左栏无缝贴合、no-transitions 冻结规则与 ag-prism-them
   const env = createCuratorSandbox();
   loadFullRuntimeInSandbox(env);
 
-  // 1) 左栏无缝贴合：margin:0 0 6px 0 / height:calc(100% - 6px) / border-radius:0 0 12px 0（常规态与折叠态）
+  // 1) A3 完全隐身无缝贴合：左栏/右辅助栏 margin:0 / height:100% / border-radius:0 / border:none / box-shadow:none，且清除 ::after 框线
   const { STAGE_CSS_RULES } = env.sandbox.__agPrismWpOpticsCssStages;
   const { WALLPAPER_CSS } = env.sandbox.__agPrismWpOpticsCss;
   const stageCss = STAGE_CSS_RULES.join('\n');
   assert.equal(
-    stageCss.includes('[data-testid="sidebar-split"]>div:first-child:not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"]){margin:0 0 6px 0 !important;height:calc(100% - 6px) !important;border-radius:0 0 12px 0 !important;'),
+    stageCss.includes('[data-testid="sidebar-split"]>div:first-child:not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"]){margin:0 !important;height:100% !important;border-radius:0 !important;'),
     true,
-    'Sidebar left edge must flush seamlessly to topbar y=30px with 0 0 6px 0 margin and 0 0 12px 0 radius'
+    'Sidebar must flush seamlessly with margin:0, height:100% and border-radius:0'
   );
   assert.equal(
-    stageCss.includes('[data-ag-cs-sidebar-collapsed="1"] [data-testid="sidebar-split"]>div:first-child:not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"]){margin:0 0 6px 0 !important;height:calc(100% - 6px) !important;border-radius:0 0 12px 0 !important;}'),
+    stageCss.includes('[data-ag-cs-sidebar-collapsed="1"] [data-testid="sidebar-split"]>div:first-child:not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"]){margin:0 !important;height:100% !important;border-radius:0 !important;border:none !important;box-shadow:none !important;}'),
     true,
-    'Collapsed sidebar must preserve flush margin:0 0 6px 0 and border-radius:0 0 12px 0'
+    'Collapsed sidebar must preserve seamless margin:0, height:100%, border-radius:0 and zero seam'
   );
-  assert.equal(stageCss.includes('border-width:0 1px 1px 0 !important;'), true, 'Sidebar must omit top border seam');
+  assert.equal(
+    stageCss.includes('[data-testid="aux-pane-split"]>div:last-child:not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"]){margin:0 !important;height:100% !important;border-radius:0 !important;'),
+    true,
+    'Aux pane must flush seamlessly with margin:0, height:100% and border-radius:0 (zero collapsed right gap)'
+  );
+  assert.equal(
+    stageCss.includes(':is([data-main-content-body],[data-side-panel-body]):not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"])::after{box-shadow:none !important;border:none !important;background:transparent !important;background-image:none !important;content:none !important;}'),
+    true,
+    'Must eliminate host ::after hairline seams on main-content-body and side-panel-body'
+  );
+  assert.equal(stageCss.includes('margin:0 0 6px 0'), false, 'Legacy bottom sidebar gap margin must be removed');
+  assert.equal(stageCss.includes('border-width:0 1px 1px 0'), false, 'Legacy sidebar right/bottom border seam must be removed');
 
   // 2) no-transitions 冻结规则（WALLPAPER_CSS + style.css）
   assert.equal(
