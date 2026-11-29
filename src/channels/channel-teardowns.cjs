@@ -609,6 +609,24 @@ const PRISM_DOCK_REMOVE_EXPRESSION = `(() => {
   return { ok: true, status: 'off' };
 })()`;
 
+const WALLPAPER_SCENE_REMOVE_EXPRESSION = `(() => {
+  try { (window.__agPrismSceneStage || globalThis.__agPrismSceneStage)?.destroy?.(); } catch {}
+  try {
+    ['ag-prism-wp-scene-canvas', 'ag-prism-wp-scene-particles'].forEach((id) => {
+      const el = document.getElementById?.(id);
+      if (el) {
+        try { el.width = 0; el.height = 0; } catch {}
+        try { el.remove?.(); } catch {}
+      }
+    });
+  } catch {}
+  for (const k of ['__agPrismSceneStage', '__agPrismSceneParticles', '__agPrismSceneStageFactory']) {
+    try { delete window[k]; } catch {}
+    try { delete globalThis[k]; } catch {}
+  }
+  return { ok: true, status: 'off' };
+})()`;
+
 const CHANNEL_TEARDOWN_MAP = Object.freeze({
   omni: OMNI_REMOVE_EXPRESSION,
   sidebar: SIDEBAR_REMOVE_EXPRESSION,
@@ -617,6 +635,7 @@ const CHANNEL_TEARDOWN_MAP = Object.freeze({
   thought: THOUGHT_REMOVE_EXPRESSION,
   inlineDiff: INLINE_DIFF_REMOVE_EXPRESSION,
   wallpaper: WALLPAPER_REMOVE_EXPRESSION,
+  wallpaperScene: WALLPAPER_SCENE_REMOVE_EXPRESSION,
   periodicPicker: PERIODIC_PICKER_REMOVE_EXPRESSION,
   settings: SETTINGS_REMOVE_EXPRESSION,
   mascot: MASCOT_REMOVE_EXPRESSION,
@@ -640,6 +659,7 @@ module.exports = {
   THOUGHT_REMOVE_EXPRESSION,
   INLINE_DIFF_REMOVE_EXPRESSION,
   WALLPAPER_REMOVE_EXPRESSION,
+  WALLPAPER_SCENE_REMOVE_EXPRESSION,
   PERIODIC_PICKER_REMOVE_EXPRESSION,
   SETTINGS_REMOVE_EXPRESSION,
   MASCOT_REMOVE_EXPRESSION,

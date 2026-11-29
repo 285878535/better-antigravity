@@ -130,7 +130,7 @@ function clearModuleCaches(moduleId, root, configDir) {
   const searchRoots = configDir !== root ? [root, configDir] : [root];
   const relByModule = {
     // 严格只清缩略图与 .cache，绝不删用户 wallpapers 原图或任何 Steam 目录
-    wallpaper: [path.join('wallpapers', '.cache'), path.join('wallpapers', 'thumbnails'), path.join('.cache', 'wallpaper'), 'thumbnails'],
+    wallpaper: [path.join('wallpapers', '.cache'), path.join('wallpapers', 'thumbnails'), path.join('.cache', 'wallpaper'), path.join('.cache', 'scene'), 'thumbnails'],
     mascot: [path.join('.cache', 'mascot'), 'obsidian-prism-mascot-cache.json', 'mascot-cache.json'],
     ai: ['obsidian-prism-thought-cache.json', 'obsidian-prism-suggester-cache.json', path.join('.cache', 'ai'), path.join('.cache', 'thought'), path.join('.cache', 'suggester')],
   };
@@ -140,6 +140,10 @@ function clearModuleCaches(moduleId, root, configDir) {
       const target = path.join(dir, rel);
       if (removeCacheTargetSafe(dir, target)) cleared.push(target);
     }
+  }
+  if (moduleId === 'wallpaper' && configDir !== root) {
+    const cfgSceneCache = path.join(configDir, '.cache', 'scene');
+    if (removeCacheTargetSafe(configDir, cfgSceneCache)) cleared.push(cfgSceneCache);
   }
   return cleared;
 }

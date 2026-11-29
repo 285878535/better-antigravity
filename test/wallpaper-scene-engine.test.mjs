@@ -1,0 +1,636 @@
+// Obsidian Prism — Wave B2 Steam Scene 引擎全链路测试（PKGV/TEX/缓存/Steam/回环路由/Ch21/WebGL2/粒子/实机冒烟）
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import vm from 'node:vm';
+import zlib from 'node:zlib';
+import { createRequire } from 'node:module';
+import {
+  parsePkgBuffer, decompressLz4Block, decodeTexBuffer, buildSceneBundleFromPkg,
+  prepareSceneBundle, enforceSceneCacheLru, clearSceneCache,
+} from '../src/daemon/wallpaper-scene-pkg.mjs';
+import { scanSteamWorkshopDir } from '../vendor/wallpaper/steam-connector.mjs';
+import { createWallpaperService } from '../vendor/wallpaper/wallpaper-service.mjs';
+import { WallpaperStudioServer } from '../src/daemon/wallpaper-studio-server.mjs';
+import { disableModule } from '../src/daemon/module-lifecycle-service.mjs';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(import.meta.dirname, '..');
+const cdp = require(path.join(ROOT, 'cdp.js'));
+const { CHANNEL_TEARDOWN_MAP } = require(path.join(ROOT, 'src', 'channels', 'channel-teardowns.cjs'));
+const sceneStageMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'scene-stage-webgl.js'));
+const sceneParticlesMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'scene-particles.js'));
+const runtimeCuratorMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'runtime-curator.js'));
+const opticsVisionMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'optics-vision.js'));
+
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const JPG_SAMPLE = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
+const MP4_SAMPLE = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00]);
+const mkTmpDir = (prefix = 'prism-scene-') => fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), prefix));
+const rmSafe = (dir) => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} };
+
+// 构造标准 PKG 二进制包（PKGV0002 / PKGV0018 / PKGV0022）
+function buildPkg(version, entries) {
+  const verBuf = Buffer.from(version, 'utf8');
+  const header = Buffer.alloc(4 + verBuf.length + 4);
+  header.writeInt32LE(verBuf.length, 0);
+  verBuf.copy(header, 4);
+  header.writeInt32LE(entries.length, 4 + verBuf.length);
+  const metaChunks = [], dataChunks = [];
+  let offset = 0;
+  for (const ent of entries) {
+    const nameBuf = Buffer.from(ent.name, 'utf8');
+    const dataBuf = Buffer.isBuffer(ent.data) ? ent.data : Buffer.from(String(ent.data), 'utf8');
+    const rec = Buffer.alloc(4 + nameBuf.length + 8);
+    rec.writeInt32LE(nameBuf.length, 0);
+    nameBuf.copy(rec, 4);
+    rec.writeInt32LE(ent.offset ?? offset, 4 + nameBuf.length);
+    rec.writeInt32LE(ent.length ?? dataBuf.length, 8 + nameBuf.length);
+    metaChunks.push(rec);
+    if (ent.skipData !== true) { dataChunks.push(dataBuf); offset += dataBuf.length; }
+  }
+  return Buffer.concat([header, ...metaChunks, ...dataChunks]);
+}
+
+// 纯 JS LZ4 Block 编码器（含 literal 与回溯 match）
+function lz4EncodeBlock(raw) {
+  const src = Buffer.from(raw), out = [];
+  const emit = (litStart, litLen, mLen, mOff) => {
+    out.push((Math.min(15, litLen) << 4) | (mLen > 0 ? Math.min(15, mLen - 4) : 0));
+    if (litLen >= 15) { let r = litLen - 15; while (r >= 255) { out.push(255); r -= 255; } out.push(r); }
+    for (let i = 0; i < litLen; i++) out.push(src[litStart + i]);
+    if (mLen > 0) {
+      out.push(mOff & 0xff, (mOff >>> 8) & 0xff);
+      if (mLen - 4 >= 15) { let r = mLen - 19; while (r >= 255) { out.push(255); r -= 255; } out.push(r); }
+    }
+  };
+  let anchor = 0, i = 4;
+  while (i + 4 <= src.length) {
+    let mOff = 0, mLen = 0;
+    for (let p = i - 1, minP = Math.max(0, i - 1024); p >= minP; p--) {
+      if (src[p] === src[i] && src[p + 1] === src[i + 1] && src[p + 2] === src[i + 2] && src[p + 3] === src[i + 3]) {
+        let len = 4;
+        while (i + len < src.length && src[p + len] === src[i + len]) len++;
+        mOff = i - p; mLen = len; break;
+      }
+    }
+    if (mLen >= 4) { emit(anchor, i - anchor, mLen, mOff); i += mLen; anchor = i; } else i += 1;
+  }
+  if (anchor < src.length || out.length === 0) emit(anchor, src.length - anchor, 0, 0);
+  return Buffer.from(out);
+}
+
+// 构造合成 TEXV0005 / TEXI0001 / TEXB0003 二进制缓冲
+function buildTexV5B3({ format = 0, texWidth = 4, texHeight = 4, imageWidth = 4, imageHeight = 4, lz4 = false, payload }) {
+  const rawPayload = Buffer.from(payload);
+  const stored = lz4 ? lz4EncodeBlock(rawPayload) : rawPayload;
+  const texi = Buffer.alloc(28);
+  texi.writeInt32LE(format, 0); texi.writeInt32LE(texWidth, 8); texi.writeInt32LE(texHeight, 12);
+  texi.writeInt32LE(imageWidth, 16); texi.writeInt32LE(imageHeight, 20);
+  const texb = Buffer.alloc(32);
+  texb.writeInt32LE(1, 0); texb.writeInt32LE(0, 4); texb.writeInt32LE(1, 8);
+  texb.writeInt32LE(texWidth, 12); texb.writeInt32LE(texHeight, 16);
+  texb.writeInt32LE(lz4 ? 1 : 0, 20); texb.writeInt32LE(lz4 ? rawPayload.length : 0, 24); texb.writeInt32LE(stored.length, 28);
+  return Buffer.concat([Buffer.from('TEXV0005\0', 'ascii'), Buffer.from('TEXI0001\0', 'ascii'), texi, Buffer.from('TEXB0003\0', 'ascii'), texb, stored]);
+}
+
+// 解析无损 RGBA PNG 并用 zlib.inflateSync 还原像素矩阵
+function decodePngToRgba(pngBuf) {
+  assert.ok(Buffer.isBuffer(pngBuf) && pngBuf.length >= 33);
+  assert.deepEqual(pngBuf.subarray(0, 8), PNG_SIG);
+  let pos = 8, width = 0, height = 0;
+  const idat = [];
+  while (pos + 12 <= pngBuf.length) {
+    const len = pngBuf.readUInt32BE(pos), type = pngBuf.toString('ascii', pos + 4, pos + 8);
+    const data = pngBuf.subarray(pos + 8, pos + 8 + len);
+    pos += 12 + len;
+    if (type === 'IHDR') { width = data.readUInt32BE(0); height = data.readUInt32BE(4); assert.equal(data[8], 8); assert.equal(data[9], 6); }
+    else if (type === 'IDAT') idat.push(data);
+    else if (type === 'IEND') break;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(idat)), stride = width * 4;
+  assert.equal(raw.length, (stride + 1) * height);
+  const rgba = Buffer.alloc(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    assert.equal(raw[y * (stride + 1)], 0);
+    raw.copy(rgba, y * stride, y * (stride + 1) + 1, (y + 1) * (stride + 1));
+  }
+  return { width, height, rgba };
+}
+
+function makeTinyPng(r = 32, g = 140, b = 220, a = 255) {
+  const rgba = Buffer.alloc(64);
+  for (let i = 0; i < 16; i++) { rgba[i * 4] = r; rgba[i * 4 + 1] = g; rgba[i * 4 + 2] = b; rgba[i * 4 + 3] = a; }
+  const dec = decodeTexBuffer(buildTexV5B3({ format: 0, payload: rgba }));
+  assert.equal(dec.ok, true);
+  return dec.data;
+}
+
+// 构造综合 scene.pkg（4 混合模式、视差、8 受支持特效 + 1 未支持特效、粒子、音频与脚本）
+function buildSyntheticRichScenePkg() {
+  const mkRgbaTex = (r, g, b, a) => {
+    const px = Buffer.alloc(64);
+    for (let i = 0; i < 16; i++) { px[i * 4] = r; px[i * 4 + 1] = g; px[i * 4 + 2] = b; px[i * 4 + 3] = a; }
+    return buildTexV5B3({ format: 0, lz4: true, payload: px });
+  };
+  const maskTex = buildTexV5B3({ format: 9, lz4: true, payload: Buffer.alloc(16, 200) });
+  const normalRg = Buffer.alloc(32);
+  for (let i = 0; i < 16; i++) { normalRg[i * 2] = 140; normalRg[i * 2 + 1] = 110; }
+  const normalTex = buildTexV5B3({ format: 8, lz4: true, payload: normalRg });
+  const fx = (k, vals, textures) => ({ file: `effects/${k}/effect.json`, name: k, visible: true, passes: [{ constantshadervalues: vals, ...(textures ? { textures } : {}) }] });
+  const sceneJson = {
+    general: { orthogonalprojection: { width: 1920, height: 1080 }, clearcolor: '0.05 0.08 0.12' },
+    objects: [
+      {
+        id: 10, name: 'BackgroundHero', visible: { value: true, script: 'evilScript()' },
+        image: 'models/hero.json', origin: '960 540 0', size: '1920 1080', scale: '1 1 1', angles: '0 0 0',
+        alpha: { value: 1, script: 'return 0;', scriptproperties: { hack: 'x' } }, parallaxDepth: '0.2 0.15',
+        effects: [
+          fx('shake', { speed: { value: 2.2, script: 'bad()' }, strength: 0.02 }, [null, 'masks/fx_mask']),
+          fx('sway', { speed: 1.5, amount: 0.01 }), fx('foliage', { speed: 1.8 }),
+          fx('waterwaves', { speed: 1.3, scale: 0.015 }, [null, 'normals/water_normal']),
+          fx('waterripple', { speed: 1.1 }), fx('scroll', { speedx: 0.05, speedy: -0.02 }),
+          fx('pulse', { amplitude: 0.15, speed: 1.4 }), fx('tint', { color: '#66aaff', mix: 0.35 }),
+          { file: 'effects/custom_unsupported_fx/effect.json', name: 'AlienFx', visible: true, passes: [] },
+        ],
+      },
+      { id: 11, name: 'GlowOverlay', visible: true, image: 'models/glow.json', origin: '960 540 0', size: '800 600', scale: '1 1 1', alpha: 0.7, parallaxDepth: '0.5 0.4' },
+      { id: 12, name: 'ScreenMist', visible: true, image: 'models/mist.json', origin: '960 540 0', size: '640 360', scale: '1 1 1', alpha: 0.6, parallaxDepth: '0.3 0.2' },
+      { id: 13, name: 'ShadowMul', visible: true, image: 'models/shadow.json', origin: '960 540 0', size: '500 300', scale: '1 1 1', alpha: 0.5, parallaxDepth: '0.1 0.1' },
+      { id: 14, name: 'HiddenLayer', visible: { value: false }, image: 'models/glow.json', origin: '960 540 0', size: '400 400' },
+      { id: 15, name: 'BgmTrack', sound: ['sounds/bgm.mp3'], visible: true },
+      { id: 16, name: 'SnowParticles', particle: 'particles/snow_flake.json', visible: true, origin: '960 200 0', parallaxDepth: '0.4 0.3' },
+    ],
+  };
+  const files = [{ name: 'scene.json', data: JSON.stringify(sceneJson) }];
+  for (const [k, blend, c] of [['hero', 'normal', [24, 96, 180, 255]], ['glow', 'additive', [255, 200, 120, 255]], ['mist', 'screen', [180, 220, 255, 255]], ['shadow', 'multiply', [40, 40, 60, 255]]]) {
+    files.push(
+      { name: `models/${k}.json`, data: JSON.stringify({ material: `materials/${k}.json` }) },
+      { name: `materials/${k}.json`, data: JSON.stringify({ passes: [{ blending: blend, textures: [`${k}_tex`] }] }) },
+      { name: `materials/${k}_tex.tex`, data: mkRgbaTex(...c) }
+    );
+  }
+  files.push(
+    { name: 'materials/masks/fx_mask.tex', data: maskTex },
+    { name: 'materials/normals/water_normal.tex', data: normalTex },
+    { name: 'particles/snow_flake.json', data: JSON.stringify({
+      maxcount: 150, starttime: 1, material: 'materials/p_snow.json', renderer: [{ name: 'sprite' }],
+      emitter: [{ name: 'boxrandom', rate: 28, distancemax: '512 256 0' }],
+      initializer: [{ name: 'lifetimerandom', min: 3, max: 6 }, { name: 'sizerandom', min: 3, max: 8 }],
+      operator: [{ name: 'movement', gravity: '0 22 0', drag: 0.1 }, { name: 'alphafade', fadeintime: 0.15, fadeouttime: 0.8 }],
+    }) },
+    { name: 'materials/p_snow.json', data: JSON.stringify({ passes: [{ blending: 'additive', textures: ['p_snow_tex'] }] }) },
+    { name: 'materials/p_snow_tex.tex', data: mkRgbaTex(255, 255, 255, 255) },
+    { name: 'sounds/bgm.mp3', data: Buffer.from('ID3FAKE_MP3_AUDIO_STREAM') }
+  );
+  return buildPkg('PKGV0018', files);
+}
+
+function writeSceneWorkshopItem(workshopRoot, id, title = 'Aurora Scene') {
+  const dir = path.join(workshopRoot, id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ title, type: 'scene', preview: 'preview.jpg' }));
+  fs.writeFileSync(path.join(dir, 'preview.jpg'), JPG_SAMPLE);
+  fs.writeFileSync(path.join(dir, 'scene.pkg'), buildSyntheticRichScenePkg());
+  return dir;
+}
+
+function httpGetRaw({ port, path: reqPath, headers = {} }) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method: 'GET', path: reqPath, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+// 1. PKGV0002 / PKGV0018 / PKGV0022 解析与 Zip-Slip 防护
+test('1. PKGV0002 / PKGV0018 / PKGV0022 解析与 Zip-Slip / 越界 / 超大 entryCount 防护', () => {
+  for (const ver of ['PKGV0002', 'PKGV0018', 'PKGV0022']) {
+    const pA = Buffer.from(`{"ok":true,"ver":"${ver}"}`, 'utf8'), pB = Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]);
+    const parsed = parsePkgBuffer(buildPkg(ver, [{ name: 'scene.json', data: pA }, { name: 'materials/hero.tex', data: pB }]));
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.version, ver);
+    assert.equal(parsed.entries.length, 2);
+    assert.deepEqual(parsed.entries[0].data, pA);
+    assert.deepEqual(parsed.entries[1].data, pB);
+  }
+  for (const badPath of ['../evil.json', 'a/../../evil.json', '/etc/passwd', 'C:\\evil', 'D:/evil.png']) {
+    const res = parsePkgBuffer(buildPkg('PKGV0018', [{ name: badPath, data: 'x' }]));
+    assert.equal(res.ok, false, `应拒绝路径: ${badPath}`);
+    assert.equal(res.code, 'UNSAFE_ENTRY_PATH');
+  }
+  assert.equal(parsePkgBuffer(buildPkg('PKGV0018', [{ name: '', data: 'x' }])).code, 'INVALID_ENTRY_META');
+  assert.equal(parsePkgBuffer(buildPkg('PKGV0018', [{ name: 'a.json', data: 'abc', offset: -4, length: 3 }])).code, 'INVALID_ENTRY_BOUNDS');
+  assert.equal(parsePkgBuffer(buildPkg('PKGV0018', [{ name: 'a.json', data: 'abc', offset: 0, length: 999 }])).code, 'ENTRY_OUT_OF_BOUNDS');
+
+  const verBuf = Buffer.from('PKGV0022', 'utf8'), hugeCnt = Buffer.alloc(8 + verBuf.length);
+  hugeCnt.writeInt32LE(verBuf.length, 0); verBuf.copy(hugeCnt, 4); hugeCnt.writeInt32LE(10001, 4 + verBuf.length);
+  assert.equal(parsePkgBuffer(hugeCnt).code, 'INVALID_ENTRY_COUNT');
+});
+
+// 2. TEXV0005 / TEXB0003 解码（内嵌直出 + 纯 JS LZ4 + RGBA/RG88/R8/DXT1/DXT5）
+test('2. TEXV0005 / TEXB0003 解码：内嵌直出 + LZ4 压缩 RGBA/RG88/R8/DXT1/DXT5 转码 PNG 像素核验', () => {
+  const embPng = makeTinyPng(10, 20, 30, 255);
+  for (const [payload, ext, mime, lz4] of [[embPng, '.png', 'image/png', false], [JPG_SAMPLE, '.jpg', 'image/jpeg', true], [MP4_SAMPLE, '.mp4', 'video/mp4', false]]) {
+    const dec = decodeTexBuffer(buildTexV5B3({ format: 0, texWidth: 16, texHeight: 16, imageWidth: 16, imageHeight: 16, lz4, payload }));
+    assert.equal(dec.ok, true); assert.equal(dec.isEmbedded, true); assert.equal(dec.ext, ext); assert.equal(dec.mimeType, mime); assert.deepEqual(dec.data, payload);
+  }
+
+  // LZ4 RGBA8888 (fmt=0) 含 tex 4x4 -> image 3x2 裁剪
+  const rgbaRaw = Buffer.alloc(64);
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+    const o = (y * 4 + x) * 4; rgbaRaw[o] = 10 + x * 40; rgbaRaw[o + 1] = 20 + y * 50; rgbaRaw[o + 2] = 200; rgbaRaw[o + 3] = 240;
+  }
+  const r0 = decodeTexBuffer(buildTexV5B3({ format: 0, imageWidth: 3, imageHeight: 2, lz4: true, payload: rgbaRaw }));
+  assert.equal(r0.ok, true);
+  const p0 = decodePngToRgba(r0.data);
+  assert.deepEqual([p0.width, p0.height], [3, 2]);
+  assert.deepEqual([...p0.rgba.subarray(0, 4)], [10, 20, 200, 240]);
+  assert.deepEqual([...p0.rgba.subarray((1 * 3 + 2) * 4, (1 * 3 + 2) * 4 + 4)], [90, 70, 200, 240]);
+
+  // LZ4 RG88 (fmt=8) -> [R, G, 128, 255]
+  const rgRaw = Buffer.alloc(32);
+  for (let i = 0; i < 16; i++) { rgRaw[i * 2] = 77; rgRaw[i * 2 + 1] = 188; }
+  const p8 = decodePngToRgba(decodeTexBuffer(buildTexV5B3({ format: 8, lz4: true, payload: rgRaw })).data);
+  assert.deepEqual([p8.width, p8.height], [4, 4]);
+  assert.deepEqual([...p8.rgba.subarray(0, 4)], [77, 188, 128, 255]);
+
+  // LZ4 R8 (fmt=9) -> [V, V, V, 255]
+  const r8Raw = Buffer.alloc(16, 155); r8Raw[1] = 42;
+  const p9 = decodePngToRgba(decodeTexBuffer(buildTexV5B3({ format: 9, lz4: true, payload: r8Raw })).data);
+  assert.deepEqual([...p9.rgba.subarray(0, 4)], [155, 155, 155, 255]);
+  assert.deepEqual([...p9.rgba.subarray(4, 8)], [42, 42, 42, 255]);
+
+  // LZ4 DXT1 (fmt=7): c0=红(0xF800), c1=蓝(0x001F), p0=c0, p1=c1, p2=2/3 c0 + 1/3 c1
+  const dxt1 = Buffer.alloc(8);
+  dxt1.writeUInt16LE(0xf800, 0); dxt1.writeUInt16LE(0x001f, 2); dxt1.writeUInt32LE((0) | (1 << 2) | (2 << 4), 4);
+  const p7 = decodePngToRgba(decodeTexBuffer(buildTexV5B3({ format: 7, lz4: true, payload: dxt1 })).data);
+  assert.deepEqual([...p7.rgba.subarray(0, 4)], [255, 0, 0, 255]);
+  assert.deepEqual([...p7.rgba.subarray(4, 8)], [0, 0, 255, 255]);
+  assert.deepEqual([...p7.rgba.subarray(8, 12)], [170, 0, 85, 255]);
+
+  // LZ4 DXT5 (fmt=4): alpha a0=200, a1=100; color c0=绿(0x07E0)
+  const dxt5 = Buffer.alloc(16);
+  dxt5[0] = 200; dxt5[1] = 100; dxt5[2] = (0) | (1 << 3);
+  dxt5.writeUInt16LE(0x07e0, 8); dxt5.writeUInt16LE(0x0000, 10); dxt5.writeUInt32LE(0, 12);
+  const p4 = decodePngToRgba(decodeTexBuffer(buildTexV5B3({ format: 4, lz4: true, payload: dxt5 })).data);
+  assert.deepEqual([...p4.rgba.subarray(0, 4)], [0, 255, 0, 200]);
+  assert.deepEqual([...p4.rgba.subarray(4, 8)], [0, 255, 0, 100]);
+
+  assert.throws(() => decompressLz4Block(Buffer.from([0x10, 0x41, 0x00, 0x00]), 8), /invalid match offset/i);
+});
+
+// 3. 声明式 scene.json 提取 + 忽略 .mp3 与脚本 + 私有缓存热命中 / LRU / 一键清理
+test('3. 声明式 scene.json 提取、静音防脚本与私有缓存热命中 / LRU / 一键清理', async () => {
+  const tmp = mkTmpDir('prism-scene-b3-');
+  try {
+    const itemDir = path.join(tmp, 'workshop', '777001');
+    const baseDir = path.join(tmp, 'base');
+    const cacheDir = path.join(baseDir, '.cache', 'scene');
+    fs.mkdirSync(itemDir, { recursive: true });
+    fs.writeFileSync(path.join(itemDir, 'scene.pkg'), buildSyntheticRichScenePkg());
+
+    const prep1 = await prepareSceneBundle({ workshopId: '777001', itemDir, cacheDir });
+    assert.equal(prep1.ok, true); assert.equal(prep1.cached, false);
+    assert.ok(prep1.primaryImageAsset && fs.existsSync(prep1.primaryImagePath));
+    const bundleText = fs.readFileSync(prep1.bundlePath, 'utf8');
+    assert.equal(/\.mp3|evilScript|scriptproperties|bad\(\)/i.test(bundleText), false, '产物不得含音频或脚本');
+
+    const { bundle } = prep1;
+    assert.deepEqual(bundle.ortho, { width: 1920, height: 1080 });
+    assert.equal(bundle.layers.length, 4);
+    assert.deepEqual(bundle.layers.map((l) => l.blending), ['normal', 'additive', 'screen', 'multiply']);
+    assert.deepEqual(bundle.layers[0].parallaxDepth, [0.2, 0.15]);
+    assert.deepEqual(bundle.layers[0].effects.map((e) => e.type), ['shake', 'sway', 'foliage', 'waterwaves', 'waterripple', 'scroll', 'pulse', 'tint']);
+    assert.ok(bundle.layers[0].effects[0].maskAsset && bundle.layers[0].effects[3].normalAsset);
+    assert.deepEqual(bundle.unsupportedEffects, ['effects/custom_unsupported_fx/effect.json']);
+    assert.equal(bundle.particles.length, 1); assert.equal(bundle.particles[0].maxCount, 150);
+    assert.equal(bundle.stats.skippedAudio, 1);
+    assert.equal(bundle.primaryImageAsset, bundle.layers[0].asset);
+
+    // 二次热命中
+    const prep2 = await prepareSceneBundle({ workshopId: '777001', itemDir, cacheDir });
+    assert.equal(prep2.ok, true); assert.equal(prep2.cached, true);
+
+    // LRU 淘汰最旧目录并保护受保护当前 ID
+    const oldDir = path.join(cacheDir, '777002'), midDir = path.join(cacheDir, '777003');
+    fs.mkdirSync(oldDir, { recursive: true }); fs.mkdirSync(midDir, { recursive: true });
+    fs.writeFileSync(path.join(oldDir, 'blob.png'), Buffer.alloc(4096, 1));
+    fs.writeFileSync(path.join(midDir, 'blob.png'), Buffer.alloc(4096, 2));
+    const now = Date.now();
+    fs.utimesSync(path.join(cacheDir, '777001'), new Date(now - 240000), new Date(now - 240000));
+    fs.utimesSync(oldDir, new Date(now - 120000), new Date(now - 120000));
+    fs.utimesSync(midDir, new Date(now - 60000), new Date(now - 60000));
+    const lruRes = enforceSceneCacheLru(cacheDir, 6000, '777001');
+    assert.equal(lruRes.ok, true);
+    assert.ok(lruRes.evicted.includes('777002'), '最旧非受保护目录应被淘汰');
+    assert.equal(fs.existsSync(path.join(cacheDir, '777001')), true, '受保护当前 ID 必须保留');
+
+    // clearSceneCache 与 disableModule(..., 'wallpaper', ..., { clearCache: true })
+    const clrRes = clearSceneCache(cacheDir);
+    assert.equal(clrRes.ok, true); assert.ok(clrRes.removed.includes('777001') && clrRes.freedBytes > 0);
+    assert.equal(fs.existsSync(path.join(cacheDir, '777001')), false);
+
+    fs.writeFileSync(path.join(baseDir, 'config.json'), JSON.stringify({ hiddenDockTabs: '' }), 'utf8');
+    await prepareSceneBundle({ workshopId: '777001', itemDir, cacheDir });
+    const disRes = disableModule(baseDir, 'wallpaper', { hiddenDockTabs: '' }, { clearCache: true });
+    assert.equal(disRes.ok, true); assert.equal(disRes.cacheCleared, true);
+    assert.equal(fs.existsSync(cacheDir), false, '停用壁纸并清理缓存应删除 .cache/scene');
+    assert.equal(fs.existsSync(path.join(itemDir, 'scene.pkg')), true, '严禁触碰 Steam 源目录');
+  } finally { rmSafe(tmp); }
+});
+
+// 4. Steam 扫描与 select-steam 集成（放行 scene / 拒绝 web）
+test('4. Steam 扫描与 select-steam 集成：放行 scene 并生成缓存，拒绝 web', async () => {
+  const tmp = mkTmpDir('prism-scene-b4-');
+  let svc = null;
+  try {
+    const workshopRoot = path.join(tmp, 'steamapps', 'workshop', 'content', '431960');
+    writeSceneWorkshopItem(workshopRoot, '9000001', 'Aurora Scene');
+    const webDir = path.join(workshopRoot, '9000002');
+    fs.mkdirSync(webDir, { recursive: true });
+    fs.writeFileSync(path.join(webDir, 'project.json'), JSON.stringify({ title: 'Evil Web', type: 'web', file: 'index.html', preview: 'preview.jpg' }));
+    fs.writeFileSync(path.join(webDir, 'preview.jpg'), JPG_SAMPLE);
+    fs.writeFileSync(path.join(webDir, 'index.html'), '<html></html>');
+
+    const scanned = scanSteamWorkshopDir(workshopRoot);
+    assert.equal(scanned.ok, true);
+    const sceneItem = scanned.items.find((it) => it.id === '9000001');
+    const webItem = scanned.items.find((it) => it.id === '9000002');
+    assert.ok(sceneItem && webItem);
+    assert.deepEqual(
+      { kind: sceneItem.kind, supported: sceneItem.supported, playable: sceneItem.playable, mediaType: sceneItem.mediaType, coverOnly: sceneItem.coverOnly },
+      { kind: 'scene', supported: true, playable: true, mediaType: 'scene', coverOnly: false }
+    );
+    assert.equal(webItem.supported, false); assert.equal(webItem.playable, false);
+
+    const sceneCacheDir = path.join(tmp, 'cache', 'scene');
+    svc = createWallpaperService({ configPath: path.join(tmp, 'obsidian-prism-wallpaper.json'), sceneCacheDir });
+    assert.equal((await svc.handleRpc('authorize-steam', { path: workshopRoot })).ok, true);
+    assert.equal((await svc.handleRpc('scan-steam', {})).ok, true);
+
+    const webSel = await svc.handleRpc('select-steam', { workshopId: '9000002' });
+    assert.equal(webSel.ok, false); assert.equal(webSel.code, 'steam-web-unsupported');
+
+    const sceneSel = await svc.handleRpc('select-steam', { workshopId: '9000001', slot: 'dark' });
+    assert.equal(sceneSel.ok, true); assert.equal(sceneSel.config.mediaType, 'scene');
+    assert.equal(sceneSel.config.sceneId, '9000001'); assert.equal(sceneSel.config.mediaKey, 'steam-scene:9000001');
+    assert.match(sceneSel.config.sceneBundleUrl, /^http:\/\/127\.0\.0\.1:\d+\/wallpaper\/[a-f0-9]+\/\d+\/scene\/9000001\/bundle\.json$/);
+    assert.equal(fs.existsSync(path.join(sceneCacheDir, '9000001', 'scene-bundle.json')), true);
+  } finally { if (svc) await svc.dispose(); rmSafe(tmp); }
+});
+
+// 5. 回环安全路由 GET /api/wallpaper/scene/<id>/* 鉴权与路径白名单
+test('5. 回环安全路由 GET /api/wallpaper/scene/<id>/* 鉴权、Host/Origin 与路径白名单', async () => {
+  const tmp = mkTmpDir('prism-scene-b5-');
+  let svc = null, studio = null;
+  try {
+    const workshopRoot = path.join(tmp, 'workshop'), sceneCacheDir = path.join(tmp, 'scene-cache');
+    writeSceneWorkshopItem(workshopRoot, '9000011', 'Route Test');
+    svc = createWallpaperService({ configPath: path.join(tmp, 'wp.json'), sceneCacheDir });
+    await svc.handleRpc('authorize-steam', { path: workshopRoot });
+    await svc.handleRpc('scan-steam', {});
+    assert.equal((await svc.handleRpc('select-steam', { workshopId: '9000011', slot: 'dark' })).ok, true);
+
+    const token = 'test-studio-secret-token-2026';
+    studio = new WallpaperStudioServer({ rootDir: ROOT, studioWebPort: 0, studioUiToken: token, ensureWallpaperService: async () => svc });
+    const started = await studio.start();
+    assert.equal(started.started, true);
+    const port = started.port, pfx = '/api/wallpaper/scene/9000011/';
+    const hdr = { Host: `127.0.0.1:${port}`, Origin: `http://127.0.0.1:${port}`, 'X-Sidecar-Token': token };
+
+    const rBundle = await httpGetRaw({ port, path: `${pfx}bundle.json`, headers: hdr });
+    assert.equal(rBundle.status, 200);
+    const parsedBundle = JSON.parse(rBundle.body.toString('utf8'));
+    assert.equal(parsedBundle.workshopId, '9000011'); assert.ok(parsedBundle.primaryImageAsset);
+
+    const rPng = await httpGetRaw({ port, path: `${pfx}${parsedBundle.primaryImageAsset}`, headers: hdr });
+    assert.equal(rPng.status, 200);
+    assert.match(String(rPng.headers['content-type'] || ''), /^image\/png/i);
+    assert.deepEqual(rPng.body.subarray(0, 8), PNG_SIG);
+
+    assert.equal((await httpGetRaw({ port, path: `${pfx}bundle.json`, headers: { ...hdr, 'X-Sidecar-Token': 'wrong' } })).status, 403);
+    assert.equal((await httpGetRaw({ port, path: `${pfx}bundle.json`, headers: { Host: 'evil.example.com', 'X-Sidecar-Token': token } })).status, 403);
+    assert.ok([400, 403, 404].includes((await httpGetRaw({ port, path: `${pfx}..secret.json`, headers: hdr })).status));
+    assert.ok([400, 403, 404].includes((await httpGetRaw({ port, path: `${pfx}../../etc/passwd`, headers: hdr })).status));
+    assert.equal((await httpGetRaw({ port, path: `${pfx}payload.mjs`, headers: hdr })).status, 403);
+  } finally { if (studio) await studio.stop(); if (svc) await svc.dispose(); rmSafe(tmp); }
+});
+
+// 6. 按需通道 Ch21 = wallpaperScene 预算与 0 B 关闭态
+test('6. 按需通道 Ch21 = wallpaperScene 注册元数据、<=80KB 预算、0B 关闭态与清理表达式', () => {
+  const ch = cdp.findChannel('wallpaperScene');
+  assert.ok(ch);
+  assert.equal(ch.channelNumber, 21);
+  assert.equal(ch.injectMode, 'on-demand-rpc');
+  assert.equal(ch.budgetBytes, 80 * 1024);
+
+  const enabledExpr = cdp.buildWallpaperSceneExpression({ wallpaperScene: 'on' }, { noDiskCache: true });
+  assert.ok(typeof enabledExpr === 'string' && enabledExpr.length > 0);
+  assert.ok(Buffer.byteLength(enabledExpr, 'utf8') <= 80 * 1024);
+  assert.doesNotThrow(() => new vm.Script(enabledExpr));
+
+  assert.equal(ch.shouldEnable({ wallpaperScene: 'off' }), false);
+  const offExpr = cdp.buildWallpaperSceneExpression({ wallpaperScene: 'off' }, { noDiskCache: true });
+  assert.equal(offExpr, ''); assert.equal(Buffer.byteLength(offExpr, 'utf8'), 0);
+
+  let stageDestroyed = false;
+  const removedIds = [];
+  const fakeNodes = new Map([
+    ['ag-prism-wp-scene-canvas', { width: 100, height: 100, remove() { removedIds.push('ag-prism-wp-scene-canvas'); } }],
+    ['ag-prism-wp-scene-particles', { width: 100, height: 100, remove() { removedIds.push('ag-prism-wp-scene-particles'); } }],
+  ]);
+  const sandbox = { document: { getElementById: (id) => fakeNodes.get(id) || null } };
+  sandbox.window = sandbox; sandbox.globalThis = sandbox;
+  sandbox.__agPrismSceneStage = { destroy() { stageDestroyed = true; } };
+  sandbox.__agPrismSceneParticles = { marker: 1 };
+  sandbox.__agPrismSceneStageFactory = () => {};
+
+  const tdRes = vm.runInNewContext(CHANNEL_TEARDOWN_MAP.wallpaperScene, sandbox);
+  assert.equal(tdRes?.ok, true);
+  assert.equal(tdRes?.status, 'off');
+  assert.equal(stageDestroyed, true);
+  assert.deepEqual(removedIds, ['ag-prism-wp-scene-canvas', 'ag-prism-wp-scene-particles']);
+  assert.equal(sandbox.__agPrismSceneStage, undefined);
+  assert.equal(sandbox.__agPrismSceneParticles, undefined);
+  assert.equal(sandbox.__agPrismSceneStageFactory, undefined);
+});
+
+// 7. scene-stage-webgl.js & scene-particles.js 双层渲染器与 optics-vision 共振
+function createMockWebgl2() {
+  let loseContextCalled = false, drawCalls = 0, nextId = 1;
+  const noop = () => {}, mkObj = () => ({ id: nextId++ }), okTrue = () => true;
+  const gl = {
+    VERTEX_SHADER: 0x8b31, FRAGMENT_SHADER: 0x8b30, COMPILE_STATUS: 0x8b81, LINK_STATUS: 0x8b82,
+    ARRAY_BUFFER: 0x8892, STATIC_DRAW: 0x88e4, FLOAT: 0x1406, TEXTURE_2D: 0x0de1, RGBA: 0x1908, UNSIGNED_BYTE: 0x1401,
+    TEXTURE_WRAP_S: 0x2802, TEXTURE_WRAP_T: 0x2803, TEXTURE_MIN_FILTER: 0x2801, TEXTURE_MAG_FILTER: 0x2800,
+    CLAMP_TO_EDGE: 0x812f, REPEAT: 0x2901, LINEAR: 0x2601, COLOR_BUFFER_BIT: 0x4000, BLEND: 0x0be2,
+    SRC_ALPHA: 0x0302, ONE: 1, ZERO: 0, ONE_MINUS_SRC_ALPHA: 0x0303, ONE_MINUS_SRC_COLOR: 0x0301, DST_COLOR: 0x0306,
+    TEXTURE0: 0x84c0, TEXTURE1: 0x84c1, TEXTURE2: 0x84c2, TRIANGLE_STRIP: 5,
+    createShader: mkObj, createProgram: mkObj, createBuffer: mkObj, createVertexArray: mkObj, createTexture: mkObj,
+    getShaderParameter: okTrue, getProgramParameter: okTrue,
+    getAttribLocation: (_p, n) => (n === 'aPos' ? 0 : 1), getUniformLocation: (_p, n) => ({ name: n }),
+    drawArrays() { drawCalls += 1; },
+    getExtension: (n) => (n === 'WEBGL_lose_context' ? { loseContext() { loseContextCalled = true; } } : null),
+    _stats: () => ({ loseContextCalled, drawCalls }),
+  };
+  for (const m of 'shaderSource,compileShader,deleteShader,attachShader,linkProgram,deleteProgram,bindBuffer,bufferData,deleteBuffer,bindVertexArray,deleteVertexArray,enableVertexAttribArray,vertexAttribPointer,bindTexture,texParameteri,texImage2D,deleteTexture,viewport,clearColor,clear,useProgram,enable,blendFuncSeparate,activeTexture,uniform1f,uniform1i,uniform2f,uniform3f,uniform4f'.split(',')) gl[m] = noop;
+  return gl;
+}
+
+function createMockCanvas(ctxKind, ctxObj) {
+  return {
+    id: '', className: '', width: 0, height: 0, clientWidth: 1280, clientHeight: 720, style: {},
+    setAttribute() {}, addEventListener() {}, removeEventListener() {}, remove() {},
+    getContext: (kind) => (kind === ctxKind ? ctxObj : null),
+  };
+}
+
+test('7. scene-stage-webgl.js & scene-particles.js 双层渲染器与 optics-vision 共振', async () => {
+  assert.equal(sceneStageMod.WEBGL_CONTEXT_OPTS.preserveDrawingBuffer, false);
+  for (const rel of ['vendor/wallpaper/scene-stage-webgl.js', 'vendor/wallpaper/scene-particles.js']) {
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    assert.equal(/innerHTML/i.test(src), false, `${rel} 严禁使用 innerHTML`);
+    assert.equal(/AudioContext|<audio\b/i.test(src), false, `${rel} 严禁引入音频上下文或 <audio>`);
+  }
+
+  const built = buildSceneBundleFromPkg(parsePkgBuffer(buildSyntheticRichScenePkg()), '888001');
+  assert.equal(built.ok, true);
+  const gl = createMockWebgl2();
+  const noop = () => {};
+  const ctx2dStub = {
+    globalCompositeOperation: 'source-over', globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 1,
+    setTransform: noop, clearRect: noop, save: noop, restore: noop, translate: noop, rotate: noop,
+    beginPath: noop, moveTo: noop, lineTo: noop, arc: noop, ellipse: noop, fill: noop, stroke: noop, drawImage: noop,
+  };
+  let canvasCount = 0, rafSeq = 1;
+  const pendingRaf = new Map();
+  class SyncMockImage {
+    set src(u) { this._src = u; if (typeof this.onload === 'function') this.onload(); }
+    get src() { return this._src || ''; }
+  }
+  const fakeDoc = {
+    documentElement: { getAttribute: () => '', style: { getPropertyValue: () => '' } },
+    createElement: (tag) => (tag === 'canvas' ? (++canvasCount === 1 ? createMockCanvas('webgl2', gl) : createMockCanvas('2d', ctx2dStub)) : { style: {}, setAttribute: noop, remove: noop }),
+  };
+  const fakeWin = {
+    document: fakeDoc, innerWidth: 1280, innerHeight: 720, devicePixelRatio: 1, Image: SyncMockImage,
+    __agPrismSceneParticles: sceneParticlesMod, performance: { now: () => 5000 },
+    requestAnimationFrame: (cb) => { const id = rafSeq++; pendingRaf.set(id, cb); return id; },
+    cancelAnimationFrame: (id) => { pendingRaf.delete(id); },
+  };
+  const stageEl = { clientWidth: 1280, clientHeight: 720, firstChild: null, appendChild: noop, insertBefore: noop };
+
+  const stage = sceneStageMod.createSceneStage({ window: fakeWin, document: fakeDoc, stageEl });
+  const loadRes = await stage.loadBundle({ sceneId: '888001', sceneBundle: built.bundle, sceneAssetBaseUrl: 'http://127.0.0.1:43210/wallpaper/tok/1/scene/888001', fit: 'cover', vibe: 'ambient' });
+  assert.equal(loadRes.ok, true); assert.equal(loadRes.layers, 4);
+
+  stage.setPointer(0.5, -0.3);
+  assert.equal(stage.renderFrame(5100, true), true);
+  const dbg = stage.getDebugState();
+  assert.equal(dbg.mode, 'webgl2'); assert.equal(dbg.layerCount, 4);
+  assert.equal(dbg.unsupportedCount, 1); assert.equal(dbg.sleeping, false);
+  assert.ok(dbg.drawnFrames >= 1 && gl._stats().drawCalls >= 4);
+
+  stage.syncLifecycle({ paused: true }); assert.equal(stage.getDebugState().sleeping, true); assert.equal(stage.getDebugState().rafActive, false);
+  stage.syncLifecycle({ paused: false, eco: true }); assert.equal(stage.getDebugState().sleeping, true);
+  stage.syncLifecycle({ eco: false, reducedMotion: true }); assert.equal(stage.getDebugState().sleeping, true);
+  stage.syncLifecycle({ reducedMotion: false }); assert.equal(stage.getDebugState().sleeping, false);
+  stage.destroy();
+  assert.equal(stage.getDebugState().destroyed, true);
+  assert.equal(gl._stats().loseContextCalled, true);
+
+  // Canvas2D 降级路径
+  const stage2d = sceneStageMod.createSceneStage({ window: fakeWin, document: fakeDoc, canvas: createMockCanvas('2d', ctx2dStub) });
+  await stage2d.loadBundle({ sceneId: '888001', sceneBundle: built.bundle, sceneAssetBaseUrl: 'http://127.0.0.1:43210/scene/888001' });
+  assert.equal(stage2d.getDebugState().mode, '2d'); assert.equal(stage2d.renderFrame(5200, true), true);
+  stage2d.destroy();
+
+  // scene-particles.js 硬封顶 <= 240、休眠停帧、destroy 清零
+  const pLayer = sceneParticlesMod.createSceneParticleLayer({ window: fakeWin, document: fakeDoc, canvas: createMockCanvas('2d', ctx2dStub), width: 1280, height: 720 });
+  pLayer.configure({ ortho: { width: 1920, height: 1080 }, particles: [{ preset: 'snow', maxCount: 600, rate: 180 }, { preset: 'sakura', maxCount: 600, rate: 180 }, { preset: 'rain', maxCount: 600, rate: 180 }] });
+  for (let t = 1000; t <= 2000; t += 50) assert.ok(pLayer.stepAndRender(t) <= 240);
+  assert.equal(pLayer.getStats().maxParticles, 240); assert.ok(pLayer.getStats().activeCount <= 240);
+  pLayer.configure({ paused: true }); assert.equal(pLayer.stepAndRender(2100), 0);
+  pLayer.destroy(); assert.equal(pLayer.getStats().activeCount, 0); assert.equal(pLayer.getStats().destroyed, true);
+
+  // runtime-curator.js 识别 scene 并通过主底图驱动 sampleSourceDna + 4 区明暗场与全域光色共振
+  const rgba64x36 = new Uint8ClampedArray(64 * 36 * 4);
+  for (let y = 0; y < 36; y++) for (let x = 0; x < 64; x++) {
+    const o = (y * 64 + x) * 4;
+    if (y < 6) { rgba64x36[o] = 245; rgba64x36[o + 1] = 210; rgba64x36[o + 2] = 140; rgba64x36[o + 3] = 255; }
+    else { rgba64x36[o] = 18; rgba64x36[o + 1] = 36; rgba64x36[o + 2] = 74; rgba64x36[o + 3] = 255; }
+  }
+  let seededDna = null;
+  const dnaDoc = {
+    documentElement: { getAttribute: (k) => (k === 'data-ag-cs-theme' ? 'dark' : '') },
+    body: { getAttribute: () => '', classList: { contains: () => false } },
+    querySelector: () => null, querySelectorAll: () => [],
+    createElement: (tag) => (tag === 'canvas' ? { width: 64, height: 36, getContext: () => ({ clearRect: noop, drawImage: noop, getImageData: () => ({ data: rgba64x36, width: 64, height: 36 }) }) } : null),
+  };
+  const BASE = 'http://127.0.0.1:43210/wallpaper/tok/1', SC_BASE = `${BASE}/scene/888001`;
+  const mkSlot = (source) => ({ stage: 'melt', directorMood: 'auto', exposure: 0.4, blurPx: 0, advanced: { focalMode: 'auto', depthSandwich: 'auto', selectedSwatchIndex: 0 }, source });
+  const rt = {
+    destroyed: false, renderMode: 'scene', lastError: '', mediaTag: 'SCENE', activeObjectUrl: '',
+    activeRimRgb: [91, 137, 214], currentContrast: 8, lowContrastWarning: false, highlightRolloff: 0,
+    focalPoint: { fx: 0.5, fy: 0.42 }, layoutMetrics: { scene: 'chat', narrow: false, plaqueLeft: 260, viewportW: 1440, seatLeft: 257, seatWidth: 1183 },
+    livingStage: { seedAmbilightFromDna(d) { seededDna = d; }, getStatus: () => ({ currentAct: 'focus-coding', ambilightActive: true }) },
+    state: {
+      _hasV2: true, enabled: true, syncLightDarkSlot: false, adaptiveTint: true, opacity: 0.4, blurPx: 0,
+      slotMediaUrls: { dark: `${BASE}?slot=dark`, light: '' },
+      slotMediaMeta: { dark: { mediaType: 'scene', sceneId: '888001', sceneBundleUrl: `${SC_BASE}/bundle.json`, sceneAssetBaseUrl: SC_BASE }, light: null },
+      slots: { dark: mkSlot({ kind: 'steam', steamId: '888001', mediaType: 'scene', sceneId: '888001' }), light: mkSlot({ kind: 'builtin', builtinId: 'daylight-blinds', path: '', steamId: '' }) },
+      mediaRecipes: {},
+    },
+  };
+  const curator = runtimeCuratorMod.createCuratorHelpers({ win: fakeWin, doc: dnaDoc, bridge: { isOnline: () => false }, rt, notify: noop, getProceduralMod: () => null, isBrowserHoleActive: () => false, refreshLayout: noop, styleId: 'ag-test' });
+  const spec = curator.resolveActiveMediaSpec();
+  assert.equal(spec.kind, 'scene'); assert.equal(spec.mediaType, 'scene');
+  assert.equal(spec.sceneBundleUrl, `${SC_BASE}/bundle.json`);
+  assert.equal(spec.mediaUrl, `${BASE}?slot=dark`);
+
+  const dna = curator.sampleSourceDna({ tagName: 'IMG', naturalWidth: 64, naturalHeight: 36 }, { forceResample: true });
+  assert.ok(dna && dna.pixelCount >= 64 && Array.isArray(dna.swatches) && dna.swatches.length >= 1);
+  assert.equal(seededDna, dna);
+
+  const zones = opticsVisionMod.analyzeSpatialLuminanceField(rgba64x36, 64, 36, { isLight: false });
+  assert.ok(zones.top && zones.left && zones.center && zones.bottom);
+  assert.ok(zones.top.luma > zones.bottom.luma && zones.top.alpha > zones.bottom.alpha);
+});
+
+// 8. 条件实机冒烟测试（3 代真实 Steam Scene 包：PKGV0018 / PKGV0002 / PKGV0022）
+test('8. 条件实机冒烟测试：只读解包本地 3 代真实 Steam Scene 包到临时目录', async (t) => {
+  const steamRoot = 'D:\\Game\\SteamLibrary\\steamapps\\workshop\\content\\431960';
+  const samples = [
+    { id: '2860663011', expectedVer: 'PKGV0018' },
+    { id: '1636692287', expectedVer: 'PKGV0002' },
+    { id: '3047405322', expectedVer: 'PKGV0022' },
+  ];
+  if (!samples.every((s) => fs.existsSync(path.join(steamRoot, s.id, 'scene.pkg')))) {
+    t.skip('Local Steam workshop scene samples not present');
+    return;
+  }
+  const tmpCache = mkTmpDir('prism-real-steam-scene-');
+  try {
+    for (const sample of samples) {
+      const res = await prepareSceneBundle({ workshopId: sample.id, itemDir: path.join(steamRoot, sample.id), cacheDir: tmpCache });
+      assert.equal(res.ok, true, `${sample.id} (${sample.expectedVer}) 解包失败: ${res.error || res.code}`);
+      assert.equal(res.bundle.pkgVersion, sample.expectedVer);
+      assert.ok(res.bundle.ortho.width > 0 && res.bundle.ortho.height > 0);
+      assert.ok(res.bundle.layers.length >= 1);
+      assert.ok(res.primaryImageAsset && res.primaryImagePath && fs.existsSync(res.primaryImagePath));
+      const fd = fs.openSync(res.primaryImagePath, 'r'), head = Buffer.alloc(8);
+      try { fs.readSync(fd, head, 0, 8, 0); } finally { fs.closeSync(fd); }
+      const isPng = head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47;
+      const isJpg = head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+      assert.ok(isPng || isJpg, `${sample.id} 主底图魔数应为 PNG 或 JPG`);
+    }
+  } finally { rmSafe(tmpCache); }
+});

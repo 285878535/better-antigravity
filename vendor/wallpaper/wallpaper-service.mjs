@@ -64,7 +64,8 @@ import {
   scanSteamWorkshopDir,
   validateSteamRootPath,
 } from './steam-connector.mjs';
-import { createMediaStreamController, readBlobFileAsync } from './media-stream.mjs';
+import { createMediaStreamController, readBlobFileAsync, validateSteamSceneSource } from './media-stream.mjs';
+import { prepareSceneBundle, clearSceneCache } from '../../src/daemon/wallpaper-scene-pkg.mjs';
 
 export {
   WALLPAPER_CONFIG_FILENAME,
@@ -103,6 +104,7 @@ const MAC_PICK_MEDIA_SCRIPT =
 
 export function createWallpaperService(opts = {}) {
   const configPath = resolveWallpaperConfigPath(opts);
+  const sceneCacheRoot = opts.sceneCacheDir || path.join(path.dirname(configPath), '.cache', 'scene');
   const platform = opts.platform || process.platform;
   const execFileImpl = typeof opts.execFileImpl === 'function' ? opts.execFileImpl : execFile;
   const fsPromisesImpl = opts.fsPromises || fs.promises;
@@ -151,6 +153,7 @@ export function createWallpaperService(opts = {}) {
     getSteamCache: () => steamCache,
     getSteamAuthorizedRoot: () => config.steam?.authorizedRoot || '',
     getRecentList: () => config.library?.recent || [],
+    getSceneCacheRoot: () => sceneCacheRoot,
   });
 
   function attachCompanionMeta(media, companionOpts = validateOpts) {
@@ -174,6 +177,9 @@ export function createWallpaperService(opts = {}) {
         : { ok: false, code: checked.code, error: checked.error };
     }
     if (src.kind === 'steam') {
+      if (src.mediaType === 'scene') {
+        return validateSteamSceneSource(src, config.steam?.authorizedRoot || '', sceneCacheRoot, validateOpts);
+      }
       const authRoot = config.steam?.authorizedRoot || '';
       if (!authRoot || !WORKSHOP_ID_RE.test(src.steamId || '')) {
         return { ok: false, code: 'steam-not-authorized', error: 'Steam workshop root is not authorized' };
@@ -271,7 +277,8 @@ export function createWallpaperService(opts = {}) {
 
   function resolveCanonicalMediaKey(slotCfg, cfgRef, slotKey) {
     const keys = getSlotMediaRecipeKeys(slotCfg, cfgRef, slotKey);
-    if (keys.length > 0 && isValidMediaPresetKey(keys[0])) return keys[0];
+    const valid = keys.find((k) => isValidMediaPresetKey(k));
+    if (valid) return valid;
     const fb = computeMediaKey(slotCfg, slotKey);
     return isValidMediaPresetKey(fb) ? fb : '';
   }
@@ -381,6 +388,27 @@ export function createWallpaperService(opts = {}) {
     const lightM = getEffectiveSlotMedia('light');
     const darkComp = streamCtrl.getSlotCompanionUrls('dark');
     const lightComp = streamCtrl.getSlotCompanionUrls('light');
+    const darkUrl = streamCtrl.getSlotMediaUrl('dark');
+    const lightUrl = streamCtrl.getSlotMediaUrl('light');
+    const buildSlotMeta = (m, comp, slotUrl) => {
+      if (!m) return null;
+      const base = { mediaType: m.mediaType, mimeType: m.mimeType, size: m.size, companionFgUrl: comp.companionFgUrl, companionDepthUrl: comp.companionDepthUrl };
+      if (m.mediaType === 'scene' && m.sceneId) {
+        const thumbUrl = `/api/wallpaper/media/steam-thumb/${encodeURIComponent(m.sceneId)}`;
+        return {
+          ...base,
+          sceneId: m.sceneId,
+          sceneBundleUrl: streamCtrl.buildSceneAssetUrl(m.sceneId, 'bundle.json'),
+          sceneAssetBaseUrl: streamCtrl.buildSceneAssetBaseUrl(m.sceneId),
+          primaryImageUrl: m.isScenePkgFallback ? thumbUrl : (slotUrl || thumbUrl),
+        };
+      }
+      return base;
+    };
+    const darkMeta = buildSlotMeta(darkM, darkComp, darkUrl);
+    const lightMeta = buildSlotMeta(lightM, lightComp, lightUrl);
+    const effMeta = effectiveSlotKey === 'light' ? lightMeta : darkMeta;
+    const effIsScene = Boolean(effMeta && effMeta.mediaType === 'scene' && effMeta.sceneId);
     const mediaRecipesSnap = {};
     for (const k of Object.keys(config.mediaRecipes || {})) {
       if (hasOwn(config.mediaRecipes, k) && isValidMediaRecipeKey(k) && isPlainObject(config.mediaRecipes[k])) {
@@ -400,34 +428,16 @@ export function createWallpaperService(opts = {}) {
       peekHotkey: config.peekHotkey || 'Alt+Shift+P',
       mediaPath: config.mediaPath || '',
       path: config.mediaPath || '',
-      mediaType: activeMedia ? activeMedia.mediaType : config.mediaType || '',
+      mediaType: effIsScene ? 'scene' : (activeMedia ? activeMedia.mediaType : config.mediaType || ''),
+      ...(effIsScene ? { sceneId: effMeta.sceneId, sceneBundleUrl: effMeta.sceneBundleUrl, mediaKey: `steam-scene:${effMeta.sceneId}` } : {}),
       mediaUrl: streamCtrl.buildMediaUrl(),
       opacity: config.opacity,
       blurPx: config.blurPx,
       dimOverlay: config.dimOverlay,
       convOverlay: config.convOverlay ?? null,
       fit: config.fit,
-      slotMediaUrls: { dark: streamCtrl.getSlotMediaUrl('dark'), light: streamCtrl.getSlotMediaUrl('light') },
-      slotMediaMeta: {
-        dark: darkM
-          ? {
-              mediaType: darkM.mediaType,
-              mimeType: darkM.mimeType,
-              size: darkM.size,
-              companionFgUrl: darkComp.companionFgUrl,
-              companionDepthUrl: darkComp.companionDepthUrl,
-            }
-          : null,
-        light: lightM
-          ? {
-              mediaType: lightM.mediaType,
-              mimeType: lightM.mimeType,
-              size: lightM.size,
-              companionFgUrl: lightComp.companionFgUrl,
-              companionDepthUrl: lightComp.companionDepthUrl,
-            }
-          : null,
-      },
+      slotMediaUrls: { dark: darkUrl, light: lightUrl },
+      slotMediaMeta: { dark: darkMeta, light: lightMeta },
       steam: { authorizedRoot: config.steam?.authorizedRoot || '', filter: config.steam?.filter || 'all' },
       library: { recent: (config.library?.recent || []).map((r) => ({ ...r })), favorites: [...(config.library?.favorites || [])] },
       slots: {
@@ -765,6 +775,26 @@ export function createWallpaperService(opts = {}) {
         return { ok: false, code: resolved.status === 403 ? 'steam-not-authorized' : 'steam-item-not-found', error: resolved.error || 'Steam workshop item not available', config: getConfigSync() };
       }
       const info = resolved.internal;
+      if (info.type === 'web') {
+        return { ok: false, code: 'steam-web-unsupported', error: 'Web wallpapers are disabled for security', config: getConfigSync() };
+      }
+      if (info.type === 'scene' && info.scenePkg) {
+        let prep;
+        try {
+          prep = await prepareSceneBundle({ workshopId: idStr, itemDir: info.itemRealDir, cacheDir: sceneCacheRoot });
+        } catch (err) {
+          return { ok: false, code: 'scene-prepare-failed', error: String(err?.message || 'Failed to prepare Steam scene'), config: getConfigSync() };
+        }
+        if (!prep || !prep.ok) {
+          return { ok: false, code: prep?.code || 'scene-prepare-failed', error: prep?.error || 'Failed to prepare Steam scene', config: getConfigSync() };
+        }
+        const chosenPath = prep.primaryImagePath || info.preview?.realPath || info.scenePkg.realPath;
+        const saved = await savePatchUnlocked({
+          enabled: payload.autoEnable !== false ? true : config.enabled,
+          slots: { [slotKey]: { mediaType: 'scene', source: { kind: 'steam', steamId: idStr, path: chosenPath, mediaType: 'scene', sceneId: idStr, coverOnly: false } } },
+        }, { rotateOnPathChange: true, activeTheme: slotKey });
+        return { ...saved, steamId: idStr, sceneId: idStr, slot: slotKey, coverOnly: false, cached: Boolean(prep.cached) };
+      }
       let chosenMedia = null;
       let coverOnly = false;
       if (info.type === 'video' && info.video) chosenMedia = info.video;
@@ -1010,6 +1040,7 @@ export function createWallpaperService(opts = {}) {
     if (act === 'dispatch-ui') return typeof safeHooks.dispatchUi === 'function' ? safeHooks.dispatchUi(input) : { ok: true, dispatched: false, command: String(input.command || '') };
     if (act === 'request-runtime-bundle') return typeof safeHooks.deliverRuntimeBundle === 'function' ? safeHooks.deliverRuntimeBundle(input) : { ok: true, delivered: false };
     if (act === 'request-hud-bundle') return typeof safeHooks.deliverHudBundle === 'function' ? safeHooks.deliverHudBundle(input) : { ok: true, delivered: false };
+    if (act === 'request-scene-bundle') return typeof safeHooks.deliverSceneBundle === 'function' ? safeHooks.deliverSceneBundle(input) : { ok: true, delivered: false };
     if (act === 'status') {
       const snap = getConfigSync(hookTheme || 'dark');
       return {
@@ -1040,6 +1071,7 @@ export function createWallpaperService(opts = {}) {
     detectSteamLibraries: () => detectSteamLibraries({ platform, execFileImpl, validateOpts, steamRegQueryImpl: opts.steamRegQueryImpl, steamRootsOverride: opts.steamRootsOverride }),
     authorizeSteamRoot, scanSteamLibrary,
     serveSteamThumb: streamCtrl.serveSteamThumb, serveSteamVideo: streamCtrl.serveSteamVideo, serveRecentMedia: streamCtrl.serveRecentMedia,
+    serveSceneAsset: streamCtrl.serveSceneAsset, clearSceneCache: (workshopId = null) => clearSceneCache(sceneCacheRoot, workshopId),
     dispose,
   };
 }

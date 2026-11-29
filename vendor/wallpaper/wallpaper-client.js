@@ -139,7 +139,7 @@
       exposure: clamp(src.exposure ?? fb?.opacity, 0.05, 0.95, def.exposure),
       blurPx: clamp(src.blurPx ?? fb?.blurPx, 0, 24, def.blurPx),
       dimOverlay: clamp(src.dimOverlay ?? fb?.dimOverlay, 0, 0.85, def.dimOverlay),
-      mediaUrl: str(src.mediaUrl), mediaType: oneOf(src.mediaType, ['image', 'video'], ''), advanced: a,
+      mediaUrl: str(src.mediaUrl), mediaType: oneOf(src.mediaType, ['image', 'video', 'scene'], ''), advanced: a,
     };
   }
 
@@ -152,7 +152,7 @@
   function normalizeWallpaperConfig(raw, prev) {
     const p = prev || {}, n = isObj(raw) ? raw : {}, hasV2 = isObj(n.slots), isV2 = Number(n.schemaVersion) >= 2 || hasV2;
     const mPath = str(n.mediaPath, str(p.mediaPath));
-    const mType = oneOf(n.mediaType, ['image', 'video', ''], p.mediaType || '');
+    const mType = oneOf(n.mediaType, ['image', 'video', 'scene', ''], p.mediaType || '');
     const mUrl = str(n.mediaUrl, str(p.mediaUrl));
     const leg = { mediaPath: mPath, opacity: n.opacity ?? p.opacity, blurPx: n.blurPx ?? p.blurPx, dimOverlay: n.dimOverlay ?? p.dimOverlay };
     const dark = normSlot(hasV2 ? mergeSlot(p.slots?.dark, n.slots.dark) : p.slots?.dark, false, isV2 ? null : leg);
@@ -254,6 +254,7 @@
       getMediaBlob: (o) => call('get-media-blob', o || {}),
       requestRuntimeBundle: () => call('request-runtime-bundle', {}),
       requestHudBundle: () => call('request-hud-bundle', {}),
+      requestSceneBundle: () => call('request-scene-bundle', {}),
       dispatchUi: (p) => call('dispatch-ui', p || {}),
       status: () => call('status', {}),
     };
@@ -340,7 +341,7 @@
       const eff = getEffSlot(), slot = state.slots[eff] || state.slots.dark;
       const url = (state.slotMediaUrls && hasOwn(state.slotMediaUrls, eff)) ? (state.slotMediaUrls[eff] || '') : (slot.mediaUrl || (!state._hasV2 ? state.mediaUrl : '') || '');
       const mType = state.slotMediaMeta?.[eff]?.mediaType || state.slotMediaTypes?.[eff] || slot.mediaType || (!state._hasV2 ? state.mediaType : '') || '';
-      if (!url || (mType !== 'image' && mType !== 'video') || !doc.body) { unmountL0(true); notify(); return; }
+      if (!url || (mType !== 'image' && mType !== 'video' && mType !== 'scene') || !doc.body) { unmountL0(true); notify(); return; }
       ensureL0Style();
       if (!l0Root || l0Root.parentElement !== doc.body) {
         doc.getElementById?.(ROOT_ID)?.remove?.();

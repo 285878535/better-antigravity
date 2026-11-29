@@ -307,14 +307,15 @@
 
   function makeSteamCardOpts(item, favOnly) {
     const { t } = PS.i18n;
-    const isVideo = Boolean(item.playable || item.type === 'video');
+    const isScene = item.type === 'scene' && Boolean(item.supported);
+    const isVideo = !isScene && Boolean(item.type === 'video' || item.playable);
     const loading = Boolean(PS.state.state.pendingSteamId && String(PS.state.state.pendingSteamId) === String(item.id));
-    const baseBadge = isVideo ? t('badgeSteamVideo') : (item.type === 'web' || item.sandboxPending) && !favOnly ? t('badgeSteamWeb') : t('badgeSteamCover');
+    const baseBadge = isScene ? 'Scene' : isVideo ? t('badgeSteamVideo') : (item.type === 'web' || item.sandboxPending) && !favOnly ? t('badgeSteamWeb') : t('badgeSteamCover');
     return {
       cardKind: 'steam', cardId: String(item.id), title: item.title || `#${item.id}`,
       thumbUrl: item.hasPreview !== false ? PS.api.buildMediaUrl('steam-thumb', item.id) : '',
       isVideo, isGif: String(item.previewExt || '').toLowerCase() === '.gif',
-      badgeBaseText: baseBadge, badgeText: loading ? '…' : baseBadge, badgeVideo: isVideo && !loading, loading,
+      badgeBaseText: baseBadge, badgeText: loading ? '…' : baseBadge, badgeVideo: (isVideo || isScene) && !loading, loading,
       selected: isSlotSelectedSteam(item.id), favorited: favOnly ? true : PS.state.isFavorited('steam', item.id),
       onSelect: () => handleSelectSteam(item), onToggleFav: () => handleToggleFavorite('steam', item.id),
     };
@@ -422,10 +423,10 @@
     const filter = st.config.steam.filter || 'all';
     dom['steam-filter-bar'].querySelectorAll('[data-filter]').forEach((b) => b.classList.toggle('is-active', b.getAttribute('data-filter') === filter));
     const stats = st.steamStats || {}, totalUsable = st.steamItems.length;
-    const videoCount = typeof stats.video === 'number' ? stats.video : st.steamItems.filter((it) => it.playable).length;
+    const videoCount = typeof stats.video === 'number' ? stats.video : st.steamItems.filter((it) => it.type === 'video').length;
     const sceneCount = typeof stats.scene === 'number' ? stats.scene : Math.max(0, totalUsable - videoCount);
     dom['steam-stats-text'].textContent = PS.i18n.t('steamStats', { total: totalUsable, video: videoCount, scene: sceneCount });
-    const visible = st.steamItems.filter((it) => filter === 'video' ? Boolean(it.playable || it.type === 'video') : filter === 'scene' ? !it.playable && it.type !== 'video' : true);
+    const visible = st.steamItems.filter((it) => filter === 'video' ? it.type === 'video' : filter === 'scene' ? it.type === 'scene' : true);
     dom['steam-empty'].classList.toggle('is-hidden', visible.length > 0);
     for (const item of visible) dom['steam-grid'].appendChild(buildGalleryCard(makeSteamCardOpts(item, false)));
   }

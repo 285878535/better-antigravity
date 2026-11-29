@@ -229,6 +229,9 @@
         slot.mediaType ||
         (!hasSlotUrl && effKey === 'dark' ? rt.state.mediaType : '') ||
         '';
+      if (mType === 'scene' && (meta?.sceneBundleUrl || url || meta?.sceneId || src.steamId)) {
+        return { kind: 'scene', mediaType: 'scene', mediaUrl: url, sceneId: meta?.sceneId || src.steamId || '', sceneBundleUrl: meta?.sceneBundleUrl || '', sceneAssetBaseUrl: meta?.sceneAssetBaseUrl || '', slotKey, effectiveSlotKey: effKey, slot };
+      }
       if ((url || rt.activeObjectUrl) && (mType === 'image' || mType === 'video')) {
         return {
           kind: 'media',

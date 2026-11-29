@@ -47,6 +47,11 @@ const WALLPAPER_L2_HUD_FILES = Object.freeze([
   'vendor/wallpaper/wallpaper-hud.js',
 ]);
 
+const WALLPAPER_SCENE_FILES = Object.freeze([
+  'vendor/wallpaper/scene-particles.js',
+  'vendor/wallpaper/scene-stage-webgl.js',
+]);
+
 function compileOrderedVendorGroup(rootDir, relList, prevCache) {
   const present = [];
   const sigParts = [];
@@ -76,7 +81,7 @@ function compileOrderedVendorGroup(rootDir, relList, prevCache) {
   return { sig, minBundle, codeHash };
 }
 
-function createWallpaperChannelBuilders({ rootDir, bundleCache }) {
+function createWallpaperChannelBuilders({ rootDir, readConfig, bundleCache }) {
   let _l1RuntimeCache = { sig: '', minBundle: '', codeHash: '' };
   let _l2HudCache = { sig: '', minBundle: '', codeHash: '' };
 
@@ -436,10 +441,118 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   })()`;
   }
 
+  function shouldEnableWallpaperScene(config = null) {
+    const cfg = config && typeof config === 'object' ? config : (typeof readConfig === 'function' ? readConfig() : null);
+    return cfg?.wallpaperScene !== 'off' && cfg?.wallpaperScene !== false;
+  }
+
+  function readCompiledWallpaperSceneAssets(opts = null) {
+    const particlesPath = path.join(rootDir, 'vendor', 'wallpaper', 'scene-particles.js');
+    const stagePath = path.join(rootDir, 'vendor', 'wallpaper', 'scene-stage-webgl.js');
+    if (!fs.existsSync(particlesPath) || !fs.existsSync(stagePath)) {
+      return { sig: '', minRuntime: '', codeHash: '' };
+    }
+    const sig = `${getFileSig(particlesPath)}|${getFileSig(stagePath)}`;
+    const cachePath = resolveBundleCachePathOption(opts);
+    const curMem = bundleCache.getChannelMemCache('wallpaperScene');
+    if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
+      return curMem;
+    }
+    const fileEntries = [
+      { rel: 'vendor/wallpaper/scene-particles.js', fullPath: particlesPath },
+      { rel: 'vendor/wallpaper/scene-stage-webgl.js', fullPath: stagePath },
+    ];
+    return bundleCache.resolveChannelAssetsWithDiskCache({
+      channelName: 'wallpaperScene',
+      sig,
+      fileEntries,
+      extraTag: 'ch21-webgl2-v1',
+      opts,
+      compileFn: () => {
+        const minParticles = minifySingleSource(fs.readFileSync(particlesPath, 'utf8'));
+        const minStage = minifySingleSource(fs.readFileSync(stagePath, 'utf8'));
+        const minRuntime = minParticles && minStage ? `${minParticles};\n${minStage}` : '';
+        const codeHash = minRuntime ? computeHash(minRuntime) : '';
+        return { minRuntime, codeHash };
+      },
+      toCacheEntry: (assets, sourceHash) => ({
+        sourceHash,
+        codeHash: assets.codeHash,
+        minRuntime: assets.minRuntime,
+        payloadSha256: sha256Text(`${assets.codeHash}\0${assets.minRuntime}`),
+        updatedAt: Date.now(),
+      }),
+      fromCacheEntry: (entry) => ({
+        minRuntime: entry.minRuntime,
+        codeHash: entry.codeHash,
+      }),
+    });
+  }
+
+  // Ch21 Steam Scene 纯自研 WebGL2 双层场景按需包（on-demand-rpc，关闭态 0 编译/0 注入）
+  function buildWallpaperSceneExpression(config = null, opts = null) {
+    if (!shouldEnableWallpaperScene(config)) {
+      return '';
+    }
+    let minRuntime = '';
+    let codeHash = '';
+    if (opts && typeof opts.customSceneSource === 'string') {
+      minRuntime = opts.customSceneSource ? minifySingleSource(opts.customSceneSource) : '';
+      codeHash = minRuntime ? computeHash(minRuntime) : '';
+    } else {
+      const compiled = readCompiledWallpaperSceneAssets(opts);
+      minRuntime = compiled.minRuntime;
+      codeHash = compiled.codeHash;
+    }
+    if (!minRuntime || !codeHash) {
+      return '';
+    }
+    const hashJson = serializeJsonForEval(codeHash);
+
+    return `(() => {
+  try {
+${CHANNEL_MAIN_FRAME_HOST_GUARD}
+
+    const targetHash = ${hashJson};
+    const mountOrReuse = () => {
+      if (needDomMarkerOnReady && !hasDomMarker() && (isPlainHttpLocalhost || !/\\bantigravity\\b/i.test(String(document.title || '')))) {
+        return { ok: false, status: 'skipped-non-host' };
+      }
+      const existing = window.__agPrismSceneStage || globalThis.__agPrismSceneStage;
+      if (existing && existing.__prismCodeHash === targetHash) {
+        try { (window.__agPrismWallpaper || globalThis.__agPrismWallpaper)?.sync?.(); } catch {}
+        return { ok: true, reused: true, codeHash: targetHash };
+      }
+      try { existing?.destroy?.(); } catch {}
+      document.getElementById?.('ag-prism-wp-scene-canvas')?.remove?.();
+      ;${minRuntime};
+      const mounted = window.__agPrismSceneStage || globalThis.__agPrismSceneStage;
+      if (mounted && typeof mounted === 'object') {
+        mounted.__prismCodeHash = targetHash;
+        try { window.__agPrismSceneStage = mounted; } catch {}
+        try { globalThis.__agPrismSceneStage = mounted; } catch {}
+      }
+      try { (window.__agPrismWallpaper || globalThis.__agPrismWallpaper)?.sync?.(); } catch {}
+      return { ok: true, status: 'mounted-scene', codeHash: targetHash };
+    };
+
+    if ((needDomMarkerOnReady || !document.documentElement) && typeof document.addEventListener === 'function') {
+      document.addEventListener('DOMContentLoaded', () => { try { mountOrReuse(); } catch {} }, { once: true });
+      return { ok: true, status: 'deferred', codeHash: targetHash };
+    }
+    return mountOrReuse();
+  } catch (err) {
+    return { ok: false, status: 'error', channel: 'wallpaperScene', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
+  }
+  })()`;
+  }
+
   return {
     buildWallpaperExpression,
     buildWallpaperRuntimeExpression,
     buildWallpaperHudExpression,
+    shouldEnableWallpaperScene,
+    buildWallpaperSceneExpression,
   };
 }
 
@@ -447,5 +560,6 @@ module.exports = {
   WALLPAPER_L0_FILES,
   WALLPAPER_L1_RUNTIME_FILES,
   WALLPAPER_L2_HUD_FILES,
+  WALLPAPER_SCENE_FILES,
   createWallpaperChannelBuilders,
 };

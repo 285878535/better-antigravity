@@ -186,6 +186,21 @@ function resolveWorkshopPreviewFile(itemRealDir, projectObj, validateOpts = {}) 
   return null;
 }
 
+function resolveWorkshopScenePkg(itemRealDir) {
+  const pkgPath = path.join(itemRealDir, 'scene.pkg');
+  try {
+    const lst = fs.lstatSync(pkgPath);
+    if (lst.isSymbolicLink() || !lst.isFile() || lst.size <= 0) return null;
+    const realPath = realpathNativeCleanSync(pkgPath);
+    if (!isStrictlyWithinDir(realPath, itemRealDir) || hasSymlinkInChain(pkgPath, itemRealDir)) return null;
+    const st = fs.lstatSync(realPath);
+    if (st.isSymbolicLink() || !st.isFile() || st.size <= 0) return null;
+    return { realPath, size: st.size };
+  } catch {
+    return null;
+  }
+}
+
 export function inspectSingleSteamWorkshopItem(authorizedRealRoot, workshopId, validateOpts = {}, { quick = false } = {}) {
   if (!WORKSHOP_ID_RE.test(String(workshopId || ''))) return null;
   const itemDir = path.join(authorizedRealRoot, String(workshopId));
@@ -222,7 +237,10 @@ export function inspectSingleSteamWorkshopItem(authorizedRealRoot, workshopId, v
 
   const previewChecked = resolveWorkshopPreviewFile(itemRealDir, project, validateOpts);
   let videoChecked = null;
+  let scenePkgChecked = null;
   let playable = false;
+  let supported = false;
+  let mediaType = '';
   let coverOnly = false;
   let sandboxPending = false;
   let sizeBytes = 0;
@@ -234,12 +252,27 @@ export function inspectSingleSteamWorkshopItem(authorizedRealRoot, workshopId, v
     }
     if (videoChecked) {
       playable = true;
+      supported = true;
+      mediaType = 'video';
       sizeBytes = videoChecked.size;
     }
   } else if (rawType === 'scene') {
-    coverOnly = true;
-    sizeBytes = previewChecked ? previewChecked.size : 0;
+    scenePkgChecked = resolveWorkshopScenePkg(itemRealDir);
+    if (scenePkgChecked) {
+      supported = true;
+      playable = true;
+      mediaType = 'scene';
+      coverOnly = false;
+      sizeBytes = scenePkgChecked.size;
+    } else {
+      supported = false;
+      playable = false;
+      coverOnly = true;
+      sizeBytes = previewChecked ? previewChecked.size : 0;
+    }
   } else if (rawType === 'web') {
+    supported = false;
+    playable = false;
     sandboxPending = true;
     sizeBytes = previewChecked ? previewChecked.size : 0;
   }
@@ -250,8 +283,10 @@ export function inspectSingleSteamWorkshopItem(authorizedRealRoot, workshopId, v
       id: String(workshopId),
       title,
       type: rawType,
+      ...(rawType === 'scene' ? { kind: 'scene', supported, ...(mediaType ? { mediaType } : {}), coverOnly } : {}),
+      ...(rawType === 'web' ? { supported: false } : {}),
       playable,
-      ...(coverOnly ? { coverOnly: true } : {}),
+      ...(rawType !== 'scene' && coverOnly ? { coverOnly: true } : {}),
       ...(sandboxPending ? { sandboxPending: true } : {}),
       hasPreview: Boolean(previewChecked),
       previewExt: previewChecked ? previewChecked.ext : '',
@@ -265,6 +300,7 @@ export function inspectSingleSteamWorkshopItem(authorizedRealRoot, workshopId, v
       itemRealDir,
       video: videoChecked,
       preview: previewChecked,
+      ...(scenePkgChecked ? { scenePkg: scenePkgChecked } : {}),
     },
   };
 }
@@ -306,7 +342,7 @@ export function scanSteamWorkshopDir(authorizedRoot, validateOpts = {}) {
     internalMap.set(res.item.id, res.internal);
   }
 
-  const rankOf = (it) => (it.type === 'video' && it.playable ? 0 : it.type === 'video' ? 1 : it.type === 'scene' ? 2 : 3);
+  const rankOf = (it) => (it.type === 'video' && it.playable ? 0 : it.type === 'scene' && it.playable ? 1 : it.type === 'video' ? 2 : it.type === 'scene' ? 3 : 4);
   items.sort((a, b) => {
     const diff = rankOf(a) - rankOf(b);
     return diff !== 0 ? diff : a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true });

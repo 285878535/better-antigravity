@@ -48,8 +48,12 @@ export function planChannelsForHeal(orch, entry, cfg, probe, now) {
     const f = spec.fields;
     const id = spec.id;
 
-    // On-demand RPC 通道（Ch9 settings）
+    // On-demand RPC 通道（Ch9 settings / Ch21 wallpaperScene）
     if (spec.injectMode === 'on-demand-rpc') {
+      if (id !== 'settings') {
+        items.push({ spec, enabled: true, hasOnDisk: true, needsHeal: false, needsCleanup: false, hashMismatch: false });
+        continue;
+      }
       const shouldCheck = Boolean(probe.needsSettingsChannel || probe.hasSettingsPanel || probe.settingsCodeHash);
       const expectedHash = shouldCheck ? orch.getChannelExprHash(spec, orch.ensureSettingsExpr()) : '';
       const hashMismatch = Boolean(expectedHash && (probe.hasSettingsPanel || probe.settingsCodeHash) && probe.settingsCodeHash !== expectedHash);
@@ -182,9 +186,9 @@ export async function healSecondaryChannels(orch, entry, cfg, probe, plan, { aft
     const id = spec.id;
     const f = spec.fields;
 
-    // 1) On-demand RPC 通道（Ch9 settings）
+    // 1) On-demand RPC 通道（Ch9 settings 等）
     if (spec.injectMode === 'on-demand-rpc') {
-      if (item.needsHeal && !isChannelInCooldown(entry, id, now)) {
+      if (id === 'settings' && item.needsHeal && !isChannelInCooldown(entry, id, now)) {
         if (!afterCh1Heal) healed = true;
         await orch.deliverSettingsChannelToEntry(entry);
       }

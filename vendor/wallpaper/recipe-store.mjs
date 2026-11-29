@@ -47,36 +47,20 @@ const ALLOWED_FOCAL_MODES = new Set(['auto', 'left', 'center', 'right']);
 const ALLOWED_PRESETS = new Set(['focus', 'balanced', 'airy', 'custom']);
 const ALLOWED_VIBES = new Set(['static', 'ambient', 'reactive']);
 export const ALLOWED_STEAM_FILTERS = new Set(['all', 'video', 'scene']);
-const MEDIA_RECIPE_KEY_RE = /^(?:steam:\d{1,16}|local:[a-zA-Z0-9_-]{4,64}|builtin:[a-z0-9-]{2,48}|path:.{1,240})$/;
+const MEDIA_RECIPE_KEY_RE = /^(?:steam-scene:\d{1,20}|steam:\d{1,16}|local:[a-zA-Z0-9_-]{4,64}|builtin:[a-z0-9-]{2,48}|path:.{1,240})$/;
+const SCENE_ID_RE = /^\d{1,20}$/;
+const ALLOWED_SLOT_MEDIA_TYPES = new Set(['image', 'video', 'scene']);
 export const PEEK_HOTKEY_RE = /^[A-Za-z0-9+\-_ ]{1,32}$/;
 const ADVANCED_CURATOR_BOOL_KEYS = ['brandResonance', 'ambilight', 'galleryCurtain', 'focusSink', 'homePlaque'];
 
 function buildFrozenSlot(builtinId, exposure, zonalReadingMask, zonalSidebarTrans, oklchTintStrength) {
   return Object.freeze({
     source: Object.freeze({ kind: 'builtin', builtinId, path: '', steamId: '' }),
-    stage: 'melt',
-    directorMood: 'auto',
-    fit: 'cover',
-    preset: 'balanced',
-    vibe: 'ambient',
-    exposure,
-    blurPx: 0,
+    stage: 'melt', directorMood: 'auto', fit: 'cover', preset: 'balanced', vibe: 'ambient', exposure, blurPx: 0,
     advanced: Object.freeze({
-      wcagLock: true,
-      zonalReadingMask,
-      zonalSidebarTrans,
-      oklchTintStrength,
-      selectedSwatchIndex: 0,
-      mascotResonance: true,
-      focalMode: 'auto',
-      depthSandwich: 'auto',
-      surfaceCohesion: 0.75,
-      filmGrain: true,
-      brandResonance: true,
-      ambilight: true,
-      galleryCurtain: true,
-      focusSink: true,
-      homePlaque: true,
+      wcagLock: true, zonalReadingMask, zonalSidebarTrans, oklchTintStrength, selectedSwatchIndex: 0,
+      mascotResonance: true, focalMode: 'auto', depthSandwich: 'auto', surfaceCohesion: 0.75,
+      filmGrain: true, brandResonance: true, ambilight: true, galleryCurtain: true, focusSink: true, homePlaque: true,
     }),
   });
 }
@@ -101,39 +85,17 @@ export const PRESET_PROFILES = Object.freeze({
 
 // 保持 v1 导出的纯平默认配置对象
 export const DEFAULT_WALLPAPER_CONFIG = Object.freeze({
-  version: 1,
-  enabled: false,
-  mediaPath: '',
-  mediaType: '',
-  opacity: 0.28,
-  blurPx: 4,
-  dimOverlay: 0.45,
-  convOverlay: null,
-  fit: 'cover',
-  pauseOnBlur: true,
+  version: 1, enabled: false, mediaPath: '', mediaType: '', opacity: 0.28, blurPx: 4, dimOverlay: 0.45, convOverlay: null, fit: 'cover', pauseOnBlur: true,
 });
 
 export const DEFAULT_WALLPAPER_CONFIG_V2 = Object.freeze({
-  version: 1,
-  schemaVersion: WALLPAPER_SCHEMA_VERSION,
-  enabled: false,
-  syncLightDarkSlot: false,
-  adaptiveTint: true,
-  mediaPath: '',
-  path: '',
-  mediaType: '',
-  opacity: 0.36,
-  blurPx: 0,
-  dimOverlay: 0.45,
-  convOverlay: null,
-  fit: 'cover',
-  pauseOnBlur: true,
-  peekHotkey: 'Alt+Shift+P',
+  version: 1, schemaVersion: WALLPAPER_SCHEMA_VERSION, enabled: false, syncLightDarkSlot: false, adaptiveTint: true,
+  mediaPath: '', path: '', mediaType: '', opacity: 0.36, blurPx: 0, dimOverlay: 0.45, convOverlay: null, fit: 'cover',
+  pauseOnBlur: true, peekHotkey: 'Alt+Shift+P',
   steam: Object.freeze({ authorizedRoot: '', filter: 'all' }),
   library: Object.freeze({ recent: Object.freeze([]), favorites: Object.freeze([]) }),
   slots: Object.freeze({ dark: DEFAULT_DARK_SLOT, light: DEFAULT_LIGHT_SLOT }),
-  mediaRecipes: Object.freeze({}),
-  mediaPresets: Object.freeze({}),
+  mediaRecipes: Object.freeze({}), mediaPresets: Object.freeze({}),
 });
 
 export function normalizeConvOverlay(val, fallback = null) {
@@ -157,7 +119,13 @@ export function computeMediaKey(slotOrSource, slotKeyOrIsLight = 'dark') {
   const obj = isPlainObject(slotOrSource) ? slotOrSource : {};
   const src = isPlainObject(obj.source) ? obj.source : obj;
   const kind = typeof src.kind === 'string' ? src.kind : 'builtin';
-  if (kind === 'steam' && typeof src.steamId === 'string' && src.steamId.trim()) return `steam:${src.steamId.trim()}`;
+  if (kind === 'steam' && typeof src.steamId === 'string' && src.steamId.trim()) {
+    if (src.mediaType === 'scene') {
+      const sid = typeof src.sceneId === 'string' && SCENE_ID_RE.test(src.sceneId.trim()) ? src.sceneId.trim() : src.steamId.trim();
+      return `steam-scene:${sid}`;
+    }
+    return `steam:${src.steamId.trim()}`;
+  }
   if (kind === 'local') {
     const assetId = typeof src.assetId === 'string' && src.assetId.trim() ? src.assetId.trim() : '';
     if (assetId) return `local:${assetId}`;
@@ -195,24 +163,25 @@ const ADV_NUM_SPECS = [
   ['surfaceCohesion', 0, 1, 2],
 ];
 
+const strLow = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
+const pickSceneId = (v, fb = '') => (typeof v === 'string' && SCENE_ID_RE.test(v.trim()) ? v.trim() : fb);
+
 export function sanitizeSlotConfig(raw, slotKey, fallbackSlot = null) {
   const base = fallbackSlot || cloneDefaultSlot(slotKey);
-  const src = isPlainObject(raw) ? raw : {};
-  const rawSource = isPlainObject(src.source) ? src.source : {};
+  const src = isPlainObject(raw) ? raw : {}, rs = isPlainObject(src.source) ? src.source : {};
   const defBuiltin = slotKey === 'light' ? DEFAULT_LIGHT_BUILTIN_ID : DEFAULT_DARK_BUILTIN_ID;
-
-  const rawKind = typeof rawSource.kind === 'string' ? rawSource.kind.trim().toLowerCase() : base.source.kind;
-  const kind = rawKind === 'local' || rawKind === 'steam' || rawKind === 'builtin' ? rawKind : 'builtin';
-  const rawBuiltin = typeof rawSource.builtinId === 'string' && ALLOWED_BUILTIN_IDS.has(rawSource.builtinId.trim())
-    ? rawSource.builtinId.trim() : base.source.builtinId || defBuiltin;
-  const srcPath = typeof rawSource.path === 'string' && !CONTROL_CHAR_RE.test(rawSource.path)
-    ? rawSource.path.trim().slice(0, 4096) : base.source.path || '';
-  const rawSteamId = typeof rawSource.steamId === 'string' && WORKSHOP_ID_RE.test(rawSource.steamId.trim())
-    ? rawSource.steamId.trim() : base.source.steamId || '';
+  const rk = typeof rs.kind === 'string' ? strLow(rs.kind) : base.source.kind;
+  const kind = rk === 'local' || rk === 'steam' || rk === 'builtin' ? rk : 'builtin';
+  const rawBuiltin = typeof rs.builtinId === 'string' && ALLOWED_BUILTIN_IDS.has(rs.builtinId.trim()) ? rs.builtinId.trim() : base.source.builtinId || defBuiltin;
+  const srcPath = typeof rs.path === 'string' && !CONTROL_CHAR_RE.test(rs.path) ? rs.path.trim().slice(0, 4096) : base.source.path || '';
+  const rawSteamId = pickSceneId(rs.steamId, base.source.steamId || '');
+  const isSteamScene = kind === 'steam' && (strLow(rs.mediaType) === 'scene' || (!hasOwn(rs, 'mediaType') && !hasOwn(rs, 'path') && !hasOwn(rs, 'steamId') && strLow(base.source?.mediaType) === 'scene'));
+  const rawSceneId = pickSceneId(rs.sceneId, rawSteamId || pickSceneId(base.source?.sceneId));
+  const rMt = hasOwn(src, 'mediaType') ? strLow(src.mediaType) : '', bMt = strLow(base.mediaType);
+  const slotMediaType = ALLOWED_SLOT_MEDIA_TYPES.has(rMt) ? rMt : (isSteamScene ? 'scene' : (ALLOWED_SLOT_MEDIA_TYPES.has(bMt) && !hasOwn(src, 'source') ? bMt : ''));
 
   const stage = pickAllowedStr(hasOwn(src, 'stage') ? src.stage : '', ALLOWED_STAGES, ALLOWED_STAGES.has(base.stage) ? base.stage : 'melt');
-  const directorMood = pickAllowedStr(hasOwn(src, 'directorMood') ? src.directorMood : (hasOwn(src, 'mood') ? src.mood : ''), ALLOWED_DIRECTOR_MOODS,
-    ALLOWED_DIRECTOR_MOODS.has(base.directorMood) ? base.directorMood : 'auto');
+  const directorMood = pickAllowedStr(hasOwn(src, 'directorMood') ? src.directorMood : (hasOwn(src, 'mood') ? src.mood : ''), ALLOWED_DIRECTOR_MOODS, ALLOWED_DIRECTOR_MOODS.has(base.directorMood) ? base.directorMood : 'auto');
   const fit = src.fit === 'contain' ? 'contain' : src.fit === 'cover' ? 'cover' : base.fit;
   const preset = typeof src.preset === 'string' && ALLOWED_PRESETS.has(src.preset.trim()) ? src.preset.trim() : base.preset;
   const vibe = typeof src.vibe === 'string' && ALLOWED_VIBES.has(src.vibe.trim()) ? src.vibe.trim() : base.vibe;
@@ -223,8 +192,7 @@ export function sanitizeSlotConfig(raw, slotKey, fallbackSlot = null) {
   const focalX = clF(src, 'focalX', 0, 1, base.focalX ?? 0.5, 3);
   const focalY = clF(src, 'focalY', 0, 1, base.focalY ?? 0.42, 3);
 
-  const rawAdv = isPlainObject(src.advanced) ? src.advanced : {};
-  const baseAdv = base.advanced;
+  const rawAdv = isPlainObject(src.advanced) ? src.advanced : {}, baseAdv = base.advanced;
   const advanced = {
     wcagLock: hasOwn(rawAdv, 'wcagLock') ? Boolean(rawAdv.wcagLock) : Boolean(baseAdv.wcagLock),
     mascotResonance: hasOwn(rawAdv, 'mascotResonance') ? Boolean(rawAdv.mascotResonance) : Boolean(baseAdv.mascotResonance),
@@ -233,17 +201,15 @@ export function sanitizeSlotConfig(raw, slotKey, fallbackSlot = null) {
     filmGrain: hasOwn(rawAdv, 'filmGrain') && typeof rawAdv.filmGrain === 'boolean' ? rawAdv.filmGrain : Boolean(baseAdv.filmGrain),
   };
   for (const [k, lo, hi, d] of ADV_NUM_SPECS) advanced[k] = clF(rawAdv, k, lo, hi, baseAdv[k], d);
-  for (const k of ADVANCED_CURATOR_BOOL_KEYS) {
-    advanced[k] = hasOwn(rawAdv, k) && typeof rawAdv[k] === 'boolean' ? rawAdv[k] : Boolean(hasOwn(baseAdv, k) ? baseAdv[k] : true);
-  }
+  for (const k of ADVANCED_CURATOR_BOOL_KEYS) advanced[k] = hasOwn(rawAdv, k) && typeof rawAdv[k] === 'boolean' ? rawAdv[k] : Boolean(hasOwn(baseAdv, k) ? baseAdv[k] : true);
 
   return {
     source: {
-      kind, builtinId: rawBuiltin,
-      path: kind === 'builtin' ? '' : srcPath,
-      steamId: kind === 'steam' ? rawSteamId : '',
-      ...(kind === 'steam' && Boolean(rawSource.coverOnly) ? { coverOnly: true } : {}),
+      kind, builtinId: rawBuiltin, path: kind === 'builtin' ? '' : srcPath, steamId: kind === 'steam' ? rawSteamId : '',
+      ...(isSteamScene ? { mediaType: 'scene', ...(rawSceneId ? { sceneId: rawSceneId } : {}) } : {}),
+      ...(kind === 'steam' && !isSteamScene && Boolean(rs.coverOnly) ? { coverOnly: true } : {}),
     },
+    ...(slotMediaType ? { mediaType: slotMediaType } : {}),
     stage, directorMood, fit, preset, vibe, exposure, blurPx, scale, sat, focalX, focalY, advanced,
   };
 }
@@ -302,36 +268,22 @@ export function isValidMediaRecipeKey(rawKey) {
 }
 
 export function sanitizeMediaRecipeEntry(raw, fallback = null) {
-  const src = isPlainObject(raw) ? raw : {};
-  const base = isPlainObject(fallback) ? fallback : null;
-  const stage = pickAllowedStr(hasOwn(src, 'stage') ? src.stage : '', ALLOWED_STAGES,
-    base && ALLOWED_STAGES.has(base.stage) ? base.stage : 'melt');
-  const directorMood = pickAllowedStr(hasOwn(src, 'directorMood') ? src.directorMood : '', ALLOWED_DIRECTOR_MOODS,
-    base && ALLOWED_DIRECTOR_MOODS.has(base.directorMood) ? base.directorMood : 'auto');
+  const src = isPlainObject(raw) ? raw : {}, base = isPlainObject(fallback) ? fallback : null;
+  const stage = pickAllowedStr(hasOwn(src, 'stage') ? src.stage : '', ALLOWED_STAGES, base && ALLOWED_STAGES.has(base.stage) ? base.stage : 'melt');
+  const directorMood = pickAllowedStr(hasOwn(src, 'directorMood') ? src.directorMood : '', ALLOWED_DIRECTOR_MOODS, base && ALLOWED_DIRECTOR_MOODS.has(base.directorMood) ? base.directorMood : 'auto');
   const exposure = clampNumber(hasOwn(src, 'exposure') ? src.exposure : (base ? base.exposure : 0.36), 0.05, 0.95, base ? base.exposure : 0.36, 2);
   const blurPx = clampNumber(hasOwn(src, 'blurPx') ? src.blurPx : (base ? base.blurPx : 0), 0, 24, base ? base.blurPx : 0, 0);
-  const focalMode = pickAllowedStr(hasOwn(src, 'focalMode') ? src.focalMode : '', ALLOWED_FOCAL_MODES,
-    base && ALLOWED_FOCAL_MODES.has(base.focalMode) ? base.focalMode : 'auto');
-  const depthSandwich = normalizeDepthSandwich(
-    hasOwn(src, 'depthSandwich') ? src.depthSandwich : undefined,
-    base ? normalizeDepthSandwich(base.depthSandwich, 'auto') : 'auto'
-  );
-  const selectedSwatchIndex = clampNumber(
-    hasOwn(src, 'selectedSwatchIndex') ? src.selectedSwatchIndex : (base ? base.selectedSwatchIndex : 0),
-    0, 3, base ? base.selectedSwatchIndex : 0, 0
-  );
+  const focalMode = pickAllowedStr(hasOwn(src, 'focalMode') ? src.focalMode : '', ALLOWED_FOCAL_MODES, base && ALLOWED_FOCAL_MODES.has(base.focalMode) ? base.focalMode : 'auto');
+  const depthSandwich = normalizeDepthSandwich(hasOwn(src, 'depthSandwich') ? src.depthSandwich : undefined, base ? normalizeDepthSandwich(base.depthSandwich, 'auto') : 'auto');
+  const selectedSwatchIndex = clampNumber(hasOwn(src, 'selectedSwatchIndex') ? src.selectedSwatchIndex : (base ? base.selectedSwatchIndex : 0), 0, 3, base ? base.selectedSwatchIndex : 0, 0);
   const customized = hasOwn(src, 'customized') ? Boolean(src.customized) : (base ? Boolean(base.customized) : false);
   const rawTs = hasOwn(src, 'updatedAt') ? Number(src.updatedAt) : NaN;
-  const updatedAt = Number.isFinite(rawTs) && rawTs > 0
-    ? Math.floor(rawTs)
-    : (base && Number.isFinite(base.updatedAt) && base.updatedAt > 0 ? Math.floor(base.updatedAt) : Date.now());
+  const updatedAt = Number.isFinite(rawTs) && rawTs > 0 ? Math.floor(rawTs) : (base && Number.isFinite(base.updatedAt) && base.updatedAt > 0 ? Math.floor(base.updatedAt) : Date.now());
   return { stage, directorMood, exposure, blurPx, focalMode, depthSandwich, selectedSwatchIndex, customized, updatedAt };
 }
 
 export function enforceMediaRecipesLru(entries) {
-  const slice = entries.length <= MAX_MEDIA_RECIPES
-    ? entries
-    : entries.slice().sort((a, b) => a[1].updatedAt - b[1].updatedAt).slice(-MAX_MEDIA_RECIPES);
+  const slice = entries.length <= MAX_MEDIA_RECIPES ? entries : entries.slice().sort((a, b) => a[1].updatedAt - b[1].updatedAt).slice(-MAX_MEDIA_RECIPES);
   const out = {};
   for (const [k, v] of slice) out[k] = v;
   return out;
@@ -341,8 +293,9 @@ function sanitizeMediaRecipes(rawRecipes) {
   if (!isPlainObject(rawRecipes)) return {};
   const entries = [];
   for (const key of Object.keys(rawRecipes)) {
-    if (!hasOwn(rawRecipes, key) || !isValidMediaRecipeKey(key)) continue;
-    if (isPlainObject(rawRecipes[key])) entries.push([key, sanitizeMediaRecipeEntry(rawRecipes[key])]);
+    if (hasOwn(rawRecipes, key) && isValidMediaRecipeKey(key) && isPlainObject(rawRecipes[key])) {
+      entries.push([key, sanitizeMediaRecipeEntry(rawRecipes[key])]);
+    }
   }
   return enforceMediaRecipesLru(entries);
 }
@@ -402,8 +355,11 @@ export function sanitizeStoredConfig(raw) {
     mirroredMediaPath = primarySlotPath;
   }
   const inferredType = inferMediaTypeFromPath(mirroredMediaPath);
+  const mirroredIsScene =
+    (mirroredMediaPath && darkSlot.source.kind === 'steam' && darkSlot.source.mediaType === 'scene' && mirroredMediaPath === darkPath) ||
+    (mirroredMediaPath && lightSlot.source.kind === 'steam' && lightSlot.source.mediaType === 'scene' && mirroredMediaPath === lightPath);
   const mirroredMediaType = mirroredMediaPath
-    ? (inferredType || (src.mediaType === 'image' || src.mediaType === 'video' ? src.mediaType : ''))
+    ? (mirroredIsScene ? 'scene' : (inferredType || (ALLOWED_SLOT_MEDIA_TYPES.has(src.mediaType) ? src.mediaType : '')))
     : '';
 
   return {
@@ -460,9 +416,7 @@ export function writeConfigFileAtomicSync(configPath, cfg, fsImpl = fs) {
   assertNoSymlink();
 
   const content = JSON.stringify(sanitizeStoredConfig(cfg), null, 2) + '\n';
-  if (Buffer.byteLength(content, 'utf8') > MAX_CONFIG_FILE_BYTES) {
-    throw new Error(`Wallpaper config exceeds ${MAX_CONFIG_FILE_BYTES} bytes limit`);
-  }
+  if (Buffer.byteLength(content, 'utf8') > MAX_CONFIG_FILE_BYTES) throw new Error(`Wallpaper config exceeds ${MAX_CONFIG_FILE_BYTES} bytes limit`);
   const tmpPath = path.join(dir, `.obsidian-prism-wallpaper.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`);
   let fd = null;
   try {
@@ -471,32 +425,21 @@ export function writeConfigFileAtomicSync(configPath, cfg, fsImpl = fs) {
     fsImpl.closeSync(fd);
     fd = null;
     try { fsImpl.chmodSync(tmpPath, 0o600); } catch {}
-
-    let renamed = false;
-    let lastErr = null;
+    let renamed = false, lastErr = null;
     const isWin = process.platform === 'win32';
+    const isRetryErr = (e) => isWin && ['EBUSY', 'EPERM', 'EACCES', 'EEXIST'].includes(e && e.code);
     for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        fsImpl.renameSync(tmpPath, resolved);
-        renamed = true;
-        break;
-      } catch (err) {
-        lastErr = err;
-        if (!isWin || !['EBUSY', 'EPERM', 'EACCES', 'EEXIST'].includes(err && err.code)) throw err;
-      }
+      try { fsImpl.renameSync(tmpPath, resolved); renamed = true; break; }
+      catch (err) { lastErr = err; if (!isRetryErr(err)) throw err; }
     }
     if (!renamed) {
-      if (!(isWin && ['EBUSY', 'EPERM', 'EACCES', 'EEXIST'].includes(lastErr && lastErr.code))) throw lastErr;
+      if (!isRetryErr(lastErr)) throw lastErr;
       assertNoSymlink();
       try {
         const dstStat = fsImpl.lstatSync(resolved);
         if (dstStat.isSymbolicLink()) throw new Error(`Refusing symbolic link wallpaper config path: ${resolved}`);
-        if (typeof dstStat.nlink === 'number' && dstStat.nlink > 1) {
-          throw new Error(`Refusing hardlinked wallpaper config path (nlink=${dstStat.nlink}): ${resolved}`);
-        }
-      } catch (statErr) {
-        if (!statErr || statErr.code !== 'ENOENT') throw statErr;
-      }
+        if (typeof dstStat.nlink === 'number' && dstStat.nlink > 1) throw new Error(`Refusing hardlinked wallpaper config path (nlink=${dstStat.nlink}): ${resolved}`);
+      } catch (statErr) { if (!statErr || statErr.code !== 'ENOENT') throw statErr; }
       fsImpl.copyFileSync(tmpPath, resolved);
       try { fsImpl.unlinkSync(tmpPath); } catch {}
     }
@@ -559,22 +502,31 @@ export function applySlotPatchObject(baseSlot, patchObj, slotKey) {
     for (const [k, lo, hi, d] of ADV_NUM_SPECS) if (hasOwn(adv, k)) merged.advanced[k] = clF(adv, k, lo, hi, merged.advanced[k], d);
     for (const k of ADVANCED_CURATOR_BOOL_KEYS) if (hasOwn(adv, k) && typeof adv[k] === 'boolean') merged.advanced[k] = adv[k];
   }
+  if (hasOwn(patchObj, 'mediaType')) {
+    const mt = strLow(patchObj.mediaType);
+    if (ALLOWED_SLOT_MEDIA_TYPES.has(mt)) merged.mediaType = mt;
+    else if (!mt) delete merged.mediaType;
+  }
   if (isPlainObject(patchObj.source)) {
-    const s = patchObj.source;
-    const defBuiltin = slotKey === 'light' ? DEFAULT_LIGHT_BUILTIN_ID : DEFAULT_DARK_BUILTIN_ID;
-    const nextKind = typeof s.kind === 'string' ? s.kind.trim().toLowerCase() : merged.source.kind;
-    if (nextKind === 'builtin') {
-      const bId = typeof s.builtinId === 'string' && ALLOWED_BUILTIN_IDS.has(s.builtinId.trim()) ? s.builtinId.trim() : merged.source.builtinId || defBuiltin;
+    const s = patchObj.source, defB = slotKey === 'light' ? DEFAULT_LIGHT_BUILTIN_ID : DEFAULT_DARK_BUILTIN_ID;
+    const nk = typeof s.kind === 'string' ? strLow(s.kind) : merged.source.kind;
+    if (nk === 'builtin') {
+      const bId = typeof s.builtinId === 'string' && ALLOWED_BUILTIN_IDS.has(s.builtinId.trim()) ? s.builtinId.trim() : merged.source.builtinId || defB;
       merged.source = { kind: 'builtin', builtinId: bId, path: '', steamId: '' };
-    } else if (nextKind === 'local') {
-      merged.source = { kind: 'local', builtinId: merged.source.builtinId || defBuiltin, path: typeof s.path === 'string' ? s.path.trim() : merged.source.path || '', steamId: '' };
-    } else if (nextKind === 'steam') {
+      if (!hasOwn(patchObj, 'mediaType')) delete merged.mediaType;
+    } else if (nk === 'local') {
+      merged.source = { kind: 'local', builtinId: merged.source.builtinId || defB, path: typeof s.path === 'string' ? s.path.trim() : merged.source.path || '', steamId: '' };
+      if (!hasOwn(patchObj, 'mediaType')) delete merged.mediaType;
+    } else if (nk === 'steam') {
+      const sid = typeof s.steamId === 'string' ? s.steamId.trim() : merged.source.steamId || '';
+      const isSc = strLow(s.mediaType) === 'scene', scId = pickSceneId(s.sceneId, sid);
       merged.source = {
-        kind: 'steam', builtinId: merged.source.builtinId || defBuiltin,
-        path: typeof s.path === 'string' ? s.path.trim() : merged.source.path || '',
-        steamId: typeof s.steamId === 'string' ? s.steamId.trim() : merged.source.steamId || '',
-        ...(s.coverOnly ? { coverOnly: true } : {}),
+        kind: 'steam', builtinId: merged.source.builtinId || defB, path: typeof s.path === 'string' ? s.path.trim() : merged.source.path || '', steamId: sid,
+        ...(isSc ? { mediaType: 'scene', ...(scId ? { sceneId: scId } : {}) } : {}),
+        ...(!isSc && s.coverOnly ? { coverOnly: true } : {}),
       };
+      if (isSc) merged.mediaType = 'scene';
+      else if (!hasOwn(patchObj, 'mediaType')) delete merged.mediaType;
     }
   }
   return sanitizeSlotConfig(merged, slotKey, merged);
@@ -583,37 +535,34 @@ export function applySlotPatchObject(baseSlot, patchObj, slotKey) {
 export function isSameSlotSource(a, b) {
   if (!a || !b || a.kind !== b.kind) return false;
   if (a.kind === 'builtin') return (a.builtinId || '') === (b.builtinId || '');
-  if (a.kind === 'steam') return (a.steamId || '') === (b.steamId || '');
-  if (a.kind === 'local') return (!a.path && !b.path) || (Boolean(a.path && b.path) && normalizeCmpPath(a.path) === normalizeCmpPath(b.path));
-  return false;
+  if (a.kind === 'steam') return (a.steamId || '') === (b.steamId || '') && (a.mediaType || '') === (b.mediaType || '');
+  return a.kind === 'local' && ((!a.path && !b.path) || (Boolean(a.path && b.path) && normalizeCmpPath(a.path) === normalizeCmpPath(b.path)));
 }
 
 export function getSlotMediaRecipeKeys(slotCfg, cfg, slotKey) {
-  const candidates = [];
-  if (!slotCfg?.source) return candidates;
-  const s = slotCfg.source;
+  const out = [], s = slotCfg?.source;
+  if (!s) return out;
   if (s.kind === 'steam' && s.steamId) {
-    candidates.push(`steam:${s.steamId}`);
+    if (s.mediaType === 'scene') out.push(`steam-scene:${pickSceneId(s.sceneId, s.steamId)}`);
+    out.push(`steam:${s.steamId}`);
   } else if (s.kind === 'builtin') {
-    candidates.push(`builtin:${s.builtinId || (slotKey === 'light' ? DEFAULT_LIGHT_BUILTIN_ID : DEFAULT_DARK_BUILTIN_ID)}`);
+    out.push(`builtin:${s.builtinId || (slotKey === 'light' ? DEFAULT_LIGHT_BUILTIN_ID : DEFAULT_DARK_BUILTIN_ID)}`);
   } else if (s.kind === 'local' && s.path) {
     const cmp = normalizeCmpPath(s.path);
-    const recentMatch = (cfg.library?.recent || []).find((r) => r && r.path && normalizeCmpPath(r.path) === cmp && RECENT_ID_RE.test(r.id || ''));
-    if (recentMatch) candidates.push(`local:${recentMatch.id}`);
-    const derivedId = makeRecentId(s.path);
-    if (derivedId) candidates.push(`local:${derivedId}`);
-    const pathKey = `path:${String(s.path).toLowerCase()}`;
-    if (isValidMediaRecipeKey(pathKey)) candidates.push(pathKey);
+    const m = (cfg.library?.recent || []).find((r) => r && r.path && normalizeCmpPath(r.path) === cmp && RECENT_ID_RE.test(r.id || ''));
+    if (m) out.push(`local:${m.id}`);
+    const dId = makeRecentId(s.path);
+    if (dId) out.push(`local:${dId}`);
+    const pk = `path:${String(s.path).toLowerCase()}`;
+    if (isValidMediaRecipeKey(pk)) out.push(pk);
   }
-  return candidates;
+  return out;
 }
 
 function resolveSlotRecipe(slotCfg, cfg, slotKey) {
   const recipes = cfg?.mediaRecipes;
   if (!isPlainObject(recipes) || !slotCfg?.source) return null;
-  for (const key of getSlotMediaRecipeKeys(slotCfg, cfg, slotKey)) {
-    if (hasOwn(recipes, key) && isPlainObject(recipes[key])) return recipes[key];
-  }
+  for (const k of getSlotMediaRecipeKeys(slotCfg, cfg, slotKey)) if (hasOwn(recipes, k) && isPlainObject(recipes[k])) return recipes[k];
   return null;
 }
 
@@ -621,17 +570,16 @@ function getExplicitSlotPatchFlags(src, slotKey, targetSlot) {
   const hasSlots = isPlainObject(src.slots);
   const sp = hasSlots && isPlainObject(src.slots[slotKey]) ? src.slots[slotKey] : null;
   const dp = hasOwn(src, 'slot') && targetSlot === slotKey ? (isPlainObject(src.patch) ? src.patch : src) : null;
-  const sa = sp && isPlainObject(sp.advanced) ? sp.advanced : null;
-  const da = dp && isPlainObject(dp.advanced) ? dp.advanced : null;
+  const sa = sp && isPlainObject(sp.advanced) ? sp.advanced : null, da = dp && isPlainObject(dp.advanced) ? dp.advanced : null;
   const top = !hasSlots && !hasOwn(src, 'slot') && targetSlot === slotKey;
+  const hasSD = (k) => Boolean((sp && hasOwn(sp, k)) || (dp && hasOwn(dp, k)));
+  const hasAdv = (k) => Boolean((sa && hasOwn(sa, k)) || (da && hasOwn(da, k)));
   return {
-    stage: Boolean((sp && hasOwn(sp, 'stage')) || (dp && hasOwn(dp, 'stage')) || (top && hasOwn(src, 'stage'))),
-    directorMood: Boolean((sp && hasOwn(sp, 'directorMood')) || (dp && hasOwn(dp, 'directorMood')) || (top && hasOwn(src, 'directorMood'))),
-    exposure: Boolean((sp && hasOwn(sp, 'exposure')) || (dp && hasOwn(dp, 'exposure')) || (!hasSlots && targetSlot === slotKey && hasOwn(src, 'opacity'))),
-    blurPx: Boolean((sp && hasOwn(sp, 'blurPx')) || (dp && hasOwn(dp, 'blurPx')) || (!hasSlots && targetSlot === slotKey && hasOwn(src, 'blurPx'))),
-    focalMode: Boolean((sa && hasOwn(sa, 'focalMode')) || (da && hasOwn(da, 'focalMode'))),
-    depthSandwich: Boolean((sa && hasOwn(sa, 'depthSandwich')) || (da && hasOwn(da, 'depthSandwich'))),
-    selectedSwatchIndex: Boolean((sa && hasOwn(sa, 'selectedSwatchIndex')) || (da && hasOwn(da, 'selectedSwatchIndex'))),
+    stage: hasSD('stage') || (top && hasOwn(src, 'stage')),
+    directorMood: hasSD('directorMood') || (top && hasOwn(src, 'directorMood')),
+    exposure: hasSD('exposure') || (!hasSlots && targetSlot === slotKey && hasOwn(src, 'opacity')),
+    blurPx: hasSD('blurPx') || (!hasSlots && targetSlot === slotKey && hasOwn(src, 'blurPx')),
+    focalMode: hasAdv('focalMode'), depthSandwich: hasAdv('depthSandwich'), selectedSwatchIndex: hasAdv('selectedSwatchIndex'),
   };
 }
 
@@ -664,55 +612,36 @@ export function mergeRecipesPatch(nextCfg, src) {
 export function applySourceSwitchRecipesAndReset(nextCfg, src, prevSlotSources, targetSlot) {
   for (const key of ['dark', 'light']) {
     if (isSameSlotSource(prevSlotSources[key], nextCfg.slots[key].source)) continue;
-    const explicit = getExplicitSlotPatchFlags(src, key, targetSlot);
+    const ex = getExplicitSlotPatchFlags(src, key, targetSlot);
     const matched = resolveSlotRecipe(nextCfg.slots[key], nextCfg, key);
+    const sl = nextCfg.slots[key];
     if (matched && matched.customized === true) {
-      if (!explicit.stage) nextCfg.slots[key].stage = matched.stage;
-      if (!explicit.directorMood) nextCfg.slots[key].directorMood = matched.directorMood;
-      if (!explicit.exposure) nextCfg.slots[key].exposure = matched.exposure;
-      if (!explicit.blurPx) nextCfg.slots[key].blurPx = matched.blurPx;
-      if (!explicit.focalMode) nextCfg.slots[key].advanced.focalMode = matched.focalMode;
-      if (!explicit.depthSandwich) nextCfg.slots[key].advanced.depthSandwich = matched.depthSandwich;
-      if (!explicit.selectedSwatchIndex) nextCfg.slots[key].advanced.selectedSwatchIndex = matched.selectedSwatchIndex;
-    } else if (!explicit.blurPx) {
-      nextCfg.slots[key].blurPx = 0;
-    }
+      if (!ex.stage) sl.stage = matched.stage;
+      if (!ex.directorMood) sl.directorMood = matched.directorMood;
+      if (!ex.exposure) sl.exposure = matched.exposure;
+      if (!ex.blurPx) sl.blurPx = matched.blurPx;
+      if (!ex.focalMode) sl.advanced.focalMode = matched.focalMode;
+      if (!ex.depthSandwich) sl.advanced.depthSandwich = matched.depthSandwich;
+      if (!ex.selectedSwatchIndex) sl.advanced.selectedSwatchIndex = matched.selectedSwatchIndex;
+    } else if (!ex.blurPx) sl.blurPx = 0;
   }
-
   if (!hasOwn(src, 'resetRecipeKey') || typeof src.resetRecipeKey !== 'string') return;
   const resetKey = src.resetRecipeKey.trim();
   if (!isValidMediaRecipeKey(resetKey)) return;
-  const resetVals = isPlainObject(src.resetSlotValues) ? src.resetSlotValues : null;
-  const resetAdv = resetVals && isPlainObject(resetVals.advanced) ? resetVals.advanced : null;
+  const rv = isPlainObject(src.resetSlotValues) ? src.resetSlotValues : null;
+  const ra = rv && isPlainObject(rv.advanced) ? rv.advanced : null;
+  const pickRv = (k) => (rv && hasOwn(rv, k) ? rv[k] : (ra && hasOwn(ra, k) ? ra[k] : undefined));
   for (const key of ['dark', 'light']) {
     const slotForMatch = key === 'light' && nextCfg.syncLightDarkSlot ? nextCfg.slots.dark : nextCfg.slots[key];
-    const matched = getSlotMediaRecipeKeys(slotForMatch, nextCfg, key).some(
-      (k) => k === resetKey || (k.startsWith('path:') && resetKey.startsWith('path:') && k.toLowerCase() === resetKey.toLowerCase())
-    );
-    if (!matched) continue;
-    const explicit = getExplicitSlotPatchFlags(src, key, targetSlot);
-    const slotObj = nextCfg.slots[key];
-    if (!explicit.stage && resetVals && hasOwn(resetVals, 'stage')) slotObj.stage = pickAllowedStr(resetVals.stage, ALLOWED_STAGES, slotObj.stage);
-    if (!explicit.directorMood) {
-      const rawMood = resetVals && hasOwn(resetVals, 'directorMood') ? resetVals.directorMood : '';
-      slotObj.directorMood = pickAllowedStr(rawMood, ALLOWED_DIRECTOR_MOODS, 'auto');
-    }
-    if (!explicit.exposure && resetVals && hasOwn(resetVals, 'exposure')) slotObj.exposure = clampNumber(resetVals.exposure, 0.05, 0.95, slotObj.exposure, 2);
-    if (!explicit.blurPx) slotObj.blurPx = resetVals && hasOwn(resetVals, 'blurPx') ? clampNumber(resetVals.blurPx, 0, 24, 0, 0) : 0;
-    if (!explicit.focalMode) {
-      const rawFocal = resetVals && hasOwn(resetVals, 'focalMode') ? resetVals.focalMode : (resetAdv && hasOwn(resetAdv, 'focalMode') ? resetAdv.focalMode : '');
-      slotObj.advanced.focalMode = pickAllowedStr(rawFocal, ALLOWED_FOCAL_MODES, 'auto');
-    }
-    if (!explicit.depthSandwich) {
-      const rawDepth = resetVals && hasOwn(resetVals, 'depthSandwich')
-        ? resetVals.depthSandwich
-        : (resetAdv && hasOwn(resetAdv, 'depthSandwich') ? resetAdv.depthSandwich : undefined);
-      slotObj.advanced.depthSandwich = normalizeDepthSandwich(rawDepth, 'auto');
-    }
-    if (!explicit.selectedSwatchIndex) {
-      const rawSw = resetVals && hasOwn(resetVals, 'selectedSwatchIndex') ? resetVals.selectedSwatchIndex : (resetAdv && hasOwn(resetAdv, 'selectedSwatchIndex') ? resetAdv.selectedSwatchIndex : 0);
-      slotObj.advanced.selectedSwatchIndex = clampNumber(rawSw, 0, 3, 0, 0);
-    }
+    if (!getSlotMediaRecipeKeys(slotForMatch, nextCfg, key).some((k) => k === resetKey || (k.startsWith('path:') && resetKey.startsWith('path:') && k.toLowerCase() === resetKey.toLowerCase()))) continue;
+    const ex = getExplicitSlotPatchFlags(src, key, targetSlot), sl = nextCfg.slots[key];
+    if (!ex.stage && rv && hasOwn(rv, 'stage')) sl.stage = pickAllowedStr(rv.stage, ALLOWED_STAGES, sl.stage);
+    if (!ex.directorMood) sl.directorMood = pickAllowedStr(rv && hasOwn(rv, 'directorMood') ? rv.directorMood : '', ALLOWED_DIRECTOR_MOODS, 'auto');
+    if (!ex.exposure && rv && hasOwn(rv, 'exposure')) sl.exposure = clampNumber(rv.exposure, 0.05, 0.95, sl.exposure, 2);
+    if (!ex.blurPx) sl.blurPx = rv && hasOwn(rv, 'blurPx') ? clampNumber(rv.blurPx, 0, 24, 0, 0) : 0;
+    if (!ex.focalMode) sl.advanced.focalMode = pickAllowedStr(pickRv('focalMode') ?? '', ALLOWED_FOCAL_MODES, 'auto');
+    if (!ex.depthSandwich) sl.advanced.depthSandwich = normalizeDepthSandwich(pickRv('depthSandwich'), 'auto');
+    if (!ex.selectedSwatchIndex) sl.advanced.selectedSwatchIndex = clampNumber(pickRv('selectedSwatchIndex') ?? 0, 0, 3, 0, 0);
   }
 }
 

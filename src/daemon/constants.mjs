@@ -54,6 +54,7 @@ export const WALLPAPER_ALLOWED_ACTIONS = new Set([
   'dispatch-ui',
   'request-runtime-bundle',
   'request-hud-bundle',
+  'request-scene-bundle',
 ]);
 
 export const WALLPAPER_MUTATING_ACTIONS = new Set([

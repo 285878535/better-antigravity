@@ -42,6 +42,7 @@ const LOOPBACK_HOST_HEADER_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})
 const ALLOWED_STUDIO_ORIGIN_RE =
   /^(?:https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?|vscode-file:\/\/[a-z0-9._-]+|app:\/\/[a-z0-9._-]+|plugin:\/\/[a-z0-9._-]+)$/i;
 const MEDIA_ROUTE_RE = /^\/api\/wallpaper\/(?:media\/(steam-thumb|steam-video|recent|local-thumb)\/([A-Za-z0-9_-]{1,64})|(steam-thumb|local-thumb)(?:\/([A-Za-z0-9_-]{1,64}))?)$/;
+const SCENE_ROUTE_RE = /^\/api\/wallpaper\/scene\/(\d{1,20})\/([A-Za-z0-9._-]{1,128})$/;
 const MAX_STATIC_BYTES = 2 * 1024 * 1024;
 const MAX_PRELOAD_BYTES = 512 * 1024;
 const MAX_TRACKED_CLIENT_SESSIONS = 32;
@@ -115,6 +116,11 @@ export const deliverWallpaperRuntimeToEntry = (rpc, entry, executionContextId = 
 
 export const deliverWallpaperHudToEntry = (rpc, entry, executionContextId = undefined, opts = null) =>
   deliverWallpaperBundleToEntry(rpc, entry, executionContextId, { builder: 'buildWallpaperHudExpression', args: [null, { autoOpen: opts?.autoOpen !== false }], flag: 'wallpaperHudMounted', tag: 'hud' });
+
+export const deliverWallpaperSceneToEntry = (rpc, entry, executionContextId = undefined) =>
+  deliverWallpaperBundleToEntry(rpc, entry, executionContextId, { builder: 'buildWallpaperSceneExpression', flag: 'wallpaperSceneMounted', tag: 'scene' });
+
+const hasSceneSlot = (c) => Boolean(c?.enabled && (c.mediaType === 'scene' || c.slotMediaMeta?.dark?.mediaType === 'scene' || c.slotMediaMeta?.light?.mediaType === 'scene' || c.slots?.dark?.source?.mediaType === 'scene' || c.slots?.light?.source?.mediaType === 'scene'));
 
 const DISPATCH_UI_ALLOWED_COMMANDS = new Set(['toggle-hud', 'open-hud', 'close-hud', 'set-peek', 'toggle-split', 'select-swatch', 'reset-curator']);
 
@@ -205,6 +211,9 @@ export async function broadcastWallpaperConfigToWindows(rpc, latestCfg, { exclud
     if (broadcastCfg.enabled && !other.wallpaperRuntimeMounted) {
       await deliverWallpaperRuntimeToEntry(rpc, other, target.contextId).catch(() => null);
     }
+    if (hasSceneSlot(broadcastCfg) && !other.wallpaperSceneMounted) {
+      await deliverWallpaperSceneToEntry(rpc, other, target.contextId).catch(() => null);
+    }
     const p = { expression: peerExpr, returnByValue: true, awaitPromise: false };
     if (typeof target.contextId === 'number') p.contextId = target.contextId;
     if (await other.session.send('Runtime.evaluate', p, 2500).then(() => true).catch(() => false)) delivered += 1;
@@ -224,13 +233,14 @@ export async function executeWallpaperRpc(rpc, action, actionPayload = {}, { ent
   const safePayload = actionPayload && typeof actionPayload === 'object' && !Array.isArray(actionPayload) ? actionPayload : {};
 
   if (act === 'set-theme') return dispatchSetThemeAction(rpc, safePayload, { preferredEntry: entry });
-  if (act === 'request-runtime-bundle') {
-    if (entry) return deliverWallpaperRuntimeToEntry(rpc, entry, executionContextId);
+  if (act === 'request-runtime-bundle' || act === 'request-scene-bundle') {
+    const deliver = act === 'request-scene-bundle' ? deliverWallpaperSceneToEntry : deliverWallpaperRuntimeToEntry;
+    if (entry) return deliver(rpc, entry, executionContextId);
     let mountedCount = 0;
     for (const item of rpc.sessionRegistry.sessions.values()) {
       const t = rpc.resolveTrustedBroadcastContextId(item);
       if (!t.ok || item.wallpaperSkipped) continue;
-      const r = await deliverWallpaperRuntimeToEntry(rpc, item, t.contextId);
+      const r = await deliver(rpc, item, t.contextId);
       if (r && r.ok !== false) mountedCount += 1;
     }
     return { ok: true, mountedCount };
@@ -286,6 +296,10 @@ export async function executeWallpaperRpc(rpc, action, actionPayload = {}, { ent
       if (latestCfg.enabled && entry && !entry.session?.closed && !entry.wallpaperRuntimeMounted) {
         const mountRes = await deliverWallpaperRuntimeToEntry(rpc, entry, executionContextId).catch(() => null);
         if (mountRes && mountRes.ok !== false) justMountedSelfRuntime = true;
+      }
+      if (hasSceneSlot(latestCfg) && entry && !entry.session?.closed && !entry.wallpaperSceneMounted) {
+        const scRes = await deliverWallpaperSceneToEntry(rpc, entry, executionContextId).catch(() => null);
+        if (scRes && scRes.ok !== false) justMountedSelfRuntime = true;
       }
       const shouldApplyToSelf = Boolean(broadcastAll || justMountedSelfRuntime);
       await broadcastWallpaperConfigToWindows(rpc, latestCfg, {
@@ -398,7 +412,7 @@ export class WallpaperStudioServer {
     if (site !== 'cross-site') return false;
     if (echoOrigin && ALLOWED_STUDIO_ORIGIN_RE.test(echoOrigin)) return true;
     const isMaster = Object.prototype.hasOwnProperty.call(MASTER_ROUTE_TABLE, pathname);
-    const isMedia = MEDIA_ROUTE_RE.test(pathname);
+    const isMedia = MEDIA_ROUTE_RE.test(pathname) || SCENE_ROUTE_RE.test(pathname);
     if ((method === 'GET' || method === 'HEAD') && (isMaster || isMedia)) {
       const dest = this._hdr(req, 'sec-fetch-dest').toLowerCase();
       const ref = this._hdr(req, 'referer');
@@ -588,6 +602,16 @@ export class WallpaperStudioServer {
         if (kind === 'steam-video' && typeof svc.serveSteamVideo === 'function') return svc.serveSteamVideo(req, res, mediaId, hdr);
         if (kind === 'recent' && typeof svc.serveRecentMedia === 'function') return svc.serveRecentMedia(req, res, mediaId, hdr);
         return json(404, { ok: false, error: 'media_handler_unavailable' }, headOnly);
+      }
+
+      const sceneMatch = SCENE_ROUTE_RE.exec(pathname);
+      if (sceneMatch) {
+        if (!isGetOrHead) return err405();
+        const svc = typeof this._ensureWallpaperService === 'function' ? await this._ensureWallpaperService() : null;
+        if (!svc) return json(503, { ok: false, error: 'wallpaper_service_unavailable' }, headOnly);
+        const hdr = { 'Cross-Origin-Resource-Policy': 'cross-origin', ...(echoOrigin ? { 'Access-Control-Allow-Origin': echoOrigin, Vary: 'Origin' } : {}) };
+        if (typeof svc.serveSceneAsset === 'function') return svc.serveSceneAsset(req, res, sceneMatch[1], sceneMatch[2], hdr);
+        return json(404, { ok: false, error: 'scene_handler_unavailable' }, headOnly);
       }
     }
     return json(404, { ok: false, error: 'not_found' }, headOnly);
