@@ -766,7 +766,6 @@ test('HUD & Settings UI: pure DOM (0 innerHTML), interactions, 5 curator switche
   env.loadScript('wallpaper-hud.js');
   env.loadScript('settings-ui-i18n.js');
   env.loadScript('wallpaper-settings-ui.js');
-  env.loadScript('studio-ui/studio-i18n.js');
 
   assertCssHygiene(env.sandbox.__agPrismWallpaperHudStyles.HUD_CSS, 'HUD_CSS');
   assertCssHygiene(env.sandbox.__agPrismWallpaperSettingsUi.SETTINGS_UI_CSS, 'SETTINGS_UI_CSS');
@@ -833,21 +832,17 @@ test('HUD & Settings UI: pure DOM (0 innerHTML), interactions, 5 curator switche
   assert.equal(env.getActiveTimers(), 0);
   assert.equal(env.getActiveObservers(), 0);
 
-  // 9-locale completeness across hud-i18n, settings-ui-i18n, and studio-i18n
+  // 9-locale completeness across hud-i18n and settings-ui-i18n
   const hudI18n = require(path.join(WP_DIR, 'hud-i18n.js'));
   const setI18n = require(path.join(WP_DIR, 'settings-ui-i18n.js'));
-  const stuI18n = env.sandbox.__prismStudio.i18n;
   assert.equal(hudI18n.normalizeLang('yue'), 'zh-CN');
   assert.equal(setI18n.normalizeLang('yue'), 'zh-CN');
-  assert.equal(stuI18n.normalizeLanguage('yue'), 'zh-CN');
   assert.equal(hudI18n.normalizeLang('tr-TR'), 'tr');
   assert.equal(setI18n.normalizeLang('tr-TR'), 'tr');
-  assert.equal(stuI18n.normalizeLanguage('tr-TR'), 'tr');
 
   for (const [name, dictMap] of [
     ['hud-i18n', hudI18n.HUD_I18N],
     ['settings-ui-i18n', setI18n.WALLPAPER_I18N],
-    ['studio-i18n', stuI18n.I18N],
   ]) {
     assert.equal(dictMap.yue, undefined, `${name} must have 0 standalone yue key`);
     const baseKeys = Object.keys(dictMap['zh-CN']);
@@ -1419,12 +1414,10 @@ test('v5 Pillar 3 (stage-bridge, living-stage, home-plaque, i18n): Four-Act thea
   client.destroy();
   fullEnv.clearAllTimers();
 
-  // 4) All 4 i18n dictionaries across all 9 locales (including tr): 0 missing/extra keys, 0 CJK in non-CJK, 0 forbidden words
+  // 4) All 3 i18n dictionaries across all 9 locales (including tr): 0 missing/extra keys, 0 CJK in non-CJK, 0 forbidden words
   fullEnv.loadScript('hud-i18n.js');
   fullEnv.loadScript('settings-ui-i18n.js');
-  fullEnv.loadScript('studio-ui/studio-i18n.js');
   const dictSpecs = [
-    ['studio-i18n', fullEnv.sandbox.__prismStudio.i18n.I18N],
     ['hud-i18n', require(path.join(WP_DIR, 'hud-i18n.js')).HUD_I18N],
     ['settings-ui-i18n', require(path.join(WP_DIR, 'settings-ui-i18n.js')).WALLPAPER_I18N],
     ['home-plaque', require(path.join(WP_DIR, 'home-plaque.js')).PLAQUE_I18N],
