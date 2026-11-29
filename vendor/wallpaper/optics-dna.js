@@ -637,13 +637,58 @@
     };
   }
 
+  const MAX_DNA_CACHE_SIZE = 64;
+  const _dnaLruCache = new Map();
+
+  function buildDnaCacheKey(mediaKey, polarity) {
+    const mk = typeof mediaKey === 'string' ? mediaKey.trim() : '';
+    if (!mk) return '';
+    if (polarity === undefined || polarity === null || polarity === '') return mk;
+    const pol = typeof polarity === 'boolean'
+      ? (polarity ? 'light' : 'dark')
+      : (String(polarity).trim().toLowerCase() === 'light' ? 'light' : 'dark');
+    return `${mk}|${pol}`;
+  }
+
+  function getCachedDna(mediaKey, polarity) {
+    const key = buildDnaCacheKey(mediaKey, polarity);
+    if (!key || !_dnaLruCache.has(key)) return null;
+    const val = _dnaLruCache.get(key);
+    _dnaLruCache.delete(key);
+    _dnaLruCache.set(key, val);
+    return val;
+  }
+
+  function setCachedDna(mediaKey, polarityOrDna, maybeDna) {
+    const isTwoArg = maybeDna === undefined && polarityOrDna && typeof polarityOrDna === 'object';
+    const key = isTwoArg ? buildDnaCacheKey(mediaKey) : buildDnaCacheKey(mediaKey, polarityOrDna);
+    const dna = isTwoArg ? polarityOrDna : maybeDna;
+    if (!key || !dna || typeof dna !== 'object') return null;
+    if (_dnaLruCache.has(key)) {
+      _dnaLruCache.delete(key);
+    } else if (_dnaLruCache.size >= MAX_DNA_CACHE_SIZE) {
+      const oldest = _dnaLruCache.keys().next().value;
+      if (oldest !== undefined) _dnaLruCache.delete(oldest);
+    }
+    _dnaLruCache.set(key, dna);
+    return dna;
+  }
+
+  function clearDnaCache() {
+    _dnaLruCache.clear();
+  }
+
   const exported = {
+    MAX_DNA_CACHE_SIZE,
     computeMediaKey,
     buildFallbackPalette,
     buildFallbackDna,
     analyzeImageSaliency,
     analyzeArtworkDna,
     extractForegroundDepthMask,
+    getCachedDna,
+    setCachedDna,
+    clearDnaCache,
   };
 
   G.__agPrismWpOpticsDna = exported;

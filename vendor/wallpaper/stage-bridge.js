@@ -139,11 +139,12 @@
     function computeActTuning(act, baseBlurPx, moodTokens, lm) {
       const bokeh = cl(moodTokens && moodTokens.bokehStrength, 0, 0.85, 0.28);
       const userBlur = cl(baseBlurPx, 0, 24, 0) / 24;
-      const isHome = act === 'home-editorial' || act === 'idle-curtain' || (lm && lm.scene === 'home');
-      if (act === 'idle-curtain' || isHome) return { actDim: 0, hitlGlow: 0, blurStrength: 0 };
-      if (act === 'agentic-hitl') return { actDim: 0.08, hitlGlow: 1.0, blurStrength: cl(Math.max(userBlur, bokeh * 0.42), 0, 1, 0) };
-      if (act === 'agentic-thinking') return { actDim: 0.06, hitlGlow: 0, blurStrength: cl(Math.max(userBlur, bokeh * 0.48), 0, 1, 0) };
-      return { actDim: 0.04, hitlGlow: 0, blurStrength: cl(Math.max(userBlur, bokeh * 0.52), 0, 1, 0) };
+      const isHome = act === 'home-editorial' || (lm && lm.scene === 'home');
+      if (isHome) return { actDim: 0, hitlGlow: 0, blurStrength: 0 };
+      const stableBlur = cl(Math.max(userBlur, bokeh * 0.48), 0, 1, 0);
+      if (act === 'agentic-hitl') return { actDim: 0, hitlGlow: 1.0, blurStrength: stableBlur };
+      // 所有稳定态与思考态保持 actDim: 0，杜绝思考、敲字、失焦亮度跳变
+      return { actDim: 0, hitlGlow: 0, blurStrength: stableBlur };
     }
 
     function computeReadingRect(lm) {
@@ -406,7 +407,7 @@
     function syncDepthSandwich(force) {
       if (isDestroyed() || !isEnabled()) { clearDepthSandwich(true, 'disabled'); return depthSandwichState; }
       const slot = getActiveSlot(), adv = (slot && slot.advanced) || {}, lm = getLayoutMetrics();
-      const isHomeAct = lm.scene === 'home' && (currentAct === 'home-editorial' || currentAct === 'idle-curtain');
+      const isHomeAct = lm.scene === 'home' && currentAct === 'home-editorial';
       if (isBrowserHoleActive() || adv.depthSandwich === 'off') {
         clearDepthSandwich(false, adv.depthSandwich === 'off' ? 'user-disabled' : 'browser-hole'); return depthSandwichState;
       }

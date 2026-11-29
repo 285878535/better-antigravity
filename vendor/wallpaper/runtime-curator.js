@@ -17,7 +17,7 @@
     (req ? req('./optics-dna.js') : null);
 
   const { DEFAULT_THEME_PROFILES, clampNum, rgbToHex } = colorMod;
-  const { computeMediaKey, buildFallbackPalette, buildFallbackDna, analyzeArtworkDna } = dnaMod;
+  const { computeMediaKey, buildFallbackPalette, buildFallbackDna, analyzeArtworkDna, getCachedDna, setCachedDna, clearDnaCache } = dnaMod;
 
   const FORBIDDEN_RECIPE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
   const MAX_CLIENT_RECIPES = 64;
@@ -169,7 +169,8 @@
     }
 
     const getActiveSlotKey = () => (detectHostThemeMeta().theme === 'light' ? 'light' : 'dark');
-    const getActiveSlot = () => rt.state.slots[getActiveSlotKey()] || rt.state.slots.dark;
+    const getEffectiveSlotKey = () => (rt.state.syncLightDarkSlot ? 'dark' : getActiveSlotKey());
+    const getActiveSlot = () => rt.state.slots[getEffectiveSlotKey()] || rt.state.slots.dark;
 
     function readAgentSignals() {
       let phase = 'idle';
@@ -193,37 +194,40 @@
 
     function resolveActiveMediaSpec() {
       const slotKey = getActiveSlotKey();
-      const slot = getActiveSlot();
-      const srcSlot = rt.state.syncLightDarkSlot ? rt.state.slots.dark : slot;
-      const src = srcSlot.source || { kind: 'builtin', builtinId: 'obsidian-facets', path: '', steamId: '' };
+      const effKey = getEffectiveSlotKey();
+      const slot = rt.state.slots[effKey] || rt.state.slots.dark;
+      const src = slot.source || { kind: 'builtin', builtinId: effKey === 'light' ? 'daylight-blinds' : 'obsidian-caustics', path: '', steamId: '' };
 
       if (!rt.state._hasV2) {
         if ((rt.state.mediaUrl || rt.activeObjectUrl) && (rt.state.mediaType === 'image' || rt.state.mediaType === 'video')) {
-          return { kind: 'media', mediaType: rt.state.mediaType, mediaUrl: rt.state.mediaUrl || '', builtinId: '', slotKey, slot };
+          return { kind: 'media', mediaType: rt.state.mediaType, mediaUrl: rt.state.mediaUrl || '', builtinId: '', slotKey, effectiveSlotKey: effKey, slot };
         }
-        return { kind: 'none', mediaType: '', mediaUrl: '', builtinId: '', slotKey, slot };
+        return { kind: 'none', mediaType: '', mediaUrl: '', builtinId: '', slotKey, effectiveSlotKey: effKey, slot };
       }
       if (src.kind === 'builtin') {
         return {
           kind: 'builtin',
           mediaType: 'builtin',
           mediaUrl: '',
-          builtinId: src.builtinId || (slotKey === 'light' ? 'daylight-blinds' : 'obsidian-caustics'),
+          builtinId: src.builtinId || (effKey === 'light' ? 'daylight-blinds' : 'obsidian-caustics'),
           slotKey,
+          effectiveSlotKey: effKey,
           slot,
         };
       }
       if (src.kind === 'none') {
-        return { kind: 'none', mediaType: '', mediaUrl: '', builtinId: '', slotKey, slot };
+        return { kind: 'none', mediaType: '', mediaUrl: '', builtinId: '', slotKey, effectiveSlotKey: effKey, slot };
       }
-      const effKey = rt.state.syncLightDarkSlot ? 'dark' : slotKey;
       const meta = (rt.state.slotMediaMeta && rt.state.slotMediaMeta[effKey]) || null;
-      const url = (rt.state.slotMediaUrls && rt.state.slotMediaUrls[effKey]) || srcSlot.mediaUrl || rt.state.mediaUrl || '';
+      const hasSlotUrl = Boolean(rt.state.slotMediaUrls && Object.prototype.hasOwnProperty.call(rt.state.slotMediaUrls, effKey));
+      const url = hasSlotUrl
+        ? (rt.state.slotMediaUrls[effKey] || '')
+        : (slot.mediaUrl || (effKey === 'dark' ? rt.state.mediaUrl : '') || '');
       const mType =
         (meta && meta.mediaType) ||
         (rt.state.slotMediaTypes && rt.state.slotMediaTypes[effKey]) ||
-        srcSlot.mediaType ||
-        rt.state.mediaType ||
+        slot.mediaType ||
+        (!hasSlotUrl && effKey === 'dark' ? rt.state.mediaType : '') ||
         '';
       if ((url || rt.activeObjectUrl) && (mType === 'image' || mType === 'video')) {
         return {
@@ -234,16 +238,16 @@
           companionFgUrl: (meta && meta.companionFgUrl) || '',
           companionDepthUrl: (meta && meta.companionDepthUrl) || '',
           slotKey,
+          effectiveSlotKey: effKey,
           slot,
         };
       }
-      return { kind: 'builtin', mediaType: 'builtin', mediaUrl: '', builtinId: slotKey === 'light' ? 'daylight-blinds' : 'obsidian-caustics', slotKey, slot };
+      return { kind: 'builtin', mediaType: 'builtin', mediaUrl: '', builtinId: effKey === 'light' ? 'daylight-blinds' : 'obsidian-caustics', slotKey, effectiveSlotKey: effKey, slot };
     }
 
     function getCurrentMediaKey() {
-      const slotKey = getActiveSlotKey();
-      const slot = getActiveSlot();
-      return computeMediaKey(rt.state.syncLightDarkSlot ? rt.state.slots.dark : slot, slotKey);
+      const effKey = getEffectiveSlotKey();
+      return computeMediaKey(rt.state.slots[effKey] || rt.state.slots.dark, effKey);
     }
 
     const isMediaCustomized = (mk) => Boolean(mk && rt.state.mediaRecipes && rt.state.mediaRecipes[mk] && rt.state.mediaRecipes[mk].customized === true);
@@ -335,9 +339,23 @@
       return entry;
     }
 
-    function sampleSourceDna(sourceEl) {
+    function commitDnaSnapshot(dna, mk) {
+      rt.dnaData = dna;
+      rt.paletteData = dna;
+      rt.focalPoint = { ...dna.focal };
+      rt.smartComposition = dna.smartComposition || null;
+      rt.polarityPressure = dna.polarityPressure || null;
+      rt.apcaDiagnostics = dna.apcaDiagnostics || null;
+      rt.activeMediaKey = mk;
+      rt.livingStage.seedAmbilightFromDna(dna);
+      return dna;
+    }
+
+    function sampleSourceDna(sourceEl, opts) {
       const prof = getThemeProfile();
       const spec = resolveActiveMediaSpec();
+      const mk = getCurrentMediaKey();
+      const polarity = prof.isLight ? 'light' : 'dark';
       const isBuiltinWorld = Boolean(
         spec.kind === 'builtin' ||
         rt.renderMode === 'builtin' ||
@@ -349,19 +367,22 @@
         String(sourceEl.tagName || '').toUpperCase() === 'CANVAS' &&
         (sourceEl.getAttribute?.('data-ag-wp-webgl') === '1' || rt.procEngine?.getMode?.() === 'webgl2')
       );
+      if (!(opts && opts.forceResample) && mk && typeof getCachedDna === 'function') {
+        const cached = getCachedDna(mk, polarity);
+        if (cached) {
+          commitDnaSnapshot(cached, mk);
+          applyDirectorAutoCurate(cached, mk, false);
+          return cached;
+        }
+      }
       if (!sourceEl || isBuiltinWorld || isWebglCanvas) {
-        rt.dnaData = isBuiltinWorld
+        const built = isBuiltinWorld
           ? buildBuiltinWorldDna(spec.builtinId, prof)
           : buildFallbackDna(prof.accentRgb, prof.isLight);
-        rt.paletteData = rt.dnaData;
-        rt.focalPoint = { ...rt.dnaData.focal };
-        rt.smartComposition = rt.dnaData.smartComposition || null;
-        rt.polarityPressure = rt.dnaData.polarityPressure || null;
-        rt.apcaDiagnostics = rt.dnaData.apcaDiagnostics || null;
-        rt.activeMediaKey = getCurrentMediaKey();
-        rt.livingStage.seedAmbilightFromDna(rt.dnaData);
-        return rt.dnaData;
+        if (isBuiltinWorld && mk && typeof setCachedDna === 'function') setCachedDna(mk, polarity, built);
+        return commitDnaSnapshot(built, mk);
       }
+      let sampled = null;
       try {
         if (!rt.dnaCanvas && typeof doc.createElement === 'function') {
           rt.dnaCanvas = doc.createElement('canvas');
@@ -370,33 +391,27 @@
           rt.dnaCtx = typeof rt.dnaCanvas.getContext === 'function' ? rt.dnaCanvas.getContext('2d', { willReadFrequently: true }) : null;
         }
         if (!rt.dnaCtx || typeof rt.dnaCtx.drawImage !== 'function' || typeof rt.dnaCtx.getImageData !== 'function') {
-          rt.dnaData = buildFallbackDna(prof.accentRgb, prof.isLight);
-          rt.paletteData = rt.dnaData;
-          rt.focalPoint = { ...rt.dnaData.focal };
-          return rt.dnaData;
+          return commitDnaSnapshot(buildFallbackDna(prof.accentRgb, prof.isLight), mk);
         }
         rt.dnaCtx.clearRect(0, 0, 64, 36);
         rt.dnaCtx.drawImage(sourceEl, 0, 0, 64, 36);
         const img = rt.dnaCtx.getImageData(0, 0, 64, 36);
-        rt.dnaData = analyzeArtworkDna(
+        sampled = analyzeArtworkDna(
           img && img.data,
           Number(img && img.width) > 0 ? Number(img.width) : 64,
           Number(img && img.height) > 0 ? Number(img.height) : 36,
           { isLight: prof.isLight, fallbackAccentRgb: prof.accentRgb, layoutMetrics: rt.layoutMetrics }
         );
       } catch {
-        rt.dnaData = buildFallbackDna(prof.accentRgb, prof.isLight);
+        sampled = buildFallbackDna(prof.accentRgb, prof.isLight);
       }
-      rt.paletteData = rt.dnaData;
-      rt.focalPoint = { ...rt.dnaData.focal };
-      rt.smartComposition = rt.dnaData.smartComposition || null;
-      rt.polarityPressure = rt.dnaData.polarityPressure || null;
-      rt.apcaDiagnostics = rt.dnaData.apcaDiagnostics || null;
-      const mk = getCurrentMediaKey();
-      rt.activeMediaKey = mk;
-      applyDirectorAutoCurate(rt.dnaData, mk, false);
-      rt.livingStage.seedAmbilightFromDna(rt.dnaData);
-      return rt.dnaData;
+      const isVideoDarkFrame = String(sourceEl.tagName || '').toUpperCase() === 'VIDEO' && sampled.meanLuma < 0.015;
+      if (mk && sampled.pixelCount >= 4 && !isVideoDarkFrame && typeof setCachedDna === 'function') {
+        setCachedDna(mk, polarity, sampled);
+      }
+      commitDnaSnapshot(sampled, mk);
+      applyDirectorAutoCurate(sampled, mk, false);
+      return sampled;
     }
 
     function buildCuratorSnapshot() {
@@ -483,6 +498,8 @@
         readonlyTelemetry: true,
         enabled: Boolean(rt.state.enabled),
         activeSlotKey: slotKey,
+        effectiveSlotKey: getEffectiveSlotKey(),
+        adaptiveTint: rt.state.adaptiveTint !== false,
         hostTheme,
         hostSkin,
         mediaKey: curator.mediaKey,
@@ -533,7 +550,7 @@
       notify();
       if (persist && bridge.isOnline()) {
         void bridge.saveConfig({
-          slot: getActiveSlotKey(),
+          slot: getEffectiveSlotKey(),
           advanced: { selectedSwatchIndex: idx },
           ...(recipe ? { mediaRecipes: { [mk]: recipe } } : {}),
         }).catch?.(() => {});
@@ -556,7 +573,7 @@
         broadcastCuratorSync();
         notify();
       }
-      const slotKey = getActiveSlotKey();
+      const slotKey = getEffectiveSlotKey();
       const slot = getActiveSlot();
       const focalMode = slot.advanced?.focalMode || 'auto';
       if (persist === true && bridge.isOnline()) {
@@ -595,6 +612,10 @@
         rt.lastCuratedMediaKey = '';
         rt.pendingCuratorResetKey = '';
         rt.homePlaque.resetDismissed();
+        const prof = getThemeProfile();
+        const cached = typeof getCachedDna === 'function' ? getCachedDna(nextMediaKey, prof.isLight ? 'light' : 'dark') : null;
+        if (cached) commitDnaSnapshot(cached, nextMediaKey);
+        else rt.dnaData = rt.paletteData = null;
         if (isMediaCustomized(nextMediaKey)) applyStoredRecipeForMedia(nextMediaKey);
       } else if ((nextCfg.resetRecipeKey && nextCfg.resetRecipeKey === nextMediaKey) || (prevCustomized && !nextCustomized) || pendingResetMatch) {
         rt.pendingCuratorResetKey = '';
@@ -609,6 +630,7 @@
 
     function getState() {
       const slotKey = getActiveSlotKey();
+      const effKey = getEffectiveSlotKey();
       const slot = getActiveSlot();
       const prof = getThemeProfile();
       const sw = (rt.paletteData && rt.paletteData.swatches) || buildFallbackPalette(prof.accentRgb, prof.isLight).swatches;
@@ -616,6 +638,8 @@
       return {
         ...rt.state,
         activeSlotKey: slotKey,
+        effectiveSlotKey: effKey,
+        adaptiveTint: rt.state.adaptiveTint !== false,
         activeSlot: slot,
         mediaKey: curator.mediaKey,
         curator,
@@ -720,6 +744,7 @@
       detectHostThemeMeta,
       getThemeProfile,
       getActiveSlotKey,
+      getEffectiveSlotKey,
       getActiveSlot,
       readAgentSignals,
       resolveActiveMediaSpec,
@@ -738,6 +763,9 @@
       getEnvironmentTone,
       getDebugState,
       disposeDnaCanvas,
+      getCachedDna,
+      setCachedDna,
+      clearDnaCache,
     };
   }
 
@@ -749,6 +777,9 @@
     parseHotkeySpec,
     sanitizeRecipeEntry,
     sanitizeMediaRecipesMap,
+    getCachedDna,
+    setCachedDna,
+    clearDnaCache,
     createCuratorHelpers,
   };
 

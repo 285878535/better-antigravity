@@ -48,25 +48,20 @@
 
     // Act 2: focus-coding (Serene high-contrast reading field, restrained background presence)
     `${WP_NO_PEEK}[data-ag-wp-act="focus-coding"] #ag-prism-wallpaper-root .ag-prism-wp-media,${WP_NO_PEEK}[data-ag-wp-act="focus-coding"] #ag-prism-wallpaper-root .ag-prism-wp-webgl{opacity:var(--ag-prism-wp-focus-media-opacity,0.92);}`,
-    `${WP_NO_PEEK}[data-ag-wp-act="focus-coding"] #ag-prism-wallpaper-root .ag-prism-wp-dim{opacity:1;transition:opacity 380ms cubic-bezier(0.22,1,0.36,1);}`,
-    `${WP_NO_PEEK}[data-ag-wp-act="focus-coding"]${BODY_NO_HOLE} .agy-shell{opacity:1;transition:opacity 320ms cubic-bezier(0.22,1,0.36,1);}`,
+    `${WP_NO_PEEK}[data-ag-wp-act="focus-coding"] #ag-prism-wallpaper-root .ag-prism-wp-dim{opacity:1;transition:opacity 350ms cubic-bezier(0.22,1,0.36,1);}`,
+    `${WP_NO_PEEK}[data-ag-wp-act="focus-coding"]${BODY_NO_HOLE} .agy-shell{opacity:1;transition:opacity 350ms cubic-bezier(0.22,1,0.36,1);}`,
 
-    // Act 3: agentic-thinking (Smooth continuous ambient breath without steps() stutter)
-    '@keyframes ag-prism-wp-act-think-breathe{0%,100%{opacity:0.94;}50%{opacity:1;}}',
-    `${WP_NO_PEEK}[data-ag-wp-act="agentic-thinking"]:not([data-ag-cs-motion="off"]) #ag-prism-wallpaper-root .ag-prism-wp-webgl,${WP_NO_PEEK}[data-ag-wp-act="agentic-thinking"]:not([data-ag-cs-motion="off"]) #ag-prism-wallpaper-root .ag-prism-wp-media{animation:ag-prism-wp-act-think-breathe 3.8s ease-in-out infinite;}`,
+    // Act 3: agentic-thinking (Zero flicker steady presence; no background breathing opacity oscillation)
 
     // Act 4: agentic-hitl (Restrained warm amber-gold edge aura for human approval, never harsh flashing)
     '@keyframes ag-prism-wp-hitl-breathe{0%,100%{opacity:0.42;}50%{opacity:0.86;}}',
-    '#ag-prism-wp-hitl-rim{position:fixed;inset:0;z-index:2147483570;pointer-events:none;user-select:none;opacity:0;visibility:hidden;box-shadow:inset 0 0 0 2px rgba(242,184,75,0.28),inset 0 0 38px 2px rgba(242,184,75,0.16);transition:opacity 380ms cubic-bezier(0.22,1,0.36,1),visibility 380ms ease;}',
+    '#ag-prism-wp-hitl-rim{position:fixed;inset:0;z-index:2147483570;pointer-events:none;user-select:none;opacity:0;visibility:hidden;box-shadow:inset 0 0 0 2px rgba(242,184,75,0.28),inset 0 0 38px 2px rgba(242,184,75,0.16);transition:opacity 350ms cubic-bezier(0.22,1,0.36,1),visibility 350ms ease;}',
     'html[data-ag-cs-theme="light"] #ag-prism-wp-hitl-rim{box-shadow:inset 0 0 0 2px rgba(217,119,6,0.24),inset 0 0 34px 2px rgba(217,119,6,0.12);}',
     `${WP_NO_PEEK}[data-ag-wp-act="agentic-hitl"] #ag-prism-wp-hitl-rim{opacity:1;visibility:visible;animation:ag-prism-wp-hitl-breathe 3.4s ease-in-out infinite;}`,
     `${WP_NO_PEEK}[data-ag-wp-act="agentic-hitl"]${BODY_NO_HOLE} .agy-shell${NO_HOLE}{box-shadow:inset 0 0 0 1px rgba(242,184,75,0.22);}`,
     `html[data-ag-cs-theme="light"][data-ag-prism-wallpaper="on"]:not([data-ag-prism-wallpaper-hole="1"]):not([data-ag-prism-wp-peek="1"])[data-ag-wp-act="agentic-hitl"]${BODY_NO_HOLE} .agy-shell${NO_HOLE}{box-shadow:inset 0 0 0 1px rgba(217,119,6,0.20);}`,
 
-    // Act 5: idle-curtain (Screensaver reveal: shell recedes softly, artwork steps forward)
-    `${WP_NO_PEEK}[data-ag-wp-act="idle-curtain"]${BODY_NO_HOLE} .agy-shell{opacity:0.34;transition:opacity 640ms cubic-bezier(0.22,1,0.36,1);}`,
-    `${WP_NO_PEEK}[data-ag-wp-act="idle-curtain"] #ag-prism-wallpaper-root .ag-prism-wp-media,${WP_NO_PEEK}[data-ag-wp-act="idle-curtain"] #ag-prism-wallpaper-root .ag-prism-wp-webgl{opacity:1;transform:translate3d(0,0,0) scale(1.012);transition:opacity 640ms cubic-bezier(0.22,1,0.36,1),transform 800ms cubic-bezier(0.22,1,0.36,1);}`,
-    `${WP_NO_PEEK}[data-ag-wp-act="idle-curtain"] #ag-prism-wallpaper-root .ag-prism-wp-dim{opacity:0.12;transition:opacity 640ms cubic-bezier(0.22,1,0.36,1);}`,
+    // Act 5: idle-curtain (Zero shell dimming; Hold-to-Admire handles explicit full-bleed artwork showcase)
 
     // Depth-Sandwich Z-Index Choreography:
     // Layer 0: #ag-prism-wallpaper-root .ag-prism-wp-stage (z-index: 0, background media/WebGL)

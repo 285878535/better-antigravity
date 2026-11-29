@@ -685,11 +685,11 @@ test('L0->L1 lazy mount, brand resonance priority takeover/restore, reset-curato
   env.sandbox.dispatchEvent({ type: 'message', data: { type: 'wallpaper-studio-ready' } });
   assert.ok(sentMsgs.some((m) => m.msg?.type === 'wallpaper-curator-sync' && m.origin === 'plugin://obsidian-prism--daemon-1'));
 
-  // 5d. Living stage: focus-sink + AI thinking/done pulse + chained video Ambilight stop
+  // 5d. Living stage: zero-flicker focusin (no data-ag-prism-wp-focus) + AI thinking/done pulse + chained video Ambilight stop
   const inputEl = env.makeNode('textarea');
   env.body.appendChild(inputEl);
   env.doc.dispatchEvent({ type: 'focusin', target: inputEl });
-  assert.equal(env.html.getAttribute('data-ag-prism-wp-focus'), '1');
+  assert.equal(env.html.getAttribute('data-ag-prism-wp-focus'), null);
 
   const auraEl = env.makeNode('div');
   auraEl.setAttribute('data-aura-phase', 'thinking');
@@ -1347,17 +1347,18 @@ test('v5 Pillar 3 (stage-bridge, living-stage, home-plaque, i18n): Four-Act thea
   assert.equal(env.doc.getElementById('ag-prism-wp-ripple-ring'), null);
   assert.equal(ls.getStatus().rippleActive, false);
 
-  // Flush focusSink/pulse timers -> strict 0fps idle sleep, then idle-curtain after 45s
+  // Flush pulse timers -> strict 0fps idle sleep, and 45s inactivity stays in focus-coding (no idle-curtain)
   agentSig = { phase: 'idle', streaming: false, vialFill: 0 };
   advanceTimers(2500);
   assert.equal(fakeTimers.size, 0, 'Must enter 0fps sleep with 0 active timers after ripple & focus release');
 
   ls.notifyUserActivity();
   advanceTimers(45000);
-  assert.equal(env.html.getAttribute('data-ag-wp-act'), 'idle-curtain');
+  assert.equal(env.html.getAttribute('data-ag-wp-act'), 'focus-coding');
   ls.notifyUserActivity();
   assert.equal(env.html.getAttribute('data-ag-wp-act'), 'focus-coding');
-  assert.deepEqual(actsSeen, ['home-editorial', 'focus-coding', 'agentic-thinking', 'agentic-hitl', 'focus-coding', 'idle-curtain', 'focus-coding']);
+  assert.ok(!actsSeen.includes('idle-curtain'), '45s idle must not enter idle-curtain');
+  assert.deepEqual(actsSeen, ['home-editorial', 'focus-coding', 'agentic-thinking', 'agentic-hitl', 'focus-coding']);
 
   // 2) 4K video rVFC sampling & strict ordered teardown
   ls.syncAmbilightLoop();

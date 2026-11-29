@@ -510,7 +510,7 @@
     const cyPct = (worstRow === 0 ? 22 : worstRow === 1 ? 48 : 76).toFixed(1);
     const baseAlpha = clampNum(0.08 + worstScore * 0.34, 0.08, 0.28, 0.14);
     const tunedAlpha = clampNum(baseAlpha * lfGain, 0.06, 0.36, baseAlpha);
-    const cloudA = curtainActive ? tunedAlpha * 0.35 : tunedAlpha;
+    const cloudA = tunedAlpha;
     const rgbStr = rgbTuple(rgb);
     return `radial-gradient(46% 36% at ${cxPct}% ${cyPct}%,rgba(${rgbStr},${cloudA.toFixed(3)}) 0%,rgba(${rgbStr},${(cloudA * 0.42).toFixed(3)}) 52%,transparent 100%)`;
   }

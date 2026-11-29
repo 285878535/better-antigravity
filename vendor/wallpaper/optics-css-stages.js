@@ -30,7 +30,6 @@
   const WP_PAPER_SMOKED = wpNoPeek('[data-ag-prism-wp-scene="conv"][data-ag-prism-wp-paper-veil="1"][data-ag-wp-surface="smoked"]');
   const WP_BRAND = wpNoPeek('[data-ag-prism-wp-brand="1"]');
   const WP_AMB = wpNoPeek('[data-ag-prism-wp-amb="1"]');
-  const WP_CURTAIN_CONV = wpNoPeek('[data-ag-prism-wp-scene="conv"][data-ag-prism-wp-narrow="0"][data-ag-prism-wp-curtain="1"]:not([data-ag-cs-motion="off"])');
   const WP_FOCUS_SMOKED = wpNoPeek('[data-ag-prism-wp-scene="conv"][data-ag-prism-wp-focus="1"][data-ag-wp-surface="smoked"]');
   const WP_ECO_BOOST = '[data-ag-prism-wallpaper="on"][data-ag-prism-wallpaper="on"]';
   const WP_ECO = wpNoPeek(`${WP_ECO_BOOST}:is([data-ag-cs-perf-mode="performance"],[data-ag-cs-motion="off"])`);
@@ -60,18 +59,15 @@
   const TB_ACTIVE = ':is(:hover,:focus-visible,.bg-secondary,[aria-expanded="true"],[aria-pressed="true"],[data-state="open"],[data-popup-open])';
   const BC_TEXT = ':is([data-testid="breadcrumb-segment"],[data-testid="breadcrumb-segment"] .truncate,[data-testid="breadcrumb-segment"]~span,[data-testid="breadcrumb-segment"]+svg)';
   const TOP_GRAD_D = `linear-gradient(90deg,rgba(${RGB_D},var(--ag-wp-glass-top-a,0.52)) 0%,rgba(${RGB_D},var(--ag-wp-glass-top-a,0.52)) calc(100% - 220px),rgba(11,11,14,0.94) calc(100% - 130px),rgba(11,11,14,0.98) 100%)`;
-  const HDR_GRAD_D = `radial-gradient(72px 34px at 0% 0%,rgba(${RGB_D},calc(var(--ag-wp-glass-top-a,0.52) * 0.28)) 0%,transparent 100%),linear-gradient(180deg,rgba(${RGB_D},calc(var(--ag-wp-glass-top-a,0.52) * 0.78)) 0px,rgba(${RGB_D},calc(var(--ag-wp-glass-top-a,0.52) * 0.36)) 18px,rgba(${RGB_D},0.07) 30px,transparent 38px)`;
-  const HDR_GRAD_L = `radial-gradient(72px 34px at 0% 0%,rgba(${RGB_L},calc(var(--ag-wp-glass-top-a,0.64) * 0.28)) 0%,transparent 100%),linear-gradient(180deg,rgba(${RGB_L},calc(var(--ag-wp-glass-top-a,0.64) * 0.76)) 0px,rgba(${RGB_L},calc(var(--ag-wp-glass-top-a,0.64) * 0.34)) 18px,rgba(${RGB_L},0.07) 30px,transparent 38px)`;
 
   const STAGE_CSS_RULES = [
     // Top 30px Title Menu Bar: horizontal smooth melt into Windows native titleBarOverlay (137x30px), zero hard seam
-    `${TOP_ROW_SEL(WP_NO_PEEK)}{background-color:transparent !important;background-image:${TOP_GRAD_D} !important;${BF_D}border-bottom-width:1px !important;border-bottom-style:solid !important;border-bottom-color:${BD_D} !important;box-shadow:inset 0 1px 0 0 ${RIM_D} !important;transition:background-color 320ms ease,border-color 280ms ease !important;}`,
+    `${TOP_ROW_SEL(WP_NO_PEEK)}{background-color:transparent !important;background-image:${TOP_GRAD_D} !important;${BF_D}border-bottom-width:1px !important;border-bottom-style:solid !important;border-bottom-color:${BD_D} !important;box-shadow:inset 0 1px 0 0 ${RIM_D} !important;transition:background-color 350ms cubic-bezier(0.22,1,0.36,1),border-color 280ms ease !important;}`,
     `${TOP_ROW_SEL(WP_LIGHT)}{background-color:rgba(${RGB_L},var(--ag-wp-glass-top-a,0.64)) !important;background-image:none !important;${BF_L}border-bottom-color:${BD_L} !important;box-shadow:inset 0 1px 0 0 ${RIM_L} !important;}`,
     `${WP_NO_PEEK} .agy-shell div.shrink-0.flex.bg-sidebar [data-testid="title-menu-bar"]${NO_HOLE}{background-color:transparent !important;background-image:none !important;${BF_NONE}border-bottom:none !important;box-shadow:none !important;}`,
 
-    // Header Breadcrumb Bar: seamless architectural glass melt from y=30px topbar with soft T-junction feather (38px fade)
-    `${WP_NO_PEEK} [data-main-content-header="true"]${NO_HOLE}{background-color:transparent !important;background-image:${HDR_GRAD_D} !important;border-bottom:none !important;box-shadow:none !important;}`,
-    `${WP_LIGHT} [data-main-content-header="true"]${NO_HOLE}{background-color:transparent !important;background-image:${HDR_GRAD_L} !important;border-bottom:none !important;box-shadow:none !important;}`,
+    // Header Breadcrumb Bar: transparent baseline (wide seamless feather handled by optics-css-surfaces.js, zero 38px hard cutoff)
+    `${WP_NO_PEEK} [data-main-content-header="true"]${NO_HOLE}{background-color:transparent !important;background-image:none !important;border-bottom:none !important;box-shadow:none !important;}`,
     `${WP_NO_PEEK} [data-main-content-header="true"] ${BC_TEXT}${NO_HOLE}{color:rgba(246,247,251,0.96) !important;text-shadow:0 1px 4px rgba(0,0,0,0.72) !important;}`,
     `${WP_LIGHT} [data-main-content-header="true"] ${BC_TEXT}${NO_HOLE}{color:rgba(18,22,30,0.94) !important;text-shadow:0 1px 3px rgba(255,255,255,0.78) !important;}`,
     `${WP_NO_PEEK} [data-main-content-header="true"] [data-testid="breadcrumb-segment"]:hover${NO_HOLE}{background-color:rgba(255,255,255,0.10) !important;}`,
@@ -166,9 +162,7 @@
     // 1.2s Video Ambilight Refraction Rim
     `${WP_AMB} :is([data-testid="user-message-bubble"],.agy-user-bubble,.surface-composer-card,[data-testid="artifact-card"],[data-testid="bubble-artifact-card"],.artifact-card,[data-testid="step-plan-card"],[data-testid="step-plan"],[data-testid="running-items-panel"])${NO_HOLE}{box-shadow:inset 0 1px 0 0 var(--ag-prism-wp-amb-top,${RIM_D}),var(--ag-prism-wp-shadow,0 2px 10px -4px rgba(0,0,0,0.30)) !important;transition:background-color 360ms ease,border-color 1400ms ease,box-shadow 1400ms ease !important;}`,
 
-    // Living Stage 1..3: Gallery Hover Curtain, Focus Sink & 1px Top Hairline Pulse
-    `${WP_CURTAIN_CONV} [data-ag-cs-conv-seat="1"]${NO_HOLE}::before{opacity:0.68 !important;transition:opacity 420ms cubic-bezier(0.16,1,0.3,1) !important;}`,
-    'html[data-ag-prism-wallpaper="on"][data-ag-prism-wp-curtain="1"]:not([data-ag-prism-wp-peek="1"]):not([data-ag-cs-motion="off"]) #ag-prism-wallpaper-root .ag-prism-wp-dim{opacity:0.15 !important;transition:opacity 420ms cubic-bezier(0.16,1,0.3,1) !important;}',
+    // Living Stage 2..3: Focus Rim & 1px Top Hairline Pulse (gallery curtain dim removed for zero flicker)
     `${WP_FOCUS_SMOKED} [data-ag-cs-conv-seat="1"]${NO_HOLE}::before{box-shadow:inset 0 1px 0 0 ${RIM_D},var(--ag-prism-wp-island-shadow,0 16px 40px -14px rgba(0,0,0,0.46)) !important;}`,
     '@keyframes ag-prism-wp-pulse-think{0%,100%{opacity:0.24;transform:scaleX(0.76);}50%{opacity:0.92;transform:scaleX(1);}}',
     '@keyframes ag-prism-wp-pulse-done{0%{opacity:0.95;transform:scaleX(0.86);}45%{opacity:0.78;transform:scaleX(1);}100%{opacity:0;transform:scaleX(1);}}',

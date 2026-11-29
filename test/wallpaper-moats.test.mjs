@@ -1,0 +1,634 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
+import { assertCssHygiene, assertFileHygiene } from './helpers/mini-dom.mjs';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(import.meta.dirname, '..');
+const WP_DIR = path.join(ROOT, 'vendor', 'wallpaper');
+const { WALLPAPER_L1_RUNTIME_FILES, WALLPAPER_L0_FILES } = require(path.join(ROOT, 'src', 'channels', 'builders-wallpaper.cjs'));
+
+function makeRgbaFrame(w, h, painter) {
+  const buf = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const [r, g, b, a = 255] = painter(x, y, w, h);
+      const off = (y * w + x) * 4;
+      buf[off] = r;
+      buf[off + 1] = g;
+      buf[off + 2] = b;
+      buf[off + 3] = a;
+    }
+  }
+  return buf;
+}
+
+function variance(nums) {
+  if (!nums.length) return 0;
+  const mean = nums.reduce((a, b) => a + b, 0) / nums.length;
+  return nums.reduce((acc, v) => acc + (v - mean) * (v - mean), 0) / nums.length;
+}
+
+function createStyleObj() {
+  const props = new Map(), priorities = new Map();
+  return {
+    setProperty(k, v, prio = '') {
+      const key = String(k);
+      props.set(key, String(v));
+      priorities.set(key, prio ? String(prio) : '');
+      this[key] = String(v);
+    },
+    getPropertyValue: (k) => props.get(String(k)) || '',
+    getPropertyPriority: (k) => priorities.get(String(k)) || '',
+    removeProperty(k) { const key = String(k); props.delete(key); priorities.delete(key); delete this[key]; },
+  };
+}
+
+function createMoatSandbox(opts = {}) {
+  const docListeners = new Map(), winListeners = new Map(), observers = [], resizeObservers = [];
+  const fakeTimers = new Map();
+  let nowMs = 10000, nextTid = 1;
+  let mockPainter = opts.framePainter || (() => [42, 132, 224, 255]);
+
+  const setTimer = (fn, ms = 0) => {
+    const id = nextTid++;
+    fakeTimers.set(id, { fn, at: nowMs + Math.max(0, Number(ms) || 0) });
+    return id;
+  };
+  const clearTimer = (id) => { fakeTimers.delete(id); };
+  const advanceTimers = (deltaMs) => {
+    const target = nowMs + deltaMs;
+    while (true) {
+      let bestId = null, bestAt = Infinity;
+      for (const [id, entry] of fakeTimers.entries()) {
+        if (entry.at <= target && entry.at < bestAt) { bestAt = entry.at; bestId = id; }
+      }
+      if (bestId === null) break;
+      const entry = fakeTimers.get(bestId);
+      fakeTimers.delete(bestId);
+      nowMs = entry.at;
+      entry.fn();
+    }
+    nowMs = target;
+  };
+
+  let doc = null;
+  const notifyObservers = (target, attrName) => {
+    for (const obs of observers) {
+      if (!obs.active || obs.target !== target) continue;
+      if (Array.isArray(obs.filter) && !obs.filter.includes(attrName)) continue;
+      obs.cb([{ type: 'attributes', target, attributeName: attrName }]);
+    }
+  };
+
+  class MockMutationObserver {
+    constructor(cb) { this.cb = cb; this.active = false; this.target = null; this.filter = null; observers.push(this); }
+    observe(target, cfg = {}) { this.active = true; this.target = target; this.filter = cfg.attributeFilter || null; }
+    disconnect() { this.active = false; }
+  }
+  class MockResizeObserver {
+    constructor(cb) { this.cb = cb; this.active = true; this.nodes = new Set(); resizeObservers.push(this); }
+    observe(n) { if (this.active) this.nodes.add(n); }
+    unobserve(n) { this.nodes.delete(n); }
+    disconnect() { this.active = false; this.nodes.clear(); }
+  }
+
+  function matchSimple(el, tok) {
+    let rem = tok.trim();
+    if (!rem) return false;
+    const tagM = /^[a-zA-Z0-9_-]+/.exec(rem);
+    if (tagM) { if (el.tagName !== tagM[0].toUpperCase()) return false; rem = rem.slice(tagM[0].length); }
+    while (rem.length > 0) {
+      if (rem[0] === '#') {
+        const m = /^#([a-zA-Z0-9_-]+)/.exec(rem);
+        if (!m || el.id !== m[1]) return false;
+        rem = rem.slice(m[0].length);
+      } else if (rem[0] === '.') {
+        const m = /^\.([a-zA-Z0-9_-]+)/.exec(rem);
+        if (!m || !el.classList.contains(m[1])) return false;
+        rem = rem.slice(m[0].length);
+      } else if (rem[0] === '[') {
+        const m = /^\[([^\]=]+)(?:="([^"]*)")?\]/.exec(rem);
+        if (!m) return false;
+        const ok = m[2] === undefined ? el.hasAttribute(m[1]) : el.getAttribute(m[1]) === m[2];
+        if (!ok) return false;
+        rem = rem.slice(m[0].length);
+      } else return false;
+    }
+    return true;
+  }
+  function matchesSelector(el, selector) {
+    return String(selector || '').split(',').some((raw) => {
+      const parts = raw.trim().replace(/\s*>\s*/g, ' > ').split(/\s+/).filter(Boolean);
+      if (!parts.length || !matchSimple(el, parts[parts.length - 1])) return false;
+      let cur = el.parentElement, i = parts.length - 2;
+      while (i >= 0) {
+        if (parts[i] === '>') {
+          i -= 1;
+          if (i < 0 || !cur || !matchSimple(cur, parts[i])) return false;
+          cur = cur.parentElement; i -= 1;
+        } else {
+          while (cur && !matchSimple(cur, parts[i])) cur = cur.parentElement;
+          if (!cur) return false;
+          cur = cur.parentElement; i -= 1;
+        }
+      }
+      return true;
+    });
+  }
+
+  function makeNode(tag, initAttrs = {}) {
+    const attrs = new Map(Object.entries(initAttrs).map(([k, v]) => [k, String(v)]));
+    const cls = new Set(String(initAttrs.class || '').split(/\s+/).filter(Boolean));
+    const listeners = new Map(), children = [], style = createStyleObj();
+    let _text = '', _src = initAttrs.src || '', _rect = { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+    const noop = () => {};
+    const make2dCtx = () => ({
+      save: noop, restore: noop, scale: noop, translate: noop, rotate: noop,
+      fillRect: noop, clearRect: noop, beginPath: noop, moveTo: noop, lineTo: noop,
+      stroke: noop, rect: noop, clip: noop, quadraticCurveTo: noop, closePath: noop, fill: noop, arc: noop, putImageData: noop, drawImage: noop,
+      createLinearGradient: () => ({ addColorStop: noop }),
+      createRadialGradient: () => ({ addColorStop: noop }),
+      createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+      getImageData: (_x, _y, w, h) => ({ width: w, height: h, data: makeRgbaFrame(w, h, mockPainter) }),
+    });
+    return {
+      nodeType: 1, tagName: String(tag).toUpperCase(), ownerDocument: null, parentElement: null, parentNode: null,
+      children, childNodes: children, hidden: false, disabled: false, value: '', muted: false, loop: false,
+      playsInline: false, paused: true, readyState: 4, currentTime: 0, width: 128, height: 72, naturalWidth: 128, naturalHeight: 72, style,
+      classList: {
+        add(...cs) { for (const c of cs) if (c) cls.add(c); attrs.set('class', [...cls].join(' ')); },
+        remove(...cs) { for (const c of cs) cls.delete(c); attrs.set('class', [...cls].join(' ')); },
+        contains: (c) => cls.has(c),
+      },
+      get id() { return attrs.get('id') || ''; },
+      set id(v) { if (v) attrs.set('id', String(v)); else attrs.delete('id'); },
+      get className() { return [...cls].join(' '); },
+      set className(v) {
+        cls.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach((c) => cls.add(c));
+        if (cls.size) attrs.set('class', [...cls].join(' ')); else attrs.delete('class');
+      },
+      get src() { return _src; },
+      set src(v) { _src = String(v || ''); if (_src) attrs.set('src', _src); },
+      get firstChild() { return children[0] || null; },
+      get textContent() { return children.length && !_text ? children.map((c) => c.textContent).join('') : _text; },
+      set textContent(v) { children.length = 0; _text = String(v ?? ''); },
+      setMockRect(r) { _rect = { left: 0, top: 0, right: r.width || 0, bottom: r.height || 0, width: 0, height: 0, ...r }; },
+      getBoundingClientRect: () => ({ ..._rect }),
+      getContext: (kind) => (String(tag).toLowerCase() === 'canvas' && kind === '2d' ? make2dCtx() : null),
+      toDataURL: () => 'data:image/png;base64,iVBORw0KGgo=',
+      setAttribute(k, v) {
+        const key = String(k), val = String(v);
+        attrs.set(key, val);
+        if (key === 'class') this.className = val;
+        if (key === 'hidden') this.hidden = true;
+        if (key === 'src') _src = val;
+        notifyObservers(this, key);
+      },
+      getAttribute: (k) => (attrs.has(String(k)) ? attrs.get(String(k)) : null),
+      hasAttribute: (k) => attrs.has(String(k)),
+      removeAttribute(k) {
+        const key = String(k); attrs.delete(key);
+        if (key === 'hidden') this.hidden = false;
+        if (key === 'src') _src = '';
+        notifyObservers(this, key);
+      },
+      appendChild(ch) { if (ch.parentElement) ch.remove(); ch.parentElement = this; ch.parentNode = this; ch.ownerDocument = doc; children.push(ch); return ch; },
+      insertBefore(ch, ref) {
+        if (ch.parentElement) ch.remove();
+        ch.parentElement = this; ch.parentNode = this; ch.ownerDocument = doc;
+        const idx = ref ? children.indexOf(ref) : -1;
+        if (idx >= 0) children.splice(idx, 0, ch); else children.push(ch);
+        return ch;
+      },
+      removeChild(ch) { const i = children.indexOf(ch); if (i >= 0) children.splice(i, 1); ch.parentElement = ch.parentNode = null; return ch; },
+      remove() { if (this.parentElement) this.parentElement.removeChild(this); },
+      addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); },
+      removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
+      dispatchEvent(ev) {
+        const e = typeof ev === 'string' ? { type: ev } : { ...ev };
+        e.target = e.target || this; e.preventDefault = e.preventDefault || noop; e.stopPropagation = e.stopPropagation || noop;
+        for (const fn of [...(listeners.get(e.type) || [])]) fn(e);
+      },
+      closest(sel) { let cur = this; while (cur) { if (matchesSelector(cur, sel)) return cur; cur = cur.parentElement; } return null; },
+      querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => { for (const ch of n.children) { if (matchesSelector(ch, sel)) out.push(ch); walk(ch); } };
+        walk(this); return out;
+      },
+    };
+  }
+
+  const html = makeNode('html'), head = makeNode('head'), body = makeNode('body', { class: 'monaco-workbench' });
+  html.appendChild(head); html.appendChild(body);
+  doc = {
+    readyState: 'complete', hidden: false, activeElement: null, documentElement: html, head, body,
+    createElement: (t) => { const n = makeNode(t); n.ownerDocument = doc; return n; },
+    getElementById: (id) => html.querySelector(`#${id}`),
+    querySelector: (s) => html.querySelector(s),
+    querySelectorAll: (s) => html.querySelectorAll(s),
+    addEventListener(t, fn) { if (!docListeners.has(t)) docListeners.set(t, new Set()); docListeners.get(t).add(fn); },
+    removeEventListener(t, fn) { docListeners.get(t)?.delete(fn); },
+    dispatchEvent(ev) {
+      const e = typeof ev === 'string' ? { type: ev } : { ...ev };
+      e.preventDefault = e.preventDefault || (() => {}); e.stopPropagation = e.stopPropagation || (() => {});
+      for (const fn of [...(docListeners.get(e.type) || [])]) fn(e);
+    },
+  };
+  html.ownerDocument = head.ownerDocument = body.ownerDocument = doc;
+
+  const MockDate = Object.assign(function (...a) { return new Date(...a); }, { now: () => nowMs });
+  const sandbox = {
+    window: null, globalThis: null, self: null, top: null, document: doc,
+    innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1,
+    location: { href: 'vscode-file://vscode-app/workbench.html', pathname: '/' },
+    navigator: { language: 'en' },
+    matchMedia: () => ({ matches: false }),
+    getSelection: () => ({ toString: () => '' }),
+    MutationObserver: MockMutationObserver, ResizeObserver: MockResizeObserver,
+    addEventListener(t, fn) { if (!winListeners.has(t)) winListeners.set(t, new Set()); winListeners.get(t).add(fn); },
+    removeEventListener(t, fn) { winListeners.get(t)?.delete(fn); },
+    dispatchEvent(ev) { const e = typeof ev === 'string' ? { type: ev } : { ...ev }; for (const fn of [...(winListeners.get(e.type) || [])]) fn(e); },
+    setTimeout: setTimer, clearTimeout: clearTimer,
+    requestAnimationFrame: (fn) => setTimer(() => fn(nowMs), 16), cancelAnimationFrame: clearTimer,
+    Float32Array, Float64Array, Int32Array, Uint8Array, Uint8ClampedArray,
+    Math, Date: MockDate, JSON, Map, Set, Array, Object, String, Number, Boolean, Promise, RegExp, Error,
+  };
+  sandbox.window = sandbox.globalThis = sandbox.self = sandbox.top = sandbox;
+
+  const loadFullL1 = () => {
+    for (const rel of WALLPAPER_L1_RUNTIME_FILES) {
+      vm.runInNewContext(fs.readFileSync(path.join(ROOT, rel), 'utf8'), sandbox, { filename: rel });
+    }
+    vm.runInNewContext(fs.readFileSync(path.join(WP_DIR, 'wallpaper-client.js'), 'utf8'), sandbox, { filename: 'wallpaper-client.js' });
+  };
+
+  return {
+    sandbox, html, head, body, doc, makeNode, loadFullL1, advanceTimers,
+    setFramePainter: (fn) => { mockPainter = fn; },
+    getActiveTimers: () => fakeTimers.size,
+    getActiveObservers: () => observers.filter((o) => o.active).length + resizeObservers.filter((o) => o.active).length,
+    getListenerCount: () => [...docListeners.values(), ...winListeners.values()].reduce((s, set) => s + set.size, 0),
+  };
+}
+
+// ── a) 0 闪烁契约（运行时 + WebGL actDim + CSS 静态防回归）────────────────────────
+test('moat-0-flicker: focusin/out, 45s idle, 650ms blank hover, agentic-thinking & blur keep brightness variance === 0', () => {
+  const env = createMoatSandbox();
+  const capturedActDims = [];
+  env.loadFullL1();
+  // Inject a mock WebGL stage renderer to observe exact actDim passed by stage-bridge.js
+  env.sandbox.__agPrismWpWebglStage = {
+    createWebglStageRenderer: () => ({
+      supported: true,
+      isAlive: () => true,
+      resize: () => {},
+      setImage: () => true,
+      setDepthMap: () => {},
+      clearDepthMap: () => {},
+      setParams: (p) => { if (Number.isFinite(p?.actDim)) capturedActDims.push(p.actDim); },
+      setPointer: () => {},
+      triggerCompletionRipple: () => {},
+      renderOnce: () => {},
+      destroy: () => {},
+    }),
+  };
+
+  const convSeat = env.makeNode('div', { 'data-ag-cs-conv-seat': '1' });
+  const input = env.makeNode('textarea');
+  const aura = env.makeNode('div', { 'data-aura-phase': 'idle' });
+  env.body.appendChild(convSeat);
+  env.body.appendChild(input);
+  env.body.appendChild(aura);
+  env.html.setAttribute('data-ag-cs-theme', 'dark');
+
+  const client = env.sandbox.__agPrismWallpaperFactory({ window: env.sandbox, document: env.doc });
+  client.applyConfig({
+    enabled: true,
+    schemaVersion: 2,
+    rev: 1,
+    slots: {
+      dark: {
+        source: { kind: 'local', path: 'C:/art/calm.png', assetId: 'calm-1' },
+        mediaUrl: 'http://127.0.0.1:45555/wp/calm/1',
+        mediaType: 'image',
+        stage: 'melt',
+        directorMood: 'editorial',
+      },
+    },
+  });
+  const img = env.doc.querySelector('#ag-prism-wallpaper-root img.ag-prism-wp-media');
+  assert.ok(img, 'Wallpaper image must be mounted');
+  img.dispatchEvent({ type: 'load' });
+  env.advanceTimers(100);
+
+  const readingAlphas = [];
+  const dimOverlays = [];
+  const sample = () => {
+    const ra = Number(env.html.style.getPropertyValue('--ag-prism-wp-reading-alpha'));
+    const da = Number(env.html.style.getPropertyValue('--ag-wp-dim-alpha'));
+    assert.ok(Number.isFinite(ra) && ra > 0, 'readingAlpha must be finite');
+    assert.ok(Number.isFinite(da) && da > 0, 'dimOverlay must be finite');
+    readingAlphas.push(ra);
+    dimOverlays.push(da);
+  };
+
+  sample();
+
+  // 1) focusin / focusout
+  env.doc.dispatchEvent({ type: 'focusin', target: input });
+  env.advanceTimers(50);
+  assert.equal(env.html.getAttribute('data-ag-prism-wp-focus'), null, 'focusin must not set focus-sink attr');
+  sample();
+  env.doc.dispatchEvent({ type: 'focusout', target: input });
+  env.advanceTimers(50);
+  sample();
+
+  // 2) 650ms blank hover (pointermove + 700ms dwell)
+  env.doc.dispatchEvent({ type: 'pointermove', clientX: 1200, clientY: 320, target: convSeat });
+  env.advanceTimers(700);
+  assert.equal(env.html.getAttribute('data-ag-prism-wp-curtain'), null, '650ms hover must not activate gallery curtain');
+  sample();
+
+  // 3) agentic-thinking
+  aura.setAttribute('data-aura-phase', 'thinking');
+  env.advanceTimers(100);
+  assert.equal(env.html.getAttribute('data-ag-wp-act'), 'agentic-thinking');
+  sample();
+
+  // 4) back to idle + 45s inactivity (must stay focus-coding, no idle-curtain)
+  aura.setAttribute('data-aura-phase', 'idle');
+  env.advanceTimers(46000);
+  assert.equal(env.html.getAttribute('data-ag-wp-act'), 'focus-coding');
+  sample();
+
+  // 5) window blur & refocus
+  env.sandbox.dispatchEvent({ type: 'blur' });
+  env.advanceTimers(100);
+  sample();
+  env.sandbox.dispatchEvent({ type: 'focus' });
+  env.advanceTimers(100);
+  sample();
+
+  assert.equal(variance(readingAlphas), 0, `readingAlpha variance must be 0, got ${JSON.stringify(readingAlphas)}`);
+  assert.equal(variance(dimOverlays), 0, `dimOverlay variance must be 0, got ${JSON.stringify(dimOverlays)}`);
+  assert.ok(capturedActDims.length >= 2, 'stage-bridge must report actDim to WebGL renderer');
+  assert.equal(variance(capturedActDims), 0, `WebGL actDim variance must be 0, got ${JSON.stringify(capturedActDims)}`);
+  assert.ok(capturedActDims.every((v) => v === 0), 'WebGL actDim must remain 0 across all steady/thinking/blur states');
+
+  // CSS static guardrails: zero think-breathe, zero idle-curtain 0.34, zero curtain 0.68
+  const { THEATER_CSS_RULES } = require(path.join(WP_DIR, 'optics-css-theater.js'));
+  const { STAGE_CSS_RULES } = require(path.join(WP_DIR, 'optics-css-stages.js'));
+  const stageCss = STAGE_CSS_RULES.join('\n');
+  assert.equal(THEATER_CSS_RULES.includes('ag-prism-wp-act-think-breathe'), false, 'optics-css-theater must not contain ag-prism-wp-act-think-breathe');
+  assert.equal(/idle-curtain[^}]*0\.34/.test(THEATER_CSS_RULES), false, 'optics-css-theater must not dim shell to 0.34 on idle-curtain');
+  assert.equal(/wp-curtain[^}]*0\.68/.test(stageCss), false, 'optics-css-stages must not dim shell to 0.68 on wp-curtain');
+
+  client.destroy();
+});
+
+// ── b) DNA 按 mediaKey 的 LRU 缓存 ──────────────────────────────────────────────
+test('moat-dna-cache: optics-dna LRU cache hits consistently by mediaKey & polarity and evicts oldest at capacity', () => {
+  const dnaMod = require(path.join(WP_DIR, 'optics-dna.js'));
+  dnaMod.clearDnaCache();
+
+  const frame = makeRgbaFrame(64, 36, (x, y) => (x < 32 ? [240, 88, 128, 255] : [30, 140, 230, 255]));
+  const dDark = dnaMod.analyzeArtworkDna(frame, 64, 36, { isLight: false });
+  const dLight = dnaMod.analyzeArtworkDna(frame, 64, 36, { isLight: true });
+
+  dnaMod.setCachedDna('local:art-1', false, dDark);
+  dnaMod.setCachedDna('local:art-1', true, dLight);
+
+  assert.equal(dnaMod.getCachedDna('local:art-1', false), dDark, 'Cache hit for dark polarity returns exact DNA');
+  assert.equal(dnaMod.getCachedDna('local:art-1', true), dLight, 'Cache hit for light polarity stays isolated');
+  assert.equal(dnaMod.getCachedDna('local:missing', false), null, 'Unknown mediaKey returns null');
+
+  // Verify LRU eviction beyond MAX_DNA_CACHE_SIZE (64)
+  dnaMod.clearDnaCache();
+  const cap = dnaMod.MAX_DNA_CACHE_SIZE;
+  assert.equal(cap, 64);
+  for (let i = 0; i < cap; i++) dnaMod.setCachedDna(`local:k-${i}`, false, { meanLuma: i / 100 });
+  // Touch k-0 so k-1 becomes the oldest
+  assert.deepEqual(dnaMod.getCachedDna('local:k-0', false), { meanLuma: 0 });
+  dnaMod.setCachedDna('local:k-new', false, { meanLuma: 0.99 });
+  assert.ok(dnaMod.getCachedDna('local:k-0', false), 'Recently accessed k-0 must remain in LRU cache');
+  assert.equal(dnaMod.getCachedDna('local:k-1', false), null, 'Least recently used k-1 must be evicted');
+  assert.deepEqual(dnaMod.getCachedDna('local:k-new', false), { meanLuma: 0.99 });
+  dnaMod.clearDnaCache();
+});
+
+// ── c) 护城河 ① 主体自动避让 + Dock 打开 yieldShiftX ────────────────────────────
+test('moat-1-subject-yield: avoids left sidebar and emits negative yieldShiftX when dockOpen=true', () => {
+  const vision = require(path.join(WP_DIR, 'optics-vision.js'));
+  const leftSubjectPx = makeRgbaFrame(128, 72, (x, y) =>
+    x >= 14 && x <= 38 && y >= 14 && y <= 44 ? [242, 184, 154, 255] : [18, 24, 38, 255]
+  );
+  const lmClosed = { scene: 'conv', viewportW: 1440, viewportH: 900, sidebarWidth: 280, topBarHeight: 68, seatWidth: 1160, colRight: 860, dockOpen: false };
+  const lmOpen = { ...lmClosed, dockOpen: true };
+
+  const resClosed = vision.analyzeSmartComposition(leftSubjectPx, 128, 72, lmClosed);
+  const resOpen = vision.analyzeSmartComposition(leftSubjectPx, 128, 72, lmOpen);
+
+  assert.ok(resClosed.elapsedMs < 10, `smart composition must stay <10ms (got ${resClosed.elapsedMs}ms)`);
+  assert.ok(resClosed.focalX < 0.40, `left subject focalX should be left-biased (got ${resClosed.focalX})`);
+  assert.ok(resClosed.subjectYield.focalX > resClosed.focalX * 100, 'Subject yield must nudge left subject rightward away from sidebar');
+  assert.equal(resClosed.subjectYield.yieldShiftX, 0, 'dockOpen=false must keep yieldShiftX === 0');
+  assert.ok(resOpen.subjectYield.yieldShiftX <= -6 && resOpen.subjectYield.yieldShiftX >= -9.5, `dockOpen=true must yield left (-6%..-9%), got ${resOpen.subjectYield.yieldShiftX}`);
+
+  // Runtime sync with data-testid="ag-prism-dock-host"
+  const env = createMoatSandbox({
+    framePainter: (x, y) => (x >= 10 && x <= 24 && y >= 8 && y <= 24 ? [242, 184, 154, 255] : [18, 24, 38, 255]),
+  });
+  env.loadFullL1();
+  const dockHost = env.makeNode('div', { 'data-testid': 'ag-prism-dock-host', 'data-dock-open': '0' });
+  env.body.appendChild(dockHost);
+  const client = env.sandbox.__agPrismWallpaperFactory({ window: env.sandbox, document: env.doc });
+  client.applyConfig({
+    enabled: true, schemaVersion: 2,
+    slots: { dark: { source: { kind: 'local', path: 'C:/art/left.png', assetId: 'left-1' }, mediaUrl: 'http://127.0.0.1:45555/wp/left/1', mediaType: 'image' } },
+  });
+  env.doc.querySelector('#ag-prism-wallpaper-root img.ag-prism-wp-media').dispatchEvent({ type: 'load' });
+  assert.equal(env.html.getAttribute('data-ag-dock-open'), '0');
+  assert.equal(env.doc.getElementById('ag-prism-wallpaper-root').style.getPropertyValue('--ag-wp-yield-shift-x'), '0%');
+
+  dockHost.setAttribute('data-dock-open', '1');
+  env.advanceTimers(40);
+  assert.equal(env.html.getAttribute('data-ag-dock-open'), '1');
+  const shiftCss = env.doc.getElementById('ag-prism-wallpaper-root').style.getPropertyValue('--ag-wp-yield-shift-x');
+  assert.match(shiftCss, /^-[6-9](?:\.\d+)?%$/, `Runtime yieldShiftX CSS var must shift negatively on dock open, got ${shiftCss}`);
+  client.destroy();
+});
+
+// ── d) 护城河 ② 4 区独立空间明暗场 ──────────────────────────────────────────────
+test('moat-2-spatial-zones: clean high-contrast zones stay near 0 while cluttered/low-contrast zones soften independently', () => {
+  const vision = require(path.join(WP_DIR, 'optics-vision.js'));
+  // Dark host: top/left calm dark (good contrast), center/bottom bright noisy checkerboard (low contrast & cluttered)
+  const mixedPx = makeRgbaFrame(128, 72, (x, y) => {
+    const inBottom = y >= 58;
+    const inCenter = x >= 32 && x < 104 && y >= 10 && y < 58;
+    if (inBottom || inCenter) return ((x + y) % 2 === 0) ? [250, 250, 252, 255] : [180, 185, 195, 255];
+    return [10, 12, 18, 255];
+  });
+  const zones = vision.analyzeSpatialLuminanceField(mixedPx, 128, 72, { isLight: false });
+  assert.ok(zones.top.alpha <= 0.03, `Calm dark top zone on dark host must be near 0 (got ${zones.top.alpha})`);
+  assert.ok(zones.left.alpha < zones.center.alpha, `Calm left (${zones.left.alpha}) must be clearer than bright noisy center (${zones.center.alpha})`);
+  assert.ok(zones.center.alpha >= 0.25 && zones.center.alpha <= 0.42, `Cluttered bright center must soften gently (got ${zones.center.alpha})`);
+  assert.ok(zones.bottom.alpha >= 0.25 && zones.bottom.alpha <= 0.44, `Cluttered bright bottom must soften gently (got ${zones.bottom.alpha})`);
+
+  // Runtime vars stylesheet emission (--ag-wp-zone-{top,left,center,bottom}-a)
+  const env = createMoatSandbox({ framePainter: (x, y) => (y > 22 ? [245, 246, 250, 255] : [10, 12, 18, 255]) });
+  env.loadFullL1();
+  const client = env.sandbox.__agPrismWallpaperFactory({ window: env.sandbox, document: env.doc });
+  client.applyConfig({
+    enabled: true, schemaVersion: 2,
+    slots: { dark: { source: { kind: 'local', path: 'C:/art/z.png', assetId: 'z-1' }, mediaUrl: 'http://127.0.0.1:45555/wp/z/1', mediaType: 'image' } },
+  });
+  env.doc.querySelector('#ag-prism-wallpaper-root img.ag-prism-wp-media').dispatchEvent({ type: 'load' });
+  const varsCss = env.doc.getElementById('ag-prism-wp-vars-css')?.textContent || '';
+  for (const z of ['top', 'left', 'center', 'bottom']) {
+    assert.match(varsCss, new RegExp(`--ag-wp-zone-${z}-a:[0-9.]+`), `vars stylesheet must emit --ag-wp-zone-${z}-a`);
+  }
+  client.destroy();
+});
+
+// ── e) 护城河 ③ HCT/OKLCH 双色管线 + 7 大表面暗/浅/黑白 + CSS 规范 ──────────────
+test('moat-3-dual-palette-and-surfaces: Vibrant+Muted, light Tone 96-99, monochrome silver, anime chroma cap, adaptiveTint=false & 7 surfaces CSS', () => {
+  const vision = require(path.join(WP_DIR, 'optics-vision.js'));
+  const { SURFACE_CSS_RULES } = require(path.join(WP_DIR, 'optics-css-surfaces.js'));
+
+  // 1) Vibrant + Muted extraction & Light Tone 96-99 pure paper (never 50-75 muddy gray)
+  const neonAnimePx = makeRgbaFrame(128, 72, (x, y) => (y < 36 ? [255, 20, 147, 255] : [0, 210, 255, 255]));
+  const rawAnime = vision.extractDualPaletteFromRgba(neonAnimePx, 128, 72);
+  assert.equal(rawAnime.isMonochrome, false);
+  const palLight = vision.resolveDualPaletteTokens(rawAnime, true);
+  const palDark = vision.resolveDualPaletteTokens(rawAnime, false);
+  assert.ok(palLight.lightTone >= 96 && palLight.lightTone <= 99.5, `Light paper tone must stay in 96-99 (got ${palLight.lightTone})`);
+  const surfLightOklch = vision.srgbToOklch(palLight.surfaceTintRgb);
+  const surfDarkOklch = vision.srgbToOklch(palDark.surfaceTintRgb);
+  const vibDarkOklch = vision.srgbToOklch(palDark.vibrantRgb);
+  assert.ok(surfLightOklch.C <= 0.024, `Light surface chroma must be capped <= 0.022 (got ${surfLightOklch.C})`);
+  assert.ok(surfDarkOklch.C <= 0.048, `Dark surface chroma must be capped <= 0.045 (got ${surfDarkOklch.C})`);
+  assert.ok(vibDarkOklch.C <= 0.175, `High-sat anime vibrant chroma must be capped (got ${vibDarkOklch.C})`);
+
+  // 2) Monochrome image -> isMonochrome===true, silver neutral (no default blue), data-ag-wp-mono="1"
+  const monoPx = makeRgbaFrame(128, 72, (x, y) => {
+    const v = 30 + ((x + y) % 160);
+    return [v, v, v, 255];
+  });
+  const rawMono = vision.extractDualPaletteFromRgba(monoPx, 128, 72);
+  assert.equal(rawMono.isMonochrome, true);
+  const monoDark = vision.resolveDualPaletteTokens(rawMono, false);
+  assert.equal(monoDark.isMonochrome, true);
+  const maxSpread = Math.max(...monoDark.vibrantRgb) - Math.min(...monoDark.vibrantRgb);
+  assert.ok(maxSpread <= 18, `Monochrome vibrantRgb must be neutral silver, not default blue (got ${monoDark.vibrantRgb})`);
+
+  // 3) Runtime monochrome attribute & adaptiveTint=false clearing data-ag-wp-adaptive-tint="1"
+  const env = createMoatSandbox({ framePainter: (x, y) => { const v = 40 + ((x * 3 + y) % 140); return [v, v, v, 255]; } });
+  env.loadFullL1();
+  const client = env.sandbox.__agPrismWallpaperFactory({ window: env.sandbox, document: env.doc });
+  client.applyConfig({
+    enabled: true, schemaVersion: 2, adaptiveTint: true,
+    slots: { dark: { source: { kind: 'local', path: 'C:/art/mono.png', assetId: 'mono-1' }, mediaUrl: 'http://127.0.0.1:45555/wp/mono/1', mediaType: 'image' } },
+  });
+  env.doc.querySelector('#ag-prism-wallpaper-root img.ag-prism-wp-media').dispatchEvent({ type: 'load' });
+  assert.equal(env.html.getAttribute('data-ag-wp-mono'), '1', 'Monochrome wallpaper must set data-ag-wp-mono="1"');
+  assert.equal(env.html.getAttribute('data-ag-wp-adaptive-tint'), '1');
+
+  client.applyConfig({
+    enabled: true, schemaVersion: 2, adaptiveTint: false,
+    slots: { dark: { source: { kind: 'local', path: 'C:/art/mono.png', assetId: 'mono-1' }, mediaUrl: 'http://127.0.0.1:45555/wp/mono/1', mediaType: 'image' } },
+  });
+  assert.notEqual(env.html.getAttribute('data-ag-wp-adaptive-tint'), '1', 'adaptiveTint=false must clear data-ag-wp-adaptive-tint="1"');
+  client.destroy();
+
+  // 4) optics-css-surfaces.js 7 surfaces dark+light + strict CSS hygiene + 420ms refraction only when active
+  const cssText = SURFACE_CSS_RULES.join('\n');
+  assertCssHygiene(cssText, 'optics-css-surfaces.js');
+  assertFileHygiene([path.join(WP_DIR, 'optics-css-surfaces.js')]);
+  assert.equal(/[^\x00-\x7F]/.test(cssText), false, 'SURFACE_CSS_RULES must be 100% ASCII');
+  assert.equal(cssText.includes(':has('), false, '0 :has(');
+  for (const rule of SURFACE_CSS_RULES) {
+    if (rule.startsWith('@keyframes')) continue;
+    const selPart = (rule.startsWith('@media') ? rule.slice(rule.indexOf('{') + 1) : rule).split('{')[0].replace(/\[[^\]]*\]/g, '');
+    assert.equal(/\*/.test(selPart), false, `0 universal * selector in rule: ${selPart}`);
+  }
+  assert.equal(/\bsteps\s*\(/i.test(cssText), false, '0 stepped animations');
+
+  const sevenSurfaces = [
+    '[data-testid="conversation-row-sidebar"]',
+    '[data-testid="overview-panel-host"]',
+    '.surface-composer-card',
+    '[role="menu"]',
+    '[role="dialog"]',
+    '[data-testid="thinking-collapsible-trigger"]',
+    '[data-main-content-header="true"]',
+  ];
+  for (const sel of sevenSurfaces) {
+    assert.ok(cssText.includes(sel), `optics-css-surfaces.js must style surface ${sel}`);
+    const hasLightRule = SURFACE_CSS_RULES.some((r) => r.includes('[data-ag-cs-theme="light"]') && r.includes(sel));
+    assert.ok(hasLightRule, `optics-css-surfaces.js must include light-theme rule for ${sel}`);
+  }
+  assert.ok(cssText.includes('ag-prism-wp-refract-sweep 420ms'), 'Micro refraction must use 420ms sweep');
+  const refractRules = SURFACE_CSS_RULES.filter((r) => r.includes('ag-prism-wp-refract-sweep') && !r.startsWith('@keyframes'));
+  assert.ok(refractRules.length > 0 && refractRules.every((r) => r.includes('[data-ag-wp-refract="1"]')), 'Refraction animation must only fire under [data-ag-wp-refract="1"] (0 animation at rest)');
+});
+
+// ── f) 护城河 ⑤ 沉浸赏图（Alt+Shift+V / 双击空白 / Esc / destroy 清理）──────────
+test('moat-5-hold-to-admire: Alt+Shift+V and double-click blank toggle data-ag-wp-admire="1", Esc/repeat/destroy clean up', () => {
+  // Confirm wallpaper-admire.js lives in L1 (never L0) and stays <= 150 lines
+  assert.equal(WALLPAPER_L0_FILES.includes('vendor/wallpaper/wallpaper-admire.js'), false, 'wallpaper-admire.js must NEVER be in WALLPAPER_L0_FILES');
+  const idxAdmire = WALLPAPER_L1_RUNTIME_FILES.indexOf('vendor/wallpaper/wallpaper-admire.js');
+  const idxRuntime = WALLPAPER_L1_RUNTIME_FILES.indexOf('vendor/wallpaper/wallpaper-runtime.js');
+  assert.ok(idxAdmire >= 0 && idxAdmire === idxRuntime - 1, 'wallpaper-admire.js must be registered immediately before wallpaper-runtime.js in L1');
+  const admireSrc = fs.readFileSync(path.join(WP_DIR, 'wallpaper-admire.js'), 'utf8');
+  assert.ok(admireSrc.split('\n').length <= 150, 'wallpaper-admire.js must be <= 150 lines');
+  assertFileHygiene([path.join(WP_DIR, 'wallpaper-admire.js')]);
+
+  const env = createMoatSandbox();
+  env.loadFullL1();
+  const shell = env.makeNode('div', { class: 'agy-shell' });
+  const convSeat = env.makeNode('div', { 'data-ag-cs-conv-seat': '1' });
+  const blankDiv = env.makeNode('div', { class: 'blank-space' });
+  const btn = env.makeNode('button');
+  convSeat.appendChild(blankDiv);
+  convSeat.appendChild(btn);
+  shell.appendChild(convSeat);
+  env.body.appendChild(shell);
+
+  const client = env.sandbox.__agPrismWallpaperFactory({ window: env.sandbox, document: env.doc });
+  client.applyConfig({
+    enabled: true, schemaVersion: 2,
+    slots: { dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' } } },
+  });
+
+  // 1) Alt+Shift+V enters admire; pressing again exits
+  env.doc.dispatchEvent({ type: 'keydown', key: 'V', altKey: true, shiftKey: true, ctrlKey: false, metaKey: false, repeat: false, target: blankDiv });
+  assert.equal(env.html.getAttribute('data-ag-wp-admire'), '1', 'Alt+Shift+V must set data-ag-wp-admire="1"');
+  env.doc.dispatchEvent({ type: 'keyup', key: 'v' });
+  assert.equal(env.html.getAttribute('data-ag-wp-admire'), '1', 'Quick tap Alt+Shift+V stays toggled on');
+  env.doc.dispatchEvent({ type: 'keydown', key: 'v', altKey: true, shiftKey: true, ctrlKey: false, metaKey: false, repeat: false, target: blankDiv });
+  assert.equal(env.html.getAttribute('data-ag-wp-admire'), null, 'Second Alt+Shift+V must clear data-ag-wp-admire');
+
+  // 2) Double-click on interactive button must NOT trigger admire
+  env.doc.dispatchEvent({ type: 'dblclick', target: btn });
+  assert.equal(env.html.getAttribute('data-ag-wp-admire'), null, 'Double-click on button must not trigger admire');
+
+  // 3) Double-click on blank area triggers admire; Escape exits
+  env.doc.dispatchEvent({ type: 'dblclick', target: blankDiv });
+  assert.equal(env.html.getAttribute('data-ag-wp-admire'), '1', 'Double-click blank area must set data-ag-wp-admire="1"');
+  env.doc.dispatchEvent({ type: 'keydown', key: 'Escape', target: blankDiv });
+  assert.equal(env.html.getAttribute('data-ag-wp-admire'), null, 'Escape must exit admire mode');
+
+  // 4) destroy() cleans up active admire mode, timers, observers, and listeners
+  env.doc.dispatchEvent({ type: 'dblclick', target: blankDiv });
+  assert.equal(env.html.getAttribute('data-ag-wp-admire'), '1');
+  client.destroy();
+  assert.equal(env.html.getAttribute('data-ag-wp-admire'), null, 'destroy() must remove data-ag-wp-admire');
+  assert.equal(env.html.getAttribute('data-ag-wp-refract'), null, 'destroy() must remove data-ag-wp-refract');
+  assert.equal(env.getActiveObservers(), 0, 'destroy() must disconnect all observers');
+  assert.equal(env.getListenerCount(), 0, 'destroy() must remove all listeners');
+});

@@ -12,42 +12,39 @@
   const visionMod = pick('__agPrismWpOpticsVision', './optics-vision.js', true);
   const dnaMod = pick('__agPrismWpOpticsDna', './optics-dna.js');
   const tokensMod = pick('__agPrismWpOpticsTokens', './optics-tokens.js');
-  const cssMod = pick('__agPrismWpOpticsCss', './optics-css.js');
+  const C = pick('__agPrismWpOpticsCss', './optics-css.js');
   const livingMod = pick('__agPrismWpLivingStage', './living-stage.js');
   const curatorMod = pick('__agPrismWpRuntimeCurator', './runtime-curator.js');
 
   const { clampNum, rgbTuple, rgbCss, computeEffectiveContrast, deriveCohesiveSurfaceTokens, deriveBrandAccentTokens } = colorMod;
   const { buildFallbackDna } = dnaMod;
   const { getStaticBlueNoiseUri, buildMeltScrimGradient, buildClearFeatherCloudGradient, buildSidebarMeltGradient, buildTopGuardGradient, buildLocalLightFieldCloud, computeCrossThemeProtection, resolveDirectorMoodTokens, resolveFocalAndObjectPos } = tokensMod;
-  const {
-    WALLPAPER_ROOT_ID, WALLPAPER_STYLE_ID, WALLPAPER_SPLIT_ID, WALLPAPER_HOLE_ATTR, WALLPAPER_PEEK_ATTR,
-    WALLPAPER_SPLIT_ATTR, WALLPAPER_RIM_ATTR, WALLPAPER_STAGE_ATTR, WALLPAPER_SCENE_ATTR, WALLPAPER_NARROW_ATTR,
-    WALLPAPER_GRAIN_ATTR, WALLPAPER_AP_RIGHT_ATTR, WALLPAPER_AP_SIDE_ATTR, WALLPAPER_CURATED_ATTR,
-    WALLPAPER_PAPER_VEIL_ATTR, WALLPAPER_BRAND_ATTR, WALLPAPER_SURFACE_ATTR, THEATER_MOOD_ATTR, HTML_ATTRS, CSS_VARS, WALLPAPER_CSS, markNoTrOwned,
-  } = cssMod;
+  const { markNoTrOwned } = C;
+  const VARS_ID = C.WALLPAPER_VARS_STYLE_ID || 'ag-prism-wp-vars-css';
+  const DOCK_ATTR = C.WALLPAPER_DOCK_OPEN_ATTR || 'data-ag-dock-open';
+  const TINT_ATTR = C.WALLPAPER_ADAPTIVE_TINT_ATTR || 'data-ag-wp-adaptive-tint';
+  const MONO_ATTR = C.WALLPAPER_MONO_ATTR || 'data-ag-wp-mono';
   const { isReducedMotionActive, readPerfCaps, isPerformanceEcoMode } = livingMod;
   const { decodeBase64ToBytes, releaseVideoElement } = curatorMod;
 
-  const WP_PFX = '--ag-prism-wp-';
+  const WP = '--ag-prism-wp-';
   const BRAND_PROPS = ['--primary', '--ring', '--ag-cs-accent', '--primary-foreground', '--primary-soft', '--primary-border'];
-  const ROOT_WP_VARS = ['opacity', 'blur', 'filter', 'blur-pad', 'dim', 'fit'].map((k) => WP_PFX + k);
+  const ROOT_VARS = ['opacity', 'blur', 'filter', 'blur-pad', 'dim', 'fit'].map((k) => WP + k);
   const GLASS_VARS = ['rgb', 'rim', 'border', 'blur', 'sat', 'read-a', 'side-a', 'top-a', 'aux-a', 'input-a'].map((k) => `--ag-wp-glass-${k}`).concat('--ag-wp-dim-alpha');
+  const FOCAL_VARS = ['--ag-wp-focal-x', '--ag-wp-focal-y', '--ag-wp-yield-shift-x'];
+  const f3 = (v) => v.toFixed(3);
+  const n3 = (v) => String(+v.toFixed(3));
+  const rmNode = (n) => { try { n?.remove?.(); } catch {} };
 
-  function fallbackZonalAlphas(mood, exposure, isLight, surfaceMode) {
-    const sm = surfaceMode === 'smoked' || (surfaceMode !== 'clear' && mood === 'focus');
-    const t = clampNum((Number(exposure) - 0.05) / 0.90, 0, 1, 0.39);
-    const rd = sm ? (isLight ? 0.80 - t * 0.08 : 0.78 - t * 0.10) : (isLight ? 0.44 - t * 0.12 : 0.40 - t * 0.14);
-    const r3 = (v) => Number(v.toFixed(3));
+  function fallbackZonal(mood, exp, isL, sm) {
+    const s = sm === 'smoked' || (sm !== 'clear' && mood === 'focus');
+    const t = clampNum((Number(exp) - 0.05) / 0.9, 0, 1, 0.39);
+    const rd = s ? (isL ? 0.8 - t * 0.08 : 0.78 - t * 0.1) : (isL ? 0.44 - t * 0.12 : 0.4 - t * 0.14);
     return {
-      readingAlpha: r3(rd),
-      sidebarAlpha: r3(sm ? (isLight ? 0.78 : 0.72) : (isLight ? 0.60 : 0.52)),
-      topbarAlpha: r3(sm ? (isLight ? 0.72 : 0.62) : (isLight ? 0.62 : 0.52)),
-      auxAlpha: r3(sm ? (isLight ? 0.78 : 0.70) : (isLight ? 0.64 : 0.56)),
-      inputAlpha: r3(sm ? (isLight ? 0.82 : 0.74) : (isLight ? 0.72 : 0.65)),
-      scrimDimAlpha: r3(sm ? (isLight ? 0.05 : 0.13) : (isLight ? 0.04 : 0.09)),
-      glassBlurPx: sm ? (mood === 'focus' ? 18 : 14) : 10,
-      glassSaturatePct: isLight ? 118 : 130,
-      surfaceMode: sm ? 'smoked' : 'clear',
+      readingAlpha: +rd.toFixed(3), sidebarAlpha: s ? (isL ? 0.78 : 0.72) : (isL ? 0.6 : 0.52),
+      topbarAlpha: s ? (isL ? 0.72 : 0.62) : (isL ? 0.62 : 0.52), auxAlpha: s ? (isL ? 0.78 : 0.7) : (isL ? 0.64 : 0.56),
+      inputAlpha: s ? (isL ? 0.82 : 0.74) : (isL ? 0.72 : 0.65), scrimDimAlpha: s ? (isL ? 0.05 : 0.13) : (isL ? 0.04 : 0.09),
+      glassBlurPx: s ? (mood === 'focus' ? 18 : 14) : 10, glassSaturatePct: isL ? 118 : 130, surfaceMode: s ? 'smoked' : 'clear',
     };
   }
 
@@ -57,15 +54,14 @@
     const attrCache = new Map();
     const resetDomCaches = () => { styleCache = new WeakMap(); attrCache.clear(); };
     const setStyleDiff = (el, pairs, pfx = '') => {
-      const st = el && el.style;
-      if (!st || typeof st.setProperty !== 'function') return;
+      const st = el?.style;
+      if (!st?.setProperty) return;
       let cache = styleCache.get(el);
       if (!cache) { cache = new Map(); styleCache.set(el, cache); }
       for (let i = 0; i < pairs.length; i++) {
         const k = pfx ? pfx + pairs[i][0] : pairs[i][0], v = String(pairs[i][1]);
         if (cache.get(k) === v) continue;
-        cache.set(k, v);
-        st.setProperty(k, v);
+        cache.set(k, v); st.setProperty(k, v);
       }
     };
     const setAttrDiff = (html, attr, val) => {
@@ -81,90 +77,81 @@
     };
     const cancelRafKey = (key) => {
       if (!rt[key]) return;
-      try { const caf = win.cancelAnimationFrame || (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null); if (caf) caf(rt[key]); } catch {}
+      try { (win.cancelAnimationFrame || (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null))?.(rt[key]); } catch {}
       rt[key] = 0;
     };
     const cancelCssBatchRaf = () => cancelRafKey('cssBatchRafId');
     const cancelParallaxRaf = () => { cancelRafKey('parallaxRafId'); rt.pendingParallax = null; };
     const resetStageTransform = () => { cancelParallaxRaf(); if (rt.stageEl?.style) rt.stageEl.style.transform = ''; };
+    const syncDockOpenAttr = () => {
+      const html = doc.documentElement, host = doc.querySelector?.('[data-testid="ag-prism-dock-host"]');
+      const open = host ? host.getAttribute?.('data-dock-open') === '1' : html?.getAttribute?.(DOCK_ATTR) === '1';
+      if (html) setAttrDiff(html, DOCK_ATTR, open ? '1' : '0');
+      return open;
+    };
+    const syncVarsStyleTag = (pairs) => {
+      if (rt.destroyed || !doc.head) return;
+      const body = `:root{${pairs.map(([k, v]) => `--ag-wp-${k}:${v}`).join(';')};}`;
+      if (rt.varsCssText === body && doc.getElementById?.(VARS_ID)) return;
+      rt.varsCssText = body;
+      let st = doc.getElementById?.(VARS_ID) || null;
+      if (!st) { st = markNoTrOwned(doc.createElement('style')); st.id = VARS_ID; doc.head.appendChild(st); }
+      st.textContent = body;
+    };
 
-    function syncBrandPriorityVars(brandOn, brandTokens) {
+    function syncBrandPriorityVars(brandOn, bt) {
       const html = doc.documentElement, body = doc.body;
-      if (!html || !html.style) return;
-      const readSnap = (s, p) => (s?.getPropertyValue ? { value: s.getPropertyValue(p) || '', priority: s.getPropertyPriority?.(p) || '' } : { value: '', priority: '' });
-      const restoreSnap = (s, p, e) => {
-        if (!s) return;
-        const val = e && typeof e === 'object' ? e.value : e;
-        if (val) s.setProperty?.(p, val, (e && e.priority) || '');
-        else s.removeProperty?.(p);
-      };
-      if (brandOn && brandTokens && !isBrowserHoleActive()) {
+      if (!html?.style) return;
+      const snap = (s, p) => (s?.getPropertyValue ? { v: s.getPropertyValue(p) || '', pr: s.getPropertyPriority?.(p) || '' } : { v: '', pr: '' });
+      const rest = (s, p, e) => { if (!s) return; if (e?.v) s.setProperty?.(p, e.v, e.pr || ''); else s.removeProperty?.(p); };
+      if (brandOn && bt && !isBrowserHoleActive()) {
         if (!rt.brandApplied) {
           rt.savedInlineBrand = { html: {}, body: {} };
-          for (const p of BRAND_PROPS) {
-            rt.savedInlineBrand.html[p] = readSnap(html.style, p);
-            rt.savedInlineBrand.body[p] = readSnap(body && body.style, p);
-          }
+          for (const p of BRAND_PROPS) { rt.savedInlineBrand.html[p] = snap(html.style, p); rt.savedInlineBrand.body[p] = snap(body?.style, p); }
           rt.brandApplied = true;
         }
-        setStyleDiff(html, [
-          ['brand-rgb', rgbTuple(brandTokens.rgb)], ['brand-hex', brandTokens.hex],
-          ['brand-fg', brandTokens.fg], ['brand-soft', brandTokens.soft], ['brand-border', brandTokens.border],
-        ], WP_PFX);
-        const pairs = [
-          ['--primary', brandTokens.hex], ['--ring', brandTokens.hex], ['--ag-cs-accent', brandTokens.hex],
-          ['--primary-foreground', brandTokens.fg], ['--primary-soft', brandTokens.soft], ['--primary-border', brandTokens.border],
-        ];
-        for (const [k, v] of pairs) {
-          html.style.setProperty(k, v, 'important');
-          body?.style?.setProperty?.(k, v, 'important');
+        setStyleDiff(html, [['brand-rgb', rgbTuple(bt.rgb)], ['brand-hex', bt.hex], ['brand-fg', bt.fg], ['brand-soft', bt.soft], ['brand-border', bt.border]], WP);
+        const vals = [bt.hex, bt.hex, bt.hex, bt.fg, bt.soft, bt.border];
+        for (let i = 0; i < BRAND_PROPS.length; i++) {
+          html.style.setProperty(BRAND_PROPS[i], vals[i], 'important');
+          body?.style?.setProperty?.(BRAND_PROPS[i], vals[i], 'important');
         }
-        setAttrDiff(html, WALLPAPER_BRAND_ATTR, '1');
+        setAttrDiff(html, C.WALLPAPER_BRAND_ATTR, '1');
         return;
       }
-      setAttrDiff(html, WALLPAPER_BRAND_ATTR, null);
+      setAttrDiff(html, C.WALLPAPER_BRAND_ATTR, null);
       const hc = styleCache.get(html);
-      for (const k of ['rgb', 'hex', 'fg', 'soft', 'border']) {
-        const prop = `${WP_PFX}brand-${k}`;
-        hc?.delete(prop); html.style.removeProperty?.(prop);
-      }
+      for (const k of ['rgb', 'hex', 'fg', 'soft', 'border']) { const p = `${WP}brand-${k}`; hc?.delete(p); html.style.removeProperty?.(p); }
       if (rt.brandApplied) {
-        const snap = rt.savedInlineBrand;
-        rt.brandApplied = false; rt.savedInlineBrand = null;
-        for (const p of BRAND_PROPS) {
-          restoreSnap(html.style, p, snap?.html?.[p]);
-          restoreSnap(body && body.style, p, snap?.body?.[p]);
-        }
+        const sv = rt.savedInlineBrand; rt.brandApplied = false; rt.savedInlineBrand = null;
+        for (const p of BRAND_PROPS) { rest(html.style, p, sv?.html?.[p]); rest(body?.style, p, sv?.body?.[p]); }
       }
     }
 
     function releaseFxCanvas() {
       if (rt.procEngine) { try { rt.procEngine.destroy(); } catch {} rt.procEngine = null; }
-      if (rt.fxCanvasEl) {
-        try { rt.fxCanvasEl.width = rt.fxCanvasEl.height = 0; rt.fxCanvasEl.remove?.(); } catch {}
-        rt.fxCanvasEl = null;
-      }
+      if (rt.fxCanvasEl) { try { rt.fxCanvasEl.width = rt.fxCanvasEl.height = 0; } catch {} rmNode(rt.fxCanvasEl); rt.fxCanvasEl = null; }
     }
 
     function syncProceduralState(forceRedraw) {
       if (rt.destroyed) return;
       const spec = rt.curator.resolveActiveMediaSpec(), meta = rt.curator.detectHostThemeMeta(), slot = spec.slot;
-      const paused = shouldPauseDynamic(), ecoPerf = isPerformanceEcoMode(doc, win), perfCaps = readPerfCaps(doc, win);
+      const paused = shouldPauseDynamic(), eco = isPerformanceEcoMode(doc, win), caps = readPerfCaps(doc, win);
       const agentSig = rt.curator.readAgentSignals();
       rt.livingStage.syncAgentBreathing(paused ? null : agentSig);
       const useBuiltin = spec.kind === 'builtin' || rt.renderMode === 'fallback-builtin';
-      const masterOwnsBg = Boolean(useBuiltin && spec.builtinId === 'daylight-blinds' && rt.stageBridge?.isMasterActive?.() && rt.stageBridge?.isWebglActive?.());
-      if (!useBuiltin || rt.mediaTag === 'IMG' || (rt.mediaTag === 'VIDEO' && rt.renderMode !== 'fallback-builtin') || (ecoPerf && !useBuiltin) || masterOwnsBg) {
+      const masterBg = Boolean(useBuiltin && spec.builtinId === 'daylight-blinds' && rt.stageBridge?.isMasterActive?.() && rt.stageBridge?.isWebglActive?.());
+      if (!useBuiltin || rt.mediaTag === 'IMG' || (rt.mediaTag === 'VIDEO' && rt.renderMode !== 'fallback-builtin') || (eco && !useBuiltin) || masterBg) {
         releaseFxCanvas(); return;
       }
-      if (!rt.procEngine && rt.state.enabled && rt.rootEl && !ecoPerf && rt.mediaTag === 'CANVAS') { attachFxAndProcedural(rt.mediaEl); return; }
+      if (!rt.procEngine && rt.state.enabled && rt.rootEl && !eco && rt.mediaTag === 'CANVAS') { attachFxAndProcedural(rt.mediaEl); return; }
       if (!rt.procEngine) return;
-      if (ecoPerf && rt.fxCanvasEl) { try { rt.fxCanvasEl.width = rt.fxCanvasEl.height = 0; } catch {} }
+      if (eco && rt.fxCanvasEl) { try { rt.fxCanvasEl.width = rt.fxCanvasEl.height = 0; } catch {} }
       rt.procEngine.configure({
         useBuiltin, builtinId: spec.builtinId || (meta.theme === 'light' ? 'daylight-blinds' : 'obsidian-caustics'),
         theme: meta.theme, palette: meta.palette, lightPreset: meta.lightPreset, accentKey: meta.accentKey,
-        motion: ecoPerf || isReducedMotionActive(doc, win) ? 'off' : meta.motion,
-        vibe: ecoPerf ? 'static' : (slot.vibe || 'ambient'), disableParticles: ecoPerf, maxDpr: perfCaps.maxDpr || 1.5,
+        motion: eco || isReducedMotionActive(doc, win) ? 'off' : meta.motion,
+        vibe: eco ? 'static' : (slot.vibe || 'ambient'), disableParticles: eco, maxDpr: caps.maxDpr || 1.5,
         tintRgb: rt.activeRimRgb, paused,
         releaseVram: paused && (doc.hidden === true || isBrowserHoleActive() || doc.documentElement?.getAttribute?.('data-ag-pp-open') === '1'),
         agent: agentSig, forceRedraw: Boolean(forceRedraw),
@@ -174,29 +161,27 @@
     function applyCssVarsNow() {
       if (rt.destroyed || !rt.state.enabled) return;
       const html = doc.documentElement;
-      if (!html?.style || typeof html.style.setProperty !== 'function') return;
-      const prof = rt.curator.getThemeProfile(), slot = rt.curator.getActiveSlot(), adv = slot.advanced || {};
-      if (!rt.dnaData) rt.dnaData = rt.paletteData = buildFallbackDna(prof.accentRgb, prof.isLight);
+      if (!html?.style?.setProperty) return;
+      const prof = rt.curator.getThemeProfile(), slot = rt.curator.getActiveSlot(), adv = slot.advanced || {}, isL = prof.isLight;
+      if (!rt.dnaData) rt.dnaData = rt.paletteData = buildFallbackDna(prof.accentRgb, isL);
       if (!rt.paletteData) rt.paletteData = rt.dnaData;
 
-      const swatches = rt.paletteData.swatches || [];
-      const activeSw = swatches[clampNum(adv.selectedSwatchIndex, 0, Math.max(0, swatches.length - 1), 0)] || { rgb: prof.accentRgb };
+      const sws = rt.paletteData.swatches || [];
+      const activeSw = sws[clampNum(adv.selectedSwatchIndex, 0, Math.max(0, sws.length - 1), 0)] || { rgb: prof.accentRgb };
       rt.activeRimRgb = (activeSw.rgb || prof.accentRgb).slice();
 
-      const useV2 = Boolean(rt.state._hasV2);
-      const stage = slot.stage === 'island' || slot.stage === 'aperture' ? slot.stage : 'melt';
-      const exposure = clampNum(useV2 ? slot.exposure : rt.state.opacity, 0.05, useV2 ? 0.95 : 0.85, 0.40);
-      const expT = clampNum((exposure - 0.05) / 0.90, 0, 1, 0.39);
-      const rawBlurPx = clampNum(useV2 ? slot.blurPx : rt.state.blurPx, 0, 24, 0);
-      const ecoPerf = isPerformanceEcoMode(doc, win);
-      const blurPx = ecoPerf && useV2 && !rt.curator.isMediaCustomized(rt.curator.getCurrentMediaKey()) ? 0 : rawBlurPx;
-      const mediaOpacity = useV2 ? 1 : exposure, fit = (useV2 ? slot.fit : rt.state.fit) === 'contain' ? 'contain' : 'cover';
+      const useV2 = Boolean(rt.state._hasV2), stage = slot.stage === 'island' || slot.stage === 'aperture' ? slot.stage : 'melt';
+      const exposure = clampNum(useV2 ? slot.exposure : rt.state.opacity, 0.05, useV2 ? 0.95 : 0.85, 0.4);
+      const expT = clampNum((exposure - 0.05) / 0.9, 0, 1, 0.39);
+      const rawBlur = clampNum(useV2 ? slot.blurPx : rt.state.blurPx, 0, 24, 0), eco = isPerformanceEcoMode(doc, win);
+      const blurPx = eco && useV2 && !rt.curator.isMediaCustomized(rt.curator.getCurrentMediaKey()) ? 0 : rawBlur;
+      const mediaOp = useV2 ? 1 : exposure, fit = (useV2 ? slot.fit : rt.state.fit) === 'contain' ? 'contain' : 'cover';
       const blurPad = blurPx > 0 ? Math.min(48, Math.ceil(blurPx * 2)) : 0;
 
       const tokens = deriveCohesiveSurfaceTokens(rt.activeRimRgb, prof, clampNum(adv.surfaceCohesion, 0, 1, 0.75));
       const directorMood = slot.directorMood || 'auto';
-      const moodTokens = typeof resolveDirectorMoodTokens === 'function' ? resolveDirectorMoodTokens(directorMood, rt.dnaData, prof.isLight) : null;
-      const crossProt = computeCrossThemeProtection(rt.dnaData, prof.isLight, directorMood);
+      const moodTokens = resolveDirectorMoodTokens?.(directorMood, rt.dnaData, isL) || null;
+      const crossProt = computeCrossThemeProtection(rt.dnaData, isL, directorMood);
       rt.highlightRolloff = crossProt.highlightRolloff;
 
       const fParts = [];
@@ -204,113 +189,131 @@
       if (rt.highlightRolloff > 0) fParts.push(`brightness(${rt.highlightRolloff}) contrast(1.04) saturate(1.04)`);
       const filterExpr = fParts.length ? fParts.join(' ') : 'none';
 
-      const wcagLocked = adv.wcagLock !== false;
-      const surfaceMode = (directorMood === 'focus' || stage === 'island') ? 'smoked' : 'clear';
-      const zonal = typeof tokensMod.computeZonalSmokedGlassAlphas === 'function'
-        ? tokensMod.computeZonalSmokedGlassAlphas(rt.dnaData, directorMood, exposure, prof.isLight, wcagLocked, surfaceMode)
-        : fallbackZonalAlphas(directorMood, exposure, prof.isLight, surfaceMode);
-      const glassRgb = Array.isArray(tokens.glassRgb) && tokens.glassRgb.length >= 3 ? tokens.glassRgb : (prof.isLight ? tokens.l2 : tokens.l1);
+      const wcagLocked = adv.wcagLock !== false, surfaceMode = (directorMood === 'focus' || stage === 'island') ? 'smoked' : 'clear';
+      const zonal = tokensMod.computeZonalSmokedGlassAlphas
+        ? tokensMod.computeZonalSmokedGlassAlphas(rt.dnaData, directorMood, exposure, isL, wcagLocked, surfaceMode)
+        : fallbackZonal(directorMood, exposure, isL, surfaceMode);
+      const glassRgb = Array.isArray(tokens.glassRgb) && tokens.glassRgb.length >= 3 ? tokens.glassRgb : (isL ? tokens.l2 : tokens.l1);
       const glassCss = tokens.glassCss || rgbTuple(glassRgb);
-      const glassRimCss = tokens.glassRimCss || (prof.isLight ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.09)');
-      const glassBorderCss = tokens.glassBorderCss || (prof.isLight ? 'rgba(18,22,30,0.09)' : 'rgba(255,255,255,0.08)');
-      const stgStatus = rt.livingStage.getStatus(), lm = rt.layoutMetrics, maxRead = prof.isLight ? 0.88 : 0.86;
-      let readingAlpha = clampNum(zonal.readingAlpha, 0.14, maxRead, prof.isLight ? 0.42 : 0.36);
-      if (stgStatus.focusSinkActive && adv.focusSink !== false) readingAlpha = clampNum(readingAlpha + 0.03, 0.14, maxRead, readingAlpha);
-      const sidebarAlpha = clampNum(zonal.sidebarAlpha, 0.42, 0.88, prof.isLight ? 0.62 : 0.54);
-      const topbarAlpha = clampNum(zonal.topbarAlpha, 0.40, 0.84, prof.isLight ? 0.64 : 0.52);
-      const auxAlpha = clampNum(zonal.auxAlpha, 0.46, 0.88, prof.isLight ? 0.64 : 0.56);
-      const inputAlpha = clampNum(zonal.inputAlpha, 0.56, 0.90, prof.isLight ? 0.72 : 0.65);
-      const scrimDimAlpha = clampNum(zonal.scrimDimAlpha, 0.02, 0.24, prof.isLight ? 0.04 : 0.09);
-      const dimOverlay = useV2 ? scrimDimAlpha : clampNum(rt.state.dimOverlay, 0, 0.85, 0.45);
-      const glassBlurPx = Math.round(clampNum(zonal.glassBlurPx, 0, 22, surfaceMode === 'smoked' ? 14 : 10));
-      const glassSaturatePct = Math.round(clampNum(zonal.glassSaturatePct, 100, 160, prof.isLight ? 118 : 130));
+      const glassRim = tokens.glassRimCss || (isL ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.09)');
+      const glassBd = tokens.glassBorderCss || (isL ? 'rgba(18,22,30,0.09)' : 'rgba(255,255,255,0.08)');
+      const lm = rt.layoutMetrics;
+      const readA = clampNum(zonal.readingAlpha, 0.14, isL ? 0.88 : 0.86, isL ? 0.42 : 0.36);
+      const sideA = clampNum(zonal.sidebarAlpha, 0.42, 0.88, isL ? 0.62 : 0.54);
+      const topA = clampNum(zonal.topbarAlpha, 0.40, 0.84, isL ? 0.64 : 0.52);
+      const auxA = clampNum(zonal.auxAlpha, 0.46, 0.88, isL ? 0.64 : 0.56);
+      const inputA = clampNum(zonal.inputAlpha, 0.56, 0.90, isL ? 0.72 : 0.65);
+      const scrimDim = clampNum(zonal.scrimDimAlpha, 0.02, 0.24, isL ? 0.04 : 0.09);
+      const dimOverlay = useV2 ? scrimDim : clampNum(rt.state.dimOverlay, 0, 0.85, 0.45);
+      const gBlur = Math.round(clampNum(zonal.glassBlurPx, 0, 22, surfaceMode === 'smoked' ? 14 : 10));
+      const gSat = Math.round(clampNum(zonal.glassSaturatePct, 100, 160, isL ? 118 : 130));
 
-      const effWallLuma = prof.isLight ? rt.paletteData.meanLuma * 0.55 + rt.paletteData.p15Luma * 0.45 : rt.paletteData.meanLuma * 0.55 + rt.paletteData.p85Luma * 0.45;
-      const wallVal = Math.round(clampNum(effWallLuma, 0, 1, prof.isLight ? 0.8 : 0.14) * 255);
-      rt.currentContrast = computeEffectiveContrast(effWallLuma, readingAlpha, blurPx, { ...prof, scrimRgb: glassRgb });
-      if (typeof visionMod?.computeApcaLc === 'function') {
-        const inv = 1 - readingAlpha;
-        rt.currentApcaLc = visionMod.computeApcaLc(prof.fgRgb, [glassRgb[0] * readingAlpha + wallVal * inv, glassRgb[1] * readingAlpha + wallVal * inv, glassRgb[2] * readingAlpha + wallVal * inv]);
+      const effWall = isL ? rt.paletteData.meanLuma * 0.55 + rt.paletteData.p15Luma * 0.45 : rt.paletteData.meanLuma * 0.55 + rt.paletteData.p85Luma * 0.45;
+      const wv = Math.round(clampNum(effWall, 0, 1, isL ? 0.8 : 0.14) * 255);
+      rt.currentContrast = computeEffectiveContrast(effWall, readA, blurPx, { ...prof, scrimRgb: glassRgb });
+      if (visionMod?.computeApcaLc) {
+        const iv = 1 - readA;
+        rt.currentApcaLc = visionMod.computeApcaLc(prof.fgRgb, [glassRgb[0] * readA + wv * iv, glassRgb[1] * readA + wv * iv, glassRgb[2] * readA + wv * iv]);
       }
       rt.lowContrastWarning = Boolean(!wcagLocked && rt.currentContrast < 4.5);
 
-      let rightEdgeA = clampNum(0.46 - expT * 0.46, 0, 0.46, 0.16), leftEdgeA = clampNum(0.62 - expT * 0.42, 0.14, 0.62, 0.40), meltCoreA = readingAlpha;
-      const narrowEdgeA = clampNum(0.66 - expT * 0.40, 0.22, 0.66, 0.44);
-      if (stgStatus.curtainActive && stage === 'melt' && !lm.narrow && adv.galleryCurtain !== false) {
-        rightEdgeA = 0; leftEdgeA = Math.max(0.14, leftEdgeA * 0.48); meltCoreA = Math.max(surfaceMode === 'clear' ? 0.14 : 0.46, readingAlpha - 0.10);
-      }
-
-      const homeA = clampNum(0.24 - exposure * 0.16, 0.04, 0.24), surfA = clampNum(Math.max(readingAlpha + 0.06, 0.62), 0.58, 0.90, 0.72);
-      const compA = clampNum(inputAlpha + 0.04, 0.60, 0.92, 0.72), codeA = clampNum(Math.max(readingAlpha + 0.16, 0.86), 0.80, 0.94, 0.88);
+      const rEdge = clampNum(0.46 - expT * 0.46, 0, 0.46, 0.16), lEdge = clampNum(0.62 - expT * 0.42, 0.14, 0.62, 0.4);
+      const nEdge = clampNum(0.66 - expT * 0.4, 0.22, 0.66, 0.44), homeA = clampNum(0.24 - exposure * 0.16, 0.04, 0.24);
+      const surfA = clampNum(Math.max(readA + 0.06, 0.62), 0.58, 0.9, 0.72), compA = clampNum(inputA + 0.04, 0.6, 0.92, 0.72);
+      const codeA = clampNum(Math.max(readA + 0.16, 0.86), 0.8, 0.94, 0.88);
       const focalOut = resolveFocalAndObjectPos({ ...adv, directorMood }, rt.focalPoint, rt.dnaData?.smartComposition, lm);
-      const meltGrad = surfaceMode === 'clear' && typeof buildClearFeatherCloudGradient === 'function'
-        ? buildClearFeatherCloudGradient(glassRgb, meltCoreA, lm.colLeft, lm.colRight, lm.seatWidth, lm.narrow)
-        : buildMeltScrimGradient(glassRgb, meltCoreA, rightEdgeA, lm.colLeft, lm.colRight, lm.seatWidth, lm.narrow, focalOut.fx, leftEdgeA, narrowEdgeA);
-      const sidebarMeltGrad = buildSidebarMeltGradient(glassRgb, sidebarAlpha);
-      const topGuardGrad = buildTopGuardGradient(glassRgb, rt.dnaData.topRowGlare, rt.dnaData.recommendedTopSpanPx, prof.isLight);
-      const localCloudGrad = buildLocalLightFieldCloud(glassRgb, rt.dnaData, lm, win.innerWidth || 1440, prof.isLight, stgStatus.curtainActive, directorMood);
+      const meltGrad = surfaceMode === 'clear' && buildClearFeatherCloudGradient
+        ? buildClearFeatherCloudGradient(glassRgb, readA, lm.colLeft, lm.colRight, lm.seatWidth, lm.narrow)
+        : buildMeltScrimGradient(glassRgb, readA, rEdge, lm.colLeft, lm.colRight, lm.seatWidth, lm.narrow, focalOut.fx, lEdge, nEdge);
+      const sideGrad = buildSidebarMeltGradient(glassRgb, sideA);
+      const topGrad = buildTopGuardGradient(glassRgb, rt.dnaData.topRowGlare, rt.dnaData.recommendedTopSpanPx, isL);
+      const cloudGrad = buildLocalLightFieldCloud(glassRgb, rt.dnaData, lm, win.innerWidth || 1440, isL, false, directorMood);
+
+      const dockOpen = syncDockOpenAttr(), sc = rt.dnaData?.smartComposition;
+      const sy = visionMod?.computeSmartSubjectYield
+        ? visionMod.computeSmartSubjectYield(sc || rt.focalPoint, { ...lm, dockOpen }, dockOpen)
+        : { focalXCss: `${Math.round(focalOut.fx * 100)}%`, focalYCss: `${Math.round(focalOut.fy * 100)}%`, yieldShiftCss: dockOpen ? '-7.5%' : '0%' };
+      const zones = sc?.rawZones && visionMod?.solveSpatialZoneAlphas
+        ? visionMod.solveSpatialZoneAlphas(sc.rawZones, isL)
+        : (visionMod?.estimateSpatialZonesFromDna?.(rt.dnaData, isL) || { top: { alpha: 0 }, left: { alpha: 0 }, center: { alpha: 0 }, bottom: { alpha: 0 } });
+      const dualSeed = sc?.dualPaletteRaw || {
+        effectiveChroma: Number.isFinite(rt.dnaData?.meanChroma) ? rt.dnaData.meanChroma : 0.06,
+        isMonochrome: Number.isFinite(rt.dnaData?.meanChroma) && rt.dnaData.meanChroma < 0.03,
+        vibrantSeed: rt.activeRimRgb, mutedSeed: rt.activeRimRgb,
+      };
+      const dp = visionMod?.resolveDualPaletteTokens?.(dualSeed, isL) || {
+        isMonochrome: false, vibrantRgb: rt.activeRimRgb, vibrantTuple: rgbTuple(rt.activeRimRgb), vibrantHex: '#9aa1ad',
+        vibrantSoft: 'rgba(154,161,173,0.14)', vibrantBorder: 'rgba(154,161,173,0.32)', mutedTuple: glassCss, mutedHex: '#181a1f',
+        surfaceTintTuple: glassCss, surfacePaperBg: isL ? 'rgba(248,249,251,0.92)' : 'rgba(24,26,32,0.76)',
+        surfaceBorder: glassBd, refractColor: 'rgba(212,216,224,0.24)',
+      };
+      syncVarsStyleTag([
+        ['focal-x', sy.focalXCss], ['focal-y', sy.focalYCss], ['yield-shift-x', sy.yieldShiftCss],
+        ['zone-top-a', zones.top.alpha], ['zone-left-a', zones.left.alpha], ['zone-center-a', zones.center.alpha], ['zone-bottom-a', zones.bottom.alpha],
+        ['vibrant-rgb', dp.vibrantTuple], ['vibrant-hex', dp.vibrantHex], ['vibrant-soft', dp.vibrantSoft], ['vibrant-border', dp.vibrantBorder],
+        ['muted-rgb', dp.mutedTuple], ['muted-hex', dp.mutedHex], ['surface-tint-rgb', dp.surfaceTintTuple],
+        ['surface-paper-bg', dp.surfacePaperBg], ['surface-border', dp.surfaceBorder], ['refract-color', dp.refractColor],
+      ]);
+      setStyleDiff(rt.rootEl, [[FOCAL_VARS[0], sy.focalXCss], [FOCAL_VARS[1], sy.focalYCss], [FOCAL_VARS[2], sy.yieldShiftCss]]);
 
       const meta = rt.curator.detectHostThemeMeta();
-      const pActive = !ecoPerf && !isReducedMotionActive(doc, win) && slot.vibe !== 'static' && (meta.motion === 'standard' || meta.motion === 'ultra');
+      const pActive = !eco && !isReducedMotionActive(doc, win) && slot.vibe !== 'static' && (meta.motion === 'standard' || meta.motion === 'ultra');
       const pScale = pActive ? 1.022 : 1;
       rt.currentParallaxScale = pScale;
       if (!pActive || shouldPauseDynamic()) resetStageTransform();
       else if (rt.stageEl?.style && !rt.stageEl.style.transform) rt.stageEl.style.transform = `translate3d(0px,0px,0) scale(${pScale})`;
 
-      const rimTuple = rgbTuple(rt.activeRimRgb), opVal = String(Number(exposure.toFixed(3)));
-      const blurVal = `${Math.round(blurPx)}px`, blurPadVal = `${blurPad}px`, dimVal = String(Number(dimOverlay.toFixed(3)));
-      setStyleDiff(rt.rootEl, [['opacity', opVal], ['blur', blurVal], ['filter', filterExpr], ['blur-pad', blurPadVal], ['dim', dimVal], ['fit', fit]], WP_PFX);
-      setStyleDiff(rt.stageEl, [['blur-pad', blurPadVal]], WP_PFX);
-      setStyleDiff(rt.mediaEl, [['opacity', opVal], ['blur', blurVal], ['filter', filterExpr], ['fit', fit]], WP_PFX);
-      setStyleDiff(rt.rawMirrorEl, [['fit', fit]], WP_PFX);
-      setStyleDiff(rt.dimEl, [['dim', dimVal]], WP_PFX);
+      const rimT = rgbTuple(rt.activeRimRgb), opV = n3(exposure), blV = `${Math.round(blurPx)}px`, bpV = `${blurPad}px`, dmV = n3(dimOverlay);
+      setStyleDiff(rt.rootEl, [['opacity', opV], ['blur', blV], ['filter', filterExpr], ['blur-pad', bpV], ['dim', dmV], ['fit', fit]], WP);
+      setStyleDiff(rt.stageEl, [['blur-pad', bpV]], WP);
+      setStyleDiff(rt.mediaEl, [['opacity', opV], ['blur', blV], ['filter', filterExpr], ['fit', fit]], WP);
+      setStyleDiff(rt.rawMirrorEl, [['fit', fit]], WP);
+      setStyleDiff(rt.dimEl, [['dim', dmV]], WP);
       if (doc.body?.style) {
         if (typeof rt.state.convOverlay === 'number') setStyleDiff(doc.body, [['--ag-prism-wp-conv-scrim', `${Math.round(rt.state.convOverlay * 100)}%`]]);
         else { styleCache.get(doc.body)?.delete('--ag-prism-wp-conv-scrim'); doc.body.style.removeProperty?.('--ag-prism-wp-conv-scrim'); }
       }
 
       setStyleDiff(html, [
-        ['rgb', glassCss], ['rim', glassRimCss], ['border', glassBorderCss], ['blur', `${glassBlurPx}px`], ['sat', `${glassSaturatePct}%`],
-        ['read-a', readingAlpha.toFixed(3)], ['side-a', sidebarAlpha.toFixed(3)], ['top-a', topbarAlpha.toFixed(3)],
-        ['aux-a', auxAlpha.toFixed(3)], ['input-a', inputAlpha.toFixed(3)],
+        ['rgb', glassCss], ['rim', glassRim], ['border', glassBd], ['blur', `${gBlur}px`], ['sat', `${gSat}%`],
+        ['read-a', f3(readA)], ['side-a', f3(sideA)], ['top-a', f3(topA)], ['aux-a', f3(auxA)], ['input-a', f3(inputA)],
       ], '--ag-wp-glass-');
-      setStyleDiff(html, [['--ag-wp-dim-alpha', scrimDimAlpha.toFixed(3)]]);
+      setStyleDiff(html, [['--ag-wp-dim-alpha', f3(scrimDim)]]);
       setStyleDiff(html, [
-        ['media-opacity', String(Number(mediaOpacity.toFixed(3)))], ['scrim-rgb', rgbTuple(tokens.l0)], ['sidebar-rgb', rgbTuple(tokens.l1)],
-        ['tint-rgb', rimTuple], ['rim-rgb', rimTuple], ['reading-alpha', readingAlpha.toFixed(3)], ['sidebar-alpha', sidebarAlpha.toFixed(3)],
-        ['home-alpha', homeA.toFixed(3)], ['shell-alpha', '0.000'], ['scale', String(pScale)], ['split-x', `${rt.splitPct.toFixed(2)}%`],
+        ['media-opacity', n3(mediaOp)], ['scrim-rgb', rgbTuple(tokens.l0)], ['sidebar-rgb', rgbTuple(tokens.l1)],
+        ['tint-rgb', rimT], ['rim-rgb', rimT], ['reading-alpha', f3(readA)], ['sidebar-alpha', f3(sideA)],
+        ['home-alpha', f3(homeA)], ['shell-alpha', '0.000'], ['scale', String(pScale)], ['split-x', `${rt.splitPct.toFixed(2)}%`],
         ['l0', rgbCss(tokens.l0)], ['l1', rgbCss(tokens.l1)], ['l2', rgbCss(tokens.l2)], ['l3', rgbCss(tokens.l3)], ['l4', rgbCss(tokens.l4)],
         ['l0-rgb', rgbTuple(tokens.l0)], ['l1-rgb', rgbTuple(tokens.l1)], ['l2-rgb', rgbTuple(tokens.l2)], ['l3-rgb', rgbTuple(tokens.l3)], ['l4-rgb', rgbTuple(tokens.l4)],
         ['code-bg', rgbCss(tokens.codeRgb)], ['code-rgb', rgbTuple(tokens.codeRgb)], ['code-head-rgb', rgbTuple(tokens.codeHeadRgb)],
         ['border', tokens.border], ['border-strong', tokens.borderStrong], ['divider', tokens.divider],
         ['rim-top', tokens.rimTop], ['shadow', tokens.shadow], ['island-shadow', tokens.islandShadow],
-        ['surf-alpha', surfA.toFixed(3)], ['comp-alpha', compA.toFixed(3)], ['code-alpha', codeA.toFixed(3)],
+        ['surf-alpha', f3(surfA)], ['comp-alpha', f3(compA)], ['code-alpha', f3(codeA)],
         ['focal-x', `${Math.round(focalOut.fx * 100)}%`], ['focal-y', `${Math.round(focalOut.fy * 100)}%`], ['obj-pos', focalOut.objPos],
         ['col-left', `${lm.colLeft.toFixed(1)}px`], ['col-right', `${lm.colRight.toFixed(1)}px`], ['col-width', `${lm.colWidth.toFixed(1)}px`],
-        ['melt-bg', meltGrad], ['sidebar-melt', sidebarMeltGrad], ['top-guard', topGuardGrad], ['local-cloud', localCloudGrad],
+        ['melt-bg', meltGrad], ['sidebar-melt', sideGrad], ['top-guard', topGrad], ['local-cloud', cloudGrad],
         ['ap-l', `${lm.apL}px`], ['ap-t', `${lm.apT}px`], ['ap-r', `${lm.apR}px`], ['ap-b', `${lm.apB}px`], ['ap-w', `${lm.apW}px`], ['ap-h', `${lm.apH}px`],
         ['sb-ap-t', `${lm.sbApT}px`], ['sb-ap-b', `${lm.sbApB}px`], ['sb-ap-h', `${lm.sbApH}px`], ['plaque-left', `${lm.plaqueLeft}px`],
-      ], WP_PFX);
+      ], WP);
 
       const brandOn = Boolean(rt.state.enabled && adv.brandResonance !== false);
-      syncBrandPriorityVars(brandOn, brandOn ? deriveBrandAccentTokens(rt.activeRimRgb, prof.isLight, rt.dnaData.archetype) : null);
+      syncBrandPriorityVars(brandOn, brandOn ? deriveBrandAccentTokens(dp.isMonochrome ? dp.vibrantRgb : rt.activeRimRgb, isL, dp.isMonochrome ? 'minimal-editorial' : rt.dnaData.archetype) : null);
 
-      const grainOn = Boolean(!prof.isLight && !ecoPerf && adv.filmGrain !== false && rt.state.enabled);
+      const grainOn = Boolean(!isL && !eco && adv.filmGrain !== false && rt.state.enabled);
       for (const [a, v] of [
-        [WALLPAPER_STAGE_ATTR, stage], [WALLPAPER_SCENE_ATTR, lm.scene], [WALLPAPER_NARROW_ATTR, lm.narrow ? '1' : '0'],
-        [WALLPAPER_CURATED_ATTR, '1'], [WALLPAPER_PAPER_VEIL_ATTR, crossProt.isLightDarkCross ? '1' : null],
-        [WALLPAPER_AP_RIGHT_ATTR, lm.apRight ? '1' : null], [WALLPAPER_AP_SIDE_ATTR, lm.apSide ? '1' : null],
-        [WALLPAPER_GRAIN_ATTR, grainOn ? '1' : null], [WALLPAPER_RIM_ATTR, adv.mascotResonance !== false && rt.state.enabled ? '1' : null],
-        [WALLPAPER_SURFACE_ATTR || 'data-ag-wp-surface', surfaceMode],
+        [C.WALLPAPER_STAGE_ATTR, stage], [C.WALLPAPER_SCENE_ATTR, lm.scene], [C.WALLPAPER_NARROW_ATTR, lm.narrow ? '1' : '0'],
+        [C.WALLPAPER_CURATED_ATTR, '1'], [C.WALLPAPER_PAPER_VEIL_ATTR, crossProt.isLightDarkCross ? '1' : null],
+        [C.WALLPAPER_AP_RIGHT_ATTR, lm.apRight ? '1' : null], [C.WALLPAPER_AP_SIDE_ATTR, lm.apSide ? '1' : null],
+        [C.WALLPAPER_GRAIN_ATTR, grainOn ? '1' : null], [C.WALLPAPER_RIM_ATTR, adv.mascotResonance !== false && rt.state.enabled ? '1' : null],
+        [C.WALLPAPER_SURFACE_ATTR || 'data-ag-wp-surface', surfaceMode],
+        [TINT_ATTR, rt.state.adaptiveTint !== false ? '1' : '0'], [MONO_ATTR, dp.isMonochrome ? '1' : null],
       ]) setAttrDiff(html, a, v);
-      if (THEATER_MOOD_ATTR) setAttrDiff(html, THEATER_MOOD_ATTR, directorMood);
+      if (C.THEATER_MOOD_ATTR) setAttrDiff(html, C.THEATER_MOOD_ATTR, directorMood);
       if (grainOn && rt.grainEl && !rt.grainEl.style.backgroundImage) {
         const uri = getStaticBlueNoiseUri(doc);
         if (uri) rt.grainEl.style.backgroundImage = `url("${uri}")`;
       }
 
-      if (lm.scene !== 'conv' || lm.narrow || (stage !== 'melt' && stage !== 'island') || adv.galleryCurtain === false) rt.livingStage.clearGalleryCurtain(true);
-      if (adv.focusSink === false) rt.livingStage.clearFocusSink(true);
       rt.homePlaque.sync();
       rt.livingStage.syncTheaterAct?.();
       rt.stageBridge?.syncVisualState?.({
@@ -321,27 +324,28 @@
 
     function applyCssVars(opts) {
       if (rt.destroyed || !rt.state.enabled) return;
-      if (opts && opts.batch && !opts.forceSync) {
+      if (opts?.batch && !opts.forceSync) {
         if (rt.cssBatchRafId) return;
         const raf = win.requestAnimationFrame || (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null);
         if (typeof raf === 'function') { rt.cssBatchRafId = raf(() => { rt.cssBatchRafId = 0; applyCssVarsNow(); }); return; }
       }
-      cancelCssBatchRaf();
-      applyCssVarsNow();
+      cancelCssBatchRaf(); applyCssVarsNow();
     }
 
     function clearCssVarsAndAttrs() {
-      cancelCssBatchRaf(); resetDomCaches(); syncBrandPriorityVars(false, null);
+      cancelCssBatchRaf(); resetDomCaches(); syncBrandPriorityVars(false, null); rt.varsCssText = '';
+      rmNode(doc.getElementById?.(VARS_ID));
       for (const n of [rt.rootEl, rt.stageEl, rt.mediaEl, rt.rawMirrorEl, rt.dimEl]) {
-        if (n?.style?.removeProperty) for (const k of ROOT_WP_VARS) n.style.removeProperty(k);
+        if (n?.style?.removeProperty) for (const k of ROOT_VARS) n.style.removeProperty(k);
       }
+      if (rt.rootEl?.style?.removeProperty) for (const k of FOCAL_VARS) rt.rootEl.style.removeProperty(k);
       const html = doc.documentElement;
       if (html?.style?.removeProperty) {
-        for (const k of CSS_VARS) html.style.removeProperty(k);
+        for (const k of C.CSS_VARS) html.style.removeProperty(k);
         for (const k of GLASS_VARS) html.style.removeProperty(k);
       }
       doc.body?.style?.removeProperty?.('--ag-prism-wp-conv-scrim');
-      if (html?.removeAttribute) for (const a of HTML_ATTRS) html.removeAttribute(a);
+      if (html?.removeAttribute) for (const a of C.HTML_ATTRS) html.removeAttribute(a);
     }
 
     function detachAdoptedStyleSheet() {
@@ -353,29 +357,29 @@
     function ensureStyleTag() {
       if (rt.destroyed) return null;
       try {
-        const SheetCtor = win.CSSStyleSheet || (typeof CSSStyleSheet === 'function' ? CSSStyleSheet : null);
-        if (SheetCtor && typeof SheetCtor.prototype?.replaceSync === 'function' && doc?.adoptedStyleSheets?.[Symbol.iterator]) {
-          if (!rt.adoptedSheet) { const s = new SheetCtor(); s.replaceSync(WALLPAPER_CSS); rt.adoptedSheet = s; }
+        const SC = win.CSSStyleSheet || (typeof CSSStyleSheet === 'function' ? CSSStyleSheet : null);
+        if (SC?.prototype?.replaceSync && doc?.adoptedStyleSheets?.[Symbol.iterator]) {
+          if (!rt.adoptedSheet) { const s = new SC(); s.replaceSync(C.WALLPAPER_CSS); rt.adoptedSheet = s; }
           const cur = Array.from(doc.adoptedStyleSheets);
           if (!cur.includes(rt.adoptedSheet)) doc.adoptedStyleSheets = cur.concat(rt.adoptedSheet);
-          try { doc.getElementById?.(WALLPAPER_STYLE_ID)?.remove?.(); } catch {}
+          rmNode(doc.getElementById?.(C.WALLPAPER_STYLE_ID));
           return rt.adoptedSheet;
         }
       } catch { detachAdoptedStyleSheet(); }
       if (!doc.head) return null;
-      let st = doc.getElementById?.(WALLPAPER_STYLE_ID) || null;
-      if (!st) { st = markNoTrOwned(doc.createElement('style')); st.id = WALLPAPER_STYLE_ID; st.textContent = WALLPAPER_CSS; doc.head.appendChild(st); }
-      else if (st.textContent !== WALLPAPER_CSS) st.textContent = WALLPAPER_CSS;
+      let st = doc.getElementById?.(C.WALLPAPER_STYLE_ID) || null;
+      if (!st) { st = markNoTrOwned(doc.createElement('style')); st.id = C.WALLPAPER_STYLE_ID; st.textContent = C.WALLPAPER_CSS; doc.head.appendChild(st); }
+      else if (st.textContent !== C.WALLPAPER_CSS) st.textContent = C.WALLPAPER_CSS;
       return st;
     }
 
     function syncHoleAvoidance() {
       if (rt.destroyed) return false;
       const hole = isBrowserHoleActive(), html = doc.documentElement;
-      if (!rt.state.enabled) { html?.removeAttribute?.(WALLPAPER_HOLE_ATTR); return hole; }
+      if (!rt.state.enabled) { html?.removeAttribute?.(C.WALLPAPER_HOLE_ATTR); return hole; }
       if (html) {
-        setAttrDiff(html, WALLPAPER_HOLE_ATTR, hole ? '1' : null);
-        if (hole && rt.peekActive) { rt.peekActive = false; html.removeAttribute?.(WALLPAPER_PEEK_ATTR); }
+        setAttrDiff(html, C.WALLPAPER_HOLE_ATTR, hole ? '1' : null);
+        if (hole && rt.peekActive) { rt.peekActive = false; html.removeAttribute?.(C.WALLPAPER_PEEK_ATTR); }
       }
       if (rt.rootEl) {
         rt.rootEl.hidden = hole;
@@ -399,10 +403,7 @@
       const paused = shouldPauseDynamic();
       if (rt.mediaEl && rt.mediaTag === 'VIDEO') {
         rt.videoPausedByRule = paused;
-        try {
-          if (paused) rt.mediaEl.pause?.();
-          else { const p = rt.mediaEl.play?.(); if (p && typeof p.catch === 'function') p.catch(() => {}); }
-        } catch {}
+        try { if (paused) rt.mediaEl.pause?.(); else rt.mediaEl.play?.()?.catch?.(() => {}); } catch {}
       } else rt.videoPausedByRule = false;
       if (paused || isReducedMotionActive(doc, win) || isPerformanceEcoMode(doc, win) || rt.curator.getActiveSlot().vibe === 'static') resetStageTransform();
       rt.livingStage.syncAgentBreathing(paused ? null : rt.curator.readAgentSignals());
@@ -423,49 +424,46 @@
     }
 
     function unmountSplitCurtain() {
-      rt.splitActive = false; doc.documentElement?.removeAttribute?.(WALLPAPER_SPLIT_ATTR);
-      if (rt.rawMirrorEl) { try { rt.rawMirrorEl.remove?.(); } catch {} rt.rawMirrorEl = null; }
-      if (rt.splitCurtainEl) { try { rt.splitCurtainEl.remove?.(); } catch {} rt.splitCurtainEl = null; }
+      rt.splitActive = false; doc.documentElement?.removeAttribute?.(C.WALLPAPER_SPLIT_ATTR);
+      rmNode(rt.rawMirrorEl); rt.rawMirrorEl = null;
+      rmNode(rt.splitCurtainEl); rt.splitCurtainEl = null;
     }
 
     function ensureSplitCurtain() {
       if (rt.destroyed || !doc.body || !rt.state.enabled || isBrowserHoleActive()) return;
       const html = doc.documentElement;
-      if (html) html.setAttribute(WALLPAPER_SPLIT_ATTR, '1');
+      html?.setAttribute?.(C.WALLPAPER_SPLIT_ATTR, '1');
       if (!rt.splitCurtainEl) {
         const cur = markNoTrOwned(doc.createElement('div'));
-        cur.id = WALLPAPER_SPLIT_ID; cur.setAttribute('data-prism-ignore', '1');
-        const blade = markNoTrOwned(doc.createElement('div'));
-        blade.className = 'ag-prism-wp-blade';
+        cur.id = C.WALLPAPER_SPLIT_ID; cur.setAttribute('data-prism-ignore', '1');
+        const blade = markNoTrOwned(doc.createElement('div')); blade.className = 'ag-prism-wp-blade';
         const knob = markNoTrOwned(doc.createElement('div'));
         knob.className = 'ag-prism-wp-blade-knob'; knob.textContent = '\u25C0\u25B6';
         for (const [k, v] of [['data-testid', 'prism-wp-split-knob'], ['data-prism-ignore', '1'], ['role', 'slider'], ['aria-valuemin', '10'], ['aria-valuemax', '90'], ['aria-valuenow', String(Math.round(rt.splitPct))]]) knob.setAttribute(k, v);
         cur.appendChild(blade); cur.appendChild(knob);
-
         let dragging = false;
         const onMove = (ev) => {
           if (!dragging || rt.destroyed) return;
-          const x = Number(ev && ev.clientX);
+          const x = Number(ev?.clientX);
           if (!Number.isFinite(x)) return;
           rt.splitPct = clampNum((x / Math.max(320, Number(win.innerWidth) || 1280)) * 100, 10, 90, 50);
           knob.setAttribute('aria-valuenow', String(Math.round(rt.splitPct)));
-          setStyleDiff(html, [['split-x', `${rt.splitPct.toFixed(2)}%`]], WP_PFX);
+          setStyleDiff(html, [['split-x', `${rt.splitPct.toFixed(2)}%`]], WP);
         };
-        const bindDrag = (on) => {
+        const bind = (on) => {
           const fn = on ? win.addEventListener : win.removeEventListener;
           try { fn?.call(win, 'pointermove', onMove); fn?.call(win, 'pointerup', onUp); fn?.call(win, 'pointercancel', onUp); } catch {}
         };
-        const onUp = () => { if (dragging) { dragging = false; bindDrag(false); } };
-        knob.addEventListener('pointerdown', (ev) => { ev.preventDefault?.(); ev.stopPropagation?.(); dragging = true; bindDrag(true); });
-        doc.body.appendChild(cur);
-        rt.splitCurtainEl = cur;
+        const onUp = () => { if (dragging) { dragging = false; bind(false); } };
+        knob.addEventListener('pointerdown', (ev) => { ev.preventDefault?.(); ev.stopPropagation?.(); dragging = true; bind(true); });
+        doc.body.appendChild(cur); rt.splitCurtainEl = cur;
       }
       if (rt.rootEl && rt.mediaTag === 'IMG' && rt.mediaEl?.src && !rt.rawMirrorEl) {
         const mirror = markNoTrOwned(doc.createElement('img'));
         mirror.className = 'ag-prism-wp-raw-mirror'; mirror.setAttribute('alt', ''); mirror.setAttribute('aria-hidden', 'true');
         mirror.src = rt.mediaEl.src;
-        const fitVal = rt.rootEl.style?.getPropertyValue?.(`${WP_PFX}fit`);
-        if (fitVal) mirror.style?.setProperty?.(`${WP_PFX}fit`, fitVal);
+        const fv = rt.rootEl.style?.getPropertyValue?.(`${WP}fit`);
+        if (fv) mirror.style?.setProperty?.(`${WP}fit`, fv);
         rt.rootEl.appendChild(mirror); rt.rawMirrorEl = mirror;
       }
     }
@@ -476,24 +474,23 @@
       rt.splitActive = Boolean(active) && rt.state.enabled && !isBrowserHoleActive();
       if (rt.splitActive) { rt.livingStage.clearGalleryCurtain(true); applyCssVars(); ensureSplitCurtain(); }
       else unmountSplitCurtain();
-      notify();
-      return rt.splitActive;
+      notify(); return rt.splitActive;
     }
 
     function unmountMediaNode(opts) {
       rt.livingStage.stopAmbilight(true); clearVideoTimers(); rt.videoRetryCount = 0; releaseFxCanvas();
-      rt.stageBridge?.unmountMedia?.({ preserveWebgl: Boolean(opts && opts.preserveWebgl) });
+      rt.stageBridge?.unmountMedia?.({ preserveWebgl: Boolean(opts?.preserveWebgl) });
       if (rt.mediaEl) {
         if (rt.mediaTag === 'VIDEO') {
-          if (typeof rt.stageBridge?.destroyVideoStrict === 'function') rt.stageBridge.destroyVideoStrict(rt.mediaEl, true);
-          else { releaseVideoElement(rt.mediaEl); try { rt.mediaEl.remove?.(); } catch {} }
+          if (rt.stageBridge?.destroyVideoStrict) rt.stageBridge.destroyVideoStrict(rt.mediaEl, true);
+          else { releaseVideoElement(rt.mediaEl); rmNode(rt.mediaEl); }
         } else {
           if (rt.mediaTag === 'IMG') { try { rt.mediaEl.removeAttribute?.('src'); rt.mediaEl.src = ''; } catch {} }
           else if (rt.mediaTag === 'CANVAS') { try { rt.mediaEl.width = rt.mediaEl.height = 0; } catch {} }
-          try { rt.mediaEl.remove?.(); } catch {}
+          rmNode(rt.mediaEl);
         }
       }
-      if (rt.rawMirrorEl) { try { rt.rawMirrorEl.remove?.(); } catch {} rt.rawMirrorEl = null; }
+      rmNode(rt.rawMirrorEl); rt.rawMirrorEl = null;
       rt.mediaEl = null; rt.mediaTag = ''; rt.activeSrc = '';
       revokeActiveObjectUrl();
     }
@@ -502,27 +499,23 @@
       resetStageTransform(); unmountSplitCurtain();
       rt.stageBridge?.teardownAll?.(); rt.livingStage.teardownAll(Boolean(removeStyle)); rt.homePlaque.unmount();
       rt.peekActive = false; rt.highlightRolloff = 0;
-      unmountMediaNode();
-      if (rt.rootEl) { try { rt.rootEl.remove?.(); } catch {} }
+      unmountMediaNode(); rmNode(rt.rootEl);
       try {
-        const orphan = doc.getElementById?.(WALLPAPER_ROOT_ID);
-        if (orphan) { for (const v of orphan.querySelectorAll?.('video') || []) releaseVideoElement(v); orphan.remove?.(); }
+        const orph = doc.getElementById?.(C.WALLPAPER_ROOT_ID);
+        if (orph) { for (const v of orph.querySelectorAll?.('video') || []) releaseVideoElement(v); orph.remove?.(); }
       } catch {}
       rt.rootEl = rt.stageEl = rt.dimEl = rt.grainEl = null;
       clearCssVarsAndAttrs();
-      if (removeStyle) {
-        rt.curator?.disposeDnaCanvas?.(); detachAdoptedStyleSheet();
-        try { doc.getElementById?.(WALLPAPER_STYLE_ID)?.remove?.(); } catch {}
-      }
+      if (removeStyle) { rt.curator?.disposeDnaCanvas?.(); detachAdoptedStyleSheet(); rmNode(doc.getElementById?.(C.WALLPAPER_STYLE_ID)); }
     }
 
     function ensureRootLayer() {
       if (rt.destroyed || !doc.body) return null;
       if (rt.rootEl && rt.rootEl.parentElement === doc.body && rt.stageEl) return rt.rootEl;
-      const existing = doc.getElementById?.(WALLPAPER_ROOT_ID);
-      if (existing) { for (const v of existing.querySelectorAll?.('video') || []) releaseVideoElement(v); existing.remove?.(); }
+      const ex = doc.getElementById?.(C.WALLPAPER_ROOT_ID);
+      if (ex) { for (const v of ex.querySelectorAll?.('video') || []) releaseVideoElement(v); ex.remove?.(); }
       const mkDiv = (cls) => { const d = markNoTrOwned(doc.createElement('div')); if (cls) d.className = cls; return d; };
-      const el = mkDiv(''); el.id = WALLPAPER_ROOT_ID;
+      const el = mkDiv(''); el.id = C.WALLPAPER_ROOT_ID;
       el.setAttribute('aria-hidden', 'true'); el.setAttribute('data-ag-prism-layer', 'wallpaper');
       const stage = mkDiv('ag-prism-wp-stage'), dim = mkDiv('ag-prism-wp-dim'), grain = mkDiv('ag-prism-wp-grain');
       const uri = getStaticBlueNoiseUri(doc);
@@ -531,16 +524,16 @@
       if (doc.body.firstChild && typeof doc.body.insertBefore === 'function') doc.body.insertBefore(el, doc.body.firstChild);
       else doc.body.appendChild(el);
       rt.rootEl = el; rt.stageEl = stage; rt.dimEl = dim; rt.grainEl = grain;
-      return rt.rootEl;
+      return el;
     }
 
     function attachFxAndProcedural(bgCanvas) {
       if (rt.destroyed || !rt.rootEl) return;
-      const ecoPerf = isPerformanceEcoMode(doc, win);
+      const eco = isPerformanceEcoMode(doc, win);
       if (!bgCanvas || rt.mediaTag === 'IMG' || rt.mediaTag === 'VIDEO') { releaseFxCanvas(); return; }
       const procMod = getProceduralMod();
-      if (!procMod || typeof procMod.createProceduralEngine !== 'function') return;
-      if (!rt.fxCanvasEl && !ecoPerf) {
+      if (!procMod?.createProceduralEngine) return;
+      if (!rt.fxCanvasEl && !eco) {
         const fx = markNoTrOwned(doc.createElement('canvas'));
         fx.className = 'ag-prism-wp-fx'; fx.setAttribute('aria-hidden', 'true');
         if (rt.dimEl && typeof rt.rootEl.insertBefore === 'function') rt.rootEl.insertBefore(fx, rt.dimEl);
@@ -548,11 +541,10 @@
         rt.fxCanvasEl = fx;
       }
       if (!rt.procEngine) rt.procEngine = procMod.createProceduralEngine({ window: win, document: doc, onCanvasSwap: (nx, pv) => { if (rt.mediaEl === pv) rt.mediaEl = nx; } });
-      rt.procEngine.attach(bgCanvas, ecoPerf ? null : rt.fxCanvasEl);
+      rt.procEngine.attach(bgCanvas, eco ? null : rt.fxCanvasEl);
       syncProceduralState(true);
       if (bgCanvas && rt.mediaTag === 'CANVAS') {
-        rt.curator.sampleSourceDna(null);
-        applyCssVars();
+        rt.curator.sampleSourceDna(null); applyCssVars();
         if (!doc.documentElement?.classList?.contains?.('no-transitions')) rt.curator.broadcastCuratorSync();
       }
     }
@@ -561,7 +553,7 @@
       if (rt.destroyed || !rt.stageEl) return;
       const procMod = getProceduralMod();
       rt.lastError = reasonCode || 'video-stream-blocked';
-      if (!procMod || typeof procMod.createProceduralEngine !== 'function') { rt.renderMode = 'error'; notify(); return; }
+      if (!procMod?.createProceduralEngine) { rt.renderMode = 'error'; notify(); return; }
       unmountMediaNode();
       const cv = markNoTrOwned(doc.createElement('canvas'));
       cv.className = 'ag-prism-wp-media'; cv.setAttribute('aria-hidden', 'true');
@@ -575,41 +567,31 @@
       const blobKey = targetBlobKey || `${targetRev}:${spec.slotKey}:${spec.mediaUrl || ''}`;
       if (rt.destroyed || rt.blobFallbackInFlight || rt.blobFallbackTriedKey === blobKey) return;
       if (!rt.state.enabled || spec.mediaType !== 'image') return;
-      rt.blobFallbackTriedKey = blobKey;
-      rt.blobFallbackInFlight = true;
+      rt.blobFallbackTriedKey = blobKey; rt.blobFallbackInFlight = true;
       try {
         const res = await bridge.getMediaBlob({ rev: targetRev, slot: spec.slotKey });
         if (rt.destroyed || !rt.state.enabled || rt.state.rev !== targetRev || targetImg !== rt.mediaEl) return;
-        if (!res || !res.ok || !res.base64 || !res.mimeType) {
-          rt.renderMode = 'error'; rt.lastError = (res && (res.code || res.error)) || 'csp-blocked'; notify(); return;
-        }
+        if (!res?.ok || !res.base64 || !res.mimeType) { rt.renderMode = 'error'; rt.lastError = res?.code || res?.error || 'csp-blocked'; notify(); return; }
         const bytes = decodeBase64ToBytes(res.base64, win);
         const BlobCtor = win.Blob || (typeof Blob !== 'undefined' ? Blob : null);
         const urlApi = win.URL || (typeof URL !== 'undefined' ? URL : null);
-        if (!BlobCtor || !urlApi || typeof urlApi.createObjectURL !== 'function' || bytes.length === 0) {
-          rt.renderMode = 'error'; rt.lastError = 'blob-api-unavailable'; notify(); return;
-        }
+        if (!BlobCtor || !urlApi?.createObjectURL || !bytes.length) { rt.renderMode = 'error'; rt.lastError = 'blob-api-unavailable'; notify(); return; }
         const nextUrl = urlApi.createObjectURL(new BlobCtor([bytes], { type: res.mimeType }));
         revokeActiveObjectUrl();
-        rt.activeObjectUrl = rt.activeSrc = nextUrl;
-        rt.renderMode = 'blob-fallback'; rt.lastError = '';
-        targetImg.setAttribute('data-render-mode', 'blob-fallback');
-        targetImg.src = nextUrl;
+        rt.activeObjectUrl = rt.activeSrc = nextUrl; rt.renderMode = 'blob-fallback'; rt.lastError = '';
+        targetImg.setAttribute('data-render-mode', 'blob-fallback'); targetImg.src = nextUrl;
         if (rt.rawMirrorEl) rt.rawMirrorEl.src = nextUrl;
         notify();
       } catch {
         if (!rt.destroyed) { rt.renderMode = 'error'; rt.lastError = 'csp-fallback-failed'; notify(); }
-      } finally {
-        rt.blobFallbackInFlight = false;
-      }
+      } finally { rt.blobFallbackInFlight = false; }
     }
 
     return {
-      syncBrandPriorityVars, applyCssVars, cancelCssBatchRaf, clearCssVarsAndAttrs, ensureStyleTag, syncHoleAvoidance,
+      syncBrandPriorityVars, syncDockOpenAttr, applyCssVars, cancelCssBatchRaf, clearCssVarsAndAttrs, ensureStyleTag, syncHoleAvoidance,
       ensureRootLayer, unmountRootLayer, unmountMediaNode, attachFxAndProcedural, releaseFxCanvas,
       syncProceduralState, ensureSplitCurtain, unmountSplitCurtain, setSplit, syncVideoPlayback,
-      clearVideoTimers, revokeActiveObjectUrl, activateBuiltinFallback, tryImageBlobFallback,
-      cancelParallaxRaf, resetStageTransform,
+      clearVideoTimers, revokeActiveObjectUrl, activateBuiltinFallback, tryImageBlobFallback, cancelParallaxRaf, resetStageTransform,
     };
   }
 

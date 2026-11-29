@@ -30,11 +30,13 @@ import {
   DEFAULT_WALLPAPER_CONFIG,
   DEFAULT_WALLPAPER_CONFIG_V2,
   MAX_FAVORITE_ITEMS,
+  MAX_MEDIA_PRESETS,
   PRESET_PROFILES,
   WALLPAPER_SCHEMA_VERSION,
   applySourceSwitchRecipesAndReset,
   applyTopAndSlotPatches,
   computeMediaKey,
+  getSlotMediaRecipeKeys,
   isSameSlotSource,
   isValidMediaRecipeKey,
   normalizeSlotName,
@@ -43,6 +45,17 @@ import {
   sanitizeStoredConfig,
   writeConfigFileAtomicSync,
 } from './recipe-store.mjs';
+import {
+  applyPresetToSlotAndConfig,
+  buildPresetFromSlotAndConfig,
+  cloneMediaPresetsMap,
+  deleteMediaPreset,
+  getSmartDefaultPreset,
+  isValidMediaPresetKey,
+  resolveMediaPresetByKeys,
+  sanitizeMediaPresets,
+  upsertMediaPreset,
+} from './media-preset-store.mjs';
 import {
   createEmptySteamCache,
   detectSteamLibraries,
@@ -60,6 +73,7 @@ export {
   MAX_COMPANION_DEPTH_BYTES,
   MAX_IMAGE_FILE_BYTES,
   MAX_VIDEO_FILE_BYTES,
+  MAX_MEDIA_PRESETS,
   DEFAULT_DARK_SLOT,
   DEFAULT_LIGHT_SLOT,
   PRESET_PROFILES,
@@ -77,6 +91,9 @@ export {
   sanitizeStoredConfig,
   writeConfigFileAtomicSync,
   computeMediaKey,
+  getSmartDefaultPreset,
+  isValidMediaPresetKey,
+  sanitizeMediaPresets,
 };
 
 const WIN_WALLPAPER_FILE_FILTER =
@@ -246,7 +263,120 @@ export function createWallpaperService(opts = {}) {
     };
   }
 
-  function getConfigSync() {
+  function resolveSlotKeys(activeTheme = 'dark', cfgRef = config) {
+    const activeSlotKey = normalizeSlotName(activeTheme);
+    const effectiveSlotKey = cfgRef.syncLightDarkSlot ? 'dark' : activeSlotKey;
+    return { activeSlotKey, effectiveSlotKey };
+  }
+
+  function resolveCanonicalMediaKey(slotCfg, cfgRef, slotKey) {
+    const keys = getSlotMediaRecipeKeys(slotCfg, cfgRef, slotKey);
+    if (keys.length > 0 && isValidMediaPresetKey(keys[0])) return keys[0];
+    const fb = computeMediaKey(slotCfg, slotKey);
+    return isValidMediaPresetKey(fb) ? fb : '';
+  }
+
+  function getExplicitTuningFlags(src, slotKey, targetSlot) {
+    const hasSlots = isPlainObject(src.slots);
+    const sp = hasSlots && isPlainObject(src.slots[slotKey]) ? src.slots[slotKey] : null;
+    const dp = hasOwn(src, 'slot') && targetSlot === slotKey ? (isPlainObject(src.patch) ? src.patch : src) : null;
+    const topTarget = !hasSlots && !hasOwn(src, 'slot') && targetSlot === slotKey;
+    const flatTarget = !hasSlots && targetSlot === slotKey;
+    const hasSlotField = (k) => Boolean((sp && hasOwn(sp, k)) || (dp && hasOwn(dp, k)));
+
+    const exposure = hasSlotField('exposure') || hasSlotField('opacity') || (flatTarget && hasOwn(src, 'opacity'));
+    const blurPx = hasSlotField('blurPx') || (flatTarget && hasOwn(src, 'blurPx'));
+    const scale = hasSlotField('scale') || (topTarget && hasOwn(src, 'scale'));
+    const sat = hasSlotField('sat') || (topTarget && hasOwn(src, 'sat'));
+    const stage = hasSlotField('stage') || (topTarget && hasOwn(src, 'stage'));
+    const directorMood = hasSlotField('directorMood') || hasSlotField('mood') || (topTarget && (hasOwn(src, 'directorMood') || hasOwn(src, 'mood')));
+    const fit = hasSlotField('fit') || (flatTarget && hasOwn(src, 'fit'));
+    const focalX = hasSlotField('focalX') || (topTarget && hasOwn(src, 'focalX'));
+    const focalY = hasSlotField('focalY') || (topTarget && hasOwn(src, 'focalY'));
+    const presetApplied = hasSlotField('preset');
+    const dimOverlay = hasOwn(src, 'dimOverlay');
+    const convOverlay = hasOwn(src, 'convOverlay');
+
+    const slotTouched = Boolean(exposure || blurPx || scale || sat || stage || directorMood || fit || focalX || focalY || presetApplied);
+    const topTouched = Boolean((dimOverlay || convOverlay) && targetSlot === slotKey);
+    return {
+      exposure, blurPx, scale, sat, stage, directorMood, fit, focalX, focalY,
+      dimOverlay, convOverlay, slotTouched, topTouched, any: slotTouched || topTouched,
+    };
+  }
+
+  function keyMatchesCandidates(targetKey, candidates) {
+    if (!targetKey || !Array.isArray(candidates)) return false;
+    const lowerTarget = targetKey.startsWith('path:') ? targetKey.toLowerCase() : targetKey;
+    return candidates.some((k) => k === targetKey || (k.startsWith('path:') && targetKey.startsWith('path:') && k.toLowerCase() === lowerTarget));
+  }
+
+  function applyMediaPresetsLifecycle(nextCfg, src, prevSlotSources, targetSlot, mirrorSlotKey) {
+    const resetKey = hasOwn(src, 'resetRecipeKey') && typeof src.resetRecipeKey === 'string' ? src.resetRecipeKey.trim() : '';
+    if (resetKey) {
+      const toPurge = [resetKey];
+      for (const k of ['dark', 'light']) {
+        const cands = getSlotMediaRecipeKeys(nextCfg.slots[k], nextCfg, k);
+        if (keyMatchesCandidates(resetKey, cands)) toPurge.push(...cands);
+      }
+      nextCfg.mediaPresets = deleteMediaPreset(nextCfg.mediaPresets, toPurge).mediaPresets;
+    }
+
+    for (const key of ['dark', 'light']) {
+      const slotCfg = nextCfg.slots[key];
+      const sourceChanged = !isSameSlotSource(prevSlotSources[key], slotCfg.source);
+      const explicit = getExplicitTuningFlags(src, key, targetSlot);
+      const candidates = getSlotMediaRecipeKeys(slotCfg, nextCfg, key);
+      const canonicalKey = resolveCanonicalMediaKey(slotCfg, nextCfg, key);
+      const isResetTarget = Boolean(resetKey && keyMatchesCandidates(resetKey, candidates));
+      if (!canonicalKey) continue;
+
+      if (sourceChanged) {
+        const hit = resolveMediaPresetByKeys(nextCfg.mediaPresets, candidates);
+        if (hit && !isResetTarget) {
+          applyPresetToSlotAndConfig(slotCfg, nextCfg, hit.preset, key, explicit, key === mirrorSlotKey);
+          if (explicit.any) {
+            nextCfg.mediaPresets = upsertMediaPreset(
+              nextCfg.mediaPresets,
+              canonicalKey,
+              buildPresetFromSlotAndConfig(slotCfg, nextCfg, key, hit.preset),
+              key
+            );
+          } else {
+            nextCfg.mediaPresets = upsertMediaPreset(nextCfg.mediaPresets, hit.key, { ...hit.preset }, key);
+          }
+        } else {
+          const hasLegacyRecipe = candidates.some(
+            (k) => hasOwn(nextCfg.mediaRecipes, k) && nextCfg.mediaRecipes[k]?.customized === true
+          );
+          if (!hasLegacyRecipe) {
+            applyPresetToSlotAndConfig(slotCfg, nextCfg, getSmartDefaultPreset(key), key, explicit, key === mirrorSlotKey);
+          }
+          if (explicit.any && !isResetTarget) {
+            nextCfg.mediaPresets = upsertMediaPreset(
+              nextCfg.mediaPresets,
+              canonicalKey,
+              buildPresetFromSlotAndConfig(slotCfg, nextCfg, key, null),
+              key
+            );
+          }
+        }
+      } else if (explicit.any && !isResetTarget) {
+        const hit = resolveMediaPresetByKeys(nextCfg.mediaPresets, candidates);
+        const existingPreset = hit ? hit.preset : null;
+        const writeKey = hit ? hit.key : canonicalKey;
+        nextCfg.mediaPresets = upsertMediaPreset(
+          nextCfg.mediaPresets,
+          writeKey,
+          buildPresetFromSlotAndConfig(slotCfg, nextCfg, key, existingPreset),
+          key
+        );
+      }
+    }
+  }
+
+  function getConfigSync(activeTheme = 'dark') {
+    const { activeSlotKey, effectiveSlotKey } = resolveSlotKeys(activeTheme);
     const darkM = getEffectiveSlotMedia('dark');
     const lightM = getEffectiveSlotMedia('light');
     const darkComp = streamCtrl.getSlotCompanionUrls('dark');
@@ -257,11 +387,15 @@ export function createWallpaperService(opts = {}) {
         mediaRecipesSnap[k] = { ...config.mediaRecipes[k] };
       }
     }
+    const mediaPresetsSnap = cloneMediaPresetsMap(config.mediaPresets);
     return {
       version: 1,
       schemaVersion: WALLPAPER_SCHEMA_VERSION,
       enabled: Boolean(config.enabled),
       syncLightDarkSlot: Boolean(config.syncLightDarkSlot),
+      adaptiveTint: config.adaptiveTint !== false,
+      activeSlotKey,
+      effectiveSlotKey,
       pauseOnBlur: Boolean(config.pauseOnBlur),
       peekHotkey: config.peekHotkey || 'Alt+Shift+P',
       mediaPath: config.mediaPath || '',
@@ -301,6 +435,7 @@ export function createWallpaperService(opts = {}) {
         light: { ...config.slots.light, source: { ...config.slots.light.source }, advanced: { ...config.slots.light.advanced } },
       },
       mediaRecipes: mediaRecipesSnap,
+      mediaPresets: mediaPresetsSnap,
       rev: streamCtrl.getRev(),
       serverRunning: streamCtrl.isRunning(),
       mediaError,
@@ -308,10 +443,19 @@ export function createWallpaperService(opts = {}) {
   }
 
   function getStateSync(activeTheme = 'dark') {
-    const cfgSnap = getConfigSync();
+    const normTheme = normalizeSlotName(activeTheme);
+    const cfgSnap = getConfigSync(normTheme);
     return {
-      ok: true, config: cfgSnap, activeTheme: activeTheme === 'light' ? 'light' : 'dark',
-      steam: getSteamSummary(), diagnostics: getDiagnostics(), serverRunning: cfgSnap.serverRunning,
+      ok: true,
+      config: cfgSnap,
+      activeTheme: normTheme,
+      activeSlotKey: cfgSnap.activeSlotKey,
+      effectiveSlotKey: cfgSnap.effectiveSlotKey,
+      adaptiveTint: cfgSnap.adaptiveTint,
+      mediaPresets: cfgSnap.mediaPresets,
+      steam: getSteamSummary(),
+      diagnostics: getDiagnostics(),
+      serverRunning: cfgSnap.serverRunning,
     };
   }
 
@@ -327,7 +471,13 @@ export function createWallpaperService(opts = {}) {
     const prevDarkPath = config.slots?.dark?.source?.path || '';
     const prevLightPath = config.slots?.light?.source?.path || '';
     const prevSlotSources = { dark: { ...config.slots.dark.source }, light: { ...config.slots.light.source } };
-    const targetSlot = hasOwn(src, 'slot') ? normalizeSlotName(src.slot) : 'dark';
+    const nextSyncLightDark = hasOwn(src, 'syncLightDarkSlot') ? Boolean(src.syncLightDarkSlot) : Boolean(config.syncLightDarkSlot);
+    const resolvedTheme = hasOwn(src, 'activeTheme')
+      ? normalizeSlotName(src.activeTheme)
+      : (activeTheme ? normalizeSlotName(activeTheme) : (hasOwn(src, 'slot') ? normalizeSlotName(src.slot) : 'dark'));
+    const targetSlot = hasOwn(src, 'slot')
+      ? normalizeSlotName(src.slot)
+      : (nextSyncLightDark ? 'dark' : resolvedTheme);
 
     const { hasTopOpacity, hasTopBlur, hasTopFit } = applyTopAndSlotPatches(nextCfg, src, targetSlot);
 
@@ -406,9 +556,10 @@ export function createWallpaperService(opts = {}) {
         ? 'dark'
         : lightChanged && !darkChanged
           ? 'light'
-          : activeTheme === 'light'
+          : resolvedTheme === 'light' && !nextCfg.syncLightDarkSlot
             ? 'light'
             : 'dark';
+    applyMediaPresetsLifecycle(nextCfg, src, prevSlotSources, targetSlot, mirrorSlotKey);
     const nextActive = nextSlotMedia[mirrorSlotKey] || nextSlotMedia.dark || nextSlotMedia.light || null;
     const mirrorSrc = nextCfg.slots[mirrorSlotKey].source;
     if (mirrorSrc.kind === 'builtin') {
@@ -428,12 +579,13 @@ export function createWallpaperService(opts = {}) {
       nextCfg.path = '';
       nextCfg.mediaType = '';
     }
-    if (!hasTopFit) nextCfg.fit = nextCfg.slots.dark.fit;
-    if (!hasTopOpacity) nextCfg.opacity = clampNumber(nextCfg.slots.dark.exposure, 0.05, 0.85, nextCfg.opacity, 2);
-    if (!hasTopBlur) nextCfg.blurPx = clampNumber(nextCfg.slots.dark.blurPx, 0, 24, nextCfg.blurPx, 0);
+    const mirrorSlotObj = nextCfg.slots[mirrorSlotKey] || nextCfg.slots.dark;
+    if (!hasTopFit) nextCfg.fit = mirrorSlotObj.fit;
+    if (!hasTopOpacity) nextCfg.opacity = clampNumber(mirrorSlotObj.exposure, 0.05, 0.85, nextCfg.opacity, 2);
+    if (!hasTopBlur) nextCfg.blurPx = clampNumber(mirrorSlotObj.blurPx, 0, 24, nextCfg.blurPx, 0);
 
     try { writeConfigFileAtomicSync(configPath, nextCfg); } catch (err) {
-      return { ok: false, code: 'config-write-failed', error: String(err?.message || 'Failed to write wallpaper config'), config: getConfigSync() };
+      return { ok: false, code: 'config-write-failed', error: String(err?.message || 'Failed to write wallpaper config'), config: getConfigSync(resolvedTheme) };
     }
 
     const pathChanged = (nextCfg.slots.dark.source.path || '') !== prevDarkPath || (nextCfg.slots.light.source.path || '') !== prevLightPath;
@@ -447,10 +599,16 @@ export function createWallpaperService(opts = {}) {
     else if (hasAnyExternalActiveMedia()) await streamCtrl.ensureMediaServer(rotateOnPathChange && pathChanged);
     else streamCtrl.deactivateMedia();
 
+    const outTheme = hasOwn(src, 'slot') ? targetSlot : resolvedTheme;
+    const cfgSnap = getConfigSync(outTheme);
     const hasWarnings = Object.keys(slotWarnings).length > 0;
     return {
       ok: true,
-      config: getConfigSync(),
+      config: cfgSnap,
+      activeSlotKey: cfgSnap.activeSlotKey,
+      effectiveSlotKey: cfgSnap.effectiveSlotKey,
+      adaptiveTint: cfgSnap.adaptiveTint,
+      mediaPresets: cfgSnap.mediaPresets,
       steam: getSteamSummary(),
       diagnostics: getDiagnostics(),
       serverRunning: streamCtrl.isRunning(),
@@ -471,8 +629,10 @@ export function createWallpaperService(opts = {}) {
         return { ok: true, canceled: false, path: checked.realPath, mediaType: checked.mediaType, mimeType: checked.mimeType, config: getConfigSync() };
       }
       const enableOnPick = payload?.autoEnable !== false ? true : config.enabled;
-      const slotKey = hasOwn(payload, 'slot') ? normalizeSlotName(payload.slot) : 'dark';
-      const saved = await savePatchUnlocked({ slot: slotKey, mediaPath: checked.realPath, enabled: enableOnPick }, { rotateOnPathChange: true });
+      const slotKey = hasOwn(payload, 'slot')
+        ? normalizeSlotName(payload.slot)
+        : (config.syncLightDarkSlot ? 'dark' : normalizeSlotName(payload.activeTheme || 'dark'));
+      const saved = await savePatchUnlocked({ slot: slotKey, mediaPath: checked.realPath, enabled: enableOnPick }, { rotateOnPathChange: true, activeTheme: slotKey });
       return { ...saved, canceled: false, path: checked.realPath, mediaType: checked.mediaType, mimeType: checked.mimeType };
     });
   }
@@ -597,7 +757,9 @@ export function createWallpaperService(opts = {}) {
   function selectSteamItem(payload = {}) {
     return enqueueWrite(async () => {
       const idStr = String(payload.workshopId || payload.steamId || payload.id || '').trim();
-      const slotKey = normalizeSlotName(payload.slot);
+      const slotKey = hasOwn(payload, 'slot')
+        ? normalizeSlotName(payload.slot)
+        : (config.syncLightDarkSlot ? 'dark' : normalizeSlotName(payload.activeTheme || 'dark'));
       const resolved = resolveAuthorizedSteamItem(steamCache, config.steam?.authorizedRoot || '', idStr, validateOpts);
       if (!resolved.ok) {
         return { ok: false, code: resolved.status === 403 ? 'steam-not-authorized' : 'steam-item-not-found', error: resolved.error || 'Steam workshop item not available', config: getConfigSync() };
@@ -613,7 +775,7 @@ export function createWallpaperService(opts = {}) {
       const saved = await savePatchUnlocked({
         enabled: payload.autoEnable !== false ? true : config.enabled,
         slots: { [slotKey]: { source: { kind: 'steam', steamId: idStr, path: chosenMedia.realPath, ...(coverOnly ? { coverOnly: true } : {}) } } },
-      }, { rotateOnPathChange: true });
+      }, { rotateOnPathChange: true, activeTheme: slotKey });
       return { ...saved, steamId: idStr, slot: slotKey, coverOnly };
     });
   }
@@ -660,7 +822,10 @@ export function createWallpaperService(opts = {}) {
       if (!RECENT_ID_RE.test(idStr)) return { ok: false, code: 'invalid-recent-id', error: 'Invalid recent media ID', config: getConfigSync() };
       const entry = (config.library?.recent || []).find((r) => r.id === idStr);
       if (!entry || !entry.path) return { ok: false, code: 'recent-not-found', error: 'Recent media entry not found', config: getConfigSync() };
-      return savePatchUnlocked({ slot: normalizeSlotName(payload.slot), mediaPath: entry.path, enabled: payload.autoEnable !== false ? true : config.enabled }, { rotateOnPathChange: true });
+      const slotKey = hasOwn(payload, 'slot')
+        ? normalizeSlotName(payload.slot)
+        : (config.syncLightDarkSlot ? 'dark' : normalizeSlotName(payload.activeTheme || 'dark'));
+      return savePatchUnlocked({ slot: slotKey, mediaPath: entry.path, enabled: payload.autoEnable !== false ? true : config.enabled }, { rotateOnPathChange: true, activeTheme: slotKey });
     });
   }
 
@@ -736,11 +901,86 @@ export function createWallpaperService(opts = {}) {
     });
   }
 
+  function resetMediaPreset(payload = {}, activeTheme = 'dark') {
+    return enqueueWrite(() => {
+      const nextCfg = sanitizeStoredConfig(config);
+      const reqSlot = hasOwn(payload, 'slot')
+        ? normalizeSlotName(payload.slot)
+        : (nextCfg.syncLightDarkSlot ? 'dark' : normalizeSlotName(activeTheme));
+      const effSlot = nextCfg.syncLightDarkSlot ? 'dark' : reqSlot;
+      const rawKey = typeof payload.mediaKey === 'string' ? payload.mediaKey.trim() : '';
+      let targetKey = rawKey;
+      if (rawKey) {
+        if (!isValidMediaPresetKey(rawKey)) {
+          return { ok: false, code: 'invalid-media-key', error: 'Invalid wallpaper mediaKey', config: getConfigSync(reqSlot) };
+        }
+      } else {
+        targetKey = resolveCanonicalMediaKey(nextCfg.slots[effSlot], nextCfg, effSlot);
+      }
+
+      const purgeKeys = targetKey ? [targetKey] : [];
+      const matchedSlots = [];
+      for (const k of ['dark', 'light']) {
+        const cands = getSlotMediaRecipeKeys(nextCfg.slots[k], nextCfg, k);
+        if (targetKey && keyMatchesCandidates(targetKey, cands)) {
+          matchedSlots.push(k);
+          purgeKeys.push(...cands);
+        }
+      }
+
+      const delPreset = deleteMediaPreset(nextCfg.mediaPresets, purgeKeys);
+      nextCfg.mediaPresets = delPreset.mediaPresets;
+      let removedRecipe = false;
+      if (isPlainObject(nextCfg.mediaRecipes)) {
+        for (const rk of Object.keys(nextCfg.mediaRecipes)) {
+          if (hasOwn(nextCfg.mediaRecipes, rk) && keyMatchesCandidates(rk, purgeKeys)) {
+            delete nextCfg.mediaRecipes[rk];
+            removedRecipe = true;
+          }
+        }
+      }
+      const removed = Boolean(delPreset.removed || removedRecipe);
+
+      for (const k of matchedSlots) {
+        const def = getSmartDefaultPreset(k);
+        applyPresetToSlotAndConfig(nextCfg.slots[k], nextCfg, def, k, {}, k === effSlot);
+        if (nextCfg.slots[k].advanced) {
+          nextCfg.slots[k].advanced.focalMode = 'auto';
+          nextCfg.slots[k].advanced.depthSandwich = 'auto';
+          nextCfg.slots[k].advanced.selectedSwatchIndex = 0;
+        }
+        if (k === effSlot) {
+          nextCfg.opacity = clampNumber(def.exposure, 0.05, 0.85, nextCfg.opacity, 2);
+          nextCfg.blurPx = def.blurPx;
+          nextCfg.fit = def.fit;
+        }
+      }
+
+      try { writeConfigFileAtomicSync(configPath, nextCfg); } catch (err) {
+        return { ok: false, code: 'config-write-failed', error: String(err?.message || 'Failed to write wallpaper config'), config: getConfigSync(reqSlot) };
+      }
+      config = nextCfg;
+      const cfgSnap = getConfigSync(reqSlot);
+      return {
+        ok: true,
+        mediaKey: targetKey,
+        slot: reqSlot,
+        removed,
+        activeSlotKey: cfgSnap.activeSlotKey,
+        effectiveSlotKey: cfgSnap.effectiveSlotKey,
+        adaptiveTint: cfgSnap.adaptiveTint,
+        mediaPresets: cfgSnap.mediaPresets,
+        config: cfgSnap,
+      };
+    });
+  }
+
   async function handleRpc(action, payload = {}, hooks = {}) {
     if (disposed) return { ok: false, code: 'service-disposed', error: 'Wallpaper service is disposed' };
     const act = String(action || '').trim();
     const input = isPlainObject(payload) ? payload : {};
     const safeHooks = isPlainObject(hooks) ? hooks : {};
+    const hookTheme = typeof safeHooks.getActiveTheme === 'function' ? safeHooks.getActiveTheme() : '';
 
     if (act === 'get-config' || act === 'get-state') {
       await _writeQueue;
@@ -751,29 +991,31 @@ export function createWallpaperService(opts = {}) {
       } else {
         await streamCtrl.stopServerSync();
       }
-      return getStateSync(typeof safeHooks.getActiveTheme === 'function' ? safeHooks.getActiveTheme() : 'dark');
+      return getStateSync(hookTheme || 'dark');
     }
     if (act === 'save-config' || act === 'set-config') {
-      return savePatch(input, { activeTheme: typeof safeHooks.getActiveTheme === 'function' ? safeHooks.getActiveTheme() : '' });
+      return savePatch(input, { activeTheme: hookTheme });
     }
-    if (act === 'pick-media') return pickMediaNative(input);
+    if (act === 'reset-media-preset') return resetMediaPreset(input, hookTheme || 'dark');
+    if (act === 'pick-media') return pickMediaNative(hookTheme && !hasOwn(input, 'slot') ? { ...input, activeTheme: hookTheme } : input);
     if (act === 'clear-media') return clearMedia(input);
     if (act === 'get-media-blob') return getMediaBlob(input);
     if (act === 'detect-steam') return detectSteamLibraries({ platform, execFileImpl, validateOpts, steamRegQueryImpl: opts.steamRegQueryImpl, steamRootsOverride: opts.steamRootsOverride });
     if (act === 'authorize-steam') return authorizeSteamRoot(hasOwn(input, 'path') ? input.path : (hasOwn(input, 'authorizedRoot') ? input.authorizedRoot : ''));
     if (act === 'scan-steam') return scanSteamLibrary();
-    if (act === 'select-steam') return selectSteamItem(input);
+    if (act === 'select-steam') return selectSteamItem(hookTheme && !hasOwn(input, 'slot') ? { ...input, activeTheme: hookTheme } : input);
     if (act === 'toggle-favorite') return toggleFavorite(input);
     if (act === 'remove-recent') return removeRecent(input);
-    if (act === 'select-recent') return selectRecent(input);
+    if (act === 'select-recent') return selectRecent(hookTheme && !hasOwn(input, 'slot') ? { ...input, activeTheme: hookTheme } : input);
     if (act === 'dispatch-ui') return typeof safeHooks.dispatchUi === 'function' ? safeHooks.dispatchUi(input) : { ok: true, dispatched: false, command: String(input.command || '') };
     if (act === 'request-runtime-bundle') return typeof safeHooks.deliverRuntimeBundle === 'function' ? safeHooks.deliverRuntimeBundle(input) : { ok: true, delivered: false };
     if (act === 'request-hud-bundle') return typeof safeHooks.deliverHudBundle === 'function' ? safeHooks.deliverHudBundle(input) : { ok: true, delivered: false };
     if (act === 'status') {
-      const snap = getConfigSync();
+      const snap = getConfigSync(hookTheme || 'dark');
       return {
         ok: true, enabled: snap.enabled, serverRunning: snap.serverRunning, mediaType: snap.mediaType,
         hasMedia: Boolean(activeMedia && snap.mediaPath), mediaUrl: snap.mediaUrl, slotMediaUrls: snap.slotMediaUrls,
+        activeSlotKey: snap.activeSlotKey, effectiveSlotKey: snap.effectiveSlotKey, adaptiveTint: snap.adaptiveTint,
         rev: snap.rev, mediaError: snap.mediaError, config: snap, steam: getSteamSummary(), diagnostics: getDiagnostics(),
       };
     }

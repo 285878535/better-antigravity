@@ -13,6 +13,195 @@
   const r2 = (v) => Number(v.toFixed(2));
   const r3 = (v) => Number(v.toFixed(3));
   const r4 = (v) => Number(v.toFixed(4));
+  const RAD_TO_DEG = 180 / Math.PI;
+
+  function linearToSrgb255(lin) {
+    const c = clamp(lin, 0, 1, 0);
+    return Math.round(clamp((c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055) * 255, 0, 255, 0));
+  }
+  function rgbToHex(rgb) {
+    const a = parseRgb(rgb, [154, 161, 173]);
+    return '#' + [0, 1, 2].map((i) => Math.round(clamp(a[i], 0, 255, 0)).toString(16).padStart(2, '0')).join('');
+  }
+  // 轻量 sRGB <-> OKLCH / HCT Tone(0..100) 色彩空间转换
+  function srgbToOklch(rgb) {
+    const c = parseRgb(rgb, [128, 128, 128]);
+    const rl = SRGB_LUT[Math.round(c[0])], gl = SRGB_LUT[Math.round(c[1])], bl = SRGB_LUT[Math.round(c[2])];
+    const l_ = Math.cbrt(Math.max(0, 0.4122214708 * rl + 0.5363325363 * gl + 0.0514459929 * bl));
+    const m_ = Math.cbrt(Math.max(0, 0.2119034982 * rl + 0.6806995451 * gl + 0.1073969566 * bl));
+    const s_ = Math.cbrt(Math.max(0, 0.0883024619 * rl + 0.2817188376 * gl + 0.6299787005 * bl));
+    const L = clamp(0.2104542553 * l_ + 0.793617785 * m_ - 0.0040720468 * s_, 0, 1, 0.5);
+    const A = 1.9779984951 * l_ - 2.428592205 * m_ + 0.4505937099 * s_;
+    const B = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.808675766 * s_;
+    const C = clamp(Math.sqrt(A * A + B * B), 0, 0.4, 0);
+    let H = Math.atan2(B, A) * RAD_TO_DEG; if (H < 0) H += 360;
+    const yn = 0.2126729 * rl + 0.7151522 * gl + 0.0721750 * bl;
+    const fy = yn > 216 / 24389 ? Math.cbrt(yn) : ((24389 / 27) * yn + 16) / 116;
+    return { L: r4(L), C: r4(C), H: r2(H % 360), tone: r2(clamp(116 * fy - 16, 0, 100, 50)) };
+  }
+  function oklchToSrgb(L, C, Hdeg) {
+    const hRad = ((Number(Hdeg) || 0) * Math.PI) / 180, lc = clamp(L, 0, 1, 0.5), cc = clamp(C, 0, 0.4, 0);
+    const A = cc * Math.cos(hRad), B = cc * Math.sin(hRad);
+    const l_ = lc + 0.3963377774 * A + 0.2158037573 * B, m_ = lc - 0.1055613458 * A - 0.0638541728 * B, s_ = lc - 0.0894841775 * A - 1.291485548 * B;
+    const l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+    return [
+      linearToSrgb255(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+      linearToSrgb255(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+      linearToSrgb255(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s),
+    ];
+  }
+  // 护城河 ①：画面主体自动避让（Smart Subject Yield）
+  function computeSmartSubjectYield(focal, layoutMetrics, dockOpen) {
+    const f = focal && typeof focal === 'object' ? focal : {};
+    const rFx = Number.isFinite(Number(f.focalX)) ? Number(f.focalX) : (Number.isFinite(Number(f.fx)) ? Number(f.fx) : 0.5);
+    const rFy = Number.isFinite(Number(f.focalY)) ? Number(f.focalY) : (Number.isFinite(Number(f.fy)) ? Number(f.fy) : 0.42);
+    const fx = rFx > 1.01 ? clamp(rFx / 100, 0, 1, 0.5) : clamp(rFx, 0, 1, 0.5);
+    const fy = rFy > 1.01 ? clamp(rFy / 100, 0, 1, 0.42) : clamp(rFy, 0, 1, 0.42);
+    const lm = layoutMetrics && typeof layoutMetrics === 'object' ? layoutMetrics : {};
+    const vw = Math.max(360, Number(lm.viewportW) || ((Number(lm.seatLeft) || 257) + (Number(lm.seatWidth) || 1183)) || 1440);
+    const sbRatio = clamp(clamp(Number(lm.sidebarWidth !== undefined ? lm.sidebarWidth : lm.seatLeft), 0, vw * 0.42, vw * 0.20) / vw, 0, 0.35, 0.20);
+    const isDock = dockOpen !== undefined ? Boolean(dockOpen) : Boolean(lm.dockOpen);
+    const balX = fx < 0.54 ? clamp(fx * 100 + clamp((0.54 - fx) * sbRatio * 96, 0, 14, 0), 0, 100, 50) : clamp(fx * 100, 0, 100, 50);
+    const balY = clamp(fy * 100 < 16 ? 16 + (fy * 100) * 0.25 : fy * 100, 0, 100, 42);
+    const focalX = r2(balX), focalY = r2(balY);
+    const yieldShiftX = isDock ? r2(-(6 + clamp((fx - 0.28) / 0.38, 0, 1, 0.5) * 3)) : 0;
+    return { focalX, focalY, focalXCss: `${focalX}%`, focalYCss: `${focalY}%`, yieldShiftX, yieldShiftCss: `${yieldShiftX}%`, dockOpen: isDock };
+  }
+  // 护城河 ②：4 区独立空间明暗场（Spatial Luminance Field）
+  function solveSpatialZoneAlphas(rawZones, isLight) {
+    const light = Boolean(isLight), rz = rawZones && typeof rawZones === 'object' ? rawZones : {};
+    const caps = { top: 0.44, left: 0.38, center: 0.42, bottom: 0.44 }, out = {};
+    for (const key of ['top', 'left', 'center', 'bottom']) {
+      const z = rz[key] && typeof rz[key] === 'object' ? rz[key] : { luma: light ? 0.82 : 0.16, clutter: 0.08 };
+      const luma = clamp(z.luma, 0, 1, light ? 0.82 : 0.16), clutter = clamp(z.clutter, 0, 1, 0.08), cap = caps[key];
+      const contrastRisk = light ? clamp((0.72 - luma) / 0.62, 0, 1, 0) : clamp((luma - 0.26) / 0.62, 0, 1, 0);
+      const busy = clamp((clutter - 0.20) / 0.65, 0, 1, 0);
+      const need = Math.max(contrastRisk * 0.92, busy * (light ? 0.48 : 0.52), contrastRisk * 0.68 + busy * 0.34);
+      out[key] = { luma: r4(luma), clutter: r4(clutter), alpha: r3(need <= 0.02 ? 0 : clamp(need * cap, 0, cap, 0)) };
+    }
+    return out;
+  }
+  function analyzeSpatialLuminanceField(rgba, width, height, opts) {
+    const light = Boolean(opts?.isLight), rw = Math.max(1, Math.floor(Number(width) || 0)), rh = Math.max(1, Math.floor(Number(height) || 0));
+    if (!rgba || rgba.length < 16 || rw < 2 || rh < 2) return solveSpatialZoneAlphas(null, light);
+    const av = rgba.length >> 2, ew = Math.min(rw, av), eh = Math.max(1, Math.min(rh, (av / ew) | 0));
+    const st = ew >= 96 && eh >= 54 ? 2 : 1, sw = Math.ceil(ew / st), sh = Math.ceil(eh / st), cnt = sw * sh;
+    const pL = new Float32Array(cnt), vd = new Uint8Array(cnt);
+    for (let sy = 0; sy < sh; sy++) {
+      const sR = sy * st * ew, dR = sy * sw;
+      for (let sx = 0; sx < sw; sx++) {
+        const o = (sR + sx * st) << 2; if (rgba[o + 3] < 20) continue;
+        const idx = dR + sx; vd[idx] = 1;
+        pL[idx] = 0.2126 * SRGB_LUT[rgba[o]] + 0.7152 * SRGB_LUT[rgba[o + 1]] + 0.0722 * SRGB_LUT[rgba[o + 2]];
+      }
+    }
+    const mk = () => ({ sL: 0, s2: 0, sG: 0, hi: 0, lo: 1, n: 0 });
+    const acc = { top: mk(), left: mk(), center: mk(), bottom: mk() };
+    const tLim = Math.max(1, Math.ceil(sh * 0.1)), bSt = Math.min(sh - 1, Math.floor(sh * 0.82));
+    const lLim = Math.max(1, Math.ceil(sw * 0.22)), rLim = Math.max(lLim + 1, Math.floor(sw * 0.84));
+    const push = (b, lv, g) => { b.sL += lv; b.s2 += lv * lv; b.sG += g; b.n++; if (lv > b.hi) b.hi = lv; if (lv < b.lo) b.lo = lv; };
+    for (let y = 0; y < sh; y++) {
+      const r0 = y * sw, r1 = y + 1 < sh ? r0 + sw : r0;
+      for (let x = 0; x < sw; x++) {
+        const i = r0 + x; if (!vd[i]) continue;
+        const lv = pL[i], g = Math.abs(pL[x + 1 < sw ? i + 1 : i] - lv) + Math.abs(pL[r1 + x] - lv);
+        if (y < tLim) push(acc.top, lv, g);
+        if (x < lLim) push(acc.left, lv, g);
+        if (y >= bSt) push(acc.bottom, lv, g);
+        if (x >= lLim && x < rLim && y >= tLim && y < bSt) push(acc.center, lv, g);
+      }
+    }
+    const raw = {};
+    for (const k of ['top', 'left', 'center', 'bottom']) {
+      const b = acc[k];
+      if (!b.n) { raw[k] = { luma: light ? 0.82 : 0.16, clutter: 0.06 }; continue; }
+      const m = b.sL / b.n, sd = Math.sqrt(Math.max(0, b.s2 / b.n - m * m));
+      raw[k] = { luma: r4(light ? m * 0.72 + b.lo * 0.28 : m * 0.72 + b.hi * 0.28), clutter: r4(clamp((b.sG / b.n) * 2.4 + sd * 1.35, 0, 1, 0)) };
+    }
+    return solveSpatialZoneAlphas(raw, light);
+  }
+  function estimateSpatialZonesFromDna(dna, isLight) {
+    const light = Boolean(isLight), d = dna && typeof dna === 'object' ? dna : {};
+    const mL = clamp(d.meanLuma, 0, 1, light ? 0.8 : 0.16), ed = clamp((Number(d.edgeDensity) || 0.04) * 2.5, 0, 1, 0.1);
+    const g = Array.isArray(d.gridLuma) ? d.gridLuma : null, c = (r, k) => (g && Array.isArray(g[r]) ? clamp(g[r][k], 0, 1, mL) : mL);
+    return solveSpatialZoneAlphas({
+      top: { luma: clamp(d.topRowGlare, 0, 1, (c(0, 0) + c(0, 1) + c(0, 2) + c(0, 3)) * 0.25), clutter: ed },
+      left: { luma: (c(0, 0) + c(1, 0) + c(2, 0)) / 3, clutter: ed },
+      center: { luma: (c(0, 1) + c(0, 2) + c(1, 1) + c(1, 2) + c(2, 1) + c(2, 2)) / 6, clutter: ed },
+      bottom: { luma: (c(2, 0) + c(2, 1) + c(2, 2) + c(2, 3)) * 0.25, clutter: ed },
+    }, light);
+  }
+  function extractDualPaletteFromRgba(rgba, width, height) {
+    const fb = { effectiveChroma: 0.01, isMonochrome: true, vibrantSeed: [154, 161, 173], mutedSeed: [26, 29, 36] };
+    const rw = Math.max(1, Math.floor(Number(width) || 0)), rh = Math.max(1, Math.floor(Number(height) || 0));
+    if (!rgba || rgba.length < 16 || rw < 2 || rh < 2) return fb;
+    const av = rgba.length >> 2, ew = Math.min(rw, av), eh = Math.max(1, Math.min(rh, (av / ew) | 0));
+    const st = ew >= 96 && eh >= 54 ? 2 : 1, ch = new Float32Array(Math.ceil(ew / st) * Math.ceil(eh / st));
+    let vc = 0, cS = 0, mR = 0, mG = 0, mB = 0, mW = 0;
+    const hR = new Float64Array(12), hG = new Float64Array(12), hB = new Float64Array(12), hW = new Float64Array(12), hC = new Int32Array(12);
+    for (let y = 0; y < eh; y += st) {
+      const rO = y * ew;
+      for (let x = 0; x < ew; x += st) {
+        const o = (rO + x) << 2; if (rgba[o + 3] < 20) continue;
+        const r = rgba[o], g = rgba[o + 1], b = rgba[o + 2];
+        const rl = SRGB_LUT[r], gl = SRGB_LUT[g], bl = SRGB_LUT[b];
+        const lm = 0.4122214708 * rl + 0.5363325363 * gl + 0.0514459929 * bl;
+        const mm = 0.2119034982 * rl + 0.6806995451 * gl + 0.1073969566 * bl;
+        const sm = 0.0883024619 * rl + 0.2817188376 * gl + 0.6299787005 * bl;
+        const l_ = lm > 0 ? Math.cbrt(lm) : 0, m_ = mm > 0 ? Math.cbrt(mm) : 0, s_ = sm > 0 ? Math.cbrt(sm) : 0;
+        const oL = 0.2104542553 * l_ + 0.793617785 * m_ - 0.0040720468 * s_;
+        const oA = 1.9779984951 * l_ - 2.428592205 * m_ + 0.4505937099 * s_;
+        const oB = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.808675766 * s_;
+        const oC = Math.min(0.4, Math.sqrt(oA * oA + oB * oB));
+        ch[vc++] = oC; cS += oC;
+        const mw = oL >= 0.14 && oL <= 0.9 ? 1.2 : 0.6;
+        mR += r * mw; mG += g * mw; mB += b * mw; mW += mw;
+        if (oC >= 0.025) {
+          let h = Math.atan2(oB, oA) * RAD_TO_DEG; if (h < 0) h += 360;
+          const bn = Math.min(11, (h / 30) | 0), vw = (0.2 + oC * 16) * (oL >= 0.24 && oL <= 0.84 ? 1.35 : 0.65);
+          hR[bn] += r * vw; hG[bn] += g * vw; hB[bn] += b * vw; hW[bn] += vw; hC[bn]++;
+        }
+      }
+    }
+    if (!vc) return fb;
+    const sc = ch.subarray(0, vc); sc.sort();
+    const effectiveChroma = r4((cS / vc) * 0.55 + sc[Math.min(vc - 1, (vc * 0.88) | 0)] * 0.45);
+    const isMonochrome = effectiveChroma < 0.03;
+    let bestB = -1, bestS = 0;
+    for (let b = 0; b < 12; b++) if (hC[b] && hW[b] > 0) { const s = Math.pow(hC[b], 0.62) * (hW[b] / hC[b]); if (s > bestS) { bestS = s; bestB = b; } }
+    const mutedSeed = mW > 0 ? [Math.round(mR / mW), Math.round(mG / mW), Math.round(mB / mW)] : [26, 29, 36];
+    const vibrantSeed = bestB >= 0 && !isMonochrome ? [Math.round(hR[bestB] / hW[bestB]), Math.round(hG[bestB] / hW[bestB]), Math.round(hB[bestB] / hW[bestB])] : (isMonochrome ? [154, 161, 173] : mutedSeed.slice());
+    return { effectiveChroma, isMonochrome, vibrantSeed, mutedSeed };
+  }
+  function resolveDualPaletteTokens(rawOrSeed, isLight) {
+    const light = Boolean(isLight);
+    let raw = rawOrSeed;
+    if (Array.isArray(rawOrSeed)) { const ok = srgbToOklch(rawOrSeed); raw = { effectiveChroma: ok.C, isMonochrome: ok.C < 0.03, vibrantSeed: rawOrSeed, mutedSeed: rawOrSeed }; }
+    else if (!raw || typeof raw !== 'object') raw = { effectiveChroma: 0.01, isMonochrome: true, vibrantSeed: [154, 161, 173], mutedSeed: [26, 29, 36] };
+    const effC = clamp(raw.effectiveChroma, 0, 0.4, 0), isMono = raw.isMonochrome === true || effC < 0.03;
+    const fmt = (vRgb, mRgb, sRgb, mono, tone) => {
+      const vT = `${vRgb[0]},${vRgb[1]},${vRgb[2]}`, mT = `${mRgb[0]},${mRgb[1]},${mRgb[2]}`, sT = `${sRgb[0]},${sRgb[1]},${sRgb[2]}`;
+      return {
+        isMonochrome: mono, effectiveChroma: r4(effC), vibrantRgb: vRgb, vibrantTuple: vT, vibrantHex: rgbToHex(vRgb),
+        vibrantSoft: `rgba(${vT},${light ? (mono ? '0.11' : '0.12') : (mono ? '0.14' : '0.16')})`,
+        vibrantBorder: `rgba(${vT},${light ? (mono ? '0.26' : '0.32') : (mono ? '0.32' : '0.38')})`,
+        mutedRgb: mRgb, mutedTuple: mT, mutedHex: rgbToHex(mRgb), surfaceTintRgb: sRgb, surfaceTintTuple: sT,
+        surfacePaperBg: light ? `rgba(${sT},0.92)` : `rgba(${sT},${mono ? '0.78' : '0.76'})`,
+        surfaceBorder: mono ? (light ? 'rgba(74,81,94,0.14)' : 'rgba(212,216,224,0.14)') : `rgba(${vT},${light ? '0.18' : '0.22'})`,
+        refractColor: mono ? (light ? 'rgba(154,161,173,0.28)' : 'rgba(212,216,224,0.24)') : `rgba(${vT},${light ? '0.26' : '0.32'})`,
+        lightTone: tone,
+      };
+    };
+    if (isMono) return fmt(light ? [74, 81, 94] : [212, 216, 224], light ? [248, 249, 251] : [27, 30, 36], light ? [249, 250, 252] : [24, 26, 32], true, light ? 98 : 16);
+    const vOk = srgbToOklch(raw.vibrantSeed || [154, 161, 173]), mOk = srgbToOklch(raw.mutedSeed || raw.vibrantSeed || [154, 161, 173]);
+    const vHue = vOk.C >= 0.015 ? vOk.H : (mOk.C >= 0.015 ? mOk.H : 220), mHue = mOk.C >= 0.015 ? mOk.H : vHue;
+    const vRgb = oklchToSrgb(light ? clamp(0.45 + (vOk.L - 0.40) * 0.14, 0.44, 0.55, 0.49) : clamp(0.66 + (vOk.L - 0.45) * 0.16, 0.65, 0.76, 0.70), light ? clamp(vOk.C * 0.85, 0.11, 0.16, 0.13) : clamp(vOk.C * 0.88, 0.11, 0.17, 0.14), vHue);
+    const mC = light ? Math.min(0.022, clamp(mOk.C * 0.14, 0.008, 0.022, 0.014)) : Math.min(0.045, clamp(mOk.C * 0.28, 0.018, 0.045, 0.030));
+    const mL = light ? clamp(0.972 + (mOk.L - 0.50) * 0.014, 0.968, 0.990, 0.976) : clamp(0.182 + (mOk.L - 0.45) * 0.026, 0.168, 0.212, 0.186);
+    const mRgb = oklchToSrgb(mL, mC, mHue);
+    const sRgb = oklchToSrgb(light ? clamp(mL + 0.004, 0.972, 0.992, 0.980) : clamp(mL - 0.008, 0.160, 0.200, 0.178), light ? Math.min(0.022, mC * 0.82) : Math.min(0.045, mC * 0.95), mHue);
+    return fmt(vRgb, mRgb, sRgb, false, srgbToOklch(sRgb).tone);
+  }
 
   // 1. APCA-W3 感知对比度引擎 (0.0.98G-4g)
   const APCA_TRC = 2.4, RCO = 0.2126729, GCO = 0.7151522, BCO = 0.0721750;
@@ -90,7 +279,6 @@
 
   // 共享 CIE Lab (D65) 采样与 3x3 可分离高斯平滑
   const LAB_EPS = 216 / 24389, LAB_K = 24389 / 27;
-  const labF = (t) => (t > LAB_EPS ? Math.cbrt(t) : (LAB_K * t + 16) / 116);
 
   function extractLab(rgba, width, height, maxW, maxH) {
     const rawW = Math.max(1, Math.floor(Number(width) || 0));
@@ -116,10 +304,12 @@
         if (rgba[off + 3] < 20) continue;
         const r = rgba[off], g = rgba[off + 1], b = rgba[off + 2];
         const rl = SRGB_LUT[r], gl = SRGB_LUT[g], bl = SRGB_LUT[b];
-        const xn = (0.4124564 * rl + 0.3575761 * gl + 0.1804375 * bl) / 0.95047;
+        const xn = 0.4339499 * rl + 0.3762098 * gl + 0.1898403 * bl;
         const yn = 0.2126729 * rl + 0.7151522 * gl + 0.0721750 * bl;
-        const zn = (0.0193339 * rl + 0.1191920 * gl + 0.9503041 * bl) / 1.08883;
-        const fx = labF(xn > 0 ? xn : 0), fy = labF(yn > 0 ? yn : 0), fz = labF(zn > 0 ? zn : 0);
+        const zn = 0.0177566 * rl + 0.1094680 * gl + 0.8727755 * bl;
+        const fx = xn > LAB_EPS ? Math.cbrt(xn) : (LAB_K * (xn > 0 ? xn : 0) + 16) * (1 / 116);
+        const fy = yn > LAB_EPS ? Math.cbrt(yn) : (LAB_K * (yn > 0 ? yn : 0) + 16) * (1 / 116);
+        const fz = zn > LAB_EPS ? Math.cbrt(zn) : (LAB_K * (zn > 0 ? zn : 0) + 16) * (1 / 116);
         const dst = dRow + x;
         const lv = 116 * fy - 16, av = 500 * (fx - fy), bv = 200 * (fy - fz);
         L[dst] = lv; A[dst] = av; B[dst] = bv; valid[dst] = 1;
@@ -153,7 +343,7 @@
       confidence: 0, objectPositionX: 50, objectPositionY: 42, objectPositionCss: '50% 42%',
       avoidanceMode: 'center-balanced', elapsedMs: 0,
     };
-    const buf = extractLab(rgba, w, h, 128, 72);
+    const buf = extractLab(rgba, w, h, 80, 45);
     if (!buf) return fb;
 
     const { w: bw, h: bh, L, A, B, skin, valid, mL, mA, mB } = buf;
@@ -176,7 +366,7 @@
         const gy = (L[yp + xm] + 2 * L[yp + x] + L[yp + xp]) - (L[ym + xm] + 2 * L[ym + x] + L[ym + xp]);
         const det = Math.abs(gx) + Math.abs(gy);
         detMap[i] = det; if (det > maxDet) maxDet = det;
-        const sat = Math.hypot(A[i], B[i]);
+        const av = A[i], bv = B[i], sat = Math.sqrt(av * av + bv * bv);
         satMap[i] = sat; if (sat > maxSat) maxSat = sat;
       }
     }
@@ -257,10 +447,22 @@
     const defX = mode === 'right-gallery' ? 38 : 48;
     const objX = Math.round(defX + (sX - defX) * k);
     const objY = Math.round(42 + (sY - 42) * k);
+    const subjectYield = computeSmartSubjectYield({ focalX, focalY }, lm, Boolean(lm.dockOpen));
+    const zones = analyzeSpatialLuminanceField(rgba, w, h, { isLight: Boolean(lm.isLight) });
+    const rawZones = {
+      top: { luma: zones.top.luma, clutter: zones.top.clutter },
+      left: { luma: zones.left.luma, clutter: zones.left.clutter },
+      center: { luma: zones.center.luma, clutter: zones.center.clutter },
+      bottom: { luma: zones.bottom.luma, clutter: zones.bottom.clutter },
+    };
+    const dualPaletteRaw = extractDualPaletteFromRgba(rgba, w, h);
+    const dualPalette = resolveDualPaletteTokens(dualPaletteRaw, Boolean(lm.isLight));
     return {
       focalX: r4(focalX), focalY: r4(focalY), saliencyBox, confidence,
       objectPositionX: objX, objectPositionY: objY, objectPositionCss: `${objX}% ${objY}%`,
       avoidanceMode: k < 0.2 ? 'center-balanced' : mode,
+      subjectYield, balancedFocalX: subjectYield.focalX, balancedFocalY: subjectYield.focalY, yieldShiftX: subjectYield.yieldShiftX,
+      zones, rawZones, dualPaletteRaw, dualPalette,
       elapsedMs: r2(Math.max(0, nowFn() - t0)),
     };
   }
@@ -390,7 +592,6 @@
     const mainM = new Uint8Array(n);
     for (let i = 0; i < n; i++) if (lbl[i] === bestL) mainM[i] = 1;
 
-    // Gate 4: 铭牌压字几何重叠率必须在 10%-38%
     const pr = plaqueRect && typeof plaqueRect === 'object' ? plaqueRect : { x: 0.24, y: 0.64, w: 0.34, h: 0.22 };
     const px = pr.x > 1.01 || pr.y > 1.01 || pr.w > 1.01 || pr.h > 1.01;
     const x0 = Math.max(0, Math.floor((px ? pr.x / Math.max(1, w) : clamp(pr.x, 0, 1, 0.24)) * bw));
@@ -402,23 +603,18 @@
     const overlapRatio = r4(oPx / Math.max(1, pPx));
     if (overlapRatio < 0.10) return rej('gate4-overlap-too-low', { borderPurity, fgAreaRatio, labSeparation, largestCcRatio, overlapRatio });
     if (overlapRatio > 0.38) return rej('gate4-overlap-too-high', { borderPurity, fgAreaRatio, labSeparation, largestCcRatio, overlapRatio });
-
-    // 2px 柔和距离羽化
     const s0 = new Float32Array(n), s1 = new Float32Array(n), s2 = new Float32Array(n);
     for (let i = 0; i < n; i++) s0[i] = mainM[i] ? 1 : 0;
     blur3x3(s0, bw, bh, s1, s2); blur3x3(s2, bw, bh, s1, s0);
     const alphaMask = new Uint8ClampedArray(n);
     for (let i = 0; i < n; i++) alphaMask[i] = Math.round(clamp((mainM[i] ? Math.max(s0[i], s2[i]) : s0[i] * 0.72) * 255, 0, 255, 0));
-
     const salB = saliencyRes && Number.isFinite(saliencyRes.confidence) ? saliencyRes.confidence * 0.12 : 0.06;
     const confidence = r3(clamp(borderPurity * 0.38 + largestCcRatio * 0.32 + clamp((labSeparation - 22) / 45, 0, 1, 0.5) * 0.24 + salB, 0, 1, 0.75));
     return { eligible: true, width: bw, height: bh, alphaMask, overlapRatio, borderPurity, largestCcRatio, fgAreaRatio, labSeparation, confidence };
   }
 
-  // 5. 4 档策展导演气质预设表 (DIRECTOR_MOODS)
   const makeMood = (id, targetApcaLc, auxApcaLc, minWcagRatio, exposureBias, readingAlphaBias, edgeOpenness, lightFieldGain, agxKnee, agxShoulder, bokehStrength, saturationScale, depthSandwichAllowed, homePlaqueEmphasis, compositionBias) =>
     Object.freeze({ id, targetApcaLc, auxApcaLc, minWcagRatio, exposureBias, readingAlphaBias, edgeOpenness, lightFieldGain, agxKnee, agxShoulder, bokehStrength, saturationScale, depthSandwichAllowed, homePlaqueEmphasis, compositionBias });
-
   const DIRECTOR_MOOD_IDS = Object.freeze(['auto', 'editorial', 'focus', 'immersive']);
   const DIRECTOR_MOODS = Object.freeze({
     auto: makeMood('auto', 85, 64, 7.0, 0.0, 0.0, 1.0, 1.0, 0.82, 0.28, 0.28, 1.0, true, 1.0, 0.88),
@@ -426,20 +622,14 @@
     focus: makeMood('focus', 90, 68, 7.8, -0.10, 0.05, 0.72, 1.32, 0.72, 0.22, 0.16, 0.88, false, 0.75, 0.65),
     immersive: makeMood('immersive', 72, 62, 5.2, 0.12, -0.07, 1.38, 0.72, 0.88, 0.34, 0.64, 1.05, true, 1.10, 0.96),
   });
-
   function normalizeDirectorMood(mood) {
     const m = typeof mood === 'string' ? mood.trim().toLowerCase() : 'auto';
     return DIRECTOR_MOODS[m] ? m : 'auto';
   }
-
   function resolveDirectorMoodProfile(mood, dna, isDarkHost) {
-    const id = normalizeDirectorMood(mood), base = DIRECTOR_MOODS[id];
-    const d = dna && typeof dna === 'object' ? dna : {};
-    const dark = Boolean(isDarkHost);
+    const id = normalizeDirectorMood(mood), base = DIRECTOR_MOODS[id], d = dna && typeof dna === 'object' ? dna : {}, dark = Boolean(isDarkHost);
     const arch = typeof d.archetype === 'string' ? d.archetype : (dark ? 'dark-neon' : 'minimal-editorial');
-    const pressure = detectCrossPolarityPressure(d, dark);
-    const topG = clamp(d.topRowGlare, 0, 1, dark ? 0.2 : 0.75);
-
+    const pressure = detectCrossPolarityPressure(d, dark), topG = clamp(d.topRowGlare, 0, 1, dark ? 0.2 : 0.75);
     let expB = base.exposureBias, lfG = base.lightFieldGain, knee = base.agxKnee, bokeh = base.bokehStrength, hint = id;
     if (id === 'auto') {
       if (arch === 'bright-scenic' && dark) { expB -= 0.06; lfG = 1.24; knee = 0.74; bokeh = 0.34; hint = 'focus'; }
@@ -450,24 +640,15 @@
     if (pressure.shouldNudge && dark) {
       knee = Math.min(knee, clamp(0.82 - pressure.requiredDimRatio * 0.20, 0.66, 0.82, 0.72));
       lfG = clamp(lfG + pressure.requiredDimRatio * 0.25, 0.7, 1.55, lfG);
-    } else if (!dark && topG < 0.25) {
-      lfG = clamp(lfG + 0.12, 0.7, 1.45, lfG);
-    }
-
+    } else if (!dark && topG < 0.25) lfG = clamp(lfG + 0.12, 0.7, 1.45, lfG);
     return { ...base, mood: id, resolvedHint: hint, exposureBias: r3(expB), lightFieldGain: r3(lfG), agxKnee: r3(knee), bokehStrength: r3(bokeh), polarityPressure: pressure };
   }
 
   const exported = {
-    APCA_VERSION: '0.0.98G-4g',
-    DIRECTOR_MOOD_IDS,
-    DIRECTOR_MOODS,
-    computeApcaLc,
-    solveApcaSafeReaderAlpha,
-    analyzeSmartComposition,
-    detectCrossPolarityPressure,
-    extractForegroundDepthMask,
-    normalizeDirectorMood,
-    resolveDirectorMoodProfile,
+    APCA_VERSION: '0.0.98G-4g', DIRECTOR_MOOD_IDS, DIRECTOR_MOODS, computeApcaLc, solveApcaSafeReaderAlpha,
+    srgbToOklch, oklchToSrgb, rgbToHex, computeSmartSubjectYield, solveSpatialZoneAlphas, analyzeSpatialLuminanceField,
+    estimateSpatialZonesFromDna, extractDualPaletteFromRgba, resolveDualPaletteTokens, analyzeSmartComposition,
+    detectCrossPolarityPressure, extractForegroundDepthMask, normalizeDirectorMood, resolveDirectorMoodProfile,
   };
 
   G.__agPrismWpOpticsVision = exported;

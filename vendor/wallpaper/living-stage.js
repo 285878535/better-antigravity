@@ -27,9 +27,7 @@
   const RVFC_MIN_INTERVAL_MS = 250;
   const FALLBACK_AMB_INTERVAL_MS = 400;
   const RIPPLE_DURATION_MS = 600;
-  const IDLE_CURTAIN_DELAY_MS = 45000;
   const HITL_SELECTORS = '[data-ag-cs-prism-reflect],[data-testid="interaction-takeover-card"],.agy-takeover-frame,[data-testid="side-question-card"],[data-ag-wp-hitl="1"]';
-  const CURTAIN_BLOCK_SEL = '[data-ag-cs-overview-shell="1"],[data-testid="overview-panel-host-sibling"],[data-side-panel-body],#ag-prism-wp-hud,#ag-prism-wp-plaque,aside,.bg-sidebar,button,a,input,textarea,select,[role="button"],[role="slider"],[data-testid="user-message-bubble"],.agy-user-bubble,.surface-composer-card,[data-testid="artifact-card"],[data-testid="bubble-artifact-card"],[data-testid="step-plan-card"],[data-testid="running-items-panel"],[data-testid="overlay-scrollbar"],[data-testid="vertical-scrollbar-thumb"],[data-testid="horizontal-scrollbar-thumb"]';
 
   function isReducedMotionActive(doc, win) {
     const html = doc && doc.documentElement;
@@ -71,10 +69,11 @@
 
     let ambCanvas = null, ambCtx = null, ambilightTimer = null, ambRvfcHandle = 0, ambRvfcVideoEl = null;
     let ambilightMode = 'off', lastAmbSampleMs = 0, ambilightActive = false, ambEma = null;
-    let curtainDwellTimer = null, curtainActive = false, lastCurtainCheckAt = 0, lastCurtainPos = { x: -1, y: -1 };
-    let focusSinkTimer = null, focusSinkActive = false;
+    const curtainActive = false;
+    const focusSinkActive = false;
     let breathIdleTimer = null, pulseDoneTimer = null, pulseLineEl = null, lastAuraThinking = false;
-    let currentAct = '', idleCurtainActive = false, idleCurtainTimer = null;
+    let currentAct = '';
+    const idleCurtainActive = false;
     let hitlRimEl = null, hitlActive = false, rippleRingEl = null, rippleTimer = null, rippleActive = false;
 
     const clrTimer = (t) => { if (t) { try { clearTimeout(t); } catch {} } return null; };
@@ -234,81 +233,20 @@
       if (!wasActive) onCuratorSync();
     }
 
-    function clearGalleryCurtain(silent) {
-      curtainDwellTimer = clrTimer(curtainDwellTimer);
-      if (!curtainActive) return;
-      curtainActive = false;
+    // 展廊掀幕与聚焦压暗已全面移除，保留无害 no-op 以向后兼容，确保零亮度/遮罩跳变
+    function clearGalleryCurtain() {
       if (doc.documentElement) doc.documentElement.removeAttribute(WALLPAPER_CURTAIN_ATTR);
-      if (!silent && !isDestroyed() && isEnabled()) { onReapplyVars(); onCuratorSync(); }
     }
 
-    function isPointInGalleryBlankArea(clientX, clientY) {
-      if (isDestroyed() || !isEnabled() || isPeekOrSplitActive() || isBrowserHoleActive() || isReducedMotionActive(doc, win)) return false;
-      const slot = getActiveSlot();
-      const stage = slot && (slot.stage === 'island' || slot.stage === 'aperture') ? slot.stage : 'melt';
-      if ((stage !== 'melt' && stage !== 'island') || slot?.advanced?.galleryCurtain === false) return false;
-      const metrics = getLayoutMetrics();
-      if (metrics.scene !== 'conv' || metrics.narrow) return false;
-      const x = Number(clientX), y = Number(clientY);
-      if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
-      if (x <= metrics.seatLeft + metrics.colRight + 28 || x >= metrics.seatLeft + metrics.seatWidth - 12 || y <= 74) return false;
-      if (typeof doc.elementFromPoint === 'function') {
-        try {
-          const hit = doc.elementFromPoint(x, y);
-          if (hit && typeof hit.closest === 'function' && hit.closest(CURTAIN_BLOCK_SEL)) return false;
-        } catch {}
-      }
-      return true;
-    }
+    function handleGalleryCurtainMove() {}
 
-    function handleGalleryCurtainMove(ev) {
-      const now = Date.now();
-      if (now - lastCurtainCheckAt < 36) return;
-      lastCurtainCheckAt = now;
-      const x = Number(ev && ev.clientX), y = Number(ev && ev.clientY);
-      if (!isPointInGalleryBlankArea(x, y)) { lastCurtainPos = { x: -1, y: -1 }; clearGalleryCurtain(false); return; }
-      const moved = Math.hypot(x - lastCurtainPos.x, y - lastCurtainPos.y);
-      lastCurtainPos = { x, y };
-      if (curtainActive || (curtainDwellTimer && moved < 10)) return;
-      curtainDwellTimer = clrTimer(curtainDwellTimer);
-      curtainDwellTimer = setTimeout(() => {
-        curtainDwellTimer = null;
-        if (!isPointInGalleryBlankArea(lastCurtainPos.x, lastCurtainPos.y)) return;
-        curtainActive = true;
-        if (doc.documentElement) doc.documentElement.setAttribute(WALLPAPER_CURTAIN_ATTR, '1');
-        onReapplyVars(); onCuratorSync();
-      }, 650);
-    }
-
-    function clearFocusSink(silent) {
-      focusSinkTimer = clrTimer(focusSinkTimer);
-      if (!focusSinkActive) return;
-      focusSinkActive = false;
+    function clearFocusSink() {
       if (doc.documentElement) doc.documentElement.removeAttribute(WALLPAPER_FOCUS_ATTR);
-      if (!silent && !isDestroyed() && isEnabled()) { onReapplyVars(); onCuratorSync(); }
     }
 
-    function scheduleFocusSinkRelease(delayMs) {
-      focusSinkTimer = clrTimer(focusSinkTimer);
-      focusSinkTimer = setTimeout(() => {
-        focusSinkTimer = null;
-        if (isDestroyed() || !isEnabled()) return;
-        const sig = readAgentSignals(), ph = String((sig && sig.phase) || 'idle').toLowerCase();
-        if (sig && (sig.streaming || ph === 'running' || ph === 'thinking' || ph === 'working')) return;
-        clearFocusSink(false);
-      }, Number.isFinite(delayMs) ? delayMs : 2000);
-    }
+    function scheduleFocusSinkRelease() {}
 
-    function engageFocusSink(autoReleaseMs) {
-      if (isDestroyed() || !isEnabled()) return;
-      if (getActiveSlot()?.advanced?.focusSink === false) { clearFocusSink(false); return; }
-      focusSinkTimer = clrTimer(focusSinkTimer);
-      const changed = !focusSinkActive;
-      focusSinkActive = true;
-      if (doc.documentElement) doc.documentElement.setAttribute(WALLPAPER_FOCUS_ATTR, '1');
-      if (autoReleaseMs > 0) scheduleFocusSinkRelease(autoReleaseMs);
-      if (changed) { onReapplyVars(); onCuratorSync(); }
-    }
+    function engageFocusSink() {}
 
     function ensurePulseLine() {
       if (isDestroyed() || !doc.body || !isEnabled() || isBrowserHoleActive() || isReducedMotionActive(doc, win)) return null;
@@ -371,26 +309,23 @@
       const html = doc.documentElement;
       if (!html) return '';
       if (isDestroyed() || !isEnabled()) {
-        idleCurtainTimer = clrTimer(idleCurtainTimer);
-        idleCurtainActive = hitlActive = false; currentAct = '';
+        hitlActive = false; currentAct = '';
         unmountHitlRim(); clearCompletionRipple();
         html.removeAttribute(THEATER_ACT_ATTR);
         return '';
       }
       const sig = agentSigOverride !== undefined ? agentSigOverride : readAgentSignals();
-      const slot = getActiveSlot(), metrics = getLayoutMetrics(), ppOpen = isPeriodicPickerOpen();
-      const paused = shouldPauseDynamic(), rm = isReducedMotionActive(doc, win), eco = isPerformanceEcoMode(doc, win);
+      const metrics = getLayoutMetrics(), ppOpen = isPeriodicPickerOpen();
+      const paused = shouldPauseDynamic();
       const phase = String((sig && sig.phase) || 'idle').toLowerCase();
       const isThinking = Boolean(!paused && sig && (phase === 'running' || phase === 'thinking' || phase === 'working' || sig.streaming));
       const isHitl = Boolean(!ppOpen && detectHitlPrompt(sig));
       hitlActive = isHitl;
 
       let nextAct;
-      if (isHitl) { idleCurtainActive = false; nextAct = 'agentic-hitl'; }
-      else if (isThinking) { idleCurtainActive = false; nextAct = 'agentic-thinking'; }
-      else if (idleCurtainActive && !ppOpen && !rm && !eco && !paused && !focusSinkActive && !isPeekOrSplitActive() && !isBrowserHoleActive() && slot?.advanced?.galleryCurtain !== false) {
-        nextAct = 'idle-curtain';
-      } else {
+      if (isHitl) { nextAct = 'agentic-hitl'; }
+      else if (isThinking) { nextAct = 'agentic-thinking'; }
+      else {
         nextAct = metrics && metrics.scene === 'home' ? 'home-editorial' : 'focus-coding';
       }
 
@@ -407,22 +342,8 @@
       return nextAct;
     }
 
-    function notifyUserActivity() {
-      if (isDestroyed() || !isEnabled()) return;
-      const wasIdle = idleCurtainActive;
-      idleCurtainActive = false;
-      idleCurtainTimer = clrTimer(idleCurtainTimer);
-      if (wasIdle) syncTheaterAct();
-      if (isReducedMotionActive(doc, win) || isPerformanceEcoMode(doc, win) || shouldPauseDynamic() || isPeriodicPickerOpen() || isBrowserHoleActive() || getActiveSlot()?.advanced?.galleryCurtain === false) return;
-      idleCurtainTimer = setTimeout(() => {
-        idleCurtainTimer = null;
-        if (isDestroyed() || !isEnabled() || shouldPauseDynamic() || isPeriodicPickerOpen() || isBrowserHoleActive() || focusSinkActive || isPeekOrSplitActive()) return;
-        const sig = readAgentSignals(), ph = String((sig && sig.phase) || 'idle').toLowerCase();
-        if (sig && (sig.streaming || ph === 'running' || ph === 'thinking' || ph === 'working' || detectHitlPrompt(sig))) return;
-        idleCurtainActive = true;
-        syncTheaterAct(sig);
-      }, IDLE_CURTAIN_DELAY_MS);
-    }
+    // 移除 45s idle-curtain 自动压暗切幕，保留空方法以向后兼容调用点
+    function notifyUserActivity() {}
 
     function syncAgentBreathing(agentSig) {
       const html = doc.documentElement;
@@ -465,15 +386,13 @@
         lastAuraThinking = false; pulseDoneTimer = clrTimer(pulseDoneTimer);
         html.removeAttribute(WALLPAPER_PULSE_ATTR);
       }
-      if (isThinking && slot?.advanced?.focusSink !== false) engageFocusSink(0);
-      else if (!isThinking && focusSinkActive && !focusSinkTimer) scheduleFocusSinkRelease(2000);
       syncTheaterAct(agentSig);
     }
 
     function teardownAll(releaseCanvas) {
-      stopAmbilight(true); clearGalleryCurtain(true); clearFocusSink(true); unmountPulseLine();
-      idleCurtainTimer = clrTimer(idleCurtainTimer); breathIdleTimer = clrTimer(breathIdleTimer);
-      idleCurtainActive = hitlActive = false; currentAct = '';
+      stopAmbilight(true); clearGalleryCurtain(); clearFocusSink(); unmountPulseLine();
+      breathIdleTimer = clrTimer(breathIdleTimer);
+      hitlActive = false; currentAct = '';
       unmountHitlRim(); clearCompletionRipple();
       if (doc.documentElement) {
         doc.documentElement.removeAttribute(WALLPAPER_BREATH_ATTR);

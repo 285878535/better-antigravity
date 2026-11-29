@@ -26,6 +26,7 @@ const WALLPAPER_L1_RUNTIME_FILES = Object.freeze([
   'vendor/wallpaper/optics-tokens.js',
   'vendor/wallpaper/optics-css-stages.js',
   'vendor/wallpaper/optics-css-theater.js',
+  'vendor/wallpaper/optics-css-surfaces.js',
   'vendor/wallpaper/optics-css.js',
   'vendor/wallpaper/optics-layout.js',
   'vendor/wallpaper/living-stage.js',
@@ -36,6 +37,7 @@ const WALLPAPER_L1_RUNTIME_FILES = Object.freeze([
   'vendor/wallpaper/runtime-curator.js',
   'vendor/wallpaper/stage-bridge.js',
   'vendor/wallpaper/runtime-dom.js',
+  'vendor/wallpaper/wallpaper-admire.js',
   'vendor/wallpaper/wallpaper-runtime.js',
 ]);
 

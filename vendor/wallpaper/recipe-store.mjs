@@ -22,6 +22,14 @@ import {
   readSmallTextFileSingleFdSync,
 } from './media-security.mjs';
 
+import {
+  MAX_MEDIA_PRESETS,
+  deleteMediaPreset,
+  mergeMediaPresetsPatch,
+  sanitizeMediaPresets,
+} from './media-preset-store.mjs';
+
+export { MAX_MEDIA_PRESETS };
 export const WALLPAPER_SCHEMA_VERSION = 2;
 export const MAX_RECENT_ITEMS = 24;
 export const MAX_FAVORITE_ITEMS = 200;
@@ -110,6 +118,7 @@ export const DEFAULT_WALLPAPER_CONFIG_V2 = Object.freeze({
   schemaVersion: WALLPAPER_SCHEMA_VERSION,
   enabled: false,
   syncLightDarkSlot: false,
+  adaptiveTint: true,
   mediaPath: '',
   path: '',
   mediaType: '',
@@ -124,6 +133,7 @@ export const DEFAULT_WALLPAPER_CONFIG_V2 = Object.freeze({
   library: Object.freeze({ recent: Object.freeze([]), favorites: Object.freeze([]) }),
   slots: Object.freeze({ dark: DEFAULT_DARK_SLOT, light: DEFAULT_LIGHT_SLOT }),
   mediaRecipes: Object.freeze({}),
+  mediaPresets: Object.freeze({}),
 });
 
 export function normalizeConvOverlay(val, fallback = null) {
@@ -176,6 +186,15 @@ function normalizeDepthSandwich(raw, fallback = 'auto') {
   return pickAllowedStr(raw, ALLOWED_DEPTH_SANDWICH, fallback);
 }
 
+const clF = (o, k, lo, hi, fb, d = 2) => clampNumber(hasOwn(o, k) ? o[k] : fb, lo, hi, fb, d);
+const ADV_NUM_SPECS = [
+  ['zonalReadingMask', 0.35, 0.96, 2],
+  ['zonalSidebarTrans', 0.15, 0.95, 2],
+  ['oklchTintStrength', 0, 0.25, 2],
+  ['selectedSwatchIndex', 0, 3, 0],
+  ['surfaceCohesion', 0, 1, 2],
+];
+
 export function sanitizeSlotConfig(raw, slotKey, fallbackSlot = null) {
   const base = fallbackSlot || cloneDefaultSlot(slotKey);
   const src = isPlainObject(raw) ? raw : {};
@@ -191,50 +210,41 @@ export function sanitizeSlotConfig(raw, slotKey, fallbackSlot = null) {
   const rawSteamId = typeof rawSource.steamId === 'string' && WORKSHOP_ID_RE.test(rawSource.steamId.trim())
     ? rawSource.steamId.trim() : base.source.steamId || '';
 
-  const stage = pickAllowedStr(hasOwn(src, 'stage') ? src.stage : '', ALLOWED_STAGES,
-    typeof base.stage === 'string' && ALLOWED_STAGES.has(base.stage) ? base.stage : 'melt');
-  const directorMood = pickAllowedStr(hasOwn(src, 'directorMood') ? src.directorMood : '', ALLOWED_DIRECTOR_MOODS,
-    typeof base.directorMood === 'string' && ALLOWED_DIRECTOR_MOODS.has(base.directorMood) ? base.directorMood : 'auto');
+  const stage = pickAllowedStr(hasOwn(src, 'stage') ? src.stage : '', ALLOWED_STAGES, ALLOWED_STAGES.has(base.stage) ? base.stage : 'melt');
+  const directorMood = pickAllowedStr(hasOwn(src, 'directorMood') ? src.directorMood : (hasOwn(src, 'mood') ? src.mood : ''), ALLOWED_DIRECTOR_MOODS,
+    ALLOWED_DIRECTOR_MOODS.has(base.directorMood) ? base.directorMood : 'auto');
   const fit = src.fit === 'contain' ? 'contain' : src.fit === 'cover' ? 'cover' : base.fit;
   const preset = typeof src.preset === 'string' && ALLOWED_PRESETS.has(src.preset.trim()) ? src.preset.trim() : base.preset;
   const vibe = typeof src.vibe === 'string' && ALLOWED_VIBES.has(src.vibe.trim()) ? src.vibe.trim() : base.vibe;
-  const exposure = clampNumber(hasOwn(src, 'exposure') ? src.exposure : base.exposure, 0.05, 0.95, base.exposure, 2);
-  const blurPx = clampNumber(hasOwn(src, 'blurPx') ? src.blurPx : base.blurPx, 0, 24, base.blurPx, 0);
+  const exposure = clF(src, 'exposure', 0.05, 0.95, base.exposure, 2);
+  const blurPx = clF(src, 'blurPx', 0, 24, base.blurPx, 0);
+  const scale = clF(src, 'scale', 0.5, 2.5, base.scale ?? 1, 2);
+  const sat = clF(src, 'sat', 0, 2, base.sat ?? 1, 2);
+  const focalX = clF(src, 'focalX', 0, 1, base.focalX ?? 0.5, 3);
+  const focalY = clF(src, 'focalY', 0, 1, base.focalY ?? 0.42, 3);
 
   const rawAdv = isPlainObject(src.advanced) ? src.advanced : {};
   const baseAdv = base.advanced;
-  const focalMode = pickAllowedStr(hasOwn(rawAdv, 'focalMode') ? rawAdv.focalMode : '', ALLOWED_FOCAL_MODES,
-    typeof baseAdv.focalMode === 'string' && ALLOWED_FOCAL_MODES.has(baseAdv.focalMode) ? baseAdv.focalMode : 'auto');
-  const depthSandwich = normalizeDepthSandwich(
-    hasOwn(rawAdv, 'depthSandwich') ? rawAdv.depthSandwich : undefined,
-    normalizeDepthSandwich(baseAdv.depthSandwich, 'auto')
-  );
-
   const advanced = {
     wcagLock: hasOwn(rawAdv, 'wcagLock') ? Boolean(rawAdv.wcagLock) : Boolean(baseAdv.wcagLock),
-    zonalReadingMask: clampNumber(hasOwn(rawAdv, 'zonalReadingMask') ? rawAdv.zonalReadingMask : baseAdv.zonalReadingMask, 0.35, 0.96, baseAdv.zonalReadingMask, 2),
-    zonalSidebarTrans: clampNumber(hasOwn(rawAdv, 'zonalSidebarTrans') ? rawAdv.zonalSidebarTrans : baseAdv.zonalSidebarTrans, 0.15, 0.95, baseAdv.zonalSidebarTrans, 2),
-    oklchTintStrength: clampNumber(hasOwn(rawAdv, 'oklchTintStrength') ? rawAdv.oklchTintStrength : baseAdv.oklchTintStrength, 0, 0.25, baseAdv.oklchTintStrength, 2),
-    selectedSwatchIndex: clampNumber(hasOwn(rawAdv, 'selectedSwatchIndex') ? rawAdv.selectedSwatchIndex : baseAdv.selectedSwatchIndex, 0, 3, baseAdv.selectedSwatchIndex, 0),
     mascotResonance: hasOwn(rawAdv, 'mascotResonance') ? Boolean(rawAdv.mascotResonance) : Boolean(baseAdv.mascotResonance),
-    focalMode,
-    depthSandwich,
-    surfaceCohesion: clampNumber(hasOwn(rawAdv, 'surfaceCohesion') ? rawAdv.surfaceCohesion : baseAdv.surfaceCohesion, 0, 1, baseAdv.surfaceCohesion, 2),
+    focalMode: pickAllowedStr(hasOwn(rawAdv, 'focalMode') ? rawAdv.focalMode : '', ALLOWED_FOCAL_MODES, ALLOWED_FOCAL_MODES.has(baseAdv.focalMode) ? baseAdv.focalMode : 'auto'),
+    depthSandwich: normalizeDepthSandwich(hasOwn(rawAdv, 'depthSandwich') ? rawAdv.depthSandwich : undefined, normalizeDepthSandwich(baseAdv.depthSandwich, 'auto')),
     filmGrain: hasOwn(rawAdv, 'filmGrain') && typeof rawAdv.filmGrain === 'boolean' ? rawAdv.filmGrain : Boolean(baseAdv.filmGrain),
   };
+  for (const [k, lo, hi, d] of ADV_NUM_SPECS) advanced[k] = clF(rawAdv, k, lo, hi, baseAdv[k], d);
   for (const k of ADVANCED_CURATOR_BOOL_KEYS) {
     advanced[k] = hasOwn(rawAdv, k) && typeof rawAdv[k] === 'boolean' ? rawAdv[k] : Boolean(hasOwn(baseAdv, k) ? baseAdv[k] : true);
   }
 
   return {
     source: {
-      kind,
-      builtinId: rawBuiltin,
+      kind, builtinId: rawBuiltin,
       path: kind === 'builtin' ? '' : srcPath,
       steamId: kind === 'steam' ? rawSteamId : '',
       ...(kind === 'steam' && Boolean(rawSource.coverOnly) ? { coverOnly: true } : {}),
     },
-    stage, directorMood, fit, preset, vibe, exposure, blurPx, advanced,
+    stage, directorMood, fit, preset, vibe, exposure, blurPx, scale, sat, focalX, focalY, advanced,
   };
 }
 
@@ -401,6 +411,7 @@ export function sanitizeStoredConfig(raw) {
     schemaVersion: WALLPAPER_SCHEMA_VERSION,
     enabled: Boolean(src.enabled),
     syncLightDarkSlot: Boolean(src.syncLightDarkSlot),
+    adaptiveTint: src.adaptiveTint === undefined ? true : Boolean(src.adaptiveTint),
     pauseOnBlur: src.pauseOnBlur === undefined ? true : Boolean(src.pauseOnBlur),
     peekHotkey: PEEK_HOTKEY_RE.test(rawHotkey) ? rawHotkey : 'Alt+Shift+P',
     mediaPath: mirroredMediaPath,
@@ -415,6 +426,7 @@ export function sanitizeStoredConfig(raw) {
     library: { recent: sanitizeRecentList(rawLib.recent), favorites: sanitizeFavoritesList(rawLib.favorites) },
     slots: { dark: darkSlot, light: lightSlot },
     mediaRecipes: sanitizeMediaRecipes(src.mediaRecipes),
+    mediaPresets: sanitizeMediaPresets(src.mediaPresets),
   };
 }
 
@@ -513,7 +525,9 @@ export function applySlotPatchObject(baseSlot, patchObj, slotKey) {
   if (!isPlainObject(patchObj)) return baseSlot;
   const merged = { ...baseSlot, source: { ...baseSlot.source }, advanced: { ...baseSlot.advanced } };
   if (hasOwn(patchObj, 'stage')) merged.stage = pickAllowedStr(patchObj.stage, ALLOWED_STAGES, merged.stage);
-  if (hasOwn(patchObj, 'directorMood')) merged.directorMood = pickAllowedStr(patchObj.directorMood, ALLOWED_DIRECTOR_MOODS, merged.directorMood);
+  if (hasOwn(patchObj, 'directorMood') || hasOwn(patchObj, 'mood')) {
+    merged.directorMood = pickAllowedStr(hasOwn(patchObj, 'directorMood') ? patchObj.directorMood : patchObj.mood, ALLOWED_DIRECTOR_MOODS, merged.directorMood);
+  }
   if (hasOwn(patchObj, 'fit')) merged.fit = patchObj.fit === 'contain' ? 'contain' : 'cover';
   if (hasOwn(patchObj, 'vibe') && typeof patchObj.vibe === 'string' && ALLOWED_VIBES.has(patchObj.vibe.trim())) {
     merged.vibe = patchObj.vibe.trim();
@@ -529,23 +543,21 @@ export function applySlotPatchObject(baseSlot, patchObj, slotKey) {
       if (!isPlainObject(patchObj.advanced) || !hasOwn(patchObj.advanced, 'zonalSidebarTrans')) merged.advanced.zonalSidebarTrans = prof.zonalSidebarTrans;
     }
   }
-  if (hasOwn(patchObj, 'exposure')) merged.exposure = clampNumber(patchObj.exposure, 0.05, 0.95, merged.exposure, 2);
-  if (hasOwn(patchObj, 'blurPx')) merged.blurPx = clampNumber(patchObj.blurPx, 0, 24, merged.blurPx, 0);
+  if (hasOwn(patchObj, 'exposure')) merged.exposure = clF(patchObj, 'exposure', 0.05, 0.95, merged.exposure, 2);
+  if (hasOwn(patchObj, 'blurPx')) merged.blurPx = clF(patchObj, 'blurPx', 0, 24, merged.blurPx, 0);
+  if (hasOwn(patchObj, 'scale')) merged.scale = clF(patchObj, 'scale', 0.5, 2.5, merged.scale ?? 1, 2);
+  if (hasOwn(patchObj, 'sat')) merged.sat = clF(patchObj, 'sat', 0, 2, merged.sat ?? 1, 2);
+  if (hasOwn(patchObj, 'focalX')) merged.focalX = clF(patchObj, 'focalX', 0, 1, merged.focalX ?? 0.5, 3);
+  if (hasOwn(patchObj, 'focalY')) merged.focalY = clF(patchObj, 'focalY', 0, 1, merged.focalY ?? 0.42, 3);
   if (isPlainObject(patchObj.advanced)) {
     const adv = patchObj.advanced;
     if (hasOwn(adv, 'wcagLock')) merged.advanced.wcagLock = Boolean(adv.wcagLock);
-    if (hasOwn(adv, 'zonalReadingMask')) merged.advanced.zonalReadingMask = clampNumber(adv.zonalReadingMask, 0.35, 0.96, merged.advanced.zonalReadingMask, 2);
-    if (hasOwn(adv, 'zonalSidebarTrans')) merged.advanced.zonalSidebarTrans = clampNumber(adv.zonalSidebarTrans, 0.15, 0.95, merged.advanced.zonalSidebarTrans, 2);
-    if (hasOwn(adv, 'oklchTintStrength')) merged.advanced.oklchTintStrength = clampNumber(adv.oklchTintStrength, 0, 0.25, merged.advanced.oklchTintStrength, 2);
-    if (hasOwn(adv, 'selectedSwatchIndex')) merged.advanced.selectedSwatchIndex = clampNumber(adv.selectedSwatchIndex, 0, 3, merged.advanced.selectedSwatchIndex, 0);
     if (hasOwn(adv, 'mascotResonance')) merged.advanced.mascotResonance = Boolean(adv.mascotResonance);
     if (hasOwn(adv, 'focalMode')) merged.advanced.focalMode = pickAllowedStr(adv.focalMode, ALLOWED_FOCAL_MODES, merged.advanced.focalMode);
     if (hasOwn(adv, 'depthSandwich')) merged.advanced.depthSandwich = normalizeDepthSandwich(adv.depthSandwich, merged.advanced.depthSandwich);
-    if (hasOwn(adv, 'surfaceCohesion')) merged.advanced.surfaceCohesion = clampNumber(adv.surfaceCohesion, 0, 1, merged.advanced.surfaceCohesion, 2);
     if (hasOwn(adv, 'filmGrain') && typeof adv.filmGrain === 'boolean') merged.advanced.filmGrain = adv.filmGrain;
-    for (const k of ADVANCED_CURATOR_BOOL_KEYS) {
-      if (hasOwn(adv, k) && typeof adv[k] === 'boolean') merged.advanced[k] = adv[k];
-    }
+    for (const [k, lo, hi, d] of ADV_NUM_SPECS) if (hasOwn(adv, k)) merged.advanced[k] = clF(adv, k, lo, hi, merged.advanced[k], d);
+    for (const k of ADVANCED_CURATOR_BOOL_KEYS) if (hasOwn(adv, k) && typeof adv[k] === 'boolean') merged.advanced[k] = adv[k];
   }
   if (isPlainObject(patchObj.source)) {
     const s = patchObj.source;
@@ -645,6 +657,7 @@ export function mergeRecipesPatch(nextCfg, src) {
   if (hasOwn(src, 'resetRecipeKey') && typeof src.resetRecipeKey === 'string') {
     const resetKey = src.resetRecipeKey.trim();
     if (isValidMediaRecipeKey(resetKey) && hasOwn(nextCfg.mediaRecipes, resetKey)) delete nextCfg.mediaRecipes[resetKey];
+    if (resetKey) nextCfg.mediaPresets = deleteMediaPreset(nextCfg.mediaPresets, [resetKey]).mediaPresets;
   }
 }
 
@@ -706,6 +719,7 @@ export function applySourceSwitchRecipesAndReset(nextCfg, src, prevSlotSources, 
 export function applyTopAndSlotPatches(nextCfg, src, targetSlot) {
   if (hasOwn(src, 'enabled')) nextCfg.enabled = Boolean(src.enabled);
   if (hasOwn(src, 'syncLightDarkSlot')) nextCfg.syncLightDarkSlot = Boolean(src.syncLightDarkSlot);
+  if (hasOwn(src, 'adaptiveTint')) nextCfg.adaptiveTint = Boolean(src.adaptiveTint);
   if (hasOwn(src, 'pauseOnBlur')) nextCfg.pauseOnBlur = Boolean(src.pauseOnBlur);
   if (hasOwn(src, 'peekHotkey') && typeof src.peekHotkey === 'string' && PEEK_HOTKEY_RE.test(src.peekHotkey.trim())) {
     nextCfg.peekHotkey = src.peekHotkey.trim();
@@ -713,6 +727,9 @@ export function applyTopAndSlotPatches(nextCfg, src, targetSlot) {
   if (isPlainObject(src.steam) && hasOwn(src.steam, 'filter')) {
     const f = String(src.steam.filter || '').trim();
     if (ALLOWED_STEAM_FILTERS.has(f)) nextCfg.steam.filter = f;
+  }
+  if (isPlainObject(src.mediaPresets)) {
+    nextCfg.mediaPresets = mergeMediaPresetsPatch(nextCfg.mediaPresets, src.mediaPresets);
   }
   mergeRecipesPatch(nextCfg, src);
 
@@ -741,10 +758,13 @@ export function applyTopAndSlotPatches(nextCfg, src, targetSlot) {
   if (hasOwn(src, 'slot')) {
     nextCfg.slots[targetSlot] = applySlotPatchObject(nextCfg.slots[targetSlot], isPlainObject(src.patch) ? src.patch : src, targetSlot);
   } else if (!isPlainObject(src.slots)) {
-    if (hasOwn(src, 'stage')) nextCfg.slots[targetSlot].stage = pickAllowedStr(src.stage, ALLOWED_STAGES, nextCfg.slots[targetSlot].stage);
-    if (hasOwn(src, 'directorMood')) {
-      nextCfg.slots[targetSlot].directorMood = pickAllowedStr(src.directorMood, ALLOWED_DIRECTOR_MOODS, nextCfg.slots[targetSlot].directorMood);
-    }
+    const sl = nextCfg.slots[targetSlot];
+    if (hasOwn(src, 'stage')) sl.stage = pickAllowedStr(src.stage, ALLOWED_STAGES, sl.stage);
+    if (hasOwn(src, 'directorMood') || hasOwn(src, 'mood')) sl.directorMood = pickAllowedStr(hasOwn(src, 'directorMood') ? src.directorMood : src.mood, ALLOWED_DIRECTOR_MOODS, sl.directorMood);
+    if (hasOwn(src, 'scale')) sl.scale = clampNumber(src.scale, 0.5, 2.5, sl.scale ?? 1, 2);
+    if (hasOwn(src, 'sat')) sl.sat = clampNumber(src.sat, 0, 2, sl.sat ?? 1, 2);
+    if (hasOwn(src, 'focalX')) sl.focalX = clampNumber(src.focalX, 0, 1, sl.focalX ?? 0.5, 3);
+    if (hasOwn(src, 'focalY')) sl.focalY = clampNumber(src.focalY, 0, 1, sl.focalY ?? 0.42, 3);
   }
   return { hasTopOpacity, hasTopBlur, hasTopFit };
 }
