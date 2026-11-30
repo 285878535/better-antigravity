@@ -391,6 +391,8 @@ const REMOVE_EXPRESSION = `(() => {
       'data-ag-prism-wp-curtain',
       'data-ag-prism-wp-focus',
       'data-ag-prism-wp-pulse',
+      'data-ag-wp-live',
+      'data-ag-wp-video-blur',
       'data-ag-prism-suggester',
     ].forEach((attr) => root.removeAttribute(attr));
     if (root.attributes && typeof root.attributes.length === 'number') {

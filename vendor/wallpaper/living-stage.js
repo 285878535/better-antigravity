@@ -22,8 +22,9 @@
   const WALLPAPER_FOCUS_ATTR = 'data-ag-prism-wp-focus';
   const THEATER_ACT_ATTR = 'data-ag-wp-act';
   const THEATER_RIPPLE_ATTR = 'data-ag-wp-ripple';
-  const RVFC_MIN_INTERVAL_MS = 250;
-  const FALLBACK_AMB_INTERVAL_MS = 400;
+  const RVFC_MIN_INTERVAL_MS = 750;
+  const FALLBACK_AMB_INTERVAL_MS = 800;
+  const SCROLL_COOLDOWN_MS = 250;
   const RIPPLE_DURATION_MS = 600;
   const HITL_SELECTORS = '[data-ag-cs-prism-reflect],[data-testid="interaction-takeover-card"],.agy-takeover-frame,[data-testid="side-question-card"],[data-ag-wp-hitl="1"]';
 
@@ -62,11 +63,14 @@
     const {
       win, doc, markNoTrOwned, isDestroyed, isEnabled, isBrowserHoleActive, shouldPauseDynamic,
       getActiveSlot, getThemeProfile, getLayoutMetrics, getMediaEl, getMediaTag, getRenderMode,
+      getRootEl, getAmbientEl,
       isPeekOrSplitActive, readAgentSignals, onReapplyVars, onCuratorSync, onActChange, onCompletionRipple,
     } = ctx;
 
     let ambCanvas = null, ambCtx = null, ambilightTimer = null, ambRvfcHandle = 0, ambRvfcVideoEl = null;
     let ambilightMode = 'off', lastAmbSampleMs = 0, ambilightActive = false, ambEma = null;
+    let lastScrollAt = 0, scrollBound = false;
+    let lastAmbVars = { root: null, rgb: '', top: '', rim: '', bg: '', op: '' };
     const curtainActive = false;
     const focusSinkActive = false;
     let breathIdleTimer = null, lastAuraThinking = false;
@@ -76,6 +80,48 @@
 
     const clrTimer = (t) => { if (t) { try { clearTimeout(t); } catch {} } return null; };
     const isPeriodicPickerOpen = () => Boolean(doc.documentElement && doc.documentElement.getAttribute?.('data-ag-pp-open') === '1');
+    const onDocScroll = () => { lastScrollAt = Date.now(); };
+    const ensureScrollListener = () => {
+      if (scrollBound || !doc || typeof doc.addEventListener !== 'function') return;
+      scrollBound = true;
+      try { doc.addEventListener('scroll', onDocScroll, { capture: true, passive: true }); } catch {}
+    };
+    const removeScrollListener = () => {
+      if (!scrollBound || !doc || typeof doc.removeEventListener !== 'function') return;
+      scrollBound = false;
+      try { doc.removeEventListener('scroll', onDocScroll, true); } catch {}
+    };
+    ensureScrollListener();
+    const resolveRootEl = () => (typeof getRootEl === 'function' ? getRootEl() : null) || doc.getElementById?.('ag-prism-wallpaper-root') || null;
+    const findAmbientEl = (rootEl) => {
+      if (!rootEl) return null;
+      if (typeof rootEl.querySelector === 'function') {
+        const q = rootEl.querySelector('.ag-prism-wp-ambient');
+        if (q) return q;
+      }
+      const kids = rootEl.children;
+      if (kids && kids.length) {
+        for (let i = 0; i < kids.length; i++) {
+          const c = kids[i];
+          if (c && String(c.className || '').split(/\s+/).includes('ag-prism-wp-ambient')) return c;
+        }
+      }
+      return null;
+    };
+    const resolveAmbientEl = (rootEl, createIfMissing) => {
+      const provided = typeof getAmbientEl === 'function' ? getAmbientEl() : null;
+      if (provided) return provided;
+      if (!rootEl) return null;
+      const existing = findAmbientEl(rootEl);
+      if (existing || !createIfMissing || typeof doc.createElement !== 'function') return existing;
+      const el = markNoTrOwned(doc.createElement('div'));
+      el.className = 'ag-prism-wp-ambient';
+      el.setAttribute('aria-hidden', 'true');
+      const dimEl = typeof rootEl.querySelector === 'function' ? rootEl.querySelector('.ag-prism-wp-dim') : null;
+      if (dimEl && typeof rootEl.insertBefore === 'function') rootEl.insertBefore(el, dimEl);
+      else if (typeof rootEl.appendChild === 'function') rootEl.appendChild(el);
+      return el;
+    };
     const mountOverlayDiv = (id) => {
       try { doc.getElementById?.(id)?.remove?.(); } catch {}
       const el = doc.createElement('div');
@@ -106,21 +152,34 @@
 
     function applyAmbilightVars() {
       if (isDestroyed() || !ambEma) return;
-      const html = doc.documentElement;
-      if (!html || !html.style || typeof html.style.setProperty !== 'function') return;
+      const rootEl = resolveRootEl();
+      if (!rootEl || !rootEl.style || typeof rootEl.style.setProperty !== 'function') return;
       const prof = getThemeProfile(), topOk = rgbToOklch(ambEma.top);
       const topTone = oklchToRgb(
         prof.isLight ? clampNum(topOk.L, 0.72, 0.94, 0.86) : clampNum(topOk.L, 0.62, 0.86, 0.76),
         clampNum(topOk.C, 0.04, 0.15, 0.10), topOk.H
       );
-      html.style.setProperty('--ag-prism-wp-amb-rgb', rgbTuple(ambEma.mean));
-      html.style.setProperty('--ag-prism-wp-amb-top', `rgba(${rgbTuple(topTone)},${prof.isLight ? '0.68' : '0.28'})`);
-      html.style.setProperty('--ag-prism-wp-amb-rim', rgbTuple(ambEma.rim));
-      html.setAttribute(WALLPAPER_AMB_ATTR, '1');
+      const rgbVal = rgbTuple(ambEma.mean);
+      const topVal = `rgba(${rgbTuple(topTone)},${prof.isLight ? '0.68' : '0.28'})`;
+      const rimVal = rgbTuple(ambEma.rim);
+      if (lastAmbVars.root !== rootEl) lastAmbVars = { root: rootEl, rgb: '', top: '', rim: '', bg: '', op: '' };
+      if (lastAmbVars.rgb !== rgbVal) { lastAmbVars.rgb = rgbVal; rootEl.style.setProperty('--ag-prism-wp-amb-rgb', rgbVal); }
+      if (lastAmbVars.top !== topVal) { lastAmbVars.top = topVal; rootEl.style.setProperty('--ag-prism-wp-amb-top', topVal); }
+      if (lastAmbVars.rim !== rimVal) { lastAmbVars.rim = rimVal; rootEl.style.setProperty('--ag-prism-wp-amb-rim', rimVal); }
+      if (rootEl.getAttribute?.(WALLPAPER_AMB_ATTR) !== '1') rootEl.setAttribute?.(WALLPAPER_AMB_ATTR, '1');
+      const ambEl = resolveAmbientEl(rootEl, true);
+      if (ambEl && ambEl.style) {
+        const topA = prof.isLight ? '0.16' : '0.22';
+        const rimA = prof.isLight ? '0.12' : '0.18';
+        const bg = `radial-gradient(120% 42% at 50% 0%,rgba(${rgbTuple(ambEma.top)},${topA}) 0%,transparent 72%),radial-gradient(95% 48% at 50% 100%,rgba(${rimVal},${rimA}) 0%,transparent 74%)`;
+        if (lastAmbVars.bg !== bg) { lastAmbVars.bg = bg; ambEl.style.backgroundImage = bg; }
+        if (lastAmbVars.op !== '1') { lastAmbVars.op = '1'; ambEl.style.opacity = '1'; }
+      }
     }
 
     function sampleAmbilightFrame() {
       if (!canRunAmbilight()) return false;
+      if (Date.now() - lastScrollAt < SCROLL_COOLDOWN_MS || doc.hidden === true || (typeof doc.hasFocus === 'function' && !doc.hasFocus())) return false;
       const mediaEl = getMediaEl();
       try {
         if (!ambCanvas && typeof doc.createElement === 'function') {
@@ -174,13 +233,30 @@
       ambilightMode = 'off';
       const wasActive = ambilightActive;
       ambilightActive = false;
-      const html = doc.documentElement;
-      if (clearVars && html) {
-        html.removeAttribute(WALLPAPER_AMB_ATTR);
-        if (html.style && typeof html.style.removeProperty === 'function') {
-          html.style.removeProperty('--ag-prism-wp-amb-rgb');
-          html.style.removeProperty('--ag-prism-wp-amb-top');
-          html.style.removeProperty('--ag-prism-wp-amb-rim');
+      if (clearVars) {
+        lastAmbVars = { root: null, rgb: '', top: '', rim: '', bg: '', op: '' };
+        const rootEl = resolveRootEl();
+        if (rootEl) {
+          rootEl.removeAttribute?.(WALLPAPER_AMB_ATTR);
+          if (rootEl.style && typeof rootEl.style.removeProperty === 'function') {
+            rootEl.style.removeProperty('--ag-prism-wp-amb-rgb');
+            rootEl.style.removeProperty('--ag-prism-wp-amb-top');
+            rootEl.style.removeProperty('--ag-prism-wp-amb-rim');
+          }
+          const ambEl = resolveAmbientEl(rootEl, false);
+          if (ambEl && ambEl.style) {
+            ambEl.style.backgroundImage = '';
+            ambEl.style.opacity = '0';
+          }
+        }
+        const html = doc.documentElement;
+        if (html) {
+          if (!html.hasAttribute || html.hasAttribute(WALLPAPER_AMB_ATTR)) html.removeAttribute?.(WALLPAPER_AMB_ATTR);
+          if (html.style && typeof html.style.removeProperty === 'function') {
+            for (const p of ['--ag-prism-wp-amb-rgb', '--ag-prism-wp-amb-top', '--ag-prism-wp-amb-rim']) {
+              if (!html.style.getPropertyValue || html.style.getPropertyValue(p)) html.style.removeProperty(p);
+            }
+          }
         }
       }
       if (wasActive) onCuratorSync();
@@ -219,6 +295,7 @@
         return;
       }
       const mediaEl = getMediaEl(), wasActive = ambilightActive;
+      ensureScrollListener();
       ambilightActive = true;
       if (ambEma) applyAmbilightVars();
       if (mediaEl && typeof mediaEl.requestVideoFrameCallback === 'function') {
@@ -367,6 +444,7 @@
     }
 
     function teardownAll(releaseCanvas) {
+      removeScrollListener();
       stopAmbilight(true); clearGalleryCurtain(); clearFocusSink(); unmountPulseLine();
       breathIdleTimer = clrTimer(breathIdleTimer);
       hitlActive = false; currentAct = '';

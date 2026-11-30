@@ -908,3 +908,65 @@ test('13. Wallpaper tab auto-scans authorized unscanned Steam library once, rend
   assert.equal(selCall.payload.autoEnable, true);
   assert.equal(selCall.payload.workshopId, '2860663011');
 });
+
+test('14. Wave J: dock-tokens.css & dock-layout.css separate light-mode readable --accent from high-luminance prism blade/sheen tokens', () => {
+  const tokensCss = fs.readFileSync(path.join(DOCK_DIR, 'dock-tokens.css'), 'utf8');
+  const layoutCss = fs.readFileSync(path.join(DOCK_DIR, 'dock-layout.css'), 'utf8');
+  assertCssHygiene(tokensCss, 'dock-tokens.css');
+  assertCssHygiene(layoutCss, 'dock-layout.css');
+
+  const extractBlock = (css, selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const m = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+    assert.ok(m, `Expected CSS block for ${selector}`);
+    return m[1];
+  };
+
+  // Base :host declares the separated blade/glow/top-sheen token interface
+  const hostBlock = extractBlock(tokensCss, ':host');
+  assert.match(hostBlock, /--prism-blade:\s*var\(--accent\);/, ':host must declare --prism-blade');
+  assert.match(hostBlock, /--prism-blade-glow:\s*var\(--accent-edge\);/, ':host must declare --prism-blade-glow');
+  assert.match(hostBlock, /--prism-top-sheen:\s*linear-gradient\(/, ':host must declare --prism-top-sheen');
+
+  // Light base & every light accent/skin override must keep low-L readable --accent
+  // while supplying high-luminance white-core --prism-blade / --prism-blade-glow / --prism-top-sheen
+  const lightSelectors = [
+    ':host([data-theme="light"])',
+    ':host([data-theme="light"][data-accent="prism"])',
+    ':host([data-theme="light"][data-accent="glacier"])',
+    ':host([data-theme="light"][data-accent="amber"])',
+    ':host([data-theme="light"][data-accent="moss"])',
+    ':host([data-theme="light"][data-accent="dusk"])',
+    ':host([data-theme="light"][data-skin="lithos-demo"])',
+  ];
+
+  for (const sel of lightSelectors) {
+    const body = extractBlock(tokensCss, sel);
+    const accentL = body.match(/--accent:\s*oklch\((0\.\d+)/);
+    assert.ok(accentL && Number(accentL[1]) <= 0.48, `${sel} --accent must stay readable low-luminance ink/fill (L <= 0.48)`);
+
+    const blade = body.match(/--prism-blade:\s*([^;]+);/);
+    assert.ok(blade, `${sel} must define dedicated --prism-blade`);
+    assert.ok(blade[1].includes('rgba(255, 255, 255, 0.94)'), `${sel} --prism-blade must include white specular core`);
+    const bladeLs = [...blade[1].matchAll(/oklch\((0\.\d+)/g)].map((m) => Number(m[1]));
+    assert.ok(bladeLs.length >= 2 && bladeLs.every((l) => l >= 0.65), `${sel} --prism-blade color stops must remain high-luminance (L >= 0.65)`);
+
+    const glowL = body.match(/--prism-blade-glow:\s*oklch\((0\.\d+)/);
+    assert.ok(glowL && Number(glowL[1]) >= 0.65, `${sel} --prism-blade-glow must remain high-luminance (L >= 0.65)`);
+
+    const sheen = body.match(/--prism-top-sheen:\s*([^;]+);/);
+    assert.ok(sheen, `${sel} must define dedicated --prism-top-sheen`);
+    assert.ok(sheen[1].includes('rgba(255, 255, 255, 0.95)'), `${sel} --prism-top-sheen must include white specular core`);
+    const sheenLs = [...sheen[1].matchAll(/oklch\((0\.\d+)/g)].map((m) => Number(m[1]));
+    assert.ok(sheenLs.length >= 2 && sheenLs.every((l) => l >= 0.65), `${sel} --prism-top-sheen prism stops must remain high-luminance (L >= 0.65)`);
+  }
+
+  // Layout pseudo-elements consume --prism-top-sheen and --prism-blade / --prism-blade-glow
+  const topSheenRule = extractBlock(layoutCss, '.prism-dock::before');
+  assert.match(topSheenRule, /background:\s*var\(--prism-top-sheen\);/, '.prism-dock::before must consume --prism-top-sheen');
+  assert.match(topSheenRule, /opacity:\s*var\(--sheen-opacity\);/, '.prism-dock::before must consume --sheen-opacity');
+
+  const railBladeRule = extractBlock(layoutCss, '.rail-btn.is-active::before');
+  assert.match(railBladeRule, /background:\s*var\(--prism-blade\b/, '.rail-btn.is-active::before must consume --prism-blade');
+  assert.match(railBladeRule, /box-shadow:\s*[^;]*var\(--prism-blade-glow\b/, '.rail-btn.is-active::before must consume --prism-blade-glow');
+});

@@ -352,7 +352,7 @@
       '--pp-orch-box-bd:rgba(203,213,225,0.32);--pp-orch-box-bg:rgba(226,232,240,0.06);',
       '--pp-orch-run-bd:rgba(148,163,184,0.28);--pp-orch-run-bg:rgba(148,163,184,0.05);',
       '}',
-      'html[data-ag-prism-wallpaper="on"][data-ag-wp-tint="1"] #ag-prism-periodic-picker-root{--pp-rim-core:rgba(var(--ag-wp-prism-0-rgb),.92);--pp-rim-ice:rgba(var(--ag-wp-prism-1-rgb),.48);--pp-rim-violet:rgba(var(--ag-wp-prism-2-rgb),.18);}',
+      'html[data-ag-prism-wallpaper="on"][data-ag-wp-tint="1"] #ag-prism-periodic-picker-root{--pp-rim-core:rgba(255,255,255,0.96);--pp-rim-ice:rgba(var(--ag-wp-prism-1-rgb),.54);--pp-rim-violet:rgba(var(--ag-wp-prism-2-rgb),.24);}',
       '#ag-prism-periodic-picker-root[data-kit="crystal-light"][data-mono="1"],#ag-prism-periodic-picker-root[data-kit="alabaster-light"][data-mono="1"]{',
       '--pp-orch-bus:#334155;--pp-orch-ret:#64748B;--pp-orch-node:#FFFFFF;',
       '--pp-orch-box-bd:rgba(51,65,85,0.26);--pp-orch-box-bg:rgba(51,65,85,0.05);',

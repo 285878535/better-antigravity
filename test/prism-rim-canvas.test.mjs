@@ -34,12 +34,14 @@ function createMockRimDom() {
       beginPath() {},
       roundRect(...a) { ops.push(['roundRect', ...a]); },
       moveTo() {},
+      lineTo() {},
       arcTo() {},
       closePath() {},
       save() { ops.push(['save']); },
       restore() { ops.push(['restore']); },
       clip() { ops.push(['clip']); },
       translate(...a) { ops.push(['translate', ...a]); },
+      fill() { ops.push(['fill', this.globalAlpha]); },
       fillRect(...a) { ops.push(['fillRect', ...a]); },
       stroke() { ops.push(['stroke', this.lineWidth, this.globalAlpha, this.globalCompositeOperation]); },
       createRadialGradient(...a) {
@@ -681,7 +683,7 @@ test('data-ag-cs-prism-reflect="top" 对称顶部同源棱镜反射：物理光�
     drainRafs();
     assert.equal(topCv._ctx.ops.some((op) => op[0] === 'stroke'), false, '超出顶外 -340px 时不得绘制');
 
-    // 5) mono 降权 0.58 + 昼光柔蓝环境光晕校验
+    // 5) mono 降权 0.58 + 昼光纯白环境光晕与白色高光核校验（Wave J）
     accent = 'mono';
     dark = false;
     topCv._ctx.ops.length = 0;
@@ -690,7 +692,13 @@ test('data-ag-cs-prism-reflect="top" 对称顶部同源棱镜反射：物理光�
     drainRafs();
     const strokeMono = topCv._ctx.ops.find((op) => op[0] === 'stroke');
     assert.ok(strokeMono && Math.abs(strokeMono[2] - 0.46 * 0.58) < 0.002, `mono 模式 aR 应按 0.58 降权至 ~0.2668，实得 ${strokeMono?.[2]}`);
-    assert.ok(gradStops.some((g) => g.kind === 'radial' && g.stops.some(([, c]) => String(c).includes('59,130,246'))), '昼光顶部环境光晕应为柔蓝 (59,130,246)');
+    assert.ok(gradStops.some((g) => g.kind === 'radial' && g.stops.some(([, c]) => String(c).includes('255,255,255'))), '昼光顶部环境光晕应恢复纯白柔光 (255,255,255)');
+    assert.ok(gradStops.some((g) => g.kind === 'radial' && g.stops[0]?.[1] === 'rgba(255,255,255,.94)'), '昼光棱镜边高光核应为 rgba(255,255,255,.94)');
+    assert.equal(
+      gradStops.some((g) => g.stops.some(([, c]) => String(c).includes('15,23,42') || String(c).includes('rgba(30,64,175,.52)'))),
+      false,
+      '昼光顶部反射不得残留暗炭色 15,23,42 或 rgba(30,64,175,.52)'
+    );
 
     // 6) rimOff() 门控（motion=off）下 invalidateMetrics 立即回收画布，且后续移动指针 0 rAF 0 绘制
     html.setAttribute('data-ag-cs-motion', 'off');
@@ -770,6 +778,15 @@ test('Wave F: prism-rim-canvas 消费 --ag-wp-prism-0..3 壁纸四色光谱（�
       el._ctx.createRadialGradient = (...args) => {
         const g = origRad.apply(el._ctx, args);
         const entry = { kind: 'radial', stops: [] };
+        gradStops.push(entry);
+        const origAdd = g.addColorStop.bind(g);
+        g.addColorStop = (o, c) => { entry.stops.push([o, c]); return origAdd(o, c); };
+        return g;
+      };
+      const origLin = el._ctx.createLinearGradient;
+      el._ctx.createLinearGradient = (...args) => {
+        const g = origLin.apply(el._ctx, args);
+        const entry = { kind: 'linear', stops: [] };
         gradStops.push(entry);
         const origAdd = g.addColorStop.bind(g);
         g.addColorStop = (o, c) => { entry.stops.push([o, c]); return origAdd(o, c); };
@@ -868,6 +885,35 @@ test('Wave F: prism-rim-canvas 消费 --ag-wp-prism-0..3 壁纸四色光谱（�
     drainRafs();
     assert.ok(gradStops.some((g) => g.stops.some(([, c]) => c === '#22DD99') && g.stops.some(([, c]) => c === '#AA44FF')), 'ag-prism-wp-vars-updated 必须触发新壁纸光谱重绘');
 
+    // 3b) Wave J 浅色壁纸 readWpSpec() + 浅色镜面 mirror 恢复纯白高光核，彻底消除暗炭色 15,23,42 / rgba(30,64,175,.52)
+    dark = false;
+    const mirrorBox = makeEl(
+      'div',
+      { class: 'step-plan-card', 'data-ag-cs-prism-box': '1', 'data-ag-cs-prism-mirror': '1' },
+      { left: 100, top: 100, right: 500, bottom: 180, width: 400, height: 80 }
+    );
+    boxes.push(mirrorBox);
+    gradStops.length = 0;
+    ctl.markDirty();
+    ctl.onPointerMove({ clientX: 260, clientY: 160, target: mirrorBox });
+    drainRafs();
+    assert.ok(
+      gradStops.some((g) => g.stops[0]?.[1] === 'rgba(255,255,255,.94)' && g.stops.some(([, c]) => c === '#22DD99') && g.stops.some(([, c]) => c === '#AA44FF')),
+      '浅色壁纸态 readWpSpec() 必须保留 rgba(255,255,255,.94) 白色高光核并叠加壁纸四色光谱'
+    );
+    assert.ok(
+      gradStops.some((g) => g.stops[0]?.[1] === 'rgba(255,255,255,.94)' && g.stops.some(([, c]) => String(c).includes('96,165,250'))),
+      '浅色镜面 mirror 必须恢复 rgba(255,255,255,.94) 白色高光核与明亮水彩光边'
+    );
+    assert.equal(
+      gradStops.some((g) => g.stops.some(([, c]) => String(c).includes('15,23,42') || String(c).includes('rgba(30,64,175,.52)'))),
+      false,
+      '浅色壁纸与镜面模式必须彻底消除暗炭色 15,23,42 与 rgba(30,64,175,.52)'
+    );
+    boxes.pop();
+    dark = true;
+    ctl.markDirty();
+
     // 4) 穿透孔态或关闭壁纸后立即回落原生 RIM_PALETTES (#4285F4)
     html.setAttribute('data-ag-prism-wallpaper-hole', '1');
     gradStops.length = 0;
@@ -887,6 +933,11 @@ test('Wave F: prism-rim-canvas 消费 --ag-wp-prism-0..3 壁纸四色光谱（�
     globalThis.getComputedStyle = prevGcs;
     if (prevSync !== undefined) globalThis.__agPrismRimSync = prevSync;
   }
+
+  // Wave J 源码级回归：prism-rim-canvas.js 彻底清除旧浅色暗炭色与深蓝
+  const rimSrc = fs.readFileSync(path.join(ROOT, 'prism-rim-canvas.js'), 'utf8');
+  assert.equal(rimSrc.includes('15,23,42'), false, 'prism-rim-canvas.js 必须彻底消除暗炭色 15,23,42');
+  assert.equal(rimSrc.includes('rgba(30,64,175,.52)'), false, 'prism-rim-canvas.js 必须彻底消除 rgba(30,64,175,.52)');
 
   // ui-runtime.js side-question-panel & side-question-card 棱镜边挂载与清理契约校验
   const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');

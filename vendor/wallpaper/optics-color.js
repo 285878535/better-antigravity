@@ -404,7 +404,7 @@
   // Calibrate site-wide brand accent tokens in OKLCH space:
   // - Dark: L in [0.64, 0.74], C in [0.10, 0.16]
   // - Light: L in [0.46, 0.56], C in [0.11, 0.16]
-  // - Minimal editorial / ultra-low chroma: titanium silver (dark) or charcoal ink (light)
+  // - Minimal editorial / ultra-low chroma: titanium silver (dark) or serene slate-cerulean (light)
   function deriveBrandAccentTokens(rgb, isLight, archetype) {
     const light = Boolean(isLight);
     const input = Array.isArray(rgb) && rgb.length >= 3 ? rgb : [91, 137, 214];
@@ -415,9 +415,10 @@
     let outRgb;
     let actualOk;
     if (minimal) {
-      const mL = light ? 0.38 : 0.72;
-      const mC = light ? 0.018 : 0.016;
-      outRgb = oklchToRgb(mL, mC, hue);
+      const mL = light ? 0.46 : 0.72;
+      const mC = light ? 0.068 : 0.016;
+      const mH = light ? 234 : hue;
+      outRgb = oklchToRgb(mL, mC, mH);
       actualOk = rgbToOklch(outRgb);
     } else {
       const lMin = light ? 0.46 : 0.64;

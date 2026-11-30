@@ -1360,18 +1360,64 @@ test('v5 Pillar 3 (stage-bridge, living-stage, home-plaque, i18n): Four-Act thea
   assert.ok(!actsSeen.includes('idle-curtain'), '45s idle must not enter idle-curtain');
   assert.deepEqual(actsSeen, ['home-editorial', 'focus-coding', 'agentic-thinking', 'agentic-hitl', 'focus-coding']);
 
-  // 2) 4K video rVFC sampling & strict ordered teardown
+  // 2) 4K video rVFC sampling (750ms interval), root/ambient isolation, scroll cooldown (250ms), unfocused skip & strict ordered teardown
+  const mockWpRoot = env.makeNode('div', { id: 'ag-prism-wallpaper-root' });
+  env.body.appendChild(mockWpRoot);
+  const triggerLatestRvfc = (nowMs) => {
+    const handles = [...rvfcCallbacks.keys()];
+    assert.ok(handles.length > 0, 'Expected a scheduled rVFC callback');
+    const latestHandle = handles[handles.length - 1];
+    rvfcCallbacks.get(latestHandle)(nowMs);
+  };
+
   ls.syncAmbilightLoop();
   assert.equal(ls.getStatus().ambilightMode, 'rvfc');
   assert.ok(mock4kVideo.__agRvfcHandle > 0);
-  // Trigger two rVFC callbacks < 250ms apart -> throttled cleanly, then >= 250ms samples
-  const h1 = [...rvfcCallbacks.keys()][0];
-  rvfcCallbacks.get(h1)(1500);
-  const h2 = [...rvfcCallbacks.keys()][0];
-  rvfcCallbacks.get(h2)(1600); // < 250ms
-  const h3 = [...rvfcCallbacks.keys()][0];
-  rvfcCallbacks.get(h3)(1900); // >= 250ms
-  assert.ok(env.html.getAttribute('data-ag-prism-wp-amb') === '1');
+
+  // First sample (ts=1500 >= 750ms) -> isolated onto #ag-prism-wallpaper-root / .ag-prism-wp-ambient, 0 writes to env.html
+  triggerLatestRvfc(1500);
+  assert.equal(env.html.getAttribute('data-ag-prism-wp-amb'), null, 'Ambilight must NOT write data-ag-prism-wp-amb onto html');
+  for (const ambVar of ['--ag-prism-wp-amb-rgb', '--ag-prism-wp-amb-top', '--ag-prism-wp-amb-rim']) {
+    assert.equal(env.html.style.getPropertyValue(ambVar), '', `Ambilight must NOT write ${ambVar} onto html.style`);
+    assert.ok(mockWpRoot.style.getPropertyValue(ambVar).length > 0, `Ambilight must write ${ambVar} onto #ag-prism-wallpaper-root`);
+  }
+  assert.equal(mockWpRoot.getAttribute('data-ag-prism-wp-amb'), '1', 'Ambilight must set data-ag-prism-wp-amb="1" on #ag-prism-wallpaper-root');
+  const ambLayer = mockWpRoot.querySelector('.ag-prism-wp-ambient');
+  assert.ok(ambLayer, 'Ambilight must isolate ambient gradient onto .ag-prism-wp-ambient');
+  assert.equal(ambLayer.style.opacity, '1');
+  assert.ok(ambLayer.style.backgroundImage.includes('radial-gradient'));
+
+  // rVFC interval throttle: < 750ms skipped cleanly, >= 750ms samples new color
+  const rgbInitial = mockWpRoot.style.getPropertyValue('--ag-prism-wp-amb-rgb');
+  env.setFramePainter(() => [240, 60, 40, 255]);
+  triggerLatestRvfc(2100); // 600ms < 750ms -> throttled
+  assert.equal(mockWpRoot.style.getPropertyValue('--ag-prism-wp-amb-rgb'), rgbInitial, 'rVFC callback < 750ms apart must be throttled');
+  triggerLatestRvfc(2300); // 800ms >= 750ms -> sampled
+  const rgbAfterSample = mockWpRoot.style.getPropertyValue('--ag-prism-wp-amb-rgb');
+  assert.notEqual(rgbAfterSample, rgbInitial, 'rVFC callback >= 750ms must sample new frame color');
+  assert.equal(env.html.getAttribute('data-ag-prism-wp-amb'), null);
+
+  // Scroll cooldown (250ms): skips sampling without clearing last-frame colors, resumes once >= 250ms elapsed
+  env.setFramePainter(() => [20, 220, 90, 255]);
+  env.doc.dispatchEvent({ type: 'scroll' });
+  fakeNow += 100; // < 250ms cooldown
+  triggerLatestRvfc(3100);
+  assert.equal(mockWpRoot.style.getPropertyValue('--ag-prism-wp-amb-rgb'), rgbAfterSample, 'Scroll cooldown (< 250ms) must skip sampling without clearing last-frame colors');
+  assert.equal(mockWpRoot.getAttribute('data-ag-prism-wp-amb'), '1', 'Scroll cooldown must preserve data-ag-prism-wp-amb on root');
+  assert.equal(ambLayer.style.opacity, '1', 'Scroll cooldown must preserve .ag-prism-wp-ambient visibility');
+  fakeNow += 200; // total 300ms >= 250ms cooldown
+  triggerLatestRvfc(3900);
+  const rgbAfterScroll = mockWpRoot.style.getPropertyValue('--ag-prism-wp-amb-rgb');
+  assert.notEqual(rgbAfterScroll, rgbAfterSample, 'Ambilight must resume sampling after 250ms scroll cooldown');
+
+  // Unfocused window (hasFocus() === false): skips sampling without clearing last-frame colors
+  env.setFramePainter(() => [250, 200, 10, 255]);
+  env.doc.hasFocus = () => false;
+  triggerLatestRvfc(4700);
+  assert.equal(mockWpRoot.style.getPropertyValue('--ag-prism-wp-amb-rgb'), rgbAfterScroll, 'Unfocused window must skip sampling without clearing last-frame colors');
+  assert.equal(mockWpRoot.getAttribute('data-ag-prism-wp-amb'), '1', 'Unfocused skip must preserve last-frame ambilight attribute');
+  assert.equal(ambLayer.style.opacity, '1', 'Unfocused skip must preserve .ag-prism-wp-ambient opacity');
+  env.doc.hasFocus = () => true;
 
   callLog.length = 0;
   env.body.appendChild(mock4kVideo);
@@ -1379,6 +1425,7 @@ test('v5 Pillar 3 (stage-bridge, living-stage, home-plaque, i18n): Four-Act thea
   assert.deepEqual(callLog, ['cancelVideoFrameCallback', 'pause', 'removeAttribute:src', 'load']);
   assert.equal(mock4kVideo.parentElement, null);
   ls.teardownAll(true);
+  mockWpRoot.remove();
 
   // 3) enabled: false -> 0 attributes & 0 DOM residue across ALL HTML_ATTRS + v5 elements
   const fullEnv = createCuratorSandbox({
@@ -2284,24 +2331,30 @@ test('Phase 1: 左栏无缝贴合、no-transitions 冻结规则与 ag-prism-them
   const { WALLPAPER_CSS } = env.sandbox.__agPrismWpOpticsCss;
   const stageCss = STAGE_CSS_RULES.join('\n');
   assert.equal(
-    stageCss.includes('[data-testid="sidebar-split"]>div:first-child:not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"]){margin:0 !important;height:100% !important;border-radius:0 !important;'),
+    stageCss.includes('html[data-ag-wp-live="dark"] [data-testid="sidebar-split"]>div:first-child{margin:0 !important;height:100% !important;border-radius:0 !important;'),
     true,
-    'Sidebar must flush seamlessly with margin:0, height:100% and border-radius:0'
+    'Dark sidebar must flush seamlessly under html[data-ag-wp-live="dark"] with margin:0, height:100% and border-radius:0'
   );
   assert.equal(
-    stageCss.includes('[data-ag-cs-sidebar-collapsed="1"] [data-testid="sidebar-split"]>div:first-child:not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"]){margin:0 !important;height:100% !important;border-radius:0 !important;border:none !important;box-shadow:none !important;}'),
+    stageCss.includes('html[data-ag-wp-live="light"] [data-testid="sidebar-split"]>div:first-child{margin:0 !important;height:100% !important;border-radius:0 !important;'),
     true,
-    'Collapsed sidebar must preserve seamless margin:0, height:100%, border-radius:0 and zero seam'
+    'Light sidebar must flush seamlessly under html[data-ag-wp-live="light"] with margin:0, height:100% and border-radius:0'
   );
   assert.equal(
-    stageCss.includes('[data-testid="aux-pane-split"]>div:last-child:not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"]){margin:0 !important;height:100% !important;border-radius:0 !important;'),
+    stageCss.includes('html[data-ag-wp-live][data-ag-cs-sidebar-collapsed="1"] [data-testid="sidebar-split"]>div:first-child{margin:0 !important;height:100% !important;border-radius:0 !important;border:none !important;box-shadow:none !important;}'),
+    true,
+    'Collapsed sidebar must preserve seamless margin:0, height:100%, border-radius:0 and zero seam under html[data-ag-wp-live]'
+  );
+  assert.equal(
+    stageCss.includes('html[data-ag-wp-live="dark"] [data-testid="aux-pane-split"]>div:last-child{margin:0 !important;height:100% !important;border-radius:0 !important;') &&
+      stageCss.includes('html[data-ag-wp-live="light"] [data-testid="aux-pane-split"]>div:last-child{margin:0 !important;height:100% !important;border-radius:0 !important;'),
     true,
     'Aux pane must flush seamlessly with margin:0, height:100% and border-radius:0 (zero collapsed right gap)'
   );
   assert.equal(
-    stageCss.includes(':is([data-main-content-body],[data-side-panel-body]):not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"])::after{box-shadow:none !important;border:none !important;background:transparent !important;background-image:none !important;content:none !important;}'),
+    stageCss.includes('html[data-ag-wp-live] :is([data-main-content-body],[data-side-panel-body])::after{box-shadow:none !important;border:none !important;background:transparent !important;background-image:none !important;content:none !important;}'),
     true,
-    'Must eliminate host ::after hairline seams on main-content-body and side-panel-body'
+    'Must eliminate host ::after hairline seams on main-content-body and side-panel-body under html[data-ag-wp-live]'
   );
   assert.equal(stageCss.includes('margin:0 0 6px 0'), false, 'Legacy bottom sidebar gap margin must be removed');
   assert.equal(stageCss.includes('border-width:0 1px 1px 0'), false, 'Legacy sidebar right/bottom border seam must be removed');

@@ -274,6 +274,8 @@ const WALLPAPER_REMOVE_EXPRESSION = `(() => {
         'data-ag-wp-depth-sandwich',
         'data-ag-wp-ripple',
         'data-ag-wp-mood',
+        'data-ag-wp-live',
+        'data-ag-wp-video-blur',
       ].forEach((a) => de.removeAttribute?.(a));
       if (de.attributes && typeof de.attributes.length === 'number') {
         Array.from(de.attributes).forEach((attr) => {

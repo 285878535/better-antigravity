@@ -65,7 +65,7 @@
     width 200ms var(--ease-dock);
 }
 
-/* 1px restrained top prism refraction sheen (opacity <= 0.14) */
+/* 1px top prism refraction sheen */
 .prism-dock::before {
   content: "";
   position: absolute;
@@ -73,7 +73,7 @@
   left: 0;
   right: var(--rail-width);
   height: 1px;
-  background: linear-gradient(90deg, transparent 4%, var(--accent) 42%, transparent 96%);
+  background: var(--prism-top-sheen);
   opacity: var(--sheen-opacity);
   pointer-events: none;
   z-index: 4;
@@ -235,8 +235,8 @@
   bottom: 7px;
   width: 2px;
   border-radius: 2px;
-  background: var(--accent);
-  box-shadow: 0 0 8px var(--accent-edge);
+  background: var(--prism-blade, var(--accent));
+  box-shadow: 0 0 8px var(--prism-blade-glow, var(--accent-edge));
 }
 .rail-btn.is-add-btn {
   width: 32px;

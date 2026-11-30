@@ -8660,10 +8660,10 @@ test('Wave F: 2D periodic-2d-style & 3D bento-ui wallpaper adaptive prism CSS (0
     assert.ok(css2d.includes(tok), `periodic-2d-style CSS must include ${tok}`);
   }
 
-  // 3) 3D bento-ui wallpaper scope maps --pp-rim-core/ice/violet to --ag-wp-prism-0..2-rgb
+  // 3) 3D bento-ui wallpaper scope preserves white specular core --pp-rim-core and maps ice/violet to --ag-wp-prism-1..2-rgb (Wave J)
   assert.ok(
-    bentoSrc.includes(wpScope + '{--pp-rim-core:rgba(var(--ag-wp-prism-0-rgb),.92);--pp-rim-ice:rgba(var(--ag-wp-prism-1-rgb),.48);--pp-rim-violet:rgba(var(--ag-wp-prism-2-rgb),.18);}'),
-    'bento-ui.js must bind --pp-rim-core/ice/violet to --ag-wp-prism-0..2-rgb under wallpaper tint scope'
+    bentoSrc.includes(wpScope + '{--pp-rim-core:rgba(255,255,255,0.96);--pp-rim-ice:rgba(var(--ag-wp-prism-1-rgb),.54);--pp-rim-violet:rgba(var(--ag-wp-prism-2-rgb),.24);}'),
+    'bento-ui.js must preserve white --pp-rim-core and bind --pp-rim-ice/violet to --ag-wp-prism-1..2-rgb under wallpaper tint scope'
   );
   assert.equal(bentoSrc.includes(':has('), false, 'bento-ui.js must contain 0 :has(');
 });

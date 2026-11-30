@@ -170,45 +170,46 @@
         vibrantBorder: `rgba(${vT},${light ? (mono ? '0.26' : '0.32') : (mono ? '0.32' : '0.38')})`,
         mutedRgb: mRgb, mutedTuple: mT, mutedHex: rgbToHex(mRgb), surfaceTintRgb: sRgb, surfaceTintTuple: sT,
         surfacePaperBg: light ? `rgba(${sT},${mono ? '0.58' : '0.56'})` : `rgba(${sT},${mono ? '0.78' : '0.76'})`,
-        surfaceBorder: mono ? (light ? 'rgba(74,81,94,0.14)' : 'rgba(212,216,224,0.14)') : `rgba(${vT},${light ? '0.18' : '0.22'})`,
-        refractColor: mono ? (light ? 'rgba(154,161,173,0.28)' : 'rgba(212,216,224,0.24)') : `rgba(${vT},${light ? '0.26' : '0.32'})`,
+        surfaceBorder: mono ? (light ? `rgba(${vT},0.14)` : 'rgba(212,216,224,0.14)') : `rgba(${vT},${light ? '0.18' : '0.22'})`,
+        refractColor: mono ? (light ? `rgba(${vT},0.28)` : 'rgba(212,216,224,0.24)') : `rgba(${vT},${light ? '0.26' : '0.32'})`,
         lightTone: tone,
       };
     };
-    if (isMono) return fmt(light ? [74, 81, 94] : [212, 216, 224], light ? [248, 249, 251] : [27, 30, 36], light ? [249, 250, 252] : [24, 26, 32], true, light ? 98 : 16);
+    if (isMono) return fmt(light ? [91, 135, 158] : [212, 216, 224], light ? [248, 249, 251] : [27, 30, 36], light ? [249, 250, 252] : [24, 26, 32], true, light ? 98 : 16);
     const vOk = srgbToOklch(raw.vibrantSeed || [154, 161, 173]), mOk = srgbToOklch(raw.mutedSeed || raw.vibrantSeed || [154, 161, 173]);
     const vHue = vOk.C >= 0.015 ? vOk.H : (mOk.C >= 0.015 ? mOk.H : 220), mHue = mOk.C >= 0.015 ? mOk.H : vHue;
-    const vRgb = oklchToSrgb(light ? clamp(0.45 + (vOk.L - 0.40) * 0.14, 0.44, 0.55, 0.49) : clamp(0.66 + (vOk.L - 0.45) * 0.16, 0.65, 0.76, 0.70), light ? clamp(vOk.C * 0.85, 0.11, 0.16, 0.13) : clamp(vOk.C * 0.88, 0.11, 0.17, 0.14), vHue);
+    const vRgb = oklchToSrgb(light ? clamp(0.56 + (vOk.L - 0.40) * 0.16, 0.54, 0.64, 0.59) : clamp(0.66 + (vOk.L - 0.45) * 0.16, 0.65, 0.76, 0.70), light ? clamp(vOk.C * 0.92, 0.135, 0.195, 0.16) : clamp(vOk.C * 0.88, 0.11, 0.17, 0.14), vHue);
     const mC = light ? clamp(0.026 + Math.min(1, mOk.C / 0.18) * 0.024, 0.026, 0.050, 0.036) : Math.min(0.045, clamp(mOk.C * 0.28, 0.018, 0.045, 0.030));
     const mL = light ? clamp(0.950 + (mOk.L - 0.50) * 0.024, 0.935, 0.965, 0.952) : clamp(0.182 + (mOk.L - 0.45) * 0.026, 0.168, 0.212, 0.186);
     const mRgb = oklchToSrgb(mL, mC, mHue);
     const sRgb = oklchToSrgb(light ? clamp(mL + 0.004, 0.938, 0.968, 0.956) : clamp(mL - 0.008, 0.160, 0.200, 0.178), light ? clamp(mC * 0.94, 0.026, 0.050, 0.034) : Math.min(0.045, mC * 0.95), mHue);
     return fmt(vRgb, mRgb, sRgb, false, srgbToOklch(sRgb).tone);
   }
-  function derivePrismSpectrumTokens(swatches, activeRimRgb, isLight, isMono) {
+  function derivePrismSpectrumTokens(swatches, activeRimRgb, isLight, isMono, arch) {
     const light = Boolean(isLight), mono = Boolean(isMono);
-    const pack = (rgb) => ({ rgb: rgb.slice(), hex: rgbToHex(rgb), tuple: `${rgb[0]},${rgb[1]},${rgb[2]}` });
-    if (mono) {
-      const m = light ? [[74, 80, 92], [98, 104, 116], [124, 130, 142], [150, 156, 168]] : [[224, 227, 233], [192, 197, 207], [156, 162, 174], [122, 128, 140]];
-      return { sp0: pack(m[0]), sp1: pack(m[1]), sp2: pack(m[2]), sp3: pack(m[3]), isMonochrome: true };
-    }
+    const pack = (c) => ({ rgb: c.slice(), hex: rgbToHex(c), tuple: `${c[0]},${c[1]},${c[2]}` });
+    const ret = (arr, m) => ({ sp0: pack(arr[0]), sp1: pack(arr[1]), sp2: pack(arr[2]), sp3: pack(arr[3]), isMonochrome: m });
+    if (mono) return ret(light ? [[107, 161, 186], [133, 174, 200], [157, 188, 212], [181, 202, 223]] : [[224, 227, 233], [192, 197, 207], [156, 162, 174], [122, 128, 140]], true);
     const seeds = [], rawList = [activeRimRgb].concat(Array.isArray(swatches) ? swatches.map((s) => (s && s.rgb) || s) : []);
     for (let i = 0; i < rawList.length && seeds.length < 4; i++) {
-      if (!rawList[i]) continue;
-      const rgb = parseRgb(rawList[i], null);
-      if (!rgb) continue;
-      if (!seeds.some((e) => Math.hypot(e[0] - rgb[0], e[1] - rgb[1], e[2] - rgb[2]) < 26)) seeds.push(rgb);
+      const rgb = rawList[i] ? parseRgb(rawList[i], null) : null;
+      if (rgb && !seeds.some((e) => Math.hypot(e[0] - rgb[0], e[1] - rgb[1], e[2] - rgb[2]) < 26)) seeds.push(rgb);
     }
-    const baseOk = srgbToOklch(seeds[0] || [91, 137, 214]), baseH = baseOk.C >= 0.015 ? baseOk.H : 220;
+    const bOk = srgbToOklch(seeds[0] || [91, 137, 214]), bH = bOk.C >= 0.015 ? bOk.H : 220;
+    const minEd = arch === 'minimal-editorial' || arch?.archetype === 'minimal-editorial';
+    if (light && (minEd || (bH >= 45 && bH <= 95) || (bOk.C < 0.045 && seeds.every((s) => srgbToOklch(s).C < 0.055)))) {
+      return ret([[0, 183, 236], [140, 126, 244], [236, 103, 117], [223, 146, 0]], false);
+    }
     const hOff = [0, 52, 118, 208], out = [];
     for (let i = 0; i < 4; i++) {
-      const ok = seeds[i] ? srgbToOklch(seeds[i]) : { L: baseOk.L, C: Math.max(0.11, baseOk.C), H: (baseH + hOff[i]) % 360 };
-      const H = ok.C >= 0.015 ? ok.H : (baseH + hOff[i]) % 360;
-      const L = light ? clamp(0.46 + (ok.L - 0.5) * 0.14, 0.42, 0.58, 0.50) : clamp(0.66 + (ok.L - 0.5) * 0.16, 0.62, 0.78, 0.70);
-      const C = light ? clamp(Math.max(0.075, ok.C * 0.78), 0.075, 0.145, 0.115) : clamp(Math.max(0.085, ok.C * 0.88), 0.085, 0.175, 0.13);
-      out.push(pack(oklchToSrgb(L, C, H)));
+      const ok = seeds[i] ? srgbToOklch(seeds[i]) : { L: bOk.L, C: Math.max(0.145, bOk.C), H: (bH + hOff[i]) % 360 };
+      const H = ok.C >= 0.015 ? ok.H : (bH + hOff[i]) % 360;
+      const bL = light ? clamp(0.65 + (ok.L - 0.5) * 0.16, 0.60, 0.74, 0.67) : clamp(0.66 + (ok.L - 0.5) * 0.16, 0.62, 0.78, 0.70);
+      const L = light && H >= 45 && H <= 95 ? Math.max(bL, 0.68) : bL;
+      const C = light ? clamp(Math.max(0.145, ok.C * 0.96), 0.145, 0.215, 0.17) : clamp(Math.max(0.085, ok.C * 0.88), 0.085, 0.175, 0.13);
+      out.push(oklchToSrgb(L, C, H));
     }
-    return { sp0: out[0], sp1: out[1], sp2: out[2], sp3: out[3], isMonochrome: false };
+    return ret(out, false);
   }
   function classifyWallpaperPersona(dna, isLight, isMono) {
     const mono = isMono === true || (isMono === undefined && dna && Number.isFinite(dna.meanChroma) && dna.meanChroma < 0.03);

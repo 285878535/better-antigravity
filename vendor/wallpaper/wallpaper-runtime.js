@@ -1,34 +1,28 @@
-// Obsidian Prism — Channel 7 L1 Optical Curator Runtime Factory
-// Registers globalThis.__agPrismWallpaperRuntimeFactory and auto-attaches to mounted L0 window.__agPrismWallpaper.
-// Composes runtime-curator.js + runtime-dom.js + wallpaper-admire.js + living-stage.js + home-plaque.js with leak-free teardown.
-
+// Obsidian Prism - Ch7 L1 Optical Curator Runtime Factory
 (function (root) {
   'use strict';
   const G = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
   if (!G) return;
 
   const req = typeof require === 'function' ? require : null;
-  const pick = (k, rel, opt) =>
-    G[k] || (typeof window !== 'undefined' && window[k]) || (req ? (opt ? (() => { try { return req(rel); } catch { return null; } })() : req(rel)) : null);
-  const colorMod = pick('__agPrismWpOpticsColor', './optics-color.js');
-  const C = pick('__agPrismWpOpticsCss', './optics-css.js');
-  const layoutMod = pick('__agPrismWpOpticsLayout', './optics-layout.js');
-  const livingMod = pick('__agPrismWpLivingStage', './living-stage.js');
-  const plaqueMod = pick('__agPrismWpHomePlaque', './home-plaque.js');
-  const curatorMod = pick('__agPrismWpRuntimeCurator', './runtime-curator.js');
-  const stageBridgeMod = pick('__agPrismWpStageBridge', './stage-bridge.js', true);
-  const domMod = pick('__agPrismWpRuntimeDom', './runtime-dom.js');
+  const pick = (k, rel, opt) => G[k] || (typeof window !== 'undefined' && window[k]) || (req ? (opt ? (() => { try { return req(rel); } catch { return null; } })() : req(rel)) : null);
+  const colorMod = pick('__agPrismWpOpticsColor', './optics-color.js'), C = pick('__agPrismWpOpticsCss', './optics-css.js');
+  const layoutMod = pick('__agPrismWpOpticsLayout', './optics-layout.js'), livingMod = pick('__agPrismWpLivingStage', './living-stage.js');
+  const plaqueMod = pick('__agPrismWpHomePlaque', './home-plaque.js'), curatorMod = pick('__agPrismWpRuntimeCurator', './runtime-curator.js');
+  const stageBridgeMod = pick('__agPrismWpStageBridge', './stage-bridge.js', true), domMod = pick('__agPrismWpRuntimeDom', './runtime-dom.js');
   const admireMod = pick('__agPrismWpAdmire', './wallpaper-admire.js', true);
   if (req && !G.__agPrismWallpaperProcedural) { try { req('./wallpaper-procedural.js'); } catch {} }
 
-  const { OPTICAL_PRESETS, clampNum } = colorMod;
-  const { markNoTrOwned } = C;
+  const { OPTICAL_PRESETS, clampNum } = colorMod, { markNoTrOwned } = C;
   const VARS_ID = C.WALLPAPER_VARS_STYLE_ID || 'ag-prism-wp-vars-css';
   const { createDefaultLayoutMetrics, getSplitChildDivs, measureLayoutMetrics } = layoutMod;
+  const haveLayoutMetricsChanged = typeof layoutMod.haveLayoutMetricsChanged === 'function'
+    ? layoutMod.haveLayoutMetricsChanged
+    : (a, b) => !a || !b || a.scene !== b.scene || a.narrow !== b.narrow || a.apT !== b.apT || a.plaqueLeft !== b.plaqueLeft;
   const { isReducedMotionActive, isPerformanceEcoMode, isEditableTarget, createLivingStageController } = livingMod;
-  const { createHomePlaqueController } = plaqueMod;
-  const { releaseVideoElement, parseHotkeySpec, createCuratorHelpers } = curatorMod;
+  const { createHomePlaqueController } = plaqueMod, { releaseVideoElement, parseHotkeySpec, createCuratorHelpers } = curatorMod;
   const { createRuntimeDomHelpers } = domMod;
+  const RE_STAGE = /^(?:melt|island|aperture)$/, RE_MOOD = /^(?:auto|editorial|focus|immersive)$/, RE_VIBE = /^(?:static|ambient|reactive)$/;
 
   const VIDEO_LOAD_TIMEOUT_MS = 6500;
   const NOOP_ADMIRE = Object.freeze({
@@ -45,13 +39,14 @@
       state: opts.initialState || normalizeWallpaperConfig({ enabled: false }),
       destroyed: false,
       winBlurred: Boolean(opts.initialWinBlurred),
-      rootEl: null, stageEl: null, dimEl: null, grainEl: null, adoptedSheet: null,
+      rootEl: null, stageEl: null, ambientEl: null, dimEl: null, grainEl: null, adoptedSheet: null,
+      appliedCssMode: '', appliedCssText: '', lastBrandSig: '', lastVarsEventSig: '',
       mediaEl: null, rawMirrorEl: null, fxCanvasEl: null, splitCurtainEl: null,
       mediaTag: '', activeSrc: '', activeObjectUrl: '', renderMode: 'idle', lastError: '',
       blobFallbackTriedKey: '', blobFallbackInFlight: false, explicitStageSlots: { dark: false, light: false },
       videoRetryCount: 0, videoRetryTimer: null, videoLoadTimer: null, videoResampleTimer: null, videoPausedByRule: false,
       htmlObserver: null, bodyObserver: null, auraObserver: null, dockObserver: null, resizeObserver: null,
-      observedResizeNodes: new Set(), listenersBound: false,
+      observedResizeNodes: new Set(), listenersBound: false, parallaxBound: false, lastLayoutChanged: true,
       pointerIdleTimer: null, layoutThrottleTimer: null, sceneFollowupTimer: null, postTransitionTimer: null,
       parallaxRafId: 0, cssBatchRafId: 0, pendingParallax: null, currentParallaxScale: 1,
       lastHoleState: null, lastTelemetrySig: '', lastThemeSwitchTheme: '', lastThemeSwitchAt: 0,
@@ -109,19 +104,23 @@
     }
 
     function refreshLayout() {
-      rt.layoutMetrics = measureLayoutMetrics(doc, win, {
-        resizeObserver: rt.resizeObserver, observedResizeNodes: rt.observedResizeNodes, enabled: rt.state.enabled,
+      const prev = rt.layoutMetrics;
+      const next = measureLayoutMetrics(doc, win, {
+        resizeObserver: rt.resizeObserver, observedResizeNodes: rt.observedResizeNodes, enabled: rt.state.enabled, prevMetrics: prev,
       });
-      return rt.layoutMetrics;
+      rt.layoutMetrics = next;
+      rt.lastLayoutChanged = haveLayoutMetricsChanged(prev, next);
+      return next;
     }
 
-    function scheduleLayoutRefresh(delayMs) {
+    function scheduleLayoutRefresh(delayMs, onlyIfChanged) {
       if (!alive() || rt.layoutThrottleTimer) return;
       const base = Number.isFinite(delayMs) ? delayMs : 64;
       rt.layoutThrottleTimer = setTimeout(() => {
         rt.layoutThrottleTimer = null;
         if (!alive()) return;
-        refreshLayout(); rt.dom.applyCssVars({ batch: true });
+        refreshLayout();
+        if (!onlyIfChanged || rt.lastLayoutChanged) rt.dom.applyCssVars({ batch: true });
       }, isInThemeTransition() ? Math.max(base, 400) : base);
     }
 
@@ -132,6 +131,7 @@
       rt.peekActive = want;
       const h = doc.documentElement;
       if (h) want ? h.setAttribute(C.WALLPAPER_PEEK_ATTR, '1') : h.removeAttribute(C.WALLPAPER_PEEK_ATTR);
+      rt.dom?.syncWpLiveAttr?.();
       notify();
       return rt.peekActive;
     }
@@ -144,7 +144,7 @@
       : NOOP_ADMIRE;
     const { setAdmire } = admireCtl;
 
-    const helperCtx = { win, doc, bridge, rt, notify, getProceduralMod, isBrowserHoleActive, shouldPauseDynamic, refreshLayout, styleId: C.WALLPAPER_STYLE_ID };
+    const helperCtx = { win, doc, bridge, rt, notify, getProceduralMod, isBrowserHoleActive, shouldPauseDynamic, refreshLayout, syncParallaxListener: () => syncParallaxListener(), styleId: C.WALLPAPER_STYLE_ID };
     const curator = createCuratorHelpers(helperCtx);
     rt.curator = curator;
     const syncCurator = (force) => (isInThemeTransition() ? (schedulePostTransitionSync(400), 0) : curator.broadcastCuratorSync(force));
@@ -152,6 +152,7 @@
 
     const livingStage = createLivingStageController({
       ...sharedCtrl, shouldPauseDynamic, getThemeProfile: curator.getThemeProfile,
+      getRootEl: () => rt.rootEl, getAmbientEl: () => rt.ambientEl,
       getMediaEl: () => rt.mediaEl, getMediaTag: () => rt.mediaTag, getRenderMode: () => rt.renderMode,
       isPeekOrSplitActive: () => rt.peekActive || rt.splitActive, readAgentSignals: curator.readAgentSignals,
       onReapplyVars: () => rt.dom.applyCssVars({ batch: true }), onCuratorSync: () => syncCurator(),
@@ -186,7 +187,24 @@
     const dom = createRuntimeDomHelpers(helperCtx);
     rt.dom = dom;
     const dropScene = () => { if (rt.sceneStageHandle) { try { rt.sceneStageHandle.destroy?.(); } catch {} rt.sceneStageHandle = null; } };
-    const syncPlayback = () => { dom.syncVideoPlayback(); rt.sceneStageHandle?.syncLifecycle?.(shouldPauseDynamic()); };
+    const isParallaxEligible = () => {
+      if (!alive() || !rt.listenersBound || shouldPauseDynamic() || isPerformanceEcoMode(doc, win) || isReducedMotionActive(doc, win)) return false;
+      const slot = curator.getActiveSlot(), meta = curator.detectHostThemeMeta();
+      if (!slot || slot.vibe === 'static' || (meta.motion !== 'standard' && meta.motion !== 'ultra')) return false;
+      const pVal = slot.advanced?.parallax ?? slot.parallax ?? rt.state.parallax;
+      return !(pVal !== undefined && Number(pVal) <= 0);
+    };
+    function syncParallaxListener() {
+      const want = isParallaxEligible();
+      if (want === rt.parallaxBound) return want;
+      rt.parallaxBound = want;
+      try {
+        if (want) doc.addEventListener?.('pointermove', onDocPointerMove, { passive: true });
+        else { doc.removeEventListener?.('pointermove', onDocPointerMove); dom.cancelParallaxRaf(); }
+      } catch {}
+      return want;
+    }
+    const syncPlayback = () => { dom.syncVideoPlayback(); syncParallaxListener(); rt.sceneStageHandle?.syncLifecycle?.(shouldPauseDynamic()); };
 
     const onVisibilityChange = () => {
       if (rt.destroyed) return;
@@ -225,13 +243,12 @@
       admireCtl.onDocPointerDown();
       if (rt.winBlurred) { rt.winBlurred = false; syncPlayback(); }
       if (!rt.state.enabled) return;
-      scheduleLayoutRefresh(90); clearT('sceneFollowupTimer');
+      scheduleLayoutRefresh(90, true); clearT('sceneFollowupTimer');
       rt.sceneFollowupTimer = setTimeout(() => {
         rt.sceneFollowupTimer = null;
         if (!alive()) return;
-        const { scene: pS, narrow: pN, apT: pA, plaqueLeft: pP } = rt.layoutMetrics;
-        const lm = refreshLayout();
-        if (lm.scene !== pS || lm.narrow !== pN || lm.apT !== pA || lm.plaqueLeft !== pP) dom.applyCssVars();
+        refreshLayout();
+        if (rt.lastLayoutChanged) dom.applyCssVars();
       }, 280);
     };
     const flushParallaxFrame = () => {
@@ -283,7 +300,7 @@
 
     const DOC_EVENTS = [
       ['visibilitychange', onVisibilityChange], ['pointerdown', onDocPointerDown, { passive: true }],
-      ['pointermove', onDocPointerMove, { passive: true }], ['dblclick', onDocDblClick],
+      ['dblclick', onDocDblClick],
       ['wheel', onDocWheel, { passive: true }], ['focusin', onDocFocusIn, { passive: true }],
       ['keydown', onKeyDown], ['keyup', onKeyUp],
       ['ag-prism-rm-change', onPerfOrRmChange], ['ag-prism-perf-mode-change', onPerfOrRmChange],
@@ -299,10 +316,11 @@
       rt.listenersBound = true;
       try { for (const [ev, fn, opt] of DOC_EVENTS) doc.addEventListener?.(ev, fn, opt); } catch {}
       try { for (const [ev, fn, opt] of WIN_EVENTS) win.addEventListener?.(ev, fn, opt); } catch {}
+      syncParallaxListener();
       const RO = win.ResizeObserver || (typeof ResizeObserver === 'function' ? ResizeObserver : null);
       if (typeof RO === 'function') {
         try {
-          rt.resizeObserver = new RO(() => { if (alive()) scheduleLayoutRefresh(64); });
+          rt.resizeObserver = new RO(() => { if (alive()) scheduleLayoutRefresh(64, true); });
           rt.observedResizeNodes.clear();
           const aS = getSplitChildDivs(doc, 'aux-pane-split'), sS = getSplitChildDivs(doc, 'sidebar-split');
           for (const n of [doc.body, aS.first, aS.last, sS.first].filter(Boolean)) { rt.resizeObserver.observe(n); rt.observedResizeNodes.add(n); }
@@ -352,6 +370,10 @@
       for (const obs of [rt.htmlObserver, rt.bodyObserver, rt.auraObserver, rt.dockObserver, rt.resizeObserver]) { try { obs?.disconnect?.(); } catch {} }
       rt.htmlObserver = rt.bodyObserver = rt.auraObserver = rt.dockObserver = rt.resizeObserver = null;
       rt.observedResizeNodes.clear();
+      if (rt.parallaxBound) {
+        rt.parallaxBound = false;
+        try { doc.removeEventListener?.('pointermove', onDocPointerMove); } catch {}
+      }
       if (rt.listenersBound) {
         rt.listenersBound = false;
         try { for (const [ev, fn] of DOC_EVENTS) doc.removeEventListener?.(ev, fn); } catch {}
@@ -505,9 +527,7 @@
       const prevBlobKey = specKey(prevRev, curator.resolveActiveMediaSpec());
       const prevMediaKey = curator.getCurrentMediaKey(), prevRecipes = rt.state.mediaRecipes;
       if (nextCfg.slots && typeof nextCfg.slots === 'object') {
-        for (const k of ['dark', 'light']) {
-          if (/^(?:melt|island|aperture)$/.test(String(nextCfg.slots[k]?.stage || ''))) rt.explicitStageSlots[k] = true;
-        }
+        for (const k of ['dark', 'light']) { if (RE_STAGE.test(String(nextCfg.slots[k]?.stage || ''))) rt.explicitStageSlots[k] = true; }
       }
       rt.state = normalizeWallpaperConfig(nextCfg, rt.state);
       curator.reconcileRecipesOnConfig(nextCfg, prevMediaKey, prevRecipes);
@@ -533,10 +553,10 @@
         touched = true;
       }
       if (patch.fit === 'cover' || patch.fit === 'contain') slot.fit = rt.state.fit = patch.fit;
-      if (/^(?:melt|island|aperture)$/.test(String(patch.stage || ''))) { slot.stage = patch.stage; rt.explicitStageSlots[curator.getActiveSlotKey()] = true; touched = true; }
-      if (/^(?:auto|editorial|focus|immersive)$/.test(String(patch.directorMood || ''))) { slot.directorMood = patch.directorMood; touched = true; }
+      if (RE_STAGE.test(String(patch.stage || ''))) { slot.stage = patch.stage; rt.explicitStageSlots[curator.getActiveSlotKey()] = true; touched = true; }
+      if (RE_MOOD.test(String(patch.directorMood || ''))) { slot.directorMood = patch.directorMood; touched = true; }
       if (/^(?:focus|balanced|airy|custom)$/.test(String(patch.preset || ''))) slot.preset = patch.preset;
-      if (/^(?:static|ambient|reactive)$/.test(String(patch.vibe || ''))) slot.vibe = patch.vibe;
+      if (RE_VIBE.test(String(patch.vibe || ''))) slot.vibe = patch.vibe;
       if (patch.advanced && typeof patch.advanced === 'object') {
         const adv = { ...slot.advanced, ...patch.advanced }, ds = patch.advanced.depthSandwich;
         if (ds !== undefined) { adv.depthSandwich = typeof ds === 'boolean' ? (ds ? 'auto' : 'off') : (ds === 'off' ? 'off' : 'auto'); touched = true; }
@@ -545,7 +565,7 @@
         if (patch.advanced.focalMode !== undefined || patch.advanced.selectedSwatchIndex !== undefined) touched = true;
       }
       if (touched) { rt.lastCuratedMediaKey = curator.getCurrentMediaKey(); rt.pendingCuratorResetKey = ''; }
-      if (rt.state.enabled) { refreshLayout(); dom.applyCssVars({ forceSync: true }); livingStage.syncAmbilightLoop(); dom.syncProceduralState(false); curator.broadcastCuratorSync(); }
+      if (rt.state.enabled) { refreshLayout(); dom.applyCssVars({ forceSync: true }); livingStage.syncAmbilightLoop(); syncParallaxListener(); dom.syncProceduralState(false); curator.broadcastCuratorSync(); }
     }
 
     function handleCommand(cmd, openHudFn) {
@@ -560,10 +580,10 @@
       if (c === 'toggle-split') return { ok: true, active: dom.setSplit(!rt.splitActive, cmd.pct) };
       if (c === 'set-split') return { ok: true, active: dom.setSplit(Boolean(cmd.active), cmd.pct) };
       if (c === 'sync-config' && cmd.config) return applyConfig(cmd.config), { ok: true };
-      if (c === 'set-stage' && /^(?:melt|island|aperture)$/.test(String(cmd.stage || ''))) {
+      if (c === 'set-stage' && RE_STAGE.test(String(cmd.stage || ''))) {
         previewVisualVars({ stage: cmd.stage, ...(cmd.resetBlur ? { blurPx: 0 } : {}) }); return { ok: true, stage: cmd.stage };
       }
-      if (c === 'set-director-mood' && /^(?:auto|editorial|focus|immersive)$/.test(String(cmd.directorMood || ''))) {
+      if (c === 'set-director-mood' && RE_MOOD.test(String(cmd.directorMood || ''))) {
         previewVisualVars({ directorMood: cmd.directorMood }); return { ok: true, directorMood: cmd.directorMood };
       }
       if (c === 'set-depth-sandwich') {
@@ -576,7 +596,7 @@
         previewVisualVars({ preset: cmd.preset, exposure: p.exposure, blurPx: p.blurPx, dimOverlay: p.dimOverlay, advanced: { zonalReadingMask: p.zonalReadingMask, zonalSidebarTrans: p.zonalSidebarTrans } });
         return { ok: true };
       }
-      if (c === 'set-vibe' && /^(?:static|ambient|reactive)$/.test(String(cmd.vibe || ''))) return previewVisualVars({ vibe: cmd.vibe }), { ok: true };
+      if (c === 'set-vibe' && RE_VIBE.test(String(cmd.vibe || ''))) return previewVisualVars({ vibe: cmd.vibe }), { ok: true };
       if (c === 'select-swatch') return { ok: true, index: curator.selectSwatch(cmd.index, Boolean(cmd.persist)), curator: curator.buildCuratorSnapshot() };
       if (c === 'reset-curator') return curator.resetCurator(Boolean(cmd.persist));
       return { ok: false, code: 'unknown-command' };
