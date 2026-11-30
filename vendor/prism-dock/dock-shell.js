@@ -160,7 +160,7 @@ function createDockShell(io={}){
     activeSubtab:'',highlightSection:'',searchQuery:'',modifiedOnly:false,
     layout:'overlay',theme:'dark',lang:B.normalizeLang(cfg0.language,D,W),
     agyDockManaged:!!(io.agyDockManaged||W?.__agPrismAgyDockManaged),
-    hiddenTabs:[...hidSet(cfg0.hiddenDockTabs)],modifiedCount:0,config:cfg0,
+    hiddenTabs:[...hidSet(cfg0.hiddenDockTabs)],modifiedCount:0,dlcEpoch:0,config:cfg0,
   };
   let el=D?B.createEl(D):null;
   const dv=(c,...ch)=>el('div',{class:c},...ch);
@@ -173,6 +173,7 @@ function createDockShell(io={}){
   const callDock=async(a,p={})=>{
     const r=await B.callDock(a,p,W);
     if(r&&r.ok!==false&&isObj(r.config)&&(a==='module-disable'||a==='module-enable'||a==='snapshot-restore'||a==='config-import'))applyCfg(r.config);
+    if(r&&r.ok!==false&&(a==='dlc-install'||a==='dlc-uninstall'||a==='dlc-import-zip')){S.dlcState=null;S.dlcEpoch=(S.dlcEpoch||0)+1;}
     return r;
   };
   const callWallpaper=(a,p={})=>B.callWallpaper(a,p,W);

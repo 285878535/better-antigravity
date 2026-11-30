@@ -5,12 +5,13 @@
   const G = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
   if (!G) return;
 
+  const LG = (s) => `linear-gradient(135deg,${s})`;
   const GOLDEN_WORLDS = [
-    { id: 'obsidian-caustics', tKey: 'wpWorldCaustics', fb: 'Caustics', grad: 'linear-gradient(135deg,#0f1628 0%,#23498f 55%,#5b8ff9 100%)' },
-    { id: 'daylight-blinds', tKey: 'wpWorldBlinds', fb: 'Blinds', grad: 'linear-gradient(135deg,#e5ecf6 0%,#c7d6ec 52%,#f4e6d2 100%)' },
-    { id: 'liquid-mica', tKey: 'wpWorldMica', fb: 'Mica', grad: 'linear-gradient(135deg,#171c2b 0%,#3c4d73 50%,#8fa8d8 100%)' },
-    { id: 'obsidian-facets', tKey: 'wpWorldFacets', fb: 'Facets', grad: 'linear-gradient(135deg,#12131c 0%,#2b2f45 55%,#626c94 100%)' },
-    { id: 'monolith-meridian', tKey: 'wpWorldMeridian', fb: 'Meridian', grad: 'linear-gradient(135deg,#161b26 0%,#36425c 50%,#c49a6c 100%)' },
+    { id: 'obsidian-caustics', tKey: 'wpWorldCaustics', fb: 'Caustics', grad: LG('#0f1628 0%,#23498f 55%,#5b8ff9 100%') },
+    { id: 'daylight-blinds', tKey: 'wpWorldBlinds', fb: 'Blinds', grad: LG('#e5ecf6 0%,#c7d6ec 52%,#f4e6d2 100%') },
+    { id: 'liquid-mica', tKey: 'wpWorldMica', fb: 'Mica', grad: LG('#171c2b 0%,#3c4d73 50%,#8fa8d8 100%') },
+    { id: 'obsidian-facets', tKey: 'wpWorldFacets', fb: 'Facets', grad: LG('#12131c 0%,#2b2f45 55%,#626c94 100%') },
+    { id: 'monolith-meridian', tKey: 'wpWorldMeridian', fb: 'Meridian', grad: LG('#161b26 0%,#36425c 50%,#c49a6c 100%') },
   ];
 
   const MAX_CONCURRENT_THUMBS = 4, THUMB_TIMEOUT_MS = 8000;
@@ -19,20 +20,25 @@
   const ui = {
     subtab: 'gallery', activeSlotKey: '', lastHostTheme: '', localFilter: 'all',
     steamCandidates: [], steamItems: [], hydrated: false, hydrating: false,
-    autoScanTried: false, autoScanRoot: '', steamBusy: false, studioToken: '', lastContainer: null,
-    sceneDlcInstalled: false, sceneDlcChecked: false, selectedSceneId: '', sceneBannerItem: null, wePropsLoading: false,
+    autoScanTried: false, autoScanRoot: '', steamBusy: false, studioToken: '', box: null,
+    dlcOk: false, dlcChk: false, selSc: '', banIt: null, weLd: false, ep: -1, scr: false,
   };
   const pool = { activeCount: 0, queue: [], queuedSet: new Set(), activeTasks: new Set(), observer: null, gen: 0 };
-  const isObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v)), isFn = (v) => typeof v === 'function';
+  const A = Array.isArray, isObj = (v) => Boolean(v && typeof v === 'object' && !A(v)), isFn = (v) => typeof v === 'function';
   const gw = (k) => G[k] || (typeof window !== 'undefined' ? window[k] : null) || null;
   const getWeProps = () => gw('__agPrismDockWeProps');
-  const syncSceneDlc = (c) => isFn(c?.callDock) && Promise.resolve(c.callDock('dlc-state', {})).then((r) => {
-    const ok = Boolean(r && ((r.installed || []).some((p) => p?.id === 'wallpaper-scene-engine') || (r.packs || []).some((p) => p?.id === 'wallpaper-scene-engine' && p.installed)));
-    const ch = ui.sceneDlcInstalled !== ok || !ui.sceneDlcChecked;
-    ui.sceneDlcInstalled = ok; ui.sceneDlcChecked = true;
-    if (ok) ui.sceneBannerItem = null;
-    if (ch && ui.lastContainer) updateSteamSectionInPlace(c, ui.lastContainer);
-  }).catch(() => {});
+  const syncSceneDlc = (c) => {
+    const ep = Number(c?.state?.dlcEpoch || 0);
+    if (ui.ep !== ep) { ui.ep = ep; ui.dlcChk = false; }
+    if (!isFn(c?.callDock)) return null;
+    return Promise.resolve(c.callDock('dlc-state', {})).then((r) => {
+      const ok = Boolean(r && ((r.installed || []).some((p) => p?.id === 'wallpaper-scene-engine') || (r.packs || []).some((p) => p?.id === 'wallpaper-scene-engine' && p.installed)));
+      const was = ui.dlcOk, ch = was !== ok || !ui.dlcChk;
+      ui.dlcOk = ok; ui.dlcChk = true;
+      if (ok) ui.banIt = null; else if (was) ui.selSc = '';
+      if (ch && ui.box) updSteam(c, ui.box);
+    }).catch(() => {});
+  };
 
   function tx(ctx, key, fb) {
     if (ctx && isFn(ctx.t)) {
@@ -218,11 +224,12 @@
     if (isObj(ctx?.state)) {
       const next = { ...(isObj(ctx.state.wallpaper) ? ctx.state.wallpaper : {}) };
       if (isObj(res.config)) { next.config = res.config; Object.assign(next, res.config); }
-      if (isObj(res.steam)) next.steam = { ...(isObj(next.steam) ? next.steam : {}), ...res.steam };
-      if (typeof res.authorizedRoot === 'string') next.steam = { ...(isObj(next.steam) ? next.steam : {}), authorized: Boolean(res.authorizedRoot), authorizedRoot: res.authorizedRoot };
+      const st0 = isObj(next.steam) ? next.steam : {};
+      if (isObj(res.steam)) next.steam = { ...st0, ...res.steam };
+      if (typeof res.authorizedRoot === 'string') next.steam = { ...(isObj(next.steam) ? next.steam : st0), authorized: Boolean(res.authorizedRoot), authorizedRoot: res.authorizedRoot };
       if (Array.isArray(res.items)) {
         const root = res.root || next.steam?.authorizedRoot || next.config?.steam?.authorizedRoot || '';
-        next.steam = { ...(isObj(next.steam) ? next.steam : {}), authorized: Boolean(root || next.steam?.authorized), authorizedRoot: root, scanned: true, items: res.items, ...(isObj(res.stats) ? { stats: res.stats } : {}) };
+        next.steam = { ...(isObj(next.steam) ? next.steam : st0), authorized: Boolean(root || next.steam?.authorized), authorizedRoot: root, scanned: true, items: res.items, ...(isObj(res.stats) ? { stats: res.stats } : {}) };
       }
       if (isObj(res.diagnostics)) next.diagnostics = res.diagnostics;
       if (res.serverRunning !== undefined) next.serverRunning = Boolean(res.serverRunning);
@@ -264,7 +271,7 @@
     if (ui.hydrated || ui.hydrating || !isFn(ctx?.callWallpaper)) return;
     if (wp && (wp.slots || wp.config)) { ui.hydrated = true; return; }
     ui.hydrating = true;
-    const done = () => { ui.hydrating = false; ui.hydrated = true; maybeAutoSteamScan(ctx, getWp(ctx).wp, container || ui.lastContainer); };
+    const done = () => { ui.hydrating = false; ui.hydrated = true; maybeAutoSteamScan(ctx, getWp(ctx).wp, container || ui.box); };
     void callWp(ctx, 'get-state', {}, { silentError: true }).then(done, done);
   }
   function activeTitle(ctx, slotCfg, cfg, steamItems) {
@@ -383,55 +390,65 @@
   }
 
   function steamBadge(ctx, it) {
-    if (it?.type === 'scene') return !ui.sceneDlcInstalled ? tx(ctx, 'wpSceneNeedDlc', 'Scene · DLC Required') : tx(ctx, 'wpTypeScene', 'Scene');
+    if (it?.type === 'scene') return !ui.dlcOk ? tx(ctx, 'wpSceneNeedDlc', 'Scene · DLC Required') : tx(ctx, 'wpTypeScene', 'Scene');
     if (it?.type === 'video' || it?.playable) return tx(ctx, 'wpTypeVideo', 'Video');
     return tx(ctx, 'wpTypeImage', 'Image');
   }
 
   function mountWeSceneSlot(ctx, sec, effSlot, src, items) {
-    const wpProps = getWeProps();
-    const sid = ui.selectedSceneId || (src?.kind === 'steam' ? String(src.steamId || '') : '');
-    const need = Boolean((!ui.sceneDlcInstalled && ui.sceneBannerItem) || (ui.sceneDlcInstalled && sid && Array.isArray(items) && items.some((x) => String(x?.id) === sid && x?.type === 'scene')));
+    const wpProps = getWeProps(), sid = ui.selSc || (src?.kind === 'steam' ? String(src.steamId || '') : '');
+    const need = Boolean((!ui.dlcOk && ui.banIt) || (ui.dlcOk && sid && A(items) && items.some((x) => String(x?.id) === sid && x?.type === 'scene')));
     if (need && !wpProps) {
-      if (!ui.wePropsLoading && isFn(ctx?.callDock)) {
-        ui.wePropsLoading = true;
-        void Promise.resolve(ctx.callDock('we-scene-props-open', {})).finally(() => { ui.wePropsLoading = false; if (ui.lastContainer) updateSteamSectionInPlace(ctx, ui.lastContainer); });
+      if (!ui.weLd && isFn(ctx?.callDock)) {
+        ui.weLd = true;
+        void Promise.resolve(ctx.callDock('we-scene-props-open', {})).finally(() => { ui.weLd = false; if (ui.box) updSteam(ctx, ui.box); });
       }
       return;
     }
-    wpProps?.mountSceneSlot?.(ctx, sec, {
-      installed: ui.sceneDlcInstalled, bannerItem: ui.sceneBannerItem, selectedSceneId: ui.selectedSceneId,
-      src, items, slotKey: effSlot, callWp: (a, p, o) => callWp(ctx, a, p, o),
-      onInstalled: () => { ui.sceneDlcInstalled = ui.sceneDlcChecked = true; const it = ui.sceneBannerItem; ui.sceneBannerItem = null; if (it?.id) ui.selectedSceneId = String(it.id); },
-      onDismiss: () => { ui.sceneBannerItem = null; updateSteamSectionInPlace(ctx, ui.lastContainer); },
+    const mounted = wpProps?.mountSceneSlot?.(ctx, sec, {
+      installed: ui.dlcOk, bannerItem: ui.banIt, selectedSceneId: ui.selSc,
+      src, items, slotKey: effSlot, scroll: ui.scr, callWp: (a, p, o) => callWp(ctx, a, p, o),
+      onInstalled: () => { ui.dlcOk = ui.dlcChk = true; const it = ui.banIt; ui.banIt = null; if (it?.id) ui.selSc = String(it.id); },
+      onDismiss: () => { ui.banIt = null; updSteam(ctx, ui.box); },
     });
+    if (mounted) ui.scr = false;
   }
 
   function makeSteamCard(ctx, wp, cfg, effSlot, src, favSet, scrollRoot, it, tid) {
-    const id = String(it.id || '');
+    const id = String(it.id || ''), isSc = it.type === 'scene';
     return buildCard(ctx, {
       kind: 'steam', id, title: it.title || `Steam #${id}`,
       thumbUrl: it.hasPreview !== false ? buildThumbUrl(ctx, wp, cfg, `/api/wallpaper/media/steam-thumb/${encodeURIComponent(id)}`) : '',
       badge: steamBadge(ctx, it),
-      selected: src.kind === 'steam' && String(src.steamId) === id, fav: favSet.has(`steam:${id}`), testId: tid || '',
-      onSelect: () => {
-        if (it.type === 'scene' && !ui.sceneDlcInstalled && (getWeProps() || isFn(ctx?.callDock))) {
-          ui.sceneBannerItem = it; ui.selectedSceneId = ''; updateSteamSectionInPlace(ctx, ui.lastContainer); return;
+      selected: (src.kind === 'steam' && String(src.steamId) === id) || (isSc && ui.dlcOk && ui.selSc === id),
+      fav: favSet.has(`steam:${id}`), testId: tid || '',
+      onSelect: async () => {
+        if (isSc && !ui.dlcChk && isFn(ctx?.callDock)) await syncSceneDlc(ctx);
+        if (isSc && !ui.dlcOk && (getWeProps() || isFn(ctx?.callDock))) {
+          ui.banIt = it; ui.selSc = ''; ui.scr = true; updSteam(ctx, ui.box); return;
         }
-        ui.autoScanTried = false; ui.sceneBannerItem = null; ui.selectedSceneId = it.type === 'scene' ? id : '';
-        void callWp(ctx, 'select-steam', { workshopId: id, id, slot: effSlot, autoEnable: true });
+        ui.autoScanTried = false; ui.banIt = null; ui.selSc = isSc ? id : ''; ui.scr = isSc;
+        if (isSc) updSteam(ctx, ui.box);
+        const r = await callWp(ctx, 'select-steam', { workshopId: id, id, slot: effSlot, autoEnable: true });
+        if (r?.requiresSceneDlc) {
+          ui.dlcOk = false; ui.dlcChk = true; ui.selSc = ''; ui.banIt = it; ui.scr = true;
+          updSteam(ctx, ui.box); return;
+        }
+        if (isSc && r && r.ok !== false && r.needsBake && !r.bakedScene) {
+          ctx.toast?.(tx(ctx, 'wpSceneApplied', 'Scene selected; customize or generate below'), 'ok');
+        }
       },
       onFav: () => void callWp(ctx, 'toggle-favorite', { key: `steam:${id}` }),
     }, scrollRoot);
   }
 
-  function updateSteamSectionInPlace(ctx, container) {
+  function updSteam(ctx, container) {
     const sec = container?.querySelector?.('[data-dock-section="wp-steam"]') || container?.querySelector?.('[data-prism-control="wp.steam"]');
     if (!sec) return;
     const { wp, cfg } = getWp(ctx), slotKey = resolveSlotKey(ctx, wp, cfg), effSlot = cfg.syncLightDarkSlot ? 'dark' : slotKey;
     const src = isObj(getSlotCfg(cfg, slotKey)?.source) ? getSlotCfg(cfg, slotKey).source : {};
-    const favSet = new Set(Array.isArray(cfg.library?.favorites) ? cfg.library.favorites : []);
-    const items = Array.isArray(wp.steam?.items) && wp.steam.items.length ? wp.steam.items : ui.steamItems;
+    const favSet = new Set(A(cfg.library?.favorites) ? cfg.library.favorites : []);
+    const items = A(wp.steam?.items) && wp.steam.items.length ? wp.steam.items : ui.steamItems;
     const statusEl = sec.querySelector?.('[data-testid="prism-wp-steam-status"]');
     if (statusEl) statusEl.textContent = steamStatusLabel(ctx, wp, items);
     sec.querySelector?.('[data-testid="prism-wp-steam-grid"]')?.remove?.();
@@ -449,24 +466,25 @@
     if (rootPath && ui.autoScanRoot && ui.autoScanRoot !== rootPath) ui.autoScanTried = false;
     if (ui.autoScanTried || !needsAutoSteamScan(wp)) return;
     ui.autoScanTried = true; ui.autoScanRoot = rootPath; ui.steamBusy = true;
-    const target = container || ui.lastContainer;
-    updateSteamSectionInPlace(ctx, target);
+    const target = container || ui.box;
+    updSteam(ctx, target);
     void callWp(ctx, 'scan-steam', {}, { silentError: true, skipRefresh: true }).then(() => {
-      ui.steamBusy = false; updateSteamSectionInPlace(ctx, target); ctx.refresh?.();
-    }, () => { ui.steamBusy = false; updateSteamSectionInPlace(ctx, target); });
+      ui.steamBusy = false; updSteam(ctx, target); ctx.refresh?.();
+    }, () => { ui.steamBusy = false; updSteam(ctx, target); });
   }
 
   function buildGallery(ctx, kit, wp, cfg, slotKey, slotCfg, steamItems, scrollRoot) {
     const effSlot = cfg.syncLightDarkSlot ? 'dark' : slotKey;
     const src = isObj(slotCfg?.source) ? slotCfg.source : {};
-    const favSet = new Set(Array.isArray(cfg.library?.favorites) ? cfg.library.favorites : []);
-    const recent = Array.isArray(cfg.library?.recent) ? cfg.library.recent : [];
+    const favSet = new Set(A(cfg.library?.favorites) ? cfg.library.favorites : []);
+    const recent = A(cfg.library?.recent) ? cfg.library.recent : [];
 
     const slotPatchMeta = cfg.syncLightDarkSlot ? { slot: effSlot } : { activeSlotKey: effSlot, slot: effSlot };
+    const saveSrc = (source) => { ui.autoScanTried = false; ui.selSc = ''; void callWp(ctx, 'save-config', { enabled: true, ...slotPatchMeta, source }); };
     const worldCard = (w, tid) => buildCard(ctx, {
       kind: 'builtin', id: w.id, title: tx(ctx, w.tKey, w.fb), grad: w.grad, thumbUrl: buildMasterUrl(wp, cfg, w.id),
       selected: src.kind === 'builtin' && src.builtinId === w.id, fav: favSet.has(`builtin:${w.id}`), testId: tid || '',
-      onSelect: () => { ui.autoScanTried = false; void callWp(ctx, 'save-config', { enabled: true, ...slotPatchMeta, source: { kind: 'builtin', builtinId: w.id } }); },
+      onSelect: () => saveSrc({ kind: 'builtin', builtinId: w.id }),
       onFav: () => void callWp(ctx, 'toggle-favorite', { key: `builtin:${w.id}` }),
     }, scrollRoot);
 
@@ -476,7 +494,7 @@
       badge: it.kind === 'video' ? tx(ctx, 'wpTypeVideo', 'Video') : tx(ctx, 'wpTypeImage', 'Image'),
       selected: src.kind === 'local' && src.path === it.path,
       fav: favSet.has(`recent:${it.id}`), testId: allowRemove ? `prism-wp-recent-${it.id}` : '',
-      onSelect: () => { ui.autoScanTried = false; void callWp(ctx, 'select-recent', { id: it.id, slot: effSlot, autoEnable: true }); },
+      onSelect: () => { ui.autoScanTried = false; ui.selSc = ''; void callWp(ctx, 'select-recent', { id: it.id, slot: effSlot, autoEnable: true }); },
       onFav: () => void callWp(ctx, 'toggle-favorite', { key: `recent:${it.id}` }),
       ...(allowRemove ? { onRemove: () => void callWp(ctx, 'remove-recent', { id: it.id }) } : {}),
     }, scrollRoot);
@@ -488,9 +506,9 @@
       children: [mk(ctx, 'div', { class: 'wp-gallery-grid', 'data-testid': 'prism-wp-worlds-grid' }, GOLDEN_WORLDS.map((w) => worldCard(w, `prism-wp-world-${w.id}`)))],
     });
     const pickBtn = mk(ctx, 'button', { type: 'button', class: 'btn-primary wp-pick-primary', text: tx(ctx, 'wpPickFile', 'Choose Media'), 'data-testid': 'prism-wp-pick-btn' });
-    pickBtn.addEventListener('click', () => void callWp(ctx, 'pick-media', { autoEnable: true, slot: effSlot }));
+    pickBtn.addEventListener('click', () => { ui.selSc = ''; void callWp(ctx, 'pick-media', { autoEnable: true, slot: effSlot }); });
     const pathInp = mk(ctx, 'input', { type: 'text', class: 'prism-input is-full', value: src.kind === 'local' ? String(src.path || '') : '', placeholder: tx(ctx, 'wpPathPlaceholder', 'Paste path...'), autocomplete: 'off', spellcheck: 'false', 'data-testid': 'prism-wp-local-path' });
-    const applyPath = () => { const p = String(pathInp.value || '').trim(); if (!p) return void ctx.toast?.(tx(ctx, 'wpPathPlaceholder', 'Enter path'), 'warn'); void callWp(ctx, 'save-config', { enabled: true, ...slotPatchMeta, source: { kind: 'local', path: p } }); };
+    const applyPath = () => { const p = String(pathInp.value || '').trim(); if (!p) return void ctx.toast?.(tx(ctx, 'wpPathPlaceholder', 'Enter path'), 'warn'); saveSrc({ kind: 'local', path: p }); };
     pathInp.addEventListener('keydown', (ev) => { if (!ev?.isComposing && ev?.keyCode !== 229 && ev?.key === 'Enter') { ev.preventDefault?.(); applyPath(); } });
     const applyBtn = mk(ctx, 'button', { type: 'button', class: 'btn-subtle', text: tx(ctx, 'wpApplyPath', 'Apply'), 'data-testid': 'prism-wp-apply-path-btn' });
     applyBtn.addEventListener('click', applyPath);
@@ -611,13 +629,13 @@
   function render(container, ctx) {
     if (!container || !ctx) return;
     const kit = getUiKit(ctx); if (!kit) return;
-    resetPool(); clearNode(container); ui.lastContainer = container;
+    resetPool(); clearNode(container); ui.box = container;
     const { wp, cfg } = getWp(ctx);
     hydrateOnce(ctx, wp, container); syncSceneDlc(ctx);
     if (ctx.state?.activeSubtab === 'gallery' || ctx.state?.activeSubtab === 'optics') ui.subtab = ctx.state.activeSubtab;
     const slotKey = resolveSlotKey(ctx, wp, cfg), slotCfg = getSlotCfg(cfg, slotKey);
     syncStoreWp(ctx, { activeSlotKey: slotKey, syncLightDarkSlot: Boolean(cfg.syncLightDarkSlot), config: cfg, slots: cfg.slots });
-    const steamItems = Array.isArray(wp.steam?.items) && wp.steam.items.length ? wp.steam.items : ui.steamItems;
+    const steamItems = A(wp.steam?.items) && wp.steam.items.length ? wp.steam.items : ui.steamItems;
     const scrollRoot = isFn(container.closest) ? container.closest('.dock-main') : null;
     container.appendChild(buildStickyTop(ctx, kit, wp, cfg, slotKey, slotCfg, steamItems));
     if (ui.subtab === 'optics') {

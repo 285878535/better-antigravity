@@ -272,12 +272,17 @@ export async function executePrismDockAction(action, actionPayload = {}, ctx = {
           if (res?.ok) await triggerBroadcastRefresh(ctx);
           return res;
         }
-        return await getDlcService(ctx, baseDir).installRemotePack(packId, safeDlcOpts);
+        const remoteRes = await getDlcService(ctx, baseDir).installRemotePack(packId, safeDlcOpts);
+        if (remoteRes?.ok) await triggerBroadcastRefresh(ctx);
+        return remoteRes;
       }
-      case 'dlc-import-zip':
-        return getDlcService(ctx, baseDir).importOfflineZip(payload.zipPath ?? payload.path, {
+      case 'dlc-import-zip': {
+        const importRes = getDlcService(ctx, baseDir).importOfflineZip(payload.zipPath ?? payload.path, {
           ...(ctx.dlcOpts || {}), ...(typeof payload.expectedSha256 === 'string' ? { expectedSha256: payload.expectedSha256 } : {}),
         });
+        if (importRes?.ok) await triggerBroadcastRefresh(ctx);
+        return importRes;
+      }
       case 'dlc-uninstall': {
         const packId = typeof (payload.packId ?? payload.id) === 'string' ? String(payload.packId ?? payload.id).trim() : '';
         const dlcOpts = isPlainObject(ctx.dlcOpts) ? { ...ctx.dlcOpts } : {};

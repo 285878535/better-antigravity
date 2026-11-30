@@ -291,17 +291,20 @@
     var dlcHead = el(doc, 'div', 'dock-row');
     dlcHead.appendChild(el(doc, 'h3', 'dock-card-title', tr(ctx, 'dock.sys.dlcTitle', 'Expansion Packs')));
     var showDlc = cfg.showDownloadableContent !== false;
-    var dlcSw = makeSwitch(doc, showDlc, tr(ctx, 'dock.sys.showDlc', 'Show Packs'), function (next, btn) {
+    var dlcSw = makeSwitch(doc, showDlc, tr(ctx, 'dock.sys.showDlc', 'Show Catalog'), function (next, btn) {
       showDlc = next;
       setSwitchState(btn, next);
       setCfg(ctx, 'showDownloadableContent', next);
       refreshDlc(next);
     }, { 'data-dock-setting': 'showDownloadableContent' });
-    dlcHead.appendChild(dlcSw);
+    var dlcSwWrap = el(doc, 'div', 'dock-inline-group');
+    dlcSwWrap.appendChild(el(doc, 'span', 'dock-muted', tr(ctx, 'dock.sys.showDlc', 'Show Catalog')));
+    dlcSwWrap.appendChild(dlcSw);
+    dlcHead.appendChild(dlcSwWrap);
     var dlcHintText = tr(
       ctx,
       'dock.sys.showDlcHint',
-      'Optional themes & packs load on demand.'
+      'Only toggles catalog visibility; install a pack below to enable it.'
     );
     var dlcSoftHint = (ctx && typeof ctx.el === 'function')
       ? ctx.el('p', { class: 'dock-muted dock-dlc-soft-hint', 'data-dock-hint': 'showDownloadableContent' }, dlcHintText)
@@ -324,6 +327,7 @@
         zipBtn.disabled = false;
         if (r && r.ok) {
           zipInp.value = '';
+          stateObj.dlcState = null; stateObj.dlcEpoch = (Number(stateObj.dlcEpoch) || 0) + 1;
           notify(ctx, tr(ctx, 'dock.sys.dlcImported', 'Pack imported'), 'ok');
           refreshDlc(showDlc);
         } else {
@@ -363,7 +367,12 @@
       var row = el(doc, 'div', 'dock-row dock-dlc-row' + (isSceneDlc ? ' is-stacked' : ''), '', { 'data-dlc-id': pack.id });
       var topLine = isSceneDlc ? el(doc, 'div', 'dock-row') : row;
       var info = el(doc, 'div', 'dock-row-info');
-      info.appendChild(el(doc, 'strong', '', (pack.name || pack.id) + (pack.version ? ' v' + pack.version : '')));
+      var titleRow = el(doc, 'div', 'dock-inline-group');
+      titleRow.appendChild(el(doc, 'strong', '', (pack.name || pack.id) + (pack.version ? ' v' + pack.version : '')));
+      if (isInstalled) {
+        titleRow.appendChild(el(doc, 'span', 'micro-badge is-ok', isSceneDlc ? tr(ctx, 'wpSceneDlcActive', 'Installed & Active') : tr(ctx, 'dock.sys.dlcInstalled', 'Installed')));
+      }
+      info.appendChild(titleRow);
       var subText = pack.description || pack.license || '';
       if (subText) info.appendChild(el(doc, 'span', 'dock-muted', subText));
       var btnLabel = isSceneDlc
@@ -383,6 +392,9 @@
           : (isSceneDlc ? { packId: pack.id, localBridge: true } : { packId: pack.id, packMeta: pack });
         invokeDock(ctx, act, payload).then(function (res) {
           btn.disabled = false;
+          if (res && res.ok) {
+            stateObj.dlcState = null; stateObj.dlcEpoch = (Number(stateObj.dlcEpoch) || 0) + 1;
+          }
           var okMsg = isInstalled ? tr(ctx, 'dock.sys.dlcRemoved', 'Pack removed') : tr(ctx, 'dock.sys.dlcInstalledToast', 'Pack installed');
           var failMsg = isInstalled ? tr(ctx, 'dock.sys.dlcRemoveFail', 'Remove failed') : tr(ctx, 'dock.sys.dlcInstallFail', 'Install failed');
           notify(ctx, res && res.ok ? okMsg : ((res && res.error) || failMsg), res && res.ok ? 'ok' : 'warn');

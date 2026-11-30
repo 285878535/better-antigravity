@@ -109,7 +109,12 @@ export class ChannelServiceManager {
       const mod = await import(pathToFileURL(svcPath).href);
       const factory = mod?.createWallpaperService || mod?.default;
       if (this._wallpaperStopped || typeof factory !== 'function') return null;
-      const svc = factory({ logger: (m) => this._log(m), rootDir: this._rootDir });
+      const dlcDir = this._rootDir ? path.join(this._rootDir, 'dlc') : undefined;
+      const svc = factory({
+        logger: (m) => this._log(m),
+        rootDir: this._rootDir,
+        ...(this._rootDir ? { baseDir: this._rootDir, dlcDir } : {}),
+      });
       if (this._wallpaperStopped) {
         try {
           if (typeof svc?.dispose === 'function') await svc.dispose();

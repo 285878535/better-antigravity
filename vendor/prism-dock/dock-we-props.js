@@ -172,14 +172,15 @@
     container.__agWePropsDispose = () => { dead = true; _ct(saveT); _ct(pollT); };
 
     const wp = (act, ex, o) => callWp(act, { workshopId: wid, ...ex }, o);
-    const mb = sp(ctx, 'micro-badge is-accent', tx(ctx, 'wpSceneModeLoop')), wh = sp(ctx, 'ctrl-desc we-wgc-hint', tx(ctx, 'wpSceneWgcHint'));
+    const mb = sp(ctx, 'micro-badge is-accent', tx(ctx, 'wpSceneModeLoop')), cb = sp(ctx, 'micro-badge is-muted', ''), wh = sp(ctx, 'ctrl-desc we-wgc-hint', tx(ctx, 'wpSceneWgcHint'));
+    cb.hidden = true;
     const rst = bt(ctx, 'btn-subtle dock-btn-sm', tx(ctx, 'btnResetDefault', 'Reset'), null, { disabled: true, 'data-testid': 'prism-wp-we-reset' });
     const body = dv(ctx, 'we-props-body', [dv(ctx, 'ctrl-desc', null, { text: '...' })]);
     const pf = dv(ctx, 'telemetry-bar-fill we-prog-fill', null, { style: { width: '0%' } }), pt = dv(ctx, 'ctrl-desc we-prog-text', null, { text: '' });
     const pb = dv(ctx, 'we-render-prog', [dv(ctx, 'telemetry-bar-track', [pf]), pt], { hidden: true, 'data-testid': 'prism-wp-we-progress' });
     const rb = bt(ctx, 'btn-primary we-render-btn', tx(ctx, 'wpSceneRenderBtn'), null, { 'data-testid': 'prism-wp-we-render-btn' });
     const panel = dv(ctx, 'we-props-panel', [
-      dv(ctx, 'we-props-head', [dv(ctx, 'we-props-title-wrap', [sp(ctx, 'we-props-title', steamItem.title || `Steam #${wid}`), dv(ctx, 'we-props-badges', [mb]), wh]), rst]),
+      dv(ctx, 'we-props-head', [dv(ctx, 'we-props-title-wrap', [sp(ctx, 'we-props-title', steamItem.title || `Steam #${wid}`), dv(ctx, 'we-props-badges', [mb, cb]), wh]), rst]),
       body, dv(ctx, 'we-props-foot', [pb, rb]),
     ], { 'data-testid': 'prism-wp-we-props', 'data-workshop-id': wid });
     container.appendChild(panel);
@@ -291,6 +292,11 @@
       if (!r || r.ok === false) { clr(body); return void body.appendChild(dv(ctx, 'ctrl-desc', null, { text: S(r?.error || tx(ctx, 'wpSceneNoProps')) })); }
       const live = (r.engineMode || (r.wgcAvailable ? 'live-wgc' : 'baked-loop')) === 'live-wgc';
       mb.textContent = tx(ctx, live ? 'wpSceneModeWgc' : 'wpSceneModeLoop'); mb.className = live ? 'micro-badge is-ok' : 'micro-badge is-accent'; wh.hidden = live;
+      if (!live) {
+        cb.hidden = false;
+        if (r.cached) { cb.textContent = tx(ctx, 'wpSceneCachedBadge', 'Baked · Ready'); cb.className = 'micro-badge is-ok'; rb.removeAttribute?.('data-needs-bake'); }
+        else { cb.textContent = tx(ctx, 'wpScenePendingBadge', 'Needs Render'); cb.className = 'micro-badge is-warn'; rb.setAttribute?.('data-needs-bake', '1'); }
+      } else { cb.hidden = true; rb.removeAttribute?.('data-needs-bake'); }
       st.defaults = obj(r.defaults) ? { ...r.defaults } : {};
       st.props = normSchema(r.schema || r.properties, st.defaults, lang);
       const rv = obj(r.values) ? r.values : (obj(r.properties) ? r.properties : {});
@@ -320,7 +326,10 @@
       const it = sid && A(o.items) ? o.items.find((x) => S(x?.id) === sid && x?.type === 'scene') : null;
       if (it) renderWePropsPanel(host, ctx, { steamItem: it, slotKey: o.slotKey, callWp: o.callWp });
     }
-    if (host.firstChild) sec.appendChild(host);
+    if (host.firstChild) {
+      sec.appendChild(host);
+      if (o.scroll && fn(host.scrollIntoView)) { try { host.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch {} }
+    }
     return host.firstChild ? host : null;
   }
 

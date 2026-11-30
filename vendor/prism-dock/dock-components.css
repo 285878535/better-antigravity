@@ -278,6 +278,7 @@
 .we-color-hex{color:var(--ink-muted)}
 .we-props-foot{padding-top:6px;border-top:1px solid var(--hairline)}
 .we-render-btn{width:100%;height:34px;font-size:12px}
+.we-render-btn[data-needs-bake="1"]{box-shadow:0 0 0 2px var(--accent-soft),0 4px 14px var(--accent-soft)}
 .we-prog-fill{transition:width 200ms ease}
 .we-env-card{display:flex;flex-direction:column;gap:6px;padding:8px 9px;border-radius:8px;background:var(--group-bg)}
 

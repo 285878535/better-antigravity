@@ -46,7 +46,10 @@ const DEF_SIDE = () => path.join(os.homedir(), '.gemini', 'antigravity', 'sideca
 
 export function createWallpaperService(opts = {}) {
   const configPath = resolveWallpaperConfigPath(opts);
-  const baseDir = typeof opts.baseDir === 'string' && opts.baseDir.trim() ? path.resolve(opts.baseDir.trim()) : DEF_SIDE();
+  const rawBase = typeof opts.baseDir === 'string' && opts.baseDir.trim()
+    ? opts.baseDir.trim()
+    : (typeof opts.rootDir === 'string' && opts.rootDir.trim() ? opts.rootDir.trim() : '');
+  const baseDir = rawBase ? path.resolve(rawBase) : DEF_SIDE();
   const dlcDir = typeof opts.dlcDir === 'string' && opts.dlcDir.trim() ? path.resolve(opts.dlcDir.trim()) : path.join(baseDir, 'dlc');
   const renderedCacheDir = path.join(dlcDir, 'wallpaper-scene-engine', 'rendered-cache');
   const platform = opts.platform || process.platform;
