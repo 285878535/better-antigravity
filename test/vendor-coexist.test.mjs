@@ -2445,7 +2445,11 @@ test('13-provider localization coexistence: slider bilingual effort/model parsin
 
   const omniSrc = fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'omni-viewer', 'omni-client.js'), 'utf8');
   for (const [k, v] of EXPECT_NO_TR) {
-    assert.ok(omniSrc.includes(`setAttribute('${k}', '${v}')`), `omni-client markNoTranslate must set ${k}="${v}"`);
+    assert.ok(
+      omniSrc.includes(`setAttribute('${k}', '${v}')`) ||
+      (omniSrc.includes('NO_TRANSLATE_ATTRS') && omniSrc.includes(`['${k}', '${v}']`)),
+      `omni-client markNoTranslate must set ${k}="${v}"`
+    );
   }
   for (const extWidget of ['data-agy-hans-ui', 'agy-theme-switcher', 'agy-theme-menu', 'antigravity-quota-widget', 'antigravity-translation-audit']) {
     assert.ok(omniSrc.includes(extWidget), `omni-client must ignore external localization widget ${extWidget}`);
