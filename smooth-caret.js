@@ -128,8 +128,8 @@
       };
       const okR = (r, rt) => !!(r && r.height > 0 && ((rt ? r.right : r.left) > 0 || r.top > 0));
       const rRect = (rg) => { const rs = rectsOf(rg); return rs?.length ? rs[rs.length - 1] : rectOf(rg); };
-      const elRect = (el, deco) => {
-        const ok = (r) => r && r.height > 0 && r.right > 0 && (deco || (isNum(r.width) ? r.width > 0 : !isNum(r.left) || r.right > r.left));
+      const elRect = (el) => {
+        const ok = (r) => r && r.height > 0 && r.right > 0 && (isNum(r.width) ? r.width > 0 : !isNum(r.left) || r.right > r.left);
         const rs = rectsOf(el);
         if (rs) for (let i = rs.length; i--;) if (ok(rs[i])) return rs[i];
         const b = rectOf(el);
@@ -137,8 +137,8 @@
       };
       const boxAfter = (pr) => { const h = M.min(gh, pr.height || gh); return mkBox(pr.right, pr.top + M.max(0, (pr.height - h) / 2), h); };
       const inlineRight = (el, blk) => {
-        if (!isEl(el) || isBr(el) || (!blk && isBlockEl(el))) return null;
-        const pr = elRect(el, isDecoEl(el));
+        if (!isEl(el) || isBr(el) || (!blk && !isDecoEl(el) && isBlockEl(el))) return null;
+        const pr = elRect(el);
         return pr ? boxAfter(pr) : null;
       };
       let prevRect = null;
@@ -150,9 +150,9 @@
             chk = 0;
             if (isTxt(cur)) { if (!isBlankTxt(cur)) return cur; }
             else if (isEl(cur)) {
-              if (isBr(cur) || isBlockEl(cur)) return null;
               const d = isDecoEl(cur);
-              if ((prevRect = elRect(cur, d))) return cur;
+              if (isBr(cur) || (!d && isBlockEl(cur))) return null;
+              if ((prevRect = elRect(cur))) return cur;
               if (d) return null;
             }
           }
@@ -186,15 +186,17 @@
         if (!isCol) return NO_BOX;
         if (range && ed.contains?.(range.startContainer)) {
           const sc = range.startContainer, so = range.startOffset, scIsEl = isEl(sc), scn = scIsEl ? sc.childNodes : null;
-          // Guard 1 & 2: 芯片内部对齐右侧；元素级光标紧邻内联芯片/元素后先于 getClientRects() 对齐右侧
+          // Guard 1 & 2: 芯片内部对齐右侧；元素级光标紧邻内联/装饰芯片后先于 getClientRects() 对齐右侧
           const chip = (scIsEl ? sc : sc?.parentElement || sc?.parentNode)?.closest?.('[contenteditable="false"],[data-lexical-decorator]');
-          let box = chip && chip !== ed && ed.contains(chip) ? inlineRight(chip, 1) : scn && so > 0 ? inlineRight(scn[so - 1]) : null;
-          if (box) return box;
-          // Guard 3: 文本/ZWSP offset===0 或空白文本的假矩形交叉校验
+          const prevEl = !chip && scn && so > 0 ? scn[so - 1] : null;
+          let box = chip && chip !== ed && ed.contains(chip) ? inlineRight(chip, 1) : prevEl ? inlineRight(prevEl) : null;
           const r0 = rRect(range);
+          if (box && prevEl && isBlockEl(prevEl) && okR(r0) && r0.top >= box.top + box.height - 2) box = null;
+          if (box) return box;
+          // Guard 3: 文本/ZWSP offset===0、空白文本或元素边界后的假矩形交叉校验
           if (okR(r0)) {
-            if (!so || (isTxt(sc) && isBlankTxt(sc))) {
-              const pv = findPrev(sc);
+            if (!so || (isTxt(sc) && isBlankTxt(sc)) || (scIsEl && so > 0)) {
+              const pv = scIsEl && so > 0 ? findPrev(scn[so - 1], 1) : findPrev(sc);
               if (isEl(pv) && prevRect && M.abs(r0.top - prevRect.top) < M.max(gh, prevRect.height) && r0.left < prevRect.right - 2) {
                 return mkR(r0, prevRect.right + 1);
               }

@@ -21,8 +21,10 @@
 
   const SIDECAR_THEME_VARS =
     '--background,--content,--shell,--body-background,--sidebar,--sidebar-muted,--sidebar-secondary,--card,--card-border,--border,--secondary,--secondary-foreground,--muted,--muted-foreground,--foreground,--placeholder,--primary,--primary-foreground,--accent,--link,--error,--warning,--success,--scrim,--ag-cs-tonal-0,--ag-cs-tonal-1,--ag-cs-tonal-2,--ag-cs-tonal-3,--ag-cs-tonal-4,--font-sans'.split(',');
+  /* @host-compat host-selectors.cjs#autoscrollViewport */
   const S_VP = '[data-testid="autoscroll-viewport"]';
   const S_CV = '[data-testid="conversation-view"]';
+  const S_RUN_BTN = '[data-testid="agent-input-box"] [data-testid="input-cancel-button"], [data-testid="agent-input-box"] [data-testid="stop-button"]';
   /* @host-compat host-selectors.cjs#HOST_INTERACTION_SELECTORS */
   const S_PANE_STOP = '[data-testid="aux-pane-split"],[data-tiling-pane],[data-split-panes],[data-testid="sidebar-split"]';
   const S_SUB_SC = '[data-testid="subagent-tab-conversation"],[data-testid="side-question-tab-conversation"],[data-testid="side-question-panel"]';
@@ -110,10 +112,8 @@
   const S_ACT_BG = /^(?:(?:dark|light):)?(?:bg-secondary|bg-sidebar-secondary|bg-sidebar-accent|bg-accent|bg-muted)(?:\/\d+)?$/;
   const S_ACT_BG2 = /^(?:(?:dark|light):)?(?:bg-secondary|bg-sidebar-secondary|bg-sidebar-accent)(?:\/\d+)?$/;
   const normLbl = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
-  const isDescOf = (a, n) => {
-    for (let p = n; p; p = p.parentElement) if (p === a) return true;
-    return false;
-  };
+  const hasSCls = (el, re) => String(el.className || '').split(/\s+/).some((t) => re.test(t));
+  const isDescOf = (a, n) => { for (let p = n; p; p = p.parentElement) if (p === a) return true; return false; };
 
   function syncSettingsDialogChrome(d, runMut, setA) {
     if (!d?.querySelectorAll) return;
@@ -167,36 +167,17 @@
         let act = null;
         if (navBtns.length) {
           const ah = navBtns.filter((b) => {
-            const ac = ga(b, 'aria-current'),
-              ds = ga(b, 'data-state'),
-              da = ga(b, 'data-active');
-            return (
-              (ac && ac !== 'false') ||
-              ga(b, 'aria-selected') === 'true' ||
-              ga(b, 'aria-pressed') === 'true' ||
-              ds === 'active' ||
-              ds === 'selected' ||
-              (da != null && da !== 'false' && da !== '0') ||
-              ga(b, 'data-selected') === 'true'
-            );
+            const ac = ga(b, 'aria-current'), ds = ga(b, 'data-state'), da = ga(b, 'data-active');
+            return (ac && ac !== 'false') || ds === 'active' || ds === 'selected' || (da != null && da !== 'false' && da !== '0') || ['aria-selected', 'aria-pressed', 'data-selected'].some((k) => ga(b, k) === 'true');
           });
           if (ah.length) act = (ah.length > 1 && hTxt && ah.find((b) => normLbl(b.textContent) === hTxt)) || ah[0];
           if (!act && hTxt) act = navBtns.find((b) => normLbl(b.textContent) === hTxt) || null;
           if (!act) {
-            const ch = navBtns.filter((b) => String(b.className || '').split(/\s+/).some((t) => S_ACT_BG.test(t)));
-            if (ch.length) {
-              act =
-                ch.length === 1
-                  ? ch[0]
-                  : ch.find((b) => String(b.className || '').split(/\s+/).some((t) => S_ACT_BG2.test(t))) || ch[0];
-            }
+            const ch = navBtns.filter((b) => hasSCls(b, S_ACT_BG));
+            if (ch.length) act = ch.length === 1 ? ch[0] : ch.find((b) => hasSCls(b, S_ACT_BG2)) || ch[0];
           }
           if (!act && hTxt.length >= 2) {
-            act =
-              navBtns.find((b) => {
-                const bt = normLbl(b.textContent);
-                return bt.length >= 2 && (hTxt.includes(bt) || bt.includes(hTxt));
-              }) || null;
+            act = navBtns.find((b) => { const bt = normLbl(b.textContent); return bt.length >= 2 && (hTxt.includes(bt) || bt.includes(hTxt)); }) || null;
           }
         }
         if (act) put(act, A_ACT, '1');
@@ -230,6 +211,11 @@
       for (const k of ks) if (k) e.appendChild(k);
       return e;
     };
+    const mkBtn = (c, x, ...ks) => { const b = mk('button', c, x, ...ks); b.type = 'button'; sa(b, 'data-no-press-spring', '1'); return b; };
+    const markOwn = (el, noI18n = true) => { if (noI18n) sa(el, 'data-ag-no-i18n', ''); sa(el, 'data-ag-owned', '1'); return markNoTr(el); };
+    const stopEv = (ev) => { ev?.preventDefault?.(); ev?.stopPropagation?.(); };
+    const cAF = (id) => { if (id && win?.cancelAnimationFrame) try { win.cancelAnimationFrame(id); } catch {} return 0; };
+    const cTO = (id) => { if (id) clearTimeout(id); return 0; };
 
     let localDestroyed = false;
     const isDead = () => localDestroyed || extIsDestroyed();
@@ -242,6 +228,8 @@
     let iframeSizeCache = new WeakMap();
     const boundIframes = new WeakSet();
     const iframeUnsubscribers = [];
+    const boundFloorEls = new WeakSet();
+    const floorUnsubs = [];
     let iframeRo = null;
 
     const pruneUnsubs = (list, all, boundSet) => {
@@ -289,6 +277,10 @@
     let scrollGlideRaf = 0, scrollGlideCleanup = null, lastAmbientSyncAt = 0, ambientThrottleTimer = 0;
     let sidebarMoreExpanded = false, sidebarMoreBtn = null;
 
+    const clrA = (e, k) => { if (ha(e, k)) ra(e, k); };
+    const togA = (e, k, on) => { if (on) setA(e, k, '1'); else clrA(e, k); };
+    const clrT = (tid) => { if (tid) { clearTimeout(tid); nonDiffAnimTimers.delete(tid); } return 0; };
+
     const stats = {
       postMessageCount: 0,
       themeSampleCount: 0,
@@ -296,6 +288,7 @@
       jumpCount: 0,
       foldedStepsLastRun: 0,
       scrollGlideCount: 0,
+      healedScrollFloors: 0,
     };
 
     function getStrings() {
@@ -316,52 +309,30 @@
     }
 
     function mkSvgIcon(kind, size = 14) {
-      const SVG_NS = 'http://www.w3.org/2000/svg';
-      if (!doc || typeof doc.createElementNS !== 'function') {
+      const NS = 'http://www.w3.org/2000/svg';
+      if (!doc?.createElementNS) {
         const sp = doc.createElement('span');
-        sp.setAttribute('aria-hidden', 'true');
+        sa(sp, 'aria-hidden', 'true');
         return sp;
       }
-      const svg = doc.createElementNS(SVG_NS, 'svg');
-      svg.setAttribute('width', String(size));
-      svg.setAttribute('height', String(size));
-      svg.setAttribute('viewBox', '0 0 24 24');
-      svg.setAttribute('fill', 'none');
-      svg.setAttribute('stroke', 'currentColor');
-      svg.setAttribute('stroke-width', '1.6');
-      svg.setAttribute('stroke-linecap', 'round');
-      svg.setAttribute('stroke-linejoin', 'round');
-      svg.setAttribute('aria-hidden', 'true');
-      const addNode = (tag, attrs) => {
-        const n = doc.createElementNS(SVG_NS, tag);
-        for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
-        svg.appendChild(n);
+      const mkN = (tag, attrs) => {
+        const n = doc.createElementNS(NS, tag);
+        for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+        return n;
       };
-      if (kind === 'chevDown') {
-        addNode('polyline', { points: '6 9 12 15 18 9' });
-      } else if (kind === 'moreDots') {
-        addNode('circle', { cx: '6', cy: '12', r: '1.2', fill: 'currentColor', stroke: 'none' });
-        addNode('circle', { cx: '12', cy: '12', r: '1.2', fill: 'currentColor', stroke: 'none' });
-        addNode('circle', { cx: '18', cy: '12', r: '1.2', fill: 'currentColor', stroke: 'none' });
-      }
+      const svg = mkN('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
+      if (kind === 'chevDown') svg.appendChild(mkN('polyline', { points: '6 9 12 15 18 9' }));
+      else if (kind === 'moreDots') for (const cx of [6, 12, 18]) svg.appendChild(mkN('circle', { cx, cy: 12, r: 1.2, fill: 'currentColor', stroke: 'none' }));
       return svg;
     }
 
     function checkConvRunning(scope = null) {
-      if (scope && typeof scope.querySelector === 'function') {
-        const hit = scope.querySelector(
-          '[data-testid="agent-input-box"] [data-testid="input-cancel-button"], [data-testid="agent-input-box"] [data-testid="stop-button"]'
-        );
-        if (hit) return true;
+      if (scope?.querySelector) {
+        if (scope.querySelector(S_RUN_BTN)) return true;
         if (findAllConvViews().length > 1) return false;
       }
       if (extIsConvRunning) return Boolean(extIsConvRunning());
-      if (!doc || typeof doc.querySelector !== 'function') return false;
-      return Boolean(
-        doc.querySelector(
-          '[data-testid="agent-input-box"] [data-testid="input-cancel-button"], [data-testid="agent-input-box"] [data-testid="stop-button"]'
-        )
-      );
+      return Boolean(doc?.querySelector?.(S_RUN_BTN));
     }
 
     function isFormalConv(cv) {
@@ -386,43 +357,21 @@
     }
 
     function findPrimaryConvView(hintEl = null) {
-      const hCv = hintEl?.matches?.(S_CV) ? hintEl : cl(hintEl, S_CV);
-      if (isFormalConv(hCv)) {
-        cachedConvView = hCv;
-        return hCv;
+      for (const c of [hintEl?.matches?.(S_CV) ? hintEl : cl(hintEl, S_CV), cl(doc?.activeElement, S_CV), cachedConvView]) {
+        if (isFormalConv(c)) return (cachedConvView = c);
       }
-      const actCv = cl(doc?.activeElement, S_CV);
-      if (isFormalConv(actCv)) {
-        cachedConvView = actCv;
-        return actCv;
-      }
-      if (isFormalConv(cachedConvView)) return cachedConvView;
       const formal = findAllConvViews();
-      if (formal.length > 0) {
-        cachedConvView = formal[0];
-        return formal[0];
-      }
+      if (formal.length > 0) return (cachedConvView = formal[0]);
       const views = qa(doc, S_CV);
-      cachedConvView = views.length > 0 ? views[0] : null;
-      return cachedConvView;
+      return (cachedConvView = views[0] || null);
     }
 
     function findScrollViewport(startEl) {
       if (startEl?.closest) {
-        const vp = startEl.closest(S_VP);
-        if (vp) return vp;
-        const ownCv = startEl.closest(S_CV);
-        if (ownCv?.querySelector) {
-          const ownVp = ownCv.querySelector(S_VP);
-          if (ownVp) return ownVp;
-        }
-      }
-      const cv = findPrimaryConvView(startEl);
-      if (cv?.querySelector) {
-        const vp = cv.querySelector(S_VP);
+        const vp = startEl.closest(S_VP) || qs(startEl.closest(S_CV), S_VP);
         if (vp) return vp;
       }
-      return doc?.querySelector?.(S_VP) || null;
+      return qs(findPrimaryConvView(startEl), S_VP) || qs(doc, S_VP);
     }
 
     // ── 1. Sidecar (`plugin://*`) 4-Theme PostMessage Bridge ───────────────
@@ -442,46 +391,23 @@
 
     function sampleRootTheme(force = false) {
       const html = doc?.documentElement;
-      if (!html || !win || typeof win.getComputedStyle !== 'function') return null;
+      if (!html || !win?.getComputedStyle) return null;
       const nextAttrKey = readRootAttrKey();
-      if (!force && cachedThemeSample && cachedAttrKey === nextAttrKey) {
-        return cachedThemeSample;
-      }
-
+      if (!force && cachedThemeSample && cachedAttrKey === nextAttrKey) return cachedThemeSample;
       stats.themeSampleCount += 1;
-      const cs = win.getComputedStyle(html);
-      const vars = {};
-      const sigParts = [];
-      for (let i = 0; i < SIDECAR_THEME_VARS.length; i++) {
-        const key = SIDECAR_THEME_VARS[i];
+      const cs = win.getComputedStyle(html), vars = {}, sigParts = [];
+      for (const key of SIDECAR_THEME_VARS) {
         const val = String(cs.getPropertyValue(key) || '').trim();
-        if (val) {
-          vars[key] = val;
-          sigParts.push(`${key}:${val}`);
-        }
+        if (val) { vars[key] = val; sigParts.push(`${key}:${val}`); }
       }
-      if (!vars['--accent'] && vars['--primary']) {
-        vars['--accent'] = vars['--primary'];
-        sigParts.push(`--accent:${vars['--accent']}`);
-      }
-
-      const explicitTheme = ga(html, 'data-ag-cs-theme');
-      const bodyCls = String(doc?.body?.className || '');
-      const scheme = String(cs.getPropertyValue('color-scheme') || '').toLowerCase();
-      const isLight =
-        explicitTheme === 'light' ||
-        /\b(?:theme-light|light-theme|light)\b/.test(bodyCls) ||
-        (explicitTheme !== 'dark' && scheme.includes('light') && !scheme.includes('dark'));
+      if (!vars['--accent'] && vars['--primary']) { vars['--accent'] = vars['--primary']; sigParts.push(`--accent:${vars['--accent']}`); }
+      const exp = ga(html, 'data-ag-cs-theme'), bCls = String(doc?.body?.className || ''), sch = String(cs.getPropertyValue('color-scheme') || '').toLowerCase();
+      const isLight = exp === 'light' || /\b(?:theme-light|light-theme|light)\b/.test(bCls) || (exp !== 'dark' && sch.includes('light') && !sch.includes('dark'));
+      const pal = ga(html, 'data-ag-cs-palette') || 'obsidian', lp = ga(html, 'data-ag-cs-light-preset') || 'crystal';
       const themeType = isLight ? 'light' : 'dark';
-      const pal = ga(html, 'data-ag-cs-palette') || 'obsidian';
-      const lp = ga(html, 'data-ag-cs-light-preset') || 'crystal';
-      const effectiveLp = pal === 'warm' || pal === 'claude' ? 'alabaster' : lp;
-      const themeLabel = isLight ? (pal === 'host' ? 'prism-host-light' : `prism-${effectiveLp}`) : `prism-${pal}`;
-      const sig = `${themeType}|${themeLabel}|${sigParts.join(';')}`;
-
+      const themeLabel = isLight ? (pal === 'host' ? 'prism-host-light' : `prism-${pal === 'warm' || pal === 'claude' ? 'alabaster' : lp}`) : `prism-${pal}`;
       cachedAttrKey = nextAttrKey;
-      cachedThemeSample = { themeType, themeLabel, vars, sig };
-      return cachedThemeSample;
+      return (cachedThemeSample = { themeType, themeLabel, vars, sig: `${themeType}|${themeLabel}|${sigParts.join(';')}` });
     }
 
     function resolveIframeTargetOrigin(iframe) {
@@ -493,13 +419,7 @@
         const m = /^(https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)(?:[/?#]|$)/i.exec(raw);
         if (!m) return null;
         if (typeof URL === 'function') {
-          try {
-            const u = new URL(raw);
-            const h = u.hostname.toLowerCase();
-            return h === '127.0.0.1' || h === 'localhost' ? u.origin : null;
-          } catch {
-            return null;
-          }
+          try { const u = new URL(raw), h = u.hostname.toLowerCase(); return h === '127.0.0.1' || h === 'localhost' ? u.origin : null; } catch { return null; }
         }
         return m[1].toLowerCase();
       }
@@ -509,30 +429,15 @@
     }
 
     function pushThemeToIframe(iframe, sample, force = false) {
-      if (!iframe || !sample) return false;
-      if (!force && iframePushedSig.get(iframe) === sample.sig) return false;
-      const targetOrigin = resolveIframeTargetOrigin(iframe);
-      if (!targetOrigin) return false;
-      const cw = iframe.contentWindow;
-      if (!cw || typeof cw.postMessage !== 'function') return false;
+      if (!iframe || !sample || (!force && iframePushedSig.get(iframe) === sample.sig)) return false;
+      const targetOrigin = resolveIframeTargetOrigin(iframe), cw = iframe.contentWindow;
+      if (!targetOrigin || typeof cw?.postMessage !== 'function') return false;
       try {
-        cw.postMessage(
-          {
-            type: 'theme-change',
-            payload: {
-              theme: sample.themeLabel,
-              themeType: sample.themeType,
-              cssVariables: { ...sample.vars },
-            },
-          },
-          targetOrigin
-        );
+        cw.postMessage({ type: 'theme-change', payload: { theme: sample.themeLabel, themeType: sample.themeType, cssVariables: { ...sample.vars } } }, targetOrigin);
         iframePushedSig.set(iframe, sample.sig);
         stats.postMessageCount += 1;
         return true;
-      } catch {
-        return false;
-      }
+      } catch { return false; }
     }
 
     function querySidecarIframes() {
@@ -577,6 +482,26 @@
       }
     };
 
+    const ensureSharedRo = () => {
+      if (!iframeRo && win?.ResizeObserver) {
+        iframeRo = new win.ResizeObserver((es) => {
+          if (isDead()) return;
+          for (const e of es || []) {
+            const t = e?.target;
+            if (!t) continue;
+            if (boundFloorEls.has(t)) {
+              if (t.isConnected === false) continue;
+              const p2 = t.parentElement?.parentElement, vpQ = p2 && ga(p2, 'data-testid') === 'autoscroll-viewport' ? p2 : null;
+              const p3 = vpQ ? null : p2?.parentElement, vpIn = p3 && ga(p3, 'data-testid') === 'autoscroll-viewport' ? p3 : null;
+              if (vpIn) { const sz = readRoSize(e); healViewportScrollFloor(vpIn, sz && sz.height > 0 ? sz.height : -1); }
+              else if (vpQ) healViewportScrollFloor(vpQ);
+            } else onIframeResizeEntry(t, readRoSize(e));
+          }
+        });
+      }
+      return iframeRo;
+    };
+
     function syncSidecarThemeBridge(forceSample = false) {
       if (isDead() || !doc) return;
       const iframes = querySidecarIframes();
@@ -586,12 +511,7 @@
       }
       pruneUnsubs(iframeUnsubscribers, false, boundIframes);
       const bus = getDomBus();
-      if (!bus?.observeSize && !iframeRo && win?.ResizeObserver) {
-        iframeRo = new win.ResizeObserver((es) => {
-          if (isDead()) return;
-          for (const e of es || []) onIframeResizeEntry(e?.target, readRoSize(e));
-        });
-      }
+      if (!bus?.observeSize) ensureSharedRo();
       const vis = [];
       for (const frame of iframes) {
         if (!boundIframes.has(frame) && frame.addEventListener) {
@@ -761,20 +681,31 @@ if (!pre || !resp) return false;
 for (let cur = pre; cur && cur !== resp; cur = cur.parentElement) if (cur.nextElementSibling) return true;
 return false;
 }
+const collectScoped = (scopes, sel, upSel = null) => {
+  const out = [], seen = new Set();
+  const add = (el) => { if (el && !seen.has(el) && (!upSel || cl(el, upSel))) { seen.add(el); out.push(el); } };
+  for (const sc of scopes) {
+    if (!sc || sc.isConnected === false) continue;
+    if (isM(sc, sel)) { add(sc); continue; }
+    const up = upSel ? null : cl(sc, sel);
+    if (up) { add(up); continue; }
+    if (typeof sc.querySelectorAll === 'function') for (const el of qa(sc, sel)) add(el);
+  }
+  return out;
+};
 const S_PRE_HOST = '[data-testid="planner-response-text"], [data-testid="agent-response"], [data-testid="artifact-view"]';
 function collectScopedPres(scanScopes) {
-if (!scanScopes || !scanScopes.length) return qa(doc, '[data-testid="planner-response-text"] pre, [data-testid="agent-response"] pre, [data-testid="artifact-view"] pre');
-const out = [], seen = new Set();
-const addPre = (p) => { if (p && !seen.has(p) && cl(p, S_PRE_HOST)) { seen.add(p); out.push(p); } };
-for (let i = 0; i < scanScopes.length; i++) {
-const sc = scanScopes[i];
-if (!sc || sc.isConnected === false) continue;
-if (tagU(sc) === 'PRE') { addPre(sc); continue; }
-const upPre = cl(sc, 'pre');
-if (upPre) { addPre(upPre); continue; }
-if (typeof sc.querySelectorAll === 'function') for (const p of qa(sc, 'pre')) addPre(p);
-}
-return out;
+  if (!scanScopes?.length) return qa(doc, '[data-testid="planner-response-text"] pre, [data-testid="agent-response"] pre, [data-testid="artifact-view"] pre');
+  const out = [], seen = new Set();
+  const addPre = (p) => { if (p && !seen.has(p) && cl(p, S_PRE_HOST)) { seen.add(p); out.push(p); } };
+  for (const sc of scanScopes) {
+    if (!sc || sc.isConnected === false) continue;
+    if (tagU(sc) === 'PRE') { addPre(sc); continue; }
+    const upPre = cl(sc, 'pre');
+    if (upPre) { addPre(upPre); continue; }
+    if (typeof sc.querySelectorAll === 'function') for (const p of qa(sc, 'pre')) addPre(p);
+  }
+  return out;
 }
 function syncCodeBlocks(scanScopes = null, activeConv = null) {
 if (isDead() || !doc?.querySelectorAll) return;
@@ -828,15 +759,13 @@ if (btn) {
 setA(btn, 'data-lines', String(lineCount));
 setA(btn, 'aria-expanded', folded ? 'false' : 'true');
 if (btn.textContent !== lbl) btn.textContent = lbl;
-} else {
-btn = markNoTr(mk('button', 'ag-cs-code-fold-btn', lbl));
-btn.type = 'button';
-sa(btn, 'data-ag-no-i18n', ''); sa(btn, 'data-ag-owned', '1'); sa(btn, 'data-no-press-spring', '1');
-sa(btn, 'data-lines', lineCount); sa(btn, 'aria-expanded', folded ? 'false' : 'true');
-btn.addEventListener('click', (ev) => { ev?.preventDefault?.(); ev?.stopPropagation?.(); toggleCodeCardFold(card, btn); });
-const lc = header.lastElementChild;
-if (lc && lc !== header.firstElementChild && tagU(lc) === 'DIV') lc.insertBefore(btn, lc.firstChild); else header.appendChild(btn);
-}
+        } else {
+          btn = markOwn(mkBtn('ag-cs-code-fold-btn', lbl));
+          sa(btn, 'data-lines', lineCount); sa(btn, 'aria-expanded', folded ? 'false' : 'true');
+          btn.addEventListener('click', (ev) => { stopEv(ev); toggleCodeCardFold(card, btn); });
+          const lc = header.lastElementChild;
+          if (lc && lc !== header.firstElementChild && tagU(lc) === 'DIV') lc.insertBefore(btn, lc.firstChild); else header.appendChild(btn);
+        }
 preSyncCache.set(pre, { header, body, btn, lineCount, lang: curLang, cn: body.childNodes?.length || 0, stamp: getPreBodyStamp(body), sealed: canSeal });
 }
 });
@@ -898,39 +827,27 @@ return true;
 }
 
     let foldRafId = 0;
-    function cancelFoldRaf() {
-      if (foldRafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(foldRafId);
-      foldRafId = 0;
-    }
+    const cancelFoldRaf = () => { foldRafId = cAF(foldRafId); };
 
     function foldHistoricalSteps(convOverride = null) {
       if (isDead() || !doc) return 0;
       cancelFoldRaf();
       const conv = convOverride || cl(activeNavRail, S_CV) || findPrimaryConvView();
       if (!conv?.querySelectorAll) return 0;
-      const uSteps = getMountedUserTurns(conv),
-        lastU = uSteps[uSteps.length - 1] || null;
-      const aResps = Array.from(qa(conv, '[data-testid="agent-response"]')),
-        lastA = aResps[aResps.length - 1] || null;
+      const uSteps = getMountedUserTurns(conv), lastU = uSteps[uSteps.length - 1] || null;
+      const aResps = Array.from(qa(conv, '[data-testid="agent-response"]')), lastA = aResps[aResps.length - 1] || null;
       const multi = aResps.length >= 2 || uSteps.length >= 2;
-      const cols = Array.from(
-        qa(conv, '[data-testid="worked-for-collapsible"][aria-expanded="true"], [data-testid="thinking-collapsible-trigger"][aria-expanded="true"]')
-      );
+      const cols = Array.from(qa(conv, '[data-testid="worked-for-collapsible"][aria-expanded="true"], [data-testid="thinking-collapsible-trigger"][aria-expanded="true"]'));
       const tgts = [];
       for (let i = 0; i < cols.length; i++) {
         const b = cols[i];
-        if (multi && (lastA?.contains?.(b) || (lastU?.compareDocumentPosition?.(b) & 4))) continue;
-        if (!multi && i === cols.length - 1) continue;
+        if (multi ? (lastA?.contains?.(b) || (lastU?.compareDocumentPosition?.(b) & 4)) : i === cols.length - 1) continue;
         if (ga(b, 'aria-expanded') === 'true' && typeof b.click === 'function') tgts.push(b);
       }
       const clickPair = (s) => {
         for (let k = s; k < Math.min(tgts.length, s + 2); k++) {
           const b = tgts[k];
-          if (b && b.isConnected !== false && ga(b, 'aria-expanded') === 'true') {
-            try {
-              b.click();
-            } catch {}
-          }
+          if (b && b.isConnected !== false && ga(b, 'aria-expanded') === 'true') try { b.click(); } catch {}
         }
       };
       const total = tgts.length;
@@ -941,50 +858,28 @@ return true;
       }
       clickPair(0);
       let cur = 2;
-      const step = () => {
-        foldRafId = 0;
-        if (isDead()) return;
-        clickPair(cur);
-        cur += 2;
-        if (cur < tgts.length) foldRafId = requestAnimationFrame(step);
-      };
+      const step = () => { foldRafId = 0; if (isDead()) return; clickPair(cur); cur += 2; if (cur < tgts.length) foldRafId = requestAnimationFrame(step); };
       foldRafId = requestAnimationFrame(step);
       return total;
     }
 
     function extractPromptSnippet(stepEl) {
       if (!stepEl) return '';
-      const contentEl =
-        qs(stepEl, '[data-testid="user-message-content"]') ||
-        qs(stepEl, '[data-testid="user-message-bubble"]') ||
-        stepEl;
-      const raw = String(contentEl.textContent || '')
-        .replace(/\s+/g, ' ')
-        .trim();
+      const contentEl = qs(stepEl, '[data-testid="user-message-content"]') || qs(stepEl, '[data-testid="user-message-bubble"]') || stepEl;
+      const raw = String(contentEl.textContent || '').replace(/\s+/g, ' ').trim();
       return raw.length > 68 ? `${raw.slice(0, 66)}…` : raw || '(Prompt)';
     }
 
     function parseTurnDotMeta(dot) {
-      const aria = String(ga(dot, 'aria-label') || '');
-      const m = aria.match(/(\d+)\s*(?:of|\/)\s*(\d+)/i);
+      const aria = String(ga(dot, 'aria-label') || ''), m = aria.match(/(\d+)\s*(?:of|\/)\s*(\d+)/i);
       if (m) return { turn: parseInt(m[1], 10) || 0, total: parseInt(m[2], 10) || 0 };
-      const tail = aria.match(/(?:of|\/)\s*(\d+)/i);
-      const lead = aria.match(/(\d+)/);
-      return {
-        turn: lead ? parseInt(lead[1], 10) || 0 : 0,
-        total: tail ? parseInt(tail[1], 10) || 0 : 0,
-      };
+      const tail = aria.match(/(?:of|\/)\s*(\d+)/i), lead = aria.match(/(\d+)/);
+      return { turn: lead ? parseInt(lead[1], 10) || 0 : 0, total: tail ? parseInt(tail[1], 10) || 0 : 0 };
     }
 
     function isTurnDotActive(dot) {
       if (!dot) return false;
-      return (
-        ga(dot, 'aria-current') === 'true' ||
-        ga(dot, 'data-active') === 'true' ||
-        ga(dot, 'data-selected') === 'true' ||
-        ga(dot, 'data-state') === 'active' ||
-        Boolean(qs(dot, '[data-active="true"], .bg-primary, .bg-foreground'))
-      );
+      return ['aria-current', 'data-active', 'data-selected'].some((k) => ga(dot, k) === 'true') || ga(dot, 'data-state') === 'active' || Boolean(qs(dot, '[data-active="true"], .bg-primary, .bg-foreground'));
     }
 
     function isHostGroupCardVisible() {
@@ -1027,7 +922,7 @@ return true;
       return (lastOutModRes = { totalTurns: Math.max(total, items.length), chapters, items, _d: dots, _p: pd, _e: exact });
     }
 
-    function cancelOpenOutlineRaf() { if (openOutlineRaf) { try { win?.cancelAnimationFrame?.(openOutlineRaf); } catch {} openOutlineRaf = 0; } pendingOpenRail = null; }
+    function cancelOpenOutlineRaf() { openOutlineRaf = cAF(openOutlineRaf); pendingOpenRail = null; }
     function scheduleOpenNavOutline(rail) {
       if (isDead() || !doc) return;
       cancelHideOutlineTimer();
@@ -1035,19 +930,18 @@ return true;
       pendingOpenRail = rail;
       if (!openOutlineRaf) openOutlineRaf = win.requestAnimationFrame(() => { const r = pendingOpenRail; openOutlineRaf = 0; pendingOpenRail = null; if (!isDead()) openNavOutline(r); });
     }
-    function cancelHideOutlineTimer() { if (hideOutlineTimer) { clearTimeout(hideOutlineTimer); hideOutlineTimer = 0; } }
+    const cancelHideOutlineTimer = () => { hideOutlineTimer = cTO(hideOutlineTimer); };
     function scheduleHideOutline() { cancelOpenOutlineRaf(); cancelHideOutlineTimer(); hideOutlineTimer = setTimeout(() => { hideOutlineTimer = 0; closeNavOutline(); }, OUTLINE_HIDE_DELAY_MS); }
 
     function ensureOutlinePopover(hostParent) {
       if (outlinePopover && outlinePopover.parentElement === hostParent) return outlinePopover;
       if (outlinePopover) outlinePopover.remove();
       if (!doc || !hostParent) return null;
-      const ui = getStrings(), title = mk('span', 'ag-cs-nav-outline-title'), foldBtn = mk('button', 'ag-cs-nav-fold-steps-btn', ui.foldSteps);
-      foldBtn.type = 'button'; sa(foldBtn, 'data-no-press-spring', '1');
+      const ui = getStrings(), title = mk('span', 'ag-cs-nav-outline-title'), foldBtn = mkBtn('ag-cs-nav-fold-steps-btn', ui.foldSteps);
       foldBtn.addEventListener('click', (ev) => {
-        ev?.preventDefault?.(); ev?.stopPropagation?.();
+        stopEv(ev);
         foldBtn.textContent = getStrings().foldedFeedback(foldHistoricalSteps());
-        if (foldFeedbackTimer) clearTimeout(foldFeedbackTimer);
+        foldFeedbackTimer = cTO(foldFeedbackTimer);
         foldFeedbackTimer = setTimeout(() => { foldFeedbackTimer = 0; if (!isDead() && outlineFoldBtn) outlineFoldBtn.textContent = getStrings().foldSteps; }, 1200);
       });
       const search = mk('input', 'ag-cs-nav-outline-search');
@@ -1058,8 +952,8 @@ return true;
         else if (ev.key === 'Enter') qs(outlineListEl, 'button.ag-cs-nav-outline-item, button.ag-cs-nav-outline-chapter')?.click?.();
       });
       const list = mk('div', 'ag-cs-nav-outline-list');
-      const pop = markNoTr(mk('div', 'ag-cs-nav-outline-popover', null, mk('div', 'ag-cs-nav-outline-head', null, title, foldBtn), mk('div', 'ag-cs-nav-outline-search-wrap', null, search), list));
-      sa(pop, 'role', 'region'); sa(pop, 'data-ag-no-i18n', ''); sa(pop, 'data-ag-owned', '1'); pop.hidden = true;
+      const pop = markOwn(mk('div', 'ag-cs-nav-outline-popover', null, mk('div', 'ag-cs-nav-outline-head', null, title, foldBtn), mk('div', 'ag-cs-nav-outline-search-wrap', null, search), list));
+      sa(pop, 'role', 'region'); pop.hidden = true;
       pop.addEventListener('pointerenter', cancelHideOutlineTimer);
       pop.addEventListener('pointerleave', () => { if (doc.activeElement !== search) scheduleHideOutline(); });
       hostParent.appendChild(pop);
@@ -1106,20 +1000,19 @@ return true;
         for (let i = 0; i < model.chapters.length; i++) {
           const ch = model.chapters[i];
           if (q && !ch.label.toLowerCase().includes(q)) continue;
-          const row = mk('button', 'ag-cs-nav-outline-chapter', null, mk('span', 'ag-cs-nav-outline-badge', ui.chapterBadge), mk('span', 'ag-cs-nav-outline-text', ch.label));
-          row.type = 'button'; sa(row, 'data-no-press-spring', '1');
-          row.addEventListener('click', (ev) => { ev?.preventDefault?.(); ev?.stopPropagation?.(); try { ch.btn.click?.(); } catch {} });
+          const row = mkBtn('ag-cs-nav-outline-chapter', null, mk('span', 'ag-cs-nav-outline-badge', ui.chapterBadge), mk('span', 'ag-cs-nav-outline-text', ch.label));
+          row.addEventListener('click', (ev) => { stopEv(ev); try { ch.btn.click?.(); } catch {} });
           outlineListEl.appendChild(row); renderedCount++;
         }
         for (let i = 0; i < model.items.length; i++) {
           const it = model.items[i], numStr = `#${it.turnNum}`;
           if (q && !it.text.toLowerCase().includes(q) && !numStr.includes(q)) continue;
-          const row = mk('button', 'ag-cs-nav-outline-item', null, mk('span', 'ag-cs-nav-outline-num', numStr), mk('span', 'ag-cs-nav-outline-text', it.text));
-          row.type = 'button'; sa(row, 'data-no-press-spring', '1'); sa(row, 'data-turn-num', it.turnNum); row.__agTurnEl = it.el;
+          const row = mkBtn('ag-cs-nav-outline-item', null, mk('span', 'ag-cs-nav-outline-num', numStr), mk('span', 'ag-cs-nav-outline-text', it.text));
+          sa(row, 'data-turn-num', it.turnNum); row.__agTurnEl = it.el;
           if (it.active) { sa(row, 'data-active', '1'); activeOutlineBtn = row; }
           outlineItemBtnByIdx.set(i, row);
           row.addEventListener('click', (ev) => {
-            ev?.preventDefault?.(); ev?.stopPropagation?.();
+            stopEv(ev);
             const targetEl = row.__agTurnEl || it.el;
             scrollElementToTopInViewport(targetEl); pulseSonarOnElement(targetEl); stats.jumpCount++;
           });
@@ -1176,8 +1069,8 @@ return true;
         boundNavRails.add(rail);
         let trigBtn = qs(rail, S_TRIG) || null;
         if (!trigBtn && doc.createElement && rail.appendChild) {
-          trigBtn = markNoTr(mk('button', 'ag-cs-nav-outline-trigger', '☰'));
-          trigBtn.type = 'button'; sa(trigBtn, 'data-ag-owned', '1'); sa(trigBtn, 'aria-label', getStrings().outlineBtn || 'Outline'); sa(trigBtn, 'data-no-press-spring', '1');
+          trigBtn = markOwn(mkBtn('ag-cs-nav-outline-trigger', '☰'), false);
+          sa(trigBtn, 'aria-label', getStrings().outlineBtn || 'Outline');
           trigBtn.addEventListener('pointerenter', () => scheduleOpenNavOutline(rail), PO);
           trigBtn.addEventListener('click', (ev) => { ev?.stopPropagation?.(); outlineOpen ? closeNavOutline() : openNavOutline(rail); });
           mut(() => rail.appendChild(trigBtn));
@@ -1243,97 +1136,88 @@ try { for (let d = 0, f = readReactFiber(optEl); d < 8 && f; d++, f = f.return) 
 return false;
 }
 function syncPermissionsMenuState() {
-if (isDead() || !doc?.querySelectorAll) return;
-const menus = qa(doc, '[data-testid="permissions-menu"]');
-if (!menus.length) return;
-mut(() => {
-for (const menu of menus) {
-const opts = qa(menu, '[data-testid^="permissions-preset-option-"]'), hint = qs(menu, '[data-testid="permissions-sandbox-hint"]');
-for (const o of opts) { if (isPermOptionSelected(o)) setA(o, 'data-ag-perm-selected', '1'); else if (ha(o, 'data-ag-perm-selected')) ra(o, 'data-ag-perm-selected'); }
-const prev = hint?.previousElementSibling;
-if (prev && (ga(prev, 'role') === 'separator' || !ha(prev, 'data-testid'))) setA(prev, 'data-ag-perm-sandbox-sep', '1');
-}
-});
+  if (isDead() || !doc?.querySelectorAll) return;
+  const menus = qa(doc, '[data-testid="permissions-menu"]');
+  if (!menus.length) return;
+  mut(() => {
+    for (const menu of menus) {
+      for (const o of qa(menu, '[data-testid^="permissions-preset-option-"]')) togA(o, 'data-ag-perm-selected', isPermOptionSelected(o));
+      const prev = qs(menu, '[data-testid="permissions-sandbox-hint"]')?.previousElementSibling;
+      if (prev && (ga(prev, 'role') === 'separator' || !ha(prev, 'data-testid'))) setA(prev, 'data-ag-perm-sandbox-sep', '1');
+    }
+  });
 }
 function hasActiveFiberSubagents(secEl) {
-if (!secEl) return false;
-try {
-const btn = qs(secEl, 'button') || secEl;
-for (let d = 0, f = readReactFiber(btn); d < 9 && f; d++, f = f.return)
-for (let s = 0, st = f.memoizedState; s < 8 && st; s++, st = st.next) { const v = st.memoizedState; if (v && typeof v === 'object' && Array.isArray(v.activeRootIds) && v.activeRootIds.length > 0) return true; }
-} catch {}
-return false;
+  if (!secEl) return false;
+  try {
+    const btn = qs(secEl, 'button') || secEl;
+    for (let d = 0, f = readReactFiber(btn); d < 9 && f; d++, f = f.return)
+      for (let s = 0, st = f.memoizedState; s < 8 && st; s++, st = st.next) { const v = st.memoizedState; if (v && typeof v === 'object' && Array.isArray(v.activeRootIds) && v.activeRootIds.length > 0) return true; }
+  } catch {}
+  return false;
 }
 const activeOvRun = new Set();
 const isOvVis = (el) => !!(el && el.isConnected !== false && !el.hidden && ga(el, 'aria-hidden') !== 'true' && ga(el, 'data-state') !== 'closed' && !ha(el, 'data-ending-style') && el.style?.display !== 'none' && el.style?.visibility !== 'hidden' && !/(?:^|\s)(?:hidden|invisible|opacity-0|pointer-events-none)(?:\s|$)/.test(el.className || ''));
 const AMB_SEL = '[data-testid="subagent-node"],[data-testid="running-row"],[data-testid="background-task-row"],[data-testid="step-plan"],[data-testid="overview-panel"],[data-ag-cs-overview-shell="1"]';
 function syncSubagentRunningAmbient(force = false, scanScopes = null) {
-if (isDead() || !doc?.querySelectorAll) return;
-const now = getNow();
-if (!force && now - lastAmbientSyncAt < 120) {
-if (!ambientThrottleTimer) {
-ambientThrottleTimer = setTimeout(() => { nonDiffAnimTimers.delete(ambientThrottleTimer); ambientThrottleTimer = 0; syncSubagentRunningAmbient(true); }, Math.max(16, 120 - (now - lastAmbientSyncAt)));
-nonDiffAnimTimers.add(ambientThrottleTimer);
-}
-return;
-}
-if (ambientThrottleTimer) { clearTimeout(ambientThrottleTimer); nonDiffAnimTimers.delete(ambientThrottleTimer); ambientThrottleTimer = 0; }
-lastAmbientSyncAt = now;
-const SP = '[data-testid="status-loading-spinner"], [data-testid="status-task-running"]', scoped = !force && scanScopes && scanScopes.length > 0;
-let matched;
-if (scoped) {
-const seen = new Set();
-matched = [];
-for (let i = 0; i < scanScopes.length; i++) {
-const sc = scanScopes[i];
-if (!sc || sc.isConnected === false) continue;
-if (isM(sc, AMB_SEL) && !seen.has(sc)) { seen.add(sc); matched.push(sc); }
-if (typeof sc.querySelectorAll === 'function') for (const el of qa(sc, AMB_SEL)) if (!seen.has(el)) { seen.add(el); matched.push(el); }
-}
-} else matched = qa(doc, AMB_SEL);
-if (!matched.length && !activeOvRun.size) return;
-const rows = [], sps = [], ovPanels = [], ovShells = [];
-for (let i = 0; i < matched.length; i++) {
-const el = matched[i], tid = ga(el, 'data-testid');
-if (tid === 'subagent-node' || tid === 'running-row' || tid === 'background-task-row') rows.push(el);
-else if (tid === 'step-plan') sps.push(el);
-else if (tid === 'overview-panel') ovPanels.push(el);
-if (ga(el, 'data-ag-cs-overview-shell') === '1') ovShells.push(el);
-}
-let anyInRun = null;
-const getAnyInRun = () => {
-if (anyInRun !== null) return anyInRun;
-anyInRun = false;
-for (const rp of qa(doc, '[data-testid="running-items-panel"].grid-rows-\\[1fr\\]')) if (qs(rp, SP)) { anyInRun = true; break; }
-return anyInRun;
-};
-mut(() => {
-for (const r of rows) { if (qs(r, SP)) setA(r, 'data-ag-sub-running', '1'); else if (ha(r, 'data-ag-sub-running')) ra(r, 'data-ag-sub-running'); }
-for (const sp of sps) { if (qs(sp, '[data-testid="step-plan-item"][data-status="in_progress"] [data-testid="status-loading-spinner"]')) setA(sp, 'data-ag-sp-running', '1'); else if (ha(sp, 'data-ag-sp-running')) ra(sp, 'data-ag-sp-running'); }
-const liveOv = new Set();
-for (const ovPanel of ovPanels) {
-const ovShell = cl(ovPanel, '[data-ag-cs-overview-shell="1"]') || ovPanel.parentElement || null;
-const vis = isOvVis(ovPanel) && (!ovShell || isOvVis(ovShell));
-const ovCv = vis ? cl(ovPanel, S_CV) : null;
-const localRun = vis && (ovCv ? Boolean(qs(qs(ovCv, '[data-testid="running-items-panel"].grid-rows-\\[1fr\\]'), SP)) : getAnyInRun());
-let ovRun = vis && (localRun || Boolean(qs(ovPanel, SP)));
-for (const sec of qa(ovPanel, '.p-1')) {
-const hb = qs(sec, 'button');
-if (!hb) continue;
-if (vis && (Boolean(qs(sec, SP)) || hasActiveFiberSubagents(sec))) { setA(hb, 'data-ag-sub-sec-running', '1'); ovRun = true; }
-else if (ha(hb, 'data-ag-sub-sec-running')) ra(hb, 'data-ag-sub-sec-running');
-}
-if (ovShell) {
-if (ovRun) { setA(ovShell, 'data-ag-overview-running', '1'); liveOv.add(ovShell); activeOvRun.add(ovShell); }
-else { if (ha(ovShell, 'data-ag-overview-running')) ra(ovShell, 'data-ag-overview-running'); activeOvRun.delete(ovShell); }
-}
-}
-for (const sh of ovShells) if (!liveOv.has(sh)) { if (ha(sh, 'data-ag-overview-running')) ra(sh, 'data-ag-overview-running'); activeOvRun.delete(sh); }
-for (const sh of [...activeOvRun]) {
-if (liveOv.has(sh)) continue;
-if (!scoped || !isOvVis(sh) || !isOvVis(qs(sh, '[data-testid="overview-panel"]'))) { if (ha(sh, 'data-ag-overview-running')) ra(sh, 'data-ag-overview-running'); activeOvRun.delete(sh); }
-}
-});
+  if (isDead() || !doc?.querySelectorAll) return;
+  const now = getNow();
+  if (!force && now - lastAmbientSyncAt < 120) {
+    if (!ambientThrottleTimer) {
+      ambientThrottleTimer = setTimeout(() => { nonDiffAnimTimers.delete(ambientThrottleTimer); ambientThrottleTimer = 0; syncSubagentRunningAmbient(true); }, Math.max(16, 120 - (now - lastAmbientSyncAt)));
+      nonDiffAnimTimers.add(ambientThrottleTimer);
+    }
+    return;
+  }
+  ambientThrottleTimer = clrT(ambientThrottleTimer);
+  lastAmbientSyncAt = now;
+  const SP = '[data-testid="status-loading-spinner"], [data-testid="status-task-running"]', scoped = !force && scanScopes?.length > 0;
+  const matched = scoped ? collectScoped(scanScopes, AMB_SEL) : qa(doc, AMB_SEL);
+  if (!matched.length && !activeOvRun.size) return;
+  const rows = [], sps = [], ovPanels = [], ovShells = [];
+  for (const el of matched) {
+    const tid = ga(el, 'data-testid');
+    if (tid === 'subagent-node' || tid === 'running-row' || tid === 'background-task-row') rows.push(el);
+    else if (tid === 'step-plan') sps.push(el);
+    else if (tid === 'overview-panel') ovPanels.push(el);
+    if (ga(el, 'data-ag-cs-overview-shell') === '1') ovShells.push(el);
+  }
+  let anyInRun = null;
+  const getAnyInRun = () => {
+    if (anyInRun !== null) return anyInRun;
+    anyInRun = false;
+    for (const rp of qa(doc, '[data-testid="running-items-panel"].grid-rows-\\[1fr\\]')) if (qs(rp, SP)) { anyInRun = true; break; }
+    return anyInRun;
+  };
+  mut(() => {
+    for (const r of rows) togA(r, 'data-ag-sub-running', qs(r, SP));
+    for (const sp of sps) togA(sp, 'data-ag-sp-running', qs(sp, '[data-testid="step-plan-item"][data-status="in_progress"] [data-testid="status-loading-spinner"]'));
+    const liveOv = new Set();
+    for (const ovPanel of ovPanels) {
+      const ovShell = cl(ovPanel, '[data-ag-cs-overview-shell="1"]') || ovPanel.parentElement || null;
+      const vis = isOvVis(ovPanel) && (!ovShell || isOvVis(ovShell));
+      const ovCv = vis ? cl(ovPanel, S_CV) : null;
+      const localRun = vis && (ovCv ? Boolean(qs(qs(ovCv, '[data-testid="running-items-panel"].grid-rows-\\[1fr\\]'), SP)) : getAnyInRun());
+      let ovRun = vis && (localRun || Boolean(qs(ovPanel, SP)));
+      for (const sec of qa(ovPanel, '.p-1')) {
+        const hb = qs(sec, 'button');
+        if (!hb) continue;
+        const secRun = vis && (Boolean(qs(sec, SP)) || hasActiveFiberSubagents(sec));
+        togA(hb, 'data-ag-sub-sec-running', secRun);
+        if (secRun) ovRun = true;
+      }
+      if (ovShell) {
+        togA(ovShell, 'data-ag-overview-running', ovRun);
+        if (ovRun) { liveOv.add(ovShell); activeOvRun.add(ovShell); } else activeOvRun.delete(ovShell);
+      }
+    }
+    for (const sh of ovShells) if (!liveOv.has(sh)) { clrA(sh, 'data-ag-overview-running'); activeOvRun.delete(sh); }
+    for (const sh of [...activeOvRun]) {
+      if (!liveOv.has(sh) && (!scoped || !isOvVis(sh) || !isOvVis(qs(sh, '[data-testid="overview-panel"]')))) {
+        clrA(sh, 'data-ag-overview-running'); activeOvRun.delete(sh);
+      }
+    }
+  });
 }
 function cancelScrollGlide() {
 if (scrollGlideRaf && win?.cancelAnimationFrame) { try { win.cancelAnimationFrame(scrollGlideRaf); } catch {} }
@@ -1389,10 +1273,47 @@ vp.scrollTop = t < 1 ? start + (tgt - start) * (1 - Math.pow(1 - t, 3.6)) : tgt;
 if (t < 1) scrollGlideRaf = win.requestAnimationFrame(step);
 else cancelScrollGlide();
 };
-scrollGlideRaf = win.requestAnimationFrame(step);
-return true;
-}
-function syncSidebarOverflowTools() {
+      scrollGlideRaf = win.requestAnimationFrame(step);
+      return true;
+    }
+    /* @host-compat host-selectors.cjs#autoscrollViewport (heal runaway AutoScroll min-height void) */
+    function healViewportScrollFloor(vp, innerHHint = -1) {
+      if (isDead() || !vp || vp.isConnected === false) return false;
+      const q = vp.firstElementChild?.firstElementChild, inner = q?.firstElementChild;
+      if (!q || !inner || inner.isConnected === false) return false;
+      const raw = q.style?.minHeight;
+      if (!raw || !raw.endsWith('px')) return false;
+      const minH = parseFloat(raw), vpH = vp.clientHeight || 0;
+      if (!Number.isFinite(minH) || minH <= 0 || vpH <= 0) return false;
+      const innerH = innerHHint > 0 ? innerHHint : (inner.offsetHeight || 0);
+      if (innerH <= 0 || minH - innerH < Math.min(120, Math.round(vpH * 0.25))) return false;
+      mut(() => { q.style.minHeight = ''; });
+      stats.healedScrollFloors++;
+      return true;
+    }
+    function syncAutoScrollFloorGuard() {
+      if (isDead() || !doc) return;
+      pruneUnsubs(floorUnsubs, false, boundFloorEls);
+      const vps = qa(doc, S_VP);
+      if (!vps.length) return;
+      const bus = getDomBus();
+      const watch = (el, vp, isInner) => {
+        if (boundFloorEls.has(el)) return;
+        boundFloorEls.add(el);
+        let off = null;
+        if (bus?.observeSize) try { off = bus.observeSize(el, (sz) => healViewportScrollFloor(vp, isInner && sz?.height > 0 ? sz.height : -1)); } catch {}
+        else try { ensureSharedRo()?.observe?.(el); } catch {}
+        floorUnsubs.push({ el, unsub: () => { try { if (off) off(); else iframeRo?.unobserve?.(el); } catch {} } });
+      };
+      for (const vp of vps) {
+        const q = vp.firstElementChild?.firstElementChild, inner = q?.firstElementChild;
+        if (!q || !inner || inner.isConnected === false) continue;
+        healViewportScrollFloor(vp);
+        watch(inner, vp, true);
+        watch(q, vp, false);
+      }
+    }
+    function syncSidebarOverflowTools() {
 if (isDead() || !doc) return;
 const nav = qs(doc, '[data-testid="sidebar-navigation-items"]');
 if (!nav) return;
@@ -1411,14 +1332,14 @@ if (i === 0) { if (ha(x, AH)) ra(x, AH); if (ha(x, AI)) ra(x, AI); }
 else if (sidebarMoreExpanded) { if (ha(x, AH)) ra(x, AH); setA(x, AI, '1'); }
 else { setA(x, AH, '1'); if (ha(x, AI)) ra(x, AI); }
 }
-let wrap = qs(nav, '.ag-cs-sb-more-wrap');
-if (!wrap) {
-const btn = mk('button', 'ag-cs-sb-more-btn', null, mk('span', 'ag-cs-sb-more-lead', null, mkSvgIcon('moreDots', 14), mk('span', 'ag-cs-sb-more-lbl')), mk('span', 'ag-cs-sb-more-chev', null, mkSvgIcon('chevDown', 13)));
-btn.type = 'button'; sa(btn, 'data-testid', 'ag-sidebar-more-toggle');
-btn.addEventListener('click', (e) => { e.preventDefault?.(); e.stopPropagation?.(); sidebarMoreExpanded = !sidebarMoreExpanded; syncSidebarOverflowTools(); });
-wrap = markNoTr(mk('div', 'ag-cs-sb-more-wrap', null, btn)); sa(wrap, 'data-ag-no-i18n', ''); sa(wrap, 'data-ag-owned', '1'); nav.appendChild(wrap);
-sidebarMoreBtn = btn;
-} else sidebarMoreBtn = qs(wrap, '.ag-cs-sb-more-btn');
+      let wrap = qs(nav, '.ag-cs-sb-more-wrap');
+      if (!wrap) {
+        const btn = mk('button', 'ag-cs-sb-more-btn', null, mk('span', 'ag-cs-sb-more-lead', null, mkSvgIcon('moreDots', 14), mk('span', 'ag-cs-sb-more-lbl')), mk('span', 'ag-cs-sb-more-chev', null, mkSvgIcon('chevDown', 13)));
+        btn.type = 'button'; sa(btn, 'data-testid', 'ag-sidebar-more-toggle');
+        btn.addEventListener('click', (e) => { stopEv(e); sidebarMoreExpanded = !sidebarMoreExpanded; syncSidebarOverflowTools(); });
+        wrap = markOwn(mk('div', 'ag-cs-sb-more-wrap', null, btn)); nav.appendChild(wrap);
+        sidebarMoreBtn = btn;
+      } else sidebarMoreBtn = qs(wrap, '.ag-cs-sb-more-btn');
 if (sidebarMoreBtn) {
 setA(sidebarMoreBtn, 'aria-expanded', sidebarMoreExpanded ? 'true' : 'false');
 const lbl = qs(sidebarMoreBtn, '.ag-cs-sb-more-lbl');
@@ -1470,21 +1391,12 @@ nonDiffAnimTimers.add(tid);
 return true;
 }
 function clearOvSecTimers(secEl) {
-if (!secEl) return;
-for (const k of ['_agOvCloseTimer', '_agOvOpenTimer']) {
-if (secEl[k]) {
-clearTimeout(secEl[k]);
-nonDiffAnimTimers.delete(secEl[k]);
-secEl[k] = 0;
-}
-}
-if (secEl._agOvOpenRaf) {
-try {
-win?.cancelAnimationFrame?.(secEl._agOvOpenRaf);
-} catch {}
-ovSecAnimRafs.delete(secEl._agOvOpenRaf);
-secEl._agOvOpenRaf = 0;
-}
+  if (!secEl) return;
+  for (const k of ['_agOvCloseTimer', '_agOvOpenTimer']) secEl[k] = clrT(secEl[k]);
+  if (secEl._agOvOpenRaf) {
+    ovSecAnimRafs.delete(secEl._agOvOpenRaf);
+    secEl._agOvOpenRaf = cAF(secEl._agOvOpenRaf);
+  }
 }
 function setOvSecSiblingsAnim(secEl, btn, mode) {
 let applied = false;
@@ -1588,7 +1500,7 @@ win?.requestAnimationFrame?.(() => { if (!isDead()) syncPermissionsMenuState(); 
 schedNonDiffTimer(syncPermissionsMenuState, 20); schedNonDiffTimer(syncPermissionsMenuState, 90); return;
 }
 const sb = cl(t, '.agy-scroll-bottom');
-if (sb) { if (runFastScrollToBottom(sb)) { ev.preventDefault?.(); ev.stopPropagation?.(); } return; }
+if (sb) { if (runFastScrollToBottom(sb)) stopEv(ev); return; }
 if (handleOverviewSectionClick(ev)) return;
 const qb = cl(t, 'button'), qc = cl(qb, '[data-testid="queued-messages-card"]');
 if (qb && qc) return triggerQueuedRowActionFeedback(qb, qc);
@@ -1628,10 +1540,11 @@ const activeConv = hasFlags && flags.activeConv && flags.activeConv.isConnected 
 const scanScopes = isFull || langChanged ? null : rawRoots.length ? rawRoots : activeConv ? [activeConv] : null;
 if (isFull || flags.c || flags.l || flags.r || flags.s) syncCascadeChange(true);
 if (isFull || flags.t || flags.r || flags.l) syncSidecarThemeBridge(false);
-if (isFull || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) {
-syncCodeBlocks(scanScopes, activeConv);
-syncNavRails();
-}
+      if (isFull || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) {
+        syncCodeBlocks(scanScopes, activeConv);
+        syncNavRails();
+        syncAutoScrollFloorGuard();
+      }
 if (isFull || flags.o || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) syncSubagentRunningAmbient(Boolean(isFull || flags.o), flags?.o ? null : scanScopes);
 if (isFull || flags.s || flags.r || flags.t || langChanged) syncSidebarOverflowTools();
 if (isFull || flags.o || flags.c || flags.b || flags.r) syncPermissionsMenuState();
@@ -1652,74 +1565,42 @@ refreshCodeFoldLabels();
 refreshOutlineLocaleTexts();
 }
 }
-function destroy() {
-if (localDestroyed) return;
-localDestroyed = true;
-cancelFoldRaf();
-cancelOpenOutlineRaf();
-cancelHideOutlineTimer();
-cancelScrollGlide();
-if (foldFeedbackTimer) { clearTimeout(foldFeedbackTimer); foldFeedbackTimer = 0; }
-for (const tid of sonarTimers) clearTimeout(tid);
-sonarTimers.clear();
-for (const tid of nonDiffAnimTimers) clearTimeout(tid);
-nonDiffAnimTimers.clear();
-if (typeof win?.cancelAnimationFrame === 'function') { for (const rid of ovSecAnimRafs) { try { win.cancelAnimationFrame(rid); } catch {} } }
-ovSecAnimRafs.clear();
-try { win?.__agPrismInlineDiff?.unbindHooks?.(); } catch {}
-ambientThrottleTimer = 0;
-if (win && typeof win.removeEventListener === 'function') {
-try { win.removeEventListener('click', onDocClickCapture, true); win.removeEventListener('keydown', onWinKeyDown); } catch {}
-}
-pruneUnsubs(iframeUnsubscribers, true, boundIframes);
-iframeSizeCache = new WeakMap();
-try { iframeRo?.disconnect?.(); } catch {}
-iframeRo = null;
-pruneUnsubs(navRailUnsubscribers, true, boundNavRails);
-lastOutlineStructSig = '';
-lastOutlineActiveIdx = -1;
-activeOutlineBtn = null;
-outlineItemBtnByIdx.clear();
-activeOvRun.clear();
-lastOutModRes = lastOutModRail = null;
-if (doc && typeof doc.querySelectorAll === 'function') {
-mut(() => {
-for (const sel of ['.ag-cs-code-fold-btn', '.ag-cs-nav-outline-popover', '.ag-cs-nav-outline-trigger', '.ag-cs-sb-more-wrap']) {
-qa(doc, sel).forEach((n) => n.remove());
-}
-for (const k of 'cs-code-folded|cs-code-sticky|perm-selected|perm-sandbox-sep|sub-running|sub-sec-running|overview-running|sp-running|sb-more-hidden|sb-more-item|scrolling|ov-sec-anim|cs-settings-dlg|cs-settings-nav|cs-nav-active'.split(
-'|'
-)) {
-const a = 'data-ag-' + k;
-            qa(doc, `[${a}]`).forEach((el) => ra(el, a));
-}
-qa(doc, '[data-ag-queued-act]').forEach((el) => {
-ra(el, 'data-ag-queued-act');
-delete el._agQueuedActTimer;
-});
-qa(doc, '[data-ag-ov-sec-closing]').forEach((el) => {
-ra(el, 'data-ag-ov-sec-closing');
-delete el._agOvBypassClick;
-delete el._agOvCloseTimer;
-delete el._agOvOpenTimer;
-delete el._agOvOpenRaf;
-});
-});
-}
-outlinePopover = null;
-outlineSearchInput = null;
-outlineListEl = null;
-outlineTitleEl = null;
-outlineFoldBtn = null;
-sidebarMoreBtn = null;
-sidebarMoreExpanded = false;
-activeNavRail = null;
-cachedConvView = null;
-outlineOpen = false;
-lastCascadeId = '';
-cachedThemeSample = null;
-cachedAttrKey = '';
-}
+    function destroy() {
+      if (localDestroyed) return;
+      localDestroyed = true;
+      cancelFoldRaf(); cancelOpenOutlineRaf(); cancelHideOutlineTimer(); cancelScrollGlide();
+      foldFeedbackTimer = cTO(foldFeedbackTimer);
+      ambientThrottleTimer = 0;
+      [sonarTimers, nonDiffAnimTimers].forEach((s) => { s.forEach(clearTimeout); s.clear(); });
+      if (typeof win?.cancelAnimationFrame === 'function') for (const rid of ovSecAnimRafs) try { win.cancelAnimationFrame(rid); } catch {}
+      ovSecAnimRafs.clear();
+      try { win?.__agPrismInlineDiff?.unbindHooks?.(); } catch {}
+      if (win?.removeEventListener) try { win.removeEventListener('click', onDocClickCapture, true); win.removeEventListener('keydown', onWinKeyDown); } catch {}
+      pruneUnsubs(iframeUnsubscribers, true, boundIframes);
+      pruneUnsubs(floorUnsubs, true, boundFloorEls);
+      iframeSizeCache = new WeakMap();
+      try { iframeRo?.disconnect?.(); } catch {}
+      iframeRo = null;
+      pruneUnsubs(navRailUnsubscribers, true, boundNavRails);
+      lastOutlineStructSig = ''; lastOutlineActiveIdx = -1; activeOutlineBtn = null;
+      outlineItemBtnByIdx.clear(); activeOvRun.clear(); lastOutModRes = lastOutModRail = null;
+      if (doc?.querySelectorAll) {
+        mut(() => {
+          for (const sel of ['.ag-cs-code-fold-btn', '.ag-cs-nav-outline-popover', '.ag-cs-nav-outline-trigger', '.ag-cs-sb-more-wrap']) qa(doc, sel).forEach((n) => n.remove());
+          for (const k of 'cs-code-folded|cs-code-sticky|perm-selected|perm-sandbox-sep|sub-running|sub-sec-running|overview-running|sp-running|sb-more-hidden|sb-more-item|scrolling|ov-sec-anim|cs-settings-dlg|cs-settings-nav|cs-nav-active'.split('|')) {
+            const a = 'data-ag-' + k; qa(doc, `[${a}]`).forEach((el) => ra(el, a));
+          }
+          qa(doc, '[data-ag-queued-act]').forEach((el) => { ra(el, 'data-ag-queued-act'); delete el._agQueuedActTimer; });
+          qa(doc, '[data-ag-ov-sec-closing]').forEach((el) => {
+            ra(el, 'data-ag-ov-sec-closing');
+            for (const k of ['_agOvBypassClick', '_agOvCloseTimer', '_agOvOpenTimer', '_agOvOpenRaf']) delete el[k];
+          });
+        });
+      }
+      outlinePopover = outlineSearchInput = outlineListEl = outlineTitleEl = outlineFoldBtn = sidebarMoreBtn = activeNavRail = cachedConvView = cachedThemeSample = null;
+      sidebarMoreExpanded = outlineOpen = false;
+      lastCascadeId = cachedAttrKey = '';
+    }
 return {
 sync,
 onThemeChange,
