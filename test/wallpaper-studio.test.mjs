@@ -567,11 +567,13 @@ test('Steam 431960 连接器：VDF 解析、authorize-steam、scan-steam（越�
     assert.equal(selVideo.config.slots.dark.source.kind, 'steam');
     assert.equal(selVideo.config.slots.dark.source.steamId, '1001');
 
-    // Selecting 1002 activates scene preview with coverOnly: true
+    // 未安装 Scene Engine DLC 时选中 1002 scene 应准确返回 scene-dlc-required 拦截提示
+    assert.equal(item1002.requiresSceneDlc, true);
+    assert.equal(item1002.highResource, true);
     const selScene = await svc.handleRpc('select-steam', { workshopId: '1002', slot: 'light' });
-    assert.equal(selScene.ok, true);
-    assert.equal(selScene.coverOnly, true);
-    assert.equal(selScene.config.slots.light.source.kind, 'steam');
+    assert.equal(selScene.ok, false);
+    assert.equal(selScene.code, 'scene-dlc-required');
+    assert.equal(selScene.requiresSceneDlc, true);
 
     // toggle-favorite
     const favOn = await svc.handleRpc('toggle-favorite', { key: 'steam:1001' });
@@ -1964,13 +1966,13 @@ test('WallpaperStudioServer: 无宿主环境变量自举（127.0.0.1:0 + 48位�
     assert.equal(recentRes.statusCode, 200);
     assert.deepEqual(recentRes.body, recentBuf);
 
+    // 旧版 Ch21 /api/wallpaper/scene/... 端点已从核心彻底剥离，返回 404
     const sceneRes = await httpRequest({
       port,
       reqPath: `/api/wallpaper/scene/882244/bundle.json?token=${tokQ}`,
       headers: { Host: `127.0.0.1:${port}` },
     });
-    assert.equal(sceneRes.statusCode, 200);
-    assert.deepEqual(JSON.parse(sceneRes.body.toString('utf8')), bundleObj);
+    assert.equal(sceneRes.statusCode, 404);
 
     const masterRes = await httpRequest({
       port,
@@ -1980,9 +1982,8 @@ test('WallpaperStudioServer: 无宿主环境变量自举（127.0.0.1:0 + 48位�
     assert.equal(masterRes.statusCode, 200);
     assert.deepEqual(masterRes.body, expectedAvif);
 
-    // 缺 token 访问 API/媒体/场景仍 403
+    // 缺 token 访问 API/媒体仍 403
     assert.equal((await httpRequest({ port, reqPath: '/api/wallpaper/media/steam-thumb/882244' })).statusCode, 403);
-    assert.equal((await httpRequest({ port, reqPath: '/api/wallpaper/scene/882244/bundle.json' })).statusCode, 403);
 
     // 4) stop() 重置自举令牌，下次 start() 生成全新的 48 位随机 token
     await srv.stop();

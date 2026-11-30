@@ -200,7 +200,6 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
     'thought',
     'inlineDiff',
     'wallpaper',
-    'wallpaperScene',
     'periodicPicker',
     'settings',
     'mascot',

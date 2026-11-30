@@ -23,7 +23,7 @@ import {
   healSecondaryChannels,
 } from './session-heal-channels.mjs';
 
-const EARLY_SYNC_EXCLUDED_IDS = new Set(['omni', 'sidebar', 'hostI18n', 'swarmI18n', 'settings', 'wallpaperScene']);
+const EARLY_SYNC_EXCLUDED_IDS = new Set(['omni', 'sidebar', 'hostI18n', 'swarmI18n', 'settings']);
 
 function anyChannelNeedsEarlySync(orch, entry, cfg, now, force = false) {
   for (const spec of CHANNEL_STATIC_SPECS) {

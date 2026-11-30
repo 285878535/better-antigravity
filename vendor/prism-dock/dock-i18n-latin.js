@@ -17,7 +17,8 @@
     P('wallpaper.', 'opticsDirectorTitle|opticsPlaybackTitle|opticsSlidersTitle'),
     'masDisableOk|aiEnablePrompt|aiDisabledHint|sysFirstRunHint'.split('|'),
     P('ao.', 'host|obs|warm|prism|neon|subtle|bal|vivid|crys|alab|follow|cobalt|iris|amber|mono|sharp|soft|accent|fg|def|sysSans|custom|studio|classic|off|med|full|std|ultra|perf|qual|native'),
-    'wpEditingDark|wpEditingLight|wpTypeScene|wpTypeVideo|wpTypeImage|wpAdaptiveTint|wpResetMediaPreset|wpPeekBtn|wpManualPathToggle|wpScanning|wpDetecting|wpAuthorizing|wpFavAdd|wpFavRemove|wpEmptyFav|wpEmptyRecent|masTavernTitle|masTavernEnable|masTavernDesc|masTavernOpen|masTavernOpening|masTavernClose|masTavernLineup'.split('|')
+    'wpEditingDark|wpEditingLight|wpTypeScene|wpTypeVideo|wpTypeImage|wpAdaptiveTint|wpResetMediaPreset|wpPeekBtn|wpManualPathToggle|wpScanning|wpDetecting|wpAuthorizing|wpFavAdd|wpFavRemove|wpEmptyFav|wpEmptyRecent|masTavernTitle|masTavernEnable|masTavernDesc|masTavernOpen|masTavernOpening|masTavernClose|masTavernLineup'.split('|'),
+    P('wpScene', 'NeedDlc|DlcTitle|DlcDesc|DlcInstall|DlcWinOnly|ModeLoop|ModeWgc|WgcHint|NoProps|RenderBtn|Rendering|RenderDone|RenderFail|DlcHighLoad|DlcPurge|EnvCheck')
   );
 
   var ROWS = {
@@ -34,6 +35,7 @@
       'Display Style|Layout & Playback|Visual Tuning|Mascot hidden|Re-enable AI to restore helpers|AI disabled; enable in System|Click prism icon or Alt+Shift+P',
       'Host|Obsidian|Warm|Prism|Neon|Subtle|Balanced|Vivid|Crystal|Alabaster|Follow|Cobalt|Iris|Amber|Mono|Sharp|Soft|Accent|Foreground|Default|System Sans|Custom|Studio|Classic|Off|Medium|Full|Standard|Ultra|Performance|Quality|Native',
       'Dark Wallpaper|Light Wallpaper|Scene|Video|Image|Adaptive Tint|Reset Tuning|Hold to Peek|Enter Path|Scanning...|Detecting...|Authorizing...|Favorite|Unfavorite|No favorites yet|No recent items|Pixel Tavern|Enable Tavern|Interactive mascot lounge|Open Tavern|Opening...|Close Tavern|Lineup',
+      'Scene · DLC Required|Scene Engine Pack Required|Install to customize Steam scene properties and bake HD loops|Install & Enable|Steam Scene Engine pack is supported on Windows only|100% Native Custom HD Loop|WGC Live Pass-through|Wave K2 will add WGC live pass-through|No customizable properties in this scene|Apply Customizations & Generate HD Loop|Rendering scene...|HD loop wallpaper applied|Scene render failed|High Load|Uninstall & Clear Cache|Host Environment Check',
     ].join('|').split('|'),
     es: [
       'Prism Dock|Abrir / cerrar Prism Dock|Apariencia|Fondo|Espacio|Mascota|IA|Sistema|Activar módulos|Cambiar tema|Fijar|Soltar|Mantener vista|Cerrar|Buscar ajustes...|Limpiar|{n} camb.|Sin cambios|Sin resultados|En módulo desactivado|Reactivar|Restablecer|Cancelar|Confirmar|Servicio sin conexión|Guardado',
@@ -48,6 +50,7 @@
       'Estilo visual|Encuadre y reproducción|Ajuste fino|Mascota oculta|Reactivar IA restaura asistentes|IA desactivada; activa en Sistema|Icono prisma o Alt+Shift+P',
       'Host|Obsidiana|Cálido|Prisma|Neón|Sutil|Equilibrado|Vívido|Cristal|Alabastro|Seguir|Cobalto|Iris|Ámbar|Mono|Recto|Suave|Acento|Texto|Defecto|Sans sistema|Propio|Estudio|Clásico|No|Medio|Total|Estándar|Ultra|Rendimiento|Calidad|Nativo',
       'Fondo oscuro|Fondo claro|Escena|Vídeo|Imagen|Tinte adaptable|Restablecer|Mantener vista|Escribir ruta|Escaneando...|Detectando...|Autorizando...|Favorito|Quitar favorito|Sin favoritos|Sin recientes|Taberna Píxel|Activar taberna|Escena interactiva|Abrir taberna|Abriendo...|Cerrar taberna|Personajes',
+      'Escena · Req. paquete|Paquete de motor de escenas|Instala para personalizar escenas Steam y generar bucles HD|Instalar y activar|El motor de escenas Steam solo funciona en Windows|Bucle HD nativo 100% personalizado|WGC en vivo|Wave K2 añadirá WGC en vivo|Esta escena no tiene ajustes|Aplicar ajustes y generar bucle HD|Renderizando escena...|Bucle HD aplicado|Error al renderizar|Alta carga|Desinstalar y limpiar caché|Chequeo de entorno',
     ].join('|').split('|'),
     fr: [
       'Prism Dock|Ouvrir / fermer Prism Dock|Apparence|Fond|Espace|Mascotte|IA|Système|Activer modules|Changer thème|Épingler|Détacher|Maintenir aperçu|Fermer|Rechercher...|Effacer|{n} mod.|Aucun changement|Aucun résultat|Module désactivé|Réactiver|Réinitialiser|Annuler|Confirmer|Service hors ligne|Enregistré',
@@ -62,6 +65,7 @@
       'Style visuel|Cadrage et lecture|Réglage fin|Mascotte masquée|Réactivez l’IA pour restaurer les outils|IA désactivée ; activez dans Système|Icône prisme ou Alt+Shift+P',
       'Hôte|Obsidienne|Chaud|Prisme|Néon|Subtil|Équilibré|Vif|Cristal|Albâtre|Suivre|Cobalt|Iris|Ambre|Mono|Net|Doux|Accent|Texte|Défaut|Sans système|Perso|Studio|Classique|Off|Moyen|Complet|Standard|Ultra|Perf|Qualité|Natif',
       'Fond sombre|Fond clair|Scène|Vidéo|Image|Teinte adaptée|Réinitialiser|Maintenir aperçu|Saisir chemin|Analyse...|Détection...|Autorisation...|Favori|Retirer favori|Aucun favori|Aucun récent|Taverne Pixel|Activer taverne|Scène interactive|Ouvrir taverne|Ouverture...|Fermer taverne|Équipe',
+      'Scène · Pack requis|Pack moteur de scène requis|Installez pour régler les scènes Steam et créer des boucles HD|Installer et activer|Le moteur de scène Steam est réservé à Windows|Boucle HD native 100% sur mesure|WGC en direct|Wave K2 ajoutera WGC en direct|Aucune option personnalisable|Appliquer et générer la boucle HD|Rendu en cours...|Boucle HD appliquée|Échec du rendu|Forte charge|Désinstaller et vider cache|Diagnostic hôte',
     ].join('|').split('|'),
     de: [
       'Prism Dock|Prism Dock umschalten|Darstellung|Hintergrund|Arbeitsbereich|Maskottchen|KI|System|Module aktivieren|Thema wechseln|Anheften|Lösen|Halten Vorschau|Schließen|Suchen...|Leeren|{n} geänd.|Keine Änderungen|Keine Treffer|In inaktivem Modul|Aktivieren|Zurücksetzen|Abbrechen|Bestätigen|Dienst offline|Gespeichert',
@@ -76,6 +80,7 @@
       'Anzeigestil|Ausschnitt & Wiedergabe|Feinanpassung|Maskottchen verborgen|KI aktivieren stellt Helfer her|KI aus; unter System aktivierbar|Prism-Symbol oder Alt+Shift+P',
       'Host|Obsidian|Warm|Prisma|Neon|Dezent|Ausgewogen|Lebhaft|Kristall|Alabaster|Folgen|Kobalt|Iris|Bernstein|Mono|Kantig|Weich|Akzent|Vordergrund|Standard|System-Sans|Eigene|Studio|Klassisch|Aus|Mittel|Voll|Standard|Ultra|Leistung|Qualität|Nativ',
       'Dunkel-Bild|Hell-Bild|Szene|Video|Bild|Farbanpassung|Zurücksetzen|Halten Vorschau|Pfad eingeben|Scanne...|Suche...|Freigabe...|Favorit|Favorit lösen|Keine Favoriten|Keine Einträge|Pixel-Taverne|Taverne aktiv|Interaktive Bühne|Taverne öffnen|Öffne...|Taverne schließen|Besetzung',
+      'Szene · Paket nötig|Szenen-Engine-Paket erforderlich|Installieren für Steam-Szenenoptionen und HD-Schleifen|Installieren & aktivieren|Szenen-Engine wird nur unter Windows unterstützt|100% native HD-Schleife|WGC Live-Durchleitung|Wave K2 bringt WGC Live-Durchleitung|Keine anpassbaren Optionen|Anwenden & HD-Schleife erzeugen|Rendere Szene...|HD-Schleife angewendet|Rendern fehlgeschlagen|Hohe Last|Entfernen & Cache leeren|Systemprüfung',
     ].join('|').split('|'),
     tr: [
       'Prism Dock|Prism Dock aç / kapat|Görünüm|Duvar Kağıdı|Çalışma Alanı|Maskot|YZ|Sistem|Modülleri aç|Tema değiştir|Sabitle|Kaldır|Basılı tut önizle|Kapat|Ayarlarda ara...|Temizle|{n} değ.|Değişiklik yok|Eşleşme yok|Kapalı modülde|Modülü aç|Sıfırla|İptal|Onayla|Hizmet çevrimdışı|Kaydedildi',
@@ -90,6 +95,7 @@
       'Görünüm Stili|Kadraj ve Oynatma|İnce Ayar|Maskot gizlendi|YZ açıldığında araçlar geri gelir|YZ kapalı; Sistemden açılabilir|Prizma simgesi veya Alt+Shift+P',
       'Ana|Obsidyen|Sıcak|Prizma|Neon|Hafif|Dengeli|Canlı|Kristal|Su Mermeri|İzle|Kobalt|İris|Kehribar|Mono|Keskin|Yumuşak|Vurgu|Ön Plan|Varsayılan|Sistem Sans|Özel|Stüdyo|Klasik|Kapalı|Orta|Tam|Standart|Ultra|Performans|Kalite|Yerel',
       'Koyu Duvar Kağıdı|Açık Duvar Kağıdı|Sahne|Video|Görsel|Uyarlanabilir Ton|Ayarı Sıfırla|Basılı Tut Önizle|Yol Gir|Taranıyor...|Aranıyor...|İzin veriliyor...|Favori|Favoriden çıkar|Favori yok|Son öğe yok|Piksel Han|Hanı Aç|Etkileşimli sahne|Hanı Aç|Açılıyor...|Hanı Kapat|Kadro',
+      'Sahne · Paket Gerekli|Sahne Motoru Paketi Gerekli|Steam sahne ayarlarını özelleştirip HD döngü üretin|Kur ve Etkinleştir|Steam Sahne Motoru yalnızca Windows destekler|%100 Yerel Özel HD Döngü|WGC Canlı Akış|Wave K2 ile WGC canlı akış eklenecek|Özelleştirilebilir ayar yok|Ayarları Uygula ve HD Döngü Üret|Sahne işleniyor...|HD döngü duvar kağıdı uygulandı|Sahne işleme başarısız|Yüksek Yük|Kaldır ve Önbelleği Temizle|Sistem Denetimi',
     ].join('|').split('|'),
   };
 

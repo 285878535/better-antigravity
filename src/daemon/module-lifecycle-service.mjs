@@ -320,3 +320,65 @@ export function enableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
     memoryRestored: Boolean(memEntry),
   };
 }
+
+function isSceneOrBakedSlot(slot) {
+  if (!slot || typeof slot !== 'object' || Array.isArray(slot)) return false;
+  const src = slot.source && typeof slot.source === 'object' && !Array.isArray(slot.source) ? slot.source : null;
+  return slot.mediaType === 'scene' || slot.bakedScene === true || src?.mediaType === 'scene' || src?.bakedScene === true;
+}
+
+/**
+ * 卸载 wallpaper-scene-engine DLC 时安全清理渲染与场景缓存，并将正在使用 scene/bakedScene 的壁纸槽位回退为内置默认壁纸。
+ * 绝不触碰用户 Steam 目录与 wallpapers/ 原图。
+ */
+export function cleanupWallpaperSceneDlcOnUninstall(baseDir, opts = {}) {
+  const { root, configDir } = resolveDirs(baseDir, opts);
+  const dlcRoot = typeof opts?.dlcDir === 'string' && opts.dlcDir.trim()
+    ? path.resolve(opts.dlcDir.trim())
+    : path.join(root, 'dlc');
+  if (fs.existsSync(dlcRoot)) assertNotSymlinkSync(dlcRoot, 'dlc directory');
+
+  const clearedCaches = [];
+  const renderedCacheDir = path.join(dlcRoot, 'wallpaper-scene-engine', 'rendered-cache');
+  if (removeCacheTargetSafe(dlcRoot, renderedCacheDir)) clearedCaches.push(renderedCacheDir);
+
+  const rootSceneCache = path.join(root, '.cache', 'scene');
+  if (removeCacheTargetSafe(root, rootSceneCache)) clearedCaches.push(rootSceneCache);
+  if (configDir !== root) {
+    const cfgSceneCache = path.join(configDir, '.cache', 'scene');
+    if (removeCacheTargetSafe(configDir, cfgSceneCache)) clearedCaches.push(cfgSceneCache);
+  }
+
+  const revertedSlots = [];
+  const updatedConfigPaths = [];
+  const sidecarRoots = configDir !== root ? [configDir, root] : [root];
+  for (const wpPath of findSidecarFiles(sidecarRoots, 'obsidian-prism-wallpaper.json')) {
+    const wpCfg = readJsonSafeSync(wpPath, 'obsidian-prism-wallpaper.json');
+    if (!wpCfg) continue;
+    let touched = false;
+    if (wpCfg.slots && typeof wpCfg.slots === 'object' && !Array.isArray(wpCfg.slots)) {
+      for (const slotKey of ['dark', 'light']) {
+        const slot = wpCfg.slots[slotKey];
+        if (!isSceneOrBakedSlot(slot)) continue;
+        slot.source = { kind: 'builtin', builtinId: 'obsidian-caustics' };
+        if (slot.mediaType === 'scene') delete slot.mediaType;
+        if (Object.prototype.hasOwnProperty.call(slot, 'bakedScene')) delete slot.bakedScene;
+        revertedSlots.push(slotKey);
+        touched = true;
+      }
+    }
+    if (wpCfg.mediaType === 'scene' || wpCfg.bakedScene === true) {
+      wpCfg.mediaType = '';
+      wpCfg.mediaPath = '';
+      if (Object.prototype.hasOwnProperty.call(wpCfg, 'path')) wpCfg.path = '';
+      if (Object.prototype.hasOwnProperty.call(wpCfg, 'bakedScene')) delete wpCfg.bakedScene;
+      touched = true;
+    }
+    if (touched) {
+      writeJsonSafeSync(wpPath, wpCfg, 'obsidian-prism-wallpaper.json');
+      updatedConfigPaths.push(wpPath);
+    }
+  }
+
+  return { ok: true, clearedCaches, revertedSlots, updatedConfigPaths };
+}
