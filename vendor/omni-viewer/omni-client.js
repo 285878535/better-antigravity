@@ -33,7 +33,7 @@
   // Compact 9-locale fallback table [zh-CN, zh-TW, en, ja, ko, es, fr, de, tr]; primary source is `window.__agCsLocales`
   const LANG_INDEX = { 'zh-CN': 0, 'zh-TW': 1, en: 2, ja: 3, ko: 4, es: 5, fr: 6, de: 7, tr: 8 };
   const FALLBACK_ROWS = {
-    omniRevealInProject: ['在项目里查看', '在專案中檢視', 'Reveal in Project', 'プロジェクトで表示', '프로젝트에서 보기', 'Mostrar en el proyecto', 'Afficher dans le projet', 'Im Projekt anzeigen', 'Projede göster'],
+    omniRevealInProject: ['在内置 IDE 中显示', '在內建 IDE 中顯示', 'Show in Built-in IDE', '内蔵 IDE で表示', '내장 IDE에서 표시', 'Mostrar en IDE integrado', 'Afficher dans l’IDE intégré', 'In integrierter IDE anzeigen', 'Yerleşik IDE içinde göster'],
     omniOpenBuiltin: ['在右侧面板打开', '在右側面板開啟', 'Open in Side Pane', '右パネルで開く', '오른쪽 패널에서 열기', 'Abrir en panel lateral', 'Ouvrir dans le panneau latéral', 'Im Seitenbereich öffnen', 'Yan panelde aç'],
     omniOpenPreview: ['在右侧检视台预览', '在右側檢視台預覽', 'Preview in Workbench', 'ワークベンチでプレビュー', '워크벤치에서 미리보기', 'Previsualizar en Workbench', 'Aperçu dans Workbench', 'In Workbench vorschauen', 'Çalışma alanında önizle'],
     omniOpenExternal: ['使用系统默认程序打开', '使用系統預設程式開啟', 'Open in Default App', '既定のアプリで開く', '기본 앱으로 열기', 'Abrir en app predeterminada', 'Ouvrir avec l’app par défaut', 'In Standard-App öffnen', 'Varsayılan uygulamada aç'],

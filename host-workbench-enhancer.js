@@ -4123,7 +4123,9 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         }
 
         // Refresh workspace root if project switched
-        const ctx = readProjectContext();
+        const ctx = initialFile?.projectName
+          ? { projectName: initialFile.projectName, title: '' }
+          : readProjectContext();
         const probe = await callWs('workspace-tree', {
           repoRoot: '',
           projectName: ctx.projectName,
@@ -4141,7 +4143,7 @@ cachedThemeSig: cachedThemeSample?.sig || null,
           state.dirCache.set('', probe.entries || []);
         }
         renderWorkbench();
-        if (initialFile) {
+        if (initialFile && (initialFile.relPath || initialFile.absPath)) {
           await openFile(initialFile.relPath || '', initialFile);
         }
       }
@@ -4319,14 +4321,64 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         attrMo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-ag-cs-mini-ide'] });
       }
 
+      // Inject "Show in Built-in IDE" into sidebar Project Options dropdown menu
+      let lastMenuProjectName = '';
+      const onProjectOptsClick = (e) => {
+        const btn = e.target?.closest?.('button[aria-label]');
+        if (!btn) return;
+        const lbl = btn.getAttribute('aria-label') || '';
+        if (!/项目选项|Project options/i.test(lbl)) return;
+        const wrap = btn.closest('.group\\/headerbtn') || btn.parentElement?.parentElement;
+        const hdr = wrap?.querySelector?.('[data-testid="project-header"]');
+        if (hdr) lastMenuProjectName = (hdr.textContent || '').trim();
+      };
+
+      function injectProjectMenuItem() {
+        if (!isMiniIdeEnabled()) return;
+        const menus = document.querySelectorAll('[role="menu"].agy-overlay');
+        for (const menu of menus) {
+          if (menu.querySelector('[data-ag-ide-proj-item="1"]')) continue;
+          const items = Array.from(menu.querySelectorAll('[role="menuitem"]'));
+          const hasDeleteProj = items.some((el) => /Delete Project|删除项目|刪除專案/i.test((el.textContent || '').trim()));
+          if (!hasDeleteProj) continue;
+          const revealItem = items.find((el) =>
+            /Reveal in Finder|Reveal in Explorer|Reveal in File Manager|在访达中显示|在訪達中顯示|在资源管理器中显示/i.test((el.textContent || '').trim())
+          );
+          if (!revealItem) continue;
+          const item = document.createElement('div');
+          item.className = revealItem.className;
+          item.setAttribute('role', 'menuitem');
+          item.setAttribute('tabindex', '-1');
+          item.setAttribute('data-ag-ide-proj-item', '1');
+          item.setAttribute('data-ag-owned', '1');
+          item.setAttribute('data-ag-no-i18n', '');
+          const icon = mkSvg(16, [
+            ['path', { d: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z' }],
+          ]);
+          icon.style.color = '#6C8EC9';
+          item.appendChild(icon);
+          item.appendChild(document.createTextNode(isZhIde() ? '在内置 IDE 中显示' : 'Show in Built-in IDE'));
+          item.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            openDrawer(lastMenuProjectName ? { projectName: lastMenuProjectName } : undefined);
+          });
+          revealItem.parentElement?.insertBefore(item, revealItem.nextSibling);
+        }
+      }
+
       ensureTopBarButton();
       setTimeout(ensureTopBarButton, 500);
       setTimeout(ensureTopBarButton, 1800);
       btnMo = new MutationObserver(() => {
         if (!document.getElementById(BTN_ID) || !document.getElementById(TERM_BTN_ID)) ensureTopBarButton();
+        injectProjectMenuItem();
       });
       if (document.body) btnMo.observe(document.body, { childList: true, subtree: true });
       document.addEventListener('keydown', onGlobalShortcut, true);
+      document.addEventListener('pointerdown', onProjectOptsClick, true);
+      document.addEventListener('click', onProjectOptsClick, true);
 
       window.__agOpenMiniIde = openDrawer;
       window.__agToggleQuickTerminal = toggleQuickTerminal;
@@ -4335,6 +4387,8 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         if (btnMo) { btnMo.disconnect(); btnMo = null; }
         attrMo.disconnect();
         document.removeEventListener('keydown', onGlobalShortcut, true);
+        document.removeEventListener('pointerdown', onProjectOptsClick, true);
+        document.removeEventListener('click', onProjectOptsClick, true);
         document.getElementById(BTN_ID)?.remove();
         document.getElementById(TERM_BTN_ID)?.remove();
       };
