@@ -27,7 +27,8 @@ const safeExists = (fn, p) => { try { return Boolean(p && fn(p)); } catch { retu
 
 function sanitizeJsonValue(val, depth = 0) {
   if (depth > 8) return null;
-  if (val === null || typeof val === 'boolean' || typeof val === 'string') return val;
+  if (val === null || typeof val === 'boolean') return val;
+  if (typeof val === 'string') return val.replace(/[\x00-\x1f\x7f]/g, '').replace(/RAW~\(|\)~END/g, '');
   if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
   if (Array.isArray(val)) return val.map((item) => sanitizeJsonValue(item, depth + 1));
   if (isPlainObject(val)) {
@@ -136,7 +137,10 @@ export async function execWeCommand(weExe, args, opts = {}) {
   const exePath = typeof weExe === 'string' ? weExe.trim() : '';
   if (!exePath || CONTROL_CHAR_RE.test(exePath)) throw new Error('Wallpaper Engine executable path is missing');
   const execFileImpl = typeof opts.execFileImpl === 'function' ? opts.execFileImpl : execFile;
-  return runExecFile(execFileImpl, exePath, args, { timeout: opts.timeoutMs || DEFAULT_EXEC_TIMEOUT_MS, windowsHide: true });
+  const hasRaw = args.some((a) => String(a).startsWith('RAW~(') && String(a).endsWith(')~END'));
+  const verbatim = process.platform === 'win32' && hasRaw;
+  const finalArgs = verbatim ? args.map((a) => (!String(a).startsWith('RAW~(') && /\s/.test(String(a)) ? `"${a}"` : a)) : args;
+  return runExecFile(execFileImpl, exePath, finalArgs, { timeout: opts.timeoutMs || DEFAULT_EXEC_TIMEOUT_MS, windowsHide: true, ...(verbatim ? { windowsVerbatimArguments: true } : {}) });
 }
 
 function parseRegQueryValue(stdout, valueName) {
@@ -556,7 +560,11 @@ export function createWeBridgeService(opts = {}) {
             result = { ok: true, workshopId: id, windowTitle: targetTitle, properties: snapshotProps, mergedCount, args };
           }
         } catch (err) {
-          result = { ok: false, error: err?.message || String(err), workshopId: id, properties: snapshotProps, mergedCount };
+          result = {
+            ok: false, error: err?.message || String(err), code: err?.code ?? null,
+            stderr: typeof err?.stderr === 'string' ? err.stderr.slice(-400) : '',
+            workshopId: id, properties: snapshotProps, mergedCount,
+          };
         }
         for (const fn of waiters) fn(result);
       }, waitMs);

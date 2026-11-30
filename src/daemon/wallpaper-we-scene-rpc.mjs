@@ -202,7 +202,15 @@ export function createWeSceneRpcHelper(deps) {
       const dlcInstalled = isSceneDlcInstalled();
       let livePreviewResult = null;
       if (input.livePreview === true && dlcInstalled) {
-        livePreviewResult = await weBridge.applyPropertiesDebounced(item.id, wePayload, {
+        let previewProps = wePayload;
+        if (isPlainObject(input.liveProps) && Object.keys(input.liveProps).length > 0) {
+          const delta = {};
+          for (const k of Object.keys(input.liveProps)) {
+            if (Object.prototype.hasOwnProperty.call(wePayload, k)) delta[k] = wePayload[k];
+          }
+          if (Object.keys(delta).length > 0) previewProps = delta;
+        }
+        livePreviewResult = await weBridge.applyPropertiesDebounced(item.id, previewProps, {
           delayMs: input.delayMs ?? 100, persist: false, windowTitle: input.windowTitle,
         });
       }

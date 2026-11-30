@@ -174,33 +174,36 @@
     container.__agWePropsDispose = () => { dead = true; _ct(saveT); _ct(pollT); };
 
     const wp = (act, ex, o) => callWp(act, { workshopId: wid, ...ex }, o);
+    const vis = (el, on) => { if (!el) return; el.hidden = !on; if (el.style) el.style.display = on ? '' : 'none'; };
     const mb = sp(ctx, 'micro-badge is-accent', tx(ctx, 'wpSceneModeLoop'));
     const cb = sp(ctx, 'micro-badge is-muted', '');
     const wh = sp(ctx, 'ctrl-desc we-wgc-hint', tx(ctx, 'wpSceneWgcHint'));
-    cb.hidden = true;
+    vis(cb, false);
     const rst = bt(ctx, 'btn-subtle dock-btn-sm', tx(ctx, 'btnResetDefault', 'Reset'), null, { disabled: true, 'data-testid': 'prism-wp-we-reset' });
     const body = dv(ctx, 'we-props-body', [dv(ctx, 'ctrl-desc', null, { text: '...' })]);
-    const modeLbl = dv(ctx, 'ctrl-desc we-mode-label', null, { text: '', hidden: true, 'data-testid': 'prism-wp-we-mode-label' });
+    const modeLbl = dv(ctx, 'ctrl-desc we-mode-label', null, { text: '', 'data-testid': 'prism-wp-we-mode-label' });
     const pf = dv(ctx, 'telemetry-bar-fill we-prog-fill', null, { style: { width: '0%' } }), pt = dv(ctx, 'ctrl-desc we-prog-text', null, { text: '' });
-    const pb = dv(ctx, 'we-render-prog', [dv(ctx, 'telemetry-bar-track', [pf]), pt], { hidden: true, 'data-testid': 'prism-wp-we-progress' });
-    const swLiveBtn = bt(ctx, 'btn-primary we-render-btn', tx(ctx, 'wpSceneSwitchToLive', 'Switch to Live Scene'), null, { hidden: true, 'data-testid': 'prism-wp-we-switch-live' });
-    const swBakedBtn = bt(ctx, 'btn-subtle we-render-btn', tx(ctx, 'wpSceneSwitchToBaked', 'Bake to Eco Loop Video'), null, { hidden: true, 'data-testid': 'prism-wp-we-switch-baked' });
+    const pb = dv(ctx, 'we-render-prog', [dv(ctx, 'telemetry-bar-track', [pf]), pt], { 'data-testid': 'prism-wp-we-progress' });
+    const swLiveBtn = bt(ctx, 'btn-primary we-render-btn', tx(ctx, 'wpSceneSwitchToLive', 'Switch to Live Scene'), null, { 'data-testid': 'prism-wp-we-switch-live' });
+    const swBakedBtn = bt(ctx, 'btn-subtle we-render-btn', tx(ctx, 'wpSceneSwitchToBaked', 'Bake to Eco Loop Video'), null, { 'data-testid': 'prism-wp-we-switch-baked' });
     const rb = bt(ctx, 'btn-primary we-render-btn', tx(ctx, 'wpSceneRenderBtn'), null, { 'data-testid': 'prism-wp-we-render-btn' });
+    vis(modeLbl, false); vis(pb, false); vis(swLiveBtn, false); vis(swBakedBtn, false);
     const panel = dv(ctx, 'we-props-panel', [
       dv(ctx, 'we-props-head', [dv(ctx, 'we-props-title-wrap', [sp(ctx, 'we-props-title', steamItem.title || `Steam #${wid}`), dv(ctx, 'we-props-badges', [mb, cb]), wh]), rst]),
       body, dv(ctx, 'we-props-foot', [modeLbl, pb, swLiveBtn, swBakedBtn, rb]),
     ], { 'data-testid': 'prism-wp-we-props', 'data-workshop-id': wid });
     container.appendChild(panel);
 
-    const st = { props: [], values: {}, defaults: {}, conds: [], groups: [], ctrls: new Map(), mode: 'baked-loop', wgcReady: false, cached: false };
+    const st = { props: [], values: {}, defaults: {}, dirty: {}, conds: [], groups: [], ctrls: new Map(), mode: 'baked-loop', wgcReady: false, cached: false };
     const lang = ctx.lang || ctx.state?.config?.language || 'zh-CN';
     const save = () => {
       _ct(saveT);
       const isLive = st.mode === 'live-wgc';
       saveT = _st(() => {
         if (dead) return;
-        const sn = { ...st.values };
-        void wp('we-scene-props-set', isLive ? { values: sn, properties: sn, livePreview: true, delayMs: 100 } : { values: sn, properties: sn }, Q);
+        const sn = { ...st.values }, dp = { ...st.dirty };
+        st.dirty = {};
+        void wp('we-scene-props-set', isLive ? { values: sn, properties: sn, liveProps: dp, livePreview: true, delayMs: 100 } : { values: sn, properties: sn }, Q);
       }, isLive ? 100 : 320);
     };
     const syncModeUi = () => {
@@ -210,19 +213,15 @@
       if (live) {
         mb.textContent = tx(ctx, 'wpSceneLiveRunning', 'Live scene running');
         mb.className = 'micro-badge is-ok';
-        cb.hidden = true;
-        wh.hidden = true;
-        modeLbl.hidden = false;
-        modeLbl.textContent = tx(ctx, 'wpSceneModeNowLive', 'Current: Live Scene');
-        swBakedBtn.hidden = false;
-        swLiveBtn.hidden = true;
-        rb.hidden = true;
+        vis(cb, false); vis(wh, false);
+        vis(modeLbl, true); modeLbl.textContent = tx(ctx, 'wpSceneModeNowLive', 'Current: Live Scene');
+        vis(swBakedBtn, true); vis(swLiveBtn, false); vis(rb, false);
         rb.removeAttribute?.('data-needs-bake');
         return;
       }
       mb.textContent = tx(ctx, 'wpSceneModeLoop');
       mb.className = 'micro-badge is-accent';
-      cb.hidden = false;
+      vis(cb, true);
       if (st.cached) {
         cb.textContent = tx(ctx, 'wpSceneCachedBadge', 'Baked · Ready');
         cb.className = 'micro-badge is-ok';
@@ -233,27 +232,21 @@
         rb.setAttribute?.('data-needs-bake', '1');
       }
       if (st.wgcReady) {
-        wh.hidden = true;
-        modeLbl.hidden = false;
-        modeLbl.textContent = tx(ctx, 'wpSceneModeNowBaked', 'Current: Eco HD Loop Video');
-        swLiveBtn.hidden = false;
-        swBakedBtn.hidden = true;
-        rb.hidden = false;
-        rb.className = 'btn-subtle we-render-btn';
+        vis(wh, false);
+        vis(modeLbl, true); modeLbl.textContent = tx(ctx, 'wpSceneModeNowBaked', 'Current: Eco HD Loop Video');
+        vis(swLiveBtn, true); vis(swBakedBtn, false);
+        vis(rb, true); rb.className = 'btn-subtle we-render-btn';
       } else {
-        wh.hidden = false;
-        modeLbl.hidden = true;
-        swLiveBtn.hidden = true;
-        swBakedBtn.hidden = true;
-        rb.hidden = false;
-        rb.className = 'btn-primary we-render-btn';
+        vis(wh, true); vis(modeLbl, false);
+        vis(swLiveBtn, false); vis(swBakedBtn, false);
+        vis(rb, true); rb.className = 'btn-primary we-render-btn';
       }
     };
     const refC = () => {
-      for (const c of st.conds) c.node.hidden = !evalWeCondition(c.cond, st.values);
-      for (const g of st.groups) g.el.hidden = !((!g.cond || evalWeCondition(g.cond, st.values)) && (!g.rows.length || g.rows.some((r) => !r.hidden)));
+      for (const c of st.conds) vis(c.node, evalWeCondition(c.cond, st.values));
+      for (const g of st.groups) vis(g.el, (!g.cond || evalWeCondition(g.cond, st.values)) && (!g.rows.length || g.rows.some((r) => !r.hidden)));
     };
-    const setV = (k, v) => { st.values[k] = v; refC(); save(); };
+    const setV = (k, v) => { st.values[k] = v; st.dirty[k] = v; refC(); save(); };
     const rw = (l, c, sk) => dv(ctx, sk ? 'ctrl-row is-stacked we-prop-row' : 'ctrl-row we-prop-row', l ? [sp(ctx, 'ctrl-label', l), c] : c);
 
     const row = (p) => {
@@ -315,11 +308,11 @@
     };
 
     rst.addEventListener('click', () => {
-      for (const p of st.props) { if (isDisp(p)) continue; const d0 = own(st.defaults, p.key) ? st.defaults[p.key] : p.value, nv = p.type === 'color' ? normCol(d0) : d0; st.values[p.key] = nv; st.ctrls.get(p.key)?.(nv); }
+      for (const p of st.props) { if (isDisp(p)) continue; const d0 = own(st.defaults, p.key) ? st.defaults[p.key] : p.value, nv = p.type === 'color' ? normCol(d0) : d0; st.values[p.key] = st.dirty[p.key] = nv; st.ctrls.get(p.key)?.(nv); }
       refC(); save(); ctx.toast?.(tx(ctx, 'statusSaved'), 'ok');
     });
 
-    const setP = (pct, stg) => { pb.hidden = false; const v = Math.max(0, Math.min(100, Math.round(+pct || 0))); if (pf?.style) pf.style.width = `${v}%`; pt.textContent = `${tx(ctx, 'wpSceneRendering')}${stg ? ' · ' + stg : ''} (${v}%)`; };
+    const setP = (pct, stg) => { vis(pb, true); const v = Math.max(0, Math.min(100, Math.round(+pct || 0))); if (pf?.style) pf.style.width = `${v}%`; pt.textContent = `${tx(ctx, 'wpSceneRendering')}${stg ? ' · ' + stg : ''} (${v}%)`; };
     const setBusy = (btn, on) => { if (!btn) return; btn.disabled = on; btn.classList?.toggle?.('is-loading', on); };
     const doneBake = (ok, err, btn) => {
       setBusy(btn, false);
@@ -327,7 +320,7 @@
         st.mode = 'baked-loop'; st.cached = true; syncModeUi();
         setP(100, ''); ctx.toast?.(tx(ctx, 'wpSceneRenderDone'), 'ok'); ctx.refresh?.();
       } else {
-        pb.hidden = true; ctx.toast?.(S(err || tx(ctx, 'wpSceneRenderFail')), 'err');
+        vis(pb, false); ctx.toast?.(S(err || tx(ctx, 'wpSceneRenderFail')), 'err');
       }
     };
     const poll = (jid, btn) => {
@@ -363,7 +356,7 @@
         const r = await wp('we-scene-switch-mode', { mode: 'live-wgc', slot: slotKey || 'dark', autoEnable: true }, { skipRefresh: true });
         if (dead) return;
         if (r && r.ok !== false) {
-          st.mode = 'live-wgc'; st.wgcReady = true; pb.hidden = true; syncModeUi();
+          st.mode = 'live-wgc'; st.wgcReady = true; vis(pb, false); syncModeUi();
           ctx.toast?.(tx(ctx, 'wpSceneLiveStarted', 'Live scene started'), 'ok');
           ctx.refresh?.();
         } else {

@@ -332,8 +332,8 @@ test('100ms 防抖合并：窗口内多次 applyPropertiesDebounced 合并为单
         encoders: { h264_nvenc: true, libx264: true },
         captureModes: { gdigrab: true, ddagrab: false },
       }),
-      execFileImpl: (file, args, _opts, cb) => {
-        calls.push({ file, args });
+      execFileImpl: (file, args, opts, cb) => {
+        calls.push({ file, args, opts });
         cb(null, '', '');
       },
     });
@@ -348,6 +348,9 @@ test('100ms 防抖合并：窗口内多次 applyPropertiesDebounced 合并为单
     assert.equal(r1.mergedCount, 3);
     assert.deepEqual(r2.properties, { speed: 3, bloom: true, tint: '0.8 0.2 0.1' });
     assert.deepEqual(r3.properties, r1.properties);
+    if (process.platform === 'win32') {
+      assert.equal(calls[0].opts.windowsVerbatimArguments, true, 'Windows applyProperties 必须透传 RAW~(...)~END 不转义内部双引号');
+    }
 
     const payload = calls[0].args[5];
     assert.deepEqual(JSON.parse(payload.slice(5, -5)), { speed: 3, bloom: true, tint: '0.8 0.2 0.1' });

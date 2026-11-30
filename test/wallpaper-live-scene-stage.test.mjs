@@ -575,10 +575,15 @@ test('dock-we-props & 9 语种词典: 9 语完整、非 CJK 0 汉字、100ms liv
   assert.ok(panelA.textContent.includes(packs['zh-CN'].wpSceneModeNowLive));
   const swBaked = secA.querySelector('[data-testid="prism-wp-we-switch-baked"]');
   const swLive = secA.querySelector('[data-testid="prism-wp-we-switch-live"]');
+  const rbA = secA.querySelector('[data-testid="prism-wp-we-render-btn"]');
   assert.equal(swBaked.hidden, false);
+  assert.equal(swBaked.style.display, '');
   assert.equal(swLive.hidden, true);
+  assert.equal(swLive.style.display, 'none');
+  assert.equal(rbA.hidden, true);
+  assert.equal(rbA.style.display, 'none');
 
-  // 拖动滑块验证 100ms 防抖 + livePreview: true
+  // 拖动滑块验证 100ms 防抖 + livePreview: true + 仅增量 liveProps
   const slider = secA.querySelector('[data-we-prop="speed"]');
   slider.value = '2.5';
   slider.dispatchEvent({ type: 'input' });
@@ -587,6 +592,7 @@ test('dock-we-props & 9 语种词典: 9 语完整、非 CJK 0 汉字、100ms liv
   assert.ok(setCall, 'live-wgc mode must debounce we-scene-props-set at ~100ms');
   assert.equal(setCall.payload.livePreview, true);
   assert.equal(setCall.payload.values.speed, 2.5);
+  assert.equal(setCall.payload.liveProps.speed, 2.5);
 
   // 点击固化为省电循环视频 -> 切入 baked-loop 并亮出“切回实时真场景”按钮
   swBaked.click();
@@ -595,7 +601,9 @@ test('dock-we-props & 9 语种词典: 9 语完整、非 CJK 0 汉字、100ms liv
   assert.equal(panelA.getAttribute('data-scene-mode'), 'baked-loop');
   assert.ok(panelA.textContent.includes(packs['zh-CN'].wpSceneModeNowBaked));
   assert.equal(swLive.hidden, false);
+  assert.equal(swLive.style.display, '');
   assert.equal(swBaked.hidden, true);
+  assert.equal(swBaked.style.display, 'none');
 
   // 点击一键切回实时真场景 -> 回到 live-wgc
   swLive.click();
@@ -604,6 +612,7 @@ test('dock-we-props & 9 语种词典: 9 语完整、非 CJK 0 汉字、100ms liv
   assert.equal(panelA.getAttribute('data-scene-mode'), 'live-wgc');
   assert.equal(swBaked.hidden, false);
   assert.equal(swLive.hidden, true);
+  assert.equal(swLive.style.display, 'none');
   secA.querySelector('[data-testid="prism-wp-we-slot"]')?.__agWePropsDispose?.();
 
   // 场景 B: WGC 二进制缺失 -> 优雅降级显示提示并保留原录制按钮可用
