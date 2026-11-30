@@ -450,9 +450,10 @@
       }
     }
 
-    // 7) 浅色唯一全屏高调水彩纱幕 lightVeilAlpha（按实测明度自适应 0.44 亮图 ~ 0.60 暗图，绝不冲破 0.62）
-    const effLightL = clampNum(meanL * 0.55 + p15L * 0.45, 0, 1, 0.72);
-    const lightVeilAlpha = clampNum(0.44 + clampNum((0.86 - effLightL) / 0.72, 0, 1, 0.45) * 0.16, 0.44, 0.60, 0.54);
+    // 7) 浅色唯一全屏高调水彩纱幕 lightVeilAlpha（按整体平均亮度主导 0.38~0.44 亮图，0.52~0.56 暗图）
+    const p85LightL = clampNum(d.p85Luma, 0, 1, 0.85);
+    const effLightL = clampNum(meanL * 0.72 + p85LightL * 0.14 + p15L * 0.14, 0, 1, 0.72);
+    const lightVeilAlpha = clampNum(0.38 + clampNum((0.86 - effLightL) / 0.72, 0, 1, 0.45) * 0.18, 0.38, 0.56, 0.48);
 
     return {
       readingAlpha: r3(readingAlpha),

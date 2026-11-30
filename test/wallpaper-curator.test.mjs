@@ -2187,7 +2187,7 @@ test('runtime-curator & optics-css-stages: broadcastCuratorSync 仅发 readonlyT
   assert.ok(lightClearAuto.topbarAlpha >= 0.22 && lightClearAuto.topbarAlpha <= 0.38, `light clear auto topbarAlpha=${lightClearAuto.topbarAlpha}`);
   assert.ok(lightClearAuto.auxAlpha >= 0.54 && lightClearAuto.auxAlpha <= 0.62, `light clear auto auxAlpha=${lightClearAuto.auxAlpha}`);
   assert.ok(lightClearAuto.inputAlpha >= 0.62 && lightClearAuto.inputAlpha <= 0.70, `light clear auto inputAlpha=${lightClearAuto.inputAlpha}`);
-  assert.ok(lightClearAuto.lightVeilAlpha >= 0.44 && lightClearAuto.lightVeilAlpha <= 0.60, `light lightVeilAlpha=${lightClearAuto.lightVeilAlpha}`);
+  assert.ok(lightClearAuto.lightVeilAlpha >= 0.38 && lightClearAuto.lightVeilAlpha <= 0.56, `light lightVeilAlpha=${lightClearAuto.lightVeilAlpha}`);
   assert.ok(lightClearAuto.glassSaturatePct <= 125, `light glassSaturatePct must stay <= 125 (got ${lightClearAuto.glassSaturatePct})`);
 
   // 2) 运行时 data-ag-wp-surface 双形态切换与关闭零残留验收

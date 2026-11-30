@@ -112,7 +112,7 @@
     // SMOKED Unified Floating Glass Stage (focus directorMood or island stage: rounded 14px breathing glass + blur 14..18px)
     `${WP_SMOKED_CONV} [data-ag-cs-conv-seat="1"]${NO_HOLE}{padding:6px 8px 8px 6px !important;}`,
     `${WP_SMOKED_CONV} [data-ag-cs-conv-seat="1"]${NO_HOLE}::before{inset:6px 8px 8px 6px;border-radius:14px;background-color:rgba(${RGB_D},var(--ag-wp-glass-read-a,0.74));background-image:var(--ag-prism-wp-local-cloud,linear-gradient(transparent,transparent));${BF_D}border-width:1px;border-style:solid;border-color:${BD_D};box-shadow:inset 0 1px 0 0 ${RIM_D},${SH_D};transition:opacity 420ms cubic-bezier(0.16,1,0.3,1),left 240ms ease,width 240ms ease,right 240ms ease,background-color 320ms ease,border-color 280ms ease;}`,
-    `${WP_SMOKED_CONV_L} [data-ag-cs-conv-seat="1"]${NO_HOLE}::before{background-color:rgba(${RGB_L},var(--ag-wp-glass-read-a,0.80));${BF_L}border-color:${BD_L};box-shadow:inset 0 1px 0 0 ${RIM_L},${SH_L};}`,
+    `${WP_SMOKED_CONV_L} [data-ag-cs-conv-seat="1"]${NO_HOLE}::before{background-color:rgba(${RGB_L},0.34);background-image:none;${BF_L}border-color:${BD_L};box-shadow:inset 0 1px 0 0 ${RIM_L},${SH_L};}`,
 
     // Smoked Stage Variants: MELT sheen (focus+melt), ISLAND wide/narrow, APERTURE (focus+aperture)
     `${WP_SMOKED_MELT} [data-ag-cs-conv-seat="1"]${NO_HOLE}::before{inset:6px 8px 8px 6px;border-radius:14px;background-image:linear-gradient(128deg,${RIM_D} 0%,transparent 26%,transparent 76%,rgba(${RGB_D},0.12) 100%),var(--ag-prism-wp-local-cloud,linear-gradient(transparent,transparent));}`,
@@ -223,7 +223,7 @@
     `${WP_ECO} #ag-prism-wp-plaque{background-color:rgba(${RGB_D},0.84) !important;}`,
     `${TOP_ROW_SEL(WP_ECO_L)}{background-color:rgba(${RGB_L},min(0.92,calc(var(--ag-wp-glass-top-a,0.28) + 0.12))) !important;}`,
     `${WP_ECO_L} [data-testid="sidebar-split"]>div:first-child${NO_HOLE}{background-color:rgba(${RGB_L},min(0.94,calc(var(--ag-wp-glass-side-a,0.52) + 0.12))) !important;}`,
-    `${WP_ECO_SMOKED_L} [data-ag-cs-conv-seat="1"]${NO_HOLE}::before{background-color:rgba(${RGB_L},min(0.94,calc(var(--ag-wp-glass-read-a,0.80) + 0.12))) !important;}`,
+    `${WP_ECO_SMOKED_L} [data-ag-cs-conv-seat="1"]${NO_HOLE}::before{background-color:rgba(${RGB_L},0.48) !important;background-image:none !important;}`,
     `${WP_ECO_L} .agy-shell [data-testid="aux-pane-split"]>div:last-child${NO_HOLE},${WP_ECO_L} [data-testid="aux-pane-split"]>div:last-child${NO_HOLE},${WP_ECO_L} .ag-cs-home-panel${NO_HOLE},${WP_ECO_L} [data-ag-cs-overview-shell="1"]${NO_HOLE}::before{background-color:rgba(${RGB_L},min(0.94,calc(var(--ag-wp-glass-aux-a,0.58) + 0.12))) !important;}`,
     `${WP_ECO_L} .surface-composer-card${NO_HOLE}{background-color:rgba(${RGB_L},min(0.95,calc(var(--ag-wp-glass-input-a,0.66) + 0.12))) !important;}`,
     `${WP_ECO_L} #ag-prism-wp-plaque{background-color:rgba(${RGB_L},0.90) !important;}`,

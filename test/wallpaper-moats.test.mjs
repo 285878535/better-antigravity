@@ -956,12 +956,54 @@ test('wave-h-gestalt-refinement: pulse-line removed, dark smoked secondary strea
   );
   assert.ok(lightExpandRule && lightExpandRule.includes('backdrop-filter:none !important;'), 'Light expanded secondary block must use solid tonal shift with 0 nested blur');
 
-  // 4) Adaptive lightVeilAlpha bounds (0.44 bright .. 0.60 dark, strictly < 0.62) & runtime vars emission
+  // 4) Adaptive lightVeilAlpha bounds (0.38..0.44 bright, 0.52..0.56 dark, dark-hair vivid art ~0.44) & runtime vars emission
   const brightRes = tokens.computeZonalSmokedGlassAlphas({ meanLuma: 0.90, p15Luma: 0.80, p85Luma: 0.95 }, 'auto', 0.40, true, true, 'clear');
   const darkRes = tokens.computeZonalSmokedGlassAlphas({ meanLuma: 0.14, p15Luma: 0.06, p85Luma: 0.24 }, 'auto', 0.40, true, true, 'clear');
-  assert.ok(brightRes.lightVeilAlpha >= 0.44 && brightRes.lightVeilAlpha <= 0.46, `Bright image lightVeilAlpha=${brightRes.lightVeilAlpha}`);
-  assert.ok(darkRes.lightVeilAlpha >= 0.58 && darkRes.lightVeilAlpha <= 0.60, `Dark image lightVeilAlpha=${darkRes.lightVeilAlpha}`);
+  const darkHairBrightRes = tokens.computeZonalSmokedGlassAlphas({ meanLuma: 0.58, p15Luma: 0.05, p85Luma: 0.90 }, 'auto', 0.40, true, true, 'clear');
+  assert.ok(brightRes.lightVeilAlpha >= 0.38 && brightRes.lightVeilAlpha <= 0.44, `Bright image lightVeilAlpha=${brightRes.lightVeilAlpha}`);
+  assert.ok(darkRes.lightVeilAlpha >= 0.52 && darkRes.lightVeilAlpha <= 0.56, `Dark image lightVeilAlpha=${darkRes.lightVeilAlpha}`);
+  assert.ok(darkHairBrightRes.lightVeilAlpha >= 0.42 && darkHairBrightRes.lightVeilAlpha <= 0.48, `Vivid dark-hair bright image lightVeilAlpha=${darkHairBrightRes.lightVeilAlpha}`);
   assert.ok(brightRes.glassSaturatePct <= 125 && darkRes.glassSaturatePct <= 125);
+
+  // 5) Wave H surgical fixes: Markdown table translucent/watercolor rules, light smoked conv-seat 0.34, WP_DARK light-body guard, light pre code dedupe & builders-wallpaper 0 pulse-line
+  for (const tblTok of [
+    '.agy-md-table.md-table-frame',
+    '.md-table-host>.md-table-scroll',
+    '.overflow-x-auto',
+    'rgba(11,14,20,0.46) !important;',
+    'rgba(16,20,30,0.58) !important;',
+    'rgba(248,250,253,0.26) !important;',
+    'rgba(235,240,248,0.38) !important;',
+    'rgba(235,240,248,0.28) !important;',
+    'thead th',
+    'table tbody tr:hover td',
+  ]) {
+    assert.ok(WALLPAPER_CSS.includes(tblTok), `WALLPAPER_CSS must include Markdown table rule token: ${tblTok}`);
+  }
+  const lightSmokedSeatRule = STAGE_CSS_RULES.find(
+    (r) => r.includes('[data-ag-cs-theme="light"][data-ag-prism-wp-scene="conv"][data-ag-wp-surface="smoked"]') && r.includes('[data-ag-cs-conv-seat="1"]') && r.includes('::before')
+  );
+  assert.ok(
+    lightSmokedSeatRule && lightSmokedSeatRule.includes('rgba(var(--ag-wp-glass-rgb,246,245,242),0.34)') && lightSmokedSeatRule.includes('background-image:none;'),
+    'Light smoked conv-seat::before must soften to 0.34 alpha with background-image:none'
+  );
+  const lightEcoSmokedSeatRule = STAGE_CSS_RULES.find(
+    (r) => r.includes('[data-ag-cs-theme="light"][data-ag-wp-surface="smoked"]:is([data-ag-cs-perf-mode="performance"],[data-ag-cs-motion="off"])') && r.includes('[data-ag-cs-conv-seat="1"]') && r.includes('::before')
+  );
+  assert.ok(
+    lightEcoSmokedSeatRule && lightEcoSmokedSeatRule.includes('rgba(var(--ag-wp-glass-rgb,246,245,242),0.48) !important;'),
+    'Light eco smoked conv-seat::before must soften to 0.48 alpha'
+  );
+  assert.ok(
+    darkCollapseRule.includes('>body:not(.theme-light):not(.light-theme):not(.light)'),
+    'WP_DARK secondary stream must exclude light fallback body classes'
+  );
+  const lightPreCodeDedupe = SURFACE_CSS_RULES.find(
+    (r) => r.includes('[data-ag-cs-theme="light"]') && r.includes('pre code') && r.includes('background-color:transparent !important;')
+  );
+  assert.ok(lightPreCodeDedupe, 'Light expanded secondary area must clear double background on pre code');
+  const buildersWpSrc = fs.readFileSync(path.join(ROOT, 'src', 'channels', 'builders-wallpaper.cjs'), 'utf8');
+  assert.equal(buildersWpSrc.includes('ag-prism-wp-pulse-line'), false, 'builders-wallpaper.cjs must have 0 ag-prism-wp-pulse-line references');
 
   const env = createMoatSandbox({ framePainter: () => [225, 232, 240, 255] });
   env.loadFullL1();
@@ -977,7 +1019,7 @@ test('wave-h-gestalt-refinement: pulse-line removed, dark smoked secondary strea
   client.syncVideoPlayback();
   assert.equal(env.doc.getElementById('ag-prism-wp-pulse-line'), null, 'Runtime must never mount #ag-prism-wp-pulse-line');
   const varsCss = env.doc.getElementById('ag-prism-wp-vars-css')?.textContent || '';
-  assert.match(varsCss, /--ag-wp-light-veil-a:0\.(?:4[4-9]|5\d|60)\d*/);
+  assert.match(varsCss, /--ag-wp-light-veil-a:0\.(?:3[89]|4\d|5[0-6])\d*/);
   assert.equal(stageCss.includes('autoscroll-viewport'), false);
   client.destroy();
 });

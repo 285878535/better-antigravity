@@ -208,7 +208,6 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         'ag-prism-wp-hud-css',
         'ag-prism-wp-plaque',
         'ag-prism-wp-plaque-css',
-        'ag-prism-wp-pulse-line',
         'ag-prism-wp-split-curtain',
         'ag-prism-wp-fg-canvas',
         'ag-prism-wp-hitl-rim',
