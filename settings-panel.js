@@ -141,7 +141,7 @@
   const S_STR = O.freeze({ type: 'string', default: '', maxLength: 160 });
 
   const PRISM_SETTINGS_SCHEMA = O.freeze({
-    palette: mkSp(['obsidian', 'host', 'warm'], null, { claude: 'warm' }),
+    palette: mkSp(['obsidian', 'host', 'warm', 'harness'], null, { claude: 'warm' }),
     lightPreset: mkSp(['crystal', 'alabaster']),
     darkAuraStyle: mkSp(['prism', 'neon'], 'prism'),
     accentTone: mkSp(['follow', 'cobalt', 'iris', 'amber', 'mono']),
@@ -150,6 +150,9 @@
     borderContrast: mkSp(['crisp', 'subtle'], 'crisp'),
     inlineCodeStyle: mkSp(['neutral', 'ice', 'mint', 'native'], 'neutral'),
     gitBranchBar: S_ON,
+    miniIdeModule: S_ON,
+    quickTerminalModule: S_ON,
+    filePathTooltip: S_ON,
     ambientIntensity: mkSp(['0', '35', '70', '100'], '100'),
     darkAura: mkSp(['subtle', 'balanced', 'vivid'], 'balanced'),
     motionLevel: mkSp(['off', 'subtle', 'standard', 'ultra'], 'ultra'),
@@ -1831,30 +1834,33 @@
 
     const doc = typeof document !== 'undefined' ? document : null;
     if (!doc) return;
+    const isStandalone = Boolean(ctx.mountTarget && ctx.mountTarget.isConnected);
     const syncChrome = G.__agPrismHostEnhancer?.syncSettingsDialogChrome;
-    if (isFn(syncChrome)) syncChrome(doc, runGuardedMut);
+    if (!isStandalone && isFn(syncChrome)) syncChrome(doc, runGuardedMut);
     const lang = getLang();
     const ui = uiText(lang);
     const targetTitles = ['Appearance', '外观', '外觀', '外観', '외관', '모양', 'Apariencia', 'Apparence', 'Darstellung', 'Erscheinungsbild', 'Görünüm'];
-    let panel = null;
-    const h2List = Array.from(doc.querySelectorAll('[role="dialog"] h2') || []);
-    const anchorEl =
-      h2List.find((h2) => h2.getAttribute?.('data-prism-anchor') === 'appearance') ||
-      doc.querySelector?.('[role="dialog"] [data-prism-anchor="appearance"]') ||
-      null;
-    if (anchorEl) {
-      panel = anchorEl.closest('div.p-6') || anchorEl.parentElement?.parentElement;
-    }
+    let panel = isStandalone ? ctx.mountTarget : null;
     if (!panel) {
-      for (const h2 of h2List) {
-        if (targetTitles.includes((h2.textContent || '').trim())) {
-          panel = h2.closest('div.p-6') || h2.parentElement?.parentElement;
-          if (panel) break;
+      const h2List = Array.from(doc.querySelectorAll('[role="dialog"] h2') || []);
+      const anchorEl =
+        h2List.find((h2) => h2.getAttribute?.('data-prism-anchor') === 'appearance') ||
+        doc.querySelector?.('[role="dialog"] [data-prism-anchor="appearance"]') ||
+        null;
+      if (anchorEl) {
+        panel = anchorEl.closest('div.p-6') || anchorEl.parentElement?.parentElement;
+      }
+      if (!panel) {
+        for (const h2 of h2List) {
+          if (targetTitles.includes((h2.textContent || '').trim())) {
+            panel = h2.closest('div.p-6') || h2.parentElement?.parentElement;
+            if (panel) break;
+          }
         }
       }
     }
     if (!panel) return;
-    if (!isFn(syncChrome)) {
+    if (!isStandalone && !isFn(syncChrome)) {
       const dlg = panel.closest?.('[role="dialog"]');
       if (dlg && dlg.getAttribute?.('data-ag-cs-settings-dlg') !== '1') {
         runGuardedMut(() => dlg.setAttribute?.('data-ag-cs-settings-dlg', '1'));
@@ -2231,22 +2237,29 @@
         existing.remove();
       }
 
-      const sections = Array.from(qa(panel, 'div.space-y-2')).filter(
-        (s) => !s.id.startsWith('ag-cs-') && !(s.parentElement && s.parentElement.closest('div.space-y-2'))
-      );
-      const anchor = sections[sections.length - 1];
-      if (!anchor || !anchor.parentElement) return;
+      let mountParent = null;
+      if (isStandalone) {
+        mountParent = panel;
+      } else {
+        const sections = Array.from(qa(panel, 'div.space-y-2')).filter(
+          (s) => !s.id.startsWith('ag-cs-') && !(s.parentElement && s.parentElement.closest('div.space-y-2'))
+        );
+        const anchor = sections[sections.length - 1];
+        if (!anchor || !anchor.parentElement) return;
+        mountParent = anchor.parentElement;
+      }
 
       const BTN = 'ag-cs-seg-btn data-[pressed]:bg-secondary data-[pressed]:text-foreground';
       const CARD_CLS = 'ag-cs-settings-card divide-y';
 
-      const initOpen = ['1', 'true'].includes(readStore(STORAGE_SETTINGS_OPEN_KEY));
+      const initOpen = isStandalone || ['1', 'true'].includes(readStore(STORAGE_SETTINGS_OPEN_KEY));
       const savedTab = readStore(STORAGE_SETTINGS_SUBTAB_KEY);
       let activeSubTab = ['appearance', 'interaction', 'thought', 'modules', 'beta', 'about', 'all'].includes(savedTab) ? savedTab : 'appearance';
 
       const sec = doc.createElement('div');
       sec.id = SETTINGS_SEC_ID;
       sec.className = initOpen ? 'space-y-2 is-open' : 'space-y-2';
+      if (isStandalone) sa(sec, 'data-ag-ba-standalone', '1');
       for (const [k, v] of [
         ['data-ag-no-i18n', ''],
         ['translate', 'no'],
@@ -2435,7 +2448,7 @@
 
           const rowDefs = {};
           for (const r of [
-            RS('palette', [['host', U('optHost')], ['warm', warmLbl], ['obsidian', U('optObsidian')]]),
+            RS('palette', [['host', U('optHost')], ['warm', warmLbl], ['obsidian', U('optObsidian')], ['harness', U('optHarness', 'Harness')]]),
             RS('lightPreset', [['crystal', U('optLightCrystal')], ['alabaster', U('optLightAlabaster')]]),
             RS('accentTone', [['follow', U('optToneFollow')], ['cobalt', U('optToneCobalt')], ['iris', U('optToneIris')], ['amber', U('optToneAmber')], ['mono', U('optToneMono')]]),
             RS('cornerStyle', [['sharp', U('optCornerSharp')], ['balanced', U('optCornerBalanced')], ['soft', U('optCornerSoft')]]),
@@ -2477,6 +2490,33 @@
                 key: 'gitBranchBar',
                 title: zh ? '顶部 Git 分支切换器' : 'Top-Bar Git Branch Switcher',
                 desc: zh ? '在顶部标题栏显示当前 Git 分支，点击弹出 IDE 同款 QuickPick 切换/新建分支' : 'Show active Git branch pill in the title bar with VS Code-style QuickPick switcher',
+                opts: onOffStr,
+              };
+            })(),
+            (() => {
+              const zh = /^zh/i.test(String(lang || ''));
+              return {
+                key: 'miniIdeModule',
+                title: zh ? 'Mini VS Code 项目工作台' : 'Mini VS Code Workspace Explorer',
+                desc: zh ? '顶部栏 Files 入口与 Cmd+Shift+E，提供完整项目目录树、VS Code 语法高亮预览/编辑及右键「在项目里查看」' : 'Top-bar Files button & Cmd+Shift+E for project file tree, syntax-highlighted preview/editing, and Reveal in Project',
+                opts: onOffStr,
+              };
+            })(),
+            (() => {
+              const zh = /^zh/i.test(String(lang || ''));
+              return {
+                key: 'quickTerminalModule',
+                title: zh ? '一键终端快捷键与按钮' : 'Quick Terminal Button & Shortcut',
+                desc: zh ? '顶部栏 >_ 按钮与 Ctrl+` / Cmd+J 快捷键一键呼出/收起内置终端，右键可用系统外部终端打开项目' : 'Top-bar >_ button & Ctrl+` / Cmd+J to toggle built-in terminal; right-click opens external terminal',
+                opts: onOffStr,
+              };
+            })(),
+            (() => {
+              const zh = /^zh/i.test(String(lang || ''));
+              return {
+                key: 'filePathTooltip',
+                title: zh ? '对话文件悬浮完整路径' : 'Instant File Path Hover Tooltip',
+                desc: zh ? '鼠标移入对话里的文件引用时立即弹出 Codex 风格气泡，显示完整路径与行号' : 'Show Codex-style rounded tooltip with full file path and line range when hovering file pills',
                 opts: onOffStr,
               };
             })(),
@@ -2537,7 +2577,7 @@
             { id: 'appearance', title: U('grpAppearance'), keys: ['palette', 'lightPreset', 'surfaceHierarchy', 'borderContrast', 'darkAuraStyle', 'accentTone', 'cornerStyle', 'ambientIntensity', 'darkAura', 'motionLevel', 'targetFps', 'homeLayout', 'homeRipple', 'convRipple', 'logoInk', 'language', 'hostLocalization'] },
             { id: 'interaction', title: U('grpInteraction'), keys: ['composerRestyle', 'placeholderStyle', 'smoothCaret', 'scrollBottomMotion', 'contextMenu', 'codeFont', 'codeLigatures', 'inlineCodeStyle', 'mascot', 'sidebarRestyle', 'sidebarCompact', 'sidebarNavFold'] },
             { id: 'thought', title: U('grpThought'), keys: ['thoughtTranslate', 'thoughtTrigger', 'thoughtView'] },
-            { id: 'modules', title: U('groupModules'), keys: ['gitBranchBar', 'telemetryModule', 'effortSliderModule', 'effortMemory', 'periodicModelPicker', 'omniModule', 'linkTarget'] },
+            { id: 'modules', title: U('groupModules'), keys: ['gitBranchBar', 'miniIdeModule', 'quickTerminalModule', 'filePathTooltip', 'telemetryModule', 'effortSliderModule', 'effortMemory', 'periodicModelPicker', 'omniModule', 'linkTarget'] },
             { id: 'beta', title: U('grpBeta'), keys: ['sidebarStudio'] },
           ];
 
@@ -3501,7 +3541,7 @@
         if (nextOpen && probeRepoRef) probeRepoRef();
       });
 
-      ap(anchor.parentElement, sec);
+      ap(mountParent, sec);
       if (initOpen || ctx.lazyFold === false || !hasMainCss) {
         ensureFoldBodyBuilt();
         if (probeRepoRef) probeRepoRef();

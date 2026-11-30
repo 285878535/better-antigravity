@@ -54,10 +54,21 @@ function createCh1Compiler({
 
   function readCss() {
     const p = path.join(rootDir, 'style.css');
-    const sig = getFileSig(p);
+    const cp = path.join(rootDir, 'custom.css');
+    let customSig = '';
+    try { customSig = getFileSig(cp); } catch {}
+    const sig = `${getFileSig(p)}|${customSig}`;
     if (_cssCache.sig !== sig) {
       if (stats) stats.cssMinifyRuns += 1;
-      const minCss = minifyCss(fs.readFileSync(p, 'utf8'));
+      let combined = fs.readFileSync(p, 'utf8');
+      try {
+        const st = fs.statSync(cp);
+        if (st.isFile() && st.size > 0 && st.size <= 262144) {
+          const userCss = fs.readFileSync(cp, 'utf8').trim();
+          if (userCss) combined += `\n${userCss}`;
+        }
+      } catch {}
+      const minCss = minifyCss(combined);
       _cssCache = { sig, minCss, packedExpr: '' };
     }
     return _cssCache.minCss;

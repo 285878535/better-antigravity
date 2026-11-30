@@ -33,6 +33,7 @@
   // Compact 9-locale fallback table [zh-CN, zh-TW, en, ja, ko, es, fr, de, tr]; primary source is `window.__agCsLocales`
   const LANG_INDEX = { 'zh-CN': 0, 'zh-TW': 1, en: 2, ja: 3, ko: 4, es: 5, fr: 6, de: 7, tr: 8 };
   const FALLBACK_ROWS = {
+    omniRevealInProject: ['在项目里查看', '在專案中檢視', 'Reveal in Project', 'プロジェクトで表示', '프로젝트에서 보기', 'Mostrar en el proyecto', 'Afficher dans le projet', 'Im Projekt anzeigen', 'Projede göster'],
     omniOpenBuiltin: ['在右侧面板打开', '在右側面板開啟', 'Open in Side Pane', '右パネルで開く', '오른쪽 패널에서 열기', 'Abrir en panel lateral', 'Ouvrir dans le panneau latéral', 'Im Seitenbereich öffnen', 'Yan panelde aç'],
     omniOpenPreview: ['在右侧检视台预览', '在右側檢視台預覽', 'Preview in Workbench', 'ワークベンチでプレビュー', '워크벤치에서 미리보기', 'Previsualizar en Workbench', 'Aperçu dans Workbench', 'In Workbench vorschauen', 'Çalışma alanında önizle'],
     omniOpenExternal: ['使用系统默认程序打开', '使用系統預設程式開啟', 'Open in Default App', '既定のアプリで開く', '기본 앱으로 열기', 'Abrir en app predeterminada', 'Ouvrir avec l’app par défaut', 'In Standard-App öffnen', 'Varsayılan uygulamada aç'],
@@ -1686,6 +1687,17 @@
           wsRoot
         );
 
+        if (
+          typeof window !== 'undefined' &&
+          typeof window.__agOpenMiniIde === 'function' &&
+          document.documentElement?.getAttribute?.('data-ag-cs-mini-ide') !== 'off'
+        ) {
+          entries.push({
+            id: 'reveal-in-project',
+            label: s.omniRevealInProject || 'Reveal in Project',
+            run: () => window.__agOpenMiniIde({ absPath: absBase, line: meta.lineStart || 0, reveal: true }),
+          });
+        }
         entries.push({
           id: 'open-preview',
           label: s.omniOpenPreview,

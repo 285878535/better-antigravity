@@ -899,6 +899,7 @@
       'Folgt dem Host-Theme oder wechselt zu Obsidian / Alabaster Warm.',
     ],
     optObsidian: ['Obsidian 深空', 'Obsidian 深空', 'Obsidian', 'オブシディアン', 'Obsidian', 'Obsidian', 'Obsidian', 'Obsidian'],
+    optHarness: ['Harness 石墨', 'Harness 石墨', 'Harness', 'Harness', 'Harness', 'Harness', 'Harness', 'Harness'],
     optWarm: ['Alabaster 暖岩', 'Alabaster 暖岩', 'Alabaster Warm', 'アラバスター暖岩', 'Alabaster Warm', 'Alabaster Cálido', 'Alabaster Chaud', 'Alabaster Warm'],
     optClaude: ['Alabaster 暖岩', 'Alabaster 暖岩', 'Alabaster Warm', 'アラバスター暖岩', 'Alabaster Warm', 'Alabaster Cálido', 'Alabaster Chaud', 'Alabaster Warm'],
     optHost: ['跟随当前主题', '跟隨目前主題', 'Follow Host', 'ホスト連動', '호스트 따르기', 'Seguir tema', 'Suivre l’hôte', 'Host folgen'],
@@ -1691,6 +1692,7 @@
   const RUNTIME_UI_KEYS = Object.freeze([
     'studioPlaceholder',
     'optObsidian',
+    'optHarness',
     'optWarm',
     'optHost',
     'optLightCrystal',

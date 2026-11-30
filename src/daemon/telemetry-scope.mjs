@@ -346,7 +346,8 @@ export function resolveActiveRpcScope(tel) {
 
 export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
   let effectiveBody = body;
-  if (method === 'RetrieveUserQuotaSummary' && tel._quotaForceRefreshGuard) {
+  const isRemoteScope = Boolean(opts?.scopeKey && opts.scopeKey !== 'local');
+  if (method === 'RetrieveUserQuotaSummary' && tel._quotaForceRefreshGuard && !isRemoteScope) {
     const decision = tel._quotaForceRefreshGuard.prepare(body);
     if (decision.action === 'cached') return decision.result;
     effectiveBody = decision.body;
@@ -386,7 +387,7 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
       }
       if (method === 'RetrieveUserQuotaSummary') {
         const normalized = normalizeRendererQuotaSummary(raw);
-        tel._quotaForceRefreshGuard?.recordSuccess(normalized);
+        if (!isRemoteScope) tel._quotaForceRefreshGuard?.recordSuccess(normalized);
         return normalized;
       }
       if (method === 'GetAllCascadeTrajectories') {

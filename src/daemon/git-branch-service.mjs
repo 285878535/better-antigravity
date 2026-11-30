@@ -96,6 +96,30 @@ function findGitDir(startDir) {
   return null;
 }
 
+export async function resolveWorkspaceDir({ repoRoot, projectName, title } = {}) {
+  const candidates = [];
+  if (repoRoot && typeof repoRoot === 'string') candidates.push(repoRoot);
+  const idx = await loadWorkspaceIndex();
+  const cleanTitle = typeof title === 'string' ? title.trim() : '';
+  const cleanProject = typeof projectName === 'string' ? projectName.trim() : '';
+  if (cleanTitle && idx.byTitle.has(cleanTitle)) candidates.push(idx.byTitle.get(cleanTitle));
+  if (cleanProject && idx.byProject.has(cleanProject)) candidates.push(idx.byProject.get(cleanProject));
+  if (cleanProject) {
+    candidates.push(path.join(os.homedir(), 'Documents', 'project', cleanProject));
+  }
+  for (const dir of candidates) {
+    const found = findGitDir(dir);
+    if (found) return found.repoRoot;
+  }
+  for (const dir of candidates) {
+    try {
+      const resolved = path.resolve(dir);
+      if (fs.statSync(resolved).isDirectory()) return resolved;
+    } catch {}
+  }
+  return '';
+}
+
 async function resolveRepo({ repoRoot, projectName, title } = {}) {
   const candidates = [];
   if (repoRoot && typeof repoRoot === 'string') candidates.push(repoRoot);

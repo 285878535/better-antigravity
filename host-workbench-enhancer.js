@@ -1844,6 +1844,12 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         return { pill, ...anchor };
       }
 
+      function createSvgEl(svgMarkup) {
+        const docSvg = new DOMParser().parseFromString(svgMarkup, 'image/svg+xml');
+        const node = docSvg.documentElement;
+        return node && node.nodeName.toLowerCase() === 'svg' ? document.importNode(node, true) : null;
+      }
+
       function renderPill(pill) {
         if (!pill) return;
         if (!state.branch) {
@@ -1852,9 +1858,17 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         }
         pill.hidden = false;
         const label = state.detached ? `detached: ${state.branch}` : state.branch;
-        pill.innerHTML = `${BRANCH_SVG}<span class="ag-git-branch-name"></span><span class="ag-git-branch-chev">&#9662;</span>`;
-        const nameEl = pill.querySelector('.ag-git-branch-name');
-        if (nameEl) nameEl.textContent = label;
+        pill.textContent = '';
+        const iconEl = createSvgEl(BRANCH_SVG);
+        if (iconEl) pill.appendChild(iconEl);
+        const nameEl = document.createElement('span');
+        nameEl.className = 'ag-git-branch-name';
+        nameEl.textContent = label;
+        const chevEl = document.createElement('span');
+        chevEl.className = 'ag-git-branch-chev';
+        chevEl.textContent = '\u25BE';
+        pill.appendChild(nameEl);
+        pill.appendChild(chevEl);
         pill.title = `${state.repoRoot || ''}\nBranch: ${label} (click to switch)`;
       }
 
@@ -2241,6 +2255,2088 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         if (mo) { mo.disconnect(); mo = null; }
         window.removeEventListener('focus', onFocus);
         document.getElementById(PILL_ID)?.remove();
+      };
+    })();
+  }
+
+  // === Better Antigravity (jiaxingxing) — Sidebar Settings Entry & Standalone Window ===
+  // Mounts a native-styled settings entry directly beneath "Customizations" in the top-left sidebar nav
+  // and opens a dedicated two-column standalone settings window.
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    try { window.__agSidebarSettingsDestroy?.(); } catch {}
+    (() => {
+      const ENTRY_ID = 'ag-sidebar-settings-entry';
+      const MODAL_ID = 'ag-ba-settings-modal';
+      const BODY_ID = 'ag-ba-settings-modal-body';
+      const MODE_STORE_KEY = 'ag-ba:settingsMode';
+      const WIDTH_STORE_KEY = 'ag-ba:settingsDockWidth';
+      let navMo = null;
+      let syncTimer = null;
+      let modalEl = null;
+
+      function readPref(k, fb) {
+        try { return window.localStorage.getItem(k) || fb; } catch { return fb; }
+      }
+      function writePref(k, v) {
+        try { window.localStorage.setItem(k, String(v)); } catch {}
+      }
+
+      function mkSvg(size, children, viewBox = '0 0 24 24') {
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('width', String(size));
+        svg.setAttribute('height', String(size));
+        svg.setAttribute('viewBox', viewBox);
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '1.8');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.style.flexShrink = '0';
+        for (const [tag, attrs] of children) {
+          const el = document.createElementNS(ns, tag);
+          for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+          svg.appendChild(el);
+        }
+        return svg;
+      }
+
+      const ICONS = {
+        sliders: () => mkSvg(16, [
+          ['line', { x1: '4', y1: '6', x2: '20', y2: '6' }],
+          ['line', { x1: '4', y1: '12', x2: '20', y2: '12' }],
+          ['line', { x1: '4', y1: '18', x2: '20', y2: '18' }],
+          ['circle', { cx: '9', cy: '6', r: '2.2', fill: 'currentColor' }],
+          ['circle', { cx: '15', cy: '12', r: '2.2', fill: 'currentColor' }],
+          ['circle', { cx: '11', cy: '18', r: '2.2', fill: 'currentColor' }],
+        ]),
+        search: () => mkSvg(14, [
+          ['circle', { cx: '11', cy: '11', r: '7' }],
+          ['path', { d: 'M20 20l-3.5-3.5' }],
+        ]),
+        close: () => mkSvg(15, [
+          ['path', { d: 'M18 6L6 18M6 6l12 12' }],
+        ]),
+        eye: () => mkSvg(15, [
+          ['path', { d: 'M2 12s3.8-6 10-6 10 6 10 6-3.8 6-10 6-10-6-10-6z' }],
+          ['circle', { cx: '12', cy: '12', r: '2.8' }],
+        ]),
+        layoutCenter: () => mkSvg(15, [
+          ['rect', { x: '3', y: '4', width: '18', height: '16', rx: '2' }],
+          ['path', { d: 'M9 4v16' }],
+        ]),
+        layoutDock: () => mkSvg(15, [
+          ['rect', { x: '3', y: '4', width: '18', height: '16', rx: '2' }],
+          ['path', { d: 'M14 4v16' }],
+        ]),
+        appearance: () => mkSvg(14, [
+          ['circle', { cx: '12', cy: '12', r: '9' }],
+          ['path', { d: 'M12 3a9 9 0 0 0 0 18V3z', fill: 'currentColor', stroke: 'none', opacity: '0.28' }],
+          ['circle', { cx: '12', cy: '12', r: '3' }],
+        ]),
+        interaction: () => mkSvg(14, [
+          ['rect', { x: '3', y: '4', width: '18', height: '16', rx: '2.5' }],
+          ['path', { d: 'M9 4v16' }],
+        ]),
+        thought: () => mkSvg(14, [
+          ['path', { d: 'M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3z' }],
+        ]),
+        modules: () => mkSvg(14, [
+          ['rect', { x: '3', y: '3', width: '7.5', height: '7.5', rx: '1.8' }],
+          ['rect', { x: '13.5', y: '3', width: '7.5', height: '7.5', rx: '1.8' }],
+          ['rect', { x: '3', y: '13.5', width: '7.5', height: '7.5', rx: '1.8' }],
+          ['rect', { x: '13.5', y: '13.5', width: '7.5', height: '7.5', rx: '1.8' }],
+        ]),
+        beta: () => mkSvg(14, [
+          ['path', { d: 'M9 3h6M10 3v5.5L5.2 17.6A2 2 0 0 0 7 20.5h10a2 2 0 0 0 1.8-2.9L14 8.5V3' }],
+        ]),
+        about: () => mkSvg(14, [
+          ['circle', { cx: '12', cy: '12', r: '9' }],
+          ['line', { x1: '12', y1: '16', x2: '12', y2: '12' }],
+          ['circle', { cx: '12', cy: '8.2', r: '0.8', fill: 'currentColor' }],
+        ]),
+        all: () => mkSvg(14, [
+          ['line', { x1: '4', y1: '7', x2: '20', y2: '7' }],
+          ['line', { x1: '4', y1: '12', x2: '20', y2: '12' }],
+          ['line', { x1: '4', y1: '17', x2: '20', y2: '17' }],
+        ]),
+      };
+
+      function isZhUi() {
+        const l = String(document.documentElement?.getAttribute?.('data-ag-cs-lang') || document.documentElement?.lang || navigator.language || '').toLowerCase();
+        return l.startsWith('zh');
+      }
+
+      function closeStandaloneModal() {
+        if (syncTimer) { clearInterval(syncTimer); syncTimer = null; }
+        document.removeEventListener('keydown', onModalKeydown, true);
+        if (modalEl) {
+          modalEl.remove();
+          modalEl = null;
+        }
+      }
+
+      function onModalKeydown(e) {
+        if (e.key === 'Escape') {
+          const searchInput = modalEl?.querySelector?.('.ag-ba-modal-search');
+          if (searchInput && searchInput.value) {
+            e.preventDefault();
+            e.stopPropagation();
+            searchInput.value = '';
+            searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+            return;
+          }
+          e.preventDefault();
+          e.stopPropagation();
+          closeStandaloneModal();
+        }
+      }
+
+      function openStandaloneModal() {
+        if (document.getElementById(MODAL_ID)) {
+          closeStandaloneModal();
+          return;
+        }
+        const zh = isZhUi();
+        let mode = readPref(MODE_STORE_KEY, 'dock') === 'center' ? 'center' : 'dock';
+        let dockWidth = Math.min(680, Math.max(360, Number(readPref(WIDTH_STORE_KEY, '460')) || 460));
+
+        const backdrop = document.createElement('div');
+        backdrop.id = MODAL_ID;
+        backdrop.className = 'ag-ba-modal-backdrop';
+        backdrop.setAttribute('data-ag-ba-mode', mode);
+        backdrop.setAttribute('data-ag-owned', '1');
+        backdrop.setAttribute('data-ag-no-i18n', '');
+        backdrop.setAttribute('translate', 'no');
+
+        const win = document.createElement('div');
+        win.className = 'ag-ba-modal-window';
+        win.setAttribute('role', 'dialog');
+        win.setAttribute('aria-modal', mode === 'center' ? 'true' : 'false');
+        win.setAttribute('aria-label', 'Better Antigravity Settings');
+        if (mode === 'dock') win.style.width = `${dockWidth}px`;
+
+        // Left resize handle (used in dock mode)
+        const resizer = document.createElement('div');
+        resizer.className = 'ag-ba-modal-resizer';
+        resizer.title = zh ? '拖拽调整抽屉宽度' : 'Drag to resize drawer';
+        resizer.addEventListener('pointerdown', (ev) => {
+          if (mode !== 'dock') return;
+          ev.preventDefault();
+          const startX = ev.clientX;
+          const startW = win.getBoundingClientRect().width || dockWidth;
+          resizer.classList.add('is-dragging');
+          const onMove = (me) => {
+            const nextW = Math.min(680, Math.max(360, Math.round(startW + (startX - me.clientX))));
+            dockWidth = nextW;
+            win.style.width = `${nextW}px`;
+          };
+          const onUp = () => {
+            resizer.classList.remove('is-dragging');
+            writePref(WIDTH_STORE_KEY, dockWidth);
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+          };
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
+        });
+
+        // Navigation sidebar (left column in center mode, compact top strip in dock mode)
+        const sidebar = document.createElement('aside');
+        sidebar.className = 'ag-ba-modal-sidebar';
+
+        const brand = document.createElement('div');
+        brand.className = 'ag-ba-modal-brand';
+        const brandTitle = document.createElement('div');
+        brandTitle.className = 'ag-ba-modal-brand-title';
+        brandTitle.textContent = 'Better Antigravity';
+        const brandVer = document.createElement('span');
+        brandVer.className = 'ag-ba-modal-brand-ver';
+        brandVer.textContent = '';
+        brand.appendChild(brandTitle);
+        brand.appendChild(brandVer);
+
+        const searchWrap = document.createElement('div');
+        searchWrap.className = 'ag-ba-modal-search-wrap';
+        searchWrap.appendChild(ICONS.search());
+        const searchInput = document.createElement('input');
+        searchInput.type = 'text';
+        searchInput.className = 'ag-ba-modal-search';
+        searchInput.autocomplete = 'off';
+        searchInput.spellcheck = false;
+        searchInput.placeholder = zh ? '搜索设置...' : 'Search settings...';
+        searchWrap.appendChild(searchInput);
+
+        const navList = document.createElement('nav');
+        navList.className = 'ag-ba-modal-nav';
+        navList.setAttribute('aria-label', 'Settings categories');
+
+        const sideFoot = document.createElement('div');
+        sideFoot.className = 'ag-ba-modal-sidebar-foot';
+        const footHint = document.createElement('span');
+        footHint.textContent = zh ? '实时生效 · Esc 关闭' : 'Live preview · Esc to close';
+        sideFoot.appendChild(footHint);
+
+        sidebar.appendChild(brand);
+        sidebar.appendChild(searchWrap);
+        sidebar.appendChild(navList);
+        sidebar.appendChild(sideFoot);
+
+        // Right main pane
+        const main = document.createElement('section');
+        main.className = 'ag-ba-modal-main';
+
+        const header = document.createElement('header');
+        header.className = 'ag-ba-modal-header';
+        const headerLeft = document.createElement('div');
+        headerLeft.className = 'ag-ba-modal-header-left';
+        const headerTitle = document.createElement('h2');
+        headerTitle.className = 'ag-ba-modal-title';
+        headerTitle.textContent = zh ? '外观' : 'Appearance';
+        const headerSub = document.createElement('span');
+        headerSub.className = 'ag-ba-modal-sub';
+        headerSub.textContent = '';
+        headerLeft.appendChild(headerTitle);
+        headerLeft.appendChild(headerSub);
+
+        const headerActions = document.createElement('div');
+        headerActions.className = 'ag-ba-modal-actions';
+
+        // Hold-to-peek button
+        const peekBtn = document.createElement('button');
+        peekBtn.type = 'button';
+        peekBtn.className = 'ag-ba-modal-icon-btn';
+        peekBtn.setAttribute('aria-label', zh ? '按住透视主界面' : 'Hold to peek workspace');
+        peekBtn.title = zh ? '按住透视主界面' : 'Hold to peek workspace';
+        peekBtn.appendChild(ICONS.eye());
+        const startPeek = () => backdrop.classList.add('is-peeking');
+        const endPeek = () => backdrop.classList.remove('is-peeking');
+        peekBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); startPeek(); });
+        window.addEventListener('pointerup', endPeek);
+        peekBtn.addEventListener('pointerleave', endPeek);
+
+        // Toggle dock / center layout button
+        const modeBtn = document.createElement('button');
+        modeBtn.type = 'button';
+        modeBtn.className = 'ag-ba-modal-icon-btn';
+        function syncModeBtn() {
+          modeBtn.textContent = '';
+          if (mode === 'dock') {
+            modeBtn.appendChild(ICONS.layoutCenter());
+            modeBtn.title = zh ? '切换为居中大窗口' : 'Switch to centered window';
+            modeBtn.setAttribute('aria-label', modeBtn.title);
+          } else {
+            modeBtn.appendChild(ICONS.layoutDock());
+            modeBtn.title = zh ? '停靠到右侧实时预览' : 'Dock to right for live preview';
+            modeBtn.setAttribute('aria-label', modeBtn.title);
+          }
+        }
+        syncModeBtn();
+        modeBtn.addEventListener('click', () => {
+          mode = mode === 'dock' ? 'center' : 'dock';
+          writePref(MODE_STORE_KEY, mode);
+          backdrop.setAttribute('data-ag-ba-mode', mode);
+          win.setAttribute('aria-modal', mode === 'center' ? 'true' : 'false');
+          win.style.width = mode === 'dock' ? `${dockWidth}px` : '';
+          syncModeBtn();
+        });
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'ag-ba-modal-icon-btn';
+        closeBtn.setAttribute('aria-label', zh ? '关闭' : 'Close');
+        closeBtn.title = zh ? '关闭 (Esc)' : 'Close (Esc)';
+        closeBtn.appendChild(ICONS.close());
+        closeBtn.addEventListener('click', () => {
+          window.removeEventListener('pointerup', endPeek);
+          closeStandaloneModal();
+        });
+
+        headerActions.appendChild(peekBtn);
+        headerActions.appendChild(modeBtn);
+        headerActions.appendChild(closeBtn);
+        header.appendChild(headerLeft);
+        header.appendChild(headerActions);
+
+        const body = document.createElement('div');
+        body.id = BODY_ID;
+        body.className = 'ag-ba-modal-body';
+        const loading = document.createElement('div');
+        loading.className = 'ag-ba-modal-loading';
+        loading.textContent = zh ? '正在加载设置...' : 'Loading settings...';
+        body.appendChild(loading);
+
+        const emptySearch = document.createElement('div');
+        emptySearch.className = 'ag-ba-modal-empty';
+        emptySearch.hidden = true;
+        emptySearch.textContent = zh ? '未找到匹配的设置项' : 'No matching settings found';
+
+        main.appendChild(header);
+        main.appendChild(body);
+        main.appendChild(emptySearch);
+
+        win.appendChild(resizer);
+        win.appendChild(sidebar);
+        win.appendChild(main);
+        backdrop.appendChild(win);
+
+        backdrop.addEventListener('mousedown', (e) => {
+          if (mode === 'center' && e.target === backdrop) {
+            window.removeEventListener('pointerup', endPeek);
+            closeStandaloneModal();
+          }
+        });
+
+        document.body.appendChild(backdrop);
+        modalEl = backdrop;
+        document.addEventListener('keydown', onModalKeydown, true);
+
+        let navWired = false;
+        let lastSelectedTab = 'appearance';
+
+        function syncHeaderAndNav(sec) {
+          const verEl = sec.querySelector('.ag-cs-settings-ver');
+          if (verEl && verEl.textContent) brandVer.textContent = verEl.textContent.trim();
+          const sumEl = sec.querySelector('[data-ag-cs-fold-summary]');
+          if (sumEl && sumEl.textContent && !searchInput.value.trim()) {
+            headerSub.textContent = sumEl.textContent.trim();
+          }
+          const subBtns = Array.from(sec.querySelectorAll('.ag-cs-subtab-btn'));
+          if (!subBtns.length) return;
+          if (!navWired) {
+            navWired = true;
+            navList.textContent = '';
+            for (const sb of subBtns) {
+              const sid = sb.getAttribute('data-ag-cs-subtab') || 'all';
+              const label = (sb.textContent || '').trim();
+              const item = document.createElement('button');
+              item.type = 'button';
+              item.className = 'ag-ba-modal-nav-item';
+              item.setAttribute('data-ba-tab', sid);
+              const iconFn = ICONS[sid] || ICONS.all;
+              item.appendChild(iconFn());
+              const lbl = document.createElement('span');
+              lbl.className = 'ag-ba-modal-nav-lbl';
+              lbl.textContent = label;
+              item.appendChild(lbl);
+              item.addEventListener('click', () => {
+                if (searchInput.value) {
+                  searchInput.value = '';
+                  applySearchFilter('');
+                }
+                lastSelectedTab = sid;
+                sb.click();
+                syncActiveState(sec);
+                body.scrollTo({ top: 0, behavior: 'smooth' });
+              });
+              navList.appendChild(item);
+            }
+          }
+          syncActiveState(sec);
+        }
+
+        function syncActiveState(sec) {
+          const subBtns = Array.from(sec.querySelectorAll('.ag-cs-subtab-btn'));
+          let activeSid = lastSelectedTab;
+          let activeLbl = '';
+          for (const sb of subBtns) {
+            if (sb.getAttribute('aria-selected') === 'true') {
+              activeSid = sb.getAttribute('data-ag-cs-subtab') || activeSid;
+              activeLbl = (sb.textContent || '').trim();
+              break;
+            }
+          }
+          if (!searchInput.value.trim()) {
+            lastSelectedTab = activeSid;
+            if (activeLbl) headerTitle.textContent = activeLbl;
+          }
+          const navItems = Array.from(navList.querySelectorAll('.ag-ba-modal-nav-item'));
+          for (const ni of navItems) {
+            const isAct = !searchInput.value.trim() && ni.getAttribute('data-ba-tab') === activeSid;
+            ni.classList.toggle('is-active', isAct);
+            ni.setAttribute('aria-current', isAct ? 'page' : 'false');
+          }
+        }
+
+        function applySearchFilter(raw) {
+          const sec = body.querySelector('#ag-cs-settings-sec');
+          if (!sec) return;
+          const q = String(raw || '').trim().toLowerCase();
+          const groups = Array.from(sec.querySelectorAll('.ag-cs-settings-group'));
+          const rows = Array.from(sec.querySelectorAll('[data-ag-cs-row]'));
+          if (!q) {
+            sec.removeAttribute('data-ag-ba-searching');
+            for (const r of rows) r.removeAttribute('data-ag-ba-hidden');
+            for (const g of groups) g.removeAttribute('data-ag-ba-hidden');
+            emptySearch.hidden = true;
+            const prevBtn = sec.querySelector(`.ag-cs-subtab-btn[data-ag-cs-subtab="${lastSelectedTab}"]`);
+            if (prevBtn) prevBtn.click();
+            syncActiveState(sec);
+            const sumEl = sec.querySelector('[data-ag-cs-fold-summary]');
+            headerSub.textContent = sumEl ? (sumEl.textContent || '').trim() : '';
+            return;
+          }
+          sec.setAttribute('data-ag-ba-searching', '1');
+          let matchedRows = 0;
+          for (const g of groups) {
+            const gRows = Array.from(g.querySelectorAll('[data-ag-cs-row]'));
+            if (!gRows.length) {
+              const gMatch = (g.textContent || '').toLowerCase().includes(q);
+              if (gMatch) { g.removeAttribute('data-ag-ba-hidden'); matchedRows += 1; }
+              else g.setAttribute('data-ag-ba-hidden', '1');
+              continue;
+            }
+            let groupHits = 0;
+            for (const r of gRows) {
+              const txt = `${r.getAttribute('data-ag-cs-row') || ''} ${r.textContent || ''}`.toLowerCase();
+              if (txt.includes(q)) {
+                r.removeAttribute('data-ag-ba-hidden');
+                groupHits += 1;
+                matchedRows += 1;
+              } else {
+                r.setAttribute('data-ag-ba-hidden', '1');
+              }
+            }
+            if (groupHits > 0) g.removeAttribute('data-ag-ba-hidden');
+            else g.setAttribute('data-ag-ba-hidden', '1');
+          }
+          headerTitle.textContent = zh ? '搜索结果' : 'Search Results';
+          headerSub.textContent = zh ? `找到 ${matchedRows} 项` : `${matchedRows} found`;
+          emptySearch.hidden = matchedRows > 0;
+          for (const ni of navList.querySelectorAll('.ag-ba-modal-nav-item')) {
+            ni.classList.remove('is-active');
+          }
+        }
+
+        searchInput.addEventListener('input', () => applySearchFilter(searchInput.value));
+
+        try { window.__agSyncStandaloneSettings?.(); } catch {}
+        let tries = 0;
+        syncTimer = setInterval(() => {
+          tries += 1;
+          const sec = body.querySelector('#ag-cs-settings-sec');
+          if (sec) {
+            if (loading.parentElement) loading.remove();
+            syncHeaderAndNav(sec);
+            if (tries >= 6) {
+              clearInterval(syncTimer);
+              syncTimer = null;
+            }
+            return;
+          }
+          try { window.__agSyncStandaloneSettings?.(); } catch {}
+          if (tries >= 35) {
+            clearInterval(syncTimer);
+            syncTimer = null;
+          }
+        }, 100);
+      }
+
+      function ensureSidebarEntry() {
+        const nav = document.querySelector('[data-testid="sidebar-navigation-items"]');
+        if (!nav) return;
+        let btn = document.getElementById(ENTRY_ID);
+        if (!btn) {
+          btn = document.createElement('button');
+          btn.id = ENTRY_ID;
+          btn.type = 'button';
+          btn.setAttribute('data-testid', 'ag-better-antigravity-settings');
+          btn.setAttribute('data-ag-owned', '1');
+          btn.setAttribute('data-ag-no-i18n', '');
+          btn.title = 'Better Antigravity';
+          btn.className = 'agy-button agy-button-custom inline-flex items-center font-medium transition-colors select-none outline-none cursor-pointer disabled:opacity-50 flex-grow w-full justify-start select-none font-normal min-w-0 gap-1.5 px-2 rounded-lg py-1.5 bg-transparent text-secondary-foreground hover:bg-sidebar-muted hover:text-foreground ag-cs-sb-settings-btn';
+          btn.appendChild(ICONS.sliders());
+          const label = document.createElement('span');
+          label.className = 'truncate';
+          label.textContent = 'Better Antigravity';
+          btn.appendChild(label);
+          btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openStandaloneModal();
+          });
+        }
+        const customLink = nav.querySelector('a[href="/customizations"]');
+        const moreWrap = nav.querySelector('.ag-cs-sb-more-wrap');
+        const targetRef = customLink ? customLink.nextSibling : (moreWrap || null);
+        if (btn.parentElement !== nav || (customLink && customLink.nextElementSibling !== btn)) {
+          nav.insertBefore(btn, targetRef);
+        }
+      }
+
+      ensureSidebarEntry();
+      setTimeout(ensureSidebarEntry, 400);
+      setTimeout(ensureSidebarEntry, 1500);
+      navMo = new MutationObserver(() => {
+        if (!document.getElementById(ENTRY_ID)) ensureSidebarEntry();
+      });
+      if (document.body) {
+        navMo.observe(document.body, { childList: true, subtree: true });
+      }
+
+      window.__agOpenStandaloneSettingsModal = openStandaloneModal;
+      window.__agSidebarSettingsDestroy = () => {
+        closeStandaloneModal();
+        if (navMo) { navMo.disconnect(); navMo = null; }
+        document.getElementById(ENTRY_ID)?.remove();
+      };
+    })();
+  }
+
+  // === Better Antigravity (jiaxingxing) — Instant File Path Hover Tooltip ===
+  // Shows decoded file path and line range immediately when hovering file pills/links in conversations.
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    try { window.__agFilePathTipDestroy?.(); } catch {}
+    (() => {
+      const TIP_ID = 'ag-ba-file-path-tip';
+      const FILE_SEL = '[data-uri^="file://"],a[href^="file://"]';
+      let tipEl = null;
+      let activeTarget = null;
+      let showTimer = null;
+
+      function parseFileUri(raw) {
+        if (!raw) return null;
+        let uri = String(raw).trim();
+        let lineTag = '';
+        const hashIdx = uri.indexOf('#');
+        if (hashIdx >= 0) {
+          const frag = uri.slice(hashIdx + 1);
+          uri = uri.slice(0, hashIdx);
+          const m = /^L(\d+)(?:-L?(\d+))?$/i.exec(frag);
+          if (m) lineTag = m[2] ? `(lines ${m[1]}-${m[2]})` : `(line ${m[1]})`;
+        }
+        let filePath = uri.replace(/^file:\/\//i, '');
+        try { filePath = decodeURIComponent(filePath); } catch {}
+        if (!filePath) return null;
+        const display = lineTag ? `${filePath} ${lineTag}` : filePath;
+        return { fullPath: filePath, display, lineTag };
+      }
+
+      function ensureTip() {
+        if (tipEl && tipEl.isConnected) return tipEl;
+        tipEl = document.getElementById(TIP_ID);
+        if (!tipEl) {
+          tipEl = document.createElement('div');
+          tipEl.id = TIP_ID;
+          tipEl.className = 'ag-ba-file-path-tip';
+          tipEl.setAttribute('role', 'tooltip');
+          tipEl.setAttribute('data-ag-owned', '1');
+          tipEl.setAttribute('data-ag-no-i18n', '');
+          tipEl.setAttribute('translate', 'no');
+          tipEl.hidden = true;
+          document.body.appendChild(tipEl);
+        }
+        return tipEl;
+      }
+
+      function restoreTitle(el) {
+        if (!el || !el.hasAttribute) return;
+        if (el.hasAttribute('data-ag-orig-title')) {
+          el.setAttribute('title', el.getAttribute('data-ag-orig-title') || '');
+          el.removeAttribute('data-ag-orig-title');
+        }
+      }
+
+      function hideTip() {
+        if (showTimer) { clearTimeout(showTimer); showTimer = null; }
+        if (activeTarget) {
+          restoreTitle(activeTarget);
+          activeTarget = null;
+        }
+        if (tipEl) tipEl.hidden = true;
+      }
+
+      function showTipFor(target) {
+        const rawUri = target.getAttribute('data-uri') || target.getAttribute('href') || '';
+        const info = parseFileUri(rawUri);
+        if (!info) return;
+        const tip = ensureTip();
+        tip.textContent = info.display;
+        tip.hidden = false;
+        const r = target.getBoundingClientRect();
+        const tr = tip.getBoundingClientRect();
+        const margin = 8;
+        let left = r.left + r.width / 2 - tr.width / 2;
+        left = Math.max(margin, Math.min(window.innerWidth - tr.width - margin, left));
+        let top = r.top - tr.height - 7;
+        if (top < 44) top = r.bottom + 7;
+        tip.style.left = `${Math.round(left)}px`;
+        tip.style.top = `${Math.round(top)}px`;
+      }
+
+      const onOver = (e) => {
+        if (document.documentElement?.getAttribute?.('data-ag-cs-file-tip') === 'off') {
+          hideTip();
+          return;
+        }
+        const target = e.target?.closest?.(FILE_SEL);
+        if (!target) return;
+        if (target === activeTarget) return;
+        hideTip();
+        activeTarget = target;
+        if (target.hasAttribute('title')) {
+          target.setAttribute('data-ag-orig-title', target.getAttribute('title') || '');
+          target.removeAttribute('title');
+        }
+        showTimer = setTimeout(() => {
+          showTimer = null;
+          if (activeTarget === target && target.isConnected) showTipFor(target);
+        }, 120);
+      };
+
+      const onOut = (e) => {
+        if (!activeTarget) return;
+        const next = e.relatedTarget?.closest?.(FILE_SEL);
+        if (next === activeTarget) return;
+        hideTip();
+      };
+
+      document.addEventListener('mouseover', onOver, true);
+      document.addEventListener('mouseout', onOut, true);
+      window.addEventListener('scroll', hideTip, true);
+      window.addEventListener('blur', hideTip);
+
+      window.__agFilePathTipDestroy = () => {
+        hideTip();
+        document.removeEventListener('mouseover', onOver, true);
+        document.removeEventListener('mouseout', onOut, true);
+        window.removeEventListener('scroll', hideTip, true);
+        window.removeEventListener('blur', hideTip);
+        document.getElementById(TIP_ID)?.remove();
+        tipEl = null;
+      };
+    })();
+  }
+
+  // === Better Antigravity (jiaxingxing) — Mini VS Code Workspace Explorer & Syntax Highlighter ===
+  // Left-tree + right-code multi-tab viewer with VS Code Dark+ syntax highlighting (.vue/.ts/.js/.css/.json/.md/etc.)
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    try { window.__agMiniIdeDestroy?.(); } catch {}
+    (() => {
+      const BTN_ID = 'ag-mini-ide-btn';
+      const DRAWER_ID = 'ag-mini-ide-drawer';
+      const WIDTH_KEY = 'ag-ba:miniIdeWidth';
+      let drawerEl = null;
+      let btnMo = null;
+      let state = {
+        root: '',
+        name: '',
+        expanded: new Set(),
+        dirCache: new Map(),
+        tabs: [], // { relPath, absPath, name, ext, content, lineCount, size, binary, tooLarge, targetLine }
+        activeRel: '',
+        wide: false,
+        treeCollapsed: false,
+        searchQuery: '',
+        searchResults: null,
+        searchTimer: null,
+      };
+
+      function callWs(action, payload) {
+        try {
+          const b = window.__agPrismRepoBridge;
+          const arg = Object.assign({}, payload || {}, { action });
+          if (typeof b === 'function') return Promise.resolve(b(arg));
+          if (b && typeof b.call === 'function') return Promise.resolve(b.call(arg));
+        } catch (err) {
+          return Promise.resolve({ ok: false, error: String(err?.message || err) });
+        }
+        return Promise.resolve({ ok: false, offline: true });
+      }
+
+      function readProjectContext() {
+        const docTitle = String(document.title || '').trim();
+        if (docTitle && docTitle !== 'Antigravity') {
+          const parts = docTitle.split(' - ').map((s) => s.trim()).filter(Boolean);
+          if (parts.length && /^antigravity$/i.test(parts[parts.length - 1])) parts.pop();
+          if (parts.length >= 2) {
+            return { projectName: parts[parts.length - 1], title: parts.slice(0, -1).join(' - ') };
+          }
+          if (parts.length === 1) return { projectName: parts[0], title: parts[0] };
+        }
+        return { projectName: '', title: '' };
+      }
+
+      function mkSvg(size, children) {
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('width', String(size));
+        svg.setAttribute('height', String(size));
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '1.8');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.style.flexShrink = '0';
+        for (const [tag, attrs] of children) {
+          const el = document.createElementNS(ns, tag);
+          for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+          svg.appendChild(el);
+        }
+        return svg;
+      }
+
+      const IDE_ICONS = {
+        files: () => mkSvg(14, [
+          ['path', { d: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z' }],
+        ]),
+        folder: () => mkSvg(14, [
+          ['path', { d: 'M3 6.5A1.5 1.5 0 0 1 4.5 5h4.2l1.8 1.8h9A1.5 1.5 0 0 1 21 8.3v9.2a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-11z' }],
+        ]),
+        chevRight: () => mkSvg(12, [['path', { d: 'M9 6l6 6-6 6' }]]),
+        chevDown: () => mkSvg(12, [['path', { d: 'M6 9l6 6 6-6' }]]),
+        refresh: () => mkSvg(13, [
+          ['path', { d: 'M21 12a9 9 0 1 1-2.64-6.36' }],
+          ['path', { d: 'M21 3v6h-6' }],
+        ]),
+        collapse: () => mkSvg(13, [
+          ['path', { d: 'M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7' }],
+        ]),
+        sidebar: () => mkSvg(14, [
+          ['rect', { x: '3', y: '4', width: '18', height: '16', rx: '2' }],
+          ['path', { d: 'M9 4v16' }],
+        ]),
+        expand: () => mkSvg(14, [
+          ['path', { d: 'M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7' }],
+        ]),
+        close: () => mkSvg(14, [['path', { d: 'M18 6L6 18M6 6l12 12' }]]),
+        copy: () => mkSvg(13, [
+          ['rect', { x: '9', y: '9', width: '11', height: '11', rx: '2' }],
+          ['path', { d: 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1' }],
+        ]),
+        terminal: () => mkSvg(14, [
+          ['path', { d: 'M4 17l6-6-6-6' }],
+          ['path', { d: 'M12 19h8' }],
+        ]),
+      };
+
+      function getFileBadge(name) {
+        const ext = (String(name || '').split('.').pop() || '').toLowerCase();
+        const map = {
+          vue: ['V', 'vue'],
+          ts: ['TS', 'ts'],
+          tsx: ['TX', 'ts'],
+          js: ['JS', 'js'],
+          jsx: ['JX', 'js'],
+          mjs: ['MJ', 'js'],
+          cjs: ['CJ', 'js'],
+          css: ['#', 'css'],
+          scss: ['S', 'css'],
+          less: ['L', 'css'],
+          html: ['<>', 'html'],
+          json: ['{}', 'json'],
+          md: ['M', 'md'],
+          py: ['PY', 'py'],
+          go: ['GO', 'go'],
+          rs: ['RS', 'rs'],
+          sh: ['$', 'sh'],
+          yml: ['Y', 'yml'],
+          yaml: ['Y', 'yml'],
+          swift: ['SW', 'swift'],
+          cs: ['C#', 'cs'],
+        };
+        return map[ext] || ['\u00B7', 'plain'];
+      }
+
+      // Lightweight zero-innerHTML VS Code Dark+ tokenizer (handles .vue SFC sections + JS/TS/CSS/HTML/JSON/MD/etc.)
+      const JS_KW = new Set([
+        'import', 'export', 'from', 'default', 'const', 'let', 'var', 'function', 'return',
+        'if', 'else', 'for', 'while', 'do', 'switch', 'case', 'break', 'continue', 'try', 'catch', 'finally',
+        'throw', 'new', 'class', 'extends', 'implements', 'interface', 'type', 'enum', 'namespace',
+        'async', 'await', 'yield', 'typeof', 'instanceof', 'in', 'of', 'as', 'is', 'void', 'delete',
+        'true', 'false', 'null', 'undefined', 'this', 'super', 'static', 'readonly', 'private', 'public', 'protected',
+      ]);
+      const PY_KW = new Set([
+        'import', 'from', 'as', 'def', 'class', 'return', 'if', 'elif', 'else', 'for', 'while', 'in', 'not', 'and', 'or',
+        'try', 'except', 'finally', 'raise', 'with', 'pass', 'break', 'continue', 'yield', 'lambda', 'async', 'await',
+        'True', 'False', 'None', 'self',
+      ]);
+
+      function pushTok(frag, cls, text) {
+        if (!text) return;
+        if (!cls) {
+          frag.appendChild(document.createTextNode(text));
+          return;
+        }
+        const s = document.createElement('span');
+        s.className = `ag-syn-${cls}`;
+        s.textContent = text;
+        frag.appendChild(s);
+      }
+
+      function tokenizeJsLine(line, kwSet) {
+        const frag = document.createDocumentFragment();
+        const re = /(\/\/.*$|\/\*[\s\S]*?\*\/|`(?:\\.|[^`\\])*`|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\b\d+(?:\.\d+)?\b|\b[A-Za-z_$][\w$]*\b(?=\s*\()|\b[A-Z][A-Za-z0-9_]*\b|\b[A-Za-z_$][\w$]*\b)/g;
+        let last = 0;
+        let m;
+        while ((m = re.exec(line))) {
+          if (m.index > last) pushTok(frag, '', line.slice(last, m.index));
+          const tok = m[0];
+          if (tok.startsWith('//') || tok.startsWith('/*')) pushTok(frag, 'comment', tok);
+          else if (tok[0] === "'" || tok[0] === '"' || tok[0] === '`') pushTok(frag, 'string', tok);
+          else if (/^\d/.test(tok)) pushTok(frag, 'number', tok);
+          else if (kwSet.has(tok)) pushTok(frag, 'keyword', tok);
+          else if (line[re.lastIndex] === '(') pushTok(frag, 'fn', tok);
+          else if (/^[A-Z]/.test(tok)) pushTok(frag, 'type', tok);
+          else pushTok(frag, 'ident', tok);
+          last = re.lastIndex;
+        }
+        if (last < line.length) pushTok(frag, '', line.slice(last));
+        return frag;
+      }
+
+      function tokenizeHtmlLine(line) {
+        const frag = document.createDocumentFragment();
+        const re = /(<!--[\s\S]*?-->|\{\{[\s\S]*?\}\}|<\/?[A-Za-z][\w:-]*|\/?>|(?:[@:#]|v-)[A-Za-z0-9_.:-]+|[A-Za-z_:][\w:.-]*(?==)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/g;
+        let last = 0;
+        let m;
+        while ((m = re.exec(line))) {
+          if (m.index > last) pushTok(frag, '', line.slice(last, m.index));
+          const tok = m[0];
+          if (tok.startsWith('<!--')) pushTok(frag, 'comment', tok);
+          else if (tok.startsWith('{{')) pushTok(frag, 'interp', tok);
+          else if (tok.startsWith('<') || tok === '>' || tok === '/>') pushTok(frag, 'tag', tok);
+          else if (tok[0] === '"' || tok[0] === "'") pushTok(frag, 'string', tok);
+          else if (/^(?:[@:#]|v-)/.test(tok)) pushTok(frag, 'directive', tok);
+          else pushTok(frag, 'attr', tok);
+          last = re.lastIndex;
+        }
+        if (last < line.length) pushTok(frag, '', line.slice(last));
+        return frag;
+      }
+
+      function tokenizeCssLine(line) {
+        const frag = document.createDocumentFragment();
+        const re = /(\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#[0-9a-fA-F]{3,8}\b|@[a-zA-Z-]+|--[a-zA-Z0-9-]+|[a-zA-Z-]+(?=\s*:)|\b\d+(?:\.\d+)?(?:px|em|rem|%|vh|vw|ms|s|deg)?\b|!important)/g;
+        let last = 0;
+        let m;
+        while ((m = re.exec(line))) {
+          if (m.index > last) pushTok(frag, '', line.slice(last, m.index));
+          const tok = m[0];
+          if (tok.startsWith('/*')) pushTok(frag, 'comment', tok);
+          else if (tok[0] === '"' || tok[0] === "'") pushTok(frag, 'string', tok);
+          else if (tok.startsWith('@') || tok === '!important') pushTok(frag, 'keyword', tok);
+          else if (tok.startsWith('--') || line.slice(re.lastIndex).trimStart().startsWith(':')) pushTok(frag, 'attr', tok);
+          else if (tok.startsWith('#') || /^\d/.test(tok)) pushTok(frag, 'number', tok);
+          else pushTok(frag, '', tok);
+          last = re.lastIndex;
+        }
+        if (last < line.length) pushTok(frag, '', line.slice(last));
+        return frag;
+      }
+
+      function tokenizeJsonLine(line) {
+        const frag = document.createDocumentFragment();
+        const re = /("(?:\\.|[^"\\])*"(?=\s*:)|"(?:\\.|[^"\\])*"|\b(?:true|false|null)\b|-?\b\d+(?:\.\d+)?\b)/g;
+        let last = 0;
+        let m;
+        while ((m = re.exec(line))) {
+          if (m.index > last) pushTok(frag, '', line.slice(last, m.index));
+          const tok = m[0];
+          if (tok[0] === '"' && line.slice(re.lastIndex).trimStart().startsWith(':')) pushTok(frag, 'attr', tok);
+          else if (tok[0] === '"') pushTok(frag, 'string', tok);
+          else if (/^(true|false|null)$/.test(tok)) pushTok(frag, 'keyword', tok);
+          else pushTok(frag, 'number', tok);
+          last = re.lastIndex;
+        }
+        if (last < line.length) pushTok(frag, '', line.slice(last));
+        return frag;
+      }
+
+      function tokenizeMdLine(line) {
+        const frag = document.createDocumentFragment();
+        if (/^\s*#{1,6}\s/.test(line)) {
+          pushTok(frag, 'tag', line);
+          return frag;
+        }
+        if (/^\s*```/.test(line)) {
+          pushTok(frag, 'comment', line);
+          return frag;
+        }
+        const re = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\))/g;
+        let last = 0;
+        let m;
+        while ((m = re.exec(line))) {
+          if (m.index > last) pushTok(frag, '', line.slice(last, m.index));
+          const tok = m[0];
+          if (tok[0] === '`') pushTok(frag, 'string', tok);
+          else if (tok.startsWith('**')) pushTok(frag, 'keyword', tok);
+          else pushTok(frag, 'attr', tok);
+          last = re.lastIndex;
+        }
+        if (last < line.length) pushTok(frag, '', line.slice(last));
+        return frag;
+      }
+
+      function renderCodeLines(container, content, ext, targetLine) {
+        container.textContent = '';
+        const lines = String(content || '').replace(/\r\n/g, '\n').split('\n');
+        const frag = document.createDocumentFragment();
+        const isVue = ext === 'vue';
+        const isHtml = ext === 'html' || ext === 'htm' || ext === 'xml' || ext === 'svg';
+        const isCss = ext === 'css' || ext === 'scss' || ext === 'less';
+        const isJson = ext === 'json' || ext === 'jsonc';
+        const isMd = ext === 'md' || ext === 'mdx';
+        const isPy = ext === 'py';
+        const isJs = ['js', 'jsx', 'ts', 'tsx', 'mjs', 'cjs', 'go', 'rs', 'swift', 'cs', 'java'].includes(ext);
+
+        let vueSection = 'html';
+        let targetEl = null;
+
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          const trimmed = line.trim();
+          const row = document.createElement('div');
+          row.className = 'ag-ide-code-line';
+          if (targetLine && i + 1 === targetLine) {
+            row.classList.add('is-target');
+            targetEl = row;
+          }
+          const gutter = document.createElement('span');
+          gutter.className = 'ag-ide-gutter';
+          gutter.textContent = String(i + 1);
+          const code = document.createElement('span');
+          code.className = 'ag-ide-line-text';
+
+          let mode = 'plain';
+          if (isVue) {
+            if (/^<script\b/i.test(trimmed)) {
+              mode = 'html';
+              vueSection = 'js';
+            } else if (/^<\/script>/i.test(trimmed)) {
+              mode = 'html';
+              vueSection = 'html';
+            } else if (/^<style\b/i.test(trimmed)) {
+              mode = 'html';
+              vueSection = 'css';
+            } else if (/^<\/style>/i.test(trimmed)) {
+              mode = 'html';
+              vueSection = 'html';
+            } else if (/^<\/?template\b/i.test(trimmed)) {
+              mode = 'html';
+              vueSection = 'html';
+            } else {
+              mode = vueSection;
+            }
+          } else if (isJs) mode = 'js';
+          else if (isHtml) mode = 'html';
+          else if (isCss) mode = 'css';
+          else if (isJson) mode = 'json';
+          else if (isMd) mode = 'md';
+          else if (isPy) mode = 'py';
+
+          if (!line) {
+            code.textContent = ' ';
+          } else if (mode === 'js') {
+            code.appendChild(tokenizeJsLine(line, JS_KW));
+          } else if (mode === 'py') {
+            code.appendChild(tokenizeJsLine(line, PY_KW));
+          } else if (mode === 'html') {
+            code.appendChild(tokenizeHtmlLine(line));
+          } else if (mode === 'css') {
+            code.appendChild(tokenizeCssLine(line));
+          } else if (mode === 'json') {
+            code.appendChild(tokenizeJsonLine(line));
+          } else if (mode === 'md') {
+            code.appendChild(tokenizeMdLine(line));
+          } else {
+            code.textContent = line;
+          }
+
+          row.appendChild(gutter);
+          row.appendChild(code);
+          frag.appendChild(row);
+        }
+        container.appendChild(frag);
+        if (targetEl) {
+          setTimeout(() => {
+            try { targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch {}
+          }, 40);
+        }
+      }
+
+      function formatBytes(n) {
+        if (n < 1024) return `${n} B`;
+        if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+        return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+      }
+
+      async function loadDir(relDir, force = false) {
+        if (!force && state.dirCache.has(relDir)) return state.dirCache.get(relDir);
+        const ctx = readProjectContext();
+        const res = await callWs('workspace-tree', {
+          repoRoot: state.root,
+          projectName: ctx.projectName,
+          title: ctx.title,
+          relDir,
+          includeGit: relDir === '' || force,
+        });
+        if (res && res.ok) {
+          if (res.root) state.root = res.root;
+          if (res.name) state.name = res.name;
+          state.dirCache.set(relDir, res.entries || []);
+          return res.entries || [];
+        }
+        return [];
+      }
+
+      async function revealRelPathInTree(relPath) {
+        if (!relPath || !relPath.includes('/')) {
+          renderTree();
+          return;
+        }
+        const parts = relPath.split('/');
+        let acc = '';
+        for (let i = 0; i < parts.length - 1; i++) {
+          acc = acc ? `${acc}/${parts[i]}` : parts[i];
+          state.expanded.add(acc);
+          await loadDir(acc);
+        }
+        renderTree();
+        if (drawerEl) {
+          const activeRow = drawerEl.querySelector('.ag-ide-tree-row.is-active');
+          if (activeRow) {
+            try { activeRow.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch {}
+          }
+        }
+      }
+
+      async function openFile(relPath, opts = {}) {
+        const existing = state.tabs.find((t) => (relPath && t.relPath === relPath) || (opts.absPath && t.absPath === opts.absPath));
+        if (existing) {
+          state.activeRel = existing.relPath;
+          existing.targetLine = opts.line || 0;
+          renderWorkbench();
+          if (opts.reveal) await revealRelPathInTree(existing.relPath);
+          return;
+        }
+        const ctx = readProjectContext();
+        const res = await callWs('workspace-read-file', {
+          repoRoot: state.root,
+          projectName: ctx.projectName,
+          title: ctx.title,
+          relPath: relPath || '',
+          absPath: opts.absPath || '',
+        });
+        if (!res || !res.ok) return;
+        const tab = {
+          relPath: res.relPath || relPath || res.name,
+          absPath: res.absPath || '',
+          name: res.name || (res.relPath || '').split('/').pop() || 'file',
+          ext: res.ext || '',
+          content: res.content || '',
+          lineCount: res.lineCount || 0,
+          size: res.size || 0,
+          binary: Boolean(res.binary),
+          tooLarge: Boolean(res.tooLarge),
+          targetLine: opts.line || 0,
+        };
+        state.tabs.push(tab);
+        state.activeRel = tab.relPath;
+        renderWorkbench();
+        if (opts.reveal) await revealRelPathInTree(tab.relPath);
+      }
+
+      function renderTreeNodes(container, entries, depth) {
+        for (const ent of entries) {
+          const row = document.createElement('button');
+          row.type = 'button';
+          row.className = 'ag-ide-tree-row';
+          if (ent.dim) row.classList.add('is-dim');
+          if (!ent.isDir && ent.relPath === state.activeRel) row.classList.add('is-active');
+          if (ent.gitStatus && ent.gitStatus !== 'dirty') row.setAttribute('data-git', ent.gitStatus);
+          row.style.paddingLeft = `${10 + depth * 14}px`;
+          row.title = ent.relPath;
+
+          if (ent.isDir) {
+            const isOpen = state.expanded.has(ent.relPath);
+            const chev = document.createElement('span');
+            chev.className = 'ag-ide-tree-chev';
+            chev.appendChild(isOpen ? IDE_ICONS.chevDown() : IDE_ICONS.chevRight());
+            const fIcon = document.createElement('span');
+            fIcon.className = 'ag-ide-tree-folder';
+            fIcon.appendChild(IDE_ICONS.folder());
+            const lbl = document.createElement('span');
+            lbl.className = 'ag-ide-tree-lbl';
+            lbl.textContent = ent.name;
+            row.appendChild(chev);
+            row.appendChild(fIcon);
+            row.appendChild(lbl);
+            if (ent.gitStatus === 'dirty') {
+              const dot = document.createElement('span');
+              dot.className = 'ag-ide-git-dot';
+              row.appendChild(dot);
+            }
+            row.addEventListener('click', async () => {
+              if (state.expanded.has(ent.relPath)) {
+                state.expanded.delete(ent.relPath);
+                renderTree();
+              } else {
+                state.expanded.add(ent.relPath);
+                await loadDir(ent.relPath);
+                renderTree();
+              }
+            });
+            container.appendChild(row);
+            if (isOpen) {
+              const kids = state.dirCache.get(ent.relPath) || [];
+              renderTreeNodes(container, kids, depth + 1);
+            }
+          } else {
+            const [badgeTxt, badgeKind] = getFileBadge(ent.name);
+            const badge = document.createElement('span');
+            badge.className = `ag-ide-badge ag-ide-badge-${badgeKind}`;
+            badge.textContent = badgeTxt;
+            const lbl = document.createElement('span');
+            lbl.className = 'ag-ide-tree-lbl';
+            lbl.textContent = ent.name;
+            row.appendChild(badge);
+            row.appendChild(lbl);
+            if (ent.gitStatus) {
+              const gst = document.createElement('span');
+              gst.className = `ag-ide-git-tag ag-ide-git-${ent.gitStatus}`;
+              gst.textContent = ent.gitStatus;
+              row.appendChild(gst);
+            }
+            row.addEventListener('click', () => openFile(ent.relPath));
+            container.appendChild(row);
+          }
+        }
+      }
+
+      function renderTree() {
+        if (!drawerEl) return;
+        const treeBox = drawerEl.querySelector('.ag-ide-tree');
+        const projNameEl = drawerEl.querySelector('.ag-ide-proj-name');
+        if (projNameEl) projNameEl.textContent = state.name || 'Workspace';
+        if (!treeBox) return;
+        treeBox.textContent = '';
+
+        if (state.searchQuery.trim()) {
+          const matches = state.searchResults || [];
+          if (!matches.length) {
+            const empty = document.createElement('div');
+            empty.className = 'ag-ide-tree-empty';
+            empty.textContent = 'No matching files';
+            treeBox.appendChild(empty);
+            return;
+          }
+          for (const m of matches) {
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'ag-ide-tree-row ag-ide-search-row';
+            if (m.relPath === state.activeRel) row.classList.add('is-active');
+            if (m.gitStatus) row.setAttribute('data-git', m.gitStatus);
+            const [badgeTxt, badgeKind] = getFileBadge(m.name);
+            const badge = document.createElement('span');
+            badge.className = `ag-ide-badge ag-ide-badge-${badgeKind}`;
+            badge.textContent = badgeTxt;
+            const info = document.createElement('span');
+            info.className = 'ag-ide-search-info';
+            const nm = document.createElement('span');
+            nm.className = 'ag-ide-tree-lbl';
+            nm.textContent = m.name;
+            const dir = document.createElement('span');
+            dir.className = 'ag-ide-search-dir';
+            const slash = m.relPath.lastIndexOf('/');
+            dir.textContent = slash > 0 ? m.relPath.slice(0, slash) : '.';
+            info.appendChild(nm);
+            info.appendChild(dir);
+            row.appendChild(badge);
+            row.appendChild(info);
+            if (m.gitStatus) {
+              const gst = document.createElement('span');
+              gst.className = `ag-ide-git-tag ag-ide-git-${m.gitStatus}`;
+              gst.textContent = m.gitStatus;
+              row.appendChild(gst);
+            }
+            row.addEventListener('click', () => openFile(m.relPath));
+            treeBox.appendChild(row);
+          }
+          return;
+        }
+
+        const rootEntries = state.dirCache.get('') || [];
+        if (!rootEntries.length) {
+          const empty = document.createElement('div');
+          empty.className = 'ag-ide-tree-empty';
+          empty.textContent = 'Loading workspace...';
+          treeBox.appendChild(empty);
+          return;
+        }
+        renderTreeNodes(treeBox, rootEntries, 0);
+      }
+
+      let codeCtxMenu = null;
+      let saveStatusTimer = null;
+
+      function isZhIde() {
+        return String(document.documentElement?.getAttribute?.('data-ag-cs-lang') || navigator.language || '').toLowerCase().startsWith('zh');
+      }
+
+      function insertTextIntoComposer(text) {
+        const ce =
+          document.querySelector('[data-testid="agent-input-box"] [contenteditable="true"]') ||
+          document.querySelector('#antigravity\\.agentSidePanelInputBox [contenteditable="true"]');
+        if (!ce || !text) return false;
+        const existing = String(ce.textContent || '');
+        const needsLead = existing.length > 0 && !/\s$/.test(existing);
+        const payload = `${needsLead ? '\n' : ''}${text}`;
+        try {
+          ce.focus();
+          const sel = window.getSelection();
+          if (sel) {
+            const range = document.createRange();
+            range.selectNodeContents(ce);
+            range.collapse(false);
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+        } catch {}
+
+        // 1. Preferred for Lexical/React editors: synthetic paste preserves newlines without double-insert
+        try {
+          if (typeof DataTransfer === 'function' && typeof ClipboardEvent === 'function') {
+            const dt = new DataTransfer();
+            dt.setData('text/plain', payload);
+            const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+            ce.dispatchEvent(ev);
+            if (ev.defaultPrevented) return true;
+          }
+        } catch {}
+
+        // 2. Fallback: execCommand (check content change without re-writing if already handled)
+        try {
+          const before = ce.textContent;
+          if (typeof document.execCommand === 'function') {
+            document.execCommand('insertText', false, payload);
+            if (ce.textContent !== before) return true;
+          }
+        } catch {}
+
+        return false;
+      }
+
+      function getCodeSelectionInfo(cur) {
+        if (!cur || !drawerEl) return { text: '', startLine: 0, endLine: 0 };
+        const ta = drawerEl.querySelector('.ag-ide-textarea');
+        if (ta && cur.editing) {
+          const s = ta.selectionStart || 0;
+          const e = ta.selectionEnd || 0;
+          if (e > s) {
+            const val = ta.value || '';
+            const startLine = val.slice(0, s).split('\n').length;
+            const endLine = val.slice(0, e).split('\n').length;
+            return { text: val.slice(s, e), startLine, endLine };
+          }
+          return { text: '', startLine: 0, endLine: 0 };
+        }
+        const sel = window.getSelection();
+        if (!sel || sel.isCollapsed) return { text: '', startLine: 0, endLine: 0 };
+        const text = sel.toString();
+        if (!text.trim()) return { text: '', startLine: 0, endLine: 0 };
+        const codeHost = drawerEl.querySelector('.ag-ide-code-scroll');
+        if (!codeHost || !codeHost.contains(sel.anchorNode)) return { text: '', startLine: 0, endLine: 0 };
+        const findLineNum = (node) => {
+          const el = node?.nodeType === 1 ? node : node?.parentElement;
+          const row = el?.closest?.('.ag-ide-code-line');
+          const g = row?.querySelector?.('.ag-ide-gutter');
+          return g ? Number(g.textContent) || 0 : 0;
+        };
+        const a = findLineNum(sel.anchorNode);
+        const f = findLineNum(sel.focusNode);
+        const startLine = a && f ? Math.min(a, f) : (a || f || 0);
+        const endLine = a && f ? Math.max(a, f) : startLine;
+        return { text, startLine, endLine };
+      }
+
+      function closeCodeCtxMenu() {
+        if (codeCtxMenu) {
+          codeCtxMenu.remove();
+          codeCtxMenu = null;
+        }
+        document.removeEventListener('mousedown', onCodeCtxOutside, true);
+      }
+
+      function onCodeCtxOutside(e) {
+        if (codeCtxMenu && !codeCtxMenu.contains(e.target)) closeCodeCtxMenu();
+      }
+
+      function showSaveToast(msg) {
+        if (!drawerEl) return;
+        const badge = drawerEl.querySelector('.ag-ide-save-status');
+        if (!badge) return;
+        badge.textContent = msg;
+        badge.hidden = !msg;
+        if (saveStatusTimer) clearTimeout(saveStatusTimer);
+        if (msg) {
+          saveStatusTimer = setTimeout(() => {
+            if (badge) badge.hidden = true;
+          }, 2200);
+        }
+      }
+
+      async function saveActiveTab() {
+        const cur = state.tabs.find((t) => t.relPath === state.activeRel);
+        if (!cur || !cur.editing || cur.binary || cur.tooLarge) return;
+        const zh = isZhIde();
+        const nextContent = typeof cur.draft === 'string' ? cur.draft : cur.content;
+        const ctx = readProjectContext();
+        const res = await callWs('workspace-write-file', {
+          repoRoot: state.root,
+          projectName: ctx.projectName,
+          title: ctx.title,
+          relPath: cur.relPath,
+          absPath: cur.absPath,
+          content: nextContent,
+        });
+        if (res && res.ok) {
+          cur.content = nextContent;
+          cur.draft = nextContent;
+          cur.dirty = false;
+          cur.size = res.size ?? cur.size;
+          cur.lineCount = res.lineCount ?? cur.lineCount;
+          showSaveToast(zh ? '已保存' : 'Saved');
+          // Refresh git status in tree
+          state.dirCache.clear();
+          await loadDir('', true);
+          for (const d of Array.from(state.expanded)) await loadDir(d, true);
+          renderWorkbench();
+        } else {
+          showSaveToast(zh ? `保存失败: ${res?.error || ''}` : `Save failed: ${res?.error || ''}`);
+        }
+      }
+
+      function openCodeCtxMenu(x, y, cur) {
+        closeCodeCtxMenu();
+        if (!cur) return;
+        const zh = isZhIde();
+        const sel = getCodeSelectionInfo(cur);
+        const rangeSuffix = sel.startLine
+          ? (sel.endLine && sel.endLine !== sel.startLine ? `#L${sel.startLine}-L${sel.endLine}` : `#L${sel.startLine}`)
+          : '';
+        const mention = `@${cur.relPath}${rangeSuffix}`;
+
+        const menu = document.createElement('div');
+        menu.id = 'ag-ide-code-ctx-menu';
+        menu.className = 'ag-ide-code-ctx-menu';
+        menu.setAttribute('role', 'menu');
+        menu.setAttribute('data-ag-owned', '1');
+        menu.setAttribute('data-ag-no-i18n', '');
+        menu.setAttribute('translate', 'no');
+
+        const items = [];
+        items.push({
+          label: sel.text
+            ? (zh ? `插入选中代码到对话 (${mention})` : `Insert selection to chat (${mention})`)
+            : (zh ? `插入到对话输入框 (${mention})` : `Insert ${mention} to chat`),
+          primary: true,
+          onClick: () => {
+            if (sel.text) {
+              const lang = cur.ext || '';
+              insertTextIntoComposer(`${mention}\n\`\`\`${lang}\n${sel.text}\n\`\`\`\n`);
+            } else {
+              insertTextIntoComposer(`${mention} `);
+            }
+          },
+        });
+        if (sel.text) {
+          items.push({
+            label: zh ? '复制选中内容' : 'Copy Selection',
+            onClick: () => navigator.clipboard?.writeText?.(sel.text).catch(() => {}),
+          });
+        }
+        items.push({
+          label: zh ? `复制 ${mention}` : `Copy ${mention}`,
+          onClick: () => navigator.clipboard?.writeText?.(mention).catch(() => {}),
+        });
+        if (!cur.binary && !cur.tooLarge) {
+          items.push({
+            label: cur.editing ? (zh ? '切回高亮预览' : 'Switch to Preview') : (zh ? '编辑此文件' : 'Edit File'),
+            onClick: () => {
+              cur.editing = !cur.editing;
+              if (cur.editing && typeof cur.draft !== 'string') cur.draft = cur.content;
+              renderWorkbench();
+            },
+          });
+        }
+
+        for (const it of items) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'ag-ide-code-ctx-item';
+          if (it.primary) b.classList.add('is-primary');
+          b.textContent = it.label;
+          b.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            closeCodeCtxMenu();
+            it.onClick();
+          });
+          menu.appendChild(b);
+        }
+
+        document.body.appendChild(menu);
+        const r = menu.getBoundingClientRect();
+        menu.style.left = `${Math.max(8, Math.min(window.innerWidth - r.width - 8, x))}px`;
+        menu.style.top = `${Math.max(8, Math.min(window.innerHeight - r.height - 8, y))}px`;
+        codeCtxMenu = menu;
+        document.addEventListener('mousedown', onCodeCtxOutside, true);
+      }
+
+      function renderEditableCode(container, cur) {
+        container.textContent = '';
+        const wrap = document.createElement('div');
+        wrap.className = 'ag-ide-edit-wrap';
+        const gutter = document.createElement('div');
+        gutter.className = 'ag-ide-edit-gutter';
+        const ta = document.createElement('textarea');
+        ta.className = 'ag-ide-textarea';
+        ta.spellcheck = false;
+        ta.autocomplete = 'off';
+        ta.value = typeof cur.draft === 'string' ? cur.draft : cur.content;
+
+        const syncGutter = () => {
+          const count = (ta.value || '').split('\n').length;
+          let nums = '';
+          for (let i = 1; i <= count; i++) nums += (i === 1 ? '' : '\n') + i;
+          if (gutter.textContent !== nums) gutter.textContent = nums;
+        };
+        syncGutter();
+
+        ta.addEventListener('scroll', () => {
+          gutter.scrollTop = ta.scrollTop;
+        });
+        ta.addEventListener('input', () => {
+          cur.draft = ta.value;
+          const wasDirty = cur.dirty;
+          cur.dirty = cur.draft !== cur.content;
+          syncGutter();
+          if (wasDirty !== cur.dirty) {
+            const activeTab = drawerEl?.querySelector('.ag-ide-tab.is-active');
+            if (activeTab) activeTab.classList.toggle('is-dirty', cur.dirty);
+            const saveBtn = drawerEl?.querySelector('.ag-ide-save-btn');
+            if (saveBtn) saveBtn.disabled = !cur.dirty;
+          }
+        });
+        ta.addEventListener('keydown', (e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+            e.preventDefault();
+            e.stopPropagation();
+            saveActiveTab();
+            return;
+          }
+          if (e.key === 'Tab') {
+            e.preventDefault();
+            const start = ta.selectionStart;
+            const end = ta.selectionEnd;
+            ta.value = `${ta.value.slice(0, start)}  ${ta.value.slice(end)}`;
+            ta.selectionStart = ta.selectionEnd = start + 2;
+            ta.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        });
+
+        wrap.appendChild(gutter);
+        wrap.appendChild(ta);
+        container.appendChild(wrap);
+        setTimeout(() => { try { ta.focus(); } catch {} }, 20);
+      }
+
+      function renderWorkbench() {
+        if (!drawerEl) return;
+        renderTree();
+        const tabsBar = drawerEl.querySelector('.ag-ide-tabs');
+        const breadEl = drawerEl.querySelector('.ag-ide-breadcrumb');
+        const metaEl = drawerEl.querySelector('.ag-ide-meta');
+        const editBtn = drawerEl.querySelector('.ag-ide-edit-btn');
+        const saveBtn = drawerEl.querySelector('.ag-ide-save-btn');
+        const codeHost = drawerEl.querySelector('.ag-ide-code-scroll');
+        if (!tabsBar || !codeHost) return;
+        const zh = isZhIde();
+
+        tabsBar.textContent = '';
+        for (const t of state.tabs) {
+          const tb = document.createElement('div');
+          tb.className = 'ag-ide-tab';
+          if (t.relPath === state.activeRel) tb.classList.add('is-active');
+          if (t.dirty) tb.classList.add('is-dirty');
+          tb.title = t.relPath;
+          const [badgeTxt, badgeKind] = getFileBadge(t.name);
+          const badge = document.createElement('span');
+          badge.className = `ag-ide-badge ag-ide-badge-${badgeKind}`;
+          badge.textContent = badgeTxt;
+          const lbl = document.createElement('span');
+          lbl.className = 'ag-ide-tab-lbl';
+          lbl.textContent = t.name;
+          const dot = document.createElement('span');
+          dot.className = 'ag-ide-dirty-dot';
+          const xBtn = document.createElement('button');
+          xBtn.type = 'button';
+          xBtn.className = 'ag-ide-tab-x';
+          xBtn.appendChild(IDE_ICONS.close());
+          xBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const idx = state.tabs.indexOf(t);
+            if (idx >= 0) state.tabs.splice(idx, 1);
+            if (state.activeRel === t.relPath) {
+              state.activeRel = state.tabs[Math.max(0, idx - 1)]?.relPath || '';
+            }
+            renderWorkbench();
+          });
+          tb.addEventListener('click', () => {
+            state.activeRel = t.relPath;
+            renderWorkbench();
+          });
+          tb.appendChild(badge);
+          tb.appendChild(lbl);
+          tb.appendChild(dot);
+          tb.appendChild(xBtn);
+          tabsBar.appendChild(tb);
+        }
+
+        const cur = state.tabs.find((t) => t.relPath === state.activeRel);
+        if (!cur) {
+          if (breadEl) breadEl.textContent = state.name || 'Workspace';
+          if (metaEl) metaEl.textContent = '';
+          if (editBtn) editBtn.hidden = true;
+          if (saveBtn) saveBtn.hidden = true;
+          codeHost.textContent = '';
+          const empty = document.createElement('div');
+          empty.className = 'ag-ide-empty-editor';
+          empty.textContent = zh ? '从左侧项目树选择文件，支持语法高亮预览与编辑' : 'Select a file from the explorer to preview or edit';
+          codeHost.appendChild(empty);
+          return;
+        }
+
+        if (breadEl) breadEl.textContent = cur.relPath.split('/').join(' \u203A ');
+        if (metaEl) metaEl.textContent = `${(cur.ext || 'text').toUpperCase()}  \u00B7  ${cur.lineCount} lines  \u00B7  ${formatBytes(cur.size)}`;
+        const canEdit = !cur.binary && !cur.tooLarge;
+        if (editBtn) {
+          editBtn.hidden = !canEdit;
+          editBtn.textContent = cur.editing ? (zh ? '预览' : 'Preview') : (zh ? '编辑' : 'Edit');
+          editBtn.classList.toggle('is-active', Boolean(cur.editing));
+        }
+        if (saveBtn) {
+          saveBtn.hidden = !canEdit || !cur.editing;
+          saveBtn.textContent = zh ? '保存' : 'Save';
+          saveBtn.disabled = !cur.dirty;
+        }
+
+        if (cur.binary) {
+          codeHost.textContent = '';
+          const msg = document.createElement('div');
+          msg.className = 'ag-ide-empty-editor';
+          msg.textContent = `Binary file (${formatBytes(cur.size)}) — preview not available`;
+          codeHost.appendChild(msg);
+          return;
+        }
+        if (cur.tooLarge) {
+          codeHost.textContent = '';
+          const msg = document.createElement('div');
+          msg.className = 'ag-ide-empty-editor';
+          msg.textContent = `File too large to preview (${formatBytes(cur.size)})`;
+          codeHost.appendChild(msg);
+          return;
+        }
+        if (cur.editing) {
+          renderEditableCode(codeHost, cur);
+        } else {
+          renderCodeLines(codeHost, cur.content, cur.ext, cur.targetLine);
+        }
+      }
+
+      function syncLayoutPush(widthPx) {
+        const root = document.documentElement;
+        if (!root) return;
+        if (widthPx > 0) {
+          root.setAttribute('data-ag-mini-ide-open', '1');
+          root.style.setProperty('--ag-mini-ide-w', `${Math.round(widthPx)}px`);
+        } else {
+          root.removeAttribute('data-ag-mini-ide-open');
+          root.style.removeProperty('--ag-mini-ide-w');
+        }
+      }
+
+      function closeDrawer() {
+        closeCodeCtxMenu();
+        document.removeEventListener('keydown', onIdeKeydown, true);
+        if (state.searchTimer) { clearTimeout(state.searchTimer); state.searchTimer = null; }
+        state.searchQuery = '';
+        state.searchResults = null;
+        state.wide = false;
+        syncLayoutPush(0);
+        if (drawerEl) {
+          drawerEl.remove();
+          drawerEl = null;
+        }
+      }
+
+      function onIdeKeydown(e) {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && drawerEl) {
+          const cur = state.tabs.find((t) => t.relPath === state.activeRel);
+          if (cur && cur.editing) {
+            e.preventDefault();
+            e.stopPropagation();
+            saveActiveTab();
+            return;
+          }
+        }
+        if (e.key === 'Escape' && drawerEl) {
+          if (codeCtxMenu) {
+            e.preventDefault();
+            e.stopPropagation();
+            closeCodeCtxMenu();
+            return;
+          }
+          e.preventDefault();
+          e.stopPropagation();
+          closeDrawer();
+        }
+      }
+
+      async function openDrawer(initialFile) {
+        if (!drawerEl) {
+          const savedW = Math.min(window.innerWidth - 60, Math.max(460, Number(localStorage.getItem(WIDTH_KEY)) || Math.round(window.innerWidth * 0.54)));
+          const rootEl = document.createElement('div');
+          rootEl.id = DRAWER_ID;
+          rootEl.className = 'ag-ide-drawer';
+          rootEl.setAttribute('data-ag-owned', '1');
+          rootEl.setAttribute('data-ag-no-i18n', '');
+          rootEl.setAttribute('translate', 'no');
+          rootEl.style.width = `${savedW}px`;
+          syncLayoutPush(savedW);
+
+          const resizer = document.createElement('div');
+          resizer.className = 'ag-ide-resizer';
+          resizer.addEventListener('pointerdown', (ev) => {
+            ev.preventDefault();
+            const startX = ev.clientX;
+            const startW = rootEl.getBoundingClientRect().width;
+            resizer.classList.add('is-dragging');
+            const onMove = (me) => {
+              const maxW = Math.max(440, window.innerWidth - 520);
+              const nw = Math.min(maxW, Math.max(440, Math.round(startW + (startX - me.clientX))));
+              rootEl.style.width = `${nw}px`;
+              if (!state.wide) syncLayoutPush(nw);
+            };
+            const onUp = () => {
+              resizer.classList.remove('is-dragging');
+              const finalW = Math.round(rootEl.getBoundingClientRect().width);
+              try { localStorage.setItem(WIDTH_KEY, String(finalW)); } catch {}
+              if (!state.wide) syncLayoutPush(finalW);
+              window.removeEventListener('pointermove', onMove);
+              window.removeEventListener('pointerup', onUp);
+            };
+            window.addEventListener('pointermove', onMove);
+            window.addEventListener('pointerup', onUp);
+          });
+
+          // Left Explorer pane
+          const explorer = document.createElement('aside');
+          explorer.className = 'ag-ide-explorer';
+
+          const expHdr = document.createElement('div');
+          expHdr.className = 'ag-ide-exp-hdr';
+          const projName = document.createElement('span');
+          projName.className = 'ag-ide-proj-name';
+          projName.textContent = 'Workspace';
+          const expActs = document.createElement('div');
+          expActs.className = 'ag-ide-exp-acts';
+
+          const refBtn = document.createElement('button');
+          refBtn.type = 'button';
+          refBtn.className = 'ag-ide-icon-btn';
+          refBtn.title = 'Refresh Explorer';
+          refBtn.appendChild(IDE_ICONS.refresh());
+          refBtn.addEventListener('click', async () => {
+            state.dirCache.clear();
+            await loadDir('', true);
+            for (const d of Array.from(state.expanded)) await loadDir(d, true);
+            renderTree();
+          });
+
+          const colBtn = document.createElement('button');
+          colBtn.type = 'button';
+          colBtn.className = 'ag-ide-icon-btn';
+          colBtn.title = 'Collapse All Folders';
+          colBtn.appendChild(IDE_ICONS.collapse());
+          colBtn.addEventListener('click', () => {
+            state.expanded.clear();
+            renderTree();
+          });
+
+          expActs.appendChild(refBtn);
+          expActs.appendChild(colBtn);
+          expHdr.appendChild(projName);
+          expHdr.appendChild(expActs);
+
+          const searchBox = document.createElement('div');
+          searchBox.className = 'ag-ide-search-wrap';
+          const searchInput = document.createElement('input');
+          searchInput.type = 'text';
+          searchInput.className = 'ag-ide-search-input';
+          searchInput.placeholder = 'Filter files...';
+          searchInput.autocomplete = 'off';
+          searchInput.spellcheck = false;
+          searchInput.addEventListener('input', () => {
+            state.searchQuery = searchInput.value;
+            if (state.searchTimer) clearTimeout(state.searchTimer);
+            if (!state.searchQuery.trim()) {
+              state.searchResults = null;
+              renderTree();
+              return;
+            }
+            state.searchTimer = setTimeout(async () => {
+              const ctx = readProjectContext();
+              const res = await callWs('workspace-search', {
+                repoRoot: state.root,
+                projectName: ctx.projectName,
+                title: ctx.title,
+                query: state.searchQuery,
+              });
+              state.searchResults = res && res.ok ? res.matches : [];
+              renderTree();
+            }, 120);
+          });
+          searchBox.appendChild(searchInput);
+
+          const tree = document.createElement('div');
+          tree.className = 'ag-ide-tree';
+
+          explorer.appendChild(expHdr);
+          explorer.appendChild(searchBox);
+          explorer.appendChild(tree);
+
+          // Right Editor pane
+          const editor = document.createElement('section');
+          editor.className = 'ag-ide-editor';
+
+          const topBar = document.createElement('div');
+          topBar.className = 'ag-ide-topbar';
+          const toggleTreeBtn = document.createElement('button');
+          toggleTreeBtn.type = 'button';
+          toggleTreeBtn.className = 'ag-ide-icon-btn ag-ide-tree-toggle';
+          toggleTreeBtn.title = 'Toggle Explorer Sidebar';
+          toggleTreeBtn.appendChild(IDE_ICONS.sidebar());
+          toggleTreeBtn.addEventListener('click', () => {
+            state.treeCollapsed = !state.treeCollapsed;
+            explorer.hidden = state.treeCollapsed;
+          });
+
+          const tabs = document.createElement('div');
+          tabs.className = 'ag-ide-tabs';
+
+          const winActs = document.createElement('div');
+          winActs.className = 'ag-ide-win-acts';
+          const wideBtn = document.createElement('button');
+          wideBtn.type = 'button';
+          wideBtn.className = 'ag-ide-icon-btn';
+          wideBtn.title = 'Toggle Full Width';
+          wideBtn.appendChild(IDE_ICONS.expand());
+          wideBtn.addEventListener('click', () => {
+            state.wide = !state.wide;
+            rootEl.classList.toggle('is-wide', state.wide);
+            if (state.wide) syncLayoutPush(0);
+            else syncLayoutPush(Math.round(rootEl.getBoundingClientRect().width));
+          });
+          const closeBtn = document.createElement('button');
+          closeBtn.type = 'button';
+          closeBtn.className = 'ag-ide-icon-btn';
+          closeBtn.title = 'Close (Esc)';
+          closeBtn.appendChild(IDE_ICONS.close());
+          closeBtn.addEventListener('click', closeDrawer);
+          winActs.appendChild(wideBtn);
+          winActs.appendChild(closeBtn);
+
+          topBar.appendChild(toggleTreeBtn);
+          topBar.appendChild(tabs);
+          topBar.appendChild(winActs);
+
+          const subBar = document.createElement('div');
+          subBar.className = 'ag-ide-subbar';
+          const bread = document.createElement('span');
+          bread.className = 'ag-ide-breadcrumb';
+          const subRight = document.createElement('div');
+          subRight.className = 'ag-ide-subright';
+          const saveStatus = document.createElement('span');
+          saveStatus.className = 'ag-ide-save-status';
+          saveStatus.hidden = true;
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'ag-ide-pill-btn ag-ide-edit-btn';
+          editBtn.hidden = true;
+          editBtn.addEventListener('click', () => {
+            const cur = state.tabs.find((t) => t.relPath === state.activeRel);
+            if (!cur || cur.binary || cur.tooLarge) return;
+            cur.editing = !cur.editing;
+            if (cur.editing && typeof cur.draft !== 'string') cur.draft = cur.content;
+            renderWorkbench();
+          });
+          const saveBtn = document.createElement('button');
+          saveBtn.type = 'button';
+          saveBtn.className = 'ag-ide-pill-btn ag-ide-save-btn';
+          saveBtn.title = 'Save (Cmd+S)';
+          saveBtn.hidden = true;
+          saveBtn.addEventListener('click', saveActiveTab);
+          const meta = document.createElement('span');
+          meta.className = 'ag-ide-meta';
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.className = 'ag-ide-icon-btn';
+          copyBtn.title = 'Copy Relative Path';
+          copyBtn.appendChild(IDE_ICONS.copy());
+          copyBtn.addEventListener('click', () => {
+            const cur = state.tabs.find((t) => t.relPath === state.activeRel);
+            if (cur?.relPath) navigator.clipboard?.writeText?.(cur.relPath).catch(() => {});
+          });
+          subRight.appendChild(saveStatus);
+          subRight.appendChild(editBtn);
+          subRight.appendChild(saveBtn);
+          subRight.appendChild(meta);
+          subRight.appendChild(copyBtn);
+          subBar.appendChild(bread);
+          subBar.appendChild(subRight);
+
+          const codeScroll = document.createElement('div');
+          codeScroll.className = 'ag-ide-code-scroll';
+          codeScroll.addEventListener('contextmenu', (ev) => {
+            const cur = state.tabs.find((t) => t.relPath === state.activeRel);
+            if (!cur) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            openCodeCtxMenu(ev.clientX, ev.clientY, cur);
+          });
+
+          editor.appendChild(topBar);
+          editor.appendChild(subBar);
+          editor.appendChild(codeScroll);
+
+          rootEl.appendChild(resizer);
+          rootEl.appendChild(explorer);
+          rootEl.appendChild(editor);
+          document.body.appendChild(rootEl);
+          drawerEl = rootEl;
+          document.addEventListener('keydown', onIdeKeydown, true);
+        }
+
+        // Refresh workspace root if project switched
+        const ctx = readProjectContext();
+        const probe = await callWs('workspace-tree', {
+          repoRoot: '',
+          projectName: ctx.projectName,
+          title: ctx.title,
+          relDir: '',
+          includeGit: true,
+        });
+        if (probe && probe.ok) {
+          if (probe.root !== state.root) {
+            state.root = probe.root;
+            state.name = probe.name;
+            state.expanded.clear();
+            state.dirCache.clear();
+          }
+          state.dirCache.set('', probe.entries || []);
+        }
+        renderWorkbench();
+        if (initialFile) {
+          await openFile(initialFile.relPath || '', initialFile);
+        }
+      }
+
+      const TERM_BTN_ID = 'ag-quick-terminal-btn';
+      const SHELL_TITLE_RE = /^(zsh|bash|sh|fish|pwsh|powershell|cmd|terminal|终端)$/i;
+
+      function getAuxRightPane() {
+        const split = document.querySelector('[data-testid="aux-pane-split"]');
+        return split ? split.lastElementChild : null;
+      }
+
+      function findExistingTerminalTab(pane) {
+        if (!pane) return null;
+        const btns = Array.from(pane.querySelectorAll('button'));
+        return btns.find((b) => {
+          const t = (b.title || b.textContent || '').trim();
+          return SHELL_TITLE_RE.test(t) && !b.getAttribute('aria-label')?.startsWith('Close ');
+        }) || null;
+      }
+
+      function isTerminalCurrentlyVisible(pane) {
+        if (!pane) return false;
+        const ctrl = pane.querySelector('[data-testid^="aux-terminal-"]');
+        if (ctrl && ctrl.getBoundingClientRect().width > 0) return true;
+        return false;
+      }
+
+      function findNewTabTerminalOption(pane) {
+        const scope = pane || document;
+        const btns = Array.from(scope.querySelectorAll('button, [role="menuitem"], [role="option"]'));
+        return btns.find((b) => {
+          const txt = (b.textContent || '').trim();
+          return (txt === 'Terminal' || txt === '终端') && b.getBoundingClientRect().height > 0;
+        }) || null;
+      }
+
+      async function toggleQuickTerminal() {
+        const auxBtn = document.querySelector('[data-testid="toggle-aux-sidebar"]');
+        if (!auxBtn) return;
+        const isOpen = auxBtn.getAttribute('aria-expanded') === 'true';
+        let pane = getAuxRightPane();
+
+        // Case 1: Aux pane is already open and showing terminal -> collapse it
+        if (isOpen && isTerminalCurrentlyVisible(pane)) {
+          auxBtn.click();
+          return;
+        }
+
+        // Case 2: Aux pane is closed -> expand it first
+        if (!isOpen) {
+          auxBtn.click();
+          await new Promise((r) => setTimeout(r, 150));
+          pane = getAuxRightPane();
+          if (isTerminalCurrentlyVisible(pane)) return;
+        }
+
+        // Case 3: Existing terminal tab exists -> switch to it
+        const existingTab = findExistingTerminalTab(pane);
+        if (existingTab) {
+          existingTab.click();
+          return;
+        }
+
+        // Case 4: Check if "Terminal" launcher option is already visible (new tab page open)
+        let termOpt = findNewTabTerminalOption(pane);
+        if (!termOpt) {
+          const newTabBtn = pane?.querySelector('[data-testid="side-panel-new-tab-button"]') || document.querySelector('[data-testid="side-panel-new-tab-button"]');
+          if (newTabBtn) {
+            newTabBtn.click();
+            await new Promise((r) => setTimeout(r, 140));
+            pane = getAuxRightPane();
+            termOpt = findNewTabTerminalOption(pane);
+          }
+        }
+        if (termOpt) {
+          termOpt.click();
+        }
+      }
+
+      function ensureTopBarButton() {
+        const toolbar = document.querySelector('[data-testid="pane-titlebar-toolbar"]');
+        if (!toolbar) return;
+        let btn = document.getElementById(BTN_ID);
+        if (!btn) {
+          btn = document.createElement('button');
+          btn.id = BTN_ID;
+          btn.type = 'button';
+          btn.className = 'ag-mini-ide-btn';
+          btn.title = 'Mini VS Code Workspace Explorer (Cmd+Shift+E)';
+          btn.setAttribute('data-ag-owned', '1');
+          btn.setAttribute('data-ag-no-i18n', '');
+          btn.appendChild(IDE_ICONS.files());
+          const lbl = document.createElement('span');
+          lbl.textContent = 'Files';
+          btn.appendChild(lbl);
+          btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (drawerEl) closeDrawer();
+            else openDrawer();
+          });
+        }
+        let termBtn = document.getElementById(TERM_BTN_ID);
+        if (!termBtn) {
+          termBtn = document.createElement('button');
+          termBtn.id = TERM_BTN_ID;
+          termBtn.type = 'button';
+          termBtn.className = 'ag-mini-ide-btn ag-quick-term-btn';
+          termBtn.title = isZhIde()
+            ? '一键终端 (Ctrl+` / Cmd+J) · 右键用外部终端打开'
+            : 'Toggle Terminal (Ctrl+` / Cmd+J) · Right-click for external terminal';
+          termBtn.setAttribute('data-ag-owned', '1');
+          termBtn.setAttribute('data-ag-no-i18n', '');
+          termBtn.appendChild(IDE_ICONS.terminal());
+          termBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            toggleQuickTerminal();
+          });
+          termBtn.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const ctx = readProjectContext();
+            callWs('workspace-open-external-terminal', {
+              repoRoot: state.root,
+              projectName: ctx.projectName,
+              title: ctx.title,
+            });
+          });
+        }
+        const branchPill = document.getElementById('ag-git-branch-pill');
+        const refNode = branchPill && branchPill.parentElement === toolbar ? branchPill : toolbar.firstChild;
+        if (btn.parentElement !== toolbar) {
+          toolbar.insertBefore(btn, refNode);
+        }
+        if (termBtn.parentElement !== toolbar) {
+          toolbar.insertBefore(termBtn, btn.nextSibling);
+        }
+      }
+
+      function isMiniIdeEnabled() {
+        return document.documentElement?.getAttribute?.('data-ag-cs-mini-ide') !== 'off';
+      }
+
+      function isQuickTermEnabled() {
+        return document.documentElement?.getAttribute?.('data-ag-cs-quick-term') !== 'off';
+      }
+
+      // Keyboard shortcuts: Cmd+Shift+E (Mini IDE), Ctrl+` or Cmd+J (Toggle Terminal)
+      const onGlobalShortcut = (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'e') {
+          if (!isMiniIdeEnabled()) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (drawerEl) closeDrawer();
+          else openDrawer();
+          return;
+        }
+        if (
+          (e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'Backquote' || e.key === '`')) ||
+          (e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j')
+        ) {
+          if (!isQuickTermEnabled()) return;
+          e.preventDefault();
+          e.stopPropagation();
+          toggleQuickTerminal();
+        }
+      };
+
+      const attrMo = new MutationObserver(() => {
+        if (!isMiniIdeEnabled() && drawerEl) closeDrawer();
+      });
+      if (document.documentElement) {
+        attrMo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-ag-cs-mini-ide'] });
+      }
+
+      ensureTopBarButton();
+      setTimeout(ensureTopBarButton, 500);
+      setTimeout(ensureTopBarButton, 1800);
+      btnMo = new MutationObserver(() => {
+        if (!document.getElementById(BTN_ID) || !document.getElementById(TERM_BTN_ID)) ensureTopBarButton();
+      });
+      if (document.body) btnMo.observe(document.body, { childList: true, subtree: true });
+      document.addEventListener('keydown', onGlobalShortcut, true);
+
+      window.__agOpenMiniIde = openDrawer;
+      window.__agToggleQuickTerminal = toggleQuickTerminal;
+      window.__agMiniIdeDestroy = () => {
+        closeDrawer();
+        if (btnMo) { btnMo.disconnect(); btnMo = null; }
+        attrMo.disconnect();
+        document.removeEventListener('keydown', onGlobalShortcut, true);
+        document.getElementById(BTN_ID)?.remove();
+        document.getElementById(TERM_BTN_ID)?.remove();
       };
     })();
   }

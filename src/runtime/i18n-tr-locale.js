@@ -133,6 +133,7 @@
     setPaletteTitle: "Renk paleti",
     setPaletteDesc: "Ana uygulama temasını izleyin veya rafine Obsidian / Alabaster Warm paletlerine geçin.",
     optObsidian: "Obsidian",
+    optHarness: "Harness",
     optWarm: "Alabaster Warm",
     optClaude: "Alabaster Warm",
     optHost: "Ana uygulamayı izle",

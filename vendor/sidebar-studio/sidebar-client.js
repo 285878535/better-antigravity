@@ -783,8 +783,8 @@
             const m = arr[i];
             const rawLabel = typeof m?.label === 'string' ? m.label.trim() : '';
             if (!rawLabel) continue;
-            if (!/^gemini\b/i.test(rawLabel)) continue;
-            if (/orchestrator|claude|gpt/i.test(rawLabel)) continue;
+            if (!/^(?:gemini|claude)\b/i.test(rawLabel)) continue;
+            if (/orchestrator|gpt/i.test(rawLabel)) continue;
             const parsed = rawLabel.match(/^(.*?)\s*\((Low|Medium|High|XHigh|Extra(?:\s+High)?)\)\s*$/i);
             const baseId = parsed ? parsed[1].trim() : rawLabel;
             const effort = parsed ? normalizeEffortTier(parsed[2]) : null;
@@ -835,8 +835,8 @@
                 : ['Low', 'Medium', 'High'];
             return {
               id: g.id,
-              desc: g.desc,
-              descEn: g.descEn,
+              descKey: g.descKey,
+              rawDesc: g.rawDesc,
               efforts: arr,
               modelEnums: g.modelEnums,
               defaultEffort: arr.includes(g.defaultEffort) ? g.defaultEffort : arr[arr.length - 1] || 'High',
@@ -1236,20 +1236,19 @@
       const toolNames = [];
       if (!zeroTools) {
         if (allowWeb) {
-          toolNames.push('search_web', 'read_url_content');
+          toolNames.push('search_web');
         }
         if (allowImage) {
           toolNames.push('generate_image');
         }
         if (allowFiles) {
-          toolNames.push('read_file', 'view_file', 'write_file', 'write_to_file', 'edit_file', 'list_dir');
+          toolNames.push('read_file', 'write_file', 'edit_file');
         }
         if (allowSchedule) {
           toolNames.push('schedule');
         }
-        if (allowMcp) {
-          toolNames.push('call_mcp_tool', 'list_resources', 'read_resource', ...allowedMcpToolNames);
-        }
+        // Note: MCP tools are mounted dynamically via customizationDiscoveryConfig.mcp.servers
+        // and toolConfig.mcp.forceDisable = false; do not push call_mcp_tool or mcp_* into static toolNames.
       }
 
       const capSummary = [];

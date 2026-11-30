@@ -51,6 +51,10 @@ export function releaseIdleTelemetry(tel, force = false) {
   const storeClient = tel._lazyStore?.client || null;
   const lsClient = tel._lazyLsClient && tel._lazyLsClient !== storeClient ? tel._lazyLsClient : null;
   const targets = [tel._lazyUsage, tel._lazyStore, lsClient];
+  if (tel._scopedStores instanceof Map) {
+    for (const scStore of tel._scopedStores.values()) targets.push(scStore);
+    tel._scopedStores.clear();
+  }
   tel._lazyUsage = null;
   tel._lazyStore = null;
   tel._lazyLsClient = null;
@@ -121,44 +125,63 @@ export async function ensureLazyDesktopUsage(tel) {
 
 export async function ensureMetricsCollector(tel) {
   if (tel._customMetricsProvider) return tel._customMetricsProvider;
-  if (tel._lazyStore) {
-    return async (input) => {
-      syncClientCdpPort(tel, tel._lazyStore);
-      const safeId = input?.conversationId && GUID_RE.test(input.conversationId) ? input.conversationId : null;
-      const base = await tel._lazyStore.snapshot({
-        conversationId: safeId,
-        force: Boolean(input?.force),
-        freshContext: Boolean(input?.freshContext),
-        quotaRefresh: Boolean(input?.quotaRefresh),
-        selectLatest: input?.selectLatest === false ? false : true,
-        includeConversations: input?.includeConversations !== false,
-      });
-      let usageSnap = null;
-      if (input?.includeUsage === true) {
-        if (!tel._lazyUsage) {
-          await ensureLazyDesktopUsage(tel).catch(() => null);
-        }
-        if (tel._lazyUsage) {
-          if (input?.force) void tel._lazyUsage.sync(true);
-          usageSnap = await tel._lazyUsage
-            .snapshot({ groups: Array.isArray(base?.groups) ? base.groups : null })
-            .catch(() => null);
-        }
-      }
-      const transportMode = tel._lazyStore?.client?.server?.mode === 'renderer-proxy' ? 'renderer-proxy' : '';
-      return { ...base, ...(transportMode ? { transport: transportMode } : {}), usage: usageSnap };
-    };
-  }
   const telemetryDataDir = resolveTelemetryDataDir(tel);
   const activePort = discoverActivePort(tel._overridePort, tel._portFile);
-  const storeModUrl = new URL('../../vendor/pulse-dashboard/sidecars/panel/store.mjs', import.meta.url);
-  const { MetricsStore } = await import(storeModUrl.href);
-  tel._lazyStore = new MetricsStore({
-    dataDir: telemetryDataDir,
-    rendererRpc: (m, b) => tel.invokeRendererLsRpc(m, b, { scopeKey: 'local' }),
-    ...(activePort ? { cdpPort: activePort } : {}),
-  });
-  return ensureMetricsCollector(tel);
+  if (!tel._lazyStore) {
+    const storeModUrl = new URL('../../vendor/pulse-dashboard/sidecars/panel/store.mjs', import.meta.url);
+    const { MetricsStore } = await import(storeModUrl.href);
+    tel._MetricsStoreCtor = MetricsStore;
+    tel._lazyStore = new MetricsStore({
+      dataDir: telemetryDataDir,
+      rendererRpc: (m, b) => tel.invokeRendererLsRpc(m, b, { scopeKey: 'local' }),
+      ...(activePort ? { cdpPort: activePort } : {}),
+    });
+  }
+  return async (input) => {
+    const reqEntry = input?.__entry || null;
+    const reqScope = reqEntry && typeof tel.resolveEntryScopeKey === 'function'
+      ? tel.resolveEntryScopeKey(reqEntry)
+      : 'local';
+    let targetStore = tel._lazyStore;
+    if (reqScope && reqScope !== 'local') {
+      if (!(tel._scopedStores instanceof Map)) tel._scopedStores = new Map();
+      let scoped = tel._scopedStores.get(reqScope);
+      if (!scoped) {
+        const StoreCtor = tel._MetricsStoreCtor || (await import(new URL('../../vendor/pulse-dashboard/sidecars/panel/store.mjs', import.meta.url).href)).MetricsStore;
+        scoped = new StoreCtor({
+          dataDir: telemetryDataDir,
+          rendererRpc: (m, b) => tel.invokeRendererLsRpc(m, b, { scopeKey: reqScope, preferredEntry: reqEntry }),
+          ...(activePort ? { cdpPort: activePort } : {}),
+        });
+        tel._scopedStores.set(reqScope, scoped);
+      }
+      targetStore = scoped;
+    }
+    syncClientCdpPort(tel, targetStore);
+    const safeId = input?.conversationId && GUID_RE.test(input.conversationId) ? input.conversationId : null;
+    const base = await targetStore.snapshot({
+      conversationId: safeId,
+      force: Boolean(input?.force),
+      freshContext: Boolean(input?.freshContext),
+      quotaRefresh: Boolean(input?.quotaRefresh),
+      selectLatest: input?.selectLatest === false ? false : true,
+      includeConversations: input?.includeConversations !== false,
+    });
+    let usageSnap = null;
+    if (input?.includeUsage === true) {
+      if (!tel._lazyUsage) {
+        await ensureLazyDesktopUsage(tel).catch(() => null);
+      }
+      if (tel._lazyUsage) {
+        if (input?.force) void tel._lazyUsage.sync(true);
+        usageSnap = await tel._lazyUsage
+          .snapshot({ groups: Array.isArray(base?.groups) ? base.groups : null })
+          .catch(() => null);
+      }
+    }
+    const transportMode = targetStore?.client?.server?.mode === 'renderer-proxy' ? 'renderer-proxy' : '';
+    return { ...base, ...(transportMode ? { transport: transportMode } : {}), usage: usageSnap };
+  };
 }
 
 export async function ensureLsClient(tel) {

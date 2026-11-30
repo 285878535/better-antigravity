@@ -23,8 +23,8 @@
   const rectOf = (n) => (n && isFn(n.getBoundingClientRect) ? n.getBoundingClientRect() : null);
   const rectsOf = (n) => (n && isFn(n.getClientRects) ? n.getClientRects() : null);
   const rmAttr = (el, k) => { if (el?.hasAttribute?.(k)) el.removeAttribute(k); };
-  const isBlockEl = (n) => !!(isEl(n) && BLOCK_RE.test(n.nodeName || n.tagName || ''));
   const isDecoEl = (n) => !!(isEl(n) && !isBr(n) && (n.getAttribute?.('contenteditable') === 'false' || n.hasAttribute?.('data-lexical-decorator')));
+  const isBlockEl = (n) => !!(isEl(n) && !isDecoEl(n) && BLOCK_RE.test(n.nodeName || n.tagName || ''));
   const txtOf = (n) => n.data ?? n.nodeValue ?? '';
   const isBlankTxt = (n) => ZWSP_RE.test(txtOf(n));
   const noEdTxt = (ed) => !(ed.textContent && !ZWSP_RE.test(ed.textContent));

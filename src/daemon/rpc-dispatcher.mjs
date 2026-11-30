@@ -24,8 +24,9 @@ import { deliverPeriodicPickerFullToEntry } from './channel-sync-engine.mjs';
 import { buildMetricsBindingReply } from './metrics-delta.mjs';
 import { handleProjectPartitionsBinding } from './project-partitions-rpc.mjs';
 // Better Antigravity (jiaxingxing) — Modified 2026-11-30 (GPL-3.0-only):
-// Route git-branch-* RPC actions in handleRepoBinding to git-branch-service.mjs.
+// Route git-branch-* and workspace-* RPC actions in handleRepoBinding.
 import { handleGitBranchAction } from './git-branch-service.mjs';
+import { handleWorkspaceAction } from './workspace-explorer-service.mjs';
 
 // 统一 Fire-and-Forget 回调派发：强制 returnByValue:false / awaitPromise:false 且表达式末尾 ;void 0，防 V8 Inspector objectId 泄漏
 function sendFireAndForgetEval(session, expr, executionContextId = null, timeoutMs = 0, { rethrow = false } = {}) {
@@ -200,6 +201,8 @@ async function handleRepoBinding(rpc, entry, payload, executionContextId) {
 
   const result = typeof action === 'string' && action.startsWith('git-branch-')
     ? await handleGitBranchAction(action, inputPayload)
+    : typeof action === 'string' && action.startsWith('workspace-')
+      ? await handleWorkspaceAction(action, inputPayload)
     : await rpc.invokeExecuteRepoAction({ ...inputPayload, action });
   if (reqId !== null) {
     const safeId = Number(reqId) | 0;
@@ -232,7 +235,7 @@ async function handleMetricsBinding(rpc, entry, payload, executionContextId) {
     tel.beginActivity();
     try {
       const collector = await tel.ensureMetricsCollector();
-      result = await collector(parsed.input || {});
+      result = await collector({ ...(parsed.input || {}), __entry: entry });
     } catch (err) {
       result = { connection: 'offline', error: sanitizeSecretText(err?.message || 'Metrics unavailable'), speed: null, groups: [] };
     } finally {
