@@ -1920,7 +1920,10 @@ if (hb) dirtyAddedRoots.add(el);
     else { syncIsRaf = false; syncTimer = ST(run, D.hidden ? 50 : 96); }
   }
 
+  let quotaEmail;
   function onStoreChanged() {
+    const email = cachedStore?.getState()?.userStatus?.email;
+    if (email !== quotaEmail) { quotaEmail = email; hsSt.i?.clearQuota?.(W.__agPrismMetricsLast?.quotaContext); }
     if (qs(D, '.agy-home') && isStudioHome()) refUsage();
     if (D.hidden) { pendingHiddenFullSync = true; return; }
     const st = cachedStore?.getState?.();

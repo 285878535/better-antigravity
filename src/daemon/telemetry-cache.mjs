@@ -29,7 +29,7 @@ export function isTelemetryDisabled(tel, cfgOverride = null) {
 }
 
 export function releaseIdleTelemetry(tel, force = false) {
-  if (!tel._lazyStore && !tel._lazyUsage && !tel._lazyLsClient && !tel._backendSummariesCache) {
+  if (!tel._entryStores.size && !tel._lazyStore && !tel._lazyUsage && !tel._lazyLsClient && !tel._backendSummariesCache) {
     return false;
   }
   if ((tel._telemetryInFlight || 0) > 0) {
@@ -48,6 +48,7 @@ export function releaseIdleTelemetry(tel, force = false) {
       return false;
     }
   }
+  for (const entry of tel._entryStores.keys()) disposeEntryMetrics(tel, entry);
   const storeClient = tel._lazyStore?.client || null;
   const lsClient = tel._lazyLsClient && tel._lazyLsClient !== storeClient ? tel._lazyLsClient : null;
   const targets = [tel._lazyUsage, tel._lazyStore, lsClient];
@@ -119,46 +120,98 @@ export async function ensureLazyDesktopUsage(tel) {
   return tel._lazyUsage;
 }
 
-export async function ensureMetricsCollector(tel) {
+function createRendererHistory() {
+  const records = new Map();
+  return {
+    load(scope, id) { return records.get(scope + '/' + id); },
+    save(scope, id, metrics, { isCurrent }) {
+      if (!isCurrent()) return null;
+      const key = scope + '/' + id;
+      const record = { metrics, savedAt: new Date().toISOString() };
+      records.delete(key);
+      records.set(key, record);
+      if (records.size > 32) records.delete(records.keys().next().value);
+      return record;
+    },
+    clear() { records.clear(); },
+  };
+}
+
+export function disposeEntryMetrics(tel, entry) {
+  const slot = tel._entryStores.get(entry);
+  if (!slot) return;
+  tel._entryStores.delete(entry);
+  return slot.storePromise.then(store => {
+    store.history.clear();
+    store.dispose();
+  }, () => {});
+}
+
+export async function ensureMetricsCollector(tel, entry = null) {
   if (tel._customMetricsProvider) return tel._customMetricsProvider;
-  if (tel._lazyStore) {
-    return async (input) => {
-      syncClientCdpPort(tel, tel._lazyStore);
-      const safeId = input?.conversationId && GUID_RE.test(input.conversationId) ? input.conversationId : null;
-      const base = await tel._lazyStore.snapshot({
-        conversationId: safeId,
-        force: Boolean(input?.force),
-        freshContext: Boolean(input?.freshContext),
-        quotaRefresh: Boolean(input?.quotaRefresh),
-        selectLatest: input?.selectLatest === false ? false : true,
-        includeConversations: input?.includeConversations !== false,
+  const scopeKey = entry && tel.resolveEntryScopeKey(entry);
+  const isolated = entry && (scopeKey !== 'local' || entry._usageScopeVerified !== true);
+  let store;
+  if (isolated) {
+    const documentGeneration = entry.sidebarDocument;
+    let slot = tel._entryStores.get(entry);
+    if (slot?.documentGeneration !== documentGeneration || slot?.scopeKey !== scopeKey) {
+      disposeEntryMetrics(tel, entry);
+      const owns = () => tel._entryStores.get(entry) === slot && entry.sidebarDocument === documentGeneration && !entry.session.closed;
+      const storePromise = import('../../vendor/pulse-dashboard/sidecars/panel/store.mjs').then(({ MetricsStore }) => {
+        if (!owns()) throw new Error('renderer_document_replaced');
+        const client = tel.createScopedRendererClient(entry, scopeKey, { strictEntry: true, metricsStore: true });
+        return new MetricsStore(client, {
+          owns, quotaScopeKey: scopeKey === 'local' ? 'unverified' : scopeKey,
+          background: null, transcripts: null,
+          history: createRendererHistory(),
+        });
       });
-      let usageSnap = null;
-      if (input?.includeUsage === true) {
-        if (!tel._lazyUsage) {
-          await ensureLazyDesktopUsage(tel).catch(() => null);
-        }
-        if (tel._lazyUsage) {
-          if (input?.force) void tel._lazyUsage.sync(true);
-          usageSnap = await tel._lazyUsage
-            .snapshot({ groups: Array.isArray(base?.groups) ? base.groups : null })
-            .catch(() => null);
-        }
-      }
-      const transportMode = tel._lazyStore?.client?.server?.mode === 'renderer-proxy' ? 'renderer-proxy' : '';
-      return { ...base, ...(transportMode ? { transport: transportMode } : {}), usage: usageSnap };
-    };
+      slot = { documentGeneration, scopeKey, storePromise };
+      tel._entryStores.set(entry, slot);
+    }
+    store = await slot.storePromise;
+  } else {
+    if (entry) disposeEntryMetrics(tel, entry);
+    if (!tel._lazyStore) {
+      const { MetricsStore } = await import('../../vendor/pulse-dashboard/sidecars/panel/store.mjs');
+      const activePort = discoverActivePort(tel._overridePort, tel._portFile);
+      tel._lazyStore ??= new MetricsStore({
+        dataDir: resolveTelemetryDataDir(tel),
+        rendererRpc: (m, b) => tel.invokeRendererLsRpc(m, b, { scopeKey: 'local' }),
+        quotaGuard: tel._quotaForceRefreshGuard,
+        ...(activePort ? { cdpPort: activePort } : {}),
+      });
+    }
+    store = tel._lazyStore;
   }
-  const telemetryDataDir = resolveTelemetryDataDir(tel);
-  const activePort = discoverActivePort(tel._overridePort, tel._portFile);
-  const storeModUrl = new URL('../../vendor/pulse-dashboard/sidecars/panel/store.mjs', import.meta.url);
-  const { MetricsStore } = await import(storeModUrl.href);
-  tel._lazyStore = new MetricsStore({
-    dataDir: telemetryDataDir,
-    rendererRpc: (m, b) => tel.invokeRendererLsRpc(m, b, { scopeKey: 'local' }),
-    ...(activePort ? { cdpPort: activePort } : {}),
-  });
-  return ensureMetricsCollector(tel);
+  return async (input) => {
+    if (!isolated) syncClientCdpPort(tel, store);
+    const safeId = input?.conversationId && GUID_RE.test(input.conversationId) ? input.conversationId : null;
+    const base = await store.snapshot({
+      conversationId: safeId,
+      force: Boolean(input?.force),
+      freshContext: Boolean(input?.freshContext),
+      quotaRefresh: Boolean(input?.quotaRefresh),
+      selectLatest: input?.selectLatest === false ? false : true,
+      includeConversations: input?.includeConversations !== false,
+    });
+    if (isolated && !store.owned()) throw new Error('renderer_document_replaced');
+    let usageSnap = null;
+    if (!isolated && input?.includeUsage === true) {
+      if (!tel._lazyUsage) {
+        await ensureLazyDesktopUsage(tel).catch(() => null);
+      }
+      if (tel._lazyUsage) {
+        if (input?.force) void tel._lazyUsage.sync(true);
+        usageSnap = await tel._lazyUsage
+          .snapshot({ groups: Array.isArray(base?.groups) ? base.groups : null })
+          .catch(() => null);
+      }
+    }
+    const transportMode = store.client?.server?.mode === 'renderer-proxy' ? 'renderer-proxy' : '';
+    return { ...base, ...(transportMode ? { transport: transportMode } : {}), usage: usageSnap };
+  };
 }
 
 export async function ensureLsClient(tel) {
@@ -178,6 +231,7 @@ export async function ensureLsClient(tel) {
   tel._lazyLsClient = new AntigravityClient({
     rendererRpc: (m, b) => tel.invokeRendererLsRpc(m, b),
     scopeResolver: () => tel.resolveActiveRpcScope(),
+    quotaGuard: tel._quotaForceRefreshGuard,
     ...(activePort ? { cdpPort: activePort } : {}),
   });
   return tel._lazyLsClient;

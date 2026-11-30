@@ -151,6 +151,7 @@ export class PrismDaemon extends PrismDaemonCompatBase {
     });
 
     this.sessionRegistry = new SessionRegistry({
+      onDisposeEntryMetrics: entry => this.telemetrySubsystem.disposeEntryMetrics(entry),
       listPagesFallbackIntervalMs,
       getCdp,
       isRunning: () => this.daemonLoop.running,
@@ -422,7 +423,7 @@ export class PrismDaemon extends PrismDaemonCompatBase {
   _resolveTelemetryDataDir() { return this._s().telemetrySubsystem.resolveDataDir(); }
   _syncClientCdpPort(c) { return this._s().telemetrySubsystem.syncClientCdpPort(c); }
   ensureLazyDesktopUsage() { return this._s().telemetrySubsystem.ensureLazyDesktopUsage(); }
-  ensureMetricsCollector() { return this._s().telemetrySubsystem.ensureMetricsCollector(); }
+  ensureMetricsCollector(entry = null) { return this._s().telemetrySubsystem.ensureMetricsCollector(entry); }
   ensureLsClient() { return this._s().telemetrySubsystem.ensureLsClient(); }
   _resolveActiveUsageCachePath() { return this._s().telemetrySubsystem.resolveUsageCachePath(); }
   _loadUsageDiskCache() { return this._s().telemetrySubsystem.loadUsageDiskCache(); }

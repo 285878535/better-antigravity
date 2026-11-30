@@ -367,7 +367,12 @@ const TELEMETRY_REMOVE_EXPRESSION = `(() => {
   try { (window.__agPrism || window.__agClaudeStyle)?.detachTelemetry?.(); } catch {}
   try { (window.__agCsPulseBridgeInst || globalThis.__agCsPulseBridgeInst)?.destroy?.(); } catch {}
   try { (window.__agPrismTelemetry || globalThis.__agPrismTelemetry)?.destroy?.(); } catch {}
-  try { document.querySelectorAll?.('[data-ag-prism-fallback="1"]')?.forEach?.((n) => n.remove()); } catch {}
+  try { document.querySelectorAll?.('[data-ag-prism-fallback="1"],style[data-pv-static="1"]')?.forEach?.((n) => n.remove()); } catch {}
+  try {
+    document.querySelectorAll?.('#ag-prism-pulse-bar,[data-ag-prism-pulse-bar],[data-ag-prism-fallback="1"],#ag-pulse-status-bar,[data-ag-pulse-bar="true"]')?.forEach?.((host) => {
+      host?.shadowRoot?.querySelectorAll?.('style[data-pv-static="1"]')?.forEach?.((n) => n.remove());
+    });
+  } catch {}
   try {
     document.querySelectorAll?.('[data-ag-prism-hidden="1"]')?.forEach?.((el) => {
       el.removeAttribute('data-ag-prism-hidden');
@@ -377,7 +382,7 @@ const TELEMETRY_REMOVE_EXPRESSION = `(() => {
       }
     });
   } catch {}
-  for (const k of ['__agPrismTelemetry','__agVialCore','__agCsPulseVialBridge','__agCsPulseBridgeInst','__agPrismMetricsBridge','__agPulseExternalBridge']) {
+  for (const k of ['__agPrismTelemetry','__agVialCore','__agPrismCapsuleSkin','__agCsPulseVialBridge','__agCsPulseBridgeInst','__agPrismMetricsBridge','__agPulseExternalBridge']) {
     try { delete window[k]; } catch {}
     try { delete globalThis[k]; } catch {}
   }

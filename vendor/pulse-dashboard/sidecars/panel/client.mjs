@@ -8,7 +8,7 @@ import { platformPaths } from '../../compat/platform.mjs';
 import { discoverProcesses, httpLogPorts, extractHubPort } from './discovery.mjs';
 import { TrajectoryJson } from './trajectory-json.mjs';
 import { TrajectoryReader } from './trajectory-reader.mjs';
-import { QuotaForceRefreshGuard } from '../../../../src/daemon/quota-guard.mjs';
+import { QuotaForceRefreshGuard, quotaAccountHash, quotaContextKey, withoutQuotaForce } from '../../../../src/daemon/quota-guard.mjs';
 
 const SERVICE = '/exa.language_server_pb.LanguageServerService/';
 const MAX_PROXY_BYTES = 8 * 1024 * 1024;
@@ -84,7 +84,7 @@ export function serverFromDiscovery(log, processes) {
 }
 
 export class AntigravityClient {
-  constructor({ paths = platformPaths, readLog = readFile, logStat = stat, processes = discoverProcesses, now = Date.now, onRpc = null, cdpPort = null, debugPort = null, rendererRpc = null, scopeResolver = null } = {}) {
+  constructor({ paths = platformPaths, readLog = readFile, logStat = stat, processes = discoverProcesses, now = Date.now, onRpc = null, cdpPort = null, debugPort = null, rendererRpc = null, scopeResolver = null, quotaGuard = null } = {}) {
     this.paths = paths;
     this.readLog = readLog;
     this.logStat = logStat;
@@ -99,7 +99,8 @@ export class AntigravityClient {
     this._proxyTrajInFlight = new Map();
     this.agent = new HttpAgent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 2, maxFreeSockets: 2, timeout: 25000 });
     this.reader = new TrajectoryReader(this);
-    this._quotaForceRefreshGuard = new QuotaForceRefreshGuard({ now: this.now });
+    this._rendererOwnsQuotaGuard = !!quotaGuard;
+    this._quotaForceRefreshGuard = quotaGuard || new QuotaForceRefreshGuard({ now: this.now });
   }
   server = null;
   discoveredAt = 0;
@@ -511,35 +512,25 @@ export class AntigravityClient {
   }
 
   async call(method, body = {}, retry = true) {
-    let effectiveBody = body;
-    if (method === 'RetrieveUserQuotaSummary' && this._quotaForceRefreshGuard && retry) {
-      const decision = this._quotaForceRefreshGuard.prepare(body);
-      if (decision.action === 'cached') return decision.result;
-      effectiveBody = decision.body;
-    }
     const scope = this._resolveScopeKey();
     const slot = this._discoverySlot(scope);
     const server = await this.discover(false, scope);
-    if (server && server.mode === 'renderer-proxy') {
-      try {
-        const res = await this._callRendererProxy(method, effectiveBody);
-        if (method === 'RetrieveUserQuotaSummary') this._quotaForceRefreshGuard?.recordSuccess(res);
-        return res;
-      } catch (error) {
-        if (error?.nonTransport === true || NON_TRANSPORT_PROXY_ERR_RE.test(String(error?.message || ''))) throw error;
-        if (slot.server === server) {
-          slot.server = null;
-          slot.discoveryError = error;
-          slot.retryAt = Math.max(slot.retryAt, slot.lastScanAt + 3000);
-        }
-        if (retry) {
-          await this.discover(true, scope);
-          return this.call(method, effectiveBody, false);
-        }
-        throw error;
-      }
+    const proxy = server.mode === 'renderer-proxy';
+    const quota = method === 'RetrieveUserQuotaSummary';
+    const guard = quota && !(proxy && this._rendererOwnsQuotaGuard) && this._quotaForceRefreshGuard;
+    const context = quota && quotaContextKey(scope, slot.accountHash ?? null);
+    let effectiveBody = quota && !retry ? withoutQuotaForce(body) : body;
+    if (guard) {
+      const decision = guard.prepare(effectiveBody, context);
+      if (decision.action === 'cached') return { ...decision.result, fetchedAt: decision.fetchedAt };
+      effectiveBody = decision.body;
     }
+    const received = result => {
+      if (method === 'GetUserStatus') slot.accountHash = quotaAccountHash(result?.userStatus?.email);
+      return guard && result ? { ...result, fetchedAt: guard.recordSuccess(result, context) } : result;
+    };
     try {
+      if (proxy) return received(await this._callRendererProxy(method, effectiveBody));
       const result = await new Promise((resolve, reject) => {
         const reqBody =
           method === 'GetCascadeTrajectoryGeneratorMetadata' && effectiveBody && typeof effectiveBody === 'object' && effectiveBody.includeMessages === undefined
@@ -607,19 +598,18 @@ export class AntigravityClient {
         req.once('close', () => clearTimeout(deadline));
         req.end(data);
       });
-      if (method === 'RetrieveUserQuotaSummary') this._quotaForceRefreshGuard?.recordSuccess(result);
-      return result;
+      return received(result);
     } catch (error) {
       const endpointLost = [401, 403].includes(error.status) || ['ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ENOTCONN'].includes(error.code);
-      if (!endpointLost) throw error;
+      if (proxy ? error?.nonTransport || NON_TRANSPORT_PROXY_ERR_RE.test(String(error?.message || '')) : !endpointLost) throw error;
       if (slot.server === server) {
         slot.server = null;
         slot.discoveryError = error;
         slot.retryAt = Math.max(slot.retryAt, slot.lastScanAt + 3000);
       }
       if (retry) {
-        await this.discover(false, scope);
-        return this.call(method, body, false);
+        await this.discover(proxy, scope);
+        return this.call(method, effectiveBody, false);
       }
       throw error;
     }

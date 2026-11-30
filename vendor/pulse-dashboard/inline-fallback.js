@@ -276,21 +276,30 @@ if(!mRes){
 mRes=(id,pl)=>{
 const it=PD.get(id);if(!it)return;
 cT(it.timer);PD.delete(id);
+const cache=gLm(),ctx=pl?.quotaContext;
+if(ctx&&ctx!==cache.quotaContext){
+if(it.context!==cache.quotaContext){it.onSettle?.();it.resolve(eSn());return;}
+cache.clear();cache.quotaContext=ctx;
+}
+if(ctx&&ctx!==lS?.quotaContext){
+SC.clear();lS=null;
+for(const ins of IS.values())if(ins.snap&&ins.snap.quotaContext!==ctx)apSn(ins,{quotaContext:ctx,groups:[]});
+}
 let sy=pl,uc=false;
 if(pl&&pl.unchanged===true){
 if(pl.transport===RP)pxM=true;
 const lm=gLm(),ck=it.cid||'',rc=lm.get(ck),pv=rc?.snap||(it.cid&&SC.get(it.cid))||(!it.cid?lS:null);
-if(pv){
+if(pv&&pv.quotaContext===ctx&&(!rc||rc.sig===pl.sig)){
 uc=true;sy=pv;
 if(rc){rc.at=N0();if(isStr(pl.sig)&&pl.sig)rc.sig=pl.sig;}else pLm(it.cid,pv,it.inc,pl.sig,pl.transport);
 if(it.cid)pCS(it.cid,sy);
 if(!lS||!it.cid||actIn()?.cid===it.cid)lS=sy;
-}else sy=gFb(it.cid,null);
+}else sy=eSn();
 }
 if(!uc){
-if(sy&&sy.connection!==LE&&sy.groups?.length>0){
+if(sy&&sy.connection!==LE&&(sy.quotaContext||sy.groups?.length>0)){
 const pv=(it.cid&&SC.get(it.cid))||(!it.cid?lS:null);
-const ks=!sy.speed&&pv?.speed,kc=!sy.conversations?.length&&pv?.conversations?.length;
+const same=pv?.quotaContext===ctx,ks=same&&!sy.speed&&pv?.speed,kc=same&&!sy.conversations?.length&&pv?.conversations?.length;
 sy=ks||kc?{...sy,...(ks?{speed:pv.speed}:{}),...(kc?{conversations:pv.conversations}:{})}:sy;
 if(it.cid)pCS(it.cid,sy);
 if(!lS||!it.cid||actIn()?.cid===it.cid)lS=sy;
@@ -443,12 +452,13 @@ const cid=isStr(si[CK])?si[CK]:null,inc=si[IK]!==false,fb=()=>gFb(cid,scN);
 if(!si.force&&!si.freshContext&&!si.quotaRefresh&&!si.includeUsage&&!isStr(si.lastSig)){
 const lr=gLm().get(cid||'');
 si.lastSig=lr&&lr.sig&&lr.snap&&(!inc||lr.inc)?lr.sig:'';
+if(si.lastSig)si.quotaContext=lr.snap.quotaContext;
 }
 if(w&&isFn(w[MB])){
 return new Promise(resolve=>{
 if(PD.size>=mx(8,IS.size*3)){onS?.();resolve(fb());return;}
 const id=++reqSeq,timer=setTimeout(()=>{PD.delete(id);onS?.();resolve(fb());},si.force||si.quotaRefresh?10000:4500);
-PD.set(id,{resolve,timer,cid,onSettle:onS,syncUi:sUi,inc});
+PD.set(id,{resolve,timer,cid,context:gLm().quotaContext,onSettle:onS,syncUi:sUi,inc});
 try{w[MB](JSON.stringify({id,input:si}));}
 catch{cT(timer);PD.delete(id);onS?.();resolve(fb());}
 });

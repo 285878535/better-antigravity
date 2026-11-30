@@ -282,6 +282,7 @@ export class SessionRegistry {
     this.sessions.set(wsUrl, entry);
 
     session.onClose = () => {
+      this._deps.onDisposeEntryMetrics?.(entry);
       if (entry._healTimer) {
         clearTimeout(entry._healTimer);
         this._managedTimers.delete(entry._healTimer);
@@ -301,6 +302,10 @@ export class SessionRegistry {
         entry.sidebarHostVerified = false;
         entry.sidebarVerifiedDocument = -1;
         entry.sidebarHostContextId = null;
+        this._deps.onDisposeEntryMetrics?.(entry);
+        entry._usageScopeVerified = false;
+        entry.detectedScopeKey = '';
+        entry.quotaAccountHash = null;
         entry.sidebarDocument += 1;
         entry._rendererRpcInstalledDocGen = -1;
         entry.inlineDiffSkipped = false;

@@ -99,6 +99,7 @@ export function computeMetricsSnapshotSig(snap, { includeConversations = true } 
     e: snap.error ?? null,
     se: snap.sessionError ?? null,
     pe: snap.persistenceError ?? null,
+    ...(snap.quotaContext ? { quotaContext: snap.quotaContext } : {}),
     qAt: snap.quotaUpdatedAt ?? null,
     col: col ? [col.state ?? '', col.freshness ?? '', col.kind ?? '', col.lastSuccessAt ?? ''] : null,
     g: pickGroupsSig(snap.groups),
@@ -145,9 +146,10 @@ export function buildMetricsBindingReply(result, input = null) {
   const sig = computeMetricsSnapshotSig(out, { includeConversations });
   if (!sig) return out;
   const bypassDelta = Boolean(safeInput.force || safeInput.freshContext || safeInput.quotaRefresh);
-  if (reqSig && !bypassDelta && reqSig === sig) {
+  if (reqSig && !bypassDelta && reqSig === sig && safeInput.quotaContext === out.quotaContext) {
     return {
       unchanged: true,
+      ...(out.quotaContext ? { quotaContext: out.quotaContext } : {}),
       sig,
       ...(typeof out.transport === 'string' && out.transport ? { transport: out.transport } : {}),
     };

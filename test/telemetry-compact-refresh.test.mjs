@@ -1021,3 +1021,172 @@ test('Telemetry { unchanged: true } broadcasts shared __agPrismMetricsLast snaps
     ctl.destroy();
   }
 });
+
+test('PR #217 store TTL guard: 0 GetUserStatus RPCs inside 60s TTL; quotaRefresh replaces quota on account switch and keeps replay timestamps', async (t) => {
+  let email = 'first@example.test', remaining = 0.2, userStatusCalls = 0, reads = 0;
+  const fetchedAt = Date.now() - 10_000;
+  const store = new MetricsStore({
+    async discover() { return { pid: 1 }; },
+    async call(method) {
+      if (method === 'GetUserStatus') {
+        userStatusCalls++;
+        return { userStatus: { email } };
+      }
+      assert.equal(method, 'RetrieveUserQuotaSummary');
+      reads++;
+      return { fetchedAt, response: { groups: [{ displayName: 'Gemini', buckets: [
+        { bucketId: 'weekly', window: 'weekly', remainingFraction: remaining },
+      ] }] } };
+    },
+  }, { background: null, transcripts: null });
+  t.after(() => store.dispose());
+  const snapshot = (opts = {}) => store.snapshot({ selectLatest: false, ...opts });
+  const a = await snapshot();
+  assert.equal(userStatusCalls, 1);
+  assert.equal(reads, 1);
+  // Routine snapshot inside 60s TTL must hit TTL guard before GetUserStatus (0 RPCs)
+  assert.equal((await snapshot()).quotaContext, a.quotaContext);
+  assert.equal(userStatusCalls, 1, 'Routine snapshot inside 60s TTL must NOT call GetUserStatus');
+  assert.equal(reads, 1);
+  // Account switch with explicit quotaRefresh replaces quota & updates quotaContext while preserving fetchedAt
+  email = 'second@example.test';
+  remaining = 0.8;
+  const b = await snapshot({ quotaRefresh: true });
+  assert.equal(userStatusCalls, 2);
+  assert.equal(reads, 2);
+  assert.equal(b.groups[0].windows.weekly.remaining, 0.8);
+  assert.notEqual(a.quotaContext, b.quotaContext);
+  assert.match(b.quotaContext, /^[a-f0-9]{64}$/);
+  assert.equal(b.quotaUpdatedAt, new Date(fetchedAt).toISOString());
+});
+
+test('Issue #221: multimodal PDF 512K context calibrates non-compacted usage while preserving post-compaction drop and checkpoint isolation', () => {
+  const t0 = '2026-11-30T10:00:00.000Z';
+  const t1 = '2026-11-30T10:00:10.000Z';
+  const tCp = '2026-11-30T10:01:00.000Z';
+
+  // 1) Branch 3 (default chatStartMetadata): host under-reports 30.6K during 82-page PDF, usage = 3278 + 154065 + 0 + 5657 = 163000
+  const pdfChatGen = (stepIdx, estTokens, usageOverride = {}) => ({
+    stepIndices: [stepIdx],
+    chatModel: {
+      model: 1427,
+      modelDisplayName: 'Gemini 4 Carbon (High)',
+      responseModel: 'gemini-4-carbon',
+      usage: {
+        model: 1427,
+        inputTokens: '3278',
+        cacheReadTokens: '154065',
+        cacheWriteTokens: '0',
+        outputTokens: '6000',
+        responseOutputTokens: '5657',
+        thinkingOutputTokens: '343',
+        apiProvider: 'API_PROVIDER_GOOGLE_GEMINI',
+        responseId: `pdf-${stepIdx}`,
+        ...usageOverride,
+      },
+      chatStartMetadata: {
+        createdAt: t0,
+        startStepIndex: Math.max(0, stepIdx - 1),
+        contextWindowMetadata: { estimatedTokensUsed: estTokens, maxContextTokens: 512000 },
+      },
+    },
+  });
+
+  const pdfBranch3 = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    numTotalSteps: 2,
+    numTotalGeneratorMetadata: 1,
+    trajectory: {
+      cascadeId: CID_1,
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: t0 } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: t1, completedAt: t1 }, plannerResponse: { response: 'summary', toolCalls: [] } },
+      ],
+      generatorMetadata: [pdfChatGen(1, 30600)],
+    },
+  });
+  assert.equal(pdfBranch3.context.usedTokens, 163000);
+  assert.equal(pdfBranch3.context.maxTokens, 512000);
+  assert.ok(Math.abs(pdfBranch3.context.usedFraction - 163000 / 512000) < 1e-6);
+
+  // 2) Branch 1 (non-compacted live cwu newer step): still calibrates upward via Math.max
+  const pdfBranch1 = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    numTotalSteps: 3,
+    numTotalGeneratorMetadata: 1,
+    contextWindowUsage: { estimatedTokensUsed: 32000, maxContextTokens: 512000, estimatedAfterCompaction: false, lastStepIndex: 2 },
+    trajectory: {
+      cascadeId: CID_1,
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: t0 } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: t1, completedAt: t1 }, plannerResponse: { response: 'summary', toolCalls: [] } },
+        { type: 'CORTEX_STEP_TYPE_READ_FILE', metadata: { createdAt: t1, completedAt: t1 } },
+      ],
+      generatorMetadata: [pdfChatGen(1, 30600)],
+    },
+  });
+  assert.equal(pdfBranch1.context.usedTokens, 163000);
+  assert.equal(pdfBranch1.context.compacted, undefined);
+
+  // 3) Cap at maxContextTokens (512000) if usage total exceeds 512000
+  const capped = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    numTotalSteps: 2,
+    numTotalGeneratorMetadata: 1,
+    trajectory: {
+      cascadeId: CID_1,
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: t0 } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: t1, completedAt: t1 }, plannerResponse: { response: 'x', toolCalls: [] } },
+      ],
+      generatorMetadata: [pdfChatGen(1, 40000, { inputTokens: '500000', cacheReadTokens: '30000', responseOutputTokens: '5000', outputTokens: '5000' })],
+    },
+  });
+  assert.equal(capped.context.usedTokens, 512000);
+
+  // 4) Post-compaction pass-through: cwuAfterCompact=true keeps low 26K despite prior 163K PDF usage
+  const postCompact = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    numTotalSteps: 3,
+    numTotalGeneratorMetadata: 1,
+    contextWindowUsage: { estimatedTokensUsed: 26000, maxContextTokens: 512000, estimatedAfterCompaction: true, lastStepIndex: 2 },
+    trajectory: {
+      cascadeId: CID_1,
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: t0 } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: t1, completedAt: t1 }, plannerResponse: { response: 'summary', toolCalls: [] } },
+        { type: 'CORTEX_STEP_TYPE_CHECKPOINT', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: tCp, completedAt: tCp }, checkpoint: { checkpointIndex: 1, intentOnly: false, summaryTokens: 26000 } },
+      ],
+      generatorMetadata: [pdfChatGen(1, 30600)],
+    },
+  });
+  assert.equal(postCompact.context.usedTokens, 26000);
+  assert.equal(postCompact.context.compacted, true);
+
+  // 5) Non-main CHECKPOINT generator must NOT pollute main PLANNER_RESPONSE usage calibration
+  const intentCpOnly = trajectoryMetrics({
+    status: 'CASCADE_RUN_STATUS_IDLE',
+    numTotalSteps: 3,
+    numTotalGeneratorMetadata: 2,
+    trajectory: {
+      cascadeId: CID_1,
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_USER_INPUT', metadata: { createdAt: t0 } },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: { createdAt: t1, completedAt: t1 }, plannerResponse: { response: 'summary', toolCalls: [] } },
+        { type: 'CORTEX_STEP_TYPE_CHECKPOINT', status: 'CORTEX_STEP_STATUS_DONE', metadata: { createdAt: tCp, completedAt: tCp }, checkpoint: { checkpointIndex: 1, intentOnly: true } },
+      ],
+      generatorMetadata: [
+        pdfChatGen(1, 30600),
+        {
+          stepIndices: [2],
+          chatModel: {
+            model: 1427,
+            usage: { inputTokens: '900000', cacheReadTokens: '0', cacheWriteTokens: '0', outputTokens: '500', responseOutputTokens: '500', apiProvider: 'API_PROVIDER_GOOGLE_GEMINI', responseId: 'cp-2' },
+            chatStartMetadata: { createdAt: tCp, startStepIndex: 2 },
+          },
+        },
+      ],
+    },
+  });
+  assert.equal(intentCpOnly.context.usedTokens, 163000, 'Checkpoint generator must not override main PLANNER_RESPONSE calibration');
+});

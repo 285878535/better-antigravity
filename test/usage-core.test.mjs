@@ -4596,3 +4596,52 @@ test('PR #49: Home Studio clarifies local-sessions-only scope across all 8 langu
   }
 });
 
+test('Entry metrics isolate SSH, remote and unverified documents from the desktop store', async () => {
+  const { TelemetrySubsystem } = await import('../src/daemon/telemetry-subsystem.mjs');
+  const tel = new TelemetrySubsystem({});
+  const entries = ['ssh:host', 'remote:wsl-debian', ''].map(detectedScopeKey => ({
+    detectedScopeKey, sidebarDocument: 1, session: { closed: false },
+  }));
+  let dispatches = 0;
+  tel.invokeRendererLsRpc = async (method, body, route) => {
+    assert.equal(route.strictEntry, true);
+    assert.ok(entries.includes(route.preferredEntry));
+    dispatches++;
+    if (method === 'GetUserStatus') return { userStatus: { email: 'same@example.test' } };
+    assert.equal(method, 'RetrieveUserQuotaSummary');
+    return { response: { groups: [{ displayName: route.scopeKey, buckets: [] }] } };
+  };
+  const contexts = new Set();
+  for (const entry of entries) {
+    const [a, b] = await Promise.all([tel.ensureMetricsCollector(entry), tel.ensureMetricsCollector(entry)]);
+    const [first, second] = await Promise.all([a({ selectLatest: false, includeUsage: true }), b({ selectLatest: false })]);
+    assert.equal(first.transport, 'renderer-proxy');
+    assert.equal(first.groups[0].name, entry.detectedScopeKey || 'local');
+    assert.equal(first.quotaContext, second.quotaContext);
+    assert.equal(first.usage, null);
+    contexts.add(first.quotaContext);
+  }
+  assert.equal(contexts.size, 3);
+  assert.equal(tel._lazyStore, null);
+  assert.equal(dispatches, 6);
+  const old = await tel._entryStores.get(entries[0]).storePromise;
+  assert.equal(old.background, null);
+  assert.equal(old.transcripts, null);
+  const other = await tel._entryStores.get(entries[1]).storePromise;
+  const record = old.history.save('account-a', 'conversation', { rounds: 3 }, { isCurrent: () => true });
+  assert.equal(old.history.load('account-a', 'conversation'), record);
+  assert.equal(other.history.load('account-a', 'conversation'), undefined);
+  assert.equal(old.history.load('account-b', 'conversation'), undefined);
+  entries[0].sidebarDocument++;
+  await tel.ensureMetricsCollector(entries[0]);
+  assert.equal(old.disposed, true);
+  assert.equal(old.history.load('account-a', 'conversation'), undefined);
+  const stores = await Promise.all([...tel._entryStores.values()].map(slot => slot.storePromise));
+  assert.equal(tel.releaseIdle(true), true);
+  await Promise.resolve();
+  assert.ok(stores.every(s => s.disposed));
+  await tel.ensureMetricsCollector(entries[1]);
+  const last = await tel._entryStores.get(entries[1]).storePromise;
+  await tel.disposeAll();
+  assert.equal(last.disposed, true);
+});

@@ -8,6 +8,7 @@ import {
   normalizeRendererSummaries,
   normalizeRendererTrajectory,
 } from '../../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs';
+import { quotaContextKey, quotaAccountHash, withoutQuotaForce } from './quota-guard.mjs';
 import { FORBIDDEN_SCOPE_SEGMENTS, RPC_ROUTE_STORAGE } from './constants.mjs';
 import serviceLocale from '../utils/service-locale.cjs';
 import storageMessages from '../utils/service-messages-storage.cjs';
@@ -261,8 +262,12 @@ export function createScopedRendererClient(tel, entry, scopeKey, extraOpts = nul
   };
   return {
     server: { port: 0, csrf: '', pid: 0, mode: 'renderer-proxy', scopeKey: safeScope },
+    discover() { return this.server; },
     call: (method, body = {}) => tel.invokeRendererLsRpc(method, body, routeOpts),
     trajectory: (cascadeId, trajOpts = null) => {
+      if (extraOpts?.metricsStore) return tel.invokeRendererLsRpc('GetCascadeTrajectory', {
+        cascadeId, lastStepCount: trajOpts?.lastStepCount, lastStepSig: trajOpts?.lastStepSig,
+      }, routeOpts);
       const cid = String(cascadeId || '').trim().toLowerCase();
       if (!cid) return tel.invokeRendererLsRpc('GetCascadeTrajectory', { cascadeId }, routeOpts);
       const bypassCache = Boolean(trajOpts && typeof trajOpts === 'object' && (trajOpts.force || trajOpts.freshContext));
@@ -345,12 +350,6 @@ export function resolveActiveRpcScope(tel) {
 }
 
 export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
-  let effectiveBody = body;
-  if (method === 'RetrieveUserQuotaSummary' && tel._quotaForceRefreshGuard) {
-    const decision = tel._quotaForceRefreshGuard.prepare(body);
-    if (decision.action === 'cached') return decision.result;
-    effectiveBody = decision.body;
-  }
   const asyncCtx = RPC_ROUTE_STORAGE.getStore();
   const routeOpts = opts || (asyncCtx && asyncCtx.owner === tel ? asyncCtx : null);
   const telLang = resolveServiceLocale(
@@ -363,9 +362,23 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
   }
   const timeoutMs = method === 'Probe' ? 2600 : 12000;
   let lastErr = null;
+  let dispatchedQuota = false;
   for (const entry of candidates) {
+    const generation = entry.sidebarDocument;
+    const scopeKey = resolveEntryScopeKey(entry);
+    const unverified = scopeKey === 'local' && (routeOpts?.strictEntry || entry._usageScopeVerified === false) && !entry._usageScopeVerified;
+    const context = method === 'RetrieveUserQuotaSummary' && quotaContextKey(unverified ? 'unverified' : scopeKey, entry.quotaAccountHash ?? null);
+    let effectiveBody = body;
+    if (context) {
+      if (dispatchedQuota) effectiveBody = withoutQuotaForce(body);
+      const decision = tel._quotaForceRefreshGuard.prepare(effectiveBody, context, !unverified);
+      if (decision.action === 'cached') return { ...decision.result, fetchedAt: decision.fetchedAt };
+      effectiveBody = decision.body;
+      dispatchedQuota = true;
+    }
     try {
       const res = await evalRendererRpcOnEntry(entry, method, effectiveBody, timeoutMs, { useSend: false });
+      if (entry.sidebarDocument !== generation || entry.session.closed) throw new Error('renderer_document_replaced');
       if (!res || res.ok !== true) {
         lastErr = new Error(String(res?.error || 'renderer_ls_unavailable'));
         continue;
@@ -374,6 +387,7 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
       if (method === 'Probe') return raw;
       if (method === 'GetUserStatus') {
         const normalized = normalizeRendererUserStatus(raw);
+        entry.quotaAccountHash = quotaAccountHash(normalized.userStatus.email);
         const labels = extractModelLabelMap(normalized);
         if (labels.size > 0) {
           if (!tel._rendererModelLabels) tel._rendererModelLabels = new Map();
@@ -386,8 +400,7 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
       }
       if (method === 'RetrieveUserQuotaSummary') {
         const normalized = normalizeRendererQuotaSummary(raw);
-        tel._quotaForceRefreshGuard?.recordSuccess(normalized);
-        return normalized;
+        return { ...normalized, fetchedAt: tel._quotaForceRefreshGuard.recordSuccess(normalized, context) };
       }
       if (method === 'GetAllCascadeTrajectories') {
         const scopeHint = normalizeUsageScopeKey(raw?.scopeHint || '');

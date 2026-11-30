@@ -218,6 +218,7 @@ async function handleMetricsBinding(rpc, entry, payload, executionContextId) {
   if (!reqId) return;
 
   const tel = rpc.telemetrySubsystem;
+  const documentGeneration = entry.sidebarDocument;
   let result;
   if (!tel._customMetricsProvider && tel.isDisabled()) {
     tel.releaseIdle(true);
@@ -225,7 +226,7 @@ async function handleMetricsBinding(rpc, entry, payload, executionContextId) {
   } else {
     tel.beginActivity();
     try {
-      const collector = await tel.ensureMetricsCollector();
+      const collector = await tel.ensureMetricsCollector(entry);
       result = await collector(parsed.input || {});
     } catch (err) {
       result = { connection: 'offline', error: sanitizeSecretText(err?.message || 'Metrics unavailable'), speed: null, groups: [] };
@@ -236,6 +237,7 @@ async function handleMetricsBinding(rpc, entry, payload, executionContextId) {
       }
     }
   }
+  if (entry.session.closed || entry.sidebarDocument !== documentGeneration) return;
   result = buildMetricsBindingReply(result, parsed?.input);
   const safeId = Number(reqId) | 0;
   const expr = `window.__agPrismMetricsResolve && window.__agPrismMetricsResolve(${safeId}, ${formatJsonArgForEval(result)})`;

@@ -5,6 +5,7 @@ import { BackgroundStatistics } from './background-statistics.mjs';
 import { dirname, join } from 'node:path';
 import { collectionFailure } from './collection-state.mjs';
 import { createHash } from 'node:crypto';
+import { quotaAccountHash, quotaContextKey } from '../../../../src/daemon/quota-guard.mjs';
 import { AntigravityClient } from './client.mjs';
 import { quotaMetrics, trajectoryMetrics } from './metrics.mjs';
 import { SessionHistory, usableMetrics, reconcileMetrics, safeMetrics } from './history.mjs';
@@ -118,18 +119,19 @@ export class MetricsStore {
     const cdpPort = opts.cdpPort ?? opts.debugPort ?? null;
     const client = isClientInstance
       ? clientOrOpts
-      : (opts.client || new AntigravityClient({ ...(cdpPort ? { cdpPort } : {}), ...(typeof opts.rendererRpc === 'function' ? { rendererRpc: opts.rendererRpc } : {}), ...(opts.dataDir ? { paths: () => platformPaths({ dataDir: resolvedDataDir }) } : {}) }));
+      : (opts.client || new AntigravityClient({ quotaGuard: opts.quotaGuard, ...(cdpPort ? { cdpPort } : {}), ...(typeof opts.rendererRpc === 'function' ? { rendererRpc: opts.rendererRpc } : {}), ...(opts.dataDir ? { paths: () => platformPaths({ dataDir: resolvedDataDir }) } : {}) }));
     if (cdpPort && typeof client.setCdpPort === 'function') client.setCdpPort(cdpPort);
 
     const history = opts.history || new SessionHistory(join(resolvedDataDir, 'history-v1'));
     const onTrajectory = opts.onTrajectory || null;
     const onBackgroundResult = opts.onBackgroundResult || null;
     const background = opts.background;
-    const transcripts = opts.transcripts !== undefined ? opts.transcripts : new TranscriptReader();
+    const transcripts = opts.transcripts;
     const owns = opts.owns || (() => true);
 
     this.dataDir = resolvedDataDir;
     this.client = client;
+    this.quotaScopeKey = opts.quotaScopeKey;
     this.history = history;
     this.onTrajectory = onTrajectory;
     this.onBackgroundResult = onBackgroundResult;
@@ -239,13 +241,13 @@ export class MetricsStore {
     if (!this.owned()) throw new Error('后台已重新连接，请等待刷新');
     if (!force && this.quota && Date.now() - this.quotaAt < 60000) return;
     if (this.quotaPending) return this.quotaPending;
-    const epoch = this.epoch;
+    let epoch = this.epoch;
     this.quotaPending = (async () => {
       const user = await this.client.call('GetUserStatus');
       if (!this.owned() || epoch !== this.epoch) throw new Error('后台已重新连接，请等待刷新');
-      const email = user.userStatus?.email;
-      const identity = email ? createHash('sha256').update(email).digest('hex') : null;
+      const identity = quotaAccountHash(user.userStatus?.email);
       if (identity !== this.identity) {
+        epoch = ++this.epoch;
         this.background?.reset();
         this.delegated.reset();
         this.transcripts?.reset();
@@ -258,11 +260,13 @@ export class MetricsStore {
         this.clearUsagePersistenceErrors();
       }
       this.identity = identity;
+      let fetchedAt;
       let primaryQuota = null;
       let quotaErr = null;
       try {
         const response = await this.client.call('RetrieveUserQuotaSummary', force ? { forceRefresh: true } : {});
         if (!this.owned() || epoch !== this.epoch || identity !== this.identity) throw new Error('后台已重新连接，请等待刷新');
+        fetchedAt = response?.fetchedAt ?? Date.now();
         primaryQuota = quotaMetrics(response);
       } catch (err) {
         if (!this.owned() || epoch !== this.epoch || identity !== this.identity) throw new Error('后台已重新连接，请等待刷新');
@@ -281,7 +285,7 @@ export class MetricsStore {
         if (quotaErr) throw quotaErr;
       }
       this.quota = Array.isArray(primaryQuota) ? primaryQuota : [];
-      this.quotaAt = Date.now();
+      this.quotaAt = fetchedAt ?? Date.now();
     })().finally(() => { this.quotaPending = null; });
     return this.quotaPending;
   }
@@ -576,6 +580,7 @@ export class MetricsStore {
       sessionError,
       collection,
       serverTime: new Date().toISOString(),
+      quotaContext: quotaContextKey(this.quotaScopeKey || this.client.server?.scopeKey || 'local', this.identity),
       quotaUpdatedAt: this.quotaAt ? new Date(this.quotaAt).toISOString() : null,
       groups: this.quota || [],
       speed,

@@ -606,7 +606,8 @@ test('3. pulse-vial-bridge 0 :has(), GPU-only pv-in, data-has-quota sync, domBus
         beginActivity() { this._telemetryInFlight += 1; },
         endActivity() { this._telemetryInFlight -= 1; },
         releaseIdle() {},
-        async ensureMetricsCollector() {
+        async ensureMetricsCollector(entry) {
+          assert.equal(entry, fakeEntry);
           return async () => ({ connection: 'live', speed: null, groups: [], conversations: [{ id: 'a' }, { id: 'b' }] });
         },
       },
@@ -1177,6 +1178,7 @@ test('8. Wave P3-D: Metrics delta {unchanged:true} protocol, client.mjs incremen
     connection: 'live',
     transport: 'renderer-proxy',
     sig: 'abcd1234ef567890',
+    quotaContext: 'account-a',
     groups: [{ id: 'gemini', name: 'Gemini', windows: { '5h': { remainingFraction: 0.78, available: true } } }],
     speed: {
       model: 'Gemini 4',
@@ -1189,7 +1191,7 @@ test('8. Wave P3-D: Metrics delta {unchanged:true} protocol, client.mjs incremen
     const req = JSON.parse(raw);
     lastReqInput = req.input;
     const payload = replyMode === 'unchanged'
-      ? { unchanged: true, sig: proxySnap.sig, transport: 'renderer-proxy' }
+      ? { unchanged: true, sig: proxySnap.sig, quotaContext: proxySnap.quotaContext, transport: 'renderer-proxy' }
       : proxySnap;
     queueMicrotask(() => env.win.__agPrismMetricsResolve?.(req.id, payload));
   };
@@ -1235,6 +1237,7 @@ test('8. Wave P3-D: Metrics delta {unchanged:true} protocol, client.mjs incremen
     // Server returns { unchanged: true } on next explicit refresh -> frontend restores cached full snapshot cleanly
     replyMode = 'unchanged';
     const restored = await ctl.refresh();
+    assert.equal(lastReqInput.quotaContext, proxySnap.quotaContext);
     assert.equal(lastReqInput.lastSig, proxySnap.sig, 'Frontend must send cached lastSig on subsequent requests');
     assert.equal(restored.speed.context.usedTokens, 51200, 'Unchanged delta response must restore cached full snapshot');
   } finally {
@@ -1281,4 +1284,14 @@ test('9. Security regression (CodeQL #45): metrics-delta uses SHA-256 instead of
   const expectedSha256 = crypto.createHash('sha256').update(JSON.stringify(expectedCore)).digest('hex').slice(0, 16);
   assert.equal(sigNoConv, expectedSha256, 'computeMetricsSnapshotSig must match SHA-256 16-hex digest');
   assert.equal(computeMetricsSnapshotSig(null), '');
+});
+
+test('Metrics delta requires the same quota context even for identical quota values', async () => {
+  const { buildMetricsBindingReply } = await import('../src/daemon/metrics-delta.mjs');
+  const snap = { groups: [], quotaContext: 'account-a' };
+  const first = buildMetricsBindingReply(snap, { lastSig: '' });
+  const request = { lastSig: first.sig, quotaContext: snap.quotaContext };
+  assert.equal(buildMetricsBindingReply(snap, request).unchanged, true);
+  assert.equal(buildMetricsBindingReply(snap, { ...request, quotaContext: 'account-b' }).unchanged, undefined);
+  assert.notEqual(buildMetricsBindingReply({ ...snap, quotaContext: 'account-b' }, request).sig, first.sig);
 });
