@@ -1773,7 +1773,7 @@ test('red-team #229 [P1-2] & #230 [P0-1, P1-7, P2-3, P2-4]: no bootWpCfg token i
   assert.equal(css.includes(':has('), false, 'WALLPAPER_CSS must contain 0 :has()');
   assert.equal(checkBalancedBraces(css), true, 'WALLPAPER_CSS must have balanced braces');
   assert.match(css, /#ag-prism-wallpaper-root\{[^}]*z-index:-1;[^}]*background:var\(--body-background,var\(--background,#0B0B0E\)\)/);
-  assert.ok(css.includes('html[data-ag-wp-live]>body{background-color:transparent !important;'), 'Must make body background transparent when wallpaper is live');
+  assert.match(css, /html(?:\[data-ag-wp-live\])+>body\{background-color:transparent !important;/, 'Must make body background transparent when wallpaper is live');
   assert.ok(css.includes('[data-main-content-body]'), 'Must include [data-main-content-body] translucency for palette="host"');
   assert.ok(css.includes('aside,[data-testid="sidebar-split"]>div:first-child'), 'Must include sidebar translucency');
   assert.ok(css.includes('[data-testid="conversation-view"]::before{display:none !important;'), 'Must hide opaque top fade seam on conversation-view');
@@ -1947,30 +1947,26 @@ test('Issue #59 regression: WALLPAPER_CSS penetrates v2.34+ inset-shell, sheet, 
   assert.equal(/\binnerHTML\b/.test(codeWithoutComments), false, 'wallpaper-client.js must contain 0 innerHTML usage');
 
   // Dark + light outer shell & sheet containers must be transparent under concise html[data-ag-wp-live] gate (no outer color-mix stacking)
-  assert.ok(
-    css.includes(
-      'html[data-ag-wp-live] :is(.agy-shell,.agy-inset-shell,.agy-sheet,[data-ag-cs-home-sheet="1"],[data-main-content-body]){background:transparent !important;background-color:transparent !important;}'
-    ),
+  assert.match(
+    css,
+    /html(?:\[data-ag-wp-live\])+ :is\(\.agy-shell,\.agy-inset-shell,\.agy-sheet,\[data-ag-cs-home-sheet="1"\],\[data-main-content-body\]\)\{background:transparent !important;background-color:transparent !important;\}/,
     'Outer shell/inset-shell/sheet/home-sheet/main-content-body must be transparent under html[data-ag-wp-live]'
   );
-  assert.ok(
-    css.includes(
-      'html[data-ag-wp-live="dark"]:not([data-ag-prism-wp-stage]) :is(aside,[data-testid="sidebar-split"]>div:first-child,.agy-shell .bg-sidebar)'
-    ),
+  assert.match(
+    css,
+    /html\[data-ag-wp-live="dark"\](?:\[data-ag-wp-live\])*:not\(\[data-ag-prism-wp-stage\]\) :is\(aside,\[data-testid="sidebar-split"\]>div:first-child,\.agy-shell \.bg-sidebar\)/,
     'Dark mode html[data-ag-wp-live="dark"] must style sidebar translucency including .agy-shell .bg-sidebar'
   );
-  assert.ok(
-    css.includes(
-      'html[data-ag-wp-live="light"]:not([data-ag-prism-wp-stage]) :is(aside,[data-testid="sidebar-split"]>div:first-child,.agy-shell .bg-sidebar)'
-    ),
+  assert.match(
+    css,
+    /html\[data-ag-wp-live="light"\](?:\[data-ag-wp-live\])*:not\(\[data-ag-prism-wp-stage\]\) :is\(aside,\[data-testid="sidebar-split"\]>div:first-child,\.agy-shell \.bg-sidebar\)/,
     'Light mode html[data-ag-wp-live="light"] must style sidebar translucency including .agy-shell .bg-sidebar'
   );
 
   // Nested two-layer flex-1 containers inside .agy-sheet must be transparent under html[data-ag-wp-live]
-  assert.ok(
-    css.includes(
-      'html[data-ag-wp-live] .agy-sheet>div.flex-1.min-h-0.flex.flex-col,html[data-ag-wp-live] .agy-sheet>div.flex-1.min-h-0.flex.flex-col>div.flex-1.min-w-0.h-full{background:transparent !important;background-color:transparent !important;}'
-    ),
+  assert.match(
+    css,
+    /html(?:\[data-ag-wp-live\])+ \.agy-sheet>div\.flex-1\.min-h-0\.flex\.flex-col,html(?:\[data-ag-wp-live\])+ \.agy-sheet>div\.flex-1\.min-h-0\.flex\.flex-col>div\.flex-1\.min-w-0\.h-full\{background:transparent !important;background-color:transparent !important;\}/,
     'Nested .agy-sheet > div.flex-1.min-h-0.flex.flex-col and > div.flex-1.min-w-0.h-full must be transparent'
   );
 
@@ -1979,12 +1975,14 @@ test('Issue #59 regression: WALLPAPER_CSS penetrates v2.34+ inset-shell, sheet, 
   assert.equal(sidebarMatches.length, 2, 'Dark & light html[data-ag-wp-live=*] sidebar selectors must include .agy-shell .bg-sidebar after existing order');
 
   // Tuned conversation seat scrims (dark default ~52%, light default ~66%, customizable via --ag-prism-wp-conv-scrim)
-  assert.ok(
-    css.includes('html[data-ag-wp-live="dark"]:not([data-ag-prism-wp-stage]) [data-ag-cs-conv-seat="1"]{background-color:color-mix(in srgb,var(--background,#0B0B0E) var(--ag-prism-wp-conv-scrim,52%),transparent) !important;}'),
+  assert.match(
+    css,
+    /html\[data-ag-wp-live="dark"\](?:\[data-ag-wp-live\])*:not\(\[data-ag-prism-wp-stage\]\) \[data-ag-cs-conv-seat="1"\]\{background-color:color-mix\(in srgb,var\(--background,#0B0B0E\) var\(--ag-prism-wp-conv-scrim,52%\),transparent\) !important;\}/,
     'Dark conv-seat scrim should default to 52% color-mix and honor --ag-prism-wp-conv-scrim'
   );
-  assert.ok(
-    css.includes('html[data-ag-wp-live="light"]:not([data-ag-prism-wp-stage]) [data-ag-cs-conv-seat="1"]{background-color:color-mix(in srgb,var(--background,#F4F7FB) var(--ag-prism-wp-conv-scrim,66%),transparent) !important;}'),
+  assert.match(
+    css,
+    /html\[data-ag-wp-live="light"\](?:\[data-ag-wp-live\])*:not\(\[data-ag-prism-wp-stage\]\) \[data-ag-cs-conv-seat="1"\]\{background-color:color-mix\(in srgb,var\(--background,#F4F7FB\) var\(--ag-prism-wp-conv-scrim,66%\),transparent\) !important;\}/,
     'Light conv-seat scrim should default to 66% color-mix and honor --ag-prism-wp-conv-scrim'
   );
 

@@ -6,9 +6,9 @@
   const G = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
   if (!G) return;
 
-  const WP_LIVE = 'html[data-ag-wp-live]';
-  const WP_DARK = 'html[data-ag-wp-live="dark"]';
-  const WP_LIGHT = 'html[data-ag-wp-live="light"]';
+  const WP_LIVE = `html${'[data-ag-wp-live]'.repeat(9)}`;
+  const WP_DARK = `html[data-ag-wp-live="dark"]${'[data-ag-wp-live]'.repeat(8)}`;
+  const WP_LIGHT = `html[data-ag-wp-live="light"]${'[data-ag-wp-live]'.repeat(8)}`;
   const WP_TINT_COMMON = `${WP_LIVE}:is([data-ag-wp-adaptive-tint="1"],[data-ag-wp-tint="1"])`;
   const WP_TINT_D = `${WP_DARK}:is([data-ag-wp-adaptive-tint="1"],[data-ag-wp-tint="1"])`;
   const WP_TINT_L = `${WP_LIGHT}:is([data-ag-wp-adaptive-tint="1"],[data-ag-wp-tint="1"])`;

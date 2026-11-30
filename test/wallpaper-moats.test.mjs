@@ -1121,3 +1121,133 @@ test('wave-i-a2-timeline-b3-gallery-and-trough: secondary module registration, z
   assert.equal(stageCss.includes('autoscroll-viewport'), false);
   client.destroy();
 });
+
+test('wave-j-specificity-guard: WALLPAPER_CSS_DARK & LIGHT transparent shell rules strictly beat style.css !important backgrounds with 0 :not() regression', () => {
+  const cssPack = require(path.join(ROOT, 'src', 'compiler', 'css-pack.cjs'));
+  const cssFlatten = require(path.join(ROOT, 'src', 'compiler', 'css-flatten.cjs'));
+  const { WALLPAPER_CSS_DARK, WALLPAPER_CSS_LIGHT } = require(path.join(WP_DIR, 'optics-css.js'));
+
+  const splitTop = (str, sep) => {
+    const out = []; let cur = '', dp = 0, db = 0, q = '';
+    for (let i = 0; i < str.length; i++) {
+      const ch = str[i];
+      if (q) { cur += ch; if (ch === '\\') { cur += str[++i] || ''; } else if (ch === q) q = ''; continue; }
+      if (ch === '"' || ch === "'") { q = ch; cur += ch; continue; }
+      if (ch === '(') dp++; else if (ch === ')') dp = Math.max(0, dp - 1);
+      else if (ch === '[') db++; else if (ch === ']') db = Math.max(0, db - 1);
+      if (dp === 0 && db === 0 && ch === sep) { out.push(cur.trim()); cur = ''; } else cur += ch;
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  };
+  const calcSpec = (sel) => {
+    let a = 0, b = 0, c = 0, i = 0;
+    while (i < sel.length) {
+      const ch = sel[i];
+      if (ch === '#') { a++; i++; while (i < sel.length && /[a-zA-Z0-9_-]/.test(sel[i])) i++; }
+      else if (ch === '.') { b++; i++; while (i < sel.length && /[a-zA-Z0-9_-]/.test(sel[i])) i++; }
+      else if (ch === '[') {
+        b++; i++; let q = '';
+        while (i < sel.length) {
+          if (q) { if (sel[i] === '\\') i++; else if (sel[i] === q) q = ''; }
+          else if (sel[i] === '"' || sel[i] === "'") q = sel[i];
+          else if (sel[i] === ']') { i++; break; }
+          i++;
+        }
+      } else if (ch === ':') {
+        if (sel[i + 1] === ':') { c++; i += 2; while (i < sel.length && /[a-zA-Z0-9_-]/.test(sel[i])) i++; }
+        else {
+          i++; let name = ''; while (i < sel.length && /[a-zA-Z0-9_-]/.test(sel[i])) name += sel[i++];
+          if (sel[i] === '(') {
+            let dp = 1, start = ++i, q = '';
+            while (i < sel.length && dp > 0) {
+              if (q) { if (sel[i] === '\\') i++; else if (sel[i] === q) q = ''; }
+              else if (sel[i] === '"' || sel[i] === "'") q = sel[i];
+              else if (sel[i] === '(') dp++; else if (sel[i] === ')') dp--;
+              i++;
+            }
+            const inner = sel.slice(start, i - 1);
+            if (name === 'is' || name === 'not' || name === 'has') {
+              let best = [0, 0, 0];
+              for (const sub of splitTop(inner, ',')) {
+                const sp = calcSpec(sub);
+                if (sp[0] > best[0] || (sp[0] === best[0] && (sp[1] > best[1] || (sp[1] === best[1] && sp[2] > best[2])))) best = sp;
+              }
+              a += best[0]; b += best[1]; c += best[2];
+            } else if (name !== 'where') b++;
+          } else { if (name === 'before' || name === 'after' || name === 'first-line' || name === 'first-letter') c++; else b++; }
+        }
+      } else if (/[a-zA-Z]/.test(ch)) { c++; while (i < sel.length && /[a-zA-Z0-9_-]/.test(sel[i])) i++; }
+      else i++;
+    }
+    return [a, b, c];
+  };
+  const cmpSpec = (x, y) => (x[0] - y[0]) || (x[1] - y[1]) || (x[2] - y[2]);
+  const parseFlatRules = (css) => {
+    const out = []; let idx = 0;
+    while (idx < css.length) {
+      const ob = css.indexOf('{', idx); if (ob < 0) break;
+      const hdr = css.slice(idx, ob).trim(); let dp = 1, j = ob + 1;
+      while (j < css.length && dp > 0) { if (css[j] === '{') dp++; else if (css[j] === '}') dp--; j++; }
+      const body = css.slice(ob + 1, j - 1);
+      if (!hdr.startsWith('@')) out.push({ hdr, body });
+      idx = j;
+    }
+    return out;
+  };
+
+  const rawStyle = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  const flatStyle = cssPack.minifyCss(cssFlatten.flattenNestedCss(cssPack.minifyCss(rawStyle)));
+  const styleRules = parseFlatRules(flatStyle);
+  const targets = [
+    { name: 'body', re: /(?:^|[\s>])body(?::not|\[|$)/, wpMatch: (r) => r.hdr.includes('>body') && r.body.includes('background-color:transparent !important') },
+    { name: '.agy-shell', re: /\.agy-shell/, wpMatch: (r) => r.hdr.includes(':is(.agy-shell,.agy-inset-shell,.agy-sheet') && r.body.includes('transparent !important') },
+    { name: '.agy-sheet', re: /\.agy-sheet/, wpMatch: (r) => r.hdr.includes(':is(.agy-shell,.agy-inset-shell,.agy-sheet') && r.body.includes('transparent !important') },
+    { name: '[data-ag-cs-conv-seat="1"]', re: /\[data-ag-cs-conv-seat="1"\]/, wpMatch: (r) => r.hdr.includes('[data-ag-cs-conv-seat="1"]') && !r.hdr.includes('::') && r.body.includes('background-color:transparent !important') },
+  ];
+
+  for (const t of targets) {
+    let styleMax = [0, 0, 0];
+    for (const r of styleRules) {
+      if (!r.body.includes('!important') || !/background/.test(r.body)) continue;
+      for (const s of splitTop(r.hdr, ',')) {
+        if (s.includes(':not([data-ag-prism-wallpaper="on"])') || s.includes(':not([data-ag-prism-wallpaper=on])')) continue;
+        if (t.re.test(s)) {
+          const sp = calcSpec(s);
+          if (sp[0] === 0 && cmpSpec(sp, styleMax) > 0) styleMax = sp;
+        }
+      }
+    }
+    for (const [label, wpCss] of [['DARK', WALLPAPER_CSS_DARK], ['LIGHT', WALLPAPER_CSS_LIGHT]]) {
+      const wpRules = parseFlatRules(wpCss).filter(t.wpMatch);
+      assert.ok(wpRules.length >= 1, `${label} must include transparent rule for ${t.name}`);
+      let wpMax = [0, 0, 0];
+      for (const r of wpRules) {
+        assert.equal(r.hdr.includes(':not('), false, `${label} transparent rule for ${t.name} must contain 0 :not()`);
+        for (const s of splitTop(r.hdr, ',')) {
+          if (t.re.test(s)) {
+            const sp = calcSpec(s);
+            if (cmpSpec(sp, wpMax) > 0) wpMax = sp;
+          }
+        }
+      }
+      assert.ok(
+        cmpSpec(wpMax, styleMax) > 0,
+        `${label} ${t.name} specificity ${JSON.stringify(wpMax)} must strictly beat style.css max ${JSON.stringify(styleMax)}`
+      );
+    }
+  }
+
+  // P2-1 regression: clearCssVarsAndAttrs() must leave data-ag-wp-live absent even when spec.kind === 'none'
+  const env = createMoatSandbox();
+  env.loadFullL1();
+  const client = env.sandbox.__agPrismWallpaperFactory({ window: env.sandbox, document: env.doc });
+  client.applyConfig({
+    enabled: true, schemaVersion: 2,
+    slots: { dark: { source: { kind: 'local', path: 'C:/art/night.png', assetId: 'n1' }, mediaUrl: 'http://127.0.0.1:45555/wp/n/1', mediaType: 'image' } },
+  });
+  assert.equal(env.html.getAttribute('data-ag-wp-live'), 'dark');
+  client.applyConfig({ enabled: true, schemaVersion: 2, slots: { dark: { source: { kind: 'none' } } } });
+  assert.equal(env.html.getAttribute('data-ag-wp-live'), null, 'clearCssVarsAndAttrs() must never re-write ghost data-ag-wp-live when unmounting idle');
+  client.destroy();
+});

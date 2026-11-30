@@ -2331,28 +2331,28 @@ test('Phase 1: 左栏无缝贴合、no-transitions 冻结规则与 ag-prism-them
   const { WALLPAPER_CSS } = env.sandbox.__agPrismWpOpticsCss;
   const stageCss = STAGE_CSS_RULES.join('\n');
   assert.equal(
-    stageCss.includes('html[data-ag-wp-live="dark"] [data-testid="sidebar-split"]>div:first-child{margin:0 !important;height:100% !important;border-radius:0 !important;'),
+    /html\[data-ag-wp-live="dark"\](?:\[data-ag-wp-live\])* \[data-testid="sidebar-split"\]>div:first-child\{margin:0 !important;height:100% !important;border-radius:0 !important;/.test(stageCss),
     true,
     'Dark sidebar must flush seamlessly under html[data-ag-wp-live="dark"] with margin:0, height:100% and border-radius:0'
   );
   assert.equal(
-    stageCss.includes('html[data-ag-wp-live="light"] [data-testid="sidebar-split"]>div:first-child{margin:0 !important;height:100% !important;border-radius:0 !important;'),
+    /html\[data-ag-wp-live="light"\](?:\[data-ag-wp-live\])* \[data-testid="sidebar-split"\]>div:first-child\{margin:0 !important;height:100% !important;border-radius:0 !important;/.test(stageCss),
     true,
     'Light sidebar must flush seamlessly under html[data-ag-wp-live="light"] with margin:0, height:100% and border-radius:0'
   );
   assert.equal(
-    stageCss.includes('html[data-ag-wp-live][data-ag-cs-sidebar-collapsed="1"] [data-testid="sidebar-split"]>div:first-child{margin:0 !important;height:100% !important;border-radius:0 !important;border:none !important;box-shadow:none !important;}'),
+    /html(?:\[data-ag-wp-live\])+\[data-ag-cs-sidebar-collapsed="1"\] \[data-testid="sidebar-split"\]>div:first-child\{margin:0 !important;height:100% !important;border-radius:0 !important;border:none !important;box-shadow:none !important;\}/.test(stageCss),
     true,
     'Collapsed sidebar must preserve seamless margin:0, height:100%, border-radius:0 and zero seam under html[data-ag-wp-live]'
   );
   assert.equal(
-    stageCss.includes('html[data-ag-wp-live="dark"] [data-testid="aux-pane-split"]>div:last-child{margin:0 !important;height:100% !important;border-radius:0 !important;') &&
-      stageCss.includes('html[data-ag-wp-live="light"] [data-testid="aux-pane-split"]>div:last-child{margin:0 !important;height:100% !important;border-radius:0 !important;'),
+    /html\[data-ag-wp-live="dark"\](?:\[data-ag-wp-live\])* (?:\.agy-shell )?\[data-testid="aux-pane-split"\]>div:last-child\{margin:0 !important;height:100% !important;border-radius:0 !important;/.test(stageCss) &&
+      /html\[data-ag-wp-live="light"\](?:\[data-ag-wp-live\])* (?:\.agy-shell )?\[data-testid="aux-pane-split"\]>div:last-child\{margin:0 !important;height:100% !important;border-radius:0 !important;/.test(stageCss),
     true,
     'Aux pane must flush seamlessly with margin:0, height:100% and border-radius:0 (zero collapsed right gap)'
   );
   assert.equal(
-    stageCss.includes('html[data-ag-wp-live] :is([data-main-content-body],[data-side-panel-body])::after{box-shadow:none !important;border:none !important;background:transparent !important;background-image:none !important;content:none !important;}'),
+    /html(?:\[data-ag-wp-live\])+ :is\(\[data-main-content-body\],\[data-side-panel-body\]\)::after\{box-shadow:none !important;border:none !important;background:transparent !important;background-image:none !important;content:none !important;\}/.test(stageCss),
     true,
     'Must eliminate host ::after hairline seams on main-content-body and side-panel-body under html[data-ag-wp-live]'
   );

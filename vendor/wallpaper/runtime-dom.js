@@ -286,7 +286,7 @@
       if (h?.style?.removeProperty) { for (const k of C.CSS_VARS) h.style.removeProperty(k); for (const k of GLASS_V) h.style.removeProperty(k); }
       doc.body?.style?.removeProperty?.('--ag-prism-wp-conv-scrim');
       if (h?.removeAttribute) { for (const a of C.HTML_ATTRS) h.removeAttribute(a); h.removeAttribute(LIVE_A); h.removeAttribute(VBLUR_A); }
-      syncWpLiveAttr();
+      aCache.set(LIVE_A, null); aCache.set(VBLUR_A, null);
       emitVars({ tint: '0', persona: null, overlayBg: '', overlayFg: '' });
     }
     function detachAdoptedStyleSheet() {

@@ -6,10 +6,10 @@
   const G = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
   if (!G) return;
 
-  const WP_LIVE = 'html[data-ag-wp-live]';
-  const WP_DARK = 'html[data-ag-wp-live="dark"]';
+  const WP_LIVE = `html${'[data-ag-wp-live]'.repeat(9)}`;
+  const WP_DARK = `html[data-ag-wp-live="dark"]${'[data-ag-wp-live]'.repeat(8)}`;
   const WP_DARK_THINK = `${WP_DARK}[data-ag-wp-act="agentic-thinking"]`;
-  const WP_LIGHT = 'html[data-ag-wp-live="light"]:not([data-ag-wp-admire="1"])';
+  const WP_LIGHT = `html[data-ag-wp-live="light"]${'[data-ag-wp-live]'.repeat(8)}:not([data-ag-wp-admire="1"])`;
 
   const GUIDE_D = 'var(--ag-wp-prism-0-rgb,148,163,184)';
   const GUIDE_L = 'var(--ag-wp-prism-0-rgb,100,116,139)';

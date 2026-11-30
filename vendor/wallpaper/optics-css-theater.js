@@ -34,9 +34,9 @@
   });
 
   const WP_ON = 'html[data-ag-prism-wallpaper="on"]';
-  const WP_LIVE = 'html[data-ag-wp-live]';
-  const WP_DARK = 'html[data-ag-wp-live="dark"]';
-  const WP_LIGHT = 'html[data-ag-wp-live="light"]';
+  const WP_LIVE = `html${'[data-ag-wp-live]'.repeat(9)}`;
+  const WP_DARK = `html[data-ag-wp-live="dark"]${'[data-ag-wp-live]'.repeat(8)}`;
+  const WP_LIGHT = `html[data-ag-wp-live="light"]${'[data-ag-wp-live]'.repeat(8)}`;
 
   const THEATER_CSS_LIST = [
     // Smooth GPU-composited transitions across Four-Act Spatial Theater (opacity/transform only, zero backdrop-filter toggling)

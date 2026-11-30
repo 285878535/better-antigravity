@@ -7,9 +7,9 @@
   if (!G) return;
 
   const WP_ON = 'html[data-ag-prism-wallpaper="on"]';
-  const WP_LIVE = 'html[data-ag-wp-live]';
-  const WP_DARK = 'html[data-ag-wp-live="dark"]';
-  const WP_LIGHT = 'html[data-ag-wp-live="light"]';
+  const WP_LIVE = `html${'[data-ag-wp-live]'.repeat(9)}`;
+  const WP_DARK = `html[data-ag-wp-live="dark"]${'[data-ag-wp-live]'.repeat(8)}`;
+  const WP_LIGHT = `html[data-ag-wp-live="light"]${'[data-ag-wp-live]'.repeat(8)}`;
   const WP_HOME_D = `${WP_DARK}[data-ag-prism-wp-scene="home"]`;
   const WP_HOME_L = `${WP_LIGHT}[data-ag-prism-wp-scene="home"]`;
   const WP_CONV = `${WP_LIVE}[data-ag-prism-wp-scene="conv"]`;

@@ -115,11 +115,11 @@
     return el;
   }
 
-  // Concise single-attribute live gates: runtime-dom.js removes data-ag-wp-live on hole/peek/browser-hole.
+  // Concise single-attribute live gates (0,9,1) beating style.css !important rules with 0 :not(); runtime-dom.js removes data-ag-wp-live on hole/peek/browser-hole.
   const WP_ON = 'html[data-ag-prism-wallpaper="on"]';
-  const WP_LIVE = 'html[data-ag-wp-live]';
-  const WP_DARK = 'html[data-ag-wp-live="dark"]';
-  const WP_LIGHT = 'html[data-ag-wp-live="light"]';
+  const WP_LIVE = `html${'[data-ag-wp-live]'.repeat(9)}`;
+  const WP_DARK = `html[data-ag-wp-live="dark"]${'[data-ag-wp-live]'.repeat(8)}`;
+  const WP_LIGHT = `html[data-ag-wp-live="light"]${'[data-ag-wp-live]'.repeat(8)}`;
   const wpSafe = (htmlPreds = '') => `${WP_LIVE}${htmlPreds}`;
   const wpNoPeek = (htmlPreds = '') => `${WP_LIVE}${htmlPreds}`;
 
@@ -250,7 +250,7 @@
   const THEATER_BRIDGE_RULES = [
     `${WP_ON}[data-ag-prism-wp-peek="1"] #ag-prism-wallpaper-root .ag-prism-wp-webgl{opacity:1 !important;filter:none !important;animation:none !important;}`,
     'html.no-transitions #ag-prism-wallpaper-root,html.no-transitions #ag-prism-wallpaper-root *,html.no-transitions .agy-shell,html.no-transitions .agy-sheet,html.no-transitions .bg-sidebar{transition:none !important;}',
-    'html.no-transitions.no-transitions.no-transitions.no-transitions.no-transitions.no-transitions.no-transitions.no-transitions.no-transitions.no-transitions :is(#ag-prism-wallpaper-root,#ag-prism-wallpaper-root *,.agy-shell,.agy-inset-shell,.agy-sheet,.bg-sidebar,div.shrink-0.flex.bg-sidebar,[data-testid="title-menu-bar"],[data-testid="sidebar-split"]>div:first-child,[data-ag-cs-conv-seat="1"],[data-ag-cs-conv-seat="1"]::before,[data-ag-cs-conv-seat="1"]::after,[data-testid="aux-pane-split"]>div:last-child,.surface-composer-card,[data-testid="user-message-bubble"],.agy-user-bubble,#ag-prism-wp-plaque){transition:none !important;}',
+    'html.no-transitions.no-transitions.no-transitions.no-transitions.no-transitions.no-transitions.no-transitions.no-transitions.no-transitions.no-transitions.no-transitions.no-transitions :is(#ag-prism-wallpaper-root,#ag-prism-wallpaper-root *,.agy-shell,.agy-inset-shell,.agy-sheet,.bg-sidebar,div.shrink-0.flex.bg-sidebar,[data-testid="title-menu-bar"],[data-testid="sidebar-split"]>div:first-child,[data-ag-cs-conv-seat="1"],[data-ag-cs-conv-seat="1"]::before,[data-ag-cs-conv-seat="1"]::after,[data-testid="aux-pane-split"]>div:last-child,.surface-composer-card,[data-testid="user-message-bubble"],.agy-user-bubble,#ag-prism-wp-plaque){transition:none !important;}',
   ];
 
   function classifyRulePolarity(rule) {
