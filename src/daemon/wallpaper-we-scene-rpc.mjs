@@ -86,6 +86,11 @@ export function createWeSceneRpcHelper(deps) {
     const values = parsed.properties.length > 0 ? normalizePropertyValues(parsed, rawMerged) : { ...rawMerged };
     if (save) weBridge.saveSceneProperties(idStr, values);
     const wePayload = parsed.properties.length > 0 ? buildWeApplyPropertiesPayload(parsed, values) : { ...values };
+    const defWe = parsed.properties.length > 0 ? buildWeApplyPropertiesPayload(parsed, parsed.defaults) : {};
+    const overrideProps = {};
+    for (const [k, v] of Object.entries(wePayload)) {
+      if (!Object.prototype.hasOwnProperty.call(defWe, k) || defWe[k] !== v) overrideProps[k] = v;
+    }
     const propsHash = weBridge.computePropertiesHash(wePayload);
     const savedHash = weBridge.computePropertiesHash(saved);
     const checkHash = (h) => {
@@ -93,7 +98,7 @@ export function createWeSceneRpcHelper(deps) {
       return checked.ok ? { ...checked, propsHash: h } : null;
     };
     const cacheHit = checkHash(propsHash) || (!incoming && !reset && savedHash !== propsHash ? checkHash(savedHash) : null);
-    return { parsed, saved, values, wePayload, propsHash: cacheHit ? cacheHit.propsHash : propsHash, cacheHit };
+    return { parsed, saved, values, wePayload, overrideProps, propsHash: cacheHit ? cacheHit.propsHash : propsHash, cacheHit };
   }
 
   function inspectScenePropsAndCache(idStr, projectJsonPath, lang = 'zh-CN') {
@@ -202,17 +207,25 @@ export function createWeSceneRpcHelper(deps) {
       const dlcInstalled = isSceneDlcInstalled();
       let livePreviewResult = null;
       if (input.livePreview === true && dlcInstalled) {
-        let previewProps = wePayload;
+        const prevWe = parsed.properties.length > 0 ? buildWeApplyPropertiesPayload(parsed, { ...parsed.defaults, ...prevSaved }) : prevSaved;
+        let previewProps = null;
         if (isPlainObject(input.liveProps) && Object.keys(input.liveProps).length > 0) {
-          const delta = {};
+          previewProps = {};
           for (const k of Object.keys(input.liveProps)) {
-            if (Object.prototype.hasOwnProperty.call(wePayload, k)) delta[k] = wePayload[k];
+            if (Object.prototype.hasOwnProperty.call(wePayload, k)) previewProps[k] = wePayload[k];
           }
-          if (Object.keys(delta).length > 0) previewProps = delta;
+        } else {
+          previewProps = {};
+          for (const [k, v] of Object.entries(wePayload)) {
+            if (!Object.prototype.hasOwnProperty.call(prevWe, k) || prevWe[k] !== v) previewProps[k] = v;
+          }
+          if (Object.keys(previewProps).length === 0) previewProps = null;
         }
-        livePreviewResult = await weBridge.applyPropertiesDebounced(item.id, previewProps, {
-          delayMs: input.delayMs ?? 100, persist: false, windowTitle: input.windowTitle,
-        });
+        if (previewProps && Object.keys(previewProps).length > 0) {
+          livePreviewResult = await weBridge.applyPropertiesDebounced(item.id, previewProps, {
+            delayMs: input.delayMs ?? 100, persist: false, windowTitle: input.windowTitle,
+          });
+        }
       }
       return {
         ok: true, workshopId: item.id, steamId: item.id, values: normalized, properties: normalized,
@@ -390,7 +403,7 @@ export function createWeSceneRpcHelper(deps) {
         if (!wgcReady) {
           return { ok: false, code: 'wgc_bridge_missing', error: 'WGC bridge executable is not available', config: getConfigSync(slotKey) };
         }
-        const { wePayload } = inspectScenePropsAndCache(item.id, item.info.projectJsonPath, input.lang || 'zh-CN');
+        const { overrideProps } = inspectScenePropsAndCache(item.id, item.info.projectJsonPath, input.lang || 'zh-CN');
         const startRes = await wgcRunner.startLiveBridge({
           workshopId: item.id,
           projectJsonPath: item.info.projectJsonPath,
@@ -400,7 +413,7 @@ export function createWeSceneRpcHelper(deps) {
           width: input.width || 1920,
           height: input.height || 1080,
           fps: input.fps || 30,
-          savedProps: wePayload,
+          savedProps: overrideProps,
           windowTitle: input.windowTitle,
         });
         if (!startRes?.ok) {

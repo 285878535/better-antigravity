@@ -553,3 +553,93 @@ test('WallpaperService + PrismDock RPC: select-steam live-wgc、不落盘 token�
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('live-wgc 启动仅下发偏离默认值的增量覆盖属性，we-scene-props-set 自动提取增量键', async () => {
+  const tmp = makeTmp('prism-wgc-delta-');
+  const steamRoot = path.join(tmp, 'steam', '431960');
+  const dlcDir = path.join(tmp, 'dlc');
+  const configPath = path.join(tmp, 'wallpaper.json');
+  const sceneDir = path.join(steamRoot, '778899');
+  const wgcBinExe = path.join(dlcDir, 'wallpaper-scene-engine', 'bin', 'obsidian-prism-wgc-bridge.exe');
+
+  fs.mkdirSync(sceneDir, { recursive: true });
+  fs.writeFileSync(path.join(sceneDir, 'project.json'), JSON.stringify({
+    title: 'Delta Scene',
+    type: 'scene',
+    preview: 'preview.jpg',
+    general: {
+      properties: {
+        bloom: { type: 'bool', value: true },
+        speed: { type: 'slider', value: 1 },
+        mode: { type: 'combo', value: '0', options: [{ label: 'A', value: '0' }, { label: 'B', value: '1' }] },
+      },
+    },
+  }));
+  makeSampleJpg(path.join(sceneDir, 'preview.jpg'));
+  assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32' }).ok, true);
+  fs.mkdirSync(path.dirname(wgcBinExe), { recursive: true });
+  fs.writeFileSync(wgcBinExe, Buffer.from('MZ-mock-wgc-bridge'));
+
+  const applyPayloads = [];
+  let spawnSeq = 0;
+  const svc = createWallpaperService({
+    baseDir: tmp,
+    configPath,
+    dlcDir,
+    platform: 'win32',
+    openWaitMs: 5,
+    stopGraceMs: 10,
+    readyTimeoutMs: 250,
+    detectEnvironmentImpl: async () => ({
+      ok: true, supported: true, weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      preferredEncoder: 'h264_nvenc', encoders: { h264_nvenc: true, libx264: true },
+      captureModes: { gdigrab: true, ddagrab: false }, wgcAvailable: true, wgcBridgeExe: wgcBinExe, engineMode: 'live-wgc',
+    }),
+    execFileImpl: (_file, args, _opts, cb) => {
+      if (Array.isArray(args) && args.includes('applyProperties')) {
+        const pIdx = args.indexOf('-properties');
+        applyPayloads.push(String(args[pIdx + 1] || ''));
+      }
+      cb(null, '', '');
+    },
+    spawnImpl: (_file, args) => {
+      if (Array.isArray(args) && args.includes('openWallpaper')) { const w = new EventEmitter(); w.unref = () => {}; return w; }
+      spawnSeq += 1;
+      return createFakeWgcChild({ autoReadyPort: 58000 + spawnSeq, readyDelayMs: 5 });
+    },
+  });
+
+  try {
+    await svc.handleRpc('authorize-steam', { path: steamRoot });
+    await svc.handleRpc('scan-steam');
+
+    // 1) 未修改任何默认属性时，启动 live-wgc 不得调用全量 applyProperties
+    const sel1 = await svc.handleRpc('select-steam', { workshopId: '778899', slot: 'dark' });
+    assert.equal(sel1.ok, true);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(applyPayloads.length, 0, '全默认属性启动时应跳过 applyProperties');
+
+    // 2) 通过 we-scene-props-set 提交全量表单（仅 mode 改为 "1"），只应下发增量 { mode: "1" }
+    const setRes = await svc.handleRpc('we-scene-props-set', {
+      workshopId: '778899',
+      properties: { bloom: true, speed: 1, mode: '1' },
+      livePreview: true,
+      delayMs: 0,
+    });
+    assert.equal(setRes.livePreviewApplied, true);
+    assert.equal(applyPayloads.length, 1);
+    assert.deepEqual(JSON.parse(applyPayloads[0].slice(5, -5)), { mode: '1' });
+
+    // 3) 切出再重进 live-wgc，启动只应下发偏离默认值的 { mode: "1" }
+    await svc.handleRpc('we-scene-close', {});
+    applyPayloads.length = 0;
+    const sw2 = await svc.handleRpc('we-scene-switch-mode', { mode: 'live-wgc', workshopId: '778899', slot: 'dark' });
+    assert.equal(sw2.ok, true);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(applyPayloads.length, 1);
+    assert.deepEqual(JSON.parse(applyPayloads[0].slice(5, -5)), { mode: '1' });
+  } finally {
+    await svc.dispose();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

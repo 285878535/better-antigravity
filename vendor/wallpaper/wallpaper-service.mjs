@@ -598,7 +598,7 @@ export function createWallpaperService(opts = {}) {
       if (info.type === 'web') return failCfg('steam-web-unsupported', 'Web wallpapers are disabled for security');
       if (info.type === 'scene') {
         if (!isDlcReady()) return failCfg('scene-dlc-required', 'Wallpaper Scene Engine DLC is required', undefined, { requiresSceneDlc: true, steamId: idStr, title: info.title });
-        const { wePayload, propsHash, cacheHit } = weSceneRpc.prepareSceneProps(idStr, info.projectJsonPath, { lang: payload.lang || 'zh-CN' });
+        const { overrideProps, propsHash, cacheHit } = weSceneRpc.prepareSceneProps(idStr, info.projectJsonPath, { lang: payload.lang || 'zh-CN' });
         const common = { steamId: idStr, slot: slotKey, sceneSelected: true, propsHash, hasProperties: Boolean(info.hasProperties) };
         if (!payload.preferBaked && wgcRunner) {
           const envInfo = await weBridge.detectEnvironment(false).catch(() => null);
@@ -609,7 +609,7 @@ export function createWallpaperService(opts = {}) {
               weExe: envInfo?.weExe, ffmpegExe: envInfo?.ffmpegExe,
               preferredEncoder: envInfo?.preferredEncoder || 'libx264',
               width: payload.width || 1920, height: payload.height || 1080, fps: payload.fps || 30,
-              savedProps: wePayload, windowTitle: payload.windowTitle,
+              savedProps: overrideProps, windowTitle: payload.windowTitle,
             }).catch((err) => {
               const msg = String(err?.message || err || 'wgc_start_exception');
               log?.(`[wallpaper] live-wgc startLiveBridge threw for ${idStr}: ${msg}`);

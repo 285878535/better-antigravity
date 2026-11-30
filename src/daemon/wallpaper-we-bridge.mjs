@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { assertNotSymlinkSync, writeFileAtomicSync } from './fs-atomic.mjs';
+import { parseSteamLibraryFoldersForApp, splitRawPropertyBatches } from './wallpaper-we-vdf.mjs';
+export { parseSteamLibraryFoldersForApp };
 
 export const DEFAULT_WE_WINDOW_TITLE = 'ObsidianPrismScene';
 export const FORBIDDEN_GLOBAL_WE_COMMANDS = new Set(['pause', 'play', 'stop', 'mute', 'unmute']);
@@ -34,7 +36,7 @@ function sanitizeJsonValue(val, depth = 0) {
   if (isPlainObject(val)) {
     const out = {};
     for (const [k, v] of Object.entries(val)) {
-      if (!FORBIDDEN_OBJ_KEYS.has(k) && v !== undefined) out[k] = sanitizeJsonValue(v, depth + 1);
+      if (!FORBIDDEN_OBJ_KEYS.has(k) && !/[\x00-\x1f\x7f"']|RAW~\(|\)~END/.test(k) && v !== undefined) out[k] = sanitizeJsonValue(v, depth + 1);
     }
     return out;
   }
@@ -137,10 +139,25 @@ export async function execWeCommand(weExe, args, opts = {}) {
   const exePath = typeof weExe === 'string' ? weExe.trim() : '';
   if (!exePath || CONTROL_CHAR_RE.test(exePath)) throw new Error('Wallpaper Engine executable path is missing');
   const execFileImpl = typeof opts.execFileImpl === 'function' ? opts.execFileImpl : execFile;
-  const hasRaw = args.some((a) => String(a).startsWith('RAW~(') && String(a).endsWith(')~END'));
-  const verbatim = process.platform === 'win32' && hasRaw;
-  const finalArgs = verbatim ? args.map((a) => (!String(a).startsWith('RAW~(') && /\s/.test(String(a)) ? `"${a}"` : a)) : args;
-  return runExecFile(execFileImpl, exePath, finalArgs, { timeout: opts.timeoutMs || DEFAULT_EXEC_TIMEOUT_MS, windowsHide: true, ...(verbatim ? { windowsVerbatimArguments: true } : {}) });
+  const runBatch = (batchArgs) => {
+    const hasRaw = batchArgs.some((a) => String(a).startsWith('RAW~(') && String(a).endsWith(')~END'));
+    const verbatim = process.platform === 'win32' && hasRaw;
+    const finalArgs = verbatim ? batchArgs.map((a) => (!String(a).startsWith('RAW~(') && /\s/.test(String(a)) ? `"${a}"` : a)) : batchArgs;
+    return runExecFile(execFileImpl, exePath, finalArgs, { timeout: opts.timeoutMs || DEFAULT_EXEC_TIMEOUT_MS, windowsHide: true, ...(verbatim ? { windowsVerbatimArguments: true } : {}) });
+  };
+  const pIdx = args.findIndex((a) => String(a) === '-properties');
+  const rawArg = pIdx >= 0 ? String(args[pIdx + 1] ?? '') : '';
+  if (rawArg.startsWith('RAW~(') && rawArg.endsWith(')~END') && rawArg.length > 1500) {
+    const batches = splitRawPropertyBatches(JSON.parse(rawArg.slice(5, -5)), 1500);
+    if (batches.length === 0) return { stdout: '', stderr: '' };
+    let last = { stdout: '', stderr: '' };
+    for (const sub of batches) {
+      const subArgs = args.slice(); subArgs[pIdx + 1] = `RAW~(${JSON.stringify(sub)})~END`;
+      last = await runBatch(subArgs);
+    }
+    return last;
+  }
+  return runBatch(args);
 }
 
 function parseRegQueryValue(stdout, valueName) {
@@ -162,51 +179,6 @@ function resolveWeExeCandidate(rawPath, existsFn) {
     ? trimmed
     : (lower.endsWith('.exe') ? path.win32.join(path.win32.dirname(trimmed), 'wallpaper64.exe') : path.win32.join(trimmed, 'wallpaper64.exe'));
   return safeExists(existsFn, cand) ? cand : null;
-}
-
-// 解析 Steam libraryfolders.vdf，优先返回明确包含目标 AppID（431960）的库根目录
-export function parseSteamLibraryFoldersForApp(vdfText, appId = WE_APP_ID) {
-  if (typeof vdfText !== 'string' || !vdfText) return { matchedRoots: [], allRoots: [] };
-  const matchedRoots = []; const allRoots = [];
-  const seenAll = new Set(); const seenMatched = new Set();
-  const addRoot = (list, seen, raw) => {
-    const unescaped = String(raw || '').replace(/\\\\/g, '\\').trim();
-    if (!unescaped || CONTROL_CHAR_RE.test(unescaped) || seen.has(unescaped.toLowerCase())) return;
-    seen.add(unescaped.toLowerCase()); list.push(unescaped);
-  };
-  let depth = 0; let inApps = false; let appsDepth = 0;
-  let currentPath = ''; let currentHasApp = false; let pendingSection = '';
-
-  for (const rawLine of vdfText.replace(/^\uFEFF/, '').split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('//')) continue;
-    if (line === '{') {
-      depth += 1;
-      if (pendingSection.toLowerCase() === 'apps') { inApps = true; appsDepth = depth; }
-      pendingSection = ''; continue;
-    }
-    if (line === '}') {
-      if (inApps && depth === appsDepth) { inApps = false; appsDepth = 0; }
-      else if (depth === 2) {
-        if (currentPath) {
-          addRoot(allRoots, seenAll, currentPath);
-          if (currentHasApp) addRoot(matchedRoots, seenMatched, currentPath);
-        }
-        currentPath = ''; currentHasApp = false;
-      }
-      depth = Math.max(0, depth - 1); continue;
-    }
-    const kv = /^"([^"]+)"\s+"([^"]*)"/.exec(line);
-    if (kv) {
-      if (inApps && kv[1] === appId) currentHasApp = true;
-      else if (kv[1].toLowerCase() === 'path') { currentPath = kv[2]; addRoot(allRoots, seenAll, kv[2]); }
-      else if (/^\d+$/.test(kv[1]) && /[\\/]/.test(kv[2])) addRoot(allRoots, seenAll, kv[2]);
-      continue;
-    }
-    const sec = /^"([^"]+)"\s*$/.exec(line);
-    if (sec) pendingSection = sec[1];
-  }
-  return { matchedRoots, allRoots };
 }
 
 function readWeVersion(weExe, readFileFn) {

@@ -654,3 +654,34 @@ test('并发锁原子占位(P1-2)、强制窗口级 gdigrab 禁整屏 ddagrab(P1
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('applyProperties 超 1500 字符自动分批下发并过滤超长/危险键', async () => {
+  const bigProps = {};
+  for (let i = 0; i < 60; i += 1) bigProps[`prop_${String(i).padStart(2, '0')}`] = `value_${i}_padding_text`;
+  bigProps.oversizedSingle = 'x'.repeat(1600);
+  bigProps['bad"key'] = 1;
+  bigProps['injectRAW~('] = 2;
+
+  const args = buildApplyPropertiesArgs({ windowTitle: 'ObsidianPrismScene', properties: bigProps });
+  const seen = [];
+  await execWeCommand('C:\\WE\\wallpaper64.exe', args, {
+    execFileImpl: (_file, batchArgs, _opts, cb) => {
+      const pIdx = batchArgs.indexOf('-properties');
+      seen.push(String(batchArgs[pIdx + 1] || ''));
+      cb(null, '', '');
+    },
+  });
+
+  assert.ok(seen.length >= 2, `应拆成 >=2 个子批次，实际 ${seen.length}`);
+  const merged = {};
+  for (const raw of seen) {
+    assert.ok(raw.length <= 1500, `单批长度 ${raw.length} 不得超过 1500`);
+    assert.ok(raw.startsWith('RAW~(') && raw.endsWith(')~END'));
+    Object.assign(merged, JSON.parse(raw.slice(5, -5)));
+  }
+  assert.equal(merged.prop_00, 'value_0_padding_text');
+  assert.equal(merged.prop_59, 'value_59_padding_text');
+  assert.equal('oversizedSingle' in merged, false);
+  assert.equal('bad"key' in merged, false);
+  assert.equal('injectRAW~(' in merged, false);
+});
