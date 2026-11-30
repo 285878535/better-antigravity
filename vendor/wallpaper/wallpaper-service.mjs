@@ -27,7 +27,7 @@ import {
 } from './steam-connector.mjs';
 import { createMediaStreamController, readBlobFileAsync, validateBakedSceneVideoPath } from './media-stream.mjs';
 import { createWeBridgeService } from '../../src/daemon/wallpaper-we-bridge.mjs';
-import { buildWeApplyPropertiesPayload, normalizePropertyValues, parseWeProjectProperties } from '../../src/daemon/wallpaper-we-properties.mjs';
+import { createWeSceneRpcHelper } from '../../src/daemon/wallpaper-we-scene-rpc.mjs';
 
 export {
   WALLPAPER_CONFIG_FILENAME, WALLPAPER_SCHEMA_VERSION, MAX_BLOB_FALLBACK_BYTES, MAX_COMPANION_DEPTH_BYTES,
@@ -58,12 +58,6 @@ export function createWallpaperService(opts = {}) {
     ...(Number.isFinite(Number(opts.maxVideoBytes)) && Number(opts.maxVideoBytes) > 0 ? { maxVideoBytes: Number(opts.maxVideoBytes) } : {}),
   };
 
-  const isDlcReady = () => { try { return fs.existsSync(path.join(dlcDir, 'wallpaper-scene-engine', 'manifest.json')); } catch { return false; } };
-  const inCacheDir = (raw) => {
-    if (typeof raw !== 'string' || !raw.trim() || path.extname(raw.trim()).toLowerCase() !== '.mp4') return false;
-    try { return isStrictlyWithinDir(path.resolve(raw.trim()), path.resolve(renderedCacheDir)); } catch { return false; }
-  };
-
   const weBridge = opts.weBridge || createWeBridgeService({
     baseDir, dlcDir, platform, execFileImpl,
     ...(opts.spawnImpl ? { spawnImpl: opts.spawnImpl } : {}),
@@ -77,7 +71,6 @@ export function createWallpaperService(opts = {}) {
   const slotMedia = { dark: null, light: null };
   let activeMedia = null, mediaError = '', pickInFlight = null, activePicker = null, blobInFlight = null, disposed = false;
   let steamCache = createEmptySteamCache();
-  const pendingApply = new Map();
   let _writeQueue = Promise.resolve();
 
   const fail = (code, error, extra) => ({ ok: false, code, error, ...extra });
@@ -86,6 +79,19 @@ export function createWallpaperService(opts = {}) {
   const builtinSrc = (k) => ({ kind: 'builtin', builtinId: k === 'light' ? DEFAULT_LIGHT_SLOT.source.builtinId : DEFAULT_DARK_SLOT.source.builtinId, path: '', steamId: '' });
   const targetSlotOf = (p, fb = 'dark') => (hasOwn(p, 'slot') ? normalizeSlotName(p.slot) : (config.syncLightDarkSlot ? 'dark' : normalizeSlotName(p?.activeTheme || fb)));
   const widOf = (p) => String(p?.workshopId || p?.steamId || p?.id || '').trim();
+
+  const weSceneRpc = createWeSceneRpcHelper({
+    dlcDir, renderedCacheDir, validateOpts, weBridge,
+    getConfig: () => config,
+    getSteamCache: () => steamCache,
+    scanSteamLibrary: () => scanSteamLibrary(),
+    normalizeSlotName,
+    getConfigSync: (s) => getConfigSync(s),
+    savePatch: (...a) => savePatch(...a),
+    isDisposed: () => disposed,
+  });
+  const isDlcReady = () => weSceneRpc.isSceneDlcInstalled();
+  const inCacheDir = (raw) => weSceneRpc.isPathUnderRenderedCache(raw);
   const writeOrFail = (nextCfg, slot) => {
     try { writeConfigFileAtomicSync(configPath, nextCfg); return null; }
     catch (err) { return failCfg('config-write-failed', String(err?.message || 'Failed to write wallpaper config'), slot); }
@@ -503,53 +509,11 @@ export function createWallpaperService(opts = {}) {
     return { ok: true, root: sc.root, items: sc.items, stats: sc.stats };
   }
 
-  function resolveSteamSceneItem(workshopId) {
-    const idStr = String(workshopId || '').trim();
-    if (!WORKSHOP_ID_RE.test(idStr)) return fail('invalid-workshop-id', 'Invalid Steam workshop ID');
-    const authRoot = config.steam?.authorizedRoot || '';
-    if (!authRoot) return fail('steam-not-authorized', 'Steam workshop library is not authorized');
-    let res = resolveAuthorizedSteamItem(steamCache, authRoot, idStr, validateOpts);
-    if (!res.ok && (steamCache.scannedAt <= 0 || steamCache.root !== authRoot)) {
-      scanSteamLibrary();
-      res = resolveAuthorizedSteamItem(steamCache, authRoot, idStr, validateOpts);
-    }
-    if (!res.ok) return fail(res.status === 403 ? 'steam-not-authorized' : 'steam-item-not-found', res.error || 'Steam workshop item not available');
-    return { ok: true, id: idStr, info: res.internal, itemRealDir: res.itemRealDir };
-  }
-
-  function prepareSceneProps(idStr, projectJsonPath, { lang = 'zh-CN', incoming = null, reset = false, save = false } = {}) {
-    const parsed = projectJsonPath ? parseWeProjectProperties(projectJsonPath, { lang }) : { title: '', wallpaperType: 'scene', lang, properties: [], byKey: {}, defaults: {}, warnings: [] };
-    const bp = weBridge.getSceneProperties(idStr, projectJsonPath);
-    const saved = isPlainObject(bp?.saved) ? bp.saved : {};
-    const merged = reset ? { ...parsed.defaults } : (incoming ? { ...saved, ...incoming } : saved);
-    const values = parsed.properties.length > 0 ? normalizePropertyValues(parsed, merged) : { ...merged };
-    if (save) weBridge.saveSceneProperties(idStr, values);
-    const wePayload = parsed.properties.length > 0 ? buildWeApplyPropertiesPayload(parsed, values) : { ...values };
-    const propsHash = weBridge.computePropertiesHash(wePayload);
-    const savedHash = weBridge.computePropertiesHash(saved);
-    const checkHash = (h) => {
-      const c = validateBakedSceneVideoPath(path.join(renderedCacheDir, `${idStr}_${h}.mp4`), renderedCacheDir, validateOpts);
-      return c.ok ? { ...c, propsHash: h } : null;
-    };
-    const cacheHit = checkHash(propsHash) || (!incoming && !reset && savedHash !== propsHash ? checkHash(savedHash) : null);
-    return { parsed, saved, values, wePayload, propsHash: cacheHit ? cacheHit.propsHash : propsHash, cacheHit };
-  }
-
   function bakedSlotPatch(slotKey, steamId, realPath, autoEnable) {
     return {
       enabled: autoEnable ? true : config.enabled,
       slots: { [slotKey]: { mediaType: 'video', source: { kind: 'steam', steamId, path: realPath, bakedScene: true, scenePendingBake: false } } },
     };
-  }
-
-  function applyBakedSceneToSlot({ workshopId = '', bakedPath = '', slot, activeTheme = 'dark', autoEnable = true } = {}) {
-    const idStr = String(workshopId || '').trim();
-    const slotKey = slot !== undefined && slot !== null && String(slot).trim() !== '' ? normalizeSlotName(slot) : (config.syncLightDarkSlot ? 'dark' : normalizeSlotName(activeTheme || 'dark'));
-    const chk = validateBakedSceneVideoPath(bakedPath, renderedCacheDir, validateOpts);
-    if (!chk.ok) return Promise.resolve(failCfg(chk.code, chk.error, slotKey));
-    const inferred = WORKSHOP_ID_RE.test(idStr) ? idStr : ((/^(\d{1,20})_[a-f0-9]{12}\.mp4$/i.exec(path.basename(chk.realPath)) || [])[1] || '');
-    return savePatch(bakedSlotPatch(slotKey, inferred, chk.realPath, autoEnable), { rotateOnPathChange: true, activeTheme: slotKey })
-      .then((saved) => ({ ...saved, steamId: inferred, slot: slotKey, bakedScene: true, bakedPath: chk.realPath }));
   }
 
   function selectSteamItem(payload = {}) {
@@ -561,7 +525,7 @@ export function createWallpaperService(opts = {}) {
       if (info.type === 'web') return failCfg('steam-web-unsupported', 'Web wallpapers are disabled for security');
       if (info.type === 'scene') {
         if (!isDlcReady()) return failCfg('scene-dlc-required', 'Wallpaper Scene Engine DLC is required', undefined, { requiresSceneDlc: true, steamId: idStr, title: info.title });
-        const { propsHash, cacheHit } = prepareSceneProps(idStr, info.projectJsonPath, { lang: payload.lang || 'zh-CN' });
+        const { propsHash, cacheHit } = weSceneRpc.prepareSceneProps(idStr, info.projectJsonPath, { lang: payload.lang || 'zh-CN' });
         const common = { steamId: idStr, slot: slotKey, sceneSelected: true, propsHash, hasProperties: Boolean(info.hasProperties) };
         if (cacheHit) {
           const saved = await savePatchUnlocked(bakedSlotPatch(slotKey, idStr, cacheHit.realPath, payload.autoEnable !== false), { rotateOnPathChange: true, activeTheme: slotKey });
@@ -731,82 +695,10 @@ export function createWallpaperService(opts = {}) {
     if (act === 'request-runtime-bundle') return typeof sh.deliverRuntimeBundle === 'function' ? sh.deliverRuntimeBundle(input) : { ok: true, delivered: false };
     if (act === 'request-hud-bundle') return typeof sh.deliverHudBundle === 'function' ? sh.deliverHudBundle(input) : { ok: true, delivered: false };
     if (act === 'request-scene-bundle') return { ok: false, delivered: false, reason: 'scene-engine-removed' };
-    if (act === 'we-scene-env') {
-      const envInfo = await weBridge.detectEnvironment(Boolean(input.force));
-      return { ...envInfo, ok: envInfo?.ok !== false, dlcInstalled: isDlcReady(), renderedCacheDir };
+    if (act.startsWith('we-scene-')) {
+      const sceneRes = await weSceneRpc.handleAction(act, input, sh, opts);
+      if (sceneRes !== null) return sceneRes;
     }
-    if (act === 'we-scene-props-get') {
-      const item = resolveSteamSceneItem(widOf(input));
-      if (!item.ok) return fail(item.code, item.error, { dlcInstalled: isDlcReady() });
-      const { parsed, saved, values, propsHash, cacheHit } = prepareSceneProps(item.id, item.info.projectJsonPath, { lang: input.lang || 'zh-CN' });
-      return {
-        ok: true, workshopId: item.id, steamId: item.id, title: parsed.title || item.info.title || '',
-        schema: parsed.properties, properties: parsed.properties, defaults: parsed.defaults, saved, values, propsHash,
-        cached: Boolean(cacheHit), bakedPath: cacheHit ? cacheHit.realPath : null, dlcInstalled: isDlcReady(), warnings: parsed.warnings,
-      };
-    }
-    if (act === 'we-scene-props-set') {
-      const item = resolveSteamSceneItem(widOf(input));
-      if (!item.ok) return fail(item.code, item.error);
-      const inc = isPlainObject(input.properties) ? input.properties : (isPlainObject(input.values) ? input.values : {});
-      const { values, wePayload, propsHash, cacheHit } = prepareSceneProps(item.id, item.info.projectJsonPath, { lang: input.lang || 'zh-CN', incoming: inc, reset: input.reset === true, save: true });
-      const dlcInstalled = isDlcReady();
-      const livePreviewResult = input.livePreview === true && dlcInstalled
-        ? await weBridge.applyPropertiesDebounced(item.id, wePayload, { delayMs: input.delayMs ?? 100, persist: false, windowTitle: input.windowTitle }) : null;
-      return {
-        ok: true, workshopId: item.id, steamId: item.id, values, properties: values, propsHash,
-        cached: Boolean(cacheHit), bakedPath: cacheHit ? cacheHit.realPath : null, dlcInstalled,
-        livePreviewApplied: Boolean(livePreviewResult?.ok), ...(livePreviewResult ? { livePreviewResult } : {}),
-      };
-    }
-    if (act === 'we-scene-render') {
-      const slotKey = targetSlotOf(input, hTheme || 'dark');
-      if (!isDlcReady()) return failCfg('scene-dlc-required', 'Wallpaper Scene Engine DLC is required', slotKey, { requiresSceneDlc: true });
-      const item = resolveSteamSceneItem(widOf(input));
-      if (!item.ok) return failCfg(item.code, item.error, slotKey);
-      if (item.info.type !== 'scene') return failCfg('steam-item-not-scene', 'Selected Steam workshop item is not a scene', slotKey);
-      const inc = isPlainObject(input.properties) ? input.properties : (isPlainObject(input.values) ? input.values : null);
-      const { wePayload } = prepareSceneProps(item.id, item.info.projectJsonPath, { lang: input.lang || 'zh-CN', incoming: inc, save: Boolean(inc) });
-      const r = await weBridge.startSceneRender({
-        workshopId: item.id, projectJsonPath: item.info.projectJsonPath, properties: wePayload,
-        width: input.width, height: input.height, fps: input.fps, durationSec: input.durationSec,
-        captureMode: input.captureMode, force: Boolean(input.force), windowTitle: input.windowTitle,
-      });
-      if (!r?.ok) return { ...(r || { ok: false, error: 'scene-render-failed' }), steamId: item.id, slot: slotKey, config: getConfigSync(slotKey) };
-      const applyArgs = (bp) => ({ workshopId: item.id, bakedPath: bp, slot: slotKey, activeTheme: hTheme || slotKey, autoEnable: input.autoEnable !== false });
-      const notify = (cfg) => { const fn = typeof sh.onConfigChanged === 'function' ? sh.onConfigChanged : opts.onConfigChanged; return cfg && typeof fn === 'function' ? Promise.resolve(fn(cfg)).catch(() => {}) : Promise.resolve(); };
-      if (r.cached && r.status === 'completed' && r.outputPath) {
-        const ap = await applyBakedSceneToSlot(applyArgs(r.outputPath));
-        if (ap.ok && ap.config && typeof sh.onConfigChanged !== 'function' && typeof opts.onConfigChanged === 'function') await notify(ap.config);
-        return { ...r, ...ap, ok: Boolean(ap.ok), applied: Boolean(ap.ok), steamId: item.id, slot: slotKey, bakedPath: r.outputPath, propsHash: r.propsHash, config: ap.config || getConfigSync(slotKey) };
-      }
-      if (r.jobId) {
-        const p = weBridge.waitForRender(r.jobId).then(async (done) => {
-          if (disposed || !done || done.status !== 'completed' || !done.outputPath) return null;
-          const ap = await applyBakedSceneToSlot(applyArgs(done.outputPath));
-          if (ap?.ok && ap.config) await notify(ap.config);
-          return ap;
-        }).catch(() => null).finally(() => { if (pendingApply.get(r.jobId) === p) pendingApply.delete(r.jobId); });
-        pendingApply.set(r.jobId, p);
-      }
-      return { ...r, steamId: item.id, slot: slotKey, applied: false, config: getConfigSync(slotKey) };
-    }
-    if (act === 'we-scene-render-status') {
-      const st = weBridge.getRenderStatus(input.jobId);
-      if (st?.jobId && st.status === 'completed' && pendingApply.has(st.jobId)) await pendingApply.get(st.jobId).catch(() => null);
-      return { ...st, config: getConfigSync(hTheme || 'dark') };
-    }
-    if (act === 'we-scene-apply-baked') {
-      const idStr = widOf(input), slotKey = targetSlotOf(input, hTheme || 'dark');
-      let bakedPath = String(input.bakedPath || input.outputPath || input.path || '').trim();
-      if (!bakedPath && WORKSHOP_ID_RE.test(idStr)) {
-        const h = typeof input.propsHash === 'string' && /^[a-f0-9]{12}$/i.test(input.propsHash.trim()) ? input.propsHash.trim() : '';
-        if (h) bakedPath = path.join(renderedCacheDir, `${idStr}_${h}.mp4`);
-        else { const it = resolveSteamSceneItem(idStr); const { cacheHit } = prepareSceneProps(idStr, it.ok ? it.info.projectJsonPath : '', { lang: input.lang || 'zh-CN' }); if (cacheHit) bakedPath = cacheHit.realPath; }
-      }
-      return applyBakedSceneToSlot({ workshopId: idStr, bakedPath, slot: slotKey, activeTheme: hTheme || slotKey, autoEnable: input.autoEnable !== false });
-    }
-    if (act === 'we-scene-close') return weBridge.closeSceneWindow(input.windowTitle);
     if (act === 'status') {
       const snap = getConfigSync(hTheme || 'dark');
       return {
@@ -819,9 +711,14 @@ export function createWallpaperService(opts = {}) {
     return fail('unknown-action', `Unknown wallpaper action: ${act}`);
   }
 
+  async function cleanupSceneDlc(cleanOpts = {}) {
+    weSceneRpc.invalidatePendingSceneOps();
+    return await weBridge.cleanupForUninstall(cleanOpts);
+  }
+
   function dispose() {
     disposed = true; slotMedia.dark = null; slotMedia.light = null; activeMedia = null;
-    pickInFlight = null; blobInFlight = null; pendingApply.clear(); steamCache = createEmptySteamCache();
+    pickInFlight = null; blobInFlight = null; weSceneRpc.invalidatePendingSceneOps(); steamCache = createEmptySteamCache();
     killPicker();
     try { weBridge.cancelRender?.().catch?.(() => {}); } catch {}
     return streamCtrl.stopServerSync();
@@ -829,7 +726,7 @@ export function createWallpaperService(opts = {}) {
 
   return {
     handleRpc, handleAction: handleRpc, getConfigSync, getStateSync, getSlotMediaUrl: streamCtrl.getSlotMediaUrl,
-    isEnabledSync, authorizeSteamRoot, scanSteamLibrary, weBridge, dispose,
+    isEnabledSync, authorizeSteamRoot, scanSteamLibrary, weBridge, cleanupSceneDlc, dispose,
     detectSteamLibraries: () => detectSteamLibraries({ platform, execFileImpl, validateOpts, steamRegQueryImpl: opts.steamRegQueryImpl, steamRootsOverride: opts.steamRootsOverride }),
     serveSteamThumb: streamCtrl.serveSteamThumb, serveSteamVideo: streamCtrl.serveSteamVideo, serveRecentMedia: streamCtrl.serveRecentMedia,
   };

@@ -567,3 +567,68 @@ test('缓存命中直接复用 + 完整 mock 录制流水线（进度解析、NV
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('并发锁原子占位(P1-2)、强制窗口级 gdigrab 禁整屏 ddagrab(P1-3) 与 jobs Map FIFO 上限 32(P2-6)', async () => {
+  const tmpRoot = makeTempDir();
+  const dlcDir = path.join(tmpRoot, 'dlc');
+  const cacheDir = path.join(dlcDir, 'wallpaper-scene-engine', 'rendered-cache');
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const ffArgsSeen = [];
+
+  try {
+    let releaseEnv;
+    const envGate = new Promise((resolve) => { releaseEnv = resolve; });
+    const svc = createWeBridgeService({
+      baseDir: tmpRoot,
+      dlcDir,
+      warmupMs: 0,
+      detectEnvironmentImpl: async () => {
+        await envGate;
+        return {
+          ok: true, supported: true, weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+          encoders: { h264_nvenc: false, libx264: true }, captureModes: { gdigrab: true, ddagrab: true },
+        };
+      },
+      execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+      spawnImpl: (_file, args) => {
+        ffArgsSeen.push(args);
+        const proc = createFakeChildProcess();
+        const outTmp = args[args.length - 1];
+        queueMicrotask(() => {
+          fs.writeFileSync(outTmp, Buffer.from('00000018ftypmp42ok'));
+          proc.emit('close', 0, null);
+        });
+        return proc;
+      },
+    });
+
+    // P1-2: 首个 await 前原子锁拦截并发 startSceneRender（即使传入 captureMode: 'ddagrab'）
+    const p1 = svc.startSceneRender({ workshopId: '555010', projectJsonPath: 'D:\\Workshop\\555010\\project.json', captureMode: 'ddagrab' });
+    const p2 = svc.startSceneRender({ workshopId: '555011', projectJsonPath: 'D:\\Workshop\\555011\\project.json', captureMode: 'ddagrab' });
+    releaseEnv();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, false);
+    assert.equal(r2.error, 'render_already_running');
+    await svc.waitForRender(r1.jobId);
+
+    // P1-3: 严禁 ddagrab，强制走窗口级 gdigrab -i title=ObsidianPrismScene
+    assert.equal(ffArgsSeen.length, 1);
+    assert.equal(ffArgsSeen[0].includes('ddagrab'), false);
+    assert.ok(ffArgsSeen[0].includes('gdigrab') && ffArgsSeen[0].includes(`title=${DEFAULT_WE_WINDOW_TITLE}`));
+
+    // P2-6: 超过 32 条缓存命中记录自动 FIFO 淘汰最早条目
+    const props = { fifo: 1 };
+    const mp4Path = path.join(cacheDir, `555012_${computePropertiesHash(props)}.mp4`);
+    fs.writeFileSync(mp4Path, Buffer.from('00000018ftypmp42fifo'));
+    const jobIds = [];
+    for (let i = 0; i < 36; i++) {
+      const hit = await svc.startSceneRender({ workshopId: '555012', projectJsonPath: 'D:\\Workshop\\555012\\project.json', properties: props });
+      jobIds.push(hit.jobId);
+    }
+    assert.equal(svc.getRenderStatus(jobIds[0]).ok, false, '最早淘汰条目应返回 job_not_found');
+    assert.equal(svc.getRenderStatus(jobIds[jobIds.length - 1]).ok, true, '最新条目应保留');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

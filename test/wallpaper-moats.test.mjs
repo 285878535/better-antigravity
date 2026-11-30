@@ -1264,13 +1264,40 @@ test('wave-k1-perf: redundant conv-glow yield, CSSOM budget reduction, safe cont
     assert.ok(new RegExp(`@property\\s+${v}\\{[^}]*inherits:false`).test(WALLPAPER_CSS), `WALLPAPER_CSS must declare @property ${v} inherits:false`);
   }
   assert.ok(WALLPAPER_CSS.includes(':is(.ag-cs-conv-aura-host,.ag-cs-conv-glow,.ag-cs-brand-glow){display:none !important;'), 'Must hide redundant conv-glow canvas when wallpaper live');
+  assert.ok(WALLPAPER_CSS.includes('[data-testid="tiling-splitter"]:hover'), 'tiling-splitter rule must override style.css interactive specificity');
+  assert.ok(WALLPAPER_CSS.includes('--ag-wp-mica-read:inherit;'), 'conv-seat ::before must explicitly inherit --ag-wp-mica-read without touching html');
   assert.ok(Buffer.byteLength(WALLPAPER_CSS, 'utf8') < 140 * 1024, `WALLPAPER_CSS (${Buffer.byteLength(WALLPAPER_CSS, 'utf8')} B) must stay slim after tiering`);
   assert.ok(Buffer.byteLength(WALLPAPER_CSS_DARK, 'utf8') < 100 * 1024, `WALLPAPER_CSS_DARK must stay < 100 KB`);
   assert.ok(Buffer.byteLength(WALLPAPER_CSS_LIGHT, 'utf8') < 105 * 1024, `WALLPAPER_CSS_LIGHT must stay < 105 KB`);
 
-  // Verify Video Mica 240x135->30x17 engine activation, freeze on peek/admire/eco, and clean teardown
+  // Verify Video Mica 240x135->30x17 engine writes directly to shell nodes (0 html.style writes), freezes on blur/scroll, and cleans up
   const env = createMoatSandbox();
   env.loadFullL1();
+  const makeTestNode = (attrs = {}, cls = '') => {
+    const el = env.doc.createElement('div');
+    if (cls) el.className = cls;
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    return el;
+  };
+  const shellEl = makeTestNode({}, 'agy-shell');
+  const topEl = makeTestNode({ 'data-testid': 'title-menu-bar' });
+  const sideSplit = makeTestNode({ 'data-testid': 'sidebar-split' });
+  const sideEl = makeTestNode();
+  sideSplit.appendChild(sideEl);
+  const auxSplit = makeTestNode({ 'data-testid': 'aux-pane-split' });
+  const auxEl = makeTestNode();
+  auxSplit.appendChild(auxEl);
+  const inputEl = makeTestNode({}, 'surface-composer-card');
+  const readEl = makeTestNode({ 'data-ag-cs-conv-seat': '1' });
+  shellEl.appendChild(topEl);
+  shellEl.appendChild(sideSplit);
+  shellEl.appendChild(auxSplit);
+  shellEl.appendChild(inputEl);
+  shellEl.appendChild(readEl);
+  env.doc.body.appendChild(shellEl);
+  let focused = true;
+  env.doc.hasFocus = () => focused;
+
   const origCreate = env.doc.createElement.bind(env.doc);
   env.doc.createElement = (tag) => {
     const el = origCreate(tag);
@@ -1297,25 +1324,37 @@ test('wave-k1-perf: redundant conv-glow yield, CSSOM budget reduction, safe cont
   assert.ok(vid, 'Video element must mount');
   vid.dispatchEvent({ type: 'loadeddata' });
   assert.equal(env.html.getAttribute('data-ag-wp-mica'), '1', 'Live video wallpaper must activate data-ag-wp-mica="1"');
-  assert.ok(env.html.style.getPropertyValue('--ag-wp-mica-top').includes('linear-gradient('), 'Must emit --ag-wp-mica-top gradient');
-  assert.ok(env.html.style.getPropertyValue('--ag-wp-mica-side').includes('linear-gradient('), 'Must emit --ag-wp-mica-side gradient');
+  assert.equal(env.html.style.getPropertyValue('--ag-wp-mica-top'), '', 'Must never write --ag-wp-mica-* to html.style');
+  assert.ok(topEl.style.getPropertyValue('--ag-wp-mica-top').includes('linear-gradient('), 'Must emit --ag-wp-mica-top onto top shell node');
+  assert.ok(sideEl.style.getPropertyValue('--ag-wp-mica-side').includes('linear-gradient('), 'Must emit --ag-wp-mica-side onto sidebar node');
+  assert.ok(auxEl.style.getPropertyValue('--ag-wp-mica-aux').includes('linear-gradient('), 'Must emit --ag-wp-mica-aux onto aux pane node');
+  assert.ok(inputEl.style.getPropertyValue('--ag-wp-mica-input').includes('linear-gradient('), 'Must emit --ag-wp-mica-input onto composer card');
+  assert.ok(readEl.style.getPropertyValue('--ag-wp-mica-read').includes('radial-gradient('), 'Must emit --ag-wp-mica-read onto conv seat');
 
-  // Peek disables Mica and clears vars; releasing peek restores Mica
+  // Peek disables Mica and clears vars from shell nodes; releasing peek restores Mica
   client.setPeek(true);
   assert.equal(env.html.getAttribute('data-ag-wp-mica'), null, 'Peek must clear data-ag-wp-mica');
-  assert.equal(env.html.style.getPropertyValue('--ag-wp-mica-top'), '');
+  assert.equal(topEl.style.getPropertyValue('--ag-wp-mica-top'), '');
   client.setPeek(false);
   assert.equal(env.html.getAttribute('data-ag-wp-mica'), '1', 'Clearing peek must restore data-ag-wp-mica');
 
   // Scroll cooldown freezes Mica updates without toggling data-ag-wp-mica
   env.doc.dispatchEvent({ type: 'scroll' });
-  const prevTop = env.html.style.getPropertyValue('--ag-wp-mica-top');
+  const prevTop = topEl.style.getPropertyValue('--ag-wp-mica-top');
   assert.equal(env.html.getAttribute('data-ag-wp-mica'), '1');
   env.advanceTimers(85);
   assert.equal(env.html.getAttribute('data-ag-wp-mica'), '1');
-  assert.equal(env.html.style.getPropertyValue('--ag-wp-mica-top'), prevTop);
+  assert.equal(topEl.style.getPropertyValue('--ag-wp-mica-top'), prevTop);
+
+  // Blur freezes Mica loop with 0 timer spin; focus restores sampling
+  focused = false;
+  env.sandbox.dispatchEvent?.({ type: 'blur' });
+  env.advanceTimers(200);
+  focused = true;
+  env.sandbox.dispatchEvent?.({ type: 'focus' });
 
   client.destroy();
   assert.equal(env.html.getAttribute('data-ag-wp-mica'), null, 'destroy() must remove data-ag-wp-mica');
-  assert.equal(env.html.style.getPropertyValue('--ag-wp-mica-top'), '', 'destroy() must clear --ag-wp-mica-*');
+  assert.equal(topEl.style.getPropertyValue('--ag-wp-mica-top'), '', 'destroy() must clear --ag-wp-mica-* on shell nodes');
+  assert.equal(readEl.style.getPropertyValue('--ag-wp-mica-read'), '');
 });

@@ -297,3 +297,83 @@ test('dock-we-props MiniDOM: DLC 横幅、combo 数字类型保留、condition �
   assert.equal(wpCalls.some((c) => c.action === 'we-scene-render-status'), true);
   panelHost.__agWePropsDispose?.();
 });
+
+test('P1-1 & P1-4 安全门禁：we-scene RPC 无 wpSvc 时 fail-closed，且卸载中止活跃录播并阻断迟到回写', async () => {
+  const tmp = makeTmp('prism-we-p1-gate-');
+  const dlcDir = path.join(tmp, 'dlc');
+  const configPath = path.join(tmp, 'obsidian-prism-wallpaper.json');
+  const steamRoot = path.join(tmp, 'workshop', '431960');
+  const itemDir = path.join(steamRoot, '556699');
+  fs.mkdirSync(itemDir, { recursive: true });
+  fs.writeFileSync(path.join(itemDir, 'project.json'), JSON.stringify({ title: 'Race Scene', type: 'scene', general: { properties: { speed: { type: 'slider', value: 1 } } } }));
+
+  try {
+    // 1) P1-4: 无 wallpaperService 时 fail-closed，严禁直接消费客户端传入的 projectJsonPath
+    const blocked = await executePrismDockAction('we-scene-props-get', {
+      workshopId: '556699',
+      projectJsonPath: path.join(itemDir, 'project.json'),
+    }, { baseDir: tmp, configDir: tmp, dlcDir });
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.code, 'wallpaper_service_unavailable');
+
+    // 2) P1-1: dlc-uninstall 通过真实 wpSvc.cleanupSceneDlc 中止活跃 ffmpeg 并阻断 waitForRender 迟到写回
+    assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32' }).ok, true);
+    let activeChild = null;
+    let closeCalls = 0;
+    const svc = createWallpaperService({
+      baseDir: tmp,
+      configPath,
+      dlcDir,
+      platform: 'win32',
+      warmupMs: 0,
+      detectEnvironmentImpl: async () => ({
+        ok: true, supported: true, weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+        encoders: { h264_nvenc: false, libx264: true }, captureModes: { gdigrab: true, ddagrab: false },
+      }),
+      execFileImpl: (_file, args, _opts, cb) => {
+        if (Array.isArray(args) && args.includes('closeWallpaper')) closeCalls += 1;
+        cb(null, '', '');
+      },
+      spawnImpl: (_file, args) => {
+        const outTmp = args[args.length - 1];
+        const ev = { stdout: { on() {} }, stderr: { on() {} }, handlers: {}, killed: false };
+        ev.on = (k, fn) => { ev.handlers[k] = ev.handlers[k] || []; ev.handlers[k].push(fn); };
+        ev.emit = (k, ...a) => { for (const fn of ev.handlers[k] || []) fn(...a); };
+        ev.kill = () => {
+          ev.killed = true;
+          // 即使模拟子进程临终写出 tmp 并返回 0，卸载后的回调也绝不可写回 bakedScene
+          makeSampleMp4(outTmp);
+          queueMicrotask(() => ev.emit('close', 0, null));
+          return true;
+        };
+        activeChild = ev;
+        return ev;
+      },
+    });
+    await svc.handleRpc('authorize-steam', { path: steamRoot });
+    await svc.handleRpc('scan-steam');
+
+    const ctx = {
+      baseDir: tmp,
+      configDir: tmp,
+      dlcDir,
+      dlcOpts: { baseDir: tmp, dlcDir, platform: 'win32' },
+      readConfig: () => ({ language: 'zh-CN', showDownloadableContent: true }),
+      rpc: { channelOrchestrator: { ensureWallpaperService: async () => svc } },
+    };
+
+    const startRes = await executePrismDockAction('we-scene-render', { workshopId: '556699', slot: 'dark' }, ctx);
+    assert.equal(startRes.ok, true);
+    await new Promise((r) => setTimeout(r, 25));
+    assert.ok(activeChild);
+
+    const uninst = await executePrismDockAction('dlc-uninstall', { packId: 'wallpaper-scene-engine' }, ctx);
+    assert.equal(uninst.ok, true);
+    assert.equal(activeChild.killed, true);
+    assert.ok(closeCalls >= 1);
+    assert.equal(svc.getConfigSync('dark').slots.dark.source.bakedScene, undefined);
+    await svc.dispose();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

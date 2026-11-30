@@ -267,7 +267,7 @@
 .we-props-title-wrap{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1 1 auto}
 .we-props-badges,.we-env-badges{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .we-wgc-hint,.we-prop-note,.we-prog-text{font-size:11px;font-variant-numeric:tabular-nums}
-.we-props-body{display:flex;flex-direction:column;gap:8px;max-height:360px;overflow-y:auto;padding-right:2px}
+.we-props-body{display:flex;flex-direction:column;gap:8px;max-height:360px;overflow-y:auto;padding-right:12px}
 .we-prop-group{border-radius:9px;background:var(--group-bg);padding:7px 10px}
 .we-prop-group-sum{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:6px;cursor:pointer;font-size:12px;font-weight:600;color:var(--ink-secondary);user-select:none}
 .we-prop-group-sum::-webkit-details-marker,.we-prop-row[hidden],.we-prop-group[hidden],.we-render-prog[hidden]{display:none}

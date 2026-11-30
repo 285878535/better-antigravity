@@ -25,6 +25,13 @@
   const RVFC_MIN_INTERVAL_MS = 750, FALLBACK_AMB_INTERVAL_MS = 800, SCROLL_COOLDOWN_MS = 250;
   const MICA_ATTR = 'data-ag-wp-mica';
   const MICA_VARS = ['--ag-wp-mica-top', '--ag-wp-mica-side', '--ag-wp-mica-aux', '--ag-wp-mica-input', '--ag-wp-mica-read'];
+  const MICA_SHELL_SELS = [
+    '.agy-shell>div.shrink-0.flex.bg-sidebar,.agy-inset-shell>div.shrink-0.flex.bg-sidebar,[data-testid="title-menu-bar"]',
+    'first:[data-testid="sidebar-split"]',
+    'last:[data-testid="aux-pane-split"]',
+    '.surface-composer-card,.ag-cs-home-panel',
+    '[data-ag-cs-conv-seat="1"]',
+  ];
   const MICA_MIN_INTERVAL_MS = 80, MICA_SCROLL_COOLDOWN_MS = 180, MICA_W1 = 240, MICA_H1 = 135, MICA_W2 = 30, MICA_H2 = 17;
   const RIPPLE_DURATION_MS = 600;
   const HITL_SELECTORS = '[data-ag-cs-prism-reflect],[data-testid="interaction-takeover-card"],.agy-takeover-frame,[data-testid="side-question-card"],[data-ag-wp-hitl="1"]';
@@ -338,11 +345,28 @@
       !isPerformanceEcoMode(doc, win) && !isReducedMotionActive(doc, win) && !isBrowserHoleActive() &&
       !(typeof isPeekOrSplitActive === 'function' && isPeekOrSplitActive()) && !isAdmireActive()
     );
-    const isMicaMediaFrozen = (m) => !m || m.paused === true || doc.hidden === true;
-    const isMicaFrozen = () => {
-      const m = getMediaEl();
-      if (isMicaMediaFrozen(m) || (typeof doc.hasFocus === 'function' && !doc.hasFocus())) return true;
-      return Date.now() - lastScrollAt < MICA_SCROLL_COOLDOWN_MS;
+    const isMicaLoopPaused = (m) => !m || m.paused === true || doc.hidden === true || (typeof doc.hasFocus === 'function' && !doc.hasFocus());
+    const isMicaFrozen = () => isMicaLoopPaused(getMediaEl()) || (Date.now() - lastScrollAt < MICA_SCROLL_COOLDOWN_MS);
+    const micaApplied = new Set();
+    const queryMicaNodes = (sel) => {
+      if (typeof doc.querySelectorAll !== 'function') return [];
+      const res = [];
+      for (const part of sel.split(',')) {
+        const isFirst = part.startsWith('first:'), isLast = part.startsWith('last:');
+        const q = isFirst ? part.slice(6) : (isLast ? part.slice(5) : part);
+        try {
+          const list = doc.querySelectorAll(q);
+          if (!list) continue;
+          for (let i = 0; i < list.length; i++) {
+            const item = list[i];
+            if (!item) continue;
+            if (isFirst) { const c = item.firstElementChild || item.children?.[0]; if (c) res.push(c); }
+            else if (isLast) { const c = item.lastElementChild || item.children?.[item.children.length - 1]; if (c) res.push(c); }
+            else res.push(item);
+          }
+        } catch {}
+      }
+      return res;
     };
     const releaseMicaCanvases = () => {
       if (micaCanvas1) { try { micaCanvas1.width = micaCanvas1.height = 0; } catch {} micaCanvas1 = micaCtx1 = null; }
@@ -350,10 +374,16 @@
     };
     function clearMicaDom() {
       lastMicaVars = {};
+      const clearNodeVars = (n) => {
+        if (!n?.style?.removeProperty) return;
+        for (const p of MICA_VARS) if (!n.style.getPropertyValue || n.style.getPropertyValue(p)) n.style.removeProperty(p);
+      };
+      for (const n of micaApplied) clearNodeVars(n);
+      micaApplied.clear();
+      for (const sel of MICA_SHELL_SELS) for (const n of queryMicaNodes(sel)) clearNodeVars(n);
       const html = doc.documentElement;
       if (!html) return;
       if (!html.hasAttribute || html.hasAttribute(MICA_ATTR)) html.removeAttribute?.(MICA_ATTR);
-      if (html.style?.removeProperty) for (const p of MICA_VARS) if (!html.style.getPropertyValue || html.style.getPropertyValue(p)) html.style.removeProperty(p);
     }
     function stopMica(clearVars) {
       micaTimer = clrTimer(micaTimer); micaMode = 'off';
@@ -366,10 +396,10 @@
 
     function sampleMicaFrame(allowInitial) {
       if (!canEnableMica()) return false;
-      const mediaEl = getMediaEl(), html = doc.documentElement;
+      const mediaEl = getMediaEl();
       if (!allowInitial && isMicaFrozen()) return false;
-      if (allowInitial && isMicaMediaFrozen(mediaEl)) return false;
-      if (!mediaEl || (typeof mediaEl.readyState === 'number' && mediaEl.readyState < 2) || !html?.style?.setProperty) return false;
+      if (allowInitial && isMicaLoopPaused(mediaEl)) return false;
+      if (!mediaEl || (typeof mediaEl.readyState === 'number' && mediaEl.readyState < 2)) return false;
       try {
         if (!micaCanvas1 && typeof doc.createElement === 'function') {
           micaCanvas1 = doc.createElement('canvas'); micaCanvas1.width = MICA_W1; micaCanvas1.height = MICA_H1;
@@ -413,7 +443,12 @@
         ];
         for (let i = 0; i < MICA_VARS.length; i++) {
           const p = MICA_VARS[i], v = vals[i];
-          if (lastMicaVars[p] !== v) { lastMicaVars[p] = v; html.style.setProperty(p, v); }
+          lastMicaVars[p] = v;
+          for (const node of queryMicaNodes(MICA_SHELL_SELS[i])) {
+            if (!node?.style?.setProperty) continue;
+            micaApplied.add(node);
+            if (!node.style.getPropertyValue || node.style.getPropertyValue(p) !== v) node.style.setProperty(p, v);
+          }
         }
         return true;
       } catch { return false; }
@@ -431,7 +466,7 @@
       if (!videoEl || typeof videoEl.requestVideoFrameCallback !== 'function') return false;
       ambRvfcVideoEl = videoEl;
       if (ambilightActive) ambilightMode = 'rvfc';
-      if (micaActive && !isMicaMediaFrozen(videoEl)) micaMode = 'rvfc';
+      if (micaActive && !isMicaLoopPaused(videoEl)) micaMode = 'rvfc';
       const onFrame = (nowMs) => {
         ambRvfcHandle = 0; try { videoEl.__agRvfcHandle = 0; } catch {}
         if (isDestroyed() || getMediaEl() !== videoEl) { stopAmbilight(isPerformanceEcoMode(doc, win)); return; }
@@ -444,7 +479,7 @@
           onCuratorSync();
         }
         if (!micaOk && micaActive) stopMica(true);
-        if ((canRunAmbilight() || (canEnableMica() && !isMicaMediaFrozen(videoEl))) && getMediaEl() === videoEl) scheduleRvfcFrame(videoEl);
+        if ((canRunAmbilight() || (canEnableMica() && !isMicaLoopPaused(videoEl))) && getMediaEl() === videoEl) scheduleRvfcFrame(videoEl);
         else { if (!canRunAmbilight()) ambilightMode = 'off'; micaMode = canEnableMica() ? 'frozen' : 'off'; }
       };
       try { ambRvfcHandle = videoEl.requestVideoFrameCallback(onFrame); videoEl.__agRvfcHandle = ambRvfcHandle; return Boolean(ambRvfcHandle); }
@@ -467,9 +502,9 @@
     function onMicaTick() {
       micaTimer = null;
       if (!canEnableMica()) { stopMica(true); return; }
-      if (isMicaMediaFrozen(getMediaEl())) { micaMode = 'frozen'; return; }
+      if (isMicaLoopPaused(getMediaEl())) { micaMode = 'frozen'; return; }
       sampleMicaFrame();
-      if (canEnableMica() && !isMicaMediaFrozen(getMediaEl())) micaTimer = setTimeout(onMicaTick, MICA_MIN_INTERVAL_MS);
+      if (canEnableMica() && !isMicaLoopPaused(getMediaEl())) micaTimer = setTimeout(onMicaTick, MICA_MIN_INTERVAL_MS);
       else micaMode = canEnableMica() ? 'frozen' : 'off';
     }
 
@@ -481,7 +516,7 @@
       if (mediaEl !== lastMicaVideoEl) { lastMicaVideoEl = mediaEl; micaSampledOnce = false; micaEma = null; lastMicaRvfcMs = 0; }
       const isLight = Boolean(getThemeProfile()?.isLight);
       if ((!wasActive || !micaSampledOnce || (lastMicaIsLight !== null && lastMicaIsLight !== isLight)) && (!micaSampledOnce || !isMicaFrozen())) sampleMicaFrame(!micaSampledOnce);
-      if (isMicaMediaFrozen(mediaEl)) { micaTimer = clrTimer(micaTimer); if (!ambilightActive) cancelRvfcLoop(); micaMode = 'frozen'; return; }
+      if (isMicaLoopPaused(mediaEl)) { micaTimer = clrTimer(micaTimer); if (!ambilightActive) cancelRvfcLoop(); micaMode = 'frozen'; return; }
       if (mediaEl && typeof mediaEl.requestVideoFrameCallback === 'function') {
         micaTimer = clrTimer(micaTimer); micaMode = 'rvfc';
         if (!ambRvfcHandle || ambRvfcVideoEl !== mediaEl) { cancelRvfcLoop(); scheduleRvfcFrame(mediaEl); }

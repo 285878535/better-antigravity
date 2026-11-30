@@ -10,7 +10,6 @@ import { ALLOWED_DOCK_MODULES, PROTECTED_CORE_MODULES, cleanupWallpaperSceneDlcO
 import { createLlmProfilesService } from './llm-profiles-service.mjs';
 import { createDlcManagerService } from './dlc-manager-service.mjs';
 import { createWeBridgeService } from './wallpaper-we-bridge.mjs';
-import { buildWeApplyPropertiesPayload, parseWeProjectProperties } from './wallpaper-we-properties.mjs';
 
 const require = createRequire(import.meta.url);
 const { CONFIG_SCHEMA, DEFAULT_CONFIG, reconcileConfigAliases, validateConfigEntry } = require('../config/schema.cjs');
@@ -119,53 +118,21 @@ function getWeBridgeService(ctx, baseDir, dlcDirOverride = '') {
   return createWeBridgeService(opts);
 }
 
-function parseProjectOptional(projPath, lang) {
-  if (!projPath) return null;
-  try { return parseWeProjectProperties(projPath, lang ? { lang } : {}); } catch (err) {
-    if (err?.code === 'ENOENT') return null;
-    throw err;
-  }
-}
-
-async function handleWeSceneAction(act, payload, ctx, baseDir) {
+async function handleWeSceneAction(act, payload, ctx, _baseDir) {
   const wpSvc = typeof ctx.rpc?.channelOrchestrator?.ensureWallpaperService === 'function'
     ? await ctx.rpc.channelOrchestrator.ensureWallpaperService().catch(() => null)
     : null;
-  if (wpSvc && typeof wpSvc.handleAction === 'function') {
-    const delegated = await wpSvc.handleAction(act, payload);
-    if (delegated && delegated.code !== 'unknown-action') return delegated;
+  if (!wpSvc || typeof wpSvc.handleAction !== 'function') {
+    return { ok: false, code: 'wallpaper_service_unavailable', error: 'Wallpaper service is unavailable' };
   }
-  const bridge = getWeBridgeService(ctx, baseDir);
-  if (act === 'we-scene-env') return await bridge.detectEnvironment(Boolean(payload.forceRefresh || payload.force));
-  if (act === 'we-scene-render-status') return bridge.getRenderStatus(payload.jobId ?? payload.id ?? 'latest');
-  if (act === 'we-scene-close') {
-    if (payload.cancelRender === true) await bridge.cancelRender();
-    return await bridge.closeSceneWindow(payload.windowTitle);
-  }
-  const wid = payload.workshopId ?? payload.steamId ?? payload.id;
-  const projPath = typeof (payload.projectJsonPath ?? payload.projectPath) === 'string' ? (payload.projectJsonPath ?? payload.projectPath).trim() : '';
-  if (act === 'we-scene-props-get') {
-    const baseRes = bridge.getSceneProperties(wid, projPath || undefined);
-    const lang = typeof payload.lang === 'string' && payload.lang.trim() ? payload.lang.trim() : (readCurrentConfig(ctx, baseDir).language || 'zh-CN');
-    const parsed = parseProjectOptional(projPath, lang);
-    if (!parsed) return baseRes;
-    const merged = { ...parsed.defaults, ...baseRes.saved };
-    return { ...baseRes, title: parsed.title, wallpaperType: parsed.wallpaperType, lang: parsed.lang, descriptors: parsed.properties, byKey: parsed.byKey, defaults: parsed.defaults, properties: merged, warnings: parsed.warnings, hash: bridge.computePropertiesHash(merged) };
-  }
-  if (act === 'we-scene-props-set') {
-    const rawProps = isPlainObject(payload.properties) ? payload.properties : (isPlainObject(payload.values) ? payload.values : {});
-    const nextProps = payload.replace === true ? rawProps : { ...bridge.getSceneProperties(wid).saved, ...rawProps };
-    const parsed = parseProjectOptional(projPath);
-    const applyProps = parsed ? buildWeApplyPropertiesPayload(parsed, nextProps) : nextProps;
-    if (payload.live === true || payload.apply === true) {
-      return await bridge.applyPropertiesDebounced(wid, applyProps, { delayMs: payload.delayMs, persist: payload.persist !== false, windowTitle: payload.windowTitle });
-    }
-    return bridge.saveSceneProperties(wid, nextProps);
-  }
-  const rawProps = isPlainObject(payload.properties) ? payload.properties : bridge.getSceneProperties(wid, projPath || undefined).properties;
-  const parsed = parseProjectOptional(projPath);
-  const renderProps = parsed ? buildWeApplyPropertiesPayload(parsed, rawProps) : rawProps;
-  return await bridge.startSceneRender({ ...payload, workshopId: wid, projectJsonPath: projPath, properties: renderProps });
+  return await wpSvc.handleAction(act, payload, {
+    onConfigChanged: async (cfgSnap) => {
+      await triggerBroadcastRefresh(ctx);
+      if (typeof ctx.onWallpaperConfigChanged === 'function') {
+        await Promise.resolve(ctx.onWallpaperConfigChanged(cfgSnap)).catch(() => {});
+      }
+    },
+  });
 }
 
 async function evalInHostContext(ctx, expression, timeoutMs = 3500) {
@@ -316,8 +283,16 @@ export async function executePrismDockAction(action, actionPayload = {}, ctx = {
         const dlcOpts = isPlainObject(ctx.dlcOpts) ? { ...ctx.dlcOpts } : {};
         if (packId === 'wallpaper-scene-engine') {
           const dlcDir = ctx.dlcDir || dlcOpts.dlcDir || path.join(baseDir, 'dlc');
+          const wpSvc = typeof ctx.rpc?.channelOrchestrator?.ensureWallpaperService === 'function'
+            ? await ctx.rpc.channelOrchestrator.ensureWallpaperService().catch(() => null)
+            : null;
           let bridgeCleanup = null;
-          const runBridgeCleanup = async () => { if (!bridgeCleanup) bridgeCleanup = await getWeBridgeService(ctx, baseDir, dlcDir)?.cleanupForUninstall?.(); };
+          const runBridgeCleanup = async () => {
+            if (bridgeCleanup) return;
+            if (wpSvc && typeof wpSvc.cleanupSceneDlc === 'function') bridgeCleanup = await wpSvc.cleanupSceneDlc();
+            else if (wpSvc?.weBridge?.cleanupForUninstall) bridgeCleanup = await wpSvc.weBridge.cleanupForUninstall();
+            else bridgeCleanup = await getWeBridgeService(ctx, baseDir, dlcDir)?.cleanupForUninstall?.();
+          };
           const res = await getDlcService(ctx, baseDir).uninstallPack(packId, { ...dlcOpts, onBeforeUninstall: runBridgeCleanup });
           if (!bridgeCleanup) await runBridgeCleanup();
           const lifecycleCleanup = cleanupWallpaperSceneDlcOnUninstall(baseDir, { configDir, dlcDir });

@@ -1123,7 +1123,7 @@ test('Pre-release hardening: Ch1->Ch9 brand-mark slimming, Mascot cleanup select
   const wpMod = require(path.join(ROOT, 'vendor/wallpaper/wallpaper-client.js'));
   assert.equal(wpMod.WALLPAPER_CSS.includes(':has('), false);
   assert.ok(
-    wpMod.WALLPAPER_CSS.includes('html[data-ag-prism-wallpaper="on"]:not([data-ag-prism-wallpaper-hole="1"]) [data-testid="plugin-theme-home-wallpaper"]'),
+    wpMod.WALLPAPER_CSS.includes('html[data-ag-wp-live][data-ag-wp-live] :is([data-testid="plugin-theme-home-wallpaper"],.ag-cs-ripple-host)'),
     'wallpaper-client CSS must suppress native plugin-theme-home-wallpaper only while Prism wallpaper is active'
   );
   const upSliderSrc = fs.readFileSync(path.join(ROOT, 'vendor/effort-slider/upstream-client.js'), 'utf8');

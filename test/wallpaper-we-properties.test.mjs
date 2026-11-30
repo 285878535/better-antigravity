@@ -450,3 +450,27 @@ test('readWeProjectJsonSync：BOM 兼容、单 FD 体积上限保护与符号链
     assert.throws(() => readWeProjectJsonSync(linkPath), /symbolic link/i);
   }
 });
+
+test('UI 精修：ui_browse_properties_scheme_color 友好双语映射 + 过滤无字纯 img/链接展示条目保留 hr 分割线', () => {
+  const sample = {
+    title: 'Label Polish',
+    type: 'scene',
+    general: {
+      properties: {
+        ui_browse_properties_scheme_color: { order: 1, type: 'color', value: '0.2 0.4 0.8' },
+        banner_img_only: { order: 2, type: 'text', text: '<img src="file://C:/Users/demo/banner.png"/><a href="https://example.com"></a>   ' },
+        pure_hr: { order: 3, type: 'text', text: '<hr/>' },
+        img_with_caption: { order: 4, type: 'text', text: '<img src="x.png"/>提示信息' },
+      },
+    },
+  };
+
+  const zh = parseWeProjectProperties(sample, { lang: 'zh-CN' });
+  assert.equal(zh.byKey.ui_browse_properties_scheme_color.label, '主题配色');
+  assert.equal(zh.byKey.banner_img_only, undefined, '无真实可读文字的纯 img/链接展示项必须被过滤');
+  assert.equal(Boolean(zh.byKey.pure_hr?.isDivider), true, '分割线 <hr/> 必须保留');
+  assert.equal(zh.byKey.img_with_caption.label, '提示信息');
+
+  const en = parseWeProjectProperties(sample, { lang: 'en' });
+  assert.equal(en.byKey.ui_browse_properties_scheme_color.label, 'Scheme Color');
+});

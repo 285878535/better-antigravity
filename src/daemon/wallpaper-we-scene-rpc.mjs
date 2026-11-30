@@ -33,9 +33,15 @@ export function createWeSceneRpcHelper(deps) {
   } = deps;
 
   const pendingApplyByJobId = new Map();
+  let sceneSessionEpoch = 0;
 
   function isSceneDlcInstalled() {
     try { return fs.existsSync(path.join(dlcDir, 'wallpaper-scene-engine', 'manifest.json')); } catch { return false; }
+  }
+
+  function invalidatePendingSceneOps() {
+    sceneSessionEpoch += 1;
+    pendingApplyByJobId.clear();
   }
 
   function isPathUnderRenderedCache(rawPath) {
@@ -90,12 +96,15 @@ export function createWeSceneRpcHelper(deps) {
     return prepareSceneProps(idStr, projectJsonPath, { lang });
   }
 
-  function applyBakedSceneToSlot({ workshopId = '', bakedPath = '', slot, activeTheme = 'dark', autoEnable = true } = {}) {
+  function applyBakedSceneToSlot({ workshopId = '', bakedPath = '', slot, activeTheme = 'dark', autoEnable = true, expectedEpoch = sceneSessionEpoch } = {}) {
     const idStr = String(workshopId || '').trim();
     const cfg = getConfig();
     const slotKey = slot !== undefined && slot !== null && String(slot).trim() !== ''
       ? normalizeSlotName(slot)
       : (cfg.syncLightDarkSlot ? 'dark' : normalizeSlotName(activeTheme || 'dark'));
+    if (isDisposed() || expectedEpoch !== sceneSessionEpoch || !isSceneDlcInstalled()) {
+      return Promise.resolve({ ok: false, code: 'scene-dlc-required', requiresSceneDlc: true, error: 'Wallpaper Scene Engine DLC is required', config: getConfigSync(slotKey) });
+    }
     const checked = validateBakedSceneVideoPath(bakedPath, renderedCacheDir, validateOpts);
     if (!checked.ok) {
       return Promise.resolve({ ok: false, code: checked.code, error: checked.error, config: getConfigSync(slotKey) });
@@ -205,9 +214,7 @@ export function createWeSceneRpcHelper(deps) {
           workshopId: item.id, bakedPath: renderRes.outputPath, slot: slotKey,
           activeTheme: hookTheme || slotKey, autoEnable: input.autoEnable !== false,
         });
-        if (applied.ok && applied.config && typeof safeHooks.onConfigChanged !== 'function' && typeof opts.onConfigChanged === 'function') {
-          await Promise.resolve(opts.onConfigChanged(applied.config)).catch(() => {});
-        }
+        if (applied.ok && applied.config) await notifyBroadcast(applied.config);
         return {
           ...renderRes, ...applied, ok: Boolean(applied.ok), applied: Boolean(applied.ok),
           steamId: item.id, slot: slotKey, bakedPath: renderRes.outputPath, propsHash: renderRes.propsHash,
@@ -215,11 +222,12 @@ export function createWeSceneRpcHelper(deps) {
         };
       }
       if (renderRes.jobId) {
+        const capturedEpoch = sceneSessionEpoch;
         const applyPromise = weBridge.waitForRender(renderRes.jobId).then(async (done) => {
-          if (isDisposed() || !done || done.status !== 'completed' || !done.outputPath) return null;
+          if (isDisposed() || capturedEpoch !== sceneSessionEpoch || !isSceneDlcInstalled() || !done || done.status !== 'completed' || !done.outputPath) return null;
           const applied = await applyBakedSceneToSlot({
             workshopId: item.id, bakedPath: done.outputPath, slot: slotKey,
-            activeTheme: hookTheme || slotKey, autoEnable: input.autoEnable !== false,
+            activeTheme: hookTheme || slotKey, autoEnable: input.autoEnable !== false, expectedEpoch: capturedEpoch,
           });
           if (applied?.ok && applied.config) await notifyBroadcast(applied.config);
           return applied;
@@ -254,7 +262,10 @@ export function createWeSceneRpcHelper(deps) {
         workshopId: idStr, bakedPath, slot: slotKey, activeTheme: hookTheme || slotKey, autoEnable: input.autoEnable !== false,
       });
     }
-    if (act === 'we-scene-close') return weBridge.closeSceneWindow(input.windowTitle);
+    if (act === 'we-scene-close') {
+      if (input.cancelRender === true) await weBridge.cancelRender();
+      return weBridge.closeSceneWindow(input.windowTitle);
+    }
     return null;
   }
 
@@ -267,5 +278,6 @@ export function createWeSceneRpcHelper(deps) {
     inspectScenePropsAndCache,
     handleAction,
     clearPending,
+    invalidatePendingSceneOps,
   };
 }

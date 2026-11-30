@@ -688,6 +688,15 @@ export function parseWeProjectProperties(projectOrPath, opts = {}) {
     const type = inferPropertyType(raw, key, warnings);
     const isDisplayOnly = DISPLAY_ONLY_TYPES.has(type);
     const cleaned = sanitizeWeLabelHtml(typeof raw.text === 'string' ? raw.text : '', lang);
+    // 过滤仅含 <img>/链接/空白、清洗后无可读文字且非分割线的纯展示条目
+    if ((type === 'text' || type === 'unknown') && !cleaned.label && !cleaned.isDivider) {
+      warnings.push(`Filtered empty decorative property "${key}"`);
+      continue;
+    }
+    const friendlyBuiltinLabel = key === 'ui_browse_properties_scheme_color'
+      && (!cleaned.label || cleaned.label === 'ui_browse_properties_scheme_color')
+      ? (ZH_LANG_RE.test(String(lang || 'zh-CN')) ? '主题配色' : 'Scheme Color')
+      : '';
     const order = parseFiniteNumber(raw.order, null);
     const condition = typeof raw.condition === 'string' ? raw.condition.trim() : '';
 
@@ -703,8 +712,8 @@ export function parseWeProjectProperties(projectOrPath, opts = {}) {
     else if (STRING_VALUE_TYPES.has(type)) value = sanitizePlainString(raw.value, '');
 
     const descriptor = {
-      key, type, order, text: cleaned.text,
-      label: cleaned.label || (cleaned.isDivider || isDisplayOnly ? '' : key),
+      key, type, order, text: friendlyBuiltinLabel || cleaned.text,
+      label: friendlyBuiltinLabel || cleaned.label || (cleaned.isDivider || isDisplayOnly ? '' : key),
       isDivider: cleaned.isDivider, bilingual: cleaned.bilingual,
       value, options, min, max, step, fraction, precision, condition, isDisplayOnly,
     };

@@ -419,7 +419,9 @@ function createDockShell(io={}){
     if(!main||dead||!S.open)return;
     syncActiveTab();
     const top=opts.preserveScroll!==false?main.scrollTop||0:0;
-    clrTab();main.replaceChildren?.();
+    clrTab();
+    main.querySelectorAll?.('[data-testid="prism-wp-we-slot"]')?.forEach?.((n) => { try { n.__agWePropsDispose?.(); } catch {} });
+    main.replaceChildren?.();
     if(main.children?.length)while(main.firstChild)main.removeChild(main.firstChild);
     const q=S.searchQuery.trim();
     if(q)drawSearch(q);

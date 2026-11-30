@@ -431,10 +431,9 @@ export function parseFfmpegProgressSeconds(stderrText) {
   return lastSec;
 }
 
-function buildFfmpegCaptureArgs({ windowTitle, fps, durationSec, encoder, captureMode, outputPath }) {
-  const inputArgs = captureMode === 'ddagrab'
-    ? ['-f', 'lavfi', '-i', `ddagrab=framerate=${fps}`]
-    : ['-f', 'gdigrab', '-framerate', String(fps), '-draw_mouse', '0', '-i', `title=${windowTitle}`];
+function buildFfmpegCaptureArgs({ windowTitle, fps, durationSec, encoder, outputPath }) {
+  // 严格限定窗口级 gdigrab，严禁调用整屏 ddagrab 防止录制场景窗外隐私内容
+  const inputArgs = ['-f', 'gdigrab', '-framerate', String(fps), '-draw_mouse', '0', '-i', `title=${windowTitle}`];
   const codecArgs = encoder === 'h264_nvenc'
     ? ['-c:v', 'h264_nvenc', '-preset', 'p4', '-cq', '20']
     : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20'];
@@ -484,6 +483,21 @@ export function createWeBridgeService(opts = {}) {
 
   let cachedEnv = null; let jobSeq = 0; let latestJobId = null; let activeRender = null;
   const jobs = new Map(); const debounceBuckets = new Map();
+  const MAX_JOBS_HISTORY = 32;
+
+  function recordJob(job) {
+    if (!job?.jobId) return;
+    while (jobs.size >= MAX_JOBS_HISTORY) {
+      let oldestKey = null;
+      for (const key of jobs.keys()) {
+        if (!activeRender || key !== activeRender.jobId) { oldestKey = key; break; }
+      }
+      if (!oldestKey) break;
+      jobs.delete(oldestKey);
+    }
+    jobs.set(job.jobId, job);
+    latestJobId = job.jobId;
+  }
 
   async function detectEnvironment(forceRefresh = false) {
     if (!forceRefresh && cachedEnv) return cachedEnv;
@@ -600,7 +614,7 @@ export function createWeBridgeService(opts = {}) {
 
   async function startSceneRender({
     workshopId, projectJsonPath, properties = {}, width = 1920, height = 1080,
-    fps = 60, durationSec = 15, captureMode = 'gdigrab', force = false, windowTitle,
+    fps = 60, durationSec = 15, force = false, windowTitle,
   } = {}) {
     const id = assertValidWorkshopId(workshopId);
     const cleanProps = sanitizePropertiesObject(properties);
@@ -608,7 +622,7 @@ export function createWeBridgeService(opts = {}) {
     const targetTitle = sanitizeWindowTitle(windowTitle || defaultTitle);
     const w = clampInt(width, 160, 7680, 1920); const h = clampInt(height, 90, 4320, 1080);
     const safeFps = clampInt(fps, 1, 120, 60); const safeDuration = clampInt(durationSec, 1, 300, 15);
-    const safeCapture = captureMode === 'ddagrab' ? 'ddagrab' : 'gdigrab';
+    const safeCapture = 'gdigrab';
     const outputPath = path.join(renderedCacheDir, `${id}_${propsHash}.mp4`);
 
     // 命中有效本地缓存直接返回，零重复录制
@@ -617,12 +631,11 @@ export function createWeBridgeService(opts = {}) {
         const st = assertNotSymlinkSync(outputPath, 'rendered cache mp4');
         if (st && st.isFile() && st.size > 0) {
           const jobId = `we-render-${++jobSeq}`; const now = Date.now();
-          jobs.set(jobId, {
+          recordJob({
             jobId, workshopId: id, propsHash, status: 'completed', stage: 'cached', cached: true,
             progress: 100, outputPath, fileSize: st.size, encoder: null, captureMode: safeCapture,
             windowTitle: targetTitle, startedAt: now, finishedAt: now, error: null,
           });
-          latestJobId = jobId;
           return { ok: true, jobId, cached: true, status: 'completed', progress: 100, outputPath, propsHash };
         }
       } catch {}
@@ -632,23 +645,35 @@ export function createWeBridgeService(opts = {}) {
     const filePath = typeof projectJsonPath === 'string' ? projectJsonPath.trim() : '';
     if (!filePath || CONTROL_CHAR_RE.test(filePath)) return { ok: false, error: 'invalid_project_json_path' };
 
-    const envInfo = await detectEnvironment(false);
-    if (!envInfo?.supported) return { ok: false, error: 'unsupported_platform', environment: envInfo };
-    if (!envInfo.weExe) return { ok: false, error: 'we_not_found', environment: envInfo };
-    if (!envInfo.ffmpegExe) return { ok: false, error: 'ffmpeg_not_found', environment: envInfo };
-
-    fs.mkdirSync(renderedCacheDir, { recursive: true, mode: 0o700 });
-    assertNotSymlinkSync(renderedCacheDir, 'render cache dir');
-
+    // 首个 await 前原子占位互斥锁，防止并发 startSceneRender 竞态覆盖
     const jobId = `we-render-${++jobSeq}`;
+    const renderCtrl = { jobId, windowTitle: targetTitle, cancelled: false, child: null, warmupTimer: null, warmupResolve: null, promise: null };
+    activeRender = renderCtrl;
+
+    let envInfo;
+    try {
+      envInfo = await detectEnvironment(false);
+      if (renderCtrl.cancelled) return { ok: false, error: 'cancelled', jobId };
+      if (!envInfo?.supported) return { ok: false, error: 'unsupported_platform', environment: envInfo };
+      if (!envInfo.weExe) return { ok: false, error: 'we_not_found', environment: envInfo };
+      if (!envInfo.ffmpegExe) return { ok: false, error: 'ffmpeg_not_found', environment: envInfo };
+      fs.mkdirSync(renderedCacheDir, { recursive: true, mode: 0o700 });
+      assertNotSymlinkSync(renderedCacheDir, 'render cache dir');
+    } catch (err) {
+      if (activeRender === renderCtrl) activeRender = null;
+      throw err;
+    } finally {
+      if (!envInfo?.supported || !envInfo?.weExe || !envInfo?.ffmpegExe || renderCtrl.cancelled) {
+        if (activeRender === renderCtrl) activeRender = null;
+      }
+    }
+
     const job = {
       jobId, workshopId: id, propsHash, status: 'running', stage: 'opening', cached: false,
       progress: 0, outputPath, fileSize: 0, encoder: null, captureMode: safeCapture,
       windowTitle: targetTitle, startedAt: Date.now(), finishedAt: null, error: null,
     };
-    jobs.set(jobId, job); latestJobId = jobId;
-
-    const renderCtrl = { jobId, windowTitle: targetTitle, cancelled: false, child: null, warmupTimer: null, warmupResolve: null, promise: null };
+    recordJob(job);
 
     const runPipeline = async () => {
       let tmpPath = '';
@@ -671,14 +696,13 @@ export function createWeBridgeService(opts = {}) {
 
         job.stage = 'recording';
         const encoderQueue = envInfo.encoders?.h264_nvenc ? ['h264_nvenc', 'libx264'] : ['libx264'];
-        const effectiveCapture = safeCapture === 'ddagrab' && envInfo.captureModes?.ddagrab ? 'ddagrab' : 'gdigrab';
         let recordedEncoder = null; let lastRecErr = null;
 
         for (const enc of encoderQueue) {
           if (renderCtrl.cancelled) throw new Error('cancelled');
           tmpPath = path.join(renderedCacheDir, `.${id}_${propsHash}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.part.mp4`);
           const ffArgs = buildFfmpegCaptureArgs({
-            windowTitle: targetTitle, fps: safeFps, durationSec: safeDuration, encoder: enc, captureMode: effectiveCapture, outputPath: tmpPath,
+            windowTitle: targetTitle, fps: safeFps, durationSec: safeDuration, encoder: enc, outputPath: tmpPath,
           });
           try {
             await runFfmpegAttempt({ ffmpegExe: envInfo.ffmpegExe, ffArgs, durationSec: safeDuration, job, renderCtrl });
@@ -711,7 +735,6 @@ export function createWeBridgeService(opts = {}) {
       return { ...job };
     };
 
-    activeRender = renderCtrl;
     renderCtrl.promise = runPipeline();
     renderCtrl.promise.catch(() => {});
     return { ok: true, jobId, cached: false, status: job.status, progress: job.progress, outputPath, propsHash };
@@ -725,7 +748,7 @@ export function createWeBridgeService(opts = {}) {
   }
 
   async function waitForRender(jobIdOrLatest) {
-    if (activeRender && (!jobIdOrLatest || jobIdOrLatest === 'latest' || jobIdOrLatest === activeRender.jobId)) {
+    if (activeRender && activeRender.promise && (!jobIdOrLatest || jobIdOrLatest === 'latest' || jobIdOrLatest === activeRender.jobId)) {
       await activeRender.promise;
     }
     return getRenderStatus(jobIdOrLatest);
@@ -737,7 +760,7 @@ export function createWeBridgeService(opts = {}) {
     ctrl.cancelled = true;
     if (ctrl.warmupTimer) { clearTimeout(ctrl.warmupTimer); ctrl.warmupTimer = null; ctrl.warmupResolve?.(); ctrl.warmupResolve = null; }
     if (ctrl.child && typeof ctrl.child.kill === 'function') try { ctrl.child.kill(); } catch {}
-    try { await ctrl.promise; } catch {}
+    if (ctrl.promise) try { await ctrl.promise; } catch {}
     return { ok: true, cancelled: true, jobId: ctrl.jobId };
   }
 
