@@ -57,7 +57,7 @@
       activeMediaKey: '', lastCuratedMediaKey: '', pendingCuratorResetKey: '', highlightRolloff: 0,
       procEngine: null, dnaCanvas: null, dnaCtx: null,
       layoutMetrics: createDefaultLayoutMetrics(),
-      brandApplied: false, savedInlineBrand: null, sceneStageHandle: null, sceneReq: false,
+      brandApplied: false, savedInlineBrand: null,
       curator: null, dom: null, livingStage: null, homePlaque: null, stageBridge: null,
     };
 
@@ -188,7 +188,6 @@
 
     const dom = createRuntimeDomHelpers(helperCtx);
     rt.dom = dom;
-    const dropScene = () => { if (rt.sceneStageHandle) { try { rt.sceneStageHandle.destroy?.(); } catch {} rt.sceneStageHandle = null; } };
     const isParallaxEligible = () => {
       if (!alive() || !rt.listenersBound || shouldPauseDynamic() || isPerformanceEcoMode(doc, win) || isReducedMotionActive(doc, win)) return false;
       const slot = curator.getActiveSlot(), meta = curator.detectHostThemeMeta();
@@ -206,7 +205,7 @@
       } catch {}
       return want;
     }
-    const syncPlayback = () => { dom.syncVideoPlayback(); syncParallaxListener(); rt.sceneStageHandle?.syncLifecycle?.(shouldPauseDynamic()); };
+    const syncPlayback = () => { dom.syncVideoPlayback(); syncParallaxListener(); };
 
     const onVisibilityChange = () => {
       if (rt.destroyed) return;
@@ -219,7 +218,7 @@
       rt.winBlurred = true; setPeek(false); admireCtl.handleWindowBlur?.(); livingStage.stopAmbilight(false); syncPlayback();
     };
     const onWindowFocus = () => { if (!rt.destroyed) { rt.winBlurred = false; syncPlayback(); scheduleLayoutRefresh(40); } };
-    const onWindowResize = () => { if (alive()) { scheduleLayoutRefresh(48); rt.stageBridge?.resize?.(); rt.sceneStageHandle?.resize?.(); dom.syncProceduralState(true); } };
+    const onWindowResize = () => { if (alive()) { scheduleLayoutRefresh(48); rt.stageBridge?.resize?.(); dom.syncProceduralState(true); } };
     const onRouteChange = () => { if (alive()) scheduleLayoutRefresh(60); };
     const onWindowMessage = (ev) => { if (!rt.destroyed && ev?.data?.type === 'wallpaper-studio-ready') curator.broadcastCuratorSync(true); };
     const onPerfOrRmChange = () => { if (alive()) { dom.applyCssVars({ batch: true }); syncPlayback(); } };
@@ -256,7 +255,7 @@
       const meta = curator.detectHostThemeMeta(), slot = curator.getActiveSlot();
       if (slot.vibe === 'static' || meta.motion === 'off' || meta.motion === 'subtle' || isPerformanceEcoMode(doc, win) || isReducedMotionActive(doc, win)) { dom.resetStageTransform(); return; }
       if (rt.stageEl?.style) rt.stageEl.style.transform = `translate3d(${next.px}px,${next.py}px,0) scale(${next.scale})`;
-      if (rt.mediaTag !== 'VIDEO') { rt.procEngine?.setPointer?.(next.nx, next.ny); rt.stageBridge?.setPointer?.(next.nx, next.ny); rt.sceneStageHandle?.setPointer?.(next.nx, next.ny); }
+      if (rt.mediaTag !== 'VIDEO') { rt.procEngine?.setPointer?.(next.nx, next.ny); rt.stageBridge?.setPointer?.(next.nx, next.ny); }
     };
     const onDocPointerMove = (ev) => {
       if (!alive() || shouldPauseDynamic()) return;
@@ -378,7 +377,6 @@
     function renderMedia() {
       if (rt.destroyed) return;
       const teardownIdle = (err) => {
-        dropScene();
         rt.blobFallbackInFlight = false; rt.blobFallbackTriedKey = '';
         unbindObserversAndListeners(); dom.unmountRootLayer(true);
         rt.renderMode = 'idle'; if (err !== undefined) rt.lastError = err;
@@ -396,19 +394,6 @@
       if (doc.documentElement) doc.documentElement.setAttribute(C.WALLPAPER_HTML_ATTR, 'on');
       const inTransition = isInThemeTransition();
       if (!inTransition) refreshLayout();
-      if (spec.mediaType === 'scene') {
-        const sc = win.__agPrismSceneStage || G.__agPrismSceneStage;
-        if (sc?.mountIntoWallpaperRuntime) {
-          sc.mountIntoWallpaperRuntime({ rt, spec, win, doc, bridge, curator, dom, livingStage, shouldPauseDynamic, isPerformanceEcoMode, isReducedMotionActive, notify });
-          dom.applyCssVars({ batch: false, forceSync: true }); dom.syncHoleAvoidance(); syncPlayback();
-          if (inTransition) schedulePostTransitionSync(400); else curator.broadcastCuratorSync();
-          return notify();
-        }
-        if (!rt.sceneReq && bridge.isOnline()) {
-          rt.sceneReq = true;
-          bridge.requestSceneBundle?.().then((r) => { rt.sceneReq = false; if (alive() && r?.ok) renderMedia(); }, () => { rt.sceneReq = false; });
-        }
-      } else dropScene();
 
       const wantTag = spec.kind === 'builtin' ? 'CANVAS' : (spec.mediaType === 'video' ? 'VIDEO' : 'IMG');
       const targetKey = spec.kind === 'builtin' ? `builtin:${spec.builtinId}` : (spec.mediaUrl || '');
@@ -590,7 +575,7 @@
 
     function destroy() {
       if (rt.destroyed) return;
-      rt.destroyed = true; dropScene(); unbindObserversAndListeners(); rt.stageBridge?.teardownAll?.();
+      rt.destroyed = true; unbindObserversAndListeners(); rt.stageBridge?.teardownAll?.();
       dom.unmountRootLayer(true); livingStage.teardownAll(true);
       for (const id of [C.WALLPAPER_SPLIT_ID, C.WALLPAPER_PULSE_ID, C.WALLPAPER_PLAQUE_ID, C.WALLPAPER_FG_CANVAS_ID, C.WALLPAPER_HITL_RIM_ID, C.WALLPAPER_RIPPLE_RING_ID, C.WALLPAPER_STYLE_ID, VARS_ID, 'ag-prism-wallpaper-ui-css', 'ag-prism-wp-hud-css']) {
         if (id) try { doc.getElementById?.(id)?.remove?.(); } catch {}

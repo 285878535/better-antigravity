@@ -730,7 +730,7 @@ export function createWallpaperService(opts = {}) {
     if (act === 'dispatch-ui') return typeof sh.dispatchUi === 'function' ? sh.dispatchUi(input) : { ok: true, dispatched: false, command: String(input.command || '') };
     if (act === 'request-runtime-bundle') return typeof sh.deliverRuntimeBundle === 'function' ? sh.deliverRuntimeBundle(input) : { ok: true, delivered: false };
     if (act === 'request-hud-bundle') return typeof sh.deliverHudBundle === 'function' ? sh.deliverHudBundle(input) : { ok: true, delivered: false };
-    if (act === 'request-scene-bundle') return { ok: true, delivered: false };
+    if (act === 'request-scene-bundle') return { ok: false, delivered: false, reason: 'scene-engine-removed' };
     if (act === 'we-scene-env') {
       const envInfo = await weBridge.detectEnvironment(Boolean(input.force));
       return { ...envInfo, ok: envInfo?.ok !== false, dlcInstalled: isDlcReady(), renderedCacheDir };

@@ -184,7 +184,7 @@ export async function executeWallpaperRpc(rpc, action, actionPayload = {}, { ent
   const safePayload = actionPayload && typeof actionPayload === 'object' && !Array.isArray(actionPayload) ? actionPayload : {};
 
   if (act === 'set-theme') return dispatchSetThemeAction(rpc, safePayload, { preferredEntry: entry });
-  if (act === 'request-scene-bundle') return { ok: true, delivered: false };
+  if (act === 'request-scene-bundle') return { ok: false, delivered: false, reason: 'scene-engine-removed' };
   if (act === 'request-runtime-bundle') {
     if (entry) return deliverWallpaperRuntimeToEntry(rpc, entry, executionContextId);
     let mountedCount = 0;
