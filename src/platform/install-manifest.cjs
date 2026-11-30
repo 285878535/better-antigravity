@@ -60,6 +60,15 @@ const DEFAULT_OBSOLETE_PATHS = Object.freeze([
   'src/channels/inject-runtime-channels.cjs',
   // 历史已迁移至 docs/CONTRIBUTORS.md 的根目录旧副本（安全清理老插件目录残留）
   'CONTRIBUTORS.md',
+  // 已彻底退役的旧 Ch21 自研 Steam Scene WebGL2 引擎（由 DLC 烘焙视频架构替代）
+  'vendor/wallpaper/scene-particles.js',
+  'vendor/wallpaper/scene-we-glsl.js',
+  'vendor/wallpaper/scene-fbo-effects.js',
+  'vendor/wallpaper/scene-stage-webgl.js',
+  'src/daemon/wallpaper-scene-mdl.mjs',
+  'src/daemon/wallpaper-scene-pkg.mjs',
+  'src/daemon/wallpaper-scene-tex.mjs',
+  'src/daemon/wallpaper-scene-util.mjs',
 ]);
 const ATOMIC_UPGRADE_RETRY_BACKOFFS_MS = Object.freeze([100, 250, 500]);
 

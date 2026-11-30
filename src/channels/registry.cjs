@@ -271,28 +271,6 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
     cfgSig: () => 'on',
   }),
   defineSpec({
-    id: 'wallpaperScene', channelNumber: 21, order: 75, tier: 'studio', injectMode: 'on-demand-rpc', precompileOnBoot: false,
-    label: 'Steam Scene WebGL2 Stage', configKeys: ['themeOverride', 'performanceMode', 'motionLevel', 'ignoreReducedMotion'],
-    files: [
-      'vendor/wallpaper/scene-particles.js',
-      'vendor/wallpaper/scene-we-glsl.js',
-      'vendor/wallpaper/scene-fbo-effects.js',
-      'vendor/wallpaper/scene-stage-webgl.js',
-    ],
-    mountGlobal: '__agPrismSceneStage', budgetBytes: 80 * 1024,
-    probeLines: [
-      'hasWallpaperScene: Boolean(window.__agPrismSceneStage)',
-      "wallpaperSceneCodeHash: String((window.__agPrismSceneStage || globalThis.__agPrismSceneStage)?.__prismCodeHash || '')",
-    ],
-    fieldOverrides: {
-      cdpShouldFn: 'shouldEnableWallpaperScene',
-      cdpBuildFn: 'buildWallpaperSceneExpression',
-      cdpRemoveConst: 'WALLPAPER_SCENE_REMOVE_EXPRESSION',
-    },
-    defaultShouldEnable: (cfg) => cfg?.wallpaperScene !== 'off' && cfg?.wallpaperScene !== false,
-    cfgSig: (cfg) => (cfg?.wallpaperScene === 'off' || cfg?.wallpaperScene === false ? 'off' : 'on'),
-  }),
-  defineSpec({
     id: 'periodicPicker', channelNumber: 8, order: 80, tier: 'studio',
     label: 'Periodic Model Picker', configKeys: ['periodicModelPicker', 'language'],
     files: [
@@ -628,7 +606,6 @@ function createChannelRegistry({ builders, readConfig }) {
     bindEntry('thought', builders.shouldEnableThought, builders.buildThoughtExpression),
     bindEntry('inlineDiff', alwaysEnabled, builders.buildInlineDiffInjectExpression),
     bindEntry('wallpaper', alwaysEnabled, builders.buildWallpaperExpression),
-    bindEntry('wallpaperScene', builders.shouldEnableWallpaperScene, builders.buildWallpaperSceneExpression),
     bindEntry('periodicPicker', builders.shouldEnablePeriodicPicker, builders.buildPeriodicPickerExpression),
     bindEntry('settings', alwaysEnabled, builders.buildSettingsChannelExpression),
     bindEntry('mascot', builders.shouldEnableMascot, builders.buildMascotChannelExpression),

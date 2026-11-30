@@ -55,6 +55,13 @@ export const WALLPAPER_ALLOWED_ACTIONS = new Set([
   'request-runtime-bundle',
   'request-hud-bundle',
   'request-scene-bundle',
+  'we-scene-env',
+  'we-scene-props-get',
+  'we-scene-props-set',
+  'we-scene-render',
+  'we-scene-render-status',
+  'we-scene-close',
+  'we-scene-apply-baked',
 ]);
 
 export const WALLPAPER_MUTATING_ACTIONS = new Set([
@@ -67,6 +74,7 @@ export const WALLPAPER_MUTATING_ACTIONS = new Set([
   'toggle-favorite',
   'remove-recent',
   'select-recent',
+  'we-scene-apply-baked',
 ]);
 
 export const SUGGESTER_MAX_PAYLOAD_BYTES = 131072;

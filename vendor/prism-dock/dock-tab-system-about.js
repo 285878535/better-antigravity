@@ -335,24 +335,52 @@
     appendAll(dlcCard, [dlcHead, dlcSoftHint, dlcBody, offRow]);
     container.appendChild(dlcCard);
 
+    function renderSceneEnvCard() {
+      var wrap = el(doc, 'div', 'we-env-card', '', { 'data-testid': 'prism-dlc-we-env' });
+      var hd = el(doc, 'div', 'we-env-head');
+      appendAll(hd, [el(doc, 'span', 'dock-muted', tr(ctx, 'wpSceneEnvCheck', 'Host Env')), el(doc, 'span', 'micro-badge is-warn', tr(ctx, 'wpSceneDlcHighLoad', 'High Load'))]);
+      var bd = el(doc, 'div', 'we-env-badges');
+      bd.appendChild(el(doc, 'span', 'dock-badge is-muted', '...'));
+      appendAll(wrap, [hd, bd]);
+      invokeDock(ctx, 'we-scene-env', {}).then(function (r) {
+        if (isStale()) return;
+        clearNode(bd);
+        var e = (r && (r.env || r.environment)) || r || {};
+        var isWin = e.supported === true || e.platform === 'win32', weOk = Boolean(e.weFound || e.weExe), ffOk = Boolean(e.ffmpegFound || e.ffmpegExe);
+        var nvOk = Boolean((e.encoders && (e.encoders.h264_nvenc || e.encoders.nvenc)) || e.preferredEncoder === 'h264_nvenc');
+        appendAll(bd, [
+          el(doc, 'span', 'micro-badge ' + (isWin ? 'is-ok' : 'is-danger'), isWin ? 'Windows' : String(e.platform || 'Non-Win')),
+          el(doc, 'span', 'micro-badge ' + (weOk ? 'is-ok' : 'is-warn'), 'WE' + (e.weVersion ? ' ' + e.weVersion : (weOk ? ' OK' : ' --'))),
+          el(doc, 'span', 'micro-badge ' + (ffOk ? 'is-ok' : 'is-warn'), ffOk ? 'FFmpeg OK' : 'FFmpeg --'),
+          el(doc, 'span', 'micro-badge ' + (nvOk ? 'is-ok' : 'is-muted'), nvOk ? 'NVENC' : 'x264'),
+        ]);
+      }).catch(function () { if (!isStale()) { clearNode(bd); bd.appendChild(el(doc, 'span', 'micro-badge is-warn', 'WE --')); } });
+      return wrap;
+    }
+
     function renderDlcRow(pack, isInstalled) {
-      var row = el(doc, 'div', 'dock-row dock-dlc-row', '', { 'data-dlc-id': pack.id });
+      var isSceneDlc = pack && pack.id === 'wallpaper-scene-engine';
+      var row = el(doc, 'div', 'dock-row dock-dlc-row' + (isSceneDlc ? ' is-stacked' : ''), '', { 'data-dlc-id': pack.id });
+      var topLine = isSceneDlc ? el(doc, 'div', 'dock-row') : row;
       var info = el(doc, 'div', 'dock-row-info');
       info.appendChild(el(doc, 'strong', '', (pack.name || pack.id) + (pack.version ? ' v' + pack.version : '')));
-      var subText = isInstalled
-        ? (pack.description || pack.license || '')
-        : (pack.description || pack.license || '');
+      var subText = pack.description || pack.license || '';
       if (subText) info.appendChild(el(doc, 'span', 'dock-muted', subText));
+      var btnLabel = isSceneDlc
+        ? (isInstalled ? tr(ctx, 'wpSceneDlcPurge', 'Uninstall & Clear Cache') : tr(ctx, 'wpSceneDlcInstall', 'Install & Enable'))
+        : (isInstalled ? tr(ctx, 'dock.sys.uninstall', 'Uninstall') : tr(ctx, 'dock.sys.install', 'Install'));
       var btn = el(
         doc, 'button',
         'dock-btn dock-btn-sm ' + (isInstalled ? 'dock-btn-danger' : 'dock-btn-primary'),
-        isInstalled ? tr(ctx, 'dock.sys.uninstall', 'Uninstall') : tr(ctx, 'dock.sys.install', 'Install'),
+        btnLabel,
         { type: 'button', 'data-dock-action': isInstalled ? 'dlc-uninstall' : 'dlc-install', 'data-dlc-id': pack.id }
       );
       btn.addEventListener('click', function () {
         btn.disabled = true;
         var act = isInstalled ? 'dlc-uninstall' : 'dlc-install';
-        var payload = isInstalled ? { packId: pack.id } : { packId: pack.id, packMeta: pack };
+        var payload = isInstalled
+          ? { packId: pack.id }
+          : (isSceneDlc ? { packId: pack.id, localBridge: true } : { packId: pack.id, packMeta: pack });
         invokeDock(ctx, act, payload).then(function (res) {
           btn.disabled = false;
           var okMsg = isInstalled ? tr(ctx, 'dock.sys.dlcRemoved', 'Pack removed') : tr(ctx, 'dock.sys.dlcInstalledToast', 'Pack installed');
@@ -361,7 +389,8 @@
           refreshDlc(showDlc);
         }).catch(function () { btn.disabled = false; });
       });
-      appendAll(row, [info, btn]);
+      appendAll(topLine, [info, btn]);
+      if (isSceneDlc) appendAll(row, [topLine, renderSceneEnvCard()]);
       return row;
     }
 

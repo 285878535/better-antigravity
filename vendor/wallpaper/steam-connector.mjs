@@ -186,19 +186,15 @@ function resolveWorkshopPreviewFile(itemRealDir, projectObj, validateOpts = {}) 
   return null;
 }
 
-function resolveWorkshopScenePkg(itemRealDir) {
-  const pkgPath = path.join(itemRealDir, 'scene.pkg');
-  try {
-    const lst = fs.lstatSync(pkgPath);
-    if (lst.isSymbolicLink() || !lst.isFile() || lst.size <= 0) return null;
-    const realPath = realpathNativeCleanSync(pkgPath);
-    if (!isStrictlyWithinDir(realPath, itemRealDir) || hasSymlinkInChain(pkgPath, itemRealDir)) return null;
-    const st = fs.lstatSync(realPath);
-    if (st.isSymbolicLink() || !st.isFile() || st.size <= 0) return null;
-    return { realPath, size: st.size };
-  } catch {
-    return null;
+function hasProjectGeneralProperties(projectObj) {
+  const general = getCaseInsensitiveProp(projectObj, 'general');
+  if (!isPlainObject(general)) return false;
+  const props = getCaseInsensitiveProp(general, 'properties');
+  if (!isPlainObject(props)) return false;
+  for (const key of Object.keys(props)) {
+    if (!FORBIDDEN_OBJECT_KEYS.has(key)) return true;
   }
+  return false;
 }
 
 export function inspectSingleSteamWorkshopItem(authorizedRealRoot, workshopId, validateOpts = {}, { quick = false } = {}) {
@@ -219,6 +215,7 @@ export function inspectSingleSteamWorkshopItem(authorizedRealRoot, workshopId, v
   }
   if (!isStrictlyWithinDir(itemRealDir, authorizedRealRoot)) return null;
 
+  const projectJsonPath = path.join(itemRealDir, 'project.json');
   const project = parseWorkshopProjectJson(itemRealDir);
   if (!project) return { filtered: true };
 
@@ -236,8 +233,8 @@ export function inspectSingleSteamWorkshopItem(authorizedRealRoot, workshopId, v
     : [];
 
   const previewChecked = resolveWorkshopPreviewFile(itemRealDir, project, validateOpts);
+  const hasProperties = rawType === 'scene' ? hasProjectGeneralProperties(project) : false;
   let videoChecked = null;
-  let scenePkgChecked = null;
   let playable = false;
   let supported = false;
   let mediaType = '';
@@ -257,19 +254,11 @@ export function inspectSingleSteamWorkshopItem(authorizedRealRoot, workshopId, v
       sizeBytes = videoChecked.size;
     }
   } else if (rawType === 'scene') {
-    scenePkgChecked = resolveWorkshopScenePkg(itemRealDir);
-    if (scenePkgChecked) {
-      supported = true;
-      playable = true;
-      mediaType = 'scene';
-      coverOnly = false;
-      sizeBytes = scenePkgChecked.size;
-    } else {
-      supported = false;
-      playable = false;
-      coverOnly = true;
-      sizeBytes = previewChecked ? previewChecked.size : 0;
-    }
+    supported = false;
+    playable = false;
+    mediaType = 'scene';
+    coverOnly = Boolean(previewChecked);
+    sizeBytes = previewChecked ? previewChecked.size : 0;
   } else if (rawType === 'web') {
     supported = false;
     playable = false;
@@ -283,7 +272,17 @@ export function inspectSingleSteamWorkshopItem(authorizedRealRoot, workshopId, v
       id: String(workshopId),
       title,
       type: rawType,
-      ...(rawType === 'scene' ? { kind: 'scene', supported, ...(mediaType ? { mediaType } : {}), coverOnly } : {}),
+      ...(rawType === 'scene'
+        ? {
+            kind: 'scene',
+            mediaType: 'scene',
+            requiresSceneDlc: true,
+            highResource: true,
+            hasProperties: Boolean(hasProperties),
+            supported: false,
+            coverOnly: Boolean(previewChecked),
+          }
+        : {}),
       ...(rawType === 'web' ? { supported: false } : {}),
       playable,
       ...(rawType !== 'scene' && coverOnly ? { coverOnly: true } : {}),
@@ -298,9 +297,10 @@ export function inspectSingleSteamWorkshopItem(authorizedRealRoot, workshopId, v
       type: rawType,
       title,
       itemRealDir,
+      projectJsonPath,
+      hasProperties: Boolean(hasProperties),
       video: videoChecked,
       preview: previewChecked,
-      ...(scenePkgChecked ? { scenePkg: scenePkgChecked } : {}),
     },
   };
 }

@@ -5,116 +5,165 @@ import http from 'node:http';
 import path from 'node:path';
 import {
   ALLOWED_EXT_ORIGIN_RE,
-  ALLOWED_MEDIA_EXTENSIONS,
   ALLOWED_ORIGIN_RE,
   CONTROL_CHAR_RE,
   MAX_BLOB_FALLBACK_BYTES,
   MAX_IMAGE_FILE_BYTES,
   MAX_VIDEO_FILE_BYTES,
   RECENT_ID_RE,
-  hasOwn,
+  URL_SCHEME_RE,
   hasRedlineSegment,
   hasSymlinkInChain,
   hasWindowsShortNameSegment,
   isSensitiveSystemOrCredentialPath,
   isStrictlyWithinDir,
+  isSystemOrBlockedSubpath,
   isUncOrDevicePath,
-  normalizeCmpPath,
   realpathNativeCleanSync,
   validateWallpaperMediaPath,
   verifyMediaMagicBytes,
 } from './media-security.mjs';
-import { resolveAuthorizedSteamItem, validateSteamRootPath } from './steam-connector.mjs';
-import { resolveSceneCacheFile } from '../../src/daemon/wallpaper-scene-pkg.mjs';
+import { resolveAuthorizedSteamItem } from './steam-connector.mjs';
 
-const SCENE_ID_RE = /^\d{1,20}$/;
-const SCENE_ASSET_NAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
-const MAX_SCENE_JSON_BYTES = 16 * 1024 * 1024;
-const ALLOWED_SCENE_ASSET_MIME = Object.freeze({
-  '.json': 'application/json; charset=utf-8',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.mp4': 'video/mp4',
-});
-
-function validateSceneCacheImageSync(targetPath, realCacheDir, validateOpts = {}) {
-  const ext = path.extname(targetPath).toLowerCase();
-  const spec = hasOwn(ALLOWED_MEDIA_EXTENSIONS, ext) ? ALLOWED_MEDIA_EXTENSIONS[ext] : null;
-  if (!spec || spec.mediaType !== 'image') return { ok: false, code: 'unsupported-extension', error: 'Unsupported scene primary image extension' };
-  if (hasSymlinkInChain(targetPath, realCacheDir)) return { ok: false, code: 'symlink-not-allowed', error: 'Symbolic link scene cache file is not allowed' };
-  let lst, realPath;
+function resolveValidatedBakedCacheRootSync(renderedCacheDir, validateOpts = {}) {
+  if (typeof renderedCacheDir !== 'string') {
+    return { ok: false, code: 'invalid-cache-dir', error: 'Baked scene cache directory must be a non-empty string' };
+  }
+  const trimmed = renderedCacheDir.trim();
+  if (!trimmed || trimmed.length > 4096 || CONTROL_CHAR_RE.test(trimmed) || URL_SCHEME_RE.test(trimmed)) {
+    return { ok: false, code: 'invalid-cache-dir', error: 'Baked scene cache directory path is invalid' };
+  }
+  if (isUncOrDevicePath(trimmed)) {
+    return { ok: false, code: 'blocked-unc-or-device', error: 'UNC and NT device paths are not allowed' };
+  }
+  const resolved = path.resolve(trimmed);
+  if (isUncOrDevicePath(resolved) || hasWindowsShortNameSegment(resolved) || hasRedlineSegment(resolved) || isSystemOrBlockedSubpath(resolved, validateOpts)) {
+    return { ok: false, code: 'blocked-sensitive-path', error: 'Baked scene cache directory is in a blocked location' };
+  }
+  let dirStat;
   try {
-    lst = fs.lstatSync(targetPath);
-    if (lst.isSymbolicLink() || !lst.isFile()) return { ok: false, code: 'not-a-regular-file', error: 'Scene cache image must be a regular file' };
-    realPath = realpathNativeCleanSync(targetPath);
+    dirStat = fs.lstatSync(resolved);
+  } catch (err) {
+    const code = err && err.code === 'ENOENT' ? 'dir-not-found' : 'dir-unreadable';
+    return { ok: false, code, error: `Baked scene cache directory not accessible: ${code}` };
+  }
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    return { ok: false, code: dirStat.isSymbolicLink() ? 'symlink-not-allowed' : 'not-a-directory', error: 'Baked scene cache directory must be a non-symlink directory' };
+  }
+  let realCacheDir;
+  try {
+    realCacheDir = realpathNativeCleanSync(resolved);
+  } catch {
+    return { ok: false, code: 'dir-unreadable', error: 'Failed to resolve canonical baked scene cache directory' };
+  }
+  if (isUncOrDevicePath(realCacheDir) || hasWindowsShortNameSegment(realCacheDir) || hasRedlineSegment(realCacheDir) || isSystemOrBlockedSubpath(realCacheDir, validateOpts)) {
+    return { ok: false, code: 'blocked-sensitive-path', error: 'Resolved baked scene cache directory is in a blocked location' };
+  }
+  return { ok: true, realCacheDir };
+}
+
+// 严格校验由 Scene DLC 烘焙缓存目录生成的 .mp4 视频，绝不放宽普通 local 路径对 .gemini/.antigravity 的隔离防线
+export function validateBakedSceneVideoPath(filePath, renderedCacheDir, validateOpts = {}) {
+  const rootCheck = resolveValidatedBakedCacheRootSync(renderedCacheDir, validateOpts);
+  if (!rootCheck.ok) return rootCheck;
+  const realCacheDir = rootCheck.realCacheDir;
+
+  if (typeof filePath !== 'string') {
+    return { ok: false, code: 'invalid-path', error: 'Baked scene video path must be a non-empty string' };
+  }
+  const trimmed = filePath.trim();
+  if (!trimmed || trimmed.length > 4096 || CONTROL_CHAR_RE.test(trimmed)) {
+    return { ok: false, code: 'invalid-path', error: 'Baked scene video path is empty or contains control characters' };
+  }
+  if (URL_SCHEME_RE.test(trimmed)) {
+    return { ok: false, code: 'invalid-scheme', error: 'Only local file paths are allowed' };
+  }
+  if (isUncOrDevicePath(trimmed)) {
+    return { ok: false, code: 'blocked-unc-or-device', error: 'UNC and NT device paths are not allowed' };
+  }
+  const rawExt = path.extname(trimmed).toLowerCase();
+  if (rawExt !== '.mp4') {
+    return { ok: false, code: 'unsupported-extension', error: 'Baked scene video must use .mp4 extension' };
+  }
+
+  const resolved = path.resolve(trimmed);
+  if (isUncOrDevicePath(resolved)) {
+    return { ok: false, code: 'blocked-unc-or-device', error: 'UNC and NT device paths are not allowed' };
+  }
+  if (hasWindowsShortNameSegment(resolved) || hasRedlineSegment(resolved) || isSystemOrBlockedSubpath(resolved, validateOpts)) {
+    return { ok: false, code: 'blocked-sensitive-path', error: 'Baked scene video path is in a blocked location' };
+  }
+  if (!isStrictlyWithinDir(resolved, realCacheDir)) {
+    return { ok: false, code: 'path-outside-root', error: 'Baked scene video must be strictly inside renderedCacheDir' };
+  }
+  if (hasSymlinkInChain(resolved, realCacheDir)) {
+    return { ok: false, code: 'symlink-not-allowed', error: 'Symbolic links are not allowed for baked scene videos' };
+  }
+
+  let lst;
+  let realPath;
+  try {
+    lst = fs.lstatSync(resolved);
+    if (lst.isSymbolicLink()) return { ok: false, code: 'symlink-not-allowed', error: 'Symbolic link baked scene video is not allowed' };
+    if (!lst.isFile()) return { ok: false, code: 'not-a-regular-file', error: 'Baked scene video must be a regular file' };
+    realPath = realpathNativeCleanSync(resolved);
   } catch (err) {
     const code = err && err.code === 'ENOENT' ? 'file-not-found' : 'file-unreadable';
-    return { ok: false, code, error: `Scene cache image not accessible: ${code}` };
+    return { ok: false, code, error: `Baked scene video not accessible: ${code}` };
   }
-  if (isUncOrDevicePath(realPath) || hasWindowsShortNameSegment(realPath) || hasRedlineSegment(realPath) || !isStrictlyWithinDir(realPath, realCacheDir) || path.extname(realPath).toLowerCase() !== ext) {
-    return { ok: false, code: 'path-outside-root', error: 'Scene cache image escapes cache directory' };
+
+  if (
+    isUncOrDevicePath(realPath) ||
+    hasWindowsShortNameSegment(realPath) ||
+    hasRedlineSegment(realPath) ||
+    isSystemOrBlockedSubpath(realPath, validateOpts) ||
+    !isStrictlyWithinDir(realPath, realCacheDir) ||
+    hasSymlinkInChain(realPath, realCacheDir)
+  ) {
+    return { ok: false, code: 'path-outside-root', error: 'Canonical baked scene video escapes renderedCacheDir' };
   }
-  const maxBytes = Number.isFinite(Number(validateOpts.maxImageBytes)) && Number(validateOpts.maxImageBytes) > 0 ? Number(validateOpts.maxImageBytes) : MAX_IMAGE_FILE_BYTES;
+  if (path.extname(realPath).toLowerCase() !== '.mp4') {
+    return { ok: false, code: 'unsupported-extension', error: 'Canonical baked scene video must be .mp4' };
+  }
+
+  const maxBytes =
+    Number.isFinite(Number(validateOpts.maxVideoBytes)) && Number(validateOpts.maxVideoBytes) > 0
+      ? Number(validateOpts.maxVideoBytes)
+      : MAX_VIDEO_FILE_BYTES;
   let fd = null;
   try {
     fd = fs.openSync(realPath, 'r');
     const st = fs.fstatSync(fd);
-    if (!st.isFile() || (lst.ino && st.ino && (lst.ino !== st.ino || lst.dev !== st.dev))) return { ok: false, code: 'file-unreadable', error: 'Scene cache image changed during verification' };
-    if (st.size <= 0 || st.size > maxBytes) return { ok: false, code: st.size <= 0 ? 'empty-file' : 'file-too-large', error: 'Scene cache image size invalid' };
+    if (!st.isFile() || (lst.ino && st.ino && (lst.ino !== st.ino || lst.dev !== st.dev))) {
+      return { ok: false, code: 'file-unreadable', error: 'Baked scene video changed during verification' };
+    }
+    if (st.size <= 0) return { ok: false, code: 'empty-file', error: 'Baked scene video is empty' };
+    if (st.size > maxBytes) {
+      return { ok: false, code: 'file-too-large', error: `Baked scene video exceeds max allowed size (${maxBytes} bytes)` };
+    }
     const hdr = Buffer.alloc(64);
-    if (!verifyMediaMagicBytes(ext, hdr, fs.readSync(fd, hdr, 0, hdr.length, 0))) return { ok: false, code: 'invalid-magic-bytes', error: 'Scene cache image signature mismatch' };
-    return { ok: true, realPath, ext, mimeType: spec.mimeType, size: st.size };
+    const bytesRead = fs.readSync(fd, hdr, 0, hdr.length, 0);
+    if (!verifyMediaMagicBytes('.mp4', hdr, bytesRead)) {
+      return { ok: false, code: 'invalid-magic-bytes', error: 'Baked scene video signature does not match MP4 format' };
+    }
+    return {
+      ok: true,
+      realPath,
+      ext: '.mp4',
+      mediaType: 'video',
+      mimeType: 'video/mp4',
+      size: st.size,
+      isBakedSceneVideo: true,
+      renderedCacheDir: realCacheDir,
+      expectedRootDir: realCacheDir,
+    };
   } catch {
-    return { ok: false, code: 'file-unreadable', error: 'Failed to read scene cache image' };
+    return { ok: false, code: 'file-unreadable', error: 'Failed to read baked scene video' };
   } finally {
-    if (fd !== null) { try { fs.closeSync(fd); } catch {} }
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {}
+    }
   }
-}
-
-export function validateSteamSceneSource(src, authRoot, sceneCacheRoot, validateOpts = {}) {
-  const steamId = String(src?.steamId || src?.sceneId || '').trim();
-  const sceneId = String(src?.sceneId || steamId).trim();
-  if (!authRoot || !SCENE_ID_RE.test(steamId) || !SCENE_ID_RE.test(sceneId)) return { ok: false, code: 'steam-not-authorized', error: 'Steam workshop root is not authorized' };
-  const rootCheck = validateSteamRootPath(authRoot, validateOpts);
-  if (!rootCheck.ok) return { ok: false, code: rootCheck.code, error: rootCheck.error };
-  const itemDir = path.join(rootCheck.realPath, steamId);
-  let itemRealDir;
-  try {
-    const dSt = fs.lstatSync(itemDir);
-    if (dSt.isSymbolicLink() || !dSt.isDirectory()) return { ok: false, code: 'file-not-found', error: 'Steam workshop item directory not found' };
-    itemRealDir = realpathNativeCleanSync(itemDir);
-  } catch { return { ok: false, code: 'file-not-found', error: 'Steam workshop item directory not found' }; }
-  if (!isStrictlyWithinDir(itemRealDir, rootCheck.realPath)) return { ok: false, code: 'path-outside-root', error: 'Steam workshop item escapes authorized root' };
-  const pkgPath = path.join(itemRealDir, 'scene.pkg');
-  let pkgRealPath = '', pkgSize = 0;
-  try {
-    const pLst = fs.lstatSync(pkgPath);
-    if (pLst.isSymbolicLink() || !pLst.isFile() || pLst.size <= 0) return { ok: false, code: 'scene-pkg-not-found', error: 'Steam scene.pkg not found or invalid' };
-    pkgRealPath = realpathNativeCleanSync(pkgPath);
-    if (!isStrictlyWithinDir(pkgRealPath, itemRealDir) || hasSymlinkInChain(pkgPath, itemRealDir)) return { ok: false, code: 'symlink-not-allowed', error: 'Steam scene.pkg symlink is not allowed' };
-    pkgSize = pLst.size;
-  } catch { return { ok: false, code: 'scene-pkg-not-found', error: 'Steam scene.pkg not found' }; }
-
-  const sceneItemCacheDir = path.join(sceneCacheRoot, sceneId);
-  let realItemCacheDir = '';
-  try { const cSt = fs.lstatSync(sceneItemCacheDir); if (!cSt.isSymbolicLink() && cSt.isDirectory()) realItemCacheDir = realpathNativeCleanSync(sceneItemCacheDir); } catch {}
-  const makePkgMedia = () => ({ ok: true, media: { realPath: pkgRealPath, ext: '.pkg', mediaType: 'scene', mimeType: 'image/png', size: pkgSize, sceneId, expectedRootDir: itemRealDir, sceneCacheDir: sceneItemCacheDir, isScenePkgFallback: true } });
-  const rawPath = typeof src?.path === 'string' ? src.path.trim() : '';
-  if (!rawPath) return makePkgMedia();
-  if (CONTROL_CHAR_RE.test(rawPath) || isUncOrDevicePath(rawPath)) return { ok: false, code: 'invalid-path', error: 'Scene media path is invalid' };
-  const resolved = path.resolve(rawPath);
-  if (normalizeCmpPath(resolved) === normalizeCmpPath(pkgRealPath)) return makePkgMedia();
-  if (realItemCacheDir && isStrictlyWithinDir(resolved, realItemCacheDir)) {
-    const ck = validateSceneCacheImageSync(resolved, realItemCacheDir, validateOpts);
-    return ck.ok ? { ok: true, media: { realPath: ck.realPath, ext: ck.ext, mediaType: 'scene', mimeType: ck.mimeType || 'image/png', size: ck.size, sceneId, expectedRootDir: itemRealDir, sceneCacheDir: sceneItemCacheDir, isSceneCacheFile: true, sceneCacheRealDir: realItemCacheDir } } : ck;
-  }
-  if (!realItemCacheDir && isStrictlyWithinDir(resolved, path.resolve(sceneItemCacheDir))) return makePkgMedia();
-  if (isStrictlyWithinDir(resolved, itemRealDir)) {
-    const ck = validateWallpaperMediaPath(resolved, { ...validateOpts, expectedRootDir: itemRealDir });
-    return ck.ok ? { ok: true, media: { realPath: ck.realPath, ext: ck.ext, mediaType: 'scene', mimeType: ck.mimeType || 'image/png', size: ck.size, sceneId, expectedRootDir: itemRealDir, sceneCacheDir: sceneItemCacheDir } } : { ok: false, code: ck.code, error: ck.error };
-  }
-  return { ok: false, code: 'path-outside-root', error: 'Scene media path escapes authorized directories' };
 }
 
 export function timingSafeStrEqual(a, b) {
@@ -279,17 +328,26 @@ export function createMediaStreamController(ctx) {
     if (method !== 'GET' && method !== 'HEAD') {
       return sendPlain(405, 'Method Not Allowed', { Allow: 'GET, HEAD' });
     }
-    if (!targetMeta || !targetMeta.realPath || targetMeta.isScenePkgFallback) {
+    if (!targetMeta || !targetMeta.realPath) {
       return sendPlain(404, 'Not Found');
     }
 
     const targetRealPath = targetMeta.realPath;
-    const targetExt = targetMeta.ext || path.extname(targetRealPath).toLowerCase();
-    const targetMime = targetMeta.mimeType;
+    const isBakedSceneVideo = Boolean(targetMeta.isBakedSceneVideo);
+    const targetExt = (targetMeta.ext || path.extname(targetRealPath)).toLowerCase();
+    const targetMime = isBakedSceneVideo ? 'video/mp4' : targetMeta.mimeType;
     const expectedRootDir = targetMeta.expectedRootDir || '';
-    const isSceneCacheFile = Boolean(targetMeta.isSceneCacheFile);
-    const allowedRootDir = isSceneCacheFile && targetMeta.sceneCacheRealDir ? targetMeta.sceneCacheRealDir : expectedRootDir;
-    const defaultMaxBytes = targetMeta.mediaType === 'video'
+    let bakedRealRoot = '';
+    if (isBakedSceneVideo) {
+      if (targetExt !== '.mp4' || path.extname(targetRealPath).toLowerCase() !== '.mp4') {
+        return sendPlain(403, 'Invalid target');
+      }
+      const rootRes = resolveValidatedBakedCacheRootSync(targetMeta.renderedCacheDir || expectedRootDir, validateOpts);
+      if (!rootRes.ok) return sendPlain(403, 'Invalid target');
+      bakedRealRoot = rootRes.realCacheDir;
+      if (hasSymlinkInChain(targetRealPath, bakedRealRoot)) return sendPlain(403, 'Invalid target');
+    }
+    const defaultMaxBytes = isBakedSceneVideo || targetMeta.mediaType === 'video'
       ? validateOpts.maxVideoBytes || MAX_VIDEO_FILE_BYTES
       : validateOpts.maxImageBytes || MAX_IMAGE_FILE_BYTES;
     const maxBytes =
@@ -316,9 +374,12 @@ export function createMediaStreamController(ctx) {
         !isUncOrDevicePath(p) &&
         !hasWindowsShortNameSegment(p) &&
         !hasRedlineSegment(p) &&
-        (isSceneCacheFile
-          ? Boolean(allowedRootDir && isStrictlyWithinDir(p, allowedRootDir))
-          : !isSensitiveSystemOrCredentialPath(p, validateOpts) && (!allowedRootDir || isStrictlyWithinDir(p, allowedRootDir)));
+        (isBakedSceneVideo
+          ? !isSystemOrBlockedSubpath(p, validateOpts) &&
+            path.extname(p).toLowerCase() === '.mp4' &&
+            Boolean(bakedRealRoot && isStrictlyWithinDir(p, bakedRealRoot)) &&
+            !hasSymlinkInChain(p, bakedRealRoot)
+          : !isSensitiveSystemOrCredentialPath(p, validateOpts) && (!expectedRootDir || isStrictlyWithinDir(p, expectedRootDir)));
 
       if (!isPathSafe(realpathNativeCleanSync(targetRealPath))) return sendPlain(403, 'Invalid target');
       fd = fs.openSync(targetRealPath, 'r');
@@ -428,22 +489,6 @@ export function createMediaStreamController(ctx) {
 
     const rawUrl = String(req.url || '');
     if (rawUrl.includes('#') || rawUrl.includes('..') || rawUrl.includes('\\')) return deny(404, 'Not Found');
-
-    const scenePreviewMatch = /^\/wallpaper\/([a-f0-9]{1,128})\/(\d{1,12})\/scene\/(\d{1,20})\/preview$/.exec(rawUrl);
-    if (scenePreviewMatch) {
-      const [, sToken, sRev, sceneId] = scenePreviewMatch;
-      if (!token || !timingSafeStrEqual(sToken, token) || sRev !== String(rev)) return deny(403, 'Forbidden');
-      if (!ctx.isConfigEnabled()) return deny(404, 'No active wallpaper');
-      return serveSteamThumb(req, res, sceneId, { ...baseHeaders, 'Cross-Origin-Resource-Policy': 'cross-origin' });
-    }
-
-    const sceneMatch = /^\/wallpaper\/([a-f0-9]{1,128})\/(\d{1,12})\/scene\/(\d{1,20})\/([A-Za-z0-9._-]{1,128})$/.exec(rawUrl);
-    if (sceneMatch) {
-      const [, sToken, sRev, sceneId, assetName] = sceneMatch;
-      if (!token || !timingSafeStrEqual(sToken, token) || sRev !== String(rev)) return deny(403, 'Forbidden');
-      if (!ctx.isConfigEnabled()) return deny(404, 'No active wallpaper');
-      return serveSceneAsset(req, res, sceneId, assetName, baseHeaders);
-    }
 
     const routeMatch = /^\/wallpaper\/([a-f0-9]{1,128})\/(\d{1,12})(?:\/(fg|depth))?(?:\?slot=(dark|light))?$/.exec(rawUrl);
     if (!routeMatch) return deny(404, 'Not Found');
@@ -564,106 +609,6 @@ export function createMediaStreamController(ctx) {
     streamVerifiedMedia(req, res, checked, extraHeaders);
   }
 
-  function serveSceneJsonReadOnly(req, res, targetRealPath, realCacheRoot, extraHeaders = {}) {
-    const method = String(req.method || 'GET').toUpperCase();
-    const hdrs = {
-      'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'none'; sandbox",
-      ...extraHeaders,
-      'Cache-Control': 'public, max-age=3600',
-      'Cross-Origin-Resource-Policy': 'cross-origin',
-    };
-    let fd = null;
-    let streamOwnsFd = false;
-    try {
-      const lst = fs.lstatSync(targetRealPath);
-      if (lst.isSymbolicLink() || !lst.isFile()) return sendRouteError(res, 403, 'Invalid target', extraHeaders);
-      const safe = (p) => p === targetRealPath && !isUncOrDevicePath(p) && !hasWindowsShortNameSegment(p) && !hasRedlineSegment(p) && isStrictlyWithinDir(p, realCacheRoot);
-      if (!safe(realpathNativeCleanSync(targetRealPath))) return sendRouteError(res, 403, 'Invalid target', extraHeaders);
-      fd = fs.openSync(targetRealPath, 'r');
-      if (!safe(realpathNativeCleanSync(targetRealPath))) return sendRouteError(res, 403, 'Invalid target', extraHeaders);
-      const st = fs.fstatSync(fd);
-      if (!st.isFile() || (lst.ino && st.ino && (lst.ino !== st.ino || lst.dev !== st.dev))) return sendRouteError(res, 403, 'Invalid target', extraHeaders);
-      if (st.size <= 0) return sendRouteError(res, 404, 'Empty file', extraHeaders);
-      if (st.size > MAX_SCENE_JSON_BYTES) return sendRouteError(res, 413, 'Payload Too Large', extraHeaders);
-      res.writeHead(200, { ...hdrs, 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': String(st.size) });
-      if (method === 'HEAD') { res.end(); return; }
-      const stream = fs.createReadStream('', { fd, autoClose: true });
-      streamOwnsFd = true;
-      stream.on('error', () => {
-        if (!res.headersSent) res.writeHead(500, { ...hdrs, 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end();
-      });
-      res.on('close', () => { try { stream.destroy(); } catch {} });
-      stream.pipe(res);
-    } catch (err) {
-      if (!res.headersSent) sendRouteError(res, err && err.code === 'ENOENT' ? 404 : 403, err && err.code === 'ENOENT' ? 'Not Found' : 'Invalid target', extraHeaders);
-      else { try { res.end(); } catch {} }
-    } finally {
-      if (fd !== null && !streamOwnsFd) { try { fs.closeSync(fd); } catch {} }
-    }
-  }
-
-  function serveSceneAsset(req, res, sceneId, assetName, extraHeaders = {}) {
-    const method = String(req.method || 'GET').toUpperCase();
-    if (method !== 'GET' && method !== 'HEAD') {
-      return sendRouteError(res, 405, 'Method Not Allowed', { ...extraHeaders, Allow: 'GET, HEAD' });
-    }
-    const idStr = String(sceneId || '').trim();
-    const safeName = String(assetName || '').trim();
-    if (!SCENE_ID_RE.test(idStr) || !SCENE_ASSET_NAME_RE.test(safeName) || safeName.includes('..')) {
-      return sendRouteError(res, 400, 'Invalid scene asset request', extraHeaders);
-    }
-    const ext = path.extname(safeName).toLowerCase();
-    if (!hasOwn(ALLOWED_SCENE_ASSET_MIME, ext)) {
-      return sendRouteError(res, 403, 'Forbidden scene asset type', extraHeaders);
-    }
-    const cacheRoot = typeof ctx.getSceneCacheRoot === 'function' ? ctx.getSceneCacheRoot() : '';
-    if (!cacheRoot) return sendRouteError(res, 404, 'Scene cache unavailable', extraHeaders);
-
-    let resolved;
-    try {
-      resolved = resolveSceneCacheFile(cacheRoot, idStr, safeName);
-    } catch {
-      return sendRouteError(res, 500, 'Scene cache lookup failed', extraHeaders);
-    }
-    const targetPath = resolved && resolved.ok ? (resolved.realPath || resolved.filePath || '') : '';
-    if (!targetPath) {
-      return sendRouteError(res, 404, 'Scene asset not found', { ...extraHeaders, 'X-Prism-Scene-Missing': '1' });
-    }
-    if (path.extname(targetPath).toLowerCase() !== ext) {
-      return sendRouteError(res, 403, 'Scene asset extension mismatch', extraHeaders);
-    }
-    let realCacheRoot;
-    try { realCacheRoot = realpathNativeCleanSync(cacheRoot); } catch { return sendRouteError(res, 404, 'Scene cache root not found', { ...extraHeaders, 'X-Prism-Scene-Missing': '1' }); }
-    if (!isStrictlyWithinDir(targetPath, realCacheRoot)) return sendRouteError(res, 403, 'Scene asset escapes cache root', extraHeaders);
-    if (ext === '.json') return serveSceneJsonReadOnly(req, res, targetPath, realCacheRoot, extraHeaders);
-    const sceneHeaders = { ...extraHeaders, 'Cache-Control': 'public, max-age=3600', 'Cross-Origin-Resource-Policy': 'cross-origin' };
-    return streamVerifiedMedia(req, res, {
-      realPath: targetPath, ext, mediaType: ext === '.mp4' ? 'video' : 'image',
-      mimeType: ALLOWED_SCENE_ASSET_MIME[ext], size: resolved.size,
-      expectedRootDir: realCacheRoot, sceneCacheRealDir: realCacheRoot, isSceneCacheFile: true,
-    }, sceneHeaders);
-  }
-
-  function buildSceneAssetBaseUrl(sceneId) {
-    const idStr = String(sceneId || '').trim();
-    if (!ctx.isConfigEnabled() || !activeFile || !SCENE_ID_RE.test(idStr) || !server || !serverPort || !token || rev <= 0) return '';
-    return `http://127.0.0.1:${serverPort}/wallpaper/${token}/${rev}/scene/${idStr}`;
-  }
-
-  function buildSceneAssetUrl(sceneId, assetName) {
-    const base = buildSceneAssetBaseUrl(sceneId);
-    const safeName = String(assetName || '').trim();
-    if (!base || !SCENE_ASSET_NAME_RE.test(safeName) || safeName.includes('..')) return '';
-    return `${base}/${safeName}`;
-  }
-
-  function buildScenePreviewUrl(sceneId) {
-    const base = buildSceneAssetBaseUrl(sceneId);
-    return base ? `${base}/preview` : '';
-  }
-
   function buildMediaUrl() {
     if (!ctx.isConfigEnabled() || !activeFile || !ctx.getActiveMedia() || !server || !serverPort || !token || rev <= 0) return '';
     return `http://127.0.0.1:${serverPort}/wallpaper/${token}/${rev}`;
@@ -707,9 +652,6 @@ export function createMediaStreamController(ctx) {
     getRev: () => rev,
     buildMediaUrl,
     getSlotMediaUrl,
-    buildSceneAssetBaseUrl,
-    buildSceneAssetUrl,
-    buildScenePreviewUrl,
     getActiveCompanionUrls,
     getSlotCompanionUrls,
     ensureMediaServer,
@@ -719,6 +661,5 @@ export function createMediaStreamController(ctx) {
     serveSteamThumb,
     serveSteamVideo,
     serveRecentMedia,
-    serveSceneAsset,
   };
 }

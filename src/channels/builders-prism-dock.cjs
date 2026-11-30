@@ -15,21 +15,26 @@ const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
 
 const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..', '..');
 const MASCOT_STAGE_BUNDLE_CACHE = new Map();
+const WE_PROPS_BUNDLE_CACHE = new Map();
+
+function resolveBundleRootDir(baseDir, sentinelRel, strictRoot) {
+  let dir = typeof baseDir === 'string' && baseDir.trim() ? path.resolve(baseDir.trim()) : DEFAULT_ROOT_DIR;
+  let sentinel = path.join(dir, ...sentinelRel.split('/'));
+  if (!fs.existsSync(sentinel) && !strictRoot && dir !== DEFAULT_ROOT_DIR) {
+    dir = DEFAULT_ROOT_DIR;
+    sentinel = path.join(dir, ...sentinelRel.split('/'));
+  }
+  return fs.existsSync(sentinel) ? dir : '';
+}
 
 // 星辰像素酒馆按需舞台包独立编译（禁止合入 Ch20 buildPrismDockExpression，保持关闭态 0 B）
 function buildMascotStageBundleExpression(opts = null) {
   const o = opts && typeof opts === 'object' ? opts : {};
-  let baseDir = typeof o.rootDir === 'string' && o.rootDir.trim() ? path.resolve(o.rootDir.trim()) : DEFAULT_ROOT_DIR;
-  let atlasPath = path.join(baseDir, 'vendor', 'clawd-mascot', 'tavern-atlas-data.js');
-  let stageGlPath = path.join(baseDir, 'vendor', 'clawd-mascot', 'octopath-stage-webgl.js');
-  let panelPath = path.join(baseDir, 'vendor', 'prism-dock', 'dock-mascot-stage.js');
-  if (!fs.existsSync(stageGlPath) && !o.strictRoot && baseDir !== DEFAULT_ROOT_DIR) {
-    baseDir = DEFAULT_ROOT_DIR;
-    atlasPath = path.join(baseDir, 'vendor', 'clawd-mascot', 'tavern-atlas-data.js');
-    stageGlPath = path.join(baseDir, 'vendor', 'clawd-mascot', 'octopath-stage-webgl.js');
-    panelPath = path.join(baseDir, 'vendor', 'prism-dock', 'dock-mascot-stage.js');
-  }
-  if (!fs.existsSync(stageGlPath)) return '';
+  const baseDir = resolveBundleRootDir(o.rootDir, 'vendor/clawd-mascot/octopath-stage-webgl.js', o.strictRoot);
+  if (!baseDir) return '';
+  const atlasPath = path.join(baseDir, 'vendor', 'clawd-mascot', 'tavern-atlas-data.js');
+  const stageGlPath = path.join(baseDir, 'vendor', 'clawd-mascot', 'octopath-stage-webgl.js');
+  const panelPath = path.join(baseDir, 'vendor', 'prism-dock', 'dock-mascot-stage.js');
 
   const hasAtlas = fs.existsSync(atlasPath);
   const hasPanel = fs.existsSync(panelPath);
@@ -67,6 +72,42 @@ function buildMascotStageBundleExpression(opts = null) {
 })()`;
 
   MASCOT_STAGE_BUNDLE_CACHE.set(baseDir, { sig, codeHash, expr });
+  return expr;
+}
+
+// Wallpaper Engine 场景属性编辑器与 DLC 横幅按需包（不合入 Ch20，未启用/未点击 Scene 时 0 B 占用）
+function buildWePropsBundleExpression(opts = null) {
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const baseDir = resolveBundleRootDir(o.rootDir, 'vendor/prism-dock/dock-we-props.js', o.strictRoot);
+  if (!baseDir) return '';
+  const panelPath = path.join(baseDir, 'vendor', 'prism-dock', 'dock-we-props.js');
+  const sig = getFileSig(panelPath);
+  const cached = !o.noCache ? WE_PROPS_BUNDLE_CACHE.get(baseDir) : null;
+  if (cached && cached.sig === sig && cached.expr) return cached.expr;
+
+  const payload = minifySingleSource(fs.readFileSync(panelPath, 'utf8'), { allowMemberProps: false });
+  if (!payload) return '';
+  const codeHash = computeHash(payload);
+  const hashJson = serializeJsonForEval(codeHash);
+  const expr = `(() => {
+  try {
+    const targetHash = ${hashJson};
+    const existing = (typeof window !== 'undefined' && window && window.__agPrismDockWeProps) || globalThis.__agPrismDockWeProps;
+    const prevHash = (typeof window !== 'undefined' && window && window.__agPrismDockWePropsHash) || globalThis.__agPrismDockWePropsHash;
+    if (existing && typeof existing.mountSceneSlot === 'function' && prevHash === targetHash) {
+      return { ok: true, injected: false, reused: true, hasWeProps: true, codeHash: targetHash };
+    }
+    ;${payload};
+    globalThis.__agPrismDockWePropsHash = targetHash;
+    if (typeof window !== 'undefined' && window) window.__agPrismDockWePropsHash = targetHash;
+    const ready = Boolean(((typeof window !== 'undefined' && window && window.__agPrismDockWeProps) || globalThis.__agPrismDockWeProps)?.mountSceneSlot);
+    return { ok: ready, injected: true, reused: false, hasWeProps: ready, codeHash: targetHash };
+  } catch (err) {
+    return { ok: false, injected: false, hasWeProps: false, reason: 'we_props_bundle_error', error: String(err && err.message || err).slice(0, 240) };
+  }
+})()`;
+
+  WE_PROPS_BUNDLE_CACHE.set(baseDir, { sig, codeHash, expr });
   return expr;
 }
 
@@ -119,6 +160,12 @@ function compileCompactI18nChunk(i18nEntries) {
         for (const lang of langs) {
           const p = packs[lang] || {};
           rows[lang] = keys.map((k) => (typeof p[k] === 'string' ? p[k] : ''));
+        }
+        const canFlat = !keys.some((k) => /[|\n]/.test(k)) && langs.every((l) => rows[l].every((v) => !/[|\n]/.test(v)));
+        if (canFlat) {
+          const flat = [keys.join('|'), ...langs.map((l) => [l, ...rows[l]].join('|'))].join('\n');
+          const packed = packTextJsExpr(flat, 5600);
+          return `(()=>{const ls=${packed}.split("\\n"),ks=ls[0].split("|"),g=typeof globalThis!=="undefined"?globalThis:window,reg=g.__agPrismDockI18n=g.__agPrismDockI18n||{packs:{}};if(!reg.packs||typeof reg.packs!=="object")reg.packs={};for(let a=1;a<ls.length;a++){const c=ls[a].split("|"),p={};for(let i=0;i<ks.length;i++)p[ks[i]]=c[i+1]||"";reg.packs[c[0]]=p}if(typeof window!=="undefined"&&window!==g)window.__agPrismDockI18n=reg})()`;
         }
         const json = JSON.stringify({ k: keys, r: rows }).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
         const packed = packTextJsExpr(json, 5600);
@@ -253,7 +300,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       try { (window.__agPrismDock || globalThis.__agPrismDock)?.destroy?.(); } catch {}
       try { document.querySelector?.('[data-testid="ag-prism-dock-host"]')?.remove?.(); } catch {}
       try { document.querySelector?.('[data-testid="ag-prism-dock-trigger"]')?.remove?.(); } catch {}
-      for (const k of ['__agPrismDock', '__agPrismDockBridges', '__agPrismDockStore', '__agPrismDockUiKit', '__agPrismDockI18n', '__agPrismDockModules', '__agPrismDockCssText', '__agPrismDockCodeHash']) {
+      for (const k of ['__agPrismDock', '__agPrismDockBridges', '__agPrismDockStore', '__agPrismDockUiKit', '__agPrismDockI18n', '__agPrismDockModules', '__agPrismDockWeProps', '__agPrismDockCssText', '__agPrismDockCodeHash']) {
         try { delete window[k]; } catch {}
         try { delete globalThis[k]; } catch {}
       }
@@ -311,12 +358,15 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
   const buildMascotStageBundle = (opts = null) =>
     buildMascotStageBundleExpression({ rootDir, ...(opts && typeof opts === 'object' ? opts : {}) });
+  const buildWePropsBundle = (opts = null) =>
+    buildWePropsBundleExpression({ rootDir, ...(opts && typeof opts === 'object' ? opts : {}) });
 
   return {
     shouldEnablePrismDock,
     readCompiledPrismDockAssets,
     buildPrismDockExpression,
     buildMascotStageBundleExpression: buildMascotStageBundle,
+    buildWePropsBundleExpression: buildWePropsBundle,
   };
 }
 
@@ -325,4 +375,5 @@ module.exports = {
   PRISM_DOCK_JS_FILES,
   createPrismDockChannelBuilders,
   buildMascotStageBundleExpression,
+  buildWePropsBundleExpression,
 };

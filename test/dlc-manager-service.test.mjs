@@ -368,7 +368,7 @@ test('getDlcState showDownloadableContent=false (0 network, keeps installed & un
     assert.equal(hiddenState.installed[0].id, 'crystal-pack');
     assert.equal(hiddenState.installed[0].removable, true);
 
-    // 2) 断网/请求异常静默返回 { ok: true, offline: true, packs, installed }，0 抛异常
+    // 2) 断网/请求异常静默返回 { ok: true, offline: true, packs, installed }（包含本地离线内置 DLC wallpaper-scene-engine），0 抛异常
     const offlineState = await getDlcState({
       showDownloadableContent: true,
       baseDir: tmpBase,
@@ -380,8 +380,9 @@ test('getDlcState showDownloadableContent=false (0 network, keeps installed & un
     assert.equal(offlineState.ok, true);
     assert.equal(offlineState.offline, true);
     assert.equal(offlineState.installed.length, 1);
-    assert.equal(offlineState.packs.length, 1);
-    assert.equal(offlineState.packs[0].id, 'crystal-pack');
+    assert.equal(offlineState.installed[0].id, 'crystal-pack');
+    assert.ok(offlineState.packs.some((p) => p.id === 'crystal-pack' && p.installed === true));
+    assert.ok(offlineState.packs.some((p) => p.id === 'wallpaper-scene-engine' && p.installed === false));
 
     // 3) uninstallPack 真删目录并返回释放字节数 freedBytes
     const packDir = path.join(tmpBase, 'dlc', 'crystal-pack');

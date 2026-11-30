@@ -39,23 +39,6 @@ function hasProbeChannelResidue(spec, probe) {
   return false;
 }
 
-function isSceneNeededForHeal(orch, cfg, spec, probe) {
-  if (!orch.isChannelEnabled(spec, cfg)) return false;
-  const wpSvc = orch.services?._lazyWallpaperService || orch.wallpaperService || null;
-  const wpCfg = typeof wpSvc?.getConfigSync === 'function' ? wpSvc.getConfigSync() : null;
-  if (wpCfg && typeof wpCfg === 'object') {
-    if (!wpCfg.enabled) return false;
-    const eff = wpCfg.syncLightDarkSlot ? 'dark' : (wpCfg.effectiveSlotKey === 'light' || (!wpCfg.effectiveSlotKey && wpCfg.activeSlotKey === 'light') ? 'light' : 'dark');
-    const meta = wpCfg.slotMediaMeta?.[eff];
-    if (meta && typeof meta.mediaType === 'string') return meta.mediaType === 'scene';
-    const slot = wpCfg.slots?.[eff];
-    if (slot) return slot.mediaType === 'scene' || slot.source?.mediaType === 'scene';
-    return wpCfg.mediaType === 'scene';
-  }
-  if (probe && probe.hasWallpaper === false) return false;
-  return true;
-}
-
 export function planChannelsForHeal(orch, entry, cfg, probe, now) {
   const items = [];
   let hostI18nMeta = null;
@@ -65,14 +48,8 @@ export function planChannelsForHeal(orch, entry, cfg, probe, now) {
     const f = spec.fields;
     const id = spec.id;
 
-    // On-demand RPC 通道（Ch9 settings / Ch21 wallpaperScene）
+    // On-demand RPC 通道（Ch9 settings）
     if (spec.injectMode === 'on-demand-rpc') {
-      if (id === 'wallpaperScene') {
-        const enabled = isSceneNeededForHeal(orch, cfg, spec, probe);
-        const needsCleanup = !enabled && Boolean(probe.hasWallpaperScene || entry.wallpaperSceneMounted);
-        items.push({ spec, enabled, hasOnDisk: true, needsHeal: false, needsCleanup, hashMismatch: false });
-        continue;
-      }
       if (id !== 'settings') {
         items.push({ spec, enabled: true, hasOnDisk: true, needsHeal: false, needsCleanup: false, hashMismatch: false });
         continue;
@@ -209,22 +186,11 @@ export async function healSecondaryChannels(orch, entry, cfg, probe, plan, { aft
     const id = spec.id;
     const f = spec.fields;
 
-    // 1) On-demand RPC 通道（Ch9 settings / Ch21 wallpaperScene）
+    // 1) On-demand RPC 通道（Ch9 settings）
     if (spec.injectMode === 'on-demand-rpc') {
       if (id === 'settings' && item.needsHeal && !isChannelInCooldown(entry, id, now)) {
         if (!afterCh1Heal) healed = true;
         await orch.deliverSettingsChannelToEntry(entry);
-      } else if (id === 'wallpaperScene' && item.needsCleanup) {
-        healed = true;
-        if (typeof orch.cleanupChannelOnEntry === 'function') {
-          await orch.cleanupChannelOnEntry(entry, spec, { timeoutMs: 3500 });
-        } else {
-          const rmExpr = orch.getCdp?.()?.WALLPAPER_SCENE_REMOVE_EXPRESSION || spec.teardown || '';
-          if (rmExpr && !entry.session?.closed) {
-            await entry.session.evaluate(rmExpr, false, 3500).catch(() => {});
-          }
-          entry.wallpaperSceneMounted = false;
-        }
       }
       continue;
     }

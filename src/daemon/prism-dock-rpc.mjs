@@ -6,20 +6,23 @@ import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
 import { PRISM_DOCK_MAX_PAYLOAD_BYTES } from './constants.mjs';
 import { formatJsonArgForEval, writeFileAtomicSync } from './fs-atomic.mjs';
 import { createSnapshot, diffSnapshot, listSnapshots, restoreSnapshot } from './config-snapshot-service.mjs';
-import { ALLOWED_DOCK_MODULES, PROTECTED_CORE_MODULES, disableModule, enableModule } from './module-lifecycle-service.mjs';
+import { ALLOWED_DOCK_MODULES, PROTECTED_CORE_MODULES, cleanupWallpaperSceneDlcOnUninstall, disableModule, enableModule } from './module-lifecycle-service.mjs';
 import { createLlmProfilesService } from './llm-profiles-service.mjs';
 import { createDlcManagerService } from './dlc-manager-service.mjs';
+import { createWeBridgeService } from './wallpaper-we-bridge.mjs';
+import { buildWeApplyPropertiesPayload, parseWeProjectProperties } from './wallpaper-we-properties.mjs';
 
 const require = createRequire(import.meta.url);
 const { CONFIG_SCHEMA, DEFAULT_CONFIG, reconcileConfigAliases, validateConfigEntry } = require('../config/schema.cjs');
 const { CHANNEL_STATIC_SPECS } = require('../channels/registry.cjs');
 const { HOST_SETTINGS_BRIDGE_SPEC, buildLiveBridgeProbeExpression } = require('../compat/host-settings-bridge.cjs');
-const { buildMascotStageBundleExpression } = require('../channels/builders-prism-dock.cjs');
+const { buildMascotStageBundleExpression, buildWePropsBundleExpression } = require('../channels/builders-prism-dock.cjs');
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const SENSITIVE_KEY_RE = /(?:key|token|secret|password|auth)/i;
 const DOCK_RPC_LLM_CACHE = new WeakMap();
 const DOCK_RPC_DLC_CACHE = new WeakMap();
+const DOCK_RPC_WE_BRIDGE_CACHE = new WeakMap();
 
 const MODULE_OVERHEAD_DEFINITIONS = Object.freeze([
   Object.freeze({ id: 'appearance', tier: 'core', removable: false, channelIds: Object.freeze(['homeStudio', 'periodicPicker']), hostDependencies: Object.freeze(['document.documentElement[data-theme]', '.agy-home', '[data-testid="model-selector-trigger"]']) }),
@@ -101,6 +104,70 @@ function getDlcService(ctx, baseDir) {
   return createDlcManagerService(dlcOpts);
 }
 
+function getWeBridgeService(ctx, baseDir, dlcDirOverride = '') {
+  if (ctx.weBridgeService) return ctx.weBridgeService;
+  const dlcDir = dlcDirOverride || ctx.dlcDir || ctx.dlcOpts?.dlcDir || path.join(baseDir, 'dlc');
+  const opts = { baseDir, dlcDir, ...(isPlainObject(ctx.weBridgeOpts) ? ctx.weBridgeOpts : {}) };
+  if (ctx.rpc && typeof ctx.rpc === 'object' && !ctx.weBridgeOpts) {
+    const cacheKey = `${baseDir}|${dlcDir}`;
+    const cached = DOCK_RPC_WE_BRIDGE_CACHE.get(ctx.rpc);
+    if (cached && cached.cacheKey === cacheKey) return cached.svc;
+    const svc = createWeBridgeService(opts);
+    DOCK_RPC_WE_BRIDGE_CACHE.set(ctx.rpc, { cacheKey, svc });
+    return svc;
+  }
+  return createWeBridgeService(opts);
+}
+
+function parseProjectOptional(projPath, lang) {
+  if (!projPath) return null;
+  try { return parseWeProjectProperties(projPath, lang ? { lang } : {}); } catch (err) {
+    if (err?.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+async function handleWeSceneAction(act, payload, ctx, baseDir) {
+  const wpSvc = typeof ctx.rpc?.channelOrchestrator?.ensureWallpaperService === 'function'
+    ? await ctx.rpc.channelOrchestrator.ensureWallpaperService().catch(() => null)
+    : null;
+  if (wpSvc && typeof wpSvc.handleAction === 'function') {
+    const delegated = await wpSvc.handleAction(act, payload);
+    if (delegated && delegated.code !== 'unknown-action') return delegated;
+  }
+  const bridge = getWeBridgeService(ctx, baseDir);
+  if (act === 'we-scene-env') return await bridge.detectEnvironment(Boolean(payload.forceRefresh || payload.force));
+  if (act === 'we-scene-render-status') return bridge.getRenderStatus(payload.jobId ?? payload.id ?? 'latest');
+  if (act === 'we-scene-close') {
+    if (payload.cancelRender === true) await bridge.cancelRender();
+    return await bridge.closeSceneWindow(payload.windowTitle);
+  }
+  const wid = payload.workshopId ?? payload.steamId ?? payload.id;
+  const projPath = typeof (payload.projectJsonPath ?? payload.projectPath) === 'string' ? (payload.projectJsonPath ?? payload.projectPath).trim() : '';
+  if (act === 'we-scene-props-get') {
+    const baseRes = bridge.getSceneProperties(wid, projPath || undefined);
+    const lang = typeof payload.lang === 'string' && payload.lang.trim() ? payload.lang.trim() : (readCurrentConfig(ctx, baseDir).language || 'zh-CN');
+    const parsed = parseProjectOptional(projPath, lang);
+    if (!parsed) return baseRes;
+    const merged = { ...parsed.defaults, ...baseRes.saved };
+    return { ...baseRes, title: parsed.title, wallpaperType: parsed.wallpaperType, lang: parsed.lang, descriptors: parsed.properties, byKey: parsed.byKey, defaults: parsed.defaults, properties: merged, warnings: parsed.warnings, hash: bridge.computePropertiesHash(merged) };
+  }
+  if (act === 'we-scene-props-set') {
+    const rawProps = isPlainObject(payload.properties) ? payload.properties : (isPlainObject(payload.values) ? payload.values : {});
+    const nextProps = payload.replace === true ? rawProps : { ...bridge.getSceneProperties(wid).saved, ...rawProps };
+    const parsed = parseProjectOptional(projPath);
+    const applyProps = parsed ? buildWeApplyPropertiesPayload(parsed, nextProps) : nextProps;
+    if (payload.live === true || payload.apply === true) {
+      return await bridge.applyPropertiesDebounced(wid, applyProps, { delayMs: payload.delayMs, persist: payload.persist !== false, windowTitle: payload.windowTitle });
+    }
+    return bridge.saveSceneProperties(wid, nextProps);
+  }
+  const rawProps = isPlainObject(payload.properties) ? payload.properties : bridge.getSceneProperties(wid, projPath || undefined).properties;
+  const parsed = parseProjectOptional(projPath);
+  const renderProps = parsed ? buildWeApplyPropertiesPayload(parsed, rawProps) : rawProps;
+  return await bridge.startSceneRender({ ...payload, workshopId: wid, projectJsonPath: projPath, properties: renderProps });
+}
+
 async function evalInHostContext(ctx, expression, timeoutMs = 3500) {
   if (typeof ctx.evaluateInHost === 'function') return ctx.evaluateInHost(expression, timeoutMs);
   const entry = ctx.entry;
@@ -172,128 +239,114 @@ export async function executePrismDockAction(action, actionPayload = {}, ctx = {
 
   try {
     switch (act) {
-      case 'snapshot-list':
-        return { ok: true, snapshots: listSnapshots(baseDir) };
-
+      case 'snapshot-list': return { ok: true, snapshots: listSnapshots(baseDir) };
       case 'snapshot-create': {
         const snap = createSnapshot(baseDir, typeof payload.reason === 'string' ? payload.reason : 'manual', readCurrentConfig(ctx, baseDir));
         return { ok: true, id: snap.id, snapshot: snap };
       }
-
       case 'snapshot-diff': {
         const id = typeof payload.id === 'string' ? payload.id.trim() : '';
         if (!id) return { ok: false, error: 'Snapshot id is required' };
         return { ok: true, diff: diffSnapshot(baseDir, id, readCurrentConfig(ctx, baseDir)) };
       }
-
       case 'snapshot-restore': {
         const id = typeof payload.id === 'string' ? payload.id.trim() : '';
         if (!id) return { ok: false, error: 'Snapshot id is required' };
         const res = restoreSnapshot(baseDir, id);
         markSelfWriteAndInvalidate(ctx, res.config);
-        const refreshed = await triggerBroadcastRefresh(ctx);
-        return { ok: true, id: res.id, config: res.config, refreshed };
+        return { ok: true, id: res.id, config: res.config, refreshed: await triggerBroadcastRefresh(ctx) };
       }
-
       case 'module-disable': {
         const moduleId = typeof (payload.moduleId ?? payload.id) === 'string' ? String(payload.moduleId ?? payload.id).trim() : '';
-        const clearCache = payload.clearCache === true;
-        const clearApiKeys = payload.clearApiKeys === true;
+        const clearCache = payload.clearCache === true, clearApiKeys = payload.clearApiKeys === true;
         const llmSvc = moduleId === 'ai' && clearApiKeys ? getLlmService(ctx, configDir) : null;
         const res = disableModule(baseDir, moduleId, readCurrentConfig(ctx, baseDir), {
-          configDir, clearCache, clearApiKeys,
-          ...(llmSvc ? { resetProfiles: () => llmSvc.clearAllApiKeys() } : {}),
+          configDir, clearCache, clearApiKeys, ...(llmSvc ? { resetProfiles: () => llmSvc.clearAllApiKeys() } : {}),
         });
         markSelfWriteAndInvalidate(ctx, res.config);
-        const refreshed = await triggerBroadcastRefresh(ctx);
-        return { ...res, refreshed };
+        return { ...res, refreshed: await triggerBroadcastRefresh(ctx) };
       }
-
       case 'module-enable': {
         const moduleId = typeof (payload.moduleId ?? payload.id) === 'string' ? String(payload.moduleId ?? payload.id).trim() : '';
         const res = enableModule(baseDir, moduleId, readCurrentConfig(ctx, baseDir), { configDir });
         markSelfWriteAndInvalidate(ctx, res.config);
-        const refreshed = await triggerBroadcastRefresh(ctx);
-        return { ...res, refreshed };
+        return { ...res, refreshed: await triggerBroadcastRefresh(ctx) };
       }
-
-      case 'llm-state':
-        return { ok: true, ...getLlmService(ctx, configDir).getSanitizedState() };
-
-      case 'llm-save-profile':
-        return getLlmService(ctx, configDir).saveProfile(isPlainObject(payload.profile) ? payload.profile : isPlainObject(payload.draft) ? payload.draft : payload);
-
-      case 'llm-delete-profile':
-        return getLlmService(ctx, configDir).deleteProfile(payload.id ?? payload.profileId);
-
-      case 'llm-save-bindings':
-        return getLlmService(ctx, configDir).saveBindings(isPlainObject(payload.bindings) ? payload.bindings : isPlainObject(payload.patch) ? payload.patch : payload);
-
+      case 'llm-state': return { ok: true, ...getLlmService(ctx, configDir).getSanitizedState() };
+      case 'llm-save-profile': return getLlmService(ctx, configDir).saveProfile(isPlainObject(payload.profile) ? payload.profile : isPlainObject(payload.draft) ? payload.draft : payload);
+      case 'llm-delete-profile': return getLlmService(ctx, configDir).deleteProfile(payload.id ?? payload.profileId);
+      case 'llm-save-bindings': return getLlmService(ctx, configDir).saveBindings(isPlainObject(payload.bindings) ? payload.bindings : isPlainObject(payload.patch) ? payload.patch : payload);
       case 'llm-test-profile': {
-        const target = typeof payload.id === 'string' && !payload.baseUrl && !payload.apiKey
-          ? payload.id
-          : typeof payload.profileId === 'string' && !payload.baseUrl && !payload.apiKey
-            ? payload.profileId
+        const target = typeof payload.id === 'string' && !payload.baseUrl && !payload.apiKey ? payload.id
+          : typeof payload.profileId === 'string' && !payload.baseUrl && !payload.apiKey ? payload.profileId
             : isPlainObject(payload.profile) ? payload.profile : isPlainObject(payload.draft) ? payload.draft : payload;
-        const safeOpts = {
-          ...(ctx.llmTestOpts || {}),
-          ...(Number.isFinite(Number(payload.timeoutMs)) ? { timeoutMs: Number(payload.timeoutMs) } : {}),
-        };
+        const safeOpts = { ...(ctx.llmTestOpts || {}), ...(Number.isFinite(Number(payload.timeoutMs)) ? { timeoutMs: Number(payload.timeoutMs) } : {}) };
         return await getLlmService(ctx, configDir).testProfile(target, safeOpts);
       }
-
       case 'dlc-state': {
         const cfg = readCurrentConfig(ctx, baseDir);
         const showDownloadableContent = payload.showDownloadableContent !== undefined ? Boolean(payload.showDownloadableContent) : cfg.showDownloadableContent !== false;
         return await getDlcService(ctx, baseDir).getDlcState({ showDownloadableContent, ...(ctx.dlcOpts || {}) });
       }
-
       case 'dlc-theme-manifest': {
         const cfg = readCurrentConfig(ctx, baseDir);
         const rawTid = payload.themeId ?? payload.id;
         const themeId = typeof rawTid === 'string' && rawTid.trim() ? rawTid.trim() : cfg.themeId || 'classic';
         return { ok: true, themeId, manifest: getDlcService(ctx, baseDir).getThemeManifest(themeId, ctx.dlcOpts || {}) };
       }
-
       case 'dlc-install': {
-        // 严禁透传不可信 CDP/RPC 客户端提交的 payload.packMeta / payload.manifest，强制走官方 DLC_MANIFEST_URL 校验
+        // 严禁透传不可信 CDP/RPC 客户端提交的 payload.packMeta / payload.manifest，强制走官方 DLC_MANIFEST_URL 校验或本地正版 WE 桥
         const safeDlcOpts = isPlainObject(ctx.dlcOpts) ? { ...ctx.dlcOpts } : {};
         delete safeDlcOpts.packMeta;
         delete safeDlcOpts.manifest;
-        return await getDlcService(ctx, baseDir).installRemotePack(payload.packId ?? payload.id, safeDlcOpts);
+        const packId = payload.packId ?? payload.id;
+        if (payload.localBridge === true || payload.mode === 'local-we-bridge') {
+          const res = getDlcService(ctx, baseDir).installLocalEngineDlc(packId, safeDlcOpts);
+          if (res?.ok) await triggerBroadcastRefresh(ctx);
+          return res;
+        }
+        return await getDlcService(ctx, baseDir).installRemotePack(packId, safeDlcOpts);
       }
-
       case 'dlc-import-zip':
         return getDlcService(ctx, baseDir).importOfflineZip(payload.zipPath ?? payload.path, {
-          ...(ctx.dlcOpts || {}),
-          ...(typeof payload.expectedSha256 === 'string' ? { expectedSha256: payload.expectedSha256 } : {}),
+          ...(ctx.dlcOpts || {}), ...(typeof payload.expectedSha256 === 'string' ? { expectedSha256: payload.expectedSha256 } : {}),
         });
-
-      case 'dlc-uninstall':
-        return getDlcService(ctx, baseDir).uninstallPack(payload.packId ?? payload.id, ctx.dlcOpts || {});
-
-      case 'host-bridge-spec':
-        return { ok: true, spec: HOST_SETTINGS_BRIDGE_SPEC };
-
+      case 'dlc-uninstall': {
+        const packId = typeof (payload.packId ?? payload.id) === 'string' ? String(payload.packId ?? payload.id).trim() : '';
+        const dlcOpts = isPlainObject(ctx.dlcOpts) ? { ...ctx.dlcOpts } : {};
+        if (packId === 'wallpaper-scene-engine') {
+          const dlcDir = ctx.dlcDir || dlcOpts.dlcDir || path.join(baseDir, 'dlc');
+          let bridgeCleanup = null;
+          const runBridgeCleanup = async () => { if (!bridgeCleanup) bridgeCleanup = await getWeBridgeService(ctx, baseDir, dlcDir)?.cleanupForUninstall?.(); };
+          const res = await getDlcService(ctx, baseDir).uninstallPack(packId, { ...dlcOpts, onBeforeUninstall: runBridgeCleanup });
+          if (!bridgeCleanup) await runBridgeCleanup();
+          const lifecycleCleanup = cleanupWallpaperSceneDlcOnUninstall(baseDir, { configDir, dlcDir });
+          return { ...res, bridgeCleanup, lifecycleCleanup, refreshed: await triggerBroadcastRefresh(ctx) };
+        }
+        return await getDlcService(ctx, baseDir).uninstallPack(packId, dlcOpts);
+      }
+      case 'we-scene-env':
+      case 'we-scene-props-get':
+      case 'we-scene-props-set':
+      case 'we-scene-render':
+      case 'we-scene-render-status':
+      case 'we-scene-close':
+        return await handleWeSceneAction(act, payload, ctx, baseDir);
+      case 'host-bridge-spec': return { ok: true, spec: HOST_SETTINGS_BRIDGE_SPEC };
       case 'host-bridge-probe': {
         const probe = await evalInHostContext(ctx, buildLiveBridgeProbeExpression(), 3500);
-        if (isPlainObject(probe) && Array.isArray(probe.entries)) {
-          return { ok: true, probe, fallbackToNative: probe.status === 'UNAVAILABLE' };
-        }
+        if (isPlainObject(probe) && Array.isArray(probe.entries)) return { ok: true, probe, fallbackToNative: probe.status === 'UNAVAILABLE' };
         return { ok: true, fallbackToNative: true, probe: { advisory: true, nonGating: true, status: 'UNAVAILABLE', entries: [] } };
       }
-
       case 'host-bridge-toggle-thinking': {
         const nextVal = typeof payload.nextVal === 'boolean' ? payload.nextVal : typeof payload.value === 'boolean' ? payload.value : undefined;
         const res = await evalInHostContext(ctx, buildToggleThinkingExpression(nextVal), 3500);
         return isPlainObject(res) ? { ok: Boolean(res.ok), ...res } : { ok: false, fallbackToNative: true, reason: 'anchor_missing' };
       }
-
       case 'host-bridge-open-settings': {
         const res = await evalInHostContext(ctx, buildOpenNativeSettingsExpression(), 3500);
         return isPlainObject(res) ? { ok: Boolean(res.ok), ...res } : { ok: false, fallbackToNative: true, reason: 'trigger_missing' };
       }
-
       case 'mascot-stage-open': {
         const expr = buildMascotStageBundleExpression({ rootDir: baseDir });
         if (!expr) return { ok: false, fallbackToNative: true, reason: 'stage_bundle_missing' };
@@ -306,89 +359,65 @@ export async function executePrismDockAction(action, actionPayload = {}, ctx = {
         }
         return { ok: false, fallbackToNative: true, reason: 'stage_eval_empty' };
       }
-
+      case 'we-scene-props-open': {
+        const expr = buildWePropsBundleExpression({ rootDir: baseDir });
+        if (!expr) return { ok: false, reason: 'we_props_bundle_missing' };
+        const res = await evalInHostContext(ctx, expr, 6000);
+        if (isPlainObject(res)) {
+          if (res.ok && res.hasWeProps !== false) {
+            return { ok: true, injected: res.injected !== false, reused: Boolean(res.reused), hasWeProps: true, ...(res.codeHash ? { codeHash: res.codeHash } : {}) };
+          }
+          return { ok: false, reason: String(res.reason || res.error || 'we_props_inject_failed') };
+        }
+        return { ok: false, reason: 'we_props_eval_empty' };
+      }
       case 'config-export':
         return { ok: true, version: 1, exportedAt: new Date().toISOString(), config: buildSafeConfigExport(readCurrentConfig(ctx, baseDir)) };
-
       case 'config-import': {
         let rawObj = payload.config ?? payload.data ?? payload.entries;
         if (typeof rawObj === 'string') { try { rawObj = JSON.parse(rawObj); } catch { return { ok: false, error: 'Invalid config JSON' }; } }
         else if (typeof payload.json === 'string') { try { rawObj = JSON.parse(payload.json); } catch { return { ok: false, error: 'Invalid config JSON' }; } }
-        if (isPlainObject(rawObj) && isPlainObject(rawObj.config) && Object.keys(rawObj).every((k) => ['version', 'exportedAt', 'config'].includes(k))) {
-          rawObj = rawObj.config;
-        }
+        if (isPlainObject(rawObj) && isPlainObject(rawObj.config) && Object.keys(rawObj).every((k) => ['version', 'exportedAt', 'config'].includes(k))) rawObj = rawObj.config;
         if (!isPlainObject(rawObj)) return { ok: false, error: 'Imported config must be a JSON object' };
-
         const validPatch = {}, appliedKeys = [], rejectedKeys = [];
         for (const [k, v] of Object.entries(rawObj)) {
           if (FORBIDDEN_KEYS.has(k) || SENSITIVE_KEY_RE.test(k) || !validateConfigEntry(k, v)) { rejectedKeys.push(k); continue; }
-          validPatch[k] = v;
-          appliedKeys.push(k);
+          validPatch[k] = v; appliedKeys.push(k);
         }
         if (appliedKeys.length === 0) return { ok: false, error: 'No valid configuration entries to import', appliedKeys, rejectedKeys };
         const nextCfg = { ...readCurrentConfig(ctx, baseDir), ...reconcileConfigAliases(validPatch) };
         if (typeof ctx.writeConfig === 'function') ctx.writeConfig(nextCfg);
         else writeFileAtomicSync(path.join(baseDir, 'config.json'), JSON.stringify(nextCfg, null, 2) + '\n', { mode: 0o600 });
         markSelfWriteAndInvalidate(ctx, nextCfg);
-        const refreshed = await triggerBroadcastRefresh(ctx);
-        return { ok: true, appliedKeys, rejectedKeys, config: buildSafeConfigExport(nextCfg), refreshed };
+        return { ok: true, appliedKeys, rejectedKeys, config: buildSafeConfigExport(nextCfg), refreshed: await triggerBroadcastRefresh(ctx) };
       }
-
-      case 'module-overhead':
-        return buildModuleOverheadReport(readCurrentConfig(ctx, baseDir));
-
-      default:
-        return { ok: false, error: `Unknown prism dock action: ${act || 'empty'}` };
+      case 'module-overhead': return buildModuleOverheadReport(readCurrentConfig(ctx, baseDir));
+      default: return { ok: false, error: `Unknown prism dock action: ${act || 'empty'}` };
     }
   } catch (err) {
-    return {
-      ok: false,
-      ...(err?.code ? { code: String(err.code) } : {}),
-      error: sanitizeSecretText(err?.message || String(err || 'prism_dock_error')),
-    };
+    return { ok: false, ...(err?.code ? { code: String(err.code) } : {}), error: sanitizeSecretText(err?.message || String(err || 'prism_dock_error')) };
   }
 }
 
 /** 处理主帧 `__agPrismDockCall` CDP 绑定调用（含主帧隔离、载荷上限校验与结果回调）。 */
-export async function handlePrismDockBinding(
-  rpc,
-  entry,
-  payload,
-  executionContextId,
-  { isTrustedHostContext, resolveTrustedBroadcastContextId, sendFireAndForgetEval } = {}
-) {
-  if (
-    typeof isTrustedHostContext !== 'function' ||
-    typeof resolveTrustedBroadcastContextId !== 'function' ||
-    typeof sendFireAndForgetEval !== 'function'
-  ) {
-    return;
-  }
-
+export async function handlePrismDockBinding(rpc, entry, payload, executionContextId, { isTrustedHostContext, resolveTrustedBroadcastContextId, sendFireAndForgetEval } = {}) {
+  if (typeof isTrustedHostContext !== 'function' || typeof resolveTrustedBroadcastContextId !== 'function' || typeof sendFireAndForgetEval !== 'function') return;
   const expectedDocGen = typeof entry?.sidebarDocument === 'number' ? entry.sidebarDocument : null;
   const expectedContext = typeof executionContextId === 'number' ? entry?.contextFrames?.get?.(executionContextId) : undefined;
-  const checkCtx = () =>
-    isTrustedHostContext(entry, executionContextId, expectedDocGen, {
-      expectedContext,
-      stopped: Boolean(rpc?.channelOrchestrator && !rpc.channelOrchestrator.isRunning?.()),
-    });
+  const checkCtx = () => isTrustedHostContext(entry, executionContextId, expectedDocGen, {
+    expectedContext, stopped: Boolean(rpc?.channelOrchestrator && !rpc.channelOrchestrator.isRunning?.()),
+  });
   if (!checkCtx()) return;
-
-  if (typeof payload !== 'string' || payload.length > PRISM_DOCK_MAX_PAYLOAD_BYTES || Buffer.byteLength(payload, 'utf8') > PRISM_DOCK_MAX_PAYLOAD_BYTES) {
-    return;
-  }
-
+  if (typeof payload !== 'string' || payload.length > PRISM_DOCK_MAX_PAYLOAD_BYTES || Buffer.byteLength(payload, 'utf8') > PRISM_DOCK_MAX_PAYLOAD_BYTES) return;
   let parsed;
   try { parsed = JSON.parse(payload); } catch { return; }
   if (!isPlainObject(parsed)) return;
-
   const reqId = Number.isSafeInteger(parsed.id) && parsed.id >= 0 ? parsed.id : null;
   const action = typeof parsed.action === 'string' ? parsed.action.trim() : '';
   let actionPayload = {};
   if (isPlainObject(parsed.payload)) actionPayload = parsed.payload;
   else if (isPlainObject(parsed.input)) actionPayload = parsed.input;
   else { actionPayload = { ...parsed }; delete actionPayload.id; delete actionPayload.action; }
-
   const result = await executePrismDockAction(action, actionPayload, { rpc, entry, executionContextId });
   if (reqId !== null && checkCtx()) {
     const safeId = Number(reqId) | 0;
