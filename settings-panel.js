@@ -146,6 +146,10 @@
     darkAuraStyle: mkSp(['prism', 'neon'], 'prism'),
     accentTone: mkSp(['follow', 'cobalt', 'iris', 'amber', 'mono']),
     cornerStyle: mkSp(['sharp', 'balanced', 'soft'], 'balanced'),
+    surfaceHierarchy: mkSp(['codex', 'native'], 'codex'),
+    borderContrast: mkSp(['crisp', 'subtle'], 'crisp'),
+    inlineCodeStyle: mkSp(['neutral', 'ice', 'mint', 'native'], 'neutral'),
+    gitBranchBar: S_ON,
     ambientIntensity: mkSp(['0', '35', '70', '100'], '100'),
     darkAura: mkSp(['subtle', 'balanced', 'vivid'], 'balanced'),
     motionLevel: mkSp(['off', 'subtle', 'standard', 'ultra'], 'ultra'),
@@ -2435,6 +2439,47 @@
             RS('lightPreset', [['crystal', U('optLightCrystal')], ['alabaster', U('optLightAlabaster')]]),
             RS('accentTone', [['follow', U('optToneFollow')], ['cobalt', U('optToneCobalt')], ['iris', U('optToneIris')], ['amber', U('optToneAmber')], ['mono', U('optToneMono')]]),
             RS('cornerStyle', [['sharp', U('optCornerSharp')], ['balanced', U('optCornerBalanced')], ['soft', U('optCornerSoft')]]),
+            (() => {
+              const zh = /^zh/i.test(String(lang || ''));
+              return {
+                key: 'surfaceHierarchy',
+                title: zh ? '暗色区域层级' : 'Dark Surface Hierarchy',
+                desc: zh ? '拉开侧边栏、对话画布、浮层输入框与实心用户气泡的明度差' : '4-tier dark luminance steps for sidebar, canvas, panels, and solid user bubbles',
+                opts: [['codex', zh ? 'Codex 分层' : 'Codex Tiers'], ['native', zh ? '原版暗色' : 'Native']],
+              };
+            })(),
+            (() => {
+              const zh = /^zh/i.test(String(lang || ''));
+              return {
+                key: 'borderContrast',
+                title: zh ? '区域分割线强度' : 'Border & Divider Contrast',
+                desc: zh ? '强化侧边栏、卡片与代码块的 1px 结构边框辨识度' : 'Crisp 1px structural borders vs subtle hairline dividers',
+                opts: [['crisp', zh ? '清晰 1px' : 'Crisp 1px'], ['subtle', zh ? '原版极淡' : 'Subtle']],
+              };
+            })(),
+            (() => {
+              const zh = /^zh/i.test(String(lang || ''));
+              return {
+                key: 'inlineCodeStyle',
+                title: zh ? '行内代码配色' : 'Inline Code Style',
+                desc: zh ? '替换暗色主题下偏黄的行内代码颜色，支持多套配色方案' : 'Replace yellow inline code in dark mode with cleaner chip palettes',
+                opts: [
+                  ['neutral', zh ? '中性灰' : 'Neutral'],
+                  ['ice', zh ? '淡冰蓝' : 'Ice Blue'],
+                  ['mint', zh ? '柔和青' : 'Soft Mint'],
+                  ['native', zh ? '原版' : 'Native'],
+                ],
+              };
+            })(),
+            (() => {
+              const zh = /^zh/i.test(String(lang || ''));
+              return {
+                key: 'gitBranchBar',
+                title: zh ? '顶部 Git 分支切换器' : 'Top-Bar Git Branch Switcher',
+                desc: zh ? '在顶部标题栏显示当前 Git 分支，点击弹出 IDE 同款 QuickPick 切换/新建分支' : 'Show active Git branch pill in the title bar with VS Code-style QuickPick switcher',
+                opts: onOffStr,
+              };
+            })(),
             RS('ambientIntensity', [['0', U('optAmb0', '0%')], ['35', U('optAmb35', '35%')], ['70', U('optAmb70', '70%')], ['100', U('optAmb100', '100%')]]),
             RS('motionLevel', [['off', U('optMotionOff')], ['subtle', U('optMotionSubtle')], ['standard', U('optMotionStandard')], ['ultra', U('optMotionUltra')]]),
             RS('targetFps', [['60', U('optFps60', '60')], ['120', U('optFps120', '120')], ['180', U('optFps180', '180')], ['native', U('optFpsNative')]]),
@@ -2489,10 +2534,10 @@
           ]) rowDefs[r.key] = r;
 
           const groups = [
-            { id: 'appearance', title: U('grpAppearance'), keys: ['palette', 'lightPreset', 'darkAuraStyle', 'accentTone', 'cornerStyle', 'ambientIntensity', 'darkAura', 'motionLevel', 'targetFps', 'homeLayout', 'homeRipple', 'convRipple', 'logoInk', 'language', 'hostLocalization'] },
-            { id: 'interaction', title: U('grpInteraction'), keys: ['composerRestyle', 'placeholderStyle', 'smoothCaret', 'scrollBottomMotion', 'contextMenu', 'codeFont', 'codeLigatures', 'mascot', 'sidebarRestyle', 'sidebarCompact', 'sidebarNavFold'] },
+            { id: 'appearance', title: U('grpAppearance'), keys: ['palette', 'lightPreset', 'surfaceHierarchy', 'borderContrast', 'darkAuraStyle', 'accentTone', 'cornerStyle', 'ambientIntensity', 'darkAura', 'motionLevel', 'targetFps', 'homeLayout', 'homeRipple', 'convRipple', 'logoInk', 'language', 'hostLocalization'] },
+            { id: 'interaction', title: U('grpInteraction'), keys: ['composerRestyle', 'placeholderStyle', 'smoothCaret', 'scrollBottomMotion', 'contextMenu', 'codeFont', 'codeLigatures', 'inlineCodeStyle', 'mascot', 'sidebarRestyle', 'sidebarCompact', 'sidebarNavFold'] },
             { id: 'thought', title: U('grpThought'), keys: ['thoughtTranslate', 'thoughtTrigger', 'thoughtView'] },
-            { id: 'modules', title: U('groupModules'), keys: ['telemetryModule', 'effortSliderModule', 'effortMemory', 'periodicModelPicker', 'omniModule', 'linkTarget'] },
+            { id: 'modules', title: U('groupModules'), keys: ['gitBranchBar', 'telemetryModule', 'effortSliderModule', 'effortMemory', 'periodicModelPicker', 'omniModule', 'linkTarget'] },
             { id: 'beta', title: U('grpBeta'), keys: ['sidebarStudio'] },
           ];
 

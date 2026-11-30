@@ -1858,7 +1858,17 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         pill.title = `${state.repoRoot || ''}\nBranch: ${label} (click to switch)`;
       }
 
+      function isGitBranchEnabled() {
+        return document.documentElement?.getAttribute?.('data-ag-cs-git-branch') !== 'off';
+      }
+
       async function refreshBranch(force) {
+        if (!isGitBranchEnabled()) {
+          closeQuickPick();
+          const p = document.getElementById(PILL_ID);
+          if (p) p.hidden = true;
+          return;
+        }
         const mounted = ensurePill();
         if (!mounted) return;
         const ctx = readContext();
