@@ -372,7 +372,7 @@ export async function detectWeEnvironment(opts = {}) {
     ok: true, supported: true, platform, weExe, weFound: Boolean(weExe), weVersion, weSource,
     ffmpegExe, ffmpegFound: Boolean(ffmpegExe), encoders, preferredEncoder, captureModes,
     wgcAvailable, wgcBridgeExe, engineMode, capabilityNote,
-    readyToRender: Boolean(weExe && ffmpegExe && preferredEncoder && (captureModes.gdigrab || captureModes.ddagrab)),
+    readyToRender: Boolean(weExe && ffmpegExe && preferredEncoder && captureModes.gdigrab),
   };
 }
 

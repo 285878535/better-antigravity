@@ -457,20 +457,27 @@ test('UI 精修：ui_browse_properties_scheme_color 友好双语映射 + 过滤�
     type: 'scene',
     general: {
       properties: {
-        ui_browse_properties_scheme_color: { order: 1, type: 'color', value: '0.2 0.4 0.8' },
-        banner_img_only: { order: 2, type: 'text', text: '<img src="file://C:/Users/demo/banner.png"/><a href="https://example.com"></a>   ' },
-        pure_hr: { order: 3, type: 'text', text: '<hr/>' },
-        img_with_caption: { order: 4, type: 'text', text: '<img src="x.png"/>提示信息' },
+        schemecolor: { order: 1, type: 'color', text: 'ui_browse_properties_scheme_color', value: '0.2 0.4 0.8' },
+        ui_browse_properties_scheme_color: { order: 2, type: 'color', value: '0.1 0.2 0.3' },
+        banner_img_only: { order: 3, type: 'text', text: '<img src="file://C:/Users/demo/banner.png"/><a href="https://example.com"></a>   ' },
+        bool_img_placeholder: { order: 4, type: 'bool', text: '<img src="file:///C:/Users/asus/Desktop/sep.png"/>', value: false },
+        color_link_placeholder: { order: 5, type: 'color', text: '<a href="https://example.com"> </a>', value: '1 1 1' },
+        pure_hr: { order: 6, type: 'text', text: '<hr/>' },
+        img_with_caption: { order: 7, type: 'text', text: '<img src="x.png"/>提示信息' },
       },
     },
   };
 
   const zh = parseWeProjectProperties(sample, { lang: 'zh-CN' });
+  assert.equal(zh.byKey.schemecolor.label, '主题配色');
   assert.equal(zh.byKey.ui_browse_properties_scheme_color.label, '主题配色');
   assert.equal(zh.byKey.banner_img_only, undefined, '无真实可读文字的纯 img/链接展示项必须被过滤');
+  assert.equal(zh.byKey.bool_img_placeholder, undefined, 'bool 型纯 img 占位项必须被过滤');
+  assert.equal(zh.byKey.color_link_placeholder, undefined, 'color 型纯空链接占位项必须被过滤');
   assert.equal(Boolean(zh.byKey.pure_hr?.isDivider), true, '分割线 <hr/> 必须保留');
   assert.equal(zh.byKey.img_with_caption.label, '提示信息');
 
   const en = parseWeProjectProperties(sample, { lang: 'en' });
+  assert.equal(en.byKey.schemecolor.label, 'Scheme Color');
   assert.equal(en.byKey.ui_browse_properties_scheme_color.label, 'Scheme Color');
 });

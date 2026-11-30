@@ -628,6 +628,25 @@ test('并发锁原子占位(P1-2)、强制窗口级 gdigrab 禁整屏 ddagrab(P1
     }
     assert.equal(svc.getRenderStatus(jobIds[0]).ok, false, '最早淘汰条目应返回 job_not_found');
     assert.equal(svc.getRenderStatus(jobIds[jobIds.length - 1]).ok, true, '最新条目应保留');
+
+    // readyToRender 收紧：仅存在 ddagrab 而无 gdigrab 时不可渲染
+    const ddaOnly = await detectWeEnvironment({
+      platform: 'win32',
+      existsSync: (p) => ['c:\\we\\wallpaper64.exe', 'c:\\ffmpeg\\ffmpeg.exe'].includes(String(p).toLowerCase()),
+      readFileSync: () => { throw new Error('ENOENT'); },
+      env: { PATH: 'C:\\ffmpeg' },
+      execFileImpl: (file, args, _opts, cb) => {
+        if (file === 'reg.exe' && args[1] === 'HKCU\\Software\\WallpaperEngine') return cb(null, '    installPath    REG_SZ    C:\\WE\\wallpaper64.exe\r\n', '');
+        if (file === 'where.exe') return cb(null, 'C:\\ffmpeg\\ffmpeg.exe\r\n', '');
+        if (String(file).toLowerCase().includes('ffmpeg') && args.includes('-encoders')) return cb(null, ' V....D libx264\n', '');
+        if (String(file).toLowerCase().includes('ffmpeg') && args.includes('-devices')) return cb(null, '', '');
+        if (String(file).toLowerCase().includes('ffmpeg') && args.includes('-filters')) return cb(null, ' .. ddagrab ->V\n', '');
+        cb(new Error('not found'), '', '');
+      },
+    });
+    assert.equal(ddaOnly.captureModes.ddagrab, true);
+    assert.equal(ddaOnly.captureModes.gdigrab, false);
+    assert.equal(ddaOnly.readyToRender, false);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

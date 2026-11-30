@@ -687,14 +687,18 @@ export function parseWeProjectProperties(projectOrPath, opts = {}) {
 
     const type = inferPropertyType(raw, key, warnings);
     const isDisplayOnly = DISPLAY_ONLY_TYPES.has(type);
-    const cleaned = sanitizeWeLabelHtml(typeof raw.text === 'string' ? raw.text : '', lang);
-    // 过滤仅含 <img>/链接/空白、清洗后无可读文字且非分割线的纯展示条目
-    if ((type === 'text' || type === 'unknown') && !cleaned.label && !cleaned.isDivider) {
+    const rawText = typeof raw.text === 'string' ? raw.text : '';
+    const cleaned = sanitizeWeLabelHtml(rawText, lang);
+    // 过滤无真实可读文字且非分割线的纯装饰/HTML占位条目（含 bool/color/text/unknown 型 <img src=...> 或 <a> 占位）
+    const isDecorativeHtmlEmpty = !cleaned.label && !cleaned.isDivider && (
+      type === 'text' || type === 'unknown' || /<[a-zA-Z!?/]/.test(rawText) || /^imgsrc(?:file|https?)/i.test(key)
+    );
+    if (isDecorativeHtmlEmpty) {
       warnings.push(`Filtered empty decorative property "${key}"`);
       continue;
     }
-    const friendlyBuiltinLabel = key === 'ui_browse_properties_scheme_color'
-      && (!cleaned.label || cleaned.label === 'ui_browse_properties_scheme_color')
+    const isBuiltinSchemeColor = rawText.trim() === 'ui_browse_properties_scheme_color' || key === 'ui_browse_properties_scheme_color';
+    const friendlyBuiltinLabel = isBuiltinSchemeColor && (!cleaned.label || cleaned.label === 'ui_browse_properties_scheme_color')
       ? (ZH_LANG_RE.test(String(lang || 'zh-CN')) ? '主题配色' : 'Scheme Color')
       : '';
     const order = parseFiniteNumber(raw.order, null);
