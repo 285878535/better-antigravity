@@ -147,16 +147,24 @@ Every new feature is 100% plugin-side with its own on/off toggle in the settings
 
 ---
 
-## Quick Start
+## Quick Start & Usage
 
+### 1. Install
 ```bash
 git clone https://github.com/285878535/better-antigravity.git
 cd better-antigravity
 npm run install:plugin
 ```
 
-- **Hot-sync after edits**: `npm run install:plugin`
-- **Uninstall & restore vanilla Antigravity**: `npm run remove`
+- **macOS Launch**: After installation, launch Antigravity via **`~/Applications/Antigravity Prism.app`** (pin it to your Dock for 1-click lossless launch).
+- **Update**: Run `git pull && npm run install:plugin` to hot-sync without restarting Antigravity.
+- **Uninstall**: Run `npm run remove` to cleanly restore vanilla Antigravity.
+
+### 2. Everyday Usage
+- **Open Settings**: Click **Better Antigravity** in the top-left sidebar (right beneath *Customizations*) to open the live-preview settings drawer for themes, language, user bubbles, and module toggles.
+- **Top-Bar Shortcuts**: Click the **Git Branch** pill to switch branches; click the **Folder icon** (`Cmd+Shift+E`) to toggle the built-in Mini IDE; click **`>_`** (`Ctrl+\`` / `Cmd+J`) for the terminal (right-click **`>_`** to open in iTerm2 / Terminal.app).
+- **Right-Click Everywhere**: Right-click any chat file chip, *Files Edited* row, or sidebar project `⋮` menu → **Show in Built-in IDE**; right-click inside the Mini IDE file tree for New, Cut/Copy/Paste, Rename, Delete, Reveal, and Add to Chat.
+- **Drag & Resize**: Drag a folder from Finder onto the left sidebar to auto-create a project and start a new chat; drag the left sidebar border to resize or collapse/expand.
 
 ## License
 

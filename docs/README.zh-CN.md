@@ -125,16 +125,24 @@
 
 ---
 
-## 快速安装
+## 快速安装与使用说明
 
+### 1. 安装与启动
 ```bash
 git clone https://github.com/285878535/better-antigravity.git
 cd better-antigravity
 npm run install:plugin
 ```
 
-- **本地修改后热同步**：`npm run install:plugin`
-- **一键卸载还原官方原貌**：`npm run remove`
+- **macOS 启动方式**：安装完成后会自动生成 **`~/Applications/Antigravity Prism.app`**（可拖到程序坞 Dock），以后通过它启动即可无损加载插件。
+- **更新插件**：在项目目录执行 `git pull && npm run install:plugin`，自动热同步并重启后台 Daemon，无需重启 Antigravity。
+- **一键卸载**：执行 `npm run remove` 即可完整还原官方原貌。
+
+### 2. 日常使用
+- **打开插件设置**：点击左上角侧边栏「自定义扩展」下方的 **Better Antigravity** 入口，右侧实时预览抽屉会滑出，可随时切换主题（如 Harness 石墨）、语言、用户气泡背景及各模块开关。
+- **顶部快捷入口**：点 **Git 分支** 切换/新建分支；点 **文件夹图标**（`Cmd+Shift+E`）开关内置 Mini IDE；点 **`>_`**（`Ctrl+\`` / `Cmd+J`）开关终端（右键 **`>_`** 直接用 iTerm2 / Terminal 打开）。
+- **右键联动操作**：对话里的文件胶囊、「N 个文件已修改」卡片行、侧栏项目 `⋮` 菜单均可右键 **「在内置 IDE 中显示」**；Mini IDE 目录树内右键支持新建、剪切/复制/粘贴、重命名、删除、在访达中显示及引入对话。
+- **拖放建项目 & 侧栏调宽**：直接从访达拖文件夹到左侧边栏即可自动建项目并开新对话；拖动左侧边栏右边框可自由调宽或收起/展开。
 
 ## 开源协议
 
