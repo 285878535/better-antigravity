@@ -1,0 +1,158 @@
+using System;
+
+namespace ObsidianPrism.WgcBridge;
+
+/// <summary>
+/// 解析并校验 WGC 采集桥启动参数。
+/// </summary>
+internal sealed class BridgeOptions
+{
+    public string WindowTitle { get; init; } = "ObsidianPrismScene";
+    public int Port { get; init; }
+    public string Token { get; init; } = string.Empty;
+    public int Fps { get; init; } = 30;
+    public int Width { get; init; } = 1920;
+    public int Height { get; init; } = 1080;
+    public string FfmpegPath { get; init; } = "ffmpeg.exe";
+    public string Encoder { get; init; } = "h264_nvenc";
+    public int ParentPid { get; init; }
+    public int WaitWindowMs { get; init; } = 12000;
+
+    public static bool TryParse(string[] args, out BridgeOptions options, out string error)
+    {
+        var windowTitle = "ObsidianPrismScene";
+        var port = 0;
+        var token = string.Empty;
+        var fps = 30;
+        var width = 1920;
+        var height = 1080;
+        var ffmpegPath = "ffmpeg.exe";
+        var encoder = "h264_nvenc";
+        var parentPid = 0;
+        var waitWindowMs = 12000;
+
+        for (var i = 0; i < args.Length; i++)
+        {
+            var key = args[i];
+            if (!key.StartsWith("--", StringComparison.Ordinal))
+            {
+                options = new BridgeOptions();
+                error = $"Unexpected argument: {key}";
+                return false;
+            }
+            if (i + 1 >= args.Length)
+            {
+                options = new BridgeOptions();
+                error = $"Missing value for {key}";
+                return false;
+            }
+            var val = args[++i];
+            switch (key)
+            {
+                case "--window-title":
+                    windowTitle = val.Trim();
+                    break;
+                case "--port":
+                    if (!int.TryParse(val, out port) || port < 0 || port > 65535)
+                    {
+                        options = new BridgeOptions();
+                        error = $"Invalid --port: {val}";
+                        return false;
+                    }
+                    break;
+                case "--token":
+                    token = val.Trim();
+                    break;
+                case "--fps":
+                    if (!int.TryParse(val, out fps) || fps < 1 || fps > 120)
+                    {
+                        options = new BridgeOptions();
+                        error = $"Invalid --fps: {val}";
+                        return false;
+                    }
+                    break;
+                case "--width":
+                    if (!int.TryParse(val, out width) || width < 64 || width > 7680)
+                    {
+                        options = new BridgeOptions();
+                        error = $"Invalid --width: {val}";
+                        return false;
+                    }
+                    break;
+                case "--height":
+                    if (!int.TryParse(val, out height) || height < 64 || height > 4320)
+                    {
+                        options = new BridgeOptions();
+                        error = $"Invalid --height: {val}";
+                        return false;
+                    }
+                    break;
+                case "--ffmpeg":
+                    ffmpegPath = val.Trim();
+                    break;
+                case "--encoder":
+                    encoder = val.Trim();
+                    break;
+                case "--parent-pid":
+                    if (!int.TryParse(val, out parentPid) || parentPid < 0)
+                    {
+                        options = new BridgeOptions();
+                        error = $"Invalid --parent-pid: {val}";
+                        return false;
+                    }
+                    break;
+                case "--wait-ms":
+                    if (!int.TryParse(val, out waitWindowMs) || waitWindowMs < 500 || waitWindowMs > 60000)
+                    {
+                        options = new BridgeOptions();
+                        error = $"Invalid --wait-ms: {val}";
+                        return false;
+                    }
+                    break;
+                default:
+                    options = new BridgeOptions();
+                    error = $"Unknown option: {key}";
+                    return false;
+            }
+        }
+
+        if (string.IsNullOrEmpty(windowTitle))
+        {
+            options = new BridgeOptions();
+            error = "--window-title must not be empty";
+            return false;
+        }
+        if (string.IsNullOrEmpty(token) || token.Length < 16)
+        {
+            options = new BridgeOptions();
+            error = "--token must be at least 16 characters";
+            return false;
+        }
+        if (encoder is not ("h264_nvenc" or "libx264"))
+        {
+            options = new BridgeOptions();
+            error = $"Unsupported --encoder: {encoder} (expected h264_nvenc or libx264)";
+            return false;
+        }
+
+        // yuv420p 要求偶数分辨率
+        width &= ~1;
+        height &= ~1;
+
+        options = new BridgeOptions
+        {
+            WindowTitle = windowTitle,
+            Port = port,
+            Token = token,
+            Fps = fps,
+            Width = width,
+            Height = height,
+            FfmpegPath = string.IsNullOrEmpty(ffmpegPath) ? "ffmpeg.exe" : ffmpegPath,
+            Encoder = encoder,
+            ParentPid = parentPid,
+            WaitWindowMs = waitWindowMs
+        };
+        error = string.Empty;
+        return true;
+    }
+}

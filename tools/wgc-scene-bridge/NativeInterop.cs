@@ -1,0 +1,265 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace ObsidianPrism.WgcBridge;
+
+/// <summary>
+/// 纯公开 Win32 / D3D11 / WinRT WGC ABI 互操作声明（0 跨进程注入，0 OpenProcess）。
+/// </summary>
+internal static unsafe class NativeInterop
+{
+    public const int GWL_STYLE = -16;
+    public const int GWL_EXSTYLE = -20;
+
+    public const long WS_CAPTION = 0x00C00000L;
+    public const long WS_THICKFRAME = 0x00040000L;
+    public const long WS_MINIMIZEBOX = 0x00020000L;
+    public const long WS_MAXIMIZEBOX = 0x00010000L;
+    public const long WS_SYSMENU = 0x00080000L;
+    public const long WS_POPUP = 0x80000000L;
+
+    public const long WS_EX_TOOLWINDOW = 0x00000080L;
+    public const long WS_EX_APPWINDOW = 0x00040000L;
+    public const long WS_EX_NOACTIVATE = 0x08000000L;
+
+    public static readonly IntPtr HWND_BOTTOM = new(1);
+
+    public const uint SWP_NOSIZE = 0x0001;
+    public const uint SWP_NOMOVE = 0x0002;
+    public const uint SWP_NOACTIVATE = 0x0010;
+    public const uint SWP_FRAMECHANGED = 0x0020;
+    public const uint SWP_SHOWWINDOW = 0x0040;
+    public const uint SWP_NOOWNERZORDER = 0x0200;
+
+    public const int SW_SHOWNOACTIVATE = 4;
+    public const uint WM_MOUSEMOVE = 0x0200;
+
+    public const uint D3D_DRIVER_TYPE_HARDWARE = 1;
+    public const uint D3D_DRIVER_TYPE_WARP = 5;
+    public const uint D3D11_CREATE_DEVICE_BGRA_SUPPORT = 0x20;
+    public const uint D3D11_SDK_VERSION = 7;
+
+    public const uint DXGI_FORMAT_B8G8R8A8_UNORM = 87;
+    public const uint D3D11_USAGE_STAGING = 3;
+    public const uint D3D11_CPU_ACCESS_READ = 0x20000;
+    public const uint D3D11_MAP_READ = 1;
+
+    public static readonly Guid IID_IDXGIDevice = new("54EC77FA-1377-44E6-8C32-88FD5F44C84C");
+    public static readonly Guid IID_ID3D11Texture2D = new("6F15AAF2-D208-4E89-9AB4-489535D34F9C");
+    public static readonly Guid IID_IDirect3DDxgiInterfaceAccess = new("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1");
+    public static readonly Guid IID_IGraphicsCaptureItemInterop = new("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356");
+    public static readonly Guid IID_IGraphicsCaptureItem = new("79C3F95B-31F7-4EC2-A464-632EF5D30760");
+    public static readonly Guid IID_IGraphicsCaptureSession3 = new("F2CDD966-22AE-5EA1-9596-3A289344C3BE");
+
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct D3D11_TEXTURE2D_DESC
+    {
+        public uint Width;
+        public uint Height;
+        public uint MipLevels;
+        public uint ArraySize;
+        public uint Format;
+        public uint SampleCount;
+        public uint SampleQuality;
+        public uint Usage;
+        public uint BindFlags;
+        public uint CPUAccessFlags;
+        public uint MiscFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct D3D11_BOX
+    {
+        public uint Left;
+        public uint Top;
+        public uint Front;
+        public uint Right;
+        public uint Bottom;
+        public uint Back;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct D3D11_MAPPED_SUBRESOURCE
+    {
+        public IntPtr pData;
+        public uint RowPitch;
+        public uint DepthPitch;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetWindowTextLengthW(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetWindowTextW(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+    public static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool PostMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("d3d11.dll", CallingConvention = CallingConvention.StdCall, PreserveSig = true)]
+    public static extern int D3D11CreateDevice(
+        IntPtr pAdapter,
+        uint driverType,
+        IntPtr software,
+        uint flags,
+        IntPtr pFeatureLevels,
+        uint featureLevels,
+        uint sdkVersion,
+        out IntPtr ppDevice,
+        out uint pFeatureLevel,
+        out IntPtr ppImmediateContext);
+
+    [DllImport("d3d11.dll", CallingConvention = CallingConvention.StdCall, PreserveSig = true)]
+    public static extern int CreateDirect3D11DeviceFromDXGIDevice(IntPtr dxgiDevice, out IntPtr graphicsDevice);
+
+    [DllImport("combase.dll", CallingConvention = CallingConvention.StdCall, PreserveSig = true)]
+    public static extern int WindowsCreateString([MarshalAs(UnmanagedType.LPWStr)] string sourceString, uint length, out IntPtr hstring);
+
+    [DllImport("combase.dll", CallingConvention = CallingConvention.StdCall, PreserveSig = true)]
+    public static extern int WindowsDeleteString(IntPtr hstring);
+
+    [DllImport("combase.dll", CallingConvention = CallingConvention.StdCall, PreserveSig = true)]
+    public static extern int RoGetActivationFactory(IntPtr activatableClassId, ref Guid iid, out IntPtr factory);
+
+    public static void SafeRelease(ref IntPtr comPtr)
+    {
+        if (comPtr != IntPtr.Zero)
+        {
+            Marshal.Release(comPtr);
+            comPtr = IntPtr.Zero;
+        }
+    }
+
+    public static int CreateTexture2D(IntPtr d3dDevice, ref D3D11_TEXTURE2D_DESC desc, out IntPtr texture)
+    {
+        var vtable = *(IntPtr**)d3dDevice;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, D3D11_TEXTURE2D_DESC*, IntPtr, IntPtr*, int>)vtable[5];
+        fixed (D3D11_TEXTURE2D_DESC* pDesc = &desc)
+        fixed (IntPtr* pTex = &texture)
+        {
+            return fn(d3dDevice, pDesc, IntPtr.Zero, pTex);
+        }
+    }
+
+    public static void GetTexture2DDesc(IntPtr texture, out D3D11_TEXTURE2D_DESC desc)
+    {
+        var vtable = *(IntPtr**)texture;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, D3D11_TEXTURE2D_DESC*, void>)vtable[10];
+        fixed (D3D11_TEXTURE2D_DESC* pDesc = &desc)
+        {
+            fn(texture, pDesc);
+        }
+    }
+
+    public static void CopySubresourceRegion(
+        IntPtr context,
+        IntPtr dstResource,
+        uint dstX,
+        uint dstY,
+        IntPtr srcResource,
+        D3D11_BOX* srcBox)
+    {
+        var vtable = *(IntPtr**)context;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, uint, uint, uint, uint, IntPtr, uint, D3D11_BOX*, void>)vtable[46];
+        fn(context, dstResource, 0, dstX, dstY, 0, srcResource, 0, srcBox);
+    }
+
+    public static int MapResource(IntPtr context, IntPtr resource, uint mapType, out D3D11_MAPPED_SUBRESOURCE mapped)
+    {
+        var vtable = *(IntPtr**)context;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, uint, uint, uint, D3D11_MAPPED_SUBRESOURCE*, int>)vtable[14];
+        fixed (D3D11_MAPPED_SUBRESOURCE* pMapped = &mapped)
+        {
+            return fn(context, resource, 0, mapType, 0, pMapped);
+        }
+    }
+
+    public static void UnmapResource(IntPtr context, IntPtr resource)
+    {
+        var vtable = *(IntPtr**)context;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, uint, void>)vtable[15];
+        fn(context, resource, 0);
+    }
+
+    public static int DxgiAccessGetInterface(IntPtr dxgiAccess, ref Guid iid, out IntPtr iface)
+    {
+        var vtable = *(IntPtr**)dxgiAccess;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, Guid*, IntPtr*, int>)vtable[3];
+        fixed (Guid* pIid = &iid)
+        fixed (IntPtr* pOut = &iface)
+        {
+            return fn(dxgiAccess, pIid, pOut);
+        }
+    }
+
+    public static int CaptureItemInteropCreateForWindow(IntPtr interop, IntPtr hwnd, ref Guid iid, out IntPtr item)
+    {
+        var vtable = *(IntPtr**)interop;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, Guid*, IntPtr*, int>)vtable[3];
+        fixed (Guid* pIid = &iid)
+        fixed (IntPtr* pOut = &item)
+        {
+            return fn(interop, hwnd, pIid, pOut);
+        }
+    }
+
+    public static int CaptureSession3PutIsBorderRequired(IntPtr session3, bool required)
+    {
+        var vtable = *(IntPtr**)session3;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, byte, int>)vtable[7];
+        return fn(session3, required ? (byte)1 : (byte)0);
+    }
+}
