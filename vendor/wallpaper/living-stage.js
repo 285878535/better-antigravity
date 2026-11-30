@@ -14,14 +14,12 @@
     (typeof require === 'function' ? require('./optics-color.js') : null);
   const { clampNum, rgbToOklch, oklchToRgb, rgbTuple } = colorMod;
 
-  const WALLPAPER_PULSE_ID = 'ag-prism-wp-pulse-line';
   const WALLPAPER_HITL_RIM_ID = 'ag-prism-wp-hitl-rim';
   const WALLPAPER_RIPPLE_RING_ID = 'ag-prism-wp-ripple-ring';
   const WALLPAPER_BREATH_ATTR = 'data-ag-prism-wp-breath';
   const WALLPAPER_AMB_ATTR = 'data-ag-prism-wp-amb';
   const WALLPAPER_CURTAIN_ATTR = 'data-ag-prism-wp-curtain';
   const WALLPAPER_FOCUS_ATTR = 'data-ag-prism-wp-focus';
-  const WALLPAPER_PULSE_ATTR = 'data-ag-prism-wp-pulse';
   const THEATER_ACT_ATTR = 'data-ag-wp-act';
   const THEATER_RIPPLE_ATTR = 'data-ag-wp-ripple';
   const RVFC_MIN_INTERVAL_MS = 250;
@@ -71,7 +69,7 @@
     let ambilightMode = 'off', lastAmbSampleMs = 0, ambilightActive = false, ambEma = null;
     const curtainActive = false;
     const focusSinkActive = false;
-    let breathIdleTimer = null, pulseDoneTimer = null, pulseLineEl = null, lastAuraThinking = false;
+    let breathIdleTimer = null, lastAuraThinking = false;
     let currentAct = '';
     const idleCurtainActive = false;
     let hitlRimEl = null, hitlActive = false, rippleRingEl = null, rippleTimer = null, rippleActive = false;
@@ -248,19 +246,9 @@
 
     function engageFocusSink() {}
 
-    function ensurePulseLine() {
-      if (isDestroyed() || !doc.body || !isEnabled() || isBrowserHoleActive() || isReducedMotionActive(doc, win)) return null;
-      if (pulseLineEl && pulseLineEl.parentElement === doc.body) return pulseLineEl;
-      pulseLineEl = mountOverlayDiv(WALLPAPER_PULSE_ID);
-      return pulseLineEl;
-    }
-
+    // Top 1px pulse line removed in Wave H; keep no-op for safe teardown compatibility
     function unmountPulseLine() {
-      pulseDoneTimer = clrTimer(pulseDoneTimer);
       lastAuraThinking = false;
-      if (doc.documentElement) doc.documentElement.removeAttribute(WALLPAPER_PULSE_ATTR);
-      if (pulseLineEl) { try { pulseLineEl.remove?.(); } catch {} pulseLineEl = null; }
-      try { doc.getElementById?.(WALLPAPER_PULSE_ID)?.remove?.(); } catch {}
     }
 
     function ensureHitlRim() {
@@ -368,23 +356,12 @@
         }, 1200);
       }
       if (isThinking) {
-        pulseDoneTimer = clrTimer(pulseDoneTimer);
-        lastAuraThinking = true; ensurePulseLine();
-        html.setAttribute(WALLPAPER_PULSE_ATTR, 'thinking');
+        lastAuraThinking = true;
       } else if (!paused && (lastAuraThinking || isExplicitDone)) {
-        lastAuraThinking = false; ensurePulseLine();
-        html.setAttribute(WALLPAPER_PULSE_ATTR, 'done');
+        lastAuraThinking = false;
         triggerCompletionRipple(RIPPLE_DURATION_MS);
-        pulseDoneTimer = clrTimer(pulseDoneTimer);
-        pulseDoneTimer = setTimeout(() => {
-          pulseDoneTimer = null;
-          if (!isDestroyed() && doc.documentElement && doc.documentElement.getAttribute(WALLPAPER_PULSE_ATTR) === 'done') {
-            doc.documentElement.removeAttribute(WALLPAPER_PULSE_ATTR);
-          }
-        }, 1450);
       } else if (paused) {
-        lastAuraThinking = false; pulseDoneTimer = clrTimer(pulseDoneTimer);
-        html.removeAttribute(WALLPAPER_PULSE_ATTR);
+        lastAuraThinking = false;
       }
       syncTheaterAct(agentSig);
     }
@@ -409,7 +386,7 @@
       getStatus: () => ({
         ambilightActive, ambilightRunning: Boolean(ambRvfcHandle || ambilightTimer), ambilightMode,
         curtainActive, focusSinkActive, currentAct: currentAct || 'focus-coding',
-        hitlActive, rippleActive, idleCurtainActive, hasPulseLine: Boolean(pulseLineEl && pulseLineEl.parentElement),
+        hitlActive, rippleActive, idleCurtainActive, hasPulseLine: false,
       }),
     };
   }

@@ -741,17 +741,17 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   for (const v of [
     '--ag-wp-prism-0', '--ag-wp-prism-1', '--ag-wp-prism-2', '--ag-wp-prism-3',
     '--ag-wp-prism-0-rgb', '--ag-wp-prism-1-rgb', '--ag-wp-prism-2-rgb', '--ag-wp-prism-3-rgb',
-    '--ag-wp-titlebar-overlay-bg', '--ag-wp-titlebar-overlay-rgb', '--ag-wp-titlebar-overlay-fg', '--ag-wp-washi-rgb',
+    '--ag-wp-titlebar-overlay-bg', '--ag-wp-titlebar-overlay-rgb', '--ag-wp-titlebar-overlay-fg', '--ag-wp-washi-rgb', '--ag-wp-light-veil-a',
   ]) {
     assert.equal(CSS_VARS.includes(v), true, `CSS_VARS must include ${v}`);
   }
 
-  // 3) CSS rules: 95f8e03 crisp baseline + P0-0 zero autoscroll-viewport mask-image + Fig.2/3/4/7 safe micro-ports
+  // 3) CSS rules: Wave H gestalt light/dark baseline + P0-0 zero autoscroll-viewport mask-image + Fig.2/3/4/7 safe micro-ports
   const stageCss = STAGE_CSS_RULES.join('\n');
   const surfCss = SURFACE_CSS_RULES.join('\n');
   assertCssHygiene(stageCss, 'STAGE_CSS_RULES');
   assertCssHygiene(surfCss, 'SURFACE_CSS_RULES');
-  assert.equal(WALLPAPER_CSS.includes('text-shadow:0 1px 2px rgba(255,255,255,0.78)'), true);
+  assert.equal(WALLPAPER_CSS.includes('text-shadow:0 1px 2px rgba(255,255,255,0.78)'), false, 'Wave H light prose must have 0 white text-shadow');
   assert.equal(WALLPAPER_CSS.includes('0 0 12px rgba(255,255,255,0.92)'), false, 'WALLPAPER_CSS must not include 3-layer white LIGHT_HALO');
   assert.equal(WALLPAPER_CSS.includes('calc(100% - 220px)'), false);
   assert.equal(WALLPAPER_CSS.includes('calc(100% - 130px)'), false);
@@ -759,7 +759,7 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   assert.equal(WALLPAPER_CSS.includes('autoscroll-viewport'), false, 'WALLPAPER_CSS must never inject mask-image or overrides onto autoscroll-viewport');
   assert.equal(/\[data-testid="autoscroll-viewport"\][^}]*mask-image/i.test(WALLPAPER_CSS), false, 'autoscroll-viewport must have 0 mask-image rules');
   for (const m of WALLPAPER_CSS.matchAll(/saturate\((\d+)%\)/g)) {
-    assert.ok(Number(m[1]) <= 135, `WALLPAPER_CSS saturate must stay <= 135% (got ${m[0]})`);
+    assert.ok(Number(m[1]) <= 125, `WALLPAPER_CSS saturate must stay <= 125% (got ${m[0]})`);
   }
   // Fig.2: composer placeholder ghost-text fix in style.css + text-shadow exemption in stages
   const styleCss = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
@@ -887,7 +887,97 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   assert.equal(events[events.length - 1].overlayBg, '');
   assert.equal(env.html.getAttribute('data-ag-wp-tint'), null);
   assert.equal(env.html.getAttribute('data-ag-wp-persona'), null);
-  for (const k of ['--ag-wp-prism-0', '--ag-wp-prism-3-rgb', '--ag-wp-titlebar-overlay-bg', '--ag-wp-titlebar-overlay-fg', '--ag-wp-washi-rgb']) {
+  for (const k of ['--ag-wp-prism-0', '--ag-wp-prism-3-rgb', '--ag-wp-titlebar-overlay-bg', '--ag-wp-titlebar-overlay-fg', '--ag-wp-washi-rgb', '--ag-wp-light-veil-a']) {
     assert.equal(env.html.style.getPropertyValue(k), '', `destroy() must clear ${k}`);
   }
+});
+
+// ── h) Wave H：移除顶部脉冲线、深色微熏次级流、浅色高调水彩空气画册与 0 回归 ────
+test('wave-h-gestalt-refinement: pulse-line removed, dark smoked secondary stream (no glass-on-glass), light frameless watercolor album & <=125% saturate', () => {
+  const { WALLPAPER_CSS, HTML_ATTRS } = require(path.join(WP_DIR, 'optics-css.js'));
+  const { STAGE_CSS_RULES } = require(path.join(WP_DIR, 'optics-css-stages.js'));
+  const { SURFACE_CSS_RULES } = require(path.join(WP_DIR, 'optics-css-surfaces.js'));
+  const tokens = require(path.join(WP_DIR, 'optics-tokens.js'));
+
+  // 1) A3: 0 occurrences of ag-prism-wp-pulse-line across vendor/wallpaper/*.js and WALLPAPER_CSS
+  for (const fname of fs.readdirSync(WP_DIR)) {
+    if (!fname.endsWith('.js')) continue;
+    const src = fs.readFileSync(path.join(WP_DIR, fname), 'utf8');
+    assert.equal(src.includes('ag-prism-wp-pulse-line'), false, `vendor/wallpaper/${fname} must have 0 ag-prism-wp-pulse-line references`);
+  }
+  assert.equal(WALLPAPER_CSS.includes('ag-prism-wp-pulse-line'), false, 'WALLPAPER_CSS must drop #ag-prism-wp-pulse-line');
+  assert.equal(WALLPAPER_CSS.includes('ag-prism-wp-pulse-think'), false, 'WALLPAPER_CSS must drop pulse-think keyframes');
+  assert.equal(HTML_ATTRS.includes('data-ag-prism-wp-pulse'), false, 'HTML_ATTRS must drop data-ag-prism-wp-pulse');
+
+  // 2) A2: Dark secondary stream smoked gradient, opaque silver ink, left-only 2px accent & zero glass-on-glass in expanded blocks
+  const darkCollapseRule = SURFACE_CSS_RULES.find(
+    (r) => r.includes(':not([data-ag-cs-theme="light"])') && r.includes('[data-testid="thinking-collapsible-trigger"]') && !r.includes(':hover') && !r.includes('[aria-expanded="true"]+div') && !r.includes('streaming')
+  );
+  assert.ok(darkCollapseRule, 'Must define dark smoked collapsible trigger rule');
+  assert.ok(darkCollapseRule.includes('linear-gradient(90deg,rgba(11,14,20,0.68) 0%,rgba(12,15,22,0.52) 72%,rgba(12,15,22,0.18) 100%)'));
+  assert.ok(darkCollapseRule.includes('backdrop-filter:blur(12px) saturate(108%)'));
+  assert.ok(darkCollapseRule.includes('border-top:0 !important;border-right:0 !important;border-bottom:0 !important;border-left-width:2px !important;'));
+  assert.ok(darkCollapseRule.includes('color:#D6DCE8 !important;opacity:1 !important;'));
+
+  const darkExpandRule = SURFACE_CSS_RULES.find(
+    (r) => r.includes(':not([data-ag-cs-theme="light"])') && r.includes('[aria-expanded="true"]+div') && r.includes('rgba(11,14,20,0.58)')
+  );
+  assert.ok(darkExpandRule, 'Dark expanded secondary block must use solid tonal shift rgba(11,14,20,0.58)');
+  assert.ok(darkExpandRule.includes('backdrop-filter:none !important;'), 'Dark expanded block must forbid glass-on-glass blur');
+  assert.ok(darkExpandRule.includes('color:#C0C8D6 !important;opacity:1 !important;'));
+
+  const darkCodeRule = SURFACE_CSS_RULES.find(
+    (r) => r.includes(':not([data-ag-cs-theme="light"])') && r.includes('rgba(10,13,20,0.74)') && r.includes('color:#D8DFEC')
+  );
+  assert.ok(darkCodeRule && darkCodeRule.includes('backdrop-filter:none !important;'), 'Dark tool/thinking pre/code must use rgba(10,13,20,0.74), #D8DFEC & no blur');
+
+  // 3) A1: Light high-key watercolor air-album (single veil <= 0.60, high-key filter, frameless charcoal prose, fit-content wisps)
+  const surfCss = SURFACE_CSS_RULES.join('\n');
+  const stageCss = STAGE_CSS_RULES.join('\n');
+  assert.ok(surfCss.includes('filter:brightness(1.05) contrast(0.86) saturate(1.04)'), 'Light media must apply gentle high-key filter');
+  assert.ok(surfCss.includes('background-color:rgba(247,249,252,var(--ag-wp-light-veil-a,0.54)) !important;background-image:none !important;'), 'Light dim must use single watercolor veil with 0 zone cloud stacking');
+  assert.ok(
+    STAGE_CSS_RULES.some((r) => r.includes('[data-ag-cs-theme="light"]') && r.includes('[data-ag-cs-conv-seat="1"]') && r.includes('::before') && r.includes('background-image:none !important;')),
+    'Light clear conv-seat::before must zero out background-image to prevent multi-fog stacking'
+  );
+  const lightProseRule = SURFACE_CSS_RULES.find(
+    (r) => r.includes('[data-ag-cs-theme="light"]') && r.includes('[data-testid="planner-response-text"]') && r.includes('color:#171C26')
+  );
+  assert.ok(lightProseRule, 'Light prose must define frameless charcoal rule');
+  for (const prop of ['background:transparent !important;', 'border:none !important;', 'backdrop-filter:none !important;', 'box-shadow:none !important;', 'text-shadow:none !important;', 'font-weight:450 !important;']) {
+    assert.ok(lightProseRule.includes(prop), `Light prose must include ${prop}`);
+  }
+  const lightCollapseRule = SURFACE_CSS_RULES.find(
+    (r) => r.includes('[data-ag-cs-theme="light"]') && r.includes('[data-testid="thinking-collapsible-trigger"]') && r.includes('width:fit-content !important;')
+  );
+  assert.ok(lightCollapseRule && lightCollapseRule.includes('linear-gradient(90deg,rgba(248,250,253,0.62) 0%,rgba(248,250,253,0.44) 76%,rgba(248,250,253,0) 100%)'), 'Light secondary collapsible must use fit-content left-solid right-fading wisp');
+  const lightExpandRule = SURFACE_CSS_RULES.find(
+    (r) => r.includes('[data-ag-cs-theme="light"]') && r.includes('[aria-expanded="true"]+div') && r.includes('rgba(248,250,253,0.52)')
+  );
+  assert.ok(lightExpandRule && lightExpandRule.includes('backdrop-filter:none !important;'), 'Light expanded secondary block must use solid tonal shift with 0 nested blur');
+
+  // 4) Adaptive lightVeilAlpha bounds (0.44 bright .. 0.60 dark, strictly < 0.62) & runtime vars emission
+  const brightRes = tokens.computeZonalSmokedGlassAlphas({ meanLuma: 0.90, p15Luma: 0.80, p85Luma: 0.95 }, 'auto', 0.40, true, true, 'clear');
+  const darkRes = tokens.computeZonalSmokedGlassAlphas({ meanLuma: 0.14, p15Luma: 0.06, p85Luma: 0.24 }, 'auto', 0.40, true, true, 'clear');
+  assert.ok(brightRes.lightVeilAlpha >= 0.44 && brightRes.lightVeilAlpha <= 0.46, `Bright image lightVeilAlpha=${brightRes.lightVeilAlpha}`);
+  assert.ok(darkRes.lightVeilAlpha >= 0.58 && darkRes.lightVeilAlpha <= 0.60, `Dark image lightVeilAlpha=${darkRes.lightVeilAlpha}`);
+  assert.ok(brightRes.glassSaturatePct <= 125 && darkRes.glassSaturatePct <= 125);
+
+  const env = createMoatSandbox({ framePainter: () => [225, 232, 240, 255] });
+  env.loadFullL1();
+  env.html.setAttribute('data-ag-cs-theme', 'light');
+  const aura = env.makeNode('div', { 'data-aura-phase': 'thinking' });
+  env.body.appendChild(aura);
+  const client = env.sandbox.__agPrismWallpaperFactory({ window: env.sandbox, document: env.doc });
+  client.applyConfig({
+    enabled: true, schemaVersion: 2,
+    slots: { light: { source: { kind: 'local', path: 'C:/art/sky.png', assetId: 'sky-1' }, mediaUrl: 'http://127.0.0.1:45555/wp/sky/1', mediaType: 'image' } },
+  });
+  env.doc.querySelector('#ag-prism-wallpaper-root img.ag-prism-wp-media').dispatchEvent({ type: 'load' });
+  client.syncVideoPlayback();
+  assert.equal(env.doc.getElementById('ag-prism-wp-pulse-line'), null, 'Runtime must never mount #ag-prism-wp-pulse-line');
+  const varsCss = env.doc.getElementById('ag-prism-wp-vars-css')?.textContent || '';
+  assert.match(varsCss, /--ag-wp-light-veil-a:0\.(?:4[4-9]|5\d|60)\d*/);
+  assert.equal(stageCss.includes('autoscroll-viewport'), false);
+  client.destroy();
 });

@@ -695,11 +695,14 @@ test('L0->L1 lazy mount, brand resonance priority takeover/restore, reset-curato
   auraEl.setAttribute('data-aura-phase', 'thinking');
   env.body.appendChild(auraEl);
   client.syncVideoPlayback();
-  assert.ok(env.doc.getElementById('ag-prism-wp-pulse-line'), 'Pulse line mounts on thinking');
-  assert.equal(env.html.getAttribute('data-ag-prism-wp-pulse'), 'thinking');
+  assert.equal(env.doc.getElementById('ag-prism-wp-pulse-line'), null, 'Top pulse line must remain completely removed on thinking');
+  assert.equal(env.html.getAttribute('data-ag-prism-wp-pulse'), null, 'data-ag-prism-wp-pulse must never be set');
+  assert.equal(client.getDebugState().hasPulseLine, false);
+  assert.equal(env.html.getAttribute('data-ag-wp-act'), 'agentic-thinking');
   auraEl.setAttribute('data-aura-phase', 'done');
   client.syncVideoPlayback();
-  assert.equal(env.html.getAttribute('data-ag-prism-wp-pulse'), 'done');
+  assert.equal(env.doc.getElementById('ag-prism-wp-pulse-line'), null, 'Top pulse line must remain completely removed on done');
+  assert.equal(env.html.getAttribute('data-ag-prism-wp-pulse'), null);
 
   // Switch to video & test chained setTimeout Ambilight 0fps stop on blur/hidden/static
   client.applyConfig({
@@ -2157,15 +2160,16 @@ test('runtime-curator & optics-css-stages: broadcastCuratorSync 仅发 readonlyT
     '[data-ag-wp-surface="clear"]',
     '[data-ag-wp-surface="smoked"]',
     'text-shadow:0 1px 3px rgba(0,0,0,0.62),0 0 10px rgba(0,0,0,0.28)',
-    'text-shadow:0 1px 2px rgba(255,255,255,0.78)',
+    'rgba(247,249,252,var(--ag-wp-light-veil-a,0.54))',
   ]) {
     assert.equal(WALLPAPER_CSS.includes(requiredToken), true, `WALLPAPER_CSS must include ${requiredToken}`);
   }
+  assert.equal(WALLPAPER_CSS.includes('text-shadow:0 1px 2px rgba(255,255,255,0.78)'), false, 'Light prose must never emit white text-shadow');
   assert.equal(WALLPAPER_CSS.includes('0 0 12px rgba(255,255,255,0.92)'), false, 'WALLPAPER_CSS must not contain 3-layer white LIGHT_HALO');
   assert.equal(WALLPAPER_CSS.includes('calc(100% - 220px)'), false, 'Topbar must not retain old right-side dark brick gradient');
   assert.equal(WALLPAPER_CSS.includes('calc(100% - 130px)'), false, 'Topbar must not retain old right-side dark brick stop');
 
-  // 1b) 稳态 95f8e03 浅色晴空 clear 态通透区间 + 克制饱和度验收
+  // 1b) Wave H 浅色高调水彩晴空 clear 态壳体克制区间 + <=125% 饱和度验收
   const lightSkyDna = {
     meanLuma: 0.78,
     p85Luma: 0.90,
@@ -2179,11 +2183,12 @@ test('runtime-curator & optics-css-stages: broadcastCuratorSync 仅发 readonlyT
   };
   const lightClearAuto = env.sandbox.__agPrismWpOpticsTokens.computeZonalSmokedGlassAlphas(lightSkyDna, 'auto', 0.40, true, true, 'clear');
   assert.ok(lightClearAuto.readingAlpha >= 0.16 && lightClearAuto.readingAlpha <= 0.28, `light clear auto readingAlpha=${lightClearAuto.readingAlpha}`);
-  assert.ok(lightClearAuto.sidebarAlpha >= 0.42 && lightClearAuto.sidebarAlpha <= 0.52, `light clear auto sidebarAlpha=${lightClearAuto.sidebarAlpha}`);
+  assert.ok(lightClearAuto.sidebarAlpha >= 0.48 && lightClearAuto.sidebarAlpha <= 0.58, `light clear auto sidebarAlpha=${lightClearAuto.sidebarAlpha}`);
   assert.ok(lightClearAuto.topbarAlpha >= 0.22 && lightClearAuto.topbarAlpha <= 0.38, `light clear auto topbarAlpha=${lightClearAuto.topbarAlpha}`);
-  assert.ok(lightClearAuto.auxAlpha >= 0.48 && lightClearAuto.auxAlpha <= 0.60, `light clear auto auxAlpha=${lightClearAuto.auxAlpha}`);
-  assert.ok(lightClearAuto.inputAlpha >= 0.58 && lightClearAuto.inputAlpha <= 0.68, `light clear auto inputAlpha=${lightClearAuto.inputAlpha}`);
-  assert.ok(lightClearAuto.glassSaturatePct <= 135, `light glassSaturatePct must stay <= 135 (got ${lightClearAuto.glassSaturatePct})`);
+  assert.ok(lightClearAuto.auxAlpha >= 0.54 && lightClearAuto.auxAlpha <= 0.62, `light clear auto auxAlpha=${lightClearAuto.auxAlpha}`);
+  assert.ok(lightClearAuto.inputAlpha >= 0.62 && lightClearAuto.inputAlpha <= 0.70, `light clear auto inputAlpha=${lightClearAuto.inputAlpha}`);
+  assert.ok(lightClearAuto.lightVeilAlpha >= 0.44 && lightClearAuto.lightVeilAlpha <= 0.60, `light lightVeilAlpha=${lightClearAuto.lightVeilAlpha}`);
+  assert.ok(lightClearAuto.glassSaturatePct <= 125, `light glassSaturatePct must stay <= 125 (got ${lightClearAuto.glassSaturatePct})`);
 
   // 2) 运行时 data-ag-wp-surface 双形态切换与关闭零残留验收
   const surfEnv = createCuratorSandbox();

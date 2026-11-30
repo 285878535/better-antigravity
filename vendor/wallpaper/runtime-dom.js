@@ -29,7 +29,7 @@
   function fallbackZonal(mood, exp, isL, sm) {
     const s = sm === 'smoked' || (sm !== 'clear' && mood === 'focus'), t = clampNum((Number(exp) - 0.05) / 0.9, 0, 1, 0.39);
     const rd = s ? (isL ? 0.8 - t * 0.08 : 0.78 - t * 0.1) : (isL ? 0.28 - t * 0.12 : 0.4 - t * 0.14);
-    return { readingAlpha: +rd.toFixed(3), sidebarAlpha: s ? (isL ? 0.78 : 0.72) : (isL ? 0.46 : 0.52), topbarAlpha: s ? (isL ? 0.72 : 0.62) : (isL ? 0.28 : 0.52), auxAlpha: s ? (isL ? 0.78 : 0.7) : (isL ? 0.54 : 0.56), inputAlpha: s ? (isL ? 0.82 : 0.74) : (isL ? 0.64 : 0.65), scrimDimAlpha: s ? (isL ? 0.05 : 0.13) : (isL ? 0.04 : 0.09), glassBlurPx: s ? (mood === 'focus' ? 18 : 14) : 10, glassSaturatePct: isL ? 118 : 130, surfaceMode: s ? 'smoked' : 'clear' };
+    return { readingAlpha: +rd.toFixed(3), sidebarAlpha: s ? (isL ? 0.78 : 0.72) : (isL ? 0.52 : 0.52), topbarAlpha: s ? (isL ? 0.72 : 0.62) : (isL ? 0.28 : 0.52), auxAlpha: s ? (isL ? 0.78 : 0.7) : (isL ? 0.58 : 0.56), inputAlpha: s ? (isL ? 0.82 : 0.74) : (isL ? 0.66 : 0.65), scrimDimAlpha: s ? (isL ? 0.05 : 0.13) : (isL ? 0.04 : 0.09), lightVeilAlpha: 0.54, glassBlurPx: s ? (mood === 'focus' ? 18 : 14) : 10, glassSaturatePct: isL ? 118 : 108, surfaceMode: s ? 'smoked' : 'clear' };
   }
   function createRuntimeDomHelpers(ctx) {
     const { win, doc, bridge, rt, notify, getProceduralMod, isBrowserHoleActive, shouldPauseDynamic } = ctx;
@@ -176,7 +176,7 @@
       const scrimDim = clampNum(zonal.scrimDimAlpha, 0.02, 0.24, isL ? 0.04 : 0.09);
       const dimOverlay = useV2 ? scrimDim : clampNum(rt.state.dimOverlay, 0, 0.85, 0.45);
       const gBlur = Math.round(clampNum(zonal.glassBlurPx, 0, 22, surfaceMode === 'smoked' ? 14 : 10));
-      const gSat = Math.round(clampNum(zonal.glassSaturatePct, 100, 160, isL ? 118 : 130));
+      const gSat = Math.round(clampNum(zonal.glassSaturatePct, 100, 125, isL ? 118 : 108));
 
       const effWall = isL ? rt.paletteData.meanLuma * 0.55 + rt.paletteData.p15Luma * 0.45 : rt.paletteData.meanLuma * 0.55 + rt.paletteData.p85Luma * 0.45;
       const wv = Math.round(clampNum(effWall, 0, 1, isL ? 0.8 : 0.14) * 255);
@@ -233,6 +233,7 @@
       syncVarsStyleTag([
         ['focal-x', sy.focalXCss], ['focal-y', sy.focalYCss], ['yield-shift-x', sy.yieldShiftCss],
         ['zone-top-a', zones.top.alpha], ['zone-left-a', zones.left.alpha], ['zone-center-a', zones.center.alpha], ['zone-bottom-a', zones.bottom.alpha],
+        ['light-veil-a', f3(clampNum(zonal.lightVeilAlpha, 0.44, 0.60, 0.54))],
         ...(tintOn ? [['vibrant-rgb', dp.vibrantTuple], ['vibrant-hex', dp.vibrantHex], ['vibrant-soft', dp.vibrantSoft], ['vibrant-border', dp.vibrantBorder], ['muted-rgb', dp.mutedTuple], ['muted-hex', dp.mutedHex], ['surface-tint-rgb', dp.surfaceTintTuple], ['surface-paper-bg', dp.surfacePaperBg], ['surface-border', dp.surfaceBorder], ['refract-color', dp.refractColor]] : []),
         ...contractPairs,
       ]);
