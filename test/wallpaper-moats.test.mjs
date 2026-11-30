@@ -316,6 +316,7 @@ test('moat-0-flicker: focusin/out, 45s idle, 650ms blank hover, agentic-thinking
         source: { kind: 'local', path: 'C:/art/calm.png', assetId: 'calm-1' },
         mediaUrl: 'http://127.0.0.1:45555/wp/calm/1',
         mediaType: 'image',
+        blurPx: 4,
         stage: 'melt',
         directorMood: 'editorial',
       },
@@ -802,8 +803,10 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   assert.equal(WALLPAPER_CSS.includes('0 0 12px rgba(255,255,255,0.92)'), false, 'WALLPAPER_CSS must not include 3-layer white LIGHT_HALO');
   assert.equal(WALLPAPER_CSS.includes('calc(100% - 220px)'), false);
   assert.equal(WALLPAPER_CSS.includes('calc(100% - 130px)'), false);
-  // P0-0: autoscroll-viewport must NEVER receive mask-image (preserves ClearType on Windows 1.5x)
-  assert.equal(WALLPAPER_CSS.includes('autoscroll-viewport'), false, 'WALLPAPER_CSS must never inject mask-image or overrides onto autoscroll-viewport');
+  // P0-0 & K1-A: autoscroll-viewport must NEVER receive mask-image, paint containment, or content-visibility:auto (only safe layout/style contain)
+  const vpRules = WALLPAPER_CSS.split('\n').filter((l) => l.includes('autoscroll-viewport'));
+  assert.ok(vpRules.length === 1 && vpRules[0].includes('contain:layout style !important;'), 'autoscroll-viewport may only set safe contain:layout style !important');
+  assert.equal(vpRules.some((l) => /mask-image|content-visibility\s*:|contain:[^;}]*paint/i.test(l)), false, 'autoscroll-viewport must never inject mask-image, paint containment or content-visibility:auto');
   assert.equal(/\[data-testid="autoscroll-viewport"\][^}]*mask-image/i.test(WALLPAPER_CSS), false, 'autoscroll-viewport must have 0 mask-image rules');
   for (const m of WALLPAPER_CSS.matchAll(/saturate\((\d+)%\)/g)) {
     assert.ok(Number(m[1]) <= 125, `WALLPAPER_CSS saturate must stay <= 125% (got ${m[0]})`);
@@ -1250,4 +1253,69 @@ test('wave-j-specificity-guard: WALLPAPER_CSS_DARK & LIGHT transparent shell rul
   client.applyConfig({ enabled: true, schemaVersion: 2, slots: { dark: { source: { kind: 'none' } } } });
   assert.equal(env.html.getAttribute('data-ag-wp-live'), null, 'clearCssVarsAndAttrs() must never re-write ghost data-ag-wp-live when unmounting idle');
   client.destroy();
+});
+
+test('wave-k1-perf: redundant conv-glow yield, CSSOM budget reduction, safe containment & 1/8-res Video Mica lifecycle', () => {
+  const { WALLPAPER_CSS, WALLPAPER_CSS_DARK, WALLPAPER_CSS_LIGHT, HTML_ATTRS, CSS_VARS, WALLPAPER_MICA_ATTR } = require(path.join(WP_DIR, 'optics-css.js'));
+  assert.equal(WALLPAPER_MICA_ATTR, 'data-ag-wp-mica');
+  assert.equal(HTML_ATTRS.includes('data-ag-wp-mica'), true);
+  for (const v of ['--ag-wp-mica-top', '--ag-wp-mica-side', '--ag-wp-mica-aux', '--ag-wp-mica-input', '--ag-wp-mica-read']) {
+    assert.equal(CSS_VARS.includes(v), true, `CSS_VARS must register ${v}`);
+    assert.ok(new RegExp(`@property\\s+${v}\\{[^}]*inherits:false`).test(WALLPAPER_CSS), `WALLPAPER_CSS must declare @property ${v} inherits:false`);
+  }
+  assert.ok(WALLPAPER_CSS.includes(':is(.ag-cs-conv-aura-host,.ag-cs-conv-glow,.ag-cs-brand-glow){display:none !important;'), 'Must hide redundant conv-glow canvas when wallpaper live');
+  assert.ok(Buffer.byteLength(WALLPAPER_CSS, 'utf8') < 140 * 1024, `WALLPAPER_CSS (${Buffer.byteLength(WALLPAPER_CSS, 'utf8')} B) must stay slim after tiering`);
+  assert.ok(Buffer.byteLength(WALLPAPER_CSS_DARK, 'utf8') < 100 * 1024, `WALLPAPER_CSS_DARK must stay < 100 KB`);
+  assert.ok(Buffer.byteLength(WALLPAPER_CSS_LIGHT, 'utf8') < 105 * 1024, `WALLPAPER_CSS_LIGHT must stay < 105 KB`);
+
+  // Verify Video Mica 240x135->30x17 engine activation, freeze on peek/admire/eco, and clean teardown
+  const env = createMoatSandbox();
+  env.loadFullL1();
+  const origCreate = env.doc.createElement.bind(env.doc);
+  env.doc.createElement = (tag) => {
+    const el = origCreate(tag);
+    if (String(tag).toLowerCase() === 'video') {
+      el.readyState = 4;
+      el.paused = false;
+      el.play = () => Promise.resolve();
+      el.pause = () => { el.paused = true; };
+    }
+    return el;
+  };
+  const client = env.sandbox.__agPrismWallpaperFactory({ window: env.sandbox, document: env.doc });
+  client.applyConfig({
+    enabled: true, schemaVersion: 2, rev: 1, pauseOnBlur: false,
+    slots: {
+      dark: {
+        source: { kind: 'local', path: 'C:/art/loop.mp4', assetId: 'vid-1' },
+        mediaUrl: 'http://127.0.0.1:45555/wp/vid/1',
+        mediaType: 'video',
+      },
+    },
+  });
+  const vid = env.doc.querySelector('#ag-prism-wallpaper-root video.ag-prism-wp-media');
+  assert.ok(vid, 'Video element must mount');
+  vid.dispatchEvent({ type: 'loadeddata' });
+  assert.equal(env.html.getAttribute('data-ag-wp-mica'), '1', 'Live video wallpaper must activate data-ag-wp-mica="1"');
+  assert.ok(env.html.style.getPropertyValue('--ag-wp-mica-top').includes('linear-gradient('), 'Must emit --ag-wp-mica-top gradient');
+  assert.ok(env.html.style.getPropertyValue('--ag-wp-mica-side').includes('linear-gradient('), 'Must emit --ag-wp-mica-side gradient');
+
+  // Peek disables Mica and clears vars; releasing peek restores Mica
+  client.setPeek(true);
+  assert.equal(env.html.getAttribute('data-ag-wp-mica'), null, 'Peek must clear data-ag-wp-mica');
+  assert.equal(env.html.style.getPropertyValue('--ag-wp-mica-top'), '');
+  client.setPeek(false);
+  assert.equal(env.html.getAttribute('data-ag-wp-mica'), '1', 'Clearing peek must restore data-ag-wp-mica');
+
+  // Scroll cooldown freezes Mica updates without toggling data-ag-wp-mica
+  env.doc.dispatchEvent({ type: 'scroll' });
+  const prevTop = env.html.style.getPropertyValue('--ag-wp-mica-top');
+  assert.equal(env.html.getAttribute('data-ag-wp-mica'), '1');
+  env.advanceTimers(85);
+  assert.equal(env.html.getAttribute('data-ag-wp-mica'), '1');
+  assert.equal(env.html.style.getPropertyValue('--ag-wp-mica-top'), prevTop);
+
+  client.destroy();
+  assert.equal(env.html.getAttribute('data-ag-wp-mica'), null, 'destroy() must remove data-ag-wp-mica');
+  assert.equal(env.html.style.getPropertyValue('--ag-wp-mica-top'), '', 'destroy() must clear --ag-wp-mica-*');
 });

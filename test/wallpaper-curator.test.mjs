@@ -2114,6 +2114,7 @@ test('webgl-stage & stage-bridge: 连续切静态图复用单 WebGL2 Context（l
         source: { kind: 'local', path: 'C:/art/static-1.png', assetId: 'static-1' },
         mediaUrl: 'http://127.0.0.1:45555/wp/static/1',
         mediaType: 'image',
+        blurPx: 6,
       },
     },
   });
@@ -2138,6 +2139,7 @@ test('webgl-stage & stage-bridge: 连续切静态图复用单 WebGL2 Context（l
           source: { kind: 'local', path: `C:/art/static-${i}.png`, assetId: `static-${i}` },
           mediaUrl: `http://127.0.0.1:45555/wp/static/${i}`,
           mediaType: 'image',
+          blurPx: 6,
         },
       },
     });
@@ -2447,6 +2449,65 @@ test('Wave F Line 2: optics-dna topRightRgb sampling, builtin world topRightRgb 
   env.html.setAttribute('data-ag-cs-theme', 'light');
   client.applyConfig({ enabled: true, schemaVersion: 2, slots: { light: { source: { kind: 'builtin', builtinId: 'daylight-blinds' } } } });
   assert.equal(env.html.style.getPropertyValue('--ag-wp-titlebar-overlay-fg'), '#18181B', 'Light daylight-blinds must choose dark #18181B overlay fg');
+
+  client.destroy();
+  env.clearAllTimers();
+});
+
+test('Wave K1-A: static blur=0 renders native <img> directly without WebGL2 canvas, hot-mounts on blur>0 and releases back to <img> on blur=0', () => {
+  const env = createCuratorSandbox();
+  loadFullRuntimeInSandbox(env);
+
+  let getWebgl2Count = 0;
+  let loseContextCount = 0;
+  const mockGl = {
+    VERTEX_SHADER: 35633, FRAGMENT_SHADER: 35632, COMPILE_STATUS: 35713, LINK_STATUS: 35714,
+    ARRAY_BUFFER: 34962, STATIC_DRAW: 35044, TEXTURE_2D: 3553, TEXTURE0: 33984, TEXTURE1: 33985, TEXTURE2: 33986, TEXTURE3: 33987,
+    RGBA: 6408, UNSIGNED_BYTE: 5121, REPEAT: 10497, CLAMP_TO_EDGE: 33071, NEAREST: 9728, LINEAR: 9729,
+    FRAMEBUFFER: 36160, COLOR_ATTACHMENT0: 36064, FLOAT: 5126, TRIANGLES: 4,
+    createShader: () => ({}), shaderSource() {}, compileShader() {}, getShaderParameter: () => true, deleteShader() {},
+    createProgram: () => ({}), attachShader() {}, linkProgram() {}, getProgramParameter: () => true, deleteProgram() {},
+    createBuffer: () => ({}), bindBuffer() {}, bufferData() {}, deleteBuffer() {},
+    getAttribLocation: () => 0, getUniformLocation: () => ({}),
+    createTexture: () => ({}), activeTexture() {}, bindTexture() {}, texParameteri() {},
+    texImage2D() {}, deleteTexture() {},
+    createFramebuffer: () => ({}), bindFramebuffer() {}, framebufferTexture2D() {}, deleteFramebuffer() {},
+    useProgram() {}, viewport() {}, uniform1i() {}, uniform1f() {}, uniform2f() {}, uniform3f() {}, uniform4f() {},
+    enableVertexAttribArray() {}, vertexAttribPointer() {}, drawArrays() {},
+    isContextLost: () => false,
+    getExtension: (n) => (n === 'WEBGL_lose_context' ? { loseContext: () => { loseContextCount += 1; } } : null),
+  };
+  const origCreateEl = env.doc.createElement.bind(env.doc);
+  env.doc.createElement = (tag) => {
+    const el = origCreateEl(tag);
+    if (String(tag).toLowerCase() === 'canvas') {
+      const origCtx = el.getContext.bind(el);
+      el.getContext = (kind, opts) => (kind === 'webgl2' ? (getWebgl2Count += 1, mockGl) : origCtx(kind, opts));
+    }
+    return el;
+  };
+
+  const client = env.sandbox.__agPrismWallpaperFactory({ window: env.sandbox, document: env.doc });
+  client.applyConfig({
+    enabled: true, schemaVersion: 2, rev: 1,
+    slots: { dark: { source: { kind: 'local', path: 'C:/art/zero-blur.png', assetId: 'zb1' }, mediaUrl: 'http://127.0.0.1:45555/wp/zb/1', mediaType: 'image', blurPx: 0 } },
+  });
+  const img = env.doc.querySelector('#ag-prism-wallpaper-root img.ag-prism-wp-media');
+  img.naturalWidth = 1920; img.naturalHeight = 1080;
+  img.dispatchEvent({ type: 'load' });
+  assert.equal(getWebgl2Count, 0, 'blur=0 static image must not allocate WebGL2 context');
+  assert.equal(env.doc.querySelector('#ag-prism-wallpaper-root canvas.ag-prism-wp-webgl'), null, 'blur=0 static image must not mount WebGL2 canvas');
+  assert.notEqual(img.style.opacity, '0', 'Native <img> must remain visible when blur=0');
+
+  client.previewVisualVars({ blurPx: 8 });
+  assert.equal(getWebgl2Count, 1, 'Raising blurPx>0 must hot-mount WebGL2 stage');
+  assert.ok(env.doc.querySelector('#ag-prism-wallpaper-root canvas.ag-prism-wp-webgl'));
+  assert.equal(img.style.opacity, '0');
+
+  client.previewVisualVars({ blurPx: 0 });
+  assert.equal(loseContextCount, 1, 'Resetting blurPx=0 must release WebGL2 context');
+  assert.equal(env.doc.querySelector('#ag-prism-wallpaper-root canvas.ag-prism-wp-webgl'), null);
+  assert.equal(img.style.opacity, '', 'Resetting blurPx=0 must restore native <img> visibility');
 
   client.destroy();
   env.clearAllTimers();

@@ -22,11 +22,96 @@
   const WALLPAPER_FOCUS_ATTR = 'data-ag-prism-wp-focus';
   const THEATER_ACT_ATTR = 'data-ag-wp-act';
   const THEATER_RIPPLE_ATTR = 'data-ag-wp-ripple';
-  const RVFC_MIN_INTERVAL_MS = 750;
-  const FALLBACK_AMB_INTERVAL_MS = 800;
-  const SCROLL_COOLDOWN_MS = 250;
+  const RVFC_MIN_INTERVAL_MS = 750, FALLBACK_AMB_INTERVAL_MS = 800, SCROLL_COOLDOWN_MS = 250;
+  const MICA_ATTR = 'data-ag-wp-mica';
+  const MICA_VARS = ['--ag-wp-mica-top', '--ag-wp-mica-side', '--ag-wp-mica-aux', '--ag-wp-mica-input', '--ag-wp-mica-read'];
+  const MICA_MIN_INTERVAL_MS = 80, MICA_SCROLL_COOLDOWN_MS = 180, MICA_W1 = 240, MICA_H1 = 135, MICA_W2 = 30, MICA_H2 = 17;
   const RIPPLE_DURATION_MS = 600;
   const HITL_SELECTORS = '[data-ag-cs-prism-reflect],[data-testid="interaction-takeover-card"],.agy-takeover-frame,[data-testid="side-question-card"],[data-ag-wp-hitl="1"]';
+
+  function sampleRegionAvg(data, w, h, x0, x1, y0, y1) {
+    const sx0 = Math.max(0, Math.min(w - 1, x0)), sx1 = Math.max(sx0, Math.min(w - 1, x1));
+    const sy0 = Math.max(0, Math.min(h - 1, y0)), sy1 = Math.max(sy0, Math.min(h - 1, y1));
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let y = sy0; y <= sy1; y++) {
+      const row = y * w;
+      for (let x = sx0; x <= sx1; x++) {
+        const off = (row + x) * 4;
+        if (off + 3 >= data.length || data[off + 3] < 16) continue;
+        r += data[off]; g += data[off + 1]; b += data[off + 2]; n += 1;
+      }
+    }
+    return n > 0 ? [Math.round(r / n), Math.round(g / n), Math.round(b / n)] : null;
+  }
+
+  function softenMicaRgb(rgb, isLight) {
+    const ok = rgbToOklch(rgb);
+    const L = isLight ? clampNum(0.87 + ok.L * 0.08, 0.87, 0.95, 0.91) : clampNum(0.16 + ok.L * 0.14, 0.16, 0.30, 0.21);
+    const C = isLight ? clampNum(ok.C * 0.42, 0.004, 0.048, 0.018) : clampNum(ok.C * 0.55, 0.008, 0.075, 0.032);
+    return oklchToRgb(L, C, ok.H);
+  }
+
+  const blendMicaRgb = (p, c) => (p ? [Math.round(p[0] * 0.75 + c[0] * 0.25), Math.round(p[1] * 0.75 + c[1] * 0.25), Math.round(p[2] * 0.75 + c[2] * 0.25)] : c.slice());
+
+  // 静态图 blur=0 免挂 WebGL2 包装器：直出原生 <img>，调糊热挂载，归零释放 VRAM
+  function wrapStageBridgeForZeroBlur(raw, ctx = {}) {
+    if (!raw || typeof raw !== 'object') return raw;
+    let pendingImg = null, pendingSpec = null, nativeBypass = false, rawAttached = false, lastBlurPx = 0;
+    const hasDepth = (sp) => Boolean(sp && typeof sp.companionDepthUrl === 'string' && sp.companionDepthUrl.trim());
+    const isMaster = () => Boolean(raw.isMasterActive?.());
+    const resolveBlur = (opts) => {
+      if (opts && opts.blurPx !== undefined && Number.isFinite(Number(opts.blurPx))) return Number(opts.blurPx);
+      if (typeof ctx.getBlurPx === 'function') { const v = Number(ctx.getBlurPx()); if (Number.isFinite(v)) return v; }
+      if (typeof ctx.getStateRef === 'function') {
+        const st = ctx.getStateRef(), sl = ctx.getActiveSlot?.(), v = st?._hasV2 ? sl?.blurPx : st?.blurPx;
+        if (v !== undefined && Number.isFinite(Number(v))) return Number(v);
+      }
+      return lastBlurPx;
+    };
+    const showImg = (img) => { if (img?.style) img.style.opacity = ''; };
+    const reset = () => { showImg(pendingImg); pendingImg = pendingSpec = null; nativeBypass = rawAttached = false; };
+
+    return {
+      ...raw,
+      attachStaticImage(imgEl, spec) {
+        if (!imgEl) { reset(); return raw.attachStaticImage ? raw.attachStaticImage(imgEl, spec) : false; }
+        if (pendingImg && pendingImg !== imgEl) showImg(pendingImg);
+        pendingImg = imgEl; pendingSpec = spec || null;
+        if (resolveBlur(null) <= 0 && !hasDepth(pendingSpec)) {
+          if (rawAttached || raw.isWebglActive?.()) raw.releaseWebglStage?.();
+          nativeBypass = true; rawAttached = false; showImg(imgEl);
+          return false;
+        }
+        nativeBypass = false; rawAttached = true;
+        return raw.attachStaticImage ? raw.attachStaticImage(imgEl, spec) : false;
+      },
+      attachDaylightBlindsMaster(onFallback2D) {
+        reset();
+        return raw.attachDaylightBlindsMaster ? raw.attachDaylightBlindsMaster(onFallback2D) : false;
+      },
+      syncVisualState(opts) {
+        if (opts && opts.blurPx !== undefined && Number.isFinite(Number(opts.blurPx))) lastBlurPx = Number(opts.blurPx);
+        if (isMaster()) { nativeBypass = false; return raw.syncVisualState?.(opts); }
+        if (pendingImg) {
+          if (resolveBlur(opts) <= 0 && !hasDepth(pendingSpec)) {
+            if (!nativeBypass || rawAttached || raw.isWebglActive?.()) raw.releaseWebglStage?.();
+            nativeBypass = true; rawAttached = false; showImg(pendingImg);
+            return;
+          }
+          if (nativeBypass || !rawAttached) { nativeBypass = false; rawAttached = true; raw.attachStaticImage?.(pendingImg, pendingSpec); }
+        }
+        return raw.syncVisualState?.(opts);
+      },
+      syncLifecycle(paused) { if (!nativeBypass || isMaster()) return raw.syncLifecycle?.(paused); },
+      releaseWebglStage() { const out = raw.releaseWebglStage?.(); rawAttached = false; showImg(pendingImg); return out; },
+      unmountMedia(opts) {
+        const was = nativeBypass; reset();
+        return raw.unmountMedia?.(opts && was ? { ...opts, preserveWebgl: false } : opts);
+      },
+      teardownAll() { reset(); lastBlurPx = 0; return raw.teardownAll?.(); },
+      isNativeImgBypass: () => nativeBypass,
+    };
+  }
 
   function isReducedMotionActive(doc, win) {
     const html = doc && doc.documentElement;
@@ -69,6 +154,9 @@
 
     let ambCanvas = null, ambCtx = null, ambilightTimer = null, ambRvfcHandle = 0, ambRvfcVideoEl = null;
     let ambilightMode = 'off', lastAmbSampleMs = 0, ambilightActive = false, ambEma = null;
+    let micaCanvas1 = null, micaCtx1 = null, micaCanvas2 = null, micaCtx2 = null, micaTimer = null;
+    let micaMode = 'off', micaActive = false, micaSampledOnce = false, micaEma = null;
+    let lastMicaRvfcMs = 0, lastMicaVideoEl = null, lastMicaIsLight = null, lastMicaVars = {};
     let lastScrollAt = 0, scrollBound = false;
     let lastAmbVars = { root: null, rgb: '', top: '', rim: '', bg: '', op: '' };
     const curtainActive = false;
@@ -227,85 +315,205 @@
       ambRvfcHandle = 0; ambRvfcVideoEl = null;
     }
 
-    function stopAmbilight(clearVars) {
-      cancelRvfcLoop();
-      ambilightTimer = clrTimer(ambilightTimer);
-      ambilightMode = 'off';
-      const wasActive = ambilightActive;
-      ambilightActive = false;
-      if (clearVars) {
-        lastAmbVars = { root: null, rgb: '', top: '', rim: '', bg: '', op: '' };
-        const rootEl = resolveRootEl();
-        if (rootEl) {
-          rootEl.removeAttribute?.(WALLPAPER_AMB_ATTR);
-          if (rootEl.style && typeof rootEl.style.removeProperty === 'function') {
-            rootEl.style.removeProperty('--ag-prism-wp-amb-rgb');
-            rootEl.style.removeProperty('--ag-prism-wp-amb-top');
-            rootEl.style.removeProperty('--ag-prism-wp-amb-rim');
-          }
-          const ambEl = resolveAmbientEl(rootEl, false);
-          if (ambEl && ambEl.style) {
-            ambEl.style.backgroundImage = '';
-            ambEl.style.opacity = '0';
-          }
-        }
-        const html = doc.documentElement;
-        if (html) {
-          if (!html.hasAttribute || html.hasAttribute(WALLPAPER_AMB_ATTR)) html.removeAttribute?.(WALLPAPER_AMB_ATTR);
-          if (html.style && typeof html.style.removeProperty === 'function') {
-            for (const p of ['--ag-prism-wp-amb-rgb', '--ag-prism-wp-amb-top', '--ag-prism-wp-amb-rim']) {
-              if (!html.style.getPropertyValue || html.style.getPropertyValue(p)) html.style.removeProperty(p);
-            }
-          }
-        }
+    function clearAmbilightDom() {
+      lastAmbVars = { root: null, rgb: '', top: '', rim: '', bg: '', op: '' };
+      const rootEl = resolveRootEl();
+      if (rootEl) {
+        rootEl.removeAttribute?.(WALLPAPER_AMB_ATTR);
+        if (rootEl.style?.removeProperty) for (const p of ['--ag-prism-wp-amb-rgb', '--ag-prism-wp-amb-top', '--ag-prism-wp-amb-rim']) rootEl.style.removeProperty(p);
+        const ambEl = resolveAmbientEl(rootEl, false);
+        if (ambEl?.style) { ambEl.style.backgroundImage = ''; ambEl.style.opacity = '0'; }
       }
+      const html = doc.documentElement;
+      if (html) {
+        if (!html.hasAttribute || html.hasAttribute(WALLPAPER_AMB_ATTR)) html.removeAttribute?.(WALLPAPER_AMB_ATTR);
+        if (html.style?.removeProperty) for (const p of ['--ag-prism-wp-amb-rgb', '--ag-prism-wp-amb-top', '--ag-prism-wp-amb-rim']) if (!html.style.getPropertyValue || html.style.getPropertyValue(p)) html.style.removeProperty(p);
+      }
+    }
+
+    // Mica 1/8 分辨率（240x135 -> 30x17）双步降采样柔焦引擎
+    const isAdmireActive = () => Boolean(doc.documentElement?.getAttribute?.('data-ag-wp-admire') === '1');
+    const canEnableMica = () => Boolean(
+      !isDestroyed() && isEnabled() && getMediaTag() === 'VIDEO' && getRenderMode() !== 'fallback-builtin' &&
+      !isPerformanceEcoMode(doc, win) && !isReducedMotionActive(doc, win) && !isBrowserHoleActive() &&
+      !(typeof isPeekOrSplitActive === 'function' && isPeekOrSplitActive()) && !isAdmireActive()
+    );
+    const isMicaMediaFrozen = (m) => !m || m.paused === true || doc.hidden === true;
+    const isMicaFrozen = () => {
+      const m = getMediaEl();
+      if (isMicaMediaFrozen(m) || (typeof doc.hasFocus === 'function' && !doc.hasFocus())) return true;
+      return Date.now() - lastScrollAt < MICA_SCROLL_COOLDOWN_MS;
+    };
+    const releaseMicaCanvases = () => {
+      if (micaCanvas1) { try { micaCanvas1.width = micaCanvas1.height = 0; } catch {} micaCanvas1 = micaCtx1 = null; }
+      if (micaCanvas2) { try { micaCanvas2.width = micaCanvas2.height = 0; } catch {} micaCanvas2 = micaCtx2 = null; }
+    };
+    function clearMicaDom() {
+      lastMicaVars = {};
+      const html = doc.documentElement;
+      if (!html) return;
+      if (!html.hasAttribute || html.hasAttribute(MICA_ATTR)) html.removeAttribute?.(MICA_ATTR);
+      if (html.style?.removeProperty) for (const p of MICA_VARS) if (!html.style.getPropertyValue || html.style.getPropertyValue(p)) html.style.removeProperty(p);
+    }
+    function stopMica(clearVars) {
+      micaTimer = clrTimer(micaTimer); micaMode = 'off';
+      if (!ambilightActive) cancelRvfcLoop();
+      if (clearVars) {
+        micaActive = micaSampledOnce = false; micaEma = lastMicaVideoEl = lastMicaIsLight = null; lastMicaRvfcMs = 0;
+        clearMicaDom();
+      }
+    }
+
+    function sampleMicaFrame(allowInitial) {
+      if (!canEnableMica()) return false;
+      const mediaEl = getMediaEl(), html = doc.documentElement;
+      if (!allowInitial && isMicaFrozen()) return false;
+      if (allowInitial && isMicaMediaFrozen(mediaEl)) return false;
+      if (!mediaEl || (typeof mediaEl.readyState === 'number' && mediaEl.readyState < 2) || !html?.style?.setProperty) return false;
+      try {
+        if (!micaCanvas1 && typeof doc.createElement === 'function') {
+          micaCanvas1 = doc.createElement('canvas'); micaCanvas1.width = MICA_W1; micaCanvas1.height = MICA_H1;
+          micaCtx1 = micaCanvas1.getContext?.('2d') || null;
+          if (micaCtx1) { try { micaCtx1.imageSmoothingEnabled = true; } catch {} }
+        }
+        if (!micaCanvas2 && typeof doc.createElement === 'function') {
+          micaCanvas2 = doc.createElement('canvas'); micaCanvas2.width = MICA_W2; micaCanvas2.height = MICA_H2;
+          micaCtx2 = micaCanvas2.getContext?.('2d', { willReadFrequently: true }) || null;
+          if (micaCtx2) { try { micaCtx2.imageSmoothingEnabled = true; } catch {} }
+        }
+        if (!micaCtx1?.drawImage || !micaCtx2?.drawImage || !micaCtx2?.getImageData) return false;
+        micaCtx1.clearRect?.(0, 0, MICA_W1, MICA_H1); micaCtx1.drawImage(mediaEl, 0, 0, MICA_W1, MICA_H1);
+        micaCtx2.clearRect?.(0, 0, MICA_W2, MICA_H2); micaCtx2.drawImage(micaCanvas1, 0, 0, MICA_W2, MICA_H2);
+        const img = micaCtx2.getImageData(0, 0, MICA_W2, MICA_H2), data = img?.data;
+        if (!data || data.length < 16) return false;
+        const w = Number(img.width) > 0 ? Number(img.width) : MICA_W2, h = Number(img.height) > 0 ? Number(img.height) : MICA_H2;
+        const maxPx = Math.floor(data.length / 4), effW = maxPx >= w * h ? w : Math.min(w, maxPx);
+        const effH = Math.max(1, Math.floor(Math.min(w * h, maxPx) / effW));
+        const sx = (f) => Math.floor(f * (effW - 1)), sy = (f) => Math.floor(f * (effH - 1));
+        const yT = sy(0.18), xS = sx(0.20), xA = sx(0.80), yI = sy(0.78), isLight = Boolean(getThemeProfile()?.isLight);
+        if (lastMicaIsLight !== null && lastMicaIsLight !== isLight) micaEma = null;
+        lastMicaIsLight = isLight;
+        const fb = isLight ? [242, 240, 238] : [20, 22, 28];
+        const boxes = [
+          [0, sx(0.33), 0, yT], [sx(0.33), sx(0.66), 0, yT], [sx(0.66), effW - 1, 0, yT],
+          [0, xS, 0, sy(0.33)], [0, xS, sy(0.33), sy(0.66)], [0, xS, sy(0.66), effH - 1],
+          [xA, effW - 1, 0, sy(0.33)], [xA, effW - 1, sy(0.33), sy(0.66)], [xA, effW - 1, sy(0.66), effH - 1],
+          [sx(0.18), sx(0.40), yI, effH - 1], [sx(0.40), sx(0.60), yI, effH - 1], [sx(0.60), sx(0.82), yI, effH - 1],
+          [sx(0.26), sx(0.74), sy(0.22), sy(0.74)],
+        ];
+        const nextEma = boxes.map((b, i) => blendMicaRgb(micaEma?.[i], softenMicaRgb(sampleRegionAvg(data, effW, effH, b[0], b[1], b[2], b[3]) || fb, isLight)));
+        micaEma = nextEma; micaSampledOnce = true;
+        const mkLin = (deg, a, i0, i1, i2) => `linear-gradient(${deg}deg,rgba(${rgbTuple(nextEma[i0])},${a}) 0%,rgba(${rgbTuple(nextEma[i1])},${a}) 50%,rgba(${rgbTuple(nextEma[i2])},${a}) 100%)`;
+        const vals = [
+          mkLin(90, isLight ? '0.74' : '0.72', 0, 1, 2),
+          mkLin(180, isLight ? '0.76' : '0.74', 3, 4, 5),
+          mkLin(180, isLight ? '0.76' : '0.74', 6, 7, 8),
+          mkLin(90, isLight ? '0.82' : '0.80', 9, 10, 11),
+          `radial-gradient(88% 72% at 50% 48%,rgba(${rgbTuple(nextEma[12])},${isLight ? '0.52' : '0.50'}) 0%,rgba(${rgbTuple(nextEma[12])},${isLight ? '0.24' : '0.22'}) 100%)`,
+        ];
+        for (let i = 0; i < MICA_VARS.length; i++) {
+          const p = MICA_VARS[i], v = vals[i];
+          if (lastMicaVars[p] !== v) { lastMicaVars[p] = v; html.style.setProperty(p, v); }
+        }
+        return true;
+      } catch { return false; }
+    }
+
+    function stopAmbilight(clearVars) {
+      cancelRvfcLoop(); ambilightTimer = clrTimer(ambilightTimer); ambilightMode = 'off';
+      const wasActive = ambilightActive; ambilightActive = false;
+      if (clearVars) clearAmbilightDom();
+      stopMica(Boolean(clearVars) || !canEnableMica());
       if (wasActive) onCuratorSync();
     }
 
     function scheduleRvfcFrame(videoEl) {
       if (!videoEl || typeof videoEl.requestVideoFrameCallback !== 'function') return false;
-      ambRvfcVideoEl = videoEl; ambilightMode = 'rvfc';
+      ambRvfcVideoEl = videoEl;
+      if (ambilightActive) ambilightMode = 'rvfc';
+      if (micaActive && !isMicaMediaFrozen(videoEl)) micaMode = 'rvfc';
       const onFrame = (nowMs) => {
         ambRvfcHandle = 0; try { videoEl.__agRvfcHandle = 0; } catch {}
-        if (!canRunAmbilight() || getMediaEl() !== videoEl) { stopAmbilight(isPerformanceEcoMode(doc, win)); return; }
-        const ts = Number.isFinite(nowMs) ? nowMs : Date.now();
-        if (ts - lastAmbSampleMs >= RVFC_MIN_INTERVAL_MS) { lastAmbSampleMs = ts; sampleAmbilightFrame(); }
-        if (canRunAmbilight() && getMediaEl() === videoEl) scheduleRvfcFrame(videoEl);
-        else stopAmbilight(false);
+        if (isDestroyed() || getMediaEl() !== videoEl) { stopAmbilight(isPerformanceEcoMode(doc, win)); return; }
+        const ambOk = canRunAmbilight(), micaOk = canEnableMica(), ts = Number.isFinite(nowMs) ? nowMs : Date.now();
+        if (ambOk && ts - lastAmbSampleMs >= RVFC_MIN_INTERVAL_MS) { lastAmbSampleMs = ts; sampleAmbilightFrame(); }
+        if (micaOk && (lastMicaRvfcMs === 0 || ts - lastMicaRvfcMs >= MICA_MIN_INTERVAL_MS || ts < lastMicaRvfcMs)) { lastMicaRvfcMs = ts; sampleMicaFrame(); }
+        if (!ambOk && ambilightActive) {
+          ambilightActive = false; ambilightMode = 'off';
+          if (!isEnabled() || getMediaTag() !== 'VIDEO' || getActiveSlot()?.advanced?.ambilight === false || isPerformanceEcoMode(doc, win)) clearAmbilightDom();
+          onCuratorSync();
+        }
+        if (!micaOk && micaActive) stopMica(true);
+        if ((canRunAmbilight() || (canEnableMica() && !isMicaMediaFrozen(videoEl))) && getMediaEl() === videoEl) scheduleRvfcFrame(videoEl);
+        else { if (!canRunAmbilight()) ambilightMode = 'off'; micaMode = canEnableMica() ? 'frozen' : 'off'; }
       };
-      try {
-        ambRvfcHandle = videoEl.requestVideoFrameCallback(onFrame);
-        videoEl.__agRvfcHandle = ambRvfcHandle;
-        return Boolean(ambRvfcHandle);
-      } catch { cancelRvfcLoop(); return false; }
+      try { ambRvfcHandle = videoEl.requestVideoFrameCallback(onFrame); videoEl.__agRvfcHandle = ambRvfcHandle; return Boolean(ambRvfcHandle); }
+      catch { cancelRvfcLoop(); return false; }
     }
 
     function onAmbilightTick() {
       ambilightTimer = null;
-      if (!canRunAmbilight()) { stopAmbilight(isPerformanceEcoMode(doc, win)); return; }
+      if (!canRunAmbilight()) {
+        const was = ambilightActive; ambilightActive = false; ambilightMode = 'off';
+        if (isPerformanceEcoMode(doc, win)) clearAmbilightDom();
+        if (was) onCuratorSync();
+        return;
+      }
       sampleAmbilightFrame();
       if (canRunAmbilight()) ambilightTimer = setTimeout(onAmbilightTick, FALLBACK_AMB_INTERVAL_MS);
-      else stopAmbilight(false);
+      else { ambilightActive = false; ambilightMode = 'off'; }
+    }
+
+    function onMicaTick() {
+      micaTimer = null;
+      if (!canEnableMica()) { stopMica(true); return; }
+      if (isMicaMediaFrozen(getMediaEl())) { micaMode = 'frozen'; return; }
+      sampleMicaFrame();
+      if (canEnableMica() && !isMicaMediaFrozen(getMediaEl())) micaTimer = setTimeout(onMicaTick, MICA_MIN_INTERVAL_MS);
+      else micaMode = canEnableMica() ? 'frozen' : 'off';
+    }
+
+    function syncMicaLoop() {
+      if (!canEnableMica()) { stopMica(true); return; }
+      const html = doc.documentElement, mediaEl = getMediaEl(), wasActive = micaActive;
+      ensureScrollListener(); micaActive = true;
+      if (html && html.getAttribute?.(MICA_ATTR) !== '1') html.setAttribute?.(MICA_ATTR, '1');
+      if (mediaEl !== lastMicaVideoEl) { lastMicaVideoEl = mediaEl; micaSampledOnce = false; micaEma = null; lastMicaRvfcMs = 0; }
+      const isLight = Boolean(getThemeProfile()?.isLight);
+      if ((!wasActive || !micaSampledOnce || (lastMicaIsLight !== null && lastMicaIsLight !== isLight)) && (!micaSampledOnce || !isMicaFrozen())) sampleMicaFrame(!micaSampledOnce);
+      if (isMicaMediaFrozen(mediaEl)) { micaTimer = clrTimer(micaTimer); if (!ambilightActive) cancelRvfcLoop(); micaMode = 'frozen'; return; }
+      if (mediaEl && typeof mediaEl.requestVideoFrameCallback === 'function') {
+        micaTimer = clrTimer(micaTimer); micaMode = 'rvfc';
+        if (!ambRvfcHandle || ambRvfcVideoEl !== mediaEl) { cancelRvfcLoop(); scheduleRvfcFrame(mediaEl); }
+      } else {
+        if (!ambilightActive) cancelRvfcLoop();
+        micaMode = 'timer';
+        if (!micaTimer) micaTimer = setTimeout(onMicaTick, MICA_MIN_INTERVAL_MS);
+      }
     }
 
     function syncAmbilightLoop() {
       if (!canRunAmbilight()) {
-        const slot = getActiveSlot();
-        stopAmbilight(!isEnabled() || getMediaTag() !== 'VIDEO' || slot?.advanced?.ambilight === false || isPerformanceEcoMode(doc, win));
+        const shouldClear = !isEnabled() || getMediaTag() !== 'VIDEO' || getActiveSlot()?.advanced?.ambilight === false || isPerformanceEcoMode(doc, win);
+        const was = ambilightActive; ambilightTimer = clrTimer(ambilightTimer); ambilightMode = 'off'; ambilightActive = false;
+        if (shouldClear) clearAmbilightDom();
+        if (was) onCuratorSync();
+        syncMicaLoop();
         return;
       }
       const mediaEl = getMediaEl(), wasActive = ambilightActive;
-      ensureScrollListener();
-      ambilightActive = true;
+      ensureScrollListener(); ambilightActive = true;
       if (ambEma) applyAmbilightVars();
       if (mediaEl && typeof mediaEl.requestVideoFrameCallback === 'function') {
         ambilightTimer = clrTimer(ambilightTimer);
         if (!ambRvfcHandle || ambRvfcVideoEl !== mediaEl) { cancelRvfcLoop(); scheduleRvfcFrame(mediaEl); }
+        else ambilightMode = 'rvfc';
       } else {
         cancelRvfcLoop(); ambilightMode = 'timer';
         if (!ambilightTimer) ambilightTimer = setTimeout(onAmbilightTick, FALLBACK_AMB_INTERVAL_MS);
       }
       if (!wasActive) onCuratorSync();
+      syncMicaLoop();
     }
 
     // 展廊掀幕与聚焦压暗已全面移除，保留无害 no-op 以向后兼容，确保零亮度/遮罩跳变
@@ -445,7 +653,7 @@
 
     function teardownAll(releaseCanvas) {
       removeScrollListener();
-      stopAmbilight(true); clearGalleryCurtain(); clearFocusSink(); unmountPulseLine();
+      stopAmbilight(true); stopMica(true); releaseMicaCanvases(); clearGalleryCurtain(); clearFocusSink(); unmountPulseLine();
       breathIdleTimer = clrTimer(breathIdleTimer);
       hitlActive = false; currentAct = '';
       unmountHitlRim(); clearCompletionRipple();
@@ -459,17 +667,22 @@
 
     return {
       seedAmbilightFromDna, canRunAmbilight, syncAmbilightLoop, stopAmbilight,
+      canEnableMica, syncMicaLoop, stopMica,
       clearGalleryCurtain, handleGalleryCurtainMove, clearFocusSink, engageFocusSink, scheduleFocusSinkRelease,
       syncAgentBreathing, syncTheaterAct, notifyUserActivity, triggerCompletionRipple, unmountPulseLine, teardownAll,
       getStatus: () => ({
-        ambilightActive, ambilightRunning: Boolean(ambRvfcHandle || ambilightTimer), ambilightMode,
+        ambilightActive, ambilightRunning: Boolean(ambilightActive && (ambRvfcHandle || ambilightTimer)), ambilightMode,
+        micaActive, micaRunning: Boolean(micaActive && ((micaMode === 'rvfc' && ambRvfcHandle) || micaTimer)), micaMode,
         curtainActive, focusSinkActive, currentAct: currentAct || 'focus-coding',
         hitlActive, rippleActive, idleCurtainActive, hasPulseLine: false,
       }),
     };
   }
 
-  const exported = { isReducedMotionActive, readPerfCaps, isPerformanceEcoMode, isEditableTarget, createLivingStageController };
+  const exported = {
+    isReducedMotionActive, readPerfCaps, isPerformanceEcoMode, isEditableTarget,
+    createLivingStageController, wrapStageBridgeForZeroBlur,
+  };
   G.__agPrismWpLivingStage = exported;
   if (typeof window !== 'undefined') window.__agPrismWpLivingStage = exported;
   if (typeof module === 'object' && module.exports) module.exports = exported;

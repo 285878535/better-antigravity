@@ -19,7 +19,7 @@
   const haveLayoutMetricsChanged = typeof layoutMod.haveLayoutMetricsChanged === 'function'
     ? layoutMod.haveLayoutMetricsChanged
     : (a, b) => !a || !b || a.scene !== b.scene || a.narrow !== b.narrow || a.apT !== b.apT || a.plaqueLeft !== b.plaqueLeft;
-  const { isReducedMotionActive, isPerformanceEcoMode, isEditableTarget, createLivingStageController } = livingMod;
+  const { isReducedMotionActive, isPerformanceEcoMode, isEditableTarget, createLivingStageController, wrapStageBridgeForZeroBlur } = livingMod;
   const { createHomePlaqueController } = plaqueMod, { releaseVideoElement, parseHotkeySpec, createCuratorHelpers } = curatorMod;
   const { createRuntimeDomHelpers } = domMod;
   const RE_STAGE = /^(?:melt|island|aperture)$/, RE_MOOD = /^(?:auto|editorial|focus|immersive)$/, RE_VIBE = /^(?:static|ambient|reactive)$/;
@@ -131,15 +131,14 @@
       rt.peekActive = want;
       const h = doc.documentElement;
       if (h) want ? h.setAttribute(C.WALLPAPER_PEEK_ATTR, '1') : h.removeAttribute(C.WALLPAPER_PEEK_ATTR);
-      rt.dom?.syncWpLiveAttr?.();
-      notify();
-      return rt.peekActive;
+      rt.dom?.syncWpLiveAttr?.(); rt.livingStage?.syncMicaLoop?.();
+      notify(); return rt.peekActive;
     }
 
     const admireCtl = admireMod?.createAdmireController
       ? admireMod.createAdmireController({
-          win, doc, rt, alive, notify, isBrowserHoleActive, isEditableTarget,
-          admireAttr: C.WALLPAPER_ADMIRE_ATTR || 'data-ag-wp-admire',
+          win, doc, rt, alive, notify: () => { rt.livingStage?.syncMicaLoop?.(); notify(); },
+          isBrowserHoleActive, isEditableTarget, admireAttr: C.WALLPAPER_ADMIRE_ATTR || 'data-ag-wp-admire',
         })
       : NOOP_ADMIRE;
     const { setAdmire } = admireCtl;
@@ -173,7 +172,7 @@
     rt.homePlaque = homePlaque;
 
     if (stageBridgeMod?.createStageBridgeController) {
-      rt.stageBridge = stageBridgeMod.createStageBridgeController({
+      const rawSb = stageBridgeMod.createStageBridgeController({
         ...sharedCtrl, shouldPauseDynamic, getStateRef: () => rt.state, getDnaData: () => rt.dnaData,
         getStageEl: () => rt.stageEl, getHomePlaque: () => rt.homePlaque,
         onMasterDnaReady: (imgEl) => {
@@ -182,6 +181,9 @@
         },
         onDepthStateChanged: () => { if (alive()) syncCurator(); },
       });
+      rt.stageBridge = wrapStageBridgeForZeroBlur
+        ? wrapStageBridgeForZeroBlur(rawSb, { getStateRef: () => rt.state, getActiveSlot: curator.getActiveSlot })
+        : rawSb;
     }
 
     const dom = createRuntimeDomHelpers(helperCtx);
@@ -233,22 +235,18 @@
       if (isInThemeTransition()) schedulePostTransitionSync(400);
     };
     const onDocWheel = () => { if (alive()) livingStage.notifyUserActivity?.(); };
-    const onDocFocusIn = (ev) => {
-      if (alive() && ev && isEditableTarget(ev.target)) livingStage.notifyUserActivity?.();
-    };
+    const onDocFocusIn = (ev) => { if (alive() && ev && isEditableTarget(ev.target)) livingStage.notifyUserActivity?.(); };
     const onDocDblClick = (ev) => admireCtl.onDocDblClick(ev);
     const onDocPointerDown = () => {
       if (rt.destroyed) return;
-      livingStage.notifyUserActivity?.();
-      admireCtl.onDocPointerDown();
+      livingStage.notifyUserActivity?.(); admireCtl.onDocPointerDown();
       if (rt.winBlurred) { rt.winBlurred = false; syncPlayback(); }
       if (!rt.state.enabled) return;
       scheduleLayoutRefresh(90, true); clearT('sceneFollowupTimer');
       rt.sceneFollowupTimer = setTimeout(() => {
         rt.sceneFollowupTimer = null;
         if (!alive()) return;
-        refreshLayout();
-        if (rt.lastLayoutChanged) dom.applyCssVars();
+        refreshLayout(); if (rt.lastLayoutChanged) dom.applyCssVars();
       }, 280);
     };
     const flushParallaxFrame = () => {
@@ -256,9 +254,7 @@
       const next = rt.pendingParallax; rt.pendingParallax = null;
       if (!alive() || shouldPauseDynamic() || !next) return;
       const meta = curator.detectHostThemeMeta(), slot = curator.getActiveSlot();
-      if (slot.vibe === 'static' || meta.motion === 'off' || meta.motion === 'subtle' || isPerformanceEcoMode(doc, win) || isReducedMotionActive(doc, win)) {
-        dom.resetStageTransform(); return;
-      }
+      if (slot.vibe === 'static' || meta.motion === 'off' || meta.motion === 'subtle' || isPerformanceEcoMode(doc, win) || isReducedMotionActive(doc, win)) { dom.resetStageTransform(); return; }
       if (rt.stageEl?.style) rt.stageEl.style.transform = `translate3d(${next.px}px,${next.py}px,0) scale(${next.scale})`;
       if (rt.mediaTag !== 'VIDEO') { rt.procEngine?.setPointer?.(next.nx, next.ny); rt.stageBridge?.setPointer?.(next.nx, next.ny); rt.sceneStageHandle?.setPointer?.(next.nx, next.ny); }
     };
@@ -275,15 +271,13 @@
         const raf = win.requestAnimationFrame || (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null);
         if (typeof raf === 'function') rt.parallaxRafId = raf(flushParallaxFrame); else flushParallaxFrame();
       }
-      clearT('pointerIdleTimer');
-      rt.pointerIdleTimer = setTimeout(() => { rt.pointerIdleTimer = null; }, 1200);
+      clearT('pointerIdleTimer'); rt.pointerIdleTimer = setTimeout(() => { rt.pointerIdleTimer = null; }, 1200);
     };
     const onKeyDown = (ev) => {
       if (!alive() || !ev) return;
       livingStage.notifyUserActivity?.();
       const key = String(ev.key || '').toLowerCase();
-      if (admireCtl.handleKeyDown(ev, key)) return;
-      if (isEditableTarget(doc.activeElement) || isEditableTarget(ev.target)) return;
+      if (admireCtl.handleKeyDown(ev, key) || isEditableTarget(doc.activeElement) || isEditableTarget(ev.target)) return;
       const hk = parseHotkeySpec(rt.state.peekHotkey);
       if (Boolean(ev.altKey) === hk.alt && Boolean(ev.shiftKey) === hk.shift && Boolean(ev.ctrlKey) === hk.ctrl && Boolean(ev.metaKey) === hk.meta && key === hk.key && !rt.peekActive) setPeek(true);
     };
@@ -548,10 +542,7 @@
       if (patch.exposure !== undefined) { rt.state.opacity = slot.exposure = clampNum(patch.exposure, 0.05, 0.95, slot.exposure); touched = true; }
       if (patch.blurPx !== undefined) { slot.blurPx = rt.state.blurPx = clampNum(patch.blurPx, 0, 24, rt.state.blurPx); touched = true; }
       if (patch.dimOverlay !== undefined) slot.dimOverlay = rt.state.dimOverlay = clampNum(patch.dimOverlay, 0, 0.85, rt.state.dimOverlay);
-      if ('convOverlay' in patch) {
-        rt.state.convOverlay = patch.convOverlay === null || patch.convOverlay === '' ? null : clampNum(patch.convOverlay, 0, 1, rt.state.convOverlay);
-        touched = true;
-      }
+      if ('convOverlay' in patch) { rt.state.convOverlay = patch.convOverlay === null || patch.convOverlay === '' ? null : clampNum(patch.convOverlay, 0, 1, rt.state.convOverlay); touched = true; }
       if (patch.fit === 'cover' || patch.fit === 'contain') slot.fit = rt.state.fit = patch.fit;
       if (RE_STAGE.test(String(patch.stage || ''))) { slot.stage = patch.stage; rt.explicitStageSlots[curator.getActiveSlotKey()] = true; touched = true; }
       if (RE_MOOD.test(String(patch.directorMood || ''))) { slot.directorMood = patch.directorMood; touched = true; }
@@ -580,21 +571,16 @@
       if (c === 'toggle-split') return { ok: true, active: dom.setSplit(!rt.splitActive, cmd.pct) };
       if (c === 'set-split') return { ok: true, active: dom.setSplit(Boolean(cmd.active), cmd.pct) };
       if (c === 'sync-config' && cmd.config) return applyConfig(cmd.config), { ok: true };
-      if (c === 'set-stage' && RE_STAGE.test(String(cmd.stage || ''))) {
-        previewVisualVars({ stage: cmd.stage, ...(cmd.resetBlur ? { blurPx: 0 } : {}) }); return { ok: true, stage: cmd.stage };
-      }
-      if (c === 'set-director-mood' && RE_MOOD.test(String(cmd.directorMood || ''))) {
-        previewVisualVars({ directorMood: cmd.directorMood }); return { ok: true, directorMood: cmd.directorMood };
-      }
+      if (c === 'set-stage' && RE_STAGE.test(String(cmd.stage || ''))) return previewVisualVars({ stage: cmd.stage, ...(cmd.resetBlur ? { blurPx: 0 } : {}) }), { ok: true, stage: cmd.stage };
+      if (c === 'set-director-mood' && RE_MOOD.test(String(cmd.directorMood || ''))) return previewVisualVars({ directorMood: cmd.directorMood }), { ok: true, directorMood: cmd.directorMood };
       if (c === 'set-depth-sandwich') {
         const mode = typeof cmd.depthSandwich === 'boolean' ? (cmd.depthSandwich ? 'auto' : 'off') : (cmd.depthSandwich === 'off' ? 'off' : 'auto');
-        previewVisualVars({ advanced: { depthSandwich: mode } }); return { ok: true, depthSandwich: mode };
+        return previewVisualVars({ advanced: { depthSandwich: mode } }), { ok: true, depthSandwich: mode };
       }
       if (c === 'trigger-ripple') return { ok: Boolean(livingStage.triggerCompletionRipple?.(cmd.durationMs)) };
       if (c === 'apply-preset' && OPTICAL_PRESETS[cmd.preset]) {
         const p = OPTICAL_PRESETS[cmd.preset];
-        previewVisualVars({ preset: cmd.preset, exposure: p.exposure, blurPx: p.blurPx, dimOverlay: p.dimOverlay, advanced: { zonalReadingMask: p.zonalReadingMask, zonalSidebarTrans: p.zonalSidebarTrans } });
-        return { ok: true };
+        return previewVisualVars({ preset: cmd.preset, exposure: p.exposure, blurPx: p.blurPx, dimOverlay: p.dimOverlay, advanced: { zonalReadingMask: p.zonalReadingMask, zonalSidebarTrans: p.zonalSidebarTrans } }), { ok: true };
       }
       if (c === 'set-vibe' && RE_VIBE.test(String(cmd.vibe || ''))) return previewVisualVars({ vibe: cmd.vibe }), { ok: true };
       if (c === 'select-swatch') return { ok: true, index: curator.selectSwatch(cmd.index, Boolean(cmd.persist)), curator: curator.buildCuratorSnapshot() };
@@ -606,8 +592,8 @@
       if (rt.destroyed) return;
       rt.destroyed = true; dropScene(); unbindObserversAndListeners(); rt.stageBridge?.teardownAll?.();
       dom.unmountRootLayer(true); livingStage.teardownAll(true);
-      for (const id of [C.WALLPAPER_SPLIT_ID, C.WALLPAPER_PULSE_ID, C.WALLPAPER_PLAQUE_ID, C.WALLPAPER_FG_CANVAS_ID, C.WALLPAPER_HITL_RIM_ID, C.WALLPAPER_RIPPLE_RING_ID, C.WALLPAPER_STYLE_ID, VARS_ID, 'ag-prism-wallpaper-ui-css', 'ag-prism-wp-hud-css'].filter(Boolean)) {
-        try { doc.getElementById?.(id)?.remove?.(); } catch {}
+      for (const id of [C.WALLPAPER_SPLIT_ID, C.WALLPAPER_PULSE_ID, C.WALLPAPER_PLAQUE_ID, C.WALLPAPER_FG_CANVAS_ID, C.WALLPAPER_HITL_RIM_ID, C.WALLPAPER_RIPPLE_RING_ID, C.WALLPAPER_STYLE_ID, VARS_ID, 'ag-prism-wallpaper-ui-css', 'ag-prism-wp-hud-css']) {
+        if (id) try { doc.getElementById?.(id)?.remove?.(); } catch {}
       }
       curator.disposeDnaCanvas();
     }
