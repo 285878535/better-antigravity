@@ -50,7 +50,11 @@ export async function handleRestoreArchiveAction(upd, rawInput = {}, _testOverri
     if (rawInput?.confirm !== true) {
       return { ok: false, action: 'restore-archive', error: 'confirmation_required', batches };
     }
-    if (upd._archiveActionInFlight || (!_testOverrides && upd._archiveScheduledAt > 0 && Date.now() - upd._archiveScheduledAt < 15000)) {
+    const diskActiveLock =
+      typeof arch.inspectActiveArchiveTask === 'function'
+        ? arch.inspectActiveArchiveTask(archiveDir, _testOverrides?.activeLockCheckOpts || _testOverrides || {})
+        : { active: false };
+    if (upd._archiveActionInFlight || diskActiveLock.active || (!_testOverrides && upd._archiveScheduledAt > 0 && Date.now() - upd._archiveScheduledAt < 15000)) {
       return { ok: false, action: 'restore-archive', code: 'ARCHIVE_IN_PROGRESS', error: getStorageMessage('archiveInProgress', reqLang), batches };
     }
     upd._archiveActionInFlight = true;

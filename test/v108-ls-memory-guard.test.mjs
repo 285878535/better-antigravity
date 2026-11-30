@@ -2471,9 +2471,29 @@ test('Adversarial follow-up fixes: langProbe auto/html[lang] precedence, collaps
         arch.writeActiveArchiveTask(fakeArchive, { action: 'auto-exit-archive', pid: process.pid });
         assert.equal(runHasLock(), 'TRUE', 'C# Watcher must yield while detached archive task PID is alive');
 
-        // Active detached auto-exit-archive with DEAD pid (killed with host Job Object) -> FALSE (Watcher takes over!)
+        // Active detached auto-exit-archive with DEAD pid (killed with host Job Object) -> FALSE (Watcher takes over and cleans stale lock!)
         arch.writeActiveArchiveTask(fakeArchive, { action: 'auto-exit-archive', pid: 99999999 });
         assert.equal(runHasLock(), 'FALSE', 'C# Watcher must take over fallback if detached auto-exit-archive PID died');
+        assert.equal(fs.existsSync(path.join(fakeArchive, '.archive-task-active.json')), false, 'C# Watcher must unlink dead .archive-task-active.json');
+
+        // Active task with Windows PID reused by unrelated process (e.g. svchost/explorer/NVIDIA Overlay) -> FALSE and auto-cleaned!
+        const taskCsv = execFileSync('tasklist.exe', ['/NH', '/FO', 'CSV'], { encoding: 'utf8', windowsHide: true });
+        let nonWorkerPid = 0;
+        for (const line of taskCsv.split(/\r?\n/)) {
+          const m = /^\s*"([^"]+)"\s*,\s*"(\d+)",/.exec(line.trim());
+          if (!m) continue;
+          const img = m[1].toLowerCase();
+          const p = Number(m[2]);
+          if (p > 4 && !/^(?:node|nodejs|antigravity|agy)(?:\.exe)?$/i.test(img)) {
+            nonWorkerPid = p;
+            break;
+          }
+        }
+        if (nonWorkerPid > 0) {
+          arch.writeActiveArchiveTask(fakeArchive, { action: 'auto-exit-archive', pid: nonWorkerPid });
+          assert.equal(runHasLock(), 'FALSE', 'C# Watcher must reject reused PID belonging to unrelated Windows process');
+          assert.equal(fs.existsSync(path.join(fakeArchive, '.archive-task-active.json')), false, 'C# Watcher must clean up reused-PID .archive-task-active.json');
+        }
 
         // Active restore-and-restart within 30s -> TRUE (conservative protection even during handoff)
         arch.writeActiveArchiveTask(fakeArchive, { action: 'restore-and-restart', pid: 99999999 });

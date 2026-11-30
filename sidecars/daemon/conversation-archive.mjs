@@ -10,6 +10,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import runInBgRecovery from '../../src/platform/run-in-bg-recovery.cjs';
 import _sl from '../../src/utils/service-locale.cjs';
 import _sm from '../../src/utils/service-messages-storage.cjs';
+import {
+  ARCHIVE_LOCK_TTL_MS,
+  isArchiveOwnerProcessAlive,
+  inspectActiveArchiveTaskFile,
+  withArchiveLockGuard,
+} from './archive-lock-guard.mjs';
+export { ARCHIVE_LOCK_TTL_MS, isArchiveOwnerProcessAlive };
 const { resolveServiceLocale, detectSystemServiceLocale } = _sl;
 const { getStorageMessage: sMsg, sanitizeBatchEchoText } = _sm;
 
@@ -174,33 +181,16 @@ function atomicWriteTextExclusiveSync(filePath, text, mode = 0o600) {
   }
 }
 
-function withArchiveLock(archiveDir, fn, lang = 'en') {
-  const safeRoot = ensureSafeDir(archiveDir);
-  const lockPath = path.join(safeRoot, '.archive.lock');
-  assertPathChainNoSymlinks(lockPath, 'archive lock');
-  let fd = null;
-  try {
-    fd = fs.openSync(lockPath, 'wx', 0o600);
-    fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }) + '\n', 'utf8');
-    try { fs.fsyncSync(fd); } catch {}
-    fs.closeSync(fd);
-    fd = null;
-  } catch (err) {
-    if (fd !== null) { try { fs.closeSync(fd); } catch {} }
-    if (err && err.code === 'EEXIST') {
-      return {
-        ok: false,
-        code: 'ARCHIVE_LOCKED',
-        error: sMsg('archiveLocked', lang, { lockPath }),
-      };
-    }
-    throw err;
-  }
-  try {
-    return fn();
-  } finally {
-    try { fs.unlinkSync(lockPath); } catch {}
-  }
+export function inspectActiveArchiveTask(archiveDir = getDefaultArchiveDir(), opts = {}) {
+  return inspectActiveArchiveTaskFile(archiveDir, opts, assertPathChainNoSymlinks);
+}
+
+function withArchiveLock(archiveDir, fn, lang = 'en', opts = {}) {
+  return withArchiveLockGuard(archiveDir, fn, opts, {
+    ensureSafeDirFn: ensureSafeDir,
+    assertSafeChainFn: assertPathChainNoSymlinks,
+    formatLockedError: (lockPath) => sMsg('archiveLocked', lang, { lockPath }),
+  });
 }
 
 function atomicWriteJsonSync(filePath, data) {
@@ -1415,6 +1405,7 @@ export function archiveConversations({
   now = Date.now(),
   checkRunning = isLanguageServerRunning,
   lang = 'en',
+  lockOpts = {},
 } = {}) {
   const msgLang = resolveServiceLocale(lang, 'en');
   const scan = scanConversationStorage({
@@ -1613,7 +1604,7 @@ export function archiveConversations({
       partialSplits,
       remainingEstimatedMb: Number(Math.max(0, (scan.totalBytes - movedBytes) / 1048576).toFixed(1)),
     };
-  }, msgLang);
+  }, msgLang, lockOpts);
 }
 
 function scanBatchDirForFallbackItems(batchDir) {
@@ -1695,6 +1686,7 @@ export function restoreArchiveBatch({
   batchName = 'latest',
   checkRunning = isLanguageServerRunning,
   lang = 'en',
+  lockOpts = {},
 } = {}) {
   const msgLang = resolveServiceLocale(lang, 'en');
   const isRunning = () => {
@@ -1808,7 +1800,7 @@ export function restoreArchiveBatch({
       failed,
       partialSplits,
     };
-  }, msgLang);
+  }, msgLang, lockOpts);
 }
 
 function assertSafeHelperPath(p, label) {

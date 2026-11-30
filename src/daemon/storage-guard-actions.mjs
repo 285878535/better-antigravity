@@ -369,8 +369,14 @@ export async function handleStorageAction(upd, action, _testOverrides = null, ra
     if (rawInput?.confirm !== true) {
       return { ok: false, action, error: 'confirmation_required' };
     }
+    const lockCheckArchiveDir = _testOverrides?.archiveDir || conversationArchive.getDefaultArchiveDir();
+    const diskActiveLock =
+      typeof conversationArchive.inspectActiveArchiveTask === 'function'
+        ? conversationArchive.inspectActiveArchiveTask(lockCheckArchiveDir, _testOverrides?.activeLockCheckOpts || _testOverrides || {})
+        : { active: false };
     if (
       upd._archiveActionInFlight ||
+      diskActiveLock.active ||
       (!_testOverrides && upd._archiveScheduledAt > 0 && Date.now() - upd._archiveScheduledAt < 15000)
     ) {
       return { ok: false, action, code: 'ARCHIVE_IN_PROGRESS', error: getStorageMessage('archiveInProgress', reqLang) };
