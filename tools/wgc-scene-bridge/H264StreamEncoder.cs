@@ -35,6 +35,7 @@ internal sealed class H264StreamEncoder : IDisposable
 
     public string ActiveEncoder { get; private set; }
     public event Action<byte[], bool>? AccessUnitReady;
+    public event Action<string>? EncoderFailed;
 
     public H264StreamEncoder(string ffmpegPath, string preferredEncoder, int width, int height, int fps)
     {
@@ -107,6 +108,7 @@ internal sealed class H264StreamEncoder : IDisposable
             }
             else
             {
+                EncoderFailed?.Invoke($"ffmpeg_encoder_exited:{ActiveEncoder}");
                 return false;
             }
         }
@@ -176,6 +178,8 @@ internal sealed class H264StreamEncoder : IDisposable
             args.Add("6M");
         }
 
+        args.Add("-profile:v");
+        args.Add("baseline");
         args.Add("-bf");
         args.Add("0");
         args.Add("-g");

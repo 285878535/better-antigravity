@@ -50,13 +50,13 @@ internal sealed unsafe class WgcCapturer : IDisposable
         CreateD3D11Device();
         CreateStagingTexture();
 
-        // 等待刚调整完样式/置底的窗口完成 DWM 表面提交，避免偶发 0x0 空项
-        for (var attempt = 0; attempt < 8; attempt++)
+        // 先于 WS_EX_TOOLWINDOW 调 CreateForWindow，若返回 0x0 则退避重试最多 10 次 / 每次 200ms
+        for (var attempt = 0; attempt < 10; attempt++)
         {
             _captureItem = CreateCaptureItemForWindow(hwnd);
             if (_captureItem.Size.Width > 0 && _captureItem.Size.Height > 0) break;
             _captureItem = null;
-            Thread.Sleep(80);
+            if (attempt < 9) Thread.Sleep(200);
         }
 
         if (_captureItem is null)

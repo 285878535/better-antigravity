@@ -66,34 +66,69 @@ internal sealed class BakeRecorder
             return false;
         }
 
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         var allowedRoots = new[]
         {
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            string.IsNullOrWhiteSpace(userProfile) ? string.Empty : Path.Combine(userProfile, ".gemini", "antigravity", "sidecar_data", "obsidian-prism"),
+            string.IsNullOrWhiteSpace(userProfile) ? string.Empty : Path.Combine(userProfile, ".gemini", "config", "plugins", "obsidian-prism"),
+            string.IsNullOrWhiteSpace(localAppData) ? string.Empty : Path.Combine(localAppData, "obsidian-prism"),
+            string.IsNullOrWhiteSpace(appData) ? string.Empty : Path.Combine(appData, "obsidian-prism"),
             Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
         };
 
-        var inAllowedRoot = false;
+        var matchedRoot = string.Empty;
         foreach (var root in allowedRoots)
         {
             if (string.IsNullOrWhiteSpace(root)) continue;
             var normRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             if (resolved.StartsWith(normRoot, StringComparison.OrdinalIgnoreCase))
             {
-                inAllowedRoot = true;
+                matchedRoot = normRoot.TrimEnd(Path.DirectorySeparatorChar);
                 break;
             }
         }
 
-        if (!inAllowedRoot)
+        if (string.IsNullOrEmpty(matchedRoot))
         {
             error = "output_path_outside_allowlist";
             return false;
         }
 
+        if (HasReparsePointInChain(resolved, matchedRoot))
+        {
+            error = "reparse_point_forbidden";
+            return false;
+        }
+
         fullPath = resolved;
         return true;
+    }
+
+    private static bool HasReparsePointInChain(string targetFullPath, string matchedRoot)
+    {
+        try
+        {
+            var cur = targetFullPath;
+            while (!string.IsNullOrEmpty(cur))
+            {
+                if (File.Exists(cur) || Directory.Exists(cur))
+                {
+                    var attrs = File.GetAttributes(cur);
+                    if ((attrs & FileAttributes.ReparsePoint) != 0) return true;
+                }
+                if (cur.Equals(matchedRoot, StringComparison.OrdinalIgnoreCase)) break;
+                var parent = Path.GetDirectoryName(cur);
+                if (string.IsNullOrEmpty(parent) || parent.Equals(cur, StringComparison.OrdinalIgnoreCase)) break;
+                cur = parent;
+            }
+        }
+        catch
+        {
+            return true;
+        }
+        return false;
     }
 
     public bool TryStartBake(

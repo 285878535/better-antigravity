@@ -91,6 +91,12 @@ internal static class Program
             },
             () => cts.Cancel());
 
+        string? encoderFatal = null;
+        encoder.EncoderFailed += err =>
+        {
+            Volatile.Write(ref encoderFatal, err);
+            cts.Cancel();
+        };
         encoder.AccessUnitReady += (packet, isKey) =>
         {
             wsServer.BroadcastVideoPacket(packet, isKey);
@@ -100,7 +106,9 @@ internal static class Program
         {
             wsServer.Start(cts.Token);
             encoder.Start(cts.Token);
+            // 先拿到非 0x0 的有效 GraphicsCaptureItem，再施放 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE + HWND_BOTTOM
             capturer.Start(hwnd);
+            windowManager.ApplyBackgroundWindowStyles();
 
             var frameBuffer = new byte[opts.Width * opts.Height * 4];
             // 等待首帧（最多 1500ms）后提前激活编码器，确保 ready 后秒出首帧并确认实际编码器
@@ -155,7 +163,12 @@ internal static class Program
         }
         catch (OperationCanceledException)
         {
-            // 正常退出
+            var fatalErr = Volatile.Read(ref encoderFatal);
+            if (!string.IsNullOrEmpty(fatalErr))
+            {
+                EmitJson(new { @event = "error", code = "ENCODER_FAILED", message = fatalErr });
+                return 1;
+            }
         }
         catch (Exception ex)
         {

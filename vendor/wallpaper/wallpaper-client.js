@@ -217,7 +217,7 @@
       if (disposed) return Promise.resolve({ ok: false, offline: true, code: 'bridge-disposed', error: 'Wallpaper bridge disposed' });
       const fn = isFn(win.__agPrismWallpaperCall) ? win.__agPrismWallpaperCall : null;
       if (!fn) return Promise.resolve({ ok: false, offline: true, code: 'bridge-offline', error: 'Wallpaper daemon bridge offline' });
-      const id = seq++, ms = action === 'pick-media' ? 125000 : 10000;
+      const id = seq++, ms = action === 'pick-media' ? 125000 : ((action === 'select-steam' || action === 'we-scene-switch-mode' || action === 'we-scene-render') ? 30000 : 10000);
       return new Promise((res) => {
         const t = setTimeout(() => {
           if (pending.delete(id)) res({ ok: false, timeout: true, code: 'rpc-timeout', error: 'Wallpaper request timed out' });

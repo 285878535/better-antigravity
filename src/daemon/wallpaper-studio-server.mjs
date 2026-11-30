@@ -201,7 +201,7 @@ export async function executeWallpaperRpc(rpc, action, actionPayload = {}, { ent
   }
   if (act === 'dispatch-ui') return dispatchWallpaperUiCommand(rpc, safePayload, { preferredEntry: entry });
 
-  let result, svc = null;
+  let result, svc = null, hookBroadcasted = false;
   try {
     svc = await rpc.channelOrchestrator.ensureWallpaperService();
     const cdpT = rpc.getCdp();
@@ -209,6 +209,7 @@ export async function executeWallpaperRpc(rpc, action, actionPayload = {}, { ent
       getActiveTheme: () => detectActiveThemeFromConfig(cdpT),
       onConfigChanged: (latestCfg) => {
         if (!latestCfg || typeof latestCfg !== 'object') return Promise.resolve(0);
+        hookBroadcasted = true;
         return broadcastWallpaperConfigToWindows(rpc, latestCfg, { excludeEntry: null }).catch(() => 0);
       },
     };
@@ -280,7 +281,7 @@ export async function executeWallpaperRpc(rpc, action, actionPayload = {}, { ent
   }
 
   const shouldBroadcast = Boolean(
-    result && result.ok && (
+    !hookBroadcasted && result && result.ok && (
       WALLPAPER_MUTATING_ACTIONS.has(act)
       || act === 'we-scene-apply-baked'
       || (act === 'we-scene-render' && result.applied === true)

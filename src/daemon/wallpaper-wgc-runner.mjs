@@ -8,6 +8,7 @@ import { execFile, spawn } from 'node:child_process';
 import { getDefaultDlcBaseDir } from './dlc-manager-service.mjs';
 import {
   DEFAULT_WE_WINDOW_TITLE,
+  assertSafeWeArgs,
   assertValidWorkshopId,
   buildApplyPropertiesArgs,
   buildCloseWallpaperArgs,
@@ -18,7 +19,9 @@ import {
 
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const DEFAULT_READY_TIMEOUT_MS = 15000;
+const DEFAULT_READY_TIMEOUT_MS = 25000;
+const DEFAULT_WAIT_WINDOW_MS = 18000;
+const DEFAULT_OPEN_WAIT_MS = 800;
 const DEFAULT_STOP_GRACE_MS = 600;
 const DEFAULT_WS_CONNECT_TIMEOUT_MS = 5000;
 const MAX_WS_FRAME_BYTES = 16 * 1024 * 1024;
@@ -215,6 +218,8 @@ export function createWgcRunner(opts = {}) {
   const execFileImpl = typeof opts.execFileImpl === 'function' ? opts.execFileImpl : execFile;
   const weBridge = opts.weBridge || null;
   const readyTimeoutMs = clampInt(opts.readyTimeoutMs ?? opts.timeoutMs, 100, 60000, DEFAULT_READY_TIMEOUT_MS);
+  const waitWindowMs = clampInt(opts.waitWindowMs, 500, 60000, DEFAULT_WAIT_WINDOW_MS);
+  const openWaitMs = clampInt(opts.openWaitMs, 0, 5000, DEFAULT_OPEN_WAIT_MS);
   const stopGraceMs = clampInt(opts.stopGraceMs, 0, 5000, DEFAULT_STOP_GRACE_MS);
   const defaultTitle = sanitizeWindowTitle(opts.windowTitle || DEFAULT_WE_WINDOW_TITLE);
   const onBridgeExit = typeof opts.onBridgeExit === 'function' ? opts.onBridgeExit : null;
@@ -267,8 +272,13 @@ export function createWgcRunner(opts = {}) {
       return;
     }
     const openArgs = buildOpenWallpaperArgs({ projectJsonPath, windowTitle, width, height, borderless: true, activate: false });
-    if (typeof weBridge?.execWeCommand === 'function') await weBridge.execWeCommand(weExe, openArgs, { execFileImpl });
-    else await execWeCommand(weExe, openArgs, { execFileImpl });
+    assertSafeWeArgs(openArgs);
+    let spawnErr = null;
+    const weChild = spawnImpl(weExe, openArgs, { detached: true, stdio: 'ignore', windowsHide: false });
+    weChild?.once?.('error', (err) => { spawnErr = err; });
+    try { weChild?.unref?.(); } catch {}
+    if (openWaitMs > 0) await new Promise((r) => setTimeout(r, openWaitMs));
+    if (spawnErr) throw spawnErr;
   }
 
   async function applyWeSceneProps({ weExe, workshopId, windowTitle, savedProps }) {
@@ -439,19 +449,16 @@ export function createWgcRunner(opts = {}) {
       if (!weExe || CONTROL_CHAR_RE.test(weExe)) return { ok: false, code: 'we_not_found', error: 'Wallpaper Engine executable is missing' };
       if (!ffmpegExe || CONTROL_CHAR_RE.test(ffmpegExe)) return { ok: false, code: 'ffmpeg_not_found', error: 'ffmpeg executable is missing' };
 
-      // 3) 通过 weBridge 启动独立无边框场景窗口并应用已保存属性（严禁全局控制指令）
+      // 3) 异步 detached 拉起独立无边框场景窗口（绝不因冷启动常驻被 10s 超时强杀）
       try { await openWeSceneWindow({ weExe, projectJsonPath, windowTitle: safeTitle, width: w, height: h }); }
       catch (err) { return { ok: false, code: 'we_open_failed', error: String(err?.message || err) }; }
-      if (savedProps && Object.keys(savedProps).length > 0) {
-        try { await applyWeSceneProps({ weExe, workshopId: id, windowTitle: safeTitle, savedProps }); } catch {}
-      }
 
-      // 4) 生成 48 字符随机 hex token 并以数组参数无 shell 拉起 WGC 桥
+      // 4) 生成 48 字符随机 hex token 并以数组参数无 shell 拉起 WGC 桥（轮询最多 18s 等窗出现）
       const token = crypto.randomBytes(24).toString('hex');
       const spawnArgs = [
         '--window-title', safeTitle, '--port', '0', '--token', token, '--fps', String(safeFps),
         '--width', String(w), '--height', String(h), '--ffmpeg', ffmpegExe, '--encoder', preferredEncoder,
-        '--parent-pid', String(process.pid),
+        '--parent-pid', String(process.pid), '--wait-ms', String(waitWindowMs),
       ];
 
       let child;
@@ -467,6 +474,11 @@ export function createWgcRunner(opts = {}) {
         killChildSync(child);
         await closeWeSceneWindowSafe(safeTitle, weExe);
         return { ok: false, code: handshake.code || 'wgc_start_failed', error: handshake.error || 'WGC bridge failed to start' };
+      }
+
+      // 6) 桥就绪后再异步下发已保存属性（不阻塞启动返回）
+      if (savedProps && Object.keys(savedProps).length > 0) {
+        void applyWeSceneProps({ weExe, workshopId: id, windowTitle: safeTitle, savedProps }).catch(() => {});
       }
 
       // 6) 记录活跃桥并绑定进程退出看门狗

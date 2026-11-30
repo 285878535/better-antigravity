@@ -16,7 +16,7 @@ internal sealed class BridgeOptions
     public string FfmpegPath { get; init; } = "ffmpeg.exe";
     public string Encoder { get; init; } = "h264_nvenc";
     public int ParentPid { get; init; }
-    public int WaitWindowMs { get; init; } = 12000;
+    public int WaitWindowMs { get; init; } = 18000;
 
     public static bool TryParse(string[] args, out BridgeOptions options, out string error)
     {
@@ -29,7 +29,7 @@ internal sealed class BridgeOptions
         var ffmpegPath = "ffmpeg.exe";
         var encoder = "h264_nvenc";
         var parentPid = 0;
-        var waitWindowMs = 12000;
+        var waitWindowMs = 18000;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -122,10 +122,10 @@ internal sealed class BridgeOptions
             error = "--window-title must not be empty";
             return false;
         }
-        if (string.IsNullOrEmpty(token) || token.Length < 16)
+        if (string.IsNullOrEmpty(token) || token.Length != 48 || !IsHexString(token))
         {
             options = new BridgeOptions();
-            error = "--token must be at least 16 characters";
+            error = "--token must be a 48-character hex string";
             return false;
         }
         if (encoder is not ("h264_nvenc" or "libx264"))
@@ -153,6 +153,17 @@ internal sealed class BridgeOptions
             WaitWindowMs = waitWindowMs
         };
         error = string.Empty;
+        return true;
+    }
+
+    private static bool IsHexString(string value)
+    {
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            var isHex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            if (!isHex) return false;
+        }
         return true;
     }
 }

@@ -55,6 +55,7 @@ export function createWallpaperService(opts = {}) {
   const renderedCacheDir = path.join(dlcDir, 'wallpaper-scene-engine', 'rendered-cache');
   const platform = opts.platform || process.platform;
   const execFileImpl = typeof opts.execFileImpl === 'function' ? opts.execFileImpl : execFile;
+  const log = typeof opts.logger === 'function' ? opts.logger : null;
   const fsPromisesImpl = opts.fsPromises || fs.promises;
   const validateOpts = {
     ...(opts.extraBlockedDirs ? { extraBlockedDirs: opts.extraBlockedDirs } : {}),
@@ -81,6 +82,7 @@ export function createWallpaperService(opts = {}) {
     ...(opts.wsConnectImpl ? { wsConnectImpl: opts.wsConnectImpl } : {}),
     ...(typeof opts.existsSync === 'function' ? { existsSync: opts.existsSync } : {}),
     ...(typeof opts.readyTimeoutMs === 'number' ? { readyTimeoutMs: opts.readyTimeoutMs } : {}),
+    ...(typeof opts.openWaitMs === 'number' ? { openWaitMs: opts.openWaitMs } : {}),
     ...(typeof opts.stopGraceMs === 'number' ? { stopGraceMs: opts.stopGraceMs } : {}),
     onBridgeExit: (b) => { if (liveSceneState && liveSceneState.workshopId === b?.workshopId) liveSceneState = null; },
   });
@@ -608,7 +610,11 @@ export function createWallpaperService(opts = {}) {
               preferredEncoder: envInfo?.preferredEncoder || 'libx264',
               width: payload.width || 1920, height: payload.height || 1080, fps: payload.fps || 30,
               savedProps: wePayload, windowTitle: payload.windowTitle,
-            }).catch(() => ({ ok: false }));
+            }).catch((err) => {
+              const msg = String(err?.message || err || 'wgc_start_exception');
+              log?.(`[wallpaper] live-wgc startLiveBridge threw for ${idStr}: ${msg}`);
+              return { ok: false, code: 'wgc_start_exception', error: msg };
+            });
             if (liveRes?.ok) {
               const liveScene = { port: liveRes.port, token: liveRes.token, width: liveRes.width, height: liveRes.height, fps: liveRes.fps, workshopId: idStr };
               setLiveSlotState(slotKey, liveScene);
@@ -624,6 +630,7 @@ export function createWallpaperService(opts = {}) {
               if (!saved?.ok) { await stopLiveSceneIfActive({ closeWeWindow: true }); return saved; }
               return { ...saved, ...common, bakedScene: false, needsBake: false, engineMode: 'live-wgc', liveScene, previewPath: info.preview?.realPath || '' };
             }
+            log?.(`[wallpaper] live-wgc fallback to baked-loop for ${idStr}: code=${liveRes?.code || 'unknown'} error=${liveRes?.error || 'unknown'}`);
           }
         }
         await stopLiveSceneIfActive({ closeWeWindow: true });

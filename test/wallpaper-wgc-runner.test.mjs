@@ -132,6 +132,7 @@ test('resolveWgcBridgeExePath 与 detectWeEnvironment 优先匹配 bin/obsidian-
 
 test('startLiveBridge 互斥锁防并发双击、CLI 传参规范、stdout 分片握手与失败清理', async () => {
   const execCalls = [];
+  const weSpawnCalls = [];
   const spawnCalls = [];
   let closeWindowCalls = 0;
   let portSeq = 55000;
@@ -140,6 +141,7 @@ test('startLiveBridge 互斥锁防并发双击、CLI 传参规范、stdout 分�
     dlcDir: 'C:\\PrismTest\\dlc',
     existsSync: () => true,
     stopGraceMs: 20,
+    openWaitMs: 5,
     readyTimeoutMs: 200,
     weBridge: {
       closeSceneWindow: async () => { closeWindowCalls += 1; return { ok: true, closed: true }; },
@@ -149,6 +151,15 @@ test('startLiveBridge 互斥锁防并发双击、CLI 传参规范、stdout 分�
       cb(null, '', '');
     },
     spawnImpl: (file, args, spawnOpts) => {
+      if (Array.isArray(args) && args.includes('openWallpaper')) {
+        const weChild = new EventEmitter();
+        weChild.killed = false;
+        weChild.unrefCalled = false;
+        weChild.unref = () => { weChild.unrefCalled = true; };
+        weChild.kill = () => { weChild.killed = true; };
+        weSpawnCalls.push({ file, args, spawnOpts, child: weChild });
+        return weChild;
+      }
       const child = createFakeWgcChild({ autoReadyPort: ++portSeq, readyDelayMs: 20, splitChunks: true });
       spawnCalls.push({ file, args, spawnOpts, child });
       return child;
@@ -173,6 +184,7 @@ test('startLiveBridge 互斥锁防并发双击、CLI 传参规范、stdout 分�
 
     // 并发双击同一场景 -> 串行互斥，仅拉起 1 次 WGC 桥，第二次复用
     const [r1, r2] = await Promise.all([runner.startLiveBridge(params), runner.startLiveBridge(params)]);
+    await new Promise((r) => setTimeout(r, 15));
     assert.equal(r1.ok, true);
     assert.equal(r2.ok, true);
     assert.equal(r2.reused, true);
@@ -181,16 +193,22 @@ test('startLiveBridge 互斥锁防并发双击、CLI 传参规范、stdout 分�
     assert.match(r1.token, /^[0-9a-f]{48}$/);
     assert.equal(spawnCalls.length, 1);
 
-    // 验证 openWallpaper + applyProperties 参数无全局指令
-    const openCall = execCalls.find((c) => c.args.includes('openWallpaper'));
+    // 验证冷启动 openWallpaper 走 detached + unref（永不因驻留不退出而被 SIGTERM 强杀）+ ready 后下发 applyProperties
+    assert.equal(weSpawnCalls.length, 1);
+    const weSp = weSpawnCalls[0];
+    assert.equal(weSp.spawnOpts.detached, true);
+    assert.equal(weSp.spawnOpts.stdio, 'ignore');
+    assert.equal(weSp.spawnOpts.windowsHide, false);
+    assert.equal(weSp.child.unrefCalled, true);
+    assert.equal(weSp.child.killed, false);
+    assert.ok(weSp.args.includes('openWallpaper'));
+    assert.ok(weSp.args.includes('-playInWindow'));
+    assert.ok(weSp.args.includes('ObsidianPrismScene'));
     const propsCall = execCalls.find((c) => c.args.includes('applyProperties'));
-    assert.ok(openCall);
-    assert.ok(openCall.args.includes('-playInWindow'));
-    assert.ok(openCall.args.includes('ObsidianPrismScene'));
     assert.ok(propsCall);
     assert.ok(propsCall.args.includes('-location'));
 
-    // 验证 WGC 桥 spawn 数组参数与 0 shell
+    // 验证 WGC 桥 spawn 数组参数与 0 shell（含 --wait-ms 18000）
     const sp = spawnCalls[0];
     assert.equal(sp.spawnOpts.windowsHide, true);
     assert.equal(sp.spawnOpts.shell, undefined);
@@ -199,6 +217,8 @@ test('startLiveBridge 互斥锁防并发双击、CLI 传参规范、stdout 分�
     assert.ok(sp.args.includes('--token'));
     assert.ok(sp.args.includes('--encoder'));
     assert.ok(sp.args.includes('h264_nvenc'));
+    assert.ok(sp.args.includes('--wait-ms'));
+    assert.ok(sp.args.includes('18000'));
     assert.ok(sp.args.includes('--parent-pid'));
     assert.ok(sp.args.includes(String(process.pid)));
 
@@ -228,10 +248,16 @@ test('startLiveBridge 互斥锁防并发双击、CLI 传参规范、stdout 分�
   const failRunner = createWgcRunner({
     dlcDir: 'C:\\PrismTest\\dlc',
     existsSync: () => true,
+    openWaitMs: 5,
     readyTimeoutMs: 200,
     weBridge: { closeSceneWindow: async () => { errCleanupClosed += 1; } },
     execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
-    spawnImpl: () => {
+    spawnImpl: (_f, args) => {
+      if (Array.isArray(args) && args.includes('openWallpaper')) {
+        const w = new EventEmitter();
+        w.unref = () => {};
+        return w;
+      }
       errChild = createFakeWgcChild({ autoReadyPort: 0, readyDelayMs: 10, failEvent: { event: 'error', code: 'hwnd_not_found', message: 'window missing' } });
       return errChild;
     },
@@ -266,10 +292,18 @@ test('requestBakeViaWgc Mock WS、真实 127.0.0.1 RFC6455 回环 WS 与 fallbac
   const mockRunner = createWgcRunner({
     dlcDir: 'C:\\PrismTest\\dlc',
     existsSync: () => true,
+    openWaitMs: 5,
     stopGraceMs: 10,
     weBridge: { closeSceneWindow: async () => ({ ok: true }) },
     execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
-    spawnImpl: () => createFakeWgcChild({ autoReadyPort: 56123, readyDelayMs: 5 }),
+    spawnImpl: (_f, args) => {
+      if (Array.isArray(args) && args.includes('openWallpaper')) {
+        const w = new EventEmitter();
+        w.unref = () => {};
+        return w;
+      }
+      return createFakeWgcChild({ autoReadyPort: 56123, readyDelayMs: 5 });
+    },
     wsConnectImpl: async (_url, handlers) => ({
       send(raw) {
         const msg = JSON.parse(raw);
@@ -393,6 +427,7 @@ test('WallpaperService + PrismDock RPC: select-steam live-wgc、不落盘 token�
     configPath,
     dlcDir,
     platform: 'win32',
+    openWaitMs: 5,
     stopGraceMs: 10,
     readyTimeoutMs: 250,
     detectEnvironmentImpl: async () => ({
@@ -411,7 +446,12 @@ test('WallpaperService + PrismDock RPC: select-steam live-wgc、不落盘 token�
       if (Array.isArray(args) && args.includes('closeWallpaper')) closeCalls += 1;
       cb(null, '', '');
     },
-    spawnImpl: () => {
+    spawnImpl: (_file, args) => {
+      if (Array.isArray(args) && args.includes('openWallpaper')) {
+        const w = new EventEmitter();
+        w.unref = () => {};
+        return w;
+      }
       spawnCount += 1;
       lastChild = createFakeWgcChild({ autoReadyPort: 57000 + spawnCount, readyDelayMs: 5 });
       return lastChild;

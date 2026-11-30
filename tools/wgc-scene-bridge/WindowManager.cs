@@ -29,12 +29,20 @@ internal sealed class WindowManager
         while (!ct.IsCancellationRequested)
         {
             var found = FindMatchingWindow(targetTitle);
-            if (found != IntPtr.Zero)
+            if (found != IntPtr.Zero && NativeInterop.IsWindowVisible(found))
             {
-                MainHwnd = found;
-                _renderHwnd = ResolveRenderChildHwnd(found);
-                ApplyBackgroundWindowStyles();
-                return found;
+                if (NativeInterop.IsIconic(found))
+                {
+                    NativeInterop.ShowWindow(found, NativeInterop.SW_SHOWNOACTIVATE);
+                }
+                if (NativeInterop.GetClientRect(found, out var rect)
+                    && (rect.Right - rect.Left) > 0
+                    && (rect.Bottom - rect.Top) > 0)
+                {
+                    MainHwnd = found;
+                    _renderHwnd = ResolveRenderChildHwnd(found);
+                    return found;
+                }
             }
             if (sw.ElapsedMilliseconds >= timeoutMs)
             {

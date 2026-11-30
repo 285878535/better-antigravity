@@ -290,7 +290,7 @@ internal sealed class LocalWebSocketServer : IDisposable
             headers[lines[i][..colon].Trim()] = lines[i][(colon + 1)..].Trim();
         }
 
-        if (headers.TryGetValue("Host", out var host) && !IsAllowedLoopbackHost(host))
+        if (!headers.TryGetValue("Host", out var host) || !IsAllowedLoopbackHost(host))
         {
             statusCode = 403;
             statusText = "Forbidden";
@@ -334,21 +334,35 @@ internal sealed class LocalWebSocketServer : IDisposable
 
     private bool IsAllowedLoopbackHost(string host)
     {
-        return host.Equals($"127.0.0.1:{BoundPort}", StringComparison.OrdinalIgnoreCase)
-            || host.Equals($"localhost:{BoundPort}", StringComparison.OrdinalIgnoreCase)
-            || host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
-            || host.Equals("localhost", StringComparison.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(host)) return false;
+        var h = host.Trim();
+        return h.Equals($"127.0.0.1:{BoundPort}", StringComparison.OrdinalIgnoreCase)
+            || h.Equals($"localhost:{BoundPort}", StringComparison.OrdinalIgnoreCase)
+            || h.Equals($"[::1]:{BoundPort}", StringComparison.OrdinalIgnoreCase)
+            || h.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
+            || h.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            || h.Equals("[::1]", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsAllowedOrigin(string origin)
     {
-        if (string.Equals(origin, "null", StringComparison.OrdinalIgnoreCase)) return true;
-        return origin.StartsWith("http://127.0.0.1", StringComparison.OrdinalIgnoreCase)
-            || origin.StartsWith("https://127.0.0.1", StringComparison.OrdinalIgnoreCase)
-            || origin.StartsWith("http://localhost", StringComparison.OrdinalIgnoreCase)
-            || origin.StartsWith("https://localhost", StringComparison.OrdinalIgnoreCase)
-            || origin.StartsWith("vscode-file://", StringComparison.OrdinalIgnoreCase)
-            || origin.StartsWith("file://", StringComparison.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(origin)) return false;
+        if (string.Equals(origin.Trim(), "null", StringComparison.OrdinalIgnoreCase)) return false;
+        if (!Uri.TryCreate(origin.Trim(), UriKind.Absolute, out var uri)) return false;
+
+        var scheme = uri.Scheme.ToLowerInvariant();
+        if (scheme is "vscode-file" or "app" or "plugin" or "chrome-extension")
+        {
+            return true;
+        }
+        if (scheme is "http" or "https")
+        {
+            var host = uri.Host.Trim().TrimStart('[').TrimEnd(']');
+            return host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
+                || host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+                || host.Equals("::1", StringComparison.OrdinalIgnoreCase);
+        }
+        return false;
     }
 
     private static string? ExtractQueryParam(string query, string key)
