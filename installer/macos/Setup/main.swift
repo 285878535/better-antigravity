@@ -58,7 +58,7 @@ enum InstallerCore {
     static let launchAgentFileName = "io.github.rmvdesi.obsidian-prism.plist"
     static let watcherExeName = "obsidian-prism-watcher"
     static let selfInstalledExeName = "obsidian-prism-installer"
-    static let launcherBundleName = "Antigravity Prism.app"
+    static let launcherBundleName = "Better Antigravity.app"
     static let launcherBundleId = "io.github.rmvdesi.obsidian-prism.launcher"
     static let launcherMarkerRelPath = "Contents/Resources/.obsidian-prism-launcher"
 
@@ -753,7 +753,7 @@ enum InstallerCore {
         }
     }
 
-    // MARK: - Lossless macOS Wrapper Launcher (~/Applications/Antigravity Prism.app)
+    // MARK: - Lossless macOS Wrapper Launcher (~/Applications/Better Antigravity.app)
 
     static func getDefaultLauncherDir() -> String {
         if let envDir = ProcessInfo.processInfo.environment["AG_PRISM_LAUNCHER_DIR"]?
@@ -941,7 +941,7 @@ enum InstallerCore {
           <key>CFBundleDevelopmentRegion</key>
           <string>en</string>
           <key>CFBundleDisplayName</key>
-          <string>Antigravity Prism</string>
+          <string>Better Antigravity</string>
           <key>CFBundleExecutable</key>
           <string>launch</string>
           <key>CFBundleIconFile</key>
@@ -951,7 +951,7 @@ enum InstallerCore {
           <key>CFBundleInfoDictionaryVersion</key>
           <string>6.0</string>
           <key>CFBundleName</key>
-          <string>Antigravity Prism</string>
+          <string>Better Antigravity</string>
           <key>CFBundlePackageType</key>
           <string>APPL</string>
           <key>CFBundleShortVersionString</key>
@@ -1007,7 +1007,7 @@ enum InstallerCore {
             "  NOT_FOUND_MSG=\(quotedNotFoundMsg)",
             "  /usr/bin/osascript - \"$NOT_FOUND_MSG\" <<'APPLESCRIPT' >/dev/null 2>&1 || true",
             "on run argv",
-            "  display dialog (item 1 of argv) with title \"Antigravity Prism\" buttons {\"OK\"} default button \"OK\"",
+            "  display dialog (item 1 of argv) with title \"Better Antigravity\" buttons {\"OK\"} default button \"OK\"",
             "end run",
             "APPLESCRIPT",
             "  exit 1",
@@ -1095,13 +1095,13 @@ enum InstallerCore {
             "    *zh*|*ZH*|*cn*|*CN*)",
             "      PROMPT_BTN=\"立即重启并开启\"",
             "      KEEP_BTN=\"保持现状\"",
-            "      PROMPT_TITLE=\"Antigravity Prism\"",
+            "      PROMPT_TITLE=\"Better Antigravity\"",
             "      PROMPT_MSG=\"$(printf '检测到 Antigravity 当前正在运行，但未开启光学桥接端口（--remote-debugging-port=0）。\\n\\n是否温和重启 Antigravity 以激活 Obsidian Prism？')\"",
             "      ;;",
             "    *)",
             "      PROMPT_BTN=\"Relaunch with Prism\"",
             "      KEEP_BTN=\"Keep Running\"",
-            "      PROMPT_TITLE=\"Antigravity Prism\"",
+            "      PROMPT_TITLE=\"Better Antigravity\"",
             "      PROMPT_MSG=\"$(printf 'Antigravity is currently running without --remote-debugging-port=0.\\n\\nGracefully relaunch Antigravity now to enable Obsidian Prism?')\"",
             "      ;;",
             "  esac",
@@ -2532,8 +2532,8 @@ final class InstallerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         // Optional lossless wrapper launcher checkbox (checked by default)
         launcherCheckbox = NSButton(
             checkboxWithTitle: InstallerI18n.tr(
-                "创建无损启动器（~/Applications/Antigravity Prism.app，可拖进 Dock 一键开启）",
-                "Create lossless launcher (~/Applications/Antigravity Prism.app, pin to Dock)"
+                "创建无损启动器（~/Applications/Better Antigravity.app，可拖进 Dock 一键开启）",
+                "Create lossless launcher (~/Applications/Better Antigravity.app, pin to Dock)"
             ),
             target: self,
             action: #selector(handleLauncherToggle)

@@ -843,14 +843,14 @@ test('macOS lossless wrapper launcher: sandbox creation, Info.plist/marker/scrip
     assert.equal(created.updated, false);
     assert.equal(created.iconCopied, true);
     assert.equal(created.targetApp, "/Users/O'Brien/My Apps/Antigravity.app");
-    assert.equal(path.basename(created.appPath), 'Antigravity Prism.app');
+    assert.equal(path.basename(created.appPath), 'Better Antigravity.app');
 
     // Verify Info.plist metadata
     const plist = fs.readFileSync(created.plistPath, 'utf8');
     assert.ok(plist.includes('<key>CFBundleIdentifier</key>'));
     assert.ok(plist.includes('<string>io.github.rmvdesi.obsidian-prism.launcher</string>'));
     assert.ok(plist.includes('<key>CFBundleName</key>'));
-    assert.ok(plist.includes('<string>Antigravity Prism</string>'));
+    assert.ok(plist.includes('<string>Better Antigravity</string>'));
     assert.ok(plist.includes('<key>CFBundleExecutable</key>'));
     assert.ok(plist.includes('<string>launch</string>'));
     assert.ok(plist.includes('<key>CFBundleIconFile</key>'));
@@ -908,7 +908,7 @@ test('macOS lossless wrapper launcher: sandbox creation, Info.plist/marker/scrip
     assert.equal(fs.existsSync(created.appPath), false);
 
     // 4) Fail-Closed: refuse to overwrite or delete unmanaged user app with the same name
-    const userApp = path.join(launcherDir, 'Antigravity Prism.app');
+    const userApp = path.join(launcherDir, 'Better Antigravity.app');
     fs.mkdirSync(path.join(userApp, 'Contents'), { recursive: true });
     fs.writeFileSync(
       path.join(userApp, 'Contents', 'Info.plist'),
@@ -997,7 +997,7 @@ test('macOS lossless wrapper launcher: sandbox creation, Info.plist/marker/scrip
     });
     assert.equal(noLauncherRes.ok, true);
     assert.equal(noLauncherRes.launcher.created, false);
-    assert.equal(fs.existsSync(path.join(e2eLauncherDir, 'Antigravity Prism.app')), false);
+    assert.equal(fs.existsSync(path.join(e2eLauncherDir, 'Better Antigravity.app')), false);
 
     // --create-launcher creates it and uninstallPlugin cleans it up
     const withLauncherRes = await installPluginMod.installPlugin({
@@ -1012,7 +1012,7 @@ test('macOS lossless wrapper launcher: sandbox creation, Info.plist/marker/scrip
     });
     assert.equal(withLauncherRes.ok, true);
     assert.equal(withLauncherRes.launcher.created, true);
-    assert.ok(fs.existsSync(path.join(e2eLauncherDir, 'Antigravity Prism.app', 'Contents', 'MacOS', 'launch')));
+    assert.ok(fs.existsSync(path.join(e2eLauncherDir, 'Better Antigravity.app', 'Contents', 'MacOS', 'launch')));
 
     const uninstallRes = await installPluginMod.uninstallPlugin({
       targetDir: pluginTarget,
@@ -1025,7 +1025,7 @@ test('macOS lossless wrapper launcher: sandbox creation, Info.plist/marker/scrip
     });
     assert.equal(uninstallRes.ok, true);
     assert.equal(uninstallRes.launcher.removed, true);
-    assert.equal(fs.existsSync(path.join(e2eLauncherDir, 'Antigravity Prism.app')), false);
+    assert.equal(fs.existsSync(path.join(e2eLauncherDir, 'Better Antigravity.app')), false);
   } finally {
     fs.rmSync(workDir, { recursive: true, force: true });
   }
@@ -1053,8 +1053,8 @@ test('macOS Swift Setup lossless launcher & Issue #37 100% bilingual i18n contra
   assert.ok(setupSwift.includes('"--create-launcher"'), 'Setup supports --create-launcher CLI flag');
   assert.ok(setupSwift.includes('"--no-launcher"'), 'Setup supports --no-launcher CLI flag');
   assert.ok(setupSwift.includes('NSButton(\n            checkboxWithTitle:'), 'Setup GUI adds default-checked checkbox for lossless launcher');
-  assert.ok(setupSwift.includes('创建无损启动器（~/Applications/Antigravity Prism.app，可拖进 Dock 一键开启）'), 'Setup GUI checkbox has Chinese label');
-  assert.ok(setupSwift.includes('Create lossless launcher (~/Applications/Antigravity Prism.app, pin to Dock)'), 'Setup GUI checkbox has English label');
+  assert.ok(setupSwift.includes('创建无损启动器（~/Applications/Better Antigravity.app，可拖进 Dock 一键开启）'), 'Setup GUI checkbox has Chinese label');
+  assert.ok(setupSwift.includes('Create lossless launcher (~/Applications/Better Antigravity.app, pin to Dock)'), 'Setup GUI checkbox has English label');
   assert.ok(setupSwift.includes('O_NOFOLLOW'), 'Swift launcher uses O_NOFOLLOW atomic writes');
   assert.ok(setupSwift.includes('io.github.rmvdesi.obsidian-prism.launcher'), 'Swift launcher uses canonical CFBundleIdentifier');
   assert.ok(setupSwift.includes('Contents/Resources/.obsidian-prism-launcher'), 'Swift launcher writes ownership marker file');

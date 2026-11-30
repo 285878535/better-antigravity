@@ -156,7 +156,7 @@ cd better-antigravity
 npm run install:plugin
 ```
 
-- **macOS Launch**: After installation, launch Antigravity via **`~/Applications/Antigravity Prism.app`** (pin it to your Dock for 1-click lossless launch).
+- **macOS Launch**: After installation, launch Antigravity via **`~/Applications/Better Antigravity.app`** (pin it to your Dock for 1-click lossless launch).
 - **Update**: Run `git pull && npm run install:plugin` to hot-sync without restarting Antigravity.
 - **Uninstall**: Run `npm run remove` to cleanly restore vanilla Antigravity.
 

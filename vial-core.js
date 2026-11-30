@@ -204,7 +204,7 @@
     };
   }
 
-  // ── WebGL2 Antigravity Prism 512K 光学水试管 Shader（深空电离 + 白昼高硼硅晴空蓝实验室玻璃） ──
+  // ── WebGL2 Better Antigravity 512K 光学水试管 Shader（深空电离 + 白昼高硼硅晴空蓝实验室玻璃） ──
   const VERT_SRC = `#version 300 es
     precision highp float;
     in vec2 a_pos;

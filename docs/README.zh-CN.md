@@ -134,7 +134,7 @@ cd better-antigravity
 npm run install:plugin
 ```
 
-- **macOS 启动方式**：安装完成后会自动生成 **`~/Applications/Antigravity Prism.app`**（可拖到程序坞 Dock），以后通过它启动即可无损加载插件。
+- **macOS 启动方式**：安装完成后会自动生成 **`~/Applications/Better Antigravity.app`**（可拖到程序坞 Dock），以后通过它启动即可无损加载插件。
 - **更新插件**：在项目目录执行 `git pull && npm run install:plugin`，自动热同步并重启后台 Daemon，无需重启 Antigravity。
 - **一键卸载**：执行 `npm run remove` 即可完整还原官方原貌。
 
