@@ -5,6 +5,37 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.0.9-beta.2] - 2026-12-01
+
+### English Summary
+
+Obsidian Prism `v1.0.9-beta.2` upgrades the Windows release pipeline to **SignPath Foundation `@v3.2` two-step code signing** (test-signing verification pass before production certificate issuance) and lands a focused batch of Class-A stability, crash, telemetry, and UI fixes.
+
+#### Security, Signing & Reliability
+- **SignPath Foundation `@v3.2` Two-Step Windows Signing Pipeline**: Upgraded `.github/workflows/release.yml` to pinned `signpath/github-action-submit-signing-request@v3.2` (`github-artifact-id` + `actions/upload-artifact@v7`) with strict two-step signing (`obsidian-prism-watcher.exe` signed first, embedded into the payload, then `obsidian-prism-installer.exe` signed). *(Note: `v1.0.9-beta.2` runs the SignPath `test-signing` verification policy prior to switching to the production SignPath Foundation certificate.)*
+- **Fix P0 Omni Large HTML Window Freeze (#220)**: Moved Ch2 Omni auxiliary preview bars and iframes into an isolated `#ag-prism-overlay-portal` layer (zero mutation of React-managed containers), added post-`await` `isConnected` guards, short-circuited subtree `textContent` probes (`<= 12` children), capped automatic HTML/SVG double-iframe preview at `128 KB` (manual preview button above limit), and excluded `commentable-content` in `host-i18n-runtime.js`.
+- **Prevent Windows PID-Reuse Archive Lock Deadlock**: Added `archive-lock-guard.mjs` and matching C# Watcher verification (20-minute TTL + `node`/`antigravity`/`agy` process-name check) so stale `.archive-task-active.json` locks can never deadlock when Windows recycles PIDs to unrelated apps.
+- **Clear CodeQL Alert #46**: Switched `src/channels/builders-core.cjs` locale serialization to `serializeJsonForEval` (`0 Open` CodeQL alerts).
+
+#### Bug Fixes & Polish
+- **SSH / Multi-Window 5h Quota Isolation (#199 / PR #217 + PR #219)**: Isolated metrics routing and quota cooldown per window/account scope (hardened with exported `clearQuota` and preserved 60s `GetUserStatus` TTL throttling), and retained static capsule glass skins on inactive split panes.
+- **Accurate Multimodal PDF Context Usage (#221)**: Calibrated non-compacted context usage in `metrics.mjs` via `Math.max(estimatedTokensUsed, chatModel.usage)` so long PDF inputs are no longer underestimated.
+- **Windows Native Titlebar Overlay Sync (#129 / PR #218)**: Synced `window.electronNative.setTitleBarOverlay` across theme switches, focus, and DPI resets (pure official API, zero `app.asar` changes, clean teardown).
+- **Chat Mode MCP Compatibility (#214)**: Stopped injecting deprecated tool names and dynamic MCP names into `customAgentConfig.toolNames` in Ch3 `sidebar-client.js`.
+- **UI, Caret, Scroll & CI Fixes**: Fixed pasted-image remove button `×` replaced by `+` (#224), fixed smooth caret left-shift before quote chips (#210), guarded against AutoScroll residual `min-height` bottom blackouts (PR #215), fixed 4px filename clipping on merged inline-diff chips (PR #222), fixed narrow-layout model selector icon alignment (PR #226), fixed bottom-right toast stacking gaps (PR #227), and fixed cross-day CI drift in `home-studio-storage-budget.test.mjs` (PR #228).
+
+---
+
+### 中文更新摘要
+
+`v1.0.9-beta.2` 正式接入 **SignPath Foundation `@v3.2` 两步双签流水线**（先跑通测试证书策略验证，验收通过后切换正式开源签名证书），并集中合入一批纯 A 类防卡死、遥测与界面修复：
+
+- **SignPath `@v3.2` 两步双签上线**：升级 `release.yml` 至锁定 40 位 SHA 的 `@v3.2` + `github-artifact-id` 模式，严格先签 `watcher.exe`、再嵌包签 `installer.exe`（本版使用 `test-signing` 测试策略跑通验证，下一步切换正式证书）。
+- **根治 P0 大型 `.html` 触发整窗白屏卡死（`#220`）**：将 Omni 辅助工具条与 iframe 迁出 React 托管容器改走独立 `#ag-prism-overlay-portal`、补齐 `await` 后 `isConnected` 守卫、短路大子树 `textContent` 扫描、对 `> 128 KB` HTML/SVG 关闭自动双层 iframe 改手动按钮，并在 `host-i18n` 豁免 `commentable-content`。
+- **归档锁防 Windows PID 复用永久死锁 & 清零 CodeQL `#46`**：新增 20 分钟 TTL 与进程名校验（同步更新 C# Watcher），根治重启后 PID 被无关软件复用导致清理按钮卡死；`builders-core.cjs` 改用 `serializeJsonForEval` 恢复 CodeQL `0 Open`。
+- **多窗/SSH 5h 额度隔离与长 PDF 上下文校准（`#199/#217/#219/#221`）**：加固吸收窗口/账号级额度隔离（补齐 `clearQuota` 导出并守住 60s RPC 节流）、非活跃分屏保留胶囊皮肤、多模态 PDF 上下文用量不再低估 5 倍。
+- **多项高感知小 Bug 一并修齐**：官方 `setTitleBarOverlay` 同步修复 Windows 标题栏白块（`#129/#218`）、Chat 模式勾选 MCP 报错（`#214`）、粘贴图片移除按钮 `×` 变 `+`（`#224`）、引用后平滑光标左偏（`#210`）、AutoScroll 残留底部黑屏（`#215`）、行内 diff 文件名 4px 裁剪（`#222`）、窄布局模型图标居中（`#226`）、Toast 堆叠空框（`#227`）及跨日测试必红（`#228`）。
+
 ## [1.0.9-beta.1] - 2026-11-29
 
 > **Pre-release Beta Train (`v1.0.9-beta.1`)**: First batched Beta release of the `v1.0.9` transition cycle. Fixes Turkish host localization settings mounting ([#207](https://github.com/RMvdesi/obsidian-prism/issues/207)), hardens Windows sidecar offline archive fast-fail & cross-platform CI parity ([PR #206](https://github.com/RMvdesi/obsidian-prism/pull/206)), and publishes the `v1.0.9` construction freeze zones & `Ch18+` reserved channel table ([`docs/ROADMAP.md`](./docs/ROADMAP.md)). **`v1.0.8` remains the active Stable release**; this pre-release does **not** ship an AGY Dock `.zip` package (stable releases only).
