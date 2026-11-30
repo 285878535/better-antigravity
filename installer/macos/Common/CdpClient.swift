@@ -1687,12 +1687,12 @@ enum CdpHelper {
         let laterBtn = InstallerI18n.tr("稍后手动重开", "Later")
         let relaunchBtn = InstallerI18n.tr("立即重新打开", "Relaunch Now")
         let dialogTitle = InstallerI18n.tr(
-            "Obsidian Prism · 恢复界面连接",
-            "Obsidian Prism · Restore UI Connection"
+            "Better Antigravity · 恢复界面连接",
+            "Better Antigravity · Restore UI Connection"
         )
         let dialogMessage = InstallerI18n.tr(
-            "检测到 Antigravity 已升级或无参启动，尚未开启本地光学桥接端口（--remote-debugging-port=0）。\n\n是否立即重新打开 Antigravity 以恢复 Obsidian Prism（黑曜棱镜）界面？",
-            "Antigravity appears to have updated or launched without the local optical bridge flag (--remote-debugging-port=0).\n\nRelaunch Antigravity now to restore the Obsidian Prism interface?"
+            "检测到 Antigravity 已升级或无参启动，尚未开启本地光学桥接端口（--remote-debugging-port=0）。\n\n是否立即重新打开 Antigravity 以恢复 Better Antigravity 界面？",
+            "Antigravity appears to have updated or launched without the local optical bridge flag (--remote-debugging-port=0).\n\nRelaunch Antigravity now to restore the Better Antigravity interface?"
         )
         let escMsg = escapeAppleScriptString(dialogMessage)
         let escTitle = escapeAppleScriptString(dialogTitle)

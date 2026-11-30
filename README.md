@@ -34,7 +34,28 @@ Clear 4-tier visual hierarchy & Harness Slate theme · One-click Git branch swit
 
 ---
 
-## What's New in Better Antigravity
+## Why Better Antigravity? (At a Glance)
+
+### ✨ New Features
+- **Built-in Mini IDE (`Cmd+Shift+E`)**: Split-pane file tree with `git status`, multi-tab syntax highlighting (`.vue` SFC supported), `Cmd+S` editing, and VS Code-style file ops (New, Cut/Copy/Paste, Rename, Delete, Reveal, Add to Chat).
+- **Top-Bar Git Branch Switcher**: Displays the current branch with a Git icon; click to search, switch, create branches, or checkout detached HEAD.
+- **One-Click Terminal (`Ctrl+\`` / `Cmd+J`)**: Toggle the built-in terminal in one click, or right-click **`>_`** to open the workspace in iTerm2 / Terminal.app.
+- **Drag-and-Drop Folder to Create Project**: Drop a folder onto the sidebar to auto-create the project and start a new chat (with duplicate check), or drop into the *Create Project* modal.
+- **Resizable & Collapsible Left Sidebar**: Drag the sidebar border to resize or collapse/expand natively, with automatic width persistence.
+- **Harness Slate Theme & User Message Bubbles**: DeepSeek Harness dark theme with 4-tier contrast, customizable user bubble backgrounds, and local `custom.css` hot-reload.
+- **Live-Preview Settings Drawer**: Non-blocking right-side drawer with instant preview, hold-to-peek, and centered modal toggle.
+
+### ⚡ Antigravity UX Optimizations
+- **Larger Image Previews & Multi-Image Paste**: Enlarged `76×76px` composer thumbnails with easy delete, plus duplicate-free multi-image clipboard paste.
+- **Codex-Style Account Footer**: Shows your real Google avatar, name, and plan badge (`Ultra`) in the bottom-left while keeping native *Settings* when signed out.
+- **5h & Weekly Quota Ticker**: Cycles `5h` and `Weekly` quota every 2.8s in the compact status bar, pausing on hover or open card.
+- **Quick Open in Built-in IDE**: Right-click chat file chips, *Files Edited* summary rows, or project `⋮` menus to jump straight into Mini IDE; hover file chips for full path tooltips.
+- **Cleaner Top Bar & Model Picker**: Unified borderless ghost top-bar icons with portal tooltips, removed the `10Ne` model badge, and fixed the top-right toggle background mismatch.
+- **Instant Language Sync & Upstream Fixes**: Live-syncs UI & menus with host language, fixes *New Project* menu translation delay, and includes upstream fixes (`#210`, `#214`, `#199`, `#212`).
+
+---
+
+## Feature Details & Screenshots
 
 Every new feature is 100% plugin-side with its own on/off toggle in the settings drawer:
 

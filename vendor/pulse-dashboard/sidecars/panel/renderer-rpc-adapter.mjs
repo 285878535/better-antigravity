@@ -1047,6 +1047,13 @@ const execWithLs = async (activeLs) => {
         userStatus: {
           email: typeof us.email === 'string' ? us.email : undefined,
           name: typeof us.name === 'string' ? us.name : undefined,
+          profilePictureUrl: typeof us.profilePictureUrl === 'string' && us.profilePictureUrl.length <= 131072 && (us.profilePictureUrl.startsWith('data:image/') || us.profilePictureUrl.startsWith('https://')) ? us.profilePictureUrl : undefined,
+          userTier: us.userTier && typeof us.userTier === 'object'
+            ? { id: typeof us.userTier.id === 'string' ? us.userTier.id : undefined, name: typeof us.userTier.name === 'string' ? us.userTier.name : undefined }
+            : undefined,
+          planStatus: us.planStatus && us.planStatus.planInfo && typeof us.planStatus.planInfo === 'object'
+            ? { planInfo: { planName: typeof us.planStatus.planInfo.planName === 'string' ? us.planStatus.planInfo.planName : undefined, teamsTier: typeof us.planStatus.planInfo.teamsTier === 'string' ? us.planStatus.planInfo.teamsTier : undefined } }
+            : undefined,
           cascadeModelConfigData: {
             clientModelConfigs: cfgs.slice(0, 256).map((c) => ({
               label: c && c.label,

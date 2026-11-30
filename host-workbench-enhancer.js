@@ -1850,6 +1850,40 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         return node && node.nodeName.toLowerCase() === 'svg' ? document.importNode(node, true) : null;
       }
 
+      function createBranchIconSvg() {
+        const NS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(NS, 'svg');
+        svg.setAttribute('width', '14');
+        svg.setAttribute('height', '14');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '2');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        svg.style.flexShrink = '0';
+        const line = document.createElementNS(NS, 'line');
+        line.setAttribute('x1', '6'); line.setAttribute('y1', '3');
+        line.setAttribute('x2', '6'); line.setAttribute('y2', '15');
+        const c1 = document.createElementNS(NS, 'circle');
+        c1.setAttribute('cx', '18'); c1.setAttribute('cy', '6'); c1.setAttribute('r', '3');
+        const c2 = document.createElementNS(NS, 'circle');
+        c2.setAttribute('cx', '6'); c2.setAttribute('cy', '18'); c2.setAttribute('r', '3');
+        const path = document.createElementNS(NS, 'path');
+        path.setAttribute('d', 'M18 9a9 9 0 0 1-9 9');
+        svg.append(line, c1, c2, path);
+        return svg;
+      }
+
+      function isZhBranchUi() {
+        const sbTxt = (
+          document.querySelector('[data-testid="new-conversation-button"]')?.textContent ||
+          document.querySelector('[data-testid="settings-button"]')?.textContent || ''
+        ).trim();
+        if (sbTxt) return /[\u4e00-\u9fff]/.test(sbTxt);
+        return String(document.documentElement?.lang || navigator.language || '').toLowerCase().startsWith('zh');
+      }
+
       function renderPill(pill) {
         if (!pill) return;
         if (!state.branch) {
@@ -1859,8 +1893,7 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         pill.hidden = false;
         const label = state.detached ? `detached: ${state.branch}` : state.branch;
         pill.textContent = '';
-        const iconEl = createSvgEl(BRANCH_SVG);
-        if (iconEl) pill.appendChild(iconEl);
+        pill.appendChild(createBranchIconSvg());
         const nameEl = document.createElement('span');
         nameEl.className = 'ag-git-branch-name';
         nameEl.textContent = label;
@@ -1869,7 +1902,10 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         chevEl.textContent = '\u25BE';
         pill.appendChild(nameEl);
         pill.appendChild(chevEl);
-        pill.title = `${state.repoRoot || ''}\nBranch: ${label} (click to switch)`;
+        const tip = isZhBranchUi() ? `切换 Git 分支 (${label})` : `Switch Git Branch (${label})`;
+        pill.removeAttribute('title');
+        pill.setAttribute('data-ag-tip', tip);
+        pill.setAttribute('aria-label', tip);
       }
 
       function isGitBranchEnabled() {
@@ -2364,7 +2400,13 @@ cachedThemeSig: cachedThemeSample?.sig || null,
       };
 
       function isZhUi() {
-        const l = String(document.documentElement?.getAttribute?.('data-ag-cs-lang') || document.documentElement?.lang || navigator.language || '').toLowerCase();
+        const sbTxt = (
+          document.querySelector('[data-testid="new-conversation-button"]')?.textContent ||
+          document.querySelector('[data-testid="settings-button"]')?.textContent ||
+          ''
+        ).trim();
+        if (sbTxt) return /[\u4e00-\u9fff]/.test(sbTxt);
+        const l = String(document.documentElement?.lang || document.documentElement?.getAttribute?.('data-ag-cs-lang') || navigator.language || '').toLowerCase();
         return l.startsWith('zh');
       }
 
@@ -3380,6 +3422,11 @@ cachedThemeSig: cachedThemeSample?.sig || null,
                 renderTree();
               }
             });
+            row.addEventListener('contextmenu', (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              openTreeContextMenu(ev.clientX, ev.clientY, ent);
+            });
             container.appendChild(row);
             if (isOpen) {
               const kids = state.dirCache.get(ent.relPath) || [];
@@ -3402,6 +3449,11 @@ cachedThemeSig: cachedThemeSample?.sig || null,
               row.appendChild(gst);
             }
             row.addEventListener('click', () => openFile(ent.relPath));
+            row.addEventListener('contextmenu', (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              openTreeContextMenu(ev.clientX, ev.clientY, ent);
+            });
             container.appendChild(row);
           }
         }
@@ -3454,6 +3506,11 @@ cachedThemeSig: cachedThemeSample?.sig || null,
               row.appendChild(gst);
             }
             row.addEventListener('click', () => openFile(m.relPath));
+            row.addEventListener('contextmenu', (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              openTreeContextMenu(ev.clientX, ev.clientY, { name: m.name, relPath: m.relPath, isDir: false });
+            });
             treeBox.appendChild(row);
           }
           return;
@@ -3474,7 +3531,14 @@ cachedThemeSig: cachedThemeSample?.sig || null,
       let saveStatusTimer = null;
 
       function isZhIde() {
-        return String(document.documentElement?.getAttribute?.('data-ag-cs-lang') || navigator.language || '').toLowerCase().startsWith('zh');
+        const sbTxt = (
+          document.querySelector('[data-testid="new-conversation-button"]')?.textContent ||
+          document.querySelector('[data-testid="settings-button"]')?.textContent ||
+          ''
+        ).trim();
+        if (sbTxt) return /[\u4e00-\u9fff]/.test(sbTxt);
+        const l = String(document.documentElement?.lang || document.documentElement?.getAttribute?.('data-ag-cs-lang') || navigator.language || '').toLowerCase();
+        return l.startsWith('zh');
       }
 
       function insertTextIntoComposer(text) {
@@ -3669,6 +3733,290 @@ cachedThemeSig: cachedThemeSample?.sig || null,
           b.type = 'button';
           b.className = 'ag-ide-code-ctx-item';
           if (it.primary) b.classList.add('is-primary');
+          b.textContent = it.label;
+          b.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            closeCodeCtxMenu();
+            it.onClick();
+          });
+          menu.appendChild(b);
+        }
+
+        document.body.appendChild(menu);
+        const r = menu.getBoundingClientRect();
+        menu.style.left = `${Math.max(8, Math.min(window.innerWidth - r.width - 8, x))}px`;
+        menu.style.top = `${Math.max(8, Math.min(window.innerHeight - r.height - 8, y))}px`;
+        codeCtxMenu = menu;
+        document.addEventListener('mousedown', onCodeCtxOutside, true);
+      }
+
+      function openTreePromptModal({ title, subtitle, initialValue, withInput = true, confirmLabel, danger = false, onConfirm }) {
+        const zh = isZhIde();
+        const bd = document.createElement('div');
+        bd.className = 'ag-ide-prompt-backdrop';
+        bd.setAttribute('data-ag-owned', '1');
+        bd.setAttribute('data-ag-no-i18n', '');
+        const box = document.createElement('div');
+        box.className = 'ag-ide-prompt-box';
+        const ttl = document.createElement('div');
+        ttl.className = 'ag-ide-prompt-title';
+        ttl.textContent = title;
+        box.appendChild(ttl);
+        if (subtitle) {
+          const sub = document.createElement('div');
+          sub.className = 'ag-ide-prompt-sub';
+          sub.textContent = subtitle;
+          box.appendChild(sub);
+        }
+        let inp = null;
+        if (withInput) {
+          inp = document.createElement('input');
+          inp.type = 'text';
+          inp.className = 'ag-ide-prompt-input';
+          inp.value = initialValue || '';
+          box.appendChild(inp);
+        }
+        const actions = document.createElement('div');
+        actions.className = 'ag-ide-prompt-actions';
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'ag-ide-prompt-btn';
+        cancelBtn.textContent = zh ? '取消' : 'Cancel';
+        const okBtn = document.createElement('button');
+        okBtn.type = 'button';
+        okBtn.className = `ag-ide-prompt-btn ${danger ? 'is-danger' : 'is-primary'}`;
+        okBtn.textContent = confirmLabel || (zh ? '确定' : 'Confirm');
+        actions.append(cancelBtn, okBtn);
+        box.appendChild(actions);
+        bd.appendChild(box);
+        const close = () => bd.remove();
+        const submit = async () => {
+          const val = inp ? inp.value.trim() : '';
+          if (withInput && !val) return;
+          close();
+          await onConfirm(val);
+        };
+        cancelBtn.addEventListener('click', close);
+        okBtn.addEventListener('click', submit);
+        bd.addEventListener('mousedown', (ev) => { if (ev.target === bd) close(); });
+        bd.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Escape') { ev.preventDefault(); close(); }
+          if (ev.key === 'Enter') { ev.preventDefault(); submit(); }
+        });
+        document.body.appendChild(bd);
+        if (inp) {
+          inp.focus();
+          const dot = inp.value.lastIndexOf('.');
+          if (dot > 0) inp.setSelectionRange(0, dot);
+          else inp.select();
+        } else {
+          okBtn.focus();
+        }
+      }
+
+      let treeClipboard = null;
+
+      async function reloadTreeDir(relDir) {
+        const dir = String(relDir || '').replace(/^\/+|\/+$/g, '');
+        await loadDir(dir);
+        if (dir) state.expanded.add(dir);
+        renderTree();
+      }
+
+      function openTreeContextMenu(x, y, ent) {
+        closeCodeCtxMenu();
+        if (!ent || !ent.relPath) return;
+        const zh = isZhIde();
+        const relPath = String(ent.relPath).replace(/^\/+|\/+$/g, '');
+        const absPath = state.root ? `${state.root.replace(/\/+$/, '')}/${relPath}` : relPath;
+        const parentDir = ent.isDir ? relPath : (relPath.includes('/') ? relPath.slice(0, relPath.lastIndexOf('/')) : '');
+        const menu = document.createElement('div');
+        menu.id = 'ag-ide-code-ctx-menu';
+        menu.className = 'ag-ide-code-ctx-menu';
+        menu.setAttribute('data-ag-owned', '1');
+        menu.setAttribute('data-ag-no-i18n', '');
+        const mention = `@${relPath}`;
+        const items = [
+          {
+            label: zh ? `引入到对话 (${mention})` : `Add to Chat (${mention})`,
+            primary: true,
+            onClick: () => insertTextIntoComposer(`${mention} `),
+          },
+          { sep: true },
+        ];
+        if (ent.isDir) {
+          items.push(
+            {
+              label: zh ? '新建文件…' : 'New File…',
+              onClick: () => openTreePromptModal({
+                title: zh ? '新建文件' : 'New File',
+                subtitle: `${parentDir}/`,
+                initialValue: '',
+                confirmLabel: zh ? '创建' : 'Create',
+                onConfirm: async (name) => {
+                  const targetRel = parentDir ? `${parentDir}/${name}` : name;
+                  const r = await callWs('workspace-create-entry', { repoRoot: state.root, relPath: targetRel, isDir: false });
+                  if (r?.ok) {
+                    await reloadTreeDir(parentDir);
+                    await openFile(r.relPath);
+                  }
+                },
+              }),
+            },
+            {
+              label: zh ? '新建文件夹…' : 'New Folder…',
+              onClick: () => openTreePromptModal({
+                title: zh ? '新建文件夹' : 'New Folder',
+                subtitle: `${parentDir}/`,
+                initialValue: '',
+                confirmLabel: zh ? '创建' : 'Create',
+                onConfirm: async (name) => {
+                  const targetRel = parentDir ? `${parentDir}/${name}` : name;
+                  const r = await callWs('workspace-create-entry', { repoRoot: state.root, relPath: targetRel, isDir: true });
+                  if (r?.ok) await reloadTreeDir(parentDir);
+                },
+              }),
+            },
+            {
+              label: zh ? '在访达中显示' : 'Reveal in Finder',
+              onClick: () => callWs('workspace-reveal-path', { repoRoot: state.root, relPath }),
+            },
+            {
+              label: zh ? '在外部终端中打开' : 'Open in External Terminal',
+              onClick: () => callWs('workspace-open-external-terminal', { repoRoot: state.root, relDir: relPath }),
+            }
+          );
+        } else {
+          items.push(
+            {
+              label: zh ? '在访达中显示' : 'Reveal in Finder',
+              onClick: () => callWs('workspace-reveal-path', { repoRoot: state.root, relPath }),
+            },
+            {
+              label: zh ? '使用系统默认程序打开' : 'Open with Default App',
+              onClick: () => callWs('workspace-open-default-app', { repoRoot: state.root, relPath }),
+            }
+          );
+        }
+        items.push(
+          { sep: true },
+          {
+            label: zh ? '剪切' : 'Cut',
+            onClick: () => {
+              treeClipboard = { mode: 'cut', relPath, name: ent.name || relPath.split('/').pop() || '', isDir: !!ent.isDir };
+            },
+          },
+          {
+            label: zh ? '复制' : 'Copy',
+            onClick: () => {
+              treeClipboard = { mode: 'copy', relPath, name: ent.name || relPath.split('/').pop() || '', isDir: !!ent.isDir };
+            },
+          }
+        );
+        if (treeClipboard && treeClipboard.relPath) {
+          const clip = treeClipboard;
+          const destDir = parentDir;
+          items.push({
+            label: zh ? `粘贴 (${clip.name})` : `Paste (${clip.name})`,
+            onClick: async () => {
+              if (clip.mode === 'cut') {
+                const newRel = destDir ? `${destDir}/${clip.name}` : clip.name;
+                if (newRel === clip.relPath) return;
+                const oldDir = clip.relPath.includes('/') ? clip.relPath.slice(0, clip.relPath.lastIndexOf('/')) : '';
+                const r = await callWs('workspace-rename-entry', { repoRoot: state.root, oldRelPath: clip.relPath, newRelPath: newRel });
+                if (r?.ok) {
+                  treeClipboard = null;
+                  const tab = state.tabs.find((t) => t.relPath === clip.relPath);
+                  if (tab) {
+                    tab.relPath = r.relPath;
+                    tab.name = r.relPath.split('/').pop() || clip.name;
+                    if (state.activeRel === clip.relPath) state.activeRel = r.relPath;
+                  }
+                  await reloadTreeDir(oldDir);
+                  if (destDir !== oldDir) await reloadTreeDir(destDir);
+                  renderWorkbench();
+                }
+              } else {
+                const r = await callWs('workspace-copy-entry', { repoRoot: state.root, srcRelPath: clip.relPath, destDirRelPath: destDir });
+                if (r?.ok) await reloadTreeDir(destDir);
+              }
+            },
+          });
+        }
+        items.push(
+          { sep: true },
+          {
+            label: zh ? '复制绝对路径' : 'Copy Path',
+            onClick: () => navigator.clipboard?.writeText?.(absPath).catch(() => {}),
+          },
+          {
+            label: zh ? '复制相对路径' : 'Copy Relative Path',
+            onClick: () => navigator.clipboard?.writeText?.(relPath).catch(() => {}),
+          },
+          { sep: true },
+          {
+            label: zh ? '重命名…' : 'Rename…',
+            onClick: () => openTreePromptModal({
+              title: zh ? '重命名' : 'Rename',
+              subtitle: relPath,
+              initialValue: ent.name || relPath.split('/').pop() || '',
+              confirmLabel: zh ? '重命名' : 'Rename',
+              onConfirm: async (newName) => {
+                const baseDir = relPath.includes('/') ? relPath.slice(0, relPath.lastIndexOf('/')) : '';
+                const newRel = baseDir ? `${baseDir}/${newName}` : newName;
+                if (newRel === relPath) return;
+                const r = await callWs('workspace-rename-entry', { repoRoot: state.root, oldRelPath: relPath, newRelPath: newRel });
+                if (r?.ok) {
+                  const tab = state.tabs.find((t) => t.relPath === relPath);
+                  if (tab) {
+                    tab.relPath = r.relPath;
+                    tab.name = r.relPath.split('/').pop() || newName;
+                    if (state.activeRel === relPath) state.activeRel = r.relPath;
+                  }
+                  await reloadTreeDir(baseDir);
+                  renderWorkbench();
+                }
+              },
+            }),
+          },
+          {
+            label: zh ? '删除' : 'Delete',
+            danger: true,
+            onClick: () => openTreePromptModal({
+              title: zh ? `确认删除${ent.isDir ? '文件夹' : '文件'}？` : `Delete ${ent.isDir ? 'folder' : 'file'}?`,
+              subtitle: relPath,
+              withInput: false,
+              danger: true,
+              confirmLabel: zh ? '删除' : 'Delete',
+              onConfirm: async () => {
+                const baseDir = relPath.includes('/') ? relPath.slice(0, relPath.lastIndexOf('/')) : '';
+                const r = await callWs('workspace-delete-entry', { repoRoot: state.root, relPath });
+                if (r?.ok) {
+                  state.tabs = state.tabs.filter((t) => t.relPath !== relPath && !t.relPath.startsWith(`${relPath}/`));
+                  if (state.activeRel === relPath || state.activeRel.startsWith(`${relPath}/`)) {
+                    state.activeRel = state.tabs[0]?.relPath || '';
+                  }
+                  await reloadTreeDir(baseDir);
+                  renderWorkbench();
+                }
+              },
+            }),
+          }
+        );
+
+        for (const it of items) {
+          if (it.sep) {
+            const sep = document.createElement('div');
+            sep.className = 'ag-ide-ctx-sep';
+            menu.appendChild(sep);
+            continue;
+          }
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'ag-ide-code-ctx-item';
+          if (it.primary) b.classList.add('is-primary');
+          if (it.danger) b.classList.add('is-danger');
           b.textContent = it.label;
           b.addEventListener('click', (ev) => {
             ev.preventDefault();
@@ -4233,13 +4581,12 @@ cachedThemeSig: cachedThemeSample?.sig || null,
           btn.id = BTN_ID;
           btn.type = 'button';
           btn.className = 'ag-mini-ide-btn';
-          btn.title = 'Mini VS Code Workspace Explorer (Cmd+Shift+E)';
+          const ideTip = isZhIde() ? '内置 IDE 工作台 (Cmd+Shift+E)' : 'Built-in IDE (Cmd+Shift+E)';
+          btn.setAttribute('data-ag-tip', ideTip);
+          btn.setAttribute('aria-label', ideTip);
           btn.setAttribute('data-ag-owned', '1');
           btn.setAttribute('data-ag-no-i18n', '');
           btn.appendChild(IDE_ICONS.files());
-          const lbl = document.createElement('span');
-          lbl.textContent = 'Files';
-          btn.appendChild(lbl);
           btn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -4253,9 +4600,11 @@ cachedThemeSig: cachedThemeSample?.sig || null,
           termBtn.id = TERM_BTN_ID;
           termBtn.type = 'button';
           termBtn.className = 'ag-mini-ide-btn ag-quick-term-btn';
-          termBtn.title = isZhIde()
-            ? '一键终端 (Ctrl+` / Cmd+J) · 右键用外部终端打开'
-            : 'Toggle Terminal (Ctrl+` / Cmd+J) · Right-click for external terminal';
+          const termTip = isZhIde()
+            ? '终端 (Ctrl+` / 右键外部终端)'
+            : 'Terminal (Ctrl+` / Right-click external)';
+          termBtn.setAttribute('data-ag-tip', termTip);
+          termBtn.setAttribute('aria-label', termTip);
           termBtn.setAttribute('data-ag-owned', '1');
           termBtn.setAttribute('data-ag-no-i18n', '');
           termBtn.appendChild(IDE_ICONS.terminal());
@@ -4357,7 +4706,8 @@ cachedThemeSig: cachedThemeSample?.sig || null,
           ]);
           icon.style.color = '#6C8EC9';
           item.appendChild(icon);
-          item.appendChild(document.createTextNode(isZhIde() ? '在内置 IDE 中显示' : 'Show in Built-in IDE'));
+          const menuIsZh = /[\u4e00-\u9fff]/.test((revealItem.textContent || '').trim());
+          item.appendChild(document.createTextNode(menuIsZh ? '在内置 IDE 中显示' : 'Show in Built-in IDE'));
           item.addEventListener('click', (ev) => {
             ev.preventDefault();
             ev.stopPropagation();
@@ -4377,8 +4727,87 @@ cachedThemeSig: cachedThemeSample?.sig || null,
       });
       if (document.body) btnMo.observe(document.body, { childList: true, subtree: true });
       document.addEventListener('keydown', onGlobalShortcut, true);
+      // Right-click menu on "Files Edited" summary card rows ([data-testid="changed-files-card-file"])
+      const onChangedFileContextMenu = (e) => {
+        const row = e.target?.closest?.('[data-testid="changed-files-card-file"]');
+        if (!row) return;
+        const nameEl = row.querySelector('span.truncate') || row.children?.[1];
+        const dirEl = row.children?.[2];
+        const fileName = (nameEl?.textContent || '').trim();
+        const dirText = (dirEl?.textContent || '').trim();
+        if (!fileName) return;
+        e.preventDefault();
+        e.stopPropagation();
+        closeCodeCtxMenu();
+        const zh = isZhIde();
+        const normDir = dirText.replace(/\\/g, '/').replace(/\/+$/, '');
+        const absPath = normDir.startsWith('/') || /^[A-Za-z]:\//.test(normDir)
+          ? `${normDir}/${fileName}`
+          : (state.root ? `${state.root.replace(/\/+$/, '')}/${normDir ? `${normDir}/` : ''}${fileName}` : `${normDir ? `${normDir}/` : ''}${fileName}`);
+        const normRoot = state.root ? state.root.replace(/\\/g, '/').replace(/\/+$/, '') : '';
+        const relPath = normRoot && absPath.startsWith(`${normRoot}/`)
+          ? absPath.slice(normRoot.length + 1)
+          : (normDir && !normDir.startsWith('/') ? `${normDir}/${fileName}` : fileName);
+        const menu = document.createElement('div');
+        menu.id = 'ag-ide-code-ctx-menu';
+        menu.className = 'ag-ide-code-ctx-menu';
+        menu.setAttribute('data-ag-owned', '1');
+        menu.setAttribute('data-ag-no-i18n', '');
+        const items = [
+          {
+            label: zh ? '在内置 IDE 中显示' : 'Show in Built-in IDE',
+            primary: true,
+            onClick: () => openDrawer({ absPath, relPath, reveal: true }),
+          },
+          {
+            label: zh ? '在访达中显示' : 'Reveal in Finder',
+            onClick: () => callWs('workspace-reveal-path', { repoRoot: state.root || normDir, relPath }),
+          },
+          { sep: true },
+          {
+            label: zh ? `引入到对话 (@${relPath})` : `Add to Chat (@${relPath})`,
+            onClick: () => insertTextIntoComposer(`@${relPath} `),
+          },
+          {
+            label: zh ? '复制绝对路径' : 'Copy Path',
+            onClick: () => navigator.clipboard?.writeText?.(absPath).catch(() => {}),
+          },
+          {
+            label: zh ? '复制相对路径' : 'Copy Relative Path',
+            onClick: () => navigator.clipboard?.writeText?.(relPath).catch(() => {}),
+          },
+        ];
+        for (const it of items) {
+          if (it.sep) {
+            const sep = document.createElement('div');
+            sep.className = 'ag-ide-ctx-sep';
+            menu.appendChild(sep);
+            continue;
+          }
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'ag-ide-code-ctx-item';
+          if (it.primary) b.classList.add('is-primary');
+          b.textContent = it.label;
+          b.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            closeCodeCtxMenu();
+            it.onClick();
+          });
+          menu.appendChild(b);
+        }
+        document.body.appendChild(menu);
+        const r = menu.getBoundingClientRect();
+        menu.style.left = `${Math.max(8, Math.min(window.innerWidth - r.width - 8, e.clientX))}px`;
+        menu.style.top = `${Math.max(8, Math.min(window.innerHeight - r.height - 8, e.clientY))}px`;
+        codeCtxMenu = menu;
+        document.addEventListener('mousedown', onCodeCtxOutside, true);
+      };
+
       document.addEventListener('pointerdown', onProjectOptsClick, true);
       document.addEventListener('click', onProjectOptsClick, true);
+      document.addEventListener('contextmenu', onChangedFileContextMenu, true);
 
       window.__agOpenMiniIde = openDrawer;
       window.__agToggleQuickTerminal = toggleQuickTerminal;
@@ -4389,8 +4818,767 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         document.removeEventListener('keydown', onGlobalShortcut, true);
         document.removeEventListener('pointerdown', onProjectOptsClick, true);
         document.removeEventListener('click', onProjectOptsClick, true);
+        document.removeEventListener('contextmenu', onChangedFileContextMenu, true);
         document.getElementById(BTN_ID)?.remove();
         document.getElementById(TERM_BTN_ID)?.remove();
+      };
+    })();
+  }
+
+  // === Better Antigravity (jiaxingxing) — Multi-Image Paste & Drag-Drop Folder to Add Project ===
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    try { window.__agInputEnhancementsDestroy?.(); } catch {}
+    (() => {
+      const syntheticPasteEvents = new WeakSet();
+      const DROP_OVERLAY_ID = 'ag-ba-folder-drop-overlay';
+      let dropOverlayEl = null;
+      let dragDepth = 0;
+
+      function isZhHost() {
+        const sbTxt = (
+          document.querySelector('[data-testid="new-conversation-button"]')?.textContent ||
+          document.querySelector('[data-testid="settings-button"]')?.textContent ||
+          ''
+        ).trim();
+        if (sbTxt) return /[\u4e00-\u9fff]/.test(sbTxt);
+        return String(document.documentElement?.lang || navigator.language || '').toLowerCase().startsWith('zh');
+      }
+
+      // 1) Multi-image paste support in composer (avoid duplicate read across files & items)
+      const onComposerPaste = (e) => {
+        if (syntheticPasteEvents.has(e)) return;
+        const box = e.target?.closest?.('[data-testid="agent-input-box"]');
+        if (!box || !e.clipboardData) return;
+        const imgFiles = [];
+        const seen = new Set();
+        const addFile = (f) => {
+          if (!f || !String(f.type || '').startsWith('image/')) return;
+          const sig = `${f.name || ''}:${f.size || 0}:${f.type || ''}`;
+          if (seen.has(sig)) return;
+          seen.add(sig);
+          imgFiles.push(f);
+        };
+        const rawFiles = e.clipboardData.files ? Array.from(e.clipboardData.files) : [];
+        if (rawFiles.length > 0) {
+          for (const f of rawFiles) addFile(f);
+        } else if (e.clipboardData.items && e.clipboardData.items.length) {
+          for (const it of Array.from(e.clipboardData.items)) {
+            if (it.kind === 'file' && String(it.type || '').startsWith('image/')) {
+              try { addFile(it.getAsFile()); } catch {}
+            }
+          }
+        }
+        if (imgFiles.length < 2) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const target = e.target;
+        imgFiles.forEach((file, idx) => {
+          setTimeout(() => {
+            try {
+              const dt = new DataTransfer();
+              dt.items.add(file);
+              const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+              syntheticPasteEvents.add(ev);
+              target.dispatchEvent(ev);
+            } catch {}
+          }, idx * 95);
+        });
+      };
+
+      // 1b) Instant host-i18n scan when opening "New Project" popover
+      const onAddProjectBtnClick = (e) => {
+        const btn = e.target?.closest?.('[data-testid="sidebar-add-project-button"]');
+        if (!btn) return;
+        const scan = () => { try { window.__agPrismHostI18n?.scan?.(); } catch {} };
+        requestAnimationFrame(scan);
+        setTimeout(scan, 35);
+        setTimeout(scan, 120);
+      };
+
+      let toastTimer = null;
+      function showBriefToast(msg) {
+        if (!msg) return;
+        let el = document.getElementById('ag-ba-brief-toast');
+        if (!el) {
+          el = document.createElement('div');
+          el.id = 'ag-ba-brief-toast';
+          el.className = 'ag-ba-brief-toast';
+          el.setAttribute('data-ag-owned', '1');
+          el.setAttribute('data-ag-no-i18n', '');
+          document.body.appendChild(el);
+        }
+        el.textContent = msg;
+        el.style.opacity = '1';
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          if (el) el.style.opacity = '0';
+          setTimeout(() => el?.remove(), 220);
+        }, 2600);
+      }
+
+      function normalizeFsPath(p) {
+        let s = String(p || '').trim();
+        if (!s) return '';
+        if (s.startsWith('file://')) {
+          try { s = decodeURIComponent(s.replace(/^file:\/\//i, '')); } catch { s = s.replace(/^file:\/\//i, ''); }
+        }
+        s = s.replace(/\\/g, '/').replace(/\/+$/, '');
+        if (/^\/[A-Za-z]:\//.test(s)) s = s.slice(1);
+        return s.toLowerCase();
+      }
+
+      function findExistingProjectByPath(rawPath) {
+        const target = normalizeFsPath(rawPath);
+        if (!target) return null;
+        const base = target.split('/').filter(Boolean).pop() || '';
+        const snap = window.__agPrismMetricsBridge?.getLatestSnapshot?.() || window.__agPrismMetricsLast;
+        const convs = Array.isArray(snap?.conversations) ? snap.conversations : [];
+        const knownPaths = new Set();
+        for (const c of convs) {
+          const ws = Array.isArray(c?.workspaces) ? c.workspaces : [];
+          for (const w of ws) {
+            const u = typeof w === 'string' ? w : (w?.workspaceFolderAbsoluteUri || w?.gitRootAbsoluteUri || w?.uri || w?.path || '');
+            const np = normalizeFsPath(u);
+            if (np) knownPaths.add(np);
+          }
+        }
+        if (knownPaths.has(target)) return base || target;
+        const headers = Array.from(document.querySelectorAll('[data-testid="project-header"]'));
+        for (const h of headers) {
+          const lbl = String(h.getAttribute('data-project-label') || h.textContent || '').trim();
+          if (!lbl) continue;
+          const low = lbl.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+          if (low.includes('/') && target.endsWith('/' + low)) return lbl;
+          if (low === base) {
+            const hasDifferentKnown = Array.from(knownPaths).some((kp) => kp.endsWith('/' + base) && kp !== target);
+            if (!hasDifferentKnown) return lbl;
+          }
+        }
+        return null;
+      }
+
+      // 2) Drag-and-drop folder onto left sidebar OR inside "Create Project" dialog
+      function getSidebarPane() {
+        return document.querySelector('[data-testid="sidebar-split"] > div:first-child');
+      }
+
+      function findCreateProjectDialog() {
+        const dlgs = Array.from(document.querySelectorAll('[role="dialog"]'));
+        for (let i = dlgs.length - 1; i >= 0; i--) {
+          const dlg = dlgs[i];
+          const addBtn = Array.from(dlg.querySelectorAll('button')).find((b) =>
+            /添加文件夹|Add Folder/i.test((b.textContent || '').trim())
+          );
+          if (addBtn) return { dlg, addBtn };
+        }
+        return null;
+      }
+
+      function findOnAddFolderFn(addBtn) {
+        if (!addBtn) return null;
+        const fk = Object.keys(addBtn).find((k) => k.startsWith('__reactFiber'));
+        let cur = fk ? addBtn[fk] : null;
+        for (let i = 0; i < 14 && cur; i++, cur = cur.return) {
+          if (typeof cur.memoizedProps?.onAddFolder === 'function') {
+            return cur.memoizedProps.onAddFolder;
+          }
+        }
+        return null;
+      }
+
+      function extractDroppedPaths(dataTransfer) {
+        const files = Array.from(dataTransfer?.files || []);
+        const items = Array.from(dataTransfer?.items || []);
+        const getPath = window.electronNative?.getPathForFile;
+        const paths = [];
+        for (let i = 0; i < files.length; i++) {
+          const f = files[i];
+          let p = '';
+          try {
+            if (typeof getPath === 'function') p = getPath(f) || '';
+          } catch {}
+          if (!p && typeof f.path === 'string') p = f.path;
+          if (!p) continue;
+          try {
+            const entry = items[i]?.webkitGetAsEntry?.();
+            if (entry && entry.isFile) {
+              const parent = p.replace(/[\\/][^\\/]+$/, '');
+              if (parent) p = parent;
+            }
+          } catch {}
+          if (p && !paths.includes(p)) paths.push(p);
+        }
+        return paths;
+      }
+
+      function pathToFileUri(rawPath) {
+        const norm = String(rawPath || '').replace(/\\/g, '/').replace(/\/+$/, '');
+        if (!norm) return '';
+        if (norm.startsWith('file://')) return norm;
+        const prefixed = norm.startsWith('/') ? norm : '/' + norm;
+        return 'file://' + prefixed
+          .split('/')
+          .map((seg, idx) => (idx === 1 && /^[A-Za-z]:$/.test(seg) ? seg : encodeURIComponent(seg)))
+          .join('/');
+      }
+
+      async function ensureCreateProjectDialogAndAdd(paths, opts = {}) {
+        const autoSubmit = opts && opts.autoSubmit === true;
+        if (!paths.length) return false;
+        let found = findCreateProjectDialog();
+        if (!found) {
+          const addProjBtn = document.querySelector('[data-testid="sidebar-add-project-button"]');
+          if (!addProjBtn) return false;
+          addProjBtn.click();
+          await new Promise((r) => setTimeout(r, 200));
+          const newProjBtn = Array.from(
+            document.querySelectorAll('[role="dialog"] button, [role="menu"] [role="menuitem"], button')
+          ).find((b) => /^(New Project|新建项目|创建项目|新增项目|新建專案|建立專案)$/i.test((b.textContent || '').trim()));
+          if (newProjBtn) newProjBtn.click();
+          for (let tries = 0; tries < 18; tries++) {
+            await new Promise((r) => setTimeout(r, 100));
+            found = findCreateProjectDialog();
+            if (found) break;
+          }
+        }
+        if (!found) return false;
+        const onAddFolder = findOnAddFolderFn(found.addBtn);
+        if (!onAddFolder) return false;
+        let added = 0;
+        for (const rawPath of paths) {
+          const uri = pathToFileUri(rawPath);
+          if (!uri) continue;
+          try {
+            onAddFolder(uri);
+            added += 1;
+          } catch {}
+        }
+        if (added > 0 && autoSubmit) {
+          await new Promise((r) => setTimeout(r, 160));
+          const curDlg = findCreateProjectDialog()?.dlg || found.dlg;
+          const nextBtn = curDlg && Array.from(curDlg.querySelectorAll('button')).find((b) =>
+            /^(Next|下一步|创建|Create)$/i.test((b.textContent || '').trim())
+          );
+          if (nextBtn && !nextBtn.disabled) nextBtn.click();
+        }
+        return added > 0;
+      }
+
+      function ensureCreateDialogDropHint() {
+        const found = findCreateProjectDialog();
+        if (!found) return;
+        if (found.dlg.querySelector('.ag-ba-create-drop-hint')) return;
+        const box = found.addBtn.parentElement;
+        if (!box || !box.parentElement) return;
+        const hint = document.createElement('div');
+        hint.className = 'ag-ba-create-drop-hint';
+        hint.setAttribute('data-ag-owned', '1');
+        hint.setAttribute('data-ag-no-i18n', '');
+        const dlgIsZh = /[\u4e00-\u9fff]/.test((found.addBtn.textContent || '').trim()) || isZhHost();
+        hint.textContent = dlgIsZh
+          ? '提示：支持直接从访达拖入文件夹到此弹窗'
+          : 'Tip: You can also drag & drop folder(s) here';
+        box.parentElement.insertBefore(hint, box.nextSibling);
+      }
+
+      function showDropOverlay(hostEl, msg) {
+        if (!hostEl) return;
+        if (!dropOverlayEl || !dropOverlayEl.isConnected || dropOverlayEl.parentElement !== hostEl) {
+          dropOverlayEl?.remove();
+          dropOverlayEl = document.createElement('div');
+          dropOverlayEl.id = DROP_OVERLAY_ID;
+          dropOverlayEl.className = 'ag-ba-folder-drop-overlay';
+          dropOverlayEl.setAttribute('data-ag-owned', '1');
+          dropOverlayEl.setAttribute('data-ag-no-i18n', '');
+          if (getComputedStyle(hostEl).position === 'static') hostEl.style.position = 'relative';
+          hostEl.appendChild(dropOverlayEl);
+        }
+        dropOverlayEl.textContent = msg;
+        dropOverlayEl.hidden = false;
+      }
+
+      function hideDropOverlay() {
+        dragDepth = 0;
+        if (dropOverlayEl) dropOverlayEl.hidden = true;
+      }
+
+      function hasFilesInDrag(e) {
+        const types = Array.from(e.dataTransfer?.types || []);
+        return types.includes('Files');
+      }
+
+      function resolveDropZone(target) {
+        const projDlg = findCreateProjectDialog();
+        if (projDlg && projDlg.dlg.contains(target)) {
+          return {
+            host: projDlg.dlg,
+            kind: 'dialog',
+            msg: isZhHost() ? '松开以添加项目文件夹' : 'Drop folder(s) to add to project',
+          };
+        }
+        const sb = getSidebarPane();
+        if (sb && sb.contains(target)) {
+          return {
+            host: sb,
+            kind: 'sidebar',
+            msg: isZhHost() ? '松开以创建新项目' : 'Drop folder(s) to create project',
+          };
+        }
+        return null;
+      }
+
+      const onDragEnter = (e) => {
+        if (!hasFilesInDrag(e)) return;
+        const zone = resolveDropZone(e.target);
+        if (!zone) {
+          hideDropOverlay();
+          return;
+        }
+        dragDepth += 1;
+        e.preventDefault();
+        showDropOverlay(zone.host, zone.msg);
+      };
+
+      const onDragOver = (e) => {
+        if (!hasFilesInDrag(e)) return;
+        const zone = resolveDropZone(e.target);
+        if (!zone) {
+          hideDropOverlay();
+          return;
+        }
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        showDropOverlay(zone.host, zone.msg);
+      };
+
+      const onDragLeave = (e) => {
+        const zone = resolveDropZone(e.target);
+        if (!zone) return;
+        if (e.relatedTarget && zone.host.contains(e.relatedTarget)) return;
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0 || !e.relatedTarget) hideDropOverlay();
+      };
+
+      const onDrop = async (e) => {
+        if (!hasFilesInDrag(e)) return;
+        const zone = resolveDropZone(e.target);
+        if (!zone) return;
+        e.preventDefault();
+        e.stopPropagation();
+        hideDropOverlay();
+        const paths = extractDroppedPaths(e.dataTransfer);
+        if (!paths.length) return;
+        if (zone.kind === 'sidebar') {
+          const existing = [];
+          const fresh = [];
+          for (const p of paths) {
+            const hit = findExistingProjectByPath(p);
+            if (hit) existing.push(hit);
+            else fresh.push(p);
+          }
+          if (!fresh.length) {
+            const name = existing[0] || '';
+            showBriefToast(isZhHost() ? `项目已存在：${name}` : `Project already exists: ${name}`);
+            return;
+          }
+          await ensureCreateProjectDialogAndAdd(fresh, { autoSubmit: true });
+          return;
+        }
+        await ensureCreateProjectDialogAndAdd(paths, { autoSubmit: false });
+      };
+
+      // 3) Bottom-left sidebar footer: Codex-style user name + plan badge
+      let cachedUserProfile = null;
+      let userFooterTimer = null;
+      function applySidebarUserFooter(profile) {
+        if (!profile || (!profile.name && !profile.email)) return;
+        const btn = document.querySelector('[data-testid="settings-button"]');
+        if (!btn) return;
+        const displayName = profile.name || String(profile.email || '').split('@')[0] || '';
+        if (!displayName) return;
+        const tierRaw = String(profile.tier || '').trim();
+        const planText = tierRaw
+          .replace(/^Google\s+AI\s+/i, '')
+          .replace(/^Antigravity\s+/i, '')
+          .trim();
+        const avatarUrl = typeof profile.avatar === 'string' ? profile.avatar.trim() : '';
+        if (
+          btn.dataset.agUserFooterName === displayName &&
+          btn.dataset.agUserFooterPlan === planText &&
+          btn.dataset.agUserFooterHasAvatar === (avatarUrl ? '1' : '0') &&
+          btn.querySelector('.ag-ba-user-name')
+        ) {
+          return;
+        }
+        btn.classList.add('ag-ba-user-footer-btn');
+        btn.dataset.agUserFooterName = displayName;
+        btn.dataset.agUserFooterPlan = planText;
+        btn.dataset.agUserFooterHasAvatar = avatarUrl ? '1' : '0';
+        btn.setAttribute('data-ag-no-i18n', '');
+        btn.title = profile.email ? `${displayName} (${profile.email})` : displayName;
+        while (btn.firstChild) btn.removeChild(btn.firstChild);
+        if (avatarUrl) {
+          const img = document.createElement('img');
+          img.className = 'ag-ba-user-avatar-img';
+          img.src = avatarUrl;
+          img.alt = displayName;
+          img.referrerPolicy = 'no-referrer';
+          img.onerror = () => {
+            const fb = document.createElement('span');
+            fb.className = 'ag-ba-user-avatar';
+            fb.textContent = displayName.trim().charAt(0).toUpperCase() || 'U';
+            img.replaceWith(fb);
+          };
+          btn.appendChild(img);
+        } else {
+          const av = document.createElement('span');
+          av.className = 'ag-ba-user-avatar';
+          av.textContent = displayName.trim().charAt(0).toUpperCase() || 'U';
+          btn.appendChild(av);
+        }
+        const nm = document.createElement('span');
+        nm.className = 'ag-ba-user-name';
+        nm.textContent = displayName;
+        btn.appendChild(nm);
+        if (planText) {
+          const pl = document.createElement('span');
+          pl.className = 'ag-ba-user-plan';
+          pl.textContent = planText;
+          btn.appendChild(pl);
+        }
+      }
+
+      async function fetchAndApplyUserFooter(retries = 2) {
+        if (cachedUserProfile) {
+          applySidebarUserFooter(cachedUserProfile);
+          return;
+        }
+        try {
+          const bridge = window.__agPrismRepoBridge;
+          if (bridge && typeof bridge.call === 'function') {
+            let res = await bridge.call('workspace-user-profile', {});
+            if ((!res?.profile || !res.profile.avatar) && window.__agPrismMetricsBridge?.getMetrics) {
+              try { await window.__agPrismMetricsBridge.getMetrics({ force: true }); } catch {}
+              res = await bridge.call('workspace-user-profile', {});
+            }
+            if (res && res.ok && res.profile && (res.profile.name || res.profile.email)) {
+              cachedUserProfile = res.profile;
+              applySidebarUserFooter(cachedUserProfile);
+              return;
+            }
+          }
+        } catch {}
+        if (retries > 0) {
+          userFooterTimer = setTimeout(() => fetchAndApplyUserFooter(retries - 1), 2500);
+        }
+      }
+
+      // 4) 5h <-> Weekly quota vertical ticker in #ag-prism-pulse-bar (every 2.8s, pauses on hover/open card)
+      let quotaTickerTimer = null;
+      let quotaTickerPhase = 'five';
+      function ensureQuotaTickerStyle(sr) {
+        if (!sr || sr.getElementById('ag-ba-quota-ticker-css')) return;
+        const st = document.createElement('style');
+        st.id = 'ag-ba-quota-ticker-css';
+        st.textContent = [
+          '@keyframes ag-ba-qt-in{0%{opacity:0;transform:translateY(7px)}100%{opacity:1;transform:translateY(0)}}',
+          '.bar[data-ba-qt="week"] .chip[data-card="five"]{display:none!important}',
+          '.bar[data-ba-qt="week"] .chip[data-card="week"]{display:inline-flex!important;animation:ag-ba-qt-in .26s cubic-bezier(.22,1,.36,1) both}',
+          '.bar[data-ba-qt="five"] .chip[data-card="week"]{display:none!important}',
+          '.bar[data-ba-qt="five"] .chip[data-card="five"]{display:inline-flex!important;animation:ag-ba-qt-in .26s cubic-bezier(.22,1,.36,1) both}',
+        ].join('');
+        sr.appendChild(st);
+      }
+      function tickQuotaBar() {
+        const host = document.getElementById('ag-prism-pulse-bar');
+        const sr = host?.shadowRoot;
+        if (!sr) return;
+        ensureQuotaTickerStyle(sr);
+        const bar = sr.querySelector('.bar');
+        if (!bar) return;
+        if (host.matches(':hover') || sr.querySelector('.chip[aria-expanded="true"]')) return;
+        const fiveVal = (sr.getElementById('five-balance')?.textContent || '').trim();
+        const weekVal = (sr.getElementById('week-balance')?.textContent || '').trim();
+        if (!weekVal || weekVal === '--' || !fiveVal || fiveVal === '--') {
+          bar.removeAttribute('data-ba-qt');
+          return;
+        }
+        quotaTickerPhase = quotaTickerPhase === 'five' ? 'week' : 'five';
+        bar.setAttribute('data-ba-qt', quotaTickerPhase);
+      }
+      quotaTickerTimer = setInterval(tickQuotaBar, 2800);
+
+      // 5) Left sidebar resizable sash + native collapse/expand delegation ([data-testid="sidebar-toggle"])
+      const SB_W_KEY = 'ag-ba:leftSidebarWidth';
+      let sbSashEl = null;
+      let sbToggleBtn = null;
+
+      function isHostSidebarCollapsed() {
+        const sb = document.querySelector('[data-testid="sidebar-split"] > div:first-child');
+        if (!sb) return false;
+        const st = sb.getAttribute('style') || '';
+        if (/width:\s*0px\b/.test(st)) return true;
+        return sb.getBoundingClientRect().width < 20;
+      }
+
+      function toggleNativeSidebar() {
+        const nativeBtn = document.querySelector('[data-testid="sidebar-toggle"]');
+        if (nativeBtn) nativeBtn.click();
+      }
+
+      function applySavedSidebarState() {
+        try {
+          localStorage.removeItem('ag-ba:leftSidebarCollapsed');
+          const w = Number(localStorage.getItem(SB_W_KEY));
+          if (Number.isFinite(w) && w >= 180 && w <= 520) {
+            document.documentElement.style.setProperty('--ag-ba-sb-w', `${Math.round(w)}px`);
+            document.documentElement.setAttribute('data-ag-ba-sb-w', '1');
+          }
+        } catch {}
+        syncSidebarToggleGlyph();
+      }
+
+      function syncSidebarToggleGlyph() {
+        const collapsed = isHostSidebarCollapsed();
+        const hasAttr = document.documentElement.hasAttribute('data-ag-ba-sb-collapsed');
+        if (collapsed && !hasAttr) document.documentElement.setAttribute('data-ag-ba-sb-collapsed', '1');
+        else if (!collapsed && hasAttr) document.documentElement.removeAttribute('data-ag-ba-sb-collapsed');
+        if (!sbToggleBtn) return;
+        const nextGlyph = collapsed ? '\u203A' : '\u2039';
+        if (sbToggleBtn.textContent !== nextGlyph) sbToggleBtn.textContent = nextGlyph;
+        const tip = collapsed
+          ? (isZhHost() ? '展开侧边栏' : 'Expand Sidebar')
+          : (isZhHost() ? '收起侧边栏（也可向左拖到底）' : 'Collapse Sidebar (or drag left)');
+        if (sbToggleBtn.getAttribute('data-ag-tip') !== tip) {
+          sbToggleBtn.setAttribute('data-ag-tip', tip);
+          sbToggleBtn.setAttribute('aria-label', tip);
+        }
+      }
+
+      function ensureSidebarSash() {
+        const sp = document.querySelector('[data-testid="sidebar-split"]');
+        if (!sp || sp.children.length < 3) return;
+        const divider = sp.children[1];
+        if (!divider) return;
+        if (sbSashEl && sbSashEl.isConnected && sbSashEl.parentElement === divider) {
+          syncSidebarToggleGlyph();
+          return;
+        }
+        sbSashEl?.remove();
+        const sash = document.createElement('div');
+        sash.id = 'ag-ba-sidebar-sash';
+        sash.className = 'ag-ba-sidebar-sash';
+        sash.setAttribute('data-ag-owned', '1');
+        sash.setAttribute('data-ag-no-i18n', '');
+        const btn = document.createElement('button');
+        btn.id = 'ag-ba-sidebar-toggle-pill';
+        btn.type = 'button';
+        btn.className = 'ag-ba-sidebar-toggle-pill';
+        btn.setAttribute('data-ag-owned', '1');
+        btn.setAttribute('data-ag-no-i18n', '');
+        btn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+        btn.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          hideTopbarTip();
+          toggleNativeSidebar();
+          setTimeout(syncSidebarToggleGlyph, 80);
+          setTimeout(syncSidebarToggleGlyph, 320);
+        });
+        sash.appendChild(btn);
+
+        sash.addEventListener('dblclick', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (isHostSidebarCollapsed()) toggleNativeSidebar();
+          document.documentElement.style.setProperty('--ag-ba-sb-w', '256px');
+          document.documentElement.setAttribute('data-ag-ba-sb-w', '1');
+          try { localStorage.setItem(SB_W_KEY, '256'); } catch {}
+          setTimeout(syncSidebarToggleGlyph, 120);
+        });
+
+        sash.addEventListener('pointerdown', (ev) => {
+          if (ev.button !== 0) return;
+          if (ev.target === btn || btn.contains(ev.target)) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          hideTopbarTip();
+          try { sash.setPointerCapture(ev.pointerId); } catch {}
+          const startCollapsed = isHostSidebarCollapsed();
+          const sbPane = sp.children[0];
+          const startW = startCollapsed ? 0 : Math.round(sbPane.getBoundingClientRect().width || 256);
+          const startX = ev.clientX;
+          let moved = false;
+          let latestW = startW;
+          let toggledDuringDrag = false;
+          document.documentElement.setAttribute('data-ag-ba-sb-dragging', '1');
+
+          const onMove = (mv) => {
+            const dx = mv.clientX - startX;
+            if (Math.abs(dx) > 3) moved = true;
+            const nextW = startW + dx;
+            if (startCollapsed) {
+              if (!toggledDuringDrag && nextW >= 48) {
+                toggledDuringDrag = true;
+                toggleNativeSidebar();
+                document.documentElement.removeAttribute('data-ag-ba-sb-collapsed');
+              }
+              if (toggledDuringDrag) {
+                const clamped = Math.max(180, Math.min(Math.min(500, window.innerWidth - 520), Math.round(nextW)));
+                latestW = clamped;
+                document.documentElement.style.setProperty('--ag-ba-sb-w', `${clamped}px`);
+                document.documentElement.setAttribute('data-ag-ba-sb-w', '1');
+                syncSidebarToggleGlyph();
+              }
+              return;
+            }
+            if (nextW < 140) {
+              latestW = 0;
+              if (!toggledDuringDrag) {
+                toggledDuringDrag = true;
+                toggleNativeSidebar();
+              }
+              syncSidebarToggleGlyph();
+              return;
+            }
+            if (toggledDuringDrag && nextW >= 160) {
+              toggledDuringDrag = false;
+              toggleNativeSidebar();
+            }
+            const clamped = Math.max(180, Math.min(Math.min(500, window.innerWidth - 520), Math.round(nextW)));
+            latestW = clamped;
+            document.documentElement.style.setProperty('--ag-ba-sb-w', `${clamped}px`);
+            document.documentElement.setAttribute('data-ag-ba-sb-w', '1');
+            syncSidebarToggleGlyph();
+          };
+
+          const onUp = () => {
+            window.removeEventListener('pointermove', onMove, true);
+            window.removeEventListener('pointerup', onUp, true);
+            window.removeEventListener('pointercancel', onUp, true);
+            document.documentElement.removeAttribute('data-ag-ba-sb-dragging');
+            if (!moved && startCollapsed) {
+              toggleNativeSidebar();
+            } else if (latestW >= 180 && moved) {
+              try { localStorage.setItem(SB_W_KEY, String(latestW)); } catch {}
+            }
+            setTimeout(syncSidebarToggleGlyph, 80);
+            setTimeout(syncSidebarToggleGlyph, 320);
+          };
+
+          window.addEventListener('pointermove', onMove, true);
+          window.addEventListener('pointerup', onUp, true);
+          window.addEventListener('pointercancel', onUp, true);
+        });
+
+        divider.appendChild(sash);
+        sbSashEl = sash;
+        sbToggleBtn = btn;
+        syncSidebarToggleGlyph();
+      }
+
+      applySavedSidebarState();
+      ensureSidebarSash();
+
+      let dlgHintMo = null;
+      let dlgHintRaf = 0;
+      if (document.body) {
+        dlgHintMo = new MutationObserver(() => {
+          if (dlgHintRaf) return;
+          dlgHintRaf = requestAnimationFrame(() => {
+            dlgHintRaf = 0;
+            ensureCreateDialogDropHint();
+            ensureSidebarSash();
+            if (cachedUserProfile) applySidebarUserFooter(cachedUserProfile);
+          });
+        });
+        dlgHintMo.observe(document.body, { childList: true, subtree: true });
+      }
+      ensureCreateDialogDropHint();
+      fetchAndApplyUserFooter(8);
+
+      // 4b) Portal tooltip on document.body for [data-ag-tip] top-bar buttons (never clipped by overflow)
+      let topbarTipEl = null;
+      let activeTipHost = null;
+      function showTopbarTip(btn) {
+        const text = btn?.getAttribute?.('data-ag-tip');
+        if (!text) return;
+        activeTipHost = btn;
+        if (!topbarTipEl || !topbarTipEl.isConnected) {
+          topbarTipEl = document.getElementById('ag-ba-topbar-tip') || document.createElement('div');
+          topbarTipEl.id = 'ag-ba-topbar-tip';
+          topbarTipEl.className = 'ag-ba-topbar-tip';
+          topbarTipEl.setAttribute('data-ag-owned', '1');
+          topbarTipEl.setAttribute('data-ag-no-i18n', '');
+          document.body.appendChild(topbarTipEl);
+        }
+        topbarTipEl.textContent = text;
+        const r = btn.getBoundingClientRect();
+        topbarTipEl.style.left = '0px';
+        topbarTipEl.style.top = '0px';
+        topbarTipEl.classList.add('is-open');
+        const tw = topbarTipEl.offsetWidth || 120;
+        const left = Math.max(8, Math.min(window.innerWidth - tw - 8, Math.round(r.left + r.width / 2 - tw / 2)));
+        const top = Math.round(r.bottom + 8);
+        topbarTipEl.style.left = `${left}px`;
+        topbarTipEl.style.top = `${top}px`;
+      }
+      function hideTopbarTip() {
+        activeTipHost = null;
+        if (topbarTipEl) topbarTipEl.classList.remove('is-open');
+      }
+      const onTipOver = (e) => {
+        const btn = e.target?.closest?.('[data-ag-tip]');
+        if (!btn) return;
+        if (btn !== activeTipHost) showTopbarTip(btn);
+      };
+      const onTipOut = (e) => {
+        if (!activeTipHost) return;
+        const next = e.relatedTarget;
+        if (next && activeTipHost.contains(next)) return;
+        hideTopbarTip();
+      };
+
+      document.addEventListener('pointerover', onTipOver, true);
+      document.addEventListener('pointerout', onTipOut, true);
+      document.addEventListener('pointerdown', hideTopbarTip, true);
+
+      document.addEventListener('paste', onComposerPaste, true);
+      document.addEventListener('click', onAddProjectBtnClick, true);
+      document.addEventListener('dragenter', onDragEnter, true);
+      document.addEventListener('dragover', onDragOver, true);
+      document.addEventListener('dragleave', onDragLeave, true);
+      document.addEventListener('drop', onDrop, true);
+      window.addEventListener('blur', hideDropOverlay);
+      window.__agDropProjectFolders = ensureCreateProjectDialogAndAdd;
+      window.__agFindExistingProjectByPath = findExistingProjectByPath;
+
+      window.__agInputEnhancementsDestroy = () => {
+        hideDropOverlay();
+        clearTimeout(toastTimer);
+        clearTimeout(userFooterTimer);
+        clearInterval(quotaTickerTimer);
+        if (dlgHintRaf) { cancelAnimationFrame(dlgHintRaf); dlgHintRaf = 0; }
+        if (dlgHintMo) { dlgHintMo.disconnect(); dlgHintMo = null; }
+        document.removeEventListener('pointerover', onTipOver, true);
+        document.removeEventListener('pointerout', onTipOut, true);
+        document.removeEventListener('pointerdown', hideTopbarTip, true);
+        document.getElementById('ag-ba-topbar-tip')?.remove();
+        document.getElementById('ag-ba-sidebar-sash')?.remove();
+        document.removeEventListener('paste', onComposerPaste, true);
+        document.removeEventListener('click', onAddProjectBtnClick, true);
+        document.removeEventListener('dragenter', onDragEnter, true);
+        document.removeEventListener('dragover', onDragOver, true);
+        document.removeEventListener('dragleave', onDragLeave, true);
+        document.removeEventListener('drop', onDrop, true);
+        window.removeEventListener('blur', hideDropOverlay);
+        document.getElementById(DROP_OVERLAY_ID)?.remove();
+        document.getElementById('ag-ba-brief-toast')?.remove();
+        document.querySelectorAll('.ag-ba-create-drop-hint').forEach((el) => el.remove());
+        const sr = document.getElementById('ag-prism-pulse-bar')?.shadowRoot;
+        sr?.getElementById('ag-ba-quota-ticker-css')?.remove();
+        sr?.querySelector('.bar')?.removeAttribute('data-ba-qt');
+        dropOverlayEl = null;
       };
     })();
   }

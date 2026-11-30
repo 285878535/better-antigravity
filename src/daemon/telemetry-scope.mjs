@@ -15,6 +15,11 @@ import storageMessages from '../utils/service-messages-storage.cjs';
 const { resolveServiceLocale } = serviceLocale;
 const { getStorageMessage } = storageMessages;
 
+let lastRendererUserProfile = null;
+export function getCachedUserProfile() {
+  return lastRendererUserProfile;
+}
+
 function sanitizeScopeSegment(raw) {
   let s = String(raw || '').trim();
   if (!s) return '';
@@ -374,6 +379,20 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
       const raw = res.data;
       if (method === 'Probe') return raw;
       if (method === 'GetUserStatus') {
+        const us = raw?.userStatus && typeof raw.userStatus === 'object' ? raw.userStatus : null;
+        if (us) {
+          const name = typeof us.name === 'string' ? us.name.trim() : '';
+          const email = typeof us.email === 'string' ? us.email.trim() : '';
+          const avatar = typeof us.profilePictureUrl === 'string' ? us.profilePictureUrl.trim() : '';
+          const tier =
+            (typeof us.userTier?.name === 'string' && us.userTier.name.trim()) ||
+            (typeof us.planStatus?.planInfo?.planName === 'string' && us.planStatus.planInfo.planName.trim()) ||
+            '';
+          if (name || email || tier || avatar) {
+            lastRendererUserProfile = { name, email, tier, avatar };
+            tel._rendererUserProfile = lastRendererUserProfile;
+          }
+        }
         const normalized = normalizeRendererUserStatus(raw);
         const labels = extractModelLabelMap(normalized);
         if (labels.size > 0) {

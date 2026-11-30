@@ -260,16 +260,136 @@ export async function handleWorkspaceAction(action, payload = {}) {
   }
 
   if (action === 'workspace-open-external-terminal') {
+    const cleanDir = typeof payload.relDir === 'string' ? payload.relDir.replace(/^\/+|\/+$/g, '') : '';
+    const normRoot = path.resolve(root);
+    const targetDir = cleanDir ? path.resolve(normRoot, cleanDir) : normRoot;
+    const safeDir = targetDir === normRoot || targetDir.startsWith(normRoot + path.sep) ? targetDir : normRoot;
     if (process.platform === 'darwin') {
       const hasIterm = fs.existsSync('/Applications/iTerm.app');
       try {
-        await execFileAsync('open', ['-a', hasIterm ? 'iTerm' : 'Terminal', root], { timeout: 5000 });
-        return { ok: true, root, app: hasIterm ? 'iTerm' : 'Terminal' };
+        await execFileAsync('open', ['-a', hasIterm ? 'iTerm' : 'Terminal', safeDir], { timeout: 5000 });
+        return { ok: true, root: safeDir, app: hasIterm ? 'iTerm' : 'Terminal' };
       } catch (err) {
         return { ok: false, error: String(err?.message || err) };
       }
     }
     return { ok: false, error: 'External terminal shortcut currently supports macOS' };
+  }
+
+  const resolveSafeTarget = (relPath) => {
+    const clean = String(relPath || '').replace(/^\/+|\/+$/g, '');
+    const target = clean ? path.resolve(root, clean) : root;
+    const normRoot = path.resolve(root);
+    if (target !== normRoot && !target.startsWith(normRoot + path.sep)) return null;
+    return target;
+  };
+
+  if (action === 'workspace-open-default-app') {
+    const target = resolveSafeTarget(payload.relPath);
+    if (!target || !fs.existsSync(target)) return { ok: false, error: 'Path not found' };
+    try {
+      if (process.platform === 'darwin') {
+        await execFileAsync('open', [target], { timeout: 5000 });
+      } else if (process.platform === 'win32') {
+        await execFileAsync('explorer.exe', [target], { timeout: 5000 });
+      } else {
+        await execFileAsync('xdg-open', [target], { timeout: 5000 });
+      }
+      return { ok: true, path: target };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  }
+
+  if (action === 'workspace-reveal-path') {
+    const target = resolveSafeTarget(payload.relPath);
+    if (!target || !fs.existsSync(target)) return { ok: false, error: 'Path not found' };
+    try {
+      if (process.platform === 'darwin') {
+        await execFileAsync('open', ['-R', target], { timeout: 5000 });
+      } else if (process.platform === 'win32') {
+        await execFileAsync('explorer.exe', [`/select,${target}`], { timeout: 5000 });
+      } else {
+        await execFileAsync('xdg-open', [path.dirname(target)], { timeout: 5000 });
+      }
+      return { ok: true, path: target };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  }
+
+  if (action === 'workspace-create-entry') {
+    const target = resolveSafeTarget(payload.relPath);
+    if (!target || target === path.resolve(root)) return { ok: false, error: 'Invalid path' };
+    if (fs.existsSync(target)) return { ok: false, error: 'Target already exists' };
+    try {
+      if (payload.isDir) {
+        fs.mkdirSync(target, { recursive: true });
+      } else {
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, '', { flag: 'wx' });
+      }
+      return { ok: true, relPath: path.relative(root, target).replace(/\\/g, '/') };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  }
+
+  if (action === 'workspace-rename-entry') {
+    const oldTarget = resolveSafeTarget(payload.oldRelPath);
+    const newTarget = resolveSafeTarget(payload.newRelPath);
+    if (!oldTarget || !newTarget || oldTarget === path.resolve(root) || newTarget === path.resolve(root)) {
+      return { ok: false, error: 'Invalid rename path' };
+    }
+    if (!fs.existsSync(oldTarget)) return { ok: false, error: 'Source not found' };
+    if (oldTarget !== newTarget && fs.existsSync(newTarget)) return { ok: false, error: 'Destination already exists' };
+    try {
+      fs.mkdirSync(path.dirname(newTarget), { recursive: true });
+      fs.renameSync(oldTarget, newTarget);
+      return { ok: true, relPath: path.relative(root, newTarget).replace(/\\/g, '/') };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  }
+
+  if (action === 'workspace-copy-entry') {
+    const srcTarget = resolveSafeTarget(payload.srcRelPath);
+    const destDir = resolveSafeTarget(payload.destDirRelPath || '');
+    if (!srcTarget || !destDir || srcTarget === path.resolve(root)) {
+      return { ok: false, error: 'Invalid copy path' };
+    }
+    if (!fs.existsSync(srcTarget)) return { ok: false, error: 'Source not found' };
+    const baseName = path.basename(srcTarget);
+    const ext = fs.statSync(srcTarget).isDirectory() ? '' : path.extname(baseName);
+    const stem = ext ? baseName.slice(0, -ext.length) : baseName;
+    let candidate = path.join(destDir, baseName);
+    let idx = 1;
+    while (fs.existsSync(candidate) && idx < 100) {
+      const suffix = idx === 1 ? '-copy' : `-copy-${idx}`;
+      candidate = path.join(destDir, `${stem}${suffix}${ext}`);
+      idx += 1;
+    }
+    if (candidate === srcTarget || candidate.startsWith(srcTarget + path.sep)) {
+      return { ok: false, error: 'Cannot copy a folder into itself' };
+    }
+    try {
+      fs.cpSync(srcTarget, candidate, { recursive: true });
+      return { ok: true, relPath: path.relative(root, candidate).replace(/\\/g, '/') };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  }
+
+  if (action === 'workspace-delete-entry') {
+    const target = resolveSafeTarget(payload.relPath);
+    if (!target || target === path.resolve(root)) return { ok: false, error: 'Refusing to delete workspace root' };
+    if (!fs.existsSync(target)) return { ok: false, error: 'Path not found' };
+    try {
+      fs.rmSync(target, { recursive: true, force: false });
+      return { ok: true, relPath: path.relative(root, target).replace(/\\/g, '/') };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
   }
 
   return { ok: false, error: `Unknown workspace action: ${action}` };
