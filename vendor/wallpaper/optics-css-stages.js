@@ -39,9 +39,9 @@
   const NO_HOLE = ':not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"])';
 
   const RGB_D = 'var(--ag-wp-glass-rgb,22,26,36)';
-  const RGB_L = 'var(--ag-wp-glass-rgb,246,245,242)';
+  const RGB_L = 'var(--ag-wp-glass-rgb,244,242,248)';
   const RIM_D = 'var(--ag-wp-glass-rim,rgba(255,255,255,0.09))';
-  const RIM_L = 'var(--ag-wp-glass-rim,rgba(255,255,255,0.78))';
+  const RIM_L = 'var(--ag-wp-glass-rim,rgba(255,255,255,0.52))';
   const BD_D = 'var(--ag-wp-glass-border,rgba(255,255,255,0.08))';
   const BD_L = 'var(--ag-wp-glass-border,rgba(18,22,30,0.09))';
   const BLUR_D = 'blur(var(--ag-wp-glass-blur,14px)) saturate(var(--ag-wp-glass-sat,108%))';
@@ -49,7 +49,7 @@
   const BF_D = `backdrop-filter:${BLUR_D} !important;-webkit-backdrop-filter:${BLUR_D} !important;`;
   const BF_L = `backdrop-filter:${BLUR_L} !important;-webkit-backdrop-filter:${BLUR_L} !important;`;
   const BF_LIGHT_SIDE_D = 'backdrop-filter:blur(6px) saturate(108%) !important;-webkit-backdrop-filter:blur(6px) saturate(108%) !important;';
-  const BF_LIGHT_SIDE_L = 'backdrop-filter:blur(20px) saturate(118%) !important;-webkit-backdrop-filter:blur(20px) saturate(118%) !important;';
+  const BF_LIGHT_SIDE_L = 'backdrop-filter:blur(18px) saturate(118%) !important;-webkit-backdrop-filter:blur(18px) saturate(118%) !important;';
   const BF_NONE = 'backdrop-filter:none !important;-webkit-backdrop-filter:none !important;';
   const SH_D = '0 14px 36px -14px rgba(0,0,0,0.40)';
   const SH_L = '0 10px 28px -12px rgba(15,23,42,0.14)';
@@ -71,7 +71,7 @@
     // Header Breadcrumb Bar: transparent baseline (wide seamless feather handled by optics-css-surfaces.js, zero 38px hard cutoff)
     `${WP_NO_PEEK} [data-main-content-header="true"]${NO_HOLE}{background-color:transparent !important;background-image:none !important;border-bottom:none !important;box-shadow:none !important;}`,
     `${WP_NO_PEEK} [data-main-content-header="true"] ${BC_TEXT}${NO_HOLE}{color:rgba(246,247,251,0.96) !important;text-shadow:0 1px 4px rgba(0,0,0,0.72) !important;}`,
-    `${WP_LIGHT} [data-main-content-header="true"] ${BC_TEXT}${NO_HOLE}{color:rgba(18,22,30,0.94) !important;text-shadow:0 1px 3px rgba(255,255,255,0.78) !important;}`,
+    `${WP_LIGHT} [data-main-content-header="true"] ${BC_TEXT}${NO_HOLE}{color:rgba(18,22,30,0.94) !important;text-shadow:none !important;}`,
     `${WP_NO_PEEK} [data-main-content-header="true"] [data-testid="breadcrumb-segment"]:hover${NO_HOLE}{background-color:rgba(255,255,255,0.10) !important;}`,
     `${WP_LIGHT} [data-main-content-header="true"] [data-testid="breadcrumb-segment"]:hover${NO_HOLE}{background-color:rgba(18,22,30,0.08) !important;}`,
     `${WP_NO_PEEK} ${TB_BTNS}${NO_HOLE}{background:transparent !important;background-color:transparent !important;background-image:none !important;border:none !important;box-shadow:none !important;border-radius:8px !important;color:rgba(246,247,251,0.92) !important;transition:background-color 140ms ease,color 140ms ease !important;}`,
@@ -82,10 +82,10 @@
     // Left Sidebar: A3 seamless full-height flush (zero bottom gap, zero border/box-shadow bright seam)
     `${WP_NO_PEEK} [data-testid="sidebar-split"]>div:first-child${NO_HOLE}{margin:0 !important;height:100% !important;border-radius:0 !important;overflow:hidden !important;background-color:rgba(${RGB_D},var(--ag-wp-glass-side-a,0.54)) !important;background-image:none !important;${BF_LIGHT_SIDE_D}border:none !important;box-shadow:none !important;transition:background-color 320ms ease !important;}`,
     `${WP_NO_PEEK}[data-ag-cs-sidebar-collapsed="1"] [data-testid="sidebar-split"]>div:first-child${NO_HOLE}{margin:0 !important;height:100% !important;border-radius:0 !important;border:none !important;box-shadow:none !important;}`,
-    `${WP_LIGHT} [data-testid="sidebar-split"]>div:first-child${NO_HOLE}{background-color:rgba(${RGB_L},var(--ag-wp-glass-side-a,0.52)) !important;${BF_LIGHT_SIDE_L}border:none !important;box-shadow:none !important;}`,
+    `${WP_LIGHT} [data-testid="sidebar-split"]>div:first-child${NO_HOLE}{background-color:rgba(${RGB_L},var(--ag-wp-glass-side-a,0.44)) !important;${BF_LIGHT_SIDE_L}border:none !important;border-right:1px solid var(--ag-wp-glass-border,rgba(18,22,30,0.08)) !important;box-shadow:inset -1px 0 0 0 rgba(255,255,255,0.28) !important;}`,
     `${WP_CLEAR_IMM} [data-testid="sidebar-split"]>div:first-child${NO_HOLE}{${BF_NONE}}`,
     `${WP_SMOKED} [data-testid="sidebar-split"]>div:first-child${NO_HOLE}{${BF_D}border:none !important;box-shadow:none !important;}`,
-    `${WP_SMOKED_L} [data-testid="sidebar-split"]>div:first-child${NO_HOLE}{${BF_L}border:none !important;box-shadow:none !important;}`,
+    `${WP_SMOKED_L} [data-testid="sidebar-split"]>div:first-child${NO_HOLE}{${BF_L}border:none !important;border-right:1px solid var(--ag-wp-glass-border,rgba(18,22,30,0.08)) !important;box-shadow:inset -1px 0 0 0 rgba(255,255,255,0.28) !important;}`,
     `${WP_NO_PEEK} [data-testid="sidebar-split"]>div:first-child :is(aside,.bg-sidebar,[data-testid="pinned-section-header"],[data-testid="section-header"]):not([data-testid="title-menu-bar"])${NO_HOLE}{background-color:transparent !important;background-image:none !important;${BF_NONE}}`,
     `${WP_NO_PEEK} :is([data-testid="sidebar-split"],[data-testid="aux-pane-split"])>div:nth-child(2):not([data-sash-handle])${NO_HOLE}{background-color:transparent !important;opacity:0 !important;}`,
     `${WP_NO_PEEK} .agy-shell :is(aside,.bg-sidebar) :is(aside,.bg-sidebar):not([data-testid="title-menu-bar"])${NO_HOLE}{background-color:transparent !important;background-image:none !important;}`,
@@ -124,15 +124,15 @@
     `${WP_APERTURE_SMOKED_RIGHT} [data-ag-cs-conv-seat="1"]${NO_HOLE}::before{inset:auto;left:6px;top:6px;bottom:8px;width:calc(var(--ag-prism-wp-ap-l,72%) - 18px);max-width:calc(100% - 14px);border-radius:14px;}`,
     `${WP_APERTURE_SMOKED_RIGHT} [data-ag-cs-conv-seat="1"]${NO_HOLE}::after{content:"";position:absolute;left:var(--ag-prism-wp-ap-l,72%);top:var(--ag-prism-wp-ap-t,18px);width:var(--ag-prism-wp-ap-w,320px);height:var(--ag-prism-wp-ap-h,420px);border-radius:14px;background-color:transparent;background-image:linear-gradient(155deg,${RIM_D} 0%,transparent 28%,transparent 78%,rgba(var(--ag-prism-wp-rim-rgb,91,137,214),0.08) 100%);border-width:1px;border-style:solid;border-color:${BD_D};box-shadow:inset 0 1px 0 0 ${RIM_D};pointer-events:none;z-index:0;transition:opacity 420ms cubic-bezier(0.16,1,0.3,1),top 240ms ease,height 240ms ease;}`,
 
-    // Right Auxiliary Workbench: A3 seamless full-height flush (zero collapsed right gap, zero border/box-shadow seam)
+    // Right Auxiliary Workbench: A3 seamless full-height flush (zero collapsed right gap, zero double-stacking in light mode)
     `${WP_NO_PEEK} .agy-shell [data-testid="aux-pane-split"]>div:last-child${NO_HOLE},${WP_NO_PEEK} [data-testid="aux-pane-split"]>div:last-child${NO_HOLE}{margin:0 !important;height:100% !important;border-radius:0 !important;overflow:hidden !important;background-color:rgba(${RGB_D},var(--ag-wp-glass-aux-a,0.56)) !important;background-image:none !important;${BF_D}border:none !important;box-shadow:none !important;transition:background-color 320ms ease !important;}`,
-    `${WP_LIGHT} .agy-shell [data-testid="aux-pane-split"]>div:last-child${NO_HOLE},${WP_LIGHT} [data-testid="aux-pane-split"]>div:last-child${NO_HOLE}{background-color:rgba(${RGB_L},var(--ag-wp-glass-aux-a,0.58)) !important;${BF_L}border:none !important;box-shadow:none !important;}`,
+    `${WP_LIGHT} .agy-shell [data-testid="aux-pane-split"]>div:last-child${NO_HOLE},${WP_LIGHT} [data-testid="aux-pane-split"]>div:last-child${NO_HOLE}{background-color:rgba(${RGB_L},var(--ag-wp-glass-aux-a,0.48)) !important;${BF_L}border:none !important;box-shadow:none !important;}`,
     `${WP_NO_PEEK} .agy-shell [data-testid="aux-pane-split"]>div:last-child :is([data-side-panel-body],aside,div.bg-sidebar,aside.bg-sidebar,.bg-sidebar)${NO_HOLE}{background-color:transparent !important;background-image:none !important;${BF_NONE}}`,
     `${WP_NO_PEEK} [data-side-panel-body]${NO_HOLE}{background-color:rgba(${RGB_D},var(--ag-wp-glass-aux-a,0.56)) !important;background-image:none !important;}`,
-    `${WP_LIGHT} [data-side-panel-body]${NO_HOLE}{background-color:rgba(${RGB_L},var(--ag-wp-glass-aux-a,0.58)) !important;}`,
+    `${WP_LIGHT} [data-side-panel-body]${NO_HOLE}{background:transparent !important;background-color:transparent !important;background-image:none !important;}`,
 
-    // Cross-Theme Paper Veil (Light host over dark artwork in smoked stage)
-    `${WP_PAPER_SMOKED} [data-ag-cs-conv-seat="1"]${NO_HOLE}::before{background-color:rgba(${RGB_L},0.86) !important;box-shadow:inset 0 1px 0 0 rgba(255,255,255,0.88),0 14px 34px -14px rgba(15,23,42,0.18) !important;}`,
+    // Cross-Theme Paper Veil (Light host over dark artwork in smoked stage: airy 0.36 tinted paper veil)
+    `${WP_PAPER_SMOKED} [data-ag-cs-conv-seat="1"]${NO_HOLE}::before{background-color:rgba(${RGB_L},0.36) !important;box-shadow:inset 0 1px 0 0 rgba(255,255,255,0.52),0 14px 34px -14px rgba(15,23,42,0.14) !important;}`,
 
     // Agent Reactive Soft Breathing (smooth ease-in-out)
     '@keyframes ag-prism-wp-breath{0%,100%{opacity:1;}50%{opacity:0.96;}}',
@@ -222,10 +222,10 @@
     `${WP_ECO} .surface-composer-card${NO_HOLE}{background-color:rgba(${RGB_D},min(0.94,calc(var(--ag-wp-glass-input-a,0.65) + 0.12))) !important;}`,
     `${WP_ECO} #ag-prism-wp-plaque{background-color:rgba(${RGB_D},0.84) !important;}`,
     `${TOP_ROW_SEL(WP_ECO_L)}{background-color:rgba(${RGB_L},min(0.92,calc(var(--ag-wp-glass-top-a,0.28) + 0.12))) !important;}`,
-    `${WP_ECO_L} [data-testid="sidebar-split"]>div:first-child${NO_HOLE}{background-color:rgba(${RGB_L},min(0.94,calc(var(--ag-wp-glass-side-a,0.52) + 0.12))) !important;}`,
+    `${WP_ECO_L} [data-testid="sidebar-split"]>div:first-child${NO_HOLE}{background-color:rgba(${RGB_L},min(0.94,calc(var(--ag-wp-glass-side-a,0.44) + 0.12))) !important;}`,
     `${WP_ECO_SMOKED_L} [data-ag-cs-conv-seat="1"]${NO_HOLE}::before{background-color:rgba(${RGB_L},0.48) !important;background-image:none !important;}`,
-    `${WP_ECO_L} .agy-shell [data-testid="aux-pane-split"]>div:last-child${NO_HOLE},${WP_ECO_L} [data-testid="aux-pane-split"]>div:last-child${NO_HOLE},${WP_ECO_L} .ag-cs-home-panel${NO_HOLE},${WP_ECO_L} [data-ag-cs-overview-shell="1"]${NO_HOLE}::before{background-color:rgba(${RGB_L},min(0.94,calc(var(--ag-wp-glass-aux-a,0.58) + 0.12))) !important;}`,
-    `${WP_ECO_L} .surface-composer-card${NO_HOLE}{background-color:rgba(${RGB_L},min(0.95,calc(var(--ag-wp-glass-input-a,0.66) + 0.12))) !important;}`,
+    `${WP_ECO_L} .agy-shell [data-testid="aux-pane-split"]>div:last-child${NO_HOLE},${WP_ECO_L} [data-testid="aux-pane-split"]>div:last-child${NO_HOLE},${WP_ECO_L} .ag-cs-home-panel${NO_HOLE},${WP_ECO_L} [data-ag-cs-overview-shell="1"]${NO_HOLE}::before{background-color:rgba(${RGB_L},min(0.94,calc(var(--ag-wp-glass-aux-a,0.48) + 0.12))) !important;}`,
+    `${WP_ECO_L} .surface-composer-card${NO_HOLE}{background-color:rgba(${RGB_L},min(0.95,calc(var(--ag-wp-glass-input-a,0.55) + 0.12))) !important;}`,
     `${WP_ECO_L} #ag-prism-wp-plaque{background-color:rgba(${RGB_L},0.90) !important;}`,
 
     // Motion=off guard & Browser Hole strict avoidance

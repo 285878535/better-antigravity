@@ -373,9 +373,9 @@
       const leftWorstL = clampNum(Math.min(leftWeighted, l20 * 1.04, l10 * 1.12, l00 * 1.16), 0, 1, meanL);
       if (!isSmoked) {
         const clearSideShift = moodId === 'immersive' ? -0.025 : (moodId === 'editorial' ? -0.012 : 0);
-        const sideBase = clampNum(0.52 + clearSideShift - (expT - 0.389) * 0.04 + (1 - leftWorstL) * 0.05, 0.48, 0.56, 0.52);
-        const darkWallBoost = locked && leftWorstL < 0.24 ? clampNum((0.24 - leftWorstL) * 0.20, 0, 0.04, 0) : 0;
-        sidebarAlpha = clampNum(sideBase + darkWallBoost, 0.48, 0.58, sideBase);
+        const sideBase = clampNum(0.43 + clearSideShift - (expT - 0.389) * 0.04 + (1 - leftWorstL) * 0.04, 0.40, 0.47, 0.44);
+        const darkWallBoost = locked && leftWorstL < 0.24 ? clampNum((0.24 - leftWorstL) * 0.12, 0, 0.02, 0) : 0;
+        sidebarAlpha = clampNum(sideBase + darkWallBoost, 0.40, 0.48, sideBase);
       } else {
         const smokedSideShift = moodId === 'focus' ? 0.03 : (moodId === 'immersive' ? -0.025 : (moodId === 'editorial' ? -0.01 : 0));
         const sideBase = 0.77 + smokedSideShift - (expT - 0.389) * 0.06 + (1 - leftWorstL) * 0.08;
@@ -409,10 +409,10 @@
         ? clampNum(0.54 + rightWorstD * 0.14 + clearShift - (expT - 0.389) * 0.06, 0.48, 0.70, 0.56)
         : clampNum(0.65 + rightWorstD * 0.12 + smokedShift * 0.8 - (expT - 0.389) * 0.06, 0.62, 0.78, 0.70))
       : (!isSmoked
-        ? clampNum(0.56 + (1 - rightWorstL) * 0.06 + clearShift * 0.5 - (expT - 0.389) * 0.03, 0.54, 0.62, 0.58)
+        ? clampNum(0.47 + (1 - rightWorstL) * 0.06 + clearShift * 0.5 - (expT - 0.389) * 0.03, 0.44, 0.52, 0.48)
         : clampNum(0.74 + (1 - rightWorstL) * 0.12 + smokedShift * 0.6 - (expT - 0.389) * 0.05, 0.72, 0.86, 0.78));
 
-    // 5) 底部输入舱 inputAlpha：clear 态轻盈（浅色 0.62..0.70），smoked 态 0.68..0.82
+    // 5) 底部输入舱 inputAlpha：clear 态轻盈（浅色 0.50..0.60），smoked 态 0.68..0.82
     const b1 = readCell(2, 1, meanL);
     const b2 = readCell(2, 2, meanL);
     const botAvg = (b1 + b2) * 0.5;
@@ -423,7 +423,7 @@
         ? clampNum(0.63 + botWorstD * 0.12 + clearShift * 0.9 - (expT - 0.389) * 0.06, 0.58, 0.76, 0.65)
         : clampNum(0.71 + botWorstD * 0.10 + smokedShift * 0.7 - (expT - 0.389) * 0.06, 0.68, 0.82, 0.74))
       : (!isSmoked
-        ? clampNum(0.65 + (1 - botWorstL) * 0.05 + clearShift * 0.4 - (expT - 0.389) * 0.03, 0.62, 0.70, 0.66)
+        ? clampNum(0.54 + (1 - botWorstL) * 0.05 + clearShift * 0.4 - (expT - 0.389) * 0.03, 0.50, 0.60, 0.55)
         : clampNum(0.78 + (1 - botWorstL) * 0.10 + smokedShift * 0.5 - (expT - 0.389) * 0.04, 0.76, 0.88, 0.82));
 
     // 6) 底层全局轻幕 scrimDimAlpha：clear 态压轻到 0.04..0.16 让壁纸鲜活通透，smoked 态 0.06..0.22
@@ -450,10 +450,10 @@
       }
     }
 
-    // 7) 浅色唯一全屏高调水彩纱幕 lightVeilAlpha（按整体平均亮度主导 0.38~0.44 亮图，0.52~0.56 暗图）
+    // 7) 浅色唯一全屏柔彩母纸纱幕 lightVeilAlpha（亮图 0.26~0.34，暗图 0.38~0.46，告别 0.555 闷灰）
     const p85LightL = clampNum(d.p85Luma, 0, 1, 0.85);
     const effLightL = clampNum(meanL * 0.72 + p85LightL * 0.14 + p15L * 0.14, 0, 1, 0.72);
-    const lightVeilAlpha = clampNum(0.38 + clampNum((0.86 - effLightL) / 0.72, 0, 1, 0.45) * 0.18, 0.38, 0.56, 0.48);
+    const lightVeilAlpha = clampNum(0.26 + clampNum((0.88 - effLightL) / 0.76, 0, 1, 0.45) * 0.19, 0.26, 0.46, 0.36);
 
     return {
       readingAlpha: r3(readingAlpha),

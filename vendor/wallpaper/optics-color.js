@@ -328,29 +328,34 @@
       };
     }
 
-    // Light mode: warm rice-mist / crisp crystal glass (L=0.965..0.982, effC=0.008..0.020, zero muddy gray)
-    const effCLight = Math.min(0.018, effC * 0.72);
-    const codeCLight = Math.min(0.008, effCLight * 0.42);
-    const rawGlassCLight = hasHue
-      ? clampNum(0.008 + Math.min(1, ok.C / 0.20) * 0.012, 0.008, 0.020, 0.012)
-      : (isWarm ? 0.011 : 0.008);
-    const glassCLight = clampNum(0.008 + (rawGlassCLight - 0.008) * Math.max(0.35, cohesion), 0.008, 0.020, 0.012);
-    const glassLLight = clampNum((isWarm ? 0.972 : 0.976) + (ok.L - 0.55) * 0.012, 0.965, 0.982, 0.974);
+    // Light mode: B3 Fluent Mica & Spicetify Bloom tinted paper gallery (L=0.935..0.968, C=0.026..0.052 when chromatic)
+    const isChromatic = ok.C >= 0.028;
+    const effCLight = isChromatic
+      ? clampNum(Math.min(0.042, Math.max(0.022, ok.C * 0.24)) * cohesion, 0.014, 0.042, 0.026)
+      : Math.min(0.014, effC * 0.65);
+    const codeCLight = Math.min(0.008, effCLight * 0.30);
+    const rawGlassCLight = isChromatic
+      ? clampNum(0.026 + Math.min(1, ok.C / 0.18) * 0.026, 0.026, 0.052, 0.036)
+      : (isWarm ? 0.012 : 0.008);
+    const glassCLight = isChromatic
+      ? clampNum(0.026 + (rawGlassCLight - 0.026) * Math.max(0.35, cohesion), 0.026, 0.052, 0.036)
+      : rawGlassCLight;
+    const glassLLight = clampNum((isWarm ? 0.948 : 0.954) + (ok.L - 0.50) * 0.024, 0.935, 0.968, 0.952);
     const glassRgb = oklchToRgb(glassLLight, glassCLight, hue);
     const glassCss = `${glassRgb[0]}, ${glassRgb[1]}, ${glassRgb[2]}`;
-    const glassRimCss = 'rgba(255,255,255,0.78)';
-    const glassInkTone = oklchToRgb(0.22, Math.min(0.018, glassCLight), hue);
+    const glassRimCss = 'rgba(255,255,255,0.52)';
+    const glassInkTone = oklchToRgb(0.22, Math.min(0.024, glassCLight * 0.65), hue);
     const glassBorderCss = `rgba(${rgbTuple(glassInkTone)},0.09)`;
 
     const baseScrimL = (themeProf && themeProf.scrimRgb) || (isWarm ? [246, 244, 238] : [244, 247, 251]);
     const baseSideL = (themeProf && themeProf.sidebarRgb) || (isWarm ? [235, 230, 220] : [232, 238, 246]);
-    const l0 = enforceSurfaceApcaFloor(mixRgb(baseScrimL, oklchToRgb(isWarm ? 0.964 : 0.970, effCLight * 0.85, hue), cohesion), fgRgb, true, 85);
-    const l1 = enforceSurfaceApcaFloor(mixRgb(baseSideL, oklchToRgb(isWarm ? 0.942 : 0.950, effCLight * 0.95, hue), cohesion), fgRgb, true, 82);
-    const l2 = mixRgb([255, 255, 255], oklchToRgb(0.988, effCLight * 0.45, hue), cohesion);
-    const l3 = mixRgb([255, 255, 255], oklchToRgb(0.994, effCLight * 0.30, hue), cohesion);
-    const l4 = mixRgb([255, 255, 255], oklchToRgb(0.996, effCLight * 0.24, hue), cohesion);
-    const codeRgb = oklchToRgb(0.958, codeCLight, hue);
-    const codeHeadRgb = oklchToRgb(0.934, codeCLight, hue);
+    const l0 = enforceSurfaceApcaFloor(mixRgb(baseScrimL, oklchToRgb(isWarm ? 0.950 : 0.956, effCLight * 0.88, hue), cohesion), fgRgb, true, 85);
+    const l1 = enforceSurfaceApcaFloor(mixRgb(baseSideL, oklchToRgb(isWarm ? 0.936 : 0.944, effCLight * 0.94, hue), cohesion), fgRgb, true, 82);
+    const l2 = mixRgb(glassRgb, oklchToRgb(0.972, effCLight * 0.65, hue), cohesion);
+    const l3 = mixRgb(glassRgb, oklchToRgb(0.980, effCLight * 0.50, hue), cohesion);
+    const l4 = mixRgb(glassRgb, oklchToRgb(0.988, effCLight * 0.36, hue), cohesion);
+    const codeRgb = oklchToRgb(0.954, codeCLight, hue);
+    const codeHeadRgb = oklchToRgb(0.928, codeCLight, hue);
     const inkTone = oklchToRgb(0.24, Math.min(0.024, effCLight * 1.1), hue);
     const lc0 = computeApcaLc(fgRgb, l0);
     const lc1 = computeApcaLc(fgRgb, l1);

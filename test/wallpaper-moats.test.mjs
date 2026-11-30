@@ -497,23 +497,24 @@ test('moat-2-spatial-zones: clean high-contrast zones stay near 0 while cluttere
 });
 
 // ── e) 护城河 ③ HCT/OKLCH 双色管线 + 7 大表面暗/浅/黑白 + CSS 规范 ──────────────
-test('moat-3-dual-palette-and-surfaces: Vibrant+Muted, light Tone 96-99, monochrome silver, anime chroma cap, adaptiveTint=false & 7 surfaces CSS', () => {
+test('moat-3-dual-palette-and-surfaces: Vibrant+Muted, light tinted paper gallery, monochrome silver, anime chroma cap, adaptiveTint=false & 7 surfaces CSS', () => {
   const vision = require(path.join(WP_DIR, 'optics-vision.js'));
   const { SURFACE_CSS_RULES } = require(path.join(WP_DIR, 'optics-css-surfaces.js'));
+  const { SECONDARY_CSS_RULES } = require(path.join(WP_DIR, 'optics-css-secondary.js'));
 
-  // 1) Vibrant + Muted extraction & Light Tone 96-99 pure paper (never 50-75 muddy gray)
+  // 1) Vibrant + Muted extraction & Light B3 tinted paper gallery (L* 92-99, C 0.022-0.052, never 50-75 muddy gray)
   const neonAnimePx = makeRgbaFrame(128, 72, (x, y) => (y < 36 ? [255, 20, 147, 255] : [0, 210, 255, 255]));
   const rawAnime = vision.extractDualPaletteFromRgba(neonAnimePx, 128, 72);
   assert.equal(rawAnime.isMonochrome, false);
   const palLight = vision.resolveDualPaletteTokens(rawAnime, true);
   const palDark = vision.resolveDualPaletteTokens(rawAnime, false);
-  assert.ok(palLight.lightTone >= 96 && palLight.lightTone <= 99.5, `Light paper tone must stay in 96-99 (got ${palLight.lightTone})`);
-  assert.match(palLight.surfacePaperBg, /,0\.64\)$/, `Light colorful surfacePaperBg must use airy 0.64 glass (got ${palLight.surfacePaperBg})`);
+  assert.ok(palLight.lightTone >= 92 && palLight.lightTone <= 99.5, `Light paper tone must stay in 92-99 (got ${palLight.lightTone})`);
+  assert.match(palLight.surfacePaperBg, /,0\.56\)$/, `Light colorful surfacePaperBg must use airy 0.56 tinted paper (got ${palLight.surfacePaperBg})`);
   assert.match(palDark.surfacePaperBg, /,0\.76\)$/, `Dark colorful surfacePaperBg must stay 0.76 (got ${palDark.surfacePaperBg})`);
   const surfLightOklch = vision.srgbToOklch(palLight.surfaceTintRgb);
   const surfDarkOklch = vision.srgbToOklch(palDark.surfaceTintRgb);
   const vibDarkOklch = vision.srgbToOklch(palDark.vibrantRgb);
-  assert.ok(surfLightOklch.C <= 0.024, `Light surface chroma must be capped <= 0.022 (got ${surfLightOklch.C})`);
+  assert.ok(surfLightOklch.C >= 0.022 && surfLightOklch.C <= 0.054, `Light surface chroma must carry soft B3 tint 0.022..0.052 (got ${surfLightOklch.C})`);
   assert.ok(surfDarkOklch.C <= 0.048, `Dark surface chroma must be capped <= 0.045 (got ${surfDarkOklch.C})`);
   assert.ok(vibDarkOklch.C <= 0.175, `High-sat anime vibrant chroma must be capped (got ${vibDarkOklch.C})`);
 
@@ -527,7 +528,7 @@ test('moat-3-dual-palette-and-surfaces: Vibrant+Muted, light Tone 96-99, monochr
   const monoDark = vision.resolveDualPaletteTokens(rawMono, false);
   const monoLight = vision.resolveDualPaletteTokens(rawMono, true);
   assert.equal(monoDark.isMonochrome, true);
-  assert.match(monoLight.surfacePaperBg, /,0\.66\)$/, `Light monochrome surfacePaperBg must use airy 0.66 glass (got ${monoLight.surfacePaperBg})`);
+  assert.match(monoLight.surfacePaperBg, /,0\.58\)$/, `Light monochrome surfacePaperBg must use airy 0.58 paper (got ${monoLight.surfacePaperBg})`);
   assert.match(monoDark.surfacePaperBg, /,0\.78\)$/, `Dark monochrome surfacePaperBg must stay 0.78 (got ${monoDark.surfacePaperBg})`);
   const maxSpread = Math.max(...monoDark.vibrantRgb) - Math.min(...monoDark.vibrantRgb);
   assert.ok(maxSpread <= 18, `Monochrome vibrantRgb must be neutral silver, not default blue (got ${monoDark.vibrantRgb})`);
@@ -551,18 +552,22 @@ test('moat-3-dual-palette-and-surfaces: Vibrant+Muted, light Tone 96-99, monochr
   assert.notEqual(env.html.getAttribute('data-ag-wp-adaptive-tint'), '1', 'adaptiveTint=false must clear data-ag-wp-adaptive-tint="1"');
   client.destroy();
 
-  // 4) optics-css-surfaces.js 7 surfaces dark+light + strict CSS hygiene + 420ms refraction only when active
+  // 4) optics-css-surfaces.js + optics-css-secondary.js 7 surfaces dark+light + strict CSS hygiene
   const cssText = SURFACE_CSS_RULES.join('\n');
+  const secCssText = SECONDARY_CSS_RULES.join('\n');
+  const combinedRules = SURFACE_CSS_RULES.concat(SECONDARY_CSS_RULES);
+  const combinedCss = combinedRules.join('\n');
   assertCssHygiene(cssText, 'optics-css-surfaces.js');
-  assertFileHygiene([path.join(WP_DIR, 'optics-css-surfaces.js')]);
-  assert.equal(/[^\x00-\x7F]/.test(cssText), false, 'SURFACE_CSS_RULES must be 100% ASCII');
-  assert.equal(cssText.includes(':has('), false, '0 :has(');
-  for (const rule of SURFACE_CSS_RULES) {
+  assertCssHygiene(secCssText, 'optics-css-secondary.js');
+  assertFileHygiene([path.join(WP_DIR, 'optics-css-surfaces.js'), path.join(WP_DIR, 'optics-css-secondary.js')]);
+  assert.equal(/[^\x00-\x7F]/.test(combinedCss), false, 'SURFACE_CSS_RULES + SECONDARY_CSS_RULES must be 100% ASCII');
+  assert.equal(combinedCss.includes(':has('), false, '0 :has(');
+  for (const rule of combinedRules) {
     if (rule.startsWith('@keyframes')) continue;
     const selPart = (rule.startsWith('@media') ? rule.slice(rule.indexOf('{') + 1) : rule).split('{')[0].replace(/\[[^\]]*\]/g, '');
     assert.equal(/\*/.test(selPart), false, `0 universal * selector in rule: ${selPart}`);
   }
-  assert.equal(/\bsteps\s*\(/i.test(cssText), false, '0 stepped animations');
+  assert.equal(/\bsteps\s*\(/i.test(combinedCss), false, '0 stepped animations');
 
   const { WALLPAPER_CSS } = require(path.join(WP_DIR, 'optics-css.js'));
   const sevenSurfaces = [
@@ -575,9 +580,9 @@ test('moat-3-dual-palette-and-surfaces: Vibrant+Muted, light Tone 96-99, monochr
     '[data-main-content-header="true"]',
   ];
   for (const sel of sevenSurfaces) {
-    assert.ok(cssText.includes(sel), `optics-css-surfaces.js must style surface ${sel}`);
-    const hasLightRule = SURFACE_CSS_RULES.some((r) => r.includes('[data-ag-cs-theme="light"]') && r.includes(sel));
-    assert.ok(hasLightRule, `optics-css-surfaces.js must include light-theme rule for ${sel}`);
+    assert.ok(combinedCss.includes(sel), `surfaces+secondary CSS must style surface ${sel}`);
+    const hasLightRule = combinedRules.some((r) => r.includes('[data-ag-cs-theme="light"]') && r.includes(sel));
+    assert.ok(hasLightRule, `surfaces+secondary CSS must include light-theme rule for ${sel}`);
   }
   // Overview panel host protection: NEVER painted or blurred; real frosted glass lives on [data-ag-cs-overview-shell="1"]::before
   const hostRules = SURFACE_CSS_RULES.filter((r) => r.includes('[data-testid="overview-panel-host"]'));
@@ -630,12 +635,12 @@ test('moat-3-dual-palette-and-surfaces: Vibrant+Muted, light Tone 96-99, monochr
     true,
     'WALLPAPER_CSS must clear right-cluster-fade and right-full dark blocks'
   );
-  // Zero residue when wallpaper is off: every non-at-rule in SURFACE_CSS_RULES must be scoped to html[data-ag-prism-wallpaper="on"]
-  for (const rule of SURFACE_CSS_RULES) {
+  // Zero residue when wallpaper is off: every non-at-rule in SURFACE_CSS_RULES + SECONDARY_CSS_RULES must be scoped to html[data-ag-prism-wallpaper="on"]
+  for (const rule of combinedRules) {
     if (rule.startsWith('@keyframes') || rule.startsWith('@media')) continue;
     assert.ok(
       rule.startsWith('html[data-ag-prism-wallpaper="on"]'),
-      `Every SURFACE_CSS_RULES rule must stay strictly scoped under wallpaper=on: ${rule.slice(0, 80)}`
+      `Every surfaces/secondary rule must stay strictly scoped under wallpaper=on: ${rule.slice(0, 80)}`
     );
   }
   // Wave G Fig.7: frequent 420ms focus/click refraction sweep completely removed
@@ -704,6 +709,7 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   const vision = require(path.join(WP_DIR, 'optics-vision.js'));
   const { STAGE_CSS_RULES } = require(path.join(WP_DIR, 'optics-css-stages.js'));
   const { SURFACE_CSS_RULES } = require(path.join(WP_DIR, 'optics-css-surfaces.js'));
+  const { SECONDARY_CSS_RULES } = require(path.join(WP_DIR, 'optics-css-secondary.js'));
   const { WALLPAPER_CSS, HTML_ATTRS, CSS_VARS } = require(path.join(WP_DIR, 'optics-css.js'));
 
   // 1) derivePrismSpectrumTokens (chromatic dark/light + monochrome Leica silver) & classifyWallpaperPersona
@@ -786,6 +792,7 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   ]) {
     assert.equal(stageCss.includes(tok), true, `STAGE_CSS_RULES must include topbar air-feather token ${tok}`);
   }
+  const surfAndSecCss = SURFACE_CSS_RULES.concat(SECONDARY_CSS_RULES).join('\n');
   for (const tok of [
     '--ag-prism-cobalt:', '--ag-prism-iris:', '--ag-prism-coral:', '--ag-prism-amber:',
     '--_ps:', '--_x4:', '--_sb:', '--_rr:', '--_rb:',
@@ -806,12 +813,13 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
     '[data-step-rows="true"]>[data-step-index]>div.min-w-0.grow>div.flex.flex-col>div.group.min-h-8',
     '[data-step-rows="true"]>[data-step-index]>div.min-w-0.grow>div.flex.flex-col>div.flex.text-muted-foreground',
     '[data-testid="cascade-system-message-toolbar"]',
+    '[data-testid="user-message-actions"]',
     '[data-testid="artifact-card"]', '[data-testid="bubble-artifact-card"]', '.artifact-card',
     '[data-testid="running-items-panel"]', '[data-testid="step-plan-card"]', '[data-testid="step-plan"]',
     '[data-testid="system-message-row"]', '[data-testid="turn-cards-container"]>div', '[data-testid="agent-status-done"]',
     '--ag-wp-washi-rgb',
   ]) {
-    assert.equal(surfCss.includes(tok), true, `SURFACE_CSS_RULES must include ${tok}`);
+    assert.equal(surfAndSecCss.includes(tok), true, `SURFACE_CSS_RULES+SECONDARY_CSS_RULES must include ${tok}`);
   }
   const personaTintRules = SURFACE_CSS_RULES.filter((r) => r.includes('[data-ag-wp-persona="darkroom"]') || r.includes('[data-ag-wp-persona="mono"]'));
   assert.ok(personaTintRules.length > 0 && personaTintRules.every((r) => r.includes('[data-ag-wp-tint="1"]') && r.includes('[data-ag-wp-adaptive-tint="1"]')), 'Persona tint rules must be gated by adaptive tint');
@@ -862,12 +870,13 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   assert.match(lastDark.overlayBg, /^#[0-9a-f]{6}$/i);
   assert.ok(['#FAFAFA', '#18181B'].includes(lastDark.overlayFg));
 
-  // Switch to light host -> persona becomes washi & washi-rgb keeps C <= 0.025
+  // Switch to light host -> persona becomes washi & washi-rgb inherits soft B3 tinted paper chroma (0.020..0.054)
   env.html.setAttribute('data-ag-cs-theme', 'light');
   client.previewVisualVars({});
   assert.equal(env.html.getAttribute('data-ag-wp-persona'), 'washi');
   const wRgb = env.html.style.getPropertyValue('--ag-wp-washi-rgb').split(',').map(Number);
-  assert.ok(vision.srgbToOklch(wRgb).C <= 0.025, `Washi surface chroma must stay <= 0.025 (got ${vision.srgbToOklch(wRgb).C})`);
+  const wOklch = vision.srgbToOklch(wRgb);
+  assert.ok(wOklch.C >= 0.020 && wOklch.C <= 0.054, `Washi B3 tinted paper chroma must stay in 0.020..0.054 (got ${wOklch.C})`);
 
   // adaptiveTint=false -> data-ag-wp-tint="0", clears data-ag-wp-persona & --ag-wp-prism-*
   client.applyConfig({ enabled: true, schemaVersion: 2, adaptiveTint: false, slots: { light: { source: { kind: 'builtin', builtinId: 'daylight-blinds' } } } });
@@ -892,14 +901,23 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   }
 });
 
-// ── h) Wave H：移除顶部脉冲线、深色微熏次级流、浅色高调水彩空气画册与 0 回归 ────
-test('wave-h-gestalt-refinement: pulse-line removed, dark smoked secondary stream (no glass-on-glass), light frameless watercolor album & <=125% saturate', () => {
+// ── h) Wave I：A2 单细线时间轴 × B3 柔彩纸感画廊 × 可滚内嵌柔底槽 & 0 回归 ────
+test('wave-i-a2-timeline-b3-gallery-and-trough: secondary module registration, zero nesting, bare toolbar, B3 light paper gallery, no side-panel double stack & recessed scrollable trough', () => {
   const { WALLPAPER_CSS, HTML_ATTRS } = require(path.join(WP_DIR, 'optics-css.js'));
   const { STAGE_CSS_RULES } = require(path.join(WP_DIR, 'optics-css-stages.js'));
   const { SURFACE_CSS_RULES } = require(path.join(WP_DIR, 'optics-css-surfaces.js'));
+  const { SECONDARY_CSS_RULES } = require(path.join(WP_DIR, 'optics-css-secondary.js'));
+  const color = require(path.join(WP_DIR, 'optics-color.js'));
   const tokens = require(path.join(WP_DIR, 'optics-tokens.js'));
 
-  // 1) A3: 0 occurrences of ag-prism-wp-pulse-line across vendor/wallpaper/*.js and WALLPAPER_CSS
+  // 0) Architecture split: optics-css-secondary.js registered in L1 immediately after optics-css-surfaces.js and before optics-css.js
+  const idxSurf = WALLPAPER_L1_RUNTIME_FILES.indexOf('vendor/wallpaper/optics-css-surfaces.js');
+  const idxSec = WALLPAPER_L1_RUNTIME_FILES.indexOf('vendor/wallpaper/optics-css-secondary.js');
+  const idxCss = WALLPAPER_L1_RUNTIME_FILES.indexOf('vendor/wallpaper/optics-css.js');
+  assert.ok(idxSurf >= 0 && idxSec === idxSurf + 1 && idxSec < idxCss, 'optics-css-secondary.js must sit after optics-css-surfaces.js and before optics-css.js in WALLPAPER_L1_RUNTIME_FILES');
+  assert.equal(WALLPAPER_L0_FILES.includes('vendor/wallpaper/optics-css-secondary.js'), false, 'optics-css-secondary.js must never enter L0');
+
+  // 1) Permanent guardrail: 0 occurrences of ag-prism-wp-pulse-line across vendor/wallpaper/*.js and WALLPAPER_CSS
   for (const fname of fs.readdirSync(WP_DIR)) {
     if (!fname.endsWith('.js')) continue;
     const src = fs.readFileSync(path.join(WP_DIR, fname), 'utf8');
@@ -909,99 +927,116 @@ test('wave-h-gestalt-refinement: pulse-line removed, dark smoked secondary strea
   assert.equal(WALLPAPER_CSS.includes('ag-prism-wp-pulse-think'), false, 'WALLPAPER_CSS must drop pulse-think keyframes');
   assert.equal(HTML_ATTRS.includes('data-ag-prism-wp-pulse'), false, 'HTML_ATTRS must drop data-ag-prism-wp-pulse');
 
-  // 2) A2: Dark secondary stream smoked gradient, opaque silver ink, left-only 2px accent & zero glass-on-glass in expanded blocks
-  const darkCollapseRule = SURFACE_CSS_RULES.find(
+  const surfCss = SURFACE_CSS_RULES.join('\n');
+  const secCss = SECONDARY_CSS_RULES.join('\n');
+  const stageCss = STAGE_CSS_RULES.join('\n');
+
+  // 2) T1: Bare action bar (cascade-system-message-toolbar & user-message-actions) + A2 single-hairline timeline + descendant strip
+  assert.equal(surfCss.includes('[data-testid="cascade-system-message-toolbar"]'), false, 'optics-css-surfaces.js must not style cascade-system-message-toolbar');
+  const bareToolbarRule = SECONDARY_CSS_RULES.find(
+    (r) => r.includes('[data-testid="cascade-system-message-toolbar"]') && r.includes('[data-testid="user-message-actions"]') && r.includes('background:transparent !important;')
+  );
+  assert.ok(bareToolbarRule, 'Must explicitly lock cascade-system-message-toolbar & user-message-actions bare/transparent');
+  assert.ok(bareToolbarRule.includes('backdrop-filter:none !important;') && bareToolbarRule.includes('border:0 !important;') && bareToolbarRule.includes('box-shadow:none !important;'));
+  assert.ok(
+    secCss.includes('div.flex.text-muted-foreground:not([data-testid="cascade-system-message-toolbar"]):not([data-testid="user-message-actions"]):not([role="toolbar"])'),
+    'Step muted row selector must guard against toolbars and message action bars'
+  );
+
+  const darkCollapseRule = SECONDARY_CSS_RULES.find(
     (r) => r.includes(':not([data-ag-cs-theme="light"])') && r.includes('[data-testid="thinking-collapsible-trigger"]') && !r.includes(':hover') && !r.includes('[aria-expanded="true"]+div') && !r.includes('streaming')
   );
-  assert.ok(darkCollapseRule, 'Must define dark smoked collapsible trigger rule');
-  assert.ok(darkCollapseRule.includes('linear-gradient(90deg,rgba(11,14,20,0.68) 0%,rgba(12,15,22,0.52) 72%,rgba(12,15,22,0.18) 100%)'));
-  assert.ok(darkCollapseRule.includes('backdrop-filter:blur(12px) saturate(108%)'));
-  assert.ok(darkCollapseRule.includes('border-top:0 !important;border-right:0 !important;border-bottom:0 !important;border-left-width:2px !important;'));
-  assert.ok(darkCollapseRule.includes('color:#D6DCE8 !important;opacity:1 !important;'));
+  assert.ok(darkCollapseRule, 'Must define dark A2 boxless collapsible trigger rule');
+  assert.ok(darkCollapseRule.includes('>body:not(.theme-light):not(.light-theme):not(.light)'), 'WP_DARK secondary stream must exclude light fallback body classes');
+  assert.ok(darkCollapseRule.includes('background:transparent !important;') && darkCollapseRule.includes('backdrop-filter:none !important;') && darkCollapseRule.includes('border:0 !important;'));
+  assert.ok(darkCollapseRule.includes('color:#DCE3EE !important;') && darkCollapseRule.includes('text-shadow:0 1px 2px rgba(6,8,14,0.52) !important;'));
+  assert.equal(secCss.includes('border-left-width:2px'), false, 'A2 timeline must have 0 legacy 2px vertical bars');
 
-  const darkExpandRule = SURFACE_CSS_RULES.find(
-    (r) => r.includes(':not([data-ag-cs-theme="light"])') && r.includes('[aria-expanded="true"]+div') && r.includes('rgba(11,14,20,0.58)')
+  const darkExpandIdx = SECONDARY_CSS_RULES.findIndex(
+    (r) => r.includes(':not([data-ag-cs-theme="light"])') && r.includes('[aria-expanded="true"]+div') && r.includes('border-left:1px solid') && r.includes('padding-left:12px !important;')
   );
-  assert.ok(darkExpandRule, 'Dark expanded secondary block must use solid tonal shift rgba(11,14,20,0.58)');
-  assert.ok(darkExpandRule.includes('backdrop-filter:none !important;'), 'Dark expanded block must forbid glass-on-glass blur');
-  assert.ok(darkExpandRule.includes('color:#C0C8D6 !important;opacity:1 !important;'));
-
-  const darkCodeRule = SURFACE_CSS_RULES.find(
-    (r) => r.includes(':not([data-ag-cs-theme="light"])') && r.includes('rgba(10,13,20,0.74)') && r.includes('color:#D8DFEC')
+  const lightExpandIdx = SECONDARY_CSS_RULES.findIndex(
+    (r) => r.includes('[data-ag-cs-theme="light"]') && !r.includes(':not([data-ag-cs-theme="light"])') && r.includes('[aria-expanded="true"]+div') && r.includes('border-left:1px solid') && r.includes('padding-left:12px !important;')
   );
-  assert.ok(darkCodeRule && darkCodeRule.includes('backdrop-filter:none !important;'), 'Dark tool/thinking pre/code must use rgba(10,13,20,0.74), #D8DFEC & no blur');
+  const stripIdx = SECONDARY_CSS_RULES.findIndex(
+    (r) => r.includes('border-left:0 !important;') && r.includes('padding-left:0 !important;') && r.includes('margin:0 !important;') && r.includes('[aria-expanded="true"]+div')
+  );
+  assert.ok(darkExpandIdx >= 0 && lightExpandIdx >= 0, 'Both dark & light outer SEC_EXPAND must draw a single 1px hairline guide');
+  assert.ok(stripIdx > darkExpandIdx && stripIdx > lightExpandIdx, 'Descendant stripping rule must appear after outer SEC_EXPAND rules to guarantee strictly 1 hairline at any nesting depth');
 
-  // 3) A1: Light high-key watercolor air-album (single veil <= 0.60, high-key filter, frameless charcoal prose, fit-content wisps)
-  const surfCss = SURFACE_CSS_RULES.join('\n');
-  const stageCss = STAGE_CSS_RULES.join('\n');
-  assert.ok(surfCss.includes('filter:brightness(1.05) contrast(0.86) saturate(1.04)'), 'Light media must apply gentle high-key filter');
-  assert.ok(surfCss.includes('background-color:rgba(247,249,252,var(--ag-wp-light-veil-a,0.54)) !important;background-image:none !important;'), 'Light dim must use single watercolor veil with 0 zone cloud stacking');
+  const lightCollapseRule = SECONDARY_CSS_RULES.find(
+    (r) => r.includes('[data-ag-cs-theme="light"]') && !r.includes(':not([data-ag-cs-theme="light"])') && r.includes('[data-testid="thinking-collapsible-trigger"]') && !r.includes(':hover') && !r.includes('[aria-expanded="true"]+div')
+  );
+  assert.ok(lightCollapseRule && lightCollapseRule.includes('background:transparent !important;') && lightCollapseRule.includes('text-shadow:none !important;') && lightCollapseRule.includes('color:#2B3242 !important;'));
+
+  // 3) T2: Recessed soft trough + hairline 4px scrollbar + exact Markdown table container (no broad .overflow-x-auto)
+  assert.equal(WALLPAPER_CSS.includes('.overflow-x-auto'), false, 'WALLPAPER_CSS must drop overly broad .overflow-x-auto from MD_TBL_WRAP');
+  for (const tblTok of [
+    '.agy-md-table.md-table-frame',
+    '.md-table-frame',
+    '.md-table-host>.md-table-scroll',
+    'rgba(10,13,20,0.44) !important;',
+    'rgba(16,20,30,0.54) !important;',
+    'rgba(var(--ag-wp-washi-rgb,242,240,247),0.42) !important;',
+    'rgba(var(--ag-prism-wp-code-head-rgb,232,230,240),0.56) !important;',
+    'thead th',
+    'table tbody tr:hover td',
+    'overscroll-behavior:contain;',
+    'width:4px;height:4px;',
+    '.ag-prism-thought-overlay',
+  ]) {
+    assert.ok(WALLPAPER_CSS.includes(tblTok), `WALLPAPER_CSS must include T2 trough/scrollbar/table token: ${tblTok}`);
+  }
+  const lightPreCodeDedupe = SECONDARY_CSS_RULES.find(
+    (r) => r.includes('[data-ag-cs-theme="light"]') && !r.includes(':not([data-ag-cs-theme="light"])') && r.includes('pre code') && r.includes('background-color:transparent !important;')
+  );
+  assert.ok(lightPreCodeDedupe, 'Light inset trough must clear double background on pre code');
+
+  // 4) T3: B3 Light tinted paper gallery (no contrast(0.86), tinted dim veil, no overview 0.58/0.44 white slab, no side-panel double stack, 0.36 paper-veil, 0 breadcrumb white text-shadow)
+  assert.equal(WALLPAPER_CSS.includes('contrast(0.86)'), false, 'Light media must remove contrast(0.86) gray wash');
+  assert.ok(surfCss.includes('filter:brightness(1.06) contrast(0.98) saturate(1.12)'), 'Light media must use crisp vibrant B3 calibration');
+  assert.ok(surfCss.includes('background-color:rgba(var(--ag-wp-washi-rgb,244,242,248),var(--ag-wp-light-veil-a,0.38)) !important;background-image:none !important;'), 'Light dim must use tinted mother-paper washi-rgb');
   assert.ok(
     STAGE_CSS_RULES.some((r) => r.includes('[data-ag-cs-theme="light"]') && r.includes('[data-ag-cs-conv-seat="1"]') && r.includes('::before') && r.includes('background-image:none !important;')),
-    'Light clear conv-seat::before must zero out background-image to prevent multi-fog stacking'
+    'Light clear conv-seat::before must zero out background-image'
   );
   const lightProseRule = SURFACE_CSS_RULES.find(
-    (r) => r.includes('[data-ag-cs-theme="light"]') && r.includes('[data-testid="planner-response-text"]') && r.includes('color:#171C26')
+    (r) => r.includes('[data-ag-cs-theme="light"]') && r.includes('[data-testid="planner-response-text"]') && r.includes('color:#1A202C')
   );
-  assert.ok(lightProseRule, 'Light prose must define frameless charcoal rule');
+  assert.ok(lightProseRule, 'Light prose must define frameless #1A202C charcoal rule');
   for (const prop of ['background:transparent !important;', 'border:none !important;', 'backdrop-filter:none !important;', 'box-shadow:none !important;', 'text-shadow:none !important;', 'font-weight:450 !important;']) {
     assert.ok(lightProseRule.includes(prop), `Light prose must include ${prop}`);
   }
-  const lightCollapseRule = SURFACE_CSS_RULES.find(
-    (r) => r.includes('[data-ag-cs-theme="light"]') && r.includes('[data-testid="thinking-collapsible-trigger"]') && r.includes('width:fit-content !important;')
+  const lightOverviewBefore = SURFACE_CSS_RULES.find(
+    (r) => r.includes('[data-ag-cs-theme="light"]') && /\[data-ag-cs-overview-shell="1"\][^{]*::before/.test(r)
   );
-  assert.ok(lightCollapseRule && lightCollapseRule.includes('linear-gradient(90deg,rgba(248,250,253,0.62) 0%,rgba(248,250,253,0.44) 76%,rgba(248,250,253,0) 100%)'), 'Light secondary collapsible must use fit-content left-solid right-fading wisp');
-  const lightExpandRule = SURFACE_CSS_RULES.find(
-    (r) => r.includes('[data-ag-cs-theme="light"]') && r.includes('[aria-expanded="true"]+div') && r.includes('rgba(248,250,253,0.52)')
-  );
-  assert.ok(lightExpandRule && lightExpandRule.includes('backdrop-filter:none !important;'), 'Light expanded secondary block must use solid tonal shift with 0 nested blur');
+  assert.ok(lightOverviewBefore && lightOverviewBefore.includes('var(--ag-wp-glass-aux-a,0.48)') && lightOverviewBefore.includes('rgba(255,255,255,0.14)'), 'Light overview ::before must drop 0.58/0.44 white slab for unified aux-a & soft 0.14 highlight');
+  assert.equal(lightOverviewBefore.includes('0.44'), false, 'Light overview ::before must not keep heavy 0.44 white wash');
 
-  // 4) Adaptive lightVeilAlpha bounds (0.38..0.44 bright, 0.52..0.56 dark, dark-hair vivid art ~0.44) & runtime vars emission
+  const lightSidePanelRule = STAGE_CSS_RULES.find(
+    (r) => r.includes('[data-ag-cs-theme="light"]') && r.includes('[data-side-panel-body]') && !r.includes('::after')
+  );
+  assert.ok(lightSidePanelRule && lightSidePanelRule.includes('background:transparent !important;'), 'Light [data-side-panel-body] must be transparent to eliminate 0.58+0.58 double stack');
+  assert.ok(stageCss.includes('background-color:rgba(var(--ag-wp-glass-rgb,244,242,248),0.36) !important;'), 'Light smoked paper-veil must soften from 0.86 slab to 0.36 tinted veil');
+  assert.equal(stageCss.includes('rgba(var(--ag-wp-glass-rgb,246,245,242),0.86)'), false, 'Old 0.86 white paper-veil slab must be removed');
+  assert.equal(stageCss.includes('text-shadow:0 1px 3px rgba(255,255,255,0.78)'), false, 'Light breadcrumb must not emit blurry white text-shadow');
+
+  // 5) OKLCH light glassRgb chroma liberation + adaptive lightVeilAlpha bounds (bright 0.26..0.34, dark 0.38..0.46)
+  const purpleLightSurf = color.deriveCohesiveSurfaceTokens([120, 68, 210], color.DEFAULT_THEME_PROFILES['crystal-light'], 0.80);
+  const purpleGlassOk = color.rgbToOklch(purpleLightSurf.glassRgb);
+  assert.ok(purpleGlassOk.C >= 0.024 && purpleGlassOk.C <= 0.055 && purpleGlassOk.L >= 0.925 && purpleGlassOk.L <= 0.975, `Light chromatic glassRgb must carry soft hue tint (L=${purpleGlassOk.L}, C=${purpleGlassOk.C})`);
+  const monoLightSurf = color.deriveCohesiveSurfaceTokens([140, 142, 144], color.DEFAULT_THEME_PROFILES['crystal-light'], 0.80);
+  assert.ok(color.rgbToOklch(monoLightSurf.glassRgb).C <= 0.018, 'Monochrome light glassRgb must stay neutral');
+
   const brightRes = tokens.computeZonalSmokedGlassAlphas({ meanLuma: 0.90, p15Luma: 0.80, p85Luma: 0.95 }, 'auto', 0.40, true, true, 'clear');
   const darkRes = tokens.computeZonalSmokedGlassAlphas({ meanLuma: 0.14, p15Luma: 0.06, p85Luma: 0.24 }, 'auto', 0.40, true, true, 'clear');
   const darkHairBrightRes = tokens.computeZonalSmokedGlassAlphas({ meanLuma: 0.58, p15Luma: 0.05, p85Luma: 0.90 }, 'auto', 0.40, true, true, 'clear');
-  assert.ok(brightRes.lightVeilAlpha >= 0.38 && brightRes.lightVeilAlpha <= 0.44, `Bright image lightVeilAlpha=${brightRes.lightVeilAlpha}`);
-  assert.ok(darkRes.lightVeilAlpha >= 0.52 && darkRes.lightVeilAlpha <= 0.56, `Dark image lightVeilAlpha=${darkRes.lightVeilAlpha}`);
-  assert.ok(darkHairBrightRes.lightVeilAlpha >= 0.42 && darkHairBrightRes.lightVeilAlpha <= 0.48, `Vivid dark-hair bright image lightVeilAlpha=${darkHairBrightRes.lightVeilAlpha}`);
+  assert.ok(brightRes.lightVeilAlpha >= 0.26 && brightRes.lightVeilAlpha <= 0.34, `Bright image lightVeilAlpha=${brightRes.lightVeilAlpha}`);
+  assert.ok(darkRes.lightVeilAlpha >= 0.38 && darkRes.lightVeilAlpha <= 0.46, `Dark image lightVeilAlpha=${darkRes.lightVeilAlpha}`);
+  assert.ok(darkHairBrightRes.lightVeilAlpha >= 0.30 && darkHairBrightRes.lightVeilAlpha <= 0.38, `Vivid dark-hair bright image lightVeilAlpha=${darkHairBrightRes.lightVeilAlpha}`);
+  assert.ok(brightRes.sidebarAlpha >= 0.40 && brightRes.sidebarAlpha <= 0.48, `Light clear sidebarAlpha=${brightRes.sidebarAlpha}`);
   assert.ok(brightRes.glassSaturatePct <= 125 && darkRes.glassSaturatePct <= 125);
 
-  // 5) Wave H surgical fixes: Markdown table translucent/watercolor rules, light smoked conv-seat 0.34, WP_DARK light-body guard, light pre code dedupe & builders-wallpaper 0 pulse-line
-  for (const tblTok of [
-    '.agy-md-table.md-table-frame',
-    '.md-table-host>.md-table-scroll',
-    '.overflow-x-auto',
-    'rgba(11,14,20,0.46) !important;',
-    'rgba(16,20,30,0.58) !important;',
-    'rgba(248,250,253,0.26) !important;',
-    'rgba(235,240,248,0.38) !important;',
-    'rgba(235,240,248,0.28) !important;',
-    'thead th',
-    'table tbody tr:hover td',
-  ]) {
-    assert.ok(WALLPAPER_CSS.includes(tblTok), `WALLPAPER_CSS must include Markdown table rule token: ${tblTok}`);
-  }
-  const lightSmokedSeatRule = STAGE_CSS_RULES.find(
-    (r) => r.includes('[data-ag-cs-theme="light"][data-ag-prism-wp-scene="conv"][data-ag-wp-surface="smoked"]') && r.includes('[data-ag-cs-conv-seat="1"]') && r.includes('::before')
-  );
-  assert.ok(
-    lightSmokedSeatRule && lightSmokedSeatRule.includes('rgba(var(--ag-wp-glass-rgb,246,245,242),0.34)') && lightSmokedSeatRule.includes('background-image:none;'),
-    'Light smoked conv-seat::before must soften to 0.34 alpha with background-image:none'
-  );
-  const lightEcoSmokedSeatRule = STAGE_CSS_RULES.find(
-    (r) => r.includes('[data-ag-cs-theme="light"][data-ag-wp-surface="smoked"]:is([data-ag-cs-perf-mode="performance"],[data-ag-cs-motion="off"])') && r.includes('[data-ag-cs-conv-seat="1"]') && r.includes('::before')
-  );
-  assert.ok(
-    lightEcoSmokedSeatRule && lightEcoSmokedSeatRule.includes('rgba(var(--ag-wp-glass-rgb,246,245,242),0.48) !important;'),
-    'Light eco smoked conv-seat::before must soften to 0.48 alpha'
-  );
-  assert.ok(
-    darkCollapseRule.includes('>body:not(.theme-light):not(.light-theme):not(.light)'),
-    'WP_DARK secondary stream must exclude light fallback body classes'
-  );
-  const lightPreCodeDedupe = SURFACE_CSS_RULES.find(
-    (r) => r.includes('[data-ag-cs-theme="light"]') && r.includes('pre code') && r.includes('background-color:transparent !important;')
-  );
-  assert.ok(lightPreCodeDedupe, 'Light expanded secondary area must clear double background on pre code');
   const buildersWpSrc = fs.readFileSync(path.join(ROOT, 'src', 'channels', 'builders-wallpaper.cjs'), 'utf8');
   assert.equal(buildersWpSrc.includes('ag-prism-wp-pulse-line'), false, 'builders-wallpaper.cjs must have 0 ag-prism-wp-pulse-line references');
 
@@ -1019,7 +1054,8 @@ test('wave-h-gestalt-refinement: pulse-line removed, dark smoked secondary strea
   client.syncVideoPlayback();
   assert.equal(env.doc.getElementById('ag-prism-wp-pulse-line'), null, 'Runtime must never mount #ag-prism-wp-pulse-line');
   const varsCss = env.doc.getElementById('ag-prism-wp-vars-css')?.textContent || '';
-  assert.match(varsCss, /--ag-wp-light-veil-a:0\.(?:3[89]|4\d|5[0-6])\d*/);
+  const mVeil = /--ag-wp-light-veil-a:([0-9.]+)/.exec(varsCss);
+  assert.ok(mVeil && Number(mVeil[1]) >= 0.24 && Number(mVeil[1]) <= 0.48, `Runtime --ag-wp-light-veil-a must sit in [0.24, 0.48] (got ${mVeil && mVeil[1]})`);
   assert.equal(stageCss.includes('autoscroll-viewport'), false);
   client.destroy();
 });

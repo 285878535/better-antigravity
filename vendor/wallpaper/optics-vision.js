@@ -169,7 +169,7 @@
         vibrantSoft: `rgba(${vT},${light ? (mono ? '0.11' : '0.12') : (mono ? '0.14' : '0.16')})`,
         vibrantBorder: `rgba(${vT},${light ? (mono ? '0.26' : '0.32') : (mono ? '0.32' : '0.38')})`,
         mutedRgb: mRgb, mutedTuple: mT, mutedHex: rgbToHex(mRgb), surfaceTintRgb: sRgb, surfaceTintTuple: sT,
-        surfacePaperBg: light ? `rgba(${sT},${mono ? '0.66' : '0.64'})` : `rgba(${sT},${mono ? '0.78' : '0.76'})`,
+        surfacePaperBg: light ? `rgba(${sT},${mono ? '0.58' : '0.56'})` : `rgba(${sT},${mono ? '0.78' : '0.76'})`,
         surfaceBorder: mono ? (light ? 'rgba(74,81,94,0.14)' : 'rgba(212,216,224,0.14)') : `rgba(${vT},${light ? '0.18' : '0.22'})`,
         refractColor: mono ? (light ? 'rgba(154,161,173,0.28)' : 'rgba(212,216,224,0.24)') : `rgba(${vT},${light ? '0.26' : '0.32'})`,
         lightTone: tone,
@@ -179,10 +179,10 @@
     const vOk = srgbToOklch(raw.vibrantSeed || [154, 161, 173]), mOk = srgbToOklch(raw.mutedSeed || raw.vibrantSeed || [154, 161, 173]);
     const vHue = vOk.C >= 0.015 ? vOk.H : (mOk.C >= 0.015 ? mOk.H : 220), mHue = mOk.C >= 0.015 ? mOk.H : vHue;
     const vRgb = oklchToSrgb(light ? clamp(0.45 + (vOk.L - 0.40) * 0.14, 0.44, 0.55, 0.49) : clamp(0.66 + (vOk.L - 0.45) * 0.16, 0.65, 0.76, 0.70), light ? clamp(vOk.C * 0.85, 0.11, 0.16, 0.13) : clamp(vOk.C * 0.88, 0.11, 0.17, 0.14), vHue);
-    const mC = light ? Math.min(0.022, clamp(mOk.C * 0.14, 0.008, 0.022, 0.014)) : Math.min(0.045, clamp(mOk.C * 0.28, 0.018, 0.045, 0.030));
-    const mL = light ? clamp(0.972 + (mOk.L - 0.50) * 0.014, 0.968, 0.990, 0.976) : clamp(0.182 + (mOk.L - 0.45) * 0.026, 0.168, 0.212, 0.186);
+    const mC = light ? clamp(0.026 + Math.min(1, mOk.C / 0.18) * 0.024, 0.026, 0.050, 0.036) : Math.min(0.045, clamp(mOk.C * 0.28, 0.018, 0.045, 0.030));
+    const mL = light ? clamp(0.950 + (mOk.L - 0.50) * 0.024, 0.935, 0.965, 0.952) : clamp(0.182 + (mOk.L - 0.45) * 0.026, 0.168, 0.212, 0.186);
     const mRgb = oklchToSrgb(mL, mC, mHue);
-    const sRgb = oklchToSrgb(light ? clamp(mL + 0.004, 0.972, 0.992, 0.980) : clamp(mL - 0.008, 0.160, 0.200, 0.178), light ? Math.min(0.022, mC * 0.82) : Math.min(0.045, mC * 0.95), mHue);
+    const sRgb = oklchToSrgb(light ? clamp(mL + 0.004, 0.938, 0.968, 0.956) : clamp(mL - 0.008, 0.160, 0.200, 0.178), light ? clamp(mC * 0.94, 0.026, 0.050, 0.034) : Math.min(0.045, mC * 0.95), mHue);
     return fmt(vRgb, mRgb, sRgb, false, srgbToOklch(sRgb).tone);
   }
   function derivePrismSpectrumTokens(swatches, activeRimRgb, isLight, isMono) {

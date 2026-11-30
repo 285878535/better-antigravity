@@ -29,7 +29,7 @@
   function fallbackZonal(mood, exp, isL, sm) {
     const s = sm === 'smoked' || (sm !== 'clear' && mood === 'focus'), t = clampNum((Number(exp) - 0.05) / 0.9, 0, 1, 0.39);
     const rd = s ? (isL ? 0.8 - t * 0.08 : 0.78 - t * 0.1) : (isL ? 0.28 - t * 0.12 : 0.4 - t * 0.14);
-    return { readingAlpha: +rd.toFixed(3), sidebarAlpha: s ? (isL ? 0.78 : 0.72) : (isL ? 0.52 : 0.52), topbarAlpha: s ? (isL ? 0.72 : 0.62) : (isL ? 0.28 : 0.52), auxAlpha: s ? (isL ? 0.78 : 0.7) : (isL ? 0.58 : 0.56), inputAlpha: s ? (isL ? 0.82 : 0.74) : (isL ? 0.66 : 0.65), scrimDimAlpha: s ? (isL ? 0.05 : 0.13) : (isL ? 0.04 : 0.09), lightVeilAlpha: 0.54, glassBlurPx: s ? (mood === 'focus' ? 18 : 14) : 10, glassSaturatePct: isL ? 118 : 108, surfaceMode: s ? 'smoked' : 'clear' };
+    return { readingAlpha: +rd.toFixed(3), sidebarAlpha: s ? (isL ? 0.78 : 0.72) : (isL ? 0.44 : 0.52), topbarAlpha: s ? (isL ? 0.72 : 0.62) : (isL ? 0.28 : 0.52), auxAlpha: s ? (isL ? 0.78 : 0.7) : (isL ? 0.48 : 0.56), inputAlpha: s ? (isL ? 0.82 : 0.74) : (isL ? 0.55 : 0.65), scrimDimAlpha: s ? (isL ? 0.05 : 0.13) : (isL ? 0.04 : 0.09), lightVeilAlpha: 0.38, glassBlurPx: s ? (mood === 'focus' ? 18 : 14) : 10, glassSaturatePct: isL ? 118 : 108, surfaceMode: s ? 'smoked' : 'clear' };
   }
   function createRuntimeDomHelpers(ctx) {
     const { win, doc, bridge, rt, notify, getProceduralMod, isBrowserHoleActive, shouldPauseDynamic } = ctx;
@@ -169,10 +169,10 @@
       const glassBd = tokens.glassBorderCss || (isL ? 'rgba(18,22,30,0.09)' : 'rgba(255,255,255,0.08)');
       const lm = rt.layoutMetrics;
       const readA = clampNum(zonal.readingAlpha, 0.10, isL ? 0.88 : 0.86, isL ? 0.24 : 0.36);
-      const sideA = clampNum(zonal.sidebarAlpha, 0.40, 0.88, isL ? 0.46 : 0.54);
+      const sideA = clampNum(zonal.sidebarAlpha, 0.40, 0.88, isL ? 0.44 : 0.54);
       const topA = clampNum(zonal.topbarAlpha, 0.20, 0.84, isL ? 0.28 : 0.52);
-      const auxA = clampNum(zonal.auxAlpha, 0.46, 0.88, isL ? 0.54 : 0.56);
-      const inputA = clampNum(zonal.inputAlpha, 0.56, 0.90, isL ? 0.64 : 0.65);
+      const auxA = clampNum(zonal.auxAlpha, 0.44, 0.88, isL ? 0.48 : 0.56);
+      const inputA = clampNum(zonal.inputAlpha, 0.50, 0.90, isL ? 0.55 : 0.65);
       const scrimDim = clampNum(zonal.scrimDimAlpha, 0.02, 0.24, isL ? 0.04 : 0.09);
       const dimOverlay = useV2 ? scrimDim : clampNum(rt.state.dimOverlay, 0, 0.85, 0.45);
       const gBlur = Math.round(clampNum(zonal.glassBlurPx, 0, 22, surfaceMode === 'smoked' ? 14 : 10));
@@ -214,7 +214,7 @@
       const dp = visionMod?.resolveDualPaletteTokens?.(dualSeed, isL) || {
         isMonochrome: false, vibrantRgb: rt.activeRimRgb, vibrantTuple: rgbTuple(rt.activeRimRgb), vibrantHex: '#9aa1ad',
         vibrantSoft: 'rgba(154,161,173,0.14)', vibrantBorder: 'rgba(154,161,173,0.32)', mutedTuple: glassCss, mutedHex: '#181a1f',
-        surfaceTintRgb: glassRgb, surfaceTintTuple: glassCss, surfacePaperBg: isL ? 'rgba(248,249,251,0.64)' : 'rgba(24,26,32,0.76)',
+        surfaceTintRgb: glassRgb, surfaceTintTuple: glassCss, surfacePaperBg: isL ? 'rgba(244,242,248,0.56)' : 'rgba(24,26,32,0.76)',
         surfaceBorder: glassBd, refractColor: 'rgba(212,216,224,0.24)',
       };
       const tintOn = rt.state.adaptiveTint !== false, tintVal = tintOn ? '1' : '0';
@@ -226,14 +226,14 @@
       const ovRgb = [0, 1, 2].map((i) => Math.round(clampNum((clampNum(trSrc[i] * ro, 0, 255, 0) * (1 - dimOverlay) + glassRgb[i] * dimOverlay) * (1 - barA) + glassRgb[i] * barA, 0, 255, isL ? 240 : 18)));
       const overlayBg = toHex(ovRgb), apcaFn = visionMod?.computeApcaLc || computeApcaLc;
       const overlayFg = apcaFn ? (Math.abs(apcaFn([250, 250, 250], ovRgb)) >= Math.abs(apcaFn([24, 24, 27], ovRgb)) ? '#FAFAFA' : '#18181B') : (isL ? '#18181B' : '#FAFAFA');
-      const sR = dp.surfaceTintRgb, washiRgb = !tintOn ? [252, 251, 249] : (dp.isMonochrome ? [250, 251, 253] : (isL && Array.isArray(sR) ? [Math.round(139.15 + sR[0] * 0.45), Math.round(138.05 + sR[1] * 0.45), Math.round(135.85 + sR[2] * 0.45)] : [253, 251, 247]));
+      const sR = dp.surfaceTintRgb, washiRgb = !tintOn ? [250, 249, 247] : (dp.isMonochrome ? [246, 247, 250] : (isL && Array.isArray(sR) ? sR.slice(0, 3) : [250, 248, 245]));
       const prismPairs = tintOn && sp ? [0, 1, 2, 3].flatMap((i) => [[`prism-${i}`, sp[`sp${i}`].hex], [`prism-${i}-rgb`, sp[`sp${i}`].tuple]]) : [];
       const contractPairs = [...prismPairs, ['titlebar-overlay-bg', overlayBg], ['titlebar-overlay-rgb', rgbTuple(ovRgb)], ['titlebar-overlay-fg', overlayFg], ['washi-rgb', rgbTuple(washiRgb)]];
       if (!tintOn) clearHtmlProps([0, 1, 2, 3].flatMap((i) => [`--ag-wp-prism-${i}`, `--ag-wp-prism-${i}-rgb`]));
       syncVarsStyleTag([
         ['focal-x', sy.focalXCss], ['focal-y', sy.focalYCss], ['yield-shift-x', sy.yieldShiftCss],
         ['zone-top-a', zones.top.alpha], ['zone-left-a', zones.left.alpha], ['zone-center-a', zones.center.alpha], ['zone-bottom-a', zones.bottom.alpha],
-        ['light-veil-a', f3(clampNum(zonal.lightVeilAlpha, 0.44, 0.60, 0.54))],
+        ['light-veil-a', f3(clampNum(zonal.lightVeilAlpha, 0.24, 0.48, 0.38))],
         ...(tintOn ? [['vibrant-rgb', dp.vibrantTuple], ['vibrant-hex', dp.vibrantHex], ['vibrant-soft', dp.vibrantSoft], ['vibrant-border', dp.vibrantBorder], ['muted-rgb', dp.mutedTuple], ['muted-hex', dp.mutedHex], ['surface-tint-rgb', dp.surfaceTintTuple], ['surface-paper-bg', dp.surfacePaperBg], ['surface-border', dp.surfaceBorder], ['refract-color', dp.refractColor]] : []),
         ...contractPairs,
       ]);
