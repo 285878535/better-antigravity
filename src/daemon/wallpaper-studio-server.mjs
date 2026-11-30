@@ -36,10 +36,10 @@ const LOOPBACK_HOST_HEADER_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})
 const ALLOWED_STUDIO_ORIGIN_RE = /^(?:https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?|vscode-file:\/\/[a-z0-9._-]+|app:\/\/[a-z0-9._-]+|plugin:\/\/[a-z0-9._-]+)$/i;
 const MEDIA_ROUTE_RE = /^\/api\/wallpaper\/(?:media\/(steam-thumb|steam-video|recent|local-thumb)\/([A-Za-z0-9_-]{1,64})|(steam-thumb|local-thumb)(?:\/([A-Za-z0-9_-]{1,64}))?)$/;
 const MAX_TRACKED_CLIENT_SESSIONS = 32;
-const MUTATION_SEQ_ACTIONS = new Set(['set-config', 'save-config', 'select-steam', 'select-recent', 'pick-media', 'clear-media']);
+const MUTATION_SEQ_ACTIONS = new Set(['set-config', 'save-config', 'select-steam', 'select-recent', 'pick-media', 'clear-media', 'we-scene-switch-mode', 'we-scene-apply-baked']);
 const WE_SCENE_ALLOWED_ACTIONS = new Set([
   'we-scene-env', 'we-scene-props-get', 'we-scene-props-set',
-  'we-scene-render', 'we-scene-render-status', 'we-scene-apply-baked', 'we-scene-close',
+  'we-scene-render', 'we-scene-render-status', 'we-scene-apply-baked', 'we-scene-switch-mode', 'we-scene-close',
 ]);
 const isAllowedStudioAction = (act) => act === 'set-theme' || WALLPAPER_ALLOWED_ACTIONS.has(act) || WE_SCENE_ALLOWED_ACTIONS.has(act);
 const API_SECURITY_CSP = "default-src 'none'; base-uri 'none'; form-action 'none'";

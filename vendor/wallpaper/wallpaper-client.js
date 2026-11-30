@@ -139,7 +139,7 @@
       exposure: clamp(src.exposure ?? fb?.opacity, 0.05, 0.95, def.exposure),
       blurPx: clamp(src.blurPx ?? fb?.blurPx, 0, 24, def.blurPx),
       dimOverlay: clamp(src.dimOverlay ?? fb?.dimOverlay, 0, 0.85, def.dimOverlay),
-      mediaUrl: str(src.mediaUrl), mediaType: oneOf(src.mediaType, ['image', 'video', 'scene'], ''), advanced: a,
+      mediaUrl: str(src.mediaUrl), mediaType: oneOf(src.mediaType, ['image', 'video', 'scene', 'live-scene'], ''), advanced: a,
     };
   }
 
@@ -152,8 +152,11 @@
   function normalizeWallpaperConfig(raw, prev) {
     const p = prev || {}, n = isObj(raw) ? raw : {}, hasV2 = isObj(n.slots), isV2 = Number(n.schemaVersion) >= 2 || hasV2;
     const mPath = str(n.mediaPath, str(p.mediaPath));
-    const mType = oneOf(n.mediaType, ['image', 'video', 'scene', ''], p.mediaType || '');
+    const mType = oneOf(n.mediaType, ['image', 'video', 'scene', 'live-scene', ''], p.mediaType || '');
     const mUrl = str(n.mediaUrl, str(p.mediaUrl));
+    const liveScene = hasOwn(n, 'liveScene')
+      ? (isObj(n.liveScene) ? { ...n.liveScene } : null)
+      : (isObj(p.liveScene) && mType === 'live-scene' ? { ...p.liveScene } : null);
     const leg = { mediaPath: mPath, opacity: n.opacity ?? p.opacity, blurPx: n.blurPx ?? p.blurPx, dimOverlay: n.dimOverlay ?? p.dimOverlay };
     const dark = normSlot(hasV2 ? mergeSlot(p.slots?.dark, n.slots.dark) : p.slots?.dark, false, isV2 ? null : leg);
     const light = normSlot(hasV2 ? mergeSlot(p.slots?.light, n.slots.light) : p.slots?.light, true, null);
@@ -177,6 +180,7 @@
       library: objOr(n.library, p.library, { recent: [], favorites: [] }),
       mediaRecipes, mediaPresets,
       mediaPath: mPath, mediaType: mType, mediaUrl: mUrl,
+      ...(liveScene ? { liveScene } : { liveScene: null }),
       opacity: clamp(n.opacity, 0.05, 0.85, p.opacity ?? 0.28),
       blurPx: clamp(n.blurPx, 0, 24, p.blurPx ?? 0),
       dimOverlay: clamp(n.dimOverlay, 0, 0.85, p.dimOverlay ?? 0.45),
@@ -190,7 +194,7 @@
     };
   }
 
-  const MUT_ACT = new Set(['save-config', 'set-config', 'select-steam', 'select-recent', 'pick-media', 'clear-media', 'reset-media-preset']);
+  const MUT_ACT = new Set(['save-config', 'set-config', 'select-steam', 'select-recent', 'pick-media', 'clear-media', 'reset-media-preset', 'we-scene-switch-mode', 'we-scene-apply-baked']);
 
   function createWallpaperBridge(win, onMutate) {
     const pending = new Map();
@@ -338,10 +342,11 @@
     function renderL0() {
       if (destroyed || l1) return;
       if (!state.enabled) { unmountL0(true); notify(); return; }
-      const eff = getEffSlot(), slot = state.slots[eff] || state.slots.dark;
-      const url = (state.slotMediaUrls && hasOwn(state.slotMediaUrls, eff)) ? (state.slotMediaUrls[eff] || '') : (slot.mediaUrl || (!state._hasV2 ? state.mediaUrl : '') || '');
-      const mType = state.slotMediaMeta?.[eff]?.mediaType || state.slotMediaTypes?.[eff] || slot.mediaType || (!state._hasV2 ? state.mediaType : '') || '';
-      if (!url || (mType !== 'image' && mType !== 'video' && mType !== 'scene') || !doc.body) { unmountL0(true); notify(); return; }
+      const eff = getEffSlot(), slot = state.slots[eff] || state.slots.dark, meta = state.slotMediaMeta?.[eff];
+      const rawUrl = (state.slotMediaUrls && hasOwn(state.slotMediaUrls, eff)) ? (state.slotMediaUrls[eff] || '') : (slot.mediaUrl || (!state._hasV2 ? state.mediaUrl : '') || '');
+      const mType = meta?.mediaType || state.slotMediaTypes?.[eff] || slot.mediaType || (!state._hasV2 ? state.mediaType : '') || '';
+      const url = mType === 'live-scene' ? (meta?.previewUrl || rawUrl || '') : rawUrl;
+      if (!url || (mType !== 'image' && mType !== 'video' && mType !== 'scene' && mType !== 'live-scene') || !doc.body) { unmountL0(true); notify(); return; }
       ensureL0Style();
       if (!l0Root || l0Root.parentElement !== doc.body) {
         doc.getElementById?.(ROOT_ID)?.remove?.();

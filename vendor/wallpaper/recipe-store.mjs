@@ -49,7 +49,7 @@ const ALLOWED_VIBES = new Set(['static', 'ambient', 'reactive']);
 export const ALLOWED_STEAM_FILTERS = new Set(['all', 'video', 'scene']);
 const MEDIA_RECIPE_KEY_RE = /^(?:steam-scene:\d{1,20}|steam:\d{1,16}|local:[a-zA-Z0-9_-]{4,64}|builtin:[a-z0-9-]{2,48}|path:.{1,240})$/;
 const SCENE_ID_RE = /^\d{1,20}$/;
-const ALLOWED_SLOT_MEDIA_TYPES = new Set(['image', 'video', 'scene']);
+const ALLOWED_SLOT_MEDIA_TYPES = new Set(['image', 'video', 'scene', 'live-scene']);
 export const PEEK_HOTKEY_RE = /^[A-Za-z0-9+\-_ ]{1,32}$/;
 const ADVANCED_CURATOR_BOOL_KEYS = ['brandResonance', 'ambilight', 'galleryCurtain', 'focusSink', 'homePlaque'];
 
@@ -525,7 +525,7 @@ export function applySlotPatchObject(baseSlot, patchObj, slotKey) {
         ...(isSc ? { mediaType: 'scene', ...(scId ? { sceneId: scId } : {}) } : {}),
         ...(!isSc && s.coverOnly ? { coverOnly: true } : {}),
       };
-      if (isSc) merged.mediaType = 'scene';
+      if (isSc) { if (merged.mediaType !== 'live-scene') merged.mediaType = 'scene'; }
       else if (!hasOwn(patchObj, 'mediaType')) delete merged.mediaType;
     }
   }
