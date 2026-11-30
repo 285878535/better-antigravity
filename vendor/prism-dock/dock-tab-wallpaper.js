@@ -49,24 +49,18 @@
 
   function getUiKit(ctx) { return ctx?.uiKit || gw('__agPrismDockUiKit'); }
   function getStore(ctx) { return ctx?.store || gw('__agPrismDockStore'); }
-
-  function clearNode(el) { if (el) while (el.firstChild) el.removeChild(el.firstChild); }
-
+  const clearNode = (el) => { while (el?.firstChild) el.removeChild(el.firstChild); };
   function mk(ctx, tag, attrs, children) {
-    const a = isObj(attrs) ? attrs : {};
-    const node = isFn(ctx?.el) ? ctx.el(tag, a) : null;
+    const a = isObj(attrs) ? attrs : {}, node = isFn(ctx?.el) ? ctx.el(tag, a) : null;
     if (!node) return null;
     if (a.class && node.className !== a.class) node.className = a.class;
-    if (Array.isArray(children)) for (const ch of children) if (ch && typeof ch === 'object') node.appendChild(ch);
+    if (A(children)) for (const ch of children) if (ch && typeof ch === 'object') node.appendChild(ch);
     return node;
   }
-
-  function baseName(p) { const s = String(p || '').trim(); const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\')); return i >= 0 ? s.slice(i + 1) : s; }
-  function normPath(p) { return String(p || '').trim().replace(/\\/g, '/').toLowerCase(); }
-
+  const baseName = (p) => { const s = String(p || '').trim(), i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\')); return i >= 0 ? s.slice(i + 1) : s; };
+  const normPath = (p) => String(p || '').trim().replace(/\\/g, '/').toLowerCase();
   function getWp(ctx) {
-    const st = isObj(ctx?.state) ? ctx.state : {};
-    const wp = isObj(st.wallpaper) ? st.wallpaper : (isObj(st.wallpaperState) ? st.wallpaperState : {});
+    const st = isObj(ctx?.state) ? ctx.state : {}, wp = isObj(st.wallpaper) ? st.wallpaper : (isObj(st.wallpaperState) ? st.wallpaperState : {});
     return { st, wp, cfg: isObj(wp.config) ? wp.config : wp };
   }
 
@@ -100,14 +94,10 @@
 
   function resolveStudioToken(ctx, wp, cfg) {
     const winObj = ctx?.win || (typeof window !== 'undefined' ? window : null);
-    const direct = wp?.studioToken || cfg?.studioToken || ctx?.state?.studioToken
-      || wp?.uiToken || cfg?.uiToken || ctx?.state?.uiToken || '';
-    if (typeof direct === 'string' && direct.trim()) {
-      ui.studioToken = direct.trim();
-      return ui.studioToken;
-    }
-    const fallback = winObj?.__SIDECAR_UI_TOKEN__ || G?.__SIDECAR_UI_TOKEN__ || ui.studioToken || '';
-    return typeof fallback === 'string' ? fallback.trim() : '';
+    const d = wp?.studioToken || cfg?.studioToken || ctx?.state?.studioToken || wp?.uiToken || cfg?.uiToken || ctx?.state?.uiToken || '';
+    if (typeof d === 'string' && d.trim()) return (ui.studioToken = d.trim());
+    const fb = winObj?.__SIDECAR_UI_TOKEN__ || G?.__SIDECAR_UI_TOKEN__ || ui.studioToken || '';
+    return typeof fb === 'string' ? fb.trim() : '';
   }
 
   function buildThumbUrl(ctx, wp, cfg, route) {
@@ -121,28 +111,23 @@
   }
 
   function buildMasterUrl(wp, cfg, worldId) {
-    const beauty = wp.masterAssets?.[worldId]?.beauty || cfg.masterAssets?.[worldId]?.beauty || '';
-    if (typeof beauty === 'string' && LOOPBACK_RE.test(beauty.trim())) return beauty.trim();
-    if (worldId === 'daylight-blinds') {
-      const base = resolveLoopbackBase(wp, cfg);
-      if (base) return `${base}/masters/daylight-blinds.avif`;
-    }
-    return '';
+    const b = wp.masterAssets?.[worldId]?.beauty || cfg.masterAssets?.[worldId]?.beauty || '';
+    if (typeof b === 'string' && LOOPBACK_RE.test(b.trim())) return b.trim();
+    const base = worldId === 'daylight-blinds' ? resolveLoopbackBase(wp, cfg) : '';
+    return base ? `${base}/masters/daylight-blinds.avif` : '';
   }
 
   function resolveActiveThumb(ctx, wp, cfg, effSlot, slotCfg) {
-    const src = isObj(slotCfg?.source) ? slotCfg.source : {};
-    const world = GOLDEN_WORLDS.find((x) => x.id === src.builtinId) || GOLDEN_WORLDS[0];
-    if (src.kind === 'steam' && src.steamId) return { grad: world.grad, url: buildThumbUrl(ctx, wp, cfg, `/api/wallpaper/media/steam-thumb/${encodeURIComponent(String(src.steamId))}`) };
+    const src = isObj(slotCfg?.source) ? slotCfg.source : {}, w = GOLDEN_WORLDS.find((x) => x.id === src.builtinId) || GOLDEN_WORLDS[0];
+    if (src.kind === 'steam' && src.steamId) return { grad: w.grad, url: buildThumbUrl(ctx, wp, cfg, `/api/wallpaper/media/steam-thumb/${encodeURIComponent(String(src.steamId))}`) };
     if (src.kind === 'local' && src.path) {
-      const recent = Array.isArray(cfg.library?.recent) ? cfg.library.recent : [], target = normPath(src.path);
-      const hit = recent.find((it) => it && normPath(it.path) === target);
-      if (hit && hit.id && hit.kind !== 'video') return { grad: world.grad, url: buildThumbUrl(ctx, wp, cfg, `/api/wallpaper/media/recent/${encodeURIComponent(String(hit.id))}`) };
-      const rawUrl = cfg.slotMediaUrls?.[effSlot] || wp.slotMediaUrls?.[effSlot] || wp.mediaUrl || cfg.mediaUrl || '';
-      const isVid = hit?.kind === 'video' || cfg.mediaType === 'video' || VIDEO_EXT_RE.test(src.path) || VIDEO_EXT_RE.test(rawUrl);
-      return { grad: world.grad, url: !isVid && typeof rawUrl === 'string' && LOOPBACK_RE.test(rawUrl.trim()) ? rawUrl.trim() : '' };
+      const rec = A(cfg.library?.recent) ? cfg.library.recent : [], t = normPath(src.path), hit = rec.find((it) => it && normPath(it.path) === t);
+      if (hit?.id && hit.kind !== 'video') return { grad: w.grad, url: buildThumbUrl(ctx, wp, cfg, `/api/wallpaper/media/recent/${encodeURIComponent(String(hit.id))}`) };
+      const u = cfg.slotMediaUrls?.[effSlot] || wp.slotMediaUrls?.[effSlot] || wp.mediaUrl || cfg.mediaUrl || '';
+      const isVid = hit?.kind === 'video' || cfg.mediaType === 'video' || VIDEO_EXT_RE.test(src.path) || VIDEO_EXT_RE.test(u);
+      return { grad: w.grad, url: !isVid && typeof u === 'string' && LOOPBACK_RE.test(u.trim()) ? u.trim() : '' };
     }
-    return { grad: world.grad, url: buildMasterUrl(wp, cfg, world.id) };
+    return { grad: w.grad, url: buildMasterUrl(wp, cfg, w.id) };
   }
 
   function resetPool() {
@@ -405,9 +390,12 @@
       }
       return;
     }
+    const { cfg } = getWp(ctx), sm = cfg.slotMediaMeta?.[effSlot];
     const mounted = wpProps?.mountSceneSlot?.(ctx, sec, {
       installed: ui.dlcOk, bannerItem: ui.banIt, selectedSceneId: ui.selSc,
       src, items, slotKey: effSlot, scroll: ui.scr, callWp: (a, p, o) => callWp(ctx, a, p, o),
+      activeSlotMediaType: sm?.mediaType || cfg.slots?.[effSlot]?.mediaType || cfg.mediaType || '',
+      activeLiveScene: sm?.liveScene || cfg.liveScene || null,
       onInstalled: () => { ui.dlcOk = ui.dlcChk = true; const it = ui.banIt; ui.banIt = null; if (it?.id) ui.selSc = String(it.id); },
       onDismiss: () => { ui.banIt = null; updSteam(ctx, ui.box); },
     });
@@ -434,8 +422,9 @@
           ui.dlcOk = false; ui.dlcChk = true; ui.selSc = ''; ui.banIt = it; ui.scr = true;
           updSteam(ctx, ui.box); return;
         }
-        if (isSc && r && r.ok !== false && r.needsBake && !r.bakedScene) {
-          ctx.toast?.(tx(ctx, 'wpSceneApplied', 'Scene selected; customize or generate below'), 'ok');
+        if (isSc && r && r.ok !== false) {
+          if (r.liveScene || r.engineMode === 'live-wgc') { ctx.toast?.(tx(ctx, 'wpSceneLiveStarted', 'Live scene started'), 'ok'); updSteam(ctx, ui.box); }
+          else if (r.needsBake && !r.bakedScene) ctx.toast?.(tx(ctx, 'wpSceneApplied', 'Scene selected'), 'ok');
         }
       },
       onFav: () => void callWp(ctx, 'toggle-favorite', { key: `steam:${id}` }),

@@ -389,6 +389,7 @@
     }
     function unmountMediaNode(opts) {
       rt.livingStage.stopAmbilight(true); clearVideoTimers(); rt.videoRetryCount = 0; releaseFxCanvas();
+      rt.liveSceneCtl?.destroy?.(); rt.liveSceneCtl = null;
       rt.stageBridge?.unmountMedia?.({ preserveWebgl: Boolean(opts?.preserveWebgl) });
       if (rt.mediaEl) {
         if (rt.mediaTag === 'VIDEO') {

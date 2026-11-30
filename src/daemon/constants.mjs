@@ -62,6 +62,7 @@ export const WALLPAPER_ALLOWED_ACTIONS = new Set([
   'we-scene-render-status',
   'we-scene-close',
   'we-scene-apply-baked',
+  'we-scene-switch-mode',
 ]);
 
 export const WALLPAPER_MUTATING_ACTIONS = new Set([
@@ -75,6 +76,7 @@ export const WALLPAPER_MUTATING_ACTIONS = new Set([
   'remove-recent',
   'select-recent',
   'we-scene-apply-baked',
+  'we-scene-switch-mode',
 ]);
 
 export const SUGGESTER_MAX_PAYLOAD_BYTES = 131072;

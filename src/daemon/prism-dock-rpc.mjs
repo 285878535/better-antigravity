@@ -118,6 +118,8 @@ function getWeBridgeService(ctx, baseDir, dlcDirOverride = '') {
   return createWeBridgeService(opts);
 }
 
+const DOCK_WE_SCENE_MUTATING = new Set(['we-scene-switch-mode', 'we-scene-apply-baked']);
+
 async function handleWeSceneAction(act, payload, ctx, _baseDir) {
   const wpSvc = typeof ctx.rpc?.channelOrchestrator?.ensureWallpaperService === 'function'
     ? await ctx.rpc.channelOrchestrator.ensureWallpaperService().catch(() => null)
@@ -125,14 +127,20 @@ async function handleWeSceneAction(act, payload, ctx, _baseDir) {
   if (!wpSvc || typeof wpSvc.handleAction !== 'function') {
     return { ok: false, code: 'wallpaper_service_unavailable', error: 'Wallpaper service is unavailable' };
   }
-  return await wpSvc.handleAction(act, payload, {
+  let broadcasted = false;
+  const res = await wpSvc.handleAction(act, payload, {
     onConfigChanged: async (cfgSnap) => {
+      broadcasted = true;
       await triggerBroadcastRefresh(ctx);
       if (typeof ctx.onWallpaperConfigChanged === 'function') {
         await Promise.resolve(ctx.onWallpaperConfigChanged(cfgSnap)).catch(() => {});
       }
     },
   });
+  if (!broadcasted && res?.ok && (DOCK_WE_SCENE_MUTATING.has(act) || (act === 'we-scene-render' && res.applied === true))) {
+    await triggerBroadcastRefresh(ctx);
+  }
+  return res;
 }
 
 async function evalInHostContext(ctx, expression, timeoutMs = 3500) {
@@ -310,6 +318,8 @@ export async function executePrismDockAction(action, actionPayload = {}, ctx = {
       case 'we-scene-props-set':
       case 'we-scene-render':
       case 'we-scene-render-status':
+      case 'we-scene-apply-baked':
+      case 'we-scene-switch-mode':
       case 'we-scene-close':
         return await handleWeSceneAction(act, payload, ctx, baseDir);
       case 'host-bridge-spec': return { ok: true, spec: HOST_SETTINGS_BRIDGE_SPEC };

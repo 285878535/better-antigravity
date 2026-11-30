@@ -155,7 +155,7 @@
     const {
       win, doc, markNoTrOwned, isDestroyed, isEnabled, isBrowserHoleActive, shouldPauseDynamic,
       getActiveSlot, getThemeProfile, getLayoutMetrics, getMediaEl, getMediaTag, getRenderMode,
-      getRootEl, getAmbientEl,
+      getRootEl, getAmbientEl, getIsLivePaused,
       isPeekOrSplitActive, readAgentSignals, onReapplyVars, onCuratorSync, onActChange, onCompletionRipple,
     } = ctx;
 
@@ -340,12 +340,17 @@
 
     // Mica 1/8 分辨率（240x135 -> 30x17）双步降采样柔焦引擎
     const isAdmireActive = () => Boolean(doc.documentElement?.getAttribute?.('data-ag-wp-admire') === '1');
+    const isMicaTag = () => { const t = getMediaTag(); return t === 'VIDEO' || t === 'LIVE_SCENE'; };
     const canEnableMica = () => Boolean(
-      !isDestroyed() && isEnabled() && getMediaTag() === 'VIDEO' && getRenderMode() !== 'fallback-builtin' &&
+      !isDestroyed() && isEnabled() && isMicaTag() && getRenderMode() !== 'fallback-builtin' &&
       !isPerformanceEcoMode(doc, win) && !isReducedMotionActive(doc, win) && !isBrowserHoleActive() &&
       !(typeof isPeekOrSplitActive === 'function' && isPeekOrSplitActive()) && !isAdmireActive()
     );
-    const isMicaLoopPaused = (m) => !m || m.paused === true || doc.hidden === true || (typeof doc.hasFocus === 'function' && !doc.hasFocus());
+    const isMicaLoopPaused = (m) => {
+      if (!m || doc.hidden === true || (typeof doc.hasFocus === 'function' && !doc.hasFocus())) return true;
+      if (getMediaTag() === 'LIVE_SCENE') return typeof getIsLivePaused === 'function' ? Boolean(getIsLivePaused()) : false;
+      return m.paused === true;
+    };
     const isMicaFrozen = () => isMicaLoopPaused(getMediaEl()) || (Date.now() - lastScrollAt < MICA_SCROLL_COOLDOWN_MS);
     const micaApplied = new Set();
     const queryMicaNodes = (sel) => {
@@ -399,7 +404,9 @@
       const mediaEl = getMediaEl();
       if (!allowInitial && isMicaFrozen()) return false;
       if (allowInitial && isMicaLoopPaused(mediaEl)) return false;
-      if (!mediaEl || (typeof mediaEl.readyState === 'number' && mediaEl.readyState < 2)) return false;
+      if (getMediaTag() === 'LIVE_SCENE') {
+        if (!mediaEl || !(Number(mediaEl.width) > 0 && Number(mediaEl.height) > 0)) return false;
+      } else if (!mediaEl || (typeof mediaEl.readyState === 'number' && mediaEl.readyState < 2)) return false;
       try {
         if (!micaCanvas1 && typeof doc.createElement === 'function') {
           micaCanvas1 = doc.createElement('canvas'); micaCanvas1.width = MICA_W1; micaCanvas1.height = MICA_H1;

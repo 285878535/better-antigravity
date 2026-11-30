@@ -324,7 +324,7 @@ export function enableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
 function isSceneOrBakedSlot(slot) {
   if (!slot || typeof slot !== 'object' || Array.isArray(slot)) return false;
   const src = slot.source && typeof slot.source === 'object' && !Array.isArray(slot.source) ? slot.source : null;
-  return slot.mediaType === 'scene' || slot.bakedScene === true || src?.mediaType === 'scene' || src?.bakedScene === true;
+  return slot.mediaType === 'scene' || slot.mediaType === 'live-scene' || slot.bakedScene === true || src?.mediaType === 'scene' || src?.bakedScene === true;
 }
 
 /**
@@ -361,13 +361,13 @@ export function cleanupWallpaperSceneDlcOnUninstall(baseDir, opts = {}) {
         const slot = wpCfg.slots[slotKey];
         if (!isSceneOrBakedSlot(slot)) continue;
         slot.source = { kind: 'builtin', builtinId: 'obsidian-caustics' };
-        if (slot.mediaType === 'scene') delete slot.mediaType;
+        if (slot.mediaType === 'scene' || slot.mediaType === 'live-scene') delete slot.mediaType;
         if (Object.prototype.hasOwnProperty.call(slot, 'bakedScene')) delete slot.bakedScene;
         revertedSlots.push(slotKey);
         touched = true;
       }
     }
-    if (wpCfg.mediaType === 'scene' || wpCfg.bakedScene === true) {
+    if (wpCfg.mediaType === 'scene' || wpCfg.mediaType === 'live-scene' || wpCfg.bakedScene === true) {
       wpCfg.mediaType = '';
       wpCfg.mediaPath = '';
       if (Object.prototype.hasOwnProperty.call(wpCfg, 'path')) wpCfg.path = '';
