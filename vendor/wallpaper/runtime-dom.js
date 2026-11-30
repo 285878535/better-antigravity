@@ -160,11 +160,13 @@
       const filterExpr = fParts.length ? fParts.join(' ') : 'none';
 
       const wcagLocked = adv.wcagLock !== false, surfaceMode = (directorMood === 'focus' || stage === 'island') ? 'smoked' : 'clear';
+      const tintOn = rt.state.adaptiveTint !== false, tintVal = tintOn ? '1' : '0';
       const zonal = tokensMod.computeZonalSmokedGlassAlphas
         ? tokensMod.computeZonalSmokedGlassAlphas(rt.dnaData, directorMood, exposure, isL, wcagLocked, surfaceMode)
         : fallbackZonal(directorMood, exposure, isL, surfaceMode);
-      const glassRgb = Array.isArray(tokens.glassRgb) && tokens.glassRgb.length >= 3 ? tokens.glassRgb : (isL ? tokens.l2 : tokens.l1);
-      const glassCss = tokens.glassCss || rgbTuple(glassRgb);
+      const rawGlass = Array.isArray(tokens.glassRgb) && tokens.glassRgb.length >= 3 ? tokens.glassRgb : (isL ? tokens.l2 : tokens.l1);
+      const glassRgb = (!tintOn && isL) ? [250, 249, 247] : rawGlass;
+      const glassCss = (!tintOn && isL) ? '250, 249, 247' : (tokens.glassCss || rgbTuple(glassRgb));
       const glassRim = tokens.glassRimCss || (isL ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.09)');
       const glassBd = tokens.glassBorderCss || (isL ? 'rgba(18,22,30,0.09)' : 'rgba(255,255,255,0.08)');
       const lm = rt.layoutMetrics;
@@ -217,7 +219,6 @@
         surfaceTintRgb: glassRgb, surfaceTintTuple: glassCss, surfacePaperBg: isL ? 'rgba(244,242,248,0.56)' : 'rgba(24,26,32,0.76)',
         surfaceBorder: glassBd, refractColor: 'rgba(212,216,224,0.24)',
       };
-      const tintOn = rt.state.adaptiveTint !== false, tintVal = tintOn ? '1' : '0';
       const toHex = visionMod?.rgbToHex || rgbToHex, fbSp = { hex: dp.vibrantHex || toHex(rt.activeRimRgb), tuple: dp.vibrantTuple || rgbTuple(rt.activeRimRgb) };
       const sp = tintOn ? (visionMod?.derivePrismSpectrumTokens?.(sws, rt.activeRimRgb, isL, dp.isMonochrome) || { sp0: fbSp, sp1: fbSp, sp2: fbSp, sp3: fbSp }) : null;
       const persona = tintOn ? (visionMod?.classifyWallpaperPersona ? visionMod.classifyWallpaperPersona(rt.dnaData, isL, dp.isMonochrome) : (dp.isMonochrome ? 'mono' : (isL ? 'washi' : 'darkroom'))) : null;

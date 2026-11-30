@@ -878,10 +878,12 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   const wOklch = vision.srgbToOklch(wRgb);
   assert.ok(wOklch.C >= 0.020 && wOklch.C <= 0.054, `Washi B3 tinted paper chroma must stay in 0.020..0.054 (got ${wOklch.C})`);
 
-  // adaptiveTint=false -> data-ag-wp-tint="0", clears data-ag-wp-persona & --ag-wp-prism-*
+  // adaptiveTint=false -> data-ag-wp-tint="0", clears data-ag-wp-persona & --ag-wp-prism-*, and syncs light glass-rgb with neutral washi-rgb
   client.applyConfig({ enabled: true, schemaVersion: 2, adaptiveTint: false, slots: { light: { source: { kind: 'builtin', builtinId: 'daylight-blinds' } } } });
   assert.equal(env.html.getAttribute('data-ag-wp-tint'), '0');
   assert.equal(env.html.getAttribute('data-ag-wp-persona'), null, 'adaptiveTint=false must clear data-ag-wp-persona');
+  assert.equal(env.html.style.getPropertyValue('--ag-wp-washi-rgb'), '250,249,247', 'adaptiveTint=false must reset washi-rgb to neutral warm white');
+  assert.equal(env.html.style.getPropertyValue('--ag-wp-glass-rgb'), '250, 249, 247', 'adaptiveTint=false in light mode must sync --ag-wp-glass-rgb to neutral warm white');
   for (let i = 0; i < 4; i++) {
     assert.equal(env.html.style.getPropertyValue(`--ag-wp-prism-${i}`), '', `adaptiveTint=false must clear --ag-wp-prism-${i}`);
     assert.equal(env.html.style.getPropertyValue(`--ag-wp-prism-${i}-rgb`), '', `adaptiveTint=false must clear --ag-wp-prism-${i}-rgb`);
@@ -967,9 +969,15 @@ test('wave-i-a2-timeline-b3-gallery-and-trough: secondary module registration, z
   const lightCollapseRule = SECONDARY_CSS_RULES.find(
     (r) => r.includes('[data-ag-cs-theme="light"]') && !r.includes(':not([data-ag-cs-theme="light"])') && r.includes('[data-testid="thinking-collapsible-trigger"]') && !r.includes(':hover') && !r.includes('[aria-expanded="true"]+div')
   );
-  assert.ok(lightCollapseRule && lightCollapseRule.includes('background:transparent !important;') && lightCollapseRule.includes('text-shadow:none !important;') && lightCollapseRule.includes('color:#2B3242 !important;'));
+  assert.ok(lightCollapseRule && lightCollapseRule.includes('background:transparent !important;') && lightCollapseRule.includes('text-shadow:none !important;') && lightCollapseRule.includes('color:#1E2534 !important;') && lightCollapseRule.includes('opacity:1 !important;'));
+  const lightStepRowRule = SECONDARY_CSS_RULES.find(
+    (r) => r.includes('[data-ag-cs-theme="light"]') && !r.includes(':not([data-ag-cs-theme="light"])') && r.includes('div.group.min-h-8') && !r.includes('[aria-expanded="true"]+div') && r.includes('color:#2B3447 !important;')
+  );
+  assert.ok(lightStepRowRule && lightStepRowRule.includes('opacity:1 !important;'), 'Light step rows must use crisp #2B3447 ink with opacity:1');
+  const stripRule = SECONDARY_CSS_RULES[stripIdx];
+  assert.equal(/,div\.group\.min-h-8\b/.test(stripRule), false, 'NESTED_STRIP must not match bare descendant div.group.min-h-8 inside .rounded-xl.border cards');
 
-  // 3) T2: Recessed soft trough + hairline 4px scrollbar + exact Markdown table container (no broad .overflow-x-auto)
+  // 3) T2: Recessed soft trough + hairline 4px scrollbar + subtle inline code + pre:is(code) dedupe + exact Markdown table container
   assert.equal(WALLPAPER_CSS.includes('.overflow-x-auto'), false, 'WALLPAPER_CSS must drop overly broad .overflow-x-auto from MD_TBL_WRAP');
   for (const tblTok of [
     '.agy-md-table.md-table-frame',
@@ -979,18 +987,23 @@ test('wave-i-a2-timeline-b3-gallery-and-trough: secondary module registration, z
     'rgba(16,20,30,0.54) !important;',
     'rgba(var(--ag-wp-washi-rgb,242,240,247),0.42) !important;',
     'rgba(var(--ag-prism-wp-code-head-rgb,232,230,240),0.56) !important;',
+    'rgba(26,32,44,0.075) !important;',
+    'rgba(255,255,255,0.09) !important;',
     'thead th',
     'table tbody tr:hover td',
     'overscroll-behavior:contain;',
     'width:4px;height:4px;',
     '.ag-prism-thought-overlay',
   ]) {
-    assert.ok(WALLPAPER_CSS.includes(tblTok), `WALLPAPER_CSS must include T2 trough/scrollbar/table token: ${tblTok}`);
+    assert.ok(WALLPAPER_CSS.includes(tblTok), `WALLPAPER_CSS must include T2 trough/scrollbar/table/inline-code token: ${tblTok}`);
   }
   const lightPreCodeDedupe = SECONDARY_CSS_RULES.find(
-    (r) => r.includes('[data-ag-cs-theme="light"]') && !r.includes(':not([data-ag-cs-theme="light"])') && r.includes('pre code') && r.includes('background-color:transparent !important;')
+    (r) => r.includes('[data-ag-cs-theme="light"]') && !r.includes(':not([data-ag-cs-theme="light"])') && r.includes('pre :is(code,.ag-prism-thought-code)') && r.includes('background-color:transparent !important;')
   );
-  assert.ok(lightPreCodeDedupe, 'Light inset trough must clear double background on pre code');
+  const darkPreCodeDedupe = SECONDARY_CSS_RULES.find(
+    (r) => r.includes(':not([data-ag-cs-theme="light"])') && r.includes('pre :is(code,.ag-prism-thought-code)') && r.includes('background-color:transparent !important;')
+  );
+  assert.ok(lightPreCodeDedupe && darkPreCodeDedupe, 'Dark & light inset troughs must use high-specificity pre :is(code,.ag-prism-thought-code) to clear double background');
 
   // 4) T3: B3 Light tinted paper gallery (no contrast(0.86), tinted dim veil, no overview 0.58/0.44 white slab, no side-panel double stack, 0.36 paper-veil, 0 breadcrumb white text-shadow)
   assert.equal(WALLPAPER_CSS.includes('contrast(0.86)'), false, 'Light media must remove contrast(0.86) gray wash');
