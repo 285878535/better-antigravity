@@ -1681,6 +1681,17 @@ html[data-ag-cs-theme="light"] #ag-ba-brief-toast.ag-ba-brief-toast{
 html[data-ag-cs-theme="light"] .ag-ba-user-plan{
   background:rgba(37,99,235,.10);color:#1D4ED8;border-color:rgba(37,99,235,.22);
 }
+.ag-cs-text-input{
+  width:188px;max-width:46vw;height:28px;padding:0 9px;border-radius:7px;flex:0 0 auto;
+  font-size:12px;line-height:1;outline:none;
+  background:rgba(255,255,255,.06);color:var(--foreground,#F1F5F9);
+  border:1px solid rgba(255,255,255,.14);transition:border-color .14s ease,background-color .14s ease;
+}
+.ag-cs-text-input:focus{border-color:#6C8EC9;background:rgba(255,255,255,.09);}
+html[data-ag-cs-theme="light"] .ag-cs-text-input{
+  background:#FFFFFF;color:#0F172A;border-color:rgba(15,23,42,.18);
+}
+html[data-ag-cs-theme="light"] .ag-cs-text-input:focus{border-color:#2563EB;}
 .ag-git-qp{
   width:min(580px,92vw);max-height:min(70vh,520px);display:flex;flex-direction:column;
   border-radius:10px;overflow:hidden;

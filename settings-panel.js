@@ -153,6 +153,8 @@
     miniIdeModule: S_ON,
     quickTerminalModule: S_ON,
     filePathTooltip: S_ON,
+    footerUserName: S_STR,
+    footerPlanLabel: S_STR,
     ambientIntensity: mkSp(['0', '35', '70', '100'], '100'),
     darkAura: mkSp(['subtle', 'balanced', 'vivid'], 'balanced'),
     motionLevel: mkSp(['off', 'subtle', 'standard', 'ultra'], 'ultra'),
@@ -2520,6 +2522,28 @@
                 opts: onOffStr,
               };
             })(),
+            (() => {
+              const zh = /^zh/i.test(String(lang || ''));
+              return {
+                key: 'footerUserName',
+                kind: 'text',
+                title: zh ? '左下角自定义用户名' : 'Footer Display Name',
+                desc: zh ? '自定义左下角账号区域显示的名字，留空则自动使用 Google 账号名' : 'Custom name shown in bottom-left account button (leave blank for Google account name)',
+                placeholder: zh ? '留空自动读取' : 'Auto (Google name)',
+                maxLength: 64,
+              };
+            })(),
+            (() => {
+              const zh = /^zh/i.test(String(lang || ''));
+              return {
+                key: 'footerPlanLabel',
+                kind: 'text',
+                title: zh ? '左下角自定义套餐徽标' : 'Footer Plan Badge',
+                desc: zh ? '自定义左下角右侧显示的套餐文字（如 Ultra 20x / Pro），留空则自动读取真实订阅' : 'Custom plan pill shown in bottom-left (e.g. Ultra 20x; leave blank for auto)',
+                placeholder: zh ? '如 Ultra 20x（留空自动）' : 'e.g. Ultra 20x (auto)',
+                maxLength: 32,
+              };
+            })(),
             RS('ambientIntensity', [['0', U('optAmb0', '0%')], ['35', U('optAmb35', '35%')], ['70', U('optAmb70', '70%')], ['100', U('optAmb100', '100%')]]),
             RS('motionLevel', [['off', U('optMotionOff')], ['subtle', U('optMotionSubtle')], ['standard', U('optMotionStandard')], ['ultra', U('optMotionUltra')]]),
             RS('targetFps', [['60', U('optFps60', '60')], ['120', U('optFps120', '120')], ['180', U('optFps180', '180')], ['native', U('optFpsNative')]]),
@@ -2575,7 +2599,7 @@
 
           const groups = [
             { id: 'appearance', title: U('grpAppearance'), keys: ['language', 'hostLocalization', 'palette', 'lightPreset', 'surfaceHierarchy', 'borderContrast', 'darkAuraStyle', 'accentTone', 'cornerStyle', 'ambientIntensity', 'darkAura', 'motionLevel', 'targetFps', 'homeLayout', 'homeRipple', 'convRipple', 'logoInk'] },
-            { id: 'interaction', title: U('grpInteraction'), keys: ['composerRestyle', 'placeholderStyle', 'smoothCaret', 'scrollBottomMotion', 'contextMenu', 'codeFont', 'codeLigatures', 'inlineCodeStyle', 'mascot', 'sidebarRestyle', 'sidebarCompact', 'sidebarNavFold'] },
+            { id: 'interaction', title: U('grpInteraction'), keys: ['footerUserName', 'footerPlanLabel', 'composerRestyle', 'placeholderStyle', 'smoothCaret', 'scrollBottomMotion', 'contextMenu', 'codeFont', 'codeLigatures', 'inlineCodeStyle', 'mascot', 'sidebarRestyle', 'sidebarCompact', 'sidebarNavFold'] },
             { id: 'thought', title: U('grpThought'), keys: ['thoughtTranslate', 'thoughtTrigger', 'thoughtView'] },
             { id: 'modules', title: U('groupModules'), keys: ['gitBranchBar', 'miniIdeModule', 'quickTerminalModule', 'filePathTooltip', 'telemetryModule', 'effortSliderModule', 'effortMemory', 'periodicModelPicker', 'omniModule', 'linkTarget'] },
             { id: 'beta', title: U('grpBeta'), keys: ['sidebarStudio'] },
@@ -2589,6 +2613,26 @@
             const dSpan = mkEl('span', 'whitespace-pre-wrap', r.desc);
             sa(dSpan, 'data-k', 'd');
             const textCol = ap(mkEl('div', 'flex-1'), ap(mkEl('div', 'ag-cs-settings-title-line'), tSpan), dSpan);
+
+            if (r.kind === 'text') {
+              const inp = mkEl('input', 'ag-cs-text-input');
+              inp.type = 'text';
+              inp.maxLength = r.maxLength || 64;
+              inp.placeholder = r.placeholder || '';
+              inp.value = String(effVal(r.key, lang) || '');
+              sa(inp, 'data-ag-cs-text-key', r.key);
+              let tmr = null;
+              const commit = () => {
+                clearTimeout(tmr);
+                saveSetting(r.key, inp.value.trim());
+              };
+              on(inp, 'input', () => {
+                clearTimeout(tmr);
+                tmr = setTimeout(commit, 120);
+              });
+              on(inp, 'change', commit);
+              return ap(row, textCol, inp);
+            }
 
             const group = mkEl('div', 'ag-cs-seg-group');
             sa(group, 'role', 'group');

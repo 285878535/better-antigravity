@@ -5191,17 +5191,21 @@ cachedThemeSig: cachedThemeSample?.sig || null,
       let cachedUserProfile = null;
       let userFooterTimer = null;
       function applySidebarUserFooter(profile) {
-        if (!profile || (!profile.name && !profile.email)) return;
+        const customName = String(document.documentElement?.getAttribute?.('data-ag-cs-footer-name') || '').trim();
+        const customPlan = String(document.documentElement?.getAttribute?.('data-ag-cs-footer-plan') || '').trim();
         const btn = document.querySelector('[data-testid="settings-button"]');
         if (!btn) return;
-        const displayName = profile.name || String(profile.email || '').split('@')[0] || '';
+        const autoName = profile?.name || String(profile?.email || '').split('@')[0] || btn.dataset.agUserFooterAutoName || '';
+        const displayName = customName || autoName;
         if (!displayName) return;
-        const tierRaw = String(profile.tier || '').trim();
-        const planText = tierRaw
-          .replace(/^Google\s+AI\s+/i, '')
-          .replace(/^Antigravity\s+/i, '')
-          .trim();
-        const avatarUrl = typeof profile.avatar === 'string' ? profile.avatar.trim() : '';
+        const tierRaw = String(profile?.tier || '').trim();
+        const autoPlan = tierRaw
+          ? tierRaw.replace(/^Google\s+AI\s+/i, '').replace(/^Antigravity\s+/i, '').trim()
+          : (btn.dataset.agUserFooterAutoPlan || '');
+        const planText = customPlan || autoPlan;
+        const avatarUrl = typeof profile?.avatar === 'string' ? profile.avatar.trim() : (btn.querySelector('.ag-ba-user-avatar-img')?.getAttribute('src') || '');
+        if (autoName) btn.dataset.agUserFooterAutoName = autoName;
+        if (autoPlan) btn.dataset.agUserFooterAutoPlan = autoPlan;
         if (
           btn.dataset.agUserFooterName === displayName &&
           btn.dataset.agUserFooterPlan === planText &&
@@ -5480,6 +5484,15 @@ cachedThemeSig: cachedThemeSample?.sig || null,
       applySavedSidebarState();
       ensureSidebarSash();
 
+      let footerAttrMo = null;
+      if (document.documentElement) {
+        footerAttrMo = new MutationObserver(() => applySidebarUserFooter(cachedUserProfile));
+        footerAttrMo.observe(document.documentElement, {
+          attributes: true,
+          attributeFilter: ['data-ag-cs-footer-name', 'data-ag-cs-footer-plan'],
+        });
+      }
+
       let dlgHintMo = null;
       let dlgHintRaf = 0;
       if (document.body) {
@@ -5559,6 +5572,7 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         clearTimeout(userFooterTimer);
         clearInterval(quotaTickerTimer);
         if (dlgHintRaf) { cancelAnimationFrame(dlgHintRaf); dlgHintRaf = 0; }
+        if (footerAttrMo) { footerAttrMo.disconnect(); footerAttrMo = null; }
         if (dlgHintMo) { dlgHintMo.disconnect(); dlgHintMo = null; }
         document.removeEventListener('pointerover', onTipOver, true);
         document.removeEventListener('pointerout', onTipOut, true);
