@@ -23,6 +23,8 @@ import { readSafeInlineDiff } from './inline-diff-service.mjs';
 import { deliverPeriodicPickerFullToEntry } from './channel-sync-engine.mjs';
 import { buildMetricsBindingReply } from './metrics-delta.mjs';
 import { handleProjectPartitionsBinding } from './project-partitions-rpc.mjs';
+// Better Antigravity (jiaxingxing) — Modified 2026-11-30 (GPL-3.0-only):
+// Route git-branch-* RPC actions in handleRepoBinding to git-branch-service.mjs.
 import { handleGitBranchAction } from './git-branch-service.mjs';
 
 // 统一 Fire-and-Forget 回调派发：强制 returnByValue:false / awaitPromise:false 且表达式末尾 ;void 0，防 V8 Inspector objectId 泄漏

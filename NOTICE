@@ -1,3 +1,16 @@
+Better Antigravity (https://github.com/285878535/better-antigravity)
+Copyright (C) 2026 jiaxingxing (modifications and additions)
+Modified from Obsidian Prism starting 2026-11-30:
+  - Added Codex-style 4-tier dark-mode surface hierarchy and neutral inline code styling (style.css)
+  - Added top-bar Git branch indicator pill and VS Code-style QuickPick branch switcher (host-workbench-enhancer.js, style.css)
+  - Added local Git branch daemon service and RPC hooks (src/daemon/git-branch-service.mjs, src/daemon/rpc-dispatcher.mjs)
+  - Licensed as a whole under GNU General Public License v3.0 (GPL-3.0-only).
+  - Better Antigravity is an independent derivative fork and is NOT an official release of, nor endorsed by, Obsidian Prism or RMvdesi.
+
+================================================================================
+UPSTREAM NOTICE (PRESERVED VERBATIM PER GPL-3.0 SECTION 7)
+================================================================================
+
 Obsidian Prism (黑曜棱镜) — Optical UI, Motion & Thought Suite for Antigravity
 Copyright (C) 2026 RMvdesi (https://github.com/RMvdesi/obsidian-prism)
 

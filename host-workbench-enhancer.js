@@ -1751,7 +1751,8 @@ cachedThemeSig: cachedThemeSample?.sig || null,
   if (typeof module === 'object' && module.exports) module.exports = api;
   G.__agPrismHostEnhancer = api;
 
-  // === Top-bar Git Branch Pill & VS Code-style QuickPick ===
+  // === Better Antigravity (jiaxingxing) — Modified 2026-11-30 (GPL-3.0-only) ===
+  // Added top-bar Git branch pill & VS Code-style QuickPick switcher.
   if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     try { window.__agGitBranchDestroy?.(); } catch {}
     (() => {

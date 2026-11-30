@@ -1,3 +1,6 @@
+// Better Antigravity — Local Git Branch Service
+// Copyright (C) 2026 jiaxingxing — Licensed under GPL-3.0-only (see LICENSE and NOTICE).
+// Added 2026-11-30 for top-bar Git branch display and QuickPick checkout/creation.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';

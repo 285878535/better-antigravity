@@ -2,23 +2,22 @@
 
 <img src="../assets/logo.svg" width="96" height="96" alt="Obsidian Prism Logo" />
 
-# Obsidian Prism · 黑曜棱镜
+# Better Antigravity
 
-**为 Google Antigravity 打造的原生光学界面套件**
+**为 Google Antigravity 打造的清晰层级与 IDE 级 Git 工作台增强套件**
 
 [English](../README.md) | **简体中文 (当前)**
 
-四套深浅配色 · 默认 2D 扁平周期表（可选 3D 键盘模式）· 会呼吸的 512K 上下文试管 · 推理等级滑块 · 像素伙伴 · 自定义动静态壁纸（Beta）· Chat 对话模式（Beta）
+Codex 风格暗色四层明度阶梯 · 中性灰行内代码 · 顶部栏 Git 分支胶囊与 IDE 同款 QuickPick 切换器 · 完整保留 Obsidian Prism 光学界面套件
 
-[**路线图与通道预约 (Roadmap)**](./ROADMAP.md) · [**宿主兼容矩阵 (Host Matrix)**](./host-compat/matrix.md) · [**更新日志 (CHANGELOG)**](../CHANGELOG.md) · [**下载安装包 (Releases)**](https://github.com/RMvdesi/obsidian-prism/releases) · [**社区讨论 (Discussions)**](https://github.com/RMvdesi/obsidian-prism/discussions) · [**问题反馈 (Issues)**](https://github.com/RMvdesi/obsidian-prism/issues)
+[**路线图与通道预约 (Roadmap)**](./ROADMAP.md) · [**宿主兼容矩阵 (Host Matrix)**](./host-compat/matrix.md) · [**更新日志 (CHANGELOG)**](../CHANGELOG.md) · [**下载安装包 (Releases)**](https://github.com/285878535/better-antigravity/releases) · [**问题反馈 (Issues)**](https://github.com/285878535/better-antigravity/issues) · [**上游项目 (Obsidian Prism)**](https://github.com/RMvdesi/obsidian-prism)
 
 <p>
-  <a href="https://github.com/RMvdesi/obsidian-prism/releases"><img src="https://img.shields.io/github/v/release/RMvdesi/obsidian-prism?style=flat-square&color=3186ff&label=Release" alt="Latest Release" /></a>
+  <a href="https://github.com/285878535/better-antigravity/releases"><img src="https://img.shields.io/github/v/release/285878535/better-antigravity?style=flat-square&color=3186ff&label=Release" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/Version-1.0.9--beta.1-0f172a?style=flat-square" alt="Version 1.0.9-beta.1" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20Universal%20%7C%20Linux-1e293b?style=flat-square" alt="Platform" />
-  <a href="https://github.com/RMvdesi/obsidian-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/RMvdesi/obsidian-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-2563eb?style=flat-square" alt="License: GPL-3.0" /></a>
-  <a href="../NOTICE"><img src="https://img.shields.io/badge/Attribution-Required%20(NOTICE)-8b5cf6?style=flat-square" alt="Attribution Required" /></a>
+  <a href="../NOTICE"><img src="https://img.shields.io/badge/Attribution-Preserved%20(NOTICE)-8b5cf6?style=flat-square" alt="Attribution Preserved" /></a>
 </p>
 <p><sub>🟡 <strong>v1.0.8 正式版收口稳定期</strong> — 当前仅接收 Bug 修复、宿主兼容与 A 类零降质性能减负；新功能统一排入 <code>v1.0.9-beta.1</code> · <a href="./ROADMAP.md">路线图与通道预约</a> · <a href="./host-compat/matrix.md">宿主版本兼容矩阵</a></sub></p>
 
@@ -32,14 +31,26 @@
 
 </div>
 
+> **上游开源致谢与协议声明 (`GPL-3.0-only`)**
+>
+> Built upon [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism) by [@RMvdesi](https://github.com/RMvdesi), licensed under [GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html). Upstream component notices are preserved in [`NOTICE`](../NOTICE) and [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md). 本项目为独立二次开发分支，并非 Obsidian Prism 官方发行版。
+>
 > **非官方社区项目与商标免责声明 (Non-Affiliation Disclaimer)**
 >
-> **Obsidian Prism is an independent open-source project and is not affiliated with or endorsed by Google LLC.**
+> **Better Antigravity is an independent open-source project and is not affiliated with or endorsed by Google LLC.**
 > 本项目为独立的开源社区工程，与 Google LLC 无任何隶属、赞助或官方背书关系；文中提及的 “Antigravity” 与 “Google” 仅作兼容性说明用途。
 
 ---
 
-## 亮点
+## Better Antigravity 新增特性
+
+- **Codex 风格暗色四层明度阶梯**：清晰区分侧边栏 → 对话画布 → 输入框/浮层 → 实心用户消息气泡，代码块下沉并补强 1px 结构分割线（同时支持 `host` / `obsidian` / `warm` 暗色模式）。
+- **中性灰行内代码**：去除暗色模式下偏黄的行内代码高亮，改为类似 Codex / GitHub 的柔和浅白字 + 微亮圆角底块。
+- **顶部栏 Git 分支胶囊 & IDE 同款 QuickPick 切换器**：在顶部标题栏常驻显示当前项目 Git 分支；点击弹出分支选择器，支持关键词搜索、领先/落后状态（`0↓ 1↑`）、提交作者与摘要预览、一键切分支、新建分支及 detached checkout。
+
+---
+
+## 亮点（继承自 Obsidian Prism）
 
 - **四套配色，一键换装**：深空黑曜、暖炭玄岩两套深色，白昼冷晶、暖白画册两套浅色，可跟随系统亮暗自动切换，统一 Smoked Obsidian 烟熏切面质感。
 - **默认 2D 扁平元素周期表（-80%+ 体积载荷，0 WebGL 常驻）+ 可选 3D 键盘模式**：`Ch8` 默认启用纯 DOM **2D Flat Periodic Model Picker**（相比 3D 版体积降低 **80%+**，`~160 KB vs ~831 KB`，**0 个常驻 WebGL2 上下文**、0 AudioContext、0 持续 `rAF` 轮询）；喜欢立体按键光效的用户仍可在设置中一键切回 **3D 键盘模式**（`periodicModelPicker: "keyboard3d"`）。

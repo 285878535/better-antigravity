@@ -1,17 +1,17 @@
 {
-  "name": "obsidian-prism",
+  "name": "better-antigravity",
   "version": "1.0.9-beta.1",
-  "description": "Obsidian Prism (黑曜棱镜) — Optical UI & Motion Suite for Antigravity. Unified 4-tier spring choreography, daylight crystal themes, 512K telemetry vial, reasoning effort slider, and dual-mode thought translator.",
+  "description": "Better Antigravity — Enhanced UI hierarchy, neutral inline code, and IDE-style top-bar Git branch switcher for Google Antigravity (built upon Obsidian Prism, GPL-3.0-only).",
   "license": "GPL-3.0-only",
-  "author": "RMvdesi",
+  "author": "jiaxingxing (derivative of Obsidian Prism by RMvdesi)",
   "private": false,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/RMvdesi/obsidian-prism.git"
+    "url": "git+https://github.com/285878535/better-antigravity.git"
   },
-  "homepage": "https://github.com/RMvdesi/obsidian-prism#readme",
+  "homepage": "https://github.com/285878535/better-antigravity#readme",
   "bugs": {
-    "url": "https://github.com/RMvdesi/obsidian-prism/issues"
+    "url": "https://github.com/285878535/better-antigravity/issues"
   },
   "engines": {
     "node": ">=22.0.0"

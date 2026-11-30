@@ -849,7 +849,9 @@ html[data-ag-cs-style][data-ag-cs-theme="light"]{
 #ag-cs-settings-sec{& [data-ag-cs-hi-warn="1"]{color:#D97706!important;font-weight:500!important}& [data-ag-cs-hi-warn="ext"]{display:inline-block;margin-top:4px;padding:3px 8px;border-radius:6px;color:#B45309!important;background:#F59E0B1F;border:1px solid #F59E0B57;font-weight:500!important}}
 html[data-ag-cs-theme="dark"] #ag-cs-settings-sec{& [data-ag-cs-hi-warn="1"]{color:#FBBF24!important}& [data-ag-cs-hi-warn="ext"]{color:#FCD34D!important;background:#F59E0B24;border-color:#FBBF2452}}
 
-/* === Codex-Style Hierarchy Override (Dark Mode) === */
+/* === Better Antigravity (jiaxingxing) -- Modified 2026-11-30 (GPL-3.0-only) ===
+ * Changes: Codex-style 4-tier dark hierarchy, neutral inline code, top-bar Git branch pill & QuickPick styles.
+ */
 html[data-ag-cs-style]:not([data-ag-cs-theme="light"]):is([data-ag-cs-palette="obsidian"],[data-ag-cs-palette="host"]){
   --sidebar:#111114!important;
   --background:#1A1A1E!important;

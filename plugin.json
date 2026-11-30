@@ -1,7 +1,7 @@
 {
-  "name": "obsidian-prism",
-  "displayName": "Obsidian Prism",
-  "description": "Optical UI & Motion Suite for Antigravity — unified 4-tier spring choreography, daylight crystal themes, 512K telemetry vial, and effort slider.",
+  "name": "better-antigravity",
+  "displayName": "Better Antigravity",
+  "description": "Enhanced UI hierarchy, neutral inline code, and IDE-style Git branch switcher for Antigravity (built upon Obsidian Prism, GPL-3.0-only).",
   "version": "1.0.9-beta.1",
   "logo": "assets/logo.svg"
 }

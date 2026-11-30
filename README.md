@@ -2,23 +2,22 @@
 
 <img src="assets/logo.svg" width="96" height="96" alt="Obsidian Prism Logo" />
 
-# Obsidian Prism
+# Better Antigravity
 
-**A native optical UI suite for Google Antigravity**
+**Enhanced UI hierarchy & IDE-style Git workflow for Google Antigravity**
 
 **English (Current)** | [简体中文](./docs/README.zh-CN.md)
 
-Four dark & daylight themes · 2D Flat Periodic Model Picker (default) & 3D Mode · 512K context vial · Reasoning effort slider · Pixel companions · Custom Static / Video Wallpaper (Beta) · Chat Mode (Beta)
+Codex-style 4-tier dark hierarchy · Neutral GitHub/Codex inline code · Top-bar Git branch pill & VS Code-style QuickPick switcher · Plus full Obsidian Prism optical UI suite
 
-[**Roadmap & Channel Registry**](./docs/ROADMAP.md) · [**Host Compatibility Matrix**](./docs/host-compat/matrix.md) · [**Changelog**](./CHANGELOG.md) · [**Releases**](https://github.com/RMvdesi/obsidian-prism/releases) · [**Discussions**](https://github.com/RMvdesi/obsidian-prism/discussions) · [**Issues**](https://github.com/RMvdesi/obsidian-prism/issues)
+[**Roadmap & Channel Registry**](./docs/ROADMAP.md) · [**Host Compatibility Matrix**](./docs/host-compat/matrix.md) · [**Changelog**](./CHANGELOG.md) · [**Releases**](https://github.com/285878535/better-antigravity/releases) · [**Issues**](https://github.com/285878535/better-antigravity/issues) · [**Upstream (Obsidian Prism)**](https://github.com/RMvdesi/obsidian-prism)
 
 <p>
-  <a href="https://github.com/RMvdesi/obsidian-prism/releases"><img src="https://img.shields.io/github/v/release/RMvdesi/obsidian-prism?style=flat-square&color=3186ff&label=Release" alt="Latest Release" /></a>
+  <a href="https://github.com/285878535/better-antigravity/releases"><img src="https://img.shields.io/github/v/release/285878535/better-antigravity?style=flat-square&color=3186ff&label=Release" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/Version-1.0.9--beta.1-0f172a?style=flat-square" alt="Version 1.0.9-beta.1" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20Universal%20%7C%20Linux-1e293b?style=flat-square" alt="Platform" />
-  <a href="https://github.com/RMvdesi/obsidian-prism/actions"><img src="https://img.shields.io/github/actions/workflow/status/RMvdesi/obsidian-prism/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-2563eb?style=flat-square" alt="License: GPL-3.0" /></a>
-  <a href="./NOTICE"><img src="https://img.shields.io/badge/Attribution-Required%20(NOTICE)-8b5cf6?style=flat-square" alt="Attribution Required" /></a>
+  <a href="./NOTICE"><img src="https://img.shields.io/badge/Attribution-Preserved%20(NOTICE)-8b5cf6?style=flat-square" alt="Attribution Preserved" /></a>
 </p>
 <p><sub>🟡 <strong>v1.0.8 Release Stabilization</strong> — Bug fixes, host compatibility &amp; Class-A zero-degradation performance work only; new features target <code>v1.0.9-beta.1</code> · <a href="./docs/ROADMAP.md">Roadmap &amp; Channel Registry</a> · <a href="./docs/host-compat/matrix.md">Host Compatibility Matrix</a></sub></p>
 
@@ -32,14 +31,26 @@ Four dark & daylight themes · 2D Flat Periodic Model Picker (default) & 3D Mode
 
 </div>
 
+> **Upstream Attribution (`GPL-3.0-only`)**
+>
+> Built upon [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism) by [@RMvdesi](https://github.com/RMvdesi), licensed under [GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html). Upstream component notices are preserved in [`NOTICE`](./NOTICE) and [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md). This is an independent community fork and is not an official Obsidian Prism release.
+>
 > **Non-Affiliation & Trademark Disclaimer**
 >
-> **Obsidian Prism is an independent open-source project and is not affiliated with or endorsed by Google LLC.**
+> **Better Antigravity is an independent open-source project and is not affiliated with or endorsed by Google LLC.**
 > References to “Antigravity” and “Google” are strictly for compatibility and descriptive purposes.
 
 ---
 
-## Highlights
+## What's New in Better Antigravity
+
+- **Codex-Style 4-Tier Dark Hierarchy**: Distinct luminance steps separating Sidebar → Chat Canvas → Composer & Floating Panels → Solid User Message Bubbles, paired with recessed code blocks and crisp 1px borders across `host`, `obsidian`, and `warm` dark palettes.
+- **Neutral Inline Code**: Replaces yellow inline code highlights in dark mode with clean GitHub/Codex-style light-gray chips (`#E4E6EC` on subtle translucent fill).
+- **Top-Bar Git Branch Pill & VS Code-Style QuickPick**: Displays the active Git branch in the title bar and opens an IDE-like branch switcher on click (search/filter, ahead/behind indicators, commit metadata, checkout, create branch, create branch from, detached checkout).
+
+---
+
+## Highlights (Inherited from Obsidian Prism)
 
 - **Four themes, one click**: **Obsidian Dark** and **Warm Charcoal**, plus **Daylight Crystal** and **Warm Alabaster** — with automatic light/dark following and unified Smoked Obsidian faceted surfaces.
 - **2D Flat Periodic Model Picker (Default · -80%+ Payload, 0 Resident WebGL) + Optional 3D Keyboard Mode**: `Ch8` now defaults to a crisp pure-DOM **2D Flat Periodic Model Picker** (~80%+ smaller payload than the 3D bundle, `~160 KB vs ~831 KB`, `0` resident WebGL2 contexts, `0` AudioContext, `0` continuous `rAF` loops). Prefer tactile 3D keys? Switch back to **3D Keyboard Mode** (`periodicModelPicker: "keyboard3d"`) anytime in Settings.
