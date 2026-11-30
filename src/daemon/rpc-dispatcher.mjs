@@ -23,6 +23,7 @@ import { readSafeInlineDiff } from './inline-diff-service.mjs';
 import { deliverPeriodicPickerFullToEntry } from './channel-sync-engine.mjs';
 import { buildMetricsBindingReply } from './metrics-delta.mjs';
 import { handleProjectPartitionsBinding } from './project-partitions-rpc.mjs';
+import { handleGitBranchAction } from './git-branch-service.mjs';
 
 // 统一 Fire-and-Forget 回调派发：强制 returnByValue:false / awaitPromise:false 且表达式末尾 ;void 0，防 V8 Inspector objectId 泄漏
 function sendFireAndForgetEval(session, expr, executionContextId = null, timeoutMs = 0, { rethrow = false } = {}) {
@@ -188,13 +189,16 @@ async function handleRepoBinding(rpc, entry, payload, executionContextId) {
     'confirm', 'purgeData', 'force', 'manual', 'channel', 'updateChannel', 'version',
     'value', 'batchName', 'batch', 'lang', 'mode', 'oldMain', 'hours', 'listOnly',
     'autoArchiveOnExit', 'addonId', 'manifestUrl', 'expectedManifestSha256',
+    'projectName', 'title', 'repoRoot', 'branch', 'base', 'ref',
   ];
   for (const k of passthroughKeys) {
     if (inputPayload[k] === undefined && parsed?.[k] !== undefined) inputPayload[k] = parsed[k];
   }
   if (inputPayload.version === undefined && typeof parsed?.input === 'string') inputPayload.version = parsed.input;
 
-  const result = await rpc.invokeExecuteRepoAction({ ...inputPayload, action });
+  const result = typeof action === 'string' && action.startsWith('git-branch-')
+    ? await handleGitBranchAction(action, inputPayload)
+    : await rpc.invokeExecuteRepoAction({ ...inputPayload, action });
   if (reqId !== null) {
     const safeId = Number(reqId) | 0;
     const payloadExpr = formatJsonArgForEval(result);

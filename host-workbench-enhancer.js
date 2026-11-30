@@ -1750,4 +1750,487 @@ cachedThemeSig: cachedThemeSample?.sig || null,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   G.__agPrismHostEnhancer = api;
+
+  // === Top-bar Git Branch Pill & VS Code-style QuickPick ===
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    try { window.__agGitBranchDestroy?.(); } catch {}
+    (() => {
+      const PILL_ID = 'ag-git-branch-pill';
+      const MODAL_ID = 'ag-git-branch-modal-backdrop';
+      const BRANCH_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.5" r="1.75"/><circle cx="11.5" cy="5.5" r="1.75"/><circle cx="4.5" cy="12.5" r="1.75"/><path d="M4.5 5.25v5.5M11.5 7.25c0 2.5-7 1.25-7 3.5"/></svg>';
+      const PLUS_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>';
+      const DETACH_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="11" r="2"/><circle cx="11" cy="5" r="2"/><path d="M6.5 9.5l3-3"/></svg>';
+
+      let state = { repoRoot: '', branch: '', detached: false, ctxKey: '', busy: false };
+      let pollTimer = null;
+      let mo = null;
+      let modalEl = null;
+
+      function callGit(action, payload) {
+        try {
+          const b = window.__agPrismRepoBridge;
+          const arg = Object.assign({}, payload || {}, { action });
+          if (typeof b === 'function') return Promise.resolve(b(arg));
+          if (b && typeof b.call === 'function') return Promise.resolve(b.call(arg));
+        } catch (err) {
+          return Promise.resolve({ ok: false, error: String(err?.message || err) });
+        }
+        return Promise.resolve({ ok: false, offline: true });
+      }
+
+      function findHeaderAnchor() {
+        const toolbar = document.querySelector('[data-testid="pane-titlebar-toolbar"]');
+        if (toolbar) return { container: toolbar, before: toolbar.firstChild };
+        const toggle = document.querySelector('[data-testid="toggle-aux-sidebar"],[data-testid="toggle-maximize-pane"]');
+        if (toggle && toggle.parentElement) return { container: toggle.parentElement, before: toggle };
+        return null;
+      }
+
+      function readContext() {
+        // 1. Primary: document.title -> "<title> - <projectName> - Antigravity"
+        const docTitle = String(document.title || '').trim();
+        if (docTitle && docTitle !== 'Antigravity') {
+          const parts = docTitle.split(' - ').map((s) => s.trim()).filter(Boolean);
+          if (parts.length && /^antigravity$/i.test(parts[parts.length - 1])) parts.pop();
+          if (parts.length >= 2) {
+            return {
+              projectName: parts[parts.length - 1],
+              title: parts.slice(0, -1).join(' - '),
+            };
+          }
+          if (parts.length === 1) {
+            return { projectName: parts[0], title: parts[0] };
+          }
+        }
+        // 2. Fallback: selected conversation row in sidebar
+        const selRow = document.querySelector('[data-testid="conversation-row-sidebar"][data-selected="true"]');
+        if (selRow) {
+          const rowText = (selRow.textContent || '').replace(/\s+/g, ' ').trim();
+          const title = rowText.replace(/\s+\d+[smhdw]$/i, '').trim();
+          if (title) return { projectName: '', title };
+        }
+        // 3. Fallback: scan top bar for "Project / Title"
+        const toolbar = document.querySelector('[data-testid="pane-titlebar-toolbar"]');
+        let cur = toolbar?.parentElement;
+        for (let i = 0; i < 3 && cur; i++, cur = cur.parentElement) {
+          const txt = (cur.textContent || '').replace(/\s+/g, ' ').trim();
+          const m = /^([^/]{1,60})\/(.{1,120})/.exec(txt);
+          if (m) return { projectName: m[1].trim(), title: m[2].trim() };
+        }
+        return { projectName: '', title: '' };
+      }
+
+      function ensurePill() {
+        const anchor = findHeaderAnchor();
+        if (!anchor) return null;
+        let pill = document.getElementById(PILL_ID);
+        if (!pill) {
+          pill = document.createElement('button');
+          pill.id = PILL_ID;
+          pill.type = 'button';
+          pill.className = 'ag-git-branch-pill';
+          pill.title = 'Switch Git branch';
+          pill.hidden = true;
+          pill.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openQuickPick();
+          });
+        }
+        if (pill.parentElement !== anchor.container) {
+          anchor.container.insertBefore(pill, anchor.before || null);
+        }
+        return { pill, ...anchor };
+      }
+
+      function renderPill(pill) {
+        if (!pill) return;
+        if (!state.branch) {
+          pill.hidden = true;
+          return;
+        }
+        pill.hidden = false;
+        const label = state.detached ? `detached: ${state.branch}` : state.branch;
+        pill.innerHTML = `${BRANCH_SVG}<span class="ag-git-branch-name"></span><span class="ag-git-branch-chev">&#9662;</span>`;
+        const nameEl = pill.querySelector('.ag-git-branch-name');
+        if (nameEl) nameEl.textContent = label;
+        pill.title = `${state.repoRoot || ''}\nBranch: ${label} (click to switch)`;
+      }
+
+      async function refreshBranch(force) {
+        const mounted = ensurePill();
+        if (!mounted) return;
+        const ctx = readContext();
+        const key = `${ctx.projectName}::${ctx.title}`;
+        if (!force && !ctx.projectName && !ctx.title) return;
+        if (state.busy) return;
+        state.busy = true;
+        try {
+          const res = await callGit('git-branch-current', {
+            projectName: ctx.projectName,
+            title: ctx.title,
+            repoRoot: key === state.ctxKey ? state.repoRoot : '',
+          });
+          if (res && res.ok && res.branch) {
+            state.ctxKey = key;
+            state.repoRoot = res.repoRoot || '';
+            state.branch = res.branch;
+            state.detached = Boolean(res.detached);
+          } else if (res && res.notGit) {
+            state.ctxKey = key;
+            state.repoRoot = '';
+            state.branch = '';
+            state.detached = false;
+          }
+          renderPill(mounted.pill);
+        } finally {
+          state.busy = false;
+        }
+      }
+
+      function closeQuickPick() {
+        if (modalEl) {
+          modalEl.remove();
+          modalEl = null;
+        }
+        document.removeEventListener('keydown', onGlobalKeydown, true);
+      }
+
+      function onGlobalKeydown(e) {
+        if (e.key === 'Escape' && modalEl) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeQuickPick();
+        }
+      }
+
+      async function openQuickPick() {
+        closeQuickPick();
+        const ctx = readContext();
+
+        const backdrop = document.createElement('div');
+        backdrop.id = MODAL_ID;
+        backdrop.className = 'ag-git-qp-backdrop';
+        backdrop.innerHTML = `
+          <div class="ag-git-qp" role="dialog" aria-label="Git Branch Picker">
+            <div class="ag-git-qp-head">
+              <input class="ag-git-qp-input" type="text" autocomplete="off" spellcheck="false" placeholder="Select a branch or tag to checkout" />
+            </div>
+            <div class="ag-git-qp-error" hidden></div>
+            <div class="ag-git-qp-list">
+              <div class="ag-git-qp-empty">Loading branches...</div>
+            </div>
+          </div>
+        `;
+        backdrop.addEventListener('mousedown', (e) => {
+          if (e.target === backdrop) closeQuickPick();
+        });
+        document.body.appendChild(backdrop);
+        modalEl = backdrop;
+        document.addEventListener('keydown', onGlobalKeydown, true);
+
+        const input = backdrop.querySelector('.ag-git-qp-input');
+        const listEl = backdrop.querySelector('.ag-git-qp-list');
+        const errEl = backdrop.querySelector('.ag-git-qp-error');
+        input.focus();
+
+        let branches = [];
+        let activeIdx = 0;
+        let mode = 'select'; // 'select' | 'create' | 'create-from-pick' | 'create-from-name' | 'detach'
+        let baseBranch = '';
+        let items = [];
+
+        function showError(msg) {
+          if (!msg) {
+            errEl.hidden = true;
+            errEl.textContent = '';
+            return;
+          }
+          errEl.hidden = false;
+          errEl.textContent = msg;
+        }
+
+        function setLoading(msg) {
+          listEl.innerHTML = '';
+          const d = document.createElement('div');
+          d.className = 'ag-git-qp-empty';
+          d.textContent = msg;
+          listEl.appendChild(d);
+        }
+
+        async function runActionAndClose(action, payload) {
+          showError('');
+          input.disabled = true;
+          const res = await callGit(action, Object.assign({ repoRoot: state.repoRoot, projectName: ctx.projectName, title: ctx.title }, payload));
+          input.disabled = false;
+          if (res && res.ok) {
+            state.repoRoot = res.repoRoot || state.repoRoot;
+            state.branch = res.branch || state.branch;
+            state.detached = Boolean(res.detached);
+            renderPill(document.getElementById(PILL_ID));
+            closeQuickPick();
+          } else {
+            showError(res?.error || 'Git command failed');
+            input.focus();
+          }
+        }
+
+        function buildItems() {
+          const q = input.value.trim().toLowerCase();
+          if (mode === 'create' || mode === 'create-from-name' || mode === 'detach') {
+            items = [];
+            return;
+          }
+          const filtered = q
+            ? branches.filter((b) =>
+                b.name.toLowerCase().includes(q) ||
+                (b.subject || '').toLowerCase().includes(q) ||
+                (b.author || '').toLowerCase().includes(q)
+              )
+            : branches;
+
+          if (mode === 'create-from-pick') {
+            items = filtered.map((b) => ({ kind: 'base', branch: b }));
+            return;
+          }
+
+          const out = [];
+          if (!q) {
+            out.push({ kind: 'action', id: 'create', icon: PLUS_SVG, label: 'Create new branch...' });
+            out.push({ kind: 'action', id: 'create-from', icon: PLUS_SVG, label: 'Create new branch from...' });
+            out.push({ kind: 'action', id: 'detach', icon: DETACH_SVG, label: 'Checkout detached...' });
+          } else {
+            out.push({ kind: 'action', id: 'create-direct', icon: PLUS_SVG, label: `Create new branch "${input.value.trim()}"...` });
+          }
+          for (let i = 0; i < filtered.length; i++) {
+            out.push({ kind: 'branch', branch: filtered[i], firstBranch: i === 0 });
+          }
+          items = out;
+        }
+
+        function renderList() {
+          buildItems();
+          listEl.innerHTML = '';
+
+          if (mode === 'create' || mode === 'create-from-name') {
+            const hint = document.createElement('div');
+            hint.className = 'ag-git-qp-empty';
+            hint.textContent = mode === 'create-from-name'
+              ? `Type new branch name from "${baseBranch}" and press Enter (Esc to cancel)`
+              : 'Type new branch name and press Enter (Esc to cancel)';
+            listEl.appendChild(hint);
+            return;
+          }
+          if (mode === 'detach') {
+            const hint = document.createElement('div');
+            hint.className = 'ag-git-qp-empty';
+            hint.textContent = 'Type commit/tag/ref (or leave empty for HEAD) and press Enter';
+            listEl.appendChild(hint);
+            return;
+          }
+
+          if (!items.length) {
+            const empty = document.createElement('div');
+            empty.className = 'ag-git-qp-empty';
+            empty.textContent = 'No matching branches';
+            listEl.appendChild(empty);
+            return;
+          }
+          if (activeIdx >= items.length) activeIdx = 0;
+          if (activeIdx < 0) activeIdx = items.length - 1;
+
+          items.forEach((it, idx) => {
+            if (it.kind === 'branch' && it.firstBranch && mode === 'select') {
+              const sep = document.createElement('div');
+              sep.className = 'ag-git-qp-sep';
+              listEl.appendChild(sep);
+            }
+            const row = document.createElement('div');
+            row.className = 'ag-git-qp-row' + (idx === activeIdx ? ' is-active' : '');
+            row.dataset.idx = String(idx);
+
+            if (it.kind === 'action') {
+              row.classList.add('is-action');
+              row.innerHTML = `<span class="ag-git-qp-ico">${it.icon}</span><span class="ag-git-qp-title"></span>`;
+              row.querySelector('.ag-git-qp-title').textContent = it.label;
+            } else {
+              const b = it.branch;
+              const top = document.createElement('div');
+              top.className = 'ag-git-qp-btop';
+
+              const left = document.createElement('div');
+              left.className = 'ag-git-qp-bleft';
+              const nameSpan = document.createElement('span');
+              nameSpan.className = 'ag-git-qp-bname' + (b.isCurrent ? ' is-current' : '');
+              nameSpan.textContent = (b.isCurrent ? '\u2713 ' : '') + b.name;
+              left.appendChild(nameSpan);
+
+              if (b.track) {
+                const tr = document.createElement('span');
+                tr.className = 'ag-git-qp-bmeta';
+                tr.textContent = b.track;
+                left.appendChild(tr);
+              }
+              if (b.relTime) {
+                const tm = document.createElement('span');
+                tm.className = 'ag-git-qp-bmeta';
+                tm.textContent = (b.track ? '\u2022 ' : '') + b.relTime;
+                left.appendChild(tm);
+              }
+              top.appendChild(left);
+
+              if (it.firstBranch && mode === 'select') {
+                const tag = document.createElement('span');
+                tag.className = 'ag-git-qp-tag';
+                tag.textContent = 'branches';
+                top.appendChild(tag);
+              }
+
+              const sub = document.createElement('div');
+              sub.className = 'ag-git-qp-bsub';
+              const parts = [];
+              if (b.author) parts.push(b.author);
+              if (b.shortHash) parts.push(b.shortHash);
+              if (b.subject) parts.push(b.subject);
+              sub.textContent = parts.join(' \u2022 ');
+
+              row.appendChild(top);
+              row.appendChild(sub);
+            }
+
+            row.addEventListener('mouseenter', () => {
+              activeIdx = idx;
+              listEl.querySelectorAll('.ag-git-qp-row.is-active').forEach((n) => n.classList.remove('is-active'));
+              row.classList.add('is-active');
+            });
+            row.addEventListener('click', () => triggerItem(idx));
+            listEl.appendChild(row);
+          });
+
+          const activeEl = listEl.querySelector('.ag-git-qp-row.is-active');
+          if (activeEl) activeEl.scrollIntoView({ block: 'nearest' });
+        }
+
+        function triggerItem(idx) {
+          const it = items[idx];
+          if (!it) return;
+          if (it.kind === 'action') {
+            if (it.id === 'create') {
+              mode = 'create';
+              input.value = '';
+              input.placeholder = 'New branch name (e.g. feat/my-feature)';
+              showError('');
+              renderList();
+              input.focus();
+            } else if (it.id === 'create-direct') {
+              const name = input.value.trim();
+              if (name) runActionAndClose('git-branch-create', { branch: name });
+            } else if (it.id === 'create-from') {
+              mode = 'create-from-pick';
+              activeIdx = 0;
+              input.value = '';
+              input.placeholder = 'Select base branch to create from...';
+              showError('');
+              renderList();
+              input.focus();
+            } else if (it.id === 'detach') {
+              mode = 'detach';
+              input.value = '';
+              input.placeholder = 'Commit hash or ref to checkout detached (default: HEAD)';
+              showError('');
+              renderList();
+              input.focus();
+            }
+          } else if (it.kind === 'base') {
+            baseBranch = it.branch.name;
+            mode = 'create-from-name';
+            input.value = '';
+            input.placeholder = `New branch name from ${baseBranch}`;
+            showError('');
+            renderList();
+            input.focus();
+          } else if (it.kind === 'branch') {
+            if (it.branch.isCurrent && !state.detached) {
+              closeQuickPick();
+              return;
+            }
+            runActionAndClose('git-branch-checkout', { branch: it.branch.name });
+          }
+        }
+
+        input.addEventListener('input', () => {
+          activeIdx = 0;
+          showError('');
+          renderList();
+        });
+
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (items.length) { activeIdx = (activeIdx + 1) % items.length; renderList(); }
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (items.length) { activeIdx = (activeIdx - 1 + items.length) % items.length; renderList(); }
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            if (mode === 'create') {
+              const name = input.value.trim();
+              if (name) runActionAndClose('git-branch-create', { branch: name });
+            } else if (mode === 'create-from-name') {
+              const name = input.value.trim();
+              if (name) runActionAndClose('git-branch-create', { branch: name, base: baseBranch });
+            } else if (mode === 'detach') {
+              runActionAndClose('git-branch-checkout-detached', { ref: input.value.trim() || 'HEAD' });
+            } else {
+              triggerItem(activeIdx);
+            }
+          }
+        });
+
+        const res = await callGit('git-branch-list', {
+          repoRoot: state.repoRoot,
+          projectName: ctx.projectName,
+          title: ctx.title,
+        });
+        if (!modalEl) return;
+        if (!res || !res.ok) {
+          showError(res?.error || 'Failed to list branches');
+          setLoading('Unable to load branches');
+          return;
+        }
+        state.repoRoot = res.repoRoot || state.repoRoot;
+        branches = Array.isArray(res.branches) ? res.branches : [];
+        activeIdx = 0;
+        renderList();
+      }
+
+      const onFocus = () => refreshBranch(true);
+      window.addEventListener('focus', onFocus);
+      pollTimer = setInterval(() => refreshBranch(!state.branch), 3000);
+      mo = new MutationObserver(() => {
+        const anchor = findHeaderAnchor();
+        if (!anchor) return;
+        if (!document.getElementById(PILL_ID)) {
+          refreshBranch(true);
+          return;
+        }
+        const ctx = readContext();
+        const key = `${ctx.projectName}::${ctx.title}`;
+        if (key && key !== state.ctxKey) refreshBranch(true);
+      });
+      if (document.body) {
+        mo.observe(document.body, { childList: true, subtree: true });
+      }
+      setTimeout(() => refreshBranch(true), 300);
+      setTimeout(() => refreshBranch(true), 1500);
+
+      window.__agGitBranchDestroy = () => {
+        closeQuickPick();
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+        if (mo) { mo.disconnect(); mo = null; }
+        window.removeEventListener('focus', onFocus);
+        document.getElementById(PILL_ID)?.remove();
+      };
+    })();
+  }
 })(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this);
