@@ -17,10 +17,13 @@
     linearToSrgb255,
     rgbToOklch,
     oklchToRgb,
+    oklchToRgbGamutSafe,
     rgbToHex,
     classifyToneKey,
     computeApcaLc,
     solveApcaSafeReaderAlpha,
+    computeHueDistributionStats,
+    classifyWallpaperPersona,
   } = colorMod;
 
   let _cachedVisionMod = null;
@@ -187,43 +190,30 @@
     const smartComposition = buildDefaultSmartComposition(focal);
     const polarityPressure = fallbackPolarityPressure({ meanLuma: pal.meanLuma, p85Luma: pal.p85Luma, p15Luma: pal.p15Luma, topRowGlare: baseL }, !isLight);
     const apcaDiagnostics = computeDnaApcaDiagnostics(pal.meanLuma, pal.p85Luma, pal.p15Luma, isLight);
+    const baseOk = rgbToOklch(baseRgb), fbMeanC = Number(clampNum(baseOk.C, 0, 0.4, 0.06).toFixed(4));
+    const fbHueR = fbMeanC >= 0.025 ? 0.55 : 0, fbTop2 = fbMeanC >= 0.025 ? 0.65 : 0, fbActH = fbMeanC >= 0.025 ? 3 : 0;
+    const fbPersona = classifyWallpaperPersona({ meanChroma: fbMeanC, p95Chroma: fbMeanC, hueConcentration: fbHueR, top2HueCoverage: fbTop2, activeHueCount: fbActH }, isLight);
+    const fbChromaProfile = {
+      meanChroma: fbMeanC, p88Chroma: fbMeanC, p95Chroma: fbMeanC, effChroma: fbMeanC, maxChroma: fbMeanC,
+      hueConcentration: fbHueR, top2HueCoverage: fbTop2, activeHueCount: fbActH, realSwatchCount: 1, persona: fbPersona,
+    };
     return {
-      meanLuma: pal.meanLuma,
-      p85Luma: pal.p85Luma,
-      p15Luma: pal.p15Luma,
-      meanChroma: 0.06,
-      highSatRatio: 0.08,
-      edgeDensity: 0.04,
-      pixelCount: 0,
-      gridLuma,
-      gridSat,
-      topRowGlare: baseL,
-      colGlare: [baseL, baseL, baseL, baseL],
+      meanLuma: pal.meanLuma, p85Luma: pal.p85Luma, p15Luma: pal.p15Luma,
+      meanChroma: fbMeanC, p95Chroma: fbMeanC, effChroma: fbMeanC,
+      hueConcentration: fbHueR, top2HueCoverage: fbTop2, activeHueCount: fbActH,
+      persona: fbPersona, chromaProfile: fbChromaProfile,
+      highSatRatio: 0.08, edgeDensity: 0.04, pixelCount: 0, gridLuma, gridSat,
+      topRowGlare: baseL, colGlare: [baseL, baseL, baseL, baseL],
       edgeTemp: {
-        top: { rgb: edgeRgb.slice(), warmth },
-        right: { rgb: edgeRgb.slice(), warmth },
-        bottom: { rgb: edgeRgb.slice(), warmth },
-        left: { rgb: edgeRgb.slice(), warmth },
+        top: { rgb: edgeRgb.slice(), warmth }, right: { rgb: edgeRgb.slice(), warmth },
+        bottom: { rgb: edgeRgb.slice(), warmth }, left: { rgb: edgeRgb.slice(), warmth },
       },
-      edgeColors: {
-        top: edgeRgb.slice(),
-        right: edgeRgb.slice(),
-        bottom: edgeRgb.slice(),
-        left: edgeRgb.slice(),
-      },
-      topRightRgb,
-      focal,
-      smartComposition,
-      polarityPressure,
+      edgeColors: { top: edgeRgb.slice(), right: edgeRgb.slice(), bottom: edgeRgb.slice(), left: edgeRgb.slice() },
+      topRightRgb, focal, smartComposition, polarityPressure,
       recommendedDirectorMood: selectRecommendedDirectorMood(archetype, polarityPressure, 0.04, isLight, smartComposition),
-      apcaDiagnostics,
-      swatches: pal.swatches,
-      toneKey: classifyToneKey(baseRgb, 0.06),
-      archetype,
-      recommendedStage: 'melt',
-      recommendedExposure: isLight ? 0.34 : 0.40,
-      recommendedFocal: 'auto',
-      recommendedTopSpanPx: isLight ? 96 : 82,
+      apcaDiagnostics, swatches: pal.swatches, toneKey: classifyToneKey(baseRgb, 0.06), archetype,
+      recommendedStage: 'melt', recommendedExposure: isLight ? 0.34 : 0.40,
+      recommendedFocal: 'auto', recommendedTopSpanPx: isLight ? 96 : 82,
     };
   }
 
@@ -309,6 +299,8 @@
     const satArr = new Float32Array(count);
     const skinArr = new Float32Array(count);
     const lumas = new Float64Array(count);
+    const chromas = new Float32Array(count);
+    const hueBin24 = new Float64Array(24);
 
     const gLumaSum = new Float64Array(12);
     const gSatSum = new Float64Array(12);
@@ -329,6 +321,9 @@
 
     let chromaSum = 0;
     let maxChroma = 0;
+    let hueCosSum = 0;
+    let hueSinSum = 0;
+    let hueWeightSum = 0;
     let highSatCnt = 0;
     let vividCnt = 0;
     let validCnt = 0;
@@ -387,10 +382,17 @@
         skinArr[i] = cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173 ? 1.35 : 1.0;
 
         lumas[validCnt] = relL;
+        chromas[validCnt] = okC;
         lumaSum += relL;
         validCnt += 1;
         chromaSum += okC;
         if (okC > maxChroma) maxChroma = okC;
+        if (okC >= 0.025) {
+          hueCosSum += okA;
+          hueSinSum += okB;
+          hueWeightSum += okC;
+          hueBin24[Math.min(23, (okH / 15) | 0)] += okC;
+        }
         if (okC >= 0.10 || hsvSat >= 0.42) highSatCnt += 1;
         if (okC >= 0.14 || hsvSat >= 0.58) vividCnt += 1;
 
@@ -424,10 +426,25 @@
 
     const sortedLumas = lumas.subarray(0, validCnt);
     sortedLumas.sort();
+    const sortedChromas = chromas.subarray(0, validCnt);
+    sortedChromas.sort();
     const meanLuma = lumaSum / validCnt;
     const p85Luma = sortedLumas[Math.min(validCnt - 1, Math.floor(validCnt * 0.85))];
     const p15Luma = sortedLumas[Math.floor(validCnt * 0.15)];
     const meanChroma = chromaSum / validCnt;
+    const p88Chroma = sortedChromas[Math.min(validCnt - 1, Math.floor(validCnt * 0.88))];
+    const p95Chroma = sortedChromas[Math.min(validCnt - 1, Math.floor(validCnt * 0.95))];
+    const effChroma = meanChroma * 0.55 + p88Chroma * 0.45;
+    const hueConcentration = hueWeightSum > 1e-6
+      ? clampNum(Math.hypot(hueCosSum, hueSinSum) / hueWeightSum, 0, 1, 0)
+      : 0;
+    const hueDist = computeHueDistributionStats(hueBin24, hueWeightSum);
+    const top2HueCoverage = hueDist.top2HueCoverage;
+    const activeHueCount = hueDist.activeHueCount;
+    const persona = classifyWallpaperPersona(
+      { meanChroma, p95Chroma, hueConcentration, top2HueCoverage, activeHueCount },
+      isLight
+    );
     const highSatRatio = highSatCnt / validCnt;
     const vividRatio = vividCnt / validCnt;
 
@@ -536,19 +553,27 @@
       });
       if (!dup) swatches.push({ rgb: cand.rgb, hex: cand.hex, oklch: cand.oklch });
     }
+    const realSwatchCount = swatches.length;
     const baseSwatch = swatches[0] || { rgb: fallbackAccent.slice(), oklch: rgbToOklch(fallbackAccent) };
-    const isLowChroma = meanChroma < 0.036 && maxChroma < 0.085;
+    const isLowChroma = persona === 'achromatic-silver' || (meanChroma < 0.036 && maxChroma < 0.085);
+    const analogSteps = [0, 16, -18, 28];
     while (swatches.length < 4) {
       const idx = swatches.length;
       let rgb;
       if (isLowChroma) {
         const lStep = clampNum(0.32 + idx * 0.16, 0.24, 0.82, 0.56);
-        rgb = oklchToRgb(lStep, 0.014, baseSwatch.oklch.H || 252);
+        rgb = oklchToRgbGamutSafe(lStep, 0.012, baseSwatch.oklch.H || 240);
+      } else if (persona === 'muted-pastel' || persona === 'monochrome-jewel') {
+        const nextH = ((baseSwatch.oklch.H + analogSteps[idx % 4]) % 360 + 360) % 360;
+        const nextL = clampNum(baseSwatch.oklch.L + (idx % 2 === 0 ? 0.08 : -0.06), 0.34, 0.82, 0.58);
+        const cCap = persona === 'muted-pastel' ? 0.085 : 0.15;
+        const nextC = clampNum(baseSwatch.oklch.C * 0.92, 0.04, cCap, Math.min(0.08, cCap));
+        rgb = oklchToRgbGamutSafe(nextL, nextC, nextH);
       } else {
         const nextH = (baseSwatch.oklch.H + idx * 52) % 360;
         const nextL = clampNum(baseSwatch.oklch.L + (idx % 2 === 0 ? 0.08 : -0.06), 0.34, 0.78, 0.58);
         const nextC = clampNum(Math.max(0.08, baseSwatch.oklch.C * 0.88), 0.06, 0.18, 0.12);
-        rgb = oklchToRgb(nextL, nextC, nextH);
+        rgb = oklchToRgbGamutSafe(nextL, nextC, nextH);
       }
       swatches.push({ rgb, hex: rgbToHex(rgb), oklch: rgbToOklch(rgb) });
     }
@@ -623,33 +648,21 @@
       smartComposition
     );
 
+    const chromaProfile = {
+      meanChroma: Number(meanChroma.toFixed(4)), p88Chroma: Number(p88Chroma.toFixed(4)),
+      p95Chroma: Number(p95Chroma.toFixed(4)), effChroma: Number(effChroma.toFixed(4)),
+      maxChroma: Number(maxChroma.toFixed(4)), hueConcentration: Number(hueConcentration.toFixed(4)),
+      top2HueCoverage, activeHueCount, realSwatchCount, persona,
+    };
+
     return {
-      meanLuma: Number(meanLuma.toFixed(4)),
-      p85Luma: Number(p85Luma.toFixed(4)),
-      p15Luma: Number(p15Luma.toFixed(4)),
-      meanChroma: Number(meanChroma.toFixed(4)),
-      highSatRatio: Number(highSatRatio.toFixed(4)),
-      edgeDensity,
-      pixelCount: validCnt,
-      gridLuma,
-      gridSat,
-      topRowGlare,
-      colGlare,
-      edgeTemp,
-      edgeColors,
-      topRightRgb,
-      focal,
-      smartComposition,
-      polarityPressure,
-      recommendedDirectorMood,
-      apcaDiagnostics,
-      swatches,
-      toneKey,
-      archetype,
-      recommendedStage,
-      recommendedExposure,
-      recommendedFocal,
-      recommendedTopSpanPx,
+      meanLuma: Number(meanLuma.toFixed(4)), p85Luma: Number(p85Luma.toFixed(4)), p15Luma: Number(p15Luma.toFixed(4)),
+      meanChroma: chromaProfile.meanChroma, p95Chroma: chromaProfile.p95Chroma, effChroma: chromaProfile.effChroma,
+      hueConcentration: chromaProfile.hueConcentration, top2HueCoverage, activeHueCount, persona, chromaProfile,
+      highSatRatio: Number(highSatRatio.toFixed(4)), edgeDensity, pixelCount: validCnt, gridLuma, gridSat,
+      topRowGlare, colGlare, edgeTemp, edgeColors, topRightRgb, focal, smartComposition, polarityPressure,
+      recommendedDirectorMood, apcaDiagnostics, swatches, toneKey, archetype,
+      recommendedStage, recommendedExposure, recommendedFocal, recommendedTopSpanPx,
     };
   }
 

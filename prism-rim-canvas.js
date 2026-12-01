@@ -4,20 +4,20 @@
   const G = root || (typeof globalThis !== 'undefined' ? globalThis : window);
   if (!G) return;
 
-  const W = '255,255,255', W94 = `rgba(${W},.94)`, IB = '147,197,253';
+  const W = '255,255,255', W98 = `rgba(${W},.98)`, W92 = `rgba(${W},.92)`, NP = '218,226,240';
   const RIM_PALETTES = Object.fromEntries(
     (
-      'default|0=rgba(255,255,255,.96)/.24=#4285F4/.5=#9B72CB/.74=#EA4335/.92=#FBBC04/1=rgba(251,188,4,0)|.26=#60A5FA/.54=#A78BFA/.8=#FB7185/1=rgba(251,191,36,0);' +
-      'warm|0=rgba(255,246,238,.95)/.26=#F6BD60/.54=#F0A37E/.82=#D97757/1=rgba(217,119,87,0)|.26=#FCD34D/.54=#FDBA74/.8=#FB923C/1=rgba(251,146,60,0);' +
-      'cobalt|0=rgba(240,249,255,.96)/.26=#7CE2FF/.56=#4285F4/.86=#1B49B2/1=rgba(27,73,178,0)|.26=#7DD3FC/.56=#60A5FA/.84=#38BDF8/1=rgba(56,189,248,0);' +
-      'iris|0=rgba(245,243,255,.95)/.26=#DDD6FE/.56=#A58AF8/.86=#6D28D9/1=rgba(109,40,217,0)|.26=#DDD6FE/.56=#C4B5FD/.84=#A78BFA/1=rgba(167,139,250,0);' +
-      'amber|0=rgba(255,251,235,.95)/.26=#FDE68A/.56=#F2B84B/.86=#D97706/1=rgba(217,119,6,0)|.26=#FEF08A/.56=#FCD34D/.84=#FBBF24/1=rgba(251,191,36,0);' +
-      'mono|0=rgba(248,250,252,.92)/.28=#E2E8F0/.6=#94A3B8/.88=#64748B/1=rgba(100,116,139,0)|.28=#E0F2FE/.6=#BAE6FD/.86=#93C5FD/1=rgba(147,197,253,0)'
+      'default|0=rgba(255,255,255,.96)/.24=#4285F4/.5=#9B72CB/.74=#EA4335/.92=#FBBC04/1=rgba(251,188,4,0)|.56=#C8DDF5/.76=#D6D0F2/.85=rgba(214,208,242,0)/1=rgba(214,208,242,0);' +
+      'warm|0=rgba(255,246,238,.95)/.26=#F6BD60/.54=#F0A37E/.82=#D97757/1=rgba(217,119,87,0)|.56=#F3DAC4/.76=#F0CFD3/.85=rgba(240,207,211,0)/1=rgba(240,207,211,0);' +
+      'cobalt|0=rgba(240,249,255,.96)/.26=#7CE2FF/.56=#4285F4/.86=#1B49B2/1=rgba(27,73,178,0)|.56=#C5E2F5/.76=#C8D5F5/.85=rgba(200,213,245,0)/1=rgba(200,213,245,0);' +
+      'iris|0=rgba(245,243,255,.95)/.26=#DDD6FE/.56=#A58AF8/.86=#6D28D9/1=rgba(109,40,217,0)|.56=#DCD2F5/.76=#ECD2EE/.85=rgba(236,210,238,0)/1=rgba(236,210,238,0);' +
+      'amber|0=rgba(255,251,235,.95)/.26=#FDE68A/.56=#F2B84B/.86=#D97706/1=rgba(217,119,6,0)|.56=#F3E4BC/.76=#F2D8BF/.85=rgba(242,216,191,0)/1=rgba(242,216,191,0);' +
+      'mono|0=rgba(248,250,252,.92)/.28=#E2E8F0/.6=#94A3B8/.88=#64748B/1=rgba(100,116,139,0)|.56=#DCE2EA/.76=#CFD7E2/.85=rgba(207,215,226,0)/1=rgba(207,215,226,0)'
     )
       .split(';')
       .map((b) => {
         const [k, d, l] = b.split('|');
-        const p = (x, w) => (w ? [[0, W94]] : []).concat(x.split('/').map((t) => { const [u, v] = t.split('='); return [+u, v]; }));
+        const p = (x, w) => (w ? [[0, W98], [.35, W92]] : []).concat(x.split('/').map((t) => { const [u, v] = t.split('='); return [+u, v]; }));
         return [k, { dark: p(d), light: p(l, 1) }];
       })
   );
@@ -81,8 +81,12 @@
           const cs = gcs(h), sp = [0, 1, 2, 3].map((i) => (cs?.getPropertyValue?.('--ag-wp-prism-' + i) || '').trim());
           if (sp.every((v) => /^(?:#[0-9a-f]{3,8}|rgba?\()/i.test(v))) {
             sig = sp.join('|');
-            const z = sp[3][0] === '#' && sp[3].length === 7 ? sp[3] + '00' : 'rgba(0,0,0,0)', o = [0, .20, .46, .72, .90, 1], mk = (c) => [c, ...sp, z].map((v, i) => [o[i], v]);
-            next = [mk(`rgba(${W},.96)`), mk(W94)];
+            const zD = sp[3][0] === '#' && sp[3].length === 7 ? sp[3] + '00' : 'rgba(0,0,0,0)';
+            const zL = sp[1][0] === '#' && sp[1].length === 7 ? sp[1] + '00' : 'rgba(255,255,255,0)';
+            next = [
+              [[0, `rgba(${W},.96)`], [.20, sp[0]], [.46, sp[1]], [.72, sp[2]], [.90, sp[3]], [1, zD]],
+              [[0, W98], [.34, W92], [.56, sp[0]], [.76, sp[1]], [.85, zL], [1, zL]],
+            ];
           }
         });
       }
@@ -272,17 +276,17 @@
       if ((rW || 0) * (rH || 0) > 120000) return;
       const dO = Math.hypot(lx < 0 ? -lx : lx > rW ? lx - rW : 0, ly < 0 ? -ly : ly > rH ? ly - rH : 0);
       if (dO > 42) return;
-      const a = effA * mx(0, 1 - dO / 42) * (dark ? 1 : (wpSpec ? 0.86 : 0.65));
+      const a = effA * mx(0, 1 - dO / 42) * (dark ? 1 : (wpSpec ? 0.40 : 0.36));
       if (a <= 0.01) return;
       const rx = gx + 3.2 * dpr, ry = gy + 4.2 * dpr, gk = `${dpr}|${dark ? 1 : 0}`;
       const cx = rx + 2 * dpr, cy = ry + 3 * dpr, rr = 26 * dpr;
       const x0 = cx > rr ? (cx - rr) | 0 : 0, y0 = cy > rr ? (cy - rr) | 0 : 0;
       const x1 = mn(w, Math.ceil(cx + rr)), y1 = mn(h, Math.ceil(cy + rr));
       ctx.save(); ctx.globalAlpha = (ctx.globalAlpha ?? 1) * a;
-      const sb = '186,230,253', iz = rz(IB);
+      const sb = '232,238,248', iz = rz(NP);
       if (x1 > x0 && y1 > y0) {
         ctx.save(); ctx.translate(cx, cy);
-        ctx.fillStyle = cGrad(e, 'rr', gk, () => addS(ctx.createRadialGradient(0, 0, 0, 0, 0, rr), dark ? [0, rg('248,252,255', .135), .45, rg('216,232,252', .05), 1, rz('200,220,250')] : [0, rg(W, .16), .45, rg(IB, .07), 1, rz(sb)]));
+        ctx.fillStyle = cGrad(e, 'rr', gk, () => addS(ctx.createRadialGradient(0, 0, 0, 0, 0, rr), dark ? [0, rg('248,252,255', .135), .45, rg('216,232,252', .05), 1, rz('200,220,250')] : [0, rg(W, .18), .45, rg(NP, .05), 1, rz(sb)]));
         ctx.fillRect(x0 - cx, y0 - cy, x1 - x0, y1 - y0);
         ctx.restore();
       }
@@ -290,8 +294,8 @@
         ctx.save(); ctx.translate(rx + ox * dpr, ry + oy * dpr); traceGhost(ctx, s);
         ctx.fillStyle = cGrad(e, slot, gk, () => addS(ctx.createLinearGradient(0, 0, lx1 * s, ly1 * s), st)); ctx.fill(); ctx.restore();
       };
-      drawL('rl1', -.55, -.55, 1.18 * dpr, 8, 16, dark ? [0, rg('232,242,255', .055), .55, rg('204,224,248', .024), 1, rz('180,205,238')] : [0, rg(sb, .08), .55, rg(IB, .035), 1, iz]);
-      drawL('rl2', 0, 0, 1.04 * dpr, 7, 15, dark ? [0, rg('252,254,255', .115), .45, rg('222,235,252', .048), 1, rg('190,210,240', .006)] : [0, rg(W, .16), .45, rg(sb, .06), 1, iz]);
+      drawL('rl1', -.55, -.55, 1.18 * dpr, 8, 16, dark ? [0, rg('232,242,255', .055), .55, rg('204,224,248', .024), 1, rz('180,205,238')] : [0, rg(sb, .08), .55, rg(NP, .03), 1, iz]);
+      drawL('rl2', 0, 0, 1.04 * dpr, 7, 15, dark ? [0, rg('252,254,255', .115), .45, rg('222,235,252', .048), 1, rg('190,210,240', .006)] : [0, rg(W, .18), .45, rg(sb, .05), 1, iz]);
       ctx.restore();
     };
 
@@ -336,27 +340,27 @@
           ctx.save();
           strokeRR(ctx, 0, 0, w, h, mn(w * .5, h * .5, cssR * dpr));
           ctx.clip();
-          fillRad(ctx, gx, gy, 210 * dpr, w, h, dark ? [0, rg('238,245,255', .068 * effA), .42, rg('206,224,250', .026 * effA), .8, rg('180,202,238', .006 * effA), 1, rz('180,202,238')] : [0, rg('248,252,255', .09 * effA), .48, rg(IB, .036 * effA), 1, rz(IB)]);
+          fillRad(ctx, gx, gy, (dark ? 210 : 120) * dpr, w, h, dark ? [0, rg('238,245,255', .068 * effA), .42, rg('206,224,250', .026 * effA), .8, rg('180,202,238', .006 * effA), 1, rz('180,202,238')] : [0, rg(W, .11 * effA), .46, rg(NP, .032 * effA), .85, rz(NP), 1, rz(NP)]);
           if (isFn(ctx.translate) && isFn(ctx.createLinearGradient)) drawRefl(e, ctx, gx, gy, w, h, dpr, dark, effA, e.rect.width, e.rect.height, lx, ly);
           ctx.restore();
         }
-        const mSt = dark ? [0, `rgba(${W},.95)`, .24, 'rgba(232,240,252,0.56)', .54, 'rgba(186,202,228,.18)', .85, 'rgba(148,168,198,.03)', 1, rz('148,168,198')] : [0, W94, .32, 'rgba(96,165,250,.48)', .66, 'rgba(167,139,250,.18)', 1, rz('167,139,250')];
-        strokeRad('ms', `${gr}|${dark ? 1 : 0}`, gx, gy, gr, 1.35 * dpr, effA, (x, y, rad) => addS(ctx.createRadialGradient(x, y, 0, x, y, rad), mSt));
+        const mSt = dark ? [0, `rgba(${W},.95)`, .24, 'rgba(232,240,252,0.56)', .54, 'rgba(186,202,228,.18)', .85, 'rgba(148,168,198,.03)', 1, rz('148,168,198')] : [0, W98, .35, W92, .58, 'rgba(204,218,242,.74)', .76, 'rgba(216,210,242,.46)', .85, rz('216,210,242'), 1, rz('216,210,242')];
+        strokeRad('ms', `${gr}|${dark ? 1 : 0}`, gx, gy, gr, (dark ? 1.35 : 1.15) * dpr, dark ? effA : mn(.38, effA * .38), (x, y, rad) => addS(ctx.createRadialGradient(x, y, 0, x, y, rad), mSt));
         return resA();
       }
 
       if (isRB || isRT) {
-        const gyR = isRT ? -16 * dpr : h + 16 * dpr, grR = mx(radius * 1.15, 220) * dpr, ob = ly - e.rect.height, ot = -ly;
+        const gyR = isRT ? -16 * dpr : h + 16 * dpr, grR = (dark ? mx(radius * 1.15, 220) : mn(128, mx(98, radius * 1.05))) * dpr, ob = ly - e.rect.height, ot = -ly;
         const att = isRT
           ? (ot > 150 ? mx(0, 1 - (ot - 150) / 190) : ob > 0 ? mx(0, 1 - ob / 80) : 1)
           : (ob > 150 ? mx(0, 1 - (ob - 150) / 190) : ly < 0 ? mx(0, 1 + ly / 80) : 1);
-        const aR = effA * (wpSpec ? (dark ? .68 : .72) : .46) * att;
+        const aR = effA * (dark ? (wpSpec ? .68 : .46) : (wpSpec ? .36 : .30)) * att;
         if (aR > .004) {
           strokeRad(isRT ? 'rt' : 'rb', `${grR}|${tkK}`, gx, gyR, grR, 1.15 * dpr, aR, (x, y, rad) => palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark, wpSpec));
           if (canClip) {
             ctx.save(); strokeRR(ctx, inset, inset, rw, rh, rr); ctx.clip();
-            const wh = mn(rh, (isRT ? 16 : 14) * dpr), wr = mx(grR * .72, 160 * dpr), wy = isRT ? -2 * dpr : h + 2 * dpr;
-            const yTop = isRT ? inset : mx(0, h - wh), wa = (isRT ? (dark ? .085 : .095) : .032) * aR, w0 = rz(W), w1 = `rgba(${W},1)`;
+            const wh = mn(rh, (isRT ? 16 : 14) * dpr), wr = mx(grR * (dark ? .72 : .82), (dark ? 160 : 102) * dpr), wy = isRT ? -2 * dpr : h + 2 * dpr;
+            const yTop = isRT ? inset : mx(0, h - wh), wa = (isRT ? (dark ? .085 : .14) : (dark ? .032 : .05)) * aR, w0 = rz(W), w1 = `rgba(${W},1)`;
             if (canTr) {
               ctx.globalAlpha = wa;
               if (isRT && isFn(ctx.scale) && wr > 0 && wh > 0) {
@@ -386,7 +390,8 @@
         return resA();
       }
 
-      strokeRad('nm', `${gr}|${tkK}`, gx, gy, gr, 1.45 * dpr, effA, (x, y, rad) => palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark, wpSpec));
+      const nmA = dark ? effA : mn(.40, effA * (wpSpec ? .40 : .36));
+      strokeRad('nm', `${gr}|${tkK}`, gx, gy, gr, (dark ? 1.45 : 1.15) * dpr, nmA, (x, y, rad) => palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark, wpSpec));
       return resA();
     };
 
@@ -580,7 +585,8 @@
         if (e.py !== ny) { e.py = ny; e.box.style.setProperty(vy, ny); }
       };
       runGuardedMut(() => {
-        for (const e of pBoxes) drawEntry(e, 280, 240, '--ag-px', '--ag-py', 0);
+        const bMax = dark ? 280 : 155, bGrad = dark ? 240 : 118;
+        for (const e of pBoxes) drawEntry(e, bMax, bGrad, '--ag-px', '--ag-py', 0);
         if (orchE) { drawEntry(orchE, 120, 96, '--orch-px', '--orch-py', 10); setCrystalPointerClient?.(x, y); }
       });
       emitComp(compRim);

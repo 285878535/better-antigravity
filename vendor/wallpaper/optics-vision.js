@@ -5,43 +5,18 @@
   const G = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
   if (!G) return;
 
-  const clamp = (v, lo, hi, fb) => { const n = Number(v); return Number.isFinite(n) ? (n < lo ? lo : (n > hi ? hi : n)) : fb; };
+  const colorMod =
+    G.__agPrismWpOpticsColor ||
+    (typeof window !== 'undefined' && window.__agPrismWpOpticsColor) ||
+    (typeof require === 'function' ? require('./optics-color.js') : null);
+  const {
+    APCA_VERSION, PRISM_PERSONAS, SRGB_LUT, clampNum: clamp, parseRgb, rgbToHex, rgbTuple,
+    srgbToOklch, oklchToSrgb, maxSrgbC, normHue: normH, hueDistance: hueGap,
+    lerpHue, fixDislikedOklch, computeHueDistributionStats, computeSwatchCircularStats,
+    classifyWallpaperPersona, resolveDualPaletteTokens, computeApcaLc, solveApcaSafeReaderAlpha,
+  } = colorMod;
   const r2 = (v) => Number(v.toFixed(2)), r3 = (v) => Number(v.toFixed(3)), r4 = (v) => Number(v.toFixed(4));
   const RAD_TO_DEG = 180 / Math.PI;
-  function linearToSrgb255(lin) { const c = clamp(lin, 0, 1, 0); return Math.round(clamp((c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055) * 255, 0, 255, 0)); }
-  function rgbToHex(rgb) { const a = parseRgb(rgb, [154, 161, 173]); return '#' + [0, 1, 2].map((i) => Math.round(clamp(a[i], 0, 255, 0)).toString(16).padStart(2, '0')).join(''); }
-  function srgbToOklch(rgb) {
-    const c = parseRgb(rgb, [128, 128, 128]);
-    const rl = SRGB_LUT[Math.round(c[0])], gl = SRGB_LUT[Math.round(c[1])], bl = SRGB_LUT[Math.round(c[2])];
-    const l_ = Math.cbrt(Math.max(0, 0.4122214708 * rl + 0.5363325363 * gl + 0.0514459929 * bl));
-    const m_ = Math.cbrt(Math.max(0, 0.2119034982 * rl + 0.6806995451 * gl + 0.1073969566 * bl));
-    const s_ = Math.cbrt(Math.max(0, 0.0883024619 * rl + 0.2817188376 * gl + 0.6299787005 * bl));
-    const L = clamp(0.2104542553 * l_ + 0.793617785 * m_ - 0.0040720468 * s_, 0, 1, 0.5);
-    const A = 1.9779984951 * l_ - 2.428592205 * m_ + 0.4505937099 * s_;
-    const B = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.808675766 * s_;
-    const C = clamp(Math.sqrt(A * A + B * B), 0, 0.4, 0);
-    let H = Math.atan2(B, A) * RAD_TO_DEG; if (H < 0) H += 360;
-    const yn = 0.2126729 * rl + 0.7151522 * gl + 0.0721750 * bl;
-    const fy = yn > 216 / 24389 ? Math.cbrt(yn) : ((24389 / 27) * yn + 16) / 116;
-    return { L: r4(L), C: r4(C), H: r2(H % 360), tone: r2(clamp(116 * fy - 16, 0, 100, 50)) };
-  }
-  const normH = (h) => (((Number(h) || 0) % 360) + 360) % 360;
-  const hueGap = (a, b) => { const d = Math.abs(normH(a) - normH(b)); return d > 180 ? 360 - d : d; };
-  function oklchLin(L, C, Hdeg) {
-    const hRad = (normH(Hdeg) * Math.PI) / 180, lc = clamp(L, 0, 1, 0.5), cc = clamp(C, 0, 0.4, 0), A = cc * Math.cos(hRad), B = cc * Math.sin(hRad);
-    const l_ = lc + 0.3963377774 * A + 0.2158037573 * B, m_ = lc - 0.1055613458 * A - 0.0638541728 * B, s_ = lc - 0.0894841775 * A - 1.291485548 * B;
-    const l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
-    return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
-  }
-  function oklchToSrgb(L, C, Hdeg) { const q = oklchLin(L, C, Hdeg); return [linearToSrgb255(q[0]), linearToSrgb255(q[1]), linearToSrgb255(q[2])]; }
-  function maxSrgbC(L, H) {
-    let lo = 0, hi = 0.34;
-    for (let i = 0; i < 13; i++) {
-      const m = (lo + hi) * 0.5, q = oklchLin(L, m, H);
-      if (q[0] >= -5e-4 && q[0] <= 1.0005 && q[1] >= -5e-4 && q[1] <= 1.0005 && q[2] >= -5e-4 && q[2] <= 1.0005) lo = m; else hi = m;
-    }
-    return lo;
-  }
   function computeSmartSubjectYield(focal, layoutMetrics, dockOpen) {
     const f = focal && typeof focal === 'object' ? focal : {};
     const rFx = Number.isFinite(Number(f.focalX)) ? Number(f.focalX) : (Number.isFinite(Number(f.fx)) ? Number(f.fx) : 0.5);
@@ -121,13 +96,14 @@
     }, light);
   }
   function extractDualPaletteFromRgba(rgba, width, height) {
-    const fb = { effectiveChroma: 0.01, isMonochrome: true, vibrantSeed: [154, 161, 173], mutedSeed: [26, 29, 36] };
+    const fb = { effectiveChroma: 0.01, meanChroma: 0.01, p95Chroma: 0.01, hueConcentration: 0, top2HueCoverage: 0, activeHueCount: 0, persona: 'achromatic-silver', isMonochrome: true, vibrantSeed: [154, 161, 173], mutedSeed: [26, 29, 36] };
     const rw = Math.max(1, Math.floor(Number(width) || 0)), rh = Math.max(1, Math.floor(Number(height) || 0));
     if (!rgba || rgba.length < 16 || rw < 2 || rh < 2) return fb;
     const av = rgba.length >> 2, ew = Math.min(rw, av), eh = Math.max(1, Math.min(rh, (av / ew) | 0));
     const st = ew >= 96 && eh >= 54 ? 2 : 1, ch = new Float32Array(Math.ceil(ew / st) * Math.ceil(eh / st));
-    let vc = 0, cS = 0, mR = 0, mG = 0, mB = 0, mW = 0;
+    let vc = 0, cS = 0, mR = 0, mG = 0, mB = 0, mW = 0, hCos = 0, hSin = 0, hWSum = 0;
     const hR = new Float64Array(12), hG = new Float64Array(12), hB = new Float64Array(12), hW = new Float64Array(12), hC = new Int32Array(12);
+    const hBins24 = new Float64Array(24);
     for (let y = 0; y < eh; y += st) {
       const rO = y * ew;
       for (let x = 0; x < ew; x += st) {
@@ -146,7 +122,9 @@
         const mw = oL >= 0.14 && oL <= 0.9 ? 1.2 : 0.6;
         mR += r * mw; mG += g * mw; mB += b * mw; mW += mw;
         if (oC >= 0.025) {
+          hCos += oA; hSin += oB; hWSum += oC;
           let h = Math.atan2(oB, oA) * RAD_TO_DEG; if (h < 0) h += 360;
+          hBins24[Math.min(23, (h / 15) | 0)] += oC;
           const bn = Math.min(11, (h / 30) | 0), vw = (0.2 + oC * 16) * (oL >= 0.24 && oL <= 0.84 ? 1.35 : 0.65);
           hR[bn] += r * vw; hG[bn] += g * vw; hB[bn] += b * vw; hW[bn] += vw; hC[bn]++;
         }
@@ -154,125 +132,132 @@
     }
     if (!vc) return fb;
     const sc = ch.subarray(0, vc); sc.sort();
-    const effectiveChroma = r4((cS / vc) * 0.55 + sc[Math.min(vc - 1, (vc * 0.88) | 0)] * 0.45);
-    const isMonochrome = effectiveChroma < 0.03;
+    const meanChroma = r4(cS / vc);
+    const p88Chroma = sc[Math.min(vc - 1, (vc * 0.88) | 0)];
+    const p95Chroma = r4(sc[Math.min(vc - 1, (vc * 0.95) | 0)]);
+    const effectiveChroma = r4(meanChroma * 0.55 + p88Chroma * 0.45);
+    const hueConcentration = r4(hWSum > 1e-6 ? clamp(Math.hypot(hCos, hSin) / hWSum, 0, 1, 0) : 0);
+    const dist = computeHueDistributionStats(hBins24, hWSum);
+    const persona = classifyWallpaperPersona({ meanChroma, p95Chroma, hueConcentration, top2HueCoverage: dist.top2HueCoverage, activeHueCount: dist.activeHueCount });
+    const isMonochrome = persona === 'achromatic-silver';
     let bestB = -1, bestS = 0;
     for (let b = 0; b < 12; b++) if (hC[b] && hW[b] > 0) { const s = Math.pow(hC[b], 0.62) * (hW[b] / hC[b]); if (s > bestS) { bestS = s; bestB = b; } }
     const mutedSeed = mW > 0 ? [Math.round(mR / mW), Math.round(mG / mW), Math.round(mB / mW)] : [26, 29, 36];
     const vibrantSeed = bestB >= 0 && !isMonochrome ? [Math.round(hR[bestB] / hW[bestB]), Math.round(hG[bestB] / hW[bestB]), Math.round(hB[bestB] / hW[bestB])] : (isMonochrome ? [154, 161, 173] : mutedSeed.slice());
-    return { effectiveChroma, isMonochrome, vibrantSeed, mutedSeed };
+    return { effectiveChroma, meanChroma, p95Chroma, hueConcentration, top2HueCoverage: dist.top2HueCoverage, activeHueCount: dist.activeHueCount, persona, isMonochrome, vibrantSeed, mutedSeed };
   }
-  function resolveDualPaletteTokens(rawOrSeed, isLight) {
-    const light = Boolean(isLight);
-    let raw = rawOrSeed;
-    if (Array.isArray(rawOrSeed)) { const ok = srgbToOklch(rawOrSeed); raw = { effectiveChroma: ok.C, isMonochrome: ok.C < 0.03, vibrantSeed: rawOrSeed, mutedSeed: rawOrSeed }; }
-    else if (!raw || typeof raw !== 'object') raw = { effectiveChroma: 0.01, isMonochrome: true, vibrantSeed: [154, 161, 173], mutedSeed: [26, 29, 36] };
-    const effC = clamp(raw.effectiveChroma, 0, 0.4, 0), isMono = raw.isMonochrome === true || effC < 0.03;
-    const fmt = (vRgb, mRgb, sRgb, mono, tone) => {
-      const vT = `${vRgb[0]},${vRgb[1]},${vRgb[2]}`, mT = `${mRgb[0]},${mRgb[1]},${mRgb[2]}`, sT = `${sRgb[0]},${sRgb[1]},${sRgb[2]}`;
-      return {
-        isMonochrome: mono, effectiveChroma: r4(effC), vibrantRgb: vRgb, vibrantTuple: vT, vibrantHex: rgbToHex(vRgb),
-        vibrantSoft: `rgba(${vT},${light ? (mono ? '0.11' : '0.12') : (mono ? '0.14' : '0.16')})`,
-        vibrantBorder: `rgba(${vT},${light ? (mono ? '0.26' : '0.32') : (mono ? '0.32' : '0.38')})`,
-        mutedRgb: mRgb, mutedTuple: mT, mutedHex: rgbToHex(mRgb), surfaceTintRgb: sRgb, surfaceTintTuple: sT,
-        surfacePaperBg: light ? `rgba(${sT},${mono ? '0.58' : '0.56'})` : `rgba(${sT},${mono ? '0.78' : '0.76'})`,
-        surfaceBorder: mono ? (light ? `rgba(${vT},0.14)` : 'rgba(212,216,224,0.14)') : `rgba(${vT},${light ? '0.18' : '0.22'})`,
-        refractColor: mono ? (light ? `rgba(${vT},0.28)` : 'rgba(212,216,224,0.24)') : `rgba(${vT},${light ? '0.26' : '0.32'})`,
-        lightTone: tone,
-      };
-    };
-    if (isMono) return fmt(light ? [91, 135, 158] : [212, 216, 224], light ? [248, 249, 251] : [27, 30, 36], light ? [249, 250, 252] : [24, 26, 32], true, light ? 98 : 16);
-    const vOk = srgbToOklch(raw.vibrantSeed || [154, 161, 173]), mOk = srgbToOklch(raw.mutedSeed || raw.vibrantSeed || [154, 161, 173]);
-    const vHue = vOk.C >= 0.015 ? vOk.H : (mOk.C >= 0.015 ? mOk.H : 220), mHue = mOk.C >= 0.015 ? mOk.H : vHue;
-    const vRgb = oklchToSrgb(light ? clamp(0.56 + (vOk.L - 0.40) * 0.16, 0.54, 0.64, 0.59) : clamp(0.66 + (vOk.L - 0.45) * 0.16, 0.65, 0.76, 0.70), light ? clamp(vOk.C * 0.92, 0.135, 0.195, 0.16) : clamp(vOk.C * 0.88, 0.11, 0.17, 0.14), vHue);
-    const mC = light ? clamp(0.026 + Math.min(1, mOk.C / 0.18) * 0.024, 0.026, 0.050, 0.036) : Math.min(0.045, clamp(mOk.C * 0.28, 0.018, 0.045, 0.030));
-    const mL = light ? clamp(0.950 + (mOk.L - 0.50) * 0.024, 0.935, 0.965, 0.952) : clamp(0.182 + (mOk.L - 0.45) * 0.026, 0.168, 0.212, 0.186);
-    const mRgb = oklchToSrgb(mL, mC, mHue);
-    const sRgb = oklchToSrgb(light ? clamp(mL + 0.004, 0.938, 0.968, 0.956) : clamp(mL - 0.008, 0.160, 0.200, 0.178), light ? clamp(mC * 0.94, 0.026, 0.050, 0.034) : Math.min(0.045, mC * 0.95), mHue);
-    return fmt(vRgb, mRgb, sRgb, false, srgbToOklch(sRgb).tone);
+  function safeAnalogousDir(H0) {
+    const h = normH(H0);
+    if (h >= 120 && h <= 195) return 1;
+    if (h >= 35 && h < 120) return -1;
+    if (h >= 330 || h < 20) return -1;
+    return 1;
   }
-  function solvePrismCh(H, tL, tC, light) {
-    let h = normH(H);
-    if (!light && h > 246 && h < 290) h = h < 268 ? 242 : 294;
-    if (light && h > 56 && h < 128) h = h < 92 ? 52 : 138;
-    const lLo = light ? 0.506 : 0.746, lHi = light ? 0.654 : 0.874;
-    let bL = clamp(tL, lLo, lHi, (lLo + lHi) * 0.5), bC = maxSrgbC(bL, h);
-    if (bC < tC) {
+  function buildMudSafeAnalogous(H0, deltas) {
+    const base = fixDislikedOklch(0.60, 0.10, H0, { strict: true }).H, dir = safeAnalogousDir(base);
+    return deltas.map((d) => {
+      let h = normH(base + dir * d);
+      if (h >= 92 && h <= 126) h = dir > 0 ? normH(Math.max(132, base + Math.abs(d) * 0.6)) : normH(Math.min(86, base - Math.abs(d) * 0.6));
+      return h;
+    });
+  }
+  function orderHuesCyclically(anchorH, rest) {
+    if (rest.length <= 1) return [anchorH, ...rest];
+    const cw = rest.slice().sort((a, b) => normH(a - anchorH) - normH(b - anchorH));
+    const ccw = rest.slice().sort((a, b) => normH(anchorH - a) - normH(anchorH - b));
+    const cost = (seq) => { let p = anchorH, s = 0; for (let i = 0; i < seq.length; i++) { s += hueGap(p, seq[i]); p = seq[i]; } return s; };
+    return [anchorH, ...(cost(cw) <= cost(ccw) ? cw : ccw)];
+  }
+  function solvePrismCh(H, tL, tC, light, ultraLowC) {
+    let h = normH(H), tl = tL, tc = tC;
+    if (!ultraLowC) { const fx = fixDislikedOklch(tl, tc, h, { light, strict: true }); h = fx.H; tl = fx.L; tc = fx.C; }
+    const lLo = light ? 0.802 : 0.722, lHi = light ? 0.908 : 0.948;
+    let bL = clamp(tl, lLo, lHi, (lLo + lHi) * 0.5), bC = maxSrgbC(bL, h);
+    if (bC < tc) {
       let oL = bL, oS = -1, oC = bC;
-      for (let k = 0; k <= 10; k++) {
-        const cL = lLo + (lHi - lLo) * k * 0.1, mc = maxSrgbC(cL, h), sc = Math.min(mc, tC) - Math.abs(cL - tL) * 0.04;
+      for (let k = 0; k <= 12; k++) {
+        const cL = lLo + (lHi - lLo) * (k / 12), mc = maxSrgbC(cL, h), sc = Math.min(mc, tc) - Math.abs(cL - tl) * 0.04;
         if (sc > oS) { oS = sc; oL = cL; oC = mc; }
       }
       bL = oL; bC = oC;
     }
-    return oklchToSrgb(bL, Math.min(tC, bC), h);
+    return oklchToSrgb(bL, Math.min(tc, bC), h);
   }
-  function derivePrismSpectrumTokens(swatches, activeRimRgb, isLight, isMono, arch) {
-    const light = Boolean(isLight), mono = Boolean(isMono);
-    const pack = (c) => ({ rgb: c.slice(), hex: rgbToHex(c), tuple: `${c[0]},${c[1]},${c[2]}` });
-    const raw = [activeRimRgb].concat(Array.isArray(swatches) ? swatches.map((s) => (s && s.rgb) || s) : []), oks = [];
+  function derivePrismSpectrumTokens(swatches, activeRimRgb, isLight, isMono, archOrDna) {
+    const light = Boolean(isLight), pack = (c) => ({ rgb: c.slice(), hex: rgbToHex(c), tuple: rgbTuple(c) });
+    const raw = (activeRimRgb ? [activeRimRgb] : []).concat(Array.isArray(swatches) ? swatches.map((s) => (s && s.rgb) || s) : []), oks = [];
     for (let i = 0; i < raw.length; i++) { const rgb = raw[i] ? parseRgb(raw[i], null) : null; if (rgb) oks.push(srgbToOklch(rgb)); }
-    const bOk = oks[0] || srgbToOklch([91, 137, 214]), n = Math.max(1, oks.length);
-    let cSum = 0, maxC = 0, lSum = 0;
-    for (let i = 0; i < oks.length; i++) { cSum += oks[i].C; lSum += oks[i].L; if (oks[i].C > maxC) maxC = oks[i].C; }
-    const mC = arch && Number.isFinite(arch.meanChroma) ? arch.meanChroma : cSum / n;
-    const mL = arch && Number.isFinite(arch.meanLuma) ? arch.meanLuma : lSum / n;
-    const isAch = mono || mC < 0.03 || (maxC < 0.03 && bOk.C < 0.03);
-    const anc = bOk.C >= 0.025 ? bOk : (oks.find((o) => o.C >= 0.025) || bOk), H0 = anc.C >= 0.02 ? anc.H : 225;
-    let hues;
-    if (isAch) hues = light ? [246, 294, 16, 50] : [198, 294, 24, 78];
-    else if (H0 >= 195 && H0 <= 275) {
-      hues = [normH(H0 - 32), normH(H0 + 42), normH(H0 + 148), normH(H0 + 172)];
-      if (light && hueGap(hues[2], hues[3] > 56 && hues[3] < 128 ? 52 : hues[3]) < 22) hues[2] = 24;
-    } else if (H0 < 85 || H0 >= 320) {
-      const ld = H0 >= 42 && H0 < 85 ? normH(H0 - 26) : normH(H0 + 28);
-      hues = light ? [ld, 298, 248, 152] : [ld, normH(ld + 258), normH(ld + 186), normH(ld + 148)];
-    } else {
-      const gL = light ? (hueGap(H0, 146) >= 24 ? 146 : normH(H0 + 34)) : normH(Math.max(154, H0 + 28));
-      hues = light ? [gL, 250, 354, 48] : [gL, 240, 352, 62];
+    const bOk = oks[0] || srgbToOklch([91, 137, 214]), swStats = computeSwatchCircularStats(oks);
+    const dnaObj = archOrDna && typeof archOrDna === 'object' ? archOrDna : null;
+    const merged = dnaObj ? { ...swStats, ...dnaObj, ...(dnaObj.chromaProfile || {}) } : swStats;
+    const persona = classifyWallpaperPersona(merged, light, isMono === true ? true : undefined);
+    const isAch = persona === 'achromatic-silver';
+    const anc = bOk.C >= 0.025 ? bOk : (oks.find((o) => o.C >= 0.025) || bOk);
+    const rawH0 = anc.C >= 0.015 ? anc.H : 240;
+    const H0 = isAch ? rawH0 : fixDislikedOklch(0.60, Math.max(0.08, anc.C), rawH0, { light, strict: true }).H;
+    if (isAch) {
+      const silverH = anc.C >= 0.008 && anc.H >= 25 && anc.H <= 85 ? 60 : (light ? 234 : 240);
+      const hues = [silverH, normH(silverH + 8), normH(silverH - 6), silverH];
+      const bL = light ? [0.88, 0.84, 0.90, 0.86] : [0.94, 0.85, 0.75, 0.89];
+      const bC = light ? [0.013, 0.015, 0.009, 0.011] : [0.010, 0.013, 0.011, 0.008];
+      const out = hues.map((h, i) => solvePrismCh(h, bL[i], bC[i], light, true));
+      return { sp0: pack(out[0]), sp1: pack(out[1]), sp2: pack(out[2]), sp3: pack(out[3]), isMonochrome: true, persona };
     }
-    const lift = !light && mL > 0.36 ? 0.02 : 0;
-    const bL = light ? [0.58, 0.52, 0.56, 0.62] : [0.83 + lift, 0.76 + lift, 0.78 + lift, 0.84 + lift];
-    const bC = light ? [0.185, 0.205, 0.2, 0.185] : [0.155, 0.165, 0.168, 0.168];
-    const out = hues.map((h, i) => solvePrismCh(h, bL[i], bC[i], light));
-    return { sp0: pack(out[0]), sp1: pack(out[1]), sp2: pack(out[2]), sp3: pack(out[3]), isMonochrome: isAch };
-  }
-  function classifyWallpaperPersona(dna, isLight, isMono) {
-    const mono = isMono === true || (isMono === undefined && dna && Number.isFinite(dna.meanChroma) && dna.meanChroma < 0.03);
-    return mono ? 'mono' : (isLight ? 'washi' : 'darkroom');
-  }
-
-  // APCA-W3 (0.0.98G-4g)
-  const APCA_LUT = new Float64Array(256), SRGB_LUT = new Float64Array(256);
-  for (let i = 0; i < 256; i++) { const c = i / 255; APCA_LUT[i] = Math.pow(c, 2.4); SRGB_LUT[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
-  function parseRgb(rgb, fb) {
-    if (Array.isArray(rgb) && rgb.length >= 3) return [clamp(rgb[0], 0, 255, 0), clamp(rgb[1], 0, 255, 0), clamp(rgb[2], 0, 255, 0)];
-    if (typeof rgb === 'string') { const m = /^#?([0-9a-f]{6})$/i.exec(rgb.trim()); if (m) { const v = parseInt(m[1], 16); return [(v >> 16) & 255, (v >> 8) & 255, v & 255]; } }
-    if (rgb && typeof rgb === 'object' && 'r' in rgb) return [clamp(rgb.r, 0, 255, 0), clamp(rgb.g, 0, 255, 0), clamp(rgb.b, 0, 255, 0)];
-    return fb ? fb.slice() : [0, 0, 0];
-  }
-  const apcaCh = (v) => { const c = clamp(v, 0, 255, 0), i = c | 0; return i === c ? APCA_LUT[i] : Math.pow(c / 255, 2.4); };
-  function apcaY(rgb) { const y = 0.2126729 * apcaCh(rgb[0]) + 0.7151522 * apcaCh(rgb[1]) + 0.0721750 * apcaCh(rgb[2]); return y <= 0 ? Math.pow(0.022, 1.414) : (y > 0.022 ? y : y + Math.pow(0.022 - y, 1.414)); }
-  function apcaRaw(txt, bg) {
-    const tY = apcaY(txt), bY = apcaY(bg);
-    if (Math.abs(bY - tY) < 0.0005) return 0;
-    if (bY > tY) { const s = (Math.pow(bY, 0.56) - Math.pow(tY, 0.57)) * 1.14; return s < 0.1 ? 0 : (s - 0.027) * 100; }
-    const s = (Math.pow(bY, 0.65) - Math.pow(tY, 0.62)) * 1.14;
-    return s > -0.1 ? 0 : (s + 0.027) * 100;
-  }
-  function computeApcaLc(txtRgb, bgRgb) { return r2(apcaRaw(parseRgb(txtRgb, [236, 236, 239]), parseRgb(bgRgb, [11, 11, 14]))); }
-  function solveApcaSafeReaderAlpha(panelRgb, bgRgb, textRgb, targetLc) {
-    const goal = clamp(targetLc !== undefined ? targetLc : 85, 15, 105, 85), panel = parseRgb(panelRgb, [14, 14, 18]), bg = parseRgb(bgRgb, [128, 128, 128]), txt = parseRgb(textRgb, [236, 236, 239]);
-    const pLc = apcaRaw(txt, panel), wantPos = pLc >= 0, enforceSign = Math.abs(pLc) >= 12, blend = [0, 0, 0];
-    const ok = (a) => {
-      const iv = 1 - a; blend[0] = panel[0] * a + bg[0] * iv; blend[1] = panel[1] * a + bg[1] * iv; blend[2] = panel[2] * a + bg[2] * iv;
-      const lc = apcaRaw(txt, blend);
-      return (!enforceSign || (wantPos ? lc >= 0 : lc <= 0)) && Math.abs(lc) >= goal;
-    };
-    let lo = 0.06, hi = 0.98;
-    if (ok(lo)) return lo; if (!ok(hi)) return hi;
-    for (let i = 0; i < 18; i++) { const mid = (lo + hi) * 0.5; if (ok(mid)) hi = mid; else lo = mid; }
-    return r4(hi);
+    const distinctH = [H0];
+    const maxReal = dnaObj?.chromaProfile?.realSwatchCount;
+    const swLimit = Number.isFinite(maxReal) && maxReal > 0 ? Math.min(oks.length, maxReal + 1) : oks.length;
+    for (let i = 1; i < swLimit && distinctH.length < 4; i++) {
+      if (oks[i].C < 0.035) continue;
+      const ch = fixDislikedOklch(0.60, oks[i].C, oks[i].H, { light, strict: true }).H;
+      if (distinctH.every((eh) => hueGap(eh, ch) >= 22)) distinctH.push(ch);
+    }
+    if (light) {
+      let hues;
+      if (persona === 'muted-pastel') hues = buildMudSafeAnalogous(H0, [0, 14, -14, 24]);
+      else if (persona === 'monochrome-jewel') hues = buildMudSafeAnalogous(H0, [0, 18, -18, 30]);
+      else if (persona === 'duotone-contrast' && distinctH.length >= 2) {
+        const g = hueGap(H0, distinctH[1]), rawHb = g <= 54 ? distinctH[1] : lerpHue(H0, distinctH[1], 54 / Math.max(1, g));
+        const crossesMud = (rawHb >= 90 && rawHb <= 128) || (H0 < 109 && rawHb > 109 && rawHb < 180) || (H0 >= 109 && rawHb < 109 && rawHb > 40);
+        const hbSafe = crossesMud ? normH(H0 + (H0 >= 109 ? 38 : -38)) : rawHb;
+        hues = [H0, lerpHue(H0, hbSafe, 0.35), lerpHue(H0, hbSafe, 0.68), hbSafe];
+      } else {
+        let td = safeAnalogousDir(H0);
+        if (distinctH.length >= 2) { let d = normH(distinctH[1] - H0); if (d > 180) d -= 360; if (Math.abs(d) >= 12) td = d >= 0 ? 1 : -1; }
+        hues = [0, 18 * td, -16 * td, 34 * td].map((off) => { let h = normH(H0 + off); return h >= 92 && h <= 126 ? (H0 >= 109 ? 136 : 84) : h; });
+      }
+      const bL = [0.84, 0.87, 0.82, 0.89];
+      const baseC = persona === 'muted-pastel' ? clamp(Math.max(anc.C, merged.meanChroma || 0.05) * 1.08, 0.050, 0.072, 0.060) : clamp(Math.max(anc.C, 0.07) * 0.62, 0.064, 0.086, 0.076);
+      const bC = [baseC, clamp(baseC * 0.90, 0.048, 0.088, 0.068), clamp(baseC * 0.96, 0.050, 0.090, 0.072), clamp(baseC * 0.80, 0.046, 0.080, 0.058)];
+      const out = hues.map((h, i) => solvePrismCh(h, bL[i], bC[i], true, false));
+      return { sp0: pack(out[0]), sp1: pack(out[1]), sp2: pack(out[2]), sp3: pack(out[3]), isMonochrome: false, persona };
+    }
+    let hues, bL, bC;
+    if (persona === 'muted-pastel') {
+      hues = buildMudSafeAnalogous(H0, [0, 14, -16, 24]);
+      if (distinctH.length >= 2 && hueGap(H0, distinctH[1]) <= 42) hues[1] = distinctH[1];
+      bL = [0.85, 0.78, 0.81, 0.88];
+      const cB = clamp(Math.max(anc.C, merged.meanChroma || 0.05) * 1.15, 0.056, 0.092, 0.072);
+      bC = [cB, cB * 0.95, cB * 0.90, cB * 0.82];
+    } else if (persona === 'monochrome-jewel') {
+      hues = buildMudSafeAnalogous(H0, [0, 18, -20, 32]);
+      bL = [0.83, 0.76, 0.80, 0.87];
+      const cB = clamp(Math.max(anc.C, 0.11) * 0.94, 0.105, 0.152, 0.132);
+      bC = [cB, cB * 0.96, cB * 0.92, cB * 0.84];
+    } else if (persona === 'duotone-contrast') {
+      const hb = distinctH.length >= 2 ? distinctH[1] : normH(H0 + 150);
+      hues = [H0, lerpHue(H0, hb, 0.28), hb, lerpHue(hb, H0, 0.22)];
+      bL = [0.83, 0.78, 0.80, 0.86];
+      bC = [0.145, 0.138, 0.128, 0.124];
+    } else {
+      const used = distinctH.slice(0, 4), dir = safeAnalogousDir(H0), fills = [28, -28, 52];
+      let fi = 0;
+      while (used.length < 4) used.push(normH(used[used.length - 1] + dir * fills[fi++ % fills.length]));
+      hues = orderHuesCyclically(used[0], used.slice(1));
+      bL = [0.83, 0.78, 0.80, 0.85];
+      bC = [0.148, 0.142, 0.140, 0.134];
+    }
+    const out = hues.map((h, i) => solvePrismCh(h, bL[i], bC[i], false, false));
+    return { sp0: pack(out[0]), sp1: pack(out[1]), sp2: pack(out[2]), sp3: pack(out[3]), isMonochrome: false, persona };
   }
   const LAB_EPS = 216 / 24389, LAB_K = 24389 / 27, labF = (v) => (v > LAB_EPS ? Math.cbrt(v) : (LAB_K * (v > 0 ? v : 0) + 16) / 116);
   function extractLab(rgba, width, height, maxW, maxH) {
@@ -523,8 +508,8 @@
   }
 
   const exported = {
-    APCA_VERSION: '0.0.98G-4g', DIRECTOR_MOOD_IDS, DIRECTOR_MOODS, computeApcaLc, solveApcaSafeReaderAlpha,
-    srgbToOklch, oklchToSrgb, rgbToHex, computeSmartSubjectYield, solveSpatialZoneAlphas, analyzeSpatialLuminanceField,
+    APCA_VERSION, PRISM_PERSONAS, DIRECTOR_MOOD_IDS, DIRECTOR_MOODS, computeApcaLc, solveApcaSafeReaderAlpha,
+    srgbToOklch, oklchToSrgb, rgbToHex, fixDislikedOklch, computeSmartSubjectYield, solveSpatialZoneAlphas, analyzeSpatialLuminanceField,
     estimateSpatialZonesFromDna, extractDualPaletteFromRgba, resolveDualPaletteTokens, derivePrismSpectrumTokens,
     classifyWallpaperPersona, analyzeSmartComposition, detectCrossPolarityPressure, extractForegroundDepthMask,
     normalizeDirectorMood, resolveDirectorMoodProfile,
