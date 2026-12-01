@@ -111,15 +111,17 @@
       const pf = (k, d) => parseFloat(cs?.[k]) || d;
       const fs = pf('fontSize', 14), gh = M.max(16, M.min(24, M.round(fs * 1.28)));
       const dh = M.max(16, M.min(28, pf('lineHeight', fs * 1.5)));
-      rec = [pf('paddingLeft', 8), gh, pf('paddingTop', 8) + M.max(0, M.round((dh - gh) / 2)), mEpoch];
+      rec = [pf('paddingLeft', 8), gh, pf('paddingTop', 8) + M.max(0, M.round((dh - gh) / 2)), mEpoch, pf('paddingRight', 0)];
       mCache.set(ed, rec);
       return rec;
     }
 
     function measureBox(doc, ed, refresh, hasSel, range, isCol) {
-      const edR = rectOf(ed), [padL, gh, emptyTop] = getMetrics(ed, refresh), NO_BOX = { collapsed: false };
+      const edR = rectOf(ed), [padL, gh, emptyTop, , padR] = getMetrics(ed, refresh), NO_BOX = { collapsed: false };
+      const l0 = edR?.left ?? 0, r0 = edR ? l0 + (ed.clientWidth || edR.width || (edR.right - l0) || 0) : 0;
       const mkBox = (left, top, height) => {
         if ((ed.scrollHeight || 0) > (ed.clientHeight || 0) + 2 && edR.height > 0 && (top < edR.top - 4 || top + height > edR.bottom + 6)) return NO_BOX;
+        if (r0 > l0 + 4) left = M.max(l0, M.min(left, r0 - padR - 2));
         return { collapsed: true, left, top, height };
       };
       const mkR = (r, l) => mkBox(l ?? r.left, r.top, r.height);
