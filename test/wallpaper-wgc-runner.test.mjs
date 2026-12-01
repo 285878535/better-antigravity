@@ -549,38 +549,43 @@ test('WallpaperService + PrismDock RPC: select-steam live-wgc、不落盘 token�
     assert.equal(toBaked.mode, 'baked-loop');
     assert.equal(toBaked.via, 'wgc');
     assert.equal(toBaked.bakedScene, true);
-    assert.equal(svc.wgcRunner.getActiveBridge(), null);
+    assert.equal(svc.wgcRunner.getState().state, 'WARM_STANDBY');
     assert.equal(svc.getConfigSync('dark').liveScene, undefined);
     assert.ok(refreshCount >= 1);
 
-    // 4) 再切回 live-wgc
+    // 4) 再切回 live-wgc（温热待命抢占复用，不重新 spawn 桥进程）
     const toLive = await executePrismDockAction('we-scene-switch-mode', { mode: 'live-wgc', workshopId: '667788', slot: 'dark' }, dockCtx);
     assert.equal(toLive.ok, true);
     assert.equal(toLive.mode, 'live-wgc');
     assert.equal(toLive.liveScene.workshopId, '667788');
+    assert.equal(toLive.liveScene.reusedBridge, true);
+    assert.equal(spawnCount, 1);
     assert.equal(svc.getConfigSync('dark').slots.dark.mediaType, 'live-scene');
 
-    // 5) 再切到 cached baked-loop（命中缓存 0 录制）
+    // 5) 再切到 cached baked-loop（命中缓存 0 录制 + 进入温热待命）
     const toBakedCached = await executePrismDockAction('we-scene-switch-mode', { mode: 'baked-loop', workshopId: '667788', slot: 'dark' }, dockCtx);
     assert.equal(toBakedCached.ok, true);
     assert.equal(toBakedCached.cached, true);
-    assert.equal(svc.wgcRunner.getActiveBridge(), null);
+    assert.equal(svc.wgcRunner.getState().state, 'WARM_STANDBY');
 
-    // 6) 切回 live-wgc 后切到普通视频壁纸 -> 必须停桥回收 WE 窗
+    // 6) 切回 live-wgc 后切到普通视频壁纸 -> 进入 WARM_STANDBY（保留常驻桥以备秒切回），liveScene 从配置态清零
     await svc.handleRpc('select-steam', { workshopId: '667788', slot: 'dark' });
     assert.ok(svc.wgcRunner.getActiveBridge());
     const childBeforeSwitch = lastChild;
     const videoSel = await svc.handleRpc('select-steam', { workshopId: '667799', slot: 'dark' });
     assert.equal(videoSel.ok, true);
-    assert.equal(svc.wgcRunner.getActiveBridge(), null);
-    assert.equal(childBeforeSwitch.killed, true);
+    assert.equal(svc.wgcRunner.getState().state, 'WARM_STANDBY');
+    assert.equal(childBeforeSwitch.killed, false);
     assert.equal(svc.getConfigSync('dark').liveScene, undefined);
 
-    // 7) 开启 live-wgc 后关闭壁纸总开关 enabled:false -> 自动停桥
+    // 7) 开启 live-wgc 后关闭壁纸总开关 enabled:false -> 进入 WARM_STANDBY；显式 we-scene-close 彻底停桥回收 WE 窗
     await svc.handleRpc('select-steam', { workshopId: '667788', slot: 'dark' });
     assert.ok(svc.wgcRunner.getActiveBridge());
     await svc.handleRpc('save-config', { enabled: false });
+    assert.equal(svc.wgcRunner.getState().state, 'WARM_STANDBY');
+    await svc.handleRpc('we-scene-close', {});
     assert.equal(svc.wgcRunner.getActiveBridge(), null);
+    assert.equal(childBeforeSwitch.killed, true);
     assert.ok(closeCalls >= 1);
   } finally {
     await svc.dispose();
@@ -664,14 +669,14 @@ test('live-wgc 启动仅下发偏离默认值的增量覆盖属性，we-scene-pr
     assert.equal(applyPayloads.length, 1);
     assert.deepEqual(JSON.parse(applyPayloads[0].slice(5, -5)), { mode: '1' });
 
-    // 3) 切出再重进 live-wgc，启动只应下发偏离默认值的 { mode: "1" }
+    // 3) 切出再重进 live-wgc（propsSource='prism'）：启动应下发全量归一化 wePayload，确保改回默认值的键也能覆盖 WE 内部缓存
     await svc.handleRpc('we-scene-close', {});
     applyPayloads.length = 0;
     const sw2 = await svc.handleRpc('we-scene-switch-mode', { mode: 'live-wgc', workshopId: '778899', slot: 'dark' });
     assert.equal(sw2.ok, true);
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(applyPayloads.length, 1);
-    assert.deepEqual(JSON.parse(applyPayloads[0].slice(5, -5)), { mode: '1' });
+    assert.deepEqual(JSON.parse(applyPayloads[0].slice(5, -5)), { bloom: true, speed: 1, mode: '1' });
   } finally {
     await svc.dispose();
     fs.rmSync(tmp, { recursive: true, force: true });

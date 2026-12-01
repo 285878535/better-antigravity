@@ -58,6 +58,8 @@ export const WALLPAPER_ALLOWED_ACTIONS = new Set([
   'we-scene-env',
   'we-scene-props-get',
   'we-scene-props-set',
+  'we-scene-props-sync-we',
+  'we-scene-props-reset',
   'we-scene-render',
   'we-scene-render-status',
   'we-scene-close',

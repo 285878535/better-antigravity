@@ -316,6 +316,8 @@ export async function executePrismDockAction(action, actionPayload = {}, ctx = {
       case 'we-scene-env':
       case 'we-scene-props-get':
       case 'we-scene-props-set':
+      case 'we-scene-props-sync-we':
+      case 'we-scene-props-reset':
       case 'we-scene-render':
       case 'we-scene-render-status':
       case 'we-scene-apply-baked':

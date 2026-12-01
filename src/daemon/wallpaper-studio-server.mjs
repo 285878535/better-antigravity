@@ -39,6 +39,7 @@ const MAX_TRACKED_CLIENT_SESSIONS = 32;
 const MUTATION_SEQ_ACTIONS = new Set(['set-config', 'save-config', 'select-steam', 'select-recent', 'pick-media', 'clear-media', 'we-scene-switch-mode', 'we-scene-apply-baked']);
 const WE_SCENE_ALLOWED_ACTIONS = new Set([
   'we-scene-env', 'we-scene-props-get', 'we-scene-props-set',
+  'we-scene-props-sync-we', 'we-scene-props-reset',
   'we-scene-render', 'we-scene-render-status', 'we-scene-apply-baked', 'we-scene-switch-mode', 'we-scene-close',
 ]);
 const isAllowedStudioAction = (act) => act === 'set-theme' || WALLPAPER_ALLOWED_ACTIONS.has(act) || WE_SCENE_ALLOWED_ACTIONS.has(act);
