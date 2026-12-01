@@ -14,7 +14,7 @@ Clear 4-tier visual hierarchy & Harness Slate theme · One-click Git branch swit
 
 <p>
   <a href="https://github.com/285878535/better-antigravity/releases"><img src="https://img.shields.io/github/v/release/285878535/better-antigravity?style=flat-square&color=3186ff&label=Release" alt="Latest Release" /></a>
-  <img src="https://img.shields.io/badge/Version-1.0.9--beta.1-0f172a?style=flat-square" alt="Version 1.0.9-beta.1" />
+  <img src="https://img.shields.io/badge/Version-1.0.9-0f172a?style=flat-square" alt="Version 1.0.9" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20Universal%20%7C%20Linux-1e293b?style=flat-square" alt="Platform" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-2563eb?style=flat-square" alt="License: GPL-3.0" /></a>
   <a href="./NOTICE"><img src="https://img.shields.io/badge/Attribution-Preserved%20(NOTICE)-8b5cf6?style=flat-square" alt="Attribution Preserved" /></a>
@@ -38,7 +38,7 @@ Clear 4-tier visual hierarchy & Harness Slate theme · One-click Git branch swit
 
 ### ✨ New Features
 
-1. **Built-in Mini IDE (`Cmd+Shift+E`)**: Split-pane file tree with `git status`, multi-tab syntax highlighting (`.vue` SFC supported), `Cmd+S` editing, and VS Code-style file ops (New, Cut/Copy/Paste, Rename, Delete, Reveal, Add to Chat).
+1. **Built-in Mini IDE (`Cmd+Shift+E`)**: Split-pane file tree with `git status`, multi-tab syntax highlighting (`.vue` SFC supported), `Cmd+S` editing, one-click **Copy Code** button, and VS Code-style file ops (New, Cut/Copy/Paste, Rename, Delete, Reveal, Add to Chat).
 2. **Top-Bar Git Branch Switcher**: Displays the current branch with a Git icon; click to search, switch, create branches, or checkout detached HEAD.
 3. **One-Click Terminal (``Ctrl+` `` / `Cmd+J`)**: Toggle the built-in terminal in one click, or right-click **`>_`** to open the workspace in iTerm2 / Terminal.app.
 4. **Drag-and-Drop Folder to Create Project**: Drop a folder onto the sidebar to auto-create the project and start a new chat (with duplicate check), or drop into the *Create Project* modal.
@@ -51,9 +51,10 @@ Clear 4-tier visual hierarchy & Harness Slate theme · One-click Git branch swit
 1. **Larger Image Previews & Multi-Image Paste**: Enlarged `76×76px` composer thumbnails with easy delete, plus duplicate-free multi-image clipboard paste.
 2. **Codex-Style Account Footer (Customizable)**: Shows your real Google avatar, name, and plan badge (`Ultra`) in the bottom-left with customizable display name & plan label in settings (keeps native *Settings* when signed out).
 3. **5h & Weekly Quota Ticker**: Cycles `5h` and `Weekly` quota every 2.8s in the compact status bar, pausing on hover or open card.
-4. **Quick Open in Built-in IDE**: Right-click chat file chips, *Files Edited* summary rows, or project `⋮` menus to jump straight into Mini IDE; hover file chips for full path tooltips.
-5. **Cleaner Top Bar & Model Picker**: Unified borderless ghost top-bar icons with portal tooltips, removed the `10Ne` model badge, and fixed the top-right toggle background mismatch.
-6. **Instant Language Sync & Upstream Fixes**: Live-syncs UI & menus with host language, fixes *New Project* menu translation delay, and includes upstream fixes (`#210`, `#214`, `#199`, `#212`).
+4. **Quick Open in Built-in IDE (Right-Click / Click / Double-Click Toggles)**: Open chat file chips, *Files Edited* rows, or project `⋮` items in Mini IDE via right-click, double-click, or single-click (conflict-free toggles in settings), with instant full-path hover tooltips.
+5. **Clean Code Selection & Copy**: `Cmd+A` in Mini IDE and host right-side file previews selects only the code (never the sidebar tree or chat), and copying automatically strips line numbers.
+6. **Cleaner Top Bar & Model Picker**: Unified borderless ghost top-bar icons with portal tooltips, removed the `10Ne` model badge, and fixed the top-right toggle background mismatch.
+7. **Instant Language Sync & Upstream Fixes**: Live-syncs UI & menus with host language, fixes *New Project* menu translation delay, and includes upstream fixes (`#210`, `#214`, `#199`, `#212`).
 
 ---
 

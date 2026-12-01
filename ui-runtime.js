@@ -2,7 +2,7 @@
 if (typeof module === 'object' && module.exports) module.exports = factory;
 else root.__agCsUiMain = factory;
 })(typeof globalThis !== 'undefined' ? globalThis : window, function (initialConfig) {
-const VERSION = '1.0.9-beta.1';
+const VERSION = '1.0.9';
 const D = document, W = window, GT = globalThis, ST = setTimeout, CT = clearTimeout, O = Object, AF = Array.from, isA = Array.isArray, M = Math, mx = M.max, mn = M.min, rd = M.round, SJ = JSON.stringify, LS = typeof localStorage !== 'undefined' ? localStorage : null;
 const cT = (t) => { if (t) CT(t); return 0; }, dNow = () => Date.now(), pNow = () => performance.now();
 const rAF = (f) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(f) : 0), cAF = (id) => { if (id && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id); return 0; };
@@ -116,10 +116,10 @@ out.placeholderStyle = out.promptStyle = (out.placeholderStyle ?? out.promptStyl
 out.mascot = out.mascot === 'off' || out.mascot === false ? 'off' : /^(minis|quad(-minis)?|r:[ckdw0-4,+m]+)$/.test(out.mascot) ? out.mascot : 'crab';
 out.convRipple = normConvRipple(out.convRipple);
 for (const k of BF_KEYS) out[k] = out[k] === true || out[k] === 'on';
-for (const k of ['sidebarNavFold', 'projectPartitions', 'sidebarStudio', 'autoUpdate']) out[k] = out[k] === 'on' || out[k] === true ? 'on' : 'off';
+for (const k of ['sidebarNavFold', 'projectPartitions', 'sidebarStudio', 'autoUpdate', 'fileClickMiniIde']) out[k] = out[k] === 'on' || out[k] === true ? 'on' : 'off';
 for (const k of BT_KEYS) out[k] = out[k] === undefined ? true : out[k] !== false && out[k] !== 'off';
 for (const k of ['chatFontCustom', 'codeFontCustom', 'footerUserName', 'footerPlanLabel']) out[k] = typeof out[k] === 'string' ? out[k].replace(/[\0\r\n]/g, '').slice(0, 160) : '';
-for (const k of ['omniModule', 'effortMemory', 'gitBranchBar', 'miniIdeModule', 'quickTerminalModule', 'filePathTooltip']) out[k] = out[k] === 'off' || out[k] === false ? 'off' : 'on';
+for (const k of ['omniModule', 'effortMemory', 'gitBranchBar', 'miniIdeModule', 'quickTerminalModule', 'filePathTooltip', 'fileDblClickMiniIde']) out[k] = out[k] === 'off' || out[k] === false ? 'off' : 'on';
 out.periodicModelPicker = normPeriodicPicker(out.periodicModelPicker);
 for (const [k, a, b] of [['lightPreset','alabaster','crystal'],['darkAuraStyle','neon','prism'],['thoughtTrigger','expand','preload'],['scrollBottomMotion','instant','smooth'],['thoughtView','bilingual','immersive'],['linkTarget','external','builtin'],['updateChannel','beta','stable'],['telemetryQuotaMode','both','compact']]) out[k] = out[k] === a ? a : b;
 const mig = (v) => { if (typeof v !== 'string') return ''; const t = v.trim(); if (!t) return ''; const low = t.toLowerCase().replace(/_/g, '-'); return low === 'yue' || low.startsWith('yue-') || low === 'zh-yue' || incS(low, 'cantonese') ? 'zh-CN' : t; };
@@ -228,7 +228,7 @@ const routeConfigDirtyFlags = (prevCfg, nextCfg, patch) => {
 dirtyFlags.g = true;
 for (const [fs, ks] of [
 ['tcr', 'performanceMode'],
-['t', 'palette|lightPreset|accentTone|ambientIntensity|darkAura|darkAuraStyle|cornerStyle|surfaceHierarchy|borderContrast|inlineCodeStyle|gitBranchBar|miniIdeModule|quickTerminalModule|filePathTooltip|footerUserName|footerPlanLabel|chatFont|chatFontCustom|codeFont|codeFontCustom|codeLigatures'],
+['t', 'palette|lightPreset|accentTone|ambientIntensity|darkAura|darkAuraStyle|cornerStyle|surfaceHierarchy|borderContrast|inlineCodeStyle|gitBranchBar|miniIdeModule|quickTerminalModule|filePathTooltip|fileClickMiniIde|fileDblClickMiniIde|footerUserName|footerPlanLabel|chatFont|chatFontCustom|codeFont|codeFontCustom|codeLigatures'],
 ['c', 'accentTone|composerRestyle|placeholderStyle|mascot|smoothCaret|telemetryModule|motionLevel|ignoreReducedMotion|language'],
 ['r', 'homeLayout|homeRipple|homeGlow|convRipple|motionLevel|ignoreReducedMotion|language'],
 ['s', 'sidebarRestyle|sidebarCompact|sidebarNavFold'],
@@ -764,7 +764,7 @@ safe(() => byId(SETTINGS_SEC_ID)?.__prismMountThoughtUi?.());
 }
 
 const markRim = (d) => prismRimCtl.markDirty(d), invRim = () => { prismRimCtl.invalidateMetrics?.(); markRim(); };
-const getThemeKey = () => `${getEffectivePalette()}|${getLightPreset()}|${isDarkTheme() ? 'd' : 'l'}|${getAccentTone()}|${getAmbientIntensitySetting()}|${cfg.darkAura}|${cfg.darkAuraStyle}|${getCornerStyle()}|${cfg.surfaceHierarchy}|${cfg.borderContrast}|${cfg.inlineCodeStyle}|${cfg.gitBranchBar}|${cfg.miniIdeModule}|${cfg.quickTerminalModule}|${cfg.filePathTooltip}|${cfg.footerUserName || ''}|${cfg.footerPlanLabel || ''}`;
+const getThemeKey = () => `${getEffectivePalette()}|${getLightPreset()}|${isDarkTheme() ? 'd' : 'l'}|${getAccentTone()}|${getAmbientIntensitySetting()}|${cfg.darkAura}|${cfg.darkAuraStyle}|${getCornerStyle()}|${cfg.surfaceHierarchy}|${cfg.borderContrast}|${cfg.inlineCodeStyle}|${cfg.gitBranchBar}|${cfg.miniIdeModule}|${cfg.quickTerminalModule}|${cfg.filePathTooltip}|${cfg.fileClickMiniIde}|${cfg.fileDblClickMiniIde}|${cfg.footerUserName || ''}|${cfg.footerPlanLabel || ''}`;
 function applyRootAttrs(forceAbsorbed = false) {
 const html = de();
 if (!html) return;
@@ -777,7 +777,7 @@ style: '1', theme: dk ? 'dark' : 'light', palette: pal, 'light-preset': lp, moti
 'perf-mode': pm, 'target-fps': tf, telemetry: tel, 'telemetry-quota': cfg.telemetryQuotaMode, 'effort-slider': eff,
 'thought-translate': getThoughtTranslateMode(), accent: acc, corners: cn,
 hierarchy: cfg.surfaceHierarchy || 'codex', 'border-contrast': cfg.borderContrast || 'crisp',
-'inline-code': cfg.inlineCodeStyle || 'neutral', 'git-branch': cfg.gitBranchBar || 'on', 'mini-ide': cfg.miniIdeModule || 'on', 'quick-term': cfg.quickTerminalModule || 'on', 'file-tip': cfg.filePathTooltip || 'on', 'footer-name': cfg.footerUserName || '', 'footer-plan': cfg.footerPlanLabel || '',
+'inline-code': cfg.inlineCodeStyle || 'neutral', 'git-branch': cfg.gitBranchBar || 'on', 'mini-ide': cfg.miniIdeModule || 'on', 'quick-term': cfg.quickTerminalModule || 'on', 'file-tip': cfg.filePathTooltip || 'on', 'file-click-ide': cfg.fileClickMiniIde || 'off', 'file-dblclick-ide': cfg.fileDblClickMiniIde || 'on', 'footer-name': cfg.footerUserName || '', 'footer-plan': cfg.footerPlanLabel || '',
 'scroll-bottom': cfg.scrollBottomMotion, 'code-font': cf, ligatures: lig,
 ambient: String(Number(amb) / 100), 'dark-aura': cfg.darkAura, 'dark-aura-style': cfg.darkAuraStyle, home: cfg.homeLayout,
 composer: cfg.composer, 'logo-ink': cfg.logoInk === 'foreground' ? 'foreground' : 'accent',

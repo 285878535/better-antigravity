@@ -5,6 +5,22 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.0.9] - 2026-12-01
+
+### ✨ New Features / 新增功能
+1. **Built-in Mini IDE (`Cmd+Shift+E`)**: Split-pane file explorer with `git status`, multi-tab syntax highlighting (`.vue` SFC supported), `Cmd+S` editing, one-click **Copy Code** button, and VS Code-style tree right-click ops (New File/Folder, Cut/Copy/Paste, Rename, Delete, Reveal in Finder, Open in External Terminal, Add to Chat).
+2. **Top-Bar Git Branch Switcher & One-Click Terminal (`Ctrl+` ` / `Cmd+J`)**: Borderless ghost top-bar icons with portal tooltips, Git branch QuickPick, and right-click external terminal (iTerm2 / Terminal.app).
+3. **Drag-and-Drop Folder to Create Project**: Drop folders onto the left sidebar to auto-create the project and start a new chat (with path-based duplicate detection), or drop into the native *Create Project* modal.
+4. **Resizable & Collapsible Left Sidebar**: Drag the left sidebar border to resize or collapse/expand natively, synced with the host sidebar toggle.
+5. **Harness Slate Theme, User Message Bubbles & Live-Preview Settings Drawer**: 1:1 DeepSeek Harness dark theme with 4-tier hierarchy, customizable user bubble backgrounds, non-blocking right-side settings drawer, and local `custom.css` hot-reload.
+
+### ⚡ Antigravity UX Optimizations / 体验优化
+1. **Codex-Style Image Previews & Multi-Image Paste**: Enlarged `76×76px` composer thumbnails with easy delete, plus duplicate-free multi-image clipboard paste.
+2. **Codex-Style Account Footer (Customizable)**: Real Google avatar, display name, and plan badge (`Ultra`) in the bottom-left, with customizable display name & plan label in settings.
+3. **5h & Weekly Quota Vertical Ticker**: Smooth 2.8s vertical cycle between `5h` and `Weekly` remaining quota (pauses on hover / open card).
+4. **Quick Open in Built-in IDE & Clean Code Selection**: Conflict-free single-click / double-click / right-click toggles for chat file pills and *Files Edited* rows, scoped `Cmd+A` code selection (never selects sidebar tree or chat), and line-number-free code copy.
+5. **Visual & i18n Polish**: Removed oversized `10Ne` model keycap, fixed top-right toggle background mismatch, live host language sync, and upstream fixes (`#210`, `#214`, `#199`, `#212`).
+
 ## [1.0.9-beta.1] - 2026-11-29
 
 > **Pre-release Beta Train (`v1.0.9-beta.1`)**: First batched Beta release of the `v1.0.9` transition cycle. Fixes Turkish host localization settings mounting ([#207](https://github.com/RMvdesi/obsidian-prism/issues/207)), hardens Windows sidecar offline archive fast-fail & cross-platform CI parity ([PR #206](https://github.com/RMvdesi/obsidian-prism/pull/206)), and publishes the `v1.0.9` construction freeze zones & `Ch18+` reserved channel table ([`docs/ROADMAP.md`](./docs/ROADMAP.md)). **`v1.0.8` remains the active Stable release**; this pre-release does **not** ship an AGY Dock `.zip` package (stable releases only).

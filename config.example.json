@@ -44,6 +44,8 @@
   "miniIdeModule": "on",
   "quickTerminalModule": "on",
   "filePathTooltip": "on",
+  "fileClickMiniIde": "off",
+  "fileDblClickMiniIde": "on",
   "footerUserName": "",
   "footerPlanLabel": "",
   "chatFont": "default",

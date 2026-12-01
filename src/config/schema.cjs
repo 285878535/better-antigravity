@@ -99,6 +99,8 @@ const CONFIG_SCHEMA = Object.freeze({
   miniIdeModule: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'on', coerceBoolToOnOff: true }),
   quickTerminalModule: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'on', coerceBoolToOnOff: true }),
   filePathTooltip: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'on', coerceBoolToOnOff: true }),
+  fileClickMiniIde: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'off', coerceBoolToOnOff: true }),
+  fileDblClickMiniIde: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'on', coerceBoolToOnOff: true }),
   footerUserName: Object.freeze({ type: 'string', default: '', maxLength: 64 }),
   footerPlanLabel: Object.freeze({ type: 'string', default: '', maxLength: 32 }),
   chatFont: Object.freeze({ type: 'enum', values: Object.freeze(['default', 'system-sans', 'noto-sans', 'inter', 'harmony', 'custom']), default: 'default' }),

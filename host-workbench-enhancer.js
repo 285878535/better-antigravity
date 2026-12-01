@@ -4431,10 +4431,28 @@ cachedThemeSig: cachedThemeSample?.sig || null,
           saveBtn.addEventListener('click', saveActiveTab);
           const meta = document.createElement('span');
           meta.className = 'ag-ide-meta';
+          const copyCodeBtn = document.createElement('button');
+          copyCodeBtn.type = 'button';
+          copyCodeBtn.className = 'ag-ide-pill-btn ag-ide-copy-code-btn';
+          copyCodeBtn.textContent = isZhIde() ? '复制代码' : 'Copy Code';
+          copyCodeBtn.title = isZhIde() ? '一键复制当前文件完整代码（无行号）' : 'Copy full file code (no line numbers)';
+          let copyCodeTimer = null;
+          copyCodeBtn.addEventListener('click', () => {
+            const cur = state.tabs.find((t) => t.relPath === state.activeRel);
+            if (!cur || cur.binary) return;
+            const text = cur.editing && typeof cur.draft === 'string' ? cur.draft : (cur.content || '');
+            navigator.clipboard?.writeText?.(text).then(() => {
+              copyCodeBtn.textContent = isZhIde() ? '已复制 ✓' : 'Copied ✓';
+              clearTimeout(copyCodeTimer);
+              copyCodeTimer = setTimeout(() => {
+                copyCodeBtn.textContent = isZhIde() ? '复制代码' : 'Copy Code';
+              }, 1400);
+            }).catch(() => {});
+          });
           const copyBtn = document.createElement('button');
           copyBtn.type = 'button';
           copyBtn.className = 'ag-ide-icon-btn';
-          copyBtn.title = 'Copy Relative Path';
+          copyBtn.title = isZhIde() ? '复制相对路径' : 'Copy Relative Path';
           copyBtn.appendChild(IDE_ICONS.copy());
           copyBtn.addEventListener('click', () => {
             const cur = state.tabs.find((t) => t.relPath === state.activeRel);
@@ -4443,6 +4461,7 @@ cachedThemeSig: cachedThemeSample?.sig || null,
           subRight.appendChild(saveStatus);
           subRight.appendChild(editBtn);
           subRight.appendChild(saveBtn);
+          subRight.appendChild(copyCodeBtn);
           subRight.appendChild(meta);
           subRight.appendChild(copyBtn);
           subBar.appendChild(bread);
@@ -4642,8 +4661,54 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         return document.documentElement?.getAttribute?.('data-ag-cs-quick-term') !== 'off';
       }
 
-      // Keyboard shortcuts: Cmd+Shift+E (Mini IDE), Ctrl+` or Cmd+J (Toggle Terminal)
+      // Keyboard shortcuts: Cmd+Shift+E (Mini IDE), Ctrl+` or Cmd+J (Toggle Terminal), Cmd+A (Select only code in Mini IDE or right preview pane)
       const onGlobalShortcut = (e) => {
+        if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') {
+          const ae = document.activeElement;
+          const inEditable = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable);
+          if (!inEditable) {
+            const sel = window.getSelection();
+            // 1) Inside Mini IDE drawer -> select only .ag-ide-code-scroll
+            if (drawerEl && drawerEl.isConnected) {
+              const inDrawer =
+                drawerEl.contains(ae) ||
+                drawerEl.matches(':hover') ||
+                (sel?.anchorNode && drawerEl.contains(sel.anchorNode));
+              if (inDrawer) {
+                const codeScroll = drawerEl.querySelector('.ag-ide-code-scroll');
+                if (codeScroll && sel) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const range = document.createRange();
+                  range.selectNodeContents(codeScroll);
+                  sel.removeAllRanges();
+                  sel.addRange(range);
+                  return;
+                }
+              }
+            }
+            // 2) Inside Antigravity right auxiliary file preview pane -> select only preview content, never chat
+            const auxPane = getAuxRightPane();
+            if (auxPane && auxPane.isConnected && auxPane.getBoundingClientRect().width > 40) {
+              const inAux =
+                auxPane.contains(ae) ||
+                auxPane.matches(':hover') ||
+                (sel?.anchorNode && auxPane.contains(sel.anchorNode));
+              if (inAux && sel) {
+                const targetEl =
+                  auxPane.querySelector('[data-testid="artifact-view"] pre, [data-testid="artifact-view"], .cm-content, pre, code') ||
+                  auxPane;
+                e.preventDefault();
+                e.stopPropagation();
+                const range = document.createRange();
+                range.selectNodeContents(targetEl);
+                sel.removeAllRanges();
+                sel.addRange(range);
+                return;
+              }
+            }
+          }
+        }
         if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'e') {
           if (!isMiniIdeEnabled()) return;
           e.preventDefault();
@@ -4805,20 +4870,160 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         document.addEventListener('mousedown', onCodeCtxOutside, true);
       };
 
+      const onMiniIdeCopy = (e) => {
+        if (!drawerEl || !drawerEl.isConnected) return;
+        const sel = window.getSelection();
+        if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+        const codeScroll = drawerEl.querySelector('.ag-ide-code-scroll');
+        if (!codeScroll) return;
+        const range = sel.getRangeAt(0);
+        if (!codeScroll.contains(range.commonAncestorContainer)) return;
+        const frag = range.cloneContents();
+        frag.querySelectorAll('.ag-ide-gutter').forEach((g) => g.remove());
+        const lines = frag.querySelectorAll('.ag-ide-code-line');
+        const text = lines.length
+          ? Array.from(lines).map((l) => l.textContent || '').join('\n')
+          : (frag.textContent || '');
+        if (e.clipboardData) {
+          e.preventDefault();
+          e.clipboardData.setData('text/plain', text);
+        }
+      };
+
+      // Extract file path from clickable chat file pills or "Files Edited" card rows
+      function extractChatFileTarget(target) {
+        if (!target || typeof target.closest !== 'function') return null;
+        if (drawerEl && drawerEl.contains(target)) return null;
+        const cfRow = target.closest('[data-testid="changed-files-card-file"]');
+        if (cfRow) {
+          const nameEl = cfRow.querySelector('span.truncate') || cfRow.children?.[1];
+          const dirEl = cfRow.children?.[2];
+          const fileName = (nameEl?.textContent || '').trim();
+          const dirText = (dirEl?.textContent || '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+          if (!fileName) return null;
+          const absPath = dirText.startsWith('/') || /^[A-Za-z]:\//.test(dirText)
+            ? `${dirText}/${fileName}`
+            : (state.root ? `${state.root.replace(/\/+$/, '')}/${dirText ? `${dirText}/` : ''}${fileName}` : `${dirText ? `${dirText}/` : ''}${fileName}`);
+          const normRoot = state.root ? state.root.replace(/\\/g, '/').replace(/\/+$/, '') : '';
+          const relPath = normRoot && absPath.startsWith(`${normRoot}/`)
+            ? absPath.slice(normRoot.length + 1)
+            : (dirText && !dirText.startsWith('/') ? `${dirText}/${fileName}` : fileName);
+          return { absPath, relPath };
+        }
+        const pill = target.closest('[data-uri^="file://"], a[href^="file://"], .ag-omni-autolink[data-omni-path]');
+        if (!pill) return null;
+        const raw = pill.getAttribute('data-uri') || pill.getAttribute('href') || pill.getAttribute('data-omni-path') || '';
+        if (!raw) return null;
+        let clean = raw.replace(/#.*$/, '').replace(/\?.*$/, '');
+        if (/^file:\/\//i.test(clean)) {
+          try { clean = decodeURIComponent(clean.replace(/^file:\/\//i, '')); } catch { clean = clean.replace(/^file:\/\//i, ''); }
+        }
+        if (/^\/[A-Za-z]:\//.test(clean)) clean = clean.slice(1);
+        const normRoot = state.root ? state.root.replace(/\\/g, '/').replace(/\/+$/, '') : '';
+        const relPath = normRoot && clean.startsWith(`${normRoot}/`) ? clean.slice(normRoot.length + 1) : '';
+        return { absPath: clean, relPath };
+      }
+
+      const syntheticFileClicks = new WeakSet();
+      let pendingFileClickTimer = null;
+      let lastFileClickTarget = null;
+      let lastFileClickAt = 0;
+
+      const onChatFileClick = (e) => {
+        if (syntheticFileClicks.has(e)) return;
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        if (!isMiniIdeEnabled()) return;
+        const clickIde = document.documentElement?.getAttribute?.('data-ag-cs-file-click-ide') === 'on';
+        const dblIde = document.documentElement?.getAttribute?.('data-ag-cs-file-dblclick-ide') !== 'off';
+        if (!clickIde && !dblIde) return;
+        const info = extractChatFileTarget(e.target);
+        if (!info || !info.absPath) return;
+
+        // Single-click directly opens Built-in IDE (zero delay)
+        if (clickIde) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          clearTimeout(pendingFileClickTimer);
+          pendingFileClickTimer = null;
+          openDrawer({ absPath: info.absPath, relPath: info.relPath, reveal: true });
+          return;
+        }
+
+        // Double-click mode: intercept click #1 briefly so double-click NEVER triggers host single-click preview
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        const now = Date.now();
+        const hostEl = e.target?.closest?.('[data-testid="changed-files-card-file"], [data-uri^="file://"], a[href^="file://"], .ag-omni-autolink[data-omni-path]') || e.target;
+        const isSecondClick = (e.detail >= 2) || (lastFileClickTarget === hostEl && now - lastFileClickAt < 300);
+        if (isSecondClick) {
+          clearTimeout(pendingFileClickTimer);
+          pendingFileClickTimer = null;
+          lastFileClickTarget = null;
+          lastFileClickAt = 0;
+          openDrawer({ absPath: info.absPath, relPath: info.relPath, reveal: true });
+          return;
+        }
+
+        lastFileClickTarget = hostEl;
+        lastFileClickAt = now;
+        clearTimeout(pendingFileClickTimer);
+        const clickX = e.clientX;
+        const clickY = e.clientY;
+        pendingFileClickTimer = setTimeout(() => {
+          pendingFileClickTimer = null;
+          lastFileClickTarget = null;
+          if (!hostEl || !hostEl.isConnected) return;
+          const syn = new MouseEvent('click', {
+            bubbles: true,
+            cancelable: true,
+            view: window,
+            detail: 1,
+            clientX: clickX,
+            clientY: clickY,
+            button: 0,
+          });
+          syntheticFileClicks.add(syn);
+          hostEl.dispatchEvent(syn);
+        }, 230);
+      };
+
+      const onChatFileDblClick = (e) => {
+        if (e.button !== 0) return;
+        if (!isMiniIdeEnabled()) return;
+        const dblIde = document.documentElement?.getAttribute?.('data-ag-cs-file-dblclick-ide') !== 'off';
+        if (!dblIde) return;
+        const info = extractChatFileTarget(e.target);
+        if (!info || !info.absPath) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        clearTimeout(pendingFileClickTimer);
+        pendingFileClickTimer = null;
+      };
+
       document.addEventListener('pointerdown', onProjectOptsClick, true);
       document.addEventListener('click', onProjectOptsClick, true);
+      window.addEventListener('click', onChatFileClick, true);
+      window.addEventListener('dblclick', onChatFileDblClick, true);
       document.addEventListener('contextmenu', onChangedFileContextMenu, true);
+      document.addEventListener('copy', onMiniIdeCopy, true);
 
       window.__agOpenMiniIde = openDrawer;
       window.__agToggleQuickTerminal = toggleQuickTerminal;
       window.__agMiniIdeDestroy = () => {
+        clearTimeout(pendingFileClickTimer);
         closeDrawer();
         if (btnMo) { btnMo.disconnect(); btnMo = null; }
         attrMo.disconnect();
         document.removeEventListener('keydown', onGlobalShortcut, true);
         document.removeEventListener('pointerdown', onProjectOptsClick, true);
         document.removeEventListener('click', onProjectOptsClick, true);
+        window.removeEventListener('click', onChatFileClick, true);
+        window.removeEventListener('dblclick', onChatFileDblClick, true);
         document.removeEventListener('contextmenu', onChangedFileContextMenu, true);
+        document.removeEventListener('copy', onMiniIdeCopy, true);
         document.getElementById(BTN_ID)?.remove();
         document.getElementById(TERM_BTN_ID)?.remove();
       };

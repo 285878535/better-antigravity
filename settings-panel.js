@@ -153,6 +153,8 @@
     miniIdeModule: S_ON,
     quickTerminalModule: S_ON,
     filePathTooltip: S_ON,
+    fileClickMiniIde: S_OFF,
+    fileDblClickMiniIde: S_ON,
     footerUserName: S_STR,
     footerPlanLabel: S_STR,
     ambientIntensity: mkSp(['0', '35', '70', '100'], '100'),
@@ -1506,7 +1508,7 @@
     return spec.allowed.includes(val) ? { valid: true, value: val } : { valid: false };
   };
 
-  const buildSanitizedConfigExport = (currentSettings = {}, rawThoughtCfg = null, version = '1.0.9-beta.1') => {
+  const buildSanitizedConfigExport = (currentSettings = {}, rawThoughtCfg = null, version = '1.0.9') => {
     const settings = {};
     for (const [k, spec] of O.entries(PRISM_SETTINGS_SCHEMA)) {
       if (k === 'language' && String(currentSettings[k] ?? '').trim().toLowerCase() === 'auto') {
@@ -1516,7 +1518,7 @@
       const c = sanitizeKeyVal(k, currentSettings[k]);
       settings[k] = c.valid ? c.value : spec.default;
     }
-    const out = { schema: 'obsidian-prism-config-v1', version: String(version || '1.0.9-beta.1'), exportedAt: new Date().toISOString(), settings };
+    const out = { schema: 'obsidian-prism-config-v1', version: String(version || '1.0.9'), exportedAt: new Date().toISOString(), settings };
     const tSrc = isObj(rawThoughtCfg) && isObj(rawThoughtCfg.config) ? rawThoughtCfg.config : rawThoughtCfg;
     if (isObj(tSrc) && !isArr(tSrc) && !isFn(tSrc.then) && tSrc.ok !== false) {
       out.thought = {
@@ -2525,6 +2527,24 @@
             (() => {
               const zh = /^zh/i.test(String(lang || ''));
               return {
+                key: 'fileClickMiniIde',
+                title: zh ? '单击对话文件直达内置 IDE' : 'Single-Click File to Open in Mini IDE',
+                desc: zh ? '开启后，左键单击对话里的文件胶囊或「已修改文件」行直接用内置 IDE 打开，跳过宿主预览' : 'Left-clicking chat file pills or Files Edited rows opens them directly in Built-in IDE',
+                opts: onOffStr,
+              };
+            })(),
+            (() => {
+              const zh = /^zh/i.test(String(lang || ''));
+              return {
+                key: 'fileDblClickMiniIde',
+                title: zh ? '双击对话文件打开内置 IDE' : 'Double-Click File to Open in Mini IDE',
+                desc: zh ? '开启后，左键双击对话里的文件胶囊或「已修改文件」行直接在内置 IDE 中打开并定位' : 'Double-clicking chat file pills or Files Edited rows opens and reveals them in Built-in IDE',
+                opts: onOffStr,
+              };
+            })(),
+            (() => {
+              const zh = /^zh/i.test(String(lang || ''));
+              return {
                 key: 'footerUserName',
                 kind: 'text',
                 title: zh ? '左下角自定义用户名' : 'Footer Display Name',
@@ -2601,7 +2621,7 @@
             { id: 'appearance', title: U('grpAppearance'), keys: ['language', 'hostLocalization', 'palette', 'lightPreset', 'surfaceHierarchy', 'borderContrast', 'darkAuraStyle', 'accentTone', 'cornerStyle', 'ambientIntensity', 'darkAura', 'motionLevel', 'targetFps', 'homeLayout', 'homeRipple', 'convRipple', 'logoInk'] },
             { id: 'interaction', title: U('grpInteraction'), keys: ['footerUserName', 'footerPlanLabel', 'composerRestyle', 'placeholderStyle', 'smoothCaret', 'scrollBottomMotion', 'contextMenu', 'codeFont', 'codeLigatures', 'inlineCodeStyle', 'mascot', 'sidebarRestyle', 'sidebarCompact', 'sidebarNavFold'] },
             { id: 'thought', title: U('grpThought'), keys: ['thoughtTranslate', 'thoughtTrigger', 'thoughtView'] },
-            { id: 'modules', title: U('groupModules'), keys: ['gitBranchBar', 'miniIdeModule', 'quickTerminalModule', 'filePathTooltip', 'telemetryModule', 'effortSliderModule', 'effortMemory', 'periodicModelPicker', 'omniModule', 'linkTarget'] },
+            { id: 'modules', title: U('groupModules'), keys: ['gitBranchBar', 'miniIdeModule', 'quickTerminalModule', 'filePathTooltip', 'fileClickMiniIde', 'fileDblClickMiniIde', 'telemetryModule', 'effortSliderModule', 'effortMemory', 'periodicModelPicker', 'omniModule', 'linkTarget'] },
             { id: 'beta', title: U('grpBeta'), keys: ['sidebarStudio'] },
           ];
 
