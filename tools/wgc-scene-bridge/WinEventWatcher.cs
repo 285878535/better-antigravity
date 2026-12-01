@@ -12,6 +12,7 @@ internal sealed class WinEventWatcher : IDisposable
 {
     private readonly object _sync = new();
     private readonly ManualResetEventSlim _started = new(false);
+    private readonly ManualResetEventSlim _exited = new(false);
     private NativeInterop.WinEventDelegate? _hookCallback;
     private Thread? _staThread;
     private uint _staThreadId;
@@ -77,10 +78,11 @@ internal sealed class WinEventWatcher : IDisposable
         TaskCompletionSource<IntPtr> tcs;
         lock (_sync)
         {
-            if (_lastObservedHwnd != IntPtr.Zero && NativeInterop.IsWindow(_lastObservedHwnd))
+            if (_lastObservedHwnd != IntPtr.Zero && WindowManager.IsTrustedTargetWindow(_lastObservedHwnd, _targetTitle, requireTitleMatch: true))
             {
                 return _lastObservedHwnd;
             }
+            _lastObservedHwnd = IntPtr.Zero;
             _pendingWaiter = new TaskCompletionSource<IntPtr>(TaskCreationOptions.RunContinuationsAsynchronously);
             tcs = _pendingWaiter;
         }
@@ -100,14 +102,20 @@ internal sealed class WinEventWatcher : IDisposable
 
         try
         {
-            _hookHandle = NativeInterop.SetWinEventHook(
-                NativeInterop.EVENT_OBJECT_CREATE,
-                NativeInterop.EVENT_OBJECT_SHOW,
-                IntPtr.Zero,
-                _hookCallback,
-                0,
-                0,
-                NativeInterop.WINEVENT_OUTOFCONTEXT | NativeInterop.WINEVENT_SKIPOWNPROCESS);
+            // 先显式强制创建 Win32 消息队列，保证随后 PostThreadMessageW(WM_QUIT) 与 SetWinEventHook 必成功
+            NativeInterop.PeekMessageW(out _, IntPtr.Zero, 0, 0, NativeInterop.PM_NOREMOVE);
+
+            if (!_disposed)
+            {
+                _hookHandle = NativeInterop.SetWinEventHook(
+                    NativeInterop.EVENT_OBJECT_CREATE,
+                    NativeInterop.EVENT_OBJECT_SHOW,
+                    IntPtr.Zero,
+                    _hookCallback,
+                    0,
+                    0,
+                    NativeInterop.WINEVENT_OUTOFCONTEXT | NativeInterop.WINEVENT_SKIPOWNPROCESS);
+            }
 
             _started.Set();
 
@@ -134,6 +142,7 @@ internal sealed class WinEventWatcher : IDisposable
             {
                 NativeInterop.CoUninitialize();
             }
+            _exited.Set();
         }
     }
 
@@ -151,9 +160,10 @@ internal sealed class WinEventWatcher : IDisposable
         if (eventType != NativeInterop.EVENT_OBJECT_CREATE && eventType != NativeInterop.EVENT_OBJECT_SHOW) return;
 
         var title = _targetTitle;
-        if (!WindowManager.MatchesTargetWindow(hwnd, title)) return;
+        if (!WindowManager.IsTrustedTargetWindow(hwnd, title, requireTitleMatch: true)) return;
 
-        // 1-10ms 零延迟先消任务栏图标，防止闪现
+        // 1-10ms 零延迟先消任务栏图标，防止闪现（仅对已验证属于 WE 且匹配当前隔离标题的窗口）
+        if (_disposed || !WindowManager.IsTrustedTargetWindow(hwnd, _targetTitle, requireTitleMatch: true)) return;
         NativeInterop.TryDeleteTaskbarTab(hwnd);
 
         TaskCompletionSource<IntPtr>? waiter;
@@ -192,15 +202,32 @@ internal sealed class WinEventWatcher : IDisposable
         }
 
         waiter?.TrySetResult(IntPtr.Zero);
-        if (tid != 0)
+        if (thread is not null)
         {
-            NativeInterop.PostThreadMessageW(tid, NativeInterop.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+            try { _started.Wait(400); } catch { }
+            lock (_sync) { tid = _staThreadId; }
+            if (tid != 0)
+            {
+                for (var i = 0; i < 3; i++)
+                {
+                    if (NativeInterop.PostThreadMessageW(tid, NativeInterop.WM_QUIT, IntPtr.Zero, IntPtr.Zero)) break;
+                    Thread.Sleep(15);
+                }
+            }
+            var joined = false;
+            try
+            {
+                joined = _exited.Wait(800) && thread.Join(200);
+            }
+            catch { }
+            if (joined)
+            {
+                _started.Dispose();
+                _exited.Dispose();
+            }
+            return;
         }
-        try
-        {
-            thread?.Join(600);
-        }
-        catch { }
         _started.Dispose();
+        _exited.Dispose();
     }
 }

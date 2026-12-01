@@ -105,7 +105,8 @@ export function createWallpaperService(opts = {}) {
     ...(st.reusedBridge !== undefined ? { reusedBridge: Boolean(st.reusedBridge) } : {}),
   });
   const stopLiveSceneIfActive = async ({ closeWeWindow = true, standby = false, reason = 'switch-away' } = {}) => {
-    const hadLive = Boolean(liveSceneState || wgcRunner?.getActiveBridge?.());
+    const st = wgcRunner?.getState?.();
+    const hadLive = Boolean(liveSceneState || wgcRunner?.getActiveBridge?.() || st?.starting || st?.baking);
     liveSceneState = null;
     if (!hadLive) return;
     if (standby && typeof wgcRunner?.enterWarmStandby === 'function') {

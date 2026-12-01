@@ -65,18 +65,19 @@ internal sealed class WindowManager
         var sw = Stopwatch.StartNew();
         while (!ct.IsCancellationRequested)
         {
-            var observed = watcher?.LastObservedHwnd ?? IntPtr.Zero;
-            if (observed != IntPtr.Zero && IsReadyTargetWindow(observed))
-            {
-                BindWindow(observed);
-                return observed;
-            }
-
+            // 优先精确标题枚举（防旧观测或宽泛类名抢占）
             var found = FindMatchingWindow(targetTitle);
-            if (found != IntPtr.Zero && IsReadyTargetWindow(found))
+            if (found != IntPtr.Zero && IsTrustedTargetWindow(found, targetTitle, requireTitleMatch: true) && IsReadyTargetWindow(found))
             {
                 BindWindow(found);
                 return found;
+            }
+
+            var observed = watcher?.LastObservedHwnd ?? IntPtr.Zero;
+            if (observed != IntPtr.Zero && IsTrustedTargetWindow(observed, targetTitle, requireTitleMatch: true) && IsReadyTargetWindow(observed))
+            {
+                BindWindow(observed);
+                return observed;
             }
 
             var remaining = timeoutMs - (int)sw.ElapsedMilliseconds;
@@ -121,10 +122,12 @@ internal sealed class WindowManager
     /// 捕获前零闪隐身锁：先 DeleteTab 消任务栏图标 + 无激活穿透 + WS_POPUP + 置底虚拟屏边缘 1px 交集坐标。
     /// 此时暂不叠加 WS_EX_TOOLWINDOW，确保 WGC CreateForWindow 稳定获取非 0x0 合成面。
     /// </summary>
-    public void ApplyPreCaptureStealth(IntPtr hwnd = default)
+    public void ApplyPreCaptureStealth(IntPtr hwnd = default, string? expectedTitle = null)
     {
         var target = hwnd != IntPtr.Zero ? hwnd : MainHwnd;
         if (target == IntPtr.Zero || !NativeInterop.IsWindow(target)) return;
+        if (!string.IsNullOrWhiteSpace(expectedTitle) && !IsTrustedTargetWindow(target, expectedTitle, requireTitleMatch: true)) return;
+        if (string.IsNullOrWhiteSpace(expectedTitle) && !IsWallpaperEngineProcess(target)) return;
 
         NativeInterop.TryDeleteTaskbarTab(target);
 
@@ -149,10 +152,12 @@ internal sealed class WindowManager
     /// <summary>
     /// CreateForWindow + StartCapture 成功后立刻补上 WS_EX_TOOLWINDOW（移出 Alt+Tab）并保活边缘置底。
     /// </summary>
-    public void ApplyPostCaptureStealth(IntPtr hwnd = default)
+    public void ApplyPostCaptureStealth(IntPtr hwnd = default, string? expectedTitle = null)
     {
         var target = hwnd != IntPtr.Zero ? hwnd : MainHwnd;
         if (target == IntPtr.Zero || !NativeInterop.IsWindow(target)) return;
+        if (!string.IsNullOrWhiteSpace(expectedTitle) && !IsTrustedTargetWindow(target, expectedTitle, requireTitleMatch: true)) return;
+        if (string.IsNullOrWhiteSpace(expectedTitle) && !IsWallpaperEngineProcess(target)) return;
 
         NativeInterop.TryDeleteTaskbarTab(target);
 
@@ -204,67 +209,86 @@ internal sealed class WindowManager
         NativeInterop.PostMessageW(target, NativeInterop.WM_MOUSEMOVE, IntPtr.Zero, lParam);
     }
 
-    public static bool MatchesTargetWindow(IntPtr hwnd, string targetTitle)
+    public static bool IsWallpaperEngineProcess(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero || !NativeInterop.IsWindow(hwnd)) return false;
+        if (NativeInterop.GetWindowThreadProcessId(hwnd, out var pid) == 0 || pid == 0) return false;
+        if ((int)pid == Environment.ProcessId) return false;
+        try
+        {
+            using var proc = Process.GetProcessById((int)pid);
+            var name = proc.ProcessName ?? string.Empty;
+            return name.Equals("wallpaper64", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("wallpaper32", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("wallpaper", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("ui32", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("wallpaper", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool IsTrustedTargetWindow(IntPtr hwnd, string targetTitle, bool requireTitleMatch = true)
+    {
+        if (hwnd == IntPtr.Zero || !NativeInterop.IsWindow(hwnd)) return false;
+        if (string.IsNullOrWhiteSpace(targetTitle)) return false;
+        if (!IsWallpaperEngineProcess(hwnd)) return false;
 
         var title = ReadWindowTitle(hwnd);
         if (!string.IsNullOrEmpty(title))
         {
             if (string.Equals(title, targetTitle, StringComparison.OrdinalIgnoreCase)
-                || title.Contains(targetTitle, StringComparison.OrdinalIgnoreCase)
-                || title.Contains("Wallpaper Pop-out", StringComparison.OrdinalIgnoreCase))
+                || title.Contains(targetTitle, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
         }
+        if (requireTitleMatch) return false;
 
         var cls = ReadWindowClassName(hwnd);
-        return string.Equals(cls, "WPEOverlappedWallpaper", StringComparison.OrdinalIgnoreCase);
+        return string.Equals(cls, "WPEOverlappedWallpaper", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrEmpty(title)
+            && title.Contains(targetTitle, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool MatchesTargetWindow(IntPtr hwnd, string targetTitle)
+    {
+        return IsTrustedTargetWindow(hwnd, targetTitle, requireTitleMatch: true);
     }
 
     public static IntPtr FindMatchingWindow(string targetTitle)
     {
+        if (string.IsNullOrWhiteSpace(targetTitle)) return IntPtr.Zero;
         IntPtr exactMatch = IntPtr.Zero;
         IntPtr containsMatch = IntPtr.Zero;
-        IntPtr classMatch = IntPtr.Zero;
-        IntPtr fallbackPopout = IntPtr.Zero;
 
         NativeInterop.EnumWindows((hwnd, _) =>
         {
             if (!NativeInterop.IsWindowVisible(hwnd)) return true;
             var title = ReadWindowTitle(hwnd);
-            if (!string.IsNullOrEmpty(title))
+            if (string.IsNullOrEmpty(title)) return true;
+
+            if (string.Equals(title, targetTitle, StringComparison.OrdinalIgnoreCase))
             {
-                if (string.Equals(title, targetTitle, StringComparison.OrdinalIgnoreCase))
+                if (IsWallpaperEngineProcess(hwnd))
                 {
                     exactMatch = hwnd;
                     return false;
                 }
-                if (containsMatch == IntPtr.Zero && title.Contains(targetTitle, StringComparison.OrdinalIgnoreCase))
+            }
+            else if (containsMatch == IntPtr.Zero && title.Contains(targetTitle, StringComparison.OrdinalIgnoreCase))
+            {
+                if (IsWallpaperEngineProcess(hwnd))
                 {
                     containsMatch = hwnd;
-                }
-                if (fallbackPopout == IntPtr.Zero && title.Contains("Wallpaper Pop-out", StringComparison.OrdinalIgnoreCase))
-                {
-                    fallbackPopout = hwnd;
-                }
-            }
-            if (classMatch == IntPtr.Zero)
-            {
-                var cls = ReadWindowClassName(hwnd);
-                if (string.Equals(cls, "WPEOverlappedWallpaper", StringComparison.OrdinalIgnoreCase))
-                {
-                    classMatch = hwnd;
                 }
             }
             return true;
         }, IntPtr.Zero);
 
-        if (exactMatch != IntPtr.Zero) return exactMatch;
-        if (containsMatch != IntPtr.Zero) return containsMatch;
-        if (classMatch != IntPtr.Zero) return classMatch;
-        return fallbackPopout;
+        return exactMatch != IntPtr.Zero ? exactMatch : containsMatch;
     }
 
     private static bool IsReadyTargetWindow(IntPtr hwnd)

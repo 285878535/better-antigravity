@@ -17,6 +17,7 @@ internal sealed class BakeRecorder
     private readonly int _height;
     private readonly WgcCapturer _capturer;
     private readonly object _bakeLock = new();
+    private CancellationTokenSource? _activeBakeCts;
     private int _isRunning;
 
     public BakeRecorder(string ffmpegPath, string preferredEncoder, int width, int height, WgcCapturer capturer)
@@ -131,6 +132,14 @@ internal sealed class BakeRecorder
         return false;
     }
 
+    public void CancelActiveBake()
+    {
+        lock (_bakeLock)
+        {
+            try { _activeBakeCts?.Cancel(); } catch { }
+        }
+    }
+
     public bool TryStartBake(
         string rawOutputPath,
         int durationSec,
@@ -150,8 +159,15 @@ internal sealed class BakeRecorder
             return false;
         }
 
+        CancellationTokenSource bakeCts;
+        lock (_bakeLock)
+        {
+            bakeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            _activeBakeCts = bakeCts;
+        }
+
         var clampedSec = Math.Clamp(durationSec <= 0 ? 15 : durationSec, 1, 120);
-        _ = Task.Run(() => RunBakeAsync(outputPath, clampedSec, onProgress, onDone, ct), ct);
+        _ = Task.Run(() => RunBakeAsync(outputPath, clampedSec, onProgress, onDone, bakeCts), CancellationToken.None);
         return true;
     }
 
@@ -160,11 +176,15 @@ internal sealed class BakeRecorder
         int durationSec,
         Action<int> onProgress,
         Action<bool, string, long, string?> onDone,
-        CancellationToken ct)
+        CancellationTokenSource bakeCts)
     {
+        var ct = bakeCts.Token;
         const int bakeFps = 60;
         var totalFrames = durationSec * bakeFps;
         var frameBuf = new byte[_width * _height * 4];
+        var tempOutputPath = Path.Combine(
+            Path.GetDirectoryName(outputPath) ?? Path.GetTempPath(),
+            $"{Path.GetFileNameWithoutExtension(outputPath)}.part.{Environment.ProcessId}.mp4");
         Process? proc = null;
 
         try
@@ -173,6 +193,18 @@ internal sealed class BakeRecorder
             if (!string.IsNullOrEmpty(dir))
             {
                 Directory.CreateDirectory(dir);
+            }
+
+            // 等待真实非暂停且有效的新帧就绪，防止温备/刚切换时录下黑帧或旧场景残留帧
+            var waitSw = Stopwatch.StartNew();
+            while (!ct.IsCancellationRequested && (!_capturer.HasRealFrame || _capturer.IsPaused) && waitSw.ElapsedMilliseconds < 2500)
+            {
+                await Task.Delay(20, ct).ConfigureAwait(false);
+            }
+            if (!_capturer.HasRealFrame || _capturer.IsPaused)
+            {
+                onDone(false, outputPath, 0, "wgc_capturer_not_ready");
+                return;
             }
 
             var encoder = _preferredEncoder == "h264_nvenc" ? "h264_nvenc" : "libx264";
@@ -219,7 +251,7 @@ internal sealed class BakeRecorder
             args.Add("yuv420p");
             args.Add("-movflags");
             args.Add("+faststart");
-            args.Add(outputPath);
+            args.Add(tempOutputPath);
 
             proc = Process.Start(psi) ?? throw new InvalidOperationException("bake_ffmpeg_start_failed");
             var stderrTask = proc.StandardError.ReadToEndAsync(ct);
@@ -230,7 +262,10 @@ internal sealed class BakeRecorder
             for (var i = 0; i < totalFrames; i++)
             {
                 ct.ThrowIfCancellationRequested();
-                _capturer.TryCopyLatestFrame(frameBuf);
+                if (!_capturer.TryCopyLatestFrame(frameBuf))
+                {
+                    throw new InvalidOperationException("wgc_frame_lost");
+                }
                 await stdin.WriteAsync(frameBuf.AsMemory(0, frameBuf.Length), ct).ConfigureAwait(false);
 
                 var pct = (int)((i + 1) * 100L / totalFrames);
@@ -253,12 +288,13 @@ internal sealed class BakeRecorder
             await proc.WaitForExitAsync(ct).ConfigureAwait(false);
             var stderr = await stderrTask.ConfigureAwait(false);
 
-            if (proc.ExitCode != 0 || !File.Exists(outputPath))
+            if (proc.ExitCode != 0 || !File.Exists(tempOutputPath))
             {
                 onDone(false, outputPath, 0, string.IsNullOrWhiteSpace(stderr) ? $"ffmpeg_exit_{proc.ExitCode}" : stderr.Trim());
                 return;
             }
 
+            File.Move(tempOutputPath, outputPath, overwrite: true);
             var bytes = new FileInfo(outputPath).Length;
             onDone(true, outputPath, bytes, null);
         }
@@ -272,6 +308,7 @@ internal sealed class BakeRecorder
                 }
                 catch { }
             }
+            try { if (File.Exists(tempOutputPath)) File.Delete(tempOutputPath); } catch { }
             onDone(false, outputPath, 0, ex.Message);
         }
         finally
@@ -279,8 +316,10 @@ internal sealed class BakeRecorder
             proc?.Dispose();
             lock (_bakeLock)
             {
+                if (ReferenceEquals(_activeBakeCts, bakeCts)) _activeBakeCts = null;
                 Interlocked.Exchange(ref _isRunning, 0);
             }
+            bakeCts.Dispose();
         }
     }
 }

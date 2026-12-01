@@ -224,6 +224,7 @@ internal sealed class LocalWebSocketServer : IDisposable
                 case "resume":
                 case "standby":
                 case "throttle":
+                case "cancel_bake":
                 case "shutdown":
                     _onControlCommand(type, root.Clone());
                     break;

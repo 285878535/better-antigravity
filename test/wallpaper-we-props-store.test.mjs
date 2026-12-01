@@ -15,6 +15,7 @@ import {
   resolveWePropsStorePath,
   saveScenePropsEntry,
   syncFromWeNative,
+  writeWePropsStoreSync,
 } from '../src/daemon/wallpaper-we-props-store.mjs';
 import { parseWeProjectProperties } from '../src/daemon/wallpaper-we-properties.mjs';
 
@@ -272,6 +273,28 @@ test('正版 WE config.json <User>.wproperties 只读继承、浮点色转 Hex�
     // 5) 严格验证原版 WE config.json 字节哈希与 mtime 100% 未改动
     assert.equal(sha256File(weCfgPath), beforeHash, '绝不可写入或修改正版 WE config.json');
     assert.equal(fs.statSync(weCfgPath).mtimeMs, beforeStat.mtimeMs, '正版 WE config.json mtime 不可变化');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('writeWePropsStoreSync 超出体积上限时拒绝覆盖并保留既有文件', () => {
+  const tmp = makeTmp('prism-we-props-limit-');
+  const configPath = path.join(tmp, 'obsidian-prism-wallpaper.json');
+  try {
+    const okWrite = saveScenePropsEntry('111111', { speed: 2 }, { configPath });
+    assert.equal(okWrite.ok, true);
+    const storePath = okWrite.storePath;
+    const prevBytes = fs.readFileSync(storePath, 'utf8');
+
+    const tooBig = writeWePropsStoreSync({
+      items: {
+        111111: { values: { speed: 2, pad: 'x'.repeat(2048) }, source: 'prism', updatedAt: 1 },
+      },
+    }, { configPath, maxStoreBytes: 512 });
+    assert.equal(tooBig.ok, false);
+    assert.equal(tooBig.code, 'store_size_limit_exceeded');
+    assert.equal(fs.readFileSync(storePath, 'utf8'), prevBytes, '超限拒绝写入后不得覆盖原文件');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

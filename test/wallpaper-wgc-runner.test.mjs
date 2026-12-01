@@ -911,3 +911,107 @@ test('switchSeq + sessionEpoch 取消守卫拦截旧场景延迟重放，以及 
     await runner.dispose();
   }
 });
+
+test('Codex P1 回归：switch_ack 失败回滚、冷启动可取消及 WGC 录播不阻塞 stopLiveBridge', async () => {
+  let closeCalls = 0;
+  let spawnIdx = 0;
+  const children = [];
+
+  const runner = createWgcRunner({
+    dlcDir: 'C:\\PrismTest\\dlc',
+    existsSync: () => true,
+    stopGraceMs: 10,
+    readyTimeoutMs: 500,
+    weBridge: { closeSceneWindow: async () => { closeCalls += 1; return { ok: true }; } },
+    execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+    spawnImpl: (_f, args) => {
+      if (Array.isArray(args) && args.includes('openWallpaper')) {
+        const w = new EventEmitter(); w.unref = () => {}; return w;
+      }
+      spawnIdx += 1;
+      const child = createFakeWgcChild({ autoReadyPort: 0 });
+      child.stdin.write = (chunk) => {
+        child.stdinWrites.push(String(chunk));
+        const msg = JSON.parse(String(chunk).trim());
+        if (msg.type === 'rebind') {
+          const ok = msg.workshopId !== '920002';
+          queueMicrotask(() => {
+            child.stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'scene_switched', ok, switchSeq: msg.switchSeq, workshopId: msg.workshopId, error: ok ? undefined : 'WINDOW_NOT_FOUND' })}\n`));
+          });
+        }
+        return true;
+      };
+      if (spawnIdx === 2) {
+        setTimeout(() => {
+          if (!child.killed) {
+            child.stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'ready', port: 59702, fps: 48, capabilities: ['switch_ack', 'cancel_bake'] })}\n`));
+          }
+        }, 12);
+      }
+      children.push(child);
+      return child;
+    },
+    wsConnectImpl: async (_url, handlers) => ({
+      sendJson(obj) {
+        if (obj.type === 'cancel_bake') queueMicrotask(() => handlers.onClose?.());
+        return true;
+      },
+      send(raw) {
+        const msg = JSON.parse(String(raw));
+        if (msg.type === 'cancel_bake') queueMicrotask(() => handlers.onClose?.());
+        return true;
+      },
+      close() {},
+    }),
+  });
+
+  try {
+    // 1) 冷启动尚未 ready 时立刻 stopLiveBridge -> 立刻取消，不残留 activeBridge 且回收 child/WE 窗
+    const startP = runner.startLiveBridge({
+      workshopId: '920000',
+      projectJsonPath: 'D:\\Workshop\\920000\\project.json',
+      weExe: 'C:\\WE\\wallpaper64.exe',
+      ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+    });
+    await new Promise((r) => setTimeout(r, 8));
+    await runner.stopLiveBridge({ closeWeWindow: true });
+    const cancelledRes = await startP;
+    assert.equal(cancelledRes.ok, false);
+    assert.equal(cancelledRes.code, 'wgc_start_cancelled');
+    assert.equal(runner.getActiveBridge(), null);
+    assert.equal(children[0].killed, true);
+    assert.ok(closeCalls >= 1);
+
+    // 2) capabilities=['switch_ack']：rebind 失败时回滚 workshopId，不得提交失败场景
+    const rOk = await runner.startLiveBridge({
+      workshopId: '920001',
+      projectJsonPath: 'D:\\Workshop\\920001\\project.json',
+      weExe: 'C:\\WE\\wallpaper64.exe',
+      ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      fps: 48,
+    });
+    assert.equal(rOk.ok, true);
+    assert.equal(rOk.fps, 48);
+
+    const rFail = await runner.startLiveBridge({
+      workshopId: '920002',
+      projectJsonPath: 'D:\\Workshop\\920002\\project.json',
+      weExe: 'C:\\WE\\wallpaper64.exe',
+      ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      fps: 48,
+    });
+    assert.equal(rFail.ok, false);
+    assert.equal(runner.getActiveBridge().workshopId, '920001', 'rebind 失败后必须保持原 workshopId');
+
+    // 3) requestBakeViaWgc 进行中不阻塞 stopLiveBridge，且立刻取消录制
+    const bakeP = runner.requestBakeViaWgc({ outputPath: 'C:\\Temp\\920001.mp4', durationSec: 60, timeoutMs: 30000 });
+    await new Promise((r) => setTimeout(r, 15));
+    const stopRes = await runner.stopLiveBridge({ closeWeWindow: true });
+    assert.equal(stopRes.ok, true);
+    const bakeRes = await bakeP;
+    assert.equal(bakeRes.ok, false);
+    assert.equal(bakeRes.cancelled, true);
+  } finally {
+    await runner.dispose();
+  }
+});

@@ -15,6 +15,7 @@ import {
   parseWeProjectProperties,
 } from './wallpaper-we-properties.mjs';
 import { createWePropsStore } from './wallpaper-we-props-store.mjs';
+import { createWeSceneReconciler } from './wallpaper-we-scene-reconcile.mjs';
 
 /**
  * 构建 Wallpaper Engine 场景 DLC RPC 协调器，避免 wallpaper-service.mjs 体积膨胀。
@@ -60,7 +61,6 @@ export function createWeSceneRpcHelper(deps) {
 
   const pendingApplyByJobId = new Map();
   let sceneSessionEpoch = 0;
-  let reconcileInFlight = null;
   const isTestEnv = Boolean(
     process.env.NODE_TEST_CONTEXT
     || (Array.isArray(process.execArgv) && process.execArgv.some((a) => a === '--test' || a.startsWith('--test-')))
@@ -320,10 +320,11 @@ export function createWeSceneRpcHelper(deps) {
       const synced = propsStore.syncFromWeNative(item.id, { parsedSchema: parsed, weExe, projectMeta: buildProjectMeta(item.info.projectJsonPath, item.itemRealDir) });
       if (!synced.ok) return { ok: false, code: synced.code || 'we-native-overrides-not-found', error: synced.error || 'No native Wallpaper Engine overrides found for this wallpaper', workshopId: item.id, steamId: item.id, hasWeNativeOverrides: false };
       const wePayload = parsed.properties.length > 0 ? buildWeApplyPropertiesPayload(parsed, synced.values) : { ...synced.values };
-      const isLiveActive = wgcRunner?.getActiveBridge?.()?.workshopId === item.id;
+      const activeBr = wgcRunner?.getActiveBridge?.() || null;
+      const liveMatches = Boolean(activeBr && activeBr.workshopId === item.id && activeBr.state !== 'WARM_STANDBY');
       let livePreviewResult = null;
-      if (isSceneDlcInstalled() && (isLiveActive || input.livePreview !== false) && Object.keys(wePayload).length > 0) {
-        livePreviewResult = await weBridge.applyPropertiesDebounced(item.id, wePayload, { delayMs: input.delayMs ?? 0, persist: false, windowTitle: input.windowTitle });
+      if (isSceneDlcInstalled() && Object.keys(wePayload).length > 0 && ((liveMatches && input.livePreview !== false) || (!activeBr && input.livePreview === true))) {
+        livePreviewResult = await weBridge.applyPropertiesDebounced(item.id, wePayload, { delayMs: input.delayMs ?? 0, persist: false, windowTitle: input.windowTitle || activeBr?.windowTitle });
       }
       return buildPropsMutationResp(item.id, parsed, synced.values, 'we-imported', true, synced.weNativeMonitor, livePreviewResult);
     }
@@ -334,11 +335,13 @@ export function createWeSceneRpcHelper(deps) {
       const parsed = parseWeProjectProperties(item.info.projectJsonPath, { lang: input.lang || 'zh-CN' });
       const weExe = await detectWeExeSafe();
       const resetRes = propsStore.reset(item.id, { parsedSchema: parsed, weExe, projectMeta: buildProjectMeta(item.info.projectJsonPath, item.itemRealDir) });
+      if (!resetRes.ok) return resetRes;
       const wePayload = parsed.properties.length > 0 ? buildWeApplyPropertiesPayload(parsed, resetRes.values) : { ...resetRes.values };
-      const isLiveActive = wgcRunner?.getActiveBridge?.()?.workshopId === item.id;
+      const activeBr = wgcRunner?.getActiveBridge?.() || null;
+      const liveMatches = Boolean(activeBr && activeBr.workshopId === item.id && activeBr.state !== 'WARM_STANDBY');
       let livePreviewResult = null;
-      if (isSceneDlcInstalled() && (isLiveActive || input.livePreview === true) && Object.keys(wePayload).length > 0) {
-        livePreviewResult = await weBridge.applyPropertiesDebounced(item.id, wePayload, { delayMs: input.delayMs ?? 0, persist: false, windowTitle: input.windowTitle });
+      if (isSceneDlcInstalled() && Object.keys(wePayload).length > 0 && ((liveMatches && input.livePreview !== false) || (!activeBr && input.livePreview === true))) {
+        livePreviewResult = await weBridge.applyPropertiesDebounced(item.id, wePayload, { delayMs: input.delayMs ?? 0, persist: false, windowTitle: input.windowTitle || activeBr?.windowTitle });
       }
       return buildPropsMutationResp(item.id, parsed, resetRes.values, 'default', resetRes.hasWeNativeOverrides, resetRes.weNativeMonitor, livePreviewResult);
     }
@@ -356,9 +359,12 @@ export function createWeSceneRpcHelper(deps) {
       const incoming = isPlainObject(input.properties) ? input.properties : (isPlainObject(input.values) ? input.values : {});
       const normalized = parsed.properties.length > 0 ? normalizePropertyValues(parsed, { ...prevVals, ...incoming }) : { ...prevVals, ...incoming };
       const savedEntry = propsStore.save(item.id, normalized, { parsedSchema: parsed, source: 'prism', weExe, projectMeta: meta });
+      if (!savedEntry.ok) return savedEntry;
       const wePayload = parsed.properties.length > 0 ? buildWeApplyPropertiesPayload(parsed, normalized) : normalized;
+      const activeBr = wgcRunner?.getActiveBridge?.() || null;
+      const liveMatches = Boolean(activeBr && activeBr.workshopId === item.id && activeBr.state !== 'WARM_STANDBY');
       let livePreviewResult = null;
-      if (input.livePreview === true && isSceneDlcInstalled()) {
+      if (input.livePreview === true && isSceneDlcInstalled() && (!activeBr || liveMatches)) {
         const prevWe = parsed.properties.length > 0 ? buildWeApplyPropertiesPayload(parsed, { ...parsed.defaults, ...prevVals }) : prevVals;
         let previewProps = {};
         if (isPlainObject(input.liveProps) && Object.keys(input.liveProps).length > 0) {
@@ -371,7 +377,7 @@ export function createWeSceneRpcHelper(deps) {
           }
         }
         if (Object.keys(previewProps).length > 0) {
-          livePreviewResult = await weBridge.applyPropertiesDebounced(item.id, previewProps, { delayMs: input.delayMs ?? 100, persist: false, windowTitle: input.windowTitle });
+          livePreviewResult = await weBridge.applyPropertiesDebounced(item.id, previewProps, { delayMs: input.delayMs ?? 100, persist: false, windowTitle: input.windowTitle || activeBr?.windowTitle });
         }
       }
       return buildPropsMutationResp(item.id, parsed, normalized, 'prism', savedEntry.hasWeNativeOverrides, savedEntry.weNativeMonitor, livePreviewResult);
@@ -419,47 +425,37 @@ export function createWeSceneRpcHelper(deps) {
         }
       }
 
-      // 2) 若 WGC 桥正在运行（或就绪可启动），优先尝试经 WGC 零遮挡录制 MP4；失败时回退 gdigrab
+      // 2) 若 WGC 桥正在运行（或就绪可启动），先确保激活目标场景并同步属性，再经 WGC 零遮挡录制 MP4；失败时回退 gdigrab
       if (wgcRunner && typeof wgcRunner.requestBakeViaWgc === 'function') {
         let activeWgc = wgcRunner.getActiveBridge?.() || null;
-        if (!activeWgc || activeWgc.workshopId !== item.id) {
+        if (!activeWgc || activeWgc.workshopId !== item.id || activeWgc.state !== 'ACTIVE_STREAMING' || incoming) {
           const envInfo = await weBridge.detectEnvironment(false);
           const wgcReady = envInfo?.supported !== false && Boolean(envInfo?.wgcAvailable || wgcRunner.isWgcBridgeReady?.());
           if (wgcReady && envInfo?.weExe && envInfo?.ffmpegExe) {
             const started = await wgcRunner.startLiveBridge({
-              workshopId: item.id,
-              projectJsonPath: item.info.projectJsonPath,
-              weExe: envInfo.weExe,
-              ffmpegExe: envInfo.ffmpegExe,
-              preferredEncoder: envInfo.preferredEncoder || 'libx264',
-              width: input.width || 1920,
-              height: input.height || 1080,
-              fps: input.fps || 30,
-              savedProps: wePayload,
-              wePayload,
-              windowTitle: input.windowTitle,
+              workshopId: item.id, projectJsonPath: item.info.projectJsonPath, weExe: envInfo.weExe, ffmpegExe: envInfo.ffmpegExe,
+              preferredEncoder: envInfo.preferredEncoder || 'libx264', width: input.width || 1920, height: input.height || 1080, fps: input.fps || 30,
+              savedProps: wePayload, wePayload, windowTitle: input.windowTitle,
             });
-            if (started?.ok) activeWgc = wgcRunner.getActiveBridge?.() || { workshopId: item.id };
+            if (started?.ok) activeWgc = wgcRunner.getActiveBridge?.() || { workshopId: item.id, switchSeq: started.switchSeq };
           }
         }
         if (activeWgc && activeWgc.workshopId === item.id) {
-          try {
-            fs.mkdirSync(renderedCacheDir, { recursive: true, mode: 0o700 });
-            assertNotSymlinkSync(renderedCacheDir, 'render cache dir');
-          } catch {}
+          try { fs.mkdirSync(renderedCacheDir, { recursive: true, mode: 0o700 }); assertNotSymlinkSync(renderedCacheDir, 'render cache dir'); } catch {}
           const wgcOutPath = path.join(renderedCacheDir, `${item.id}_${propsHash}.mp4`);
+          const preBakeSeq = activeWgc.switchSeq, capturedEpoch = sceneSessionEpoch;
           const wgcBake = await wgcRunner.requestBakeViaWgc({
-            outputPath: wgcOutPath,
-            durationSec: input.durationSec || 15,
+            outputPath: wgcOutPath, durationSec: input.durationSec || 15,
             onProgress: typeof input.onProgress === 'function' ? input.onProgress : undefined,
           });
-          if (wgcBake?.ok) {
+          const postWgc = wgcRunner.getActiveBridge?.();
+          const sameBakeSession = !isDisposed() && capturedEpoch === sceneSessionEpoch && postWgc?.workshopId === item.id && postWgc?.switchSeq === preBakeSeq;
+          if (wgcBake?.ok && sameBakeSession) {
             const finalPath = wgcBake.outputPath || wgcOutPath;
             if (stopLiveAfterBake) await stopLiveBridgeClean({ closeWeWindow: true, standby: true, reason: 'bake-done' });
             const applied = await applyBakedSceneToSlot({
               workshopId: item.id, bakedPath: finalPath, slot: slotKey,
-              activeTheme: hookTheme || slotKey, autoEnable: input.autoEnable !== false,
-              keepLiveScene: !stopLiveAfterBake,
+              activeTheme: hookTheme || slotKey, autoEnable: input.autoEnable !== false, keepLiveScene: !stopLiveAfterBake,
             });
             if (applied.ok) {
               const latestCfg = applied.config || getConfigSync(slotKey);
@@ -470,6 +466,8 @@ export function createWeSceneRpcHelper(deps) {
                 propsHash, bytes: wgcBake.bytes || 0, config: latestCfg,
               };
             }
+          } else if (wgcBake?.ok && !sameBakeSession) {
+            try { fs.rmSync(wgcBake.outputPath || wgcOutPath, { force: true }); } catch {}
           }
           // 回退 gdigrab 前先停掉占窗 WGC 桥，避免双进程争抢同一窗口标题
           if (wgcRunner.getActiveBridge?.()) await stopLiveBridgeClean({ closeWeWindow: true, standby: false });
@@ -674,7 +672,7 @@ export function createWeSceneRpcHelper(deps) {
     }
 
     if (act === 'we-scene-close') {
-      if (input.cancelRender === true) await weBridge.cancelRender();
+      if (input.cancelRender === true) { wgcRunner?.cancelBake?.('we_scene_close'); await weBridge.cancelRender(); }
       clearLiveSlotState?.();
       if (wgcRunner && typeof wgcRunner.stopLiveBridge === 'function') {
         const stopRes = await wgcRunner.stopLiveBridge({ closeWeWindow: true });
@@ -686,55 +684,27 @@ export function createWeSceneRpcHelper(deps) {
     return null;
   }
 
-  function reconcileActiveLiveScene(reason = 'reconcile', optsArg = {}) {
-    if (isDisposed()) return Promise.resolve({ ok: false, code: 'service-disposed' });
-    if (isTestEnv && !hasLiveReconcileMocks) return Promise.resolve({ ok: false, skipped: true, reason: 'test_env_guard' });
-    if (reconcileInFlight) return reconcileInFlight;
-    const run = (async () => {
-      const cfg = getConfig();
-      const rawTheme = optsArg?.activeTheme || (typeof getActiveTheme === 'function' ? getActiveTheme() : '') || 'dark';
-      const effSlot = cfg?.syncLightDarkSlot ? 'dark' : normalizeSlotName(rawTheme);
-      const sc = cfg?.slots?.[effSlot];
-      const wid = sc?.source?.kind === 'steam' ? String(sc?.source?.steamId || '').trim() : '';
-      const curLive = typeof getLiveSceneState === 'function' ? getLiveSceneState() : null;
-      if (!cfg?.enabled || sc?.mediaType !== 'live-scene' || !WORKSHOP_ID_RE.test(wid)) {
-        if (curLive || wgcRunner?.getActiveBridge?.()) {
-          await stopLiveBridgeClean({ closeWeWindow: true, standby: true, reason });
-          return { ok: true, action: 'standby', slot: effSlot };
-        }
-        return { ok: true, action: 'noop', slot: effSlot };
-      }
-      if (curLive?.workshopId === wid && wgcRunner?.getActiveBridge?.()?.workshopId === wid) {
-        curLive.slot = effSlot;
-        return { ok: true, action: 'kept', slot: effSlot, liveScene: toPublicLiveScene ? toPublicLiveScene(curLive) : curLive };
-      }
-      if (!isSceneDlcInstalled()) return { ok: false, code: 'scene-dlc-required', slot: effSlot };
-      const item = resolveSteamSceneItem(wid);
-      if (!item.ok) return { ok: false, code: item.code, slot: effSlot };
-      if (item.info.type !== 'scene') return { ok: false, code: 'steam-item-not-scene', slot: effSlot };
-      if (!wgcRunner || typeof wgcRunner.startLiveBridge !== 'function') return { ok: false, code: 'wgc_runner_unavailable', slot: effSlot };
-      const envInfo = await weBridge.detectEnvironment(false).catch(() => null);
-      const wgcReady = Boolean((envInfo?.supported !== false && (envInfo?.wgcAvailable || wgcRunner.isWgcBridgeReady?.())) || (allowMockWgcReady && wgcRunner.isWgcBridgeReady?.()));
-      if (!wgcReady) return { ok: false, code: 'wgc_bridge_missing', slot: effSlot };
-      const { overrideProps, wePayload, propsSource, explicitReset } = prepareSceneProps(wid, item.info.projectJsonPath, {
-        lang: optsArg?.lang || 'zh-CN', weExe: envInfo?.weExe || '', projectMeta: buildProjectMeta(item.info.projectJsonPath, item.itemRealDir),
-      });
-      const previewUrl = typeof getSlotMediaUrl === 'function' ? (getSlotMediaUrl(effSlot) || '') : '';
-      const startRes = await wgcRunner.startLiveBridge({
-        workshopId: wid, projectJsonPath: item.info.projectJsonPath, projectDir: item.itemRealDir || '',
-        weExe: envInfo?.weExe, ffmpegExe: envInfo?.ffmpegExe, preferredEncoder: envInfo?.preferredEncoder || 'libx264',
-        width: optsArg?.width || 1920, height: optsArg?.height || 1080, fps: optsArg?.fps || 30,
-        savedProps: overrideProps, ...(propsSource !== 'default' || explicitReset ? { wePayload } : {}), previewUrl,
-      }).catch((err) => ({ ok: false, code: 'wgc_start_exception', error: String(err?.message || err) }));
-      if (isDisposed()) return { ok: false, code: 'service-disposed' };
-      if (!startRes?.ok) return { ok: false, code: startRes?.code || 'wgc_start_failed', error: startRes?.error || 'Failed to start WGC live bridge', slot: effSlot };
-      const liveScene = buildLiveSceneDescriptor(startRes, wid);
-      setLiveSlotState?.(effSlot, liveScene);
-      return { ok: true, action: 'started', slot: effSlot, liveScene: toPublicLiveScene ? toPublicLiveScene(getLiveSceneState?.() || liveScene) : liveScene };
-    })().finally(() => { if (reconcileInFlight === run) reconcileInFlight = null; });
-    reconcileInFlight = run;
-    return run;
-  }
+  const reconcileActiveLiveScene = createWeSceneReconciler({
+    isDisposed,
+    isTestEnv,
+    hasLiveReconcileMocks,
+    allowMockWgcReady,
+    getConfig,
+    getActiveTheme,
+    normalizeSlotName,
+    getLiveSceneState,
+    setLiveSlotState,
+    toPublicLiveScene,
+    getSlotMediaUrl,
+    wgcRunner,
+    weBridge,
+    isSceneDlcInstalled,
+    resolveSteamSceneItem,
+    prepareSceneProps,
+    buildProjectMeta,
+    buildLiveSceneDescriptor,
+    stopLiveBridgeClean,
+  });
 
   function clearPending() { pendingApplyByJobId.clear(); }
 

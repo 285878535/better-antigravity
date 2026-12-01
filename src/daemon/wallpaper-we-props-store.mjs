@@ -214,8 +214,21 @@ export function writeWePropsStoreSync(storeObj, opts = {}) {
     schemaVersion: WE_PROPS_SCHEMA_VERSION,
     items: sanitizeStoreItems(storeObj?.items),
   };
-  writeFileAtomicSync(storePath, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600 });
-  return { ok: true, storePath, store: payload };
+  const serialized = `${JSON.stringify(payload, null, 2)}\n`;
+  const maxBytes = Number.isInteger(opts.maxStoreBytes) && opts.maxStoreBytes > 0 ? opts.maxStoreBytes : MAX_STORE_BYTES;
+  const byteLength = Buffer.byteLength(serialized, 'utf8');
+  if (byteLength > maxBytes) {
+    return {
+      ok: false,
+      code: 'store_size_limit_exceeded',
+      error: `WE props store exceeds ${maxBytes} bytes limit (${byteLength} bytes)`,
+      bytes: byteLength,
+      maxBytes,
+      storePath,
+    };
+  }
+  writeFileAtomicSync(storePath, serialized, { mode: 0o600 });
+  return { ok: true, storePath, store: payload, bytes: byteLength };
 }
 
 function collectLegacyCandidatePaths(workshopId, opts = {}) {
@@ -525,7 +538,8 @@ export function saveScenePropsEntry(workshopId, rawValues = {}, opts = {}) {
   const storeRes = readWePropsStoreSync(opts);
   const now = Date.now();
   storeRes.items[idStr] = { values: normalized, source, updatedAt: now };
-  writeWePropsStoreSync(storeRes, opts);
+  const writeRes = writeWePropsStoreSync(storeRes, opts);
+  if (!writeRes.ok) return writeRes;
   const weNative = (opts.weExe || opts.weConfigPath)
     ? readWeNativeOverrides(opts.weExe, idStr, opts.projectMeta, { ...opts, parsedSchema })
     : { hasOverrides: false, monitorKey: null };
@@ -562,7 +576,8 @@ export function syncFromWeNative(workshopId, opts = {}) {
   const storeRes = readWePropsStoreSync(opts);
   const now = Date.now();
   storeRes.items[idStr] = { values: normalized, source: 'we-imported', updatedAt: now };
-  writeWePropsStoreSync(storeRes, opts);
+  const writeRes = writeWePropsStoreSync(storeRes, opts);
+  if (!writeRes.ok) return writeRes;
   return {
     ok: true,
     workshopId: idStr,
@@ -586,7 +601,8 @@ export function resetScenePropsEntry(workshopId, opts = {}) {
   const storeRes = readWePropsStoreSync(opts);
   const now = Date.now();
   storeRes.items[idStr] = { values: {}, source: 'default', updatedAt: now, resetAt: now };
-  writeWePropsStoreSync(storeRes, opts);
+  const writeRes = writeWePropsStoreSync(storeRes, opts);
+  if (!writeRes.ok) return writeRes;
   const weNative = (opts.weExe || opts.weConfigPath)
     ? readWeNativeOverrides(opts.weExe, idStr, opts.projectMeta, { ...opts, parsedSchema })
     : { hasOverrides: false, monitorKey: null };

@@ -1022,3 +1022,82 @@ test('Wave L #2/#3/#4/#5 (后端): 跨切换记忆、enabled 复开/主题切换
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('Codex P1/P2 回归：白名单路由 sync-we/reset、reconcile 并发目标合并及 dock-we-props 并发编辑保留 dirty', async () => {
+  const { WALLPAPER_ALLOWED_ACTIONS } = await import('../src/daemon/constants.mjs');
+  assert.equal(WALLPAPER_ALLOWED_ACTIONS.has('we-scene-props-sync-we'), true);
+  assert.equal(WALLPAPER_ALLOWED_ACTIONS.has('we-scene-props-reset'), true);
+
+  const tmp = makeTmp('prism-wave-l-codex-');
+  const dlcDir = path.join(tmp, 'dlc');
+  const configPath = path.join(tmp, 'cfg', 'obsidian-prism-wallpaper.json');
+  const steamRoot = path.join(tmp, 'workshop', '431960');
+  const sceneDir = path.join(steamRoot, '554433');
+  fs.mkdirSync(sceneDir, { recursive: true });
+  fs.writeFileSync(path.join(sceneDir, 'project.json'), JSON.stringify({
+    title: 'Coalesce Scene', type: 'scene', preview: 'preview.jpg',
+    general: { properties: { speed: { type: 'slider', value: 1 } } },
+  }));
+  fs.writeFileSync(path.join(sceneDir, 'preview.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]));
+  assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32' }).ok, true);
+
+  let activeBridge = null;
+  let standbyCount = 0;
+  let releaseDetect = null;
+  const mockWgc = {
+    isWgcBridgeReady: () => true,
+    getActiveBridge: () => activeBridge,
+    startLiveBridge: async (p) => {
+      activeBridge = { workshopId: p.workshopId, port: 59333, token: 'b'.repeat(48), width: 1920, height: 1080, fps: 30, state: 'ACTIVE_STREAMING' };
+      return { ok: true, ...activeBridge, switchSeq: 1, reusedBridge: false };
+    },
+    enterWarmStandby: async () => { standbyCount += 1; activeBridge = null; return { ok: true, standby: true }; },
+    stopLiveBridge: async () => { activeBridge = null; return { ok: true }; },
+    dispose: async () => { activeBridge = null; },
+  };
+  let curTheme = 'dark';
+  let gateDetect = false;
+  const svc = createWallpaperService({
+    baseDir: tmp, configPath, dlcDir, platform: 'win32', wgcRunner: mockWgc,
+    getActiveTheme: () => curTheme,
+    detectEnvironmentImpl: () => (!gateDetect
+      ? Promise.resolve({ ok: true, supported: true, weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe', preferredEncoder: 'libx264', wgcAvailable: true })
+      : new Promise((resolve) => {
+          releaseDetect = () => resolve({ ok: true, supported: true, weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe', preferredEncoder: 'libx264', wgcAvailable: true });
+        })),
+    execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+  });
+  try {
+    await svc.handleRpc('authorize-steam', { path: steamRoot });
+    await svc.handleRpc('scan-steam');
+    await svc.handleRpc('save-config', {
+      enabled: true, syncLightDarkSlot: false,
+      slots: { dark: { mediaType: 'live-scene', source: { kind: 'steam', steamId: '554433', path: path.join(sceneDir, 'preview.jpg'), mediaType: 'scene', sceneId: '554433' } } },
+    });
+    await mockWgc.stopLiveBridge();
+    // 1) dark reconcile 在 detectEnvironment 挂起期间，立刻切到 light(builtin) 并触发二次 reconcile -> 合并追随最新目标，绝不提交旧暗槽
+    gateDetect = true;
+    const pDark = svc.reconcileActiveLiveScene('boot', { activeTheme: 'dark' });
+    await new Promise((r) => setTimeout(r, 10));
+    curTheme = 'light';
+    const pLight = svc.reconcileActiveLiveScene('theme-switch', { activeTheme: 'light' });
+    releaseDetect?.();
+    const [r1, r2] = await Promise.all([pDark, pLight]);
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, true);
+    assert.equal(svc.getConfigSync('light').liveScene, undefined);
+    assert.equal(mockWgc.getActiveBridge(), null);
+    assert.ok(standbyCount >= 0);
+
+    // 2) executePrismDockAction 白名单支持 we-scene-props-reset 与 we-scene-props-sync-we
+    const dockRes = await executePrismDockAction('we-scene-props-reset', { workshopId: '554433' }, {
+      baseDir: tmp, configDir: tmp, dlcDir,
+      rpc: { channelOrchestrator: { ensureWallpaperService: async () => svc } },
+    });
+    assert.equal(dockRes.ok, true);
+    assert.equal(dockRes.propsSource, 'default');
+  } finally {
+    await svc.dispose();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

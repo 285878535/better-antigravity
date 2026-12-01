@@ -78,8 +78,26 @@ internal sealed unsafe class WgcCapturer : IDisposable
             if (_disposed) throw new ObjectDisposedException(nameof(WgcCapturer));
             EnsureD3D11InitializedLocked();
             TeardownCaptureObjectsLocked();
+            ClearLatestFrameState();
             BindCaptureTargetLocked(newHwnd, maxAttempts: 10, retryDelayMs: 120);
             _isPaused = false;
+        }
+    }
+
+    public void ResetFrameState()
+    {
+        lock (_frameLock)
+        {
+            _hasRealFrame = false;
+        }
+    }
+
+    private void ClearLatestFrameState()
+    {
+        lock (_frameLock)
+        {
+            _hasRealFrame = false;
+            Array.Clear(_latestFrame, 0, _latestFrame.Length);
         }
     }
 
@@ -368,12 +386,22 @@ internal sealed unsafe class WgcCapturer : IDisposable
 
     private void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
     {
-        using var frame = sender.TryGetNextFrame();
+        Direct3D11CaptureFrame? frame;
+        try
+        {
+            frame = sender.TryGetNextFrame();
+        }
+        catch
+        {
+            // 热重绑或销毁期间旧 FramePool 的迟到回调可触发已释放异常，安全丢弃
+            return;
+        }
         if (frame is null) return;
+        using var frameGuard = frame;
 
         lock (_d3dLock)
         {
-            if (_disposed || _isPaused || _d3dContext == IntPtr.Zero || _stagingTexture == IntPtr.Zero) return;
+            if (_disposed || _isPaused || !ReferenceEquals(sender, _framePool) || _d3dContext == IntPtr.Zero || _stagingTexture == IntPtr.Zero) return;
 
             var surfaceObj = (IWinRTObject)frame.Surface;
             var accessIid = NativeInterop.IID_IDirect3DDxgiInterfaceAccess;

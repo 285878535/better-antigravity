@@ -38,6 +38,7 @@ internal static unsafe class NativeInterop
     public const int OBJID_WINDOW = 0;
 
     public const uint WM_QUIT = 0x0012;
+    public const uint PM_NOREMOVE = 0x0000;
     public const uint CLSCTX_INPROC_SERVER = 0x1;
     public const uint COINIT_APARTMENTTHREADED = 0x2;
 
@@ -214,6 +215,13 @@ internal static unsafe class NativeInterop
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int GetMessageW(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool PeekMessageW(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

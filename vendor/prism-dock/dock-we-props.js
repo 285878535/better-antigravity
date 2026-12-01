@@ -298,9 +298,15 @@
       syncWeBtn.title = st.hasWeNativeOverrides ? lt('syncBtn') : lt('syncNone');
     };
 
+    const enqueueSaveOp = (fn) => {
+      const run = st.saveChain.then(fn, fn);
+      st.saveChain = run.then(() => undefined, () => undefined);
+      return run;
+    };
+
     const flushSave = () => {
       _ct(saveT); saveT = null;
-      const run = st.saveChain.then(async () => {
+      return enqueueSaveOp(async () => {
         const keys = Object.keys(st.dirty);
         if (!keys.length) return { ok: true, skipped: true };
         const sentDirty = {}, sentSeq = {};
@@ -331,8 +337,6 @@
           return { ok: false, error: S(err?.message || 'save_failed') };
         }
       });
-      st.saveChain = run.then(() => undefined, () => undefined);
-      return run;
     };
 
     retrySaveBtn.addEventListener('click', () => { void flushSave(); });
@@ -407,19 +411,21 @@
       refC();
       scheduleSave();
     };
-    const applyHydratedValues = (rawVals, nextSource, nextHasWe) => {
+    const applyHydratedValues = (rawVals, nextSource, nextHasWe, baseEditSeq = null) => {
       const rv = obj(rawVals) ? rawVals : {};
-      st.dirty = {}; st.dirtySeq = {};
       for (const p of st.props) {
         if (isDisp(p)) continue;
+        if (baseEditSeq !== null && st.dirtySeq[p.key] > baseEditSeq) continue;
+        delete st.dirty[p.key]; delete st.dirtySeq[p.key];
         const v = own(rv, p.key) ? rv[p.key] : (own(st.defaults, p.key) ? st.defaults[p.key] : p.value);
         const nv = p.type === 'color' ? normCol(v) : v;
         st.values[p.key] = nv;
         st.ctrls.get(p.key)?.(nv);
       }
+      if (baseEditSeq === null) { st.dirty = {}; st.dirtySeq = {}; }
       if (nextSource) st.propsSource = nextSource;
       if (nextHasWe !== undefined) st.hasWeNativeOverrides = B(nextHasWe);
-      vis(errBox, false);
+      if (!Object.keys(st.dirty).length) vis(errBox, false);
       refC();
       syncSourceUi();
     };
@@ -485,53 +491,59 @@
 
     const setBusy = (btn, on) => { if (!btn) return; btn.disabled = on; btn.classList?.toggle?.('is-loading', on); };
 
-    syncWeBtn.addEventListener('click', async () => {
+    syncWeBtn.addEventListener('click', () => {
       if (syncWeBtn.disabled || st.syncing) return;
       _ct(saveT); saveT = null;
       st.syncing = true; setBusy(syncWeBtn, true);
-      try {
-        const livePreview = st.mode === 'live-wgc';
-        let r = await wp('we-scene-props-sync-we', { lang, livePreview, delayMs: 0 }, Q);
-        if (isUnknownAction(r)) r = await wp('we-scene-props-set', { syncFromWe: true, lang, livePreview, delayMs: 0 }, Q);
-        if (dead) return;
-        if (r && r.ok !== false) {
-          applyHydratedValues(r.values || r.properties, r.propsSource || 'we-imported', true);
-          ctx.toast?.(lt('syncOk'), 'ok');
-        } else if (r?.code === 'we-native-overrides-not-found') {
-          st.hasWeNativeOverrides = false; syncSourceUi();
-          ctx.toast?.(lt('syncNone'), 'warn');
-        } else {
-          ctx.toast?.(lt('errTitle'), 'err');
+      void enqueueSaveOp(async () => {
+        const baseSeq = st.editSeq;
+        try {
+          const livePreview = st.mode === 'live-wgc';
+          let r = await wp('we-scene-props-sync-we', { lang, livePreview, delayMs: 0 }, Q);
+          if (isUnknownAction(r)) r = await wp('we-scene-props-set', { syncFromWe: true, lang, livePreview, delayMs: 0 }, Q);
+          if (dead) return;
+          if (r && r.ok !== false) {
+            applyHydratedValues(r.values || r.properties, r.propsSource || 'we-imported', true, baseSeq);
+            ctx.toast?.(lt('syncOk'), 'ok');
+          } else if (r?.code === 'we-native-overrides-not-found') {
+            st.hasWeNativeOverrides = false; syncSourceUi();
+            ctx.toast?.(lt('syncNone'), 'warn');
+          } else {
+            ctx.toast?.(lt('errTitle'), 'err');
+          }
+        } catch {
+          if (!dead) ctx.toast?.(lt('errTitle'), 'err');
+        } finally {
+          st.syncing = false;
+          if (!dead) { setBusy(syncWeBtn, false); syncSourceUi(); }
         }
-      } catch {
-        if (!dead) ctx.toast?.(lt('errTitle'), 'err');
-      } finally {
-        st.syncing = false;
-        if (!dead) { setBusy(syncWeBtn, false); syncSourceUi(); }
-      }
+      });
     });
 
-    rst.addEventListener('click', async () => {
+    rst.addEventListener('click', () => {
       if (rst.disabled) return;
       _ct(saveT); saveT = null;
       setBusy(rst, true);
-      try {
-        const livePreview = st.mode === 'live-wgc';
-        let r = await wp('we-scene-props-reset', { lang, livePreview, delayMs: 0 }, Q);
-        if (isUnknownAction(r)) r = await wp('we-scene-props-set', { reset: true, lang, livePreview, delayMs: 0 }, Q);
-        if (dead) return;
-        if (r && r.ok !== false) {
-          applyHydratedValues(r.values || r.properties || st.defaults, r.propsSource || 'default', r.hasWeNativeOverrides);
-          ctx.toast?.(lt('resetOk'), 'ok');
-        } else {
-          vis(errBox, true);
-          ctx.toast?.(lt('errTitle'), 'err');
+      void enqueueSaveOp(async () => {
+        const baseSeq = st.editSeq;
+        try {
+          const livePreview = st.mode === 'live-wgc';
+          let r = await wp('we-scene-props-reset', { lang, livePreview, delayMs: 0 }, Q);
+          if (isUnknownAction(r)) r = await wp('we-scene-props-set', { reset: true, lang, livePreview, delayMs: 0 }, Q);
+          if (dead) return;
+          if (r && r.ok !== false) {
+            applyHydratedValues(r.values || r.properties || st.defaults, r.propsSource || 'default', r.hasWeNativeOverrides, baseSeq);
+            ctx.toast?.(lt('resetOk'), 'ok');
+          } else {
+            vis(errBox, true);
+            ctx.toast?.(lt('errTitle'), 'err');
+          }
+        } catch {
+          if (!dead) { vis(errBox, true); ctx.toast?.(lt('errTitle'), 'err'); }
+        } finally {
+          if (!dead) { setBusy(rst, false); rst.disabled = !st.props.length; }
         }
-      } catch {
-        if (!dead) { vis(errBox, true); ctx.toast?.(lt('errTitle'), 'err'); }
-      } finally {
-        if (!dead) { setBusy(rst, false); rst.disabled = !st.props.length; }
-      }
+      });
     });
 
     const setP = (pct, stg) => { vis(pb, true); const v = Math.max(0, Math.min(100, Math.round(+pct || 0))); if (pf?.style) pf.style.width = `${v}%`; pt.textContent = `${tx(ctx, 'wpSceneRendering')}${stg ? ' · ' + stg : ''} (${v}%)`; };

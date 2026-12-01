@@ -4,6 +4,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 
 namespace ObsidianPrism.WgcBridge;
@@ -59,16 +60,21 @@ internal static class Program
 
         winEventWatcher.TargetWindowObserved += (observedHwnd, _) =>
         {
+            var expectedTitle = Volatile.Read(ref activeWindowTitle);
+            if (!WindowManager.IsTrustedTargetWindow(observedHwnd, expectedTitle, requireTitleMatch: true))
+            {
+                return;
+            }
             if (Volatile.Read(ref switching) == 1 || observedHwnd != windowManager.MainHwnd)
             {
-                windowManager.ApplyPreCaptureStealth(observedHwnd);
+                windowManager.ApplyPreCaptureStealth(observedHwnd, expectedTitle);
             }
         };
 
         var hwnd = await windowManager.WaitForTargetWindowAsync(activeWindowTitle, opts.WaitWindowMs, cts.Token, winEventWatcher)
             .ConfigureAwait(false);
 
-        if (hwnd == IntPtr.Zero)
+        if (hwnd == IntPtr.Zero || !WindowManager.IsTrustedTargetWindow(hwnd, activeWindowTitle, requireTitleMatch: true))
         {
             EmitJson(new
             {
@@ -83,17 +89,22 @@ internal static class Program
         using var encoder = new H264StreamEncoder(opts.FfmpegPath, opts.Encoder, opts.Width, opts.Height, opts.Fps);
         var bakeRecorder = new BakeRecorder(opts.FfmpegPath, opts.Encoder, opts.Width, opts.Height, capturer);
         using var controlGate = new SemaphoreSlim(1, 1);
+        var controlChannel = Channel.CreateUnbounded<(string Type, long Seq, string WorkshopId, string PreviewUrl, string WindowTitle, long Generation)>(
+            new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
         var flushBuffer = new byte[opts.Width * opts.Height * 4];
         var flushLock = new object();
+        long commandGeneration = 0;
+        var rebindCancelLock = new object();
+        CancellationTokenSource? activeRebindCts = null;
 
         LocalWebSocketServer? wsServer = null;
 
-        void BroadcastState(string status, long seq = 0, IntPtr? boundHwnd = null, bool? sameHwnd = null)
+        void BroadcastState(string status, long seq = 0, string? widOverride = null, IntPtr? boundHwnd = null, bool? sameHwnd = null)
         {
             wsServer?.BroadcastTextJson(JsonSerializer.Serialize(new
             {
                 type = "scene_state",
-                workshopId = activeWorkshopId,
+                workshopId = widOverride ?? Volatile.Read(ref activeWorkshopId),
                 status,
                 switchSeq = seq > 0 ? seq : Interlocked.Read(ref currentSwitchSeq),
                 hwnd = boundHwnd.HasValue ? $"0x{boundHwnd.Value.ToInt64():X8}" : null,
@@ -101,10 +112,37 @@ internal static class Program
             }));
         }
 
+        void EmitSwitchAck(bool ok, long seq, string wid, string preview, IntPtr? boundHwnd = null, bool? sameHwnd = null, string? error = null)
+        {
+            var hwndHex = boundHwnd.HasValue ? $"0x{boundHwnd.Value.ToInt64():X8}" : null;
+            wsServer?.BroadcastTextJson(JsonSerializer.Serialize(new
+            {
+                type = "scene_switched",
+                ok,
+                workshopId = wid,
+                switchSeq = seq,
+                previewUrl = preview,
+                hwnd = hwndHex,
+                sameHwnd,
+                error
+            }));
+            EmitJson(new
+            {
+                @event = "scene_switched",
+                ok,
+                workshopId = wid,
+                switchSeq = seq,
+                previewUrl = preview,
+                hwnd = hwndHex,
+                sameHwnd,
+                error
+            });
+        }
+
         async Task FlushEncoderAfterWakeAsync(long prevFrameCounter, CancellationToken ct)
         {
             var waitSw = Stopwatch.StartNew();
-            while (!ct.IsCancellationRequested && capturer.FrameCounter <= prevFrameCounter && waitSw.ElapsedMilliseconds < 250)
+            while (!ct.IsCancellationRequested && (!capturer.HasRealFrame || capturer.FrameCounter <= prevFrameCounter) && waitSw.ElapsedMilliseconds < 400)
             {
                 await Task.Delay(12, ct).ConfigureAwait(false);
             }
@@ -118,45 +156,64 @@ internal static class Program
             }
         }
 
-        async Task PerformRebindAsync(string reqTitle, long seq)
+        async Task PerformRebindAsync(string reqTitle, long seq, string widSnapshot, string previewSnapshot, long genSnapshot)
         {
+            CancellationTokenSource linkedCts;
+            lock (rebindCancelLock)
+            {
+                activeRebindCts?.Dispose();
+                activeRebindCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+                linkedCts = activeRebindCts;
+            }
+            var opCt = linkedCts.Token;
+
             await controlGate.WaitAsync(cts.Token).ConfigureAwait(false);
             try
             {
+                var targetTitle = !string.IsNullOrWhiteSpace(reqTitle) ? reqTitle.Trim() : Volatile.Read(ref activeWindowTitle);
+                var targetWid = !string.IsNullOrWhiteSpace(widSnapshot) ? widSnapshot : Volatile.Read(ref activeWorkshopId);
+                var targetPreview = !string.IsNullOrWhiteSpace(previewSnapshot) ? previewSnapshot : Volatile.Read(ref activePreviewUrl);
+                var effectiveSeq = seq > 0 ? seq : Interlocked.Read(ref currentSwitchSeq);
+
+                if (opCt.IsCancellationRequested || Interlocked.Read(ref commandGeneration) > genSnapshot)
+                {
+                    EmitSwitchAck(false, effectiveSeq, targetWid, targetPreview, error: "SWITCH_SUPERSEDED");
+                    return;
+                }
+
                 if (!string.IsNullOrWhiteSpace(reqTitle))
                 {
-                    activeWindowTitle = reqTitle.Trim();
-                    winEventWatcher.UpdateTargetTitle(activeWindowTitle);
+                    Volatile.Write(ref activeWindowTitle, targetTitle);
+                    winEventWatcher.UpdateTargetTitle(targetTitle);
                 }
-                if (seq > 0)
-                {
-                    Interlocked.Exchange(ref currentSwitchSeq, seq);
-                }
+                Volatile.Write(ref activeWorkshopId, targetWid);
+                Volatile.Write(ref activePreviewUrl, targetPreview);
+                if (seq > 0) Interlocked.Exchange(ref currentSwitchSeq, seq);
 
                 var prevCounter = capturer.FrameCounter;
                 var prevHwnd = capturer.CurrentHwnd;
 
                 var resolvedHwnd = await windowManager.WaitForTargetWindowAsync(
-                    activeWindowTitle,
+                    targetTitle,
                     3500,
-                    cts.Token,
+                    opCt,
                     winEventWatcher).ConfigureAwait(false);
 
-                if (resolvedHwnd == IntPtr.Zero && prevHwnd != IntPtr.Zero && NativeInterop.IsWindow(prevHwnd))
+                if (resolvedHwnd == IntPtr.Zero && prevHwnd != IntPtr.Zero && WindowManager.IsTrustedTargetWindow(prevHwnd, targetTitle, requireTitleMatch: true))
                 {
                     resolvedHwnd = prevHwnd;
                 }
 
-                if (resolvedHwnd == IntPtr.Zero)
+                if (opCt.IsCancellationRequested || Interlocked.Read(ref commandGeneration) > genSnapshot)
+                {
+                    EmitSwitchAck(false, effectiveSeq, targetWid, targetPreview, error: "SWITCH_SUPERSEDED");
+                    return;
+                }
+
+                if (resolvedHwnd == IntPtr.Zero || !WindowManager.IsTrustedTargetWindow(resolvedHwnd, targetTitle, requireTitleMatch: true))
                 {
                     Volatile.Write(ref switching, 0);
-                    wsServer?.BroadcastTextJson(JsonSerializer.Serialize(new
-                    {
-                        type = "scene_switched",
-                        ok = false,
-                        switchSeq = Interlocked.Read(ref currentSwitchSeq),
-                        error = "WINDOW_NOT_FOUND"
-                    }));
+                    EmitSwitchAck(false, effectiveSeq, targetWid, targetPreview, error: "WINDOW_NOT_FOUND");
                     return;
                 }
 
@@ -165,58 +222,57 @@ internal static class Program
 
                 if (sameHwnd)
                 {
+                    capturer.ResetFrameState();
                     windowManager.RefreshRenderChild();
                     if (capturer.IsPaused)
                     {
-                        windowManager.ApplyPreCaptureStealth(resolvedHwnd);
+                        windowManager.ApplyPreCaptureStealth(resolvedHwnd, targetTitle);
                         capturer.ResumeCapture(resolvedHwnd);
                     }
-                    windowManager.ApplyPostCaptureStealth(resolvedHwnd);
+                    windowManager.ApplyPostCaptureStealth(resolvedHwnd, targetTitle);
                 }
                 else
                 {
-                    windowManager.ApplyPreCaptureStealth(resolvedHwnd);
+                    windowManager.ApplyPreCaptureStealth(resolvedHwnd, targetTitle);
                     capturer.Rebind(resolvedHwnd);
-                    windowManager.ApplyPostCaptureStealth(resolvedHwnd);
+                    windowManager.ApplyPostCaptureStealth(resolvedHwnd, targetTitle);
                 }
 
                 Volatile.Write(ref standby, 0);
                 Volatile.Write(ref paused, 0);
                 Volatile.Write(ref switching, 0);
 
-                await FlushEncoderAfterWakeAsync(prevCounter, cts.Token).ConfigureAwait(false);
+                await FlushEncoderAfterWakeAsync(prevCounter, opCt).ConfigureAwait(false);
 
-                var effectiveSeq = Interlocked.Read(ref currentSwitchSeq);
-                BroadcastState("streaming", effectiveSeq, resolvedHwnd, sameHwnd);
-                wsServer?.BroadcastTextJson(JsonSerializer.Serialize(new
-                {
-                    type = "scene_switched",
-                    ok = true,
-                    workshopId = activeWorkshopId,
-                    switchSeq = effectiveSeq,
-                    previewUrl = activePreviewUrl,
-                    hwnd = $"0x{resolvedHwnd.ToInt64():X8}",
-                    sameHwnd
-                }));
+                BroadcastState("streaming", effectiveSeq, targetWid, resolvedHwnd, sameHwnd);
+                EmitSwitchAck(true, effectiveSeq, targetWid, targetPreview, resolvedHwnd, sameHwnd);
             }
             catch (OperationCanceledException)
             {
-                // 正常关闭
+                if (!cts.IsCancellationRequested)
+                {
+                    Volatile.Write(ref switching, 0);
+                    var effectiveSeq = seq > 0 ? seq : Interlocked.Read(ref currentSwitchSeq);
+                    EmitSwitchAck(false, effectiveSeq, widSnapshot, previewSnapshot, error: "SWITCH_CANCELLED");
+                }
             }
             catch (Exception ex)
             {
                 Volatile.Write(ref switching, 0);
-                wsServer?.BroadcastTextJson(JsonSerializer.Serialize(new
-                {
-                    type = "scene_switched",
-                    ok = false,
-                    switchSeq = Interlocked.Read(ref currentSwitchSeq),
-                    error = ex.Message
-                }));
+                var effectiveSeq = seq > 0 ? seq : Interlocked.Read(ref currentSwitchSeq);
+                EmitSwitchAck(false, effectiveSeq, widSnapshot, previewSnapshot, error: ex.Message);
             }
             finally
             {
                 controlGate.Release();
+                lock (rebindCancelLock)
+                {
+                    if (ReferenceEquals(activeRebindCts, linkedCts))
+                    {
+                        activeRebindCts = null;
+                    }
+                    linkedCts.Dispose();
+                }
             }
         }
 
@@ -226,19 +282,20 @@ internal static class Program
             try
             {
                 var prevCounter = capturer.FrameCounter;
+                var curTitle = Volatile.Read(ref activeWindowTitle);
                 Volatile.Write(ref standby, 0);
                 Volatile.Write(ref paused, 0);
                 Volatile.Write(ref switching, 0);
 
-                var targetHwnd = windowManager.IsTargetValid()
+                var targetHwnd = windowManager.IsTargetValid() && WindowManager.IsTrustedTargetWindow(windowManager.MainHwnd, curTitle, requireTitleMatch: true)
                     ? windowManager.MainHwnd
-                    : WindowManager.FindMatchingWindow(activeWindowTitle);
-                if (targetHwnd != IntPtr.Zero)
+                    : WindowManager.FindMatchingWindow(curTitle);
+                if (targetHwnd != IntPtr.Zero && WindowManager.IsTrustedTargetWindow(targetHwnd, curTitle, requireTitleMatch: true))
                 {
                     windowManager.BindWindow(targetHwnd);
-                    windowManager.ApplyPreCaptureStealth(targetHwnd);
+                    windowManager.ApplyPreCaptureStealth(targetHwnd, curTitle);
                     capturer.ResumeCapture(targetHwnd);
-                    windowManager.ApplyPostCaptureStealth(targetHwnd);
+                    windowManager.ApplyPostCaptureStealth(targetHwnd, curTitle);
                 }
                 else
                 {
@@ -258,63 +315,96 @@ internal static class Program
             }
         }
 
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await foreach (var cmd in controlChannel.Reader.ReadAllAsync(cts.Token).ConfigureAwait(false))
+                {
+                    switch (cmd.Type)
+                    {
+                        case "prepare_switch":
+                        {
+                            await controlGate.WaitAsync(cts.Token).ConfigureAwait(false);
+                            try
+                            {
+                                if (cmd.Seq > 0) Interlocked.Exchange(ref currentSwitchSeq, cmd.Seq);
+                                if (!string.IsNullOrWhiteSpace(cmd.WorkshopId)) Volatile.Write(ref activeWorkshopId, cmd.WorkshopId);
+                                if (!string.IsNullOrWhiteSpace(cmd.PreviewUrl)) Volatile.Write(ref activePreviewUrl, cmd.PreviewUrl);
+                                if (!string.IsNullOrWhiteSpace(cmd.WindowTitle))
+                                {
+                                    Volatile.Write(ref activeWindowTitle, cmd.WindowTitle);
+                                    winEventWatcher.UpdateTargetTitle(cmd.WindowTitle);
+                                }
+                                Volatile.Write(ref switching, 1);
+                                winEventWatcher.ResetObservation();
+                                BroadcastState("switching", cmd.Seq, !string.IsNullOrWhiteSpace(cmd.WorkshopId) ? cmd.WorkshopId : null);
+                            }
+                            finally
+                            {
+                                controlGate.Release();
+                            }
+                            break;
+                        }
+                        case "rebind":
+                            await PerformRebindAsync(cmd.WindowTitle, cmd.Seq, cmd.WorkshopId, cmd.PreviewUrl, cmd.Generation).ConfigureAwait(false);
+                            break;
+                        case "pause":
+                        {
+                            await controlGate.WaitAsync(cts.Token).ConfigureAwait(false);
+                            try
+                            {
+                                Volatile.Write(ref paused, 1);
+                                capturer.PauseCapture();
+                                if (Volatile.Read(ref standby) == 0) BroadcastState("paused");
+                            }
+                            finally { controlGate.Release(); }
+                            break;
+                        }
+                        case "resume":
+                            await PerformResumeAsync().ConfigureAwait(false);
+                            break;
+                        case "standby":
+                        {
+                            await controlGate.WaitAsync(cts.Token).ConfigureAwait(false);
+                            try
+                            {
+                                Volatile.Write(ref standby, 1);
+                                Volatile.Write(ref paused, 1);
+                                Volatile.Write(ref switching, 0);
+                                bakeRecorder.CancelActiveBake();
+                                capturer.PauseCapture();
+                                BroadcastState("standby");
+                            }
+                            finally { controlGate.Release(); }
+                            break;
+                        }
+                    }
+                }
+            }
+            catch (OperationCanceledException) { }
+        }, cts.Token);
+
         void HandleControlCommand(string type, JsonElement root)
         {
             switch (type)
             {
                 case "prepare_switch":
-                {
-                    var seq = TryReadInt64(root, "switchSeq");
-                    if (seq > 0) Interlocked.Exchange(ref currentSwitchSeq, seq);
-                    var reqWid = TryReadString(root, "workshopId");
-                    if (!string.IsNullOrWhiteSpace(reqWid)) activeWorkshopId = reqWid.Trim();
-                    var reqPreview = TryReadString(root, "previewUrl");
-                    if (!string.IsNullOrWhiteSpace(reqPreview)) activePreviewUrl = reqPreview.Trim();
-                    var reqTitle = TryReadString(root, "windowTitle");
-                    if (!string.IsNullOrWhiteSpace(reqTitle))
-                    {
-                        activeWindowTitle = reqTitle.Trim();
-                        winEventWatcher.UpdateTargetTitle(activeWindowTitle);
-                    }
-                    Volatile.Write(ref switching, 1);
-                    winEventWatcher.ResetObservation();
-                    BroadcastState("switching", seq);
-                    break;
-                }
                 case "rebind":
-                {
-                    var seq = TryReadInt64(root, "switchSeq");
-                    var reqWid = TryReadString(root, "workshopId");
-                    if (!string.IsNullOrWhiteSpace(reqWid)) activeWorkshopId = reqWid.Trim();
-                    var reqPreview = TryReadString(root, "previewUrl");
-                    if (!string.IsNullOrWhiteSpace(reqPreview)) activePreviewUrl = reqPreview.Trim();
-                    var reqTitle = TryReadString(root, "windowTitle");
-                    Volatile.Write(ref switching, 1);
-                    _ = Task.Run(() => PerformRebindAsync(reqTitle, seq), cts.Token);
-                    break;
-                }
                 case "pause":
-                {
-                    Volatile.Write(ref paused, 1);
-                    capturer.PauseCapture();
-                    if (Volatile.Read(ref standby) == 0)
-                    {
-                        BroadcastState("paused");
-                    }
-                    break;
-                }
                 case "resume":
-                {
-                    _ = Task.Run(PerformResumeAsync, cts.Token);
-                    break;
-                }
                 case "standby":
                 {
-                    Volatile.Write(ref standby, 1);
-                    Volatile.Write(ref paused, 1);
-                    Volatile.Write(ref switching, 0);
-                    capturer.PauseCapture();
-                    BroadcastState("standby");
+                    var gen = Interlocked.Increment(ref commandGeneration);
+                    if (type is "prepare_switch" or "standby")
+                    {
+                        lock (rebindCancelLock) { try { activeRebindCts?.Cancel(); } catch { } }
+                    }
+                    var seq = TryReadInt64(root, "switchSeq");
+                    var reqWid = TryReadString(root, "workshopId").Trim();
+                    var reqPreview = TryReadString(root, "previewUrl").Trim();
+                    var reqTitle = TryReadString(root, "windowTitle").Trim();
+                    controlChannel.Writer.TryWrite((type, seq, reqWid, reqPreview, reqTitle, gen));
                     break;
                 }
                 case "throttle":
@@ -324,7 +414,12 @@ internal static class Program
                     Interlocked.Exchange(ref targetFps, nextFps);
                     break;
                 }
+                case "cancel_bake":
+                    bakeRecorder.CancelActiveBake();
+                    break;
                 case "shutdown":
+                    bakeRecorder.CancelActiveBake();
+                    controlChannel.Writer.TryComplete();
                     cts.Cancel();
                     break;
             }
@@ -379,10 +474,10 @@ internal static class Program
 
             // 两段式零闪隐身锁：捕获前先 DeleteTab + 无激活/穿透 + 虚拟屏边缘 1px 交集置底
             windowManager.BindWindow(hwnd);
-            windowManager.ApplyPreCaptureStealth(hwnd);
+            windowManager.ApplyPreCaptureStealth(hwnd, activeWindowTitle);
             capturer.Start(hwnd);
             // CreateForWindow + StartCapture 成功后立刻补上 WS_EX_TOOLWINDOW 移出 Alt+Tab
-            windowManager.ApplyPostCaptureStealth(hwnd);
+            windowManager.ApplyPostCaptureStealth(hwnd, activeWindowTitle);
 
             var frameBuffer = new byte[opts.Width * opts.Height * 4];
             var primeSw = Stopwatch.StartNew();
@@ -402,8 +497,9 @@ internal static class Program
                 hwnd = $"0x{hwnd.ToInt64():X8}",
                 width = opts.Width,
                 height = opts.Height,
-                fps = opts.Fps,
-                encoder = encoder.ActiveEncoder
+                fps = targetFps,
+                encoder = encoder.ActiveEncoder,
+                capabilities = new[] { "switch_ack", "cancel_bake" }
             });
             BroadcastState("streaming", boundHwnd: hwnd);
 
@@ -430,11 +526,15 @@ internal static class Program
 
                 if (!windowManager.IsTargetValid())
                 {
-                    var recovered = WindowManager.FindMatchingWindow(activeWindowTitle);
-                    if (recovered != IntPtr.Zero)
+                    var curTitle = Volatile.Read(ref activeWindowTitle);
+                    var recovered = WindowManager.FindMatchingWindow(curTitle);
+                    if (recovered != IntPtr.Zero && WindowManager.IsTrustedTargetWindow(recovered, curTitle, requireTitleMatch: true))
                     {
                         invalidWindowSinceTick = 0;
-                        await PerformRebindAsync(activeWindowTitle, 0).ConfigureAwait(false);
+                        var curWid = Volatile.Read(ref activeWorkshopId);
+                        var curPrev = Volatile.Read(ref activePreviewUrl);
+                        var gen = Interlocked.Read(ref commandGeneration);
+                        await PerformRebindAsync(curTitle, 0, curWid, curPrev, gen).ConfigureAwait(false);
                         continue;
                     }
                     if (invalidWindowSinceTick == 0)

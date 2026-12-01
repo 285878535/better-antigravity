@@ -945,3 +945,47 @@ test('Top 5: dock-shell subscribes to domBus (0 extra MO), narrow MO fallback wi
     realBus.dispose(doc, sb);
   }
 });
+
+test('Codex P2 回归：live-scene-stage 交互恢复保持调用方基线 FPS，而非硬编码 30', async () => {
+  const { doc } = createCanvasDom();
+  const stageEl = doc.createElement('div');
+  const sent = [];
+  class MockWs {
+    constructor() {
+      this.readyState = 1;
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(raw) { sent.push(JSON.parse(raw)); }
+    close() {}
+  }
+  class MockDec {
+    constructor() { this.state = 'configured'; }
+    configure() {}
+    close() { this.state = 'closed'; }
+  }
+  class MockChunk { constructor(o) { Object.assign(this, o); } }
+
+  const mod = {};
+  const sb = { window: { document: doc, setTimeout, clearTimeout, Date }, document: doc, console, setTimeout, clearTimeout };
+  sb.globalThis = sb;
+  sb.module = { exports: mod };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'vendor', 'wallpaper', 'live-scene-stage.js'), 'utf8'), sb);
+
+  const ctl = sb.__agPrismWpLiveSceneStage.createLiveSceneController({
+    window: sb.window,
+    document: doc,
+    stageEl,
+    liveScene: { port: 59999, token: 'tok', fps: 48, switchSeq: 1, workshopId: '123456' },
+    useWorker: false,
+    WebSocketImpl: MockWs,
+    VideoDecoderImpl: MockDec,
+    EncodedVideoChunkImpl: MockChunk,
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  ctl.notifyInteraction(25);
+  await new Promise((r) => setTimeout(r, 60));
+  const throttleMsgs = sent.filter((m) => m.type === 'throttle');
+  assert.equal(throttleMsgs[0]?.fps, 12);
+  assert.equal(throttleMsgs[throttleMsgs.length - 1]?.fps, 48, '交互结束必须恢复调用方基线 fps=48');
+  ctl.destroy();
+});
