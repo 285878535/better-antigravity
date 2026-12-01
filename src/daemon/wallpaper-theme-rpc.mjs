@@ -192,7 +192,10 @@ export async function dispatchSetThemeAction(rpc, rawPayload = {}, { preferredEn
   let latestCfg = null;
   try {
     const svc = await rpc.channelOrchestrator?.ensureWallpaperService?.();
-    latestCfg = typeof svc?.getConfigSync === 'function' ? svc.getConfigSync() : null;
+    if (typeof svc?.reconcileActiveLiveScene === 'function') {
+      await svc.reconcileActiveLiveScene('theme-switch', { activeTheme: effTheme }).catch(() => null);
+    }
+    latestCfg = typeof svc?.getConfigSync === 'function' ? svc.getConfigSync(effTheme) : null;
   } catch {}
   const activeSkin = detectActiveSkinFromConfig(cdp);
   const syncPayload = {
@@ -208,11 +211,14 @@ export async function dispatchSetThemeAction(rpc, rawPayload = {}, { preferredEn
     serializeJsonForEval({ type: 'wallpaper-state-sync', payload: syncPayload }),
     studioPort
   );
+  const hostApplyStmt = syncPayload.config
+    ? `try{window.__agPrismWallpaper?.applyConfig?.(${serializeJsonForEval(syncPayload.config)});}catch{}`
+    : '';
   for (const winEntry of rpc.sessionRegistry?.sessions?.values?.() || []) {
     if (!winEntry || winEntry.session?.closed || winEntry.wallpaperSkipped) continue;
     const t = rpc.resolveTrustedBroadcastContextId(winEntry);
     if (!t.ok) continue;
-    const p = { expression: `(()=>{${iframeStmt}})()`, returnByValue: true, awaitPromise: false };
+    const p = { expression: `(()=>{${hostApplyStmt}${iframeStmt}})()`, returnByValue: true, awaitPromise: false };
     if (typeof t.contextId === 'number') p.contextId = t.contextId;
     await winEntry.session.send('Runtime.evaluate', p, 2000).catch(() => {});
   }

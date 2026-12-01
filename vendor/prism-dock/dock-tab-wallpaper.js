@@ -67,7 +67,7 @@
   function resolveSlotKey(ctx, wp, cfg) {
     const rawTheme = ctx?.state?.resolvedTheme || ctx?.state?.theme || wp.effectiveSlotKey || wp.activeSlotKey || cfg.activeSlotKey;
     const curTheme = rawTheme === 'light' ? 'light' : 'dark';
-    if (ui.lastHostTheme && ui.lastHostTheme !== curTheme) ui.activeSlotKey = '';
+    if (ui.lastHostTheme && ui.lastHostTheme !== curTheme) ui.activeSlotKey = ui.selSc = '';
     ui.lastHostTheme = curTheme;
     if (cfg.syncLightDarkSlot) return 'dark';
     if (ui.activeSlotKey === 'dark' || ui.activeSlotKey === 'light') return ui.activeSlotKey;
@@ -297,7 +297,7 @@
     if (thumb.url) attachThumb(ctx, thumbMini, thumb.url, null, null);
 
     const slotSeg = makeSeg(ctx, 'slot', slotKey, [['dark', tx(ctx, 'wpSlotDark', 'Dark')], ['light', tx(ctx, 'wpSlotLight', 'Light')]], (v) => {
-      ui.activeSlotKey = v;
+      ui.activeSlotKey = v; ui.selSc = '';
       if (isObj(ctx.state?.wallpaper)) ctx.state.wallpaper.activeSlotKey = v;
       syncStoreWp(ctx, { activeSlotKey: v });
       ctx.refresh?.();
@@ -416,7 +416,6 @@
           ui.banIt = it; ui.selSc = ''; ui.scr = true; updSteam(ctx, ui.box); return;
         }
         ui.autoScanTried = false; ui.banIt = null; ui.selSc = isSc ? id : ''; ui.scr = isSc;
-        if (isSc) updSteam(ctx, ui.box);
         const r = await callWp(ctx, 'select-steam', { workshopId: id, id, slot: effSlot, autoEnable: true });
         if (r?.requiresSceneDlc) {
           ui.dlcOk = false; ui.dlcChk = true; ui.selSc = ''; ui.banIt = it; ui.scr = true;
@@ -425,7 +424,7 @@
         if (isSc && r && r.ok !== false) {
           if (r.liveScene || r.engineMode === 'live-wgc') { ctx.toast?.(tx(ctx, 'wpSceneLiveStarted', 'Live scene started'), 'ok'); updSteam(ctx, ui.box); }
           else if (r.needsBake && !r.bakedScene) ctx.toast?.(tx(ctx, 'wpSceneApplied', 'Scene selected'), 'ok');
-        }
+        } else if (isSc && r?.ok === false) ui.selSc = '';
       },
       onFav: () => void callWp(ctx, 'toggle-favorite', { key: `steam:${id}` }),
     }, scrollRoot);
@@ -618,7 +617,7 @@
   function render(container, ctx) {
     if (!container || !ctx) return;
     const kit = getUiKit(ctx); if (!kit) return;
-    resetPool(); clearNode(container); ui.box = container;
+    getWeProps()?.disposeActive?.(); resetPool(); clearNode(container); ui.box = container;
     const { wp, cfg } = getWp(ctx);
     hydrateOnce(ctx, wp, container); syncSceneDlc(ctx);
     if (ctx.state?.activeSubtab === 'gallery' || ctx.state?.activeSubtab === 'optics') ui.subtab = ctx.state.activeSubtab;

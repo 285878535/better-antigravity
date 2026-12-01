@@ -13,6 +13,77 @@
   const tx = (c, k, fb) => { try { const r = c?.t?.(k); if (typeof r === 'string' && r.trim() && r !== k) return r; } catch {} return fb || k; };
   const clr = (n) => { while (n?.firstChild) n.removeChild(n.firstChild); };
   const _st = (f, ms) => G?.setTimeout?.(f, ms), _ct = (t) => { try { G?.clearTimeout?.(t); } catch {} };
+
+  // 9 语种内建轻量词典（非 CJK 语种 0 汉字，禁独立 yue）
+  const I18N = {
+    'zh-CN': {
+      srcPrism: '已记住配置', srcWe: '继承自原版 WE', srcDef: '出厂默认',
+      syncBtn: '同步原版 WE', syncNone: '原版 WE 暂无此壁纸覆盖项',
+      syncOk: '已从原版 WE 同步配置', resetOk: '已恢复出厂默认',
+      errTitle: '场景参数未能保存', errCause: '后台服务暂时无响应或磁盘写入受阻，未保存的修改已为你保留。', errRetry: '重试保存',
+    },
+    'zh-TW': {
+      srcPrism: '已記住設定', srcWe: '繼承自原版 WE', srcDef: '出廠預設',
+      syncBtn: '同步原版 WE', syncNone: '原版 WE 暫無此桌布覆寫項',
+      syncOk: '已從原版 WE 同步設定', resetOk: '已恢復出廠預設',
+      errTitle: '場景參數未能儲存', errCause: '後台服務暫時無回應或磁碟寫入受阻，未儲存的修改已為你保留。', errRetry: '重試儲存',
+    },
+    en: {
+      srcPrism: 'Saved', srcWe: 'Imported from WE', srcDef: 'Factory default',
+      syncBtn: 'Sync from WE', syncNone: 'No custom WE overrides for this wallpaper',
+      syncOk: 'Synced settings from WE', resetOk: 'Reset to factory defaults',
+      errTitle: 'Could not save scene settings', errCause: 'The local service did not respond or disk write was blocked. Your edits are kept.', errRetry: 'Retry save',
+    },
+    ja: {
+      srcPrism: '保存済み', srcWe: 'WE から引き継ぎ', srcDef: '初期設定',
+      syncBtn: 'WE と同期', syncNone: 'この壁紙の WE カスタム設定がありません',
+      syncOk: 'WE から設定を同期しました', resetOk: '初期設定に戻しました',
+      errTitle: 'シーン設定を保存できませんでした', errCause: 'ローカルサービスが応答しないか書き込みが遮られました。編集内容は保持されています。', errRetry: '再試行',
+    },
+    ko: {
+      srcPrism: '저장됨', srcWe: 'WE에서 가져옴', srcDef: '기본값',
+      syncBtn: 'WE 동기화', syncNone: '이 배경화면의 WE 사용자 설정이 없습니다',
+      syncOk: 'WE 설정을 가져왔습니다', resetOk: '기본값으로 초기화했습니다',
+      errTitle: '장면 설정을 저장하지 못했습니다', errCause: '로컬 서비스가 응답하지 않거나 쓰기가 차단되었습니다. 수정 내용은 유지됩니다.', errRetry: '다시 저장',
+    },
+    es: {
+      srcPrism: 'Guardado', srcWe: 'Importado de WE', srcDef: 'Predeterminado',
+      syncBtn: 'Sincronizar WE', syncNone: 'Sin ajustes personalizados en WE para este fondo',
+      syncOk: 'Ajustes sincronizados desde WE', resetOk: 'Restablecido a valores iniciales',
+      errTitle: 'No se pudieron guardar los ajustes', errCause: 'El servicio local no respondió o se bloqueó la escritura. Tus cambios se conservan.', errRetry: 'Reintentar',
+    },
+    fr: {
+      srcPrism: 'Enregistré', srcWe: 'Importé de WE', srcDef: 'Par défaut',
+      syncBtn: 'Synchroniser WE', syncNone: 'Aucun réglage WE personnalisé pour ce fond',
+      syncOk: 'Réglages synchronisés depuis WE', resetOk: 'Réinitialisé par défaut',
+      errTitle: 'Impossible d\'enregistrer les réglages', errCause: 'Le service local ne répond pas ou l\'écriture est bloquée. Vos modifications sont conservées.', errRetry: 'Réessayer',
+    },
+    de: {
+      srcPrism: 'Gespeichert', srcWe: 'Aus WE übernommen', srcDef: 'Standard',
+      syncBtn: 'Aus WE laden', syncNone: 'Keine eigenen WE-Werte für dieses Hintergrundbild',
+      syncOk: 'Einstellungen aus WE übernommen', resetOk: 'Auf Standard zurückgesetzt',
+      errTitle: 'Einstellungen nicht gespeichert', errCause: 'Der lokale Dienst antwortet nicht oder Schreiben wurde blockiert. Änderungen bleiben erhalten.', errRetry: 'Erneut speichern',
+    },
+    tr: {
+      srcPrism: 'Kaydedildi', srcWe: 'WE\'den aktarıldı', srcDef: 'Varsayılan',
+      syncBtn: 'WE\'den eşitle', syncNone: 'Bu duvar kağıdı için özel WE ayarı yok',
+      syncOk: 'WE ayarları eşitlendi', resetOk: 'Varsayılanlara sıfırlandı',
+      errTitle: 'Sahne ayarları kaydedilemedi', errCause: 'Yerel hizmet yanıt vermedi veya disk yazımı engellendi. Değişikliklerin korundu.', errRetry: 'Tekrar dene',
+    },
+  };
+  const normLang = (raw) => {
+    const s = S(raw || 'zh-CN').trim().toLowerCase();
+    if (s.startsWith('zh-tw') || s.startsWith('zh-hk') || s.includes('hant')) return 'zh-TW';
+    if (s.startsWith('zh')) return 'zh-CN';
+    for (const k of ['ja', 'ko', 'es', 'fr', 'de', 'tr']) if (s.startsWith(k)) return k;
+    return 'en';
+  };
+  const ltOf = (lang) => {
+    const d = I18N[normLang(lang)] || I18N.en;
+    return (k) => d[k] || I18N.en[k] || k;
+  };
+  const isUnknownAction = (r) => B(r && r.ok === false && /unknown\s+\w+\s+action/i.test(S(r.error || '')));
+
   const mk = (c, t, a, ch) => {
     const o = obj(a) ? a : {};
     let n = fn(c?.el) ? c.el(t, o) : null;
@@ -31,7 +102,7 @@
     return n;
   };
   const dv = (c, cl, ch, ex) => mk(c, 'div', ex ? { class: cl, ...ex } : { class: cl }, ch);
-  const sp = (c, cl, text) => mk(c, 'span', cl ? { class: cl, text } : { text });
+  const sp = (c, cl, text, ex) => mk(c, 'span', ex ? { class: cl, text, ...ex } : (cl ? { class: cl, text } : { text }));
   const bt = (c, cl, text, cb, ex) => { const b = mk(c, 'button', { type: 'button', class: cl, text, ...ex }); if (cb) b.addEventListener('click', cb); return b; };
   const isWin = (c) => { const p = S(c?.state?.platform || c?.platform || (typeof process !== 'undefined' ? process.platform : '') || c?.win?.navigator?.platform || (typeof navigator !== 'undefined' ? navigator.platform : '') || ''); return !p || /^win/i.test(p); };
 
@@ -170,16 +241,27 @@
     const activeLiveScene = obj(opts.activeLiveScene) ? opts.activeLiveScene : null;
     if (!wid || !fn(callWp)) return null;
     try { container.__agWePropsDispose?.(); } catch {}
+
+    const lang = ctx.lang || ctx.state?.config?.language || 'zh-CN';
+    const lt = ltOf(lang);
     let dead = false, saveT = null, pollT = null;
-    container.__agWePropsDispose = () => { dead = true; _ct(saveT); _ct(pollT); };
 
     const wp = (act, ex, o) => callWp(act, { workshopId: wid, ...ex }, o);
     const vis = (el, on) => { if (!el) return; el.hidden = !on; if (el.style) el.style.display = on ? '' : 'none'; };
     const mb = sp(ctx, 'micro-badge is-accent', tx(ctx, 'wpSceneModeLoop'));
     const cb = sp(ctx, 'micro-badge is-muted', '');
+    const sb = sp(ctx, 'micro-badge is-muted', lt('srcDef'), { 'data-testid': 'prism-wp-we-source', 'data-props-source': 'default' });
     const wh = sp(ctx, 'ctrl-desc we-wgc-hint', tx(ctx, 'wpSceneWgcHint'));
-    vis(cb, false);
+    vis(cb, false); vis(sb, false);
+    const syncWeBtn = bt(ctx, 'btn-subtle dock-btn-sm', lt('syncBtn'), null, { disabled: true, 'data-testid': 'prism-wp-we-sync-btn' });
     const rst = bt(ctx, 'btn-subtle dock-btn-sm', tx(ctx, 'btnResetDefault', 'Reset'), null, { disabled: true, 'data-testid': 'prism-wp-we-reset' });
+    const retrySaveBtn = bt(ctx, 'btn-subtle dock-btn-sm', lt('errRetry'), null, { 'data-testid': 'prism-wp-we-retry-save' });
+    const errBox = dv(ctx, 'we-save-error', [
+      sp(ctx, 'we-save-err-title', lt('errTitle')),
+      dv(ctx, 'ctrl-desc we-save-err-cause', null, { text: lt('errCause') }),
+      retrySaveBtn,
+    ], { role: 'alert', 'data-testid': 'prism-wp-we-save-error' });
+    vis(errBox, false);
     const body = dv(ctx, 'we-props-body', [dv(ctx, 'ctrl-desc', null, { text: '...' })]);
     const modeLbl = dv(ctx, 'ctrl-desc we-mode-label', null, { text: '', 'data-testid': 'prism-wp-we-mode-label' });
     const pf = dv(ctx, 'telemetry-bar-fill we-prog-fill', null, { style: { width: '0%' } }), pt = dv(ctx, 'ctrl-desc we-prog-text', null, { text: '' });
@@ -189,23 +271,94 @@
     const rb = bt(ctx, 'btn-primary we-render-btn', tx(ctx, 'wpSceneRenderBtn'), null, { 'data-testid': 'prism-wp-we-render-btn' });
     vis(modeLbl, false); vis(pb, false); vis(swLiveBtn, false); vis(swBakedBtn, false);
     const panel = dv(ctx, 'we-props-panel', [
-      dv(ctx, 'we-props-head', [dv(ctx, 'we-props-title-wrap', [sp(ctx, 'we-props-title', steamItem.title || `Steam #${wid}`), dv(ctx, 'we-props-badges', [mb, cb]), wh]), rst]),
-      body, dv(ctx, 'we-props-foot', [modeLbl, pb, swLiveBtn, swBakedBtn, rb]),
+      dv(ctx, 'we-props-head', [
+        dv(ctx, 'we-props-title-wrap', [sp(ctx, 'we-props-title', steamItem.title || `Steam #${wid}`), dv(ctx, 'we-props-badges', [mb, cb, sb]), wh]),
+        dv(ctx, 'we-props-actions', [syncWeBtn, rst]),
+      ]),
+      errBox,
+      body,
+      dv(ctx, 'we-props-foot', [modeLbl, pb, swLiveBtn, swBakedBtn, rb]),
     ], { 'data-testid': 'prism-wp-we-props', 'data-workshop-id': wid });
     container.appendChild(panel);
 
-    const st = { props: [], values: {}, defaults: {}, dirty: {}, conds: [], groups: [], ctrls: new Map(), mode: 'baked-loop', wgcReady: false, cached: false };
-    const lang = ctx.lang || ctx.state?.config?.language || 'zh-CN';
-    const save = () => {
-      _ct(saveT);
-      const isLive = st.mode === 'live-wgc';
-      saveT = _st(() => {
-        if (dead) return;
-        const sn = { ...st.values }, dp = { ...st.dirty };
-        st.dirty = {};
-        void wp('we-scene-props-set', isLive ? { values: sn, properties: sn, liveProps: dp, livePreview: true, delayMs: 100 } : { values: sn, properties: sn }, Q);
-      }, isLive ? 100 : 320);
+    const st = {
+      props: [], values: {}, defaults: {}, dirty: {}, dirtySeq: {}, editSeq: 0,
+      saveChain: Promise.resolve(), conds: [], groups: [], ctrls: new Map(),
+      mode: 'baked-loop', wgcReady: false, cached: false,
+      propsSource: 'default', hasWeNativeOverrides: false, syncing: false,
     };
+
+    const syncSourceUi = () => {
+      const src = st.propsSource === 'we-imported' ? 'we-imported' : (st.propsSource === 'prism' ? 'prism' : 'default');
+      sb.textContent = src === 'we-imported' ? lt('srcWe') : (src === 'prism' ? lt('srcPrism') : lt('srcDef'));
+      sb.className = src === 'prism' ? 'micro-badge is-ok' : (src === 'we-imported' ? 'micro-badge is-accent' : 'micro-badge is-muted');
+      sb.setAttribute('data-props-source', src);
+      vis(sb, st.props.length > 0);
+      syncWeBtn.disabled = !st.props.length || !st.hasWeNativeOverrides || st.syncing;
+      syncWeBtn.title = st.hasWeNativeOverrides ? lt('syncBtn') : lt('syncNone');
+    };
+
+    const flushSave = () => {
+      _ct(saveT); saveT = null;
+      const run = st.saveChain.then(async () => {
+        const keys = Object.keys(st.dirty);
+        if (!keys.length) return { ok: true, skipped: true };
+        const sentDirty = {}, sentSeq = {};
+        for (const k of keys) { sentDirty[k] = st.dirty[k]; sentSeq[k] = st.dirtySeq[k]; }
+        const sentValues = { ...st.values };
+        const isLive = st.mode === 'live-wgc';
+        const payload = isLive
+          ? { values: sentValues, properties: sentValues, liveProps: sentDirty, livePreview: true, delayMs: 100 }
+          : { values: sentValues, properties: sentValues };
+        try {
+          const r = await wp('we-scene-props-set', payload, Q);
+          if (r && r.ok !== false) {
+            for (const k of keys) {
+              if (st.dirtySeq[k] === sentSeq[k]) { delete st.dirty[k]; delete st.dirtySeq[k]; }
+            }
+            st.propsSource = r.propsSource || 'prism';
+            if (r.hasWeNativeOverrides !== undefined) st.hasWeNativeOverrides = B(r.hasWeNativeOverrides);
+            if (!dead) {
+              if (!Object.keys(st.dirty).length) vis(errBox, false);
+              syncSourceUi();
+            }
+            return r;
+          }
+          if (!dead) vis(errBox, true);
+          return { ok: false, error: S(r?.error || 'save_failed') };
+        } catch (err) {
+          if (!dead) vis(errBox, true);
+          return { ok: false, error: S(err?.message || 'save_failed') };
+        }
+      });
+      st.saveChain = run.then(() => undefined, () => undefined);
+      return run;
+    };
+
+    retrySaveBtn.addEventListener('click', () => { void flushSave(); });
+
+    const scheduleSave = () => {
+      _ct(saveT);
+      saveT = _st(() => { saveT = null; void flushSave(); }, st.mode === 'live-wgc' ? 100 : 320);
+    };
+
+    const winObj = ctx.win || (typeof window !== 'undefined' ? window : G);
+    const docObj = ctx.doc || (typeof document !== 'undefined' ? document : null);
+    const onPageHide = () => { void flushSave(); };
+    const onVisChange = () => { if (docObj?.visibilityState === 'hidden') void flushSave(); };
+    try { winObj?.addEventListener?.('pagehide', onPageHide); } catch {}
+    try { docObj?.addEventListener?.('visibilitychange', onVisChange); } catch {}
+
+    container.__agWePropsDispose = () => {
+      if (dead) return;
+      void flushSave();
+      dead = true;
+      _ct(saveT); saveT = null;
+      _ct(pollT); pollT = null;
+      try { winObj?.removeEventListener?.('pagehide', onPageHide); } catch {}
+      try { docObj?.removeEventListener?.('visibilitychange', onVisChange); } catch {}
+    };
+
     const syncModeUi = () => {
       const live = st.mode === 'live-wgc';
       panel.setAttribute('data-scene-mode', st.mode);
@@ -246,7 +399,30 @@
       for (const c of st.conds) vis(c.node, evalWeCondition(c.cond, st.values));
       for (const g of st.groups) vis(g.el, (!g.cond || evalWeCondition(g.cond, st.values)) && (!g.rows.length || g.rows.some((r) => !r.hidden)));
     };
-    const setV = (k, v) => { st.values[k] = v; st.dirty[k] = v; refC(); save(); };
+    const setV = (k, v) => {
+      st.editSeq += 1;
+      st.values[k] = v;
+      st.dirty[k] = v;
+      st.dirtySeq[k] = st.editSeq;
+      refC();
+      scheduleSave();
+    };
+    const applyHydratedValues = (rawVals, nextSource, nextHasWe) => {
+      const rv = obj(rawVals) ? rawVals : {};
+      st.dirty = {}; st.dirtySeq = {};
+      for (const p of st.props) {
+        if (isDisp(p)) continue;
+        const v = own(rv, p.key) ? rv[p.key] : (own(st.defaults, p.key) ? st.defaults[p.key] : p.value);
+        const nv = p.type === 'color' ? normCol(v) : v;
+        st.values[p.key] = nv;
+        st.ctrls.get(p.key)?.(nv);
+      }
+      if (nextSource) st.propsSource = nextSource;
+      if (nextHasWe !== undefined) st.hasWeNativeOverrides = B(nextHasWe);
+      vis(errBox, false);
+      refC();
+      syncSourceUi();
+    };
     const rw = (l, c, sk) => dv(ctx, sk ? 'ctrl-row is-stacked we-prop-row' : 'ctrl-row we-prop-row', l ? [sp(ctx, 'ctrl-label', l), c] : c);
 
     const row = (p) => {
@@ -307,13 +483,58 @@
       refC();
     };
 
-    rst.addEventListener('click', () => {
-      for (const p of st.props) { if (isDisp(p)) continue; const d0 = own(st.defaults, p.key) ? st.defaults[p.key] : p.value, nv = p.type === 'color' ? normCol(d0) : d0; st.values[p.key] = st.dirty[p.key] = nv; st.ctrls.get(p.key)?.(nv); }
-      refC(); save(); ctx.toast?.(tx(ctx, 'statusSaved'), 'ok');
+    const setBusy = (btn, on) => { if (!btn) return; btn.disabled = on; btn.classList?.toggle?.('is-loading', on); };
+
+    syncWeBtn.addEventListener('click', async () => {
+      if (syncWeBtn.disabled || st.syncing) return;
+      _ct(saveT); saveT = null;
+      st.syncing = true; setBusy(syncWeBtn, true);
+      try {
+        const livePreview = st.mode === 'live-wgc';
+        let r = await wp('we-scene-props-sync-we', { lang, livePreview, delayMs: 0 }, Q);
+        if (isUnknownAction(r)) r = await wp('we-scene-props-set', { syncFromWe: true, lang, livePreview, delayMs: 0 }, Q);
+        if (dead) return;
+        if (r && r.ok !== false) {
+          applyHydratedValues(r.values || r.properties, r.propsSource || 'we-imported', true);
+          ctx.toast?.(lt('syncOk'), 'ok');
+        } else if (r?.code === 'we-native-overrides-not-found') {
+          st.hasWeNativeOverrides = false; syncSourceUi();
+          ctx.toast?.(lt('syncNone'), 'warn');
+        } else {
+          ctx.toast?.(lt('errTitle'), 'err');
+        }
+      } catch {
+        if (!dead) ctx.toast?.(lt('errTitle'), 'err');
+      } finally {
+        st.syncing = false;
+        if (!dead) { setBusy(syncWeBtn, false); syncSourceUi(); }
+      }
+    });
+
+    rst.addEventListener('click', async () => {
+      if (rst.disabled) return;
+      _ct(saveT); saveT = null;
+      setBusy(rst, true);
+      try {
+        const livePreview = st.mode === 'live-wgc';
+        let r = await wp('we-scene-props-reset', { lang, livePreview, delayMs: 0 }, Q);
+        if (isUnknownAction(r)) r = await wp('we-scene-props-set', { reset: true, lang, livePreview, delayMs: 0 }, Q);
+        if (dead) return;
+        if (r && r.ok !== false) {
+          applyHydratedValues(r.values || r.properties || st.defaults, r.propsSource || 'default', r.hasWeNativeOverrides);
+          ctx.toast?.(lt('resetOk'), 'ok');
+        } else {
+          vis(errBox, true);
+          ctx.toast?.(lt('errTitle'), 'err');
+        }
+      } catch {
+        if (!dead) { vis(errBox, true); ctx.toast?.(lt('errTitle'), 'err'); }
+      } finally {
+        if (!dead) { setBusy(rst, false); rst.disabled = !st.props.length; }
+      }
     });
 
     const setP = (pct, stg) => { vis(pb, true); const v = Math.max(0, Math.min(100, Math.round(+pct || 0))); if (pf?.style) pf.style.width = `${v}%`; pt.textContent = `${tx(ctx, 'wpSceneRendering')}${stg ? ' · ' + stg : ''} (${v}%)`; };
-    const setBusy = (btn, on) => { if (!btn) return; btn.disabled = on; btn.classList?.toggle?.('is-loading', on); };
     const doneBake = (ok, err, btn) => {
       setBusy(btn, false);
       if (ok) {
@@ -339,6 +560,8 @@
       if (btn.disabled) return;
       setBusy(btn, true); setP(5, 'opening');
       try {
+        await flushSave();
+        if (dead) return;
         const sn = { ...st.values };
         const r = await wp(action, { slot: slotKey || 'dark', values: sn, properties: sn, autoEnable: true, ...extra }, { skipRefresh: true });
         if (dead) return;
@@ -353,7 +576,10 @@
       if (swLiveBtn.disabled) return;
       setBusy(swLiveBtn, true);
       try {
-        const r = await wp('we-scene-switch-mode', { mode: 'live-wgc', slot: slotKey || 'dark', autoEnable: true }, { skipRefresh: true });
+        await flushSave();
+        if (dead) return;
+        const sn = { ...st.values };
+        const r = await wp('we-scene-switch-mode', { mode: 'live-wgc', slot: slotKey || 'dark', values: sn, properties: sn, autoEnable: true }, { skipRefresh: true });
         if (dead) return;
         if (r && r.ok !== false) {
           st.mode = 'live-wgc'; st.wgcReady = true; vis(pb, false); syncModeUi();
@@ -378,13 +604,17 @@
       st.wgcReady = wgcReady;
       st.mode = live ? 'live-wgc' : 'baked-loop';
       st.cached = B(r.cached);
+      st.propsSource = r.propsSource || 'default';
+      st.hasWeNativeOverrides = B(r.hasWeNativeOverrides);
       syncModeUi();
       st.defaults = obj(r.defaults) ? { ...r.defaults } : {};
       st.props = normSchema(r.schema || r.properties, st.defaults, lang);
       const rv = obj(r.values) ? r.values : (obj(r.properties) ? r.properties : {});
       st.values = {};
       for (const p of st.props) { if (isDisp(p)) continue; const v = own(rv, p.key) ? rv[p.key] : (own(st.defaults, p.key) ? st.defaults[p.key] : p.value); st.values[p.key] = p.type === 'color' ? normCol(v) : v; }
-      rst.disabled = !st.props.length; draw();
+      rst.disabled = !st.props.length;
+      syncSourceUi();
+      draw();
     });
     return panel;
   }
@@ -415,7 +645,10 @@
     return host.firstChild ? host : null;
   }
 
-  const api = Object.freeze({ DLC_ID, hasSceneDlc, syncSceneDlc, evalWeCondition, extractSafeText, hexToWeRgb, weRgbToHex, renderSceneDlcBanner, renderWePropsPanel, mountSceneSlot });
+  let activeDisposer = null;
+  const disposeActive = () => { const f = activeDisposer; activeDisposer = null; try { f?.(); } catch {} };
+  const prevMount = mountSceneSlot;
+  const api = Object.freeze({ DLC_ID, hasSceneDlc, syncSceneDlc, evalWeCondition, extractSafeText, hexToWeRgb, weRgbToHex, renderSceneDlcBanner, renderWePropsPanel, mountSceneSlot: (c, s, o) => { const h = prevMount(c, s, o); activeDisposer = h?.__agWePropsDispose || null; return h; }, disposeActive });
   G.__agPrismDockWeProps = api;
   if (typeof window !== 'undefined' && window && window !== G) window.__agPrismDockWeProps = api;
   if (typeof module === 'object' && module.exports) module.exports = api;

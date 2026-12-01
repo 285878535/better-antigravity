@@ -1,9 +1,11 @@
 // Obsidian Prism 通道专属本地后端服务懒启停管理器（Omni / Sidebar / Thought / Wallpaper / Suggester，无原型 Mixin）
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { OmniServer } from '../../vendor/omni-viewer/omni-server.mjs';
 import { PKG_VERSION, SIDEBAR_BINDING } from './constants.mjs';
+import { detectActiveThemeFromConfig } from './wallpaper-theme-rpc.mjs';
 
 export class ChannelServiceManager {
   constructor({
@@ -110,9 +112,12 @@ export class ChannelServiceManager {
       const factory = mod?.createWallpaperService || mod?.default;
       if (this._wallpaperStopped || typeof factory !== 'function') return null;
       const dlcDir = this._rootDir ? path.join(this._rootDir, 'dlc') : undefined;
+      const sidecarDataDir = path.join(os.homedir(), '.gemini', 'antigravity', 'sidecar_data', 'obsidian-prism');
       const svc = factory({
         logger: (m) => this._log(m),
         rootDir: this._rootDir,
+        sidecarDataDir,
+        getActiveTheme: () => detectActiveThemeFromConfig(this._getCdp?.()),
         ...(this._rootDir ? { baseDir: this._rootDir, dlcDir } : {}),
       });
       if (this._wallpaperStopped) {
