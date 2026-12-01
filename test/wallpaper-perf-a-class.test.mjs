@@ -1,0 +1,947 @@
+// Wave L Track C: Pure A-class lossless 300Hz perf, Worker live-scene decoding/Mica, interaction yield & dock-shell domBus tests
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
+import { createSettingsMiniDom } from './helpers/mini-dom.mjs';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(import.meta.dirname, '..');
+
+const opticsCss = require(path.join(ROOT, 'vendor', 'wallpaper', 'optics-css.js'));
+const opticsSurfaces = require(path.join(ROOT, 'vendor', 'wallpaper', 'optics-css-surfaces.js'));
+const opticsStages = require(path.join(ROOT, 'vendor', 'wallpaper', 'optics-css-stages.js'));
+const liveSceneMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'live-scene-stage.js'));
+const livingStageMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'living-stage.js'));
+const domBusMod = require(path.join(ROOT, 'src', 'runtime', 'dom-bus.js'));
+const enhancerMod = require(path.join(ROOT, 'host-workbench-enhancer.js'));
+const rimMod = require(path.join(ROOT, 'prism-rim-canvas.js'));
+
+function buildFramePacket({ type = 0x01, flags = 1, width = 1920, height = 1080, tsMs = 33, payload = [0, 0, 0, 1, 0x65] } = {}) {
+  const pay = Uint8Array.from(payload);
+  const buf = new ArrayBuffer(10 + pay.byteLength);
+  const dv = new DataView(buf);
+  dv.setUint8(0, type);
+  dv.setUint8(1, flags);
+  dv.setUint16(2, width, true);
+  dv.setUint16(4, height, true);
+  dv.setUint32(6, tsMs, true);
+  new Uint8Array(buf, 10).set(pay);
+  return buf;
+}
+
+function createFakeClock(start = 1000) {
+  let now = start;
+  let seq = 1;
+  const timers = new Map();
+  const rafs = new Map();
+  const setTimer = (fn, ms = 0) => {
+    const id = seq++;
+    timers.set(id, { fn, delay: Math.max(0, Number(ms) || 0), at: now + Math.max(0, Number(ms) || 0) });
+    return id;
+  };
+  const clearTimer = (id) => { timers.delete(id); };
+  const requestAnimationFrame = (fn) => { const id = seq++; rafs.set(id, fn); return id; };
+  const cancelAnimationFrame = (id) => { rafs.delete(id); };
+  const advance = (deltaMs, tickMs = 0) => {
+    const target = now + deltaMs;
+    while (now < target) {
+      let bestId = null, bestAt = Infinity;
+      for (const [id, ent] of timers.entries()) {
+        if (ent.at <= target && ent.at < bestAt) { bestAt = ent.at; bestId = id; }
+      }
+      const nextRaf = tickMs > 0 && rafs.size > 0 ? Math.min(target, now + tickMs) : Infinity;
+      if (bestId !== null && bestAt <= nextRaf) {
+        const ent = timers.get(bestId);
+        timers.delete(bestId);
+        now = ent.at;
+        ent.fn();
+      } else if (nextRaf < Infinity) {
+        now = nextRaf;
+        const list = [...rafs.entries()];
+        rafs.clear();
+        for (const [, fn] of list) fn(now);
+      } else {
+        now = target;
+      }
+    }
+    if (tickMs === 0) {
+      for (const [id, ent] of [...timers.entries()]) {
+        if (ent.at <= target) { timers.delete(id); ent.fn(); }
+      }
+    }
+  };
+  return { getNow: () => now, setNow: (v) => { now = v; }, setTimer, clearTimer, requestAnimationFrame, cancelAnimationFrame, advance, timers, rafs };
+}
+
+function createStyleStore() {
+  const map = new Map();
+  return {
+    setProperty(k, v) { const key = String(k); map.set(key, String(v)); this[key] = String(v); },
+    getPropertyValue(k) { return map.get(String(k)) || ''; },
+    removeProperty(k) { const key = String(k); map.delete(key); delete this[key]; },
+  };
+}
+
+function createCanvasDom() {
+  const { doc } = createSettingsMiniDom();
+  const origCreate = doc.createElement.bind(doc);
+  const ctxCalls = [];
+  const drawCalls = [];
+  const enhance = (el) => {
+    if (!el || el.__enh) return el;
+    el.__enh = true;
+    el.style = createStyleStore();
+    if (typeof el.insertBefore !== 'function') {
+      el.insertBefore = (c, ref) => {
+        if (typeof el.appendChild === 'function') el.appendChild(c);
+        return c;
+      };
+    }
+    return el;
+  };
+  if (typeof doc.createTextNode !== 'function') {
+    doc.createTextNode = (txt) => ({ nodeType: 3, textContent: String(txt ?? ''), data: String(txt ?? ''), parentNode: null });
+  }
+  if (typeof doc.addEventListener !== 'function') doc.addEventListener = () => {};
+  if (typeof doc.removeEventListener !== 'function') doc.removeEventListener = () => {};
+  enhance(doc.documentElement);
+  enhance(doc.head);
+  enhance(doc.body);
+  doc.createElement = (tag) => {
+    const el = enhance(origCreate(tag));
+    if (String(tag).toLowerCase() === 'canvas') {
+      el.width = 0;
+      el.height = 0;
+      el.getContext = (kind, opts) => {
+        ctxCalls.push({ el, kind, opts });
+        if (kind !== '2d') return null;
+        return {
+          imageSmoothingEnabled: true,
+          clearRect() {},
+          fillRect() {},
+          drawImage(src, x, y, w, h) { drawCalls.push({ el, src, x, y, w, h }); },
+          getImageData(_x, _y, w, h) {
+            const cw = w || el.width || 30;
+            const ch = h || el.height || 17;
+            const data = new Uint8ClampedArray(cw * ch * 4);
+            for (let i = 0; i < data.length; i += 4) {
+              data[i] = 80; data[i + 1] = 160; data[i + 2] = 240; data[i + 3] = 255;
+            }
+            return { width: cw, height: ch, data };
+          },
+        };
+      };
+    }
+    return el;
+  };
+  return { doc, ctxCalls, drawCalls };
+}
+
+function mountFiveMicaShells(doc) {
+  const topEl = doc.createElement('div'); topEl.setAttribute('data-testid', 'title-menu-bar');
+  const sideWrap = doc.createElement('div'); sideWrap.setAttribute('data-testid', 'sidebar-split');
+  const sideChild = doc.createElement('div'); sideWrap.appendChild(sideChild);
+  const auxWrap = doc.createElement('div'); auxWrap.setAttribute('data-testid', 'aux-pane-split');
+  const auxChild = doc.createElement('div'); auxWrap.appendChild(auxChild);
+  const inputEl = doc.createElement('div'); inputEl.className = 'surface-composer-card';
+  const readEl = doc.createElement('div'); readEl.setAttribute('data-ag-cs-conv-seat', '1');
+  for (const n of [topEl, sideWrap, auxWrap, inputEl, readEl]) doc.body.appendChild(n);
+  return { topEl, sideWrap, sideChild, auxWrap, auxChild, inputEl, readEl };
+}
+
+test('Top 1.1 & Top 4: CSS live-scene zero-default-blur, Mica 5-shell backdrop-filter:none without :is(::before), floating glass preserved', () => {
+  const { WALLPAPER_CSS } = opticsCss;
+  const { SURFACE_CSS_RULES } = opticsSurfaces;
+  const { STAGE_CSS_RULES } = opticsStages;
+
+  // 1) live-scene canvas defaults to filter:none and excluded from light washi filter
+  assert.ok(WALLPAPER_CSS.includes('#ag-prism-wallpaper-root canvas.ag-prism-wp-live-scene{filter:none;}'));
+  const lightMedia = SURFACE_CSS_RULES.find((r) => r.includes('filter:brightness(1.06)'));
+  assert.ok(lightMedia && lightMedia.includes('canvas:not(.ag-prism-wp-live-scene)'));
+  const liveNoBlur = SURFACE_CSS_RULES.find((r) => r.includes('canvas.ag-prism-wp-live-scene') && r.includes('filter:none !important;'));
+  const liveOptBlur = SURFACE_CSS_RULES.find((r) => r.includes('[data-ag-wp-video-blur="1"]') && r.includes('canvas.ag-prism-wp-live-scene'));
+  assert.ok(liveNoBlur && liveOptBlur);
+
+  // 2) Top 4: No ::before inside :is(...) for Mica or Eco rules
+  const micaRules = STAGE_CSS_RULES.filter((r) => r.includes('[data-ag-wp-mica="1"]'));
+  assert.ok(micaRules.length >= 10);
+  for (const r of micaRules) {
+    assert.equal(/:is\([^)]*::before/.test(r), false, `Mica rule must not embed ::before inside :is(): ${r}`);
+  }
+  const convMicaRule = micaRules.find((r) => r.includes('[data-ag-cs-conv-seat="1"]::before{backdrop-filter:none !important;'));
+  assert.ok(convMicaRule, 'Standalone top-level Mica rule for [data-ag-cs-conv-seat="1"]::before must disable backdrop-filter');
+  for (const r of micaRules) {
+    assert.ok(r.includes('backdrop-filter:none !important;'), `Every Mica persistent shell rule must explicitly include backdrop-filter:none: ${r}`);
+  }
+  const ecoBlurRules = STAGE_CSS_RULES.filter((r) => r.includes('data-ag-cs-perf-mode="performance"') && r.includes('backdrop-filter:none !important;'));
+  assert.ok(ecoBlurRules.length >= 2);
+  for (const r of ecoBlurRules) {
+    assert.equal(/:is\([^)]*::before/.test(r), false, `Eco blur rule must not embed ::before inside :is(): ${r}`);
+  }
+
+  // 3) Core floating surfaces keep default frosted glass
+  assert.ok(SURFACE_CSS_RULES.some((r) => r.includes('[data-ag-cs-overview-shell="1"]::before') && r.includes('backdrop-filter:blur(22px)')));
+  assert.ok(SURFACE_CSS_RULES.some((r) => r.includes('[role="dialog"]') && r.includes('backdrop-filter:blur(')));
+  assert.ok(SURFACE_CSS_RULES.some((r) => r.includes('[role="menu"]') && r.includes('backdrop-filter:blur(')));
+  assert.ok(SURFACE_CSS_RULES.some((r) => r.includes('[data-testid="side-question-panel"]') && r.includes('backdrop-filter:blur(')));
+  assert.ok(STAGE_CSS_RULES.some((r) => r.includes('#ag-prism-wp-plaque{') && r.includes('backdrop-filter:blur(')));
+
+  // 4) runtime-dom.js live-scene blurPx <= 2 -> filter:none & no data-ag-wp-video-blur; blurPx > 2 -> blur + attr
+  const { doc } = createCanvasDom();
+  const wpClientMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'wallpaper-client.js'));
+  class FakeWS { constructor() { this.readyState = 1; } send() {} close() {} }
+  class FakeVD { constructor() { this.state = 'configured'; } configure() {} decode() {} close() {} }
+  class FakeChunk { constructor(i) { Object.assign(this, i); } }
+  const fakeWin = {
+    document: doc, innerWidth: 1280, innerHeight: 720, setTimeout, clearTimeout, Date,
+    WebSocket: FakeWS, VideoDecoder: FakeVD, EncodedVideoChunk: FakeChunk,
+    addEventListener() {}, removeEventListener() {},
+  };
+  const client = wpClientMod.createWallpaperClient({ window: fakeWin, document: doc });
+  try {
+    client.attachRuntimeModules();
+    client.applyConfig({
+      schemaVersion: 2, enabled: true, mediaType: 'live-scene',
+      liveScene: { port: 51111, token: 'tok', width: 1280, height: 720, workshopId: '101' },
+      slotMediaMeta: { dark: { mediaType: 'live-scene', liveScene: { port: 51111, token: 'tok', width: 1280, height: 720, workshopId: '101' } } },
+      slots: { dark: { mediaType: 'live-scene', blurPx: 2, source: { kind: 'steam', steamId: '101' } } },
+    });
+    const rootEl = doc.getElementById('ag-prism-wallpaper-root');
+    assert.equal(rootEl.style.getPropertyValue('--ag-prism-wp-filter'), 'none');
+    assert.equal(doc.documentElement.getAttribute('data-ag-wp-video-blur'), null);
+
+    client.previewVisualVars({ blurPx: 6 });
+    assert.equal(rootEl.style.getPropertyValue('--ag-prism-wp-filter'), 'blur(6px)');
+    assert.equal(doc.documentElement.getAttribute('data-ag-wp-video-blur'), '1');
+  } finally {
+    client.destroy();
+  }
+});
+
+test('Top 1.2: live-scene-stage inline Blob Worker, 360ms Worker Mica (0 main-thread readback), CSP fallback & runtime fallback', async () => {
+  // Verify worker script syntax & hygiene
+  const wSrc = liveSceneMod.LIVE_SCENE_WORKER_SRC;
+  assert.equal(typeof wSrc, 'string');
+  assert.equal(/\beval\s*\(|new\s+Function\b/.test(wSrc), false);
+  assert.doesNotThrow(() => new vm.Script(wSrc));
+
+  // 1) Full Worker mode: executes LIVE_SCENE_WORKER_SRC inside a VM worker with OffscreenCanvas + bitmaprenderer + Mica
+  const clock = createFakeClock(2000);
+  const { doc, drawCalls: mainDrawCalls } = createCanvasDom();
+  doc.hasFocus = () => true;
+  doc.hidden = false;
+  const shells = mountFiveMicaShells(doc);
+  const stageEl = doc.createElement('div');
+  doc.body.appendChild(stageEl);
+
+  const workerWsList = [];
+  const transferBitmaps = [];
+  const closedFrames = [];
+  const transferredBufs = [];
+  const createdUrls = [];
+  const revokedUrls = [];
+  let transferCalls = 0;
+
+  class MockOffscreen {
+    constructor(w = 0, h = 0) { this.width = w; this.height = h; }
+    getContext(kind, opts) {
+      if (kind === 'bitmaprenderer') {
+        return { transferFromImageBitmap(bmp) { transferBitmaps.push(bmp); } };
+      }
+      if (kind === '2d') {
+        this._ctxOpts = opts;
+        return {
+          imageSmoothingEnabled: true,
+          clearRect() {},
+          drawImage() {},
+          getImageData(_x, _y, w, h) {
+            const data = new Uint8ClampedArray((w || 30) * (h || 17) * 4);
+            for (let i = 0; i < data.length; i += 4) { data[i] = 110; data[i + 1] = 150; data[i + 2] = 230; data[i + 3] = 255; }
+            return { width: w || 30, height: h || 17, data };
+          },
+        };
+      }
+      return null;
+    }
+  }
+
+  let activeWorkerHost = null;
+  class SimulatedWorker {
+    constructor(url) {
+      this.url = url;
+      this.terminated = false;
+      this.onmessage = null;
+      this.onerror = null;
+      const workerSelf = {
+        onmessage: null,
+        postMessage: (data, transfer) => {
+          if (transfer?.length) transferredBufs.push(...transfer);
+          this.onmessage?.({ data });
+        },
+        close: () => { this.terminated = true; },
+      };
+      class WorkerWS {
+        constructor(wsUrl) { this.url = wsUrl; this.readyState = 0; this.sent = []; workerWsList.push(this); }
+        send(m) { this.sent.push(JSON.parse(m)); }
+        close(code, reason) { this.readyState = 3; this.closed = { code, reason }; }
+        open() { this.readyState = 1; this.onopen?.({}); }
+        msg(d) { this.onmessage?.({ data: d }); }
+      }
+      class WorkerVD {
+        constructor({ output }) { this.output = output; this.state = 'unconfigured'; }
+        configure() { this.state = 'configured'; }
+        decode() {
+          const fr = { displayWidth: 1920, displayHeight: 1080, close() { closedFrames.push(fr); } };
+          this.output(fr);
+        }
+        close() { this.state = 'closed'; }
+      }
+      class WorkerChunk { constructor(i) { Object.assign(this, i); } }
+      const sb = {
+        self: workerSelf,
+        performance: { now: clock.getNow },
+        Date: { now: clock.getNow },
+        setTimeout: clock.setTimer,
+        clearTimeout: clock.clearTimer,
+        OffscreenCanvas: MockOffscreen,
+        WebSocket: WorkerWS,
+        VideoDecoder: WorkerVD,
+        EncodedVideoChunk: WorkerChunk,
+        createImageBitmap: (fr) => Promise.resolve({ width: fr.displayWidth, height: fr.displayHeight, close() {} }),
+        ArrayBuffer, Uint8Array, Uint8ClampedArray, DataView, Math, Number, String, JSON, encodeURIComponent,
+      };
+      vm.runInNewContext(wSrc, sb);
+      this._self = workerSelf;
+      activeWorkerHost = this;
+    }
+    postMessage(data) { this._self.onmessage?.({ data }); }
+    terminate() { this.terminated = true; }
+  }
+
+  const origCreate = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = origCreate(tag);
+    if (String(tag).toLowerCase() === 'canvas') {
+      el.transferControlToOffscreen = () => {
+        transferCalls += 1;
+        return new MockOffscreen(el.width, el.height);
+      };
+    }
+    return el;
+  };
+
+  let micaCalls = 0;
+  let firstFrameCount = 0;
+  let liveCtlRef = null;
+  const livingCtl = livingStageMod.createLivingStageController({
+    win: { document: doc }, doc, markNoTrOwned: (e) => e,
+    isDestroyed: () => false, isEnabled: () => true, isBrowserHoleActive: () => false,
+    shouldPauseDynamic: () => false, getActiveSlot: () => ({ vibe: 'ambient', advanced: {} }),
+    getThemeProfile: () => ({ isLight: false, accentRgb: [91, 137, 214] }),
+    getLayoutMetrics: () => ({ scene: 'conv' }),
+    getMediaEl: () => liveCtlRef?.canvas || null,
+    getMediaTag: () => 'LIVE_SCENE', getRenderMode: () => 'live-wgc',
+    getIsLivePaused: () => false,
+    isLiveSceneWorkerMica: () => Boolean(liveCtlRef?.isWorkerMode?.()),
+    getRootEl: () => null, getAmbientEl: () => null,
+    isPeekOrSplitActive: () => false, readAgentSignals: () => ({ phase: 'idle' }),
+    onReapplyVars: () => {}, onCuratorSync: () => {},
+  });
+
+  const fakeWin = {
+    document: doc, setTimeout: clock.setTimer, clearTimeout: clock.clearTimer, Date: { now: clock.getNow },
+    Blob: class { constructor(parts) { this.parts = parts; } },
+    URL: {
+      createObjectURL() { const u = `blob:live-${createdUrls.length + 1}`; createdUrls.push(u); return u; },
+      revokeObjectURL(u) { revokedUrls.push(u); },
+    },
+    OffscreenCanvas: MockOffscreen,
+  };
+
+  liveCtlRef = liveSceneMod.createLiveSceneController({
+    window: fakeWin, document: doc, stageEl,
+    previewUrl: 'http://127.0.0.1:18123/c1.jpg',
+    liveScene: { port: 54001, token: 'wk-tok', width: 1920, height: 1080, workshopId: '501' },
+    WorkerImpl: SimulatedWorker,
+    onFirstFrame: () => { firstFrameCount += 1; livingCtl.syncMicaLoop(); },
+    onMicaPixels: (rgba, w, h) => { micaCalls += 1; livingCtl.applyExternalMicaPixels(rgba, w, h); },
+  });
+
+  assert.equal(liveCtlRef.isWorkerMode(), true);
+  assert.equal(transferCalls, 1);
+  assert.equal(workerWsList.length, 1);
+
+  workerWsList[0].open();
+  workerWsList[0].msg(buildFramePacket({ flags: 1, tsMs: 33 }));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(transferBitmaps.length, 1, 'Worker must render via OffscreenCanvas bitmaprenderer');
+  assert.equal(closedFrames.length, 1, 'Worker must strictly close VideoFrame');
+  assert.equal(firstFrameCount, 1);
+  assert.equal(micaCalls, 1, 'First frame must emit 30x17 RGBA Mica from Worker');
+  assert.equal(transferredBufs.length, 1, 'Worker Mica buffer must use Transferable zero-copy');
+  assert.equal(livingCtl.getStatus().micaMode, 'worker');
+  assert.equal(mainDrawCalls.length, 0, 'Worker Mica must trigger 0 main-thread drawImage readbacks');
+  assert.ok(shells.topEl.style.getPropertyValue('--ag-wp-mica-top').includes('linear-gradient'));
+  assert.ok(shells.readEl.style.getPropertyValue('--ag-wp-mica-read').includes('radial-gradient'));
+
+  // Next frame at +100ms (<360ms) -> no extra Mica; at +360ms -> emits 2nd Mica
+  clock.setNow(2100);
+  workerWsList[0].msg(buildFramePacket({ flags: 0, tsMs: 133 }));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(micaCalls, 1, 'Worker Mica must throttle inside 360ms window');
+
+  clock.setNow(2400);
+  workerWsList[0].msg(buildFramePacket({ flags: 0, tsMs: 433 }));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(micaCalls, 2, 'Worker Mica must sample again once >= 360ms elapsed');
+
+  // While throttled (12fps interaction/streaming yield), Worker skips extra Mica readbacks
+  liveCtlRef.setThrottle(true);
+  clock.setNow(2900);
+  workerWsList[0].msg(buildFramePacket({ flags: 0, tsMs: 933 }));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(micaCalls, 2, 'Worker Mica must pause readback while throttled');
+  liveCtlRef.setThrottle(false);
+  clock.setNow(3000);
+  workerWsList[0].msg(buildFramePacket({ flags: 0, tsMs: 1033 }));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(micaCalls, 3, 'Worker Mica must resume once throttle clears');
+
+  liveCtlRef.destroy();
+  livingCtl.teardownAll(true);
+  assert.equal(activeWorkerHost.terminated, true);
+  assert.equal(revokedUrls.length, 1, 'destroy() must revoke Blob URL');
+
+  // 2) CSP SecurityError: Worker throws BEFORE transferControlToOffscreen -> 0 transfer calls, same canvas fallback
+  let cspTransferCalls = 0;
+  let cspRevoked = 0;
+  const mainWsList = [];
+  class MainWS { constructor(u) { this.url = u; this.readyState = 1; this.sent = []; mainWsList.push(this); } send(m) { this.sent.push(JSON.parse(m)); } close() {} }
+  class MainVD { constructor() { this.state = 'configured'; } configure() {} decode() {} close() {} }
+  class MainChunk { constructor(i) { Object.assign(this, i); } }
+  const stage2 = doc.createElement('div');
+  doc.body.appendChild(stage2);
+  doc.createElement = (tag) => {
+    const el = origCreate(tag);
+    if (String(tag).toLowerCase() === 'canvas') {
+      el.transferControlToOffscreen = () => { cspTransferCalls += 1; return new MockOffscreen(); };
+    }
+    return el;
+  };
+  const cspCtl = liveSceneMod.createLiveSceneController({
+    window: {
+      ...fakeWin,
+      URL: { createObjectURL: () => 'blob:csp', revokeObjectURL: () => { cspRevoked += 1; } },
+      WebSocket: MainWS, VideoDecoder: MainVD, EncodedVideoChunk: MainChunk,
+    },
+    document: doc, stageEl: stage2,
+    liveScene: { port: 54002, token: 'csp-tok', workshopId: '502' },
+    WorkerImpl: class { constructor() { throw new Error('SecurityError: CSP blocked blob worker'); } },
+  });
+  assert.equal(cspCtl.isWorkerMode(), false, 'CSP throw must cleanly fall back to main thread');
+  assert.equal(cspTransferCalls, 0, 'transferControlToOffscreen must NOT be called if Worker ctor throws');
+  assert.equal(cspRevoked, 1, 'CSP throw must still revoke created Blob URL');
+  assert.equal(mainWsList.length, 1);
+  cspCtl.destroy();
+
+  // 3) Runtime Worker fallback -> swaps canvas & invokes onCanvasSwap
+  let swappedPair = null;
+  let fbWorker = null;
+  const stage3 = doc.createElement('div');
+  doc.body.appendChild(stage3);
+  const rtCtl = liveSceneMod.createLiveSceneController({
+    window: { ...fakeWin, WebSocket: MainWS, VideoDecoder: MainVD, EncodedVideoChunk: MainChunk },
+    document: doc, stageEl: stage3,
+    liveScene: { port: 54003, token: 'fb-tok', workshopId: '503' },
+    WorkerImpl: class {
+      constructor() { fbWorker = this; this.terminated = false; }
+      postMessage() {}
+      terminate() { this.terminated = true; }
+    },
+    onCanvasSwap: (nx, pv) => { swappedPair = { nx, pv }; },
+  });
+  const oldCv = rtCtl.canvas;
+  assert.equal(rtCtl.isWorkerMode(), true);
+  fbWorker.onmessage({ data: { type: 'fallback', reason: 'worker-webcodecs-unavailable' } });
+  assert.equal(rtCtl.isWorkerMode(), false);
+  assert.equal(fbWorker.terminated, true);
+  assert.ok(swappedPair && swappedPair.pv === oldCv && swappedPair.nx === rtCtl.canvas && swappedPair.nx !== oldCv);
+  rtCtl.destroy();
+});
+
+test('Top 1.2 & 1.3: Hot-switch keeps WS/Decoder/canvas alive, interaction & streaming yield 12fps->200ms->30fps, static vibe blocks mouse', () => {
+  const clock = createFakeClock(5000);
+  const { doc } = createCanvasDom();
+  doc.hasFocus = () => true;
+  doc.hidden = false;
+  const docLs = new Map();
+  doc.addEventListener = (t, fn) => { if (!docLs.has(t)) docLs.set(t, new Set()); docLs.get(t).add(fn); };
+  doc.removeEventListener = (t, fn) => { docLs.get(t)?.delete(fn); };
+  const fireDoc = (t, ev = {}) => { for (const fn of [...(docLs.get(t) || [])]) fn(ev); };
+
+  let streaming = false;
+  const wsList = [];
+  const decList = [];
+  class FakeWS {
+    constructor(u) { this.url = u; this.readyState = 1; this.sent = []; this.closed = null; wsList.push(this); }
+    send(m) { this.sent.push(JSON.parse(m)); }
+    close(code, reason) { this.readyState = 3; this.closed = { code, reason }; }
+    emitOpen() { this.readyState = 1; this.onopen?.({}); }
+    emitMsg(d) { this.onmessage?.({ data: d }); }
+  }
+  class FakeVD {
+    constructor({ output }) { this.output = output; this.state = 'unconfigured'; this.closed = false; decList.push(this); }
+    configure() { this.state = 'configured'; }
+    decode() { this.output({ displayWidth: 1280, displayHeight: 720, close() {} }); }
+    close() { this.state = 'closed'; this.closed = true; }
+  }
+  class FakeChunk { constructor(i) { Object.assign(this, i); } }
+
+  const fakeWin = {
+    document: doc, innerWidth: 1000, innerHeight: 500,
+    setTimeout: clock.setTimer, clearTimeout: clock.clearTimer, Date: { now: clock.getNow },
+    __agDomBus: { isStreaming: () => streaming },
+    WebSocket: FakeWS, VideoDecoder: FakeVD, EncodedVideoChunk: FakeChunk,
+    addEventListener() {}, removeEventListener() {},
+  };
+
+  const wpClientMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'wallpaper-client.js'));
+  const client = wpClientMod.createWallpaperClient({ window: fakeWin, document: doc });
+  try {
+    client.attachRuntimeModules();
+    client.applyConfig({
+      schemaVersion: 2, enabled: true, mediaType: 'live-scene',
+      liveScene: { port: 55001, token: 'hot-tok', switchSeq: 1, width: 1280, height: 720, workshopId: '1001' },
+      slotMediaMeta: { dark: { mediaType: 'live-scene', previewUrl: 'http://127.0.0.1:18000/a.jpg', liveScene: { port: 55001, token: 'hot-tok', switchSeq: 1, workshopId: '1001' } } },
+      slots: { dark: { mediaType: 'live-scene', vibe: 'ambient', source: { kind: 'steam', steamId: '1001' } } },
+    });
+    assert.equal(wsList.length, 1);
+    assert.equal(decList.length, 1);
+    const cv1 = doc.querySelector('canvas.ag-prism-wp-live-scene');
+    wsList[0].emitOpen();
+    wsList[0].emitMsg(buildFramePacket({ flags: 1, tsMs: 33 }));
+    clock.advance(270);
+
+    // Hot-switch to workshopId 1002 / switchSeq 2 on SAME port & token -> 0 WS close, 0 new WS, 0 new Decoder, SAME canvas
+    client.applyConfig({
+      schemaVersion: 2, enabled: true, mediaType: 'live-scene',
+      liveScene: { port: 55001, token: 'hot-tok', switchSeq: 2, width: 1280, height: 720, workshopId: '1002' },
+      slotMediaMeta: { dark: { mediaType: 'live-scene', previewUrl: 'http://127.0.0.1:18000/b.jpg', liveScene: { port: 55001, token: 'hot-tok', switchSeq: 2, workshopId: '1002' } } },
+      slots: { dark: { mediaType: 'live-scene', vibe: 'ambient', source: { kind: 'steam', steamId: '1002' } } },
+    });
+    assert.equal(wsList.length, 1, 'Hot-switch must NOT open a second WebSocket');
+    assert.equal(wsList[0].closed, null, 'Hot-switch must NOT close existing WebSocket');
+    assert.equal(decList.length, 1, 'Hot-switch must NOT recreate VideoDecoder');
+    assert.equal(decList[0].closed, false);
+    assert.equal(doc.querySelector('canvas.ag-prism-wp-live-scene'), cv1, 'Hot-switch must reuse canvas');
+    const coverB = doc.querySelector('img.ag-prism-wp-live-cover');
+    assert.ok(coverB && coverB.src.includes('b.jpg') && coverB.style.opacity === '1');
+
+    // Bridge announces switching -> old frames stay behind cover; then streaming + keyframe -> fades out cover
+    wsList[0].emitMsg(JSON.stringify({ type: 'scene_state', workshopId: '1002', switchSeq: 2, status: 'switching' }));
+    wsList[0].emitMsg(buildFramePacket({ flags: 1, tsMs: 66 }));
+    assert.equal(coverB.style.opacity, '1', 'Cover must stay visible while status === switching');
+    wsList[0].emitMsg(JSON.stringify({ type: 'scene_state', workshopId: '1002', switchSeq: 2, status: 'streaming' }));
+    wsList[0].emitMsg(buildFramePacket({ flags: 1, tsMs: 99 }));
+    assert.equal(coverB.style.opacity, '0', 'New scene frame after streaming must fade out cover');
+    clock.advance(270);
+    assert.equal(doc.querySelector('img.ag-prism-wp-live-cover'), null);
+
+    // Interaction yield: scroll -> throttle 12fps -> 200ms later -> 30fps
+    wsList[0].sent.length = 0;
+    fireDoc('scroll');
+    assert.deepEqual(wsList[0].sent, [{ type: 'throttle', fps: 12 }]);
+    clock.advance(199);
+    assert.equal(wsList[0].sent.length, 1);
+    clock.advance(1);
+    assert.deepEqual(wsList[0].sent, [{ type: 'throttle', fps: 12 }, { type: 'throttle', fps: 30 }]);
+
+    // Streaming yield: stays at 12fps until streaming ends
+    wsList[0].sent.length = 0;
+    streaming = true;
+    fireDoc('keydown');
+    assert.deepEqual(wsList[0].sent, [{ type: 'throttle', fps: 12 }]);
+    clock.advance(250);
+    assert.equal(wsList[0].sent.length, 1, 'Must remain throttled at 12fps while streaming');
+    streaming = false;
+    client.syncVideoPlayback();
+    assert.deepEqual(wsList[0].sent, [{ type: 'throttle', fps: 12 }, { type: 'throttle', fps: 30 }]);
+
+    // vibe === 'static': unbinds pointermove and never sends mouse packets
+    wsList[0].sent.length = 0;
+    client.previewVisualVars({ vibe: 'static' });
+    assert.equal((docLs.get('pointermove')?.size || 0), 0, 'vibe=static must unbind pointermove listener');
+    fireDoc('pointermove', { clientX: 400, clientY: 200 });
+    assert.equal(wsList[0].sent.filter((m) => m.type === 'mouse').length, 0);
+  } finally {
+    client.destroy();
+  }
+});
+
+test('Top 2: living-stage Mica 360ms interval, 5-shell node cache, willReadFrequently, stream & keydown pause', () => {
+  const { doc, ctxCalls } = createCanvasDom();
+  doc.hasFocus = () => true;
+  doc.hidden = false;
+  const shells = mountFiveMicaShells(doc);
+
+  let qsaCount = 0;
+  const origQsa = doc.querySelectorAll.bind(doc);
+  doc.querySelectorAll = (sel) => { qsaCount += 1; return origQsa(sel); };
+
+  const docLs = new Map();
+  doc.addEventListener = (t, fn) => { if (!docLs.has(t)) docLs.set(t, new Set()); docLs.get(t).add(fn); };
+  doc.removeEventListener = (t, fn) => { docLs.get(t)?.delete(fn); };
+
+  let streaming = false;
+  const vid = doc.createElement('video');
+  vid.readyState = 4;
+  vid.paused = false;
+
+  const ctl = livingStageMod.createLivingStageController({
+    win: { document: doc, __agDomBus: { isStreaming: () => streaming } },
+    doc, markNoTrOwned: (e) => e,
+    isDestroyed: () => false, isEnabled: () => true, isBrowserHoleActive: () => false,
+    shouldPauseDynamic: () => false, getActiveSlot: () => ({ vibe: 'ambient', advanced: {} }),
+    getThemeProfile: () => ({ isLight: false, accentRgb: [91, 137, 214] }),
+    getLayoutMetrics: () => ({ scene: 'conv' }),
+    getMediaEl: () => vid, getMediaTag: () => 'VIDEO', getRenderMode: () => 'http',
+    getRootEl: () => null, getAmbientEl: () => null,
+    isPeekOrSplitActive: () => false, readAgentSignals: () => ({ phase: 'idle' }),
+    onReapplyVars: () => {}, onCuratorSync: () => {},
+  });
+
+  try {
+    ctl.syncMicaLoop();
+    assert.ok(ctxCalls.some((c) => c.kind === '2d' && c.opts?.willReadFrequently === true), 'micaCanvas1 must request willReadFrequently:true');
+    const qsaAfterFirst = qsaCount;
+
+    // Subsequent external Mica updates reuse 5-shell cache -> 0 extra querySelectorAll!
+    const rgba = new Uint8ClampedArray(30 * 17 * 4).fill(200);
+    assert.equal(ctl.applyExternalMicaPixels(rgba, 30, 17), true);
+    assert.equal(qsaCount, qsaAfterFirst, 'Cached 5 shell nodes must avoid repeated querySelectorAll');
+
+    // Detaching one shell node invalidates its cache entry and re-queries cleanly
+    shells.inputEl.remove();
+    const newInput = doc.createElement('div'); newInput.className = 'surface-composer-card';
+    doc.body.appendChild(newInput);
+    assert.equal(ctl.applyExternalMicaPixels(rgba, 30, 17), true);
+    assert.ok(qsaCount > qsaAfterFirst, 'Detached shell node must trigger cache refresh');
+    assert.ok(newInput.style.getPropertyValue('--ag-wp-mica-input').includes('linear-gradient'));
+
+    // Streaming pauses Mica updates
+    streaming = true;
+    assert.equal(ctl.applyExternalMicaPixels(rgba, 30, 17), false, 'Streaming must freeze Mica updates');
+    streaming = false;
+
+    // Keydown cooldown pauses Mica updates
+    for (const fn of [...(docLs.get('keydown') || [])]) fn({});
+    assert.equal(ctl.applyExternalMicaPixels(rgba, 30, 17), false, 'Keydown cooldown must freeze Mica updates');
+  } finally {
+    ctl.teardownAll(true);
+    assert.equal((docLs.get('scroll')?.size || 0), 0, 'teardownAll must unbind scroll');
+    assert.equal((docLs.get('keydown')?.size || 0), 0, 'teardownAll must unbind keydown');
+  }
+});
+
+test('Top 3: 300Hz quality cap (<=120fps) in conv-aura & prism-rim-canvas, and 250ms streamBusy throttle in host-workbench-enhancer', () => {
+  // 1) conv-aura quality mode 300Hz cap <= 120fps
+  {
+    const convAuraSrc = fs.readFileSync(path.join(ROOT, 'conv-aura.js'), 'utf8');
+    const clock = createFakeClock(1000);
+    const { doc } = createCanvasDom();
+    doc.hidden = false;
+    doc.hasFocus = () => true;
+    doc.documentElement.setAttribute('data-ag-cs-perf-mode', 'quality');
+    doc.documentElement.dataset = { agCsPerfMode: 'quality' };
+    const seat = doc.createElement('div');
+    const cv = doc.createElement('div');
+    cv.setAttribute('data-testid', 'conversation-view');
+    const stopBtn = doc.createElement('button');
+    stopBtn.setAttribute('data-testid', 'stop-button');
+    cv.appendChild(stopBtn);
+    seat.appendChild(cv);
+    doc.body.appendChild(seat);
+    seat.clientWidth = 900; seat.clientHeight = 600;
+    cv.clientWidth = 900; cv.clientHeight = 600;
+    const sb = {
+      document: doc, devicePixelRatio: 2,
+      performance: { now: clock.getNow },
+      requestAnimationFrame: clock.requestAnimationFrame,
+      cancelAnimationFrame: clock.cancelAnimationFrame,
+      setTimeout: clock.setTimer, clearTimeout: clock.clearTimer,
+      ResizeObserver: class { observe() {} disconnect() {} },
+      MutationObserver: class { observe() {} disconnect() {} },
+      addEventListener() {}, removeEventListener() {},
+      WeakSet, Set, Map, Array, Object, Math, Number, String, Boolean, Date, Promise,
+    };
+    sb.window = sb.globalThis = sb;
+    vm.runInNewContext(convAuraSrc, sb);
+
+    let draws = 0;
+    const ctl = sb.__agPrismConvAura.createConvAuraController({
+      isDestroyed: () => false, isHomeRippleEnabled: () => true,
+      isMotionStandardOrUltra: () => true, isDarkTheme: () => true,
+      getMinFrameGapMs: () => 0, getAmbientIntensity: () => 1,
+      getSpectrumMode: () => 'default', isWindowFocused: () => true,
+      rippleCore: {
+        mountBrandHorizonGlow: (c) => ({
+          mode: 'webgl2',
+          resize(w, h, d) { c.width = Math.max(1, Math.round(w * d)); c.height = Math.max(1, Math.round(h * d)); },
+          invalidate() {}, clear() {}, draw() { draws += 1; }, drawStaticSnapshot() { draws += 1; }, dispose() {},
+        }),
+      },
+      setAttrIfChanged: (el, k, v) => el.setAttribute(k, v),
+      runGuardedMut: (fn) => fn(),
+    });
+    ctl.sync();
+    const before = draws;
+    clock.advance(1000, 3.333); // 300Hz
+    const fps = draws - before;
+    assert.ok(fps <= 120, `conv-aura in quality mode at 300Hz must stay <= 120fps, got ${fps}`);
+    ctl.unmount();
+  }
+
+  // 2) prism-rim-canvas quality mode 300Hz cap <= 120fps
+  {
+    const clock = createFakeClock(1000);
+    const { doc } = createCanvasDom();
+    doc.hidden = false;
+    doc.documentElement.setAttribute('data-ag-cs-perf-mode', 'quality');
+    const box = doc.createElement('div');
+    box.setAttribute('data-ag-cs-prism-box', '1');
+    box.getBoundingClientRect = () => ({ left: 100, top: 100, right: 500, bottom: 300, width: 400, height: 200 });
+    doc.body.appendChild(box);
+    let paintCount = 0;
+    const origCreate = doc.createElement.bind(doc);
+    doc.createElement = (tag) => {
+      const el = origCreate(tag);
+      if (String(tag).toLowerCase() === 'canvas') {
+        el.getContext = () => ({
+          clearRect() {}, save() {}, restore() {}, translate() {}, beginPath() {}, roundRect() {},
+          moveTo() {}, arcTo() {}, closePath() {},
+          stroke() { paintCount += 1; },
+          createRadialGradient: () => ({ addColorStop() {} }),
+        });
+      }
+      return el;
+    };
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCaf = globalThis.cancelAnimationFrame;
+    const prevSetT = globalThis.setTimeout;
+    const prevClrT = globalThis.clearTimeout;
+    const prevPerf = globalThis.performance;
+    globalThis.document = doc;
+    globalThis.window = {
+      document: doc, devicePixelRatio: 1,
+      addEventListener() {}, removeEventListener() {},
+      getComputedStyle: () => ({ borderTopLeftRadius: '10px', getPropertyValue: () => '' }),
+    };
+    globalThis.requestAnimationFrame = clock.requestAnimationFrame;
+    globalThis.cancelAnimationFrame = clock.cancelAnimationFrame;
+    globalThis.setTimeout = clock.setTimer;
+    globalThis.clearTimeout = clock.clearTimer;
+    globalThis.performance = { now: clock.getNow };
+    let ctl = null;
+    try {
+      ctl = rimMod.createPrismRimCanvasController({
+        isDestroyed: () => false, isDarkTheme: () => true, motionReduced: () => false,
+        getMinFrameGapMs: () => 0, getAmbientIntensity: () => 1, getAccentTone: () => 'default',
+        canMountRealCanvas: () => true,
+        setAttrIfChanged: (el, k, v) => el.setAttribute(k, v),
+        runGuardedMut: (fn) => fn(),
+      });
+      for (let i = 0; i < 300; i++) {
+        ctl.onPointerMove({ clientX: 150 + (i % 200), clientY: 180, target: box });
+        clock.advance(3.333, 3.333);
+      }
+      assert.ok(paintCount > 0 && paintCount <= 122, `prism-rim-canvas quality 300Hz must cap <= 120fps, got ${paintCount}`);
+    } finally {
+      ctl?.teardown();
+      globalThis.document = prevDoc; globalThis.window = prevWin;
+      globalThis.requestAnimationFrame = prevRaf; globalThis.cancelAnimationFrame = prevCaf;
+      globalThis.setTimeout = prevSetT; globalThis.clearTimeout = prevClrT;
+      globalThis.performance = prevPerf;
+    }
+  }
+
+  // 3) host-workbench-enhancer syncSubagentRunningAmbient 250ms streamBusy vs 120ms idle
+  {
+    const { doc } = createSettingsMiniDom();
+    const win = {
+      document: doc, innerWidth: 1440, innerHeight: 900,
+      addEventListener() {}, removeEventListener() {},
+      requestAnimationFrame: (fn) => setTimeout(fn, 0),
+      cancelAnimationFrame: (id) => clearTimeout(id),
+      getComputedStyle: () => ({ getPropertyValue: () => '' }),
+      navigator: { language: 'en-US' },
+    };
+    const bus = domBusMod.createInstance(doc, win);
+    win.__agDomBus = bus;
+    const subNode = doc.createElement('div'); subNode.setAttribute('data-testid', 'subagent-node');
+    const spin = doc.createElement('span'); spin.setAttribute('data-testid', 'status-loading-spinner');
+    subNode.appendChild(spin); doc.body.appendChild(subNode);
+    let ambientScans = 0;
+    const origQsa = doc.querySelectorAll.bind(doc);
+    doc.querySelectorAll = (sel) => {
+      if (String(sel).includes('subagent-node')) ambientScans += 1;
+      return origQsa(sel);
+    };
+    let fakeNow = 2000;
+    const ctl = enhancerMod.createHostEnhancerController({ doc, win, getLang: () => 'en', isConvRunning: () => true, now: () => fakeNow });
+    try {
+      ctl.sync();
+      assert.equal(ambientScans, 1);
+      // Streaming active -> 250ms throttle window
+      bus.setStreaming(true);
+      fakeNow += 150;
+      ctl.sync({ c: true });
+      assert.equal(ambientScans, 1, 'During streaming, 150ms (<250ms) must stay throttled');
+      fakeNow += 99;
+      ctl.sync({ c: true });
+      assert.equal(ambientScans, 1, 'During streaming, 249ms (<250ms) must stay throttled');
+      fakeNow += 1;
+      ctl.sync({ c: true });
+      assert.equal(ambientScans, 2, 'During streaming, >=250ms must run');
+    } finally {
+      ctl.destroy();
+      bus.dispose(doc, win);
+    }
+  }
+});
+
+test('Top 5: dock-shell subscribes to domBus (0 extra MO), narrow MO fallback without bus, and clrTab disposes WE props on draw/close/destroy', () => {
+  const bridgesSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'prism-dock', 'dock-bridges.js'), 'utf8');
+  const shellSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'prism-dock', 'dock-shell.js'), 'utf8');
+
+  // 1) With domBus: 0 standalone MutationObserver instances, subscribes prism-dock-trig (low/160ms) & prism-dock-theme, unsubscribes on destroy
+  {
+    const { doc } = createCanvasDom();
+    const toolbar = doc.createElement('div');
+    toolbar.setAttribute('data-testid', 'pane-titlebar-toolbar');
+    doc.body.appendChild(toolbar);
+
+    const subs = [];
+    const unsubs = [];
+    let moCreated = 0;
+    const fakeBus = {
+      subscribe(id, fn, opts) {
+        subs.push({ id, fn, opts });
+        return () => { unsubs.push(id); };
+      },
+    };
+    const sb = {
+      document: doc,
+      __agPrismDomBus: fakeBus,
+      MutationObserver: class { constructor() { moCreated += 1; } observe() {} disconnect() {} },
+      setTimeout, clearTimeout,
+      addEventListener() {}, removeEventListener() {},
+      navigator: { language: 'en-US', platform: 'Win32' },
+    };
+    sb.window = sb.globalThis = sb;
+    vm.runInNewContext(bridgesSrc, sb);
+    vm.runInNewContext(shellSrc, sb);
+
+    const dock = sb.__agPrismDock;
+    assert.equal(moCreated, 0, 'dock-shell must create 0 standalone MutationObservers when domBus is available');
+    const trigSub = subs.find((s) => s.id === 'prism-dock-trig');
+    const themeSub = subs.find((s) => s.id === 'prism-dock-theme');
+    assert.ok(trigSub && trigSub.opts.priority === 'low' && trigSub.opts.throttleMs === 160);
+    assert.ok(themeSub && themeSub.opts.priority === 'high');
+
+    // Verify __agWePropsDispose runs on draw (tab switch), close(), and destroy()
+    let disposeCount = 0;
+    sb.__agPrismDockModules.wallpaper = {
+      render(container) {
+        const slot = doc.createElement('div');
+        slot.setAttribute('data-testid', 'prism-wp-we-slot');
+        slot.__agWePropsDispose = () => { disposeCount += 1; };
+        container.appendChild(slot);
+      },
+    };
+    sb.__agPrismDockModules.appearance = { render() {} };
+
+    dock.open({ tab: 'wallpaper' });
+    dock.switchTab('appearance');
+    assert.equal(disposeCount, 1, 'draw/switchTab must invoke __agWePropsDispose via clrTab()');
+
+    dock.switchTab('wallpaper');
+    dock.close({ immediate: true });
+    assert.equal(disposeCount, 2, 'close() must invoke __agWePropsDispose via clrTab()');
+
+    dock.open({ tab: 'wallpaper' });
+    dock.destroy();
+    assert.equal(disposeCount, 3, 'destroy() must invoke __agWePropsDispose via close()->clrTab()');
+    assert.equal(unsubs.includes('prism-dock-trig'), true);
+    assert.equal(unsubs.includes('prism-dock-theme'), true);
+  }
+
+  // 2) Without domBus: fallback MO observes toolbar parent (narrow scope), NOT document.body
+  {
+    const { doc } = createCanvasDom();
+    const headerWrap = doc.createElement('div');
+    headerWrap.className = 'titlebar-wrap';
+    const toolbar = doc.createElement('div');
+    toolbar.setAttribute('data-testid', 'pane-titlebar-toolbar');
+    headerWrap.appendChild(toolbar);
+    doc.body.appendChild(headerWrap);
+
+    const observedTargets = [];
+    const sb = {
+      document: doc,
+      MutationObserver: class {
+        observe(target, opts) { observedTargets.push({ target, opts }); }
+        disconnect() {}
+      },
+      setTimeout, clearTimeout,
+      addEventListener() {}, removeEventListener() {},
+      navigator: { language: 'en-US', platform: 'Win32' },
+    };
+    sb.window = sb.globalThis = sb;
+    vm.runInNewContext(bridgesSrc, sb);
+    vm.runInNewContext(shellSrc, sb);
+
+    const childObs = observedTargets.find((x) => x.opts?.childList === true);
+    assert.ok(childObs, 'Fallback MO must still observe childList');
+    assert.equal(childObs.target, headerWrap, 'Fallback MO must narrow scope to toolbar parentNode instead of document.body');
+    sb.__agPrismDock.destroy();
+  }
+
+  // 3) Real domBus integration: prism-dock-theme reacts to html theme attr & prism-dock-trig unsubscribes to 0 subscribers on destroy
+  {
+    const { doc } = createCanvasDom();
+    const toolbar = doc.createElement('div');
+    toolbar.setAttribute('data-testid', 'pane-titlebar-toolbar');
+    doc.body.appendChild(toolbar);
+    const mos = [];
+    const sb = {
+      document: doc,
+      MutationObserver: class {
+        constructor(cb) { this.cb = cb; this.target = null; this.opts = null; mos.push(this); }
+        observe(target, opts) { this.target = target; this.opts = opts; }
+        disconnect() { this.target = null; }
+      },
+      setTimeout, clearTimeout,
+      addEventListener() {}, removeEventListener() {},
+      navigator: { language: 'en-US', platform: 'Win32' },
+    };
+    sb.window = sb.globalThis = sb;
+    const realBus = domBusMod.createInstance(doc, sb);
+    sb.__agPrismDomBus = realBus;
+    vm.runInNewContext(bridgesSrc, sb);
+    vm.runInNewContext(shellSrc, sb);
+    assert.equal(realBus.getDebugState().subscriberCount, 2, 'Real domBus must register prism-dock-theme + prism-dock-trig');
+    doc.documentElement.setAttribute('data-ag-cs-theme', 'light');
+    const attrMo = mos.find((m) => m.opts?.attributes === true && m.target === doc.documentElement);
+    assert.ok(attrMo, 'Real domBus must observe root attributes for prism-dock-theme');
+    attrMo.cb([{ type: 'attributes', target: doc.documentElement, attributeName: 'data-ag-cs-theme' }]);
+    assert.equal(sb.__agPrismDock.getState().theme, 'light', 'Real domBus must deliver html theme attribute changes to dock-shell');
+    sb.__agPrismDock.destroy();
+    assert.equal(realBus.getDebugState().subscriberCount, 0, 'destroy() must unsubscribe both real domBus subscriptions');
+    realBus.dispose(doc, sb);
+  }
+});

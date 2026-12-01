@@ -1,7 +1,7 @@
-// Obsidian Prism — Channel 7 L1 WebCodecs Live Scene Stage Controller
-// Streams H.264 Annex-B frames from local WGC bridge (ws://127.0.0.1:<port>/stream) into native VideoDecoder -> <canvas>,
-// with instant cover <img> fade-out on first frame, strict frame.close() (0 VRAM leak), backoff reconnect,
-// 33ms throttled normalized mouse passthrough and pause/resume power saving.
+// Obsidian Prism - Channel 7 L1 WebCodecs Live Scene Stage Controller
+// Streams H.264 Annex-B frames from local WGC bridge (ws://127.0.0.1:<port>/stream) into OffscreenCanvas Worker
+// (with CSP/runtime main-thread fallback), 360ms Worker Mica downsampling, hot-switch without WS teardown,
+// interaction/streaming 12fps<->30fps adaptive yield, strict frame.close() (0 VRAM leak) and backoff reconnect.
 
 (function (root) {
   'use strict';
@@ -13,6 +13,9 @@
   const BACKOFF_MS = [300, 600, 1200, 2400, 5000];
   const MOUSE_THROTTLE_MS = 33;
   const COVER_FADE_MS = 260;
+  const HOT_SWITCH_GUARD_MS = 2500;
+  const INTERACTION_HOLD_MS = 200;
+  const MICA_WORKER_INTERVAL_MS = 360;
   const CODEC_PRIMARY = 'avc1.42E01F';
   const CODEC_FALLBACK = 'avc1.640028';
   const NO_TR_ATTRS = [
@@ -67,6 +70,30 @@
     return { type, flags, isKey, width, height, tsMs, payload };
   }
 
+  // Compact inline Blob Worker source (pure static string)
+  const LIVE_SCENE_WORKER_SRC = [
+    "'use strict';",
+    "var H=10,TV=1,BO=[300,600,1200,2400,5000],C1='avc1.42E01F',C2='avc1.640028';",
+    "var cv=null,bCtx=null,c2d=null,m1=null,mx1=null,m2=null,mx2=null;",
+    "var ws=null,dec=null,ac=C1,port=0,tok='',lw=0,lh=0,dead=0,pa=0,th=0,wk=1,fs=0,hs=0,swg=0,sq=0,ra=0,rt=null,dc=0,mInt=360,lMica=0,bBusy=0;",
+    "var pm=(o,tr)=>{try{tr?self.postMessage(o,tr):self.postMessage(o)}catch{}};",
+    "var nw=()=>typeof performance!=='undefined'&&performance.now?performance.now():Date.now();",
+    "var clT=()=>{if(rt!==null){try{clearTimeout(rt)}catch{}rt=null}};",
+    "var clD=()=>{if(!dec)return;var d=dec;dec=null;try{if(d.state!=='closed'&&d.close)d.close()}catch{}};",
+    "var clW=(r)=>{if(!ws)return;var s=ws;ws=null;try{s.onopen=s.onmessage=s.onerror=s.onclose=null;s.close(1000,r||'close')}catch{}};",
+    "var snd=(o)=>{if(dead||!ws||ws.readyState!==1)return 0;try{ws.send(JSON.stringify(o));return 1}catch{return 0}};",
+    "var fb=(r)=>{if(dead)return;dead=1;clT();clW('fallback');clD();pm({type:'fallback',reason:String(r||'worker-error')});try{self.close&&self.close()}catch{}};",
+    "var smpMica=(fr)=>{if(dead||pa||swg||typeof OffscreenCanvas!=='function')return;var n=nw();if(lMica>0&&(th||n-lMica<mInt))return;try{if(!m1){m1=new OffscreenCanvas(240,135);mx1=m1.getContext('2d',{willReadFrequently:true});if(mx1)mx1.imageSmoothingEnabled=true}if(!m2){m2=new OffscreenCanvas(30,17);mx2=m2.getContext('2d',{willReadFrequently:true});if(mx2)mx2.imageSmoothingEnabled=true}if(!mx1||!mx2)return;mx1.clearRect(0,0,240,135);mx1.drawImage(fr,0,0,240,135);mx2.clearRect(0,0,30,17);mx2.drawImage(m1,0,0,30,17);var im=mx2.getImageData(0,0,30,17),dt=im&&im.data;if(!dt||dt.length<16)return;lMica=n;var ab=dt.byteOffset===0&&dt.byteLength===dt.buffer.byteLength?dt.buffer:dt.buffer.slice(dt.byteOffset,dt.byteOffset+dt.byteLength);pm({type:'mica',rgba:ab,width:im.width||30,height:im.height||17},[ab])}catch{}};",
+    "var nShow=(fw,fh)=>{dc+=1;if(!fs||(hs&&!swg)){fs=1;hs=0;pm({type:'first_frame',width:fw,height:fh,switchSeq:sq})}};",
+    "var onFr=(fr)=>{if(!fr)return;if(dead){try{fr.close&&fr.close()}catch{}return}var fw=Number(fr.displayWidth||fr.codedWidth||lw||0),fh=Number(fr.displayHeight||fr.codedHeight||lh||0);try{if(fw>0&&fh>0&&cv&&(cv.width!==fw||cv.height!==fh)){cv.width=fw;cv.height=fh}}catch{}smpMica(fr);if(bCtx&&typeof createImageBitmap==='function'){if(bBusy){try{fr.close&&fr.close()}catch{}return}bBusy=1;var p;try{p=createImageBitmap(fr)}catch(e){bBusy=0;try{fr.close&&fr.close()}catch{}return}p.then((bmp)=>{bBusy=0;try{if(!dead&&bCtx){bCtx.transferFromImageBitmap(bmp);nShow(fw,fh)}else if(bmp&&bmp.close)bmp.close()}catch{try{bmp&&bmp.close&&bmp.close()}catch{}}finally{try{fr.close&&fr.close()}catch{}}},()=>{bBusy=0;try{fr.close&&fr.close()}catch{}});return}try{if(c2d&&c2d.drawImage){c2d.drawImage(fr,0,0);nShow(fw,fh)}}catch(e){pm({type:'error',code:'frame-draw-error',error:String(e&&e.message||e)})}finally{try{fr.close&&fr.close()}catch{}}};",
+    "var cfgD=(c)=>{if(typeof VideoDecoder!=='function'||typeof EncodedVideoChunk!=='function')return 0;clD();var d=null;try{d=new VideoDecoder({output:onFr,error:(e)=>{if(dead)return;wk=1;if(dc===0&&ac===C1){ac=C2;if(cfgD(C2))return}pm({type:'error',code:'decoder-error',error:String(e&&e.message||e)})}});d.configure({codec:c,optimizeForLatency:true});dec=d;ac=c;return 1}catch{try{d&&d.close&&d.close()}catch{}return 0}};",
+    "var ensD=()=>{if(dead)return 0;if(dec&&dec.state!=='closed')return 1;if(cfgD(ac))return 1;if(ac!==C2&&cfgD(C2))return 1;fb('worker-decoder-configure-failed');return 0};",
+    "var onBin=(raw)=>{if(dead||!raw)return;var b=raw instanceof Uint8Array?raw:raw instanceof ArrayBuffer?new Uint8Array(raw):ArrayBuffer.isView(raw)?new Uint8Array(raw.buffer,raw.byteOffset,raw.byteLength):null;if(!b||b.byteLength<H)return;var dv=new DataView(b.buffer,b.byteOffset,b.byteLength);if(dv.getUint8(0)!==TV)return;var fl=dv.getUint8(1),ik=(fl&1)!==0,w=dv.getUint16(2,true),h=dv.getUint16(4,true),ts=dv.getUint32(6,true),pl=b.subarray(H);if(!pl.byteLength)return;if(w>0)lw=w;if(h>0)lh=h;if(wk){if(!ik)return;wk=0}if(!ensD())return;try{dec.decode(new EncodedVideoChunk({type:ik?'key':'delta',timestamp:ts*1000,data:pl}))}catch(e){wk=1;pm({type:'error',code:'decode-error',error:String(e&&e.message||e)})}};",
+    "var schR=()=>{if(dead||rt!==null)return;var d=BO[Math.min(ra,BO.length-1)];ra+=1;wk=1;rt=setTimeout(()=>{rt=null;if(!dead)conn()},d)};",
+    "var conn=()=>{if(dead)return;clT();clW('reconnect');wk=1;var u='ws://127.0.0.1:'+port+'/stream?token='+encodeURIComponent(tok),s=null;try{s=new WebSocket(u);s.binaryType='arraybuffer'}catch(e){pm({type:'error',code:'ws-connect-failed',error:String(e&&e.message||e)});schR();return}ws=s;s.onopen=()=>{if(dead||ws!==s)return;ra=0;wk=1;ensD();if(pa)snd({type:'pause'});if(th)snd({type:'throttle',fps:12})};s.onmessage=(ev)=>{if(dead||ws!==s||!ev)return;var d=ev.data;if(!d)return;if(typeof d==='string'){try{var m=JSON.parse(d);if(m&&m.type==='scene_state'){if(m.status==='switching')swg=1;else if(m.status==='streaming')swg=0;pm({type:'scene_state',workshopId:m.workshopId,switchSeq:m.switchSeq,status:m.status})}}catch{}return}if(typeof d.arrayBuffer==='function'&&!(d instanceof ArrayBuffer)&&!ArrayBuffer.isView(d)){d.arrayBuffer().then((ab)=>{if(!dead&&ws===s)onBin(ab)},()=>{});return}onBin(d)};s.onerror=(e)=>{if(!dead&&ws===s)pm({type:'error',code:'ws-error',error:String(e&&e.message||e||'ws-error')})};s.onclose=()=>{if(dead||ws!==s)return;ws=null;wk=1;schR()}};",
+    "self.onmessage=(ev)=>{var m=ev&&ev.data;if(!m||dead)return;var tp=m.type;if(tp==='init'){if(typeof WebSocket!=='function'||typeof VideoDecoder!=='function'||typeof EncodedVideoChunk!=='function')return fb('worker-webcodecs-unavailable');cv=m.canvas;port=Number(m.port)||0;tok=String(m.token||'');lw=Number(m.width)||0;lh=Number(m.height)||0;pa=!!m.paused;th=!!m.throttled;sq=Number(m.switchSeq)||0;mInt=Number(m.micaIntervalMs)>0?Number(m.micaIntervalMs):360;if(!cv||!cv.getContext)return fb('worker-canvas-missing');if(typeof createImageBitmap==='function'){try{bCtx=cv.getContext('bitmaprenderer')||null}catch{bCtx=null}}if(!bCtx){try{c2d=cv.getContext('2d',{alpha:false})||null}catch{c2d=null}}if(!bCtx&&!c2d)return fb('worker-context-unavailable');if(!ensD())return;conn();return}if(tp==='pause'){pa=1;snd({type:'pause'});return}if(tp==='resume'){pa=0;snd({type:'resume'});return}if(tp==='throttle'){var fps=Number(m.fps)||30;th=fps<30?1:0;snd({type:'throttle',fps:fps});return}if(tp==='mouse'){if(!pa)snd({type:'mouse',nx:m.nx,ny:m.ny});return}if(tp==='hot_switch'){sq=Number(m.switchSeq)||0;hs=1;wk=1;lMica=0;return}if(tp==='clear_switch_guard'){swg=0;return}if(tp==='destroy'){dead=1;clT();clW('destroy');clD();try{if(m1)m1.width=m1.height=0;if(m2)m2.width=m2.height=0;if(cv)cv.width=cv.height=0}catch{}m1=mx1=m2=mx2=cv=bCtx=c2d=null;try{self.close&&self.close()}catch{}}};",
+  ].join('');
+
   function createLiveSceneController(opts = {}) {
     const win = opts.window || (typeof window !== 'undefined' ? window : G);
     const doc = opts.document || win?.document || (typeof document !== 'undefined' ? document : null);
@@ -75,10 +102,18 @@
     const previewUrl = typeof opts.previewUrl === 'string' ? opts.previewUrl.trim() : '';
     const onFirstFrame = isFn(opts.onFirstFrame) ? opts.onFirstFrame : null;
     const onFrameDrawn = isFn(opts.onFrameDrawn) ? opts.onFrameDrawn : null;
+    const onMicaPixels = isFn(opts.onMicaPixels) ? opts.onMicaPixels : null;
+    const onCanvasSwap = isFn(opts.onCanvasSwap) ? opts.onCanvasSwap : null;
+    const onSceneState = isFn(opts.onSceneState) ? opts.onSceneState : null;
     const onError = isFn(opts.onError) ? opts.onError : null;
     const WebSocketCtor = opts.WebSocketImpl || win?.WebSocket || G.WebSocket || null;
     const VideoDecoderCtor = opts.VideoDecoderImpl || win?.VideoDecoder || G.VideoDecoder || null;
     const EncodedChunkCtor = opts.EncodedVideoChunkImpl || win?.EncodedVideoChunk || G.EncodedVideoChunk || null;
+    const WorkerCtor = opts.WorkerImpl || win?.Worker || G.Worker || null;
+    const BlobCtor = opts.BlobImpl || win?.Blob || G.Blob || null;
+    const UrlApi = opts.UrlApi || win?.URL || G.URL || null;
+    const OffscreenCtor = opts.OffscreenCanvasImpl || win?.OffscreenCanvas || G.OffscreenCanvas || null;
+    const hasMainMocks = Boolean(opts.WebSocketImpl || opts.VideoDecoderImpl || opts.EncodedVideoChunkImpl);
 
     if (!doc || !stageEl || !liveScene) return null;
     const port = Number(liveScene.port);
@@ -95,11 +130,27 @@
       if (destroyed || !onError) return;
       try { onError({ code, error: String(err?.message || err || code) }); } catch {}
     };
+    const isDomStreaming = () => {
+      const bus = win?.__agDomBus || win?.__agPrismDomBus || G.__agDomBus || G.__agPrismDomBus || null;
+      if (isFn(bus?.isStreaming)) {
+        try { if (bus.isStreaming()) return true; } catch {}
+      }
+      return doc.documentElement?.getAttribute?.('data-ag-cs-stream-active') === '1';
+    };
 
     let destroyed = false;
     let paused = false;
+    let throttled = false;
+    let interactionActive = false;
+    let interactionTimer = null;
     let waitingForKey = true;
     let firstFrameShown = false;
+    let hotSwitchPending = false;
+    let switchingGuard = false;
+    let hotSwitchGuardTimer = null;
+    let activeSwitchSeq = Number(liveScene.switchSeq) || 0;
+    let workshopId = String(liveScene.workshopId || '');
+    let sceneStatus = 'streaming';
     let reconnectAttempt = 0;
     let reconnectTimer = null;
     let coverRemoveTimer = null;
@@ -110,35 +161,48 @@
     let decoder = null;
     let activeCodec = CODEC_PRIMARY;
     let decodedCount = 0;
+    let worker = null;
+    let workerUrl = '';
+    let workerMode = false;
+    let interactBound = false;
 
-    // 1) 封面垫底 <img>（首帧解出后无闪淡出并销毁）
-    let coverEl = null;
-    if (previewUrl && isFn(doc.createElement)) {
-      coverEl = markNoTr(doc.createElement('img'));
-      coverEl.className = 'ag-prism-wp-media ag-prism-wp-live-cover';
-      coverEl.setAttribute('aria-hidden', 'true');
-      coverEl.setAttribute('draggable', 'false');
-      coverEl.setAttribute('alt', '');
-      coverEl.setAttribute('decoding', 'async');
-      coverEl.setAttribute('crossorigin', 'anonymous');
-      if (coverEl.style) {
-        coverEl.style.opacity = '1';
-        coverEl.style.transition = `opacity ${COVER_FADE_MS}ms ease`;
+    const createCoverEl = (url, above) => {
+      if (!url || !isFn(doc.createElement)) return null;
+      const el = markNoTr(doc.createElement('img'));
+      el.className = 'ag-prism-wp-media ag-prism-wp-live-cover';
+      el.setAttribute('aria-hidden', 'true');
+      el.setAttribute('draggable', 'false');
+      el.setAttribute('alt', '');
+      el.setAttribute('decoding', 'async');
+      el.setAttribute('crossorigin', 'anonymous');
+      if (el.style) {
+        el.style.opacity = '1';
+        el.style.transition = `opacity ${COVER_FADE_MS}ms ease`;
+        if (above) el.style.zIndex = '2';
       }
-      coverEl.src = previewUrl;
-      stageEl.appendChild(coverEl);
-    }
+      el.src = url;
+      stageEl.appendChild(el);
+      return el;
+    };
 
-    // 2) WebCodecs 绘制目标 <canvas>（首帧到达前保持透明）
-    const canvas = markNoTr(doc.createElement('canvas'));
-    canvas.className = 'ag-prism-wp-media ag-prism-wp-live-scene';
-    canvas.setAttribute('aria-hidden', 'true');
-    if (canvas.style) {
-      canvas.style.opacity = '0';
-      canvas.style.transition = `opacity ${COVER_FADE_MS}ms ease`;
-    }
+    const createSceneCanvas = (opaque) => {
+      const cv = markNoTr(doc.createElement('canvas'));
+      cv.className = 'ag-prism-wp-media ag-prism-wp-live-scene';
+      cv.setAttribute('aria-hidden', 'true');
+      if (cv.style) {
+        cv.style.opacity = opaque ? '1' : '0';
+        cv.style.transition = `opacity ${COVER_FADE_MS}ms ease`;
+      }
+      return cv;
+    };
+
+    // 1) Initial cover <img>
+    let coverEl = createCoverEl(previewUrl, false);
+
+    // 2) WebCodecs target <canvas>
+    let canvas = createSceneCanvas(false);
     stageEl.appendChild(canvas);
-    const ctx = isFn(canvas.getContext) ? canvas.getContext('2d', { alpha: false }) : null;
+    let ctx = null;
 
     function removeCoverNow() {
       clrT(coverRemoveTimer);
@@ -160,6 +224,45 @@
       }, COVER_FADE_MS);
     }
 
+    function clearHotSwitchGuard() {
+      clrT(hotSwitchGuardTimer);
+      hotSwitchGuardTimer = null;
+      switchingGuard = false;
+    }
+
+    function completeFrameReveal(fw, fh) {
+      if (fw > 0) lastFrameW = fw;
+      if (fh > 0) lastFrameH = fh;
+      const needReveal = !firstFrameShown || (hotSwitchPending && !switchingGuard);
+      if (!needReveal) return;
+      firstFrameShown = true;
+      if (hotSwitchPending) {
+        hotSwitchPending = false;
+        clearHotSwitchGuard();
+      }
+      if (canvas.style) canvas.style.opacity = '1';
+      fadeOutCover();
+      if (onFirstFrame) {
+        try { onFirstFrame(canvas); } catch {}
+      }
+    }
+
+    function handleSceneStateMsg(msg) {
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.workshopId !== undefined && msg.workshopId !== null) workshopId = String(msg.workshopId);
+      if (Number.isFinite(Number(msg.switchSeq))) activeSwitchSeq = Number(msg.switchSeq);
+      const st = String(msg.status || '');
+      if (st) sceneStatus = st;
+      if (st === 'switching') {
+        switchingGuard = true;
+      } else if (st === 'streaming') {
+        switchingGuard = false;
+      }
+      if (onSceneState) {
+        try { onSceneState(msg); } catch {}
+      }
+    }
+
     function handleDecodedFrame(frame) {
       if (!frame) return;
       try {
@@ -174,21 +277,13 @@
           ctx.drawImage(frame, 0, 0);
         }
         decodedCount += 1;
-        if (!firstFrameShown) {
-          firstFrameShown = true;
-          if (canvas.style) canvas.style.opacity = '1';
-          fadeOutCover();
-          if (onFirstFrame) {
-            try { onFirstFrame(canvas); } catch {}
-          }
-        }
+        completeFrameReveal(fw, fh);
         if (onFrameDrawn) {
           try { onFrameDrawn(canvas); } catch {}
         }
       } catch (err) {
         emitError('frame-draw-error', err);
       } finally {
-        // 严守 0 显存泄漏：任何路径都必须立刻关闭 VideoFrame
         try { frame.close?.(); } catch {}
       }
     }
@@ -223,7 +318,7 @@
         decoder = instance;
         activeCodec = codec;
         return true;
-      } catch (err) {
+      } catch {
         try { instance?.close?.(); } catch {}
         return false;
       }
@@ -320,11 +415,22 @@
         waitingForKey = true;
         ensureDecoder();
         if (paused) sendJson({ type: 'pause' });
+        if (throttled || isDomStreaming()) {
+          throttled = true;
+          sendJson({ type: 'throttle', fps: 12 });
+        }
       };
       sock.onmessage = (ev) => {
         if (destroyed || ws !== sock || !ev) return;
         const d = ev.data;
-        if (!d || typeof d === 'string') return;
+        if (!d) return;
+        if (typeof d === 'string') {
+          try {
+            const msg = JSON.parse(d);
+            if (msg && msg.type === 'scene_state') handleSceneStateMsg(msg);
+          } catch {}
+          return;
+        }
         if (typeof d.arrayBuffer === 'function' && !(d instanceof ArrayBuffer) && !ArrayBuffer.isView(d)) {
           void d.arrayBuffer().then((ab) => { if (!destroyed && ws === sock) handleBinaryBuffer(ab); }).catch(() => {});
           return;
@@ -343,13 +449,142 @@
       };
     }
 
+    function revokeWorkerUrl() {
+      if (!workerUrl) return;
+      const u = workerUrl;
+      workerUrl = '';
+      try { UrlApi?.revokeObjectURL?.(u); } catch {}
+    }
+
+    function terminateWorker() {
+      if (worker) {
+        const w = worker;
+        worker = null;
+        try { w.onmessage = w.onerror = null; } catch {}
+        try { w.postMessage({ type: 'destroy' }); } catch {}
+        try { w.terminate?.(); } catch {}
+      }
+      workerMode = false;
+      revokeWorkerUrl();
+    }
+
+    function startMainThreadMode() {
+      if (destroyed) return;
+      ctx = isFn(canvas.getContext) ? canvas.getContext('2d', { alpha: false }) : null;
+      ensureDecoder();
+      connect();
+    }
+
+    function fallbackFromWorker() {
+      if (destroyed) return;
+      terminateWorker();
+      const oldCanvas = canvas;
+      const fresh = createSceneCanvas(firstFrameShown);
+      if (oldCanvas?.replaceWith) {
+        try { oldCanvas.replaceWith(fresh); } catch {
+          try { oldCanvas.remove?.(); } catch {}
+          stageEl.appendChild(fresh);
+        }
+      } else if (oldCanvas?.parentNode?.replaceChild) {
+        try { oldCanvas.parentNode.replaceChild(fresh, oldCanvas); } catch {
+          try { oldCanvas.remove?.(); } catch {}
+          stageEl.appendChild(fresh);
+        }
+      } else {
+        try { oldCanvas?.remove?.(); } catch {}
+        stageEl.appendChild(fresh);
+      }
+      canvas = fresh;
+      if (onCanvasSwap) {
+        try { onCanvasSwap(fresh, oldCanvas); } catch {}
+      }
+      startMainThreadMode();
+    }
+
+    function tryStartWorkerMode() {
+      if (opts.useWorker === false) return false;
+      if (hasMainMocks && !opts.WorkerImpl && !opts.forceWorker) return false;
+      if (!isFn(WorkerCtor) || !isFn(BlobCtor) || !isFn(UrlApi?.createObjectURL) || !OffscreenCtor || !isFn(canvas.transferControlToOffscreen)) {
+        return false;
+      }
+      // Step 1: construct Worker BEFORE transferControlToOffscreen so CSP errors never lock canvas
+      let url = '';
+      let w = null;
+      try {
+        url = UrlApi.createObjectURL(new BlobCtor([LIVE_SCENE_WORKER_SRC], { type: 'application/javascript' }));
+        w = new WorkerCtor(url);
+      } catch {
+        if (url) { try { UrlApi.revokeObjectURL?.(url); } catch {} }
+        return false;
+      }
+      worker = w;
+      workerUrl = url;
+      let transferred = false;
+      try {
+        const offscreen = canvas.transferControlToOffscreen();
+        transferred = true;
+        workerMode = true;
+        if (isDomStreaming()) throttled = true;
+        w.onmessage = (ev) => {
+          if (destroyed || worker !== w || !ev?.data) return;
+          const m = ev.data;
+          if (m.type === 'first_frame') {
+            decodedCount += 1;
+            completeFrameReveal(Number(m.width) || 0, Number(m.height) || 0);
+            if (onFrameDrawn) { try { onFrameDrawn(canvas); } catch {} }
+          } else if (m.type === 'mica') {
+            if (onMicaPixels && m.rgba) {
+              try {
+                const rgba = m.rgba instanceof Uint8ClampedArray ? m.rgba : new Uint8ClampedArray(m.rgba);
+                onMicaPixels(rgba, Number(m.width) || 30, Number(m.height) || 17);
+              } catch {}
+            }
+          } else if (m.type === 'scene_state') {
+            handleSceneStateMsg(m);
+          } else if (m.type === 'fallback') {
+            fallbackFromWorker();
+          } else if (m.type === 'error') {
+            emitError(m.code || 'worker-error', m.error || 'worker-error');
+          }
+        };
+        w.onerror = () => {
+          if (destroyed || worker !== w) return;
+          fallbackFromWorker();
+        };
+        w.postMessage({
+          type: 'init',
+          canvas: offscreen,
+          port,
+          token,
+          width: lastFrameW,
+          height: lastFrameH,
+          paused,
+          throttled,
+          switchSeq: activeSwitchSeq,
+          micaIntervalMs: MICA_WORKER_INTERVAL_MS,
+        }, [offscreen]);
+        return true;
+      } catch {
+        if (transferred) {
+          fallbackFromWorker();
+          return true;
+        }
+        terminateWorker();
+        return false;
+      }
+    }
+
     function sendMouse(nx, ny) {
-      if (destroyed || paused || !ws || ws.readyState !== 1) return false;
+      if (destroyed || paused) return false;
+      if (!workerMode && (!ws || ws.readyState !== 1)) return false;
       const now = nowMs();
       if (lastMouseSentAt > 0 && now - lastMouseSentAt < MOUSE_THROTTLE_MS) return false;
       lastMouseSentAt = now;
       const cx = Number(clamp01(nx).toFixed(4));
       const cy = Number(clamp01(ny).toFixed(4));
+      if (workerMode && worker) {
+        try { worker.postMessage({ type: 'mouse', nx: cx, ny: cy }); return true; } catch { return false; }
+      }
       return sendJson({ type: 'mouse', nx: cx, ny: cy });
     }
 
@@ -358,15 +593,123 @@
       const want = Boolean(nextPaused);
       if (want === paused) return false;
       paused = want;
-      return sendJson({ type: paused ? 'pause' : 'resume' });
+      const msg = { type: paused ? 'pause' : 'resume' };
+      if (workerMode && worker) {
+        try { worker.postMessage(msg); return true; } catch { return false; }
+      }
+      return sendJson(msg);
+    }
+
+    function setThrottle(nextThrottled) {
+      if (destroyed) return false;
+      const want = Boolean(nextThrottled);
+      if (want === throttled) return false;
+      throttled = want;
+      const msg = { type: 'throttle', fps: throttled ? 12 : 30 };
+      if (workerMode && worker) {
+        try { worker.postMessage(msg); return true; } catch { return false; }
+      }
+      return sendJson(msg);
+    }
+
+    function syncThrottle() {
+      if (destroyed) return throttled;
+      setThrottle(interactionActive || isDomStreaming());
+      return throttled;
+    }
+
+    function notifyInteraction(ms = INTERACTION_HOLD_MS) {
+      if (destroyed) return;
+      const holdMs = Number.isFinite(Number(ms)) && Number(ms) > 0 ? Number(ms) : INTERACTION_HOLD_MS;
+      interactionActive = true;
+      setThrottle(true);
+      clrT(interactionTimer);
+      interactionTimer = setT(() => {
+        interactionTimer = null;
+        interactionActive = false;
+        if (!destroyed) syncThrottle();
+      }, holdMs);
+    }
+
+    function matchesConnection(ls) {
+      return Boolean(ls && Number(ls.port) === port && String(ls.token || '').trim() === token);
+    }
+
+    function beginHotSwitch(nextPreviewUrl, nextSwitchSeq, nextWorkshopId) {
+      if (destroyed) return false;
+      if (nextWorkshopId !== undefined && nextWorkshopId !== null && String(nextWorkshopId).trim()) {
+        workshopId = String(nextWorkshopId).trim();
+      }
+      activeSwitchSeq = Number.isFinite(Number(nextSwitchSeq)) ? Number(nextSwitchSeq) : activeSwitchSeq + 1;
+      hotSwitchPending = true;
+      waitingForKey = true;
+      clrT(hotSwitchGuardTimer);
+      hotSwitchGuardTimer = setT(() => {
+        hotSwitchGuardTimer = null;
+        if (destroyed) return;
+        switchingGuard = false;
+        if (workerMode && worker) {
+          try { worker.postMessage({ type: 'clear_switch_guard' }); } catch {}
+        }
+        if (hotSwitchPending) {
+          hotSwitchPending = false;
+          fadeOutCover();
+        }
+      }, HOT_SWITCH_GUARD_MS);
+
+      const url = typeof nextPreviewUrl === 'string' ? nextPreviewUrl.trim() : '';
+      if (url) {
+        clrT(coverRemoveTimer);
+        coverRemoveTimer = null;
+        if (coverEl) {
+          coverEl.src = url;
+          if (coverEl.style) {
+            coverEl.style.zIndex = '2';
+            coverEl.style.opacity = '1';
+          }
+          if (coverEl.parentNode === stageEl) {
+            try { stageEl.appendChild(coverEl); } catch {}
+          }
+        } else {
+          coverEl = createCoverEl(url, true);
+        }
+      }
+
+      if (workerMode && worker) {
+        try { worker.postMessage({ type: 'hot_switch', switchSeq: activeSwitchSeq }); } catch {}
+      }
+      return true;
+    }
+
+    const onInteract = () => { if (!destroyed) notifyInteraction(INTERACTION_HOLD_MS); };
+    const INTERACT_EVS = ['scroll', 'wheel', 'keydown'];
+    function bindInteractListeners() {
+      if (interactBound || !doc || !isFn(doc.addEventListener)) return;
+      interactBound = true;
+      for (let i = 0; i < INTERACT_EVS.length; i++) {
+        try { doc.addEventListener(INTERACT_EVS[i], onInteract, { capture: true, passive: true }); } catch {}
+      }
+    }
+    function unbindInteractListeners() {
+      if (!interactBound || !doc || !isFn(doc.removeEventListener)) return;
+      interactBound = false;
+      for (let i = 0; i < INTERACT_EVS.length; i++) {
+        try { doc.removeEventListener(INTERACT_EVS[i], onInteract, true); } catch {}
+      }
     }
 
     function destroy() {
       if (destroyed) return;
       destroyed = true;
+      unbindInteractListeners();
+      clrT(interactionTimer);
+      interactionTimer = null;
+      interactionActive = false;
+      clearHotSwitchGuard();
       clrT(reconnectTimer);
       reconnectTimer = null;
       removeCoverNow();
+      terminateWorker();
       if (ws) {
         const sock = ws;
         ws = null;
@@ -378,28 +721,42 @@
       try { canvas.remove?.(); } catch {}
     }
 
-    ensureDecoder();
-    connect();
+    bindInteractListeners();
+    if (!tryStartWorkerMode()) {
+      startMainThreadMode();
+    }
 
     return {
-      canvas,
+      get canvas() { return canvas; },
       getCoverEl: () => coverEl,
       isPaused: () => paused,
+      isThrottled: () => throttled,
+      isWorkerMode: () => workerMode,
       isDestroyed: () => destroyed,
       hasFirstFrame: () => firstFrameShown,
+      matchesConnection,
+      beginHotSwitch,
       sendMouse,
       setPaused,
+      setThrottle,
+      notifyInteraction,
+      syncThrottle,
       destroy,
       getDebugState: () => ({
         destroyed,
         paused,
+        throttled,
+        workerMode,
         waitingForKey,
         firstFrameShown,
+        hotSwitchPending,
+        sceneStatus,
         decodedCount,
         reconnectAttempt,
         codec: activeCodec,
         port,
-        workshopId: String(liveScene.workshopId || ''),
+        workshopId,
+        switchSeq: activeSwitchSeq,
       }),
     };
   }
@@ -409,6 +766,10 @@
     FRAME_TYPE_VIDEO,
     BACKOFF_MS,
     MOUSE_THROTTLE_MS,
+    HOT_SWITCH_GUARD_MS,
+    INTERACTION_HOLD_MS,
+    MICA_WORKER_INTERVAL_MS,
+    LIVE_SCENE_WORKER_SRC,
     parseLiveSceneFrameHeader,
     createLiveSceneController,
   };

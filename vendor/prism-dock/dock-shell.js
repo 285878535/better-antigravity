@@ -29,33 +29,20 @@ const DEFAULT_CONFIG=F({
 const keyToTab=(k)=>(k==='mascot'?'mascot':k.startsWith('thought')?'ai'
   :/^(?:palette|theme|light|dark|motion|accent|corner|chatFont|codeFont|codeLig|ambient|logoInk|home|convRipple)/.test(k)?'appearance'
   :/^(?:telemetry|effort|periodic|composer|placeholder|sidebar|project|smoothCaret|scrollBottom|contextMenu|omni|linkTarget)/.test(k)?'workspace':'system');
+const cap=(s)=>s[0].toUpperCase()+s.slice(1),pmap=(p,ks)=>Object.fromEntries(ks.split(' ').map((x)=>{const[k,v]=x.split(':');return[k,p+(v||cap(k))];}));
 const KEY_I18N=F({
-  language:'sysLanguage',themeOverride:'appThemeMode',themeId:'appThemeId',palette:'appPalette',
-  darkAuraStyle:'appDarkAuraStyle',darkAura:'appDarkAura',lightPreset:'appLightPreset',accentTone:'appAccentTone',
-  ambientIntensity:'appAmbient',cornerStyle:'appCornerStyle',logoInk:'appLogoInk',chatFont:'appChatFont',
-  chatFontCustom:'appChatFontCustom',codeFont:'appCodeFont',codeFontCustom:'appCodeFontCustom',
-  homeLayout:'appHomeLayout',homeGlow:'appHomeGlow',homeRipple:'appHomeRipple',convRipple:'appConvRipple',
-  motionLevel:'appMotionLevel',performanceMode:'appPerfMode',targetFps:'appTargetFps',codeLigatures:'appCodeLigatures',
-  ignoreReducedMotion:'appIgnoreReducedMotion',telemetryModule:'wsTelModule',telemetryQuotaMode:'wsTelQuota',
-  periodicModelPicker:'wsPickerMode',effortSliderModule:'wsEffortModule',effortMemory:'wsEffortMemory',
-  composerRestyle:'wsComposerRestyle',placeholderStyle:'wsPlaceholderStyle',smoothCaret:'wsSmoothCaret',
-  sidebarRestyle:'wsSidebarRestyle',sidebarCompact:'wsSidebarCompact',sidebarNavFold:'wsSidebarNavFold',
-  projectPartitions:'wsProjectPartitions',omniModule:'wsOmniModule',linkTarget:'wsLinkTarget',
-  sidebarStudio:'wsSidebarStudio',scrollBottomMotion:'wsScrollMotion',contextMenu:'wsContextMenu',
-  mascot:'masGrpRoster',thoughtTranslate:'aiThoughtMode',thoughtTrigger:'aiThoughtTrigger',
+  ...pmap('app','themeId palette darkAuraStyle darkAura lightPreset accentTone cornerStyle logoInk chatFont chatFontCustom codeFont codeFontCustom homeLayout homeGlow homeRipple convRipple motionLevel codeLigatures ignoreReducedMotion themeOverride:ThemeMode ambientIntensity:Ambient performanceMode:PerfMode targetFps:TargetFps'),
+  ...pmap('ws','effortMemory composerRestyle placeholderStyle smoothCaret sidebarRestyle sidebarCompact sidebarNavFold projectPartitions omniModule linkTarget sidebarStudio contextMenu telemetryModule:TelModule telemetryQuotaMode:TelQuota periodicModelPicker:PickerMode effortSliderModule:EffortModule scrollBottomMotion:ScrollMotion'),
+  language:'sysLanguage',mascot:'masGrpRoster',thoughtTranslate:'aiThoughtMode',thoughtTrigger:'aiThoughtTrigger',
   thoughtView:'aiThoughtView',hostLocalization:'sysHostLoc',autoArchiveOnExit:'sysAutoArchive',
   autoUpdate:'dock.sys.autoUpdate',updateChannel:'dock.sys.updateChannel',showDownloadableContent:'sysShowDlc',
   prismDockPinned:'actPin',hiddenDockTabs:'sysModulesTitle',
 });
 const VAL_I18N=F({
+  ...Object.fromEntries('warm host prism neon subtle vivid follow cobalt iris amber mono sharp soft accent custom studio full ultra native obsidian:obs balanced:bal crystal:crys alabaster:alab foreground:fg default:def system-sans:sysSans medium:med performance:perf quality:qual'.split(' ').map((x)=>{const[k,v]=x.split(':');return[k,'ao.'+(v||k)];})),
   dark:'appThemeDark',light:'appThemeLight',melt:'wpStageMelt',island:'wpStageIsland',aperture:'wpStageAperture',
   editorial:'wpMoodEditorial',focus:'wpMoodFocus',cover:'wpFitCover',contain:'wpFitContain',
-  obsidian:'ao.obs',warm:'ao.warm',host:'ao.host',prism:'ao.prism',neon:'ao.neon',subtle:'ao.subtle',
-  balanced:'ao.bal',vivid:'ao.vivid',crystal:'ao.crys',alabaster:'ao.alab',follow:'ao.follow',
-  cobalt:'ao.cobalt',iris:'ao.iris',amber:'ao.amber',mono:'ao.mono',sharp:'ao.sharp',soft:'ao.soft',
-  accent:'ao.accent',foreground:'ao.fg',default:'ao.def','system-sans':'ao.sysSans',custom:'ao.custom',
-  studio:'ao.studio',medium:'ao.med',full:'ao.full',ultra:'ao.ultra',performance:'ao.perf',quality:'ao.qual',
-  native:'ao.native',keyboard3d:'wsPicker3d',crab:'masCrab',minis:'masMinis',quad:'masQuad','quad-minis':'masQuadMinis',
+  keyboard3d:'wsPicker3d',crab:'masCrab',minis:'masMinis',quad:'masQuad','quad-minis':'masQuadMinis',
   machine:'aiThoughtMachine',ai:'aiThoughtLlm',llm:'aiThoughtLlm',preload:'dock.ai.preload',expand:'dock.ai.expand',
   bilingual:'dock.ai.bilingual',stable:'dock.sys.channelStable',beta:'dock.sys.channelBeta',
 });
@@ -150,7 +137,7 @@ function createDockShell(io={}){
   let tit=null,thB=null,pnB=null,pkB=null,clB=null;
   let qEl=null,cBtn=null,mPill=null,addB=null;
   let main=null,rail=null,tip=null,modL=null,tstL=null;
-  let trB=null,thC=null,obs=null,thObs=null,raf=0,rzRaf=0,tWait=false,tipT=0,closeT=0,inStoreSync=false;
+  let trB=null,thC=null,obs=null,thObs=null,unTrig=null,unTh=null,raf=0,rzRaf=0,tWait=false,tipT=0,closeT=0,inStoreSync=false;
   const getTh=()=>(!thC&&!dead&&D&&(thC=ok(()=>(G.__agPrismThemeToggle||W?.__agPrismThemeToggle)?.mountForDock?.({W,D,S,sa,patchConfig,ok,isDead:()=>dead}))||null),thC);
   const iCss=isStr(io.cssText)?io.cssText:'';
   const clns=[],gT=new Set(),tT=new Set(),rBtns=new Map();
@@ -186,8 +173,8 @@ function createDockShell(io={}){
   const openModal=(o={})=>B.openModal(modL,o,{el,t,doc:D,state:S,isDestroyed:()=>dead});
   const clrQ=()=>{S.searchQuery='';if(qEl)qEl.value='';if(cBtn)cBtn.hidden=true;};
 
-  const getStore=()=>G.__agPrismDockStore||W?.__agPrismDockStore||null;
-  const getUiKit=()=>G.__agPrismDockUiKit||W?.__agPrismDockUiKit||null;
+  const gRef=(k)=>G[k]||W?.[k]||null;
+  const getStore=()=>gRef('__agPrismDockStore'),getUiKit=()=>gRef('__agPrismDockUiKit'),getBus=()=>gRef('__agPrismDomBus')||gRef('__agDomBus');
   const syncStore=()=>{
     if(inStoreSync||dead)return;
     const st=getStore();
@@ -212,7 +199,7 @@ function createDockShell(io={}){
     }
     return out;
   };
-  const clrTab=()=>{while(clns.length)ok(()=>clns.pop()());clrT(gT);dock?.classList?.remove?.('is-ghosting','has-ghost-anchor');};
+  const clrTab=()=>{main?.querySelectorAll?.('[data-testid="prism-wp-we-slot"]')?.forEach?.((n)=>{const d=n.__agWePropsDispose;if(d){n.__agWePropsDispose=null;ok(d);}});while(clns.length)ok(()=>clns.pop()());clrT(gT);dock?.classList?.remove?.('is-ghosting','has-ghost-anchor');};
   const clrCloseT=()=>{if(closeT){ok(()=>clearTimeout(closeT));closeT=0;}};
   const syncActiveTab=()=>{
     const hid=hidSet(S.config.hiddenDockTabs);S.hiddenTabs=[...hid];
@@ -422,7 +409,6 @@ function createDockShell(io={}){
     syncActiveTab();
     const top=opts.preserveScroll!==false?main.scrollTop||0:0;
     clrTab();
-    main.querySelectorAll?.('[data-testid="prism-wp-we-slot"]')?.forEach?.((n) => { try { n.__agWePropsDispose?.(); } catch {} });
     main.replaceChildren?.();
     if(main.children?.length)while(main.firstChild)main.removeChild(main.firstChild);
     const q=S.searchQuery.trim();
@@ -472,13 +458,14 @@ function createDockShell(io={}){
   const setPeek=(on)=>{tog(dock,'is-peeking',on);tog(scrim,'is-peeking',on);};
   const stopPeek=()=>setPeek(false);
   const onFilter=()=>{updHead();draw({preserveScroll:false});};
+  const aO=(v)=>v==='dark'||v==='light'||v==='auto',aT=(v)=>v==='dark'||v==='light';
   const syncHostTheme=(ov,eff)=>{
     if(dead)return;
     const prevTh=S.theme,prevOv=S.config.themeOverride;
-    if(ov==='dark'||ov==='light'||ov==='auto')S.config.themeOverride=ov;
-    else if(S.config.themeOverride!=='auto'&&(eff==='dark'||eff==='light'))S.config.themeOverride=eff;
+    if(aO(ov))S.config.themeOverride=ov;
+    else if(S.config.themeOverride!=='auto'&&aT(eff))S.config.themeOverride=eff;
     thm();
-    if((eff==='dark'||eff==='light')&&S.config.themeOverride==='auto'&&S.theme!==eff){S.theme=eff;sa(host,'data-theme',eff);}
+    if(aT(eff)&&S.config.themeOverride==='auto'&&S.theme!==eff){S.theme=eff;sa(host,'data-theme',eff);}
     syncStore();
     if(S.theme!==prevTh||S.config.themeOverride!==prevOv){
       updHead();
@@ -487,15 +474,15 @@ function createDockShell(io={}){
   };
   function setThemeMode(mode){
     if(dead)return null;
-    const req=(mode==='auto'||mode==='dark'||mode==='light')?mode:'toggle';
+    const req=aO(mode)?mode:'toggle';
     if(isFn(W?.__agPrismToggleTheme)){
       const prevTh=S.theme,r=ok(()=>W.__agPrismToggleTheme(req));
       const ov=r?.mode||r?.themeOverride,eff=r?.resolvedTheme||r?.effectiveTheme;
-      if(ov==='dark'||ov==='light'||ov==='auto')syncHostTheme(ov,eff);
+      if(aO(ov))syncHostTheme(ov,eff);
       else if(req!=='toggle')syncHostTheme(req,eff||(req==='auto'?B.resolveHostTheme?.(D):req));
       else{
-        const hostTh=(eff==='dark'||eff==='light')?eff:(B.resolveHostTheme?.(D)||'');
-        const nextTh=(hostTh==='dark'||hostTh==='light')&&hostTh!==prevTh?hostTh:(prevTh==='dark'?'light':'dark');
+        const hostTh=aT(eff)?eff:(B.resolveHostTheme?.(D)||'');
+        const nextTh=aT(hostTh)&&hostTh!==prevTh?hostTh:(prevTh==='dark'?'light':'dark');
         syncHostTheme(nextTh,nextTh);
       }
       return{mode:S.config.themeOverride,resolvedTheme:S.theme};
@@ -504,7 +491,6 @@ function createDockShell(io={}){
     patchConfig({themeOverride:nextOv});
     return{mode:S.config.themeOverride,resolvedTheme:S.theme};
   }
-  const aO=(v)=>v==='dark'||v==='light'||v==='auto',aT=(v)=>v==='dark'||v==='light';
   const onHostThemeAttr=()=>{
     if(dead||!D?.documentElement)return;
     const h=D.documentElement,ov=h.getAttribute?.('data-ag-cs-theme-override'),th=h.getAttribute?.('data-ag-cs-theme');
@@ -607,30 +593,29 @@ function createDockShell(io={}){
   };
   const winEvs=[['keydown',onKey],['ag-prism-open-dock',onOpenEv],['ag-prism-theme-switch',onThemeSwitch],['resize',onResize],['blur',stopPeek]];
   const setEv=(add)=>{const m=add?'addEventListener':'removeEventListener';if(W&&isFn(W[m])){for(const[e,f]of winEvs)W[m](e,f);bound=add;}};
+  const schedTrig=()=>{
+    if(dead||tWait||(trB?.isConnected&&(!thC||thC.hasBtn())))return;
+    tWait=true;
+    const run=()=>{tWait=false;raf=0;if(!dead)trig();};
+    raf=isFn(W?.requestAnimationFrame)?W.requestAnimationFrame(run):setTimeout(run,16);
+  };
   const init=()=>{
     if(!D){W=io.window||WIN||G;D=io.document||W?.document||DOC;if(D&&!el)el=B.createEl(D);}
     if(!D||dead)return false;
     reg(W);B.ensureDockBridge?.(W);
     if(!mnt)buildUi();
     if(!bound)setEv(true);
-    if(!thObs&&D.documentElement&&isFn(W?.MutationObserver)){
-      ok(()=>{
-        thObs=new W.MutationObserver(()=>{onHostThemeAttr();});
-        thObs.observe(D.documentElement,{attributes:true,attributeFilter:['data-ag-cs-theme','data-ag-cs-theme-override']});
-      });
+    const bus=getBus();
+    if(!thObs&&!unTh&&D.documentElement){
+      const af=['data-ag-cs-theme','data-ag-cs-theme-override'];
+      if(isFn(bus?.subscribe))unTh=ok(()=>bus.subscribe('prism-dock-theme',onHostThemeAttr,{doc:D,win:W,priority:'high',observeOptions:{childList:false,subtree:false,attributes:true,attributeFilter:af}}))||null;
+      else if(isFn(W?.MutationObserver))ok(()=>{thObs=new W.MutationObserver(onHostThemeAttr);thObs.observe(D.documentElement,{attributes:true,attributeFilter:af});});
     }
-    if(!obs&&D.body&&isFn(W?.MutationObserver)){
-      trig();
-      ok(()=>{
-        obs=new W.MutationObserver(()=>{
-          if(dead||tWait||(trB?.isConnected&&(!thC||thC.hasBtn())))return;
-          tWait=true;
-          const run=()=>{tWait=false;raf=0;if(!dead)trig();};
-          raf=isFn(W?.requestAnimationFrame)?W.requestAnimationFrame(run):setTimeout(run,16);
-        });
-        obs.observe(D.body,{childList:true,subtree:true});
-      });
-    }else trig();
+    trig();
+    if(!obs&&!unTrig&&D.body){
+      if(isFn(bus?.subscribe))unTrig=ok(()=>bus.subscribe('prism-dock-trig',schedTrig,{doc:D,win:W,priority:'low',throttleMs:160}))||null;
+      else if(isFn(W?.MutationObserver))ok(()=>{const tg=qs(D,'[data-testid="pane-titlebar-toolbar"]')?.parentNode||qs(D,'.agy-shell,.agy-inset-shell')||D.body;obs=new W.MutationObserver(schedTrig);obs.observe(tg,{childList:true,subtree:true});});
+    }
     return true;
   };
   function open(opts={}){
@@ -681,6 +666,8 @@ function createDockShell(io={}){
     const cAF=(id)=>{if(id)ok(()=>(isFn(W?.cancelAnimationFrame)?W.cancelAnimationFrame:clearTimeout)(id));return 0;};
     raf=cAF(raf);rzRaf=cAF(rzRaf);
     tWait=false;clrT(tT);
+    for(const f of[unTrig,unTh])if(isFn(f))ok(f);
+    unTrig=unTh=null;
     for(const o of[obs,thObs])if(o)ok(()=>o.disconnect());
     obs=thObs=null;
     if(bound)setEv(false);
