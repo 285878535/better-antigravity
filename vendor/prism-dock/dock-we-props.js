@@ -270,10 +270,12 @@
     const swBakedBtn = bt(ctx, 'btn-subtle we-render-btn', tx(ctx, 'wpSceneSwitchToBaked', 'Bake to Eco Loop Video'), null, { 'data-testid': 'prism-wp-we-switch-baked' });
     const rb = bt(ctx, 'btn-primary we-render-btn', tx(ctx, 'wpSceneRenderBtn'), null, { 'data-testid': 'prism-wp-we-render-btn' });
     vis(modeLbl, false); vis(pb, false); vis(swLiveBtn, false); vis(swBakedBtn, false);
+    const titleText = steamItem.title || `Steam #${wid}`;
     const panel = dv(ctx, 'we-props-panel', [
       dv(ctx, 'we-props-head', [
-        dv(ctx, 'we-props-title-wrap', [sp(ctx, 'we-props-title', steamItem.title || `Steam #${wid}`), dv(ctx, 'we-props-badges', [mb, cb, sb]), wh]),
-        dv(ctx, 'we-props-actions', [syncWeBtn, rst]),
+        dv(ctx, 'we-props-head-top', [sp(ctx, 'we-props-title', titleText, { title: titleText }), sb]),
+        dv(ctx, 'we-props-head-sub', [dv(ctx, 'we-props-badges', [mb, cb]), dv(ctx, 'we-props-actions', [syncWeBtn, rst])]),
+        wh,
       ]),
       errBox,
       body,
@@ -368,7 +370,8 @@
       panel.setAttribute('data-scene-mode', st.mode);
       panel.setAttribute('data-wgc-ready', st.wgcReady ? '1' : '0');
       if (live) {
-        mb.textContent = tx(ctx, 'wpSceneLiveRunning', 'Live scene running');
+        const liveTxt = tx(ctx, 'wpSceneLiveRunning', 'Live scene running');
+        mb.textContent = liveTxt; mb.title = liveTxt;
         mb.className = 'micro-badge is-ok';
         vis(cb, false); vis(wh, false);
         vis(modeLbl, true); modeLbl.textContent = tx(ctx, 'wpSceneModeNowLive', 'Current: Live Scene');
@@ -376,7 +379,8 @@
         rb.removeAttribute?.('data-needs-bake');
         return;
       }
-      mb.textContent = tx(ctx, 'wpSceneModeLoop');
+      const loopTxt = tx(ctx, 'wpSceneModeLoop');
+      mb.textContent = loopTxt; mb.title = loopTxt;
       mb.className = 'micro-badge is-accent';
       vis(cb, true);
       if (st.cached) {

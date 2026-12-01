@@ -12,6 +12,7 @@ namespace ObsidianPrism.WgcBridge;
 internal sealed class WindowManager
 {
     public IntPtr MainHwnd { get; private set; }
+    public int TargetPid { get; private set; }
     private IntPtr _renderHwnd;
     private readonly int _width;
     private readonly int _height;
@@ -46,6 +47,21 @@ internal sealed class WindowManager
     {
         MainHwnd = hwnd;
         _renderHwnd = hwnd != IntPtr.Zero ? ResolveRenderChildHwnd(hwnd) : IntPtr.Zero;
+        TargetPid = hwnd != IntPtr.Zero && NativeInterop.GetWindowThreadProcessId(hwnd, out var pid) != 0 ? (int)pid : 0;
+    }
+
+    public bool IsTargetProcessAlive()
+    {
+        if (TargetPid <= 0) return false;
+        try
+        {
+            using var proc = Process.GetProcessById(TargetPid);
+            return !proc.HasExited;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public void RefreshRenderChild()
@@ -291,7 +307,7 @@ internal sealed class WindowManager
         return exactMatch != IntPtr.Zero ? exactMatch : containsMatch;
     }
 
-    private static bool IsReadyTargetWindow(IntPtr hwnd)
+    public static bool IsReadyTargetWindow(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero || !NativeInterop.IsWindow(hwnd) || !NativeInterop.IsWindowVisible(hwnd))
         {
@@ -302,8 +318,8 @@ internal sealed class WindowManager
             NativeInterop.ShowWindow(hwnd, NativeInterop.SW_SHOWNOACTIVATE);
         }
         return NativeInterop.GetClientRect(hwnd, out var rect)
-            && (rect.Right - rect.Left) > 0
-            && (rect.Bottom - rect.Top) > 0;
+            && (rect.Right - rect.Left) >= 64
+            && (rect.Bottom - rect.Top) >= 64;
     }
 
     private static void ApplyBorderlessPopupStyle(IntPtr hwnd)

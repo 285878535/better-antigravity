@@ -929,7 +929,7 @@ test('Wave L #2/#3/#4/#5 (后端): 跨切换记忆、enabled 复开/主题切换
 
     // 2) 选中 scene -> 启动 live-wgc，透传 switchSeq & reusedBridge & wePayload
     const sel = await svc1.handleRpc('select-steam', { workshopId: '887766', slot: 'dark' });
-    assert.equal(sel.ok, true);
+    assert.equal(sel.ok, true, sel.error || sel.code);
     assert.equal(sel.liveScene.switchSeq, 1);
     assert.equal(sel.liveScene.reusedBridge, false);
     assert.equal(sel.config.slotMediaMeta.dark.liveScene.switchSeq, 1);
@@ -1096,6 +1096,73 @@ test('Codex P1/P2 回归：白名单路由 sync-we/reset、reconcile 并发目�
     });
     assert.equal(dockRes.ok, true);
     assert.equal(dockRes.propsSource, 'default');
+  } finally {
+    await svc.dispose();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Wave L P0/P2 回归：200 项多属性场景仅下发最小差异键（含 native 还原默认值），且 dock-we-props 采用两行独立不裁切表头', async () => {
+  const dockWePropsSrc = fs.readFileSync(path.join(process.cwd(), 'vendor', 'prism-dock', 'dock-we-props.js'), 'utf8');
+  assert.ok(dockWePropsSrc.includes("'we-props-head-top'") && dockWePropsSrc.includes("'we-props-head-sub'"), 'dock-we-props 必须分两行布局标题与按钮区');
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-wave-l-diff200-'));
+  const dlcDir = path.join(tmp, 'dlc');
+  const sidecarDataDir = path.join(tmp, 'sidecar');
+  const configPath = path.join(tmp, 'config.json');
+  const steamRoot = path.join(tmp, 'workshop', '431960');
+  const sceneDir = path.join(steamRoot, '998877');
+  const weDir = path.join(tmp, 'WE');
+  const weExe = path.join(weDir, 'wallpaper64.exe');
+  const weCfgPath = path.join(weDir, 'config.json');
+  fs.mkdirSync(sceneDir, { recursive: true });
+  fs.mkdirSync(weDir, { recursive: true });
+  fs.writeFileSync(weExe, 'stub');
+
+  const props = {};
+  for (let i = 0; i < 198; i += 1) props[`opt_${i}`] = { order: i + 1, type: 'slider', value: i % 5, min: 0, max: 10 };
+  props['<img src="https://x.test/logo.png">'] = { order: 201, type: 'bool', value: true };
+  props['d'.repeat(70)] = { order: 202, type: 'bool', value: true };
+  fs.writeFileSync(path.join(sceneDir, 'project.json'), JSON.stringify({
+    title: 'Heavy 200 Props', type: 'scene', preview: 'preview.jpg', general: { properties: props },
+  }));
+  fs.writeFileSync(path.join(sceneDir, 'preview.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]));
+  fs.writeFileSync(weCfgPath, JSON.stringify({
+    Demo: {
+      wproperties: {
+        'D:/Steam/steamapps/workshop/content/431960/998877/project.json': {
+          Monitor0: { opt_0: 9, opt_1: 8 },
+        },
+      },
+    },
+  }));
+  assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32' }).ok, true);
+
+  const startPayloads = [];
+  const mockWgc = {
+    isWgcBridgeReady: () => true,
+    getActiveBridge: () => null,
+    startLiveBridge: async (params) => {
+      startPayloads.push(params.savedProps || {});
+      return { ok: true, workshopId: params.workshopId, port: 59901, token: 'b'.repeat(48), width: 1920, height: 1080, fps: 30, switchSeq: 1, reusedBridge: false };
+    },
+    enterWarmStandby: async () => ({ ok: true }),
+    stopLiveBridge: async () => ({ ok: true }),
+    dispose: async () => {},
+  };
+  const svc = createWallpaperService({
+    baseDir: tmp, configPath, sidecarDataDir, weConfigPath: weCfgPath, dlcDir, platform: 'win32', wgcRunner: mockWgc,
+    detectEnvironmentImpl: async () => ({ ok: true, supported: true, weExe, ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe', preferredEncoder: 'libx264', wgcAvailable: true }),
+    execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+  });
+  try {
+    await svc.handleRpc('authorize-steam', { path: steamRoot });
+    await svc.handleRpc('scan-steam');
+    // 将 opt_0 还原为出厂默认值 0，仅保留 opt_1=8（相对 default 不同）以及相对 WE native 还原了的 opt_0=0
+    await svc.handleRpc('we-scene-props-set', { workshopId: '998877', properties: { opt_0: 0, opt_1: 8 } });
+    const sel = await svc.handleRpc('select-steam', { workshopId: '998877', slot: 'dark' });
+    assert.equal(sel.ok, true, sel.error || sel.code);
+    assert.deepEqual(startPayloads[0], { opt_0: 0, opt_1: 8 }, '200 项场景只应下发差异键 + 从 WE native 还原默认的那 1 个键');
   } finally {
     await svc.dispose();
     fs.rmSync(tmp, { recursive: true, force: true });

@@ -94,10 +94,37 @@ internal static class Program
         var flushBuffer = new byte[opts.Width * opts.Height * 4];
         var flushLock = new object();
         long commandGeneration = 0;
+        var targetClosedNotified = 0;
         var rebindCancelLock = new object();
         CancellationTokenSource? activeRebindCts = null;
 
         LocalWebSocketServer? wsServer = null;
+
+        void NotifyTargetClosed(string reason)
+        {
+            if (Interlocked.Exchange(ref targetClosedNotified, 1) != 0) return;
+            var curWid = Volatile.Read(ref activeWorkshopId);
+            var wePid = windowManager.TargetPid;
+            try
+            {
+                wsServer?.BroadcastTextJson(JsonSerializer.Serialize(new
+                {
+                    type = "target_closed",
+                    reason,
+                    workshopId = curWid,
+                    wePid
+                }));
+            }
+            catch { }
+            EmitJson(new
+            {
+                @event = "target_closed",
+                reason,
+                workshopId = curWid,
+                wePid
+            });
+            try { cts.Cancel(); } catch { }
+        }
 
         void BroadcastState(string status, long seq = 0, string? widOverride = null, IntPtr? boundHwnd = null, bool? sameHwnd = null)
         {
@@ -115,6 +142,7 @@ internal static class Program
         void EmitSwitchAck(bool ok, long seq, string wid, string preview, IntPtr? boundHwnd = null, bool? sameHwnd = null, string? error = null)
         {
             var hwndHex = boundHwnd.HasValue ? $"0x{boundHwnd.Value.ToInt64():X8}" : null;
+            var wePid = windowManager.TargetPid;
             wsServer?.BroadcastTextJson(JsonSerializer.Serialize(new
             {
                 type = "scene_switched",
@@ -124,6 +152,7 @@ internal static class Program
                 previewUrl = preview,
                 hwnd = hwndHex,
                 sameHwnd,
+                wePid,
                 error
             }));
             EmitJson(new
@@ -135,6 +164,7 @@ internal static class Program
                 previewUrl = preview,
                 hwnd = hwndHex,
                 sameHwnd,
+                wePid,
                 error
             });
         }
@@ -431,6 +461,7 @@ internal static class Program
         {
             // 热切或温热待命期间旧窗口可能重建，不触发常驻桥退出
             if (Volatile.Read(ref switching) == 1 || Volatile.Read(ref standby) == 1) return;
+            NotifyTargetClosed("capture_item_closed");
         };
 
         wsServer = new LocalWebSocketServer(
@@ -481,10 +512,36 @@ internal static class Program
 
             var frameBuffer = new byte[opts.Width * opts.Height * 4];
             var primeSw = Stopwatch.StartNew();
-            while (!cts.IsCancellationRequested && !capturer.HasRealFrame && primeSw.ElapsedMilliseconds < 1500)
+            while (!cts.IsCancellationRequested && !capturer.HasRealFrame && primeSw.ElapsedMilliseconds < 2000)
             {
-                await Task.Delay(15, cts.Token).ConfigureAwait(false);
+                await Task.Delay(20, cts.Token).ConfigureAwait(false);
             }
+
+            // 冷启动首帧 0 帧自愈：最多执行 2 次间隔 400ms 的 Rebind 重选有效窗口（>= 64x64）
+            for (var rebindAttempt = 0; rebindAttempt < 2 && !capturer.HasRealFrame && !cts.IsCancellationRequested; rebindAttempt++)
+            {
+                await Task.Delay(400, cts.Token).ConfigureAwait(false);
+                var candidate = WindowManager.FindMatchingWindow(activeWindowTitle);
+                var nextHwnd = candidate != IntPtr.Zero
+                    && WindowManager.IsTrustedTargetWindow(candidate, activeWindowTitle, requireTitleMatch: true)
+                    && WindowManager.IsReadyTargetWindow(candidate)
+                    ? candidate
+                    : hwnd;
+                if (nextHwnd != IntPtr.Zero && WindowManager.IsReadyTargetWindow(nextHwnd))
+                {
+                    hwnd = nextHwnd;
+                    windowManager.BindWindow(hwnd);
+                    windowManager.ApplyPreCaptureStealth(hwnd, activeWindowTitle);
+                    capturer.Rebind(hwnd);
+                    windowManager.ApplyPostCaptureStealth(hwnd, activeWindowTitle);
+                    var retrySw = Stopwatch.StartNew();
+                    while (!cts.IsCancellationRequested && !capturer.HasRealFrame && retrySw.ElapsedMilliseconds < 1200)
+                    {
+                        await Task.Delay(20, cts.Token).ConfigureAwait(false);
+                    }
+                }
+            }
+
             if (capturer.TryCopyLatestFrame(frameBuffer))
             {
                 encoder.TryWriteFrame(frameBuffer);
@@ -495,6 +552,7 @@ internal static class Program
                 @event = "ready",
                 port = wsServer.BoundPort,
                 hwnd = $"0x{hwnd.ToInt64():X8}",
+                wePid = windowManager.TargetPid,
                 width = opts.Width,
                 height = opts.Height,
                 fps = targetFps,
@@ -528,7 +586,9 @@ internal static class Program
                 {
                     var curTitle = Volatile.Read(ref activeWindowTitle);
                     var recovered = WindowManager.FindMatchingWindow(curTitle);
-                    if (recovered != IntPtr.Zero && WindowManager.IsTrustedTargetWindow(recovered, curTitle, requireTitleMatch: true))
+                    if (recovered != IntPtr.Zero
+                        && WindowManager.IsTrustedTargetWindow(recovered, curTitle, requireTitleMatch: true)
+                        && WindowManager.IsReadyTargetWindow(recovered))
                     {
                         invalidWindowSinceTick = 0;
                         var curWid = Volatile.Read(ref activeWorkshopId);
@@ -537,12 +597,18 @@ internal static class Program
                         await PerformRebindAsync(curTitle, 0, curWid, curPrev, gen).ConfigureAwait(false);
                         continue;
                     }
+                    if (!windowManager.IsTargetProcessAlive())
+                    {
+                        NotifyTargetClosed("target_process_exited");
+                        break;
+                    }
                     if (invalidWindowSinceTick == 0)
                     {
                         invalidWindowSinceTick = Environment.TickCount64;
                     }
-                    else if (Environment.TickCount64 - invalidWindowSinceTick > 2500)
+                    else if (Environment.TickCount64 - invalidWindowSinceTick > 1500)
                     {
+                        NotifyTargetClosed("window_destroyed");
                         break;
                     }
                     await Task.Delay(50, cts.Token).ConfigureAwait(false);

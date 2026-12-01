@@ -18,13 +18,18 @@ export const WGC_RUNNER_STATES = Object.freeze({
 });
 
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
-const DEFAULT_READY_TIMEOUT_MS = 25000, DEFAULT_WAIT_WINDOW_MS = 18000, DEFAULT_OPEN_WAIT_MS = 0;
+const DEFAULT_READY_TIMEOUT_MS = 25000, DEFAULT_WAIT_WINDOW_MS = 18000, DEFAULT_OPEN_WAIT_MS = 300;
 const DEFAULT_STOP_GRACE_MS = 600, DEFAULT_STANDBY_MS = 45000;
-const DEFAULT_PROP_RETRY_DELAYS_MS = Object.freeze([0, 500, 1400]);
+const DEFAULT_PROP_RETRY_DELAYS_MS = Object.freeze([650]);
 
 const isPlainObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const clampInt = (val, min, max, fb) => (Number.isFinite(Number(val)) ? Math.max(min, Math.min(max, Math.round(Number(val)))) : fb);
 const safeExists = (fn, p) => { try { return Boolean(p && fn(p)); } catch { return false; } };
+const isPidAlive = (pid) => {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try { process.kill(n, 0); return true; } catch (err) { return err?.code === 'EPERM'; }
+};
 
 function normalizeRetryDelays(rawDelays) {
   if (!Array.isArray(rawDelays)) return [...DEFAULT_PROP_RETRY_DELAYS_MS];
@@ -122,9 +127,11 @@ export function createWgcRunner(opts = {}) {
     try { process.removeListener('exit', onProcessExit); } catch {}
   };
 
-  async function openWeSceneWindow({ weExe, projectJsonPath, windowTitle, width, height, x, y, edgePosition = true }) {
+  async function openWeSceneWindow({ weExe, projectJsonPath, windowTitle, width, height, x, y, edgePosition = true, waitMs }) {
+    const settleWaitMs = waitMs !== undefined ? clampInt(waitMs, 0, 5000, openWaitMs) : openWaitMs;
     if (typeof weBridge?.openSceneWindow === 'function') {
       await weBridge.openSceneWindow({ projectJsonPath, windowTitle, width, height, borderless: true, activate: false, edgePosition, x, y });
+      if (settleWaitMs > 0) await new Promise((r) => { const t = setTimeout(r, settleWaitMs); t.unref?.(); });
       return;
     }
     const openArgs = buildOpenWallpaperArgs({ projectJsonPath, windowTitle, width, height, borderless: true, activate: false, edgePosition, x, y });
@@ -133,7 +140,7 @@ export function createWgcRunner(opts = {}) {
     const weChild = spawnImpl(weExe, openArgs, { detached: true, stdio: 'ignore', windowsHide: true });
     weChild?.once?.('error', (err) => { spawnErr = err; });
     try { weChild?.unref?.(); } catch {}
-    if (openWaitMs > 0) await new Promise((r) => { const t = setTimeout(r, openWaitMs); t.unref?.(); });
+    if (settleWaitMs > 0) await new Promise((r) => { const t = setTimeout(r, settleWaitMs); t.unref?.(); });
     if (spawnErr) throw spawnErr;
   }
 
@@ -153,8 +160,9 @@ export function createWgcRunner(opts = {}) {
     if (!isPlainObject(props) || Object.keys(props).length === 0 || !bridge) return;
     const expectedEpoch = bridge.epoch, expectedSeq = bridge.switchSeq;
     const delays = retryDelaysMs !== undefined ? normalizeRetryDelays(retryDelaysMs) : defaultPropRetryDelaysMs;
-    const isStillValid = () => !disposed && activeBridge === bridge && !bridge.exited && sessionEpoch === expectedEpoch
-      && bridge.switchSeq === expectedSeq && bridge.workshopId === String(workshopId)
+    const isStillValid = () => !disposed && activeBridge === bridge && !bridge.exited && !bridge.targetClosed
+      && sessionEpoch === expectedEpoch && bridge.switchSeq === expectedSeq && bridge.workshopId === String(workshopId)
+      && (!bridge.wePid || isPidAlive(bridge.wePid))
       && runnerState !== WGC_RUNNER_STATES.IDLE && runnerState !== WGC_RUNNER_STATES.WARM_STANDBY;
     for (const delayMs of delays) {
       if (delayMs <= 0) {
@@ -170,11 +178,13 @@ export function createWgcRunner(opts = {}) {
     }
   }
 
-  async function closeWeSceneWindowSafe(windowTitle, weExe = '') {
+  async function closeWeSceneWindowSafe(windowTitle, weExe = '', bridge = null) {
+    if (bridge?.targetClosed === true) return;
+    if (Number(bridge?.wePid) > 0 && !isPidAlive(bridge.wePid)) return;
     const safeTitle = sanitizeWindowTitle(windowTitle || defaultTitle);
     try {
-      if (typeof weBridge?.closeSceneWindow === 'function') { await weBridge.closeSceneWindow(safeTitle); return; }
-      if (weExe) await execWeCommand(weExe, buildCloseWallpaperArgs({ windowTitle: safeTitle }), { execFileImpl });
+      if (typeof weBridge?.closeSceneWindow === 'function') { await weBridge.closeSceneWindow(safeTitle, { timeoutMs: 2500 }); return; }
+      if (weExe) await execWeCommand(weExe, buildCloseWallpaperArgs({ windowTitle: safeTitle }), { execFileImpl, timeoutMs: 2500 });
     } catch {}
   }
 
@@ -232,7 +242,7 @@ export function createWgcRunner(opts = {}) {
       if (!prev.exited) { prev.exited = true; killChildSync(child); }
     }
     const shouldCloseWe = closeWeWindow !== false && (Boolean(prev) || forceCloseWeWindow === true);
-    if (shouldCloseWe) await closeWeSceneWindowSafe(prev?.windowTitle || defaultTitle, prev?.weExe || '');
+    if (shouldCloseWe) await closeWeSceneWindowSafe(prev?.windowTitle || defaultTitle, prev?.weExe || '', prev);
     return { ok: true, stopped: Boolean(prev), closedWeWindow: shouldCloseWe, state: runnerState };
   }
 
@@ -303,12 +313,20 @@ export function createWgcRunner(opts = {}) {
         if (!line || !line.startsWith('{')) continue;
         let msg; try { msg = JSON.parse(line); } catch { continue; }
         if (msg?.event === 'scene_switched' && Number.isFinite(Number(msg.switchSeq))) {
+          if (Number(msg.wePid) > 0) bridge.wePid = clampInt(msg.wePid, 0, 0x7fffffff, bridge.wePid || 0);
           settleWaiter(Number(msg.switchSeq), {
             ok: msg.ok === true,
             code: msg.ok === true ? undefined : (typeof msg.error === 'string' && msg.error ? msg.error : 'wgc_rebind_failed'),
             error: typeof msg.error === 'string' ? msg.error : '',
             workshopId: typeof msg.workshopId === 'string' ? msg.workshopId : '',
           });
+        } else if (msg?.event === 'target_closed') {
+          bridge.targetClosed = true;
+          bridge.exited = true;
+          try { bridge.cleanupStdout?.(); } catch {}
+          if (activeBake?.bridge === bridge) activeBake.cancel('we_target_closed');
+          if (activeBridge === bridge) { activeBridge = null; resetToIdleState(); }
+          try { onBridgeExit?.({ workshopId: bridge.workshopId, port: bridge.port, epoch: bridge.epoch, reason: msg.reason || 'target_closed' }); } catch {}
         }
       }
     };
@@ -399,7 +417,7 @@ export function createWgcRunner(opts = {}) {
         }
         if (!sameWorkshop) {
           try {
-            await openWeSceneWindow({ weExe: nextWeExe, projectJsonPath, windowTitle: safeTitle, width: w, height: h, x: params.x, y: params.y, edgePosition: params.edgePosition });
+            await openWeSceneWindow({ weExe: nextWeExe, projectJsonPath, windowTitle: safeTitle, width: w, height: h, x: params.x, y: params.y, edgePosition: params.edgePosition, waitMs: params.openWaitMs });
           } catch (err) {
             await sendBridgeControl(bridge, { type: 'rebind', switchSeq, workshopId: prevWorkshopId, previewUrl: prevPreviewUrl, windowTitle: safeTitle }).catch(() => {});
             rollbackSwitchMeta();
@@ -456,7 +474,7 @@ export function createWgcRunner(opts = {}) {
       let child = null;
       try {
         try {
-          await openWeSceneWindow({ weExe, projectJsonPath, windowTitle: safeTitle, width: w, height: h, x: params.x, y: params.y, edgePosition: params.edgePosition });
+          await openWeSceneWindow({ weExe, projectJsonPath, windowTitle: safeTitle, width: w, height: h, x: params.x, y: params.y, edgePosition: params.edgePosition, waitMs: params.openWaitMs });
           weOpened = true;
         } catch (err) { return { ok: false, code: 'we_open_failed', error: String(err?.message || err) }; }
 
@@ -490,7 +508,8 @@ export function createWgcRunner(opts = {}) {
         switchSeq += 1;
         const bridge = {
           epoch: startOp.epoch, switchSeq, workshopId: id, port: handshake.port, token, width: w, height: h, fps: effectiveFps,
-          windowTitle: safeTitle, weExe, previewUrl, projectDir, child, exited: false, startedAt: Date.now(),
+          windowTitle: safeTitle, weExe, previewUrl, projectDir, child, exited: false, targetClosed: false,
+          wePid: clampInt(handshake.readyMsg?.wePid, 0, 0x7fffffff, 0), startedAt: Date.now(),
           supportsSwitchAck: readyCaps.includes('switch_ack'),
           switchWaiters: new Map(),
           cleanupStdout: null,

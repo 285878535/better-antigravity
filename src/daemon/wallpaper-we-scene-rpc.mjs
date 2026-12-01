@@ -134,6 +134,30 @@ export function createWeSceneRpcHelper(deps) {
     return desc;
   }
 
+  function computeDiffApplyProps(parsed, wePayload, defWe, { baselineOverrides = null, extraKeys = null } = {}) {
+    const hasOwnProp = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k);
+    const diff = {};
+    for (const [k, v] of Object.entries(wePayload)) {
+      if (!hasOwnProp(defWe, k) || defWe[k] !== v) diff[k] = v;
+    }
+    if (isPlainObject(baselineOverrides) && Object.keys(baselineOverrides).length > 0) {
+      const baseWe = parsed.properties.length > 0 ? buildWeApplyPropertiesPayload(parsed, baselineOverrides) : baselineOverrides;
+      for (const k of Object.keys(baselineOverrides)) {
+        if (hasOwnProp(wePayload, k) && !hasOwnProp(diff, k) && (!hasOwnProp(baseWe, k) || baseWe[k] !== wePayload[k])) {
+          diff[k] = wePayload[k];
+        }
+      }
+    }
+    if (Array.isArray(extraKeys)) {
+      for (const k of extraKeys) {
+        if (typeof k === 'string' && hasOwnProp(wePayload, k) && !hasOwnProp(diff, k)) {
+          diff[k] = wePayload[k];
+        }
+      }
+    }
+    return diff;
+  }
+
   function prepareSceneProps(
     idStr,
     projectJsonPath,
@@ -147,7 +171,9 @@ export function createWeSceneRpcHelper(deps) {
     let saved = isPlainObject(loaded.saved) ? loaded.saved : {};
     let propsSource = loaded.source || 'default';
     let explicitReset = Boolean(loaded.explicitReset);
+    let resetKeys = Array.isArray(loaded.resetKeys) ? loaded.resetKeys : [];
     let hasWeNativeOverrides = Boolean(loaded.hasWeNativeOverrides);
+    let weNativeOverrides = isPlainObject(loaded.weNativeOverrides) ? loaded.weNativeOverrides : null;
     let weNativeMonitor = loaded.weNativeMonitor || null;
 
     let values;
@@ -158,7 +184,9 @@ export function createWeSceneRpcHelper(deps) {
         saved = {};
         propsSource = 'default';
         explicitReset = true;
+        resetKeys = Array.isArray(rr.resetKeys) ? rr.resetKeys : [];
         hasWeNativeOverrides = Boolean(rr.hasWeNativeOverrides);
+        weNativeOverrides = isPlainObject(rr.weNativeOverrides) ? rr.weNativeOverrides : weNativeOverrides;
         weNativeMonitor = rr.weNativeMonitor || null;
       } else {
         values = parsed.properties.length > 0 ? normalizePropertyValues(parsed, parsed.defaults) : { ...parsed.defaults };
@@ -176,7 +204,9 @@ export function createWeSceneRpcHelper(deps) {
         saved = sr.saved;
         propsSource = 'prism';
         explicitReset = false;
+        resetKeys = [];
         hasWeNativeOverrides = Boolean(sr.hasWeNativeOverrides);
+        weNativeOverrides = isPlainObject(sr.weNativeOverrides) ? sr.weNativeOverrides : weNativeOverrides;
         weNativeMonitor = sr.weNativeMonitor || null;
       }
     }
@@ -187,6 +217,10 @@ export function createWeSceneRpcHelper(deps) {
     for (const [k, v] of Object.entries(wePayload)) {
       if (!Object.prototype.hasOwnProperty.call(defWe, k) || defWe[k] !== v) overrideProps[k] = v;
     }
+    const diffApplyProps = computeDiffApplyProps(parsed, wePayload, defWe, {
+      baselineOverrides: weNativeOverrides,
+      extraKeys: explicitReset ? resetKeys : null,
+    });
     const propsHash = weBridge.computePropertiesHash(wePayload);
     const savedHash = weBridge.computePropertiesHash(saved);
     const checkHash = (h) => {
@@ -195,7 +229,7 @@ export function createWeSceneRpcHelper(deps) {
     };
     const cacheHit = checkHash(propsHash) || (!incoming && !reset && savedHash !== propsHash ? checkHash(savedHash) : null);
     return {
-      parsed, saved, values, wePayload, overrideProps, propsSource, explicitReset,
+      parsed, saved, values, wePayload, overrideProps, diffApplyProps, propsSource, explicitReset,
       hasWeNativeOverrides, weNativeMonitor,
       propsHash: cacheHit ? cacheHit.propsHash : propsHash, cacheHit,
     };
@@ -317,14 +351,18 @@ export function createWeSceneRpcHelper(deps) {
       if (!item.ok) return { ok: false, code: item.code, error: item.error };
       const parsed = parseWeProjectProperties(item.info.projectJsonPath, { lang: input.lang || 'zh-CN' });
       const weExe = await detectWeExeSafe();
-      const synced = propsStore.syncFromWeNative(item.id, { parsedSchema: parsed, weExe, projectMeta: buildProjectMeta(item.info.projectJsonPath, item.itemRealDir) });
+      const meta = buildProjectMeta(item.info.projectJsonPath, item.itemRealDir);
+      const prevLoaded = propsStore.load(item.id, { parsedSchema: parsed, weExe, projectMeta: meta });
+      const synced = propsStore.syncFromWeNative(item.id, { parsedSchema: parsed, weExe, projectMeta: meta });
       if (!synced.ok) return { ok: false, code: synced.code || 'we-native-overrides-not-found', error: synced.error || 'No native Wallpaper Engine overrides found for this wallpaper', workshopId: item.id, steamId: item.id, hasWeNativeOverrides: false };
       const wePayload = parsed.properties.length > 0 ? buildWeApplyPropertiesPayload(parsed, synced.values) : { ...synced.values };
+      const defWe = parsed.properties.length > 0 ? buildWeApplyPropertiesPayload(parsed, parsed.defaults) : {};
+      const diffPayload = computeDiffApplyProps(parsed, wePayload, defWe, { baselineOverrides: prevLoaded?.saved || null });
       const activeBr = wgcRunner?.getActiveBridge?.() || null;
       const liveMatches = Boolean(activeBr && activeBr.workshopId === item.id && activeBr.state !== 'WARM_STANDBY');
       let livePreviewResult = null;
-      if (isSceneDlcInstalled() && Object.keys(wePayload).length > 0 && ((liveMatches && input.livePreview !== false) || (!activeBr && input.livePreview === true))) {
-        livePreviewResult = await weBridge.applyPropertiesDebounced(item.id, wePayload, { delayMs: input.delayMs ?? 0, persist: false, windowTitle: input.windowTitle || activeBr?.windowTitle });
+      if (isSceneDlcInstalled() && Object.keys(diffPayload).length > 0 && ((liveMatches && input.livePreview !== false) || (!activeBr && input.livePreview === true))) {
+        livePreviewResult = await weBridge.applyPropertiesDebounced(item.id, diffPayload, { delayMs: input.delayMs ?? 0, persist: false, windowTitle: input.windowTitle || activeBr?.windowTitle });
       }
       return buildPropsMutationResp(item.id, parsed, synced.values, 'we-imported', true, synced.weNativeMonitor, livePreviewResult);
     }
@@ -336,12 +374,13 @@ export function createWeSceneRpcHelper(deps) {
       const weExe = await detectWeExeSafe();
       const resetRes = propsStore.reset(item.id, { parsedSchema: parsed, weExe, projectMeta: buildProjectMeta(item.info.projectJsonPath, item.itemRealDir) });
       if (!resetRes.ok) return resetRes;
-      const wePayload = parsed.properties.length > 0 ? buildWeApplyPropertiesPayload(parsed, resetRes.values) : { ...resetRes.values };
+      const defWe = parsed.properties.length > 0 ? buildWeApplyPropertiesPayload(parsed, parsed.defaults) : { ...resetRes.values };
+      const diffPayload = computeDiffApplyProps(parsed, defWe, defWe, { extraKeys: resetRes.resetKeys });
       const activeBr = wgcRunner?.getActiveBridge?.() || null;
       const liveMatches = Boolean(activeBr && activeBr.workshopId === item.id && activeBr.state !== 'WARM_STANDBY');
       let livePreviewResult = null;
-      if (isSceneDlcInstalled() && Object.keys(wePayload).length > 0 && ((liveMatches && input.livePreview !== false) || (!activeBr && input.livePreview === true))) {
-        livePreviewResult = await weBridge.applyPropertiesDebounced(item.id, wePayload, { delayMs: input.delayMs ?? 0, persist: false, windowTitle: input.windowTitle || activeBr?.windowTitle });
+      if (isSceneDlcInstalled() && Object.keys(diffPayload).length > 0 && ((liveMatches && input.livePreview !== false) || (!activeBr && input.livePreview === true))) {
+        livePreviewResult = await weBridge.applyPropertiesDebounced(item.id, diffPayload, { delayMs: input.delayMs ?? 0, persist: false, windowTitle: input.windowTitle || activeBr?.windowTitle });
       }
       return buildPropsMutationResp(item.id, parsed, resetRes.values, 'default', resetRes.hasWeNativeOverrides, resetRes.weNativeMonitor, livePreviewResult);
     }
@@ -432,10 +471,13 @@ export function createWeSceneRpcHelper(deps) {
           const envInfo = await weBridge.detectEnvironment(false);
           const wgcReady = envInfo?.supported !== false && Boolean(envInfo?.wgcAvailable || wgcRunner.isWgcBridgeReady?.());
           if (wgcReady && envInfo?.weExe && envInfo?.ffmpegExe) {
+            const { diffApplyProps } = prepareSceneProps(item.id, item.info.projectJsonPath, {
+              lang: input.lang || 'zh-CN', incoming, save: false, weExe: envInfo.weExe, projectMeta: meta,
+            });
             const started = await wgcRunner.startLiveBridge({
               workshopId: item.id, projectJsonPath: item.info.projectJsonPath, weExe: envInfo.weExe, ffmpegExe: envInfo.ffmpegExe,
               preferredEncoder: envInfo.preferredEncoder || 'libx264', width: input.width || 1920, height: input.height || 1080, fps: input.fps || 30,
-              savedProps: wePayload, wePayload, windowTitle: input.windowTitle,
+              savedProps: diffApplyProps, ...(Object.keys(diffApplyProps).length > 0 ? { wePayload: diffApplyProps } : {}), windowTitle: input.windowTitle,
             });
             if (started?.ok) activeWgc = wgcRunner.getActiveBridge?.() || { workshopId: item.id, switchSeq: started.switchSeq };
           }
@@ -547,7 +589,7 @@ export function createWeSceneRpcHelper(deps) {
         if (!wgcReady) {
           return { ok: false, code: 'wgc_bridge_missing', error: 'WGC bridge executable is not available', config: getConfigSync(slotKey) };
         }
-        const { overrideProps, wePayload, propsSource, explicitReset } = prepareSceneProps(item.id, item.info.projectJsonPath, {
+        const { diffApplyProps } = prepareSceneProps(item.id, item.info.projectJsonPath, {
           lang: input.lang || 'zh-CN',
           incoming,
           save: Boolean(incoming),
@@ -564,8 +606,8 @@ export function createWeSceneRpcHelper(deps) {
           width: input.width || 1920,
           height: input.height || 1080,
           fps: input.fps || 30,
-          savedProps: overrideProps,
-          ...(propsSource !== 'default' || explicitReset ? { wePayload } : {}),
+          savedProps: diffApplyProps,
+          ...(Object.keys(diffApplyProps).length > 0 ? { wePayload: diffApplyProps } : {}),
           windowTitle: input.windowTitle,
         });
         if (!startRes?.ok) {

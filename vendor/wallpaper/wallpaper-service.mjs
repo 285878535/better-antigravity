@@ -628,7 +628,7 @@ export function createWallpaperService(opts = {}) {
       if (info.type === 'scene') {
         if (!isDlcReady()) return failCfg('scene-dlc-required', 'Wallpaper Scene Engine DLC is required', undefined, { requiresSceneDlc: true, steamId: idStr, title: info.title });
         const envInfo = (!payload.preferBaked && wgcRunner) ? await weBridge.detectEnvironment(false).catch(() => null) : null;
-        const { overrideProps, wePayload, propsSource, explicitReset, propsHash, cacheHit } = weSceneRpc.prepareSceneProps(idStr, info.projectJsonPath, {
+        const { diffApplyProps, propsHash, cacheHit } = weSceneRpc.prepareSceneProps(idStr, info.projectJsonPath, {
           lang: payload.lang || 'zh-CN', weExe: envInfo?.weExe || '', projectMeta: { projectDir: res.itemRealDir },
         });
         const common = { steamId: idStr, slot: slotKey, sceneSelected: true, propsHash, hasProperties: Boolean(info.hasProperties) };
@@ -640,7 +640,7 @@ export function createWallpaperService(opts = {}) {
               weExe: envInfo?.weExe, ffmpegExe: envInfo?.ffmpegExe,
               preferredEncoder: envInfo?.preferredEncoder || 'libx264',
               width: payload.width || 1920, height: payload.height || 1080, fps: payload.fps || 30,
-              savedProps: overrideProps, ...(propsSource !== 'default' || explicitReset ? { wePayload } : {}),
+              savedProps: diffApplyProps, ...(Object.keys(diffApplyProps).length > 0 ? { wePayload: diffApplyProps } : {}),
               previewUrl: streamCtrl.getSlotMediaUrl(slotKey) || '', windowTitle: payload.windowTitle,
             }).catch((err) => {
               const msg = String(err?.message || err || 'wgc_start_exception');

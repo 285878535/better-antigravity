@@ -207,6 +207,7 @@ test('startLiveBridge 互斥锁防并发双击、CLI 传参规范、stdout 分�
     assert.ok(weSp.args.includes('ObsidianPrismScene'));
     assert.equal(weSp.args[weSp.args.indexOf('-x') + 1], '1919');
     assert.equal(weSp.args[weSp.args.indexOf('-y') + 1], '1079');
+    await new Promise((r) => setTimeout(r, 690));
     const propsCall = execCalls.find((c) => c.args.includes('applyProperties'));
     assert.ok(propsCall);
     assert.ok(propsCall.args.includes('-location'));
@@ -669,14 +670,14 @@ test('live-wgc 启动仅下发偏离默认值的增量覆盖属性，we-scene-pr
     assert.equal(applyPayloads.length, 1);
     assert.deepEqual(JSON.parse(applyPayloads[0].slice(5, -5)), { mode: '1' });
 
-    // 3) 切出再重进 live-wgc（propsSource='prism'）：启动应下发全量归一化 wePayload，确保改回默认值的键也能覆盖 WE 内部缓存
+    // 3) 切出再重进 live-wgc（propsSource='prism'）：仅下发最小差异键 { mode: '1' }，严禁轰炸全量默认属性
     await svc.handleRpc('we-scene-close', {});
     applyPayloads.length = 0;
     const sw2 = await svc.handleRpc('we-scene-switch-mode', { mode: 'live-wgc', workshopId: '778899', slot: 'dark' });
     assert.equal(sw2.ok, true);
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 720));
     assert.equal(applyPayloads.length, 1);
-    assert.deepEqual(JSON.parse(applyPayloads[0].slice(5, -5)), { bloom: true, speed: 1, mode: '1' });
+    assert.deepEqual(JSON.parse(applyPayloads[0].slice(5, -5)), { mode: '1' });
   } finally {
     await svc.dispose();
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -922,6 +923,7 @@ test('Codex P1 回归：switch_ack 失败回滚、冷启动可取消及 WGC 录�
     existsSync: () => true,
     stopGraceMs: 10,
     readyTimeoutMs: 500,
+    openWaitMs: 0,
     weBridge: { closeSceneWindow: async () => { closeCalls += 1; return { ok: true }; } },
     execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
     spawnImpl: (_f, args) => {
@@ -1011,6 +1013,76 @@ test('Codex P1 回归：switch_ack 失败回滚、冷启动可取消及 WGC 录�
     const bakeRes = await bakeP;
     assert.equal(bakeRes.ok, false);
     assert.equal(bakeRes.cancelled, true);
+  } finally {
+    await runner.dispose();
+  }
+});
+
+test('Wave L P0/P1 回归：target_closed 事件清理失活桥并跳过 closeWallpaper，dead wePid 跳过 closeWallpaper 与 650ms 重放', async () => {
+  let closeCalls = 0;
+  let applyCalls = 0;
+  const children = [];
+
+  const runner = createWgcRunner({
+    dlcDir: 'C:\\PrismTest\\dlc',
+    existsSync: () => true,
+    stopGraceMs: 10,
+    openWaitMs: 0,
+    readyTimeoutMs: 250,
+    weBridge: {
+      closeSceneWindow: async () => { closeCalls += 1; return { ok: true }; },
+    },
+    execFileImpl: (_f, args, _o, cb) => {
+      if (Array.isArray(args) && args.includes('applyProperties')) applyCalls += 1;
+      cb(null, '', '');
+    },
+    spawnImpl: (_f, args) => {
+      if (Array.isArray(args) && args.includes('openWallpaper')) {
+        const w = new EventEmitter(); w.unref = () => {}; return w;
+      }
+      const child = createFakeWgcChild({ autoReadyPort: 0 });
+      setTimeout(() => {
+        if (!child.killed) {
+          child.stdout.emit('data', Buffer.from(`${JSON.stringify({
+            event: 'ready', port: 59810 + children.length, wePid: 999999991, fps: 30, capabilities: ['switch_ack'],
+          })}\n`));
+        }
+      }, 5);
+      children.push(child);
+      return child;
+    },
+  });
+
+  try {
+    // 1) dead wePid（不存在的 PID）：stopLiveBridge 时不得再调 closeWallpaper，且默认 650ms 单次重放跳过已退出 WE
+    const r1 = await runner.startLiveBridge({
+      workshopId: '930001',
+      projectJsonPath: 'D:\\Workshop\\930001\\project.json',
+      weExe: 'C:\\WE\\wallpaper64.exe',
+      ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      savedProps: { bloom: false },
+    });
+    assert.equal(r1.ok, true);
+    assert.equal(runner.getState().pendingPropTimers, 1, '默认仅挂 1 个 650ms 确认重放定时器');
+    await new Promise((r) => setTimeout(r, 700));
+    assert.equal(applyCalls, 0, 'wePid 已退出时不得向死进程补发 applyProperties');
+    await runner.stopLiveBridge({ closeWeWindow: true });
+    assert.equal(closeCalls, 0, 'wePid 已退出时 stopLiveBridge 必须跳过 closeWallpaper');
+
+    // 2) 运行中收到 bridge target_closed 事件：立即清桥回 IDLE 且取消正在进行的 bake
+    const r2 = await runner.startLiveBridge({
+      workshopId: '930002',
+      projectJsonPath: 'D:\\Workshop\\930002\\project.json',
+      weExe: 'C:\\WE\\wallpaper64.exe',
+      ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+    });
+    assert.equal(r2.ok, true);
+    children[1].stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'target_closed', reason: 'capture_item_closed', workshopId: '930002', wePid: 999999991 })}\n`));
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(runner.getActiveBridge(), null, 'target_closed 后必须立即清空 activeBridge');
+    assert.equal(runner.getState().state, 'IDLE');
+    await runner.stopLiveBridge({ closeWeWindow: true });
+    assert.equal(closeCalls, 0);
   } finally {
     await runner.dispose();
   }

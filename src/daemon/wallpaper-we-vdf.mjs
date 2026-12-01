@@ -48,15 +48,16 @@ export function parseSteamLibraryFoldersForApp(vdfText, appId = WE_APP_ID) {
 }
 
 const FORBIDDEN_PROP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const BLOCKED_PROP_KEY_RE = /[\x00-\x1f\x7f"']|RAW~\(|\)~END|<(?:img|a\b|script|style|iframe|br|div|span)|^imgsrc(?:file|https?)/i;
 
-/** 按 RAW~(...)~END 字符上限将 WE 属性对象拆分为多批，并过滤超长或危险键。 */
-export function splitRawPropertyBatches(props, maxRawLen = 1500) {
+/** 按 RAW~(...)~END 字符上限（默认 <= 1000）将 WE 属性对象拆分为多批，并过滤超长/装饰/危险键。 */
+export function splitRawPropertyBatches(props, maxRawLen = 1000) {
   if (!props || typeof props !== 'object' || Array.isArray(props)) return [];
-  const limit = Number.isFinite(Number(maxRawLen)) && Number(maxRawLen) >= 64 ? Math.floor(Number(maxRawLen)) : 1500;
+  const limit = Number.isFinite(Number(maxRawLen)) && Number(maxRawLen) >= 64 ? Math.floor(Number(maxRawLen)) : 1000;
   const batches = [];
   let cur = {};
   for (const [k, v] of Object.entries(props)) {
-    if (!k || FORBIDDEN_PROP_KEYS.has(k) || /[\x00-\x1f\x7f"']|RAW~\(|\)~END/.test(k) || v === undefined) continue;
+    if (!k || k.length > 64 || FORBIDDEN_PROP_KEYS.has(k) || BLOCKED_PROP_KEY_RE.test(k) || v === undefined) continue;
     if (`RAW~(${JSON.stringify({ [k]: v })})~END`.length > limit) continue;
     const next = { ...cur, [k]: v };
     if (`RAW~(${JSON.stringify(next)})~END`.length > limit && Object.keys(cur).length > 0) {

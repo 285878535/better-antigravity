@@ -82,7 +82,7 @@ export function createWeSceneReconciler(deps) {
         if (reconcileDesired?.seq !== mySeq) continue;
         const wgcReady = Boolean((envInfo?.supported !== false && (envInfo?.wgcAvailable || wgcRunner.isWgcBridgeReady?.())) || (allowMockWgcReady && wgcRunner.isWgcBridgeReady?.()));
         if (!wgcReady) { lastRes = { ok: false, code: 'wgc_bridge_missing', slot: effSlot }; if (reconcileDesired?.seq === mySeq) break; continue; }
-        const { overrideProps, wePayload, propsSource, explicitReset } = prepareSceneProps(wid, item.info.projectJsonPath, {
+        const { diffApplyProps } = prepareSceneProps(wid, item.info.projectJsonPath, {
           lang: goal.optsArg?.lang || 'zh-CN', weExe: envInfo?.weExe || '', projectMeta: buildProjectMeta(item.info.projectJsonPath, item.itemRealDir),
         });
         const previewUrl = typeof getSlotMediaUrl === 'function' ? (getSlotMediaUrl(effSlot) || '') : '';
@@ -90,7 +90,7 @@ export function createWeSceneReconciler(deps) {
           workshopId: wid, projectJsonPath: item.info.projectJsonPath, projectDir: item.itemRealDir || '',
           weExe: envInfo?.weExe, ffmpegExe: envInfo?.ffmpegExe, preferredEncoder: envInfo?.preferredEncoder || 'libx264',
           width: goal.optsArg?.width || 1920, height: goal.optsArg?.height || 1080, fps: goal.optsArg?.fps || 30,
-          savedProps: overrideProps, ...(propsSource !== 'default' || explicitReset ? { wePayload } : {}), previewUrl,
+          savedProps: diffApplyProps, ...(Object.keys(diffApplyProps).length > 0 ? { wePayload: diffApplyProps } : {}), previewUrl,
         }).catch((err) => ({ ok: false, code: 'wgc_start_exception', error: String(err?.message || err) }));
         if (isDisposed()) {
           await stopLiveBridgeClean({ closeWeWindow: true, standby: false });

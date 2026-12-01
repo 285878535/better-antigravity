@@ -262,8 +262,15 @@
 .we-slot-host,.we-props-foot,.we-render-prog{display:flex;flex-direction:column;gap:7px}
 .we-slot-host{margin-top:6px}
 .we-dlc-banner,.we-props-panel{display:flex;flex-direction:column;gap:9px;padding:11px 12px;border-radius:11px;background:var(--recessed);border:1px solid var(--hairline)}
-.we-dlc-banner-head,.we-props-head,.we-env-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.we-dlc-banner-head,.we-env-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.we-props-head{display:flex;flex-direction:column;gap:6px;overflow:visible}
+.we-props-head-top,.we-props-head-sub{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;width:100%;overflow:visible}
+.we-props-head-sub{flex-wrap:wrap;gap:6px}
 .we-dlc-banner-title,.we-props-title{font-size:12.5px;font-weight:600;color:var(--ink-primary);line-height:1.4}
+.we-props-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.we-props-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.we-props-head .micro-badge{height:auto;min-height:20px;line-height:1.4;padding:2px 8px;flex-shrink:0}
+.we-props-badges .micro-badge{white-space:normal;flex-shrink:1}
 .we-props-title-wrap{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1 1 auto}
 .we-props-badges,.we-env-badges{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .we-wgc-hint,.we-prop-note,.we-prog-text{font-size:11px;font-variant-numeric:tabular-nums}

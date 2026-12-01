@@ -14,9 +14,12 @@ export const WORKSHOP_ID_RE = /^\d{1,20}$/;
 
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const FORBIDDEN_OBJ_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const BLOCKED_PROP_KEY_RE = /[\x00-\x1f\x7f"']|RAW~\(|\)~END|<(?:img|a\b|script|style|iframe|br|div|span)|^imgsrc(?:file|https?)/i;
 const WE_APP_ID = '431960';
 const MAX_PROPS_BYTES = 256 * 1024;
 const DEFAULT_EXEC_TIMEOUT_MS = 10000;
+const DEFAULT_BATCH_RAW_LIMIT = 1000;
+const DEFAULT_BATCH_DELAY_MS = 120;
 
 const getDefaultBaseDir = (homeDir = os.homedir()) =>
   path.join(path.resolve(homeDir), '.gemini', 'antigravity', 'sidecar_data', 'obsidian-prism');
@@ -27,16 +30,18 @@ const isPlainObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArr
 const clampInt = (val, min, max, fb) => (Number.isFinite(Number(val)) ? Math.max(min, Math.min(max, Math.round(Number(val)))) : fb);
 const safeExists = (fn, p) => { try { return Boolean(p && fn(p)); } catch { return false; } };
 
-function sanitizeJsonValue(val, depth = 0) {
+function sanitizeJsonValue(val, depth = 0, isPropsRoot = false) {
   if (depth > 8) return null;
   if (val === null || typeof val === 'boolean') return val;
   if (typeof val === 'string') return val.replace(/[\x00-\x1f\x7f]/g, '').replace(/RAW~\(|\)~END/g, '');
   if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
-  if (Array.isArray(val)) return val.map((item) => sanitizeJsonValue(item, depth + 1));
+  if (Array.isArray(val)) return val.map((item) => sanitizeJsonValue(item, depth + 1, false));
   if (isPlainObject(val)) {
     const out = {};
     for (const [k, v] of Object.entries(val)) {
-      if (!FORBIDDEN_OBJ_KEYS.has(k) && !/[\x00-\x1f\x7f"']|RAW~\(|\)~END/.test(k) && v !== undefined) out[k] = sanitizeJsonValue(v, depth + 1);
+      if (FORBIDDEN_OBJ_KEYS.has(k) || BLOCKED_PROP_KEY_RE.test(k) || v === undefined) continue;
+      if (isPropsRoot && k.length > 64) continue;
+      out[k] = sanitizeJsonValue(v, depth + 1, false);
     }
     return out;
   }
@@ -46,7 +51,7 @@ function sanitizeJsonValue(val, depth = 0) {
 function sanitizePropertiesObject(props) {
   if (props === undefined || props === null) return {};
   if (!isPlainObject(props)) throw new TypeError('Scene properties must be a plain object');
-  const clean = sanitizeJsonValue(props, 0);
+  const clean = sanitizeJsonValue(props, 0, true);
   return isPlainObject(clean) ? clean : {};
 }
 
@@ -155,12 +160,15 @@ export async function execWeCommand(weExe, args, opts = {}) {
   };
   const pIdx = args.findIndex((a) => String(a) === '-properties');
   const rawArg = pIdx >= 0 ? String(args[pIdx + 1] ?? '') : '';
-  if (rawArg.startsWith('RAW~(') && rawArg.endsWith(')~END') && rawArg.length > 1500) {
-    const batches = splitRawPropertyBatches(JSON.parse(rawArg.slice(5, -5)), 1500);
+  const batchLimit = clampInt(opts.batchRawLimit, 64, 1500, DEFAULT_BATCH_RAW_LIMIT);
+  const batchDelayMs = clampInt(opts.batchDelayMs, 0, 2000, DEFAULT_BATCH_DELAY_MS);
+  if (rawArg.startsWith('RAW~(') && rawArg.endsWith(')~END') && rawArg.length > batchLimit) {
+    const batches = splitRawPropertyBatches(JSON.parse(rawArg.slice(5, -5)), batchLimit);
     if (batches.length === 0) return { stdout: '', stderr: '' };
     let last = { stdout: '', stderr: '' };
-    for (const sub of batches) {
-      const subArgs = args.slice(); subArgs[pIdx + 1] = `RAW~(${JSON.stringify(sub)})~END`;
+    for (let i = 0; i < batches.length; i += 1) {
+      if (i > 0 && batchDelayMs > 0) await new Promise((r) => { const t = setTimeout(r, batchDelayMs); t.unref?.(); });
+      const subArgs = args.slice(); subArgs[pIdx + 1] = `RAW~(${JSON.stringify(batches[i])})~END`;
       last = await runBatch(subArgs);
     }
     return last;
@@ -593,12 +601,13 @@ export function createWeBridgeService(opts = {}) {
     });
   }
 
-  async function closeSceneWindow(windowTitle = defaultTitle) {
+  async function closeSceneWindow(windowTitle = defaultTitle, closeOpts = {}) {
     const targetTitle = sanitizeWindowTitle(windowTitle || defaultTitle);
     const envInfo = await detectEnvironment(false);
     if (!envInfo?.supported || !envInfo?.weExe) return { ok: true, closed: false, windowTitle: targetTitle, reason: 'we_not_found' };
     const args = buildCloseWallpaperArgs({ windowTitle: targetTitle });
-    await execWeCommand(envInfo.weExe, args, { execFileImpl });
+    const timeoutMs = clampInt(closeOpts?.timeoutMs, 100, 10000, 2500);
+    await execWeCommand(envInfo.weExe, args, { execFileImpl, timeoutMs });
     return { ok: true, closed: true, windowTitle: targetTitle, args };
   }
 

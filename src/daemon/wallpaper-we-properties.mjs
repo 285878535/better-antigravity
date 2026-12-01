@@ -663,6 +663,9 @@ function sanitizePlainString(val, fallback = '') {
   return val == null ? fallback : String(val).replace(/\0/g, '');
 }
 
+const BLOCKED_WE_PROP_KEY_RE = /<(?:img|a\b|script|style|iframe|br|div|span)|^imgsrc(?:file|https?)/i;
+const isBlockedWePropertyKey = (key) => typeof key !== 'string' || !key || key.length > 64 || BLOCKED_WE_PROP_KEY_RE.test(key);
+
 export function parseWeProjectProperties(projectOrPath, opts = {}) {
   const lang = typeof opts.lang === 'string' && opts.lang.trim() ? opts.lang.trim() : 'zh-CN';
   const warnings = [];
@@ -688,6 +691,7 @@ export function parseWeProjectProperties(projectOrPath, opts = {}) {
     const type = inferPropertyType(raw, key, warnings);
     const isDisplayOnly = DISPLAY_ONLY_TYPES.has(type);
     const rawText = typeof raw.text === 'string' ? raw.text : '';
+    if (isBlockedWePropertyKey(key)) { warnings.push(`Skipped oversized or decorative property key "${key.slice(0, 64)}"`); continue; }
     const cleaned = sanitizeWeLabelHtml(rawText, lang);
     // 过滤无真实可读文字且非分割线的纯装饰/HTML占位条目（含 bool/color/text/unknown 型 <img src=...> 或 <a> 占位）
     const isDecorativeHtmlEmpty = !cleaned.label && !cleaned.isDivider && (
@@ -778,7 +782,8 @@ export function buildWeApplyPropertiesPayload(schema, rawValues = {}) {
   const payload = {};
   for (const prop of props) {
     if (!prop || typeof prop !== 'object' || typeof prop.key !== 'string' || FORBIDDEN_KEYS.has(prop.key)) continue;
-    if (DISPLAY_ONLY_TYPES.has(prop.type) || prop.isDisplayOnly || !hasOwn(normalized, prop.key)) continue;
+    if (DISPLAY_ONLY_TYPES.has(prop.type) || prop.isDisplayOnly || isBlockedWePropertyKey(prop.key)) continue;
+    if (!hasOwn(normalized, prop.key)) continue;
     payload[prop.key] = prop.type === 'color' ? hexToWeColor(normalized[prop.key], '0 0 0') : normalized[prop.key];
   }
   return payload;

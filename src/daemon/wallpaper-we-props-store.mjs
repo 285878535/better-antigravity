@@ -449,7 +449,9 @@ export function loadScenePropsEntry(workshopId, opts = {}) {
       saved,
       source,
       explicitReset: Boolean(entry.resetAt),
+      resetKeys: Array.isArray(entry.resetKeys) ? entry.resetKeys : [],
       hasWeNativeOverrides,
+      weNativeOverrides: weNative.hasOverrides ? weNative.overrides : null,
       weNativeMonitor,
       updatedAt: entry.updatedAt || 0,
       migrated: false,
@@ -473,7 +475,9 @@ export function loadScenePropsEntry(workshopId, opts = {}) {
       saved: normalized,
       source: 'prism',
       explicitReset: false,
+      resetKeys: [],
       hasWeNativeOverrides,
+      weNativeOverrides: weNative.hasOverrides ? weNative.overrides : null,
       weNativeMonitor,
       updatedAt: now,
       migrated: true,
@@ -499,7 +503,9 @@ export function loadScenePropsEntry(workshopId, opts = {}) {
       saved: normalized,
       source: 'we-imported',
       explicitReset: false,
+      resetKeys: [],
       hasWeNativeOverrides: true,
+      weNativeOverrides: weNative.overrides || null,
       weNativeMonitor,
       updatedAt: now,
       migrated: false,
@@ -542,7 +548,7 @@ export function saveScenePropsEntry(workshopId, rawValues = {}, opts = {}) {
   if (!writeRes.ok) return writeRes;
   const weNative = (opts.weExe || opts.weConfigPath)
     ? readWeNativeOverrides(opts.weExe, idStr, opts.projectMeta, { ...opts, parsedSchema })
-    : { hasOverrides: false, monitorKey: null };
+    : { hasOverrides: false, overrides: null, monitorKey: null };
   return {
     ok: true,
     workshopId: idStr,
@@ -550,7 +556,9 @@ export function saveScenePropsEntry(workshopId, rawValues = {}, opts = {}) {
     saved: normalized,
     source,
     explicitReset: false,
+    resetKeys: [],
     hasWeNativeOverrides: Boolean(weNative.hasOverrides),
+    weNativeOverrides: weNative.hasOverrides ? weNative.overrides : null,
     weNativeMonitor: weNative.monitorKey || null,
     updatedAt: now,
     storePath: storeRes.storePath,
@@ -585,7 +593,9 @@ export function syncFromWeNative(workshopId, opts = {}) {
     saved: normalized,
     source: 'we-imported',
     explicitReset: false,
+    resetKeys: [],
     hasWeNativeOverrides: true,
+    weNativeOverrides: weNative.overrides || null,
     weNativeMonitor: weNative.monitorKey || null,
     matchedKey: weNative.matchedKey,
     updatedAt: now,
@@ -599,13 +609,23 @@ export function resetScenePropsEntry(workshopId, opts = {}) {
   const schemaReady = hasSchemaProps(parsedSchema);
   const defaults = schemaReady ? normalizePropertyValues(parsedSchema, parsedSchema.defaults || {}) : {};
   const storeRes = readWePropsStoreSync(opts);
-  const now = Date.now();
-  storeRes.items[idStr] = { values: {}, source: 'default', updatedAt: now, resetAt: now };
-  const writeRes = writeWePropsStoreSync(storeRes, opts);
-  if (!writeRes.ok) return writeRes;
+  const prevEntry = hasOwn(storeRes.items, idStr) ? storeRes.items[idStr] : null;
   const weNative = (opts.weExe || opts.weConfigPath)
     ? readWeNativeOverrides(opts.weExe, idStr, opts.projectMeta, { ...opts, parsedSchema })
-    : { hasOverrides: false, monitorKey: null };
+    : { hasOverrides: false, overrides: null, monitorKey: null };
+  const resetKeySet = new Set();
+  for (const srcObj of [prevEntry?.values, prevEntry?.resetKeys, weNative.overrides]) {
+    if (Array.isArray(srcObj)) {
+      for (const k of srcObj) if (typeof k === 'string' && k && !FORBIDDEN_KEYS.has(k)) resetKeySet.add(k);
+    } else if (isPlainObject(srcObj)) {
+      for (const k of Object.keys(srcObj)) if (k && !FORBIDDEN_KEYS.has(k)) resetKeySet.add(k);
+    }
+  }
+  const resetKeys = [...resetKeySet];
+  const now = Date.now();
+  storeRes.items[idStr] = { values: {}, source: 'default', updatedAt: now, resetAt: now, resetKeys };
+  const writeRes = writeWePropsStoreSync(storeRes, opts);
+  if (!writeRes.ok) return writeRes;
   return {
     ok: true,
     workshopId: idStr,
@@ -613,7 +633,9 @@ export function resetScenePropsEntry(workshopId, opts = {}) {
     saved: {},
     source: 'default',
     explicitReset: true,
+    resetKeys,
     hasWeNativeOverrides: Boolean(weNative.hasOverrides),
+    weNativeOverrides: weNative.hasOverrides ? weNative.overrides : null,
     weNativeMonitor: weNative.monitorKey || null,
     updatedAt: now,
     storePath: storeRes.storePath,

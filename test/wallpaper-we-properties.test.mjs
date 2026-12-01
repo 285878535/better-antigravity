@@ -481,3 +481,28 @@ test('UI 精修：ui_browse_properties_scheme_color 友好双语映射 + 过滤�
   assert.equal(en.byKey.schemecolor.label, 'Scheme Color');
   assert.equal(en.byKey.ui_browse_properties_scheme_color.label, 'Scheme Color');
 });
+
+test('Wave L P0 回归：过滤超 64 字符键、HTML 标签键与 type=text，严禁进入 applyProperties 载荷', () => {
+  const props = {
+    valid_toggle: { order: 1, type: 'bool', text: 'Valid Toggle', value: true },
+    pure_text_note: { order: 2, type: 'text', text: 'Readme Note' },
+    '<img src="banner.png">': { order: 3, type: 'bool', text: 'Banner', value: true },
+    'imgsrchttps://example.com/a': { order: 4, type: 'bool', text: 'Link', value: true },
+  };
+  props['k'.repeat(65)] = { order: 5, type: 'bool', text: 'Too Long Key', value: true };
+
+  const parsed = parseWeProjectProperties({ title: 'Huge', type: 'scene', general: { properties: props } });
+  assert.ok(parsed.byKey.valid_toggle);
+  assert.ok(parsed.byKey.pure_text_note);
+  assert.equal(parsed.byKey['<img src="banner.png">'], undefined);
+  assert.equal(parsed.byKey['imgsrchttps://example.com/a'], undefined);
+  assert.equal(parsed.byKey['k'.repeat(65)], undefined);
+
+  const applyPayload = buildWeApplyPropertiesPayload(parsed, {
+    valid_toggle: false,
+    pure_text_note: 'injected',
+    '<img src="banner.png">': true,
+    ['k'.repeat(65)]: true,
+  });
+  assert.deepEqual(applyPayload, { valid_toggle: false });
+});
