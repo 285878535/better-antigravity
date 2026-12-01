@@ -254,6 +254,7 @@ test('1. Ch20 prismDock registration, compiled budget (<= 262,144 B), and PRISM_
   const bytes = Buffer.byteLength(expr, 'utf8');
   assert.ok(bytes > 0, 'buildPrismDockExpression must return a non-empty payload');
   assert.ok(bytes <= 262144, `Ch20 compiled payload ${bytes} B must stay <= 262,144 B`);
+  assert.ok(bytes < 250000, `Ch20 compiled payload ${bytes} B must stay < 250,000 B after gallery split`);
 
   assert.equal(typeof cdp.PRISM_DOCK_REMOVE_EXPRESSION, 'string');
   const { doc } = createSettingsMiniDom();
@@ -281,6 +282,8 @@ test('1. Ch20 prismDock registration, compiled budget (<= 262,144 B), and PRISM_
     __agPrismDockUiKit: {},
     __agPrismDockCssText: '.prism-dock{}',
     __agPrismDockCodeHash: 'abc123',
+    __agPrismDockWpGallery: { renderGallery() {} },
+    __agPrismDockWpGalleryHash: 'gal123',
     __agPrismDockResolve: () => {},
     __agPrismAgyDockManaged: true,
   };
@@ -299,6 +302,7 @@ test('1. Ch20 prismDock registration, compiled budget (<= 262,144 B), and PRISM_
     '__agPrismDockBridge', '__agPrismDockResolve', '__agPrismAgyDockManaged',
     '__agPrismHostSettingsBridge', '__agPrismDockSystemAbout',
     '__agPrismDockAiProfiles', '__agPrismDockWallpaperOptics',
+    '__agPrismDockWpGallery', '__agPrismDockWpGalleryHash',
   ]) {
     assert.equal(sandbox[key], undefined, `${key} must be deleted by PRISM_DOCK_REMOVE_EXPRESSION`);
   }
@@ -373,6 +377,30 @@ test('3. 9-locale parity, 0 Hanzi in dock-i18n-latin.js, and 0 banned game terms
     const fp = path.join(VENDOR_DOCK_DIR, name);
     if (!fs.statSync(fp).isFile()) continue;
     assert.equal(BANNED_TERM_RE.test(fs.readFileSync(fp, 'utf8')), false, `vendor/prism-dock/${name} banned term`);
+  }
+
+  // Verify dock-wp-gallery.js embedded 9-locale I18N parity & 0 Hanzi in non-CJK locales
+  const galBox = {};
+  galBox.window = galBox;
+  galBox.globalThis = galBox;
+  const galPath = path.join(VENDOR_DOCK_DIR, 'dock-wp-gallery.js');
+  vm.runInContext(fs.readFileSync(galPath, 'utf8'), vm.createContext(galBox), { filename: galPath });
+  const galI18n = galBox.__agPrismDockWpGallery?.I18N;
+  assert.ok(galI18n && typeof galI18n === 'object', 'dock-wp-gallery.js must export I18N');
+  assert.equal('yue' in galI18n, false, 'dock-wp-gallery.js I18N must not include standalone yue');
+  const galEnKeys = Object.keys(galI18n.en || {}).sort();
+  assert.ok(galEnKeys.length >= 20, 'dock-wp-gallery.js I18N en keys must be populated');
+  const NON_CJK = new Set(['en', 'ko', 'es', 'fr', 'de', 'tr']);
+  for (const loc of CANONICAL_9_LOCALES) {
+    assert.ok(galI18n[loc] && typeof galI18n[loc] === 'object', `dock-wp-gallery missing locale: ${loc}`);
+    assert.deepEqual(Object.keys(galI18n[loc]).sort(), galEnKeys, `dock-wp-gallery ${loc} key parity mismatch vs en`);
+    for (const k of galEnKeys) {
+      assert.equal(typeof galI18n[loc][k], 'string', `dock-wp-gallery ${loc}.${k} must be a string`);
+      assert.ok(galI18n[loc][k].trim().length > 0, `dock-wp-gallery ${loc}.${k} must be non-empty`);
+      if (NON_CJK.has(loc)) {
+        assert.equal(CJK_RE.test(galI18n[loc][k]), false, `dock-wp-gallery ${loc}.${k} must have 0 Hanzi`);
+      }
+    }
   }
 
   // Verify dock-bridges.js alias translation resolves sub-module namespace keys to zh-CN without falling back to English

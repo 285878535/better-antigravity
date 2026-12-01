@@ -16,6 +16,7 @@ const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
 const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..', '..');
 const MASCOT_STAGE_BUNDLE_CACHE = new Map();
 const WE_PROPS_BUNDLE_CACHE = new Map();
+const WP_GALLERY_BUNDLE_CACHE = new Map();
 
 function resolveBundleRootDir(baseDir, sentinelRel, strictRoot) {
   let dir = typeof baseDir === 'string' && baseDir.trim() ? path.resolve(baseDir.trim()) : DEFAULT_ROOT_DIR;
@@ -108,6 +109,42 @@ function buildWePropsBundleExpression(opts = null) {
 })()`;
 
   WE_PROPS_BUNDLE_CACHE.set(baseDir, { sig, codeHash, expr });
+  return expr;
+}
+
+// 壁纸工坊双区画廊与 DLC 引导按需包（不合入 Ch20，未打开壁纸画廊时 0 B 占用）
+function buildWpGalleryBundleExpression(opts = null) {
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const baseDir = resolveBundleRootDir(o.rootDir, 'vendor/prism-dock/dock-wp-gallery.js', o.strictRoot);
+  if (!baseDir) return '';
+  const panelPath = path.join(baseDir, 'vendor', 'prism-dock', 'dock-wp-gallery.js');
+  const sig = getFileSig(panelPath);
+  const cached = !o.noCache ? WP_GALLERY_BUNDLE_CACHE.get(baseDir) : null;
+  if (cached && cached.sig === sig && cached.expr) return cached.expr;
+
+  const payload = minifySingleSource(fs.readFileSync(panelPath, 'utf8'), { allowMemberProps: false });
+  if (!payload) return '';
+  const codeHash = computeHash(payload);
+  const hashJson = serializeJsonForEval(codeHash);
+  const expr = `(() => {
+  try {
+    const targetHash = ${hashJson};
+    const existing = (typeof window !== 'undefined' && window && window.__agPrismDockWpGallery) || globalThis.__agPrismDockWpGallery;
+    const prevHash = (typeof window !== 'undefined' && window && window.__agPrismDockWpGalleryHash) || globalThis.__agPrismDockWpGalleryHash;
+    if (existing && typeof existing.renderGallery === 'function' && prevHash === targetHash) {
+      return { ok: true, injected: false, reused: true, hasWpGallery: true, codeHash: targetHash };
+    }
+    ;${payload};
+    globalThis.__agPrismDockWpGalleryHash = targetHash;
+    if (typeof window !== 'undefined' && window) window.__agPrismDockWpGalleryHash = targetHash;
+    const ready = Boolean(((typeof window !== 'undefined' && window && window.__agPrismDockWpGallery) || globalThis.__agPrismDockWpGallery)?.renderGallery);
+    return { ok: ready, injected: true, reused: false, hasWpGallery: ready, codeHash: targetHash };
+  } catch (err) {
+    return { ok: false, injected: false, hasWpGallery: false, reason: 'wp_gallery_bundle_error', error: String(err && err.message || err).slice(0, 240) };
+  }
+})()`;
+
+  WP_GALLERY_BUNDLE_CACHE.set(baseDir, { sig, codeHash, expr });
   return expr;
 }
 
@@ -303,7 +340,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       try { document.querySelector?.('[data-testid="ag-prism-dock-trigger"]')?.remove?.(); } catch {}
       try { document.getElementById?.('ag-prism-theme-toggle')?.remove?.(); } catch {}
       try { document.querySelectorAll?.('.ag-prism-theme-toast')?.forEach?.((n) => n.remove()); } catch {}
-      for (const k of ['__agPrismDock', '__agPrismDockBridges', '__agPrismDockStore', '__agPrismDockUiKit', '__agPrismDockI18n', '__agPrismDockModules', '__agPrismDockWeProps', '__agPrismDockCssText', '__agPrismDockCodeHash', '__agPrismThemeToggle', '__agPrismToggleTheme']) {
+      for (const k of ['__agPrismDock', '__agPrismDockBridges', '__agPrismDockStore', '__agPrismDockUiKit', '__agPrismDockI18n', '__agPrismDockModules', '__agPrismDockWeProps', '__agPrismDockWePropsHash', '__agPrismDockWpGallery', '__agPrismDockWpGalleryHash', '__agPrismDockCssText', '__agPrismDockCodeHash', '__agPrismThemeToggle', '__agPrismToggleTheme']) {
         try { delete window[k]; } catch {}
         try { delete globalThis[k]; } catch {}
       }
@@ -363,6 +400,8 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     buildMascotStageBundleExpression({ rootDir, ...(opts && typeof opts === 'object' ? opts : {}) });
   const buildWePropsBundle = (opts = null) =>
     buildWePropsBundleExpression({ rootDir, ...(opts && typeof opts === 'object' ? opts : {}) });
+  const buildWpGalleryBundle = (opts = null) =>
+    buildWpGalleryBundleExpression({ rootDir, ...(opts && typeof opts === 'object' ? opts : {}) });
 
   return {
     shouldEnablePrismDock,
@@ -370,6 +409,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     buildPrismDockExpression,
     buildMascotStageBundleExpression: buildMascotStageBundle,
     buildWePropsBundleExpression: buildWePropsBundle,
+    buildWpGalleryBundleExpression: buildWpGalleryBundle,
   };
 }
 
@@ -379,4 +419,5 @@ module.exports = {
   createPrismDockChannelBuilders,
   buildMascotStageBundleExpression,
   buildWePropsBundleExpression,
+  buildWpGalleryBundleExpression,
 };
