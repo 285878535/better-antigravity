@@ -134,6 +134,23 @@ export function resolveTrustedBroadcastContextId(other) {
   return { ok: true, contextId: other.sidebarHostContextId };
 }
 
+async function reconcileWallpaperOnThemeSetting(rpc, parsed) {
+  const e = parsed.action === 'patch-batch' ? parsed.entries : null;
+  const touches = e ? (Object.hasOwn(e, 'themeOverride') || Object.hasOwn(e, 'skin') || Object.hasOwn(e, 'theme')) : (parsed.key === 'themeOverride' || parsed.key === 'skin' || parsed.key === 'theme');
+  if (!touches) return;
+  const svcs = rpc.channelOrchestrator?.services;
+  if (svcs?._wallpaperStopped) return;
+  const wpSvc = svcs?._lazyWallpaperService || (svcs?._wallpaperServicePromise ? await svcs._wallpaperServicePromise.catch(() => null) : null) || (!svcs ? await rpc.channelOrchestrator?.ensureWallpaperService?.().catch(() => null) : null);
+  if (typeof wpSvc?.reconcileActiveLiveScene !== 'function') return;
+  const cdp = rpc.getCdp?.();
+  const ov = e ? e.themeOverride : (parsed.key === 'themeOverride' ? parsed.value : undefined);
+  const activeTheme = ov === 'auto' && (parsed.effectiveTheme === 'light' || parsed.effectiveTheme === 'dark') ? parsed.effectiveTheme : detectActiveThemeFromConfig(cdp);
+  rpc._lastHostTheme = activeTheme;
+  await wpSvc.reconcileActiveLiveScene('theme-change', { activeTheme });
+  const latestCfg = wpSvc.getConfigSync?.(detectActiveThemeFromConfig(cdp));
+  if (latestCfg && typeof latestCfg === 'object') await broadcastWallpaperConfigToWindows(rpc, latestCfg, { excludeEntry: null });
+}
+
 async function handleSettingBinding(rpc, entry, payload, executionContextId) {
   if (typeof payload !== 'string' || payload.length > 8192) return;
   try {
@@ -160,6 +177,7 @@ async function handleSettingBinding(rpc, entry, payload, executionContextId) {
         entry.pendingAckEpoch = parsed.clientEpoch;
       }
       await rpc.invokeBroadcastConfigRefresh();
+      await reconcileWallpaperOnThemeSetting(rpc, parsed);
     }
   } catch {}
 }

@@ -1,4 +1,4 @@
-// Obsidian Prism — Wave L 常驻零闪 WGC 采集桥生命周期运行器（四态机 + 热切复用 + 温热待命，0 外部依赖 ESM）
+// Obsidian Prism — 常驻零闪 WGC 采集桥生命周期运行器（四态机 + 热切复用 + 温热待命，0 外部依赖 ESM）
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -23,6 +23,7 @@ const DEFAULT_STOP_GRACE_MS = 600, DEFAULT_STANDBY_MS = 45000;
 const DEFAULT_PROP_RETRY_DELAYS_MS = Object.freeze([650]);
 
 const isPlainObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+const trimStr = (v, fb = '') => (typeof v === 'string' && v.trim() ? v.trim() : fb);
 const clampInt = (val, min, max, fb) => (Number.isFinite(Number(val)) ? Math.max(min, Math.min(max, Math.round(Number(val)))) : fb);
 const safeExists = (fn, p) => { try { return Boolean(p && fn(p)); } catch { return false; } };
 const isPidAlive = (pid) => {
@@ -103,15 +104,10 @@ export function createWgcRunner(opts = {}) {
     for (const t of propRetryTimers) { try { clearTimeout(t); } catch {} }
     propRetryTimers.clear();
   };
-  const resetToIdleState = () => {
-    clearStandbyTimer(); clearPropRetryTimers();
-    runnerState = WGC_RUNNER_STATES.IDLE; isPaused = false; throttledFps = null; standbyReason = null;
-  };
+  const resetToIdleState = () => { clearStandbyTimer(); clearPropRetryTimers(); runnerState = WGC_RUNNER_STATES.IDLE; isPaused = false; throttledFps = null; standbyReason = null; };
   const killChildSync = (child) => {
     if (!child || child.killed) return;
-    try { if (typeof child.kill === 'function') child.kill('SIGTERM'); } catch {
-      try { if (typeof child.kill === 'function') child.kill(); } catch {}
-    }
+    try { if (typeof child.kill === 'function') child.kill('SIGTERM'); } catch { try { if (typeof child.kill === 'function') child.kill(); } catch {} }
   };
   const onProcessExit = () => {
     clearStandbyTimer(); clearPropRetryTimers();
@@ -120,13 +116,11 @@ export function createWgcRunner(opts = {}) {
   };
   const onProcessSignal = () => { onProcessExit(); };
   const bindWatchdog = () => {
-    if (watchdogBound || disposed) return;
-    watchdogBound = true;
+    if (watchdogBound || disposed) return; watchdogBound = true;
     process.once('SIGTERM', onProcessSignal); process.once('SIGINT', onProcessSignal); process.once('exit', onProcessExit);
   };
   const unbindWatchdog = () => {
-    if (!watchdogBound) return;
-    watchdogBound = false;
+    if (!watchdogBound) return; watchdogBound = false;
     try { process.removeListener('SIGTERM', onProcessSignal); } catch {}
     try { process.removeListener('SIGINT', onProcessSignal); } catch {}
     try { process.removeListener('exit', onProcessExit); } catch {}
@@ -134,10 +128,10 @@ export function createWgcRunner(opts = {}) {
 
   async function openWeSceneWindow({ weExe, projectJsonPath, windowTitle, width, height, x, y, edgePosition = false, waitMs }) {
     const settleWaitMs = waitMs !== undefined ? clampInt(waitMs, 0, 5000, openWaitMs) : openWaitMs;
+    const sleepWait = () => (settleWaitMs > 0 ? new Promise((r) => { const t = setTimeout(r, settleWaitMs); t.unref?.(); }) : Promise.resolve());
     if (typeof weBridge?.openSceneWindow === 'function') {
       await weBridge.openSceneWindow({ projectJsonPath, windowTitle, width, height, borderless: true, activate: false, edgePosition, x, y });
-      if (settleWaitMs > 0) await new Promise((r) => { const t = setTimeout(r, settleWaitMs); t.unref?.(); });
-      return;
+      await sleepWait(); return;
     }
     const openArgs = buildOpenWallpaperArgs({ projectJsonPath, windowTitle, width, height, borderless: true, activate: false, edgePosition, x, y });
     assertSafeWeArgs(openArgs);
@@ -145,7 +139,7 @@ export function createWgcRunner(opts = {}) {
     const weChild = spawnImpl(weExe, openArgs, { detached: true, stdio: 'ignore', windowsHide: true });
     weChild?.once?.('error', (err) => { spawnErr = err; });
     try { weChild?.unref?.(); } catch {}
-    if (settleWaitMs > 0) await new Promise((r) => { const t = setTimeout(r, settleWaitMs); t.unref?.(); });
+    await sleepWait();
     if (spawnErr) throw spawnErr;
   }
 
@@ -288,11 +282,7 @@ export function createWgcRunner(opts = {}) {
           };
           Promise.resolve(fireListening()).then(done, (err) => finish({ ok: false, code: 'we_open_failed', error: String(err?.message || err) }));
         } else if (msg.event === 'error') {
-          finish({
-            ok: false,
-            code: typeof msg.code === 'string' && msg.code.trim() ? msg.code.trim() : 'wgc_bridge_error',
-            error: typeof msg.message === 'string' && msg.message.trim() ? msg.message.trim() : 'WGC bridge error',
-          });
+          finish({ ok: false, code: trimStr(msg.code, 'wgc_bridge_error'), error: trimStr(msg.message, 'WGC bridge error') });
         }
       };
       const onStdout = (chunk) => {
@@ -377,11 +367,18 @@ export function createWgcRunner(opts = {}) {
     });
   }
 
+  const bridgeCapabilities = (b) => ({
+    captureBackend: b.captureBackend ?? null,
+    encoderBackend: b.encoderBackend ?? null,
+    borderDisabled: b.borderDisabled ?? null,
+  });
+
   function formatBridgeResult(bridge, reused) {
     return {
       ok: true, port: bridge.port, token: bridge.token, width: bridge.width, height: bridge.height,
       fps: bridge.fps, workshopId: bridge.workshopId, previewUrl: bridge.previewUrl,
       engineMode: 'live-wgc', reused, reusedBridge: reused, switchSeq: bridge.switchSeq, state: runnerState,
+      ...bridgeCapabilities(bridge),
     };
   }
 
@@ -390,12 +387,13 @@ export function createWgcRunner(opts = {}) {
       if (disposed) return { ok: false, code: 'runner_disposed', error: 'WGC runner is disposed' };
       const hasExplicitTitle = typeof params.windowTitle === 'string' && Boolean(params.windowTitle.trim());
       const w = clampInt(params.width, 160, 7680, 1920), h = clampInt(params.height, 90, 4320, 1080);
-      const safeFps = clampInt(params.fps, 1, 60, 30);
+      const safeFps = clampInt(params.fps, 1, 60, 60);
       let id, safeTitle;
       try {
         id = assertValidWorkshopId(params.workshopId);
         const canReuseAutoTitle = !hasExplicitTitle && activeBridge && !activeBridge.exited
-          && activeBridge.width === w && activeBridge.height === h && activeBridge.fps === safeFps && activeBridge.autoTitle === true;
+          && activeBridge.width === w && activeBridge.height === h
+          && (activeBridge.fps === safeFps || activeBridge.requestedFps === safeFps) && activeBridge.autoTitle === true;
         const rawTitle = hasExplicitTitle
           ? params.windowTitle
           : (canReuseAutoTitle ? activeBridge.windowTitle : `${defaultTitle}_${Date.now().toString(36)}_${++coldStartSeq}`);
@@ -405,18 +403,18 @@ export function createWgcRunner(opts = {}) {
       }
 
       const effectiveProps = resolveEffectiveProps(params);
-      const previewUrl = typeof params.previewUrl === 'string' ? params.previewUrl.trim() : '';
-      const projectDir = typeof params.projectDir === 'string' ? params.projectDir.trim() : '';
+      const previewUrl = trimStr(params.previewUrl);
+      const projectDir = trimStr(params.projectDir);
 
-      // 1) 已有兼容活跃/温备桥（宽高/fps/windowTitle 匹配）-> 零杀桥热切复用
+      // 1) 兼容桥热切复用
       if (activeBridge && !activeBridge.exited && activeBridge.width === w
-        && activeBridge.height === h && activeBridge.fps === safeFps && activeBridge.windowTitle === safeTitle) {
+        && activeBridge.height === h && (activeBridge.fps === safeFps || activeBridge.requestedFps === safeFps) && activeBridge.windowTitle === safeTitle) {
         const bridge = activeBridge, sameWorkshop = bridge.workshopId === id;
         const wasPausedOrStandby = runnerState === WGC_RUNNER_STATES.WARM_STANDBY || runnerState === WGC_RUNNER_STATES.PAUSED_THROTTLED || isPaused;
         clearStandbyTimer(); clearPropRetryTimers(); standbyReason = null;
         if (!sameWorkshop && activeBake) activeBake.cancel('scene_switched');
 
-        const nextWeExe = (typeof params.weExe === 'string' && params.weExe.trim()) ? params.weExe.trim() : bridge.weExe;
+        const nextWeExe = trimStr(params.weExe, bridge.weExe);
         const prevWorkshopId = bridge.workshopId, prevPreviewUrl = bridge.previewUrl, prevProjectDir = bridge.projectDir;
         if (previewUrl) bridge.previewUrl = previewUrl;
         if (projectDir) bridge.projectDir = projectDir;
@@ -428,7 +426,7 @@ export function createWgcRunner(opts = {}) {
           return formatBridgeResult(bridge, true);
         }
 
-        const projectJsonPath = typeof params.projectJsonPath === 'string' ? params.projectJsonPath.trim() : '';
+        const projectJsonPath = trimStr(params.projectJsonPath);
         if (!sameWorkshop) {
           if (!projectJsonPath || CONTROL_CHAR_RE.test(projectJsonPath)) return { ok: false, code: 'invalid_project_json_path', error: 'projectJsonPath is required' };
           if (!nextWeExe || CONTROL_CHAR_RE.test(nextWeExe)) return { ok: false, code: 'we_not_found', error: 'Wallpaper Engine executable is missing' };
@@ -478,15 +476,15 @@ export function createWgcRunner(opts = {}) {
         return formatBridgeResult(bridge, true);
       }
 
-      // 2) 尺寸/fps/windowTitle 不兼容或无桥 -> 清理旧桥再冷启动（启动操作全程可取消）
+      // 2) 冷启动新桥
       if (activeBridge) await _stopUnlocked({ closeWeWindow: true });
 
       const wgcExe = resolveExePath();
       if (!safeExists(existsFn, wgcExe)) return { ok: false, code: 'wgc_bridge_missing', error: 'WGC bridge executable not found', wgcBridgeExe: wgcExe };
-      const projectJsonPath = typeof params.projectJsonPath === 'string' ? params.projectJsonPath.trim() : '';
-      const weExe = typeof params.weExe === 'string' ? params.weExe.trim() : '';
-      const ffmpegExe = typeof params.ffmpegExe === 'string' ? params.ffmpegExe.trim() : '';
-      const preferredEncoder = typeof params.preferredEncoder === 'string' && params.preferredEncoder.trim() ? params.preferredEncoder.trim() : 'libx264';
+      const projectJsonPath = trimStr(params.projectJsonPath);
+      const weExe = trimStr(params.weExe);
+      const ffmpegExe = trimStr(params.ffmpegExe);
+      const preferredEncoder = trimStr(params.preferredEncoder, 'libx264');
       if (!projectJsonPath || CONTROL_CHAR_RE.test(projectJsonPath)) return { ok: false, code: 'invalid_project_json_path', error: 'projectJsonPath is required' };
       if (!weExe || CONTROL_CHAR_RE.test(weExe)) return { ok: false, code: 'we_not_found', error: 'Wallpaper Engine executable is missing' };
       if (!ffmpegExe || CONTROL_CHAR_RE.test(ffmpegExe)) return { ok: false, code: 'ffmpeg_not_found', error: 'ffmpeg executable is missing' };
@@ -515,13 +513,15 @@ export function createWgcRunner(opts = {}) {
         return openPromise;
       };
       try {
-        // 先拉起 WGC 桥进入 WinEventWatcher 监听并输出 listening，再开 WE 窗口，保证第 1 毫秒零真空压底拦截
+        // 先拉起采集桥进入监听，再开 WE 窗口压底拦截
         const token = crypto.randomBytes(24).toString('hex');
+        const captureMode = typeof params.captureMode === 'string' && /^(?:auto|wgc|printwindow)$/.test(params.captureMode.trim()) ? params.captureMode.trim() : '';
         const spawnArgs = [
           '--window-title', safeTitle, '--port', '0', '--token', token, '--fps', String(safeFps),
           '--width', String(w), '--height', String(h), '--ffmpeg', ffmpegExe, '--encoder', preferredEncoder,
           '--parent-pid', String(process.pid), '--wait-ms', String(waitWindowMs),
         ];
+        if (captureMode) spawnArgs.push('--capture', captureMode);
         try { child = spawnImpl(wgcExe, spawnArgs, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
         catch (err) { return { ok: false, code: 'wgc_spawn_failed', error: String(err?.message || err) }; }
 
@@ -532,26 +532,23 @@ export function createWgcRunner(opts = {}) {
             return { ok: false, code: 'we_open_failed', error: String(err?.message || err) };
           }
         }
-        if (disposed || startOp.cancelled || !handshake.ok) {
+    if (disposed || startOp.cancelled || !handshake.ok) {
           killChildSync(child);
           if (weOpened) await closeWeSceneWindowSafe(safeTitle, weExe);
-          return {
-            ok: false,
-            code: (disposed || startOp.cancelled) ? 'wgc_start_cancelled' : (handshake.code || 'wgc_start_failed'),
-            error: (disposed || startOp.cancelled) ? 'WGC bridge start cancelled' : (handshake.error || 'WGC bridge failed to start'),
-          };
+          return { ok: false, code: (disposed || startOp.cancelled) ? 'wgc_start_cancelled' : (handshake.code || 'wgc_start_failed'), error: (disposed || startOp.cancelled) ? 'WGC bridge start cancelled' : (handshake.error || 'WGC bridge failed to start') };
         }
 
         const readyCaps = Array.isArray(handshake.readyMsg?.capabilities) ? handshake.readyMsg.capabilities : [];
         const effectiveFps = clampInt(handshake.readyMsg?.fps, 1, 60, safeFps);
         switchSeq += 1;
         const bridge = {
-          epoch: startOp.epoch, switchSeq, workshopId: id, port: handshake.port, token, width: w, height: h, fps: effectiveFps,
+          epoch: startOp.epoch, switchSeq, workshopId: id, port: handshake.port, token, width: w, height: h, fps: effectiveFps, requestedFps: safeFps,
           windowTitle: safeTitle, autoTitle: !hasExplicitTitle, weExe, previewUrl, projectDir, child, exited: false, targetClosed: false,
           wePid: clampInt(handshake.readyMsg?.wePid, 0, 0x7fffffff, 0), startedAt: Date.now(),
-          supportsSwitchAck: readyCaps.includes('switch_ack'),
-          switchWaiters: new Map(),
-          cleanupStdout: null,
+          captureBackend: trimStr(handshake.readyMsg?.captureBackend, null),
+          encoderBackend: trimStr(handshake.readyMsg?.encoderBackend, null),
+          borderDisabled: typeof handshake.readyMsg?.borderDisabled === 'boolean' ? handshake.readyMsg.borderDisabled : null,
+          supportsSwitchAck: readyCaps.includes('switch_ack'), switchWaiters: new Map(), cleanupStdout: null,
         };
         attachBridgeEventListener(bridge);
         activeBridge = bridge; isPaused = false; throttledFps = null; standbyReason = null;
@@ -652,9 +649,7 @@ export function createWgcRunner(opts = {}) {
     return await new Promise((resolve) => {
       let settled = false, wsClient = null;
       const finish = (res) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
+        if (settled) return; settled = true; clearTimeout(timer);
         if (activeBake === bakeHandle) activeBake = null;
         try { wsClient?.close?.(1000); } catch {}
         resolve(res);
@@ -668,7 +663,6 @@ export function createWgcRunner(opts = {}) {
         },
       };
       activeBake = bakeHandle;
-
       const timer = setTimeout(() => bakeHandle.cancel('wgc_bake_timeout'), bakeTimeoutMs);
       timer.unref?.();
       const handleJson = (msg) => {
@@ -676,17 +670,9 @@ export function createWgcRunner(opts = {}) {
         if (msg.type === 'bake_progress') { try { onProgress?.({ pct: clampInt(msg.pct, 0, 100, 0), ...msg }); } catch {} }
         else if (msg.type === 'bake_done') {
           if (msg.ok === true && !disposed && activeBridge === bridge && sessionEpoch === snap.epoch && bridge.switchSeq === snap.switchSeq) {
-            finish({
-              ok: true, via: 'wgc',
-              outputPath: typeof msg.outputPath === 'string' && msg.outputPath.trim() ? msg.outputPath.trim() : targetOut,
-              bytes: Number.isFinite(Number(msg.bytes)) ? Number(msg.bytes) : 0,
-            });
+            finish({ ok: true, via: 'wgc', outputPath: trimStr(msg.outputPath, targetOut), bytes: Number.isFinite(Number(msg.bytes)) ? Number(msg.bytes) : 0 });
           } else {
-            finish({
-              ok: false,
-              fallbackToGdigrab: true,
-              error: typeof msg.error === 'string' && msg.error.trim() ? msg.error.trim() : 'wgc_bake_failed',
-            });
+            finish({ ok: false, fallbackToGdigrab: true, error: trimStr(msg.error, 'wgc_bake_failed') });
           }
         }
       };
@@ -732,6 +718,7 @@ export function createWgcRunner(opts = {}) {
       width: activeBridge.width, height: activeBridge.height, fps: activeBridge.fps,
       windowTitle: activeBridge.windowTitle, previewUrl: activeBridge.previewUrl,
       switchSeq: activeBridge.switchSeq, state: runnerState, engineMode: 'live-wgc', startedAt: activeBridge.startedAt,
+      ...bridgeCapabilities(activeBridge),
     };
   }
 

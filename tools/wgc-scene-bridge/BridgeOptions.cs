@@ -10,7 +10,8 @@ internal sealed class BridgeOptions
     public string WindowTitle { get; init; } = "ObsidianPrismScene";
     public int Port { get; init; }
     public string Token { get; init; } = string.Empty;
-    public int Fps { get; init; } = 30;
+    public int Fps { get; init; } = 60;
+    public string CaptureMode { get; init; } = "auto";
     public int Width { get; init; } = 1920;
     public int Height { get; init; } = 1080;
     public string FfmpegPath { get; init; } = "ffmpeg.exe";
@@ -23,7 +24,8 @@ internal sealed class BridgeOptions
         var windowTitle = "ObsidianPrismScene";
         var port = 0;
         var token = string.Empty;
-        var fps = 30;
+        var fps = 60;
+        var captureMode = "auto";
         var width = 1920;
         var height = 1080;
         var ffmpegPath = "ffmpeg.exe";
@@ -68,6 +70,15 @@ internal sealed class BridgeOptions
                     {
                         options = new BridgeOptions();
                         error = $"Invalid --fps: {val}";
+                        return false;
+                    }
+                    break;
+                case "--capture":
+                    captureMode = val.Trim().ToLowerInvariant();
+                    if (captureMode is not ("auto" or "wgc" or "printwindow"))
+                    {
+                        options = new BridgeOptions();
+                        error = $"Invalid --capture: {val} (expected auto, wgc or printwindow)";
                         return false;
                     }
                     break;
@@ -145,6 +156,7 @@ internal sealed class BridgeOptions
             Port = port,
             Token = token,
             Fps = fps,
+            CaptureMode = captureMode,
             Width = width,
             Height = height,
             FfmpegPath = string.IsNullOrEmpty(ffmpegPath) ? "ffmpeg.exe" : ffmpegPath,

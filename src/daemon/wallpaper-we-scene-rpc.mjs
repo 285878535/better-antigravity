@@ -245,7 +245,7 @@ export function createWeSceneRpcHelper(deps) {
       try { await wgcRunner.enterWarmStandby({ standbyMs: 45000, reason }); return; } catch {}
     }
     if (wgcRunner && typeof wgcRunner.stopLiveBridge === 'function') {
-      try { await wgcRunner.stopLiveBridge({ closeWeWindow }); } catch {}
+      try { await wgcRunner.stopLiveBridge({ closeWeWindow, reason }); } catch {}
     }
   }
 
@@ -448,7 +448,7 @@ export function createWeSceneRpcHelper(deps) {
       if (!input.force) {
         const cachedCheck = validateBakedSceneVideoPath(path.join(renderedCacheDir, `${item.id}_${propsHash}.mp4`), renderedCacheDir, validateOpts);
         if (cachedCheck.ok) {
-          if (stopLiveAfterBake) await stopLiveBridgeClean({ closeWeWindow: true, standby: true, reason: 'bake-cached' });
+          if (stopLiveAfterBake) await stopLiveBridgeClean({ closeWeWindow: true, standby: false, reason: 'bake-cached' });
           const applied = await applyBakedSceneToSlot({
             workshopId: item.id, bakedPath: cachedCheck.realPath, slot: slotKey,
             activeTheme: hookTheme || slotKey, autoEnable: input.autoEnable !== false,
@@ -494,7 +494,7 @@ export function createWeSceneRpcHelper(deps) {
           const sameBakeSession = !isDisposed() && capturedEpoch === sceneSessionEpoch && postWgc?.workshopId === item.id && postWgc?.switchSeq === preBakeSeq;
           if (wgcBake?.ok && sameBakeSession) {
             const finalPath = wgcBake.outputPath || wgcOutPath;
-            if (stopLiveAfterBake) await stopLiveBridgeClean({ closeWeWindow: true, standby: true, reason: 'bake-done' });
+            if (stopLiveAfterBake) await stopLiveBridgeClean({ closeWeWindow: true, standby: false, reason: 'bake-done' });
             const applied = await applyBakedSceneToSlot({
               workshopId: item.id, bakedPath: finalPath, slot: slotKey,
               activeTheme: hookTheme || slotKey, autoEnable: input.autoEnable !== false, keepLiveScene: !stopLiveAfterBake,
@@ -526,7 +526,7 @@ export function createWeSceneRpcHelper(deps) {
         return { ...(renderRes || { ok: false, error: 'scene-render-failed' }), steamId: item.id, slot: slotKey, config: getConfigSync(slotKey) };
       }
       if (renderRes.cached && renderRes.status === 'completed' && renderRes.outputPath) {
-        if (stopLiveAfterBake) await stopLiveBridgeClean({ closeWeWindow: true, standby: true, reason: 'bake-cached' });
+        if (stopLiveAfterBake) await stopLiveBridgeClean({ closeWeWindow: true, standby: false, reason: 'bake-cached' });
         const applied = await applyBakedSceneToSlot({
           workshopId: item.id, bakedPath: renderRes.outputPath, slot: slotKey,
           activeTheme: hookTheme || slotKey, autoEnable: input.autoEnable !== false,
@@ -543,7 +543,7 @@ export function createWeSceneRpcHelper(deps) {
         const capturedEpoch = sceneSessionEpoch;
         const applyPromise = weBridge.waitForRender(renderRes.jobId).then(async (done) => {
           if (isDisposed() || capturedEpoch !== sceneSessionEpoch || !isSceneDlcInstalled() || !done || done.status !== 'completed' || !done.outputPath) return null;
-          if (stopLiveAfterBake) await stopLiveBridgeClean({ closeWeWindow: true, standby: true, reason: 'bake-done' });
+          if (stopLiveAfterBake) await stopLiveBridgeClean({ closeWeWindow: true, standby: false, reason: 'bake-done' });
           const applied = await applyBakedSceneToSlot({
             workshopId: item.id, bakedPath: done.outputPath, slot: slotKey,
             activeTheme: hookTheme || slotKey, autoEnable: input.autoEnable !== false,
@@ -581,6 +581,19 @@ export function createWeSceneRpcHelper(deps) {
       const meta = buildProjectMeta(item.info.projectJsonPath, item.itemRealDir);
 
       if (mode === 'live-wgc') {
+        const activeEffSlot = cfg.syncLightDarkSlot ? 'dark' : (hookTheme ? normalizeSlotName(hookTheme) : slotKey);
+        const isSlotActive = (input.autoEnable !== false ? true : Boolean(cfg.enabled)) && slotKey === activeEffSlot;
+        if (!isSlotActive) {
+          const saved = await savePatch({
+            enabled: input.autoEnable !== false ? true : cfg.enabled,
+            slots: {
+              [slotKey]: { mediaType: 'live-scene', source: { kind: 'steam', steamId: item.id, path: item.info.preview?.realPath || '', mediaType: 'scene', sceneId: item.id, bakedScene: false, scenePendingBake: false } },
+            },
+          }, { rotateOnPathChange: true, activeTheme: hookTheme || slotKey, keepLiveScene: false });
+          const latestCfg = saved?.config || getConfigSync(hookTheme || slotKey);
+          if (saved?.ok) await notifyBroadcast(latestCfg);
+          return { ...saved, mode: 'live-wgc', engineMode: 'live-wgc', steamId: item.id, slot: slotKey, deferredUntilSlotActive: true, previewPath: item.info.preview?.realPath || '', config: latestCfg };
+        }
         if (!wgcRunner || typeof wgcRunner.startLiveBridge !== 'function') {
           return { ok: false, code: 'wgc_runner_unavailable', error: 'WGC runner is unavailable', config: getConfigSync(slotKey) };
         }
@@ -656,7 +669,7 @@ export function createWeSceneRpcHelper(deps) {
         projectMeta: meta,
       });
       if (cacheHit && !input.force) {
-        await stopLiveBridgeClean({ closeWeWindow: true, standby: true, reason: 'switch-baked' });
+        await stopLiveBridgeClean({ closeWeWindow: true, standby: false, reason: 'switch-baked' });
         const applied = await applyBakedSceneToSlot({
           workshopId: item.id, bakedPath: cacheHit.realPath, slot: slotKey,
           activeTheme: hookTheme || slotKey, autoEnable: input.autoEnable !== false,
@@ -704,7 +717,7 @@ export function createWeSceneRpcHelper(deps) {
           if (inspected.cacheHit) bakedPath = inspected.cacheHit.realPath;
         }
       }
-      if (input.stopLiveAfterBake !== false) await stopLiveBridgeClean({ closeWeWindow: true, standby: true, reason: 'apply-baked' });
+      if (input.stopLiveAfterBake !== false) await stopLiveBridgeClean({ closeWeWindow: true, standby: false, reason: 'apply-baked' });
       const applied = await applyBakedSceneToSlot({
         workshopId: idStr, bakedPath, slot: slotKey, activeTheme: hookTheme || slotKey, autoEnable: input.autoEnable !== false,
         keepLiveScene: input.stopLiveAfterBake === false,

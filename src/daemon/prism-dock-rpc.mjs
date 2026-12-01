@@ -15,7 +15,7 @@ const require = createRequire(import.meta.url);
 const { CONFIG_SCHEMA, DEFAULT_CONFIG, reconcileConfigAliases, validateConfigEntry } = require('../config/schema.cjs');
 const { CHANNEL_STATIC_SPECS } = require('../channels/registry.cjs');
 const { HOST_SETTINGS_BRIDGE_SPEC, buildLiveBridgeProbeExpression } = require('../compat/host-settings-bridge.cjs');
-const { buildMascotStageBundleExpression, buildWePropsBundleExpression } = require('../channels/builders-prism-dock.cjs');
+const { buildMascotStageBundleExpression, buildWePropsBundleExpression, buildWpGalleryBundleExpression } = require('../channels/builders-prism-dock.cjs');
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const SENSITIVE_KEY_RE = /(?:key|token|secret|password|auth)/i;
@@ -284,6 +284,10 @@ export async function executePrismDockAction(action, actionPayload = {}, ctx = {
         if (remoteRes?.ok) await triggerBroadcastRefresh(ctx);
         return remoteRes;
       }
+      case 'dlc-install-status': {
+        const packId = payload.packId ?? payload.id ?? 'wallpaper-scene-engine';
+        return getDlcService(ctx, baseDir).getInstallStatus(packId, ctx.dlcOpts || {});
+      }
       case 'dlc-import-zip': {
         const importRes = getDlcService(ctx, baseDir).importOfflineZip(payload.zipPath ?? payload.path, {
           ...(ctx.dlcOpts || {}), ...(typeof payload.expectedSha256 === 'string' ? { expectedSha256: payload.expectedSha256 } : {}),
@@ -362,6 +366,18 @@ export async function executePrismDockAction(action, actionPayload = {}, ctx = {
           return { ok: false, reason: String(res.reason || res.error || 'we_props_inject_failed') };
         }
         return { ok: false, reason: 'we_props_eval_empty' };
+      }
+      case 'wp-gallery-open': {
+        const expr = buildWpGalleryBundleExpression({ rootDir: baseDir });
+        if (!expr) return { ok: false, reason: 'wp_gallery_bundle_missing' };
+        const res = await evalInHostContext(ctx, expr, 6000);
+        if (isPlainObject(res)) {
+          if (res.ok && res.hasWpGallery !== false) {
+            return { ok: true, injected: res.injected !== false, reused: Boolean(res.reused), hasWpGallery: true, ...(res.codeHash ? { codeHash: res.codeHash } : {}) };
+          }
+          return { ok: false, reason: String(res.reason || res.error || 'wp_gallery_inject_failed') };
+        }
+        return { ok: false, reason: 'wp_gallery_eval_empty' };
       }
       case 'config-export':
         return { ok: true, version: 1, exportedAt: new Date().toISOString(), config: buildSafeConfigExport(readCurrentConfig(ctx, baseDir)) };

@@ -48,31 +48,36 @@ export function createWeSceneReconciler(deps) {
         const sc = cfg?.slots?.[effSlot];
         const wid = sc?.source?.kind === 'steam' ? String(sc?.source?.steamId || '').trim() : '';
         const curLive = typeof getLiveSceneState === 'function' ? getLiveSceneState() : null;
-        if (!cfg?.enabled || sc?.mediaType !== 'live-scene' || !WORKSHOP_ID_RE.test(wid)) {
-          if (curLive || wgcRunner?.getActiveBridge?.()) {
-            await stopLiveBridgeClean({ closeWeWindow: true, standby: true, reason: goal.reason });
-            lastRes = { ok: true, action: 'standby', slot: effSlot };
-          } else {
-            lastRes = { ok: true, action: 'noop', slot: effSlot };
+        const activeBr = wgcRunner?.getActiveBridge?.() || null;
+        const stopCurrentLive = async (reasonStr, slotStr = effSlot) => {
+          if (curLive || activeBr || wgcRunner?.getState?.()?.starting) {
+            await stopLiveBridgeClean({ closeWeWindow: true, standby: false, reason: reasonStr });
+            return { ok: true, action: 'stopped', slot: slotStr };
           }
+          return { ok: true, action: 'noop', slot: slotStr };
+        };
+        if (!cfg?.enabled || sc?.mediaType !== 'live-scene' || !WORKSHOP_ID_RE.test(wid)) {
+          lastRes = await stopCurrentLive(goal.reason, effSlot);
           if (reconcileDesired?.seq === mySeq) break;
           continue;
         }
-        if (curLive?.workshopId === wid && wgcRunner?.getActiveBridge?.()?.workshopId === wid) {
+        if (curLive?.workshopId === wid && activeBr?.workshopId === wid && activeBr?.state !== 'WARM_STANDBY') {
           curLive.slot = effSlot;
           lastRes = { ok: true, action: 'kept', slot: effSlot, liveScene: toPublicLiveScene ? toPublicLiveScene(curLive) : curLive };
           if (reconcileDesired?.seq === mySeq) break;
           continue;
         }
         if (!isSceneDlcInstalled()) {
+          await stopCurrentLive('scene-dlc-required', effSlot);
           lastRes = { ok: false, code: 'scene-dlc-required', slot: effSlot };
           if (reconcileDesired?.seq === mySeq) break;
           continue;
         }
         const item = resolveSteamSceneItem(wid);
-        if (!item.ok) { lastRes = { ok: false, code: item.code, slot: effSlot }; if (reconcileDesired?.seq === mySeq) break; continue; }
-        if (item.info.type !== 'scene') { lastRes = { ok: false, code: 'steam-item-not-scene', slot: effSlot }; if (reconcileDesired?.seq === mySeq) break; continue; }
+        if (!item.ok) { await stopCurrentLive(item.code, effSlot); lastRes = { ok: false, code: item.code, slot: effSlot }; if (reconcileDesired?.seq === mySeq) break; continue; }
+        if (item.info.type !== 'scene') { await stopCurrentLive('steam-item-not-scene', effSlot); lastRes = { ok: false, code: 'steam-item-not-scene', slot: effSlot }; if (reconcileDesired?.seq === mySeq) break; continue; }
         if (!wgcRunner || typeof wgcRunner.startLiveBridge !== 'function') {
+          await stopCurrentLive('wgc_runner_unavailable', effSlot);
           lastRes = { ok: false, code: 'wgc_runner_unavailable', slot: effSlot };
           if (reconcileDesired?.seq === mySeq) break;
           continue;
@@ -81,7 +86,7 @@ export function createWeSceneReconciler(deps) {
         if (isDisposed()) return { ok: false, code: 'service-disposed' };
         if (reconcileDesired?.seq !== mySeq) continue;
         const wgcReady = Boolean((envInfo?.supported !== false && (envInfo?.wgcAvailable || wgcRunner.isWgcBridgeReady?.())) || (allowMockWgcReady && wgcRunner.isWgcBridgeReady?.()));
-        if (!wgcReady) { lastRes = { ok: false, code: 'wgc_bridge_missing', slot: effSlot }; if (reconcileDesired?.seq === mySeq) break; continue; }
+        if (!wgcReady) { await stopCurrentLive('wgc_bridge_missing', effSlot); lastRes = { ok: false, code: 'wgc_bridge_missing', slot: effSlot }; if (reconcileDesired?.seq === mySeq) break; continue; }
         const { diffApplyProps } = prepareSceneProps(wid, item.info.projectJsonPath, {
           lang: goal.optsArg?.lang || 'zh-CN', weExe: envInfo?.weExe || '', projectMeta: buildProjectMeta(item.info.projectJsonPath, item.itemRealDir),
         });
@@ -103,11 +108,12 @@ export function createWeSceneReconciler(deps) {
         const widNow = scNow?.source?.kind === 'steam' ? String(scNow?.source?.steamId || '').trim() : '';
         if (reconcileDesired?.seq !== mySeq || !cfgNow?.enabled || scNow?.mediaType !== 'live-scene' || widNow !== wid) {
           if (reconcileDesired?.seq !== mySeq) continue;
-          await stopLiveBridgeClean({ closeWeWindow: true, standby: true, reason: 'superseded' });
-          lastRes = { ok: true, action: 'standby', slot: slotNow };
+          await stopLiveBridgeClean({ closeWeWindow: true, standby: false, reason: 'superseded' });
+          lastRes = { ok: true, action: 'stopped', slot: slotNow };
           break;
         }
         if (!startRes?.ok) {
+          if (curLive || activeBr) await stopLiveBridgeClean({ closeWeWindow: true, standby: false, reason: 'wgc_start_failed' });
           lastRes = { ok: false, code: startRes?.code || 'wgc_start_failed', error: startRes?.error || 'Failed to start WGC live bridge', slot: effSlot };
           break;
         }

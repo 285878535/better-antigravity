@@ -1,7 +1,7 @@
 // Obsidian Prism - Channel 7 L1 WebCodecs Live Scene Stage Controller
 // Streams H.264 Annex-B frames from local WGC bridge (ws://127.0.0.1:<port>/stream) into OffscreenCanvas Worker
 // (with CSP/runtime main-thread fallback), 360ms Worker Mica downsampling, hot-switch without WS teardown,
-// interaction/streaming 12fps<->30fps adaptive yield, strict frame.close() (0 VRAM leak) and backoff reconnect.
+// interaction/streaming 30fps<->60fps adaptive yield, strict frame.close() (0 VRAM leak) and backoff reconnect.
 
 (function (root) {
   'use strict';
@@ -11,21 +11,14 @@
   const HEADER_BYTES = 10;
   const FRAME_TYPE_VIDEO = 0x01;
   const BACKOFF_MS = [300, 600, 1200, 2400, 5000];
-  const MOUSE_THROTTLE_MS = 33;
+  const MOUSE_THROTTLE_MS = 8;
   const COVER_FADE_MS = 260;
   const HOT_SWITCH_GUARD_MS = 2500;
   const INTERACTION_HOLD_MS = 200;
   const MICA_WORKER_INTERVAL_MS = 360;
   const CODEC_PRIMARY = 'avc1.42E01F';
   const CODEC_FALLBACK = 'avc1.640028';
-  const NO_TR_ATTRS = [
-    ['translate', 'no'],
-    ['data-no-translate', 'true'],
-    ['data-ag-localization-skip', 'true'],
-    ['data-agy-no-translate', 'true'],
-    ['data-antigravity-zh-skip', '1'],
-    ['data-ag-no-i18n', ''],
-  ];
+  const NO_TR_ATTRS = [['translate', 'no'], ['data-no-translate', 'true'], ['data-ag-localization-skip', 'true'], ['data-agy-no-translate', 'true'], ['data-antigravity-zh-skip', '1'], ['data-ag-no-i18n', '']];
 
   const isFn = (v) => typeof v === 'function';
   const clamp01 = (n) => {
@@ -75,7 +68,7 @@
     "'use strict';",
     "var H=10,TV=1,BO=[300,600,1200,2400,5000],C1='avc1.42E01F',C2='avc1.640028';",
     "var cv=null,bCtx=null,c2d=null,m1=null,mx1=null,m2=null,mx2=null;",
-    "var ws=null,dec=null,ac=C1,port=0,tok='',lw=0,lh=0,dead=0,pa=0,th=0,bf=30,tf=12,wk=1,fs=0,hs=0,swg=0,sq=0,ra=0,rt=null,dc=0,mInt=360,lMica=0,bBusy=0;",
+    "var ws=null,dec=null,ac=C1,port=0,tok='',lw=0,lh=0,dead=0,pa=0,th=0,bf=60,tf=30,wk=1,fs=0,hs=0,swg=0,sq=0,ra=0,rt=null,dc=0,mInt=360,lMica=0,bBusy=0;",
     "var pm=(o,tr)=>{try{tr?self.postMessage(o,tr):self.postMessage(o)}catch{}};",
     "var nw=()=>typeof performance!=='undefined'&&performance.now?performance.now():Date.now();",
     "var clT=()=>{if(rt!==null){try{clearTimeout(rt)}catch{}rt=null}};",
@@ -88,10 +81,10 @@
     "var onFr=(fr)=>{if(!fr)return;if(dead){try{fr.close&&fr.close()}catch{}return}var fSeq=sq,fw=Number(fr.displayWidth||fr.codedWidth||lw||0),fh=Number(fr.displayHeight||fr.codedHeight||lh||0);try{if(fw>0&&fh>0&&cv&&(cv.width!==fw||cv.height!==fh)){cv.width=fw;cv.height=fh}}catch{}smpMica(fr);if(bCtx&&typeof createImageBitmap==='function'){if(bBusy){try{fr.close&&fr.close()}catch{}return}bBusy=1;var p;try{p=createImageBitmap(fr)}catch(e){bBusy=0;try{fr.close&&fr.close()}catch{}return}p.then((bmp)=>{bBusy=0;try{if(!dead&&bCtx&&(!swg&&fSeq===sq)){bCtx.transferFromImageBitmap(bmp);nShow(fw,fh,fSeq)}else if(bmp&&bmp.close)bmp.close()}catch{try{bmp&&bmp.close&&bmp.close()}catch{}}finally{try{fr.close&&fr.close()}catch{}}},()=>{bBusy=0;try{fr.close&&fr.close()}catch{}});return}try{if(c2d&&c2d.drawImage&&(!swg&&fSeq===sq)){c2d.drawImage(fr,0,0);nShow(fw,fh,fSeq)}}catch(e){pm({type:'error',code:'frame-draw-error',error:String(e&&e.message||e)})}finally{try{fr.close&&fr.close()}catch{}}};",
     "var cfgD=(c)=>{if(typeof VideoDecoder!=='function'||typeof EncodedVideoChunk!=='function')return 0;clD();var d=null;try{d=new VideoDecoder({output:onFr,error:(e)=>{if(dead)return;wk=1;if(dc===0&&ac===C1){ac=C2;if(cfgD(C2))return}pm({type:'error',code:'decoder-error',error:String(e&&e.message||e)})}});d.configure({codec:c,optimizeForLatency:true});dec=d;ac=c;return 1}catch{try{d&&d.close&&d.close()}catch{}return 0}};",
     "var ensD=()=>{if(dead)return 0;if(dec&&dec.state!=='closed')return 1;if(cfgD(ac))return 1;if(ac!==C2&&cfgD(C2))return 1;fb('worker-decoder-configure-failed');return 0};",
-    "var onBin=(raw)=>{if(dead||!raw)return;var b=raw instanceof Uint8Array?raw:raw instanceof ArrayBuffer?new Uint8Array(raw):ArrayBuffer.isView(raw)?new Uint8Array(raw.buffer,raw.byteOffset,raw.byteLength):null;if(!b||b.byteLength<H)return;var dv=new DataView(b.buffer,b.byteOffset,b.byteLength);if(dv.getUint8(0)!==TV)return;var fl=dv.getUint8(1),ik=(fl&1)!==0,w=dv.getUint16(2,true),h=dv.getUint16(4,true),ts=dv.getUint32(6,true),pl=b.subarray(H);if(!pl.byteLength)return;if(w>0)lw=w;if(h>0)lh=h;if(wk){if(!ik)return;wk=0}if(!ensD())return;try{dec.decode(new EncodedVideoChunk({type:ik?'key':'delta',timestamp:ts*1000,data:pl}))}catch(e){wk=1;pm({type:'error',code:'decode-error',error:String(e&&e.message||e)})}};",
+    "var onBin=(raw)=>{if(dead||!raw)return;var b=raw instanceof Uint8Array?raw:raw instanceof ArrayBuffer?new Uint8Array(raw):ArrayBuffer.isView(raw)?new Uint8Array(raw.buffer,raw.byteOffset,raw.byteLength):null;if(!b||b.byteLength<H)return;var dv=new DataView(b.buffer,b.byteOffset,b.byteLength);if(dv.getUint8(0)!==TV)return;var fl=dv.getUint8(1),ik=(fl&1)!==0,w=dv.getUint16(2,true),h=dv.getUint16(4,true),ts=dv.getUint32(6,true),pl=b.subarray(H);if(!pl.byteLength)return;if(w>0)lw=w;if(h>0)lh=h;if(wk){if(!ik)return;wk=0}if(!ik&&dec&&Number(dec.decodeQueueSize)>=2)return;if(!ensD())return;try{dec.decode(new EncodedVideoChunk({type:ik?'key':'delta',timestamp:ts*1000,data:pl}))}catch(e){wk=1;pm({type:'error',code:'decode-error',error:String(e&&e.message||e)})}};",
     "var schR=()=>{if(dead||rt!==null)return;var d=BO[Math.min(ra,BO.length-1)];ra+=1;wk=1;rt=setTimeout(()=>{rt=null;if(!dead)conn()},d)};",
     "var conn=()=>{if(dead)return;clT();clW('reconnect');wk=1;var u='ws://127.0.0.1:'+port+'/stream?token='+encodeURIComponent(tok),s=null;try{s=new WebSocket(u);s.binaryType='arraybuffer'}catch(e){pm({type:'error',code:'ws-connect-failed',error:String(e&&e.message||e)});schR();return}ws=s;s.onopen=()=>{if(dead||ws!==s)return;ra=0;wk=1;ensD();if(pa)snd({type:'pause'});if(th)snd({type:'throttle',fps:tf})};s.onmessage=(ev)=>{if(dead||ws!==s||!ev)return;var d=ev.data;if(!d)return;if(typeof d==='string'){try{var m=JSON.parse(d);if(m&&m.type==='scene_state'){var ms=Number(m.switchSeq)||0;if(m.status==='switching'){swg=1;if(ms>0)sq=ms}else if(m.status==='streaming'){if(!ms||!sq||ms>=sq){swg=0;if(ms>0)sq=ms}}pm({type:'scene_state',workshopId:m.workshopId,switchSeq:m.switchSeq,status:m.status})}else if(m&&m.type==='scene_switched'){var ss=Number(m.switchSeq)||0;if(m.ok===false&&(!ss||ss>=sq)){swg=0;pm({type:'scene_switched',ok:false,switchSeq:ss,error:m.error||''})}}}catch{}return}if(typeof d.arrayBuffer==='function'&&!(d instanceof ArrayBuffer)&&!ArrayBuffer.isView(d)){d.arrayBuffer().then((ab)=>{if(!dead&&ws===s)onBin(ab)},()=>{});return}onBin(d)};s.onerror=(e)=>{if(!dead&&ws===s)pm({type:'error',code:'ws-error',error:String(e&&e.message||e||'ws-error')})};s.onclose=()=>{if(dead||ws!==s)return;ws=null;wk=1;schR()}};",
-    "self.onmessage=(ev)=>{var m=ev&&ev.data;if(!m||dead)return;var tp=m.type;if(tp==='init'){if(typeof WebSocket!=='function'||typeof VideoDecoder!=='function'||typeof EncodedVideoChunk!=='function')return fb('worker-webcodecs-unavailable');cv=m.canvas;port=Number(m.port)||0;tok=String(m.token||'');lw=Number(m.width)||0;lh=Number(m.height)||0;pa=!!m.paused;th=!!m.throttled;bf=Number(m.baseFps)>0?Math.min(60,Math.max(1,Math.round(Number(m.baseFps)))):30;tf=Math.min(12,bf);sq=Number(m.switchSeq)||0;mInt=Number(m.micaIntervalMs)>0?Number(m.micaIntervalMs):360;if(!cv||!cv.getContext)return fb('worker-canvas-missing');if(typeof createImageBitmap==='function'){try{bCtx=cv.getContext('bitmaprenderer')||null}catch{bCtx=null}}if(!bCtx){try{c2d=cv.getContext('2d',{alpha:false})||null}catch{c2d=null}}if(!bCtx&&!c2d)return fb('worker-context-unavailable');if(!ensD())return;conn();return}if(tp==='pause'){pa=1;snd({type:'pause'});return}if(tp==='resume'){pa=0;snd({type:'resume'});return}if(tp==='throttle'){var fps=Math.max(1,Math.min(60,Number(m.fps)||bf));th=fps<bf?1:0;snd({type:'throttle',fps:fps});return}if(tp==='mouse'){if(!pa)snd({type:'mouse',nx:m.nx,ny:m.ny});return}if(tp==='hot_switch'){sq=Number(m.switchSeq)||0;hs=1;wk=1;lMica=0;return}if(tp==='clear_switch_guard'){swg=0;return}if(tp==='destroy'){dead=1;clT();clW('destroy');clD();try{if(m1)m1.width=m1.height=0;if(m2)m2.width=m2.height=0;if(cv)cv.width=cv.height=0}catch{}m1=mx1=m2=mx2=cv=bCtx=c2d=null;try{self.close&&self.close()}catch{}}};",
+    "self.onmessage=(ev)=>{var m=ev&&ev.data;if(!m||dead)return;var tp=m.type;if(tp==='init'){if(typeof WebSocket!=='function'||typeof VideoDecoder!=='function'||typeof EncodedVideoChunk!=='function')return fb('worker-webcodecs-unavailable');cv=m.canvas;port=Number(m.port)||0;tok=String(m.token||'');lw=Number(m.width)||0;lh=Number(m.height)||0;pa=!!m.paused;th=!!m.throttled;bf=Number(m.baseFps)>0?Math.min(60,Math.max(1,Math.round(Number(m.baseFps)))):60;tf=Math.min(30,bf);sq=Number(m.switchSeq)||0;mInt=Number(m.micaIntervalMs)>0?Number(m.micaIntervalMs):360;if(!cv||!cv.getContext)return fb('worker-canvas-missing');if(typeof createImageBitmap==='function'){try{bCtx=cv.getContext('bitmaprenderer')||null}catch{bCtx=null}}if(!bCtx){try{c2d=cv.getContext('2d',{alpha:false})||null}catch{c2d=null}}if(!bCtx&&!c2d)return fb('worker-context-unavailable');if(!ensD())return;conn();return}if(tp==='pause'){pa=1;snd({type:'pause'});return}if(tp==='resume'){pa=0;snd({type:'resume'});return}if(tp==='throttle'){var fps=Math.max(1,Math.min(60,Number(m.fps)||bf));th=fps<bf?1:0;snd({type:'throttle',fps:fps});return}if(tp==='mouse'){if(!pa)snd({type:'mouse',nx:m.nx,ny:m.ny});return}if(tp==='hot_switch'){sq=Number(m.switchSeq)||0;hs=1;wk=1;lMica=0;return}if(tp==='clear_switch_guard'){swg=0;return}if(tp==='destroy'){dead=1;clT();clW('destroy');clD();try{if(m1)m1.width=m1.height=0;if(m2)m2.width=m2.height=0;if(cv)cv.width=cv.height=0}catch{}m1=mx1=m2=mx2=cv=bCtx=c2d=null;try{self.close&&self.close()}catch{}}};",
   ].join('');
 
   function createLiveSceneController(opts = {}) {
@@ -119,8 +112,8 @@
     const port = Number(liveScene.port);
     const token = typeof liveScene.token === 'string' ? liveScene.token.trim() : '';
     if (!Number.isInteger(port) || port <= 0 || port > 65535 || !token) return null;
-    const baseFps = Math.max(1, Math.min(60, Math.round(Number(liveScene.fps) || 30)));
-    const throttleFps = Math.min(12, baseFps);
+    const baseFps = Math.max(1, Math.min(60, Math.round(Number(liveScene.fps) || 60)));
+    const throttleFps = Math.min(30, baseFps);
 
     const setT = (fn, ms) => (isFn(win?.setTimeout) ? win.setTimeout(fn, ms) : setTimeout(fn, ms));
     const clrT = (id) => {
@@ -156,7 +149,7 @@
     let reconnectAttempt = 0;
     let reconnectTimer = null;
     let coverRemoveTimer = null;
-    let lastMouseSentAt = 0;
+    let lastMouseSentAt = 0, pendingMouse = null, mouseTrailingTimer = null;
     let lastFrameW = Number(liveScene.width) > 0 ? Number(liveScene.width) : 0;
     let lastFrameH = Number(liveScene.height) > 0 ? Number(liveScene.height) : 0;
     let ws = null;
@@ -172,58 +165,34 @@
       if (!url || !isFn(doc.createElement)) return null;
       const el = markNoTr(doc.createElement('img'));
       el.className = 'ag-prism-wp-media ag-prism-wp-live-cover';
-      el.setAttribute('aria-hidden', 'true');
-      el.setAttribute('draggable', 'false');
-      el.setAttribute('alt', '');
-      el.setAttribute('decoding', 'async');
-      el.setAttribute('crossorigin', 'anonymous');
-      if (el.style) {
-        el.style.opacity = '1';
-        el.style.transition = `opacity ${COVER_FADE_MS}ms ease`;
-        if (above) el.style.zIndex = '2';
-      }
-      el.src = url;
-      stageEl.appendChild(el);
+      el.setAttribute('aria-hidden', 'true'); el.setAttribute('draggable', 'false'); el.setAttribute('alt', ''); el.setAttribute('decoding', 'async'); el.setAttribute('crossorigin', 'anonymous');
+      if (el.style) { el.style.opacity = '1'; el.style.transition = `opacity ${COVER_FADE_MS}ms ease`; if (above) el.style.zIndex = '2'; }
+      el.src = url; stageEl.appendChild(el);
       return el;
     };
-
     const createSceneCanvas = (opaque) => {
       const cv = markNoTr(doc.createElement('canvas'));
       cv.className = 'ag-prism-wp-media ag-prism-wp-live-scene';
       cv.setAttribute('aria-hidden', 'true');
-      if (cv.style) {
-        cv.style.opacity = opaque ? '1' : '0';
-        cv.style.transition = `opacity ${COVER_FADE_MS}ms ease`;
-      }
+      if (cv.style) { cv.style.opacity = opaque ? '1' : '0'; cv.style.transition = `opacity ${COVER_FADE_MS}ms ease`; }
       return cv;
     };
-
-    // 1) Initial cover <img>
     let coverEl = createCoverEl(previewUrl, false);
-
-    // 2) WebCodecs target <canvas>
     let canvas = createSceneCanvas(false);
     stageEl.appendChild(canvas);
     let ctx = null;
-
     function removeCoverNow() {
-      clrT(coverRemoveTimer);
-      coverRemoveTimer = null;
+      clrT(coverRemoveTimer); coverRemoveTimer = null;
       if (!coverEl) return;
-      const el = coverEl;
-      coverEl = null;
+      const el = coverEl; coverEl = null;
       try { el.removeAttribute?.('src'); el.src = ''; } catch {}
       try { el.remove?.(); } catch {}
     }
-
     function fadeOutCover() {
       if (!coverEl) return;
       if (coverEl.style) coverEl.style.opacity = '0';
       clrT(coverRemoveTimer);
-      coverRemoveTimer = setT(() => {
-        coverRemoveTimer = null;
-        removeCoverNow();
-      }, COVER_FADE_MS);
+      coverRemoveTimer = setT(() => { coverRemoveTimer = null; removeCoverNow(); }, COVER_FADE_MS);
     }
 
     function clearHotSwitchGuard() {
@@ -345,6 +314,7 @@
         if (!hdr.isKey) return;
         waitingForKey = false;
       }
+      if (!hdr.isKey && decoder && Number(decoder.decodeQueueSize) >= 2) return;
       if (!ensureDecoder()) return;
       try {
         const chunk = new EncodedChunkCtor({
@@ -581,18 +551,31 @@
       }
     }
 
+    function clearMouseTrailing() {
+      if (mouseTrailingTimer !== null) { clrT(mouseTrailingTimer); mouseTrailingTimer = null; }
+      pendingMouse = null;
+    }
+    function dispatchMouse(cx, cy) {
+      lastMouseSentAt = nowMs();
+      if (workerMode && worker) { try { worker.postMessage({ type: 'mouse', nx: cx, ny: cy }); return true; } catch { return false; } }
+      return sendJson({ type: 'mouse', nx: cx, ny: cy });
+    }
     function sendMouse(nx, ny) {
       if (destroyed || paused) return false;
       if (!workerMode && (!ws || ws.readyState !== 1)) return false;
-      const now = nowMs();
-      if (lastMouseSentAt > 0 && now - lastMouseSentAt < MOUSE_THROTTLE_MS) return false;
-      lastMouseSentAt = now;
-      const cx = Number(clamp01(nx).toFixed(4));
-      const cy = Number(clamp01(ny).toFixed(4));
-      if (workerMode && worker) {
-        try { worker.postMessage({ type: 'mouse', nx: cx, ny: cy }); return true; } catch { return false; }
+      const cx = Number(clamp01(nx).toFixed(4)), cy = Number(clamp01(ny).toFixed(4));
+      const elapsed = lastMouseSentAt > 0 ? nowMs() - lastMouseSentAt : MOUSE_THROTTLE_MS;
+      if (elapsed >= MOUSE_THROTTLE_MS) { clearMouseTrailing(); return dispatchMouse(cx, cy); }
+      pendingMouse = { nx: cx, ny: cy };
+      if (mouseTrailingTimer === null) {
+        mouseTrailingTimer = setT(() => {
+          mouseTrailingTimer = null;
+          const pt = pendingMouse;
+          pendingMouse = null;
+          if (pt && !destroyed && !paused && (workerMode || (ws && ws.readyState === 1))) dispatchMouse(pt.nx, pt.ny);
+        }, Math.max(1, MOUSE_THROTTLE_MS - elapsed));
       }
-      return sendJson({ type: 'mouse', nx: cx, ny: cy });
+      return false;
     }
 
     function setPaused(nextPaused) {
@@ -600,6 +583,7 @@
       const want = Boolean(nextPaused);
       if (want === paused) return false;
       paused = want;
+      if (paused) clearMouseTrailing();
       const msg = { type: paused ? 'pause' : 'resume' };
       if (workerMode && worker) {
         try { worker.postMessage(msg); return true; } catch { return false; }
@@ -708,18 +692,15 @@
     function destroy() {
       if (destroyed) return;
       destroyed = true;
+      clearMouseTrailing();
       unbindInteractListeners();
-      clrT(interactionTimer);
-      interactionTimer = null;
-      interactionActive = false;
+      clrT(interactionTimer); interactionTimer = null; interactionActive = false;
       clearHotSwitchGuard();
-      clrT(reconnectTimer);
-      reconnectTimer = null;
+      clrT(reconnectTimer); reconnectTimer = null;
       removeCoverNow();
       terminateWorker();
       if (ws) {
-        const sock = ws;
-        ws = null;
+        const sock = ws; ws = null;
         try { sock.onopen = sock.onmessage = sock.onerror = sock.onclose = null; } catch {}
         try { sock.close(1000, 'destroy'); } catch {}
       }

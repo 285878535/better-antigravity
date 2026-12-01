@@ -1173,3 +1173,66 @@ test('Wave L 终修回归：两次冷启自动生成不同唯一窗口标题（�
     await runner.dispose();
   }
 });
+
+test('Wave M Track 3: 默认 fps=60、透传 captureBackend/encoderBackend/borderDisabled 并支持 --capture 参数', async () => {
+  const bridgeArgHistory = [];
+  const runner = createWgcRunner({
+    dlcDir: 'C:\\PrismTest\\dlc',
+    existsSync: () => true,
+    stopGraceMs: 10,
+    readyTimeoutMs: 300,
+    weBridge: { closeSceneWindow: async () => ({ ok: true }) },
+    execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+    spawnImpl: (_f, args) => {
+      if (Array.isArray(args) && args.includes('openWallpaper')) {
+        const w = new EventEmitter(); w.unref = () => {}; return w;
+      }
+      bridgeArgHistory.push([...args]);
+      const child = createFakeWgcChild({ autoReadyPort: 0 });
+      setTimeout(() => {
+        if (!child.killed) {
+          child.stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'listening', windowTitle: 'ObsidianPrismScene' })}\n`));
+          child.stdout.emit('data', Buffer.from(`${JSON.stringify({
+            event: 'ready',
+            port: 59955,
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            captureBackend: 'printwindow-renderfull',
+            encoderBackend: 'mf-hw-mft',
+            borderDisabled: true,
+            capabilities: ['switch_ack', 'cancel_bake'],
+          })}\n`));
+        }
+      }, 5);
+      return child;
+    },
+  });
+
+  try {
+    const res = await runner.startLiveBridge({
+      workshopId: '950001',
+      projectJsonPath: 'D:\\W\\950001\\project.json',
+      weExe: 'C:\\WE\\wallpaper64.exe',
+      ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      captureMode: 'printwindow',
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.fps, 60, 'default fps must be 60');
+    assert.equal(res.captureBackend, 'printwindow-renderfull');
+    assert.equal(res.encoderBackend, 'mf-hw-mft');
+    assert.equal(res.borderDisabled, true);
+
+    const active = runner.getActiveBridge();
+    assert.equal(active.fps, 60);
+    assert.equal(active.captureBackend, 'printwindow-renderfull');
+    assert.equal(active.encoderBackend, 'mf-hw-mft');
+    assert.equal(active.borderDisabled, true);
+
+    const spawnedArgs = bridgeArgHistory[0];
+    assert.equal(spawnedArgs[spawnedArgs.indexOf('--fps') + 1], '60');
+    assert.equal(spawnedArgs[spawnedArgs.indexOf('--capture') + 1], 'printwindow');
+  } finally {
+    await runner.dispose();
+  }
+});

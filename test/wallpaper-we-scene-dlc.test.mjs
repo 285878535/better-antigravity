@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
+import zlib from 'node:zlib';
 import { createRequire } from 'node:module';
 
 import { createSettingsMiniDom } from './helpers/mini-dom.mjs';
-import { installLocalEngineDlc, getDlcState } from '../src/daemon/dlc-manager-service.mjs';
+import { installLocalEngineDlc, installRemotePack, getInstallStatus, getDlcState } from '../src/daemon/dlc-manager-service.mjs';
 import { executePrismDockAction } from '../src/daemon/prism-dock-rpc.mjs';
 import { ChannelServiceManager } from '../src/daemon/channel-services.mjs';
 import { createWallpaperService } from '../vendor/wallpaper/wallpaper-service.mjs';
@@ -538,7 +540,7 @@ test('Dock 跨页签 DLC 同步、扩展包文案防误解、scene 卡片点击�
   const vmCtx = vm.createContext(sandbox);
   for (const name of [
     'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-bridges.js', 'dock-store.js',
-    'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-tab-wallpaper.js',
+    'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery.js', 'dock-tab-wallpaper.js',
     'dock-we-props.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
   ]) {
     const fp = path.join(ROOT, 'vendor', 'prism-dock', name);
@@ -793,7 +795,7 @@ test('Wave L #2 (前端): dock-tab-wallpaper 切槽/切宿主主题清空 ui.sel
   const vmCtx = vm.createContext(sandbox);
   for (const name of [
     'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-bridges.js', 'dock-store.js',
-    'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-tab-wallpaper.js',
+    'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery.js', 'dock-tab-wallpaper.js',
     'dock-we-props.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
   ]) {
     const fp = path.join(ROOT, 'vendor', 'prism-dock', name);
@@ -1167,4 +1169,470 @@ test('Wave L P0/P2 回归：200 项多属性场景仅下发最小差异键（含
     await svc.dispose();
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+function buildStoredZip(files) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const { name, data } of files) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const body = Buffer.isBuffer(data) ? data : Buffer.from(String(data), 'utf8');
+    const crc = zlib.crc32(body) >>> 0;
+    const lfh = Buffer.alloc(30);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt32LE(crc, 14);
+    lfh.writeUInt32LE(body.byteLength, 18);
+    lfh.writeUInt32LE(body.byteLength, 22);
+    lfh.writeUInt16LE(nameBuf.byteLength, 26);
+    locals.push(lfh, nameBuf, body);
+
+    const cdh = Buffer.alloc(46);
+    cdh.writeUInt32LE(0x02014b50, 0);
+    cdh.writeUInt16LE(20, 4);
+    cdh.writeUInt16LE(20, 6);
+    cdh.writeUInt32LE(crc, 16);
+    cdh.writeUInt32LE(body.byteLength, 20);
+    cdh.writeUInt32LE(body.byteLength, 24);
+    cdh.writeUInt16LE(nameBuf.byteLength, 28);
+    cdh.writeUInt32LE(offset, 42);
+    centrals.push(cdh, nameBuf);
+    offset += lfh.byteLength + nameBuf.byteLength + body.byteLength;
+  }
+  const cdBuf = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(files.length, 8);
+  eocd.writeUInt16LE(files.length, 10);
+  eocd.writeUInt32LE(cdBuf.byteLength, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cdBuf, eocd]);
+}
+
+function createWaveMDockHarness({ dlcInstalledInit = false, installBehavior = null, uninstallBehavior = null } = {}) {
+  const { doc } = createSettingsMiniDom();
+  const origCreate = doc.createElement.bind(doc);
+  const patchEl = (node) => {
+    if (!node || node.__agPatchedM) return node;
+    node.__agPatchedM = true;
+    const cl = node.classList;
+    node.classList = {
+      add: (...cs) => { for (const c of cs) if (c) cl.add(String(c)); },
+      remove: (...cs) => { for (const c of cs) if (c) cl.remove(String(c)); },
+      contains: (c) => cl.contains(String(c)),
+      toggle(c, f) { const on = f === undefined ? !cl.contains(String(c)) : Boolean(f); if (on) cl.add(String(c)); else cl.remove(String(c)); return on; },
+    };
+    node.scrollIntoView = () => {};
+    node.insertBefore = (child, ref) => {
+      if (child?.parentElement) child.parentElement.removeChild(child);
+      const idx = ref ? node.children.indexOf(ref) : -1;
+      child.parentElement = node;
+      child.parentNode = node;
+      if (idx >= 0) node.children.splice(idx, 0, child);
+      else node.children.push(child);
+      return child;
+    };
+    node.replaceChildren = (...next) => { while (node.children.length) node.removeChild(node.children[0]); for (const ch of next) if (ch) node.appendChild(ch); };
+    return node;
+  };
+  doc.createElement = (tag) => patchEl(origCreate(tag));
+  doc.createTextNode = (text) => ({
+    nodeType: 3, tagName: '#TEXT', textContent: String(text ?? ''), children: [],
+    parentElement: null, parentNode: null, classList: { contains: () => false }, hasAttribute: () => false, getAttribute: () => null,
+  });
+  patchEl(doc.documentElement); patchEl(doc.head); patchEl(doc.body);
+
+  let dlcInstalled = dlcInstalledInit;
+  let installStatus = { ok: true, id: 'wallpaper-scene-engine', phase: 'idle', receivedBytes: 0, totalBytes: 0, percent: 0, error: '' };
+  const dockCalls = [];
+  const wpCalls = [];
+  const steamItems = [
+    { id: '3001', title: 'Neon Rain Scene', type: 'scene', hasPreview: true },
+    { id: '3002', title: 'Calm Video Loop', type: 'video', playable: true, hasPreview: true },
+  ];
+  const wpConfig = {
+    enabled: true,
+    syncLightDarkSlot: false,
+    slots: {
+      dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' } },
+      light: { source: { kind: 'builtin', builtinId: 'daylight-blinds' } },
+    },
+    library: { recent: [], favorites: [] },
+    steam: { authorized: true, authorizedRoot: 'D:/Steam/431960', scanned: true, items: steamItems },
+  };
+
+  let now = 0;
+  let nextTid = 1;
+  const timers = new Map();
+  const fakeSetTimeout = (fn, ms = 0) => {
+    const id = nextTid++;
+    timers.set(id, { fn, due: now + Math.max(0, Number(ms) || 0) });
+    return id;
+  };
+  const fakeClearTimeout = (id) => { timers.delete(id); };
+  const advanceTimersBy = async (ms) => {
+    const target = now + ms;
+    while (true) {
+      let pickedId = null;
+      let picked = null;
+      for (const [id, item] of timers.entries()) {
+        if (item.due <= target && (!picked || item.due < picked.due)) { pickedId = id; picked = item; }
+      }
+      if (!picked) break;
+      timers.delete(pickedId);
+      now = picked.due;
+      picked.fn();
+      await new Promise((r) => setImmediate(r));
+    }
+    now = target;
+  };
+
+  const sandbox = {
+    document: doc,
+    console,
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout,
+    navigator: { language: 'zh-CN', platform: 'Win32' },
+    MutationObserver: class { observe() {} disconnect() {} },
+    __agPrismDockCall: (raw) => {
+      const msg = JSON.parse(raw);
+      dockCalls.push(msg);
+      if (msg.action === 'dlc-state') {
+        const pack = {
+          id: 'wallpaper-scene-engine', name: 'Wallpaper 场景引擎', version: '1.0.0',
+          url: 'https://github.com/rmvdesi/obsidian-prism/releases/download/v1.0.9/wallpaper-scene-engine.zip',
+          installed: dlcInstalled,
+        };
+        return Promise.resolve({ ok: true, showDownloadableContent: true, packs: [pack], installed: dlcInstalled ? [pack] : [] });
+      }
+      if (msg.action === 'dlc-install-status') return Promise.resolve({ ...installStatus });
+      if (msg.action === 'dlc-install') {
+        if (typeof installBehavior === 'function') {
+          return Promise.resolve(installBehavior(msg.payload, {
+            setInstalled: (v) => { dlcInstalled = Boolean(v); },
+            setStatus: (s) => { installStatus = { ok: true, id: 'wallpaper-scene-engine', ...s }; },
+          }));
+        }
+        dlcInstalled = true;
+        return Promise.resolve({ ok: true, id: 'wallpaper-scene-engine' });
+      }
+      if (msg.action === 'dlc-uninstall') {
+        if (typeof uninstallBehavior === 'function') {
+          return Promise.resolve(uninstallBehavior(msg.payload, { setInstalled: (v) => { dlcInstalled = Boolean(v); } }));
+        }
+        dlcInstalled = false;
+        wpConfig.slots.dark.source = { kind: 'builtin', builtinId: 'obsidian-caustics' };
+        return Promise.resolve({ ok: true, id: 'wallpaper-scene-engine', removed: true });
+      }
+      return Promise.resolve({ ok: true });
+    },
+    __agPrismWallpaperCall: (raw) => {
+      const msg = JSON.parse(raw);
+      wpCalls.push(msg);
+      if (msg.action === 'get-state') return Promise.resolve({ ok: true, config: JSON.parse(JSON.stringify(wpConfig)), steam: wpConfig.steam });
+      if (msg.action === 'select-steam') {
+        const wid = String(msg.payload?.workshopId || '');
+        const slot = msg.payload?.slot || 'dark';
+        if (wid === '3001' && !dlcInstalled) return Promise.resolve({ ok: false, code: 'scene-dlc-required', requiresSceneDlc: true });
+        wpConfig.slots[slot].source = { kind: 'steam', steamId: wid, path: `D:/mock/${wid}` };
+        wpConfig.slots[slot].mediaType = wid === '3001' ? 'live-scene' : 'video';
+        return Promise.resolve({ ok: true, steamId: wid, slot, engineMode: wid === '3001' ? 'live-wgc' : 'video', liveScene: wid === '3001' ? { workshopId: wid, switchSeq: 1 } : undefined, config: JSON.parse(JSON.stringify(wpConfig)) });
+      }
+      if (msg.action === 'we-scene-props-get') {
+        return Promise.resolve({ ok: true, engineMode: 'live-wgc', propsSource: 'prism', defaults: { bloom: true }, values: { bloom: true }, schema: [{ key: 'bloom', type: 'bool', label: '泛光', value: true }] });
+      }
+      if (msg.action === 'we-scene-env') return Promise.resolve({ ok: true, wgcBridgeReady: true, liveActiveWorkshopId: '3001' });
+      return Promise.resolve({ ok: true });
+    },
+  };
+  sandbox.window = sandbox.globalThis = sandbox;
+  const vmCtx = vm.createContext(sandbox);
+  for (const name of [
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-bridges.js', 'dock-store.js',
+    'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery.js', 'dock-tab-wallpaper.js',
+    'dock-we-props.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
+  ]) {
+    const fp = path.join(ROOT, 'vendor', 'prism-dock', name);
+    vm.runInContext(fs.readFileSync(fp, 'utf8'), vmCtx, { filename: fp });
+  }
+  const dock = sandbox.__agPrismDock;
+  const hostEl = doc.querySelector('[data-testid="ag-prism-dock-host"]');
+  const flush = async (n = 4) => { for (let i = 0; i < n; i += 1) await new Promise((r) => setImmediate(r)); };
+  return {
+    doc, sandbox, dock, hostEl, dockCalls, wpCalls, advanceTimersBy, flush,
+    setStatus: (s) => { installStatus = { ok: true, id: 'wallpaper-scene-engine', ...s }; },
+    setInstalled: (v) => { dlcInstalled = Boolean(v); },
+  };
+}
+
+test('Wave M (后端): wp-gallery-open 按需注入与哈希复用 + dlc-install-status 四阶段真实字节进度与并发单飞锁', async () => {
+  const tmp = makeTmp('prism-wave-m-backend-');
+  const dlcDir = path.join(tmp, 'dlc');
+  const dom = createSettingsMiniDom();
+  const sandbox = { window: null, globalThis: null, document: dom.doc };
+  sandbox.window = sandbox.globalThis = sandbox;
+
+  const ctx = {
+    baseDir: tmp,
+    configDir: tmp,
+    dlcDir,
+    dlcOpts: { baseDir: tmp, dlcDir, platform: 'win32' },
+    evaluateInHost: async (expr) => vm.runInNewContext(expr, sandbox),
+  };
+
+  try {
+    // 1) wp-gallery-open 首次注入 + 二次哈希命中复用
+    const g1 = await executePrismDockAction('wp-gallery-open', {}, ctx);
+    assert.equal(g1.ok, true);
+    assert.equal(g1.injected, true);
+    assert.equal(g1.reused, false);
+    assert.equal(g1.hasWpGallery, true);
+    assert.equal(typeof sandbox.__agPrismDockWpGallery?.renderGallery, 'function');
+    assert.ok(sandbox.__agPrismDockWpGalleryHash);
+
+    const g2 = await executePrismDockAction('wp-gallery-open', {}, ctx);
+    assert.equal(g2.ok, true);
+    assert.equal(g2.injected, false);
+    assert.equal(g2.reused, true);
+    assert.equal(g2.hasWpGallery, true);
+
+    // 2) installRemotePack 四阶段实时字节进度 + dlc-install-status 查询 + 并发双击单飞锁（仅 1 次 fetch）
+    const manifestJson = JSON.stringify({
+      id: 'wallpaper-scene-engine', kind: 'engine-dlc', name: 'Wallpaper Scene Engine',
+      version: '1.0.0', minPrismVersion: '1.0.9', license: 'GPL-3.0-only', platform: 'win32',
+    });
+    const zipBuf = buildStoredZip([
+      { name: 'manifest.json', data: manifestJson },
+      { name: 'readme.txt', data: 'engine-payload-'.repeat(64) },
+    ]);
+    const zipSha = crypto.createHash('sha256').update(zipBuf).digest('hex');
+    const half = Math.floor(zipBuf.byteLength / 2);
+    const chunk1 = zipBuf.subarray(0, half);
+    const chunk2 = zipBuf.subarray(half);
+
+    let fetchCount = 0;
+    let releaseChunk2 = null;
+    const seenPhases = [];
+    const midStatuses = [];
+    const fetchFn = async (url) => {
+      fetchCount += 1;
+      assert.ok(url.includes('wallpaper-scene-engine.zip'));
+      let step = 0;
+      return {
+        ok: true,
+        status: 200,
+        headers: new Map([['content-length', String(zipBuf.byteLength)]]),
+        body: {
+          getReader() {
+            return {
+              async read() {
+                if (step === 0) { step = 1; return { done: false, value: chunk1 }; }
+                if (step === 1) {
+                  step = 2;
+                  await new Promise((r) => { releaseChunk2 = r; });
+                  return { done: false, value: chunk2 };
+                }
+                return { done: true, value: undefined };
+              },
+              releaseLock() {},
+              async cancel() {},
+            };
+          },
+          async cancel() {},
+        },
+      };
+    };
+
+    const remoteOpts = {
+      baseDir: tmp,
+      dlcDir,
+      skipDnsLookup: true,
+      fetchFn,
+      packMeta: {
+        id: 'wallpaper-scene-engine', kind: 'engine-dlc', version: '1.0.0',
+        url: 'https://github.com/rmvdesi/obsidian-prism/releases/download/v1.0.9/wallpaper-scene-engine.zip',
+        sha256: zipSha, sizeBytes: zipBuf.byteLength,
+      },
+      onProgress: (st) => { seenPhases.push(st.phase); },
+    };
+
+    // 模拟并发双击：同时发起两次 installRemotePack，仅允许 1 次真实下载请求
+    const p1 = installRemotePack('wallpaper-scene-engine', remoteOpts);
+    const p2 = installRemotePack('wallpaper-scene-engine', remoteOpts);
+    for (let i = 0; i < 10 && !releaseChunk2; i += 1) await new Promise((r) => setTimeout(r, 5));
+    assert.ok(releaseChunk2, 'chunk1 读完后应暂停等待 chunk2');
+    const midRpc = await executePrismDockAction('dlc-install-status', { id: 'wallpaper-scene-engine' }, ctx);
+    midStatuses.push(midRpc);
+    assert.equal(midRpc.ok, true);
+    assert.equal(midRpc.phase, 'downloading');
+    assert.equal(midRpc.receivedBytes, chunk1.byteLength);
+    assert.equal(midRpc.totalBytes, zipBuf.byteLength);
+    assert.ok(midRpc.percent > 0 && midRpc.percent < 100);
+
+    releaseChunk2();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, true);
+    assert.equal(fetchCount, 1, '并发双击单飞锁必须确保只发起 1 次 fetch');
+
+    const finalSt = getInstallStatus('wallpaper-scene-engine', { baseDir: tmp, dlcDir });
+    assert.equal(finalSt.phase, 'done');
+    assert.equal(finalSt.percent, 100);
+    for (const ph of ['connecting', 'downloading', 'verifying', 'extracting', 'done']) {
+      assert.ok(seenPhases.includes(ph), `必须完整经过 ${ph} 阶段`);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Wave M (前端): 未装 DLC 点 Scene -> 引导下载轮询实时进度 -> 零二次寻找自动拉起 + 静默页脚卸载闭环', async () => {
+  let resolveInstall = null;
+  let setStRef = null;
+  let setInstRef = null;
+  const h = createWaveMDockHarness({
+    dlcInstalledInit: false,
+    installBehavior: (_payload, ctl) => {
+      setStRef = ctl.setStatus;
+      setInstRef = ctl.setInstalled;
+      ctl.setStatus({ phase: 'downloading', receivedBytes: 12582912, totalBytes: 26214400, percent: 48 });
+      return new Promise((resolve) => { resolveInstall = resolve; });
+    },
+  });
+
+  h.dock.open({ tab: 'wallpaper' });
+  await h.flush();
+
+  // 1) 未装 DLC：头部琥珀标、页脚不显示管理按钮、点击 Scene 锁定 pendingSceneId 并展开上下文引导卡
+  assert.equal(h.hostEl.querySelector('[data-testid="prism-wp-dlc-manage-btn"]'), null, '未装 DLC 时页脚不应显示引擎管理按钮');
+  assert.ok(h.hostEl.querySelector('[data-testid="prism-wp-engine-status-badge"]').textContent.includes('需引擎拓展模块'));
+  const card = h.hostEl.querySelector('[data-testid="prism-wp-steam-item-3001"]');
+  card.click();
+  await h.flush();
+
+  assert.equal(h.hostEl.querySelector('[data-testid="prism-wp-steam-item-3001"]').classList.contains('is-pending'), true, '被点击的 scene 必须高亮 .is-pending');
+  const banner = h.hostEl.querySelector('[data-testid="prism-wp-scene-dlc-banner"]');
+  assert.ok(banner, '未装 DLC 点击 scene 必须原地展开上下文引导卡');
+  const instBtn = banner.querySelector('[data-testid="prism-wp-scene-dlc-install"]');
+  assert.ok(instBtn && instBtn.textContent.includes('Neon Rain Scene'), '主按钮必须带目标场景名');
+
+  // 2) 双击下载（前端单飞防连点），250ms 轮询更新真实字节进度条
+  instBtn.click();
+  instBtn.click();
+  await h.flush();
+  assert.equal(h.dockCalls.filter((c) => c.action === 'dlc-install').length, 1, '单飞锁必须阻止双击重复发起 dlc-install');
+
+  await h.advanceTimersBy(260);
+  const progText = h.hostEl.querySelector('[data-testid="prism-wp-dlc-progress-text"]');
+  assert.ok(progText && progText.textContent.includes('12.0 MB / 25.0 MB (48%)'), '轮询必须实时更新字节与百分比进度');
+  assert.equal(h.hostEl.querySelector('[data-testid="prism-wp-dlc-progress"]').getAttribute('data-phase'), 'downloading');
+
+  // 3) 下载完成 -> 横幅收敛为“引擎已就绪”绿标 + 自动拉起 select-steam（零二次寻找）+ 页脚出现管理/卸载入口
+  setStRef({ phase: 'done', receivedBytes: 26214400, totalBytes: 26214400, percent: 100 });
+  setInstRef(true);
+  resolveInstall({ ok: true, id: 'wallpaper-scene-engine' });
+  await h.flush(6);
+
+  assert.equal(h.hostEl.querySelector('[data-testid="prism-wp-scene-dlc-banner"]'), null, '安装完成后必须收敛横幅');
+  assert.equal(h.hostEl.querySelector('[data-testid="prism-wp-dlc-strip"]'), null, '安装完成后不得残留推销条');
+  assert.ok(h.hostEl.querySelector('[data-testid="prism-wp-engine-status-badge"]').textContent.includes('引擎已就绪'));
+  const autoSel = h.wpCalls.find((c) => c.action === 'select-steam' && c.payload?.workshopId === '3001' && c.payload?.slot === 'dark');
+  assert.ok(autoSel, '安装完成后必须自动拉起 select-steam 播放刚才点击的 pendingSceneId');
+  const manageBtn = h.hostEl.querySelector('[data-testid="prism-wp-dlc-manage-btn"]');
+  assert.ok(manageBtn, '安装完成后静默页脚必须出现“管理 / 卸载引擎扩展”入口');
+
+  // 4) 点击静默页脚“管理 / 卸载引擎扩展” -> 弹窗确认 -> 调用 dlc-uninstall -> 隐藏按钮并恢复未装态
+  manageBtn.click();
+  await h.flush();
+  const modalLayer = h.hostEl.shadowRoot ? h.hostEl.shadowRoot.querySelector('.dock-modal-layer') : h.hostEl.querySelector('.dock-modal-layer');
+  assert.ok(modalLayer && modalLayer.hidden === false, '点击管理入口必须弹出安全卸载确认弹窗');
+  assert.ok(modalLayer.textContent.includes('不改桌面与 Steam'), '弹窗须明确告知绝不改动桌面与 Steam 文件');
+  const confirmBtn = modalLayer.querySelector('.is-danger') || modalLayer.querySelector('.btn-danger-quiet') || modalLayer.querySelectorAll('button').at(-1);
+  confirmBtn.click();
+  await h.flush(6);
+
+  assert.equal(h.dockCalls.filter((c) => c.action === 'dlc-uninstall' && c.payload?.packId === 'wallpaper-scene-engine').length, 1);
+  assert.equal(h.hostEl.querySelector('[data-testid="prism-wp-dlc-manage-btn"]'), null, '卸载后静默页脚必须隐藏管理按钮');
+  assert.equal(h.hostEl.querySelector('[data-testid="prism-wp-we-props"]'), null, '卸载后必须关闭 WE 属性编辑器');
+  assert.ok(h.hostEl.querySelector('[data-testid="prism-wp-engine-status-badge"]').textContent.includes('需引擎拓展模块'));
+  h.dock.destroy();
+});
+
+test('Wave M (前端): 切槽/关面板清 pendingSceneId 防串槽 + 失败三段式人话报错与一键重试恢复自动拉起', async () => {
+  // Part A: 切 Dark->Light 槽后后台装完绝不写入错误槽位
+  let resolveA = null;
+  let setInstA = null;
+  const hA = createWaveMDockHarness({
+    dlcInstalledInit: false,
+    installBehavior: (_p, ctl) => { setInstA = ctl.setInstalled; return new Promise((r) => { resolveA = r; }); },
+  });
+  hA.dock.open({ tab: 'wallpaper' });
+  await hA.flush();
+  hA.hostEl.querySelector('[data-testid="prism-wp-steam-item-3001"]').click();
+  await hA.flush();
+  hA.hostEl.querySelector('[data-testid="prism-wp-scene-dlc-install"]').click();
+  await hA.flush();
+  // 中途切换 Dark -> Light 槽
+  hA.hostEl.querySelector('[data-testid="prism-wp-slot-light"]').click();
+  await hA.flush();
+  setInstA(true);
+  resolveA({ ok: true, id: 'wallpaper-scene-engine' });
+  await hA.flush(6);
+  assert.equal(hA.wpCalls.filter((c) => c.action === 'select-steam').length, 0, '切槽后后台安装完成绝不可误触发 select-steam 串槽');
+  hA.dock.destroy();
+
+  // Part B: 关闭面板后后台装完同样绝不误触发 select-steam
+  let resolveB = null;
+  let setInstB = null;
+  const hB = createWaveMDockHarness({
+    dlcInstalledInit: false,
+    installBehavior: (_p, ctl) => { setInstB = ctl.setInstalled; return new Promise((r) => { resolveB = r; }); },
+  });
+  hB.dock.open({ tab: 'wallpaper' });
+  await hB.flush();
+  hB.hostEl.querySelector('[data-testid="prism-wp-steam-item-3001"]').click();
+  await hB.flush();
+  hB.hostEl.querySelector('[data-testid="prism-wp-scene-dlc-install"]').click();
+  await hB.flush();
+  hB.dock.close({ immediate: true });
+  await hB.flush();
+  setInstB(true);
+  resolveB({ ok: true, id: 'wallpaper-scene-engine' });
+  await hB.flush(6);
+  assert.equal(hB.wpCalls.filter((c) => c.action === 'select-steam').length, 0, '关闭面板后后台安装完成绝不可误触发 select-steam');
+  hB.dock.destroy();
+
+  // Part C: 下载失败展示三段式人话报错（0 裸 Error: 堆栈）-> 点击一键重试恢复并自动拉起 pendingSceneId
+  let attempt = 0;
+  const hC = createWaveMDockHarness({
+    dlcInstalledInit: false,
+    installBehavior: (_p, ctl) => {
+      attempt += 1;
+      if (attempt === 1) return { ok: false, error: 'Error: sha256_mismatch at D:\\internal\\stack.js:42' };
+      ctl.setInstalled(true);
+      return { ok: true, id: 'wallpaper-scene-engine' };
+    },
+  });
+  hC.dock.open({ tab: 'wallpaper' });
+  await hC.flush();
+  hC.hostEl.querySelector('[data-testid="prism-wp-steam-item-3001"]').click();
+  await hC.flush();
+  hC.hostEl.querySelector('[data-testid="prism-wp-scene-dlc-install"]').click();
+  await hC.flush(4);
+
+  const errBox = hC.hostEl.querySelector('[data-testid="prism-wp-dlc-error"]');
+  assert.ok(errBox, '安装失败必须展示三段式人话报错盒');
+  assert.equal(errBox.getAttribute('role'), 'alert');
+  assert.ok(errBox.textContent.includes('引擎模块安装未完成'), '第 1 段须说明什么失败');
+  assert.ok(errBox.textContent.includes('完整性校验未通过'), '第 2 段须映射为人类可读原因');
+  assert.equal(errBox.textContent.includes('Error:') || errBox.textContent.includes('stack.js'), false, '绝不可透传裸 Error 或堆栈');
+  const retryBtn = errBox.querySelector('[data-testid="prism-wp-dlc-retry"]');
+  assert.ok(retryBtn && errBox.querySelector('[data-testid="prism-wp-dlc-import-toggle"]'), '第 3 段须提供一键重试与离线导入 ZIP');
+
+  retryBtn.click();
+  await hC.flush(6);
+  assert.equal(hC.hostEl.querySelector('[data-testid="prism-wp-dlc-error"]'), null, '重试成功后报错盒必须清除');
+  assert.equal(hC.wpCalls.filter((c) => c.action === 'select-steam' && c.payload?.workshopId === '3001').length, 1, '重试成功后必须自动拉起先前锁定的 pendingSceneId');
+  hC.dock.destroy();
 });

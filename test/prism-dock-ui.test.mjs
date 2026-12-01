@@ -360,6 +360,7 @@ test('6. Wave C1 wallpaper tab: synced slot hides dual switcher, Steam scene bad
     'dock-store.js',
     'dock-ui-kit.js',
     'dock-tab-wallpaper-optics.js',
+    'dock-wp-gallery.js',
     'dock-tab-wallpaper.js',
   ], {
     Image: class MockImage {
@@ -684,6 +685,7 @@ test('11. Wave D-Fix P2-6: IME composing / keyCode 229 Enter guard on wallpaper 
     'dock-bridges.js',
     'dock-store.js',
     'dock-ui-kit.js',
+    'dock-wp-gallery.js',
     'dock-tab-wallpaper.js',
     'dock-tab-appearance.js',
   ]);
@@ -755,6 +757,7 @@ test('12. Wallpaper tab immediate slot sync on theme switch + sticky header shie
     'dock-store.js',
     'dock-ui-kit.js',
     'dock-tab-wallpaper-optics.js',
+    'dock-wp-gallery.js',
     'dock-tab-wallpaper.js',
     'dock-shell.js',
   ], {
@@ -838,6 +841,7 @@ test('13. Wallpaper tab auto-scans authorized unscanned Steam library once, rend
     'dock-store.js',
     'dock-ui-kit.js',
     'dock-tab-wallpaper-optics.js',
+    'dock-wp-gallery.js',
     'dock-tab-wallpaper.js',
   ]);
   const bridges = sandbox.__agPrismDockBridges;
@@ -969,4 +973,107 @@ test('14. Wave J: dock-tokens.css & dock-layout.css separate light-mode readable
   const railBladeRule = extractBlock(layoutCss, '.rail-btn.is-active::before');
   assert.match(railBladeRule, /background:\s*var\(--prism-blade\b/, '.rail-btn.is-active::before must consume --prism-blade');
   assert.match(railBladeRule, /box-shadow:\s*[^;]*var\(--prism-blade-glow\b/, '.rail-btn.is-active::before must consume --prism-blade-glow');
+});
+
+test('15. Wave M dual-zone gallery IA: Zone 1 light media & Zone 2 >65 scenes without 60-cap truncation, plus unsupported Steam web cards', async () => {
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js',
+    'dock-i18n-latin.js',
+    'dock-bridges.js',
+    'dock-store.js',
+    'dock-ui-kit.js',
+    'dock-tab-wallpaper-optics.js',
+    'dock-wp-gallery.js',
+    'dock-tab-wallpaper.js',
+  ]);
+  const bridges = sandbox.__agPrismDockBridges;
+  const wpCalls = [];
+  const toasts = [];
+  const steamItems = [];
+  for (let i = 1; i <= 66; i += 1) {
+    steamItems.push({ id: `v${i}`, title: `Light Video ${i}`, type: i % 2 === 0 ? 'video' : 'image', playable: i % 2 === 0, hasPreview: true });
+  }
+  for (let i = 1; i <= 67; i += 1) {
+    steamItems.push({ id: `s${i}`, title: `Engine Scene ${i}`, type: 'scene', hasPreview: true });
+  }
+  steamItems.push({ id: 'w9001', title: 'Clock Web Wallpaper', type: 'web', hasPreview: true });
+
+  const state = {
+    config: { language: 'zh-CN' },
+    resolvedTheme: 'dark',
+    activeSubtab: 'gallery',
+    wallpaper: {
+      enabled: true,
+      syncLightDarkSlot: false,
+      studioBaseUrl: 'http://127.0.0.1:4567',
+      studioToken: 'tok-m',
+      config: {
+        enabled: true,
+        syncLightDarkSlot: false,
+        slots: { dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' } }, light: {} },
+        library: { recent: [], favorites: [] },
+      },
+      steam: {
+        authorized: true,
+        authorizedRoot: 'D:/Steam/workshop/content/431960',
+        scanned: true,
+        items: steamItems,
+      },
+    },
+  };
+  const ctx = {
+    doc,
+    win: sandbox,
+    lang: 'zh-CN',
+    el: bridges.createEl(doc),
+    t: bridges.createTranslator(state, { doc, win: sandbox }),
+    state,
+    callWallpaper: async (action, payload) => { wpCalls.push({ action, payload }); return { ok: true }; },
+    toast: (msg, tone) => toasts.push({ msg, tone }),
+    refresh: () => {},
+  };
+
+  const host = doc.createElement('div');
+  sandbox.__agPrismDockModules.wallpaper.render(host, ctx);
+
+  // Zone 1 hosts builtin worlds, local import, and ALL 66 Steam lightweight items (0 truncation)
+  const zone1 = host.querySelector('[data-testid="prism-wp-zone-light"]');
+  assert.ok(zone1, 'Zone 1 (lightweight) must render');
+  assert.ok(zone1.querySelector('[data-testid="prism-wp-worlds-grid"]'), 'Zone 1 must include builtin worlds');
+  assert.ok(zone1.querySelector('[data-testid="prism-wp-pick-btn"]'), 'Zone 1 must include local import');
+  const lightGrid = zone1.querySelector('[data-testid="prism-wp-steam-light-grid"]');
+  assert.ok(lightGrid, 'Zone 1 must render Steam lightweight media grid');
+  assert.equal(lightGrid.querySelectorAll('.wp-card').length, 66, 'Zone 1 must render all 66 lightweight Steam items without 60-item cap');
+  assert.ok(lightGrid.querySelector('[data-testid="prism-wp-steam-item-v66"]'), '66th lightweight Steam item must be present');
+
+  // Zone 2 hosts ALL 67 Steam scene items (0 truncation) + unsupported web block at bottom
+  const zone2 = host.querySelector('[data-testid="prism-wp-zone-engine"]');
+  assert.ok(zone2, 'Zone 2 (Wallpaper Engine) must render');
+  const sceneGrid = zone2.querySelector('[data-testid="prism-wp-steam-grid"]');
+  assert.ok(sceneGrid, 'Zone 2 must render Steam scene grid');
+  assert.equal(sceneGrid.querySelectorAll('.wp-card').length, 67, 'Zone 2 must render all 67 scene items without 60-item cap');
+  assert.ok(sceneGrid.querySelector('[data-testid="prism-wp-steam-item-s67"]'), '67th scene item must be present');
+  assert.equal(zone2.querySelector('[data-testid="prism-wp-steam-item-v1"]'), null, 'lightweight video items must NOT mix into Zone 2');
+
+  // Steam web item renders in Zone 2 bottom block, explicitly marked unsupported & never mislabeled Image
+  const webBlock = zone2.querySelector('[data-testid="prism-wp-steam-web-block"]');
+  assert.ok(webBlock, 'Zone 2 must render Steam web unsupported block');
+  const webCard = webBlock.querySelector('[data-testid="prism-wp-steam-item-w9001"]');
+  assert.ok(webCard, 'Steam web card must render inside web block');
+  assert.equal(webCard.classList.contains('is-unsupported'), true, 'web card must carry .is-unsupported');
+  assert.equal(webCard.getAttribute('data-wp-unsupported'), 'web', 'web card must carry data-wp-unsupported="web"');
+  assert.ok(webCard.textContent.includes('网页 · 暂不支持'), 'web card badge must explicitly say 网页 · 暂不支持');
+  assert.equal(/图片|\bImage\b/.test(webCard.textContent), false, 'web card must NEVER be mislabeled as Image/图片');
+
+  // Clicking web card must NOT call select-steam, only emit gentle warning toast
+  webCard.click();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(wpCalls.filter((c) => c.action === 'select-steam').length, 0, 'clicking web card must not call select-steam');
+  assert.ok(toasts.some((x) => x.tone === 'warn' && x.msg.includes('网页')), 'clicking web card must show gentle warning toast');
+
+  // Clicking a lightweight Steam video card in Zone 1 immediately calls select-steam (no DLC required)
+  lightGrid.querySelector('[data-testid="prism-wp-steam-item-v2"]').click();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(wpCalls.filter((c) => c.action === 'select-steam' && c.payload?.workshopId === 'v2').length, 1);
+  sandbox.__agPrismDockWpGallery?.disposeActive?.('test-cleanup');
 });

@@ -398,7 +398,7 @@ test('Top 1.2: live-scene-stage inline Blob Worker, 360ms Worker Mica (0 main-th
   await new Promise((r) => setImmediate(r));
   assert.equal(micaCalls, 2, 'Worker Mica must sample again once >= 360ms elapsed');
 
-  // While throttled (12fps interaction/streaming yield), Worker skips extra Mica readbacks
+  // While throttled (30fps interaction/streaming yield), Worker skips extra Mica readbacks
   liveCtlRef.setThrottle(true);
   clock.setNow(2900);
   workerWsList[0].msg(buildFramePacket({ flags: 0, tsMs: 933 }));
@@ -472,7 +472,7 @@ test('Top 1.2: live-scene-stage inline Blob Worker, 360ms Worker Mica (0 main-th
   rtCtl.destroy();
 });
 
-test('Top 1.2 & 1.3: Hot-switch keeps WS/Decoder/canvas alive, interaction & streaming yield 12fps->200ms->30fps, static vibe blocks mouse', () => {
+test('Top 1.2 & 1.3: Hot-switch keeps WS/Decoder/canvas alive, interaction & streaming yield 30fps->200ms->60fps, static vibe blocks mouse', () => {
   const clock = createFakeClock(5000);
   const { doc } = createCanvasDom();
   doc.hasFocus = () => true;
@@ -550,25 +550,25 @@ test('Top 1.2 & 1.3: Hot-switch keeps WS/Decoder/canvas alive, interaction & str
     clock.advance(270);
     assert.equal(doc.querySelector('img.ag-prism-wp-live-cover'), null);
 
-    // Interaction yield: scroll -> throttle 12fps -> 200ms later -> 30fps
+    // Interaction yield: scroll -> throttle 30fps -> 200ms later -> 60fps
     wsList[0].sent.length = 0;
     fireDoc('scroll');
-    assert.deepEqual(wsList[0].sent, [{ type: 'throttle', fps: 12 }]);
+    assert.deepEqual(wsList[0].sent, [{ type: 'throttle', fps: 30 }]);
     clock.advance(199);
     assert.equal(wsList[0].sent.length, 1);
     clock.advance(1);
-    assert.deepEqual(wsList[0].sent, [{ type: 'throttle', fps: 12 }, { type: 'throttle', fps: 30 }]);
+    assert.deepEqual(wsList[0].sent, [{ type: 'throttle', fps: 30 }, { type: 'throttle', fps: 60 }]);
 
-    // Streaming yield: stays at 12fps until streaming ends
+    // Streaming yield: stays at 30fps until streaming ends
     wsList[0].sent.length = 0;
     streaming = true;
     fireDoc('keydown');
-    assert.deepEqual(wsList[0].sent, [{ type: 'throttle', fps: 12 }]);
+    assert.deepEqual(wsList[0].sent, [{ type: 'throttle', fps: 30 }]);
     clock.advance(250);
-    assert.equal(wsList[0].sent.length, 1, 'Must remain throttled at 12fps while streaming');
+    assert.equal(wsList[0].sent.length, 1, 'Must remain throttled at 30fps while streaming');
     streaming = false;
     client.syncVideoPlayback();
-    assert.deepEqual(wsList[0].sent, [{ type: 'throttle', fps: 12 }, { type: 'throttle', fps: 30 }]);
+    assert.deepEqual(wsList[0].sent, [{ type: 'throttle', fps: 30 }, { type: 'throttle', fps: 60 }]);
 
     // vibe === 'static': unbinds pointermove and never sends mouse packets
     wsList[0].sent.length = 0;
@@ -985,7 +985,71 @@ test('Codex P2 回归：live-scene-stage 交互恢复保持调用方基线 FPS�
   ctl.notifyInteraction(25);
   await new Promise((r) => setTimeout(r, 60));
   const throttleMsgs = sent.filter((m) => m.type === 'throttle');
-  assert.equal(throttleMsgs[0]?.fps, 12);
+  assert.equal(throttleMsgs[0]?.fps, 30);
   assert.equal(throttleMsgs[throttleMsgs.length - 1]?.fps, 48, '交互结束必须恢复调用方基线 fps=48');
+  ctl.destroy();
+});
+
+test('Wave M Track 3: MOUSE_THROTTLE_MS=8 120Hz 尾包补发 + decodeQueueSize>=2 背压只丢非关键帧', () => {
+  const clock = createFakeClock(1000);
+  const { doc } = createCanvasDom();
+  const stageEl = doc.createElement('div');
+  const sent = [];
+  const decodedTypes = [];
+  let queueDepth = 0;
+  class MockWs {
+    constructor() { this.readyState = 1; }
+    send(raw) { sent.push(JSON.parse(raw)); }
+    close() {}
+  }
+  class MockDec {
+    constructor() { this.state = 'configured'; }
+    get decodeQueueSize() { return queueDepth; }
+    configure() {}
+    decode(chunk) { decodedTypes.push(chunk.type); }
+    close() { this.state = 'closed'; }
+  }
+  class MockChunk { constructor(o) { Object.assign(this, o); } }
+
+  const fakeWin = {
+    document: doc, setTimeout: clock.setTimer, clearTimeout: clock.clearTimer, Date: { now: clock.getNow },
+    WebSocket: class extends MockWs { constructor(u) { super(u); } },
+    VideoDecoder: MockDec, EncodedVideoChunk: MockChunk,
+  };
+
+  assert.equal(liveSceneMod.MOUSE_THROTTLE_MS, 8, 'MOUSE_THROTTLE_MS must be 8ms (120Hz)');
+  assert.ok(liveSceneMod.LIVE_SCENE_WORKER_SRC.includes('bf=60,tf=30'), 'Worker default fps must be 60/30');
+  assert.ok(liveSceneMod.LIVE_SCENE_WORKER_SRC.includes('decodeQueueSize)>=2'), 'Worker must guard decodeQueueSize >= 2');
+
+  let wsRef = null;
+  class CaptureWs extends MockWs { constructor(u) { super(u); wsRef = this; } }
+  const ctl = liveSceneMod.createLiveSceneController({
+    window: fakeWin, document: doc, stageEl,
+    liveScene: { port: 59998, token: 'tok', width: 1280, height: 720, workshopId: '777' },
+    useWorker: false,
+    WebSocketImpl: CaptureWs, VideoDecoderImpl: MockDec, EncodedVideoChunkImpl: MockChunk,
+  });
+
+  // 1) 120Hz leading + trailing-edge mouse delivery
+  assert.equal(ctl.sendMouse(0.1, 0.1), true);
+  clock.advance(3);
+  assert.equal(ctl.sendMouse(0.4, 0.4), false, 'Within 8ms throttled window should queue trailing mouse');
+  clock.advance(2);
+  assert.equal(ctl.sendMouse(0.85, 0.9), false, 'Latest mouse coordinate within 8ms window must overwrite pending');
+  assert.equal(sent.filter((m) => m.type === 'mouse').length, 1);
+  clock.advance(3); // 8ms total from initial send
+  const mice = sent.filter((m) => m.type === 'mouse');
+  assert.equal(mice.length, 2, 'Trailing-edge timer must flush final endpoint at 8ms');
+  assert.deepEqual(mice[1], { type: 'mouse', nx: 0.85, ny: 0.9 });
+
+  // 2) Backpressure: decodeQueueSize >= 2 skips incoming delta frames but always passes keyframes
+  queueDepth = 0;
+  wsRef.onmessage({ data: buildFramePacket({ flags: 1, tsMs: 10 }) });
+  wsRef.onmessage({ data: buildFramePacket({ flags: 0, tsMs: 26 }) });
+  queueDepth = 2;
+  wsRef.onmessage({ data: buildFramePacket({ flags: 0, tsMs: 42 }) });
+  wsRef.onmessage({ data: buildFramePacket({ flags: 1, tsMs: 58 }) });
+  assert.deepEqual(decodedTypes, ['key', 'delta', 'key']);
+
   ctl.destroy();
 });

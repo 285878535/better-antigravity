@@ -15,12 +15,12 @@ internal sealed class BakeRecorder
     private readonly string _preferredEncoder;
     private readonly int _width;
     private readonly int _height;
-    private readonly WgcCapturer _capturer;
+    private readonly ICaptureSource _capturer;
     private readonly object _bakeLock = new();
     private CancellationTokenSource? _activeBakeCts;
     private int _isRunning;
 
-    public BakeRecorder(string ffmpegPath, string preferredEncoder, int width, int height, WgcCapturer capturer)
+    public BakeRecorder(string ffmpegPath, string preferredEncoder, int width, int height, ICaptureSource capturer)
     {
         _ffmpegPath = ffmpegPath;
         _preferredEncoder = preferredEncoder;
