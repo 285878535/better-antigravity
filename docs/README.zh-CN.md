@@ -127,6 +127,9 @@
 ## 快速安装与使用说明
 
 ### 1. 安装与启动
+
+- **方式一：直接下载安装包（推荐）**：前往 [**Releases 页面**](https://github.com/285878535/better-antigravity/releases/latest) 下载 **`Better-Antigravity-macOS-universal.dmg`**（Apple Silicon + Intel 通用）或 **`better-antigravity-linux-portable.tar.gz`**。
+- **方式二：源码一键安装（macOS / Windows / Linux 通用）**：
 ```bash
 git clone https://github.com/285878535/better-antigravity.git
 cd better-antigravity

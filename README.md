@@ -153,6 +153,9 @@ Every new feature is 100% plugin-side with its own on/off toggle in the settings
 ## Quick Start & Usage
 
 ### 1. Install
+
+- **Option A — Prebuilt Installer (Recommended)**: Download **`Better-Antigravity-macOS-universal.dmg`** (Apple Silicon + Intel) or **`better-antigravity-linux-portable.tar.gz`** from [**Releases**](https://github.com/285878535/better-antigravity/releases/latest).
+- **Option B — Install from Source (macOS / Windows / Linux)**:
 ```bash
 git clone https://github.com/285878535/better-antigravity.git
 cd better-antigravity
