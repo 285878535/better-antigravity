@@ -204,7 +204,7 @@ test('startLiveBridge 互斥锁防并发双击、CLI 传参规范、stdout 分�
     assert.equal(weSp.child.killed, false);
     assert.ok(weSp.args.includes('openWallpaper'));
     assert.ok(weSp.args.includes('-playInWindow'));
-    assert.ok(weSp.args.includes('ObsidianPrismScene'));
+    assert.match(String(weSp.args[weSp.args.indexOf('-playInWindow') + 1] || ''), /^ObsidianPrismScene_[a-z0-9]+_\d+$/);
     assert.equal(weSp.args.includes('-x'), false, '默认冷启禁止传递猜测的 1919/1079 坐标');
     assert.equal(weSp.args.includes('-y'), false);
     await new Promise((r) => setTimeout(r, 690));
@@ -1133,6 +1133,42 @@ test('Wave L 终修回归：冷启必须先起 WGC 桥输出 listening 再触发
     });
     assert.equal(res.ok, true);
     assert.deepEqual(order, ['spawnBridge', 'emitListening', 'openWallpaper', 'emitReady']);
+  } finally {
+    await runner.dispose();
+  }
+});
+
+test('Wave L 终修回归：两次冷启自动生成不同唯一窗口标题（防 WE 残留槽位卡死）且转发 wgc-bridge stderr 日志', async () => {
+  const titles = [];
+  const logs = [];
+  let seq = 0;
+  const runner = createWgcRunner({
+    dlcDir: 'C:\\PrismTest\\dlc',
+    existsSync: () => true,
+    stopGraceMs: 10,
+    readyTimeoutMs: 300,
+    log: (m) => logs.push(String(m)),
+    weBridge: { closeSceneWindow: async () => ({ ok: true }) },
+    execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+    spawnImpl: (_f, args) => {
+      if (Array.isArray(args) && args.includes('openWallpaper')) {
+        titles.push(String(args[args.indexOf('-playInWindow') + 1] || ''));
+        const w = new EventEmitter(); w.unref = () => {}; return w;
+      }
+      seq += 1;
+      const child = createFakeWgcChild({ autoReadyPort: 59910 + seq, readyDelayMs: 5 });
+      setTimeout(() => child.stderr.emit('data', Buffer.from('[wgc-diag] bound hwnd=0x1234\n')), 2);
+      return child;
+    },
+  });
+
+  try {
+    await runner.startLiveBridge({ workshopId: '940010', projectJsonPath: 'D:\\W\\1\\project.json', weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe' });
+    await runner.stopLiveBridge({ closeWeWindow: true });
+    await runner.startLiveBridge({ workshopId: '940011', projectJsonPath: 'D:\\W\\2\\project.json', weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe' });
+    assert.equal(titles.length, 2);
+    assert.notEqual(titles[0], titles[1], '两次冷启必须分配不同的 -playInWindow 窗口名');
+    assert.ok(logs.some((l) => l.includes('[wgc-bridge] [wgc-diag] bound hwnd=0x1234')));
   } finally {
     await runner.dispose();
   }

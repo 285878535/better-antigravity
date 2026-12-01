@@ -84,6 +84,7 @@ export function createWallpaperService(opts = {}) {
     ...(typeof opts.readyTimeoutMs === 'number' ? { readyTimeoutMs: opts.readyTimeoutMs } : {}),
     ...(typeof opts.openWaitMs === 'number' ? { openWaitMs: opts.openWaitMs } : {}),
     ...(typeof opts.stopGraceMs === 'number' ? { stopGraceMs: opts.stopGraceMs } : {}),
+    ...(typeof log === 'function' ? { log } : {}),
     onBridgeExit: (b) => { if (liveSceneState && liveSceneState.workshopId === b?.workshopId) liveSceneState = null; },
   });
 

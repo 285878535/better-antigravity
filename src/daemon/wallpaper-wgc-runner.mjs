@@ -47,7 +47,7 @@ function resolveEffectiveProps(params) {
   return null;
 }
 
-/** 解析 WGC 伴生采集桥二进制绝对路径，与 dlc-manager-service / channel-services 同源。 */
+/** 解析 WGC 伴生采集桥二进制绝对路径。 */
 export function resolveWgcBridgeExePath({ rootDir, baseDir, dlcDir, wgcBridgeExe, homeDir } = {}) {
   if (typeof wgcBridgeExe === 'string' && wgcBridgeExe.trim()) return path.resolve(wgcBridgeExe.trim());
   const resolvedDlcDir = typeof dlcDir === 'string' && dlcDir.trim()
@@ -61,7 +61,7 @@ export function resolveWgcBridgeExePath({ rootDir, baseDir, dlcDir, wgcBridgeExe
   return path.join(resolvedDlcDir, 'wallpaper-scene-engine', 'bin', 'obsidian-prism-wgc-bridge.exe');
 }
 
-/** 创建 WGC 实时采集桥子进程运行器（四态机、热切复用、温热待命、短退避属性重放、WS 固化录制与进程看门狗）。 */
+/** 创建 WGC 实时采集桥子进程运行器。 */
 export function createWgcRunner(opts = {}) {
   const existsFn = typeof opts.existsSync === 'function' ? opts.existsSync : fs.existsSync;
   const spawnImpl = typeof opts.spawnImpl === 'function' ? opts.spawnImpl : spawn;
@@ -79,7 +79,12 @@ export function createWgcRunner(opts = {}) {
     rootDir: opts.rootDir, baseDir: opts.baseDir, dlcDir: opts.dlcDir, wgcBridgeExe: opts.wgcBridgeExe, homeDir: opts.homeDir,
   });
 
-  let opQueue = Promise.resolve(), sessionEpoch = 0, switchSeq = 0, activeBridge = null;
+  let opQueue = Promise.resolve(), sessionEpoch = 0, switchSeq = 0, coldStartSeq = 0, activeBridge = null;
+  const log = typeof opts.log === 'function' ? opts.log : null;
+  const logBridgeStderr = (chunk) => {
+    if (!log) return;
+    for (const ln of String(chunk || '').split(/\r?\n/)) if (ln.trim()) log(`[wgc-bridge] ${ln.trim()}`);
+  };
   let runnerState = WGC_RUNNER_STATES.IDLE, isPaused = false, throttledFps = null;
   let standbyTimer = null, standbyReason = null, standbyDeadlineAt = 0, disposed = false, watchdogBound = false;
   let activeStartOp = null, activeBake = null;
@@ -297,7 +302,11 @@ export function createWgcRunner(opts = {}) {
           processLine(line); if (settled) return;
         }
       };
-      const onStderr = (chunk) => { stderrTail = (stderrTail + String(chunk || '')).slice(-1024); };
+      const onStderr = (chunk) => {
+        const txt = String(chunk || '');
+        stderrTail = (stderrTail + txt).slice(-1024);
+        logBridgeStderr(txt);
+      };
       const onError = (err) => finish({ ok: false, code: 'wgc_spawn_error', error: String(err?.message || err || 'spawn failed') });
       const onExit = (code, signal) => {
         if (stdoutBuf.trim()) processLine(stdoutBuf);
@@ -345,8 +354,10 @@ export function createWgcRunner(opts = {}) {
       }
     };
     bridge.child?.stdout?.on?.('data', onStdout);
+    bridge.child?.stderr?.on?.('data', logBridgeStderr);
     bridge.cleanupStdout = () => {
       bridge.child?.stdout?.removeListener?.('data', onStdout);
+      bridge.child?.stderr?.removeListener?.('data', logBridgeStderr);
       for (const [seq, fn] of bridge.switchWaiters?.entries?.() || []) {
         bridge.switchWaiters.delete(seq);
         try { fn({ ok: false, code: 'wgc_bridge_exited', error: 'WGC bridge exited before switch ack' }); } catch {}
@@ -377,16 +388,22 @@ export function createWgcRunner(opts = {}) {
   function startLiveBridge(params = {}) {
     return runSerialized(async () => {
       if (disposed) return { ok: false, code: 'runner_disposed', error: 'WGC runner is disposed' };
+      const hasExplicitTitle = typeof params.windowTitle === 'string' && Boolean(params.windowTitle.trim());
+      const w = clampInt(params.width, 160, 7680, 1920), h = clampInt(params.height, 90, 4320, 1080);
+      const safeFps = clampInt(params.fps, 1, 60, 30);
       let id, safeTitle;
       try {
         id = assertValidWorkshopId(params.workshopId);
-        safeTitle = sanitizeWindowTitle(params.windowTitle || defaultTitle);
+        const canReuseAutoTitle = !hasExplicitTitle && activeBridge && !activeBridge.exited
+          && activeBridge.width === w && activeBridge.height === h && activeBridge.fps === safeFps && activeBridge.autoTitle === true;
+        const rawTitle = hasExplicitTitle
+          ? params.windowTitle
+          : (canReuseAutoTitle ? activeBridge.windowTitle : `${defaultTitle}_${Date.now().toString(36)}_${++coldStartSeq}`);
+        safeTitle = sanitizeWindowTitle(rawTitle);
       } catch (err) {
         return { ok: false, code: 'invalid_params', error: String(err?.message || err) };
       }
 
-      const w = clampInt(params.width, 160, 7680, 1920), h = clampInt(params.height, 90, 4320, 1080);
-      const safeFps = clampInt(params.fps, 1, 60, 30);
       const effectiveProps = resolveEffectiveProps(params);
       const previewUrl = typeof params.previewUrl === 'string' ? params.previewUrl.trim() : '';
       const projectDir = typeof params.projectDir === 'string' ? params.projectDir.trim() : '';
@@ -530,7 +547,7 @@ export function createWgcRunner(opts = {}) {
         switchSeq += 1;
         const bridge = {
           epoch: startOp.epoch, switchSeq, workshopId: id, port: handshake.port, token, width: w, height: h, fps: effectiveFps,
-          windowTitle: safeTitle, weExe, previewUrl, projectDir, child, exited: false, targetClosed: false,
+          windowTitle: safeTitle, autoTitle: !hasExplicitTitle, weExe, previewUrl, projectDir, child, exited: false, targetClosed: false,
           wePid: clampInt(handshake.readyMsg?.wePid, 0, 0x7fffffff, 0), startedAt: Date.now(),
           supportsSwitchAck: readyCaps.includes('switch_ack'),
           switchWaiters: new Map(),

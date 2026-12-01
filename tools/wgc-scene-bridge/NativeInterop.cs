@@ -37,6 +37,7 @@ internal static unsafe class NativeInterop
     public const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
     public const int OBJID_WINDOW = 0;
 
+    public const uint WM_CLOSE = 0x0010;
     public const uint WM_QUIT = 0x0012;
     public const uint PM_NOREMOVE = 0x0000;
     public const uint CLSCTX_INPROC_SERVER = 0x1;

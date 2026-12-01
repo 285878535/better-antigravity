@@ -188,6 +188,22 @@ internal sealed class WindowManager
         ApplyPostCaptureStealth(MainHwnd);
     }
 
+    public void CloseTargetWindowGracefully()
+    {
+        var target = MainHwnd;
+        if (target == IntPtr.Zero || !NativeInterop.IsWindow(target)) return;
+        try
+        {
+            var exStyle = NativeInterop.GetWindowLongPtr(target, NativeInterop.GWL_EXSTYLE).ToInt64();
+            if ((exStyle & NativeInterop.WS_EX_TOOLWINDOW) != 0)
+            {
+                NativeInterop.SetWindowLongPtr(target, NativeInterop.GWL_EXSTYLE, new IntPtr(exStyle & ~NativeInterop.WS_EX_TOOLWINDOW));
+            }
+            NativeInterop.PostMessageW(target, NativeInterop.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+        }
+        catch { }
+    }
+
     public void ForwardMouseMove(double nx, double ny)
     {
         if (!IsTargetValid()) return;

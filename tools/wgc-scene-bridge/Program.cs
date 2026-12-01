@@ -58,21 +58,22 @@ internal static class Program
         var targetFps = Math.Clamp(opts.Fps, 1, 60);
         long currentSwitchSeq = 0;
 
-        winEventWatcher.TargetWindowObserved += (observedHwnd, _) =>
+        winEventWatcher.TargetWindowObserved += (observedHwnd, eventType) =>
         {
             var expectedTitle = Volatile.Read(ref activeWindowTitle);
             if (!WindowManager.IsTrustedTargetWindow(observedHwnd, expectedTitle, requireTitleMatch: true))
             {
                 return;
             }
-            if (Volatile.Read(ref switching) == 1 || observedHwnd != windowManager.MainHwnd)
+            if (eventType == NativeInterop.EVENT_OBJECT_SHOW && (Volatile.Read(ref switching) == 1 || observedHwnd != windowManager.MainHwnd))
             {
                 windowManager.ApplyPreCaptureStealth(observedHwnd, expectedTitle);
             }
         };
 
-        // 先通知 Node 端 WinEventWatcher 已就绪再开 WE 窗，确保 CreateWindow 第 1ms 即被 DeleteTab + HWND_BOTTOM 压底
+        // 先通知 Node 端 WinEventWatcher 已就绪再开 WE 窗，确保 CreateWindow 第 1ms 即被 DeleteTab 压底
         EmitJson(new { @event = "listening", windowTitle = activeWindowTitle });
+        Console.Error.WriteLine($"[wgc-diag] listening title={activeWindowTitle} size=({opts.Width}x{opts.Height}) fps={opts.Fps} enc={opts.Encoder}");
 
         var hwnd = await windowManager.WaitForTargetWindowAsync(activeWindowTitle, opts.WaitWindowMs, cts.Token, winEventWatcher)
             .ConfigureAwait(false);
@@ -533,6 +534,7 @@ internal static class Program
             {
                 encoder.TryWriteFrame(frameBuffer);
             }
+            Console.Error.WriteLine($"[wgc-diag] ready port={wsServer.BoundPort} hwnd=0x{hwnd.ToInt64():X8} wePid={windowManager.TargetPid} hasRealFrame={capturer.HasRealFrame} counter={capturer.FrameCounter}");
 
             EmitJson(new
             {
@@ -649,6 +651,7 @@ internal static class Program
         }
         finally
         {
+            windowManager.CloseTargetWindowGracefully();
             wsServer?.Dispose();
         }
 

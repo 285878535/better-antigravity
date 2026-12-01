@@ -197,7 +197,7 @@ internal sealed class H264StreamEncoder : IDisposable
         args.Add("pipe:1");
 
         var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start ffmpeg process");
-        proc.ErrorDataReceived += (_, _) => { };
+        proc.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) Console.Error.WriteLine($"[wgc-ffmpeg] {e.Data}"); };
         proc.BeginErrorReadLine();
 
         _process = proc;
@@ -393,7 +393,8 @@ internal sealed class H264StreamEncoder : IDisposable
             }
         }
 
-        Interlocked.Increment(ref _accessUnitsEmitted);
+        var auIdx = Interlocked.Increment(ref _accessUnitsEmitted);
+        if (auIdx == 1) Console.Error.WriteLine($"[wgc-diag] first_au enc={ActiveEncoder} key={isKey} bytes={packet.Length}");
         AccessUnitReady?.Invoke(packet, isKey);
     }
 

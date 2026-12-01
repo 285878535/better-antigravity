@@ -32,6 +32,7 @@ internal sealed unsafe class WgcCapturer : IDisposable
     private volatile bool _isPaused;
     private volatile bool _suppressClosedEvent;
     private long _frameCounter;
+    private int _loggedFirstFrame;
 
     private readonly byte[] _latestFrame;
     private bool _hasRealFrame;
@@ -238,6 +239,11 @@ internal sealed unsafe class WgcCapturer : IDisposable
         _currentHwnd = hwnd;
         _captureItem = item;
         _captureItem.Closed += OnCaptureItemClosed;
+        Interlocked.Exchange(ref _loggedFirstFrame, 0);
+        NativeInterop.GetClientRect(hwnd, out var rc);
+        var st = NativeInterop.GetWindowLongPtr(hwnd, NativeInterop.GWL_STYLE).ToInt64();
+        var ex = NativeInterop.GetWindowLongPtr(hwnd, NativeInterop.GWL_EXSTYLE).ToInt64();
+        Console.Error.WriteLine($"[wgc-diag] bound hwnd=0x{hwnd.ToInt64():X8} vis={NativeInterop.IsWindowVisible(hwnd)} iconic={NativeInterop.IsIconic(hwnd)} client=({rc.Right - rc.Left}x{rc.Bottom - rc.Top}) item=({item.Size.Width}x{item.Size.Height}) style=0x{st:X} ex=0x{ex:X}");
 
         _framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
             _winrtDevice!,
@@ -422,7 +428,11 @@ internal sealed unsafe class WgcCapturer : IDisposable
                 NativeInterop.GetTexture2DDesc(srcTex, out var srcDesc);
                 var copyW = (uint)Math.Min((int)srcDesc.Width, _width);
                 var copyH = (uint)Math.Min((int)srcDesc.Height, _height);
-                if (copyW == 0 || copyH == 0) return;
+                if (copyW == 0 || copyH == 0)
+                {
+                    if (Interlocked.Exchange(ref _loggedFirstFrame, 1) == 0) Console.Error.WriteLine($"[wgc-diag] zero_copy_rect src=({srcDesc.Width}x{srcDesc.Height})");
+                    return;
+                }
 
                 var box = new NativeInterop.D3D11_BOX
                 {
@@ -474,6 +484,10 @@ internal sealed unsafe class WgcCapturer : IDisposable
 
                             _hasRealFrame = true;
                             Interlocked.Increment(ref _frameCounter);
+                            if (Interlocked.Exchange(ref _loggedFirstFrame, 1) == 0)
+                            {
+                                Console.Error.WriteLine($"[wgc-diag] first_frame src=({srcDesc.Width}x{srcDesc.Height}) copy=({copyW}x{copyH})");
+                            }
                         }
                     }
                     finally
