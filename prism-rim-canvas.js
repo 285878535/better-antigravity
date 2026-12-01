@@ -545,7 +545,8 @@
         return;
       }
       const now = typeof rafNow === 'number' && rafNow > 0 ? rafNow : performance.now();
-      const minGap = mx(0, Number(getMinFrameGapMs?.() ?? 0) || 0);
+      const qGap = (ga(getHtml(), 'data-ag-cs-perf-mode') || busOf()?.getPerfCaps?.()?.mode) === 'quality' ? 8.3 : 0;
+      const minGap = mx(qGap, Number(getMinFrameGapMs?.() ?? 0) || 0);
       if (minGap > 0 && drawAt > 0 && now - drawAt < minGap) {
         if (isFn(G.setTimeout)) { if (!gapT) gapT = setTimeout(() => { gapT = 0; if (!isDestroyed() && canDraw()) schedRaf(); }, mx(1, Math.ceil(minGap - (now - drawAt)))); }
         else schedRaf();

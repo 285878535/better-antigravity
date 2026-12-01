@@ -628,7 +628,8 @@
         }
         const isGpu = !!(state.glow && (state.glow.mode === 'webgl2' || state.glow.mode === 'worker-webgl2'));
         const sGpu = isGpu && isF(getMinFrameGapMs), rawPG = rw()?.getPerfMinGapMs?.(getD() || docRef) || 0;
-        const pGap = rawPG > 0 ? rawPG * 0.88 : (isPerf() ? 14.5 : 0), minG = sGpu ? M.max(pGap, Number(getMinFrameGapMs()) || 0) : pGap;
+        const qGap = getPerfMode() === 'quality' ? 8.3 : 0;
+        const pGap = M.max(qGap, rawPG > 0 ? rawPG * 0.88 : (isPerf() ? 14.5 : 0)), minG = sGpu ? M.max(pGap, Number(getMinFrameGapMs()) || 0) : pGap;
         const preSl = !inLift && (phase === 'idle' || phase === 'awaiting-decision' || phase === 'long-task-complete');
         const sAct = sGpu && !preSl, sPre = sGpu && preSl, burst = inLift || phase === 'start';
         const sMs = sPre ? M.max(33, minG) : sAct ? M.max(16, minG) : (phase === 'idle' ? M.max(160, opt.frameMs || 160) : opt.frameMs || 32);

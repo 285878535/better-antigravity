@@ -1266,6 +1266,8 @@ test('wave-k1-perf: redundant conv-glow yield, CSSOM budget reduction, safe cont
   assert.ok(WALLPAPER_CSS.includes(':is(.ag-cs-conv-aura-host,.ag-cs-conv-glow,.ag-cs-brand-glow){display:none !important;'), 'Must hide redundant conv-glow canvas when wallpaper live');
   assert.ok(WALLPAPER_CSS.includes('[data-testid="tiling-splitter"]:hover'), 'tiling-splitter rule must override style.css interactive specificity');
   assert.ok(WALLPAPER_CSS.includes('--ag-wp-mica-read:inherit;'), 'conv-seat ::before must explicitly inherit --ag-wp-mica-read without touching html');
+  assert.ok(WALLPAPER_CSS.includes('#ag-prism-wallpaper-root canvas.ag-prism-wp-live-scene{filter:none;}'), 'live-scene canvas must default to filter:none');
+  assert.ok(WALLPAPER_CSS.includes('[data-ag-cs-conv-seat="1"]::before{backdrop-filter:none !important;'), 'Mica conv-seat::before must sit outside :is() as a valid top-level backdrop-filter:none rule');
   assert.ok(Buffer.byteLength(WALLPAPER_CSS, 'utf8') < 140 * 1024, `WALLPAPER_CSS (${Buffer.byteLength(WALLPAPER_CSS, 'utf8')} B) must stay slim after tiering`);
   assert.ok(Buffer.byteLength(WALLPAPER_CSS_DARK, 'utf8') < 100 * 1024, `WALLPAPER_CSS_DARK must stay < 100 KB`);
   assert.ok(Buffer.byteLength(WALLPAPER_CSS_LIGHT, 'utf8') < 105 * 1024, `WALLPAPER_CSS_LIGHT must stay < 105 KB`);

@@ -1132,10 +1132,10 @@ const isOvVis = (el) => !!(el && el.isConnected !== false && !el.hidden && ga(el
 const AMB_SEL = '[data-testid="subagent-node"],[data-testid="running-row"],[data-testid="background-task-row"],[data-testid="step-plan"],[data-testid="overview-panel"],[data-ag-cs-overview-shell="1"]';
 function syncSubagentRunningAmbient(force = false, scanScopes = null) {
   if (isDead() || !doc?.querySelectorAll) return;
-  const now = getNow();
-  if (!force && now - lastAmbientSyncAt < 120) {
+  const now = getNow(), wMs = getDomBus()?.isStreaming?.() ? 250 : 120;
+  if (!force && now - lastAmbientSyncAt < wMs) {
     if (!ambientThrottleTimer) {
-      ambientThrottleTimer = setTimeout(() => { nonDiffAnimTimers.delete(ambientThrottleTimer); ambientThrottleTimer = 0; syncSubagentRunningAmbient(true); }, Math.max(16, 120 - (now - lastAmbientSyncAt)));
+      ambientThrottleTimer = setTimeout(() => { nonDiffAnimTimers.delete(ambientThrottleTimer); ambientThrottleTimer = 0; syncSubagentRunningAmbient(true); }, Math.max(16, wMs - (now - lastAmbientSyncAt)));
       nonDiffAnimTimers.add(ambientThrottleTimer);
     }
     return;

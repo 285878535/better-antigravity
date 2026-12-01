@@ -121,9 +121,9 @@
     // Moat 2: Dark 4-Zone Spatial Luminance Field & Light Single Tinted-Paper Air-Veil (zero gray wash; video filter split)
     `${WP_D1} #ag-prism-wallpaper-root .ag-prism-wp-dim{background-image:${ZONE_CLOUD_D};transition:opacity ${T_SMOOTH},background-color ${T_SMOOTH},background-image ${T_SMOOTH} !important;}`,
     `${WP_L1} #ag-prism-wallpaper-root .ag-prism-wp-dim{background-color:rgba(${W_RGB},var(--ag-wp-light-veil-a,0.38)) !important;background-image:none !important;transition:opacity ${T_SMOOTH},background-color ${T_SMOOTH},background-image ${T_SMOOTH} !important;}`,
-    `${WP_WASHI_1} #ag-prism-wallpaper-root :is(img:not(.ag-prism-wp-raw-mirror),canvas){filter:brightness(1.06) contrast(0.98) saturate(1.12) blur(var(--ag-prism-wp-blur,0px)) !important;}`,
-    `${WP_1} #ag-prism-wallpaper-root video:not(.ag-prism-wp-raw-mirror){filter:none !important;}`,
-    `${WP_1}[data-ag-wp-video-blur="1"]:not([data-ag-wp-admire="1"]) #ag-prism-wallpaper-root video:not(.ag-prism-wp-raw-mirror){filter:blur(var(--ag-prism-wp-blur,0px)) !important;}`,
+    `${WP_WASHI_1} #ag-prism-wallpaper-root :is(img:not(.ag-prism-wp-raw-mirror),canvas:not(.ag-prism-wp-live-scene)){filter:brightness(1.06) contrast(0.98) saturate(1.12) blur(var(--ag-prism-wp-blur,0px)) !important;}`,
+    `${WP_1} #ag-prism-wallpaper-root :is(video:not(.ag-prism-wp-raw-mirror),canvas.ag-prism-wp-live-scene){filter:none !important;}`,
+    `${WP_1}[data-ag-wp-video-blur="1"]:not([data-ag-wp-admire="1"]) #ag-prism-wallpaper-root :is(video:not(.ag-prism-wp-raw-mirror),canvas.ag-prism-wp-live-scene){filter:blur(var(--ag-prism-wp-blur,0px)) !important;}`,
 
     // Protection guard: [data-testid="overview-panel-host"] is a full-workspace container, NEVER paint or blur it
     `${WP_1} [data-testid="overview-panel-host"]{background:transparent !important;${BLUR_NONE}border:none !important;box-shadow:none !important;}`,

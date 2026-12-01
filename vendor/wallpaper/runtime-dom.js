@@ -155,9 +155,9 @@
       const xp = tMod.computeCrossThemeProtection(dna, isL, mood);
       rt.highlightRolloff = xp.highlightRolloff;
 
-      const isVid = rt.mediaTag === 'VIDEO';
+      const isVid = rt.mediaTag === 'VIDEO', isLive = rt.mediaTag === 'LIVE_SCENE', liveBlurOn = isLive && blurPx > 2;
       let fExpr = 'none';
-      if (isVid) { if (blurPx > 0) fExpr = `blur(${Math.round(blurPx)}px)`; }
+      if (isVid || isLive) { if ((isVid && blurPx > 0) || liveBlurOn) fExpr = `blur(${Math.round(blurPx)}px)`; }
       else {
         const fp = [];
         if (blurPx > 0) fp.push(`blur(${Math.round(blurPx)}px)`);
@@ -251,7 +251,7 @@
         [C.WALLPAPER_GRAIN_ATTR, grainOn ? '1' : null], [C.WALLPAPER_RIM_ATTR, adv.mascotResonance !== false && st.enabled ? '1' : null],
         [C.WALLPAPER_SURFACE_ATTR || 'data-ag-wp-surface', sMode],
         [TINT_A, tintVal], [TINT_S, tintVal], [PERS_A, persona], [MONO_A, tintOn && dp.isMonochrome ? '1' : null],
-        [VBLUR_A, isVid && blurPx > 0 ? '1' : null],
+        [VBLUR_A, (isVid && blurPx > 0) || liveBlurOn ? '1' : null],
       ]) setAD(h, a, v);
       syncWpLiveAttr();
       emitVars({ tint: tintVal, persona, overlayBg: ovBg, overlayFg: ovFg });
