@@ -44,6 +44,9 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
     private long _encodeSeq;
     private long _lastSubmittedSourceSeq = -1;
     private long _firstSubmitTickMs;
+    private long _activeFeedWindowStartMs;
+    private long _activeFeedAuBaseline;
+    private long _lastFeedTickMs;
     private IntPtr _boundD3dDevice;
     private long _boundDeviceGeneration;
     private int _syncOutErrors;
@@ -124,6 +127,7 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
         {
             if (_disposed) return false;
             if (_useFallback) return _fallback.TryWriteFrame(bgraFrame);
+            if (CheckRuntimeStallLocked()) return _fallback.TryWriteFrame(bgraFrame);
             if (_converter is null || _captureSource.D3D11Context == IntPtr.Zero || bgraFrame.Length < _width * _height * 4)
             {
                 return false;
@@ -148,10 +152,31 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
             }
             if (!source.TryCopyLatestGpuTexture(_converter.BgraInputTexture, out var seq)) return false;
             if (seq > 0 && seq == _lastSubmittedSourceSeq) return false;
+            if (CheckRuntimeStallLocked()) return false;
             var ok = SubmitConverterBgraLocked(seq > 0 ? seq : Interlocked.Increment(ref _encodeSeq));
             if (ok && seq > 0) _lastSubmittedSourceSeq = seq;
             return ok;
         }
+    }
+
+    private bool CheckRuntimeStallLocked()
+    {
+        var now = Environment.TickCount64;
+        var curAu = Interlocked.Read(ref _accessUnitsEmitted);
+        var prevFeed = Volatile.Read(ref _lastFeedTickMs);
+        if (prevFeed == 0 || now - prevFeed > 500 || curAu != Volatile.Read(ref _activeFeedAuBaseline))
+        {
+            Volatile.Write(ref _activeFeedWindowStartMs, now);
+            Volatile.Write(ref _activeFeedAuBaseline, curAu);
+        }
+        Volatile.Write(ref _lastFeedTickMs, now);
+        var winStart = Volatile.Read(ref _activeFeedWindowStartMs);
+        if (winStart > 0 && now - winStart >= 3000)
+        {
+            ActivateFallbackLocked($"runtime_au_stall_{now - winStart}ms_au{curAu}", _parentCt);
+            return true;
+        }
+        return false;
     }
 
     private bool RebindDeviceLocked(ICaptureSource source)
@@ -453,6 +478,16 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
                     lock (_sync) ActivateFallbackLocked("async_first_keyframe_deadline", _parentCt);
                     return;
                 }
+                var nowTick = Environment.TickCount64;
+                var winStart = Volatile.Read(ref _activeFeedWindowStartMs);
+                var lastFeed = Volatile.Read(ref _lastFeedTickMs);
+                if (winStart > 0 && lastFeed > 0 && nowTick - lastFeed <= 500
+                    && nowTick - winStart >= 3000
+                    && Interlocked.Read(ref _accessUnitsEmitted) == Volatile.Read(ref _activeFeedAuBaseline))
+                {
+                    lock (_sync) ActivateFallbackLocked("async_runtime_au_stall_3s", _parentCt);
+                    return;
+                }
 
                 if (_needInputCount > 0 && !_useFallback)
                 {
@@ -570,6 +605,7 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
                 finally { MediaFoundationInterop.UnlockBuffer(buffer); }
             }
             finally { MediaFoundationInterop.Release(ref buffer); }
+            return;
         }
 
         using var ms = new System.IO.MemoryStream();

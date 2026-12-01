@@ -145,7 +145,13 @@ internal sealed unsafe class D3D11VideoConverter : IDisposable
             MediaFoundationInterop.SetSampleTime(inSample, sampleTime100ns);
             MediaFoundationInterop.SetSampleDuration(inSample, duration100ns);
 
-            if (MediaFoundationInterop.ProcessInput(_vpMft, inSample) < 0) return false;
+            var hrIn = MediaFoundationInterop.ProcessInput(_vpMft, inSample);
+            if (hrIn == MediaFoundationInterop.MF_E_NOTACCEPTING)
+            {
+                DrainProcessorOutputs(iidTex);
+                hrIn = MediaFoundationInterop.ProcessInput(_vpMft, inSample);
+            }
+            if (hrIn < 0) return false;
 
             var odb = new MediaFoundationInterop.MFT_OUTPUT_DATA_BUFFER();
             if (!_providesSamples)
@@ -171,6 +177,7 @@ internal sealed unsafe class D3D11VideoConverter : IDisposable
             {
                 callerOutSample = IntPtr.Zero; // caller owns returned sample
             }
+            DrainProcessorOutputs(iidTex);
             MediaFoundationInterop.SetSampleTime(nv12Sample, sampleTime100ns);
             MediaFoundationInterop.SetSampleDuration(nv12Sample, duration100ns);
             return true;
@@ -195,6 +202,37 @@ internal sealed unsafe class D3D11VideoConverter : IDisposable
         MediaFoundationInterop.SetUInt64(mediaType, MediaFoundationInterop.MF_MT_FRAME_SIZE, ((ulong)(uint)_width << 32) | (uint)_height);
         MediaFoundationInterop.SetUInt64(mediaType, MediaFoundationInterop.MF_MT_FRAME_RATE, ((ulong)(uint)_fps << 32) | 1u);
         MediaFoundationInterop.SetUInt32(mediaType, MediaFoundationInterop.MF_MT_INTERLACE_MODE, 2);
+    }
+
+    private void DrainProcessorOutputs(Guid iidTex)
+    {
+        for (var i = 0; i < 4; i++)
+        {
+            var odb = new MediaFoundationInterop.MFT_OUTPUT_DATA_BUFFER();
+            IntPtr tmpSample = IntPtr.Zero;
+            IntPtr tmpBuf = IntPtr.Zero;
+            try
+            {
+                if (!_providesSamples)
+                {
+                    var tex = RentFreeNv12Texture();
+                    if (tex == IntPtr.Zero) break;
+                    if (MediaFoundationInterop.MFCreateSample(out tmpSample) < 0) break;
+                    if (MediaFoundationInterop.MFCreateDXGISurfaceBuffer(ref iidTex, tex, 0, false, out tmpBuf) < 0) break;
+                    if (MediaFoundationInterop.AddBufferToSample(tmpSample, tmpBuf) < 0) break;
+                    odb.pSample = tmpSample;
+                }
+                var hr = MediaFoundationInterop.ProcessOutput(_vpMft, ref odb, out _);
+                if (odb.pEvents != IntPtr.Zero) Marshal.Release(odb.pEvents);
+                if (odb.pSample != IntPtr.Zero && odb.pSample != tmpSample) Marshal.Release(odb.pSample);
+                if (hr == MediaFoundationInterop.MF_E_TRANSFORM_NEED_MORE_INPUT || hr < 0) break;
+            }
+            finally
+            {
+                MediaFoundationInterop.Release(ref tmpBuf);
+                MediaFoundationInterop.Release(ref tmpSample);
+            }
+        }
     }
 
     private IntPtr RentFreeNv12Texture()
