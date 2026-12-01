@@ -223,7 +223,7 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
       const lang = targetLang && dict[targetLang] ? targetLang : 'en';
       const langVals = keys.map((k) => dict[lang][k]);
       const packed = packTextJsExpr(JSON.stringify([kStr, langVals]));
-      return `window.__agPrismSidebarI18n=(()=>{const[k,v]=JSON.parse(${packed});return{l:${JSON.stringify(lang)},k,v};})();`;
+      return `window.__agPrismSidebarI18n=(()=>{const[k,v]=JSON.parse(${packed});return{l:${serializeJsonForEval(lang)},k,v};})();`;
     } catch {
       return '';
     }

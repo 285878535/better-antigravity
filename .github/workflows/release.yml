@@ -16,6 +16,9 @@ jobs:
   build-windows:
     if: github.event.repository.private == false
     runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -34,31 +37,49 @@ jobs:
       - name: "[SignPath Step 1/4] Build unsigned watcher.exe"
         if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
         run: node scripts/build-installer.mjs --watcher-only --out dist/unsigned/obsidian-prism-watcher.exe
+      - name: "[SignPath Step 1.5/4] Upload unsigned watcher.exe artifact"
+        id: upload-unsigned-watcher
+        if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-watcher
+          path: dist/unsigned/obsidian-prism-watcher.exe
+          retention-days: 1
       - name: "[SignPath Step 2/4] Sign watcher.exe via SignPath Foundation"
         if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
-        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2.3
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'obsidian-prism' }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
-          input-artifact-path: dist/unsigned/obsidian-prism-watcher.exe
-          output-artifact-path: dist/signed/obsidian-prism-watcher.exe
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'initial' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'test-signing' }}
+          github-artifact-id: ${{ steps.upload-unsigned-watcher.outputs.artifact-id }}
           wait-for-completion: true
+          output-artifact-directory: dist/signed-watcher
       - name: "[SignPath Step 3/4] Build installer.exe embedding signed watcher.exe"
         if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
-        run: node scripts/build-installer.mjs --prebuilt-watcher dist/signed/obsidian-prism-watcher.exe --out dist/unsigned/obsidian-prism-installer.exe
+        run: node scripts/build-installer.mjs --prebuilt-watcher dist/signed-watcher/obsidian-prism-watcher.exe --out dist/unsigned/obsidian-prism-installer.exe
+      - name: "[SignPath Step 3.5/4] Upload unsigned installer.exe artifact"
+        id: upload-unsigned-installer
+        if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-installer
+          path: dist/unsigned/obsidian-prism-installer.exe
+          retention-days: 1
       - name: "[SignPath Step 4/4] Sign installer.exe via SignPath Foundation"
         if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
-        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2.3
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'obsidian-prism' }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
-          input-artifact-path: dist/unsigned/obsidian-prism-installer.exe
-          output-artifact-path: dist/obsidian-prism-installer.exe
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'initial' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'test-signing' }}
+          github-artifact-id: ${{ steps.upload-unsigned-installer.outputs.artifact-id }}
           wait-for-completion: true
+          output-artifact-directory: dist
 
       - uses: actions/upload-artifact@v7
         with:

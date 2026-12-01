@@ -2553,3 +2553,68 @@ test('inline-diff narrow-pane chip overflow guard & CJK action-verb exclusion', 
     client.destroy();
   }
 });
+
+test('PR #215: syncAutoScrollFloorGuard heals runaway min-height void while sparing small anti-jitter margins and disconnecting on destroy', () => {
+  const env = createMockEnv();
+  const roInstances = [];
+  env.win.ResizeObserver = class MockRO {
+    constructor(cb) {
+      this.cb = cb;
+      this.observed = new Set();
+      this.disconnected = false;
+      roInstances.push(this);
+    }
+    observe(el) { this.observed.add(el); }
+    unobserve(el) { this.observed.delete(el); }
+    disconnect() { this.disconnected = true; this.observed.clear(); }
+  };
+
+  const vp = env.createElement('div', { 'data-testid': 'autoscroll-viewport' });
+  vp.clientHeight = 600; // threshold = min(120, round(600 * 0.25)) = 120
+  const wrap = env.createElement('div', { class: 'mx-auto w-full' });
+  const q = env.createElement('div');
+  const inner = env.createElement('div', { class: 'relative w-full' });
+  inner.offsetHeight = 300;
+  q.appendChild(inner);
+  wrap.appendChild(q);
+  vp.appendChild(wrap);
+  env.body.appendChild(vp);
+
+  const ctl = enhancerMod.createHostEnhancerController({
+    doc: env.doc,
+    win: env.win,
+    getLang: () => 'en',
+  });
+
+  try {
+    // 1) Small anti-jitter min-height (diff = 380 - 300 = 80 < 120) must be preserved
+    q.style.minHeight = '380px';
+    ctl.sync();
+    assert.equal(q.style.minHeight, '380px', 'Small min-height margin below 120px threshold must stay intact');
+    assert.equal(ctl.getDebugState().healedScrollFloors, 0);
+
+    // 2) Non-px CSS min-height (e.g. calc(...)) must be ignored safely
+    q.style.minHeight = 'calc(100vh - 20px)';
+    ctl.sync();
+    assert.equal(q.style.minHeight, 'calc(100vh - 20px)');
+
+    // 3) Runaway min-height (diff = 770 - 300 = 470 >= 120) heals immediately on sync()
+    q.style.minHeight = '770px';
+    ctl.sync();
+    assert.equal(q.style.minHeight, '', 'Runaway min-height void after permission card close must clear');
+    assert.equal(ctl.getDebugState().healedScrollFloors, 1);
+
+    // 4) Shared ResizeObserver catches inner content shrink even without subsequent sync()
+    assert.equal(roInstances.length, 1, 'Must reuse a single shared ResizeObserver');
+    assert.ok(roInstances[0].observed.has(inner) && roInstances[0].observed.has(q), 'Must observe both inner and q');
+    q.style.minHeight = '1400px';
+    inner.offsetHeight = 250;
+    roInstances[0].cb([{ target: inner, borderBoxSize: [{ inlineSize: 500, height: 250, blockSize: 250 }] }]);
+    assert.equal(q.style.minHeight, '', 'ResizeObserver shrink on inner contentRef child must heal runaway min-height');
+    assert.equal(ctl.getDebugState().healedScrollFloors, 2);
+  } finally {
+    ctl.destroy();
+    assert.equal(roInstances[0].disconnected, true, 'destroy() must disconnect shared ResizeObserver');
+    assert.equal(roInstances[0].observed.size, 0, 'destroy() must unobserve all floor guard elements');
+  }
+});

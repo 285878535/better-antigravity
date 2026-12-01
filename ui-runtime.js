@@ -2,7 +2,7 @@
 if (typeof module === 'object' && module.exports) module.exports = factory;
 else root.__agCsUiMain = factory;
 })(typeof globalThis !== 'undefined' ? globalThis : window, function (initialConfig) {
-const VERSION = '1.0.9-beta.1';
+const VERSION = '1.0.9-beta.2';
 const D = document, W = window, GT = globalThis, ST = setTimeout, CT = clearTimeout, O = Object, AF = Array.from, isA = Array.isArray, M = Math, mx = M.max, mn = M.min, rd = M.round, SJ = JSON.stringify, LS = typeof localStorage !== 'undefined' ? localStorage : null;
 const cT = (t) => { if (t) CT(t); return 0; }, dNow = () => Date.now(), pNow = () => performance.now();
 const rAF = (f) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(f) : 0), cAF = (id) => { if (id && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id); return 0; };
@@ -165,7 +165,8 @@ let destroyed = false;
 let internalDomMutating = false;
 let pendingHiddenFullSync = false;
 
-// 细粒度增量同步标记与脏节点队列
+
+
 const dirtyAddedRoots = new Set();
 const dirtyCollapsibleTargets = new Set();
 const dirtyBgCmds = new Set();
@@ -288,7 +289,8 @@ return !!(cv?.dataset && isFn(cv.getContext) && cv.getContext('2d'));
 } catch { return false; }
 };
 
-// Thought Translator Isolation
+
+
 const THOUGHT_ISOLATED_SELECTOR = '.ag-prism-thought-overlay, .ag-prism-thought-raw-toggle, [data-prism-ignore]';
 
 const isThoughtIsolatedNode = (node) => {
@@ -324,10 +326,11 @@ if (pre?.length) Promise.resolve().then(() => !destroyed && (b?.replayRecords ? 
 
 const setAttrIfChanged = (el, name, val) => { if (el && ga(el, name) !== val) sa(el, name, val); };
 const tA = (e, k, on, v = '1') => { if (e) { if (on) setAttrIfChanged(e, k, v); else if (ha(e, k)) ra(e, k); } };
-const th=(gMod('__agPrismThemeToggle')||(typeof require==='function'?safe(()=>require('./src/runtime/theme-toggle.js')):null))?.createThemeToggleController?.({W,D,gC:()=>cfg,sO:(v)=>{cfg.themeOverride=currentBaseConfig.themeOverride=v;writeLsPatch({themeOverride:v});},gL:getLang,isD:()=>destroyed,mR:motionReduced,aR:applyRootAttrs,eO:(v)=>emitWire('themeOverride',v),oT:()=>hostEnhancerCtl.onThemeChange?.(),gM:runGuardedMut,sA:setAttrIfChanged})||{ov:()=>cfg.themeOverride||'auto',dk:()=>cfg.themeOverride==='auto'?![D.body,de()].some((e)=>'theme-light|light-theme|light'.split('|').some((c)=>clHas(e,c))):cfg.themeOverride==='dark',dom:noopFn,syncBtn:noopFn,mount:noopFn,hasBtn:()=>1,stop:noopFn,dispose:noopFn};
-const isDarkTheme=th.dk;
+const thOv = () => cfg.themeOverride || 'auto';
+const isDarkTheme = () => (thOv() === 'auto' ? ![D.body, de()].some((e) => 'theme-light|light-theme|light'.split('|').some((c) => clHas(e, c))) : thOv() === 'dark');
 
-// React Fiber & Store Bridge
+
+
 let cachedSvc = null, cachedStore = null, storeUnsub = null, storeDebounce = null;
 
 const findFiber = (el) => {
@@ -494,7 +497,8 @@ notifyMascot('host-sleep', { sleep: chatSleep });
 }
 };
 
-// Domain Controllers (零 Proxy 显式薄委托)
+
+
 const mkStub = (ks, ov) => { const o = { ...(ov || {}) }; for (const k of ks.split('|')) if (k && !(k in o)) o[k] = noopFn; return o; };
 const mkDel = (res, ks, ext) => { const o = ext ? O.defineProperties({}, O.getOwnPropertyDescriptors(ext)) : {}; for (const k of ks.split('|')) o[k] = (...a) => { const c = res(); return isFn(c?.[k]) ? c[k].apply(c, a) : null; }; return o; };
 
@@ -595,7 +599,8 @@ measureVisibleChangedHeaders: () => [], measureNewLensOverlays: () => [], isStre
 }));
 const syncMP = (m) => safe(() => modelGlyphCtl.syncModelSelectorPanel?.(m)), syncWf = (s) => streamChoreoCtl.syncWorkedForAutoUnfold(s), syncDs = () => streamChoreoCtl.syncDualStreamEngine(), stSbRun = (r) => streamChoreoCtl.stampSidebarRowRunningImmediate?.(r), trigLift = () => streamChoreoCtl.triggerHomeLiftoffRippleBurst();
 
-// Root Attrs & Sync
+
+
 let lastThemeKey = '';
 let lastAppliedLang = '';
 let lastAppliedMotion = '';
@@ -688,7 +693,7 @@ const inHero = !!(qs(D, `.agy-home ${S_HG}`));
 if (inHero && isStudioHome() && !hsMod()) requestHomeStudioChannelIfNeeded();
 homeStudioCtl.syncGreeting(inHero);
 if (inHero && isStudioHome()) { homeStudioCtl.renderHomePanel(true); const hp = qs(D, '.ag-cs-home-panel'); if (hp) sas(hp, [[A_PB, '1'], [A_PM, '1']]); }
-syncComposers(null); ensureSettingsSection(); th.syncBtn();
+syncComposers(null); ensureSettingsSection();
 safe(() => { hostEnhancerCtl.onThemeChange?.(false); hostEnhancerCtl.sync?.(); });
 syncAbsorbedModules(); syncMP(latestPrimaryModelInfo); ensurePulseBridge(true);
 };
@@ -709,7 +714,8 @@ const crystalArrived = Boolean(cp && cp !== lastCrystalPrismCore);
 lastCrystalPrismCore = cp || null;
 lastAbsorbedSyncKey = key;
 safe(() => tel?.sync?.(cfg)); safe(() => eff?.sync?.(cfg));
-// Ch14（effortSlider）晚到挂载 __agCrystalPrismCore 时补刷模型选择面板，确保已展开面板的水晶条立即激活
+
+
 if (crystalArrived) syncMP(latestPrimaryModelInfo);
 safe(() => { if (hiMode === 'auto' && curLang !== 'zh-CN' && curLang !== 'tr') { hiInst?.destroy?.(); ra(de(), 'data-ag-prism-host-i18n'); } else if (isFn(hiInst?.setMode)) hiInst.setMode(hiMode === 'on' ? 'on' : hiMode === 'off' ? 'off' : 'auto'); });
 safe(() => th?.sync?.(cfg)); safe(() => (onOffMode('omniModule') === 'off' ? omni?.destroy?.() : omni?.sync?.(cfg, meta)));
@@ -718,14 +724,14 @@ safe(() => byId(SETTINGS_SEC_ID)?.__prismMountThoughtUi?.());
 }
 
 const markRim = (d) => prismRimCtl.markDirty(d), invRim = () => { prismRimCtl.invalidateMetrics?.(); markRim(); };
-const getThemeKey = () => `${getEffectivePalette()}|${getLightPreset()}|${isDarkTheme() ? 'd' : 'l'}|${th.ov()}|${getAccentTone()}|${getAmbientIntensitySetting()}|${cfg.darkAura}|${cfg.darkAuraStyle}|${getCornerStyle()}`;
+const syncTitleBarOv = (td = false) => safe(() => wMod('__agPrismTitleBarOverlay')?.syncTitleBarOverlay?.({ win: W, doc: D, isDark: isDarkTheme(), palette: getEffectivePalette(), lightPreset: getLightPreset(), teardown: td }));
+const getThemeKey = () => `${getEffectivePalette()}|${getLightPreset()}|${isDarkTheme() ? 'd' : 'l'}|${thOv()}|${getAccentTone()}|${getAmbientIntensitySetting()}|${cfg.darkAura}|${cfg.darkAuraStyle}|${getCornerStyle()}`;
 function applyRootAttrs(forceAbsorbed = false) {
 const html = de();
 if (!html) return;
-const lang = getLang(), mLv = getMotionLevel(), pm = normPerfMode(cfg.performanceMode), themeOv = th.ov();
+const lang = getLang(), mLv = getMotionLevel(), pm = normPerfMode(cfg.performanceMode), themeOv = thOv();
 const tel = getTelemetryMode(), cn = getCornerStyle(), cf = getCodeFont(), lig = isCodeLigaturesEnabled() ? '1' : '0';
 runGuardedMut(() => {
-th.dom(themeOv, html);
 const dk = isDarkTheme(), thStr = dk ? 'dark' : 'light';
 const csK = 'style|theme|theme-override|palette|light-preset|motion|perf-mode|target-fps|telemetry|telemetry-quota|effort-slider|thought-translate|accent|corners|scroll-bottom|code-font|ligatures|ambient|dark-aura|dark-aura-style|home|composer|logo-ink|sidebar|sidebar-compact|sb-fold|lang'.split('|');
 const csV = ['1', thStr, themeOv, getEffectivePalette(), getLightPreset(), mLv, pm, getTargetFps(), tel, cfg.telemetryQuotaMode, aoMode('effortSliderModule'), getThoughtTranslateMode(), getAccentTone(), cn, cfg.scrollBottomMotion, cf, lig, String(Number(getAmbientIntensitySetting()) / 100), cfg.darkAura, cfg.darkAuraStyle, cfg.homeLayout, cfg.composer, cfg.logoInk === 'foreground' ? 'foreground' : 'accent', cfg.sidebar, cfg.sidebarCompact ? 'on' : 'off', cfg.sidebarNavFold, lang];
@@ -743,8 +749,6 @@ else tA(html, 'data-ag-cs-ignore-rm', igRm);
 safe(() => wMod('__agPrismFontCustomizer')?.applyCustomFonts?.(cfg, D));
 safe(() => wMod('__agPrismCssMgr')?.sync?.(cfg));
 syncAbsorbedModules(forceAbsorbed);
-th.syncBtn();
-th.syncOverlay?.(dk);
 tA(html, 'data-ag-prism-thought-view', getThoughtTranslateMode() !== 'off', getThoughtView());
 syncCaretListeners(isCaretOn());
 if (tel !== lastAppliedTelemetry) { const p = lastAppliedTelemetry; lastAppliedTelemetry = tel; if (p) ensurePulseBridge(tel !== 'off'); }
@@ -758,12 +762,13 @@ if (p) { dirtyFlags.c = true; syncHostAnimatedIcons(null); syncDs(); syncMP(late
 }
 if (lang !== lastAppliedLang) { const p = lastAppliedLang; lastAppliedLang = lang; if (p) refreshOpenUiForLanguage(); }
 const tKey = getThemeKey();
-if (tKey !== lastThemeKey) { lastThemeKey = tKey; rfO(); safe(() => hostEnhancerCtl.onThemeChange?.()); }
+if (tKey !== lastThemeKey) { lastThemeKey = tKey; rfO(); safe(() => hostEnhancerCtl.onThemeChange?.()); syncTitleBarOv(false); }
+else if (forceAbsorbed) syncTitleBarOv(false);
 const mtKey = `${lang}|${cfg.chatFont}|${cfg.chatFontCustom}|${cf}|${cfg.codeFontCustom}|${lig}|${cn}|${+isCompOn()}|${pm}`;
 if (mtKey !== lastMetricsKey) { const h = lastMetricsKey !== ''; lastMetricsKey = mtKey; if (h) { invRim(); smoothCaretCtl.bumpMetricsEpoch(); smoothCaretCtl.queue(false, true, true); } }
 });
 }
-const T_TK = 'interaction-takeover-card', T_RP = 'running-items-panel', T_QM = 'queued-messages-card', T_SQ = 'side-question-panel', T_SQC = 'side-question-card', T_AQO = 'ask-question-option', S_RP = _ts(T_RP), S_SUB = `${_ts('subagent-tab-conversation')},${_ts('side-question-tab-conversation')}`, S_OEB = _ts('orchestrator-effort-bar'), S_IGN_DLG = '#' + SETTINGS_SEC_ID + ',#ag-prism-periodic-picker-root,' + S_DLG; /* @host-compat */
+const T_TK = 'interaction-takeover-card', T_RP = 'running-items-panel', T_QM = 'queued-messages-card', T_SQ = 'side-question-panel', T_SQC = 'side-question-card', T_AQO = 'ask-question-option', S_RP = _ts(T_RP), S_SUB = `${_ts('subagent-tab-conversation')},${_ts('side-question-tab-conversation')}`, S_OEB = _ts('orchestrator-effort-bar'), S_IGN_DLG = '#' + SETTINGS_SEC_ID + ',#ag-prism-periodic-picker-root,' + S_DLG;
 const TK_SEL = `${_ts(T_TK)},${_ts(T_SQ)},.agy-takeover-frame`, S_AQO = _ts(T_AQO), A_Q = 'data-ag-cs-queued', A_QA = 'data-ag-queued-act', A_TK = 'data-ag-cs-takeover', A_TKO = A_TK + '-open', A_TT = 'data-ag-cs-top-toolbar', S_TB = _ts('input-box-bottom-toolbar'), A_PB = 'data-ag-cs-prism-box', A_PM = 'data-ag-cs-prism-mirror';
 const findTkCards = (sc) => {
 if (!sc) return [];
@@ -1089,7 +1094,8 @@ if (!skipSparks) streamChoreoCtl.syncThinkingSparks(primaryModelInfo, paneModelM
 measured && 'cl' in measured ? smoothCaretCtl.applyMutations(measured.cl, false) : smoothCaretCtl.sync(false, false, false);
 }
 
-// Host Animated Icons
+
+
 const findOriginalHostSvg = (btn) => {
 if (!btn || !btn.querySelectorAll) return null;
 for (const svg of qa(btn, 'svg')) {
@@ -1122,7 +1128,7 @@ if (/\blucide-copy\b/.test(svgCls) || (okTxt && /\bcopy\b|复制|複製|コピ�
 if (/\blucide-panel-left\b/.test(svgCls) || (okTxt && /(?:toggle|open|close|show|hide)\s+(?:the\s+)?(?:side\s*panel|sidebar)|切换侧边栏|切換側邊欄|折叠侧边栏|展开侧边栏|サイドバー/.test(labelMeta))) return 'panel-left';
 const role = ga(btn, 'role');
 if (tid === 'settings-button' || tid === 'open-settings-button' || /\blucide-settings\b/.test(svgCls) || (okTxt && (/^(?:open\s+)?settings$|^(?:打开)?设置$|^設定$/.test(rawLbl) || (!rawLbl && /^(?:open[-_\s]?)?settings(?:\b|[-_])/.test(tip))) && role !== 'menuitem' && role !== 'tab')) return 'settings-gear';
-if (!cl(btn, '.agy-composer-footer') && cl(btn, `${S_IB},${S_CC}`) && (/^(?:attachment|add-context|composer-plus|input-add)-button$/.test(tid) || /\blucide-plus\b/.test(svgCls) || (okTxt && /\battach|\badd\b|upload|context|附件|添加/.test(shortMeta)))) return 'plus-spin';
+if (!cl(btn, '.agy-composer-footer') && cl(btn, `${S_IB},${S_CC}`) && !/\blucide-(?:x|trash|minus|circle-x)\b/.test(svgCls) && !/\b(?:remove|delete|close|clear|dismiss)\b|移除|删除|刪除|关闭|關閉/.test(shortMeta) && (/^(?:attachment|add-context|composer-plus|input-add)-button$/.test(tid) || /\blucide-plus\b/.test(svgCls) || (okTxt && /\battach|\badd\b|upload|context|附件|添加/.test(shortMeta)))) return 'plus-spin';
 return '';
 };
 
@@ -1242,7 +1248,8 @@ if (!destroyed && dNow() - lastSettingsChannelReqAt >= 1000 && (qs(D, S_DLG) || 
     spm.mountOrSyncSettingsSection({ version: VERSION, getLang, uiText, isZh, i18nCore, formatSettingsSummary, resolveSettingRowActiveValue, isSettingButtonMatch, saveSetting, saveSettingsBatch, getConfig: () => ({ ...cfg }), getThoughtTranslateMode, handledGroupClicks, runSettingsGroupGlide, runGuardedMut });
   }
 
-  // Pulse Bridge & Micro-Interactions
+
+
   let pulseBridgeInst = null, motionBinding = null, wasContextCardOpen = false, pulseBridgeModRef = null;
   const calibratedPulseFooters = new WeakSet(), pulseHealTimers = new Set();
   const PULSE_HOST_SEL = '#ag-prism-pulse-bar,#ag-pulse-status-bar,[data-ag-prism-pulse-bar],[data-ag-prism-fallback="1"],[data-ag-pulse-bar="true"]';
@@ -1295,7 +1302,8 @@ if (!destroyed && dNow() - lastSettingsChannelReqAt >= 1000 && (qs(D, S_DLG) || 
     else if (forceSync && isFn(pulseBridgeInst.sync)) safe(() => void pulseBridgeInst.sync());
   };
 
-  // FastDOM Sync Loop
+
+
   let syncQueued = false;
   let syncTimer = null;
   let syncIsRaf = false;
@@ -1377,7 +1385,8 @@ const OWN_PLUGIN_SELECTOR = pfx('.ag-cs-', 'home-panel-seat,ripple-host,conv-aur
     const next = isInc && !pruneOld ? null : new Set();
     const bleedVps = new Map();
     const maxScrollTop = (v) => mx(0, (v.scrollHeight || 0) - (v.clientHeight || 0));
-    // 先读后写：仅对本轮新发现的宽表格祖先采样滚动基准，无新表格时热路径零 scrollHeight 读取
+
+
     for (const h of hosts) {
       if (isDis(h)) continue;
       const vp = cl(h, S_VP);
@@ -1402,7 +1411,8 @@ const OWN_PLUGIN_SELECTOR = pfx('.ag-cs-', 'home-panel-seat,ripple-host,conv-aur
       for (const e of bleedEls) if (!next.has(e)) { ra(e, A_BL); bleedEls.delete(e); }
       for (const e of next) { setAttrIfChanged(e, A_BL, '1'); bleedEls.add(e); }
     }
-    // 批量写完宽表格撑宽属性后，统一读取新高度并补偿滚动位置
+
+
     if (!bleedVps.size) return;
     const scrollWrites = [];
     for (const [vp, [prevMax, prevTop, shouldPin]] of bleedVps) {
@@ -1769,7 +1779,6 @@ if (hb) dirtyAddedRoots.add(el);
       if (effectiveFull || m) stampBgCmdWrap(effectiveFull ? D : bgCmdNodes);
       if (!deferHeavyConvWork && (frc || l)) syncBleedTables(effectiveFull || routeJumped || tableRemoved ? null : tableRoots);
       if (effectiveFull || turboRoots) syncHostTurbo(effectiveFull ? D : turboRoots);
-      if (effectiveFull || r || t || a || !th.hasBtn()) th.mount();
       if (effectiveFull || r || s || a || isDis(axE)) syncAuxSplit();
       if (isStudioHome() && (ih || inHome) && !hsMod()) requestHomeStudioChannelIfNeeded();
       if (f || r || ih !== homeStudioCtl.wasHero()) {
@@ -1858,7 +1867,10 @@ if (hb) dirtyAddedRoots.add(el);
     else { syncIsRaf = false; syncTimer = ST(run, D.hidden ? 50 : 96); }
   }
 
+  let quotaEmail;
   function onStoreChanged() {
+    const email = cachedStore?.getState()?.userStatus?.email;
+    if (email !== quotaEmail) { quotaEmail = email; hsSt.i?.clearQuota?.(W.__agPrismMetricsLast?.quotaContext); }
     if (qs(D, '.agy-home') && isStudioHome()) refUsage();
     if (D.hidden) { pendingHiddenFullSync = true; return; }
     const st = cachedStore?.getState?.();
@@ -1874,7 +1886,8 @@ if (hb) dirtyAddedRoots.add(el);
     scheduleSync();
   }
 
-  // Event Handlers
+
+
   let blurTm = 0, lbr = 0;
   const clearWinBlur = () => safe(() => {
     blurTm = cT(blurTm);
@@ -1912,7 +1925,7 @@ if (hb) dirtyAddedRoots.add(el);
   const onWinPointerUp = () => safe(() => { if (!destroyed) { streamChoreoCtl.prepareConvPressDip?.(null); if (splitDragActive) { splitDragActive = false; scheduleResizingEnd(); } } });
   const onWinResize = () => safe(() => { if (!destroyed) { markRim(); smoothCaretCtl.bumpMetricsEpoch(); smoothCaretCtl.queue(false, false, true); if (hasTt) { dirtyFlags.c = true; scheduleSync(); } } });
   const onWinStorage = (ev) => safe(() => { if (!destroyed && (ev?.key === STORAGE_PRISM_KEY || ev?.key === STORAGE_FILE_CFG_KEY)) { cfg = loadSettings(currentBaseConfig); markAllDirty(); applyRootAttrs(); scheduleSync(); } });
-  const onWpVars = () => safe(() => { if (!destroyed) { th.syncOverlay?.(isDarkTheme(), true); prismRimCtl.refreshWpSpec?.(); } });
+  const onWpVars = () => safe(() => { if (!destroyed) { syncTitleBarOv(false); prismRimCtl.refreshWpSpec?.(); } });
   const cPoll = () => { if (pollTimer !== null) { clearInterval(pollTimer); pollTimer = null; } };
   const onDocVisibilityChange = () => safe(() => {
     if (destroyed) return;
@@ -2096,6 +2109,7 @@ if (tgt === D.body || tgt === de()) {
 if (an === 'data-ag-pp-open') { runGuardedMut(() => syncBlurCss(tgt)); prismRimCtl.markDirty(); dirtyFlags.c = anyRelevant = true; continue; }
 if (an === 'data-ag-prism-wallpaper' || an === 'data-ag-prism-wallpaper-hole' || an === 'data-ag-wp-tint' || isHoleA(an)) { onWpVars(); dirtyFlags.r = anyRelevant = true; continue; }
 if (an === 'data-ag-prism-mode' || an === 'data-ag-cs-corners') { invRim(); dirtyFlags.c = true; }
+if (an === 'class' && (ga(de(), 'data-ag-cs-theme') === 'dark') !== isDarkTheme()) applyRootAttrs();
 dirtyFlags.t = anyRelevant = true;
 continue;
 }
@@ -2183,7 +2197,8 @@ if (anyRelevant && (O.values(dirtyFlags).some(Boolean) || dirtyTurboRoots.size >
 } catch {}
 };
 let rootObsHandle = null;
-// Never bind click/mousedown on D
+
+
 const CAP_PASSIVE = { capture: true, passive: true };
 const CARET_LISTENERS = 'keyup:1|mouseup:0|input:1|selectionchange:1|focusin:0|focusout:0|scroll:0|compositionupdate:1|compositionend:1'.split('|').map((s) => { const [e, c] = s.split(':'); return [e, onDocCaretEvent, c === '1' ? true : CAP_PASSIVE]; });
 const DOC_LISTENERS = [
@@ -2225,7 +2240,7 @@ clearWinBlur(); finishResizing(false); unmountCrab(); msLastHostSleep = false;
 safe(() => offIo?.disconnect?.()); offIo = null; offObs.clear(); raAll(OFF_A);
 crabRemoveAttrTimer = cT(crabRemoveAttrTimer);
 for (const t of pulseHealTimers) CT(t);
-pulseHealTimers.clear(); th.stop(); syncMotionOffStyle(false); streamChoreoCtl.disconnectStreamObserver();
+pulseHealTimers.clear(); syncMotionOffStyle(false); streamChoreoCtl.disconnectStreamObserver();
 cPoll();
 cancelHostEnhancerSync(); resetEnhancerDirty();
 storeDebounce = cT(storeDebounce) || null;
@@ -2326,6 +2341,7 @@ convAuraCanvasSize:ca?{width:ca.width,height:ca.height}:null,
 convAuraOptics:ca?.lastOptics?{...ca.lastOptics}:null,
 hasCrab:!!(msRoot&&msRoot[K_IC]),hasDualRig:!!msRig,hasSmoothCaret:!!qs(D,'.ag-cs-smooth-caret'),
 hasPulseBridge:!!pulseBridgeInst?.getDebugState?.()?.attached,hasStreamObserver:streamChoreoCtl.hasStreamObserver(),
+titleBarOverlay:wMod('__agPrismTitleBarOverlay')?.getLastOverlay?.()||null,
 modelInfo:latestPrimaryModelInfo?{...latestPrimaryModelInfo}:null,perf:{...perfStats},
 };
 },
@@ -2348,7 +2364,6 @@ for (const s of 'placeholder|orch-active|model-overlay|aux-dual|overview-shell|p
 for (const a of 'has-sep,pv-warn,ag-sp-running,ag-no-thead'.split(',')) raAll('data-' + a);
 safe(() => { getDomBus()?.dispose?.(D, W); getMascotHop()?.dispose?.(D); for (const k of ['__agPrismFontCustomizer', '__agPrismReducedMotionGuard']) wMod(k)?.dispose?.(D); });
 rmAll(pfx('#ag-prism-', 'theme-toggle,overlay-portal,mascot-hop-style,periodic-picker-css,periodic-picker-root,custom-fonts-style,settings-ext-beta4-css,settings-v101-css,studio-v101-css,omni-css,motion-off-css,periodic-stub-css,project-partitions-css,part-hide-css,wallpaper-root,wallpaper-css,suggester-css') + ',.ag-prism-theme-toast,[data-ag-prism-partitions="1"],.ag-prism-mascot-hop-layer,.ag-pp-hold-ring,.ag-pp-mini-keycap,' + pfx('.ag-', 'omni-dock,omni-menu,prism-omni-menu,prism-omni-pane') + ',[data-ag-prism-omni-owned="1"],' + pfx('.ag-cs-', 'ctx-menu,ctx-toast,sb-more-wrap,code-fold-btn,nav-outline-popover,panel-row-glyph,orbital-backdrop,home-panel,home-panel-seat,liftoff-veil,sidebar-glide-pill,pill-glide,conv-aura-host,conv-glow,prism-rim-cv,model-glyph,thinking-spark,perf-backdrop') + ',' + S_OEB + ',.ag-v2-habitat-prop,#' + SETTINGS_SEC_ID);
-th.dispose();
 if (D.body) { ra(D.body, 'data-ag-cs-theme'); ra(D.body, 'data-ag-cs-theme-override'); }
 const html = de();
 if (html) {
@@ -2357,7 +2372,7 @@ for (const s of 'style|theme|theme-override|palette|light-preset|motion|ignore-r
 for (const s of '|thought-view|omni|link-target|sidebar-studio|sidebar-host-sync|project-partitions'.split('|')) ra(html, 'data-ag-prism' + (s ? '-' + s : ''));
 rp(html, '--ag-spring-sidebar-ease'); rp(html, '--ag-spring-sidebar-dur');
 }
-th.syncOverlay?.(null, 1);
+syncTitleBarOv(true);
 },
 };
 W.__agPrism = W.__agClaudeStyle = prismRuntimeApi;

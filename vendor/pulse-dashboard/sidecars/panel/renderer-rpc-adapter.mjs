@@ -463,7 +463,7 @@ function buildRendererRpcParams(method, body = {}) {
       if (typeof body?.lastStepSig === 'string' && body.lastStepSig.length > 0 && body.lastStepSig.length <= 512) safeParams.lastStepSig = body.lastStepSig;
     }
   } else if (method === 'RetrieveUserQuotaSummary') {
-    safeParams.forceRefresh = Boolean(body?.forceRefresh);
+    safeParams.forceRefresh = body?.forceRefresh === true;
   } else if (method === 'GetAllCascadeTrajectories') {
     const rawMax = Number(body?.maxEntries);
     if (Number.isInteger(rawMax) && rawMax >= 1 && rawMax <= 4096) safeParams.maxEntries = rawMax;
@@ -1036,7 +1036,7 @@ if (params.method === 'GetAllCascadeTrajectories' && params.signalsOnly) {
 let ls = findLs(false);
 if (!ls) return { ok: false, error: 'renderer_ls_unavailable' };
 if (params.method === 'Probe') return { ok: true, data: { available: true } };
-const execWithLs = async (activeLs) => {
+const execWithLs = async (activeLs, retry = false) => {
   if (params.method === 'GetUserStatus') {
     const r = await activeLs.getUserStatus({});
     const us = (r && r.userStatus) || {};
@@ -1060,7 +1060,7 @@ const execWithLs = async (activeLs) => {
     };
   }
   if (params.method === 'RetrieveUserQuotaSummary') {
-    const r = await activeLs.retrieveUserQuotaSummary(params.forceRefresh ? { forceRefresh: true } : {});
+    const r = await activeLs.retrieveUserQuotaSummary(!retry && params.forceRefresh ? { forceRefresh: true } : {});
     const root = (r && r.response) || r || {};
     const groups = Array.isArray(root.groups) ? root.groups.map((g) => ({
       displayName: g && g.displayName,
@@ -1407,7 +1407,7 @@ try {
   if (firstRes && !firstRes.ok && usedCache && firstRes.error === 'renderer_summaries_unavailable') {
     clearCachedLs();
     const retryLs = findLs(true);
-    if (retryLs && retryLs !== ls) return await execWithLs(retryLs);
+    if (retryLs && retryLs !== ls) return await execWithLs(retryLs, true);
   }
   return firstRes;
 } catch (err) {
@@ -1416,7 +1416,7 @@ try {
     const retryLs = findLs(true);
     if (retryLs && retryLs !== ls) {
       try {
-        return await execWithLs(retryLs);
+        return await execWithLs(retryLs, true);
       } catch (retryErr) {
         return { ok: false, error: String((retryErr && retryErr.message) || retryErr || 'renderer_rpc_failed') };
       }

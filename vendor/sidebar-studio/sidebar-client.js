@@ -1189,16 +1189,11 @@
       }
 
       const allowedMcpSpecs = [];
-      const allowedMcpToolNames = [];
       for (let i = 0; i < hostCapabilities.mcps.length; i++) {
         const m = hostCapabilities.mcps[i];
         if (!allowedMcpSet.has(m.serverName.toLowerCase())) continue;
         if (m.spec) {
           allowedMcpSpecs.push(stripProtoMeta(m.spec));
-          for (let j = 0; j < m.toolNames.length; j++) {
-            allowedMcpToolNames.push(`mcp_${m.serverName}_${m.toolNames[j]}`);
-            allowedMcpToolNames.push(m.toolNames[j]);
-          }
         }
       }
       const allowMcp = !zeroTools && allowedMcpSpecs.length > 0;
@@ -1236,19 +1231,16 @@
       const toolNames = [];
       if (!zeroTools) {
         if (allowWeb) {
-          toolNames.push('search_web', 'read_url_content');
+          toolNames.push('search_web');
         }
         if (allowImage) {
           toolNames.push('generate_image');
         }
         if (allowFiles) {
-          toolNames.push('read_file', 'view_file', 'write_file', 'write_to_file', 'edit_file', 'list_dir');
+          toolNames.push('read_file', 'write_file', 'edit_file');
         }
         if (allowSchedule) {
           toolNames.push('schedule');
-        }
-        if (allowMcp) {
-          toolNames.push('call_mcp_tool', 'list_resources', 'read_resource', ...allowedMcpToolNames);
         }
       }
 

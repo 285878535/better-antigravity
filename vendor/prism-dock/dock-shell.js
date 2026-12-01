@@ -150,7 +150,8 @@ function createDockShell(io={}){
   let tit=null,thB=null,pnB=null,pkB=null,clB=null;
   let qEl=null,cBtn=null,mPill=null,addB=null;
   let main=null,rail=null,tip=null,modL=null,tstL=null;
-  let trB=null,obs=null,thObs=null,raf=0,rzRaf=0,tWait=false,tipT=0,closeT=0,inStoreSync=false;
+  let trB=null,thC=null,obs=null,thObs=null,raf=0,rzRaf=0,tWait=false,tipT=0,closeT=0,inStoreSync=false;
+  const getTh=()=>(!thC&&!dead&&D&&(thC=ok(()=>(G.__agPrismThemeToggle||W?.__agPrismThemeToggle)?.mountForDock?.({W,D,S,sa,patchConfig,ok,isDead:()=>dead}))||null),thC);
   const iCss=isStr(io.cssText)?io.cssText:'';
   const clns=[],gT=new Set(),tT=new Set(),rBtns=new Map();
   const cfg0={...DEFAULT_CONFIG,...(isObj(io.config)?normPatch(io.config):null)};
@@ -503,22 +504,19 @@ function createDockShell(io={}){
     patchConfig({themeOverride:nextOv});
     return{mode:S.config.themeOverride,resolvedTheme:S.theme};
   }
+  const aO=(v)=>v==='dark'||v==='light'||v==='auto',aT=(v)=>v==='dark'||v==='light';
   const onHostThemeAttr=()=>{
     if(dead||!D?.documentElement)return;
-    const h=D.documentElement;
-    const attrOv=h.getAttribute?.('data-ag-cs-theme-override');
-    const attrTh=h.getAttribute?.('data-ag-cs-theme');
-    if(attrOv==='dark'||attrOv==='light'||attrOv==='auto')syncHostTheme(attrOv,attrTh);
-    else if(attrTh==='dark'||attrTh==='light'){
-      const nextOv=S.config.themeOverride==='auto'?'auto':attrTh;
-      syncHostTheme(nextOv,attrTh);
-    }else thm();
+    const h=D.documentElement,ov=h.getAttribute?.('data-ag-cs-theme-override'),th=h.getAttribute?.('data-ag-cs-theme');
+    if(aO(ov))syncHostTheme(ov,th);
+    else if(aT(th))syncHostTheme(S.config.themeOverride==='auto'?'auto':th,th);
+    else return thm();
+    getTh()?.sync();
   };
   const onThemeSwitch=(ev)=>{
     if(dead)return;
-    const d=isObj(ev?.detail)?ev.detail:{};
-    const ov=d.mode||d.themeOverride,eff=d.resolvedTheme||d.effectiveTheme;
-    if(ov==='dark'||ov==='light'||ov==='auto'||eff==='dark'||eff==='light')syncHostTheme(ov,eff);
+    const d=isObj(ev?.detail)?ev.detail:{},ov=d.mode||d.themeOverride,eff=d.resolvedTheme||d.effectiveTheme;
+    if(aO(ov)||aT(eff))syncHostTheme(ov,eff);
     else onHostThemeAttr();
   };
   const buildUi=()=>{
@@ -587,9 +585,10 @@ function createDockShell(io={}){
       trB=bt('ag-prism-dock-trigger',{'data-testid':'ag-prism-dock-trigger','data-ag-no-i18n':'1','data-ag-owned':'1',[AL]:tt,title:tt,'aria-expanded':yn(S.open),[OPEN]:S.open?'1':'0',onClick:(e)=>{e?.preventDefault?.();e?.stopPropagation?.();toggle();}},ic('prism',18));
     }else sas(trB,{'aria-expanded':yn(S.open),[OPEN]:S.open?'1':'0'});
     const ov=qs(bar,'[data-testid="toggle-overview-panel"]');
-    const thT=qs(bar,'#ag-prism-theme-toggle');
     if(ov&&ov.parentNode===bar){if(!isPrev(bar,trB,ov))bar.insertBefore(trB,ov);}
     else if(trB.parentNode!==bar)bar.appendChild(trB);
+    getTh()?.sync();
+    const thT=qs(bar,'#ag-prism-theme-toggle');
     if(thT&&thT.parentNode===bar&&!isPrev(bar,thT,trB))bar.insertBefore(thT,trB);
     return true;
   };
@@ -624,7 +623,7 @@ function createDockShell(io={}){
       trig();
       ok(()=>{
         obs=new W.MutationObserver(()=>{
-          if(dead||tWait||trB?.isConnected)return;
+          if(dead||tWait||(trB?.isConnected&&(!thC||thC.hasBtn())))return;
           tWait=true;
           const run=()=>{tWait=false;raf=0;if(!dead)trig();};
           raf=isFn(W?.requestAnimationFrame)?W.requestAnimationFrame(run):setTimeout(run,16);
@@ -679,14 +678,14 @@ function createDockShell(io={}){
     if(dead)return;
     close({immediate:true});
     dead=true;clrCloseT();
-    if(raf){ok(()=>(isFn(W?.cancelAnimationFrame)?W.cancelAnimationFrame:clearTimeout)(raf));raf=0;}
-    if(rzRaf){ok(()=>(isFn(W?.cancelAnimationFrame)?W.cancelAnimationFrame:clearTimeout)(rzRaf));rzRaf=0;}
+    const cAF=(id)=>{if(id)ok(()=>(isFn(W?.cancelAnimationFrame)?W.cancelAnimationFrame:clearTimeout)(id));return 0;};
+    raf=cAF(raf);rzRaf=cAF(rzRaf);
     tWait=false;clrT(tT);
-    if(obs){ok(()=>obs.disconnect());obs=null;}
-    if(thObs){ok(()=>thObs.disconnect());thObs=null;}
+    for(const o of[obs,thObs])if(o)ok(()=>o.disconnect());
+    obs=thObs=null;
     if(bound)setEv(false);
     B.disposeWindowRpcs?.(W);
-    ok(()=>{trB?.remove?.();host?.remove?.();D?.getElementById?.(TRIG_CSS_ID)?.remove?.();});
+    ok(()=>{thC?.dispose?.();thC=null;trB?.remove?.();host?.remove?.();D?.getElementById?.(TRIG_CSS_ID)?.remove?.();});
     trB=host=sr=null;mnt=false;
   }
   if(D)init();

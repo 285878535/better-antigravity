@@ -43,6 +43,7 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
   function readCompiledTelemetryAssets(opts = null) {
     const rels = [
       'vial-core.js',
+      'vendor/pulse-dashboard/capsule-skin.js',
       'pulse-vial-bridge.js',
       'vendor/pulse-dashboard/inline-fallback.js',
     ];
@@ -63,10 +64,10 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
       fileEntries,
       opts,
       compileFn: () => {
-        const vialMin = minifySingleSource(fs.readFileSync(absPaths[0], 'utf8'), { allowMemberProps: false });
-        const bridgeMin = minifySingleSource(minifyEmbeddedCssTemplate(fs.readFileSync(absPaths[1], 'utf8')), { allowMemberProps: false });
-        const fallbackMin = minifySingleSource(minifyEmbeddedCssTemplate(fs.readFileSync(absPaths[2], 'utf8')), { allowMemberProps: false });
-        const minRuntime = [vialMin, bridgeMin, fallbackMin].join(';\n');
+        const minRuntime = absPaths.map(assetPath => {
+          const source = fs.readFileSync(assetPath, 'utf8');
+          return minifySingleSource(minifyEmbeddedCssTemplate(source), { allowMemberProps: false });
+        }).join(';\n');
         const codeHash = computeHash(minRuntime);
         return { minRuntime, codeHash };
       },
@@ -112,7 +113,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
           }
         });
       } catch {}
-      for (const k of ['__agPrismTelemetry','__agVialCore','__agCsPulseVialBridge','__agCsPulseBridgeInst']) {
+      for (const k of ['__agPrismTelemetry','__agVialCore','__agPrismCapsuleSkin','__agCsPulseVialBridge','__agCsPulseBridgeInst']) {
         try { delete window[k]; } catch {}
         try { delete globalThis[k]; } catch {}
       }

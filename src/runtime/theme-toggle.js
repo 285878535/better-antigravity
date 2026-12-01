@@ -32,7 +32,7 @@
     const sp = (e, k, v) => e?.style?.setProperty?.(k, v);
     const gp = (e, k) => e?.style?.getPropertyValue?.(k) || '';
 
-    let sn = null, gn = 0, pd = null, gT = 0, tT = 0, lp = 0, ld = 0, bt = null, idEl = null, idHad = false, ovKey = '';
+    let sn = null, gn = 0, pd = null, gT = 0, tT = 0, lp = 0, ld = 0, bt = null, idEl = null, idHad = false;
     const ov = () => gC().themeOverride || 'auto';
     const rdC = (e) => TC.filter((c) => clHas(e, c));
     const hd = (a, b) => !(a.length ? a : b).some((c) => c.includes('l'));
@@ -72,31 +72,6 @@
         if (au) { idEl = null; idHad = false; }
       }
       if (au) sn = null;
-    };
-
-    const toHex = (raw) => {
-      const s = String(raw || '').trim();
-      if (/^#[0-9a-f]{6}$/i.test(s)) return s;
-      const m = /^rgba?\(/i.test(s) && s.match(/[\d.]+/g);
-      return m?.[2] && !(m[3] <= 0) ? '#' + ((1 << 24) | (+m[0] << 16) | (+m[1] << 8) | +m[2]).toString(16).slice(1) : '';
-    };
-
-    const syncOverlay = (d = dk(), force) => {
-      const en = (force || !isD()) && W?.electronNative;
-      if (!en?.setTitleBarOverlay || en.customWindowControls === true) return;
-      const h = de(), dark = d == null ? hd(rdC(D.body), rdC(h)) : !!d, wpA = 'data-ag-prism-wallpaper', ovP = '--ag-wp-titlebar-overlay-';
-      let bg = '', fg = '';
-      try {
-        const cs = W.getComputedStyle?.(h), g = (k) => toHex(cs.getPropertyValue(k));
-        if (cs) {
-          bg = !isD() && h?.getAttribute?.(wpA) === 'on' && h.getAttribute(wpA + '-hole') !== '1' ? g(ovP + 'bg') : '';
-          fg = bg ? g(ovP + 'fg') : (bg = g('--sidebar'), g('--secondary-foreground'));
-        }
-      } catch {}
-      const color = bg || (dark ? '#09090B' : '#E8EEF6'), symbolColor = fg || (dark ? '#FAFAFA' : '#18181B');
-      const k = color + symbolColor;
-      if (k === ovKey) return;
-      try { en.setTitleBarOverlay({ color, symbolColor }); ovKey = k; } catch {}
     };
 
     const syncBtn = () => {
@@ -200,7 +175,7 @@
       if (!bt) {
         const b = D.createElement('button');
         const mk = (t, a) => {
-          const n = D.createElementNS('http://www.w3.org/2000/svg', t);
+          const n = typeof D.createElementNS === 'function' ? D.createElementNS('http://www.w3.org/2000/svg', t) : D.createElement(t);
           for (const k in a) sA(n, k, a[k]);
           return n;
         };
@@ -210,10 +185,8 @@
         b.id = 'ag-prism-theme-toggle';
         b.type = 'button';
         sA(b, 'data-ag-owned', 1);
-        s.append(
-          mk('path', { class: 'ag-th-moon', d: 'M20.2 12A6.2 6.2 0 0 1 12.4 4.2a7.8 7.8 0 1 0 7.8 7.8z' }),
-          mk('path', { class: 'ag-th-sun', d: 'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 4v1.8m0 12.4V20M4 12h1.8m12.4 0H20M6.3 6.3l1.3 1.3m8.8 8.8 1.3 1.3m0-11.4-1.3 1.3M7.6 16.4l-1.3 1.3' })
-        );
+        s.appendChild(mk('path', { class: 'ag-th-moon', d: 'M20.2 12A6.2 6.2 0 0 1 12.4 4.2a7.8 7.8 0 1 0 7.8 7.8z' }));
+        s.appendChild(mk('path', { class: 'ag-th-sun', d: 'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 4v1.8m0 12.4V20M4 12h1.8m12.4 0H20M6.3 6.3l1.3 1.3m8.8 8.8 1.3 1.3m0-11.4-1.3 1.3M7.6 16.4l-1.3 1.3' }));
         b.appendChild(s);
         b.onpointerdown = (e) => { if (!e.button) { ld = 0; clr(); lp = ST(() => { lp = 0; ld = 1; au(); }, 550); } };
         b.onpointerup = b.onpointercancel = b.onpointerleave = clr;
@@ -238,16 +211,34 @@
       pd = null;
       de()?.classList?.remove?.(NT);
       if (full) {
+        try { bt?.remove?.(); qs('.ag-prism-theme-toast')?.remove?.(); } catch {}
         bt = null;
-        ovKey = '';
         dom('auto');
         try { if (W.__agPrismToggleTheme === tg) delete W.__agPrismToggleTheme; } catch {}
       }
     };
 
     W.__agPrismToggleTheme = tg;
-    return { ov, dk, dom, syncBtn, syncOverlay, mount, hasBtn: () => Boolean(bt && bt.isConnected), stop, dispose: () => stop(true) };
+    return { ov, dk, dom, syncBtn, mount, hasBtn: () => Boolean(bt && bt.isConnected), stop, dispose: () => stop(true) };
   }
 
-  return { createThemeToggleController };
+  function mountForDock({ W, D, S, sa, patchConfig, ok, isDead }) {
+    const ctl = createThemeToggleController({
+      W, D, gC: () => S.config,
+      sO: (v) => { S.config.themeOverride = v; ok(() => W?.__agPrism?.sync?.({ themeOverride: v })); },
+      gL: () => S.lang || S.config.language || 'en', isD: isDead,
+      mR: () => !S.config.ignoreReducedMotion && !!ok(() => W.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches),
+      aR: () => { ctl.dom(S.config.themeOverride || 'auto', D.documentElement); ctl.syncBtn(); },
+      eO: (v) => patchConfig({ themeOverride: v }, { rerender: false }),
+      oT: () => ok(() => W?.__agPrism?.syncHostEnhancer?.()),
+      gM: (fn) => fn(), sA: sa,
+    });
+    return {
+      sync: (m = 1) => { ok(() => ctl.dom(S.config.themeOverride || 'auto', D.documentElement)); if (m) ok(() => ctl.mount()); ok(() => ctl.syncBtn()); },
+      hasBtn: () => ctl.hasBtn(),
+      dispose: () => ctl.dispose(),
+    };
+  }
+
+  return { createThemeToggleController, mountForDock };
 });

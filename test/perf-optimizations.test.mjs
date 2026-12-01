@@ -318,8 +318,9 @@ test('perf guard 7: style.css & omni-client have zero :has(), unscoped ::highlig
   assert.equal(css.includes('*:nth-last-child('), false, 'autoscroll-viewport must not use backward positional *:nth-last-child');
 
   const omniSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'omni-viewer', 'omni-client.js'), 'utf8');
-  assert.ok(omniSrc.includes("':root::highlight(ag-omni-url)"), 'omni-client ::highlight rules must anchor to :root');
-  assert.ok(omniSrc.includes("':root::highlight(ag-omni-path)"), 'omni-client ::highlight rules must anchor to :root');
+  assert.ok(omniSrc.includes(':root::highlight(ag-omni-url)'), 'omni-client ::highlight rules must anchor to :root');
+  assert.ok(omniSrc.includes(':root::highlight(ag-omni-path)'), 'omni-client ::highlight rules must anchor to :root');
+  assert.equal(/(?:^|['"`\s])::highlight\(/m.test(omniSrc), false, 'omni-client must have zero unscoped ::highlight() rules');
 });
 
 test('perf guard 8: stream-choreography slices bulk syncWorkedForAutoUnfold clicks per frame and cancels on session swap', () => {

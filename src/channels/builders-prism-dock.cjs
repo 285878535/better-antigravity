@@ -133,6 +133,7 @@ const PRISM_DOCK_JS_FILES = Object.freeze([
   'vendor/prism-dock/dock-tab-ai.js',
   'vendor/prism-dock/dock-tab-system-about.js',
   'vendor/prism-dock/dock-tab-system.js',
+  'src/runtime/theme-toggle.js',
   'vendor/prism-dock/dock-shell.js',
 ]);
 
@@ -300,7 +301,9 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       try { (window.__agPrismDock || globalThis.__agPrismDock)?.destroy?.(); } catch {}
       try { document.querySelector?.('[data-testid="ag-prism-dock-host"]')?.remove?.(); } catch {}
       try { document.querySelector?.('[data-testid="ag-prism-dock-trigger"]')?.remove?.(); } catch {}
-      for (const k of ['__agPrismDock', '__agPrismDockBridges', '__agPrismDockStore', '__agPrismDockUiKit', '__agPrismDockI18n', '__agPrismDockModules', '__agPrismDockWeProps', '__agPrismDockCssText', '__agPrismDockCodeHash']) {
+      try { document.getElementById?.('ag-prism-theme-toggle')?.remove?.(); } catch {}
+      try { document.querySelectorAll?.('.ag-prism-theme-toast')?.forEach?.((n) => n.remove()); } catch {}
+      for (const k of ['__agPrismDock', '__agPrismDockBridges', '__agPrismDockStore', '__agPrismDockUiKit', '__agPrismDockI18n', '__agPrismDockModules', '__agPrismDockWeProps', '__agPrismDockCssText', '__agPrismDockCodeHash', '__agPrismThemeToggle', '__agPrismToggleTheme']) {
         try { delete window[k]; } catch {}
         try { delete globalThis[k]; } catch {}
       }

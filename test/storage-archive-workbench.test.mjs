@@ -1661,6 +1661,8 @@ test('PR #206: isWindowsHostSidecarJobObject uses path.win32.basename cross-plat
     );
     assert.equal(resWatcher.spawned, true);
     assert.equal(resWatcher.method, 'watcher-handoff');
+    arch.clearPendingArchiveTask(archiveDir);
+    arch.clearActiveArchiveTask(archiveDir);
 
     // Coordinator & action propagation of watcherRequired
     const fakeUpd = {
@@ -1716,6 +1718,165 @@ test('PR #206: isWindowsHostSidecarJobObject uses path.win32.basename cross-plat
     assert.equal(archiveActionRes.watcherRequired, true);
     assert.equal(archiveActionRes.method, 'watcher-required');
     assert.equal(archiveActionRes.error, storageMsgs.getStorageMessage('watcherRequiredWin32Sidecar', 'zh-CN'));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('N4 archive lock prevents Windows PID-reuse permanent deadlock via TTL and process image verification', async () => {
+  const { handleStorageAction } = await import('../src/daemon/storage-guard-actions.mjs');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-prism-n4-lock-'));
+  try {
+    const convDir = path.join(tmpRoot, 'conversations');
+    const archiveDir = path.join(tmpRoot, 'archive');
+    fs.mkdirSync(convDir, { recursive: true });
+    fs.mkdirSync(archiveDir, { recursive: true });
+
+    // 1) isArchiveOwnerProcessAlive verifies Windows image name (node/antigravity/agy vs NVIDIA Overlay.exe)
+    assert.equal(
+      arch.isArchiveOwnerProcessAlive(4321, {
+        platform: 'win32',
+        isPidAliveFn: () => true,
+        queryImageNameFn: () => 'node.exe',
+      }),
+      true
+    );
+    assert.equal(
+      arch.isArchiveOwnerProcessAlive(4321, {
+        platform: 'win32',
+        isPidAliveFn: () => true,
+        queryImageNameFn: () => 'Antigravity.exe',
+      }),
+      true
+    );
+    assert.equal(
+      arch.isArchiveOwnerProcessAlive(4321, {
+        platform: 'win32',
+        isPidAliveFn: () => true,
+        queryImageNameFn: () => 'NVIDIA Overlay.exe',
+      }),
+      false
+    );
+
+    // 2) inspectActiveArchiveTask cleans up .archive-task-active.json when Windows PID was reused by NVIDIA Overlay.exe
+    const activePath = path.join(archiveDir, '.archive-task-active.json');
+    arch.writeActiveArchiveTask(archiveDir, { action: 'archive-and-restart', pid: 4321 });
+    assert.equal(fs.existsSync(activePath), true);
+    const reusedRes = arch.inspectActiveArchiveTask(archiveDir, {
+      platform: 'win32',
+      isPidAliveFn: () => true,
+      queryImageNameFn: () => 'NVIDIA Overlay.exe',
+    });
+    assert.equal(reusedRes.active, false);
+    assert.equal(reusedRes.reason, 'pid_dead_or_reused');
+    assert.equal(reusedRes.cleaned, true);
+    assert.equal(fs.existsSync(activePath), false);
+
+    // 3) inspectActiveArchiveTask expires .archive-task-active.json past TTL (even if node.exe PID is alive)
+    arch.writeActiveArchiveTask(archiveDir, { action: 'archive-and-restart', pid: 4321 });
+    const rawActive = JSON.parse(fs.readFileSync(activePath, 'utf8'));
+    rawActive.startedAt = new Date(Date.now() - arch.ARCHIVE_LOCK_TTL_MS - 5000).toISOString();
+    fs.writeFileSync(activePath, JSON.stringify(rawActive), 'utf8');
+    const expiredRes = arch.inspectActiveArchiveTask(archiveDir, {
+      platform: 'win32',
+      isPidAliveFn: () => true,
+      queryImageNameFn: () => 'node.exe',
+    });
+    assert.equal(expiredRes.active, false);
+    assert.equal(expiredRes.reason, 'ttl_expired');
+    assert.equal(expiredRes.cleaned, true);
+    assert.equal(fs.existsSync(activePath), false);
+
+    // 4) Stale .archive.lock held by a reused Windows PID is automatically cleared so archiveConversations does not deadlock
+    const subId = '11111111-2222-4333-8444-555555555555';
+    const subDbPath = path.join(convDir, `${subId}.db`);
+    fs.writeFileSync(subDbPath, 'sqlite-mock', 'utf8');
+    const oldDate = new Date(Date.now() - 5 * 3600 * 1000);
+    fs.utimesSync(subDbPath, oldDate, oldDate);
+    arch.saveCatalogIndex(archiveDir, {
+      [subId]: {
+        stepCount: 1,
+        lastModifiedTime: oldDate.toISOString(),
+        subagent: true,
+        parentId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+      },
+    });
+    const dotLockPath = path.join(archiveDir, '.archive.lock');
+    fs.writeFileSync(dotLockPath, JSON.stringify({ pid: 9876, startedAt: new Date().toISOString() }), 'utf8');
+    const archiveRes = arch.archiveConversations({
+      convDir,
+      archiveDir,
+      mode: 'subagents',
+      subagentMaxAgeHours: 2,
+      checkRunning: () => false,
+      lockOpts: {
+        platform: 'win32',
+        isPidAliveFn: () => true,
+        queryImageNameFn: () => 'NVIDIA Overlay.exe',
+      },
+    });
+    assert.equal(archiveRes.ok, true);
+    assert.equal(archiveRes.movedCount, 1);
+    assert.equal(fs.existsSync(dotLockPath), false);
+
+    // 5) handleStorageAction clears PID-reused .archive-task-active.json instead of returning ARCHIVE_IN_PROGRESS,
+    //    while still blocking genuinely live node.exe archive task
+    const fakeUpd = {
+      rootDir: ROOT,
+      _storageGuardStateFile: path.join(tmpRoot, 'guard.json'),
+      _archiveActionInFlight: false,
+      _archiveScheduledAt: 0,
+      getCdp: () => ({ readConfig: () => ({}) }),
+      getSessions: () => new Map(),
+      telemetry: {
+        getWarmReaderSummaries: () => ({}),
+        getDiscoveredSubagents: () => new Map(),
+        getStoreSessions: () => new Map(),
+        flushUsageDiskCache: () => {},
+      },
+      invalidateStorageHealthCache: () => {},
+    };
+    arch.writeActiveArchiveTask(archiveDir, { action: 'archive-and-restart', pid: 4321 });
+    const unblockedRes = await handleStorageAction(
+      fakeUpd,
+      'archive-and-restart',
+      {
+        convDir,
+        archiveDir,
+        forceBusy: true,
+        skipUsageSnapshot: true,
+        summaries: new Map(),
+        lsMemoryMb: 0,
+        activeLockCheckOpts: {
+          platform: 'win32',
+          isPidAliveFn: () => true,
+          queryImageNameFn: () => 'NVIDIA Overlay.exe',
+        },
+        detectHost: async () => ({ pid: 0, exePath: '' }),
+        spawnHook: () => ({ spawned: true, method: 'mock-spawn' }),
+      },
+      { confirm: true, lang: 'en' }
+    );
+    assert.equal(unblockedRes.ok, true);
+    assert.equal(fs.existsSync(activePath), false);
+
+    arch.writeActiveArchiveTask(archiveDir, { action: 'archive-and-restart', pid: 4321 });
+    const blockedRes = await handleStorageAction(
+      fakeUpd,
+      'archive-and-restart',
+      {
+        convDir,
+        archiveDir,
+        activeLockCheckOpts: {
+          platform: 'win32',
+          isPidAliveFn: () => true,
+          queryImageNameFn: () => 'node.exe',
+        },
+      },
+      { confirm: true, lang: 'en' }
+    );
+    assert.equal(blockedRes.ok, false);
+    assert.equal(blockedRes.code, 'ARCHIVE_IN_PROGRESS');
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

@@ -3292,14 +3292,34 @@ test('v2 sidebar-client dynamically resolves plugin/MCP whitelists and honors Pu
   assert.equal(disc1.mcp.servers[0].$typeName, undefined);
   assert.equal(spec1.cascadeConfig.plannerConfig.toolConfig.mcp.forceDisable, false);
   assert.equal(spec1.cascadeConfig.plannerConfig.toolConfig.generateImage.forceDisable, true);
-  assert.ok(spec1.config.value.toolNames.includes('mcp_notes-mcp_search_notes'));
+  assert.equal(spec1.config.value.toolNames.includes('call_mcp_tool'), false);
+  assert.equal(spec1.config.value.toolNames.includes('list_resources'), false);
+  assert.equal(spec1.config.value.toolNames.includes('read_resource'), false);
+  assert.equal(spec1.config.value.toolNames.includes('mcp_notes-mcp_search_notes'), false);
+  assert.equal(spec1.config.value.toolNames.includes('search_notes'), false);
+  assert.equal(spec1.config.value.toolNames.includes('read_url_content'), false);
+  assert.equal(spec1.config.value.toolNames.includes('view_file'), false);
+  assert.equal(spec1.config.value.toolNames.includes('write_to_file'), false);
+  assert.equal(spec1.config.value.toolNames.includes('list_dir'), false);
+
+  // 1b) Spark 模式开启 webSearch + fileAccess + allowedMcps 时，toolNames 仅保留宿主注册表合法工具名
+  activePolicy.spark.webSearch = true;
+  activePolicy.spark.fileAccess = true;
+  activePolicy.spark.allowedMcps = ['notes-mcp'];
+  await win.__agPrismSidebarHostOps.reserveSession({
+    idempotencyKey: 'wl-spark:r', scopeRef: 'scope-spark-1', kind: 'spark', title: 'WL-Spark', dirPath: 'C:/proj',
+  });
+  const specSpark = JSON.parse(JSON.stringify(startCalls[1].customAgentSpec));
+  assert.equal(specSpark.cascadeConfig.plannerConfig.toolConfig.mcp.forceDisable, false);
+  assert.equal(specSpark.cascadeConfig.plannerConfig.customizationDiscoveryConfig.mcp.servers[0].serverName, 'notes-mcp');
+  assert.deepEqual(specSpark.config.value.toolNames, ['search_web', 'generate_image', 'read_file', 'write_file', 'edit_file', 'schedule']);
 
   // 2) 开启 Pure zeroTools 后强制清空白名单与 toolNames，并打开 forceDisableToolCalling
   activePolicy.pure.zeroTools = true;
   await win.__agPrismSidebarHostOps.reserveSession({
     idempotencyKey: 'wl-2:r', scopeRef: 'scope-knowledge-default', kind: 'knowledge', title: 'Zero', dirPath: '',
   });
-  const spec2 = JSON.parse(JSON.stringify(startCalls[1].customAgentSpec));
+  const spec2 = JSON.parse(JSON.stringify(startCalls[2].customAgentSpec));
   assert.equal(spec2.cascadeConfig.plannerConfig.toolConfig.forceDisableToolCalling, true);
   assert.equal(spec2.cascadeConfig.plannerConfig.toolConfig.mcp.forceDisable, true);
   assert.deepEqual(spec2.config.value.toolNames, []);

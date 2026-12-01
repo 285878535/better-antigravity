@@ -9,6 +9,7 @@ import { createSettingsMiniDom, assertCssHygiene } from './helpers/mini-dom.mjs'
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..');
 const { createThemeToggleController } = require(path.join(ROOT, 'src', 'runtime', 'theme-toggle.js'));
+const titleBarOverlayMod = require(path.join(ROOT, 'src', 'runtime', 'titlebar-overlay.js'));
 
 function makeControllerHarness({
   initialOverride = 'auto',
@@ -139,9 +140,10 @@ test('1. dom() synchronizes inner div.h-full.w-full.dark across light/dark/auto 
   assert.equal(inner.classList.contains('dark'), true, 'dispose() must restore inner .dark state');
 });
 
-test('2. syncOverlay() normalizes hex/rgb/fallback colors, deduplicates IPC, and respects customWindowControls', () => {
+test('2. titlebar-overlay SSOT normalizes hex/rgb/fallback colors, respects customWindowControls & teardown', () => {
   const overlayCalls = [];
-  const { ctl, setComputedVars } = makeControllerHarness({
+  const { doc, W, setComputedVars } = makeControllerHarness({
+    initialClass: 'theme-light',
     computedVars: { '--sidebar': '#e8eef6', '--secondary-foreground': 'rgb(51, 65, 85)' },
     electronNative: {
       customWindowControls: false,
@@ -149,33 +151,23 @@ test('2. syncOverlay() normalizes hex/rgb/fallback colors, deduplicates IPC, and
     },
   });
 
-  // 1) Light theme with hex + rgb
-  ctl.syncOverlay(false);
-  assert.deepEqual(overlayCalls, [{ color: '#e8eef6', symbolColor: '#334155' }]);
+  // 1) Light theme with hex + rgb in host mode (CSSOM readable)
+  titleBarOverlayMod.syncTitleBarOverlay({ win: W, doc, isDark: false, palette: 'host' });
+  assert.deepEqual(overlayCalls.at(-1), { color: '#e8eef6', symbolColor: '#334155' });
 
-  // 2) Deduplication: identical values must NOT trigger another IPC call
-  ctl.syncOverlay(false);
-  assert.equal(overlayCalls.length, 1, 'identical color/symbolColor must be deduplicated');
-
-  // 3) rgba solid + transparent alpha fallback
+  // 2) rgba solid + transparent alpha fallback
   setComputedVars({ '--sidebar': 'rgba(16, 16, 15, 1)', '--secondary-foreground': 'rgba(0, 0, 0, 0)' });
-  ctl.syncOverlay(true);
-  assert.deepEqual(overlayCalls.at(-1), { color: '#10100f', symbolColor: '#FAFAFA' });
+  titleBarOverlayMod.syncTitleBarOverlay({ win: W, doc, isDark: true, palette: 'host' });
+  assert.deepEqual(overlayCalls.at(-1), { color: '#10100f', symbolColor: '#fafafa' });
 
-  // 4) Empty / transparent values use exact light & dark fallbacks
+  // 3) Empty / transparent values use exact light & dark fallbacks
   setComputedVars({ '--sidebar': 'transparent', '--secondary-foreground': '' });
-  ctl.syncOverlay(false);
-  assert.deepEqual(overlayCalls.at(-1), { color: '#E8EEF6', symbolColor: '#18181B' });
-  ctl.syncOverlay(true);
-  assert.deepEqual(overlayCalls.at(-1), { color: '#09090B', symbolColor: '#FAFAFA' });
+  titleBarOverlayMod.syncTitleBarOverlay({ win: W, doc, isDark: false, palette: 'obsidian', lightPreset: 'crystal' });
+  assert.deepEqual(overlayCalls.at(-1), { color: '#e8eef6', symbolColor: '#334155' });
+  titleBarOverlayMod.syncTitleBarOverlay({ win: W, doc, isDark: true, palette: 'obsidian' });
+  assert.deepEqual(overlayCalls.at(-1), { color: '#09090b', symbolColor: '#c4c4ce' });
 
-  // 5) dispose() clears dedup cache key so a subsequent call writes again
-  const prevLen = overlayCalls.length;
-  ctl.dispose();
-  ctl.syncOverlay(true);
-  assert.equal(overlayCalls.length, prevLen + 1, 'stop(true)/dispose() must reset overlay dedup cache');
-
-  // 6) customWindowControls === true must skip setTitleBarOverlay completely
+  // 4) customWindowControls === true must skip setTitleBarOverlay completely
   const skippedCalls = [];
   const customHarness = makeControllerHarness({
     computedVars: { '--sidebar': '#09090B', '--secondary-foreground': '#C4C4CE' },
@@ -184,27 +176,13 @@ test('2. syncOverlay() normalizes hex/rgb/fallback colors, deduplicates IPC, and
       setTitleBarOverlay(opts) { skippedCalls.push(opts); },
     },
   });
-  customHarness.ctl.syncOverlay(true);
+  titleBarOverlayMod.syncTitleBarOverlay({ win: customHarness.W, doc: customHarness.doc, isDark: true, palette: 'obsidian' });
   assert.equal(skippedCalls.length, 0, 'customWindowControls === true must skip setTitleBarOverlay');
 
-  // 7) Destroyed / post-dispose force=true restores host overlay while unforced sync stays gated
-  const destroyCalls = [];
-  let destroyed = false;
-  const destroyHarness = makeControllerHarness({
-    initialClass: 'theme-light',
-    computedVars: { '--sidebar': '#E8EEF6', '--secondary-foreground': '#18181B' },
-    isD: () => destroyed,
-    electronNative: {
-      setTitleBarOverlay(opts) { destroyCalls.push(opts); },
-    },
-  });
-  destroyHarness.ctl.dom('dark', destroyHarness.doc.documentElement);
-  destroyed = true;
-  destroyHarness.ctl.dispose();
-  destroyHarness.ctl.syncOverlay(true);
-  assert.equal(destroyCalls.length, 0, 'unforced syncOverlay must remain skipped after destroyed=true');
-  destroyHarness.ctl.syncOverlay(null, true);
-  assert.deepEqual(destroyCalls, [{ color: '#E8EEF6', symbolColor: '#18181B' }], 'force=true after dispose() must restore host overlay from restored DOM/theme');
+  // 5) dispose() restores host native overlay colors
+  setComputedVars({ '--sidebar': '#E8EEF6', '--secondary-foreground': '#18181B' });
+  titleBarOverlayMod.dispose(doc, W);
+  assert.deepEqual(overlayCalls.at(-1), { color: '#e8eef6', symbolColor: '#18181b' });
 });
 
 test('3. style.css removes blue dot pseudo-element and aligns #ag-prism-theme-toggle, while dock-shell hosts ag-prism-dock-trigger CSS', () => {
@@ -231,14 +209,19 @@ test('3. style.css removes blue dot pseudo-element and aligns #ag-prism-theme-to
     /ag-prism-dock-trigger-css[\s\S]*\.ag-prism-dock-trigger\[data-testid="ag-prism-dock-trigger"\][\s\S]*width:28px;height:28px;[\s\S]*border-radius:6px!important;[\s\S]*width:18px;height:18px;[\s\S]*stroke-width:1\.8/,
     'dock-shell.js must inject unified 28x28, 6px radius, 18x18 SVG styles for ag-prism-dock-trigger'
   );
-  assert.ok(uiRuntimeSrc.includes('th.syncOverlay?.(dk);'), 'ui-runtime.js applyRootAttrs must invoke th.syncOverlay?.(dk)');
+  assert.ok(uiRuntimeSrc.includes('syncTitleBarOv(false)'), 'ui-runtime.js must invoke syncTitleBarOv(false) via unified titlebar-overlay SSOT');
   assert.ok(uiRuntimeSrc.includes("'ag-prism-wp-vars-updated'"), 'ui-runtime.js must bind ag-prism-wp-vars-updated listener');
+  const cdp = require(path.join(ROOT, 'cdp.js'));
+  const { CHANNEL_STATIC_SPECS } = require(path.join(ROOT, 'src', 'channels', 'registry.cjs'));
+  const dockSpec = CHANNEL_STATIC_SPECS.find((s) => s.id === 'prismDock');
+  assert.equal(cdp.RUNTIME_PARTS.includes('src/runtime/theme-toggle.js'), false, 'Ch1 RUNTIME_PARTS must offload theme-toggle.js to Ch20');
+  assert.ok(dockSpec?.files?.includes('src/runtime/theme-toggle.js'), 'Ch20 prismDock must own src/runtime/theme-toggle.js');
 });
 
 test('4. Wave F: 24x24 optically aligned SVG paths & wallpaper-aware TitleBarOverlay with hole/off/destroy fallback', () => {
   const overlayCalls = [];
   let destroyed = false;
-  const { doc, ctl, setComputedVars } = makeControllerHarness({
+  const { doc, W, ctl, setComputedVars } = makeControllerHarness({
     initialClass: 'theme-dark',
     isD: () => destroyed,
     computedVars: {
@@ -268,11 +251,11 @@ test('4. Wave F: 24x24 optically aligned SVG paths & wallpaper-aware TitleBarOve
   assert.ok(moon.getAttribute('d')?.includes('20.2 12') && moon.getAttribute('d')?.includes('4.2'), 'moon path must be calibrated to 24x24 optical center');
   assert.ok(sun.getAttribute('d')?.includes('M16 12a4 4') && sun.getAttribute('d')?.includes('V20'), 'sun path must be calibrated to 24x24 optical center');
 
-  // 2) Wallpaper on (no hole) prefers --ag-wp-titlebar-overlay-bg/fg
+  // 2) Wallpaper on (no hole) prefers --ag-wp-titlebar-overlay-bg/fg via unified titlebar-overlay
   const h = doc.documentElement;
   h.setAttribute('data-ag-prism-wallpaper', 'on');
-  ctl.syncOverlay(true, true);
-  assert.deepEqual(overlayCalls.at(-1), { color: '#1F2A38', symbolColor: '#F8FAFC' });
+  titleBarOverlayMod.syncTitleBarOverlay({ win: W, doc, isDark: true, palette: 'host' });
+  assert.deepEqual(overlayCalls.at(-1), { color: '#1f2a38', symbolColor: '#f8fafc' });
 
   // 3) Missing --ag-wp-titlebar-overlay-fg falls back to dark/light default symbol color (not --secondary-foreground)
   setComputedVars({
@@ -281,30 +264,30 @@ test('4. Wave F: 24x24 optically aligned SVG paths & wallpaper-aware TitleBarOve
     '--ag-wp-titlebar-overlay-bg': '#223344',
     '--ag-wp-titlebar-overlay-fg': '',
   });
-  ctl.syncOverlay(false, true);
-  assert.deepEqual(overlayCalls.at(-1), { color: '#223344', symbolColor: '#18181B' });
-  ctl.syncOverlay(true, true);
-  assert.deepEqual(overlayCalls.at(-1), { color: '#223344', symbolColor: '#FAFAFA' });
+  titleBarOverlayMod.syncTitleBarOverlay({ win: W, doc, isDark: false, palette: 'host' });
+  assert.deepEqual(overlayCalls.at(-1), { color: '#223344', symbolColor: '#18181b' });
+  titleBarOverlayMod.syncTitleBarOverlay({ win: W, doc, isDark: true, palette: 'host' });
+  assert.deepEqual(overlayCalls.at(-1), { color: '#223344', symbolColor: '#fafafa' });
 
   // 4) Hole state immediately reverts to native --sidebar / --secondary-foreground
   h.setAttribute('data-ag-prism-wallpaper-hole', '1');
-  ctl.syncOverlay(true, true);
-  assert.deepEqual(overlayCalls.at(-1), { color: '#0B0D14', symbolColor: '#C4C8D4' });
+  titleBarOverlayMod.syncTitleBarOverlay({ win: W, doc, isDark: true, palette: 'host' });
+  assert.deepEqual(overlayCalls.at(-1), { color: '#0b0d14', symbolColor: '#c4c8d4' });
 
   // 5) Clearing hole restores wallpaper overlay, turning wallpaper off reverts cleanly
   h.removeAttribute('data-ag-prism-wallpaper-hole');
-  ctl.syncOverlay(true, true);
-  assert.deepEqual(overlayCalls.at(-1), { color: '#223344', symbolColor: '#FAFAFA' });
+  titleBarOverlayMod.syncTitleBarOverlay({ win: W, doc, isDark: true, palette: 'host' });
+  assert.deepEqual(overlayCalls.at(-1), { color: '#223344', symbolColor: '#fafafa' });
   h.removeAttribute('data-ag-prism-wallpaper');
-  ctl.syncOverlay(true, true);
-  assert.deepEqual(overlayCalls.at(-1), { color: '#0B0D14', symbolColor: '#C4C8D4' });
+  titleBarOverlayMod.syncTitleBarOverlay({ win: W, doc, isDark: true, palette: 'host' });
+  assert.deepEqual(overlayCalls.at(-1), { color: '#0b0d14', symbolColor: '#c4c8d4' });
 
-  // 6) Destroyed + force=true ignores lingering wallpaper attrs and restores native host overlay
+  // 6) Teardown ignores lingering wallpaper attrs and restores native host overlay
   h.setAttribute('data-ag-prism-wallpaper', 'on');
-  ctl.syncOverlay(true, true);
-  assert.deepEqual(overlayCalls.at(-1), { color: '#223344', symbolColor: '#FAFAFA' });
+  titleBarOverlayMod.syncTitleBarOverlay({ win: W, doc, isDark: true, palette: 'host' });
+  assert.deepEqual(overlayCalls.at(-1), { color: '#223344', symbolColor: '#fafafa' });
   destroyed = true;
   ctl.dispose();
-  ctl.syncOverlay(null, true);
-  assert.deepEqual(overlayCalls.at(-1), { color: '#0B0D14', symbolColor: '#C4C8D4' });
+  titleBarOverlayMod.dispose(doc, W);
+  assert.deepEqual(overlayCalls.at(-1), { color: '#0b0d14', symbolColor: '#c4c8d4' });
 });
