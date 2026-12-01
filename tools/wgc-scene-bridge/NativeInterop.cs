@@ -19,9 +19,27 @@ internal static unsafe class NativeInterop
     public const long WS_SYSMENU = 0x00080000L;
     public const long WS_POPUP = 0x80000000L;
 
+    public const long WS_EX_TRANSPARENT = 0x00000020L;
     public const long WS_EX_TOOLWINDOW = 0x00000080L;
     public const long WS_EX_APPWINDOW = 0x00040000L;
     public const long WS_EX_NOACTIVATE = 0x08000000L;
+
+    public const int SM_CXSCREEN = 0;
+    public const int SM_CYSCREEN = 1;
+    public const int SM_XVIRTUALSCREEN = 76;
+    public const int SM_YVIRTUALSCREEN = 77;
+    public const int SM_CXVIRTUALSCREEN = 78;
+    public const int SM_CYVIRTUALSCREEN = 79;
+
+    public const uint EVENT_OBJECT_CREATE = 0x8000;
+    public const uint EVENT_OBJECT_SHOW = 0x8002;
+    public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+    public const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
+    public const int OBJID_WINDOW = 0;
+
+    public const uint WM_QUIT = 0x0012;
+    public const uint CLSCTX_INPROC_SERVER = 0x1;
+    public const uint COINIT_APARTMENTTHREADED = 0x2;
 
     public static readonly IntPtr HWND_BOTTOM = new(1);
 
@@ -51,8 +69,36 @@ internal static unsafe class NativeInterop
     public static readonly Guid IID_IGraphicsCaptureItemInterop = new("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356");
     public static readonly Guid IID_IGraphicsCaptureItem = new("79C3F95B-31F7-4EC2-A464-632EF5D30760");
     public static readonly Guid IID_IGraphicsCaptureSession3 = new("F2CDD966-22AE-5EA1-9596-3A289344C3BE");
+    public static readonly Guid CLSID_TaskbarList = new("56FDF344-FD6D-11d0-958A-006097C9A090");
+    public static readonly Guid IID_ITaskbarList3 = new("EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF");
 
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    public delegate void WinEventDelegate(
+        IntPtr hWinEventHook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MSG
+    {
+        public IntPtr hwnd;
+        public uint message;
+        public IntPtr wParam;
+        public IntPtr lParam;
+        public uint time;
+        public POINT pt;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT
@@ -148,6 +194,54 @@ internal static unsafe class NativeInterop
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool PostMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern int GetSystemMetrics(int nIndex);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetWinEventHook(
+        uint eventMin,
+        uint eventMax,
+        IntPtr hmodWinEventProc,
+        WinEventDelegate lpfnWinEventProc,
+        uint idProcess,
+        uint idThread,
+        uint dwFlags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetMessageW(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool TranslateMessage(ref MSG lpMsg);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr DispatchMessageW(ref MSG lpMsg);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool PostThreadMessageW(uint idThread, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll")]
+    public static extern uint GetCurrentThreadId();
+
+    [DllImport("ole32.dll")]
+    public static extern int CoInitializeEx(IntPtr pvReserved, uint dwCoInit);
+
+    [DllImport("ole32.dll")]
+    public static extern void CoUninitialize();
+
+    [DllImport("ole32.dll")]
+    public static extern int CoCreateInstance(
+        ref Guid rclsid,
+        IntPtr pUnkOuter,
+        uint dwClsContext,
+        ref Guid riid,
+        out IntPtr ppv);
 
     [DllImport("d3d11.dll", CallingConvention = CallingConvention.StdCall, PreserveSig = true)]
     public static extern int D3D11CreateDevice(
@@ -261,5 +355,40 @@ internal static unsafe class NativeInterop
         var vtable = *(IntPtr**)session3;
         var fn = (delegate* unmanaged[Stdcall]<IntPtr, byte, int>)vtable[7];
         return fn(session3, required ? (byte)1 : (byte)0);
+    }
+
+    /// <summary>
+    /// 通过标准 COM ITaskbarList3::DeleteTab(hwnd) 立即移除目标窗口任务栏按钮（HrInit slot 3 + DeleteTab slot 5）。
+    /// </summary>
+    public static bool TryDeleteTaskbarTab(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !IsWindow(hwnd)) return false;
+
+        var coHr = CoInitializeEx(IntPtr.Zero, COINIT_APARTMENTTHREADED);
+        var needUninit = coHr == 0 || coHr == 1;
+        IntPtr taskbarPtr = IntPtr.Zero;
+        try
+        {
+            var clsid = CLSID_TaskbarList;
+            var iid = IID_ITaskbarList3;
+            var hr = CoCreateInstance(ref clsid, IntPtr.Zero, CLSCTX_INPROC_SERVER, ref iid, out taskbarPtr);
+            if (hr < 0 || taskbarPtr == IntPtr.Zero) return false;
+
+            var vtable = *(IntPtr**)taskbarPtr;
+            var hrInit = (delegate* unmanaged[Stdcall]<IntPtr, int>)vtable[3];
+            if (hrInit(taskbarPtr) < 0) return false;
+
+            var deleteTab = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, int>)vtable[5];
+            return deleteTab(taskbarPtr, hwnd) >= 0;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            SafeRelease(ref taskbarPtr);
+            if (needUninit) CoUninitialize();
+        }
     }
 }

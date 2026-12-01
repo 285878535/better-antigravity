@@ -54,7 +54,35 @@ test('CLI 参数构造：openWallpaper / applyProperties RAW~(...)~END / closeWa
     '-height', '1080',
     '-borderless', 'true',
     '-activate', 'false',
+    '-x', '1919',
+    '-y', '1079',
   ]);
+
+  // edgePosition: false 省略 -x/-y；显式 x/y 或自定义尺寸精确计算边缘 1px 交集坐标
+  const noEdgeArgs = buildOpenWallpaperArgs({
+    projectJsonPath: 'D:\\Workshop\\1\\project.json',
+    edgePosition: false,
+  });
+  assert.equal(noEdgeArgs.includes('-x'), false);
+  assert.equal(noEdgeArgs.includes('-y'), false);
+
+  const customDimEdgeArgs = buildOpenWallpaperArgs({
+    projectJsonPath: 'D:\\Workshop\\1\\project.json',
+    width: 2560,
+    height: 1440,
+    edgePosition: true,
+  });
+  assert.equal(customDimEdgeArgs[customDimEdgeArgs.indexOf('-x') + 1], '2559');
+  assert.equal(customDimEdgeArgs[customDimEdgeArgs.indexOf('-y') + 1], '1439');
+
+  const explicitXYArgs = buildOpenWallpaperArgs({
+    projectJsonPath: 'D:\\Workshop\\1\\project.json',
+    x: 3839,
+    y: -100,
+    edgePosition: false,
+  });
+  assert.equal(explicitXYArgs[explicitXYArgs.indexOf('-x') + 1], '3839');
+  assert.equal(explicitXYArgs[explicitXYArgs.indexOf('-y') + 1], '-100');
 
   const props = {
     schemecolor: '0.1 0.5 0.9',
