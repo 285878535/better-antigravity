@@ -71,6 +71,9 @@ internal static class Program
             }
         };
 
+        // 先通知 Node 端 WinEventWatcher 已就绪再开 WE 窗，确保 CreateWindow 第 1ms 即被 DeleteTab + HWND_BOTTOM 压底
+        EmitJson(new { @event = "listening", windowTitle = activeWindowTitle });
+
         var hwnd = await windowManager.WaitForTargetWindowAsync(activeWindowTitle, opts.WaitWindowMs, cts.Token, winEventWatcher)
             .ConfigureAwait(false);
 
@@ -105,24 +108,8 @@ internal static class Program
             if (Interlocked.Exchange(ref targetClosedNotified, 1) != 0) return;
             var curWid = Volatile.Read(ref activeWorkshopId);
             var wePid = windowManager.TargetPid;
-            try
-            {
-                wsServer?.BroadcastTextJson(JsonSerializer.Serialize(new
-                {
-                    type = "target_closed",
-                    reason,
-                    workshopId = curWid,
-                    wePid
-                }));
-            }
-            catch { }
-            EmitJson(new
-            {
-                @event = "target_closed",
-                reason,
-                workshopId = curWid,
-                wePid
-            });
+            try { wsServer?.BroadcastTextJson(JsonSerializer.Serialize(new { type = "target_closed", reason, workshopId = curWid, wePid })); } catch { }
+            EmitJson(new { @event = "target_closed", reason, workshopId = curWid, wePid });
             try { cts.Cancel(); } catch { }
         }
 
@@ -254,9 +241,9 @@ internal static class Program
                 {
                     capturer.ResetFrameState();
                     windowManager.RefreshRenderChild();
+                    windowManager.ApplyPreCaptureStealth(resolvedHwnd, targetTitle);
                     if (capturer.IsPaused)
                     {
-                        windowManager.ApplyPreCaptureStealth(resolvedHwnd, targetTitle);
                         capturer.ResumeCapture(resolvedHwnd);
                     }
                     windowManager.ApplyPostCaptureStealth(resolvedHwnd, targetTitle);

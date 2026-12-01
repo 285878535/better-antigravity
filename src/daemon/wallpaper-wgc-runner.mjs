@@ -127,7 +127,7 @@ export function createWgcRunner(opts = {}) {
     try { process.removeListener('exit', onProcessExit); } catch {}
   };
 
-  async function openWeSceneWindow({ weExe, projectJsonPath, windowTitle, width, height, x, y, edgePosition = true, waitMs }) {
+  async function openWeSceneWindow({ weExe, projectJsonPath, windowTitle, width, height, x, y, edgePosition = false, waitMs }) {
     const settleWaitMs = waitMs !== undefined ? clampInt(waitMs, 0, 5000, openWaitMs) : openWaitMs;
     if (typeof weBridge?.openSceneWindow === 'function') {
       await weBridge.openSceneWindow({ projectJsonPath, windowTitle, width, height, borderless: true, activate: false, edgePosition, x, y });
@@ -246,11 +246,16 @@ export function createWgcRunner(opts = {}) {
     return { ok: true, stopped: Boolean(prev), closedWeWindow: shouldCloseWe, state: runnerState };
   }
 
-  function waitBridgeReady(child, timeoutMs, startOp = null) {
+  function waitBridgeReady(child, timeoutMs, startOp = null, onListening = null) {
     return new Promise((resolve) => {
-      let settled = false, stdoutBuf = '', stderrTail = '';
+      let settled = false, stdoutBuf = '', stderrTail = '', listeningFired = false;
+      const fireListening = () => {
+        if (listeningFired) return;
+        listeningFired = true;
+        try { return typeof onListening === 'function' ? onListening() : null; } catch { return null; }
+      };
       const finish = (val) => {
-        if (settled) return; settled = true; clearTimeout(timer);
+        if (settled) return; settled = true; clearTimeout(timer); clearTimeout(listenFallbackTimer);
         if (startOp && startOp.abortFn === onAbort) startOp.abortFn = null;
         child?.stdout?.removeListener?.('data', onStdout); child?.stderr?.removeListener?.('data', onStderr);
         child?.removeListener?.('error', onError); child?.removeListener?.('exit', onExit); child?.removeListener?.('close', onExit);
@@ -266,10 +271,17 @@ export function createWgcRunner(opts = {}) {
         if (!line || !line.startsWith('{')) return;
         let msg; try { msg = JSON.parse(line); } catch { return; }
         if (!isPlainObject(msg)) return;
-        if (msg.event === 'ready') {
+        if (msg.event === 'listening') {
+          clearTimeout(listenFallbackTimer);
+          void Promise.resolve(fireListening()).catch(() => {});
+        } else if (msg.event === 'ready') {
+          clearTimeout(listenFallbackTimer);
           const port = Number(msg.port);
-          if (Number.isInteger(port) && port >= 1 && port <= 65535) finish({ ok: true, port, readyMsg: msg });
-          else finish({ ok: false, code: 'wgc_invalid_port', error: 'WGC bridge reported invalid port' });
+          const done = () => {
+            if (Number.isInteger(port) && port >= 1 && port <= 65535) finish({ ok: true, port, readyMsg: msg });
+            else finish({ ok: false, code: 'wgc_invalid_port', error: 'WGC bridge reported invalid port' });
+          };
+          Promise.resolve(fireListening()).then(done, (err) => finish({ ok: false, code: 'we_open_failed', error: String(err?.message || err) }));
         } else if (msg.event === 'error') {
           finish({
             ok: false,
@@ -293,6 +305,8 @@ export function createWgcRunner(opts = {}) {
         const tail = stderrTail.trim();
         finish({ ok: false, code: 'wgc_premature_exit', error: `WGC bridge exited before ready (code=${code ?? 'null'}, signal=${signal ?? 'none'})${tail ? `: ${tail}` : ''}` });
       };
+      const listenFallbackTimer = setTimeout(() => { void Promise.resolve(fireListening()).catch(() => {}); }, Math.min(180, timeoutMs));
+      listenFallbackTimer.unref?.();
       const timer = setTimeout(() => finish({ ok: false, code: 'wgc_ready_timeout', error: `WGC bridge ready handshake timed out after ${timeoutMs}ms` }), timeoutMs);
       timer.unref?.();
       child?.stdout?.on?.('data', onStdout); child?.stderr?.on?.('data', onStderr);
@@ -471,18 +485,20 @@ export function createWgcRunner(opts = {}) {
       };
       activeStartOp = startOp;
       let weOpened = false;
+      let openPromise = null;
       let child = null;
-      try {
-        try {
-          await openWeSceneWindow({ weExe, projectJsonPath, windowTitle: safeTitle, width: w, height: h, x: params.x, y: params.y, edgePosition: params.edgePosition, waitMs: params.openWaitMs });
-          weOpened = true;
-        } catch (err) { return { ok: false, code: 'we_open_failed', error: String(err?.message || err) }; }
-
-        if (disposed || startOp.cancelled) {
-          await closeWeSceneWindowSafe(safeTitle, weExe);
-          return { ok: false, code: 'wgc_start_cancelled', error: 'WGC bridge start cancelled' };
+      const triggerOpenWe = () => {
+        if (disposed || startOp.cancelled) return Promise.resolve();
+        if (!openPromise) {
+          openPromise = openWeSceneWindow({
+            weExe, projectJsonPath, windowTitle: safeTitle, width: w, height: h,
+            x: params.x, y: params.y, edgePosition: params.edgePosition, waitMs: params.openWaitMs ?? 0,
+          }).then(() => { weOpened = true; });
         }
-
+        return openPromise;
+      };
+      try {
+        // 先拉起 WGC 桥进入 WinEventWatcher 监听并输出 listening，再开 WE 窗口，保证第 1 毫秒零真空压底拦截
         const token = crypto.randomBytes(24).toString('hex');
         const spawnArgs = [
           '--window-title', safeTitle, '--port', '0', '--token', token, '--fps', String(safeFps),
@@ -490,9 +506,15 @@ export function createWgcRunner(opts = {}) {
           '--parent-pid', String(process.pid), '--wait-ms', String(waitWindowMs),
         ];
         try { child = spawnImpl(wgcExe, spawnArgs, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
-        catch (err) { await closeWeSceneWindowSafe(safeTitle, weExe); return { ok: false, code: 'wgc_spawn_failed', error: String(err?.message || err) }; }
+        catch (err) { return { ok: false, code: 'wgc_spawn_failed', error: String(err?.message || err) }; }
 
-        const handshake = await waitBridgeReady(child, readyTimeoutMs, startOp);
+        const handshake = await waitBridgeReady(child, readyTimeoutMs, startOp, triggerOpenWe);
+        if (openPromise) {
+          try { await openPromise; } catch (err) {
+            killChildSync(child);
+            return { ok: false, code: 'we_open_failed', error: String(err?.message || err) };
+          }
+        }
         if (disposed || startOp.cancelled || !handshake.ok) {
           killChildSync(child);
           if (weOpened) await closeWeSceneWindowSafe(safeTitle, weExe);

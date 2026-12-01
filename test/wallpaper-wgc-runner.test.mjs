@@ -205,8 +205,8 @@ test('startLiveBridge 互斥锁防并发双击、CLI 传参规范、stdout 分�
     assert.ok(weSp.args.includes('openWallpaper'));
     assert.ok(weSp.args.includes('-playInWindow'));
     assert.ok(weSp.args.includes('ObsidianPrismScene'));
-    assert.equal(weSp.args[weSp.args.indexOf('-x') + 1], '1919');
-    assert.equal(weSp.args[weSp.args.indexOf('-y') + 1], '1079');
+    assert.equal(weSp.args.includes('-x'), false, '默认冷启禁止传递猜测的 1919/1079 坐标');
+    assert.equal(weSp.args.includes('-y'), false);
     await new Promise((r) => setTimeout(r, 690));
     const propsCall = execCalls.find((c) => c.args.includes('applyProperties'));
     assert.ok(propsCall);
@@ -294,6 +294,9 @@ test('startLiveBridge 互斥锁防并发双击、CLI 传参规范、stdout 分�
         return w;
       }
       errChild = createFakeWgcChild({ autoReadyPort: 0, readyDelayMs: 10, failEvent: { event: 'error', code: 'hwnd_not_found', message: 'window missing' } });
+      queueMicrotask(() => {
+        if (!errChild.killed) errChild.stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'listening', windowTitle: 'ObsidianPrismScene' })}\n`));
+      });
       return errChild;
     },
   });
@@ -932,6 +935,11 @@ test('Codex P1 回归：switch_ack 失败回滚、冷启动可取消及 WGC 录�
       }
       spawnIdx += 1;
       const child = createFakeWgcChild({ autoReadyPort: 0 });
+      if (spawnIdx === 1) {
+        queueMicrotask(() => {
+          if (!child.killed) child.stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'listening', windowTitle: 'ObsidianPrismScene' })}\n`));
+        });
+      }
       child.stdin.write = (chunk) => {
         child.stdinWrites.push(String(chunk));
         const msg = JSON.parse(String(chunk).trim());
@@ -1083,6 +1091,48 @@ test('Wave L P0/P1 回归：target_closed 事件清理失活桥并跳过 closeWa
     assert.equal(runner.getState().state, 'IDLE');
     await runner.stopLiveBridge({ closeWeWindow: true });
     assert.equal(closeCalls, 0);
+  } finally {
+    await runner.dispose();
+  }
+});
+
+test('Wave L 终修回归：冷启必须先起 WGC 桥输出 listening 再触发 openWallpaper（0ms 拦截真空）', async () => {
+  const order = [];
+  const runner = createWgcRunner({
+    dlcDir: 'C:\\PrismTest\\dlc',
+    existsSync: () => true,
+    stopGraceMs: 10,
+    readyTimeoutMs: 500,
+    weBridge: { closeSceneWindow: async () => ({ ok: true }) },
+    execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+    spawnImpl: (file, args) => {
+      if (Array.isArray(args) && args.includes('openWallpaper')) {
+        order.push('openWallpaper');
+        const w = new EventEmitter(); w.unref = () => {}; return w;
+      }
+      order.push('spawnBridge');
+      const child = createFakeWgcChild({ autoReadyPort: 0 });
+      setTimeout(() => {
+        order.push('emitListening');
+        child.stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'listening', windowTitle: 'ObsidianPrismScene' })}\n`));
+        setTimeout(() => {
+          order.push('emitReady');
+          child.stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'ready', port: 59899, wePid: process.pid, fps: 30, capabilities: ['switch_ack'] })}\n`));
+        }, 10);
+      }, 5);
+      return child;
+    },
+  });
+
+  try {
+    const res = await runner.startLiveBridge({
+      workshopId: '940001',
+      projectJsonPath: 'D:\\Workshop\\940001\\project.json',
+      weExe: 'C:\\WE\\wallpaper64.exe',
+      ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+    });
+    assert.equal(res.ok, true);
+    assert.deepEqual(order, ['spawnBridge', 'emitListening', 'openWallpaper', 'emitReady']);
   } finally {
     await runner.dispose();
   }

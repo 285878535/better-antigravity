@@ -26,21 +26,8 @@ internal sealed class WindowManager
 
     public static (int EdgeX, int EdgeY) ComputeVirtualEdgePosition()
     {
-        // 优先主屏右下角 1px 交集（避免异形多屏 VirtualScreen 包围盒外角落入无显示器空洞导致 DWM 停止合成）
-        var sw = NativeInterop.GetSystemMetrics(NativeInterop.SM_CXSCREEN);
-        var sh = NativeInterop.GetSystemMetrics(NativeInterop.SM_CYSCREEN);
-        if (sw > 0 && sh > 0)
-        {
-            return (sw - 1, sh - 1);
-        }
-
-        var vx = NativeInterop.GetSystemMetrics(NativeInterop.SM_XVIRTUALSCREEN);
-        var vy = NativeInterop.GetSystemMetrics(NativeInterop.SM_YVIRTUALSCREEN);
-        var vw = NativeInterop.GetSystemMetrics(NativeInterop.SM_CXVIRTUALSCREEN);
-        var vh = NativeInterop.GetSystemMetrics(NativeInterop.SM_CYVIRTUALSCREEN);
-        if (vw <= 0) vw = 1920;
-        if (vh <= 0) vh = 1080;
-        return (vx + vw - 1, vy + vh - 1);
+        // 永远保持在主显示器屏内安全坐标 (0, 0)，确保任何分辨率与 DPI 下 HMONITOR 100% 满交集、DWM 永不断流
+        return (0, 0);
     }
 
     public void BindWindow(IntPtr hwnd)
@@ -337,7 +324,7 @@ internal sealed class WindowManager
     private void PositionAtVirtualEdgeBottom(IntPtr hwnd)
     {
         var (edgeX, edgeY) = ComputeVirtualEdgePosition();
-        // 绝不最小化或隐藏：固定为目标尺寸并置底于虚拟屏边缘 1px 交集坐标，保持 DWM 离屏合成面活跃且零闪烁
+        // 绝不最小化或推到屏幕外：保持屏内 (0, 0) 与 HWND_BOTTOM 置底，确保任意分辨率下 DWM 离屏合成活跃且零闪烁
         NativeInterop.SetWindowPos(
             hwnd,
             NativeInterop.HWND_BOTTOM,

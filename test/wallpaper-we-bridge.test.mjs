@@ -54,11 +54,11 @@ test('CLI 参数构造：openWallpaper / applyProperties RAW~(...)~END / closeWa
     '-height', '1080',
     '-borderless', 'true',
     '-activate', 'false',
-    '-x', '1919',
-    '-y', '1079',
   ]);
+  assert.equal(openArgs.includes('-x'), false);
+  assert.equal(openArgs.includes('-y'), false);
 
-  // edgePosition: false 省略 -x/-y；显式 x/y 或自定义尺寸精确计算边缘 1px 交集坐标
+  // edgePosition 默认 false（不传猜测的 1919/1079 屏外偏移）；仅显式 edgePosition:true 或显式 x/y 时透传
   const noEdgeArgs = buildOpenWallpaperArgs({
     projectJsonPath: 'D:\\Workshop\\1\\project.json',
     edgePosition: false,
