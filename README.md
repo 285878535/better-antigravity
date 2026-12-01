@@ -37,21 +37,23 @@ Clear 4-tier visual hierarchy & Harness Slate theme · One-click Git branch swit
 ## Why Better Antigravity? (At a Glance)
 
 ### ✨ New Features
-- **Built-in Mini IDE (`Cmd+Shift+E`)**: Split-pane file tree with `git status`, multi-tab syntax highlighting (`.vue` SFC supported), `Cmd+S` editing, and VS Code-style file ops (New, Cut/Copy/Paste, Rename, Delete, Reveal, Add to Chat).
-- **Top-Bar Git Branch Switcher**: Displays the current branch with a Git icon; click to search, switch, create branches, or checkout detached HEAD.
-- **One-Click Terminal (`Ctrl+\`` / `Cmd+J`)**: Toggle the built-in terminal in one click, or right-click **`>_`** to open the workspace in iTerm2 / Terminal.app.
-- **Drag-and-Drop Folder to Create Project**: Drop a folder onto the sidebar to auto-create the project and start a new chat (with duplicate check), or drop into the *Create Project* modal.
-- **Resizable & Collapsible Left Sidebar**: Drag the sidebar border to resize or collapse/expand natively, with automatic width persistence.
-- **Harness Slate Theme & User Message Bubbles**: DeepSeek Harness dark theme with 4-tier contrast, customizable user bubble backgrounds, and local `custom.css` hot-reload.
-- **Live-Preview Settings Drawer**: Non-blocking right-side drawer with instant preview, hold-to-peek, and centered modal toggle.
+
+1. **Built-in Mini IDE (`Cmd+Shift+E`)**: Split-pane file tree with `git status`, multi-tab syntax highlighting (`.vue` SFC supported), `Cmd+S` editing, and VS Code-style file ops (New, Cut/Copy/Paste, Rename, Delete, Reveal, Add to Chat).
+2. **Top-Bar Git Branch Switcher**: Displays the current branch with a Git icon; click to search, switch, create branches, or checkout detached HEAD.
+3. **One-Click Terminal (``Ctrl+` `` / `Cmd+J`)**: Toggle the built-in terminal in one click, or right-click **`>_`** to open the workspace in iTerm2 / Terminal.app.
+4. **Drag-and-Drop Folder to Create Project**: Drop a folder onto the sidebar to auto-create the project and start a new chat (with duplicate check), or drop into the *Create Project* modal.
+5. **Resizable & Collapsible Left Sidebar**: Drag the sidebar border to resize or collapse/expand natively, with automatic width persistence.
+6. **Harness Slate Theme & User Message Bubbles**: DeepSeek Harness dark theme with 4-tier contrast, customizable user bubble backgrounds, and local `custom.css` hot-reload.
+7. **Live-Preview Settings Drawer**: Non-blocking right-side drawer with instant preview, hold-to-peek, and centered modal toggle.
 
 ### ⚡ Antigravity UX Optimizations
-- **Larger Image Previews & Multi-Image Paste**: Enlarged `76×76px` composer thumbnails with easy delete, plus duplicate-free multi-image clipboard paste.
-- **Codex-Style Account Footer**: Shows your real Google avatar, name, and plan badge (`Ultra`) in the bottom-left while keeping native *Settings* when signed out.
-- **5h & Weekly Quota Ticker**: Cycles `5h` and `Weekly` quota every 2.8s in the compact status bar, pausing on hover or open card.
-- **Quick Open in Built-in IDE**: Right-click chat file chips, *Files Edited* summary rows, or project `⋮` menus to jump straight into Mini IDE; hover file chips for full path tooltips.
-- **Cleaner Top Bar & Model Picker**: Unified borderless ghost top-bar icons with portal tooltips, removed the `10Ne` model badge, and fixed the top-right toggle background mismatch.
-- **Instant Language Sync & Upstream Fixes**: Live-syncs UI & menus with host language, fixes *New Project* menu translation delay, and includes upstream fixes (`#210`, `#214`, `#199`, `#212`).
+
+1. **Larger Image Previews & Multi-Image Paste**: Enlarged `76×76px` composer thumbnails with easy delete, plus duplicate-free multi-image clipboard paste.
+2. **Codex-Style Account Footer (Customizable)**: Shows your real Google avatar, name, and plan badge (`Ultra`) in the bottom-left with customizable display name & plan label in settings (keeps native *Settings* when signed out).
+3. **5h & Weekly Quota Ticker**: Cycles `5h` and `Weekly` quota every 2.8s in the compact status bar, pausing on hover or open card.
+4. **Quick Open in Built-in IDE**: Right-click chat file chips, *Files Edited* summary rows, or project `⋮` menus to jump straight into Mini IDE; hover file chips for full path tooltips.
+5. **Cleaner Top Bar & Model Picker**: Unified borderless ghost top-bar icons with portal tooltips, removed the `10Ne` model badge, and fixed the top-right toggle background mismatch.
+6. **Instant Language Sync & Upstream Fixes**: Live-syncs UI & menus with host language, fixes *New Project* menu translation delay, and includes upstream fixes (`#210`, `#214`, `#199`, `#212`).
 
 ---
 
@@ -81,7 +83,7 @@ Every new feature is 100% plugin-side with its own on/off toggle in the settings
   <img src="assets/screenshots/ba-git-branch-quickpick.png" width="600" alt="Top-bar Git branch switcher QuickPick" />
 </p>
 
-- **One-Click Terminal (`quickTerminalModule`)**: Click **`>_`** or press **`Ctrl+\``** / **`Cmd+J`** to open, focus, or collapse the built-in terminal in one step; right-click **`>_`** to open the current workspace in your external macOS terminal (iTerm2 / Terminal.app).
+- **One-Click Terminal (`quickTerminalModule`)**: Click **`>_`** or press **``Ctrl+` ``** / **`Cmd+J`** to open, focus, or collapse the built-in terminal in one step; right-click **`>_`** to open the current workspace in your external macOS terminal (iTerm2 / Terminal.app).
 
 ### 3. Instant Mini IDE (`miniIdeModule` · `Files` / `Cmd+Shift+E`)
 - **True Split-Pane Workspace**: Smoothly pushes the conversation pane with zero overlap; drag to resize or toggle full width.
@@ -162,7 +164,7 @@ npm run install:plugin
 
 ### 2. Everyday Usage
 - **Open Settings**: Click **Better Antigravity** in the top-left sidebar (right beneath *Customizations*) to open the live-preview settings drawer for themes, language, user bubbles, and module toggles.
-- **Top-Bar Shortcuts**: Click the **Git Branch** pill to switch branches; click the **Folder icon** (`Cmd+Shift+E`) to toggle the built-in Mini IDE; click **`>_`** (`Ctrl+\`` / `Cmd+J`) for the terminal (right-click **`>_`** to open in iTerm2 / Terminal.app).
+- **Top-Bar Shortcuts**: Click the **Git Branch** pill to switch branches; click the **Folder icon** (`Cmd+Shift+E`) to toggle the built-in Mini IDE; click **`>_`** (``Ctrl+` `` / `Cmd+J`) for the terminal (right-click **`>_`** to open in iTerm2 / Terminal.app).
 - **Right-Click Everywhere**: Right-click any chat file chip, *Files Edited* row, or sidebar project `⋮` menu → **Show in Built-in IDE**; right-click inside the Mini IDE file tree for New, Cut/Copy/Paste, Rename, Delete, Reveal, and Add to Chat.
 - **Drag & Resize**: Drag a folder from Finder onto the left sidebar to auto-create a project and start a new chat; drag the left sidebar border to resize or collapse/expand.
 
