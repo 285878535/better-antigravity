@@ -326,6 +326,7 @@ export async function executePrismDockAction(action, actionPayload = {}, ctx = {
       case 'we-scene-render-status':
       case 'we-scene-apply-baked':
       case 'we-scene-switch-mode':
+      case 'we-scene-viewport':
       case 'we-scene-close':
         return await handleWeSceneAction(act, payload, ctx, baseDir);
       case 'host-bridge-spec': return { ok: true, spec: HOST_SETTINGS_BRIDGE_SPEC };
