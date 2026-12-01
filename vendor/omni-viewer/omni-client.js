@@ -29,6 +29,30 @@
   const HL_URL_NAME = 'ag-omni-url';
   const HL_PATH_NAME = 'ag-omni-path';
   const GUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+  const REMOTE_AUTH_RE = /^(?:ssh-remote|wsl|dev-container|attached-container|tunnel|codespaces|remote)(?:\+|$|:)/i;
+  const REMOTE_URL_RE = /(?:^|[?&#])(?:remoteAuthority|vscodeRemoteAuthority)=([^&#]+)|(?:vscode-remote:|ssh-remote\+|dev-container\+)/i;
+  const REMOTE_TITLE_RE = /\[(?:SSH|WSL|Dev Container|Tunnel|Codespaces)(?::|\]|\s)/i;
+  function detectRemoteAuthority(win, doc) {
+    const w = win || (typeof window !== 'undefined' ? window : null);
+    const d = doc || w?.document || null;
+    const direct = String(w?.__agPrismRemoteAuthority || '').trim();
+    if (direct) return direct;
+    const scopeAttr = String(d?.documentElement?.getAttribute?.('data-ag-prism-scope') || '').trim();
+    if (/^(?:ssh|remote|wsl|dev-container):/i.test(scopeAttr)) return scopeAttr;
+    try {
+      const loc = w?.location;
+      const href = decodeURIComponent(String((loc?.href || '') + (loc?.search || '')));
+      const m = href.match(REMOTE_URL_RE);
+      if (m) return m[1] || m[0];
+      if (REMOTE_AUTH_RE.test(String(loc?.host || loc?.hostname || ''))) return loc.host || loc.hostname;
+    } catch (_) {
+      const m = String((w?.location?.href || '') + (w?.location?.search || '')).match(REMOTE_URL_RE);
+      if (m) return m[1] || m[0];
+    }
+    const tm = String(d?.title || '').match(REMOTE_TITLE_RE);
+    return tm ? tm[0].replace(/^\[|[\]:\s]+$/g, '') : '';
+  }
+  const isRemoteWindow = (win, doc) => Boolean(detectRemoteAuthority(win, doc));
 
   // Compact 9-locale fallback table [zh-CN, zh-TW, en, ja, ko, es, fr, de, tr]; primary source is `window.__agCsLocales`
   const LANG_INDEX = { 'zh-CN': 0, 'zh-TW': 1, en: 2, ja: 3, ko: 4, es: 5, fr: 6, de: 7, tr: 8 };
@@ -860,11 +884,13 @@
     }
 
     function applyServerMeta(src) {
-      if (!src?.baseUrl || !src?.token) return null;
+      if (!src?.baseUrl || !src?.token || isRemote()) return null;
       return (serverMeta = { baseUrl: String(src.baseUrl).replace(/\/+$/, ''), token: String(src.token), port: src.port || null });
     }
+    const isRemote = () => Boolean(env.remoteAuthority || isRemoteWindow(W, D));
 
     async function ensureServerMeta() {
+      if (isRemote()) return null;
       if (serverMeta?.baseUrl && serverMeta?.token) return serverMeta;
       return applyServerMeta(W?.__agPrismOmniServerMeta) || applyServerMeta(await callOmniRpc('getServerInfo', {}));
     }
@@ -1275,6 +1301,7 @@
       const lineEnd = opts.lineEnd ?? parsed.lineEnd ?? null;
       const mode = opts.mode || 'workbench';
       if (mode === 'reveal') return revealFileInFolder(cleanPath, opts.rawUri);
+      if (isRemote()) return mode === 'external' ? openExternalTarget(cleanPath) : false;
       if (mode === 'external' || !enabled) return openExternalTarget(cleanPath);
 
       let finalPath = cleanPath;
@@ -1552,74 +1579,74 @@
       evalPointerHoverAt(targetEl, ev.clientX, ev.clientY);
     }
 
-    function onDocClickCapture(ev) {
-      if (!enabled) return;
-      if (activeMenuEl && !findClosest(ev.target, '.ag-omni-menu')) closeContextMenu();
-      if (ev.button !== 0 || ev.defaultPrevented || ev.altKey || ev.shiftKey) return;
-      const el = ev.target && ev.target.nodeType === 1 ? ev.target : ev.target?.parentElement;
-      if (!el || findClosest(el, '[data-testid="agent-input-box"], [contenteditable="true"], .ag-omni-menu, [data-omni-ignore]')) return;
-      const autoSpan = findClosest(el, '.ag-omni-autolink');
-      if (autoSpan) {
-        const autoUrl = autoSpan.getAttribute('data-omni-url'), autoPath = autoSpan.getAttribute('data-omni-path');
-        if (autoUrl) { ev.preventDefault(); ev.stopPropagation(); void openUrl(autoUrl, resolveEffectiveLinkMode(ev)); return; }
-        if (autoPath) {
-          ev.preventDefault(); ev.stopPropagation();
-          const ls = parseInt(autoSpan.getAttribute('data-omni-line-start') || '', 10), le = parseInt(autoSpan.getAttribute('data-omni-line-end') || '', 10);
-          void openFile(autoPath, { mode: ev.ctrlKey || ev.metaKey ? 'external' : 'workbench', lineStart: Number.isFinite(ls) ? ls : null, lineEnd: Number.isFinite(le) ? le : null });
-          return;
-        }
-      }
-      const anchor = findClosest(el, 'a[href]');
-      if (anchor) {
-        if (anchor.hasAttribute('download') || anchor.getAttribute('data-testid') === 'entity-pill') return;
-        const href = String(anchor.getAttribute('href') || '').trim();
-        if (!isHttpUrl(href) || !findClosest(anchor, '.ag-prism-thought-overlay')) return;
-        ev.preventDefault(); ev.stopPropagation(); void openUrl(href, resolveEffectiveLinkMode(ev));
-        return;
-      }
-
-      // 3. Check zero-DOM-mutation CSS Highlight token at click coordinates
-      if ((urlHighlight?.size || pathHighlight?.size) && highlightedParentCount.get(el)) {
-        let sel = '';
-        try { sel = String(W?.getSelection?.()?.toString?.() || '').trim(); } catch (_) {}
-        if (!sel) {
-          const hit = hitTestHighlightedToken(ev.clientX, ev.clientY);
-          if (hit) {
-            ev.preventDefault();
-            ev.stopPropagation();
-            if (hit.kind === 'url') {
-              void openUrl(hit.url, resolveEffectiveLinkMode(ev));
-            } else if (hit.kind === 'file') {
-              void openFile(hit.filePath, {
-                mode: ev.ctrlKey || ev.metaKey ? 'external' : 'workbench',
-                lineStart: hit.lineStart,
-                lineEnd: hit.lineEnd,
-              });
-            }
-          }
-        }
-      }
-    }
-
-    function onDocContextMenu(ev) {
-      if (!enabled) return;
-      const el = ev.target && ev.target.nodeType === 1 ? ev.target : ev.target?.parentElement;
-      if (!el) return;
-      if (findClosest(el, '[data-testid="agent-input-box"] [contenteditable="true"]')) { closeContextMenu(); return; }
-      const nativeAnchor = findClosest(el, 'a[href]');
-      if (nativeAnchor && !findClosest(nativeAnchor, '.ag-prism-thought-overlay') && isHttpUrl(String(nativeAnchor.getAttribute('href') || '').trim())) {
-        closeContextMenu(); return;
-      }
-      let selectedText = '';
-      try { selectedText = String(W?.getSelection?.()?.toString?.() || '').trim(); } catch (_) {}
-      const canHit = Boolean((urlHighlight?.size || pathHighlight?.size) && highlightedParentCount.get(el));
-      const meta = extractTargetMeta(el, getStrings().omniMermaidDiagram) || (canHit ? hitTestHighlightedToken(ev.clientX, ev.clientY) : null);
-      if (!meta) { closeContextMenu(); return; }
-      const built = buildMenuForTarget(meta, selectedText);
-      if (!built?.entries.length) return;
-      ev.preventDefault(); ev.stopPropagation();
-      openContextMenuAt(ev.clientX || 0, ev.clientY || 0, built.header, built.entries);
-    }
+function onDocClickCapture(ev) {
+if (!enabled) return;
+if (activeMenuEl && !findClosest(ev.target, '.ag-omni-menu')) closeContextMenu();
+if (ev.button !== 0 || ev.defaultPrevented || ev.altKey || ev.shiftKey) return;
+const el = ev.target && ev.target.nodeType === 1 ? ev.target : ev.target?.parentElement;
+if (!el || findClosest(el, '[data-testid="agent-input-box"], [contenteditable="true"], .ag-omni-menu, [data-omni-ignore]')) return;
+const autoSpan = findClosest(el, '.ag-omni-autolink');
+if (autoSpan) {
+const autoUrl = autoSpan.getAttribute('data-omni-url'), autoPath = autoSpan.getAttribute('data-omni-path');
+if (autoUrl) { ev.preventDefault(); ev.stopPropagation(); void openUrl(autoUrl, resolveEffectiveLinkMode(ev)); return; }
+if (autoPath) {
+if (isRemote() && !(ev.ctrlKey || ev.metaKey)) return;
+ev.preventDefault(); ev.stopPropagation();
+const ls = parseInt(autoSpan.getAttribute('data-omni-line-start') || '', 10), le = parseInt(autoSpan.getAttribute('data-omni-line-end') || '', 10);
+void openFile(autoPath, { mode: ev.ctrlKey || ev.metaKey ? 'external' : 'workbench', lineStart: Number.isFinite(ls) ? ls : null, lineEnd: Number.isFinite(le) ? le : null });
+return;
+}
+}
+const anchor = findClosest(el, 'a[href]');
+if (anchor) {
+if (anchor.hasAttribute('download') || anchor.getAttribute('data-testid') === 'entity-pill') return;
+const href = String(anchor.getAttribute('href') || '').trim();
+if (!isHttpUrl(href) || !findClosest(anchor, '.ag-prism-thought-overlay')) return;
+ev.preventDefault(); ev.stopPropagation(); void openUrl(href, resolveEffectiveLinkMode(ev));
+return;
+}
+// 3. Check zero-DOM-mutation CSS Highlight token at click coordinates
+if ((urlHighlight?.size || pathHighlight?.size) && highlightedParentCount.get(el)) {
+let sel = '';
+try { sel = String(W?.getSelection?.()?.toString?.() || '').trim(); } catch (_) {}
+if (!sel) {
+const hit = hitTestHighlightedToken(ev.clientX, ev.clientY);
+if (hit) {
+if (hit.kind === 'file' && isRemote() && !(ev.ctrlKey || ev.metaKey)) return;
+ev.preventDefault();
+ev.stopPropagation();
+if (hit.kind === 'url') {
+void openUrl(hit.url, resolveEffectiveLinkMode(ev));
+} else if (hit.kind === 'file') {
+void openFile(hit.filePath, {
+mode: ev.ctrlKey || ev.metaKey ? 'external' : 'workbench',
+lineStart: hit.lineStart,
+lineEnd: hit.lineEnd,
+});
+}
+}
+}
+}
+}
+function onDocContextMenu(ev) {
+if (!enabled) return;
+const el = ev.target && ev.target.nodeType === 1 ? ev.target : ev.target?.parentElement;
+if (!el) return;
+if (findClosest(el, '[data-testid="agent-input-box"] [contenteditable="true"]')) { closeContextMenu(); return; }
+const nativeAnchor = findClosest(el, 'a[href]');
+if (nativeAnchor && !findClosest(nativeAnchor, '.ag-prism-thought-overlay') && isHttpUrl(String(nativeAnchor.getAttribute('href') || '').trim())) {
+closeContextMenu(); return;
+}
+let selectedText = '';
+try { selectedText = String(W?.getSelection?.()?.toString?.() || '').trim(); } catch (_) {}
+const canHit = Boolean((urlHighlight?.size || pathHighlight?.size) && highlightedParentCount.get(el));
+const meta = extractTargetMeta(el, getStrings().omniMermaidDiagram) || (canHit ? hitTestHighlightedToken(ev.clientX, ev.clientY) : null);
+if (!meta) { closeContextMenu(); return; }
+const built = buildMenuForTarget(meta, selectedText);
+if (!built?.entries.length) return;
+ev.preventDefault(); ev.stopPropagation();
+openContextMenuAt(ev.clientX || 0, ev.clientY || 0, built.header, built.entries);
+}
 
     function onDocKeyDown(ev) {
       if (!enabled || !activeMenuEl) return;
@@ -1979,6 +2006,7 @@
     }
 
     async function resolveAutoPreviewFileSize(rec, opGen) {
+      if (isRemote()) return null;
       const syncSize = readSyncFileSizeHint(rec.viewEl, rec.hostEl);
       if (syncSize !== null) return syncSize;
       const hasRpc = Boolean(W?.__agPrismOmniBridge?.call || typeof W?.__agPrismOmniCall === 'function');
@@ -2203,212 +2231,217 @@
       return matchesShallowHostError(root);
     }
 
-    async function maybeAutoActivateAux(rec) {
-      const opGen = rec.gen;
-      if (hasHostUnsupportedState(rec.viewEl, rec.hostEl)) {
-        if (rec.activeMode === 'workbench' && rec.iframe && serverMeta?.baseUrl && serverMeta?.token) {
-          const nextSrc = buildViewerUrl(serverMeta, { filePath: rec.filePath, kind: detectPreviewKind(rec.filePath) });
-          if (rec.iframe.src !== nextSrc) { rec.iframe.removeAttribute('data-wb-ready'); rec.iframe.src = nextSrc; }
-          pushWorkbenchSyncToIframe(rec.iframe, { filePath: rec.filePath });
-        } else {
-          await rec.switchMode(true, { auto: true, gen: opGen });
-        }
-        return;
-      }
-      if (!isAutoPreviewFilePath(rec.filePath)) return;
-      let size = readSyncFileSizeHint(rec.viewEl, rec.hostEl);
-      if (size === null) {
-        size = await resolveAutoPreviewFileSize(rec, opGen);
-        if (isRecStale(rec, opGen) || rec.userToggled) return;
-      }
-      rec.fileSize = size;
-      if (size !== null && size > AUTO_PREVIEW_MAX_BYTES) {
-        rec.sizeBlocked = true;
-        if (rec.activeMode === 'workbench') await rec.switchMode(false, { auto: true, gen: opGen });
-        else syncAuxBarUi(rec, getStrings());
-        return;
-      }
-      rec.sizeBlocked = false;
-      await rec.switchMode(true, { auto: true, gen: opGen });
-    }
+async function maybeAutoActivateAux(rec) {
+if (isRemote()) return;
+const opGen = rec.gen;
+if (hasHostUnsupportedState(rec.viewEl, rec.hostEl)) {
+if (rec.activeMode === 'workbench' && rec.iframe && serverMeta?.baseUrl && serverMeta?.token) {
+const nextSrc = buildViewerUrl(serverMeta, { filePath: rec.filePath, kind: detectPreviewKind(rec.filePath) });
+if (rec.iframe.src !== nextSrc) { rec.iframe.removeAttribute('data-wb-ready'); rec.iframe.src = nextSrc; }
+pushWorkbenchSyncToIframe(rec.iframe, { filePath: rec.filePath });
+} else {
+await rec.switchMode(true, { auto: true, gen: opGen });
+}
+return;
+}
+if (!isAutoPreviewFilePath(rec.filePath)) return;
+let size = readSyncFileSizeHint(rec.viewEl, rec.hostEl);
+if (size === null) {
+size = await resolveAutoPreviewFileSize(rec, opGen);
+if (isRecStale(rec, opGen) || rec.userToggled) return;
+}
+rec.fileSize = size;
+if (size !== null && size > AUTO_PREVIEW_MAX_BYTES) {
+rec.sizeBlocked = true;
+if (rec.activeMode === 'workbench') await rec.switchMode(false, { auto: true, gen: opGen });
+else syncAuxBarUi(rec, getStrings());
+return;
+}
+rec.sizeBlocked = false;
+await rec.switchMode(true, { auto: true, gen: opGen });
+}
 
-    function reconcileMountedAuxSwitches() {
-      if (!mountedAuxSwitches.size) return;
-      for (const rec of Array.from(mountedAuxSwitches)) {
-        if (!rec.hostEl || !rec.hostEl.isConnected) {
-          unmountSingleAuxSwitch(rec);
-          continue;
-        }
-        const hostUnsupported = hasHostUnsupportedState(rec.viewEl, rec.hostEl);
-        if (!hostUnsupported && rec.hostEl.querySelector?.('[data-testid="csv-file-viewer"], video')) {
-          unmountSingleAuxSwitch(rec);
-          continue;
-        }
-        const curRaw = extractAuxFileRef(rec.hostEl) || extractAuxFileRef(rec.viewEl);
-        if (!curRaw) continue;
-        const curPath = parseFileUriToPath(curRaw).filePath;
-        if (curPath && curPath !== rec.filePath) {
-          const nextExt = getFileExt(curPath);
-          const keepUnsupported = Boolean(nextExt && AUX_SWITCHABLE_EXTS.has(nextExt) && hostUnsupported);
-          const keepAutoPreview = Boolean(nextExt && AUTO_PREVIEW_EXTS.has(nextExt) && isAutoPreviewAuxShell(rec.hostEl));
-          if (keepUnsupported || keepAutoPreview) {
-            rec.filePath = curPath;
-            rec.userToggled = false;
-            rec.sizeBlocked = false;
-            rec.fileSize = null;
-            rec.gen += 1;
-            syncAuxBarUi(rec, getStrings());
-            void maybeAutoActivateAux(rec);
-          } else {
-            unmountSingleAuxSwitch(rec);
-          }
-        }
-      }
-      if (mountedAuxSwitches.size) syncAllAuxLayerRects();
-    }
+function reconcileMountedAuxSwitches() {
+if (!mountedAuxSwitches.size) return;
+for (const rec of Array.from(mountedAuxSwitches)) {
+if (!rec.hostEl || !rec.hostEl.isConnected) {
+unmountSingleAuxSwitch(rec);
+continue;
+}
+const hostUnsupported = hasHostUnsupportedState(rec.viewEl, rec.hostEl);
+if (!hostUnsupported && rec.hostEl.querySelector?.('[data-testid="csv-file-viewer"], video')) {
+unmountSingleAuxSwitch(rec);
+continue;
+}
+const curRaw = extractAuxFileRef(rec.hostEl) || extractAuxFileRef(rec.viewEl);
+if (!curRaw) continue;
+const curPath = parseFileUriToPath(curRaw).filePath;
+if (curPath && curPath !== rec.filePath) {
+const nextExt = getFileExt(curPath);
+const keepUnsupported = Boolean(nextExt && AUX_SWITCHABLE_EXTS.has(nextExt) && hostUnsupported);
+const keepAutoPreview = Boolean(nextExt && AUTO_PREVIEW_EXTS.has(nextExt) && isAutoPreviewAuxShell(rec.hostEl));
+if (keepUnsupported || keepAutoPreview) {
+rec.filePath = curPath;
+rec.userToggled = false;
+rec.sizeBlocked = false;
+rec.fileSize = null;
+rec.gen += 1;
+syncAuxBarUi(rec, getStrings());
+void maybeAutoActivateAux(rec);
+} else {
+unmountSingleAuxSwitch(rec);
+}
+}
+}
+if (mountedAuxSwitches.size) syncAllAuxLayerRects();
+}
 
-    function collectAuxCandidateViews(scopeEl) {
-      const seen = new Set();
-      const candidates = [];
-      const pushUnique = (el) => {
-        if (el && el.nodeType === 1 && !seen.has(el)) { seen.add(el); candidates.push(el); }
-      };
-      if (typeof scopeEl.matches === 'function' && scopeEl.matches(AUX_FILE_VIEW_SELECTOR)) pushUnique(scopeEl);
-      for (const el of scopeEl.querySelectorAll(AUX_FILE_VIEW_SELECTOR)) pushUnique(el);
+function collectAuxCandidateViews(scopeEl) {
+const seen = new Set();
+const candidates = [];
+const pushUnique = (el) => {
+if (el && el.nodeType === 1 && !seen.has(el)) { seen.add(el); candidates.push(el); }
+};
+if (typeof scopeEl.matches === 'function' && scopeEl.matches(AUX_FILE_VIEW_SELECTOR)) pushUnique(scopeEl);
+for (const el of scopeEl.querySelectorAll(AUX_FILE_VIEW_SELECTOR)) pushUnique(el);
 
-      const shellPool = new Set();
-      if (scopeEl !== D.body && scopeEl !== D.documentElement) {
-        const ancShell = findClosest(scopeEl, '.relative.h-full.w-full');
-        if (isValidAuxShell(ancShell)) shellPool.add(ancShell);
-      }
-      for (const sh of scopeEl.querySelectorAll('.relative.h-full.w-full')) {
-        if (isValidAuxShell(sh)) shellPool.add(sh);
-      }
+const shellPool = new Set();
+if (scopeEl !== D.body && scopeEl !== D.documentElement) {
+const ancShell = findClosest(scopeEl, '.relative.h-full.w-full');
+if (isValidAuxShell(ancShell)) shellPool.add(ancShell);
+}
+for (const sh of scopeEl.querySelectorAll('.relative.h-full.w-full')) {
+if (isValidAuxShell(sh)) shellPool.add(sh);
+}
 
-      const autoShells = [];
-      for (const sh of shellPool) {
-        if (sh.querySelector?.(AUX_FILE_VIEW_SELECTOR)) continue;
-        if (matchesShallowHostError(sh)) pushUnique(sh);
-        else if (isAutoPreviewAuxShell(sh)) autoShells.push(sh);
-      }
-      for (const sh of autoShells) {
-        if (!autoShells.some((other) => other !== sh && isNodeAncestorOf(sh, other))) pushUnique(sh);
-      }
-      return candidates;
-    }
+const autoShells = [];
+for (const sh of shellPool) {
+if (sh.querySelector?.(AUX_FILE_VIEW_SELECTOR)) continue;
+if (matchesShallowHostError(sh)) pushUnique(sh);
+else if (isAutoPreviewAuxShell(sh)) autoShells.push(sh);
+}
+for (const sh of autoShells) {
+if (!autoShells.some((other) => other !== sh && isNodeAncestorOf(sh, other))) pushUnique(sh);
+}
+return candidates;
+}
 
-    function decorateAuxUnsupportedViews(scopeEl) {
-      if (!D || !scopeEl || typeof scopeEl.querySelectorAll !== 'function') return;
-      reconcileMountedAuxSwitches();
+function decorateAuxUnsupportedViews(scopeEl) {
+if (isRemote()) {
+for (const rec of Array.from(mountedAuxSwitches)) unmountSingleAuxSwitch(rec);
+return;
+}
+if (!D || !scopeEl || typeof scopeEl.querySelectorAll !== 'function') return;
+reconcileMountedAuxSwitches();
       const candidates = collectAuxCandidateViews(scopeEl);
       for (const viewEl of candidates) {
-        if (hasMountedAuxAncestor(viewEl)) continue;
-        const rawAttr = extractAuxFileRef(viewEl);
-        if (!rawAttr) continue;
-        const { filePath } = parseFileUriToPath(rawAttr);
-        const ext = getFileExt(filePath);
-        if (!ext || !AUX_SWITCHABLE_EXTS.has(ext)) continue;
-        const hostEl = resolveAuxMountHost(viewEl);
-        if (auxSwitchByHost.has(hostEl) || hasMountedAuxAncestor(hostEl)) continue;
-        const portal = getOverlayPortal();
-        if (!portal) continue;
-        const layer = markNoTranslate(D.createElement('div'));
-        layer.className = 'ag-omni-aux-layer';
-        layer.setAttribute('data-testid', 'ag-omni-aux-layer');
-        layer.setAttribute('data-ag-prism-omni-owned', '1');
-        if (layer.style) {
-          layer.style.position = 'fixed';
-          layer.style.display = 'flex';
-          layer.style.flexDirection = 'column';
-          layer.style.pointerEvents = 'none';
-          layer.style.overflow = 'hidden';
-        }
-        const bar = markNoTranslate(D.createElement('div'));
-        bar.className = 'ag-omni-aux-bar';
-        bar.setAttribute('data-testid', 'ag-omni-aux-switcher');
-        bar.setAttribute('data-ag-prism-omni-owned', '1');
-        if (bar.style) bar.style.pointerEvents = 'auto';
-        const btnWb = D.createElement('button');
-        btnWb.type = 'button'; btnWb.className = 'ag-omni-btn';
-        const btnRaw = D.createElement('button');
-        btnRaw.type = 'button'; btnRaw.className = 'ag-omni-btn';
-        btnRaw.setAttribute('data-active', '1');
-        bar.appendChild(btnWb); bar.appendChild(btnRaw);
-        layer.appendChild(bar);
-        portal.appendChild(layer);
-        const rec = {
-          viewEl, hostEl, layer, bar, btnWb, btnRaw,
-          sandboxBadge: null, noticeEl: null, iframe: null,
-          filePath, activeMode: 'raw', userToggled: false, sizeBlocked: false, fileSize: null, gen: 1,
-        };
-        syncAuxBarUi(rec, getStrings());
-        const switchMode = async (toWorkbench, opts = {}) => {
-          const isAuto = Boolean(opts.auto);
-          const opGen = opts.gen ?? rec.gen;
-          if (!isAuto) rec.userToggled = true;
-          if (toWorkbench) {
-            const meta = await ensureServerMeta();
-            if (isRecStale(rec, opGen)) return;
-            if (isAuto && rec.userToggled) return;
-            if (!meta) { if (!isAuto) void openFile(rec.filePath, { mode: 'workbench' }); return; }
-            btnWb.setAttribute('data-active', '1');
-            btnRaw.removeAttribute('data-active');
-            rec.activeMode = 'workbench';
-            rec.layer.setAttribute('data-active-mode', 'workbench');
-            if (!rec.iframe) {
-              const ifr = markNoTranslate(D.createElement('iframe'));
-              ifr.className = 'ag-omni-aux-overlay';
-              ifr.setAttribute('data-testid', 'ag-omni-aux-iframe');
-              ifr.setAttribute('data-ag-prism-omni-owned', '1');
-              ifr.setAttribute('referrerpolicy', 'no-referrer');
-              ifr.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
-              if (ifr.style) {
-                ifr.style.backgroundColor = 'var(--ag-cs-tonal-0,var(--background,#0B0B0E))';
-                ifr.style.opacity = '1';
-                ifr.style.pointerEvents = 'auto';
-              }
-              ifr.addEventListener('load', () => {
-                if (!mountedAuxSwitches.has(rec)) return;
-                pushWorkbenchSyncToIframe(ifr, { filePath: rec.filePath });
-                if (!ifr.hasAttribute('data-wb-ready')) ifr.setAttribute('data-wb-ready', '1');
-              });
-              rec.iframe = ifr;
-              rec.layer.appendChild(ifr);
-            }
-            const nextSrc = buildViewerUrl(meta, { filePath: rec.filePath, kind: detectPreviewKind(rec.filePath) });
-            rec.iframe.hidden = false;
-            if (rec.iframe.style) {
-              rec.iframe.style.opacity = '1';
-              rec.iframe.style.pointerEvents = 'auto';
-              rec.iframe.style.backgroundColor = 'var(--ag-cs-tonal-0,var(--background,#0B0B0E))';
-            }
-            if (rec.iframe.src !== nextSrc) { rec.iframe.removeAttribute('data-wb-ready'); rec.iframe.src = nextSrc; }
-            pushWorkbenchSyncToIframe(rec.iframe, { filePath: rec.filePath });
-            syncAuxBarUi(rec, getStrings());
-            syncAllAuxLayerRects();
-          } else {
-            btnRaw.setAttribute('data-active', '1');
-            btnWb.removeAttribute('data-active');
-            rec.activeMode = 'raw';
-            rec.layer.removeAttribute('data-active-mode');
-            if (rec.iframe) {
-              rec.iframe.hidden = true;
-              if (rec.iframe.style) rec.iframe.style.pointerEvents = 'none';
-            }
-            syncAuxBarUi(rec, getStrings());
-          }
-        };
-        rec.switchMode = switchMode;
-        btnWb.addEventListener('click', () => void switchMode(true));
-        btnRaw.addEventListener('click', () => void switchMode(false));
-        auxSwitchByHost.set(hostEl, rec);
-        auxSwitchByView.set(viewEl, rec);
-        mountedAuxSwitches.add(rec);
-        try { ensureAuxResizeObserver()?.observe?.(hostEl); } catch (_) {}
-        syncAllAuxLayerRects();
-        void maybeAutoActivateAux(rec);
-      }
-    }
+if (hasMountedAuxAncestor(viewEl)) continue;
+const rawAttr = extractAuxFileRef(viewEl);
+if (!rawAttr) continue;
+const { filePath } = parseFileUriToPath(rawAttr);
+const ext = getFileExt(filePath);
+if (!ext || !AUX_SWITCHABLE_EXTS.has(ext)) continue;
+const hostEl = resolveAuxMountHost(viewEl);
+if (auxSwitchByHost.has(hostEl) || hasMountedAuxAncestor(hostEl)) continue;
+const portal = getOverlayPortal();
+if (!portal) continue;
+const layer = markNoTranslate(D.createElement('div'));
+layer.className = 'ag-omni-aux-layer';
+layer.setAttribute('data-testid', 'ag-omni-aux-layer');
+layer.setAttribute('data-ag-prism-omni-owned', '1');
+if (layer.style) {
+layer.style.position = 'fixed';
+layer.style.display = 'flex';
+layer.style.flexDirection = 'column';
+layer.style.pointerEvents = 'none';
+layer.style.overflow = 'hidden';
+}
+const bar = markNoTranslate(D.createElement('div'));
+bar.className = 'ag-omni-aux-bar';
+bar.setAttribute('data-testid', 'ag-omni-aux-switcher');
+bar.setAttribute('data-ag-prism-omni-owned', '1');
+if (bar.style) bar.style.pointerEvents = 'auto';
+const btnWb = D.createElement('button');
+btnWb.type = 'button'; btnWb.className = 'ag-omni-btn';
+const btnRaw = D.createElement('button');
+btnRaw.type = 'button'; btnRaw.className = 'ag-omni-btn';
+btnRaw.setAttribute('data-active', '1');
+bar.appendChild(btnWb); bar.appendChild(btnRaw);
+layer.appendChild(bar);
+portal.appendChild(layer);
+const rec = {
+viewEl, hostEl, layer, bar, btnWb, btnRaw,
+sandboxBadge: null, noticeEl: null, iframe: null,
+filePath, activeMode: 'raw', userToggled: false, sizeBlocked: false, fileSize: null, gen: 1,
+};
+syncAuxBarUi(rec, getStrings());
+const switchMode = async (toWorkbench, opts = {}) => {
+const isAuto = Boolean(opts.auto);
+const opGen = opts.gen ?? rec.gen;
+if (!isAuto) rec.userToggled = true;
+if (toWorkbench) {
+const meta = await ensureServerMeta();
+if (isRecStale(rec, opGen)) return;
+if (isAuto && rec.userToggled) return;
+if (!meta) { if (!isAuto) void openFile(rec.filePath, { mode: 'workbench' }); return; }
+btnWb.setAttribute('data-active', '1');
+btnRaw.removeAttribute('data-active');
+rec.activeMode = 'workbench';
+rec.layer.setAttribute('data-active-mode', 'workbench');
+if (!rec.iframe) {
+const ifr = markNoTranslate(D.createElement('iframe'));
+ifr.className = 'ag-omni-aux-overlay';
+ifr.setAttribute('data-testid', 'ag-omni-aux-iframe');
+ifr.setAttribute('data-ag-prism-omni-owned', '1');
+ifr.setAttribute('referrerpolicy', 'no-referrer');
+ifr.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
+if (ifr.style) {
+ifr.style.backgroundColor = 'var(--ag-cs-tonal-0,var(--background,#0B0B0E))';
+ifr.style.opacity = '1';
+ifr.style.pointerEvents = 'auto';
+}
+ifr.addEventListener('load', () => {
+if (!mountedAuxSwitches.has(rec)) return;
+pushWorkbenchSyncToIframe(ifr, { filePath: rec.filePath });
+if (!ifr.hasAttribute('data-wb-ready')) ifr.setAttribute('data-wb-ready', '1');
+});
+rec.iframe = ifr;
+rec.layer.appendChild(ifr);
+}
+const nextSrc = buildViewerUrl(meta, { filePath: rec.filePath, kind: detectPreviewKind(rec.filePath) });
+rec.iframe.hidden = false;
+if (rec.iframe.style) {
+rec.iframe.style.opacity = '1';
+rec.iframe.style.pointerEvents = 'auto';
+rec.iframe.style.backgroundColor = 'var(--ag-cs-tonal-0,var(--background,#0B0B0E))';
+}
+if (rec.iframe.src !== nextSrc) { rec.iframe.removeAttribute('data-wb-ready'); rec.iframe.src = nextSrc; }
+pushWorkbenchSyncToIframe(rec.iframe, { filePath: rec.filePath });
+syncAuxBarUi(rec, getStrings());
+syncAllAuxLayerRects();
+} else {
+btnRaw.setAttribute('data-active', '1');
+btnWb.removeAttribute('data-active');
+rec.activeMode = 'raw';
+rec.layer.removeAttribute('data-active-mode');
+if (rec.iframe) {
+rec.iframe.hidden = true;
+if (rec.iframe.style) rec.iframe.style.pointerEvents = 'none';
+}
+syncAuxBarUi(rec, getStrings());
+}
+};
+rec.switchMode = switchMode;
+btnWb.addEventListener('click', () => void switchMode(true));
+btnRaw.addEventListener('click', () => void switchMode(false));
+auxSwitchByHost.set(hostEl, rec);
+auxSwitchByView.set(viewEl, rec);
+mountedAuxSwitches.add(rec);
+try { ensureAuxResizeObserver()?.observe?.(hostEl); } catch (_) {}
+syncAllAuxLayerRects();
+void maybeAutoActivateAux(rec);
+}
+}
 function runScanNow(targetRoot) {
 if (!enabled || !D) return;
 const root = targetRoot || D.body || D.documentElement;
@@ -2676,7 +2709,8 @@ mounted = false;
 }
 function sync(cfg = null, incomingServerMeta = null) {
 purgeLegacyOmniDock();
-if (incomingServerMeta && typeof incomingServerMeta === 'object' && incomingServerMeta.baseUrl) {
+if (isRemote()) serverMeta = null;
+else if (incomingServerMeta && typeof incomingServerMeta === 'object' && incomingServerMeta.baseUrl) {
 serverMeta = {
 baseUrl: String(incomingServerMeta.baseUrl).replace(/\/+$/, ''),
 token: String(incomingServerMeta.token || ''),
@@ -2736,6 +2770,7 @@ broadcastThemeAndLocaleSync();
         version: VERSION,
         enabled,
         mounted,
+        isRemote: isRemote(),
         highlightMode: supportsHighlightApi() ? 'css-highlights' : 'span-fallback',
         linkTarget,
         hasServerMeta: Boolean(serverMeta?.baseUrl && serverMeta?.token),
@@ -2766,6 +2801,8 @@ broadcastThemeAndLocaleSync();
     AUTO_PREVIEW_EXTS,
     AUTO_PREVIEW_MAX_BYTES,
     matchesShallowHostError,
+    detectRemoteAuthority,
+    isRemoteWindow,
     createOmniClient,
     shortStableHash,
     normalizeLangCode,

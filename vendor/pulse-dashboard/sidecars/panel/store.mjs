@@ -257,6 +257,7 @@ export class MetricsStore {
         this.sessions.clear();
         this.summaries = [];
         this.summariesAt = 0;
+        this.summariesPending = null;
         this.clearUsagePersistenceErrors();
       }
       this.identity = identity;
@@ -290,54 +291,67 @@ export class MetricsStore {
     return this.quotaPending;
   }
 
+  _isRemoteScope() {
+    return /^(?:ssh|remote|wsl|dev-container):/i.test(String(this.quotaScopeKey || this.client?.server?.scopeKey || ''));
+  }
+
   async listConversations(force = false) {
     if (!this.owned()) throw new Error('后台已重新连接，请等待刷新');
-    if (!force && Date.now() - this.summariesAt < 12000) return this.summaries;
+    const isRemote = this._isRemoteScope();
+    if (!force && Date.now() - this.summariesAt < (isRemote ? 60000 : 12000)) return this.summaries;
+    if (this.summariesPending) return this.summariesPending;
     const scope = this.identity, epoch = this.epoch;
-    const response = await this.client.call('GetAllCascadeTrajectories', { excludeSubtrajectories: false });
-    if (!this.owned() || scope !== this.identity || epoch !== this.epoch) throw new Error('后台已重新连接，请等待刷新');
-    const toEpochMs = (t) => {
-      if (t === undefined || t === null || t === '') return 0;
-      if (typeof t === 'bigint' || typeof t === 'number') {
-        const n = Number(t);
-        if (!Number.isFinite(n) || n <= 0) return 0;
-        return n > 1e11 ? n : n * 1000;
-      }
-      if (typeof t === 'string') return Date.parse(t) || 0;
-      if (typeof t === 'object' && t.seconds !== undefined) {
-        const s = Number(t.seconds || 0);
-        return Number.isFinite(s) && s > 0 ? s * 1000 : 0;
-      }
-      return 0;
-    };
-    this.summaries = Object.entries(response.trajectorySummaries || {})
-      .map(([id, value]) => {
-        const meta = value?.trajectoryMetadata || {};
-        const subagent = Boolean(meta.parentConversationId) || Number(meta.nestingDepth || 0) > 0;
-        const modMs = toEpochMs(value?.lastModifiedTime);
-        const modIso = typeof value?.lastModifiedTime === 'string'
-          ? value.lastModifiedTime
-          : (modMs > 0 ? new Date(modMs).toISOString() : null);
-        return {
-          id,
-          title: value?.summary || '未命名会话',
-          modifiedAt: modIso || value?.lastModifiedTime,
-          lastModifiedTime: value?.lastModifiedTime,
-          createdTime: value?.createdTime,
-          status: value?.status,
-          stepCount: value?.stepCount,
-          lastUserInputStepIndex: value?.lastUserInputStepIndex,
-          trajectoryMetadata: meta,
-          subagent,
-          parentConversationId: meta.parentConversationId || null,
-          rootConversationId: meta.rootConversationId || null,
-          workspace: extractWorkspaceName(value),
-          _sortMs: toEpochMs(value?.lastModifiedTime),
+    const p = (async () => {
+      const response = await this.client.call('GetAllCascadeTrajectories', {
+        excludeSubtrajectories: isRemote,
+        ...(isRemote ? { remote: true } : {}),
+      });
+      if (!this.owned() || scope !== this.identity || epoch !== this.epoch) throw new Error('后台已重新连接，请等待刷新');
+      const toEpochMs = (t) => {
+        if (t === undefined || t === null || t === '') return 0;
+        if (typeof t === 'bigint' || typeof t === 'number') {
+          const n = Number(t);
+          if (!Number.isFinite(n) || n <= 0) return 0;
+          return n > 1e11 ? n : n * 1000;
+        }
+        if (typeof t === 'string') return Date.parse(t) || 0;
+        if (typeof t === 'object' && t.seconds !== undefined) {
+          const s = Number(t.seconds || 0);
+          return Number.isFinite(s) && s > 0 ? s * 1000 : 0;
+        }
+        return 0;
+      };
+      this.summaries = Object.entries(response.trajectorySummaries || {})
+        .map(([id, value]) => {
+          const meta = value?.trajectoryMetadata || {};
+          const subagent = Boolean(meta.parentConversationId) || Number(meta.nestingDepth || 0) > 0;
+          const modMs = toEpochMs(value?.lastModifiedTime);
+          const modIso = typeof value?.lastModifiedTime === 'string'
+            ? value.lastModifiedTime
+            : (modMs > 0 ? new Date(modMs).toISOString() : null);
+          return {
+            id,
+            title: value?.summary || '未命名会话',
+            modifiedAt: modIso || value?.lastModifiedTime,
+            lastModifiedTime: value?.lastModifiedTime,
+            createdTime: value?.createdTime,
+            status: value?.status,
+            stepCount: value?.stepCount,
+            lastUserInputStepIndex: value?.lastUserInputStepIndex,
+            trajectoryMetadata: meta,
+            subagent,
+            parentConversationId: meta.parentConversationId || null,
+            rootConversationId: meta.rootConversationId || null,
+            workspace: extractWorkspaceName(value),
+            _sortMs: toEpochMs(value?.lastModifiedTime),
         };
       })
       .sort((a, b) => b._sortMs - a._sortMs);
-    this.summariesAt = Date.now();
-    return this.summaries;
+      this.summariesAt = Date.now();
+      return this.summaries;
+    })();
+    this.summariesPending = p;
+    try { return await p; } finally { if (this.summariesPending === p) this.summariesPending = null; }
   }
 
   async acceptBackground(scope, id, result, { database, revision, isCurrent }) {
@@ -418,7 +432,7 @@ export class MetricsStore {
       entry = this.sessions.get(id);
       if (entry?.pending) return entry.pending;
     }
-    if (!force && !freshContext && entry?.data && Date.now() - entry.updatedAt < 4500) return entry.data;
+    if (!force && !freshContext && entry?.data && ((!this._isRemoteScope() && Date.now() - entry.updatedAt < 4500) || (this._isRemoteScope() && Date.now() - entry.updatedAt < 15000))) return entry.data;
     entry ||= {};
     this.sessions.delete(id);
     this.sessions.set(id, entry);
@@ -533,6 +547,7 @@ export class MetricsStore {
         this.identity = null;
         this.summaries = [];
         this.summariesAt = 0;
+        this.summariesPending = null;
         this.serverPid = server.pid;
         this.clearUsagePersistenceErrors();
       }
@@ -599,6 +614,7 @@ export class MetricsStore {
     this.sessions.clear();
     this.summaries = [];
     this.summariesAt = 0;
+    this.summariesPending = null;
     this.epoch++;
   }
 }

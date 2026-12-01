@@ -210,7 +210,8 @@ export async function ensureMetricsCollector(tel, entry = null) {
       }
     }
     const transportMode = store.client?.server?.mode === 'renderer-proxy' ? 'renderer-proxy' : '';
-    return { ...base, ...(transportMode ? { transport: transportMode } : {}), usage: usageSnap };
+    const scopeTag = isolated && scopeKey && scopeKey !== 'local' ? { scopeKey } : {};
+    return { ...base, ...(transportMode ? { transport: transportMode } : {}), ...scopeTag, usage: usageSnap };
   };
 }
 

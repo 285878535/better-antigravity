@@ -239,6 +239,7 @@ export function getRendererRpcCandidates(tel, opts = null) {
 
 export function createScopedRendererClient(tel, entry, scopeKey, extraOpts = null) {
   const safeScope = normalizeUsageScopeKey(scopeKey) || 'local';
+  const isRemoteScope = /^(?:ssh|remote|wsl|dev-container):/i.test(safeScope);
   const routeOpts = {
     preferredEntry: entry,
     scopeKey: safeScope,
@@ -263,9 +264,37 @@ export function createScopedRendererClient(tel, entry, scopeKey, extraOpts = nul
   return {
     server: { port: 0, csrf: '', pid: 0, mode: 'renderer-proxy', scopeKey: safeScope },
     discover() { return this.server; },
-    call: (method, body = {}) => tel.invokeRendererLsRpc(method, body, routeOpts),
+    call: (method, body = {}) => {
+      if (!isRemoteScope || method !== 'GetAllCascadeTrajectories') {
+        return tel.invokeRendererLsRpc(method, body, routeOpts);
+      }
+      const effectiveBody = { ...(body && typeof body === 'object' ? body : {}), excludeSubtrajectories: true, remote: true };
+      const cacheKey = `${safeScope}::${entry?.pageId || ''}`;
+      if (!(tel._scopedSummariesCache instanceof Map)) tel._scopedSummariesCache = new Map();
+      if (!(tel._scopedSummariesInFlight instanceof Map)) tel._scopedSummariesInFlight = new Map();
+      const bypass = Boolean(effectiveBody.force);
+      const hit = !bypass && tel._scopedSummariesCache.get(cacheKey);
+      if (hit && Date.now() - hit.at < 30000) return Promise.resolve(hit.data);
+      const inFlight = !bypass && tel._scopedSummariesInFlight.get(cacheKey);
+      if (inFlight) return inFlight;
+      const req = tel
+        .invokeRendererLsRpc(method, effectiveBody, routeOpts)
+        .then((data) => {
+          if (tel._scopedSummariesInFlight.get(cacheKey) === req) {
+            tel._scopedSummariesCache.delete(cacheKey);
+            tel._scopedSummariesCache.set(cacheKey, { at: Date.now(), data });
+            while (tel._scopedSummariesCache.size > 16) tel._scopedSummariesCache.delete(tel._scopedSummariesCache.keys().next().value);
+          }
+          return data;
+        })
+        .finally(() => {
+          if (tel._scopedSummariesInFlight.get(cacheKey) === req) tel._scopedSummariesInFlight.delete(cacheKey);
+        });
+      tel._scopedSummariesInFlight.set(cacheKey, req);
+      return req;
+    },
     trajectory: (cascadeId, trajOpts = null) => {
-      if (extraOpts?.metricsStore) return tel.invokeRendererLsRpc('GetCascadeTrajectory', {
+      if (extraOpts?.metricsStore && !isRemoteScope) return tel.invokeRendererLsRpc('GetCascadeTrajectory', {
         cascadeId, lastStepCount: trajOpts?.lastStepCount, lastStepSig: trajOpts?.lastStepSig,
       }, routeOpts);
       const cid = String(cascadeId || '').trim().toLowerCase();
@@ -280,7 +309,7 @@ export function createScopedRendererClient(tel, entry, scopeKey, extraOpts = nul
         const hit = tel._scopedTrajCache.get(cacheKey);
         if (hit) {
           const stampChanged = Boolean(sumStamp && hit.sumStamp && sumStamp !== hit.sumStamp);
-          const ttl = isSettledStatus(hit.data?.status) ? 20000 : 4000;
+          const ttl = isSettledStatus(hit.data?.status) ? (isRemoteScope ? 30000 : 20000) : (isRemoteScope ? 15000 : 4000);
           if (!stampChanged && now - hit.at < ttl) {
             return Promise.resolve(hit.data);
           }
@@ -288,8 +317,11 @@ export function createScopedRendererClient(tel, entry, scopeKey, extraOpts = nul
         const inFlight = tel._scopedTrajInFlight.get(cacheKey);
         if (inFlight) return inFlight;
       }
+      const reqBody = extraOpts?.metricsStore
+        ? { cascadeId, lastStepCount: trajOpts?.lastStepCount, lastStepSig: trajOpts?.lastStepSig }
+        : { cascadeId };
       const req = tel
-        .invokeRendererLsRpc('GetCascadeTrajectory', { cascadeId }, routeOpts)
+        .invokeRendererLsRpc('GetCascadeTrajectory', reqBody, routeOpts)
         .then((data) => {
           if (tel._scopedTrajInFlight.get(cacheKey) !== req) return data;
           tel._scopedTrajCache.delete(cacheKey);
@@ -377,7 +409,16 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
       dispatchedQuota = true;
     }
     try {
-      const res = await evalRendererRpcOnEntry(entry, method, effectiveBody, timeoutMs, { useSend: false });
+      if (!(tel._rendererEvalInFlight instanceof Map)) tel._rendererEvalInFlight = new Map();
+      const evalKey = `${entry?.pageId || ''}::${generation}::${method}::${JSON.stringify(effectiveBody || {})}`;
+      let evalPromise = tel._rendererEvalInFlight.get(evalKey);
+      if (!evalPromise) {
+        evalPromise = evalRendererRpcOnEntry(entry, method, effectiveBody, timeoutMs, { useSend: false }).finally(() => {
+          if (tel._rendererEvalInFlight.get(evalKey) === evalPromise) tel._rendererEvalInFlight.delete(evalKey);
+        });
+        tel._rendererEvalInFlight.set(evalKey, evalPromise);
+      }
+      const res = await evalPromise;
       if (entry.sidebarDocument !== generation || entry.session.closed) throw new Error('renderer_document_replaced');
       if (!res || res.ok !== true) {
         lastErr = new Error(String(res?.error || 'renderer_ls_unavailable'));

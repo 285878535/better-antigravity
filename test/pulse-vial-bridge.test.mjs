@@ -2235,3 +2235,171 @@ test('PR #219 hardening: missing __agPrismCapsuleSkin fallback, shadowRoot/query
   assert.equal(host.shadowRoot.querySelector('style[data-pv-static="1"]'), null);
   assert.equal(tdEnv.doc.querySelector('style[data-pv-static="1"]'), null);
 });
+
+const otherConversation = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+const vialSnapshot = (conversationId, usedTokens, sampledAt, extra = {}) => ({
+  quotaContext: 'acct-main',
+  sig: `sig-${conversationId}-${usedTokens}-${sampledAt}`,
+  connection: 'live',
+  transport: 'live',
+  speed: {
+    conversationId,
+    model: 'Gemini 3.1 Pro',
+    tps: 42,
+    latestTps: 44,
+    ttftSeconds: 0.4,
+    context: {
+      usedTokens,
+      maxTokens: 512000,
+      usedFraction: usedTokens / 512000,
+      sampledAt,
+    },
+  },
+  ...extra,
+});
+
+test('PR #237: guards context card and vial bridge against stale and cross-pane snapshots', async (t) => {
+  const { win, doc, getPulseHost, cascadeWrap } = createPulseMockEnv();
+  const id = cascadeWrap.getAttribute('data-cascade-id');
+  const footer = doc.createElement('div');
+  footer.className = 'agy-composer-footer flex items-center';
+  footer.appendChild(doc.createElement('div'));
+  footer.appendChild(doc.createElement('button'));
+  cascadeWrap.appendChild(footer);
+  getPulseHost().remove();
+  const older = vialSnapshot(id, 390700, 1000);
+  const current = vialSnapshot(id, 16000, new Date(2000).toISOString());
+  let inlineSample = vialSnapshot(id, 10000, 500);
+  win.__agPrismMetricsCall = (message) => {
+    const request = JSON.parse(message);
+    win.__agPrismMetricsResolve(request.id, inlineSample);
+  };
+  const inlineController = require('../vendor/pulse-dashboard/inline-fallback.js')
+    .createTelemetryController({ window: win, document: doc });
+  t.after(() => inlineController.destroy());
+  inlineController.sync({ telemetryModule: 'on' });
+  await inlineController.refresh();
+  const host = inlineController.getPrimaryBar();
+  host.shadowRoot.getElementById('context-card').hidden = false;
+  let settle;
+  win.agPulseHost = { getMetrics: () => new Promise((resolve) => { settle = resolve; }) };
+  const bridge = bridgeMod.mountPulseVialBridge({ win, doc, autoPoll: false, allowMultiple: true });
+  t.after(() => bridge.destroy());
+  const pending = bridge.sync();
+  const header = host.shadowRoot.getElementById('context-tokens');
+  inlineSample = current;
+  await inlineController.refresh({ force: true });
+  const assertCard = () => {
+    assert.equal(header.textContent, '16K / 512K tok');
+    assert.equal(host.shadowRoot.querySelector('.pv-tl').children[1].textContent, '16k / 512k');
+    assert.equal(bridge.getDebugState().usedTokens, 16000);
+  };
+  settle(older);
+  await pending;
+  assertCard();
+  assert.equal(win.__agPrismMetricsLast.get(id).snap, current);
+  inlineSample = older;
+  await inlineController.refresh({ force: true });
+  assertCard();
+  win.agPulseHost.getMetrics = async () => older;
+  win.__agPrismMetricsLast = new Map([[id, { at: Date.now(), inc: true, snap: older }]]);
+  await bridge.sync(1);
+  assertCard();
+  win.__agPulseExternalBridge({ event: 'render', host, data: older });
+  assertCard();
+  const foreign = vialSnapshot(otherConversation, 390700, 3000);
+  win.__agPulseExternalBridge({ event: 'focus', host, data: foreign });
+  win.agPulseHost.getMetrics = async () => foreign;
+  await bridge.sync();
+  assertCard();
+});
+
+test('PR #237: URL conversation fallback is limited to a single bar and switching panes resets stale data', async (t) => {
+  const { win, doc, getPulseHost, buildPulseStatusBar, cascadeWrap } = createPulseMockEnv({ cascadeId: null });
+  getPulseHost();
+  win.location.pathname = '/c/' + otherConversation;
+  const calls = [];
+  win.agPulseHost = {
+    getMetrics: async (input) => {
+      calls.push(input.conversationId);
+      return { quotaContext: 'account', speed: { conversationId: input.conversationId, context: { usedTokens: 1000, maxTokens: 512000, usedFraction: 0.01, sampledAt: 100 } } };
+    },
+  };
+  const bridge = bridgeMod.mountPulseVialBridge({ win, doc, autoPoll: false, allowMultiple: true });
+  t.after(() => bridge.destroy());
+  await bridge.sync();
+  assert.equal(calls.at(-1), otherConversation);
+  assert.equal(win.__agPrismMetricsLast.has(otherConversation), true);
+
+  // Single bar with empty cid caches under '' in L(c, s, i), while multi-bar refuses ambiguous null cid
+  cascadeWrap.setAttribute('data-testid', 'conversation-view');
+  win.location.pathname = '/workspace';
+  await bridge.sync();
+  assert.equal(calls.at(-1), null);
+  assert.equal(win.__agPrismMetricsLast.has(''), true);
+
+  const side = buildPulseStatusBar();
+  doc.body.appendChild(side);
+  bridge.setActiveHost(side);
+  await bridge.sync();
+  assert.equal(calls.at(-1), null);
+
+  const panel = doc.createElement('section');
+  panel.setAttribute('data-cascade-id', otherConversation);
+  doc.body.appendChild(panel);
+  panel.appendChild(side);
+  let settle;
+  win.agPulseHost = { getMetrics: () => new Promise((resolve) => { settle = resolve; }) };
+  const pending = bridge.sync();
+  const old = vialSnapshot(cascadeWrap.getAttribute('data-cascade-id') || '11111111-2222-4333-8444-555555555555', 390700, 3000);
+  win.__agPulseExternalBridge({ event: 'render', host: side, data: old });
+  const bar = side.shadowRoot.querySelector('.pv-bw');
+  assert.match(bar.querySelector('.pv-tl').children[0].textContent, /TTFT — · TPS —/);
+  settle(old);
+  await pending;
+  assert.equal(bridge.getDebugState().usedTokens, null);
+});
+
+test('PR #237 regression fixes: T(7) Resetting soon when ms<=0, clamped quota %, prior.fraction continuity, and null-safe cache', async (t) => {
+  const { win, doc, getPulseHost, buildPulseStatusBar } = createPulseMockEnv({ cascadeId: null });
+  const host = getPulseHost();
+  doc.documentElement.setAttribute('data-ag-cs-lang', 'en');
+  host.shadowRoot.getElementById('context-percent').textContent = '';
+
+  const skinMod = require('../vendor/pulse-dashboard/capsule-skin.js');
+  win.__agPrismCapsuleSkin = skinMod;
+  win.agPulseHost = {
+    getMetrics: async () => ({
+      quotaContext: 'acct-reset',
+      groups: [
+        {
+          id: 'gemini',
+          name: 'Gemini',
+          windows: {
+            '5h': { remaining: 0.996, resetAt: Date.now() - 5000 },
+            weekly: { remaining: 0.4, resetAt: Date.now() + 7200_000 },
+          },
+        },
+      ],
+    }),
+  };
+
+  const host2 = buildPulseStatusBar();
+  host2.setAttribute('data-cascade-id', '11111111-2222-4333-8444-555555555555');
+  host2.shadowRoot.getElementById('context-percent').textContent = '';
+  doc.body.appendChild(host2);
+  host2.shadowRoot.getElementById('context-card').hidden = false;
+
+  const bridge = bridgeMod.mountPulseVialBridge({ win, doc, autoPoll: false, allowMultiple: true });
+  t.after(() => bridge.destroy());
+  // Paint capsule skin onto host2 via external render event while host is active, then focus host2
+  win.__agPulseExternalBridge({ event: 'render', host: host2, data: { speed: { context: { usedFraction: 0.62, sampledAt: Date.now() } } } });
+  bridge.setActiveHost(host2);
+  assert.equal(bridge.getDebugState().usedFraction, 0.62, 'at() must inherit prior.fraction from capsule skin');
+
+  await bridge.sync();
+  const rows = host2.shadowRoot.querySelectorAll('.pv-qrow');
+  assert.equal(rows.length, 2);
+  const q5hText = rows[0].querySelector('.pv-qval').textContent;
+  assert.match(q5hText, /^100% · Resetting soon$/, `Expected clamped 100% + T(7) Resetting soon, got: ${q5hText}`);
+});
