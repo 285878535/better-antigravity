@@ -23,9 +23,8 @@ internal sealed class LocalWebSocketServer : IDisposable
     private readonly byte[] _expectedTokenBytes;
     private readonly Func<byte[]?> _getKeyframePacket;
     private readonly Action<double, double> _onMouse;
-    private readonly Action<bool> _onPauseChanged;
+    private readonly Action<string, JsonElement> _onControlCommand;
     private readonly Action<string, int> _onBake;
-    private readonly Action _onShutdown;
 
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
@@ -39,17 +38,15 @@ internal sealed class LocalWebSocketServer : IDisposable
         string token,
         Func<byte[]?> getKeyframePacket,
         Action<double, double> onMouse,
-        Action<bool> onPauseChanged,
-        Action<string, int> onBake,
-        Action onShutdown)
+        Action<string, JsonElement> onControlCommand,
+        Action<string, int> onBake)
     {
         _requestedPort = port;
         _expectedTokenBytes = Encoding.UTF8.GetBytes(token);
         _getKeyframePacket = getKeyframePacket;
         _onMouse = onMouse;
-        _onPauseChanged = onPauseChanged;
+        _onControlCommand = onControlCommand;
         _onBake = onBake;
-        _onShutdown = onShutdown;
     }
 
     public void Start(CancellationToken parentCt)
@@ -214,12 +211,6 @@ internal sealed class LocalWebSocketServer : IDisposable
                         _onMouse(nxProp.GetDouble(), nyProp.GetDouble());
                     }
                     break;
-                case "pause":
-                    _onPauseChanged(true);
-                    break;
-                case "resume":
-                    _onPauseChanged(false);
-                    break;
                 case "bake":
                 {
                     var outputPath = root.TryGetProperty("outputPath", out var outProp) ? (outProp.GetString() ?? string.Empty) : string.Empty;
@@ -227,8 +218,14 @@ internal sealed class LocalWebSocketServer : IDisposable
                     _onBake(outputPath, duration);
                     break;
                 }
+                case "prepare_switch":
+                case "rebind":
+                case "pause":
+                case "resume":
+                case "standby":
+                case "throttle":
                 case "shutdown":
-                    _onShutdown();
+                    _onControlCommand(type, root.Clone());
                     break;
             }
         }
@@ -334,14 +331,11 @@ internal sealed class LocalWebSocketServer : IDisposable
 
     private bool IsAllowedLoopbackHost(string host)
     {
-        if (string.IsNullOrWhiteSpace(host)) return false;
+        if (string.IsNullOrWhiteSpace(host) || BoundPort <= 0) return false;
         var h = host.Trim();
         return h.Equals($"127.0.0.1:{BoundPort}", StringComparison.OrdinalIgnoreCase)
             || h.Equals($"localhost:{BoundPort}", StringComparison.OrdinalIgnoreCase)
-            || h.Equals($"[::1]:{BoundPort}", StringComparison.OrdinalIgnoreCase)
-            || h.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
-            || h.Equals("localhost", StringComparison.OrdinalIgnoreCase)
-            || h.Equals("[::1]", StringComparison.OrdinalIgnoreCase);
+            || h.Equals($"[::1]:{BoundPort}", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsAllowedOrigin(string origin)

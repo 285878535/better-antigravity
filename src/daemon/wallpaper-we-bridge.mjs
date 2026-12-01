@@ -100,14 +100,22 @@ export function assertSafeWeArgs(args) {
 
 export function buildOpenWallpaperArgs({
   projectJsonPath, windowTitle = DEFAULT_WE_WINDOW_TITLE, width = 1920, height = 1080, borderless = true, activate = false,
+  x, y, edgePosition = true,
 } = {}) {
   const filePath = typeof projectJsonPath === 'string' ? projectJsonPath.trim() : '';
   if (!filePath || CONTROL_CHAR_RE.test(filePath)) throw new Error('projectJsonPath must be a valid non-empty file path');
-  return assertSafeWeArgs([
+  const safeW = clampInt(width, 160, 7680, 1920), safeH = clampInt(height, 90, 4320, 1080);
+  const args = [
     '-control', 'openWallpaper', '-file', filePath, '-playInWindow', sanitizeWindowTitle(windowTitle),
-    '-width', String(clampInt(width, 160, 7680, 1920)), '-height', String(clampInt(height, 90, 4320, 1080)),
+    '-width', String(safeW), '-height', String(safeH),
     '-borderless', borderless ? 'true' : 'false', '-activate', activate ? 'true' : 'false',
-  ]);
+  ];
+  const hasX = x !== undefined && x !== null && x !== '' && Number.isFinite(Number(x));
+  const hasY = y !== undefined && y !== null && y !== '' && Number.isFinite(Number(y));
+  if (hasX || hasY || edgePosition !== false) {
+    args.push('-x', String(hasX ? clampInt(x, -32768, 32768, safeW - 1) : (safeW - 1)), '-y', String(hasY ? clampInt(y, -32768, 32768, safeH - 1) : (safeH - 1)));
+  }
+  return assertSafeWeArgs(args);
 }
 
 export function buildApplyPropertiesArgs({ windowTitle = DEFAULT_WE_WINDOW_TITLE, properties = {} } = {}) {

@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
+  WGC_RUNNER_STATES,
   connectLoopbackWebSocket,
   createWgcRunner,
   resolveWgcBridgeExePath,
@@ -193,17 +194,19 @@ test('startLiveBridge 互斥锁防并发双击、CLI 传参规范、stdout 分�
     assert.match(r1.token, /^[0-9a-f]{48}$/);
     assert.equal(spawnCalls.length, 1);
 
-    // 验证冷启动 openWallpaper 走 detached + unref（永不因驻留不退出而被 SIGTERM 强杀）+ ready 后下发 applyProperties
+    // 验证冷启动 openWallpaper 走 detached + windowsHide:true + unref + 边缘坐标 -x/-y + ready 后下发 applyProperties
     assert.equal(weSpawnCalls.length, 1);
     const weSp = weSpawnCalls[0];
     assert.equal(weSp.spawnOpts.detached, true);
     assert.equal(weSp.spawnOpts.stdio, 'ignore');
-    assert.equal(weSp.spawnOpts.windowsHide, false);
+    assert.equal(weSp.spawnOpts.windowsHide, true);
     assert.equal(weSp.child.unrefCalled, true);
     assert.equal(weSp.child.killed, false);
     assert.ok(weSp.args.includes('openWallpaper'));
     assert.ok(weSp.args.includes('-playInWindow'));
     assert.ok(weSp.args.includes('ObsidianPrismScene'));
+    assert.equal(weSp.args[weSp.args.indexOf('-x') + 1], '1919');
+    assert.equal(weSp.args[weSp.args.indexOf('-y') + 1], '1079');
     const propsCall = execCalls.find((c) => c.args.includes('applyProperties'));
     assert.ok(propsCall);
     assert.ok(propsCall.args.includes('-location'));
@@ -222,10 +225,40 @@ test('startLiveBridge 互斥锁防并发双击、CLI 传参规范、stdout 分�
     assert.ok(sp.args.includes('--parent-pid'));
     assert.ok(sp.args.includes(String(process.pid)));
 
-    // 切换到新场景 -> 先停旧桥关旧窗再启新桥
-    const r3 = await runner.startLiveBridge({ ...params, workshopId: '445566', projectJsonPath: 'D:\\Workshop\\445566\\project.json' });
+    // 切换到兼容新场景（同尺寸/fps/windowTitle）-> 复用同桥不杀 ffmpeg/WS，走 prepare_switch -> openWallpaper -> rebind
+    const r3 = await runner.startLiveBridge({
+      ...params,
+      workshopId: '445566',
+      projectJsonPath: 'D:\\Workshop\\445566\\project.json',
+      previewUrl: 'http://127.0.0.1:45555/wp/445566/preview.jpg',
+    });
     assert.equal(r3.ok, true);
     assert.equal(r3.workshopId, '445566');
+    assert.equal(r3.reused, true);
+    assert.equal(r3.reusedBridge, true);
+    assert.equal(r3.port, r1.port);
+    assert.equal(r3.token, r1.token);
+    assert.equal(r3.previewUrl, 'http://127.0.0.1:45555/wp/445566/preview.jpg');
+    assert.ok(r3.switchSeq > r1.switchSeq);
+    assert.equal(spawnCalls.length, 1);
+    assert.equal(spawnCalls[0].child.killed, false);
+    assert.equal(weSpawnCalls.length, 2);
+    const hotCmds = spawnCalls[0].child.stdinWrites.map((l) => JSON.parse(l.trim()));
+    assert.equal(hotCmds[0].type, 'prepare_switch');
+    assert.equal(hotCmds[1].type, 'rebind');
+    assert.equal(hotCmds[1].switchSeq, r3.switchSeq);
+
+    // 切换到不兼容尺寸 -> 先停旧桥关旧窗再启新桥
+    const r4 = await runner.startLiveBridge({
+      ...params,
+      workshopId: '778800',
+      projectJsonPath: 'D:\\Workshop\\778800\\project.json',
+      width: 2560,
+      height: 1440,
+    });
+    assert.equal(r4.ok, true);
+    assert.equal(r4.reused, false);
+    assert.equal(r4.workshopId, '778800');
     assert.equal(spawnCalls.length, 2);
     assert.equal(spawnCalls[0].child.killed, true);
     assert.ok(closeWindowCalls >= 1);
@@ -235,6 +268,7 @@ test('startLiveBridge 互斥锁防并发双击、CLI 传参规范、stdout 分�
     assert.equal(stopRes.ok, true);
     assert.equal(stopRes.stopped, true);
     assert.equal(runner.getActiveBridge(), null);
+    assert.equal(runner.getState().state, WGC_RUNNER_STATES.IDLE);
     assert.equal(spawnCalls[1].child.killed, true);
   } finally {
     await runner.dispose();
@@ -641,5 +675,234 @@ test('live-wgc 启动仅下发偏离默认值的增量覆盖属性，we-scene-pr
   } finally {
     await svc.dispose();
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('四态状态机、WARM_STANDBY 定时回收与抢占取消、0 悬空定时器及 pause/resume/throttle 指令下发', async () => {
+  const spawnCalls = [];
+  const weSpawnCalls = [];
+  let closeCalls = 0;
+  let portSeq = 59000;
+
+  const runner = createWgcRunner({
+    dlcDir: 'C:\\PrismTest\\dlc',
+    existsSync: () => true,
+    stopGraceMs: 10,
+    readyTimeoutMs: 250,
+    weBridge: {
+      closeSceneWindow: async () => { closeCalls += 1; return { ok: true, closed: true }; },
+    },
+    execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+    spawnImpl: (file, args, spawnOpts) => {
+      if (Array.isArray(args) && args.includes('openWallpaper')) {
+        const w = new EventEmitter();
+        w.unref = () => {};
+        weSpawnCalls.push({ file, args, spawnOpts });
+        return w;
+      }
+      const child = createFakeWgcChild({ autoReadyPort: ++portSeq, readyDelayMs: 5 });
+      spawnCalls.push(child);
+      return child;
+    },
+  });
+
+  const baseParams = {
+    workshopId: '880001',
+    projectJsonPath: 'D:\\Workshop\\880001\\project.json',
+    weExe: 'C:\\WE\\wallpaper64.exe',
+    ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+    width: 1920,
+    height: 1080,
+    fps: 30,
+  };
+
+  try {
+    // 1) 初始为 IDLE，未启动时 setPaused/setThrottle 返回 wgc_not_running
+    assert.equal(runner.getState().state, WGC_RUNNER_STATES.IDLE);
+    assert.equal(runner.getActiveBridge(), null);
+    assert.equal((await runner.setPaused(true)).ok, false);
+    assert.equal((await runner.setThrottle(12)).ok, false);
+
+    // 2) 冷启动进入 ACTIVE_STREAMING（默认 openWaitMs=0 极速拉起）
+    const r1 = await runner.startLiveBridge(baseParams);
+    assert.equal(r1.ok, true);
+    assert.equal(r1.state, WGC_RUNNER_STATES.ACTIVE_STREAMING);
+    assert.equal(runner.getState().state, WGC_RUNNER_STATES.ACTIVE_STREAMING);
+    assert.equal(spawnCalls.length, 1);
+
+    // 3) pause / throttle / resume 进入与退出 PAUSED_THROTTLED
+    const pOn = await runner.setPaused(true);
+    assert.equal(pOn.ok, true);
+    assert.equal(pOn.state, WGC_RUNNER_STATES.PAUSED_THROTTLED);
+    assert.equal(runner.getState().paused, true);
+
+    const thLow = await runner.setThrottle(12);
+    assert.equal(thLow.ok, true);
+    assert.equal(thLow.fps, 12);
+    assert.equal(thLow.throttled, true);
+    assert.equal(runner.getState().throttledFps, 12);
+
+    // 解除暂停但仍在节流 -> 保持 PAUSED_THROTTLED
+    const pOff = await runner.setPaused(false);
+    assert.equal(pOff.ok, true);
+    assert.equal(pOff.state, WGC_RUNNER_STATES.PAUSED_THROTTLED);
+
+    // 恢复满帧率 -> 回到 ACTIVE_STREAMING
+    const thReset = await runner.setThrottle(0);
+    assert.equal(thReset.ok, true);
+    assert.equal(thReset.fps, 30);
+    assert.equal(thReset.throttled, false);
+    assert.equal(thReset.state, WGC_RUNNER_STATES.ACTIVE_STREAMING);
+
+    const ctrlMsgs = spawnCalls[0].stdinWrites.map((l) => JSON.parse(l.trim()));
+    assert.deepEqual(
+      ctrlMsgs.map((m) => m.type),
+      ['pause', 'throttle', 'resume', 'throttle']
+    );
+    assert.equal(ctrlMsgs[1].fps, 12);
+    assert.equal(ctrlMsgs[3].fps, 30);
+
+    // 4) 进入 WARM_STANDBY 后期间切回新场景 -> 抢占取消温备定时器并热切复用同桥（+ resume）
+    spawnCalls[0].stdinWrites.length = 0;
+    const sb1 = await runner.enterWarmStandby({ standbyMs: 120, reason: 'switch-to-image' });
+    assert.equal(sb1.ok, true);
+    assert.equal(sb1.standby, true);
+    assert.equal(runner.getState().state, WGC_RUNNER_STATES.WARM_STANDBY);
+    assert.equal(runner.getState().hasStandbyTimer, true);
+    assert.equal(spawnCalls[0].killed, false);
+
+    const rBack = await runner.startLiveBridge({
+      ...baseParams,
+      workshopId: '880002',
+      projectJsonPath: 'D:\\Workshop\\880002\\project.json',
+      previewUrl: 'http://127.0.0.1:45555/wp/880002/p.jpg',
+    });
+    assert.equal(rBack.ok, true);
+    assert.equal(rBack.reused, true);
+    assert.equal(rBack.reusedBridge, true);
+    assert.equal(rBack.port, r1.port);
+    assert.equal(rBack.token, r1.token);
+    assert.equal(runner.getState().state, WGC_RUNNER_STATES.ACTIVE_STREAMING);
+    assert.equal(runner.getState().hasStandbyTimer, false);
+
+    const wakeCmds = spawnCalls[0].stdinWrites.map((l) => JSON.parse(l.trim())).map((m) => m.type);
+    assert.deepEqual(wakeCmds, ['standby', 'prepare_switch', 'rebind', 'resume']);
+
+    // 等待超过原 120ms 温备超时 -> 因已取消定时，桥必须仍然存活
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(spawnCalls[0].killed, false);
+    assert.equal(runner.getState().state, WGC_RUNNER_STATES.ACTIVE_STREAMING);
+
+    // 5) 再次进入 WARM_STANDBY 并等待自然到期 -> 自动 closeWallpaper + 杀桥回到 IDLE
+    const sb2 = await runner.enterWarmStandby({ standbyMs: 40, reason: 'idle-timeout' });
+    assert.equal(sb2.ok, true);
+    assert.equal(runner.getState().state, WGC_RUNNER_STATES.WARM_STANDBY);
+    await new Promise((r) => setTimeout(r, 95));
+    assert.equal(runner.getState().state, WGC_RUNNER_STATES.IDLE);
+    assert.equal(runner.getState().hasStandbyTimer, false);
+    assert.equal(runner.getActiveBridge(), null);
+    assert.equal(spawnCalls[0].killed, true);
+    assert.ok(closeCalls >= 1);
+  } finally {
+    await runner.dispose();
+  }
+  assert.equal(runner.getState().hasStandbyTimer, false);
+  assert.equal(runner.getState().pendingPropTimers, 0);
+});
+
+test('switchSeq + sessionEpoch 取消守卫拦截旧场景延迟重放，以及 wePayload 优先与 savedProps 回退', async () => {
+  const applied = [];
+  const wsSent = [];
+  const spawnCalls = [];
+
+  const runner = createWgcRunner({
+    dlcDir: 'C:\\PrismTest\\dlc',
+    existsSync: () => true,
+    stopGraceMs: 10,
+    readyTimeoutMs: 250,
+    propRetryDelaysMs: [0, 35, 85],
+    weBridge: { closeSceneWindow: async () => ({ ok: true }) },
+    execFileImpl: (_f, args, _o, cb) => {
+      if (Array.isArray(args) && args.includes('applyProperties')) {
+        const raw = String(args[args.indexOf('-properties') + 1] || '');
+        applied.push(JSON.parse(raw.slice(5, -5)));
+      }
+      cb(null, '', '');
+    },
+    spawnImpl: (_f, args) => {
+      if (Array.isArray(args) && args.includes('openWallpaper')) {
+        const w = new EventEmitter();
+        w.unref = () => {};
+        return w;
+      }
+      const child = createFakeWgcChild({ autoReadyPort: 59555, readyDelayMs: 5 });
+      spawnCalls.push(child);
+      return child;
+    },
+    wsConnectImpl: async () => ({
+      sendJson(obj) { wsSent.push(obj); return true; },
+      close() {},
+    }),
+  });
+
+  try {
+    // 1) 场景 A 同时传 wePayload 与 savedProps -> 优先取 wePayload，并在 0ms 触发首次下发
+    const rA = await runner.startLiveBridge({
+      workshopId: '910001',
+      projectJsonPath: 'D:\\Workshop\\910001\\project.json',
+      weExe: 'C:\\WE\\wallpaper64.exe',
+      ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      wePayload: { sceneTag: 'A-payload' },
+      savedProps: { sceneTag: 'A-fallback' },
+    });
+    assert.equal(rA.ok, true);
+    assert.equal(runner.getState().pendingPropTimers, 2, '35ms 与 85ms 两个延迟重放定时器应已登记');
+    await new Promise((r) => setTimeout(r, 12));
+    assert.deepEqual(applied, [{ sceneTag: 'A-payload' }]);
+
+    // 2) 在 35ms/85ms 重放触发前热切到场景 B（不传 wePayload，验证回退 savedProps）
+    const rB = await runner.startLiveBridge({
+      workshopId: '910002',
+      projectJsonPath: 'D:\\Workshop\\910002\\project.json',
+      weExe: 'C:\\WE\\wallpaper64.exe',
+      ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      savedProps: { sceneTag: 'B-saved' },
+    });
+    assert.equal(rB.ok, true);
+    assert.equal(rB.reusedBridge, true);
+    assert.ok(rB.switchSeq > rA.switchSeq);
+
+    // 等待超过 85ms：场景 A 的旧重放必须 0 次串扰，场景 B 完成 0/35/85ms 共 3 次重放
+    await new Promise((r) => setTimeout(r, 120));
+    const aCount = applied.filter((p) => p.sceneTag === 'A-payload').length;
+    const aFallbackCount = applied.filter((p) => p.sceneTag === 'A-fallback').length;
+    const bCount = applied.filter((p) => p.sceneTag === 'B-saved').length;
+    assert.equal(aCount, 1, '场景 A 切走后其 35ms/85ms 旧重放必须被 switchSeq 守卫彻底取消');
+    assert.equal(aFallbackCount, 0, '传入 wePayload 时不得误用 savedProps');
+    assert.equal(bCount, 3, '场景 B 应完成 0/35/85ms 共 3 次短退避重放');
+    assert.equal(runner.getState().pendingPropTimers, 0);
+
+    // 3) 模拟 stdin 不可用时，setThrottle / setPaused 自动回退 WS 通道下发控制指令
+    spawnCalls[0].stdin.destroyed = true;
+    await runner.setThrottle(15);
+    await runner.setPaused(true);
+    assert.ok(wsSent.some((m) => m.type === 'throttle' && m.fps === 15));
+    assert.ok(wsSent.some((m) => m.type === 'pause'));
+
+    // 4) 切入场景 C 后立刻 stopLiveBridge -> sessionEpoch + clearTimeout 取消所有延迟重放
+    applied.length = 0;
+    await runner.startLiveBridge({
+      workshopId: '910003',
+      projectJsonPath: 'D:\\Workshop\\910003\\project.json',
+      weExe: 'C:\\WE\\wallpaper64.exe',
+      ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      wePayload: { sceneTag: 'C-stop' },
+    });
+    await runner.stopLiveBridge({ closeWeWindow: true });
+    assert.equal(runner.getState().pendingPropTimers, 0);
+    await new Promise((r) => setTimeout(r, 110));
+    assert.equal(applied.filter((p) => p.sceneTag === 'C-stop').length, 1, 'stopLiveBridge 后旧重放必须被彻底取消');
+  } finally {
+    await runner.dispose();
   }
 });

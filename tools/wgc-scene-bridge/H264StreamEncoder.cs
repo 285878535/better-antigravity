@@ -19,6 +19,7 @@ internal sealed class H264StreamEncoder : IDisposable
     private readonly int _fps;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly object _procLock = new();
+    private readonly object _writeLock = new();
     private readonly object _cacheLock = new();
 
     private Process? _process;
@@ -66,30 +67,33 @@ internal sealed class H264StreamEncoder : IDisposable
 
     public bool TryWriteFrame(byte[] bgraFrame)
     {
-        Stream? stdin;
-        Process? proc;
-        lock (_procLock)
+        lock (_writeLock)
         {
-            if (_disposed) return false;
-            proc = _process;
-            stdin = _stdin;
-        }
+            Stream? stdin;
+            Process? proc;
+            lock (_procLock)
+            {
+                if (_disposed) return false;
+                proc = _process;
+                stdin = _stdin;
+            }
 
-        if (proc is null || stdin is null) return false;
-        if (proc.HasExited)
-        {
-            return TryRecoverOrFallback(bgraFrame);
-        }
+            if (proc is null || stdin is null) return false;
+            if (proc.HasExited)
+            {
+                return TryRecoverOrFallback(bgraFrame);
+            }
 
-        try
-        {
-            stdin.Write(bgraFrame, 0, bgraFrame.Length);
-            stdin.Flush();
-            return true;
-        }
-        catch
-        {
-            return TryRecoverOrFallback(bgraFrame);
+            try
+            {
+                stdin.Write(bgraFrame, 0, bgraFrame.Length);
+                stdin.Flush();
+                return true;
+            }
+            catch
+            {
+                return TryRecoverOrFallback(bgraFrame);
+            }
         }
     }
 

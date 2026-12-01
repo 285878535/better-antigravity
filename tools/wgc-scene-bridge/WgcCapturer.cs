@@ -10,7 +10,8 @@ using WinRT;
 namespace ObsidianPrism.WgcBridge;
 
 /// <summary>
-/// 封装 Windows.Graphics.Capture 与 Direct3D11 Staging 纹理零遮挡帧抓取。
+/// 封装 Windows.Graphics.Capture 与 Direct3D11 Staging 纹理零遮挡帧抓取，
+/// 支持热重绑 Rebind、真暂停 PauseCapture / 毫秒恢复 ResumeCapture 以及 unsafe 整块内存拷贝。
 /// </summary>
 internal sealed unsafe class WgcCapturer : IDisposable
 {
@@ -27,11 +28,20 @@ internal sealed unsafe class WgcCapturer : IDisposable
     private Direct3D11CaptureFramePool? _framePool;
     private GraphicsCaptureSession? _session;
 
-    private byte[] _latestFrame;
+    private IntPtr _currentHwnd;
+    private volatile bool _isPaused;
+    private volatile bool _suppressClosedEvent;
+    private long _frameCounter;
+
+    private readonly byte[] _latestFrame;
     private bool _hasRealFrame;
     private bool _disposed;
 
     public event Action? TargetClosed;
+
+    public IntPtr CurrentHwnd => _currentHwnd;
+    public bool IsPaused => _isPaused;
+    public long FrameCounter => Interlocked.Read(ref _frameCounter);
 
     public bool HasRealFrame
     {
@@ -47,24 +57,168 @@ internal sealed unsafe class WgcCapturer : IDisposable
 
     public void Start(IntPtr hwnd)
     {
-        CreateD3D11Device();
-        CreateStagingTexture();
-
-        // 先于 WS_EX_TOOLWINDOW 调 CreateForWindow，若返回 0x0 则退避重试最多 10 次 / 每次 200ms
-        for (var attempt = 0; attempt < 10; attempt++)
+        lock (_d3dLock)
         {
-            _captureItem = CreateCaptureItemForWindow(hwnd);
-            if (_captureItem.Size.Width > 0 && _captureItem.Size.Height > 0) break;
-            _captureItem = null;
-            if (attempt < 9) Thread.Sleep(200);
+            if (_disposed) throw new ObjectDisposedException(nameof(WgcCapturer));
+            EnsureD3D11InitializedLocked();
+            BindCaptureTargetLocked(hwnd, maxAttempts: 10, retryDelayMs: 200);
+            _isPaused = false;
+        }
+    }
+
+    /// <summary>
+    /// 热重绑到新 HWND：保留已创建的 D3D11 设备与 Staging 纹理，仅重建 CaptureItem / FramePool / Session。
+    /// </summary>
+    public void Rebind(IntPtr newHwnd)
+    {
+        if (newHwnd == IntPtr.Zero) throw new ArgumentException("newHwnd must not be zero", nameof(newHwnd));
+
+        lock (_d3dLock)
+        {
+            if (_disposed) throw new ObjectDisposedException(nameof(WgcCapturer));
+            EnsureD3D11InitializedLocked();
+            TeardownCaptureObjectsLocked();
+            BindCaptureTargetLocked(newHwnd, maxAttempts: 10, retryDelayMs: 120);
+            _isPaused = false;
+        }
+    }
+
+    /// <summary>
+    /// 真暂停抓帧：释放当前 GraphicsCaptureSession 停止 DWM 抓帧以节省 GPU，保留 D3D11/Item/Pool 以便毫秒级恢复。
+    /// </summary>
+    public void PauseCapture()
+    {
+        lock (_d3dLock)
+        {
+            if (_disposed || _isPaused) return;
+            _isPaused = true;
+            if (_session is not null)
+            {
+                try { _session.Dispose(); } catch { }
+                _session = null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 毫秒级重建 GraphicsCaptureSession 恢复抓帧；若旧 CaptureItem 已失效则自动重绑当前 HWND。
+    /// </summary>
+    public bool ResumeCapture(IntPtr fallbackHwnd = default)
+    {
+        lock (_d3dLock)
+        {
+            if (_disposed) return false;
+            if (!_isPaused && _session is not null) return true;
+
+            EnsureD3D11InitializedLocked();
+            var targetHwnd = fallbackHwnd != IntPtr.Zero ? fallbackHwnd : _currentHwnd;
+
+            if (_captureItem is not null && _framePool is not null
+                && targetHwnd == _currentHwnd
+                && targetHwnd != IntPtr.Zero
+                && NativeInterop.IsWindow(targetHwnd))
+            {
+                try
+                {
+                    _session?.Dispose();
+                    _session = _framePool.CreateCaptureSession(_captureItem);
+                    TryDisableCursorAndBorder(_session);
+                    _session.StartCapture();
+                    _isPaused = false;
+                    return true;
+                }
+                catch
+                {
+                    // 旧 Item/Pool 失效时自动回落重建
+                }
+            }
+
+            if (targetHwnd == IntPtr.Zero || !NativeInterop.IsWindow(targetHwnd))
+            {
+                return false;
+            }
+
+            TeardownCaptureObjectsLocked();
+            BindCaptureTargetLocked(targetHwnd, maxAttempts: 8, retryDelayMs: 100);
+            _isPaused = false;
+            return true;
+        }
+    }
+
+    public bool TryCopyLatestFrame(byte[] destination)
+    {
+        lock (_frameLock)
+        {
+            if (!_hasRealFrame) return false;
+            Buffer.BlockCopy(_latestFrame, 0, destination, 0, _latestFrame.Length);
+            return true;
+        }
+    }
+
+    private void EnsureD3D11InitializedLocked()
+    {
+        if (_d3dDevice == IntPtr.Zero || _d3dContext == IntPtr.Zero || _winrtDevice is null)
+        {
+            CreateD3D11Device();
+        }
+        if (_stagingTexture == IntPtr.Zero)
+        {
+            CreateStagingTexture();
+        }
+    }
+
+    private void TeardownCaptureObjectsLocked()
+    {
+        _suppressClosedEvent = true;
+        try
+        {
+            if (_captureItem is not null)
+            {
+                try { _captureItem.Closed -= OnCaptureItemClosed; } catch { }
+                _captureItem = null;
+            }
+            if (_framePool is not null)
+            {
+                try { _framePool.FrameArrived -= OnFrameArrived; } catch { }
+            }
+            try { _session?.Dispose(); } catch { }
+            _session = null;
+            try { _framePool?.Dispose(); } catch { }
+            _framePool = null;
+        }
+        finally
+        {
+            _suppressClosedEvent = false;
+        }
+    }
+
+    private void BindCaptureTargetLocked(IntPtr hwnd, int maxAttempts, int retryDelayMs)
+    {
+        // 先于 WS_EX_TOOLWINDOW 调 CreateForWindow，若返回 0x0 则短退避重试
+        GraphicsCaptureItem? item = null;
+        for (var attempt = 0; attempt < maxAttempts; attempt++)
+        {
+            try
+            {
+                item = CreateCaptureItemForWindow(hwnd);
+                if (item.Size.Width > 0 && item.Size.Height > 0) break;
+                item = null;
+            }
+            catch
+            {
+                item = null;
+            }
+            if (attempt < maxAttempts - 1) Thread.Sleep(retryDelayMs);
         }
 
-        if (_captureItem is null)
+        if (item is null)
         {
             throw new InvalidOperationException(
                 "WGC CreateForWindow returned empty item (0x0); target window may be cloaked, minimized, or on a non-composited desktop.");
         }
 
+        _currentHwnd = hwnd;
+        _captureItem = item;
         _captureItem.Closed += OnCaptureItemClosed;
 
         _framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
@@ -77,16 +231,6 @@ internal sealed unsafe class WgcCapturer : IDisposable
         _session = _framePool.CreateCaptureSession(_captureItem);
         TryDisableCursorAndBorder(_session);
         _session.StartCapture();
-    }
-
-    public bool TryCopyLatestFrame(byte[] destination)
-    {
-        lock (_frameLock)
-        {
-            if (!_hasRealFrame) return false;
-            Buffer.BlockCopy(_latestFrame, 0, destination, 0, _latestFrame.Length);
-            return true;
-        }
     }
 
     private void CreateD3D11Device()
@@ -229,7 +373,7 @@ internal sealed unsafe class WgcCapturer : IDisposable
 
         lock (_d3dLock)
         {
-            if (_disposed || _d3dContext == IntPtr.Zero || _stagingTexture == IntPtr.Zero) return;
+            if (_disposed || _isPaused || _d3dContext == IntPtr.Zero || _stagingTexture == IntPtr.Zero) return;
 
             var surfaceObj = (IWinRTObject)frame.Surface;
             var accessIid = NativeInterop.IID_IDirect3DDxgiInterfaceAccess;
@@ -267,20 +411,41 @@ internal sealed unsafe class WgcCapturer : IDisposable
                 {
                     try
                     {
-                        var rowBytes = (int)copyW * 4;
-                        var dstStride = _width * 4;
+                        var rowBytes = (long)copyW * 4;
+                        var dstStride = (long)_width * 4;
+                        var srcStride = (long)mapped.RowPitch;
+                        var copyRows = (int)copyH;
+
                         lock (_frameLock)
                         {
                             if (copyW < (uint)_width || copyH < (uint)_height)
                             {
                                 Array.Clear(_latestFrame, 0, _latestFrame.Length);
                             }
-                            for (var y = 0; y < (int)copyH; y++)
+
+                            fixed (byte* dstBase = _latestFrame)
                             {
-                                var srcPtr = IntPtr.Add(mapped.pData, y * (int)mapped.RowPitch);
-                                Marshal.Copy(srcPtr, _latestFrame, y * dstStride, rowBytes);
+                                var srcBase = (byte*)mapped.pData;
+                                if (copyW == (uint)_width && srcStride == dstStride)
+                                {
+                                    var totalBytes = dstStride * copyRows;
+                                    Buffer.MemoryCopy(srcBase, dstBase, _latestFrame.Length, totalBytes);
+                                }
+                                else
+                                {
+                                    for (var y = 0; y < copyRows; y++)
+                                    {
+                                        Buffer.MemoryCopy(
+                                            srcBase + y * srcStride,
+                                            dstBase + y * dstStride,
+                                            dstStride,
+                                            rowBytes);
+                                    }
+                                }
                             }
+
                             _hasRealFrame = true;
+                            Interlocked.Increment(ref _frameCounter);
                         }
                     }
                     finally
@@ -299,6 +464,8 @@ internal sealed unsafe class WgcCapturer : IDisposable
 
     private void OnCaptureItemClosed(GraphicsCaptureItem sender, object args)
     {
+        if (_suppressClosedEvent || _disposed) return;
+        if (!ReferenceEquals(sender, _captureItem)) return;
         TargetClosed?.Invoke();
     }
 
@@ -308,20 +475,7 @@ internal sealed unsafe class WgcCapturer : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
-
-            if (_captureItem is not null)
-            {
-                _captureItem.Closed -= OnCaptureItemClosed;
-                _captureItem = null;
-            }
-            if (_framePool is not null)
-            {
-                _framePool.FrameArrived -= OnFrameArrived;
-            }
-            _session?.Dispose();
-            _session = null;
-            _framePool?.Dispose();
-            _framePool = null;
+            TeardownCaptureObjectsLocked();
             _winrtDevice?.Dispose();
             _winrtDevice = null;
 
