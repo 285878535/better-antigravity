@@ -14,6 +14,7 @@ import { createWallpaperService } from '../vendor/wallpaper/wallpaper-service.mj
 import { validateBakedSceneVideoPath } from '../vendor/wallpaper/media-stream.mjs';
 import { buildWeApplyPropertiesPayload, parseWeProjectProperties } from '../src/daemon/wallpaper-we-properties.mjs';
 import { computePropertiesHash } from '../src/daemon/wallpaper-we-bridge.mjs';
+import { dispatchSetThemeAction } from '../src/daemon/wallpaper-theme-rpc.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -589,4 +590,435 @@ test('Dock 跨页签 DLC 同步、扩展包文案防误解、scene 卡片点击�
   assert.ok(propsPanel2.textContent.includes('已录制 · 可直接播放'));
   assert.equal(hostEl.querySelector('[data-testid="prism-wp-we-render-btn"]').getAttribute('data-needs-bake'), null);
   dock.destroy();
+});
+
+test('Wave L #1 & #5 (前端): dock-we-props 立即销毁 flushSave、失败保留 dirty 三段式报错与重试、来源徽标、同步 WE 与重置', async () => {
+  const dom = createSettingsMiniDom();
+  const expr = buildWePropsBundleExpression({ rootDir: ROOT });
+  const winListeners = new Map();
+  const sandbox = {
+    window: null,
+    globalThis: null,
+    document: dom.doc,
+    setTimeout,
+    clearTimeout,
+    addEventListener: (ev, fn) => { winListeners.set(ev, fn); },
+    removeEventListener: (ev) => { winListeners.delete(ev); },
+  };
+  sandbox.window = sandbox.globalThis = sandbox;
+  vm.runInNewContext(expr, sandbox);
+  const weProps = sandbox.__agPrismDockWeProps;
+
+  const wpCalls = [];
+  let failNextSet = true;
+  let useLegacyRouter = false;
+  const toasts = [];
+  const ctx = {
+    doc: dom.doc,
+    win: sandbox,
+    lang: 'zh-CN',
+    platform: 'win32',
+    t: (k) => k,
+    toast: (msg, kind) => toasts.push({ msg, kind }),
+    refresh: () => {},
+  };
+
+  const callWp = async (action, payload) => {
+    wpCalls.push({ action, payload });
+    if (action === 'we-scene-env') return { ok: true, wgcBridgeReady: true, liveActiveWorkshopId: '4455' };
+    if (action === 'we-scene-props-get') {
+      return {
+        ok: true,
+        engineMode: 'live-wgc',
+        propsSource: 'prism',
+        hasWeNativeOverrides: true,
+        defaults: { bloom: true, speed: 1 },
+        values: { bloom: true, speed: 2 },
+        schema: [
+          { key: 'bloom', type: 'bool', label: '泛光', value: true },
+          { key: 'speed', type: 'slider', label: '速率', value: 1, min: 0, max: 5, step: 1 },
+        ],
+      };
+    }
+    if (action === 'we-scene-props-set') {
+      if (payload.syncFromWe) {
+        return { ok: true, values: { bloom: false, speed: 4 }, propsSource: 'we-imported', hasWeNativeOverrides: true };
+      }
+      if (payload.reset) {
+        return { ok: true, values: { bloom: true, speed: 1 }, propsSource: 'default', hasWeNativeOverrides: true };
+      }
+      if (failNextSet) {
+        failNextSet = false;
+        return { ok: false, error: 'disk_busy' };
+      }
+      return { ok: true, values: payload.values, propsSource: 'prism', hasWeNativeOverrides: true };
+    }
+    if (action === 'we-scene-props-sync-we') {
+      if (useLegacyRouter) return { ok: false, error: 'Unknown wallpaper action: we-scene-props-sync-we' };
+      return { ok: true, values: { bloom: false, speed: 4 }, propsSource: 'we-imported', hasWeNativeOverrides: true };
+    }
+    if (action === 'we-scene-props-reset') {
+      if (useLegacyRouter) return { ok: false, error: 'Unknown wallpaper action: we-scene-props-reset' };
+      return { ok: true, values: { bloom: true, speed: 1 }, propsSource: 'default', hasWeNativeOverrides: true };
+    }
+    return { ok: true };
+  };
+
+  const host = dom.doc.createElement('section');
+  weProps.mountSceneSlot(ctx, host, {
+    installed: true,
+    selectedSceneId: '4455',
+    items: [{ id: '4455', title: 'LiveScene', type: 'scene' }],
+    slotKey: 'dark',
+    activeSlotMediaType: 'live-scene',
+    activeLiveScene: { workshopId: '4455' },
+    callWp,
+  });
+  await new Promise((r) => setTimeout(r, 20));
+
+  const slotHost = host.querySelector('[data-testid="prism-wp-we-slot"]');
+  const srcBadge = host.querySelector('[data-testid="prism-wp-we-source"]');
+  const syncBtn = host.querySelector('[data-testid="prism-wp-we-sync-btn"]');
+  const resetBtn = host.querySelector('[data-testid="prism-wp-we-reset"]');
+  const errBox = host.querySelector('[data-testid="prism-wp-we-save-error"]');
+  const retryBtn = host.querySelector('[data-testid="prism-wp-we-retry-save"]');
+  assert.equal(srcBadge.getAttribute('data-props-source'), 'prism');
+  assert.equal(syncBtn.disabled, false);
+  assert.equal(errBox.hidden, true);
+
+  // 1) 修改属性 -> 首次保存失败 -> 保留 dirty 并展示三段式报错横幅 -> 点击重试保存成功并隐藏报错
+  const toggleBtn = host.querySelector('[data-we-prop="bloom"]');
+  toggleBtn.click();
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(errBox.hidden, false, '保存失败时必须显示三段式人类可读报错横幅');
+  assert.equal(errBox.textContent.includes('Error:'), false, '绝不可暴露裸堆栈');
+
+  retryBtn.click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(errBox.hidden, true, '重试保存成功后必须自动清除报错横幅');
+  const setCalls = wpCalls.filter((c) => c.action === 'we-scene-props-set');
+  assert.equal(setCalls.length, 2);
+  assert.equal(setCalls[1].payload.values.bloom, false, '失败后重试必须仍携保留的 dirty 改动');
+
+  // 2) 点击「同步原版 WE」与「恢复出厂默认」（并验证旧路由回退）
+  useLegacyRouter = true;
+  syncBtn.click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(srcBadge.getAttribute('data-props-source'), 'we-imported');
+  assert.equal(toggleBtn.getAttribute('aria-checked'), 'false');
+
+  resetBtn.click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(srcBadge.getAttribute('data-props-source'), 'default');
+  assert.equal(toggleBtn.getAttribute('aria-checked'), 'true');
+
+  // 3) 修改后立刻销毁（模拟不等防抖直接关面板）-> __agWePropsDispose 必须立刻 flushSave 落盘
+  const beforeDisposeCount = wpCalls.filter((c) => c.action === 'we-scene-props-set').length;
+  toggleBtn.click();
+  slotHost.__agWePropsDispose();
+  await new Promise((r) => setTimeout(r, 20));
+  const afterDisposeSets = wpCalls.filter((c) => c.action === 'we-scene-props-set');
+  assert.equal(afterDisposeSets.length, beforeDisposeCount + 1, 'dispose 前必须立刻 flushSave 未落盘改动');
+  assert.equal(afterDisposeSets[afterDisposeSets.length - 1].payload.values.bloom, false);
+  assert.equal(winListeners.has('pagehide'), false, 'dispose 后必须解绑 pagehide 监听');
+});
+
+test('Wave L #2 (前端): dock-tab-wallpaper 切槽/切宿主主题清空 ui.selSc 防串台，且选中 scene 不再抢跑双请求', async () => {
+  const { doc } = createSettingsMiniDom();
+  const origCreate = doc.createElement.bind(doc);
+  const patchEl = (node) => {
+    if (!node || node.__agPatchedL) return node;
+    node.__agPatchedL = true;
+    const cl = node.classList;
+    node.classList = {
+      add: (...cs) => { for (const c of cs) if (c) cl.add(String(c)); },
+      remove: (...cs) => { for (const c of cs) if (c) cl.remove(String(c)); },
+      contains: (c) => cl.contains(String(c)),
+      toggle(c, f) { const on = f === undefined ? !cl.contains(String(c)) : Boolean(f); if (on) cl.add(String(c)); else cl.remove(String(c)); return on; },
+    };
+    node.replaceChildren = (...next) => { while (node.children.length) node.removeChild(node.children[0]); for (const ch of next) if (ch) node.appendChild(ch); };
+    return node;
+  };
+  doc.createElement = (tag) => patchEl(origCreate(tag));
+  doc.createTextNode = (text) => ({
+    nodeType: 3, tagName: '#TEXT', textContent: String(text ?? ''), children: [],
+    parentElement: null, parentNode: null, classList: { contains: () => false }, hasAttribute: () => false, getAttribute: () => null,
+  });
+  patchEl(doc.documentElement); patchEl(doc.head); patchEl(doc.body);
+
+  const callOrder = [];
+  let resolveSelect = null;
+  const steamItems = [{ id: '2001', title: 'DarkOnlyScene', type: 'scene', hasPreview: true }];
+  const wpConfig = {
+    enabled: true,
+    syncLightDarkSlot: false,
+    slots: {
+      dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' } },
+      light: { source: { kind: 'builtin', builtinId: 'daylight-blinds' } },
+    },
+    library: { recent: [], favorites: [] },
+    steam: { authorized: true, authorizedRoot: 'D:/Steam/431960', scanned: true, items: steamItems },
+  };
+  const sandbox = {
+    document: doc, console, setTimeout, clearTimeout, navigator: { language: 'zh-CN' },
+    MutationObserver: class { observe() {} disconnect() {} },
+    __agPrismDockCall: (raw) => {
+      const msg = JSON.parse(raw);
+      if (msg.action === 'dlc-state') {
+        const pack = { id: 'wallpaper-scene-engine', installed: true };
+        return Promise.resolve({ ok: true, showDownloadableContent: true, packs: [pack], installed: [pack] });
+      }
+      return Promise.resolve({ ok: true });
+    },
+    __agPrismWallpaperCall: (raw) => {
+      const msg = JSON.parse(raw);
+      callOrder.push(msg.action);
+      if (msg.action === 'get-state') return Promise.resolve({ ok: true, config: JSON.parse(JSON.stringify(wpConfig)), steam: wpConfig.steam });
+      if (msg.action === 'select-steam') {
+        return new Promise((resolve) => {
+          resolveSelect = () => {
+            wpConfig.slots.dark.mediaType = 'live-scene';
+            wpConfig.slots.dark.source = { kind: 'steam', steamId: '2001', path: 'D:/mock/2001' };
+            resolve({ ok: true, steamId: '2001', slot: 'dark', engineMode: 'live-wgc', liveScene: { port: 59001, token: 'tok', workshopId: '2001', switchSeq: 1 }, config: JSON.parse(JSON.stringify(wpConfig)) });
+          };
+        });
+      }
+      if (msg.action === 'we-scene-props-get') {
+        return Promise.resolve({ ok: true, propsSource: 'prism', defaults: { bloom: true }, values: { bloom: true }, schema: [{ key: 'bloom', type: 'bool', label: 'Bloom', value: true }] });
+      }
+      return Promise.resolve({ ok: true });
+    },
+  };
+  sandbox.window = sandbox.globalThis = sandbox;
+  const vmCtx = vm.createContext(sandbox);
+  for (const name of [
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-bridges.js', 'dock-store.js',
+    'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-tab-wallpaper.js',
+    'dock-we-props.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
+  ]) {
+    const fp = path.join(ROOT, 'vendor', 'prism-dock', name);
+    vm.runInContext(fs.readFileSync(fp, 'utf8'), vmCtx, { filename: fp });
+  }
+
+  const dock = sandbox.__agPrismDock;
+  const hostEl = doc.querySelector('[data-testid="ag-prism-dock-host"]');
+  dock.open({ tab: 'wallpaper' });
+  await new Promise((r) => setTimeout(r, 25));
+
+  // 点击 scene 卡片，在 select-steam 未返回前不应抢跑发出 we-scene-props-get
+  callOrder.length = 0;
+  hostEl.querySelector('[data-testid="prism-wp-steam-item-2001"]').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(callOrder.includes('we-scene-props-get'), false, 'select-steam 落定前绝不应抢跑挂载面板发起 we-scene-props-get');
+  assert.ok(resolveSelect);
+  resolveSelect();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(hostEl.querySelector('[data-testid="prism-wp-we-props"]'), 'select-steam 完成后应渲染属性面板');
+
+  // 切换到浅色槽（浅色槽为 builtin daylight-blinds）-> 必须清空 ui.selSc，绝不把深色槽 scene 面板串台到浅色槽
+  hostEl.querySelector('[data-testid="prism-wp-slot-light"]').click();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(Boolean(hostEl.querySelector('[data-testid="prism-wp-we-props"]')), false, '切换到非场景浅色槽后必须清空 ui.selSc 不串台');
+  dock.destroy();
+});
+
+test('Wave L #2/#3/#4/#5 (后端): 跨切换记忆、enabled 复开/主题切换/重启自愈 reconcileActiveLiveScene、switchSeq/reusedBridge 透传及 sync-we/reset', async () => {
+  const tmp = makeTmp('prism-wave-l-e2e-');
+  const dlcDir = path.join(tmp, 'dlc');
+  const configPath = path.join(tmp, 'cfg', 'obsidian-prism-wallpaper.json');
+  const sidecarDataDir = path.join(tmp, 'sidecar');
+  const steamRoot = path.join(tmp, 'workshop', '431960');
+  const sceneDir = path.join(steamRoot, '887766');
+  const videoDir = path.join(steamRoot, '887755');
+  const weDir = path.join(tmp, 'we-app');
+  const weExe = path.join(weDir, 'wallpaper64.exe');
+  const weCfgPath = path.join(weDir, 'config.json');
+
+  fs.mkdirSync(sceneDir, { recursive: true });
+  fs.mkdirSync(videoDir, { recursive: true });
+  fs.mkdirSync(weDir, { recursive: true });
+  fs.writeFileSync(path.join(sceneDir, 'project.json'), JSON.stringify({
+    title: 'Reconcile Scene',
+    type: 'scene',
+    preview: 'preview.jpg',
+    general: {
+      properties: {
+        bloom: { type: 'bool', value: true },
+        speed: { type: 'slider', value: 1, min: 0, max: 5, step: 0.5, fraction: true },
+        tint: { type: 'color', value: '0 0 0' },
+      },
+    },
+  }));
+  fs.writeFileSync(path.join(sceneDir, 'preview.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]));
+  fs.writeFileSync(path.join(videoDir, 'project.json'), JSON.stringify({ title: 'Plain Video', type: 'video', file: 'loop.mp4', preview: 'preview.jpg' }));
+  makeSampleMp4(path.join(videoDir, 'loop.mp4'));
+  fs.writeFileSync(path.join(videoDir, 'preview.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]));
+  fs.writeFileSync(weCfgPath, JSON.stringify({
+    TestUser: {
+      wproperties: {
+        'D:/Steam/steamapps/workshop/content/431960/887766/project.json': {
+          Monitor0: { bloom: false, speed: 3.5, tint: '1 0 0' },
+        },
+      },
+    },
+  }));
+  assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32' }).ok, true);
+
+  const createMockWgc = () => {
+    let active = null;
+    let seq = 0;
+    const startCalls = [];
+    const standbyCalls = [];
+    return {
+      startCalls,
+      standbyCalls,
+      isWgcBridgeReady: () => true,
+      getActiveBridge: () => active,
+      startLiveBridge: async (params) => {
+        seq += 1;
+        const reusedBridge = seq > 1;
+        startCalls.push({ ...params, switchSeq: seq, reusedBridge });
+        active = { workshopId: params.workshopId, port: 59100, token: 'a'.repeat(48), width: 1920, height: 1080, fps: 30 };
+        return { ok: true, ...active, switchSeq: seq, reusedBridge };
+      },
+      enterWarmStandby: async (opts) => {
+        standbyCalls.push(opts);
+        active = null;
+        return { ok: true, standby: true };
+      },
+      stopLiveBridge: async () => { active = null; return { ok: true }; },
+      dispose: async () => { active = null; },
+    };
+  };
+
+  const applyPayloads = [];
+  const makeService = (mockWgc) => createWallpaperService({
+    baseDir: tmp,
+    configPath,
+    sidecarDataDir,
+    weConfigPath: weCfgPath,
+    dlcDir,
+    platform: 'win32',
+    wgcRunner: mockWgc,
+    detectEnvironmentImpl: async () => ({
+      ok: true, supported: true, weExe, ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      preferredEncoder: 'libx264', wgcAvailable: true, engineMode: 'live-wgc',
+    }),
+    execFileImpl: (_f, args, _o, cb) => {
+      if (Array.isArray(args) && args.includes('applyProperties')) {
+        const idx = args.indexOf('-properties');
+        applyPayloads.push(JSON.parse(String(args[idx + 1] || '').slice(5, -5)));
+      }
+      cb(null, '', '');
+    },
+  });
+
+  const wgc1 = createMockWgc();
+  const svc1 = makeService(wgc1);
+  try {
+    await svc1.handleRpc('authorize-steam', { path: steamRoot });
+    await svc1.handleRpc('scan-steam');
+
+    // 1) 首次读取自动只读继承正版 WE 覆盖项（source: we-imported）
+    const p1 = await svc1.handleRpc('we-scene-props-get', { workshopId: '887766' });
+    assert.equal(p1.ok, true);
+    assert.equal(p1.propsSource, 'we-imported');
+    assert.equal(p1.hasWeNativeOverrides, true);
+    assert.equal(p1.values.speed, 3.5);
+    assert.equal(p1.values.tint, '#ff0000');
+
+    // 2) 选中 scene -> 启动 live-wgc，透传 switchSeq & reusedBridge & wePayload
+    const sel = await svc1.handleRpc('select-steam', { workshopId: '887766', slot: 'dark' });
+    assert.equal(sel.ok, true);
+    assert.equal(sel.liveScene.switchSeq, 1);
+    assert.equal(sel.liveScene.reusedBridge, false);
+    assert.equal(sel.config.slotMediaMeta.dark.liveScene.switchSeq, 1);
+    assert.equal(wgc1.startCalls[0].wePayload.speed, 3.5);
+
+    // 3) 修改参数为 prism 自定义 -> 切到普通视频（进入 warm standby）-> 切回 scene 仍完整记忆 prism 参数
+    const setRes = await svc1.handleRpc('we-scene-props-set', { workshopId: '887766', values: { speed: 4.5 }, livePreview: true, delayMs: 0 });
+    assert.equal(setRes.propsSource, 'prism');
+    await svc1.handleRpc('select-steam', { workshopId: '887755', slot: 'dark' });
+    assert.equal(wgc1.standbyCalls.length, 1, '切走普通视频壁纸应调用 enterWarmStandby');
+    const selBack = await svc1.handleRpc('select-steam', { workshopId: '887766', slot: 'dark' });
+    assert.equal(selBack.ok, true);
+    assert.equal(selBack.liveScene.switchSeq, 2);
+    assert.equal(selBack.liveScene.reusedBridge, true);
+    assert.equal(wgc1.startCalls[1].wePayload.speed, 4.5, '切回后必须恢复已记住的 speed=4.5');
+
+    // 4) enabled:false 暂停 -> enabled:true 自动 reconcileActiveLiveScene 拉起 live-scene
+    await svc1.handleRpc('save-config', { enabled: false });
+    assert.equal(wgc1.standbyCalls.length, 2);
+    const reEnable = await svc1.handleRpc('save-config', { enabled: true }, { getActiveTheme: () => 'dark' });
+    assert.equal(reEnable.ok, true);
+    assert.equal(reEnable.config.liveScene.workshopId, '887766');
+    assert.equal(reEnable.config.liveScene.switchSeq, 3);
+
+    // 5) dispatchSetThemeAction 切到 light（浅色槽为 builtin）-> standby；切回 dark -> reconcile 拉起并推宿主 applyConfig
+    const hostEvalExprs = [];
+    const hostEntry = {
+      id: 'win-theme-1',
+      session: {
+        closed: false,
+        send: async (_m, params) => {
+          hostEvalExprs.push(String(params?.expression || ''));
+          if (String(params?.expression || '').includes('__agPrismToggleTheme')) {
+            const m = /"([a-z]+)"/.exec(String(params.expression));
+            const mode = m ? m[1] : 'toggle';
+            return { result: { value: { ok: true, themeOverride: mode, effectiveTheme: mode } } };
+          }
+          return { result: { value: { ok: true } } };
+        },
+      },
+    };
+    const fakeRpc = {
+      _lastHostTheme: 'dark',
+      getCdp: () => ({ readConfig: () => ({ themeOverride: 'dark' }), writeConfig: () => {} }),
+      resolveTrustedBroadcastContextId: () => ({ ok: true, contextId: 1 }),
+      sessionRegistry: { sessions: new Map([['win-theme-1', hostEntry]]) },
+      channelOrchestrator: { ensureWallpaperService: async () => svc1 },
+    };
+    const toLight = await dispatchSetThemeAction(fakeRpc, { mode: 'light' });
+    assert.equal(toLight.ok, true);
+    assert.equal(wgc1.standbyCalls.length, 3, '切到非场景浅色主题应自动进入 warm standby');
+    const toDark = await dispatchSetThemeAction(fakeRpc, { mode: 'dark' });
+    assert.equal(toDark.ok, true);
+    assert.equal(svc1.getConfigSync('dark').liveScene.workshopId, '887766');
+    assert.equal(svc1.getConfigSync('dark').liveScene.switchSeq, 4);
+    assert.equal(hostEvalExprs.some((e) => e.includes('__agPrismWallpaper?.applyConfig?.') && e.includes('"switchSeq":4')), true);
+
+    // 6) we-scene-props-reset 与 we-scene-props-sync-we 实时应用全量 wePayload
+    applyPayloads.length = 0;
+    const rstRes = await svc1.handleRpc('we-scene-props-reset', { workshopId: '887766', delayMs: 0 });
+    assert.equal(rstRes.ok, true);
+    assert.equal(rstRes.propsSource, 'default');
+    assert.equal(rstRes.values.speed, 1);
+    assert.equal(rstRes.livePreviewApplied, true);
+    assert.equal(applyPayloads[0].speed, 1, 'reset 时必须下发默认 speed=1 覆盖 WE 旧值');
+
+    const syncRes = await svc1.handleRpc('we-scene-props-sync-we', { workshopId: '887766', delayMs: 0 });
+    assert.equal(syncRes.ok, true);
+    assert.equal(syncRes.propsSource, 'we-imported');
+    assert.equal(syncRes.values.speed, 3.5);
+    assert.equal(syncRes.livePreviewApplied, true);
+    assert.equal(applyPayloads[1].speed, 3.5, 'sync-we 必须立刻下发原版 WE 参数');
+  } finally {
+    await svc1.dispose();
+  }
+
+  // 7) 模拟宿主重启：新建 createWallpaperService 实例，首次 get-state 必须自愈拉起 live-scene 并携带记忆属性
+  const wgc2 = createMockWgc();
+  const svc2 = makeService(wgc2);
+  try {
+    const bootState = await svc2.handleRpc('get-state', {}, { getActiveTheme: () => 'dark' });
+    assert.equal(bootState.ok, true);
+    assert.equal(bootState.config.slots.dark.mediaType, 'live-scene');
+    assert.equal(bootState.config.liveScene.workshopId, '887766');
+    assert.equal(bootState.config.slotMediaMeta.dark.liveScene.switchSeq, 1);
+    assert.equal(wgc2.startCalls.length, 1);
+    assert.equal(wgc2.startCalls[0].wePayload.speed, 3.5);
+  } finally {
+    await svc2.dispose();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
