@@ -1056,3 +1056,93 @@ test('Wave M Track 3: MOUSE_THROTTLE_MS=8 120Hz 尾包补发 + decodeQueueSize>=
 
   ctl.destroy();
 });
+
+test('Wave M seam: scene_state=streaming re-syncs pauseOnBlur/throttle state on main thread & Worker after rebind', () => {
+  // 1) Main-thread mode
+  const clock = createFakeClock(1000);
+  const { doc } = createCanvasDom();
+  const stageEl = doc.createElement('div');
+  const sentMain = [];
+  let wsMain = null;
+  class MockWs {
+    constructor() { this.readyState = 1; wsMain = this; }
+    send(raw) { sentMain.push(JSON.parse(raw)); }
+    close() { this.readyState = 3; }
+  }
+  class MockDec {
+    constructor() { this.state = 'configured'; }
+    configure() {}
+    decode() {}
+    close() { this.state = 'closed'; }
+  }
+  class MockChunk { constructor(o) { Object.assign(this, o); } }
+  const fakeWin = {
+    document: doc, setTimeout: clock.setTimer, clearTimeout: clock.clearTimer, Date: { now: clock.getNow },
+    WebSocket: MockWs, VideoDecoder: MockDec, EncodedVideoChunk: MockChunk,
+  };
+  const ctl = liveSceneMod.createLiveSceneController({
+    window: fakeWin, document: doc, stageEl,
+    liveScene: { port: 59997, token: 'tok', fps: 60, switchSeq: 1, workshopId: '1001' },
+    useWorker: false,
+    WebSocketImpl: MockWs, VideoDecoderImpl: MockDec, EncodedVideoChunkImpl: MockChunk,
+  });
+  wsMain.onopen({});
+  ctl.setPaused(true);
+  ctl.setThrottle(true);
+  sentMain.length = 0;
+
+  // Simulate PerformRebindAsync broadcasting scene_state=streaming for switchSeq=2 (clears paused=0 on C# side)
+  ctl.beginHotSwitch('http://127.0.0.1/b.jpg', 2, '1002');
+  wsMain.onmessage({ data: JSON.stringify({ type: 'scene_state', workshopId: '1002', switchSeq: 2, status: 'streaming' }) });
+  assert.deepEqual(sentMain, [{ type: 'pause' }, { type: 'throttle', fps: 30 }]);
+
+  // Stale switchSeq=1 must be ignored; when unpaused & unthrottled, streaming sends nothing extra
+  sentMain.length = 0;
+  wsMain.onmessage({ data: JSON.stringify({ type: 'scene_state', workshopId: '1001', switchSeq: 1, status: 'streaming' }) });
+  assert.deepEqual(sentMain, []);
+  ctl.setPaused(false);
+  ctl.setThrottle(false);
+  sentMain.length = 0;
+  wsMain.onmessage({ data: JSON.stringify({ type: 'scene_state', workshopId: '1002', switchSeq: 2, status: 'streaming' }) });
+  assert.deepEqual(sentMain, []);
+  ctl.destroy();
+
+  // 2) Inline Worker mode
+  const sentWorker = [];
+  let workerWs = null;
+  class WorkerWs {
+    constructor() { this.readyState = 1; workerWs = this; }
+    send(raw) { sentWorker.push(JSON.parse(raw)); }
+    close() { this.readyState = 3; }
+  }
+  const workerSelf = { onmessage: null, postMessage() {}, close() {} };
+  const workerSb = {
+    self: workerSelf,
+    performance: { now: clock.getNow },
+    Date: { now: clock.getNow },
+    setTimeout: clock.setTimer,
+    clearTimeout: clock.clearTimer,
+    WebSocket: WorkerWs,
+    VideoDecoder: MockDec,
+    EncodedVideoChunk: MockChunk,
+    OffscreenCanvas: class { getContext() { return {}; } },
+  };
+  vm.runInNewContext(liveSceneMod.LIVE_SCENE_WORKER_SRC, workerSb);
+  const mockCanvas = { getContext: (k) => (k === '2d' ? { drawImage() {} } : null), width: 1280, height: 720 };
+  workerSelf.onmessage({
+    data: {
+      type: 'init', canvas: mockCanvas, port: 59997, token: 'tok', width: 1280, height: 720,
+      paused: true, throttled: true, baseFps: 60, switchSeq: 1, micaIntervalMs: 360,
+    },
+  });
+  workerWs.onopen({});
+  assert.deepEqual(sentWorker, [{ type: 'pause' }, { type: 'throttle', fps: 30 }]);
+  sentWorker.length = 0;
+  workerSelf.onmessage({ data: { type: 'hot_switch', switchSeq: 2 } });
+  // Stale seq=1 streaming ignored; seq=2 streaming re-asserts pause & throttle
+  workerWs.onmessage({ data: JSON.stringify({ type: 'scene_state', workshopId: '1001', switchSeq: 1, status: 'streaming' }) });
+  assert.deepEqual(sentWorker, []);
+  workerWs.onmessage({ data: JSON.stringify({ type: 'scene_state', workshopId: '1002', switchSeq: 2, status: 'streaming' }) });
+  assert.deepEqual(sentWorker, [{ type: 'pause' }, { type: 'throttle', fps: 30 }]);
+  workerSelf.onmessage({ data: { type: 'destroy' } });
+});
