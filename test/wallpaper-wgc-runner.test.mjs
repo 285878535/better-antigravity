@@ -1241,3 +1241,94 @@ test('Wave M Track 3: 默认 fps=60、透传 captureBackend/encoderBackend/borde
     await runner.dispose();
   }
 });
+
+test('Wave N Track 3: startLiveBridge 按视口宽高比启动偶数分辨率且微幅缩放热切不重启编码器', async () => {
+  const spawnArgsList = [];
+  let spawnSeq = 0;
+  const runner = createWgcRunner({
+    dlcDir: 'C:\\PrismTest\\dlc',
+    existsSync: () => true,
+    stopGraceMs: 10,
+    readyTimeoutMs: 300,
+    weBridge: { closeSceneWindow: async () => ({ ok: true }) },
+    execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+    spawnImpl: (_f, args) => {
+      if (Array.isArray(args) && args.includes('openWallpaper')) {
+        const w = new EventEmitter(); w.unref = () => {}; return w;
+      }
+      spawnArgsList.push([...args]);
+      spawnSeq += 1;
+      const wVal = Number(args[args.indexOf('--width') + 1]);
+      const hVal = Number(args[args.indexOf('--height') + 1]);
+      const child = createFakeWgcChild({ autoReadyPort: 0 });
+      setTimeout(() => {
+        if (!child.killed) {
+          child.stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'listening', windowTitle: 'ObsidianPrismScene' })}\n`));
+          child.stdout.emit('data', Buffer.from(`${JSON.stringify({
+            event: 'ready', port: 59970 + spawnSeq, width: wVal, height: hVal, fps: 60, capabilities: ['switch_ack'],
+          })}\n`));
+        }
+      }, 5);
+      child.stdin.write = (chunk) => {
+        child.stdinWrites.push(String(chunk));
+        try {
+          const cmd = JSON.parse(String(chunk).trim());
+          if (cmd.type === 'rebind') {
+            setTimeout(() => child.stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'scene_switched', ok: true, switchSeq: cmd.switchSeq, workshopId: cmd.workshopId })}\n`)), 5);
+          }
+        } catch {}
+        return true;
+      };
+      return child;
+    },
+  });
+
+  try {
+    // 1) 冷启 1804x1196 -> 1628x1080
+    const r1 = await runner.startLiveBridge({
+      workshopId: '960001',
+      projectJsonPath: 'D:\\W\\960001\\project.json',
+      weExe: 'C:\\WE\\wallpaper64.exe',
+      ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      viewportWidth: 1804,
+      viewportHeight: 1196,
+    });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.width, 1628);
+    assert.equal(r1.height, 1080);
+    assert.equal(spawnArgsList.length, 1);
+    assert.equal(spawnArgsList[0][spawnArgsList[0].indexOf('--width') + 1], '1628');
+    assert.equal(spawnArgsList[0][spawnArgsList[0].indexOf('--height') + 1], '1080');
+
+    // 2) 热切不同壁纸且视口微调 1830x1196 -> 复用同一 1628x1080 桥，不重启编码器
+    const r2 = await runner.startLiveBridge({
+      workshopId: '960002',
+      projectJsonPath: 'D:\\W\\960002\\project.json',
+      weExe: 'C:\\WE\\wallpaper64.exe',
+      ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      viewportWidth: 1830,
+      viewportHeight: 1196,
+    });
+    assert.equal(r2.ok, true);
+    assert.equal(r2.reusedBridge, true);
+    assert.equal(r2.width, 1628);
+    assert.equal(r2.height, 1080);
+    assert.equal(spawnArgsList.length, 1, '微幅视口变化热切不得重启 WGC 桥进程');
+
+    // 3) 显式 width/height 优先覆盖并重建
+    const r3 = await runner.startLiveBridge({
+      workshopId: '960003',
+      projectJsonPath: 'D:\\W\\960003\\project.json',
+      weExe: 'C:\\WE\\wallpaper64.exe',
+      ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      width: 1280,
+      height: 720,
+    });
+    assert.equal(r3.ok, true);
+    assert.equal(r3.width, 1280);
+    assert.equal(r3.height, 720);
+    assert.equal(spawnArgsList.length, 2);
+  } finally {
+    await runner.dispose();
+  }
+});

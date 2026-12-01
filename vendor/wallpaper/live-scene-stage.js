@@ -12,6 +12,7 @@
   const FRAME_TYPE_VIDEO = 0x01;
   const BACKOFF_MS = [300, 600, 1200, 2400, 5000];
   const MOUSE_THROTTLE_MS = 8;
+  const GEOM_CACHE_TTL_MS = 100;
   const COVER_FADE_MS = 260;
   const HOT_SWITCH_GUARD_MS = 2500;
   const INTERACTION_HOLD_MS = 200;
@@ -25,6 +26,74 @@
     const x = Number(n);
     return Number.isFinite(x) ? (x < 0 ? 0 : x > 1 ? 1 : x) : 0.5;
   };
+  const readStyleProp = (st, camel, kebab) => st?.[camel] || st?.getPropertyValue?.(kebab) || '';
+
+  function parsePosAxis(tok, defP) {
+    if (!tok) return { p: defP, l: 0 };
+    const s = String(tok).trim().toLowerCase();
+    if (s === 'left' || s === 'top') return { p: 0, l: 0 };
+    if (s === 'center') return { p: 0.5, l: 0 };
+    if (s === 'right' || s === 'bottom') return { p: 1, l: 0 };
+    if (s.startsWith('calc(') && s.endsWith(')')) {
+      let p = 0, l = 0, m;
+      const body = s.slice(5, -1).replace(/\s+/g, '').replace(/\+-/g, '-').replace(/--/g, '+');
+      const re = /([+-]?\d*\.?\d+(?:e[+-]?\d+)?)(%|px)?/gi;
+      while ((m = re.exec(body)) !== null) {
+        if (!m[0]) break;
+        const v = Number(m[1]);
+        if (Number.isFinite(v)) { if (m[2] === '%') p += v / 100; else l += v; }
+      }
+      return { p, l };
+    }
+    const pm = /^([+-]?\d*\.?\d+(?:e[+-]?\d+)?)(%|px)?$/i.exec(s);
+    if (!pm) return { p: defP, l: 0 };
+    const v = Number(pm[1]);
+    return !Number.isFinite(v) ? { p: defP, l: 0 } : (pm[2] === '%' ? { p: v / 100, l: 0 } : { p: 0, l: v });
+  }
+
+  function parseObjectPosition(rawPos) {
+    const str = typeof rawPos === 'string' ? rawPos.trim() : '';
+    if (!str) return { px: 0.5, lx: 0, py: 0.5, ly: 0 };
+    const tokens = [];
+    let cur = '', depth = 0;
+    for (let i = 0; i < str.length; i++) {
+      const ch = str[i];
+      if (ch === '(') depth += 1;
+      else if (ch === ')' && depth > 0) depth -= 1;
+      if (depth === 0 && /\s/.test(ch)) { if (cur) { tokens.push(cur); cur = ''; } } else cur += ch;
+    }
+    if (cur) tokens.push(cur);
+    let t0 = tokens[0] || '', t1 = tokens[1] || '';
+    if (tokens.length === 1 && /^(?:top|bottom)$/i.test(t0)) { t1 = t0; t0 = 'center'; }
+    else if (tokens.length >= 2 && /^(?:top|bottom)$/i.test(t0) && /^(?:left|right)$/i.test(t1)) { const tmp = t0; t0 = t1; t1 = tmp; }
+    const ax = parsePosAxis(t0, 0.5), ay = parsePosAxis(t1, 0.5);
+    return { px: ax.p, lx: ax.l, py: ay.p, ly: ay.l };
+  }
+
+  /**
+   * 逆映射视口坐标 (clientX, clientY) 至源场景纹理归一化坐标 [0, 1]^2，自动吸收画布矩形、object-fit 与 object-position 偏移。
+   */
+  function mapClientPointToSceneNormalized(clientX, clientY, canvasEl, srcWidth, srcHeight, geomOverride) {
+    const g = geomOverride && typeof geomOverride === 'object' ? geomOverride : null;
+    const rect = g?.rect || canvasEl?.getBoundingClientRect?.() || null;
+    const boxW = rect ? (Number.isFinite(Number(rect.width)) ? Number(rect.width) : (Number(rect.right) - Number(rect.left))) : 0;
+    const boxH = rect ? (Number.isFinite(Number(rect.height)) ? Number(rect.height) : (Number(rect.bottom) - Number(rect.top))) : 0;
+    if (!Number.isFinite(boxW) || !Number.isFinite(boxH) || boxW <= 0 || boxH <= 0) return { nx: 0.5, ny: 0.5 };
+    const lx = Number(clientX) - (Number(rect.left) || 0), ly = Number(clientY) - (Number(rect.top) || 0);
+    const sw = Number(srcWidth) > 0 ? Number(srcWidth) : (Number(canvasEl?.width) || 0);
+    const sh = Number(srcHeight) > 0 ? Number(srcHeight) : (Number(canvasEl?.height) || 0);
+    if (sw <= 0 || sh <= 0) return { nx: clamp01(lx / boxW), ny: clamp01(ly / boxH) };
+    const st = g?.style || canvasEl?.ownerDocument?.defaultView?.getComputedStyle?.(canvasEl) || G?.getComputedStyle?.(canvasEl) || canvasEl?.style || {};
+    const fit = String(g?.objectFit || readStyleProp(st, 'objectFit', 'object-fit') || 'cover').trim().toLowerCase();
+    const pos = g?.pos || parseObjectPosition(g?.objectPosition || readStyleProp(st, 'objectPosition', 'object-position') || '50% 50%');
+    let renW = boxW, renH = boxH;
+    if (fit === 'contain') { const s = Math.min(boxW / sw, boxH / sh); renW = sw * s; renH = sh * s; }
+    else if (fit === 'none') { renW = sw; renH = sh; }
+    else if (fit === 'scale-down') { const s = Math.min(1, boxW / sw, boxH / sh); renW = sw * s; renH = sh * s; }
+    else if (fit !== 'fill') { const s = Math.max(boxW / sw, boxH / sh); renW = sw * s; renH = sh * s; }
+    const dx = (boxW - renW) * pos.px + pos.lx, dy = (boxH - renH) * pos.py + pos.ly;
+    return { nx: renW > 0 ? clamp01((lx - dx) / renW) : 0.5, ny: renH > 0 ? clamp01((ly - dy) / renH) : 0.5 };
+  }
 
   function markNoTr(el) {
     if (el && isFn(el.setAttribute)) {
@@ -160,6 +229,9 @@
     let workerUrl = '';
     let workerMode = false;
     let interactBound = false;
+    let geomCache = null;
+    let geomDirty = true;
+    const invalidateGeometry = () => { geomDirty = true; };
 
     const createCoverEl = (url, above) => {
       if (!url || !isFn(doc.createElement)) return null;
@@ -204,18 +276,14 @@
     function completeFrameReveal(fw, fh) {
       if (fw > 0) lastFrameW = fw;
       if (fh > 0) lastFrameH = fh;
+      invalidateGeometry();
       const needReveal = !firstFrameShown || (hotSwitchPending && !switchingGuard);
       if (!needReveal) return;
       firstFrameShown = true;
-      if (hotSwitchPending) {
-        hotSwitchPending = false;
-        clearHotSwitchGuard();
-      }
+      if (hotSwitchPending) { hotSwitchPending = false; clearHotSwitchGuard(); }
       if (canvas.style) canvas.style.opacity = '1';
       fadeOutCover();
-      if (onFirstFrame) {
-        try { onFirstFrame(canvas); } catch {}
-      }
+      if (onFirstFrame) { try { onFirstFrame(canvas); } catch {} }
     }
 
     function handleSceneStateMsg(msg) {
@@ -264,11 +332,8 @@
 
     function closeDecoder() {
       if (!decoder) return;
-      const d = decoder;
-      decoder = null;
-      try {
-        if (d.state !== 'closed' && isFn(d.close)) d.close();
-      } catch {}
+      const d = decoder; decoder = null;
+      try { if (d.state !== 'closed' && isFn(d.close)) d.close(); } catch {}
     }
 
     function configureDecoder(codec) {
@@ -281,32 +346,21 @@
           error: (err) => {
             if (destroyed) return;
             waitingForKey = true;
-            if (decodedCount === 0 && activeCodec === CODEC_PRIMARY) {
-              activeCodec = CODEC_FALLBACK;
-              if (configureDecoder(CODEC_FALLBACK)) return;
-            }
+            if (decodedCount === 0 && activeCodec === CODEC_PRIMARY) { activeCodec = CODEC_FALLBACK; if (configureDecoder(CODEC_FALLBACK)) return; }
             emitError('decoder-error', err);
           },
         });
         instance.configure({ codec, optimizeForLatency: true });
-        decoder = instance;
-        activeCodec = codec;
+        decoder = instance; activeCodec = codec;
         return true;
-      } catch {
-        try { instance?.close?.(); } catch {}
-        return false;
-      }
+      } catch { try { instance?.close?.(); } catch {} return false; }
     }
 
     function ensureDecoder() {
       if (destroyed) return false;
       if (decoder && decoder.state !== 'closed') return true;
-      if (!VideoDecoderCtor || !EncodedChunkCtor) {
-        emitError('webcodecs-unavailable', 'VideoDecoder or EncodedVideoChunk unavailable');
-        return false;
-      }
-      if (configureDecoder(activeCodec)) return true;
-      if (activeCodec !== CODEC_FALLBACK && configureDecoder(CODEC_FALLBACK)) return true;
+      if (!VideoDecoderCtor || !EncodedChunkCtor) { emitError('webcodecs-unavailable', 'VideoDecoder or EncodedVideoChunk unavailable'); return false; }
+      if (configureDecoder(activeCodec) || (activeCodec !== CODEC_FALLBACK && configureDecoder(CODEC_FALLBACK))) return true;
       emitError('decoder-configure-failed', 'Failed to configure H.264 VideoDecoder');
       return false;
     }
@@ -317,88 +371,44 @@
       if (!hdr || !hdr.payload || hdr.payload.byteLength === 0) return;
       if (hdr.width > 0) lastFrameW = hdr.width;
       if (hdr.height > 0) lastFrameH = hdr.height;
-      if (waitingForKey) {
-        if (!hdr.isKey) return;
-        waitingForKey = false;
-      }
+      if (waitingForKey) { if (!hdr.isKey) return; waitingForKey = false; }
       if (!hdr.isKey && decoder && Number(decoder.decodeQueueSize) >= 2) { waitingForKey = true; return; }
       if (!ensureDecoder()) return;
-      try {
-        const chunk = new EncodedChunkCtor({
-          type: hdr.isKey ? 'key' : 'delta',
-          timestamp: hdr.tsMs * 1000,
-          data: hdr.payload,
-        });
-        decoder.decode(chunk);
-      } catch (err) {
-        waitingForKey = true;
-        emitError('decode-error', err);
-      }
+      try { decoder.decode(new EncodedChunkCtor({ type: hdr.isKey ? 'key' : 'delta', timestamp: hdr.tsMs * 1000, data: hdr.payload })); }
+      catch (err) { waitingForKey = true; emitError('decode-error', err); }
     }
 
     function sendJson(obj) {
       if (destroyed || !ws || ws.readyState !== 1) return false;
-      try {
-        ws.send(JSON.stringify(obj));
-        return true;
-      } catch {
-        return false;
-      }
+      try { ws.send(JSON.stringify(obj)); return true; } catch { return false; }
     }
 
     function scheduleReconnect() {
       if (destroyed || reconnectTimer !== null) return;
       const delay = BACKOFF_MS[Math.min(reconnectAttempt, BACKOFF_MS.length - 1)];
-      reconnectAttempt += 1;
-      waitingForKey = true;
-      reconnectTimer = setT(() => {
-        reconnectTimer = null;
-        if (!destroyed) connect();
-      }, delay);
+      reconnectAttempt += 1; waitingForKey = true;
+      reconnectTimer = setT(() => { reconnectTimer = null; if (!destroyed) connect(); }, delay);
     }
 
     function connect() {
       if (destroyed) return;
-      if (!WebSocketCtor) {
-        emitError('websocket-unavailable', 'WebSocket unavailable');
-        return;
-      }
-      clrT(reconnectTimer);
-      reconnectTimer = null;
-      if (ws) {
-        try {
-          ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
-          ws.close(1000, 'reconnect');
-        } catch {}
-        ws = null;
-      }
+      if (!WebSocketCtor) { emitError('websocket-unavailable', 'WebSocket unavailable'); return; }
+      clrT(reconnectTimer); reconnectTimer = null;
+      if (ws) { try { ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null; ws.close(1000, 'reconnect'); } catch {} ws = null; }
       waitingForKey = true;
-      const url = `ws://127.0.0.1:${port}/stream?token=${encodeURIComponent(token)}`;
       let sock = null;
-      try {
-        sock = new WebSocketCtor(url);
-        sock.binaryType = 'arraybuffer';
-      } catch (err) {
-        emitError('ws-connect-failed', err);
-        scheduleReconnect();
-        return;
-      }
+      try { sock = new WebSocketCtor(`ws://127.0.0.1:${port}/stream?token=${encodeURIComponent(token)}`); sock.binaryType = 'arraybuffer'; }
+      catch (err) { emitError('ws-connect-failed', err); scheduleReconnect(); return; }
       ws = sock;
       sock.onopen = () => {
         if (destroyed || ws !== sock) return;
-        reconnectAttempt = 0;
-        waitingForKey = true;
-        ensureDecoder();
+        reconnectAttempt = 0; waitingForKey = true; ensureDecoder();
         if (paused) sendJson({ type: 'pause' });
-        if (throttled || isDomStreaming()) {
-          throttled = true;
-          sendJson({ type: 'throttle', fps: throttleFps });
-        }
+        if (throttled || isDomStreaming()) { throttled = true; sendJson({ type: 'throttle', fps: throttleFps }); }
       };
       sock.onmessage = (ev) => {
-        if (destroyed || ws !== sock || !ev) return;
+        if (destroyed || ws !== sock || !ev || !ev.data) return;
         const d = ev.data;
-        if (!d) return;
         if (typeof d === 'string') {
           try {
             const msg = JSON.parse(d);
@@ -416,145 +426,71 @@
         }
         handleBinaryBuffer(d);
       };
-      sock.onerror = (err) => {
-        if (destroyed || ws !== sock) return;
-        emitError('ws-error', err?.message || err || 'WebSocket error');
-      };
-      sock.onclose = () => {
-        if (destroyed || ws !== sock) return;
-        ws = null;
-        waitingForKey = true;
-        scheduleReconnect();
-      };
+      sock.onerror = (err) => { if (!destroyed && ws === sock) emitError('ws-error', err?.message || err || 'WebSocket error'); };
+      sock.onclose = () => { if (!destroyed && ws === sock) { ws = null; waitingForKey = true; scheduleReconnect(); } };
     }
 
-    function revokeWorkerUrl() {
-      if (!workerUrl) return;
-      const u = workerUrl;
-      workerUrl = '';
-      try { UrlApi?.revokeObjectURL?.(u); } catch {}
-    }
-
+    function revokeWorkerUrl() { if (!workerUrl) return; const u = workerUrl; workerUrl = ''; try { UrlApi?.revokeObjectURL?.(u); } catch {} }
     function terminateWorker() {
-      if (worker) {
-        const w = worker;
-        worker = null;
-        try { w.onmessage = w.onerror = null; } catch {}
-        try { w.postMessage({ type: 'destroy' }); } catch {}
-        try { w.terminate?.(); } catch {}
-      }
-      workerMode = false;
-      revokeWorkerUrl();
+      if (worker) { const w = worker; worker = null; try { w.onmessage = w.onerror = null; w.postMessage({ type: 'destroy' }); w.terminate?.(); } catch {} }
+      workerMode = false; revokeWorkerUrl();
     }
-
     function startMainThreadMode() {
       if (destroyed) return;
       ctx = isFn(canvas.getContext) ? canvas.getContext('2d', { alpha: false }) : null;
-      ensureDecoder();
-      connect();
+      ensureDecoder(); connect();
     }
 
     function fallbackFromWorker() {
       if (destroyed) return;
       terminateWorker();
-      const oldCanvas = canvas;
-      const fresh = createSceneCanvas(firstFrameShown);
-      if (oldCanvas?.replaceWith) {
-        try { oldCanvas.replaceWith(fresh); } catch {
-          try { oldCanvas.remove?.(); } catch {}
-          stageEl.appendChild(fresh);
-        }
-      } else if (oldCanvas?.parentNode?.replaceChild) {
-        try { oldCanvas.parentNode.replaceChild(fresh, oldCanvas); } catch {
-          try { oldCanvas.remove?.(); } catch {}
-          stageEl.appendChild(fresh);
-        }
-      } else {
-        try { oldCanvas?.remove?.(); } catch {}
-        stageEl.appendChild(fresh);
-      }
-      canvas = fresh;
-      if (onCanvasSwap) {
-        try { onCanvasSwap(fresh, oldCanvas); } catch {}
-      }
+      const oldCanvas = canvas, fresh = createSceneCanvas(firstFrameShown);
+      if (oldCanvas?.replaceWith) { try { oldCanvas.replaceWith(fresh); } catch { try { oldCanvas.remove?.(); } catch {} stageEl.appendChild(fresh); } }
+      else if (oldCanvas?.parentNode?.replaceChild) { try { oldCanvas.parentNode.replaceChild(fresh, oldCanvas); } catch { try { oldCanvas.remove?.(); } catch {} stageEl.appendChild(fresh); } }
+      else { try { oldCanvas?.remove?.(); } catch {} stageEl.appendChild(fresh); }
+      canvas = fresh; invalidateGeometry();
+      if (onCanvasSwap) { try { onCanvasSwap(fresh, oldCanvas); } catch {} }
       startMainThreadMode();
     }
 
     function tryStartWorkerMode() {
-      if (opts.useWorker === false) return false;
-      if (hasMainMocks && !opts.WorkerImpl && !opts.forceWorker) return false;
-      if (!isFn(WorkerCtor) || !isFn(BlobCtor) || !isFn(UrlApi?.createObjectURL) || !OffscreenCtor || !isFn(canvas.transferControlToOffscreen)) {
-        return false;
-      }
+      if (opts.useWorker === false || (hasMainMocks && !opts.WorkerImpl && !opts.forceWorker)) return false;
+      if (!isFn(WorkerCtor) || !isFn(BlobCtor) || !isFn(UrlApi?.createObjectURL) || !OffscreenCtor || !isFn(canvas.transferControlToOffscreen)) return false;
       // Step 1: construct Worker BEFORE transferControlToOffscreen so CSP errors never lock canvas
-      let url = '';
-      let w = null;
-      try {
-        url = UrlApi.createObjectURL(new BlobCtor([LIVE_SCENE_WORKER_SRC], { type: 'application/javascript' }));
-        w = new WorkerCtor(url);
-      } catch {
-        if (url) { try { UrlApi.revokeObjectURL?.(url); } catch {} }
-        return false;
-      }
-      worker = w;
-      workerUrl = url;
+      let url = '', w = null;
+      try { url = UrlApi.createObjectURL(new BlobCtor([LIVE_SCENE_WORKER_SRC], { type: 'application/javascript' })); w = new WorkerCtor(url); }
+      catch { if (url) { try { UrlApi.revokeObjectURL?.(url); } catch {} } return false; }
+      worker = w; workerUrl = url;
       let transferred = false;
       try {
         const offscreen = canvas.transferControlToOffscreen();
-        transferred = true;
-        workerMode = true;
+        transferred = true; workerMode = true;
         if (isDomStreaming()) throttled = true;
         w.onmessage = (ev) => {
           if (destroyed || worker !== w || !ev?.data) return;
           const m = ev.data;
           if (m.type === 'first_frame') {
             if (hotSwitchPending && Number(m.switchSeq || 0) < activeSwitchSeq) return;
-            decodedCount += 1;
-            completeFrameReveal(Number(m.width) || 0, Number(m.height) || 0);
+            decodedCount += 1; completeFrameReveal(Number(m.width) || 0, Number(m.height) || 0);
             if (onFrameDrawn) { try { onFrameDrawn(canvas); } catch {} }
           } else if (m.type === 'mica') {
-            if (onMicaPixels && m.rgba) {
-              try {
-                const rgba = m.rgba instanceof Uint8ClampedArray ? m.rgba : new Uint8ClampedArray(m.rgba);
-                onMicaPixels(rgba, Number(m.width) || 30, Number(m.height) || 17);
-              } catch {}
-            }
-          } else if (m.type === 'scene_state') {
-            handleSceneStateMsg(m);
-          } else if (m.type === 'scene_switched' && m.ok === false && (!Number(m.switchSeq) || Number(m.switchSeq) >= activeSwitchSeq)) {
+            if (onMicaPixels && m.rgba) { try { const rgba = m.rgba instanceof Uint8ClampedArray ? m.rgba : new Uint8ClampedArray(m.rgba); onMicaPixels(rgba, Number(m.width) || 30, Number(m.height) || 17); } catch {} }
+          } else if (m.type === 'scene_state') { handleSceneStateMsg(m); }
+          else if (m.type === 'scene_switched' && m.ok === false && (!Number(m.switchSeq) || Number(m.switchSeq) >= activeSwitchSeq)) {
             switchingGuard = false; if (hotSwitchPending) { hotSwitchPending = false; clearHotSwitchGuard(); fadeOutCover(); }
             emitError('hot-switch-failed', m.error || 'hot-switch-failed');
-          } else if (m.type === 'fallback') {
-            fallbackFromWorker();
-          } else if (m.type === 'error') {
-            emitError(m.code || 'worker-error', m.error || 'worker-error');
-          }
+          } else if (m.type === 'fallback') { fallbackFromWorker(); }
+          else if (m.type === 'error') { emitError(m.code || 'worker-error', m.error || 'worker-error'); }
         };
-        w.onerror = () => {
-          if (destroyed || worker !== w) return;
-          fallbackFromWorker();
-        };
+        w.onerror = () => { if (!destroyed && worker === w) fallbackFromWorker(); };
         w.postMessage({
-          type: 'init',
-          canvas: offscreen,
-          port,
-          token,
-          width: lastFrameW,
-          height: lastFrameH,
-          paused,
-          throttled,
-          baseFps,
-          switchSeq: activeSwitchSeq,
-          micaIntervalMs: MICA_WORKER_INTERVAL_MS,
+          type: 'init', canvas: offscreen, port, token, width: lastFrameW, height: lastFrameH,
+          paused, throttled, baseFps, switchSeq: activeSwitchSeq, micaIntervalMs: MICA_WORKER_INTERVAL_MS,
         }, [offscreen]);
         return true;
       } catch {
-        if (transferred) {
-          fallbackFromWorker();
-          return true;
-        }
-        terminateWorker();
-        return false;
+        if (transferred) { fallbackFromWorker(); return true; }
+        terminateWorker(); return false;
       }
     }
 
@@ -583,6 +519,30 @@
         }, Math.max(1, MOUSE_THROTTLE_MS - elapsed));
       }
       return false;
+    }
+
+    function readGeomCached() {
+      const now = nowMs();
+      if (!geomDirty && geomCache && (now - geomCache.at) < GEOM_CACHE_TTL_MS) return geomCache;
+      const rect = isFn(canvas?.getBoundingClientRect) ? canvas.getBoundingClientRect() : null;
+      const cs = (isFn(win?.getComputedStyle) ? win.getComputedStyle(canvas) : null) || canvas?.ownerDocument?.defaultView?.getComputedStyle?.(canvas) || canvas?.style || {};
+      geomCache = {
+        rect,
+        objectFit: readStyleProp(cs, 'objectFit', 'object-fit') || 'cover',
+        pos: parseObjectPosition(readStyleProp(cs, 'objectPosition', 'object-position') || '50% 50%'),
+        at: now,
+      };
+      geomDirty = false;
+      return geomCache;
+    }
+    function forwardPointer(clientX, clientY) {
+      if (destroyed || paused) return false;
+      const cx = Number(clientX), cy = Number(clientY);
+      if (!Number.isFinite(cx) || !Number.isFinite(cy)) return false;
+      const sw = lastFrameW > 0 ? lastFrameW : (Number(canvas?.width) || Number(liveScene.width) || 0);
+      const sh = lastFrameH > 0 ? lastFrameH : (Number(canvas?.height) || Number(liveScene.height) || 0);
+      const pt = mapClientPointToSceneNormalized(cx, cy, canvas, sw, sh, readGeomCached());
+      return sendMouse(pt.nx, pt.ny);
     }
 
     function setPaused(nextPaused) {
@@ -682,91 +642,65 @@
     const onInteract = () => { if (!destroyed) notifyInteraction(INTERACTION_HOLD_MS); };
     const INTERACT_EVS = ['scroll', 'wheel', 'keydown'];
     function bindInteractListeners() {
-      if (interactBound || !doc || !isFn(doc.addEventListener)) return;
+      if (interactBound) return;
       interactBound = true;
-      for (let i = 0; i < INTERACT_EVS.length; i++) {
-        try { doc.addEventListener(INTERACT_EVS[i], onInteract, { capture: true, passive: true }); } catch {}
+      if (doc && isFn(doc.addEventListener)) {
+        for (let i = 0; i < INTERACT_EVS.length; i++) {
+          try { doc.addEventListener(INTERACT_EVS[i], onInteract, { capture: true, passive: true }); } catch {}
+        }
       }
+      try { win?.addEventListener?.('resize', invalidateGeometry, { passive: true }); } catch {}
+      try { stageEl?.addEventListener?.('transitionend', invalidateGeometry, { passive: true }); } catch {}
     }
     function unbindInteractListeners() {
-      if (!interactBound || !doc || !isFn(doc.removeEventListener)) return;
+      if (!interactBound) return;
       interactBound = false;
-      for (let i = 0; i < INTERACT_EVS.length; i++) {
-        try { doc.removeEventListener(INTERACT_EVS[i], onInteract, true); } catch {}
+      if (doc && isFn(doc.removeEventListener)) {
+        for (let i = 0; i < INTERACT_EVS.length; i++) {
+          try { doc.removeEventListener(INTERACT_EVS[i], onInteract, true); } catch {}
+        }
       }
+      try { win?.removeEventListener?.('resize', invalidateGeometry); } catch {}
+      try { stageEl?.removeEventListener?.('transitionend', invalidateGeometry); } catch {}
     }
 
     function destroy() {
       if (destroyed) return;
       destroyed = true;
-      clearMouseTrailing();
-      unbindInteractListeners();
+      clearMouseTrailing(); unbindInteractListeners();
       clrT(interactionTimer); interactionTimer = null; interactionActive = false;
-      clearHotSwitchGuard();
-      clrT(reconnectTimer); reconnectTimer = null;
-      removeCoverNow();
-      terminateWorker();
+      clearHotSwitchGuard(); clrT(reconnectTimer); reconnectTimer = null;
+      removeCoverNow(); terminateWorker();
       if (ws) {
         const sock = ws; ws = null;
-        try { sock.onopen = sock.onmessage = sock.onerror = sock.onclose = null; } catch {}
-        try { sock.close(1000, 'destroy'); } catch {}
+        try { sock.onopen = sock.onmessage = sock.onerror = sock.onclose = null; sock.close(1000, 'destroy'); } catch {}
       }
       closeDecoder();
-      try { canvas.width = 0; canvas.height = 0; } catch {}
-      try { canvas.remove?.(); } catch {}
+      geomCache = null; geomDirty = true;
+      try { canvas.width = 0; canvas.height = 0; canvas.remove?.(); } catch {}
     }
 
     bindInteractListeners();
-    if (!tryStartWorkerMode()) {
-      startMainThreadMode();
-    }
+    if (!tryStartWorkerMode()) startMainThreadMode();
 
     return {
       get canvas() { return canvas; },
-      getCoverEl: () => coverEl,
-      isPaused: () => paused,
-      isThrottled: () => throttled,
-      isWorkerMode: () => workerMode,
-      isDestroyed: () => destroyed,
-      hasFirstFrame: () => firstFrameShown,
-      matchesConnection,
-      beginHotSwitch,
-      sendMouse,
-      setPaused,
-      setThrottle,
-      notifyInteraction,
-      syncThrottle,
-      destroy,
+      getCoverEl: () => coverEl, isPaused: () => paused, isThrottled: () => throttled,
+      isWorkerMode: () => workerMode, isDestroyed: () => destroyed, hasFirstFrame: () => firstFrameShown,
+      matchesConnection, beginHotSwitch, sendMouse, forwardPointer, invalidateGeometry,
+      setPaused, setThrottle, notifyInteraction, syncThrottle, destroy,
       getDebugState: () => ({
-        destroyed,
-        paused,
-        throttled,
-        workerMode,
-        waitingForKey,
-        firstFrameShown,
-        hotSwitchPending,
-        sceneStatus,
-        decodedCount,
-        reconnectAttempt,
-        codec: activeCodec,
-        port,
-        workshopId,
-        switchSeq: activeSwitchSeq,
+        destroyed, paused, throttled, workerMode, waitingForKey, firstFrameShown,
+        hotSwitchPending, sceneStatus, decodedCount, reconnectAttempt,
+        codec: activeCodec, port, workshopId, switchSeq: activeSwitchSeq,
       }),
     };
   }
 
   const exported = {
-    HEADER_BYTES,
-    FRAME_TYPE_VIDEO,
-    BACKOFF_MS,
-    MOUSE_THROTTLE_MS,
-    HOT_SWITCH_GUARD_MS,
-    INTERACTION_HOLD_MS,
-    MICA_WORKER_INTERVAL_MS,
-    LIVE_SCENE_WORKER_SRC,
-    parseLiveSceneFrameHeader,
-    createLiveSceneController,
+    HEADER_BYTES, FRAME_TYPE_VIDEO, BACKOFF_MS, MOUSE_THROTTLE_MS,
+    HOT_SWITCH_GUARD_MS, INTERACTION_HOLD_MS, MICA_WORKER_INTERVAL_MS, LIVE_SCENE_WORKER_SRC,
+    parseLiveSceneFrameHeader, parseObjectPosition, mapClientPointToSceneNormalized, createLiveSceneController,
   };
 
   G.__agPrismWpLiveSceneStage = exported;

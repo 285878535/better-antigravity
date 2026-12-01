@@ -26,6 +26,33 @@ const isPlainObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArr
 const trimStr = (v, fb = '') => (typeof v === 'string' && v.trim() ? v.trim() : fb);
 const clampInt = (val, min, max, fb) => (Number.isFinite(Number(val)) ? Math.max(min, Math.min(max, Math.round(Number(val)))) : fb);
 const safeExists = (fn, p) => { try { return Boolean(p && fn(p)); } catch { return false; } };
+
+/** 按宿主视口宽高比计算 [640x360, maxW x maxH] 偶数场景分辨率（默认 1920x1080）。 */
+export function computeAspectMatchedSceneSize(viewportWidth, viewportHeight, maxW = 1920, maxH = 1080) {
+  const cw = Math.max(640, Math.floor(Number(maxW) || 1920) & ~1);
+  const ch = Math.max(360, Math.floor(Number(maxH) || 1080) & ~1);
+  const vw = Number(viewportWidth), vh = Number(viewportHeight);
+  if (!Number.isFinite(vw) || !Number.isFinite(vh) || vw <= 0 || vh <= 0) return { width: cw, height: ch };
+  const s = Math.min(cw / vw, ch / vh);
+  return {
+    width: Math.max(640, Math.min(cw, Math.floor(vw * s) & ~1)),
+    height: Math.max(360, Math.min(ch, Math.floor(vh * s) & ~1)),
+  };
+}
+
+/** 解析 WGC 采集桥目标分辨率；热切期若视口宽高比变化小于 0.12 则复用现役分辨率，避免重启编码器。 */
+export function resolveSceneBridgeSize(params = {}, activeBridge = null) {
+  if (Number(params?.width) > 0 && Number(params?.height) > 0) {
+    return { width: clampInt(params.width, 160, 7680, 1920), height: clampInt(params.height, 90, 4320, 1080) };
+  }
+  const m = computeAspectMatchedSceneSize(params?.viewportWidth, params?.viewportHeight);
+  if (activeBridge && !activeBridge.exited && activeBridge.width > 0 && activeBridge.height > 0) {
+    if (Math.abs((m.width / m.height) - (activeBridge.width / activeBridge.height)) < 0.12) {
+      return { width: activeBridge.width, height: activeBridge.height };
+    }
+  }
+  return m;
+}
 const isPidAlive = (pid) => {
   const n = Number(pid);
   if (!Number.isInteger(n) || n <= 0) return false;
@@ -193,7 +220,7 @@ export function createWgcRunner(opts = {}) {
     return await connectLoopbackWebSocket(wsUrl, handlers, connectOpts);
   }
 
-  async function sendBridgeControl(bridge, payload) {
+  async function sendBridgeControl(bridge, payload, timeoutMs = Math.min(400, stopGraceMs || 250)) {
     if (!bridge || bridge.exited) return false;
     const stdin = bridge.child?.stdin;
     if (stdin && typeof stdin.write === 'function' && !stdin.destroyed) {
@@ -201,7 +228,7 @@ export function createWgcRunner(opts = {}) {
     }
     if (bridge.port > 0 && bridge.token) {
       try {
-        const ws = await connectWs(bridge, {}, { connectTimeoutMs: Math.min(400, stopGraceMs || 250) });
+        const ws = await connectWs(bridge, {}, { connectTimeoutMs: timeoutMs });
         const sent = sendWsMessage(ws, payload);
         try { ws?.close?.(1000); } catch {}
         return sent;
@@ -210,11 +237,18 @@ export function createWgcRunner(opts = {}) {
     return false;
   }
 
+  function drainJsonLines(buf, onMsg) {
+    for (let nl = buf.indexOf('\n'); nl >= 0; nl = buf.indexOf('\n')) {
+      const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+      if (!line || !line.startsWith('{')) continue;
+      try { const msg = JSON.parse(line); if (isPlainObject(msg)) onMsg(msg); } catch {}
+    }
+    return buf;
+  }
+
   async function _stopUnlocked({ closeWeWindow = true, forceCloseWeWindow = false } = {}) {
     sessionEpoch += 1;
-    const prev = activeBridge;
-    activeBridge = null;
-    resetToIdleState();
+    const prev = activeBridge; activeBridge = null; resetToIdleState();
     if (prev && !prev.exited) {
       try { prev.cleanupStdout?.(); } catch {}
       const child = prev.child;
@@ -225,17 +259,7 @@ export function createWgcRunner(opts = {}) {
         const t = setTimeout(finish, stopGraceMs); t.unref?.();
         child.once('exit', finish); child.once('close', finish);
       });
-      let wsSent = false;
-      if (prev.port > 0 && prev.token) {
-        try {
-          const ws = await connectWs(prev, {}, { connectTimeoutMs: Math.min(400, stopGraceMs || 200) });
-          wsSent = sendWsMessage(ws, { type: 'shutdown' });
-          try { ws?.close?.(1000); } catch {}
-        } catch {}
-      }
-      if (!wsSent && child?.stdin && typeof child.stdin.write === 'function' && !child.stdin.destroyed) {
-        try { child.stdin.write(`${JSON.stringify({ type: 'shutdown' })}\n`); } catch {}
-      }
+      await sendBridgeControl(prev, { type: 'shutdown' }, Math.min(400, stopGraceMs || 200));
       try { if (child?.stdin && typeof child.stdin.end === 'function' && !child.stdin.destroyed) child.stdin.end(); } catch {}
       if (stopGraceMs > 0) await waitExit;
       if (!prev.exited) { prev.exited = true; killChildSync(child); }
@@ -261,45 +285,26 @@ export function createWgcRunner(opts = {}) {
         resolve(val);
       };
       const onAbort = () => finish({ ok: false, code: 'wgc_start_cancelled', error: 'WGC bridge start cancelled' });
-      if (startOp) {
-        if (startOp.cancelled) { onAbort(); return; }
-        startOp.abortFn = onAbort;
-      }
-      const processLine = (rawLine) => {
-        const line = String(rawLine || '').trim();
-        if (!line || !line.startsWith('{')) return;
-        let msg; try { msg = JSON.parse(line); } catch { return; }
-        if (!isPlainObject(msg)) return;
+      if (startOp) { if (startOp.cancelled) { onAbort(); return; } startOp.abortFn = onAbort; }
+      const handleMsg = (msg) => {
+        if (settled) return;
         if (msg.event === 'listening') {
           clearTimeout(listenFallbackTimer);
           void Promise.resolve(fireListening()).catch(() => {});
         } else if (msg.event === 'ready') {
           clearTimeout(listenFallbackTimer);
           const port = Number(msg.port);
-          const done = () => {
-            if (Number.isInteger(port) && port >= 1 && port <= 65535) finish({ ok: true, port, readyMsg: msg });
-            else finish({ ok: false, code: 'wgc_invalid_port', error: 'WGC bridge reported invalid port' });
-          };
+          const done = () => finish(Number.isInteger(port) && port >= 1 && port <= 65535 ? { ok: true, port, readyMsg: msg } : { ok: false, code: 'wgc_invalid_port', error: 'WGC bridge reported invalid port' });
           Promise.resolve(fireListening()).then(done, (err) => finish({ ok: false, code: 'we_open_failed', error: String(err?.message || err) }));
         } else if (msg.event === 'error') {
           finish({ ok: false, code: trimStr(msg.code, 'wgc_bridge_error'), error: trimStr(msg.message, 'WGC bridge error') });
         }
       };
-      const onStdout = (chunk) => {
-        stdoutBuf += String(chunk || '');
-        for (let nlIdx = stdoutBuf.indexOf('\n'); nlIdx >= 0; nlIdx = stdoutBuf.indexOf('\n')) {
-          const line = stdoutBuf.slice(0, nlIdx); stdoutBuf = stdoutBuf.slice(nlIdx + 1);
-          processLine(line); if (settled) return;
-        }
-      };
-      const onStderr = (chunk) => {
-        const txt = String(chunk || '');
-        stderrTail = (stderrTail + txt).slice(-1024);
-        logBridgeStderr(txt);
-      };
+      const onStdout = (chunk) => { stdoutBuf = drainJsonLines(stdoutBuf + String(chunk || ''), handleMsg); };
+      const onStderr = (chunk) => { const txt = String(chunk || ''); stderrTail = (stderrTail + txt).slice(-1024); logBridgeStderr(txt); };
       const onError = (err) => finish({ ok: false, code: 'wgc_spawn_error', error: String(err?.message || err || 'spawn failed') });
       const onExit = (code, signal) => {
-        if (stdoutBuf.trim()) processLine(stdoutBuf);
+        if (stdoutBuf.trim()) drainJsonLines(`${stdoutBuf}\n`, handleMsg);
         if (settled) return;
         const tail = stderrTail.trim();
         finish({ ok: false, code: 'wgc_premature_exit', error: `WGC bridge exited before ready (code=${code ?? 'null'}, signal=${signal ?? 'none'})${tail ? `: ${tail}` : ''}` });
@@ -315,17 +320,10 @@ export function createWgcRunner(opts = {}) {
 
   function attachBridgeEventListener(bridge) {
     let stdoutBuf = '';
-    const settleWaiter = (seq, res) => {
-      const waiter = bridge.switchWaiters?.get(seq);
-      if (waiter) { bridge.switchWaiters.delete(seq); waiter(res); }
-    };
+    const settleWaiter = (seq, res) => { const w = bridge.switchWaiters?.get(seq); if (w) { bridge.switchWaiters.delete(seq); w(res); } };
     const onStdout = (chunk) => {
-      stdoutBuf += String(chunk || '');
-      for (let nlIdx = stdoutBuf.indexOf('\n'); nlIdx >= 0; nlIdx = stdoutBuf.indexOf('\n')) {
-        const line = stdoutBuf.slice(0, nlIdx).trim(); stdoutBuf = stdoutBuf.slice(nlIdx + 1);
-        if (!line || !line.startsWith('{')) continue;
-        let msg; try { msg = JSON.parse(line); } catch { continue; }
-        if (msg?.event === 'scene_switched' && Number.isFinite(Number(msg.switchSeq))) {
+      stdoutBuf = drainJsonLines(stdoutBuf + String(chunk || ''), (msg) => {
+        if (msg.event === 'scene_switched' && Number.isFinite(Number(msg.switchSeq))) {
           if (Number(msg.wePid) > 0) bridge.wePid = clampInt(msg.wePid, 0, 0x7fffffff, bridge.wePid || 0);
           settleWaiter(Number(msg.switchSeq), {
             ok: msg.ok === true,
@@ -333,15 +331,14 @@ export function createWgcRunner(opts = {}) {
             error: typeof msg.error === 'string' ? msg.error : '',
             workshopId: typeof msg.workshopId === 'string' ? msg.workshopId : '',
           });
-        } else if (msg?.event === 'target_closed') {
-          bridge.targetClosed = true;
-          bridge.exited = true;
+        } else if (msg.event === 'target_closed') {
+          bridge.targetClosed = true; bridge.exited = true;
           try { bridge.cleanupStdout?.(); } catch {}
           if (activeBake?.bridge === bridge) activeBake.cancel('we_target_closed');
           if (activeBridge === bridge) { activeBridge = null; resetToIdleState(); }
           try { onBridgeExit?.({ workshopId: bridge.workshopId, port: bridge.port, epoch: bridge.epoch, reason: msg.reason || 'target_closed' }); } catch {}
         }
-      }
+      });
     };
     bridge.child?.stdout?.on?.('data', onStdout);
     bridge.child?.stderr?.on?.('data', logBridgeStderr);
@@ -384,9 +381,10 @@ export function createWgcRunner(opts = {}) {
 
   function startLiveBridge(params = {}) {
     return runSerialized(async () => {
-      if (disposed) return { ok: false, code: 'runner_disposed', error: 'WGC runner is disposed' };
+      const failS = (code, error, extra) => ({ ok: false, code, error, ...extra });
+      if (disposed) return failS('runner_disposed', 'WGC runner is disposed');
       const hasExplicitTitle = typeof params.windowTitle === 'string' && Boolean(params.windowTitle.trim());
-      const w = clampInt(params.width, 160, 7680, 1920), h = clampInt(params.height, 90, 4320, 1080);
+      const { width: w, height: h } = resolveSceneBridgeSize(params, activeBridge);
       const safeFps = clampInt(params.fps, 1, 60, 60);
       let id, safeTitle;
       try {
@@ -399,7 +397,7 @@ export function createWgcRunner(opts = {}) {
           : (canReuseAutoTitle ? activeBridge.windowTitle : `${defaultTitle}_${Date.now().toString(36)}_${++coldStartSeq}`);
         safeTitle = sanitizeWindowTitle(rawTitle);
       } catch (err) {
-        return { ok: false, code: 'invalid_params', error: String(err?.message || err) };
+        return failS('invalid_params', String(err?.message || err));
       }
 
       const effectiveProps = resolveEffectiveProps(params);
@@ -428,29 +426,24 @@ export function createWgcRunner(opts = {}) {
 
         const projectJsonPath = trimStr(params.projectJsonPath);
         if (!sameWorkshop) {
-          if (!projectJsonPath || CONTROL_CHAR_RE.test(projectJsonPath)) return { ok: false, code: 'invalid_project_json_path', error: 'projectJsonPath is required' };
-          if (!nextWeExe || CONTROL_CHAR_RE.test(nextWeExe)) return { ok: false, code: 'we_not_found', error: 'Wallpaper Engine executable is missing' };
+          if (!projectJsonPath || CONTROL_CHAR_RE.test(projectJsonPath)) return failS('invalid_project_json_path', 'projectJsonPath is required');
+          if (!nextWeExe || CONTROL_CHAR_RE.test(nextWeExe)) return failS('we_not_found', 'Wallpaper Engine executable is missing');
         }
 
         const rollbackSwitchMeta = () => {
-          bridge.workshopId = prevWorkshopId;
-          bridge.previewUrl = prevPreviewUrl;
-          bridge.projectDir = prevProjectDir;
+          bridge.workshopId = prevWorkshopId; bridge.previewUrl = prevPreviewUrl; bridge.projectDir = prevProjectDir;
         };
 
         switchSeq += 1; bridge.switchSeq = switchSeq;
         const prepOk = await sendBridgeControl(bridge, { type: 'prepare_switch', switchSeq, workshopId: id, previewUrl: bridge.previewUrl, windowTitle: safeTitle });
-        if (!prepOk) {
-          rollbackSwitchMeta();
-          return { ok: false, code: 'wgc_prepare_switch_failed', error: 'Failed to send prepare_switch command' };
-        }
+        if (!prepOk) { rollbackSwitchMeta(); return failS('wgc_prepare_switch_failed', 'Failed to send prepare_switch command'); }
         if (!sameWorkshop) {
           try {
             await openWeSceneWindow({ weExe: nextWeExe, projectJsonPath, windowTitle: safeTitle, width: w, height: h, x: params.x, y: params.y, edgePosition: params.edgePosition, waitMs: params.openWaitMs });
           } catch (err) {
             await sendBridgeControl(bridge, { type: 'rebind', switchSeq, workshopId: prevWorkshopId, previewUrl: prevPreviewUrl, windowTitle: safeTitle }).catch(() => {});
             rollbackSwitchMeta();
-            return { ok: false, code: 'we_open_failed', error: String(err?.message || err) };
+            return failS('we_open_failed', String(err?.message || err));
           }
         }
         const ackTimeoutMs = clampInt(params.switchAckTimeoutMs, 200, 15000, 4500);
@@ -459,13 +452,10 @@ export function createWgcRunner(opts = {}) {
         if (!rebindOk) {
           bridge.switchWaiters?.get?.(switchSeq)?.({ ok: false, code: 'wgc_rebind_send_failed' });
           rollbackSwitchMeta();
-          return { ok: false, code: 'wgc_rebind_send_failed', error: 'Failed to send rebind command' };
+          return failS('wgc_rebind_send_failed', 'Failed to send rebind command');
         }
         const ack = await ackPromise;
-        if (!ack.ok) {
-          rollbackSwitchMeta();
-          return { ok: false, code: ack.code || 'wgc_rebind_failed', error: ack.error || 'Native WGC rebind failed' };
-        }
+        if (!ack.ok) { rollbackSwitchMeta(); return failS(ack.code || 'wgc_rebind_failed', ack.error || 'Native WGC rebind failed'); }
         bridge.workshopId = id; bridge.weExe = nextWeExe;
         if (wasPausedOrStandby) await sendBridgeControl(bridge, { type: 'resume', switchSeq });
 
@@ -603,36 +593,40 @@ export function createWgcRunner(opts = {}) {
     });
   }
 
+  const syncNonStandbyState = () => {
+    if (runnerState !== WGC_RUNNER_STATES.WARM_STANDBY) {
+      runnerState = (isPaused || throttledFps !== null) ? WGC_RUNNER_STATES.PAUSED_THROTTLED : WGC_RUNNER_STATES.ACTIVE_STREAMING;
+    }
+  };
+  const notRunningRes = () => ({ ok: false, reason: 'wgc_not_running', state: runnerState });
+  const bakeFail = (error, extra) => ({ ok: false, fallbackToGdigrab: true, error, ...extra });
+
   function setPaused(paused) {
     return runSerialized(async () => {
-      if (disposed || !activeBridge || activeBridge.exited) return { ok: false, reason: 'wgc_not_running', state: runnerState };
+      if (disposed || !activeBridge || activeBridge.exited) return notRunningRes();
       isPaused = Boolean(paused);
       if (!isPaused && runnerState === WGC_RUNNER_STATES.WARM_STANDBY) { clearStandbyTimer(); standbyReason = null; }
       await sendBridgeControl(activeBridge, { type: isPaused ? 'pause' : 'resume' });
-      if (runnerState !== WGC_RUNNER_STATES.WARM_STANDBY) {
-        runnerState = (isPaused || throttledFps !== null) ? WGC_RUNNER_STATES.PAUSED_THROTTLED : WGC_RUNNER_STATES.ACTIVE_STREAMING;
-      }
+      syncNonStandbyState();
       return { ok: true, paused: isPaused, state: runnerState };
     });
   }
 
   function setThrottle(fps) {
     return runSerialized(async () => {
-      if (disposed || !activeBridge || activeBridge.exited) return { ok: false, reason: 'wgc_not_running', state: runnerState };
+      if (disposed || !activeBridge || activeBridge.exited) return notRunningRes();
       const shouldRestore = fps === null || fps === undefined || fps === false || Number(fps) <= 0;
       const targetFps = shouldRestore ? activeBridge.fps : clampInt(fps, 1, 60, activeBridge.fps);
       throttledFps = (!shouldRestore && targetFps < activeBridge.fps) ? targetFps : null;
       await sendBridgeControl(activeBridge, { type: 'throttle', fps: targetFps });
-      if (runnerState !== WGC_RUNNER_STATES.WARM_STANDBY) {
-        runnerState = (isPaused || throttledFps !== null) ? WGC_RUNNER_STATES.PAUSED_THROTTLED : WGC_RUNNER_STATES.ACTIVE_STREAMING;
-      }
+      syncNonStandbyState();
       return { ok: true, fps: targetFps, throttled: throttledFps !== null, state: runnerState };
     });
   }
 
   async function requestBakeViaWgc({ outputPath, durationSec = 15, onProgress, timeoutMs } = {}) {
     const targetOut = typeof outputPath === 'string' ? outputPath.trim() : '';
-    if (!targetOut || CONTROL_CHAR_RE.test(targetOut)) return { ok: false, fallbackToGdigrab: true, error: 'invalid_output_path' };
+    if (!targetOut || CONTROL_CHAR_RE.test(targetOut)) return bakeFail('invalid_output_path');
 
     const snap = await runSerialized(async () => {
       if (disposed || !activeBridge || activeBridge.exited) return { ok: false, reason: 'wgc_not_running' };
@@ -640,10 +634,9 @@ export function createWgcRunner(opts = {}) {
       if (activeBake) return { ok: false, reason: 'bake_already_running' };
       return { ok: true, bridge: activeBridge, epoch: activeBridge.epoch, switchSeq: activeBridge.switchSeq };
     });
-    if (!snap.ok) return { ok: false, fallbackToGdigrab: true, error: snap.reason, reason: snap.reason };
+    if (!snap.ok) return bakeFail(snap.reason, { reason: snap.reason });
 
-    const safeDuration = clampInt(durationSec, 1, 300, 15);
-    const bridge = snap.bridge;
+    const safeDuration = clampInt(durationSec, 1, 300, 15), bridge = snap.bridge;
     const bakeTimeoutMs = clampInt(timeoutMs ?? opts.bakeTimeoutMs, 1000, 600000, Math.max(30000, (safeDuration + 30) * 1000));
 
     return await new Promise((resolve) => {
@@ -659,7 +652,7 @@ export function createWgcRunner(opts = {}) {
         cancel(reason = 'bake_cancelled') {
           try { if (wsClient) sendWsMessage(wsClient, { type: 'cancel_bake' }); } catch {}
           void sendBridgeControl(bridge, { type: 'cancel_bake' }).catch(() => {});
-          finish({ ok: false, fallbackToGdigrab: true, cancelled: true, error: String(reason || 'bake_cancelled') });
+          finish(bakeFail(String(reason || 'bake_cancelled'), { cancelled: true }));
         },
       };
       activeBake = bakeHandle;
@@ -671,26 +664,22 @@ export function createWgcRunner(opts = {}) {
         else if (msg.type === 'bake_done') {
           if (msg.ok === true && !disposed && activeBridge === bridge && sessionEpoch === snap.epoch && bridge.switchSeq === snap.switchSeq) {
             finish({ ok: true, via: 'wgc', outputPath: trimStr(msg.outputPath, targetOut), bytes: Number.isFinite(Number(msg.bytes)) ? Number(msg.bytes) : 0 });
-          } else {
-            finish({ ok: false, fallbackToGdigrab: true, error: trimStr(msg.error, 'wgc_bake_failed') });
-          }
+          } else finish(bakeFail(trimStr(msg.error, 'wgc_bake_failed')));
         }
       };
       const handlers = {
         onMessage: (text) => { try { handleJson(JSON.parse(String(text || ''))); } catch {} },
         onJson: handleJson,
-        onError: (err) => finish({ ok: false, fallbackToGdigrab: true, error: String(err?.message || err || 'ws_error') }),
-        onClose: () => finish({ ok: false, fallbackToGdigrab: true, error: 'ws_closed_before_bake_done' }),
+        onError: (err) => finish(bakeFail(String(err?.message || err || 'ws_error'))),
+        onClose: () => finish(bakeFail('ws_closed_before_bake_done')),
       };
       connectWs(bridge, handlers, { connectTimeoutMs: Math.min(5000, bakeTimeoutMs) })
         .then((ws) => {
           wsClient = ws;
           if (settled) { try { ws?.close?.(1000); } catch {} return; }
-          if (!sendWsMessage(ws, { type: 'bake', outputPath: targetOut, durationSec: safeDuration })) {
-            finish({ ok: false, fallbackToGdigrab: true, error: 'ws_send_failed' });
-          }
+          if (!sendWsMessage(ws, { type: 'bake', outputPath: targetOut, durationSec: safeDuration })) finish(bakeFail('ws_send_failed'));
         })
-        .catch((err) => finish({ ok: false, fallbackToGdigrab: true, error: String(err?.message || err || 'ws_connect_failed') }));
+        .catch((err) => finish(bakeFail(String(err?.message || err || 'ws_connect_failed'))));
     });
   }
 

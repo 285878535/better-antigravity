@@ -156,7 +156,7 @@ export function createWallpaperService(opts = {}) {
     savePatch: (...a) => savePatch(...a),
     isDisposed: () => disposed,
   });
-  const reconcileActiveLiveScene = (reason = 'reconcile', optsArg = {}) => weSceneRpc.reconcileActiveLiveScene(reason, optsArg);
+  const reconcileActiveLiveScene = (reason = 'reconcile', optsArg = {}) => weSceneRpc.reconcileActiveLiveScene(reason, { ...optsArg, ...weSceneRpc.resolveSceneSize(optsArg) });
   const isDlcReady = () => weSceneRpc.isSceneDlcInstalled();
   const inCacheDir = (raw) => weSceneRpc.isPathUnderRenderedCache(raw);
   const writeOrFail = (nextCfg, slot) => {
@@ -665,7 +665,7 @@ export function createWallpaperService(opts = {}) {
               workshopId: idStr, projectJsonPath: info.projectJsonPath, projectDir: res.itemRealDir || '',
               weExe: envInfo?.weExe, ffmpegExe: envInfo?.ffmpegExe,
               preferredEncoder: envInfo?.preferredEncoder || 'libx264',
-              width: payload.width || 1920, height: payload.height || 1080, fps: payload.fps || 60,
+              ...weSceneRpc.resolveSceneSize(payload), fps: payload.fps || 60,
               savedProps: diffApplyProps, ...(Object.keys(diffApplyProps).length > 0 ? { wePayload: diffApplyProps } : {}),
               previewUrl: streamCtrl.getSlotMediaUrl(slotKey) || '', windowTitle: payload.windowTitle,
             }).catch((err) => {
@@ -846,6 +846,7 @@ export function createWallpaperService(opts = {}) {
   async function handleRpc(action, payload = {}, hooks = {}) {
     if (disposed) return disposedErr();
     const act = String(action || '').trim(), input = isPlainObject(payload) ? payload : {}, sh = isPlainObject(hooks) ? hooks : {};
+    weSceneRpc.noteViewport(input);
     const hTheme = typeof sh.getActiveTheme === 'function' ? sh.getActiveTheme() : '';
     const withT = () => (hTheme && !hasOwn(input, 'slot') ? { ...input, activeTheme: hTheme } : input);
 

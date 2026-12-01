@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,6 +18,15 @@ internal sealed class WindowManager
     private readonly int _width;
     private readonly int _height;
     private long _lastKeepAliveTick;
+    private long _lastChildResolveTick;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ClientToScreen(IntPtr hWnd, ref NativeInterop.POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ScreenToClient(IntPtr hWnd, ref NativeInterop.POINT lpPoint);
 
     public WindowManager(int width, int height)
     {
@@ -34,6 +44,7 @@ internal sealed class WindowManager
     {
         MainHwnd = hwnd;
         _renderHwnd = hwnd != IntPtr.Zero ? ResolveRenderChildHwnd(hwnd) : IntPtr.Zero;
+        _lastChildResolveTick = Environment.TickCount64;
         TargetPid = hwnd != IntPtr.Zero && NativeInterop.GetWindowThreadProcessId(hwnd, out var pid) != 0 ? (int)pid : 0;
     }
 
@@ -56,6 +67,7 @@ internal sealed class WindowManager
         if (MainHwnd != IntPtr.Zero && NativeInterop.IsWindow(MainHwnd))
         {
             _renderHwnd = ResolveRenderChildHwnd(MainHwnd);
+            _lastChildResolveTick = Environment.TickCount64;
         }
     }
 
@@ -207,10 +219,22 @@ internal sealed class WindowManager
     public void ForwardMouseMove(double nx, double ny)
     {
         if (!IsTargetValid()) return;
-        if (_renderHwnd == IntPtr.Zero || !NativeInterop.IsWindow(_renderHwnd))
+        var now = Environment.TickCount64;
+        if (_renderHwnd == IntPtr.Zero || !NativeInterop.IsWindow(_renderHwnd) || !NativeInterop.IsWindowVisible(_renderHwnd))
         {
             _renderHwnd = ResolveRenderChildHwnd(MainHwnd);
+            _lastChildResolveTick = now;
         }
+        else if (_renderHwnd == MainHwnd && now - _lastChildResolveTick >= 500)
+        {
+            _lastChildResolveTick = now;
+            var child = ResolveRenderChildHwnd(MainHwnd);
+            if (child != IntPtr.Zero && child != MainHwnd)
+            {
+                _renderHwnd = child;
+            }
+        }
+
         var target = _renderHwnd != IntPtr.Zero ? _renderHwnd : MainHwnd;
         if (!NativeInterop.GetClientRect(target, out var rect))
         {
@@ -222,8 +246,35 @@ internal sealed class WindowManager
         var ch = Math.Max(1, rect.Bottom - rect.Top);
         var clampedX = Math.Clamp(nx, 0.0, 1.0);
         var clampedY = Math.Clamp(ny, 0.0, 1.0);
-        var px = Math.Clamp((int)Math.Round(clampedX * (cw - 1)), 0, cw - 1);
-        var py = Math.Clamp((int)Math.Round(clampedY * (ch - 1)), 0, ch - 1);
+        int px;
+        int py;
+
+        if (target != MainHwnd && NativeInterop.GetClientRect(MainHwnd, out var mainRect))
+        {
+            var mainW = Math.Max(1, mainRect.Right - mainRect.Left);
+            var mainH = Math.Max(1, mainRect.Bottom - mainRect.Top);
+            var pt = new NativeInterop.POINT
+            {
+                X = Math.Clamp((int)Math.Round(clampedX * (mainW - 1)), 0, mainW - 1),
+                Y = Math.Clamp((int)Math.Round(clampedY * (mainH - 1)), 0, mainH - 1),
+            };
+            if (ClientToScreen(MainHwnd, ref pt) && ScreenToClient(target, ref pt))
+            {
+                px = Math.Clamp(pt.X, 0, cw - 1);
+                py = Math.Clamp(pt.Y, 0, ch - 1);
+            }
+            else
+            {
+                px = Math.Clamp((int)Math.Round(clampedX * (cw - 1)), 0, cw - 1);
+                py = Math.Clamp((int)Math.Round(clampedY * (ch - 1)), 0, ch - 1);
+            }
+        }
+        else
+        {
+            px = Math.Clamp((int)Math.Round(clampedX * (cw - 1)), 0, cw - 1);
+            py = Math.Clamp((int)Math.Round(clampedY * (ch - 1)), 0, ch - 1);
+        }
+
         var lParam = new IntPtr(((py & 0xFFFF) << 16) | (px & 0xFFFF));
         NativeInterop.PostMessageW(target, NativeInterop.WM_MOUSEMOVE, IntPtr.Zero, lParam);
     }
@@ -371,16 +422,20 @@ internal sealed class WindowManager
     {
         IntPtr bestChild = IntPtr.Zero;
         long bestArea = 0;
+        var bestIsDx11 = false;
 
         NativeInterop.EnumChildWindows(parent, (child, _) =>
         {
             if (!NativeInterop.IsWindowVisible(child)) return true;
             if (!NativeInterop.GetClientRect(child, out var rc)) return true;
             long area = Math.Max(0, rc.Right - rc.Left) * (long)Math.Max(0, rc.Bottom - rc.Top);
-            if (area > bestArea)
+            if (area <= 0) return true;
+            var isDx11 = string.Equals(ReadWindowClassName(child), "WPEDesktopDX11Window", StringComparison.OrdinalIgnoreCase);
+            if ((isDx11 && !bestIsDx11 && area >= 64L * 64L) || (isDx11 == bestIsDx11 && area > bestArea))
             {
                 bestArea = area;
                 bestChild = child;
+                bestIsDx11 = isDx11;
             }
             return true;
         }, IntPtr.Zero);
