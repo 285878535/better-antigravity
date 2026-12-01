@@ -44,12 +44,20 @@
   const SCROLL_INSET = ':is([data-step-index] .rounded-xl.border,[data-step-index] pre,.ag-prism-thought-overlay,.agy-md-table,.md-table-frame,.md-table-host,.md-table-host>.md-table-scroll)';
 
   const SECONDARY_CSS_RULES = [
-    // T1.1: Bare message action toolbars (zero box, zero left bar, zero blur; crisp icons + subtle hover)
-    `${WP_1} ${MSG_TOOLBAR}{${NO_BOX}}`,
-    `${WP_D1} ${MSG_TOOLBAR} :is(button,svg,span,.text-muted-foreground){color:#B8C3D6 !important;text-shadow:${DARK_SHADOW} !important;}`,
-    `${WP_D1} ${MSG_TOOLBAR} button:hover{background-color:rgba(255,255,255,0.08) !important;color:#EEF3FA !important;}`,
-    `${WP_L1} ${MSG_TOOLBAR} :is(button,svg,span,.text-muted-foreground){color:#4A5366 !important;text-shadow:none !important;}`,
-    `${WP_L1} ${MSG_TOOLBAR} button:hover{background-color:rgba(18,22,30,0.06) !important;color:#1A202C !important;}`,
+    // T1.1: Bare message action toolbars (zero box, zero left bar, zero blur; crisp ink lock + opacity:1 + subtle mica wash on hover)
+    `${WP_1} ${MSG_TOOLBAR}{${NO_BOX}opacity:1 !important;}`,
+    `${WP_D4} ${MSG_TOOLBAR}{color:#CBD5E6 !important;opacity:1 !important;}`,
+    `${WP_D4} ${MSG_TOOLBAR} :is(button,a,svg){color:#CBD5E6 !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;}`,
+    `${WP_D4} ${MSG_TOOLBAR} :is(span,time,.text-muted-foreground){color:#B8C3D6 !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;}`,
+    `${WP_D4} ${MSG_TOOLBAR} :is(button,a) :is(span,svg){color:inherit !important;opacity:1 !important;}`,
+    `${WP_D4} ${MSG_TOOLBAR} :is(button,a):hover{background-color:rgba(255,255,255,0.10) !important;color:#F2F6FC !important;opacity:1 !important;}`,
+    `${WP_L4} ${MSG_TOOLBAR}{color:#1E2534 !important;opacity:1 !important;}`,
+    `${WP_L4} ${MSG_TOOLBAR} :is(span,time,.text-muted-foreground){color:#2B3447 !important;opacity:1 !important;text-shadow:none !important;}`,
+    `${WP_L4} ${MSG_TOOLBAR} :is(button,a,svg){color:#1E2534 !important;opacity:1 !important;text-shadow:none !important;}`,
+    `${WP_L4} ${MSG_TOOLBAR} :is(button,a) :is(span,svg){color:inherit !important;opacity:1 !important;}`,
+    `${WP_L4} ${MSG_TOOLBAR} :is(button,a):hover{background-color:rgba(15,23,42,0.08) !important;box-shadow:inset 0 0 0 1px rgba(15,23,42,0.09) !important;color:#0F172A !important;opacity:1 !important;}`,
+    `${WP_L4}[data-ag-prism-wp-paper-veil="1"] ${MSG_TOOLBAR} :is(button,a,span,time,.text-muted-foreground){text-shadow:0 0 7px rgba(${W_RGB},0.65) !important;}`,
+    `${WP_L4}[data-ag-prism-wp-paper-veil="1"] ${MSG_TOOLBAR} svg{filter:drop-shadow(0 0 4px rgba(${W_RGB},0.58)) !important;}`,
 
     // T1.2: Dark A2 boxless single-hairline timeline (0 gradient boxes, 0 blur, single outer 1px guide)
     `${WP_D9} ${SEC_COLLAPSE}{background:transparent !important;${BLUR_NONE}border:0 !important;border-radius:6px !important;box-shadow:none !important;color:#DCE3EE !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;transition:color 160ms ease,background-color 160ms ease !important;}`,

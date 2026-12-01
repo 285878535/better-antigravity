@@ -81,7 +81,7 @@
           const cs = gcs(h), sp = [0, 1, 2, 3].map((i) => (cs?.getPropertyValue?.('--ag-wp-prism-' + i) || '').trim());
           if (sp.every((v) => /^(?:#[0-9a-f]{3,8}|rgba?\()/i.test(v))) {
             sig = sp.join('|');
-            const z = sp[3][0] === '#' && sp[3].length === 7 ? sp[3] + '00' : 'rgba(0,0,0,0)', o = [0, .24, .5, .74, .92, 1], mk = (c) => [c, ...sp, z].map((v, i) => [o[i], v]);
+            const z = sp[3][0] === '#' && sp[3].length === 7 ? sp[3] + '00' : 'rgba(0,0,0,0)', o = [0, .20, .46, .72, .90, 1], mk = (c) => [c, ...sp, z].map((v, i) => [o[i], v]);
             next = [mk(`rgba(${W},.96)`), mk(W94)];
           }
         });
@@ -272,7 +272,7 @@
       if ((rW || 0) * (rH || 0) > 120000) return;
       const dO = Math.hypot(lx < 0 ? -lx : lx > rW ? lx - rW : 0, ly < 0 ? -ly : ly > rH ? ly - rH : 0);
       if (dO > 42) return;
-      const a = effA * mx(0, 1 - dO / 42) * (dark ? 1 : 0.65);
+      const a = effA * mx(0, 1 - dO / 42) * (dark ? 1 : (wpSpec ? 0.86 : 0.65));
       if (a <= 0.01) return;
       const rx = gx + 3.2 * dpr, ry = gy + 4.2 * dpr, gk = `${dpr}|${dark ? 1 : 0}`;
       const cx = rx + 2 * dpr, cy = ry + 3 * dpr, rr = 26 * dpr;
@@ -305,7 +305,7 @@
       const w = mx(4, Math.round((e.rect.width + ip) * dpr));
       const h = mx(4, Math.round((e.rect.height + ip) * dpr));
       const cssR = e.br >= 0 ? e.br : 10;
-      const effA = mx(0, mn(1, amb * (!isM && toneKey === 'mono' ? 0.58 : 1)));
+      const effA = mx(0, mn(1, amb * (!isM && toneKey === 'mono' ? (wpSpec ? 0.88 : 0.58) : 1)));
       const tkK = `${dark ? 1 : 0}|${toneKey}|${wpSig}`;
       const sig = `${w}|${h}|${radius}|${isM ? (dark ? '1|m|' : '0|m|') : tkK}|${isRB ? 'b' : isRT ? 't' : ''}|${effA.toFixed(3)}|${cssR}|${ip}`;
       const stC = e.cv.style, hCv = stC && stC.display === 'none';
@@ -350,7 +350,7 @@
         const att = isRT
           ? (ot > 150 ? mx(0, 1 - (ot - 150) / 190) : ob > 0 ? mx(0, 1 - ob / 80) : 1)
           : (ob > 150 ? mx(0, 1 - (ob - 150) / 190) : ly < 0 ? mx(0, 1 + ly / 80) : 1);
-        const aR = effA * .46 * att;
+        const aR = effA * (wpSpec ? (dark ? .68 : .72) : .46) * att;
         if (aR > .004) {
           strokeRad(isRT ? 'rt' : 'rb', `${grR}|${tkK}`, gx, gyR, grR, 1.15 * dpr, aR, (x, y, rad) => palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark, wpSpec));
           if (canClip) {

@@ -70,7 +70,7 @@
     return { L: clampNum(L, 0, 1, 0.5), C: clampNum(C, 0, 0.4, 0), H: Math.round(H) % 360 };
   }
 
-  function oklchToRgb(L, C, Hdeg) {
+  function oklchToLinearRgb(L, C, Hdeg) {
     const hRad = (Hdeg * Math.PI) / 180;
     const A = C * Math.cos(hRad);
     const B = C * Math.sin(hRad);
@@ -80,10 +80,45 @@
     const l = l_ * l_ * l_;
     const m = m_ * m_ * m_;
     const s = s_ * s_ * s_;
-    const r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
-    const g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
-    const b = -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s;
-    return [linearToSrgb255(r), linearToSrgb255(g), linearToSrgb255(b)];
+    return [
+      4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+      -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+      -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+    ];
+  }
+
+  function oklchToRgb(L, C, Hdeg) {
+    const lin = oklchToLinearRgb(L, C, Hdeg);
+    return [linearToSrgb255(lin[0]), linearToSrgb255(lin[1]), linearToSrgb255(lin[2])];
+  }
+
+  function normHue(h) {
+    const n = Number(h);
+    return Number.isFinite(n) ? ((n % 360) + 360) % 360 : 0;
+  }
+
+  function hueDistance(a, b) {
+    const d = Math.abs(normHue(a) - normHue(b));
+    return d > 180 ? 360 - d : d;
+  }
+
+  function oklchToRgbGamutSafe(L, C, Hdeg) {
+    const lc = clampNum(L, 0, 1, 0.5);
+    const cc = clampNum(C, 0, 0.4, 0);
+    const H = normHue(Hdeg);
+    const fits = (c) => {
+      const lin = oklchToLinearRgb(lc, c, H);
+      return lin[0] >= -0.0005 && lin[0] <= 1.0005 && lin[1] >= -0.0005 && lin[1] <= 1.0005 && lin[2] >= -0.0005 && lin[2] <= 1.0005;
+    };
+    if (fits(cc)) return oklchToRgb(lc, cc, H);
+    let lo = 0;
+    let hi = cc;
+    for (let i = 0; i < 14; i++) {
+      const mid = (lo + hi) * 0.5;
+      if (fits(mid)) lo = mid;
+      else hi = mid;
+    }
+    return oklchToRgb(lc, lo, H);
   }
 
   function rgbToHex(rgb) {
@@ -411,6 +446,9 @@
     const ok = rgbToOklch(input);
     const minimal = archetype === 'minimal-editorial' || ok.C < 0.025;
     const hue = ok.C >= 0.01 ? ok.H : 252;
+    // Low-chroma cool slate-blue wallpapers steer accent slightly toward luminous ice-cyan
+    // to harmonize with the refracted sp0 prism highlight without clashing with the wallpaper base.
+    const steeredHue = !minimal && ok.C < 0.085 && hue >= 195 && hue <= 275 ? normHue(hue - 20) : hue;
 
     let outRgb;
     let actualOk;
@@ -423,11 +461,11 @@
     } else {
       const lMin = light ? 0.46 : 0.64;
       const lMax = light ? 0.56 : 0.74;
-      const cMin = light ? 0.11 : 0.10;
+      const cMin = light ? 0.115 : (ok.C < 0.085 ? 0.12 : 0.10);
       const cMax = 0.16;
       let workL = clampNum(lMin + (ok.L - 0.30) * 0.16, lMin, lMax, (lMin + lMax) * 0.5);
       let workC = clampNum(cMin + Math.min(1, ok.C / 0.22) * (cMax - cMin), cMin, cMax, (cMin + cMax) * 0.5);
-      outRgb = oklchToRgb(workL, workC, hue);
+      outRgb = oklchToRgb(workL, workC, steeredHue);
       actualOk = rgbToOklch(outRgb);
       for (let iter = 0; iter < 8; iter++) {
         let changed = false;
@@ -446,7 +484,7 @@
           changed = true;
         }
         if (!changed) break;
-        outRgb = oklchToRgb(workL, workC, hue);
+        outRgb = oklchToRgb(workL, workC, steeredHue);
         actualOk = rgbToOklch(outRgb);
       }
     }
@@ -478,6 +516,9 @@
     relativeLuminance,
     rgbToOklch,
     oklchToRgb,
+    oklchToRgbGamutSafe,
+    normHue,
+    hueDistance,
     rgbToHex,
     rgbTuple,
     rgbCss,

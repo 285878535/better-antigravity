@@ -751,21 +751,23 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
       assert.match(sp[key].tuple, /^\d+,\d+,\d+$/);
       assert.equal(sp[key].rgb.length, 3);
     }
+    const okD = vision.srgbToOklch(spDark[key].rgb);
+    assert.ok(okD.L >= 0.74 && okD.L <= 0.88 && okD.C >= 0.14, `Dark prism ${key} must meet Wave M OKLCH separation floor (L=${okD.L}, C=${okD.C})`);
     const okL = vision.srgbToOklch(spLight[key].rgb);
-    assert.ok(okL.L >= 0.60 && okL.L <= 0.74 && okL.C >= 0.14 && okL.C <= 0.22, `Light prism ${key} must match Wave J Track B OKLCH bounds (L=${okL.L}, C=${okL.C})`);
-    const dSpread = Math.max(...spMonoDark[key].rgb) - Math.min(...spMonoDark[key].rgb);
-    assert.ok(dSpread <= 18, `Dark mono prism ${key} must stay Leica silver-gray`);
-    const [mr, mg, mb] = spMonoLight[key].rgb;
-    assert.ok(mb > mg && mg > mr && mb - mr >= 30, `Light mono prism ${key} must use silver-blue ladder (got ${spMonoLight[key].rgb})`);
+    assert.ok(okL.L >= 0.50 && okL.L <= 0.66 && okL.C >= 0.165, `Light prism ${key} must meet Wave M gemstone watercolor band (L=${okL.L}, C=${okL.C})`);
+    const okMd = vision.srgbToOklch(spMonoDark[key].rgb);
+    const okMl = vision.srgbToOklch(spMonoLight[key].rgb);
+    assert.ok(okMd.L >= 0.74 && okMd.L <= 0.88 && okMd.C >= 0.14, `Dark mono prism ${key} must emit holographic crystal spectrum, never flat gray (L=${okMd.L}, C=${okMd.C})`);
+    assert.ok(okMl.L >= 0.50 && okMl.L <= 0.66 && okMl.C >= 0.165, `Light mono prism ${key} must emit high-legibility crystal spectrum (L=${okMl.L}, C=${okMl.C})`);
   }
-  // Wave J Track B: warm-hue (45..95deg) & minimal-editorial light mode use 4-stop watercolor dispersion
+  // Wave M: warm & minimal-editorial light mode disperse into jewel-band warm-cool counterpoint (never muddy yellow-gray)
   const spWarmLight = vision.derivePrismSpectrumTokens([{ rgb: [204, 162, 108] }], [204, 162, 108], true, false);
   const spMinEdLight = vision.derivePrismSpectrumTokens(sw, [240, 82, 138], true, false, 'minimal-editorial');
   for (const sp4 of [spWarmLight, spMinEdLight]) {
-    assert.deepEqual(sp4.sp0.rgb, [0, 183, 236], '4-stop watercolor dispersion sp0 must be sky-cerulean');
-    assert.deepEqual(sp4.sp1.rgb, [140, 126, 244], '4-stop watercolor dispersion sp1 must be iris-violet');
-    assert.deepEqual(sp4.sp2.rgb, [236, 103, 117], '4-stop watercolor dispersion sp2 must be coral-rose');
-    assert.deepEqual(sp4.sp3.rgb, [223, 146, 0], '4-stop watercolor dispersion sp3 must be sunlit-amber');
+    const hs = ['sp0', 'sp1', 'sp2', 'sp3'].map((k) => vision.srgbToOklch(sp4[k].rgb));
+    assert.ok(hs.every((o) => o.L >= 0.50 && o.L <= 0.66 && o.C >= 0.165), `Light dispersion must hold jewel band L in [0.50,0.66] & C >= 0.165 (got ${JSON.stringify(hs)})`);
+    const hueSpan = Math.max(...hs.map((o) => o.H)) - Math.min(...hs.map((o) => o.H));
+    assert.ok(hueSpan >= 140, `Light dispersion must span warm & cool quadrants (span=${hueSpan.toFixed(1)}deg)`);
   }
   // Wave J Track A: minimal-editorial light brand accent uses slate-cerulean (instead of charcoal #484138)
   const minEdBrandLight = color.deriveBrandAccentTokens([204, 162, 108], true, 'minimal-editorial');
