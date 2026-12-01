@@ -403,14 +403,13 @@ internal sealed class LocalWebSocketServer : IDisposable
 
     private sealed class ClientSession
     {
+        private const int MaxVideoQueue = 2;
         private readonly WebSocket _ws;
-        private readonly Channel<(byte[] Payload, WebSocketMessageType Kind)> _queue =
-            Channel.CreateBounded<(byte[], WebSocketMessageType)>(new BoundedChannelOptions(16)
-            {
-                FullMode = BoundedChannelFullMode.DropOldest,
-                SingleReader = true,
-                SingleWriter = false
-            });
+        private readonly object _lock = new();
+        private readonly Queue<byte[]> _textQueue = new();
+        private readonly List<(byte[] Payload, bool IsKey)> _videoQueue = new(MaxVideoQueue);
+        private readonly SemaphoreSlim _signal = new(0);
+        private bool _completed;
 
         public ClientSession(WebSocket ws)
         {
@@ -419,25 +418,92 @@ internal sealed class LocalWebSocketServer : IDisposable
 
         public void EnqueueVideo(byte[] packet, bool isKey)
         {
-            _queue.Writer.TryWrite((packet, WebSocketMessageType.Binary));
+            lock (_lock)
+            {
+                if (_completed) return;
+                if (_videoQueue.Count >= MaxVideoQueue)
+                {
+                    var dropIdx = -1;
+                    for (var i = 0; i < _videoQueue.Count; i++)
+                    {
+                        if (!_videoQueue[i].IsKey)
+                        {
+                            dropIdx = i;
+                            break;
+                        }
+                    }
+                    if (dropIdx >= 0)
+                    {
+                        _videoQueue.RemoveAt(dropIdx);
+                    }
+                    else
+                    {
+                        if (!isKey) return; // 队列中均为关键帧时，绝不为了普通 delta 帧丢弃关键帧
+                        _videoQueue.RemoveAt(0);
+                    }
+                }
+                _videoQueue.Add((packet, isKey));
+            }
+            _signal.Release();
         }
 
         public void EnqueueText(byte[] utf8Json)
         {
-            _queue.Writer.TryWrite((utf8Json, WebSocketMessageType.Text));
+            lock (_lock)
+            {
+                if (_completed) return;
+                _textQueue.Enqueue(utf8Json);
+            }
+            _signal.Release();
         }
 
         public void Complete()
         {
-            _queue.Writer.TryComplete();
+            lock (_lock)
+            {
+                if (_completed) return;
+                _completed = true;
+            }
+            _signal.Release();
+        }
+
+        private bool TryDequeue(out byte[] payload, out WebSocketMessageType kind)
+        {
+            lock (_lock)
+            {
+                if (_textQueue.Count > 0)
+                {
+                    payload = _textQueue.Dequeue();
+                    kind = WebSocketMessageType.Text;
+                    return true;
+                }
+                if (_videoQueue.Count > 0)
+                {
+                    payload = _videoQueue[0].Payload;
+                    _videoQueue.RemoveAt(0);
+                    kind = WebSocketMessageType.Binary;
+                    return true;
+                }
+                payload = Array.Empty<byte>();
+                kind = WebSocketMessageType.Binary;
+                return false;
+            }
         }
 
         public async Task RunSendLoopAsync(CancellationToken ct)
         {
-            await foreach (var item in _queue.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+            while (!ct.IsCancellationRequested)
             {
-                if (_ws.State != WebSocketState.Open) break;
-                await _ws.SendAsync(item.Payload.AsMemory(), item.Kind, endOfMessage: true, ct).ConfigureAwait(false);
+                await _signal.WaitAsync(ct).ConfigureAwait(false);
+                while (TryDequeue(out var payload, out var kind))
+                {
+                    if (_ws.State != WebSocketState.Open) return;
+                    await _ws.SendAsync(payload.AsMemory(), kind, endOfMessage: true, ct).ConfigureAwait(false);
+                }
+                lock (_lock)
+                {
+                    if (_completed && _textQueue.Count == 0 && _videoQueue.Count == 0) return;
+                }
             }
         }
     }

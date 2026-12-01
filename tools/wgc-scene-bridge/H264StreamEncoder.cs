@@ -11,7 +11,7 @@ namespace ObsidianPrism.WgcBridge;
 /// <summary>
 /// 封装 ffmpeg Annex-B H.264 低延迟编码管道、Access Unit 切分与最新 SPS/PPS+IDR 缓存。
 /// </summary>
-internal sealed class H264StreamEncoder : IDisposable
+internal sealed class H264StreamEncoder : IVideoStreamEncoder
 {
     private readonly string _ffmpegPath;
     private readonly int _width;
@@ -35,6 +35,7 @@ internal sealed class H264StreamEncoder : IDisposable
     private byte[]? _latestKeyframePacket;
 
     public string ActiveEncoder { get; private set; }
+    public string EncoderBackend => "ffmpeg-ull";
     public event Action<byte[], bool>? AccessUnitReady;
     public event Action<string>? EncoderFailed;
 
@@ -97,6 +98,11 @@ internal sealed class H264StreamEncoder : IDisposable
         }
     }
 
+    public bool TryEncodeFromSource(ICaptureSource source, long frameSeq)
+    {
+        return false;
+    }
+
     private bool TryRecoverOrFallback(byte[] bgraFrame)
     {
         lock (_procLock)
@@ -148,6 +154,12 @@ internal sealed class H264StreamEncoder : IDisposable
         args.Add("-hide_banner");
         args.Add("-loglevel");
         args.Add("error");
+        args.Add("-fflags");
+        args.Add("nobuffer");
+        args.Add("-flags");
+        args.Add("low_delay");
+        args.Add("-max_delay");
+        args.Add("0");
         args.Add("-f");
         args.Add("rawvideo");
         args.Add("-pix_fmt");
@@ -167,10 +179,22 @@ internal sealed class H264StreamEncoder : IDisposable
             args.Add("p1");
             args.Add("-tune");
             args.Add("ull");
+            args.Add("-delay");
+            args.Add("0");
+            args.Add("-zerolatency");
+            args.Add("1");
+            args.Add("-rc-lookahead");
+            args.Add("0");
+            args.Add("-no-scenecut");
+            args.Add("1");
             args.Add("-rc");
             args.Add("cbr");
             args.Add("-b:v");
-            args.Add("8M");
+            args.Add("10M");
+            args.Add("-maxrate");
+            args.Add("10M");
+            args.Add("-bufsize");
+            args.Add("1M");
         }
         else
         {
@@ -179,7 +203,7 @@ internal sealed class H264StreamEncoder : IDisposable
             args.Add("-tune");
             args.Add("zerolatency");
             args.Add("-b:v");
-            args.Add("6M");
+            args.Add("8M");
         }
 
         args.Add("-profile:v");
@@ -193,7 +217,7 @@ internal sealed class H264StreamEncoder : IDisposable
         args.Add("-flush_packets");
         args.Add("1");
         args.Add("-f");
-        args.Add("h264");
+        args.Add("flv");
         args.Add("pipe:1");
 
         var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start ffmpeg process");
@@ -204,51 +228,57 @@ internal sealed class H264StreamEncoder : IDisposable
         _stdin = proc.StandardInput.BaseStream;
         var stdout = proc.StandardOutput.BaseStream;
         var ct = _cts!.Token;
-        _stdoutTask = Task.Run(() => ReadAnnexBStreamAsync(proc, stdout, ct), ct);
+        _stdoutTask = Task.Run(() => ReadFlvStreamAsync(stdout, ct), ct);
     }
 
-    private async Task ReadAnnexBStreamAsync(Process proc, Stream stdout, CancellationToken ct)
+    private static async Task<bool> ReadExactlyAsync(Stream stream, byte[] buffer, int count, CancellationToken ct)
     {
-        var readBuf = new byte[262144];
-        var pending = new MemoryStream(262144);
+        var offset = 0;
+        while (offset < count)
+        {
+            var n = await stream.ReadAsync(buffer.AsMemory(offset, count - offset), ct).ConfigureAwait(false);
+            if (n <= 0) return false;
+            offset += n;
+        }
+        return true;
+    }
+
+    private async Task ReadFlvStreamAsync(Stream stdout, CancellationToken ct)
+    {
+        var header = new byte[9];
+        var tagHeader = new byte[15]; // 4B prevTagSize + 11B FLV tag header
+        var tagBuf = new byte[524288];
         var currentAu = new MemoryStream(262144);
-        var auHasVcl = false;
-        var auIsKey = false;
-        var auHasSps = false;
-        var auHasPps = false;
+        var nalLengthSize = 4;
 
         try
         {
+            if (!await ReadExactlyAsync(stdout, header, 9, ct).ConfigureAwait(false)) return;
+            var headerSize = BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(5, 4));
+            if (headerSize > 9)
+            {
+                var extra = headerSize - 9;
+                if (extra > tagBuf.Length) tagBuf = new byte[extra];
+                if (!await ReadExactlyAsync(stdout, tagBuf, extra, ct).ConfigureAwait(false)) return;
+            }
+
             while (!ct.IsCancellationRequested)
             {
-                var n = await stdout.ReadAsync(readBuf.AsMemory(0, readBuf.Length), ct).ConfigureAwait(false);
-                if (n <= 0) break;
+                if (!await ReadExactlyAsync(stdout, tagHeader, 15, ct).ConfigureAwait(false)) break;
+                var tagType = tagHeader[4];
+                var dataSize = (tagHeader[5] << 16) | (tagHeader[6] << 8) | tagHeader[7];
+                if (dataSize <= 0) continue;
 
-                pending.Write(readBuf, 0, n);
-                ConsumeCompleteNals(pending, currentAu, ref auHasVcl, ref auIsKey, ref auHasSps, ref auHasPps);
-            }
-
-            if (pending.Length > 0)
-            {
-                var buf = pending.GetBuffer();
-                var len = (int)pending.Length;
-                var start = FindStartCode(buf, 0, len, out var scLen);
-                if (start >= 0)
+                if (dataSize > tagBuf.Length)
                 {
-                    ProcessNalUnit(
-                        buf.AsSpan(start, len - start),
-                        scLen,
-                        currentAu,
-                        ref auHasVcl,
-                        ref auIsKey,
-                        ref auHasSps,
-                        ref auHasPps);
+                    tagBuf = new byte[Math.Max(dataSize, tagBuf.Length * 2)];
                 }
-            }
+                if (!await ReadExactlyAsync(stdout, tagBuf, dataSize, ct).ConfigureAwait(false)) break;
 
-            if (auHasVcl && currentAu.Length > 0)
-            {
-                FlushAccessUnit(currentAu, auIsKey, auHasSps, auHasPps);
+                if (tagType == 0x09 && dataSize >= 5)
+                {
+                    ProcessFlvVideoTag(tagBuf.AsSpan(0, dataSize), currentAu, ref nalLengthSize);
+                }
             }
         }
         catch (OperationCanceledException)
@@ -261,99 +291,106 @@ internal sealed class H264StreamEncoder : IDisposable
         }
     }
 
-    private void ConsumeCompleteNals(
-        MemoryStream pending,
-        MemoryStream currentAu,
-        ref bool auHasVcl,
-        ref bool auIsKey,
-        ref bool auHasSps,
-        ref bool auHasPps)
+    private void ProcessFlvVideoTag(ReadOnlySpan<byte> payload, MemoryStream currentAu, ref int nalLengthSize)
     {
-        var buf = pending.GetBuffer();
-        var len = (int)pending.Length;
+        var codecId = payload[0] & 0x0F;
+        if (codecId != 7 || payload.Length < 5) return; // Only AVC (H.264)
 
-        var firstStart = FindStartCode(buf, 0, len, out var firstScLen);
-        if (firstStart < 0) return;
-
-        var pos = firstStart;
-        var scLen = firstScLen;
-        while (true)
+        var avcPacketType = payload[1];
+        var data = payload.Slice(5);
+        if (avcPacketType == 0)
         {
-            var nextStart = FindStartCode(buf, pos + scLen, len, out var nextScLen);
-            if (nextStart < 0) break;
+            ParseAvcDecoderConfig(data, ref nalLengthSize);
+            return;
+        }
+        if (avcPacketType != 1 || data.Length <= nalLengthSize) return;
 
-            ProcessNalUnit(
-                buf.AsSpan(pos, nextStart - pos),
-                scLen,
-                currentAu,
-                ref auHasVcl,
-                ref auIsKey,
-                ref auHasSps,
-                ref auHasPps);
+        currentAu.SetLength(0);
+        var auHasVcl = false;
+        var auIsKey = (payload[0] >> 4) == 1;
+        var auHasSps = false;
+        var auHasPps = false;
 
-            pos = nextStart;
-            scLen = nextScLen;
+        var offset = 0;
+        while (offset + nalLengthSize <= data.Length)
+        {
+            var naluLen = 0;
+            for (var b = 0; b < nalLengthSize; b++)
+            {
+                naluLen = (naluLen << 8) | data[offset + b];
+            }
+            offset += nalLengthSize;
+            if (naluLen <= 0 || offset + naluLen > data.Length) break;
+
+            var nal = data.Slice(offset, naluLen);
+            offset += naluLen;
+            var nalType = nal[0] & 0x1F;
+            var annexB = new byte[4 + naluLen];
+            annexB[0] = 0;
+            annexB[1] = 0;
+            annexB[2] = 0;
+            annexB[3] = 1;
+            nal.CopyTo(annexB.AsSpan(4));
+
+            if (nalType == 7)
+            {
+                _lastSps = annexB;
+                auHasSps = true;
+            }
+            else if (nalType == 8)
+            {
+                _lastPps = annexB;
+                auHasPps = true;
+            }
+            else if (nalType == 5)
+            {
+                auIsKey = true;
+                auHasVcl = true;
+            }
+            else if (nalType == 1)
+            {
+                auHasVcl = true;
+            }
+
+            currentAu.Write(annexB);
         }
 
-        if (pos > 0)
+        if (auHasVcl && currentAu.Length > 0)
         {
-            var rem = len - pos;
-            if (rem > 0) Buffer.BlockCopy(buf, pos, buf, 0, rem);
-            pending.SetLength(rem);
+            FlushAccessUnit(currentAu, auIsKey, auHasSps, auHasPps);
         }
     }
 
-    private void ProcessNalUnit(
-        ReadOnlySpan<byte> nalWithStartCode,
-        int startCodeLen,
-        MemoryStream currentAu,
-        ref bool auHasVcl,
-        ref bool auIsKey,
-        ref bool auHasSps,
-        ref bool auHasPps)
+    private void ParseAvcDecoderConfig(ReadOnlySpan<byte> cfg, ref int nalLengthSize)
     {
-        if (nalWithStartCode.Length <= startCodeLen) return;
-
-        var nalType = nalWithStartCode[startCodeLen] & 0x1F;
-        var isVcl = nalType is 1 or 5;
-        var isFirstSliceOfPic = isVcl && nalWithStartCode.Length > startCodeLen + 1
-            && (nalWithStartCode[startCodeLen + 1] & 0x80) != 0;
-
-        var startsNewAu = auHasVcl && (
-            nalType is 9 or 7 or 8 or 6
-            || isFirstSliceOfPic);
-
-        if (startsNewAu)
+        if (cfg.Length < 7) return;
+        nalLengthSize = (cfg[4] & 0x03) + 1;
+        var pos = 5;
+        var numSps = cfg[pos++] & 0x1F;
+        for (var i = 0; i < numSps && pos + 2 <= cfg.Length; i++)
         {
-            FlushAccessUnit(currentAu, auIsKey, auHasSps, auHasPps);
-            currentAu.SetLength(0);
-            auHasVcl = false;
-            auIsKey = false;
-            auHasSps = false;
-            auHasPps = false;
+            var len = BinaryPrimitives.ReadUInt16BigEndian(cfg.Slice(pos, 2));
+            pos += 2;
+            if (pos + len > cfg.Length) return;
+            var sps = new byte[4 + len];
+            sps[3] = 1;
+            cfg.Slice(pos, len).CopyTo(sps.AsSpan(4));
+            _lastSps = sps;
+            pos += len;
         }
-
-        if (nalType == 7)
+        if (pos >= cfg.Length) return;
+        var numPps = cfg[pos++];
+        for (var i = 0; i < numPps && pos + 2 <= cfg.Length; i++)
         {
-            _lastSps = nalWithStartCode.ToArray();
-            auHasSps = true;
+            var len = BinaryPrimitives.ReadUInt16BigEndian(cfg.Slice(pos, 2));
+            pos += 2;
+            if (pos + len > cfg.Length) return;
+            var pps = new byte[4 + len];
+            pps[3] = 1;
+            cfg.Slice(pos, len).CopyTo(pps.AsSpan(4));
+            _lastPps = pps;
+            pos += len;
         }
-        else if (nalType == 8)
-        {
-            _lastPps = nalWithStartCode.ToArray();
-            auHasPps = true;
-        }
-        else if (nalType == 5)
-        {
-            auIsKey = true;
-            auHasVcl = true;
-        }
-        else if (nalType == 1)
-        {
-            auHasVcl = true;
-        }
-
-        currentAu.Write(nalWithStartCode);
     }
 
     private void FlushAccessUnit(MemoryStream currentAu, bool isKey, bool hasSps, bool hasPps)

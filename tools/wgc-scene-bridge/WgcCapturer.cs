@@ -13,7 +13,7 @@ namespace ObsidianPrism.WgcBridge;
 /// 封装 Windows.Graphics.Capture 与 Direct3D11 Staging 纹理零遮挡帧抓取，
 /// 支持热重绑 Rebind、真暂停 PauseCapture / 毫秒恢复 ResumeCapture 以及 unsafe 整块内存拷贝。
 /// </summary>
-internal sealed unsafe class WgcCapturer : IDisposable
+internal sealed unsafe class WgcCapturer : ICaptureSource
 {
     private readonly int _width;
     private readonly int _height;
@@ -23,6 +23,7 @@ internal sealed unsafe class WgcCapturer : IDisposable
     private IntPtr _d3dDevice;
     private IntPtr _d3dContext;
     private IntPtr _stagingTexture;
+    private IntPtr _latestGpuTexture;
     private IDirect3DDevice? _winrtDevice;
     private GraphicsCaptureItem? _captureItem;
     private Direct3D11CaptureFramePool? _framePool;
@@ -36,17 +37,28 @@ internal sealed unsafe class WgcCapturer : IDisposable
 
     private readonly byte[] _latestFrame;
     private bool _hasRealFrame;
+    private bool _hasGpuFrame;
+    private long _cpuCacheFrameSeq;
     private bool _disposed;
+    private int _targetFps = 60;
+    private bool _borderDisabled;
+    private static int _borderlessAccessRequested;
+    private static int _borderlessAccessAllowed = 1;
 
     public event Action? TargetClosed;
+    public event Action<long>? FrameReady;
 
+    public string BackendName => BorderDisabled ? "wgc-borderless" : "wgc-fallback";
+    public bool BorderDisabled => _borderDisabled && Volatile.Read(ref _borderlessAccessAllowed) == 1;
     public IntPtr CurrentHwnd => _currentHwnd;
     public bool IsPaused => _isPaused;
     public long FrameCounter => Interlocked.Read(ref _frameCounter);
+    public IntPtr D3D11Device => _d3dDevice;
+    public IntPtr D3D11Context => _d3dContext;
 
     public bool HasRealFrame
     {
-        get { lock (_frameLock) return _hasRealFrame; }
+        get { lock (_frameLock) return _hasRealFrame || _hasGpuFrame; }
     }
 
     public WgcCapturer(int width, int height)
@@ -56,12 +68,18 @@ internal sealed unsafe class WgcCapturer : IDisposable
         _latestFrame = new byte[width * height * 4];
     }
 
+    public void SetTargetFps(int fps)
+    {
+        _targetFps = Math.Clamp(fps, 1, 120);
+    }
+
     public void Start(IntPtr hwnd)
     {
         lock (_d3dLock)
         {
             if (_disposed) throw new ObjectDisposedException(nameof(WgcCapturer));
             EnsureD3D11InitializedLocked();
+            TryRequestBorderlessAccess();
             BindCaptureTargetLocked(hwnd, maxAttempts: 10, retryDelayMs: 200);
             _isPaused = false;
         }
@@ -90,6 +108,8 @@ internal sealed unsafe class WgcCapturer : IDisposable
         lock (_frameLock)
         {
             _hasRealFrame = false;
+            _hasGpuFrame = false;
+            _cpuCacheFrameSeq = 0;
         }
     }
 
@@ -98,6 +118,8 @@ internal sealed unsafe class WgcCapturer : IDisposable
         lock (_frameLock)
         {
             _hasRealFrame = false;
+            _hasGpuFrame = false;
+            _cpuCacheFrameSeq = 0;
             Array.Clear(_latestFrame, 0, _latestFrame.Length);
         }
     }
@@ -141,7 +163,7 @@ internal sealed unsafe class WgcCapturer : IDisposable
                 {
                     _session?.Dispose();
                     _session = _framePool.CreateCaptureSession(_captureItem);
-                    TryDisableCursorAndBorder(_session);
+                    _borderDisabled = TryDisableCursorAndBorder(_session);
                     _session.StartCapture();
                     _isPaused = false;
                     return true;
@@ -166,11 +188,74 @@ internal sealed unsafe class WgcCapturer : IDisposable
 
     public bool TryCopyLatestFrame(byte[] destination)
     {
+        if (destination is null || destination.Length < _latestFrame.Length) return false;
+        var currentSeq = Interlocked.Read(ref _frameCounter);
         lock (_frameLock)
         {
-            if (!_hasRealFrame) return false;
-            Buffer.BlockCopy(_latestFrame, 0, destination, 0, _latestFrame.Length);
-            return true;
+            if (_hasRealFrame && _cpuCacheFrameSeq == currentSeq)
+            {
+                Buffer.BlockCopy(_latestFrame, 0, destination, 0, _latestFrame.Length);
+                return true;
+            }
+            if (!_hasGpuFrame) return false;
+        }
+
+        lock (_d3dLock)
+        {
+            if (_disposed || _isPaused || !_hasGpuFrame || _d3dContext == IntPtr.Zero || _stagingTexture == IntPtr.Zero || _latestGpuTexture == IntPtr.Zero)
+            {
+                return false;
+            }
+            NativeInterop.CopyResource(_d3dContext, _stagingTexture, _latestGpuTexture);
+            if (NativeInterop.MapResource(_d3dContext, _stagingTexture, NativeInterop.D3D11_MAP_READ, out var mapped) != 0)
+            {
+                return false;
+            }
+            try
+            {
+                var rowBytes = (long)_width * 4;
+                var srcStride = (long)mapped.RowPitch;
+                var latestSeq = Interlocked.Read(ref _frameCounter);
+                lock (_frameLock)
+                {
+                    fixed (byte* dstBase = _latestFrame)
+                    {
+                        var srcBase = (byte*)mapped.pData;
+                        if (srcStride == rowBytes)
+                        {
+                            Buffer.MemoryCopy(srcBase, dstBase, _latestFrame.Length, _latestFrame.Length);
+                        }
+                        else
+                        {
+                            for (var y = 0; y < _height; y++)
+                            {
+                                Buffer.MemoryCopy(srcBase + y * srcStride, dstBase + y * rowBytes, rowBytes, rowBytes);
+                            }
+                        }
+                    }
+                    _hasRealFrame = true;
+                    _cpuCacheFrameSeq = latestSeq;
+                    Buffer.BlockCopy(_latestFrame, 0, destination, 0, _latestFrame.Length);
+                    return true;
+                }
+            }
+            finally
+            {
+                NativeInterop.UnmapResource(_d3dContext, _stagingTexture);
+            }
+        }
+    }
+
+    public bool TryCopyLatestGpuTexture(IntPtr dstBgraTexture, out long frameSeq)
+    {
+        frameSeq = 0;
+        if (dstBgraTexture == IntPtr.Zero) return false;
+        lock (_d3dLock)
+        {
+            if (_disposed || _isPaused || !_hasGpuFrame || _latestGpuTexture == IntPtr.Zero || _d3dContext == IntPtr.Zero) return false;
+            NativeInterop.CopyResource(_d3dContext, dstBgraTexture, _latestGpuTexture);
+            frameSeq = Interlocked.Read(ref _frameCounter);
+            return frameSeq > 0;
         }
     }
 
@@ -183,6 +268,10 @@ internal sealed unsafe class WgcCapturer : IDisposable
         if (_stagingTexture == IntPtr.Zero)
         {
             CreateStagingTexture();
+        }
+        if (_latestGpuTexture == IntPtr.Zero)
+        {
+            CreateLatestGpuTexture();
         }
     }
 
@@ -253,7 +342,7 @@ internal sealed unsafe class WgcCapturer : IDisposable
         _framePool.FrameArrived += OnFrameArrived;
 
         _session = _framePool.CreateCaptureSession(_captureItem);
-        TryDisableCursorAndBorder(_session);
+        _borderDisabled = TryDisableCursorAndBorder(_session);
         _session.StartCapture();
     }
 
@@ -263,7 +352,7 @@ internal sealed unsafe class WgcCapturer : IDisposable
             IntPtr.Zero,
             NativeInterop.D3D_DRIVER_TYPE_HARDWARE,
             IntPtr.Zero,
-            NativeInterop.D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            NativeInterop.D3D11_CREATE_DEVICE_BGRA_SUPPORT | NativeInterop.D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
             IntPtr.Zero,
             0,
             NativeInterop.D3D11_SDK_VERSION,
@@ -277,7 +366,7 @@ internal sealed unsafe class WgcCapturer : IDisposable
                 IntPtr.Zero,
                 NativeInterop.D3D_DRIVER_TYPE_WARP,
                 IntPtr.Zero,
-                NativeInterop.D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                NativeInterop.D3D11_CREATE_DEVICE_BGRA_SUPPORT | NativeInterop.D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
                 IntPtr.Zero,
                 0,
                 NativeInterop.D3D11_SDK_VERSION,
@@ -286,6 +375,7 @@ internal sealed unsafe class WgcCapturer : IDisposable
                 out _d3dContext);
         }
         Marshal.ThrowExceptionForHR(hr);
+        NativeInterop.TryEnableMultithreadProtection(_d3dDevice);
 
         var dxgiIid = NativeInterop.IID_IDXGIDevice;
         hr = Marshal.QueryInterface(_d3dDevice, ref dxgiIid, out var dxgiPtr);
@@ -329,6 +419,26 @@ internal sealed unsafe class WgcCapturer : IDisposable
         Marshal.ThrowExceptionForHR(hr);
     }
 
+    private void CreateLatestGpuTexture()
+    {
+        var desc = new NativeInterop.D3D11_TEXTURE2D_DESC
+        {
+            Width = (uint)_width,
+            Height = (uint)_height,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = NativeInterop.DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleCount = 1,
+            SampleQuality = 0,
+            Usage = NativeInterop.D3D11_USAGE_DEFAULT,
+            BindFlags = NativeInterop.D3D11_BIND_RENDER_TARGET | NativeInterop.D3D11_BIND_SHADER_RESOURCE,
+            CPUAccessFlags = 0,
+            MiscFlags = 0
+        };
+        var hr = NativeInterop.CreateTexture2D(_d3dDevice, ref desc, out _latestGpuTexture);
+        Marshal.ThrowExceptionForHR(hr);
+    }
+
     private static GraphicsCaptureItem CreateCaptureItemForWindow(IntPtr hwnd)
     {
         const string className = "Windows.Graphics.Capture.GraphicsCaptureItem";
@@ -356,8 +466,17 @@ internal sealed unsafe class WgcCapturer : IDisposable
         }
     }
 
-    private static void TryDisableCursorAndBorder(GraphicsCaptureSession session)
+    private static void TryRequestBorderlessAccess()
     {
+        if (Interlocked.Exchange(ref _borderlessAccessRequested, 1) != 0) return;
+        var allowed = NativeInterop.TryRequestBorderlessAccess(out var accessStatus, out var hresult);
+        Volatile.Write(ref _borderlessAccessAllowed, allowed ? 1 : 0);
+        Console.Error.WriteLine($"[wgc-diag] borderless_access allowed={allowed} status={accessStatus} hr=0x{hresult:X8}");
+    }
+
+    private static bool TryDisableCursorAndBorder(GraphicsCaptureSession session)
+    {
+        var borderDisabled = false;
         try
         {
             session.IsCursorCaptureEnabled = false;
@@ -372,22 +491,31 @@ internal sealed unsafe class WgcCapturer : IDisposable
             var sessionObj = (IWinRTObject)session;
             var abiPtr = sessionObj.NativeObject.ThisPtr;
             var iid3 = NativeInterop.IID_IGraphicsCaptureSession3;
-            if (Marshal.QueryInterface(abiPtr, ref iid3, out var session3Ptr) == 0 && session3Ptr != IntPtr.Zero)
+            var qiHr = Marshal.QueryInterface(abiPtr, ref iid3, out var session3Ptr);
+            if (qiHr == 0 && session3Ptr != IntPtr.Zero)
             {
                 try
                 {
-                    NativeInterop.CaptureSession3PutIsBorderRequired(session3Ptr, false);
+                    var putHr = NativeInterop.CaptureSession3PutIsBorderRequired(session3Ptr, false);
+                    var getHr = NativeInterop.CaptureSession3GetIsBorderRequired(session3Ptr, out var stillRequired);
+                    borderDisabled = putHr >= 0 && (getHr < 0 || !stillRequired);
+                    Console.Error.WriteLine($"[wgc-diag] is_border_required putHr=0x{putHr:X8} getHr=0x{getHr:X8} stillRequired={stillRequired} borderDisabled={borderDisabled}");
                 }
                 finally
                 {
                     NativeInterop.SafeRelease(ref session3Ptr);
                 }
             }
+            else
+            {
+                Console.Error.WriteLine($"[wgc-diag] session3_qi_failed hr=0x{qiHr:X8}");
+            }
         }
-        catch
+        catch (Exception ex)
         {
-            // Win10 < 2104 不支持 IsBorderRequired 时静默降级
+            Console.Error.WriteLine($"[wgc-diag] is_border_required_exception {ex.GetType().Name}: {ex.Message}");
         }
+        return borderDisabled;
     }
 
     private void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
@@ -405,9 +533,10 @@ internal sealed unsafe class WgcCapturer : IDisposable
         if (frame is null) return;
         using var frameGuard = frame;
 
+        long frameSeq = 0;
         lock (_d3dLock)
         {
-            if (_disposed || _isPaused || !ReferenceEquals(sender, _framePool) || _d3dContext == IntPtr.Zero || _stagingTexture == IntPtr.Zero) return;
+            if (_disposed || _isPaused || !ReferenceEquals(sender, _framePool) || _d3dContext == IntPtr.Zero || _latestGpuTexture == IntPtr.Zero) return;
 
             var surfaceObj = (IWinRTObject)frame.Surface;
             var accessIid = NativeInterop.IID_IDirect3DDxgiInterfaceAccess;
@@ -443,57 +572,16 @@ internal sealed unsafe class WgcCapturer : IDisposable
                     Bottom = copyH,
                     Back = 1
                 };
-                NativeInterop.CopySubresourceRegion(_d3dContext, _stagingTexture, 0, 0, srcTex, &box);
+                NativeInterop.CopySubresourceRegion(_d3dContext, _latestGpuTexture, 0, 0, srcTex, &box);
 
-                if (NativeInterop.MapResource(_d3dContext, _stagingTexture, NativeInterop.D3D11_MAP_READ, out var mapped) == 0)
+                lock (_frameLock)
                 {
-                    try
-                    {
-                        var rowBytes = (long)copyW * 4;
-                        var dstStride = (long)_width * 4;
-                        var srcStride = (long)mapped.RowPitch;
-                        var copyRows = (int)copyH;
-
-                        lock (_frameLock)
-                        {
-                            if (copyW < (uint)_width || copyH < (uint)_height)
-                            {
-                                Array.Clear(_latestFrame, 0, _latestFrame.Length);
-                            }
-
-                            fixed (byte* dstBase = _latestFrame)
-                            {
-                                var srcBase = (byte*)mapped.pData;
-                                if (copyW == (uint)_width && srcStride == dstStride)
-                                {
-                                    var totalBytes = dstStride * copyRows;
-                                    Buffer.MemoryCopy(srcBase, dstBase, _latestFrame.Length, totalBytes);
-                                }
-                                else
-                                {
-                                    for (var y = 0; y < copyRows; y++)
-                                    {
-                                        Buffer.MemoryCopy(
-                                            srcBase + y * srcStride,
-                                            dstBase + y * dstStride,
-                                            dstStride,
-                                            rowBytes);
-                                    }
-                                }
-                            }
-
-                            _hasRealFrame = true;
-                            Interlocked.Increment(ref _frameCounter);
-                            if (Interlocked.Exchange(ref _loggedFirstFrame, 1) == 0)
-                            {
-                                Console.Error.WriteLine($"[wgc-diag] first_frame src=({srcDesc.Width}x{srcDesc.Height}) copy=({copyW}x{copyH})");
-                            }
-                        }
-                    }
-                    finally
-                    {
-                        NativeInterop.UnmapResource(_d3dContext, _stagingTexture);
-                    }
+                    _hasGpuFrame = true;
+                }
+                frameSeq = Interlocked.Increment(ref _frameCounter);
+                if (Interlocked.Exchange(ref _loggedFirstFrame, 1) == 0)
+                {
+                    Console.Error.WriteLine($"[wgc-diag] first_frame_gpu src=({srcDesc.Width}x{srcDesc.Height}) copy=({copyW}x{copyH})");
                 }
             }
             finally
@@ -501,6 +589,11 @@ internal sealed unsafe class WgcCapturer : IDisposable
                 NativeInterop.SafeRelease(ref srcTex);
                 NativeInterop.SafeRelease(ref accessPtr);
             }
+        }
+
+        if (frameSeq > 0)
+        {
+            FrameReady?.Invoke(frameSeq);
         }
     }
 
@@ -522,6 +615,7 @@ internal sealed unsafe class WgcCapturer : IDisposable
             _winrtDevice = null;
 
             NativeInterop.SafeRelease(ref _stagingTexture);
+            NativeInterop.SafeRelease(ref _latestGpuTexture);
             NativeInterop.SafeRelease(ref _d3dContext);
             NativeInterop.SafeRelease(ref _d3dDevice);
         }

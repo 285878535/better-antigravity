@@ -58,19 +58,27 @@ internal static unsafe class NativeInterop
     public const uint D3D_DRIVER_TYPE_HARDWARE = 1;
     public const uint D3D_DRIVER_TYPE_WARP = 5;
     public const uint D3D11_CREATE_DEVICE_BGRA_SUPPORT = 0x20;
+    public const uint D3D11_CREATE_DEVICE_VIDEO_SUPPORT = 0x800;
     public const uint D3D11_SDK_VERSION = 7;
 
     public const uint DXGI_FORMAT_B8G8R8A8_UNORM = 87;
+    public const uint DXGI_FORMAT_NV12 = 103;
+    public const uint D3D11_USAGE_DEFAULT = 0;
     public const uint D3D11_USAGE_STAGING = 3;
+    public const uint D3D11_BIND_SHADER_RESOURCE = 0x8;
+    public const uint D3D11_BIND_RENDER_TARGET = 0x20;
     public const uint D3D11_CPU_ACCESS_READ = 0x20000;
     public const uint D3D11_MAP_READ = 1;
 
     public static readonly Guid IID_IDXGIDevice = new("54EC77FA-1377-44E6-8C32-88FD5F44C84C");
+    public static readonly Guid IID_ID3D10Multithread = new("9B7E4E00-342C-4106-A19F-4F2704F689F0");
     public static readonly Guid IID_ID3D11Texture2D = new("6F15AAF2-D208-4E89-9AB4-489535D34F9C");
     public static readonly Guid IID_IDirect3DDxgiInterfaceAccess = new("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1");
     public static readonly Guid IID_IGraphicsCaptureItemInterop = new("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356");
     public static readonly Guid IID_IGraphicsCaptureItem = new("79C3F95B-31F7-4EC2-A464-632EF5D30760");
     public static readonly Guid IID_IGraphicsCaptureSession3 = new("F2CDD966-22AE-5EA1-9596-3A289344C3BE");
+    public static readonly Guid IID_IGraphicsCaptureAccessStatics = new("743ED370-06EC-5040-A58A-901F0F757095");
+    public static readonly Guid IID_IAsyncInfo = new("00000036-0000-0000-C000-000000000046");
     public static readonly Guid CLSID_TaskbarList = new("56FDF344-FD6D-11d0-958A-006097C9A090");
     public static readonly Guid IID_ITaskbarList3 = new("EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF");
 
@@ -146,6 +154,33 @@ internal static unsafe class NativeInterop
         public uint DepthPitch;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAPINFOHEADER
+    {
+        public uint Size;
+        public int Width;
+        public int Height;
+        public ushort Planes;
+        public ushort BitCount;
+        public uint Compression;
+        public uint SizeImage;
+        public int XPelsPerMeter;
+        public int YPelsPerMeter;
+        public uint ClrUsed;
+        public uint ClrImportant;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAPINFO
+    {
+        public BITMAPINFOHEADER Header;
+        public uint Colors;
+    }
+
+    public const uint DIB_RGB_COLORS = 0;
+    public const uint BI_RGB = 0;
+    public const uint PW_RENDERFULLCONTENT = 2;
+
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
@@ -165,6 +200,37 @@ internal static unsafe class NativeInterop
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll", EntryPoint = "PrintWindow")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint flags);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetDC(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+    [DllImport("winmm.dll")]
+    public static extern uint timeBeginPeriod(uint uPeriod);
+
+    [DllImport("winmm.dll")]
+    public static extern uint timeEndPeriod(uint uPeriod);
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    public static extern bool DeleteDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
+
+    [DllImport("gdi32.dll")]
+    public static extern bool DeleteObject(IntPtr hObject);
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFO pbmi, uint usage, out IntPtr bits, IntPtr section, uint offset);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int GetWindowTextLengthW(IntPtr hWnd);
@@ -337,6 +403,46 @@ internal static unsafe class NativeInterop
         fn(context, resource, 0);
     }
 
+    public static void CopyResource(IntPtr context, IntPtr destination, IntPtr source)
+    {
+        var vtable = *(IntPtr**)context;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, IntPtr, void>)vtable[47];
+        fn(context, destination, source);
+    }
+
+    public static void UpdateSubresource(IntPtr context, IntPtr dstResource, IntPtr srcData, uint srcRowPitch)
+    {
+        var vtable = *(IntPtr**)context;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, uint, D3D11_BOX*, IntPtr, uint, uint, void>)vtable[48];
+        fn(context, dstResource, 0, null, srcData, srcRowPitch, 0);
+    }
+
+    public static void ReplaceReference(ref IntPtr destination, IntPtr source)
+    {
+        if (source != IntPtr.Zero) Marshal.AddRef(source);
+        SafeRelease(ref destination);
+        destination = source;
+    }
+
+    public static bool TryEnableMultithreadProtection(IntPtr device)
+    {
+        if (device == IntPtr.Zero) return false;
+        var iid = IID_ID3D10Multithread;
+        if (Marshal.QueryInterface(device, ref iid, out var ptr) != 0 || ptr == IntPtr.Zero) return false;
+        try
+        {
+            var vtable = *(IntPtr**)ptr;
+            // ID3D10Multithread: 0..2 IUnknown, 3 Enter, 4 Leave, 5 SetMultithreadProtected, 6 GetMultithreadProtected
+            var fn = (delegate* unmanaged[Stdcall]<IntPtr, int, int>)vtable[5];
+            fn(ptr, 1);
+            return true;
+        }
+        finally
+        {
+            SafeRelease(ref ptr);
+        }
+    }
+
     public static int DxgiAccessGetInterface(IntPtr dxgiAccess, ref Guid iid, out IntPtr iface)
     {
         var vtable = *(IntPtr**)dxgiAccess;
@@ -359,11 +465,80 @@ internal static unsafe class NativeInterop
         }
     }
 
+    public static int CaptureSession3GetIsBorderRequired(IntPtr session3, out bool required)
+    {
+        var vtable = *(IntPtr**)session3;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, byte*, int>)vtable[6];
+        byte val = 1;
+        var hr = fn(session3, &val);
+        required = val != 0;
+        return hr;
+    }
+
     public static int CaptureSession3PutIsBorderRequired(IntPtr session3, bool required)
     {
         var vtable = *(IntPtr**)session3;
         var fn = (delegate* unmanaged[Stdcall]<IntPtr, byte, int>)vtable[7];
         return fn(session3, required ? (byte)1 : (byte)0);
+    }
+
+    public static bool TryRequestBorderlessAccess(out int accessStatus, out int hresult)
+    {
+        accessStatus = -1;
+        hresult = 0;
+        const string className = "Windows.Graphics.Capture.GraphicsCaptureAccess";
+        hresult = WindowsCreateString(className, (uint)className.Length, out var hstring);
+        if (hresult < 0 || hstring == IntPtr.Zero) return false;
+        IntPtr staticsPtr = IntPtr.Zero;
+        IntPtr asyncOpPtr = IntPtr.Zero;
+        IntPtr asyncInfoPtr = IntPtr.Zero;
+        try
+        {
+            var staticsIid = IID_IGraphicsCaptureAccessStatics;
+            hresult = RoGetActivationFactory(hstring, ref staticsIid, out staticsPtr);
+            if (hresult < 0 || staticsPtr == IntPtr.Zero) return false;
+
+            var vt = *(IntPtr**)staticsPtr;
+            var reqAsync = (delegate* unmanaged[Stdcall]<IntPtr, int, IntPtr*, int>)vt[6];
+            IntPtr pOp = IntPtr.Zero;
+            hresult = reqAsync(staticsPtr, 1 /* GraphicsCaptureAccessKind.Borderless */, &pOp);
+            asyncOpPtr = pOp;
+            if (hresult < 0 || asyncOpPtr == IntPtr.Zero) return false;
+
+            var infoIid = IID_IAsyncInfo;
+            if (Marshal.QueryInterface(asyncOpPtr, ref infoIid, out asyncInfoPtr) != 0 || asyncInfoPtr == IntPtr.Zero)
+            {
+                return false;
+            }
+            var infoVt = *(IntPtr**)asyncInfoPtr;
+            var getStatus = (delegate* unmanaged[Stdcall]<IntPtr, int*, int>)infoVt[7];
+            var status = 0;
+            for (var i = 0; i < 150; i++)
+            {
+                if (getStatus(asyncInfoPtr, &status) < 0 || status != 0) break;
+                System.Threading.Thread.Sleep(10);
+            }
+            if (status != 1) return false;
+
+            var opVt = *(IntPtr**)asyncOpPtr;
+            var getResults = (delegate* unmanaged[Stdcall]<IntPtr, int*, int>)opVt[8];
+            int res = -1;
+            hresult = getResults(asyncOpPtr, &res);
+            if (hresult < 0) return false;
+            accessStatus = res;
+            return res == 4; // AppCapabilityAccessStatus.Allowed
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            SafeRelease(ref asyncInfoPtr);
+            SafeRelease(ref asyncOpPtr);
+            SafeRelease(ref staticsPtr);
+            if (hstring != IntPtr.Zero) WindowsDeleteString(hstring);
+        }
     }
 
     /// <summary>
