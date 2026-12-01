@@ -95,6 +95,9 @@ export function createWallpaperService(opts = {}) {
       width: info.width, height: info.height, fps: info.fps, workshopId: String(info.workshopId),
       ...(Number.isInteger(info.switchSeq) ? { switchSeq: info.switchSeq } : {}),
       ...(info.reusedBridge !== undefined || info.reused !== undefined ? { reusedBridge: Boolean(info.reusedBridge ?? info.reused) } : {}),
+      ...(typeof info.captureBackend === 'string' && info.captureBackend ? { captureBackend: info.captureBackend } : {}),
+      ...(typeof info.encoderBackend === 'string' && info.encoderBackend ? { encoderBackend: info.encoderBackend } : {}),
+      ...(typeof info.borderDisabled === 'boolean' ? { borderDisabled: info.borderDisabled } : {}),
     };
   };
   const clearLiveSlotState = (onlySlot = null) => {
@@ -104,6 +107,9 @@ export function createWallpaperService(opts = {}) {
     port: st.port, token: st.token, width: st.width, height: st.height, fps: st.fps, workshopId: st.workshopId,
     ...(Number.isInteger(st.switchSeq) ? { switchSeq: st.switchSeq } : {}),
     ...(st.reusedBridge !== undefined ? { reusedBridge: Boolean(st.reusedBridge) } : {}),
+    ...(typeof st.captureBackend === 'string' && st.captureBackend ? { captureBackend: st.captureBackend } : {}),
+    ...(typeof st.encoderBackend === 'string' && st.encoderBackend ? { encoderBackend: st.encoderBackend } : {}),
+    ...(typeof st.borderDisabled === 'boolean' ? { borderDisabled: st.borderDisabled } : {}),
   });
   const stopLiveSceneIfActive = async ({ closeWeWindow = true, standby = false, reason = 'switch-away' } = {}) => {
     const st = wgcRunner?.getState?.();
@@ -658,7 +664,7 @@ export function createWallpaperService(opts = {}) {
               workshopId: idStr, projectJsonPath: info.projectJsonPath, projectDir: res.itemRealDir || '',
               weExe: envInfo?.weExe, ffmpegExe: envInfo?.ffmpegExe,
               preferredEncoder: envInfo?.preferredEncoder || 'libx264',
-              width: payload.width || 1920, height: payload.height || 1080, fps: payload.fps || 30,
+              width: payload.width || 1920, height: payload.height || 1080, fps: payload.fps || 60,
               savedProps: diffApplyProps, ...(Object.keys(diffApplyProps).length > 0 ? { wePayload: diffApplyProps } : {}),
               previewUrl: streamCtrl.getSlotMediaUrl(slotKey) || '', windowTitle: payload.windowTitle,
             }).catch((err) => {

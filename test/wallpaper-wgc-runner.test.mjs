@@ -540,7 +540,7 @@ test('WallpaperService + PrismDock RPC: select-steam live-wgc、不落盘 token�
     const envActive = await svc.handleRpc('we-scene-env', {});
     assert.equal(envActive.liveActiveWorkshopId, '667788');
 
-    // 3) 通过 Prism Dock RPC we-scene-switch-mode 切到 baked-loop（经 WGC 录播固化并自动停桥 + 触发广播）
+    // 3) 通过 Prism Dock RPC we-scene-switch-mode 切到 baked-loop（经 WGC 录播固化并立即真关窗停桥 + 触发广播）
     const dockCtx = {
       baseDir: tmp,
       configDir: tmp,
@@ -553,43 +553,48 @@ test('WallpaperService + PrismDock RPC: select-steam live-wgc、不落盘 token�
     assert.equal(toBaked.mode, 'baked-loop');
     assert.equal(toBaked.via, 'wgc');
     assert.equal(toBaked.bakedScene, true);
-    assert.equal(svc.wgcRunner.getState().state, 'WARM_STANDBY');
+    assert.equal(svc.wgcRunner.getState().state, 'IDLE');
+    assert.equal(svc.wgcRunner.getActiveBridge(), null);
     assert.equal(svc.getConfigSync('dark').liveScene, undefined);
     assert.ok(refreshCount >= 1);
 
-    // 4) 再切回 live-wgc（温热待命抢占复用，不重新 spawn 桥进程）
+    // 4) 再切回 live-wgc（因切离时已真关窗停桥，重新冷启桥进程）
     const toLive = await executePrismDockAction('we-scene-switch-mode', { mode: 'live-wgc', workshopId: '667788', slot: 'dark' }, dockCtx);
     assert.equal(toLive.ok, true);
     assert.equal(toLive.mode, 'live-wgc');
     assert.equal(toLive.liveScene.workshopId, '667788');
-    assert.equal(toLive.liveScene.reusedBridge, true);
-    assert.equal(spawnCount, 1);
+    assert.equal(toLive.liveScene.reusedBridge, false);
+    assert.equal(spawnCount, 2);
     assert.equal(svc.getConfigSync('dark').slots.dark.mediaType, 'live-scene');
 
-    // 5) 再切到 cached baked-loop（命中缓存 0 录制 + 进入温热待命）
+    // 5) 再切到 cached baked-loop（命中缓存 0 录制 + 立即真关窗停桥）
     const toBakedCached = await executePrismDockAction('we-scene-switch-mode', { mode: 'baked-loop', workshopId: '667788', slot: 'dark' }, dockCtx);
     assert.equal(toBakedCached.ok, true);
     assert.equal(toBakedCached.cached, true);
-    assert.equal(svc.wgcRunner.getState().state, 'WARM_STANDBY');
+    assert.equal(svc.wgcRunner.getState().state, 'IDLE');
+    assert.equal(svc.wgcRunner.getActiveBridge(), null);
 
-    // 6) 切回 live-wgc 后切到普通视频壁纸 -> 进入 WARM_STANDBY（保留常驻桥以备秒切回），liveScene 从配置态清零
+    // 6) 切回 live-wgc 后切到普通视频壁纸 -> 立即真关窗停桥（0 standby），liveScene 从配置态清零
     await svc.handleRpc('select-steam', { workshopId: '667788', slot: 'dark' });
     assert.ok(svc.wgcRunner.getActiveBridge());
     const childBeforeSwitch = lastChild;
     const videoSel = await svc.handleRpc('select-steam', { workshopId: '667799', slot: 'dark' });
     assert.equal(videoSel.ok, true);
-    assert.equal(svc.wgcRunner.getState().state, 'WARM_STANDBY');
-    assert.equal(childBeforeSwitch.killed, false);
-    assert.equal(svc.getConfigSync('dark').liveScene, undefined);
-
-    // 7) 开启 live-wgc 后关闭壁纸总开关 enabled:false -> 进入 WARM_STANDBY；显式 we-scene-close 彻底停桥回收 WE 窗
-    await svc.handleRpc('select-steam', { workshopId: '667788', slot: 'dark' });
-    assert.ok(svc.wgcRunner.getActiveBridge());
-    await svc.handleRpc('save-config', { enabled: false });
-    assert.equal(svc.wgcRunner.getState().state, 'WARM_STANDBY');
-    await svc.handleRpc('we-scene-close', {});
+    assert.equal(svc.wgcRunner.getState().state, 'IDLE');
     assert.equal(svc.wgcRunner.getActiveBridge(), null);
     assert.equal(childBeforeSwitch.killed, true);
+    assert.equal(svc.getConfigSync('dark').liveScene, undefined);
+
+    // 7) 开启 live-wgc 后关闭壁纸总开关 enabled:false -> 立即真关窗停桥；we-scene-close 幂等回收
+    await svc.handleRpc('select-steam', { workshopId: '667788', slot: 'dark' });
+    assert.ok(svc.wgcRunner.getActiveBridge());
+    const childBeforeDisable = lastChild;
+    await svc.handleRpc('save-config', { enabled: false });
+    assert.equal(svc.wgcRunner.getState().state, 'IDLE');
+    assert.equal(svc.wgcRunner.getActiveBridge(), null);
+    assert.equal(childBeforeDisable.killed, true);
+    await svc.handleRpc('we-scene-close', {});
+    assert.equal(svc.wgcRunner.getActiveBridge(), null);
     assert.ok(closeCalls >= 1);
   } finally {
     await svc.dispose();

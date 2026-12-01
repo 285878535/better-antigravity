@@ -871,16 +871,22 @@ test('Wave L #2/#3/#4/#5 (后端): 跨切换记忆、enabled 复开/主题切换
     let seq = 0;
     const startCalls = [];
     const standbyCalls = [];
+    const stopCalls = [];
     return {
       startCalls,
       standbyCalls,
+      stopCalls,
       isWgcBridgeReady: () => true,
       getActiveBridge: () => active,
       startLiveBridge: async (params) => {
         seq += 1;
-        const reusedBridge = seq > 1;
+        const reusedBridge = Boolean(active);
         startCalls.push({ ...params, switchSeq: seq, reusedBridge });
-        active = { workshopId: params.workshopId, port: 59100, token: 'a'.repeat(48), width: 1920, height: 1080, fps: 30 };
+        active = {
+          workshopId: params.workshopId, port: 59100, token: 'a'.repeat(48),
+          width: 1920, height: 1080, fps: params.fps || 60,
+          captureBackend: 'wgc-borderless', encoderBackend: 'mf-hw-mft', borderDisabled: true,
+        };
         return { ok: true, ...active, switchSeq: seq, reusedBridge };
       },
       enterWarmStandby: async (opts) => {
@@ -888,7 +894,7 @@ test('Wave L #2/#3/#4/#5 (后端): 跨切换记忆、enabled 复开/主题切换
         active = null;
         return { ok: true, standby: true };
       },
-      stopLiveBridge: async () => { active = null; return { ok: true }; },
+      stopLiveBridge: async (opts) => { stopCalls.push(opts || {}); active = null; return { ok: true }; },
       dispose: async () => { active = null; },
     };
   };
@@ -929,34 +935,46 @@ test('Wave L #2/#3/#4/#5 (后端): 跨切换记忆、enabled 复开/主题切换
     assert.equal(p1.values.speed, 3.5);
     assert.equal(p1.values.tint, '#ff0000');
 
-    // 2) 选中 scene -> 启动 live-wgc，透传 switchSeq & reusedBridge & wePayload
+    // 2) 选中 scene -> 启动 live-wgc，透传 switchSeq & reusedBridge & 60fps & 后端元数据 & wePayload
     const sel = await svc1.handleRpc('select-steam', { workshopId: '887766', slot: 'dark' });
     assert.equal(sel.ok, true, sel.error || sel.code);
     assert.equal(sel.liveScene.switchSeq, 1);
     assert.equal(sel.liveScene.reusedBridge, false);
+    assert.equal(sel.liveScene.fps, 60);
+    assert.equal(sel.liveScene.captureBackend, 'wgc-borderless');
+    assert.equal(sel.liveScene.encoderBackend, 'mf-hw-mft');
+    assert.equal(sel.liveScene.borderDisabled, true);
     assert.equal(sel.config.slotMediaMeta.dark.liveScene.switchSeq, 1);
+    assert.equal(wgc1.startCalls[0].fps, 60);
     assert.equal(wgc1.startCalls[0].wePayload.speed, 3.5);
+    const envMeta = await svc1.handleRpc('we-scene-env', {});
+    assert.equal(envMeta.captureBackend, 'wgc-borderless');
+    assert.equal(envMeta.encoderBackend, 'mf-hw-mft');
+    assert.equal(envMeta.borderDisabled, true);
 
-    // 3) 修改参数为 prism 自定义 -> 切到普通视频（进入 warm standby）-> 切回 scene 仍完整记忆 prism 参数
+    // 3) 修改参数为 prism 自定义 -> 切到普通视频（立即真关窗停桥，0 standby）-> 切回 scene 仍完整记忆 prism 参数
     const setRes = await svc1.handleRpc('we-scene-props-set', { workshopId: '887766', values: { speed: 4.5 }, livePreview: true, delayMs: 0 });
     assert.equal(setRes.propsSource, 'prism');
     await svc1.handleRpc('select-steam', { workshopId: '887755', slot: 'dark' });
-    assert.equal(wgc1.standbyCalls.length, 1, '切走普通视频壁纸应调用 enterWarmStandby');
+    assert.equal(wgc1.stopCalls.length, 1, '切走普通视频壁纸应立即调用 stopLiveBridge 真关窗停桥');
+    assert.equal(wgc1.standbyCalls.length, 0, '切走普通视频壁纸不得进入 WARM_STANDBY');
     const selBack = await svc1.handleRpc('select-steam', { workshopId: '887766', slot: 'dark' });
     assert.equal(selBack.ok, true);
     assert.equal(selBack.liveScene.switchSeq, 2);
-    assert.equal(selBack.liveScene.reusedBridge, true);
+    assert.equal(selBack.liveScene.reusedBridge, false);
     assert.equal(wgc1.startCalls[1].wePayload.speed, 4.5, '切回后必须恢复已记住的 speed=4.5');
 
-    // 4) enabled:false 暂停 -> enabled:true 自动 reconcileActiveLiveScene 拉起 live-scene
+    // 4) enabled:false 立即真关窗停桥 -> enabled:true 自动 reconcileActiveLiveScene 拉起 live-scene
     await svc1.handleRpc('save-config', { enabled: false });
-    assert.equal(wgc1.standbyCalls.length, 2);
+    assert.equal(wgc1.stopCalls.length, 2);
+    assert.equal(wgc1.standbyCalls.length, 0);
     const reEnable = await svc1.handleRpc('save-config', { enabled: true }, { getActiveTheme: () => 'dark' });
     assert.equal(reEnable.ok, true);
     assert.equal(reEnable.config.liveScene.workshopId, '887766');
     assert.equal(reEnable.config.liveScene.switchSeq, 3);
+    assert.equal(wgc1.startCalls[2].fps, 60);
 
-    // 5) dispatchSetThemeAction 切到 light（浅色槽为 builtin）-> standby；切回 dark -> reconcile 拉起并推宿主 applyConfig
+    // 5) dispatchSetThemeAction 切到 light（浅色槽为 builtin）-> 立即真关窗停桥；切回 dark -> reconcile 拉起并推宿主 applyConfig
     const hostEvalExprs = [];
     const hostEntry = {
       id: 'win-theme-1',
@@ -982,7 +1000,8 @@ test('Wave L #2/#3/#4/#5 (后端): 跨切换记忆、enabled 复开/主题切换
     };
     const toLight = await dispatchSetThemeAction(fakeRpc, { mode: 'light' });
     assert.equal(toLight.ok, true);
-    assert.equal(wgc1.standbyCalls.length, 3, '切到非场景浅色主题应自动进入 warm standby');
+    assert.equal(wgc1.stopCalls.length, 3, '切到非场景浅色主题应立即真关窗停桥');
+    assert.equal(wgc1.standbyCalls.length, 0, '切到非场景浅色主题不得进入 WARM_STANDBY');
     const toDark = await dispatchSetThemeAction(fakeRpc, { mode: 'dark' });
     assert.equal(toDark.ok, true);
     assert.equal(svc1.getConfigSync('dark').liveScene.workshopId, '887766');

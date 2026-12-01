@@ -22,41 +22,15 @@ import { createWeSceneReconciler } from './wallpaper-we-scene-reconcile.mjs';
  */
 export function createWeSceneRpcHelper(deps) {
   const {
-    configPath,
-    baseDir,
-    sidecarDataDir,
-    homeDir,
-    weConfigPath,
-    legacyDirs,
-    dlcDir,
-    renderedCacheDir,
-    validateOpts,
-    weBridge,
-    wgcRunner = null,
-    setLiveSlotState = null,
-    clearLiveSlotState = null,
-    getLiveSceneState = null,
-    toPublicLiveScene = null,
-    getSlotMediaUrl = null,
-    getActiveTheme = null,
-    hasLiveReconcileMocks = false,
-    allowMockWgcReady = false,
-    getConfig,
-    getSteamCache,
-    scanSteamLibrary,
-    normalizeSlotName,
-    getConfigSync,
-    savePatch,
-    isDisposed,
+    configPath, baseDir, sidecarDataDir, homeDir, weConfigPath, legacyDirs, dlcDir, renderedCacheDir,
+    validateOpts, weBridge, wgcRunner = null, setLiveSlotState = null, clearLiveSlotState = null,
+    getLiveSceneState = null, toPublicLiveScene = null, getSlotMediaUrl = null, getActiveTheme = null,
+    hasLiveReconcileMocks = false, allowMockWgcReady = false, getConfig, getSteamCache, scanSteamLibrary,
+    normalizeSlotName, getConfigSync, savePatch, isDisposed,
   } = deps;
 
   const propsStore = deps.propsStore || createWePropsStore({
-    configPath,
-    baseDir,
-    sidecarDataDir,
-    homeDir,
-    weConfigPath,
-    legacyDirs,
+    configPath, baseDir, sidecarDataDir, homeDir, weConfigPath, legacyDirs,
   });
 
   const pendingApplyByJobId = new Map();
@@ -120,17 +94,13 @@ export function createWeSceneRpcHelper(deps) {
 
   function buildLiveSceneDescriptor(startRes, workshopId) {
     const desc = {
-      port: startRes.port,
-      token: startRes.token,
-      width: startRes.width,
-      height: startRes.height,
-      fps: startRes.fps,
-      workshopId: String(workshopId),
+      port: startRes.port, token: startRes.token, width: startRes.width, height: startRes.height, fps: startRes.fps, workshopId: String(workshopId),
     };
     if (Number.isInteger(startRes.switchSeq)) desc.switchSeq = startRes.switchSeq;
-    if (startRes.reusedBridge !== undefined || startRes.reused !== undefined) {
-      desc.reusedBridge = Boolean(startRes.reusedBridge ?? startRes.reused);
-    }
+    if (startRes.reusedBridge !== undefined || startRes.reused !== undefined) desc.reusedBridge = Boolean(startRes.reusedBridge ?? startRes.reused);
+    if (typeof startRes.captureBackend === 'string' && startRes.captureBackend) desc.captureBackend = startRes.captureBackend;
+    if (typeof startRes.encoderBackend === 'string' && startRes.encoderBackend) desc.encoderBackend = startRes.encoderBackend;
+    if (typeof startRes.borderDisabled === 'boolean') desc.borderDisabled = startRes.borderDisabled;
     return desc;
   }
 
@@ -300,17 +270,15 @@ export function createWeSceneRpcHelper(deps) {
       const supported = envInfo?.supported !== false;
       const wgcBridgeReady = supported && Boolean(envInfo?.wgcAvailable || wgcRunner?.isWgcBridgeReady?.());
       const wgcBridgePath = supported ? (envInfo?.wgcBridgeExe || wgcRunner?.resolveExePath?.() || null) : null;
-      const liveActiveWorkshopId = wgcRunner?.getActiveBridge?.()?.workshopId || '';
+      const activeBridge = wgcRunner?.getActiveBridge?.() || null;
+      const liveActiveWorkshopId = activeBridge?.workshopId || '';
       const engineMode = supported ? (wgcBridgeReady ? 'live-wgc' : 'baked-loop') : 'unsupported';
       return {
-        ...envInfo,
-        ok: envInfo?.ok !== false,
-        dlcInstalled: isSceneDlcInstalled(),
-        renderedCacheDir,
-        wgcBridgeReady,
-        wgcBridgePath,
-        liveActiveWorkshopId,
-        engineMode,
+        ...envInfo, ok: envInfo?.ok !== false, dlcInstalled: isSceneDlcInstalled(), renderedCacheDir,
+        wgcBridgeReady, wgcBridgePath, liveActiveWorkshopId, engineMode,
+        captureBackend: activeBridge?.captureBackend ?? null,
+        encoderBackend: activeBridge?.encoderBackend ?? null,
+        borderDisabled: typeof activeBridge?.borderDisabled === 'boolean' ? activeBridge.borderDisabled : null,
       };
     }
 
@@ -476,7 +444,7 @@ export function createWeSceneRpcHelper(deps) {
             });
             const started = await wgcRunner.startLiveBridge({
               workshopId: item.id, projectJsonPath: item.info.projectJsonPath, weExe: envInfo.weExe, ffmpegExe: envInfo.ffmpegExe,
-              preferredEncoder: envInfo.preferredEncoder || 'libx264', width: input.width || 1920, height: input.height || 1080, fps: input.fps || 30,
+              preferredEncoder: envInfo.preferredEncoder || 'libx264', width: input.width || 1920, height: input.height || 1080, fps: input.fps || 60,
               savedProps: diffApplyProps, ...(Object.keys(diffApplyProps).length > 0 ? { wePayload: diffApplyProps } : {}), windowTitle: input.windowTitle,
             });
             if (started?.ok) activeWgc = wgcRunner.getActiveBridge?.() || { workshopId: item.id, switchSeq: started.switchSeq };
@@ -603,25 +571,13 @@ export function createWeSceneRpcHelper(deps) {
           return { ok: false, code: 'wgc_bridge_missing', error: 'WGC bridge executable is not available', config: getConfigSync(slotKey) };
         }
         const { diffApplyProps } = prepareSceneProps(item.id, item.info.projectJsonPath, {
-          lang: input.lang || 'zh-CN',
-          incoming,
-          save: Boolean(incoming),
-          weExe: envInfo?.weExe || '',
-          projectMeta: meta,
+          lang: input.lang || 'zh-CN', incoming, save: Boolean(incoming), weExe: envInfo?.weExe || '', projectMeta: meta,
         });
         const startRes = await wgcRunner.startLiveBridge({
-          workshopId: item.id,
-          projectJsonPath: item.info.projectJsonPath,
-          projectDir: item.itemRealDir || '',
-          weExe: envInfo?.weExe,
-          ffmpegExe: envInfo?.ffmpegExe,
-          preferredEncoder: envInfo?.preferredEncoder || 'libx264',
-          width: input.width || 1920,
-          height: input.height || 1080,
-          fps: input.fps || 30,
-          savedProps: diffApplyProps,
-          ...(Object.keys(diffApplyProps).length > 0 ? { wePayload: diffApplyProps } : {}),
-          windowTitle: input.windowTitle,
+          workshopId: item.id, projectJsonPath: item.info.projectJsonPath, projectDir: item.itemRealDir || '',
+          weExe: envInfo?.weExe, ffmpegExe: envInfo?.ffmpegExe, preferredEncoder: envInfo?.preferredEncoder || 'libx264',
+          width: input.width || 1920, height: input.height || 1080, fps: input.fps || 60, savedProps: diffApplyProps,
+          ...(Object.keys(diffApplyProps).length > 0 ? { wePayload: diffApplyProps } : {}), windowTitle: input.windowTitle,
         });
         if (!startRes?.ok) {
           return { ...(startRes || { ok: false, code: 'wgc_start_failed', error: 'Failed to start WGC live bridge' }), mode: 'live-wgc', steamId: item.id, slot: slotKey, config: getConfigSync(slotKey) };
@@ -633,10 +589,7 @@ export function createWeSceneRpcHelper(deps) {
           slots: {
             [slotKey]: {
               mediaType: 'live-scene',
-              source: {
-                kind: 'steam', steamId: item.id, path: item.info.preview?.realPath || '',
-                mediaType: 'scene', sceneId: item.id, bakedScene: false, scenePendingBake: false,
-              },
+              source: { kind: 'steam', steamId: item.id, path: item.info.preview?.realPath || '', mediaType: 'scene', sceneId: item.id, bakedScene: false, scenePendingBake: false },
             },
           },
         }, { rotateOnPathChange: true, activeTheme: slotKey, keepLiveScene: true });
@@ -647,26 +600,15 @@ export function createWeSceneRpcHelper(deps) {
         const latestCfg = saved.config || getConfigSync(slotKey);
         await notifyBroadcast(latestCfg);
         return {
-          ...saved,
-          ok: true,
-          mode: 'live-wgc',
-          engineMode: 'live-wgc',
-          steamId: item.id,
-          slot: slotKey,
-          liveScene,
-          previewPath: item.info.preview?.realPath || '',
-          config: latestCfg,
+          ...saved, ok: true, mode: 'live-wgc', engineMode: 'live-wgc', steamId: item.id, slot: slotKey,
+          liveScene, previewPath: item.info.preview?.realPath || '', config: latestCfg,
         };
       }
 
       // mode === 'baked-loop'
       const weExe = await detectWeExeSafe();
       const { propsHash, cacheHit } = prepareSceneProps(item.id, item.info.projectJsonPath, {
-        lang: input.lang || 'zh-CN',
-        incoming,
-        save: Boolean(incoming),
-        weExe,
-        projectMeta: meta,
+        lang: input.lang || 'zh-CN', incoming, save: Boolean(incoming), weExe, projectMeta: meta,
       });
       if (cacheHit && !input.force) {
         await stopLiveBridgeClean({ closeWeWindow: true, standby: false, reason: 'switch-baked' });
@@ -677,17 +619,8 @@ export function createWeSceneRpcHelper(deps) {
         const latestCfg = applied.config || getConfigSync(slotKey);
         if (applied.ok) await notifyBroadcast(latestCfg);
         return {
-          ...applied,
-          ok: Boolean(applied.ok),
-          mode: 'baked-loop',
-          engineMode: 'baked-loop',
-          cached: true,
-          applied: Boolean(applied.ok),
-          steamId: item.id,
-          slot: slotKey,
-          bakedPath: cacheHit.realPath,
-          propsHash,
-          config: latestCfg,
+          ...applied, ok: Boolean(applied.ok), mode: 'baked-loop', engineMode: 'baked-loop', cached: true,
+          applied: Boolean(applied.ok), steamId: item.id, slot: slotKey, bakedPath: cacheHit.realPath, propsHash, config: latestCfg,
         };
       }
       const rendered = await handleAction('we-scene-render', {
@@ -740,38 +673,16 @@ export function createWeSceneRpcHelper(deps) {
   }
 
   const reconcileActiveLiveScene = createWeSceneReconciler({
-    isDisposed,
-    isTestEnv,
-    hasLiveReconcileMocks,
-    allowMockWgcReady,
-    getConfig,
-    getActiveTheme,
-    normalizeSlotName,
-    getLiveSceneState,
-    setLiveSlotState,
-    toPublicLiveScene,
-    getSlotMediaUrl,
-    wgcRunner,
-    weBridge,
-    isSceneDlcInstalled,
-    resolveSteamSceneItem,
-    prepareSceneProps,
-    buildProjectMeta,
-    buildLiveSceneDescriptor,
-    stopLiveBridgeClean,
+    isDisposed, isTestEnv, hasLiveReconcileMocks, allowMockWgcReady, getConfig, getActiveTheme,
+    normalizeSlotName, getLiveSceneState, setLiveSlotState, toPublicLiveScene, getSlotMediaUrl,
+    wgcRunner, weBridge, isSceneDlcInstalled, resolveSteamSceneItem, prepareSceneProps,
+    buildProjectMeta, buildLiveSceneDescriptor, stopLiveBridgeClean,
   });
 
   function clearPending() { pendingApplyByJobId.clear(); }
 
   return {
-    propsStore,
-    isSceneDlcInstalled,
-    isPathUnderRenderedCache,
-    prepareSceneProps,
-    inspectScenePropsAndCache,
-    reconcileActiveLiveScene,
-    handleAction,
-    clearPending,
-    invalidatePendingSceneOps,
+    propsStore, isSceneDlcInstalled, isPathUnderRenderedCache, prepareSceneProps,
+    inspectScenePropsAndCache, reconcileActiveLiveScene, handleAction, clearPending, invalidatePendingSceneOps,
   };
 }
