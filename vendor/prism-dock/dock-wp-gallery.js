@@ -53,6 +53,11 @@ const mkInp=(val,ph,id,onEnt)=>{
 };
 const sub=(title,body,ex,cnt)=>dv('wp-subblock',[dv('wp-subhead',[mk('h4',{class:'wp-subhead-title',text:title}),...(cnt!=null?[sp('micro-badge',S(cnt))]:[])]),...(A(body)?body:[body])],ex);
 
+function unobserveNode(root){
+  if(!root)return;
+  const kill=(el)=>{const t=el?._pt;if(t){t.x=true;P.qs.delete(t);const i=P.q.indexOf(t);if(i>=0)P.q.splice(i,1);try{P.obs?.unobserve?.(el);}catch{}}};
+  kill(root);const ls=root.querySelectorAll?.('[data-wp-id]');if(ls)for(let i=0;i<ls.length;i+=1)kill(ls[i]);
+}
 function resetPool(){
   P.gen+=1;try{P.obs?.disconnect?.();}catch{}
   for(const t of P.q)t.x=true;P.q.length=0;P.qs.clear();
@@ -102,7 +107,7 @@ const progLabel=(p)=>{
   if(ph==='downloading'){const r=+p.receivedBytes||0,t=+p.totalBytes||0,pc=+p.percent||0;return fmt(lt(g.c,'phaseDownloading'),{info:t>0?`${fMb(r)} / ${fMb(t)} (${pc}%)`:(r>0?fMb(r):pc+'%')});}
   return lt(g.c,ph==='verifying'?'phaseVerifying':ph==='extracting'?'phaseExtracting':'phaseConnecting');
 };
-const progPct=(p)=>(p?.phase==='verifying'?96:p?.phase==='extracting'?99:p?.phase==='done'?100:p?.phase==='downloading'?Math.max(4,Math.min(95,+p.percent||0)):8);
+const progPct=(p)=>(p?.phase==='done'||p?.phase==='verifying'||p?.phase==='extracting'?100:p?.phase==='downloading'?Math.max(0,Math.min(100,+p.percent||0)):0);
 
 function syncDlc(redraw=true){
   const c=g.c,ui=g.b.state,ep=Number(c?.state?.dlcEpoch||0);
@@ -140,9 +145,10 @@ function buildCard(o,sr){
 async function applyScene(it,eff){
   const c=g.c,ui=g.b.state,id=S(it.id||''),sg=g.cg;ui.autoScanTried=false;
   const r=await cw('select-steam',{workshopId:id,id,slot:eff,autoEnable:true},{skipRefresh:true});
+  if(g.cg!==sg||!isAlive()||curSlot()!==eff)return r;
   if(r?.requiresSceneDlc){ui.dlcOk=false;ui.dlcChk=true;g.sc='';g.pi=id;g.pt=it.title||'Steam #'+id;g.ps=eff;g.sr=true;g.b.onDlcStateChanged?.(c,false);updSteam();return r;}
   if(r&&r.ok!==false){
-    if(g.cg===sg&&curSlot()===eff){g.sc=id;g.sr=true;}
+    g.sc=id;g.sr=true;
     if(r.liveScene||r.engineMode==='live-wgc')c.toast?.(tx('wpSceneLiveStarted'),'ok');
     else if(r.needsBake&&!r.bakedScene)c.toast?.(tx('wpSceneApplied'),'ok');
     if(Fn(c.refresh))c.refresh();else updSteam();
@@ -155,7 +161,7 @@ async function runInstall(mode,zipArg){
   if(mode==='zip'){const z=S(zipArg||'').trim();if(!z)return void c.toast?.(tx('dock.sys.dlcZipEmpty'),'warn');zipArg=z;}
   if(g.in||!Fn(c?.callDock))return;
   const snap={id:g.pi,title:g.pt,slot:g.ps||curSlot(),gen:g.cg};
-  g.in=true;g.er='';g.pg={phase:mode==='zip'?'extracting':'connecting',receivedBytes:0,totalBytes:0,percent:mode==='zip'?99:0};
+  g.in=true;g.er='';g.pg={phase:mode==='zip'?'extracting':'connecting',receivedBytes:0,totalBytes:0,percent:0};
   updSteam();
   if(mode!=='zip'){
     const tok=++g.pK;
@@ -184,7 +190,7 @@ async function runInstall(mode,zipArg){
     ui.dlcOk=ui.dlcChk=true;g.er='';g.zp=false;g.b.onDlcStateChanged?.(c,true);
     const valid=!!(snap.id&&g.cg===snap.gen&&g.pi===snap.id&&isAlive()&&curSlot()===snap.slot);
     rstP();
-    if(valid){updSteam();c.toast?.(fmt(lt(c,'dlcAutoApplied'),{title:snap.title||snap.id}),'ok');await applyScene({id:snap.id,title:snap.title,type:'scene'},snap.slot);}
+    if(valid){updSteam();const ar=await applyScene({id:snap.id,title:snap.title,type:'scene'},snap.slot);if(ar&&ar.ok!==false&&!ar.requiresSceneDlc&&isAlive())c.toast?.(fmt(lt(c,'dlcAutoApplied'),{title:snap.title||snap.id}),'ok');}
     else if(isAlive()){updSteam();if(!snap.id)c.toast?.(tx('dock.sys.dlcInstalledToast'),'ok');}
   }else{g.er=mapErr(r?.error||r?.code||(mode==='zip'?'invalid_zip':''));if(isAlive())updSteam();}
 }
@@ -263,13 +269,13 @@ function updSteam(){
 
   const z1=q(box,'zone-light');
   if(z1){
-    q(z1,'steam-light-block')?.remove?.();
+    const oldL=q(z1,'steam-light-block');unobserveNode(oldL);oldL?.remove?.();
     if(light.length){const b=subGrid(wp,cfg,eff,src,fav,sr,light,'steam-light-block','steam-light-grid','z1SteamLight'),rc=z1.querySelector?.('[data-dock-section="wp-recent"]');if(rc&&rc.parentNode===z1&&Fn(z1.insertBefore))z1.insertBefore(b,rc);else z1.appendChild(b);}
   }
   const z2=q(box,'zone-engine');if(!z2)return;
   const bg=q(z2,'engine-status-badge');if(bg){bg.className=br.state.dlcOk?'micro-badge is-ok':'micro-badge is-warn';bg.textContent=lt(c,br.state.dlcOk?'engReady':'engNeed');}
   const st=q(z2,'steam-status');if(st)st.textContent=br.state.steamBusy?tx('wpScanning'):items.length?S(items.length):wp?.steam?.authorized&&wp?.steam?.authorizedRoot?(wp.steam.scanned?'0':tx('wpSteamScan')):'';
-  q(z2,'steam-grid')?.remove?.();q(z2,'steam-web-block')?.remove?.();
+  const oldG=q(z2,'steam-grid'),oldW=q(z2,'steam-web-block');unobserveNode(oldG);oldG?.remove?.();unobserveNode(oldW);oldW?.remove?.();
   mountSlot(z2,eff,src,items);
   if(scenes.length)z2.appendChild(dv('wp-gallery-grid',scenes.map((x)=>mkSteamCard(wp,cfg,eff,src,fav,sr,x,'steam-item-'+x.id)),'steam-grid'));
   if(webs.length)z2.appendChild(subGrid(wp,cfg,eff,src,fav,sr,webs,'steam-web-block','steam-web-grid','webSectionTitle'));

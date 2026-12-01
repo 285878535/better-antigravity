@@ -144,10 +144,14 @@ async function reconcileWallpaperOnThemeSetting(rpc, parsed) {
   if (typeof wpSvc?.reconcileActiveLiveScene !== 'function') return;
   const cdp = rpc.getCdp?.();
   const ov = e ? e.themeOverride : (parsed.key === 'themeOverride' ? parsed.value : undefined);
-  const activeTheme = ov === 'auto' && (parsed.effectiveTheme === 'light' || parsed.effectiveTheme === 'dark') ? parsed.effectiveTheme : detectActiveThemeFromConfig(cdp);
+  const hasSkin = e ? Object.hasOwn(e, 'skin') : parsed.key === 'skin';
+  const cfgOv = cdp?.readConfig?.()?.themeOverride;
+  const det = detectActiveThemeFromConfig(cdp);
+  const baseT = !hasSkin && (!cfgOv || cfgOv === 'auto') && (rpc._lastHostTheme === 'light' || rpc._lastHostTheme === 'dark') ? rpc._lastHostTheme : det;
+  const activeTheme = ov === 'auto' && (parsed.effectiveTheme === 'light' || parsed.effectiveTheme === 'dark') ? parsed.effectiveTheme : baseT;
   rpc._lastHostTheme = activeTheme;
   await wpSvc.reconcileActiveLiveScene('theme-change', { activeTheme });
-  const latestCfg = wpSvc.getConfigSync?.(detectActiveThemeFromConfig(cdp));
+  const latestCfg = wpSvc.getConfigSync?.(activeTheme);
   if (latestCfg && typeof latestCfg === 'object') await broadcastWallpaperConfigToWindows(rpc, latestCfg, { excludeEntry: null });
 }
 
@@ -156,18 +160,9 @@ async function handleSettingBinding(rpc, entry, payload, executionContextId) {
   try {
     const parsed = JSON.parse(payload);
     if (!parsed || typeof parsed !== 'object') return;
-    if (parsed.action === 'request-settings-panel') {
-      await rpc.channelOrchestrator.deliverSettingsChannelToEntry(entry, executionContextId);
-      return;
-    }
-    if (parsed.action === 'request-home-studio-panel') {
-      await rpc.channelOrchestrator.deliverHomeStudioChannelToEntry(entry, executionContextId);
-      return;
-    }
-    if (parsed.action === 'request-periodic-picker') {
-      await deliverPeriodicPickerFullToEntry(rpc.channelOrchestrator, entry, executionContextId);
-      return;
-    }
+    if (parsed.action === 'request-settings-panel') { await rpc.channelOrchestrator.deliverSettingsChannelToEntry(entry, executionContextId); return; }
+    if (parsed.action === 'request-home-studio-panel') { await rpc.channelOrchestrator.deliverHomeStudioChannelToEntry(entry, executionContextId); return; }
+    if (parsed.action === 'request-periodic-picker') { await deliverPeriodicPickerFullToEntry(rpc.channelOrchestrator, entry, executionContextId); return; }
     const updated =
       parsed.action === 'patch-batch' && parsed.entries && typeof parsed.entries === 'object'
         ? rpc.channelOrchestrator.updateConfigBatch(parsed.entries)

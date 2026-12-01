@@ -43,11 +43,9 @@ const HOST_PREFIX_ALLOWLIST = F({
 });
 
 export const CLASSIC_THEME_MANIFEST = F({
-  id: 'classic', kind: 'theme', name: 'Obsidian Classic', version: '1.0.0', minPrismVersion: '1.0.9',
-  license: 'GPL-3.0-only', builtin: true,
+  id: 'classic', kind: 'theme', name: 'Obsidian Classic', version: '1.0.0', minPrismVersion: '1.0.9', license: 'GPL-3.0-only', builtin: true,
   capabilities: F({ palette: true, lightPreset: true, darkAura: true, accentTone: true, cornerStyle: true, logoInk: true }),
 });
-
 export const WALLPAPER_SCENE_ENGINE_PACK = F({
   id: 'wallpaper-scene-engine', kind: 'engine-dlc', name: 'Wallpaper 场景引擎', version: '1.0.0', minPrismVersion: '1.0.9',
   license: 'GPL-3.0-only', highResource: true, platform: 'win32', localBridgeSupported: true,
@@ -56,7 +54,7 @@ export const WALLPAPER_SCENE_ENGINE_PACK = F({
 export const BUILTIN_DLC_CATALOG = F([WALLPAPER_SCENE_ENGINE_PACK]);
 
 const fail = (error, extra) => (extra ? { ok: false, error, ...extra } : { ok: false, error });
-const sha256Hex = (buf) => crypto.createHash('sha256').update(buf).digest('hex').toLowerCase();
+const sha256Hex = (b) => crypto.createHash('sha256').update(b).digest('hex').toLowerCase();
 const compareSemver = (a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
 const normCmp = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
 const strT = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -64,18 +62,14 @@ const isObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
 const rmTree = (p) => { if (p) try { fs.rmSync(p, { recursive: true, force: true }); } catch {} };
 const cancelRes = async (r) => { try { await r?.body?.cancel?.(); } catch {} };
 const cloneClassic = () => ({ ...CLASSIC_THEME_MANIFEST, capabilities: { ...CLASSIC_THEME_MANIFEST.capabilities } });
-const isWithinDir = (cand, root, allowEq = false) => {
-  const c = normCmp(cand), r = normCmp(root);
-  return c === r ? allowEq : c.startsWith(r.endsWith(path.sep) ? r : r + path.sep);
-};
-const INSTALL_STATUS = new Map();
-const INFLIGHT_INSTALLS = new Map();
+const isWithinDir = (cand, root, allowEq = false) => { const c = normCmp(cand), r = normCmp(root); return c === r ? allowEq : c.startsWith(r.endsWith(path.sep) ? r : r + path.sep); };
+const INSTALL_STATUS = new Map(), INFLIGHT_INSTALLS = new Map(), PACK_EPOCHS = new Map();
+const bumpEpoch = (k) => { const n = (PACK_EPOCHS.get(k) || 0) + 1; PACK_EPOCHS.set(k, n); return n; };
+const abortInflight = (k) => { const inf = INFLIGHT_INSTALLS.get(k); if (inf) try { inf.ac.abort(); } catch {} return inf; };
 const statusKey = (id, opts) => `${normCmp(resolveDlcDir(opts))}::${id}`;
-const setInstallState = (key, id, phase, receivedBytes = 0, totalBytes = 0, percent = 0, error = '', onProg = null) => {
-  const rec = { id, phase, receivedBytes: Math.max(0, Number(receivedBytes) || 0), totalBytes: Math.max(0, Number(totalBytes) || 0), percent: Math.max(0, Math.min(100, Math.round(Number(percent) || 0))), error: String(error || '') };
-  INSTALL_STATUS.set(key, rec);
-  if (typeof onProg === 'function') try { onProg({ ok: true, ...rec }); } catch {}
-  return rec;
+const setInstallState = (key, id, phase, rec = 0, tot = 0, pct = 0, error = '', onProg = null) => {
+  const r = { id, phase, receivedBytes: Math.max(0, Number(rec) || 0), totalBytes: Math.max(0, Number(tot) || 0), percent: Math.max(0, Math.min(100, Math.round(Number(pct) || 0))), error: String(error || '') };
+  INSTALL_STATUS.set(key, r); if (typeof onProg === 'function') try { onProg({ ok: true, ...r }); } catch {} return r;
 };
 
 let cachedPrismVer = null;
@@ -253,36 +247,29 @@ export function parseSafeZipBuffer(z, { maxBytes = MAX_DLC_UNCOMPRESSED_BYTES, m
 
 export function validateDlcPackManifest(raw, { expectedPackId = null, currentPrismVersion = null } = {}) {
   if (!isObj(raw)) return fail('invalid_manifest_object');
-  const id = strT(raw.id);
-  if (!DLC_PACK_ID_RE.test(id) || id === 'classic') return fail('invalid_pack_id');
+  const id = strT(raw.id); if (!DLC_PACK_ID_RE.test(id) || id === 'classic') return fail('invalid_pack_id');
   if (expectedPackId && id !== String(expectedPackId).trim()) return fail('pack_id_mismatch');
-  const version = strT(raw.version);
-  if (!parseSemverCore(version)) return fail('invalid_pack_version');
-  const minPrismVersion = strT(raw.minPrismVersion), minCore = parseSemverCore(minPrismVersion);
-  if (!minCore) return fail('invalid_min_prism_version');
-  const curVer = getCurrentPrismVersion(currentPrismVersion), curCore = parseSemverCore(curVer);
-  if (curCore && compareSemver(curCore, minCore) < 0) return fail('prism_version_too_old', { required: minPrismVersion, current: curVer });
-  const license = strT(raw.license);
-  if (!license || license.length > 80) return fail('invalid_pack_license');
-  const name = raw.name !== undefined ? String(raw.name).trim() : id;
-  if (!name || name.length > 120) return fail('invalid_pack_name');
-  const kind = strT(raw.kind) || 'pack', description = strT(raw.description).slice(0, 500);
-  const upstream = strT(raw.upstream).slice(0, 160), repository = strT(raw.repository).slice(0, 200), platform = strT(raw.platform).slice(0, 32);
-  const highResource = raw.highResource !== undefined ? !!raw.highResource : undefined;
-  const localBridgeSupported = raw.localBridgeSupported !== undefined ? !!raw.localBridgeSupported : undefined;
-  let capabilities = null;
+  const version = strT(raw.version); if (!parseSemverCore(version)) return fail('invalid_pack_version');
+  const minV = strT(raw.minPrismVersion), minCore = parseSemverCore(minV); if (!minCore) return fail('invalid_min_prism_version');
+  const curV = getCurrentPrismVersion(currentPrismVersion), curCore = parseSemverCore(curV);
+  if (curCore && compareSemver(curCore, minCore) < 0) return fail('prism_version_too_old', { required: minV, current: curV });
+  const lic = strT(raw.license); if (!lic || lic.length > 80) return fail('invalid_pack_license');
+  const name = raw.name !== undefined ? String(raw.name).trim() : id; if (!name || name.length > 120) return fail('invalid_pack_name');
+  const kind = strT(raw.kind) || 'pack', desc = strT(raw.description).slice(0, 500), up = strT(raw.upstream).slice(0, 160), repo = strT(raw.repository).slice(0, 200), plat = strT(raw.platform).slice(0, 32);
+  const hi = raw.highResource !== undefined ? !!raw.highResource : undefined, lb = raw.localBridgeSupported !== undefined ? !!raw.localBridgeSupported : undefined;
+  let cap = null;
   if (raw.capabilities !== undefined) {
     if (!isObj(raw.capabilities)) return fail('invalid_theme_capabilities');
-    capabilities = Object.fromEntries(THEME_CAP_KEYS.map((k) => [k, !!raw.capabilities[k]]));
+    cap = Object.fromEntries(THEME_CAP_KEYS.map((k) => [k, !!raw.capabilities[k]]));
   }
-  if ((/prism-periodic-console/i.test(upstream) || /prism-periodic-console/i.test(repository)) && !/^GPL-3\.0/i.test(license)) return fail('gpl3_license_required');
+  if ((/prism-periodic-console/i.test(up) || /prism-periodic-console/i.test(repo)) && !/^GPL-3\.0/i.test(lic)) return fail('gpl3_license_required');
   return {
     ok: true,
     manifest: {
-      id, kind, name, version, minPrismVersion, license,
-      ...(highResource !== undefined ? { highResource } : {}), ...(platform ? { platform } : {}),
-      ...(localBridgeSupported !== undefined ? { localBridgeSupported } : {}), ...(description ? { description } : {}),
-      ...(upstream ? { upstream } : {}), ...(repository ? { repository } : {}), ...(capabilities ? { capabilities } : {}),
+      id, kind, name, version, minPrismVersion: minV, license: lic,
+      ...(hi !== undefined ? { highResource: hi } : {}), ...(plat ? { platform: plat } : {}),
+      ...(lb !== undefined ? { localBridgeSupported: lb } : {}), ...(desc ? { description: desc } : {}),
+      ...(up ? { upstream: up } : {}), ...(repo ? { repository: repo } : {}), ...(cap ? { capabilities: cap } : {}),
     },
   };
 }
@@ -310,51 +297,44 @@ function getHeaderVal(headers, name) {
   return '';
 }
 
-async function readResWithLimit(res, maxBytes, onProgress = null) {
+async function readResWithLimit(res, maxBytes, onProg = null) {
   const cl = Number(getHeaderVal(res.headers, 'content-length')), hint = Number.isFinite(cl) && cl > 0 ? cl : 0;
   if (Number.isFinite(cl) && cl > maxBytes) { await cancelRes(res); throw new Error('payload_too_large'); }
   if (res.body && typeof res.body.getReader === 'function') {
-    const reader = res.body.getReader(), chunks = [];
-    let total = 0;
+    const reader = res.body.getReader(), chunks = []; let total = 0;
     try {
       while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
+        const { done, value } = await reader.read(); if (done) break;
         const buf = Buffer.from(value);
         if ((total += buf.byteLength) > maxBytes) { try { await reader.cancel(); } catch {} throw new Error('payload_too_large'); }
-        chunks.push(buf);
-        if (typeof onProgress === 'function') onProgress(total, hint);
+        chunks.push(buf); if (typeof onProg === 'function') onProg(total, hint);
       }
     } finally { try { reader.releaseLock(); } catch {} }
     return Buffer.concat(chunks, total);
   }
   if (typeof res.arrayBuffer === 'function') {
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.byteLength > maxBytes) throw new Error('payload_too_large');
-    if (typeof onProgress === 'function') onProgress(buf.byteLength, hint || buf.byteLength);
+    const buf = Buffer.from(await res.arrayBuffer()); if (buf.byteLength > maxBytes) throw new Error('payload_too_large');
+    if (typeof onProg === 'function') onProg(buf.byteLength, hint || buf.byteLength);
     return buf;
   }
   throw new Error('unsupported_response_body');
 }
 
-async function safeTrustedFetch(rawUrl, opts = {}, redirectCount = 0) {
-  const fetchFn = opts.fetchFn || globalThis.fetch;
-  if (typeof fetchFn !== 'function') throw new Error('fetch_unavailable');
-  if (!isTrustedDlcUrl(rawUrl, { allowRedirectCdn: redirectCount > 0 })) throw new Error(redirectCount > 0 ? 'untrusted_redirect_url' : 'untrusted_dlc_url');
-  const safety = await verifyOutboundUrlSafety(rawUrl, { dnsLookup: opts.dnsLookup, skipDnsLookup: !!opts.skipDnsLookup, allowUnresolvedForProxy: !!opts.allowUnresolvedForProxy });
-  if (!safety?.ok || safety.loopback) throw new Error('blocked_outbound_url');
-  const signal = opts.signal || (typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(Math.max(500, Number(opts.timeoutMs) || 15_000)) : undefined);
-  const res = await fetchFn(rawUrl, { method: 'GET', headers: opts.headers || { 'User-Agent': UA }, ...(signal ? { signal } : {}), redirect: 'manual' });
+async function safeTrustedFetch(rawUrl, opts = {}, rc = 0) {
+  const fetchFn = opts.fetchFn || globalThis.fetch; if (typeof fetchFn !== 'function') throw new Error('fetch_unavailable');
+  if (!isTrustedDlcUrl(rawUrl, { allowRedirectCdn: rc > 0 })) throw new Error(rc > 0 ? 'untrusted_redirect_url' : 'untrusted_dlc_url');
+  const sf = await verifyOutboundUrlSafety(rawUrl, { dnsLookup: opts.dnsLookup, skipDnsLookup: !!opts.skipDnsLookup, allowUnresolvedForProxy: !!opts.allowUnresolvedForProxy });
+  if (!sf?.ok || sf.loopback) throw new Error('blocked_outbound_url');
+  const sig = opts.signal || (typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(Math.max(500, Number(opts.timeoutMs) || 15_000)) : undefined);
+  const res = await fetchFn(rawUrl, { method: 'GET', headers: opts.headers || { 'User-Agent': UA }, ...(sig ? { signal: sig } : {}), redirect: 'manual' });
   if ([301, 302, 303, 307, 308].includes(Number(res?.status || 0))) {
-    await cancelRes(res);
-    if (redirectCount >= MAX_REDIRECTS) throw new Error('too_many_redirects');
+    await cancelRes(res); if (rc >= MAX_REDIRECTS) throw new Error('too_many_redirects');
     const loc = getHeaderVal(res.headers, 'location').trim();
     if (!loc || (/^https?:\/\//i.test(loc) && EXPLICIT_PORT_RE.test(loc))) throw new Error('untrusted_redirect_url');
-    let nextUrl;
-    try { nextUrl = new URL(loc, rawUrl).toString(); } catch { throw new Error('untrusted_redirect_url'); }
+    let nextUrl; try { nextUrl = new URL(loc, rawUrl).toString(); } catch { throw new Error('untrusted_redirect_url'); }
     const nh = { ...(opts.headers || {}) };
     for (const h of ['Authorization', 'authorization', 'Cookie', 'cookie']) delete nh[h];
-    return safeTrustedFetch(nextUrl, { ...opts, headers: nh }, redirectCount + 1);
+    return safeTrustedFetch(nextUrl, { ...opts, headers: nh }, rc + 1);
   }
   return res;
 }
@@ -362,47 +342,39 @@ async function safeTrustedFetch(rawUrl, opts = {}, redirectCount = 0) {
 function calcDirSizeSafe(dirPath, rootDir) {
   let total = 0;
   const walk = (cur) => {
-    let items;
-    try { items = fs.readdirSync(cur, { withFileTypes: true }); } catch { return; }
+    let items; try { items = fs.readdirSync(cur, { withFileTypes: true }); } catch { return; }
     for (const ent of items) {
       if (ent.isSymbolicLink?.()) continue;
-      const abs = path.join(cur, ent.name);
-      if (!isWithinDir(abs, rootDir, false)) continue;
+      const abs = path.join(cur, ent.name); if (!isWithinDir(abs, rootDir, false)) continue;
       try { const st = fs.lstatSync(abs); if (!st.isSymbolicLink()) st.isDirectory() ? walk(abs) : (st.isFile() && (total += st.size)); } catch {}
     }
   };
-  walk(dirPath);
-  return total;
+  walk(dirPath); return total;
 }
 
 function readPackMetaLocal(targetDir) {
   try {
-    const p = path.join(targetDir, '.dlc-meta.json');
-    if (!fs.existsSync(p)) return null;
-    assertNoSymlink(p);
-    const st = fs.lstatSync(p);
+    const p = path.join(targetDir, '.dlc-meta.json'); if (!fs.existsSync(p)) return null;
+    assertNoSymlink(p); const st = fs.lstatSync(p);
     if (!st.isFile() || st.isSymbolicLink() || st.size > 65536) return null;
     const obj = JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, ''));
     return isObj(obj) ? obj : null;
   } catch { return null; }
 }
 
-function listInstalledPacksLocal(dlcDir, currentPrismVersion = null) {
-  const list = [];
-  if (!fs.existsSync(dlcDir)) return list;
-  let ents;
-  try { assertNoSymlink(dlcDir, { expectDir: true }); ents = fs.readdirSync(dlcDir, { withFileTypes: true }); } catch { return list; }
+function listInstalledPacksLocal(dlcDir, curVer = null) {
+  const list = []; if (!fs.existsSync(dlcDir)) return list;
+  let ents; try { assertNoSymlink(dlcDir, { expectDir: true }); ents = fs.readdirSync(dlcDir, { withFileTypes: true }); } catch { return list; }
   for (const ent of ents) {
     if (!ent?.name || ent.name.startsWith('.') || !DLC_PACK_ID_RE.test(ent.name) || ent.isSymbolicLink?.()) continue;
     try {
-      const { targetDir, exists } = resolveSafePackTarget(dlcDir, ent.name);
-      if (!exists) continue;
-      const mPath = path.join(targetDir, 'manifest.json'), mSt = fs.lstatSync(mPath);
-      if (!mSt.isFile() || mSt.isSymbolicLink() || mSt.size > MAX_DLC_MANIFEST_BYTES) continue;
-      const check = validateDlcPackManifest(JSON.parse(fs.readFileSync(mPath, 'utf8')), { expectedPackId: ent.name, currentPrismVersion });
-      if (check.ok) {
+      const { targetDir, exists } = resolveSafePackTarget(dlcDir, ent.name); if (!exists) continue;
+      const mp = path.join(targetDir, 'manifest.json'), mst = fs.lstatSync(mp);
+      if (!mst.isFile() || mst.isSymbolicLink() || mst.size > MAX_DLC_MANIFEST_BYTES) continue;
+      const chk = validateDlcPackManifest(JSON.parse(fs.readFileSync(mp, 'utf8')), { expectedPackId: ent.name, currentPrismVersion: curVer });
+      if (chk.ok) {
         const meta = readPackMetaLocal(targetDir), mode = strT(meta?.mode) || null;
-        list.push({ ...check.manifest, installed: true, removable: true, source: strT(meta?.source) || 'local', ...(mode ? { mode } : {}), installDir: targetDir, sizeBytes: calcDirSizeSafe(targetDir, targetDir) });
+        list.push({ ...chk.manifest, installed: true, removable: true, source: strT(meta?.source) || 'local', ...(mode ? { mode } : {}), installDir: targetDir, sizeBytes: calcDirSizeSafe(targetDir, targetDir) });
       }
     } catch {}
   }
@@ -451,37 +423,31 @@ function atomicExtractZipEntries(entries, manifest, dlcDir, meta = {}) {
 }
 
 export function installVerifiedZipBuffer(zipBuf, opts = {}) {
-  const actualSha = Buffer.isBuffer(zipBuf) ? sha256Hex(zipBuf) : '';
-  const shaMatch = (v) => SHA256_HEX_RE.test(strT(v)) && actualSha === strT(v).toLowerCase();
-  const hasStrongSha = Boolean(opts.sha256Verified === true || (opts.source === 'remote' && shaMatch(opts.sha256)) || shaMatch(opts.expectedSha256));
-  const reqBin = opts.allowEngineBinaries === true;
+  const actualSha = Buffer.isBuffer(zipBuf) ? sha256Hex(zipBuf) : '', shaMatch = (v) => SHA256_HEX_RE.test(strT(v)) && actualSha === strT(v).toLowerCase();
+  const hasStrongSha = Boolean(opts.sha256Verified === true || (opts.source === 'remote' && shaMatch(opts.sha256)) || shaMatch(opts.expectedSha256)), reqBin = opts.allowEngineBinaries === true;
   const parsed = parseSafeZipBuffer(zipBuf, { maxBytes: opts.maxBytes || MAX_DLC_UNCOMPRESSED_BYTES, maxFiles: opts.maxFiles || MAX_DLC_FILE_COUNT, allowEngineBinaries: reqBin });
   if (!parsed.ok) return parsed;
   const mEnt = parsed.entries.find((e) => e.path === 'manifest.json');
   if (!mEnt) return fail('missing_pack_manifest');
-  let rawManifest;
-  try { rawManifest = JSON.parse(mEnt.data.toString('utf8').replace(/^\uFEFF/, '')); } catch { return fail('invalid_manifest_json'); }
+  let rawManifest; try { rawManifest = JSON.parse(mEnt.data.toString('utf8').replace(/^\uFEFF/, '')); } catch { return fail('invalid_manifest_json'); }
   const check = validateDlcPackManifest(rawManifest, { expectedPackId: opts.expectedPackId || null, currentPrismVersion: opts.currentPrismVersion || null });
   if (!check.ok) return check;
-  const engineOk = check.manifest.kind === 'engine-dlc' || (opts.expectedPackId === WALLPAPER_SCENE_ENGINE_PACK.id && check.manifest.id === WALLPAPER_SCENE_ENGINE_PACK.id && hasStrongSha);
-  if (reqBin && !engineOk) {
-    for (const ent of parsed.entries) {
-      const rc = validateZipEntryPath(ent.path, { isDir: false, allowEngineBinaries: false });
-      if (!rc.ok) return fail(rc.error, { file: ent.path, ext: rc.ext });
-    }
-  }
-  return atomicExtractZipEntries(parsed.entries, check.manifest, resolveDlcDir(opts), { source: opts.source || 'offline', sha256: opts.sha256 || actualSha, totalBytes: parsed.totalBytes });
+  const dlcDir = resolveDlcDir(opts);
+  if (opts.source !== 'remote') { const k = `${normCmp(dlcDir)}::${check.manifest.id}`; bumpEpoch(k); abortInflight(k); }
+  const engOk = check.manifest.kind === 'engine-dlc' || (opts.expectedPackId === WALLPAPER_SCENE_ENGINE_PACK.id && check.manifest.id === WALLPAPER_SCENE_ENGINE_PACK.id && hasStrongSha);
+  if (reqBin && !engOk) for (const ent of parsed.entries) { const rc = validateZipEntryPath(ent.path, { isDir: false, allowEngineBinaries: false }); if (!rc.ok) return fail(rc.error, { file: ent.path, ext: rc.ext }); }
+  return atomicExtractZipEntries(parsed.entries, check.manifest, dlcDir, { source: opts.source || 'offline', sha256: opts.sha256 || actualSha, totalBytes: parsed.totalBytes });
 }
 
 export function installLocalEngineDlc(packId = WALLPAPER_SCENE_ENGINE_PACK.id, opts = {}) {
-  const id = strT(packId) || WALLPAPER_SCENE_ENGINE_PACK.id;
+  const id = strT(packId) || WALLPAPER_SCENE_ENGINE_PACK.id, platform = opts.platform ?? process.platform;
   if (!DLC_PACK_ID_RE.test(id)) return fail('invalid_pack_id');
   if (id !== WALLPAPER_SCENE_ENGINE_PACK.id) return fail('unsupported_local_engine_dlc');
-  const platform = opts.platform ?? process.platform;
   if (platform !== 'win32') return fail('unsupported_platform', { platform, requiredPlatform: 'win32' });
   const check = validateDlcPackManifest({ ...WALLPAPER_SCENE_ENGINE_PACK }, { expectedPackId: id, currentPrismVersion: opts.currentPrismVersion || null });
   if (!check.ok) return check;
   const dlcDir = resolveDlcDir(opts), key = `${normCmp(dlcDir)}::${id}`;
+  bumpEpoch(key); abortInflight(key);
   let realDlc, targetDir, targetExists;
   try { ({ realDlc, targetDir, exists: targetExists } = resolveSafePackTarget(dlcDir, id, { createDlcDir: true })); } catch (e) { return fail(String(e?.message || 'target_stat_failed')); }
   const mText = `${JSON.stringify(check.manifest, null, 2)}\n`, mBytes = Buffer.byteLength(mText, 'utf8');
@@ -490,10 +456,8 @@ export function installLocalEngineDlc(packId = WALLPAPER_SCENE_ENGINE_PACK.id, o
   try {
     if (targetExists) {
       const mPath = path.join(targetDir, 'manifest.json'), metaPath = path.join(targetDir, '.dlc-meta.json');
-      if (fs.existsSync(mPath)) assertNoSymlink(mPath);
-      if (fs.existsSync(metaPath)) assertNoSymlink(metaPath);
-      writeFileAtomicSync(mPath, mText, { mode: 0o600 });
-      writeFileAtomicSync(metaPath, metaText, { mode: 0o600 });
+      if (fs.existsSync(mPath)) assertNoSymlink(mPath); if (fs.existsSync(metaPath)) assertNoSymlink(metaPath);
+      writeFileAtomicSync(mPath, mText, { mode: 0o600 }); writeFileAtomicSync(metaPath, metaText, { mode: 0o600 });
     } else {
       stagingDir = path.join(dlcDir, `.staging-${id}-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
       fs.mkdirSync(stagingDir, { mode: 0o700 });
@@ -506,11 +470,8 @@ export function installLocalEngineDlc(packId = WALLPAPER_SCENE_ENGINE_PACK.id, o
     return { ok: true, id, version: check.manifest.version, mode: 'local-we-bridge', manifest: check.manifest, installDir: targetDir };
   } catch (err) {
     const code = String(err?.message || 'local_engine_dlc_install_failed');
-    setInstallState(key, id, 'error', 0, mBytes, 0, code);
-    return fail(code);
-  } finally {
-    rmTree(stagingDir);
-  }
+    setInstallState(key, id, 'error', 0, mBytes, 0, code); return fail(code);
+  } finally { rmTree(stagingDir); }
 }
 
 const buildBuiltinCatalogPack = (bp, loc) => ({ ...bp, version: loc?.version || bp.version, installed: !!loc, installedVersion: loc?.version || null, removable: !!loc, mode: loc?.mode || (loc ? 'installed' : null), sizeBytes: loc?.sizeBytes || 0, ...(loc?.installDir ? { installDir: loc.installDir } : {}) });
@@ -524,37 +485,32 @@ async function fetchRemoteCatalog(manifestUrl, opts = {}) {
 }
 
 export async function getDlcState(opts = {}) {
-  const show = opts.showDownloadableContent !== false, dlcDir = resolveDlcDir(opts), installed = listInstalledPacksLocal(dlcDir, opts.currentPrismVersion || null);
-  if (!show) return { ok: true, offline: false, showDownloadableContent: false, remoteFetched: false, dlcDir, packs: installed, installed };
-  const localMap = new Map(installed.map((p) => [p.id, p])), builtinMap = new Map(BUILTIN_DLC_CATALOG.map((p) => [p.id, p]));
-  const str = (a, b, c = '') => (typeof a === 'string' && a ? a : b || c);
+  const show = opts.showDownloadableContent !== false, dlcDir = resolveDlcDir(opts), inst = listInstalledPacksLocal(dlcDir, opts.currentPrismVersion || null);
+  if (!show) return { ok: true, offline: false, showDownloadableContent: false, remoteFetched: false, dlcDir, packs: inst, installed: inst };
+  const lMap = new Map(inst.map((p) => [p.id, p])), bMap = new Map(BUILTIN_DLC_CATALOG.map((p) => [p.id, p])), s = (a, b, c = '') => (typeof a === 'string' && a ? a : b || c);
   try {
-    const catalog = await fetchRemoteCatalog(opts.manifestUrl || DLC_MANIFEST_URL, opts), merged = [], seen = new Set();
-    for (const item of catalog.packs) {
-      const id = strT(item?.id);
-      if (!DLC_PACK_ID_RE.test(id) || id === 'classic' || seen.has(id)) continue;
-      seen.add(id);
-      const loc = localMap.get(id), bp = builtinMap.get(id);
-      const hr = item.highResource !== undefined ? !!item.highResource : (loc?.highResource ?? bp?.highResource);
-      const plat = str(strT(item.platform), loc?.platform, bp?.platform);
-      const lb = item.localBridgeSupported !== undefined ? !!item.localBridgeSupported : (loc?.localBridgeSupported ?? bp?.localBridgeSupported);
-      merged.push({
-        id, kind: str(item.kind, loc?.kind, bp?.kind || 'pack'), name: str(item.name, loc?.name, bp?.name || id),
-        version: str(item.version, loc?.version, bp?.version), minPrismVersion: str(item.minPrismVersion, loc?.minPrismVersion, bp?.minPrismVersion),
-        license: str(item.license, loc?.license, bp?.license), description: str(item.description, loc?.description, bp?.description),
-        url: typeof item.url === 'string' ? item.url : '', sha256: typeof item.sha256 === 'string' ? item.sha256.toLowerCase() : '',
+    const cat = await fetchRemoteCatalog(opts.manifestUrl || DLC_MANIFEST_URL, opts), mrg = [], seen = new Set();
+    for (const it of cat.packs) {
+      const id = strT(it?.id); if (!DLC_PACK_ID_RE.test(id) || id === 'classic' || seen.has(id)) continue; seen.add(id);
+      const loc = lMap.get(id), bp = bMap.get(id), hr = it.highResource !== undefined ? !!it.highResource : (loc?.highResource ?? bp?.highResource);
+      const plat = s(strT(it.platform), loc?.platform, bp?.platform), lb = it.localBridgeSupported !== undefined ? !!it.localBridgeSupported : (loc?.localBridgeSupported ?? bp?.localBridgeSupported);
+      mrg.push({
+        id, kind: s(it.kind, loc?.kind, bp?.kind || 'pack'), name: s(it.name, loc?.name, bp?.name || id),
+        version: s(it.version, loc?.version, bp?.version), minPrismVersion: s(it.minPrismVersion, loc?.minPrismVersion, bp?.minPrismVersion),
+        license: s(it.license, loc?.license, bp?.license), description: s(it.description, loc?.description, bp?.description),
+        url: typeof it.url === 'string' ? it.url : '', sha256: typeof it.sha256 === 'string' ? it.sha256.toLowerCase() : '',
         ...(hr !== undefined ? { highResource: hr } : {}), ...(plat ? { platform: plat } : {}), ...(lb !== undefined ? { localBridgeSupported: lb } : {}),
-        ...(loc?.mode ? { mode: loc.mode } : {}), installed: !!loc, installedVersion: loc?.version || null, removable: !!loc, sizeBytes: loc?.sizeBytes || Number(item.sizeBytes) || 0,
+        ...(loc?.mode ? { mode: loc.mode } : {}), installed: !!loc, installedVersion: loc?.version || null, removable: !!loc, sizeBytes: loc?.sizeBytes || Number(it.sizeBytes) || 0,
       });
     }
-    for (const bp of BUILTIN_DLC_CATALOG) if (!seen.has(bp.id)) { seen.add(bp.id); merged.push(buildBuiltinCatalogPack(bp, localMap.get(bp.id))); }
-    for (const loc of installed) if (!seen.has(loc.id)) merged.push(loc);
-    return { ok: true, offline: false, showDownloadableContent: true, remoteFetched: true, dlcDir, packs: merged, installed };
+    for (const bp of BUILTIN_DLC_CATALOG) if (!seen.has(bp.id)) { seen.add(bp.id); mrg.push(buildBuiltinCatalogPack(bp, lMap.get(bp.id))); }
+    for (const loc of inst) if (!seen.has(loc.id)) mrg.push(loc);
+    return { ok: true, offline: false, showDownloadableContent: true, remoteFetched: true, dlcDir, packs: mrg, installed: inst };
   } catch {
-    const offlinePacks = [], seen = new Set();
-    for (const loc of installed) { seen.add(loc.id); const bp = builtinMap.get(loc.id); offlinePacks.push(bp ? buildBuiltinCatalogPack(bp, loc) : loc); }
-    for (const bp of BUILTIN_DLC_CATALOG) if (!seen.has(bp.id)) { seen.add(bp.id); offlinePacks.push(buildBuiltinCatalogPack(bp, null)); }
-    return { ok: true, offline: true, showDownloadableContent: true, remoteFetched: false, dlcDir, packs: offlinePacks, installed };
+    const off = [], seen = new Set();
+    for (const loc of inst) { seen.add(loc.id); const bp = bMap.get(loc.id); off.push(bp ? buildBuiltinCatalogPack(bp, loc) : loc); }
+    for (const bp of BUILTIN_DLC_CATALOG) if (!seen.has(bp.id)) { seen.add(bp.id); off.push(buildBuiltinCatalogPack(bp, null)); }
+    return { ok: true, offline: true, showDownloadableContent: true, remoteFetched: false, dlcDir, packs: off, installed: inst };
   }
 }
 
@@ -566,52 +522,47 @@ export function getInstallStatus(packId = WALLPAPER_SCENE_ENGINE_PACK.id, opts =
 }
 
 export async function installRemotePack(packId, opts = {}) {
-  const id = strT(packId);
-  if (!DLC_PACK_ID_RE.test(id) || id === 'classic') return fail('invalid_pack_id');
-  const key = statusKey(id, opts);
-  if (INFLIGHT_INSTALLS.has(key)) return INFLIGHT_INSTALLS.get(key);
+  const id = strT(packId); if (!DLC_PACK_ID_RE.test(id) || id === 'classic') return fail('invalid_pack_id');
+  const key = statusKey(id, opts); if (INFLIGHT_INSTALLS.has(key)) return INFLIGHT_INSTALLS.get(key).promise;
+  const myEp = PACK_EPOCHS.get(key) || 0, ac = new AbortController();
+  const sig = opts.signal && AbortSignal.any ? AbortSignal.any([opts.signal, ac.signal]) : (opts.signal || ac.signal);
+  const can = () => ac.signal.aborted || (PACK_EPOCHS.get(key) || 0) !== myEp;
   const run = (async () => {
-    const onP = opts.onProgress;
-    let packMeta = opts.packMeta && typeof opts.packMeta === 'object' ? opts.packMeta : null;
-    let tot = Number(packMeta?.sizeBytes) || 0, rec = 0;
+    const onP = opts.onProgress; let pm = isObj(opts.packMeta) ? opts.packMeta : null, tot = Number(pm?.sizeBytes) || 0, rec = 0;
     const upd = (ph, r = rec, t = tot, pct = 0, err = '') => { rec = r; tot = t; setInstallState(key, id, ph, r, t, pct, err, onP); };
-    const abort = (code, extra) => { upd('error', rec, tot, tot > 0 ? Math.round((rec * 100) / tot) : 0, code); return fail(code, extra); };
+    const abt = (code, ex) => { upd('error', rec, tot, tot > 0 ? Math.round((rec * 100) / tot) : 0, code); return fail(code, ex); };
     upd('connecting', 0, tot, 0);
-    if (!packMeta) {
-      try {
-        const catalog = await fetchRemoteCatalog(opts.manifestUrl || DLC_MANIFEST_URL, opts);
-        packMeta = catalog.packs.find((p) => strT(p?.id) === id) || null;
-      } catch (err) { return abort(String(err?.message || 'manifest_fetch_failed')); }
+    if (!pm) {
+      try { pm = (await fetchRemoteCatalog(opts.manifestUrl || DLC_MANIFEST_URL, { ...opts, signal: sig })).packs.find((p) => strT(p?.id) === id) || null; }
+      catch (err) { return abt(can() ? 'install_cancelled' : String(err?.message || 'manifest_fetch_failed')); }
     }
-    if (!packMeta) return abort('pack_not_found');
-    tot = Number(packMeta.sizeBytes) || tot;
-    const packUrl = strT(packMeta.url), expectedSha = strT(packMeta.sha256).toLowerCase();
-    if (!isTrustedDlcUrl(packUrl)) return abort('untrusted_dlc_url');
-    if (!SHA256_HEX_RE.test(expectedSha)) return abort('missing_pack_sha256');
-    let zipBuf;
+    if (can()) return abt('install_cancelled');
+    if (!pm) return abt('pack_not_found');
+    tot = Number(pm.sizeBytes) || tot;
+    const u = strT(pm.url), exp = strT(pm.sha256).toLowerCase();
+    if (!isTrustedDlcUrl(u)) return abt('untrusted_dlc_url');
+    if (!SHA256_HEX_RE.test(exp)) return abt('missing_pack_sha256');
+    let zBuf;
     try {
-      const res = await safeTrustedFetch(packUrl, { ...opts, headers: { Accept: 'application/zip, application/octet-stream', 'User-Agent': 'Obsidian-Prism-DlcManager' } });
-      if (!res.ok) { try { await res.body?.cancel?.(); } catch {} return abort(`pack_http_${res.status}`); }
-      const hdrLen = Number(getHeaderVal(res.headers, 'content-length'));
-      if (Number.isFinite(hdrLen) && hdrLen > 0) tot = hdrLen;
+      const res = await safeTrustedFetch(u, { ...opts, signal: sig, headers: { Accept: 'application/zip, application/octet-stream', 'User-Agent': UA } });
+      if (!res.ok) { await cancelRes(res); return abt(`pack_http_${res.status}`); }
+      const hl = Number(getHeaderVal(res.headers, 'content-length')); if (Number.isFinite(hl) && hl > 0) tot = hl;
       upd('downloading', 0, tot, 0);
-      zipBuf = await readResWithLimit(res, MAX_DLC_ZIP_BYTES, (r, h) => {
-        const t = h > 0 ? h : tot;
-        upd('downloading', r, t, t > 0 ? Math.min(100, Math.round((r * 100) / t)) : 0);
+      zBuf = await readResWithLimit(res, MAX_DLC_ZIP_BYTES, (r, h) => {
+        if (!can()) { const t = h > 0 ? h : tot; upd('downloading', r, t, t > 0 ? Math.min(100, Math.round((r * 100) / t)) : 0); }
       });
-    } catch (err) { return abort(String(err?.message || 'pack_fetch_failed')); }
-    const finTot = tot || zipBuf.byteLength;
-    upd('verifying', zipBuf.byteLength, finTot, 100);
-    const actualSha = sha256Hex(zipBuf);
-    if (actualSha !== expectedSha) return abort('sha256_mismatch', { expected: expectedSha, actual: actualSha });
-    upd('extracting', zipBuf.byteLength, finTot, 100);
-    const allowEngineBinaries = packMeta.kind === 'engine-dlc' || id === WALLPAPER_SCENE_ENGINE_PACK.id;
-    const res = installVerifiedZipBuffer(zipBuf, { ...opts, expectedPackId: id, source: 'remote', sha256: actualSha, sha256Verified: true, allowEngineBinaries });
-    if (res.ok) upd('done', zipBuf.byteLength, finTot, 100);
-    else upd('error', zipBuf.byteLength, finTot, 100, res.error || 'dlc_extract_failed');
+    } catch (err) { return abt(can() ? 'install_cancelled' : String(err?.message || 'pack_fetch_failed')); }
+    if (can()) return abt('install_cancelled');
+    const fTot = tot || zBuf.byteLength; upd('verifying', zBuf.byteLength, fTot, 100);
+    const act = sha256Hex(zBuf); if (act !== exp) return abt('sha256_mismatch', { expected: exp, actual: act });
+    if (can()) return abt('install_cancelled');
+    upd('extracting', zBuf.byteLength, fTot, 100);
+    const res = installVerifiedZipBuffer(zBuf, { ...opts, expectedPackId: id, source: 'remote', sha256: act, sha256Verified: true, allowEngineBinaries: pm.kind === 'engine-dlc' || id === WALLPAPER_SCENE_ENGINE_PACK.id });
+    if (can()) { try { const { targetDir, exists } = resolveSafePackTarget(resolveDlcDir(opts), id); if (exists) rmTree(targetDir); } catch {} return abt('install_cancelled'); }
+    upd(res.ok ? 'done' : 'error', zBuf.byteLength, fTot, 100, res.ok ? '' : (res.error || 'dlc_extract_failed'));
     return res;
   })().finally(() => { INFLIGHT_INSTALLS.delete(key); });
-  INFLIGHT_INSTALLS.set(key, run);
+  INFLIGHT_INSTALLS.set(key, { promise: run, ac });
   return run;
 }
 
@@ -640,32 +591,33 @@ export function uninstallPack(packId, opts = {}) {
   const id = strT(packId);
   if (!DLC_PACK_ID_RE.test(id)) return fail('invalid_pack_id', { freedBytes: 0 });
   if (id === 'classic') return fail('cannot_uninstall_builtin', { freedBytes: 0 });
-  const dlcDir = resolveDlcDir(opts);
-  if (!fs.existsSync(dlcDir)) return { ok: true, id, removed: false, freedBytes: 0 };
-  try {
+  const dlcDir = resolveDlcDir(opts), key = `${normCmp(dlcDir)}::${id}`;
+  bumpEpoch(key); const inf = abortInflight(key);
+  const runDone = () => {
+    if (!fs.existsSync(dlcDir)) { INSTALL_STATUS.delete(key); return { ok: true, id, removed: false, freedBytes: 0 }; }
     const { targetDir, exists } = resolveSafePackTarget(dlcDir, id);
-    if (!exists) return { ok: true, id, removed: false, freedBytes: 0 };
+    if (!exists) { INSTALL_STATUS.delete(key); return { ok: true, id, removed: false, freedBytes: 0 }; }
     const before = calcDirSizeSafe(targetDir, targetDir);
-    const done = () => {
+    const fin = () => {
       const after = fs.existsSync(targetDir) ? calcDirSizeSafe(targetDir, targetDir) : 0;
-      if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
-      INSTALL_STATUS.delete(`${normCmp(dlcDir)}::${id}`);
+      rmTree(targetDir); INSTALL_STATUS.delete(key);
       return { ok: true, id, removed: true, freedBytes: Math.max(before, after) };
     };
     const hook = typeof opts.onBeforeUninstall === 'function' ? opts.onBeforeUninstall(id, targetDir) : null;
-    return hook && typeof hook.then === 'function' ? Promise.resolve(hook).then(done).catch((e) => fail(String(e?.message || 'dlc_uninstall_failed'), { freedBytes: 0 })) : done();
+    return hook && typeof hook.then === 'function' ? Promise.resolve(hook).then(fin).catch((e) => fail(String(e?.message || 'dlc_uninstall_failed'), { freedBytes: 0 })) : fin();
+  };
+  try {
+    if (inf) return inf.promise.catch(() => {}).then(runDone).catch((e) => fail(String(e?.message || 'dlc_uninstall_failed'), { freedBytes: 0 }));
+    return runDone();
   } catch (err) { return fail(String(err?.message || 'dlc_uninstall_failed'), { freedBytes: 0 }); }
 }
 
-export function createDlcManagerService(defaultOpts = {}) {
+const cSvc = (f, d) => (a, o = {}) => f(a, { ...d, ...o });
+export function createDlcManagerService(d = {}) {
   return {
-    manifestUrl: defaultOpts.manifestUrl || DLC_MANIFEST_URL,
-    getThemeManifest: (themeId, opts = {}) => getThemeManifest(themeId, { ...defaultOpts, ...opts }),
-    getDlcState: (opts = {}) => getDlcState({ ...defaultOpts, ...opts }),
-    getInstallStatus: (packId, opts = {}) => getInstallStatus(packId, { ...defaultOpts, ...opts }),
-    installRemotePack: (packId, opts = {}) => installRemotePack(packId, { ...defaultOpts, ...opts }),
-    installLocalEngineDlc: (packId, opts = {}) => installLocalEngineDlc(packId, { ...defaultOpts, ...opts }),
-    importOfflineZip: (zipPath, opts = {}) => importOfflineZip(zipPath, { ...defaultOpts, ...opts }),
-    uninstallPack: (packId, opts = {}) => uninstallPack(packId, { ...defaultOpts, ...opts }),
+    manifestUrl: d.manifestUrl || DLC_MANIFEST_URL,
+    getThemeManifest: cSvc(getThemeManifest, d), getDlcState: (o = {}) => getDlcState({ ...d, ...o }),
+    getInstallStatus: cSvc(getInstallStatus, d), installRemotePack: cSvc(installRemotePack, d),
+    installLocalEngineDlc: cSvc(installLocalEngineDlc, d), importOfflineZip: cSvc(importOfflineZip, d), uninstallPack: cSvc(uninstallPack, d),
   };
 }

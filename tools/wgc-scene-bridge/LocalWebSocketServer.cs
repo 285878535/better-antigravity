@@ -410,6 +410,7 @@ internal sealed class LocalWebSocketServer : IDisposable
         private readonly List<(byte[] Payload, bool IsKey)> _videoQueue = new(MaxVideoQueue);
         private readonly SemaphoreSlim _signal = new(0);
         private bool _completed;
+        private bool _waitForKey;
 
         public ClientSession(WebSocket ws)
         {
@@ -421,6 +422,11 @@ internal sealed class LocalWebSocketServer : IDisposable
             lock (_lock)
             {
                 if (_completed) return;
+                if (_waitForKey)
+                {
+                    if (!isKey) return;
+                    _waitForKey = false;
+                }
                 if (_videoQueue.Count >= MaxVideoQueue)
                 {
                     var dropIdx = -1;
@@ -434,11 +440,20 @@ internal sealed class LocalWebSocketServer : IDisposable
                     }
                     if (dropIdx >= 0)
                     {
-                        _videoQueue.RemoveAt(dropIdx);
+                        // 丢弃该 delta 及之后残留的同 GOP delta，避免中间缺帧导致解码花屏/报错
+                        var tailKeep = new List<(byte[] Payload, bool IsKey)>(MaxVideoQueue);
+                        for (var i = 0; i < dropIdx; i++) tailKeep.Add(_videoQueue[i]);
+                        for (var i = dropIdx + 1; i < _videoQueue.Count; i++)
+                        {
+                            if (_videoQueue[i].IsKey) tailKeep.Add(_videoQueue[i]);
+                        }
+                        _videoQueue.Clear();
+                        _videoQueue.AddRange(tailKeep);
+                        if (!isKey) { _waitForKey = true; return; }
                     }
                     else
                     {
-                        if (!isKey) return; // 队列中均为关键帧时，绝不为了普通 delta 帧丢弃关键帧
+                        if (!isKey) return;
                         _videoQueue.RemoveAt(0);
                     }
                 }

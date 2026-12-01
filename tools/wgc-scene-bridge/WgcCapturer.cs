@@ -55,6 +55,7 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
     public long FrameCounter => Interlocked.Read(ref _frameCounter);
     public IntPtr D3D11Device => _d3dDevice;
     public IntPtr D3D11Context => _d3dContext;
+    public long DeviceGeneration => 1;
 
     public bool HasRealFrame
     {

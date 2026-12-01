@@ -288,13 +288,15 @@ test('createLiveSceneController: 等首关键帧、frame.close() 零泄漏、封
   assert.equal(firstFrames, 1);
   assert.equal(drawnFrames, 2);
 
-  // 4) 33ms 鼠标坐标透传节流与 clamp [0,1]
+  // 4) 8ms (120Hz) 鼠标坐标透传节流、尾包补发与 clamp [0,1]
   assert.equal(ctl.sendMouse(1.4, -0.2), true);
   assert.equal(ctl.sendMouse(0.5, 0.5), false);
-  clock.advance(33);
+  clock.advance(8);
+  clock.advance(8);
   assert.equal(ctl.sendMouse(0.25, 0.75), true);
   assert.deepEqual(wsList[0].sent.map((s) => JSON.parse(s)), [
     { type: 'mouse', nx: 1, ny: 0 },
+    { type: 'mouse', nx: 0.5, ny: 0.5 },
     { type: 'mouse', nx: 0.25, ny: 0.75 },
   ]);
 
@@ -304,7 +306,7 @@ test('createLiveSceneController: 等首关键帧、frame.close() 零泄漏、封
   clock.advance(50);
   assert.equal(ctl.sendMouse(0.6, 0.6), false);
   assert.equal(ctl.setPaused(false), true);
-  assert.deepEqual(wsList[0].sent.slice(2).map((s) => JSON.parse(s)), [
+  assert.deepEqual(wsList[0].sent.slice(3).map((s) => JSON.parse(s)), [
     { type: 'pause' },
     { type: 'resume' },
   ]);

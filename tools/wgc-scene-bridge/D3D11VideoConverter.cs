@@ -17,7 +17,8 @@ internal sealed unsafe class D3D11VideoConverter : IDisposable
 
     private IntPtr _vpMft;
     private IntPtr _bgraInputTexture;
-    private IntPtr _nv12OutputTexture;
+    private readonly IntPtr[] _nv12Pool = new IntPtr[4];
+    private int _poolCursor;
     private bool _providesSamples;
     private bool _disposed;
 
@@ -99,9 +100,12 @@ internal sealed unsafe class D3D11VideoConverter : IDisposable
                     CPUAccessFlags = 0,
                     MiscFlags = 0
                 };
-                if (NativeInterop.CreateTexture2D(_d3dDevice, ref nv12Desc, out _nv12OutputTexture) < 0 || _nv12OutputTexture == IntPtr.Zero)
+                for (var i = 0; i < _nv12Pool.Length; i++)
                 {
-                    return false;
+                    if (NativeInterop.CreateTexture2D(_d3dDevice, ref nv12Desc, out _nv12Pool[i]) < 0 || _nv12Pool[i] == IntPtr.Zero)
+                    {
+                        return false;
+                    }
                 }
             }
 
@@ -144,10 +148,12 @@ internal sealed unsafe class D3D11VideoConverter : IDisposable
             if (MediaFoundationInterop.ProcessInput(_vpMft, inSample) < 0) return false;
 
             var odb = new MediaFoundationInterop.MFT_OUTPUT_DATA_BUFFER();
-            if (!_providesSamples && _nv12OutputTexture != IntPtr.Zero)
+            if (!_providesSamples)
             {
+                var outTex = RentFreeNv12Texture();
+                if (outTex == IntPtr.Zero) return false;
                 if (MediaFoundationInterop.MFCreateSample(out callerOutSample) < 0) return false;
-                if (MediaFoundationInterop.MFCreateDXGISurfaceBuffer(ref iidTex, _nv12OutputTexture, 0, false, out callerOutBuf) < 0) return false;
+                if (MediaFoundationInterop.MFCreateDXGISurfaceBuffer(ref iidTex, outTex, 0, false, out callerOutBuf) < 0) return false;
                 if (MediaFoundationInterop.AddBufferToSample(callerOutSample, callerOutBuf) < 0) return false;
                 odb.pSample = callerOutSample;
             }
@@ -191,12 +197,29 @@ internal sealed unsafe class D3D11VideoConverter : IDisposable
         MediaFoundationInterop.SetUInt32(mediaType, MediaFoundationInterop.MF_MT_INTERLACE_MODE, 2);
     }
 
+    private IntPtr RentFreeNv12Texture()
+    {
+        for (var i = 0; i < _nv12Pool.Length; i++)
+        {
+            var idx = (_poolCursor + i) % _nv12Pool.Length;
+            var tex = _nv12Pool[idx];
+            if (tex == IntPtr.Zero) continue;
+            Marshal.AddRef(tex);
+            if (Marshal.Release(tex) == 1)
+            {
+                _poolCursor = (idx + 1) % _nv12Pool.Length;
+                return tex;
+            }
+        }
+        return IntPtr.Zero;
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         MediaFoundationInterop.Release(ref _vpMft);
-        NativeInterop.SafeRelease(ref _nv12OutputTexture);
+        for (var i = 0; i < _nv12Pool.Length; i++) NativeInterop.SafeRelease(ref _nv12Pool[i]);
         NativeInterop.SafeRelease(ref _bgraInputTexture);
     }
 }

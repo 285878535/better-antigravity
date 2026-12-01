@@ -345,12 +345,33 @@ test('Track 2 #3: 关闭总开关、切回本地视频/builtin、clear-media、w
     await svc.handleRpc('select-steam', { workshopId: '3462279189', slot: 'dark' });
     assert.equal(env.wgcRunner.getActiveBridge()?.workshopId, '3462279189');
     const propsInfo = await svc.handleRpc('we-scene-props-get', { workshopId: '3462279189' });
-    makeMp4(path.join(env.dlcDir, 'wallpaper-scene-engine', 'rendered-cache', `3462279189_${propsInfo.propsHash}.mp4`));
-    const baked = await svc.handleRpc('we-scene-switch-mode', { mode: 'baked-loop', workshopId: '3462279189', slot: 'dark' });
+    const bakedPath = path.join(env.dlcDir, 'wallpaper-scene-engine', 'rendered-cache', `3462279189_${propsInfo.propsHash}.mp4`);
+    makeMp4(bakedPath);
+
+    // Codex P1 回归：非活跃 light 槽应用烘焙或无效路径，以及非活跃 light 槽 pick-media / select-recent，绝不误杀 dark 正在运行的 live-scene 桥
+    const stopsBeforeInactive = env.wgcRunner.stopCalls.length;
+    const badApply = await svc.handleRpc('we-scene-apply-baked', { workshopId: '3462279189', bakedPath: path.join(env.tmp, 'missing.mp4'), slot: 'dark' }, { getActiveTheme: () => theme });
+    assert.equal(badApply.ok, false);
+    assert.equal(env.wgcRunner.stopCalls.length, stopsBeforeInactive, '校验失败前绝不可先杀桥');
+    const inactiveBaked = await svc.handleRpc('we-scene-apply-baked', { workshopId: '3462279189', bakedPath, slot: 'light' }, { getActiveTheme: () => theme });
+    assert.equal(inactiveBaked.ok, true);
+    assert.equal(env.wgcRunner.stopCalls.length, stopsBeforeInactive, '编辑非活跃 light 槽应用烘焙绝不可杀 dark 桥');
+    const pickInactive = await svc.handleRpc('pick-media', { slot: 'light', autoEnable: true }, { getActiveTheme: () => theme });
+    // pick-media without mock falls back to manual-input-required; test select-recent instead after saving localVideo to light via save-config
+    assert.ok(pickInactive);
+    await svc.handleRpc('save-config', { slot: 'light', mediaPath: env.localVideo }, { getActiveTheme: () => theme });
+    const lightCfg = svc.getConfigSync('dark');
+    const recId = lightCfg.library?.recent?.[0]?.id;
+    assert.ok(recId);
+    await svc.handleRpc('select-recent', { id: recId, slot: 'light' }, { getActiveTheme: () => theme });
+    assert.equal(env.wgcRunner.stopCalls.length, stopsBeforeInactive, '非活跃 light 槽 select-recent 绝不可杀 dark 桥');
+    assert.equal(env.wgcRunner.getActiveBridge()?.workshopId, '3462279189');
+
+    const baked = await svc.handleRpc('we-scene-switch-mode', { mode: 'baked-loop', workshopId: '3462279189', slot: 'dark' }, { getActiveTheme: () => theme });
     assert.equal(baked.ok, true);
     assert.equal(baked.cached, true);
     assert.equal(env.wgcRunner.standbyCalls.length, 0);
-    assert.equal(env.wgcRunner.stopCalls.length, 4);
+    assert.equal(env.wgcRunner.stopCalls.length, stopsBeforeInactive + 1);
     assert.equal(env.wgcRunner.getActiveBridge(), null);
   } finally {
     await svc.dispose();

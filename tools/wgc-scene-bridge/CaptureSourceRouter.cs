@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 
 namespace ObsidianPrism.WgcBridge;
 
@@ -7,7 +8,9 @@ internal sealed class CaptureSourceRouter : ICaptureSource
     private readonly int _width;
     private readonly int _height;
     private readonly string _mode;
+    private readonly object _switchLock = new();
     private ICaptureSource _active;
+    private long _deviceGeneration = 1;
     private bool _disposed;
 
     public CaptureSourceRouter(string mode, int width, int height)
@@ -25,8 +28,9 @@ internal sealed class CaptureSourceRouter : ICaptureSource
     public bool IsPaused => _active.IsPaused;
     public long FrameCounter => _active.FrameCounter;
     public bool HasRealFrame => _active.HasRealFrame;
-    public IntPtr D3D11Device => _active.D3D11Device;
-    public IntPtr D3D11Context => _active.D3D11Context;
+    public IntPtr D3D11Device { get { lock (_switchLock) return _disposed ? IntPtr.Zero : _active.D3D11Device; } }
+    public IntPtr D3D11Context { get { lock (_switchLock) return _disposed ? IntPtr.Zero : _active.D3D11Context; } }
+    public long DeviceGeneration => Volatile.Read(ref _deviceGeneration);
 
     public event Action? TargetClosed;
     public event Action<long>? FrameReady;
@@ -76,8 +80,19 @@ internal sealed class CaptureSourceRouter : ICaptureSource
     public void PauseCapture() => _active.PauseCapture();
     public bool ResumeCapture(IntPtr fallbackHwnd = default) => _active.ResumeCapture(fallbackHwnd);
     public void ResetFrameState() => _active.ResetFrameState();
-    public bool TryCopyLatestFrame(byte[] destination) => _active.TryCopyLatestFrame(destination);
-    public bool TryCopyLatestGpuTexture(IntPtr dstBgraTexture, out long frameSeq) => _active.TryCopyLatestGpuTexture(dstBgraTexture, out frameSeq);
+    public bool TryCopyLatestFrame(byte[] destination)
+    {
+        lock (_switchLock) return !_disposed && _active.TryCopyLatestFrame(destination);
+    }
+
+    public bool TryCopyLatestGpuTexture(IntPtr dstBgraTexture, out long frameSeq)
+    {
+        lock (_switchLock)
+        {
+            if (_disposed) { frameSeq = 0; return false; }
+            return _active.TryCopyLatestGpuTexture(dstBgraTexture, out frameSeq);
+        }
+    }
 
     public bool TryUsePrintWindowFallback(IntPtr hwnd)
     {
@@ -97,11 +112,19 @@ internal sealed class CaptureSourceRouter : ICaptureSource
 
     private void SwitchToPrintWindow(IntPtr hwnd)
     {
-        Unhook(_active);
-        _active.Dispose();
-        _active = new PrintWindowCapturer(_width, _height);
-        Hook(_active);
-        _active.Start(hwnd);
+        var next = new PrintWindowCapturer(_width, _height);
+        ICaptureSource prev;
+        lock (_switchLock)
+        {
+            if (_disposed) { next.Dispose(); return; }
+            prev = _active;
+            Unhook(prev);
+            _active = next;
+            Interlocked.Increment(ref _deviceGeneration);
+            Hook(next);
+            try { prev.Dispose(); } catch { }
+        }
+        next.Start(hwnd);
     }
 
     private void Hook(ICaptureSource source)

@@ -19,6 +19,7 @@ internal static unsafe class MediaFoundationInterop
     public const uint MFT_MESSAGE_NOTIFY_START_OF_STREAM = 0x10000003;
     public const uint MFT_OUTPUT_STREAM_PROVIDES_SAMPLES = 0x00000100;
     public const uint MF_EVENT_FLAG_NO_WAIT = 0x00000001;
+    public const uint MEError = 2;
     public const uint METransformNeedInput = 601;
     public const uint METransformHaveOutput = 602;
     public const uint METransformDrainComplete = 603;
@@ -280,6 +281,16 @@ internal static unsafe class MediaFoundationInterop
         return hr;
     }
 
+    public static int GetEventStatus(IntPtr mediaEvent, out int status)
+    {
+        var vtable = *(IntPtr**)mediaEvent;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, int*, int>)vtable[35];
+        int st = 0;
+        var hr = fn(mediaEvent, &st);
+        status = st;
+        return hr;
+    }
+
     public static int LockBuffer(IntPtr buffer, out IntPtr data, out uint maxLength, out uint currentLength)
     {
         var vtable = *(IntPtr**)buffer;
@@ -312,6 +323,16 @@ internal static unsafe class MediaFoundationInterop
         var vtable = *(IntPtr**)sample;
         var fn = (delegate* unmanaged[Stdcall]<IntPtr, long, int>)vtable[38];
         return fn(sample, duration);
+    }
+
+    public static int GetBufferCount(IntPtr sample, out uint count)
+    {
+        var vtable = *(IntPtr**)sample;
+        var fn = (delegate* unmanaged[Stdcall]<IntPtr, uint*, int>)vtable[39];
+        uint cnt = 0;
+        var hr = fn(sample, &cnt);
+        count = cnt;
+        return hr;
     }
 
     public static int GetBufferByIndex(IntPtr sample, uint index, out IntPtr buffer)

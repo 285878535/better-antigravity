@@ -9,7 +9,7 @@ import zlib from 'node:zlib';
 import { createRequire } from 'node:module';
 
 import { createSettingsMiniDom } from './helpers/mini-dom.mjs';
-import { installLocalEngineDlc, installRemotePack, getInstallStatus, getDlcState } from '../src/daemon/dlc-manager-service.mjs';
+import { installLocalEngineDlc, installRemotePack, uninstallPack, getInstallStatus, getDlcState } from '../src/daemon/dlc-manager-service.mjs';
 import { executePrismDockAction } from '../src/daemon/prism-dock-rpc.mjs';
 import { ChannelServiceManager } from '../src/daemon/channel-services.mjs';
 import { createWallpaperService } from '../vendor/wallpaper/wallpaper-service.mjs';
@@ -1654,4 +1654,73 @@ test('Wave M (前端): 切槽/关面板清 pendingSceneId 防串槽 + 失败三�
   assert.equal(hC.hostEl.querySelector('[data-testid="prism-wp-dlc-error"]'), null, '重试成功后报错盒必须清除');
   assert.equal(hC.wpCalls.filter((c) => c.action === 'select-steam' && c.payload?.workshopId === '3001').length, 1, '重试成功后必须自动拉起先前锁定的 pendingSceneId');
   hC.dock.destroy();
+});
+
+test('Codex P1 回归：下载途中 uninstallPack 中止并串行阻塞在途 installRemotePack，绝不复活落盘', async () => {
+  const tmp = makeTmp('prism-dlc-race-');
+  const dlcDir = path.join(tmp, 'dlc');
+  const manifest = JSON.stringify({ id: 'wallpaper-scene-engine', kind: 'engine-dlc', name: 'Scene Engine', version: '1.0.0', minPrismVersion: '1.0.9', license: 'GPL-3.0-only' });
+  // minimal valid stored ZIP
+  const buildStoredZip = (files) => {
+    const locals = [], centrals = [];
+    let offset = 0;
+    for (const [name, data] of files) {
+      const nb = Buffer.from(name, 'utf8'), crc = zlib.crc32(data) >>> 0;
+      const lfh = Buffer.alloc(30);
+      lfh.writeUInt32LE(0x04034b50, 0); lfh.writeUInt16LE(20, 4); lfh.writeUInt32LE(crc, 14);
+      lfh.writeUInt32LE(data.length, 18); lfh.writeUInt32LE(data.length, 22); lfh.writeUInt16LE(nb.length, 26);
+      locals.push(lfh, nb, data);
+      const cdh = Buffer.alloc(46);
+      cdh.writeUInt32LE(0x02014b50, 0); cdh.writeUInt16LE(20, 4); cdh.writeUInt16LE(20, 6);
+      cdh.writeUInt32LE(crc, 16); cdh.writeUInt32LE(data.length, 20); cdh.writeUInt32LE(data.length, 24);
+      cdh.writeUInt16LE(nb.length, 28); cdh.writeUInt32LE(offset, 42);
+      centrals.push(cdh, nb);
+      offset += 30 + nb.length + data.length;
+    }
+    const cdBuf = Buffer.concat(centrals), eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(files.length, 8); eocd.writeUInt16LE(files.length, 10);
+    eocd.writeUInt32LE(cdBuf.length, 12); eocd.writeUInt32LE(offset, 16);
+    return Buffer.concat([...locals, cdBuf, eocd]);
+  };
+  const zipBuf = buildStoredZip([['manifest.json', Buffer.from(manifest, 'utf8')]]);
+  const sha = crypto.createHash('sha256').update(zipBuf).digest('hex');
+
+  let releaseChunk;
+  const chunkGate = new Promise((r) => { releaseChunk = r; });
+  try {
+    const installPromise = installRemotePack('wallpaper-scene-engine', {
+      dlcDir,
+      skipDnsLookup: true,
+      packMeta: { id: 'wallpaper-scene-engine', kind: 'engine-dlc', url: 'https://github.com/RMvdesi/obsidian-prism/releases/download/v1.0.9/engine.zip', sha256: sha, sizeBytes: zipBuf.length },
+      fetchFn: async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: (k) => (k.toLowerCase() === 'content-length' ? String(zipBuf.length) : '') },
+        body: {
+          getReader() {
+            let idx = 0;
+            return {
+              async read() {
+                if (idx === 0) { idx = 1; return { done: false, value: zipBuf.subarray(0, 10) }; }
+                if (idx === 1) { await chunkGate; idx = 2; return { done: false, value: zipBuf.subarray(10) }; }
+                return { done: true, value: undefined };
+              },
+              async cancel() {},
+              releaseLock() {},
+            };
+          },
+        },
+      }),
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const uninstallPromise = uninstallPack('wallpaper-scene-engine', { dlcDir });
+    releaseChunk();
+    const [instRes, unRes] = await Promise.all([installPromise, uninstallPromise]);
+    assert.equal(instRes.ok, false);
+    assert.equal(instRes.error, 'install_cancelled');
+    assert.equal(unRes.ok, true);
+    assert.equal(fs.existsSync(path.join(dlcDir, 'wallpaper-scene-engine')), false, '卸载完成后绝不可再落盘已取消的安装包');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

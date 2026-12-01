@@ -55,7 +55,7 @@ const bridge=Object.freeze({GOLDEN_WORLDS,state:ui,tx,mk,clearNode:clr,baseName:
 function mountGal(slot,c,gen){
   const m=gal();if(m)return m.renderGallery(slot,c,bridge);
   clr(slot);slot.appendChild(dv(c,'empty-state-muted',null,{...td('gallery-loading'),text:tx(c,'dock.sys.loadingModules')}));
-  const ok=()=>ui.renderGen===gen&&ui.subtab==='gallery'&&c?.state?.open!==false&&c?.hostEl?.getAttribute?.('data-dock-open')!=='0';
+  const ok=()=>ui.renderGen===gen&&ui.subtab==='gallery'&&c?.state?.open!==false&&c?.hostEl?.getAttribute?.('data-dock-open')!=='0'&&slot.parentNode&&slot.isConnected!==false&&(!c?.state?.activeTab||c.state.activeTab==='wallpaper');
   const rty=()=>ok()&&(clr(slot),slot.appendChild(dv(c,'empty-state-muted dock-empty-inline',[mk(c,'span',{text:tx(c,'statusOffline')}),bt(c,'btn-subtle','\u21bb '+tx(c,'wpSubGallery'),()=>mountGal(slot,c,gen),'gallery-retry')])));
   if(!Fn(c?.callDock))return rty();
   ui.galP=ui.galP||Promise.resolve(c.callDock('wp-gallery-open',{})).finally(()=>{ui.galP=null;});

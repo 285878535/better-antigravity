@@ -45,6 +45,8 @@ internal sealed unsafe class PrintWindowCapturer : ICaptureSource
     public bool HasRealFrame => _hasRealFrame;
     public IntPtr D3D11Device => _d3dDevice;
     public IntPtr D3D11Context => _d3dContext;
+    public long DeviceGeneration => 1;
+    private int _gdiCleaned;
 
     public event Action? TargetClosed;
     public event Action<long>? FrameReady;
@@ -266,62 +268,70 @@ internal sealed unsafe class PrintWindowCapturer : ICaptureSource
         var sw = Stopwatch.StartNew();
         var nextTickMs = 0.0;
         var windowMissingCount = 0;
-
-        while (!ct.IsCancellationRequested && !_disposed)
+        try
         {
-            var intervalMs = 1000.0 / Math.Clamp(_targetFps, 1, 120);
-            if (_isPaused)
+            while (!ct.IsCancellationRequested && !_disposed)
             {
-                Thread.Sleep(25);
-                nextTickMs = sw.Elapsed.TotalMilliseconds;
-                continue;
-            }
-
-            var hwnd = _currentHwnd;
-            if (hwnd == IntPtr.Zero || !NativeInterop.IsWindow(hwnd))
-            {
-                windowMissingCount++;
-                if (windowMissingCount >= 5)
+                var intervalMs = 1000.0 / Math.Clamp(_targetFps, 1, 120);
+                if (_isPaused)
                 {
-                    TargetClosed?.Invoke();
-                    return;
+                    Thread.Sleep(25);
+                    nextTickMs = sw.Elapsed.TotalMilliseconds;
+                    continue;
                 }
-                Thread.Sleep(40);
-                continue;
-            }
-            windowMissingCount = 0;
 
-            CaptureOneFrame(hwnd);
+                var hwnd = _currentHwnd;
+                if (hwnd == IntPtr.Zero || !NativeInterop.IsWindow(hwnd))
+                {
+                    windowMissingCount++;
+                    if (windowMissingCount >= 5)
+                    {
+                        TargetClosed?.Invoke();
+                        return;
+                    }
+                    Thread.Sleep(40);
+                    continue;
+                }
+                windowMissingCount = 0;
 
-            nextTickMs += intervalMs;
-            var remainingMs = nextTickMs - sw.Elapsed.TotalMilliseconds;
-            if (remainingMs > 1.0)
-            {
-                Thread.Sleep((int)Math.Min(remainingMs, 50.0));
+                CaptureOneFrame(hwnd);
+
+                nextTickMs += intervalMs;
+                var remainingMs = nextTickMs - sw.Elapsed.TotalMilliseconds;
+                if (remainingMs > 1.0)
+                {
+                    Thread.Sleep((int)Math.Min(remainingMs, 50.0));
+                }
+                else if (remainingMs < -intervalMs * 3)
+                {
+                    nextTickMs = sw.Elapsed.TotalMilliseconds;
+                }
             }
-            else if (remainingMs < -intervalMs * 3)
-            {
-                nextTickMs = sw.Elapsed.TotalMilliseconds;
-            }
+        }
+        finally
+        {
+            if (_disposed) CleanupGdiResources();
         }
     }
 
     private void CaptureOneFrame(IntPtr hwnd)
     {
-        bool ok;
+        if (_disposed || _isPaused || _memDc == IntPtr.Zero || _dibBits == IntPtr.Zero) return;
+        if (!NativeInterop.PrintWindow(hwnd, _memDc, NativeInterop.PW_RENDERFULLCONTENT)) return;
+        if (_disposed || _isPaused) return;
+
         lock (_d3dLock)
         {
-            if (_disposed || _isPaused || _memDc == IntPtr.Zero || _dibBits == IntPtr.Zero || _gpuTexture == IntPtr.Zero)
+            if (_disposed || _isPaused || _d3dContext == IntPtr.Zero || _gpuTexture == IntPtr.Zero || _dibBits == IntPtr.Zero)
             {
                 return;
             }
-            ok = NativeInterop.PrintWindow(hwnd, _memDc, NativeInterop.PW_RENDERFULLCONTENT);
-            if (!ok) return;
             NativeInterop.UpdateSubresource(_d3dContext, _gpuTexture, _dibBits, (uint)(_width * 4));
         }
 
         lock (_frameLock)
         {
+            if (_disposed || _dibBits == IntPtr.Zero) return;
             fixed (byte* dst = _latestFrame)
             {
                 Buffer.MemoryCopy((void*)_dibBits, dst, _frameBytes, _frameBytes);
@@ -337,34 +347,47 @@ internal sealed unsafe class PrintWindowCapturer : ICaptureSource
         FrameReady?.Invoke(seq);
     }
 
+    private void CleanupGdiResources()
+    {
+        if (Interlocked.Exchange(ref _gdiCleaned, 1) != 0) return;
+        if (_memDc != IntPtr.Zero && _prevBitmap != IntPtr.Zero)
+        {
+            NativeInterop.SelectObject(_memDc, _prevBitmap);
+            _prevBitmap = IntPtr.Zero;
+        }
+        if (_dibBitmap != IntPtr.Zero)
+        {
+            NativeInterop.DeleteObject(_dibBitmap);
+            _dibBitmap = IntPtr.Zero;
+        }
+        if (_memDc != IntPtr.Zero)
+        {
+            NativeInterop.DeleteDC(_memDc);
+            _memDc = IntPtr.Zero;
+        }
+        _dibBits = IntPtr.Zero;
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         try { _loopCts?.Cancel(); } catch { }
-        try { _captureThread?.Join(500); } catch { }
-        _loopCts?.Dispose();
-        _loopCts = null;
+        var thread = _captureThread;
+        var joined = thread is null;
+        if (thread is not null)
+        {
+            try { joined = thread.Join(500); } catch { joined = false; }
+        }
+        if (joined)
+        {
+            CleanupGdiResources();
+            _loopCts?.Dispose();
+            _loopCts = null;
+        }
 
         lock (_d3dLock)
         {
-            if (_memDc != IntPtr.Zero && _prevBitmap != IntPtr.Zero)
-            {
-                NativeInterop.SelectObject(_memDc, _prevBitmap);
-                _prevBitmap = IntPtr.Zero;
-            }
-            if (_dibBitmap != IntPtr.Zero)
-            {
-                NativeInterop.DeleteObject(_dibBitmap);
-                _dibBitmap = IntPtr.Zero;
-            }
-            if (_memDc != IntPtr.Zero)
-            {
-                NativeInterop.DeleteDC(_memDc);
-                _memDc = IntPtr.Zero;
-            }
-            _dibBits = IntPtr.Zero;
-
             NativeInterop.SafeRelease(ref _gpuTexture);
             NativeInterop.SafeRelease(ref _d3dContext);
             NativeInterop.SafeRelease(ref _d3dDevice);

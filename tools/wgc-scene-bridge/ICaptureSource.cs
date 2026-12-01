@@ -12,6 +12,7 @@ internal interface ICaptureSource : IDisposable
     bool HasRealFrame { get; }
     IntPtr D3D11Device { get; }
     IntPtr D3D11Context { get; }
+    long DeviceGeneration { get; }
 
     event Action? TargetClosed;
     event Action<long>? FrameReady;

@@ -42,6 +42,13 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
     private long _pendingFrameSeq;
     private long _accessUnitsEmitted;
     private long _encodeSeq;
+    private long _lastSubmittedSourceSeq = -1;
+    private long _firstSubmitTickMs;
+    private IntPtr _boundD3dDevice;
+    private long _boundDeviceGeneration;
+    private int _syncOutErrors;
+    private int _mfCleaned;
+    private CancellationToken _parentCt;
     private CancellationTokenSource? _loopCts;
     private Thread? _eventThread;
 
@@ -79,11 +86,15 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
         {
             if (_disposed || _initialized) return;
             _initialized = true;
+            _parentCt = parentCt;
             if (!TryInitializeHardwareMft())
             {
+                CleanupMfResources();
                 ActivateFallbackLocked("init_failed", parentCt);
                 return;
             }
+            _boundD3dDevice = _captureSource.D3D11Device;
+            _boundDeviceGeneration = _captureSource.DeviceGeneration;
 
             if (_isAsyncMft)
             {
@@ -131,14 +142,58 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
         lock (_sync)
         {
             if (_disposed || _useFallback || _converter is null) return false;
+            if (source.D3D11Device != _boundD3dDevice || source.DeviceGeneration != _boundDeviceGeneration)
+            {
+                if (!RebindDeviceLocked(source)) return false;
+            }
             if (!source.TryCopyLatestGpuTexture(_converter.BgraInputTexture, out var seq)) return false;
-            return SubmitConverterBgraLocked(seq > 0 ? seq : frameSeq);
+            if (seq > 0 && seq == _lastSubmittedSourceSeq) return false;
+            var ok = SubmitConverterBgraLocked(seq > 0 ? seq : Interlocked.Increment(ref _encodeSeq));
+            if (ok && seq > 0) _lastSubmittedSourceSeq = seq;
+            return ok;
         }
+    }
+
+    private bool RebindDeviceLocked(ICaptureSource source)
+    {
+        var newDev = source.D3D11Device;
+        var newCtx = source.D3D11Context;
+        if (newDev == IntPtr.Zero || newCtx == IntPtr.Zero || _dxgiManager == IntPtr.Zero || _transform == IntPtr.Zero)
+        {
+            ActivateFallbackLocked("device_lost", _parentCt);
+            return false;
+        }
+        var oldPend = Interlocked.Exchange(ref _pendingSample, IntPtr.Zero);
+        if (oldPend != IntPtr.Zero) MediaFoundationInterop.Release(ref oldPend);
+        _converter?.Dispose();
+        _converter = null;
+        if (MediaFoundationInterop.ResetDevice(_dxgiManager, newDev, _dxgiResetToken) < 0
+            || MediaFoundationInterop.ProcessMessage(_transform, MediaFoundationInterop.MFT_MESSAGE_SET_D3D_MANAGER, _dxgiManager) < 0)
+        {
+            ActivateFallbackLocked("device_reset_failed", _parentCt);
+            return false;
+        }
+        _converter = new D3D11VideoConverter(newDev, newCtx, _dxgiManager, _width, _height, _fps);
+        if (!_converter.TryInitialize())
+        {
+            ActivateFallbackLocked("device_converter_reinit_failed", _parentCt);
+            return false;
+        }
+        _boundD3dDevice = newDev;
+        _boundDeviceGeneration = source.DeviceGeneration;
+        _lastSubmittedSourceSeq = -1;
+        return true;
     }
 
     private bool SubmitConverterBgraLocked(long frameSeq)
     {
         if (_converter is null) return false;
+        if (_firstSubmitTickMs == 0) _firstSubmitTickMs = Environment.TickCount64;
+        else if (Interlocked.Read(ref _accessUnitsEmitted) == 0 && Environment.TickCount64 - _firstSubmitTickMs > 2500)
+        {
+            ActivateFallbackLocked("first_keyframe_deadline", _parentCt);
+            return false;
+        }
         var dur100ns = 10_000_000L / Math.Max(1, _fps);
         var ts100ns = Math.Max(0L, frameSeq) * dur100ns;
         if (!_converter.TryConvertToNv12Sample(ts100ns, dur100ns, out var nv12Sample) || nv12Sample == IntPtr.Zero)
@@ -160,10 +215,7 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
             var hr = MediaFoundationInterop.ProcessInput(_transform, nv12Sample);
             if (hr < 0 && hr != MediaFoundationInterop.MF_E_NOTACCEPTING)
             {
-                if (Interlocked.Read(ref _accessUnitsEmitted) == 0)
-                {
-                    ActivateFallbackLocked($"sync_process_input_0x{hr:X8}", CancellationToken.None);
-                }
+                ActivateFallbackLocked($"sync_process_input_0x{hr:X8}", _parentCt);
                 return false;
             }
             return DrainSyncOutputLocked();
@@ -244,8 +296,11 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
                 return false;
             }
 
-            MediaFoundationInterop.ProcessMessage(_transform, MediaFoundationInterop.MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, IntPtr.Zero);
-            MediaFoundationInterop.ProcessMessage(_transform, MediaFoundationInterop.MFT_MESSAGE_NOTIFY_START_OF_STREAM, IntPtr.Zero);
+            if (MediaFoundationInterop.ProcessMessage(_transform, MediaFoundationInterop.MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, IntPtr.Zero) < 0
+                || MediaFoundationInterop.ProcessMessage(_transform, MediaFoundationInterop.MFT_MESSAGE_NOTIFY_START_OF_STREAM, IntPtr.Zero) < 0)
+            {
+                return false;
+            }
 
             ActiveEncoder = friendlyName;
             Console.Error.WriteLine($"[wgc-diag] mf_hw_mft active=\"{friendlyName}\" async={_isAsyncMft} providesSamples={_providesSamples}");
@@ -343,59 +398,97 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
 
     private void RunAsyncEventLoop(CancellationToken ct)
     {
-        while (!ct.IsCancellationRequested && !_disposed && !_useFallback)
+        var outputErrors = 0;
+        try
         {
-            var progressed = false;
-
-            while (!ct.IsCancellationRequested)
+            while (!ct.IsCancellationRequested && !_disposed && !_useFallback)
             {
-                var hr = MediaFoundationInterop.GetEvent(_eventGenerator, MediaFoundationInterop.MF_EVENT_FLAG_NO_WAIT, out var ev);
-                if (hr < 0 || ev == IntPtr.Zero) break;
-                progressed = true;
-                uint evType = 0;
-                MediaFoundationInterop.GetEventType(ev, out evType);
-                MediaFoundationInterop.Release(ref ev);
+                var progressed = false;
 
-                if (evType == MediaFoundationInterop.METransformNeedInput)
+                while (!ct.IsCancellationRequested && !_disposed && !_useFallback)
                 {
-                    _needInputCount++;
-                }
-                else if (evType == MediaFoundationInterop.METransformHaveOutput)
-                {
-                    PullOneOutput();
-                }
-            }
-
-            if (_needInputCount > 0)
-            {
-                var smp = Interlocked.Exchange(ref _pendingSample, IntPtr.Zero);
-                if (smp != IntPtr.Zero)
-                {
+                    var hr = MediaFoundationInterop.GetEvent(_eventGenerator, MediaFoundationInterop.MF_EVENT_FLAG_NO_WAIT, out var ev);
+                    if (hr < 0 || ev == IntPtr.Zero) break;
                     progressed = true;
-                    try
+                    uint evType = 0;
+                    int evStatus = 0;
+                    MediaFoundationInterop.GetEventType(ev, out evType);
+                    MediaFoundationInterop.GetEventStatus(ev, out evStatus);
+                    MediaFoundationInterop.Release(ref ev);
+
+                    if (evStatus < 0 || evType == MediaFoundationInterop.MEError)
                     {
-                        var hr = MediaFoundationInterop.ProcessInput(_transform, smp);
-                        if (hr >= 0)
-                        {
-                            _needInputCount--;
-                        }
-                        else if (hr != MediaFoundationInterop.MF_E_NOTACCEPTING && Interlocked.Read(ref _accessUnitsEmitted) == 0)
-                        {
-                            lock (_sync) ActivateFallbackLocked($"async_process_input_0x{hr:X8}", CancellationToken.None);
-                            break;
-                        }
+                        lock (_sync) ActivateFallbackLocked($"async_event_err_0x{evStatus:X8}_t{evType}", _parentCt);
+                        return;
                     }
-                    finally
+                    if (evType == MediaFoundationInterop.METransformNeedInput)
                     {
-                        MediaFoundationInterop.Release(ref smp);
+                        _needInputCount++;
+                    }
+                    else if (evType == MediaFoundationInterop.METransformHaveOutput)
+                    {
+                        var st = PullOneOutput();
+                        if (st == -2)
+                        {
+                            lock (_sync) ActivateFallbackLocked("async_stream_change", _parentCt);
+                            return;
+                        }
+                        if (st < 0)
+                        {
+                            if (++outputErrors >= 3)
+                            {
+                                lock (_sync) ActivateFallbackLocked("async_output_failed", _parentCt);
+                                return;
+                            }
+                        }
+                        else if (st > 0)
+                        {
+                            outputErrors = 0;
+                        }
                     }
                 }
-            }
 
-            if (!progressed)
-            {
-                _wakeSignal.WaitOne(1);
+                if (_firstSubmitTickMs > 0 && Interlocked.Read(ref _accessUnitsEmitted) == 0 && Environment.TickCount64 - _firstSubmitTickMs > 2500)
+                {
+                    lock (_sync) ActivateFallbackLocked("async_first_keyframe_deadline", _parentCt);
+                    return;
+                }
+
+                if (_needInputCount > 0 && !_useFallback)
+                {
+                    var smp = Interlocked.Exchange(ref _pendingSample, IntPtr.Zero);
+                    if (smp != IntPtr.Zero)
+                    {
+                        progressed = true;
+                        try
+                        {
+                            var hr = MediaFoundationInterop.ProcessInput(_transform, smp);
+                            if (hr >= 0)
+                            {
+                                _needInputCount--;
+                            }
+                            else if (hr != MediaFoundationInterop.MF_E_NOTACCEPTING)
+                            {
+                                lock (_sync) ActivateFallbackLocked($"async_process_input_0x{hr:X8}", _parentCt);
+                                return;
+                            }
+                        }
+                        finally
+                        {
+                            MediaFoundationInterop.Release(ref smp);
+                        }
+                    }
+                }
+
+                if (!progressed && !_useFallback)
+                {
+                    _wakeSignal.WaitOne(1);
+                }
             }
+        }
+        finally
+        {
+            CleanupMfResources();
         }
     }
 
@@ -404,7 +497,14 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
         for (var i = 0; i < 4; i++)
         {
             var status = PullOneOutput();
-            if (status <= 0) return status == 0;
+            if (status == -2) { ActivateFallbackLocked("sync_stream_change", _parentCt); return false; }
+            if (status < 0)
+            {
+                if (++_syncOutErrors >= 3) ActivateFallbackLocked("sync_output_failed", _parentCt);
+                return false;
+            }
+            if (status == 0) { _syncOutErrors = 0; return true; }
+            _syncOutErrors = 0;
         }
         return true;
     }
@@ -427,6 +527,7 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
             var hr = MediaFoundationInterop.ProcessOutput(_transform, ref odb, out _);
             if (odb.pEvents != IntPtr.Zero) Marshal.Release(odb.pEvents);
             if (hr == MediaFoundationInterop.MF_E_TRANSFORM_NEED_MORE_INPUT) return 0;
+            if (hr == MediaFoundationInterop.MF_E_TRANSFORM_STREAM_CHANGE) return -2;
             if (hr < 0 || odb.pSample == IntPtr.Zero) return -1;
 
             try
@@ -451,25 +552,42 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
 
     private void EmitOutputSample(IntPtr sample)
     {
-        if (MediaFoundationInterop.GetBufferByIndex(sample, 0, out var buffer) < 0 || buffer == IntPtr.Zero) return;
-        try
+        uint bufCount = 1;
+        if (MediaFoundationInterop.GetBufferCount(sample, out var cnt) >= 0 && cnt > 0) bufCount = cnt;
+        if (bufCount == 1)
         {
-            if (MediaFoundationInterop.LockBuffer(buffer, out var dataPtr, out _, out var length) < 0 || length == 0) return;
+            if (MediaFoundationInterop.GetBufferByIndex(sample, 0, out var buffer) < 0 || buffer == IntPtr.Zero) return;
             try
             {
-                var auBytes = new byte[length];
-                Marshal.Copy(dataPtr, auBytes, 0, (int)length);
-                PublishAnnexBAccessUnit(auBytes);
+                if (MediaFoundationInterop.LockBuffer(buffer, out var dataPtr, out _, out var length) < 0) return;
+                try
+                {
+                    if (length == 0) return;
+                    var auBytes = new byte[length];
+                    Marshal.Copy(dataPtr, auBytes, 0, (int)length);
+                    PublishAnnexBAccessUnit(auBytes);
+                }
+                finally { MediaFoundationInterop.UnlockBuffer(buffer); }
             }
-            finally
-            {
-                MediaFoundationInterop.UnlockBuffer(buffer);
-            }
+            finally { MediaFoundationInterop.Release(ref buffer); }
         }
-        finally
+
+        using var ms = new System.IO.MemoryStream();
+        for (uint i = 0; i < bufCount; i++)
         {
-            MediaFoundationInterop.Release(ref buffer);
+            if (MediaFoundationInterop.GetBufferByIndex(sample, i, out var buffer) < 0 || buffer == IntPtr.Zero) continue;
+            try
+            {
+                if (MediaFoundationInterop.LockBuffer(buffer, out var dataPtr, out _, out var length) < 0) continue;
+                try
+                {
+                    if (length > 0) ms.Write(new ReadOnlySpan<byte>((void*)dataPtr, (int)length));
+                }
+                finally { MediaFoundationInterop.UnlockBuffer(buffer); }
+            }
+            finally { MediaFoundationInterop.Release(ref buffer); }
         }
+        if (ms.Length > 0) PublishAnnexBAccessUnit(ms.ToArray());
     }
 
     private void PublishAnnexBAccessUnit(byte[] auBytes)
@@ -543,23 +661,17 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
         try { _fallback.Start(ct); } catch { }
     }
 
-    public void Dispose()
+    private void CleanupMfResources()
     {
-        lock (_sync)
-        {
-            if (_disposed) return;
-            _disposed = true;
-            try { _loopCts?.Cancel(); } catch { }
-            _wakeSignal.Set();
-        }
-        try { _eventThread?.Join(300); } catch { }
+        if (Interlocked.Exchange(ref _mfCleaned, 1) != 0) return;
         var pend = Interlocked.Exchange(ref _pendingSample, IntPtr.Zero);
         if (pend != IntPtr.Zero) MediaFoundationInterop.Release(ref pend);
 
         _loopCts?.Dispose();
+        _loopCts = null;
         _wakeSignal.Dispose();
         _converter?.Dispose();
-        _fallback.Dispose();
+        _converter = null;
         MediaFoundationInterop.Release(ref _eventGenerator);
         MediaFoundationInterop.Release(ref _transformAttributes);
         MediaFoundationInterop.Release(ref _transform);
@@ -569,5 +681,27 @@ internal sealed unsafe class MediaFoundationEncoder : IVideoStreamEncoder
             MediaFoundationInterop.MFShutdown();
             _mfStarted = false;
         }
+    }
+
+    public void Dispose()
+    {
+        Thread? thread;
+        lock (_sync)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            thread = _eventThread;
+            try { _loopCts?.Cancel(); } catch { }
+            try { _wakeSignal.Set(); } catch { }
+        }
+        if (thread is not null)
+        {
+            try { thread.Join(1500); } catch { }
+        }
+        else
+        {
+            CleanupMfResources();
+        }
+        _fallback.Dispose();
     }
 }

@@ -206,8 +206,13 @@ export async function executeWallpaperRpc(rpc, action, actionPayload = {}, { ent
   try {
     svc = await rpc.channelOrchestrator.ensureWallpaperService();
     const cdpT = rpc.getCdp();
+    const resolveHookTheme = () => {
+      const ov = cdpT?.readConfig?.()?.themeOverride;
+      if ((!ov || ov === 'auto') && (rpc._lastHostTheme === 'light' || rpc._lastHostTheme === 'dark')) return rpc._lastHostTheme;
+      return detectActiveThemeFromConfig(cdpT);
+    };
     const svcHooks = {
-      getActiveTheme: () => detectActiveThemeFromConfig(cdpT),
+      getActiveTheme: resolveHookTheme,
       onConfigChanged: (latestCfg) => {
         if (!latestCfg || typeof latestCfg !== 'object') return Promise.resolve(0);
         hookBroadcasted = true;

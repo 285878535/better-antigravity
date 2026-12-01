@@ -530,26 +530,27 @@ export function createWallpaperService(opts = {}) {
 
   const savePatch = (patch, sOpts) => enqueueWrite(() => savePatchUnlocked(patch, sOpts));
 
-  function finalizePickedPath(pickedRaw, payload = {}) {
+  const resolveHostTheme = (p, hk = '') => hk || (hasOwn(p, 'activeTheme') ? p.activeTheme : '') || (typeof opts.getActiveTheme === 'function' ? opts.getActiveTheme() : '') || '';
+  function finalizePickedPath(pickedRaw, payload = {}, hookTheme = '') {
     return enqueueWrite(async () => {
       if (disposed) return disposedErr();
       const chk = validateWallpaperMediaPath(pickedRaw, validateOpts);
       if (!chk.ok) return failCfg(chk.code, chk.error);
       if (payload?.apply === false) return { ok: true, canceled: false, path: chk.realPath, mediaType: chk.mediaType, mimeType: chk.mimeType, config: getConfigSync() };
-      const slotKey = targetSlotOf(payload);
-      const saved = await savePatchUnlocked({ slot: slotKey, mediaPath: chk.realPath, enabled: payload?.autoEnable !== false ? true : config.enabled }, { rotateOnPathChange: true, activeTheme: slotKey });
+      const slotKey = targetSlotOf(payload), hostTheme = resolveHostTheme(payload, hookTheme);
+      const saved = await savePatchUnlocked({ slot: slotKey, mediaPath: chk.realPath, enabled: payload?.autoEnable !== false ? true : config.enabled }, { rotateOnPathChange: true, activeTheme: hostTheme || slotKey });
       return { ...saved, canceled: false, path: chk.realPath, mediaType: chk.mediaType, mimeType: chk.mimeType };
     });
   }
 
-  async function runPickMediaNative(payload = {}) {
+  async function runPickMediaNative(payload = {}, hookTheme = '') {
     if (disposed) return disposedErr();
     const manual = () => failCfg('manual-input-required', 'manual-input-required', undefined, { manualRequired: true });
     if (typeof opts.pickMediaImpl === 'function') {
       const c = await opts.pickMediaImpl(payload);
       if (disposed) return disposedErr();
       if (!c || c.canceled) return { ok: true, canceled: true, config: getConfigSync() };
-      return c.manualRequired ? manual() : finalizePickedPath(c.path, payload);
+      return c.manualRequired ? manual() : finalizePickedPath(c.path, payload, hookTheme);
     }
     if (platform !== 'win32' && platform !== 'darwin') return manual();
     const track = (sp, fin) => {
@@ -561,26 +562,26 @@ export function createWallpaperService(opts = {}) {
       const exe = resolveWindowsWatcherExePath(hasOwn(opts, 'watcherExePath') ? { watcherExePath: opts.watcherExePath } : { env: opts.env || process.env, rootDir: opts.rootDir });
       if (!exe) return manual();
       try {
-        const { stdout } = await execFilePromise(exe, ['--pick-file', '--base64', '--title', 'Select Wallpaper (Image / Video)', '--filter', WIN_FILTER], { encoding: 'utf8', windowsHide: true, timeout: 120000, maxBuffer: 1024 * 1024 }, execFileImpl, track);
-        picked = decodeBase64Utf8Path(stdout);
-      } catch (err) { return disposed ? disposedErr() : failCfg('picker-failed', String(err?.message || 'File dialog failed')); }
+    const { stdout } = await execFilePromise(exe, ['--pick-file', '--base64', '--title', 'Select Wallpaper (Image / Video)', '--filter', WIN_FILTER], { encoding: 'utf8', windowsHide: true, timeout: 120000, maxBuffer: 1024 * 1024 }, execFileImpl, track);
+    picked = decodeBase64Utf8Path(stdout);
+    } catch (err) { return disposed ? disposedErr() : failCfg('picker-failed', String(err?.message || 'File dialog failed')); }
     } else {
-      try {
-        const { stdout } = await execFilePromise('osascript', ['-e', MAC_SCRIPT], { encoding: 'utf8', timeout: 120000, maxBuffer: 1024 * 1024 }, execFileImpl, track);
-        picked = stdout.trim();
-      } catch (err) {
-        if (disposed) return disposedErr();
-        if (/-128\b|user canceled/i.test(`${err?.stderr || ''} ${err?.message || ''}`)) return { ok: true, canceled: true, config: getConfigSync() };
-        return failCfg('picker-failed', String(err?.message || 'File dialog failed'));
-      }
+    try {
+    const { stdout } = await execFilePromise('osascript', ['-e', MAC_SCRIPT], { encoding: 'utf8', timeout: 120000, maxBuffer: 1024 * 1024 }, execFileImpl, track);
+    picked = stdout.trim();
+    } catch (err) {
+    if (disposed) return disposedErr();
+    if (/-128\b|user canceled/i.test(`${err?.stderr || ''} ${err?.message || ''}`)) return { ok: true, canceled: true, config: getConfigSync() };
+    return failCfg('picker-failed', String(err?.message || 'File dialog failed'));
     }
-    return disposed ? disposedErr() : (picked ? finalizePickedPath(picked, payload) : { ok: true, canceled: true, config: getConfigSync() });
+    }
+    return disposed ? disposedErr() : (picked ? finalizePickedPath(picked, payload, hookTheme) : { ok: true, canceled: true, config: getConfigSync() });
   }
 
-  function pickMediaNative(payload = {}) {
+  function pickMediaNative(payload = {}, hookTheme = '') {
     if (disposed) return Promise.resolve(disposedErr());
     if (pickInFlight) return pickInFlight;
-    const p = runPickMediaNative(payload).finally(() => { if (pickInFlight === p) pickInFlight = null; });
+    const p = runPickMediaNative(payload, hookTheme).finally(() => { if (pickInFlight === p) pickInFlight = null; });
     pickInFlight = p;
     return p;
   }
@@ -683,7 +684,7 @@ export function createWallpaperService(opts = {}) {
                     source: { kind: 'steam', steamId: idStr, path: info.preview?.realPath || '', mediaType: 'scene', sceneId: idStr, bakedScene: false, scenePendingBake: false },
                   },
                 },
-              }, { rotateOnPathChange: true, activeTheme: slotKey, keepLiveScene: true });
+              }, { rotateOnPathChange: true, activeTheme: hostTheme || slotKey, keepLiveScene: true });
               if (!saved?.ok) { await stopLiveSceneIfActive({ closeWeWindow: true }); return saved; }
               return { ...saved, ...common, bakedScene: false, needsBake: false, engineMode: 'live-wgc', liveScene, previewPath: info.preview?.realPath || '' };
             }
@@ -745,14 +746,14 @@ export function createWallpaperService(opts = {}) {
     });
   }
 
-  function selectRecent(payload = {}) {
+  function selectRecent(payload = {}, hookTheme = '') {
     return enqueueWrite(() => {
       const id = String(payload.id || '').trim();
       if (!RECENT_ID_RE.test(id)) return failCfg('invalid-recent-id', 'Invalid recent media ID');
       const ent = (config.library?.recent || []).find((r) => r.id === id);
       if (!ent?.path) return failCfg('recent-not-found', 'Recent media entry not found');
-      const slotKey = targetSlotOf(payload);
-      return savePatchUnlocked({ slot: slotKey, mediaPath: ent.path, enabled: payload.autoEnable !== false ? true : config.enabled }, { rotateOnPathChange: true, activeTheme: slotKey });
+      const slotKey = targetSlotOf(payload), hostTheme = resolveHostTheme(payload, hookTheme);
+      return savePatchUnlocked({ slot: slotKey, mediaPath: ent.path, enabled: payload.autoEnable !== false ? true : config.enabled }, { rotateOnPathChange: true, activeTheme: hostTheme || slotKey });
     });
   }
 
@@ -858,7 +859,7 @@ export function createWallpaperService(opts = {}) {
     }
     if (act === 'save-config' || act === 'set-config') return savePatch(input, { activeTheme: hTheme });
     if (act === 'reset-media-preset') return resetMediaPreset(input, hTheme || 'dark');
-    if (act === 'pick-media') return pickMediaNative(withT());
+    if (act === 'pick-media') return pickMediaNative(withT(), hTheme);
     if (act === 'clear-media') return clearMedia(input);
     if (act === 'get-media-blob') return getMediaBlob(input);
     if (act === 'detect-steam') return detectSteamLibraries({ platform, execFileImpl, validateOpts, steamRegQueryImpl: opts.steamRegQueryImpl, steamRootsOverride: opts.steamRootsOverride });
@@ -867,7 +868,7 @@ export function createWallpaperService(opts = {}) {
     if (act === 'select-steam') return selectSteamItem(withT(), hTheme);
     if (act === 'toggle-favorite') return toggleFavorite(input);
     if (act === 'remove-recent') return removeRecent(input);
-    if (act === 'select-recent') return selectRecent(withT());
+    if (act === 'select-recent') return selectRecent(withT(), hTheme);
     if (act === 'dispatch-ui') return typeof sh.dispatchUi === 'function' ? sh.dispatchUi(input) : { ok: true, dispatched: false, command: String(input.command || '') };
     if (act === 'request-runtime-bundle') return typeof sh.deliverRuntimeBundle === 'function' ? sh.deliverRuntimeBundle(input) : { ok: true, delivered: false };
     if (act === 'request-hud-bundle') return typeof sh.deliverHudBundle === 'function' ? sh.deliverHudBundle(input) : { ok: true, delivered: false };

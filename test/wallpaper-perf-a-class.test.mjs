@@ -1042,14 +1042,17 @@ test('Wave M Track 3: MOUSE_THROTTLE_MS=8 120Hz 尾包补发 + decodeQueueSize>=
   assert.equal(mice.length, 2, 'Trailing-edge timer must flush final endpoint at 8ms');
   assert.deepEqual(mice[1], { type: 'mouse', nx: 0.85, ny: 0.9 });
 
-  // 2) Backpressure: decodeQueueSize >= 2 skips incoming delta frames but always passes keyframes
+  // 2) Backpressure: decodeQueueSize >= 2 skips incoming delta and waits for next keyframe (prevents broken P-frame chain)
   queueDepth = 0;
   wsRef.onmessage({ data: buildFramePacket({ flags: 1, tsMs: 10 }) });
   wsRef.onmessage({ data: buildFramePacket({ flags: 0, tsMs: 26 }) });
   queueDepth = 2;
   wsRef.onmessage({ data: buildFramePacket({ flags: 0, tsMs: 42 }) });
+  queueDepth = 0;
+  wsRef.onmessage({ data: buildFramePacket({ flags: 0, tsMs: 50 }) }); // orphaned P-frame after drop -> skipped until IDR
   wsRef.onmessage({ data: buildFramePacket({ flags: 1, tsMs: 58 }) });
-  assert.deepEqual(decodedTypes, ['key', 'delta', 'key']);
+  wsRef.onmessage({ data: buildFramePacket({ flags: 0, tsMs: 74 }) });
+  assert.deepEqual(decodedTypes, ['key', 'delta', 'key', 'delta']);
 
   ctl.destroy();
 });
