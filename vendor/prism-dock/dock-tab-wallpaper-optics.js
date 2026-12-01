@@ -8,6 +8,43 @@
   const isObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
   const isFn = (v) => typeof v === 'function';
 
+  const BOTTOM_AURA_L10N = Object.freeze({
+    'zh-CN': '底部环境氛围光',
+    'zh-TW': '底部環境氛圍光',
+    en: 'Bottom Ambient Glow',
+    ja: '下部アンビエント光',
+    ko: '하단 앰비언트 광채',
+    es: 'Resplandor ambiental inferior',
+    fr: 'Lueur ambiante inférieure',
+    de: 'Unteres Umgebungslicht',
+    tr: 'Alt Ortam Işığı',
+  });
+
+  function resolveDockLocale(ctx) {
+    const raw = String(ctx?.lang || ctx?.state?.lang || ctx?.doc?.documentElement?.getAttribute?.('lang') || 'en').trim();
+    const lo = raw.toLowerCase().replace(/_/g, '-');
+    if (lo === 'zh-tw' || lo === 'zh-hk' || lo === 'zh-mo' || lo.startsWith('zh-hant')) return 'zh-TW';
+    if (lo.startsWith('zh')) return 'zh-CN';
+    if (lo.startsWith('ja')) return 'ja';
+    if (lo.startsWith('ko')) return 'ko';
+    if (lo.startsWith('es')) return 'es';
+    if (lo.startsWith('fr')) return 'fr';
+    if (lo.startsWith('de')) return 'de';
+    if (lo.startsWith('tr')) return 'tr';
+    return 'en';
+  }
+
+  function tx9(ctx, key, map) {
+    if (ctx && isFn(ctx.t)) {
+      try {
+        const res = ctx.t(key, '');
+        if (typeof res === 'string' && res.trim() && res !== key) return res;
+      } catch {}
+    }
+    const loc = resolveDockLocale(ctx);
+    return map[loc] || map.en;
+  }
+
   function tx(ctx, key, fallback) {
     if (ctx && isFn(ctx.t)) {
       try {
@@ -103,6 +140,7 @@
       directorMood: ['auto', 'editorial', 'focus', 'immersive'].includes(slotCfg.directorMood) ? slotCfg.directorMood : 'auto',
       stage: ['melt', 'island', 'aperture'].includes(slotCfg.stage) ? slotCfg.stage : 'melt',
       adaptiveTint: cfg.adaptiveTint !== false,
+      bottomAura: slotCfg?.advanced?.bottomAura !== false,
       opacity: clampNum(slotCfg.exposure ?? slotCfg.opacity ?? cfg.opacity, 0.05, 0.95, opDef),
       blurPx: Math.round(clampNum(slotCfg.blurPx ?? cfg.blurPx, 0, 24, 0)),
       dimOverlay: clampNum(slotCfg.dimOverlay ?? cfg.dimOverlay, 0, 0.85, 0.45),
@@ -142,6 +180,34 @@
 
     const syncLocalAndStore = (subKey, nextVal, patchObj) => {
       const p = isObj(patchObj) ? patchObj : {};
+      if (subKey === 'bottomAura') {
+        const nextBool = Boolean(nextVal);
+        const mergeAdv = (target) => {
+          if (!isObj(target)) return;
+          target.advanced = { ...(isObj(target.advanced) ? target.advanced : {}), bottomAura: nextBool };
+        };
+        mergeAdv(slotCfg);
+        if (isObj(cfg.slots)) {
+          if (!isObj(cfg.slots[slotKey])) cfg.slots[slotKey] = {};
+          mergeAdv(cfg.slots[slotKey]);
+        }
+        if (isObj(ctx.state?.wallpaper?.slots)) {
+          if (!isObj(ctx.state.wallpaper.slots[slotKey])) ctx.state.wallpaper.slots[slotKey] = {};
+          mergeAdv(ctx.state.wallpaper.slots[slotKey]);
+        }
+        const h = (ctx.doc || ctx.win?.document || (typeof document !== 'undefined' ? document : null))?.documentElement;
+        if (h?.getAttribute?.('data-ag-wp-live')) {
+          try { h.setAttribute('data-ag-wp-bottom-aura', nextBool ? '1' : '0'); } catch {}
+        }
+        if (store && isFn(store.setWallpaperState)) {
+          try {
+            const nextSt = { effectiveSlotKey: slotKey, slots: { [slotKey]: { advanced: { bottomAura: nextBool } } } };
+            if (!isSynced) nextSt.activeSlotKey = activeSlotKey;
+            store.setWallpaperState(nextSt);
+          } catch {}
+        }
+        return p;
+      }
       const slotPatch = subKey === 'opacity' ? { opacity: nextVal, exposure: nextVal } : { [subKey]: nextVal };
       Object.assign(slotCfg, slotPatch);
       Object.assign(cfg, slotPatch);
@@ -356,6 +422,12 @@
       buildPatch: (v) => ({ adaptiveTint: v }),
     });
 
+    const bottomAuraRow = mountToggleControl({
+      key: 'wp.bottomAura', field: 'bottomAura', value: vals.bottomAura, defVal: true,
+      label: tx9(ctx, 'wpBottomAura', BOTTOM_AURA_L10N), testId: 'prism-wp-bottom-aura',
+      buildPatch: (v) => ({ ...slotMeta, advanced: { bottomAura: v } }),
+    });
+
     const sliderSpecs = [
       {
         key: 'wp.opacity', field: 'opacity', label: tx(ctx, 'wpOpacity', 'Reveal'),
@@ -464,7 +536,7 @@
     const secDirector = kit.section(ctx, {
       id: 'wp-optics-director',
       title: tx(ctx, 'wallpaper.opticsDirectorTitle', 'Director & Stage'),
-      children: [moodRow, stageRow, adaptiveTintRow],
+      children: [moodRow, stageRow, adaptiveTintRow, bottomAuraRow],
     });
     const secSliders = kit.section(ctx, {
       id: 'wp-optics-sliders',
@@ -501,6 +573,19 @@
       item('wp.directorMood', 'wpOpticsMood', 'Optics Mood', 'director mood auto editorial focus immersive'),
       item('wp.stage', 'wpOpticsStage', 'Stage Composition', 'stage melt island aperture'),
       item('wp.adaptiveTint', 'wpAdaptiveTint', 'Adaptive UI Tint', 'adaptive tint color wallpaper follow theme'),
+      {
+        id: 'wallpaper:wp.bottomAura',
+        key: 'wp.bottomAura',
+        tab: 'wallpaper',
+        subtab: 'optics',
+        controlKey: 'wp.bottomAura',
+        selector: '[data-prism-control="wp.bottomAura"]',
+        section: gOpt,
+        group: gOpt,
+        title: tx9(ctx, 'wpBottomAura', BOTTOM_AURA_L10N),
+        label: tx9(ctx, 'wpBottomAura', BOTTOM_AURA_L10N),
+        keywords: 'bottom aura ambient glow horizon wallpaper light',
+      },
       item('wp.opacity', 'wpOpacity', 'Reveal', 'opacity exposure brightness reveal slider'),
       item('wp.blurPx', 'wpBlur', 'Softness', 'blur gaussian softness px slider'),
       item('wp.dimOverlay', 'wpDim', 'Shield', 'dim scrim shield overlay darkness slider'),

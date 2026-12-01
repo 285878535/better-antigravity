@@ -51,7 +51,7 @@ const MEDIA_RECIPE_KEY_RE = /^(?:steam-scene:\d{1,20}|steam:\d{1,16}|local:[a-zA
 const SCENE_ID_RE = /^\d{1,20}$/;
 const ALLOWED_SLOT_MEDIA_TYPES = new Set(['image', 'video', 'scene', 'live-scene']);
 export const PEEK_HOTKEY_RE = /^[A-Za-z0-9+\-_ ]{1,32}$/;
-const ADVANCED_CURATOR_BOOL_KEYS = ['brandResonance', 'ambilight', 'galleryCurtain', 'focusSink', 'homePlaque'];
+const ADVANCED_CURATOR_BOOL_KEYS = ['brandResonance', 'ambilight', 'galleryCurtain', 'focusSink', 'homePlaque', 'bottomAura'];
 
 function buildFrozenSlot(builtinId, exposure, zonalReadingMask, zonalSidebarTrans, oklchTintStrength) {
   return Object.freeze({
@@ -60,7 +60,7 @@ function buildFrozenSlot(builtinId, exposure, zonalReadingMask, zonalSidebarTran
     advanced: Object.freeze({
       wcagLock: true, zonalReadingMask, zonalSidebarTrans, oklchTintStrength, selectedSwatchIndex: 0,
       mascotResonance: true, focalMode: 'auto', depthSandwich: 'auto', surfaceCohesion: 0.75,
-      filmGrain: true, brandResonance: true, ambilight: true, galleryCurtain: true, focusSink: true, homePlaque: true,
+      filmGrain: true, brandResonance: true, ambilight: true, galleryCurtain: true, focusSink: true, homePlaque: true, bottomAura: true,
     }),
   });
 }
@@ -502,6 +502,7 @@ export function applySlotPatchObject(baseSlot, patchObj, slotKey) {
     for (const [k, lo, hi, d] of ADV_NUM_SPECS) if (hasOwn(adv, k)) merged.advanced[k] = clF(adv, k, lo, hi, merged.advanced[k], d);
     for (const k of ADVANCED_CURATOR_BOOL_KEYS) if (hasOwn(adv, k) && typeof adv[k] === 'boolean') merged.advanced[k] = adv[k];
   }
+  if (hasOwn(patchObj, 'bottomAura') && typeof patchObj.bottomAura === 'boolean') merged.advanced.bottomAura = patchObj.bottomAura;
   if (hasOwn(patchObj, 'mediaType')) {
     const mt = strLow(patchObj.mediaType);
     if (ALLOWED_SLOT_MEDIA_TYPES.has(mt)) merged.mediaType = mt;
