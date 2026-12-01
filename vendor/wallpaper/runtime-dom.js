@@ -14,7 +14,10 @@
   const VARS_ID = C.WALLPAPER_VARS_STYLE_ID || 'ag-prism-wp-vars-css', DOCK_ATTR = C.WALLPAPER_DOCK_OPEN_ATTR || 'data-ag-dock-open';
   const TINT_A = C.WALLPAPER_ADAPTIVE_TINT_ATTR || 'data-ag-wp-adaptive-tint', TINT_S = C.WALLPAPER_TINT_ATTR || 'data-ag-wp-tint';
   const PERS_A = C.WALLPAPER_PERSONA_ATTR || 'data-ag-wp-persona', MONO_A = C.WALLPAPER_MONO_ATTR || 'data-ag-wp-mono';
-  const LIVE_A = 'data-ag-wp-live', VBLUR_A = 'data-ag-wp-video-blur', AMB_A = C.WALLPAPER_AMB_ATTR || 'data-ag-prism-wp-amb';
+  const LIVE_A = 'data-ag-wp-live', VBLUR_A = 'data-ag-wp-video-blur', BAURA_A = 'data-ag-wp-bottom-aura', AMB_A = C.WALLPAPER_AMB_ATTR || 'data-ag-prism-wp-amb';
+  const EXTRA_A = [LIVE_A, VBLUR_A, PERS_A, MONO_A, BAURA_A];
+  const AP_KEYS = 'ap-l:apL ap-t:apT ap-r:apR ap-b:apB ap-w:apW ap-h:apH sb-ap-t:sbApT sb-ap-b:sbApB sb-ap-h:sbApH plaque-left:plaqueLeft'.split(' ').map((s) => s.split(':'));
+  const DP_KEYS = 'vibrant-rgb:vibrantTuple vibrant-hex:vibrantHex vibrant-soft:vibrantSoft vibrant-border:vibrantBorder muted-rgb:mutedTuple muted-hex:mutedHex surface-tint-rgb:surfaceTintTuple surface-paper-bg:surfacePaperBg surface-border:surfaceBorder refract-color:refractColor'.split(' ').map((s) => s.split(':'));
   const { isReducedMotionActive: isRM, readPerfCaps, isPerformanceEcoMode: isEco } = lMod, { decodeBase64ToBytes: b64Bytes, releaseVideoElement: relVid } = curMod;
   const WP = '--ag-prism-wp-', BRAND_P = '--primary --ring --ag-cs-accent --primary-foreground --primary-soft --primary-border'.split(' ');
   const ROOT_V = 'opacity blur filter blur-pad dim fit'.split(' ').map((k) => WP + k);
@@ -62,7 +65,7 @@
       setAD(h, LIVE_A, live ? (rt.curator.getThemeProfile()?.isLight ? 'light' : 'dark') : null);
     };
     const emitVars = (dt) => {
-      const sig = `${dt?.tint ?? ''}|${dt?.persona ?? ''}|${dt?.overlayBg ?? ''}|${dt?.overlayFg ?? ''}`;
+      const sig = `${dt?.tint ?? ''}|${dt?.persona ?? ''}|${dt?.overlayBg ?? ''}|${dt?.overlayFg ?? ''}|${dt?.sp0 ?? ''}`;
       if (rt.lastVarsEventSig === sig) return;
       rt.lastVarsEventSig = sig;
       try {
@@ -197,11 +200,14 @@
       const dockOpen = syncDockOpenAttr(), sc = dna?.smartComposition;
       const sy = vMod?.computeSmartSubjectYield ? vMod.computeSmartSubjectYield(sc || rt.focalPoint, { ...lm, dockOpen }, dockOpen) : { focalXCss: `${Math.round(focalOut.fx * 100)}%`, focalYCss: `${Math.round(focalOut.fy * 100)}%`, yieldShiftCss: dockOpen ? '-7.5%' : '0%' };
       const zones = sc?.rawZones && vMod?.solveSpatialZoneAlphas ? vMod.solveSpatialZoneAlphas(sc.rawZones, isL) : (vMod?.estimateSpatialZonesFromDna?.(dna, isL) || { top: { alpha: 0 }, left: { alpha: 0 }, center: { alpha: 0 }, bottom: { alpha: 0 } });
-      const dSeed = sc?.dualPaletteRaw || { effectiveChroma: Number.isFinite(dna?.meanChroma) ? dna.meanChroma : 0.06, isMonochrome: Number.isFinite(dna?.meanChroma) && dna.meanChroma < 0.03, vibrantSeed: rt.activeRimRgb, mutedSeed: rt.activeRimRgb };
-      const dp = vMod?.resolveDualPaletteTokens?.(dSeed, isL) || { isMonochrome: false, vibrantRgb: rt.activeRimRgb, vibrantTuple: rgbTuple(rt.activeRimRgb), vibrantHex: '#9aa1ad', vibrantSoft: 'rgba(154,161,173,0.14)', vibrantBorder: 'rgba(154,161,173,0.32)', mutedTuple: gCss, mutedHex: '#181a1f', surfaceTintRgb: gRgb, surfaceTintTuple: gCss, surfacePaperBg: isL ? 'rgba(244,242,248,0.56)' : 'rgba(24,26,32,0.76)', surfaceBorder: gBd, refractColor: 'rgba(212,216,224,0.24)' };
-      const toHex = vMod?.rgbToHex || rgbToHex, fbSp = { hex: dp.vibrantHex || toHex(rt.activeRimRgb), tuple: dp.vibrantTuple || rgbTuple(rt.activeRimRgb) };
-      const sp = tintOn ? (vMod?.derivePrismSpectrumTokens?.(sws, rt.activeRimRgb, isL, dp.isMonochrome, dna.archetype) || { sp0: fbSp, sp1: fbSp, sp2: fbSp, sp3: fbSp }) : null;
-      const persona = tintOn ? (vMod?.classifyWallpaperPersona ? vMod.classifyWallpaperPersona(dna, isL, dp.isMonochrome) : (dp.isMonochrome ? 'mono' : (isL ? 'washi' : 'darkroom'))) : null;
+      const cp = dna?.chromaProfile;
+      const dSeed = sc?.dualPaletteRaw ? (cp ? { ...sc.dualPaletteRaw, ...cp } : sc.dualPaletteRaw) : { ...(cp || {}), effectiveChroma: dna?.effChroma ?? dna?.meanChroma ?? 0.06, meanChroma: dna?.meanChroma ?? 0.06, p95Chroma: dna?.p95Chroma ?? dna?.meanChroma ?? 0.06, vibrantSeed: rt.activeRimRgb, mutedSeed: rt.activeRimRgb };
+      const dp = (vMod?.resolveDualPaletteTokens || cMod.resolveDualPaletteTokens)(dSeed, isL);
+      const toHex = vMod?.rgbToHex || rgbToHex, fbSp = { rgb: dp.vibrantRgb || rt.activeRimRgb, hex: dp.vibrantHex || toHex(rt.activeRimRgb), tuple: dp.vibrantTuple || rgbTuple(rt.activeRimRgb) };
+      const resolvedPersona = dna?.persona || dp.persona || (vMod?.classifyWallpaperPersona || cMod.classifyWallpaperPersona)(dna, isL, dp.isMonochrome);
+      const isMonoP = resolvedPersona === 'achromatic-silver' || dp.isMonochrome;
+      const sp = tintOn ? (vMod?.derivePrismSpectrumTokens?.(sws, rt.activeRimRgb, isL, isMonoP, dna) || { sp0: fbSp, sp1: fbSp, sp2: fbSp, sp3: fbSp, persona: resolvedPersona }) : null;
+      const persona = tintOn ? (sp?.persona || resolvedPersona) : null;
       const trSrc = Array.isArray(dna?.topRightRgb) && dna.topRightRgb.length >= 3 ? dna.topRightRgb : (dna?.edgeColors?.top || (isL ? [242, 245, 250] : [14, 16, 22]));
       const ro = rt.highlightRolloff > 0 ? rt.highlightRolloff : 1, barA = cl(topA * (isL ? 0.82 : 0.88), 0.15, 0.92, isL ? 0.25 : 0.45);
       const ovRgb = [0, 1, 2].map((i) => Math.round(cl((cl(trSrc[i] * ro, 0, 255, 0) * (1 - dimOv) + gRgb[i] * dimOv) * (1 - barA) + gRgb[i] * barA, 0, 255, isL ? 240 : 18)));
@@ -215,7 +221,7 @@
         ['focal-x', sy.focalXCss], ['focal-y', sy.focalYCss], ['yield-shift-x', sy.yieldShiftCss],
         ['zone-top-a', zones.top.alpha], ['zone-left-a', zones.left.alpha], ['zone-center-a', zones.center.alpha], ['zone-bottom-a', zones.bottom.alpha],
         ['light-veil-a', f3(cl(z.lightVeilAlpha, 0.24, 0.48, 0.38))],
-        ...(tintOn ? [['vibrant-rgb', dp.vibrantTuple], ['vibrant-hex', dp.vibrantHex], ['vibrant-soft', dp.vibrantSoft], ['vibrant-border', dp.vibrantBorder], ['muted-rgb', dp.mutedTuple], ['muted-hex', dp.mutedHex], ['surface-tint-rgb', dp.surfaceTintTuple], ['surface-paper-bg', dp.surfacePaperBg], ['surface-border', dp.surfaceBorder], ['refract-color', dp.refractColor]] : []),
+        ...(tintOn ? DP_KEYS.map(([k, p]) => [k, dp[p]]) : []),
         ...cPairs,
       ]);
       setSD(h, cPairs, '--ag-wp-');
@@ -240,21 +246,20 @@
       setSD(h, [['--ag-wp-dim-alpha', f3(sDim)]]);
       const hKeys = 'media-opacity scrim-rgb sidebar-rgb tint-rgb rim-rgb reading-alpha sidebar-alpha home-alpha shell-alpha scale split-x'.split(' ');
       const hVals = [n3(mediaOp), rgbTuple(tok.l0), rgbTuple(tok.l1), rimT, rimT, f3(readA), f3(sideA), f3(homeA), '0.000', String(pScale), `${rt.splitPct.toFixed(2)}%`];
-      const apKeys = [['ap-l', 'apL'], ['ap-t', 'apT'], ['ap-r', 'apR'], ['ap-b', 'apB'], ['ap-w', 'apW'], ['ap-h', 'apH'], ['sb-ap-t', 'sbApT'], ['sb-ap-b', 'sbApB'], ['sb-ap-h', 'sbApH'], ['plaque-left', 'plaqueLeft']];
-      setSD(h, hKeys.map((k, i) => [k, hVals[i]]).concat([0, 1, 2, 3, 4].flatMap((i) => [[`l${i}`, rgbCss(tok[`l${i}`])], [`l${i}-rgb`, rgbTuple(tok[`l${i}`])]]), [['code-bg', rgbCss(tok.codeRgb)], ['code-rgb', rgbTuple(tok.codeRgb)], ['code-head-rgb', rgbTuple(tok.codeHeadRgb)], ['border', tok.border], ['border-strong', tok.borderStrong], ['divider', tok.divider], ['rim-top', tok.rimTop], ['shadow', tok.shadow], ['island-shadow', tok.islandShadow], ['surf-alpha', f3(surfA)], ['comp-alpha', f3(compA)], ['code-alpha', f3(codeA)], ['focal-x', `${Math.round(focalOut.fx * 100)}%`], ['focal-y', `${Math.round(focalOut.fy * 100)}%`], ['obj-pos', focalOut.objPos], ['col-left', `${lm.colLeft.toFixed(1)}px`], ['col-right', `${lm.colRight.toFixed(1)}px`], ['col-width', `${lm.colWidth.toFixed(1)}px`], ['melt-bg', meltGrad], ['sidebar-melt', sideGrad], ['top-guard', topGrad], ['local-cloud', cloudGrad]], apKeys.map(([k, p]) => [k, `${lm[p]}px`])), WP);
+      setSD(h, hKeys.map((k, i) => [k, hVals[i]]).concat([0, 1, 2, 3, 4].flatMap((i) => [[`l${i}`, rgbCss(tok[`l${i}`])], [`l${i}-rgb`, rgbTuple(tok[`l${i}`])]]), [['code-bg', rgbCss(tok.codeRgb)], ['code-rgb', rgbTuple(tok.codeRgb)], ['code-head-rgb', rgbTuple(tok.codeHeadRgb)], ['border', tok.border], ['border-strong', tok.borderStrong], ['divider', tok.divider], ['rim-top', tok.rimTop], ['shadow', tok.shadow], ['island-shadow', tok.islandShadow], ['surf-alpha', f3(surfA)], ['comp-alpha', f3(compA)], ['code-alpha', f3(codeA)], ['focal-x', `${Math.round(focalOut.fx * 100)}%`], ['focal-y', `${Math.round(focalOut.fy * 100)}%`], ['obj-pos', focalOut.objPos], ['col-left', `${lm.colLeft.toFixed(1)}px`], ['col-right', `${lm.colRight.toFixed(1)}px`], ['col-width', `${lm.colWidth.toFixed(1)}px`], ['melt-bg', meltGrad], ['sidebar-melt', sideGrad], ['top-guard', topGrad], ['local-cloud', cloudGrad]], AP_KEYS.map(([k, p]) => [k, `${lm[p]}px`])), WP);
       const brandOn = Boolean(st.enabled && adv.brandResonance !== false), grainOn = Boolean(!isL && !eco && adv.filmGrain !== false && st.enabled);
-      syncBrandPriorityVars(brandOn, brandOn ? cMod.deriveBrandAccentTokens(dp.isMonochrome ? dp.vibrantRgb : rt.activeRimRgb, isL, dp.isMonochrome ? 'minimal-editorial' : dna.archetype) : null);
+      syncBrandPriorityVars(brandOn, brandOn ? cMod.deriveBrandAccentTokens(rt.activeRimRgb, isL, { archetype: dna.archetype, persona: resolvedPersona, sp0Rgb: sp?.sp0?.rgb }) : null);
       for (const [a, v] of [
         [C.WALLPAPER_STAGE_ATTR, stage], [C.WALLPAPER_SCENE_ATTR, lm.scene], [C.WALLPAPER_NARROW_ATTR, lm.narrow ? '1' : '0'],
         [C.WALLPAPER_CURATED_ATTR, '1'], [C.WALLPAPER_PAPER_VEIL_ATTR, xp.isLightDarkCross ? '1' : null],
         [C.WALLPAPER_AP_RIGHT_ATTR, lm.apRight ? '1' : null], [C.WALLPAPER_AP_SIDE_ATTR, lm.apSide ? '1' : null],
         [C.WALLPAPER_GRAIN_ATTR, grainOn ? '1' : null], [C.WALLPAPER_RIM_ATTR, adv.mascotResonance !== false && st.enabled ? '1' : null],
         [C.WALLPAPER_SURFACE_ATTR || 'data-ag-wp-surface', sMode],
-        [TINT_A, tintVal], [TINT_S, tintVal], [PERS_A, persona], [MONO_A, tintOn && dp.isMonochrome ? '1' : null],
-        [VBLUR_A, (isVid && blurPx > 0) || liveBlurOn ? '1' : null],
+        [TINT_A, tintVal], [TINT_S, tintVal], [PERS_A, persona], [MONO_A, tintOn && isMonoP ? '1' : null],
+        [BAURA_A, adv.bottomAura === false ? '0' : '1'], [VBLUR_A, (isVid && blurPx > 0) || liveBlurOn ? '1' : null],
       ]) setAD(h, a, v);
       syncWpLiveAttr();
-      emitVars({ tint: tintVal, persona, overlayBg: ovBg, overlayFg: ovFg });
+      emitVars({ tint: tintVal, persona, overlayBg: ovBg, overlayFg: ovFg, sp0: sp?.sp0?.hex || '' });
       if (C.THEATER_MOOD_ATTR) setAD(h, C.THEATER_MOOD_ATTR, mood);
       if (grainOn && rt.grainEl && !rt.grainEl.style.backgroundImage) { const uri = tMod.getStaticBlueNoiseUri(doc); if (uri) rt.grainEl.style.backgroundImage = `url("${uri}")`; }
 
@@ -285,10 +290,10 @@
       const h = doc.documentElement;
       if (h?.style?.removeProperty) { for (const k of C.CSS_VARS) h.style.removeProperty(k); for (const k of GLASS_V) h.style.removeProperty(k); }
       doc.body?.style?.removeProperty?.('--ag-prism-wp-conv-scrim');
-      if (h?.removeAttribute) { for (const a of C.HTML_ATTRS) h.removeAttribute(a); h.removeAttribute(LIVE_A); h.removeAttribute(VBLUR_A); }
+      if (h?.removeAttribute) { for (const a of C.HTML_ATTRS) h.removeAttribute(a); for (const a of EXTRA_A) h.removeAttribute(a); }
       rt.livingStage?.stopMica?.(true);
-      aCache.set(LIVE_A, null); aCache.set(VBLUR_A, null);
-      emitVars({ tint: '0', persona: null, overlayBg: '', overlayFg: '' });
+      for (const a of EXTRA_A) aCache.set(a, null);
+      emitVars({ tint: '0', persona: null, overlayBg: '', overlayFg: '', sp0: '' });
     }
     function detachAdoptedStyleSheet() {
       rt.appliedCssMode = ''; rt.appliedCssText = '';

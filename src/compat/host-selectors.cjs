@@ -243,7 +243,7 @@ function buildLiveProbeExpression(contracts = HOST_SELECTOR_CONTRACTS, opts = {}
 })()`;
 }
 
-// 跨模块交互与侧栏滚动选择器共享契约（@host-compat，与 ui-runtime / mascot-hop-transition / host-workbench-enhancer 对齐）
+// 跨模块交互、顶栏、右栏/子代理与分屏选择器共享契约（@host-compat，Antigravity 2.37+ 对齐）
 const HOST_INTERACTION_SELECTORS = Object.freeze({
   takeoverCard: '[data-testid="interaction-takeover-card"]',
   takeoverFrame: '.agy-takeover-frame',
@@ -254,6 +254,24 @@ const HOST_INTERACTION_SELECTORS = Object.freeze({
   scrollToBottomButton: '.agy-scroll-bottom',
   autoscrollOverlayHost: '[data-autoscroll-overlay-host]',
   auxPaneSplit: '[data-testid="aux-pane-split"]',
+  // Antigravity 2.37 顶栏内层实底、主区头体与右侧辅栏/子代理/分屏稳定锚点
+  titleMenuBar: '[data-testid="title-menu-bar"]',
+  titlebarShellCanvas: '.agy-shell>div.shrink-0.flex>[class*="shell-canvas"], .agy-inset-shell>div.shrink-0.flex>[class*="shell-canvas"]',
+  legacyWindowControlsReserve: '[data-testid="legacy-window-controls-reserve"]',
+  mainContentHeader: '[data-main-content-header="true"]',
+  mainContentBody: '[data-main-content-body="true"]',
+  overviewPanelHostGutter: '[data-testid="overview-panel-host-gutter"]',
+  auxPaneLast: '[data-testid="aux-pane-split"]>div:last-child',
+  sidePanelBody: '[data-side-panel-body]',
+  sidePanelStrip: '[data-side-panel-strip]',
+  sidePanelFocusScope: '[data-side-panel-focus-scope="true"]',
+  sidePanelMaximized: '[data-side-panel-maximized]',
+  subagentTabContent: '[data-testid="subagent-tab-content"]',
+  subagentTabSidebar: '[data-testid="subagent-tab-sidebar"]',
+  subagentTabComposer: '[data-testid="subagent-tab-composer"]',
+  subagentSurface: '[data-testid="subagent-tab-content"], [data-testid="subagent-tab-conversation"], [data-testid="subagent-tab-sidebar"], [data-testid="subagent-tab-composer"]',
+  splitPanes: '[data-split-panes]',
+  tilingPane: '[data-split-panes] [data-tiling-pane]',
 });
 
 module.exports = {

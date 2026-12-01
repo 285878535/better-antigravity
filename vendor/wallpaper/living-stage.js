@@ -14,13 +14,13 @@
   const WALLPAPER_HITL_RIM_ID = 'ag-prism-wp-hitl-rim', WALLPAPER_RIPPLE_RING_ID = 'ag-prism-wp-ripple-ring';
   const WALLPAPER_BREATH_ATTR = 'data-ag-prism-wp-breath', WALLPAPER_AMB_ATTR = 'data-ag-prism-wp-amb';
   const WALLPAPER_CURTAIN_ATTR = 'data-ag-prism-wp-curtain', WALLPAPER_FOCUS_ATTR = 'data-ag-prism-wp-focus';
-  const THEATER_ACT_ATTR = 'data-ag-wp-act', THEATER_RIPPLE_ATTR = 'data-ag-wp-ripple';
+  const THEATER_ACT_ATTR = 'data-ag-wp-act', THEATER_RIPPLE_ATTR = 'data-ag-wp-ripple', SPLIT_PANES_ATTR = 'data-ag-wp-split-panes';
   const RVFC_MIN_INTERVAL_MS = 750, FALLBACK_AMB_INTERVAL_MS = 800, SCROLL_COOLDOWN_MS = 250;
   const AMB_PROPS = ['--ag-prism-wp-amb-rgb', '--ag-prism-wp-amb-top', '--ag-prism-wp-amb-rim'];
   const MICA_ATTR = 'data-ag-wp-mica';
   const MICA_VARS = ['--ag-wp-mica-top', '--ag-wp-mica-side', '--ag-wp-mica-aux', '--ag-wp-mica-input', '--ag-wp-mica-read'];
   const MICA_SHELL_SELS = [
-    '.agy-shell>div.shrink-0.flex.bg-sidebar,.agy-inset-shell>div.shrink-0.flex.bg-sidebar,[data-testid="title-menu-bar"]',
+    '.agy-shell>div.shrink-0.flex.bg-sidebar,.agy-inset-shell>div.shrink-0.flex.bg-sidebar,[data-testid="title-menu-bar"],[data-main-content-header="true"]',
     'first:[data-testid="sidebar-split"]',
     'last:[data-testid="aux-pane-split"]',
     '.surface-composer-card,.ag-cs-home-panel',
@@ -618,7 +618,8 @@
       const html = getH();
       if (!html) return '';
       if (isDestroyed() || !isEnabled()) {
-        hitlActive = false; currentAct = ''; unmountHitlRim(); clearCompletionRipple(); html.removeAttribute(THEATER_ACT_ATTR);
+        hitlActive = false; currentAct = ''; unmountHitlRim(); clearCompletionRipple();
+        html.removeAttribute(THEATER_ACT_ATTR); html.removeAttribute(SPLIT_PANES_ATTR);
         return '';
       }
       const sig = agentSigOverride !== undefined ? agentSigOverride : readAgentSignals(), metrics = getLayoutMetrics();
@@ -627,6 +628,8 @@
       const nextAct = isHitl ? 'agentic-hitl' : isThinking ? 'agentic-thinking' : (metrics?.scene === 'home' ? 'home-editorial' : 'focus-coding');
       if (nextAct === 'agentic-hitl') ensureHitlRim(); else unmountHitlRim();
       const prevAct = currentAct; currentAct = nextAct; html.setAttribute(THEATER_ACT_ATTR, nextAct);
+      if (doc.querySelector?.('[data-split-panes]')) html.setAttribute(SPLIT_PANES_ATTR, '1');
+      else html.removeAttribute(SPLIT_PANES_ATTR);
       if (prevAct !== nextAct) { if (isFn(onActChange)) { try { onActChange(nextAct, prevAct); } catch {} } onCuratorSync(); }
       return nextAct;
     }
@@ -653,7 +656,7 @@
       removeScrollListener(); stopAmbilight(true); stopMica(true); releaseMicaCanvases(); clearGalleryCurtain(); clearFocusSink(); unmountPulseLine();
       breathIdleTimer = clrTimer(breathIdleTimer); hitlActive = false; currentAct = ''; unmountHitlRim(); clearCompletionRipple();
       const html = getH();
-      if (html) { html.removeAttribute(WALLPAPER_BREATH_ATTR); html.removeAttribute(THEATER_ACT_ATTR); html.removeAttribute(THEATER_RIPPLE_ATTR); }
+      if (html) { html.removeAttribute(WALLPAPER_BREATH_ATTR); html.removeAttribute(THEATER_ACT_ATTR); html.removeAttribute(THEATER_RIPPLE_ATTR); html.removeAttribute(SPLIT_PANES_ATTR); }
       if (releaseCanvas && ambCanvas) { try { ambCanvas.width = ambCanvas.height = 0; } catch {} ambCanvas = ambCtx = null; }
     }
 

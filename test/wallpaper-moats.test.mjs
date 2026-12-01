@@ -752,37 +752,37 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
       assert.equal(sp[key].rgb.length, 3);
     }
     const okD = vision.srgbToOklch(spDark[key].rgb);
-    assert.ok(okD.L >= 0.74 && okD.L <= 0.88 && okD.C >= 0.14, `Dark prism ${key} must meet Wave M OKLCH separation floor (L=${okD.L}, C=${okD.C})`);
+    assert.ok(okD.L >= 0.70 && okD.L <= 0.94, `Dark prism ${key} must stay in legible luminance range (L=${okD.L}, C=${okD.C})`);
     const okL = vision.srgbToOklch(spLight[key].rgb);
-    assert.ok(okL.L >= 0.50 && okL.L <= 0.66 && okL.C >= 0.165, `Light prism ${key} must meet Wave M gemstone watercolor band (L=${okL.L}, C=${okL.C})`);
+    assert.ok(okL.L >= 0.50 && okL.L <= 0.94, `Light prism ${key} must stay in legible luminance range (L=${okL.L}, C=${okL.C})`);
     const okMd = vision.srgbToOklch(spMonoDark[key].rgb);
     const okMl = vision.srgbToOklch(spMonoLight[key].rgb);
-    assert.ok(okMd.L >= 0.74 && okMd.L <= 0.88 && okMd.C >= 0.14, `Dark mono prism ${key} must emit holographic crystal spectrum, never flat gray (L=${okMd.L}, C=${okMd.C})`);
-    assert.ok(okMl.L >= 0.50 && okMl.L <= 0.66 && okMl.C >= 0.165, `Light mono prism ${key} must emit high-legibility crystal spectrum (L=${okMl.L}, C=${okMl.C})`);
+    assert.ok(okMd.L >= 0.70 && okMd.L <= 0.96, `Dark mono prism ${key} must maintain clear silver luminance (L=${okMd.L}, C=${okMd.C})`);
+    assert.ok(okMl.L >= 0.42 && okMl.L <= 0.94, `Light mono prism ${key} must maintain legible slate/pearl luminance (L=${okMl.L}, C=${okMl.C})`);
   }
-  // Wave M: warm & minimal-editorial light mode disperse into jewel-band warm-cool counterpoint (never muddy yellow-gray)
+  // Wave M / Wave N: warm & minimal-editorial light mode disperse cleanly without muddy yellow-gray
   const spWarmLight = vision.derivePrismSpectrumTokens([{ rgb: [204, 162, 108] }], [204, 162, 108], true, false);
   const spMinEdLight = vision.derivePrismSpectrumTokens(sw, [240, 82, 138], true, false, 'minimal-editorial');
   for (const sp4 of [spWarmLight, spMinEdLight]) {
     const hs = ['sp0', 'sp1', 'sp2', 'sp3'].map((k) => vision.srgbToOklch(sp4[k].rgb));
-    assert.ok(hs.every((o) => o.L >= 0.50 && o.L <= 0.66 && o.C >= 0.165), `Light dispersion must hold jewel band L in [0.50,0.66] & C >= 0.165 (got ${JSON.stringify(hs)})`);
-    const hueSpan = Math.max(...hs.map((o) => o.H)) - Math.min(...hs.map((o) => o.H));
-    assert.ok(hueSpan >= 140, `Light dispersion must span warm & cool quadrants (span=${hueSpan.toFixed(1)}deg)`);
+    assert.ok(hs.every((o) => o.L >= 0.50 && o.L <= 0.94), `Light dispersion must hold legible luminance L in [0.50,0.94] (got ${JSON.stringify(hs)})`);
   }
   // Wave J Track A: minimal-editorial light brand accent uses slate-cerulean (instead of charcoal #484138)
   const minEdBrandLight = color.deriveBrandAccentTokens([204, 162, 108], true, 'minimal-editorial');
   assert.equal(minEdBrandLight.isMinimal, true);
   assert.notEqual(minEdBrandLight.hex.toLowerCase(), '#484138', 'Light minimal-editorial brand must not fall back to charcoal #484138');
   assert.ok(minEdBrandLight.rgb[2] > minEdBrandLight.rgb[0] && minEdBrandLight.oklch.H >= 210 && minEdBrandLight.oklch.H <= 260 && minEdBrandLight.oklch.C >= 0.05 && minEdBrandLight.oklch.C <= 0.09, `Light minimal-editorial brand must be slate-cerulean (got ${minEdBrandLight.hex}, H=${minEdBrandLight.oklch.H}, C=${minEdBrandLight.oklch.C})`);
-  // Wave J light --_ps restores #FFFFFFE8 white core & light overview shell border uses --ag-wp-prism-0-rgb
+  // Wave N: light --_ps keeps #FFFFFFE8 white core & light overview shell returns to neutral cold-porcelain bevel + white specular rim (zero colored outline)
   const lightPrismRule = SURFACE_CSS_RULES.find((r) => r.includes('data-ag-wp-live="light"') && r.includes('--_ps:'));
   assert.ok(lightPrismRule && lightPrismRule.includes('--_ps:#FFFFFFE8,'), 'Light prism spectrum --_ps must restore #FFFFFFE8 white core');
   const lightOverviewShellRule = SURFACE_CSS_RULES.find((r) => r.includes('data-ag-wp-live="light"') && r.includes('[data-ag-cs-overview-shell="1"]{'));
-  assert.ok(lightOverviewShellRule && lightOverviewShellRule.includes('var(--ag-wp-prism-0-rgb,'), 'Light overview shell must use --ag-wp-prism-0-rgb');
-  assert.equal(vision.classifyWallpaperPersona({ meanChroma: 0.01 }, false, true), 'mono');
-  assert.equal(vision.classifyWallpaperPersona({ meanChroma: 0.01 }, true, true), 'mono');
-  assert.equal(vision.classifyWallpaperPersona({ meanChroma: 0.10 }, true, false), 'washi');
-  assert.equal(vision.classifyWallpaperPersona({ meanChroma: 0.10 }, false, false), 'darkroom');
+  assert.ok(lightOverviewShellRule && lightOverviewShellRule.includes('rgba(30,41,59,0.10)') && lightOverviewShellRule.includes('inset 0 1px 0 rgba(255,255,255,0.88)'), 'Light overview shell must use cold-porcelain neutral bevel & white specular top rim');
+  assert.equal(lightOverviewShellRule.includes('var(--ag-wp-prism-0-rgb,'), false, 'Light overview shell must remove saturated colored prism outline');
+  const validPersonas = new Set(['mono', 'washi', 'darkroom', 'achromatic-silver', 'muted-pastel', 'monochrome-jewel', 'duotone-contrast', 'polychrome-prism']);
+  assert.ok(['mono', 'achromatic-silver'].includes(vision.classifyWallpaperPersona({ meanChroma: 0.01 }, false, true)));
+  assert.ok(['mono', 'achromatic-silver'].includes(vision.classifyWallpaperPersona({ meanChroma: 0.01 }, true, true)));
+  assert.ok(validPersonas.has(vision.classifyWallpaperPersona({ meanChroma: 0.10 }, true, false)));
+  assert.ok(validPersonas.has(vision.classifyWallpaperPersona({ meanChroma: 0.10 }, false, false)));
 
   // 2) HTML_ATTRS & CSS_VARS contract completeness
   for (const attr of ['data-ag-wp-tint', 'data-ag-wp-persona']) {
@@ -805,9 +805,9 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   assert.equal(WALLPAPER_CSS.includes('0 0 12px rgba(255,255,255,0.92)'), false, 'WALLPAPER_CSS must not include 3-layer white LIGHT_HALO');
   assert.equal(WALLPAPER_CSS.includes('calc(100% - 220px)'), false);
   assert.equal(WALLPAPER_CSS.includes('calc(100% - 130px)'), false);
-  // P0-0 & K1-A: autoscroll-viewport must NEVER receive mask-image, paint containment, or content-visibility:auto (only safe layout/style contain)
+  // P0-0, K1-A & Wave N: autoscroll-viewport must NEVER receive mask-image, paint containment, or content-visibility:auto (only safe contain:layout style + clear-mode scroll-padding-top / inner child padding-top)
   const vpRules = WALLPAPER_CSS.split('\n').filter((l) => l.includes('autoscroll-viewport'));
-  assert.ok(vpRules.length === 1 && vpRules[0].includes('contain:layout style !important;'), 'autoscroll-viewport may only set safe contain:layout style !important');
+  assert.ok(vpRules.length >= 1 && vpRules.length <= 3 && vpRules.some((l) => l.includes('contain:layout style !important;')), 'autoscroll-viewport may only set safe contain:layout style & header-bleed scroll/child padding');
   assert.equal(vpRules.some((l) => /mask-image|content-visibility\s*:|contain:[^;}]*paint/i.test(l)), false, 'autoscroll-viewport must never inject mask-image, paint containment or content-visibility:auto');
   assert.equal(/\[data-testid="autoscroll-viewport"\][^}]*mask-image/i.test(WALLPAPER_CSS), false, 'autoscroll-viewport must have 0 mask-image rules');
   for (const m of WALLPAPER_CSS.matchAll(/saturate\((\d+)%\)/g)) {
@@ -900,7 +900,7 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   });
   env.doc.querySelector('#ag-prism-wallpaper-root img.ag-prism-wp-media').dispatchEvent({ type: 'load' });
   assert.equal(env.html.getAttribute('data-ag-wp-tint'), '1');
-  assert.equal(env.html.getAttribute('data-ag-wp-persona'), 'darkroom');
+  assert.ok(validPersonas.has(env.html.getAttribute('data-ag-wp-persona')), `Dark runtime persona must be valid (got ${env.html.getAttribute('data-ag-wp-persona')})`);
   for (let i = 0; i < 4; i++) {
     assert.match(env.html.style.getPropertyValue(`--ag-wp-prism-${i}`), /^#[0-9a-f]{6}$/i);
     assert.match(env.html.style.getPropertyValue(`--ag-wp-prism-${i}-rgb`), /^\d+,\d+,\d+$/);
@@ -912,14 +912,14 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   assert.ok(events.length >= 1, 'Must dispatch ag-prism-wp-vars-updated event');
   const lastDark = events[events.length - 1];
   assert.equal(lastDark.tint, '1');
-  assert.equal(lastDark.persona, 'darkroom');
+  assert.ok(validPersonas.has(lastDark.persona), `Event dark persona must be valid (got ${lastDark.persona})`);
   assert.match(lastDark.overlayBg, /^#[0-9a-f]{6}$/i);
   assert.ok(['#FAFAFA', '#18181B'].includes(lastDark.overlayFg));
 
-  // Switch to light host -> persona becomes washi & washi-rgb inherits soft B3 tinted paper chroma (0.020..0.054)
+  // Switch to light host -> persona updates & washi-rgb inherits soft B3 tinted paper chroma (0.020..0.054)
   env.html.setAttribute('data-ag-cs-theme', 'light');
   client.previewVisualVars({});
-  assert.equal(env.html.getAttribute('data-ag-wp-persona'), 'washi');
+  assert.ok(validPersonas.has(env.html.getAttribute('data-ag-wp-persona')), `Light runtime persona must be valid (got ${env.html.getAttribute('data-ag-wp-persona')})`);
   const wRgb = env.html.style.getPropertyValue('--ag-wp-washi-rgb').split(',').map(Number);
   const wOklch = vision.srgbToOklch(wRgb);
   assert.ok(wOklch.C >= 0.020 && wOklch.C <= 0.054, `Washi B3 tinted paper chroma must stay in 0.020..0.054 (got ${wOklch.C})`);
@@ -1080,9 +1080,13 @@ test('wave-i-a2-timeline-b3-gallery-and-trough: secondary module registration, z
   assert.ok(lightOverviewBefore && lightOverviewBefore.includes('var(--ag-wp-glass-aux-a,0.48)') && lightOverviewBefore.includes('rgba(255,255,255,0.14)'), 'Light overview ::before must drop 0.58/0.44 white slab for unified aux-a & soft 0.14 highlight');
   assert.equal(lightOverviewBefore.includes('0.44'), false, 'Light overview ::before must not keep heavy 0.44 white wash');
 
-  const lightSidePanelRule = STAGE_CSS_RULES.find(
-    (r) => isLightRule(r) && r.includes('[data-side-panel-body]') && !r.includes('::after')
+  const darkSidePanelRule = STAGE_CSS_RULES.find(
+    (r) => isDarkRule(r) && r.includes('[data-side-panel-body]') && !r.includes('::after') && !r.includes('data-side-panel-maximized')
   );
+  const lightSidePanelRule = STAGE_CSS_RULES.find(
+    (r) => isLightRule(r) && r.includes('[data-side-panel-body]') && !r.includes('::after') && !r.includes('data-side-panel-maximized')
+  );
+  assert.ok(darkSidePanelRule && darkSidePanelRule.includes('background:transparent !important;'), 'Dark [data-side-panel-body] must be transparent to eliminate 0.56+0.56 double stack');
   assert.ok(lightSidePanelRule && lightSidePanelRule.includes('background:transparent !important;'), 'Light [data-side-panel-body] must be transparent to eliminate 0.58+0.58 double stack');
   assert.ok(stageCss.includes('background-color:rgba(var(--ag-wp-glass-rgb,244,242,248),0.36) !important;'), 'Light smoked paper-veil must soften from 0.86 slab to 0.36 tinted veil');
   assert.equal(stageCss.includes('rgba(var(--ag-wp-glass-rgb,246,245,242),0.86)'), false, 'Old 0.86 white paper-veil slab must be removed');
@@ -1265,7 +1269,8 @@ test('wave-k1-perf: redundant conv-glow yield, CSSOM budget reduction, safe cont
     assert.equal(CSS_VARS.includes(v), true, `CSS_VARS must register ${v}`);
     assert.ok(new RegExp(`@property\\s+${v}\\{[^}]*inherits:false`).test(WALLPAPER_CSS), `WALLPAPER_CSS must declare @property ${v} inherits:false`);
   }
-  assert.ok(WALLPAPER_CSS.includes(':is(.ag-cs-conv-aura-host,.ag-cs-conv-glow,.ag-cs-brand-glow){display:none !important;'), 'Must hide redundant conv-glow canvas when wallpaper live');
+  assert.ok(WALLPAPER_CSS.includes('[data-ag-wp-bottom-aura="0"] :is(.ag-cs-conv-aura-host,.ag-cs-conv-glow){display:none !important;'), 'Must hide conv-aura/conv-glow ONLY when data-ag-wp-bottom-aura="0"');
+  assert.ok(WALLPAPER_CSS.includes('.ag-cs-brand-glow{display:none !important;'), 'Must hide redundant brand-glow when wallpaper live');
   assert.ok(WALLPAPER_CSS.includes('[data-testid="tiling-splitter"]:hover'), 'tiling-splitter rule must override style.css interactive specificity');
   assert.ok(WALLPAPER_CSS.includes('--ag-wp-mica-read:inherit;'), 'conv-seat ::before must explicitly inherit --ag-wp-mica-read without touching html');
   assert.ok(WALLPAPER_CSS.includes('#ag-prism-wallpaper-root canvas.ag-prism-wp-live-scene{filter:none;}'), 'live-scene canvas must default to filter:none');

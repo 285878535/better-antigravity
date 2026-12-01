@@ -27,10 +27,39 @@
     return Math.min(max, Math.max(min, n));
   }
 
+  const APCA_VERSION = '0.0.98G-4g';
+  const PRISM_PERSONAS = Object.freeze([
+    'achromatic-silver',
+    'muted-pastel',
+    'monochrome-jewel',
+    'duotone-contrast',
+    'polychrome-prism',
+  ]);
+  const PRISM_PERSONA_SET = new Set(PRISM_PERSONAS);
+
+  const APCA_LUT = new Float64Array(256);
   const SRGB_LUT = new Float64Array(256);
   for (let i = 0; i < 256; i++) {
     const c = i / 255;
+    APCA_LUT[i] = Math.pow(c, 2.4);
     SRGB_LUT[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  }
+
+  function parseRgb(rgb, fb) {
+    if (Array.isArray(rgb) && rgb.length >= 3) {
+      return [clampNum(rgb[0], 0, 255, 0), clampNum(rgb[1], 0, 255, 0), clampNum(rgb[2], 0, 255, 0)];
+    }
+    if (typeof rgb === 'string') {
+      const m = /^#?([0-9a-f]{6})$/i.exec(rgb.trim());
+      if (m) {
+        const v = parseInt(m[1], 16);
+        return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+      }
+    }
+    if (rgb && typeof rgb === 'object' && 'r' in rgb) {
+      return [clampNum(rgb.r, 0, 255, 0), clampNum(rgb.g, 0, 255, 0), clampNum(rgb.b, 0, 255, 0)];
+    }
+    return fb ? fb.slice() : [0, 0, 0];
   }
 
   function srgbToLinear(c255) {
@@ -102,32 +131,68 @@
     return d > 180 ? 360 - d : d;
   }
 
-  function oklchToRgbGamutSafe(L, C, Hdeg) {
-    const lc = clampNum(L, 0, 1, 0.5);
-    const cc = clampNum(C, 0, 0.4, 0);
-    const H = normHue(Hdeg);
-    const fits = (c) => {
-      const lin = oklchToLinearRgb(lc, c, H);
-      return lin[0] >= -0.0005 && lin[0] <= 1.0005 && lin[1] >= -0.0005 && lin[1] <= 1.0005 && lin[2] >= -0.0005 && lin[2] <= 1.0005;
-    };
-    if (fits(cc)) return oklchToRgb(lc, cc, H);
-    let lo = 0;
-    let hi = cc;
-    for (let i = 0; i < 14; i++) {
-      const mid = (lo + hi) * 0.5;
-      if (fits(mid)) lo = mid;
-      else hi = mid;
+  function lerpHue(a, b, t) {
+    let d = normHue(b) - normHue(a);
+    if (d > 180) d -= 360;
+    if (d < -180) d += 360;
+    return normHue(a + d * clampNum(t, 0, 1, 0));
+  }
+
+  const r2 = (v) => Number(v.toFixed(2));
+  const r4 = (v) => Number(v.toFixed(4));
+  const RAD_TO_DEG = 180 / Math.PI;
+
+  function srgbToOklch(rgb) {
+    const c = parseRgb(rgb, [128, 128, 128]);
+    const rl = SRGB_LUT[Math.round(c[0])], gl = SRGB_LUT[Math.round(c[1])], bl = SRGB_LUT[Math.round(c[2])];
+    const l_ = Math.cbrt(Math.max(0, 0.4122214708 * rl + 0.5363325363 * gl + 0.0514459929 * bl));
+    const m_ = Math.cbrt(Math.max(0, 0.2119034982 * rl + 0.6806995451 * gl + 0.1073969566 * bl));
+    const s_ = Math.cbrt(Math.max(0, 0.0883024619 * rl + 0.2817188376 * gl + 0.6299787005 * bl));
+    const L = clampNum(0.2104542553 * l_ + 0.793617785 * m_ - 0.0040720468 * s_, 0, 1, 0.5);
+    const A = 1.9779984951 * l_ - 2.428592205 * m_ + 0.4505937099 * s_;
+    const B = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.808675766 * s_;
+    const C = clampNum(Math.sqrt(A * A + B * B), 0, 0.4, 0);
+    let H = Math.atan2(B, A) * RAD_TO_DEG;
+    if (H < 0) H += 360;
+    const yn = 0.2126729 * rl + 0.7151522 * gl + 0.0721750 * bl;
+    const fy = yn > 216 / 24389 ? Math.cbrt(yn) : ((24389 / 27) * yn + 16) / 116;
+    return { L: r4(L), C: r4(C), H: r2(H % 360), tone: r2(clampNum(116 * fy - 16, 0, 100, 50)) };
+  }
+
+  function maxSrgbC(L, H) {
+    const lc = clampNum(L, 0, 1, 0.5), hn = normHue(H);
+    let lo = 0, hi = 0.34;
+    for (let i = 0; i < 13; i++) {
+      const m = (lo + hi) * 0.5, q = oklchToLinearRgb(lc, m, hn);
+      if (q[0] >= -5e-4 && q[0] <= 1.0005 && q[1] >= -5e-4 && q[1] <= 1.0005 && q[2] >= -5e-4 && q[2] <= 1.0005) lo = m;
+      else hi = m;
     }
-    return oklchToRgb(lc, lo, H);
+    return lo;
+  }
+
+  function oklchToRgbGamutSafe(L, C, Hdeg) {
+    const lc = clampNum(L, 0, 1, 0.5), cc = clampNum(C, 0, 0.4, 0), H = normHue(Hdeg);
+    const mc = maxSrgbC(lc, H);
+    return oklchToRgb(lc, Math.min(cc, mc), H);
+  }
+
+  // MCU DislikeAnalyzer OKLCH guardrail: fixes muddy olive / bile yellow-green (H in [92, 126], C > 0.045, L < 0.72)
+  function fixDislikedOklch(L, C, H, opts) {
+    const h = normHue(H), lc = clampNum(L, 0, 1, 0.5), cc = clampNum(C, 0, 0.4, 0);
+    const light = Boolean(opts && opts.light), strict = Boolean(opts && opts.strict);
+    const lo = strict ? 90 : 92, hi = strict ? 128 : 126;
+    if (h >= lo && h <= hi && cc > 0.045 && (lc < 0.72 || (strict && lc < 0.92))) {
+      const towardGreen = h >= 109;
+      const fixedH = towardGreen ? (light ? 142 : 138) : (light ? 76 : 82);
+      const fixedL = light ? lc : Math.max(lc, strict ? 0.78 : 0.73);
+      return { L: fixedL, C: Math.min(cc, 0.145), H: fixedH, fixed: true };
+    }
+    return { L: lc, C: cc, H: h, fixed: false };
   }
 
   function rgbToHex(rgb) {
-    return (
-      '#' +
-      [0, 1, 2]
-        .map((i) => clampNum(Math.round(rgb[i]), 0, 255, 0).toString(16).padStart(2, '0'))
-        .join('')
-    );
+    const a = parseRgb(rgb, [154, 161, 173]);
+    return '#' + [0, 1, 2].map((i) => clampNum(Math.round(a[i]), 0, 255, 0).toString(16).padStart(2, '0')).join('');
   }
 
   function rgbTuple(rgb) {
@@ -148,88 +213,41 @@
   }
 
   function contrastRatioFromLuma(l1, l2) {
-    const hi = Math.max(l1, l2);
-    const lo = Math.min(l1, l2);
+    const hi = Math.max(l1, l2), lo = Math.min(l1, l2);
     return (hi + 0.05) / (lo + 0.05);
   }
 
-  let _cachedVisionMod = null;
-  function getVisionMod() {
-    if (_cachedVisionMod) return _cachedVisionMod;
-    const mod =
-      G.__agPrismWpOpticsVision ||
-      (typeof window !== 'undefined' && window.__agPrismWpOpticsVision) ||
-      null;
-    if (mod) {
-      _cachedVisionMod = mod;
-      return mod;
-    }
-    if (typeof require === 'function') {
-      try {
-        const reqMod = require('./optics-vision.js');
-        if (reqMod) {
-          _cachedVisionMod = reqMod;
-          return reqMod;
-        }
-      } catch {}
-    }
-    return null;
+  // Authoritative APCA-W3 (0.0.98G-4g) shared by optics-color, optics-vision & optics-dna (0 circular deps)
+  const apcaCh = (v) => { const c = clampNum(v, 0, 255, 0), i = c | 0; return i === c ? APCA_LUT[i] : Math.pow(c / 255, 2.4); };
+  function apcaY(rgb) {
+    const y = 0.2126729 * apcaCh(rgb[0]) + 0.7151522 * apcaCh(rgb[1]) + 0.0721750 * apcaCh(rgb[2]);
+    return y <= 0 ? Math.pow(0.022, 1.414) : (y > 0.022 ? y : y + Math.pow(0.022 - y, 1.414));
   }
-
-  // 内置紧凑 APCA-W3 (0.0.98G-4g) 兜底，确保未提前挂载 optics-vision.js 时依然精确
-  function computeApcaLcFallback(txtRgb, bgRgb) {
-    const ch = (v) => Math.pow(clampNum(v, 0, 255, 0) / 255, 2.4);
-    const softY = (rgb) => {
-      const y = 0.2126729 * ch(rgb[0]) + 0.7151522 * ch(rgb[1]) + 0.0721750 * ch(rgb[2]);
-      return y > 0.022 ? y : y + Math.pow(Math.max(0, 0.022 - y), 1.414);
-    };
-    const tY = softY(txtRgb || [236, 236, 239]);
-    const bY = softY(bgRgb || [11, 11, 14]);
+  function apcaRaw(txt, bg) {
+    const tY = apcaY(txt), bY = apcaY(bg);
     if (Math.abs(bY - tY) < 0.0005) return 0;
-    if (bY > tY) {
-      const s = (Math.pow(bY, 0.56) - Math.pow(tY, 0.57)) * 1.14;
-      return Number((s < 0.1 ? 0 : (s - 0.027) * 100).toFixed(2));
-    }
+    if (bY > tY) { const s = (Math.pow(bY, 0.56) - Math.pow(tY, 0.57)) * 1.14; return s < 0.1 ? 0 : (s - 0.027) * 100; }
     const s = (Math.pow(bY, 0.65) - Math.pow(tY, 0.62)) * 1.14;
-    return Number((s > -0.1 ? 0 : (s + 0.027) * 100).toFixed(2));
+    return s > -0.1 ? 0 : (s + 0.027) * 100;
   }
-
   function computeApcaLc(txtRgb, bgRgb) {
-    const vm = getVisionMod();
-    if (vm && typeof vm.computeApcaLc === 'function') {
-      return vm.computeApcaLc(txtRgb, bgRgb);
-    }
-    return computeApcaLcFallback(txtRgb, bgRgb);
+    return r2(apcaRaw(parseRgb(txtRgb, [236, 236, 239]), parseRgb(bgRgb, [11, 11, 14])));
   }
-
   function solveApcaSafeReaderAlpha(panelRgb, bgRgb, textRgb, targetLc) {
-    const vm = getVisionMod();
-    if (vm && typeof vm.solveApcaSafeReaderAlpha === 'function') {
-      return vm.solveApcaSafeReaderAlpha(panelRgb, bgRgb, textRgb, targetLc);
-    }
     const goal = clampNum(targetLc !== undefined ? targetLc : 85, 15, 105, 85);
-    const panel = panelRgb || [14, 14, 18];
-    const bg = bgRgb || [128, 128, 128];
-    const txt = textRgb || [236, 236, 239];
-    const pLc = computeApcaLcFallback(txt, panel);
-    const wantPos = pLc >= 0;
-    const enforce = Math.abs(pLc) >= 12;
+    const panel = parseRgb(panelRgb, [14, 14, 18]), bg = parseRgb(bgRgb, [128, 128, 128]), txt = parseRgb(textRgb, [236, 236, 239]);
+    const pLc = apcaRaw(txt, panel), wantPos = pLc >= 0, enforceSign = Math.abs(pLc) >= 12, blend = [0, 0, 0];
     const ok = (a) => {
-      const m = [panel[0] * a + bg[0] * (1 - a), panel[1] * a + bg[1] * (1 - a), panel[2] * a + bg[2] * (1 - a)];
-      const lc = computeApcaLcFallback(txt, m);
-      if (enforce && (wantPos ? lc < 0 : lc > 0)) return false;
-      return Math.abs(lc) >= goal;
+      const iv = 1 - a;
+      blend[0] = panel[0] * a + bg[0] * iv; blend[1] = panel[1] * a + bg[1] * iv; blend[2] = panel[2] * a + bg[2] * iv;
+      const lc = apcaRaw(txt, blend);
+      return (!enforceSign || (wantPos ? lc >= 0 : lc <= 0)) && Math.abs(lc) >= goal;
     };
-    let lo = 0.06;
-    let hi = 0.98;
+    let lo = 0.06, hi = 0.98;
     if (ok(lo)) return lo;
     if (!ok(hi)) return hi;
-    for (let i = 0; i < 16; i++) {
-      const mid = (lo + hi) * 0.5;
-      if (ok(mid)) hi = mid;
-      else lo = mid;
-    }
-    return Number(hi.toFixed(4));
+    for (let i = 0; i < 18; i++) { const mid = (lo + hi) * 0.5; if (ok(mid)) hi = mid; else lo = mid; }
+    return r4(hi);
   }
 
   function computeEffectiveContrast(wallLuma, readerAlpha, blurPx, themeProf) {
@@ -422,6 +440,154 @@
     };
   }
 
+  // Shared 24-bin (15 deg/bin) circular peak detector for top2HueCoverage & activeHueCount
+  function computeHueDistributionStats(hueBins24, totalWeight) {
+    if (!hueBins24 || totalWeight <= 1e-6) return { top2HueCoverage: 0, activeHueCount: 0 };
+    const rem = new Float64Array(24);
+    for (let i = 0; i < 24; i++) rem[i] = hueBins24[i] / totalWeight;
+    const peaks = [];
+    for (let p = 0; p < 8; p++) {
+      let best = -1, bestV = 0;
+      for (let i = 0; i < 24; i++) {
+        if (rem[i] > bestV) { bestV = rem[i]; best = i; }
+      }
+      if (best < 0 || bestV < 0.015) break;
+      const prev = (best + 23) % 24, next = (best + 1) % 24;
+      const w = rem[best] + rem[prev] + rem[next];
+      rem[best] = rem[prev] = rem[next] = 0;
+      peaks.push(w);
+    }
+    peaks.sort((a, b) => b - a);
+    let activeHueCount = 0;
+    for (let i = 0; i < peaks.length; i++) if (peaks[i] >= 0.08) activeHueCount += 1;
+    const top2 = clampNum((peaks[0] || 0) + (peaks[1] || 0), 0, 1, 0);
+    return { top2HueCoverage: r4(top2), activeHueCount };
+  }
+
+  function computeSwatchCircularStats(oks) {
+    const bins = new Float64Array(24);
+    let cosS = 0, sinS = 0, wS = 0, cSum = 0, maxC = 0;
+    for (let i = 0; i < oks.length; i++) {
+      const o = oks[i];
+      cSum += o.C;
+      if (o.C > maxC) maxC = o.C;
+      if (o.C >= 0.025) {
+        const rad = (normHue(o.H) * Math.PI) / 180;
+        cosS += o.C * Math.cos(rad);
+        sinS += o.C * Math.sin(rad);
+        wS += o.C;
+        bins[Math.min(23, (normHue(o.H) / 15) | 0)] += o.C;
+      }
+    }
+    const n = Math.max(1, oks.length);
+    const meanChroma = cSum / n;
+    const hueConcentration = wS > 1e-6 ? clampNum(Math.hypot(cosS, sinS) / wS, 0, 1, 0) : 0;
+    const dist = computeHueDistributionStats(bins, wS);
+    return {
+      meanChroma: r4(meanChroma),
+      p95Chroma: r4(maxC),
+      hueConcentration: r4(hueConcentration),
+      top2HueCoverage: dist.top2HueCoverage,
+      activeHueCount: dist.activeHueCount,
+    };
+  }
+
+  // 5-persona optical taxonomy classifier:
+  // 1) achromatic-silver  2) muted-pastel  3) monochrome-jewel  4) duotone-contrast  5) polychrome-prism
+  function classifyWallpaperPersona(dna, isLight, isMono) {
+    if (isMono === true) return 'achromatic-silver';
+    const d = dna && typeof dna === 'object' ? dna : {};
+    const cp = d.chromaProfile && typeof d.chromaProfile === 'object' ? d.chromaProfile : d;
+    if (typeof d.persona === 'string' && PRISM_PERSONA_SET.has(d.persona) && isMono !== false) return d.persona;
+    let swStats = null;
+    if (Array.isArray(d.swatches) && d.swatches.length && (!Number.isFinite(Number(cp.hueConcentration)) || !Number.isFinite(Number(cp.meanChroma)))) {
+      const oks = [];
+      for (let i = 0; i < d.swatches.length; i++) {
+        const s = d.swatches[i];
+        const rgb = s && s.rgb ? s.rgb : (Array.isArray(s) ? s : null);
+        if (rgb) oks.push(srgbToOklch(rgb));
+      }
+      if (oks.length) swStats = computeSwatchCircularStats(oks);
+    }
+    const meanC = Number.isFinite(Number(cp.meanChroma))
+      ? Number(cp.meanChroma)
+      : (Number.isFinite(Number(cp.effectiveChroma)) ? Number(cp.effectiveChroma) : (swStats ? swStats.meanChroma : 0.08));
+    const p95C = Number.isFinite(Number(cp.p95Chroma))
+      ? Number(cp.p95Chroma)
+      : (Number.isFinite(Number(cp.maxChroma)) ? Number(cp.maxChroma) : (swStats ? swStats.p95Chroma : meanC));
+    const hueR = Number.isFinite(Number(cp.hueConcentration))
+      ? Number(cp.hueConcentration)
+      : (swStats ? swStats.hueConcentration : 0.5);
+    const top2 = Number.isFinite(Number(cp.top2HueCoverage))
+      ? Number(cp.top2HueCoverage)
+      : (swStats ? swStats.top2HueCoverage : 0.6);
+    const actH = Number.isFinite(Number(cp.activeHueCount))
+      ? Number(cp.activeHueCount)
+      : (swStats ? swStats.activeHueCount : 3);
+
+    // 1. Achromatic B&W / ink minimalism (protect dark-neon with high p95Chroma >= 0.085 from false silver)
+    if ((p95C < 0.035 && meanC < 0.045) || (meanC < 0.028 && p95C < 0.085)) return 'achromatic-silver';
+    // 2. Muted Morandi / soft pastel low-chroma
+    if (meanC < 0.075 && p95C < 0.115) return 'muted-pastel';
+    // 3. Predominantly single-hue jewel (R_bar >= 0.72 or single active hue peak)
+    if (hueR >= 0.72 || actH <= 1) return 'monochrome-jewel';
+    // 4. Clear bimodal / cool-warm duotone
+    if (actH === 2 || top2 >= 0.74) return 'duotone-contrast';
+    // 5. High-saturation multi-color artwork
+    return 'polychrome-prism';
+  }
+
+  function resolveDualPaletteTokens(rawOrSeed, isLight) {
+    const light = Boolean(isLight);
+    let raw = rawOrSeed;
+    if (Array.isArray(rawOrSeed)) {
+      const ok = srgbToOklch(rawOrSeed);
+      raw = { effectiveChroma: ok.C, meanChroma: ok.C, p95Chroma: ok.C, isMonochrome: ok.C < 0.028, vibrantSeed: rawOrSeed, mutedSeed: rawOrSeed };
+    } else if (!raw || typeof raw !== 'object') {
+      raw = { effectiveChroma: 0.01, meanChroma: 0.01, p95Chroma: 0.01, isMonochrome: true, vibrantSeed: [154, 161, 173], mutedSeed: [26, 29, 36] };
+    }
+    const effC = clampNum(raw.effectiveChroma !== undefined ? raw.effectiveChroma : raw.meanChroma, 0, 0.4, 0);
+    const persona = typeof raw.persona === 'string' && PRISM_PERSONA_SET.has(raw.persona)
+      ? raw.persona
+      : classifyWallpaperPersona(raw, light, raw.isMonochrome === true ? true : undefined);
+    const isMono = persona === 'achromatic-silver', isMuted = persona === 'muted-pastel';
+    const fmt = (vRgb, mRgb, sRgb, mono, tone) => {
+      const vT = rgbTuple(vRgb), mT = rgbTuple(mRgb), sT = rgbTuple(sRgb);
+      return {
+        isMonochrome: mono, persona, effectiveChroma: r4(effC), vibrantRgb: vRgb, vibrantTuple: vT, vibrantHex: rgbToHex(vRgb),
+        vibrantSoft: `rgba(${vT},${light ? (mono ? '0.10' : '0.11') : (mono ? '0.13' : '0.16')})`,
+        vibrantBorder: `rgba(${vT},${light ? (mono ? '0.22' : '0.28') : (mono ? '0.30' : '0.38')})`,
+        mutedRgb: mRgb, mutedTuple: mT, mutedHex: rgbToHex(mRgb), surfaceTintRgb: sRgb, surfaceTintTuple: sT,
+        surfacePaperBg: light ? `rgba(${sT},${mono ? '0.58' : '0.56'})` : `rgba(${sT},${mono ? '0.78' : '0.76'})`,
+        surfaceBorder: mono ? (light ? `rgba(${vT},0.14)` : 'rgba(212,216,224,0.14)') : `rgba(${vT},${light ? '0.16' : '0.22'})`,
+        refractColor: mono ? (light ? `rgba(${vT},0.22)` : 'rgba(212,216,224,0.24)') : `rgba(${vT},${light ? '0.22' : '0.32'})`,
+        lightTone: tone,
+      };
+    };
+    if (isMono) {
+      return fmt(light ? [108, 118, 132] : [216, 222, 232], light ? [248, 249, 251] : [27, 30, 36], light ? [249, 250, 252] : [24, 26, 32], true, light ? 98 : 16);
+    }
+    const vOk = srgbToOklch(raw.vibrantSeed || [154, 161, 173]), mOk = srgbToOklch(raw.mutedSeed || raw.vibrantSeed || [154, 161, 173]);
+    const rawVHue = vOk.C >= 0.015 ? vOk.H : (mOk.C >= 0.015 ? mOk.H : 220), mHue = mOk.C >= 0.015 ? mOk.H : rawVHue;
+    const tVL = isMuted
+      ? (light ? clampNum(0.54 + (vOk.L - 0.45) * 0.14, 0.52, 0.62, 0.57) : clampNum(0.74 + (vOk.L - 0.45) * 0.12, 0.72, 0.80, 0.76))
+      : (light ? clampNum(0.56 + (vOk.L - 0.40) * 0.16, 0.54, 0.64, 0.59) : clampNum(0.66 + (vOk.L - 0.45) * 0.16, 0.65, 0.76, 0.70));
+    const tVC = isMuted
+      ? (light ? clampNum(vOk.C * 1.15, 0.055, 0.098, 0.075) : clampNum(vOk.C * 1.12, 0.052, 0.095, 0.072))
+      : (light ? clampNum(vOk.C * 0.90, 0.115, 0.175, 0.14) : clampNum(vOk.C * 0.88, 0.105, 0.160, 0.135));
+    const fxV = fixDislikedOklch(tVL, tVC, rawVHue, { light });
+    const vRgb = oklchToRgbGamutSafe(fxV.L, fxV.C, fxV.H);
+    const mC = light ? clampNum(0.024 + Math.min(1, mOk.C / 0.18) * 0.024, 0.024, 0.048, 0.034) : Math.min(0.045, clampNum(mOk.C * 0.28, 0.018, 0.045, 0.030));
+    const mL = light ? clampNum(0.950 + (mOk.L - 0.50) * 0.024, 0.935, 0.965, 0.952) : clampNum(0.182 + (mOk.L - 0.45) * 0.026, 0.168, 0.212, 0.186);
+    const mRgb = oklchToRgbGamutSafe(mL, mC, mHue);
+    const sRgb = oklchToRgbGamutSafe(
+      light ? clampNum(mL + 0.004, 0.938, 0.968, 0.956) : clampNum(mL - 0.008, 0.160, 0.200, 0.178),
+      light ? clampNum(mC * 0.94, 0.024, 0.048, 0.032) : Math.min(0.045, mC * 0.95),
+      mHue
+    );
+    return fmt(vRgb, mRgb, sRgb, false, srgbToOklch(sRgb).tone);
+  }
+
   // Map primary RGB + average chroma into the 8 canonical toneKey names
   function classifyToneKey(rgb, meanChroma) {
     const ok = rgbToOklch(rgb || [91, 137, 214]);
@@ -436,55 +602,55 @@
     return 'rose';
   }
 
-  // Calibrate site-wide brand accent tokens in OKLCH space:
-  // - Dark: L in [0.64, 0.74], C in [0.10, 0.16]
-  // - Light: L in [0.46, 0.56], C in [0.11, 0.16]
-  // - Minimal editorial / ultra-low chroma: titanium silver (dark) or serene slate-cerulean (light)
-  function deriveBrandAccentTokens(rgb, isLight, archetype) {
+  // Calibrate site-wide brand accent tokens in OKLCH space locked to sp0 + 5-persona + MCU DislikeAnalyzer:
+  // - achromatic-silver: serene titanium silver (dark) or cool graphite (light), strictly zero cyan
+  // - muted-pastel: faithful wallpaper hue with calm Morandi chroma (never overrides hue to 234 deg blue)
+  // - chromatic personas: locked to sp0 hue with DislikeAnalyzer anti-mud guardrail & WCAG >= 4.5
+  function deriveBrandAccentTokens(rgb, isLight, archOrOpts) {
     const light = Boolean(isLight);
     const input = Array.isArray(rgb) && rgb.length >= 3 ? rgb : [91, 137, 214];
-    const ok = rgbToOklch(input);
-    const minimal = archetype === 'minimal-editorial' || ok.C < 0.025;
-    const hue = ok.C >= 0.01 ? ok.H : 252;
-    // Low-chroma cool slate-blue wallpapers steer accent slightly toward luminous ice-cyan
-    // to harmonize with the refracted sp0 prism highlight without clashing with the wallpaper base.
-    const steeredHue = !minimal && ok.C < 0.085 && hue >= 195 && hue <= 275 ? normHue(hue - 20) : hue;
+    const opts = archOrOpts && typeof archOrOpts === 'object' ? archOrOpts : null;
+    const archetype = opts ? opts.archetype : (typeof archOrOpts === 'string' ? archOrOpts : '');
+    const sp0Ok = opts && Array.isArray(opts.sp0Rgb) && opts.sp0Rgb.length >= 3 ? srgbToOklch(opts.sp0Rgb) : null;
+    const ok = srgbToOklch(input);
+    const persona = opts && typeof opts.persona === 'string' && PRISM_PERSONA_SET.has(opts.persona)
+      ? opts.persona
+      : (ok.C < 0.028 ? 'achromatic-silver' : (ok.C < 0.075 ? 'muted-pastel' : 'monochrome-jewel'));
+    const isAch = persona === 'achromatic-silver' || (ok.C < 0.028 && (!sp0Ok || sp0Ok.C < 0.028));
+    const isMuted = !isAch && persona === 'muted-pastel';
+    const minimal = isAch || archetype === 'minimal-editorial';
+    const rawHue = sp0Ok && sp0Ok.C >= 0.015 ? sp0Ok.H : (ok.C >= 0.012 ? ok.H : 240);
 
     let outRgb;
     let actualOk;
-    if (minimal) {
-      const mL = light ? 0.46 : 0.72;
-      const mC = light ? 0.068 : 0.016;
-      const mH = light ? 234 : hue;
-      outRgb = oklchToRgb(mL, mC, mH);
+    if (isAch) {
+      const warmSilver = ok.C >= 0.008 && ok.H >= 25 && ok.H <= 85;
+      const mH = warmSilver ? 60 : 238;
+      const mL = light ? 0.42 : 0.78;
+      const mC = light ? 0.016 : 0.012;
+      outRgb = oklchToRgbGamutSafe(mL, mC, mH);
       actualOk = rgbToOklch(outRgb);
     } else {
-      const lMin = light ? 0.46 : 0.64;
-      const lMax = light ? 0.56 : 0.74;
-      const cMin = light ? 0.115 : (ok.C < 0.085 ? 0.12 : 0.10);
-      const cMax = 0.16;
+      const lMin = light ? 0.46 : (isMuted ? 0.68 : 0.64);
+      const lMax = light ? 0.55 : (isMuted ? 0.76 : 0.74);
+      const cMin = isMuted ? (light ? 0.062 : 0.058) : (light ? 0.105 : 0.100);
+      const cMax = isMuted ? (light ? 0.105 : 0.098) : 0.155;
       let workL = clampNum(lMin + (ok.L - 0.30) * 0.16, lMin, lMax, (lMin + lMax) * 0.5);
-      let workC = clampNum(cMin + Math.min(1, ok.C / 0.22) * (cMax - cMin), cMin, cMax, (cMin + cMax) * 0.5);
-      outRgb = oklchToRgb(workL, workC, steeredHue);
+      let workC = clampNum(cMin + Math.min(1, ok.C / (isMuted ? 0.10 : 0.22)) * (cMax - cMin), cMin, cMax, (cMin + cMax) * 0.5);
+      const fixed = fixDislikedOklch(workL, workC, rawHue, { light });
+      workL = clampNum(fixed.L, lMin, lMax, workL);
+      workC = clampNum(fixed.C, cMin, cMax, workC);
+      const targetH = fixed.H;
+      outRgb = oklchToRgbGamutSafe(workL, workC, targetH);
       actualOk = rgbToOklch(outRgb);
       for (let iter = 0; iter < 8; iter++) {
         let changed = false;
-        if (actualOk.L < lMin) {
-          workL = Math.min(0.95, workL + (lMin - actualOk.L) * 0.85 + 0.004);
-          changed = true;
-        } else if (actualOk.L > lMax) {
-          workL = Math.max(0.20, workL - (actualOk.L - lMax) * 0.85 - 0.004);
-          changed = true;
-        }
-        if (actualOk.C > cMax) {
-          workC = Math.max(cMin, workC - (actualOk.C - cMax) * 0.85 - 0.003);
-          changed = true;
-        } else if (actualOk.C < cMin) {
-          workC = Math.min(0.28, workC + (cMin - actualOk.C) * 0.85 + 0.003);
-          changed = true;
-        }
+        if (actualOk.L < lMin) { workL = Math.min(0.95, workL + (lMin - actualOk.L) * 0.85 + 0.004); changed = true; }
+        else if (actualOk.L > lMax) { workL = Math.max(0.20, workL - (actualOk.L - lMax) * 0.85 - 0.004); changed = true; }
+        if (actualOk.C > cMax) { workC = Math.max(cMin, workC - (actualOk.C - cMax) * 0.85 - 0.003); changed = true; }
+        else if (actualOk.C < cMin) { workC = Math.min(0.26, workC + (cMin - actualOk.C) * 0.85 + 0.003); changed = true; }
         if (!changed) break;
-        outRgb = oklchToRgb(workL, workC, steeredHue);
+        outRgb = oklchToRgbGamutSafe(workL, workC, targetH);
         actualOk = rgbToOklch(outRgb);
       }
     }
@@ -502,23 +668,36 @@
       soft: `rgba(${rgbTuple(outRgb)},${light ? '0.12' : '0.16'})`,
       border: `rgba(${rgbTuple(outRgb)},${light ? '0.32' : '0.36'})`,
       isMinimal: minimal,
+      persona,
     };
   }
 
   const exported = {
+    APCA_VERSION,
+    PRISM_PERSONAS,
     STAGE_MODES,
     OPTICAL_PRESETS,
     DEFAULT_THEME_PROFILES,
     SRGB_LUT,
     clampNum,
+    parseRgb,
     srgbToLinear,
     linearToSrgb255,
     relativeLuminance,
     rgbToOklch,
+    srgbToOklch,
     oklchToRgb,
+    oklchToSrgb: oklchToRgb,
     oklchToRgbGamutSafe,
+    maxSrgbC,
     normHue,
     hueDistance,
+    lerpHue,
+    fixDislikedOklch,
+    computeHueDistributionStats,
+    computeSwatchCircularStats,
+    classifyWallpaperPersona,
+    resolveDualPaletteTokens,
     rgbToHex,
     rgbTuple,
     rgbCss,

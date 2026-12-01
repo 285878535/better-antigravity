@@ -683,7 +683,7 @@ test('data-ag-cs-prism-reflect="top" 对称顶部同源棱镜反射：物理光�
     drainRafs();
     assert.equal(topCv._ctx.ops.some((op) => op[0] === 'stroke'), false, '超出顶外 -340px 时不得绘制');
 
-    // 5) mono 降权 0.58 + 昼光纯白环境光晕与白色高光核校验（Wave J）
+    // 5) Wave N 浅色极薄珍珠母贝 (Nacreous Pearl) + mono 降权 + 窄光锋半径 (95..130px) + 0-35% 纯白珠光核 + 85% 归零 + <=0.42 透明度
     accent = 'mono';
     dark = false;
     topCv._ctx.ops.length = 0;
@@ -691,9 +691,13 @@ test('data-ag-cs-prism-reflect="top" 对称顶部同源棱镜反射：物理光�
     ctl.onPointerMove({ clientX: 420, clientY: 310, target: composerCard });
     drainRafs();
     const strokeMono = topCv._ctx.ops.find((op) => op[0] === 'stroke');
-    assert.ok(strokeMono && Math.abs(strokeMono[2] - 0.46 * 0.58) < 0.002, `mono 模式 aR 应按 0.58 降权至 ~0.2668，实得 ${strokeMono?.[2]}`);
+    assert.ok(strokeMono && Math.abs(strokeMono[2] - 0.30 * 0.58) < 0.003 && strokeMono[2] <= 0.42, `浅色 mono 反射 aR 应符合珍珠母贝低透明封顶 ~0.174 (<=0.42)，实得 ${strokeMono?.[2]}`);
+    const lightRad = gradStops.find((g) => g.kind === 'radial' && g.stops[0]?.[1] === 'rgba(255,255,255,.98)');
+    assert.ok(lightRad, '浅色珍珠母贝光锋核起点必须为高亮纯白 rgba(255,255,255,.98)');
+    assert.ok(lightRad.args[5] >= 95 && lightRad.args[5] <= 130, `浅色反射光锋半径必须收窄至 95..130px，实得 ${lightRad.args[5]}`);
+    assert.ok(lightRad.stops[1]?.[0] >= 0.33 && lightRad.stops[1]?.[0] <= 0.36 && String(lightRad.stops[1]?.[1]).includes('255,255,255'), '0-35% 必须维持纯白珠光核');
+    assert.ok(lightRad.stops.some(([o, c]) => Math.abs(o - 0.85) < 0.01 && String(c).includes(',0)')), '浅色珍珠母贝必须在 85% 处迅速衰减归零');
     assert.ok(gradStops.some((g) => g.kind === 'radial' && g.stops.some(([, c]) => String(c).includes('255,255,255'))), '昼光顶部环境光晕应恢复纯白柔光 (255,255,255)');
-    assert.ok(gradStops.some((g) => g.kind === 'radial' && g.stops[0]?.[1] === 'rgba(255,255,255,.94)'), '昼光棱镜边高光核应为 rgba(255,255,255,.94)');
     assert.equal(
       gradStops.some((g) => g.stops.some(([, c]) => String(c).includes('15,23,42') || String(c).includes('rgba(30,64,175,.52)'))),
       false,
@@ -885,7 +889,7 @@ test('Wave F: prism-rim-canvas 消费 --ag-wp-prism-0..3 壁纸四色光谱（�
     drainRafs();
     assert.ok(gradStops.some((g) => g.stops.some(([, c]) => c === '#22DD99') && g.stops.some(([, c]) => c === '#AA44FF')), 'ag-prism-wp-vars-updated 必须触发新壁纸光谱重绘');
 
-    // 3b) Wave J 浅色壁纸 readWpSpec() + 浅色镜面 mirror 恢复纯白高光核，彻底消除暗炭色 15,23,42 / rgba(30,64,175,.52)
+    // 3b) Wave N 浅色珍珠母贝 (Nacreous Pearl)：readWpSpec() 窄半径 + 0-35% 纯白珠光核 + 35-78% 两段淡彩晕 + 85% 归零 + <=0.42 有效透明度
     dark = false;
     const mirrorBox = makeEl(
       'div',
@@ -894,16 +898,40 @@ test('Wave F: prism-rim-canvas 消费 --ag-wp-prism-0..3 壁纸四色光谱（�
     );
     boxes.push(mirrorBox);
     gradStops.length = 0;
+    const compCvLight = composer.querySelector('.ag-cs-prism-rim-cv');
+    if (compCvLight?._ctx) compCvLight._ctx.ops.length = 0;
     ctl.markDirty();
     ctl.onPointerMove({ clientX: 260, clientY: 160, target: mirrorBox });
     drainRafs();
+    const wpLightRad = gradStops.find(
+      (g) => g.kind === 'radial' && g.stops[0]?.[1] === 'rgba(255,255,255,.98)' && g.stops.some(([, c]) => c === '#22DD99')
+    );
+    assert.ok(wpLightRad, '浅色壁纸态 readWpSpec() 必须使用 0% rgba(255,255,255,.98) 珠光核与 sp0 淡彩晕');
     assert.ok(
-      gradStops.some((g) => g.stops[0]?.[1] === 'rgba(255,255,255,.94)' && g.stops.some(([, c]) => c === '#22DD99') && g.stops.some(([, c]) => c === '#AA44FF')),
-      '浅色壁纸态 readWpSpec() 必须保留 rgba(255,255,255,.94) 白色高光核并叠加壁纸四色光谱'
+      wpLightRad.stops[1]?.[0] >= 0.32 && wpLightRad.stops[1]?.[0] <= 0.36 && wpLightRad.stops[1]?.[1] === 'rgba(255,255,255,.92)',
+      '浅色壁纸态 0-35% 必须维持高亮纯白珠光核'
     );
     assert.ok(
-      gradStops.some((g) => g.stops[0]?.[1] === 'rgba(255,255,255,.94)' && g.stops.some(([, c]) => String(c).includes('96,165,250'))),
-      '浅色镜面 mirror 必须恢复 rgba(255,255,255,.94) 白色高光核与明亮水彩光边'
+      wpLightRad.stops.some(([o, c]) => o >= 0.50 && o <= 0.62 && c === '#22DD99') &&
+        wpLightRad.stops.some(([o, c]) => o >= 0.70 && o <= 0.78 && c === '#0099CC') &&
+        wpLightRad.stops.some(([o, c]) => Math.abs(o - 0.85) < 0.01 && String(c).endsWith('00')),
+      '浅色壁纸态仅在 35%-78% 荡开两段珍珠淡彩晕 (sp0/sp1) 并在 85% 处迅速衰减归零'
+    );
+    assert.equal(
+      wpLightRad.stops.some(([, c]) => c === '#AA44FF'),
+      false,
+      '浅色珍珠母贝不得硬塞 4 段高饱和彩虹'
+    );
+    const compLightStroke = compCvLight?._ctx?.ops.find((op) => op[0] === 'stroke');
+    assert.ok(compLightStroke && compLightStroke[2] <= 0.42, `浅色输入框光锋最大有效透明度必须 <= 0.42，实得 ${compLightStroke?.[2]}`);
+    const compLightRadial = compCvLight?._ctx?.ops.find((op) => op[0] === 'radial');
+    assert.ok(compLightRadial && compLightRadial[6] >= 95 && compLightRadial[6] <= 130, `浅色输入框光锋半径必须收窄至 95..130px，实得 ${compLightRadial?.[6]}`);
+    const mirrorCv = mirrorBox.querySelector('.ag-cs-prism-rim-cv');
+    const mirrorStroke = mirrorCv?._ctx?.ops.find((op) => op[0] === 'stroke');
+    assert.ok(mirrorStroke && mirrorStroke[2] <= 0.42, `浅色镜面 mirror 有效透明度必须 <= 0.42，实得 ${mirrorStroke?.[2]}`);
+    assert.ok(
+      gradStops.some((g) => g.stops[0]?.[1] === 'rgba(255,255,255,.98)' && g.stops.some(([o]) => Math.abs(o - 0.85) < 0.01)),
+      '浅色镜面 mirror 必须遵循 0-35% 纯白珠光核 + 85% 衰减归零'
     );
     assert.equal(
       gradStops.some((g) => g.stops.some(([, c]) => String(c).includes('15,23,42') || String(c).includes('rgba(30,64,175,.52)'))),

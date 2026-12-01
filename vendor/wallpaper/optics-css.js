@@ -61,6 +61,8 @@
   const WALLPAPER_CURTAIN_ATTR = 'data-ag-prism-wp-curtain';
   const WALLPAPER_FOCUS_ATTR = 'data-ag-prism-wp-focus';
   const WALLPAPER_SURFACE_ATTR = 'data-ag-wp-surface';
+  const WALLPAPER_BOTTOM_AURA_ATTR = 'data-ag-wp-bottom-aura';
+  const WALLPAPER_SPLIT_PANES_ATTR = 'data-ag-wp-split-panes';
   const WALLPAPER_DOCK_OPEN_ATTR = 'data-ag-dock-open';
   const WALLPAPER_ADAPTIVE_TINT_ATTR = 'data-ag-wp-adaptive-tint';
   const WALLPAPER_TINT_ATTR = 'data-ag-wp-tint';
@@ -94,6 +96,8 @@
     WALLPAPER_CURTAIN_ATTR,
     WALLPAPER_FOCUS_ATTR,
     WALLPAPER_SURFACE_ATTR,
+    WALLPAPER_BOTTOM_AURA_ATTR,
+    WALLPAPER_SPLIT_PANES_ATTR,
     ...SURFACE_HTML_ATTRS,
     ...THEATER_HTML_ATTRS,
   ];
@@ -140,6 +144,7 @@
   const WP_L7 = `${WP_L1}${_L.repeat(6)}`;
   const WP_3 = `html${_L.repeat(3)}`;
   const WP_LIVE = WP_9;
+  const WP_BLEED_CLEAR = `${WP_1}[data-ag-prism-wp-scene="conv"][data-ag-wp-surface="clear"]:not([data-ag-wp-split-panes="1"],[data-ag-wp-admire="1"],[data-ag-prism-wp-peek="1"])`;
   const wpSafe = (htmlPreds = '') => `${WP_LIVE}${htmlPreds}`;
   const wpNoPeek = (htmlPreds = '') => `${WP_LIVE}${htmlPreds}`;
 
@@ -163,8 +168,10 @@
     '@property --ag-wp-mica-input{syntax:"*";inherits:false;initial-value:none}',
     '@property --ag-wp-mica-read{syntax:"*";inherits:false;initial-value:none}',
 
-    // Safe scroll-viewport layout/style containment (strictly zero paint/content-visibility:auto to preserve sticky headers)
+    // Safe scroll-viewport layout/style containment + single-pane clear header bleed scroll compensation (strictly 0 mask-image/paint/content-visibility)
     `${WP_1} [data-testid="autoscroll-viewport"]{contain:layout style !important;}`,
+    `${WP_BLEED_CLEAR} [data-main-content-body] [data-testid="autoscroll-viewport"]{scroll-padding-top:48px !important;}`,
+    `${WP_BLEED_CLEAR} [data-main-content-body] [data-testid="autoscroll-viewport"]>:is(div.mx-auto.w-full,div.relative.flex.flex-col){padding-top:40px !important;}`,
 
     // Root wallpaper canvas & media stage (lightweight global dim veil preserves crisp vibrant artwork)
     '#ag-prism-wallpaper-root{position:fixed;inset:0;z-index:-1;background:var(--body-background,var(--background,#0B0B0E));pointer-events:none;overflow:hidden;contain:strict;opacity:0;visibility:hidden;transition:opacity .24s ease;}',
@@ -199,8 +206,8 @@
     `${WP_2} [data-testid="sidebar-split"]>div:first-child:not(.bg-sidebar){background:transparent !important;}`,
     `${WP_2} .agy-shell :is(aside,.bg-sidebar) :is(aside,.bg-sidebar):not([data-testid="title-menu-bar"]){background:transparent !important;}`,
     `${WP_2} :is([data-testid="pinned-section-header"],[data-testid="pinned-section-header"].bg-sidebar,[data-testid="section-header"].bg-sidebar){background:transparent !important;}`,
-    // Eliminate solid shell-canvas backing blocks on right side of pane titlebar toolbar, inset-shell aux toggle & right-cluster fade
-    `${WP_2} :is([data-testid="pane-titlebar-toolbar"]>div.absolute.right-0,[data-testid="pane-titlebar-toolbar"] [class*="shell-canvas"],[data-testid="pane-titlebar-toolbar"]>div>div,[data-testid="right-cluster-fade"],.agy-inset-shell [data-testid="right-cluster-fade"],[data-testid="pane-titlebar-toolbar"] div.right-full,[data-testid="pane-titlebar-toolbar"] [class*="right-full"],.agy-inset-shell div.right-full,.agy-inset-shell>div.absolute.right-0,.agy-inset-shell>div.absolute.right-0>div,.agy-inset-shell>div.absolute.right-0 [class*="shell-canvas"],div.browser-hole-ancestor[class*="shell-canvas"]){background:transparent !important;box-shadow:none !important;}`,
+    // Eliminate solid shell-canvas backing blocks on Antigravity 2.37 topbar wrapper, pane titlebar toolbar, inset-shell aux toggle & right-cluster fade (@host-compat)
+    `${WP_4} :is(.agy-shell>div.shrink-0.flex,:is(.agy-shell,.agy-inset-shell)>div.shrink-0.flex [class*="shell-canvas"],[data-testid="legacy-window-controls-reserve"],[data-testid="pane-titlebar-toolbar"]>div.absolute.right-0,[data-testid="pane-titlebar-toolbar"] [class*="shell-canvas"],[data-testid="pane-titlebar-toolbar"]>div>div,[data-testid="right-cluster-fade"],[data-testid="pane-titlebar-toolbar"] [class*="right-full"],.agy-inset-shell div.right-full,.agy-inset-shell>div.absolute.right-0,.agy-inset-shell>div.absolute.right-0>div,.agy-inset-shell>div.absolute.right-0 [class*="shell-canvas"],div.browser-hole-ancestor[class*="shell-canvas"]){background:transparent !important;backdrop-filter:none !important;box-shadow:none !important;}`,
 
     // Home sheet & deduplication (clean showcase, ultra-light radial glow around center prompt)
     `${WP_D2}[data-ag-prism-wp-scene="home"] :is([data-ag-cs-home-sheet="1"],.agy-home){background:radial-gradient(54% 46% at 50% 48%,rgba(var(--ag-wp-glass-rgb,22,26,36),0.26) 0%,rgba(var(--ag-wp-glass-rgb,22,26,36),0.08) 58%,transparent 100%) !important;transition:opacity .42s cubic-bezier(.16,1,.3,1),background-color .42s cubic-bezier(.16,1,.3,1);}`,
@@ -215,20 +222,20 @@
     // Unified Smoked-Glass Floating Material: Composer Input Pod & Overview / Home Studio Floating Cards (overview-shell surface lives on ::before)
     `${WP_2} :is(.surface-composer-card,.ag-cs-home-panel,[data-ag-cs-overview-shell="1"]){border-radius:14px !important;}`,
     `${WP_2} :is(.surface-composer-card,[data-testid="user-message-bubble"],.agy-user-bubble){transition:background-color .32s ease,border-color .26s ease,box-shadow .32s ease !important;}`,
-    `${WP_D4} .surface-composer-card{background:rgba(var(--ag-wp-glass-rgb,22,26,36),var(--ag-wp-glass-input-a,0.74)) !important;backdrop-filter:${GLASS_BLUR} !important;border:1px solid var(--ag-wp-glass-border,rgba(255,255,255,0.09)) !important;box-shadow:inset 0 1px 0 var(--ag-wp-glass-rim,rgba(255,255,255,0.10)),0 10px 28px -12px rgba(0,0,0,0.36) !important;}`,
-    `${WP_L4} .surface-composer-card{background:rgba(var(--ag-wp-washi-rgb,244,242,248),var(--ag-wp-glass-input-a,0.55)) !important;backdrop-filter:blur(18px) saturate(118%) !important;border:1px solid var(--ag-wp-glass-border,rgba(18,22,30,0.09)) !important;box-shadow:inset 0 1px 0 var(--ag-wp-glass-rim,rgba(255,255,255,0.52)),0 8px 24px -10px rgba(15,23,42,0.10) !important;}`,
+    `${WP_D4} :is(.surface-composer-card,[data-testid="subagent-tab-composer"] [data-testid="agent-input-box"],[data-testid="subagent-tab-composer"]>div.rounded-xl){background:rgba(var(--ag-wp-glass-rgb,22,26,36),var(--ag-wp-glass-input-a,0.74)) !important;backdrop-filter:${GLASS_BLUR} !important;border:1px solid var(--ag-wp-glass-border,rgba(255,255,255,0.09)) !important;box-shadow:inset 0 1px 0 var(--ag-wp-glass-rim,rgba(255,255,255,0.10)),0 10px 28px -12px rgba(0,0,0,0.36) !important;}`,
+    `${WP_L4} :is(.surface-composer-card,[data-testid="subagent-tab-composer"] [data-testid="agent-input-box"],[data-testid="subagent-tab-composer"]>div.rounded-xl){background:rgba(var(--ag-wp-washi-rgb,244,242,248),var(--ag-wp-glass-input-a,0.55)) !important;background-image:none !important;backdrop-filter:blur(18px) saturate(118%) !important;border:1px solid rgba(30,41,59,0.10) !important;box-shadow:inset 0 1px 0 rgba(255,255,255,0.88),0 8px 22px -10px rgba(15,23,42,0.09) !important;}`,
     `${WP_D3} .ag-cs-home-panel{background:rgba(var(--ag-wp-glass-rgb,22,26,36),var(--ag-wp-glass-aux-a,0.72)) !important;backdrop-filter:${GLASS_BLUR} !important;border:1px solid var(--ag-wp-glass-border,rgba(255,255,255,0.09)) !important;box-shadow:inset 0 1px 0 var(--ag-wp-glass-rim,rgba(255,255,255,0.10)),0 16px 40px -14px rgba(0,0,0,0.44) !important;}`,
-    `${WP_L3} .ag-cs-home-panel{background:rgba(var(--ag-wp-glass-rgb,244,242,248),var(--ag-wp-glass-aux-a,0.48)) !important;backdrop-filter:${GLASS_BLUR_L} !important;border:1px solid var(--ag-wp-glass-border,rgba(18,22,30,0.09)) !important;box-shadow:inset 0 1px 0 var(--ag-wp-glass-rim,rgba(255,255,255,0.52)),0 10px 28px -12px rgba(15,23,42,0.12) !important;}`,
+    `${WP_L3} .ag-cs-home-panel{background:rgba(var(--ag-wp-glass-rgb,244,242,248),var(--ag-wp-glass-aux-a,0.48)) !important;backdrop-filter:${GLASS_BLUR_L} !important;border:1px solid rgba(30,41,59,0.10) !important;box-shadow:inset 0 1px 0 rgba(255,255,255,0.88),0 10px 26px -12px rgba(15,23,42,0.10) !important;}`,
     `${WP_D7} [data-ag-cs-overview-shell="1"]{background:transparent !important;backdrop-filter:none !important;border:1px solid var(--ag-wp-glass-border,rgba(255,255,255,0.09)) !important;box-shadow:inset 0 1px 0 var(--ag-wp-glass-rim,rgba(255,255,255,0.10)),0 16px 40px -14px rgba(0,0,0,0.44) !important;}`,
-    `${WP_L7} [data-ag-cs-overview-shell="1"]{background:transparent !important;backdrop-filter:none !important;border:1px solid var(--ag-wp-glass-border,rgba(18,22,30,0.09)) !important;box-shadow:inset 0 1px 0 var(--ag-wp-glass-rim,rgba(255,255,255,0.52)),0 10px 28px -12px rgba(15,23,42,0.12) !important;}`,
+    `${WP_L7} [data-ag-cs-overview-shell="1"]{background:transparent !important;backdrop-filter:none !important;border:1px solid rgba(30,41,59,0.10) !important;box-shadow:inset 0 1px 0 rgba(255,255,255,0.88),0 10px 26px -12px rgba(15,23,42,0.10) !important;}`,
     `${WP_D7}[data-ag-wp-live] [data-ag-cs-overview-shell="1"]::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;background:rgba(var(--ag-wp-glass-rgb,22,26,36),var(--ag-wp-glass-aux-a,0.72)) !important;backdrop-filter:${GLASS_BLUR} !important;}`,
     `${WP_L7}[data-ag-wp-live] [data-ag-cs-overview-shell="1"]::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;background:rgba(var(--ag-wp-glass-rgb,244,242,248),var(--ag-wp-glass-aux-a,0.48)) !important;backdrop-filter:${GLASS_BLUR_L} !important;}`,
 
     // Cohesive Inner Surface Cards (bubbles, artifacts, plans - harmonised smoked elevation without nested blur overhead)
     `${WP_D3} :is([data-testid="user-message-bubble"],.agy-user-bubble){background:rgba(var(--ag-prism-wp-l2-rgb,24,27,36),0.66) !important;border:1px solid var(--ag-wp-glass-border,rgba(255,255,255,0.09)) !important;box-shadow:inset 0 1px 0 var(--ag-wp-glass-rim,rgba(255,255,255,0.09)),var(--ag-prism-wp-shadow,0 2px 10px -4px rgba(0,0,0,0.28)) !important;}`,
-    `${WP_L3} :is([data-testid="user-message-bubble"],.agy-user-bubble){background:rgba(var(--ag-wp-washi-rgb,244,242,248),0.62) !important;border:1px solid var(--ag-wp-glass-border,rgba(18,22,30,0.09)) !important;box-shadow:inset 0 1px 0 var(--ag-wp-glass-rim,rgba(255,255,255,0.52)),var(--ag-prism-wp-shadow,0 2px 8px -2px rgba(15,23,42,0.08)) !important;}`,
+    `${WP_L3} :is([data-testid="user-message-bubble"],.agy-user-bubble){background:rgba(var(--ag-wp-washi-rgb,244,242,248),0.62) !important;border:1px solid rgba(30,41,59,0.09) !important;box-shadow:inset 0 1px 0 rgba(255,255,255,0.88),var(--ag-prism-wp-shadow,0 2px 8px -3px rgba(15,23,42,0.07)) !important;}`,
     `${WP_D5} :is([data-testid="artifact-card"],[data-testid="bubble-artifact-card"],.artifact-card,[data-testid="changed-files-card-header"]+div>div,[data-testid="running-items-panel"],[data-testid="step-plan-card"],[data-testid="step-plan"],[data-testid="queued-messages-card"],[data-testid="interaction-takeover-card"],.agy-takeover-frame,[data-testid="cleared-step-notice"]){background:rgba(var(--ag-prism-wp-l2-rgb,24,27,36),0.64) !important;border:1px solid var(--ag-wp-glass-border,rgba(255,255,255,0.09)) !important;box-shadow:inset 0 1px 0 var(--ag-wp-glass-rim,rgba(255,255,255,0.09)),var(--ag-prism-wp-shadow,0 2px 10px -4px rgba(0,0,0,0.28)) !important;}`,
-    `${WP_L5} :is([data-testid="changed-files-card-header"]+div>div,[data-testid="queued-messages-card"],[data-testid="interaction-takeover-card"],.agy-takeover-frame,[data-testid="cleared-step-notice"]){background:rgba(var(--ag-wp-washi-rgb,244,242,248),0.62) !important;border:1px solid var(--ag-wp-glass-border,rgba(18,22,30,0.09)) !important;box-shadow:inset 0 1px 0 var(--ag-wp-glass-rim,rgba(255,255,255,0.52)),var(--ag-prism-wp-shadow,0 2px 8px -2px rgba(15,23,42,0.08)) !important;}`,
+    `${WP_L5} :is([data-testid="changed-files-card-header"]+div>div,[data-testid="queued-messages-card"],[data-testid="interaction-takeover-card"],.agy-takeover-frame,[data-testid="cleared-step-notice"]){background:rgba(var(--ag-wp-washi-rgb,244,242,248),0.62) !important;border:1px solid rgba(30,41,59,0.09) !important;box-shadow:inset 0 1px 0 rgba(255,255,255,0.88),var(--ag-prism-wp-shadow,0 2px 8px -3px rgba(15,23,42,0.07)) !important;}`,
     `${WP_D5} :is([data-testid="artifact-card"],[data-testid="bubble-artifact-card"],.artifact-card):hover{background-color:rgba(var(--ag-prism-wp-l3-rgb,28,32,42),0.76) !important;border-color:var(--ag-prism-wp-border-strong,rgba(255,255,255,0.16)) !important;}`,
     `${WP_D2} [data-testid="changed-files-card"]{border-color:var(--ag-wp-glass-border,rgba(255,255,255,0.09)) !important;}`,
     `${WP_L2} [data-testid="changed-files-card"]{border-color:var(--ag-wp-glass-border,rgba(18,22,30,0.09)) !important;}`,
@@ -454,6 +461,8 @@
     WALLPAPER_CURTAIN_ATTR,
     WALLPAPER_FOCUS_ATTR,
     WALLPAPER_SURFACE_ATTR,
+    WALLPAPER_BOTTOM_AURA_ATTR,
+    WALLPAPER_SPLIT_PANES_ATTR,
     WALLPAPER_DOCK_OPEN_ATTR,
     WALLPAPER_ADAPTIVE_TINT_ATTR,
     WALLPAPER_TINT_ATTR,

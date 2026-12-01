@@ -1746,60 +1746,83 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
   const GLOW_FRAG_SHADER = HORIZON_FRAGMENT_SHADER;
   const _H_BASE_D = [
     [0, [0, 0, 0], [0, 0, 0]],
-    [1, [0.67485, 0.35195, 0.25195], [0.851, 0.467, 0.341]],
+    [1, [.67485, .35195, .25195], [.851, .467, .341]],
     [0, [0, 0, 0], [0, 0, 0]],
-    [1, [0.44, 0.36, 0.82], [0.608, 0.447, 0.796]],
-    [1, [0.82, 0.545, 0.2], [0.949, 0.722, 0.294]],
-    [1, [0.62, 0.659, 0.725], [0.847, 0.878, 0.929]],
+    [1, [.44, .36, .82], [.608, .447, .796]],
+    [1, [.82, .545, .2], [.949, .722, .294]],
+    [1, [.62, .659, .725], [.847, .878, .929]],
     [0, [0, 0, 0], [0, 0, 0]],
   ];
   const _H_PRISM_D = [
     [0, [0, 0, 0], [0, 0, 0]],
-    [1, [0.851, 0.467, 0.341], [0.933, 0.682, 0.365]],
-    [1, [0.259, 0.522, 0.957], [0.361, 0.776, 0.988]],
-    [1, [0.608, 0.447, 0.796], [0.71, 0.56, 0.96]],
-    [1, [0.949, 0.722, 0.294], [0.933, 0.682, 0.365]],
-    [1, [0.62, 0.659, 0.725], [0.847, 0.878, 0.929]],
+    [1, [.851, .467, .341], [.933, .682, .365]],
+    [1, [.259, .522, .957], [.361, .776, .988]],
+    [1, [.608, .447, .796], [.71, .56, .96]],
+    [1, [.949, .722, .294], [.933, .682, .365]],
+    [1, [.62, .659, .725], [.847, .878, .929]],
     [2, [0, 0, 0], [0, 0, 0]],
   ];
   const _H_LIGHT = [
-    [0, [0.145, 0.388, 0.922], [0.008, 0.518, 0.78]],
-    [2, [0.761, 0.349, 0.204], [0.635, 0.247, 0.141]],
-    [3, [0.145, 0.388, 0.922], [0.008, 0.518, 0.78]],
-    [1, [0.486, 0.227, 0.929], [0.31, 0.275, 0.898]],
-    [1, [0.851, 0.467, 0.024], [0.706, 0.325, 0.035]],
-    [4, [0.267, 0.318, 0.4], [0.416, 0.475, 0.569]],
-    [1, [0.851, 0.467, 0.024], [0.706, 0.325, 0.035]],
+    [0, [.145, .388, .922], [.008, .518, .78]],
+    [2, [.761, .349, .204], [.635, .247, .141]],
+    [3, [.145, .388, .922], [.008, .518, .78]],
+    [1, [.486, .227, .929], [.31, .275, .898]],
+    [1, [.851, .467, .024], [.706, .325, .035]],
+    [4, [.267, .318, .4], [.416, .475, .569]],
+    [1, [.851, .467, .024], [.706, .325, .035]],
   ];
   const _H_SEM_D = {
-    1: [[0.949, 0.722, 0.294], [0.95985, 0.76155, 0.3591]],
-    2: [[0.851, 0.345, 0.365], [0.7866, 0.301, 0.325]],
-    3: [[0.314, 0.745, 0.576], [0.33186, 0.75678, 0.73256]],
+    1: [[.949, .722, .294], [.95985, .76155, .3591]],
+    2: [[.851, .345, .365], [.7866, .301, .325]],
+    3: [[.314, .745, .576], [.33186, .75678, .73256]],
   };
   const _H_SEM_L = {
-    1: [[0.851, 0.467, 0.024], [0.793, 0.4102, 0.0284]],
-    2: [[0.863, 0.149, 0.149], [0.77795, 0.13535, 0.13885]],
-    3: [[0.02, 0.588, 0.412], [0.01496, 0.5586, 0.56656]],
+    1: [[.851, .467, .024], [.793, .4102, .0284]],
+    2: [[.863, .149, .149], [.77795, .13535, .13885]],
+    3: [[.02, .588, .412], [.01496, .5586, .56656]],
   };
   const _HSL = { 0: [.361, .776, .988], 1: [.933, .682, .365], 5: [.847, .878, .929] };
   const _HCL = { 0: [.839, .933, 1], 1: _HSL[1], 5: _HSL[5] };
   const _HHA = { 0: [.19956, .36224, .92312], 1: [.635, .247, .141], 5: [.267, .318, .4] };
   const _HG3 = 'baseA,baseB,prismA,prismB,lightA,lightB,surgeLead,chimeLead,hotAnchor,semA,semB'.split(',');
   const _uCap = (k) => 'u' + k[0].toUpperCase() + k.slice(1);
-  function computeHorizonUniforms(dark, presence, prism, surge, speed, spectrumCode, semanticCode) {
-    const sp = surge > 1e-4 ? M.min(1, M.max(0, surge)) : 0, cp = surge < -1e-4 ? M.min(1, M.max(0, -surge)) : 0;
+  let _wp = null;
+  const _c01 = (v) => M.max(0, M.min(1, v));
+  const _n3 = (v) => {
+    const a = Array.isArray(v) ? v : typeof v === 'string' && (v = v.trim()) ? (parseCssColorToRgb(v) || v.split(',').map(Number)) : 0;
+    if (!a || a.length < 3 || !a.every(Number.isFinite)) return 0;
+    const k = a[0] > 1 || a[1] > 1 || a[2] > 1 ? 1 / 255 : 1;
+    return [_c01(a[0] * k), _c01(a[1] * k), _c01(a[2] * k)];
+  };
+  const _wpN = (r) => {
+    if (!r) return null;
+    if (r.mono) return { m: 1 };
+    const c = (Array.isArray(r) ? r : r.colors || []).map(_n3).filter(Boolean);
+    while (c.length && c.length < 4) c.push(c[c.length - 1]);
+    return c.length ? { c } : null;
+  };
+  function computeHorizonUniforms(dark, presence, prism, surge, speed, spectrumCode, semanticCode, cp0) {
+    const wp = _wpN(cp0) || _wp;
+    const sp = surge > 1e-4 ? _c01(surge) : 0, cp = surge < -1e-4 ? _c01(-surge) : 0;
     const p1m = sp > 0 ? M.pow(1 - sp, 1.45) : cp > 0 ? M.pow(1 - cp, 1.35) : 1;
-    const sc = M.max(0, M.min(6, M.round(Number(spectrumCode) || 0))), semId = M.floor((Number(semanticCode) || 0) + .001);
+    const sc = wp?.m ? 5 : M.max(0, M.min(6, M.round(Number(spectrumCode) || 0))), semId = M.floor((Number(semanticCode) || 0) + .001);
     const bd = _H_BASE_D[sc] || _H_BASE_D[0], pd = _H_PRISM_D[sc] || _H_PRISM_D[0], ld = _H_LIGHT[sc] || _H_LIGHT[0];
     const semPair = (dark ? _H_SEM_D : _H_SEM_L)[semId < 1.5 ? 1 : semId < 2.5 ? 2 : 3];
-    return {
-      pre0: [sp > 0 ? M.sin(sp * M.PI) * (1 - .32 * sp) : cp > 0 ? M.sin(cp * M.PI) * (1 - .28 * cp) : 0, sp > 0 ? 1.15 * (1 - p1m) : cp > 0 ? .04 + .43 * (1 - p1m) : 0, cp > 0 ? .7 * p1m + .04 : 0, M.pow(M.max(0, M.min(1, presence)), .68)],
-      pre1: [semId, semId > .5 ? M.max(0, M.min(1, 1 - (semanticCode - semId) / .98)) : 0, sc === 5 ? prism * .28 : prism, .6 * (1 + .08 * (speed - 1))],
+    const hu = {
+      pre0: [sp > 0 ? M.sin(sp * M.PI) * (1 - .32 * sp) : cp > 0 ? M.sin(cp * M.PI) * (1 - .28 * cp) : 0, sp > 0 ? 1.15 * (1 - p1m) : cp > 0 ? .04 + .43 * (1 - p1m) : 0, cp > 0 ? .7 * p1m + .04 : 0, M.pow(_c01(presence), .68)],
+      pre1: [semId, semId > .5 ? _c01(1 - (semanticCode - semId) / .98) : 0, sc === 5 ? prism * .28 : prism, .6 * (1 + .08 * (speed - 1))],
       modes: [bd[0], pd[0], ld[0], sc === 0 ? 1 : 0],
       baseA: bd[1], baseB: bd[2], prismA: pd[1], prismB: pd[2], lightA: ld[1], lightB: ld[2],
       surgeLead: _HSL[sc] || _HSL[0], chimeLead: _HCL[sc] || _HCL[0], hotAnchor: _HHA[sc] || _HHA[0],
       semA: semPair[0], semB: semPair[1],
     };
+    if (wp?.c) {
+      const [a, b, c, d] = wp.c, mul = (v, k) => v.map((x) => M.min(1, x * k)), mw = (v, w) => v.map((x) => x + (1 - x) * w);
+      const lk = a[0] * .2126 + a[1] * .7152 + a[2] * .0722 > .76 ? .76 : 1;
+      hu.modes = [1, 1, 4, 0]; hu.baseA = mul(a, .86); hu.baseB = mul(b, .92); hu.prismA = c; hu.prismB = d;
+      hu.lightA = mul(a, lk); hu.lightB = mul(b, lk); hu.surgeLead = mw(a, .35); hu.chimeLead = mw(d, .45); hu.hotAnchor = mul(c, .72);
+    }
+    return hu;
   }
   function createBrandHorizonGLRenderer(canvas) {
     const gl = canvas?.getContext?.('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: false }) || null;
@@ -1839,6 +1862,10 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
     if (semanticCode === 1) return dark ? s(242 + 8 * w, 184 + 28 * w, 75 + 47 * w) : s(217 - 37 * w, 119 - 36 * w, 6 + 3 * w);
     if (semanticCode === 2) return dark ? s(217 - 41 * w, 88 - 28 * w, 93 - 25 * w) : s(220 - 62 * w, 38 - 10 * w, 38 - 8 * w);
     if (semanticCode >= 3) return dark ? s(80 + 12 * w, 190 + 8 * w, 147 + 105 * w) : s(5 - 3 * w, 150 - 18 * w, 105 + 94 * w);
+    if (_wp?.c) {
+      const a = _wp.c[0], b = _wp.c[dark ? 2 : 1], k = !dark && a[0] * .2126 + a[1] * .7152 + a[2] * .0722 > .76 ? 194 : 255;
+      return s((a[0] + (b[0] - a[0]) * w) * k, (a[1] + (b[1] - a[1]) * w) * k, (a[2] + (b[2] - a[2]) * w) * k);
+    }
     if (spectrumCode === 6) return horizonPrismRgb(phase, out, 2);
     if (spectrumCode === 5) return dark ? s(158 + 58 * w, 168 + 56 * w, 185 + 52 * w) : s(68 + 38 * w, 81 + 40 * w, 102 + 43 * w);
     if (spectrumCode === 4) return dark ? s(209 + 33 * w, 139 + 45 * w, 51 + 24 * w) : s(217 - 37 * w, 119 - 36 * w, 6 + 3 * w);
@@ -1859,97 +1886,96 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
         if (typeof ctx.clearRect === 'function') ctx.clearRect(0, 0, canvas.width || 0, canvas.height || 0);
         else if (canvas.width > 0 && canvas.height > 0) { ensureImage(canvas.width, canvas.height); pixels.fill(0); ctx.putImageData(image, 0, 0); }
       },
-      draw(w, h, dpr, timeSec, dark, intensity, presence, reach = DEFAULT_HORIZON_AURA.reach, prism = 0, surge = 0, speed = 1, spectrumCode = 0, semanticCode = 0) {
+      draw(w, h, dpr, tS, dk, it, pr, rch = DEFAULT_HORIZON_AURA.reach, pm = 0, sg = 0, spd = 1, sC = 0, seC = 0) {
         if (!w || !h) return;
         ensureImage(w, h); pixels.fill(0);
         const { max, min, sin, exp, pow, round, abs, floor, sqrt, log } = M;
-        const cl01 = (v) => max(0, min(1, v)), cl255 = (v) => round(min(255, max(0, v))) & 255;
-        const sTone = (dk, ph, out) => sampleHorizonTone2D(spectrumCode, semanticCode, dk, ph, out);
-        const rEff = max(0.01, reach), stretchScale = 1 + 0.08 * (speed - 1), surgeUp = max(0, surge);
-        const effPrism = spectrumCode === 5 ? prism * 0.28 : prism, hasPrism = effPrism > 0.0001, hasSurge = abs(surge) > 0.0001, customMode = spectrumCode > 0 || semanticCode > 0;
-        const dprS = max(0.5, dpr), cssW = w / dprS, cssH = h / dprS, step = max(1, round(dpr));
-        const effPresL = dark ? presence : pow(cl01(presence), 0.68), washGainL = dark ? 1 : (1.02 + 0.6 * cl01(intensity)), darkBreathMod = dark ? (0.68 + 0.56 * cl01(intensity)) : 1;
-        const sp0 = surge > 0.0001 ? min(1, surge) : 0, cp0 = surge < -0.0001 ? min(1, -surge) : 0;
-        const sEnv = sp0 ? sin(sp0 * M.PI) * (1 - 0.32 * sp0) : 0, fY0 = sp0 ? 1.15 * (1 - pow(1 - sp0, 1.45)) : 0;
-        const cEnv = cp0 ? sin(cp0 * M.PI) * (1 - 0.28 * cp0) : 0, p1c = cp0 ? pow(1 - cp0, 1.35) : 1, rR0 = 0.04 + 0.43 * (1 - p1c), sY0 = 0.7 * p1c + 0.04;
-        for (let py = 0; py < h; py += step) {
-          const uvY = 1 - py / h, yNorm = uvY / rEff;
-          if (yNorm > 1.48 + 0.25 * surgeUp) continue;
-          const persp = 1 / (0.55 + uvY), gyBase = cssH * log(0.55 + uvY);
-          for (let px = 0; px < w; px += step) {
-            const uvX = px / w, cssX = px / dprS, waveA = sin(uvX * 5.2 - timeSec * 0.68), waveB = sin(uvX * 8.6 + timeSec * 0.46 + 1.4);
-            const curtain = 0.5 + 0.32 * waveA + 0.18 * waveB, jut = (valueNoise(cssX / 220 + timeSec * 0.18, timeSec * 0.11) - 0.5) * 0.68 + (waveA * 0.65 + waveB * 0.35) * 0.24;
-            const hJut = max(0, yNorm + 0.25 * stretchScale * jut), edgeFade = uvX < 0.3 ? 0.35 + 0.65 * smooth(uvX / 0.3) : uvX > 0.7 ? 0.35 + 0.65 * smooth((1 - uvX) / 0.3) : 1;
-            const gVal = exp(-hJut * hJut * 4) * (0.76 + 0.42 * curtain) * edgeFade;
-            let field = dark ? min(1, gVal * 1.12 * darkBreathMod * presence) : min(1, gVal * 1.12);
-            if (!hasSurge && (dark ? field < 0.008 : field * effPresL < 0.008)) continue;
-            const mixSky = 0.5 + 0.5 * sin(uvX * 3.2 + timeSec * 0.48), pPhase = uvX * 1.18 - timeSec * 0.18 + 0.28 * valueNoise(uvX * 3.1 + 1.7, yNorm * 1.6 - timeSec * 0.12) + 0.14 * yNorm;
-            let baseR, baseG, baseB, dotR = 0, dotG = 0, dotB = 0;
-            if (dark) {
-              if (customMode) { sTone(true, uvX * 0.8 + timeSec * 0.12, toneRgb); baseR = toneRgb[0]; baseG = toneRgb[1]; baseB = toneRgb[2]; }
-              else { baseR = 49 + 43 * mixSky; baseG = 134 + 64 * mixSky; baseB = 255 - 3 * mixSky; }
+        const c255 = (v) => round(min(255, max(0, v))) & 255, sT = (d, p, o) => sampleHorizonTone2D(sC, seC, d, p, o);
+        const rE = max(.01, rch), stS = 1 + .08 * (spd - 1), sUp = max(0, sg);
+        const eP = sC === 5 ? pm * .28 : pm, hP = eP > 1e-4, hS = abs(sg) > 1e-4, cM = sC > 0 || seC > 0 || !!_wp;
+        const dS = max(.5, dpr), cW = w / dS, cH = h / dS, st = max(1, round(dpr));
+        const ePL = dk ? pr : pow(_c01(pr), .68), wGL = dk ? 1 : (1.02 + .6 * _c01(it)), dBM = dk ? (.68 + .56 * _c01(it)) : 1;
+        const sp0 = sg > 1e-4 ? min(1, sg) : 0, cp0 = sg < -1e-4 ? min(1, -sg) : 0;
+        const sE = sp0 ? sin(sp0 * M.PI) * (1 - .32 * sp0) : 0, fY0 = sp0 ? 1.15 * (1 - pow(1 - sp0, 1.45)) : 0;
+        const cE = cp0 ? sin(cp0 * M.PI) * (1 - .28 * cp0) : 0, p1c = cp0 ? pow(1 - cp0, 1.35) : 1, rR0 = .04 + .43 * (1 - p1c), sY0 = .7 * p1c + .04;
+        for (let py = 0; py < h; py += st) {
+          const uY = 1 - py / h, yN = uY / rE;
+          if (yN > 1.48 + .25 * sUp) continue;
+          const ps = 1 / (.55 + uY), gB = cH * log(.55 + uY);
+          for (let px = 0; px < w; px += st) {
+            const uX = px / w, cX0 = px / dS, wA = sin(uX * 5.2 - tS * .68), wB = sin(uX * 8.6 + tS * .46 + 1.4);
+            const ct = .5 + .32 * wA + .18 * wB, jt = (valueNoise(cX0 / 220 + tS * .18, tS * .11) - .5) * .68 + (wA * .65 + wB * .35) * .24;
+            const hJ = max(0, yN + .25 * stS * jt), eF = uX < .3 ? .35 + .65 * smooth(uX / .3) : uX > .7 ? .35 + .65 * smooth((1 - uX) / .3) : 1;
+            const gV = exp(-hJ * hJ * 4) * (.76 + .42 * ct) * eF;
+            let fd = dk ? min(1, gV * 1.12 * dBM * pr) : min(1, gV * 1.12);
+            if (!hS && (dk ? fd < .008 : fd * ePL < .008)) continue;
+            const mS = .5 + .5 * sin(uX * 3.2 + tS * .48), pP = uX * 1.18 - tS * .18 + .28 * valueNoise(uX * 3.1 + 1.7, yN * 1.6 - tS * .12) + .14 * yN;
+            let bR, bG, bB, dR = 0, dG = 0, dB = 0;
+            if (dk) {
+              if (cM) { sT(true, uX * .8 + tS * .12, toneRgb); bR = toneRgb[0]; bG = toneRgb[1]; bB = toneRgb[2]; }
+              else { bR = 49 + 43 * mS; bG = 134 + 64 * mS; bB = 255 - 3 * mS; }
             } else {
-              if (customMode) { sTone(false, pPhase, prismRgb); sTone(false, uvX * 0.5 + timeSec * 0.08, toneRgb); }
-              else { horizonPrismRgb(pPhase, prismRgb, false); toneRgb[0] = 37 - 35 * mixSky; toneRgb[1] = 99 + 33 * mixSky; toneRgb[2] = 235 - 36 * mixSky; }
-              const causticsL = 0.48 + 0.52 * smooth((jut + 0.24) / 0.5), ep2 = customMode ? effPrism : prism, dW = min(0.94, (0.48 + 0.46 * ep2) * (0.58 + 0.42 * causticsL));
-              baseR = toneRgb[0] + (prismRgb[0] - toneRgb[0]) * dW; baseG = toneRgb[1] + (prismRgb[1] - toneRgb[1]) * dW; baseB = toneRgb[2] + (prismRgb[2] - toneRgb[2]) * dW;
-              const dm = min(0.9, 0.26 + ep2 * 0.64);
-              dotR = (customMode ? toneRgb[0] * 0.86 : 32) * (1 - dm) + prismRgb[0] * 0.92 * dm;
-              dotG = (customMode ? toneRgb[1] * 0.86 : 85) * (1 - dm) + prismRgb[1] * 0.92 * dm;
-              dotB = (customMode ? toneRgb[2] * 0.86 : 202) * (1 - dm) + prismRgb[2] * 0.92 * dm;
+              if (cM) { sT(false, pP, prismRgb); sT(false, uX * .5 + tS * .08, toneRgb); }
+              else { horizonPrismRgb(pP, prismRgb, false); toneRgb[0] = 37 - 35 * mS; toneRgb[1] = 99 + 33 * mS; toneRgb[2] = 235 - 36 * mS; }
+              const cL = .48 + .52 * smooth((jt + .24) / .5), e2 = cM ? eP : pm, dW = min(.94, (.48 + .46 * e2) * (.58 + .42 * cL));
+              bR = toneRgb[0] + (prismRgb[0] - toneRgb[0]) * dW; bG = toneRgb[1] + (prismRgb[1] - toneRgb[1]) * dW; bB = toneRgb[2] + (prismRgb[2] - toneRgb[2]) * dW;
+              const dm = min(.9, .26 + e2 * .64);
+              dR = (cM ? toneRgb[0] * .86 : 32) * (1 - dm) + prismRgb[0] * .92 * dm;
+              dG = (cM ? toneRgb[1] * .86 : 85) * (1 - dm) + prismRgb[1] * .92 * dm;
+              dB = (cM ? toneRgb[2] * .86 : 202) * (1 - dm) + prismRgb[2] * .92 * dm;
             }
-            let dotBoost = 0;
-            if (hasPrism || hasSurge) {
-              if (dark && hasPrism) {
-                sTone(true, pPhase + 0.18, prismRgb);
-                const wP = min(0.92, (0.35 + 0.65 * effPrism) * smooth((field - 0.04) / 0.32) * (1 - 0.18 * smooth((field - 0.72) / 0.27)) * (0.62 + 0.38 * smooth((jut + 0.24) / 0.5)));
-                baseR += (prismRgb[0] - baseR) * wP; baseG += (prismRgb[1] - baseG) * wP; baseB += (prismRgb[2] - baseB) * wP;
+            let dBt = 0;
+            if (hP || hS) {
+              if (dk && hP) {
+                sT(true, pP + .18, prismRgb);
+                const wP = min(.92, (.35 + .65 * eP) * smooth((fd - .04) / .32) * (1 - .18 * smooth((fd - .72) / .27)) * (.62 + .38 * smooth((jt + .24) / .5)));
+                bR += (prismRgb[0] - bR) * wP; bG += (prismRgb[1] - bG) * wP; bB += (prismRgb[2] - bB) * wP;
               }
               if (sp0) {
-                const xRel = (uvX - 0.5) * 2, xSpan = smooth(uvX / 0.22) * (1 - smooth((uvX - 0.78) / 0.22)), dy = yNorm - (fY0 - 0.15 * xRel * xRel + 0.06 * jut);
-                const arc = (dy >= 0 ? exp(-dy * dy * 24) : exp(-dy * dy * 5.2)) * sEnv * xSpan;
-                field = min(1, field + arc * 0.52 * (dark ? presence : 1));
-                sTone(dark, pPhase + dy * 1.3 - sp0 * 0.35, surgeRgb);
-                const wA = min(0.88, arc * 0.82);
-                baseR += ((customMode ? surgeRgb[0] : dark ? 92 : 37) * 0.34 + surgeRgb[0] * 0.66 - baseR) * wA;
-                baseG += ((customMode ? surgeRgb[1] : dark ? 198 : 99) * 0.34 + surgeRgb[1] * 0.66 - baseG) * wA;
-                baseB += ((customMode ? surgeRgb[2] : dark ? 252 : 235) * 0.34 + surgeRgb[2] * 0.66 - baseB) * wA;
-                dotBoost += arc * 0.58 * (dark ? presence : 1);
+                const xR = (uX - .5) * 2, xS = smooth(uX / .22) * (1 - smooth((uX - .78) / .22)), dy = yN - (fY0 - .15 * xR * xR + .06 * jt);
+                const ar = (dy >= 0 ? exp(-dy * dy * 24) : exp(-dy * dy * 5.2)) * sE * xS;
+                fd = min(1, fd + ar * .52 * (dk ? pr : 1));
+                sT(dk, pP + dy * 1.3 - sp0 * .35, surgeRgb);
+                const wA0 = min(.88, ar * .82);
+                bR += ((cM ? surgeRgb[0] : dk ? 92 : 37) * .34 + surgeRgb[0] * .66 - bR) * wA0;
+                bG += ((cM ? surgeRgb[1] : dk ? 198 : 99) * .34 + surgeRgb[1] * .66 - bG) * wA0;
+                bB += ((cM ? surgeRgb[2] : dk ? 252 : 235) * .34 + surgeRgb[2] * .66 - bB) * wA0;
+                dBt += ar * .58 * (dk ? pr : 1);
               } else if (cp0) {
-                const rx = abs(uvX - 0.5), dr = (rx - rR0) / 0.135, dsy = yNorm - sY0;
-                const chime = (exp(-dr * dr) + 0.32 * (1 - cp0) * expClamp(rx * rx * 18)) * exp(-dsy * dsy * 13.5) * (1 - smooth((yNorm - 1.05) / 0.3)) * cEnv;
-                field = min(1, field + chime * 0.46 * (dark ? presence : 1));
-                sTone(dark, uvX * 1.5 + rx * 2 - cp0 * 0.35, surgeRgb);
-                const wC = min(0.88, chime * 0.84);
-                baseR += ((customMode ? surgeRgb[0] : dark ? 214 * 0.78 + surgeRgb[0] * 0.22 : 2 * 0.55 + surgeRgb[0] * 0.45) - baseR) * wC;
-                baseG += ((customMode ? surgeRgb[1] : dark ? 238 * 0.78 + surgeRgb[1] * 0.22 : 132 * 0.55 + surgeRgb[1] * 0.45) - baseG) * wC;
-                baseB += ((customMode ? surgeRgb[2] : dark ? 255 * 0.78 + surgeRgb[2] * 0.22 : 199 * 0.55 + surgeRgb[2] * 0.45) - baseB) * wC;
-                dotBoost += chime * 0.42 * (dark ? presence : 1);
+                const rx = abs(uX - .5), dr = (rx - rR0) / .135, dsy = yN - sY0;
+                const ch = (exp(-dr * dr) + .32 * (1 - cp0) * expClamp(rx * rx * 18)) * exp(-dsy * dsy * 13.5) * (1 - smooth((yN - 1.05) / .3)) * cE;
+                fd = min(1, fd + ch * .46 * (dk ? pr : 1));
+                sT(dk, uX * 1.5 + rx * 2 - cp0 * .35, surgeRgb);
+                const wC0 = min(.88, ch * .84);
+                bR += ((cM ? surgeRgb[0] : dk ? 214 * .78 + surgeRgb[0] * .22 : 2 * .55 + surgeRgb[0] * .45) - bR) * wC0;
+                bG += ((cM ? surgeRgb[1] : dk ? 238 * .78 + surgeRgb[1] * .22 : 132 * .55 + surgeRgb[1] * .45) - bG) * wC0;
+                bB += ((cM ? surgeRgb[2] : dk ? 255 * .78 + surgeRgb[2] * .22 : 199 * .55 + surgeRgb[2] * .45) - bB) * wC0;
+                dBt += ch * .42 * (dk ? pr : 1);
               }
             }
-            if (dark ? field < 0.008 : field * effPresL < 0.008) continue;
-            const gx = (cssX - cssW * 0.5) * persp, gy = gyBase + 10 * sin(gx * 0.007 + timeSec * 0.42) - timeSec * 1.4;
-            const cX = gx / 7 - floor(gx / 7) - 0.5, cY = gy / 7 - floor(gy / 7) - 0.5, dist = sqrt(cX * cX + cY * cY);
-            const band = min(1, smooth((field - 0.25) / 0.25) * (1 - smooth((field - 0.72) / 0.26)) + dotBoost);
-            let fillA, dotA, R, G, B;
-            if (dark) {
-              dotA = dist < 0.26 ? (1 - smooth((dist - 0.12) / 0.14)) * band * 0.65 : 0; fillA = field * 0.48;
-              const dL = spectrumCode === 5 ? 36 : 56;
-              R = cl255(baseR + dotA * (spectrumCode === 5 ? 36 : 72)); G = cl255(baseG + dotA * dL); B = cl255(baseB + dotA * (spectrumCode === 5 ? 38 : 24));
+            if (dk ? fd < .008 : fd * ePL < .008) continue;
+            const gx = (cX0 - cW * .5) * ps, gy = gB + 10 * sin(gx * .007 + tS * .42) - tS * 1.4;
+            const cX = gx / 7 - floor(gx / 7) - .5, cY = gy / 7 - floor(gy / 7) - .5, dt0 = sqrt(cX * cX + cY * cY);
+            const bd = min(1, smooth((fd - .25) / .25) * (1 - smooth((fd - .72) / .26)) + dBt);
+            let fA, dA, R, G, B;
+            if (dk) {
+              dA = dt0 < .26 ? (1 - smooth((dt0 - .12) / .14)) * bd * .65 : 0; fA = fd * .48;
+              const dL = sC === 5 ? 36 : 56;
+              R = c255(bR + dA * (sC === 5 ? 36 : 72)); G = c255(bG + dA * dL); B = c255(bB + dA * (sC === 5 ? 38 : 24));
             } else {
-              fillA = min(0.84, field * 0.66 * washGainL * effPresL);
-              dotA = dist < 0.24 ? min(0.88, (1 - smooth((dist - 0.14) / 0.1)) * band * (0.52 + 0.44 * sqrt(fillA)) * effPresL) : 0;
-              const hL = 0.24 * smooth((field - 0.65) / 0.35), compA = fillA + dotA * (1 - fillA);
-              if (compA <= 0.002) continue;
-              const wF = (fillA * (1 - dotA)) / compA, wD = dotA / compA;
-              R = cl255((baseR * (1 - hL) + (customMode ? baseR * 0.85 : 46) * hL) * wF + dotR * wD);
-              G = cl255((baseG * (1 - hL) + (customMode ? baseG * 0.85 : 92) * hL) * wF + dotG * wD);
-              B = cl255((baseB * (1 - hL) + (customMode ? baseB * 0.85 : 235) * hL) * wF + dotB * wD);
+              fA = min(.84, fd * .66 * wGL * ePL);
+              dA = dt0 < .24 ? min(.88, (1 - smooth((dt0 - .14) / .1)) * bd * (.52 + .44 * sqrt(fA)) * ePL) : 0;
+              const hL = .24 * smooth((fd - .65) / .35), cA = fA + dA * (1 - fA);
+              if (cA <= .002) continue;
+              const wF = (fA * (1 - dA)) / cA, wD = dA / cA;
+              R = c255((bR * (1 - hL) + (cM ? bR * .85 : 46) * hL) * wF + dR * wD);
+              G = c255((bG * (1 - hL) + (cM ? bG * .85 : 92) * hL) * wF + dG * wD);
+              B = c255((bB * (1 - hL) + (cM ? bB * .85 : 235) * hL) * wF + dB * wD);
             }
-            const A = round(cl01(fillA + dotA * (1 - fillA)) * 255) & 255;
+            const A = round(_c01(fA + dA * (1 - fA)) * 255) & 255;
             if (A === 0) continue;
-            const packed = LITTLE_ENDIAN ? ((A << 24) | (B << 16) | (G << 8) | R) >>> 0 : ((R << 24) | (G << 16) | (B << 8) | A) >>> 0;
-            for (let sy = 0; sy < step && py + sy < h; sy++) for (let sx = 0, ro = (py + sy) * w + px; sx < step && px + sx < w; sx++) pixels[ro + sx] = packed;
+            const pk = LITTLE_ENDIAN ? ((A << 24) | (B << 16) | (G << 8) | R) >>> 0 : ((R << 24) | (G << 16) | (B << 8) | A) >>> 0;
+            for (let sy = 0; sy < st && py + sy < h; sy++) for (let sx = 0, ro = (py + sy) * w + px; sx < st && px + sx < w; sx++) pixels[ro + sx] = pk;
           }
         }
         ctx.putImageData(image, 0, 0);
@@ -1973,31 +1999,32 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
         drawStaticSnapshot: () => false, isSleeping: () => true, isContextLost: () => false,
       };
     }
-    const extRen = opts.externalRenderer || null;
+    const extRen = opts.externalRenderer || null, cf = clampFinite;
+    let U;
     const ren = pickRen(canvas, opts, () => createBrandHorizonGLRenderer(canvas), () => createBrandHorizon2DRenderer(canvas));
     let cssW = M.max(0, Number(opts.width ?? canvas.clientWidth ?? 0)), cssH = M.max(0, Number(opts.height ?? canvas.clientHeight ?? 0));
     const maxDpr = extRen ? 2 : 1.75;
     let dpr = M.max(0.5, M.min(maxDpr, Number(opts.dpr || 1)));
     const bAura = {
-      reach: clampFinite(opts.reach, DEFAULT_HORIZON_AURA.reach, 0.05, 1),
-      prism: clampFinite(opts.prism, DEFAULT_HORIZON_AURA.prism, 0, 1),
-      surge: clampFinite(opts.surge, DEFAULT_HORIZON_AURA.surge, -1, 1),
-      speed: clampFinite(opts.speed, DEFAULT_HORIZON_AURA.speed, 0, 3),
+      reach: cf(opts.reach, DEFAULT_HORIZON_AURA.reach, .05, 1),
+      prism: cf(opts.prism, DEFAULT_HORIZON_AURA.prism, 0, 1),
+      surge: cf(opts.surge, DEFAULT_HORIZON_AURA.surge, -1, 1),
+      speed: cf(opts.speed, DEFAULT_HORIZON_AURA.speed, 0, 3),
     };
     const aAura = { ...bAura };
-    let bSpec = opts.spectrum !== undefined ? String(opts.spectrum) : (opts.accent !== undefined ? String(opts.accent) : null);
-    let bSem = opts.semantic !== undefined ? String(opts.semantic) : 'none', bAmb = clampFinite(opts.ambientIntensity, 1, 0, 1);
+    let bSpec = opts.spectrum !== U ? String(opts.spectrum) : (opts.accent !== U ? String(opts.accent) : null);
+    let bSem = opts.semantic !== U ? String(opts.semantic) : 'none', bAmb = cf(opts.ambientIntensity, 1, 0, 1);
     let aSpec = bSpec || 'default', aSem = bSem, aAmb = bAmb;
-    let hasCust = Boolean(extRen) || opts.reach !== undefined || opts.prism !== undefined || opts.surge !== undefined || opts.speed !== undefined;
+    let hasCust = !!extRen || opts.reach !== U || opts.prism !== U || opts.surge !== U || opts.speed !== U;
     let startMs = null, lastClk = null, lastRaw = null, flowSec = 0, lastDraw = -Infinity;
     let lDark = null, lStr = -1, lReach = -1, lPrism = -1, lSurge = -9, lSpeed = -1;
-    let lSpec = -1, lSem = -1, semMix = 0, holdSem = 0, clrZ = false, stale = true, slp = false;
+    let lSpec = -1, lSem = -1, lPal = '', semMix = 0, holdSem = 0, clrZ = false, stale = true, slp = false;
     const onCL = (e) => { e?.preventDefault?.(); try { opts?.onContextLost?.(e); } catch {} };
     const onCR = () => { try { ren?.build?.(); } catch {} stale = true; };
     if (!extRen && canvas.addEventListener) { canvas.addEventListener('webglcontextlost', onCL); canvas.addEventListener('webglcontextrestored', onCR); }
     function syncSize(w, h, ndIn) {
       const nw = M.max(0, M.round(Number(w || 0))), nh = M.max(0, M.round(Number(h || 0)));
-      const nd = M.max(0.5, M.min(maxDpr, Number(ndIn || dpr || 1)));
+      const nd = M.max(.5, M.min(maxDpr, Number(ndIn || dpr || 1)));
       if (extRen) {
         if (extRen.resize(nw, nh, nd)) { cssW = nw; cssH = nh; dpr = nd; clrZ = false; stale = true; }
         return;
@@ -2013,15 +2040,15 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
     function setAuraParams(ex) {
       if (!ex || typeof ex !== 'object') {
         Object.assign(bAura, DEFAULT_HORIZON_AURA);
-        bSpec = null; bSem = aSem = 'none'; bAmb = aAmb = 1; aSpec = 'default'; hasCust = Boolean(extRen);
+        bSpec = null; bSem = aSem = 'none'; bAmb = aAmb = 1; aSpec = 'default'; hasCust = !!extRen;
       } else {
-        if (ex.reach !== undefined) bAura.reach = clampFinite(ex.reach, bAura.reach, 0.05, 1);
-        if (ex.prism !== undefined) bAura.prism = clampFinite(ex.prism, bAura.prism, 0, 1);
-        if (ex.surge !== undefined) bAura.surge = clampFinite(ex.surge, bAura.surge, -1, 1);
-        if (ex.speed !== undefined) bAura.speed = clampFinite(ex.speed, bAura.speed, 0, 3);
-        if (ex.spectrum !== undefined || ex.accent !== undefined) bSpec = aSpec = String(ex.spectrum ?? ex.accent);
-        if (ex.semantic !== undefined) bSem = aSem = String(ex.semantic);
-        if (ex.ambientIntensity !== undefined) bAmb = aAmb = clampFinite(ex.ambientIntensity, bAmb, 0, 1);
+        if (ex.reach !== U) bAura.reach = cf(ex.reach, bAura.reach, .05, 1);
+        if (ex.prism !== U) bAura.prism = cf(ex.prism, bAura.prism, 0, 1);
+        if (ex.surge !== U) bAura.surge = cf(ex.surge, bAura.surge, -1, 1);
+        if (ex.speed !== U) bAura.speed = cf(ex.speed, bAura.speed, 0, 3);
+        if (ex.spectrum !== U || ex.accent !== U) bSpec = aSpec = String(ex.spectrum ?? ex.accent);
+        if (ex.semantic !== U) bSem = aSem = String(ex.semantic);
+        if (ex.ambientIntensity !== U) bAmb = aAmb = cf(ex.ambientIntensity, bAmb, 0, 1);
         hasCust = true;
       }
       Object.assign(aAura, bAura); stale = true;
@@ -2036,39 +2063,40 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
       const isObj = typeof arg1 === 'object' && arg1 !== null;
       let still = fStatic, dark = true, rawS = 1, ex = null;
       if (isObj) {
-        still = fStatic || Boolean(arg1.still || arg1.staticSnapshot);
+        still = fStatic || !!(arg1.still || arg1.staticSnapshot);
         dark = arg1.dark !== false; rawS = arg1.strength ?? arg1.prismStrength ?? 1;
         const nest = sArg && typeof sArg === 'object' ? sArg : (arg1.extra && typeof arg1.extra === 'object' ? arg1.extra : null);
-        if (nest || arg1.reach !== undefined || arg1.prism !== undefined || arg1.surge !== undefined || arg1.speed !== undefined || arg1.spectrum !== undefined || arg1.accent !== undefined || arg1.semantic !== undefined || arg1.ambientIntensity !== undefined || arg1.continuous !== undefined) {
+        if (nest || ['reach', 'prism', 'surge', 'speed', 'spectrum', 'accent', 'semantic', 'ambientIntensity', 'continuous', 'wpPalette'].some((k) => arg1[k] !== U)) {
           ex = nest ? { ...arg1, ...nest } : arg1;
         }
       } else {
         dark = arg1 !== false; rawS = sArg ?? 1; ex = exArg && typeof exArg === 'object' ? exArg : null;
-        still = fStatic || Boolean(ex && (ex.still || ex.staticSnapshot));
+        still = fStatic || !!(ex && (ex.still || ex.staticSnapshot));
       }
-      const amb = ex && ex.ambientIntensity !== undefined ? clampFinite(ex.ambientIntensity, bAmb, 0, 1) : bAmb;
+      const amb = ex && ex.ambientIntensity !== U ? cf(ex.ambientIntensity, bAmb, 0, 1) : bAmb;
       aAmb = amb;
-      const str = clampFinite(rawS, 1, 0, 1) * amb;
+      const str = cf(rawS, 1, 0, 1) * amb;
       if (amb <= 0 || (fStatic && str <= 0)) { if (!clrZ) clearCv(); else slp = true; return false; }
-      const reach = ex?.reach !== undefined ? clampFinite(ex.reach, bAura.reach, 0.05, 1) : bAura.reach;
-      const prism = ex?.prism !== undefined ? clampFinite(ex.prism, bAura.prism, 0, 1) : bAura.prism;
-      const surge = ex?.surge !== undefined ? clampFinite(ex.surge, bAura.surge, -1, 1) : bAura.surge;
-      const speed = ex?.speed !== undefined ? clampFinite(ex.speed, bAura.speed, 0, 3) : bAura.speed;
-      const rawSp = ex && (ex.spectrum !== undefined || ex.accent !== undefined) ? (ex.spectrum ?? ex.accent) : bSpec;
-      const specC = rawSp != null ? resolveHorizonSpectrumCode(rawSp) : detectHostSpectrumCode(canvas, dark);
-      const rawSem = ex?.semantic !== undefined ? ex.semantic : bSem, semC = resolveHorizonSemanticCode(rawSem);
+      const reach = ex?.reach !== U ? cf(ex.reach, bAura.reach, .05, 1) : bAura.reach;
+      const prism = ex?.prism !== U ? cf(ex.prism, bAura.prism, 0, 1) : bAura.prism;
+      const surge = ex?.surge !== U ? cf(ex.surge, bAura.surge, -1, 1) : bAura.surge;
+      const speed = ex?.speed !== U ? cf(ex.speed, bAura.speed, 0, 3) : bAura.speed;
+      const wp = _wpN(ex?.wpPalette), pk = wp ? String(ex.wpPaletteKey || (wp.m ? 'm' : wp.c[0])) : '';
+      const rawSp = ex && (ex.spectrum !== U || ex.accent !== U) ? (ex.spectrum ?? ex.accent) : bSpec;
+      const specC = wp?.m ? 5 : rawSp != null ? resolveHorizonSpectrumCode(rawSp) : detectHostSpectrumCode(canvas, dark);
+      const rawSem = ex?.semantic !== U ? ex.semantic : bSem, semC = resolveHorizonSemanticCode(rawSem);
       aAura.reach = reach; aAura.prism = prism; aAura.surge = surge; aAura.speed = speed;
       aSpec = rawSp || (specC === 1 ? 'warm' : 'default'); aSem = String(rawSem || 'none');
 
       const rawNow = Number(nowIn || 0);
-      const inSec = !extRen && (Boolean(ex?.timeUnit === 'sec') || (!isObj && lastRaw !== null && rawNow > 0 && rawNow < 1e4 && M.abs(rawNow - lastRaw) > 0 && M.abs(rawNow - lastRaw) < 0.5));
+      const inSec = !extRen && (ex?.timeUnit === 'sec' || (!isObj && lastRaw !== null && rawNow > 0 && rawNow < 1e4 && M.abs(rawNow - lastRaw) > 0 && M.abs(rawNow - lastRaw) < .5));
       lastRaw = rawNow;
       const nowMs = inSec ? rawNow * 1000 : rawNow;
       if (startMs === null) startMs = nowMs;
-      const ext = Boolean(ex) || hasCust, realSec = still ? 0 : M.max(0, (nowMs - startMs) / 1000);
-      const ramp = still || fStatic || ext ? 1 : -(M.cos(M.PI * M.min(1, M.max(0, realSec / 1.4))) - 1) * 0.5;
-      const baseP = M.max(0.22, ramp);
-      const dirty = fStatic || dark !== lDark || specC !== lSpec || semC !== lSem || M.abs((semC > 0 ? 1 : 0) - semMix) > 0.005 || M.abs(str - lStr) >= 0.005 || M.abs(reach - lReach) >= 0.002 || M.abs(prism - lPrism) >= 0.002 || M.abs(surge - lSurge) >= 0.001 || M.abs(speed - lSpeed) >= 0.005;
+      const ext = !!ex || hasCust, realSec = still ? 0 : M.max(0, (nowMs - startMs) / 1000);
+      const ramp = still || fStatic || ext ? 1 : -(M.cos(M.PI * _c01(realSec / 1.4)) - 1) * .5;
+      const baseP = M.max(.22, ramp);
+      const dirty = fStatic || dark !== lDark || specC !== lSpec || semC !== lSem || pk !== lPal || M.abs((semC > 0 ? 1 : 0) - semMix) > .005 || M.abs(str - lStr) >= .005 || M.abs(reach - lReach) >= .002 || M.abs(prism - lPrism) >= .002 || M.abs(surge - lSurge) >= .001 || M.abs(speed - lSpeed) >= .005;
       const gap = ren.mode === 'webgl2' || extRen ? 0 : ext ? 14 : baseP < 1 ? 33 : 42;
       if (!extRen && !stale && !dirty && (still || (gap > 0 && M.abs(nowMs - lastDraw) < gap))) { if (fStatic) slp = true; return false; }
       let dt = 0;
@@ -2077,18 +2105,20 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
       else {
         slp = false;
         if (lastClk === null || nowMs < lastClk) { if (lastClk === null && !extRen) flowSec = M.min(2.4, realSec * speed); lastClk = nowMs; }
-        else { dt = M.min(0.35, M.max(0, (nowMs - lastClk) / 1000)); lastClk = nowMs; flowSec += dt * speed; }
+        else { dt = M.min(.35, M.max(0, (nowMs - lastClk) / 1000)); lastClk = nowMs; flowSec += dt * speed; }
       }
       if (semC > 0) holdSem = semC;
       if (fStatic || still) semMix = semC > 0 ? 1 : 0;
-      else { const tgt = semC > 0 ? 1 : 0; semMix += (tgt - semMix) * M.min(1, M.max(0.04, dt / 0.45)); if (M.abs(tgt - semMix) < 0.01) semMix = tgt; }
-      const effSem = holdSem > 0 && semMix > 0.005 ? holdSem + (1 - semMix) * 0.98 : 0;
-      const breath = fStatic ? 0.64 : still ? 0.58 : 0.46 + 0.24 * M.sin(flowSec * 1.15) + 0.06 * M.sin(flowSec * 2.05 + 0.9);
-      const inten = !ext && str >= 0.999 ? breath * (0.2 + 0.8 * str) : breath * (0.55 + 0.45 * str);
-      const pres = baseP * (str <= 0 ? 0 : str >= 0.999 ? 1 : M.pow(str, 0.78));
-      ren.draw(canvas.width || 0, canvas.height || 0, dpr, 12 + flowSec, dark, inten, pres, reach, prism, surge, speed, specC, effSem, { still: Boolean(still), continuous: Boolean(ex?.continuous) });
+      else { const tgt = semC > 0 ? 1 : 0; semMix += (tgt - semMix) * M.min(1, M.max(.04, dt / .45)); if (M.abs(tgt - semMix) < .01) semMix = tgt; }
+      const effSem = holdSem > 0 && semMix > .005 ? holdSem + (1 - semMix) * .98 : 0;
+      const breath = fStatic ? .64 : still ? .58 : .46 + .24 * M.sin(flowSec * 1.15) + .06 * M.sin(flowSec * 2.05 + .9);
+      const inten = !ext && str >= .999 ? breath * (.2 + .8 * str) : breath * (.55 + .45 * str);
+      const pres = baseP * (str <= 0 ? 0 : str >= .999 ? 1 : M.pow(str, .78));
+      const pWp = _wp; _wp = wp;
+      try { ren.draw(canvas.width || 0, canvas.height || 0, dpr, 12 + flowSec, dark, inten, pres, reach, prism, surge, speed, specC, effSem, { still: !!still, continuous: !!ex?.continuous }); }
+      finally { _wp = pWp; }
       clrZ = stale = false;
-      lastDraw = nowMs; lDark = dark; lStr = str; lReach = reach; lPrism = prism; lSurge = surge; lSpeed = speed; lSpec = specC; lSem = semC;
+      lastDraw = nowMs; lDark = dark; lStr = str; lReach = reach; lPrism = prism; lSurge = surge; lSpeed = speed; lSpec = specC; lSem = semC; lPal = pk;
       return true;
     }
     return {
