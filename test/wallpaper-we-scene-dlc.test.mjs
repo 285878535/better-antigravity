@@ -491,8 +491,20 @@ test('Dock 跨页签 DLC 同步、扩展包文案防误解、scene 卡片点击�
       const msg = JSON.parse(raw);
       dockCalls.push(msg);
       if (msg.action === 'dlc-state') {
-        const pack = { id: 'wallpaper-scene-engine', name: 'Wallpaper 场景引擎', version: '1.0.0', installed: dlcInstalled };
+        const pack = { id: 'wallpaper-scene-engine', name: 'Wallpaper 场景引擎', version: '1.0.0', installed: dlcInstalled, parentModule: 'wallpaper', enabled: dlcInstalled, sleeping: false };
         return Promise.resolve({ ok: true, showDownloadableContent: true, packs: [pack], installed: dlcInstalled ? [pack] : [] });
+      }
+      if (msg.action === 'modules-catalog') {
+        return Promise.resolve({
+          ok: true,
+          modules: [{
+            id: 'wallpaper',
+            group: 'standalone',
+            enabled: true,
+            tags: ['canvas-gpu'],
+            attachedDlcs: [{ id: 'wallpaper-scene-engine', parentModule: 'wallpaper', installed: dlcInstalled, enabled: dlcInstalled, sleeping: false, sizeBytes: 0 }],
+          }],
+        });
       }
       if (msg.action === 'dlc-install') {
         dlcInstalled = true;
@@ -542,9 +554,9 @@ test('Dock 跨页签 DLC 同步、扩展包文案防误解、scene 卡片点击�
   sandbox.globalThis = sandbox;
   const vmCtx = vm.createContext(sandbox);
   for (const name of [
-    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-bridges.js', 'dock-store.js',
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js', 'dock-bridges.js', 'dock-store.js',
     'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery.js', 'dock-tab-wallpaper.js',
-    'dock-we-props.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
+    'dock-we-props.js', 'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
   ]) {
     const fp = path.join(ROOT, 'vendor', 'prism-dock', name);
     vm.runInContext(fs.readFileSync(fp, 'utf8'), vmCtx, { filename: fp });
@@ -561,17 +573,19 @@ test('Dock 跨页签 DLC 同步、扩展包文案防误解、scene 卡片点击�
   assert.ok(hostEl.querySelector('[data-testid="prism-wp-scene-dlc-banner"]'), '未装 DLC 点击 scene 必须展开安装横幅');
   assert.ok(scrolledTargets.some((s) => s.testId === 'prism-wp-we-slot'), '展开横幅后应平滑滚动定位');
 
-  // 2) 切到系统 -> 关于，检查扩展包文案防误解并点击「一键安装并启用」
-  dock.switchTab('system', 'about');
+  // 2) 切到系统 -> 模块与扩展，检查扩展包文案防误解并点击「安装」
+  dock.switchTab('system', 'modules');
   await new Promise((r) => setTimeout(r, 20));
   const dlcCard = hostEl.querySelector('[data-dock-section="dlc"]');
-  assert.ok(dlcCard.textContent.includes('显示扩展目录'), '扩展包总开关旁必须明确标注“显示扩展目录”防误解');
-  const instBtn = dlcCard.querySelector('[data-dock-action="dlc-install"][data-dlc-id="wallpaper-scene-engine"]');
+  assert.ok(dlcCard && dlcCard.textContent.includes('仅隐藏未装扩展，已装始终可见'), '扩展包总开关旁必须明确标注“仅隐藏未装扩展，已装始终可见”防误解');
+  const modSection = hostEl.querySelector('#prism-dock-section-modules');
+  const instBtn = modSection.querySelector('[data-dock-action="dlc-install"][data-dlc-id="wallpaper-scene-engine"]');
   assert.ok(instBtn, '扩展包行必须存在安装按钮');
   instBtn.click();
   await new Promise((r) => setTimeout(r, 25));
   assert.equal(dock.getState().dlcEpoch >= 1, true, '安装 DLC 后必须递增 dlcEpoch 失效壁纸页缓存');
-  assert.ok(dlcCard.textContent.includes('已安装并启用'), '已安装 DLC 行必须展示“已安装并启用”绿标');
+  const dlcNode = modSection.querySelector('[data-dlc-id="wallpaper-scene-engine"]');
+  assert.ok(dlcNode && dlcNode.textContent.includes('已安装'), '已安装 DLC 行必须展示“已安装”标签');
 
   // 3) 切回壁纸页 -> 立即同步 DLC 状态，点击未录制 scene 卡片 1001：高亮 + 展开属性面板 + 标出待生成
   scrolledTargets.length = 0;
@@ -797,9 +811,9 @@ test('Wave L #2 (前端): dock-tab-wallpaper 切槽/切宿主主题清空 ui.sel
   sandbox.window = sandbox.globalThis = sandbox;
   const vmCtx = vm.createContext(sandbox);
   for (const name of [
-    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-bridges.js', 'dock-store.js',
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js', 'dock-bridges.js', 'dock-store.js',
     'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery.js', 'dock-tab-wallpaper.js',
-    'dock-we-props.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
+    'dock-we-props.js', 'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
   ]) {
     const fp = path.join(ROOT, 'vendor', 'prism-dock', name);
     vm.runInContext(fs.readFileSync(fp, 'utf8'), vmCtx, { filename: fp });
@@ -1402,9 +1416,9 @@ function createWaveMDockHarness({ dlcInstalledInit = false, installBehavior = nu
   sandbox.window = sandbox.globalThis = sandbox;
   const vmCtx = vm.createContext(sandbox);
   for (const name of [
-    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-bridges.js', 'dock-store.js',
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js', 'dock-bridges.js', 'dock-store.js',
     'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery.js', 'dock-tab-wallpaper.js',
-    'dock-we-props.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
+    'dock-we-props.js', 'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
   ]) {
     const fp = path.join(ROOT, 'vendor', 'prism-dock', name);
     vm.runInContext(fs.readFileSync(fp, 'utf8'), vmCtx, { filename: fp });

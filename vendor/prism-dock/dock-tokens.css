@@ -57,8 +57,8 @@
 
   /* Glass and motion */
   --dock-blur: blur(18px) saturate(1.12);
-  --dock-width: 420px;
-  --dock-pin-width: 400px;
+  --dock-width: clamp(380px, var(--ag-dock-user-width, 420px), 560px);
+  --dock-pin-width: clamp(380px, min(var(--ag-dock-user-width, 400px), max(380px, calc(100vw - 560px))), 560px);
   --rail-width: 48px;
   --radius-group: 14px;
   --radius-control: 9px;
@@ -149,11 +149,7 @@
   --prism-top-sheen: linear-gradient(90deg, transparent 4%, oklch(0.69 0.17 284 / 0.85) 30%, rgba(255, 255, 255, 0.95) 50%, oklch(0.72 0.16 324 / 0.85) 70%, transparent 96%);
 }
 
-/* Lithos demo theme override (manifest-driven visual mood) */
-:host([data-skin="lithos-demo"]) {
-  --accent: oklch(0.77 0.07 88);
-  --prism-top-sheen: linear-gradient(90deg, transparent 4%, oklch(0.84 0.05 88) 42%, transparent 96%);
-}
+/* Dormant light-mode legacy skin token guard (never activated; demo skin stripped in bridges/UI) */
 :host([data-theme="light"][data-skin="lithos-demo"]) {
   --accent: oklch(0.38 0.07 82);
   --prism-blade: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, oklch(0.74 0.16 86) 45%, oklch(0.70 0.15 62) 100%);

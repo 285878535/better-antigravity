@@ -158,6 +158,8 @@ const PRISM_DOCK_JS_FILES = Object.freeze([
   'src/compat/host-settings-bridge.cjs',
   'vendor/prism-dock/dock-i18n-cjk.js',
   'vendor/prism-dock/dock-i18n-latin.js',
+  'vendor/prism-dock/dock-i18n-v2-cjk.js',
+  'vendor/prism-dock/dock-i18n-v2-latin.js',
   'vendor/prism-dock/dock-bridges.js',
   'vendor/prism-dock/dock-store.js',
   'vendor/prism-dock/dock-ui-kit.js',
@@ -168,6 +170,7 @@ const PRISM_DOCK_JS_FILES = Object.freeze([
   'vendor/prism-dock/dock-tab-mascot.js',
   'vendor/prism-dock/dock-tab-ai-profiles.js',
   'vendor/prism-dock/dock-tab-ai.js',
+  'vendor/prism-dock/dock-tab-system-modules.js',
   'vendor/prism-dock/dock-tab-system-about.js',
   'vendor/prism-dock/dock-tab-system.js',
   'src/runtime/theme-toggle.js',
@@ -178,6 +181,8 @@ const PRISM_DOCK_JS_FILES = Object.freeze([
 const I18N_REL_SET = new Set([
   'vendor/prism-dock/dock-i18n-cjk.js',
   'vendor/prism-dock/dock-i18n-latin.js',
+  'vendor/prism-dock/dock-i18n-v2-cjk.js',
+  'vendor/prism-dock/dock-i18n-v2-latin.js',
 ]);
 
 // 在隔离沙箱中读取词典包并压缩为单表 LZSS 表达式，避免 223 个键名在 CJK/Latin 两份文件中重复占用体积

@@ -1,276 +1,111 @@
-// Obsidian Prism Dock — 消费级原语组件库（纯 DOM 构造、无蓝点、安全分段堆叠与柔和复位按钮）
-(function (root, factory) {
-  'use strict';
-  const api = factory(root);
-  if (root) root.__agPrismDockUiKit = api;
-  if (typeof globalThis !== 'undefined' && globalThis && globalThis !== root) globalThis.__agPrismDockUiKit = api;
-  if (typeof window !== 'undefined' && window && window !== root) window.__agPrismDockUiKit = api;
-  if (typeof module === 'object' && module && module.exports) module.exports = api;
-})(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this), function (G) {
-  'use strict';
-
-  const isObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
-  const isFn = (v) => typeof v === 'function';
-  const getDoc = (ctx) => ctx?.doc || ctx?.win?.document || (typeof document !== 'undefined' ? document : null);
-  const getStore = (ctx) => ctx?.store || G?.__agPrismDockStore || (typeof window !== 'undefined' ? window.__agPrismDockStore : null) || null;
-
-  function tx(ctx, key, fb) {
-    if (ctx && isFn(ctx.t)) {
-      try { const res = ctx.t(key, fb); if (typeof res === 'string' && res.trim() && res !== key) return res; } catch {}
-    }
-    return fb;
+// Obsidian Prism Dock -- Consumer UI Primitives Kit (Pure DOM, zero HTML-sink writes, stacked segments, reset glyph)
+(function(r,f){'use strict';const a=f(r);if(r)r.__agPrismDockUiKit=a;if(typeof globalThis!=='undefined'&&globalThis&&globalThis!==r)globalThis.__agPrismDockUiKit=a;if(typeof window!=='undefined'&&window&&window!==r)window.__agPrismDockUiKit=a;if(typeof module==='object'&&module.exports)module.exports=a;})(typeof globalThis!=='undefined'?globalThis:(typeof window!=='undefined'?window:this),function(G){'use strict';
+const isO=(v)=>!!(v&&typeof v==='object'&&!Array.isArray(v)),isF=(v)=>typeof v==='function';
+const gD=(x)=>x?.doc||x?.win?.document||(typeof document!=='undefined'?document:null);
+const gS=(x)=>x?.store||G?.__agPrismDockStore||(typeof window!=='undefined'?window.__agPrismDockStore:null)||null;
+const tx=(x,k,fb)=>{if(isF(x?.t)){try{const r=x.t(k,fb);if(typeof r==='string'&&r.trim()&&r!==k)return r;}catch{}}return fb;};
+const mk=(x,tg,o={},ch=[])=>{
+  const p=isO(o)?o:{},d=gD(x),n=isF(x?.el)?x.el(tg):d?.createElement?.(tg);if(!n)return null;
+  const c=p.class||p.className||'';if(c)n.className=c;
+  if(p.text!=null&&p.text!=='')n.textContent=String(p.text);
+  if(typeof p.hidden==='boolean'){n.hidden=p.hidden;p.hidden?n.setAttribute?.('hidden',''):n.removeAttribute?.('hidden');}
+  if(p.disabled!==undefined){n.disabled=!!p.disabled;if(p.disabled)n.setAttribute?.('disabled','');}
+  if(p.title!=null){n.title=String(p.title);n.setAttribute?.('title',String(p.title));}
+  if(p.type!==undefined){n.type=String(p.type);n.setAttribute?.('type',String(p.type));}
+  if(isO(p.attrs))for(const[k,v]of Object.entries(p.attrs))if(v!=null&&v!==false)n.setAttribute?.(k,v===true?'':String(v));
+  if(isO(p.props))for(const[k,v]of Object.entries(p.props))if(v!==undefined)n[k]=v;
+  if(isO(p.on))for(const[ev,fn]of Object.entries(p.on))if(isF(fn))n.addEventListener?.(ev,fn);
+  if(Array.isArray(ch))for(const k of ch)if(k&&typeof k==='object')n.appendChild(k);
+  return n;
+};
+const normO=(os)=>Array.isArray(os)?os.map((i)=>Array.isArray(i)?{value:String(i[0]??''),label:String(i[1]??i[0]??'')}:(isO(i)?{value:String(i.value??''),label:String(i.label??i.value??'')}:null)).filter(Boolean):[];
+function shouldStackSegment(os){
+  const ls=normO(os);if(!ls.length)return false;if(ls.length>=3)return true;
+  let mw=0,tw=0,tl=0,hw=0;
+  for(const o of ls){let w=0,s=o.label;for(let i=0;i<s.length;i++){if(s.charCodeAt(i)>0x7f){w+=2;hw=1;}else w++;}if(w>mw)mw=w;tw+=w;tl+=s.length;}
+  return mw>=8||tw>=12||(!!hw&&tl>=6);
+}
+const eqV=(a,b)=>a===b||(typeof a==='number'&&typeof b==='number'?Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=1e-6:typeof a==='boolean'||typeof b==='boolean'?Boolean(a)===Boolean(b):a!==''&&b!==''&&a!=null&&b!=null&&(typeof a==='number'||typeof b==='number')?Number.isFinite(+a)&&Number.isFinite(+b)&&Math.abs(+a-+b)<=1e-6:String(a)===String(b));
+const rSt=(x,o)=>{
+  const k=o.key||'',st=gS(x),dv=o.defaultValue!==undefined?o.defaultValue:(o.defVal!==undefined?o.defVal:(st&&k?st.getDefaultValue(k,o.slotKey):undefined));
+  if(typeof o.modified==='boolean')return{dv,md:o.modified};
+  if(o.value!==undefined&&dv!==undefined)return{dv,md:!eqV(o.value,dv)};
+  const cfg=x?.state?.config||x?.state?.cfg||null;
+  if(k&&!k.startsWith('wp.')&&isO(cfg)&&cfg[k]!==undefined&&dv!==undefined)return{dv,md:!eqV(cfg[k],dv)};
+  return st&&k?{dv,md:!!st.isModified(k,o.slotKey)}:{dv,md:false};
+};
+function resetButton(x,ko,da,oa){
+  const o=isO(ko)?ko:{key:String(ko||''),defaultValue:da,onReset:oa},k=String(o.key||''),{dv,md}=rSt(x,o),lb=o.label||tx(x,'btnResetDefault','恢复默认'),onR=isF(o.onReset)?o.onReset:null;
+  return mk(x,'button',{type:'button',class:'dock-reset-btn dock-reset-dot reset-dot-btn'+(md?' is-modified':''),text:'\u21ba',hidden:!md,title:o.title||lb,attrs:{'aria-label':k?`${lb} ${k}`:lb,'data-reset-key':k||null,'data-testid':k?`prism-dock-reset-${k}`:null},on:{click(ev){ev?.stopPropagation?.();if(onR){onR(dv,k);return;}const st=gS(x);if(k==='themeOverride'){if(isF(x?.setThemeMode))return x.setThemeMode(dv);if(isF(st?.setThemeMode))return st.setThemeMode(dv,x);}if(isF(x?.patchConfig)&&k&&!k.startsWith('wp.'))return x.patchConfig({[k]:dv});if(st&&k)st.setConfigKey(k,dv,x);}}});
+}
+const lblBlk=(x,o)=>{
+  const lk=[mk(x,'span',{class:o.labelClass||'ctrl-label',text:o.title||o.label||''})];
+  if(o.reset!==false&&(o.key||o.resetKey||o.resetOpts)){const b=resetButton(x,isO(o.resetOpts)?o.resetOpts:{key:o.resetKey||o.key,defaultValue:o.defaultValue,value:o.value,modified:o.modified,slotKey:o.slotKey,onReset:o.onReset});if(b)lk.push(b);}
+  const wk=[mk(x,'div',{class:o.labelLineClass||'ctrl-label-line'},lk)];if(o.desc)wk.push(mk(x,'div',{class:o.descClass||'ctrl-desc',text:o.desc}));
+  return mk(x,'div',{class:o.labelWrapClass||'ctrl-label-wrap'},wk);
+};
+const wrapRow=(x,p,cls,ch)=>mk(x,'div',{class:cls,attrs:{'data-prism-control':p.controlAttr||p.key||null,'data-prism-key':p.prismKey||null,...(isO(p.attrs)?p.attrs:null)}},ch);
+function section(x,o={}){
+  const p=isO(o)?o:{},ks=[];
+  if(p.title){const hk=[mk(x,'h3',{class:p.titleClass||'group-title',text:p.title})];if(p.meta)hk.push(mk(x,'span',{class:'group-meta',text:p.meta}));ks.push(mk(x,'div',{class:'group-head'},hk));}
+  if(p.notice)ks.push(mk(x,'div',{class:'group-notice',text:p.notice}));
+  if(Array.isArray(p.children))for(const c of p.children)if(c&&typeof c==='object')ks.push(c);
+  return mk(x,'section',{class:p.className||(p.featured?'dock-group prism-card-featured':'dock-group'),attrs:{'data-dock-section':p.id||null,...(isO(p.attrs)?p.attrs:null)}},ks);
+}
+function toggleRow(x,o={}){
+  const p=isO(o)?o:{};let ck=!!p.checked;const sc=p.switchClass||'prism-switch';
+  const sw=mk(x,'button',{type:'button',class:ck?`${sc} is-on`:sc,attrs:{role:'switch','aria-checked':ck?'true':'false','aria-label':p.title||p.label||p.key||'','data-testid':p.testId||(p.key?`prism-dock-${p.key}-switch`:null)}});
+  sw.addEventListener?.('click',(ev)=>{ev?.stopPropagation?.();const c=sw.getAttribute?.('aria-checked');ck=!(c==='true'||(c!=='false'&&ck));sw.setAttribute?.('aria-checked',ck?'true':'false');sw.classList?.toggle?.('is-on',ck);p.onChange?.(ck,sw);});
+  return wrapRow(x,p,p.rowClass||'ctrl-row',[lblBlk(x,{...p,value:ck}),mk(x,'div',{class:p.ctrlClass||'ctrl-action'},[sw])]);
+}
+function segmentRow(x,o={}){
+  const p=isO(o)?o:{},ls=normO(p.options);let cur=String(p.value??'');
+  const stk=p.stacked!==undefined?!!p.stacked:(p.autoStack?shouldStackSegment(ls):true),bc=p.rowClass||'ctrl-row',rc=stk&&!bc.split(/\s+/).includes('is-stacked')?`${bc} is-stacked`:bc,bb=p.btnClass||'seg-btn',ir=p.itemRole||'',bs=[];
+  const sy=(v)=>{cur=String(v);for(const b of bs){const a=b.getAttribute?.('data-value')===cur;b.classList?.toggle?.('is-active',a);b.setAttribute?.(ir==='radio'?'aria-checked':'aria-pressed',a?'true':'false');a?b.setAttribute?.('data-active','1'):b.removeAttribute?.('data-active');}};
+  const seg=mk(x,'div',{class:p.segClass||'seg-group',attrs:{role:p.role||'group','aria-label':p.title||p.label||p.key||'','data-dock-setting':p.settingAttr||null,'data-seg-count':String(ls.length)}});
+  for(const it of ls){
+    const a=it.value===cur,at={'data-value':it.value,'data-testid':p.testIdPrefix?`${p.testIdPrefix}-${it.value}`:(p.key?`prism-dock-${p.key}-${it.value}`:null)};
+    if(ir==='radio'){at.role='radio';at['aria-checked']=a?'true':'false';}else at['aria-pressed']=a?'true':'false';if(a)at['data-active']='1';
+    const b=mk(x,'button',{type:'button',class:a?`${bb} is-active`:bb,text:it.label,attrs:at,on:{click(ev){ev?.stopPropagation?.();if(p.skipSame&&it.value===cur)return;sy(it.value);p.onChange?.(it.value,b);}}});
+    bs.push(b);seg.appendChild(b);
   }
-
-  function makeNode(ctx, tag, opts = {}, children = []) {
-    const o = isObj(opts) ? opts : {};
-    const doc = getDoc(ctx);
-    const node = isFn(ctx?.el) ? ctx.el(tag) : (doc && isFn(doc.createElement) ? doc.createElement(tag) : null);
-    if (!node) return null;
-    const cls = typeof o.class === 'string' ? o.class : (typeof o.className === 'string' ? o.className : '');
-    if (cls) node.className = cls;
-    if (o.text !== undefined && o.text !== null && o.text !== '') node.textContent = String(o.text);
-    if (o.hidden === true) { node.hidden = true; node.setAttribute?.('hidden', ''); }
-    else if (o.hidden === false) { node.hidden = false; node.removeAttribute?.('hidden'); }
-    if (o.disabled !== undefined) { node.disabled = Boolean(o.disabled); if (o.disabled) node.setAttribute?.('disabled', ''); }
-    if (o.title != null) { node.title = String(o.title); node.setAttribute?.('title', String(o.title)); }
-    if (o.type !== undefined) { node.type = String(o.type); node.setAttribute?.('type', String(o.type)); }
-    if (isObj(o.attrs)) {
-      for (const [k, v] of Object.entries(o.attrs)) {
-        if (v !== undefined && v !== null && v !== false) node.setAttribute?.(k, v === true ? '' : String(v));
-      }
-    }
-    if (isObj(o.props)) for (const [k, v] of Object.entries(o.props)) if (v !== undefined) node[k] = v;
-    if (isObj(o.on)) for (const [ev, fn] of Object.entries(o.on)) if (isFn(fn)) node.addEventListener?.(ev, fn);
-    if (Array.isArray(children)) for (const ch of children) if (ch && typeof ch === 'object') node.appendChild(ch);
-    return node;
+  return wrapRow(x,p,rc,[lblBlk(x,{...p,value:cur}),p.ctrlClass?mk(x,'div',{class:p.ctrlClass},[seg]):seg]);
+}
+function sliderRow(x,o={}){
+  const p=isO(o)?o:{},fmt=isF(p.format)?p.format:(v)=>String(v),ve=mk(x,'span',{class:'prism-slider-val',text:fmt(p.value)});
+  const re=mk(x,'input',{class:'prism-range',props:{type:'range',min:String(p.min??0),max:String(p.max??100),step:String(p.step??1),value:String(p.value??0)},attrs:{'aria-label':p.title||p.label||p.key||'','data-testid':p.testId||(p.key?`prism-slider-${p.key}`:null)}});
+  re.addEventListener?.('input',()=>{const n=+re.value;ve.textContent=fmt(n);p.onInput?.(n,re);});
+  re.addEventListener?.('change',()=>{const n=+re.value;ve.textContent=fmt(n);p.onCommit?.(n,re);});
+  const row=wrapRow(x,p,p.rowClass||'prism-row prism-slider-row',[mk(x,'div',{class:'prism-slider-head'},[lblBlk(x,{...p,labelWrapClass:'prism-row-title-wrap',labelLineClass:'prism-row-title-line',labelClass:'prism-row-label'}),ve]),re]);
+  if(p.bindGhost&&isF(x?.bindGhostSlider))x.bindGhostSlider(row,re,(v)=>p.onCommit?.(+v,re));
+  return row;
+}
+function selectRow(x,o={}){
+  const p=isO(o)?o:{},ls=normO(p.options),cur=String(p.value??'');
+  const sel=mk(x,'select',{class:p.selectClass||'prism-select',attrs:{'aria-label':p.title||p.label||p.key||'','data-testid':p.testId||(p.key?`prism-dock-${p.key}-select`:null)}},ls.map((i)=>mk(x,'option',{text:i.label,props:{value:i.value,selected:i.value===cur},attrs:{value:i.value}})));
+  sel.value=cur;sel.addEventListener?.('change',(ev)=>p.onChange?.(ev?.target?String(ev.target.value):String(sel.value),sel));
+  return wrapRow(x,p,p.stacked?`${p.rowClass||'ctrl-row'} is-stacked`:(p.rowClass||'ctrl-row'),[lblBlk(x,{...p,value:cur}),p.stacked?sel:mk(x,'div',{class:p.ctrlClass||'ctrl-action'},[sel])]);
+}
+function actionRow(x,o={}){
+  const p=isO(o)?o:{},b=mk(x,'button',{type:'button',class:p.buttonClass||'btn-subtle',text:p.buttonLabel||'',attrs:{'data-dock-action':p.action||null,'data-testid':p.testId||null},on:{click:(ev)=>p.onClick?.(ev,b)}});
+  return wrapRow(x,p,p.rowClass||'ctrl-row',[lblBlk(x,{...p,reset:false}),mk(x,'div',{class:p.ctrlClass||'ctrl-action'},[b])]);
+}
+function createSubTabs(a,b,c,d){
+  const lc=!Array.isArray(a),x=lc?a:(d||null),its=Array.isArray(lc?b:a)?(lc?b:a):[];let cur=String((lc?c:b)??(its[0]?.id||''));
+  const onC=isF(lc?d:c)?(lc?d:c):null,bs=new Map(),bar=mk(x,'div',{class:'dock-subtabs',attrs:{role:'tablist'}});
+  const setActive=(id)=>{cur=String(id||'');for(const[k,bt]of bs){const on=k===cur;bt.classList?.toggle?.('is-active',on);bt.setAttribute?.('aria-selected',on?'true':'false');}};
+  for(const i of its){if(!isO(i)||!i.id)continue;const id=String(i.id),on=id===cur,bt=mk(x,'button',{type:'button',class:on?'dock-subtab-btn is-active':'dock-subtab-btn',text:String(i.label||id),attrs:{role:'tab','data-subtab':id,'aria-selected':on?'true':'false','data-testid':i.testId||`prism-subtab-${id}`},on:{click(ev){ev?.stopPropagation?.();if(id===cur)return;setActive(id);onC?.(id,bt);}}});bs.set(id,bt);bar.appendChild(bt);}
+  bar.setActive=setActive;return bar;
+}
+function createHumanErrorCard(a,b,c){
+  const ef=isO(a)&&('what'in a||'message'in a||'code'in a||'humanError'in a),x=ef?(c||null):a,raw=ef?a:b,onA=isF(ef?b:c)?(ef?b:c):null;
+  const br=x?.bridges||G?.__agPrismDockBridges||(typeof window!=='undefined'?window.__agPrismDockBridges:null);
+  const he=br?.formatClientHumanError?br.formatClientHumanError(raw,x?.state||'en',gD(x),x?.win):{what:String(raw?.what||'Action failed.'),why:String(raw?.why||''),action:String(raw?.action||''),actionId:raw?.actionId||'retry'};
+  const ks=[mk(x,'div',{class:'err-what',text:he.what}),he.why?mk(x,'div',{class:'err-why',text:he.why}):null,he.action?mk(x,'div',{class:'err-action',text:he.action}):null].filter(Boolean);
+  if(he.actionId&&(onA||/^(?:review-key|open-proxy|import-zip|open-native-settings|choose-profile|review-url)$/.test(he.actionId))){
+    ks.push(mk(x,'div',{class:'dock-human-error-foot'},[mk(x,'button',{type:'button',class:'btn-subtle dock-btn-sm',text:br?.getErrorActionLabel?br.getErrorActionLabel(he.actionId,x||'en',gD(x),x?.win):'Fix',attrs:{'data-error-action':he.actionId},on:{click(ev){ev?.stopPropagation?.();if(onA)onA(he.actionId,he);else br?.runHumanErrorAction?.(he.actionId,{ctx:x});}}})]));
   }
-
-  function normOpts(options) {
-    if (!Array.isArray(options)) return [];
-    const out = [];
-    for (const it of options) {
-      if (Array.isArray(it)) out.push({ value: String(it[0] ?? ''), label: String(it[1] ?? it[0] ?? '') });
-      else if (isObj(it)) out.push({ value: String(it.value ?? ''), label: String(it.label ?? it.value ?? '') });
-    }
-    return out;
-  }
-
-  function shouldStackSegment(options) {
-    const list = normOpts(options);
-    if (!list.length) return false;
-    if (list.length >= 3) return true;
-    let maxW = 0, totalW = 0, totalLen = 0, hasWide = false;
-    for (const opt of list) {
-      let w = 0;
-      const s = opt.label;
-      for (let i = 0; i < s.length; i += 1) {
-        if (s.charCodeAt(i) > 0x7f) { w += 2; hasWide = true; } else w += 1;
-      }
-      if (w > maxW) maxW = w;
-      totalW += w;
-      totalLen += s.length;
-    }
-    return maxW >= 8 || totalW >= 12 || (hasWide && totalLen >= 6);
-  }
-
-  function eqVal(a, b) {
-    if (a === b) return true;
-    if (typeof a === 'number' && typeof b === 'number') return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 1e-6;
-    if (typeof a === 'boolean' || typeof b === 'boolean') return Boolean(a) === Boolean(b);
-    if (a !== '' && b !== '' && a != null && b != null && (typeof a === 'number' || typeof b === 'number')) {
-      const na = Number(a), nb = Number(b);
-      if (Number.isFinite(na) && Number.isFinite(nb)) return Math.abs(na - nb) <= 1e-6;
-    }
-    return String(a) === String(b);
-  }
-
-  function resolveResetState(ctx, opts) {
-    const key = opts.key || '', store = getStore(ctx);
-    const defVal = opts.defaultValue !== undefined ? opts.defaultValue
-      : (opts.defVal !== undefined ? opts.defVal : (store && key ? store.getDefaultValue(key, opts.slotKey) : undefined));
-    if (typeof opts.modified === 'boolean') return { defVal, modified: opts.modified };
-    if (opts.value !== undefined && defVal !== undefined) return { defVal, modified: !eqVal(opts.value, defVal) };
-    const cfg = ctx?.state?.config || ctx?.state?.cfg || null;
-    if (key && !key.startsWith('wp.') && isObj(cfg) && cfg[key] !== undefined && defVal !== undefined) {
-      return { defVal, modified: !eqVal(cfg[key], defVal) };
-    }
-    if (store && key) return { defVal, modified: Boolean(store.isModified(key, opts.slotKey)) };
-    return { defVal, modified: false };
-  }
-
-  function resetButton(ctx, keyOrOpts, defValArg, onResetArg) {
-    const opts = isObj(keyOrOpts) ? keyOrOpts : { key: String(keyOrOpts || ''), defaultValue: defValArg, onReset: onResetArg };
-    const key = String(opts.key || '');
-    const { defVal, modified } = resolveResetState(ctx, opts);
-    const label = opts.label || tx(ctx, 'btnResetDefault', '恢复默认');
-    const title = opts.title || label;
-    const onReset = isFn(opts.onReset) ? opts.onReset : null;
-    return makeNode(ctx, 'button', {
-      type: 'button',
-      class: modified ? 'dock-reset-btn dock-reset-dot reset-dot-btn is-modified' : 'dock-reset-btn dock-reset-dot reset-dot-btn',
-      text: '\u21ba',
-      hidden: !modified,
-      title,
-      attrs: { 'aria-label': key ? `${label} ${key}` : label, 'data-reset-key': key || null, 'data-testid': key ? `prism-dock-reset-${key}` : null },
-      on: {
-        click(ev) {
-          ev?.stopPropagation?.();
-          if (onReset) { onReset(defVal, key); return; }
-          const store = getStore(ctx);
-          if (key === 'themeOverride') {
-            if (isFn(ctx?.setThemeMode)) { ctx.setThemeMode(defVal); return; }
-            if (store && isFn(store.setThemeMode)) { store.setThemeMode(defVal, ctx); return; }
-          }
-          if (isFn(ctx?.patchConfig) && key && !key.startsWith('wp.')) { ctx.patchConfig({ [key]: defVal }); return; }
-          if (store && key) store.setConfigKey(key, defVal, ctx);
-        },
-      },
-    });
-  }
-
-  function buildLabelBlock(ctx, opts) {
-    const lineKids = [makeNode(ctx, 'span', { class: opts.labelClass || 'ctrl-label', text: opts.title || opts.label || '' })];
-    if (opts.reset !== false && (opts.key || opts.resetKey || opts.resetOpts)) {
-      const rOpts = isObj(opts.resetOpts) ? opts.resetOpts : {
-        key: opts.resetKey || opts.key, defaultValue: opts.defaultValue, value: opts.value,
-        modified: opts.modified, slotKey: opts.slotKey, onReset: opts.onReset,
-      };
-      const btn = resetButton(ctx, rOpts);
-      if (btn) lineKids.push(btn);
-    }
-    const wrapKids = [makeNode(ctx, 'div', { class: opts.labelLineClass || 'ctrl-label-line' }, lineKids)];
-    if (opts.desc) wrapKids.push(makeNode(ctx, 'div', { class: opts.descClass || 'ctrl-desc', text: opts.desc }));
-    return makeNode(ctx, 'div', { class: opts.labelWrapClass || 'ctrl-label-wrap' }, wrapKids);
-  }
-
-  function section(ctx, opts = {}) {
-    const o = isObj(opts) ? opts : {};
-    const kids = [];
-    if (o.title) {
-      const hk = [makeNode(ctx, 'h3', { class: o.titleClass || 'group-title', text: o.title })];
-      if (o.meta) hk.push(makeNode(ctx, 'span', { class: 'group-meta', text: o.meta }));
-      kids.push(makeNode(ctx, 'div', { class: 'group-head' }, hk));
-    }
-    if (o.notice) kids.push(makeNode(ctx, 'div', { class: 'group-notice', text: o.notice }));
-    if (Array.isArray(o.children)) for (const ch of o.children) if (ch && typeof ch === 'object') kids.push(ch);
-    return makeNode(ctx, 'section', {
-      class: o.className || (o.featured ? 'dock-group prism-card-featured' : 'dock-group'),
-      attrs: { 'data-dock-section': o.id || null, ...(isObj(o.attrs) ? o.attrs : null) },
-    }, kids);
-  }
-
-  function toggleRow(ctx, opts = {}) {
-    const o = isObj(opts) ? opts : {};
-    let checked = Boolean(o.checked);
-    const swCls = o.switchClass || 'prism-switch';
-    const sw = makeNode(ctx, 'button', {
-      type: 'button',
-      class: checked ? `${swCls} is-on` : swCls,
-      attrs: { role: 'switch', 'aria-checked': checked ? 'true' : 'false', 'aria-label': o.title || o.label || o.key || '', 'data-testid': o.testId || (o.key ? `prism-dock-${o.key}-switch` : null) },
-    });
-    sw.addEventListener?.('click', (ev) => {
-      ev?.stopPropagation?.();
-      const cur = sw.getAttribute?.('aria-checked');
-      checked = !(cur === 'true' || (cur !== 'false' && checked));
-      sw.setAttribute?.('aria-checked', checked ? 'true' : 'false');
-      sw.classList?.toggle?.('is-on', checked);
-      if (isFn(o.onChange)) o.onChange(checked, sw);
-    });
-    return makeNode(ctx, 'div', {
-      class: o.rowClass || 'ctrl-row',
-      attrs: { 'data-prism-control': o.key || null, ...(isObj(o.attrs) ? o.attrs : null) },
-    }, [buildLabelBlock(ctx, { ...o, value: checked }), makeNode(ctx, 'div', { class: o.ctrlClass || 'ctrl-action' }, [sw])]);
-  }
-
-  function segmentRow(ctx, opts = {}) {
-    const o = isObj(opts) ? opts : {};
-    const list = normOpts(o.options);
-    let current = String(o.value ?? '');
-    const stacked = o.stacked !== undefined ? Boolean(o.stacked) : (o.autoStack ? shouldStackSegment(list) : true);
-    const baseCls = o.rowClass || 'ctrl-row';
-    const rowCls = stacked && !baseCls.split(/\s+/).includes('is-stacked') ? `${baseCls} is-stacked` : baseCls;
-    const btnBase = o.btnClass || 'seg-btn', itemRole = o.itemRole || '', btns = [];
-    const syncBtns = (val) => {
-      current = String(val);
-      for (const b of btns) {
-        const a = b.getAttribute?.('data-value') === current;
-        b.classList?.toggle?.('is-active', a);
-        b.setAttribute?.(itemRole === 'radio' ? 'aria-checked' : 'aria-pressed', a ? 'true' : 'false');
-        if (a) b.setAttribute?.('data-active', '1'); else b.removeAttribute?.('data-active');
-      }
-    };
-    const seg = makeNode(ctx, 'div', {
-      class: o.segClass || 'seg-group',
-      attrs: { role: o.role || 'group', 'aria-label': o.title || o.label || o.key || '', 'data-dock-setting': o.settingAttr || null },
-    });
-    for (const opt of list) {
-      const active = opt.value === current;
-      const attrs = { 'data-value': opt.value, 'data-testid': o.testIdPrefix ? `${o.testIdPrefix}-${opt.value}` : (o.key ? `prism-dock-${o.key}-${opt.value}` : null) };
-      if (itemRole === 'radio') { attrs.role = 'radio'; attrs['aria-checked'] = active ? 'true' : 'false'; }
-      else attrs['aria-pressed'] = active ? 'true' : 'false';
-      if (active) attrs['data-active'] = '1';
-      const btn = makeNode(ctx, 'button', {
-        type: 'button', class: active ? `${btnBase} is-active` : btnBase, text: opt.label, attrs,
-        on: { click(ev) { ev?.stopPropagation?.(); if (o.skipSame && opt.value === current) return; syncBtns(opt.value); if (isFn(o.onChange)) o.onChange(opt.value, btn); } },
-      });
-      btns.push(btn); seg.appendChild(btn);
-    }
-    const ctrlNode = o.ctrlClass ? makeNode(ctx, 'div', { class: o.ctrlClass }, [seg]) : seg;
-    return makeNode(ctx, 'div', {
-      class: rowCls,
-      attrs: { 'data-prism-control': o.key || null, 'data-prism-key': o.prismKey || null, ...(isObj(o.attrs) ? o.attrs : null) },
-    }, [buildLabelBlock(ctx, { ...o, value: current }), ctrlNode]);
-  }
-
-  function sliderRow(ctx, opts = {}) {
-    const o = isObj(opts) ? opts : {};
-    const fmt = isFn(o.format) ? o.format : (v) => String(v);
-    const valEl = makeNode(ctx, 'span', { class: 'prism-slider-val', text: fmt(o.value) });
-    const titleWrap = buildLabelBlock(ctx, { ...o, labelWrapClass: 'prism-row-title-wrap', labelLineClass: 'prism-row-title-line', labelClass: 'prism-row-label' });
-    const rangeEl = makeNode(ctx, 'input', {
-      class: 'prism-range',
-      props: { type: 'range', min: String(o.min ?? 0), max: String(o.max ?? 100), step: String(o.step ?? 1), value: String(o.value ?? 0) },
-      attrs: { 'aria-label': o.title || o.label || o.key || '', 'data-testid': o.testId || (o.key ? `prism-slider-${o.key}` : null) },
-    });
-    rangeEl.addEventListener?.('input', () => { const n = Number(rangeEl.value); valEl.textContent = fmt(n); if (isFn(o.onInput)) o.onInput(n, rangeEl); });
-    rangeEl.addEventListener?.('change', () => { const n = Number(rangeEl.value); valEl.textContent = fmt(n); if (isFn(o.onCommit)) o.onCommit(n, rangeEl); });
-    const row = makeNode(ctx, 'div', {
-      class: o.rowClass || 'prism-row prism-slider-row',
-      attrs: { 'data-prism-control': o.controlAttr || o.key || null, ...(isObj(o.attrs) ? o.attrs : null) },
-    }, [makeNode(ctx, 'div', { class: 'prism-slider-head' }, [titleWrap, valEl]), rangeEl]);
-    if (o.bindGhost && isFn(ctx?.bindGhostSlider)) ctx.bindGhostSlider(row, rangeEl, (v) => { if (isFn(o.onCommit)) o.onCommit(Number(v), rangeEl); });
-    return row;
-  }
-
-  function selectRow(ctx, opts = {}) {
-    const o = isObj(opts) ? opts : {};
-    const list = normOpts(o.options), cur = String(o.value ?? '');
-    const sel = makeNode(ctx, 'select', {
-      class: o.selectClass || 'prism-select',
-      attrs: { 'aria-label': o.title || o.label || o.key || '', 'data-testid': o.testId || (o.key ? `prism-dock-${o.key}-select` : null) },
-    }, list.map((it) => makeNode(ctx, 'option', { text: it.label, props: { value: it.value, selected: it.value === cur }, attrs: { value: it.value } })));
-    sel.value = cur;
-    sel.addEventListener?.('change', (ev) => { const next = ev?.target ? String(ev.target.value) : String(sel.value); if (isFn(o.onChange)) o.onChange(next, sel); });
-    const stacked = Boolean(o.stacked);
-    const ctrl = stacked ? sel : makeNode(ctx, 'div', { class: o.ctrlClass || 'ctrl-action' }, [sel]);
-    return makeNode(ctx, 'div', {
-      class: stacked ? `${o.rowClass || 'ctrl-row'} is-stacked` : (o.rowClass || 'ctrl-row'),
-      attrs: { 'data-prism-control': o.key || null, ...(isObj(o.attrs) ? o.attrs : null) },
-    }, [buildLabelBlock(ctx, { ...o, value: cur }), ctrl]);
-  }
-
-  function actionRow(ctx, opts = {}) {
-    const o = isObj(opts) ? opts : {};
-    const btn = makeNode(ctx, 'button', {
-      type: 'button', class: o.buttonClass || 'btn-subtle', text: o.buttonLabel || '',
-      attrs: { 'data-dock-action': o.action || null, 'data-testid': o.testId || null },
-      on: { click: (ev) => { if (isFn(o.onClick)) o.onClick(ev, btn); } },
-    });
-    return makeNode(ctx, 'div', {
-      class: o.rowClass || 'ctrl-row',
-      attrs: { 'data-prism-control': o.key || null, ...(isObj(o.attrs) ? o.attrs : null) },
-    }, [buildLabelBlock(ctx, { ...o, reset: false }), makeNode(ctx, 'div', { class: o.ctrlClass || 'ctrl-action' }, [btn])]);
-  }
-
-  return Object.freeze({ section, toggleRow, segmentRow, sliderRow, selectRow, actionRow, resetButton, shouldStackSegment });
+  return mk(x,'div',{class:'dock-human-error',attrs:{role:'alert','data-error-code':he.code||''}},ks);
+}
+return Object.freeze({section,toggleRow,segmentRow,sliderRow,selectRow,actionRow,resetButton,shouldStackSegment,createSubTabs,createHumanErrorCard});
 });

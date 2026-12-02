@@ -81,6 +81,19 @@
 .seg-group.is-compact { width: auto; }
 .seg-group.is-compact .seg-btn { height: 24px; padding: 0 9px; font-size: 11px; }
 
+/* Zero-truncation responsive grid for 4+ options and narrow viewports (380px-440px) */
+[data-seg-count="4"], [data-seg-count="5"], [data-seg-count="6"] {
+  display: grid; grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 4px;
+}
+[data-seg-count="4"] button, [data-seg-count="5"] button, [data-seg-count="6"] button {
+  height: auto; min-height: 28px; white-space: normal; line-height: 1.25; text-align: center; padding: 5px 6px; overflow: visible; text-overflow: clip;
+}
+@container dock-main (max-width: 440px) {
+  .seg-group, .prism-seg, .dock-segment { display: grid; grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 4px; }
+  .seg-btn, .prism-seg-btn, .dock-seg-btn { height: auto; min-height: 28px; white-space: normal; line-height: 1.25; text-align: center; padding: 5px 6px; overflow: visible; text-overflow: clip; }
+  .ctrl-row:not(.is-stacked), .prism-row:not(.is-stacked), .dock-row:not(.is-stacked) { flex-wrap: wrap; }
+}
+
 /* Optical slider with tabular-nums readout */
 .slider-head, .prism-slider-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .slider-val, .prism-slider-val {
@@ -111,7 +124,7 @@
   height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-control);
   background: var(--recessed); color: var(--ink-primary); font-size: 12px; min-width: 0;
 }
-.prism-select { max-width: 170px; }
+.prism-select { width: auto; min-width: 112px; max-width: 100%; flex: 0 1 210px; }
 .prism-input.is-full, .prism-select.is-full, .dock-form-field .dock-input, .dock-binding-box .dock-input { width: 100%; max-width: none; }
 .dock-inline-group .dock-input { flex: 1 1 0; }
 .dock-input-sm { width: 88px; max-width: 88px; text-align: right; }
@@ -256,7 +269,7 @@
 .we-props-title-wrap,.wp-zone-title-wrap{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1 1 auto}
 .we-props-badges,.we-env-badges{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .we-wgc-hint,.we-prop-note,.we-prog-text{font-size:11px;font-variant-numeric:tabular-nums}
-.we-props-body{display:flex;flex-direction:column;gap:8px;max-height:360px;overflow-y:auto;padding-right:12px}
+.we-props-body{display:flex;flex-direction:column;gap:8px;max-height:none;overflow:visible;padding-right:0}
 .we-prop-group{border-radius:9px;background:var(--group-bg);padding:7px 10px}
 .we-prop-group-sum{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:6px;cursor:pointer;font-size:12px;font-weight:600;color:var(--ink-secondary);user-select:none}
 .we-prop-group-sum::-webkit-details-marker,.we-prop-row[hidden],.we-prop-group[hidden],.we-render-prog[hidden]{display:none}
@@ -347,16 +360,64 @@
 .dock-affected-list { margin: 0; padding-left: 18px; font-size: 12px; color: var(--ink-primary); display: flex; flex-direction: column; gap: 3px; }
 .modal-actions, .dock-modal-actions, .prism-modal-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 
-/* Toast */
-.prism-toast, .dock-toast { padding: 8px 14px; border-radius: var(--radius-pill); background: var(--dock-solid); color: var(--ink-primary); font-size: 12px; box-shadow: 0 12px 32px oklch(0.04 0.01 260 / 0.5); display: inline-flex; align-items: center; gap: 10px; pointer-events: auto; }
+/* Toast & interactive Undo actions */
+.prism-toast, .dock-toast {
+  padding: 9px 14px; border-radius: 12px; background: var(--dock-solid); color: var(--ink-primary);
+  font-size: 12px; line-height: 1.45; box-shadow: 0 12px 32px oklch(0.04 0.01 260 / 0.5);
+  display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; max-width: min(440px, 92vw); pointer-events: auto;
+  border: 1px solid var(--hairline-strong);
+}
 .prism-toast { position: fixed; left: 50%; bottom: 20px; z-index: 10050; transform: translate3d(-50%, 0, 0); }
-.dock-toast[data-tone="ok"] { border: 1px solid var(--ok); }
-.dock-toast[data-tone="warn"] { border: 1px solid var(--warn); }
-.dock-toast[data-tone="err"], .dock-toast[data-tone="error"] { border: 1px solid var(--danger); }
+.dock-toast-msg { flex: 1 1 auto; min-width: 0; }
+.dock-toast-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.dock-toast-btn {
+  height: 24px; padding: 0 9px; border-radius: 7px; font-size: 11.5px; font-weight: 500;
+  background: var(--recessed); color: var(--ink-primary); white-space: nowrap; transition: background 120ms ease, opacity 120ms ease;
+}
+.dock-toast-btn:hover { background: var(--group-hover); }
+.dock-toast-btn.is-primary { background: var(--accent); color: var(--ink-on-accent); font-weight: 600; }
+.dock-toast-btn.is-primary:hover { opacity: 0.9; }
+.dock-toast[data-tone="ok"] { border-color: var(--ok); }
+.dock-toast[data-tone="warn"] { border-color: var(--warn); }
+.dock-toast[data-tone="err"], .dock-toast[data-tone="error"] { border-color: var(--danger); }
 .prism-toast.is-hidden, .dock-toast.is-hidden { display: none; }
 
-/* Animations & section jump highlight */
-.is-highlighted { border-radius: 10px; animation: prismHighlightPulse 1400ms var(--ease-dock); }
+/* Three-part human error card */
+.dock-human-error {
+  display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 10px;
+  background: var(--danger-soft); border: 1px solid var(--danger); font-size: 11.5px; line-height: 1.5;
+}
+.dock-human-error .err-what { font-weight: 600; color: var(--danger); font-size: 12px; }
+.dock-human-error .err-why { color: var(--ink-primary); }
+.dock-human-error .err-action { color: var(--ink-secondary); }
+.dock-human-error-foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 4px; }
+
+/* Tree-structured Modules & Extensions Center */
+.dock-mod-card {
+  display: flex; flex-direction: column; gap: 8px; padding: 11px 13px; border-radius: 11px; background: var(--recessed);
+}
+.dock-mod-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-width: 0; }
+.dock-mod-tags { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.dock-tag-zero { background: var(--group-bg); color: var(--ink-muted); }
+.dock-tag-css { background: var(--ok-soft); color: var(--ok); }
+.dock-tag-gpu { background: var(--accent-soft); color: var(--ink-primary); }
+.dock-tag-dom { background: var(--warn-soft); color: var(--warn); }
+.dock-mod-dlc-tree {
+  display: flex; flex-direction: column; gap: 8px; margin-left: 8px; padding-left: 11px;
+  border-left: 2px solid var(--hairline-strong);
+}
+.dock-dlc-node {
+  display: flex; flex-direction: column; gap: 7px; padding: 9px 10px; border-radius: 9px;
+  background: var(--group-bg); border: 1px solid var(--hairline);
+}
+.dock-dlc-node.is-sleeping { opacity: 0.78; background: var(--dock-solid); border-style: dashed; }
+.micro-badge.is-sleeping { background: var(--recessed); color: var(--ink-muted); }
+.dock-dlc-progress { display: flex; flex-direction: column; gap: 4px; }
+.dock-unsaved-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; }
+.dock-reset-keep-list { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-primary); }
+
+/* Animations, section jump highlight & bidirectional shuttle pulse */
+.is-highlighted, .prism-shuttle-pulse { border-radius: 10px; animation: prismHighlightPulse 1800ms var(--ease-dock); }
 @keyframes prismPulse { 0% { box-shadow: 0 0 0 0 var(--accent-edge); } 100% { box-shadow: 0 0 0 12px transparent; } }
 @keyframes groupFlash { 0% { box-shadow: inset 0 0 0 2px var(--accent); } 65% { box-shadow: inset 0 0 0 2px var(--accent-edge); } 100% { box-shadow: inset 0 0 0 0 transparent; } }
 @keyframes prismHighlightPulse {

@@ -11,8 +11,10 @@
 }
 :host([data-dock-layout="pinned"]) {
   position: relative;
-  flex: 0 0 var(--dock-pin-width, 400px);
+  flex: 0 0 auto;
   width: var(--dock-pin-width, 400px);
+  min-width: 380px;
+  max-width: min(560px, max(380px, calc(100vw - 560px)));
   height: 100%;
   pointer-events: auto;
 }
@@ -117,6 +119,37 @@
   pointer-events: none;
 }
 .prism-dock.is-closed { display: none; }
+.prism-dock.is-resizing { transition: none !important; user-select: none; }
+
+/* Left-edge drag resize handle (380px - 560px) */
+.dock-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 6px;
+  z-index: 12;
+  cursor: ew-resize;
+  touch-action: none;
+  background: transparent;
+}
+.dock-resize-handle::after {
+  content: "";
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 1px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--prism-blade, var(--accent));
+  box-shadow: 0 0 8px var(--prism-blade-glow, var(--accent-edge));
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+.dock-resize-handle:hover::after,
+.dock-resize-handle:focus-visible::after,
+.dock-resize-handle.is-dragging::after { opacity: 0.92; }
+.dock-resize-handle:focus-visible { outline: none; }
 
 .dock-body-col {
   grid-column: 1;
@@ -380,6 +413,8 @@
   flex-direction: column;
   gap: 14px;
   min-width: 0;
+  container-type: inline-size;
+  container-name: dock-main;
   scrollbar-width: thin;
   scrollbar-color: var(--hairline-strong) transparent;
   transition: opacity 180ms ease;

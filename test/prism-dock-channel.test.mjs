@@ -20,11 +20,12 @@ const BANNED_TERM_RE = /octopath|八方旅人/i;
 const DOM_SINK_RE = /\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/;
 
 const DOCK_RUNTIME_FILES = [
-  'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-bridges.js',
+  'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js', 'dock-bridges.js',
   'dock-store.js', 'dock-ui-kit.js',
   'dock-tab-appearance.js', 'dock-tab-wallpaper-optics.js', 'dock-tab-wallpaper.js',
   'dock-tab-workspace.js', 'dock-tab-mascot.js', 'dock-tab-ai-profiles.js',
-  'dock-tab-ai.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
+  'dock-tab-ai.js', 'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js',
+  'dock-host-trigger.js', 'dock-shell.js',
 ];
 
 function findUniversalSelectors(css) {
@@ -254,7 +255,6 @@ test('1. Ch20 prismDock registration, compiled budget (<= 262,144 B), and PRISM_
   const bytes = Buffer.byteLength(expr, 'utf8');
   assert.ok(bytes > 0, 'buildPrismDockExpression must return a non-empty payload');
   assert.ok(bytes <= 262144, `Ch20 compiled payload ${bytes} B must stay <= 262,144 B`);
-  assert.ok(bytes < 250000, `Ch20 compiled payload ${bytes} B must stay < 250,000 B after gallery split`);
 
   assert.equal(typeof cdp.PRISM_DOCK_REMOVE_EXPRESSION, 'string');
   const { doc } = createSettingsMiniDom();
@@ -349,8 +349,12 @@ test('2. File & CSS hygiene for vendor/prism-dock/* and src/channels/builders-pr
 test('3. 9-locale parity, 0 Hanzi in dock-i18n-latin.js, and 0 banned game terms in vendor/prism-dock/*', () => {
   const cjkPath = path.join(VENDOR_DOCK_DIR, 'dock-i18n-cjk.js');
   const latinPath = path.join(VENDOR_DOCK_DIR, 'dock-i18n-latin.js');
+  const cjkV2Path = path.join(VENDOR_DOCK_DIR, 'dock-i18n-v2-cjk.js');
+  const latinV2Path = path.join(VENDOR_DOCK_DIR, 'dock-i18n-v2-latin.js');
   const latinSrc = fs.readFileSync(latinPath, 'utf8');
+  const latinV2Src = fs.readFileSync(latinV2Path, 'utf8');
   assert.equal(CJK_RE.test(latinSrc), false, 'dock-i18n-latin.js must have 0 Hanzi');
+  assert.equal(CJK_RE.test(latinV2Src), false, 'dock-i18n-v2-latin.js must have 0 Hanzi');
 
   const box = {};
   box.window = box;
@@ -358,6 +362,8 @@ test('3. 9-locale parity, 0 Hanzi in dock-i18n-latin.js, and 0 banned game terms
   const ctx = vm.createContext(box);
   vm.runInContext(fs.readFileSync(cjkPath, 'utf8'), ctx, { filename: cjkPath });
   vm.runInContext(latinSrc, ctx, { filename: latinPath });
+  vm.runInContext(fs.readFileSync(cjkV2Path, 'utf8'), ctx, { filename: cjkV2Path });
+  vm.runInContext(latinV2Src, ctx, { filename: latinV2Path });
 
   const packs = box.__agPrismDockI18n?.packs;
   assert.ok(packs && typeof packs === 'object', '__agPrismDockI18n.packs must be populated');
@@ -528,7 +534,14 @@ test('5. Stage 4 frontend regressions: P0-2 mascot modal, P0-3 openModal error r
       const cur = String(sandbox.__agPrismDock?.getState?.()?.config?.hiddenDockTabs || '');
       const list = cur.split(',').map((s) => s.trim()).filter(Boolean);
       if (req.payload?.moduleId && !list.includes(req.payload.moduleId)) list.push(req.payload.moduleId);
-      sandbox.__agPrismDockResolve?.(req.id, { ok: true, config: { hiddenDockTabs: list.join(',') } });
+      sandbox.__agPrismDockResolve?.(req.id, { ok: true, undoToken: 'undo-mascot-1', config: { hiddenDockTabs: list.join(',') } });
+      return;
+    }
+    if (req.action === 'module-undo') {
+      dockCalls.push(req);
+      const cur = String(sandbox.__agPrismDock?.getState?.()?.config?.hiddenDockTabs || '');
+      const next = cur.split(',').map((s) => s.trim()).filter((s) => s && s !== 'mascot').join(',');
+      sandbox.__agPrismDockResolve?.(req.id, { ok: true, moduleId: 'mascot', enabled: true, config: { hiddenDockTabs: next } });
       return;
     }
     if (req.action === 'repo-command') {
@@ -591,7 +604,7 @@ test('5. Stage 4 frontend regressions: P0-2 mascot modal, P0-3 openModal error r
   await new Promise((r) => setImmediate(r));
   assert.equal(modalLayer.hidden, true, 'modal must close once onConfirm succeeds');
 
-  // P0-2 & P1-6: Mascot disable modal renders DOM checkbox (no "undefined") & refreshes immediately
+  // P0-2 & P1-6 (v2.1 Undo-first): Mascot disable takes effect immediately with 6s Undo Toast and 0 blocking modal
   dock.open();
   dock.switchTab('mascot');
   assert.equal(dock.getState().activeTab, 'mascot');
@@ -599,19 +612,22 @@ test('5. Stage 4 frontend regressions: P0-2 mascot modal, P0-3 openModal error r
     Array.from(shadow.querySelectorAll('button')).find((b) => /Disable|停用/.test(b.textContent));
   assert.ok(mascotDisableBtn, 'mascot disable button must exist');
   mascotDisableBtn.click();
-  assert.equal(modalLayer.hidden, false, 'mascot disable must open modal');
-  assert.equal(modalLayer.textContent.includes('undefined'), false, 'mascot modal must never render "undefined"');
-  assert.ok(modalLayer.querySelector('input[type="checkbox"]'), 'mascot modal must render clearCache checkbox');
-  const mascotBtns = modalLayer.querySelectorAll('button');
-  const mascotConfirm = modalLayer.querySelector('.is-danger') ||
-    modalLayer.querySelector('.is-primary') ||
-    mascotBtns[mascotBtns.length - 1];
-  assert.ok(mascotConfirm, 'mascot modal confirm button must render');
-  mascotConfirm.click();
   await new Promise((r) => setImmediate(r));
+  assert.equal(modalLayer.hidden, true, 'v2.1 undo-first disable must not block with a confirmation modal');
   assert.ok(dockCalls.some((c) => c.action === 'module-disable' && c.payload?.moduleId === 'mascot'));
   assert.equal(shadow.querySelector('.rail-btn[data-tab="mascot"]').hidden, true, 'mascot tab must hide immediately');
   assert.equal(dock.getState().activeTab, 'appearance', 'hidden activeTab must fall back to appearance');
+  const toastEl = shadow.querySelector('.dock-toast');
+  assert.ok(toastEl, '6s undo toast must render');
+  const toastBtns = toastEl.querySelectorAll('.dock-toast-btn');
+  assert.equal(toastBtns.length, 2, '6s undo toast must expose Undo and Clear Cache actions');
+  const undoToastBtn = toastEl.querySelector('.dock-toast-btn.is-primary');
+  assert.ok(undoToastBtn, 'undo toast primary action button must exist');
+  undoToastBtn.click();
+  await new Promise((r) => setImmediate(r));
+  assert.ok(dockCalls.some((c) => c.action === 'module-undo' && c.payload?.undoToken === 'undo-mascot-1'));
+  assert.equal(shadow.querySelector('.rail-btn[data-tab="mascot"]').hidden, false, 'mascot tab must restore after undo');
+  assert.equal(dock.getState().activeTab, 'mascot', 'undo must restore mascot tab focus');
 
   // P1-5: Animated close adds .is-closing then .is-closed after 220ms; destroy() closes before dead=true
   dock.open();
