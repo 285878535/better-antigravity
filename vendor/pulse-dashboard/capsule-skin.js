@@ -38,7 +38,7 @@
   const isWpActive = (d) => Boolean(liveOf(d?.documentElement) && d?.documentElement?.getAttribute?.(WP_ATTRS[1]) !== '0');
   const invalidateWpCache = (d) => { const r = cache.get(d || (typeof document !== 'undefined' ? document : null)); if (r) r.d = 1; };
 
-  const SPECS = ['prism-0,vibrant,vibrant-hex', 'glow-0,prism-0', 'glow-1,prism-1', 'glow-2,prism-2'];
+  const SPECS = ['prism-0,vibrant,vibrant-hex', 'prism-1,prism-0,vibrant', 'glow-0,prism-2,prism-0', 'glow-1,prism-1', 'glow-2,prism-2'];
   const pick = (st, spec) => {
     if (!st) return null;
     const gp = typeof st.getPropertyValue === 'function';
@@ -64,14 +64,14 @@
     if (o.some((x) => !x)) {
       const gcs = (win || d.defaultView || (typeof window !== 'undefined' ? window : null))?.getComputedStyle || (typeof getComputedStyle === 'function' ? getComputedStyle : null);
       if (typeof gcs === 'function') {
-        try { const cs = gcs(h); for (let i = 0; i < 4; i++) if (!o[i]) o[i] = pick(cs, SPECS[i]); } catch {}
+        try { const cs = gcs(h); for (let i = 0; i < 5; i++) if (!o[i]) o[i] = pick(cs, SPECS[i]); } catch {}
       }
     }
-    const g0 = o[1] || o[0], base = o[0] || g0;
+    const base = o[0] || o[2], g0 = o[2] || base;
     if (!base || !g0) return (r.v = OFF);
-    const g1 = o[2] || g0, g2 = o[3] || g1, hex = [toHex(g0), toHex(g1), toHex(g2)];
+    const b1 = o[1] || base, g1 = o[3] || g0, g2 = o[4] || g1, hex = [toHex(base), toHex(b1), toHex(g0)];
     return (r.v = Object.freeze({
-      on: true, sig: toHex(base) + hex.join(''), base, glow: [g0, g1, g2], hex,
+      on: true, sig: hex.join('') + toHex(g1) + toHex(g2), base, glow: [g0, g1, g2], hex,
       f32: { base: toF32(base), g0: toF32(g0), g1: toF32(g1), g2: toF32(g2) },
     }));
   }
@@ -86,7 +86,8 @@
     const wp = readWpVialState(doc, win);
     const k1 = wp.on ? wp.hex : palette(dark, theme, accent, 0);
     const cs = wp.on ? wp.hex : (critical ? palette(dark, theme, accent, 1) : k1);
-    return [cs, [k1[0], k1[1], k1[2], k1[1] + (dark ? '29' : '1f'), cs[1], Math.max(0, Math.min(100, (fill || 0) * 100)).toFixed(1) + '%'], wp.on];
+    const ti = wp.on ? 0 : 1;
+    return [cs, [k1[0], k1[1], k1[2], k1[ti] + (dark ? '29' : '1f'), cs[ti], Math.max(0, Math.min(100, (fill || 0) * 100)).toFixed(1) + '%'], wp.on];
   }
 
   function bindWp(win, doc, fn) {
@@ -102,14 +103,17 @@
     return !/(?:^|\s)(?:theme-light|light-theme|light)(?:\s|$)/.test([doc?.body, doc?.documentElement].map((e) => e?.getAttribute?.('class')).join(' '));
   }
 
-  const DIAG = 'linear-gradient(-45deg,rgba(8,10,16,.44) 25%,transparent 25% 50%,rgba(8,10,16,.44) 50% 75%,transparent 75%)';
-  const wpCss = ('@keyframes pv-wp-pulse{0%,100%{box-shadow:0 0 0 1px var(--w1),0 0 8px -2px var(--w2)}50%{box-shadow:0 0 0 1.25px color-mix(in srgb,var(--em) 88%,#fff),0 0 15px -1px var(--w2)}}$w{--w1:color-mix(in srgb,var(--em) 74%,#fff);--w2:color-mix(in srgb,var(--ac) 62%,transparent);--w3:color-mix(in srgb,var(--em) 42%,transparent);--wd:' + DIAG + '}$w .pv-btn::before{background:var(--em);box-shadow:0 0 6px var(--w2)}$w .pv-btn[data-mode="bar"]::before{background:var(--ac)}$w :is(.pv-btn:hover,.pv-btn[data-mode="bar"],.group-trigger:hover,select:hover){border-color:var(--w3)}$w :is(.pv-btn:hover,.pv-btn[data-mode="bar"]){background:color-mix(in srgb,var(--ac) 18%,transparent)}$w .pv-th{background:var(--w1);box-shadow:0 0 5px var(--w2)}$w .pv-cmp{border-color:var(--w1);background:var(--wd) 0 0/8px 8px,color-mix(in srgb,var(--ac) 24%,transparent);color:var(--w1);box-shadow:0 0 10px -2px var(--w2)}$w .pv-cmp:hover{background:var(--wd) 0 0/8px 8px,var(--w3)}$c #context-percent,$w .pv-hd strong[data-warn="1"]{color:var(--w1);text-shadow:0 0 10px var(--w2)}$c :is(#context-ring,.pv-cb,.pv-cmp,.pv-well),$w .pv-bw[data-warn="1"] .pv-trk{box-shadow:0 0 0 1px var(--w1),0 0 10px -1px var(--w2);animation:pv-wp-pulse 1.5s ease-in-out infinite}$c .pv-cb>i{background-image:var(--wd),linear-gradient(90deg,var(--g0),var(--ac) 55%,var(--em));background-size:7px 7px,100% 100%}$w .pv-bw[data-warn="1"] .pv-seg{background-image:var(--wd),linear-gradient(#fff4,transparent 78%);background-size:8px 8px,100% 100%}$c .pv-well{border:1px solid var(--w3);border-radius:calc(var(--cr,10px) - 2px)}:host(:is([data-pv-motion="off"],[data-pv-motion="subtle"])) $s{animation:none!important}@media (prefers-reduced-motion:reduce){:host(:not([data-pv-ignore-rm="1"])) $s{animation:none!important}}')
+  const DIAG = 'linear-gradient(-45deg,rgba(8,10,16,.44) 25%,$t 25% 50%,rgba(8,10,16,.44) 50% 75%,$t 75%)';
+  const wpCss = ('@keyframes pv-wp-pulse{0%,100%{$b0 0 0 1px var(--w1),0 0 8px -2px var(--w2)}50%{$b0 0 0 1.25px $mvar(--em) 88%,#fff),0 0 15px -1px var(--w2)}}$w{--w1:$mvar(--em) 74%,#fff);--w2:$mvar(--em) 62%,$t);--w3:$mvar(--em) 42%,$t);--wg:linear-gradient(90deg,var(--g0),var(--ac) 58%,var(--em));--wd:' + DIAG + '}$w .pv-cb>i{background:var(--wg)}$w .pv-btn::before{background:var(--em);$b0 0 6px var(--w2)}$w .pv-btn[data-mode="bar"]::before{background:var(--g0)}$w :is(.pv-btn:hover,.pv-btn[data-mode="bar"],.group-trigger:hover,select:hover){border-color:var(--w3)}$w :is(.pv-btn:hover,.pv-btn[data-mode="bar"]){background:$mvar(--g0) 18%,$t)}$w .pv-th{background:var(--w1);$b0 0 5px var(--w2)}$w .pv-cmp{border-color:var(--w1);background:var(--wd) 0 0/8px 8px,$mvar(--g0) 24%,$t);color:var(--w1);$b0 0 10px -2px var(--w2)}$w .pv-cmp:hover{background:var(--wd) 0 0/8px 8px,var(--w3)}$c #context-percent,$w .pv-hd strong[data-warn="1"]{color:var(--w1);text-shadow:0 0 10px var(--w2)}$c :is(#context-ring,.pv-cb,.pv-cmp,.pv-well),$w .pv-bw[data-warn="1"] .pv-trk{$b0 0 0 1px var(--w1),0 0 10px -1px var(--w2);animation:pv-wp-pulse 1.5s ease-in-out infinite}$c .pv-cb>i{background:var(--wd) 0 0/7px 7px,var(--wg)}$w .pv-bw[data-warn="1"] .pv-seg{background-image:var(--wd),linear-gradient(#fff4,$t 78%);background-size:8px 8px,100% 100%}$c .pv-well{border:1px solid var(--w3);border-radius:calc(var(--cr,10px) - 2px)}:host(:is([data-pv-motion="off"],[data-pv-motion="subtle"])) $s{animation:none!important}@media (prefers-reduced-motion:reduce){:host(:not([data-pv-ignore-rm="1"])) $s{animation:none!important}}')
+    .replace(/\$m/g, 'color-mix(in srgb,')
+    .replace(/\$t/g, 'transparent')
+    .replace(/\$b/g, 'box-shadow:')
     .replace(/\$w/g, ':host([data-pv-wp="1"])')
     .replace(/\$c/g, ':host([data-pv-wp="1"][data-pv-crit="1"])')
     .replace(/\$s/g, ':is(.pv-trk,.pv-cmp,.pv-well,#context-ring,.pv-cb)');
 
   const CAP = '#context-ring{display:inline-block!important;position:relative;width:18px!important;height:5px!important;flex:none;border-radius:999px!important;overflow:hidden;box-shadow:inset 0 1px 1.5px #0006;transform:none!important;transition:none!important;will-change:auto!important;background:var(--pulse-track,#94a3b840)!important}#context-ring::after{content:"";position:absolute;inset:0 auto 0 0;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--capsule-base),var(--capsule-tint))!important;width:var(--capsule-fill)}';
-  const WCAP = '#context-ring{box-shadow:0 0 0 1px var(--capsule-em),0 0 8px -1px var(--capsule-tint)!important}#context-ring::after{background:' + DIAG + ' 0 0/7px 7px,linear-gradient(90deg,var(--capsule-base),var(--capsule-tint),var(--capsule-em))!important}';
+  const WCAP = '#context-ring{box-shadow:0 0 0 1px var(--capsule-em),0 0 8px -1px var(--capsule-tint)!important}#context-ring::after{background:' + DIAG.replace(/\$t/g, 'transparent') + ' 0 0/7px 7px,linear-gradient(90deg,var(--capsule-base),var(--capsule-tint),var(--capsule-em))!important}';
 
   function createStaticSkins(doc, theme, accent) {
     const m = new Map();

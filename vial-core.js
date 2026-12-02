@@ -222,7 +222,7 @@ highp float capHW(highp float y,highp float tY,highp float bY,highp float rS,hig
 vec3 wpPrismRamp(float t){float c=clamp(t,0.,1.);return c<.5?mix(u_wpG0,u_wpG1,c*2.):mix(u_wpG1,u_wpG2,(c-.5)*2.);}
 vec3 evalSpec(float hF){
 float h=clamp(hF,0.,1.);
-if(u_wpOn>.5){vec3 c=mix(mix(u_wpBase*.28,vec3(.028,.036,.062),.30),mix(u_wpBase*.70,u_wpG0,.54),smoothstep(0.,.38,h));c=mix(c,mix(u_wpG0,u_wpG1,.66),smoothstep(.32,.76,h));return mix(c,mix(u_wpG1,u_wpG2,.74),smoothstep(.68,1.,h));}
+if(u_wpOn>.5){vec3 c=mix(mix(u_wpBase*.24,vec3(.024,.028,.044),.24),u_wpBase*.72,smoothstep(0.,.48,h));return mix(c,mix(u_wpBase,vec3(1.),.16),smoothstep(.42,1.,h));}
 if(u_dark>.5){
 vec3 cr=mix(mix(mix(CRIT_D,CRIT_S,smoothstep(0.,.36,h)),CRIT_C,smoothstep(.30,.76,h)),CRIT_T,smoothstep(.68,1.,h));
 if(u_accent>2.5){vec3 s=mix(mix(mix(vec3(.11,.115,.128),vec3(.31,.32,.345),smoothstep(0.,.4,h)),vec3(.58,.595,.625),smoothstep(.34,.78,h)),vec3(.865,.875,.895),smoothstep(.7,1.,h));return mix(s,cr,u_critical);}
@@ -263,23 +263,23 @@ float bAA=smoothstep(-.55,.45,dOut),uOut=clamp(dx/max(1.,rOY),-1.,1.),aO=abs(uOu
 vec3 aCol=wpOn>.5?mix(vec3(.036,.044,.066),u_wpBase*.26,.44):(u_dark>.5?vec3(.045,.068,.125):DAY_AIR);
 layerOver(col,alpha,aCol,(eDk>.5?.11*(.3+.7*aO2*aO*aOS):mix(.26,.42,aO2*aOS))*bAA);
 if(eDk<=.5){float rM=clamp(max(smoothstep(3.4,.8,dOut)*.85,smoothstep(.66,.98,aO)*.92)+(smoothstep(TOP_OUT+6.5,TOP_OUT+1.2,px.y)+smoothstep(FLOOR_OUT-7.5,FLOOR_OUT-1.2,px.y))*.42,0.,1.);layerOver(col,alpha,DAY_RIM_REF,rM*bAA*.28);}
-if(px.y<TOP_OUT+RC_OUT){float dDy=(px.y-(TOP_OUT+2.8))/2.2,dDx=(dx+5.)/10.5;vec3 dC=wpOn>.5?mix(u_wpG2,vec3(1.),.54):(u_dark>.5?mix(ION_HAZE,vec3(1.),.5):mix(DAY_COBALT,DAY_SKY,.45));layerOver(col,alpha,dC,exp(-dDy*dDy-dDx*dDx)*bAA*mix(.26,.32,eDk));}
+if(px.y<TOP_OUT+RC_OUT){float dDy=(px.y-(TOP_OUT+2.8))/2.2,dDx=(dx+5.)/10.5;vec3 dC=wpOn>.5?mix(u_wpG0,vec3(1.),.56):(u_dark>.5?mix(ION_HAZE,vec3(1.),.5):mix(DAY_COBALT,DAY_SKY,.45));layerOver(col,alpha,dC,exp(-dDy*dDy-dDx*dDx)*bAA*mix(.26,.32,eDk));}
 if(inB&&px.y>=sBY-.6){
 float bM=smoothstep(-.45,.55,dIn)*smoothstep(-.5,.5,px.y-sBY),dep=max(0.,px.y-sCY),nz=sqrt(max(0.,1.-uIn*uIn));
 float fld=smoothstep(.18,.84,fbm3(vec2(dx/25.,(px.y+u_time*(10.5+5.5*wpCrit))/38.)+vec2(sin(u_time*.38)*.22,0.)))*(.42+.58*nz);
 vec3 iB;
 if(wpOn>.5){
-iB=mix(mix(u_wpBase*.22,vec3(.025,.032,.052),.35),iBase,.3+.66*nz)*(.74+.26*nz)*(.88+.18*fld);
-iB+=mix(sTint,wpMen,.52)*exp(-dep/7.8)*(.36+.64*nz)*(.2+.24*cB);
+iB=mix(mix(u_wpBase*.24,vec3(.024,.026,.042),.28),iBase,.38+.6*nz)*(.76+.24*nz)*(.88+.18*fld);
+iB+=mix(u_wpG0,wpMen,.5)*exp(-dep/6.8)*(.38+.62*nz)*(.32+.28*cB);
 float sR=smoothstep(2.4,.35,dIn)*smoothstep(-.2,.5,dIn);
-iB=mix(iB,mix(wpMen,vec3(1.),.22+.36*cB),sR*(.4+.24*cB));
-float bx=dx/11.,by=(px.y-(FLOOR_IN-3.))/3.6;iB+=mix(u_wpG0,u_wpG1,.5)*exp(-bx*bx-by*by)*(.2+.12*cB);
+iB=mix(iB,mix(mix(u_wpBase,wpMen,.45+.4*cB),vec3(1.),.18+.36*cB),sR*(.3+.32*cB));
+float bx=dx/11.,by=(px.y-(FLOOR_IN-3.))/3.6;iB+=mix(u_wpBase,u_wpG0,.22+.45*cB)*exp(-bx*bx-by*by)*(.22+.12*cB);
 if(wpCrit>.01){
 highp float dCd=(dx*.88+(px.y-sCY)*.88-u_time*9.)*.58;float sw=fract(dCd);
 float dB=smoothstep(.06,.14,sw)*(1.-smoothstep(.46,.54,sw))*smoothstep(1.2,4.,dep)*smoothstep(.5,2.4,dIn)*(.48+.52*nz);
 iB=mix(iB,mix(vec3(.024,.028,.046),u_wpBase*.14,.35),dB*.46*wpCrit);
 float eH=(1.-smoothstep(0.,.075,abs(sw-.1)))*smoothstep(2.,5.,dep)*nz;
-iB+=mix(u_wpG1,u_wpG2,.5+.5*uIn)*eH*(.14+.16*cB)*wpCrit;}
+iB+=mix(u_wpG0,u_wpG1,.5+.5*uIn)*eH*(.16+.18*cB)*wpCrit;}
 }else if(u_dark>.5){
 iB=mix(mix(ION_DEEP*.84,CRIT_D,u_critical),iBase,.28+.66*nz)*(.72+.26*nz)*(.88+.18*fld)+sTint*exp(-dep/7.5)*(.35+.65*nz)*.15;
 iB=mix(iB,mix(sTint,ION_HAZE,.3),smoothstep(2.4,.35,dIn)*smoothstep(-.2,.5,dIn)*.38);
@@ -301,7 +301,7 @@ if(px.y>=sCY+1.){
 float ca=u_tiltTrig.x,sa=u_tiltTrig.y;
 for(int i=0;i<8;i++){vec4 b=u_bubbles[i];if(b.w<=0.)continue;float bR=b.z,bL=bR*2.2+1.4;vec2 bp0=px-vec2(CX+b.x,b.y);if(dot(bp0,bp0)>bL*bL)continue;
 float asp=max(.65,u_bubShape[i].x);vec2 bpr=vec2(ca*bp0.x+sa*bp0.y,-sa*bp0.x+ca*bp0.y);float bd=length(vec2(bpr.x/asp,bpr.y*asp))/max(.6,bR);
-vec3 bhC=wpOn>.5?mix(wpPrismRamp(fract(float(i)*.37+.15)),vec3(1.),.24):mix(sTint,ION_HAZE,.45);
+vec3 bhC=wpOn>.5?mix(mix(u_wpG0,u_wpG1,fract(float(i)*.37+.15)),vec3(1.),.24):mix(sTint,ION_HAZE,.45);
 layerOver(col,alpha,bhC,exp(-bd*bd*1.55)*b.w*bM*(wpOn>.5?.48+.18*cB:.4));
 if(eDk<=.5)layerOver(col,alpha,mix(DAY_MENISCUS,DAY_VIOLET,u_critical),(1.-smoothstep(.72,1.08,bd))*smoothstep(.42,.76,bd)*b.w*bM*.85);
 layerOver(col,alpha,vec3(.95,.99,1.),(1.-smoothstep(.22,.76,bd))*b.w*bM*.88);}}}
@@ -310,24 +310,24 @@ float bM=smoothstep(-.35,.55,dIn),dF=abs(px.y-sFY);bool inD=px.y>=sBY-.5&&px.y<=
 float wS=0.,wC=0.;if(inD||(eDk>.5&&dF<5.)){float wR=sampleWave(min(1.,uIn+.06)),wL=sampleWave(max(-1.,uIn-.06));wS=abs(wR-wL);wC=abs(wL+wR-2.*wD);}
 if(inD){
 float dV=clamp((px.y-sBY)/max(.8,sFY-sBY),0.,1.),ex=smoothstep(.08,.4,wS+wC*.5+abs(u_tilt)*.6);
-vec3 dC=wpOn>.5?mix(mix(u_wpBase*.55,wpMen,.58),mix(wpMen,vec3(.96,.98,1.),.36+.18*cB),.3+.7*dV):(u_dark>.5?mix(sTint*.78,mix(sTint,ION_HAZE,.42),.32+.68*dV):mix(mix(DAY_ROYAL,DAY_SKY,.58),mix(DAY_SKY,vec3(.76,.93,1.),.52),.28+.72*dV));
+vec3 dC=wpOn>.5?mix(mix(u_wpBase*.62,wpMen,.65),mix(wpMen,vec3(.96,.98,1.),.38+.18*cB),.3+.7*dV):(u_dark>.5?mix(sTint*.78,mix(sTint,ION_HAZE,.42),.32+.68*dV):mix(mix(DAY_ROYAL,DAY_SKY,.58),mix(DAY_SKY,vec3(.76,.93,1.),.52),.28+.72*dV));
 layerOver(col,alpha,mix(dC,vec3(.9,.96,1.),ex*.28),smoothstep(-.45,.45,px.y-sBY)*smoothstep(-.45,.45,sFY-px.y)*bM*mix(.68,.56,eDk));}
 layerOver(col,alpha,wpOn>.5?mix(wpMen,vec3(1.),.44):(u_dark>.5?mix(sTint,ION_HAZE,.55):mix(DAY_MENISCUS,DAY_SKY,.45)),(1.-smoothstep(.18,.82,abs(px.y-sBY)))*bM*mix(.64,.52,eDk));
 layerOver(col,alpha,wpOn>.5?mix(u_wpBase*.22,vec3(.02,.03,.05),.45):(u_dark>.5?ION_DEEP:DAY_ROYAL*.58),(1.-smoothstep(.2,.92,abs(px.y-(sFY+1.2))))*bM*step(px.y,FLOOR_IN-.5)*mix(.52,.46,eDk));
 float dfS=dF/2.1,lH=exp(-dfS*dfS)*bM,lB=(1.-smoothstep(.32,.95,dF))*bM;
-if(wpOn>.5){vec3 wB=mix(wpMen,vec3(1.,.99,.97),.2+.44*cB);layerOver(col,alpha,wB,lH*(.4+.28*cB));layerOver(col,alpha,mix(wB,vec3(.99,.99,1.),.42+.22*cB),lB*.94);}
+if(wpOn>.5){vec3 wB=mix(mix(u_wpG0,u_wpG1,clamp((uIn+1.)*.5,0.,1.)),vec3(1.,.99,.97),.22+.42*cB);layerOver(col,alpha,wB,lH*(.44+.28*cB));layerOver(col,alpha,mix(wB,vec3(.99,.99,1.),.42+.22*cB),lB*.95);}
 else if(u_dark>.5){vec3 bB=mix(mix(ION_TOOL,ION_HAZE,.68),vec3(.74,.82,1.),u_camp*.24),pB=mix(ION_CONV,mix(CAMP_AST,ION_TOOL,.5+.5*uIn),clamp((uIn+1.)*.5,0.,1.));vec3 lC=u_critical>.5?mix(CRIT_T,vec3(1.,.97,.86),.48):mix(bB,pB,smoothstep(.05,.32,wS+abs(u_tilt)*.7)*.58);layerOver(col,alpha,lC,lH*.36);layerOver(col,alpha,mix(lC,vec3(.97,.99,1.),.44),lB*.92);}
 else{vec3 dB=u_critical>.5?mix(vec3(.76,.25,.04),DAY_AMBER_RED,.5):DAY_MENISCUS;layerOver(col,alpha,dB,lH*.38);layerOver(col,alpha,dB,lB*.95);layerOver(col,alpha,vec3(.94,.99,1.),(1.-smoothstep(.15,.58,abs(px.y-(sFY-.55))))*bM*(1.-.45*au)*.72);}}
-if(inB&&px.y<sCY){vec3 wC=wpOn>.5?mix(u_wpG0,u_wpG2,.55):(u_dark>.5?mix(sTint,ION_HAZE,.48):mix(DAY_COBALT,DAY_SKY,.5));float wM=smoothstep(2.,.3,dIn)*smoothstep(-.2,.3,dIn);
+if(inB&&px.y<sCY){vec3 wC=wpOn>.5?mix(u_wpG0,u_wpG1,.5):(u_dark>.5?mix(sTint,ION_HAZE,.48):mix(DAY_COBALT,DAY_SKY,.5));float wM=smoothstep(2.,.3,dIn)*smoothstep(-.2,.3,dIn);
 if(dx<0.&&u_wetL>.01&&px.y>sCY-u_wetL*54.)layerOver(col,alpha,wC,wM*(1.-clamp((sCY-px.y)/(u_wetL*54.),0.,1.))*.56);
 if(dx>0.&&u_wetR>.01&&px.y>sCY-u_wetR*54.)layerOver(col,alpha,wC,wM*(1.-clamp((sCY-px.y)/(u_wetR*54.),0.,1.))*.56);}
-for(int i=0;i<4;i++){vec4 dr=u_drops[i];if(dr.w>0.)drawDrop(col,alpha,px,vec2(CX+dr.x,dr.y),dr.z,wpOn>.5?mix(u_wpG1,u_wpG2,.45):sTint,eDk);}
+for(int i=0;i<4;i++){vec4 dr=u_drops[i];if(dr.w>0.)drawDrop(col,alpha,px,vec2(CX+dr.x,dr.y),dr.z,wpOn>.5?mix(u_wpG0,u_wpG1,.45):sTint,eDk);}
 if(px.y>TOP_OUT+9.&&px.y<FLOOR_OUT-9.){bool sub=px.y>=sCY;float fT=(1.-smoothstep(.18,.85,abs(px.x-(CX-R_OUT*.72+(sub?1.:0.)))))*smoothstep(TOP_OUT+9.,TOP_OUT+22.,px.y)*(1.-smoothstep(FLOOR_OUT-22.,FLOOR_OUT-9.,px.y))*smoothstep(.8,1.8,dOut);
-vec3 tC=wpOn>.5?mix(vec3(.9,.94,1.),u_wpG2,.38):(u_dark>.5?vec3(.78,.89,1.):(sub?vec3(.95,.99,1.):mix(DAY_RIM_REF,DAY_COBALT,.42)));layerOver(col,alpha,tC,fT*(eDk>.5?.32+.14*cB:(sub?.56:.34)));}
+vec3 tC=wpOn>.5?mix(vec3(.9,.94,1.),u_wpG0,.38):(u_dark>.5?vec3(.78,.89,1.):(sub?vec3(.95,.99,1.):mix(DAY_RIM_REF,DAY_COBALT,.42)));layerOver(col,alpha,tC,fT*(eDk>.5?.32+.14*cB:(sub?.56:.34)));}
 if(u_hoverSlice>-.5){float mF=u_hoverSlice<.5?(u_ratios.x*.5)/sumR:(u_hoverSlice<1.5?(u_ratios.x+u_ratios.y*.5)/sumR:(u_ratios.x+u_ratios.y+u_ratios.z*.5)/sumR);
-layerOver(col,alpha,wpOn>.5?mix(u_wpG1,vec3(1.),.48):(u_dark>.5?ION_HAZE:vec3(1.)),(1.-smoothstep(.25,1.15,abs(px.y-(FLOOR_IN-colH*mF+.14*max(0.,rOY-abs(dx))))))*bAA*.84);}
+layerOver(col,alpha,wpOn>.5?mix(u_wpG0,vec3(1.),.48):(u_dark>.5?ION_HAZE:vec3(1.)),(1.-smoothstep(.25,1.15,abs(px.y-(FLOOR_IN-colH*mF+.14*max(0.,rOY-abs(dx))))))*bAA*.84);}
 float rM=smoothstep(1.65,.95,dOut)*smoothstep(-.35,.35,dOut),pG=.5+.5*sin(px.y*.032-u_time*.4+dx*.04);vec3 rC;
-if(wpOn>.5){vec3 wRS=wpPrismRamp(pG);rC=mix(mix(vec3(.86,.91,.98),wRS,.56),mix(u_wpBase*.46,vec3(.18,.22,.3),.48),smoothstep(-.6,.7,uOut));rC=mix(rC,mix(wRS,vec3(1.),.5),cB*.58);}
+if(wpOn>.5){vec3 wRS=wpPrismRamp(pG);rC=mix(mix(vec3(.86,.91,.98),mix(u_wpBase,wRS,.45),.56),mix(u_wpBase*.46,vec3(.18,.22,.3),.48),smoothstep(-.6,.7,uOut));rC=mix(rC,mix(wRS,vec3(1.),.5),cB*.64);}
 else{vec3 dRL=mix(vec3(.72,.85,.98),mix(vec3(.22,.48,.92),vec3(.48,.56,.92),pG),.3);rC=u_dark>.5?mix(dRL,vec3(.2,.3,.46),smoothstep(-.6,.7,uOut)):mix(DAY_RIM_REF,vec3(.118,.161,.231),.52+.25*smoothstep(-.6,.7,uOut));}
 layerOver(col,alpha,rC,rM*(mix(.82,.84,eDk)+.14*cB));
 if(wpOn<.5){if(u_accent>2.5&&u_critical<.5){float l=dot(col,vec3(.299,.587,.114));col=mix(col,vec3(l*.99,l,l*1.01),.94);}else if(u_accent>.5&&u_dark<=.5&&u_critical<.5){float l=dot(col,vec3(.299,.587,.114));col=mix(col,clamp(u_accent>1.5?vec3(l*1.24,l*.88,l*.52):vec3(l*.96,l*.78,l*1.28),0.,1.),.24*(1.-step(sBY,px.y)));}}
@@ -579,7 +579,7 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
       for (let i = 0; i < 3; i++) {
         const frac = [0.25, 0.5, 0.75][i], ty = R(botCh - frac * hCh), reached = curFill >= frac - 0.012;
         if (reached) {
-          ctx.fillStyle = wp.on ? rgbaArr(wp.glow[i], st.critical ? 0.34 : 0.22) : `rgba(${st.critical ? '234, 88, 12, 0.20' : glowCols[ti]})`;
+          ctx.fillStyle = wp.on ? rgbaArr(i < 2 ? wp.base : wp.glow[0], st.critical ? 0.34 : 0.22) : `rgba(${st.critical ? '234, 88, 12, 0.20' : glowCols[ti]})`;
           ctx.fillRect(tickX - 0.5, ty - 1.1, 4.5, 2.2);
         }
         ctx.fillStyle = reached ? (st.critical && !wp.on ? (isDark ? '#F59E0B' : '#EA580C') : activeCols[i]) : (isDark ? 'rgba(172, 194, 228, 0.28)' : 'rgba(30, 41, 59, 0.38)');
@@ -598,7 +598,7 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
       g = ctx.createLinearGradient(TUBE_X - TUBE_IN_R, 0, TUBE_X + TUBE_IN_R, 0);
       if (wp.on) {
         const b24 = scaleRgb(wp.base, 0.24);
-        addG(g, [0, rgbaArr(b24, '0.60'), 0.24, 'rgba(255, 255, 255, 0.09)', 0.5, rgbaArr(wp.glow[2], 0.16), 0.82, rgbaArr(b24, '0.40'), 1, rgbaArr(scaleRgb(wp.base, 0.20), 0.64)]);
+        addG(g, [0, rgbaArr(b24, '0.60'), 0.24, 'rgba(255, 255, 255, 0.09)', 0.5, rgbaArr(wp.base, 0.16), 0.82, rgbaArr(b24, '0.40'), 1, rgbaArr(scaleRgb(wp.base, 0.20), 0.64)]);
       } else {
         const ti = tIx(tone), eD = ti === 0 ? '24, 24, 27' : '15, 23, 58';
         const eL = rgT(ti === 0 ? '63, 63, 70' : L_RIM[ti], ti === 3 ? 0.32 : '0.30');
@@ -621,7 +621,7 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
       const tilt = snap.tiltAngle, slope = M.tan(tilt) * TUBE_IN_R, isCl = st.camp === 'claude', isCrit = B(st.critical), wpCrit = wpOn && isCrit, calm = B(st.rm || st.subtle);
       const cw = 0.5 + 0.5 * M.sin(elapsedTime * 4.4), cB = (wpCrit && !calm) ? (0.45 + 0.55 * cw * cw) : 0;
       const wMix = (i, t, a) => rgbaArr(mixRgb(wp.glow[i], W, t), a);
-      const bladeCol = wpOn ? wMix(1, 0.28 + 0.36 * cB, 0.96) : isCrit ? (isDark ? 'rgba(255, 236, 168, 0.94)' : 'rgba(234, 88, 12, 0.96)') : (isDark ? rgT(D_BLD[ti], 0.94) : rgT(['39, 39, 42', '180, 83, 9', '109, 40, 217', '3, 105, 161'][ti], 0.96));
+      const bladeCol = wpOn ? wMix(0, 0.28 + 0.36 * cB, 0.96) : isCrit ? (isDark ? 'rgba(255, 236, 168, 0.94)' : 'rgba(234, 88, 12, 0.96)') : (isDark ? rgT(D_BLD[ti], 0.94) : rgT(['39, 39, 42', '180, 83, 9', '109, 40, 217', '3, 105, 161'][ti], 0.96));
 
       ctx.save();
       traceClosedCapsule(ctx, TUBE_X, TUBE_OUT_R, TOP_OUT, FLOOR_OUT, RC_OUT, RC_OUT);
@@ -633,22 +633,23 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
         const dBase = ['24, 24, 27', '69, 26, 3', '46, 16, 101', '15, 23, 58'][ti];
         const lBase = ['39, 39, 42', '146, 64, 14', '91, 33, 182', '29, 78, 216'][ti];
         const stops = wpOn
-          ? [0, rgbaArr(scaleRgb(wp.base, 0.30), 0.93), 0.36, rgbaArr(mixRgb(scaleRgb(wp.base, 0.72), wp.glow[0], 0.55), 0.91), 0.72, rgbaArr(wp.glow[1], '0.90'), 1, rgbaArr(wp.glow[2], 0.91)]
+          ? [0, rgbaArr(scaleRgb(wp.base, 0.28), 0.94), 0.48, rgbaArr(scaleRgb(wp.base, 0.76), 0.92), 1, rgbaArr(mixRgb(wp.base, W, 0.16), 0.92)]
           : isCrit ? (isDark ? [0, 'rgba(92, 37, 9, 0.92)', 0.38, 'rgba(189, 84, 19, 0.90)', 0.75, 'rgba(241, 153, 18, 0.90)', 1, 'rgba(254, 213, 79, 0.90)'] : [0, 'rgba(124, 58, 237, 0.94)', 0.52, 'rgba(234, 88, 12, 0.93)', 1, 'rgba(245, 158, 11, 0.94)'])
           : ti < 3 ? (isDark ? [0, rgT(dBase, 0.92), 0.45, rgT(['82, 82, 91', '180, 83, 9', '109, 40, 217'][ti], '0.90'), 1, rgT(D_TOP[ti], '0.90')] : [0, rgT(lBase, 0.94), 0.52, rgT(L_TOP[ti], 0.93), 1, rgT(['113, 113, 122', '245, 158, 11', '168, 85, 247'][ti], 0.94)])
           : isDark ? [0, rgT(dBase, 0.92), 0.36, isCl ? 'rgba(32, 72, 180, 0.90)' : 'rgba(27, 73, 178, 0.90)', 0.74, isCl ? 'rgba(64, 132, 252, 0.90)' : 'rgba(49, 134, 255, 0.90)', 1, 'rgba(92, 198, 252, 0.90)']
           : snap.fill >= 0.72 ? [0, '#1D4ED8', 0.55, '#4F46E5', 1, '#7C3AED']
           : [0, rgT(lBase, 0.94), 0.52, isCl ? 'rgba(59, 102, 228, 0.93)' : 'rgba(37, 99, 235, 0.93)', 1, rgT(L_TOP[3], 0.94)];
         addG(lG, stops);
-        traceCapsuleColumn(ctx, TUBE_X, TUBE_IN_R, surfY - slope, surfY + slope, FLOOR_IN, RC_IN); ctx.fillStyle = lG; ctx.fill();
-        traceCapsuleColumn(ctx, TUBE_X, TUBE_IN_R, surfY - slope, surfY + slope, FLOOR_IN, RC_IN); ctx.fillStyle = getIonCylGrad(ctx, isDark, tone, wp); ctx.fill();
+        const colPath = () => traceCapsuleColumn(ctx, TUBE_X, TUBE_IN_R, surfY - slope, surfY + slope, FLOOR_IN, RC_IN);
+        colPath(); ctx.fillStyle = lG; ctx.fill();
+        colPath(); ctx.fillStyle = getIonCylGrad(ctx, isDark, tone, wp); ctx.fill();
 
         if (wpCrit) {
           ctx.save();
-          traceCapsuleColumn(ctx, TUBE_X, TUBE_IN_R, surfY - slope, surfY + slope, FLOOR_IN, RC_IN);
+          colPath();
           ctx.clip?.();
           const stP = 11.5, dr = calm ? 0 : (elapsedTime * 11.0) % stP, xL = TUBE_X - TUBE_IN_R - 4, xR = TUBE_X + TUBE_IN_R + 4;
-          for (const [cs, lw, dy] of [[rgbaArr(scaleRgb(wp.base, 0.16), 0.44), 4.2, 0], [rgbaArr(wp.glow[2], +(0.18 + 0.18 * cB).toFixed(2)), 0.85, -2]]) {
+          for (const [cs, lw, dy] of [[rgbaArr(scaleRgb(wp.base, 0.16), 0.44), 4.2, 0], [rgbaArr(wp.glow[0], +(0.22 + 0.18 * cB).toFixed(2)), 0.85, -2]]) {
             ctx.strokeStyle = cs; ctx.lineWidth = lw;
             for (let y = surfY - 26 + dy + dr; y < FLOOR_IN + 44; y += stP) { ctx.beginPath(); ctx.moveTo(xL, y); ctx.lineTo(xR, y - 34); ctx.stroke(); }
           }
@@ -679,20 +680,19 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
       }
 
       ctx.save(); ctx.translate(TUBE_X, surfY); ctx.rotate(tilt);
+      const eArc = (a, b, f) => { ctx.beginPath(); ctx.ellipse(0, 0, TUBE_IN_R - 0.3, 4, 0, a, b); f ? ctx.fill() : ctx.stroke(); };
       if (wpOn) {
         ctx.fillStyle = addG(ctx.createLinearGradient(-TUBE_IN_R, 0, TUBE_IN_R, 0), [0, rgbaArr(wp.glow[0], 0.54), 0.5, rgbaArr(wp.glow[1], 0.58), 1, rgbaArr(wp.glow[2], 0.54)]);
-        ctx.beginPath(); ctx.ellipse(0, 0, TUBE_IN_R - 0.3, 4.0, 0, 0, M.PI * 2); ctx.fill();
-        ctx.strokeStyle = wMix(2, 0.45, 0.56); ctx.lineWidth = 0.75;
-        ctx.beginPath(); ctx.ellipse(0, 0, TUBE_IN_R - 0.3, 4.0, 0, M.PI, M.PI * 2); ctx.stroke();
+        eArc(0, M.PI * 2, 1);
+        ctx.strokeStyle = wMix(2, 0.45, 0.56); ctx.lineWidth = 0.75; eArc(M.PI, M.PI * 2);
         ctx.strokeStyle = addG(ctx.createLinearGradient(-TUBE_IN_R, 0, TUBE_IN_R, 0), [0, wMix(0, 0.25 + 0.35 * cB, 0.96), 0.5, wMix(1, 0.35 + 0.40 * cB, 0.98), 1, wMix(2, 0.25 + 0.35 * cB, 0.96)]);
-        ctx.lineWidth = wpCrit ? 1.45 + 0.45 * cB : 1.2;
-        ctx.beginPath(); ctx.ellipse(0, 0, TUBE_IN_R - 0.3, 4.0, 0, 0, M.PI); ctx.stroke();
+        ctx.lineWidth = wpCrit ? 1.45 + 0.45 * cB : 1.2; eArc(0, M.PI);
       } else {
         ctx.fillStyle = isCrit ? 'rgba(234, 88, 12, 0.44)' : (isDark ? rgT(D_TOP[ti], ti === 0 ? 0.32 : 0.36) : rgT(L_TOP[ti], ti === 0 ? 0.48 : ti === 3 ? 0.56 : '0.50'));
-        ctx.beginPath(); ctx.ellipse(0, 0, TUBE_IN_R - 0.3, 4.0, 0, 0, M.PI * 2); ctx.fill();
+        eArc(0, M.PI * 2, 1);
         ctx.strokeStyle = isDark ? rgT(ti === 0 ? '228, 228, 231' : D_BLD[ti], ti < 2 ? 0.42 : 0.44) : rgT(L_MID[ti], ti === 3 ? 0.58 : 0.56);
-        ctx.lineWidth = 0.75; ctx.beginPath(); ctx.ellipse(0, 0, TUBE_IN_R - 0.3, 4.0, 0, M.PI, M.PI * 2); ctx.stroke();
-        ctx.strokeStyle = bladeCol; ctx.lineWidth = 1.15; ctx.beginPath(); ctx.ellipse(0, 0, TUBE_IN_R - 0.3, 4.0, 0, 0, M.PI); ctx.stroke();
+        ctx.lineWidth = 0.75; eArc(M.PI, M.PI * 2);
+        ctx.strokeStyle = bladeCol; ctx.lineWidth = 1.15; eArc(0, M.PI);
       }
       ctx.restore();
 
@@ -714,7 +714,7 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
       }
 
       traceClosedCapsule(ctx, TUBE_X, TUBE_OUT_R, TOP_OUT, FLOOR_OUT, RC_OUT, RC_OUT);
-      ctx.strokeStyle = wpOn ? wMix(0, 0.30 + 0.42 * cB, 0.74 + 0.20 * cB) : (isDark ? rgT(ti === 3 ? '172, 204, 248' : D_TOP[ti], ti === 1 ? 0.62 : ti === 2 ? 0.64 : 0.68) : rgT(L_RIM[ti], 0.68));
+      ctx.strokeStyle = wpOn ? rgbaArr(mixRgb(wpCrit ? wp.glow[0] : mixRgb(wp.base, wp.glow[0], 0.45), W, 0.3 + 0.42 * cB), +(0.74 + 0.2 * cB).toFixed(2)) : (isDark ? rgT(ti === 3 ? '172, 204, 248' : D_TOP[ti], ti === 1 ? 0.62 : ti === 2 ? 0.64 : 0.68) : rgT(L_RIM[ti], 0.68));
       ctx.lineWidth = wpCrit ? 1.25 : (isDark ? 1.0 : 1.15); ctx.stroke(); ctx.restore();
     };
 
@@ -739,7 +739,7 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
       if (glAlive && glState) {
         const { gl, prog, u, waveTex, scaleTex } = glState, T2D = gl.TEXTURE_2D || 0x0de1, RGBA = gl.RGBA || 0x1908, UB = gl.UNSIGNED_BYTE || 0x1401;
         gl.viewport(0, 0, targetW, targetH); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.useProgram(prog);
-        const tintVec = wp.on ? wp.f32.g1 : (st.critical ? TINT_CRITICAL : st.camp === 'claude' ? TINT_ASTRAL : TINT_HORIZON);
+        const tintVec = wp.on ? wp.f32.base : (st.critical ? TINT_CRITICAL : st.camp === 'claude' ? TINT_ASTRAL : TINT_HORIZON);
         dropArr.fill(0);
         for (let i = 0; i < mn(4, phys.fallingDrops.length); i++) { const d = phys.fallingDrops[i]; dropArr[i * 4] = d.x; dropArr[i * 4 + 1] = d.y; dropArr[i * 4 + 2] = d.r; dropArr[i * 4 + 3] = 1.0; }
         bubArr.fill(0);

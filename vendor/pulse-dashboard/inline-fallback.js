@@ -185,7 +185,7 @@ for(const k of['resizing','ignore-rm'])gA(de,AG+k)==='1'?setIf(h,PV+k,'1'):gA(h,
 const wp=w?.__agPrismCapsuleSkin?.readWpVialState?.(d,w),st=h.style,br=gA(h,PV+'mode');
 if(wp?.on){
 setIf(h,PV+'wp','1');
-if(!br&&st?.setProperty)WP_VARS.forEach((p,i)=>st.setProperty(p,wp.hex[i===3?1:i]));
+if(!br&&st?.setProperty)WP_VARS.forEach((p,i)=>st.setProperty(p,wp.hex[i===3?0:i]));
 }else if(wp&&!br){
 if(gA(h,PV+'wp')!==null)rA(h,PV+'wp');
 if(st?.removeProperty)WP_VARS.forEach(p=>st.removeProperty(p));

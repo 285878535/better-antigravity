@@ -225,6 +225,7 @@
       const isG = (x) => x >= 115 && x <= 168;
       if ((isR(h) && isG(gh)) || (isG(h) && isR(gh))) pen += 4.2;
       if (gh >= 205 && gh <= 285 && h >= 72 && h <= 132) pen += 3.6;
+      if (gh >= 195 && gh <= 275 && h >= 135 && h <= 200) pen += 2.2;
       if (h >= 205 && h <= 285 && gh >= 78 && gh <= 128 && lc < 0.64) pen += 1.2;
     }
     return r4(pen);
@@ -232,6 +233,8 @@
 
   const _isR = (h) => h >= 342 || h <= 34, _isG = (h) => h >= 115 && h <= 168;
   const _isBl = (h) => h >= 205 && h <= 285, _isDy = (h) => h >= 72 && h <= 132;
+  const _isCoolB = (h) => h >= 195 && h <= 275;
+  const _cineBlueB = (h) => ((h >= 42 && h <= 76) || h >= 332 || h <= 24 ? 1.45 : (h >= 282 && h <= 315 ? 0.95 : 0));
   const isGlowPairBad = (a, b) => (_isR(a) && _isG(b)) || (_isG(a) && _isR(b)) || (_isBl(a) && _isDy(b)) || (_isBl(b) && _isDy(a));
   function solveGlowStop(H, tL, tC, gOk, gHRef, minDe, hero) {
     const fx = fixDislikedOklch(tL, tC, H, { strict: true }), h = fx.H, br = gOk.L > 0.65;
@@ -248,10 +251,12 @@
     return best;
   }
   function pickGlowWing(cands, used, gOk, gHRef, tL, tC, aimRef, aimGap, h0) {
+    const coolB = gHRef !== null && _isCoolB(gHRef);
     let best = null, bestS = -1e9;
     for (let i = 0; i < cands.length; i++) {
       const c = solveGlowStop(cands[i], tL, tC, gOk, gHRef, 0.18, false), h = c.ok.H;
       let sc = Math.min(0.20, c.ok.C) * 2.6 - c.ugly * 14, minG = 360;
+      if (coolB && used.length >= 2) sc += _cineBlueB(h) * 0.9;
       for (let j = 0; j < used.length; j++) {
         const uh = used[j].ok.H, g = hueDistance(h, uh);
         if (g < minG) minG = g;
@@ -265,10 +270,11 @@
     return best;
   }
   function solveGlowHero(gH, gOk, gRef, faList) {
-    const gCh = gRef !== null, wG = Math.cos((gH - 42) * (Math.PI / 180));
+    const gCh = gRef !== null, wG = Math.cos((gH - 42) * (Math.PI / 180)), coolB = gCh && _isCoolB(gH);
     for (let i = 0; i < faList.length; i++) {
       const f = faList[i], ok = f?.oklch || (f?.rgb ? srgbToOklch(f.rgb) : null);
       if (!ok || ok.C < 0.055 || (Number.isFinite(f.areaRatio) && f.areaRatio < 0.006)) continue;
+      if (coolB && ok.H >= 135 && ok.H <= 215) continue;
       if ((gCh && hueDistance(ok.H, gH) < 45) || evaluateUglyColorPenalty(ok.L, ok.C, ok.H, gRef) >= 0.5) continue;
       const c = solveGlowStop(ok.H, 0.77, 0.21, gOk, gRef, 0.24, true);
       if ((!gCh || hueDistance(c.ok.H, gH) >= 45) && c.dE >= 0.24 && c.ugly < 0.45) return { g0: c, mode: 'figure-accent', tpl: 'figure' };
@@ -276,7 +282,7 @@
     let best = null, bestS = -1e9, tpl = 'split-comp';
     for (let off = 60; off <= 300; off += 15) {
       const c = solveGlowStop(normHue(gH + off), 0.77, 0.214, gOk, gRef, 0.28, true), dH = hueDistance(c.ok.H, gH), w0 = Math.cos((c.ok.H - 42) * (Math.PI / 180));
-      let sc = 2.4 * Math.exp(-Math.pow((dH - 142) / 54, 2)) + Math.min(0.55, c.dE) * 2.8 + Math.min(0.22, c.ok.C) * 3.0 - c.ugly * 16 + (wG * w0 < 0 ? 2.2 * Math.min(1, Math.abs(w0 - wG) * 0.75) : -0.5);
+      let sc = 2.4 * Math.exp(-Math.pow((dH - 142) / 54, 2)) + Math.min(0.55, c.dE) * 2.8 + Math.min(0.22, c.ok.C) * 3.0 - c.ugly * 16 + (wG * w0 < 0 ? 2.2 * Math.min(1, Math.abs(w0 - wG) * 0.75) : -0.5) + (coolB ? _cineBlueB(c.ok.H) : 0);
       if (dH < 55) sc -= 25 + (55 - dH) * 0.5;
       if (c.dE < 0.28) sc -= 35 + (0.28 - c.dE) * 90;
       if (sc > bestS) { bestS = sc; best = c; tpl = dH >= 142 ? 'split-comp' : dH >= 112 ? 'warm-cool' : dH >= 85 ? 'jewel-triad' : 'dispersion'; }

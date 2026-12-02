@@ -972,6 +972,10 @@ test('Wave Q Track 1: Figure-ground dual-path extraction, 5% rare accent promoti
       assert.ok(dH >= 55, `${rg.name} H=${H}: glow0 dH=${dH} must be >= 55`);
       assert.ok(dE >= 0.28, `${rg.name} H=${H}: glow0 dE=${dE} must be >= 0.28`);
       assert.ok(ugly0 < 0.45, `${rg.name} H=${H}: glow0 uglyPenalty=${ugly0} must be < 0.45`);
+      if (gOk.H >= 195 && gOk.H <= 275) {
+        assert.equal(stops[0].H >= 135 && stops[0].H <= 200, false, `${rg.name} cool-blue H=${H}: glow0 must never pick cyan-green (${stops[0].H})`);
+        assert.equal(stops[1].H >= 135 && stops[1].H <= 200, false, `${rg.name} cool-blue H=${H}: glow1 must never pick cyan-green (${stops[1].H})`);
+      }
       for (let i = 0; i < 4; i++) {
         for (let j = i + 1; j < 4; j++) {
           assert.ok(color.hueDistance(stops[i].H, stops[j].H) >= 24, `${rg.name} H=${H}: stops ${i}&${j} bunched`);
@@ -980,6 +984,25 @@ test('Wave Q Track 1: Figure-ground dual-path extraction, 5% rare accent promoti
       }
     }
   }
+
+  // 2b) Cool-blue ground with bright cyan sky / forest-green figureAccents rejects cool-green & emits cinematic warm-gold/coral/violet breakout
+  const azureFrame = makeFrame((x, y) => (y < 4 ? [153, 246, 252] : (y >= 33 && x < 24 ? [46, 178, 112] : [70, 122, 188])));
+  const azureDna = dnaMod.analyzeArtworkDna(azureFrame, 64, 36, { isLight: false });
+  const azureSp = vision.derivePrismSpectrumTokens(azureDna.swatches, azureDna.swatches[0].rgb, false, false, azureDna);
+  const azureGlowOks = [azureSp.glow0, azureSp.glow1, azureSp.glow2, azureSp.glow3].map((x) => color.srgbToOklch(x.rgb));
+  assert.equal(azureGlowOks[0].H >= 135 && azureGlowOks[0].H <= 215, false, `Azure wallpaper glow0 must reject cool cyan/green (got ${azureSp.glow0.hex} H=${azureGlowOks[0].H})`);
+  assert.equal(azureGlowOks[1].H >= 135 && azureGlowOks[1].H <= 200, false, `Azure wallpaper glow1 must reject cyan-green (got ${azureSp.glow1.hex} H=${azureGlowOks[1].H})`);
+  assert.ok(
+    (azureGlowOks[0].H >= 332 || azureGlowOks[0].H <= 76) || (azureGlowOks[0].H >= 282 && azureGlowOks[0].H <= 315),
+    `Azure wallpaper glow0 must land in cinematic warm-gold/coral/violet band (got ${azureSp.glow0.hex} H=${azureGlowOks[0].H})`
+  );
+
+  // Crimson-rose Carlotta ground preserves electric ice-cyan / sapphire / violet breakout
+  const roseGround = [178, 110, 123];
+  const roseOk = color.srgbToOklch(roseGround);
+  const roseSp = vision.derivePrismSpectrumTokens([{ rgb: roseGround }], roseGround, false, false, { groundRgb: roseGround, groundOklch: roseOk, groundHue: roseOk.H, figureAccents: [], swatches: [{ rgb: roseGround, oklch: roseOk }], persona: 'monochrome-jewel' });
+  const roseG0 = color.srgbToOklch(roseSp.glow0.rgb);
+  assert.ok(roseG0.H >= 195 && roseG0.H <= 260, `Crimson-rose ground must preserve electric ice-cyan/blue breakout (got ${roseSp.glow0.hex} H=${roseG0.H})`);
 
   // 3) Achromatic B&W ink preserves Moonlight Opal Starlight Prism across glow0..3 == sp0..3
   const inkDna = dnaMod.analyzeArtworkDna(makeFrame((x, y) => { const v = 32 + ((x * 3 + y * 5) % 160); return [v, v, v]; }), 64, 36, { isLight: false });

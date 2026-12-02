@@ -199,11 +199,12 @@ test('capsule-skin wallpaper color cache: OFF restores original cobalt/critical,
   assert.deepEqual(skin.palette(true, 'obsidian', 'cobalt', false, offEnv.doc, offEnv.win), ['#1b49b2', '#3186ff', '#5cc6fc']);
   assert.deepEqual(skin.palette(true, 'obsidian', 'cobalt', true, offEnv.doc, offEnv.win), ['#c75714', '#f59e0b', '#ffdb47']);
 
-  // 2. Wallpaper ON with full glow-0/1/2 + prism-0 inline vars (post Track Q1)
+  // 2. Wallpaper ON with full prism-0/1 + glow-0/1/2 inline vars (dual-track: bloodline prism-0/1 + breakout glow-0)
   const glowEnv = createMockRootDoc(
     { 'data-ag-wp-live': 'dark', 'data-ag-wp-tint': '1' },
     {
-      '--ag-wp-prism-0-rgb': '18, 42, 74',
+      '--ag-wp-prism-0-rgb': '255, 110, 146',
+      '--ag-wp-prism-1-rgb': '240, 117, 200',
       '--ag-wp-glow-0-rgb': '40, 210, 190',
       '--ag-wp-glow-1-rgb': '120, 180, 255',
       '--ag-wp-glow-2-rgb': '230, 140, 255',
@@ -212,19 +213,20 @@ test('capsule-skin wallpaper color cache: OFF restores original cobalt/critical,
   assert.equal(skin.isWpActive(glowEnv.doc), true);
   const stGlow = skin.readWpVialState(glowEnv.doc, glowEnv.win);
   assert.equal(stGlow.on, true);
-  assert.deepEqual(stGlow.base, [18, 42, 74]);
-  assert.deepEqual(stGlow.hex, ['#28d2be', '#78b4ff', '#e68cff']);
+  assert.deepEqual(stGlow.base, [255, 110, 146]);
+  assert.deepEqual(stGlow.glow, [[40, 210, 190], [120, 180, 255], [230, 140, 255]]);
+  assert.deepEqual(stGlow.hex, ['#ff6e92', '#f075c8', '#28d2be']);
   assert.equal(glowEnv.getGcsCalls(), 0, 'Inline vars must require 0 getComputedStyle calls');
 
   // 60 simulated RAF reads hit cache with 0 getComputedStyle
   for (let i = 0; i < 60; i++) assert.equal(skin.readWpVialState(glowEnv.doc, glowEnv.win), stGlow);
   assert.equal(glowEnv.getGcsCalls(), 0, 'Cached reads must stay strictly 0 getComputedStyle');
 
-  // Critical in wallpaper mode keeps wallpaper prism spectrum (NEVER hardcoded amber/red)
+  // Critical in wallpaper mode keeps dual-track wallpaper palette (NEVER hardcoded amber/red)
   const [csCrit, hvCrit, wpFlag] = skin.hostPal(true, 'obsidian', 'cobalt', true, 0.91, glowEnv.doc, glowEnv.win);
   assert.equal(wpFlag, true);
-  assert.deepEqual(csCrit, ['#28d2be', '#78b4ff', '#e68cff']);
-  assert.equal(hvCrit[4], '#78b4ff', '--pv-tint must stay wallpaper prism glow1 even at critical fill');
+  assert.deepEqual(csCrit, ['#ff6e92', '#f075c8', '#28d2be']);
+  assert.equal(hvCrit[4], '#ff6e92', '--pv-tint must anchor to wallpaper bloodline prism-0 even at critical fill');
 
   // 3. data-ag-wp-tint="0" instantaneously restores original cobalt & critical
   glowEnv.docEl.setAttribute('data-ag-wp-tint', '0');
@@ -318,15 +320,16 @@ test('vial-core WebGL2 shader integrity, wallpaper uniforms, critical optical ca
   // Safe wallpaper frame uniforms
   assert.equal(canvas.uniforms.get('u_wpOn'), 1);
   assert.equal(canvas.uniforms.get('u_critical'), 0);
+  assert.ok(Math.abs(canvas.uniforms.get('u_wpBase')[2] - 102 / 255) < 0.01);
   assert.ok(Math.abs(canvas.uniforms.get('u_wpG0')[1] - 204 / 255) < 0.01);
-  assert.ok(Math.abs(canvas.uniforms.get('u_tint')[2] - 1.0) < 0.01, 'u_tint uses wallpaper glow1');
+  assert.ok(Math.abs(canvas.uniforms.get('u_tint')[2] - 102 / 255) < 0.01, 'u_tint anchors to wallpaper bloodline base');
 
-  // High-load critical (>= 0.85) in wallpaper mode: keeps prism colors + activates critBoost (NEVER switches to fixed amber/red)
+  // High-load critical (>= 0.85) in wallpaper mode: keeps dual-track colors + activates critBoost (NEVER switches to fixed amber/red)
   st = { ...st, fill: 0.90, critical: true };
   for (let i = 0; i < 60; i++) vial.step(0.016);
   assert.equal(canvas.uniforms.get('u_wpOn'), 1);
   assert.equal(canvas.uniforms.get('u_critical'), 1);
-  assert.ok(Math.abs(canvas.uniforms.get('u_tint')[0] - 102 / 255) < 0.01, 'Critical wallpaper tint must NOT flip to fixed orange/amber');
+  assert.ok(Math.abs(canvas.uniforms.get('u_tint')[0] - 25 / 255) < 0.01, 'Critical wallpaper tint must stay bloodline base and NOT flip to fixed orange/amber');
   assert.equal(vial.getDebugState().wallpaperActive, true);
   assert.equal(vial.getDebugState().wallpaperCritical, true);
   assert.equal(vial.getDebugState().critBoost, true);
@@ -382,8 +385,9 @@ test('vial-core 2D fallback renders wallpaper prism + diagonal caution bands at 
   canvas.resetTrace();
   vial.step(0.016);
   assert.equal(vial.getDebugState().rendererMode, '2d');
-  assert.ok(canvas.gradStops.some(([, c]) => c.includes('90, 160, 255')), '2D fallback liquid uses wallpaper glow1');
-  assert.ok(canvas.gradStops.some(([, c]) => c.includes('220, 130, 255')), '2D fallback liquid uses wallpaper glow2');
+  assert.ok(canvas.gradStops.some(([, c]) => c.includes('15, 46, 76')), '2D fallback liquid column body uses wallpaper bloodline prism-0');
+  assert.ok(canvas.gradStops.some(([, c]) => c.includes('40, 220, 180')), '2D fallback meniscus/surface highlights use wallpaper breakout glow0');
+  assert.ok(canvas.gradStops.some(([, c]) => c.includes('90, 160, 255')), '2D fallback meniscus/surface highlights use wallpaper breakout glow1');
   assert.equal(canvas.gradStops.some(([, c]) => c.includes('241, 153, 18') || c.includes('234, 88, 12')), false, 'Wallpaper critical 2D must NEVER switch to hardcoded orange/amber');
   assert.ok(canvas.getClipCalls() >= 1 && canvas.getLineStrokes() >= 4, 'Wallpaper critical 2D must draw clipped diagonal caution bands');
 
@@ -431,7 +435,8 @@ test('vial-core 2D fallback renders wallpaper prism + diagonal caution bands at 
 test('pulse-vial-bridge & static skins sync wallpaper prism vars, 3-layer .pv-seg, /compact & critical optical pulse cleanly without leaks', () => {
   const htmlAttrs = new Map([['data-ag-wp-live', 'dark'], ['data-ag-wp-tint', '1']]);
   const htmlInline = new Map([
-    ['--ag-wp-prism-0-rgb', '22, 48, 92'],
+    ['--ag-wp-prism-0-rgb', '255, 110, 146'],
+    ['--ag-wp-prism-1-rgb', '240, 117, 200'],
     ['--ag-wp-glow-0-rgb', '48, 216, 176'],
     ['--ag-wp-glow-1-rgb', '112, 168, 255'],
     ['--ag-wp-glow-2-rgb', '232, 144, 255'],
@@ -575,14 +580,14 @@ test('pulse-vial-bridge & static skins sync wallpaper prism vars, 3-layer .pv-se
   return inst.sync().then(() => {
     assert.equal(host.getAttribute('data-pv-wp'), '1');
     assert.equal(host.getAttribute('data-pv-crit'), '1');
-    assert.equal(host.style.getPropertyValue('--g0'), '#30d8b0');
-    assert.equal(host.style.getPropertyValue('--ac'), '#70a8ff');
-    assert.equal(host.style.getPropertyValue('--em'), '#e890ff');
-    assert.equal(host.style.getPropertyValue('--pv-tint'), '#70a8ff', 'Bridge wallpaper critical keeps prism glow1, NOT #f59e0b');
+    assert.equal(host.style.getPropertyValue('--g0'), '#ff6e92');
+    assert.equal(host.style.getPropertyValue('--ac'), '#f075c8');
+    assert.equal(host.style.getPropertyValue('--em'), '#30d8b0');
+    assert.equal(host.style.getPropertyValue('--pv-tint'), '#ff6e92', 'Bridge wallpaper critical keeps bloodline prism-0 capsule tint, NOT #f59e0b');
 
     const segs = walkAll(sr, '.pv-seg');
     assert.equal(segs.length, 3);
-    assert.deepEqual(segs.map((s) => s.style.getPropertyValue('--sc')), ['#30d8b0', '#70a8ff', '#e890ff']);
+    assert.deepEqual(segs.map((s) => s.style.getPropertyValue('--sc')), ['#ff6e92', '#f075c8', '#30d8b0']);
 
     const styleEl = walkFind(sr, '[data-ag-cs-pulse-style="1"]');
     assert.ok(styleEl, 'Bridge style tag must exist in ShadowRoot');
@@ -592,12 +597,14 @@ test('pulse-vial-bridge & static skins sync wallpaper prism vars, 3-layer .pv-se
     assert.equal(gcsCalls, 0, 'Bridge sync with inline wallpaper vars must call getComputedStyle 0 times');
 
     // Live wallpaper event refreshes host vars & .pv-seg immediately
-    htmlInline.set('--ag-wp-glow-0-rgb', '255, 112, 160');
-    htmlInline.set('--ag-wp-glow-1-rgb', '144, 240, 128');
-    htmlInline.set('--ag-wp-glow-2-rgb', '96, 224, 255');
+    htmlInline.set('--ag-wp-prism-0-rgb', '101, 167, 255');
+    htmlInline.set('--ag-wp-prism-1-rgb', '169, 145, 255');
+    htmlInline.set('--ag-wp-glow-0-rgb', '255, 109, 14');
+    htmlInline.set('--ag-wp-glow-1-rgb', '254, 101, 141');
+    htmlInline.set('--ag-wp-glow-2-rgb', '225, 137, 255');
     win.dispatchEvent({ type: 'ag-prism-wp-vars-updated' });
-    assert.equal(host.style.getPropertyValue('--pv-tint'), '#90f080');
-    assert.deepEqual(segs.map((s) => s.style.getPropertyValue('--sc')), ['#ff70a0', '#90f080', '#60e0ff']);
+    assert.equal(host.style.getPropertyValue('--pv-tint'), '#65a7ff');
+    assert.deepEqual(segs.map((s) => s.style.getPropertyValue('--sc')), ['#65a7ff', '#a991ff', '#ff6d0e']);
 
     // Turning wallpaper OFF restores original critical amber palette
     htmlAttrs.set('data-ag-wp-tint', '0');
@@ -615,7 +622,9 @@ test('pulse-vial-bridge & static skins sync wallpaper prism vars, 3-layer .pv-se
     const otherHost = makeEl('div'); otherHost.shadowRoot = otherSr;
     skins.paint(otherHost, 0.88, true);
     const staticStyle = walkFind(otherSr, '[data-pv-static="1"]');
-    assert.ok(staticStyle.textContent.includes('--capsule-tint:#90f080'), 'Static skin adopts wallpaper prism tint');
+    assert.ok(staticStyle.textContent.includes('--capsule-base:#65a7ff'), 'Static skin adopts wallpaper bloodline prism-0 base');
+    assert.ok(staticStyle.textContent.includes('--capsule-tint:#a991ff'), 'Static skin adopts wallpaper bloodline prism-1 tint');
+    assert.ok(staticStyle.textContent.includes('--capsule-em:#ff6d0e'), 'Static skin adopts wallpaper breakout glow-0 emphasis');
     assert.ok(staticStyle.textContent.includes('linear-gradient(-45deg'), 'Static skin critical adds diagonal caution band');
     skins.clear();
 

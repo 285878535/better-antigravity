@@ -284,7 +284,7 @@
     const fa = Array.isArray(d?.figureAccents) ? d.figureAccents : (sws.length > 1 && !(d?.chromaProfile?.realSwatchCount < 2) ? sws.slice(1).map((s) => ({ oklch: s.oklch || srgbToOklch(s.rgb || s), areaRatio: 0.08 })) : []);
     const { g0, mode, tpl } = solveGlowHero(gH, gOk, gRef, fa);
     const h0 = g0.ok.H, br0 = lerpHue(clG, h0, 0.16);
-    const g3 = pickGlowWing([0, 14, -14, 26, -26, 38, -38].map((x) => normH(br0 + x)), [g0], gOk, gRef, 0.80, 0.168, clG, 12, h0);
+    const g3 = pickGlowWing([0, 14, -14, 26, -26, 38, -38, 52].map((x) => normH(br0 + x)), [g0], gOk, gRef, 0.80, 0.168, clG, 12, h0);
     const g1 = pickGlowWing([38, -38, 56, -56, 76, -76, 98, -98, 122, -122, 148, -148].map((x) => normH(h0 + x)), [g0, g3], gOk, gRef, 0.74, 0.188, h0, 46, h0);
     const g2 = pickGlowWing([-42, 42, -64, 64, -88, 88, -114, 114, -140, 140, 166, -166].map((x) => normH(h0 + x)), [g0, g1, g3], gOk, gRef, 0.78, 0.184, h0, 72, h0);
     return { glow0: pk(g0.rgb), glow1: pk(g1.rgb), glow2: pk(g2.rgb), glow3: pk(g3.rgb), glowMeta: { mode, template: tpl, groundHue: r2(gH), deltaH: r2(hueGap(h0, gH)), deltaE: g0.dE } };
