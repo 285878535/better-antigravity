@@ -219,6 +219,30 @@ test('Ch22 visualAccents v6 CSS purity: 100% ASCII, 0 :has(, 0 backdrop-filter, 
   const trigRestMatch = css.match(/\[data-testid="permissions-selector-trigger"\]\[data-ag-prism-perm-preset\]\{([^}]+)\}/);
   assert.ok(trigRestMatch, 'Expected dormant footer trigger positioning rule');
   assert.equal(/border|background/i.test(trigRestMatch[1]), false, 'Dormant footer trigger must stay native borderless/transparent');
+
+  // v6.1 regression: 0 pure-white (#FFFFFF) overexposure in dark permission tokens & single soft air glow only
+  const darkBlocks = [
+    css.match(/html\[data-ag-cs-style\]\{([^}]+)\}/)?.[1] || '',
+    css.match(/html\[data-ag-cs-style\]\[data-ag-cs-palette="warm"\]:not\(\[data-ag-cs-theme="light"\]\)\{([^}]+)\}/)?.[1] || '',
+    css.match(/html\[data-ag-cs-style\]\[data-ag-cs-accent="mono"\]\[data-ag-cs-accent="mono"\]:not\(\[data-ag-cs-theme="light"\]\)\{([^}]+)\}/)?.[1] || '',
+  ];
+  for (const blk of darkBlocks) {
+    assert.ok(blk.length > 0, 'Expected dark theme token block in Ch22 CSS');
+    const permDecls = blk.split(';').filter((d) => d.startsWith('--ag-prism-va-df-'));
+    assert.ok(permDecls.length >= 60, 'Expected full permission token declarations in dark theme block');
+    for (const decl of permDecls) {
+      assert.equal(/#FFFFFF\b/i.test(decl), false, `Dark permission token must not contain pure-white #FFFFFF blowout: ${decl}`);
+      if (decl.includes('-wglow:')) {
+        const dsCount = (decl.match(/drop-shadow\(/g) || []).length;
+        assert.equal(dsCount, 1, `v6.1 awakened icon glow must be restrained single-layer drop-shadow: ${decl}`);
+      }
+      if (decl.includes('-bglow:')) {
+        assert.equal(decl.includes(','), false, `v6.1 left seam glow must be single-layer without white inner kernel: ${decl}`);
+      }
+    }
+  }
+  assert.ok(css.includes('--ag-prism-va-hi-wake:0.42;--ag-prism-va-hi-hov:0.22'), 'v6.1 dark core filament opacity must be toned down to [0.42, 0.22]');
+  assert.ok(css.includes('--ag-prism-va-hi-wake:0.38;--ag-prism-va-hi-hov:0.18'), 'v6.1 light core filament opacity must be toned down to [0.38, 0.18]');
 });
 
 test('Ch22 preset detection cascade: data-testid -> React Fiber -> 9-locale text fallback', () => {
