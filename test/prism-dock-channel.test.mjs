@@ -482,6 +482,7 @@ test('4. Runtime Shadow DOM integration: trigger mount, shortcuts, pin, hidden t
   const searchInput = shadow.querySelector('.dock-search-input');
   searchInput.value = 'opacity';
   searchInput.dispatchEvent({ type: 'input', target: searchInput });
+  advanceTimersBy(65);
   const reenableBtn = shadow.querySelector('[data-reenable-module="wallpaper"]');
   assert.ok(reenableBtn, 'search must penetrate disabled wallpaper module and show re-enable button');
   reenableBtn.click();
@@ -597,7 +598,9 @@ test('5. Stage 4 frontend regressions: P0-2 mascot modal, P0-3 openModal error r
   confirmBtn.click();
   await new Promise((r) => setImmediate(r));
   assert.equal(modalLayer.hidden, false, 'modal must stay open when onConfirm rejects');
-  assert.ok(modalLayer.querySelector('.dock-modal-error')?.textContent.includes('Validation boom'));
+  const modalErrText = modalLayer.querySelector('.dock-modal-error')?.textContent || '';
+  assert.ok(modalErrText.trim().length > 0, 'modal error banner must show localized human error');
+  assert.equal(modalErrText.includes('Validation boom'), false, 'modal error banner must not leak raw internal Error message');
 
   failMode = 'pass';
   confirmBtn.click();
@@ -657,6 +660,7 @@ test('5. Stage 4 frontend regressions: P0-2 mascot modal, P0-3 openModal error r
   const searchInput = managedShadow.querySelector('.dock-search-input');
   searchInput.value = 'uninstall';
   searchInput.dispatchEvent({ type: 'input', target: searchInput });
+  advanceTimersBy(65);
   const searchCards = managedShadow.querySelectorAll('.dock-search-card');
   assert.equal(searchCards.some((c) => /uninstall|卸载|解除安裝/i.test(c.textContent)), false, 'managedHide search items must be hidden when agyDockManaged=true');
   managedDock.destroy();

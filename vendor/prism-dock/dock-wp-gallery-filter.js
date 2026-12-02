@@ -13,10 +13,11 @@ const showErr=(c,err,opts)=>{
   if(Fn(c?.showHumanError))return c.showHumanError(err,opts);
   const br=c?.bridges||G.__agPrismDockBridges;
   if(Fn(br?.showHumanError))return br.showHumanError(err,{ctx:c,...opts});
-  c?.toast?.(tx(c,'er.gen.w','Action failed.'),'err');return null;
+  const he=Fn(br?.formatClientHumanError)?br.formatClientHumanError(c,err):null;
+  c?.toast?.(he?.what||tx(c,'er.gen.w'), 'err');return null;
 };
 
-const P={n:0,q:[],qs:new Set(),act:new Set(),obs:null,gen:0};
+const P={n:0,q:[],qs:new Set(),act:new Set(),obs:null,obsRoot:null,gen:0};
 const doneT=(t)=>{if(!t||t.d)return;t.d=true;if(t.tm!==null){_ct(t.tm);t.tm=null;}if(P.act.delete(t))P.n=Math.max(0,P.n-1);pump();};
 function pump(){
   while(P.n<MAX_T&&P.q.length){
@@ -31,7 +32,7 @@ function unobs(rt){
   kl(rt);const ls=rt.querySelectorAll?.('[data-wp-id]');if(ls)for(let i=0;i<ls.length;i+=1)kl(ls[i]);
 }
 function rstPl(){
-  P.gen+=1;try{P.obs?.disconnect?.();}catch{}
+  P.gen+=1;try{P.obs?.disconnect?.();}catch{}P.obs=null;P.obsRoot=null;
   for(const t of P.q)t.x=true;P.q.length=0;P.qs.clear();
   for(const t of P.act){t.x=t.d=true;if(t.tm!==null){_ct(t.tm);t.tm=null;}try{t.im?.removeAttribute?.('src');}catch{}}
   P.act.clear();P.n=0;
@@ -44,7 +45,12 @@ function attachThumb(c,br,host,u,cd,sr){
   im.addEventListener('load',()=>doneT(t));im.addEventListener('error',t.f);host.appendChild(im);
   if(cd)cd._pt=t;
   if(typeof IntersectionObserver==='function'&&cd){
-    if(!P.obs)P.obs=new IntersectionObserver((es)=>{for(const e of es){const k=e.target?._pt;if(!k||k.d||k.x||k.g!==P.gen)continue;if(e.isIntersecting){if(!k.s&&!P.qs.has(k)){P.q.push(k);P.qs.add(k);}}else if(!k.s&&P.qs.has(k)){P.qs.delete(k);const i=P.q.indexOf(k);if(i>=0)P.q.splice(i,1);}}pump();},{root:sr||null,rootMargin:'120px 0px',threshold:0.01});
+    const rootNode=sr||null;
+    if(P.obs&&P.obsRoot!==rootNode){try{P.obs.disconnect();}catch{}P.obs=null;P.obsRoot=null;}
+    if(!P.obs){
+      P.obsRoot=rootNode;
+      P.obs=new IntersectionObserver((es)=>{for(const e of es){const k=e.target?._pt;if(!k||k.d||k.x||k.g!==P.gen)continue;if(e.isIntersecting){if(!k.s&&!P.qs.has(k)){P.q.push(k);P.qs.add(k);}}else if(!k.s&&P.qs.has(k)){P.qs.delete(k);const i=P.q.indexOf(k);if(i>=0)P.q.splice(i,1);}}pump();},{root:rootNode,rootMargin:'120px 0px',threshold:0.01});
+    }
     P.obs.observe(cd);
   }else{P.q.push(t);P.qs.add(t);_st(pump,0);}
 }
@@ -103,12 +109,13 @@ async function removeRecentWithUndo(c,br,item,slotKey,onUpdated){
 function applyGalleryFilterDom(host,c,br,ui,onClear){
   if(!host||!c||!br)return 0;
   const st=createFilterState(ui),q=st.query.trim().toLowerCase(),src=st.source,active=!!(q||src!=='all');
-  const cards=host.querySelectorAll?.('.wp-card')||[];let visible=0;
+  const cards=host.querySelectorAll?.('.wp-card')||[];let visible=0;const seenFav=src==='fav'?new Set():null;
   for(let i=0;i<cards.length;i+=1){
-    const cd=cards[i],kd=cd.getAttribute?.('data-wp-kind')||'',ws=cd.getAttribute?.('data-wp-source')||kd,fav=cd.getAttribute?.('data-wp-fav')==='1';
+    const cd=cards[i],kd=cd.getAttribute?.('data-wp-kind')||'',ws=cd.getAttribute?.('data-wp-source')||kd,fav=cd.getAttribute?.('data-wp-fav')==='1',wid=cd.getAttribute?.('data-wp-id')||'';
     const okS=src==='all'||(src==='builtin'&&ws==='builtin')||(src==='local'&&(ws==='local'||kd==='recent'))||(src==='steam-media'&&ws==='steam-media')||(src==='scene'&&ws==='scene')||(src==='fav'&&fav);
-    const hay=(cd.getAttribute?.('data-wp-search')||cd.getAttribute?.('aria-label')||cd.getAttribute?.('data-wp-id')||'').toLowerCase();
-    const show=okS&&(!q||hay.includes(q));
+    const hay=(cd.getAttribute?.('data-wp-search')||cd.getAttribute?.('aria-label')||wid).toLowerCase();
+    let show=okS&&(!q||hay.includes(q));
+    if(show&&seenFav){const dk=kd+':'+wid;if(seenFav.has(dk))show=false;else seenFav.add(dk);}
     cd.hidden=!show;if(cd.style)cd.style.display=show?'':'none';
     if(show)visible+=1;
   }
@@ -123,11 +130,13 @@ function applyGalleryFilterDom(host,c,br,ui,onClear){
 function buildCard(c,br,o,attFn,sr){
   const mk=(t,a,ch)=>br.mk(c,t,a,ch);
   const cls=['wp-card',o.sel&&'is-selected',o.pend&&'is-pending',o.unsup&&'is-unsupported'].filter(Boolean).join(' ');
-  const btn=mk('button',{
-    type:'button',class:cls,'aria-pressed':S(!!o.sel),'aria-label':o.title,'data-wp-kind':o.kind||'','data-wp-source':o.sourceKind||o.kind||'','data-wp-id':S(o.id||''),'data-wp-fav':o.fav?'1':'0','data-wp-search':[o.title,o.id,o.path].filter(Boolean).join(' ').toLowerCase(),
+  const btn=mk('div',{
+    role:'button',tabindex:'0',class:cls,'aria-pressed':S(!!o.sel),'aria-label':o.title,'data-wp-kind':o.kind||'','data-wp-source':o.sourceKind||o.kind||'','data-wp-id':S(o.id||''),'data-wp-fav':o.fav?'1':'0','data-wp-search':[o.title,o.id,o.path].filter(Boolean).join(' ').toLowerCase(),
     ...(o.path?{'data-wp-path':o.path}:null),...(o.tid?td(o.tid):{'data-testid':''}),style:o.grad?{backgroundImage:o.grad}:null,...(o.unsup?{'data-wp-unsupported':o.unsup}:null),
   });
-  btn.addEventListener('click',o.onSel);if(o.thumb&&Fn(attFn))attFn(btn,o.thumb,btn,sr);
+  btn.addEventListener('click',o.onSel);
+  btn.addEventListener('keydown',(e)=>{if(!e||e.target!==btn)return;if(e.key==='Enter'||e.key===' '||e.code==='Space'){e.preventDefault?.();o.onSel?.(e);}});
+  if(o.thumb&&Fn(attFn))attFn(btn,o.thumb,btn,sr);
   const tags=o.badge?[mk('span',{class:'wp-card-tag',text:o.badge})]:[];
   if(Fn(o.onFav)){const l=tx(c,o.fav?'wpFavRemove':'wpFavAdd'),fb=mk('button',{type:'button',class:'wp-card-tag',text:o.fav?'\u2605':'\u2606',title:l,'aria-label':l,'aria-pressed':S(!!o.fav)});fb.addEventListener('click',(e)=>{e.stopPropagation?.();o.onFav();});tags.push(fb);}
   if(Fn(o.onRm)){const l=tx(c,'wpFavRemove'),rb=mk('button',{type:'button',class:'wp-card-tag',text:'\u00d7',title:l,'aria-label':l,...td('remove-recent-'+S(o.id||''))});rb.addEventListener('click',(e)=>{e.stopPropagation?.();o.onRm();});tags.push(rb);}
@@ -142,7 +151,8 @@ function buildZone1(c,br,ctx){
   const rC=(x,rm)=>mkC({kind:'recent',sourceKind:'local',id:x.id,path:x.path||'',title:x.name||br.baseName(x.path),thumb:x.kind==='video'?'':br.buildThumbUrl(c,wp,cfg,'/api/wallpaper/media/recent/'+encodeURIComponent(x.id)),badge:tx(c,x.kind==='video'?'wpTypeVideo':'wpTypeImage'),sel:src.kind==='local'&&br.normPath(src.path||'')===br.normPath(x.path||''),fav:fav.has('recent:'+x.id),tid:rm?'recent-'+x.id:'',onSel:async()=>{ui.autoScanTried=false;onClearScene();await cw('select-recent',{id:x.id,slot:eff,slotKey:eff,autoEnable:true},{skipRefresh:true});br.syncActiveSelection?.(c);},onFav:()=>void cw('toggle-favorite',{key:'recent:'+x.id}),...(rm?{onRm:()=>void removeRecentWithUndo(c,br,x,eff)}:null)},sr);
   const goP=(el)=>{const p=S(el.value||'').trim();if(!p)return void c.toast?.(tx(c,'wpPathPlaceholder'),'warn');void saveSrc({kind:'local',path:p});};
   const pInp=mkInp(src.kind==='local'?S(src.path||''):'',tx(c,'wpPathPlaceholder'),'local-path',goP);
-  const rList=ui.localFilter==='favorites'?[...br.GOLDEN_WORLDS.filter((w)=>fav.has('builtin:'+w.id)).map((w)=>wC(w)),...rec.filter((x)=>fav.has('recent:'+x.id)).map((x)=>rC(x,false)),...its.filter((x)=>fav.has('steam:'+x.id)).map((x)=>mkSC(wp,cfg,eff,src,fav,sr,x))]:rec.map((x)=>rC(x,true));
+  const shownInGrids=new Set([...br.GOLDEN_WORLDS.map((w)=>'builtin:'+w.id),...its.filter((x)=>x&&x.type!=='web').map((x)=>'steam:'+S(x.id||''))]);
+  const rList=ui.localFilter==='favorites'?(()=>{const seen=new Set(),out=[];for(const x of rec){const k='recent:'+S(x.id||'');if(fav.has(k)&&!seen.has(k)){seen.add(k);out.push(rC(x,false));}}for(const w of br.GOLDEN_WORLDS){const k='builtin:'+w.id;if(fav.has(k)&&!shownInGrids.has(k)&&!seen.has(k)){seen.add(k);out.push(wC(w));}}for(const x of its){const k='steam:'+S(x.id||'');if(fav.has(k)&&!shownInGrids.has(k)&&!seen.has(k)){seen.add(k);out.push(mkSC(wp,cfg,eff,src,fav,sr,x));}}return out;})():rec.map((x)=>rC(x,true));
   return mk('section',{class:'dock-group wp-zone wp-zone-light',...td('zone-light')},[
     dv('wp-zone-head',[dv('wp-zone-title-wrap',[mk('h3',{class:'wp-zone-title',text:lt(c,'z1Title')}),mk('p',{class:'wp-zone-sub',text:lt(c,'z1Sub')})])]),
     sub(tx(c,'wpCuratedWorlds'),dv('wp-gallery-grid',br.GOLDEN_WORLDS.map((w)=>wC(w,'world-'+w.id)),'worlds-grid'),{'data-dock-section':'wp-worlds','data-prism-control':'wp.gallery'}),
@@ -166,7 +176,7 @@ function buildSteamDirFold(c,br,ctx){
 
 function makeHumanErrNodes(c,br,he,fb){
   const mk=(t,a,ch)=>br.mk(c,t,a,ch);
-  return O(he)&&(he.what||he.why||he.action)?[['err-what',he.what],['err-why',he.why],['err-action',he.action]].filter((x)=>x[1]).map(([cl,v])=>mk('div',{class:cl,text:S(v)})):[mk('p',{class:'ctrl-desc',text:S(fb||tx(c,'er.gen.w','Action failed.'))})];
+  return O(he)&&(he.what||he.why||he.action)?[['err-what',he.what],['err-why',he.why],['err-action',he.action]].filter((x)=>x[1]).map(([cl,v])=>mk('div',{class:cl,text:S(v)})):[mk('p',{class:'ctrl-desc',text:S(fb||tx(c,'er.gen.w'))})];
 }
 function syncResp(c,r,ui,syncSt){
   if(!O(r))return;

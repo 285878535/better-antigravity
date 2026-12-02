@@ -1531,7 +1531,7 @@ test('savePatch: 显式 slots.source 不被遗留 mediaPath 覆写、enabled:fal
     assert.equal(switchToBuiltin.config.path, '');
     assert.equal(switchToBuiltin.config.mediaType, '');
 
-    // 2) 单槽模式统一以 slots.dark 为真源：旧 light 槽文件缺失不阻断 dark 槽切换；slotMediaUrls.light 镜像统一单槽
+    // 2) 独立双槽模式下：旧 light 槽文件缺失不阻断 dark 槽切换；未启用 syncLightDarkSlot 时 light 为空，开启后镜像 dark 槽
     const dualSeed = await svc.handleRpc('save-config', {
       enabled: true,
       slots: {
@@ -1554,7 +1554,11 @@ test('savePatch: 显式 slots.source 不被遗留 mediaPath 覆写、enabled:fal
     assert.equal(switchDarkWhileLightDead.config.slots.dark.source.kind, 'local');
     assert.equal(path.normalize(switchDarkWhileLightDead.config.slots.dark.source.path), path.normalize(realDarkB));
     assert.ok(switchDarkWhileLightDead.config.slotMediaUrls.dark);
-    assert.equal(switchDarkWhileLightDead.config.slotMediaUrls.light, switchDarkWhileLightDead.config.slotMediaUrls.dark);
+    assert.equal(switchDarkWhileLightDead.config.slotMediaUrls.light, '');
+
+    const syncedLight = await svc.handleRpc('save-config', { syncLightDarkSlot: true });
+    assert.equal(syncedLight.ok, true);
+    assert.equal(syncedLight.config.slotMediaUrls.light, syncedLight.config.slotMediaUrls.dark);
 
     // 主动传入缺失媒体路径仍须被拦截
     const badExplicitLight = await svc.handleRpc('save-config', {

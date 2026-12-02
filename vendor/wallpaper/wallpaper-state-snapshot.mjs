@@ -29,7 +29,7 @@ export function createWallpaperStateSnapshots(deps = {}) {
     const resolveLiveScene = (slotKey) => {
       if (!config.enabled || !liveState) return null;
       const slot = config.slots[slotKey];
-      if (slotKey === 'light' && liveState.slot !== slotKey) return null;
+      if ((liveState.slot || 'dark') !== slotKey) return null;
       if (slot?.mediaType === 'live-scene' && slot?.source?.kind === 'steam'
         && slot?.source?.steamId === liveState.workshopId) {
         return toPublicLiveScene(liveState);
@@ -52,11 +52,15 @@ export function createWallpaperStateSnapshots(deps = {}) {
         ...(!liveScene && (media?.scenePendingBake || slot?.source?.scenePendingBake) ? { scenePendingBake: true } : {}),
       };
     };
-    const topLiveScene = resolveLiveScene(key);
     const darkUrl = streamCtrl.getSlotMediaUrl('dark');
     const darkMeta = mediaMeta('dark');
-    const lightUrl = key === 'light' ? (slotMedia.light ? streamCtrl.getSlotMediaUrl('light') : '') : darkUrl;
-    const mediaPath = key === 'light' ? selected.source.path || '' : config.mediaPath || '';
+    const lightOwnMeta = mediaMeta('light');
+    const inheritDark = config.syncLightDarkSlot === true && !lightOwnMeta && Boolean(darkMeta);
+    const lightMeta = inheritDark ? darkMeta : lightOwnMeta;
+    const lightUrl = inheritDark ? darkUrl : streamCtrl.getSlotMediaUrl('light');
+    const selectedMeta = key === 'light' ? lightMeta : darkMeta;
+    const topLiveScene = selectedMeta?.liveScene;
+    const mediaPath = key === 'light' && !inheritDark ? selected.source.path || '' : config.mediaPath || '';
     const recipes = {};
     for (const key of Object.keys(config.mediaRecipes || {})) {
       const value = config.mediaRecipes[key];
@@ -70,15 +74,15 @@ export function createWallpaperStateSnapshots(deps = {}) {
       adaptiveTint: config.adaptiveTint !== false, activeSlotKey: key, effectiveSlotKey: key,
       pauseOnBlur: Boolean(config.pauseOnBlur), peekHotkey: config.peekHotkey || 'Alt+Shift+P',
       mediaPath, path: mediaPath,
-      mediaType: topLiveScene ? 'live-scene' : (slotMedia[key]?.mediaType || (key === 'dark' ? config.mediaType : selected.mediaType) || ''),
-      mediaUrl: key === 'light' ? lightUrl : streamCtrl.buildMediaUrl(),
+      mediaType: selectedMeta?.mediaType || (key === 'dark' ? config.mediaType : selected.mediaType) || '',
+      mediaUrl: key === 'light' ? lightUrl : darkUrl ? streamCtrl.buildMediaUrl() : '',
       opacity: key === 'light' ? selected.exposure : config.opacity,
       blurPx: key === 'light' ? selected.blurPx : config.blurPx,
       dimOverlay: key === 'light' ? selected.dimOverlay ?? config.dimOverlay : config.dimOverlay,
       convOverlay: key === 'light' && Object.hasOwn(selected, 'convOverlay') ? selected.convOverlay : config.convOverlay ?? null,
       fit: key === 'light' ? selected.fit : config.fit,
       slotMediaUrls: { dark: darkUrl, light: lightUrl },
-      slotMediaMeta: { dark: darkMeta, light: key === 'light' ? mediaMeta('light') : darkMeta },
+      slotMediaMeta: { dark: darkMeta, light: lightMeta },
       ...(topLiveScene ? { liveScene: topLiveScene } : {}),
       steam: { authorizedRoot: config.steam?.authorizedRoot || '', filter: config.steam?.filter || 'all' },
       library: {

@@ -4,6 +4,14 @@ import path from 'node:path';
 import { revertDlcConfig, revertWallpaperConfig } from './dlc-config.mjs';
 import { humanError } from './dlc-errors.mjs';
 
+export const MAX_DLC_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
+export const MAX_DLC_FILE_COUNT = 256;
+export const LOCAL_BRIDGE_RECEIPT = 'Local WebEngine bridge mode.\n';
+export const OFFICIAL_PACK_KINDS = Object.freeze({
+  'wallpaper-scene-engine': Object.freeze({ kind: 'engine-dlc', parentModule: 'wallpaper' }),
+  'periodic-keyboard-3d': Object.freeze({ kind: 'ui-addon', parentModule: 'periodicModelPicker' }),
+});
+
 const freezeList = (items) => Object.freeze([...items]);
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
   && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
@@ -41,9 +49,11 @@ function stripJsComments(source) {
 function isAllowedExternalUrl(raw) {
   try {
     const parsed = new URL(raw);
-    if (parsed.protocol === 'https:' && parsed.hostname === 'rmvdesi.github.io' && parsed.username === '' && parsed.password === '') return true;
-    return parsed.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(parsed.hostname)
-      && parsed.username === '' && parsed.password === '';
+    if (parsed.username || parsed.password) return false;
+    if (parsed.origin === 'https://rmvdesi.github.io') {
+      return parsed.pathname.startsWith('/obsidian-prism/') && !/%(?:2f|5c)/i.test(parsed.pathname);
+    }
+    return parsed.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(parsed.hostname);
   } catch {
     return false;
   }
@@ -51,8 +61,8 @@ function isAllowedExternalUrl(raw) {
 
 function scanJs(buffer) {
   const source = stripJsComments(Buffer.from(buffer).toString('utf8'));
-  if (/\.(?:innerHTML|outerHTML|insertAdjacentHTML)\b/i.test(source)) return 'html_injection_api';
-  if (/\beval\s*\(|\bnew\s+Function\s*\(/.test(source)) return 'dynamic_code_execution';
+  if (/\.(?:innerHTML|outerHTML|insertAdjacentHTML)\b|\bdocument\s*\.\s*write(?:ln)?\s*\(|\bsrcdoc\b/i.test(source)) return 'html_injection_api';
+  if (/\b(?:eval|Function|import)\s*\(/.test(source)) return 'dynamic_code_execution';
   if (/data\s*:\s*text\/html/i.test(source)) return 'html_data_url';
   for (const match of source.matchAll(/https?:\/\/[^\s"'`<>)}\]]+/gi)) {
     if (!isAllowedExternalUrl(match[0].replace(/[.,;]+$/, ''))) return 'untrusted_external_url';
@@ -60,13 +70,38 @@ function scanJs(buffer) {
   return null;
 }
 
-function scanCss(buffer, { theme = false } = {}) {
+function scanThemeCssUrls(source, relPath) {
+  // Ignore CSS comments and ordinary strings. Reject escapes in syntax so a
+  // resource token cannot be spelled differently from what the scanner sees.
+  const tokens = /\/\*[\s\S]*?(?:\*\/|$)|"(?:(?:\\[\s\S])|[^"\\])*"|'(?:(?:\\[\s\S])|[^'\\])*'|\\|@import(?![\w-])|(?<![\w-])url\s*\(/gi;
+  const urlValue = /^url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^()\s"'\\]+))\s*\)/i;
+  const importValue = /^\s*(?:"([^"]*)"|'([^']*)')/;
+  const skipSpaceAndComments = /^(?:\s+|\/\*[\s\S]*?\*\/)*/;
+  for (let token; (token = tokens.exec(source));) {
+    const spelling = token[0].toLowerCase();
+    if (spelling === '\\') return 'active_css_content';
+    const isImport = spelling === '@import';
+    if (!isImport && !spelling.endsWith('(')) continue;
+    const value = isImport
+      ? source.slice(tokens.lastIndex).replace(skipSpaceAndComments, '')
+      : source.slice(token.index);
+    const match = urlValue.exec(value) || (isImport && importValue.exec(value));
+    const target = match?.[1] ?? match?.[2] ?? match?.[3] ?? '';
+    const resolved = path.posix.join(path.posix.dirname(relPath), target);
+    if (!/^[\w.~][\w.~ /-]*$/.test(target) || resolved === '..' || resolved.startsWith('../')) {
+      return isImport ? 'external_css_import' : 'external_css_url';
+    }
+  }
+  return null;
+}
+
+function scanCss(buffer, themePath = null) {
   const source = Buffer.from(buffer).toString('utf8');
   if (/[^\u0000-\x7f]/.test(source)) return 'non_ascii_css';
   if (/:has\s*\(/i.test(source)) return 'css_has_selector';
   if (/@import\s+(?:url\s*\(\s*)?['"]?https?:/i.test(source)) return 'external_css_import';
-  if (theme && /javascript\s*:|expression\s*\(/i.test(source)) return 'active_css_content';
-  return null;
+  if (themePath && /javascript\s*:|expression\s*\(/i.test(source)) return 'active_css_content';
+  return themePath ? scanThemeCssUrls(source, themePath) : null;
 }
 
 const uiAddon = Object.freeze({
@@ -87,7 +122,7 @@ const engineDlc = Object.freeze({
   kind: 'engine-dlc',
   parentModule: 'wallpaper',
   allowedExtensions: freezeList(['.exe', '.dll', '.node', '.json', '.txt', '.md']),
-  officialPackIds: freezeList(['wallpaper-scene-engine']),
+  officialPackIds: freezeList(Object.keys(OFFICIAL_PACK_KINDS).filter((id) => OFFICIAL_PACK_KINDS[id].kind === 'engine-dlc')),
   officialTrustedBinaries: Object.freeze({
     'wallpaper-scene-engine': Object.freeze({
       files: Object.freeze({
@@ -106,7 +141,7 @@ const theme = Object.freeze({
   parentModule: 'appearance',
   allowedExtensions: freezeList(['.css', '.json', '.png', '.webp', '.woff2', '.glsl', '.md', '.txt']),
   staticSecurityScan(relPath, buffer) {
-    const reason = path.posix.extname(relPath) === '.css' ? scanCss(buffer, { theme: true }) : null;
+    const reason = path.posix.extname(relPath) === '.css' ? scanCss(buffer, relPath) : null;
     return reason ? fail('dlc_static_security_failed', { reason }) : { ok: true };
   },
   activate: callLifecycle('activate'),
@@ -118,15 +153,18 @@ export const DLC_PARADIGM_REGISTRY = Object.freeze({ 'ui-addon': uiAddon, 'engin
 export const DLC_MANIFEST_FILES = freezeList(['dlc.manifest.json', 'manifest.json']);
 export const DLC_NATIVE_EXTENSIONS = freezeList(['.exe', '.dll', '.node']);
 export function isDlcExtensionAllowed(kind, relPath) {
+  if (!Object.hasOwn(DLC_PARADIGM_REGISTRY, kind)) return false;
   const paradigm = DLC_PARADIGM_REGISTRY[kind];
-  if (!paradigm) return false;
   const ext = path.posix.extname(relPath);
   return Boolean(ext && paradigm.allowedExtensions.includes(ext));
 }
 
 export function validateDlcPackageFiles(manifest, files, opts = {}) {
+  const officialKind = OFFICIAL_PACK_KINDS[manifest?.id]?.kind;
+  if (!Object.hasOwn(DLC_PARADIGM_REGISTRY, manifest?.kind) || (officialKind && manifest.kind !== officialKind)) {
+    return fail('dlc_unknown_kind', { id: manifest?.id, locale: opts.locale });
+  }
   const paradigm = DLC_PARADIGM_REGISTRY[manifest?.kind];
-  if (!paradigm) return fail('dlc_unknown_kind', { id: manifest?.id, locale: opts.locale });
   const declared = manifest.integrity.files;
   const fileMap = files instanceof Map ? files : new Map(Object.entries(files || {}));
   const actual = new Set(fileMap.keys());
@@ -152,7 +190,7 @@ export function validateDlcPackageFiles(manifest, files, opts = {}) {
     if (!actual.has(rel)) return fail('dlc_integrity_failed', { id: manifest.id, locale: opts.locale, missingFiles: [rel] });
   }
   if (manifest.kind === 'engine-dlc') {
-    const trust = verifyTrustedEngineFiles(manifest.id, fileMap, { ...opts, zipSha256: opts.zipSha256 });
+    const trust = verifyTrustedEngineFiles(manifest.id, fileMap, opts);
     if (!trust.ok) return trust;
   }
   return { ok: true };
@@ -160,20 +198,28 @@ export function validateDlcPackageFiles(manifest, files, opts = {}) {
 
 export function verifyTrustedEngineFiles(packId, files, opts = {}) {
   const injected = isPlainObject(opts.trustedEngineReleases) ? opts.trustedEngineReleases : {};
-  const release = injected[packId] || engineDlc.officialTrustedBinaries[packId];
-  const authorizedIds = new Set([...engineDlc.officialPackIds, ...Object.keys(injected)]);
-  if (!authorizedIds.has(packId) || !isPlainObject(release)) return fail('dlc_untrusted_engine_binary', { id: packId, locale: opts.locale, reason: 'untrusted_pack_id' });
-  const baseRelease = engineDlc.officialTrustedBinaries[packId] || {};
-  const addedRelease = injected[packId] || {};
-  const mergedFiles = { ...(baseRelease.files || {}), ...(addedRelease.files || {}) };
-  const zipHashes = Array.isArray(addedRelease.zipSha256) ? addedRelease.zipSha256 : (baseRelease.zipSha256 || []);
+  const baseRelease = Object.hasOwn(engineDlc.officialTrustedBinaries, packId) ? engineDlc.officialTrustedBinaries[packId] : null;
+  const addedRelease = Object.hasOwn(injected, packId) ? injected[packId] : null;
+  if (!isPlainObject(addedRelease ?? baseRelease)) return fail('dlc_untrusted_engine_binary', { id: packId, locale: opts.locale, reason: 'untrusted_pack_id' });
+  const trustedFiles = isPlainObject(addedRelease?.files) ? addedRelease.files : baseRelease?.files;
+  const zipHashes = Array.isArray(addedRelease?.zipSha256) ? addedRelease.zipSha256 : (baseRelease?.zipSha256 || []);
   if (opts.checkZipHash !== false && zipHashes.length && !zipHashes.includes(String(opts.zipSha256 || '').toLowerCase())) {
     return fail('dlc_untrusted_engine_binary', { id: packId, locale: opts.locale, reason: 'untrusted_zip_hash' });
   }
-  const filesAllowed = mergedFiles;
-  for (const [rel, value] of files) {
-    if (!DLC_NATIVE_EXTENSIONS.includes(path.posix.extname(rel))) continue;
-    const accepted = filesAllowed[rel];
+  // The built-in local install can create a receipt without a bundled binary.
+  // A ZIP cannot opt into local mode or supply installed metadata.
+  const localReceipt = opts.localBridgeMode === true && packId === 'wallpaper-scene-engine'
+    && files.get('local-bridge.txt')?.toString('utf8') === LOCAL_BRIDGE_RECEIPT
+    && [...files.keys()].every((rel) => DLC_MANIFEST_FILES.includes(rel) || rel === '.dlc-meta.json' || rel === 'local-bridge.txt');
+  if (localReceipt) return { ok: true };
+  const required = Object.keys(trustedFiles || {});
+  if (!required.length) return fail('dlc_untrusted_engine_binary', { id: packId, locale: opts.locale, reason: 'missing_trusted_files' });
+  const native = [...files.keys()].filter((rel) => DLC_NATIVE_EXTENSIONS.includes(path.posix.extname(rel)));
+  for (const rel of new Set([...required, ...native])) {
+    const value = files.get(rel), accepted = trustedFiles[rel];
+    if (!files.has(rel)) {
+      return fail('dlc_untrusted_engine_binary', { id: packId, locale: opts.locale, file: rel, reason: 'missing_trusted_file' });
+    }
     const digest = typeof opts.sha256Hex === 'function' ? opts.sha256Hex(Buffer.isBuffer(value) ? value : Buffer.from(value)) : '';
     if (!Array.isArray(accepted) || !accepted.includes(digest)) {
       return fail('dlc_untrusted_engine_binary', { id: packId, locale: opts.locale, file: rel, reason: 'untrusted_binary_hash' });
@@ -185,7 +231,8 @@ export function verifyTrustedEngineFiles(packId, files, opts = {}) {
 export function prepareDlcZipInstall(zipBuf, opts, deps) {
   const actualSha = Buffer.isBuffer(zipBuf) ? deps.sha256Hex(zipBuf) : '';
   const parsed = deps.parseSafeZipBuffer(zipBuf, {
-    maxBytes: opts.maxBytes || deps.maxBytes, maxFiles: opts.maxFiles || deps.maxFiles,
+    maxBytes: Math.min(MAX_DLC_UNCOMPRESSED_BYTES, Math.max(1, Number(opts.maxBytes) || MAX_DLC_UNCOMPRESSED_BYTES)),
+    maxFiles: Math.min(MAX_DLC_FILE_COUNT, Math.max(1, Number(opts.maxFiles) || MAX_DLC_FILE_COUNT)),
   });
   if (!parsed.ok) return parsed.error?.startsWith('dlc_') ? fail(parsed.error, { id: 'package', locale: opts.locale, file: parsed.file }) : parsed;
   const manifestEntry = parsed.entries.find((entry) => entry.path === 'dlc.manifest.json')
@@ -196,7 +243,7 @@ export function prepareDlcZipInstall(zipBuf, opts, deps) {
     return { ok: false, error: 'invalid_manifest_json' };
   }
   const check = deps.validateDlcPackManifest(rawManifest, {
-    expectedPackId: opts.expectedPackId || null, currentPrismVersion: opts.currentPrismVersion || null,
+    expectedPackId: opts.expectedPackId || null, expectedKind: opts.expectedKind, currentPrismVersion: opts.currentPrismVersion || null,
     platform: opts.platform, arch: opts.arch, locale: opts.locale,
   });
   if (!check.ok) return check;
@@ -256,7 +303,8 @@ export function installLocalEnginePackage(packId, opts, deps) {
     });
     if (!check.ok) return check;
     const fileCheck = validateDlcPackageFiles(check.manifest, payloads, {
-      sha256Hex: deps.sha256Hex, trustedEngineReleases: opts.trustedEngineReleases, checkZipHash: false, locale: opts.locale,
+      sha256Hex: deps.sha256Hex, trustedEngineReleases: opts.trustedEngineReleases,
+      checkZipHash: false, localBridgeMode: true, locale: opts.locale,
     });
     if (!fileCheck.ok) return fileCheck;
     const manifestData = Buffer.from(`${JSON.stringify(check.manifest, null, 2)}\n`, 'utf8');

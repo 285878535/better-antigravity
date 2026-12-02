@@ -406,7 +406,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
       'vendor/prism-dock/dock-tab-system-about.js',
       'vendor/prism-dock/dock-tab-system.js',
       'src/runtime/theme-toggle.js',
-      'src/compat/host-settings-bridge.cjs',
+      'vendor/prism-dock/dock-host-trigger.js',
     ],
     mountGlobal: '__agPrismDock', bindingConst: 'PRISM_DOCK_BINDING',
     tracksSkippedNonHost: true, budgetBytes: 262144,

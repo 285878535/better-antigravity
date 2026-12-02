@@ -5,24 +5,31 @@ import os from 'node:os';
 import path from 'node:path';
 import { assertNoSymlink } from '../security/net-guard.mjs';
 import { humanError } from './dlc-errors.mjs';
-import { DLC_PARADIGM_REGISTRY, commitValidatedDlcEntries, installLocalEnginePackage, prepareDlcZipInstall } from './dlc-paradigm.mjs';
+import {
+  DLC_PARADIGM_REGISTRY, LOCAL_BRIDGE_RECEIPT, OFFICIAL_PACK_KINDS,
+  commitValidatedDlcEntries, installLocalEnginePackage, prepareDlcZipInstall,
+} from './dlc-paradigm.mjs';
 import {
   migrateLegacyDlcPacks, readMigrationTombstones, recordMigrationTombstone, clearMigrationTombstone,
-  manifestPathFor,
+  manifestPathFor, ensureSignedLocalBridgeManifest,
 } from './dlc-migration.mjs';
 import {
   DLC_PACK_ID_RE, SHA256_HEX_RE, isWithinDir, sha256Hex, validateDlcPackManifest, verifyInstalledPackDir,
 } from './dlc-integrity.mjs';
 import { readPackMetaLocal } from './dlc-state.mjs';
 import {
-  UA, MAX_DLC_UNCOMPRESSED_BYTES, MAX_DLC_ZIP_BYTES, MAX_DLC_FILE_COUNT, MAX_DLC_MANIFEST_BYTES, MAX_REDIRECTS,
-  BLOCKED_DLC_EXTENSIONS, ENGINE_DLC_ALLOWED_EXTENSIONS, TRUSTED_DLC_HOSTS,
+  UA, MAX_DLC_ZIP_BYTES, MAX_DLC_MANIFEST_BYTES,
   cancelRes, getHeaderVal, isTrustedDlcUrl, validateZipEntryPath, parseSafeZipBuffer, readResWithLimit, safeTrustedFetch,
 } from './dlc-zip.mjs';
 
 export {
-  MAX_DLC_UNCOMPRESSED_BYTES, MAX_DLC_ZIP_BYTES, MAX_DLC_FILE_COUNT, MAX_DLC_MANIFEST_BYTES, MAX_REDIRECTS,
-  DLC_PACK_ID_RE, SHA256_HEX_RE, BLOCKED_DLC_EXTENSIONS, ENGINE_DLC_ALLOWED_EXTENSIONS, TRUSTED_DLC_HOSTS,
+  MAX_DLC_UNCOMPRESSED_BYTES, MAX_DLC_FILE_COUNT,
+} from './dlc-paradigm.mjs';
+export {
+  MAX_REDIRECTS, BLOCKED_DLC_EXTENSIONS, ENGINE_DLC_ALLOWED_EXTENSIONS, TRUSTED_DLC_HOSTS,
+} from './dlc-zip.mjs';
+export {
+  MAX_DLC_ZIP_BYTES, MAX_DLC_MANIFEST_BYTES, DLC_PACK_ID_RE, SHA256_HEX_RE,
   isTrustedDlcUrl, validateZipEntryPath, parseSafeZipBuffer, validateDlcPackManifest,
 };
 
@@ -33,7 +40,6 @@ export const CLASSIC_THEME_MANIFEST = Object.freeze({
   id: 'classic', kind: 'theme', name: 'Obsidian Classic', version: '1.0.0', minPrismVersion: '1.0.9', license: 'GPL-3.0-only', builtin: true,
   capabilities: Object.freeze({ palette: true, lightPreset: true, darkAura: true, accentTone: true, cornerStyle: true, logoInk: true }),
 });
-const LOCAL_BRIDGE_RECEIPT = 'Local WebEngine bridge mode.\n';
 const LOCAL_BRIDGE_RECEIPT_SHA256 = crypto.createHash('sha256').update(LOCAL_BRIDGE_RECEIPT).digest('hex');
 export const WALLPAPER_SCENE_ENGINE_PACK = Object.freeze({
   compat: Object.freeze({ platforms: Object.freeze(['win32']), arch: Object.freeze(['x64']) }),
@@ -149,6 +155,7 @@ export function verifyDlcPackage(packId, opts = {}) {
   if (!targetDir) {
     return { ok: false, installed: false, corrupted: false, status: 'not_installed', code: 'dlc_not_installed', error: 'dlc_not_installed', humanError: humanError('dlc_not_installed', id, opts.locale) };
   }
+  ensureSignedLocalBridgeManifest(targetDir, id);
   return verifyInstalledPackDir(id, targetDir, opts);
 }
 
@@ -212,7 +219,6 @@ export async function deactivateDlcPackage(packId, opts = {}) {
 export function installVerifiedZipBuffer(zipBuf, opts = {}) {
   const validated = prepareDlcZipInstall(zipBuf, opts, {
     parseSafeZipBuffer, validateZipEntryPath, validateDlcPackManifest, sha256Hex,
-    maxBytes: MAX_DLC_UNCOMPRESSED_BYTES, maxFiles: MAX_DLC_FILE_COUNT,
   });
   if (!validated.ok) return validated;
 
@@ -329,7 +335,9 @@ export async function installRemotePack(packId, opts = {}) {
     if (act !== exp) return abt('sha256_mismatch', { expected: exp, actual: act });
     if (can()) return abt('install_cancelled');
     upd('extracting', zBuf.byteLength, fTot, 100);
-    const res = installVerifiedZipBuffer(zBuf, { ...opts, expectedPackId: id, source: 'remote', sha256: act, sha256Verified: true, allowEngineBinaries: pm.kind === 'engine-dlc' || id === WALLPAPER_SCENE_ENGINE_PACK.id });
+    const res = installVerifiedZipBuffer(zBuf, {
+      ...opts, expectedPackId: id, expectedKind: pm.kind ?? null, source: 'remote', sha256: act,
+    });
     if (can()) { try { const { targetDir, exists } = resolveSafePackTarget(getDlcRootDir(opts), id); if (exists) rmTree(targetDir); } catch {} return abt('install_cancelled'); }
     upd(res.ok ? 'done' : 'error', zBuf.byteLength, fTot, 100, res.ok ? '' : (res.error || 'dlc_extract_failed'));
     return res;
@@ -464,16 +472,16 @@ function tryRemovePackOnce(id, opts, key) {
 }
 
 function resolveInstalledPackKind(id, opts) {
-  const registeredKind = DLC_PARADIGM_REGISTRY['engine-dlc'].officialPackIds.includes(id)
-    ? 'engine-dlc' : (id === 'periodic-keyboard-3d' ? 'ui-addon' : null);
+  const registeredKind = OFFICIAL_PACK_KINDS[id]?.kind;
+  if (registeredKind) return registeredKind;
   const installDir = findPackInstallDir(id, opts);
   const file = installDir && manifestPathFor(installDir);
-  if (!file) return registeredKind;
+  if (!file) return null;
   try {
     const manifest = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-    return DLC_PARADIGM_REGISTRY[manifest.kind] ? manifest.kind : registeredKind;
+    return Object.hasOwn(DLC_PARADIGM_REGISTRY, manifest.kind) ? manifest.kind : null;
   } catch {
-    return registeredKind;
+    return null;
   }
 }
 

@@ -329,11 +329,12 @@
       const prevA = ctx.globalAlpha, resA = () => { ctx.globalAlpha = prevA ?? 1; return true; };
       const canS = isFn(ctx.save), canClip = canS && isFn(ctx.clip), canTr = canS && isFn(ctx.translate) && isFn(ctx.restore);
       const clipBox = (x, y, cw, ch, cr, drawFn) => { ctx.save(); strokeRR(ctx, x, y, cw, ch, cr); ctx.clip(); drawFn(); ctx.restore(); };
-      const strokeRad = (slot, key, tx, ty, rad, lw, al, mk) => {
+      const strokeRad = (slot, key, tx, ty, rad, lw, al, mk, ex) => {
         const g = canTr ? cGrad(e, slot, key, () => mk(0, 0, rad)) : mk(tx, ty, rad), dx = canTr ? tx : 0, dy = canTr ? ty : 0;
         if (canTr) { ctx.save(); ctx.translate(tx, ty); }
-        ctx.globalAlpha = al; strokeRR(ctx, inset - dx, inset - dy, rw, rh, rr);
-        ctx.lineWidth = lw; ctx.strokeStyle = g; ctx.stroke();
+        strokeRR(ctx, inset - dx, inset - dy, rw, rh, rr);
+        ctx.globalAlpha = al; ctx.lineWidth = lw; ctx.strokeStyle = g; ctx.stroke();
+        if (ex) ex();
         if (canTr) ctx.restore();
       };
 
@@ -377,10 +378,11 @@
           }
           if (canS && isFn(ctx.createLinearGradient)) {
             const z0 = rz('0,0,0');
-            const mkG = cGrad(e, isRT ? 'mkt' : 'mk', `${h}`, () =>
-              addS(ctx.createLinearGradient(0, isRT ? 0 : h, 0, isRT ? h : 0), [0, 'rgba(0,0,0,1)', .22, 'rgba(0,0,0,.68)', .48, z0, 1, z0])
+            ctx.save(); ctx.globalCompositeOperation = 'destination-in'; ctx.globalAlpha = 1;
+            ctx.fillStyle = cGrad(e, isRT ? 'mkt' : 'mk', `${h}`, () =>
+              addS(ctx.createLinearGradient(0, isRT ? 0 : h, 0, isRT ? h : 0), [0, '#000', .22, 'rgba(0,0,0,.68)', .48, z0, 1, z0])
             );
-            ctx.save(); ctx.globalCompositeOperation = 'destination-in'; ctx.globalAlpha = 1; ctx.fillStyle = mkG; ctx.fillRect(0, 0, w, h); ctx.restore();
+            ctx.fillRect(0, 0, w, h); ctx.restore();
           }
         }
         return resA();
@@ -388,18 +390,22 @@
 
       const nmA = dark ? effA : mn(.40, effA * .36);
       if (dark && wpSpec) {
-        const grW = gr * 1.16, crR = gr * .54, bgR = gr * .34, gkW = `${grW}|${tkK}`;
-        const strokeCore = (slot, key, rad, lw, al, mk) => strokeRad(slot, key, gx, gy, rad, lw * dpr, mn(1, al), mk);
+        const grW = gr * 1.16, crR = gr * .54, bgR = gr * .34;
         if (canTr && canClip && isFn(ctx.fillRect)) {
           clipBox(inset, inset, rw, rh, rr, () => {
             ctx.translate(gx, gy);
-            ctx.fillStyle = cGrad(e, 'nmf', `${bgR}|${nmA.toFixed(2)}`, () => radG(ctx, 0, 0, bgR, [0, rg(W, .11 * nmA), .55, rg(W, .03 * nmA), 1, W0]));
+            ctx.globalAlpha = nmA;
+            ctx.fillStyle = cGrad(e, 'nmf', `${bgR}`, () => radG(ctx, 0, 0, bgR, [0, rW('.11'), .55, rW('.03'), 1, W0]));
             ctx.fillRect(-bgR, -bgR, bgR * 2, bgR * 2);
           });
         }
-        strokeCore('nm', gkW, grW, 4.2, nmA * .42, mkPal);
-        strokeCore('nm', gkW, grW, 1.85, nmA * 1.05, mkPal);
-        strokeCore('nmc', `${crR}`, crR, 1.15, nmA, (x, y, rad) => radG(ctx, x, y, rad, [0, W98, .26, 'rgba(250,253,255,.88)', .58, rW('.30'), 1, W0]));
+        const mkC = (x, y, r) => radG(ctx, x, y, r, [0, W98, .26, 'rgba(250,253,255,.88)', .58, rW('.30'), 1, W0]);
+        const st2 = (lw, a) => { ctx.lineWidth = lw * dpr; ctx.globalAlpha = a; ctx.stroke(); };
+        strokeRad('nm', `${grW}|${tkK}`, gx, gy, grW, 4.2 * dpr, mn(1, nmA * .42), mkPal, () => {
+          st2(1.85, mn(1, nmA * 1.05));
+          ctx.strokeStyle = canTr ? cGrad(e, 'nmc', `${crR}`, () => mkC(0, 0, crR)) : mkC(gx, gy, crR);
+          st2(1.15, nmA);
+        });
       } else strokeRad('nm', `${gr}|${tkK}`, gx, gy, gr, (dark ? 1.45 : 1.15) * dpr, nmA, mkPal);
       return resA();
     };
@@ -602,13 +608,7 @@
 
     const SB_SEL = 'aside,[data-testid="sidebar-split"]>div:first-child,[data-testid="conversation-row-sidebar"],[data-testid="project-header"],[data-hover-card-popup]';
     let sbT = null, sbR = false, sbAt = 0;
-    const inSb = (t, now) => {
-      if (t && t === sbT && now - sbAt < 120) return sbR;
-      let res = false;
-      try { res = !!t?.closest?.(SB_SEL); } catch { res = false; }
-      sbT = t || null; sbR = res; sbAt = now;
-      return res;
-    };
+    const inSb = (t, now) => (t && t === sbT && now - sbAt < 120) ? sbR : (sbT = t || null, sbAt = now, sbR = !!T(() => t?.closest?.(SB_SEL)));
 
     const onPointerMove = (ev) => {
       if (isDestroyed() || isWB()) return;
@@ -659,10 +659,10 @@
     readWpSpec();
     bindEv('addEventListener');
 
+    const clrSb = () => { sbT = null; sbAt = 0; }, rstD = () => { pDirty = true; rectAt = 0; };
     const invalidateMetrics = () => {
-      pDirty = true; rectAt = 0; rstBr(); readWpSpec();
-      if (isDestroyed()) return;
-      runGuardedMut(() => { prOrp(); if (isH()) hidRim(); else if (!isRimOn()) offRim(); else wake(); });
+      rstD(); rstBr(); readWpSpec();
+      if (!isDestroyed()) runGuardedMut(() => { prOrp(); if (isH()) hidRim(); else if (!isRimOn()) offRim(); else wake(); });
     };
 
     const offOrHide = () => (isH() ? (hidRim(), 1) : !isRimOn() ? (runGuardedMut(() => { prOrp(0); offRim(); }), 1) : 0);
@@ -672,51 +672,44 @@
       return n;
     };
     const mountNewBoxes = () => {
-      pDirty = true; rectAt = 0;
+      rstD();
       if (isDestroyed() || offOrHide()) return;
       runGuardedMut(() => {
-        prOrp(0);
-        mountMissing();
+        prOrp(0); mountMissing();
         if (!isWB() && !dragOff() && (ptrIn() || hasLitRim())) { drawAt = 0; schedRaf(); }
       });
     };
 
     const rescanNow = () => {
-      pDirty = true; rectAt = 0; sbT = null; sbAt = 0; readWpSpec();
+      rstD(); clrSb(); readWpSpec();
       if (isDestroyed() || offOrHide()) return;
       const now = pNow();
-      rfBox(now, ptrIn());
-      rectAt = ptrIn() ? now : 0;
-      wake();
+      rfBox(now, ptrIn()); rectAt = ptrIn() ? now : 0; wake();
     };
 
     const markDirty = (deferRaf) => {
-      pDirty = true; sbT = null; sbAt = 0; rstBr();
+      pDirty = true; clrSb(); rstBr();
       if (isDestroyed()) return;
       if (deferRaf && prismRaf) { clrRaf(); schedRaf(); }
       syncSp(0);
       runGuardedMut(() => {
         prOrp(0);
         if (!isRimOn()) return offRim();
-        if (!deferRaf && canDraw() && mountMissing()) { rectAt = 0; drawAt = 0; schedRaf(); }
+        if (!deferRaf && canDraw() && mountMissing()) { rectAt = drawAt = 0; schedRaf(); }
       });
     };
 
-    const syncRimHook = alive(() => rescanNow());
+    const syncRimHook = alive(rescanNow);
     const setSyncHook = (on) => {
       const w = winOf();
-      for (const t of w && w !== G ? [G, w] : [G]) {
-        if (on) T(() => { t.__agPrismRimSync = syncRimHook; });
-        else if (t.__agPrismRimSync === syncRimHook) T(() => { delete t.__agPrismRimSync; });
-      }
+      for (const t of w && w !== G ? [G, w] : [G]) T(() => { if (on) t.__agPrismRimSync = syncRimHook; else if (t.__agPrismRimSync === syncRimHook) delete t.__agPrismRimSync; });
     };
-    setSyncHook(true);
+    setSyncHook(1);
 
     const discObs = (o) => { if (o) T(() => o.disconnect()); return null; };
     const teardown = () => {
-      setSyncHook(false);
-      clrRaf(); emitComp(null); bindEv('removeEventListener'); shrinkRims(1); trkCvs.clear();
-      sbT = null; sbAt = 0; rectAt = 0;
+      setSyncHook(0); clrRaf(); emitComp(null); bindEv('removeEventListener'); shrinkRims(1); trkCvs.clear();
+      clrSb(); rectAt = 0;
       clrOffs(szOffs); boxRo = discObs(boxRo); obsSet.clear();
       clrOffs(visOffs); spIoI = discObs(spIoI); spObs.clear(); spVis.clear();
       for (const s of spOn) T(() => { ra(s, PB); ra(s, PM); });
@@ -727,7 +720,7 @@
         qsa(CV_S).forEach?.((n) => n.remove?.());
         qsa(`[${CV_A}]`).forEach?.((e) => ra(e, CV_A));
       }
-      pBoxes = []; orchE = null; wpSpec = null; wpSig = '';
+      pBoxes = []; orchE = wpSpec = null; wpSig = '';
     };
 
     return {

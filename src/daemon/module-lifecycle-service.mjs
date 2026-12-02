@@ -31,6 +31,7 @@ const DLC_PARENTS = Object.freeze({
 });
 const moduleUndos = new Map();
 const MODULE_UNDO_MS = 20_000;
+const MAX_UNDO_ENTRIES = 24;
 
 const SENSITIVE_KEY_RE = /(?:key|token|secret|password|auth)/i;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -139,7 +140,8 @@ function dlcStatus(id, cfg, memoryStore, installedDlcs) {
   const parentModule = DLC_PARENTS[id];
   const pack = installedDlcs?.find((item) => item?.id === id && item.installed !== false);
   const installed = Boolean(pack);
-  const sleeping = installed && Boolean(memoryStore.sleepingDlcs[id]);
+  const sleeping = installed && (Boolean(memoryStore.sleepingDlcs[id]) ||
+    (parentModule === 'periodicModelPicker' && !moduleEnabled(parentModule, cfg)));
   const parentActive = moduleEnabled(parentModule, cfg) &&
     (parentModule !== 'periodicModelPicker' || cfg.periodicModelPicker === 'keyboard3d');
   return {
@@ -154,7 +156,7 @@ function dlcStatus(id, cfg, memoryStore, installedDlcs) {
 }
 
 export function getModulesCatalog(baseDir, currentCfg = null, opts = {}) {
-  const { root, snapshotsDir, memoryPath } = resolveDirs(baseDir, opts);
+  const { root, configDir, snapshotsDir, memoryPath } = resolveDirs(baseDir, opts);
   const cfg = readMainConfig(root, currentCfg);
   const memoryStore = readModuleMemory(root, snapshotsDir, memoryPath);
   return [...ALLOWED_DOCK_MODULES, ...Object.keys(EMBEDDED_MODULES)].map((id) => {
@@ -170,25 +172,35 @@ export function getModulesCatalog(baseDir, currentCfg = null, opts = {}) {
       tags: embedded ? [...embedded.tags] : [id === 'ai' ? 'pure-css' : 'canvas-gpu'],
       runtimeBytesLabel: enabled ? '' : '0 B',
       attachedDlcs,
+      ...getModuleCacheStats(id, root, configDir),
     };
   });
 }
 
-function writeLifecycleState(root, memoryPath, memoryStore, nextCfg, sidecarWrites = []) {
+function writeLifecycleState(root, memoryPath, memoryStore, nextCfg, sidecarWrites = [], finish) {
   fs.mkdirSync(path.dirname(memoryPath), { recursive: true, mode: 0o700 });
   const entries = [...sidecarWrites, [memoryPath, memoryStore], [path.join(root, 'config.json'), nextCfg]];
   const rollback = [];
   try {
     for (const [filePath, value] of entries) {
       const stat = assertNotSymlinkSync(filePath);
-      const previous = stat ? fs.readFileSync(filePath, 'utf8') : null;
+      const previous = stat ? fs.readFileSync(filePath) : null;
       writeJsonSafeSync(filePath, value, path.basename(filePath));
       rollback.push([filePath, previous]);
     }
+    finish?.();
   } catch (error) {
+    const rollbackErrors = [];
     for (const [filePath, previous] of rollback.reverse()) {
-      if (previous === null) fs.unlinkSync(filePath);
-      else writeFileAtomicSync(filePath, previous, { mode: 0o600 });
+      try {
+        if (previous === null) fs.unlinkSync(filePath);
+        else writeFileAtomicSync(filePath, previous, { mode: 0o600 });
+      } catch (rollbackError) {
+        rollbackErrors.push(rollbackError);
+      }
+    }
+    if (rollbackErrors.length) {
+      throw new AggregateError([error, ...rollbackErrors], 'Module lifecycle rollback failed');
     }
     throw error;
   }
@@ -211,14 +223,20 @@ function rememberUndo(root, moduleId, cfg, memoryStore, sidecarWrites) {
 
 function clearModuleUndo(root, moduleId) {
   for (const [token, prior] of moduleUndos) {
-    if (prior.root === root && prior.moduleId === moduleId) moduleUndos.delete(token);
+    if (prior.root === root && prior.moduleId === moduleId) deleteModuleUndo(token);
   }
+}
+
+function deleteModuleUndo(token) {
+  clearTimeout(moduleUndos.get(token)?.timer);
+  moduleUndos.delete(token);
 }
 
 function publishUndo(undo) {
   clearModuleUndo(undo.root, undo.moduleId);
+  if (moduleUndos.size >= MAX_UNDO_ENTRIES) deleteModuleUndo(moduleUndos.keys().next().value);
+  undo.timer = setTimeout(() => deleteModuleUndo(undo.token), MODULE_UNDO_MS).unref();
   moduleUndos.set(undo.token, undo);
-  setTimeout(() => moduleUndos.delete(undo.token), MODULE_UNDO_MS).unref();
 }
 
 function stripSecretsShallow(obj) {
@@ -276,8 +294,8 @@ function removeCacheTargetSafe(rootDir, targetPath) {
   return false;
 }
 
-function clearModuleCaches(moduleId, root, configDir) {
-  const cleared = [];
+function moduleCacheTargets(moduleId, root, configDir) {
+  const targets = new Map();
   const searchRoots = configDir !== root ? [root, configDir] : [root];
   const relByModule = {
     // 严格只清缩略图与 .cache，绝不删用户 wallpapers 原图或任何 Steam 目录
@@ -289,19 +307,51 @@ function clearModuleCaches(moduleId, root, configDir) {
   for (const dir of dirs) {
     for (const rel of relByModule[moduleId] || []) {
       const target = path.join(dir, rel);
-      if (removeCacheTargetSafe(dir, target)) cleared.push(target);
+      targets.set(target, dir);
     }
   }
   if (moduleId === 'wallpaper' && configDir !== root) {
     const cfgSceneCache = path.join(configDir, '.cache', 'scene');
-    if (removeCacheTargetSafe(configDir, cfgSceneCache)) cleared.push(cfgSceneCache);
+    targets.set(cfgSceneCache, configDir);
+  }
+  return targets;
+}
+
+function getModuleCacheStats(moduleId, root, configDir) {
+  const pending = [...moduleCacheTargets(moduleId, root, configDir).keys()];
+  const visited = new Set();
+  let cacheSizeBytes = 0;
+  let cacheFiles = 0;
+  while (pending.length) {
+    const target = pending.pop();
+    if (visited.has(target) || hasSymlinkSegment(path.parse(target).root, target)) continue;
+    visited.add(target);
+    try {
+      const stat = fs.lstatSync(target);
+      if (stat.isDirectory()) {
+        for (const child of fs.readdirSync(target)) pending.push(path.join(target, child));
+      } else if (stat.isFile()) {
+        cacheSizeBytes += stat.size;
+        cacheFiles += 1;
+      }
+    } catch {}
+  }
+  return { cacheSizeBytes, cacheFiles };
+}
+
+function clearModuleCaches(moduleId, root, configDir) {
+  const cleared = [];
+  for (const [target, dir] of moduleCacheTargets(moduleId, root, configDir)) {
+    if (removeCacheTargetSafe(dir, target)) cleared.push(target);
   }
   return cleared;
 }
 
-function clearProfileApiKeysInFile(filePath) {
-  const parsed = readJsonSafeSync(filePath, path.basename(filePath));
-  if (!parsed) return false;
+function profileApiKeyRemoval(filePath) {
+  const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw makeModuleError('config_write_failed', 'Invalid API key store');
+  }
   let touched = false;
   if (Array.isArray(parsed.profiles)) {
     for (const prof of parsed.profiles) {
@@ -318,10 +368,7 @@ function clearProfileApiKeysInFile(filePath) {
     parsed.apiKey = '';
     touched = true;
   }
-  if (touched) {
-    writeJsonSafeSync(filePath, parsed, path.basename(filePath));
-  }
-  return touched;
+  return touched ? parsed : null;
 }
 
 /** 停用指定专享模块：先落盘快照与记忆，再关停开关、写入 hiddenDockTabs 并按选项隔离清理缓存/密钥。 */
@@ -386,34 +433,40 @@ export function disableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
       memoryStore.sleepingDlcs[dlcId] ??= { parentModule, prevEnabled: true, sleepingAt: new Date().toISOString() };
     }
   }
-  writeLifecycleState(root, memoryPath, memoryStore, nextCfg, sidecarWrites);
-  publishUndo(undo);
-
-  const clearedCaches = opts?.clearCache === true ? clearModuleCaches(id, root, configDir) : [];
-
-  let apiKeysCleared = false;
+  const cacheStats = getModuleCacheStats(id, root, configDir);
+  const keyWrites = [];
+  let resetProfiles;
   if (id === 'ai' && opts?.clearApiKeys === true) {
     for (const fileName of ['llm-profiles.json', 'obsidian-prism-thought.json']) {
       for (const filePath of findSidecarFiles(sidecarRoots, fileName)) {
-        if (clearProfileApiKeysInFile(filePath)) apiKeysCleared = true;
+        const updated = profileApiKeyRemoval(filePath);
+        if (updated) keyWrites.push([filePath, updated]);
       }
     }
     if (typeof opts.resetProfiles === 'function') {
-      opts.resetProfiles({ baseDir: root, configDir });
-      apiKeysCleared = true;
+      resetProfiles = () => {
+        const result = opts.resetProfiles({ baseDir: root, configDir });
+        if (result?.ok === false || result === false) {
+          throw makeModuleError('config_write_failed', 'API key cleanup failed');
+        }
+      };
     }
   }
+  writeLifecycleState(root, memoryPath, memoryStore, nextCfg, [...sidecarWrites, ...keyWrites], resetProfiles);
+  publishUndo(undo);
+  const clearedCaches = opts?.clearCache === true ? clearModuleCaches(id, root, configDir) : [];
 
   return {
     ok: true,
     moduleId: id,
     config: nextCfg,
     snapshotId: snapshot.id,
-    memory: memoryStore.modules[id],
+    memory: { ...memoryStore.modules[id], ...cacheStats },
     undoToken: undo.token,
     cacheCleared: opts?.clearCache === true,
     clearedCaches,
-    apiKeysCleared,
+    ...cacheStats,
+    apiKeysCleared: keyWrites.length > 0 || Boolean(resetProfiles),
   };
 }
 
@@ -567,7 +620,7 @@ export function undoModuleDisable(baseDir, undoToken, currentCfg = null, opts = 
     sidecarWrites.push([filePath, sidecar]);
   }
   writeLifecycleState(root, memoryPath, memoryStore, nextCfg, sidecarWrites);
-  moduleUndos.delete(undoToken);
+  deleteModuleUndo(undoToken);
   return { ok: true, moduleId, enabled: moduleEnabled(moduleId, nextCfg), config: nextCfg };
 }
 

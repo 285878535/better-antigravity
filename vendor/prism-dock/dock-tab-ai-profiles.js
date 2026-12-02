@@ -57,14 +57,21 @@ function buildDraftEditor(d,c,ex0,opts={}){
   const exMask=ex?.hasApiKey?maskApiKey(ex.apiKey||'****'):'',kHint=tr(c,'dock.ai.keepKeyPh');
   const kIp=el(d,'input','dock-input','',{type:'password',autocomplete:'off','data-dock-field':'apiKey',placeholder:isEd?(exMask?`${exMask} - ${kHint}`:kHint):'sk-...'});
   const kMask=el(d,'span','dock-badge-key dock-mono',exMask||tr(c,'dock.ai.noKey'),{'data-testid':'prism-ai-key-mask'});
-  const syK=()=>{const v=stripZeroWidth(kIp.value);kMask.textContent=v?maskApiKey(v):(exMask||tr(c,'dock.ai.noKey'));};
-  kIp.addEventListener('input',()=>{dr.apiKey=kIp.value;syK();syD();});bindSan(kIp,0,(v)=>{dr.apiKey=v;syK();syD();});
-
   const eyeB=el(d,'button','dock-btn dock-btn-sm',tr(c,'aiShowKey'),{type:'button','data-dock-action':'toggle-key-visibility','aria-pressed':'false'});
   eyeB.addEventListener('click',()=>{kVis=!kVis;kIp.type=kVis?'text':'password';kIp.setAttribute('type',kIp.type);eyeB.setAttribute('aria-pressed',kVis?'true':'false');eyeB.textContent=tr(c,kVis?'aiHideKey':'aiShowKey');});
   const cpB=el(d,'button','dock-btn dock-btn-sm',tr(c,'aiCopyKey'),{type:'button','data-dock-action':'copy-api-key'});
+  const syK=()=>{
+    const v=stripZeroWidth(kIp.value),hasPlain=Boolean(v);
+    kMask.textContent=hasPlain?maskApiKey(v):(exMask||tr(c,'dock.ai.noKey'));
+    cpB.disabled=!hasPlain;
+    const tip=hasPlain?tr(c,'aiCopyKey'):tr(c,'aiCopyNewKeyOnly');
+    cpB.setAttribute('title',tip);cpB.setAttribute('aria-label',tip);
+  };
+  syK();
+  kIp.addEventListener('input',()=>{dr.apiKey=kIp.value;syK();syD();});bindSan(kIp,0,(v)=>{dr.apiKey=v;syK();syD();});
   cpB.addEventListener('click',async()=>{
-    const v=stripZeroWidth(kIp.value)||(ex?.apiKey||'');if(!v)return;
+    const v=stripZeroWidth(kIp.value);
+    if(!v){c?.toast?.(tr(c,'aiCopyNewKeyOnly'),'warn');return;}
     try{const cl=c?.win?.navigator?.clipboard||(typeof navigator!=='undefined'?navigator.clipboard:null);if(Fn(cl?.writeText))await cl.writeText(v);}catch{}
     cpB.textContent='\u2713 '+tr(c,'aiCopied');cpB.classList?.add?.('is-copied');
     if(cpT)clearTimeout(cpT);cpT=setTimeout(()=>{cpT=null;cpB.textContent=tr(c,'aiCopyKey');cpB.classList?.remove?.('is-copied');},1500);
@@ -109,26 +116,43 @@ function buildDraftEditor(d,c,ex0,opts={}){
   const savB=el(d,'button','dock-btn dock-btn-primary',tr(c,'aiValidateSave'),{type:'button','data-dock-action':'llm-validate-and-save'});
   const canB=el(d,'button','dock-btn',tr(c,'dock.common.cancel'),{type:'button','data-dock-action':'llm-cancel-editor'});
   const unreg=Fn(c?.registerDirtyGuard)?c.registerDirtyGuard('ai',()=>isDirty()):()=>{};
-  const dropG=()=>{try{unreg?.();}catch{}};
+  let unTabCln=null;
+  const dropG=()=>{try{unreg?.();}catch{}if(unTabCln){try{unTabCln();}catch{}unTabCln=null;}};
+  const dispose=()=>{clsd=1;dropG();if(cpT){clearTimeout(cpT);cpT=null;}};
+  if(!opts.inModal&&Fn(c?.onTabCleanup))unTabCln=c.onTabCleanup(dispose);
+
+  const dBar=el(d,'div','dock-dirty-confirm-bar','',{role:'alert','data-testid':'prism-ai-modal-dirty-confirm',hidden:true});
+  dBar.hidden=true;
+  const hideDBar=()=>{dBar.hidden=true;dBar.setAttribute('hidden','');};
+  const showDBar=()=>{dBar.hidden=false;dBar.removeAttribute('hidden');};
 
   const doSave=async()=>{
-    if(sav)return false;const d0=snap();clr(errH);
+    if(sav)return false;const d0=snap();clr(errH);hideDBar();
     if(!d0.name){putErr(d,errH,c,{humanError:{code:'config_write_failed',what:tr(c,'dock.ai.errNameRequired'),why:'',action:''}});return false;}
     if(!d0.baseUrl){putErr(d,errH,c,{humanError:{code:'invalid_url',what:tr(c,'dock.ai.errUrlRequired'),why:'',action:'',actionId:'review-url'}});return false;}
     sav=1;savB.disabled=true;savB.textContent=tr(c,'aiValidating');
     try{
       const r=await callD(c,'llm-validate-and-save',{profile:d0});
       if(!r||r.ok===false){putErr(d,errH,c,r||{code:'network_unreachable'},doSave);return false;}
-      clsd=1;dropG();if(cpT){clearTimeout(cpT);cpT=null;}
+      dispose();
       const cr=Fn(opts.onSaved)?await Promise.resolve(opts.onSaved(r,r.profile)).catch(()=>null):null;
       opts.onClose?.();if(!cr?.toastHandled)c?.toast?.(tr(c,'dock.ai.profileSaved'),'ok');return true;
     }catch(e){putErr(d,errH,c,e||{code:'network_unreachable'},doSave);return false;}
     finally{sav=0;if(!clsd){savB.disabled=false;savB.textContent=tr(c,'aiValidateSave');}}
   };
+  const dSaveB=el(d,'button','dock-btn dock-btn-sm dock-btn-primary',tr(c,'aiSaveAndLeave'),{type:'button','data-dock-action':'dirty-save-leave'});
+  const dDiscB=el(d,'button','dock-btn dock-btn-sm dock-btn-danger',tr(c,'dirtyLeaveDiscard'),{type:'button','data-dock-action':'dirty-discard-leave'});
+  const dStayB=el(d,'button','dock-btn dock-btn-sm',tr(c,'dirtyLeaveStay'),{type:'button','data-dock-action':'dirty-stay'});
+  dSaveB.addEventListener('click',()=>{void doSave();});
+  dDiscB.addEventListener('click',()=>{dispose();opts.onClose?.();});
+  dStayB.addEventListener('click',hideDBar);
+  add(dBar,[el(d,'span','dock-dirty-confirm-text',tr(c,'dirtyLeaveDesc')),add(el(d,'div','dock-btn-row'),[dSaveB,dDiscB,dStayB])]);
+
   const askClose=()=>{
-    if(!isDirty()){clsd=1;dropG();opts.onClose?.();return;}
-    if(Fn(c?.openModal))c.openModal({title:tr(c,'dirtyLeaveTitle'),body:tr(c,'dirtyLeaveDesc'),actions:[{label:tr(c,'dirtyLeaveStay'),onClick:(cl)=>cl?.()},{label:tr(c,'dirtyLeaveDiscard'),danger:true,onClick:(cl)=>{clsd=1;dropG();cl?.();opts.onClose?.();}},{label:tr(c,'aiSaveAndLeave'),primary:true,onClick:async(cl)=>{const ok=await doSave();if(ok)cl?.();return ok;}}]});
-    else{clsd=1;dropG();opts.onClose?.();}
+    if(!isDirty()){dispose();opts.onClose?.();return;}
+    if(opts.inModal){showDBar();return;}
+    if(Fn(c?.openModal))c.openModal({title:tr(c,'dirtyLeaveTitle'),body:tr(c,'dirtyLeaveDesc'),actions:[{label:tr(c,'dirtyLeaveStay'),onClick:(cl)=>cl?.()},{label:tr(c,'dirtyLeaveDiscard'),danger:true,onClick:(cl)=>{dispose();cl?.();opts.onClose?.();}},{label:tr(c,'aiSaveAndLeave'),primary:true,onClick:async(cl)=>{const ok=await doSave();if(ok)cl?.();return ok;}}]});
+    else{dispose();opts.onClose?.();}
   };
   savB.addEventListener('click',()=>{void doSave();});canB.addEventListener('click',askClose);
 
@@ -139,6 +163,7 @@ function buildDraftEditor(d,c,ex0,opts={}){
     else if(e.key==='Escape'||e.code==='Escape'){e.preventDefault?.();e.stopPropagation?.();askClose();}
   });
   add(form,[
+    dBar,
     add(el(d,'div','dock-unsaved-bar'),[el(d,'strong','',tr(c,isEd?'dock.ai.editProfile':'dock.ai.addProfileModal')),uBadge]),
     fld(d,tr(c,'dock.ai.protocol'),pSel),fld(d,tr(c,'dock.ai.profileName'),nIp),fld(d,tr(c,'dock.ai.baseUrl'),uIp),
     fld(d,tr(c,'dock.ai.apiKey'),kRow,isEd?tr(c,'dock.ai.leaveBlankKeep'):''),
@@ -147,12 +172,12 @@ function buildDraftEditor(d,c,ex0,opts={}){
     add(el(d,'label','dock-check-row'),[prxCb,el(d,'span','',tr(c,'dock.ai.useProxy'))]),
     errH,opts.hideFooter?null:add(el(d,'div','dock-modal-actions'),[canB,savB]),
   ]);
-  return{el:form,isDirty,save:doSave,requestClose:askClose,dispose:()=>{clsd=1;dropG();if(cpT){clearTimeout(cpT);cpT=null;}}};
+  return{el:form,isDirty,save:doSave,requestClose:askClose,dispose};
 }
 
 function openProfileModal(c,ex,onSaved,extra){
   const d=gDoc(extra?.container,c);if(!d)return null;let h=null;
-  const ed=buildDraftEditor(d,c,ex,{hideFooter:true,onSaved,onClose:()=>{try{h?.close?.();}catch{}}});
+  const ed=buildDraftEditor(d,c,ex,{hideFooter:true,inModal:true,onSaved,onClose:()=>{try{h?.close?.();}catch{}}});
   if(Fn(c?.openModal)){
     h=c.openModal({title:tr(c,ex?.id?'dock.ai.editProfile':'dock.ai.addProfileModal'),content:ed.el,body:ed.el,actions:[{label:tr(c,'dock.common.cancel'),onClick:(cl)=>{if(ed.isDirty())ed.requestClose();else{ed.dispose();cl?.();}}},{label:tr(c,'aiValidateSave'),primary:true,onClick:async(cl)=>{const ok=await ed.save();if(ok)cl?.();return ok;}}],onClose:()=>ed.dispose()});
     return h;

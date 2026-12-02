@@ -10,6 +10,7 @@ import {
 } from './media-preset-store.mjs';
 import { createEmptySteamCache, scanSteamWorkshopDir, validateSteamRootPath } from './steam-connector.mjs';
 import { keyMatches } from './media-preset-lifecycle.mjs';
+import { LIGHT_OPTICS_PRESET } from './wallpaper-state-snapshot.mjs';
 
 const WIN_FILTER = 'Wallpapers (*.jpg;*.jpeg;*.png;*.webp;*.gif;*.avif;*.mp4;*.webm)|*.jpg;*.jpeg;*.png;*.webp;*.gif;*.avif;*.mp4;*.webm|Images (*.jpg;*.jpeg;*.png;*.webp;*.gif;*.avif)|*.jpg;*.jpeg;*.png;*.webp;*.gif;*.avif|Videos (*.mp4;*.webm)|*.mp4;*.webm';
 const MAC_SCRIPT = 'POSIX path of (choose file with prompt "Select Wallpaper" of type {"public.jpeg", "public.png", "public.webp", "com.compuserve.gif", "public.avif", "public.mpeg-4", "org.webmproject.webm"})';
@@ -191,13 +192,14 @@ export function createWallpaperActionsHelper(deps) {
   }
 
   function resetOpticsField(payload = {}) {
+    bumpSwitchEpoch();
     return enqueueWrite(() => {
       const slotKey = targetSlotOf(payload);
       const raw = typeof payload.field === 'string' ? payload.field.replace(/^wp\./, '') : '';
       const field = raw === 'opacity' ? 'exposure' : raw.replace(/^advanced\./, '');
       const defaults = sanitizeSlotConfig(DEFAULT_WALLPAPER_CONFIG_V2.slots[slotKey], slotKey);
       if (field === 'dimOverlay' || field === 'convOverlay') {
-        return savePatchUnlocked({ slotKey, [field]: DEFAULT_WALLPAPER_CONFIG_V2[field] });
+        return savePatchUnlocked({ slotKey, [field]: getSmartDefaultPreset(slotKey)[field] });
       }
       let patch;
       if (SLOT_OPTICS.has(field)) {
@@ -247,27 +249,40 @@ export function createWallpaperActionsHelper(deps) {
     });
   }
 
-  function resetMediaPreset(payload = {}, _activeTheme = 'dark') {
+  function resetMediaPreset(payload = {}) {
+    bumpSwitchEpoch();
     return enqueueWrite(() => {
       const nextCfg = sanitizeStoredConfig(getConfig());
-      const reqSlot = 'dark', effSlot = 'dark';
+      const reqSlot = targetSlotOf(payload);
+      const slot = nextCfg.slots[reqSlot];
+      const otherSlot = reqSlot === 'light' ? 'dark' : 'light';
+      const otherKeys = getSlotMediaRecipeKeys(nextCfg.slots[otherSlot], nextCfg, otherSlot);
       const rawKey = typeof payload.mediaKey === 'string' ? payload.mediaKey.trim() : '';
-      let tKey = rawKey;
-      if (rawKey) { if (!isValidMediaPresetKey(rawKey)) return failCfg('invalid-media-key', 'Invalid wallpaper mediaKey', reqSlot); }
-      else tKey = resolveCanonKey(nextCfg.slots[effSlot], nextCfg, effSlot);
-      const purge = tKey ? [tKey] : [], matched = [];
-      for (const k of SLOTS) { const c = getSlotMediaRecipeKeys(nextCfg.slots[k], nextCfg, k); if (tKey && keyMatches(tKey, c)) { matched.push(k); purge.push(...c); } }
+      if (rawKey && !isValidMediaPresetKey(rawKey)) return failCfg('invalid-media-key', 'Invalid wallpaper mediaKey', reqSlot);
+      const tKey = rawKey || resolveCanonKey(slot, nextCfg, reqSlot);
+      const candidates = getSlotMediaRecipeKeys(slot, nextCfg, reqSlot);
+      const matches = keyMatches(tKey, candidates);
+      const purge = (matches ? [tKey, ...candidates] : [tKey])
+        .filter((key) => key && !keyMatches(key, otherKeys));
       const delP = deleteMediaPreset(nextCfg.mediaPresets, purge);
       nextCfg.mediaPresets = delP.mediaPresets;
       let delR = false;
       if (isPlainObject(nextCfg.mediaRecipes)) {
         for (const rk of Object.keys(nextCfg.mediaRecipes)) if (hasOwn(nextCfg.mediaRecipes, rk) && keyMatches(rk, purge)) { delete nextCfg.mediaRecipes[rk]; delR = true; }
       }
-      for (const k of matched) {
-        const def = getSmartDefaultPreset(k);
-        applyPresetToSlotAndConfig(nextCfg.slots[k], nextCfg, def, k, {}, k === effSlot);
-        if (nextCfg.slots[k].advanced) Object.assign(nextCfg.slots[k].advanced, { focalMode: 'auto', depthSandwich: 'auto', selectedSwatchIndex: 0 });
-        if (k === effSlot) { nextCfg.opacity = clampNumber(def.exposure, 0.05, 0.85, nextCfg.opacity, 2); nextCfg.blurPx = def.blurPx; nextCfg.fit = def.fit; }
+      if (matches) {
+        const def = getSmartDefaultPreset(reqSlot);
+        applyPresetToSlotAndConfig(slot, nextCfg, def, reqSlot, {}, reqSlot === 'dark');
+        Object.assign(slot.advanced, { focalMode: 'auto', depthSandwich: 'auto', selectedSwatchIndex: 0 });
+        if (reqSlot === 'light') {
+          nextCfg.mediaPresets[LIGHT_OPTICS_PRESET] = {
+            dimOverlay: def.dimOverlay, convOverlay: def.convOverlay, updatedAt: Date.now(),
+          };
+        } else {
+          nextCfg.opacity = clampNumber(def.exposure, 0.05, 0.85, nextCfg.opacity, 2);
+          nextCfg.blurPx = def.blurPx;
+          nextCfg.fit = def.fit;
+        }
       }
       const wErr = writeOrFail(nextCfg, reqSlot); if (wErr) return wErr;
       setConfig(nextCfg);

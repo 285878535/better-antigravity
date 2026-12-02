@@ -21,11 +21,10 @@
   // 子模块历史命名空间键名 -> dock-i18n 权威键名映射（零重复存盘，9 语实时生效）
   const ka = (p, s) => s.split(' ').map((x) => { const [k, v] = x.split(':'); return [p + k, v]; });
   const KEY_ALIASES = Object.freeze(Object.fromEntries([
-    ...ka('wallpaper.', 'worldCaustics:wpWorldCaustics worldBlinds:wpWorldBlinds worldMica:wpWorldMica worldFacets:wpWorldFacets worldMeridian:wpWorldMeridian subtabGallery:wpSubGallery subtabOptics:wpSubOptics directorMood:wpOpticsMood moodAuto:wpMoodAuto moodEditorial:wpMoodEditorial moodFocus:wpMoodFocus moodImmersive:wpMoodImmersive stage:wpOpticsStage stageMelt:wpStageMelt stageIsland:wpStageIsland stageAperture:wpStageAperture opacity:wpOpacity blurPx:wpBlur dimOverlay:wpDim convOverlay:wpConvOverlay scale:wpScale sat:wpSaturation fit:wpFit fitCover:wpFitCover fitContain:wpFitContain pauseOnBlur:wpPauseBlur'),
-    ...ka('dock.ai.', 'hostBridgeTitle:aiHostBridgeTitle showThinking:aiShowThinking bridgeFallbackHint:aiBridgeFallback openNativeSettings:aiOpenNativeSettings profilesTitle:aiProfilesTitle addProfile:aiProfileAdd addProfileModal:aiProfileAdd noProfiles:aiProfileEmpty profileName:aiProfileName protocol:aiProfileProtocol baseUrl:aiProfileBaseUrl apiKey:aiProfileApiKey leaveBlankKeep:aiProfileApiKeyKeep keepKeyPh:aiProfileApiKeyKeep defaultModel:aiProfileDefaultModel timeoutMs:aiProfileTimeout useProxy:aiProfileUseProxy test:aiProfileTest testing:aiProfileTesting testOk:aiProfileTestOk testFailed:aiProfileTestFail deleteBoundWarn:aiProfileInUseWarn thoughtTranslator:aiThoughtTitle machine:aiThoughtMachine aiMode:aiThoughtLlm thoughtTrigger:aiThoughtTrigger thoughtView:aiThoughtView promptSuggester:aiSuggesterTitle boundProfile:aiBindProfile selectProfile:aiSelectProfile createFirstProfile:aiQuickAddProfile modelOverrideFold:aiModelOverride modelOverridePh:aiModelOverrideHint disableTitle:aiDisableTitle disableDesc:aiDisableDesc disableTab:aiDisableBtn disableConfirm:aiDisableBtn clearCacheOpt:aiDisableClearCache clearKeysOpt:aiDisableClearKeys enablePrompt:aiEnablePrompt disabledHint:aiDisabledHint'),
-    ...ka('dock.sys.', 'subManage:sysSubManage subAbout:sysSubAbout langTitle:sysGrpLang language:sysLanguage hostLoc:sysHostLoc proxyTitle:sysGrpProxy storageTitle:sysGrpStorage autoArchive:sysAutoArchive archiveNow:sysArchiveNow openDir:sysOpenArchiveDir snapshotsTitle:sysSnapshotsTitle createSnapshot:sysSnapshotCreate previewRestore:sysSnapshotRestore previewRestoreTitle:sysSnapshotDiffTitle noSnapshots:sysSnapshotEmpty exportCfg:sysExportConfig importCfg:sysImportConfig resetDefaults:sysResetAll advTitle:sysAdvTitle pollInterval:sysPollInterval modulesTitle:sysModulesTitle coreLocked:sysModuleCoreBadge deps:sysModuleDepsLabel dlcTitle:sysDlcTitle showDlc:sysShowDlc importZip:sysDlcImportZip dlcOfflineQuiet:sysDlcOfflineEmpty aboutTitle:sysAboutTitle checkUpdate:sysCheckUpdate hostSettings:sysOpenNativeSettings ackTitle:sysAckTitle uninstallPlugin:sysUninstallBtn uninstallWarn:sysUninstallConfirm uninstallConfirm:sysUninstallBtn'),
+    ...ka('wallpaper.', 'worldCaustics:wpWorldCaustics worldBlinds:wpWorldBlinds worldMica:wpWorldMica worldFacets:wpWorldFacets worldMeridian:wpWorldMeridian directorMood:wpOpticsMood moodAuto:wpMoodAuto moodEditorial:wpMoodEditorial moodFocus:wpMoodFocus moodImmersive:wpMoodImmersive stage:wpOpticsStage stageMelt:wpStageMelt stageIsland:wpStageIsland stageAperture:wpStageAperture opacity:wpOpacity blurPx:wpBlur dimOverlay:wpDim convOverlay:wpConvOverlay scale:wpScale sat:wpSaturation fit:wpFit fitCover:wpFitCover fitContain:wpFitContain pauseOnBlur:wpPauseBlur'),
+    ...ka('dock.ai.', 'hostBridgeTitle:aiHostBridgeTitle showThinking:aiShowThinking bridgeFallbackHint:aiBridgeFallback openNativeSettings:aiOpenNativeSettings profilesTitle:aiProfilesTitle addProfile:aiProfileAdd addProfileModal:aiProfileAdd noProfiles:aiProfileEmpty profileName:aiProfileName protocol:aiProfileProtocol baseUrl:aiProfileBaseUrl apiKey:aiProfileApiKey leaveBlankKeep:aiProfileApiKeyKeep keepKeyPh:aiProfileApiKeyKeep defaultModel:aiProfileDefaultModel timeoutMs:aiProfileTimeout useProxy:aiProfileUseProxy test:aiProfileTest testing:aiProfileTesting testOk:aiProfileTestOk thoughtTranslator:aiThoughtTitle machine:aiThoughtMachine aiMode:aiThoughtLlm thoughtTrigger:aiThoughtTrigger thoughtView:aiThoughtView promptSuggester:aiSuggesterTitle boundProfile:aiBindProfile selectProfile:aiSelectProfile createFirstProfile:aiQuickAddProfile modelOverrideFold:aiModelOverride modelOverridePh:aiModelOverrideHint disableTab:aiDisableBtn'),
+    ...ka('dock.sys.', 'subManage:sysSubManage langTitle:sysGrpLang language:sysLanguage hostLoc:sysHostLoc proxyTitle:sysGrpProxy storageTitle:sysGrpStorage autoArchive:sysAutoArchive archiveNow:sysArchiveNow openDir:sysOpenArchiveDir snapshotsTitle:sysSnapshotsTitle createSnapshot:sysSnapshotCreate previewRestore:sysSnapshotRestore previewRestoreTitle:sysSnapshotDiffTitle noSnapshots:sysSnapshotEmpty exportCfg:sysExportConfig importCfg:sysImportConfig resetDefaults:sysResetAll advTitle:sysAdvTitle pollInterval:sysPollInterval dlcTitle:sysDlcTitle importZip:sysDlcImportZip aboutTitle:sysAboutTitle checkUpdate:sysCheckUpdate hostSettings:sysOpenNativeSettings ackTitle:sysAckTitle uninstallPlugin:sysUninstallBtn uninstallWarn:sysUninstallConfirm uninstallConfirm:sysUninstallBtn'),
     ...ka('dock.mod.', 'appearance:tabAppearance wallpaper:tabWallpaper workspace:tabWorkspace mascot:tabMascot ai:tabAi system:tabSystem'),
-    ...ka('dock.mascot.', 'disableTitle:masDisableTitle disableBody:masDisableDesc clearCache:masDisableClearCache disableConfirm:masDisableBtn disableSuccess:masDisableOk'),
     ['dock.common.cancel', 'confirmCancel'], ['dock.common.off', 'aiThoughtOff'],
     ['dock.wallpaper.disablePrompt', 'wpDisableDesc'], ['dock.wallpaper.disableFail', 'statusOffline'],
     ['dock.system.firstRunHint', 'sysFirstRunHint'], ['dock.system.about.firstRunHint', 'sysFirstRunHint'],
@@ -141,9 +140,9 @@
       const can = () => fin(false, true), cls = (ok = true) => fin(!!ok, false);
       cFn = can; activeModals.set(ly, can);
       const eb = e('div', { class: 'dock-modal-error dock-inline-status is-err', role: 'alert', hidden: true });
-      const sE = (m) => { eb.textContent = String(m || 'Action failed'); eb.hidden = false; }, cE = () => { eb.textContent = ''; eb.hidden = true; };
+      const sE = (m) => { const he = formatClientHumanError(m, cfg.state || {}, cfg.doc || ly.ownerDocument, cfg.win); eb.textContent = he.message || he.what || t('er.gen.w'); eb.hidden = false; }, cE = () => { eb.textContent = ''; eb.hidden = true; };
       let card;
-      if (isFn(raw)) { card = e('div', { class: 'dock-modal-card', role: 'dialog', 'aria-modal': 'true' }); try { raw(card, cls); } catch (err) { sE(err?.message || err); card.appendChild(eb); } }
+      if (isFn(raw)) { card = e('div', { class: 'dock-modal-card', role: 'dialog', 'aria-modal': 'true' }); try { raw(card, cls); } catch (err) { sE(err); card.appendChild(eb); } }
       else {
         const bd0 = o.content?.nodeType ? o.content : e('div', { class: 'dock-modal-body' }, String(o.body || '')), ar = e('div', { class: 'dock-modal-actions' });
         if (Array.isArray(o.actions) && o.actions.length) {
@@ -154,7 +153,7 @@
               if (dn || bs) return;
               if (!isFn(ac.onClick)) { const p = v === 'primary' || v === 'danger'; fin(p, !p); return; }
               bs = 1; sd(true); cE();
-              try { if (await ac.onClick(cls) === false) return; } catch (err) { sE(err?.message || err); } finally { bs = 0; if (!dn) sd(false); }
+              try { if (await ac.onClick(cls) === false) return; } catch (err) { sE(err); } finally { bs = 0; if (!dn) sd(false); }
             } }, String(ac.label || ''));
             ab.push(bt); ar.appendChild(bt);
           }
@@ -165,7 +164,7 @@
             if (!isFn(o.onConfirm)) return fin(true, false);
             bs = 1; cE(); okB.disabled = true;
             try { const r = await o.onConfirm(cls); if (dn) return; if (r === false) { bs = 0; okB.disabled = false; return; } fin(true, false); }
-            catch (err) { bs = 0; okB.disabled = false; sE(err?.message || err); }
+            catch (err) { bs = 0; okB.disabled = false; sE(err); }
           } }, o.confirmText || t('confirmOk'));
           ar.appendChild(okB);
         }
@@ -219,7 +218,7 @@
       return { code, what, why, action, actionId, message: p.message || [what, why, action].filter(Boolean).join(' ') };
     }
     const code = inferErrorCode(e), [actionId, bk] = ERR_META[code], t = createTranslator(loc || 'en', { doc, win });
-    const what = t(`er.${bk}.w`, 'Action failed.'), why = t(`er.${bk}.y`, ''), action = t(`er.${bk}.a`, '');
+    const what = t(`er.${bk}.w`), why = t(`er.${bk}.y`, ''), action = t(`er.${bk}.a`, '');
     return { code, what, why, action, actionId, message: [what, why, action].filter(Boolean).join(' ') };
   }
 
@@ -233,7 +232,7 @@
   }
 
   const ACT_LBL = Object.freeze({ 'open-proxy': 'sysProxySummary', 'import-zip': 'sysDlcImportZip', 'open-native-settings': 'sysOpenNativeSettings', 'retry-uninstall': 'errAct.retry' });
-  const getErrorActionLabel = (id, c, doc, win) => (isFn(c?.t) ? c.t : createTranslator(c || 'en', { doc, win }))(ACT_LBL[id] || `errAct.${id}`, 'Retry');
+  const getErrorActionLabel = (id, c, doc, win) => { const tf = isFn(c?.t) ? c.t : createTranslator(c || 'en', { doc, win }); return tf(ACT_LBL[id] || `errAct.${id}`, tf('errAct.retry')); };
 
   function showHumanError(e, o = {}) {
     const c = o?.ctx || null, st = o?.state || c?.state || o?.locale || 'en', d = o?.doc || c?.doc, w = o?.win || c?.win, he = formatClientHumanError(e, st, d, w);
@@ -266,9 +265,11 @@
     } });
     if (solo || isFn(o.onCleanCache)) acts.push({ label: t('toastCleanCache'), onClick: () => {
       if (!isFn(c?.openModal)) return;
-      const sz = formatBytes(o.cacheBytes || r?.memory?.cacheSizeBytes || 0), cnt = Number(o.cacheFiles || r?.memory?.cacheFiles || 0);
-      const sl = sz && cnt > 0 ? `${sz} / ${cnt}` : (sz || (cnt > 0 ? String(cnt) : ''));
-      c.openModal({ title: t('wpDisableClearCache'), body: t('modCleanCacheDesc'), confirmText: sl ? t('modCleanCacheConfirm', { size: sl }) : t('wpDisableClearCache'), cancelText: t('confirmCancel'), danger: true, onConfirm: async () => {
+      const bytes = o.cacheBytes ?? r?.cacheSizeBytes ?? r?.memory?.cacheSizeBytes ?? 0;
+      const cnt = Number(o.cacheFiles ?? r?.cacheFiles ?? r?.memory?.cacheFiles ?? 0);
+      const sz = formatBytes(bytes), sl = sz && cnt > 0 ? `${sz} / ${cnt}` : (sz || (cnt > 0 ? String(cnt) : ''));
+      const modTitle = t('modCleanCacheTitle', { name: lbl });
+      c.openModal({ title: modTitle, body: t('modCleanCacheDesc'), confirmText: sl ? t('modCleanCacheConfirm', { size: sl }) : modTitle, cancelText: t('confirmCancel'), danger: true, onConfirm: async () => {
         const cr = isFn(o.onCleanCache) ? await o.onCleanCache() : await cd('module-disable', { moduleId: id, clearCache: true });
         if (cr && cr.ok !== false) { c?.toast?.(t('modCacheCleared'), 'ok'); return true; }
         showHumanError(cr || { error: 'unknown_error' }, { ctx: c }); return false;

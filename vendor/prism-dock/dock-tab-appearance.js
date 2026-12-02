@@ -4,7 +4,7 @@ if(!G)return;
 const CC=Object.freeze({palette:true,lightPreset:true,darkAura:true,accentTone:true,cornerStyle:true,logoInk:true});
 const DF=Object.freeze({themeOverride:'auto',themeId:'classic',palette:'obsidian',darkAuraStyle:'prism',darkAura:'balanced',lightPreset:'crystal',accentTone:'follow',ambientIntensity:'100',cornerStyle:'balanced',logoInk:'accent',chatFont:'default',chatFontCustom:'',codeFont:'default',codeFontCustom:'',homeLayout:'studio',homeGlow:true,homeRipple:true,convRipple:'off',motionLevel:'ultra',performanceMode:'balanced',targetFps:'180',codeLigatures:false,ignoreReducedMotion:false});
 const LG=Object.freeze({palette:{claude:'warm'},performanceMode:{auto:'balanced',eco:'performance'}});
-const C={mt:'',m:null,mp:'',dl:0,dp:0,packs:[]};
+const C={mt:'',m:null,mp:'',dl:0,dp:0,ep:-1,packs:[]};
 const tx=(x,k,fb)=>{if(typeof x?.t==='function'){try{const r=x.t(k);if(typeof r==='string'&&r.trim()&&r!==k)return r;}catch{}}return fb||k;};
 const clr=(e)=>{if(e)while(e.firstChild)e.removeChild(e.firstChild);};
 const mk=(x,tg,at,ch)=>{const a=at&&typeof at==='object'?at:{},n=typeof x?.el==='function'?x.el(tg,a):null;if(!n)return null;if(a.class&&n.className!==a.class)n.className=a.class;if(Array.isArray(ch))for(const c of ch)if(c&&typeof c==='object')n.appendChild(c);return n;};
@@ -14,8 +14,9 @@ const rTh=(x,c)=>{const o=vO(c,'themeOverride');if(o==='dark'||o==='light')retur
 const gMf=(x,id)=>id==='classic'?{id:'classic',name:'Classic Obsidian',capabilities:{...CC}}:(x?.state?.themeManifest&&(!x.state.themeManifest.id||x.state.themeManifest.id===id)?x.state.themeManifest:(C.m&&C.mt===id?C.m:{id,name:id,capabilities:{...CC}}));
 const hCap=(id,m,k)=>id==='classic'||!m?.capabilities||typeof m.capabilities!=='object'||!Object.prototype.hasOwnProperty.call(m.capabilities,k)||m.capabilities[k]!==false;
 const listTh=(x,cur)=>{
-  const ls=[{id:'classic',value:'classic',label:tx(x,'appThemeClassic')}],seen=new Set(['classic','lithos-demo']),dl=x?.state?.dlcState||x?.state?.dlc;
-  for(const p of[...(dl?.installed||[]),...(dl?.packs||[]),...C.packs]){const id=typeof p?.id==='string'?p.id.trim():'';if(!id||seen.has(id)||(p.kind&&p.kind!=='theme')||p.installed===false)continue;seen.add(id);ls.push({id,value:id,label:(typeof p.name==='string'&&p.name.trim())?p.name.trim():id});}
+  const ls=[{id:'classic',value:'classic',label:tx(x,'appThemeClassic')}],seen=new Set(['classic','lithos-demo']),dl=x?.state?.dlcState||x?.state?.dlc,ep=Number(x?.state?.dlcEpoch||0);
+  const src=dl?[...(dl.installed||[]),...(dl.packs||[])]:(C.ep===ep?C.packs:[]);
+  for(const p of src){const id=typeof p?.id==='string'?p.id.trim():'';if(!id||seen.has(id)||p.kind!=='theme'||p.installed===false)continue;seen.add(id);ls.push({id,value:id,label:(typeof p.name==='string'&&p.name.trim())?p.name.trim():id});}
   if(cur&&!seen.has(cur))ls.push({id:cur,value:cur,label:cur});return ls;
 };
 const showTh=(ls)=>Array.isArray(ls)&&ls.filter((x)=>x&&x.id&&x.id!=='lithos-demo').length>1;
@@ -29,11 +30,24 @@ const setTM=(x,v)=>{
   return patch(x,{themeOverride:m});
 };
 const syncA=(x,tid)=>{
-  if(typeof x?.callDock!=='function')return;const st=x.state&&typeof x.state==='object'?x.state:null;
+  if(typeof x?.callDock!=='function')return;const st=x.state&&typeof x.state==='object'?x.state:null,ep=Number(st?.dlcEpoch||0);
+  if(C.ep!==ep){C.ep=ep;C.dl=0;C.packs=[];}
   if(tid==='classic'){C.mt='classic';C.m={id:'classic',name:'Classic Obsidian',capabilities:{...CC}};}
   else if(st?.themeManifest?.id===tid){C.mt=tid;C.m=st.themeManifest;}
   else if(C.mt!==tid&&C.mp!==tid){C.mp=tid;void Promise.resolve(x.callDock('dlc-theme-manifest',{themeId:tid})).then((r)=>{if(C.mp===tid)C.mp='';if(r?.ok&&r.manifest){C.mt=tid;C.m=r.manifest;if(st)st.themeManifest=r.manifest;x.refresh?.();}}).catch(()=>{if(C.mp===tid)C.mp='';});}
-  if(!st?.dlcState&&!st?.dlc&&!C.dl&&!C.dp){C.dp=1;void Promise.resolve(x.callDock('dlc-state',{})).then((r)=>{C.dp=0;C.dl=1;if(r?.ok){const ps=Array.isArray(r.installed)?r.installed:(Array.isArray(r.packs)?r.packs:[]);C.packs=ps;if(st&&!st.dlcState)st.dlcState=r;if(ps.some((p)=>p?.kind==='theme'))x.refresh?.();}}).catch(()=>{C.dp=0;});}
+  if(!st?.dlcState&&!st?.dlc&&!C.dl&&!C.dp){
+    const prevHad=C.packs.some((p)=>p?.kind==='theme'&&p.installed!==false);
+    C.dp=1;
+    void Promise.resolve(x.callDock('dlc-state',{})).then((r)=>{
+      C.dp=0;C.dl=1;C.ep=Number(st?.dlcEpoch||0);
+      if(r?.ok){
+        const ps=Array.isArray(r.installed)?r.installed:(Array.isArray(r.packs)?r.packs:[]);
+        C.packs=ps;if(st&&!st.dlcState)st.dlcState=r;
+        const nowHas=ps.some((p)=>p?.kind==='theme'&&p.installed!==false);
+        if(nowHas||prevHad)x.refresh?.();
+      }
+    }).catch(()=>{C.dp=0;});
+  }
 };
 const mRow=(x,k,lbl,ctrl,stk,onR)=>{
   const ll=mk(x,'div',{class:'ctrl-label-line'},[mk(x,'span',{class:'ctrl-label',text:lbl})]),kit=gK(x),rc=typeof onR==='function'?onR:(k==='themeOverride'?()=>void setTM(x,DF.themeOverride):void 0);
@@ -54,8 +68,10 @@ const mFont=(x,k,cur,lbl,ph)=>{
   const inp=mk(x,'input',{type:'text',class:'prism-input is-full',value:last,placeholder:ph,maxlength:'160',autocomplete:'off',spellcheck:'false','data-testid':`prism-dock-${k}-input`});
   const ub=mk(x,'span',{class:'micro-badge is-warn',text:tx(x,'inputUnsaved'),hidden:true,'data-testid':`prism-dock-${k}-unsaved`});
   const bt=mk(x,'button',{type:'button',class:'btn-subtle',text:sv,title:`${sv} (Ctrl+S)`,'data-testid':`prism-dock-${k}-apply`});
-  const syncD=()=>{const d=String(inp.value||'').trim().slice(0,160)!==last;ub.hidden=!d;bt.className=d?'btn-primary':'btn-subtle';};
+  const isDirty=()=>String(inp.value||'').trim().slice(0,160)!==last;
+  const syncD=()=>{const d=isDirty();ub.hidden=!d;bt.className=d?'btn-primary':'btn-subtle';};
   const go=()=>{const nx=String(inp.value||'').trim().slice(0,160);if(nx!==last){last=nx;syncD();void patch(x,{[k]:nx});}};
+  if(typeof x?.registerDirtyGuard==='function'){const unreg=x.registerDirtyGuard('appearance',isDirty);if(typeof x?.onTabCleanup==='function')x.onTabCleanup(unreg);}
   inp.addEventListener('input',syncD);inp.addEventListener('blur',go);
   inp.addEventListener('keydown',(ev)=>{if(ev?.isComposing||ev?.keyCode===229)return;if(((ev?.ctrlKey||ev?.metaKey)&&String(ev?.key||'').toLowerCase()==='s')||ev?.key==='Enter'){ev.preventDefault?.();go();}});
   bt.addEventListener('click',go);

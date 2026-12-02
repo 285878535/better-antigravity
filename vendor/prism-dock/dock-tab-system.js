@@ -36,17 +36,31 @@ function renderGen(ph,d,ctx,st,stale){
   ph.appendChild(mk(d,'section','dock-card','',{'data-dock-section':'language'},[mk(d,'h3','dock-card-title',s('langTitle')),mkRow(d,s('language'),lS,0,'language'),mkRow(d,s('hostLoc'),hl,1,'hostLocalization')]));
 
   const fl=s('proxyFollowSystem'),dl=s('proxyDirect'),pb=mk(d,'span','dock-badge',fl);
-  const pm=mk(d,'select','prism-select dock-input','',{'data-dock-field':'proxyMode'},[['system',fl],['direct',dl],['custom',s('proxyCustom')]].map(([v,l])=>mk(d,'option','',l,{value:v})));
+  const pm=mk(d,'select','prism-select dock-input','',{'data-dock-field':'proxyMode'},[['auto',fl],['direct',dl],['custom',s('proxyCustom')]].map(([v,l])=>mk(d,'option','',l,{value:v})));
   const pu=mk(d,'input','dock-input','',{type:'text','data-dock-field':'proxyUrl',placeholder:'http://127.0.0.1:7890'});
+  const callTh=(a,p)=>{
+    const w=ctx?.win||(typeof window!=='undefined'?window:null),tb=w?.__agPrismThoughtBridge||(typeof globalThis!=='undefined'?globalThis.__agPrismThoughtBridge:null);
+    if(tb&&typeof tb.call==='function')return Promise.resolve(tb.call(a,p||{}));
+    if(typeof w?.__agPrismThoughtCall==='function')return new Promise((res)=>{try{const rv=w.__agPrismThoughtCall(JSON.stringify({id:Date.now(),action:a,payload:p||{}}));if(rv&&typeof rv.then==='function')rv.then(res,()=>res({ok:false,code:'bridge_offline'}));else res(rv&&typeof rv==='object'?rv:{ok:true});}catch{res({ok:false,code:'bridge_offline'});}});
+    return Promise.resolve({ok:false,code:'bridge_offline'});
+  };
   const ps=mkBt(d,cm('save'),'proxy-save');
-  ps.addEventListener('click',()=>{const m=pm.value||'system',u=String(pu.value||'').trim();pb.textContent=m==='custom'&&u?u:m==='direct'?dl:fl;void rp('proxy-set',{mode:m,url:u}).then((r)=>say(r?.ok?s('proxySaved'):s('proxyLocalHint'),r?.ok?'ok':'info'));});
+  ps.addEventListener('click',()=>{
+    const m=pm.value||'auto',u=String(pu.value||'').trim();
+    pb.textContent=m==='custom'&&u?u:m==='direct'?dl:fl;
+    void callTh('save-config',{proxyMode:m,customProxyUrl:u}).then((r)=>{if(r?.ok!==false)say(s('proxySaved'),'ok');else er(ctx,r||{code:'bridge_offline'});});
+  });
   ph.appendChild(mk(d,'section','dock-card','',{id:'sys-proxy-section','data-field-id':'sys-proxy-section','data-dock-section':'network-proxy'},[mk(d,'details','dock-fold','',0,[mk(d,'summary','dock-fold-summary','',0,[mk(d,'span','dock-card-title',s('proxyTitle')),pb]),mk(d,'div','dock-fold-body','',0,[mk(d,'div','dock-inline-group','',0,[pm,pu,ps])])])]));
-  void rp('proxy-status',{}).then((r)=>{if(stale()||st.activeSubtab!=='general'||!r?.ok)return;if(r.mode)pm.value=r.mode;if(r.url)pu.value=r.url;pb.textContent=r.summary||r.url||fl;}).catch(()=>{});
+  void callTh('get-config',{}).then((r)=>{if(stale()||st.activeSubtab!=='general'||!r||r.ok===false)return;const tc=r.config||r;const m=tc.proxyMode==='direct'||tc.proxyMode==='custom'?tc.proxyMode:'auto';const u=String(tc.customProxyUrl||'').trim();pm.value=m;pu.value=u;pb.textContent=m==='custom'&&u?u:m==='direct'?dl:fl;}).catch(()=>{});
 
-  const aa=mkSw(d,cfg.autoArchiveOnExit===true,s('autoArchive'),(nx)=>void setC(ctx,'autoArchiveOnExit',nx),{'data-dock-setting':'autoArchiveOnExit'},1);
-  const an=mkBt(d,s('archiveNow'),'storage-archive'),od=mkBt(d,s('openDir'),'storage-open-dir');
-  an.addEventListener('click',()=>{an.disabled=true;void rp('storage-archive',{}).then((r)=>{an.disabled=false;r?.ok?say(s('archiveDone'),'ok'):er(ctx,r||{code:'unknown_error'});}).catch((e)=>{an.disabled=false;er(ctx,e);});});
-  od.addEventListener('click',()=>void rp('storage-open-dir',{}).then((r)=>{if(!r?.ok)er(ctx,r||{code:'unknown_error'});}));
+  const aa=mkSw(d,cfg.autoArchiveOnExit===true,s('autoArchive'),(nx)=>{void setC(ctx,'autoArchiveOnExit',nx);void rp('storage-auto-exit',{autoArchiveOnExit:nx});},{'data-dock-setting':'autoArchiveOnExit'},1);
+  const an=mkBt(d,s('archiveNow'),'prepare-archive'),od=mkBt(d,s('openDir'),'storage-health');
+  an.addEventListener('click',()=>{an.disabled=true;void rp('prepare-archive',{}).then((r)=>{an.disabled=false;r?.ok?say(s('archiveDone'),'ok'):er(ctx,r||{code:'unknown_error'});}).catch((e)=>{an.disabled=false;er(ctx,e);});});
+  od.addEventListener('click',()=>void rp('storage-health',{}).then((r)=>{
+    const dir=String(r?.archiveDir||r?.health?.archiveDir||'').trim();
+    if(r?.ok&&dir){try{navigator?.clipboard?.writeText?.(dir)?.catch?.(()=>{});}catch{}say(dir,'info');}
+    else er(ctx,r||{code:'bridge_offline'});
+  }).catch((e)=>er(ctx,e)));
   const cs=mkBt(d,s('createSnapshot'),'snapshot-create','dock-btn-primary'),sl=mk(d,'div','dock-snapshot-list');
   const openDiff=(sn)=>void dk('snapshot-diff',{id:sn.id}).then((r)=>{
     if(stale())return;if(!r?.ok||!r.diff)return er(ctx,r||{code:'unknown_error'});
@@ -89,7 +103,7 @@ function render(ct,ctx){
   if(!ct)return;const d=gD(ct,ctx);if(!d)return;
   const seq=(Number(ct.__agDockSysSeq)||0)+1;ct.__agDockSysSeq=seq;const stale=()=>ct.__agDockSysSeq!==seq;
   if(ctx&&!ctx.state)ctx.state={};const st=(ctx&&ctx.state)||{},rs=String(st.activeSubtab||'').trim(),hl=String(st.highlightSection||'').trim();
-  let sub=/^(?:modules|dlc|showDownloadableContent|hiddenDockTabs|dlc-offline-import)$/.test(hl)?'modules':(/^(?:general|manage|about)$/.test(rs)||/^(?:sys-proxy-section|network-proxy)$/.test(hl))?'general':'modules';
+  let sub=/^(?:modules|dlc|showDownloadableContent|hiddenDockTabs|dlc-offline-import)$/.test(hl)?'modules':(/^(?:general|manage|about)$/.test(rs)||/^(?:sys-proxy-section|network-proxy|language|hostLocalization|autoArchiveOnExit|pollIntervalMs|autoUpdate|updateChannel|storage-snapshots|engine-advanced|about-version|acknowledgements)$/.test(hl))?'general':'modules';
   st.activeSubtab=sub;clr(ct);
   const ph=mk(d,'div','dock-subtab-pane'),its=[{id:'modules',label:t(ctx,'sysSubModules')},{id:'general',label:t(ctx,'sysSubGeneral')}];
   const draw=()=>{if(sub==='modules'){const m=subMod('__agPrismDockSystemModules','./dock-tab-system-modules.js','renderModules');if(m)m.renderModules(ph,ctx,H);else{clr(ph);ph.appendChild(mk(d,'p','dock-muted',t(ctx,'dock.sys.noModules')));}}else renderGen(ph,d,ctx,st,stale);};

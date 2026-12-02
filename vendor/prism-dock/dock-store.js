@@ -35,7 +35,7 @@
   const WALLPAPER_DEFAULTS = Object.freeze({
     enabled: false, syncLightDarkSlot: false, directorMood: 'auto', stage: 'melt',
     opacity: 0.36, exposure: 0.36, blurPx: 0, dimOverlay: 0.45, convOverlay: 0.52,
-    scale: 1, sat: 1, fit: 'cover', pauseOnBlur: true,
+    scale: 1, sat: 1, fit: 'cover', pauseOnBlur: true, adaptiveTint: true, bottomAura: true,
   });
 
   const WALLPAPER_SLOT_DEFAULTS = Object.freeze({
@@ -258,6 +258,8 @@
       const slot = wp.slots?.[sk] || {}, cfg = wp.config || {};
       if (sub === 'opacity' || sub === 'exposure') return slot.exposure ?? slot.opacity ?? cfg.exposure ?? cfg.opacity;
       if (sub === 'syncLightDarkSlot') return Boolean(wp.syncLightDarkSlot);
+      if (sub === 'adaptiveTint') return cfg.adaptiveTint;
+      if (sub === 'bottomAura') return slot.advanced?.bottomAura ?? cfg.advanced?.bottomAura ?? slot.bottomAura ?? cfg.bottomAura;
       return slot[sub] !== undefined ? slot[sub] : cfg[sub];
     }
 
@@ -279,7 +281,9 @@
         const sub = key.slice(3);
         const isSynced = Boolean(state.wallpaper.syncLightDarkSlot);
         const sk = isSynced ? 'dark' : normSlot(state.wallpaper.effectiveSlotKey, state.resolvedTheme);
-        const p = sub === 'opacity' ? { opacity: val, exposure: val } : { [sub]: val };
+        const p = sub === 'opacity'
+          ? { opacity: val, exposure: val }
+          : (sub === 'bottomAura' ? { advanced: { ...(isObj(state.wallpaper.slots?.[sk]?.advanced) ? state.wallpaper.slots[sk].advanced : null), bottomAura: Boolean(val) } } : { [sub]: val });
         applyWallpaper({ slots: { [sk]: p }, config: p }, false);
         const savePayload = isSynced ? { slot: sk, ...p } : { activeSlotKey: sk, slot: sk, ...p };
         if (isFn(ctx?.callWallpaper)) return Promise.resolve(ctx.callWallpaper('save-config', savePayload));

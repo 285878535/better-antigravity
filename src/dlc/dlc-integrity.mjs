@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertNoSymlink } from '../security/net-guard.mjs';
 import { humanError } from './dlc-errors.mjs';
-import { DLC_PARADIGM_REGISTRY, assertSafeEngineRuntimeCacheDir, isDlcExtensionAllowed, isPlainDlcObject, validateDlcPackageFiles } from './dlc-paradigm.mjs';
+import { DLC_PARADIGM_REGISTRY, OFFICIAL_PACK_KINDS, assertSafeEngineRuntimeCacheDir, isDlcExtensionAllowed, isPlainDlcObject, validateDlcPackageFiles } from './dlc-paradigm.mjs';
 import { manifestPathFor } from './dlc-migration.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -55,13 +55,17 @@ export function safeRelativeIntegrityPath(raw) {
   return rel;
 }
 
-export function validateDlcPackManifest(raw, { expectedPackId = null, currentPrismVersion = null, platform = process.platform, arch = process.arch, locale = 'en' } = {}) {
+export function validateDlcPackManifest(raw, { expectedPackId = null, expectedKind = null, currentPrismVersion = null, platform = process.platform, arch = process.arch, locale = 'en' } = {}) {
   if (!isObj(raw)) return fail('invalid_manifest_object');
   const kind = typeof raw.kind === 'string' ? raw.kind : '';
-  if (!DLC_PARADIGM_REGISTRY[kind]) return fail('dlc_unknown_kind', { id: strT(raw.id) || 'package', locale });
+  if (!Object.hasOwn(DLC_PARADIGM_REGISTRY, kind)) return fail('dlc_unknown_kind', { id: strT(raw.id) || 'package', locale });
   const id = strT(raw.id);
   if (!DLC_PACK_ID_RE.test(id) || id === 'classic') return fail('invalid_pack_id');
   if (expectedPackId && id !== String(expectedPackId).trim()) return fail('pack_id_mismatch');
+  const official = OFFICIAL_PACK_KINDS[id];
+  if ((official && kind !== official.kind) || (expectedKind !== null && kind !== expectedKind)) {
+    return fail('dlc_unknown_kind', { id, locale });
+  }
   const version = strT(raw.version);
   if (!parseSemverCore(version)) return fail('invalid_pack_version');
 
@@ -94,7 +98,8 @@ export function validateDlcPackManifest(raw, { expectedPackId = null, currentPri
   if (!lic || lic.length > 80) return fail('invalid_pack_license');
   const name = raw.name !== undefined ? String(raw.name).trim() : id;
   if (!name || name.length > 120) return fail('invalid_pack_name');
-  const parentModule = kind === 'ui-addon' ? (strT(raw.parentModule) || DLC_PARADIGM_REGISTRY[kind].parentModule) : DLC_PARADIGM_REGISTRY[kind].parentModule;
+  const parentModule = official?.parentModule
+    || (kind === 'ui-addon' && strT(raw.parentModule)) || DLC_PARADIGM_REGISTRY[kind].parentModule;
   if (!/^[A-Za-z][A-Za-z0-9_-]{0,79}$/.test(parentModule)) return fail('invalid_parent_module');
 
   const desc = strT(raw.description).slice(0, 500), up = strT(raw.upstream).slice(0, 160), repo = strT(raw.repository).slice(0, 200), plat = strT(raw.platform).slice(0, 32);
@@ -175,16 +180,17 @@ export function verifyInstalledPackDir(packId, targetDir, opts = {}) {
       }
     }
     const meta = files.get('.dlc-meta.json');
-    let zipSha256 = '', checkZipHash = true;
+    let zipSha256 = '', checkZipHash = true, localBridgeMode = false;
     if (meta) {
       try {
         const parsedMeta = JSON.parse(meta.toString('utf8'));
         zipSha256 = parsedMeta.sha256 || '';
         checkZipHash = parsedMeta.mode !== 'local-we-bridge';
+        localBridgeMode = parsedMeta.source === 'local-we-bridge' && parsedMeta.mode === 'local-we-bridge';
       } catch {}
     }
     const verified = validateDlcPackageFiles(check.manifest, files, {
-      sha256Hex, trustedEngineReleases: opts.trustedEngineReleases, zipSha256, checkZipHash, locale: opts.locale,
+      sha256Hex, trustedEngineReleases: opts.trustedEngineReleases, zipSha256, checkZipHash, localBridgeMode, locale: opts.locale,
     });
     if (!verified.ok) return damaged({ code: verified.code, error: verified.error, file: verified.file, reason: verified.reason, missingFiles: verified.missingFiles || [], mismatchedFiles: verified.mismatchedFiles || [], humanError: verified.humanError });
     return { ok: true, id: packId, installed: true, corrupted: false, status: 'verified', version: check.manifest.version, manifest: check.manifest, installDir: targetDir, checkedFiles: Object.keys(check.manifest.integrity.files) };

@@ -67,7 +67,7 @@ function createDockShell(io={}){
   let W=io.window||WIN||G,D=io.document||W?.document||DOC;
   const B=getBridges(W),hm=getHT(W),IC=hm?.ICONS;
   reg(W);B.ensureDockBridge?.(W);
-  let dead=0,mnt=0,bound=0,ep=0,host=0,sr=0,sty=0,scrim=0,dock=0,tit=0,thB=0,pnB=0,pkB=0,clB=0,qEl=0,cBtn=0,mPill=0,addB=0,main=0,rail=0,tip=0,modL=0,tstL=0,thC=0,rzR=0,tipT=0,clsT=0,inSS=0,stUnsub=0,retAnchor=0;
+  let dead=0,mnt=0,bound=0,ep=0,host=0,sr=0,sty=0,scrim=0,dock=0,tit=0,thB=0,pnB=0,pkB=0,clB=0,qEl=0,cBtn=0,mPill=0,addB=0,main=0,rail=0,tip=0,modL=0,tstL=0,thC=0,rzR=0,tipT=0,clsT=0,qDebT=0,qComp=0,inSS=0,stUnsub=0,retAnchor=0;
   const getTh=()=>(!thC&&!dead&&D&&(thC=R.tC=ok(()=>gf('__agPrismThemeToggle',W)?.mountForDock?.({W,D,S,sa,patchConfig,ok,isDead:()=>dead,callWp:callWallpaper}))||null),thC);
   const iCss=isStr(io.cssText)?io.cssText:'';
   const clns=[],gT=new Set(),tT=new Set(),rBtns=new Map(),dG=new Map();
@@ -98,10 +98,12 @@ function createDockShell(io={}){
   const showHumanError=(e,o={})=>B.showHumanError(e,{ctx,...o});
   const disableModuleWithUndo=(o={})=>B.disableModuleWithUndo({ctx,...o});
   const closeModal=()=>B.closeModal?.(modL),openModal=(o={})=>B.openModal(modL,o,{el,t,doc:D,state:S,isDestroyed:()=>dead});
+  const onTabCleanup=(fn)=>{if(!isFn(fn))return()=>{};clns.push(fn);return()=>{const i=clns.indexOf(fn);if(i>=0)clns.splice(i,1);};};
   const registerDirtyGuard=(tabId,fn)=>{if(!isFn(fn))return()=>{};let s=dG.get(tabId);if(!s){s=new Set();dG.set(tabId,s);}s.add(fn);return()=>s.delete(fn);};
   const isDirtyNow=()=>{const s=dG.get(S.activeTab);if(!s)return false;for(const fn of s)if(ok(fn))return true;return false;};
-  const checkDirtyLeave=(go)=>{if(!isDirtyNow()){go?.();return true;}openModal({title:t('dirtyLeaveTitle'),body:t('dirtyLeaveDesc'),confirmText:t('dirtyLeaveDiscard'),cancelText:t('dirtyLeaveStay'),danger:true,onConfirm:()=>{go?.();return true;}});return false;};
-  const clrQ=()=>{S.searchQuery='';mem.lastSearchQuery='';if(qEl)qEl.value='';if(cBtn)cBtn.hidden=true;};
+  const checkDirtyLeave=(go)=>{if(!isDirtyNow()){go?.();return true;}openModal({title:t('dirtyLeaveTitle'),body:t('dirtyLeaveDesc'),confirmText:t('dirtyLeaveDiscard'),cancelText:t('dirtyLeaveStay'),danger:true,onConfirm:()=>{dG.delete(S.activeTab);go?.();return true;}});return false;};
+  const cQT=()=>{if(qDebT){ok(()=>clearTimeout(qDebT));qDebT=0;}};
+  const clrQ=()=>{cQT();S.searchQuery='';mem.lastSearchQuery='';if(qEl)qEl.value='';if(cBtn)cBtn.hidden=true;};
   const gRef=(k)=>G[k]||W?.[k]||null,gSt=()=>gRef('__agPrismDockStore'),gUk=()=>gRef('__agPrismDockUiKit'),gB=()=>gRef('__agPrismDomBus')||gRef('__agDomBus');
   const syncStore=()=>{
     if(inSS||dead)return;const s=gSt();if(!isFn(s?.syncFromShell))return;inSS=1;
@@ -175,9 +177,12 @@ function createDockShell(io={}){
   const fV=(k,v)=>hm?.formatModVal?hm.formatModVal(t,S.lang,tabLbl,k,v):String(v??'');
   const mT=(o)=>hm?.resolveModTitle?hm.resolveModTitle(o,reg(W).modules,ctx,t):o.key;
   const resetWpMod=async(o)=>{
-    const r=await callWallpaper('reset-optics-field',{field:o.key,slotKey:o.slotKey}),st=gSt();
-    if(r&&r.ok!==false&&st){if(isObj(r.config))st.setWallpaperState(r);else await st.setConfigKey(o.key,o.defVal,ctx);}
-    else if(r&&r.ok===false)showHumanError(r);
+    const fld=o.wpField==='bottomAura'?'advanced.bottomAura':o.key;
+    const r=await callWallpaper('reset-optics-field',{field:fld,slotKey:o.slotKey}),st=gSt();
+    if(r&&r.ok!==false&&st){
+      if(isObj(r.config)||isObj(r.slots))S.wallpaper=st.setWallpaperState(r);
+      else{await st.setConfigKey(o.key,o.defVal,ctx);S.wallpaper=st.getState().wallpaper;}
+    }else if(r&&r.ok===false)showHumanError(r);
     updHead();if(S.open&&S.modifiedOnly)draw({preserveScroll:true});
   };
   const dM=()=>{
@@ -200,7 +205,7 @@ function createDockShell(io={}){
     if(q)dS(q);else if(S.modifiedOnly)dM();
     else{
       const{modules,slots}=reg(W),m=modules[S.activeTab];
-      if(isFn(m?.render))try{m.render(main,ctx);}catch(e){empty(String(e?.message||e),' is-error');}else empty(t('searchNoMatch'));
+      if(isFn(m?.render))try{m.render(main,ctx);}catch(e){const he=B.formatClientHumanError?.(ctx,e);empty(he?.what||t('er.gen.w'),' is-error');}else empty(t('searchNoMatch'));
       for(const s of slots)if(s?.tab===S.activeTab&&isFn(s.render))renderSlots(s.section?(qs(main,`[data-dock-section="${s.section}"]`)||main):main,S.activeTab,s.section);
       if(S.highlightSection)lH();
     }
@@ -213,6 +218,7 @@ function createDockShell(io={}){
     if(o.syncHost!==false&&ks.length)ok(()=>W?.__agPrism?.sync?.(ap||p));
     chr();if(S.open&&o.silent!==true&&o.rerender!==false)draw({preserveScroll:true});
   }
+  const rSc=(tg)=>{const v=mem.scrollTopByTab[tg];if(!main||!(v>0))return;main.scrollTop=v;if(main.scrollTop<v){const fn=()=>{if(!dead&&S.open&&S.activeTab===tg&&main&&main.scrollTop===0)main.scrollTop=v;};qA(fn);const id=setTimeout(()=>{tT.delete(id);fn();},180);tT.add(id);}};
   function switchTab(id,sub='',o={}){
     const tg=ALL_TABS.includes(id)?id:'appearance';if(hidSet(S.config.hiddenDockTabs).has(tg)&&!CORE_TABS.has(tg)&&!o.force)return false;
     const go=()=>{
@@ -222,7 +228,8 @@ function createDockShell(io={}){
       S.highlightSection=isStr(o.highlightSection)?o.highlightSection:'';
       if(!o.keepSearch){clrQ();S.modifiedOnly=false;}
       mem.lastTab=tg;mem.lastSubTabByTab[tg]=S.activeSubtab;
-      updHead();if(S.open){draw({preserveScroll:false});if(!S.highlightSection&&main&&mem.scrollTopByTab[tg]>0)main.scrollTop=mem.scrollTopByTab[tg];}
+      const hadHighlight=Boolean(S.highlightSection);
+      updHead();if(S.open){draw({preserveScroll:false});if(!hadHighlight)rSc(tg);}
     };
     if(!o.force&&tg!==S.activeTab&&isDirtyNow()){checkDirtyLeave(go);return false;}
     go();return true;
@@ -231,20 +238,23 @@ function createDockShell(io={}){
   const shuttle={
     open(o={}){
       if(dead)return false;
-      if(o.returnAnchor)retAnchor=o.returnAnchor;
-      else if(D?.activeElement&&!host?.contains?.(D.activeElement)&&D.activeElement!==D.body)retAnchor=D.activeElement;
-      const sub=isStr(o.subTab)?o.subTab:(isStr(o.subtab)?o.subtab:''),fid=isStr(o.fieldId)?o.fieldId:(isStr(o.highlightSection)?o.highlightSection:'');
-      if(!S.open)open({tab:o.tab||S.activeTab,subtab:sub});
-      else if(o.tab||sub)switchTab(o.tab||S.activeTab,sub,{force:true});
-      if(fid)qA(()=>{if(!dead&&S.open)focusField(fid,'prism-shuttle-pulse');});
-      return true;
+      const run=()=>{
+        if(o.returnAnchor)retAnchor=o.returnAnchor;
+        else if(D?.activeElement&&!host?.contains?.(D.activeElement)&&D.activeElement!==D.body)retAnchor=D.activeElement;
+        const sub=isStr(o.subTab)?o.subTab:(isStr(o.subtab)?o.subtab:''),fid=isStr(o.fieldId)?o.fieldId:(isStr(o.highlightSection)?o.highlightSection:'');
+        if(!S.open)open({tab:o.tab||S.activeTab,subtab:sub,highlightSection:fid});
+        else if(o.tab||sub)switchTab(o.tab||S.activeTab,sub,{force:true,highlightSection:fid});
+        if(fid)qA(()=>{if(!dead&&S.open)focusField(fid,'prism-shuttle-pulse');});
+      };
+      if(S.open&&!o.force&&isDirtyNow()){checkDirtyLeave(run);return false;}
+      run();return true;
     },
   };
   const ctx={
     get doc(){return D;},get shadow(){return sr;},get win(){return W;},get hostEl(){return host;},get lang(){return S.lang;},get slots(){return reg(W).slots;},
     get store(){return gSt();},get uiKit(){return gUk();},get bridges(){return B;},state:S,get el(){return el;},t,patchConfig,setThemeMode:(m)=>ht.setThemeMode(m),
     callDock,callWallpaper,callRepo,openModal,closeModal,toast,showHumanError,disableModuleWithUndo,bindGhostSlider,renderResetDot,switchTab,refresh,rerender:refresh,renderSlots,
-    registerDirtyGuard,checkDirtyLeave,shuttle,onSubtabChange:(sub)=>{S.activeSubtab=String(sub||'');mem.lastSubTabByTab[S.activeTab]=S.activeSubtab;},
+    onTabCleanup,registerDirtyGuard,checkDirtyLeave,shuttle,onSubtabChange:(sub)=>{S.activeSubtab=String(sub||'');mem.lastSubTabByTab[S.activeTab]=S.activeSubtab;},
   };
   const setPeek=(on)=>{tog(dock,'is-peeking',on);tog(scrim,'is-peeking',on);},stopPeek=()=>setPeek(false),onFilter=()=>{updHead();draw({preserveScroll:false});};
   const buildUi=()=>{
@@ -259,9 +269,15 @@ function createDockShell(io={}){
     pnB=R.pB=mkH('pin','pin',{'aria-pressed':'false',onClick:()=>setPinned(!S.pinned)});
     pkB=mkH('peek','peek',{onPointerdown:()=>setPeek(true),onPointerup:stopPeek,onPointercancel:stopPeek,onPointerleave:stopPeek},'head-btn is-peek-btn');
     clB=mkH('close','close',{onClick:()=>checkDirtyLeave(()=>close({fromUser:true}))});
-    qEl=el('input',{type:'search',class:'dock-search-input',onInput:(e)=>{S.searchQuery=String(e?.target?.value||'');mem.lastSearchQuery=S.searchQuery;if(cBtn)cBtn.hidden=!S.searchQuery;onFilter();}});
+    const applyQ=(raw)=>{S.searchQuery=String(raw||'');mem.lastSearchQuery=S.searchQuery;if(cBtn)cBtn.hidden=!S.searchQuery;onFilter();};
+    const schedQ=(raw)=>{
+      const nv=String(raw||'');
+      if(nv.trim()&&isDirtyNow()){if(qEl)qEl.value=S.searchQuery;checkDirtyLeave(()=>{if(qEl)qEl.value=nv;applyQ(nv);});return;}
+      cQT();qDebT=setTimeout(()=>{qDebT=0;if(!dead)applyQ(nv);},60);
+    };
+    qEl=el('input',{type:'search',class:'dock-search-input',onFocus:()=>{if(!S.searchQuery&&isDirtyNow()){ok(()=>qEl.blur?.());checkDirtyLeave(()=>ok(()=>qEl?.focus?.()));}},onCompositionstart:()=>{qComp=1;},onCompositionend:(e)=>{qComp=0;schedQ(e?.target?.value);},onInput:(e)=>{if(!qComp)schedQ(e?.target?.value);}});
     cBtn=bt('dock-search-clear',{hidden:true,onClick:()=>{clrQ();onFilter();ok(()=>qEl.focus());}},ic('close',12));
-    mPill=bt('modified-pill is-hidden',{'aria-pressed':'false',onClick:()=>{S.modifiedOnly=!S.modifiedOnly;onFilter();}},'0');
+    mPill=bt('modified-pill is-hidden',{'aria-pressed':'false',onClick:()=>{const go=()=>{S.modifiedOnly=!S.modifiedOnly;onFilter();};if(!S.modifiedOnly&&isDirtyNow())checkDirtyLeave(go);else go();}},'0');
     const hd=dv('dock-head',dv('dock-head-top',tit,dv('dock-head-actions',thB,pnB,pkB,clB)),dv('dock-search-wrap',ic('search',14),qEl,cBtn,mPill));
     main=el('div',{class:'dock-main',role:'tabpanel'});tip=el('div',{class:'rail-tooltip',role:'tooltip',hidden:true});
     const topG=dv('rail-top-group'),botG=dv('rail-bottom-group');
@@ -280,8 +296,9 @@ function createDockShell(io={}){
     if(!S.open)return;
     if(e.key==='Escape'||e.code==='Escape'){e.preventDefault?.();if(B.hasOpenModal?.(modL))closeModal();else checkDirtyLeave(()=>close({fromUser:true}));return;}
     if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&!inEdit(e,sr)&&!B.hasOpenModal?.(modL)){
-      if(e.key==='/'){e.preventDefault?.();ok(()=>{qEl?.focus?.();qEl?.select?.();});return;}
-      if(/^[1-6]$/.test(String(e.key||''))){const h=hidSet(S.config.hiddenDockTabs),vis=ALL_TABS.filter((i)=>CORE_TABS.has(i)||!h.has(i)),tg=vis[Number(e.key)-1];if(tg){e.preventDefault?.();switchTab(tg);}}
+      if(e.key==='/'){e.preventDefault?.();checkDirtyLeave(()=>ok(()=>{qEl?.focus?.();qEl?.select?.();}));return;}
+      const inDockFocus=Boolean(sr?.activeElement||(host&&D?.activeElement&&(D.activeElement===host||host.contains?.(D.activeElement))));
+      if(inDockFocus&&/^[1-6]$/.test(String(e.key||''))){const h=hidSet(S.config.hiddenDockTabs),vis=ALL_TABS.filter((i)=>CORE_TABS.has(i)||!h.has(i)),tg=vis[Number(e.key)-1];if(tg){e.preventDefault?.();switchTab(tg);}}
     }
   };
   const onOE=(ev)=>{if(!dead)open(isObj(ev?.detail)?ev.detail:{});},onTS=(ev)=>ht.onThemeSwitch(ev);
@@ -307,7 +324,7 @@ function createDockShell(io={}){
       S.activeSubtab=mem.lastSubTabByTab[S.activeTab]||'';
       S.searchQuery=mem.lastSearchQuery||'';if(qEl)qEl.value=S.searchQuery;if(cBtn)cBtn.hidden=!S.searchQuery;
       updHead();draw({preserveScroll:false});
-      if(main&&mem.scrollTopByTab[S.activeTab]>0)main.scrollTop=mem.scrollTopByTab[S.activeTab];
+      rSc(S.activeTab);
     }
     ht.trig();return true;
   }
@@ -326,7 +343,7 @@ function createDockShell(io={}){
   function sync(cfg){if(dead)return false;if(isObj(cfg))aCfg(cfg);if(!init())return false;css();chr();ht.syncWidth?.();ht.trig();if(S.open)draw({preserveScroll:true});return true;}
   const getState=()=>({...S,hiddenTabs:[...S.hiddenTabs],destroyed:dead,config:{...S.config}});
   function destroy(){
-    if(dead)return;close({immediate:true,restoreFocus:false});dead=R.d=1;cCT();
+    if(dead)return;close({immediate:true,restoreFocus:false});dead=R.d=1;cCT();cQT();
     if(rzR)qA(rzR,1);rzR=0;if(stUnsub){ok(stUnsub);stUnsub=0;}dG.clear();
     clrT(tT);ht.destroy();if(bound)setEv(0);B.disposeWindowRpcs?.(W);
     ok(()=>{if(G.__agPrismDockShuttle===shuttle)delete G.__agPrismDockShuttle;if(W?.__agPrismDockShuttle===shuttle)delete W.__agPrismDockShuttle;});

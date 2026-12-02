@@ -7,6 +7,7 @@ import { formatDockHumanError } from './dock-human-errors.mjs';
 const BINDINGS = ['thought', 'suggester', 'promptEnhancer'];
 const CONFIG_KEYS = ['thoughtTranslate', 'suggester', 'promptEnhancer'];
 const UNDO_TTL_MS = 20_000;
+const MAX_UNDO_ENTRIES = 24;
 const MAX_MODELS_BODY_BYTES = 4 * 1024 * 1024;
 let proxyResolver;
 export const PAUSED_NEEDS_PROFILE = 'PAUSED_NEEDS_PROFILE';
@@ -121,11 +122,22 @@ function commitProfileChange(service, store, previous, nextCfg, writeConfig) {
   }
 }
 
+function deleteUndo(service, token) {
+  clearTimeout(service._profileUndo.get(token)?.timer);
+  service._profileUndo.delete(token);
+}
+
 function rememberUndo(service, snapshot) {
+  for (const [token, entry] of service._profileUndo) {
+    if (entry.profile.id === snapshot.profile.id) deleteUndo(service, token);
+  }
+  if (service._profileUndo.size >= MAX_UNDO_ENTRIES) {
+    deleteUndo(service, service._profileUndo.keys().next().value);
+  }
   const token = crypto.randomUUID();
-  const entry = { ...snapshot, expiresAt: Date.now() + UNDO_TTL_MS };
+  const timer = setTimeout(() => deleteUndo(service, token), UNDO_TTL_MS).unref();
+  const entry = { ...snapshot, expiresAt: Date.now() + UNDO_TTL_MS, timer };
   service._profileUndo.set(token, entry);
-  setTimeout(() => service._profileUndo.delete(token), UNDO_TTL_MS).unref();
   return token;
 }
 
@@ -202,7 +214,7 @@ export function changeProfileAvailability(service, profileId, operation, opts = 
 export function undoDeleteProfile(service, token, opts = {}) {
   const snapshot = service._profileUndo.get(token);
   if (!snapshot || snapshot.expiresAt <= Date.now()) {
-    service._profileUndo.delete(token);
+    deleteUndo(service, token);
     return profileFailure({ code: 'undo_expired' }, opts);
   }
   try {
@@ -227,7 +239,7 @@ export function undoDeleteProfile(service, token, opts = {}) {
       else nextCfg.thoughtTranslate = original;
     }
     commitProfileChange(service, { ...previous, profiles, bindings }, previous, nextCfg, access.write);
-    service._profileUndo.delete(token);
+    deleteUndo(service, token);
     return saveResult(service, { restoredId: snapshot.profile.id });
   } catch {
     return profileFailure({ code: 'config_write_failed' }, opts);

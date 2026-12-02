@@ -32,7 +32,8 @@
     if (isFn(ctx?.showHumanError)) return ctx.showHumanError(err);
     const br = pickG(ctx, 'bridges', '__agPrismDockBridges');
     if (isFn(br?.showHumanError)) return br.showHumanError(err, { ctx });
-    ctx?.toast?.(tx(ctx, 'er.gen.w', 'Action failed.'), 'err');
+    const he = isFn(br?.formatClientHumanError) ? br.formatClientHumanError(ctx, err) : null;
+    ctx?.toast?.(he?.what || tx(ctx, 'er.gen.w'), 'err');
     return null;
   };
 
@@ -193,7 +194,7 @@
 
     const bottomAuraRow = mountControl('toggle', {
       key: 'wp.bottomAura', field: 'bottomAura', value: vals.bottomAura, defVal: true,
-      label: tx(ctx, 'wpBottomAura', 'Bottom Ambient Glow'), testId: 'prism-wp-bottom-aura',
+      label: tx(ctx, 'wpBottomAura'), testId: 'prism-wp-bottom-aura',
       buildPatch: (v) => ({ ...slotMeta, advanced: { bottomAura: v } }),
     });
 

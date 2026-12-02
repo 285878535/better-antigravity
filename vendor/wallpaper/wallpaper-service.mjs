@@ -196,7 +196,9 @@ export function createWallpaperService(opts = {}) {
     _writeQueue = next.then(() => undefined, () => undefined);
     return next;
   };
-  const getEffMedia = (slot) => slot === 'light' ? slotMedia.light || slotMedia.dark : slotMedia.dark;
+  const getEffMedia = (slot) => slot === 'light'
+    ? slotMedia.light || (config.syncLightDarkSlot ? slotMedia.dark : null)
+    : slotMedia.dark;
   const hasExtMedia = () => Boolean(slotMedia.dark || slotMedia.light);
   const syncStream = async (rotate) => {
     if (!config.enabled) await streamCtrl.stopServerSync();
@@ -217,7 +219,16 @@ export function createWallpaperService(opts = {}) {
     streamCtrl, fsPromisesImpl, isDisposed: () => disposed, disposedError: () => disposedErr(), fail,
     getBlobInFlight: () => blobInFlight, setBlobInFlight: (value) => { blobInFlight = value; },
   });
-  const { validateSlotSource, refreshSlotMedia } = slotResolver;
+  const { validateSlotSource } = slotResolver;
+  function refreshSlotMedia(targetConfig) {
+    slotResolver.refreshSlotMedia(targetConfig);
+    if (!targetConfig.enabled) return;
+    const checked = validateSlotSource(targetConfig.slots.light);
+    if (checked.ok) {
+      slotMedia.light = checked.media;
+      activeMedia ||= checked.media;
+    }
+  }
   async function getMediaBlob(input) { return slotResolver.getMediaBlob(input); }
   const stateSnapshots = createWallpaperStateSnapshots({
     getConfig: () => config, getLiveSceneState: () => liveSceneState, toPublicLiveScene,
@@ -333,7 +344,7 @@ export function createWallpaperService(opts = {}) {
 
     const nextMedia = { dark: null, light: null }, warnings = {};
     let nextErr = '';
-    if (nextCfg.enabled) for (const key of targetSlot === 'light' ? SLOTS : ['dark']) {
+    if (nextCfg.enabled) for (const key of SLOTS) {
       const s = nextCfg.slots[key].source;
       if (s.kind !== 'builtin') {
         const p = config.slots[key].source;
@@ -483,23 +494,14 @@ export function createWallpaperService(opts = {}) {
     if (act === 'get-config' || act === 'get-state') {
       await _writeQueue;
       const slot = targetSlotOf(input);
-      if (config.enabled) {
-        refreshSlotMedia(config);
-        if (slot === 'light') {
-          const checked = validateSlotSource(config.slots.light);
-          if (checked.ok) {
-            slotMedia.light = checked.media;
-            activeMedia ||= checked.media;
-          }
-        }
-      }
+      if (config.enabled) refreshSlotMedia(config);
       const effTheme = hTheme || (typeof input.activeTheme === 'string' && input.activeTheme.trim() ? input.activeTheme.trim() : '') || (typeof opts.getActiveTheme === 'function' ? opts.getActiveTheme() : '') || 'dark';
       await reconcileActiveLiveScene(act, { activeTheme: slot === 'light' ? 'light' : effTheme });
       await syncStream(false);
       return stateSnapshots.getStateSync(slot);
     }
     if (act === 'save-config' || act === 'set-config') return savePatch(input, { activeTheme: hTheme });
-    if (act === 'reset-media-preset') return resetMediaPreset(input, hTheme || 'dark');
+    if (act === 'reset-media-preset') return resetMediaPreset({ ...input, slotKey: input.slotKey ?? input.slot });
     if (act === 'pick-media') return pickMediaNative(withT(), hTheme);
     if (act === 'clear-media') return clearMedia(input);
     if (act === 'get-media-blob') return getMediaBlob(input);

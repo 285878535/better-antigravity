@@ -81,12 +81,17 @@ function buildWePropsBundleExpression(opts = null) {
   const o = opts && typeof opts === 'object' ? opts : {};
   const baseDir = resolveBundleRootDir(o.rootDir, 'vendor/prism-dock/dock-we-props.js', o.strictRoot);
   if (!baseDir) return '';
+  const parserPath = path.join(baseDir, 'vendor', 'prism-dock', 'dock-we-props-parser.js');
   const panelPath = path.join(baseDir, 'vendor', 'prism-dock', 'dock-we-props.js');
-  const sig = getFileSig(panelPath);
+  const hasParser = fs.existsSync(parserPath);
+  const sig = `${hasParser ? getFileSig(parserPath) : '0'}|${getFileSig(panelPath)}`;
   const cached = !o.noCache ? WE_PROPS_BUNDLE_CACHE.get(baseDir) : null;
   if (cached && cached.sig === sig && cached.expr) return cached.expr;
 
-  const payload = minifySingleSource(fs.readFileSync(panelPath, 'utf8'), { allowMemberProps: false });
+  const parts = [];
+  if (hasParser) parts.push(minifySingleSource(fs.readFileSync(parserPath, 'utf8'), { allowMemberProps: false }));
+  parts.push(minifySingleSource(fs.readFileSync(panelPath, 'utf8'), { allowMemberProps: false }));
+  const payload = parts.filter(Boolean).join(';\n');
   if (!payload) return '';
   const codeHash = computeHash(payload);
   const hashJson = serializeJsonForEval(codeHash);
@@ -160,7 +165,6 @@ const PRISM_DOCK_CSS_FILES = Object.freeze([
 ]);
 
 const PRISM_DOCK_JS_FILES = Object.freeze([
-  'src/compat/host-settings-bridge.cjs',
   'vendor/prism-dock/dock-i18n-cjk.js',
   'vendor/prism-dock/dock-i18n-latin.js',
   'vendor/prism-dock/dock-i18n-v2-cjk.js',
@@ -290,6 +294,7 @@ function createPrismDockChannelBuilders({ rootDir, readConfig, detectSystemUiLoc
           if (hasHostTrig && e.rel === 'vendor/prism-dock/dock-shell.js') {
             src = src.replace(/\/\* CH20_ELIDE_START \*\/[\s\S]*?\/\* CH20_ELIDE_END \*\//g, '0');
           }
+          src = src.replace(/\bif\s*\(\s*typeof\s+module\s*===\s*'object'\s*&&\s*module\.exports\s*\)\s*module\.exports\s*=\s*[^;]+;/g, '');
           return src;
         }).join(';\n');
         const minCore = minifySingleSource(combined);

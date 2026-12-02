@@ -33,7 +33,7 @@ const resolveSlotKey=(c)=>{
 const gSc=(cfg,sk)=>{const sl=cfg?.slots,r=sl?.[sk||'dark']||cfg?.activeSlot||sl?.dark||sl?.light;return O(r)?r:{};};
 const gIt=(wp)=>A(wp.steam?.items)&&wp.steam.items.length?wp.steam.items:ui.steamItems;
 const tdS=(s)=>'[data-testid="prism-wp-'+s+'"]',qs=(n,s)=>n?.querySelector?.(s),stSel=tdS('sticky');
-const showErr=(c,e)=>Fn(c?.showHumanError)?c.showHumanError(e):Fn((c?.bridges||gw('__agPrismDockBridges'))?.showHumanError)?(c?.bridges||gw('__agPrismDockBridges')).showHumanError(e,{ctx:c}):(c?.toast?.(tx(c,'er.gen.w','Action failed.'),'err'),null);
+const showErr=(c,e)=>Fn(c?.showHumanError)?c.showHumanError(e):Fn((c?.bridges||gw('__agPrismDockBridges'))?.showHumanError)?(c?.bridges||gw('__agPrismDockBridges')).showHumanError(e,{ctx:c}):(c?.toast?.(tx(c,'er.gen.w'),'err'),null);
 const rBase=(w,g)=>{const h=pS(w.studioBaseUrl,g.studioBaseUrl,w.mediaUrl,g.mediaUrl,g.slotMediaUrls?.dark,g.slotMediaUrls?.light),p=+w.studioPort||+g.studioPort||+w.diagnostics?.serverPort||0;return LRE.test(h)?LRE.exec(h)[1]:(p>0&&p<=65535&&Number.isInteger(p)?'http://127.0.0.1:'+p:'');};
 const rTok=(c,w,g)=>pS(w.studioToken,g.studioToken,c?.state?.studioToken,ui.studioToken,G.__SIDECAR_UI_TOKEN__);
 const thU=(c,w,g,rt)=>{const b=rBase(w,g);if(!b)return'';const r=rt[0]==='/'?rt:'/'+rt,t=rTok(c,w,g);return!t||/[?&]token=/.test(r)?b+r:b+r+(r.includes('?')?'&':'?')+'token='+encodeURIComponent(t);};
@@ -41,13 +41,18 @@ const mU=(w,g,id)=>{const b=pS(w.masterAssets?.[id]?.beauty,g.masterAssets?.[id]
 const syncSt=(c,o)=>{try{(c?.store||gw('__agPrismDockStore'))?.setWallpaperState?.(o);}catch{}};
 
 function resolveActiveScene(wp,cfg,slotKey){
-  const sc=gSc(cfg,slotKey),src=O(sc.source)?sc.source:{},sm=O(cfg.slotMediaMeta?.[slotKey])?cfg.slotMediaMeta[slotKey]:{};
-  const it=gIt(wp),sid=S(src.kind==='steam'&&src.steamId?src.steamId:(sm.liveScene?.workshopId||cfg.liveScene?.workshopId||ui.activeSceneId||''));
+  const skKey=slotKey==='light'?'light':'dark';
+  const hasSlots=O(cfg?.slots);
+  const sc=hasSlots?(O(cfg.slots[skKey])?cfg.slots[skKey]:{}):(O(cfg?.activeSlot)?cfg.activeSlot:{});
+  const src=O(sc.source)?sc.source:{},sm=O(cfg?.slotMediaMeta?.[skKey])?cfg.slotMediaMeta[skKey]:{};
+  const it=gIt(wp),srcSid=src.kind==='steam'&&src.steamId?S(src.steamId):'';
+  const liveSlotOk=sm.liveScene?.workshopId||(!hasSlots&&cfg?.liveScene?.workshopId)||'';
+  const sid=S(srcSid||liveSlotOk||(ui.activeSceneId&&srcSid===ui.activeSceneId?ui.activeSceneId:''));
   const found=sid?it.find((x)=>S(x?.id)===sid&&x?.type==='scene'):null;
-  const mt=S(sm.mediaType||sc.mediaType||cfg.mediaType||''),sk=S(src.kind||'');
-  const isScene=!!(found||sk==='scene'||sk==='live-scene'||mt==='scene'||mt==='live-scene'||sc.bakedScene===true||src.bakedScene===true||cfg.bakedScene===true);
+  const mt=S(sm.mediaType||sc.mediaType||(!hasSlots?cfg?.mediaType:'')||''),sk=S(src.kind||'');
+  const isScene=!!(found||sk==='scene'||sk==='live-scene'||mt==='scene'||mt==='live-scene'||sc.bakedScene===true||src.bakedScene===true||(!hasSlots&&cfg?.bakedScene===true));
   if(!isScene)return{isScene:false,item:null};
-  return{isScene:true,item:found||(sid?{id:sid,title:sm.title||bn(cfg.mediaPath)||'Steam #'+sid,type:'scene'}:null)};
+  return{isScene:true,item:found||(sid?{id:sid,title:sm.title||bn(src.path||(!hasSlots?cfg?.mediaPath:''))||'Steam #'+sid,type:'scene'}:null)};
 }
 function syncR(c,r){
   if(!O(r))return;const g=gal();if(g?.syncResp)return g.syncResp(c,r,ui,syncSt);
@@ -144,9 +149,22 @@ function mountSceneTab(slot,c,gen,eff,wp,cfg,sn){
   const m=weP();if(m&&Fn(m.renderSceneTab))return draw(m);
   clr(slot);slot.appendChild(dv(c,'empty-state-muted',null,{...td('scene-loading'),text:tx(c,'dock.sys.loadingModules')}));
   const ok=()=>ui.renderGen===gen&&ui.subtab==='scene'&&slot.parentNode&&slot.isConnected!==false;
-  if(!Fn(c?.callDock))return;
+  const showFail=(err)=>{
+    if(!ok())return;
+    clr(slot);
+    const kit=c?.uiKit||gw('__agPrismDockUiKit'),retry=()=>mountSceneTab(slot,c,gen,eff,wp,cfg,sn);
+    if(Fn(kit?.createHumanErrorCard)){slot.appendChild(kit.createHumanErrorCard(c,err||{code:'dlc_download_failed'},(id)=>{if(id==='retry')retry();}));return;}
+    const br=c?.bridges||gw('__agPrismDockBridges'),he=Fn(br?.formatClientHumanError)?br.formatClientHumanError(c,err||{code:'dlc_download_failed'}):null;
+    slot.appendChild(dv(c,'dock-human-error',[
+      dv(c,'err-what',null,{text:he?.what||tx(c,'er.dlc.w')}),
+      dv(c,'err-why',null,{text:he?.why||tx(c,'er.dlc.y')}),
+      dv(c,'err-action',null,{text:he?.action||tx(c,'er.dlc.a')}),
+      dv(c,'dock-human-error-foot',[bt(c,'btn-subtle dock-btn-sm',tx(c,'errAct.retry'),retry,'scene-retry')]),
+    ],{role:'alert',...td('scene-error')}));
+  };
+  if(!Fn(c?.callDock))return showFail({code:'bridge_offline'});
   ui.weP=ui.weP||Promise.resolve(c.callDock('we-scene-props-open',{})).finally(()=>{ui.weP=null;});
-  void ui.weP.then(()=>{const m2=weP();if(ok()&&m2&&Fn(m2.renderSceneTab))draw(m2);});
+  void ui.weP.then((r)=>{const m2=weP();if(ok()){if(r&&r.ok!==false&&m2&&Fn(m2.renderSceneTab))draw(m2);else showFail(r||{code:'dlc_download_failed'});}},showFail);
 }
 
 function render(box,c){
@@ -191,9 +209,13 @@ function render(box,c){
 }
 
 function getSearchItems(c){
-  const gG=tx(c,'wpSubGallery'),gO=tx(c,'wpSubOptics'),gS=tx(c,'wpSubScene','Scene Props'),rawO=opt()?.getOpticsSearchItems?.(c);
+  const{wp,cfg}=gWp(c),eff=resolveSlotKey(c),hasScene=resolveActiveScene(wp,cfg,eff).isScene;
+  const gG=tx(c,'wpSubGallery'),gO=tx(c,'wpSubOptics'),gS=tx(c,'wpSubScene'),rawO=opt()?.getOpticsSearchItems?.(c);
   const m=(r)=>{const[k,tk,kw,st]=r.split('|'),t=tx(c,tk),sub=st||'gallery';return{id:'wallpaper:'+k,key:k,fieldId:k,tab:'wallpaper',subtab:sub,subTab:sub,section:sub==='scene'?gS:gG,title:t,label:t,keywords:kw.split(' ')};};
-  return[...'wp.enabled|wpMasterEnable|wallpaper;wp.gallery|wpCuratedWorlds|world search filter;wp.local|wpLocalImport|local video;wp.steam|wpSteamTitle|steam scene dlc;wp.recent|wpRecentTitle|recent;wp.sceneProps|wpSubScene|scene properties we live wgc|scene;wp.disableModule|wpDisableBtn|disable uninstall'.split(';').map(m),...(A(rawO)?rawO.map((o)=>({...o,key:o.key||o.controlKey,fieldId:o.fieldId||o.key||o.controlKey,tab:'wallpaper',subtab:'optics',subTab:'optics',section:o.section||gO,title:o.title||o.label})):[])];
+  const base='wp.enabled|wpMasterEnable|wallpaper;wp.gallery|wpCuratedWorlds|world search filter;wp.local|wpLocalImport|local video;wp.steam|wpSteamTitle|steam scene dlc;wp.recent|wpRecentTitle|recent'.split(';');
+  if(hasScene)base.push('wp.sceneProps|wpSubScene|scene properties we live wgc|scene');
+  base.push('wp.disableModule|wpDisableBtn|disable uninstall');
+  return[...base.map(m),...(A(rawO)?rawO.map((o)=>({...o,key:o.key||o.controlKey,fieldId:o.fieldId||o.key||o.controlKey,tab:'wallpaper',subtab:'optics',subTab:'optics',section:o.section||gO,title:o.title||o.label})):[])];
 }
 G.__agPrismDockModules=G.__agPrismDockModules||{};
 const mod=G.__agPrismDockModules.wallpaper={render,getSearchItems,resolveSlotKey};

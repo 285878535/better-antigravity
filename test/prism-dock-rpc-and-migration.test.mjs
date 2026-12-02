@@ -684,6 +684,12 @@ test('Dock lifecycle wakes an installed DLC, restores a module, and persists wid
   const initial = await picker();
   assert.equal(initial.group, 'embedded');
   assert.equal(initial.attachedDlcs[0].installed, true);
+  fs.writeFileSync(path.join(baseDir, 'config.json'), JSON.stringify({ periodicModelPicker: 'off' }));
+  const directlyDisabled = await picker();
+  assert.equal(directlyDisabled.runtimeBytesLabel, '0 B');
+  assert.equal(directlyDisabled.attachedDlcs[0].sleeping, true);
+  assert.equal(directlyDisabled.attachedDlcs[0].enabled, false);
+  fs.writeFileSync(path.join(baseDir, 'config.json'), JSON.stringify({ periodicModelPicker: 'keyboard3d' }));
   const disabled = await call('module-disable', { id: initial.id });
   assert.equal((await picker()).runtimeBytesLabel, '0 B');
   assert.equal((await picker()).attachedDlcs[0].sleeping, true);
@@ -696,6 +702,70 @@ test('Dock lifecycle wakes an installed DLC, restores a module, and persists wid
   assert.equal((await call('module-undo', { undoToken: disabled.undoToken })).ok, false);
   assert.equal((await call('dock-set-width', { widthPx: 600 })).dockWidthPx, 560);
   assert.equal((await call('get-state')).config.features.dockWidthPx, 560);
+});
+
+test('Dock leaves module state and keys intact when key cleanup fails', async (t) => {
+  const baseDir = tempDir(t);
+  const original = {
+    'config.json': { thoughtTranslate: 'llm' },
+    'backups/snapshots/module-memory.json': { version: 1, modules: { mascot: {} } },
+    'obsidian-prism-suggester.json': { enabled: true },
+    'llm-profiles.json': { profiles: [{ id: 'test', apiKey: 'fixture-key' }] },
+    'obsidian-prism-thought.json': { apiKey: 'legacy-fixture-key' },
+  };
+  for (const [rel, value] of Object.entries(original)) {
+    const file = path.join(baseDir, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(value));
+  }
+  for (const fail of [() => ({ ok: false }), () => { throw new Error('key store failed'); }]) {
+    const res = await executePrismDockAction('module-disable', { id: 'ai', clearApiKeys: true }, {
+      baseDir, llmProfilesService: { clearAllApiKeys: fail },
+    });
+    assert.equal(res.ok, false);
+    for (const [rel, value] of Object.entries(original)) {
+      assert.equal(fs.readFileSync(path.join(baseDir, rel), 'utf8'), JSON.stringify(value), rel);
+    }
+  }
+});
+
+test('Dock reports the files and bytes in module cache targets', async (t) => {
+  const baseDir = tempDir(t);
+  const external = tempDir(t);
+  const cache = path.join(baseDir, '.cache', 'ai');
+  fs.mkdirSync(path.join(cache, 'nested'), { recursive: true });
+  fs.writeFileSync(path.join(cache, 'nested', 'cache.json'), '1234567');
+  fs.writeFileSync(path.join(baseDir, 'obsidian-prism-thought-cache.json'), '1234');
+  fs.writeFileSync(path.join(external, 'untouched'), 'outside cache');
+  fs.symlinkSync(external, path.join(cache, 'external'), 'junction');
+  const call = (action, payload) => executePrismDockAction(action, payload, { baseDir });
+  const catalogStats = async () => (await call('modules-catalog')).modules.find(({ id }) => id === 'ai');
+  assert.equal((await catalogStats()).cacheSizeBytes, 11);
+  assert.equal((await catalogStats()).cacheFiles, 2);
+  const disabled = await call('module-disable', { id: 'ai', clearCache: true });
+  assert.equal(disabled.ok, true);
+  assert.equal(disabled.cacheSizeBytes, 11);
+  assert.equal(disabled.cacheFiles, 2);
+  assert.equal((await catalogStats()).cacheFiles, 0);
+  assert.equal(fs.readFileSync(path.join(external, 'untouched'), 'utf8'), 'outside cache');
+});
+
+test('Profile undo keeps one entry per profile and evicts the oldest entry at 24', (t) => {
+  const baseDir = tempDir(t);
+  const service = createLlmProfilesService({ configDir: baseDir });
+  for (let i = 0; i < 25; i += 1) {
+    assert.equal(service.saveProfile({ id: `profile-${i}`, baseUrl: 'https://example.com/v1', model: 'm' }).ok, true);
+  }
+  const disable = (id) => service.disableProfile(id, { readConfig: () => ({}) }).undoToken;
+  const original = disable('profile-0');
+  assert.ok(original);
+  const duplicate = disable('profile-0');
+  assert.ok(duplicate);
+  assert.equal(service._profileUndo.has(original), false);
+  assert.equal(service._profileUndo.size, 1);
+  for (let i = 1; i < 25; i += 1) assert.ok(disable(`profile-${i}`));
+  assert.equal(service._profileUndo.size, 24);
+  assert.equal(service._profileUndo.has(duplicate), false);
 });
 
 test('Dock pulls normalized models, rebinds by last use, and undoes AI fallback', async (t) => {

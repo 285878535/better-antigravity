@@ -33,7 +33,7 @@ const geo=(x,id)=>{
 const liteStage=(x,ih,syncR)=>{
   const wr=css(mk(x,'div','prism-tavern-stage',null,{'data-testid':'prism-star-tavern-stage'}),{display:'flex',flexDirection:'column',gap:'8px'});
   wr.appendChild(mk(x,'div','prism-row-desc',tr(x,'masTavern2dNote')));
-  const gr=css(mk(x,'div','prism-tavern-slots',null,{'data-testid':'prism-star-tavern-slots'}),{display:'grid',gridTemplateColumns:'repeat(5,minmax(0,1fr))',gap:'6px'}),bs=[];
+  const gr=css(mk(x,'div','prism-tavern-slots',null,{'data-testid':'prism-star-tavern-slots'}),{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(84px,1fr))',gap:'6px'}),bs=[];
   const sy=()=>{const r=parse(gC(x).mascot);SL.forEach((sl,i)=>{const on=sl.key==='m'?r.minis:r[sl.key]>0;bs[i].setAttribute('aria-pressed',on?'true':'false');bs[i].setAttribute('data-active',on?'1':'0');css(bs[i],{borderColor:on?`rgba(${sl.rayA},.72)`:BD,background:on?`rgba(${sl.rayA},.16)`:'var(--recessed,rgba(148,163,184,.08))'});});};
   SL.forEach((sl)=>{const b=css(mk(x,'button','dock-btn',tr(x,sl.lk),{type:'button','data-testid':`prism-tavern-slot-${sl.key}`,'data-tavern-slot':sl.key}),{border:`1px solid ${BD}`,borderRadius:'9px',fontSize:'11px'});b.addEventListener('click',(e)=>{e?.stopPropagation?.();const nx=parse(gC(x).mascot);if(sl.key==='m')nx.minis=!nx.minis;else nx[sl.key]=nx[sl.key]>0?0:1;const en=enc(nx);apply(x,en,{rerender:false});sy();syncR(en);});bs.push(b);gr.appendChild(b);});
   sy();wr.appendChild(gr);let mh=null;

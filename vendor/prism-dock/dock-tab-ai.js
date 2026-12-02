@@ -15,7 +15,7 @@ const h=(d,t,cl,tx,at)=>{const n=d.createElement(t);if(cl)n.className=cl;if(tx!=
 const clr=(n)=>{if(!n)return;if(Fn(n.replaceChildren))n.replaceChildren();else while(n.firstChild)n.removeChild(n.firstChild);};
 const add=(p,ls)=>{for(const x of ls)if(x)p.appendChild(x);return p;};
 const gCfg=(x)=>{if(!x)return{};if(Fn(x.getConfig))try{const c=x.getConfig();if(c&&typeof c==='object')return c;}catch{}return x.state?.cfg||x.state?.config||x.cfg||x.config||{};};
-const setCfg=(x,k,v)=>{try{gCfg(x)[k]=v;}catch{}const f=x?.setSetting||x?.updateSetting||x?.saveSetting;if(Fn(f))return Promise.resolve(f.call(x,k,v));if(Fn(x?.patchConfig))return Promise.resolve(x.patchConfig({[k]:v}));try{const g=typeof window!=='undefined'?window:globalThis;if(Fn(g?.__agPrismSetting))g.__agPrismSetting(JSON.stringify({key:k,value:v}));}catch{}return Promise.resolve({ok:true});};
+const setCfg=(x,k,v,o)=>{try{gCfg(x)[k]=v;}catch{}const f=x?.setSetting||x?.updateSetting||x?.saveSetting;if(Fn(f))return Promise.resolve(f.call(x,k,v));if(Fn(x?.patchConfig))return Promise.resolve(x.patchConfig({[k]:v},o||{rerender:false}));try{const g=typeof window!=='undefined'?window:globalThis;if(Fn(g?.__agPrismSetting))g.__agPrismSetting(JSON.stringify({key:k,value:v}));}catch{}return Promise.resolve({ok:true});};
 const callD=(x,a,p)=>Fn(x?.callDock)?Promise.resolve().then(()=>x.callDock(a,p||{})):Promise.resolve({ok:false,code:'bridge_offline'});
 const sErr=(x,e,o)=>Fn(x?.showHumanError)?x.showHumanError(e,o):(Fn((x?.bridges||globalThis.__agPrismDockBridges)?.showHumanError)?(x?.bridges||globalThis.__agPrismDockBridges).showHumanError(e,{ctx:x,...o}):x?.toast?.(tr(x,'er.gen.w'),'error'));
 const pMod=()=>{const g=typeof globalThis!=='undefined'?globalThis:typeof window!=='undefined'?window:{};if(g?.__agPrismDockAiProfiles)return g.__agPrismDockAiProfiles;if(typeof window!=='undefined'&&window?.__agPrismDockAiProfiles)return window.__agPrismDockAiProfiles;try{if(typeof require==='function')return require('./dock-tab-ai-profiles.js');}catch{}return null;};
@@ -88,9 +88,9 @@ function render(ct,x){
         if(fk==='thought'){bp.thought={mode:'llm',profileId:sid};setCfg(x,'thoughtTranslate','ai');}
         else bp[fk]={enabled:true,profileId:sid};
         deg[fk]=0;
-        return callD(x,'llm-save-bindings',{bindings:bp}).then((br)=>{if(br?.ok&&br.state)applySt(br.state);rAll();x?.toast?.(t('dock.ai.profileSavedBound'),'ok');return{toastHandled:true};});
+        return callD(x,'llm-save-bindings',{bindings:bp}).then((br)=>{if(br?.ok&&br.state)applySt(br.state);rAll(true);x?.toast?.(t('dock.ai.profileSavedBound'),'ok');return{toastHandled:true};});
       }
-      rAll();return null;
+      rAll(true);return null;
     };
     if(Fn(pCard.__agOpenInlineEditor))return pCard.__agOpenInlineEditor(null,onS);
     pMod()?.openProfileModal?.(x,null,onS,{container:ct});
@@ -105,20 +105,20 @@ function render(ct,x){
     const rIds=Object.values(rb).filter(Boolean),dKs=Object.keys(dg);
     if(dg.thought==='machine'){setCfg(x,'thoughtTranslate','machine');deg.thought=1;}
     if(dg.suggester)deg.suggester=1;if(dg.promptEnhancer)deg.promptEnhancer=1;
-    rAll();
+    rAll(true);
     if(op==='enable')return void x?.toast?.(t('statusSaved'),'ok');
     const nm=p?.name||p?.id||'';
     const msg=rIds.length?t(op==='disable'?'aiDisabledRebound':'aiDeletedRebound',{name:nm,next:st.profiles.find((z)=>z.id===rIds[0])?.name||rIds[0]}):dKs.length?t(op==='disable'?'aiDisabledDegraded':'aiDeletedDegraded',{name:nm}):t('aiDeletedPlain',{name:nm});
     const acts=r?.undoToken?[{label:t('toastUndo'),primary:true,onClick:async()=>{
       const u=await callD(x,'llm-undo-delete',{undoToken:r.undoToken});if(stale())return;
-      if(u&&u.ok!==false){deg={thought:0,suggester:0,promptEnhancer:0};applySt(u.state||u);if(st.bindings.thought.mode==='llm')setCfg(x,'thoughtTranslate','ai');rAll();x?.toast?.(t('aiRestoredProfile'),'ok');}
+      if(u&&u.ok!==false){deg={thought:0,suggester:0,promptEnhancer:0};applySt(u.state||u);if(st.bindings.thought.mode==='llm')setCfg(x,'thoughtTranslate','ai');rAll(true);x?.toast?.(t('aiRestoredProfile'),'ok');}
       else if(u?.code==='undo_expired')x?.toast?.(t('aiUndoExpired'),'warn');
       else sErr(x,u||{code:'unknown_error'});
     }}]:[];
     x?.toast?.(msg,{durationMs:6000,tone:dKs.length?'warn':'info',actions:acts});
   };
 
-  const svBind=(bp)=>callD(x,'llm-save-bindings',{bindings:bp}).then((r)=>{if(stale())return r;if(r?.ok&&r.state){for(const k of Object.keys(bp||{}))deg[k]=0;applySt(r.state);rAll();}else if(r&&!r.ok)sErr(x,r);return r;}).catch((e)=>{if(!stale())sErr(x,e||{code:'bridge_offline'});});
+  const svBind=(bp)=>callD(x,'llm-save-bindings',{bindings:bp}).then((r)=>{if(stale())return r;if(r?.ok&&r.state){for(const k of Object.keys(bp||{}))deg[k]=0;applySt(r.state);rFeat();}else if(r&&!r.ok)sErr(x,r);return r;}).catch((e)=>{if(!stale())sErr(x,e||{code:'bridge_offline'});});
 
   const bBind=(fk,bd,onC)=>{
     const w=E('div','dock-binding-box','',{'data-dock-binding-box':fk}),av=avail();
@@ -160,8 +160,13 @@ function render(ct,x){
     }
     add(fBody,[ttB,togBlk('suggester','dock.ai.promptSuggester','toggle-suggester'),togBlk('promptEnhancer','aiPromptEnhancer','toggle-prompt-enhancer')]);
   };
-  const rProf=()=>{const m=pMod();if(Fn(m?.renderProfilesGroup))m.renderProfilesGroup(pCard,x,st,{isStale:stale,modalContainer:ct,onStateChange:(n)=>{if(n)applySt(n);rAll();},onProfileMutated:onMut});else{clr(pCard);add(pCard,[E('h3','dock-card-title',t('dock.ai.profilesTitle')),E('p','dock-muted',t('dock.ai.profilesUnavailable'))]);}};
-  const rAll=()=>{if(!stale()){rProf();rFeat();}};
+  const rProf=(force)=>{
+    if(!force&&pCard.querySelector?.('[data-testid="prism-ai-profile-editor"]'))return;
+    const m=pMod();
+    if(Fn(m?.renderProfilesGroup))m.renderProfilesGroup(pCard,x,st,{isStale:stale,modalContainer:ct,onStateChange:(n)=>{if(n)applySt(n);rAll(true);},onProfileMutated:onMut});
+    else{clr(pCard);add(pCard,[E('h3','dock-card-title',t('dock.ai.profilesTitle')),E('p','dock-muted',t('dock.ai.profilesUnavailable'))]);}
+  };
+  const rAll=(force)=>{if(!stale()){rProf(force);rFeat();}};
 
   disB.addEventListener('click',()=>{const fn=x?.disableModuleWithUndo||x?.bridges?.disableModuleWithUndo||globalThis.__agPrismDockBridges?.disableModuleWithUndo;if(Fn(fn))void fn({ctx:x,moduleId:'ai',moduleLabel:t('tabAi'),fallbackTab:'appearance'});});
   clrKeysB.addEventListener('click',()=>{

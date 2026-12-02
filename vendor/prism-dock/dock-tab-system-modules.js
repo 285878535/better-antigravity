@@ -20,7 +20,7 @@ function renderModules(ct,ctx,H0){
   const st=(ctx&&ctx.state)||{},stale=()=>ct.__agDockSysModSeq!==seq||(st.activeSubtab&&st.activeSubtab!=='modules');
   clr(ct);const cfg=st.config||st.cfg||{};let showDlc=cfg.showDownloadableContent!==false;
   const mLbl=(id)=>M[id]?t(ctx,M[id][0]):id,dLbl=(p)=>p.name||(DN[p.id]?t(ctx,DN[p.id]):p.id);
-  const errNode=(e,cb)=>{const k=gK(ctx);if(k?.createHumanErrorCard)return k.createHumanErrorCard(e,(id)=>{if((id==='retry'||id==='retry-uninstall')&&cb)cb();else gB(ctx)?.runHumanErrorAction?.(id,{ctx,onRetry:cb});},ctx);const h=gB(ctx)?.formatClientHumanError?.(e,st,d,ctx?.win)||{what:'Failed'};return mk(d,'div','dock-human-error','',{role:'alert'},[mk(d,'div','err-what',h.what),h.why?mk(d,'div','err-why',h.why):0,h.action?mk(d,'div','err-action',h.action):0]);};
+  const errNode=(e,cb)=>{const k=gK(ctx);if(k?.createHumanErrorCard)return k.createHumanErrorCard(e,(id)=>{if((id==='retry'||id==='retry-uninstall')&&cb)cb();else gB(ctx)?.runHumanErrorAction?.(id,{ctx,onRetry:cb});},ctx);const h=gB(ctx)?.formatClientHumanError?.(e,st,d,ctx?.win)||{what:t(ctx,'er.gen.w')};return mk(d,'div','dock-human-error','',{role:'alert'},[mk(d,'div','err-what',h.what),h.why?mk(d,'div','err-why',h.why):0,h.action?mk(d,'div','err-action',h.action):0]);};
 
   const dlcSw=mkSw(d,showDlc,t(ctx,'sysShowDlcToggle'),(nx,b)=>{
     showDlc=nx;setSw(b,nx);if(typeof ctx?.patchConfig==='function')ctx.patchConfig({showDownloadableContent:nx},{rerender:false});else try{cfg.showDownloadableContent=nx;}catch{}void load();

@@ -80,13 +80,35 @@ const copyTree = (source, target, root = source) => {
   else throw new Error('invalid_migration_entry');
 };
 
+function isSafePreUpgradeCacheDir(source, packId) {
+  if (packId !== 'wallpaper-scene-engine') return false;
+  const cacheDir = path.join(source, 'rendered-cache');
+  const st = fs.lstatSync(cacheDir);
+  if (st.isSymbolicLink() || !st.isDirectory()) return false;
+  for (const name of fs.readdirSync(cacheDir)) {
+    const abs = path.join(cacheDir, name);
+    const est = fs.lstatSync(abs);
+    if (est.isSymbolicLink() || !est.isFile() || path.posix.extname(name).toLowerCase() !== '.mp4') return false;
+  }
+  return true;
+}
+
 function upgradeSignedLocalBridge(source, packId) {
   if (!DLC_PARADIGM_REGISTRY['engine-dlc'].officialPackIds.includes(packId)) return false;
   const metaPath = path.join(source, '.dlc-meta.json');
   const binDir = path.join(source, 'bin');
   const bridgePath = path.join(binDir, 'obsidian-prism-wgc-bridge.exe');
   try {
-    const rootEntries = fs.readdirSync(source).sort();
+    const rawEntries = fs.readdirSync(source);
+    const rootEntries = [];
+    for (const name of rawEntries) {
+      if (name === 'rendered-cache') {
+        if (!isSafePreUpgradeCacheDir(source, packId)) return false;
+        continue;
+      }
+      rootEntries.push(name);
+    }
+    rootEntries.sort();
     if (!['.dlc-meta.json|bin', '.dlc-meta.json|bin|manifest.json'].includes(rootEntries.join('|'))) return false;
     const metaStat = fs.lstatSync(metaPath), binStat = fs.lstatSync(binDir);
     if (!metaStat.isFile() || metaStat.isSymbolicLink() || metaStat.size > 65536 || !binStat.isDirectory() || binStat.isSymbolicLink()) return false;
@@ -97,7 +119,7 @@ function upgradeSignedLocalBridge(source, packId) {
     if (fs.readdirSync(binDir).join('|') !== 'obsidian-prism-wgc-bridge.exe') return false;
     assertNoSymlink(bridgePath);
     const bridgeStat = fs.lstatSync(bridgePath);
-    if (!bridgeStat.isFile() || bridgeStat.size > 64 * 1024 * 1024) return false;
+    if (!bridgeStat.isFile() || bridgeStat.size > 128 * 1024 * 1024) return false;
     const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8').replace(/^\uFEFF/, ''));
     if (meta?.source !== 'local-we-bridge' || meta.id !== packId) return false;
     const digest = crypto.createHash('sha256').update(fs.readFileSync(bridgePath)).digest('hex');
@@ -127,6 +149,13 @@ function hasLocalBridgeSource(source) {
   }
 }
 
+export function ensureSignedLocalBridgeManifest(source, packId) {
+  if (!source || !ID_RE.test(String(packId || ''))) return false;
+  if (fs.existsSync(path.join(source, 'dlc.manifest.json'))) return false;
+  if (!hasLocalBridgeSource(source)) return false;
+  return upgradeSignedLocalBridge(source, packId);
+}
+
 export function migrateLegacyDlcPacks(opts = {}) {
   const legacy = opts.legacyDlcDir || (opts.pluginDir ? path.join(opts.pluginDir, 'dlc') : ''), dlcDir = rootFor(opts), migrated = [], skipped = [];
   if (!legacy) return { ok: true, migrated, skipped };
@@ -139,7 +168,8 @@ export function migrateLegacyDlcPacks(opts = {}) {
   for (const entry of entries) {
     if (!entry || entry.isSymbolicLink?.() || !entry.isDirectory?.() || !ID_RE.test(entry.name)) continue;
     const source = path.join(legacyReal, entry.name), target = path.join(dlcDir, entry.name);
-    if (tombstones.has(entry.name) || fs.existsSync(target)) { skipped.push(entry.name); continue; }
+    if (tombstones.has(entry.name)) { skipped.push(entry.name); continue; }
+    if (fs.existsSync(target)) { ensureSignedLocalBridgeManifest(target, entry.name); skipped.push(entry.name); continue; }
     if (!fs.existsSync(path.join(source, 'dlc.manifest.json')) && hasLocalBridgeSource(source) && !upgradeSignedLocalBridge(source, entry.name)) { skipped.push(entry.name); continue; }
     if (!manifestPathFor(source)) { skipped.push(entry.name); continue; }
     const staging = path.join(dlcDir, `.staging-migrate-${entry.name}-${process.pid}-${crypto.randomBytes(5).toString('hex')}`);

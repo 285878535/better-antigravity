@@ -4,41 +4,22 @@
   const G = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
   if (!G) return;
 
-  const DLC_ID = 'wallpaper-scene-engine', BAD = new Set(['__proto__', 'constructor', 'prototype']);
-  const HEX = /^#?(?:[0-9a-f]{3}|[0-9a-f]{6})$/i, HAN = /[\u3400-\u9fff]/, Q = { skipRefresh: true, silentError: true };
-  const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+  const DLC_ID = 'wallpaper-scene-engine', Q = { skipRefresh: true, silentError: true };
   const A = Array.isArray, N = Number.isFinite, S = String, B = Boolean;
   const obj = (v) => B(v && typeof v === 'object' && !A(v)), fn = (v) => typeof v === 'function', own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-  const h3 = (h) => (h.length === 3 ? h[0] + h[0] + h[1] + h[1] + h[2] + h[2] : h);
+  const P = G.__agPrismDockWePropsParser || (typeof require === 'function' ? (() => { try { return require('./dock-we-props-parser.js'); } catch { return null; } })() : null) || {};
+  const { weRgbToHex, hexToWeRgb, normCol, extractSafeText, evalWeCondition, isDisp, normSchema, ltOf, mapStage } = P;
   const tx = (c, k, fb) => { try { const r = c?.t?.(k); if (typeof r === 'string' && r.trim() && r !== k) return r; } catch {} return fb || k; };
   const clr = (n) => { while (n?.firstChild) n.removeChild(n.firstChild); };
   const _st = (f, ms) => G?.setTimeout?.(f, ms), _ct = (t) => { try { G?.clearTimeout?.(t); } catch {} };
-
-  // 9 语种内建轻量词典（非 CJK 语种 0 汉字，禁独立 yue）
-  const IK='srcPrism|srcWe|srcDef|syncBtn|syncNone|syncOk|resetOk|errTitle|errCause|errRetry'.split('|');
-  const IR={
-    'zh-CN':'已记住配置|继承自原版 WE|出厂默认|同步原版 WE|原版 WE 暂无此壁纸覆盖项|已从原版 WE 同步配置|已恢复出厂默认|场景参数未能保存|后台服务暂时无响应或磁盘写入受阻，未保存的修改已为你保留。|重试保存',
-    'zh-TW':'已記住設定|繼承自原版 WE|出廠預設|同步原版 WE|原版 WE 暫無此桌布覆寫項|已從原版 WE 同步設定|已恢復出廠預設|場景參數未能儲存|後台服務暫時無回應或磁碟寫入受阻，未儲存的修改已為你保留。|重試儲存',
-    en:'Saved|Imported from WE|Factory default|Sync from WE|No custom WE overrides for this wallpaper|Synced settings from WE|Reset to factory defaults|Could not save scene settings|The local service did not respond or disk write was blocked. Your edits are kept.|Retry save',
-    ja:'保存済み|WE から引き継ぎ|初期設定|WE と同期|この壁紙の WE カスタム設定がありません|WE から設定を同期しました|初期設定に戻しました|シーン設定を保存できませんでした|ローカルサービスが応答しないか書き込みが遮られました。編集内容は保持されています。|再試行',
-    ko:'저장됨|WE에서 가져옴|기본값|WE 동기화|이 배경화면의 WE 사용자 설정이 없습니다|WE 설정을 가져왔습니다|기본값으로 초기화했습니다|장면 설정을 저장하지 못했습니다|로컬 서비스가 응답하지 않거나 쓰기가 차단되었습니다. 수정 내용은 유지됩니다.|다시 저장',
-    es:'Guardado|Importado de WE|Predeterminado|Sincronizar WE|Sin ajustes personalizados en WE para este fondo|Ajustes sincronizados desde WE|Restablecido a valores iniciales|No se pudieron guardar los ajustes|El servicio local no respondió o se bloqueó la escritura. Tus cambios se conservan.|Reintentar',
-    fr:'Enregistré|Importé de WE|Par défaut|Synchroniser WE|Aucun réglage WE personnalisé pour ce fond|Réglages synchronisés depuis WE|Réinitialisé par défaut|Impossible d\'enregistrer les réglages|Le service local ne répond pas ou l\'écriture est bloquée. Vos modifications sont conservées.|Réessayer',
-    de:'Gespeichert|Aus WE übernommen|Standard|Aus WE laden|Keine eigenen WE-Werte für dieses Hintergrundbild|Einstellungen aus WE übernommen|Auf Standard zurückgesetzt|Einstellungen nicht gespeichert|Der lokale Dienst antwortet nicht oder Schreiben wurde blockiert. Änderungen bleiben erhalten.|Erneut speichern',
-    tr:'Kaydedildi|WE\'den aktarıldı|Varsayılan|WE\'den eşitle|Bu duvar kağıdı için özel WE ayarı yok|WE ayarları eşitlendi|Varsayılanlara sıfırlandı|Sahne ayarları kaydedilemedi|Yerel hizmet yanıt vermedi veya disk yazımı engellendi. Değişikliklerin korundu.|Tekrar dene',
-  };
-  const I18N = Object.fromEntries(Object.entries(IR).map(([l, s]) => [l, Object.fromEntries(s.split('|').map((v, i) => [IK[i], v]))]));
-  const normLang = (raw) => {
-    const s = S(raw || 'zh-CN').trim().toLowerCase();
-    return /^zh-(?:tw|hk)|hant/.test(s) ? 'zh-TW' : s.startsWith('zh') ? 'zh-CN' : (['ja', 'ko', 'es', 'fr', 'de', 'tr'].find((k) => s.startsWith(k)) || 'en');
-  };
-  const ltOf = (lang) => { const d = I18N[normLang(lang)] || I18N.en; return (k) => d[k] || I18N.en[k] || k; };
+  const langOf = (c) => c?.lang || c?.state?.config?.language || 'zh-CN';
   const isUnknownAction = (r) => B(r && r.ok === false && /unknown\s+\w+\s+action/i.test(S(r.error || '')));
   const showErr = (c, err, fb) => {
     if (fn(c?.showHumanError)) return c.showHumanError(err);
     const br = c?.bridges || G.__agPrismDockBridges;
     if (fn(br?.showHumanError)) return br.showHumanError(err, { ctx: c });
-    c?.toast?.(S(fb || tx(c, 'wpSceneRenderFail', 'Action failed')), 'err');
+    const h = fn(br?.formatClientHumanError) ? br.formatClientHumanError(c, err) : null;
+    c?.toast?.(S(h?.what || fb || tx(c, 'wpSceneRenderFail', ltOf ? ltOf(langOf(c))('errTitle') : '')), 'err');
     return null;
   };
 
@@ -63,107 +44,6 @@
   const sp = (c, cl, text, ex) => mk(c, 'span', ex ? { class: cl, text, ...ex } : (cl ? { class: cl, text } : { text }));
   const bt = (c, cl, text, cb, ex) => { const b = mk(c, 'button', { type: 'button', class: cl, text, ...ex }); if (cb) b.addEventListener('click', cb); return b; };
   const isWin = (c) => { const p = S(c?.state?.platform || c?.platform || (typeof process !== 'undefined' ? process.platform : '') || c?.win?.navigator?.platform || (typeof navigator !== 'undefined' ? navigator.platform : '') || ''); return !p || /^win/i.test(p); };
-
-  const weRgbToHex = (v, fb = '#000000') => {
-    if (typeof v !== 'string') return fb;
-    const s = v.trim();
-    if (HEX.test(s)) return '#' + h3(s.replace(/^#/, '')).toLowerCase();
-    const p = s.split(/[\s,]+/).filter(Boolean).map(Number);
-    return p.length === 3 && p.every(N) ? '#' + p.map((x) => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, '0')).join('') : fb;
-  };
-  const hexToWeRgb = (hx, fb = '0 0 0') => {
-    if (typeof hx !== 'string' || !HEX.test(hx.trim())) return fb;
-    const h = h3(hx.trim().replace(/^#/, '')), f = (b) => (b <= 0 ? '0' : b >= 255 ? '1' : S(Number((b / 255).toFixed(6))));
-    return `${f(parseInt(h.slice(0, 2), 16))} ${f(parseInt(h.slice(2, 4), 16))} ${f(parseInt(h.slice(4, 6), 16))}`;
-  };
-  const normCol = (v) => (typeof v === 'string' && v.includes(' ') ? v : hexToWeRgb(weRgbToHex(v)));
-
-  function extractSafeText(raw, lang) {
-    if (typeof raw !== 'string' || !raw) return { label: '', text: '', isDivider: false };
-    let s = raw.slice(0, 8192);
-    const isDivider = /<\s*hr\b/i.test(s);
-    s = s.replace(/<!--[\s\S]*?-->|<\s*(script|style|svg|iframe)\b[\s\S]*?(?:<\/\s*\1\s*>|$)/gi, '')
-      .replace(/<\s*(?:br|hr)\b[^>]*\/?>|<\/\s*(?:p|div|h[1-6]|li)\s*>/gi, '\n')
-      .replace(/<[a-zA-Z/!?][^>]*>/g, '').replace(/<[a-zA-Z/!?][^>]*>/g, '').replace(/<[a-zA-Z/!?][\s\S]*$/, '');
-    const sg = s.split(/\r?\n/).map((l) => l.replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|([a-z]{2,6}));/gi, (m, x, d, nm) => {
-      if (nm) return ENT[nm.toLowerCase()] || m;
-      const cp = x ? parseInt(x, 16) : parseInt(d, 10);
-      return cp >= 32 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? (cp === 160 ? ' ' : String.fromCodePoint(cp)) : '';
-    }).replace(/\s+/g, ' ').trim()).filter(Boolean);
-    if (!sg.length) return { label: '', text: '', isDivider };
-    const zh = sg.filter((x) => HAN.test(x)).join(' '), en = sg.filter((x) => !HAN.test(x)).join(' ');
-    return { label: /^zh/i.test(S(lang || 'zh-CN')) ? (zh || en || sg[0]) : (en || zh || sg[0]), text: sg.join('\n'), isDivider };
-  }
-
-  function evalWeCondition(expr, values) {
-    if (typeof expr !== 'string' || !expr.trim() || expr.length > 512) return true;
-    const ts = [], re = /\s*(===|!==|&&|\|\||==|!=|<=|>=|[()!<>+-]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\d+(?:\.\d+)?|\.\d+|[A-Za-z_$][\w$-]*|\.)/g;
-    let m, ix = 0;
-    while ((m = re.exec(expr)) && ts.length < 256) {
-      if (m.index !== ix) return true;
-      ix = re.lastIndex;
-      const v = m[1];
-      if (v[0] === '"' || v[0] === "'") ts.push(['l', v.slice(1, -1).replace(/\\(.)/g, '$1')]);
-      else if (v !== '.' && /^[0-9.]/.test(v)) ts.push(['l', +v]);
-      else if (v === 'true' || v === 'false' || v === 'null') ts.push(['l', v === 'true' ? true : v === 'false' ? false : null]);
-      else ts.push([/^[A-Za-z_$]/.test(v) ? 'i' : v === '.' ? 'd' : v === '(' || v === ')' ? 'p' : 'o', v]);
-    }
-    if (ix !== expr.trimEnd().length || !ts.length) return true;
-    const vs = obj(values) ? values : {}, PREC = { '||': 1, '&&': 2, '==': 3, '!=': 3, '===': 3, '!==': 3, '<': 4, '<=': 4, '>': 4, '>=': 4 };
-    let p = 0, d = 0;
-    const pk = () => ts[p], tk = () => ts[p++];
-    const pv = (sg) => {
-      if (!sg.length || BAD.has(sg[0]) || !own(vs, sg[0])) return undefined;
-      let c = vs[sg[0]];
-      if (sg.length === 1) return obj(c) && own(c, 'value') ? c.value : c;
-      for (let k = 1; k < sg.length; k++) {
-        if (BAD.has(sg[k])) return undefined;
-        if (sg[k] === 'value' && k === 1 && !obj(c)) return c;
-        if (!obj(c) || !own(c, sg[k])) return undefined;
-        c = c[sg[k]];
-      }
-      return c;
-    };
-    const atom = () => {
-      if (++d > 32) throw 0;
-      try {
-        const t = pk(); if (!t) throw 0;
-        if (t[0] === 'o' && '!-+'.includes(t[1])) { tk(); const v = atom(); return t[1] === '!' ? !v : t[1] === '-' ? -v : +v; }
-        if (t[0] === 'l') return tk()[1];
-        if (t[1] === '(') { tk(); const v = climb(1); if (tk()?.[1] !== ')') throw 0; return v; }
-        if (t[0] === 'i') { const sg = [tk()[1]]; while (pk()?.[0] === 'd') { tk(); const nx = tk(); if (nx?.[0] !== 'i') throw 0; sg.push(nx[1]); } return pv(sg); }
-        throw 0;
-      } finally { d--; }
-    };
-    const climb = (minP) => {
-      let l = atom();
-      while (pk()?.[0] === 'o' && (PREC[pk()[1]] || 0) >= minP) {
-        const op = tk()[1], r = climb(PREC[op] + 1);
-        l = op === '||' ? B(l || r) : op === '&&' ? B(l && r) : op === '===' ? l === r : op === '!==' ? l !== r
-          : op === '==' ? l == r : op === '!=' ? l != r : op === '<' ? +l < +r : op === '<=' ? +l <= +r : op === '>' ? +l > +r : +l >= +r;
-      }
-      return l;
-    };
-    try { const r = climb(1); return p === ts.length ? B(r) : true; } catch { return true; }
-  }
-
-  const isDisp = (p) => p.isDisplayOnly || p.isDivider || p.type === 'text' || p.type === 'group';
-  const normSchema = (raw, defs, lang) => {
-    const list = A(raw) ? raw.map((p, i) => [p?.key, p, i]) : (obj(raw) ? (A(raw.properties) ? raw.properties.map((p, i) => [p?.key, p, i]) : Object.entries(raw).map(([k, r], i) => [k, r, i])) : []);
-    return list.filter(([k, r]) => typeof k === 'string' && !BAD.has(k) && obj(r)).map(([key, r, i]) => {
-      const tr = S(r.type || '').trim().toLowerCase(), type = tr === 'boolean' ? 'bool' : (tr || (A(r.options) ? 'combo' : typeof r.value === 'boolean' ? 'bool' : typeof r.value === 'number' ? 'slider' : 'textinput'));
-      const c = r.label !== undefined ? { label: S(r.label), isDivider: B(r.isDivider) } : extractSafeText(S(r.text || ''), lang);
-      return {
-        i, o: N(+r.order) ? +r.order : Infinity,
-        p: {
-          ...r, key, type, label: c.label || (c.isDivider || type === 'text' || type === 'group' ? '' : key), isDivider: c.isDivider,
-          value: defs && own(defs, key) ? defs[key] : r.value,
-          options: A(r.options) ? r.options.filter((o) => obj(o) && 'value' in o).map((o) => ({ value: o.value, label: extractSafeText(S(o.label ?? o.value ?? ''), lang).label || S(o.value ?? '') })) : null,
-          condition: typeof r.condition === 'string' ? r.condition.trim() : '', isDisplayOnly: type === 'group' || type === 'text' || type === 'usershortcut',
-        },
-      };
-    }).sort((a, b) => (a.o !== b.o ? a.o - b.o : a.i - b.i)).map((x) => x.p);
-  };
 
   function renderSceneDlcBanner(ct, c, o0) {
     if (!ct || !c) return null;
@@ -195,7 +75,7 @@
     }
     if (fn(c.shuttle?.open) || fn(c.switchTab)) acts.appendChild(bt(c, 'btn-subtle', tx(c, 'sysSubModules', 'Modules'), () => (c.shuttle?.open ? c.shuttle.open({ tab: 'system', subTab: 'modules' }) : c.switchTab('system', 'modules')), { 'data-testid': 'prism-wp-scene-open-modules' }));
     if (fn(o.onDismiss)) acts.appendChild(bt(c, 'btn-ghost', tx(c, 'actClose', 'Close'), () => o.onDismiss()));
-    const box = dv(c, 'we-dlc-banner', [
+    const box = dv(c, o.centered ? 'we-dlc-banner is-centered' : 'we-dlc-banner', [
       dv(c, 'we-dlc-banner-head', [sp(c, 'we-dlc-banner-title', `${o.steamItem?.title ? o.steamItem.title + ' · ' : ''}${tx(c, 'wpSceneDlcTitle')}`), sp(c, 'micro-badge is-warn', tx(c, 'wpSceneNeedDlc'))]),
       mk(c, 'p', { class: 'ctrl-desc', text: tx(c, !winOk ? 'wpSceneDlcWinOnly' : (showDlc ? 'wpSceneDlcDesc' : 'wpSceneDlcHiddenHint')) }),
       acts.firstChild ? acts : null, winOk ? zipRow : null,
@@ -226,10 +106,11 @@
     const syncWeBtn = bt(ctx, 'btn-subtle dock-btn-sm', lt('syncBtn'), null, { disabled: true, 'data-testid': 'prism-wp-we-sync-btn' });
     const rst = bt(ctx, 'btn-subtle dock-btn-sm', tx(ctx, 'btnResetDefault', 'Reset'), null, { disabled: true, 'data-testid': 'prism-wp-we-reset' });
     const retrySaveBtn = bt(ctx, 'btn-subtle dock-btn-sm', lt('errRetry'), null, { 'data-testid': 'prism-wp-we-retry-save' });
-    const errBox = dv(ctx, 'we-save-error', [
-      sp(ctx, 'we-save-err-title', lt('errTitle')),
-      dv(ctx, 'ctrl-desc we-save-err-cause', null, { text: lt('errCause') }),
-      retrySaveBtn,
+    const errBox = dv(ctx, 'dock-human-error we-save-error', [
+      sp(ctx, 'err-what we-save-err-title', lt('errTitle')),
+      dv(ctx, 'err-why ctrl-desc we-save-err-cause', null, { text: lt('errCause') }),
+      dv(ctx, 'err-action ctrl-desc', null, { text: lt('errAction') }),
+      dv(ctx, 'dock-human-error-foot', [retrySaveBtn]),
     ], { role: 'alert', 'data-testid': 'prism-wp-we-save-error' });
     vis(errBox, false);
     const body = dv(ctx, 'we-props-body', [dv(ctx, 'ctrl-desc', null, { text: '...' })]);
@@ -293,9 +174,9 @@
             if (!dead) { if (!Object.keys(st.dirty).length) vis(errBox, false); syncSourceUi(); }
             return r;
           }
-          if (!dead) vis(errBox, true); return { ok: false, error: S(r?.error || 'save_failed') };
-        } catch (err) {
-          if (!dead) vis(errBox, true); return { ok: false, error: S(err?.message || 'save_failed') };
+          if (!dead) vis(errBox, true); return { ok: false, code: S(r?.code || 'save_failed') };
+        } catch {
+          if (!dead) vis(errBox, true); return { ok: false, code: 'save_failed' };
         }
       });
     };
@@ -441,7 +322,13 @@
     syncWeBtn.addEventListener('click', () => runPropsAct(syncWeBtn, 'we-scene-props-sync-we', { syncFromWe: true }, 'syncOk', false));
     rst.addEventListener('click', () => runPropsAct(rst, 'we-scene-props-reset', { reset: true }, 'resetOk', true));
 
-    const setP = (pct, stg) => { vis(pb, true); const v = Math.max(0, Math.min(100, Math.round(+pct || 0))); if (pf?.style) pf.style.width = `${v}%`; pt.textContent = `${tx(ctx, 'wpSceneRendering')}${stg ? ' · ' + stg : ''} (${v}%)`; };
+    const setP = (pct, stg) => {
+      vis(pb, true);
+      const v = Math.max(0, Math.min(100, Math.round(+pct || 0)));
+      if (pf?.style) pf.style.width = `${v}%`;
+      const stgTxt = mapStage ? mapStage(stg, lang) : '';
+      pt.textContent = `${tx(ctx, 'wpSceneRendering')}${stgTxt ? ' · ' + stgTxt : ''} (${v}%)`;
+    };
     const doneBake = (ok, err, btn) => {
       setBusy(btn, false);
       if (ok) { st.mode = 'baked-loop'; st.cached = true; syncModeUi(); setP(100, ''); ctx.toast?.(tx(ctx, 'wpSceneRenderDone'), 'ok'); ctx.refresh?.(); }
@@ -536,10 +423,10 @@
   function renderSceneTab(ct, c, o0) {
     if (!ct || !c) return null;
     const o = obj(o0) ? o0 : {}; clr(ct);
-    const h = dv(c, 'we-slot-host wp-scene-flat', null, { 'data-testid': 'prism-wp-we-slot', 'data-subtab': 'scene' });
-    if (!o.installed) renderSceneDlcBanner(h, c, { steamItem: o.steamItem || null, showDownloadableContent: o.showDownloadableContent !== false, onInstalled: o.onInstalled });
+    const h = dv(c, o.installed ? 'we-slot-host wp-scene-flat' : 'we-slot-host wp-scene-flat wp-scene-centered', null, { 'data-testid': 'prism-wp-we-slot', 'data-subtab': 'scene' });
+    if (!o.installed) renderSceneDlcBanner(h, c, { steamItem: o.steamItem || null, showDownloadableContent: o.showDownloadableContent !== false, onInstalled: o.onInstalled, centered: true });
     else if (o.steamItem) { renderWePropsPanel(h, c, { steamItem: o.steamItem, slotKey: o.slotKey, callWp: o.callWp, activeSlotMediaType: o.activeSlotMediaType, activeLiveScene: o.activeLiveScene }); activeDisposer = h.__agWePropsDispose || null; }
-    else h.appendChild(dv(c, 'empty-state-muted', null, { text: tx(c, 'wpSceneNoActive', 'No active scene wallpaper') }));
+    else h.appendChild(dv(c, 'empty-state-muted', null, { text: tx(c, 'wpSceneNoActive') }));
     ct.appendChild(h); return h;
   }
 

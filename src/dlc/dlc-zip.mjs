@@ -3,12 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { verifyOutboundUrlSafety } from '../security/net-guard.mjs';
-import { DLC_PARADIGM_REGISTRY, isDlcExtensionAllowed } from './dlc-paradigm.mjs';
+import { DLC_PARADIGM_REGISTRY, MAX_DLC_FILE_COUNT, MAX_DLC_UNCOMPRESSED_BYTES, isDlcExtensionAllowed } from './dlc-paradigm.mjs';
+
+export { MAX_DLC_FILE_COUNT, MAX_DLC_UNCOMPRESSED_BYTES } from './dlc-paradigm.mjs';
 
 export const UA = 'Obsidian-Prism-DlcManager';
-export const MAX_DLC_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
 export const MAX_DLC_ZIP_BYTES = 64 * 1024 * 1024;
-export const MAX_DLC_FILE_COUNT = 256;
 export const MAX_DLC_MANIFEST_BYTES = 512 * 1024;
 export const MAX_REDIRECTS = 5;
 
@@ -106,13 +106,15 @@ function validateZipEntryPathInternal(rawName, { isDir = false, kind = 'ui-addon
 
 export function validateZipEntryPath(rawName, opts = {}) {
   const kind = Object.hasOwn(opts, 'kind') ? opts.kind : (opts.allowEngineBinaries ? 'engine-dlc' : 'ui-addon');
-  if (!DLC_PARADIGM_REGISTRY[kind]) return fail('dlc_unknown_kind');
+  if (!Object.hasOwn(DLC_PARADIGM_REGISTRY, kind)) return fail('dlc_unknown_kind');
   return validateZipEntryPathInternal(rawName, { isDir: opts.isDir, kind });
 }
 
 /** Pure Node (zlib.inflateRawSync + Buffer) safe ZIP parser blocking Zip-Slip, symlinks, blocked exts, and Zip bombs. */
-export function parseSafeZipBuffer(z, { maxBytes = MAX_DLC_UNCOMPRESSED_BYTES, maxFiles = MAX_DLC_FILE_COUNT, kind = null, allowEngineBinaries = false } = {}) {
-  if (kind !== null && !DLC_PARADIGM_REGISTRY[kind]) return fail('dlc_unknown_kind');
+export function parseSafeZipBuffer(z, { maxBytes: requestedBytes, maxFiles: requestedFiles, kind = null, allowEngineBinaries = false } = {}) {
+  if (kind !== null && !Object.hasOwn(DLC_PARADIGM_REGISTRY, kind)) return fail('dlc_unknown_kind');
+  const maxBytes = Math.floor(Math.min(MAX_DLC_UNCOMPRESSED_BYTES, Math.max(1, Number(requestedBytes) || MAX_DLC_UNCOMPRESSED_BYTES)));
+  const maxFiles = Math.floor(Math.min(MAX_DLC_FILE_COUNT, Math.max(1, Number(requestedFiles) || MAX_DLC_FILE_COUNT)));
   if (!Buffer.isBuffer(z) || z.byteLength < 22) return fail('invalid_zip_buffer');
   if (z.byteLength > MAX_DLC_ZIP_BYTES) return fail('zip_archive_too_large');
   const u16 = (o) => z.readUInt16LE(o), u32 = (o) => z.readUInt32LE(o);
@@ -160,7 +162,7 @@ export function parseSafeZipBuffer(z, { maxBytes = MAX_DLC_UNCOMPRESSED_BYTES, m
       if (cSz !== uSz) return fail('corrupt_zip_stored_size', { file: nm });
       data = Buffer.from(slice);
     } else if (meth === 8) {
-      try { data = zlib.inflateRawSync(slice, { maxOutputLength: maxBytes - totU }); } catch (e) {
+      try { data = zlib.inflateRawSync(slice, { maxOutputLength: Math.max(1, maxBytes - totU) }); } catch (e) {
         return fail(e?.code === 'ERR_BUFFER_TOO_LARGE' || /maxOutputLength|too large/i.test(String(e?.message || '')) ? 'zip_size_limit_exceeded' : 'zip_inflate_failed', { file: nm });
       }
     } else return fail('zip_unsupported_method', { file: nm });
@@ -178,7 +180,7 @@ export function parseSafeZipBuffer(z, { maxBytes = MAX_DLC_UNCOMPRESSED_BYTES, m
     } catch {}
   }
   if (!packageKind) packageKind = allowEngineBinaries ? 'engine-dlc' : 'ui-addon';
-  if (DLC_PARADIGM_REGISTRY[packageKind]) {
+  if (Object.hasOwn(DLC_PARADIGM_REGISTRY, packageKind)) {
     for (const entry of entries) {
       const extensionCheck = validateZipEntryPath(entry.path, { kind: packageKind });
       if (!extensionCheck.ok) return fail(extensionCheck.error, { file: entry.path, ext: extensionCheck.ext });

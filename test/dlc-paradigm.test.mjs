@@ -5,12 +5,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
+import { deflateRawSync } from 'node:zlib';
 import { createRequire } from 'node:module';
 import {
   activateDlcPackage, deactivateDlcPackage, discoverDlcPacks, getDlcRootDir, getThemeManifest,
-  importOfflineZip, installLocalEngineDlc, parseSafeZipBuffer, uninstallDlcPackage, uninstallPack, validateDlcPackManifest, verifyDlcPackage,
+  importOfflineZip, installLocalEngineDlc, installRemotePack, installVerifiedZipBuffer,
+  parseSafeZipBuffer, uninstallDlcPackage, uninstallPack, validateDlcPackManifest, verifyDlcPackage,
 } from '../src/dlc/dlc-manager.mjs';
-import { DLC_PARADIGM_REGISTRY } from '../src/dlc/dlc-paradigm.mjs';
+import { DLC_PARADIGM_REGISTRY, MAX_DLC_FILE_COUNT, MAX_DLC_UNCOMPRESSED_BYTES, prepareDlcZipInstall } from '../src/dlc/dlc-paradigm.mjs';
 
 const require = createRequire(import.meta.url);
 const cdp = require('../cdp.js');
@@ -26,21 +28,23 @@ function crc32(buffer) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function buildZip(files) {
+function buildZip(files, { deflate = false } = {}) {
   const localParts = [], centralParts = [];
   let offset = 0;
   for (const [name, value] of Object.entries(files)) {
     const filename = Buffer.from(name), data = Buffer.from(value), crc = crc32(data);
+    const payload = deflate ? deflateRawSync(data) : data;
+    const method = deflate ? 8 : 0;
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50); local.writeUInt16LE(20, 4); local.writeUInt16LE(0, 6);
-    local.writeUInt16LE(0, 8); local.writeUInt32LE(crc, 14); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22);
-    local.writeUInt16LE(filename.length, 26); localParts.push(local, filename, data);
+    local.writeUInt16LE(method, 8); local.writeUInt32LE(crc, 14); local.writeUInt32LE(payload.length, 18); local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(filename.length, 26); localParts.push(local, filename, payload);
     const central = Buffer.alloc(46);
     central.writeUInt32LE(0x02014b50); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6);
-    central.writeUInt16LE(0, 8); central.writeUInt16LE(0, 10); central.writeUInt32LE(crc, 16);
-    central.writeUInt32LE(data.length, 20); central.writeUInt32LE(data.length, 24); central.writeUInt16LE(filename.length, 28);
+    central.writeUInt16LE(0, 8); central.writeUInt16LE(method, 10); central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(payload.length, 20); central.writeUInt32LE(data.length, 24); central.writeUInt16LE(filename.length, 28);
     central.writeUInt32LE(offset, 42); centralParts.push(central, filename);
-    offset += local.length + filename.length + data.length;
+    offset += local.length + filename.length + payload.length;
   }
   const directory = Buffer.concat(centralParts), end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50); end.writeUInt16LE(Object.keys(files).length, 8); end.writeUInt16LE(Object.keys(files).length, 10);
@@ -79,6 +83,96 @@ function writePackageZip(root, manifest, files, fileName = 'dlc.manifest.json') 
   fs.writeFileSync(archive, buildZip({ [fileName]: JSON.stringify(manifest), ...files }));
   return archive;
 }
+
+test('DLC install preparation and ZIP parsing enforce both hard size limits', () => {
+  const root = tmp('zip-limits');
+  const dlcDir = path.join(root, 'dlc');
+  const maxBytes = MAX_DLC_UNCOMPRESSED_BYTES * 2;
+  const maxFiles = MAX_DLC_FILE_COUNT * 2;
+  const opts = { dlcDir, maxBytes, maxFiles };
+  try {
+    const files = { 'pack.txt': 'valid payload' };
+    const valid = buildZip({ 'manifest.json': JSON.stringify(packageManifest('bounded-theme', 'theme', files)), ...files });
+    const tooLarge = buildZip({ 'big.txt': Buffer.alloc(MAX_DLC_UNCOMPRESSED_BYTES + 1) }, { deflate: true });
+    const tooMany = buildZip(Object.fromEntries(Array.from({ length: MAX_DLC_FILE_COUNT + 1 }, (_, i) => [i + '.txt', ''])));
+    for (const [zip, code] of [[tooLarge, 'zip_size_limit_exceeded'], [tooMany, 'zip_too_many_entries']]) {
+      assert.equal(parseSafeZipBuffer(zip, opts).error, code);
+      assert.equal(installVerifiedZipBuffer(zip, opts).error, code);
+    }
+    assert.equal(fs.existsSync(dlcDir), false);
+    assert.equal(parseSafeZipBuffer(valid, opts).ok, true);
+    assert.equal(installVerifiedZipBuffer(valid, opts).ok, true);
+    assert.equal(installVerifiedZipBuffer(valid, { ...opts, maxBytes: 1 }).error, 'zip_size_limit_exceeded');
+    assert.equal(installVerifiedZipBuffer(valid, { ...opts, maxFiles: 1 }).error, 'zip_too_many_entries');
+
+    prepareDlcZipInstall(valid, opts, {
+      sha256Hex: () => '',
+      parseSafeZipBuffer(_zip, bounds) {
+        assert.deepEqual(bounds, { maxBytes: MAX_DLC_UNCOMPRESSED_BYTES, maxFiles: MAX_DLC_FILE_COUNT });
+        return { ok: false, error: 'stop' };
+      },
+    });
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('official pack kinds and remote catalog kinds must match the manifest', async () => {
+  const root = tmp('kind-binding');
+  const dlcDir = path.join(root, 'dlc');
+  try {
+    const files = { 'pack.txt': 'valid payload' };
+    for (const [id, kind] of [['wallpaper-scene-engine', 'ui-addon'], ['periodic-keyboard-3d', 'theme']]) {
+      const manifest = packageManifest(id, kind, files);
+      assert.equal(validateDlcPackManifest(manifest).code, 'dlc_unknown_kind');
+      assert.equal(importOfflineZip(writePackageZip(root, manifest, files), { dlcDir }).code, 'dlc_unknown_kind');
+    }
+    const id = 'catalog-theme';
+    const zip = buildZip({ 'manifest.json': JSON.stringify(packageManifest(id, 'theme', files)), ...files });
+    const fetchFn = async () => new Response(zip);
+    const packMeta = {
+      id, kind: 'ui-addon', url: 'https://rmvdesi.github.io/obsidian-prism/dlc/catalog-theme.zip',
+      sha256: crypto.createHash('sha256').update(zip).digest('hex'),
+    };
+    const remoteOpts = { dlcDir, fetchFn, skipDnsLookup: true };
+    assert.equal((await installRemotePack(id, { ...remoteOpts, packMeta })).code, 'dlc_unknown_kind');
+    assert.equal(fs.existsSync(dlcDir), false);
+    assert.equal((await installRemotePack(id, { ...remoteOpts, packMeta: { ...packMeta, kind: 'theme' } })).ok, true);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('engine ZIPs require the official binary or every file of an explicit trusted fixture', async () => {
+  const root = tmp('required-engine-files');
+  const id = 'wallpaper-scene-engine';
+  const opts = { dlcDir: path.join(root, 'dlc'), platform: 'win32', arch: 'x64' };
+  const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
+  const bridgeFile = 'bin/obsidian-prism-wgc-bridge.exe';
+  try {
+    const files = { 'readme.txt': 'release fixture' };
+    const archive = writePackageZip(root, packageManifest(id, 'engine-dlc', files), files);
+    const emptyEngine = importOfflineZip(archive, opts);
+    assert.equal(emptyEngine.code, 'dlc_untrusted_engine_binary');
+    assert.equal(emptyEngine.file, bridgeFile);
+    assert.equal(fs.existsSync(opts.dlcDir), false);
+
+    const allowed = { 'readme.txt': [digest(files['readme.txt'])] };
+    const releases = (table) => ({ [id]: { files: table } });
+    for (const table of [{ ...allowed, 'extra.txt': [digest('extra')] }, { 'readme.txt': [digest('wrong')] }]) {
+      assert.equal(importOfflineZip(archive, { ...opts, trustedEngineReleases: releases(table) }).code, 'dlc_untrusted_engine_binary');
+    }
+    const trusted = { ...opts, trustedEngineReleases: releases(allowed) };
+    assert.equal(importOfflineZip(archive, trusted).ok, true);
+    assert.equal(verifyDlcPackage(id, trusted).ok, true);
+    assert.equal(verifyDlcPackage(id, opts).code, 'dlc_untrusted_engine_binary');
+    const zip = fs.readFileSync(archive);
+    const packMeta = {
+      id, kind: 'engine-dlc', url: 'https://rmvdesi.github.io/obsidian-prism/dlc/wallpaper-scene-engine.zip',
+      sha256: digest(zip),
+    };
+    const remote = await installRemotePack(id, {
+      ...trusted, dlcDir: path.join(root, 'remote'), packMeta, skipDnsLookup: true, fetchFn: async () => new Response(zip),
+    });
+    assert.equal(remote.ok, true);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
 
 test('DLC root, manifest compatibility and structured platform/version validation', () => {
   const home = path.join(os.tmpdir(), 'prism-home');
@@ -429,7 +523,16 @@ test('static scans reject executable UI code, unsafe URLs, and unsafe CSS in bot
       'document.body.innerHTML = "x";',
       'eval("x");',
       'new Function("return 1")();',
+      'Function("return 1");',
+      'window.Function("return 1");',
+      'globalThis.Function("return 1");',
+      'document.write("sample");',
+      'document . writeln("sample");',
+      'import("./entry.js");',
+      'document.createElement("iframe").srcdoc = "sample";',
       'fetch("https://evil.example/x.js");',
+      'fetch("https://rmvdesi.github.io/other/file.js");',
+      'fetch("https://rmvdesi.github.io/obsidian-prism/../other/file.js");',
       'fetch("data:text/html,<script>x</script>");',
     ];
     for (const [index, script] of scripts.entries()) {
@@ -445,12 +548,24 @@ test('static scans reject executable UI code, unsafe URLs, and unsafe CSS in bot
         assert.equal(result.code, 'dlc_static_security_failed');
       }
     }
-    for (const css of ['a { color: javascript:alert(1); }', 'a { width: expression(alert(1)); }']) {
+    for (const css of [
+      'a { color: javascript:alert(1); }', 'a { width: expression(alert(1)); }',
+      '@import "//evil.example/style.css";', '@import /* note */ url("//evil.example/style.css");',
+      'a { background: url(https://evil.example/a.png); }', 'a { background: url("http://evil.example/a.png"); }',
+      "a { background: url('data:image/png;base64,AA'); }", 'a { background: url(blob:sample); }',
+      'a { background: url(/outside.png); }', 'a { background: url(../outside.png); }',
+    ]) {
       const files = { 'theme.css': css };
       assert.equal(importOfflineZip(writePackageZip(root, packageManifest('active-theme', 'theme', files), files), { dlcDir: path.join(root, 'active-theme', 'dlc') }).code, 'dlc_static_security_failed');
     }
     const allowedFiles = { 'entry.js': 'fetch("https://rmvdesi.github.io/obsidian-prism/a"); fetch("http://127.0.0.1:4312/status");' };
     assert.equal(importOfflineZip(writePackageZip(root, packageManifest('allowed-urls', 'ui-addon', allowedFiles), allowedFiles), { dlcDir: path.join(root, 'allowed-urls', 'dlc') }).ok, true);
+    const themeFiles = {
+      'theme.css': '@import "styles/base.css"; a { background: url("assets/example.png"); }',
+      'styles/base.css': "a { background: url('../assets/example.png'); }",
+      'assets/example.png': 'sample',
+    };
+    assert.equal(importOfflineZip(writePackageZip(root, packageManifest('local-urls', 'theme', themeFiles), themeFiles), { dlcDir: path.join(root, 'local-urls') }).ok, true);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -516,4 +631,20 @@ test('installer manifests protect the DLC directory', () => {
   }
   assert.ok(teardowns.WALLPAPER_REMOVE_EXPRESSION.includes('startsWith(\'--ag-wp-\')'));
   assert.doesNotThrow(() => vm.runInNewContext(teardowns.WALLPAPER_REMOVE_EXPRESSION, { window: {}, globalThis: {}, document: {} }));
+});
+
+test('already-migrated local-we-bridge refuses untrusted binary upgrade even when legacyDir exists', () => {
+  const root = tmp('already-migrated-bridge'), plugin = path.join(root, 'plugin'), legacyDir = path.join(plugin, 'dlc');
+  const dlcDir = path.join(root, 'sidecar', 'dlc'), id = 'wallpaper-scene-engine', target = path.join(dlcDir, id);
+  try {
+    fs.mkdirSync(path.join(legacyDir, id, 'bin'), { recursive: true });
+    fs.mkdirSync(path.join(target, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(target, '.dlc-meta.json'), JSON.stringify({ id, source: 'local-we-bridge', mode: 'local-we-bridge', version: '1.0.0' }));
+    fs.writeFileSync(path.join(target, 'manifest.json'), JSON.stringify({ id, kind: 'engine-dlc', name: 'WE', version: '1.0.0', minPrismVersion: '1.0.9', license: 'GPL-3.0-only', platform: 'win32' }));
+    fs.writeFileSync(path.join(target, 'bin', 'obsidian-prism-wgc-bridge.exe'), 'untrusted');
+    const result = discoverDlcPacks({ pluginDir: plugin, legacyDlcDir: legacyDir, dlcDir, platform: 'win32', arch: 'x64' });
+    assert.equal(result.packs.length, 1);
+    assert.equal(result.packs[0].verified, false);
+    assert.equal(fs.existsSync(path.join(target, 'dlc.manifest.json')), false);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

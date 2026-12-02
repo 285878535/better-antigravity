@@ -68,6 +68,9 @@ function loadDockScripts(files, extraGlobals = {}) {
     if (name === 'dock-wp-gallery.js' && !files.includes('dock-wp-gallery-filter.js') && !expanded.includes('dock-wp-gallery-filter.js')) {
       expanded.push('dock-wp-gallery-filter.js');
     }
+    if (name === 'dock-we-props.js' && !files.includes('dock-we-props-parser.js') && !expanded.includes('dock-we-props-parser.js')) {
+      expanded.push('dock-we-props-parser.js');
+    }
     if (name === 'dock-i18n-latin.js' && !files.includes('dock-i18n-v2-cjk.js') && !expanded.includes('dock-i18n-v2-cjk.js')) {
       expanded.push(name, 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js');
       continue;
@@ -1830,4 +1833,177 @@ test('21. F2 Item 6: AI isolated draft + sanitizer + fetch-models race + key mas
   await new Promise((r) => setTimeout(r, 15));
   assert.ok(dockCalls.some((c) => c.action === 'llm-undo-delete' && c.payload.undoToken === 'undo-degrade-1'));
   assert.equal(host.querySelector('[data-paused-feature="suggester"]'), null, 'Undo must clear paused state');
+});
+
+test('22. H2 Audit-Zero regressions: AI modal inline dirty confirm & copy guard, decouple redraw, WP card role/dedupe/slot isolation, Appearance dlcEpoch, WS 3D modal, System routing & real actions', async () => {
+  const { doc, sandbox: win } = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+    'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js',
+    'dock-tab-appearance.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery-filter.js',
+    'dock-wp-gallery.js', 'dock-tab-wallpaper.js', 'dock-we-props-parser.js', 'dock-we-props.js',
+    'dock-tab-workspace.js', 'dock-tab-ai-profiles.js', 'dock-tab-ai.js',
+    'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js',
+    'dock-host-trigger.js', 'dock-shell.js',
+  ]);
+
+  const bridges = win.__agPrismDockBridges;
+  const profilesMod = win.__agPrismDockAiProfiles;
+  const aiMod = win.__agPrismDockModules.ai;
+  const wpMod = win.__agPrismDockModules.wallpaper;
+  const filterMod = win.__agPrismDockWpGalleryFilter;
+  const appMod = win.__agPrismDockModules.appearance;
+  const wsMod = win.__agPrismDockModules.workspace;
+  const sysMod = win.__agPrismDockModules.system;
+
+  // 1) AI modal dirty cancel renders inline confirm bar instead of opening a second overlapping modal,
+  //    and copy button is disabled when editing saved profile without newly typed plaintext
+  let copiedText = '';
+  win.navigator = { ...(win.navigator || {}), clipboard: { writeText: async (txt) => { copiedText = txt; } } };
+  const openedModals = [];
+  const baseCtx = {
+    doc, win, lang: 'zh-CN', state: { lang: 'zh-CN', config: { language: 'zh-CN' } },
+    el: bridges.createEl(doc), t: bridges.createTranslator({ lang: 'zh-CN' }),
+    bridges, uiKit: win.__agPrismDockUiKit, store: win.__agPrismDockStore,
+    toast() {}, showHumanError() {}, registerDirtyGuard: () => () => {}, onTabCleanup: () => () => {},
+    openModal(o) { openedModals.push(o); return { close() {} }; },
+    callDock: async () => ({ ok: true }),
+  };
+  profilesMod.openProfileModal(baseCtx, { id: 'p1', name: 'Saved', protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-...9f2a', hasApiKey: true }, () => {});
+  assert.equal(openedModals.length, 1);
+  const modalBody = openedModals[0].content;
+  const copyBtn = modalBody.querySelector('[data-dock-action="copy-api-key"]');
+  assert.equal(copyBtn.disabled, true, 'Copy button must be disabled when only masked server key exists');
+  copyBtn.click();
+  assert.equal(copiedText, '', 'Masked API key must never be copied to clipboard');
+
+  const nameInput = modalBody.querySelector('[data-dock-field="name"]');
+  nameInput.value = 'Edited Name';
+  nameInput.dispatchEvent({ type: 'input', target: nameInput });
+  openedModals[0].actions[0].onClick(() => {});
+  assert.equal(openedModals.length, 1, 'Dirty cancel inside modal must NOT call openModal again');
+  const dirtyBar = modalBody.querySelector('[data-testid="prism-ai-modal-dirty-confirm"]');
+  assert.ok(dirtyBar && !dirtyBar.hidden, 'Inline dirty confirm bar must become visible inside modal');
+
+  // 2) AI tab decouples rFeat from rProf: active inline editor survives binding toggle
+  const aiHost = doc.createElement('div');
+  const aiState = {
+    profiles: [{ id: 'p1', name: 'Primary', protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1', hasApiKey: true, enabled: true }],
+    bindings: { thought: { mode: 'off', profileId: '' }, suggester: { enabled: false, profileId: '' }, promptEnhancer: { enabled: false, profileId: '' } },
+  };
+  const aiCtx = {
+    ...baseCtx,
+    patchConfig: () => {},
+    callDock: async (act) => {
+      if (act === 'llm-state') return { ok: true, ...aiState };
+      if (act === 'llm-save-bindings') return { ok: true, state: { ...aiState, bindings: { ...aiState.bindings, suggester: { enabled: true, profileId: 'p1' } } } };
+      return { ok: true, fallbackToNative: true };
+    },
+  };
+  aiMod.render(aiHost, aiCtx);
+  await new Promise((r) => setTimeout(r, 15));
+  aiHost.querySelector('[data-dock-action="llm-add-profile"]').click();
+  const inlineEd = aiHost.querySelector('[data-testid="prism-ai-profile-editor"]');
+  assert.ok(inlineEd, 'Inline editor should mount');
+  inlineEd.querySelector('[data-dock-field="name"]').value = 'Draft In Progress';
+  aiHost.querySelector('[data-dock-action="toggle-suggester"]').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(aiHost.querySelector('[data-testid="prism-ai-profile-editor"]')?.querySelector('[data-dock-field="name"]')?.value, 'Draft In Progress', 'Binding toggle must not wipe active draft editor');
+
+  // 3) Wallpaper card uses <div role="button"> (no nested <button>) & Scene tab isolated per slot
+  const card = filterMod.buildCard(baseCtx, { mk: (c, t, a, ch) => { const n = c.el(t, a); if (Array.isArray(ch)) for (const x of ch) if (x) n.appendChild(x); return n; } }, {
+    kind: 'builtin', id: 'obsidian-caustics', title: 'Caustics', fav: true, onSel() {}, onFav() {},
+  });
+  assert.equal(card.tagName.toUpperCase(), 'DIV');
+  assert.equal(card.getAttribute('role'), 'button');
+  assert.equal(card.getAttribute('tabindex'), '0');
+
+  const wpLightCtx = {
+    ...baseCtx,
+    state: {
+      lang: 'zh-CN', config: { language: 'zh-CN' }, resolvedTheme: 'light',
+      wallpaper: {
+        effectiveSlotKey: 'light', activeSlotKey: 'light', syncLightDarkSlot: false,
+        config: {
+          slots: {
+            dark: { source: { kind: 'steam', steamId: '999' }, mediaType: 'live-scene' },
+            light: { source: { kind: 'builtin', builtinId: 'daylight-blinds' }, mediaType: 'image' },
+          },
+          liveScene: { workshopId: '999' },
+        },
+        steam: { items: [{ id: '999', title: 'Dark Scene', type: 'scene' }] },
+      },
+    },
+  };
+  const lightItems = wpMod.getSearchItems(wpLightCtx);
+  assert.equal(lightItems.some((i) => i.key === 'wp.sceneProps'), false, 'Light non-scene slot must not expose wp.sceneProps from dark slot');
+
+  // 4) Appearance strict kind==='theme' + dlcEpoch invalidation
+  const appHost = doc.createElement('div');
+  const appCtx = {
+    ...baseCtx,
+    state: { lang: 'zh-CN', dlcEpoch: 1, config: { language: 'zh-CN', themeId: 'classic' }, dlcState: { installed: [{ id: 'misc-addon', name: 'Misc' }, { id: 'custom-theme', name: 'Aurora', kind: 'theme', installed: true }] } },
+  };
+  appMod.render(appHost, appCtx);
+  const themeSel = appHost.querySelector('[data-testid="prism-dock-themeId-select"]');
+  assert.ok(themeSel, 'Theme selector must render when a kind==="theme" pack is installed');
+  const themeOpts = Array.from(themeSel.querySelectorAll('option')).map((o) => o.value);
+  assert.deepEqual(themeOpts, ['classic', 'custom-theme'], 'Only strict kind==="theme" packs may appear in theme selector');
+
+  appCtx.state.dlcEpoch = 2;
+  appCtx.state.dlcState = { installed: [] };
+  appMod.render(appHost, appCtx);
+  assert.equal(appHost.querySelector('[data-testid="prism-dock-themeId-select"]'), null, 'Uninstalling last theme pack must hide selector immediately');
+
+  // 5) Workspace 3D DLC inline uninstall requires modal confirmation with freed size
+  const wsHost = doc.createElement('div');
+  const wsModals = [];
+  const wsCalls = [];
+  const wsCtx = {
+    ...baseCtx,
+    state: {
+      lang: 'zh-CN', activeSubtab: 'models', config: { language: 'zh-CN', periodicModelPicker: 'keyboard3d', showDownloadableContent: true },
+      dlcState: { installed: [{ id: 'periodic-keyboard-3d', installed: true, enabled: true, sizeBytes: 2 * 1024 * 1024 }] },
+    },
+    openModal(o) { wsModals.push(o); return { close() {} }; },
+    callDock: async (a, p) => { wsCalls.push({ a, p }); return { ok: true }; },
+  };
+  wsMod.render(wsHost, wsCtx);
+  wsHost.querySelector('[data-prism-action="dlc-uninstall"]').click();
+  assert.equal(wsModals.length, 1, 'Workspace 3D DLC uninstall must open confirmation modal');
+  assert.ok(wsModals[0].confirmText.includes('2.0 MB'), 'Confirm button must state exact freed size');
+  assert.equal(wsCalls.some((x) => x.a === 'dlc-uninstall'), false, 'Must not uninstall before confirmation');
+
+  // 6) System highlightSection auto-routes general keys and never calls fake proxy-set / storage-archive actions
+  const sysHost = doc.createElement('div');
+  const repoCalls = [];
+  const sysCtx = {
+    ...baseCtx,
+    state: { lang: 'zh-CN', activeSubtab: '', highlightSection: 'pollIntervalMs', config: { language: 'zh-CN' } },
+    callRepo: async (a, p) => { repoCalls.push({ a, p }); return { ok: true, archiveDir: 'C:/tmp/archive' }; },
+    callDock: async () => ({ ok: true, snapshots: [] }),
+  };
+  sysMod.render(sysHost, sysCtx);
+  assert.equal(sysCtx.state.activeSubtab, 'general', 'pollIntervalMs highlightSection must auto-switch to general subtab');
+  sysHost.querySelector('[data-dock-action="prepare-archive"]').click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(repoCalls.some((c) => c.a === 'storage-archive' || c.a === 'proxy-set'), false, 'Must never call nonexistent repo actions');
+  assert.equal(repoCalls.some((c) => c.a === 'prepare-archive'), true, 'Must call real prepare-archive action');
+
+  // 7) disableModuleWithUndo clear-cache modal uses module-specific title and size
+  const cacheModals = [];
+  const cacheToasts = [];
+  await bridges.disableModuleWithUndo({
+    ctx: {
+      ...baseCtx,
+      openModal(o) { cacheModals.push(o); return { close() {} }; },
+      toast(m, o) { cacheToasts.push({ m, o }); },
+      callDock: async () => ({ ok: true, undoToken: 'u-1', cacheSizeBytes: 512000, cacheFiles: 4 }),
+    },
+    moduleId: 'mascot',
+    moduleLabel: '桌宠',
+  });
+  cacheToasts[0].o.actions[1].onClick();
+  assert.equal(cacheModals.length, 1);
+  assert.ok(cacheModals[0].title.includes('桌宠'), 'Clear cache modal title must reflect current module label');
+  assert.ok(cacheModals[0].confirmText.includes('500.0 KB / 4'), 'Clear cache confirm button must include exact size and file count');
 });

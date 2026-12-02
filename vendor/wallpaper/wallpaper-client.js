@@ -196,7 +196,7 @@
     };
   }
 
-  const MUT_ACT = new Set(['save-config', 'set-config', 'select-steam', 'select-recent', 'pick-media', 'clear-media', 'reset-media-preset', 'we-scene-switch-mode', 'we-scene-apply-baked']);
+  const MUT_ACT = new Set(['save-config', 'set-config', 'select-steam', 'select-recent', 'pick-media', 'clear-media', 'reset-media-preset', 'reset-optics-field', 'we-scene-switch-mode', 'we-scene-apply-baked']);
 
   function createWallpaperBridge(win, onMutate) {
     const pending = new Map();

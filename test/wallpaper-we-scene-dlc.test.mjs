@@ -556,7 +556,7 @@ test('Dock 跨页签 DLC 同步、扩展包文案防误解、scene 卡片点击�
   for (const name of [
     'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js', 'dock-bridges.js', 'dock-store.js',
     'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery-filter.js', 'dock-wp-gallery.js', 'dock-tab-wallpaper.js',
-    'dock-we-props.js', 'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
+    'dock-we-props-parser.js', 'dock-we-props.js', 'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
   ]) {
     const fp = path.join(ROOT, 'vendor', 'prism-dock', name);
     vm.runInContext(fs.readFileSync(fp, 'utf8'), vmCtx, { filename: fp });
@@ -820,7 +820,7 @@ test('Wave L #2 (前端): dock-tab-wallpaper 切槽/切宿主主题清空 ui.sel
   for (const name of [
     'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js', 'dock-bridges.js', 'dock-store.js',
     'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery-filter.js', 'dock-wp-gallery.js', 'dock-tab-wallpaper.js',
-    'dock-we-props.js', 'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
+    'dock-we-props-parser.js', 'dock-we-props.js', 'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
   ]) {
     const fp = path.join(ROOT, 'vendor', 'prism-dock', name);
     vm.runInContext(fs.readFileSync(fp, 'utf8'), vmCtx, { filename: fp });
@@ -1429,7 +1429,7 @@ function createWaveMDockHarness({ dlcInstalledInit = false, installBehavior = nu
   for (const name of [
     'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js', 'dock-bridges.js', 'dock-store.js',
     'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery-filter.js', 'dock-wp-gallery.js', 'dock-tab-wallpaper.js',
-    'dock-we-props.js', 'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
+    'dock-we-props-parser.js', 'dock-we-props.js', 'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
   ]) {
     const fp = path.join(ROOT, 'vendor', 'prism-dock', name);
     vm.runInContext(fs.readFileSync(fp, 'utf8'), vmCtx, { filename: fp });
@@ -1537,6 +1537,9 @@ test('Wave M (后端): wp-gallery-open 按需注入与哈希复用 + dlc-install
         id: 'wallpaper-scene-engine', kind: 'engine-dlc', version: '1.0.0',
         url: 'https://github.com/rmvdesi/obsidian-prism/releases/download/v1.0.9/wallpaper-scene-engine.zip',
         sha256: zipSha, sizeBytes: zipBuf.byteLength,
+      },
+      trustedEngineReleases: {
+        'wallpaper-scene-engine': { zipSha256: [zipSha], files: { 'readme.txt': [readmeSha] } },
       },
       onProgress: (st) => { seenPhases.push(st.phase); },
     };

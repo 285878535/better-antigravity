@@ -100,10 +100,10 @@ function createSubTabs(a,b,c,d){
 function createHumanErrorCard(a,b,c){
   const ef=isO(a)&&('what'in a||'message'in a||'code'in a||'humanError'in a),x=ef?(c||null):a,raw=ef?a:b,onA=isF(ef?b:c)?(ef?b:c):null;
   const br=x?.bridges||G?.__agPrismDockBridges||(typeof window!=='undefined'?window.__agPrismDockBridges:null);
-  const he=br?.formatClientHumanError?br.formatClientHumanError(raw,x?.state||'en',gD(x),x?.win):{what:String(raw?.what||'Action failed.'),why:String(raw?.why||''),action:String(raw?.action||''),actionId:raw?.actionId||'retry'};
+  const he=br?.formatClientHumanError?br.formatClientHumanError(raw,x?.state||'en',gD(x),x?.win):{what:String(raw?.what||tx(x,'er.gen.w','')),why:String(raw?.why||''),action:String(raw?.action||''),actionId:raw?.actionId||'retry'};
   const ks=[mk(x,'div',{class:'err-what',text:he.what}),he.why?mk(x,'div',{class:'err-why',text:he.why}):null,he.action?mk(x,'div',{class:'err-action',text:he.action}):null].filter(Boolean);
   if(he.actionId&&(onA||/^(?:review-key|open-proxy|import-zip|open-native-settings|choose-profile|review-url)$/.test(he.actionId))){
-    ks.push(mk(x,'div',{class:'dock-human-error-foot'},[mk(x,'button',{type:'button',class:'btn-subtle dock-btn-sm',text:br?.getErrorActionLabel?br.getErrorActionLabel(he.actionId,x||'en',gD(x),x?.win):'Fix',attrs:{'data-error-action':he.actionId},on:{click(ev){ev?.stopPropagation?.();if(onA)onA(he.actionId,he);else br?.runHumanErrorAction?.(he.actionId,{ctx:x});}}})]));
+    ks.push(mk(x,'div',{class:'dock-human-error-foot'},[mk(x,'button',{type:'button',class:'btn-subtle dock-btn-sm',text:br?.getErrorActionLabel?br.getErrorActionLabel(he.actionId,x||'en',gD(x),x?.win):tx(x,'errAct.retry',''),attrs:{'data-error-action':he.actionId},on:{click(ev){ev?.stopPropagation?.();if(onA)onA(he.actionId,he);else br?.runHumanErrorAction?.(he.actionId,{ctx:x});}}})]));
   }
   return mk(x,'div',{class:'dock-human-error',attrs:{role:'alert','data-error-code':he.code||''}},ks);
 }
