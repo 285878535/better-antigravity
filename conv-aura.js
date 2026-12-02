@@ -119,7 +119,7 @@
     return out;
   }
 
-  const DA_V = [.82, .94, 1, .98, 1, .282, .314], DA_B = [.58, .7, .84, .92, .98, .238, .27], DA_S = [.38, .48, .62, .86, .92, .2, .23], DA_FL = [0, .64, 0, 0, .7, 0, .22];
+  const DA_V = [.7, .82, .94, .92, .98, .265, .298], DA_B = [.52, .63, .76, .86, .93, .23, .26], DA_S = [.34, .44, .58, .76, .84, .195, .222], DA_FL = [0, .64, 0, 0, .7, 0, .22];
   const gDa = (d, a) => (d ? (a === 'vivid' ? DA_V : a === 'balanced' ? DA_B : DA_S) : 0);
   const sm01 = (a, b, x) => { const t = clamp01((x - a) / (b - a), 0); return t * t * (3 - 2 * t); };
 
@@ -210,13 +210,14 @@
   }) {
     let convAura = null, preferredView = null, overrideAmbient = null, overrideSpectrum = null;
     let externalAwaiting = null, externalErrorPending = false, wb = false;
-    const WB = 'data-ag-cs-win-blur', PM_A = 'data-ag-cs-perf-mode';
+    const WB = 'data-ag-cs-win-blur', PM_A = 'data-ag-cs-perf-mode', MO_A = 'data-ag-cs-motion';
     const PP_OPEN = 'data-ag-pp-open';
     const getHtml = () => getD()?.documentElement || null;
     const ga = (k) => getHtml()?.getAttribute?.(k);
     const rw = () => G.__agPrismRippleWorker || null;
     const getPerfMode = () => String(getHtml()?.dataset?.agCsPerfMode || ga(PM_A) || '').trim().toLowerCase();
     const isPerf = (m = getPerfMode()) => m === 'performance' || m === 'eco';
+    const isFullLive = () => getPerfMode() === 'quality' && String(ga(MO_A) || '').trim().toLowerCase() === 'ultra';
     const isAB = () => ga(WB) === '1';
     const isPpOpen = () => ga(PP_OPEN) === '1' && isPerf();
     const isH = () => !!(getD()?.hidden);
@@ -411,8 +412,10 @@
         if (!isAB()) wb = false;
         if (isH()) { a.releaseBacking?.(); return; }
         if (!a.sleeping && (!isMotionStandardOrUltra() || isP())) { a.wake(true); return; }
+        const flWake = isMotionStandardOrUltra() && !isP() && a.sleeping && a.sleepReason === 'settled' && nextPhase === 'idle' && isFullLive();
+        const flDrop = !a.sleeping && nextPhase === 'idle' && !isFullLive() && (readNowMs() - a.phaseAt >= IDLE_MS);
         const shouldResume = isMotionStandardOrUltra() && !isP() && a.sleeping && a.sleepReason !== 'settled' && a.sleepReason !== 'ambient-zero';
-        if (nextPhase !== prevPhase || shouldResume || (!isH() && a.backingReleased)) {
+        if (nextPhase !== prevPhase || shouldResume || flWake || flDrop || (!isH() && a.backingReleased)) {
           if (shouldResume && nextPhase === 'idle') a.phaseAt = readNowMs();
           a.sleepReason = ''; a.wake(true);
         }
@@ -450,7 +453,7 @@
 
       let frameWanted = false, drawnOnce = false, lastGpuDrawAt = 0, forceImmediateDraw = false;
       let bkRel = false, pendingW = 0, pendingH = 0, hasPendingResize = false, lastRoAt = -1;
-      let gLost = false, recTries = 0, workerFailed = false, lastPerfKey = getPerfMode();
+      let gLost = false, recTries = 0, workerFailed = false, lastPerfKey = getPerfMode(), lastFullLive = isFullLive();
 
       const RESIZE_DEBOUNCE_MS = 120;
       const RESIZE_BURST_WINDOW_MS = 180;
@@ -638,20 +641,28 @@
             opt = fillOptics(OPTICS_BUF, .78 + (dt[1] - .78) * ease, scaleConvReach(.28 + (dt[6] - .28) * ease), .45 + (dt[4] - .45) * ease, .28 * (1 - ease), 1.55 - .1 * ease, 'none', 16);
           }
         }
+        const pEl = now - state.phaseAt;
+        const fullLiveIdle = flow && phase === 'idle' && !inLift && isFullLive();
+        if (fullLiveIdle) {
+          const mB = sm01(0, IDLE_MS, pEl), mw = .65 * M.sin(now * .00084) + .35 * M.sin(now * .00051 + 1.3);
+          opt.speed = +(0.72 - 0.28 * mB).toFixed(4);
+          opt.strength = M.max(0.08, opt.strength * (1 + 0.042 * mw * mB));
+          opt.reach = M.max(0.08, M.min(0.98, +(opt.reach + (0.008 / CONV_AURA_HEIGHT_RATIO) * mw * mB).toFixed(4)));
+          opt.frameMs = 33;
+        }
         const isGpu = !!(state.glow && (state.glow.mode === 'webgl2' || state.glow.mode === 'worker-webgl2'));
         const sGpu = isGpu && isF(getMinFrameGapMs), rawPG = rw()?.getPerfMinGapMs?.(getD() || docRef) || 0;
         const pGap = rawPG > 0 ? rawPG * 0.88 : (isPerf() ? 14.5 : 0), minG = sGpu ? M.max(pGap, Number(getMinFrameGapMs()) || 0) : pGap;
         const preSl = !inLift && (phase === 'idle' || phase === 'awaiting-decision' || phase === 'long-task-complete');
         const sAct = sGpu && !preSl, sPre = sGpu && preSl, burst = inLift || phase === 'start';
-        const sMs = sPre ? M.max(33, minG) : sAct ? M.max(16, minG) : (phase === 'idle' ? M.max(160, opt.frameMs || 160) : opt.frameMs || 32);
+        const sMs = (sPre || fullLiveIdle) ? M.max(33, minG) : sAct ? M.max(16, minG) : (phase === 'idle' ? M.max(160, opt.frameMs || 160) : opt.frameMs || 32);
         const bGap = M.max(minG, inLift ? 16 : 20);
-        const effG = sPre ? M.max(31, sMs - 2) : sAct ? M.max(14.5, minG) : burst ? bGap : M.max(minG, M.max(0, sMs - 2));
+        const effG = (sPre || fullLiveIdle) ? M.max(31, sMs - 2) : sAct ? M.max(14.5, minG) : burst ? bGap : M.max(minG, M.max(0, sMs - 2));
 
-        const pEl = now - state.phaseAt;
         const stDec = flow && phase === 'awaiting-decision' && pEl >= DEC_MS;
         const stErr = !!(state.pendingErrorClear) || (phase === 'error-halted' && pEl >= ERR_MS);
         const stLng = flow && phase === 'long-task-complete' && pEl >= LONG_C_MS;
-        const stIdl = flow && phase === 'idle' && !inLift && pEl >= IDLE_MS;
+        const stIdl = flow && phase === 'idle' && !inLift && !fullLiveIdle && pEl >= IDLE_MS;
         const byp = forceImmediateDraw || pChg || !drawnOnce || stDec || stErr || stLng || stIdl;
         forceImmediateDraw = false;
         if (!byp && flow && effG > 0 && lastGpuDrawAt > 0 && now - lastGpuDrawAt < effG) {
@@ -681,8 +692,11 @@
           }
           setPh(state, 'idle', now - IDLE_MS);
           const iOpt = computeConvAuraOptics('idle', state.phaseAt, now, dark, false, OPTICS_BUF, da);
-          state.lastOptics = iOpt; paint(iOpt, true);
-          return enterAuraSleep();
+          if (!isFullLive()) {
+            state.lastOptics = iOpt; paint(iOpt, true);
+            return enterAuraSleep();
+          }
+          opt = iOpt;
         }
         const still = !flow || stIdl;
         state.lastOptics = opt; paint(opt, still);
@@ -692,7 +706,7 @@
         const PD = { start: START_MS, complete: COMP_MS, 'awaiting-decision': DEC_MS, 'error-halted': ERR_MS, 'long-task-complete': LONG_C_MS, idle: IDLE_MS };
         let nextD = burst ? bGap : sMs;
         if (inLift) nextD = M.min(nextD, M.max(8, LIFT_MS - lEl + 4));
-        else if (PD[phase]) nextD = M.min(nextD, M.max(phase === 'idle' ? 20 : 16, PD[phase] - pEl + 4));
+        else if (PD[phase] && !(fullLiveIdle && phase === 'idle')) nextD = M.min(nextD, M.max(phase === 'idle' ? 20 : 16, PD[phase] - pEl + 4));
         clearTimeout(state.timer);
         if (sAct) { wake(false); return; }
         state.timer = setTimeout(() => wake(false), nextD);
@@ -726,14 +740,15 @@
         state.glow?.invalidate?.();
         if (isH()) return releaseBacking();
         if (bkRel) layout(true);
-        if (state.decisionHolding || state.unfocusedHold || state.sleepReason === 'settled') drawImm();
+        if (state.decisionHolding || state.unfocusedHold || (state.sleepReason === 'settled' && !(state.phase === 'idle' && isFullLive() && !isP()))) drawImm();
         else { state.sleepReason = ''; wake(true); }
       };
       const onVis = () => {
         if (isH()) return releaseBacking();
-        const r = bkRel, pChg = getPerfMode() !== lastPerfKey;
+        const r = bkRel, pChg = getPerfMode() !== lastPerfKey, flNow = isFullLive(), flChg = flNow !== lastFullLive;
+        lastFullLive = flNow;
         if (r || pChg) { layout(true); state.glow?.invalidate?.(); }
-        if (!isP()) { if (r || pChg || state.sleepReason === 'hidden') { state.sleepReason = ''; wake(true); } }
+        if (!isP()) { if (r || pChg || flChg || state.sleepReason === 'hidden') { state.sleepReason = ''; wake(true); } }
         else {
           if (r && !drawnOnce && hasCvBuf()) drawImm();
           enterAuraSleep('hidden');
@@ -756,7 +771,7 @@
       wRef?.addEventListener?.('blur', onBlur);
       wRef?.addEventListener?.('focus', onFocus);
       let bMo = null, unBus = null;
-      const dBus = wRef && (wRef.__agDomBus || wRef.__agPrismDomBus), aF = [WB, PP_OPEN, PM_A];
+      const dBus = wRef && (wRef.__agDomBus || wRef.__agPrismDomBus), aF = [WB, PP_OPEN, PM_A, MO_A];
       const onAttr = () => { if (!isAB()) wb = false; onVis(); };
       if (dBus?.subscribe) {
         try { unBus = dBus.subscribe('conv-aura-root', onAttr, { priority: 'high', attributes: true, attributeFilter: aF, filter: (m) => m?.type === 'attributes' && m.target === getHtml() && aF.includes(m.attributeName), observeOptions: { childList: false, subtree: false, attributes: true, attributeFilter: aF } }); } catch { unBus = null; }

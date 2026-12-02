@@ -2737,9 +2737,10 @@ test('PR #167 A-only shader anti-banding: HORIZON_FRAGMENT_SHADER uses linear-li
   glow.dispose();
 });
 
-test('Module 1 v8: Home 95d2562 decoupling via uPre1.x, 6-color Google x Gemini linear prismLoop, Amber->Emerald anti-mud bridge, and Worker uniform compatibility', () => {
+test('Module 1 v9: Home 95d2562 decoupling via uPre1.x, 6-color Darkroom Jewel Velvet prismLoop, Celadon anti-mud bridge, and Worker uniform compatibility', () => {
   const out = [0, 0, 0];
-  // Google x Gemini 6 official stops: Cobalt (0/6) -> Violet (1/6) -> Coral (2/6) -> Amber (3/6) -> Emerald (4/6) -> Sky Cyan (5/6)
+  // v9 Golden Compromise 6 Darkroom Jewel Velvet stops:
+  // Deep Cobalt (0/6) -> Starlight Iris (1/6) -> Smoked Coral (2/6) -> Champagne Amber (3/6) -> Deep Jade (4/6) -> Glacial Sky (5/6)
   const cobalt = [...rippleCore.horizonPrismRgb(0 / 6, out, true)];
   const violet = [...rippleCore.horizonPrismRgb(1 / 6, out, true)];
   const coral = [...rippleCore.horizonPrismRgb(2 / 6, out, true)];
@@ -2747,13 +2748,13 @@ test('Module 1 v8: Home 95d2562 decoupling via uPre1.x, 6-color Google x Gemini 
   const emerald = [...rippleCore.horizonPrismRgb(4 / 6, out, true)];
   const sky = [...rippleCore.horizonPrismRgb(5 / 6, out, true)];
   const aeMid = [...rippleCore.horizonPrismRgb(3.5 / 6, out, true)];
-  assert.deepEqual(cobalt.map(Math.round), [66, 133, 244], `0/6 must be Google Cobalt #4285F4, got ${cobalt}`);
-  assert.deepEqual(violet.map(Math.round), [150, 110, 224], `1/6 must be Gemini Violet #966EE0, got ${violet}`);
-  assert.deepEqual(coral.map(Math.round), [234, 78, 70], `2/6 must be Google Coral #EA4E46, got ${coral}`);
-  assert.deepEqual(amber.map(Math.round), [251, 188, 4], `3/6 must be Google Amber #FBBC04, got ${amber}`);
-  assert.ok(emerald[1] > emerald[0] + 130 && emerald[1] > emerald[2] + 60, `4/6 must be vibrant Google Emerald, got ${emerald}`);
-  assert.deepEqual(sky.map(Math.round), [92, 198, 252], `5/6 must be Gemini Sky Cyan #5CC6FC, got ${sky}`);
-  assert.ok(aeMid[1] > 195 && aeMid[2] > 95, `Amber->Emerald jade bridge must stay luminous and mud-free, got ${aeMid}`);
+  assert.deepEqual(cobalt.map(Math.round), [63, 125, 224], `0/6 must be Deep Cobalt #3F7DE0, got ${cobalt}`);
+  assert.deepEqual(violet.map(Math.round), [135, 100, 200], `1/6 must be Starlight Iris #8764C8, got ${violet}`);
+  assert.deepEqual(coral.map(Math.round), [200, 86, 94], `2/6 must be Smoked Coral Rose #C8565E, got ${coral}`);
+  assert.deepEqual(amber.map(Math.round), [204, 154, 72], `3/6 must be Champagne Amber Gold #CC9A48, got ${amber}`);
+  assert.deepEqual(emerald.map(Math.round), [46, 152, 118], `4/6 must be Deep Jade Emerald #2E9876, got ${emerald}`);
+  assert.deepEqual(sky.map(Math.round), [74, 164, 216], `5/6 must be Glacial Sky Cyan #4AA4D8, got ${sky}`);
+  assert.ok(aeMid[1] > 165 && aeMid[2] > 125 && aeMid[1] > aeMid[0] + 35, `Amber->Emerald celadon bridge must stay luminous and mud-free, got ${aeMid}`);
 
   // Neon velvet abyssal nebula stays within cool cyan/sapphire/indigo/orchid gamut
   for (let i = 0; i < 8; i++) {
@@ -2991,4 +2992,223 @@ test('Module 1 2D fallback dark parity: subtle < balanced < vivid progression an
   const sNeon = renderStats('balanced', 'neon');
   assert.ok(sWarm.avgR > sWarm.avgB + 40, `2D warm dark fallback must render warm terracotta/caramel (R=${sWarm.avgR.toFixed(1)}, B=${sWarm.avgB.toFixed(1)})`);
   assert.ok(sNeon.avgB > sNeon.avgR + 25, `2D neon dark fallback must render cool cyan/sapphire/indigo (R=${sNeon.avgR.toFixed(1)}, B=${sNeon.avgB.toFixed(1)})`);
+});
+
+test('Module 1 v9 fullLiveIdle (quality + ultra): timer-driven ~30fps micro-wave breathing after 1200ms, instant 0fps sleep on blur/hidden/ambient=0, and 0fps settle on non-full tiers', () => {
+  require('../conv-aura.js');
+  const CA = globalThis.__agPrismConvAura;
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCaf = globalThis.cancelAnimationFrame;
+  const prevST = globalThis.setTimeout;
+  const prevCT = globalThis.clearTimeout;
+  const prevPerf = globalThis.performance;
+
+  let fakeNow = 20000;
+  let ambientVal = 1;
+  const htmlAttrs = {
+    'data-ag-cs-dark-aura': 'balanced',
+    'data-ag-cs-palette': 'default',
+    'data-ag-cs-perf-mode': 'balanced',
+    'data-ag-cs-motion': 'ultra',
+  };
+  const winListeners = {};
+  const docListeners = {};
+  const addL = (bag, ev, fn) => { (bag[ev] ||= []).push(fn); };
+  const remL = (bag, ev, fn) => { if (bag[ev]) bag[ev] = bag[ev].filter((f) => f !== fn); };
+  const emitL = (bag, ev) => { for (const fn of [...(bag[ev] || [])]) fn(); };
+
+  const convView = {
+    isConnected: true,
+    clientWidth: 1200,
+    clientHeight: 800,
+    firstChild: null,
+    style: { setProperty() {} },
+    closest: () => null,
+    matches: (s) => s === '[data-testid="conversation-view"]',
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    contains: () => false,
+    insertBefore() {},
+    removeChild() {},
+  };
+  const mkEl = (tag) => ({
+    tagName: tag.toUpperCase(),
+    className: '',
+    isConnected: true,
+    width: 0,
+    height: 0,
+    attrs: {},
+    style: { setProperty() {} },
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    getAttribute(k) { return this.attrs[k] ?? null; },
+    hasAttribute(k) { return k in this.attrs; },
+    removeAttribute(k) { delete this.attrs[k]; },
+    appendChild() {},
+    addEventListener() {},
+    removeEventListener() {},
+    remove() { this.isConnected = false; },
+  });
+  const docStub = {
+    hidden: false,
+    activeElement: null,
+    documentElement: { dataset: {}, getAttribute: (k) => htmlAttrs[k] ?? null },
+    createElement: mkEl,
+    querySelector: () => null,
+    querySelectorAll: (s) => (s === '[data-testid="conversation-view"]' ? [convView] : []),
+    addEventListener: (ev, fn) => addL(docListeners, ev, fn),
+    removeEventListener: (ev, fn) => remL(docListeners, ev, fn),
+    hasFocus: () => true,
+  };
+  const calls = [];
+  const timers = [];
+  let rafCount = 0;
+  let nextTid = 1;
+  const mockRippleCore = {
+    mountBrandHorizonGlow: (cv) => ({
+      mode: 'webgl2',
+      resize(w, h) { cv.width = w; cv.height = h; },
+      clear() {},
+      dispose() {},
+      invalidate() {},
+      setPaused() {},
+      releaseBackingStore() { cv.width = 0; cv.height = 0; },
+      draw(now, dark, strength, extra) {
+        calls.push({ kind: 'draw', now, strength, reach: extra.reach, speed: extra.speed, still: extra.still });
+      },
+      drawStaticSnapshot(now, dark, strength, extra) {
+        calls.push({ kind: 'static', now, strength, reach: extra.reach, speed: extra.speed, still: extra.still });
+      },
+    }),
+  };
+
+  try {
+    globalThis.document = docStub;
+    globalThis.window = {
+      addEventListener: (ev, fn) => addL(winListeners, ev, fn),
+      removeEventListener: (ev, fn) => remL(winListeners, ev, fn),
+    };
+    globalThis.performance = { now: () => fakeNow };
+    globalThis.requestAnimationFrame = () => { rafCount += 1; return rafCount; };
+    globalThis.cancelAnimationFrame = () => {};
+    globalThis.setTimeout = (fn, ms) => { const id = nextTid++; timers.push({ id, fn, ms }); return id; };
+    globalThis.clearTimeout = () => {};
+
+    const ctrl = CA.createConvAuraController({
+      isDestroyed: () => false,
+      isHomeRippleEnabled: () => true,
+      isMotionStandardOrUltra: () => true,
+      isDarkTheme: () => true,
+      getMinFrameGapMs: () => 0,
+      getAmbientIntensity: () => ambientVal,
+      getSpectrumMode: () => 'follow',
+      isWindowFocused: () => true,
+      rippleCore: mockRippleCore,
+      setAttrIfChanged: (el, k, v) => el.setAttribute(k, v),
+      runGuardedMut: (fn) => fn(),
+    });
+
+    // 1. Default balanced + ultra: settles into 0fps sleep after IDLE_MS (1200ms)
+    ctrl.sync();
+    const inst = ctrl.getInstance();
+    assert.equal(inst.phase, 'idle');
+    assert.equal(inst.sleeping, false);
+    fakeNow += 1300;
+    ctrl.wake(true);
+    assert.equal(inst.sleeping, true, 'balanced + ultra must still enter 0fps sleep after 1200ms idle');
+    assert.equal(inst.sleepReason, 'settled');
+    assert.equal(inst.host.getAttribute('data-aura-sleep'), '1');
+
+    // 2. quality + standard (non-ultra): must remain 0fps settled sleep
+    htmlAttrs['data-ag-cs-perf-mode'] = 'quality';
+    htmlAttrs['data-ag-cs-motion'] = 'standard';
+    ctrl.sync();
+    assert.equal(inst.sleeping, true, 'quality + standard must stay in 0fps settled sleep');
+    assert.equal(inst.sleepReason, 'settled');
+
+    // 3. Switch to full-tier quality + ultra: auto-wakes into timer-driven ~30fps micro-wave breathing
+    htmlAttrs['data-ag-cs-motion'] = 'ultra';
+    timers.length = 0;
+    calls.length = 0;
+    rafCount = 0;
+    fakeNow += 100;
+    ctrl.sync();
+    assert.equal(inst.sleeping, false, 'quality + ultra must auto-wake settled idle into live micro-motion');
+    assert.equal(inst.host.hasAttribute('data-aura-sleep'), false);
+    assert.equal(rafCount, 0, 'fullLiveIdle must NEVER schedule tight rAF loop directly');
+    assert.ok(timers.length > 0 && timers[timers.length - 1].ms >= 33, `fullLiveIdle must use >=33ms (~30fps) timer pacing, got ${timers[timers.length - 1]?.ms}`);
+    const f1 = calls[calls.length - 1];
+    assert.equal(f1.kind, 'draw');
+    assert.equal(f1.still, false);
+    assert.equal(f1.speed, 0.44, 'fullLiveIdle settled speed must ease smoothly to 0.44');
+
+    // Sample across ~7.5s micro-wave cycle and verify organic strength & reach oscillation without sleeping
+    const strengths = [];
+    const reaches = [];
+    for (let step = 0; step < 8; step++) {
+      fakeNow += 1100;
+      timers.length = 0;
+      ctrl.wake(true);
+      assert.equal(inst.sleeping, false, `fullLiveIdle must remain live at step ${step}`);
+      assert.ok(timers.length > 0 && timers[timers.length - 1].ms >= 33, 'each live tick must keep >=33ms timer pacing');
+      const cur = calls[calls.length - 1];
+      strengths.push(cur.strength);
+      reaches.push(cur.reach);
+    }
+    const strSpan = Math.max(...strengths) - Math.min(...strengths);
+    const reachSpan = Math.max(...reaches) - Math.min(...reaches);
+    assert.ok(strSpan > 0.02 && strSpan < 0.12, `fullLiveIdle strength must show gentle organic micro-wave, got span=${strSpan.toFixed(4)}`);
+    assert.ok(reachSpan > 0.015 && reachSpan < 0.08, `fullLiveIdle reach must show gentle micro-wave breathing, got span=${reachSpan.toFixed(4)}`);
+
+    // 4. Window blur -> immediate 0fps sleep even in quality + ultra; focus -> seamless resume
+    emitL(winListeners, 'blur');
+    assert.equal(inst.sleeping, true, 'window blur must immediately trigger 0fps sleep in quality+ultra');
+    assert.equal(inst.sleepReason, 'hidden');
+    assert.equal(inst.host.getAttribute('data-aura-sleep'), '1');
+    fakeNow += 500;
+    emitL(winListeners, 'focus');
+    assert.equal(inst.sleeping, false, 'window focus must seamlessly resume fullLiveIdle');
+
+    // 5. document.hidden -> immediate 0fps sleep + VRAM backing release; visible -> seamless restore
+    docStub.hidden = true;
+    emitL(docListeners, 'visibilitychange');
+    assert.equal(inst.sleeping, true, 'document.hidden must immediately sleep in quality+ultra');
+    assert.equal(inst.backingReleased, true, 'document.hidden must release backing store');
+    docStub.hidden = false;
+    fakeNow += 500;
+    emitL(docListeners, 'visibilitychange');
+    assert.equal(inst.sleeping, false, 'returning visible must seamlessly restore fullLiveIdle');
+    assert.equal(inst.backingReleased, false);
+
+    // 6. ambientIntensity = 0 -> immediate 0fps ambient-zero sleep
+    ambientVal = 0;
+    fakeNow += 100;
+    ctrl.wake(true);
+    assert.equal(inst.sleeping, true);
+    assert.equal(inst.sleepReason, 'ambient-zero');
+    ambientVal = 1;
+    fakeNow += 100;
+    ctrl.setAmbientIntensity(1);
+    assert.equal(inst.sleeping, false);
+
+    // 7. Switching back quality -> balanced returns cleanly to 0fps settled sleep
+    htmlAttrs['data-ag-cs-perf-mode'] = 'balanced';
+    fakeNow += 200;
+    ctrl.sync();
+    assert.equal(inst.sleeping, true, 'switching back to balanced must cleanly return to 0fps settled sleep');
+    assert.equal(inst.sleepReason, 'settled');
+    assert.equal(inst.host.getAttribute('data-aura-sleep'), '1');
+
+    ctrl.unmount();
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+    if (prevRaf === undefined) delete globalThis.requestAnimationFrame; else globalThis.requestAnimationFrame = prevRaf;
+    if (prevCaf === undefined) delete globalThis.cancelAnimationFrame; else globalThis.cancelAnimationFrame = prevCaf;
+    if (prevST === undefined) delete globalThis.setTimeout; else globalThis.setTimeout = prevST;
+    if (prevCT === undefined) delete globalThis.clearTimeout; else globalThis.clearTimeout = prevCT;
+    if (prevPerf === undefined) delete globalThis.performance; else globalThis.performance = prevPerf;
+  }
 });
