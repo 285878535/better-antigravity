@@ -7,16 +7,10 @@
   if (!G) return;
 
   const _L = '[data-ag-wp-live]';
-  const WP_1 = `html${_L}`;
-  const WP_2 = `html${_L.repeat(2)}`;
-  const WP_D1 = 'html[data-ag-wp-live="dark"]';
-  const WP_D2 = `${WP_D1}${_L}`;
-  const WP_D3 = `${WP_D1}${_L.repeat(2)}`;
-  const WP_D4 = `${WP_D1}${_L.repeat(3)}`;
-  const WP_D7 = `${WP_D1}${_L.repeat(6)}`;
-  const WP_D9 = `${WP_D1}${_L.repeat(8)}`;
-  const WP_D7_THINK = `${WP_D7}[data-ag-wp-act="agentic-thinking"]`;
-  const WP_TINT_D2 = `${WP_D2}[data-ag-wp-tint="1"]`;
+  const WP_1 = `html${_L}`, WP_2 = `html${_L.repeat(2)}`;
+  const WP_D1 = 'html[data-ag-wp-live="dark"]', WP_D2 = `${WP_D1}${_L}`, WP_D3 = `${WP_D1}${_L.repeat(2)}`;
+  const WP_D4 = `${WP_D1}${_L.repeat(3)}`, WP_D7 = `${WP_D1}${_L.repeat(6)}`, WP_D9 = `${WP_D1}${_L.repeat(8)}`;
+  const WP_D7_THINK = `${WP_D7}[data-ag-wp-act="agentic-thinking"]`, WP_TINT_D2 = `${WP_D2}[data-ag-wp-tint="1"]`;
 
   const GUIDE_D = 'var(--ag-wp-prism-0-rgb,148,163,184)';
   const G0 = 'var(--ag-wp-glow-0,var(--ag-wp-prism-0,#E2E8F0))';
@@ -38,48 +32,32 @@
   const SCROLL_INSET = ':is([data-step-index] .rounded-xl.border,[data-step-index] pre,.ag-prism-thought-overlay,.agy-md-table,.md-table-frame,.md-table-host,.md-table-host>.md-table-scroll)';
 
   const SECONDARY_CSS_RULES = [
-    // T1.1: Bare message action toolbars (zero box, zero left bar, zero blur; crisp ink lock + opacity:1 + subtle mica wash on hover)
-    `${WP_1} ${MSG_TOOLBAR}{${NO_BOX}opacity:1 !important;}`,
-    `${WP_D4} ${MSG_TOOLBAR}{color:#CBD5E6 !important;opacity:1 !important;}`,
-    `${WP_D4} ${MSG_TOOLBAR} :is(button,a,svg){color:#CBD5E6 !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;}`,
-    `${WP_D4} ${MSG_TOOLBAR} :is(span,time,.text-muted-foreground){color:#B8C3D6 !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;}`,
-    `${WP_D4} ${MSG_TOOLBAR} :is(button,a) :is(span,svg){color:inherit !important;opacity:1 !important;}`,
-    `${WP_D4} ${MSG_TOOLBAR} :is(button,a):hover{background:rgba(255,255,255,0.10) !important;color:#F2F6FC !important;opacity:1 !important;}`,
+    // T1.1: Bare message action toolbars & inset scrollable overscroll/hairline scrollbars
+    `${WP_1}{& ${MSG_TOOLBAR}{${NO_BOX}opacity:1 !important;}& ${SCROLL_INSET}{overscroll-behavior:contain;&::-webkit-scrollbar{width:4px;height:4px;}&::-webkit-scrollbar-track{background:transparent !important;}}}`,
+    `${WP_D4}{` +
+      `& ${MSG_TOOLBAR}{color:#CBD5E6 !important;opacity:1 !important;& :is(button,a,svg){color:#CBD5E6 !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;}& :is(span,time,.text-muted-foreground){color:#B8C3D6 !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;}& :is(button,a) :is(span,svg){color:inherit !important;opacity:1 !important;}& :is(button,a):hover{background:rgba(255,255,255,0.10) !important;color:#F2F6FC !important;opacity:1 !important;}}` +
+      `& ${SEC_COLLAPSE} :is(span,div,button,.text-muted-foreground){color:#DCE3EE !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;}` +
+      `& ${SEC_EXPAND}{& :is(p,div,span,li,.ag-prism-thought-overlay,span.ag-prism-thought-body,.text-muted-foreground){color:#B8C3D6 !important;opacity:1 !important;}& :is(div[aria-expanded],button[aria-expanded]:not([data-testid]),button){color:#DCE3EE !important;opacity:1 !important;${BLUR_NONE}}}}`,
 
     // T1.2: Dark A2 boxless single-hairline timeline (0 gradient boxes, 0 blur, single outer 1px guide)
     `${WP_D9} ${SEC_COLLAPSE}{background:transparent !important;${BLUR_NONE}border:0 !important;border-radius:6px !important;box-shadow:none !important;color:#DCE3EE !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;transition:color .16s,background-color .16s !important;}`,
-    `${WP_D7} ${SEC_COLLAPSE}:hover{background:rgba(255,255,255,0.05) !important;color:#F0F4FA !important;}`,
-    `${WP_D4} ${SEC_COLLAPSE} :is(span,div,button,.text-muted-foreground){color:#DCE3EE !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;}`,
-    `${WP_D7} [data-testid="thinking-collapsible-trigger"]:is([data-op-thought-state="streaming"],[data-ag-cs-spark-streaming="1"]),${WP_D7_THINK} ${SEC_COLLAPSE}[aria-expanded="true"]{color:#EEF3FC !important;}`,
+    `${WP_D7}{& ${SEC_COLLAPSE}:hover{background:rgba(255,255,255,0.05) !important;color:#F0F4FA !important;}& [data-testid="thinking-collapsible-trigger"]:is([data-op-thought-state="streaming"],[data-ag-cs-spark-streaming="1"]){color:#EEF3FC !important;}}`,
+    `${WP_D7_THINK} ${SEC_COLLAPSE}[aria-expanded="true"]{color:#EEF3FC !important;}`,
     `${WP_TINT_D2} .ag-cs-thinking-spark[data-state="streaming"]{color:${G0} !important;filter:drop-shadow(0 0 6px rgba(${G0_RGB},.62)) !important;}`,
-    `${WP_D1} ${SEC_STEP_ROW}{${NO_BOX}color:#B8C3D6 !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;}`,
-    `${WP_D1} ${SEC_STEP_ROW} :is(span,div,button,.text-muted-foreground){color:#B8C3D6 !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;}`,
     `${WP_D7} ${SEC_EXPAND}{background:transparent !important;${BLUR_NONE}border:0 !important;border-left:1px solid rgba(${GUIDE_D},0.24) !important;border-radius:0 !important;box-shadow:none !important;padding-left:12px !important;margin-top:4px !important;color:#B8C3D6 !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;}`,
-    `${WP_D4} ${SEC_EXPAND} :is(p,div,span,li,.ag-prism-thought-overlay,span.ag-prism-thought-body,.text-muted-foreground){color:#B8C3D6 !important;opacity:1 !important;}`,
-    `${WP_D4} ${SEC_EXPAND} :is(div[aria-expanded],button[aria-expanded]:not([data-testid]),button){color:#DCE3EE !important;opacity:1 !important;${BLUR_NONE}}`,
 
     // T1.4: Descendant stripping iron law (must follow SEC_EXPAND; guarantees strictly 1 outer hairline at any nesting depth)
-    `${WP_2} ${SEC_EXPAND} ${NESTED_STRIP}{${NO_BOX}padding-left:0 !important;padding-right:0 !important;margin:0 !important;}`,
+    `${WP_2}{& ${SEC_EXPAND} ${NESTED_STRIP}{${NO_BOX}padding-left:0 !important;padding-right:0 !important;margin:0 !important;}& :is(${MD_TBL_WRAP},${MD_SCOPE} ${MD_TBL_WRAP}){background:transparent !important;${BLUR_NONE}border:0 !important;box-shadow:none !important;border-radius:8px !important;}}`,
 
-    // T2: Scrollable inset viewports & subtle inline code chips (0 opaque white/black stickers, 0 double-backing on pre>code)
-    `${WP_D1} ${STEP_CARD}{background:rgba(10,13,20,0.44) !important;${BLUR_NONE}border:0 !important;box-shadow:none !important;border-radius:8px !important;color:#DCE3EE !important;opacity:1 !important;text-shadow:none !important;}`,
-    `${WP_D1} ${SEC_EXPAND} :is(pre,.ag-prism-thought-pre,.ag-prism-thought-overlay){background:rgba(10,13,20,0.44) !important;${BLUR_NONE}border:0 !important;box-shadow:none !important;border-radius:8px !important;color:#DCE3EE !important;opacity:1 !important;text-shadow:none !important;}`,
-    `${WP_D3} ${CODE_SCOPE} :is(code,.ag-prism-thought-code){background:rgba(255,255,255,0.09) !important;${BLUR_NONE}border:1px solid rgba(255,255,255,0.10) !important;border-radius:4px !important;box-shadow:none !important;color:#E8EEF8 !important;opacity:1 !important;text-shadow:none !important;}`,
-    `${WP_D3} ${CODE_SCOPE} pre :is(code,.ag-prism-thought-code),${WP_D1} ${STEP_CARD} pre{background-color:transparent !important;background-image:none !important;border:0 !important;border-radius:0 !important;box-shadow:none !important;color:inherit !important;}`,
-
-    // T2: Wide Markdown table containers (strip opaque shell; recessed soft trough)
-    `${WP_2} :is(${MD_TBL_WRAP},${MD_SCOPE} ${MD_TBL_WRAP}){background:transparent !important;${BLUR_NONE}border:0 !important;box-shadow:none !important;border-radius:8px !important;}`,
+    // T2: Recessed soft troughs, step rows, Markdown tables & 4px hover-reveal scrollbar thumb
+    `${WP_D1}{` +
+      `& ${SEC_STEP_ROW}{${NO_BOX}color:#B8C3D6 !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;& :is(span,div,button,.text-muted-foreground){color:#B8C3D6 !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;}}` +
+      `& ${STEP_CARD},& ${SEC_EXPAND} :is(pre,.ag-prism-thought-pre,.ag-prism-thought-overlay){background:rgba(10,13,20,0.44) !important;${BLUR_NONE}border:0 !important;box-shadow:none !important;border-radius:8px !important;color:#DCE3EE !important;opacity:1 !important;text-shadow:none !important;}` +
+      `& ${STEP_CARD} pre{background-color:transparent !important;background-image:none !important;border:0 !important;border-radius:0 !important;box-shadow:none !important;color:inherit !important;}` +
+      `& ${MD_SCOPE}{& table thead{background:rgba(16,20,30,0.54) !important;}& :is(tbody,tr,th,td,thead th){background:transparent !important;border-color:rgba(255,255,255,0.08) !important;}& table tbody tr:hover td{background:rgba(255,255,255,0.05) !important;}}` +
+      `& ${SCROLL_INSET}{&::-webkit-scrollbar-thumb{background:rgba(148,163,184,0.16) !important;border-radius:999px !important;transition:background .16s !important;}&:hover::-webkit-scrollbar-thumb{background:rgba(${GUIDE_D},0.46) !important;}}}`,
+    `${WP_D3} ${CODE_SCOPE}{& :is(code,.ag-prism-thought-code){background:rgba(255,255,255,0.09) !important;${BLUR_NONE}border:1px solid rgba(255,255,255,0.10) !important;border-radius:4px !important;box-shadow:none !important;color:#E8EEF8 !important;opacity:1 !important;text-shadow:none !important;}& pre :is(code,.ag-prism-thought-code){background-color:transparent !important;background-image:none !important;border:0 !important;border-radius:0 !important;box-shadow:none !important;color:inherit !important;}}`,
     `${WP_D2} ${MD_SCOPE} :is(table,table.md-table-el){background:rgba(10,13,20,0.44) !important;${BLUR_NONE}border:0 !important;box-shadow:none !important;border-radius:8px !important;}`,
-    `${WP_D1} ${MD_SCOPE} table thead{background:rgba(16,20,30,0.54) !important;}`,
-    `${WP_D1} ${MD_SCOPE} :is(tbody,tr,th,td,thead th){background:transparent !important;border-color:rgba(255,255,255,0.08) !important;}`,
-    `${WP_D1} ${MD_SCOPE} table tbody tr:hover td{background:rgba(255,255,255,0.05) !important;}`,
-
-    // T2: 4px hairline hover-reveal scrollbars + overscroll containment for inset scrollable blocks
-    `${WP_1} ${SCROLL_INSET}{overscroll-behavior:contain;}`,
-    `${WP_1} ${SCROLL_INSET}::-webkit-scrollbar{width:4px;height:4px;}`,
-    `${WP_1} ${SCROLL_INSET}::-webkit-scrollbar-track{background:transparent !important;}`,
-    `${WP_D1} ${SCROLL_INSET}::-webkit-scrollbar-thumb{background:rgba(148,163,184,0.16) !important;border-radius:999px !important;transition:background .16s !important;}`,
-    `${WP_D1} ${SCROLL_INSET}:hover::-webkit-scrollbar-thumb{background:rgba(${GUIDE_D},0.46) !important;}`,
   ];
 
   const exported = { SECONDARY_CSS_RULES };

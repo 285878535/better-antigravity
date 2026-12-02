@@ -44,17 +44,18 @@ function findPseudoElementsInsideIs(cssText) {
   return violations;
 }
 
-test('1. Unified dark cinema CSS purge: 0 light rules, WALLPAPER_CSS < 105 KB, 0 bright-veil dark slab & Moonlight Opal unlock', () => {
-  const { WALLPAPER_CSS, WALLPAPER_CSS_DARK, WALLPAPER_CSS_LIGHT, getWallpaperCssForMode, HTML_ATTRS } = opticsCss;
+test('1. Unified dark cinema CSS purge: 0 light rules, WALLPAPER_CSS < 94 KB, 0 bright-veil dark slab & Moonlight Opal unlock', () => {
+  const { WALLPAPER_CSS, WALLPAPER_CSS_DARK, WALLPAPER_CSS_LIGHT, splitRulesByPolarity, getWallpaperCssForMode, HTML_ATTRS } = opticsCss;
   const { STAGE_CSS_RULES } = opticsStages;
   const { SURFACE_CSS_RULES } = opticsSurfaces;
   const { SECONDARY_CSS_RULES } = opticsSecondary;
 
   const bytes = Buffer.byteLength(WALLPAPER_CSS, 'utf8');
-  assert.ok(bytes < 105 * 1024, `WALLPAPER_CSS (${bytes} B) must drop below 105 KiB (target < 105 KB vs 143,066 B baseline)`);
-  assert.ok(bytes < 115000, `WALLPAPER_CSS (${bytes} B) must stay strictly < 115,000 B`);
+  assert.ok(bytes < 94 * 1024, `WALLPAPER_CSS (${bytes} B) must drop below 94 KiB after Wave R slimming`);
+  assert.ok(bytes >= 85000 && bytes <= 94000, `WALLPAPER_CSS (${bytes} B) must sit in [85000, 94000] B target band`);
   assert.equal(WALLPAPER_CSS_DARK, WALLPAPER_CSS, 'WALLPAPER_CSS_DARK must stay exported and equal unified WALLPAPER_CSS');
-  assert.equal(WALLPAPER_CSS_LIGHT, WALLPAPER_CSS, 'WALLPAPER_CSS_LIGHT must resolve to unified WALLPAPER_CSS for backward compat');
+  assert.equal(WALLPAPER_CSS_LIGHT, undefined, 'WALLPAPER_CSS_LIGHT dead alias must be removed in Wave R');
+  assert.equal(splitRulesByPolarity, undefined, 'splitRulesByPolarity dead helper must be removed in Wave R');
   assert.equal(getWallpaperCssForMode('dark'), WALLPAPER_CSS);
   assert.equal(getWallpaperCssForMode('light'), WALLPAPER_CSS);
 
@@ -394,8 +395,23 @@ test('7. Wave Q Track 1: 4 right-overview blue/purple leak overrides, running & 
   );
   assert.ok(
     SURFACE_CSS_RULES.some((r) => r.includes('[data-ag-cs-overview-shell="1"][data-ag-overview-running="1"]{') && r.includes('&::before{') && r.includes('&::after{') && r.includes('var(--ag-g0r)')),
-    'Overview leak #4: running overview shell, ::before top radial & ::after breathing sweep must consume breakout glow'
+    'Overview leak #4: running overview shell inner ::before top radial & ::after breathing sweep must consume breakout glow'
   );
+  // Wave R Track 4: Running overview outer border & shadow MUST stay on wallpaper primary (--ag-wp-prism-0-rgb / --ag-p0r), NOT breakout glow
+  const runOverview = SURFACE_CSS_RULES.find((r) => r.includes('[data-ag-cs-overview-shell="1"][data-ag-overview-running="1"]{'));
+  assert.ok(runOverview, 'Must declare running overview shell rule');
+  const outerDecl = runOverview.slice(runOverview.indexOf('{') + 1, runOverview.indexOf('&::before'));
+  assert.ok(outerDecl.includes('border-color:rgba(var(--ag-wp-prism-0-rgb'), `Running overview outer border must stay on --ag-wp-prism-0-rgb, got: ${outerDecl}`);
+  assert.equal(outerDecl.includes('--ag-g0r') || outerDecl.includes('--ag-wp-glow-0-rgb'), false, `Running overview outer border/shadow must NOT use breakout glow, got: ${outerDecl}`);
+  assert.equal(
+    SURFACE_CSS_RULES.some((r) => r.includes('[data-ag-overview-running="1"]){box-shadow:')),
+    false,
+    'Outer running glow box-shadow list must exclude [data-ag-overview-running="1"]'
+  );
+  // Wave R Track 4: INLINE_PILL removes redundant backdrop-filter for A-class perf
+  const inlinePillRule = SURFACE_CSS_RULES.find((r) => r.includes('[data-testid="entity-pill"]') && !r.includes('[data-ag-diff-chip-file="1"]'));
+  assert.ok(inlinePillRule, 'Must declare INLINE_PILL rule');
+  assert.equal(inlinePillRule.includes('backdrop-filter'), false, 'INLINE_PILL must carry 0 backdrop-filter');
   assert.ok(
     SURFACE_CSS_RULES.some((r) => r.includes('[data-testid="step-plan"][data-ag-sp-running="1"]{') && r.includes('&::after{') && r.includes('var(--ag-g0r)')),
     'Running step-plan shell & ::after breathing sweep must consume breakout glow'

@@ -1129,3 +1129,68 @@ test('Wave Q Track 1: runtime-dom writes/clears --ag-wp-glow-0..3 symmetrically 
   assert.equal(gcs, 0, 'Inline --ag-wp-glow-*-rgb must incur 0 getComputedStyle calls');
   assert.ok(stops[0].some(([, c]) => c.includes('122,42,15')), 'Claude slider wash must prioritize --ag-wp-glow-0-rgb (255,88,32 -> 122,42,15) over --ag-wp-prism-0-rgb');
 });
+
+test('Wave R Track 4: WEDNESDAY dark-night near-B&W classifies as achromatic-silver (Moonlight Opal, 0 magenta breakout) while preserving ocean blue & Carlotta', () => {
+  // 1) WEDNESDAY dark-night starry scene: 82% dark/silver + 14% faint cool-blue mist + 4% pale cool starlight
+  const wedFrame = makeFrame((x, y, w, h) => {
+    const idx = y * w + x;
+    const p = idx / (w * h);
+    if (p < 0.72) return [10, 12, 16];
+    if (p < 0.82) return [224, 228, 236];
+    if (p < 0.96) return [28, 38, 58];
+    return [140, 175, 235];
+  });
+  const wedDna = dnaMod.analyzeArtworkDna(wedFrame, 64, 36, { isLight: false });
+  assert.equal(wedDna.persona, 'achromatic-silver', `WEDNESDAY scene must classify as achromatic-silver (got ${wedDna.persona})`);
+  assert.ok(wedDna.achromaticRatio >= 0.70, `Expected achromaticRatio >= 0.70 (got ${wedDna.achromaticRatio})`);
+  assert.ok(wedDna.highSatRatio < 0.035 && wedDna.vividRatio < 0.010);
+  const wedSp = vision.derivePrismSpectrumTokens(wedDna.swatches, wedDna.swatches[0].rgb, false, false, wedDna);
+  assert.equal(wedSp.persona, 'achromatic-silver');
+  assert.equal(wedSp.glowMeta.mode, 'achromatic-opal');
+  assert.equal(wedSp.glow0.hex, wedSp.sp0.hex);
+  assert.notEqual(wedSp.glow0.hex.toLowerCase(), '#fd004e', 'WEDNESDAY must NEVER trigger magenta breakout glow');
+  const wedDp = vision.extractDualPaletteFromRgba(wedFrame, 64, 36);
+  assert.equal(wedDp.persona, 'achromatic-silver', `extractDualPaletteFromRgba WEDNESDAY must classify as achromatic-silver (got ${wedDp.persona})`);
+  assert.equal(wedDp.isMonochrome, true);
+  assert.ok(wedDp.achromaticRatio >= 0.70);
+
+  // 1b) High-p95C dark-night mist variant (7% pale blue starlight pushes p95Chroma >= 0.085, previously slipping into monochrome-jewel)
+  const wedStarFrame = makeFrame((x, y, w, h) => {
+    const p = (y * w + x) / (w * h);
+    if (p < 0.74) return [10, 12, 16];
+    if (p < 0.82) return [224, 228, 236];
+    if (p < 0.93) return [28, 38, 58];
+    return [140, 175, 235];
+  });
+  const wedStarDna = dnaMod.analyzeArtworkDna(wedStarFrame, 64, 36, { isLight: false });
+  assert.ok(wedStarDna.p95Chroma >= 0.085, `Expected starlight p95Chroma >= 0.085 (got ${wedStarDna.p95Chroma})`);
+  assert.equal(wedStarDna.persona, 'achromatic-silver', `High-p95C WEDNESDAY variant must still classify as achromatic-silver (got ${wedStarDna.persona})`);
+  const wedStarSp = vision.derivePrismSpectrumTokens(wedStarDna.swatches, wedStarDna.swatches[0].rgb, false, false, wedStarDna);
+  assert.equal(wedStarSp.glowMeta.mode, 'achromatic-opal');
+  assert.equal(wedStarSp.glow0.hex, wedStarSp.sp0.hex);
+  assert.equal(vision.extractDualPaletteFromRgba(wedStarFrame, 64, 36).persona, 'achromatic-silver');
+
+  // 2) Vivid deep ocean blue (2077624697 style) stays monochrome-jewel with warm-gold/coral breakout (NEVER achromatic-silver)
+  for (const [label, rgb] of [['deep-ocean-1', [18, 64, 156]], ['deep-ocean-2', [24, 82, 172]]]) {
+    const oceanPx = makeFrame(() => rgb);
+    const oceanDna = dnaMod.analyzeArtworkDna(oceanPx, 64, 36, { isLight: false });
+    assert.equal(oceanDna.persona, 'monochrome-jewel', `${label} must stay monochrome-jewel (got ${oceanDna.persona})`);
+    const oceanSp = vision.derivePrismSpectrumTokens(oceanDna.swatches, oceanDna.swatches[0].rgb, false, false, oceanDna);
+    assert.equal(oceanSp.persona, 'monochrome-jewel');
+    assert.notEqual(oceanSp.glowMeta.mode, 'achromatic-opal');
+    const g0H = color.srgbToOklch(oceanSp.glow0.rgb).H;
+    assert.ok(g0H >= 332 || g0H <= 76, `${label} must emit warm-gold/coral breakout (got ${oceanSp.glow0.hex}, H=${g0H})`);
+    assert.equal(vision.extractDualPaletteFromRgba(oceanPx, 64, 36).persona, 'monochrome-jewel');
+  }
+
+  // 3) Carlotta multi-hue stays chromatic (NEVER achromatic-silver)
+  const carlottaPx = makeFrame((x, y) => {
+    if (y < 12 && x >= 22 && x <= 42) return [232, 234, 244];
+    if (x >= 24 && x <= 40 && y >= 12 && y < 28) return [214, 44, 82];
+    if (y >= 26 && x >= 18 && x <= 46) return [228, 180, 74];
+    return [26, 48, 108];
+  });
+  const carlottaDna = dnaMod.analyzeArtworkDna(carlottaPx, 64, 36, { isLight: false });
+  assert.notEqual(carlottaDna.persona, 'achromatic-silver', 'Carlotta multi-hue must never classify as achromatic-silver');
+  assert.notEqual(vision.extractDualPaletteFromRgba(carlottaPx, 64, 36).persona, 'achromatic-silver');
+});

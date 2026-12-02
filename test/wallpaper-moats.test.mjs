@@ -756,7 +756,7 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   const darkPrismRule = SURFACE_CSS_RULES.find((r) => r.includes('data-ag-wp-live="dark"') && r.includes('--_ps:'));
   assert.ok(darkPrismRule && darkPrismRule.includes('--_ps:#FFFFFFE8,'), 'Dark prism spectrum --_ps must keep #FFFFFFE8 white core');
   assert.equal(SURFACE_CSS_RULES.some((r) => r.includes('data-ag-wp-live="light"')), false, 'Wave O SURFACE_CSS_RULES must remove all light-mode wallpaper rules');
-  const validPersonas = new Set(['mono', 'washi', 'darkroom', 'achromatic-silver', 'muted-pastel', 'monochrome-jewel', 'duotone-contrast', 'polychrome-prism']);
+  const validPersonas = new Set(['mono', 'washi', 'achromatic-silver', 'muted-pastel', 'monochrome-jewel', 'duotone-contrast', 'polychrome-prism']);
   assert.ok(['mono', 'achromatic-silver'].includes(vision.classifyWallpaperPersona({ meanChroma: 0.01 }, false, true)));
   assert.ok(['mono', 'achromatic-silver'].includes(vision.classifyWallpaperPersona({ meanChroma: 0.01 }, true, true)));
   assert.ok(validPersonas.has(vision.classifyWallpaperPersona({ meanChroma: 0.10 }, true, false)));
@@ -769,10 +769,12 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   for (const v of [
     '--ag-wp-prism-0', '--ag-wp-prism-1', '--ag-wp-prism-2', '--ag-wp-prism-3',
     '--ag-wp-prism-0-rgb', '--ag-wp-prism-1-rgb', '--ag-wp-prism-2-rgb', '--ag-wp-prism-3-rgb',
-    '--ag-wp-titlebar-overlay-bg', '--ag-wp-titlebar-overlay-rgb', '--ag-wp-titlebar-overlay-fg', '--ag-wp-washi-rgb', '--ag-wp-light-veil-a',
+    '--ag-wp-titlebar-overlay-bg', '--ag-wp-titlebar-overlay-rgb', '--ag-wp-titlebar-overlay-fg',
   ]) {
     assert.equal(CSS_VARS.includes(v), true, `CSS_VARS must include ${v}`);
   }
+  assert.equal(CSS_VARS.includes('--ag-wp-washi-rgb'), false, 'Deprecated --ag-wp-washi-rgb must be removed from CSS_VARS');
+  assert.equal(CSS_VARS.includes('--ag-wp-light-veil-a'), false, 'Deprecated --ag-wp-light-veil-a must be removed from CSS_VARS');
 
   // 3) CSS rules: Wave H gestalt light/dark baseline + P0-0 zero autoscroll-viewport mask-image + Fig.2/3/4/7 safe micro-ports
   const stageCss = STAGE_CSS_RULES.join('\n');
@@ -837,8 +839,7 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   ]) {
     assert.equal(surfAndSecCss.includes(tok), true, `SURFACE_CSS_RULES+SECONDARY_CSS_RULES must include ${tok}`);
   }
-  const personaTintRules = SURFACE_CSS_RULES.filter((r) => r.includes('[data-ag-wp-persona="darkroom"]'));
-  assert.ok(personaTintRules.length > 0 && personaTintRules.every((r) => r.includes('[data-ag-wp-tint="1"]') && r.includes('[data-ag-wp-adaptive-tint="1"]')), 'Persona tint rules must be gated by adaptive tint');
+  assert.equal(SURFACE_CSS_RULES.some((r) => r.includes('[data-ag-wp-persona="darkroom"]')), false, 'Dead darkroom persona rule must be removed');
   // Never paint overview-panel-host (only 1 protection rule), conversation-view, agent-response, or turn-content
   assert.equal(SURFACE_CSS_RULES.filter((r) => r.includes('[data-testid="overview-panel-host"]')).length, 1);
   for (const forbidden of ['[data-testid="conversation-view"]', '[data-testid="agent-response"]', '[data-turn-content]']) {
@@ -909,7 +910,7 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   assert.equal(events[events.length - 1].overlayBg, '');
   assert.equal(env.html.getAttribute('data-ag-wp-tint'), null);
   assert.equal(env.html.getAttribute('data-ag-wp-persona'), null);
-  for (const k of ['--ag-wp-prism-0', '--ag-wp-prism-3-rgb', '--ag-wp-titlebar-overlay-bg', '--ag-wp-titlebar-overlay-fg', '--ag-wp-washi-rgb', '--ag-wp-light-veil-a']) {
+  for (const k of ['--ag-wp-prism-0', '--ag-wp-prism-3-rgb', '--ag-wp-titlebar-overlay-bg', '--ag-wp-titlebar-overlay-fg']) {
     assert.equal(env.html.style.getPropertyValue(k), '', `destroy() must clear ${k}`);
   }
 });
@@ -925,12 +926,12 @@ test('wave-i-a2-timeline-b3-gallery-and-trough: secondary module registration, z
   const isDarkRule = (r) => r.includes('html[data-ag-wp-live="dark"]') || r.includes(':not([data-ag-cs-theme="light"])');
   const isLightRule = (r) => r.includes('html[data-ag-wp-live="light"]') || (r.includes('[data-ag-cs-theme="light"]') && !r.includes(':not([data-ag-cs-theme="light"])'));
 
-  // Wave O: selector complexity & unified dark cinema single-branch CSS invariants
+  // Wave O/R: selector complexity & unified dark cinema single-branch CSS invariants
   const notCount = (WALLPAPER_CSS.match(/:not\(/g) || []).length;
   assert.ok(notCount < 150, `WALLPAPER_CSS :not( count must be < 150 (got ${notCount})`);
   assert.equal(WALLPAPER_CSS.includes('data-ag-wp-live="light"'), false, 'WALLPAPER_CSS must contain 0 data-ag-wp-live="light"');
   assert.equal(WALLPAPER_CSS_DARK, WALLPAPER_CSS, 'WALLPAPER_CSS_DARK must equal unified WALLPAPER_CSS');
-  assert.equal(WALLPAPER_CSS_LIGHT, WALLPAPER_CSS, 'WALLPAPER_CSS_LIGHT alias must resolve to unified dark WALLPAPER_CSS');
+  assert.equal(WALLPAPER_CSS_LIGHT, undefined, 'WALLPAPER_CSS_LIGHT dead alias must be removed');
 
   // 0) Architecture split: optics-css-secondary.js registered in L1 immediately after optics-css-surfaces.js and before optics-css.js
   const idxSurf = WALLPAPER_L1_RUNTIME_FILES.indexOf('vendor/wallpaper/optics-css-surfaces.js');
@@ -1055,10 +1056,10 @@ test('wave-i-a2-timeline-b3-gallery-and-trough: secondary module registration, z
   client.destroy();
 });
 
-test('wave-j-specificity-guard: WALLPAPER_CSS_DARK & LIGHT transparent shell rules strictly beat style.css !important backgrounds with 0 :not() regression', () => {
+test('wave-j-specificity-guard: WALLPAPER_CSS_DARK transparent shell rules strictly beat style.css !important backgrounds with 0 :not() regression', () => {
   const cssPack = require(path.join(ROOT, 'src', 'compiler', 'css-pack.cjs'));
   const cssFlatten = require(path.join(ROOT, 'src', 'compiler', 'css-flatten.cjs'));
-  const { WALLPAPER_CSS_DARK, WALLPAPER_CSS_LIGHT } = require(path.join(WP_DIR, 'optics-css.js'));
+  const { WALLPAPER_CSS_DARK } = require(path.join(WP_DIR, 'optics-css.js'));
 
   const splitTop = (str, sep) => {
     const out = []; let cur = '', dp = 0, db = 0, q = '';
@@ -1151,7 +1152,7 @@ test('wave-j-specificity-guard: WALLPAPER_CSS_DARK & LIGHT transparent shell rul
         }
       }
     }
-    for (const [label, wpCss] of [['DARK', WALLPAPER_CSS_DARK], ['LIGHT', WALLPAPER_CSS_LIGHT]]) {
+    for (const [label, wpCss] of [['DARK', WALLPAPER_CSS_DARK]]) {
       const wpRules = parseFlatRules(wpCss).filter(t.wpMatch);
       assert.ok(wpRules.length >= 1, `${label} must include transparent rule for ${t.name}`);
       let wpMax = [0, 0, 0];
@@ -1193,15 +1194,30 @@ test('wave-k1-perf: redundant conv-glow yield, CSSOM budget reduction, safe cont
     assert.equal(CSS_VARS.includes(v), true, `CSS_VARS must register ${v}`);
     assert.ok(new RegExp(`@property\\s+${v}\\{[^}]*inherits:false`).test(WALLPAPER_CSS), `WALLPAPER_CSS must declare @property ${v} inherits:false`);
   }
+  const auxNonInherited30 = [
+    '--ag-prism-wp-sidebar-rgb', '--ag-prism-wp-tint-rgb', '--ag-prism-wp-reading-alpha', '--ag-prism-wp-sidebar-alpha',
+    '--ag-prism-wp-home-alpha', '--ag-prism-wp-shell-alpha', '--ag-prism-wp-px', '--ag-prism-wp-py', '--ag-prism-wp-scale',
+    '--ag-prism-wp-l0', '--ag-prism-wp-l0-rgb', '--ag-prism-wp-l1', '--ag-prism-wp-l1-rgb', '--ag-prism-wp-l4', '--ag-prism-wp-l4-rgb',
+    '--ag-prism-wp-code-bg', '--ag-prism-wp-rim-top', '--ag-prism-wp-surf-alpha', '--ag-prism-wp-comp-alpha',
+    '--ag-prism-wp-focal-x', '--ag-prism-wp-focal-y', '--ag-prism-wp-col-right', '--ag-prism-wp-sidebar-melt',
+    '--ag-prism-wp-ap-r', '--ag-prism-wp-ap-b', '--ag-prism-wp-sb-ap-t', '--ag-prism-wp-sb-ap-b', '--ag-prism-wp-sb-ap-h',
+    '--ag-prism-wp-top-guard', '--ag-wp-titlebar-overlay-fg',
+  ];
+  for (const v of auxNonInherited30) {
+    assert.ok(new RegExp(`@property\\s+${v}\\{[^}]*inherits:false`).test(WALLPAPER_CSS), `WALLPAPER_CSS must register @property ${v} with inherits:false`);
+  }
+  for (const descVar of ['--ag-wp-prism-0', '--ag-wp-glow-0', '--ag-wp-glass-rgb', '--ag-prism-wp-l2-rgb', '--ag-prism-wp-conv-scrim']) {
+    assert.equal(new RegExp(`@property\\s+${descVar}\\b`).test(WALLPAPER_CSS), false, `Descendant-consumed ${descVar} must NEVER register @property inherits:false`);
+  }
   assert.ok(WALLPAPER_CSS.includes('[data-ag-wp-bottom-aura="0"] :is(.ag-cs-conv-aura-host,.ag-cs-conv-glow){display:none !important;'), 'Must hide conv-aura/conv-glow ONLY when data-ag-wp-bottom-aura="0"');
   assert.ok(WALLPAPER_CSS.includes('.ag-cs-brand-glow{display:none !important;'), 'Must hide redundant brand-glow when wallpaper live');
   assert.ok(WALLPAPER_CSS.includes('[data-testid="tiling-splitter"]:hover'), 'tiling-splitter rule must override style.css interactive specificity');
   assert.ok(WALLPAPER_CSS.includes('--ag-wp-mica-read:inherit;'), 'conv-seat ::before must explicitly inherit --ag-wp-mica-read without touching html');
   assert.ok(WALLPAPER_CSS.includes('#ag-prism-wallpaper-root canvas.ag-prism-wp-live-scene{filter:none;}'), 'live-scene canvas must default to filter:none');
   assert.ok(WALLPAPER_CSS.includes('[data-ag-cs-conv-seat="1"]::before{backdrop-filter:none !important;'), 'Mica conv-seat::before must sit outside :is() as a valid top-level backdrop-filter:none rule');
-  assert.ok(Buffer.byteLength(WALLPAPER_CSS, 'utf8') < 105 * 1024, `WALLPAPER_CSS (${Buffer.byteLength(WALLPAPER_CSS, 'utf8')} B) must stay < 105 KB after unified dark cinema purge`);
-  assert.ok(Buffer.byteLength(WALLPAPER_CSS_DARK, 'utf8') < 100 * 1024, `WALLPAPER_CSS_DARK (${Buffer.byteLength(WALLPAPER_CSS_DARK, 'utf8')} B) must stay < 100 KiB`);
-  assert.equal(WALLPAPER_CSS_LIGHT, WALLPAPER_CSS, 'WALLPAPER_CSS_LIGHT must alias unified WALLPAPER_CSS');
+  assert.ok(Buffer.byteLength(WALLPAPER_CSS, 'utf8') < 95 * 1024, `WALLPAPER_CSS (${Buffer.byteLength(WALLPAPER_CSS, 'utf8')} B) must stay < 95 KiB after Wave R slimming`);
+  assert.ok(Buffer.byteLength(WALLPAPER_CSS_DARK, 'utf8') < 95 * 1024, `WALLPAPER_CSS_DARK (${Buffer.byteLength(WALLPAPER_CSS_DARK, 'utf8')} B) must stay < 95 KiB`);
+  assert.equal(WALLPAPER_CSS_LIGHT, undefined, 'WALLPAPER_CSS_LIGHT dead alias must be removed');
 
   // Verify Video Mica 240x135->30x17 engine writes directly to shell nodes (0 html.style writes), freezes on blur/scroll, and cleans up
   const env = createMoatSandbox();
