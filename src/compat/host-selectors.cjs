@@ -37,7 +37,7 @@ const HOST_SELECTOR_CONTRACTS = Object.freeze([
     ['ui-runtime.js', 'vendor/periodic-picker/periodic-picker.js', 'vendor/effort-slider/slider-coexist.js'],
     ['[data-testid="model-selector-trigger"]', '模型切换触发按钮稳定锚点'],
     ['button[aria-haspopup="listbox"][aria-label*="model" i], .agy-model-trigger', '模型触发按钮 ARIA/语义类兜底'],
-    ['[data-testid="composer-footer"] button[aria-expanded]', '输入区底栏展开按钮结构兜底']
+    ['.agy-composer-footer button[aria-expanded], [data-testid="composer-footer"] button[aria-expanded]', '输入区底栏展开按钮结构兜底']
   ),
   mkContract(
     'modelSelectorPanel', 'optional', 'overlay', '2.33.0',
@@ -49,8 +49,8 @@ const HOST_SELECTOR_CONTRACTS = Object.freeze([
   mkContract(
     'composerFooter', 'major', 'conversation', '2.33.0',
     ['style.css', 'ui-runtime.js', 'vendor/effort-slider/slider-coexist.js'],
-    ['[data-testid="composer-footer"], [data-testid="agent-input-footer"]', '输入编排器底部操作栏稳定锚点'],
-    ['.agy-composer-footer, [data-testid="agent-input-box"] footer', '输入底栏语义类或 footer 子节点'],
+    ['.agy-composer-footer, [data-testid="composer-footer"], [data-testid="agent-input-footer"]', '输入编排器底部操作栏稳定锚点（2.37.0 改用语义类 .agy-composer-footer，保留 2.35/2.36 testid 兼容）'],
+    ['[data-testid="input-box-bottom-toolbar"], [data-testid="agent-input-box"] footer', '输入底栏工具条或 footer 子节点语义兜底'],
     ['[data-testid="agent-input-box"] > div:last-child', '输入框末位子容器结构兜底']
   ),
   mkContract(
@@ -91,16 +91,16 @@ const HOST_SELECTOR_CONTRACTS = Object.freeze([
   mkContract(
     'stepPlan', 'optional', 'overlay', '2.34.0',
     ['style.css', 'ui-runtime.js', 'vendor/thought-translator/thought-client.js'],
-    ['[data-testid="step-plan"], [data-testid="agent-plan-card"]', '任务计划/思维步骤卡片稳定锚点'],
+    ['[data-testid="step-plan-chip"], [data-testid="thinking-collapsible-trigger"], [data-testid="tool-group-collapsible"], [data-testid="worked-for-collapsible"], [data-testid="step-plan"], [data-testid="agent-plan-card"]', '任务计划/思维步骤与折叠工具卡片稳定锚点（含 2.37.0 主干与 2.35/2.36 兼容）'],
     ['[data-testid*="thought"], [data-testid*="plan-step"]', '思考/步骤属性模糊语义兜底'],
     ['[data-testid="conversation-view"] details', '折叠详情结构标签兜底']
   ),
   mkContract(
     'sideQuestionButton', 'optional', 'overlay', '2.35.0',
     ['context-menu-btw.js', 'ui-runtime.js'],
-    ['[data-testid="side-question-button"], [data-testid="btw-button"]', '侧边追问 (/btw) 原生触发按钮锚点'],
+    ['[data-testid="side-question-toolbar-button"], [data-testid="side-question-button"], [data-testid="btw-button"]', '侧边追问 (/btw) 原生触发按钮锚点（含 2.37.0 真实 testid 与 2.35/2.36 兼容）'],
     ['button[aria-label*="side question" i], button[aria-label*="/btw" i]', '侧边追问 ARIA 标签语义兜底'],
-    ['[data-testid="composer-footer"] button[title*="btw" i]', '底栏 title 模糊结构兜底']
+    ['.agy-composer-footer button[title*="btw" i], [data-testid="composer-footer"] button[title*="btw" i]', '底栏 title 模糊结构兜底']
   ),
   mkContract(
     'mainContentBody', 'critical', 'shell', '2.33.0',

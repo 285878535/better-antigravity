@@ -1,6 +1,6 @@
 # Antigravity 宿主版本兼容矩阵与 10 分钟高频追更手册
 
-> 对应架构基建：[src/compat/host-selectors.cjs](../../src/compat/host-selectors.cjs) · [scripts/probe-host-compat.mjs](../../scripts/probe-host-compat.mjs) · [test/host-compat-probe.test.mjs](../../test/host-compat-probe.test.mjs)
+> 对应架构基建：[src/compat/host-selectors.cjs](../../src/compat/host-selectors.cjs) · [scripts/probe-host-compat.mjs](../../scripts/probe-host-compat.mjs) · [scripts/collect-host-diff.mjs](../../scripts/collect-host-diff.mjs) · [workbench/compat-v237-fixture.html](../../workbench/compat-v237-fixture.html) · [test/host-compat-probe.test.mjs](../../test/host-compat-probe.test.mjs) · [test/host-compat-and-i18n-guard.test.mjs](../../test/host-compat-and-i18n-guard.test.mjs)
 
 本手册用于支撑 **Obsidian Prism** 在 Antigravity 宿主高频迭代期间的 **10 分钟极速排障与兼容追更**，同时通过弹性选择器契约与“跨越 2 个次版本回收旧补丁”制度，防止临时热修补丁不断堆积演变为历史债。
 
@@ -15,6 +15,26 @@
 | **v2.35.x** | 升级推理档位（Effort）触发控件与模型锁定状态选择器；新增侧边追问 `/btw` 原生入口 (`side-question-button`)；独立 Swarm Sidecar 窗口与主题同步属性 (`data-ag-prism-mode`) 联动增强。 | `modelSelectorTrigger`, `composerFooter`, `sideQuestionButton`, `chatBackdropChain` | `vendor/effort-slider/slider-coexist.js`, `context-menu-btw.js`, `vendor/host-i18n/swarm-i18n-runtime.js`, `style.css` | 统一通过 `host-selectors.cjs` 声明，避免在多模块硬编码脆弱 Tailwind 类名；预计在 **v2.37.x** 回收旧 v2.34 临时兜底。 |
 | **v2.35.2** | 统一 `Gemini Models` 配额池并调整 `group.description` 文本（`#176`），若先扫描描述会误标为 `Gemini (Argon)`；暗色模式输入区直角外框与边框对比度调整（`#107`）。 | `modelSelectorTrigger`, `composerEditor` | `usage-core.js`, `inline-fallback.js`, `style.css` | `usage-core.js` / `inline-fallback.js` 改用结构化 `id` / `groupId` / `name` / `label` / `window.id` 优先判定配额池，仅在缺失或泛化时回退扫描 `group.description`；暗色输入区外框已在 `style.css` 对齐。 |
 | **v2.36.0** (`Chrome/152`) | 宿主升级至 `Chrome/152`；设置弹窗改为预渲染 `display:none` 切页（聚焦输入框直开设置时 `runGuardedMut` 守卫易吞掉 `[role="dialog"]` 插入信号）；思考区 DOM 调整导致旧 `[data-testid="thinking-collapsible-trigger"]` 触发器回归跟踪中（`#184`）。 | `hoverCardPortal`, `stepPlan`（`thinkingCollapsibleTrigger` 跟踪中） | `ui-runtime.js`, `settings-panel.js`, `vendor/thought-translator/thought-client.js`, `style.css` | `ui-runtime.js` 已补齐 `dom-bus.replayRecords()` + `runGuardedMut` 守卫以兼容预渲染切页；`#184` 思考区触发器待在 `host-selectors.cjs` 补齐主锚点。**N-2 回收复核**：按第 4 节规约到达 `v2.36.0` 窗口对 `v2.33` 兼容分支执行复核——鉴于 `v2.33.0` 作为 `--remote-debugging-port=0` 机制起点及通用 `.agy-shell` 基础 `primary` 锚点仍承载既有用户入口，经复核决定保留核心 `v2.33` 基线契约并将冗余分支回收推迟至 `v2.37.x` 一并评估。 |
+| **v2.37.0** (`Antigravity/2.37.0`, `Chrome/152 / Electron/44`) | 实机 CDP 探测确认 3 处主锚点结构漂移：① `composerFooter` 移除 `data-testid="composer-footer"` / `"agent-input-footer"`（仅存 `.agy-composer-footer` 与 `input-box-bottom-toolbar`）；② `stepPlan` 演进为 `step-plan-chip` / `thinking-collapsible-trigger` / `tool-group-collapsible` / `worked-for-collapsible`；③ `sideQuestionButton` 宿主真实锚点为 `[data-testid="side-question-toolbar-button"]`。新增只读问答条目 `ask-question-entry-readonly` 与 `overview-panel-row-review-detail`、`overview-decorator-row` 等概览行，以及多 `plugin://` `sidecar-iframe`。 | `composerFooter`, `stepPlan`, `sideQuestionButton`, `overviewPanelHost` | `src/compat/host-selectors.cjs`, `style.css`, `ui-runtime.js`, `host-workbench-enhancer.js`, `context-menu-btw.js`, `vendor/thought-translator/thought-client.js` | 已在 `src/compat/host-selectors.cjs` 将 `.agy-composer-footer`、2.37.0 思维/工具芯片及 `side-question-toolbar-button` 升入 `primary`，并保留 `v2.35/v2.36` 旧 `testid` 平滑兼容；补齐全量脱敏对话流快照 [workbench/compat-v237-fixture.html](../../workbench/compat-v237-fixture.html) 达成 13/13 `OK`，并纳入 [test/host-compat-and-i18n-guard.test.mjs](../../test/host-compat-and-i18n-guard.test.mjs) 守护。 |
+
+### 1.1 Antigravity 2.37.0 待补齐 UI 风格断层（5 处跟踪清单）
+
+1. **`AGY_CUSTOM_WINDOW_CONTROLS` 自绘窗口控制按钮盲区**：[src/runtime/titlebar-overlay.js](../../src/runtime/titlebar-overlay.js) 在检测到 `customWindowControls === true` 时直接 `return null`，而 [style.css](../../style.css) 与 [host-workbench-enhancer.js](../../host-workbench-enhancer.js) 对 DOM 自绘最小化/最大化/关闭按钮的选择器覆盖为 `0`，启用该实验开关时右侧窗口控制区会脱离 Prism 调色盘。
+2. **非 `dialog` 设置/扩展页与 `plugin://` Sidecar Iframe 风格断层**：[host-workbench-enhancer.js](../../host-workbench-enhancer.js) 与 [style.css](../../style.css) 的设置/卡片深浅皮肤强绑定在 `div[role="dialog"][data-ag-cs-settings-dlg="1"]`；若宿主将设置、Skills/MCP 管理或扩展市场页渲染为非弹窗全页视图/内嵌 `.agy-sheet`，或加载进 `iframe[data-testid="sidecar-iframe"]`（`plugin://...`），未消费 `theme-change` 消息的子页会出现内外明暗割裂。
+3. **只读历史问答条目 `[data-testid="ask-question-entry-readonly"]` 缺省覆盖**：当前 [style.css](../../style.css) 仅样式化了交互态 `[data-testid="ask-question-option"]`，2.37.0 新增的只读历史问答节点尚缺统一样式对齐。
+4. **2.37.0 新概览行与对话流控件脱节**：实机新出现的 `[data-testid="overview-panel-row-review-detail"]`、`[data-testid="overview-decorator-row"]`、`[data-testid="overview-panel-row-terminal"]`、`[data-testid="titlebar-more-actions"]`、`[data-testid="load-older-messages-button"]`、`[data-testid="system-message-row"]` 需持续跟踪样式与 `host-i18n` 规则对齐（避免 `terminal` 子串规则误杀概览行）。
+5. **权限菜单分隔线强制隐藏风险**：[style.css](../../style.css)（约第 753 行）对 `[data-testid="permissions-sandbox-hint"]` 与 `[data-testid="permissions-project-options"]+[role="separator"]` 使用了 `display:none!important`，若宿主在项目权限下方新增模式/沙箱/规则分组，该规则会无差别抹除原生分隔结构。
+
+### 1.2 `v2.33` / `v2.34` 旧补丁 N-2 回收评估清单（v2.37.0 窗口）
+
+按第 4 节 N-2 规约，在 `v2.37.0` 窗口对 `v2.33` 与 `v2.34` 历史兼容条目逐项复核：
+
+- **确认保留（活跃基线）**：`sidebarSplit`、`chatBackdropChain`（`.agy-shell`）、`mainContentBody`、`composerEditor`、`conversationView`、`modelSelectorTrigger`、`modelSelectorPanel`、`hoverCardPortal`、`autoscrollViewport`、`overviewPanelHost` 在 `v2.37.0` 实机仍为稳定 `primary` 锚点，继续作为基线保留。
+- **暂缓回收（保留 1 个过渡窗口至 `v2.38.x`）**：
+  - `composerFooter` 原 `primary` 中的 `[data-testid="composer-footer"]`、`[data-testid="agent-input-footer"]`（`v2.37.0` 已移除，但为兼容 `v2.35/v2.36` 桌面客户端暂留于 `primary` 末尾，预计 `v2.38.0` 降出）；
+  - `stepPlan` 原 `primary` 中的 `[data-testid="step-plan"]`、`[data-testid="agent-plan-card"]`（`v2.37.0` 主干已演进为 `*-chip` / `*-collapsible`，但 [workbench/replica.html](../../workbench/replica.html) 与部分旧分支仍使用，预计 `v2.38.0` 评估退为 `fallback`）；
+  - `sideQuestionButton` 原 `primary` 中的 `[data-testid="side-question-button"]`、`[data-testid="btw-button"]`（`v2.37.0` 已统一为 `side-question-toolbar-button`，拟于 `v2.38.0` 清理旧别名）。
+- **候选清理（下个清理 PR 可直接移除）**：`v2.33` 时代 `body.monaco-workbench` / `.agy-shell > div` 等过宽结构兜底在 Standalone 2.37.0 已无触发需求；待全量单测与 `v2.38` 实机复核后一并收敛。
 
 ---
 
@@ -52,10 +72,13 @@
    - 本机已运行 Antigravity（并已开启 `--remote-debugging-port`）时：
      ```bash
      npm run compat:probe -- --live
+     node scripts/collect-host-diff.mjs --live
      ```
    - 仅有离线 DOM 快照或本地仿真页时：
      ```bash
+     npm run compat:probe -- --snapshot workbench/compat-v237-fixture.html
      npm run compat:probe -- --snapshot workbench/replica.html
+     node scripts/collect-host-diff.mjs --snapshot workbench/compat-v237-fixture.html
      ```
    - 探针仅执行只读 `querySelectorAll` 与 `getBoundingClientRect`，**零点击、零 DOM 写入、零副作用**。
 2. **第 2~5 分钟 · 判读状态与精准定位模块**
