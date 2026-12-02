@@ -640,3 +640,126 @@ test('dock-we-props & 9 语种词典: 9 语完整、非 CJK 0 汉字、100ms liv
   assert.equal(secB.querySelector('.we-wgc-hint').hidden, false);
   secB.querySelector('[data-testid="prism-wp-we-slot"]')?.__agWePropsDispose?.();
 });
+
+test('live-scene worker emits 64x36 dnaRgba on first_frame & unblocks immediately when streaming preceded hot_switch', () => {
+  const { LIVE_SCENE_WORKER_SRC } = require(path.join(ROOT, 'vendor', 'wallpaper', 'live-scene-stage.js'));
+  const clock = createFakeClock();
+  const posted = [];
+  let wsInst = null;
+  let fillRgba = [212, 42, 64, 255];
+  class MockWs {
+    constructor() { this.readyState = 1; wsInst = this; }
+    send() {}
+    close() { this.readyState = 3; }
+  }
+  class MockDec {
+    constructor({ output }) { this.output = output; this.state = 'configured'; }
+    configure() { this.state = 'configured'; }
+    reset() { this.state = 'configured'; }
+    decode() {
+      this.output({ displayWidth: 1280, displayHeight: 720, close() {} });
+    }
+    close() { this.state = 'closed'; }
+  }
+  class MockChunk { constructor(i) { Object.assign(this, i); } }
+  class MockOffscreenCanvas {
+    constructor(w, h) { this.width = w; this.height = h; }
+    getContext() {
+      const self = this;
+      return {
+        imageSmoothingEnabled: false,
+        clearRect() {},
+        drawImage() {},
+        getImageData() {
+          const d = new Uint8ClampedArray(self.width * self.height * 4);
+          for (let i = 0; i < d.length; i += 4) {
+            d[i] = fillRgba[0]; d[i + 1] = fillRgba[1]; d[i + 2] = fillRgba[2]; d[i + 3] = fillRgba[3];
+          }
+          return { data: d, width: self.width, height: self.height };
+        },
+      };
+    }
+  }
+  const wSelf = { onmessage: null, postMessage: (msg) => posted.push(msg), close() {} };
+  vm.runInNewContext(LIVE_SCENE_WORKER_SRC, {
+    self: wSelf, ArrayBuffer, Uint8Array, Uint8ClampedArray, DataView,
+    performance: { now: clock.getNow }, Date: { now: clock.getNow },
+    setTimeout: clock.setTimer, clearTimeout: clock.clearTimer,
+    WebSocket: MockWs, VideoDecoder: MockDec, EncodedVideoChunk: MockChunk,
+    OffscreenCanvas: MockOffscreenCanvas,
+  });
+  const mainCanvas = { getContext: (k) => (k === '2d' ? { drawImage() {} } : null), width: 1280, height: 720 };
+  wSelf.onmessage({ data: { type: 'init', canvas: mainCanvas, port: 59900, token: 'tok', width: 1280, height: 720, baseFps: 60, switchSeq: 1 } });
+  wsInst.onopen({});
+  wsInst.onmessage({ data: buildFramePacket({ type: 0x01, flags: 1, width: 1280, height: 720, tsMs: 16 }) });
+
+  const ff1 = posted.find((m) => m.type === 'first_frame' && m.switchSeq === 1);
+  assert.ok(ff1, 'Cold start must emit first_frame');
+  assert.equal(ff1.dnaWidth, 64);
+  assert.equal(ff1.dnaHeight, 36);
+  const px1 = new Uint8ClampedArray(ff1.dnaRgba);
+  assert.equal(px1[0], 212);
+  assert.equal(px1[1], 42);
+  assert.equal(px1[2], 64);
+
+  // Scene state streaming for seq=2 arrives BEFORE hot_switch(seq=2) (real wgc-bridge ordering)
+  posted.length = 0;
+  fillRgba = [28, 136, 234, 255];
+  wsInst.onmessage({ data: JSON.stringify({ type: 'scene_state', workshopId: '2002', switchSeq: 2, status: 'streaming' }) });
+  wSelf.onmessage({ data: { type: 'hot_switch', switchSeq: 2 } });
+  wsInst.onmessage({ data: buildFramePacket({ type: 0x01, flags: 1, width: 1280, height: 720, tsMs: 32 }) });
+
+  const ff2 = posted.find((m) => m.type === 'first_frame' && m.switchSeq === 2);
+  assert.ok(ff2, 'Hot switch must immediately emit first_frame when streaming already arrived before hot_switch');
+  const px2 = new Uint8ClampedArray(ff2.dnaRgba);
+  assert.equal(px2[0], 28);
+  assert.equal(px2[1], 136);
+  assert.equal(px2[2], 234);
+  wSelf.onmessage({ data: { type: 'destroy' } });
+});
+
+test('live-scene main thread preserves hotSwitchPending across guard timeout until post-switch frame reveals', () => {
+  const clock = createFakeClock();
+  const dom = createSettingsMiniDom();
+  const stageEl = dom.doc.createElement('div');
+  dom.doc.body.appendChild(stageEl);
+  const firstFrames = [];
+  let wsInst = null;
+  class MockWs { constructor() { this.readyState = 1; wsInst = this; } send() {} close() { this.readyState = 3; } }
+  class MockDec {
+    constructor({ output }) { this.output = output; this.state = 'configured'; }
+    configure() { this.state = 'configured'; }
+    reset() { this.state = 'configured'; }
+    decode() { this.output({ displayWidth: 1280, displayHeight: 720, close() {} }); }
+    close() { this.state = 'closed'; }
+  }
+  class MockChunk { constructor(i) { Object.assign(this, i); } }
+  const origCE = dom.doc.createElement.bind(dom.doc);
+  dom.doc.createElement = (tag) => {
+    const el = origCE(tag);
+    if (String(tag).toLowerCase() === 'canvas') el.getContext = (k) => (k === '2d' ? { drawImage() {} } : null);
+    return el;
+  };
+  const fakeWin = {
+    document: dom.doc, innerWidth: 1280, innerHeight: 720,
+    setTimeout: clock.setTimer, clearTimeout: clock.clearTimer,
+    Date: { now: clock.getNow }, performance: { now: clock.getNow },
+    addEventListener() {}, removeEventListener() {},
+  };
+  const ctl = createLiveSceneController({
+    window: fakeWin, document: dom.doc, stageEl,
+    liveScene: { port: 59901, token: 'tok', fps: 60, switchSeq: 1, workshopId: '1001' },
+    useWorker: false,
+    WebSocketImpl: MockWs, VideoDecoderImpl: MockDec, EncodedVideoChunkImpl: MockChunk,
+    onFirstFrame: (_cv, fSeq) => firstFrames.push(fSeq),
+  });
+  wsInst.onopen({});
+  wsInst.onmessage({ data: buildFramePacket({ flags: 1, tsMs: 16 }) });
+  assert.deepEqual(firstFrames, [1]);
+
+  ctl.beginHotSwitch('', 2, '1002');
+  clock.advance(2600);
+  wsInst.onmessage({ data: buildFramePacket({ flags: 1, tsMs: 32 }) });
+  assert.deepEqual(firstFrames, [1, 2], 'Post-switch frame arriving after guard timeout must still fire onFirstFrame');
+  ctl.destroy();
+});

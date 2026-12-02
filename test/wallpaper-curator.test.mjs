@@ -2678,3 +2678,168 @@ test('Wave R Track 3: companionFgUrl zero-blur sandwich, video mute lock, and sw
   client.destroy();
   vEnv.clearAllTimers();
 });
+
+test('live-scene (live-wgc) cold start and hot switch update --ag-wp-prism-0..3, --ag-wp-glow-0..3 & prism-rim-canvas per scene', () => {
+  const env = createCuratorSandbox();
+  env.loadScript('live-scene-stage.js');
+  loadFullRuntimeInSandbox(env);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'prism-rim-canvas.js'), 'utf8'), env.sandbox);
+
+  const parseVarsTag = () => {
+    const out = new Map();
+    const txt = env.doc.getElementById('ag-prism-wp-vars-css')?.textContent || '';
+    const m = /:root\{([\s\S]*?)\}/.exec(txt);
+    if (!m) return out;
+    for (const part of m[1].split(';')) {
+      const idx = part.indexOf(':');
+      if (idx > 0) out.set(part.slice(0, idx).trim(), part.slice(idx + 1).trim());
+    }
+    return out;
+  };
+  const origGcs = env.sandbox.getComputedStyle;
+  env.sandbox.getComputedStyle = (el) => {
+    if (el === env.doc.documentElement) {
+      const vars = parseVarsTag();
+      return {
+        getPropertyValue: (k) => vars.get(k) || el.style?.getPropertyValue?.(k) || '',
+      };
+    }
+    return origGcs ? origGcs(el) : { getPropertyValue: () => '' };
+  };
+
+  // Simulate OffscreenCanvas-transferred canvas where main-thread 2D drawImage reads 0 alpha
+  const origCE = env.doc.createElement.bind(env.doc);
+  env.doc.createElement = (tag) => {
+    const el = origCE(tag);
+    if (String(tag).toLowerCase() === 'canvas') {
+      el.getContext = (kind) => {
+        if (kind !== '2d') return null;
+        return {
+          clearRect() {},
+          drawImage() {},
+          getImageData: (_x, _y, w, h) => ({ data: new Uint8ClampedArray((w || 64) * (h || 36) * 4), width: w || 64, height: h || 36 }),
+          createRadialGradient: () => ({ addColorStop() {} }),
+          createLinearGradient: () => ({ addColorStop() {} }),
+        };
+      };
+    }
+    return el;
+  };
+
+  const workers = [];
+  class MockWorker {
+    constructor() {
+      this.onmessage = null;
+      this.onerror = null;
+      this.msgs = [];
+      workers.push(this);
+    }
+    postMessage(msg) { this.msgs.push(msg); }
+    terminate() {}
+  }
+  env.sandbox.Worker = MockWorker;
+  env.sandbox.Blob = class MockBlob { constructor(parts) { this.parts = parts; } };
+  env.sandbox.URL = { createObjectURL: () => 'blob:live-scene-worker', revokeObjectURL() {} };
+  env.sandbox.OffscreenCanvas = class MockOffscreenCanvas {};
+  // Mock transferControlToOffscreen on created canvas via createElement override
+  const prevCE = env.doc.createElement;
+  env.doc.createElement = (tag) => {
+    const el = prevCE(tag);
+    if (String(tag).toLowerCase() === 'canvas') el.transferControlToOffscreen = () => ({ getContext: () => ({}) });
+    return el;
+  };
+
+  const rimStops = [];
+  const box = env.doc.createElement('div');
+  box.setAttribute('data-ag-cs-prism-box', '1');
+  box.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 120, right: 200, bottom: 120 });
+  env.doc.body.appendChild(box);
+  const rimCtl = env.sandbox.__agPrismRimCanvas.createPrismRimCanvasController({
+    isDestroyed: () => false,
+    isDarkTheme: () => true,
+    motionReduced: () => false,
+    getMinFrameGapMs: () => 0,
+    getAmbientIntensity: () => 1,
+    getAccentTone: () => 'follow',
+    canMountRealCanvas: () => false,
+    setAttrIfChanged: (el, k, v) => { if (el.getAttribute(k) !== v) el.setAttribute(k, v); },
+    runGuardedMut: (fn) => fn(),
+    getActiveCrystalTrack: () => null,
+    setCrystalPointerClient: () => {},
+  });
+  const origOnWpVars = rimCtl.refreshWpSpec;
+  const wpEvents = [];
+  env.sandbox.addEventListener('ag-prism-wp-vars-updated', (ev) => {
+    wpEvents.push(ev.detail);
+    origOnWpVars();
+    const vars = parseVarsTag();
+    rimStops.push([0, 1, 2, 3].map((i) => vars.get(`--ag-wp-glow-${i}`) || vars.get(`--ag-wp-prism-${i}`)));
+  });
+
+  const rt = env.sandbox.__agPrismWallpaperFactory({ window: env.sandbox, document: env.doc });
+
+  // 1) Cold start Scene A: crimson/rose live-wgc
+  rt.applyConfig({
+    schemaVersion: 2, enabled: true, configMutSeq: 1, rev: 1,
+    slots: {
+      dark: {
+        source: { kind: 'steam', steamId: '3397086256', mediaType: 'scene', sceneId: '3397086256' },
+        mediaType: 'live-scene',
+        stage: 'melt',
+      },
+    },
+    slotMediaMeta: {
+      dark: {
+        mediaType: 'live-scene',
+        liveScene: { port: 5624, token: 'tok-live', width: 1280, height: 720, fps: 60, workshopId: '3397086256', switchSeq: 1, reusedBridge: false },
+      },
+    },
+  });
+  assert.equal(workers.length, 1);
+  const crimsonRgba = makeRgbaFrame(64, 36, (x, y) => (x > 12 && x < 52 && y > 6 && y < 30 ? [228, 52, 82, 255] : [34, 12, 20, 255]));
+  workers[0].onmessage({ data: { type: 'first_frame', width: 1280, height: 720, switchSeq: 1, dnaRgba: crimsonRgba.buffer, dnaWidth: 64, dnaHeight: 36 } });
+
+  const varsA = parseVarsTag();
+  const prismA = [0, 1, 2, 3].map((i) => varsA.get(`--ag-wp-prism-${i}`));
+  const glowA = [0, 1, 2, 3].map((i) => varsA.get(`--ag-wp-glow-${i}`));
+  assert.notEqual(prismA[0], '#6fa5ff', 'Cold-start live-scene must NOT stay on fallback blue prism');
+  assert.ok(prismA.every((v) => /^#[0-9a-f]{6}$/i.test(v)));
+
+  // 2) Hot switch (reusedBridge: true) to Scene B: cobalt/cyan
+  rt.applyConfig({
+    schemaVersion: 2, enabled: true, configMutSeq: 2, rev: 2,
+    slots: {
+      dark: {
+        source: { kind: 'steam', steamId: '3341802159', mediaType: 'scene', sceneId: '3341802159' },
+        mediaType: 'live-scene',
+        stage: 'melt',
+      },
+    },
+    slotMediaMeta: {
+      dark: {
+        mediaType: 'live-scene',
+        liveScene: { port: 5624, token: 'tok-live', width: 1280, height: 720, fps: 60, workshopId: '3341802159', switchSeq: 2, reusedBridge: true },
+      },
+    },
+  });
+  assert.equal(workers.length, 1, 'Hot switch with same port/token must reuse existing Worker');
+  assert.ok(workers[0].msgs.some((m) => m.type === 'hot_switch' && m.switchSeq === 2));
+
+  // First post-switch frame is black fade-in; mica pixels recover real emerald/teal colors
+  const blackRgba = makeRgbaFrame(64, 36, () => [0, 0, 0, 255]);
+  workers[0].onmessage({ data: { type: 'first_frame', width: 1280, height: 720, switchSeq: 2, dnaRgba: blackRgba.buffer, dnaWidth: 64, dnaHeight: 36 } });
+  const tealRgba = makeRgbaFrame(30, 17, (x, y) => (x > 5 && x < 24 && y > 3 && y < 14 ? [22, 210, 148, 255] : [8, 26, 30, 255]));
+  workers[0].onmessage({ data: { type: 'mica', width: 30, height: 17, rgba: tealRgba.buffer } });
+
+  const varsB = parseVarsTag();
+  const prismB = [0, 1, 2, 3].map((i) => varsB.get(`--ag-wp-prism-${i}`));
+  const glowB = [0, 1, 2, 3].map((i) => varsB.get(`--ag-wp-glow-${i}`));
+  assert.notDeepEqual(prismB, prismA, 'Hot-switched scene must produce distinct --ag-wp-prism-0..3');
+  assert.notDeepEqual(glowB, glowA, 'Hot-switched scene must produce distinct --ag-wp-glow-0..3');
+  assert.ok(rimStops.length >= 2, 'prism-rim-canvas must observe multiple wp-vars updates');
+  assert.notDeepEqual(rimStops[rimStops.length - 1], rimStops[0], 'prism-rim-canvas consumed stops must change across scenes');
+
+  rimCtl.teardown();
+  rt.destroy();
+  env.clearAllTimers();
+});

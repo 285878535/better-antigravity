@@ -383,6 +383,7 @@
         String(sourceEl.tagName || '').toUpperCase() === 'CANVAS' &&
         (sourceEl.getAttribute?.('data-ag-wp-webgl') === '1' || rt.procEngine?.getMode?.() === 'webgl2')
       );
+      const hasRgba = Boolean(opts && opts.rgba && opts.rgba.length >= 16);
       if (!(opts && opts.forceResample) && mk && typeof getCachedDna === 'function') {
         const cached = getCachedDna(mk, polarity);
         if (cached) {
@@ -391,7 +392,7 @@
           return cached;
         }
       }
-      if (!sourceEl || isBuiltinWorld || isWebglCanvas) {
+      if ((!sourceEl && !hasRgba) || isBuiltinWorld || isWebglCanvas) {
         const built = isBuiltinWorld
           ? buildBuiltinWorldDna(spec.builtinId, prof)
           : buildFallbackDna(prof.accentRgb, prof.isLight);
@@ -399,30 +400,40 @@
         return commitDnaSnapshot(built, mk);
       }
       let sampled = null;
-      try {
-        if (!rt.dnaCanvas && typeof doc.createElement === 'function') {
-          rt.dnaCanvas = doc.createElement('canvas');
-          rt.dnaCanvas.width = 64;
-          rt.dnaCanvas.height = 36;
-          rt.dnaCtx = typeof rt.dnaCanvas.getContext === 'function' ? rt.dnaCanvas.getContext('2d', { willReadFrequently: true }) : null;
-        }
-        if (!rt.dnaCtx || typeof rt.dnaCtx.drawImage !== 'function' || typeof rt.dnaCtx.getImageData !== 'function') {
-          return commitDnaSnapshot(buildFallbackDna(prof.accentRgb, prof.isLight), mk);
-        }
-        rt.dnaCtx.clearRect(0, 0, 64, 36);
-        rt.dnaCtx.drawImage(sourceEl, 0, 0, 64, 36);
-        const img = rt.dnaCtx.getImageData(0, 0, 64, 36);
+      if (hasRgba) {
         sampled = analyzeArtworkDna(
-          img && img.data,
-          Number(img && img.width) > 0 ? Number(img.width) : 64,
-          Number(img && img.height) > 0 ? Number(img.height) : 36,
+          opts.rgba,
+          Number(opts.width) > 0 ? Number(opts.width) : 64,
+          Number(opts.height) > 0 ? Number(opts.height) : 36,
           { isLight: prof.isLight, fallbackAccentRgb: prof.accentRgb, layoutMetrics: rt.layoutMetrics }
         );
-      } catch {
-        sampled = buildFallbackDna(prof.accentRgb, prof.isLight);
+      } else {
+        try {
+          if (!rt.dnaCanvas && typeof doc.createElement === 'function') {
+            rt.dnaCanvas = doc.createElement('canvas');
+            rt.dnaCanvas.width = 64;
+            rt.dnaCanvas.height = 36;
+            rt.dnaCtx = typeof rt.dnaCanvas.getContext === 'function' ? rt.dnaCanvas.getContext('2d', { willReadFrequently: true }) : null;
+          }
+          if (!rt.dnaCtx || typeof rt.dnaCtx.drawImage !== 'function' || typeof rt.dnaCtx.getImageData !== 'function') {
+            return commitDnaSnapshot(buildFallbackDna(prof.accentRgb, prof.isLight), mk);
+          }
+          rt.dnaCtx.clearRect(0, 0, 64, 36);
+          rt.dnaCtx.drawImage(sourceEl, 0, 0, 64, 36);
+          const img = rt.dnaCtx.getImageData(0, 0, 64, 36);
+          sampled = analyzeArtworkDna(
+            img && img.data,
+            Number(img && img.width) > 0 ? Number(img.width) : 64,
+            Number(img && img.height) > 0 ? Number(img.height) : 36,
+            { isLight: prof.isLight, fallbackAccentRgb: prof.accentRgb, layoutMetrics: rt.layoutMetrics }
+          );
+        } catch {
+          sampled = buildFallbackDna(prof.accentRgb, prof.isLight);
+        }
       }
-      const isVideoDarkFrame = String(sourceEl.tagName || '').toUpperCase() === 'VIDEO' && sampled.meanLuma < 0.015;
-      if (mk && sampled.pixelCount >= 4 && !isVideoDarkFrame && typeof setCachedDna === 'function') {
+      const srcTag = String(sourceEl?.tagName || '').toUpperCase();
+      const isDarkFrame = (srcTag === 'VIDEO' || rt.mediaTag === 'LIVE_SCENE') && sampled.meanLuma < 0.015;
+      if (mk && sampled.pixelCount >= 4 && !isDarkFrame && typeof setCachedDna === 'function') {
         setCachedDna(mk, polarity, sampled);
       }
       commitDnaSnapshot(sampled, mk);
