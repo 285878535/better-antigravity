@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build & upload assets for (e.g. v1.0.10)'
+        required: true
+        default: 'v1.0.10'
 
 permissions:
   contents: read
@@ -24,7 +30,7 @@ jobs:
       # Default unsigned build path (active whenever SignPath Foundation repo variable is not enabled)
       - name: Build standalone Windows installer (unsigned default)
         if: ${{ vars.SIGNPATH_ENABLED != 'true' }}
-        run: npm run build:installer
+        run: node scripts/build-installer.mjs --out dist/Better-Antigravity-Windows-x64.exe
 
       # Optional SignPath Foundation two-step code signing pipeline:
       # Enable by setting repository variable SIGNPATH_ENABLED=true plus:
@@ -63,18 +69,18 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: windows-installer
-          path: dist/obsidian-prism-installer.exe
+          path: dist/*.exe
 
   build-macos:
     if: github.event.repository.private == false
-    runs-on: macos-26-intel
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Build Universal macOS App & DMG
-        run: node scripts/build-macos.mjs --out dist/Obsidian-Prism-macOS-universal.dmg
+        run: node scripts/build-macos.mjs --out dist/Better-Antigravity-macOS-universal.dmg
       - uses: actions/upload-artifact@v7
         with:
           name: macos-dmg
@@ -89,11 +95,11 @@ jobs:
         with:
           node-version: 22
       - name: Build portable Linux tarball
-        run: node scripts/build-linux.mjs --out dist/obsidian-prism-linux-portable.tar.gz
+        run: node scripts/build-linux.mjs --out dist/better-antigravity-linux-portable.tar.gz
       - uses: actions/upload-artifact@v7
         with:
           name: linux-portable
-          path: dist/obsidian-prism-linux-portable.tar.gz
+          path: dist/better-antigravity-linux-portable.tar.gz
 
   publish-release:
     if: github.event.repository.private == false
@@ -111,16 +117,19 @@ jobs:
           path: artifacts
       - name: Build plugin zip (stable releases only)
         env:
-          TAG_NAME: ${{ github.ref_name }}
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
         run: |
           if [[ "${TAG_NAME#v}" != *-* ]]; then
             node scripts/build-agy-dock-zip.mjs --out-dir artifacts/plugin-zip --version "${TAG_NAME#v}"
+            for f in artifacts/plugin-zip/*.zip; do
+              mv "$f" "artifacts/plugin-zip/better-antigravity-plugin-v${TAG_NAME#v}.zip"
+            done
           else
             echo "Prerelease ${TAG_NAME}: skipping plugin zip"
           fi
       - name: Generate release notes from CHANGELOG.md
         env:
-          TAG_NAME: ${{ github.ref_name }}
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
           REPO_SLUG: ${{ github.repository }}
         run: |
           VERSION="${TAG_NAME#v}"
@@ -135,20 +144,20 @@ jobs:
           ' CHANGELOG.md)"
 
           {
-            printf '## Obsidian Prism %s\n\n' "${TAG_NAME}"
+            printf '## Better Antigravity %s\n\n' "${TAG_NAME}"
             if [ -n "${SECTION_BODY}" ]; then
               printf '%s\n\n' "${SECTION_BODY}"
             else
-              printf 'Release %s of Obsidian Prism. See CHANGELOG.md for details.\n\n' "${TAG_NAME}"
+              printf 'Release %s of Better Antigravity. See CHANGELOG.md for details.\n\n' "${TAG_NAME}"
             fi
             cat <<'EOF'
           ### Standalone Installers / 独立安装包
-          - **Windows (`x64`)**: `obsidian-prism-installer.exe`
-          - **macOS (`Universal: Apple Silicon + Intel`)**: `Obsidian-Prism-macOS-universal.dmg`
-          - **Linux (`Portable Archive`)**: `obsidian-prism-linux-portable.tar.gz`
+          - **Windows (`x64`)**: `Better-Antigravity-Windows-x64.exe`
+          - **macOS (`Universal: Apple Silicon + Intel`)**: `Better-Antigravity-macOS-universal.dmg`
+          - **Linux (`Portable Archive`)**: `better-antigravity-linux-portable.tar.gz`
           EOF
             if [[ "${VERSION}" != *-* ]]; then
-              printf -- '- **Plugin Package (`.zip`)**: `rmvdesi.obsidian-prism-v%s.zip`\n' "${VERSION}"
+              printf -- '- **Plugin Package (`.zip`)**: `better-antigravity-plugin-v%s.zip`\n' "${VERSION}"
             fi
             printf '\n**Full Changelog**: [CHANGELOG.md](https://github.com/%s/blob/%s/CHANGELOG.md) · [Commits (%s)](https://github.com/%s/commits/%s)\n' \
               "${REPO_SLUG}" "${TAG_NAME}" "${TAG_NAME}" "${REPO_SLUG}" "${TAG_NAME}"
@@ -165,35 +174,27 @@ jobs:
       - name: Create or Update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ github.ref_name }}
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
           REPO_SLUG: ${{ github.repository }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
           shopt -s nullglob
           ASSETS=(artifacts/windows-installer/* artifacts/macos-dmg/* artifacts/linux-portable/* artifacts/plugin-zip/*.zip artifacts/SHA256SUMS.txt)
           PRERELEASE_CREATE_ARGS=()
-          PRERELEASE_EDIT_ARGS=(--prerelease=false)
           if [[ "${TAG_NAME#v}" == *-* ]]; then
             PRERELEASE_CREATE_ARGS=(--prerelease)
-            PRERELEASE_EDIT_ARGS=(--prerelease)
           fi
           if gh release view "${TAG_NAME}" --repo "${REPO_SLUG}" >/dev/null 2>&1; then
             gh release upload "${TAG_NAME}" \
               "${ASSETS[@]}" \
               --clobber \
               --repo "${REPO_SLUG}"
-            gh release edit "${TAG_NAME}" \
-              --repo "${REPO_SLUG}" \
-              --target "${COMMIT_SHA}" \
-              --title "Obsidian Prism ${TAG_NAME}" \
-              --notes-file release-notes.md \
-              "${PRERELEASE_EDIT_ARGS[@]}"
           else
             gh release create "${TAG_NAME}" \
               --repo "${REPO_SLUG}" \
               --target "${COMMIT_SHA}" \
               "${ASSETS[@]}" \
-              --title "Obsidian Prism ${TAG_NAME}" \
+              --title "Better Antigravity ${TAG_NAME}" \
               --notes-file release-notes.md \
               "${PRERELEASE_CREATE_ARGS[@]}"
           fi
