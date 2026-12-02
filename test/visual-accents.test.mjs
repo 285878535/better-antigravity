@@ -173,7 +173,7 @@ test('Ch22 visualAccents: strict 0 B when classic + off, source & compiled paylo
   }
 });
 
-test('Ch22 visualAccents v6 CSS purity: 100% ASCII, 0 :has(, 0 backdrop-filter, 0 blur(), melt-in bubbles & ambient backlight pools', () => {
+test('Ch22 visualAccents v7 CSS purity: 100% ASCII, 0 :has(, 0 backdrop-filter, 0 blur(), melt-in bubbles & mature consumer permissions', () => {
   const css = visualAccents.buildVisualAccentsCss();
   assert.equal(/[^\x00-\x7F]/.test(css), false, 'Ch22 CSS must be 100% pure ASCII');
   assert.equal(css.includes(':has('), false, 'Ch22 CSS must contain 0 :has(');
@@ -182,9 +182,16 @@ test('Ch22 visualAccents v6 CSS purity: 100% ASCII, 0 :has(, 0 backdrop-filter, 
   assert.equal(/feGaussianBlur/i.test(css), false, 'Ch22 CSS must contain 0 feGaussianBlur');
   assert.equal(/overflow\s*:\s*hidden/i.test(css), false, 'Ch22 must not force overflow:hidden on bubbles/triggers');
 
+  // v7 subtraction guardrails: 0 left neon bar, 0 footer colored backlight, 0 white core filament
+  assert.equal(css.includes('-seam:'), false, 'v7 must remove left vertical neon bar seam');
+  assert.equal(css.includes('-bglow:'), false, 'v7 must remove left vertical neon bar bglow');
+  assert.equal(css.includes('-tpool:'), false, 'v7 must remove colored footer trigger backlight pool');
+  assert.equal(css.includes('.ag-prism-va-core'), false, 'v7 must remove .ag-prism-va-core white filament');
+  assert.equal(css.includes('permissions-selector-trigger"][data-ag-prism-perm-preset]::before'), false, 'v7 must not render colored ::before on footer trigger');
+
   // All declared custom properties must use --ag-prism-va-* namespace
   const declaredVars = [...css.matchAll(/(--[A-Za-z0-9_-]+)\s*:/g)].map((m) => m[1]);
-  assert.ok(declaredVars.length >= 200, 'Expected full v6 4-theme + Mono dormant/awakened token table');
+  assert.ok(declaredVars.length >= 200, 'Expected full v7 4-theme + Mono bubble & permission token table');
   for (const v of declaredVars) {
     assert.ok(v.startsWith('--ag-prism-va-'), `Unexpected CSS var namespace in Ch22: ${v}`);
   }
@@ -202,17 +209,16 @@ test('Ch22 visualAccents v6 CSS purity: 100% ASCII, 0 :has(, 0 backdrop-filter, 
     'content-box exclude',
     '240ms cubic-bezier(.22,1,.36,1)',
     'border-color:transparent!important;box-shadow:none!important',
-    '.ag-prism-va-core{opacity:var(--ag-prism-va-hop,0)',
-    '--ag-prism-va-hop:0;filter:none',
-    'z-index:-1;background:var(--ag-prism-va-tpool,none)',
-    'z-index:-1;background:var(--ag-prism-va-pool,none)',
-    'opacity:.46',
+    'radial-gradient(48px 38px at 22px 50%',
+    '::before{display:none!important}',
+    'z-index:-1;background:var(--ag-prism-va-rhov)',
+    'background:var(--ag-prism-va-spot,none),var(--ag-prism-va-rsel);box-shadow:inset 0 1px 0 var(--ag-prism-va-rtop);opacity:1',
     'svg:is(.lucide-check,[data-testid*="check"]){color:var(--ag-prism-va-chk)!important}',
     '[data-ag-cs-perf-mode="performance"]',
     'transition-duration:0ms!important',
     'prefers-reduced-motion:reduce',
   ]) {
-    assert.ok(css.includes(required), `Ch22 v6 CSS missing required rule/token: ${required}`);
+    assert.ok(css.includes(required), `Ch22 v7 CSS missing required rule/token: ${required}`);
   }
 
   // Dormant footer trigger must NOT force pill border or background at rest
@@ -220,7 +226,11 @@ test('Ch22 visualAccents v6 CSS purity: 100% ASCII, 0 :has(, 0 backdrop-filter, 
   assert.ok(trigRestMatch, 'Expected dormant footer trigger positioning rule');
   assert.equal(/border|background/i.test(trigRestMatch[1]), false, 'Dormant footer trigger must stay native borderless/transparent');
 
-  // v6.1 regression: 0 pure-white (#FFFFFF) overexposure in dark permission tokens & single soft air glow only
+  // Single-point focus: checkmark color must be neutral theme-level only (never per-preset tinted)
+  assert.equal(css.includes('-df-review-chk:'), false, 'Checkmark must stay neutral, never per-preset colored');
+  assert.equal(css.includes('-df-turbo-chk:'), false, 'Checkmark must stay neutral, never per-preset colored');
+
+  // v7 optical restraint: 0 pure-white (#FFFFFF) blowout in dark permission tokens & restrained single micro-glow
   const darkBlocks = [
     css.match(/html\[data-ag-cs-style\]\{([^}]+)\}/)?.[1] || '',
     css.match(/html\[data-ag-cs-style\]\[data-ag-cs-palette="warm"\]:not\(\[data-ag-cs-theme="light"\]\)\{([^}]+)\}/)?.[1] || '',
@@ -229,20 +239,15 @@ test('Ch22 visualAccents v6 CSS purity: 100% ASCII, 0 :has(, 0 backdrop-filter, 
   for (const blk of darkBlocks) {
     assert.ok(blk.length > 0, 'Expected dark theme token block in Ch22 CSS');
     const permDecls = blk.split(';').filter((d) => d.startsWith('--ag-prism-va-df-'));
-    assert.ok(permDecls.length >= 60, 'Expected full permission token declarations in dark theme block');
+    assert.ok(permDecls.length >= 34, 'Expected full v7 permission token declarations in dark theme block');
     for (const decl of permDecls) {
-      assert.equal(/#FFFFFF\b/i.test(decl), false, `Dark permission token must not contain pure-white #FFFFFF blowout: ${decl}`);
+      assert.equal(/#FFFFFF/i.test(decl), false, `Dark permission token must not contain pure-white #FFFFFF blowout: ${decl}`);
       if (decl.includes('-wglow:')) {
         const dsCount = (decl.match(/drop-shadow\(/g) || []).length;
-        assert.equal(dsCount, 1, `v6.1 awakened icon glow must be restrained single-layer drop-shadow: ${decl}`);
-      }
-      if (decl.includes('-bglow:')) {
-        assert.equal(decl.includes(','), false, `v6.1 left seam glow must be single-layer without white inner kernel: ${decl}`);
+        assert.equal(dsCount, 1, `v7 awakened icon micro-glow must be single-layer drop-shadow: ${decl}`);
       }
     }
   }
-  assert.ok(css.includes('--ag-prism-va-hi-wake:0.42;--ag-prism-va-hi-hov:0.22'), 'v6.1 dark core filament opacity must be toned down to [0.42, 0.22]');
-  assert.ok(css.includes('--ag-prism-va-hi-wake:0.38;--ag-prism-va-hi-hov:0.18'), 'v6.1 light core filament opacity must be toned down to [0.38, 0.18]');
 });
 
 test('Ch22 preset detection cascade: data-testid -> React Fiber -> 9-locale text fallback', () => {
@@ -266,6 +271,7 @@ test('Ch22 preset detection cascade: data-testid -> React Fiber -> 9-locale text
     ['请求审查', 'request_review'],
     ['請求審查', 'request_review'],
     ['Request Review', 'request_review'],
+    ['Review', 'request_review'],
     ['レビューを要求', 'request_review'],
     ['검토 요청', 'request_review'],
     ['Solicitar revisión', 'request_review'],
@@ -303,9 +309,10 @@ test('Ch22 preset detection cascade: data-testid -> React Fiber -> 9-locale text
   }
 });
 
-test('Ch22 v6 Duotone SVG geometry: 3 userSpaceOnUse gradients, 0.85px platinum core filament (.ag-prism-va-core), 0 feGaussianBlur', () => {
+test('Ch22 v7 SF Symbols SVG geometry: 1 userSpaceOnUse satin gradient, <mask> shield cutouts, Hierarchical sparkles, 0 feGaussianBlur', () => {
   const { doc } = createMiniDom();
   const seenGradIds = new Set();
+  const seenMaskIds = new Set();
 
   for (const kind of ['request_review', 'default', 'auto', 'turbo', 'globe']) {
     const svg = visualAccents.createDuotonePermSvg(doc, kind, 19);
@@ -315,17 +322,34 @@ test('Ch22 v6 Duotone SVG geometry: 3 userSpaceOnUse gradients, 0.85px platinum 
     assert.equal(svg.getAttribute('data-ag-prism-va-icon'), '1');
 
     const grads = svg.querySelectorAll('linearGradient');
-    assert.equal(grads.length, 3, `${kind} must define stroke + fill + core-highlight linearGradients`);
-    for (const g of grads) {
-      assert.equal(g.getAttribute('gradientUnits'), 'userSpaceOnUse', `${kind} gradient must enforce userSpaceOnUse`);
-      const gid = g.getAttribute('id');
-      assert.ok(gid && !seenGradIds.has(gid), `Gradient id must be globally unique: ${gid}`);
-      seenGradIds.add(gid);
+    assert.equal(grads.length, 1, `${kind} must define 1 satin linearGradient`);
+    assert.equal(grads[0].getAttribute('gradientUnits'), 'userSpaceOnUse', `${kind} gradient must enforce userSpaceOnUse`);
+    const gid = grads[0].getAttribute('id');
+    assert.ok(gid && !seenGradIds.has(gid), `Gradient id must be globally unique: ${gid}`);
+    seenGradIds.add(gid);
+
+    const masks = svg.querySelectorAll('mask');
+    if (kind === 'request_review' || kind === 'default') {
+      assert.equal(masks.length, 1, `${kind} sculpted solid shield must use 1 <mask> cutout`);
+      assert.equal(masks[0].getAttribute('maskUnits'), 'userSpaceOnUse', `${kind} mask must use userSpaceOnUse`);
+      const mid = masks[0].getAttribute('id');
+      assert.ok(mid && !seenMaskIds.has(mid), `Mask id must be globally unique: ${mid}`);
+      seenMaskIds.add(mid);
+      const shieldPaths = svg.querySelectorAll('path').filter((p) => p.getAttribute('mask') === `url(#${mid})`);
+      assert.equal(shieldPaths.length, 1, `${kind} must apply mask to solid shield path`);
+    } else {
+      assert.equal(masks.length, 0, `${kind} does not require <mask>`);
     }
-    const corePaths = svg.querySelectorAll('path').filter((p) => p.getAttribute('class') === 'ag-prism-va-core');
-    assert.ok(corePaths.length >= 1, `${kind} must include at least one .ag-prism-va-core optical filament path`);
-    for (const cp of corePaths) {
-      assert.equal(cp.getAttribute('stroke-width'), '0.85', `${kind} core filament must use 0.85px stroke-width`);
+
+    if (kind === 'auto') {
+      const paths = svg.querySelectorAll('path');
+      assert.equal(paths.length, 2, 'auto sparkles must render main star + Hierarchical companion star');
+      assert.equal(paths[1].getAttribute('opacity'), '0.72', 'auto companion star must use 0.72 Hierarchical opacity');
+    }
+    if (kind === 'turbo') {
+      const paths = svg.querySelectorAll('path');
+      assert.equal(paths.length, 1, 'turbo bolt.fill must render 1 sculpted solid bolt path');
+      assert.equal(paths[0].getAttribute('fill'), `url(#${gid})`);
     }
     assert.equal(svg.querySelectorAll('feGaussianBlur').length, 0, 'Must contain 0 feGaussianBlur');
     assert.equal(svg.querySelectorAll('filter').length, 0, 'Must contain 0 SVG <filter>');

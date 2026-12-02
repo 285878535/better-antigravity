@@ -1,4 +1,4 @@
-// Obsidian Prism Ch22 Visual Accents (v6): melt-in user bubbles (prism/aura) & dormant-to-luminous duotone permission icons
+// Obsidian Prism Ch22 Visual Accents (v7): melt-in user bubbles (prism/aura) & Apple SF Symbols sculpted permission icons
 // Default off (classic + off => 0 B compiled / 0 B injected); 0 raw HTML writes, 0 :has(, 0 backdrop-filter, 0 blur(), 0 feGaussianBlur
 (function (root, factory) {
   const api = factory();
@@ -27,21 +27,23 @@
   const SEL_PRESET_OPT = '[data-testid^="permissions-preset-option-"]';
   const SEL_GLOBAL_OPT = '[data-testid="permissions-global-settings-option"]';
 
-  const SHIELD_PATH =
-    'M12 2.6 L19.2 5.4 C19.4 5.5 19.5 5.7 19.5 5.9 V11.4 C19.5 16.2 16.3 19.6 12.2 21.3 C12.07 21.35 11.93 21.35 11.8 21.3 C7.7 19.6 4.5 16.2 4.5 11.4 V5.9 C4.5 5.7 4.6 5.5 4.8 5.4 Z';
-  const SHIELD_CROWN_HI = 'M4.75 10.2 V5.9 C4.75 5.72 4.85 5.55 5.02 5.48 L12 2.75 L16.2 4.38';
-  const REVIEW_CHECK_PATH = 'M8.8 12.1 L11.0 14.3 L15.4 9.7';
-  const AUTO_MAIN_STAR =
-    'M10.2 4.1 C10.85 8.85 13.75 11.75 18.5 12.4 C13.75 13.05 10.85 15.95 10.2 20.7 C9.55 15.95 6.65 13.05 1.9 12.4 C6.65 11.75 9.55 8.85 10.2 4.1 Z';
-  const AUTO_MINI_STAR =
-    'M18.8 2.55 C19.15 4.45 20.15 5.45 22.05 5.8 C20.15 6.15 19.15 7.15 18.8 9.05 C18.45 7.15 17.45 6.15 15.55 5.8 C17.45 5.45 18.45 4.45 18.8 2.55 Z';
-  const TURBO_BOLT_PATH = 'M13.2 2.4 L4.6 13.2 H11.6 L10.6 21.6 L19.4 10.8 H12.4 Z';
+  // Apple SF Symbols Hierarchical 24x24 sculpted vector geometry (0 feGaussianBlur)
+  const SF_SHIELD_PATH =
+    'M12 2.25 C12.35 2.25 12.68 2.34 13.02 2.48 L18.88 4.82 C19.48 5.06 19.85 5.62 19.85 6.26 V11.2 C19.85 16.05 16.72 19.85 12.56 21.56 C12.2 21.71 11.8 21.71 11.44 21.56 C7.28 19.85 4.15 16.05 4.15 11.2 V6.26 C4.15 5.62 4.52 5.06 5.12 4.82 L10.98 2.48 C11.32 2.34 11.65 2.25 12 2.25 Z';
+  const SF_REVIEW_CUT = 'M8.65 12.05 L10.95 14.35 L15.65 9.35';
+  const SF_DEFAULT_CUT = 'M12 8.25 V14.85 M8.7 11.55 H15.3';
+  const SF_AUTO_MAIN =
+    'M9.8 3.9 C10.12 3.9 10.35 4.12 10.45 4.52 C10.75 8.85 12.83 10.93 17.16 11.23 C17.56 11.33 17.78 11.56 17.78 11.88 C17.78 12.2 17.56 12.43 17.16 12.53 C12.83 12.83 10.75 14.91 10.45 19.24 C10.35 19.64 10.12 19.86 9.8 19.86 C9.48 19.86 9.25 19.64 9.15 19.24 C8.85 14.91 6.77 12.83 2.44 12.53 C2.04 12.43 1.82 12.2 1.82 11.88 C1.82 11.56 2.04 11.33 2.44 11.23 C6.77 10.93 8.85 8.85 9.15 4.52 C9.25 4.12 9.48 3.9 9.8 3.9 Z';
+  const SF_AUTO_MINI =
+    'M18.6 1.95 C18.88 1.95 19.04 2.18 19.14 2.58 C19.42 3.82 20.18 4.58 21.42 4.86 C21.82 4.96 22.05 5.12 22.05 5.4 C22.05 5.68 21.82 5.84 21.42 5.94 C20.18 6.22 19.42 6.98 19.14 8.22 C19.04 8.62 18.88 8.85 18.6 8.85 C18.32 8.85 18.16 8.62 18.06 8.22 C17.78 6.98 17.02 6.22 15.78 5.94 C15.38 5.84 15.15 5.68 15.15 5.4 C15.15 5.12 15.38 4.96 15.78 4.86 C17.02 4.58 17.78 3.82 18.06 2.58 C18.16 2.18 18.32 1.95 18.6 1.95 Z';
+  const SF_TURBO_BOLT =
+    'M13.38 2.68 L5.22 11.92 Q4.56 12.7 5.66 12.8 L11.18 13.25 L10.08 21.12 Q9.94 22.1 10.62 21.32 L18.78 12.08 Q19.44 11.3 18.34 11.2 L12.82 10.75 L13.92 2.88 Q14.06 1.9 13.38 2.68 Z';
 
   // @host-compat: 9-locale fallback preset labels (zh-CN, zh-TW, en, ja, ko, es, fr, de, tr)
   const TEXT_PRESET_RULES = Object.freeze([
     {
       preset: 'request_review',
-      re: /(?:request\s*review|ask\s*before|review\s*required|请求审查|請求審查|审查|審查|レビュー|검토\s*요청|검토|solicitar\s*revisi[oó]n|revisi[oó]n|demander\s*(?:une\s*)?r[eé]vision|r[eé]vision|überprüfung|ueberpruefung|prüfen|pruefen|inceleme\s*iste|inceleme|onay\s*iste)/i,
+      re: /(?:request\s*review|ask\s*before|review\s*required|(?:^|[\s\-_/·:])review(?:$|[\s\-_/·:])|请求审查|請求審查|审查|審查|レビュー|검토\s*요청|검토|solicitar\s*revisi[oó]n|revisi[oó]n|demander\s*(?:une\s*)?r[eé]vision|r[eé]vision|überprüfung|ueberpruefung|prüfen|pruefen|inceleme\s*iste|inceleme|onay\s*iste)/i,
     },
     { preset: 'turbo', re: /(?:^|[\s\-_/·:])(?:turbo|极速|極速|ターボ|터보|h[ıi]zl[ıi])(?:$|[\s\-_/·:])|(?:turbo|极速|極速|ターボ|터보)/i },
     { preset: 'auto', re: /(?:^|[\s\-_/·:])(?:auto|autonomous|自动|自動|オート|자동|autom[aá]tico|automatique|automatisch|otomatik)(?:$|[\s\-_/·:])|(?:自动|自動|オート|자동)/i },
@@ -49,15 +51,14 @@
     { preset: 'globe', re: /(?:global\s*settings?|全局|全域|グローバル|전역|configuraci[oó]n\s*global|param[eè]tres\s*globaux|globale\s*einstellungen|genel\s*ayarlar)/i },
   ]);
 
-  // Compact v6.1 theme token table (4 themes + Mono dark/light, bare hex expanded with '#', pure ASCII CSS)
-  // df row: da db dfa dfb wa wb wfa wfb hia hib seamMid top p1 p2 p3 t1 t2 [wg hg bg] ("-" = omit; dark 0 pure-white blowout)
+  // Compact v7 theme token table (4 themes + Mono dark/light, bare hex expanded with '#', pure ASCII CSS)
+  // surf: rhov rselA rselB rtop chk twbg twbd | df row: da db ha hb wa wb s1 s2 [wg] (dark 0 pure-white blowout)
   const DF_KEYS = ['review', 'default', 'auto', 'turbo'];
   const THEME_TOKENS = [
     {
       sel: 'html[data-ag-cs-style]',
       light: 0,
-      hiOp: [0.42, 0.22],
-      trig: '161820C4 DAE4FF12',
+      surf: 'FFFFFF08 FFFFFF0E FFFFFF08 FFFFFF11 E8ECF4E0 FFFFFF0E FFFFFF13',
       bub: {
         pf: '121318 0F1015 56% 0E0F13',
         pe: 'DCE8FA1D D2E0F80B 22% D2E0F805 58% D2E0F803',
@@ -69,17 +70,17 @@
         ah: '7CB2FF13 EAAA720F FFFFFF06',
       },
       df: [
-        '93A0AF 667486 84A6C80A 66748602 A2CEF2 4A92D6 4E9EE620 4A92D604 B4D8F6 6DAEE4 A8D0F0 84BEEF16 4A9AE626 3C7EC411 2A568C05 4A9AE628 4A9AE60C 4E9EE647 4E9EE629 4E9EE657',
-        '989DA8 6A707D 9EA6B609 6A707D02 CBD5E4 8091AB B8C6DC1A 8091AB03 C8D3E2 8798B0 C6D0DF B8C8DF14 B0C2DC21 8FA2BF0F 6E7F9B05 B4C6E024 98ABC80B 9FB2CE3D 9FB2CE24 A8BAD64C',
-        'A49D8F 7A705F B49E780A 7A705F02 E4C384 C4822C D6963A20 C4822C04 E8CC96 C68A34 E2C080 D8AE6816 D6923625 B4762610 8A581B05 D6923626 C4822C0B D6923645 D6923629 D6923654',
-        'A69492 7D6563 B27D780A 7D656302 E09684 BE4B47 CC544E20 BE4B4704 E4A090 BF544E DC9282 D4827816 CE4E4826 AA3C3810 7E292605 CE4E4828 BC44400C CE4E484A CE4E482B CE4E4859',
+        '909CA8 687482 90AEC8 5E7FA4 8FC4F0 4B8FD2 4A9AE62B 4A9AE60A 4E9EE638',
+        '959BA6 6B727F A8B0BE 737E90 C2CCD9 7B8BA3 B0C2DC26 B0C2DC09 9FB2CE33',
+        '9F9A8E 766F61 B9A886 917449 DFBC78 B87B28 D692362B D692360A D6923638',
+        'A19391 7A6664 BA9086 945B57 DE8B78 BC4B45 CE4E482C CE4E480A CE4E483B',
       ],
-      globe: '9EA6B2 6E7582 9EA6B20A 6E758202',
+      globe: '9BA3AF 6D7482',
     },
     {
       sel: 'html[data-ag-cs-style][data-ag-cs-palette="warm"]:not([data-ag-cs-theme="light"])',
       light: 0,
-      trig: '1F1D1AC9 F5E8D413',
+      surf: 'F5EFE609 F5EFE60F F5EFE608 F5EFE612 EDE6DAE0 F5EFE60E F5EFE614',
       bub: {
         pf: '1A1816 171614 58% 161513',
         pe: 'F8ECDA1D F2E4D00B 22% F2E4D005 58% F2E4D003',
@@ -91,18 +92,17 @@
         ah: 'E2D4BE11 E68C5E12 FFF6E806',
       },
       df: [
-        '9EA6A4 727C7A 89A8AE0A 727C7A02 A8CFD6 5B9EB2 62A8BC1E 5B9EB204 B8D8DE 74B2C4 ACD0D8 98CAD416 5CA4B824 4B869B10 355E6E05 5CA4B826 5CA4B80B 5FA6BA45 5FA6BA29 5FA6BA54',
-        'A49E94 797267 BCB09E09 79726702 D6CEC0 948878 C8BBA61A 94887803 D2C9BA 9B9080 CEC5B6 C8BAA414 C4B6A020 A294800F 7A6F5F05 C6B8A223 A89A860B B4A6903B B4A69024 BAAEA04A',
-        'ABA18E 81735D BE9F6C0A 81735D02 E2C080 BF7E2A D2903620 BF7E2A04 E6C88E C28632 DEBC7C D6AA6216 D28E3424 B0722410 86541905 D28E3426 C07E2A0B D28E3445 D28E3429 D28E3454',
-        'AA9790 826760 B87A6A0A 82676002 DE947C B84E3E C8584620 B84E3E04 E29E88 BC5646 DA9078 D2806E16 CA524026 A43E3010 7A2B2005 CA524028 B648380C CA52404A CA52402B CA524059',
+        '9AA2A0 707978 9AB0B4 66868F 9AC2CC 5896AA 5CA4B829 5CA4B80A 5CA4B836',
+        'A09A90 777066 B4ACA0 82786B CFC6B8 8F8373 C4B6A024 C4B6A009 B4A69030',
+        'A59C8B 7D715E BCA882 947347 DCBA74 B47626 D28E3429 D28E340A D28E3436',
+        'A5948E 7D6761 BB9082 945B51 DA8972 B44B3C CA52402B CA52400A CA524038',
       ],
-      globe: 'ABA399 797166 B2A8980A 79716602',
+      globe: 'A8A096 787066',
     },
     {
       sel: 'html[data-ag-cs-style][data-ag-cs-theme="light"]',
       light: 1,
-      hiOp: [0.38, 0.18],
-      trig: 'FFFFFFEB 0F172A1C',
+      surf: '0F172A08 0F172A0C 0F172A09 FFFFFF99 1E293BD9 0F172A0D 0F172A14',
       bub: {
         pf: 'FFFFFF FAFBFD 60% F7F9FD',
         pe: '1E3A8A1F 0F172A0E 28% 0F172A08 72% 0F172A06',
@@ -114,17 +114,17 @@
         ah: '3B82F611 D98C480E FFFFFF38',
       },
       df: [
-        '5A6C82 435469 3870B20B 43546902 2480DC 18449E 2480DC1F 18449E05 8CC6F0 4D9CE0 18449E 2580EB1C 2580EB1F 2572E00A - 2580EB20 2580EB09',
-        '606E80 465264 4D5A6E0A 46526402 58708E 243852 3A52721A 24385204 B4C6DA 7C94B2 243852 3A52721A 3A52721B 3A527209 - 3A52721C 3A527208',
-        '6E695C 524C3E B684300B 524C3E02 D68614 964C06 D6861420 964C0605 ECC67A D89E38 964C06 D484121D D686141F C4740E0A - D6861420 D6861409',
-        '726161 574446 BC4C440B 57444602 D64C3C 9E1E24 D64C3C1F 9E1E2405 EAA498 DA7064 9E1E24 DA4A3E1D D64C3C1E B8362E0A - D64C3C20 D64C3C09',
+        '5C6D82 445468 4B78A6 355682 3088E0 1D58B0 2580EB1E 2580EB08',
+        '626F80 485465 5F7186 3C4C60 5C7390 2C415C 3A52721A 3A527207',
+        '6F6A5D 544E40 977642 70502A D88A18 9E520A D686141E D6861408',
+        '726262 584648 985A54 74383B D64E3E A22228 D64C3C1C D64C3C08',
       ],
-      globe: '5C6B80 374659 4755690C 33415502',
+      globe: '5C6B80 39485B',
     },
     {
       sel: 'html[data-ag-cs-style][data-ag-cs-theme="light"]:is([data-ag-cs-palette="warm"],[data-ag-cs-palette="obsidian"][data-ag-cs-light-preset="alabaster"])',
       light: 1,
-      trig: 'FFFDF9F0 2A20141F',
+      surf: '2A201409 2A20140D 2A201409 FFFDF8A6 2D251ED9 2A20140D 2A201415',
       bub: {
         pf: 'FFFDF9 FBF8F1 60% F8F5EC',
         pe: '44342021 2A20140F 28% 2A201408 72% 2A201406',
@@ -136,17 +136,17 @@
         ah: '5476980F C4623A11 FFFDF838',
       },
       df: [
-        '5E6A73 47535C 34749C0B 47535C02 2E79A8 1B4870 2E79A81E 1B487005 9AC4DC 5896BC 1B4870 2E79A81C 2E79A81E 2E709E0A - 2E79A81F 2E79A809',
-        '6C645A 4E473E 62584C0A 4E473E02 685D50 383027 6054461A 38302704 C6BCB0 928678 383027 6054461A 6054461B 60544609 - 6054461C 60544608',
-        '736958 584D3C BC7E240B 584D3C02 C87A18 8A4708 C87A181F 8A470805 E8C484 D49440 8A4708 C676161D C87A181F B268120A - C87A1820 C87A1809',
-        '75625C 5A443F C04E380B 5A443F02 C84B36 90221C C84B361F 90221C05 E8A694 D4705C 90221C CA48321D C84B361E AC36280A - C84B3620 C84B3609',
+        '606B74 48545D 4F738B 385268 3480AE 1F5078 2E79A81C 2E79A808',
+        '6D655B 504940 6B6257 484037 6A5F52 3D352B 6054461A 60544607',
+        '746A59 594E3E 967241 6E4E2B CC7E1C 924D0C C87A181C C87A1808',
+        '76635D 5B4641 965A4F 723A33 CA4E38 96261E C84B361C C84B3608',
       ],
-      globe: '6B6257 443C35 5A50440C 433B3302',
+      globe: '6B6257 453D36',
     },
     {
       sel: 'html[data-ag-cs-style][data-ag-cs-accent="mono"][data-ag-cs-accent="mono"]:not([data-ag-cs-theme="light"])',
       light: 0,
-      trig: '18191EC4 D6DCE612',
+      surf: 'FFFFFF08 FFFFFF0D FFFFFF07 FFFFFF11 E6EAF2E0 FFFFFF0E FFFFFF13',
       bub: {
         pf: '121316 0F1013 58% 0E0F12',
         pe: 'EBEEF51C DCE0E80A 22% DCE0E805 58% DCE0E803',
@@ -157,16 +157,17 @@
         ah: 'F0F4FA10 D0D6E00C FFFFFF05',
       },
       df: [
-        '9197A2 666C78 B8BFC809 666C7802 C8CED8 838B99 C2C8D41A 838B9903 CED4DE 969EAA C6CCD6 C8CED814 C2C8D420 9BA2B00E - C6CCD822 A0A8B60A B8C0CE3D B8C0CE24 C0C8D64C',
-        '8D939E 636975 B0B6C008 63697502 C2C8D2 7D8593 BAC0CC18 7D859303 C8CED8 9098A4 C0C6D0 C0C6D013 BAC0CC1E 949BA80D - BEC4D020 98A0AE0A B0B8C638 B0B8C621 B8C0CE47',
-        '959BA6 6A707C BEC4CE09 6A707C02 CED4DE 89919F C8CED81C 89919F04 D2D8E2 9CA4B0 CCCED8 CED4DE15 C8CED821 A0A8B60E - CCD2DE24 A6AEBC0B BEC6D440 BEC6D426 C6CEDC50',
-        '999FAA 6E7480 C4CAD40A 6E748002 D4DAE4 8F97A5 CED4DE1D 8F97A504 D6DCE6 A2AAB6 D2D8E2 D2D8E216 CED4DE23 A6AEBC0F - D2D8E226 ACB4C20C C4CCD842 C4CCD828 CCD4E054',
+        '9096A0 676D78 ABB1BC 747C8A C4CAD4 7E8795 C8CED824 C8CED809 B8C0CE30',
+        '8C929C 636974 A6ACB6 6F7785 BEC4CE 78808E C0C6D022 C0C6D008 B0B8C62E',
+        '949AA4 6B717C B0B6C0 79818F CAD0DA 848D9B CED4DE25 CED4DE09 BEC6D433',
+        '989EA8 6F7580 B5BBC6 7E8694 D0D6E0 8A93A1 D2D8E226 D2D8E209 C4CCD836',
       ],
-      globe: 'A6ACB6 727884 B4BAC40A 72788402',
+      globe: 'A2A8B2 707682',
     },
     {
       sel: 'html[data-ag-cs-style][data-ag-cs-accent="mono"][data-ag-cs-accent="mono"][data-ag-cs-theme="light"]',
       light: 1,
+      surf: '0F172A08 0F172A0B 0F172A08 FFFFFF99 1E293BD9 0F172A0D 0F172A14',
       bub: {
         pf: 'FFFFFF FAFBFD 60% F6F7FA',
         pe: '0F172A1F 0F172A0D 28% 0F172A08 72% 0F172A05',
@@ -177,12 +178,12 @@
         ah: '1E293B0D 4755690B FFFFFF38',
       },
       df: [
-        '646C78 49515C 343A440A 49515C02 525A66 1F252E 1F252E1A 1F252E04 B8C0CA 7E8794 1F252E 0F172A17 1E293B18 1E293B08 - 1E293B1A 1E293B07',
-        '6A727E 4E5662 343A4409 4E566202 5E6672 2A303A 2A303A17 2A303A04 C0C8D2 86909C 2A303A 0F172A15 1E293B16 1E293B07 - 1E293B17 1E293B07',
-        '5E6672 444C58 343A440A 444C5802 464E5A 161B23 161B231C 161B2304 B0B8C2 767F8C 161B23 0F172A18 1E293B1A 1E293B09 - 1E293B1B 1E293B08',
-        '565E6A 3C4450 343A440B 3C445002 38404C 0C1017 0C10171E 0C101705 A6AEB8 6E7784 0C1017 0F172A1A 0F172A1D 0F172A0A - 0F172A1F 0F172A09',
+        '646C78 49515C 5A626E 343C46 525A66 222832 1E293B1A 1E293B07',
+        '6A727E 4E5662 646C78 3E4650 5E6672 2D343E 1E293B17 1E293B06',
+        '5E6672 444C58 515965 2B323C 464E5A 181E27 1E293B1C 1E293B07',
+        '565E6A 3C4450 464E5A 222832 38404C 10151D 0F172A1E 0F172A08',
       ],
-      globe: '606874 343A44 343A440B 343A4402',
+      globe: '606874 363C46',
     },
   ];
 
@@ -300,42 +301,42 @@
     return el;
   }
 
-  // 24x24 flat duotone vector + 0.85px platinum core highlight filament (.ag-prism-va-core), 0 feGaussianBlur
+  // Apple SF Symbols Hierarchical 24x24 sculpted vector SVG (1 satin gradient, <mask> cutouts for shields, 0 feGaussianBlur)
   function createDuotonePermSvg(doc, kind, size) {
     const s = String(size || 16);
     svgUidSeq += 1;
-    const uid = 'agp-df-' + svgUidSeq;
+    const uid = 'agp-sf-' + svgUidSeq;
     const key = kind === 'request_review' || kind === 'default' || kind === 'auto' || kind === 'turbo' ? kind : 'globe';
-
-    const mkG = (suf, x2, y2, a, b) =>
-      makeSvgNode(doc, 'linearGradient', { id: uid + suf, gradientUnits: 'userSpaceOnUse', x1: '3', y1: '2', x2: String(x2), y2: String(y2) }, [
-        makeSvgNode(doc, 'stop', { offset: '0%', class: 'ag-prism-va-stop-' + a }),
-        makeSvgNode(doc, 'stop', { offset: '100%', class: 'ag-prism-va-stop-' + b }),
-      ]);
-    const defs = makeSvgNode(doc, 'defs', null, [mkG('-st', 21, 22, 'a', 'b'), mkG('-fl', 21, 22, 'fa', 'fb'), mkG('-hi', 20, 19, 'ha', 'hb')]);
-    const st = { fill: 'none', stroke: 'url(#' + uid + '-st)', 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
-    const hi = { class: 'ag-prism-va-core', fill: 'none', stroke: 'url(#' + uid + '-hi)', 'stroke-width': '0.85', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
-    const fl = 'url(#' + uid + '-fl)';
-    const mkP = (d, ex) => makeSvgNode(doc, 'path', Object.assign({ d }, ex));
-
+    const gRef = 'url(#' + uid + '-g)';
+    const grad = makeSvgNode(doc, 'linearGradient', { id: uid + '-g', gradientUnits: 'userSpaceOnUse', x1: '4', y1: '2', x2: '20', y2: '22' }, [
+      makeSvgNode(doc, 'stop', { offset: '0%', class: 'ag-prism-va-stop-a' }),
+      makeSvgNode(doc, 'stop', { offset: '100%', class: 'ag-prism-va-stop-b' }),
+    ]);
+    const defsKids = [grad];
     let shapes;
-    if (key === 'request_review') {
-      shapes = [mkP(SHIELD_PATH, { fill: fl, stroke: 'none' }), mkP(SHIELD_PATH, st), mkP(REVIEW_CHECK_PATH, Object.assign({}, st, { 'stroke-width': '1.85' })), mkP(SHIELD_CROWN_HI, hi), mkP('M9.15 12.1 L11.0 13.95 L15.1 9.85', hi)];
-    } else if (key === 'default') {
-      shapes = [mkP(SHIELD_PATH, { fill: fl, stroke: 'none' }), mkP(SHIELD_PATH, st), mkP('M12 8.6 V15.4', st), mkP('M8.6 12 H15.4', st), mkP(SHIELD_CROWN_HI, hi), mkP('M12 9.2 V14.8', hi), mkP('M9.2 12 H14.8', hi)];
+    if (key === 'request_review' || key === 'default') {
+      const cutD = key === 'request_review' ? SF_REVIEW_CUT : SF_DEFAULT_CUT;
+      defsKids.push(makeSvgNode(doc, 'mask', { id: uid + '-m', maskUnits: 'userSpaceOnUse', x: '0', y: '0', width: '24', height: '24' }, [
+        makeSvgNode(doc, 'rect', { x: '0', y: '0', width: '24', height: '24', fill: 'white' }),
+        makeSvgNode(doc, 'path', { d: cutD, fill: 'none', stroke: 'black', 'stroke-width': '2.25', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+      ]));
+      shapes = [makeSvgNode(doc, 'path', { d: SF_SHIELD_PATH, fill: gRef, mask: 'url(#' + uid + '-m)' })];
     } else if (key === 'auto') {
-      shapes = [mkP(AUTO_MAIN_STAR, { fill: fl, stroke: 'none' }), mkP(AUTO_MAIN_STAR, st), mkP(AUTO_MINI_STAR, { fill: 'url(#' + uid + '-st)', stroke: 'none' }), mkP('M10.2 4.4 C9.6 8.8 6.8 11.7 2.4 12.4', hi), mkP('M10.2 4.4 C10.7 8.1 12.8 10.7 16.0 11.9', hi), mkP('M18.8 4.2 V7.4', hi), mkP('M17.2 5.8 H20.4', hi)];
-    } else if (key === 'turbo') {
-      shapes = [mkP(TURBO_BOLT_PATH, { fill: fl, stroke: 'none' }), mkP(TURBO_BOLT_PATH, st), mkP('M13.05 2.8 L5.15 12.85 H11.35 L10.75 19.9', hi)];
-    } else {
       shapes = [
-        makeSvgNode(doc, 'circle', { cx: '12', cy: '12', r: '8.8', fill: fl, stroke: 'none' }),
-        makeSvgNode(doc, 'circle', Object.assign({ cx: '12', cy: '12', r: '8.8' }, st, { 'stroke-width': '1.7' })),
-        makeSvgNode(doc, 'ellipse', Object.assign({ cx: '12', cy: '12', rx: '3.9', ry: '8.6' }, st, { 'stroke-width': '1.55' })),
-        mkP('M3.6 9.2 H20.4 M3.6 14.8 H20.4', Object.assign({}, st, { 'stroke-width': '1.5' })),
-        mkP('M5.6 6.8 A8.8 8.8 0 0 1 17.6 5.6', hi),
+        makeSvgNode(doc, 'path', { d: SF_AUTO_MAIN, fill: gRef }),
+        makeSvgNode(doc, 'path', { d: SF_AUTO_MINI, fill: gRef, opacity: '0.72' }),
+      ];
+    } else if (key === 'turbo') {
+      shapes = [makeSvgNode(doc, 'path', { d: SF_TURBO_BOLT, fill: gRef })];
+    } else {
+      const st = { fill: 'none', stroke: gRef, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+      shapes = [
+        makeSvgNode(doc, 'circle', Object.assign({ cx: '12', cy: '12', r: '8.7', 'stroke-width': '1.65' }, st)),
+        makeSvgNode(doc, 'ellipse', Object.assign({ cx: '12', cy: '12', rx: '3.8', ry: '8.5', 'stroke-width': '1.45' }, st)),
+        makeSvgNode(doc, 'path', Object.assign({ d: 'M3.7 9.2 H20.3 M3.7 14.8 H20.3', 'stroke-width': '1.4' }, st)),
       ];
     }
+    const defs = makeSvgNode(doc, 'defs', null, defsKids);
     return makeSvgNode(doc, 'svg', { class: 'ag-prism-va-svg', [ATTR_OWNED_ICON]: '1', 'data-kind': key, width: s, height: s, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': 'true' }, [defs].concat(shapes));
   }
 
@@ -363,31 +364,30 @@
         P + 'aura-hfill:radial-gradient(92% 144% at 12% 4%,' + hx(ah[0]) + ' 0%,transparent 66%),radial-gradient(88% 140% at 90% 96%,' + hx(ah[1]) + ' 0%,transparent 66%),linear-gradient(180deg,' + hx(ah[2]) + ' 0%,transparent 65%)',
       ];
       if (b.sh) d.push(P + 'prism-sh:' + b.sh);
-      if (th.hiOp) d.push(P + 'hi-wake:' + th.hiOp[0], P + 'hi-hov:' + th.hiOp[1]);
-      if (th.trig) { const tg = th.trig.split(' '); d.push(P + 'twbg:' + hx(tg[0]), P + 'twbd:' + hx(tg[1])); }
+      const sf = th.surf.split(' ').map(hx);
+      d.push(
+        P + 'rhov:' + sf[0],
+        P + 'rsel:linear-gradient(180deg,' + sf[1] + ' 0%,' + sf[2] + ' 100%)',
+        P + 'rtop:' + sf[3],
+        P + 'chk:' + sf[4],
+        P + 'twbg:' + sf[5],
+        P + 'twbd:' + sf[6]
+      );
       for (let i = 0; i < DF_KEYS.length; i++) {
         const k = DF_KEYS[i];
         const r = th.df[i].split(' ').map(hx);
         const dp = P + 'df-' + k + '-';
-        const sEnd = th.light ? r[4] : r[5];
-        const seam = 'linear-gradient(180deg,transparent 0%,' + sEnd + (th.light ? ' 24%,' : ' 22%,') + r[10] + ' 50%,' + sEnd + (th.light ? ' 76%,' : ' 78%,') + 'transparent 100%)';
-        const pool = r[14]
-          ? 'radial-gradient(66% 165% at 22px 50%,' + r[12] + ' 0%,' + r[13] + ' 42%,' + r[14] + ' 74%,transparent 100%)'
-          : 'radial-gradient(66% 165% at 22px 50%,' + r[12] + ' 0%,' + r[13] + ' 44%,transparent 86%)';
-        const tpool = 'radial-gradient(78% 145% at 17px 50%,' + r[15] + ' 0%,' + r[16] + ' 52%,transparent 92%)';
-        const wglow = !th.light && r[17] ? 'drop-shadow(0 0 3px ' + r[17] + ')' : 'none';
-        const hglow = !th.light && r[18] ? 'drop-shadow(0 0 2px ' + r[18] + ')' : 'none';
-        const bglow = !th.light && r[19] ? '0 0 5px ' + r[19] : 'none';
+        const spot = 'radial-gradient(48px 38px at 22px 50%,' + r[6] + ' 0%,' + r[7] + ' 55%,transparent 100%)';
+        const wglow = !th.light && r[8] ? 'drop-shadow(0 0 2.2px ' + r[8] + ')' : 'none';
         d.push(
-          dp + 'da:' + r[0], dp + 'db:' + r[1], dp + 'dfa:' + r[2], dp + 'dfb:' + r[3],
-          dp + 'wa:' + r[4], dp + 'wb:' + r[5], dp + 'wfa:' + r[6], dp + 'wfb:' + r[7],
-          dp + 'ha:' + r[8], dp + 'hb:' + r[9], dp + 'seam:' + seam, dp + 'top:' + r[11],
-          dp + 'pool:' + pool, dp + 'tpool:' + tpool, dp + 'wglow:' + wglow, dp + 'hglow:' + hglow,
-          dp + 'bglow:' + bglow, dp + 'chk:' + (k === 'default' && !th.light ? r[4] : r[5])
+          dp + 'da:' + r[0], dp + 'db:' + r[1],
+          dp + 'ha:' + r[2], dp + 'hb:' + r[3],
+          dp + 'wa:' + r[4], dp + 'wb:' + r[5],
+          dp + 'spot:' + spot, dp + 'wglow:' + wglow
         );
       }
       const g = th.globe.split(' ').map(hx);
-      d.push(P + 'df-globe-a:' + g[0], P + 'df-globe-b:' + g[1], P + 'df-globe-fa:' + g[2], P + 'df-globe-fb:' + g[3]);
+      d.push(P + 'df-globe-a:' + g[0], P + 'df-globe-b:' + g[1]);
       push(th.sel, d.join(';'));
     }
 
@@ -411,51 +411,41 @@
     push(aBub + '::after', 'content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:1;background:' + v('aura-hfill') + ';opacity:0;transition:opacity ' + EASE);
     push(aBub + ':hover::after', 'opacity:1');
 
-    // Module 3 v6: SVG stops, dormant 0-glow default, core filament, borderless footer trigger & backlit menu rows
+    // Module 3 v7: SF Symbols sculpted icons, 0 left neon bar, neutral velvet + compact icon spot, native footer trigger
     push(duo + ' [' + ATTR_ORIG_SVG + '="1"]', 'display:none!important');
     push(dHi + ' .ag-prism-va-svg', 'display:inline-block!important;flex-shrink:0!important;overflow:visible!important;opacity:1!important;vertical-align:middle!important;pointer-events:none!important;filter:none;transition:filter ' + PEASE);
-    for (const [s, vn] of [['a', 'ga'], ['b', 'gb'], ['fa', 'gfa'], ['fb', 'gfb'], ['ha', 'gha'], ['hb', 'ghb']]) {
-      push(duo + ' .ag-prism-va-stop-' + s, 'stop-color:' + v(vn));
-    }
-    push(duo + ' .ag-prism-va-core', 'opacity:' + v('hop', '0') + ';transition:opacity ' + PEASE);
-    push(duo + ' .ag-prism-va-svg[data-kind="globe"]', P + 'ga:' + v('df-globe-a') + ';' + P + 'gb:' + v('df-globe-b') + ';' + P + 'gfa:' + v('df-globe-fa') + ';' + P + 'gfb:' + v('df-globe-fb') + ';' + P + 'gha:' + v('df-default-ha') + ';' + P + 'ghb:' + v('df-default-hb') + ';' + P + 'hop:0;filter:none');
+    push(duo + ' .ag-prism-va-stop-a', 'stop-color:' + v('ga'));
+    push(duo + ' .ag-prism-va-stop-b', 'stop-color:' + v('gb'));
+    push(duo + ' .ag-prism-va-svg[data-kind="globe"]', P + 'ga:' + v('df-globe-a') + ';' + P + 'gb:' + v('df-globe-b') + ';filter:none');
     push(dHi + ' ' + trig, 'position:relative!important;isolation:isolate!important');
-    push(dHi + ' ' + trig + '::before', 'content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;background:' + v('tpool', 'none') + ';box-shadow:inset 0 1px 0 ' + v('top', 'transparent') + ';opacity:0;transition:opacity ' + PEASE);
-    push(dHi + ' ' + trig + tAwake, 'background-color:' + v('twbg') + '!important;border-color:' + v('twbd') + '!important;box-shadow:none!important');
-    push(dHi + ' ' + trig + tAwake + '::before', 'opacity:1');
-    push(dHi + ' ' + opt, 'position:relative!important;isolation:isolate!important;background:transparent!important;box-shadow:none!important');
-    push(dHi + ' ' + opt + '::after', 'content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;background:' + v('pool', 'none') + ';box-shadow:inset 0 1px 0 ' + v('top', 'transparent') + ';opacity:0;transition:opacity ' + PEASE);
-    push(dHi + ' ' + opt + uHov + '::after', 'opacity:.46');
-    push(dHi + ' ' + opt + selM + '::after', 'opacity:1');
-    push(dHi + ' ' + opt + selM + '::before', 'display:block!important;content:"";position:absolute;left:3px;top:6px;bottom:6px;width:2px;border-radius:999px;z-index:2;background:' + v('seam') + ';box-shadow:' + v('bglow') + ';pointer-events:none');
+    push(dHi + ' ' + trig + tAwake, 'background:' + v('twbg') + '!important;border-color:' + v('twbd') + '!important;box-shadow:none!important');
+    push(dHi + ' ' + opt, 'position:relative!important;isolation:isolate!important;background:transparent!important;border:0!important;box-shadow:none!important');
+    push(dHi + ' ' + opt + '::before', 'display:none!important');
+    push(dHi + ' ' + opt + '::after', 'content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;background:' + v('rhov') + ';box-shadow:none;opacity:0;transition:opacity ' + PEASE);
+    push(dHi + ' ' + opt + uHov + '::after', 'opacity:1');
+    push(dHi + ' ' + opt + selM + '::after', 'background:' + v('spot', 'none') + ',' + v('rsel') + ';box-shadow:inset 0 1px 0 ' + v('rtop') + ';opacity:1');
     push(dHi + ' ' + opt + selM + ' svg:is(.lucide-check,[data-testid*="check"])', 'color:' + v('chk') + '!important');
 
     for (let i = 0; i < DF_KEYS.length; i++) {
       const k = DF_KEYS[i], pr = k === 'review' ? 'request_review' : k, kp = 'df-' + k + '-';
-      const wakeV = P + 'ga:' + v(kp + 'wa') + ';' + P + 'gb:' + v(kp + 'wb') + ';' + P + 'gfa:' + v(kp + 'wfa') + ';' + P + 'gfb:' + v(kp + 'wfb') + ';';
       const svgSel = ' .ag-prism-va-svg[data-kind="' + pr + '"]';
       const optP = SEL_MENU + ' ' + SEL_PRESET_OPT + '[' + ATTR_PRESET + '="' + pr + '"]';
       const trigP = SEL_TRIGGER + '[' + ATTR_PRESET + '="' + pr + '"]';
-      push(duo + svgSel, P + 'ga:' + v(kp + 'da') + ';' + P + 'gb:' + v(kp + 'db') + ';' + P + 'gfa:' + v(kp + 'dfa') + ';' + P + 'gfb:' + v(kp + 'dfb') + ';' + P + 'gha:' + v(kp + 'ha') + ';' + P + 'ghb:' + v(kp + 'hb') + ';' + P + 'hop:0;filter:none');
-      push(duo + ' ' + optP, P + 'seam:' + v(kp + 'seam') + ';' + P + 'bglow:' + v(kp + 'bglow') + ';' + P + 'pool:' + v(kp + 'pool') + ';' + P + 'top:' + v(kp + 'top') + ';' + P + 'chk:' + v(kp + 'chk'));
-      push(duo + ' ' + trigP, P + 'tpool:' + v(kp + 'tpool') + ';' + P + 'top:' + v(kp + 'top'));
-      push(dHi + ' ' + optP + uHov + svgSel, wakeV + P + 'hop:' + v('hi-hov', '.22') + ';filter:' + v(kp + 'hglow'));
-      push(dHi + ' ' + optP + selM + svgSel + ',' + dHi + ' ' + trigP + tAwake + svgSel, wakeV + P + 'hop:' + v('hi-wake', '.42') + ';filter:' + v(kp + 'wglow'));
+      push(duo + svgSel, P + 'ga:' + v(kp + 'da') + ';' + P + 'gb:' + v(kp + 'db') + ';filter:none');
+      push(duo + ' ' + optP, P + 'spot:' + v(kp + 'spot'));
+      push(dHi + ' ' + optP + uHov + svgSel, P + 'ga:' + v(kp + 'ha') + ';' + P + 'gb:' + v(kp + 'hb') + ';filter:none');
+      push(dHi + ' ' + optP + selM + svgSel + ',' + dHi + ' ' + trigP + tAwake + svgSel, P + 'ga:' + v(kp + 'wa') + ';' + P + 'gb:' + v(kp + 'wb') + ';filter:' + v(kp + 'wglow'));
     }
 
     // Performance, motion="off" & prefers-reduced-motion guards
     const pRoot = 'html[data-ag-cs-style]:is([data-ag-cs-perf-mode="performance"],[data-ag-cs-motion="off"])';
     const rRoot = 'html[data-ag-cs-style]:not([data-ag-cs-ignore-rm="1"])';
-    const pseudos = (rt) => rt + ' ' + bub + '::before,' + rt + ' ' + bub + '::after,' + rt + ' ' + trig + '::before,' + rt + ' ' + opt + '::after';
+    const pseudos = (rt) => rt + ' ' + bub + '::before,' + rt + ' ' + bub + '::after,' + rt + ' ' + opt + '::after';
     push(pRoot + ' .ag-prism-va-svg', 'filter:none!important;transition-duration:0ms!important');
-    push(pRoot + ' .ag-prism-va-core', 'transition-duration:0ms!important');
-    push(pRoot + ' ' + opt + '::before', 'box-shadow:none!important');
     push(pseudos(pRoot), 'transition-duration:0ms!important');
     rules.push(
       '@media (prefers-reduced-motion:reduce){' +
       rRoot + ' .ag-prism-va-svg{filter:none!important;transition:none!important}' +
-      rRoot + ' .ag-prism-va-core{transition:none!important}' +
-      rRoot + ' ' + opt + '::before{box-shadow:none!important}' +
       pseudos(rRoot) + '{transition:none!important}}'
     );
     return rules.join('\n');
