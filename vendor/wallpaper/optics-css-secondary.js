@@ -50,18 +50,18 @@
     `${WP_D4} ${MSG_TOOLBAR} :is(button,a,svg){color:#CBD5E6 !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;}`,
     `${WP_D4} ${MSG_TOOLBAR} :is(span,time,.text-muted-foreground){color:#B8C3D6 !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;}`,
     `${WP_D4} ${MSG_TOOLBAR} :is(button,a) :is(span,svg){color:inherit !important;opacity:1 !important;}`,
-    `${WP_D4} ${MSG_TOOLBAR} :is(button,a):hover{background-color:rgba(255,255,255,0.10) !important;color:#F2F6FC !important;opacity:1 !important;}`,
+    `${WP_D4} ${MSG_TOOLBAR} :is(button,a):hover{background:rgba(255,255,255,0.10) !important;color:#F2F6FC !important;opacity:1 !important;}`,
     `${WP_L4} ${MSG_TOOLBAR}{color:#1E2534 !important;opacity:1 !important;}`,
     `${WP_L4} ${MSG_TOOLBAR} :is(span,time,.text-muted-foreground){color:#2B3447 !important;opacity:1 !important;text-shadow:none !important;}`,
     `${WP_L4} ${MSG_TOOLBAR} :is(button,a,svg){color:#1E2534 !important;opacity:1 !important;text-shadow:none !important;}`,
     `${WP_L4} ${MSG_TOOLBAR} :is(button,a) :is(span,svg){color:inherit !important;opacity:1 !important;}`,
-    `${WP_L4} ${MSG_TOOLBAR} :is(button,a):hover{background-color:rgba(15,23,42,0.08) !important;box-shadow:inset 0 0 0 1px rgba(15,23,42,0.09) !important;color:#0F172A !important;opacity:1 !important;}`,
+    `${WP_L4} ${MSG_TOOLBAR} :is(button,a):hover{background:rgba(15,23,42,0.08) !important;box-shadow:inset 0 0 0 1px rgba(15,23,42,0.09) !important;color:#0F172A !important;opacity:1 !important;}`,
     `${WP_L4}[data-ag-prism-wp-paper-veil="1"] ${MSG_TOOLBAR} :is(button,a,span,time,.text-muted-foreground){text-shadow:0 0 7px rgba(${W_RGB},0.65) !important;}`,
     `${WP_L4}[data-ag-prism-wp-paper-veil="1"] ${MSG_TOOLBAR} svg{filter:drop-shadow(0 0 4px rgba(${W_RGB},0.58)) !important;}`,
 
     // T1.2: Dark A2 boxless single-hairline timeline (0 gradient boxes, 0 blur, single outer 1px guide)
-    `${WP_D9} ${SEC_COLLAPSE}{background:transparent !important;${BLUR_NONE}border:0 !important;border-radius:6px !important;box-shadow:none !important;color:#DCE3EE !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;transition:color 160ms ease,background-color 160ms ease !important;}`,
-    `${WP_D7} ${SEC_COLLAPSE}:hover{background-color:rgba(255,255,255,0.05) !important;color:#F0F4FA !important;}`,
+    `${WP_D9} ${SEC_COLLAPSE}{background:transparent !important;${BLUR_NONE}border:0 !important;border-radius:6px !important;box-shadow:none !important;color:#DCE3EE !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;transition:color .16s,background-color .16s !important;}`,
+    `${WP_D7} ${SEC_COLLAPSE}:hover{background:rgba(255,255,255,0.05) !important;color:#F0F4FA !important;}`,
     `${WP_D4} ${SEC_COLLAPSE} :is(span,div,button,.text-muted-foreground){color:#DCE3EE !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;}`,
     `${WP_D7} [data-testid="thinking-collapsible-trigger"]:is([data-op-thought-state="streaming"],[data-ag-cs-spark-streaming="1"]),${WP_D7_THINK} ${SEC_COLLAPSE}[aria-expanded="true"]{color:#EEF3FC !important;}`,
     `${WP_D1} ${SEC_STEP_ROW}{${NO_BOX}color:#B8C3D6 !important;opacity:1 !important;text-shadow:${DARK_SHADOW} !important;}`,
@@ -71,8 +71,8 @@
     `${WP_D4} ${SEC_EXPAND} :is(div[aria-expanded],button[aria-expanded]:not([data-testid]),button){color:#DCE3EE !important;opacity:1 !important;${BLUR_NONE}}`,
 
     // T1.3: Light A2 boxless single-hairline timeline (0 text-shadow on light CJK, 0 boxes, single outer 1px guide)
-    `${WP_L9} ${SEC_COLLAPSE}{background:transparent !important;${BLUR_NONE}border:0 !important;border-radius:6px !important;box-shadow:none !important;color:#1E2534 !important;opacity:1 !important;text-shadow:none !important;transition:color 160ms ease,background-color 160ms ease !important;}`,
-    `${WP_L7} ${SEC_COLLAPSE}:hover{background-color:rgba(18,22,30,0.06) !important;color:#111622 !important;}`,
+    `${WP_L9} ${SEC_COLLAPSE}{background:transparent !important;${BLUR_NONE}border:0 !important;border-radius:6px !important;box-shadow:none !important;color:#1E2534 !important;opacity:1 !important;text-shadow:none !important;transition:color .16s,background-color .16s !important;}`,
+    `${WP_L7} ${SEC_COLLAPSE}:hover{background:rgba(18,22,30,0.06) !important;color:#111622 !important;}`,
     `${WP_L4} ${SEC_COLLAPSE} :is(span,div,button,.text-muted-foreground){color:#1E2534 !important;opacity:1 !important;text-shadow:none !important;}`,
     `${WP_L1} ${SEC_STEP_ROW}{${NO_BOX}color:#2B3447 !important;opacity:1 !important;text-shadow:none !important;}`,
     `${WP_L1} ${SEC_STEP_ROW} :is(span,div,button,.text-muted-foreground){color:#2B3447 !important;opacity:1 !important;text-shadow:none !important;}`,
@@ -98,20 +98,20 @@
     `${WP_D2} ${MD_SCOPE} :is(table,table.md-table-el){background:rgba(10,13,20,0.44) !important;${BLUR_NONE}border:0 !important;box-shadow:none !important;border-radius:8px !important;}`,
     `${WP_D1} ${MD_SCOPE} table thead{background:rgba(16,20,30,0.54) !important;}`,
     `${WP_D1} ${MD_SCOPE} :is(tbody,tr,th,td,thead th){background:transparent !important;border-color:rgba(255,255,255,0.08) !important;}`,
-    `${WP_D1} ${MD_SCOPE} table tbody tr:hover td{background-color:rgba(255,255,255,0.05) !important;}`,
+    `${WP_D1} ${MD_SCOPE} table tbody tr:hover td{background:rgba(255,255,255,0.05) !important;}`,
     `${WP_L2} ${MD_SCOPE} :is(table,table.md-table-el){background:rgba(${W_RGB},0.42) !important;${BLUR_NONE}border:0 !important;box-shadow:none !important;border-radius:8px !important;}`,
     `${WP_L1} ${MD_SCOPE} table thead{background:rgba(${CODE_HEAD_L},0.56) !important;}`,
     `${WP_L1} ${MD_SCOPE} :is(tbody,tr,th,td,thead th){background:transparent !important;border-color:rgba(23,28,38,0.10) !important;color:#1A202C !important;text-shadow:none !important;}`,
-    `${WP_L1} ${MD_SCOPE} table tbody tr:hover td{background-color:rgba(${GUIDE_L},0.08) !important;}`,
+    `${WP_L1} ${MD_SCOPE} table tbody tr:hover td{background:rgba(${GUIDE_L},0.08) !important;}`,
 
     // T2: 4px hairline hover-reveal scrollbars + overscroll containment for inset scrollable blocks
     `${WP_1} ${SCROLL_INSET}{overscroll-behavior:contain;}`,
     `${WP_1} ${SCROLL_INSET}::-webkit-scrollbar{width:4px;height:4px;}`,
     `${WP_1} ${SCROLL_INSET}::-webkit-scrollbar-track{background:transparent !important;}`,
-    `${WP_D1} ${SCROLL_INSET}::-webkit-scrollbar-thumb{background-color:rgba(148,163,184,0.16) !important;border-radius:999px !important;transition:background-color 160ms ease !important;}`,
-    `${WP_D1} ${SCROLL_INSET}:hover::-webkit-scrollbar-thumb{background-color:rgba(${GUIDE_D},0.46) !important;}`,
-    `${WP_L1} ${SCROLL_INSET}::-webkit-scrollbar-thumb{background-color:rgba(100,116,139,0.16) !important;border-radius:999px !important;transition:background-color 160ms ease !important;}`,
-    `${WP_L1} ${SCROLL_INSET}:hover::-webkit-scrollbar-thumb{background-color:rgba(${GUIDE_L},0.46) !important;}`,
+    `${WP_D1} ${SCROLL_INSET}::-webkit-scrollbar-thumb{background:rgba(148,163,184,0.16) !important;border-radius:999px !important;transition:background .16s !important;}`,
+    `${WP_D1} ${SCROLL_INSET}:hover::-webkit-scrollbar-thumb{background:rgba(${GUIDE_D},0.46) !important;}`,
+    `${WP_L1} ${SCROLL_INSET}::-webkit-scrollbar-thumb{background:rgba(100,116,139,0.16) !important;border-radius:999px !important;transition:background .16s !important;}`,
+    `${WP_L1} ${SCROLL_INSET}:hover::-webkit-scrollbar-thumb{background:rgba(${GUIDE_L},0.46) !important;}`,
   ];
 
   const exported = { SECONDARY_CSS_RULES };

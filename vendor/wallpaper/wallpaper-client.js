@@ -44,7 +44,7 @@
   const M_IDS = ['auto', 'editorial', 'focus', 'immersive'];
   const STAGES = ['melt', 'island', 'aperture'];
   const FOCALS = ['auto', 'left', 'center', 'right'];
-  const ADV_BOOLS = ['mascotResonance', 'brandResonance', 'ambilight', 'galleryCurtain', 'focusSink', 'homePlaque'];
+  const ADV_BOOLS = ['mascotResonance', 'brandResonance', 'ambilight', 'galleryCurtain', 'focusSink', 'homePlaque', 'bottomAura'];
   const normDS = (v, fb) => (typeof v === 'boolean' ? (v ? 'auto' : 'off') : oneOf(v, ['auto', 'off'], fb));
 
   function markNoTr(el) {
@@ -105,7 +105,7 @@
         wcagLock: true, zonalReadingMask: isLight ? 0.92 : 0.9, zonalSidebarTrans: isLight ? 0.62 : 0.64,
         oklchTintStrength: isLight ? 0.08 : 0.1, selectedSwatchIndex: 0, mascotResonance: true,
         focalMode: 'auto', depthSandwich: 'auto', surfaceCohesion: 0.75, filmGrain: true, brandResonance: true,
-        ambilight: true, galleryCurtain: true, focusSink: true, homePlaque: true,
+        ambilight: true, galleryCurtain: true, focusSink: true, homePlaque: true, bottomAura: true,
       },
     };
   }

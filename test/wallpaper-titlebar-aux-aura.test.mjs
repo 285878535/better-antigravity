@@ -462,6 +462,7 @@ test('6. Track 2 hygiene: 100% ASCII CSS, 0 :has(, 0 innerHTML, 0 BOM/CRLF acros
     'vendor/wallpaper/optics-css.js',
     'vendor/wallpaper/living-stage.js',
     'vendor/wallpaper/recipe-store.mjs',
+    'vendor/wallpaper/wallpaper-client.js',
     'vendor/prism-dock/dock-tab-wallpaper-optics.js',
     'conv-aura.js',
     'ripple-core.js',
@@ -476,5 +477,57 @@ test('6. Track 2 hygiene: 100% ASCII CSS, 0 :has(, 0 innerHTML, 0 BOM/CRLF acros
     if (!rel.startsWith('test/')) {
       assert.equal(/\.innerHTML\s*=|insertAdjacentHTML|outerHTML/.test(txt), false, `${rel} must have 0 innerHTML writes`);
     }
+  }
+});
+
+test('7. Wave N live QA regressions: WP_BLEED_CLEAR (0,8,1), bottomAura:false normalization, sticky sidebar occlusion & aux terminal glass', () => {
+  const { STAGE_CSS_RULES } = opticsStages;
+  const stageCss = STAGE_CSS_RULES.join('\n');
+
+  // 1) WP_BLEED_CLEAR beats style.css (0,6,1) margin:0!important via >=4x [data-ag-wp-live] -> (0,8,1)
+  const bodyBleed = STAGE_CSS_RULES.find((r) => r.includes('[data-main-content-body]{margin-top:-40px !important;padding-top:0 !important;}'));
+  assert.ok(bodyBleed, 'Must define [data-main-content-body] margin-top:-40px rule');
+  const liveHits = (bodyBleed.match(/\[data-ag-wp-live\]/g) || []).length;
+  assert.ok(liveHits >= 4, `WP_BLEED_CLEAR must repeat [data-ag-wp-live] >= 4 times to achieve >= (0,8,1) specificity (got ${liveHits})`);
+
+  // 2) Sticky sidebar pinned-section-header wrapper occlusion (dark & light)
+  assert.ok(stageCss.includes('[data-testid="conversation-list-sidebar"] div.bg-sidebar{background:linear-gradient(180deg,rgba(var(--ag-wp-glass-rgb,22,26,36),0.88) 78%,transparent) !important;'), 'Dark sticky sidebar header must occlude scrolled rows');
+  assert.ok(stageCss.includes('[data-testid="conversation-list-sidebar"] div.bg-sidebar{background:linear-gradient(180deg,rgba(var(--ag-wp-glass-rgb,244,242,248),0.90) 78%,transparent) !important;'), 'Light sticky sidebar header must occlude scrolled rows');
+
+  // 3) Aux empty wrapper clear & xterm/terminal translucent dark/light glass
+  assert.ok(stageCss.includes('div.flex-grow.basis-0.overflow-hidden:not([data-has-browser-hole="true"])'), 'Aux inner flex wrapper must be cleared');
+  const darkTerm = STAGE_CSS_RULES.find((r) => r.includes('data-ag-wp-live="dark"') && r.includes('.xterm,.xterm-viewport,[data-testid="terminal-panel"],[class*="bg-black"]'));
+  const lightTerm = STAGE_CSS_RULES.find((r) => r.includes('data-ag-wp-live="light"') && r.includes('.xterm,.xterm-viewport,[data-testid="terminal-panel"],[class*="bg-black"]'));
+  assert.ok(darkTerm && darkTerm.includes('rgba(10,12,18,0.62) !important;'), 'Dark aux terminal/black wrapper must soften to rgba(10,12,18,0.62)');
+  assert.ok(lightTerm && lightTerm.includes('0.58) !important;'), 'Light aux terminal/black wrapper must use translucent light wash');
+
+  // 4) wallpaper-client.js normalizeWallpaperConfig & applyConfig preserve bottomAura: false -> data-ag-wp-bottom-aura="0"
+  const wpClientMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'wallpaper-client.js'));
+  const norm = wpClientMod.normalizeWallpaperConfig({
+    schemaVersion: 2,
+    enabled: true,
+    slots: { dark: { advanced: { bottomAura: false } } },
+  });
+  assert.equal(norm.slots.dark.advanced.bottomAura, false, 'normalizeWallpaperConfig must preserve dark bottomAura=false');
+  assert.equal(norm.slots.light.advanced.bottomAura, true, 'normalizeWallpaperConfig must default light bottomAura=true');
+
+  const { doc, win } = createSettingsMiniDom();
+  const client = wpClientMod.createWallpaperClient({ window: win, document: doc });
+  try {
+    client.attachRuntimeModules();
+    client.applyConfig({
+      schemaVersion: 2,
+      enabled: true,
+      slots: { dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' }, advanced: { bottomAura: false } } },
+    });
+    assert.equal(doc.documentElement.getAttribute('data-ag-wp-bottom-aura'), '0', 'applyConfig(bottomAura:false) must drive html[data-ag-wp-bottom-aura="0"]');
+    client.applyConfig({
+      schemaVersion: 2,
+      enabled: true,
+      slots: { dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' }, advanced: { bottomAura: true } } },
+    });
+    assert.equal(doc.documentElement.getAttribute('data-ag-wp-bottom-aura'), '1', 'applyConfig(bottomAura:true) must restore html[data-ag-wp-bottom-aura="1"]');
+  } finally {
+    client.destroy();
   }
 });
