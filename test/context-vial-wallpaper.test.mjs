@@ -409,6 +409,23 @@ test('vial-core 2D fallback renders wallpaper prism + diagonal caution bands at 
   assert.equal(rmVial.isSettled(), true, 'reduceMotion must settle immediately at 0fps even in wallpaper critical');
   assert.equal(rmVial.getDebugState().critBoost, false, 'reduceMotion disables critical physics boost');
   rmVial.dispose();
+
+  // subtle motion mode guard: settles back to 0fps sleep without continuous critical boost
+  env.docEl.setAttribute('data-ag-cs-motion', 'subtle');
+  const subCanvas = createMockCanvas({ webgl2: false });
+  const subVial = vialCore.mountPhysicalWaterVial(subCanvas, {
+    fill: 0.92,
+    streaming: false,
+    reduceMotion: false,
+    doc: env.doc,
+    win: env.win,
+    getState: () => st,
+  });
+  for (let i = 0; i < 90; i++) subVial.step(0.02);
+  assert.equal(subVial.getDebugState().critBoost, false, 'subtle motion disables continuous critical physics boost');
+  assert.equal(subVial.isSettled(), true, 'subtle motion must settle back to 0fps sleep even in wallpaper critical');
+  subVial.dispose();
+  env.docEl.removeAttribute('data-ag-cs-motion');
 });
 
 test('pulse-vial-bridge & static skins sync wallpaper prism vars, 3-layer .pv-seg, /compact & critical optical pulse cleanly without leaks', () => {

@@ -160,7 +160,7 @@
   }) {
     let convAura = null, preferredView = null, overrideAmbient = null, overrideSpectrum = null;
     let externalAwaiting = null, externalErrorPending = false, wb = false;
-    const WB = 'data-ag-cs-win-blur', PM_A = 'data-ag-cs-perf-mode', PP_OPEN = 'data-ag-pp-open';
+    const WB = 'data-ag-cs-win-blur', PM_A = 'data-ag-cs-perf-mode'; const PP_OPEN = 'data-ag-pp-open';
     const WA = 'live|bottom-aura|persona|mono|admire'.split('|').map((k) => 'data-ag-wp-' + k).concat('data-ag-prism-wp-peek');
     const WZ = { l: '', o: false, r: '', a: false, m: false, p: null, k: '', s: 1 };
     let wD = 1, wC = WZ;

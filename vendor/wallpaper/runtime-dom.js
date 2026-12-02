@@ -71,7 +71,7 @@
       setAD(h, LIVE_A, live ? 'dark' : null);
     };
     const emitVars = (dt) => {
-      const sig = `${dt?.tint ?? ''}|${dt?.persona ?? ''}|${dt?.overlayBg ?? ''}|${dt?.overlayFg ?? ''}|${dt?.sp0 ?? ''}|${dt?.glow0 ?? ''}`;
+      const sig = `${dt?.tint ?? ''}|${dt?.persona ?? ''}|${dt?.overlayBg ?? ''}|${dt?.overlayFg ?? ''}|${dt?.spSig ?? dt?.sp0 ?? ''}|${dt?.glowSig ?? dt?.glow0 ?? ''}`;
       if (rt.lastVarsEventSig === sig) return;
       rt.lastVarsEventSig = sig;
       try {
@@ -262,7 +262,9 @@
         [BAURA_A, adv.bottomAura === false ? '0' : '1'], [VBLUR_A, (isVid && blurPx > 0) || liveBlurOn ? '1' : null],
       ]) setAD(h, a, v);
       syncWpLiveAttr();
-      emitVars({ tint: tintVal, persona, overlayBg: ovBg, overlayFg: ovFg, sp0: sp?.sp0?.hex || '', glow0: sp?.glow0?.hex || '' });
+      const spSig = sp ? [0, 1, 2, 3].map((i) => sp[`sp${i}`]?.hex || '').join(',') : '';
+      const glowSig = sp ? [0, 1, 2, 3].map((i) => sp[`glow${i}`]?.hex || '').join(',') : '';
+      emitVars({ tint: tintVal, persona, overlayBg: ovBg, overlayFg: ovFg, sp0: sp?.sp0?.hex || '', glow0: sp?.glow0?.hex || '', spSig, glowSig });
       if (C.THEATER_MOOD_ATTR) setAD(h, C.THEATER_MOOD_ATTR, mood);
       if (grainOn && rt.grainEl && !rt.grainEl.style.backgroundImage) { const uri = tMod.getStaticBlueNoiseUri(doc); if (uri) rt.grainEl.style.backgroundImage = `url("${uri}")`; }
 
@@ -296,7 +298,7 @@
       if (h?.removeAttribute) { for (const a of C.HTML_ATTRS) h.removeAttribute(a); for (const a of EXTRA_A) h.removeAttribute(a); }
       rt.livingStage?.stopMica?.(true);
       for (const a of EXTRA_A) aCache.set(a, null);
-      emitVars({ tint: '0', persona: null, overlayBg: '', overlayFg: '', sp0: '', glow0: '' });
+      emitVars({ tint: '0', persona: null, overlayBg: '', overlayFg: '', sp0: '', glow0: '', spSig: '', glowSig: '' });
     }
     function detachAdoptedStyleSheet() {
       rt.appliedCssMode = ''; rt.appliedCssText = '';

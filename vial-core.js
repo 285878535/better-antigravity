@@ -13,12 +13,13 @@
   const FIXED_DT = 1 / 120, MAX_FRAME_DT = 0.05, MAX_SUBSTEPS = 8, GRAVITY = 460.0, SETTLE_MIN_AGE_SEC = 1.1;
   const WP_OFF = Object.freeze({ on: false, sig: 'off', base: null, glow: null, hex: null, f32: null });
   const WP_ZERO3 = new Float32Array(3);
-  const M = Math, mn = M.min, mx = M.max, ab = M.abs, cl = (v, a, b) => mx(a, mn(b, v));
+  const M = Math, mn = M.min, mx = M.max, ab = M.abs, R = M.round, B = Boolean, cl = (v, a, b) => mx(a, mn(b, v));
+  const gA = (e, k) => e?.getAttribute?.(k), CS = 'data-ag-cs-';
 
   const clampFillVal = (v) => cl(Number.isFinite(+v) ? +v : 0.46, 0.06, 0.95);
   const rgbaArr = (c, a) => `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${a})`;
-  const scaleRgb = (c, s) => [mn(255, M.round(c[0] * s)), mn(255, M.round(c[1] * s)), mn(255, M.round(c[2] * s))];
-  const mixRgb = (a, b, t) => [M.round(a[0] + (b[0] - a[0]) * t), M.round(a[1] + (b[1] - a[1]) * t), M.round(a[2] + (b[2] - a[2]) * t)];
+  const scaleRgb = (c, s) => [mn(255, R(c[0] * s)), mn(255, R(c[1] * s)), mn(255, R(c[2] * s))];
+  const mixRgb = (a, b, t) => [R(a[0] + (b[0] - a[0]) * t), R(a[1] + (b[1] - a[1]) * t), R(a[2] + (b[2] - a[2]) * t)];
 
   function createWaterVialPhysics(initialOptions = {}) {
     const waveH = new Float32Array(WAVE_NODES), waveV = new Float32Array(WAVE_NODES);
@@ -196,8 +197,8 @@ precision mediump float;
 in highp vec2 v_uv;out vec4 outColor;
 uniform highp vec2 u_res;uniform highp float u_time;
 uniform float u_dark,u_fill,u_tilt,u_camp,u_accent,u_critical,u_pendant,u_wetL,u_wetR,u_hoverSlice,u_wpOn;
-uniform vec3 u_tiltTrig,u_tint,u_ratios,u_wpBase,u_wpG0,u_wpG1,u_wpG2;
-uniform sampler2D u_waveTex,u_scaleTex;
+uniform vec3 u_tiltTrig;uniform vec3 u_tint,u_ratios,u_wpBase,u_wpG0,u_wpG1,u_wpG2;
+uniform sampler2D u_waveTex;uniform sampler2D u_scaleTex;
 uniform vec4 u_drops[4],u_bubbles[8];uniform vec2 u_bubShape[8];
 const highp float CX=34.,R_OUT=21.6,R_IN=19.6,TOP_OUT=18.5,TOP_IN=20.5,LIP_Y=18.5,HEM_Y=175.,FLOOR_OUT=198.,FLOOR_IN=195.,RC_OUT = 14.5,RC_IN=12.5,H_BO=89.75,Y_MO=108.25,H_BI=87.25,Y_MI=107.75;
 const vec3 ION_DEEP=vec3(.059,.090,.227),ION_SYS=vec3(.106,.286,.698),ION_CONV=vec3(.192,.525,1.),ION_TOOL=vec3(.361,.776,.988),ION_HAZE=vec3(.690,.875,1.);
@@ -364,15 +365,15 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
 
   function formatTickTokens(v) {
     if (v >= 1e6) { const m = v / 1e6; return `${Number.isInteger(m) ? m : m.toFixed(1).replace(/\.0$/, '')}M`; }
-    if (v >= 1e3) { const k = M.round(v / 100) / 10; return `${Number.isInteger(k) ? k : k.toFixed(1)}k`; }
-    return String(M.round(v));
+    if (v >= 1e3) { const k = R(v / 100) / 10; return `${Number.isInteger(k) ? k : k.toFixed(1)}k`; }
+    return String(R(v));
   }
 
   function mountPhysicalWaterVial(canvas, options = {}) {
-    const cssW = 96, cssH = 220, reduceMotion = Boolean(options.reduceMotion);
+    const cssW = 96, cssH = 220, reduceMotion = B(options.reduceMotion);
     let ctx2d = null, manualFill = clampFillVal(options.fill ?? 0.46), useManualFill = false;
-    let manualDark = options.isDark !== undefined ? Boolean(options.isDark) : true;
-    let manualStreaming = options.streaming !== undefined ? Boolean(options.streaming) : false;
+    let manualDark = options.isDark !== undefined ? B(options.isDark) : true;
+    let manualStreaming = options.streaming !== undefined ? B(options.streaming) : false;
 
     const getSkin = () => (G && G.__agPrismCapsuleSkin) || (typeof window !== 'undefined' && window.__agPrismCapsuleSkin) || cjsSkin;
     const getDoc = () => options.doc || canvas?.ownerDocument || (typeof document !== 'undefined' ? document : null);
@@ -389,16 +390,20 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
       const raw = readExternalState() || {}, extFill = clampFillVal(raw.fill ?? manualFill);
       if (ab(extFill - lastExtFill) > 1e-6) { lastExtFill = extFill; useManualFill = false; }
       const effFill = useManualFill ? manualFill : extFill, docEl = getDoc()?.documentElement || null;
-      const rawTone = raw.accentTone || docEl?.getAttribute?.('data-ag-cs-accent') || 'follow';
-      const rawPal = raw.palette || docEl?.getAttribute?.('data-ag-cs-palette') || 'obsidian';
+      const mMode = raw.motion || gA(docEl, CS + 'motion') || gA(canvas?.getRootNode?.()?.host, 'data-pv-motion') || '';
+      const rm = reduceMotion || mMode === 'off' || B(docEl && gA(docEl, CS + 'ignore-rm') !== '1' && getWin()?.matchMedia?.('(prefers-reduced-motion:reduce)')?.matches);
+      const subtle = mMode === 'subtle';
+      const rawTone = raw.accentTone || gA(docEl, CS + 'accent') || 'follow';
+      const rawPal = raw.palette || gA(docEl, CS + 'palette') || 'obsidian';
       const effTone = rawTone === 'iris' || rawTone === 'amber' || rawTone === 'mono' || rawTone === 'cobalt' ? rawTone : rawPal === 'warm' ? 'amber' : 'cobalt';
       return {
-        isDark: raw.isDark !== undefined ? Boolean(raw.isDark) : manualDark, lightPreset: raw.lightPreset || 'crystal',
+        isDark: raw.isDark !== undefined ? B(raw.isDark) : manualDark, lightPreset: raw.lightPreset || 'crystal',
         accentTone: effTone, camp: raw.camp === 'claude' ? 'claude' : 'gemini',
-        critical: raw.critical !== undefined ? Boolean(raw.critical) : effFill >= 0.85, fill: effFill,
+        critical: raw.critical !== undefined ? B(raw.critical) : effFill >= 0.85, fill: effFill,
         maxTokens: Number(raw.maxTokens) > 0 ? Number(raw.maxTokens) : 512000,
         hoveredSlice: typeof raw.hoveredSlice === 'number' ? raw.hoveredSlice : -1,
-        streaming: raw.streaming !== undefined ? Boolean(raw.streaming) : manualStreaming,
+        streaming: raw.streaming !== undefined ? B(raw.streaming) : manualStreaming,
+        rm: B(rm), subtle: B(subtle),
         ratios: Array.isArray(raw.ratios) ? raw.ratios : [0.08, 0.27, 0.12], wp: readWpState(),
       };
     };
@@ -410,7 +415,7 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
       const rw = typeof globalThis !== 'undefined' && globalThis.__agPrismRippleWorker;
       if (rw && typeof rw.getPerfMode === 'function') return rw.getPerfMode();
       const h = getDoc()?.documentElement;
-      const v = String((h && ((h.dataset && h.dataset.agCsPerfMode) || h.getAttribute?.('data-ag-cs-perf-mode'))) || '').trim().toLowerCase();
+      const v = String((h && ((h.dataset && h.dataset.agCsPerfMode) || gA(h, CS + 'perf-mode'))) || '').trim().toLowerCase();
       return v === 'performance' || v === 'quality' || v === 'balanced' ? v : 'balanced';
     };
     const glOpts = () => ({ alpha: true, antialias: readVialPerf() === 'quality', premultipliedAlpha: true, preserveDrawingBuffer: false });
@@ -477,16 +482,16 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
       return ctx2d;
     };
 
+    const onWake = () => { if (typeof options.onWake === 'function') try { options.onWake(); } catch {} };
     const onGlLost = (ev) => {
       ev?.preventDefault?.(); glContextLost = true; glState = null; dirtyRender = true; lastScaleSig = '';
-      ensure2dFallback();
-      if (typeof options.onWake === 'function') { try { options.onWake(); } catch {} }
+      ensure2dFallback(); onWake();
     };
     const onGlRestored = () => {
       if (!glCanvas) return;
       try {
         const gl = glCanvas.getContext('webgl2', glOpts());
-        if (gl) { restoreGlCanvas(); glState = buildGlState(gl); glContextLost = false; dirtyRender = true; lastScaleSig = ''; if (typeof options.onWake === 'function') { try { options.onWake(); } catch {} } }
+        if (gl) { restoreGlCanvas(); glState = buildGlState(gl); glContextLost = false; dirtyRender = true; lastScaleSig = ''; onWake(); }
       } catch { glState = null; }
     };
 
@@ -513,8 +518,8 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
     const dropArr = new Float32Array(16), bubArr = new Float32Array(32), bubShapeArr = new Float32Array(16), waveTexBuf = new Uint8Array(WAVE_NODES * 4), snapBuf = {}, gradCache = new Map();
 
     const buildVisualSig = (st) =>
-      `${st.isDark ? 1 : 0}|${st.lightPreset}|${st.camp}|${st.critical ? 1 : 0}|${st.hoveredSlice}|${st.maxTokens}|${st.fill.toFixed(4)}|${st.accentTone}|${st.wp.sig}`;
-    const notifyWake = () => { dirtyRender = true; if (typeof options.onWake === 'function') { try { options.onWake(); } catch {} } };
+      `${st.isDark ? 1 : 0}|${st.lightPreset}|${st.camp}|${st.critical ? 1 : 0}|${st.hoveredSlice}|${st.maxTokens}|${st.fill.toFixed(4)}|${st.accentTone}|${st.rm ? 1 : 0}${st.subtle ? 1 : 0}|${st.wp.sig}`;
+    const notifyWake = () => { dirtyRender = true; onWake(); };
 
     const wpWin = getWin();
     const onWpVars = () => { getSkin()?.invalidateWpCache?.(getDoc()); gradCache.clear(); lastScaleSig = ''; notifyWake(); };
@@ -562,17 +567,17 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
     const D_BLD = ['244, 244, 245', '253, 224, 71', '221, 214, 254', '176, 224, 255'];
 
     const drawScaleMarks = (ctx, st, curFill) => {
-      const wp = st.wp, isDark = wp.on ? true : Boolean(st.isDark), maxTok = Number(st.maxTokens) > 0 ? Number(st.maxTokens) : 512000;
+      const wp = st.wp, isDark = wp.on ? true : B(st.isDark), maxTok = Number(st.maxTokens) > 0 ? Number(st.maxTokens) : 512000;
       const tickX = TUBE_X + TUBE_OUT_R + 2.4, topCh = LIP_Y + 8, botCh = HEM_Y + 14, hCh = botCh - topCh, ti = tIx(st.accentTone);
       ctx.save(); ctx.font = '500 9px "JetBrains Mono", "Google Sans Mono", ui-monospace, SFMono-Regular, monospace'; ctx.textBaseline = 'middle';
       for (const sf of [0.125, 0.375, 0.625, 0.875]) {
         ctx.fillStyle = isDark ? 'rgba(168, 190, 224, 0.18)' : 'rgba(30, 41, 59, 0.24)';
-        ctx.fillRect(tickX, M.round(botCh - sf * hCh) - 0.4, 2.0, 0.85);
+        ctx.fillRect(tickX, R(botCh - sf * hCh) - 0.4, 2.0, 0.85);
       }
       const activeCols = wp.on ? wp.hex : (isDark ? D_TICK_HEX : L_TICK_HEX)[ti];
       const glowCols = ['161, 161, 170, 0.20', '217, 119, 6, 0.18', '139, 92, 246, 0.18', isDark ? '92, 198, 252, 0.18' : '37, 99, 235, 0.16'];
       for (let i = 0; i < 3; i++) {
-        const frac = [0.25, 0.5, 0.75][i], ty = M.round(botCh - frac * hCh), reached = curFill >= frac - 0.012;
+        const frac = [0.25, 0.5, 0.75][i], ty = R(botCh - frac * hCh), reached = curFill >= frac - 0.012;
         if (reached) {
           ctx.fillStyle = wp.on ? rgbaArr(wp.glow[i], st.critical ? 0.34 : 0.22) : `rgba(${st.critical ? '234, 88, 12, 0.20' : glowCols[ti]})`;
           ctx.fillRect(tickX - 0.5, ty - 1.1, 4.5, 2.2);
@@ -611,10 +616,10 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
     };
 
     const drawFallback2D = (ctx, st) => {
-      const wp = st.wp, wpOn = wp.on, isDark = wpOn ? true : Boolean(st.isDark), W = [255, 255, 255];
+      const wp = st.wp, wpOn = wp.on, isDark = wpOn ? true : B(st.isDark), W = [255, 255, 255];
       const tone = st.accentTone || 'cobalt', ti = tIx(tone), snap = phys.readSnapshotInto(snapBuf), surfY = phys.getSurfacePixelY();
-      const tilt = snap.tiltAngle, slope = M.tan(tilt) * TUBE_IN_R, isCl = st.camp === 'claude', isCrit = Boolean(st.critical), wpCrit = wpOn && isCrit;
-      const cw = 0.5 + 0.5 * M.sin(elapsedTime * 4.4), cB = wpCrit ? (0.45 + 0.55 * cw * cw) : 0;
+      const tilt = snap.tiltAngle, slope = M.tan(tilt) * TUBE_IN_R, isCl = st.camp === 'claude', isCrit = B(st.critical), wpCrit = wpOn && isCrit, calm = B(st.rm || st.subtle);
+      const cw = 0.5 + 0.5 * M.sin(elapsedTime * 4.4), cB = (wpCrit && !calm) ? (0.45 + 0.55 * cw * cw) : 0;
       const wMix = (i, t, a) => rgbaArr(mixRgb(wp.glow[i], W, t), a);
       const bladeCol = wpOn ? wMix(1, 0.28 + 0.36 * cB, 0.96) : isCrit ? (isDark ? 'rgba(255, 236, 168, 0.94)' : 'rgba(234, 88, 12, 0.96)') : (isDark ? rgT(D_BLD[ti], 0.94) : rgT(['39, 39, 42', '180, 83, 9', '109, 40, 217', '3, 105, 161'][ti], 0.96));
 
@@ -642,7 +647,7 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
           ctx.save();
           traceCapsuleColumn(ctx, TUBE_X, TUBE_IN_R, surfY - slope, surfY + slope, FLOOR_IN, RC_IN);
           ctx.clip?.();
-          const stP = 11.5, dr = reduceMotion ? 0 : (elapsedTime * 11.0) % stP, xL = TUBE_X - TUBE_IN_R - 4, xR = TUBE_X + TUBE_IN_R + 4;
+          const stP = 11.5, dr = calm ? 0 : (elapsedTime * 11.0) % stP, xL = TUBE_X - TUBE_IN_R - 4, xR = TUBE_X + TUBE_IN_R + 4;
           for (const [cs, lw, dy] of [[rgbaArr(scaleRgb(wp.base, 0.16), 0.44), 4.2, 0], [rgbaArr(wp.glow[2], +(0.18 + 0.18 * cB).toFixed(2)), 0.85, -2]]) {
             ctx.strokeStyle = cs; ctx.lineWidth = lw;
             for (let y = surfY - 26 + dy + dr; y < FLOOR_IN + 44; y += stP) { ctx.beginPath(); ctx.moveTo(xL, y); ctx.lineTo(xR, y - 34); ctx.stroke(); }
@@ -716,19 +721,19 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
     const stepInternal = (dtSec, isInitBoot) => {
       if (!glState && !ctx2d) return;
       const dt = cl(Number(dtSec || 0.016), 0.001, MAX_FRAME_DT), st = resolveEffectiveState(), wp = st.wp;
-      const wpCrit = Boolean(wp.on && st.critical && !reduceMotion);
-      lastWpOn = wp.on; lastWpCrit = Boolean(wp.on && st.critical);
-      phys.setStreaming(Boolean(st.streaming)); phys.setCriticalBoost(wpCrit);
-      if (reduceMotion) phys.snapFillNow(st.fill);
+      const wpCrit = B(wp.on && st.critical && !st.rm && !st.subtle);
+      lastWpOn = wp.on; lastWpCrit = B(wp.on && st.critical);
+      phys.setStreaming(B(st.streaming)); phys.setCriticalBoost(wpCrit);
+      if (st.rm) phys.snapFillNow(st.fill);
       else { phys.setTargetFill(st.fill); if (!isInitBoot) { elapsedTime += dt; settleClock += dt; phys.step(dt); } }
 
       const pm = readVialPerf(), maxDpr = pm === 'performance' ? 1 : pm === 'quality' ? 2 : 1.5;
       const dpr = mn((typeof window !== 'undefined' && window.devicePixelRatio) || 1, maxDpr);
-      const targetW = M.round(cssW * dpr), targetH = M.round(cssH * dpr);
+      const targetW = R(cssW * dpr), targetH = R(cssH * dpr);
       if (canvas.width !== targetW || canvas.height !== targetH) { canvas.width = targetW; canvas.height = targetH; lastScaleSig = ''; }
 
       const snap = phys.readSnapshotInto(snapBuf);
-      const glAlive = Boolean(glState && !glContextLost) && (typeof glState.gl.isContextLost !== 'function' || !glState.gl.isContextLost());
+      const glAlive = B(glState && !glContextLost) && (typeof glState.gl.isContextLost !== 'function' || !glState.gl.isContextLost());
       if (glState && !glAlive) { glContextLost = true; glState = null; lastScaleSig = ''; ensure2dFallback(); }
 
       if (glAlive && glState) {
@@ -774,8 +779,8 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
       if (dirtyRender) return false;
       const st = resolveEffectiveState();
       if (buildVisualSig(st) !== renderedSig) return false;
-      if (reduceMotion) return true;
-      if (st.streaming || (st.wp.on && st.critical)) return false;
+      if (st.rm) return true;
+      if (st.streaming || (st.wp.on && st.critical && !st.subtle)) return false;
       if (settleClock < SETTLE_MIN_AGE_SEC) return false;
       const snap = phys.readSnapshotInto(snapBuf);
       return ab(st.fill - snap.fill) < 0.001 && phys.isSettled();

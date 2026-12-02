@@ -1058,6 +1058,17 @@ test('Wave Q Track 1: runtime-dom writes/clears --ag-wp-glow-0..3 symmetrically 
 
   rt.state.adaptiveTint = true;
   dom.applyCssVars({ forceSync: true });
+  // Changing secondary prism/glow stops while sp0 & glow0 stay fixed must still dispatch ag-prism-wp-vars-updated
+  const evBeforeWing = events.length;
+  const origSw = rt.dnaData.swatches.slice();
+  rt.dnaData = {
+    ...rt.dnaData,
+    swatches: [origSw[0], { rgb: [24, 210, 195], hex: '#18d2c3', oklch: color.srgbToOklch([24, 210, 195]) }, origSw[2], origSw[3]],
+    figureAccents: [{ rgb: [255, 110, 40], oklch: color.srgbToOklch([255, 110, 40]), areaRatio: 0.08 }],
+  };
+  dom.applyCssVars({ forceSync: true });
+  assert.ok(events.length > evBeforeWing, 'Secondary stop changes (sp1..3/glow1..3) must not be swallowed by emitVars sig dedup');
+
   dom.clearCssVarsAndAttrs();
   for (let i = 0; i < 4; i++) {
     assert.equal(html.style.getPropertyValue(`--ag-wp-glow-${i}`), '', `clearCssVarsAndAttrs must clear --ag-wp-glow-${i}`);
