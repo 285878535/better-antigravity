@@ -1336,3 +1336,76 @@ test('Wave N Track 3: startLiveBridge 按视口宽高比启动偶数分辨率且
     await runner.dispose();
   }
 });
+
+test('Live-QA 回归：resolveWgcBridgeExePath 优先 sidecarDataDir，且 rebind 超时退化时强制清窗', async () => {
+  const sidecarExe = resolveWgcBridgeExePath({
+    rootDir: 'C:\\Legacy\\plugins\\obsidian-prism',
+    sidecarDataDir: 'C:\\Sidecar\\obsidian-prism',
+  });
+  assert.equal(sidecarExe, path.join('C:\\Sidecar\\obsidian-prism', 'dlc', 'wallpaper-scene-engine', 'bin', 'obsidian-prism-wgc-bridge.exe'));
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-wgc-fallback-close-'));
+  const steamRoot = path.join(tmp, 'workshop', '431960');
+  const itemA = path.join(steamRoot, '970001');
+  const itemB = path.join(steamRoot, '970002');
+  const dlcDir = path.join(tmp, 'dlc');
+  const stopCalls = [];
+  try {
+    fs.mkdirSync(itemA, { recursive: true });
+    fs.mkdirSync(itemB, { recursive: true });
+    fs.writeFileSync(path.join(itemA, 'project.json'), JSON.stringify({ type: 'scene', title: 'Scene A', file: 'scene.json', preview: 'preview.jpg' }));
+    fs.writeFileSync(path.join(itemB, 'project.json'), JSON.stringify({ type: 'scene', title: 'Scene B', file: 'scene.json', preview: 'preview.jpg' }));
+    const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
+    fs.writeFileSync(path.join(itemA, 'preview.jpg'), jpg);
+    fs.writeFileSync(path.join(itemB, 'preview.jpg'), jpg);
+    fs.mkdirSync(path.join(dlcDir, 'wallpaper-scene-engine', 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(dlcDir, 'wallpaper-scene-engine', 'dlc.manifest.json'), JSON.stringify({ id: 'wallpaper-scene-engine', kind: 'engine-dlc', version: '1.0.0', minPrismVersion: '1.0.9', license: 'GPL-3.0-only' }));
+    fs.writeFileSync(path.join(dlcDir, 'wallpaper-scene-engine', 'bin', 'obsidian-prism-wgc-bridge.exe'), 'stub');
+
+    const { createWallpaperService } = await import('../vendor/wallpaper/wallpaper-service.mjs');
+    let activeBridge = null;
+    const svc = createWallpaperService({
+      baseDir: tmp,
+      sidecarDataDir: tmp,
+      dlcDir,
+      configPath: path.join(tmp, 'wallpaper.json'),
+      platform: 'win32',
+      detectEnvironmentImpl: async () => ({
+        ok: true, supported: true, weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+        preferredEncoder: 'libx264', wgcAvailable: true, wgcBridgeExe: path.join(dlcDir, 'wallpaper-scene-engine', 'bin', 'obsidian-prism-wgc-bridge.exe'),
+      }),
+      wgcRunner: {
+        isWgcBridgeReady: () => true,
+        getActiveBridge: () => activeBridge,
+        getState: () => ({ starting: false, baking: false }),
+        startLiveBridge: async ({ workshopId }) => {
+          if (workshopId === '970001') {
+            activeBridge = { workshopId, port: 44100, token: 't', width: 1280, height: 720, fps: 60 };
+            return { ok: true, ...activeBridge };
+          }
+          // 模拟热切至 970002 时桥已异常清零并超时退化
+          activeBridge = null;
+          return { ok: false, code: 'wgc_rebind_timeout', error: 'Timed out waiting for switchSeq=2' };
+        },
+        stopLiveBridge: async (o = {}) => { stopCalls.push(o); activeBridge = null; return { ok: true }; },
+        dispose: async () => {},
+      },
+    });
+    try {
+      await svc.handleRpc('authorize-steam', { path: steamRoot });
+      await svc.handleRpc('scan-steam');
+      const r1 = await svc.handleRpc('select-steam', { workshopId: '970001' });
+      assert.equal(r1.ok, true);
+      assert.equal(r1.engineMode, 'live-wgc');
+
+      const r2 = await svc.handleRpc('select-steam', { workshopId: '970002' });
+      assert.equal(r2.ok, true);
+      assert.equal(r2.needsBake, true);
+      assert.ok(stopCalls.some((c) => c.closeWeWindow === true && c.forceCloseWeWindow === true && c.weExe === 'C:\\WE\\wallpaper64.exe'), 'rebind 超时退化必须以 forceCloseWeWindow=true 立即清理旧场景窗');
+    } finally {
+      await svc.dispose();
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

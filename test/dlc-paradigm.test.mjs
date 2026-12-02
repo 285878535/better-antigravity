@@ -210,6 +210,23 @@ test('legacy packs do not reappear after explicit uninstall and tombstone clears
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('uninstall clears read-only bits cleanly across canonical and legacy DLC directories', async () => {
+  const root = tmp('readonly-uninst'), plugin = path.join(root, 'plugin'), legacyDir = path.join(plugin, 'dlc');
+  const dlcDir = path.join(root, 'sidecar', 'dlc'), id = 'ro-pack';
+  try {
+    const legPack = installPack(legacyDir, id, validManifest(id), { 'bin/helper.txt': 'locked-ro' });
+    const canPack = installPack(dlcDir, id, validManifest(id), { 'bin/helper.txt': 'locked-ro' });
+    fs.chmodSync(path.join(legPack, 'bin', 'helper.txt'), 0o444);
+    fs.chmodSync(path.join(canPack, 'bin', 'helper.txt'), 0o444);
+    const res = await uninstallDlcPackage(id, { dlcDir, pluginDir: plugin, legacyDlcDir: legacyDir, retryDelaysMs: [10] });
+    assert.equal(res.ok, true);
+    assert.equal(fs.existsSync(legPack), false);
+    assert.equal(fs.existsSync(canPack), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('installer manifests protect the DLC directory', () => {
   for (const file of ['../installer/common/InstallManifest.cs', '../installer/macos/Common/InstallManifest.swift']) {
     assert.match(fs.readFileSync(new URL(file, import.meta.url), 'utf8'), /"dlc\/"/);

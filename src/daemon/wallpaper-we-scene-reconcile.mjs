@@ -111,7 +111,7 @@ export function createWeSceneReconciler(deps) {
           break;
         }
         if (!startRes?.ok) {
-          if (curLive || activeBr) await stopLiveBridgeClean({ closeWeWindow: true, standby: false, reason: 'wgc_start_failed' });
+          await stopLiveBridgeClean({ closeWeWindow: true, forceCloseWeWindow: true, weExe: envInfo?.weExe || '', standby: false, reason: startRes?.code || 'wgc_start_failed' });
           lastRes = { ok: false, code: startRes?.code || 'wgc_start_failed', error: startRes?.error || 'Failed to start WGC live bridge', slot: effSlot };
           break;
         }

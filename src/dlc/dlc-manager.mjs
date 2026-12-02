@@ -464,16 +464,67 @@ export function importOfflineZip(zipPath, opts = {}) {
   return res;
 }
 
+function clearReadOnlyRecursive(dirPath, rootDir) {
+  const stack = [dirPath];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (!cur || !isWithinDir(cur, rootDir, true)) continue;
+    try {
+      const st = fs.lstatSync(cur);
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) {
+        try { fs.chmodSync(cur, 0o777); } catch {}
+        for (const ent of fs.readdirSync(cur, { withFileTypes: true })) {
+          if (!ent.isSymbolicLink?.()) stack.push(path.join(cur, ent.name));
+        }
+      } else if (st.isFile()) {
+        try { fs.chmodSync(cur, 0o666); } catch {}
+      }
+    } catch {}
+  }
+}
+
 function tryRemovePackOnce(id, opts, key) {
   const targetDirs = collectPackInstallDirs(id, opts, { ignoreTombstones: true });
-  if (targetDirs.length === 0) return { ok: true, id, removed: false, verifiedRemoved: true, freedBytes: 0, targetDir: null, remainingDirs: [] };
   const rmFn = opts.rmSyncImpl || fs.rmSync;
+  if (!opts.rmSyncImpl) {
+    const parents = new Set([getDlcRootDir(opts), opts.legacyDlcDir, opts.pluginDir ? path.join(opts.pluginDir, 'dlc') : null].filter(Boolean));
+    for (const parent of parents) {
+      try {
+        for (const ent of fs.readdirSync(parent, { withFileTypes: true })) {
+          if (ent.isDirectory() && !ent.isSymbolicLink?.() && ent.name.startsWith(`.trash-${id}-`)) {
+            const staleTrash = path.join(parent, ent.name);
+            clearReadOnlyRecursive(staleTrash, staleTrash);
+            try { fs.rmSync(staleTrash, { recursive: true, force: true }); } catch {}
+          }
+        }
+      } catch {}
+    }
+  }
+  if (targetDirs.length === 0) return { ok: true, id, removed: false, verifiedRemoved: true, freedBytes: 0, targetDir: null, remainingDirs: [] };
   let freedBytes = 0;
   let lastError = null;
   const remainingDirs = [];
   for (const dir of targetDirs) {
     const before = calcDirSizeSafe(dir, dir);
     try { rmFn(dir, { recursive: true, force: true }); } catch (err) { lastError = err; }
+    if (fs.existsSync(dir) && !opts.rmSyncImpl) {
+      clearReadOnlyRecursive(dir, dir);
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch (err) { lastError = err; }
+    }
+    if (fs.existsSync(dir) && !opts.rmSyncImpl) {
+      const trashDir = path.join(path.dirname(dir), `.trash-${id}-${process.pid}-${crypto.randomBytes(4).toString('hex')}`);
+      try {
+        fs.renameSync(dir, trashDir);
+        clearReadOnlyRecursive(trashDir, trashDir);
+        try { fs.rmSync(trashDir, { recursive: true, force: true }); } catch (err) { lastError = err; }
+        if (fs.existsSync(trashDir)) {
+          try { fs.renameSync(trashDir, dir); } catch {}
+        }
+      } catch (err) {
+        lastError = err;
+      }
+    }
     if (fs.existsSync(dir)) remainingDirs.push(dir);
     else freedBytes += before;
   }
@@ -505,7 +556,7 @@ function finalizeUninstallSyncOrTail(id, opts, rmRes, runtimeStopped, windowsCle
 async function finishUninstallAsync(id, opts, initialRm, runtimeStopped, windowsCleaned) {
   let rmRes = initialRm;
   let totalFreedBytes = initialRm.freedBytes || 0;
-  const delays = Array.isArray(opts.retryDelaysMs) ? opts.retryDelaysMs : [120, 280, 600];
+  const delays = Array.isArray(opts.retryDelaysMs) ? opts.retryDelaysMs : [150, 300, 500, 700, 850];
   for (const ms of delays) {
     if (rmRes.ok) break;
     const waitMs = Math.max(0, Number(ms) || 0);

@@ -241,15 +241,15 @@ export function createWeSceneRpcHelper(deps) {
     return prepareSceneProps(idStr, projectJsonPath, { lang, ...extra });
   }
 
-  async function stopLiveBridgeClean({ closeWeWindow = true, standby = false, reason = 'switch-away' } = {}) {
-    const hadActive = Boolean(getLiveSceneState?.() || wgcRunner?.getActiveBridge?.() || wgcRunner?.getState?.()?.starting);
+  async function stopLiveBridgeClean({ closeWeWindow = true, forceCloseWeWindow = false, weExe = '', standby = false, reason = 'switch-away' } = {}) {
+    const hadActive = Boolean(getLiveSceneState?.() || wgcRunner?.getActiveBridge?.() || wgcRunner?.getState?.()?.starting || forceCloseWeWindow);
     try { clearLiveSlotState?.(); } catch {}
     if (!hadActive) return;
-    if (standby && wgcRunner && typeof wgcRunner.enterWarmStandby === 'function') {
+    if (standby && !forceCloseWeWindow && wgcRunner && typeof wgcRunner.enterWarmStandby === 'function') {
       try { await wgcRunner.enterWarmStandby({ standbyMs: 45000, reason }); return; } catch {}
     }
     if (wgcRunner && typeof wgcRunner.stopLiveBridge === 'function') {
-      try { await wgcRunner.stopLiveBridge({ closeWeWindow, reason }); } catch {}
+      try { await wgcRunner.stopLiveBridge({ closeWeWindow, forceCloseWeWindow, weExe, reason }); } catch {}
     }
   }
 

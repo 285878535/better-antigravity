@@ -74,7 +74,7 @@ export function createWallpaperService(opts = {}) {
   });
   let liveSceneState = null;
   const wgcRunner = opts.wgcRunner || createWgcRunner({
-    rootDir: opts.rootDir, baseDir, dlcDir, weBridge,
+    rootDir: opts.rootDir, baseDir, sidecarDataDir: opts.sidecarDataDir, dlcDir, weBridge,
     ...(opts.wgcBridgeExe ? { wgcBridgeExe: opts.wgcBridgeExe } : {}),
     ...(opts.spawnImpl ? { spawnImpl: opts.spawnImpl } : {}),
     ...(opts.execFileImpl ? { execFileImpl: opts.execFileImpl } : {}),
@@ -110,17 +110,17 @@ export function createWallpaperService(opts = {}) {
     ...(typeof st.encoderBackend === 'string' && st.encoderBackend ? { encoderBackend: st.encoderBackend } : {}),
     ...(typeof st.borderDisabled === 'boolean' ? { borderDisabled: st.borderDisabled } : {}),
   });
-  const stopLiveSceneIfActive = async ({ closeWeWindow = true, standby = false, reason = 'switch-away' } = {}) => {
+  const stopLiveSceneIfActive = async ({ closeWeWindow = true, forceCloseWeWindow = false, weExe = '', standby = false, reason = 'switch-away' } = {}) => {
     const st = wgcRunner?.getState?.();
-    const hadLive = Boolean(liveSceneState || wgcRunner?.getActiveBridge?.() || st?.starting || st?.baking);
+    const hadLive = Boolean(liveSceneState || wgcRunner?.getActiveBridge?.() || st?.starting || st?.baking || forceCloseWeWindow);
     liveSceneState = null;
     if (!hadLive) return;
-    if (standby && typeof wgcRunner?.enterWarmStandby === 'function') {
+    if (standby && !forceCloseWeWindow && typeof wgcRunner?.enterWarmStandby === 'function') {
       await wgcRunner.enterWarmStandby({ standbyMs: 45000, reason }).catch(() => {});
       return;
     }
     if (typeof wgcRunner?.stopLiveBridge === 'function') {
-      await wgcRunner.stopLiveBridge({ closeWeWindow, reason }).catch(() => {});
+      await wgcRunner.stopLiveBridge({ closeWeWindow, forceCloseWeWindow, weExe, reason }).catch(() => {});
     }
   };
   let config = readConfigFileSync(configPath);

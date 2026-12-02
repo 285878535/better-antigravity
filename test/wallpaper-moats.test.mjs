@@ -1311,7 +1311,11 @@ test('wave-k1-perf: redundant conv-glow yield, CSSOM budget reduction, safe cont
   focused = true;
   env.sandbox.dispatchEvent?.({ type: 'focus' });
 
+  let hudDestroyed = 0;
+  env.sandbox.__agPrismWallpaperHud = { destroy() { hudDestroyed += 1; } };
   client.destroy();
+  assert.equal(hudDestroyed, 1, 'destroy() must destroy mounted HUD');
+  assert.equal(env.sandbox.__agPrismWallpaperHud, null, 'destroy() must clear __agPrismWallpaperHud stale reference');
   assert.equal(env.html.getAttribute('data-ag-wp-mica'), null, 'destroy() must remove data-ag-wp-mica');
   assert.equal(topEl.style.getPropertyValue('--ag-wp-mica-top'), '', 'destroy() must clear --ag-wp-mica-* on shell nodes');
   assert.equal(readEl.style.getPropertyValue('--ag-wp-mica-read'), '');

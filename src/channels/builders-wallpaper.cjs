@@ -213,6 +213,8 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         });
       } catch {}
       try { (window.__agPrismWallpaperHud || globalThis.__agPrismWallpaperHud)?.destroy?.(); } catch {}
+      try { window.__agPrismWallpaperHud = null; } catch {}
+      try { globalThis.__agPrismWallpaperHud = null; } catch {}
       try { (window.__agPrismWallpaper || globalThis.__agPrismWallpaper)?.destroy?.(); } catch {}
       try { (window.__agPrismWallpaperBridge || globalThis.__agPrismWallpaperBridge)?.dispose?.(); } catch {}
       [

@@ -195,7 +195,7 @@ test('Schema v4: 5 个高级策展开关默认全 true 且支持单开关持久�
 test('mediaRecipes 防原型污染并按 updatedAt 自动 LRU 淘汰至最多 64 条', async () => {
   const tmpDir = mkTempDir('prism-wp-lru-');
   const configPath = path.join(tmpDir, 'obsidian-prism-wallpaper.json');
-  const svc = createWallpaperService({ configPath });
+  const svc = createWallpaperService({ configPath, baseDir: tmpDir, dlcDir: path.join(tmpDir, 'dlc') });
   try {
     const protoPayload = JSON.parse(
       '{"__proto__":{"polluted":true,"stage":"aperture"},"constructor":{"polluted":true},"prototype":{"polluted":true}}'
@@ -249,7 +249,7 @@ test('切换壁纸时：已存 customized 配方自动回填，全新未调校�
   fs.writeFileSync(wallA, makePngBytes());
   fs.writeFileSync(wallB, makePngBytes());
 
-  const svc = createWallpaperService({ configPath });
+  const svc = createWallpaperService({ configPath, baseDir: tmpDir, dlcDir: path.join(tmpDir, 'dlc') });
   try {
     // 先切到 wallA 并保存专属调校配方
     const firstSwitch = await svc.handleRpc('save-config', {
@@ -521,7 +521,7 @@ test('Steam 431960 连接器：VDF 解析、authorize-steam、scan-steam（越�
   const localPng = path.join(tmpDir, 'local-recent.png');
   fs.writeFileSync(localPng, makePngBytes());
 
-  const svc = createWallpaperService({ configPath });
+  const svc = createWallpaperService({ configPath, baseDir: tmpDir, dlcDir: path.join(tmpDir, 'dlc') });
   try {
     const preScan = await svc.handleRpc('scan-steam');
     assert.equal(preScan.ok, false);
@@ -624,7 +624,7 @@ test('WallpaperStudioServer: 127.0.0.1 绑定、废弃静态路由404+API安全C
   fs.writeFileSync(path.join(itemDir, 'project.json'), JSON.stringify({ title: 'Thumb Item', type: 'scene', preview: 'preview.png' }));
   fs.writeFileSync(path.join(itemDir, 'preview.png'), thumbBuf);
 
-  const svc = createWallpaperService({ configPath });
+  const svc = createWallpaperService({ configPath, baseDir: tmpDir, dlcDir: path.join(tmpDir, 'dlc') });
   await svc.handleRpc('save-config', { enabled: true, slot: 'dark', mediaPath: recentPng });
   await svc.handleRpc('authorize-steam', { path: workshopRoot });
   await svc.handleRpc('scan-steam');
@@ -1013,7 +1013,7 @@ test('Ch7 L0/L1/L2 构建器：L0 <= 65,536 B，L1 与 L2 各自独立产出合�
 test('executeWallpaperRpc: get-state 补充 activeTheme/activeSkin 且 mutating action 自动广播窗口', async () => {
   const tmpDir = mkTempDir('prism-wp-execrpc-');
   const configPath = path.join(tmpDir, 'obsidian-prism-wallpaper.json');
-  const svc = createWallpaperService({ configPath });
+  const svc = createWallpaperService({ configPath, baseDir: tmpDir, dlcDir: path.join(tmpDir, 'dlc') });
   const selfEntry = createTrustedMockEntry({ id: 'win-a', contextId: 1, runtimeMounted: true });
   const peerEntry = createTrustedMockEntry({ id: 'win-b', contextId: 2, runtimeMounted: true });
   const sessions = new Map([
@@ -1064,7 +1064,7 @@ test('media-stream: 允许本地回环跨协议 Origin (https://127.0.0.1:5227) 
   const mp4Buf = makeMp4Bytes(128);
   fs.writeFileSync(mp4Path, mp4Buf);
 
-  const svc = createWallpaperService({ configPath });
+  const svc = createWallpaperService({ configPath, baseDir: tmpDir, dlcDir: path.join(tmpDir, 'dlc') });
   try {
     const saved = await svc.handleRpc('save-config', { enabled: true, slot: 'dark', mediaPath: mp4Path });
     assert.equal(saved.ok, true);
@@ -1216,7 +1216,7 @@ test('WallpaperStudioServer: /masters/* 白名单路由 200 + CORP + ACAO + Sec-
 test('get-state 与 get-config 透出 studioBaseUrl 与 masterAssets["daylight-blinds"]', async () => {
   const tmpDir = mkTempDir('prism-wp-master-meta-');
   const configPath = path.join(tmpDir, 'obsidian-prism-wallpaper.json');
-  const svc = createWallpaperService({ configPath });
+  const svc = createWallpaperService({ configPath, baseDir: tmpDir, dlcDir: path.join(tmpDir, 'dlc') });
   const rpc = new RpcDispatcher({
     getCdp: () => ({ readConfig: () => ({ theme: 'light', skin: 'prism-crystal' }) }),
     sessionRegistry: { sessions: new Map() },
@@ -1321,7 +1321,7 @@ test('伴生 .fg.png/.depth.png 安全探测（魔数/8MiB/符号链接）与 /w
   }
 
   // 5) Stream auth on /wallpaper/<token>/<rev>/fg & /depth
-  const svc = createWallpaperService({ configPath });
+  const svc = createWallpaperService({ configPath, baseDir: tmpDir, dlcDir: path.join(tmpDir, 'dlc') });
   try {
     const saved = await svc.handleRpc('save-config', { enabled: true, slot: 'dark', mediaPath: heroPath });
     assert.equal(saved.ok, true);
@@ -1501,7 +1501,7 @@ test('savePatch: 显式 slots.source 不被遗留 mediaPath 覆写、enabled:fal
   fs.writeFileSync(darkB, makePngBytes(28));
   fs.writeFileSync(lightDead, makePngBytes(24));
 
-  const svc = createWallpaperService({ configPath });
+  const svc = createWallpaperService({ configPath, baseDir: tmpDir, dlcDir: path.join(tmpDir, 'dlc') });
   try {
     // 1) 显式传 slots.dark.source = builtin(liquid-mica) 且附带旧顶层 mediaPath 时，不得覆写槽位且顶层 mediaPath 自动清空
     const seeded = await svc.handleRpc('save-config', {
@@ -1630,7 +1630,7 @@ test('WallpaperStudioServer: /masters/* 无 Origin 恒带 Vary/ACAO 与 cross-si
 test('WallpaperStudioServer: clientSessionId + clientMutationSeq 乱序拦截迟到 select-steam(autoEnable:true) 防关闭回弹', async () => {
   const tmpDir = mkTempDir('prism-wp-mutation-seq-');
   const configPath = path.join(tmpDir, 'obsidian-prism-wallpaper.json');
-  const svc = createWallpaperService({ configPath });
+  const svc = createWallpaperService({ configPath, baseDir: tmpDir, dlcDir: path.join(tmpDir, 'dlc') });
   const rpcCalls = [];
   const token = 'mutation-seq-tok';
   const srv = new WallpaperStudioServer({
@@ -1722,7 +1722,7 @@ test('WallpaperStudioServer: daemon-* Origin OPTIONS 预检 204（ACAO/Vary/Allo
   fs.writeFileSync(path.join(itemDir, 'project.json'), JSON.stringify({ title: 'Thumb Check', type: 'scene', preview: 'preview.png' }));
   fs.writeFileSync(path.join(itemDir, 'preview.png'), steamThumbBuf);
 
-  const svc = createWallpaperService({ configPath });
+  const svc = createWallpaperService({ configPath, baseDir: tmpDir, dlcDir: path.join(tmpDir, 'dlc') });
   await svc.handleRpc('save-config', { enabled: true, slot: 'dark', mediaPath: recentPng });
   await svc.handleRpc('authorize-steam', { path: workshopRoot });
   await svc.handleRpc('scan-steam');
@@ -1802,7 +1802,7 @@ test('WallpaperService: _writeQueue 20 并发 savePatch 严格 FIFO 串行不丢
   fs.writeFileSync(mediaA, bufA);
   fs.writeFileSync(mediaB, bufB);
 
-  const svc = createWallpaperService({ configPath });
+  const svc = createWallpaperService({ configPath, baseDir: tmpDir, dlcDir: path.join(tmpDir, 'dlc') });
   try {
     // 1) 20 个并发 savePatch 严格 FIFO 串行，最终落盘与状态不丢失第 20 次写入
     const seed = await svc.handleRpc('save-config', { enabled: true, slot: 'dark', mediaPath: mediaA });
@@ -2052,7 +2052,7 @@ test('dispatchWallpaperUiCommand(target=settings) 优先打开 Prism Dock wallpa
 test('Phase 1: POST /api/wallpaper set-theme 与 GET /api/wallpaper/state 返回 themeOverride/hostTheme', async () => {
   const tmpDir = mkTempDir('prism-wp-p1-theme-http-');
   const configPath = path.join(tmpDir, 'obsidian-prism-wallpaper.json');
-  const svc = createWallpaperService({ configPath });
+  const svc = createWallpaperService({ configPath, baseDir: tmpDir, dlcDir: path.join(tmpDir, 'dlc') });
 
   const cfgState = { theme: 'dark', skin: 'prism-obsidian', themeOverride: 'auto' };
   const entry = createTrustedMockEntry({ id: 'win-p1-theme', contextId: 101, runtimeMounted: true });
@@ -2170,7 +2170,7 @@ test('P0-1: WallpaperStudioServer 自举监听后 get-state 返回 diagnostics.s
   await seedSvc.dispose();
 
   // Simulate daemon restart: fresh createWallpaperService with empty in-memory steamCache & enabled=false
-  const svc = createWallpaperService({ configPath });
+  const svc = createWallpaperService({ configPath, baseDir: tmpDir, dlcDir: path.join(tmpDir, 'dlc') });
   const rpc = new RpcDispatcher({
     getCdp: () => ({ readConfig: () => ({ theme: 'dark', skin: 'prism-obsidian' }) }),
     sessionRegistry: { sessions: new Map() },

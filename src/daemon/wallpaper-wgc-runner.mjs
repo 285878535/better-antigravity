@@ -38,14 +38,16 @@ const DEFAULT_READY_TIMEOUT_MS = 25000, DEFAULT_WAIT_WINDOW_MS = 18000, DEFAULT_
 const DEFAULT_STOP_GRACE_MS = 600, DEFAULT_STANDBY_MS = 45000;
 
 /** 解析 WGC 伴生采集桥二进制绝对路径。 */
-export function resolveWgcBridgeExePath({ rootDir, baseDir, dlcDir, wgcBridgeExe, homeDir } = {}) {
+export function resolveWgcBridgeExePath({ rootDir, baseDir, sidecarDataDir, dlcDir, wgcBridgeExe, homeDir } = {}) {
   if (typeof wgcBridgeExe === 'string' && wgcBridgeExe.trim()) return path.resolve(wgcBridgeExe.trim());
   const resolvedDlcDir = typeof dlcDir === 'string' && dlcDir.trim()
     ? path.resolve(dlcDir.trim())
     : path.join(
-      typeof rootDir === 'string' && rootDir.trim()
-        ? path.resolve(rootDir.trim())
-        : (typeof baseDir === 'string' && baseDir.trim() ? path.resolve(baseDir.trim()) : getDefaultDlcBaseDir(homeDir || os.homedir())),
+      typeof sidecarDataDir === 'string' && sidecarDataDir.trim()
+        ? path.resolve(sidecarDataDir.trim())
+        : (typeof baseDir === 'string' && baseDir.trim()
+          ? path.resolve(baseDir.trim())
+          : (typeof rootDir === 'string' && rootDir.trim() ? path.resolve(rootDir.trim()) : getDefaultDlcBaseDir(homeDir || os.homedir()))),
       'dlc'
     );
   return path.join(resolvedDlcDir, 'wallpaper-scene-engine', 'bin', 'obsidian-prism-wgc-bridge.exe');
@@ -66,7 +68,7 @@ export function createWgcRunner(opts = {}) {
   const onBridgeExit = typeof opts.onBridgeExit === 'function' ? opts.onBridgeExit : null;
 
   const resolveExePath = () => resolveWgcBridgeExePath({
-    rootDir: opts.rootDir, baseDir: opts.baseDir, dlcDir: opts.dlcDir, wgcBridgeExe: opts.wgcBridgeExe, homeDir: opts.homeDir,
+    rootDir: opts.rootDir, baseDir: opts.baseDir, sidecarDataDir: opts.sidecarDataDir, dlcDir: opts.dlcDir, wgcBridgeExe: opts.wgcBridgeExe, homeDir: opts.homeDir,
   });
 
   let opQueue = Promise.resolve(), sessionEpoch = 0, switchSeq = 0, coldStartSeq = 0, activeBridge = null;
@@ -193,7 +195,7 @@ export function createWgcRunner(opts = {}) {
     defaultTimeoutMs: opts.bakeTimeoutMs,
   });
 
-  async function _stopUnlocked({ closeWeWindow = true, forceCloseWeWindow = false } = {}) {
+  async function _stopUnlocked({ closeWeWindow = true, forceCloseWeWindow = false, weExe = '' } = {}) {
     sessionEpoch += 1;
     const prev = activeBridge; activeBridge = null; resetToIdleState();
     if (prev && !prev.exited) {
@@ -207,9 +209,10 @@ export function createWgcRunner(opts = {}) {
     const shouldCloseWe = closeWeWindow !== false && (Boolean(prev) || forceCloseWeWindow === true);
     if (shouldCloseWe) {
       const title = prev?.windowTitle || defaultTitle;
-      await closeWeSceneWindowSafe(title, prev?.weExe || '', prev, { force: forceCloseWeWindow });
+      const resolvedWeExe = prev?.weExe || trimStr(weExe);
+      await closeWeSceneWindowSafe(title, resolvedWeExe, prev, { force: forceCloseWeWindow });
       removeSceneWindow(title, sceneLedgerOptions);
-      await cleanupAllSceneWindows({ keepTitle: '', weExe: prev?.weExe || '', ...sceneLedgerOptions }).catch(() => {});
+      await cleanupAllSceneWindows({ keepTitle: '', weExe: resolvedWeExe, ...sceneLedgerOptions }).catch(() => {});
     }
     return { ok: true, stopped: Boolean(prev), closedWeWindow: shouldCloseWe, state: runnerState };
   }
@@ -297,7 +300,7 @@ export function createWgcRunner(opts = {}) {
             return failS('we_open_failed', String(err?.message || err));
           }
         }
-        const ackTimeoutMs = clampInt(params.switchAckTimeoutMs, 200, 15000, 4500);
+        const ackTimeoutMs = clampInt(params.switchAckTimeoutMs, 200, 15000, 6500);
         const ackPromise = waitSwitchAck(bridge, switchSeq, ackTimeoutMs);
         const rebindOk = await sendBridgeControl(bridge, { type: 'rebind', switchSeq, workshopId: id, previewUrl: bridge.previewUrl, windowTitle: safeTitle });
         if (!rebindOk) {
@@ -497,7 +500,7 @@ export function createWgcRunner(opts = {}) {
     });
   }
 
-  function stopLiveBridge({ closeWeWindow = true, forceCloseWeWindow = false } = {}) {
+  function stopLiveBridge({ closeWeWindow = true, forceCloseWeWindow = false, weExe = '' } = {}) {
     clearStandbyTimer(); clearPropRetryTimers();
     sessionEpoch += 1;
     if (activeStartOp) activeStartOp.cancel('stopped');
@@ -505,7 +508,7 @@ export function createWgcRunner(opts = {}) {
     if (!activeBridge && !activeStartOp && forceCloseWeWindow !== true) {
       resetToIdleState(); return Promise.resolve({ ok: true, stopped: false, closedWeWindow: false, state: runnerState });
     }
-    return runSerialized(() => _stopUnlocked({ closeWeWindow, forceCloseWeWindow }));
+    return runSerialized(() => _stopUnlocked({ closeWeWindow, forceCloseWeWindow, weExe }));
   }
 
   function getActiveBridge() {

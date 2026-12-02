@@ -565,6 +565,8 @@
       if (destroyed) return;
       destroyed = true; subs.clear(); qCmds.length = 0;
       try { (win.__agPrismWallpaperHud || G.__agPrismWallpaperHud)?.destroy?.(); } catch {}
+      try { if (win && '__agPrismWallpaperHud' in win) win.__agPrismWallpaperHud = null; } catch {}
+      try { if ('__agPrismWallpaperHud' in G) G.__agPrismWallpaperHud = null; } catch {}
       if (l1) { l1.destroy(); l1 = null; }
       unmountL0(true); bridge.dispose();
     }

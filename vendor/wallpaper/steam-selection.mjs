@@ -31,6 +31,7 @@ export function createSteamSelectionService(deps = {}) {
       });
       const common = { steamId: id, slot: slotKey, sceneSelected: true, propsHash, hasProperties: Boolean(info.hasProperties) };
       const runner = getWgcRunner();
+      let fallbackReason = '';
       if (!payload.preferBaked && runner) {
         const ready = Boolean((envInfo?.supported !== false && (envInfo?.wgcAvailable || runner.isWgcBridgeReady?.()))
           || (runner.isWgcBridgeReady?.() && deps.hasInjectedWgcRunner()));
@@ -57,7 +58,7 @@ export function createSteamSelectionService(deps = {}) {
             return { ok: false, code: 'wgc_start_exception', error: message };
           });
           if (epoch !== getSwitchEpoch()) {
-            await runner.stopLiveBridge?.({ closeWeWindow: true, standby: false, reason: 'superseded' }).catch(() => {});
+            await runner.stopLiveBridge?.({ closeWeWindow: true, forceCloseWeWindow: true, weExe: envInfo?.weExe || '', standby: false, reason: 'superseded' }).catch(() => {});
             return superseded();
           }
           if (liveResult?.ok) {
@@ -70,14 +71,21 @@ export function createSteamSelectionService(deps = {}) {
                 sceneId: id, bakedScene: false, scenePendingBake: false,
               } } },
             }, { rotateOnPathChange: true, activeTheme: hostTheme || slotKey, keepLiveScene: true });
-            if (!saved?.ok) { await stopLiveScene({ closeWeWindow: true }); return saved; }
+            if (!saved?.ok) { await stopLiveScene({ closeWeWindow: true, forceCloseWeWindow: true, weExe: envInfo?.weExe || '' }); return saved; }
             return { ...saved, ...common, bakedScene: false, needsBake: false, engineMode: 'live-wgc', liveScene, previewPath: info.preview?.realPath || '' };
           }
+          fallbackReason = liveResult?.code || 'wgc-rebind-fallback';
           log?.(`[wallpaper] live-wgc fallback to baked-loop for ${id}: code=${liveResult?.code || 'unknown'} error=${liveResult?.error || 'unknown'}`);
         }
       }
-      if (willEnable || getLiveSceneState()?.slot === slotKey) {
-        await stopLiveScene({ closeWeWindow: true, standby: false, reason: 'select-other' });
+      if (willEnable || getLiveSceneState()?.slot === slotKey || fallbackReason) {
+        await stopLiveScene({
+          closeWeWindow: true,
+          forceCloseWeWindow: Boolean(fallbackReason),
+          weExe: envInfo?.weExe || '',
+          standby: false,
+          reason: fallbackReason || 'select-other',
+        });
       }
       if (cacheHit) {
         const saved = await savePatchUnlocked(deps.bakedSlotPatch(slotKey, id, cacheHit.realPath, payload.autoEnable !== false), {
