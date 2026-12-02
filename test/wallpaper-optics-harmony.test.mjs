@@ -697,11 +697,11 @@ test('prism-rim-canvas: unified dark 4-color jewel prism + 120fps ceiling + non-
   });
   try {
     ctl.mountNewBoxes();
-    // 1) Dark wallpaper: 4-color jewel prism (.98 specular -> .10/.34/.60/.85 stops) + 0.88 reflection alpha
+    // 1) Dark wallpaper: 4-color jewel prism (.98 specular -> .10/.34/.60/.85 stops) + 0.52 reflection alpha
     ctl.onPointerMove({ clientX: 260, clientY: 750, target: reflCard });
     while (rafs.length) rafs.shift()(now += 16);
     const darkReflStroke = ops.find((o) => o[0] === 'stroke');
-    assert.ok(darkReflStroke && Math.abs(darkReflStroke[2] - 0.88) < 0.002, `Dark reflect alpha must lift to 0.88 (got ${darkReflStroke?.[2]})`);
+    assert.ok(darkReflStroke && Math.abs(darkReflStroke[2] - 0.52) < 0.002, `Dark reflect alpha must stay restrained at 0.52 (got ${darkReflStroke?.[2]})`);
     const darkRad = ops.find((o) => o[0] === 'radial');
     assert.ok(darkRad && darkRad[2][0][1] === 'rgba(255,255,255,.98)', 'Dark jewel prism must open with crisp rgba(255,255,255,.98) glint');
     assert.deepEqual(

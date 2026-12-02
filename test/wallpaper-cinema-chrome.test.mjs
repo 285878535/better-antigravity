@@ -275,9 +275,30 @@ test('4. Hover preview card, + button, model selector, 10Ne keycap, Extra High &
     SURFACE_CSS_RULES.some((r) => r.includes('.ces-knob') && r.includes('var(--ag-g0r)')),
     'Bottom Reasoning Effort slider knob halo must resonate with breakout glow --ag-g0r'
   );
+  assert.equal(
+    SURFACE_CSS_RULES.some((r) =>
+      /(?:\.surface-composer-card|queued-messages-card|side-question-panel|side-question-card|interaction-takeover-card)/.test(r) &&
+      r.includes('::after')
+    ),
+    false,
+    'Wave S: SURFACE_CSS_RULES must have NO static 4-color ::after rim on composer/queued/ask/takeover cards'
+  );
+  const surfaceD4Rule = SURFACE_CSS_RULES.find((r) =>
+    r.includes('.surface-composer-card,[data-testid="subagent-tab-composer"]>div.rounded-xl') &&
+    r.includes('[data-testid="queued-messages-card"]')
+  );
+  assert.ok(surfaceD4Rule, 'Wave S: WP_TINT_D4 rule must cover main/subagent composers and queued/ask/takeover cards');
   assert.ok(
-    SURFACE_CSS_RULES.some((r) => r.includes('.surface-composer-card') && r.includes(')::after{') && r.includes('var(--ag-g3r)')),
-    'Main/subagent composer & ask cards must carry static 1px 4-color breakout glow refraction hairline'
+    surfaceD4Rule.includes('border-color:rgba(var(--ag-p0r),.34)!important;box-shadow:inset 0 1px 0 #ffffff29,inset 0 0 0 1px rgba(var(--ag-p0r),.10),0 10px 28px -12px #0000005c!important;'),
+    'Wave S: idle main & subagent composers must use subtle --ag-p0r (.34) border and crystal top refraction'
+  );
+  assert.ok(
+    surfaceD4Rule.includes('&:focus-within{border-color:rgba(var(--ag-p0r),.48)!important;box-shadow:inset 0 1px 0 #ffffff3d,inset 0 0 0 1px rgba(var(--ag-p0r),.16),0 10px 32px -12px rgba(var(--ag-g0r),.34),0 4px 20px -8px rgba(var(--ag-g2r),.24)!important}'),
+    'Wave S: focused composers must lift --ag-p0r border to .48 with restrained breakout glow shadow'
+  );
+  assert.ok(
+    surfaceD4Rule.includes('border-color:rgba(var(--ag-p0r),.22)!important;box-shadow:inset 0 1px 0 #ffffff1a,0 10px 26px -12px #0000006b!important'),
+    'Wave S: queued/ask/takeover cards must use lighter --ag-p0r (.22) border and soft top edge'
   );
   assert.ok(
     SURFACE_CSS_RULES.some((r) => r.includes('#ag-prism-periodic-picker-root[data-in-flow="0"] .ag-pp2d-shell') && r.includes('backdrop-filter:blur(18px)')),
