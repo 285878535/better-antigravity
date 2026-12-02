@@ -142,6 +142,14 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
   };
 
   const M_KEYS = 'input,output,cacheRead,cacheWrite,total,calls'.split(',');
+  const M_RATES = '4[-_\\s.]*(?:argon|carbon),4,20,.2,4;4[-_\\s.]*neon,3,15,.15,3;4[-_\\s.]*hydrogen,1.5,7.5,.075,1.5;gemini[-_\\s.]*4,3,15,.15,3;3.*flash[-_\\s.]*lite,.3,2.5,.03,.3;3.*flash,.75,3.75,.075,.75;gemini[-_\\s.]*3,2,12,.2,2;2\\.5[-_\\s.]*pro,1.25,10,.125,1.25;flash[-_\\s.]*lite,.1,.4,.025,.1;gemini.*flash,.3,2.5,.075,.3;gemini,1.25,10,.125,1.25;opus[-_\\s.]*4\\.[5-9],5,25,.5,6.25;opus,15,75,1.5,18.75;sonnet,3,15,.3,3.75;haiku[-_\\s.]*4,1,5,.1,1.25;haiku,.8,4,.08,1;gpt[-_\\s.]*5.*mini,.25,2,.025,.25;gpt[-_\\s.]*5,1.25,10,.125,1.25;o[34][-_\\s.]*mini,1.1,4.4,.275,1.1;\\bo3\\b,2,8,.5,2;gpt[-_\\s.]*4.*mini,.4,1.6,.1,.4;gpt[-_\\s.]*4,2.5,10,1.25,2.5;deepseek.*(?:r1|reason),.55,2.19,.14,.55;deepseek,.27,1.1,.07,.27'.split(';').map((s) => { const a = s.split(','); return [new RegExp(a[0], 'i'), +a[1], +a[2], +a[3], +a[4]]; });
+  const estModelCost = (m) => {
+    const h = m?.id && M_RATES.find((r) => r[0].test(S(m.id)));
+    if (!h) return null;
+    const i0 = toNum(m.input), o0 = toNum(m.output), cr = toNum(m.cacheRead), cw = toNum(m.cacheWrite), tot = toNum(m.tokens ?? m.total);
+    return i0 + o0 + cr + cw > 0 ? (i0 * h[1] + o0 * h[2] + cr * h[3] + cw * h[4]) / 1e6 : tot > 0 ? (tot * h[1]) / 1e6 : 0;
+  };
+  const fmtUsd = (v, ex) => { const n = toNum(v); return !(n > 0) ? '' : n < 0.01 ? '<$0.01' : ex || n < 10 ? '$' + n.toFixed(2) : n < 1000 ? '$' + n.toFixed(1) : '$' + rd(n).toLocaleString('en-US'); };
   const mkMod = () => Object.fromEntries(M_KEYS.map((k) => [k, 0]));
   const mkDay = () => ({ ...mkMod(), hours: new Array(24).fill(0), models: {} });
   const addHrs = (t, s) => {
@@ -149,7 +157,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     else if (s) for (const k in s) { const h = +k; if (h >= 0 && h < 24) t[h] += toNum(s[k]); }
   };
 
-  const hGrid = (dayTotalsMap, nowDate) => {
+  const hGrid = (dayTotalsMap, nowDate, dayCostMap) => {
     const today = nowDate ? new Date(nowDate.getTime()) : new Date();
     today.setHours(0, 0, 0, 0);
     const start = new Date(today);
@@ -158,9 +166,9 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
     const cells = [];
     let peak = 0;
     for (const cur = new Date(start); cur <= today; cur.setDate(cur.getDate() + 1)) {
-      const key = hDayK(cur), tokens = toNum(dayTotalsMap[key]);
+      const key = hDayK(cur), tokens = toNum(dayTotalsMap[key]), costUsd = dayCostMap ? toNum(dayCostMap[key]) : 0;
       if (tokens > peak) peak = tokens;
-      cells.push({ date: key, tokens, level: 0 });
+      cells.push({ date: key, tokens, costUsd, level: 0 });
     }
     for (const c of cells) if (c.tokens > 0 && peak > 0) c.level = mx(1, mn(5, M.ceil((c.tokens / peak) * 5)));
     return { cells, peak };
@@ -282,7 +290,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
 
       let totT = 0, mT = 0, subT = 0, totC = 0, totIn = 0, totCR = 0, hasA = false;
       const cc = [0, 0, 0, 0], sets = [new Set(), new Set(), new Set(), new Set()], actD = new Set();
-      const hrs = new Array(24).fill(0), mTot = {}, dTot = {}, dMod = {}, wsM = {};
+      const hrs = new Array(24).fill(0), mTot = {}, dTot = {}, dMod = {}, dCost = {}, wsM = {};
 
       for (let i = 0; i < list.length; i++) {
         const rec = list[i];
@@ -306,7 +314,7 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
           if (wsE && okR) { wsE.tokens += dT; if (!isS0 && (dT > 0 || dC > 0)) isC ? (!hitW && (wsE.c += cN, hitW = true)) : wsE.s.add(rid); }
           if (!okW) continue;
           dTot[dk] = (dTot[dk] || 0) + dT;
-          if (day.models) { const dm = dMod[dk] ||= {}; for (const mId in day.models) dm[mId] = (dm[mId] || 0) + toNum(day.models[mId].total); }
+          if (day.models) { const dm = dMod[dk] ||= {}; for (const mId in day.models) { const md = day.models[mId]; dm[mId] = (dm[mId] || 0) + toNum(md.total); const mc = estModelCost({ id: mId, ...md }); if (mc !== null) dCost[dk] = (dCost[dk] || 0) + mc; } }
           if (!okR) continue;
           if (dT > 0 || dC > 0) { if (dk !== '1970-01-01') actD.add(dk); if (!hitS) { hitS = true; if (isS0) bump(3); else { bump(0); if (!isA0) bump(1); } } }
           totT += dT;
@@ -327,9 +335,9 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
         }
       }
 
-      let bH = 0, hS = 0;
+      let bH = 0, hS = 0, totCost = 0, pricedM = 0;
       for (let h = 0; h < 24; h++) { hS += hrs[h]; if (hrs[h] > hrs[bH]) bH = h; }
-      const models = Object.values(mTot).map(({ s, c, ...m }) => { const inp = m.input + m.cacheRead + m.cacheWrite; return { ...m, cacheHitRate: inp > 0 ? m.cacheRead / inp : null, sessions: s.size + c }; }).sort((a, b) => b.tokens - a.tokens || b.calls - a.calls || a.id.localeCompare(b.id));
+      const models = Object.values(mTot).map(({ s, c, ...m }) => { const inp = m.input + m.cacheRead + m.cacheWrite, costUsd = estModelCost(m); if (costUsd !== null) { totCost += costUsd; pricedM += 1; } return { ...m, cacheHitRate: inp > 0 ? m.cacheRead / inp : null, sessions: s.size + c, costUsd }; }).sort((a, b) => b.tokens - a.tokens || b.calls - a.calls || a.id.localeCompare(b.id));
       const workspaces = Object.values(wsM).map((w) => ({ id: w.id, tokens: w.tokens, sessions: w.s.size + w.c })).filter((w) => w.tokens > 0 || w.sessions > 0).sort((a, b) => b.tokens - a.tokens || a.id.localeCompare(b.id));
 
       let funBook = null;
@@ -344,12 +352,15 @@ losttime|1647000|追忆似水年华|追憶似水年華|失われた時を求め�
         sessions: sets[0].size + cc[0], activeSessions: sets[1].size + cc[1], archivedSessions: sets[2].size + cc[2], hasArchived: hasA, subagentSessions: sets[3].size + cc[3],
         calls: totC, tokens: totT, mainTokens: mT, subagentTokens: subT, totalInput: totIn, cacheReadTokens: totCR,
         cacheHitRate: totIn > 0 ? totCR / totIn : null, activeDays: actD.size,
+        costUsd: pricedM > 0 ? totCost : null,
         peakHour: hS > 0 ? fmtHH(bH, zh) : null, model: models[0]?.id || null,
-        grid: hGrid(dTot, nowD), funBook, models,
+        grid: hGrid(dTot, nowD, dCost), funBook, models,
         modelDays: Object.keys(dMod).filter((dk) => dk >= cSt).sort().map((dk) => ({ date: dk, models: dMod[dk] })),
         workspaces,
       };
     },
+    estimateModelCost: estModelCost,
+    formatUsd: fmtUsd,
     homeRangeLabel: (r, l) => ((r = isS(r) ? HOME_RANGES.find((x) => x.id === r) || HOME_RANGES[0] : r) ? (r.labels && (r.labels[resolveLang(l)] ?? r.labels.en)) || r.labelEn || '' : ''),
     formatCompactTokens: (c) => { const v = toNum(c); for (const [b, u] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'k']]) { const s = rd((v / b) * 10) / 10; if (s >= 1) return s + u; } return S(rd(v)); },
     homeShortDateFormat: (l) => new Intl.DateTimeFormat(pick8('zh-CN,zh-TW,en-US,ja-JP,ko-KR,es-ES,fr-FR,de-DE,tr-TR'.split(','), l), { month: 'short', day: 'numeric' }),

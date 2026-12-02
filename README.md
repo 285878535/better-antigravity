@@ -14,7 +14,7 @@ Clear 4-tier visual hierarchy & Harness Slate theme · One-click Git branch swit
 
 <p>
   <a href="https://github.com/285878535/better-antigravity/releases"><img src="https://img.shields.io/github/v/release/285878535/better-antigravity?style=flat-square&color=3186ff&label=Release" alt="Latest Release" /></a>
-  <img src="https://img.shields.io/badge/Version-1.0.10-0f172a?style=flat-square" alt="Version 1.0.10" />
+  <img src="https://img.shields.io/badge/Version-1.0.11-0f172a?style=flat-square" alt="Version 1.0.11" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20Universal%20%7C%20Linux-1e293b?style=flat-square" alt="Platform" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-2563eb?style=flat-square" alt="License: GPL-3.0" /></a>
   <a href="./NOTICE"><img src="https://img.shields.io/badge/Attribution-Preserved%20(NOTICE)-8b5cf6?style=flat-square" alt="Attribution Preserved" /></a>

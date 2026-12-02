@@ -5,6 +5,15 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.0.11] - 2026-12-03
+
+### ✨ New Features / 新增功能
+1. **Home Studio 3D Tilt & Parallax Depth / 首页数据看板 3D 视差倾斜光效**：
+   - Adds smooth pointer-driven 3D perspective tilt, radial spotlight sheen, and multi-layer parallax depth across stat cards and heatmap intensity levels in `home-studio-panel.js` & `style.css` (automatically disabled when `motion="off"`).
+2. **Public API Cost Estimation & Redesigned KPI Cards / 公开 API 成本估算与首页 KPI 卡片升级**：
+   - Adds `estimateModelCost()` and `formatUsd()` in `usage-core.js` to calculate estimated public API spend per model, per day, and across the active range (covering Gemini 4/3/2.5, Claude Opus/Sonnet/Haiku, GPT-5/4/o3, and DeepSeek).
+   - Upgrades the Home Studio KPI grid to a 4-column layout with two-column hero cards for **Total Tokens** (with estimated cost pill & swarm split bar) and **Favorite Model** (with model color swatch, share percentage, and cost subtitle), plus daily average calls (`{n}/day`) on Messages, consecutive active-day streak (`{n}d streak`) on Active Days, cache hit progress bar, and per-day estimated cost in heatmap tooltips & model breakdown rows across all 9 locales.
+
 ## [1.0.10] - 2026-12-02
 
 ### ✨ New Features / 新增功能

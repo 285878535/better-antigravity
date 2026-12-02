@@ -77,15 +77,15 @@
     return o;
   };
   const STUDIO_FB = Object.fromEntries(
-    `zh-CN|子代理|Token|蜂群|入|出|额度偏低|余量偏紧|充裕|接下来做什么|，|？|含归档|仅当前|当前|归档|仅本地|仅统计本机已保存会话（不含云端）
-zh-TW|子代理|Token|蜂群|入|出|額度偏低|餘量偏緊|充裕|接下來做什麼|，|？|含歸檔|僅當前|當前|歸檔|僅本機|僅統計本機已儲存工作階段（不含雲端）
-en|subagents|tokens||in|out|Low Quota|Running Low|Healthy|What's up next|||All|Current|Active|Archived|Local only|Counts saved local sessions only (excludes cloud)
-ja|サブエージェント|トークン||入力|出力|残枠少|残り少なめ|余裕あり|次は何をしますか|、|？|履歴含む|現在のみ|現在|アーカイブ|ローカルのみ|ローカル保存済みセッションのみ集計（クラウド除く）
-ko|서브에이전트|토큰||입력|출력|할당량 부족|잔여량 적음|여유|다음은 무엇을 할까요|||보관 포함|현재만|현재|보관|로컬만|로컬 저장 세션만 집계 (클라우드 제외)
-es|subagentes|tokens||entr.|sal.|Cuota baja|Casi agotada|Óptima|¿Qué hacemos ahora|||Todo|Actuales|Activas|Archiv.|Solo local|Solo sesiones locales guardadas (sin nube)
-fr|sous-agents|tokens||entr.|sort.|Quota bas|Presque épuisé|Optimal|Que faisons-nous ensuite|| ?|Tout|Actuelles|Actives|Archiv.|Local|Sessions locales enregistrées uniquement (hors cloud)
-de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als Nächstes an|||Alle|Aktuell|Aktiv|Archiv.|Nur lokal|Nur lokal gespeicherte Sitzungen (ohne Cloud)
-tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne var|||Tümü|Güncel|Aktif|Arşiv|Yalnızca yerel|Yalnızca yerel kayıtlı oturumlar (bulut hariç)`.split('\n').map((s) => { const a = s.split('|'); return [a[0], [a[1], a[2], a[3] || 'Swarm', a[4], a[5], a[6], a[7], a[8], a[9], a[10] || ', ', a[11] || '?', ...a.slice(12)]]; })
+    `zh-CN|子代理|Token|蜂群|入|出|额度偏低|余量偏紧|充裕|接下来做什么|，|？|含归档|仅当前|当前|归档|仅本地|仅统计本机已保存会话（不含云端）|按公开 API 单价估算|日均 {n}|连续 {n} 天
+zh-TW|子代理|Token|蜂群|入|出|額度偏低|餘量偏緊|充裕|接下來做什麼|，|？|含歸檔|僅當前|當前|歸檔|僅本機|僅統計本機已儲存工作階段（不含雲端）|按公開 API 單價估算|日均 {n}|連續 {n} 天
+en|subagents|tokens||in|out|Low Quota|Running Low|Healthy|What's up next|||All|Current|Active|Archived|Local only|Counts saved local sessions only (excludes cloud)|Est. at public API rates|{n}/day|{n}d streak
+ja|サブエージェント|トークン||入力|出力|残枠少|残り少なめ|余裕あり|次は何をしますか|、|？|履歴含む|現在のみ|現在|アーカイブ|ローカルのみ|ローカル保存済みセッションのみ集計（クラウド除く）|公開API単価換算|日平均 {n}|{n}日連続
+ko|서브에이전트|토큰||입력|출력|할당량 부족|잔여량 적음|여유|다음은 무엇을 할까요|||보관 포함|현재만|현재|보관|로컬만|로컬 저장 세션만 집계 (클라우드 제외)|공개 API 단가 기준 추정|일평균 {n}|{n}일 연속
+es|subagentes|tokens||entr.|sal.|Cuota baja|Casi agotada|Óptima|¿Qué hacemos ahora|||Todo|Actuales|Activas|Archiv.|Solo local|Solo sesiones locales guardadas (sin nube)|Est. a tarifas API públicas|{n}/día|Racha {n}d
+fr|sous-agents|tokens||entr.|sort.|Quota bas|Presque épuisé|Optimal|Que faisons-nous ensuite|| ?|Tout|Actuelles|Actives|Archiv.|Local|Sessions locales enregistrées uniquement (hors cloud)|Est. aux tarifs API publics|{n}/j|Série {n}j
+de|Subagenten|Token||Ein|Aus|Wenig Kontingent|Wird knapp|Reichlich|Was steht als Nächstes an|||Alle|Aktuell|Aktiv|Archiv.|Nur lokal|Nur lokal gespeicherte Sitzungen (ohne Cloud)|Geschätzt nach API-Preisen|{n}/Tag|{n}T Serie
+tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne var|||Tümü|Güncel|Aktif|Arşiv|Yalnızca yerel|Yalnızca yerel kayıtlı oturumlar (bulut hariç)|Genel API fiyatlarına göre tahmini|{n}/gün|{n}g seri`.split('\n').map((s) => { const a = s.split('|'); return [a[0], [a[1], a[2], a[3] || 'Swarm', a[4], a[5], a[6], a[7], a[8], a[9], a[10] || ', ', a[11] || '?', ...a.slice(12)]]; })
   );
   const normStudioLang = (l) => {
     const c = G.__agCsI18nCore?.normalizeLanguage;
@@ -475,7 +475,48 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
       if (isFn(G.requestAnimationFrame)) heatTipRaf ||= G.requestAnimationFrame(flushHeatTip);
       else flushHeatTip();
     };
-    const parkPanelSeat = () => { hideHeatTip(); panelSeat?.parentElement?.removeChild(panelSeat); };
+    let panelTiltRect = null, panelTiltRaf = 0, panelTiltX = 0, panelTiltY = 0;
+    const resetPanelTilt = () => {
+      panelTiltRect = null;
+      if (panelTiltRaf && isFn(G.cancelAnimationFrame)) panelTiltRaf = (G.cancelAnimationFrame(panelTiltRaf), 0);
+      if (panelEl) {
+        panelEl.removeAttribute('data-tilt');
+        if (panelEl.style?.setProperty) {
+          panelEl.style.setProperty('--ag-panel-rx', '0deg');
+          panelEl.style.setProperty('--ag-panel-ry', '0deg');
+          panelEl.style.setProperty('--ag-panel-nx', '0');
+          panelEl.style.setProperty('--ag-panel-ny', '0');
+        }
+      }
+    };
+    const flushPanelTilt = () => {
+      panelTiltRaf = 0;
+      if (!panelTiltRect || !panelEl?.isConnected || !panelEl.style?.setProperty) return;
+      const nx = Math.max(-1, Math.min(1, ((panelTiltX - panelTiltRect.left) / (panelTiltRect.width || 1)) * 2 - 1));
+      const ny = Math.max(-1, Math.min(1, ((panelTiltY - panelTiltRect.top) / (panelTiltRect.height || 1)) * 2 - 1));
+      panelEl.style.setProperty('--ag-panel-rx', `${(-ny * 3.4).toFixed(2)}deg`);
+      panelEl.style.setProperty('--ag-panel-ry', `${(nx * 4.2).toFixed(2)}deg`);
+      panelEl.style.setProperty('--ag-panel-nx', nx.toFixed(3));
+      panelEl.style.setProperty('--ag-panel-ny', ny.toFixed(3));
+      panelEl.style.setProperty('--ag-panel-gx', `${((nx + 1) * 50).toFixed(1)}%`);
+      panelEl.style.setProperty('--ag-panel-gy', `${((ny + 1) * 50).toFixed(1)}%`);
+      setAttrIfChanged(panelEl, 'data-tilt', '1');
+    };
+    const bindPanelTilt = (el) => {
+      if (!el?.addEventListener) return;
+      el.addEventListener('pointerenter', () => {
+        if (getDoc()?.documentElement?.getAttribute?.('data-ag-cs-motion') === 'off') return;
+        panelTiltRect = isFn(el.getBoundingClientRect) ? el.getBoundingClientRect() : null;
+      });
+      el.addEventListener('pointermove', (ev) => {
+        if (!panelTiltRect || !isFin(ev.clientX) || !isFin(ev.clientY)) return;
+        panelTiltX = ev.clientX; panelTiltY = ev.clientY;
+        if (isFn(G.requestAnimationFrame)) panelTiltRaf ||= G.requestAnimationFrame(flushPanelTilt);
+        else flushPanelTilt();
+      });
+      el.addEventListener('pointerleave', resetPanelTilt);
+    };
+    const parkPanelSeat = () => { hideHeatTip(); resetPanelTilt(); panelSeat?.parentElement?.removeChild(panelSeat); };
     const unmountPanelSeat = () => { if (deferredUsageTimer) deferredUsageTimer = (cT(deferredUsageTimer), 0); parkPanelSeat(); panelSeat = panelEl = panelBody = heatTipEl = null; lastPanelRenderKey = ''; };
     const ensurePanelSeat = () => {
       if (getHomeLayout() !== 'studio') { unmountPanelSeat(); return null; }
@@ -485,7 +526,7 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
       if (!home) { parkPanelSeat(); return null; }
       const greeting = home.querySelector('[data-testid="home-greeting"]');
       if (!greeting?.parentElement) return null;
-      if (!panelSeat || !panelEl || !panelBody) { panelSeat = markNoTr(dv(HC + 'panel-seat', { 'data-ag-owned': '1' })); panelEl = mk('section', HC + 'panel'); panelBody = dv(HC + 'panel-body'); ap(panelSeat, panelEl); }
+      if (!panelSeat || !panelEl || !panelBody) { panelSeat = markNoTr(dv(HC + 'panel-seat', { 'data-ag-owned': '1' })); panelEl = mk('section', HC + 'panel'); bindPanelTilt(panelEl); panelBody = dv(HC + 'panel-body'); ap(panelSeat, panelEl); }
       if (panelBody.parentElement !== panelEl) ap(panelEl, panelBody);
       if (!panelSeat.isConnected || panelSeat.parentElement !== greeting.parentElement || panelSeat.previousSibling !== greeting) greeting.parentElement.insertBefore(panelSeat, greeting.nextSibling);
       return panelBody;
@@ -545,7 +586,7 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
       const wsList = Array.isArray(data.workspaces) ? data.workspaces : [];
       if (activeWorkspace !== 'all' && wsList.length > 0 && !wsList.some((w) => w.id === activeWorkspace)) { activeWorkspace = 'all'; return renderHomePanel(true); }
       const isQuotasTab = activeTab === 'quotas', arch = toNum(data.archivedSessions), hasArch = !!(data.hasArchived || arch > 0);
-      const renderKey = [curScope, lang, activeTab, activeRange, activeWorkspace, +includeArchived, +hasArch, +modelsExpanded, +skeleton, isQuotasTab ? `${+quotaLoading}:${quotaEpoch}` : 0, usageRecords.size, data.sessions, arch, data.calls, data.tokens, data.subagentTokens || 0, data.cacheHitRate?.toFixed(3) ?? '-', data.activeDays, data.model || ''].join('|');
+      const renderKey = [curScope, lang, activeTab, activeRange, activeWorkspace, +includeArchived, +hasArch, +modelsExpanded, +skeleton, isQuotasTab ? `${+quotaLoading}:${quotaEpoch}` : 0, usageRecords.size, data.sessions, arch, data.calls, data.tokens, data.subagentTokens || 0, data.costUsd > 0 ? data.costUsd.toFixed(2) : 0, data.cacheHitRate?.toFixed(3) ?? '-', data.activeDays, data.model || ''].join('|');
       if (!force && renderKey === lastPanelRenderKey && panel.childElementCount > 0) return;
       lastPanelRenderKey = renderKey;
 
@@ -603,23 +644,41 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
           const swarmSub = subTok > 0 ? (isFn(ui.swarmSplitSub) ? ui.swarmSplitSub(100 - subPct, subPct) : `Main ${100 - subPct}% · ${uL[2]} ${subPct}%`) : '';
           const sT = `${data.sessions}${subSes > 0 ? ` + ${subSes} ${uL[0]}` : ''}${arch > 0 ? ` (${scL[2]} ${ac} · ${scL[3]} ${ar})` : ''}`;
 
-          for (const [k, lb, vt, tt, stx] of [
-            ['sessions', ui.kpiSessions || 'Sessions', fmtCnt(data.sessions), sT, sS],
-            ['calls', ui.kpiCalls || 'Messages', fmtCnt(data.calls), String(data.calls)],
-            ['tokens', ui.kpiTokens || 'Total tokens', fmtTok(data.tokens), `${fmtCnt(data.tokens)} ${uL[1]}${swarmSub ? ` (${swarmSub})` : ''} · ${scL[5]}`, swarmSub || scL[4]],
-            ['days', ui.kpiDays || 'Active days', fmtCnt(data.activeDays), String(data.activeDays)],
-            ['cache', ui.kpiCacheHit || 'Cache Hit Rate', cacheVal, cacheTitle !== '—' ? `${cacheTitle} · ${scL[5]}` : scL[5], scL[4]],
-            ['model', ui.kpiFavModel || 'Favorite model', data.model || '—', data.model || '—'],
+          const fmtUsd = usageCore.formatUsd, costShort = fmtUsd ? fmtUsd(data.costUsd) : '', costExact = fmtUsd ? fmtUsd(data.costUsd, true) : '', costNote = ui.estApiCostNote || fb[17];
+          const tokTip = `${fmtCnt(data.tokens)} ${uL[1]}${costExact ? ` · ≈ ${costExact} (${costNote})` : ''}${swarmSub ? ` (${swarmSub})` : ''} · ${scL[5]}`;
+          const topM = data.models?.[0] || null, topShare = data.tokens > 0 && topM?.tokens > 0 ? `${Math.round((topM.tokens / data.tokens) * 100)}%` : '';
+          const topMCost = fmtUsd && topM ? fmtUsd(topM.costUsd) : '', topMSub = topM ? `${fmtTok(topM.tokens)}${topMCost ? ` · ≈${topMCost}` : ''}` : '';
+          const topMColor = topM ? resolveHomeModelColours([topM.id], modelColours([topM.id]))[topM.id] : null, lightNow = isLightHomeTheme(d);
+          const avgCalls = data.activeDays > 0 && data.calls > 0 ? Math.round(data.calls / data.activeDays) : 0;
+          const cells = data.grid?.cells || [];
+          let streak = 0, si = cells.length - 1;
+          if (si >= 0 && !(cells[si].tokens > 0)) si -= 1;
+          while (si >= 0 && cells[si].tokens > 0) { streak += 1; si -= 1; }
+          const mkBar = (pct) => { const b = dv(stC + '-bar'), f = mk('i'); f.style.width = `${Math.max(0, Math.min(100, pct)).toFixed(1)}%`; return ap(b, f); };
+          for (const [k, lb, vt, tt, stx, hero, badge, barPct] of [
+            ['tokens', ui.kpiTokens || 'Total tokens', fmtTok(data.tokens), tokTip, swarmSub || scL[4], 1, costShort ? sp(HC + 'cost-pill', `≈${costShort}`, { title: `${costExact} (${costNote})` }) : null, subTok > 0 ? 100 - subPct : -1],
+            ['model', ui.kpiFavModel || 'Favorite model', data.model || '—', data.model || '—', topMSub, 1, topShare ? sp(stC + '-share', topShare) : null, -1],
+            ['sessions', ui.kpiSessions || 'Sessions', fmtCnt(data.sessions), sT, sS, 0, null, -1],
+            ['calls', ui.kpiCalls || 'Messages', fmtCnt(data.calls), String(data.calls), avgCalls > 0 ? fb[18].replace('{n}', fmtCnt(avgCalls)) : '', 0, null, -1],
+            ['days', ui.kpiDays || 'Active days', fmtCnt(data.activeDays), String(data.activeDays), streak > 0 ? fb[19].replace('{n}', String(streak)) : '', 0, null, -1],
+            ['cache', ui.kpiCacheHit || 'Cache Hit Rate', cacheVal, cacheTitle !== '—' ? `${cacheTitle} · ${scL[5]}` : scL[5], scL[4], 0, null, isFin(data.cacheHitRate) ? data.cacheHitRate * 100 : -1],
           ]) {
-            const cell = dv(stC, { 'data-stat': k, ...skA }), val = sp(stC + '-value', skeleton ? '' : vt), sEl = !skeleton && stx ? sp(stC + '-sub', stx) : null;
+            const cell = dv(stC, { 'data-stat': k, ...(hero ? { 'data-hero': '1' } : null), ...skA });
+            const topRow = badge && !skeleton ? ap(dv(stC + '-top'), sp(stC + '-label', lb), badge) : sp(stC + '-label', lb);
+            let val;
+            if (!skeleton && k === 'model' && topMColor) {
+              val = ap(sp(stC + '-value'), applyModelSwatchColor(sp(HC + 'model-swatch'), topMColor, lightNow), sp(stC + '-model-name', vt));
+            } else val = sp(stC + '-value', skeleton ? '' : vt);
+            const sEl = !skeleton && stx ? sp(stC + '-sub', stx) : null;
             if (!skeleton) { val.title = tt; if (sEl) sEl.title = tt; }
-            ap(stats, ap(cell, sp(stC + '-label', lb), val, sEl));
+            ap(stats, ap(cell, topRow, val, sEl, !skeleton && barPct >= 0 ? mkBar(barPct) : null));
           }
           ap(panel, stats);
 
           const heat = dv(HC + 'heat', { ...skA, 'data-local-only': '1', 'aria-label': scL[5] }), heatFrag = isFn(d?.createDocumentFragment) ? d.createDocumentFragment() : heat;
           for (const c of data.grid.cells) {
-            const lv = String(c.level), tip = skeleton ? '' : `${fmtD(fmt, c.date)} — ${fmtTok(c.tokens)} ${uL[1]}`;
+            const lv = String(c.level), cUsd = fmtUsd && c.costUsd > 0 ? ` · ≈${fmtUsd(c.costUsd)}` : '';
+            const tip = skeleton ? '' : `${fmtD(fmt, c.date)} — ${fmtTok(c.tokens)} ${uL[1]}${cUsd}`;
             ap(heatFrag, sp(HC + 'heat-cell', skeleton ? { 'data-level': lv } : { 'data-level': lv, 'data-tip': tip, 'aria-label': tip }));
           }
           if (heatFrag !== heat) ap(heat, heatFrag);
@@ -671,11 +730,11 @@ tr|alt ajan|token||giriş|çıkış|Düşük Kota|Azalıyor|Yeterli|Sırada ne v
             });
           }
 
-      const totalAll = models.reduce((s, m) => s + m.tokens, 0), rowCap = usageCore.HOME_MODEL_ROWS, shown = modelsExpanded ? models : models.slice(0, rowCap), mC = HC + 'model', listEl = dv(mC + 's');
+      const totalAll = models.reduce((s, m) => s + m.tokens, 0), rowCap = usageCore.HOME_MODEL_ROWS, shown = modelsExpanded ? models : models.slice(0, rowCap), mC = HC + 'model', listEl = dv(mC + 's'), fmtUsd = usageCore.formatUsd, costNote = ui.estApiCostNote || fb[17];
       for (const m of shown) {
-        const row = dv(mC), inp = (m.input || 0) + (m.cacheRead || 0) + (m.cacheWrite || 0);
-        row.title = `${m.id} · ${m.sessions} ${ui.sessionsUnit || 'sessions'}${m.tokens > 0 && m.subagentTokens > 0 ? ` · ${ui.swarmBadge || fb[2]} ${Math.round((m.subagentTokens / m.tokens) * 100)}%` : ''}`;
-        ap(listEl, ap(row, applyModelSwatchColor(sp(mC + '-swatch'), mcOf(m.id), lightNow), sp(mC + '-name', m.id), sp(mC + '-split', `${fmtTok(inp)} ${ui.tokensInShort || fb[3]} · ${fmtTok(m.output || 0)} ${ui.tokensOutShort || fb[4]}${isFin(m.cacheHitRate) ? ` · ${Math.round(m.cacheHitRate * 100)}% ${ui.cacheShort || 'Cache'}` : ''}`), sp(mC + '-share', totalAll > 0 ? (Math.round((m.tokens / totalAll) * 1000) / 10).toFixed(1) + '%' : '—')));
+        const row = dv(mC), inp = (m.input || 0) + (m.cacheRead || 0) + (m.cacheWrite || 0), mCost = fmtUsd ? fmtUsd(m.costUsd) : '', mCostEx = fmtUsd ? fmtUsd(m.costUsd, true) : '';
+        row.title = `${m.id} · ${m.sessions} ${ui.sessionsUnit || 'sessions'}${mCostEx ? ` · ≈ ${mCostEx} (${costNote})` : ''}${m.tokens > 0 && m.subagentTokens > 0 ? ` · ${ui.swarmBadge || fb[2]} ${Math.round((m.subagentTokens / m.tokens) * 100)}%` : ''}`;
+        ap(listEl, ap(row, applyModelSwatchColor(sp(mC + '-swatch'), mcOf(m.id), lightNow), sp(mC + '-name', m.id), sp(mC + '-split', `${fmtTok(inp)} ${ui.tokensInShort || fb[3]} · ${fmtTok(m.output || 0)} ${ui.tokensOutShort || fb[4]}${isFin(m.cacheHitRate) ? ` · ${Math.round(m.cacheHitRate * 100)}% ${ui.cacheShort || 'Cache'}` : ''}${mCost ? ` · ≈${mCost}` : ''}`), sp(mC + '-share', totalAll > 0 ? (Math.round((m.tokens / totalAll) * 1000) / 10).toFixed(1) + '%' : '—')));
       }
           if (models.length > rowCap) { const hc = models.length - shown.length; ap(listEl, bt(mC + 's-more', modelsExpanded ? ui.showLess || 'Show less' : isFn(ui.showMoreN) ? ui.showMoreN(hc) : `Show ${hc} more`, () => { modelsExpanded = !modelsExpanded; renderHomePanel(); })); }
           ap(panel, listEl, makeLocalNote());
