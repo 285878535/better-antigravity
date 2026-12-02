@@ -62,7 +62,7 @@ function checkBrandWcag(brand) {
   assert.ok(ratio >= 4.5, `Brand accent ${brand.hex} vs ${brand.fg} contrast must be >= 4.5 (got ${ratio.toFixed(2)})`);
 }
 
-test('5-persona taxonomy: achromatic-silver B&W/ink emits Moonlight Opal Prism (multi-hue C 0.022..0.062, zero dead-gray & zero fluorescent green)', () => {
+test('5-persona taxonomy: achromatic-silver B&W/ink emits Moonlight Opal Prism (multi-hue C 0.045..0.088, zero dead-gray & zero fluorescent green)', () => {
   const bwStarPx = makeFrame((x, y) => ((x + y) % 19 === 0 ? [242, 244, 248] : [18, 19, 22]));
   const bwInkPx = makeFrame((_x, y) => (y > 26 ? [36, 37, 40] : [220, 221, 224]));
 
@@ -80,14 +80,15 @@ test('5-persona taxonomy: achromatic-silver B&W/ink emits Moonlight Opal Prism (
     const oks = ['sp0', 'sp1', 'sp2', 'sp3'].map((k) => vision.srgbToOklch(sp[k].rgb));
     for (let i = 0; i < 4; i++) {
       assert.ok(oks[i].L >= 0.78 && oks[i].L <= 0.93, `${label} sp${i} Moonlight Opal L must stay in [0.78, 0.93] (got ${oks[i].L})`);
-      assert.ok(oks[i].C >= 0.022 && oks[i].C <= 0.062, `${label} sp${i} Moonlight Opal C must stay in [0.022, 0.062] (got ${oks[i].C}, hex=${sp['sp' + i].hex})`);
+      assert.ok(oks[i].C >= 0.045 && oks[i].C <= 0.088, `${label} sp${i} Moonlight Opal C must stay in [0.045, 0.088] (got ${oks[i].C}, hex=${sp['sp' + i].hex})`);
       assert.equal(oks[i].H >= 100 && oks[i].H <= 185 && oks[i].C > 0.03, false, `${label} sp${i} must never emit fluorescent green/cyan (H=${oks[i].H}, C=${oks[i].C})`);
     }
-    // Star-blue (~224 deg) -> pale lilac (~288 deg) -> warm champagne silver (~66 deg)
+    // Ice-moon cyan-blue (~222 deg) -> star-mist lilac (~286 deg) -> whisper rose-pearl (~344 deg) -> warm champagne gold (~68 deg)
     assert.ok(maxHueSpread(oks.map((o) => o.H)) >= 120, `${label} Moonlight Opal must span >= 120 deg instead of flat gray`);
-    assert.ok(oks.some((o) => hueDiff(o.H, 225) <= 18), `${label} Moonlight Opal must include misty star-blue (~225 deg)`);
-    assert.ok(oks.some((o) => hueDiff(o.H, 288) <= 20), `${label} Moonlight Opal must include pale lilac (~288 deg)`);
-    assert.ok(oks.some((o) => hueDiff(o.H, 66) <= 18), `${label} Moonlight Opal must include warm champagne silver (~66 deg)`);
+    assert.ok(oks.some((o) => hueDiff(o.H, 225) <= 18), `${label} Moonlight Opal must include ice-moon cyan-blue (~222 deg)`);
+    assert.ok(oks.some((o) => hueDiff(o.H, 288) <= 20), `${label} Moonlight Opal must include star-mist lilac (~286 deg)`);
+    assert.ok(oks.some((o) => hueDiff(o.H, 344) <= 18), `${label} Moonlight Opal must include whisper rose-pearl (~344 deg)`);
+    assert.ok(oks.some((o) => hueDiff(o.H, 66) <= 18), `${label} Moonlight Opal must include warm champagne gold (~68 deg)`);
   }
 
   // Brand accent on B&W: calm moonlight opal silver with WCAG >= 4.5
@@ -264,7 +265,7 @@ test('MCU DislikeAnalyzer: muddy olive corrected across pipeline + neutral edge 
   assert.equal(edgeNeutralSp.persona, 'achromatic-silver');
   for (const k of ['sp0', 'sp1', 'sp2', 'sp3']) {
     const o = vision.srgbToOklch(edgeNeutralSp[k].rgb);
-    assert.ok(o.C >= 0.022 && o.C <= 0.062, `Moonlight Opal edge sample ${k} C must stay in [0.022, 0.062] (got ${o.C})`);
+    assert.ok(o.C >= 0.045 && o.C <= 0.088, `Moonlight Opal edge sample ${k} C must stay in [0.045, 0.088] (got ${o.C})`);
     assert.equal(o.H >= 100 && o.H <= 185 && o.C > 0.03, false, `Moonlight Opal edge sample ${k} must never emit fluorescent green`);
   }
 });
@@ -281,8 +282,8 @@ test('runtime-dom unified dark stage + Bright-Wallpaper Adaptive Obsidian Velvet
   assert.equal(darkScrim.brightVeil, false);
   assert.equal(darkScrim.highlightRolloff, 0);
 
-  assert.ok(snowScrimClear.scrimDimAlpha >= 0.18 && snowScrimClear.scrimDimAlpha <= 0.42, `snow clear scrimDimAlpha must be in [0.18, 0.42] (got ${snowScrimClear.scrimDimAlpha})`);
-  assert.ok(snowScrimClear.highlightRolloff >= 0.58 && snowScrimClear.highlightRolloff <= 0.68, `snow clear highlightRolloff must be in [0.58, 0.68] (got ${snowScrimClear.highlightRolloff})`);
+  assert.ok(snowScrimClear.scrimDimAlpha >= 0.18 && snowScrimClear.scrimDimAlpha <= 0.36, `snow clear scrimDimAlpha must be in [0.18, 0.36] (got ${snowScrimClear.scrimDimAlpha})`);
+  assert.ok(snowScrimClear.highlightRolloff >= 0.62 && snowScrimClear.highlightRolloff <= 0.68, `snow clear highlightRolloff must be in [0.62, 0.68] (got ${snowScrimClear.highlightRolloff})`);
   assert.equal(snowScrimClear.brightVeil, true, 'snow centerLuma > 0.52 in clear stage must activate brightVeil');
   assert.equal(snowScrimSmoked.brightVeil, false, 'smoked stage already provides frosted protection so brightVeil stays false');
 
@@ -388,10 +389,10 @@ test('runtime-dom unified dark stage + Bright-Wallpaper Adaptive Obsidian Velvet
   assert.equal(html.getAttribute('data-ag-wp-live'), 'dark');
   assert.equal(html.getAttribute('data-ag-wp-bright-veil'), '1', 'Pure-white snow wallpaper in clear stage must set data-ag-wp-bright-veil="1"');
   const dimA = Number(html.style.getPropertyValue('--ag-wp-dim-alpha'));
-  assert.ok(dimA >= 0.18 && dimA <= 0.42, `Snow wallpaper --ag-wp-dim-alpha must climb to [0.18, 0.42] (got ${dimA})`);
+  assert.ok(dimA >= 0.18 && dimA <= 0.36, `Snow wallpaper --ag-wp-dim-alpha must climb to [0.18, 0.36] (got ${dimA})`);
   const flt = rootEl.style.getPropertyValue('--ag-prism-wp-filter');
   const bm = /brightness\(([0-9.]+)\)/.exec(flt);
-  assert.ok(bm && Number(bm[1]) >= 0.58 && Number(bm[1]) <= 0.68, `Snow wallpaper filter brightness must roll off to [0.58, 0.68] (got ${flt})`);
+  assert.ok(bm && Number(bm[1]) >= 0.62 && Number(bm[1]) <= 0.68, `Snow wallpaper filter brightness must roll off to [0.62, 0.68] (got ${flt})`);
   assert.ok(Number(html.style.getPropertyValue('--ag-wp-glass-read-a')) >= 0.44, 'Snow bright-veil must lift reading glass alpha >= 0.44');
 
   // Switch to smoked focus mood -> clears bright-veil while keeping dark stage; explicit bottomAura=false -> "0"
@@ -672,17 +673,17 @@ test('prism-rim-canvas: unified dark 4-color jewel prism + 120fps ceiling + non-
   });
   try {
     ctl.mountNewBoxes();
-    // 1) Dark wallpaper: 4-color jewel prism (.97 specular -> .18/.45/.72/.91 stops) + 0.68 reflection alpha
+    // 1) Dark wallpaper: 4-color jewel prism (.97 specular -> .12/.36/.62/.84 stops) + 0.82 reflection alpha
     ctl.onPointerMove({ clientX: 260, clientY: 750, target: reflCard });
     while (rafs.length) rafs.shift()(now += 16);
     const darkReflStroke = ops.find((o) => o[0] === 'stroke');
-    assert.ok(darkReflStroke && Math.abs(darkReflStroke[2] - 0.68) < 0.002, `Dark reflect alpha must stay 0.68 (got ${darkReflStroke?.[2]})`);
+    assert.ok(darkReflStroke && Math.abs(darkReflStroke[2] - 0.82) < 0.002, `Dark reflect alpha must stay 0.82 (got ${darkReflStroke?.[2]})`);
     const darkRad = ops.find((o) => o[0] === 'radial');
     assert.ok(darkRad && darkRad[2][0][1] === 'rgba(255,255,255,.97)', 'Dark jewel prism must open with crisp rgba(255,255,255,.97) glint');
     assert.deepEqual(
       darkRad[2].slice(1, 5).map(([o, c]) => [o, c]),
-      [[0.18, '#a8d8ff'], [0.45, '#c7b8ff'], [0.72, '#f5c6e0'], [0.91, '#f0d8a8']],
-      'Dark jewel prism must span all 4 wallpaper spectrum stops evenly'
+      [[0.12, '#a8d8ff'], [0.36, '#c7b8ff'], [0.62, '#f5c6e0'], [0.84, '#f0d8a8']],
+      'Dark jewel prism must span all 4 wallpaper spectrum stops clearly'
     );
 
     // 2) Global 120fps ceiling: firing 2ms later defers via setTimeout rather than drawing at 500fps

@@ -245,9 +245,29 @@ test('4. Hover preview card, + button, model selector, 10Ne keycap, Extra High &
   const keycapBase = SURFACE_CSS_RULES.find((r) => r.includes('.ag-pp-mini-keycap{') && r.includes('--ag-wp-prism-0-rgb'));
   assert.ok(keycapBase, '.ag-pp-mini-keycap must resonate with --ag-wp-prism-0-rgb in resting state');
 
-  // Expanded orchestrator-effort-bar, selected row & floating 2D periodic picker glass
+  // Expanded orchestrator-effort-bar, selected row, internal effort badges, bottom effort slider & floating 2D periodic picker glass
   assert.ok(surfCss.includes('[data-testid="model-selector-panel"] [data-testid="orchestrator-effort-bar"]'), 'orchestrator-effort-bar must harmonize with wallpaper');
   assert.ok(surfCss.includes('[data-testid="model-selector-panel"] [data-ces-model-selected="true"]'), 'Selected model row must harmonize with --ag-wp-prism-0-rgb');
+  assert.ok(
+    SURFACE_CSS_RULES.some((r) => r.includes('[data-testid="model-selector-effort-group"]+span') && r.includes('color-mix(in srgb,var(--ag-wp-prism-0') && r.includes('!important')),
+    'Model dropdown internal effort badges must harmonize with --ag-wp-prism-0'
+  );
+  assert.ok(
+    SURFACE_CSS_RULES.some((r) => r.includes(':is(.ces-fill,.ces-energy)') && r.includes('linear-gradient(90deg,var(--ag-wp-prism-3') && r.includes('var(--ag-wp-prism-2')),
+    'Bottom Reasoning Effort slider fill/energy must adopt 3-stop wallpaper prism gradient'
+  );
+  assert.ok(
+    SURFACE_CSS_RULES.some((r) => r.includes('.ces-ag-effort-value,[data-ces-part="value"]') && r.includes('--ag-wp-prism-0') && r.includes('!important')),
+    'Bottom Reasoning Effort level label (e.g. Extra) must adopt --ag-wp-prism-0'
+  );
+  assert.ok(
+    SURFACE_CSS_RULES.some((r) => r.includes('.ces-knob') && r.includes('--ag-wp-prism-0-rgb')),
+    'Bottom Reasoning Effort slider knob halo must resonate with --ag-wp-prism-0-rgb'
+  );
+  assert.ok(
+    SURFACE_CSS_RULES.some((r) => r.includes('.surface-composer-card') && r.includes(')::after{') && r.includes('--ag-wp-prism-3-rgb')),
+    'Main/subagent composer & ask cards must carry static 1px 4-color prism refraction hairline'
+  );
   assert.ok(
     SURFACE_CSS_RULES.some((r) => r.includes('#ag-prism-periodic-picker-root[data-in-flow="0"] .ag-pp2d-shell') && r.includes('backdrop-filter:blur(18px)')),
     'Floating 2D periodic picker shell must adopt frosted obsidian glass'

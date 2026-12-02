@@ -105,13 +105,20 @@
         let t = qs('.ag-prism-theme-toast');
         if (!t) { t = D.createElement('div'); t.className = 'ag-cs-ctx-toast ag-prism-theme-toast'; sA(t, 'data-ag-owned', 1); (D.body || de())?.appendChild?.(t); }
         while (t.firstChild) t.removeChild(t.firstChild);
-        const ls = tx();
+        const ls = tx(), isDk = dk(), eco = gC().performanceMode === 'performance' || de()?.getAttribute?.('data-ag-cs-motion') === 'off';
+        const base = `top:54px;left:50%;transform:translateX(-50%);bottom:auto;border-radius:999px;display:flex;align-items:center;gap:10px;white-space:nowrap;backdrop-filter:${eco ? 'none' : 'blur(16px)'};` +
+          (isDk
+            ? 'background:rgba(20,22,28,.88);color:#f4f4f6;border:1px solid #ffffff24;box-shadow:inset 0 1px 0 #ffffff1f,0 12px 30px -8px #00000085;'
+            : 'background:rgba(255,255,255,.92);color:#18181b;border:1px solid #0f172a1a;box-shadow:inset 0 1px 0 #fffffff5,0 10px 28px -8px #0f172a2e,0 2px 6px #0f172a0f;');
         if (wpPrevOv !== null) {
-          sps(t, 'pointer-events:auto;display:flex;align-items:center;gap:10px');
+          sps(t, base + 'padding:7px 10px 7px 16px;pointer-events:auto');
           const msg = D.createElement('span'), rb = D.createElement('button');
+          const bgN = isDk ? '#f4f4f6' : '#18181b', bgH = isDk ? '#e4e4e7' : '#27272a', fgN = isDk ? '#18181b' : '#fff';
           msg.textContent = ls[4]; rb.type = 'button'; rb.className = 'ag-prism-wp-restore-btn';
           sA(rb, 'data-testid', 'ag-prism-wp-restore-btn'); rb.textContent = ls[5];
-          sps(rb, 'appearance:none;border:1px solid currentColor;border-radius:6px;background:transparent;color:inherit;font:inherit;font-weight:600;padding:2px 8px;cursor:pointer;flex:none');
+          sps(rb, `appearance:none;border-radius:999px;padding:4px 12px;border:0;background:${bgN};color:${fgN};font:600 12px/1.3 inherit;cursor:pointer;flex:none;transition:background-color .14s ease`);
+          rb.onpointerenter = () => sp(rb, 'background', bgH);
+          rb.onpointerleave = () => sp(rb, 'background', bgN);
           const onRestore = (e) => {
             e?.stopPropagation?.(); CT(tT); tT = 0; try { t.remove(); } catch {}
             if (isD()) return;
@@ -123,7 +130,7 @@
           if (typeof rb.addEventListener === 'function') rb.addEventListener('click', onRestore); else rb.onclick = onRestore;
           t.appendChild(msg); t.appendChild(rb); CT(tT); tT = ST(() => { tT = 0; try { t.remove(); } catch {} }, 4000);
         } else {
-          if (t.style) { t.style.removeProperty?.('pointer-events'); t.style.removeProperty?.('display'); }
+          sps(t, base + 'padding:7px 16px;pointer-events:none');
           t.textContent = ls[2]; CT(tT); tT = ST(() => { tT = 0; try { t.remove(); } catch {} }, 1800);
         }
       } catch {}

@@ -356,6 +356,12 @@ test('5. Wave O: ui-runtime locks dark stage on wallpaper without mutating theme
   doc.createElement = (tag) => {
     const el = origCreate(tag);
     if (typeof el.append !== 'function') el.append = (...ns) => { for (const n of ns) if (n) el.appendChild(n); };
+    const sm = new Map();
+    el.style = {
+      setProperty(k, v) { sm.set(String(k), String(v)); },
+      getPropertyValue(k) { return sm.get(String(k)) || ''; },
+      removeProperty(k) { sm.delete(String(k)); },
+    };
     return el;
   };
   doc.createElementNS = (_ns, tag) => doc.createElement(tag);
@@ -405,8 +411,16 @@ test('5. Wave O: ui-runtime locks dark stage on wallpaper without mutating theme
 
   const toast = doc.querySelector('.ag-prism-theme-toast');
   assert.ok(toast && toast.textContent.includes('已暂关壁纸'));
+  assert.equal(toast.style.getPropertyValue('top'), '54px', 'undo toast must float as top-center island below titlebar');
+  assert.equal(toast.style.getPropertyValue('bottom'), 'auto', 'undo toast must clear bottom composer bar');
+  assert.equal(toast.style.getPropertyValue('border-radius'), '999px', 'undo toast must use capsule pill radius');
+  assert.ok(toast.style.getPropertyValue('background').includes('255,255,255'), 'light undo toast must use soft white frosted glass');
   const restoreBtn = toast.querySelector('[data-testid="ag-prism-wp-restore-btn"]');
   assert.ok(restoreBtn && restoreBtn.textContent.includes('恢复壁纸'));
+  assert.equal(restoreBtn.style.getPropertyValue('border-radius'), '999px', 'restore button must use refined capsule pill radius');
+  assert.equal(restoreBtn.style.getPropertyValue('border'), '0', 'restore button must clear native border');
+  assert.equal(restoreBtn.style.getPropertyValue('background'), '#18181b', 'light restore capsule must use obsidian fill');
+  assert.equal(restoreBtn.style.getPropertyValue('color'), '#fff', 'light restore capsule must use crisp white ink');
 
   restoreBtn.click();
   assert.deepEqual(wpCalls[1], { action: 'save-config', payload: { enabled: true } });

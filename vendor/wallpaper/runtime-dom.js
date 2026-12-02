@@ -186,7 +186,7 @@
       const sideA = cl(z.sidebarAlpha, 0.4, 0.88, 0.54), topA = cl(z.topbarAlpha, 0.2, 0.84, 0.52);
       const auxA = cl(z.auxAlpha, 0.44, 0.88, 0.56), inA = cl(z.inputAlpha, 0.5, 0.9, 0.65);
       const rawDim = brightScrim ? Math.max(z.scrimDimAlpha, brightScrim.scrimDimAlpha) : z.scrimDimAlpha;
-      const sDim = cl(rawDim, 0.04, sMode === 'smoked' ? 0.48 : 0.42, 0.09);
+      const sDim = cl(rawDim, 0.04, sMode === 'smoked' ? 0.48 : 0.36, 0.09);
       const dimOv = useV2 ? sDim : cl(st.dimOverlay, 0, 0.85, 0.45);
       const gBlur = Math.round(cl(z.glassBlurPx, 0, 22, sMode === 'smoked' ? 14 : 10)), gSat = Math.round(cl(z.glassSaturatePct, 100, 125, 108));
 

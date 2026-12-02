@@ -208,11 +208,11 @@
     const isAch = persona === 'achromatic-silver';
     const anc = bOk.C >= 0.025 ? bOk : (oks.find((o) => o.C >= 0.025) || bOk);
     if (isAch) {
-      // Moonlight Opal Prism: crisp ice-moon white -> misty star blue -> pale lilac -> restrained champagne silver
+      // Moonlight Opal Prism: ice-moon cyan-blue -> star-mist lilac -> whisper rose-pearl -> warm champagne gold (C 0.045..0.088, 0 green)
       const warm = anc.C >= 0.008 && anc.H >= 25 && anc.H <= 85;
-      const hues = warm ? [68, 60, 326, 226] : [228, 224, 288, 66];
-      const bL = warm ? [0.91, 0.84, 0.82, 0.85] : [0.91, 0.83, 0.81, 0.88];
-      const bC = warm ? [0.025, 0.052, 0.050, 0.046] : [0.025, 0.056, 0.054, 0.036];
+      const hues = warm ? [68, 344, 286, 222] : [222, 286, 344, 68];
+      const bL = warm ? [0.88, 0.84, 0.82, 0.86] : [0.86, 0.82, 0.84, 0.88];
+      const bC = warm ? [0.058, 0.068, 0.082, 0.070] : [0.072, 0.084, 0.068, 0.058];
       const out = hues.map((h, i) => solvePrismCh(h, bL[i], bC[i], true));
       return { sp0: pack(out[0]), sp1: pack(out[1]), sp2: pack(out[2]), sp3: pack(out[3]), isMonochrome: true, persona };
     }
@@ -276,11 +276,11 @@
     const centerLuma = r4(g ? (cSum / 6) * 0.56 + Math.max(cMax, p85L) * 0.44 : meanL * 0.56 + p85L * 0.44);
     const expT = clamp((Number(exp) - 0.05) / 0.90, 0, 1, 0.389), mBias = m === 'focus' ? 0.045 : m === 'immersive' ? -0.035 : m === 'editorial' ? -0.015 : 0;
     const baseLow = clamp((isSmoked ? 0.12 : 0.085) + mBias - (expT - 0.389) * 0.04, 0.05, 0.16, 0.09);
-    const bt = clamp((meanL - 0.30) / 0.62, 0, 1, 0), sT = bt * bt * (3 - 2 * bt), hiCap = isSmoked ? 0.48 : 0.42;
+    const bt = clamp((meanL - 0.30) / 0.62, 0, 1, 0), sT = bt * bt * (3 - 2 * bt), hiCap = isSmoked ? 0.48 : 0.36;
     const scrimDimAlpha = r3(clamp(baseLow + sT * (hiCap - baseLow) + (m === 'focus' ? 0.02 * sT : 0), 0.04, hiCap, 0.10));
     const gE = clamp(Math.max((meanL - 0.48) / 0.44, (p85L - 0.72) / 0.28), 0, 1, 0);
     const mSh = m === 'focus' ? -0.025 : m === 'immersive' ? 0.02 : 0;
-    const highlightRolloff = gE > 0 ? r3(clamp(0.80 - gE * 0.22 + mSh, 0.58, 0.86, 0.68)) : 0;
+    const highlightRolloff = gE > 0 ? r3(clamp(0.80 - gE * 0.17 + mSh, 0.62, 0.86, 0.68)) : 0;
     return { centerLuma, scrimDimAlpha, highlightRolloff, brightVeil: Boolean(!isSmoked && centerLuma > 0.52) };
   }
   const LAB_EPS = 216 / 24389, LAB_K = 24389 / 27, labF = (v) => (v > LAB_EPS ? Math.cbrt(v) : (LAB_K * (v > 0 ? v : 0) + 16) / 116);

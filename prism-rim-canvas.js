@@ -83,7 +83,7 @@
           if (sp.every((v) => /^(?:#[0-9a-f]{3,8}|rgba?\()/i.test(v))) {
             sig = sp.join('|');
             const zD = sp[3][0] === '#' && sp[3].length === 7 ? sp[3] + '00' : 'rgba(0,0,0,0)';
-            next = [[0, `rgba(${W},.97)`], [.18, sp[0]], [.45, sp[1]], [.72, sp[2]], [.91, sp[3]], [1, zD]];
+            next = [[0, `rgba(${W},.97)`], [.12, sp[0]], [.36, sp[1]], [.62, sp[2]], [.84, sp[3]], [1, zD]];
           }
         });
       }
@@ -307,7 +307,7 @@
       const w = mx(4, Math.round((e.rect.width + ip) * dpr));
       const h = mx(4, Math.round((e.rect.height + ip) * dpr));
       const cssR = e.br >= 0 ? e.br : 10;
-      const effA = mx(0, mn(1, amb * (!isM && toneKey === 'mono' ? (wpSpec ? 0.88 : 0.58) : 1)));
+      const effA = mx(0, mn(1, amb * (!isM && toneKey === 'mono' ? (wpSpec ? 0.96 : 0.58) : 1)));
       const tkK = `${dark ? 1 : 0}|${toneKey}|${wpSig}`;
       const sig = `${w}|${h}|${radius}|${isM ? (dark ? '1|m|' : '0|m|') : tkK}|${isRB ? 'b' : isRT ? 't' : ''}|${effA.toFixed(3)}|${cssR}|${ip}`;
       const stC = e.cv.style, hCv = stC && stC.display === 'none';
@@ -351,7 +351,7 @@
         const gyR = isRT ? -16 * dpr : h + 16 * dpr, grR = (dark ? mx(radius * 1.15, 220) : mn(128, mx(98, radius * 1.05))) * dpr;
         const ob = ly - e.rect.height, md = isRT ? -ly : ob, cd = isRT ? ob : -ly;
         const att = md > 150 ? mx(0, 1 - (md - 150) / 190) : cd > 0 ? mx(0, 1 - cd / 80) : 1;
-        const aR = effA * (dark ? (wpSpec ? .68 : .46) : .30) * att;
+        const aR = effA * (dark ? (wpSpec ? .82 : .46) : .30) * att;
         if (aR > .004) {
           strokeRad(isRT ? 'rt' : 'rb', `${grR}|${tkK}`, gx, gyR, grR, 1.15 * dpr, aR, (x, y, rad) => palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark, wpSpec));
           if (canClip) {
