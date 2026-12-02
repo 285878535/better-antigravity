@@ -419,19 +419,22 @@ test('ChannelServiceManager + createWallpaperService(rootDir) 共享插件 dlc �
     assert.equal(selRes.config.slots.dark.source.steamId, '889900');
     await directSvc.dispose();
 
-    // 3) 验证 ChannelServiceManager.ensureWallpaperService() 显式透传 baseDir 与 dlcDir
+    // 3) 验证 ChannelServiceManager.ensureWallpaperService() 显式透传 sidecarDataDir / dlcDir 与 legacyDlcDir
     fs.mkdirSync(vendorWpDir, { recursive: true });
     const markerFile = path.join(tmp, 'captured-opts.json');
     fs.writeFileSync(path.join(vendorWpDir, 'wallpaper-service.mjs'), [
       "import fs from 'node:fs';",
-      `export function createWallpaperService(o) { fs.writeFileSync(${JSON.stringify(markerFile)}, JSON.stringify({ rootDir: o.rootDir, baseDir: o.baseDir, dlcDir: o.dlcDir })); return { async handleRpc() { return { ok: true }; }, async dispose() {} }; }`,
+      `export function createWallpaperService(o) { fs.writeFileSync(${JSON.stringify(markerFile)}, JSON.stringify({ rootDir: o.rootDir, baseDir: o.baseDir, sidecarDataDir: o.sidecarDataDir, dlcDir: o.dlcDir, legacyDlcDir: o.legacyDlcDir })); return { async handleRpc() { return { ok: true }; }, async dispose() {} }; }`,
     ].join('\n'));
-    const mgr = new ChannelServiceManager({ rootDir: tmp });
+    const sidecarDir = path.join(tmp, 'sidecar_data', 'obsidian-prism');
+    const mgr = new ChannelServiceManager({ rootDir: tmp, sidecarDataDir: sidecarDir });
     await mgr.ensureWallpaperService();
     const captured = JSON.parse(fs.readFileSync(markerFile, 'utf8'));
     assert.equal(captured.rootDir, tmp);
-    assert.equal(captured.baseDir, tmp);
-    assert.equal(captured.dlcDir, path.join(tmp, 'dlc'));
+    assert.equal(captured.baseDir, sidecarDir);
+    assert.equal(captured.sidecarDataDir, sidecarDir);
+    assert.equal(captured.dlcDir, path.join(sidecarDir, 'dlc'));
+    assert.equal(captured.legacyDlcDir, path.join(tmp, 'dlc'));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -1762,4 +1765,70 @@ test('Wave R DLC facade exports offline engine import and both installer manifes
   const swift = fs.readFileSync(path.join(ROOT, 'installer', 'macos', 'Common', 'InstallManifest.swift'), 'utf8');
   assert.match(cs, /"dlc\/"/);
   assert.match(swift, /"dlc\/"/);
+});
+
+test('Codex 终审回归：cleanupSceneWindows 失败阻断卸载并保留 DLC，purgePrefs 目录删除失败如实报错', async () => {
+  const tmp = makeTmp('prism-codex-uninstall-truth-');
+  const dlcDir = path.join(tmp, 'dlc');
+  const wpCfgPath = path.join(tmp, 'obsidian-prism-wallpaper.json');
+  const ledgerPath = path.join(tmp, 'scene-windows.json');
+  const propsDir = path.join(tmp, 'we-scene-props');
+  try {
+    assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32' }).ok, true);
+    fs.writeFileSync(wpCfgPath, JSON.stringify({
+      enabled: true,
+      slots: { dark: { source: { kind: 'steam', steamId: '445566' }, mediaType: 'scene' } },
+    }));
+    const { recordSceneWindow } = await import('../src/daemon/wallpaper-scene-ledger.mjs');
+    recordSceneWindow('ObsidianPrismScene_Locked', { weExe: 'C:\\WE\\wallpaper64.exe' }, { ledgerPath });
+
+    // 1) 场景窗关闭命令失败且无关闭回调回退 -> 必须阻断卸载并保留 DLC 文件
+    const ctxFailWin = {
+      baseDir: tmp,
+      configDir: tmp,
+      dlcDir,
+      wallpaperConfigPath: wpCfgPath,
+      dlcOpts: { baseDir: tmp, dlcDir, platform: 'win32' },
+      sceneLedgerOpts: {
+        ledgerPath,
+        discoverLive: false,
+        execFileImpl: (_f, _a, _o, cb) => cb(new Error('close_window_denied')),
+      },
+      readConfig: () => ({ language: 'zh-CN', showDownloadableContent: true }),
+    };
+    const res1 = await executePrismDockAction('dlc-uninstall', { packId: 'wallpaper-scene-engine' }, ctxFailWin);
+    assert.equal(res1.ok, false);
+    assert.equal(res1.code, 'scene_windows_cleanup_failed');
+    assert.ok(res1.humanError?.message);
+    assert.equal(fs.existsSync(path.join(dlcDir, 'wallpaper-scene-engine')), true, '场景窗未关闭时绝不可删掉 DLC');
+
+    // 2) 场景窗关闭成功后，若 purgePrefs=true 且 we-scene-props 目录删除失败 -> 绝不可伪报 ok:true
+    fs.mkdirSync(propsDir, { recursive: true });
+    fs.writeFileSync(path.join(propsDir, '445566.json'), '{"speed":2}');
+    const ctxFailPurge = {
+      baseDir: tmp,
+      configDir: tmp,
+      dlcDir,
+      wallpaperConfigPath: wpCfgPath,
+      dlcOpts: { baseDir: tmp, dlcDir, platform: 'win32' },
+      sceneLedgerOpts: {
+        ledgerPath,
+        discoverLive: false,
+        execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+      },
+      rmSyncImpl() {
+        const err = new Error('props_dir_locked');
+        err.code = 'EBUSY';
+        throw err;
+      },
+      readConfig: () => ({ language: 'en', showDownloadableContent: true }),
+    };
+    const res2 = await executePrismDockAction('dlc-uninstall', { packId: 'wallpaper-scene-engine', purgePrefs: true }, ctxFailPurge);
+    assert.equal(res2.ok, false);
+    assert.equal(res2.code, 'dlc_preferences_purge_failed');
+    assert.ok(res2.humanError?.message);
+    assert.equal(fs.existsSync(propsDir), true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

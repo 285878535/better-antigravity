@@ -180,6 +180,36 @@ test('synchronous uninstall compatibility and Ch7 disable path remain intact', (
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('legacy packs do not reappear after explicit uninstall and tombstone clears on reinstall', async () => {
+  const root = tmp('tombstone'), plugin = path.join(root, 'plugin'), legacyDir = path.join(plugin, 'dlc');
+  const dlcDir = path.join(root, 'sidecar', 'dlc'), id = 'zombie-pack';
+  try {
+    installPack(legacyDir, id, validManifest(id, { capabilities: { palette: true } }), { 'theme.css': 'body{}' });
+    const opts = { pluginDir: plugin, legacyDlcDir: legacyDir, dlcDir };
+    assert.equal(discoverDlcPacks(opts).packs.length, 1);
+    assert.equal(fs.existsSync(path.join(dlcDir, id)), true);
+
+    const uninst = await uninstallDlcPackage(id, opts);
+    assert.equal(uninst.ok, true);
+    assert.equal(uninst.removed, true);
+    assert.equal(fs.existsSync(path.join(dlcDir, id)), false);
+    assert.equal(fs.existsSync(path.join(legacyDir, id)), false);
+    assert.equal(discoverDlcPacks(opts).packs.length, 0);
+    assert.equal(verifyDlcPackage(id, opts).ok, false);
+
+    // Even if legacy directory is externally restored without explicit install, tombstone blocks re-migration
+    installPack(legacyDir, id, validManifest(id, { capabilities: { palette: true } }), { 'theme.css': 'body{}' });
+    assert.equal(discoverDlcPacks(opts).packs.length, 0);
+    assert.equal(verifyDlcPackage(id, opts).ok, false);
+
+    // Explicit offline ZIP reinstall clears the tombstone cleanly
+    const zipPath = path.join(root, 'reinstall.zip');
+    fs.writeFileSync(zipPath, buildZip({ 'dlc.manifest.json': JSON.stringify(validManifest(id, { capabilities: { palette: true } })), 'theme.css': 'body{color:#fff}' }));
+    assert.equal(importOfflineZip(zipPath, opts).ok, true);
+    assert.equal(discoverDlcPacks(opts).packs.length, 1);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('installer manifests protect the DLC directory', () => {
   for (const file of ['../installer/common/InstallManifest.cs', '../installer/macos/Common/InstallManifest.swift']) {
     assert.match(fs.readFileSync(new URL(file, import.meta.url), 'utf8'), /"dlc\/"/);

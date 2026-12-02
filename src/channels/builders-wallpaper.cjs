@@ -220,6 +220,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         'ag-prism-wallpaper-css',
         'ag-prism-wallpaper-ui-css',
         'ag-prism-wp-optics-css',
+        'ag-prism-wp-vars-css',
         'ag-prism-wp-hud',
         'ag-prism-wp-hud-css',
         'ag-prism-wp-plaque',

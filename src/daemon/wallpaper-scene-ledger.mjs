@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 import { assertNotSymlinkSync, hasSymlinkSegment, writeFileAtomicSync } from './fs-atomic.mjs';
+import { detectWeEnvironment } from './wallpaper-we-env.mjs';
 
 const SCHEMA_VERSION = 1;
 const MAX_LEDGER_ENTRIES = 64;
@@ -191,7 +192,7 @@ export function removeSceneWindow(title, opts = {}) {
 
 export async function cleanupAllSceneWindows({
   keepTitle = '', weExe = '', sidecarDataDir, homeDir, ledgerPath,
-  execFileImpl, closeSceneWindowFn, discoverLiveTitlesFn,
+  execFileImpl, closeSceneWindowFn, discoverLiveTitlesFn, resolveWeExeFn,
   timeoutMs = 2500, discoverLive = true, enableSceneLedger = false,
 } = {}) {
   const opts = { sidecarDataDir, homeDir, ledgerPath, enableSceneLedger };
@@ -210,6 +211,16 @@ export async function cleanupAllSceneWindows({
   const failedTitles = [];
   let resolvedWeExe = typeof weExe === 'string' ? weExe.trim() : '';
   if (!resolvedWeExe) resolvedWeExe = ledger.windows.find((entry) => entry.weExe)?.weExe || '';
+  if (!resolvedWeExe && pending.length > 0 && canTouchHost && typeof closeSceneWindowFn !== 'function') {
+    try {
+      if (typeof resolveWeExeFn === 'function') {
+        resolvedWeExe = String((await resolveWeExeFn()) || '').trim();
+      } else if (!isTestRuntime()) {
+        const envInfo = await detectWeEnvironment({ execFileImpl, skipFfmpeg: true });
+        resolvedWeExe = typeof envInfo?.weExe === 'string' ? envInfo.weExe.trim() : '';
+      }
+    } catch {}
+  }
 
   for (const title of pending) {
     try {
@@ -228,7 +239,7 @@ export async function cleanupAllSceneWindows({
   }
   const remaining = new Set(failedTitles);
   if (keep && titles.has(keep)) remaining.add(keep);
-  return { ok: failedTitles.length === 0, closedTitles, failedTitles, remainingTitles: [...remaining] };
+  return { ok: failedTitles.length === 0, closedTitles, failedTitles, remainingTitles: [...remaining], weExe: resolvedWeExe };
 }
 
 export function cleanupLedgerSyncBestEffort({ ledgerPath, sidecarDataDir, homeDir, keepTitle = '', execFileSyncImpl } = {}) {

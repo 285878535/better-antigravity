@@ -17,13 +17,14 @@ import { createWeSceneReconciler } from './wallpaper-we-scene-reconcile.mjs';
 import { createWeSceneBakeHandler } from './wallpaper-we-scene-bake.mjs';
 import { resolveSceneBridgeSize } from './wallpaper-wgc-runner.mjs';
 import { createProjectSchemaCache } from './wallpaper-project-schema-cache.mjs';
+import { verifyDlcPackage } from './dlc-manager-service.mjs';
 
 /**
  * 构建 Wallpaper Engine 场景 DLC RPC 协调器，避免 wallpaper-service.mjs 体积膨胀。
  */
 export function createWeSceneRpcHelper(deps) {
   const {
-    configPath, baseDir, sidecarDataDir, homeDir, weConfigPath, legacyDirs, dlcDir, renderedCacheDir,
+    configPath, baseDir, sidecarDataDir, homeDir, weConfigPath, legacyDirs, pluginDir, legacyDlcDir, dlcDir, renderedCacheDir,
     validateOpts, weBridge, wgcRunner = null, setLiveSlotState = null, clearLiveSlotState = null,
     getLiveSceneState = null, toPublicLiveScene = null, getSlotMediaUrl = null, getActiveTheme = null,
     hasLiveReconcileMocks = false, allowMockWgcReady = false, getConfig, getSteamCache, scanSteamLibrary,
@@ -56,7 +57,23 @@ export function createWeSceneRpcHelper(deps) {
   );
 
   function isSceneDlcInstalled() {
-    try { return fs.existsSync(path.join(dlcDir, 'wallpaper-scene-engine', 'manifest.json')); } catch { return false; }
+    try {
+      const packDir = path.join(dlcDir, 'wallpaper-scene-engine');
+      const newManifest = path.join(packDir, 'dlc.manifest.json');
+      const oldManifest = path.join(packDir, 'manifest.json');
+      if (!fs.existsSync(newManifest) && !fs.existsSync(oldManifest) && (pluginDir || legacyDlcDir)) {
+        verifyDlcPackage('wallpaper-scene-engine', { dlcDir, pluginDir, legacyDlcDir });
+      }
+      if (fs.existsSync(newManifest)) {
+        return Boolean(verifyDlcPackage('wallpaper-scene-engine', { dlcDir, pluginDir, legacyDlcDir }).ok);
+      }
+      if (!fs.existsSync(oldManifest)) return false;
+      const raw = JSON.parse(fs.readFileSync(oldManifest, 'utf8').replace(/^\uFEFF/, '') || '{}');
+      if (raw && (raw.integrity || (raw.minPrismVersion && raw.license))) {
+        return Boolean(verifyDlcPackage('wallpaper-scene-engine', { dlcDir, pluginDir, legacyDlcDir }).ok);
+      }
+      return true;
+    } catch { return false; }
   }
 
   function invalidatePendingSceneOps() {

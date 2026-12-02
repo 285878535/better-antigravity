@@ -5,11 +5,11 @@ import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
 import { PRISM_DOCK_MAX_PAYLOAD_BYTES } from './constants.mjs';
 import { formatJsonArgForEval, writeFileAtomicSync } from './fs-atomic.mjs';
 import { createSnapshot, diffSnapshot, listSnapshots, restoreSnapshot } from './config-snapshot-service.mjs';
-import { ALLOWED_DOCK_MODULES, PROTECTED_CORE_MODULES, cleanupWallpaperSceneDlcOnUninstall, disableModule, enableModule } from './module-lifecycle-service.mjs';
+import { ALLOWED_DOCK_MODULES, PROTECTED_CORE_MODULES, disableModule, enableModule } from './module-lifecycle-service.mjs';
 import { createLlmProfilesService } from './llm-profiles-service.mjs';
 import { createDlcManagerService } from './dlc-manager-service.mjs';
 import { createWeBridgeService } from './wallpaper-we-bridge.mjs';
-import { resolveWallpaperLifecycleOptions, stopWallpaperRuntime } from './wallpaper-runtime-lifecycle.mjs';
+import { executeSceneDlcUninstall, resolveDlcContextOptions, resolveWallpaperLifecycleOptions, stopWallpaperRuntime } from './wallpaper-runtime-lifecycle.mjs';
 const require = createRequire(import.meta.url);
 const { CONFIG_SCHEMA, DEFAULT_CONFIG, reconcileConfigAliases, validateConfigEntry } = require('../config/schema.cjs');
 const { CHANNEL_STATIC_SPECS } = require('../channels/registry.cjs');
@@ -83,22 +83,24 @@ function getLlmService(ctx, configDir) {
 }
 function getDlcService(ctx, baseDir) {
   if (ctx.dlcManagerService) return ctx.dlcManagerService;
-  const dlcOpts = { baseDir, ...(ctx.dlcDir ? { dlcDir: ctx.dlcDir } : {}), ...(ctx.dlcOpts || {}) };
+  const dlcOpts = resolveDlcContextOptions(ctx, baseDir);
   if (ctx.rpc && typeof ctx.rpc === 'object' && !ctx.dlcDir && !ctx.dlcOpts) {
+    const key = `${baseDir}|${dlcOpts.baseDir}`;
     const cached = DOCK_RPC_DLC_CACHE.get(ctx.rpc);
-    if (cached && cached.baseDir === baseDir) return cached.svc;
+    if (cached && cached.key === key) return cached.svc;
     const svc = createDlcManagerService(dlcOpts);
-    DOCK_RPC_DLC_CACHE.set(ctx.rpc, { baseDir, svc });
+    DOCK_RPC_DLC_CACHE.set(ctx.rpc, { key, svc });
     return svc;
   }
   return createDlcManagerService(dlcOpts);
 }
 function getWeBridgeService(ctx, baseDir, dlcDirOverride = '') {
   if (ctx.weBridgeService) return ctx.weBridgeService;
-  const dlcDir = dlcDirOverride || ctx.dlcDir || ctx.dlcOpts?.dlcDir || path.join(baseDir, 'dlc');
-  const opts = { baseDir, dlcDir, ...(isPlainObject(ctx.weBridgeOpts) ? ctx.weBridgeOpts : {}) };
+  const dlcCtx = resolveDlcContextOptions(ctx, baseDir);
+  const dlcDir = dlcDirOverride || dlcCtx.dlcDir || path.join(dlcCtx.baseDir, 'dlc');
+  const opts = { baseDir: dlcCtx.baseDir, dlcDir, ...(isPlainObject(ctx.weBridgeOpts) ? ctx.weBridgeOpts : {}) };
   if (ctx.rpc && typeof ctx.rpc === 'object' && !ctx.weBridgeOpts) {
-    const cacheKey = `${baseDir}|${dlcDir}`;
+    const cacheKey = `${dlcCtx.baseDir}|${dlcDir}`;
     const cached = DOCK_RPC_WE_BRIDGE_CACHE.get(ctx.rpc);
     if (cached && cached.cacheKey === cacheKey) return cached.svc;
     const svc = createWeBridgeService(opts);
@@ -297,26 +299,7 @@ export async function executePrismDockAction(action, actionPayload = {}, ctx = {
       }
       case 'dlc-uninstall': {
         const packId = typeof (payload.packId ?? payload.id) === 'string' ? String(payload.packId ?? payload.id).trim() : '';
-        const dlcOpts = isPlainObject(ctx.dlcOpts) ? { ...ctx.dlcOpts } : {};
-        if (packId === 'wallpaper-scene-engine') {
-          const dlcDir = ctx.dlcDir || dlcOpts.dlcDir || path.join(baseDir, 'dlc');
-          const wpSvc = typeof ctx.rpc?.channelOrchestrator?.ensureWallpaperService === 'function'
-            ? await ctx.rpc.channelOrchestrator.ensureWallpaperService().catch(() => null)
-            : null;
-          let bridgeCleanup = null;
-          const runBridgeCleanup = async () => {
-            if (bridgeCleanup) return;
-            if (wpSvc && typeof wpSvc.cleanupSceneDlc === 'function') bridgeCleanup = await wpSvc.cleanupSceneDlc();
-            else if (wpSvc?.weBridge?.cleanupForUninstall) bridgeCleanup = await wpSvc.weBridge.cleanupForUninstall();
-            else bridgeCleanup = await getWeBridgeService(ctx, baseDir, dlcDir)?.cleanupForUninstall?.();
-          };
-          const res = await getDlcService(ctx, baseDir).uninstallPack(packId, { ...dlcOpts, onBeforeUninstall: runBridgeCleanup });
-          if (!bridgeCleanup) await runBridgeCleanup();
-          const lifecycleOptions = resolveWallpaperLifecycleOptions(ctx, configDir);
-          const lifecycleCleanup = cleanupWallpaperSceneDlcOnUninstall(baseDir, { ...lifecycleOptions, dlcDir });
-          return { ...res, bridgeCleanup, lifecycleCleanup, refreshed: await triggerBroadcastRefresh(ctx) };
-        }
-        return await getDlcService(ctx, baseDir).uninstallPack(packId, dlcOpts);
+        return await executeSceneDlcUninstall({ ctx, baseDir, configDir, packId, payload, getDlcService, getWeBridgeService, triggerBroadcastRefresh });
       }
       case 'we-scene-env':
       case 'we-scene-props-get':

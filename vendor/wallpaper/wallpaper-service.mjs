@@ -49,7 +49,10 @@ export function createWallpaperService(opts = {}) {
     ? opts.baseDir.trim()
     : (typeof opts.rootDir === 'string' && opts.rootDir.trim() ? opts.rootDir.trim() : '');
   const baseDir = rawBase ? path.resolve(rawBase) : DEF_SIDE();
-  const dlcDir = typeof opts.dlcDir === 'string' && opts.dlcDir.trim() ? path.resolve(opts.dlcDir.trim()) : path.join(baseDir, 'dlc');
+  const sidecarDir = typeof opts.sidecarDataDir === 'string' && opts.sidecarDataDir.trim() ? path.resolve(opts.sidecarDataDir.trim()) : '';
+  const dlcDir = typeof opts.dlcDir === 'string' && opts.dlcDir.trim()
+    ? path.resolve(opts.dlcDir.trim())
+    : (sidecarDir ? path.join(sidecarDir, 'dlc') : path.join(baseDir, 'dlc'));
   const renderedCacheDir = path.join(dlcDir, 'wallpaper-scene-engine', 'rendered-cache');
   const platform = opts.platform || process.platform;
   const execFileImpl = typeof opts.execFileImpl === 'function' ? opts.execFileImpl : execFile;
@@ -134,6 +137,7 @@ export function createWallpaperService(opts = {}) {
   const weSceneRpc = createWeSceneRpcHelper({
     configPath, baseDir, sidecarDataDir: opts.sidecarDataDir, homeDir: opts.homeDir,
     weConfigPath: opts.weConfigPath, legacyDirs: opts.legacyDirs,
+    pluginDir: opts.pluginDir || opts.rootDir, legacyDlcDir: opts.legacyDlcDir,
     dlcDir, renderedCacheDir, validateOpts, weBridge, wgcRunner, setLiveSlotState, clearLiveSlotState,
     getLiveSceneState: () => liveSceneState,
     toPublicLiveScene,
@@ -464,6 +468,26 @@ export function createWallpaperService(opts = {}) {
     return await weBridge.cleanupForUninstall(cleanOpts);
   }
 
+  async function revertSceneConfigOnDlcUninstall() {
+    const isSc = (sl) => Boolean(sl && (sl.mediaType === 'scene' || sl.mediaType === 'live-scene' || sl.bakedScene === true || sl.source?.bakedScene === true || sl.source?.scenePendingBake === true || ['scene', 'live-scene', 'bakedScene'].includes(sl.source?.kind)));
+    const nextCfg = sanitizeStoredConfig(config);
+    let touched = false;
+    for (const sk of SLOTS) {
+      const sl = nextCfg.slots?.[sk];
+      if (!isSc(sl)) continue;
+      sl.source = { kind: 'builtin', builtinId: 'obsidian-caustics', path: '', steamId: '' };
+      delete sl.mediaType; delete sl.bakedScene; touched = true;
+    }
+    if (nextCfg.mediaType === 'scene' || nextCfg.mediaType === 'live-scene' || nextCfg.bakedScene === true) {
+      nextCfg.mediaType = ''; nextCfg.mediaPath = ''; nextCfg.path = ''; delete nextCfg.bakedScene; touched = true;
+    }
+    if (!touched) return { reverted: false };
+    writeOrFail(nextCfg, 'dark');
+    config = nextCfg; refreshSlotMedia(config); activeMedia = slotMedia.dark || null; liveSceneState = null;
+    await syncStream(false);
+    return { reverted: true };
+  }
+
   function dispose() {
     disposed = true; slotMedia.dark = null; slotMedia.light = null; activeMedia = null; liveSceneState = null;
     clearPickInFlight(); blobInFlight = null; weSceneRpc.invalidatePendingSceneOps(); steamCache = createEmptySteamCache();
@@ -478,7 +502,7 @@ export function createWallpaperService(opts = {}) {
     handleRpc, handleAction: handleRpc, getConfigSync, getStateSync,
     getMutationSeq: () => configMutSeq, getSwitchEpoch: () => switchEpoch,
     getSlotMediaUrl: streamCtrl.getSlotMediaUrl,
-    isEnabledSync, authorizeSteamRoot, scanSteamLibrary, weBridge, wgcRunner, reconcileActiveLiveScene, cleanupSceneDlc, dispose,
+    isEnabledSync, authorizeSteamRoot, scanSteamLibrary, weBridge, wgcRunner, reconcileActiveLiveScene, cleanupSceneDlc, revertSceneConfigOnDlcUninstall, dispose,
     detectSteamLibraries: () => detectSteamLibraries({ platform, execFileImpl, validateOpts, steamRegQueryImpl: opts.steamRegQueryImpl, steamRootsOverride: opts.steamRootsOverride }),
     serveSteamThumb: streamCtrl.serveSteamThumb, serveSteamVideo: streamCtrl.serveSteamVideo, serveRecentMedia: streamCtrl.serveRecentMedia,
   };

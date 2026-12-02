@@ -16,7 +16,7 @@ import {
 } from './session-fsm.mjs';
 import { evalFireAndForgetSafe } from './channel-sync-engine.mjs';
 import { isAutomatedTestRuntime } from './pid-lock.mjs';
-import { cleanupAllSceneWindows, readSceneLedger } from './wallpaper-scene-ledger.mjs';
+import { cleanupAllSceneWindows } from './wallpaper-scene-ledger.mjs';
 import {
   DEFAULT_COMPILE_CACHE_CLEANUP_DELAY_MS,
   resolveDefaultCompileCacheDir,
@@ -575,9 +575,11 @@ export class DaemonLoop {
       if (ch?.services) ch.services._wallpaperStopped = false;
       void ch.services?.startWallpaperStudioServer?.()?.catch?.(() => {});
     }
-    if (readSceneLedger().windows.length > 0) {
-      void cleanupAllSceneWindows({ weExe: this._lastKnownWeExe || '' }).catch(() => {});
-    }
+    void cleanupAllSceneWindows({ weExe: this._lastKnownWeExe || '' })
+      .then((res) => {
+        if (res?.weExe && !this._lastKnownWeExe) this._lastKnownWeExe = res.weExe;
+      })
+      .catch(() => {});
     const configPath = ch.resolveWatchedConfigPath();
     ch.syncConfigFingerprintFromDisk(configPath);
 
@@ -633,10 +635,11 @@ export class DaemonLoop {
                 await ch.handleWatchedConfigChange(configPath);
                 const nextCfg = this._getCdp?.()?.readConfig?.() || {};
                 const nextWp = nextCfg?.features?.wallpaper !== false;
-                if (this._lastWallpaperFeatureEnabled && !nextWp) {
+                const wasStopped = Boolean(ch?.services?._wallpaperStopped);
+                if (!nextWp && (this._lastWallpaperFeatureEnabled || !wasStopped)) {
                   this._lastWallpaperFeatureEnabled = false;
                   await this.stopAllWallpaperRuntime();
-                } else if (!this._lastWallpaperFeatureEnabled && nextWp) {
+                } else if (nextWp && (!this._lastWallpaperFeatureEnabled || wasStopped)) {
                   this._lastWallpaperFeatureEnabled = true;
                   if (ch?.services) {
                     ch.services._wallpaperStopped = false;
@@ -726,11 +729,20 @@ export class DaemonLoop {
     if (services) services._wallpaperStopped = true;
     await services?._wallpaperServicePromise?.catch?.(() => null);
     const wpSvc = services?._lazyWallpaperService;
+    let weExe = typeof this._lastKnownWeExe === 'string' ? this._lastKnownWeExe.trim() : '';
+    if (!weExe && typeof wpSvc?.weBridge?.detectEnvironment === 'function') {
+      try {
+        const envInfo = await wpSvc.weBridge.detectEnvironment(false);
+        if (typeof envInfo?.weExe === 'string' && envInfo.weExe.trim()) {
+          weExe = envInfo.weExe.trim();
+          this._lastKnownWeExe = weExe;
+        }
+      } catch {}
+    }
     if (services) services._lazyWallpaperService = null;
     await wpSvc?.dispose?.().catch?.(() => {});
     await services?.stopWallpaperStudioServer?.();
-    if (readSceneLedger().windows.length > 0) {
-      await cleanupAllSceneWindows({ weExe: this._lastKnownWeExe || '' }).catch(() => {});
-    }
+    const cleanRes = await cleanupAllSceneWindows({ weExe }).catch(() => null);
+    if (cleanRes?.weExe && !this._lastKnownWeExe) this._lastKnownWeExe = cleanRes.weExe;
   }
 }

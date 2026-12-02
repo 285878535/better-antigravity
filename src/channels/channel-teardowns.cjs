@@ -205,6 +205,7 @@ const INLINE_DIFF_REMOVE_EXPRESSION = `(() => {
 const WALLPAPER_REMOVE_EXPRESSION = `(() => {
   try {
     document.querySelectorAll?.('#ag-prism-wallpaper-root video')?.forEach?.((v) => {
+      try { v.muted = true; v.volume = 0; } catch {}
       try { v.pause?.(); } catch {}
       try { v.removeAttribute?.('src'); } catch {}
       try { v.src = ''; } catch {}
@@ -222,6 +223,7 @@ const WALLPAPER_REMOVE_EXPRESSION = `(() => {
     'ag-prism-wallpaper-css',
     'ag-prism-wallpaper-ui-css',
     'ag-prism-wp-optics-css',
+    'ag-prism-wp-vars-css',
     'ag-prism-wp-hud',
     'ag-prism-wp-hud-css',
     'ag-prism-wp-plaque',

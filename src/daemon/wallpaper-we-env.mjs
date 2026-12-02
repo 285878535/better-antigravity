@@ -211,7 +211,7 @@ export async function detectWeEnvironment(opts = {}) {
     detectRunningWeProcessPath(execFileImpl, existsSync),
     detectWeFromSteamLibraries(execFileImpl, existsSync, readFileSync, envObj),
     Promise.all(hklmKeys.map((key) => queryRegistryValue(execFileImpl, key, 'InstallLocation'))),
-    detectFfmpegExecutable(execFileImpl, existsSync, envObj, opts.ffmpegExe),
+    opts.skipFfmpeg ? Promise.resolve(null) : detectFfmpegExecutable(execFileImpl, existsSync, envObj, opts.ffmpegExe),
   ]);
   const candidates = [
     [resolveWeExeCandidate(hkcuPath, existsSync), 'hkcu_registry'],
@@ -220,8 +220,9 @@ export async function detectWeEnvironment(opts = {}) {
     [resolveWeExeCandidate(hklmLocations[0], existsSync) || resolveWeExeCandidate(hklmLocations[1], existsSync), 'hklm_uninstall'],
   ];
   const selected = candidates.find(([executable]) => executable) || [null, null];
-  const [encoders, preferredEncoder, captureModes] = await probeFfmpegCapabilities(ffmpegExe, execFileImpl)
-    .then((result) => [result.encoders, result.preferredEncoder, result.captureModes]);
+  const [encoders, preferredEncoder, captureModes] = opts.skipFfmpeg
+    ? [{ h264_nvenc: false, libx264: false, nvenc: false }, null, { gdigrab: false, ddagrab: false }]
+    : await probeFfmpegCapabilities(ffmpegExe, execFileImpl).then((result) => [result.encoders, result.preferredEncoder, result.captureModes]);
   const binWgcExe = path.join(dlcDir, 'wallpaper-scene-engine', 'bin', 'obsidian-prism-wgc-bridge.exe');
   const legacyWgcExe = path.join(dlcDir, 'wallpaper-scene-engine', 'wgc-bridge.exe');
   const wgcBridgeExe = safeExists(existsSync, binWgcExe) ? binWgcExe : (safeExists(existsSync, legacyWgcExe) ? legacyWgcExe : binWgcExe);

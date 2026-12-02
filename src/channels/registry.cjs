@@ -180,7 +180,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
     fieldOverrides: {
       sigField: 'lastWallpaperHash', scriptSigField: 'lastWallpaperScriptHash',
       skippedField: 'wallpaperSkipped', bindingAddedField: 'wallpaperBindingAdded',
-      cdpShouldFn: '', cdpBuildFn: 'buildWallpaperExpression', cdpRemoveConst: 'WALLPAPER_REMOVE_EXPRESSION',
+      cdpShouldFn: 'shouldEnableWallpaper', cdpBuildFn: 'buildWallpaperExpression', cdpRemoveConst: 'WALLPAPER_REMOVE_EXPRESSION',
     },
     defaultShouldEnable: (cfg) => cfg?.features?.wallpaper !== false,
     cfgSig: (cfg) => (cfg?.features?.wallpaper === false ? 'off' : 'on'),
@@ -476,7 +476,7 @@ function createChannelRegistry({ builders, readConfig }) {
     bindEntry('swarmI18n', builders.shouldEnableSwarmI18n, builders.buildSwarmI18nExpression, (cfg, opts) => builders.buildSwarmI18nExpression(cfg, null, opts)),
     bindEntry('thought', builders.shouldEnableThought, builders.buildThoughtExpression),
     bindEntry('inlineDiff', alwaysEnabled, builders.buildInlineDiffInjectExpression),
-    bindEntry('wallpaper', null, builders.buildWallpaperExpression),
+    bindEntry('wallpaper', builders.shouldEnableWallpaper, builders.buildWallpaperExpression),
     bindEntry('periodicPicker', builders.shouldEnablePeriodicPicker, builders.buildPeriodicPickerExpression),
     bindEntry('settings', alwaysEnabled, builders.buildSettingsChannelExpression),
     bindEntry('mascot', builders.shouldEnableMascot, builders.buildMascotChannelExpression),

@@ -6,7 +6,9 @@ import path from 'node:path';
 import { assertNoSymlink } from '../security/net-guard.mjs';
 import { writeFileAtomicSync } from '../daemon/fs-atomic.mjs';
 import { humanError } from './dlc-errors.mjs';
-import { migrateLegacyDlcPacks } from './dlc-migration.mjs';
+import {
+  migrateLegacyDlcPacks, readMigrationTombstones, recordMigrationTombstone, clearMigrationTombstone,
+} from './dlc-migration.mjs';
 import { revertWallpaperConfig } from './dlc-config.mjs';
 import {
   DLC_PACK_ID_RE, SHA256_HEX_RE, isWithinDir, sha256Hex, validateDlcPackManifest, verifyInstalledPackDir,
@@ -85,16 +87,31 @@ function resolveSafePackTarget(dlcDir, packId, { createDlcDir = false } = {}) {
   return { realDlc, targetDir, exists };
 }
 
-function findPackInstallDir(packId, opts = {}) {
-  const candidates = [getDlcRootDir(opts), opts.legacyDlcDir, opts.pluginDir ? path.join(opts.pluginDir, 'dlc') : null];
-  for (const dir of candidates) {
+function collectPackInstallDirs(packId, opts = {}, { ignoreTombstones = false } = {}) {
+  const rootDir = getDlcRootDir(opts);
+  const tombstones = ignoreTombstones ? null : readMigrationTombstones(rootDir);
+  const candidates = [rootDir, opts.legacyDlcDir, opts.pluginDir ? path.join(opts.pluginDir, 'dlc') : null];
+  const seen = new Set();
+  const dirs = [];
+  for (let i = 0; i < candidates.length; i += 1) {
+    const dir = candidates[i];
     if (!dir || !fs.existsSync(dir)) continue;
+    if (i > 0 && tombstones?.has(packId)) continue;
     try {
       const { targetDir, exists } = resolveSafePackTarget(path.resolve(dir), packId);
-      if (exists) return targetDir;
+      if (!exists) continue;
+      const cmp = normCmp(targetDir);
+      if (!seen.has(cmp)) {
+        seen.add(cmp);
+        dirs.push(targetDir);
+      }
     } catch {}
   }
-  return null;
+  return dirs;
+}
+
+function findPackInstallDir(packId, opts = {}) {
+  return collectPackInstallDirs(packId, opts)[0] || null;
 }
 
 function calcDirSizeSafe(dirPath, rootDir) {
@@ -157,6 +174,7 @@ function atomicExtractZipEntries(entries, manifest, dlcDir, meta = {}) {
       fs.renameSync(stagingDir, targetDir);
       stagingDir = null;
     }
+    clearMigrationTombstone(manifest.id, dlcDir);
     return { ok: true, id: manifest.id, version: manifest.version, manifest, fileCount: entries.length, totalBytes: meta.totalBytes || 0, sha256: meta.sha256 || '', installDir: targetDir };
   } catch (err) {
     return fail(String(err?.message || 'dlc_extract_failed'));
@@ -191,12 +209,16 @@ export function getThemeManifest(themeId = 'classic', opts = {}) {
 
 export function discoverDlcPacks(opts = {}) {
   if (opts.legacyDlcDir || opts.pluginDir) migrateLegacyDlcPacks(opts);
+  const tombstones = readMigrationTombstones(getDlcRootDir(opts));
   const seen = new Map();
-  for (const dir of [getDlcRootDir(opts), opts.legacyDlcDir, opts.pluginDir ? path.join(opts.pluginDir, 'dlc') : null]) {
+  const candidates = [getDlcRootDir(opts), opts.legacyDlcDir, opts.pluginDir ? path.join(opts.pluginDir, 'dlc') : null];
+  for (let i = 0; i < candidates.length; i += 1) {
+    const dir = candidates[i];
     if (!dir || !fs.existsSync(dir)) continue;
     let ents;
     try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
     for (const ent of ents) {
+      if (i > 0 && tombstones.has(ent.name)) continue;
       if (ent.isDirectory() && !ent.isSymbolicLink() && DLC_PACK_ID_RE.test(ent.name) && !seen.has(ent.name)) seen.set(ent.name, true);
     }
   }
@@ -305,6 +327,7 @@ export function installLocalEngineDlc(packId = WALLPAPER_SCENE_ENGINE_PACK.id, o
       fs.renameSync(stagingDir, targetDir);
       stagingDir = null;
     }
+    clearMigrationTombstone(id, dlcDir);
     setInstallState(key, id, 'done', mBytes, mBytes, 100);
     return { ok: true, id, version: check.manifest.version, mode: 'local-we-bridge', manifest: check.manifest, installDir: targetDir };
   } catch (err) {
@@ -442,18 +465,25 @@ export function importOfflineZip(zipPath, opts = {}) {
 }
 
 function tryRemovePackOnce(id, opts, key) {
-  const targetDir = findPackInstallDir(id, opts);
-  if (!targetDir) return { ok: true, id, removed: false, verifiedRemoved: true, freedBytes: 0, targetDir: null };
-  const before = calcDirSizeSafe(targetDir, targetDir);
+  const targetDirs = collectPackInstallDirs(id, opts, { ignoreTombstones: true });
+  if (targetDirs.length === 0) return { ok: true, id, removed: false, verifiedRemoved: true, freedBytes: 0, targetDir: null, remainingDirs: [] };
   const rmFn = opts.rmSyncImpl || fs.rmSync;
+  let freedBytes = 0;
   let lastError = null;
-  try { rmFn(targetDir, { recursive: true, force: true }); } catch (err) { lastError = err; }
+  const remainingDirs = [];
+  for (const dir of targetDirs) {
+    const before = calcDirSizeSafe(dir, dir);
+    try { rmFn(dir, { recursive: true, force: true }); } catch (err) { lastError = err; }
+    if (fs.existsSync(dir)) remainingDirs.push(dir);
+    else freedBytes += before;
+  }
   INSTALL_STATUS.delete(key);
-  const stillExists = fs.existsSync(targetDir);
-  return { ok: !stillExists, id, removed: !stillExists, verifiedRemoved: !stillExists, freedBytes: stillExists ? 0 : before, targetDir, lastError };
+  const ok = remainingDirs.length === 0;
+  return { ok, id, removed: ok, verifiedRemoved: ok, freedBytes, targetDir: remainingDirs[0] || targetDirs[0], remainingDirs, lastError };
 }
 
 function finalizeUninstallSyncOrTail(id, opts, rmRes, runtimeStopped, windowsCleaned) {
+  recordMigrationTombstone(id, opts);
   for (const dir of opts.cacheDirs || []) {
     try { assertNoSymlink(dir, { expectDir: true }); fs.rmSync(dir, { recursive: true, force: true }); } catch {}
   }
@@ -474,19 +504,34 @@ function finalizeUninstallSyncOrTail(id, opts, rmRes, runtimeStopped, windowsCle
 
 async function finishUninstallAsync(id, opts, initialRm, runtimeStopped, windowsCleaned) {
   let rmRes = initialRm;
+  let totalFreedBytes = initialRm.freedBytes || 0;
   const delays = Array.isArray(opts.retryDelaysMs) ? opts.retryDelaysMs : [120, 280, 600];
   for (const ms of delays) {
-    if (!rmRes.targetDir || !fs.existsSync(rmRes.targetDir)) break;
+    if (rmRes.ok) break;
     const waitMs = Math.max(0, Number(ms) || 0);
     if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
     rmRes = tryRemovePackOnce(id, opts, statusKey(id, opts));
+    totalFreedBytes += rmRes.freedBytes || 0;
   }
-  if (rmRes.targetDir && fs.existsSync(rmRes.targetDir)) {
-    return { ok: false, id, removed: false, verifiedRemoved: false, freedBytes: 0, code: 'dlc_files_locked', error: 'dlc_files_locked', lockedPath: rmRes.targetDir, humanError: humanError('dlc_files_locked', id, opts.locale) };
+  if (!rmRes.ok) {
+    const lockedPath = rmRes.remainingDirs?.[0] || rmRes.targetDir;
+    return { ok: false, id, removed: false, verifiedRemoved: false, freedBytes: 0, code: 'dlc_files_locked', error: 'dlc_files_locked', lockedPath, humanError: humanError('dlc_files_locked', id, opts.locale) };
   }
-  const res = finalizeUninstallSyncOrTail(id, opts, rmRes, runtimeStopped, windowsCleaned);
+  const mergedRm = { ...rmRes, freedBytes: totalFreedBytes };
+  const res = finalizeUninstallSyncOrTail(id, opts, mergedRm, runtimeStopped, windowsCleaned);
   if (typeof opts.fallbackConfig === 'function') {
-    await opts.fallbackConfig({ id, purgePrefs: Boolean(opts.purgePrefs), wallpaperConfigPath: res.fallback?.wallpaperConfigPath, reverted: res.fallback?.reverted || [] });
+    try {
+      const fbRes = await opts.fallbackConfig({ id, purgePrefs: Boolean(opts.purgePrefs), wallpaperConfigPath: res.fallback?.wallpaperConfigPath, reverted: res.fallback?.reverted || [] });
+      if (fbRes && fbRes.ok === false && res.ok) {
+        const code = fbRes.code || 'dlc_preferences_purge_failed';
+        return { ok: false, id, removed: Boolean(mergedRm.targetDir), verifiedRemoved: true, freedBytes: mergedRm.freedBytes, code, error: fbRes.error || code, ...(fbRes.lockedPath ? { lockedPath: fbRes.lockedPath } : {}), humanError: humanError(code, id, opts.locale) };
+      }
+    } catch (err) {
+      if (res.ok) {
+        const code = err?.code === 'dlc_preferences_purge_failed' || err?.code === 'dlc_config_fallback_failed' ? err.code : 'dlc_uninstall_failed';
+        return { ok: false, id, removed: Boolean(mergedRm.targetDir), verifiedRemoved: true, freedBytes: mergedRm.freedBytes, code, error: String(err?.message || code), ...(err?.lockedPath ? { lockedPath: err.lockedPath } : {}), humanError: humanError(code, id, opts.locale) };
+      }
+    }
   }
   return res;
 }
@@ -503,11 +548,18 @@ export async function uninstallDlcPackage(packId, opts = {}) {
     const stopHook = opts.stopRuntime || opts.onBeforeUninstall;
     if (typeof stopHook === 'function') { await stopHook(id, findPackInstallDir(id, opts)); runtimeStopped = true; }
     if (inf) await inf.promise.catch(() => {});
-    if (typeof opts.cleanupSceneWindows === 'function') { await opts.cleanupSceneWindows(id); windowsCleaned = true; }
+    if (typeof opts.cleanupSceneWindows === 'function') {
+      const cleanRes = await opts.cleanupSceneWindows(id);
+      if (cleanRes && cleanRes.ok === false) {
+        return { ok: false, id, removed: false, verifiedRemoved: false, freedBytes: 0, code: 'scene_windows_cleanup_failed', error: 'scene_windows_cleanup_failed', cleanup: cleanRes, humanError: humanError('scene_windows_cleanup_failed', id, opts.locale) };
+      }
+      windowsCleaned = true;
+    }
     const rmRes = tryRemovePackOnce(id, opts, key);
     return await finishUninstallAsync(id, opts, rmRes, runtimeStopped, windowsCleaned);
   } catch (err) {
-    return { ok: false, id, removed: false, freedBytes: 0, code: 'dlc_uninstall_failed', error: String(err?.message || 'dlc_uninstall_failed'), humanError: humanError('dlc_uninstall_failed', id, opts.locale) };
+    const code = typeof err?.code === 'string' && (err.code.startsWith('dlc_') || err.code === 'scene_windows_cleanup_failed') ? err.code : 'dlc_uninstall_failed';
+    return { ok: false, id, removed: false, verifiedRemoved: false, freedBytes: 0, code, error: String(err?.message || code), ...(err?.cleanup ? { cleanup: err.cleanup } : {}), humanError: humanError(code, id, opts.locale) };
   }
 }
 

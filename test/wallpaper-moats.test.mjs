@@ -872,13 +872,20 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   env.doc.querySelector('#ag-prism-wallpaper-root img.ag-prism-wp-media').dispatchEvent({ type: 'load' });
   assert.equal(env.html.getAttribute('data-ag-wp-tint'), '1');
   assert.ok(validPersonas.has(env.html.getAttribute('data-ag-wp-persona')), `Dark runtime persona must be valid (got ${env.html.getAttribute('data-ag-wp-persona')})`);
+  const getVarsTag = () => env.doc.getElementById('ag-prism-wp-vars-css');
+  const readCssVar = (name) => {
+    const css = getVarsTag()?.textContent || '';
+    const m = new RegExp(`${name.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}:([^;}\\n]+)`).exec(css);
+    return m ? m[1].trim() : '';
+  };
   for (let i = 0; i < 4; i++) {
-    assert.match(env.html.style.getPropertyValue(`--ag-wp-prism-${i}`), /^#[0-9a-f]{6}$/i);
-    assert.match(env.html.style.getPropertyValue(`--ag-wp-prism-${i}-rgb`), /^\d+,\d+,\d+$/);
+    assert.match(readCssVar(`--ag-wp-prism-${i}`), /^#[0-9a-f]{6}$/i);
+    assert.match(readCssVar(`--ag-wp-prism-${i}-rgb`), /^\d+,\d+,\d+$/);
+    assert.equal(env.html.style.getPropertyValue(`--ag-wp-prism-${i}`), '', 'html.style must not double-write --ag-wp-prism-*');
   }
-  assert.match(env.html.style.getPropertyValue('--ag-wp-titlebar-overlay-bg'), /^#[0-9a-f]{6}$/i);
-  assert.match(env.html.style.getPropertyValue('--ag-wp-titlebar-overlay-rgb'), /^\d+,\d+,\d+$/);
-  assert.ok(['#FAFAFA', '#18181B'].includes(env.html.style.getPropertyValue('--ag-wp-titlebar-overlay-fg')));
+  assert.match(readCssVar('--ag-wp-titlebar-overlay-bg'), /^#[0-9a-f]{6}$/i);
+  assert.match(readCssVar('--ag-wp-titlebar-overlay-rgb'), /^\d+,\d+,\d+$/);
+  assert.ok(['#FAFAFA', '#18181B'].includes(readCssVar('--ag-wp-titlebar-overlay-fg')));
   assert.ok(events.length >= 1, 'Must dispatch ag-prism-wp-vars-updated event');
   const lastDark = events[events.length - 1];
   assert.equal(lastDark.tint, '1');
@@ -897,8 +904,9 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   assert.equal(env.html.getAttribute('data-ag-wp-tint'), '0');
   assert.equal(env.html.getAttribute('data-ag-wp-persona'), null, 'adaptiveTint=false must clear data-ag-wp-persona');
   for (let i = 0; i < 4; i++) {
-    assert.equal(env.html.style.getPropertyValue(`--ag-wp-prism-${i}`), '', `adaptiveTint=false must clear --ag-wp-prism-${i}`);
-    assert.equal(env.html.style.getPropertyValue(`--ag-wp-prism-${i}-rgb`), '', `adaptiveTint=false must clear --ag-wp-prism-${i}-rgb`);
+    assert.equal(readCssVar(`--ag-wp-prism-${i}`), '', `adaptiveTint=false must clear --ag-wp-prism-${i} from vars tag`);
+    assert.equal(readCssVar(`--ag-wp-prism-${i}-rgb`), '', `adaptiveTint=false must clear --ag-wp-prism-${i}-rgb from vars tag`);
+    assert.equal(env.html.style.getPropertyValue(`--ag-wp-prism-${i}`), '', `adaptiveTint=false must keep html.style clear of --ag-wp-prism-${i}`);
   }
 
   // destroy() -> 0 residue across all new vars & attrs + dispatches cleared ag-prism-wp-vars-updated
@@ -910,6 +918,7 @@ test('wave-f-line2: prism 4-color spectrum, persona director, washi floating isl
   assert.equal(events[events.length - 1].overlayBg, '');
   assert.equal(env.html.getAttribute('data-ag-wp-tint'), null);
   assert.equal(env.html.getAttribute('data-ag-wp-persona'), null);
+  assert.equal(getVarsTag(), null, 'destroy() must remove #ag-prism-wp-vars-css');
   for (const k of ['--ag-wp-prism-0', '--ag-wp-prism-3-rgb', '--ag-wp-titlebar-overlay-bg', '--ag-wp-titlebar-overlay-fg']) {
     assert.equal(env.html.style.getPropertyValue(k), '', `destroy() must clear ${k}`);
   }

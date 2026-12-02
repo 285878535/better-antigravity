@@ -21,8 +21,12 @@ export class ChannelServiceManager {
     wallpaperService = null,
     wallpaperStudioServer = null,
     suggesterService = null,
+    sidecarDataDir = '',
+    dlcDir = '',
   } = {}) {
     this._rootDir = rootDir;
+    this._sidecarDataDir = typeof sidecarDataDir === 'string' && sidecarDataDir.trim() ? path.resolve(sidecarDataDir.trim()) : '';
+    this._dlcDir = typeof dlcDir === 'string' && dlcDir.trim() ? path.resolve(dlcDir.trim()) : '';
     this._getCdp = getCdp;
     this._log = log;
     this._pickActiveSidebarHostEntry = pickActiveSidebarHostEntry;
@@ -111,14 +115,17 @@ export class ChannelServiceManager {
       const mod = await import(pathToFileURL(svcPath).href);
       const factory = mod?.createWallpaperService || mod?.default;
       if (this._wallpaperStopped || typeof factory !== 'function') return null;
-      const dlcDir = this._rootDir ? path.join(this._rootDir, 'dlc') : undefined;
-      const sidecarDataDir = path.join(os.homedir(), '.gemini', 'antigravity', 'sidecar_data', 'obsidian-prism');
+      const sidecarDataDir = this._sidecarDataDir || path.join(os.homedir(), '.gemini', 'antigravity', 'sidecar_data', 'obsidian-prism');
+      const dlcDir = this._dlcDir || path.join(sidecarDataDir, 'dlc');
       const svc = factory({
         logger: (m) => this._log(m),
         rootDir: this._rootDir,
+        pluginDir: this._rootDir,
         sidecarDataDir,
+        baseDir: sidecarDataDir,
+        dlcDir,
+        ...(this._rootDir ? { legacyDlcDir: path.join(this._rootDir, 'dlc') } : {}),
         getActiveTheme: () => detectActiveThemeFromConfig(this._getCdp?.()),
-        ...(this._rootDir ? { baseDir: this._rootDir, dlcDir } : {}),
       });
       if (this._wallpaperStopped) {
         try {

@@ -466,3 +466,29 @@ test('props-store caches WE config.json by mtimeMs+size and media-stream serveSt
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('cleanupAllSceneWindows closes unregistered live scene windows via resolveWeExeFn even when ledger is empty', async () => {
+  const root = tempDir('prism-orphan-live-');
+  const ledgerPath = path.join(root, 'missing-ledger.json');
+  const commands = [];
+  try {
+    const res = await cleanupAllSceneWindows({
+      ledgerPath,
+      weExe: '',
+      discoverLive: true,
+      discoverLiveTitlesFn: async () => ['ObsidianPrismScene_Ghost99'],
+      resolveWeExeFn: async () => 'C:\\Steam\\wallpaper64.exe',
+      execFileImpl: (file, args, _opts, cb) => {
+        commands.push({ file, args });
+        cb(null, '', '');
+      },
+    });
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.closedTitles, ['ObsidianPrismScene_Ghost99']);
+    assert.equal(res.weExe, 'C:\\Steam\\wallpaper64.exe');
+    assert.equal(commands.length, 1);
+    assert.deepEqual(commands[0].args, ['-control', 'closeWallpaper', '-location', 'ObsidianPrismScene_Ghost99']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -1027,7 +1027,14 @@ test('Wave Q Track 1: runtime-dom writes/clears --ag-wp-glow-0..3 symmetrically 
       setAttribute(k, v) { am.set(k, String(v)); }, getAttribute: (k) => (am.has(k) ? am.get(k) : null),
       hasAttribute: (k) => am.has(k), removeAttribute(k) { am.delete(k); },
       appendChild(c) { c.parentElement = n; kids.push(c); if (c.id) byId.set(c.id, c); return c; },
-      remove() { if (n.id) byId.delete(n.id); },
+      remove() {
+        if (n.id) byId.delete(n.id);
+        if (n.parentElement?.children) {
+          const i = n.parentElement.children.indexOf(n);
+          if (i >= 0) n.parentElement.children.splice(i, 1);
+        }
+        n.parentElement = null;
+      },
       querySelector: () => null, querySelectorAll: () => [],
     };
     return n;
@@ -1063,18 +1070,26 @@ test('Wave Q Track 1: runtime-dom writes/clears --ag-wp-glow-0..3 symmetrically 
     isBrowserHoleActive: () => false, shouldPauseDynamic: () => false,
   });
   dom.applyCssVars({ forceSync: true });
-  for (let i = 0; i < 4; i++) {
-    assert.match(html.style.getPropertyValue(`--ag-wp-glow-${i}`), /^#[0-9a-f]{6}$/i, `html.style must set --ag-wp-glow-${i}`);
-    assert.match(html.style.getPropertyValue(`--ag-wp-glow-${i}-rgb`), /^\d+,\d+,\d+$/, `html.style must set --ag-wp-glow-${i}-rgb`);
-  }
-  assert.notEqual(html.style.getPropertyValue('--ag-wp-glow-0'), html.style.getPropertyValue('--ag-wp-prism-0'), 'Blue wallpaper breakout glow-0 must diverge from prism-0');
   const varsTag = doc.getElementById('ag-prism-wp-vars-css');
+  const readTagVar = (name) => {
+    const css = doc.getElementById('ag-prism-wp-vars-css')?.textContent || '';
+    const m = new RegExp(`${name.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}:([^;}\\n]+)`).exec(css);
+    return m ? m[1].trim() : '';
+  };
+  for (let i = 0; i < 4; i++) {
+    assert.match(readTagVar(`--ag-wp-glow-${i}`), /^#[0-9a-f]{6}$/i, `#ag-prism-wp-vars-css must set --ag-wp-glow-${i}`);
+    assert.match(readTagVar(`--ag-wp-glow-${i}-rgb`), /^\d+,\d+,\d+$/, `#ag-prism-wp-vars-css must set --ag-wp-glow-${i}-rgb`);
+    assert.equal(html.style.getPropertyValue(`--ag-wp-glow-${i}`), '', `html.style must not double-write --ag-wp-glow-${i}`);
+  }
+  assert.notEqual(readTagVar('--ag-wp-glow-0'), readTagVar('--ag-wp-prism-0'), 'Blue wallpaper breakout glow-0 must diverge from prism-0');
   assert.ok(varsTag && varsTag.textContent.includes('--ag-wp-glow-0:') && varsTag.textContent.includes('--ag-wp-glow-3-rgb:'), 'vars style tag must contain --ag-wp-glow-0..3(-rgb)');
   assert.ok(events.some((e) => e.type === 'ag-prism-wp-vars-updated' && /^#[0-9a-f]{6}$/i.test(e.detail?.glow0 || '')), 'ag-prism-wp-vars-updated event must carry detail.glow0');
 
   rt.state.adaptiveTint = false;
   dom.applyCssVars({ forceSync: true });
   for (let i = 0; i < 4; i++) {
+    assert.equal(readTagVar(`--ag-wp-glow-${i}`), '', `adaptiveTint=false must clear --ag-wp-glow-${i} from vars tag`);
+    assert.equal(readTagVar(`--ag-wp-glow-${i}-rgb`), '', `adaptiveTint=false must clear --ag-wp-glow-${i}-rgb from vars tag`);
     assert.equal(html.style.getPropertyValue(`--ag-wp-glow-${i}`), '', `adaptiveTint=false must clear --ag-wp-glow-${i}`);
     assert.equal(html.style.getPropertyValue(`--ag-wp-glow-${i}-rgb`), '', `adaptiveTint=false must clear --ag-wp-glow-${i}-rgb`);
   }
@@ -1093,6 +1108,7 @@ test('Wave Q Track 1: runtime-dom writes/clears --ag-wp-glow-0..3 symmetrically 
   assert.ok(events.length > evBeforeWing, 'Secondary stop changes (sp1..3/glow1..3) must not be swallowed by emitVars sig dedup');
 
   dom.clearCssVarsAndAttrs();
+  assert.equal(doc.getElementById('ag-prism-wp-vars-css'), null, 'clearCssVarsAndAttrs must remove #ag-prism-wp-vars-css');
   for (let i = 0; i < 4; i++) {
     assert.equal(html.style.getPropertyValue(`--ag-wp-glow-${i}`), '', `clearCssVarsAndAttrs must clear --ag-wp-glow-${i}`);
     assert.equal(html.style.getPropertyValue(`--ag-wp-glow-${i}-rgb`), '', `clearCssVarsAndAttrs must clear --ag-wp-glow-${i}-rgb`);
