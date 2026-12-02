@@ -138,11 +138,19 @@ function createMiniDom() {
   return { doc, html, head, body, makeNode };
 }
 
-test('Ch22 visualAccents: strict 0 B when classic + off, compiles cleanly within 40 KB budget when enabled', () => {
+test('Ch22 visualAccents: strict 0 B when classic + off, source & compiled payload within <= 800 lines / 40 KB budget', () => {
   assert.equal(typeof cdp.shouldEnableVisualAccents, 'function');
   assert.equal(typeof cdp.buildVisualAccentsExpression, 'function');
   assert.equal(typeof cdp.VISUAL_ACCENTS_REMOVE_EXPRESSION, 'string');
   assert.ok(cdp.VISUAL_ACCENTS_REMOVE_EXPRESSION.length > 0);
+
+  const srcPath = path.join(ROOT, 'src', 'runtime', 'visual-accents.js');
+  const srcText = fs.readFileSync(srcPath, 'utf8');
+  const srcLines = srcText.split(/\r?\n/).length;
+  const srcBytes = Buffer.byteLength(srcText, 'utf8');
+  assert.ok(srcLines <= 800, `visual-accents.js line count ${srcLines} must be <= 800`);
+  assert.ok(srcBytes <= 40960, `visual-accents.js size ${srcBytes} B must be <= 40,960 B`);
+  assert.equal(srcText.includes('innerHTML'), false, 'visual-accents.js must contain 0 innerHTML');
 
   const defaultCfg = { ...cdp.DEFAULT_CONFIG };
   assert.equal(defaultCfg.userBubbleStyle, 'classic');
@@ -159,23 +167,24 @@ test('Ch22 visualAccents: strict 0 B when classic + off, compiles cleanly within
     assert.equal(cdp.shouldEnableVisualAccents(cfg), true);
     const expr = cdp.buildVisualAccentsExpression(cfg, { noDiskCache: true });
     const bytes = Buffer.byteLength(expr, 'utf8');
-    assert.ok(bytes > 0 && bytes <= 40 * 1024, `Ch22 payload ${bytes} B must be within 40 KB budget`);
+    assert.ok(bytes > 0 && bytes <= 40960, `Ch22 payload ${bytes} B must be within 40,960 B budget`);
     assert.doesNotThrow(() => new vm.Script(expr), 'Ch22 compiled expression must be valid JS');
     assert.equal(expr.includes('innerHTML'), false, 'Ch22 payload must contain 0 innerHTML');
   }
 });
 
-test('Ch22 visualAccents CSS purity: 100% ASCII, 0 :has(, 0 backdrop-filter, 0 blur(), 4 themes + Mono + guards', () => {
+test('Ch22 visualAccents v6 CSS purity: 100% ASCII, 0 :has(, 0 backdrop-filter, 0 blur(), melt-in bubbles & ambient backlight pools', () => {
   const css = visualAccents.buildVisualAccentsCss();
   assert.equal(/[^\x00-\x7F]/.test(css), false, 'Ch22 CSS must be 100% pure ASCII');
   assert.equal(css.includes(':has('), false, 'Ch22 CSS must contain 0 :has(');
   assert.equal(/backdrop-filter/i.test(css), false, 'Ch22 bubble/icon CSS must contain 0 backdrop-filter');
   assert.equal(/\bblur\s*\(/i.test(css), false, 'Ch22 bubble/icon CSS must contain 0 blur()');
   assert.equal(/feGaussianBlur/i.test(css), false, 'Ch22 CSS must contain 0 feGaussianBlur');
+  assert.equal(/overflow\s*:\s*hidden/i.test(css), false, 'Ch22 must not force overflow:hidden on bubbles/triggers');
 
   // All declared custom properties must use --ag-prism-va-* namespace
   const declaredVars = [...css.matchAll(/(--[A-Za-z0-9_-]+)\s*:/g)].map((m) => m[1]);
-  assert.ok(declaredVars.length >= 60, 'Expected full 4-theme + Mono token table');
+  assert.ok(declaredVars.length >= 200, 'Expected full v6 4-theme + Mono dormant/awakened token table');
   for (const v of declaredVars) {
     assert.ok(v.startsWith('--ag-prism-va-'), `Unexpected CSS var namespace in Ch22: ${v}`);
   }
@@ -184,16 +193,32 @@ test('Ch22 visualAccents CSS purity: 100% ASCII, 0 :has(, 0 backdrop-filter, 0 b
     '[data-ag-cs-palette="warm"]:not([data-ag-cs-theme="light"])',
     '[data-ag-cs-theme="light"]',
     '[data-ag-cs-light-preset="alabaster"]',
-    '[data-ag-cs-accent="mono"]:not([data-ag-cs-theme="light"])',
-    '[data-ag-cs-accent="mono"][data-ag-cs-theme="light"]',
+    '[data-ag-cs-accent="mono"][data-ag-cs-accent="mono"]:not([data-ag-cs-theme="light"])',
+    '[data-ag-cs-accent="mono"][data-ag-cs-accent="mono"][data-ag-cs-theme="light"]',
     '[data-ag-prism-bubble-style="prism"]',
     '[data-ag-prism-bubble-style="aura"]',
     '[data-ag-prism-perm-tone="duotone"]',
+    '-webkit-mask-composite:xor',
+    'content-box exclude',
+    '240ms cubic-bezier(.22,1,.36,1)',
+    'border-color:transparent!important;box-shadow:none!important',
+    '.ag-prism-va-core{opacity:var(--ag-prism-va-hop,0)',
+    '--ag-prism-va-hop:0;filter:none',
+    'z-index:-1;background:var(--ag-prism-va-tpool,none)',
+    'z-index:-1;background:var(--ag-prism-va-pool,none)',
+    'opacity:.46',
+    'svg:is(.lucide-check,[data-testid*="check"]){color:var(--ag-prism-va-chk)!important}',
     '[data-ag-cs-perf-mode="performance"]',
+    'transition-duration:0ms!important',
     'prefers-reduced-motion:reduce',
   ]) {
-    assert.ok(css.includes(required), `Ch22 CSS missing required selector/guard: ${required}`);
+    assert.ok(css.includes(required), `Ch22 v6 CSS missing required rule/token: ${required}`);
   }
+
+  // Dormant footer trigger must NOT force pill border or background at rest
+  const trigRestMatch = css.match(/\[data-testid="permissions-selector-trigger"\]\[data-ag-prism-perm-preset\]\{([^}]+)\}/);
+  assert.ok(trigRestMatch, 'Expected dormant footer trigger positioning rule');
+  assert.equal(/border|background/i.test(trigRestMatch[1]), false, 'Dormant footer trigger must stay native borderless/transparent');
 });
 
 test('Ch22 preset detection cascade: data-testid -> React Fiber -> 9-locale text fallback', () => {
@@ -254,7 +279,7 @@ test('Ch22 preset detection cascade: data-testid -> React Fiber -> 9-locale text
   }
 });
 
-test('Ch22 Duotone SVG geometry: userSpaceOnUse gradients, unique monotonic IDs, 0 feGaussianBlur, all 5 kinds', () => {
+test('Ch22 v6 Duotone SVG geometry: 3 userSpaceOnUse gradients, 0.85px platinum core filament (.ag-prism-va-core), 0 feGaussianBlur', () => {
   const { doc } = createMiniDom();
   const seenGradIds = new Set();
 
@@ -266,12 +291,17 @@ test('Ch22 Duotone SVG geometry: userSpaceOnUse gradients, unique monotonic IDs,
     assert.equal(svg.getAttribute('data-ag-prism-va-icon'), '1');
 
     const grads = svg.querySelectorAll('linearGradient');
-    assert.equal(grads.length, 2, `${kind} must define stroke + fill linearGradients`);
+    assert.equal(grads.length, 3, `${kind} must define stroke + fill + core-highlight linearGradients`);
     for (const g of grads) {
       assert.equal(g.getAttribute('gradientUnits'), 'userSpaceOnUse', `${kind} gradient must enforce userSpaceOnUse`);
       const gid = g.getAttribute('id');
       assert.ok(gid && !seenGradIds.has(gid), `Gradient id must be globally unique: ${gid}`);
       seenGradIds.add(gid);
+    }
+    const corePaths = svg.querySelectorAll('path').filter((p) => p.getAttribute('class') === 'ag-prism-va-core');
+    assert.ok(corePaths.length >= 1, `${kind} must include at least one .ag-prism-va-core optical filament path`);
+    for (const cp of corePaths) {
+      assert.equal(cp.getAttribute('stroke-width'), '0.85', `${kind} core filament must use 0.85px stroke-width`);
     }
     assert.equal(svg.querySelectorAll('feGaussianBlur').length, 0, 'Must contain 0 feGaussianBlur');
     assert.equal(svg.querySelectorAll('filter').length, 0, 'Must contain 0 SVG <filter>');
