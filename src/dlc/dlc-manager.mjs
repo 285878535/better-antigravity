@@ -484,7 +484,36 @@ function clearReadOnlyRecursive(dirPath, rootDir) {
   }
 }
 
+function isLegacyDeletePendingShell(dirPath) {
+  const stack = [dirPath];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (!cur) continue;
+    let st;
+    try {
+      st = fs.lstatSync(cur);
+    } catch (err) {
+      if (err && (err.code === 'EPERM' || err.code === 'ENOENT' || err.code === 'EACCES' || err.code === 'EBUSY')) continue;
+      return false;
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) return false;
+    let entries;
+    try {
+      entries = fs.readdirSync(cur, { withFileTypes: true });
+    } catch (err) {
+      if (err && (err.code === 'EPERM' || err.code === 'ENOENT' || err.code === 'EACCES' || err.code === 'EBUSY')) continue;
+      return false;
+    }
+    for (const ent of entries) {
+      if (ent.name === 'dlc.manifest.json' || ent.name === 'manifest.json' || !ent.isDirectory?.()) return false;
+      stack.push(path.join(cur, ent.name));
+    }
+  }
+  return true;
+}
+
 function tryRemovePackOnce(id, opts, key) {
+  const canonicalCmp = normCmp(path.join(getDlcRootDir(opts), id));
   const targetDirs = collectPackInstallDirs(id, opts, { ignoreTombstones: true });
   const rmFn = opts.rmSyncImpl || fs.rmSync;
   if (!opts.rmSyncImpl) {
@@ -501,10 +530,11 @@ function tryRemovePackOnce(id, opts, key) {
       } catch {}
     }
   }
-  if (targetDirs.length === 0) return { ok: true, id, removed: false, verifiedRemoved: true, freedBytes: 0, targetDir: null, remainingDirs: [] };
+  if (targetDirs.length === 0) return { ok: true, id, removed: false, verifiedRemoved: true, freedBytes: 0, targetDir: null, remainingDirs: [], legacyPendingDirs: [] };
   let freedBytes = 0;
   let lastError = null;
   const remainingDirs = [];
+  const legacyPendingDirs = [];
   for (const dir of targetDirs) {
     const before = calcDirSizeSafe(dir, dir);
     try { rmFn(dir, { recursive: true, force: true }); } catch (err) { lastError = err; }
@@ -525,12 +555,16 @@ function tryRemovePackOnce(id, opts, key) {
         lastError = err;
       }
     }
-    if (fs.existsSync(dir)) remainingDirs.push(dir);
-    else freedBytes += before;
+    if (fs.existsSync(dir)) {
+      if (normCmp(dir) !== canonicalCmp && isLegacyDeletePendingShell(dir)) legacyPendingDirs.push(dir);
+      else remainingDirs.push(dir);
+    } else {
+      freedBytes += before;
+    }
   }
   INSTALL_STATUS.delete(key);
-  const ok = remainingDirs.length === 0;
-  return { ok, id, removed: ok, verifiedRemoved: ok, freedBytes, targetDir: remainingDirs[0] || targetDirs[0], remainingDirs, lastError };
+  const ok = remainingDirs.length === 0 && legacyPendingDirs.length === 0;
+  return { ok, id, removed: remainingDirs.length === 0, verifiedRemoved: ok, freedBytes, targetDir: remainingDirs[0] || legacyPendingDirs[0] || targetDirs[0], remainingDirs, legacyPendingDirs, lastError };
 }
 
 function finalizeUninstallSyncOrTail(id, opts, rmRes, runtimeStopped, windowsCleaned) {
@@ -564,10 +598,11 @@ async function finishUninstallAsync(id, opts, initialRm, runtimeStopped, windows
     rmRes = tryRemovePackOnce(id, opts, statusKey(id, opts));
     totalFreedBytes += rmRes.freedBytes || 0;
   }
-  if (!rmRes.ok) {
-    const lockedPath = rmRes.remainingDirs?.[0] || rmRes.targetDir;
+  if (rmRes.remainingDirs?.length > 0) {
+    const lockedPath = rmRes.remainingDirs[0] || rmRes.targetDir;
     return { ok: false, id, removed: false, verifiedRemoved: false, freedBytes: 0, code: 'dlc_files_locked', error: 'dlc_files_locked', lockedPath, humanError: humanError('dlc_files_locked', id, opts.locale) };
   }
+  const legacyCleanupPending = Array.isArray(rmRes.legacyPendingDirs) && rmRes.legacyPendingDirs.length > 0;
   const mergedRm = { ...rmRes, freedBytes: totalFreedBytes };
   const res = finalizeUninstallSyncOrTail(id, opts, mergedRm, runtimeStopped, windowsCleaned);
   if (typeof opts.fallbackConfig === 'function') {
@@ -584,7 +619,7 @@ async function finishUninstallAsync(id, opts, initialRm, runtimeStopped, windows
       }
     }
   }
-  return res;
+  return legacyCleanupPending ? { ...res, legacyCleanupPending: true } : res;
 }
 
 export async function uninstallDlcPackage(packId, opts = {}) {

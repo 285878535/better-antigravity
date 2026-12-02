@@ -227,6 +227,46 @@ test('uninstall clears read-only bits cleanly across canonical and legacy DLC di
   }
 });
 
+test('legacy empty DELETE_PENDING shell allows uninstall to tombstone and revert while real legacy files still fail closed', async () => {
+  const root = tmp('legacy-shell'), plugin = path.join(root, 'plugin'), legacyDir = path.join(plugin, 'dlc');
+  const dlcDir = path.join(root, 'sidecar', 'dlc'), configDir = path.join(root, 'config'), id = 'shell-pack';
+  fs.mkdirSync(configDir, { recursive: true });
+  const wpCfg = path.join(configDir, 'obsidian-prism-wallpaper.json');
+  try {
+    // 1) Legacy dir containing real manifest/file locked EPERM -> MUST still fail with dlc_files_locked
+    const canPack = installPack(dlcDir, id, validManifest(id));
+    const legPack = installPack(legacyDir, id, validManifest(id), { 'bin/app.exe': 'bin' });
+    const blocked = await uninstallDlcPackage(id, {
+      dlcDir, pluginDir: plugin, legacyDlcDir: legacyDir, geminiConfigDir: configDir, retryDelaysMs: [],
+      rmSyncImpl(target, options) {
+        if (path.resolve(target) === path.resolve(legPack)) { const e = new Error('busy'); e.code = 'EPERM'; throw e; }
+        fs.rmSync(target, options);
+      },
+    });
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.code, 'dlc_files_locked');
+
+    // 2) Legacy dir reduced to an empty shell (0 manifests, 0 real files, simulating STATUS_DELETE_PENDING bin/) -> completes uninstall + tombstone + config fallback
+    fs.rmSync(legPack, { recursive: true, force: true });
+    fs.mkdirSync(path.join(legPack, 'bin'), { recursive: true });
+    fs.writeFileSync(wpCfg, JSON.stringify({ slots: { dark: { source: { kind: 'scene', id } } } }));
+    const pass = await uninstallDlcPackage(id, {
+      dlcDir, pluginDir: plugin, legacyDlcDir: legacyDir, geminiConfigDir: configDir, retryDelaysMs: [],
+      rmSyncImpl(target, options) {
+        if (path.resolve(target) === path.resolve(legPack)) { const e = new Error('delete pending'); e.code = 'EPERM'; throw e; }
+        fs.rmSync(target, options);
+      },
+    });
+    assert.equal(pass.ok, true);
+    assert.equal(pass.legacyCleanupPending, true);
+    assert.equal(fs.existsSync(canPack), false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(wpCfg, 'utf8')).slots.dark.source, { kind: 'builtin', builtinId: 'obsidian-caustics' });
+    assert.equal(discoverDlcPacks({ dlcDir, pluginDir: plugin, legacyDlcDir: legacyDir }).packs.length, 0);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('installer manifests protect the DLC directory', () => {
   for (const file of ['../installer/common/InstallManifest.cs', '../installer/macos/Common/InstallManifest.swift']) {
     assert.match(fs.readFileSync(new URL(file, import.meta.url), 'utf8'), /"dlc\/"/);
