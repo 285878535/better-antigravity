@@ -1,74 +1,76 @@
 // Obsidian Prism - Ch7 v5 Vision Director Engine (0 deps, IIFE + CJS)
-
 (function (root) {
   'use strict';
   const G = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);
   if (!G) return;
 
-  const colorMod =
-    G.__agPrismWpOpticsColor ||
-    (typeof window !== 'undefined' && window.__agPrismWpOpticsColor) ||
-    (typeof require === 'function' ? require('./optics-color.js') : null);
+  const cm = G.__agPrismWpOpticsColor || (typeof window !== 'undefined' && window.__agPrismWpOpticsColor) || (typeof require === 'function' ? require('./optics-color.js') : null);
   const {
-    APCA_VERSION, PRISM_PERSONAS, SRGB_LUT, clampNum: clamp, parseRgb, rgbToHex, rgbTuple,
-    srgbToOklch, oklchToSrgb, maxSrgbC, normHue: normH, hueDistance: hueGap,
-    lerpHue, fixDislikedOklch, oklabDeltaE, solveGlowHero, pickGlowWing, computeHueDistributionStats, computeSwatchCircularStats,
-    classifyWallpaperPersona, resolveDualPaletteTokens, computeApcaLc, solveApcaSafeReaderAlpha,
-  } = colorMod;
+    APCA_VERSION, PRISM_PERSONAS, SRGB_LUT, clampNum: cl, parseRgb, rgbToHex, rgbTuple,
+    rgbBytesToOklabLch, srgbToOklch, oklchToSrgb, maxSrgbC, normHue: normH, hueDistance: hueGap,
+    lerpHue, fixDislikedOklch, oklabDeltaE, solveGlowHero, pickGlowWing, computeHueDistributionStats,
+    computeSwatchCircularStats, classifyWallpaperPersona, resolveDualPaletteTokens, computeApcaLc, solveApcaSafeReaderAlpha,
+  } = cm;
+  const { min, max, abs, floor, ceil, round, sqrt, pow, cbrt, hypot } = Math;
+  const F32 = Float32Array, F64 = Float64Array, I32 = Int32Array, U8 = Uint8Array;
+  const ZONES = ['top', 'left', 'center', 'bottom'], fin = Number.isFinite, isArr = Array.isArray;
   const r2 = (v) => Number(v.toFixed(2)), r3 = (v) => Number(v.toFixed(3)), r4 = (v) => Number(v.toFixed(4));
-  const RAD_TO_DEG = 180 / Math.PI;
-  function computeSmartSubjectYield(focal, layoutMetrics, dockOpen) {
-    const f = focal && typeof focal === 'object' ? focal : {};
-    const rFx = Number.isFinite(Number(f.focalX)) ? Number(f.focalX) : (Number.isFinite(Number(f.fx)) ? Number(f.fx) : 0.5);
-    const rFy = Number.isFinite(Number(f.focalY)) ? Number(f.focalY) : (Number.isFinite(Number(f.fy)) ? Number(f.fy) : 0.42);
-    const fx = rFx > 1.01 ? clamp(rFx / 100, 0, 1, 0.5) : clamp(rFx, 0, 1, 0.5);
-    const fy = rFy > 1.01 ? clamp(rFy / 100, 0, 1, 0.42) : clamp(rFy, 0, 1, 0.42);
-    const lm = layoutMetrics && typeof layoutMetrics === 'object' ? layoutMetrics : {};
-    const vw = Math.max(360, Number(lm.viewportW) || ((Number(lm.seatLeft) || 257) + (Number(lm.seatWidth) || 1183)) || 1440);
-    const sbRatio = clamp(clamp(Number(lm.sidebarWidth !== undefined ? lm.sidebarWidth : lm.seatLeft), 0, vw * 0.42, vw * 0.20) / vw, 0, 0.35, 0.20);
-    const isDock = dockOpen !== undefined ? Boolean(dockOpen) : Boolean(lm.dockOpen);
-    const balX = fx < 0.54 ? clamp(fx * 100 + clamp((0.54 - fx) * sbRatio * 96, 0, 14, 0), 0, 100, 50) : clamp(fx * 100, 0, 100, 50);
-    const focalX = r2(balX), focalY = r2(clamp(fy * 100 < 16 ? 16 + fy * 25 : fy * 100, 0, 100, 42));
-    const yieldShiftX = isDock ? r2(-(6 + clamp((fx - 0.28) / 0.38, 0, 1, 0.5) * 3)) : 0;
-    return { focalX, focalY, focalXCss: `${focalX}%`, focalYCss: `${focalY}%`, yieldShiftX, yieldShiftCss: `${yieldShiftX}%`, dockOpen: isDock };
+  const isObj = (x) => x && typeof x === 'object', pk = (c) => ({ rgb: c.slice(), hex: rgbToHex(c), tuple: rgbTuple(c) });
+
+  function clampDims(rgba, w, h) {
+    const rw = max(1, floor(Number(w) || 0)), rh = max(1, floor(Number(h) || 0));
+    if (!rgba || rgba.length < 16 || rw < 2 || rh < 2) return null;
+    const av = rgba.length >> 2, ew = min(rw, av), eh = max(1, min(rh, (av / ew) | 0));
+    return ew < 2 || eh < 2 ? null : { ew, eh };
   }
+
+  function computeSmartSubjectYield(focal, lmIn, dockOpen) {
+    const f = isObj(focal) ? focal : {}, lm = isObj(lmIn) ? lmIn : {};
+    const rFx = fin(Number(f.focalX)) ? Number(f.focalX) : (fin(Number(f.fx)) ? Number(f.fx) : 0.5);
+    const rFy = fin(Number(f.focalY)) ? Number(f.focalY) : (fin(Number(f.fy)) ? Number(f.fy) : 0.42);
+    const fx = cl(rFx > 1.01 ? rFx / 100 : rFx, 0, 1, 0.5), fy = cl(rFy > 1.01 ? rFy / 100 : rFy, 0, 1, 0.42);
+    const vw = max(360, Number(lm.viewportW) || ((Number(lm.seatLeft) || 257) + (Number(lm.seatWidth) || 1183)) || 1440);
+    const sbR = cl(cl(Number(lm.sidebarWidth ?? lm.seatLeft), 0, vw * 0.42, vw * 0.2) / vw, 0, 0.35, 0.2);
+    const isD = dockOpen !== undefined ? Boolean(dockOpen) : Boolean(lm.dockOpen);
+    const focalX = r2(fx < 0.54 ? cl(fx * 100 + cl((0.54 - fx) * sbR * 96, 0, 14, 0), 0, 100, 50) : cl(fx * 100, 0, 100, 50));
+    const focalY = r2(cl(fy * 100 < 16 ? 16 + fy * 25 : fy * 100, 0, 100, 42));
+    const yieldShiftX = isD ? r2(-(6 + cl((fx - 0.28) / 0.38, 0, 1, 0.5) * 3)) : 0;
+    return { focalX, focalY, focalXCss: `${focalX}%`, focalYCss: `${focalY}%`, yieldShiftX, yieldShiftCss: `${yieldShiftX}%`, dockOpen: isD };
+  }
+
   function solveSpatialZoneAlphas(rawZones, isLight) {
-    const light = Boolean(isLight), rz = rawZones && typeof rawZones === 'object' ? rawZones : {};
-    const caps = { top: 0.44, left: 0.38, center: 0.42, bottom: 0.44 }, out = {};
-    for (const key of ['top', 'left', 'center', 'bottom']) {
-      const z = rz[key] && typeof rz[key] === 'object' ? rz[key] : { luma: light ? 0.82 : 0.16, clutter: 0.08 };
-      const luma = clamp(z.luma, 0, 1, light ? 0.82 : 0.16), clutter = clamp(z.clutter, 0, 1, 0.08), cap = caps[key];
-      const contrastRisk = light ? clamp((0.72 - luma) / 0.62, 0, 1, 0) : clamp((luma - 0.26) / 0.62, 0, 1, 0);
-      const busy = clamp((clutter - 0.20) / 0.65, 0, 1, 0);
-      const need = Math.max(contrastRisk * 0.92, busy * (light ? 0.48 : 0.52), contrastRisk * 0.68 + busy * 0.34);
-      out[key] = { luma: r4(luma), clutter: r4(clutter), alpha: r3(need <= 0.02 ? 0 : clamp(need * cap, 0, cap, 0)) };
+    const light = Boolean(isLight), rz = isObj(rawZones) ? rawZones : {}, caps = { top: 0.44, left: 0.38, center: 0.42, bottom: 0.44 }, out = {};
+    for (const k of ZONES) {
+      const z = isObj(rz[k]) ? rz[k] : { luma: light ? 0.82 : 0.16, clutter: 0.08 };
+      const luma = cl(z.luma, 0, 1, light ? 0.82 : 0.16), clutter = cl(z.clutter, 0, 1, 0.08), cap = caps[k];
+      const risk = light ? cl((0.72 - luma) / 0.62, 0, 1, 0) : cl((luma - 0.26) / 0.62, 0, 1, 0), busy = cl((clutter - 0.2) / 0.65, 0, 1, 0);
+      const need = max(risk * 0.92, busy * (light ? 0.48 : 0.52), risk * 0.68 + busy * 0.34);
+      out[k] = { luma: r4(luma), clutter: r4(clutter), alpha: r3(need <= 0.02 ? 0 : cl(need * cap, 0, cap, 0)) };
     }
     return out;
   }
+
   function analyzeSpatialLuminanceField(rgba, width, height, opts) {
-    const light = Boolean(opts?.isLight), rw = Math.max(1, Math.floor(Number(width) || 0)), rh = Math.max(1, Math.floor(Number(height) || 0));
-    if (!rgba || rgba.length < 16 || rw < 2 || rh < 2) return solveSpatialZoneAlphas(null, light);
-    const av = rgba.length >> 2, ew = Math.min(rw, av), eh = Math.max(1, Math.min(rh, (av / ew) | 0));
-    const st = ew >= 96 && eh >= 54 ? 2 : 1, sw = Math.ceil(ew / st), sh = Math.ceil(eh / st), cnt = sw * sh;
-    const pL = new Float32Array(cnt), vd = new Uint8Array(cnt);
+    const light = Boolean(opts?.isLight), d = clampDims(rgba, width, height);
+    if (!d) return solveSpatialZoneAlphas(null, light);
+    const { ew, eh } = d, st = ew >= 96 && eh >= 54 ? 2 : 1, sw = ceil(ew / st), sh = ceil(eh / st), n = sw * sh;
+    const pL = new F32(n), vd = new U8(n);
     for (let sy = 0; sy < sh; sy++) {
       const sR = sy * st * ew, dR = sy * sw;
       for (let sx = 0; sx < sw; sx++) {
         const o = (sR + sx * st) << 2; if (rgba[o + 3] < 20) continue;
-        const idx = dR + sx; vd[idx] = 1;
-        pL[idx] = 0.2126 * SRGB_LUT[rgba[o]] + 0.7152 * SRGB_LUT[rgba[o + 1]] + 0.0722 * SRGB_LUT[rgba[o + 2]];
+        vd[dR + sx] = 1; pL[dR + sx] = 0.2126 * SRGB_LUT[rgba[o]] + 0.7152 * SRGB_LUT[rgba[o + 1]] + 0.0722 * SRGB_LUT[rgba[o + 2]];
       }
     }
     const mk = () => ({ sL: 0, s2: 0, sG: 0, hi: 0, lo: 1, n: 0 });
     const acc = { top: mk(), left: mk(), center: mk(), bottom: mk() };
-    const tLim = Math.max(1, Math.ceil(sh * 0.1)), bSt = Math.min(sh - 1, Math.floor(sh * 0.82));
-    const lLim = Math.max(1, Math.ceil(sw * 0.22)), rLim = Math.max(lLim + 1, Math.floor(sw * 0.84));
+    const tLim = max(1, ceil(sh * 0.1)), bSt = min(sh - 1, floor(sh * 0.82)), lLim = max(1, ceil(sw * 0.22)), rLim = max(lLim + 1, floor(sw * 0.84));
     const push = (b, lv, g) => { b.sL += lv; b.s2 += lv * lv; b.sG += g; b.n++; if (lv > b.hi) b.hi = lv; if (lv < b.lo) b.lo = lv; };
     for (let y = 0; y < sh; y++) {
       const r0 = y * sw, r1 = y + 1 < sh ? r0 + sw : r0;
       for (let x = 0; x < sw; x++) {
         const i = r0 + x; if (!vd[i]) continue;
-        const lv = pL[i], g = Math.abs(pL[x + 1 < sw ? i + 1 : i] - lv) + Math.abs(pL[r1 + x] - lv);
+        const lv = pL[i], g = abs(pL[x + 1 < sw ? i + 1 : i] - lv) + abs(pL[r1 + x] - lv);
         if (y < tLim) push(acc.top, lv, g);
         if (x < lLim) push(acc.left, lv, g);
         if (y >= bSt) push(acc.bottom, lv, g);
@@ -76,464 +78,368 @@
       }
     }
     const raw = {};
-    for (const k of ['top', 'left', 'center', 'bottom']) {
+    for (const k of ZONES) {
       const b = acc[k];
       if (!b.n) { raw[k] = { luma: light ? 0.82 : 0.16, clutter: 0.06 }; continue; }
-      const m = b.sL / b.n, sd = Math.sqrt(Math.max(0, b.s2 / b.n - m * m));
-      raw[k] = { luma: r4(light ? m * 0.72 + b.lo * 0.28 : m * 0.72 + b.hi * 0.28), clutter: r4(clamp((b.sG / b.n) * 2.4 + sd * 1.35, 0, 1, 0)) };
+      const m = b.sL / b.n, sd = sqrt(max(0, b.s2 / b.n - m * m));
+      raw[k] = { luma: r4(light ? m * 0.72 + b.lo * 0.28 : m * 0.72 + b.hi * 0.28), clutter: r4(cl((b.sG / b.n) * 2.4 + sd * 1.35, 0, 1, 0)) };
     }
     return solveSpatialZoneAlphas(raw, light);
   }
+
   function estimateSpatialZonesFromDna(dna, isLight) {
-    const light = Boolean(isLight), d = dna && typeof dna === 'object' ? dna : {};
-    const mL = clamp(d.meanLuma, 0, 1, light ? 0.8 : 0.16), ed = clamp((Number(d.edgeDensity) || 0.04) * 2.5, 0, 1, 0.1);
-    const g = Array.isArray(d.gridLuma) ? d.gridLuma : null, c = (r, k) => (g && Array.isArray(g[r]) ? clamp(g[r][k], 0, 1, mL) : mL);
+    const light = Boolean(isLight), d = isObj(dna) ? dna : {};
+    const mL = cl(d.meanLuma, 0, 1, light ? 0.8 : 0.16), ed = cl((Number(d.edgeDensity) || 0.04) * 2.5, 0, 1, 0.1);
+    const g = isArr(d.gridLuma) ? d.gridLuma : null, c = (r, k) => (g && isArr(g[r]) ? cl(g[r][k], 0, 1, mL) : mL);
     return solveSpatialZoneAlphas({
-      top: { luma: clamp(d.topRowGlare, 0, 1, (c(0, 0) + c(0, 1) + c(0, 2) + c(0, 3)) * 0.25), clutter: ed },
+      top: { luma: cl(d.topRowGlare, 0, 1, (c(0, 0) + c(0, 1) + c(0, 2) + c(0, 3)) * 0.25), clutter: ed },
       left: { luma: (c(0, 0) + c(1, 0) + c(2, 0)) / 3, clutter: ed },
       center: { luma: (c(0, 1) + c(0, 2) + c(1, 1) + c(1, 2) + c(2, 1) + c(2, 2)) / 6, clutter: ed },
       bottom: { luma: (c(2, 0) + c(2, 1) + c(2, 2) + c(2, 3)) * 0.25, clutter: ed },
     }, light);
   }
+
   function extractDualPaletteFromRgba(rgba, width, height) {
-    const fb = { effectiveChroma: 0.01, meanChroma: 0.01, p95Chroma: 0.01, hueConcentration: 0, top2HueCoverage: 0, activeHueCount: 0, persona: 'achromatic-silver', isMonochrome: true, vibrantSeed: [154, 161, 173], mutedSeed: [26, 29, 36] };
-    const rw = Math.max(1, Math.floor(Number(width) || 0)), rh = Math.max(1, Math.floor(Number(height) || 0));
-    if (!rgba || rgba.length < 16 || rw < 2 || rh < 2) return fb;
-    const av = rgba.length >> 2, ew = Math.min(rw, av), eh = Math.max(1, Math.min(rh, (av / ew) | 0));
-    const st = ew >= 96 && eh >= 54 ? 2 : 1, ch = new Float32Array(Math.ceil(ew / st) * Math.ceil(eh / st));
-    let vc = 0, cS = 0, mR = 0, mG = 0, mB = 0, mW = 0, hCos = 0, hSin = 0, hWSum = 0;
-    const hR = new Float64Array(12), hG = new Float64Array(12), hB = new Float64Array(12), hW = new Float64Array(12), hC = new Int32Array(12);
-    const hBins24 = new Float64Array(24);
+    const fb = { effectiveChroma: 0.01, meanChroma: 0.01, p95Chroma: 0.01, hueConcentration: 0, top2HueCoverage: 0, activeHueCount: 0, achromaticRatio: 1, highSatRatio: 0, vividRatio: 0, persona: 'achromatic-silver', isMonochrome: true, vibrantSeed: [154, 161, 173], mutedSeed: [26, 29, 36] };
+    const d = clampDims(rgba, width, height);
+    if (!d) return fb;
+    const { ew, eh } = d, st = ew >= 96 && eh >= 54 ? 2 : 1, ch = new F32(ceil(ew / st) * ceil(eh / st)), okO = new F64(5);
+    const hR = new F64(12), hG = new F64(12), hB = new F64(12), hW = new F64(12), hC = new I32(12), hB24 = new F64(24);
+    let vc = 0, cS = 0, mR = 0, mG = 0, mB = 0, mW = 0, hCos = 0, hSin = 0, hWS = 0, achC = 0, hsC = 0, vvC = 0;
     for (let y = 0; y < eh; y += st) {
       const rO = y * ew;
       for (let x = 0; x < ew; x += st) {
         const o = (rO + x) << 2; if (rgba[o + 3] < 20) continue;
         const r = rgba[o], g = rgba[o + 1], b = rgba[o + 2];
-        const rl = SRGB_LUT[r], gl = SRGB_LUT[g], bl = SRGB_LUT[b];
-        const lm = 0.4122214708 * rl + 0.5363325363 * gl + 0.0514459929 * bl;
-        const mm = 0.2119034982 * rl + 0.6806995451 * gl + 0.1073969566 * bl;
-        const sm = 0.0883024619 * rl + 0.2817188376 * gl + 0.6299787005 * bl;
-        const l_ = lm > 0 ? Math.cbrt(lm) : 0, m_ = mm > 0 ? Math.cbrt(mm) : 0, s_ = sm > 0 ? Math.cbrt(sm) : 0;
-        const oL = 0.2104542553 * l_ + 0.793617785 * m_ - 0.0040720468 * s_;
-        const oA = 1.9779984951 * l_ - 2.428592205 * m_ + 0.4505937099 * s_;
-        const oB = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.808675766 * s_;
-        const oC = Math.min(0.4, Math.sqrt(oA * oA + oB * oB));
+        rgbBytesToOklabLch(r, g, b, okO);
+        const oL = okO[0], oA = okO[1], oB = okO[2], oC = min(0.4, okO[3]), h = okO[4];
+        const sat = ((r > g ? (r > b ? r : b) : (g > b ? g : b)) - (r < g ? (r < b ? r : b) : (g < b ? g : b))) / 255;
         ch[vc++] = oC; cS += oC;
+        if (oC < 0.032) achC++;
+        if (oC >= 0.1 || sat >= 0.42) hsC++;
+        if (oC >= 0.14 || sat >= 0.58) vvC++;
         const mw = oL >= 0.14 && oL <= 0.9 ? 1.2 : 0.6;
         mR += r * mw; mG += g * mw; mB += b * mw; mW += mw;
         if (oC >= 0.025) {
-          hCos += oA; hSin += oB; hWSum += oC;
-          let h = Math.atan2(oB, oA) * RAD_TO_DEG; if (h < 0) h += 360;
-          hBins24[Math.min(23, (h / 15) | 0)] += oC;
-          const bn = Math.min(11, (h / 30) | 0), vw = (0.2 + oC * 16) * (oL >= 0.24 && oL <= 0.84 ? 1.35 : 0.65);
+          hCos += oA; hSin += oB; hWS += oC; hB24[min(23, (h / 15) | 0)] += oC;
+          const bn = min(11, (h / 30) | 0), vw = (0.2 + oC * 16) * (oL >= 0.24 && oL <= 0.84 ? 1.35 : 0.65);
           hR[bn] += r * vw; hG[bn] += g * vw; hB[bn] += b * vw; hW[bn] += vw; hC[bn]++;
         }
       }
     }
     if (!vc) return fb;
     const sc = ch.subarray(0, vc); sc.sort();
-    const meanChroma = r4(cS / vc);
-    const p88Chroma = sc[Math.min(vc - 1, (vc * 0.88) | 0)];
-    const p95Chroma = r4(sc[Math.min(vc - 1, (vc * 0.95) | 0)]);
-    const effectiveChroma = r4(meanChroma * 0.55 + p88Chroma * 0.45);
-    const hueConcentration = r4(hWSum > 1e-6 ? clamp(Math.hypot(hCos, hSin) / hWSum, 0, 1, 0) : 0);
-    const dist = computeHueDistributionStats(hBins24, hWSum);
-    const persona = classifyWallpaperPersona({ meanChroma, p95Chroma, hueConcentration, top2HueCoverage: dist.top2HueCoverage, activeHueCount: dist.activeHueCount });
+    const meanChroma = r4(cS / vc), p95Chroma = r4(sc[min(vc - 1, (vc * 0.95) | 0)]);
+    const effectiveChroma = r4(meanChroma * 0.55 + sc[min(vc - 1, (vc * 0.88) | 0)] * 0.45);
+    const hueConcentration = r4(hWS > 1e-6 ? cl(hypot(hCos, hSin) / hWS, 0, 1, 0) : 0);
+    const { top2HueCoverage, activeHueCount } = computeHueDistributionStats(hB24, hWS);
+    const achromaticRatio = r4(achC / vc), highSatRatio = r4(hsC / vc), vividRatio = r4(vvC / vc);
+    const persona = classifyWallpaperPersona({ meanChroma, p95Chroma, hueConcentration, top2HueCoverage, activeHueCount, achromaticRatio, highSatRatio, vividRatio });
     const isMonochrome = persona === 'achromatic-silver';
-    let bestB = -1, bestS = 0;
-    for (let b = 0; b < 12; b++) if (hC[b] && hW[b] > 0) { const s = Math.pow(hC[b], 0.62) * (hW[b] / hC[b]); if (s > bestS) { bestS = s; bestB = b; } }
-    const mutedSeed = mW > 0 ? [Math.round(mR / mW), Math.round(mG / mW), Math.round(mB / mW)] : [26, 29, 36];
-    const vibrantSeed = bestB >= 0 && !isMonochrome ? [Math.round(hR[bestB] / hW[bestB]), Math.round(hG[bestB] / hW[bestB]), Math.round(hB[bestB] / hW[bestB])] : (isMonochrome ? [154, 161, 173] : mutedSeed.slice());
-    return { effectiveChroma, meanChroma, p95Chroma, hueConcentration, top2HueCoverage: dist.top2HueCoverage, activeHueCount: dist.activeHueCount, persona, isMonochrome, vibrantSeed, mutedSeed };
+    let bB = -1, bS = 0;
+    for (let b = 0; b < 12; b++) if (hC[b] && hW[b] > 0) { const s = pow(hC[b], 0.62) * (hW[b] / hC[b]); if (s > bS) { bS = s; bB = b; } }
+    const mutedSeed = mW > 0 ? [round(mR / mW), round(mG / mW), round(mB / mW)] : [26, 29, 36];
+    const vibrantSeed = bB >= 0 && !isMonochrome ? [round(hR[bB] / hW[bB]), round(hG[bB] / hW[bB]), round(hB[bB] / hW[bB])] : (isMonochrome ? [154, 161, 173] : mutedSeed.slice());
+    return { effectiveChroma, meanChroma, p95Chroma, hueConcentration, top2HueCoverage, activeHueCount, achromaticRatio, highSatRatio, vividRatio, persona, isMonochrome, vibrantSeed, mutedSeed };
   }
-  // Narrow pure-red vs pure-green clash scalpel (never blocks genuine multi-hue rose/gold/teal harmonies)
-  const isPureRedHue = (h) => { const n = normH(h); return n >= 348 || n <= 26; };
-  const isPureGreenHue = (h) => { const n = normH(h); return n >= 118 && n <= 165; };
-  const isRedGreenClash = (a, b) => (isPureRedHue(a) && isPureGreenHue(b)) || (isPureGreenHue(a) && isPureRedHue(b));
-  const cleanPrismH = (h, c) => fixDislikedOklch(0.74, c || 0.17, h, { strict: true }).H;
+
+  const isRed = (h) => { const n = normH(h); return n >= 348 || n <= 26; };
+  const isGrn = (h) => { const n = normH(h); return n >= 118 && n <= 165; };
+  const isRG = (a, b) => (isRed(a) && isGrn(b)) || (isGrn(a) && isRed(b));
+  const clnH = (h, c) => fixDislikedOklch(0.74, c || 0.17, h, { strict: true }).H;
+
   function expandJewelHues(anchorH) {
-    const h = cleanPrismH(anchorH, 0.175);
-    let raw;
-    if (h >= 348 || h < 24) raw = [h, normH(h + 26), normH(h - 26), normH(h + 52)];
-    else if (h < 76) raw = [h, normH(h - 24), Math.min(70, h + 18), normH(h + 184)];
-    else if (h < 92) raw = [h, 48, 212, 326];
-    else if (h < 185) raw = [h, normH(h + 26), normH(h + 56), 62];
-    else if (h < 264) raw = [h, normH(h - 28), normH(h + 36), 54];
-    else if (h < 312) raw = [h, normH(h + 32), normH(h - 34), 44];
-    else raw = [h, normH(h + 28), normH(h - 32), 60];
-    const out = [h], ok = (c) => out.every((p) => hueGap(c, p) >= 22 && !isRedGreenClash(c, p));
+    const h = clnH(anchorH, 0.175);
+    const raw = (h >= 348 || h < 24) ? [h, normH(h + 26), normH(h - 26), normH(h + 52)]
+      : h < 76 ? [h, normH(h - 24), min(70, h + 18), normH(h + 184)] : h < 92 ? [h, 48, 212, 326]
+      : h < 185 ? [h, normH(h + 26), normH(h + 56), 62] : h < 264 ? [h, normH(h - 28), normH(h + 36), 54]
+      : h < 312 ? [h, normH(h + 32), normH(h - 34), 44] : [h, normH(h + 28), normH(h - 32), 60];
+    const out = [h], ok = (c) => out.every((p) => hueGap(c, p) >= 22 && !isRG(c, p));
     for (let k = 1; k < raw.length; k++) {
-      const seed = raw[k], dir = k % 2 ? 1 : -1;
-      let x = cleanPrismH(seed, 0.17);
+      const sd = raw[k], dir = k % 2 ? 1 : -1; let x = clnH(sd, 0.17);
       if (!ok(x)) {
-        let found = null;
-        for (let s = 1; s <= 12 && found === null; s++) { const c = cleanPrismH(normH(seed + dir * s * 28), 0.17); if (ok(c)) found = c; }
-        for (let d = 24; d < 360 && found === null; d += 24) { const c = cleanPrismH(normH(h + dir * d), 0.17); if (ok(c)) found = c; }
-        if (found !== null) x = found;
+        let f = null;
+        for (let s = 1; s <= 12 && f === null; s++) { const c = clnH(normH(sd + dir * s * 28), 0.17); if (ok(c)) f = c; }
+        for (let d = 24; d < 360 && f === null; d += 24) { const c = clnH(normH(h + dir * d), 0.17); if (ok(c)) f = c; }
+        if (f !== null) x = f;
       }
       out.push(x);
     }
     return out;
   }
-  function orderHuesCyclically(anchorH, rest) {
-    if (rest.length <= 1) return [anchorH, ...rest];
-    const perms = rest.length === 2
-      ? [[rest[0], rest[1]], [rest[1], rest[0]]]
-      : [
-          [rest[0], rest[1], rest[2]], [rest[0], rest[2], rest[1]],
-          [rest[1], rest[0], rest[2]], [rest[1], rest[2], rest[0]],
-          [rest[2], rest[0], rest[1]], [rest[2], rest[1], rest[0]],
-        ];
-    let best = perms[0], bestCost = Infinity;
-    for (let i = 0; i < perms.length; i++) {
-      const seq = perms[i];
-      let p = anchorH, c = 0;
-      for (let j = 0; j < seq.length; j++) {
-        c += hueGap(p, seq[j]) + (isRedGreenClash(p, seq[j]) ? 240 : 0);
-        p = seq[j];
-      }
-      if (c < bestCost) { bestCost = c; best = seq; }
+
+  function orderHuesCyclically(h0, rest) {
+    if (rest.length <= 1) return [h0, ...rest];
+    const [a, b, c] = rest, ps = rest.length === 2 ? [[a, b], [b, a]] : [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]];
+    let best = ps[0], bC = Infinity;
+    for (let i = 0; i < ps.length; i++) {
+      let p = h0, cost = 0;
+      for (let j = 0; j < ps[i].length; j++) { const q = ps[i][j]; cost += hueGap(p, q) + (isRG(p, q) ? 240 : 0); p = q; }
+      if (cost < bC) { bC = cost; best = ps[i]; }
     }
-    return [anchorH, ...best];
+    return [h0, ...best];
   }
-  function solvePrismCh(H, tL, tC, achMode) {
+
+  function solvePrismCh(H, tL, tC, ach) {
     let h = normH(H), tl = tL, tc = tC;
-    if (!achMode) { const fx = fixDislikedOklch(tl, tc, h, { strict: true }); h = fx.H; tl = fx.L; tc = fx.C; }
-    const lLo = achMode ? 0.764 : 0.724, lHi = achMode ? 0.856 : 0.836;
-    let bL = clamp(tl, lLo, lHi, (lLo + lHi) * 0.5), bC = maxSrgbC(bL, h);
+    if (!ach) { const fx = fixDislikedOklch(tl, tc, h, { strict: true }); h = fx.H; tl = fx.L; tc = fx.C; }
+    const lLo = ach ? 0.764 : 0.724, lHi = ach ? 0.856 : 0.836;
+    let bL = cl(tl, lLo, lHi, (lLo + lHi) * 0.5), bC = maxSrgbC(bL, h);
     if (bC < tc) {
       let oL = bL, oS = -1, oC = bC;
-      for (let k = 0; k <= 16; k++) {
-        const cL = lLo + (lHi - lLo) * (k / 16), mc = maxSrgbC(cL, h), sc = Math.min(mc, tc) - Math.abs(cL - tl) * 0.035;
-        if (sc > oS) { oS = sc; oL = cL; oC = mc; }
-      }
+      for (let k = 0; k <= 16; k++) { const cL = lLo + (lHi - lLo) * (k / 16), mc = maxSrgbC(cL, h), sc = min(mc, tc) - abs(cL - tl) * 0.035; if (sc > oS) { oS = sc; oL = cL; oC = mc; } }
       bL = oL; bC = oC;
     }
-    return oklchToSrgb(bL, Math.min(tc, bC), h);
+    return oklchToSrgb(bL, min(tc, bC), h);
   }
+
   function derivePrismSpectrumTokens(swatches, activeRimRgb, isLight, isMono, archOrDna) {
-    const pack = (c) => ({ rgb: c.slice(), hex: rgbToHex(c), tuple: rgbTuple(c) });
-    const raw = (activeRimRgb ? [activeRimRgb] : []).concat(Array.isArray(swatches) ? swatches.map((s) => (s && s.rgb) || s) : []), oks = [];
+    const raw = (activeRimRgb ? [activeRimRgb] : []).concat(isArr(swatches) ? swatches.map((s) => (s && s.rgb) || s) : []), oks = [];
     for (let i = 0; i < raw.length; i++) { const rgb = raw[i] ? parseRgb(raw[i], null) : null; if (rgb) oks.push(srgbToOklch(rgb)); }
-    const bOk = oks[0] || srgbToOklch([91, 137, 214]), swStats = computeSwatchCircularStats(oks);
-    const dnaObj = archOrDna && typeof archOrDna === 'object' ? archOrDna : null;
-    const merged = dnaObj ? { ...swStats, ...dnaObj, ...(dnaObj.chromaProfile || {}) } : swStats;
-    const persona = classifyWallpaperPersona(merged, false, isMono === true ? true : undefined);
-    const isAch = persona === 'achromatic-silver';
+    const bOk = oks[0] || srgbToOklch([91, 137, 214]), swS = computeSwatchCircularStats(oks), dO = isObj(archOrDna) ? archOrDna : null;
+    const persona = classifyWallpaperPersona(dO ? { ...swS, ...dO, ...(dO.chromaProfile || {}) } : swS, false, isMono === true ? true : undefined);
     const anc = bOk.C >= 0.025 ? bOk : (oks.find((o) => o.C >= 0.025) || bOk);
-    if (isAch) {
-      // Bright Moonlight Opal Starlight Prism: ice-blue -> star-violet -> rose-pearl -> champagne gold (C 0.095..0.135, L 0.76..0.86, 0 green)
-      const warm = anc.C >= 0.008 && anc.H >= 25 && anc.H <= 85;
-      const hues = warm ? [68, 344, 286, 222] : [222, 286, 344, 68];
-      const bL = warm ? [0.84, 0.80, 0.78, 0.80] : [0.80, 0.78, 0.80, 0.84];
-      const bC = warm ? [0.106, 0.114, 0.122, 0.116] : [0.116, 0.122, 0.114, 0.106];
-      const out = hues.map((h, i) => solvePrismCh(h, bL[i], bC[i], true));
-      const base = { sp0: pack(out[0]), sp1: pack(out[1]), sp2: pack(out[2]), sp3: pack(out[3]), isMonochrome: true, persona };
-      return { ...base, glow0: pack(out[0]), glow1: pack(out[1]), glow2: pack(out[2]), glow3: pack(out[3]), glowMeta: { mode: 'achromatic-opal', template: 'opal', groundHue: null, deltaH: 180, deltaE: 0.45 } };
+    if (persona === 'achromatic-silver') {
+      const w = anc.C >= 0.008 && anc.H >= 25 && anc.H <= 85;
+      const o = (w ? [68, 344, 286, 222] : [222, 286, 344, 68]).map((h, i) => solvePrismCh(h, (w ? [0.84, 0.8, 0.78, 0.8] : [0.8, 0.78, 0.8, 0.84])[i], (w ? [0.106, 0.114, 0.122, 0.116] : [0.116, 0.122, 0.114, 0.106])[i], true));
+      return { sp0: pk(o[0]), sp1: pk(o[1]), sp2: pk(o[2]), sp3: pk(o[3]), isMonochrome: true, persona, glow0: pk(o[0]), glow1: pk(o[1]), glow2: pk(o[2]), glow3: pk(o[3]), glowMeta: { mode: 'achromatic-opal', template: 'opal', groundHue: null, deltaH: 180, deltaE: 0.45 } };
     }
-    const rawH0 = anc.C >= 0.015 ? anc.H : 240;
-    const H0 = cleanPrismH(rawH0, Math.max(anc.C, 0.16));
-    const distinctH = [H0], maxReal = dnaObj?.chromaProfile?.realSwatchCount;
-    const swLimit = Number.isFinite(maxReal) && maxReal > 0 ? Math.min(oks.length, maxReal + 1) : oks.length;
-    for (let i = 1; i < swLimit && distinctH.length < 4; i++) {
-      if (oks[i].C < 0.026) continue;
-      const ch = cleanPrismH(oks[i].H, Math.max(oks[i].C, 0.15));
-      if (distinctH.every((eh) => hueGap(eh, ch) >= 22)) distinctH.push(ch);
+    const H0 = clnH(anc.C >= 0.015 ? anc.H : 240, max(anc.C, 0.16)), dH = [H0], mR = dO?.chromaProfile?.realSwatchCount;
+    const lim = fin(mR) && mR > 0 ? min(oks.length, mR + 1) : oks.length;
+    for (let i = 1; i < lim && dH.length < 4; i++) if (oks[i].C >= 0.026) { const ch = clnH(oks[i].H, max(oks[i].C, 0.15)); if (dH.every((e) => hueGap(e, ch) >= 22)) dH.push(ch); }
+    const exp = expandJewelHues(H0); let hues;
+    if (dH.length === 1) hues = exp;
+    else if (dH.length === 2 && isRG(H0, dH[1])) hues = isRed(H0) ? [H0, 56, 218, dH[1]] : [H0, 218, 56, dH[1]];
+    else {
+      const u = dH.slice(0, 4), add = (c, g) => { if (u.every((e) => hueGap(e, c) >= g && !isRG(e, c))) u.push(c); };
+      for (let k = 1; k < exp.length && u.length < 4; k++) add(exp[k], 22);
+      for (const [inc, hi] of [[42, 320], [22, 359]]) for (let s = inc; u.length < 4 && s <= hi; s += inc) add(clnH(normH(H0 + s), 0.16), 20);
+      while (u.length < 4) u.push(exp[u.length % exp.length]);
+      hues = orderHuesCyclically(u[0], u.slice(1));
     }
-    const expanded = expandJewelHues(H0);
-    let hues;
-    if (distinctH.length === 1) {
-      hues = expanded;
-    } else if (distinctH.length === 2 && isRedGreenClash(H0, distinctH[1])) {
-      hues = isPureRedHue(H0) ? [H0, 56, 218, distinctH[1]] : [H0, 218, 56, distinctH[1]];
-    } else {
-      const used = distinctH.slice(0, 4);
-      for (let k = 1; k < expanded.length && used.length < 4; k++) {
-        const cand = expanded[k];
-        if (used.every((eh) => hueGap(eh, cand) >= 22 && !isRedGreenClash(eh, cand))) used.push(cand);
-      }
-      for (let step = 42; used.length < 4 && step <= 320; step += 42) {
-        const cand = cleanPrismH(normH(H0 + step), 0.16);
-        if (used.every((eh) => hueGap(eh, cand) >= 20 && !isRedGreenClash(eh, cand))) used.push(cand);
-      }
-      for (let step = 22; used.length < 4 && step < 360; step += 22) {
-        const cand = cleanPrismH(normH(H0 + step), 0.16);
-        if (used.every((eh) => hueGap(eh, cand) >= 20 && !isRedGreenClash(eh, cand))) used.push(cand);
-      }
-      while (used.length < 4) used.push(expanded[used.length % expanded.length]);
-      hues = orderHuesCyclically(used[0], used.slice(1));
-    }
-    const isMuted = persona === 'muted-pastel';
-    const bL = isMuted ? [0.78, 0.74, 0.80, 0.83] : [0.76, 0.73, 0.78, 0.82];
-    const bC = isMuted ? [0.162, 0.154, 0.158, 0.148] : [0.188, 0.178, 0.182, 0.164];
-    const out = hues.map((h, i) => solvePrismCh(h, bL[i], bC[i], false));
-    const base = { sp0: pack(out[0]), sp1: pack(out[1]), sp2: pack(out[2]), sp3: pack(out[3]), isMonochrome: false, persona };
-    const gl = deriveBreakoutGlowTokens(dnaObj || swatches, activeRimRgb, base, false);
-    return { ...base, glow0: gl.glow0, glow1: gl.glow1, glow2: gl.glow2, glow3: gl.glow3, glowMeta: gl.glowMeta };
+    const isM = persona === 'muted-pastel', o = hues.map((h, i) => solvePrismCh(h, (isM ? [0.78, 0.74, 0.8, 0.83] : [0.76, 0.73, 0.78, 0.82])[i], (isM ? [0.162, 0.154, 0.158, 0.148] : [0.188, 0.178, 0.182, 0.164])[i], false));
+    const base = { sp0: pk(o[0]), sp1: pk(o[1]), sp2: pk(o[2]), sp3: pk(o[3]), isMonochrome: false, persona };
+    return { ...base, ...deriveBreakoutGlowTokens(dO || swatches, activeRimRgb, base, false) };
   }
+
   function deriveBreakoutGlowTokens(dnaOrSw, activeRimRgb, prismSpec, isMono) {
-    const pk = (c) => ({ rgb: c.slice(), hex: rgbToHex(c), tuple: rgbTuple(c) });
-    const d = dnaOrSw && !Array.isArray(dnaOrSw) && typeof dnaOrSw === 'object' ? dnaOrSw : null;
-    const sws = Array.isArray(dnaOrSw) ? dnaOrSw : (Array.isArray(d?.swatches) ? d.swatches : []);
+    const d = !isArr(dnaOrSw) && isObj(dnaOrSw) ? dnaOrSw : null;
+    const sws = isArr(dnaOrSw) ? dnaOrSw : (isArr(d?.swatches) ? d.swatches : []);
     const sp = prismSpec?.sp0 ? prismSpec : derivePrismSpectrumTokens(sws, activeRimRgb, false, isMono, d);
-    const isAch = Boolean(isMono === true || sp.isMonochrome || sp.persona === 'achromatic-silver' || d?.persona === 'achromatic-silver');
-    const gOk = d?.groundOklch && Number.isFinite(d.groundOklch.L) ? d.groundOklch : srgbToOklch(Array.isArray(d?.groundRgb) ? d.groundRgb : parseRgb(activeRimRgb || sp.sp0.rgb, [91, 137, 214]));
-    if (isAch) return { glow0: pk(sp.sp0.rgb), glow1: pk(sp.sp1.rgb), glow2: pk(sp.sp2.rgb), glow3: pk(sp.sp3.rgb), glowMeta: { mode: 'achromatic-opal', template: 'opal', groundHue: null, deltaH: 180, deltaE: oklabDeltaE(sp.sp0.rgb, gOk) } };
-    const gCh = gOk.C >= 0.025, gH = gCh ? normH(gOk.H) : normH(srgbToOklch(sp.sp0.rgb).H), gRef = gCh ? gH : null;
-    const clG = cleanPrismH(gH, Math.max(gOk.C, 0.16));
-    const fa = Array.isArray(d?.figureAccents) ? d.figureAccents : (sws.length > 1 && !(d?.chromaProfile?.realSwatchCount < 2) ? sws.slice(1).map((s) => ({ oklch: s.oklch || srgbToOklch(s.rgb || s), areaRatio: 0.08 })) : []);
-    const { g0, mode, tpl } = solveGlowHero(gH, gOk, gRef, fa);
-    const h0 = g0.ok.H, br0 = lerpHue(clG, h0, 0.16);
-    const g3 = pickGlowWing([0, 14, -14, 26, -26, 38, -38, 52].map((x) => normH(br0 + x)), [g0], gOk, gRef, 0.80, 0.168, clG, 12, h0);
-    const g1 = pickGlowWing([38, -38, 56, -56, 76, -76, 98, -98, 122, -122, 148, -148].map((x) => normH(h0 + x)), [g0, g3], gOk, gRef, 0.74, 0.188, h0, 46, h0);
-    const g2 = pickGlowWing([-42, 42, -64, 64, -88, 88, -114, 114, -140, 140, 166, -166].map((x) => normH(h0 + x)), [g0, g1, g3], gOk, gRef, 0.78, 0.184, h0, 72, h0);
+    const gOk = d?.groundOklch && fin(d.groundOklch.L) ? d.groundOklch : srgbToOklch(isArr(d?.groundRgb) ? d.groundRgb : parseRgb(activeRimRgb || sp.sp0.rgb, [91, 137, 214]));
+    if (isMono === true || sp.isMonochrome || sp.persona === 'achromatic-silver' || d?.persona === 'achromatic-silver') {
+      return { glow0: pk(sp.sp0.rgb), glow1: pk(sp.sp1.rgb), glow2: pk(sp.sp2.rgb), glow3: pk(sp.sp3.rgb), glowMeta: { mode: 'achromatic-opal', template: 'opal', groundHue: null, deltaH: 180, deltaE: oklabDeltaE(sp.sp0.rgb, gOk) } };
+    }
+    const gCh = gOk.C >= 0.025, gH = gCh ? normH(gOk.H) : normH(srgbToOklch(sp.sp0.rgb).H), gRef = gCh ? gH : null, clG = clnH(gH, max(gOk.C, 0.16));
+    const fa = isArr(d?.figureAccents) ? d.figureAccents : (sws.length > 1 && !(d?.chromaProfile?.realSwatchCount < 2) ? sws.slice(1).map((s) => ({ oklch: s.oklch || srgbToOklch(s.rgb || s), areaRatio: 0.08 })) : []);
+    const { g0, mode, tpl } = solveGlowHero(gH, gOk, gRef, fa), h0 = g0.ok.H, br0 = lerpHue(clG, h0, 0.16);
+    const rot = (b, a) => a.map((x) => normH(b + x));
+    const g3 = pickGlowWing(rot(br0, [0, 14, -14, 26, -26, 38, -38, 52]), [g0], gOk, gRef, 0.8, 0.168, clG, 12, h0);
+    const g1 = pickGlowWing(rot(h0, [38, -38, 56, -56, 76, -76, 98, -98, 122, -122, 148, -148]), [g0, g3], gOk, gRef, 0.74, 0.188, h0, 46, h0);
+    const g2 = pickGlowWing(rot(h0, [-42, 42, -64, 64, -88, 88, -114, 114, -140, 140, 166, -166]), [g0, g1, g3], gOk, gRef, 0.78, 0.184, h0, 72, h0);
     return { glow0: pk(g0.rgb), glow1: pk(g1.rgb), glow2: pk(g2.rgb), glow3: pk(g3.rgb), glowMeta: { mode, template: tpl, groundHue: r2(gH), deltaH: r2(hueGap(h0, gH)), deltaE: g0.dE } };
   }
-  const LAB_EPS = 216 / 24389, LAB_K = 24389 / 27, labF = (v) => (v > LAB_EPS ? Math.cbrt(v) : (LAB_K * (v > 0 ? v : 0) + 16) / 116);
+
+  const labF = (v) => (v > 216 / 24389 ? cbrt(v) : ((24389 / 27) * (v > 0 ? v : 0) + 16) / 116);
   function extractLab(rgba, width, height, maxW, maxH) {
-    const rawW = Math.max(1, Math.floor(Number(width) || 0)), rawH = Math.max(1, Math.floor(Number(height) || 0));
-    if (!rgba || rgba.length < 16 || rawW < 2 || rawH < 2) return null;
-    const av = rgba.length >> 2, srcW = Math.min(rawW, av), srcH = Math.max(1, Math.min(rawH, (av / srcW) | 0));
-    if (srcW < 2 || srcH < 2) return null;
-    const sc = Math.min(1, maxW / srcW, maxH / srcH), w = Math.max(2, Math.round(srcW * sc)), h = Math.max(2, Math.round(srcH * sc)), n = w * h;
-    const L = new Float32Array(n), A = new Float32Array(n), B = new Float32Array(n), skin = new Float32Array(n), valid = new Uint8Array(n);
-    const sx = srcW / w, sy = srcH / h; let sL = 0, sA = 0, sB = 0, cnt = 0;
+    const d = clampDims(rgba, width, height); if (!d) return null;
+    const { ew: sW, eh: sH } = d, sc = min(1, maxW / sW, maxH / sH), w = max(2, round(sW * sc)), h = max(2, round(sH * sc)), n = w * h;
+    const L = new F32(n), A = new F32(n), B = new F32(n), skin = new F32(n), valid = new U8(n), sx = sW / w, sy = sH / h;
+    let sL = 0, sA = 0, sB = 0, cnt = 0;
     for (let y = 0; y < h; y++) {
-      const sRow = Math.min(srcH - 1, Math.floor((y + 0.5) * sy)) * srcW, dRow = y * w;
+      const sR = min(sH - 1, floor((y + 0.5) * sy)) * sW, dR = y * w;
       for (let x = 0; x < w; x++) {
-        const off = (sRow + Math.min(srcW - 1, Math.floor((x + 0.5) * sx))) * 4;
-        if (rgba[off + 3] < 20) continue;
-        const r = rgba[off], g = rgba[off + 1], b = rgba[off + 2], rl = SRGB_LUT[r], gl = SRGB_LUT[g], bl = SRGB_LUT[b];
+        const o = (sR + min(sW - 1, floor((x + 0.5) * sx))) * 4; if (rgba[o + 3] < 20) continue;
+        const r = rgba[o], g = rgba[o + 1], b = rgba[o + 2], rl = SRGB_LUT[r], gl = SRGB_LUT[g], bl = SRGB_LUT[b];
         const fx = labF(0.4339499 * rl + 0.3762098 * gl + 0.1898403 * bl), fy = labF(0.2126729 * rl + 0.7151522 * gl + 0.0721750 * bl), fz = labF(0.0177566 * rl + 0.1094680 * gl + 0.8727755 * bl);
-        const dst = dRow + x, lv = 116 * fy - 16, av2 = 500 * (fx - fy), bv = 200 * (fy - fz);
-        L[dst] = lv; A[dst] = av2; B[dst] = bv; valid[dst] = 1; sL += lv; sA += av2; sB += bv; cnt++;
+        const dst = dR + x, lv = 116 * fy - 16, av = 500 * (fx - fy), bv = 200 * (fy - fz);
+        L[dst] = lv; A[dst] = av; B[dst] = bv; valid[dst] = 1; sL += lv; sA += av; sB += bv; cnt++;
         const cb = 128 - 0.1687 * r - 0.3313 * g + 0.5 * b, cr = 128 + 0.5 * r - 0.4187 * g - 0.0813 * b;
         skin[dst] = cb >= 77 && cb <= 127 && cr >= 131 && cr <= 175 && r > g && g >= b * 0.75 ? 1.42 : 1;
       }
     }
     return cnt < 4 ? null : { w, h, L, A, B, skin, valid, cnt, mL: sL / cnt, mA: sA / cnt, mB: sB / cnt };
   }
+
   function blur3x3(src, w, h, tmp, out) {
     for (let y = 0; y < h; y++) { const r = y * w; for (let x = 0; x < w; x++) tmp[r + x] = (src[r + (x > 0 ? x - 1 : 0)] + src[r + x] * 2 + src[r + (x + 1 < w ? x + 1 : w - 1)]) * 0.25; }
     for (let y = 0; y < h; y++) { const ym = (y > 0 ? y - 1 : 0) * w, yc = y * w, yp = (y + 1 < h ? y + 1 : h - 1) * w; for (let x = 0; x < w; x++) out[yc + x] = (tmp[ym + x] + tmp[yc + x] * 2 + tmp[yp + x]) * 0.25; }
   }
-  function analyzeSmartComposition(rgba, w, h, layoutMetrics) {
-    const nowFn = typeof performance !== 'undefined' && typeof performance.now === 'function' ? () => performance.now() : () => Date.now(), t0 = nowFn();
+
+  function analyzeSmartComposition(rgba, w, h, lmIn) {
+    const now = typeof performance !== 'undefined' && typeof performance.now === 'function' ? () => performance.now() : () => Date.now(), t0 = now();
     const fb = { focalX: 0.5, focalY: 0.42, saliencyBox: { x: 0.25, y: 0.18, w: 0.5, h: 0.56 }, confidence: 0, objectPositionX: 50, objectPositionY: 42, objectPositionCss: '50% 42%', avoidanceMode: 'center-balanced', elapsedMs: 0 };
-    const buf = extractLab(rgba, w, h, 80, 45);
-    if (!buf) return fb;
+    const buf = extractLab(rgba, w, h, 80, 45); if (!buf) return fb;
     const { w: bw, h: bh, L, A, B, skin, valid, mL, mA, mB } = buf, n = bw * bh;
-    const tmp = new Float32Array(n), sL = new Float32Array(n), sA = new Float32Array(n), sB = new Float32Array(n);
+    const tmp = new F32(n), sL = new F32(n), sA = new F32(n), sB = new F32(n), ftM = new F32(n), detM = new F32(n), satM = new F32(n), salM = new F32(n);
     blur3x3(L, bw, bh, tmp, sL); blur3x3(A, bw, bh, tmp, sA); blur3x3(B, bw, bh, tmp, sB);
-    const ftMap = new Float32Array(n), detMap = new Float32Array(n), satMap = new Float32Array(n);
-    let maxFt = 1e-4, maxDet = 1e-4, maxSat = 1e-4;
+    let mFt = 1e-4, mDet = 1e-4, mSat = 1e-4;
     for (let y = 0; y < bh; y++) {
       const ym = (y > 0 ? y - 1 : 0) * bw, yc = y * bw, yp = (y + 1 < bh ? y + 1 : bh - 1) * bw;
       for (let x = 0; x < bw; x++) {
         const i = yc + x; if (!valid[i]) continue;
         const dL = sL[i] - mL, dA = sA[i] - mA, dB = sB[i] - mB, ft = dL * dL + dA * dA + dB * dB;
-        ftMap[i] = ft; if (ft > maxFt) maxFt = ft;
+        ftM[i] = ft; if (ft > mFt) mFt = ft;
         const xm = x > 0 ? x - 1 : 0, xp = x + 1 < bw ? x + 1 : bw - 1;
-        const det = Math.abs((L[ym + xp] + 2 * L[yc + xp] + L[yp + xp]) - (L[ym + xm] + 2 * L[yc + xm] + L[yp + xm])) + Math.abs((L[yp + xm] + 2 * L[yp + x] + L[yp + xp]) - (L[ym + xm] + 2 * L[ym + x] + L[ym + xp]));
-        detMap[i] = det; if (det > maxDet) maxDet = det;
-        const sat = Math.hypot(A[i], B[i]); satMap[i] = sat; if (sat > maxSat) maxSat = sat;
+        const det = abs((L[ym + xp] + 2 * L[yc + xp] + L[yp + xp]) - (L[ym + xm] + 2 * L[yc + xm] + L[yp + xm])) + abs((L[yp + xm] + 2 * L[yp + x] + L[yp + xp]) - (L[ym + xm] + 2 * L[ym + x] + L[ym + xp]));
+        detM[i] = det; if (det > mDet) mDet = det;
+        const sat = hypot(A[i], B[i]); satM[i] = sat; if (sat > mSat) mSat = sat;
       }
     }
-    const salMap = new Float32Array(n), invFt = 1 / Math.max(maxFt, 160), invDet = 1 / Math.max(maxDet, 40), invSat = 1 / Math.max(maxSat, 28);
-    let maxSal = 0, sumSal = 0, sumSal2 = 0, sumW = 0, sumWX = 0, sumWY = 0;
+    const iFt = 1 / max(mFt, 160), iDet = 1 / max(mDet, 40), iSat = 1 / max(mSat, 28);
+    let maxS = 0, sumS = 0, sumS2 = 0, sW = 0, sWX = 0, sWY = 0;
     for (let y = 0; y < bh; y++) {
-      const ny = (y + 0.5) / bh, eY = Math.min(ny, 1 - ny), yPri = eY < 0.08 ? 0.68 + (eY / 0.08) * 0.32 : 1, upB = ny >= 0.14 && ny <= 0.56 ? 1.24 : (ny > 0.86 ? 0.78 : 1), row = y * bw;
+      const ny = (y + 0.5) / bh, eY = min(ny, 1 - ny), yP = eY < 0.08 ? 0.68 + (eY / 0.08) * 0.32 : 1, uB = ny >= 0.14 && ny <= 0.56 ? 1.24 : (ny > 0.86 ? 0.78 : 1), row = y * bw;
       for (let x = 0; x < bw; x++) {
         const i = row + x; if (!valid[i]) continue;
-        const nx = (x + 0.5) / bw, eX = Math.min(nx, 1 - nx), xPri = eX < 0.06 ? 0.68 + (eX / 0.06) * 0.32 : 1;
-        const sal = (0.48 * Math.min(1, ftMap[i] * invFt) + 0.3 * Math.min(1, detMap[i] * invDet) + 0.22 * Math.min(1, satMap[i] * invSat)) * skin[i] * xPri * yPri * upB;
-        salMap[i] = sal; if (sal > maxSal) maxSal = sal; sumSal += sal; sumSal2 += sal * sal;
-        if (sal >= 0.12) { const wt = sal * sal; sumW += wt; sumWX += wt * nx; sumWY += wt * ny; }
+        const nx = (x + 0.5) / bw, eX = min(nx, 1 - nx), xP = eX < 0.06 ? 0.68 + (eX / 0.06) * 0.32 : 1;
+        const s = (0.48 * min(1, ftM[i] * iFt) + 0.3 * min(1, detM[i] * iDet) + 0.22 * min(1, satM[i] * iSat)) * skin[i] * xP * yP * uB;
+        salM[i] = s; if (s > maxS) maxS = s; sumS += s; sumS2 += s * s;
+        if (s >= 0.12) { const wt = s * s; sW += wt; sWX += wt * nx; sWY += wt * ny; }
       }
     }
-    const meanSal = sumSal / Math.max(1, buf.cnt), stdSal = Math.sqrt(Math.max(0, sumSal2 / Math.max(1, buf.cnt) - meanSal * meanSal));
-    const focalX = sumW > 1e-5 ? clamp(sumWX / sumW, 0.12, 0.88, 0.5) : 0.5, focalY = sumW > 1e-5 ? clamp(sumWY / sumW, 0.15, 0.85, 0.42) : 0.42;
-    const boxTh = Math.max(meanSal + stdSal * 0.65, maxSal * 0.38, 0.14);
-    let minX = bw, maxX = -1, minY = bh, maxY = -1, act = 0;
-    for (let y = 0; y < bh; y++) { const row = y * bw; for (let x = 0; x < bw; x++) if (salMap[row + x] >= boxTh) { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; act++; } }
-    const saliencyBox = act >= 2 && maxX >= minX && maxY >= minY ? { x: r4(minX / bw), y: r4(minY / bh), w: r4((maxX - minX + 1) / bw), h: r4((maxY - minY + 1) / bh) } : fb.saliencyBox;
-    const peakC = maxSal > 0.04 ? clamp((maxSal - meanSal) / Math.max(0.18, maxSal), 0, 1, 0) : 0, frac = act / Math.max(1, buf.cnt);
-    const comp = frac > 0.01 && frac < 0.72 ? clamp(1 - Math.abs(frac - 0.24) * 1.4, 0.25, 1, 0.5) : 0.2;
-    const confidence = r3(clamp(clamp((maxSal - 0.08) / 0.32, 0, 1, 0) * (peakC * 0.62 + comp * 0.38), 0, 1, 0));
-    const lm = layoutMetrics && typeof layoutMetrics === 'object' ? layoutMetrics : {};
-    const vw = Math.max(360, Number(lm.viewportW) || (Number(lm.seatLeft) || 257) + (Number(lm.seatWidth) || 1183) || 1440);
-    const vh = Math.max(320, Number(lm.viewportH) || (Number(lm.seatTop) || 70) + (Number(lm.seatHeight) || 830) || 900);
-    const sbW = clamp(Number(lm.sidebarWidth !== undefined ? lm.sidebarWidth : lm.seatLeft), 0, vw * 0.45, 257);
-    const topH = clamp(Number(lm.topBarHeight !== undefined ? lm.topBarHeight : lm.seatTop), 0, vh * 0.25, 70);
-    const scene = lm.scene === 'home' ? 'home' : 'conv', narrow = Boolean(lm.narrow || vw - sbW < 920), seatW = Math.max(320, Number(lm.seatWidth) || vw - sbW);
-    const colR = clamp(Number(lm.colRight), 240, seatW, Math.min(seatW, 882)), rightFree = clamp((seatW - colR) / vw, 0, 0.55, 0.22);
+    const meanS = sumS / max(1, buf.cnt), stdS = sqrt(max(0, sumS2 / max(1, buf.cnt) - meanS * meanS));
+    const focalX = sW > 1e-5 ? cl(sWX / sW, 0.12, 0.88, 0.5) : 0.5, focalY = sW > 1e-5 ? cl(sWY / sW, 0.15, 0.85, 0.42) : 0.42;
+    const bTh = max(meanS + stdS * 0.65, maxS * 0.38, 0.14);
+    let x0 = bw, x1 = -1, y0 = bh, y1 = -1, act = 0;
+    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) if (salM[y * bw + x] >= bTh) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; act++; }
+    const saliencyBox = act >= 2 && x1 >= x0 && y1 >= y0 ? { x: r4(x0 / bw), y: r4(y0 / bh), w: r4((x1 - x0 + 1) / bw), h: r4((y1 - y0 + 1) / bh) } : fb.saliencyBox;
+    const peakC = maxS > 0.04 ? cl((maxS - meanS) / max(0.18, maxS), 0, 1, 0) : 0, frac = act / max(1, buf.cnt);
+    const comp = frac > 0.01 && frac < 0.72 ? cl(1 - abs(frac - 0.24) * 1.4, 0.25, 1, 0.5) : 0.2;
+    const confidence = r3(cl(cl((maxS - 0.08) / 0.32, 0, 1, 0) * (peakC * 0.62 + comp * 0.38), 0, 1, 0));
+    const lm = isObj(lmIn) ? lmIn : {};
+    const vw = max(360, Number(lm.viewportW) || (Number(lm.seatLeft) || 257) + (Number(lm.seatWidth) || 1183) || 1440);
+    const vh = max(320, Number(lm.viewportH) || (Number(lm.seatTop) || 70) + (Number(lm.seatHeight) || 830) || 900);
+    const sbW = cl(Number(lm.sidebarWidth ?? lm.seatLeft), 0, vw * 0.45, 257), topH = cl(Number(lm.topBarHeight ?? lm.seatTop), 0, vh * 0.25, 70);
+    const narrow = Boolean(lm.narrow || vw - sbW < 920), seatW = max(320, Number(lm.seatWidth) || vw - sbW);
+    const colR = cl(Number(lm.colRight), 240, seatW, min(seatW, 882)), rFree = cl((seatW - colR) / vw, 0, 0.55, 0.22);
     let tgtX = (sbW + vw) * 0.5 / vw, mode = 'sidebar-clear';
-    if (scene === 'conv' && !narrow && rightFree >= 0.14) { tgtX = clamp((sbW + colR + (seatW - colR) * 0.48) / vw, 0.56, 0.84, 0.72); mode = 'right-gallery'; }
+    if (lm.scene !== 'home' && !narrow && rFree >= 0.14) { tgtX = cl((sbW + colR + (seatW - colR) * 0.48) / vw, 0.56, 0.84, 0.72); mode = 'right-gallery'; }
     else if (narrow) { tgtX = 0.52; mode = 'center-balanced'; }
-    const tgtY = clamp((topH / vh + 0.92) * 0.5, 0.44, 0.56, 0.5);
-    const sX = focalX >= 0.58 ? clamp(focalX * 100 - (tgtX - 0.62) * 26, 56, 86, 70) : (focalX <= 0.38 ? clamp(focalX * 100 - (sbW / vw) * 22, 14, 42, 26) : clamp(focalX * 100 - (tgtX - 0.5) * (mode === 'right-gallery' ? 88 : 56), 18, 82, 38));
-    const sY = clamp(focalY * 92 - (tgtY - 0.48) * 32, 18, 72, 42), k = clamp((confidence - 0.1) / 0.35, 0, 1, 0), defX = mode === 'right-gallery' ? 38 : 48;
-    const objX = Math.round(defX + (sX - defX) * k), objY = Math.round(42 + (sY - 42) * k);
+    const tgtY = cl((topH / vh + 0.92) * 0.5, 0.44, 0.56, 0.5);
+    const sX = focalX >= 0.58 ? cl(focalX * 100 - (tgtX - 0.62) * 26, 56, 86, 70) : (focalX <= 0.38 ? cl(focalX * 100 - (sbW / vw) * 22, 14, 42, 26) : cl(focalX * 100 - (tgtX - 0.5) * (mode === 'right-gallery' ? 88 : 56), 18, 82, 38));
+    const sY = cl(focalY * 92 - (tgtY - 0.48) * 32, 18, 72, 42), k = cl((confidence - 0.1) / 0.35, 0, 1, 0), dX = mode === 'right-gallery' ? 38 : 48;
+    const objX = round(dX + (sX - dX) * k), objY = round(42 + (sY - 42) * k), isL = Boolean(lm.isLight);
     const subjectYield = computeSmartSubjectYield({ focalX, focalY }, lm, Boolean(lm.dockOpen));
-    const zones = analyzeSpatialLuminanceField(rgba, w, h, { isLight: Boolean(lm.isLight) });
-    const rawZones = {}; for (const z of ['top', 'left', 'center', 'bottom']) rawZones[z] = { luma: zones[z].luma, clutter: zones[z].clutter };
-    const dualPaletteRaw = extractDualPaletteFromRgba(rgba, w, h), dualPalette = resolveDualPaletteTokens(dualPaletteRaw, Boolean(lm.isLight));
+    const zones = analyzeSpatialLuminanceField(rgba, w, h, { isLight: isL }), rawZones = {};
+    for (const z of ZONES) rawZones[z] = { luma: zones[z].luma, clutter: zones[z].clutter };
+    const dualPaletteRaw = extractDualPaletteFromRgba(rgba, w, h), dualPalette = resolveDualPaletteTokens(dualPaletteRaw, isL);
     return {
       focalX: r4(focalX), focalY: r4(focalY), saliencyBox, confidence, objectPositionX: objX, objectPositionY: objY, objectPositionCss: `${objX}% ${objY}%`,
       avoidanceMode: k < 0.2 ? 'center-balanced' : mode, subjectYield, balancedFocalX: subjectYield.focalX, balancedFocalY: subjectYield.focalY, yieldShiftX: subjectYield.yieldShiftX,
-      zones, rawZones, dualPaletteRaw, dualPalette, elapsedMs: r2(Math.max(0, nowFn() - t0)),
+      zones, rawZones, dualPaletteRaw, dualPalette, elapsedMs: r2(max(0, now() - t0)),
     };
   }
 
-  // Cross-polarity pressure detector
   function detectCrossPolarityPressure(dna, isDarkHost) {
-    const dark = Boolean(isDarkHost), d = dna && typeof dna === 'object' ? dna : {};
-    const mL = clamp(d.meanLuma, 0, 1, dark ? 0.14 : 0.78), p85 = clamp(d.p85Luma, 0, 1, mL), p15 = clamp(d.p15Luma, 0, 1, mL), topG = clamp(d.topRowGlare, 0, 1, mL);
-    const sig = dark ? (mL * 0.52 + p85 * 0.36 + topG * 0.12) : (mL * 0.60 + p15 * 0.40);
-    const gap = dark ? clamp(sig - 0.16, 0, 1, 0) : clamp(0.84 - sig, 0, 1, 0);
-    const r = r3(dark ? clamp((sig - 0.26) / 0.68, 0, 1, 0) : clamp((0.60 - sig) / 0.58, 0, 1, 0)), nudge = r > 0.35;
-    return { shouldNudge: nudge, requiredDimRatio: r, recommendedPolarity: dark ? 'light' : 'dark', toneContrastGap: r3(gap), reason: nudge ? (dark ? 'bright-artwork-on-dark-host' : 'dark-artwork-on-light-host') : 'polarity-aligned' };
+    const dk = Boolean(isDarkHost), d = isObj(dna) ? dna : {};
+    const mL = cl(d.meanLuma, 0, 1, dk ? 0.14 : 0.78), p85 = cl(d.p85Luma, 0, 1, mL), p15 = cl(d.p15Luma, 0, 1, mL), tG = cl(d.topRowGlare, 0, 1, mL);
+    const sig = dk ? (mL * 0.52 + p85 * 0.36 + tG * 0.12) : (mL * 0.6 + p15 * 0.4);
+    const r = r3(dk ? cl((sig - 0.26) / 0.68, 0, 1, 0) : cl((0.6 - sig) / 0.58, 0, 1, 0)), n = r > 0.35;
+    return { shouldNudge: n, requiredDimRatio: r, recommendedPolarity: dk ? 'light' : 'dark', toneContrastGap: r3(dk ? cl(sig - 0.16, 0, 1, 0) : cl(0.84 - sig, 0, 1, 0)), reason: n ? (dk ? 'bright-artwork-on-dark-host' : 'dark-artwork-on-light-host') : 'polarity-aligned' };
   }
-  function morph3x3(src, dst, w, h, erode) {
+
+  function morph3x3(src, dst, w, h, er) {
     for (let y = 0; y < h; y++) {
       const y0 = y > 0 ? y - 1 : 0, y1 = y + 1 < h ? y + 1 : h - 1;
       for (let x = 0; x < w; x++) {
         const x0 = x > 0 ? x - 1 : 0, x1 = x + 1 < w ? x + 1 : w - 1;
-        let acc = erode ? 1 : 0;
-        for (let yy = y0; yy <= y1; yy++) {
+        let acc = er ? 1 : 0;
+        for (let yy = y0; yy <= y1 && (er ? acc : !acc); yy++) {
           const row = yy * w;
-          for (let xx = x0; xx <= x1; xx++) if (erode ? !src[row + xx] : src[row + xx]) { acc = erode ? 0 : 1; break; }
-          if (erode ? !acc : acc) break;
+          for (let xx = x0; xx <= x1; xx++) if (er ? !src[row + xx] : src[row + xx]) { acc = er ? 0 : 1; break; }
         }
         dst[y * w + x] = acc;
       }
     }
   }
 
-  function extractForegroundDepthMask(rgba, w, h, saliencyRes, plaqueRect) {
-    const rej = (reason, metrics) => ({ eligible: false, reason, metrics: metrics || {} });
+  function extractForegroundDepthMask(rgba, w, h, salRes, prIn) {
+    const rej = (reason, m) => ({ eligible: false, reason, metrics: m || {} });
     const buf = extractLab(rgba, w, h, 160, 96);
     if (!buf || buf.w < 12 || buf.h < 12) return rej('invalid-input');
-    const { w: bw, h: bh, L, A, B, valid } = buf;
-    const n = bw * bh;
-
-    // Gate 1: 四周边框背景纯度 (< 0.60 否决)
-    const band = Math.max(2, Math.round(Math.min(bw, bh) * 0.05));
-    const bIdx = [];
-    for (let y = 0; y < bh; y++) {
-      const yEdge = y < band || y >= bh - band, row = y * bw;
-      for (let x = 0; x < bw; x++) if ((yEdge || x < band || x >= bw - band) && valid[row + x]) bIdx.push(row + x);
-    }
+    const { w: bw, h: bh, L, A, B, valid } = buf, n = bw * bh, band = max(2, round(min(bw, bh) * 0.05)), bIdx = [];
+    for (let y = 0; y < bh; y++) { const yE = y < band || y >= bh - band, r = y * bw; for (let x = 0; x < bw; x++) if ((yE || x < band || x >= bw - band) && valid[r + x]) bIdx.push(r + x); }
     if (bIdx.length < 16) return rej('gate1-insufficient-border');
-
-    const bins = new Map();
-    let bestK = '', bestC = 0;
+    const bins = new Map(); let bK = '', bC = 0;
     for (let i = 0; i < bIdx.length; i++) {
-      const p = bIdx[i];
-      const k = `${Math.round(L[p] / 14)}:${Math.round((A[p] + 128) / 14)}:${Math.round((B[p] + 128) / 14)}`;
-      let e = bins.get(k);
-      if (!e) { e = [0, 0, 0, 0]; bins.set(k, e); }
-      e[0]++; e[1] += L[p]; e[2] += A[p]; e[3] += B[p];
-      if (e[0] > bestC) { bestC = e[0]; bestK = k; }
+      const p = bIdx[i], k = `${round(L[p] / 14)}:${round((A[p] + 128) / 14)}:${round((B[p] + 128) / 14)}`;
+      let e = bins.get(k); if (!e) { e = [0, 0, 0, 0]; bins.set(k, e); }
+      e[0]++; e[1] += L[p]; e[2] += A[p]; e[3] += B[p]; if (e[0] > bC) { bC = e[0]; bK = k; }
     }
-    const sb = bins.get(bestK);
-    let bgL = sb[1] / sb[0], bgA = sb[2] / sb[0], bgB = sb[3] / sb[0];
-    let inC = 0, rL = 0, rA = 0, rB = 0, dSum = 0;
-    for (let i = 0; i < bIdx.length; i++) {
-      const p = bIdx[i], d = Math.hypot(L[p] - bgL, A[p] - bgA, B[p] - bgB);
-      if (d <= 20) { inC++; rL += L[p]; rA += A[p]; rB += B[p]; dSum += d; }
-    }
+    const sb = bins.get(bK); let bgL = sb[1] / sb[0], bgA = sb[2] / sb[0], bgB = sb[3] / sb[0], inC = 0, rL = 0, rA = 0, rB = 0, dS = 0;
+    for (let i = 0; i < bIdx.length; i++) { const p = bIdx[i], d = hypot(L[p] - bgL, A[p] - bgA, B[p] - bgB); if (d <= 20) { inC++; rL += L[p]; rA += A[p]; rB += B[p]; dS += d; } }
     if (inC > 0) { bgL = rL / inC; bgA = rA / inC; bgB = rB / inC; }
-    const inRatio = inC / bIdx.length, bgSp = inC > 0 ? dSum / inC : 99;
-    const borderPurity = r4(clamp(inRatio * clamp(1 - bgSp / 42, 0.35, 1, 0.5), 0, 1, 0));
-    if (borderPurity < 0.60) return rej('gate1-border-impurity', { borderPurity, inlierRatio: r4(inRatio), bgSpread: r2(bgSp) });
+    const inR = inC / bIdx.length, bgSp = inC > 0 ? dS / inC : 99, borderPurity = r4(cl(inR * cl(1 - bgSp / 42, 0.35, 1, 0.5), 0, 1, 0));
+    if (borderPurity < 0.6) return rej('gate1-border-impurity', { borderPurity, inlierRatio: r4(inR), bgSpread: r2(bgSp) });
 
-    // Gate 2: 前后景 Lab 欧氏分离 + 3x3 开闭去噪 + 面积比 (12%-55%) & Lab 距 >= 22
-    const thSq = Math.pow(clamp(16 + bgSp * 1.6, 18, 34, 20), 2);
-    const rawM = new Uint8Array(n), tmpM = new Uint8Array(n), clnM = new Uint8Array(n);
-    for (let i = 0; i < n; i++) {
-      if (!valid[i]) continue;
-      const dL = L[i] - bgL, dA = A[i] - bgA, dB = B[i] - bgB;
-      if (dL * dL + dA * dA + dB * dB >= thSq) rawM[i] = 1;
-    }
-    morph3x3(rawM, tmpM, bw, bh, true); morph3x3(tmpM, clnM, bw, bh, false);
-    morph3x3(clnM, tmpM, bw, bh, false); morph3x3(tmpM, clnM, bw, bh, true);
+    const thSq = pow(cl(16 + bgSp * 1.6, 18, 34, 20), 2), rawM = new U8(n), tmpM = new U8(n), clnM = new U8(n);
+    for (let i = 0; i < n; i++) if (valid[i]) { const dL = L[i] - bgL, dA = A[i] - bgA, dB = B[i] - bgB; if (dL * dL + dA * dA + dB * dB >= thSq) rawM[i] = 1; }
+    morph3x3(rawM, tmpM, bw, bh, true); morph3x3(tmpM, clnM, bw, bh, false); morph3x3(clnM, tmpM, bw, bh, false); morph3x3(tmpM, clnM, bw, bh, true);
 
     let fgC = 0, bgC = 0, fL = 0, fA = 0, fB = 0, bL = 0, bA = 0, bB = 0;
-    for (let i = 0; i < n; i++) {
-      if (!valid[i]) continue;
-      if (clnM[i]) { fgC++; fL += L[i]; fA += A[i]; fB += B[i]; }
-      else { bgC++; bL += L[i]; bA += A[i]; bB += B[i]; }
-    }
-    const fgAreaRatio = r4(fgC / Math.max(1, buf.cnt));
+    for (let i = 0; i < n; i++) if (valid[i]) { if (clnM[i]) { fgC++; fL += L[i]; fA += A[i]; fB += B[i]; } else { bgC++; bL += L[i]; bA += A[i]; bB += B[i]; } }
+    const fgAreaRatio = r4(fgC / max(1, buf.cnt));
     if (fgC < 16 || bgC < 16 || fgAreaRatio < 0.12 || fgAreaRatio > 0.55) return rej('gate2-area-out-of-range', { borderPurity, fgAreaRatio });
-    const labSeparation = r2(Math.hypot(fL / fgC - bL / bgC, fA / fgC - bA / bgC, fB / fgC - bB / bgC));
+    const labSeparation = r2(hypot(fL / fgC - bL / bgC, fA / fgC - bA / bgC, fB / fgC - bB / bgC));
     if (labSeparation < 22) return rej('gate2-low-lab-separation', { borderPurity, fgAreaRatio, labSeparation });
 
-    // Gate 3: BFS 4-邻域最大连通域占比 >= 80%
-    const lbl = new Int32Array(n), q = new Int32Array(n);
-    let nextL = 0, bestL = 0, bestA = 0;
+    const lbl = new I32(n), q = new I32(n); let nxt = 0, bL2 = 0, bA2 = 0;
     for (let i = 0; i < n; i++) {
       if (!clnM[i] || lbl[i]) continue;
-      nextL++; let hd = 0, tl = 0; lbl[i] = nextL; q[tl++] = i;
+      nxt++; let hd = 0, tl = 0; lbl[i] = nxt; q[tl++] = i;
+      const enq = (j) => { if (clnM[j] && !lbl[j]) { lbl[j] = nxt; q[tl++] = j; } };
       while (hd < tl) {
         const cur = q[hd++], cx = cur % bw, cy = (cur - cx) / bw;
-        if (cx > 0 && clnM[cur - 1] && !lbl[cur - 1]) { lbl[cur - 1] = nextL; q[tl++] = cur - 1; }
-        if (cx + 1 < bw && clnM[cur + 1] && !lbl[cur + 1]) { lbl[cur + 1] = nextL; q[tl++] = cur + 1; }
-        if (cy > 0 && clnM[cur - bw] && !lbl[cur - bw]) { lbl[cur - bw] = nextL; q[tl++] = cur - bw; }
-        if (cy + 1 < bh && clnM[cur + bw] && !lbl[cur + bw]) { lbl[cur + bw] = nextL; q[tl++] = cur + bw; }
+        if (cx > 0) enq(cur - 1); if (cx + 1 < bw) enq(cur + 1);
+        if (cy > 0) enq(cur - bw); if (cy + 1 < bh) enq(cur + bw);
       }
-      if (tl > bestA) { bestA = tl; bestL = nextL; }
+      if (tl > bA2) { bA2 = tl; bL2 = nxt; }
     }
-    const largestCcRatio = r4(bestA / fgC);
-    if (largestCcRatio < 0.80) return rej('gate3-fragmented-foreground', { borderPurity, fgAreaRatio, labSeparation, largestCcRatio });
-    const mainM = new Uint8Array(n);
-    for (let i = 0; i < n; i++) if (lbl[i] === bestL) mainM[i] = 1;
+    const largestCcRatio = r4(bA2 / fgC), m = { borderPurity, fgAreaRatio, labSeparation, largestCcRatio };
+    if (largestCcRatio < 0.8) return rej('gate3-fragmented-foreground', m);
+    const mainM = new U8(n); for (let i = 0; i < n; i++) if (lbl[i] === bL2) mainM[i] = 1;
 
-    const pr = plaqueRect && typeof plaqueRect === 'object' ? plaqueRect : { x: 0.24, y: 0.64, w: 0.34, h: 0.22 };
-    const px = pr.x > 1.01 || pr.y > 1.01 || pr.w > 1.01 || pr.h > 1.01;
-    const x0 = Math.max(0, Math.floor((px ? pr.x / Math.max(1, w) : clamp(pr.x, 0, 1, 0.24)) * bw));
-    const y0 = Math.max(0, Math.floor((px ? pr.y / Math.max(1, h) : clamp(pr.y, 0, 1, 0.64)) * bh));
-    const x1 = Math.min(bw, Math.ceil((px ? (pr.x + pr.w) / Math.max(1, w) : clamp(pr.x + pr.w, 0, 1, 0.58)) * bw));
-    const y1 = Math.min(bh, Math.ceil((px ? (pr.y + pr.h) / Math.max(1, h) : clamp(pr.y + pr.h, 0, 1, 0.86)) * bh));
+    const pr = isObj(prIn) ? prIn : { x: 0.24, y: 0.64, w: 0.34, h: 0.22 }, px = pr.x > 1.01 || pr.y > 1.01 || pr.w > 1.01 || pr.h > 1.01;
+    const x0 = max(0, floor((px ? pr.x / max(1, w) : cl(pr.x, 0, 1, 0.24)) * bw)), y0 = max(0, floor((px ? pr.y / max(1, h) : cl(pr.y, 0, 1, 0.64)) * bh));
+    const x1 = min(bw, ceil((px ? (pr.x + pr.w) / max(1, w) : cl(pr.x + pr.w, 0, 1, 0.58)) * bw)), y1 = min(bh, ceil((px ? (pr.y + pr.h) / max(1, h) : cl(pr.y + pr.h, 0, 1, 0.86)) * bh));
     let pPx = 0, oPx = 0;
-    for (let y = y0; y < y1; y++) { const row = y * bw; for (let x = x0; x < x1; x++) { pPx++; if (mainM[row + x]) oPx++; } }
-    const overlapRatio = r4(oPx / Math.max(1, pPx));
-    if (overlapRatio < 0.10) return rej('gate4-overlap-too-low', { borderPurity, fgAreaRatio, labSeparation, largestCcRatio, overlapRatio });
-    if (overlapRatio > 0.38) return rej('gate4-overlap-too-high', { borderPurity, fgAreaRatio, labSeparation, largestCcRatio, overlapRatio });
-    const s0 = new Float32Array(n), s1 = new Float32Array(n), s2 = new Float32Array(n);
+    for (let y = y0; y < y1; y++) { const r = y * bw; for (let x = x0; x < x1; x++) { pPx++; if (mainM[r + x]) oPx++; } }
+    const ovR = r4(oPx / max(1, pPx));
+    if (ovR < 0.1 || ovR > 0.38) return rej(ovR < 0.1 ? 'gate4-overlap-too-low' : 'gate4-overlap-too-high', { ...m, overlapRatio: ovR });
+    const s0 = new F32(n), s1 = new F32(n), s2 = new F32(n), alphaMask = new Uint8ClampedArray(n);
     for (let i = 0; i < n; i++) s0[i] = mainM[i] ? 1 : 0;
     blur3x3(s0, bw, bh, s1, s2); blur3x3(s2, bw, bh, s1, s0);
-    const alphaMask = new Uint8ClampedArray(n);
-    for (let i = 0; i < n; i++) alphaMask[i] = Math.round(clamp((mainM[i] ? Math.max(s0[i], s2[i]) : s0[i] * 0.72) * 255, 0, 255, 0));
-    const salB = saliencyRes && Number.isFinite(saliencyRes.confidence) ? saliencyRes.confidence * 0.12 : 0.06;
-    const confidence = r3(clamp(borderPurity * 0.38 + largestCcRatio * 0.32 + clamp((labSeparation - 22) / 45, 0, 1, 0.5) * 0.24 + salB, 0, 1, 0.75));
-    return { eligible: true, width: bw, height: bh, alphaMask, overlapRatio, borderPurity, largestCcRatio, fgAreaRatio, labSeparation, confidence };
+    for (let i = 0; i < n; i++) alphaMask[i] = round(cl((mainM[i] ? max(s0[i], s2[i]) : s0[i] * 0.72) * 255, 0, 255, 0));
+    const salB = salRes && fin(salRes.confidence) ? salRes.confidence * 0.12 : 0.06;
+    const confidence = r3(cl(borderPurity * 0.38 + largestCcRatio * 0.32 + cl((labSeparation - 22) / 45, 0, 1, 0.5) * 0.24 + salB, 0, 1, 0.75));
+    return { eligible: true, width: bw, height: bh, alphaMask, overlapRatio: ovR, ...m, confidence };
   }
 
   const M_KEYS = 'id targetApcaLc auxApcaLc minWcagRatio exposureBias readingAlphaBias edgeOpenness lightFieldGain agxKnee agxShoulder bokehStrength saturationScale depthSandwichAllowed homePlaqueEmphasis compositionBias'.split(' ');
-  const makeMood = (...a) => Object.freeze(Object.fromEntries(M_KEYS.map((k, i) => [k, a[i]])));
+  const mkMood = (...a) => Object.freeze(Object.fromEntries(M_KEYS.map((k, i) => [k, a[i]])));
   const DIRECTOR_MOOD_IDS = Object.freeze(['auto', 'editorial', 'focus', 'immersive']);
   const DIRECTOR_MOODS = Object.freeze({
-    auto: makeMood('auto', 85, 64, 7, 0, 0, 1, 1, 0.82, 0.28, 0.28, 1, true, 1, 0.88),
-    editorial: makeMood('editorial', 84, 64, 6.8, 0.06, -0.02, 1.18, 0.92, 0.84, 0.32, 0.46, 1.03, true, 1.25, 1),
-    focus: makeMood('focus', 90, 68, 7.8, -0.1, 0.05, 0.72, 1.32, 0.72, 0.22, 0.16, 0.88, false, 0.75, 0.65),
-    immersive: makeMood('immersive', 72, 62, 5.2, 0.12, -0.07, 1.38, 0.72, 0.88, 0.34, 0.64, 1.05, true, 1.1, 0.96),
+    auto: mkMood('auto', 85, 64, 7, 0, 0, 1, 1, 0.82, 0.28, 0.28, 1, true, 1, 0.88),
+    editorial: mkMood('editorial', 84, 64, 6.8, 0.06, -0.02, 1.18, 0.92, 0.84, 0.32, 0.46, 1.03, true, 1.25, 1),
+    focus: mkMood('focus', 90, 68, 7.8, -0.1, 0.05, 0.72, 1.32, 0.72, 0.22, 0.16, 0.88, false, 0.75, 0.65),
+    immersive: mkMood('immersive', 72, 62, 5.2, 0.12, -0.07, 1.38, 0.72, 0.88, 0.34, 0.64, 1.05, true, 1.1, 0.96),
   });
   const normalizeDirectorMood = (m) => { const k = typeof m === 'string' ? m.trim().toLowerCase() : 'auto'; return DIRECTOR_MOODS[k] ? k : 'auto'; };
   function resolveDirectorMoodProfile(mood, dna, isDarkHost) {
-    const id = normalizeDirectorMood(mood), base = DIRECTOR_MOODS[id], d = dna && typeof dna === 'object' ? dna : {}, dark = Boolean(isDarkHost);
-    const arch = typeof d.archetype === 'string' ? d.archetype : (dark ? 'dark-neon' : 'minimal-editorial');
-    const pressure = detectCrossPolarityPressure(d, dark), topG = clamp(d.topRowGlare, 0, 1, dark ? 0.2 : 0.75);
+    const id = normalizeDirectorMood(mood), base = DIRECTOR_MOODS[id], d = isObj(dna) ? dna : {}, dk = Boolean(isDarkHost);
+    const arch = typeof d.archetype === 'string' ? d.archetype : (dk ? 'dark-neon' : 'minimal-editorial');
+    const pressure = detectCrossPolarityPressure(d, dk), topG = cl(d.topRowGlare, 0, 1, dk ? 0.2 : 0.75);
     let expB = base.exposureBias, lfG = base.lightFieldGain, knee = base.agxKnee, bokeh = base.bokehStrength, hint = id;
     if (id === 'auto') {
-      if (arch === 'bright-scenic' && dark) { expB -= 0.06; lfG = 1.24; knee = 0.74; bokeh = 0.34; hint = 'focus'; }
-      else if (arch === 'minimal-editorial') { expB += 0.04; lfG = 0.86; knee = 0.86; bokeh = 0.36; hint = 'editorial'; }
-      else if (arch === 'dark-neon' && dark) { expB += 0.05; lfG = 0.9; knee = 0.86; bokeh = 0.42; hint = 'immersive'; }
-      else if (arch === 'anime-vibrant') { lfG = 1.08; knee = 0.79; bokeh = 0.38; hint = 'editorial'; }
+      const ov = arch === 'bright-scenic' && dk ? [-0.06, 1.24, 0.74, 0.34, 'focus']
+        : arch === 'minimal-editorial' ? [0.04, 0.86, 0.86, 0.36, 'editorial']
+        : arch === 'dark-neon' && dk ? [0.05, 0.9, 0.86, 0.42, 'immersive']
+        : arch === 'anime-vibrant' ? [0, 1.08, 0.79, 0.38, 'editorial'] : null;
+      if (ov) { expB += ov[0]; lfG = ov[1]; knee = ov[2]; bokeh = ov[3]; hint = ov[4]; }
     }
-    if (pressure.shouldNudge && dark) { knee = Math.min(knee, clamp(0.82 - pressure.requiredDimRatio * 0.2, 0.66, 0.82, 0.72)); lfG = clamp(lfG + pressure.requiredDimRatio * 0.25, 0.7, 1.55, lfG); }
-    else if (!dark && topG < 0.25) lfG = clamp(lfG + 0.12, 0.7, 1.45, lfG);
+    if (pressure.shouldNudge && dk) { knee = min(knee, cl(0.82 - pressure.requiredDimRatio * 0.2, 0.66, 0.82, 0.72)); lfG = cl(lfG + pressure.requiredDimRatio * 0.25, 0.7, 1.55, lfG); }
+    else if (!dk && topG < 0.25) lfG = cl(lfG + 0.12, 0.7, 1.45, lfG);
     return { ...base, mood: id, resolvedHint: hint, exposureBias: r3(expB), lightFieldGain: r3(lfG), agxKnee: r3(knee), bokehStrength: r3(bokeh), polarityPressure: pressure };
   }
 
@@ -544,7 +450,6 @@
     classifyWallpaperPersona, analyzeSmartComposition, detectCrossPolarityPressure, extractForegroundDepthMask,
     normalizeDirectorMood, resolveDirectorMoodProfile,
   };
-
   G.__agPrismWpOpticsVision = exported;
   if (typeof window !== 'undefined') window.__agPrismWpOpticsVision = exported;
   if (typeof module === 'object' && module.exports) module.exports = exported;
