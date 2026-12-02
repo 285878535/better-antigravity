@@ -24,6 +24,9 @@ import {
   verifyMediaMagicBytes,
 } from './media-security.mjs';
 import { resolveAuthorizedSteamItem } from './steam-connector.mjs';
+import { readBlobFileAsync } from './media-blob-reader.mjs';
+
+export { readBlobFileAsync };
 
 function resolveValidatedBakedCacheRootSync(renderedCacheDir, validateOpts = {}) {
   if (typeof renderedCacheDir !== 'string') {
@@ -199,84 +202,6 @@ export function parseSingleByteRange(rangeHeader, fileSize) {
   return { invalid: false, start, end };
 }
 
-export async function readBlobFileAsync(checked, reqRev, fsPromisesImpl, validateOpts = {}) {
-  let fh = null;
-  try {
-    const preReal = realpathNativeCleanSync(checked.realPath);
-    if (
-      preReal !== checked.realPath ||
-      isUncOrDevicePath(preReal) ||
-      hasWindowsShortNameSegment(preReal) ||
-      isSensitiveSystemOrCredentialPath(preReal, validateOpts)
-    ) {
-      return { ok: false, code: 'blocked-sensitive-path', error: 'Wallpaper file path changed or became unsafe' };
-    }
-
-    fh = await fsPromisesImpl.open(checked.realPath, 'r');
-    const postReal = realpathNativeCleanSync(checked.realPath);
-    if (
-      postReal !== checked.realPath ||
-      isUncOrDevicePath(postReal) ||
-      hasWindowsShortNameSegment(postReal) ||
-      isSensitiveSystemOrCredentialPath(postReal, validateOpts)
-    ) {
-      return { ok: false, code: 'blocked-sensitive-path', error: 'Wallpaper file path changed or became unsafe' };
-    }
-
-    const st = await fh.stat();
-    if (!st.isFile() || st.size <= 0) {
-      return { ok: false, code: 'file-unreadable', error: 'Wallpaper file is empty or not a regular file' };
-    }
-    if (st.size > MAX_BLOB_FALLBACK_BYTES) {
-      return {
-        ok: false,
-        code: 'blob-size-limit-exceeded',
-        maxBytes: MAX_BLOB_FALLBACK_BYTES,
-        size: st.size,
-        error: `Image exceeds ${MAX_BLOB_FALLBACK_BYTES} bytes Blob fallback limit`,
-      };
-    }
-
-    const buf = Buffer.allocUnsafe(st.size);
-    let totalRead = 0;
-    while (totalRead < st.size) {
-      const { bytesRead } = await fh.read(buf, totalRead, st.size - totalRead, totalRead);
-      if (!bytesRead) break;
-      totalRead += bytesRead;
-    }
-    const outBuf = totalRead === buf.length ? buf : buf.subarray(0, totalRead);
-    if (outBuf.length > MAX_BLOB_FALLBACK_BYTES) {
-      return {
-        ok: false,
-        code: 'blob-size-limit-exceeded',
-        maxBytes: MAX_BLOB_FALLBACK_BYTES,
-        size: outBuf.length,
-        error: `Image exceeds ${MAX_BLOB_FALLBACK_BYTES} bytes Blob fallback limit`,
-      };
-    }
-    if (!verifyMediaMagicBytes(checked.ext, outBuf, Math.min(outBuf.length, 64))) {
-      return {
-        ok: false,
-        code: 'invalid-magic-bytes',
-        error: `File signature does not match declared ${checked.ext} media format`,
-      };
-    }
-    return {
-      ok: true,
-      mimeType: checked.mimeType,
-      size: outBuf.length,
-      base64: outBuf.toString('base64'),
-      rev: reqRev,
-    };
-  } catch {
-    return { ok: false, code: 'file-unreadable', error: 'Failed to read wallpaper image' };
-  } finally {
-    if (fh) {
-      try { await fh.close(); } catch {}
-    }
-  }
-}
-
 export function createMediaStreamController(ctx) {
   let token = '';
   let rev = 0;
@@ -392,6 +317,18 @@ export function createMediaStreamController(ctx) {
       const fileSize = stat.size;
       if (fileSize <= 0) return sendPlain(404, 'Empty file');
       if (fileSize > maxBytes) return sendPlain(413, 'Payload Too Large');
+
+      const cacheableThumb = targetMeta.enableEtagCache === true;
+      const etag = cacheableThumb ? `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"` : '';
+      if (cacheableThumb) {
+        baseHeaders['Cache-Control'] = 'private, max-age=300';
+        baseHeaders.ETag = etag;
+        if (req.headers?.['if-none-match'] === etag) {
+          res.writeHead(304, baseHeaders);
+          res.end();
+          return;
+        }
+      }
 
       const hdr = Buffer.alloc(64);
       const bytesRead = fs.readSync(fd, hdr, 0, hdr.length, 0);
@@ -584,7 +521,7 @@ export function createMediaStreamController(ctx) {
     if (!resolved.ok) return sendRouteError(res, resolved.status || 404, resolved.error || 'Not Found', extraHeaders);
     const preview = resolved.internal.preview;
     if (!preview || !preview.realPath) return sendRouteError(res, 404, 'Preview not found', extraHeaders);
-    streamVerifiedMedia(req, res, { ...preview, expectedRootDir: resolved.itemRealDir }, extraHeaders);
+    streamVerifiedMedia(req, res, { ...preview, expectedRootDir: resolved.itemRealDir, enableEtagCache: true }, extraHeaders);
   }
 
   function serveSteamVideo(req, res, workshopId, extraHeaders = {}) {

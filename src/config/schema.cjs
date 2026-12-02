@@ -74,8 +74,24 @@ function normalizeHiddenDockTabs(raw) {
   return DOCK_TAB_ORDER.filter((t) => seen.has(t)).join(',');
 }
 
+function validateFeaturesConfig(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') return null;
+    if (key === 'wallpaper') {
+      if (value === true || value === 'on' || value === 'true') out.wallpaper = true;
+      else if (value === false || value === 'off' || value === 'false') out.wallpaper = false;
+      else return null;
+    } else if (typeof value !== 'boolean') {
+      return null;
+    }
+  }
+  return out;
+}
+
 // 声明式配置 Schema：保持字段顺序与历史 DEFAULT_CONFIG / VALIDATORS / config.example.json 100% 对齐
-const CONFIG_SCHEMA = Object.freeze({
+const CONFIG_SCHEMA = {
   language: Object.freeze({ type: 'enum', values: CANONICAL_LANG_VALUES, default: 'auto', aliasPair: 'lang', aliasKind: 'string' }),
   lang: Object.freeze({ type: 'enum', values: CANONICAL_LANG_VALUES, default: 'auto', aliasOf: 'language' }),
   palette: Object.freeze({ type: 'enum', values: Object.freeze(['host', 'obsidian', 'warm', 'claude']), default: 'obsidian', legacyMap: Object.freeze({ claude: 'warm' }) }),
@@ -137,7 +153,12 @@ const CONFIG_SCHEMA = Object.freeze({
   showDownloadableContent: Object.freeze({ type: 'boolean', default: true, stringBoolMode: 'notOff' }),
   hiddenDockTabs: Object.freeze({ type: 'string', default: '', maxLength: 64, customValidate: normalizeHiddenDockTabs }),
   prismDockPinned: Object.freeze({ type: 'boolean', default: false, stringBoolMode: 'strictOn' }),
+};
+Object.defineProperty(CONFIG_SCHEMA, 'features', {
+  value: Object.freeze({ type: 'object', optional: true, inValidators: false, customValidate: validateFeaturesConfig }),
+  enumerable: false,
 });
+Object.freeze(CONFIG_SCHEMA);
 
 const DEFAULT_CONFIG = {};
 const VALIDATORS = {};
@@ -218,6 +239,15 @@ function wasPerformanceModeAuto(config) {
 function reconcileConfigAliases(raw) {
   const out = raw && typeof raw === 'object' ? { ...raw } : {};
   const has = (k) => Object.prototype.hasOwnProperty.call(out, k);
+  if (has('features') && out.features && typeof out.features === 'object' && !Array.isArray(out.features)) {
+    out.features = { ...out.features };
+    if (Object.prototype.hasOwnProperty.call(out.features, 'wallpaper')) {
+      const value = out.features.wallpaper;
+      if (typeof value === 'string' && /^(?:on|true|off|false)$/i.test(value.trim())) {
+        out.features.wallpaper = /^(?:on|true)$/i.test(value.trim());
+      }
+    }
+  }
   const rawPerfAuto =
     has('performanceMode') && typeof out.performanceMode === 'string' && out.performanceMode.trim().toLowerCase() === 'auto';
 
@@ -343,6 +373,7 @@ module.exports = {
   normalizeMascotConfigValue,
   normalizeThemeId,
   normalizeHiddenDockTabs,
+  validateFeaturesConfig,
   validateConfigEntry,
   isPerformanceModeExplicit,
   wasPerformanceModeAuto,

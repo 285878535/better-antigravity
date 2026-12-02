@@ -4,11 +4,9 @@ import path from 'node:path';
 import {
   WORKSHOP_ID_RE,
   isPlainObject,
-  isStrictlyWithinDir,
 } from '../../vendor/wallpaper/media-security.mjs';
 import { validateBakedSceneVideoPath } from '../../vendor/wallpaper/media-stream.mjs';
 import { resolveAuthorizedSteamItem } from '../../vendor/wallpaper/steam-connector.mjs';
-import { assertNotSymlinkSync } from './fs-atomic.mjs';
 import {
   buildWeApplyPropertiesPayload,
   normalizePropertyValues,
@@ -16,7 +14,9 @@ import {
 } from './wallpaper-we-properties.mjs';
 import { createWePropsStore } from './wallpaper-we-props-store.mjs';
 import { createWeSceneReconciler } from './wallpaper-we-scene-reconcile.mjs';
+import { createWeSceneBakeHandler } from './wallpaper-we-scene-bake.mjs';
 import { resolveSceneBridgeSize } from './wallpaper-wgc-runner.mjs';
+import { createProjectSchemaCache } from './wallpaper-project-schema-cache.mjs';
 
 /**
  * 构建 Wallpaper Engine 场景 DLC RPC 协调器，避免 wallpaper-service.mjs 体积膨胀。
@@ -29,6 +29,7 @@ export function createWeSceneRpcHelper(deps) {
     hasLiveReconcileMocks = false, allowMockWgcReady = false, getConfig, getSteamCache, scanSteamLibrary,
     normalizeSlotName, getConfigSync, savePatch, isDisposed,
   } = deps;
+  const parseProjectSchema = createProjectSchemaCache(parseWeProjectProperties);
 
   const propsStore = deps.propsStore || createWePropsStore({
     configPath, baseDir, sidecarDataDir, homeDir, weConfigPath, legacyDirs,
@@ -148,7 +149,7 @@ export function createWeSceneRpcHelper(deps) {
     { lang = 'zh-CN', incoming = null, reset = false, save = false, weExe = '', projectMeta = null } = {}
   ) {
     const parsed = projectJsonPath
-      ? parseWeProjectProperties(projectJsonPath, { lang })
+      ? parseProjectSchema(projectJsonPath, lang)
       : { title: '', wallpaperType: 'scene', lang, properties: [], byKey: {}, defaults: {}, warnings: [] };
     const meta = buildProjectMeta(projectJsonPath, '', projectMeta);
     const loaded = propsStore.load(idStr, { parsedSchema: parsed, weExe, projectMeta: meta });
@@ -235,25 +236,12 @@ export function createWeSceneRpcHelper(deps) {
     }
   }
 
-  function applyBakedSceneToSlot({ workshopId = '', bakedPath = '', slot, activeTheme = 'dark', autoEnable = true, expectedEpoch = sceneSessionEpoch, keepLiveScene = false } = {}) {
-    const idStr = String(workshopId || '').trim(), cfg = getConfig();
-    const slotKey = slot !== undefined && slot !== null && String(slot).trim() !== '' ? normalizeSlotName(slot) : (cfg.syncLightDarkSlot ? 'dark' : normalizeSlotName(activeTheme || 'dark'));
-    if (isDisposed() || expectedEpoch !== sceneSessionEpoch || !isSceneDlcInstalled()) return Promise.resolve(dlcErr(slotKey));
-    const checked = validateBakedSceneVideoPath(bakedPath, renderedCacheDir, validateOpts);
-    if (!checked.ok) return Promise.resolve({ ok: false, code: checked.code, error: checked.error, config: getConfigSync(slotKey) });
-    const inferredId = WORKSHOP_ID_RE.test(idStr) ? idStr : ((/^(\d{1,20})_[a-f0-9]{12}\.mp4$/i.exec(path.basename(checked.realPath)) || [])[1] || '');
-    return savePatch({
-      enabled: autoEnable ? true : cfg.enabled,
-      slots: {
-        [slotKey]: {
-          mediaType: 'video',
-          source: { kind: 'steam', steamId: inferredId, path: checked.realPath, bakedScene: true, scenePendingBake: false },
-        },
-      },
-    }, { rotateOnPathChange: true, activeTheme: normalizeSlotName(activeTheme || slotKey), keepLiveScene }).then((saved) => ({
-      ...saved, steamId: inferredId, slot: slotKey, bakedScene: true, bakedPath: checked.realPath,
-    }));
-  }
+  const { applyBakedSceneToSlot, handleBakeAction } = createWeSceneBakeHandler({
+    renderedCacheDir, validateOpts, wgcRunner, weBridge, normalizeSlotName, getConfig, getConfigSync,
+    isDisposed, getSceneSessionEpoch: () => sceneSessionEpoch, isSceneDlcInstalled, dlcErr, notSceneErr,
+    resolveSteamSceneItem, buildProjectMeta, detectWeExeSafe, prepareSceneProps, inspectScenePropsAndCache,
+    resolveSceneSize, buildLiveSceneDescriptor, setLiveSlotState, stopLiveBridgeClean, savePatch, pendingApplyByJobId,
+  });
 
   async function handleAction(act, input = {}, safeHooks = {}, opts = {}) {
     noteViewport(input);
@@ -335,7 +323,7 @@ export function createWeSceneRpcHelper(deps) {
       if (!item.ok) return { err: { ok: false, code: item.code, error: item.error } };
       return {
         item,
-        parsed: parseWeProjectProperties(item.info.projectJsonPath, { lang: lang || 'zh-CN' }),
+        parsed: parseProjectSchema(item.info.projectJsonPath, lang || 'zh-CN'),
         weExe: await detectWeExeSafe(),
         meta: buildProjectMeta(item.info.projectJsonPath, item.itemRealDir),
       };
@@ -395,259 +383,8 @@ export function createWeSceneRpcHelper(deps) {
       return buildPropsMutationResp(item.id, parsed, normalized, 'prism', savedEntry.hasWeNativeOverrides, savedEntry.weNativeMonitor, livePreviewResult);
     }
 
-    if (act === 'we-scene-render') {
-      const slotKey = resolveTargetSlot();
-      if (!isSceneDlcInstalled()) return dlcErr(slotKey);
-      const idStr = String(input.workshopId || input.steamId || input.id || '').trim();
-      const item = resolveSteamSceneItem(idStr);
-      if (!item.ok) return { ok: false, code: item.code, error: item.error, config: getConfigSync(slotKey) };
-      if (item.info.type !== 'scene') return notSceneErr(slotKey);
-      const incoming = isPlainObject(input.properties) ? input.properties : (isPlainObject(input.values) ? input.values : null);
-      const weExe = await detectWeExeSafe(), meta = buildProjectMeta(item.info.projectJsonPath, item.itemRealDir);
-      const { wePayload, propsHash } = prepareSceneProps(item.id, item.info.projectJsonPath, {
-        lang: input.lang || 'zh-CN', incoming, save: Boolean(incoming), weExe, projectMeta: meta,
-      });
-      const stopLiveAfterBake = input.stopLiveAfterBake !== false;
-
-      // 1) 优先复用已有烘焙 MP4 缓存（除非显式 force）
-      if (!input.force) {
-        const cachedCheck = validateBakedSceneVideoPath(path.join(renderedCacheDir, `${item.id}_${propsHash}.mp4`), renderedCacheDir, validateOpts);
-        if (cachedCheck.ok) {
-          const applied = await applyBakedSceneToSlot({
-            workshopId: item.id, bakedPath: cachedCheck.realPath, slot: slotKey,
-            activeTheme: hostTheme || slotKey, autoEnable: input.autoEnable !== false, keepLiveScene: !stopLiveAfterBake,
-          });
-          if (applied.ok && stopLiveAfterBake && isActiveSlot(slotKey)) await stopLiveBridgeClean({ closeWeWindow: true, standby: false, reason: 'bake-cached' });
-          if (applied.ok && applied.config) await notifyBroadcast(applied.config);
-          return {
-            ...applied, ok: Boolean(applied.ok), cached: true, status: 'completed', progress: 100,
-            applied: Boolean(applied.ok), steamId: item.id, slot: slotKey,
-            outputPath: cachedCheck.realPath, bakedPath: cachedCheck.realPath, propsHash, config: applied.config || getConfigSync(slotKey),
-          };
-        }
-      }
-
-      // 2) 若 WGC 桥正在运行（或就绪可启动），先确保激活目标场景并同步属性，再经 WGC 零遮挡录制 MP4；失败时回退 gdigrab
-      if (wgcRunner && typeof wgcRunner.requestBakeViaWgc === 'function') {
-        let activeWgc = wgcRunner.getActiveBridge?.() || null;
-        if (!activeWgc || activeWgc.workshopId !== item.id || activeWgc.state !== 'ACTIVE_STREAMING' || incoming) {
-          const envInfo = await weBridge.detectEnvironment(false);
-          const wgcReady = envInfo?.supported !== false && Boolean(envInfo?.wgcAvailable || wgcRunner.isWgcBridgeReady?.());
-          if (wgcReady && envInfo?.weExe && envInfo?.ffmpegExe) {
-            const { diffApplyProps } = prepareSceneProps(item.id, item.info.projectJsonPath, {
-              lang: input.lang || 'zh-CN', incoming, save: false, weExe: envInfo.weExe, projectMeta: meta,
-            });
-            const sz = resolveSceneSize(input);
-            const started = await wgcRunner.startLiveBridge({
-              workshopId: item.id, projectJsonPath: item.info.projectJsonPath, weExe: envInfo.weExe, ffmpegExe: envInfo.ffmpegExe,
-              preferredEncoder: envInfo.preferredEncoder || 'libx264', width: sz.width, height: sz.height, fps: input.fps || 60,
-              savedProps: diffApplyProps, ...(Object.keys(diffApplyProps).length > 0 ? { wePayload: diffApplyProps } : {}), windowTitle: input.windowTitle,
-            });
-            if (started?.ok) activeWgc = wgcRunner.getActiveBridge?.() || { workshopId: item.id, switchSeq: started.switchSeq };
-          }
-        }
-        if (activeWgc && activeWgc.workshopId === item.id) {
-          try { fs.mkdirSync(renderedCacheDir, { recursive: true, mode: 0o700 }); assertNotSymlinkSync(renderedCacheDir, 'render cache dir'); } catch {}
-          const wgcOutPath = path.join(renderedCacheDir, `${item.id}_${propsHash}.mp4`);
-          const preBakeSeq = activeWgc.switchSeq, capturedEpoch = sceneSessionEpoch;
-          const wgcBake = await wgcRunner.requestBakeViaWgc({
-            outputPath: wgcOutPath, durationSec: input.durationSec || 15,
-            onProgress: typeof input.onProgress === 'function' ? input.onProgress : undefined,
-          });
-          const postWgc = wgcRunner.getActiveBridge?.();
-          const sameBakeSession = !isDisposed() && capturedEpoch === sceneSessionEpoch && postWgc?.workshopId === item.id && postWgc?.switchSeq === preBakeSeq;
-          if (wgcBake?.ok && sameBakeSession) {
-            const finalPath = wgcBake.outputPath || wgcOutPath;
-            if (stopLiveAfterBake && isActiveSlot(slotKey)) await stopLiveBridgeClean({ closeWeWindow: true, standby: false, reason: 'bake-done' });
-            const applied = await applyBakedSceneToSlot({
-              workshopId: item.id, bakedPath: finalPath, slot: slotKey,
-              activeTheme: hostTheme || slotKey, autoEnable: input.autoEnable !== false, keepLiveScene: !stopLiveAfterBake || !isActiveSlot(slotKey),
-            });
-            if (applied.ok) {
-              const latestCfg = applied.config || getConfigSync(slotKey);
-              await notifyBroadcast(latestCfg);
-              return {
-                ...applied, ok: true, via: 'wgc', cached: false, status: 'completed', progress: 100,
-                applied: true, steamId: item.id, slot: slotKey, outputPath: finalPath, bakedPath: finalPath,
-                propsHash, bytes: wgcBake.bytes || 0, config: latestCfg,
-              };
-            }
-          } else if (wgcBake?.ok && !sameBakeSession) {
-            try { fs.rmSync(wgcBake.outputPath || wgcOutPath, { force: true }); } catch {}
-          }
-          // 回退 gdigrab 前先停掉占窗 WGC 桥，避免双进程争抢同一窗口标题
-          if (wgcRunner.getActiveBridge?.()) await stopLiveBridgeClean({ closeWeWindow: true, standby: false });
-        }
-      }
-
-      // 3) 回退既有 gdigrab 离屏录播流水线
-      const renderRes = await weBridge.startSceneRender({
-        workshopId: item.id, projectJsonPath: item.info.projectJsonPath, properties: wePayload,
-        width: input.width, height: input.height, fps: input.fps, durationSec: input.durationSec,
-        captureMode: input.captureMode, force: Boolean(input.force), windowTitle: input.windowTitle,
-      });
-      if (!renderRes || !renderRes.ok) {
-        return { ...(renderRes || { ok: false, error: 'scene-render-failed' }), steamId: item.id, slot: slotKey, config: getConfigSync(slotKey) };
-      }
-      if (renderRes.cached && renderRes.status === 'completed' && renderRes.outputPath) {
-        const applied = await applyBakedSceneToSlot({
-          workshopId: item.id, bakedPath: renderRes.outputPath, slot: slotKey,
-          activeTheme: hostTheme || slotKey, autoEnable: input.autoEnable !== false, keepLiveScene: !stopLiveAfterBake,
-        });
-        if (applied.ok && stopLiveAfterBake && isActiveSlot(slotKey)) await stopLiveBridgeClean({ closeWeWindow: true, standby: false, reason: 'bake-cached' });
-        if (applied.ok && applied.config) await notifyBroadcast(applied.config);
-        return {
-          ...renderRes, ...applied, ok: Boolean(applied.ok), applied: Boolean(applied.ok),
-          steamId: item.id, slot: slotKey, bakedPath: renderRes.outputPath, propsHash: renderRes.propsHash,
-          config: applied.config || getConfigSync(slotKey),
-        };
-      }
-      if (renderRes.jobId) {
-        const capturedEpoch = sceneSessionEpoch;
-        const applyPromise = weBridge.waitForRender(renderRes.jobId).then(async (done) => {
-          if (isDisposed() || capturedEpoch !== sceneSessionEpoch || !isSceneDlcInstalled() || !done || done.status !== 'completed' || !done.outputPath) return null;
-          const applied = await applyBakedSceneToSlot({
-            workshopId: item.id, bakedPath: done.outputPath, slot: slotKey,
-            activeTheme: hostTheme || slotKey, autoEnable: input.autoEnable !== false,
-            expectedEpoch: capturedEpoch, keepLiveScene: !stopLiveAfterBake,
-          });
-          if (applied?.ok && stopLiveAfterBake && isActiveSlot(slotKey)) await stopLiveBridgeClean({ closeWeWindow: true, standby: false, reason: 'bake-done' });
-          if (applied?.ok && applied.config) await notifyBroadcast(applied.config);
-          return applied;
-        }).catch(() => null).finally(() => {
-          if (pendingApplyByJobId.get(renderRes.jobId) === applyPromise) pendingApplyByJobId.delete(renderRes.jobId);
-        });
-        pendingApplyByJobId.set(renderRes.jobId, applyPromise);
-      }
-      return { ...renderRes, steamId: item.id, slot: slotKey, applied: false, config: getConfigSync(slotKey) };
-    }
-
-    if (act === 'we-scene-switch-mode') {
-      const slotKey = resolveTargetSlot();
-      if (!isSceneDlcInstalled()) return dlcErr(slotKey);
-      const mode = String(input.mode || input.engineMode || '').trim().toLowerCase();
-      if (mode !== 'live-wgc' && mode !== 'baked-loop') {
-        return { ok: false, code: 'invalid-scene-mode', error: 'Scene mode must be live-wgc or baked-loop', config: getConfigSync(slotKey) };
-      }
-      const fallbackId = cfg?.slots?.[slotKey]?.source?.kind === 'steam'
-        ? (cfg.slots[slotKey].source.steamId || '')
-        : (wgcRunner?.getActiveBridge?.()?.workshopId || '');
-      const idStr = String(input.workshopId || input.steamId || input.id || fallbackId || '').trim();
-      const item = resolveSteamSceneItem(idStr);
-      if (!item.ok) return { ok: false, code: item.code, error: item.error, config: getConfigSync(slotKey) };
-      if (item.info.type !== 'scene') return notSceneErr(slotKey);
-      const incoming = isPlainObject(input.properties) ? input.properties : (isPlainObject(input.values) ? input.values : null);
-      const meta = buildProjectMeta(item.info.projectJsonPath, item.itemRealDir);
-
-      if (mode === 'live-wgc') {
-        const activeEffSlot = cfg.syncLightDarkSlot ? 'dark' : (hookTheme ? normalizeSlotName(hookTheme) : slotKey);
-        const isSlotActive = (input.autoEnable !== false ? true : Boolean(cfg.enabled)) && slotKey === activeEffSlot;
-        if (!isSlotActive) {
-          const saved = await savePatch({
-            enabled: input.autoEnable !== false ? true : cfg.enabled,
-            slots: {
-              [slotKey]: { mediaType: 'live-scene', source: { kind: 'steam', steamId: item.id, path: item.info.preview?.realPath || '', mediaType: 'scene', sceneId: item.id, bakedScene: false, scenePendingBake: false } },
-            },
-          }, { rotateOnPathChange: true, activeTheme: hookTheme || slotKey, keepLiveScene: false });
-          const latestCfg = saved?.config || getConfigSync(hookTheme || slotKey);
-          if (saved?.ok) await notifyBroadcast(latestCfg);
-          return { ...saved, mode: 'live-wgc', engineMode: 'live-wgc', steamId: item.id, slot: slotKey, deferredUntilSlotActive: true, previewPath: item.info.preview?.realPath || '', config: latestCfg };
-        }
-        if (!wgcRunner || typeof wgcRunner.startLiveBridge !== 'function') {
-          return { ok: false, code: 'wgc_runner_unavailable', error: 'WGC runner is unavailable', config: getConfigSync(slotKey) };
-        }
-        const envInfo = await weBridge.detectEnvironment(false);
-        const wgcReady = envInfo?.supported !== false && Boolean(envInfo?.wgcAvailable || wgcRunner.isWgcBridgeReady?.());
-        if (!wgcReady) {
-          return { ok: false, code: 'wgc_bridge_missing', error: 'WGC bridge executable is not available', config: getConfigSync(slotKey) };
-        }
-        const { diffApplyProps } = prepareSceneProps(item.id, item.info.projectJsonPath, {
-          lang: input.lang || 'zh-CN', incoming, save: Boolean(incoming), weExe: envInfo?.weExe || '', projectMeta: meta,
-        });
-        const sz = resolveSceneSize(input);
-        const startRes = await wgcRunner.startLiveBridge({
-          workshopId: item.id, projectJsonPath: item.info.projectJsonPath, projectDir: item.itemRealDir || '',
-          weExe: envInfo?.weExe, ffmpegExe: envInfo?.ffmpegExe, preferredEncoder: envInfo?.preferredEncoder || 'libx264',
-          width: sz.width, height: sz.height, fps: input.fps || 60, savedProps: diffApplyProps,
-          ...(Object.keys(diffApplyProps).length > 0 ? { wePayload: diffApplyProps } : {}), windowTitle: input.windowTitle,
-        });
-        if (!startRes?.ok) {
-          return { ...(startRes || { ok: false, code: 'wgc_start_failed', error: 'Failed to start WGC live bridge' }), mode: 'live-wgc', steamId: item.id, slot: slotKey, config: getConfigSync(slotKey) };
-        }
-        const liveScene = buildLiveSceneDescriptor(startRes, item.id);
-        setLiveSlotState?.(slotKey, liveScene);
-        const saved = await savePatch({
-          enabled: input.autoEnable !== false ? true : cfg.enabled,
-          slots: {
-            [slotKey]: {
-              mediaType: 'live-scene',
-              source: { kind: 'steam', steamId: item.id, path: item.info.preview?.realPath || '', mediaType: 'scene', sceneId: item.id, bakedScene: false, scenePendingBake: false },
-            },
-          },
-        }, { rotateOnPathChange: true, activeTheme: hostTheme || slotKey, keepLiveScene: true });
-        if (!saved?.ok) {
-          await stopLiveBridgeClean({ closeWeWindow: true, standby: false });
-          return { ...saved, mode: 'live-wgc', steamId: item.id, slot: slotKey };
-        }
-        const latestCfg = saved.config || getConfigSync(slotKey);
-        await notifyBroadcast(latestCfg);
-        return {
-          ...saved, ok: true, mode: 'live-wgc', engineMode: 'live-wgc', steamId: item.id, slot: slotKey,
-          liveScene, previewPath: item.info.preview?.realPath || '', config: latestCfg,
-        };
-      }
-
-      // mode === 'baked-loop'
-      const weExe = await detectWeExeSafe();
-      const { propsHash, cacheHit } = prepareSceneProps(item.id, item.info.projectJsonPath, {
-        lang: input.lang || 'zh-CN', incoming, save: Boolean(incoming), weExe, projectMeta: meta,
-      });
-      if (cacheHit && !input.force) {
-        const applied = await applyBakedSceneToSlot({
-          workshopId: item.id, bakedPath: cacheHit.realPath, slot: slotKey,
-          activeTheme: hostTheme || slotKey, autoEnable: input.autoEnable !== false,
-        });
-        if (applied.ok && isActiveSlot(slotKey)) await stopLiveBridgeClean({ closeWeWindow: true, standby: false, reason: 'switch-baked' });
-        const latestCfg = applied.config || getConfigSync(slotKey);
-        if (applied.ok) await notifyBroadcast(latestCfg);
-        return {
-          ...applied, ok: Boolean(applied.ok), mode: 'baked-loop', engineMode: 'baked-loop', cached: true,
-          applied: Boolean(applied.ok), steamId: item.id, slot: slotKey, bakedPath: cacheHit.realPath, propsHash, config: latestCfg,
-        };
-      }
-      const rendered = await handleAction('we-scene-render', {
-        ...input, workshopId: item.id, slot: slotKey, stopLiveAfterBake: true,
-      }, safeHooks, opts);
-      return { ...rendered, mode: 'baked-loop', engineMode: 'baked-loop' };
-    }
-
-    if (act === 'we-scene-render-status') {
-      const st = weBridge.getRenderStatus(input.jobId);
-      if (st?.jobId && st.status === 'completed' && pendingApplyByJobId.has(st.jobId)) {
-        await pendingApplyByJobId.get(st.jobId).catch(() => null);
-      }
-      return { ...st, config: getConfigSync(hookTheme || 'dark') };
-    }
-
-    if (act === 'we-scene-apply-baked') {
-      const idStr = String(input.workshopId || input.steamId || input.id || '').trim();
-      const slotKey = resolveTargetSlot();
-      let bakedPath = String(input.bakedPath || input.outputPath || input.path || '').trim();
-      if (!bakedPath && WORKSHOP_ID_RE.test(idStr)) {
-        const hashStr = typeof input.propsHash === 'string' && /^[a-f0-9]{12}$/i.test(input.propsHash.trim()) ? input.propsHash.trim() : '';
-        if (hashStr) bakedPath = path.join(renderedCacheDir, `${idStr}_${hashStr}.mp4`);
-        else {
-          const item = resolveSteamSceneItem(idStr);
-          const inspected = inspectScenePropsAndCache(idStr, item.ok ? item.info.projectJsonPath : '', input.lang || 'zh-CN');
-          if (inspected.cacheHit) bakedPath = inspected.cacheHit.realPath;
-        }
-      }
-      const applied = await applyBakedSceneToSlot({
-        workshopId: idStr, bakedPath, slot: slotKey, activeTheme: hostTheme || slotKey, autoEnable: input.autoEnable !== false, keepLiveScene: input.stopLiveAfterBake === false,
-      });
-      if (applied.ok && input.stopLiveAfterBake !== false && isActiveSlot(slotKey)) await stopLiveBridgeClean({ closeWeWindow: true, standby: false, reason: 'apply-baked' });
-      if (applied.ok && applied.config) await notifyBroadcast(applied.config);
-      return applied;
+    if (act === 'we-scene-render' || act === 'we-scene-switch-mode' || act === 'we-scene-render-status' || act === 'we-scene-apply-baked') {
+      return handleBakeAction(act, input, { cfg, hookTheme, hostTheme, resolveTargetSlot, isActiveSlot, notifyBroadcast });
     }
 
     if (act === 'we-scene-close') {

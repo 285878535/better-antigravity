@@ -1,4 +1,3 @@
-// Obsidian Prism 右侧棱镜侧边栏（Prism Dock）集成 RPC 处理器（零环依赖，上下文守卫与 eval 辅助函数由 rpc-dispatcher.mjs 注入）
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -10,13 +9,12 @@ import { ALLOWED_DOCK_MODULES, PROTECTED_CORE_MODULES, cleanupWallpaperSceneDlcO
 import { createLlmProfilesService } from './llm-profiles-service.mjs';
 import { createDlcManagerService } from './dlc-manager-service.mjs';
 import { createWeBridgeService } from './wallpaper-we-bridge.mjs';
-
+import { resolveWallpaperLifecycleOptions, stopWallpaperRuntime } from './wallpaper-runtime-lifecycle.mjs';
 const require = createRequire(import.meta.url);
 const { CONFIG_SCHEMA, DEFAULT_CONFIG, reconcileConfigAliases, validateConfigEntry } = require('../config/schema.cjs');
 const { CHANNEL_STATIC_SPECS } = require('../channels/registry.cjs');
 const { HOST_SETTINGS_BRIDGE_SPEC, buildLiveBridgeProbeExpression } = require('../compat/host-settings-bridge.cjs');
 const { buildMascotStageBundleExpression, buildWePropsBundleExpression, buildWpGalleryBundleExpression } = require('../channels/builders-prism-dock.cjs');
-
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const SENSITIVE_KEY_RE = /(?:key|token|secret|password|auth)/i;
 const DOCK_RPC_LLM_CACHE = new WeakMap();
@@ -33,7 +31,6 @@ const MODULE_OVERHEAD_DEFINITIONS = Object.freeze([
 ]);
 
 const isPlainObject = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
-
 function resolveBaseDir(ctx) {
   if (typeof ctx.baseDir === 'string' && ctx.baseDir.trim()) return path.resolve(ctx.baseDir.trim());
   const orchRoot = ctx.rpc?.channelOrchestrator?._rootDir;
@@ -42,11 +39,9 @@ function resolveBaseDir(ctx) {
   if (typeof cdp?.CONFIG_PATH === 'string' && cdp.CONFIG_PATH.trim()) return path.dirname(path.resolve(cdp.CONFIG_PATH));
   return process.cwd();
 }
-
 function resolveConfigDir(ctx, baseDir) {
   return typeof ctx.configDir === 'string' && ctx.configDir.trim() ? path.resolve(ctx.configDir.trim()) : baseDir;
 }
-
 function readCurrentConfig(ctx, baseDir) {
   if (typeof ctx.readConfig === 'function') {
     const c = ctx.readConfig();
@@ -65,19 +60,16 @@ function readCurrentConfig(ctx, baseDir) {
   } catch {}
   return { ...DEFAULT_CONFIG };
 }
-
 function markSelfWriteAndInvalidate(ctx, nextCfg) {
   try { ctx.rpc?.channelOrchestrator?._configFingerprintTracker?.recordSelfWrite?.(nextCfg); } catch {}
   try { (ctx.cdp || ctx.rpc?.getCdp?.())?.invalidateConfigCache?.(); } catch {}
 }
-
 async function triggerBroadcastRefresh(ctx) {
   if (typeof ctx.broadcastConfigRefresh === 'function') { await ctx.broadcastConfigRefresh(); return true; }
   if (typeof ctx.rpc?.invokeBroadcastConfigRefresh === 'function') { await ctx.rpc.invokeBroadcastConfigRefresh(); return true; }
   if (typeof ctx.rpc?.channelOrchestrator?.broadcastConfigRefresh === 'function') { await ctx.rpc.channelOrchestrator.broadcastConfigRefresh(); return true; }
   return false;
 }
-
 function getLlmService(ctx, configDir) {
   if (ctx.llmProfilesService) return ctx.llmProfilesService;
   if (ctx.rpc && typeof ctx.rpc === 'object') {
@@ -89,7 +81,6 @@ function getLlmService(ctx, configDir) {
   }
   return createLlmProfilesService({ configDir });
 }
-
 function getDlcService(ctx, baseDir) {
   if (ctx.dlcManagerService) return ctx.dlcManagerService;
   const dlcOpts = { baseDir, ...(ctx.dlcDir ? { dlcDir: ctx.dlcDir } : {}), ...(ctx.dlcOpts || {}) };
@@ -102,7 +93,6 @@ function getDlcService(ctx, baseDir) {
   }
   return createDlcManagerService(dlcOpts);
 }
-
 function getWeBridgeService(ctx, baseDir, dlcDirOverride = '') {
   if (ctx.weBridgeService) return ctx.weBridgeService;
   const dlcDir = dlcDirOverride || ctx.dlcDir || ctx.dlcOpts?.dlcDir || path.join(baseDir, 'dlc');
@@ -235,16 +225,26 @@ export async function executePrismDockAction(action, actionPayload = {}, ctx = {
         const moduleId = typeof (payload.moduleId ?? payload.id) === 'string' ? String(payload.moduleId ?? payload.id).trim() : '';
         const clearCache = payload.clearCache === true, clearApiKeys = payload.clearApiKeys === true;
         const llmSvc = moduleId === 'ai' && clearApiKeys ? getLlmService(ctx, configDir) : null;
+        const lifecycleOptions = moduleId === 'wallpaper' ? resolveWallpaperLifecycleOptions(ctx, configDir) : { configDir };
         const res = disableModule(baseDir, moduleId, readCurrentConfig(ctx, baseDir), {
-          configDir, clearCache, clearApiKeys, ...(llmSvc ? { resetProfiles: () => llmSvc.clearAllApiKeys() } : {}),
+          ...lifecycleOptions, clearCache, clearApiKeys, ...(llmSvc ? { resetProfiles: () => llmSvc.clearAllApiKeys() } : {}),
         });
         markSelfWriteAndInvalidate(ctx, res.config);
+        if (moduleId === 'wallpaper') await stopWallpaperRuntime(ctx, baseDir, getWeBridgeService);
         return { ...res, refreshed: await triggerBroadcastRefresh(ctx) };
       }
       case 'module-enable': {
         const moduleId = typeof (payload.moduleId ?? payload.id) === 'string' ? String(payload.moduleId ?? payload.id).trim() : '';
-        const res = enableModule(baseDir, moduleId, readCurrentConfig(ctx, baseDir), { configDir });
+        const lifecycleOptions = moduleId === 'wallpaper' ? resolveWallpaperLifecycleOptions(ctx, configDir) : { configDir };
+        const res = enableModule(baseDir, moduleId, readCurrentConfig(ctx, baseDir), lifecycleOptions);
         markSelfWriteAndInvalidate(ctx, res.config);
+        if (moduleId === 'wallpaper') {
+          const services = ctx.rpc?.channelOrchestrator?.services;
+          if (services) {
+            services._wallpaperStopped = false;
+            void services.startWallpaperStudioServer?.()?.catch?.(() => {});
+          }
+        }
         return { ...res, refreshed: await triggerBroadcastRefresh(ctx) };
       }
       case 'llm-state': return { ok: true, ...getLlmService(ctx, configDir).getSanitizedState() };
@@ -312,7 +312,8 @@ export async function executePrismDockAction(action, actionPayload = {}, ctx = {
           };
           const res = await getDlcService(ctx, baseDir).uninstallPack(packId, { ...dlcOpts, onBeforeUninstall: runBridgeCleanup });
           if (!bridgeCleanup) await runBridgeCleanup();
-          const lifecycleCleanup = cleanupWallpaperSceneDlcOnUninstall(baseDir, { configDir, dlcDir });
+          const lifecycleOptions = resolveWallpaperLifecycleOptions(ctx, configDir);
+          const lifecycleCleanup = cleanupWallpaperSceneDlcOnUninstall(baseDir, { ...lifecycleOptions, dlcDir });
           return { ...res, bridgeCleanup, lifecycleCleanup, refreshed: await triggerBroadcastRefresh(ctx) };
         }
         return await getDlcService(ctx, baseDir).uninstallPack(packId, dlcOpts);

@@ -116,6 +116,31 @@ function findSidecarFiles(dirs, fileName) {
   return paths;
 }
 
+function findWallpaperConfigFiles(sidecarRoots, opts = {}) {
+  const paths = [];
+  const seen = new Set();
+  const explicitPath = typeof opts.wallpaperConfigPath === 'string' && opts.wallpaperConfigPath.trim()
+    ? path.resolve(opts.wallpaperConfigPath.trim())
+    : '';
+  if (explicitPath) {
+    const st = assertNotSymlinkSync(explicitPath, 'obsidian-prism-wallpaper.json');
+    if (st && st.isFile()) {
+      paths.push(explicitPath);
+      seen.add(explicitPath);
+    }
+  }
+  const roots = typeof opts.sidecarConfigDir === 'string' && opts.sidecarConfigDir.trim()
+    ? [opts.sidecarConfigDir, ...sidecarRoots]
+    : sidecarRoots;
+  for (const filePath of findSidecarFiles(roots, 'obsidian-prism-wallpaper.json')) {
+    const resolved = path.resolve(filePath);
+    if (seen.has(resolved)) continue;
+    seen.add(resolved);
+    paths.push(resolved);
+  }
+  return paths;
+}
+
 function removeCacheTargetSafe(rootDir, targetPath) {
   if (!isPathWithinRoot(rootDir, targetPath) || hasSymlinkSegment(rootDir, targetPath)) return false;
   const st = assertNotSymlinkSync(targetPath, 'cache target');
@@ -204,7 +229,9 @@ export function disableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
       }
     }
   } else if (id === 'wallpaper') {
-    for (const wpPath of findSidecarFiles(sidecarRoots, 'obsidian-prism-wallpaper.json')) {
+    rememberedConfig.featuresWallpaper = cfg?.features?.wallpaper !== false;
+    nextCfg.features = { ...(cfg.features && typeof cfg.features === 'object' && !Array.isArray(cfg.features) ? cfg.features : {}), wallpaper: false };
+    for (const wpPath of findWallpaperConfigFiles(sidecarRoots, opts)) {
       const wpCfg = readJsonSafeSync(wpPath, 'obsidian-prism-wallpaper.json');
       if (wpCfg) {
         rememberedSidecar.wallpaperEnabled = wpCfg.enabled !== false;
@@ -291,8 +318,10 @@ export function enableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
       }
     }
   } else if (id === 'wallpaper') {
+    nextCfg.features = { ...(cfg.features && typeof cfg.features === 'object' && !Array.isArray(cfg.features) ? cfg.features : {}), wallpaper: true };
+    restoredKeys.push('features.wallpaper');
     if (Object.prototype.hasOwnProperty.call(memSidecar, 'wallpaperEnabled')) {
-      for (const wpPath of findSidecarFiles(sidecarRoots, 'obsidian-prism-wallpaper.json')) {
+      for (const wpPath of findWallpaperConfigFiles(sidecarRoots, opts)) {
         const wpCfg = readJsonSafeSync(wpPath, 'obsidian-prism-wallpaper.json');
         if (wpCfg) {
           wpCfg.enabled = Boolean(memSidecar.wallpaperEnabled);
@@ -352,7 +381,7 @@ export function cleanupWallpaperSceneDlcOnUninstall(baseDir, opts = {}) {
   const revertedSlots = [];
   const updatedConfigPaths = [];
   const sidecarRoots = configDir !== root ? [configDir, root] : [root];
-  for (const wpPath of findSidecarFiles(sidecarRoots, 'obsidian-prism-wallpaper.json')) {
+  for (const wpPath of findWallpaperConfigFiles(sidecarRoots, opts)) {
     const wpCfg = readJsonSafeSync(wpPath, 'obsidian-prism-wallpaper.json');
     if (!wpCfg) continue;
     let touched = false;

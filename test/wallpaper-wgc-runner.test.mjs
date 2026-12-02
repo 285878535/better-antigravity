@@ -661,13 +661,15 @@ test('live-wgc 启动仅下发偏离默认值的增量覆盖属性，we-scene-pr
     await svc.handleRpc('authorize-steam', { path: steamRoot });
     await svc.handleRpc('scan-steam');
 
-    // 1) 未修改任何默认属性时，启动 live-wgc 不得调用全量 applyProperties
+    // 1) 未修改任何默认属性时，启动 live-wgc 仅定向注入单窗静音 { volume: 0 }，不得下发未改默认属性键
     const sel1 = await svc.handleRpc('select-steam', { workshopId: '778899', slot: 'dark' });
     assert.equal(sel1.ok, true);
     await new Promise((r) => setTimeout(r, 30));
-    assert.equal(applyPayloads.length, 0, '全默认属性启动时应跳过 applyProperties');
+    assert.ok(applyPayloads.length >= 1, '全默认属性启动时仍应定向注入单窗静音 { volume: 0 }');
+    assert.deepEqual(JSON.parse(applyPayloads[0].slice(5, -5)), { volume: 0 });
 
     // 2) 通过 we-scene-props-set 提交全量表单（仅 mode 改为 "1"），只应下发增量 { mode: "1" }
+    applyPayloads.length = 0;
     const setRes = await svc.handleRpc('we-scene-props-set', {
       workshopId: '778899',
       properties: { bloom: true, speed: 1, mode: '1' },
@@ -678,14 +680,16 @@ test('live-wgc 启动仅下发偏离默认值的增量覆盖属性，we-scene-pr
     assert.equal(applyPayloads.length, 1);
     assert.deepEqual(JSON.parse(applyPayloads[0].slice(5, -5)), { mode: '1' });
 
-    // 3) 切出再重进 live-wgc（propsSource='prism'）：仅下发最小差异键 { mode: '1' }，严禁轰炸全量默认属性
+    // 3) 切出再重进 live-wgc（propsSource='prism'）：仅下发最小差异键 { mode: '1', volume: 0 }，严禁轰炸全量默认属性
     await svc.handleRpc('we-scene-close', {});
     applyPayloads.length = 0;
     const sw2 = await svc.handleRpc('we-scene-switch-mode', { mode: 'live-wgc', workshopId: '778899', slot: 'dark' });
     assert.equal(sw2.ok, true);
     await new Promise((r) => setTimeout(r, 720));
-    assert.equal(applyPayloads.length, 1);
-    assert.deepEqual(JSON.parse(applyPayloads[0].slice(5, -5)), { mode: '1' });
+    assert.ok(applyPayloads.length >= 1);
+    for (const rawPayload of applyPayloads) {
+      assert.deepEqual(JSON.parse(rawPayload.slice(5, -5)), { mode: '1', volume: 0 });
+    }
   } finally {
     await svc.dispose();
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -872,7 +876,7 @@ test('switchSeq + sessionEpoch 取消守卫拦截旧场景延迟重放，以及 
     assert.equal(rA.ok, true);
     assert.equal(runner.getState().pendingPropTimers, 2, '35ms 与 85ms 两个延迟重放定时器应已登记');
     await new Promise((r) => setTimeout(r, 12));
-    assert.deepEqual(applied, [{ sceneTag: 'A-payload' }]);
+    assert.deepEqual(applied, [{ sceneTag: 'A-payload', volume: 0 }]);
 
     // 2) 在 35ms/85ms 重放触发前热切到场景 B（不传 wePayload，验证回退 savedProps）
     const rB = await runner.startLiveBridge({

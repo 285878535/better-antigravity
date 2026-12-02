@@ -16,6 +16,7 @@ import {
 } from './session-fsm.mjs';
 import { evalFireAndForgetSafe } from './channel-sync-engine.mjs';
 import { isAutomatedTestRuntime } from './pid-lock.mjs';
+import { cleanupAllSceneWindows, readSceneLedger } from './wallpaper-scene-ledger.mjs';
 import {
   DEFAULT_COMPILE_CACHE_CLEANUP_DELAY_MS,
   resolveDefaultCompileCacheDir,
@@ -566,7 +567,17 @@ export class DaemonLoop {
     const initialPort = discoverActivePort(this._getOverridePort(), this._getPortFile());
     this.log(`[boot] PrismDaemon started (pid=${process.pid}, activePort=${initialPort || 'none'}, root=${rootDir})`);
     this._rebuildBundle();
-    void ch.services?.startWallpaperStudioServer?.()?.catch?.(() => {});
+    const bootCfg = this._getCdp?.()?.readConfig?.() || {};
+    this._lastWallpaperFeatureEnabled = bootCfg?.features?.wallpaper !== false;
+    if (!this._lastWallpaperFeatureEnabled) {
+      if (ch?.services) ch.services._wallpaperStopped = true;
+    } else {
+      if (ch?.services) ch.services._wallpaperStopped = false;
+      void ch.services?.startWallpaperStudioServer?.()?.catch?.(() => {});
+    }
+    if (readSceneLedger().windows.length > 0) {
+      void cleanupAllSceneWindows({ weExe: this._lastKnownWeExe || '' }).catch(() => {});
+    }
     const configPath = ch.resolveWatchedConfigPath();
     ch.syncConfigFingerprintFromDisk(configPath);
 
@@ -620,6 +631,18 @@ export class DaemonLoop {
             try {
               if (!isCodeChange) {
                 await ch.handleWatchedConfigChange(configPath);
+                const nextCfg = this._getCdp?.()?.readConfig?.() || {};
+                const nextWp = nextCfg?.features?.wallpaper !== false;
+                if (this._lastWallpaperFeatureEnabled && !nextWp) {
+                  this._lastWallpaperFeatureEnabled = false;
+                  await this.stopAllWallpaperRuntime();
+                } else if (!this._lastWallpaperFeatureEnabled && nextWp) {
+                  this._lastWallpaperFeatureEnabled = true;
+                  if (ch?.services) {
+                    ch.services._wallpaperStopped = false;
+                    void ch.services.startWallpaperStudioServer?.()?.catch?.(() => {});
+                  }
+                }
                 return;
               }
               this._rebuildBundle();
@@ -696,5 +719,18 @@ export class DaemonLoop {
     this._releaseOwnership();
     this.logger?.flush?.();
     reg.hostFsmState = HOST_FSM_STATES.IDLE;
+  }
+
+  async stopAllWallpaperRuntime() {
+    const services = this.channelOrchestrator?.services;
+    if (services) services._wallpaperStopped = true;
+    await services?._wallpaperServicePromise?.catch?.(() => null);
+    const wpSvc = services?._lazyWallpaperService;
+    if (services) services._lazyWallpaperService = null;
+    await wpSvc?.dispose?.().catch?.(() => {});
+    await services?.stopWallpaperStudioServer?.();
+    if (readSceneLedger().windows.length > 0) {
+      await cleanupAllSceneWindows({ weExe: this._lastKnownWeExe || '' }).catch(() => {});
+    }
   }
 }

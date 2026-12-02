@@ -9,7 +9,7 @@ export function parseSteamLibraryFoldersForApp(vdfText, appId = WE_APP_ID) {
   const seenAll = new Set(); const seenMatched = new Set();
   const addRoot = (list, seen, raw) => {
     const unescaped = String(raw || '').replace(/\\\\/g, '\\').trim();
-    if (!unescaped || CONTROL_CHAR_RE.test(unescaped) || seen.has(unescaped.toLowerCase())) return;
+    if (!unescaped || CONTROL_CHAR_RE.test(unescaped) || /^(?:\\\\|\/\/)/.test(unescaped) || seen.has(unescaped.toLowerCase())) return;
     seen.add(unescaped.toLowerCase()); list.push(unescaped);
   };
   let depth = 0; let inApps = false; let appsDepth = 0;

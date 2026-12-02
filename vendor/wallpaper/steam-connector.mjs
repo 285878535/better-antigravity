@@ -2,6 +2,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseSteamLibraryFoldersForApp } from '../../src/daemon/wallpaper-we-vdf.mjs';
 import {
   ALLOWED_IMAGE_EXTENSIONS,
   ALLOWED_VIDEO_EXTENSIONS,
@@ -104,32 +105,7 @@ export function validateSteamRootPath(rawPath, opts = {}) {
 }
 
 export function parseSteamLibraryFoldersVdf(vdfText) {
-  if (typeof vdfText !== 'string' || !vdfText) return [];
-  const clean = vdfText.replace(/^\uFEFF/, '');
-  const roots = [];
-  const seen = new Set();
-  const pushRoot = (raw) => {
-    if (typeof raw !== 'string') return;
-    const unescaped = raw.replace(/\\\\/g, '\\').trim();
-    if (!unescaped || CONTROL_CHAR_RE.test(unescaped) || isUncOrDevicePath(unescaped)) return;
-    const key = normalizePosixLower(unescaped);
-    if (!seen.has(key)) {
-      seen.add(key);
-      roots.push(unescaped);
-    }
-  };
-
-  const newPathRe = /"path"\s+"([^"]+)"/gi;
-  let m;
-  while ((m = newPathRe.exec(clean)) !== null) {
-    pushRoot(m[1]);
-  }
-
-  const legacyLineRe = /^\s*"\d+"\s+"([^"]+)"\s*$/gm;
-  while ((m = legacyLineRe.exec(clean)) !== null) {
-    if (/[\\/]/.test(m[1])) pushRoot(m[1]);
-  }
-  return roots;
+  return parseSteamLibraryFoldersForApp(vdfText).allRoots.filter((r) => !isUncOrDevicePath(r));
 }
 
 function isSafeRelativeChildPath(rel) {

@@ -14,6 +14,8 @@ const MAX_STORE_BYTES = 8 * 1024 * 1024;
 const MAX_LEGACY_BYTES = 256 * 1024;
 const MAX_WE_CONFIG_BYTES = 16 * 1024 * 1024;
 const MAX_CORRUPT_BACKUPS = 2;
+const WE_CONFIG_PARSE_CACHE = new Map();
+const WE_CONFIG_PARSE_CACHE_LIMIT = 8;
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const FORBIDDEN_KEYS = new Set([
   '__proto__', 'constructor', 'prototype',
@@ -356,24 +358,46 @@ export function readWeNativeOverrides(weExe, workshopId, projectMeta = {}, opts 
   if (!weConfigPath || CONTROL_CHAR_RE.test(weConfigPath)) return empty;
 
   let rawText = '';
+  let cachedConfig = null;
+  let configStat = null;
   try {
     if (typeof opts.readFileSync === 'function') {
       rawText = String(opts.readFileSync(weConfigPath, 'utf8') ?? '');
       if (!rawText || Buffer.byteLength(rawText, 'utf8') > MAX_WE_CONFIG_BYTES) return empty;
     } else {
-      const st = fs.lstatSync(weConfigPath);
-      if (st.isSymbolicLink() || !st.isFile() || st.size <= 0 || st.size > MAX_WE_CONFIG_BYTES) return empty;
-      rawText = fs.readFileSync(weConfigPath, 'utf8');
+      configStat = fs.lstatSync(weConfigPath);
+      if (configStat.isSymbolicLink() || !configStat.isFile() || configStat.size <= 0 || configStat.size > MAX_WE_CONFIG_BYTES) return empty;
+      const cacheKey = path.resolve(weConfigPath);
+      const cacheEntry = WE_CONFIG_PARSE_CACHE.get(cacheKey) || null;
+      cachedConfig = cacheEntry?.mtimeMs === configStat.mtimeMs && cacheEntry.size === configStat.size ? cacheEntry : null;
+      if (cachedConfig) {
+        WE_CONFIG_PARSE_CACHE.delete(cacheKey);
+        WE_CONFIG_PARSE_CACHE.set(cacheKey, cachedConfig);
+      } else {
+        rawText = fs.readFileSync(weConfigPath, 'utf8');
+      }
     }
   } catch {
     return empty;
   }
 
-  let parsed;
-  try {
-    parsed = JSON.parse(rawText.replace(/^\uFEFF/, ''));
-  } catch {
-    return empty;
+  let parsed = cachedConfig?.parsed || null;
+  if (!parsed) {
+    try {
+      parsed = JSON.parse(rawText.replace(/^\uFEFF/, ''));
+    } catch {
+      return empty;
+    }
+    if (typeof opts.readFileSync !== 'function') {
+      if (configStat?.isFile() && !configStat.isSymbolicLink() && configStat.size > 0 && configStat.size <= MAX_WE_CONFIG_BYTES) {
+        const cacheKey = path.resolve(weConfigPath);
+        WE_CONFIG_PARSE_CACHE.delete(cacheKey);
+        WE_CONFIG_PARSE_CACHE.set(cacheKey, { mtimeMs: configStat.mtimeMs, size: configStat.size, parsed });
+        while (WE_CONFIG_PARSE_CACHE.size > WE_CONFIG_PARSE_CACHE_LIMIT) {
+          WE_CONFIG_PARSE_CACHE.delete(WE_CONFIG_PARSE_CACHE.keys().next().value);
+        }
+      }
+    }
   }
   if (!isPlainObject(parsed)) return empty;
 
@@ -422,6 +446,10 @@ export function readWeNativeOverrides(weExe, workshopId, projectMeta = {}, opts 
   }
 
   return empty;
+}
+
+export function clearWeConfigParseCache() {
+  WE_CONFIG_PARSE_CACHE.clear();
 }
 
 export function loadScenePropsEntry(workshopId, opts = {}) {
