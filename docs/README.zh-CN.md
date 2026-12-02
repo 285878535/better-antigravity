@@ -53,7 +53,7 @@
 - **清爽行内代码（`inlineCodeStyle`）与本地 `custom.css`**：中性灰 / 冰蓝 / 柔和青行内代码配色，支持在 `~/.gemini/config/plugins/obsidian-prism/custom.css` 写入自定义样式并自动热生效。
 
 <p align="center">
-  <img src="../assets/screenshots/ba-harness-theme-settings-modal.png" width="100%" alt="Harness 石墨主题与居中设置弹窗" />
+  <img src="../assets/screenshots/ba-harness-theme-showcase-v2.png" width="100%" alt="Harness 石墨主题与 Better Antigravity 主界面" />
 </p>
 
 ### 2. IDE 级顶部三连快捷入口：一键分支 · 直达文件 · 一键终端

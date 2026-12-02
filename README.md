@@ -70,7 +70,7 @@ Every new feature is 100% plugin-side with its own on/off toggle in the settings
 - **Clean Inline Code (`inlineCodeStyle`) & Local `custom.css`**: Neutral gray / Ice Blue / Soft Mint inline code chips, plus local `~/.gemini/config/plugins/obsidian-prism/custom.css` override support.
 
 <p align="center">
-  <img src="assets/screenshots/ba-harness-theme-settings-modal.png" width="100%" alt="Harness Slate theme and centered Better Antigravity settings modal" />
+  <img src="assets/screenshots/ba-harness-theme-showcase-v2.png" width="100%" alt="Harness Slate theme and Better Antigravity workspace" />
 </p>
 
 ### 2. IDE-Style One-Click Top Bar: Git Branch · Mini IDE · Terminal
