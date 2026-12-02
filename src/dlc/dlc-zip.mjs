@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { verifyOutboundUrlSafety } from '../security/net-guard.mjs';
+import { DLC_PARADIGM_REGISTRY, isDlcExtensionAllowed } from './dlc-paradigm.mjs';
 
 export const UA = 'Obsidian-Prism-DlcManager';
 export const MAX_DLC_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
@@ -14,9 +15,7 @@ export const MAX_REDIRECTS = 5;
 export const BLOCKED_DLC_EXTENSIONS = Object.freeze([
   '.exe', '.dll', '.so', '.dylib', '.cmd', '.bat', '.ps1', '.sh', '.vbs', '.msi', '.com', '.scr', '.node', '.cjs', '.mjs',
 ]);
-const BLOCKED_EXT_SET = new Set(BLOCKED_DLC_EXTENSIONS);
-export const ENGINE_DLC_ALLOWED_EXTENSIONS = Object.freeze(['.exe', '.dll', '.node', '.json', '.txt', '.md']);
-const ENGINE_DLC_ALLOWED_EXT_SET = new Set(ENGINE_DLC_ALLOWED_EXTENSIONS);
+export const ENGINE_DLC_ALLOWED_EXTENSIONS = DLC_PARADIGM_REGISTRY['engine-dlc'].allowedExtensions;
 
 export const TRUSTED_DLC_HOSTS = Object.freeze([
   'rmvdesi.github.io', 'github.com', 'raw.githubusercontent.com',
@@ -81,7 +80,7 @@ export function isTrustedDlcUrl(rawUrl, opts = {}) {
   return Array.isArray(prefixes) && prefixes.some((pre) => u.pathname.toLowerCase().startsWith(pre) && u.pathname.length > pre.length);
 }
 
-export function validateZipEntryPath(rawName, { isDir = false, allowEngineBinaries = false } = {}) {
+function validateZipEntryPathInternal(rawName, { isDir = false, kind = 'ui-addon', checkExtension = true } = {}) {
   if (typeof rawName !== 'string' || !rawName || rawName.length > 256) return fail('invalid_zip_entry_path');
   if (/[\x00-\x1f\x7f]/.test(rawName) || rawName.includes('\\') || rawName.startsWith('/') || /^[a-zA-Z]:/.test(rawName) || rawName.includes(':')) {
     return fail('zip_slip_detected');
@@ -98,19 +97,22 @@ export function validateZipEntryPath(rawName, { isDir = false, allowEngineBinari
   }
   const normalized = segments.join('/');
   if (!isDir) {
-    const ext = path.posix.extname(normalized).toLowerCase();
-    if (allowEngineBinaries) {
-      if (!ext || !ENGINE_DLC_ALLOWED_EXT_SET.has(ext)) return fail('blocked_file_extension', { file: normalized, ext });
-    } else if (ext && BLOCKED_EXT_SET.has(ext)) {
-      return fail('blocked_file_extension', { file: normalized, ext });
-    }
-    if (normalized.toLowerCase() === '.dlc-meta.json') return fail('reserved_dlc_filename', { file: normalized });
+    const ext = path.posix.extname(normalized);
+    if (checkExtension && !isDlcExtensionAllowed(kind, normalized)) return fail('dlc_disallowed_extension', { file: normalized, ext });
+    if (path.posix.basename(normalized).toLowerCase() === '.dlc-meta.json') return fail('reserved_dlc_filename', { file: normalized });
   }
   return { ok: true, normalized, segments, isDir };
 }
 
+export function validateZipEntryPath(rawName, opts = {}) {
+  const kind = Object.hasOwn(opts, 'kind') ? opts.kind : (opts.allowEngineBinaries ? 'engine-dlc' : 'ui-addon');
+  if (!DLC_PARADIGM_REGISTRY[kind]) return fail('dlc_unknown_kind');
+  return validateZipEntryPathInternal(rawName, { isDir: opts.isDir, kind });
+}
+
 /** Pure Node (zlib.inflateRawSync + Buffer) safe ZIP parser blocking Zip-Slip, symlinks, blocked exts, and Zip bombs. */
-export function parseSafeZipBuffer(z, { maxBytes = MAX_DLC_UNCOMPRESSED_BYTES, maxFiles = MAX_DLC_FILE_COUNT, allowEngineBinaries = false } = {}) {
+export function parseSafeZipBuffer(z, { maxBytes = MAX_DLC_UNCOMPRESSED_BYTES, maxFiles = MAX_DLC_FILE_COUNT, kind = null, allowEngineBinaries = false } = {}) {
+  if (kind !== null && !DLC_PARADIGM_REGISTRY[kind]) return fail('dlc_unknown_kind');
   if (!Buffer.isBuffer(z) || z.byteLength < 22) return fail('invalid_zip_buffer');
   if (z.byteLength > MAX_DLC_ZIP_BYTES) return fail('zip_archive_too_large');
   const u16 = (o) => z.readUInt16LE(o), u32 = (o) => z.readUInt32LE(o);
@@ -126,7 +128,7 @@ export function parseSafeZipBuffer(z, { maxBytes = MAX_DLC_UNCOMPRESSED_BYTES, m
   if (nEnt > maxFiles) return fail('zip_too_many_entries');
   if (cdOff + cdSize > eocd) return fail('corrupt_zip_central_dir');
 
-  const entries = [], seen = new Set(), allowBin = Boolean(allowEngineBinaries);
+  const entries = [], seen = new Set();
   let totU = 0, p = cdOff;
   for (let i = 0; i < nEnt; i += 1) {
     if (p + 46 > cdOff + cdSize || u32(p) !== 0x02014b50) return fail('corrupt_zip_entry');
@@ -142,7 +144,7 @@ export function parseSafeZipBuffer(z, { maxBytes = MAX_DLC_UNCOMPRESSED_BYTES, m
     if (um === 0o120000) return fail('zip_symlink_not_allowed', { file: raw });
     if (um !== 0 && um !== 0o100000 && um !== 0o040000) return fail('zip_special_file_not_allowed', { file: raw });
     const isDir = raw.endsWith('/') || um === 0o040000;
-    const pc = validateZipEntryPath(raw, { isDir, allowEngineBinaries: allowBin });
+    const pc = validateZipEntryPathInternal(raw, { isDir, checkExtension: false });
     if (!pc.ok) return fail(pc.error, { file: raw });
     if (isDir) continue;
     const nm = pc.normalized, low = nm.toLowerCase();
@@ -166,6 +168,21 @@ export function parseSafeZipBuffer(z, { maxBytes = MAX_DLC_UNCOMPRESSED_BYTES, m
     if (data.byteLength !== uSz) return fail('zip_size_mismatch', { file: nm });
     if (computeCrc32(data) !== crc) return fail('zip_crc_mismatch', { file: nm });
     entries.push({ path: nm, segments: pc.segments, data, size: data.byteLength });
+  }
+  let packageKind = kind || null;
+  if (!packageKind) {
+    const manifestEntry = entries.find((entry) => entry.path === 'dlc.manifest.json') || entries.find((entry) => entry.path === 'manifest.json');
+    try {
+      const rawManifest = JSON.parse(manifestEntry?.data.toString('utf8').replace(/^\uFEFF/, '') || '{}');
+      if (typeof rawManifest.kind === 'string') packageKind = rawManifest.kind;
+    } catch {}
+  }
+  if (!packageKind) packageKind = allowEngineBinaries ? 'engine-dlc' : 'ui-addon';
+  if (DLC_PARADIGM_REGISTRY[packageKind]) {
+    for (const entry of entries) {
+      const extensionCheck = validateZipEntryPath(entry.path, { kind: packageKind });
+      if (!extensionCheck.ok) return fail(extensionCheck.error, { file: entry.path, ext: extensionCheck.ext });
+    }
   }
   return { ok: true, entries, totalBytes: totU };
 }

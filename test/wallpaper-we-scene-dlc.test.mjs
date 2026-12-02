@@ -1451,13 +1451,17 @@ test('Wave M (后端): wp-gallery-open 按需注入与哈希复用 + dlc-install
     assert.equal(g2.hasWpGallery, true);
 
     // 2) installRemotePack 四阶段实时字节进度 + dlc-install-status 查询 + 并发双击单飞锁（仅 1 次 fetch）
+    const readmePayload = 'engine-payload-'.repeat(64);
+    const readmeSha = crypto.createHash('sha256').update(readmePayload, 'utf8').digest('hex');
     const manifestJson = JSON.stringify({
       id: 'wallpaper-scene-engine', kind: 'engine-dlc', name: 'Wallpaper Scene Engine',
       version: '1.0.0', minPrismVersion: '1.0.9', license: 'GPL-3.0-only', platform: 'win32',
+      compat: { platforms: ['win32'], arch: ['x64'] },
+      integrity: { algorithm: 'sha256', files: { 'readme.txt': readmeSha } },
     });
     const zipBuf = buildStoredZip([
       { name: 'manifest.json', data: manifestJson },
-      { name: 'readme.txt', data: 'engine-payload-'.repeat(64) },
+      { name: 'readme.txt', data: readmePayload },
     ]);
     const zipSha = crypto.createHash('sha256').update(zipBuf).digest('hex');
     const half = Math.floor(zipBuf.byteLength / 2);
@@ -1500,6 +1504,8 @@ test('Wave M (后端): wp-gallery-open 按需注入与哈希复用 + dlc-install
     const remoteOpts = {
       baseDir: tmp,
       dlcDir,
+      platform: 'win32',
+      arch: 'x64',
       skipDnsLookup: true,
       fetchFn,
       packMeta: {

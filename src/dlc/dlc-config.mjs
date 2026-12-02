@@ -46,3 +46,23 @@ export function revertWallpaperConfig(id, opts = {}) {
   }
   return { wallpaperConfigPath, reverted };
 }
+
+export function revertDlcConfig(id, kind, opts = {}) {
+  const configDir = opts.geminiConfigDir || opts.configDir || (opts.baseDir ? path.join(opts.baseDir, 'config') : path.join(opts.homeDir || os.homedir(), '.gemini', 'config'));
+  const configPath = opts.configJsonPath || opts.configPath || path.join(configDir, 'config.json');
+  const key = kind === 'theme' ? 'themeId' : 'periodicModelPicker';
+  const target = kind === 'theme' ? id : 'keyboard3d';
+  const fallback = kind === 'theme' ? 'classic' : 'standard';
+  if (kind === 'ui-addon' && id !== 'periodic-keyboard-3d') return { configPath, reverted: false };
+  try {
+    if (!fs.existsSync(configPath)) return { configPath, reverted: false };
+    assertNoSymlink(configPath);
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    if (!config || typeof config !== 'object' || Array.isArray(config) || config[key] !== target) return { configPath, reverted: false };
+    config[key] = fallback;
+    writeFileAtomicSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+    return { configPath, reverted: true, key, value: fallback };
+  } catch (error) {
+    return { configPath, reverted: false, error: String(error?.message || 'dlc_config_fallback_failed') };
+  }
+}

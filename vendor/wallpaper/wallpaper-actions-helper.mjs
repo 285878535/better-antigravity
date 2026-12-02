@@ -1,9 +1,10 @@
 // Obsidian Prism Channel 7 原生选图、Steam 授权扫描与媒体库操作助手（从 wallpaper-service.mjs 拆分）
+import { randomUUID } from 'node:crypto';
 import { decodeBase64Utf8Path, resolveWindowsWatcherExePath } from '../../src/security/win-picker.mjs';
 import {
   CONTROL_CHAR_RE, RECENT_ID_RE, clampNumber, execFilePromise, hasOwn, isPlainObject, validateWallpaperMediaPath,
 } from './media-security.mjs';
-import { MAX_FAVORITE_ITEMS, getSlotMediaRecipeKeys, sanitizeStoredConfig } from './recipe-store.mjs';
+import { DEFAULT_WALLPAPER_CONFIG_V2, MAX_FAVORITE_ITEMS, MAX_RECENT_ITEMS, getSlotMediaRecipeKeys, sanitizeSlotConfig, sanitizeStoredConfig } from './recipe-store.mjs';
 import {
   applyPresetToSlotAndConfig, deleteMediaPreset, getSmartDefaultPreset, isValidMediaPresetKey,
 } from './media-preset-store.mjs';
@@ -13,6 +14,8 @@ import { keyMatches } from './media-preset-lifecycle.mjs';
 const WIN_FILTER = 'Wallpapers (*.jpg;*.jpeg;*.png;*.webp;*.gif;*.avif;*.mp4;*.webm)|*.jpg;*.jpeg;*.png;*.webp;*.gif;*.avif;*.mp4;*.webm|Images (*.jpg;*.jpeg;*.png;*.webp;*.gif;*.avif)|*.jpg;*.jpeg;*.png;*.webp;*.gif;*.avif|Videos (*.mp4;*.webm)|*.mp4;*.webm';
 const MAC_SCRIPT = 'POSIX path of (choose file with prompt "Select Wallpaper" of type {"public.jpeg", "public.png", "public.webp", "com.compuserve.gif", "public.avif", "public.mpeg-4", "org.webmproject.webm"})';
 const SLOTS = ['dark', 'light'];
+const SLOT_OPTICS = new Set(['directorMood', 'stage', 'fit', 'exposure', 'blurPx', 'scale', 'sat', 'focalX', 'focalY', 'dimOverlay', 'convOverlay']);
+const GLOBAL_OPTICS = new Set(['adaptiveTint', 'pauseOnBlur']);
 
 /** 创建本地壁纸与媒体库 RPC 动作处理器。 */
 export function createWallpaperActionsHelper(deps) {
@@ -26,6 +29,7 @@ export function createWallpaperActionsHelper(deps) {
 
   let pickInFlight = null;
   let activePicker = null;
+  const recentUndo = new Map();
 
   function killPicker() {
     const ch = activePicker;
@@ -46,7 +50,7 @@ export function createWallpaperActionsHelper(deps) {
       }
       const slotKey = targetSlotOf(payload), hostTheme = resolveHostTheme(payload, hookTheme), cfg = getConfig();
       const saved = await savePatchUnlocked(
-        { slot: slotKey, mediaPath: chk.realPath, enabled: payload?.autoEnable !== false ? true : cfg.enabled },
+        { slotKey, mediaPath: chk.realPath, enabled: payload?.autoEnable !== false ? true : cfg.enabled },
         { rotateOnPathChange: true, activeTheme: hostTheme || slotKey }
       );
       return { ...saved, canceled: false, path: chk.realPath, mediaType: chk.mediaType, mimeType: chk.mimeType };
@@ -149,15 +153,75 @@ export function createWallpaperActionsHelper(deps) {
     return enqueueWrite(() => {
       const id = String(payload.id || '').trim();
       if (!RECENT_ID_RE.test(id)) return failCfg('invalid-recent-id', 'Invalid recent media ID');
-      const nextCfg = sanitizeStoredConfig(getConfig()), before = nextCfg.library.recent.length;
-      nextCfg.library.recent = nextCfg.library.recent.filter((r) => r.id !== id);
+      const nextCfg = sanitizeStoredConfig(getConfig());
+      const index = nextCfg.library.recent.findIndex((r) => r.id === id);
+      const [entry] = index >= 0 ? nextCfg.library.recent.splice(index, 1) : [];
       const wErr = writeOrFail(nextCfg); if (wErr) return wErr;
       setConfig(nextCfg);
-      return { ok: true, id, removed: nextCfg.library.recent.length < before, recent: nextCfg.library.recent.map((r) => ({ ...r })), config: getConfigSync() };
+      let undoToken;
+      if (entry) {
+        undoToken = randomUUID();
+        for (const [token, undo] of recentUndo) if (undo.expiresAt <= Date.now()) recentUndo.delete(token);
+        if (recentUndo.size >= MAX_RECENT_ITEMS) recentUndo.delete(recentUndo.keys().next().value);
+        recentUndo.set(undoToken, { entry, index, expiresAt: Date.now() + 20000 });
+      }
+      const config = getConfigSync();
+      return { ok: true, id, removed: Boolean(entry), ...(undoToken ? { undoToken } : {}), recent: config.library.recent, config };
+    });
+  }
+
+  function restoreRecent({ undoToken } = {}) {
+    return enqueueWrite(() => {
+      const undo = recentUndo.get(undoToken);
+      if (!undo || undo.expiresAt <= Date.now()) {
+        recentUndo.delete(undoToken);
+        return failCfg('undo-expired', 'Recent wallpaper undo has expired');
+      }
+      const nextCfg = sanitizeStoredConfig(getConfig());
+      if (!nextCfg.library.recent.some((item) => item.id === undo.entry.id)) {
+        nextCfg.library.recent.splice(Math.min(undo.index, MAX_RECENT_ITEMS - 1), 0, undo.entry);
+        nextCfg.library.recent.length = Math.min(nextCfg.library.recent.length, MAX_RECENT_ITEMS);
+        const wErr = writeOrFail(nextCfg); if (wErr) return wErr;
+        setConfig(nextCfg);
+      }
+      recentUndo.delete(undoToken);
+      const config = getConfigSync();
+      return { ok: true, restored: true, id: undo.entry.id, recent: config.library.recent, config };
+    });
+  }
+
+  function resetOpticsField(payload = {}) {
+    return enqueueWrite(() => {
+      const slotKey = targetSlotOf(payload);
+      const raw = typeof payload.field === 'string' ? payload.field.replace(/^wp\./, '') : '';
+      const field = raw === 'opacity' ? 'exposure' : raw.replace(/^advanced\./, '');
+      const defaults = sanitizeSlotConfig(DEFAULT_WALLPAPER_CONFIG_V2.slots[slotKey], slotKey);
+      if (field === 'dimOverlay' || field === 'convOverlay') {
+        return savePatchUnlocked({ slotKey, [field]: DEFAULT_WALLPAPER_CONFIG_V2[field] });
+      }
+      let patch;
+      if (SLOT_OPTICS.has(field)) {
+        patch = { [field]: defaults[field] ?? DEFAULT_WALLPAPER_CONFIG_V2[field] };
+      } else if (hasOwn(defaults.advanced, field)) {
+        patch = { advanced: { [field]: defaults.advanced[field] } };
+      } else if (GLOBAL_OPTICS.has(field)) {
+        return savePatchUnlocked({ slotKey, [field]: DEFAULT_WALLPAPER_CONFIG_V2[field] });
+      } else {
+        return failCfg('invalid-optics-field', 'Invalid wallpaper optics field', slotKey);
+      }
+      return savePatchUnlocked({ slotKey, patch });
     });
   }
 
   function clearMedia(input) {
+    if (targetSlotOf(input) === 'light') {
+      bumpSwitchEpoch();
+      return enqueueWrite(() => savePatchUnlocked({
+        slotKey: 'light',
+        ...(input.disable === true ? { enabled: false } : {}),
+        patch: { source: builtinSrc('light') },
+      }));
+    }
     bumpSwitchEpoch();
     return enqueueWrite(async () => {
       const nextCfg = sanitizeStoredConfig(getConfig());
@@ -214,6 +278,6 @@ export function createWallpaperActionsHelper(deps) {
 
   return {
     pickMediaNative, killPicker, clearPickInFlight: () => { pickInFlight = null; },
-    authorizeSteamRoot, scanSteamLibrary, toggleFavorite, removeRecent, clearMedia, resetMediaPreset,
+    authorizeSteamRoot, scanSteamLibrary, toggleFavorite, removeRecent, restoreRecent, resetOpticsField, clearMedia, resetMediaPreset,
   };
 }

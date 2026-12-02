@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { assertNoSymlink } from '../security/net-guard.mjs';
 import { writeFileAtomicSync } from '../daemon/fs-atomic.mjs';
+import { DLC_PARADIGM_REGISTRY } from './dlc-paradigm.mjs';
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
 const TOMBSTONE_FILE = '.dlc-migration-tombstones.json';
@@ -79,6 +80,53 @@ const copyTree = (source, target, root = source) => {
   else throw new Error('invalid_migration_entry');
 };
 
+function upgradeSignedLocalBridge(source, packId) {
+  if (!DLC_PARADIGM_REGISTRY['engine-dlc'].officialPackIds.includes(packId)) return false;
+  const metaPath = path.join(source, '.dlc-meta.json');
+  const binDir = path.join(source, 'bin');
+  const bridgePath = path.join(binDir, 'obsidian-prism-wgc-bridge.exe');
+  try {
+    const rootEntries = fs.readdirSync(source).sort();
+    if (!['.dlc-meta.json|bin', '.dlc-meta.json|bin|manifest.json'].includes(rootEntries.join('|'))) return false;
+    const metaStat = fs.lstatSync(metaPath), binStat = fs.lstatSync(binDir);
+    if (!metaStat.isFile() || metaStat.isSymbolicLink() || metaStat.size > 65536 || !binStat.isDirectory() || binStat.isSymbolicLink()) return false;
+    if (rootEntries.includes('manifest.json')) {
+      const oldManifest = fs.lstatSync(path.join(source, 'manifest.json'));
+      if (!oldManifest.isFile() || oldManifest.isSymbolicLink() || oldManifest.size > 512 * 1024) return false;
+    }
+    if (fs.readdirSync(binDir).join('|') !== 'obsidian-prism-wgc-bridge.exe') return false;
+    assertNoSymlink(bridgePath);
+    const bridgeStat = fs.lstatSync(bridgePath);
+    if (!bridgeStat.isFile() || bridgeStat.size > 64 * 1024 * 1024) return false;
+    const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8').replace(/^\uFEFF/, ''));
+    if (meta?.source !== 'local-we-bridge' || meta.id !== packId) return false;
+    const digest = crypto.createHash('sha256').update(fs.readFileSync(bridgePath)).digest('hex');
+    const trusted = DLC_PARADIGM_REGISTRY['engine-dlc'].officialTrustedBinaries[packId]?.files?.['bin/obsidian-prism-wgc-bridge.exe'] || [];
+    if (!trusted.includes(digest)) return false;
+    const version = typeof meta.version === 'string' && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(meta.version) ? meta.version : '1.0.0';
+    const manifest = {
+      id: packId, kind: 'engine-dlc', parentModule: 'wallpaper', name: 'Wallpaper Scene Engine', version,
+      minPrismVersion: '1.0.9', license: 'GPL-3.0-only',
+      compat: { minPrismVersion: '1.0.9', platforms: ['win32'], arch: ['x64'] },
+      integrity: { algorithm: 'sha256', files: { 'bin/obsidian-prism-wgc-bridge.exe': digest } },
+    };
+    writeFileAtomicSync(path.join(source, 'dlc.manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function hasLocalBridgeSource(source) {
+  try {
+    const file = path.join(source, '.dlc-meta.json'), stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536) return false;
+    return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))?.source === 'local-we-bridge';
+  } catch {
+    return false;
+  }
+}
+
 export function migrateLegacyDlcPacks(opts = {}) {
   const legacy = opts.legacyDlcDir || (opts.pluginDir ? path.join(opts.pluginDir, 'dlc') : ''), dlcDir = rootFor(opts), migrated = [], skipped = [];
   if (!legacy) return { ok: true, migrated, skipped };
@@ -91,7 +139,9 @@ export function migrateLegacyDlcPacks(opts = {}) {
   for (const entry of entries) {
     if (!entry || entry.isSymbolicLink?.() || !entry.isDirectory?.() || !ID_RE.test(entry.name)) continue;
     const source = path.join(legacyReal, entry.name), target = path.join(dlcDir, entry.name);
-    if (tombstones.has(entry.name) || !manifestPathFor(source) || fs.existsSync(target)) { skipped.push(entry.name); continue; }
+    if (tombstones.has(entry.name) || fs.existsSync(target)) { skipped.push(entry.name); continue; }
+    if (!fs.existsSync(path.join(source, 'dlc.manifest.json')) && hasLocalBridgeSource(source) && !upgradeSignedLocalBridge(source, entry.name)) { skipped.push(entry.name); continue; }
+    if (!manifestPathFor(source)) { skipped.push(entry.name); continue; }
     const staging = path.join(dlcDir, `.staging-migrate-${entry.name}-${process.pid}-${crypto.randomBytes(5).toString('hex')}`);
     try { copyTree(source, staging); if (fs.existsSync(target)) { skipped.push(entry.name); rmTree(staging); continue; } fs.renameSync(staging, target); migrated.push(entry.name); } catch { skipped.push(entry.name); rmTree(staging); }
   }

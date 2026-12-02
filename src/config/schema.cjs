@@ -83,6 +83,9 @@ function validateFeaturesConfig(raw) {
       if (value === true || value === 'on' || value === 'true') out.wallpaper = true;
       else if (value === false || value === 'off' || value === 'false') out.wallpaper = false;
       else return null;
+    } else if (key === 'dockWidthPx') {
+      if (!Number.isInteger(value) || value < 380 || value > 560) return null;
+      out.dockWidthPx = value;
     } else if (typeof value !== 'boolean') {
       return null;
     }

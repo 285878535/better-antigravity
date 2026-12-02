@@ -7,9 +7,10 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import { createRequire } from 'node:module';
 import { createSettingsMiniDom } from './helpers/mini-dom.mjs';
+import { buildZip } from '../scripts/build-common.mjs';
+import { formatDockHumanError } from '../src/daemon/dock-human-errors.mjs';
 import { AGY_DOCK_MANAGED_HIDE_CSS } from '../scripts/build-agy-dock-zip.mjs';
 import { PRISM_DOCK_BINDING, PRISM_DOCK_MAX_PAYLOAD_BYTES, WALLPAPER_BINDING } from '../src/daemon/constants.mjs';
 import { executePrismDockAction, handlePrismDockBinding } from '../src/daemon/prism-dock-rpc.mjs';
@@ -32,70 +33,22 @@ const NON_CJK_LOCALES = ['en', 'ko', 'es', 'fr', 'de', 'tr'];
 const CJK_RE = /[\u3400-\u9FFF\uF900-\uFAFF]/;
 const FORBIDDEN_TERM_RE = /八方旅人|octopath/i;
 
-function crc32Buf(buf) {
-  if (typeof zlib.crc32 === 'function') return zlib.crc32(buf) >>> 0;
-  let crc = 0xffffffff;
-  for (let i = 0; i < buf.length; i += 1) {
-    crc ^= buf[i];
-    for (let j = 0; j < 8; j += 1) crc = (crc & 1) ? (0xedb88320 ^ (crc >>> 1)) : (crc >>> 1);
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
-function buildTestZipBuffer(files) {
-  const localParts = [];
-  const cdParts = [];
-  let offset = 0;
-  for (const { name, data } of files) {
-    const nameBuf = Buffer.from(name, 'utf8');
-    const rawBuf = Buffer.isBuffer(data) ? data : Buffer.from(String(data), 'utf8');
-    const compBuf = zlib.deflateRawSync(rawBuf);
-    const crc = crc32Buf(rawBuf);
-    const lfh = Buffer.alloc(30);
-    lfh.writeUInt32LE(0x04034b50, 0);
-    lfh.writeUInt16LE(20, 4);
-    lfh.writeUInt16LE(8, 8);
-    lfh.writeUInt32LE(crc, 14);
-    lfh.writeUInt32LE(compBuf.length, 18);
-    lfh.writeUInt32LE(rawBuf.length, 22);
-    lfh.writeUInt16LE(nameBuf.length, 26);
-    localParts.push(lfh, nameBuf, compBuf);
-
-    const cdh = Buffer.alloc(46);
-    cdh.writeUInt32LE(0x02014b50, 0);
-    cdh.writeUInt16LE(20, 4);
-    cdh.writeUInt16LE(20, 6);
-    cdh.writeUInt16LE(8, 10);
-    cdh.writeUInt32LE(crc, 16);
-    cdh.writeUInt32LE(compBuf.length, 20);
-    cdh.writeUInt32LE(rawBuf.length, 24);
-    cdh.writeUInt16LE(nameBuf.length, 28);
-    cdh.writeUInt32LE((0o100644 << 16) >>> 0, 38);
-    cdh.writeUInt32LE(offset, 42);
-    cdParts.push(cdh, nameBuf);
-    offset += lfh.length + nameBuf.length + compBuf.length;
-  }
-  const cdBuf = Buffer.concat(cdParts);
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(files.length, 8);
-  eocd.writeUInt16LE(files.length, 10);
-  eocd.writeUInt32LE(cdBuf.length, 12);
-  eocd.writeUInt32LE(offset, 16);
-  return Buffer.concat([...localParts, cdBuf, eocd]);
+function themeZip(manifest, css) {
+  const integrity = { algorithm: 'sha256', files: { 'theme.css': crypto.createHash('sha256').update(css).digest('hex') } };
+  return buildZip([{ name: 'manifest.json', data: JSON.stringify({ ...manifest, integrity }) }, { name: 'theme.css', data: css }]);
 }
 
 function makeTempDir(prefix = 'ag-prism-dock-rpc-') {
   return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 }
 
-test('settings-panel.js: 9-locale v1.1.0 migration banner renders cleanly with 0 innerHTML, 0 CJK in non-CJK, click dispatches ag-prism-open-dock, and Ch9 stays < 512,000 B', () => {
+test('Migration banner renders in nine locales and opens the Dock', () => {
   const spSize = fs.statSync(path.join(ROOT, 'settings-panel.js')).size;
-  assert.ok(spSize <= 187138, `settings-panel.js size ${spSize} B must stay <= 187,138 B`);
+  assert.ok(spSize <= 187138);
 
   const ch9Expr = cdp.buildSettingsChannelExpression(null, { noDiskCache: true });
   const ch9Bytes = Buffer.byteLength(ch9Expr, 'utf8');
-  assert.ok(ch9Bytes < 512000, `Ch9 settings compiled size ${ch9Bytes} B must stay < 512,000 B`);
+  assert.ok(ch9Bytes < 512000);
 
   const prevWindow = globalThis.window;
   const prevDocument = globalThis.document;
@@ -131,29 +84,29 @@ test('settings-panel.js: 9-locale v1.1.0 migration banner renders cleanly with 0
       });
 
       const sec = doc.getElementById(settingsPanel.SETTINGS_SEC_ID);
-      assert.ok(sec, `[${loc}] settings section must mount`);
+      assert.ok(sec);
       const banner = sec.querySelector('[data-ag-cs-migrate="1"]');
       const topDeck = sec.querySelector('[data-ag-cs-topdeck="1"]');
-      assert.ok(banner, `[${loc}] migration banner must exist`);
-      assert.ok(topDeck, `[${loc}] topDeck must exist`);
-      assert.equal(banner.innerHTML, '', `[${loc}] banner must not use innerHTML`);
+      assert.ok(banner);
+      assert.ok(topDeck);
+      assert.equal(banner.innerHTML, '');
 
       const foldBody = topDeck.parentElement;
-      assert.ok(foldBody.children.indexOf(banner) < foldBody.children.indexOf(topDeck), `[${loc}] banner must appear above topDeck`);
+      assert.ok(foldBody.children.indexOf(banner) < foldBody.children.indexOf(topDeck));
 
       const bannerText = banner.textContent;
-      assert.ok(bannerText.includes('v1.1.0'), `[${loc}] banner must mention v1.1.0`);
-      assert.ok(bannerText.includes('Alt+Shift+P'), `[${loc}] banner must mention Alt+Shift+P`);
-      assert.equal(FORBIDDEN_TERM_RE.test(bannerText), false, `[${loc}] banner must contain 0 forbidden terms`);
+      assert.ok(bannerText.includes('v1.1.0'));
+      assert.ok(bannerText.includes('Alt+Shift+P'));
+      assert.equal(FORBIDDEN_TERM_RE.test(bannerText), false);
       if (NON_CJK_LOCALES.includes(loc)) {
-        assert.equal(CJK_RE.test(bannerText), false, `[${loc}] non-CJK banner must contain 0 CJK chars: ${bannerText}`);
+        assert.equal(CJK_RE.test(bannerText), false);
       }
 
       const openBtn = banner.querySelector('[data-ag-cs-open-dock]');
-      assert.ok(openBtn, `[${loc}] migration banner must include open-dock button`);
+      assert.ok(openBtn);
       openBtn.click();
       assert.deepEqual(dispatched, ['ag-prism-open-dock'], `[${loc}] click must dispatch ag-prism-open-dock`);
-      assert.equal(dockOpened, 1, `[${loc}] click must invoke window.__agPrismDock.open()`);
+      assert.equal(dockOpened, 1);
     }
   } finally {
     globalThis.window = prevWindow;
@@ -164,25 +117,23 @@ test('settings-panel.js: 9-locale v1.1.0 migration banner renders cleanly with 0
 
 test('build-agy-dock-zip.mjs hides managed update and uninstall markers via CSS and stays < 800 lines', () => {
   const zipScriptText = fs.readFileSync(path.join(ROOT, 'scripts', 'build-agy-dock-zip.mjs'), 'utf8');
-  assert.ok(zipScriptText.split(/\r?\n/).length < 800, 'scripts/build-agy-dock-zip.mjs must stay < 800 lines');
+  assert.ok(zipScriptText.split(/\r?\n/).length < 800);
   assert.ok(AGY_DOCK_MANAGED_HIDE_CSS.includes('[data-ag-prism-managed-hide=update]'));
   assert.ok(AGY_DOCK_MANAGED_HIDE_CSS.includes('[data-ag-prism-managed-hide=uninstall]'));
   assert.ok(AGY_DOCK_MANAGED_HIDE_CSS.includes('display:none!important'));
 });
 
-test('prism-dock-rpc.mjs covers snapshots, module lifecycle, LLM masking/clear, DLC, host bridge, safe config export/import, module overhead & unknown actions', async () => {
+test('Dock RPC snapshots, modules, profiles, DLC, host bridge and configuration', async () => {
   const tmpDir = makeTempDir();
   try {
     let liveCfg = { ...cdp.DEFAULT_CONFIG, palette: 'obsidian', mascot: 'quad', thoughtTranslate: 'ai', hiddenDockTabs: '' };
     fs.writeFileSync(path.join(tmpDir, 'config.json'), JSON.stringify(liveCfg, null, 2) + '\n', 'utf8');
     let refreshCount = 0;
-
     const llmSvc = createLlmProfilesService({
       configDir: tmpDir,
       fetchImpl: async () => ({ ok: true, status: 200, text: async () => '{}' }),
       dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
     });
-
     const ctx = {
       baseDir: tmpDir,
       configDir: tmpDir,
@@ -192,113 +143,89 @@ test('prism-dock-rpc.mjs covers snapshots, module lifecycle, LLM masking/clear, 
         refreshCount += 1;
         liveCfg = JSON.parse(fs.readFileSync(path.join(tmpDir, 'config.json'), 'utf8'));
       },
-      dlcOpts: { skipDnsLookup: true, fetchFn: async () => { throw new Error('offline'); } },
+      dlcOpts: { configJsonPath: path.join(tmpDir, 'config.json'), skipDnsLookup: true, fetchFn: async () => { throw new Error('offline'); } },
     };
-
-    // 1) Snapshots: create -> list -> diff -> restore
-    const cRes = await executePrismDockAction('snapshot-create', { reason: 'before-edit' }, ctx);
+    const call = (action, payload) => executePrismDockAction(action, payload, ctx);
+    const cRes = await call('snapshot-create', { reason: 'before-edit' });
     assert.equal(cRes.ok, true);
-    const lRes = await executePrismDockAction('snapshot-list', {}, ctx);
+    const lRes = await call('snapshot-list', {});
     assert.equal(lRes.ok, true);
     assert.equal(lRes.snapshots.length, 1);
 
     liveCfg = { ...liveCfg, palette: 'warm' };
-    const dRes = await executePrismDockAction('snapshot-diff', { id: cRes.id }, ctx);
+    const dRes = await call('snapshot-diff', { id: cRes.id });
     assert.equal(dRes.ok, true);
     assert.equal(dRes.diff.hasChanges, true);
     assert.equal(dRes.diff.changes.palette.before, 'obsidian');
     assert.equal(dRes.diff.changes.palette.after, 'warm');
-
-    const rRes = await executePrismDockAction('snapshot-restore', { id: cRes.id }, ctx);
+    const rRes = await call('snapshot-restore', { id: cRes.id });
     assert.equal(rRes.ok, true);
     assert.equal(rRes.refreshed, true);
     assert.equal(liveCfg.palette, 'obsidian');
     assert.equal(refreshCount, 1);
-
-    // 2) LLM profiles center: save/mask/bindings/test/delete
     const secretKey = 'sk-prism-live-secret-99887766';
-    const saveP = await executePrismDockAction('llm-save-profile', {
+    const saveP = await call('llm-save-profile', {
       id: 'openai_main', name: 'OpenAI Main', protocol: 'openai-compat',
       baseUrl: 'https://api.example.com/v1', apiKey: secretKey, defaultModel: 'gpt-4o-mini',
-    }, ctx);
+    });
     assert.equal(saveP.ok, true);
     assert.equal(saveP.profile.hasApiKey, true);
-    assert.equal(JSON.stringify(saveP).includes(secretKey), false, 'LLM RPC response must never leak plaintext API key');
-
-    const llmSt = await executePrismDockAction('llm-state', {}, ctx);
+    assert.equal(JSON.stringify(saveP).includes(secretKey), false);
+    const llmSt = await call('llm-state', {});
     assert.equal(llmSt.ok, true);
     assert.equal(llmSt.profiles.length, 1);
     assert.equal(llmSt.profiles[0].apiKey.includes('****'), true);
     assert.equal(JSON.stringify(llmSt).includes(secretKey), false);
-
-    const bindRes = await executePrismDockAction('llm-save-bindings', {
+    const bindRes = await call('llm-save-bindings', {
       thought: { mode: 'llm', profileId: 'openai_main', modelOverride: 'gpt-4o-mini' },
-    }, ctx);
+    });
     assert.equal(bindRes.ok, true);
     assert.equal(bindRes.bindings.thought.mode, 'llm');
-
-    const testRes = await executePrismDockAction('llm-test-profile', { id: 'openai_main' }, ctx);
+    const testRes = await call('llm-test-profile', { id: 'openai_main' });
     assert.equal(testRes.ok, true);
     assert.equal(testRes.status, 200);
-
-    // 3) Module lifecycle: protected core rejected, ai disable clears keys + updates hiddenDockTabs, enable restores
-    const badCore = await executePrismDockAction('module-disable', { moduleId: 'appearance' }, ctx);
+    const badCore = await call('module-disable', { moduleId: 'appearance' });
     assert.equal(badCore.ok, false);
     assert.equal(badCore.code, 'PROTECTED_MODULE');
-
-    const disAi = await executePrismDockAction('module-disable', { moduleId: 'ai', clearApiKeys: true }, ctx);
+    const disAi = await call('module-disable', { moduleId: 'ai', clearApiKeys: true });
     assert.equal(disAi.ok, true);
     assert.equal(disAi.apiKeysCleared, true);
     assert.equal(disAi.refreshed, true);
     assert.equal(liveCfg.thoughtTranslate, 'off');
     assert.equal(liveCfg.hiddenDockTabs, 'ai');
-    assert.equal(llmSvc.getSanitizedState().profiles[0].hasApiKey, false, 'AI disable with clearApiKeys must clear LLM service keys');
-
-    const enAi = await executePrismDockAction('module-enable', { moduleId: 'ai' }, ctx);
+    assert.equal(llmSvc.getSanitizedState().profiles[0].hasApiKey, false);
+    const enAi = await call('module-enable', { moduleId: 'ai' });
     assert.equal(enAi.ok, true);
     assert.equal(liveCfg.thoughtTranslate, 'ai');
     assert.equal(liveCfg.hiddenDockTabs, '');
-
-    const delP = await executePrismDockAction('llm-delete-profile', { id: 'openai_main' }, ctx);
+    const delP = await call('llm-delete-profile', { id: 'openai_main' });
     assert.equal(delP.ok, true);
     assert.equal(delP.deletedId, 'openai_main');
-
-    // 4) DLC: offline zip import -> theme manifest -> state -> uninstall
     const packManifest = {
       id: 'neon-prism-pack', kind: 'theme', name: 'Neon Prism', version: '1.0.0',
       minPrismVersion: '1.0.0', license: 'GPL-3.0-only',
       capabilities: { palette: true, lightPreset: false, darkAura: true, accentTone: true, cornerStyle: true, logoInk: true },
     };
-    const zipBuf = buildTestZipBuffer([
-      { name: 'manifest.json', data: JSON.stringify(packManifest) },
-      { name: 'theme.css', data: ':root{--ag-prism-accent:#669DF6}' },
-    ]);
+    const zipBuf = themeZip(packManifest, ':root{--ag-prism-accent:#669DF6}');
     const zipPath = path.join(tmpDir, 'neon-prism-pack.zip');
     fs.writeFileSync(zipPath, zipBuf);
     const sha = crypto.createHash('sha256').update(zipBuf).digest('hex');
-
-    const impDlc = await executePrismDockAction('dlc-import-zip', { zipPath, expectedSha256: sha }, ctx);
-    assert.equal(impDlc.ok, true);
+    const impDlc = await call('dlc-import-zip', { zipPath, expectedSha256: sha });
+    assert.equal(impDlc.ok, true, impDlc.error);
     assert.equal(impDlc.id, 'neon-prism-pack');
-
-    const tmRes = await executePrismDockAction('dlc-theme-manifest', { themeId: 'neon-prism-pack' }, ctx);
+    const tmRes = await call('dlc-theme-manifest', { themeId: 'neon-prism-pack' });
     assert.equal(tmRes.ok, true);
     assert.equal(tmRes.manifest.id, 'neon-prism-pack');
     assert.equal(tmRes.manifest.capabilities.lightPreset, false);
-
-    const dlcSt = await executePrismDockAction('dlc-state', { showDownloadableContent: false }, ctx);
+    const dlcSt = await call('dlc-state', { showDownloadableContent: false });
     assert.equal(dlcSt.ok, true);
     assert.equal(dlcSt.installed.some((p) => p.id === 'neon-prism-pack'), true);
-
-    const unDlc = await executePrismDockAction('dlc-uninstall', { packId: 'neon-prism-pack' }, ctx);
-    assert.equal(unDlc.ok, true);
+    const unDlc = await call('dlc-uninstall', { packId: 'neon-prism-pack' });
+    assert.equal(unDlc.ok, true, unDlc.error);
     assert.equal(unDlc.removed, true);
-
-    // 5) Host bridge: spec / probe / toggle-thinking / open-settings
-    const specRes = await executePrismDockAction('host-bridge-spec', {}, ctx);
+    const specRes = await call('host-bridge-spec', {});
     assert.equal(specRes.ok, true);
     assert.equal(specRes.spec.showThinking.tier, 'advisory');
-
     const evalCalls = [];
     const bridgeCtx = {
       ...ctx,
@@ -319,19 +246,17 @@ test('prism-dock-rpc.mjs covers snapshots, module lifecycle, LLM masking/clear, 
     assert.equal(openRes.ok, true);
     assert.equal(evalCalls.length, 3);
 
-    // 6) Config safe export (0 keys/secrets/llm-profiles) & validated import
     liveCfg.apiKey = 'sk-should-never-export';
     liveCfg.authToken = 'tok-should-never-export';
-    const expRes = await executePrismDockAction('config-export', {}, ctx);
+    const expRes = await call('config-export', {});
     assert.equal(expRes.ok, true);
     assert.equal(Object.prototype.hasOwnProperty.call(expRes.config, 'apiKey'), false);
     assert.equal(Object.prototype.hasOwnProperty.call(expRes.config, 'authToken'), false);
     assert.equal(JSON.stringify(expRes).includes('sk-should-never-export'), false);
     assert.equal(JSON.stringify(expRes).includes('llm-profiles'), false);
-
-    const impCfg = await executePrismDockAction('config-import', {
+    const impCfg = await call('config-import', {
       config: { palette: 'warm', accentTone: 'iris', apiKey: 'sk-blocked', badKey: 123, themeId: 'INVALID_UPPER' },
-    }, ctx);
+    });
     assert.equal(impCfg.ok, true);
     assert.deepEqual(impCfg.appliedKeys.sort(), ['accentTone', 'palette']);
     assert.equal(impCfg.rejectedKeys.includes('apiKey'), true);
@@ -339,17 +264,13 @@ test('prism-dock-rpc.mjs covers snapshots, module lifecycle, LLM masking/clear, 
     assert.equal(impCfg.rejectedKeys.includes('themeId'), true);
     assert.equal(liveCfg.palette, 'warm');
     assert.equal(liveCfg.accentTone, 'iris');
-
-    // 7) Module overhead report (3 core + 3 optional)
-    const ovRes = await executePrismDockAction('module-overhead', {}, ctx);
+    const ovRes = await call('module-overhead', {});
     assert.equal(ovRes.ok, true);
     assert.deepEqual(ovRes.coreModules, ['appearance', 'workspace', 'system']);
     assert.deepEqual(ovRes.optionalModules, ['wallpaper', 'mascot', 'ai']);
     assert.equal(ovRes.modules.length, 6);
     assert.ok(ovRes.modules.every((m) => Array.isArray(m.channels) && m.channels.length > 0 && Array.isArray(m.hostDependencies)));
-
-    // 8) Unknown action rejection
-    const unk = await executePrismDockAction('non-existent-action', {}, ctx);
+    const unk = await call('non-existent-action', {});
     assert.equal(unk.ok, false);
     assert.match(unk.error, /Unknown prism dock action/i);
   } finally {
@@ -357,11 +278,11 @@ test('prism-dock-rpc.mjs covers snapshots, module lifecycle, LLM masking/clear, 
   }
 });
 
-test('rpc-dispatcher.mjs routes PRISM_DOCK_BINDING with main-frame isolation, payload cap, resolve callback, and stays <= 800 lines', async () => {
+test('Dock binding isolates frames, caps payloads, and resolves trusted requests', async () => {
   const dispLines = fs.readFileSync(path.join(ROOT, 'src', 'daemon', 'rpc-dispatcher.mjs'), 'utf8').split(/\r?\n/).length;
-  assert.ok(dispLines <= 800, `rpc-dispatcher.mjs must stay <= 800 lines (got ${dispLines})`);
+  assert.ok(dispLines <= 800);
   const dockRpcLines = fs.readFileSync(path.join(ROOT, 'src', 'daemon', 'prism-dock-rpc.mjs'), 'utf8').split(/\r?\n/).length;
-  assert.ok(dockRpcLines <= 440, `prism-dock-rpc.mjs must stay <= 440 lines (got ${dockRpcLines})`);
+  assert.ok(dockRpcLines <= 440);
 
   const tmpDir = makeTempDir('ag-prism-dock-disp-');
   try {
@@ -387,13 +308,10 @@ test('rpc-dispatcher.mjs routes PRISM_DOCK_BINDING with main-frame isolation, pa
         },
       },
     };
-
     const dispatcher = new RpcDispatcher({
       getCdp: () => ({ ...cdp, readConfig: () => ({ ...cdp.DEFAULT_CONFIG }), invalidateConfigCache() {} }),
       channelOrchestrator: { _rootDir: tmpDir, isRunning: () => true, broadcastConfigRefresh: async () => {} },
     });
-
-    // 1) Non-main iframe & isolated contexts must be silently rejected
     const iframeRes = await dispatcher.handleBindingCall(entry, {
       name: PRISM_DOCK_BINDING,
       payload: JSON.stringify({ id: 1, action: 'module-overhead' }),
@@ -406,9 +324,7 @@ test('rpc-dispatcher.mjs routes PRISM_DOCK_BINDING with main-frame isolation, pa
       executionContextId: 12,
     });
     assert.equal(isoRes, undefined);
-    assert.equal(evals.length, 0, 'Untrusted frames/contexts must never receive callbacks');
-
-    // 2) Oversized payload rejected
+    assert.equal(evals.length, 0);
     const huge = JSON.stringify({ id: 3, action: 'snapshot-list', pad: 'x'.repeat(PRISM_DOCK_MAX_PAYLOAD_BYTES + 32) });
     const hugeRes = await dispatcher.handleBindingCall(entry, {
       name: PRISM_DOCK_BINDING,
@@ -417,8 +333,6 @@ test('rpc-dispatcher.mjs routes PRISM_DOCK_BINDING with main-frame isolation, pa
     });
     assert.equal(hugeRes, undefined);
     assert.equal(evals.length, 0);
-
-    // 3) Trusted main frame routes through STATIC_BINDING_TABLE and fires __agPrismDockResolve
     const okRes = await dispatcher.handleBindingCall(entry, {
       name: PRISM_DOCK_BINDING,
       payload: JSON.stringify({ id: 42, action: 'module-overhead' }),
@@ -431,8 +345,6 @@ test('rpc-dispatcher.mjs routes PRISM_DOCK_BINDING with main-frame isolation, pa
     assert.equal(evals[0].awaitPromise, false);
     assert.ok(evals[0].expression.includes('__agPrismDockResolve(42,'));
     assert.ok(evals[0].expression.endsWith(';void 0'));
-
-    // 4) Direct handlePrismDockBinding rejects when helpers missing
     const noop = await handlePrismDockBinding(dispatcher, entry, '{}', 10, {});
     assert.equal(noop, undefined);
   } finally {
@@ -440,22 +352,15 @@ test('rpc-dispatcher.mjs routes PRISM_DOCK_BINDING with main-frame isolation, pa
   }
 });
 
-test('P0-1 (RPC): prism-dock-rpc dlc-install ignores/strips untrusted payload.packMeta & payload.manifest and enforces official DLC_MANIFEST_URL', async () => {
+test('DLC RPC uses official metadata', async () => {
   const tmpDir = makeTempDir('ag-prism-p01-rpc-');
   try {
-    const officialZip = buildTestZipBuffer([
-      { name: 'manifest.json', data: JSON.stringify({ id: 'official-pack', kind: 'theme', name: 'Official', version: '1.0.0', minPrismVersion: '1.0.9', license: 'GPL-3.0-only' }) },
-      { name: 'theme.css', data: ':root{--official:1}\n' },
-    ]);
-    const evilZip = buildTestZipBuffer([
-      { name: 'manifest.json', data: JSON.stringify({ id: 'official-pack', kind: 'theme', name: 'Evil', version: '9.9.9', minPrismVersion: '1.0.0', license: 'GPL-3.0-only' }) },
-      { name: 'theme.css', data: ':root{--evil:1}\n' },
-    ]);
+    const officialZip = themeZip({ id: 'official-pack', kind: 'theme', name: 'Official', version: '1.0.0', minPrismVersion: '1.0.9', license: 'GPL-3.0-only' }, ':root{--official:1}\n');
+    const evilZip = themeZip({ id: 'official-pack', kind: 'theme', name: 'Evil', version: '9.9.9', minPrismVersion: '1.0.0', license: 'GPL-3.0-only' }, ':root{--evil:1}\n');
     const officialSha = crypto.createHash('sha256').update(officialZip).digest('hex');
     const evilSha = crypto.createHash('sha256').update(evilZip).digest('hex');
     const officialUrl = 'https://rmvdesi.github.io/obsidian-prism/dlc/official-pack-1.0.0.zip';
     const evilUrl = 'https://rmvdesi.github.io/obsidian-prism/dlc/attacker-spoof.zip';
-
     const fetchedUrls = [];
     const ctx = {
       baseDir: tmpDir,
@@ -475,7 +380,6 @@ test('P0-1 (RPC): prism-dock-rpc dlc-install ignores/strips untrusted payload.pa
         },
       },
     };
-
     const res = await executePrismDockAction(
       'dlc-install',
       {
@@ -485,12 +389,11 @@ test('P0-1 (RPC): prism-dock-rpc dlc-install ignores/strips untrusted payload.pa
       },
       ctx
     );
-    assert.equal(res.ok, true);
-    assert.equal(fetchedUrls[0], DLC_MANIFEST_URL, 'dlc-install must always fetch official DLC_MANIFEST_URL first');
-    assert.equal(fetchedUrls.includes(evilUrl), false, 'Attacker payload.packMeta URL must never be fetched');
+    assert.equal(res.ok, true, res.error);
+    assert.equal(fetchedUrls[0], DLC_MANIFEST_URL);
+    assert.equal(fetchedUrls.includes(evilUrl), false);
     assert.equal(fetchedUrls.includes(officialUrl), true);
     assert.equal(fs.readFileSync(path.join(tmpDir, 'dlc', 'official-pack', 'theme.css'), 'utf8'), ':root{--official:1}\n');
-
     const ghostRes = await executePrismDockAction(
       'dlc-install',
       { packId: 'attacker-only-pack', packMeta: { id: 'attacker-only-pack', url: evilUrl, sha256: evilSha } },
@@ -504,14 +407,14 @@ test('P0-1 (RPC): prism-dock-rpc dlc-install ignores/strips untrusted payload.pa
   }
 });
 
-test('P0-1 (CDN): isTrustedDlcUrl rejects redirect-only CDN hosts by default / allowRedirectCdn=false and allows them only at allowRedirectCdn=true', async () => {
+test('DLC CDN policy permits redirects from official sources', async () => {
   const cdnUrls = [
     'https://objects.githubusercontent.com/github-production-release-asset-1/pack.zip',
     'https://release-assets.githubusercontent.com/github-production-release-asset-2/pack.zip',
     'https://github-releases.githubusercontent.com/12345/pack.zip',
   ];
   for (const url of cdnUrls) {
-    assert.equal(isTrustedDlcUrl(url), false, `Initial URL must reject redirect-only CDN host: ${url}`);
+    assert.equal(isTrustedDlcUrl(url), false);
     assert.equal(isTrustedDlcUrl(url, { allowRedirectCdn: false }), false);
     assert.equal(isTrustedDlcUrl(url, { allowRedirectCdn: true }), true);
   }
@@ -521,10 +424,7 @@ test('P0-1 (CDN): isTrustedDlcUrl rejects redirect-only CDN hosts by default / a
 
   const tmpDir = makeTempDir('ag-prism-p01-cdn-');
   try {
-    const zipBuf = buildTestZipBuffer([
-      { name: 'manifest.json', data: JSON.stringify({ id: 'redir-pack', kind: 'theme', name: 'Redir', version: '1.0.0', minPrismVersion: '1.0.9', license: 'GPL-3.0-only' }) },
-      { name: 'theme.css', data: ':root{}\n' },
-    ]);
+    const zipBuf = themeZip({ id: 'redir-pack', kind: 'theme', name: 'Redir', version: '1.0.0', minPrismVersion: '1.0.9', license: 'GPL-3.0-only' }, ':root{}\n');
     const sha = crypto.createHash('sha256').update(zipBuf).digest('hex');
     const dnsLookup = async () => [{ address: '185.199.108.153', family: 4 }];
     const initialUrl = 'https://github.com/RMvdesi/obsidian-prism/releases/download/v1.1.0/redir-pack.zip';
@@ -551,19 +451,17 @@ test('P0-1 (CDN): isTrustedDlcUrl rejects redirect-only CDN hosts by default / a
         return { ok: false, status: 404, headers: new Headers(), arrayBuffer: async () => Buffer.alloc(0) };
       },
     });
-    assert.equal(viaRedir.ok, true);
+    assert.equal(viaRedir.ok, true, viaRedir.error);
     assert.equal(viaRedir.id, 'redir-pack');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
-test('P1-4: llm-profiles-service testProfile pins resolvedAddresses[0] without DNS re-lookup, preserves Host/SNI, and fails closed when empty', async () => {
+test('Profile probe uses the validated address and keeps Host/SNI', async () => {
   const tmpDir = makeTempDir('ag-prism-p14-pin-');
   try {
     const svc = createLlmProfilesService({ configDir: tmpDir });
-
-    // 1) 远端 HTTPS 探测：仅触发 1 次 DNS 解析并将 resolvedAddresses[0] 钉死到自定义 lookup，绝不二次 DNS
     let dnsCalls = 0;
     let capturedOpts = null;
     const pinnedRes = await svc.testProfile(
@@ -590,12 +488,11 @@ test('P1-4: llm-profiles-service testProfile pins resolvedAddresses[0] without D
     );
     assert.equal(pinnedRes.ok, true);
     assert.equal(pinnedRes.status, 200);
-    assert.equal(dnsCalls, 1, 'DNS lookup must run exactly once (no TOCTOU re-lookup)');
+    assert.equal(dnsCalls, 1);
     assert.ok(capturedOpts && typeof capturedOpts.lookup === 'function');
     assert.equal(capturedOpts.headers.Host, 'rebind.example');
     assert.equal(capturedOpts.servername, 'rebind.example');
     assert.equal(capturedOpts.agent, false);
-
     const singleLookup = await new Promise((resolve, reject) =>
       capturedOpts.lookup('rebind.example', {}, (err, addr, fam) => (err ? reject(err) : resolve({ addr, fam })))
     );
@@ -604,9 +501,7 @@ test('P1-4: llm-profiles-service testProfile pins resolvedAddresses[0] without D
       capturedOpts.lookup('rebind.example', { all: true }, (err, list) => (err ? reject(err) : resolve(list)))
     );
     assert.deepEqual(allLookup, [{ address: '93.184.216.34', family: 4 }]);
-    assert.equal(dnsCalls, 1, 'Pinned lookup callback must never re-invoke DNS');
-
-    // 2) resolvedAddresses 为空（如 skipDnsLookup: true 走真实传输）必须 fail closed
+    assert.equal(dnsCalls, 1);
     let reqCalledOnEmpty = false;
     const emptyRes = await svc.testProfile(
       { protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1' },
@@ -621,8 +516,6 @@ test('P1-4: llm-profiles-service testProfile pins resolvedAddresses[0] without D
     assert.equal(emptyRes.ok, false);
     assert.equal(emptyRes.blocked, true);
     assert.equal(reqCalledOnEmpty, false);
-
-    // 3) 真实本地 HTTP server 端到端连接验证（不传 fetchImpl / requestImpl）
     let receivedAuth = '';
     let receivedHost = '';
     const srv = http.createServer((req, res) => {
@@ -651,30 +544,27 @@ test('P1-4: llm-profiles-service testProfile pins resolvedAddresses[0] without D
   }
 });
 
-test('P1-7: inline-diff-filter & sensitive-path-rules.json consistently block .gemini/config/plugins/* sensitive assets while keeping plugin source code allowed', () => {
+test('Inline diff protects personal assets', () => {
   const rules = JSON.parse(fs.readFileSync(path.join(ROOT, 'sidecars', 'daemon', 'sensitive-path-rules.json'), 'utf8'));
   const subpathRe = new RegExp(rules.subpathPattern);
   const basenameSet = new Set(rules.basenames);
-  assert.equal(basenameSet.size, rules.basenames.length, 'sensitive-path-rules.json basenames must remain unique');
+  assert.equal(basenameSet.size, rules.basenames.length);
   assert.equal(basenameSet.has('module-memory.json'), true);
   assert.equal(basenameSet.has('project-partitions.json'), true);
 
+  const win = 'C:/Users/Administrator/.gemini/config/plugins/';
+  const linux = '/home/alice/.gemini/config/plugins/';
   const blockedPluginPaths = [
-    'C:\\Users\\Administrator\\.gemini\\config\\plugins\\obsidian-prism\\backups\\snapshots\\snap-001.json',
-    '/home/alice/.gemini/config/plugins/obsidian-prism/backups/snapshots/2026-01.json',
-    'C:\\Users\\Administrator\\.gemini\\config\\plugins\\obsidian-prism\\module-memory.json',
-    '/home/alice/.gemini/config/plugins/other-plugin/module-memory.json.',
-    'C:\\Users\\Administrator\\.gemini\\config\\plugins\\obsidian-prism\\dlc\\neon-pack\\manifest.json',
-    '/home/alice/.gemini/config/plugins/obsidian-prism/dlc/pack-a/theme.css',
-    'C:\\Users\\Administrator\\.gemini\\config\\plugins\\obsidian-prism\\wallpapers\\bg.webp',
-    '/home/alice/.gemini/config/plugins/obsidian-prism/wallpapers/custom/hero.png',
-    'C:\\Users\\Administrator\\.gemini\\config\\plugins\\obsidian-prism\\project-partitions.json',
-    '/home/alice/.gemini/config/plugins/obsidian-prism/project-partitions.json ',
-  ];
+    win + 'obsidian-prism/backups/snapshots/snap-001.json', linux + 'obsidian-prism/backups/snapshots/2026-01.json',
+    win + 'obsidian-prism/module-memory.json', linux + 'other-plugin/module-memory.json.',
+    win + 'obsidian-prism/dlc/neon-pack/manifest.json', linux + 'obsidian-prism/dlc/pack-a/theme.css',
+    win + 'obsidian-prism/wallpapers/bg.webp', linux + 'obsidian-prism/wallpapers/custom/hero.png',
+    win + 'obsidian-prism/project-partitions.json', linux + 'obsidian-prism/project-partitions.json ',
+  ].map((p) => p.startsWith(win) ? p.replaceAll('/', '\\') : p);
   for (const p of blockedPluginPaths) {
-    assert.equal(isSensitiveInlineDiffPath(p), true, `inline-diff-filter must block: ${p}`);
+    assert.equal(isSensitiveInlineDiffPath(p), true);
     const normLower = p.replace(/\\/g, '/').toLowerCase().replace(/[. ]+$/, '');
-    assert.equal(subpathRe.test(normLower), true, `sensitive-path-rules.json subpathPattern must also match: ${p}`);
+    assert.equal(subpathRe.test(normLower), true);
     if (process.platform === 'win32' ? /^[A-Za-z]:\\/.test(p) : p.startsWith('/')) {
       const r = resolveInlineDiffCandidatePath(p);
       assert.equal(r.ok, false);
@@ -682,30 +572,27 @@ test('P1-7: inline-diff-filter & sensitive-path-rules.json consistently block .g
     }
   }
 
-  const allowedPluginPaths = [
-    'C:\\Users\\Administrator\\.gemini\\config\\plugins\\obsidian-prism\\ui-runtime.js',
-    '/home/alice/.gemini/config/plugins/obsidian-prism/src/daemon/dlc-manager-service.mjs',
-  ];
-  for (const p of allowedPluginPaths) assert.equal(isSensitiveInlineDiffPath(p), false, `Must stay allowed: ${p}`);
-
-  // Item #1: trailing dot/space segment normalization bypasses must be 100% blocked
-  for (const p of [
-    'C:\\Users\\Administrator\\.gemini. \\config\\plugins\\obsidian-prism\\dlc\\foo.json',
-    '/home/alice/.gemini. /config/plugins/obsidian-prism/dlc/foo.json',
-    'C:\\Users\\Administrator\\.gemini\\config. \\plugins\\obsidian-prism\\dlc\\foo.json',
-    'C:\\Users\\Administrator\\.gemini\\config\\plugins. \\obsidian-prism\\dlc\\foo.json',
-    'C:\\Users\\Administrator\\.gemini. \\config\\plugins\\obsidian-prism\\ui-runtime.js',
-    'C:\\Users\\Administrator\\.gemini\\config. \\plugins\\obsidian-prism\\ui-runtime.js',
-    'C:\\Users\\Administrator\\.gemini\\config\\plugins. \\obsidian-prism\\ui-runtime.js',
-    'C:\\Windows. \\System32\\config\\sam', '/etc. /shadow', 'C:\\Users\\Administrator\\.ssh. \\custom_file',
-  ]) assert.equal(isSensitiveInlineDiffPath(p), true, `Bypass must be blocked: ${p}`);
+  assert.equal(isSensitiveInlineDiffPath((win + 'obsidian-prism/ui-runtime.js').replaceAll('/', '\\')), false);
+  assert.equal(isSensitiveInlineDiffPath(linux + 'obsidian-prism/src/daemon/dlc-manager-service.mjs'), false);
+  for (const prefix of ['.gemini. /config/plugins/', '.gemini/config. /plugins/', '.gemini/config/plugins. /']) {
+    for (const suffix of ['dlc/foo.json', 'ui-runtime.js']) {
+      const p = ('C:/Users/Administrator/' + prefix + 'obsidian-prism/' + suffix).replaceAll('/', '\\');
+      assert.equal(isSensitiveInlineDiffPath(p), true, p);
+    }
+  }
+  for (const p of ['/home/alice/.gemini. /config/plugins/obsidian-prism/dlc/foo.json', '/etc. /shadow',
+    'C:/Windows. /System32/config/sam', 'C:/Users/Administrator/.ssh. /custom_file']) {
+    assert.equal(isSensitiveInlineDiffPath(p.startsWith('C:') ? p.replaceAll('/', '\\') : p), true, p);
+  }
 });
 
-test('Stage 4 #5 & #6: studioToken passes media thumb auth, and enabled:false->true mounts live without reload', async () => {
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16, 0x33)]);
+
+test('Wallpaper thumbnail auth and runtime mounting', async () => {
   const tmpDir = makeTempDir('ag-prism-s4-wp-');
   const wpRoot = path.join(tmpDir, '431960'), itemDir = path.join(wpRoot, '556677');
   fs.mkdirSync(itemDir, { recursive: true });
-  const pngBuf = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16, 0x33)]);
+  const pngBuf = PNG;
   fs.writeFileSync(path.join(itemDir, 'project.json'), JSON.stringify({ title: 'S4 Thumb', type: 'scene', preview: 'preview.png' }));
   fs.writeFileSync(path.join(itemDir, 'preview.png'), pngBuf);
   const svc = createWallpaperService({ configPath: path.join(tmpDir, 'obsidian-prism-wallpaper.json') });
@@ -780,4 +667,118 @@ test('Stage 4 #5 & #6: studioToken passes media thumb auth, and enabled:false->t
     await svc.dispose();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+function tempDir(t) {
+  const dir = makeTempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('Dock lifecycle wakes an installed DLC, restores a module, and persists width', async (t) => {
+  const baseDir = tempDir(t);
+  const pack = { id: 'periodic-keyboard-3d', installed: true, kind: 'engine', sizeBytes: 21 };
+  const ctx = { baseDir, dlcManagerService: { discoverDlcPacks: () => ({ installed: [pack] }) } };
+  const call = (action, payload) => executePrismDockAction(action, payload, ctx);
+  const picker = async () => (await call('modules-catalog')).modules.find(({ id }) => id === 'periodicModelPicker');
+  const initial = await picker();
+  assert.equal(initial.group, 'embedded');
+  assert.equal(initial.attachedDlcs[0].installed, true);
+  const disabled = await call('module-disable', { id: initial.id });
+  assert.equal((await picker()).runtimeBytesLabel, '0 B');
+  assert.equal((await picker()).attachedDlcs[0].sleeping, true);
+  const wake = await call('dlc-set-enabled', { id: pack.id, enabled: true });
+  assert.equal(wake.autoEnabledParent, initial.id);
+  assert.equal(wake.config.periodicModelPicker, 'keyboard3d');
+  assert.equal((await picker()).attachedDlcs[0].enabled, true);
+  const second = await call('module-disable', { id: initial.id });
+  assert.equal((await call('module-undo', { undoToken: second.undoToken })).config.periodicModelPicker, 'keyboard3d');
+  assert.equal((await call('module-undo', { undoToken: disabled.undoToken })).ok, false);
+  assert.equal((await call('dock-set-width', { widthPx: 600 })).dockWidthPx, 560);
+  assert.equal((await call('get-state')).config.features.dockWidthPx, 560);
+});
+
+test('Dock pulls normalized models, rebinds by last use, and undoes AI fallback', async (t) => {
+  const baseDir = tempDir(t);
+  const file = path.join(baseDir, 'config.json');
+  fs.writeFileSync(file, JSON.stringify({ thoughtTranslate: 'ai' }));
+  const key = 'key-for-model-list-only';
+  const service = createLlmProfilesService({ configDir: baseDir, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    fetchImpl: async (url, init) => {
+      assert.equal(String(url), 'https://api.example.com/v1/models');
+      assert.equal(init.headers.Authorization, 'Bearer ' + key);
+      return { ok: true, status: 200, text: async () => '{"data":[{"id":"b"},{"id":"a"},{"id":"b"}]}' };
+    },
+  });
+  const call = (action, payload) => executePrismDockAction(action, payload, { baseDir, llmProfilesService: service });
+  for (const id of ['first', 'backup', 'latest']) {
+    const saved = await call('llm-validate-and-save', { skipProbe: true, profile: { id, name: ' Test ', baseUrl: ' api.example.com/v1 ', apiKey: key + '\u200b ', model: ' a ' } });
+    assert.equal(saved.profile.name, 'Test');
+    assert.equal(JSON.stringify(saved).includes(key), false);
+  }
+  const draft = { profileId: 'first', apiKey: '****' };
+  assert.deepEqual((await call('llm-fetch-models', draft)).models, ['a', 'b']);
+  await call('llm-save-bindings', { suggester: { enabled: true, profileId: 'backup' } });
+  await call('llm-save-bindings', { thought: { mode: 'llm', profileId: 'first' }, suggester: { enabled: true, profileId: 'first' } });
+  const deleted = await call('llm-delete-profile', { id: 'first' });
+  assert.equal(deleted.fallbackSummary.rebound.thought, 'backup');
+  await call('llm-disable-profile', { id: 'latest' });
+  const disabled = await call('llm-disable-profile', { id: 'backup' });
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).thoughtTranslate, 'machine');
+  assert.equal(disabled.bindings.suggester.status, 'PAUSED_NEEDS_PROFILE');
+  const restored = await call('llm-undo-delete', { undoToken: disabled.undoToken });
+  assert.equal(restored.bindings.thought.profileId, 'backup');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).thoughtTranslate, 'ai');
+});
+
+test('Wallpaper persists and resets light optics independently, and restores recent media', async (t) => {
+  const baseDir = tempDir(t);
+  const mediaPath = path.join(baseDir, 'photo.png');
+  fs.writeFileSync(mediaPath, PNG);
+  const opts = { configPath: path.join(baseDir, 'wallpaper.json') };
+  const svc = createWallpaperService(opts);
+  t.after(() => svc.dispose());
+  const light = { slotKey: 'light' };
+  const initial = (await svc.handleRpc('get-state', light)).config;
+  const dark = (await svc.handleRpc('get-config')).config;
+  const saved = await svc.handleRpc('save-config', { ...light, mediaPath, opacity: 0.48, blurPx: 9, syncLightDarkSlot: false });
+  assert.equal(saved.config.slots.light.exposure, 0.48);
+  const reopened = createWallpaperService(opts);
+  t.after(() => reopened.dispose());
+  const implicit = await reopened.handleRpc('get-state', { hostTheme: 'light' });
+  assert.equal(implicit.config.activeSlotKey, 'light');
+  assert.equal(implicit.config.blurPx, 9);
+  const reset = await reopened.handleRpc('reset-optics-field', { ...light, field: 'wp.opacity' });
+  assert.equal(reset.config.opacity, initial.opacity);
+  assert.equal(reset.config.blurPx, 9);
+  assert.equal((await reopened.handleRpc('get-config')).config.opacity, dark.opacity);
+  const id = saved.config.library.recent[0].id;
+  const removed = await reopened.handleRpc('remove-recent', { id });
+  assert.equal(removed.recent.length, 0);
+  assert.equal((await reopened.handleRpc('restore-recent', removed)).recent[0].id, id);
+});
+
+test('Dock localizes three-part failures and snapshots preferences without reading personal assets', async (t) => {
+  const baseDir = tempDir(t);
+  const assets = ['llm-profiles.json', 'obsidian-prism-wallpaper.json', 'backups/snapshots/module-memory.json', 'sidecar_data/obsidian-prism/dlc/pack/manifest.json'];
+  for (const asset of assets) {
+    fs.mkdirSync(path.dirname(path.join(baseDir, asset)), { recursive: true });
+    fs.writeFileSync(path.join(baseDir, asset), 'personal asset');
+  }
+  const ctx = { baseDir, readConfig: () => ({ palette: 'warm', apiKey: 'protected-secret' }) };
+  for (const locale of CANONICAL_9_LOCALES) {
+    const human = formatDockHumanError('unknown_error', { status: 401 }, locale);
+    assert.equal(human.actionId, 'review-key');
+    assert.equal(human.message, [human.what, human.why, human.action].join(' '));
+    if (NON_CJK_LOCALES.includes(locale)) assert.equal(CJK_RE.test(human.message), false);
+    const result = await executePrismDockAction('host-bridge-open-settings', { locale }, {
+      ...ctx, evaluateInHost: () => { throw new TypeError('private exception'); },
+    });
+    assert.deepEqual(result.humanError, formatDockHumanError('host_bridge_unavailable', {}, locale));
+    assert.equal(JSON.stringify(result).includes('private exception'), false);
+  }
+  const result = await executePrismDockAction('config-reset', {}, ctx);
+  assert.equal(result.config.palette, 'obsidian');
+  assert.equal(fs.readFileSync(path.join(baseDir, 'backups', 'snapshots', result.snapshotId + '.json'), 'utf8').includes('protected-secret'), false);
+  for (const asset of assets) assert.equal(fs.readFileSync(path.join(baseDir, asset), 'utf8'), 'personal asset');
 });

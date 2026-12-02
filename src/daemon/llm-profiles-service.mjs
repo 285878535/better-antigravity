@@ -11,10 +11,17 @@ import { performance } from 'node:perf_hooks';
 import {
   assertNoSymlink,
   atomicWriteFileExclusiveSync,
+  BLOCKED_AI_PORTS,
+  isBlockedSsrfHost,
   isExplicitLoopbackHost,
+  isPrivateOrReservedIp,
   verifyOutboundUrlSafety,
 } from '../security/net-guard.mjs';
 import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
+import {
+  changeProfileAvailability, cleanProfileInput, fetchModels, PAUSED_NEEDS_PROFILE,
+  requestModelsViaProxy, undoDeleteProfile, validateAndSaveProfile,
+} from './llm-profiles-ops.mjs';
 
 export const DEFAULT_LLM_PROFILES_FILENAME = 'llm-profiles.json';
 export const LEGACY_THOUGHT_FILENAME = 'obsidian-prism-thought.json';
@@ -56,14 +63,14 @@ export function maskApiKey(rawKey) {
 
 function isMaskedOrEmptyApiKey(rawVal, existingSecret = '') {
   if (rawVal === undefined || rawVal === null) return true;
-  const s = String(rawVal).trim();
+  const s = cleanProfileInput(rawVal);
   return !s || s.includes('****') || Boolean(existingSecret && s === maskApiKey(existingSecret));
 }
 
 function resolveEffectiveApiKey(draft, existing = null) {
   if (draft.clearApiKey === true) return '';
-  if (existing) return isMaskedOrEmptyApiKey(draft.apiKey, existing.apiKey) ? existing.apiKey : String(draft.apiKey).trim();
-  return isMaskedOrEmptyApiKey(draft.apiKey) ? '' : String(draft.apiKey).trim();
+  const key = isMaskedOrEmptyApiKey(draft.apiKey, existing?.apiKey) ? existing?.apiKey : draft.apiKey;
+  return cleanProfileInput(key);
 }
 
 /** 结合已知明文 API Key 与全局正则规则彻底脱敏，防止自定义格式密钥泄漏。 */
@@ -98,10 +105,34 @@ function sanitizeProfileId(rawId, fallback = '') {
 }
 
 function normalizeBaseUrl(rawUrl) {
-  const s = String(rawUrl || '').trim();
+  let s = cleanProfileInput(rawUrl);
   if (!s) return '';
   if (CTRL_CHAR_RE.test(s)) throw new Error('Base URL must not contain control characters or newlines');
-  return s.replace(/\/+$/, '').slice(0, 512);
+  if (!/^[a-z][a-z\d+.-]*:\/\//i.test(s)) {
+    const local = /^(localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)/i.test(s);
+    s = (local ? 'http://' : 'https://') + s;
+  }
+  return s.replace(/\/+$/, '');
+}
+
+function parseProfileEndpoint(text) {
+  if (!text || CTRL_CHAR_RE.test(text) || text.length > 1024) throw new Error('Invalid endpoint URL');
+  const parsed = new URL(text);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('Unsupported endpoint protocol');
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) throw new Error('Endpoint URL must not embed credentials, a query or a fragment');
+  if (parsed.protocol === 'http:' && !isExplicitLoopbackHost(parsed.hostname)) {
+    throw new Error('Remote endpoints must use HTTPS (plain HTTP is only allowed for 127.0.0.1 / localhost)');
+  }
+  return parsed;
+}
+
+function assertStaticProfileSafety(url) {
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
+  if (BLOCKED_AI_PORTS.has(port) || isBlockedSsrfHost(hostname)
+    || (!isExplicitLoopbackHost(hostname) && net.isIP(hostname) && isPrivateOrReservedIp(hostname))) {
+    throw new Error('Blocked endpoint (SSRF protection)');
+  }
 }
 
 function normalizeProfileRecord(raw, index = 0, fallbackUseProxy = true) {
@@ -109,13 +140,16 @@ function normalizeProfileRecord(raw, index = 0, fallbackUseProxy = true) {
   const baseUrl = normalizeBaseUrl(src.baseUrl);
   return {
     id: sanitizeProfileId(src.id, `prof_${index + 1}`),
-    name: String(src.name || `Profile ${index + 1}`).trim().slice(0, 64) || `Profile ${index + 1}`,
+    name: cleanProfileInput(src.name).slice(0, 64) || `Profile ${index + 1}`,
     protocol: inferProtocol(src.protocol, baseUrl),
     baseUrl,
-    apiKey: typeof src.apiKey === 'string' ? src.apiKey.trim() : '',
-    defaultModel: String(src.defaultModel ?? src.model ?? '').trim().slice(0, 140),
+    apiKey: typeof src.apiKey === 'string' ? cleanProfileInput(src.apiKey) : '',
+    defaultModel: cleanProfileInput(src.defaultModel ?? src.model).slice(0, 140),
     timeoutMs: clampTimeoutMs(src.timeoutMs, DEFAULT_TIMEOUT_MS),
     useProxy: typeof src.useProxy === 'boolean' ? src.useProxy : Boolean(fallbackUseProxy),
+    enabled: src.enabled !== false,
+    lastUsedAt: Number(src.lastUsedAt) || 0,
+    updatedAt: Number(src.updatedAt) || 0,
   };
 }
 
@@ -123,10 +157,12 @@ function normalizeToggleBinding(raw, validIds) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const pid = typeof src.profileId === 'string' ? src.profileId.trim() : '';
   const validPid = pid && validIds.has(pid) ? pid : '';
+  const paused = !validPid && src.status === PAUSED_NEEDS_PROFILE;
   return {
-    enabled: Boolean(src.enabled) && Boolean(validPid),
+    enabled: Boolean(src.enabled) && Boolean(validPid || paused),
     profileId: validPid,
     modelOverride: validPid && typeof src.modelOverride === 'string' ? src.modelOverride.trim().slice(0, 140) : '',
+    ...(paused ? { status: PAUSED_NEEDS_PROFILE } : {}),
   };
 }
 
@@ -163,7 +199,7 @@ function normalizeStore(raw) {
       if (profiles.length >= MAX_PROFILES) break;
     } catch {}
   }
-  return { version: 1, profiles, bindings: normalizeBindings(src.bindings, seen) };
+  return { version: 1, profiles, bindings: normalizeBindings(src.bindings, new Set(profiles.filter((p) => p.enabled).map((p) => p.id))) };
 }
 
 /**
@@ -194,7 +230,7 @@ export async function validateOutboundProfileUrl(rawUrl, opts = {}) {
 }
 
 /** 将已校验的 resolvedAddresses[0] 钉死在真实 TCP/TLS 连接中，防 DNS Rebinding TOCTOU，同时保留原始 Host 与 TLS SNI。 */
-function pinnedProbeRequest(probeUrl, headers, pinnedIp, family, { timeoutMs, signal, requestImpl } = {}) {
+function pinnedProbeRequest(probeUrl, headers, pinnedIp, family, { timeoutMs, signal, requestImpl, maxResponseBytes } = {}) {
   return new Promise((resolve, reject) => {
     const parsed = new URL(probeUrl);
     const isHttps = parsed.protocol === 'https:';
@@ -260,13 +296,14 @@ function pinnedProbeRequest(probeUrl, headers, pinnedIp, family, { timeoutMs, si
       req = reqFn(reqOptions, (res) => {
         const status = Number(res?.statusCode || 0);
         const ok = status >= 200 && status < 300;
-        if (ok || (status >= 300 && status < 400)) {
+        if ((ok && !maxResponseBytes) || (status >= 300 && status < 400)) {
           try { res.resume?.(); res.destroy?.(); } catch {}
           finishResolve({ ok, status, text: async () => '' });
           return;
         }
         const chunks = [];
         let total = 0;
+        const bodyLimit = ok ? maxResponseBytes : MAX_PROBE_RESPONSE_BYTES;
         const doneBody = () => {
           const textStr = Buffer.concat(chunks, total).toString('utf8');
           finishResolve({ ok, status, text: async () => textStr });
@@ -274,19 +311,24 @@ function pinnedProbeRequest(probeUrl, headers, pinnedIp, family, { timeoutMs, si
         res.on('data', (chunk) => {
           if (settled) return;
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-          const rem = MAX_PROBE_RESPONSE_BYTES - total;
+          const rem = bodyLimit - total;
+          if (ok && buf.byteLength > rem) {
+            finishReject(new Error('Model response exceeds size limit'));
+            res.destroy?.();
+            return;
+          }
           if (rem > 0) {
             const slice = buf.byteLength > rem ? buf.subarray(0, rem) : buf;
             chunks.push(slice);
             total += slice.byteLength;
           }
-          if (total >= MAX_PROBE_RESPONSE_BYTES) {
+          if (!ok && total >= bodyLimit) {
             try { res.destroy?.(); } catch {}
             doneBody();
           }
         });
         res.on('end', doneBody);
-        res.on('close', doneBody);
+        res.on('close', () => { if (ok && !res.complete) finishReject(new Error('Incomplete model response')); else doneBody(); });
         res.on('error', (err) => {
           if (total > 0) doneBody();
           else finishReject(err);
@@ -372,6 +414,7 @@ export class LlmProfilesService {
     this._dnsLookup = typeof opts.dnsLookup === 'function' ? opts.dnsLookup : null;
     this._logger = typeof opts.logger === 'function' ? opts.logger : null;
     this._store = null;
+    this._profileUndo = new Map();
   }
 
   _collectAllSecrets(extra = '') {
@@ -462,6 +505,7 @@ export class LlmProfilesService {
       id: p.id, name: p.name, protocol: p.protocol, baseUrl: p.baseUrl,
       apiKey: maskApiKey(p.apiKey), hasApiKey: Boolean(p.apiKey),
       defaultModel: p.defaultModel, timeoutMs: p.timeoutMs, useProxy: Boolean(p.useProxy),
+      enabled: p.enabled !== false, lastUsedAt: p.lastUsedAt, updatedAt: p.updatedAt,
       usedBy: BINDING_KEYS.filter((k) => bindings[k] && bindings[k].profileId === p.id),
     };
   }
@@ -481,36 +525,49 @@ export class LlmProfilesService {
     const store = this.loadStore();
     const binding = store.bindings[bindingKey];
     const profile = binding?.profileId ? store.profiles.find((p) => p.id === binding.profileId) : null;
-    return profile ? { binding: { ...binding }, profile: { ...profile }, effectiveModel: binding.modelOverride || profile.defaultModel } : null;
+    return profile && profile.enabled !== false ? { binding: { ...binding }, profile: { ...profile }, effectiveModel: binding.modelOverride || profile.defaultModel } : null;
   }
 
-  saveProfile(draft) {
-    if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return { ok: false, error: 'Profile draft must be an object' };
+  _prepareProfile(draft) {
+    if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return { ok: false, code: 'invalid_url', error: 'Profile draft must be an object' };
     const store = this.loadStore();
-    const rawId = typeof draft.id === 'string' ? draft.id.trim() : '';
+    const rawId = cleanProfileInput(draft.id ?? draft.profileId);
     const existingIdx = rawId ? store.profiles.findIndex((p) => p.id === rawId) : -1;
     const existing = existingIdx >= 0 ? store.profiles[existingIdx] : null;
     if (!existing && store.profiles.length >= MAX_PROFILES) return { ok: false, error: `Maximum profile limit (${MAX_PROFILES}) reached` };
-    if (draft.protocol !== undefined && !VALID_PROTOCOLS.includes(String(draft.protocol).trim().toLowerCase())) {
-      return { ok: false, error: `Unsupported protocol: ${String(draft.protocol)}` };
+    const protocol = draft.protocol ?? (draft.provider === 'openai' ? 'openai-compat' : draft.provider);
+    if (protocol !== undefined && !VALID_PROTOCOLS.includes(cleanProfileInput(protocol).toLowerCase())) {
+      return { ok: false, code: 'invalid_url', error: 'Unsupported protocol' };
     }
 
     let nextBaseUrl;
-    try { nextBaseUrl = draft.baseUrl !== undefined ? normalizeBaseUrl(draft.baseUrl) : existing ? existing.baseUrl : ''; }
-    catch (err) { return { ok: false, error: err.message }; }
+    try {
+      nextBaseUrl = draft.baseUrl !== undefined ? normalizeBaseUrl(draft.baseUrl) : existing?.baseUrl || '';
+      if (nextBaseUrl) assertStaticProfileSafety(parseProfileEndpoint(nextBaseUrl));
+    } catch (err) {
+      const code = err.message.includes('SSRF protection') ? 'ssrf_blocked' : 'invalid_url';
+      return { ok: false, code, error: 'Invalid or unsupported endpoint URL' };
+    }
 
     const rawModel = draft.defaultModel !== undefined ? draft.defaultModel : draft.model;
     const nextRecord = {
       id: existing ? existing.id : sanitizeProfileId(rawId),
-      name: draft.name !== undefined ? String(draft.name).trim().slice(0, 64) || (existing ? existing.name : 'Profile') : existing ? existing.name : `Profile ${store.profiles.length + 1}`,
-      protocol: draft.protocol !== undefined ? inferProtocol(draft.protocol, nextBaseUrl) : existing ? existing.protocol : inferProtocol('', nextBaseUrl),
+      name: cleanProfileInput(draft.name ?? existing?.name).slice(0, 64) || `Profile ${store.profiles.length + 1}`,
+      protocol: inferProtocol(protocol ?? existing?.protocol, nextBaseUrl),
       baseUrl: nextBaseUrl,
       apiKey: resolveEffectiveApiKey(draft, existing),
-      defaultModel: rawModel !== undefined ? String(rawModel).trim().slice(0, 140) : existing ? existing.defaultModel : '',
+      defaultModel: cleanProfileInput(rawModel ?? existing?.defaultModel).slice(0, 140),
       timeoutMs: draft.timeoutMs !== undefined ? clampTimeoutMs(draft.timeoutMs, DEFAULT_TIMEOUT_MS) : existing ? existing.timeoutMs : DEFAULT_TIMEOUT_MS,
       useProxy: typeof draft.useProxy === 'boolean' ? draft.useProxy : existing ? existing.useProxy : true,
+      enabled: existing?.enabled !== false,
+      lastUsedAt: Date.now(),
+      updatedAt: Date.now(),
     };
+    return { ok: true, record: nextRecord, previous: existing, existingIdx, store };
+  }
 
+  _insertPreparedProfile(candidate) {
+    const { record: nextRecord, existingIdx, store } = candidate;
     const nextProfiles = [...store.profiles];
     if (existingIdx >= 0) nextProfiles[existingIdx] = nextRecord;
     else nextProfiles.push(nextRecord);
@@ -519,36 +576,24 @@ export class LlmProfilesService {
     return { ok: true, profile: this._sanitizeProfile(nextRecord, nextStore.bindings), state: this.getSanitizedState() };
   }
 
-  deleteProfile(profileId) {
-    const id = String(profileId || '').trim();
-    const store = this.loadStore();
-    if (!store.profiles.some((p) => p.id === id)) return { ok: false, error: 'Profile not found', pausedBindings: [] };
-
-    const nextProfiles = store.profiles.filter((p) => p.id !== id);
-    const nextBindings = cloneBindings(store.bindings);
-    const pausedBindings = [];
-    for (const key of BINDING_KEYS) {
-      const binding = nextBindings[key];
-      if (binding.profileId !== id) continue;
-      if (key === 'thought' && binding.mode === 'llm') {
-        binding.mode = 'off';
-        pausedBindings.push('thought');
-      } else if (key !== 'thought' && binding.enabled) {
-        binding.enabled = false;
-        pausedBindings.push(key);
-      }
-      binding.profileId = '';
-      binding.modelOverride = '';
-    }
-    this._persist({ version: 1, profiles: nextProfiles, bindings: nextBindings });
-    return { ok: true, deletedId: id, pausedBindings, state: this.getSanitizedState() };
+  saveProfile(draft) {
+    const candidate = this._prepareProfile(draft);
+    return candidate.ok ? this._insertPreparedProfile(candidate) : candidate;
   }
+
+  deleteProfile(id, opts) { return changeProfileAvailability(this, id, 'delete', opts); }
+  disableProfile(id, opts) { return changeProfileAvailability(this, id, 'disable', opts); }
+  setProfileEnabled(id, enabled, opts) { return changeProfileAvailability(this, id, enabled ? 'enable' : 'disable', opts); }
+  undoDeleteProfile(token, opts) { return undoDeleteProfile(this, token, opts); }
+  fetchModels(draftOrId, opts) { return fetchModels(this, draftOrId, opts); }
+  validateAndSaveProfile(draft, opts) { return validateAndSaveProfile(this, draft, opts); }
 
   saveBindings(patch) {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return { ok: false, error: 'Bindings patch must be an object' };
     const store = this.loadStore();
-    const validIds = new Set(store.profiles.map((p) => p.id));
+    const validIds = new Set(store.profiles.filter((p) => p.enabled !== false).map((p) => p.id));
     const nextBindings = cloneBindings(store.bindings);
+    const usedIds = new Set();
 
     for (const key of BINDING_KEYS) {
       if (!Object.prototype.hasOwnProperty.call(patch, key)) continue;
@@ -558,6 +603,7 @@ export class LlmProfilesService {
         const pid = String(part.profileId || '').trim();
         if (pid && !validIds.has(pid)) return { ok: false, error: `Referenced profile not found for ${key}: ${pid}` };
         nextBindings[key].profileId = pid;
+        if (pid) usedIds.add(pid);
       }
       if (part.modelOverride !== undefined) nextBindings[key].modelOverride = String(part.modelOverride || '').trim().slice(0, 140);
       if (key === 'thought') {
@@ -568,11 +614,15 @@ export class LlmProfilesService {
         if (nextBindings.thought.mode === 'llm' && !nextBindings.thought.profileId) return { ok: false, error: 'Thought LLM mode requires a valid profileId' };
       } else {
         if (part.enabled !== undefined) nextBindings[key].enabled = Boolean(part.enabled);
-        if (nextBindings[key].enabled && !nextBindings[key].profileId) return { ok: false, error: `Enabling ${key} requires a valid profileId` };
+        if (nextBindings[key].profileId || part.enabled === false) delete nextBindings[key].status;
+        if (nextBindings[key].enabled && !nextBindings[key].profileId && nextBindings[key].status !== PAUSED_NEEDS_PROFILE) {
+          return { ok: false, error: `Enabling ${key} requires a valid profileId` };
+        }
       }
     }
 
-    this._persist({ version: 1, profiles: [...store.profiles], bindings: nextBindings });
+    const profiles = store.profiles.map((p) => usedIds.has(p.id) ? { ...p, lastUsedAt: Date.now() } : p);
+    this._persist({ version: 1, profiles, bindings: nextBindings });
     return { ok: true, bindings: cloneBindings(nextBindings), state: this.getSanitizedState() };
   }
 
@@ -584,40 +634,48 @@ export class LlmProfilesService {
       return { ...p, apiKey: '' };
     });
     this._persist({ version: 1, profiles: nextProfiles, bindings: cloneBindings(store.bindings) });
+    this._profileUndo.clear();
     return { ok: true, clearedCount, state: this.getSanitizedState() };
   }
 
   _resolveTestTarget(profileIdOrDraft, store) {
     if (typeof profileIdOrDraft === 'string') {
       const hit = store.profiles.find((p) => p.id === profileIdOrDraft.trim());
-      return hit ? { target: hit } : { error: 'Profile not found' };
+      return hit ? { target: hit } : { code: 'profile_not_found', error: 'Profile not found' };
     }
     if (!profileIdOrDraft || typeof profileIdOrDraft !== 'object' || Array.isArray(profileIdOrDraft)) {
       return { error: 'Profile ID or draft is required' };
     }
-    const existing = profileIdOrDraft.id ? store.profiles.find((p) => p.id === String(profileIdOrDraft.id).trim()) : null;
+    const lookupId = cleanProfileInput(profileIdOrDraft.profileId ?? profileIdOrDraft.id);
+    const existing = lookupId ? store.profiles.find((p) => p.id === lookupId) : null;
+    if (profileIdOrDraft.profileId && !existing) return { code: 'profile_not_found', error: 'Profile not found' };
     return {
       target: {
         id: existing ? existing.id : String(profileIdOrDraft.id || 'draft'),
-        protocol: inferProtocol(profileIdOrDraft.protocol ?? existing?.protocol, profileIdOrDraft.baseUrl ?? existing?.baseUrl),
-        baseUrl: String(profileIdOrDraft.baseUrl ?? existing?.baseUrl ?? '').trim(),
+        protocol: inferProtocol(profileIdOrDraft.protocol ?? profileIdOrDraft.provider ?? existing?.protocol, profileIdOrDraft.baseUrl ?? existing?.baseUrl),
+        baseUrl: cleanProfileInput(profileIdOrDraft.baseUrl ?? existing?.baseUrl),
         apiKey: resolveEffectiveApiKey(profileIdOrDraft, existing),
         timeoutMs: clampTimeoutMs(profileIdOrDraft.timeoutMs ?? existing?.timeoutMs, DEFAULT_TIMEOUT_MS),
+        useProxy: profileIdOrDraft.useProxy ?? existing?.useProxy ?? true,
       },
     };
   }
 
   async testProfile(profileIdOrDraft, opts = {}) {
     const resolved = this._resolveTestTarget(profileIdOrDraft, this.loadStore());
-    if (resolved.error) return { ok: false, error: resolved.error, latencyMs: 0 };
+    if (resolved.error) return { ok: false, code: resolved.code, error: resolved.error, latencyMs: 0 };
     const { target } = resolved;
     const secrets = this._collectAllSecrets(target.apiKey);
-    if (!target.baseUrl) return { ok: false, error: 'Base URL is required', latencyMs: 0 };
+    if (!target.baseUrl) return { ok: false, code: 'invalid_url', error: 'Base URL is required', latencyMs: 0 };
 
     let probe;
     let safety;
+    try { parseProfileEndpoint(normalizeBaseUrl(target.baseUrl)); probe = buildProbeRequest(target); }
+    catch (err) {
+      const error = redactProfileSecrets(err?.message || String(err), secrets);
+      return { ok: false, code: 'invalid_url', blocked: true, error, latencyMs: 0 };
+    }
     try {
-      probe = buildProbeRequest(target);
       safety = await validateOutboundProfileUrl(probe.url, {
         dnsLookup: opts.dnsLookup || this._dnsLookup || undefined,
         skipDnsLookup: Boolean(opts.skipDnsLookup),
@@ -626,7 +684,8 @@ export class LlmProfilesService {
     } catch (err) {
       const safeErr = redactProfileSecrets(err?.message || String(err), secrets);
       this._logError('test-blocked', safeErr, target.apiKey);
-      return { ok: false, blocked: true, error: safeErr, latencyMs: 0 };
+      const code = /blocked|SSRF/i.test(safeErr) ? 'ssrf_blocked' : 'network_unreachable';
+      return { ok: false, code, blocked: true, error: safeErr, latencyMs: 0 };
     }
 
     const customFetch = typeof opts.fetchImpl === 'function' ? opts.fetchImpl : this._fetchImpl;
@@ -651,12 +710,16 @@ export class LlmProfilesService {
     const startedAt = performance.now();
 
     try {
+      const init = { method: 'GET', headers: probe.headers, redirect: 'manual', signal: controller.signal };
+      const proxyResponse = !customFetch && !opts.requestImpl && target.useProxy &&
+        await requestModelsViaProxy(probe.url, init, pinnedIp);
       const res = customFetch
-        ? await customFetch(probe.url, { method: 'GET', headers: probe.headers, redirect: 'manual', signal: controller.signal })
-        : await pinnedProbeRequest(probe.url, probe.headers, pinnedIp, pinnedFamily, {
+        ? await customFetch(probe.url, init)
+        : proxyResponse || await pinnedProbeRequest(probe.url, probe.headers, pinnedIp, pinnedFamily, {
             timeoutMs,
             signal: controller.signal,
             requestImpl: opts.requestImpl,
+            maxResponseBytes: opts.maxResponseBytes,
           });
       const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
       if (res.status >= 300 && res.status < 400) {
@@ -671,12 +734,15 @@ export class LlmProfilesService {
         this._logError('test-http', safeErr, target.apiKey);
         return { ok: false, status: res.status, latencyMs, error: safeErr };
       }
-      return { ok: true, status: res.status, latencyMs, protocol: probe.protocol, endpoint: sanitizeSecretText(probe.url) };
+      const models = opts.readModels ? (await opts.readModels(res)).filter((model) =>
+        !secrets.some((secret) => secret && model.includes(secret))) : undefined;
+      return { ok: true, status: res.status, latencyMs, protocol: probe.protocol,
+        endpoint: redactProfileSecrets(probe.url, secrets), ...(models ? { models } : {}) };
     } catch (err) {
       const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
       const safeErr = redactProfileSecrets(err?.message || String(err), secrets);
       this._logError('test-fetch', safeErr, target.apiKey);
-      return { ok: false, latencyMs, error: safeErr };
+      return { ok: false, code: controller.signal.aborted ? 'network_unreachable' : err?.code === 'proxy_error' ? 'proxy_error' : 'network_unreachable', latencyMs, error: safeErr };
     } finally {
       clearTimeout(timer);
     }

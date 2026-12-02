@@ -172,6 +172,7 @@ test('DLC_MANIFEST_URL constant & getThemeManifest builtin classic + installed t
         cornerStyle: false,
         logoInk: true,
       },
+      integrity: { algorithm: 'sha256', files: { 'theme.css': makeSha256(Buffer.from(':root { --ag-prism-aurora: 1; }\n')) } },
     };
     const zipBuf = buildTestZip([
       { name: 'manifest.json', data: JSON.stringify(themeManifest) },
@@ -239,24 +240,28 @@ test('Pure Node ZIP parser blocks Zip-Slip, symlink entries, 64 MiB limit, and e
     ]);
     const r = parseSafeZipBuffer(badZip);
     assert.equal(r.ok, false, `Extension ${ext} must be blocked`);
-    assert.equal(r.error, 'blocked_file_extension');
+    assert.equal(r.error, 'dlc_disallowed_extension');
   }
 
   // 5) RMvdesi/prism-periodic-console GPL-3.0 声明规范校验
   const gplOk = validateDlcPackManifest({
     id: 'periodic-console-3d',
+    kind: 'ui-addon',
     version: '1.0.0',
     minPrismVersion: '1.0.9',
     license: 'GPL-3.0-only',
     upstream: 'RMvdesi/prism-periodic-console',
+    integrity: { algorithm: 'sha256', files: { 'license.txt': makeSha256(Buffer.from('GPL-3.0-only')) } },
   });
   assert.equal(gplOk.ok, true);
   const gplBad = validateDlcPackManifest({
     id: 'periodic-console-3d',
+    kind: 'ui-addon',
     version: '1.0.0',
     minPrismVersion: '1.0.9',
     license: 'Proprietary',
     upstream: 'RMvdesi/prism-periodic-console',
+    integrity: { algorithm: 'sha256', files: { 'license.txt': makeSha256(Buffer.from('license')) } },
   });
   assert.equal(gplBad.ok, false);
   assert.equal(gplBad.error, 'gpl3_license_required');
@@ -273,6 +278,7 @@ test('installRemotePack enforces HTTPS + SHA-256 verification (0 disk write on m
       minPrismVersion: '1.0.9',
       license: 'GPL-3.0-only',
       capabilities: { palette: true, lightPreset: true, darkAura: true, accentTone: true, cornerStyle: true, logoInk: false },
+      integrity: { algorithm: 'sha256', files: { 'assets/palette.json': makeSha256(Buffer.from('{"tone":"neon"}\n')) } },
     };
     const zipBuf = buildTestZip([
       { name: 'manifest.json', data: JSON.stringify(manifest) },
@@ -337,11 +343,12 @@ test('getDlcState showDownloadableContent=false (0 network, keeps installed & un
         name: 'manifest.json',
         data: JSON.stringify({
           id: 'crystal-pack',
-          kind: 'addon',
+          kind: 'theme',
           name: 'Crystal Pack',
           version: '1.0.0',
           minPrismVersion: '1.0.9',
           license: 'GPL-3.0-only',
+          integrity: { algorithm: 'sha256', files: { 'textures/grain.txt': makeSha256(Buffer.from(contentData)) } },
         }),
       },
       { name: 'textures/grain.txt', data: contentData },

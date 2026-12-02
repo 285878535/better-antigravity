@@ -1,6 +1,8 @@
 // Obsidian Prism 模块生命周期服务：仅允许 wallpaper/mascot/ai 停用隐藏与恢复，防核心模块自锁与缓存/密钥边界隔离
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import schema from '../config/schema.cjs';
 import {
   assertNotSymlinkSync,
   hasSymlinkSegment,
@@ -14,6 +16,21 @@ import {
 
 export const ALLOWED_DOCK_MODULES = Object.freeze(['wallpaper', 'mascot', 'ai']);
 export const PROTECTED_CORE_MODULES = Object.freeze(['appearance', 'workspace', 'system']);
+
+const EMBEDDED_MODULES = Object.freeze({
+  telemetry: { configKey: 'telemetryModule', onValue: 'auto', tags: ['canvas-gpu', 'host-dom'] },
+  periodicModelPicker: { configKey: 'periodicModelPicker', onValue: 'standard', tags: ['host-dom'] },
+  effortSlider: { configKey: 'effortSliderModule', onValue: 'on', tags: ['host-dom'] },
+  projectPartitions: { configKey: 'projectPartitions', onValue: 'on', tags: ['host-dom'] },
+  omniViewer: { configKey: 'omniModule', onValue: 'on', tags: ['pure-css'] },
+  sidebarStudio: { configKey: 'sidebarStudio', onValue: 'on', tags: ['host-dom'] },
+});
+const DLC_PARENTS = Object.freeze({
+  'wallpaper-scene-engine': 'wallpaper',
+  'periodic-keyboard-3d': 'periodicModelPicker',
+});
+const moduleUndos = new Map();
+const MODULE_UNDO_MS = 20_000;
 
 const SENSITIVE_KEY_RE = /(?:key|token|secret|password|auth)/i;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -32,7 +49,7 @@ function assertValidModuleId(moduleId) {
   if (PROTECTED_CORE_MODULES.includes(id)) {
     throw makeModuleError('PROTECTED_MODULE', `Refusing to modify protected core module: ${id}`);
   }
-  if (!ALLOWED_DOCK_MODULES.includes(id)) {
+  if (!ALLOWED_DOCK_MODULES.includes(id) && !Object.hasOwn(EMBEDDED_MODULES, id)) {
     throw makeModuleError('UNKNOWN_MODULE', `Unknown module id: ${id}`);
   }
   return id;
@@ -84,15 +101,124 @@ function readMainConfig(root, currentCfg) {
 }
 
 function readModuleMemory(root, snapshotsDir, memoryPath) {
-  if (!fs.existsSync(memoryPath)) return { version: 1, modules: {} };
   if (hasSymlinkSegment(root, snapshotsDir)) {
     throw new Error(`Refusing symbolic link segment in snapshots path: ${snapshotsDir}`);
   }
   const parsed = readJsonSafeSync(memoryPath, MODULE_MEMORY_FILENAME);
-  if (!parsed || typeof parsed.modules !== 'object' || Array.isArray(parsed.modules)) {
-    return { version: 1, modules: {} };
+  return {
+    ...parsed,
+    version: parsed?.version ?? 1,
+    modules: { ...parsed?.modules },
+    sleepingDlcs: { ...parsed?.sleepingDlcs },
+    disabledDlcs: { ...parsed?.disabledDlcs },
+  };
+}
+
+export function readDockWidthPx(config) {
+  const width = config?.features?.dockWidthPx;
+  return Number.isInteger(width) && width >= 380 && width <= 560 ? width : undefined;
+}
+
+export function isAttachedDlcDisabled(baseDir, id) {
+  const { root, snapshotsDir, memoryPath } = resolveDirs(baseDir);
+  const memory = readModuleMemory(root, snapshotsDir, memoryPath);
+  return Boolean(memory.disabledDlcs[id] || memory.sleepingDlcs[id]);
+}
+
+function moduleEnabled(id, cfg) {
+  const embedded = EMBEDDED_MODULES[id];
+  if (embedded) {
+    const mode = cfg[embedded.configKey] ?? schema.DEFAULT_CONFIG[embedded.configKey];
+    return mode !== 'off' && mode !== false;
   }
-  return { version: 1, modules: { ...parsed.modules } };
+  if (normalizeHiddenDockTabsList(cfg.hiddenDockTabs).split(',').includes(id)) return false;
+  return id !== 'wallpaper' || cfg.features?.wallpaper !== false;
+}
+
+function dlcStatus(id, cfg, memoryStore, installedDlcs) {
+  const parentModule = DLC_PARENTS[id];
+  const pack = installedDlcs?.find((item) => item?.id === id && item.installed !== false);
+  const installed = Boolean(pack);
+  const sleeping = installed && Boolean(memoryStore.sleepingDlcs[id]);
+  const parentActive = moduleEnabled(parentModule, cfg) &&
+    (parentModule !== 'periodicModelPicker' || cfg.periodicModelPicker === 'keyboard3d');
+  return {
+    id,
+    kind: pack?.kind || 'engine',
+    parentModule,
+    installed,
+    enabled: installed && parentActive && !sleeping && !memoryStore.disabledDlcs[id],
+    sleeping,
+    sizeBytes: Number.isFinite(pack?.sizeBytes) ? pack.sizeBytes : 0,
+  };
+}
+
+export function getModulesCatalog(baseDir, currentCfg = null, opts = {}) {
+  const { root, snapshotsDir, memoryPath } = resolveDirs(baseDir, opts);
+  const cfg = readMainConfig(root, currentCfg);
+  const memoryStore = readModuleMemory(root, snapshotsDir, memoryPath);
+  return [...ALLOWED_DOCK_MODULES, ...Object.keys(EMBEDDED_MODULES)].map((id) => {
+    const embedded = EMBEDDED_MODULES[id];
+    const enabled = moduleEnabled(id, cfg);
+    const attachedDlcs = Object.keys(DLC_PARENTS).filter((dlcId) => DLC_PARENTS[dlcId] === id)
+      .map((dlcId) => dlcStatus(dlcId, cfg, memoryStore, opts.installedDlcs));
+    return {
+      id,
+      group: embedded ? 'embedded' : 'standalone',
+      enabled,
+      ...(embedded ? { configKey: embedded.configKey, offValue: 'off', onValue: embedded.onValue } : {}),
+      tags: embedded ? [...embedded.tags] : [id === 'ai' ? 'pure-css' : 'canvas-gpu'],
+      runtimeBytesLabel: enabled ? '' : '0 B',
+      attachedDlcs,
+    };
+  });
+}
+
+function writeLifecycleState(root, memoryPath, memoryStore, nextCfg, sidecarWrites = []) {
+  fs.mkdirSync(path.dirname(memoryPath), { recursive: true, mode: 0o700 });
+  const entries = [...sidecarWrites, [memoryPath, memoryStore], [path.join(root, 'config.json'), nextCfg]];
+  const rollback = [];
+  try {
+    for (const [filePath, value] of entries) {
+      const stat = assertNotSymlinkSync(filePath);
+      const previous = stat ? fs.readFileSync(filePath, 'utf8') : null;
+      writeJsonSafeSync(filePath, value, path.basename(filePath));
+      rollback.push([filePath, previous]);
+    }
+  } catch (error) {
+    for (const [filePath, previous] of rollback.reverse()) {
+      if (previous === null) fs.unlinkSync(filePath);
+      else writeFileAtomicSync(filePath, previous, { mode: 0o600 });
+    }
+    throw error;
+  }
+}
+
+function rememberUndo(root, moduleId, cfg, memoryStore, sidecarWrites) {
+  const token = randomUUID();
+  const sidecars = sidecarWrites.map(([filePath]) => [filePath, readJsonSafeSync(filePath, path.basename(filePath))?.enabled]);
+  const prevConfigPatch = { hidden: normalizeHiddenDockTabsList(cfg.hiddenDockTabs).split(',').includes(moduleId) };
+  const embedded = EMBEDDED_MODULES[moduleId];
+  const keys = embedded ? [embedded.configKey] : moduleId === 'ai' ? ['thoughtTranslate'] : moduleId === 'mascot' ? ['mascot'] : [];
+  for (const key of keys) prevConfigPatch[key] = cfg[key];
+  if (moduleId === 'wallpaper') prevConfigPatch.featuresWallpaper = cfg.features?.wallpaper;
+  const undo = {
+    token, root, moduleId, prevConfigPatch, sidecars, prevModule: memoryStore.modules[moduleId],
+    prevSleepingDlcs: { ...memoryStore.sleepingDlcs }, expiresAt: Date.now() + MODULE_UNDO_MS,
+  };
+  return undo;
+}
+
+function clearModuleUndo(root, moduleId) {
+  for (const [token, prior] of moduleUndos) {
+    if (prior.root === root && prior.moduleId === moduleId) moduleUndos.delete(token);
+  }
+}
+
+function publishUndo(undo) {
+  clearModuleUndo(undo.root, undo.moduleId);
+  moduleUndos.set(undo.token, undo);
+  setTimeout(() => moduleUndos.delete(undo.token), MODULE_UNDO_MS).unref();
 }
 
 function stripSecretsShallow(obj) {
@@ -211,8 +337,13 @@ export function disableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
   const rememberedConfig = {};
   const rememberedSidecar = {};
   const sidecarRoots = configDir !== root ? [configDir, root] : [root];
+  const sidecarWrites = [];
+  const embedded = EMBEDDED_MODULES[id];
 
-  if (id === 'mascot') {
+  if (embedded) {
+    rememberedConfig[embedded.configKey] = cfg[embedded.configKey] ?? embedded.onValue;
+    nextCfg[embedded.configKey] = 'off';
+  } else if (id === 'mascot') {
     rememberedConfig.mascot = typeof cfg.mascot === 'string' && cfg.mascot ? cfg.mascot : 'crab';
     nextCfg.mascot = 'off';
   } else if (id === 'ai') {
@@ -225,7 +356,7 @@ export function disableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
       if (suggCfg) {
         rememberedSidecar.suggesterEnabled = Boolean(suggCfg.enabled);
         suggCfg.enabled = false;
-        writeJsonSafeSync(suggPath, suggCfg, 'obsidian-prism-suggester.json');
+        sidecarWrites.push([suggPath, suggCfg]);
       }
     }
   } else if (id === 'wallpaper') {
@@ -236,21 +367,27 @@ export function disableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
       if (wpCfg) {
         rememberedSidecar.wallpaperEnabled = wpCfg.enabled !== false;
         wpCfg.enabled = false;
-        writeJsonSafeSync(wpPath, wpCfg, 'obsidian-prism-wallpaper.json');
+        sidecarWrites.push([wpPath, wpCfg]);
       }
     }
   }
 
-  nextCfg.hiddenDockTabs = normalizeHiddenDockTabsList(cfg.hiddenDockTabs, (set) => set.add(id));
+  if (!embedded) nextCfg.hiddenDockTabs = normalizeHiddenDockTabsList(cfg.hiddenDockTabs, (set) => set.add(id));
 
+  const undo = rememberUndo(root, id, cfg, memoryStore, sidecarWrites);
   const memEntry = {
     disabledAt: new Date().toISOString(),
     config: stripSecretsShallow(rememberedConfig),
     sidecar: stripSecretsShallow(rememberedSidecar),
   };
-  memoryStore.modules[id] = memEntry;
-  writeJsonSafeSync(memoryPath, memoryStore, MODULE_MEMORY_FILENAME);
-  writeJsonSafeSync(path.join(root, 'config.json'), nextCfg, 'config.json');
+  if (moduleEnabled(id, cfg) || !memoryStore.modules[id]) memoryStore.modules[id] = memEntry;
+  for (const [dlcId, parentModule] of Object.entries(DLC_PARENTS)) {
+    if (parentModule === id && dlcStatus(dlcId, cfg, memoryStore, opts.installedDlcs).installed) {
+      memoryStore.sleepingDlcs[dlcId] ??= { parentModule, prevEnabled: true, sleepingAt: new Date().toISOString() };
+    }
+  }
+  writeLifecycleState(root, memoryPath, memoryStore, nextCfg, sidecarWrites);
+  publishUndo(undo);
 
   const clearedCaches = opts?.clearCache === true ? clearModuleCaches(id, root, configDir) : [];
 
@@ -272,7 +409,8 @@ export function disableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
     moduleId: id,
     config: nextCfg,
     snapshotId: snapshot.id,
-    memory: memEntry,
+    memory: memoryStore.modules[id],
+    undoToken: undo.token,
     cacheCleared: opts?.clearCache === true,
     clearedCaches,
     apiKeysCleared,
@@ -280,7 +418,7 @@ export function disableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
 }
 
 /** 恢复指定专享模块：从 module-memory.json 回填停用前记忆子开关并移出 hiddenDockTabs。 */
-export function enableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
+function enableModuleInternal(baseDir, moduleId, currentCfg, opts, wakeDlcId) {
   const id = assertValidModuleId(moduleId);
   const { root, configDir, snapshotsDir, memoryPath } = resolveDirs(baseDir, opts);
   const cfg = readMainConfig(root, currentCfg);
@@ -294,8 +432,15 @@ export function enableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
   const memConfig = memEntry?.config && typeof memEntry.config === 'object' ? memEntry.config : {};
   const memSidecar = memEntry?.sidecar && typeof memEntry.sidecar === 'object' ? memEntry.sidecar : {};
   const sidecarRoots = configDir !== root ? [configDir, root] : [root];
+  const sidecarWrites = [];
+  const embedded = EMBEDDED_MODULES[id];
 
-  if (id === 'mascot') {
+  if (embedded) {
+    const key = embedded.configKey;
+    const saved = memConfig[key];
+    nextCfg[key] = wakeDlcId ? 'keyboard3d' : saved && saved !== 'off' ? saved : embedded.onValue;
+    restoredKeys.push(key);
+  } else if (id === 'mascot') {
     const prevMascot = typeof memConfig.mascot === 'string' && memConfig.mascot && memConfig.mascot !== 'off'
       ? memConfig.mascot
       : 'crab';
@@ -313,7 +458,7 @@ export function enableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
         const suggCfg = readJsonSafeSync(suggPath, 'obsidian-prism-suggester.json');
         if (suggCfg) {
           suggCfg.enabled = Boolean(memSidecar.suggesterEnabled);
-          writeJsonSafeSync(suggPath, suggCfg, 'obsidian-prism-suggester.json');
+          sidecarWrites.push([suggPath, suggCfg]);
         }
       }
     }
@@ -325,21 +470,20 @@ export function enableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
         const wpCfg = readJsonSafeSync(wpPath, 'obsidian-prism-wallpaper.json');
         if (wpCfg) {
           wpCfg.enabled = Boolean(memSidecar.wallpaperEnabled);
-          writeJsonSafeSync(wpPath, wpCfg, 'obsidian-prism-wallpaper.json');
+          sidecarWrites.push([wpPath, wpCfg]);
         }
       }
     }
   }
 
-  nextCfg.hiddenDockTabs = normalizeHiddenDockTabsList(cfg.hiddenDockTabs, (set) => set.delete(id));
-  writeJsonSafeSync(path.join(root, 'config.json'), nextCfg, 'config.json');
-
-  if (memEntry) {
-    delete memoryStore.modules[id];
-    if (fs.existsSync(memoryPath) || Object.keys(memoryStore.modules).length > 0) {
-      writeJsonSafeSync(memoryPath, memoryStore, MODULE_MEMORY_FILENAME);
-    }
+  if (!embedded) nextCfg.hiddenDockTabs = normalizeHiddenDockTabsList(cfg.hiddenDockTabs, (set) => set.delete(id));
+  delete memoryStore.modules[id];
+  for (const [dlcId, parentModule] of Object.entries(DLC_PARENTS)) {
+    if (parentModule === id) delete memoryStore.sleepingDlcs[dlcId];
   }
+  if (wakeDlcId) delete memoryStore.disabledDlcs[wakeDlcId];
+  writeLifecycleState(root, memoryPath, memoryStore, nextCfg, sidecarWrites);
+  clearModuleUndo(root, id);
 
   return {
     ok: true,
@@ -348,6 +492,83 @@ export function enableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
     restoredKeys,
     memoryRestored: Boolean(memEntry),
   };
+}
+
+export function enableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
+  return enableModuleInternal(baseDir, moduleId, currentCfg, opts);
+}
+
+export function setModuleDlcEnabled(baseDir, dlcId, enabled, currentCfg = null, opts = {}) {
+  if (typeof dlcId !== 'string' || !Object.hasOwn(DLC_PARENTS, dlcId) || typeof enabled !== 'boolean') {
+    throw makeModuleError('INVALID_DLC', 'A known attached DLC id and a boolean enabled flag are required');
+  }
+  const { root, snapshotsDir, memoryPath } = resolveDirs(baseDir, opts);
+  const cfg = readMainConfig(root, currentCfg);
+  const memoryStore = readModuleMemory(root, snapshotsDir, memoryPath);
+  const status = dlcStatus(dlcId, cfg, memoryStore, opts.installedDlcs);
+  if (!status.installed) throw makeModuleError('DLC_NOT_INSTALLED', 'The requested DLC is not installed');
+  const { parentModule } = status;
+  if (enabled && !moduleEnabled(parentModule, cfg)) {
+    const res = enableModuleInternal(baseDir, parentModule, cfg, opts, dlcId);
+    return { ...res, id: dlcId, enabled: true, sleeping: false, autoEnabledParent: parentModule };
+  }
+  const nextCfg = { ...cfg };
+  if (enabled) {
+    delete memoryStore.disabledDlcs[dlcId];
+    delete memoryStore.sleepingDlcs[dlcId];
+    if (parentModule === 'periodicModelPicker') nextCfg.periodicModelPicker = 'keyboard3d';
+  } else {
+    memoryStore.disabledDlcs[dlcId] = true;
+    if (cfg.periodicModelPicker === 'keyboard3d' && parentModule === 'periodicModelPicker') {
+      nextCfg.periodicModelPicker = 'standard';
+    }
+  }
+  writeLifecycleState(root, memoryPath, memoryStore, nextCfg);
+  return { ok: true, ...dlcStatus(dlcId, nextCfg, memoryStore, opts.installedDlcs), config: nextCfg };
+}
+
+export function undoModuleDisable(baseDir, undoToken, currentCfg = null, opts = {}) {
+  const { root, snapshotsDir, memoryPath } = resolveDirs(baseDir, opts);
+  const undo = moduleUndos.get(undoToken);
+  if (!undo || undo.root !== root || undo.expiresAt <= Date.now()) {
+    throw makeModuleError('INVALID_UNDO_TOKEN', 'The undo token is invalid or expired');
+  }
+  const { moduleId, prevConfigPatch, prevSleepingDlcs, prevModule, sidecars } = undo;
+  const nextCfg = readMainConfig(root, currentCfg);
+  const memoryStore = readModuleMemory(root, snapshotsDir, memoryPath);
+  if (!Object.hasOwn(EMBEDDED_MODULES, moduleId)) {
+    nextCfg.hiddenDockTabs = normalizeHiddenDockTabsList(nextCfg.hiddenDockTabs, (set) => {
+      if (prevConfigPatch.hidden) set.add(moduleId);
+      else set.delete(moduleId);
+    });
+  }
+  for (const [key, value] of Object.entries(prevConfigPatch)) {
+    if (key === 'hidden') continue;
+    if (key === 'featuresWallpaper') {
+      nextCfg.features = { ...nextCfg.features };
+      if (value === undefined) delete nextCfg.features.wallpaper;
+      else nextCfg.features.wallpaper = value;
+    } else if (value === undefined) delete nextCfg[key];
+    else nextCfg[key] = value;
+  }
+  for (const [dlcId, parentModule] of Object.entries(DLC_PARENTS)) {
+    if (parentModule !== moduleId) continue;
+    if (prevSleepingDlcs[dlcId]) memoryStore.sleepingDlcs[dlcId] = prevSleepingDlcs[dlcId];
+    else delete memoryStore.sleepingDlcs[dlcId];
+  }
+  if (prevModule) memoryStore.modules[moduleId] = prevModule;
+  else delete memoryStore.modules[moduleId];
+  const sidecarWrites = [];
+  for (const [filePath, enabled] of sidecars) {
+    const sidecar = readJsonSafeSync(filePath, path.basename(filePath));
+    if (!sidecar) continue;
+    if (enabled === undefined) delete sidecar.enabled;
+    else sidecar.enabled = enabled;
+    sidecarWrites.push([filePath, sidecar]);
+  }
+  writeLifecycleState(root, memoryPath, memoryStore, nextCfg, sidecarWrites);
+  moduleUndos.delete(undoToken);
+  return { ok: true, moduleId, enabled: moduleEnabled(moduleId, nextCfg), config: nextCfg };
 }
 
 function isSceneOrBakedSlot(slot) {

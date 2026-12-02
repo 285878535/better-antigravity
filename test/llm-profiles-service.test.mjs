@@ -325,20 +325,53 @@ test('usedBy 引用追踪、saveBindings 完整性校验与 deleteProfile 自动
     assert.equal(resolved?.effectiveModel, 'gpt-4.1-nano');
     assert.equal(resolved?.profile.apiKey, 'sk-shared-1234567890');
 
-    // 删除被占用的 profile -> 全部三个绑定自动暂停并清空 profileId
+    // 删除被占用的 profile -> 存在可用备选渠道时按 Frecency 自动重绑至下一个可用启用渠道，不误暂停
     const del = svc.deleteProfile('shared');
     assert.equal(del.ok, true);
-    assert.deepEqual(del.pausedBindings, ['thought', 'suggester', 'promptEnhancer']);
-    assert.equal(del.state.bindings.thought.mode, 'off');
-    assert.equal(del.state.bindings.thought.profileId, '');
+    assert.deepEqual(del.pausedBindings, []);
+    assert.deepEqual(del.fallbackSummary?.rebound, {
+      thought: 'backup',
+      suggester: 'backup',
+      promptEnhancer: 'backup',
+    });
+    assert.deepEqual(del.fallbackSummary?.degraded, {});
+    assert.equal(del.state.bindings.thought.mode, 'llm');
+    assert.equal(del.state.bindings.thought.profileId, 'backup');
     assert.equal(del.state.bindings.thought.modelOverride, '');
-    assert.equal(del.state.bindings.suggester.enabled, false);
-    assert.equal(del.state.bindings.suggester.profileId, '');
-    assert.equal(del.state.bindings.promptEnhancer.enabled, false);
-    assert.equal(del.state.bindings.promptEnhancer.profileId, '');
+    assert.equal(del.state.bindings.suggester.enabled, true);
+    assert.equal(del.state.bindings.suggester.profileId, 'backup');
+    assert.equal(del.state.bindings.suggester.modelOverride, '');
+    assert.equal(del.state.bindings.promptEnhancer.enabled, true);
+    assert.equal(del.state.bindings.promptEnhancer.profileId, 'backup');
+    assert.equal(del.state.bindings.promptEnhancer.modelOverride, '');
 
-    // thought 处于 machine 模式时删除 profile：清空 profileId 但保持 machine 模式不误停
-    svc.saveBindings({ thought: { mode: 'machine', profileId: 'backup' } });
+    // 无可用备选时删除最后可用 profile -> thought 退回 machine，suggester/promptEnhancer 进入 PAUSED_NEEDS_PROFILE
+    const delLast = svc.deleteProfile('backup');
+    assert.equal(delLast.ok, true);
+    assert.deepEqual(delLast.pausedBindings, ['suggester', 'promptEnhancer']);
+    assert.deepEqual(delLast.fallbackSummary?.rebound, {});
+    assert.deepEqual(delLast.fallbackSummary?.degraded, {
+      thought: 'machine',
+      suggester: 'PAUSED_NEEDS_PROFILE',
+      promptEnhancer: 'PAUSED_NEEDS_PROFILE',
+    });
+    assert.equal(delLast.state.bindings.thought.mode, 'machine');
+    assert.equal(delLast.state.bindings.thought.profileId, '');
+    assert.equal(delLast.state.bindings.thought.modelOverride, '');
+    assert.equal(delLast.state.bindings.suggester.enabled, true);
+    assert.equal(delLast.state.bindings.suggester.status, 'PAUSED_NEEDS_PROFILE');
+    assert.equal(delLast.state.bindings.suggester.profileId, '');
+    assert.equal(delLast.state.bindings.promptEnhancer.enabled, true);
+    assert.equal(delLast.state.bindings.promptEnhancer.status, 'PAUSED_NEEDS_PROFILE');
+    assert.equal(delLast.state.bindings.promptEnhancer.profileId, '');
+
+    // 撤销后将 thought 设为 machine 模式再删除最后一个 profile：清空 profileId 但保持 machine 模式
+    assert.equal(svc.undoDeleteProfile(delLast.undoToken).ok, true);
+    svc.saveBindings({
+      thought: { mode: 'machine', profileId: 'backup' },
+      suggester: { enabled: false, profileId: '' },
+      promptEnhancer: { enabled: false, profileId: '' },
+    });
     const delBackup = svc.deleteProfile('backup');
     assert.equal(delBackup.ok, true);
     assert.deepEqual(delBackup.pausedBindings, []);

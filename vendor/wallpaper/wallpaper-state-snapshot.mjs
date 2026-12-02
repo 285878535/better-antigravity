@@ -1,3 +1,7 @@
+import { DEFAULT_WALLPAPER_CONFIG_V2 } from './recipe-store.mjs';
+
+export const LIGHT_OPTICS_PRESET = 'builtin:light-slot-optics';
+
 export function createWallpaperStateSnapshots(deps = {}) {
   const {
     getConfig, getLiveSceneState, toPublicLiveScene, slotMedia, streamCtrl,
@@ -15,54 +19,66 @@ export function createWallpaperStateSnapshots(deps = {}) {
     };
   }
 
-  function getConfigSync() {
+  function getConfigSync(slotKey = 'dark') {
+    const key = slotKey === 'light' ? 'light' : 'dark';
     const config = getConfig();
     const liveState = getLiveSceneState();
-    const resolveLiveScene = () => {
+    const lightOptics = config.mediaPresets?.[LIGHT_OPTICS_PRESET] || DEFAULT_WALLPAPER_CONFIG_V2;
+    const lightSlot = { ...config.slots.light, dimOverlay: lightOptics.dimOverlay, convOverlay: lightOptics.convOverlay };
+    const selected = key === 'light' ? lightSlot : config.slots.dark;
+    const resolveLiveScene = (slotKey) => {
       if (!config.enabled || !liveState) return null;
-      const slot = config.slots?.dark;
+      const slot = config.slots[slotKey];
+      if (slotKey === 'light' && liveState.slot !== slotKey) return null;
       if (slot?.mediaType === 'live-scene' && slot?.source?.kind === 'steam'
         && slot?.source?.steamId === liveState.workshopId) {
         return toPublicLiveScene(liveState);
       }
       return null;
     };
-    const mediaMeta = () => {
-      const media = slotMedia.dark;
-      const companions = streamCtrl.getSlotCompanionUrls('dark');
-      const slot = config.slots?.dark;
-      const liveScene = resolveLiveScene();
+    const mediaMeta = (slotKey) => {
+      const media = slotMedia[slotKey];
+      const companions = streamCtrl.getSlotCompanionUrls(slotKey);
+      const slot = config.slots[slotKey];
+      const liveScene = resolveLiveScene(slotKey);
       if (!media && !liveScene) return null;
       return {
         mediaType: liveScene ? 'live-scene' : media.mediaType,
         ...(media ? { mimeType: media.mimeType, size: media.size } : {}),
         companionFgUrl: companions.companionFgUrl,
         companionDepthUrl: companions.companionDepthUrl,
-        ...(liveScene ? { liveScene, previewUrl: streamCtrl.getSlotMediaUrl('dark') || '' } : {}),
+        ...(liveScene ? { liveScene, previewUrl: streamCtrl.getSlotMediaUrl(slotKey) || '' } : {}),
         ...(!liveScene && (media?.isBakedSceneVideo || slot?.source?.bakedScene) ? { isBakedSceneVideo: true, bakedScene: true } : {}),
         ...(!liveScene && (media?.scenePendingBake || slot?.source?.scenePendingBake) ? { scenePendingBake: true } : {}),
       };
     };
-    const topLiveScene = resolveLiveScene();
+    const topLiveScene = resolveLiveScene(key);
     const darkUrl = streamCtrl.getSlotMediaUrl('dark');
-    const darkMeta = mediaMeta();
+    const darkMeta = mediaMeta('dark');
+    const lightUrl = key === 'light' ? (slotMedia.light ? streamCtrl.getSlotMediaUrl('light') : '') : darkUrl;
+    const mediaPath = key === 'light' ? selected.source.path || '' : config.mediaPath || '';
     const recipes = {};
     for (const key of Object.keys(config.mediaRecipes || {})) {
       const value = config.mediaRecipes[key];
-      if (getConfigPresets().isValidMediaRecipeKey(key) && value && typeof value === 'object' && !Array.isArray(value)) {
+        if (getConfigPresets().isValidMediaRecipeKey(key) && value && typeof value === 'object' && !Array.isArray(value)) {
         recipes[key] = { ...value };
       }
     }
     return {
       version: 1, schemaVersion: getSchemaVersion(), singleSlotMigrated: Boolean(config.singleSlotMigrated),
       enabled: Boolean(config.enabled), syncLightDarkSlot: Boolean(config.syncLightDarkSlot),
-      adaptiveTint: config.adaptiveTint !== false, activeSlotKey: 'dark', effectiveSlotKey: 'dark',
+      adaptiveTint: config.adaptiveTint !== false, activeSlotKey: key, effectiveSlotKey: key,
       pauseOnBlur: Boolean(config.pauseOnBlur), peekHotkey: config.peekHotkey || 'Alt+Shift+P',
-      mediaPath: config.mediaPath || '', path: config.mediaPath || '',
-      mediaType: topLiveScene ? 'live-scene' : (slotMedia.dark ? slotMedia.dark.mediaType : config.mediaType || ''),
-      mediaUrl: streamCtrl.buildMediaUrl(), opacity: config.opacity, blurPx: config.blurPx,
-      dimOverlay: config.dimOverlay, convOverlay: config.convOverlay ?? null, fit: config.fit,
-      slotMediaUrls: { dark: darkUrl, light: darkUrl }, slotMediaMeta: { dark: darkMeta, light: darkMeta },
+      mediaPath, path: mediaPath,
+      mediaType: topLiveScene ? 'live-scene' : (slotMedia[key]?.mediaType || (key === 'dark' ? config.mediaType : selected.mediaType) || ''),
+      mediaUrl: key === 'light' ? lightUrl : streamCtrl.buildMediaUrl(),
+      opacity: key === 'light' ? selected.exposure : config.opacity,
+      blurPx: key === 'light' ? selected.blurPx : config.blurPx,
+      dimOverlay: key === 'light' ? selected.dimOverlay ?? config.dimOverlay : config.dimOverlay,
+      convOverlay: key === 'light' && Object.hasOwn(selected, 'convOverlay') ? selected.convOverlay : config.convOverlay ?? null,
+      fit: key === 'light' ? selected.fit : config.fit,
+      slotMediaUrls: { dark: darkUrl, light: lightUrl },
+      slotMediaMeta: { dark: darkMeta, light: key === 'light' ? mediaMeta('light') : darkMeta },
       ...(topLiveScene ? { liveScene: topLiveScene } : {}),
       steam: { authorizedRoot: config.steam?.authorizedRoot || '', filter: config.steam?.filter || 'all' },
       library: {
@@ -71,7 +87,7 @@ export function createWallpaperStateSnapshots(deps = {}) {
       },
       slots: {
         dark: { ...config.slots.dark, source: { ...config.slots.dark.source }, advanced: { ...config.slots.dark.advanced } },
-        light: { ...config.slots.light, source: { ...config.slots.light.source }, advanced: { ...config.slots.light.advanced } },
+        light: { ...lightSlot, source: { ...lightSlot.source }, advanced: { ...lightSlot.advanced } },
       },
       mediaRecipes: recipes,
       mediaPresets: getConfigPresets().cloneMediaPresetsMap(config.mediaPresets),
@@ -80,10 +96,10 @@ export function createWallpaperStateSnapshots(deps = {}) {
     };
   }
 
-  function getStateSync() {
-    const config = getConfigSync();
+  function getStateSync(slotKey) {
+    const config = getConfigSync(slotKey);
     return {
-      ok: true, config, activeTheme: 'dark', ...getSlotFields(config), steam: getSteamSummary(),
+      ok: true, config, activeTheme: config.activeSlotKey, ...getSlotFields(config), steam: getSteamSummary(),
       diagnostics: getDiagnostics(), serverRunning: config.serverRunning,
       configMutSeq: deps.getMutationSeq(), switchEpoch: deps.getSwitchEpoch(),
     };

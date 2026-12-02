@@ -4,12 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { assertNoSymlink } from '../security/net-guard.mjs';
-import { writeFileAtomicSync } from '../daemon/fs-atomic.mjs';
 import { humanError } from './dlc-errors.mjs';
+import { DLC_PARADIGM_REGISTRY, commitValidatedDlcEntries, installLocalEnginePackage, prepareDlcZipInstall } from './dlc-paradigm.mjs';
 import {
   migrateLegacyDlcPacks, readMigrationTombstones, recordMigrationTombstone, clearMigrationTombstone,
+  manifestPathFor,
 } from './dlc-migration.mjs';
-import { revertWallpaperConfig } from './dlc-config.mjs';
 import {
   DLC_PACK_ID_RE, SHA256_HEX_RE, isWithinDir, sha256Hex, validateDlcPackManifest, verifyInstalledPackDir,
 } from './dlc-integrity.mjs';
@@ -33,7 +33,11 @@ export const CLASSIC_THEME_MANIFEST = Object.freeze({
   id: 'classic', kind: 'theme', name: 'Obsidian Classic', version: '1.0.0', minPrismVersion: '1.0.9', license: 'GPL-3.0-only', builtin: true,
   capabilities: Object.freeze({ palette: true, lightPreset: true, darkAura: true, accentTone: true, cornerStyle: true, logoInk: true }),
 });
+const LOCAL_BRIDGE_RECEIPT = 'Local WebEngine bridge mode.\n';
+const LOCAL_BRIDGE_RECEIPT_SHA256 = crypto.createHash('sha256').update(LOCAL_BRIDGE_RECEIPT).digest('hex');
 export const WALLPAPER_SCENE_ENGINE_PACK = Object.freeze({
+  compat: Object.freeze({ platforms: Object.freeze(['win32']), arch: Object.freeze(['x64']) }),
+  integrity: Object.freeze({ algorithm: 'sha256', files: Object.freeze({ 'local-bridge.txt': LOCAL_BRIDGE_RECEIPT_SHA256 }) }),
   id: 'wallpaper-scene-engine', kind: 'engine-dlc', name: 'Wallpaper 场景引擎', version: '1.0.0', minPrismVersion: '1.0.9',
   license: 'GPL-3.0-only', highResource: true, platform: 'win32', localBridgeSupported: true,
   description: '支持原版 Wallpaper Engine 场景属性定制与高清循环录播（高占用外挂引擎）。',
@@ -133,56 +137,9 @@ function calcDirSizeSafe(dirPath, rootDir) {
   return total;
 }
 
-function writeExclusiveSync(filePath, data) {
-  const fd = fs.openSync(filePath, 'wx', 0o600);
-  try { fs.writeFileSync(fd, data); try { fs.fsyncSync(fd); } catch {} } finally { fs.closeSync(fd); }
-}
-
-function atomicExtractZipEntries(entries, manifest, dlcDir, meta = {}) {
-  let realDlc, targetDir, targetExists;
-  try { ({ realDlc, targetDir, exists: targetExists } = resolveSafePackTarget(dlcDir, manifest.id, { createDlcDir: true })); } catch (e) {
-    return fail(String(e?.message || 'target_stat_failed'));
-  }
-  const nonce = crypto.randomBytes(6).toString('hex');
-  let stagingDir = path.join(dlcDir, `.staging-${manifest.id}-${process.pid}-${nonce}`), backupDir = null;
-  try {
-    fs.mkdirSync(stagingDir, { mode: 0o700 });
-    const realStaging = fs.realpathSync(stagingDir);
-    if (!isWithinDir(realStaging, realDlc, false)) throw new Error('refused_symlink_staging');
-    for (const entry of entries) {
-      const destFile = path.resolve(stagingDir, ...entry.segments);
-      if (!isWithinDir(destFile, stagingDir, false)) throw new Error('zip_slip_detected');
-      const parentDir = path.dirname(destFile);
-      fs.mkdirSync(parentDir, { recursive: true, mode: 0o700 });
-      assertNoSymlink(parentDir, { expectDir: true });
-      if (!isWithinDir(fs.realpathSync(parentDir), realStaging, true)) throw new Error('zip_slip_detected');
-      writeExclusiveSync(destFile, entry.data);
-    }
-    const metaJson = `${JSON.stringify({ id: manifest.id, version: manifest.version, source: meta.source || 'offline', ...(meta.mode ? { mode: meta.mode } : {}), sha256: meta.sha256 || '', totalBytes: meta.totalBytes || 0, fileCount: entries.length, installedAt: new Date().toISOString() }, null, 2)}\n`;
-    writeExclusiveSync(path.join(stagingDir, '.dlc-meta.json'), Buffer.from(metaJson, 'utf8'));
-    if (targetExists) {
-      backupDir = path.join(dlcDir, `.backup-${manifest.id}-${process.pid}-${nonce}`);
-      fs.renameSync(targetDir, backupDir);
-      try { fs.renameSync(stagingDir, targetDir); stagingDir = null; } catch (swapErr) {
-        try { fs.renameSync(backupDir, targetDir); } catch {}
-        backupDir = null;
-        throw swapErr;
-      }
-      rmTree(backupDir);
-      backupDir = null;
-    } else {
-      fs.renameSync(stagingDir, targetDir);
-      stagingDir = null;
-    }
-    clearMigrationTombstone(manifest.id, dlcDir);
-    return { ok: true, id: manifest.id, version: manifest.version, manifest, fileCount: entries.length, totalBytes: meta.totalBytes || 0, sha256: meta.sha256 || '', installDir: targetDir };
-  } catch (err) {
-    return fail(String(err?.message || 'dlc_extract_failed'));
-  } finally {
-    rmTree(stagingDir);
-    rmTree(backupDir);
-  }
-}
+const atomicExtractZipEntries = (entries, manifest, dlcDir, meta = {}) => commitValidatedDlcEntries(entries, manifest, dlcDir, meta, {
+  resolveSafePackTarget, isWithinDir, assertNoSymlink, clearMigrationTombstone,
+});
 
 export function verifyDlcPackage(packId, opts = {}) {
   if (opts.legacyDlcDir || opts.pluginDir) migrateLegacyDlcPacks(opts);
@@ -240,103 +197,42 @@ export function discoverDlcPacks(opts = {}) {
 export async function activateDlcPackage(packId, opts = {}) {
   const res = verifyDlcPackage(packId, opts);
   if (!res.ok) return res;
-  if (typeof opts.activate === 'function') await opts.activate({ id: res.id, manifest: res.manifest, installDir: res.installDir });
+  await DLC_PARADIGM_REGISTRY[res.manifest.kind].activate({ id: res.id, manifest: res.manifest, installDir: res.installDir, opts });
   return { ...res, status: 'active', activated: true };
 }
 
 export async function deactivateDlcPackage(packId, opts = {}) {
   const res = verifyDlcPackage(packId, opts);
   if (!res.ok && res.status !== 'corrupted') return res;
-  if (typeof opts.deactivate === 'function') await opts.deactivate({ id: strT(packId), installDir: res.installDir });
+  const paradigm = DLC_PARADIGM_REGISTRY[res.manifest?.kind || opts.kind];
+  if (paradigm) await paradigm.deactivate({ id: strT(packId), manifest: res.manifest, installDir: res.installDir, opts });
   return { ...res, status: res.corrupted ? 'corrupted' : 'verified', deactivated: true };
 }
 
 export function installVerifiedZipBuffer(zipBuf, opts = {}) {
-  const actualSha = Buffer.isBuffer(zipBuf) ? sha256Hex(zipBuf) : '';
-  const shaMatch = (v) => SHA256_HEX_RE.test(strT(v)) && actualSha === strT(v).toLowerCase();
-  const hasStrongSha = Boolean(opts.sha256Verified === true || (opts.source === 'remote' && shaMatch(opts.sha256)) || shaMatch(opts.expectedSha256));
-  const reqBin = opts.allowEngineBinaries === true;
-  let parsed = parseSafeZipBuffer(zipBuf, { maxBytes: opts.maxBytes || MAX_DLC_UNCOMPRESSED_BYTES, maxFiles: opts.maxFiles || MAX_DLC_FILE_COUNT });
-  if (!parsed.ok && reqBin && parsed.error === 'blocked_file_extension') {
-    parsed = parseSafeZipBuffer(zipBuf, { maxBytes: opts.maxBytes || MAX_DLC_UNCOMPRESSED_BYTES, maxFiles: opts.maxFiles || MAX_DLC_FILE_COUNT, allowEngineBinaries: true });
-  }
-  if (!parsed.ok) return parsed;
-  const mEnt = parsed.entries.find((e) => e.path === 'dlc.manifest.json') || parsed.entries.find((e) => e.path === 'manifest.json');
-  if (!mEnt) return fail('missing_pack_manifest');
-  let rawManifest;
-  try { rawManifest = JSON.parse(mEnt.data.toString('utf8').replace(/^\uFEFF/, '')); } catch { return fail('invalid_manifest_json'); }
-  const check = validateDlcPackManifest(rawManifest, { expectedPackId: opts.expectedPackId || null, currentPrismVersion: opts.currentPrismVersion || null, platform: opts.platform, arch: opts.arch });
-  if (!check.ok) return check;
+  const validated = prepareDlcZipInstall(zipBuf, opts, {
+    parseSafeZipBuffer, validateZipEntryPath, validateDlcPackManifest, sha256Hex,
+    maxBytes: MAX_DLC_UNCOMPRESSED_BYTES, maxFiles: MAX_DLC_FILE_COUNT,
+  });
+  if (!validated.ok) return validated;
 
   const dlcDir = getDlcRootDir(opts);
   if (opts.source !== 'remote') {
-    const k = `${normCmp(dlcDir)}::${check.manifest.id}`;
+    const k = `${normCmp(dlcDir)}::${validated.manifest.id}`;
     bumpEpoch(k);
     abortInflight(k);
   }
-  const engOk = check.manifest.kind === 'engine-dlc' || (opts.expectedPackId === WALLPAPER_SCENE_ENGINE_PACK.id && check.manifest.id === WALLPAPER_SCENE_ENGINE_PACK.id && hasStrongSha);
-  if (reqBin && !engOk) {
-    for (const ent of parsed.entries) {
-      const rc = validateZipEntryPath(ent.path, { isDir: false, allowEngineBinaries: false });
-      if (!rc.ok) return fail(rc.error, { file: ent.path, ext: rc.ext });
-    }
-  }
-  const declared = check.manifest.integrity?.files || {};
-  const entryMap = new Map(parsed.entries.map((e) => [e.path, e]));
-  const missingFiles = [], mismatchedFiles = [];
-  for (const [rel, hex] of Object.entries(declared)) {
-    const ent = entryMap.get(rel);
-    if (!ent) missingFiles.push(rel);
-    else if (sha256Hex(ent.data) !== String(hex).toLowerCase()) mismatchedFiles.push(rel);
-  }
-  if (missingFiles.length || mismatchedFiles.length) return fail('dlc_integrity_failed', { missingFiles, mismatchedFiles });
-  return atomicExtractZipEntries(parsed.entries, check.manifest, dlcDir, { source: opts.source || 'offline', sha256: opts.sha256 || actualSha, totalBytes: parsed.totalBytes });
+  return atomicExtractZipEntries(validated.parsed.entries, validated.manifest, dlcDir, {
+    source: opts.source || 'offline', sha256: opts.sha256 || validated.actualSha, totalBytes: validated.parsed.totalBytes,
+  });
 }
 
 export function installLocalEngineDlc(packId = WALLPAPER_SCENE_ENGINE_PACK.id, opts = {}) {
-  const id = strT(packId) || WALLPAPER_SCENE_ENGINE_PACK.id, platform = opts.platform ?? process.platform;
-  if (!DLC_PACK_ID_RE.test(id)) return fail('invalid_pack_id');
-  if (id !== WALLPAPER_SCENE_ENGINE_PACK.id) return fail('unsupported_local_engine_dlc');
-  if (platform !== 'win32') return fail('unsupported_platform', { platform, requiredPlatform: 'win32' });
-  const check = validateDlcPackManifest({ ...WALLPAPER_SCENE_ENGINE_PACK }, { expectedPackId: id, currentPrismVersion: opts.currentPrismVersion || null, platform, arch: opts.arch });
-  if (!check.ok) return check;
-  const dlcDir = getDlcRootDir(opts), key = `${normCmp(dlcDir)}::${id}`;
-  bumpEpoch(key);
-  abortInflight(key);
-  let realDlc, targetDir, targetExists;
-  try { ({ realDlc, targetDir, exists: targetExists } = resolveSafePackTarget(dlcDir, id, { createDlcDir: true })); } catch (e) {
-    return fail(String(e?.message || 'target_stat_failed'));
-  }
-  const mText = `${JSON.stringify(check.manifest, null, 2)}\n`, mBytes = Buffer.byteLength(mText, 'utf8');
-  const metaText = `${JSON.stringify({ id, version: check.manifest.version, source: 'local-we-bridge', mode: 'local-we-bridge', highResource: true, platform: 'win32', localBridgeSupported: true, sha256: '', totalBytes: mBytes, fileCount: 1, installedAt: new Date().toISOString() }, null, 2)}\n`;
-  let stagingDir = null;
-  try {
-    if (targetExists) {
-      for (const name of ['dlc.manifest.json', 'manifest.json', '.dlc-meta.json']) {
-        const p = path.join(targetDir, name);
-        if (fs.existsSync(p)) assertNoSymlink(p);
-        writeFileAtomicSync(p, name === '.dlc-meta.json' ? metaText : mText, { mode: 0o600 });
-      }
-    } else {
-      stagingDir = path.join(dlcDir, `.staging-${id}-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
-      fs.mkdirSync(stagingDir, { mode: 0o700 });
-      if (!isWithinDir(fs.realpathSync(stagingDir), realDlc, false)) throw new Error('refused_symlink_staging');
-      writeExclusiveSync(path.join(stagingDir, 'dlc.manifest.json'), Buffer.from(mText, 'utf8'));
-      writeExclusiveSync(path.join(stagingDir, 'manifest.json'), Buffer.from(mText, 'utf8'));
-      writeExclusiveSync(path.join(stagingDir, '.dlc-meta.json'), Buffer.from(metaText, 'utf8'));
-      fs.renameSync(stagingDir, targetDir);
-      stagingDir = null;
-    }
-    clearMigrationTombstone(id, dlcDir);
-    setInstallState(key, id, 'done', mBytes, mBytes, 100);
-    return { ok: true, id, version: check.manifest.version, mode: 'local-we-bridge', manifest: check.manifest, installDir: targetDir };
-  } catch (err) {
-    const code = String(err?.message || 'local_engine_dlc_install_failed');
-    setInstallState(key, id, 'error', 0, mBytes, 0, code);
-    return fail(code);
-  } finally {
-    rmTree(stagingDir);
-  }
+  return installLocalEnginePackage(packId, opts, {
+    defaultPack: WALLPAPER_SCENE_ENGINE_PACK, localBridgeReceipt: LOCAL_BRIDGE_RECEIPT, DLC_PACK_ID_RE,
+    getDlcRootDir, statusKey, validateDlcPackManifest, sha256Hex, bumpEpoch, abortInflight,
+    atomicExtractZipEntries, setInstallState,
+  });
 }
 
 const buildBuiltinCatalogPack = (bp, loc) => ({ ...bp, version: loc?.version || bp.version, installed: Boolean(loc), installedVersion: loc?.version || null, removable: Boolean(loc), mode: loc?.mode || (loc ? 'installed' : null), sizeBytes: loc?.sizeBytes || 0, ...(loc?.installDir ? { installDir: loc.installDir } : {}) });
@@ -567,12 +463,26 @@ function tryRemovePackOnce(id, opts, key) {
   return { ok, id, removed: remainingDirs.length === 0, verifiedRemoved: ok, freedBytes, targetDir: remainingDirs[0] || legacyPendingDirs[0] || targetDirs[0], remainingDirs, legacyPendingDirs, lastError };
 }
 
-function finalizeUninstallSyncOrTail(id, opts, rmRes, runtimeStopped, windowsCleaned) {
+function resolveInstalledPackKind(id, opts) {
+  const registeredKind = DLC_PARADIGM_REGISTRY['engine-dlc'].officialPackIds.includes(id)
+    ? 'engine-dlc' : (id === 'periodic-keyboard-3d' ? 'ui-addon' : null);
+  const installDir = findPackInstallDir(id, opts);
+  const file = installDir && manifestPathFor(installDir);
+  if (!file) return registeredKind;
+  try {
+    const manifest = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    return DLC_PARADIGM_REGISTRY[manifest.kind] ? manifest.kind : registeredKind;
+  } catch {
+    return registeredKind;
+  }
+}
+
+function finalizeUninstallSyncOrTail(id, opts, rmRes, runtimeStopped, windowsCleaned, packKind) {
   recordMigrationTombstone(id, opts);
   for (const dir of opts.cacheDirs || []) {
     try { assertNoSymlink(dir, { expectDir: true }); fs.rmSync(dir, { recursive: true, force: true }); } catch {}
   }
-  const fallback = revertWallpaperConfig(id, opts);
+  const fallback = DLC_PARADIGM_REGISTRY[packKind]?.uninstallFallback({ id, opts }) || { reverted: [] };
   if (fallback.error) {
     return { ok: false, id, removed: true, verifiedRemoved: true, freedBytes: rmRes.freedBytes, code: 'dlc_config_fallback_failed', error: fallback.error, fallback, humanError: humanError('dlc_config_fallback_failed', id, opts.locale) };
   }
@@ -587,7 +497,7 @@ function finalizeUninstallSyncOrTail(id, opts, rmRes, runtimeStopped, windowsCle
   return { ok: true, id, removed: Boolean(rmRes.targetDir), verifiedRemoved: true, freedBytes: rmRes.freedBytes, purgePrefs: Boolean(opts.purgePrefs), prefsPurged, runtimeStopped, windowsCleaned, fallback };
 }
 
-async function finishUninstallAsync(id, opts, initialRm, runtimeStopped, windowsCleaned) {
+async function finishUninstallAsync(id, opts, initialRm, runtimeStopped, windowsCleaned, packKind) {
   let rmRes = initialRm;
   let totalFreedBytes = initialRm.freedBytes || 0;
   const delays = Array.isArray(opts.retryDelaysMs) ? opts.retryDelaysMs : [150, 300, 500, 700, 850];
@@ -604,7 +514,7 @@ async function finishUninstallAsync(id, opts, initialRm, runtimeStopped, windows
   }
   const legacyCleanupPending = Array.isArray(rmRes.legacyPendingDirs) && rmRes.legacyPendingDirs.length > 0;
   const mergedRm = { ...rmRes, freedBytes: totalFreedBytes };
-  const res = finalizeUninstallSyncOrTail(id, opts, mergedRm, runtimeStopped, windowsCleaned);
+  const res = finalizeUninstallSyncOrTail(id, opts, mergedRm, runtimeStopped, windowsCleaned, packKind);
   if (typeof opts.fallbackConfig === 'function') {
     try {
       const fbRes = await opts.fallbackConfig({ id, purgePrefs: Boolean(opts.purgePrefs), wallpaperConfigPath: res.fallback?.wallpaperConfigPath, reverted: res.fallback?.reverted || [] });
@@ -627,6 +537,7 @@ export async function uninstallDlcPackage(packId, opts = {}) {
   if (!DLC_PACK_ID_RE.test(id)) return fail('invalid_pack_id', { freedBytes: 0 });
   if (id === 'classic') return fail('cannot_uninstall_builtin', { freedBytes: 0 });
   const key = statusKey(id, opts);
+  const packKind = resolveInstalledPackKind(id, opts);
   bumpEpoch(key);
   const inf = abortInflight(key);
   try {
@@ -641,8 +552,13 @@ export async function uninstallDlcPackage(packId, opts = {}) {
       }
       windowsCleaned = true;
     }
+    const deactivate = DLC_PARADIGM_REGISTRY[packKind]?.deactivate;
+    if (deactivate) {
+      const result = await deactivate({ id, installDir: findPackInstallDir(id, opts), opts });
+      if (result?.ok === false) return { ok: false, id, removed: false, verifiedRemoved: false, freedBytes: 0, code: 'dlc_deactivate_failed', error: 'dlc_deactivate_failed', humanError: humanError('dlc_deactivate_failed', id, opts.locale) };
+    }
     const rmRes = tryRemovePackOnce(id, opts, key);
-    return await finishUninstallAsync(id, opts, rmRes, runtimeStopped, windowsCleaned);
+    return await finishUninstallAsync(id, opts, rmRes, runtimeStopped, windowsCleaned, packKind);
   } catch (err) {
     const code = typeof err?.code === 'string' && (err.code.startsWith('dlc_') || err.code === 'scene_windows_cleanup_failed') ? err.code : 'dlc_uninstall_failed';
     return { ok: false, id, removed: false, verifiedRemoved: false, freedBytes: 0, code, error: String(err?.message || code), ...(err?.cleanup ? { cleanup: err.cleanup } : {}), humanError: humanError(code, id, opts.locale) };
@@ -654,13 +570,14 @@ export function uninstallPack(packId, opts = {}) {
   if (!DLC_PACK_ID_RE.test(id)) return fail('invalid_pack_id', { freedBytes: 0 });
   if (id === 'classic') return fail('cannot_uninstall_builtin', { freedBytes: 0 });
   const key = statusKey(id, opts);
+  const packKind = resolveInstalledPackKind(id, opts);
   if (opts.stopRuntime || opts.onBeforeUninstall || opts.cleanupSceneWindows || opts.fallbackConfig || INFLIGHT_INSTALLS.has(key)) {
     return uninstallDlcPackage(id, opts);
   }
   bumpEpoch(key);
   const rmRes = tryRemovePackOnce(id, opts, key);
-  if (!rmRes.ok) return finishUninstallAsync(id, opts, rmRes, false, false);
-  return finalizeUninstallSyncOrTail(id, opts, rmRes, false, false);
+  if (!rmRes.ok) return finishUninstallAsync(id, opts, rmRes, false, false, packKind);
+  return finalizeUninstallSyncOrTail(id, opts, rmRes, false, false, packKind);
 }
 
 const cSvc = (fn, d) => (arg, o = {}) => fn(arg, { ...d, ...o });

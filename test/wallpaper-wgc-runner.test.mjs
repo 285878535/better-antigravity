@@ -430,7 +430,7 @@ test('WallpaperService + PrismDock RPC: select-steam live-wgc、不落盘 token�
   const steamRoot = path.join(tmp, 'workshop', '431960');
   const sceneDir = path.join(steamRoot, '667788');
   const videoDir = path.join(steamRoot, '667799');
-  const wgcBinExe = path.join(dlcDir, 'wallpaper-scene-engine', 'bin', 'obsidian-prism-wgc-bridge.exe');
+  const wgcBinExe = path.join(tmp, 'mock-bin', 'obsidian-prism-wgc-bridge.exe');
 
   fs.mkdirSync(sceneDir, { recursive: true });
   fs.writeFileSync(path.join(sceneDir, 'project.json'), JSON.stringify({
@@ -464,6 +464,7 @@ test('WallpaperService + PrismDock RPC: select-steam live-wgc、不落盘 token�
     baseDir: tmp,
     configPath,
     dlcDir,
+    wgcBridgeExe: wgcBinExe,
     platform: 'win32',
     openWaitMs: 5,
     stopGraceMs: 10,
@@ -608,7 +609,7 @@ test('live-wgc 启动仅下发偏离默认值的增量覆盖属性，we-scene-pr
   const dlcDir = path.join(tmp, 'dlc');
   const configPath = path.join(tmp, 'wallpaper.json');
   const sceneDir = path.join(steamRoot, '778899');
-  const wgcBinExe = path.join(dlcDir, 'wallpaper-scene-engine', 'bin', 'obsidian-prism-wgc-bridge.exe');
+  const wgcBinExe = path.join(tmp, 'mock-bin', 'obsidian-prism-wgc-bridge.exe');
 
   fs.mkdirSync(sceneDir, { recursive: true });
   fs.writeFileSync(path.join(sceneDir, 'project.json'), JSON.stringify({
@@ -634,6 +635,7 @@ test('live-wgc 启动仅下发偏离默认值的增量覆盖属性，we-scene-pr
     baseDir: tmp,
     configPath,
     dlcDir,
+    wgcBridgeExe: wgcBinExe,
     platform: 'win32',
     openWaitMs: 5,
     stopGraceMs: 10,
@@ -1358,9 +1360,7 @@ test('Live-QA 回归：resolveWgcBridgeExePath 优先 sidecarDataDir，且 rebin
     const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
     fs.writeFileSync(path.join(itemA, 'preview.jpg'), jpg);
     fs.writeFileSync(path.join(itemB, 'preview.jpg'), jpg);
-    fs.mkdirSync(path.join(dlcDir, 'wallpaper-scene-engine', 'bin'), { recursive: true });
-    fs.writeFileSync(path.join(dlcDir, 'wallpaper-scene-engine', 'dlc.manifest.json'), JSON.stringify({ id: 'wallpaper-scene-engine', kind: 'engine-dlc', version: '1.0.0', minPrismVersion: '1.0.9', license: 'GPL-3.0-only' }));
-    fs.writeFileSync(path.join(dlcDir, 'wallpaper-scene-engine', 'bin', 'obsidian-prism-wgc-bridge.exe'), 'stub');
+    assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32' }).ok, true);
 
     const { createWallpaperService } = await import('../vendor/wallpaper/wallpaper-service.mjs');
     let activeBridge = null;
