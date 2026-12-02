@@ -27,8 +27,8 @@ const HOST_SELECTOR_CONTRACTS = Object.freeze([
   ),
   mkContract(
     'hoverCardPortal', 'optional', 'overlay', '2.34.0',
-    ['style.css', 'ui-runtime.js'],
-    ['[data-radix-popper-content-wrapper], [data-testid="hover-card-content"]', 'Radix 浮层 Portal 或 HoverCard 内容节点'],
+    ['style.css', 'ui-runtime.js', 'vendor/wallpaper/optics-css-surfaces.js'],
+    ['[data-hover-card-popup], [data-radix-popper-content-wrapper], [data-testid="hover-card-content"]', 'Base UI HoverCard 弹层或 Radix 浮层 Portal 内容节点'],
     ['.agy-overlay[role="tooltip"], .agy-popover', '宿主语义浮层类'],
     ['body > div[style*="translate"]', '顶层定位弹层结构兜底']
   ),
@@ -272,6 +272,16 @@ const HOST_INTERACTION_SELECTORS = Object.freeze({
   subagentSurface: '[data-testid="subagent-tab-content"], [data-testid="subagent-tab-conversation"], [data-testid="subagent-tab-sidebar"], [data-testid="subagent-tab-composer"]',
   splitPanes: '[data-split-panes]',
   tilingPane: '[data-split-panes] [data-tiling-pane]',
+  // Wave O: 左侧栏滚动吸顶、悬浮预览卡、底部触发器与模型弹窗稳定锚点
+  hoverCardPopup: '[data-hover-card-popup]',
+  sidebarConversationList: '[data-testid="conversation-list-sidebar"]',
+  sidebarStickySection: '[data-testid="conversation-list-sidebar"] [data-sidebar-section-drop-id][style*="sticky"]',
+  modelOverlay: '.agy-overlay[data-ag-cs-model-overlay="1"]',
+  modelSubmenu: '[data-ag-cs-model-submenu="1"]',
+  modelSelectorTrigger: '[data-testid="model-selector-trigger"]',
+  composerAttachButton: '.agy-composer-footer>div:nth-child(1)>button[aria-haspopup="menu"]',
+  triggerEffortLabel: '[data-ces-part="trigger-effort"]',
+  orchestratorEffortBar: '[data-testid="orchestrator-effort-bar"]',
 });
 
 module.exports = {

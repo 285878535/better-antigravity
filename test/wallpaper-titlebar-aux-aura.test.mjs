@@ -67,6 +67,9 @@ test('1. Fig.1 Titlebar continuity, v2.37 selectors, single-pane header bleed (0
     'auxPaneLast', 'sidePanelBody', 'sidePanelStrip', 'sidePanelFocusScope',
     'sidePanelMaximized', 'subagentTabContent', 'subagentTabSidebar',
     'subagentTabComposer', 'subagentSurface', 'splitPanes', 'tilingPane',
+    'hoverCardPopup', 'sidebarConversationList', 'sidebarStickySection',
+    'modelOverlay', 'modelSubmenu', 'modelSelectorTrigger',
+    'composerAttachButton', 'triggerEffortLabel', 'orchestratorEffortBar',
   ]) {
     assert.equal(typeof S[key], 'string', `HOST_INTERACTION_SELECTORS.${key} must be registered`);
     assert.ok(S[key].length > 3, `HOST_INTERACTION_SELECTORS.${key} must be non-empty`);
@@ -79,21 +82,21 @@ test('1. Fig.1 Titlebar continuity, v2.37 selectors, single-pane header bleed (0
   assert.equal(WALLPAPER_BOTTOM_AURA_ATTR, 'data-ag-wp-bottom-aura');
   assert.ok(HTML_ATTRS.includes('data-ag-wp-split-panes'));
   assert.ok(HTML_ATTRS.includes('data-ag-wp-bottom-aura'));
+  assert.ok(HTML_ATTRS.includes('data-ag-wp-bright-veil'));
+  assert.ok(HTML_ATTRS.includes('data-ag-wp-sb-scrolled'));
 
   // Clear v2.37 topbar solid shell-canvas & legacy-window-controls-reserve slabs
   assert.ok(WALLPAPER_CSS.includes('div.shrink-0.flex [class*="shell-canvas"]'), 'Must clear inner v2.37 shell-canvas topbar slab');
   assert.ok(WALLPAPER_CSS.includes('[data-testid="legacy-window-controls-reserve"]'), 'Must clear legacy-window-controls-reserve');
 
-  // Seamless y=0..30..70 opacity & blur(12px) continuity
+  // Seamless y=0..30..70 opacity & blur(12px) continuity (unified dark cinema stage)
   assert.ok(stageCss.includes('var(--ag-wp-glass-top-a,0.48)*0.78') && stageCss.includes('var(--ag-wp-glass-top-a,0.48)*0.56'), 'Dark y=0..30 top bar must transition 0.78 -> 0.56');
-  assert.ok(stageCss.includes('var(--ag-wp-glass-top-a,0.28)*0.84') && stageCss.includes('var(--ag-wp-glass-top-a,0.28)*0.58'), 'Light y=0..30 top bar must transition 0.84 -> 0.58');
   assert.ok(stageCss.includes('[data-main-content-header="true"]{position:relative !important;z-index:40 !important;'), 'Header must stay z-index:40 clickable');
   assert.ok(
     stageCss.includes('[data-main-content-header="true"]::before{content:"";position:absolute;inset:0 0 -14px 0;z-index:-1;pointer-events:none;-webkit-mask-image:linear-gradient(to bottom,#000 58%,transparent 100%);mask-image:linear-gradient(to bottom,#000 58%,transparent 100%);'),
     'Feathered mask-image must live exclusively on [data-main-content-header="true"]::before'
   );
-  assert.ok(stageCss.includes('backdrop-filter:blur(12px) saturate(var(--ag-wp-glass-sat,108%)) !important;'), 'Header & top bar must share blur(12px) in dark');
-  assert.ok(stageCss.includes('backdrop-filter:blur(12px) saturate(var(--ag-wp-glass-sat,118%)) !important;'), 'Header & top bar must share blur(12px) in light');
+  assert.ok(stageCss.includes('backdrop-filter:blur(12px) saturate(var(--ag-wp-glass-sat,108%)) !important;'), 'Header & top bar must share blur(12px) in unified dark stage');
 
   // Single-pane clear bleed gated away from split-panes, admire, peek & smoked
   const bodyBleed = opticsStages.STAGE_CSS_RULES.find((r) => r.includes('[data-main-content-body]{margin-top:-40px !important;padding-top:0 !important;}'));
@@ -143,66 +146,57 @@ test('1. Fig.1 Titlebar continuity, v2.37 selectors, single-pane header bleed (0
   assert.equal(doc.documentElement.getAttribute('data-ag-wp-overview'), null, 'teardownAll must leave 0 overview residue');
 });
 
-test('2. Fig.2 Right aux pane, subagent detail & split tiling panes: single-layer outer glass, transparent inner, tiered reading veil', () => {
+test('2. Fig.2 Right aux pane, subagent detail & split tiling panes: single-layer outer glass, transparent inner, single-radius subagent composer', () => {
   const { STAGE_CSS_RULES } = opticsStages;
   const { SURFACE_CSS_RULES } = opticsSurfaces;
+  const { WALLPAPER_CSS } = opticsCss;
   const stageCss = STAGE_CSS_RULES.join('\n');
   const surfCss = SURFACE_CSS_RULES.join('\n');
 
   const darkBody = STAGE_CSS_RULES.find((r) => r.includes('data-ag-wp-live="dark"') && r.includes('[data-side-panel-body]{') && !r.includes('maximized'));
-  const lightBody = STAGE_CSS_RULES.find((r) => r.includes('data-ag-wp-live="light"') && r.includes('[data-side-panel-body]{') && !r.includes('maximized'));
   assert.ok(darkBody && darkBody.includes('background:transparent !important;') && darkBody.includes('backdrop-filter:none !important;'), 'Dark [data-side-panel-body] must be transparent (no 0.56+0.56 double stack)');
-  assert.ok(lightBody && lightBody.includes('background:transparent !important;') && lightBody.includes('backdrop-filter:none !important;'), 'Light [data-side-panel-body] must be transparent');
 
   // Outer aux pane & split tiling panes share single-layer adaptive glass + luminous left hairline
   assert.ok(stageCss.includes(':is([data-testid="aux-pane-split"]>div:last-child,[data-split-panes] [data-tiling-pane]){background:rgba(var(--ag-wp-glass-rgb,22,26,36),var(--ag-wp-glass-aux-a,0.54)) !important;'), 'Dark aux & tiling panes must share single-layer glass');
-  assert.ok(stageCss.includes(':is([data-testid="aux-pane-split"]>div:last-child,[data-split-panes] [data-tiling-pane]){background:rgba(var(--ag-wp-glass-rgb,244,242,248),var(--ag-wp-glass-aux-a,0.44)) !important;'), 'Light aux & tiling panes must share single-layer glass');
   assert.ok(stageCss.includes('[data-testid="aux-pane-split"]>div:last-child{border-left:1px solid'), 'Aux pane must draw soft luminous 1px left hairline');
   assert.ok(stageCss.includes('[data-side-panel-maximized] [data-side-panel-body]{background:rgba('), 'Maximized side panel must restore single-layer glass');
 
-  // Inner solid classes cleared; dense subagent conversation & terminal receive calm +0.22/0.20 veil with 0 extra blur
+  // Inner solid classes cleared; dense subagent conversation & terminal receive calm +0.22 veil with 0 extra blur
   for (const innerSel of ['[data-side-panel-strip]', '[data-testid="subagent-tab-content"]', '[data-testid="subagent-tab-sidebar"]', '[data-testid="subagent-tab-composer"]', '[class*="shell-canvas"]']) {
     assert.ok(stageCss.includes(innerSel), `Aux inner clear rule must cover ${innerSel}`);
   }
   const denseDark = STAGE_CSS_RULES.find((r) => r.includes('data-ag-wp-live="dark"') && r.includes('[data-testid="subagent-tab-conversation"]') && r.includes('terminal-panel'));
-  const denseLight = STAGE_CSS_RULES.find((r) => r.includes('data-ag-wp-live="light"') && r.includes('[data-testid="subagent-tab-conversation"]') && r.includes('terminal-panel'));
   assert.ok(denseDark && denseDark.includes('0.22') && denseDark.includes('backdrop-filter:none !important;'), 'Dark subagent conversation/terminal must add calm +0.22 veil with 0 2nd blur');
-  assert.ok(denseLight && denseLight.includes('0.20') && denseLight.includes('backdrop-filter:none !important;'), 'Light subagent conversation/terminal must add calm +0.20 veil with 0 2nd blur');
 
-  // Subagent bottom composer inherits wallpaper prism border & focus glow
-  assert.ok(surfCss.includes('[data-testid="subagent-tab-composer"] [data-testid="agent-input-box"]'), 'Subagent composer must inherit wallpaper prism border');
+  // Subagent bottom composer: outer square agent-input-box stays borderless, prism border lives solely on rounded .surface-composer-card
+  assert.equal(surfCss.includes('[data-testid="subagent-tab-composer"] [data-testid="agent-input-box"]'), false, 'SURFACE_CSS_RULES must never frame square outer subagent agent-input-box');
+  assert.ok(WALLPAPER_CSS.includes('[data-testid="subagent-tab-composer"] [data-testid="agent-input-box"]{background:transparent !important;backdrop-filter:none !important;border:0 !important;box-shadow:none !important;}'), 'WALLPAPER_CSS must explicitly clear outer square subagent agent-input-box');
   assert.ok(surfCss.includes('[data-testid="subagent-tab-sidebar"] :is([data-selected="true"],[aria-selected="true"],[aria-current="true"])'), 'Subagent sidebar active item must harmonize with wallpaper');
 });
 
-test('3. Light cold-porcelain neutral micro-ink bevel (0 saturated static border) & achromatic-silver 0 cyan/green', () => {
+test('3. Wave O unified dark cinema (0 light wallpaper rules) & Moonlight Opal prism liberation (0 dead-gray lock)', () => {
   const { SURFACE_CSS_RULES } = opticsSurfaces;
-  const { WALLPAPER_CSS_LIGHT } = opticsCss;
+  const { WALLPAPER_CSS, WALLPAPER_CSS_DARK } = opticsCss;
   const surfCss = SURFACE_CSS_RULES.join('\n');
 
-  // No saturated colored prism borders (0.18..0.56) on Light static cards/inputs/overview/menus/dialogs
-  const lightStaticBorderLeaks = SURFACE_CSS_RULES.filter(
-    (r) => r.includes('data-ag-wp-live="light"')
-      && !r.includes('--ag-prism-')
-      && !r.includes('::selection')
-      && /border(-color)?\s*:[^;}]*var\(--ag-wp-(prism|vibrant)/i.test(r)
-  );
-  assert.equal(lightStaticBorderLeaks.length, 0, `Light static surfaces must have 0 colored borders (found ${lightStaticBorderLeaks.join('\n')})`);
-  assert.ok(WALLPAPER_CSS_LIGHT.includes('rgba(30,41,59,0.09)') && WALLPAPER_CSS_LIGHT.includes('rgba(30,41,59,0.10)'), 'Light static borders must use neutral micro-ink rgba(30,41,59,0.09..0.11)');
-  assert.ok(WALLPAPER_CSS_LIGHT.includes('inset 0 1px 0 rgba(255,255,255,0.88)'), 'Light static surfaces must use pure white top specular rim');
+  assert.equal(WALLPAPER_CSS.includes('data-ag-wp-live="light"'), false, 'Unified dark cinema WALLPAPER_CSS must have 0 data-ag-wp-live="light" rules');
+  assert.equal(WALLPAPER_CSS.includes('data-ag-cs-theme="light"'), false, 'Unified dark cinema WALLPAPER_CSS must have 0 data-ag-cs-theme="light" rules');
+  assert.equal(WALLPAPER_CSS_DARK, WALLPAPER_CSS, 'WALLPAPER_CSS_DARK must equal unified WALLPAPER_CSS');
 
-  // Achromatic-silver explicitly overrides --_sb / --_rb / --ag-prism-* / sidebar active row to titanium silver & cool graphite
-  const achDarkTokens = SURFACE_CSS_RULES.find((r) => r.includes('data-ag-wp-live="dark"') && r.includes('[data-ag-wp-persona="achromatic-silver"]') && r.includes('--_sb:'));
-  const achLightTokens = SURFACE_CSS_RULES.find((r) => r.includes('data-ag-wp-live="light"') && r.includes('[data-ag-wp-persona="achromatic-silver"]') && r.includes('--_sb:'));
-  assert.ok(achDarkTokens && achDarkTokens.includes('--ag-prism-cobalt:#E4E8F0') && achDarkTokens.includes('--_rb:linear-gradient('), 'Dark achromatic-silver must lock prism tokens & --_sb/--_rb to titanium silver');
-  assert.ok(achLightTokens && achLightTokens.includes('--ag-prism-cobalt:#5B6575') && achLightTokens.includes('--_rb:linear-gradient('), 'Light achromatic-silver must lock prism tokens & --_sb/--_rb to cool graphite');
-  assert.equal(/#(00|0[0-9a-f][f8-9a-f]|22d3ee|06b6d4|10b981|34d399|5cc6fc|3186ff)/i.test(achDarkTokens + achLightTokens), false, 'Achromatic-silver tokens must have 0 fluorescent cyan/green/blue');
-  assert.ok(surfCss.includes('[data-ag-wp-persona="achromatic-silver"]') && surfCss.includes('rgba(220,226,236,0.11)'), 'Achromatic-silver sidebar selected row must use silver tint');
+  // Achromatic-silver dead-gray prism lock removed so Track 2 Moonlight Opal --ag-wp-prism-0..3 flows freely
+  const deadGrayPrismLock = SURFACE_CSS_RULES.find(
+    (r) => r.includes('[data-ag-wp-persona="achromatic-silver"]') && (r.includes('--ag-prism-cobalt:#E4E8F0') || r.includes('--_sb:linear-gradient(180deg,#F2F5FA'))
+  );
+  assert.equal(deadGrayPrismLock, undefined, 'achromatic-silver must NOT hard-lock --ag-prism-* / --_sb / --_rb to dead monochrome gray');
+  assert.ok(surfCss.includes('[data-ag-wp-persona="achromatic-silver"]') && surfCss.includes('rgba(220,226,236,0.11)'), 'achromatic-silver sidebar selected row keeps subtle silver wash with prism accent border');
 });
 
 test('4. Bottom ambient glow: recipe-store default/validation, 9-locale Dock toggle (0 CJK in non-CJK, 0 innerHTML) & CSS gate', async () => {
   const recipeStore = await import(pathToFileURL(path.join(WP_DIR, 'recipe-store.mjs')).href);
   assert.equal(recipeStore.DEFAULT_DARK_SLOT.advanced.bottomAura, true, 'Dark default slot must enable bottomAura by default');
-  assert.equal(recipeStore.DEFAULT_LIGHT_SLOT.advanced.bottomAura, true, 'Light default slot must enable bottomAura by default');
+  if (recipeStore.DEFAULT_LIGHT_SLOT) {
+    assert.equal(recipeStore.DEFAULT_LIGHT_SLOT.advanced.bottomAura, true, 'Light default slot (when present) must enable bottomAura by default');
+  }
 
   const sanFalse = recipeStore.sanitizeSlotConfig({ advanced: { bottomAura: false } }, 'dark');
   const sanBad = recipeStore.sanitizeSlotConfig({ advanced: { bottomAura: 'yes' } }, 'dark');
@@ -411,14 +405,23 @@ test('5. Runtime ripple-core & conv-aura: wallpaper prism palette sync, achromat
   clock.stepRaf(20);
   assert.equal(drawCalls[drawCalls.length - 1].wpPalette?.colors?.[0], '#38BDF8', 'ag-prism-wp-vars-updated must refresh cached wallpaper palette immediately');
 
-  // Switch to achromatic-silver -> moonlight mono at 0.46x
-  html.setAttribute('data-ag-wp-persona', 'achromatic-silver');
+  // Switch to explicit mono -> moonlight mono at 0.46x; achromatic-silver keeps 0.46x (and consumes Moonlight Opal prism colors once unlocked)
+  html.setAttribute('data-ag-wp-persona', 'mono');
   ctl.refreshTheme();
   clock.stepRaf(20);
   const monoDraw = drawCalls[drawCalls.length - 1];
-  assert.equal(monoDraw.spectrum, 'mono', 'achromatic-silver must switch spectrum to mono');
-  assert.equal(Boolean(monoDraw.wpPalette?.mono), true, 'achromatic-silver must pass mono wallpaper palette');
-  assert.ok(Math.abs(monoDraw.ambient - 0.46) < 0.01, `achromatic-silver must soften ambientIntensity to 0.46 (got ${monoDraw.ambient})`);
+  assert.equal(monoDraw.spectrum, 'mono', 'explicit mono must switch spectrum to mono');
+  assert.equal(Boolean(monoDraw.wpPalette?.mono), true, 'explicit mono must pass mono wallpaper palette');
+  assert.ok(Math.abs(monoDraw.ambient - 0.46) < 0.01, `mono must soften ambientIntensity to 0.46 (got ${monoDraw.ambient})`);
+
+  html.setAttribute('data-ag-wp-persona', 'achromatic-silver');
+  ctl.refreshTheme();
+  clock.stepRaf(20);
+  const achDraw = drawCalls[drawCalls.length - 1];
+  assert.ok(Math.abs(achDraw.ambient - 0.46) < 0.01, `achromatic-silver must soften ambientIntensity to 0.46 (got ${achDraw.ambient})`);
+  if (!convSrc.includes("r === 'achromatic-silver'") && !convSrc.includes('r==="achromatic-silver"')) {
+    assert.equal(achDraw.wpPalette?.colors?.length, 4, 'Unlocked achromatic-silver must consume Moonlight Opal 4-color prism spectrum');
+  }
 
   // Turn off bottom-aura -> clears canvas and enters 0fps wp-off sleep
   html.setAttribute('data-ag-wp-bottom-aura', '0');
@@ -480,7 +483,7 @@ test('6. Track 2 hygiene: 100% ASCII CSS, 0 :has(, 0 innerHTML, 0 BOM/CRLF acros
   }
 });
 
-test('7. Wave N live QA regressions: WP_BLEED_CLEAR (0,8,1), bottomAura:false normalization, sticky sidebar occlusion & aux terminal glass', () => {
+test('7. Wave O live QA regressions: WP_BLEED_CLEAR (0,8,1), bottomAura:false normalization, scroll-gated sticky sidebar & aux terminal glass', () => {
   const { STAGE_CSS_RULES } = opticsStages;
   const stageCss = STAGE_CSS_RULES.join('\n');
 
@@ -490,16 +493,17 @@ test('7. Wave N live QA regressions: WP_BLEED_CLEAR (0,8,1), bottomAura:false no
   const liveHits = (bodyBleed.match(/\[data-ag-wp-live\]/g) || []).length;
   assert.ok(liveHits >= 4, `WP_BLEED_CLEAR must repeat [data-ag-wp-live] >= 4 times to achieve >= (0,8,1) specificity (got ${liveHits})`);
 
-  // 2) Sticky sidebar pinned-section-header wrapper occlusion (dark & light)
-  assert.ok(stageCss.includes('[data-testid="conversation-list-sidebar"] div.bg-sidebar{background:linear-gradient(180deg,rgba(var(--ag-wp-glass-rgb,22,26,36),0.88) 78%,transparent) !important;'), 'Dark sticky sidebar header must occlude scrolled rows');
-  assert.ok(stageCss.includes('[data-testid="conversation-list-sidebar"] div.bg-sidebar{background:linear-gradient(180deg,rgba(var(--ag-wp-glass-rgb,244,242,248),0.90) 78%,transparent) !important;'), 'Light sticky sidebar header must occlude scrolled rows');
+  // 2) Zero broad div.bg-sidebar dark bands; scroll-gated sticky section occlusion ONLY under data-ag-wp-sb-scrolled="1"
+  assert.equal(stageCss.includes('[data-testid="conversation-list-sidebar"] div.bg-sidebar'), false, 'Must NEVER broadly paint all conversation-list-sidebar div.bg-sidebar headers');
+  assert.ok(
+    stageCss.includes('[data-ag-wp-sb-scrolled="1"] [data-testid="sidebar-split"]>div:first-child [data-testid="conversation-list-sidebar"] [data-sidebar-section-drop-id][style*="sticky"]'),
+    'Scroll-gated sticky sidebar veil must target only the active sticky section header under data-ag-wp-sb-scrolled="1"'
+  );
 
-  // 3) Aux empty wrapper clear & xterm/terminal translucent dark/light glass
+  // 3) Aux empty wrapper clear & xterm/terminal translucent dark glass
   assert.ok(stageCss.includes('div.flex-grow.basis-0.overflow-hidden:not([data-has-browser-hole="true"])'), 'Aux inner flex wrapper must be cleared');
   const darkTerm = STAGE_CSS_RULES.find((r) => r.includes('data-ag-wp-live="dark"') && r.includes('.xterm,.xterm-viewport,[data-testid="terminal-panel"],[class*="bg-black"]'));
-  const lightTerm = STAGE_CSS_RULES.find((r) => r.includes('data-ag-wp-live="light"') && r.includes('.xterm,.xterm-viewport,[data-testid="terminal-panel"],[class*="bg-black"]'));
   assert.ok(darkTerm && darkTerm.includes('rgba(10,12,18,0.62) !important;'), 'Dark aux terminal/black wrapper must soften to rgba(10,12,18,0.62)');
-  assert.ok(lightTerm && lightTerm.includes('0.58) !important;'), 'Light aux terminal/black wrapper must use translucent light wash');
 
   // 4) wallpaper-client.js normalizeWallpaperConfig & applyConfig preserve bottomAura: false -> data-ag-wp-bottom-aura="0"
   const wpClientMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'wallpaper-client.js'));

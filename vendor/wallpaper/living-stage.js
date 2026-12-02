@@ -11,10 +11,11 @@
     (isFn(typeof require !== 'undefined' ? require : null) ? require('./optics-color.js') : null);
   const { clampNum, rgbToOklch, oklchToRgb, rgbTuple } = colorMod;
 
-  const WALLPAPER_HITL_RIM_ID = 'ag-prism-wp-hitl-rim', WALLPAPER_RIPPLE_RING_ID = 'ag-prism-wp-ripple-ring';
+  const WALLPAPER_RIPPLE_RING_ID = 'ag-prism-wp-ripple-ring';
   const WALLPAPER_BREATH_ATTR = 'data-ag-prism-wp-breath', WALLPAPER_AMB_ATTR = 'data-ag-prism-wp-amb';
   const WALLPAPER_CURTAIN_ATTR = 'data-ag-prism-wp-curtain', WALLPAPER_FOCUS_ATTR = 'data-ag-prism-wp-focus';
   const THEATER_ACT_ATTR = 'data-ag-wp-act', THEATER_RIPPLE_ATTR = 'data-ag-wp-ripple', SPLIT_PANES_ATTR = 'data-ag-wp-split-panes', OV_ATTR = 'data-ag-wp-overview';
+  const SB_SCROLLED_ATTR = 'data-ag-wp-sb-scrolled', SB_LIST_SEL = '[data-testid="conversation-list-sidebar"]';
   const RVFC_MIN_INTERVAL_MS = 750, FALLBACK_AMB_INTERVAL_MS = 800, SCROLL_COOLDOWN_MS = 250;
   const AMB_PROPS = ['--ag-prism-wp-amb-rgb', '--ag-prism-wp-amb-top', '--ag-prism-wp-amb-rim'];
   const MICA_ATTR = 'data-ag-wp-mica';
@@ -28,7 +29,6 @@
   ];
   const MICA_MIN_INTERVAL_MS = 360, MICA_SCROLL_COOLDOWN_MS = 180, MICA_KEY_COOLDOWN_MS = 250, MICA_W1 = 240, MICA_H1 = 135, MICA_W2 = 30, MICA_H2 = 17;
   const RIPPLE_DURATION_MS = 600;
-  const HITL_SELECTORS = '[data-ag-cs-prism-reflect],[data-testid="interaction-takeover-card"],.agy-takeover-frame,[data-testid="side-question-card"],[data-ag-wp-hitl="1"]';
 
   function sampleRegionAvg(data, w, h, x0, x1, y0, y1) {
     const sx0 = Math.max(0, Math.min(w - 1, x0)), sx1 = Math.max(sx0, Math.min(w - 1, x1));
@@ -45,11 +45,9 @@
     return n > 0 ? [Math.round(r / n), Math.round(g / n), Math.round(b / n)] : null;
   }
 
-  function softenMicaRgb(rgb, isLight) {
+  function softenMicaRgb(rgb) {
     const ok = rgbToOklch(rgb);
-    const L = isLight ? clampNum(0.87 + ok.L * 0.08, 0.87, 0.95, 0.91) : clampNum(0.16 + ok.L * 0.14, 0.16, 0.30, 0.21);
-    const C = isLight ? clampNum(ok.C * 0.42, 0.004, 0.048, 0.018) : clampNum(ok.C * 0.55, 0.008, 0.075, 0.032);
-    return oklchToRgb(L, C, ok.H);
+    return oklchToRgb(clampNum(0.16 + ok.L * 0.14, 0.16, 0.30, 0.21), clampNum(ok.C * 0.55, 0.008, 0.075, 0.032), ok.H);
   }
 
   const blendMicaRgb = (p, c) => (p ? [Math.round(p[0] * 0.75 + c[0] * 0.25), Math.round(p[1] * 0.75 + c[1] * 0.25), Math.round(p[2] * 0.75 + c[2] * 0.25)] : c.slice());
@@ -154,12 +152,13 @@
     let ambilightMode = 'off', lastAmbSampleMs = 0, ambilightActive = false, ambEma = null;
     let micaCanvas1 = null, micaCtx1 = null, micaCanvas2 = null, micaCtx2 = null, micaTimer = null;
     let micaMode = 'off', micaActive = false, micaSampledOnce = false, micaEma = null;
-    let lastMicaRvfcMs = 0, lastMicaVideoEl = null, lastMicaIsLight = null, lastMicaVars = {};
+    let lastMicaRvfcMs = 0, lastMicaVideoEl = null, lastMicaVars = {};
     let micaNodeCache = [null, null, null, null, null];
     let lastScrollAt = 0, lastKeyAt = 0, scrollBound = false;
     let lastAmbVars = { root: null, rgb: '', top: '', rim: '', bg: '', op: '' };
     let breathIdleTimer = null, lastAuraThinking = false, currentAct = '';
-    let hitlRimEl = null, hitlActive = false, rippleRingEl = null, rippleTimer = null, rippleActive = false;
+    let rippleRingEl = null, rippleTimer = null, rippleActive = false;
+    let sbScrollEl = null, sbScrolled = false;
 
     const clrTimer = (t) => { if (t) { try { clearTimeout(t); } catch {} } return null; };
     const getH = () => doc.documentElement;
@@ -169,7 +168,30 @@
       if (isFn(b?.isStreaming)) { try { if (b.isStreaming()) return true; } catch {} }
       return getH()?.getAttribute?.('data-ag-cs-stream-active') === '1';
     };
-    const onDocScroll = () => { lastScrollAt = Date.now(); };
+    const setSbScrolled = (on) => {
+      const next = Boolean(on); if (next === sbScrolled) return;
+      sbScrolled = next; const h = getH();
+      if (h) { if (next) h.setAttribute?.(SB_SCROLLED_ATTR, '1'); else h.removeAttribute?.(SB_SCROLLED_ATTR); }
+    };
+    const clearSbScrolled = () => { sbScrolled = false; getH()?.removeAttribute?.(SB_SCROLLED_ATTR); };
+    const isInSidebarList = (t) => Boolean(t && t !== doc && t !== win && (t === sbScrollEl || (() => { try { return t.getAttribute?.('data-testid') === 'conversation-list-sidebar' || Boolean(t.closest?.(SB_LIST_SEL)); } catch { return false; } })()));
+    const onSbScroll = (ev) => {
+      if (isDestroyed() || !isEnabled()) return clearSbScrolled();
+      const el = typeof ev?.target?.scrollTop === 'number' ? ev.target : sbScrollEl;
+      if (typeof el?.scrollTop === 'number') setSbScrolled(el.scrollTop > 2);
+    };
+    const detachSbScroll = () => { try { sbScrollEl?.removeEventListener?.('scroll', onSbScroll); } catch {} sbScrollEl = null; };
+    const syncSbScrollWatch = () => {
+      if (isDestroyed() || !isEnabled()) { detachSbScroll(); return clearSbScrolled(); }
+      const el = doc.querySelector?.(SB_LIST_SEL) || null;
+      if (el !== sbScrollEl) { detachSbScroll(); sbScrollEl = el; try { el?.addEventListener?.('scroll', onSbScroll, { passive: true }); } catch {} }
+      if (typeof el?.scrollTop === 'number') setSbScrolled(el.scrollTop > 2); else if (!el) clearSbScrolled();
+    };
+    const onDocScroll = (ev) => {
+      lastScrollAt = Date.now();
+      if (isDestroyed() || !isEnabled()) { if (sbScrolled) clearSbScrolled(); return; }
+      const t = ev?.target; if (typeof t?.scrollTop === 'number' && isInSidebarList(t)) setSbScrolled(t.scrollTop > 2);
+    };
     const onDocKeyDown = () => { lastKeyAt = Date.now(); };
     const bindDocEv = (add) => {
       if (add === scrollBound || !doc) return;
@@ -234,14 +256,9 @@
       if (isDestroyed() || !ambEma) return;
       const rootEl = resolveRootEl();
       if (!rootEl || !rootEl.style || typeof rootEl.style.setProperty !== 'function') return;
-      const prof = getThemeProfile(), topOk = rgbToOklch(ambEma.top);
-      const topTone = oklchToRgb(
-        prof.isLight ? clampNum(topOk.L, 0.72, 0.94, 0.86) : clampNum(topOk.L, 0.62, 0.86, 0.76),
-        clampNum(topOk.C, 0.04, 0.15, 0.10), topOk.H
-      );
-      const rgbVal = rgbTuple(ambEma.mean);
-      const topVal = `rgba(${rgbTuple(topTone)},${prof.isLight ? '0.68' : '0.28'})`;
-      const rimVal = rgbTuple(ambEma.rim);
+      const topOk = rgbToOklch(ambEma.top);
+      const topTone = oklchToRgb(clampNum(topOk.L, 0.62, 0.86, 0.76), clampNum(topOk.C, 0.04, 0.15, 0.10), topOk.H);
+      const rgbVal = rgbTuple(ambEma.mean), topVal = `rgba(${rgbTuple(topTone)},0.28)`, rimVal = rgbTuple(ambEma.rim);
       if (lastAmbVars.root !== rootEl) lastAmbVars = { root: rootEl, rgb: '', top: '', rim: '', bg: '', op: '' };
       if (lastAmbVars.rgb !== rgbVal) { lastAmbVars.rgb = rgbVal; rootEl.style.setProperty('--ag-prism-wp-amb-rgb', rgbVal); }
       if (lastAmbVars.top !== topVal) { lastAmbVars.top = topVal; rootEl.style.setProperty('--ag-prism-wp-amb-top', topVal); }
@@ -249,9 +266,7 @@
       if (rootEl.getAttribute?.(WALLPAPER_AMB_ATTR) !== '1') rootEl.setAttribute?.(WALLPAPER_AMB_ATTR, '1');
       const ambEl = resolveAmbientEl(rootEl, true);
       if (ambEl && ambEl.style) {
-        const topA = prof.isLight ? '0.16' : '0.22';
-        const rimA = prof.isLight ? '0.12' : '0.18';
-        const bg = `radial-gradient(120% 42% at 50% 0%,rgba(${rgbTuple(ambEma.top)},${topA}) 0%,transparent 72%),radial-gradient(95% 48% at 50% 100%,rgba(${rimVal},${rimA}) 0%,transparent 74%)`;
+        const bg = `radial-gradient(120% 42% at 50% 0%,rgba(${rgbTuple(ambEma.top)},0.22) 0%,transparent 72%),radial-gradient(95% 48% at 50% 100%,rgba(${rimVal},0.18) 0%,transparent 74%)`;
         if (lastAmbVars.bg !== bg) { lastAmbVars.bg = bg; ambEl.style.backgroundImage = bg; }
         if (lastAmbVars.op !== '1') { lastAmbVars.op = '1'; ambEl.style.opacity = '1'; }
       }
@@ -392,7 +407,7 @@
       micaTimer = clrTimer(micaTimer); micaMode = 'off';
       if (!ambilightActive) cancelRvfcLoop();
       if (clearVars) {
-        micaActive = micaSampledOnce = false; micaEma = lastMicaVideoEl = lastMicaIsLight = null; lastMicaRvfcMs = 0;
+        micaActive = micaSampledOnce = false; micaEma = lastMicaVideoEl = null; lastMicaRvfcMs = 0;
         clearMicaDom();
       }
     }
@@ -403,10 +418,7 @@
       const maxPx = Math.floor(data.length / 4), effW = maxPx >= w * h ? w : Math.min(w, maxPx);
       const effH = Math.max(1, Math.floor(Math.min(w * h, maxPx) / effW));
       const sx = (f) => Math.floor(f * (effW - 1)), sy = (f) => Math.floor(f * (effH - 1));
-      const yT = sy(0.18), xS = sx(0.20), xA = sx(0.80), yI = sy(0.78), isLight = Boolean(getThemeProfile()?.isLight);
-      if (lastMicaIsLight !== null && lastMicaIsLight !== isLight) micaEma = null;
-      lastMicaIsLight = isLight;
-      const fb = isLight ? [242, 240, 238] : [20, 22, 28];
+      const yT = sy(0.18), xS = sx(0.20), xA = sx(0.80), yI = sy(0.78), fb = [20, 22, 28];
       const boxes = [
         [0, sx(0.33), 0, yT], [sx(0.33), sx(0.66), 0, yT], [sx(0.66), effW - 1, 0, yT],
         [0, xS, 0, sy(0.33)], [0, xS, sy(0.33), sy(0.66)], [0, xS, sy(0.66), effH - 1],
@@ -414,15 +426,12 @@
         [sx(0.18), sx(0.40), yI, effH - 1], [sx(0.40), sx(0.60), yI, effH - 1], [sx(0.60), sx(0.82), yI, effH - 1],
         [sx(0.26), sx(0.74), sy(0.22), sy(0.74)],
       ];
-      const nextEma = boxes.map((b, i) => blendMicaRgb(micaEma?.[i], softenMicaRgb(sampleRegionAvg(data, effW, effH, b[0], b[1], b[2], b[3]) || fb, isLight)));
+      const nextEma = boxes.map((b, i) => blendMicaRgb(micaEma?.[i], softenMicaRgb(sampleRegionAvg(data, effW, effH, b[0], b[1], b[2], b[3]) || fb)));
       micaEma = nextEma; micaSampledOnce = true;
       const mkLin = (deg, a, i0, i1, i2) => `linear-gradient(${deg}deg,rgba(${rgbTuple(nextEma[i0])},${a}) 0%,rgba(${rgbTuple(nextEma[i1])},${a}) 50%,rgba(${rgbTuple(nextEma[i2])},${a}) 100%)`;
       const vals = [
-        mkLin(90, isLight ? '0.74' : '0.72', 0, 1, 2),
-        mkLin(180, isLight ? '0.76' : '0.74', 3, 4, 5),
-        mkLin(180, isLight ? '0.76' : '0.74', 6, 7, 8),
-        mkLin(90, isLight ? '0.82' : '0.80', 9, 10, 11),
-        `radial-gradient(88% 72% at 50% 48%,rgba(${rgbTuple(nextEma[12])},${isLight ? '0.52' : '0.50'}) 0%,rgba(${rgbTuple(nextEma[12])},${isLight ? '0.24' : '0.22'}) 100%)`,
+        mkLin(90, '0.72', 0, 1, 2), mkLin(180, '0.74', 3, 4, 5), mkLin(180, '0.74', 6, 7, 8), mkLin(90, '0.80', 9, 10, 11),
+        `radial-gradient(88% 72% at 50% 48%,rgba(${rgbTuple(nextEma[12])},0.50) 0%,rgba(${rgbTuple(nextEma[12])},0.22) 100%)`,
       ];
       for (let i = 0; i < MICA_VARS.length; i++) {
         const p = MICA_VARS[i], v = vals[i];
@@ -539,8 +548,7 @@
         micaMode = isMicaLoopPaused(mediaEl) ? 'frozen' : 'worker';
         return;
       }
-      const isLight = Boolean(getThemeProfile()?.isLight);
-      if ((!wasActive || !micaSampledOnce || (lastMicaIsLight !== null && lastMicaIsLight !== isLight)) && (!micaSampledOnce || !isMicaFrozen())) sampleMicaFrame(!micaSampledOnce);
+      if ((!wasActive || !micaSampledOnce) && (!micaSampledOnce || !isMicaFrozen())) sampleMicaFrame(!micaSampledOnce);
       if (isMicaLoopPaused(mediaEl)) { micaTimer = clrTimer(micaTimer); if (!ambilightActive) cancelRvfcLoop(); micaMode = 'frozen'; return; }
       if (mediaEl && typeof mediaEl.requestVideoFrameCallback === 'function') {
         micaTimer = clrTimer(micaTimer); micaMode = 'rvfc';
@@ -581,14 +589,6 @@
     const unmountPulseLine = () => { lastAuraThinking = false; };
     const isThinkSig = (s) => { const p = String(s?.phase || 'idle').toLowerCase(); return Boolean(s && (p === 'running' || p === 'thinking' || p === 'working' || s.streaming)); };
 
-    function ensureHitlRim() {
-      if (isDestroyed() || !doc.body || !isEnabled() || isBrowserHoleActive() || isPerformanceEcoMode(doc, win) || isPeriodicPickerOpen()) return null;
-      return hitlRimEl && hitlRimEl.parentElement === doc.body ? hitlRimEl : (hitlRimEl = mountOverlayDiv(WALLPAPER_HITL_RIM_ID));
-    }
-    const unmountHitlRim = () => {
-      if (hitlRimEl) { try { hitlRimEl.remove?.(); } catch {} hitlRimEl = null; }
-      try { doc.getElementById?.(WALLPAPER_HITL_RIM_ID)?.remove?.(); } catch {}
-    };
     function clearCompletionRipple() {
       rippleTimer = clrTimer(rippleTimer); rippleActive = false;
       getH()?.removeAttribute?.(THEATER_RIPPLE_ATTR);
@@ -605,29 +605,22 @@
       rippleTimer = setTimeout(clearCompletionRipple, ms);
       return true;
     }
-    function detectHitlPrompt(agentSig) {
-      const ph = String(agentSig?.phase || '').toLowerCase();
-      if (ph === 'approval' || ph === 'hitl' || ph === 'waiting-user' || ph === 'needs-approval') return true;
-      try { const el = doc.querySelector?.(HITL_SELECTORS); if (el && !el.hidden && el.style?.display !== 'none') return true; } catch {}
-      return false;
-    }
     function syncTheaterAct(agentSigOverride) {
       const html = getH();
       if (!html) return '';
       if (isDestroyed() || !isEnabled()) {
-        hitlActive = false; currentAct = ''; unmountHitlRim(); clearCompletionRipple();
+        currentAct = ''; clearCompletionRipple(); detachSbScroll(); clearSbScrolled();
         html.removeAttribute(THEATER_ACT_ATTR); html.removeAttribute(SPLIT_PANES_ATTR); html.removeAttribute(OV_ATTR);
         return '';
       }
       const sig = agentSigOverride !== undefined ? agentSigOverride : readAgentSignals(), metrics = getLayoutMetrics();
-      const isThinking = !shouldPauseDynamic() && isThinkSig(sig), isHitl = !isPeriodicPickerOpen() && detectHitlPrompt(sig);
-      hitlActive = isHitl;
-      const nextAct = isHitl ? 'agentic-hitl' : isThinking ? 'agentic-thinking' : (metrics?.scene === 'home' ? 'home-editorial' : 'focus-coding');
-      if (nextAct === 'agentic-hitl') ensureHitlRim(); else unmountHitlRim();
+      const isThinking = !shouldPauseDynamic() && isThinkSig(sig);
+      const nextAct = isThinking ? 'agentic-thinking' : (metrics?.scene === 'home' ? 'home-editorial' : 'focus-coding');
       const prevAct = currentAct; currentAct = nextAct; html.setAttribute(THEATER_ACT_ATTR, nextAct);
       const setA = (a, on) => (on ? html.setAttribute(a, '1') : html.removeAttribute(a));
       setA(SPLIT_PANES_ATTR, doc.querySelector?.('[data-split-panes]'));
       setA(OV_ATTR, doc.querySelector?.('[data-testid="overview-panel"],[data-ag-cs-overview-shell="1"]'));
+      syncSbScrollWatch();
       if (prevAct !== nextAct) { if (isFn(onActChange)) { try { onActChange(nextAct, prevAct); } catch {} } onCuratorSync(); }
       return nextAct;
     }
@@ -651,8 +644,8 @@
     }
 
     function teardownAll(releaseCanvas) {
-      removeScrollListener(); stopAmbilight(true); stopMica(true); releaseMicaCanvases(); clearGalleryCurtain(); clearFocusSink(); unmountPulseLine();
-      breathIdleTimer = clrTimer(breathIdleTimer); hitlActive = false; currentAct = ''; unmountHitlRim(); clearCompletionRipple();
+      removeScrollListener(); detachSbScroll(); clearSbScrolled(); stopAmbilight(true); stopMica(true); releaseMicaCanvases(); clearGalleryCurtain(); clearFocusSink(); unmountPulseLine();
+      breathIdleTimer = clrTimer(breathIdleTimer); currentAct = ''; clearCompletionRipple();
       const html = getH();
       if (html) { html.removeAttribute(WALLPAPER_BREATH_ATTR); html.removeAttribute(THEATER_ACT_ATTR); html.removeAttribute(THEATER_RIPPLE_ATTR); html.removeAttribute(SPLIT_PANES_ATTR); html.removeAttribute(OV_ATTR); }
       if (releaseCanvas && ambCanvas) { try { ambCanvas.width = ambCanvas.height = 0; } catch {} ambCanvas = ambCtx = null; }
@@ -662,12 +655,12 @@
       seedAmbilightFromDna, canRunAmbilight, syncAmbilightLoop, stopAmbilight,
       canEnableMica, syncMicaLoop, stopMica, applyExternalMicaPixels, applyExternalMicaSamples: applyExternalMicaPixels,
       clearGalleryCurtain, handleGalleryCurtainMove: noop, clearFocusSink, engageFocusSink: noop, scheduleFocusSinkRelease: noop,
-      syncAgentBreathing, syncTheaterAct, notifyUserActivity: noop, triggerCompletionRipple, unmountPulseLine, teardownAll,
+      syncAgentBreathing, syncTheaterAct, syncSidebarScrollWatch: syncSbScrollWatch, notifyUserActivity: noop, triggerCompletionRipple, unmountPulseLine, teardownAll,
       getStatus: () => ({
         ambilightActive, ambilightRunning: Boolean(ambilightActive && (ambRvfcHandle || ambilightTimer)), ambilightMode,
         micaActive, micaRunning: Boolean(micaActive && ((micaMode === 'rvfc' && ambRvfcHandle) || micaTimer || micaMode === 'worker')), micaMode,
         curtainActive: false, focusSinkActive: false, currentAct: currentAct || 'focus-coding',
-        hitlActive, rippleActive, idleCurtainActive: false, hasPulseLine: false,
+        hitlActive: false, sbScrolled, rippleActive, idleCurtainActive: false, hasPulseLine: false,
       }),
     };
   }
