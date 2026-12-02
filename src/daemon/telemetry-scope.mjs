@@ -49,21 +49,23 @@ export function extractScopeKeyFromUri(rawUri) {
     s = decodeURIComponent(s);
   } catch {}
   const qm = s.match(/[?&#]remoteAuthority=([^&#\s]+)/i);
-  const candidate = qm && qm[1] ? qm[1] : s;
-  const sshMatch = candidate.match(/(?:^|vscode-remote:\/\/)ssh-remote\+([^/&#?\s]+)/i);
-  if (sshMatch && sshMatch[1]) {
-    const host = sanitizeScopeSegment(sshMatch[1]);
-    return host ? `ssh:${host}` : '';
+  let match = null;
+  if (qm && qm[1]) {
+    match = qm[1].match(/^(?:vscode-remote:\/\/)?([a-z0-9_-]+)\+([^/&#?\s]+)/i);
+  } else if (/^vscode-remote:\/\//i.test(s)) {
+    match = s.match(/^vscode-remote:\/\/([a-z0-9_-]+)\+([^/&#?\s]+)/i);
+  } else {
+    match = s.match(
+      /^(ssh-remote|wsl|dev-container|attached-container|codespaces|tunnel|k8s-container|vsonline)\+([^/&#?\s]+)(?=[/?&#]|$)/i
+    );
   }
-  const remoteMatch = candidate.match(/(?:^|vscode-remote:\/\/)([a-z0-9_-]+)\+([^/&#?\s]+)/i);
-  if (remoteMatch && remoteMatch[1] && remoteMatch[2]) {
-    const kind = sanitizeScopeSegment(remoteMatch[1]);
-    const target = sanitizeScopeSegment(remoteMatch[2]);
-    if (kind === 'ssh-remote') return target ? `ssh:${target}` : '';
-    const combined = sanitizeScopeSegment(`${kind}-${target}`);
-    return combined ? `remote:${combined}` : '';
-  }
-  return '';
+  if (!match || !match[1] || !match[2]) return '';
+  const kind = sanitizeScopeSegment(match[1]);
+  const target = sanitizeScopeSegment(match[2]);
+  if (!kind || !target) return '';
+  if (kind === 'ssh-remote') return `ssh:${target}`;
+  const combined = sanitizeScopeSegment(`${kind}-${target}`);
+  return combined ? `remote:${combined}` : '';
 }
 
 export function extractScopeKeyFromTitle(rawTitle) {

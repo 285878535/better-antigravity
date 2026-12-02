@@ -7,7 +7,9 @@ const require = createRequire(import.meta.url);
 const inlineMod = require('../vendor/pulse-dashboard/inline-fallback.js');
 const bridgeMod = require('../pulse-vial-bridge.js');
 
-import { createScopedRendererClient, invokeRendererLsRpc } from '../src/daemon/telemetry-scope.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createScopedRendererClient, extractScopeKeyFromUri, inferRemoteScopeFromSummariesOrItems, invokeRendererLsRpc } from '../src/daemon/telemetry-scope.mjs';
 import { ensureMetricsCollector } from '../src/daemon/telemetry-cache.mjs';
 import { quotaContextKey, QuotaForceRefreshGuard } from '../src/daemon/quota-guard.mjs';
 import { AntigravityClient } from '../vendor/pulse-dashboard/sidecars/panel/client.mjs';
@@ -422,4 +424,52 @@ test('MetricsStore & AntigravityClient: single-trajectory preference, remote 60s
   const listCalls = rpcCalls.filter((c) => c.method === 'GetAllCascadeTrajectories');
   assert.equal(listCalls.length, 1);
   assert.equal(listCalls[0].body.excludeSubtrajectories, true);
+});
+
+test('Scope URI parser does not misclassify local paths containing "+" as remote while preserving real remote authorities', () => {
+  const localCases = [
+    'file:///f:/foo+bar',
+    'file:///f:/c++',
+    'file:///home/user/react+vite',
+    'F:\\foo+bar',
+    '/tmp/a+b',
+    'foo+bar',
+    'react+vite',
+    'c++',
+  ];
+  for (const uri of localCases) {
+    assert.equal(extractScopeKeyFromUri(uri), '', `telemetry-scope must treat local "${uri}" as non-remote`);
+  }
+
+  assert.equal(extractScopeKeyFromUri('vscode-remote://ssh-remote+gpu-box/home/dev'), 'ssh:gpu-box');
+  assert.equal(extractScopeKeyFromUri('vscode-remote://wsl+ubuntu/home/dev'), 'remote:wsl-ubuntu');
+  assert.equal(extractScopeKeyFromUri('vscode-remote://dev-container+abc123/work'), 'remote:dev-container-abc123');
+  assert.equal(extractScopeKeyFromUri('https://host/?remoteAuthority=ssh-remote%2Bprod-01'), 'ssh:prod-01');
+  assert.equal(extractScopeKeyFromUri('https://host/?remoteAuthority=wsl%2Bubuntu-24'), 'remote:wsl-ubuntu-24');
+  assert.equal(extractScopeKeyFromUri('ssh-remote+my-server'), 'ssh:my-server');
+  assert.equal(extractScopeKeyFromUri('wsl+ubuntu'), 'remote:wsl-ubuntu');
+
+  const inferredLocal = inferRemoteScopeFromSummariesOrItems([
+    { workspace: 'foo+bar', workspaceUri: 'file:///f:/foo+bar' },
+    { workspace: 'c++', workspaceUri: 'file:///f:/c++' },
+  ]);
+  assert.equal(inferredLocal, '', 'Local workspace basenames containing "+" must not infer a remote scope');
+
+  const inferredSsh = inferRemoteScopeFromSummariesOrItems([
+    { workspace: 'proj', workspaceUri: 'vscode-remote://ssh-remote+gpu-box/home/dev/proj' },
+  ]);
+  assert.equal(inferredSsh, 'ssh:gpu-box');
+
+  // Verify home-studio-panel.js extractScopeFromUri parity
+  const homeSrc = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'home-studio-panel.js'), 'utf8');
+  const startIdx = homeSrc.indexOf('const decUri =');
+  const endIdx = homeSrc.indexOf('const normalizeScopeKey =');
+  assert.ok(startIdx > 0 && endIdx > startIdx, 'home-studio-panel.js scope helper block must exist');
+  const extractHomeScope = vm.runInNewContext(`(() => {\n${homeSrc.slice(startIdx, endIdx)}\nreturn extractScopeFromUri;\n})()`);
+  for (const uri of localCases) {
+    assert.equal(extractHomeScope(uri), '', `home-studio-panel must treat local "${uri}" as non-remote`);
+  }
+  assert.equal(extractHomeScope('vscode-remote://ssh-remote+gpu-box/home/dev'), 'ssh:gpu-box');
+  assert.equal(extractHomeScope('https://host/?remoteAuthority=wsl%2Bubuntu'), 'remote:wsl-ubuntu');
+  assert.equal(extractHomeScope('dev-container+box1'), 'remote:dev-container-box1');
 });
