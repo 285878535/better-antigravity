@@ -298,6 +298,7 @@ function loadFullRuntimeInSandbox(env) {
     'optics-css-secondary.js',
     'optics-css.js',
     'optics-layout.js',
+    'mica-sampler.js',
     'living-stage.js',
     'home-plaque.js',
     'webgl-stage.js',
@@ -305,6 +306,7 @@ function loadFullRuntimeInSandbox(env) {
     'wallpaper-procedural.js',
     'runtime-curator.js',
     'stage-bridge.js',
+    'optics-vars-applier.js',
     'runtime-dom.js',
     'wallpaper-runtime.js',
     'wallpaper-client.js',
@@ -515,6 +517,7 @@ test('beta4 integrations: dynamic plaque sidebar avoidance (68/316), Issue #101 
   // 4b. Issue #101 Reduced Motion override
   const rmEnv = createCuratorSandbox({ prefersReducedMotion: true });
   rmEnv.loadScript('optics-color.js');
+  rmEnv.loadScript('mica-sampler.js');
   rmEnv.loadScript('living-stage.js');
   const { isReducedMotionActive } = rmEnv.sandbox.__agPrismWpLivingStage;
   rmEnv.sandbox.__agPrismReducedMotion = () => false;
@@ -595,8 +598,8 @@ test('L0->L1 lazy mount, brand resonance priority takeover/restore, reset-curato
       for (const rel of [
         'optics-color.js', 'optics-vision.js', 'optics-dna.js', 'optics-tokens.js',
         'optics-css-stages.js', 'optics-css-theater.js', 'optics-css-surfaces.js', 'optics-css-secondary.js', 'optics-css.js', 'optics-layout.js',
-        'living-stage.js', 'home-plaque.js', 'webgl-stage.js', 'master-shaders.js',
-        'wallpaper-procedural.js', 'runtime-curator.js', 'stage-bridge.js', 'runtime-dom.js',
+        'mica-sampler.js', 'living-stage.js', 'home-plaque.js', 'webgl-stage.js', 'master-shaders.js',
+        'wallpaper-procedural.js', 'runtime-curator.js', 'stage-bridge.js', 'optics-vars-applier.js', 'runtime-dom.js',
         'wallpaper-runtime.js',
       ]) env.loadScript(rel);
       return Promise.resolve({ ok: true });
@@ -799,16 +802,16 @@ test('HUD & Settings UI: pure DOM (0 innerHTML), interactions, 5 curator switche
   assert.equal(client.getState().activeSlot.advanced.selectedSwatchIndex, 0);
   assert.equal(client.getState().activeSlot.blurPx, 0);
 
-  // Expand drawer & verify 5 curator switches
+  // Expand drawer & verify 3 active curator switches (galleryCurtain & focusSink removed)
   const advToggle = env.doc.querySelector('[data-testid="prism-wp-hud-adv-toggle"]');
   advToggle.click();
   const advBox = env.doc.querySelector('.ag-wp-hud-adv');
   assert.equal(advBox.getAttribute('data-open'), '1');
+  assert.equal(env.doc.querySelector('[data-testid="prism-wp-hud-gallery-curtain"]'), null, 'galleryCurtain placebo switch must be removed');
+  assert.equal(env.doc.querySelector('[data-testid="prism-wp-hud-focus-sink"]'), null, 'focusSink placebo switch must be removed');
   for (const [tid, key] of [
     ['prism-wp-hud-brand-resonance', 'brandResonance'],
     ['prism-wp-hud-ambilight', 'ambilight'],
-    ['prism-wp-hud-gallery-curtain', 'galleryCurtain'],
-    ['prism-wp-hud-focus-sink', 'focusSink'],
     ['prism-wp-hud-home-plaque', 'homePlaque'],
   ]) {
     const btn = env.doc.querySelector(`[data-testid="${tid}"]`);
@@ -1604,6 +1607,8 @@ test('v5 Codex P1/P2 regressions: winBlurred keeps WebGL 0fps (no blackout), web
   const stageEl = sbEnv.makeNode('div', { class: 'ag-prism-wp-stage' });
   sbEnv.body.appendChild(stageEl);
   let blurredPaused = false;
+  let bridgeEnabled = true;
+  let browserHole = false;
   const createdImgs = [];
   sbEnv.sandbox.Image = function MockImg() {
     const node = sbEnv.makeNode('img');
@@ -1617,8 +1622,8 @@ test('v5 Codex P1/P2 regressions: winBlurred keeps WebGL 0fps (no blackout), web
     doc: sbEnv.doc,
     markNoTrOwned: (x) => x,
     isDestroyed: () => false,
-    isEnabled: () => true,
-    isBrowserHoleActive: () => false,
+    isEnabled: () => bridgeEnabled,
+    isBrowserHoleActive: () => browserHole,
     shouldPauseDynamic: () => blurredPaused,
     getStateRef: () => ({
       studioBaseUrl: 'http://127.0.0.1:7920',
@@ -1648,14 +1653,35 @@ test('v5 Codex P1/P2 regressions: winBlurred keeps WebGL 0fps (no blackout), web
   bridge.syncLifecycle(true);
   assert.equal(bridge.isWebglActive(), true, 'Normal winBlurred must keep daylight-blinds WebGL canvas mounted');
 
-  // Hard release (doc.hidden === true): releases WebGL; visible again -> seamlessly rebuilds
+  // Background/hidden keeps WebGL2 alive at 0fps sleep (no loseContext crash); only eco / BrowserHole / disabled hard-releases
+  const loseBeforeHidden = counts.loseContext;
   sbEnv.doc.hidden = true;
   bridge.syncLifecycle(true);
-  assert.equal(bridge.isWebglActive(), false, 'doc.hidden === true must release WebGL canvas');
+  assert.equal(bridge.isWebglActive(), true, 'doc.hidden === true must retain WebGL canvas at 0fps sleep');
+  assert.equal(counts.loseContext, loseBeforeHidden, 'doc.hidden === true must NOT call loseContext');
   sbEnv.doc.hidden = false;
   blurredPaused = false;
   bridge.syncLifecycle(false);
-  assert.equal(bridge.isWebglActive(), true, 'Restoring visibility must rebuild daylight-blinds WebGL canvas');
+  assert.equal(bridge.isWebglActive(), true, 'Restoring visibility must seamlessly keep/resume daylight-blinds WebGL canvas');
+
+  // Hard release paths: BrowserHole / eco / enabled:false
+  browserHole = true;
+  bridge.syncLifecycle(true);
+  assert.equal(bridge.isWebglActive(), false, 'BrowserHole must hard-release WebGL canvas');
+  browserHole = false;
+  bridge.syncLifecycle(false);
+  assert.equal(bridge.isWebglActive(), true, 'Closing BrowserHole must rebuild WebGL canvas');
+
+  sbEnv.html.setAttribute('data-ag-cs-perf-mode', 'performance');
+  bridge.syncLifecycle(true);
+  assert.equal(bridge.isWebglActive(), false, 'Performance eco mode must hard-release WebGL canvas');
+  sbEnv.html.removeAttribute('data-ag-cs-perf-mode');
+  bridge.syncLifecycle(false);
+  assert.equal(bridge.isWebglActive(), true);
+
+  bridgeEnabled = false;
+  bridge.syncLifecycle(true);
+  assert.equal(bridge.isWebglActive(), false, 'enabled:false must hard-release WebGL canvas');
   bridge.teardownAll();
   sbEnv.clearAllTimers();
   env.clearAllTimers();
@@ -2440,14 +2466,18 @@ test('Wave F Line 2 & Wave O: optics-dna topRightRgb sampling, unified dark APCA
   env.html.setAttribute('data-ag-cs-theme', 'dark');
   client.applyConfig({ enabled: true, schemaVersion: 2, slots: { dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' } } } });
   assert.equal(env.html.getAttribute('data-ag-wp-live'), 'dark');
-  assert.equal(env.html.style.getPropertyValue('--ag-wp-titlebar-overlay-fg'), '#FAFAFA', 'Dark obsidian-caustics must choose light #FAFAFA overlay fg');
-  assert.match(env.html.style.getPropertyValue('--ag-wp-titlebar-overlay-bg'), /^#[0-9a-f]{6}$/i);
+  const varsTag1 = env.doc.getElementById('ag-prism-wp-vars-css')?.textContent || '';
+  assert.ok(varsTag1.includes('--ag-wp-titlebar-overlay-fg:#FAFAFA;'), 'Dark obsidian-caustics must choose light #FAFAFA overlay fg in #ag-prism-wp-vars-css');
+  assert.match(varsTag1, /--ag-wp-titlebar-overlay-bg:#[0-9a-f]{6};/i);
+  assert.equal(env.html.style.getPropertyValue('--ag-wp-titlebar-overlay-fg'), '', 'html.style must stay free of cPairs overlay vars');
+  assert.equal(env.html.style.getPropertyValue('--ag-wp-glow-0'), '', 'html.style must stay free of cPairs glow vars');
 
   // Even if host attribute flips to light, active dark wallpaper stays on dark obsidian stage with #FAFAFA overlay fg
   env.html.setAttribute('data-ag-cs-theme', 'light');
   client.applyConfig({ enabled: true, schemaVersion: 2, slots: { dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' } } } });
   assert.equal(env.html.getAttribute('data-ag-wp-live'), 'dark');
-  assert.equal(env.html.style.getPropertyValue('--ag-wp-titlebar-overlay-fg'), '#FAFAFA', 'Unified dark stage must preserve light #FAFAFA overlay fg');
+  const varsTag2 = env.doc.getElementById('ag-prism-wp-vars-css')?.textContent || '';
+  assert.ok(varsTag2.includes('--ag-wp-titlebar-overlay-fg:#FAFAFA;'), 'Unified dark stage must preserve light #FAFAFA overlay fg in #ag-prism-wp-vars-css');
 
   client.destroy();
   env.clearAllTimers();
@@ -2510,4 +2540,141 @@ test('Wave K1-A: static blur=0 renders native <img> directly without WebGL2 canv
 
   client.destroy();
   env.clearAllTimers();
+});
+
+test('Wave R Track 3: companionFgUrl zero-blur sandwich, video mute lock, and switchEpoch/configMutSeq/blobToken race guards', async () => {
+  // 1) wrapStageBridgeForZeroBlur must attach foreground companion when only companionFgUrl is set and blurPx <= 0
+  const env = createCuratorSandbox();
+  env.loadScript('optics-color.js');
+  env.loadScript('mica-sampler.js');
+  env.loadScript('living-stage.js');
+  const { wrapStageBridgeForZeroBlur } = env.sandbox.__agPrismWpLivingStage;
+  const calls = [];
+  const rawBridge = {
+    attachStaticImage: (img, spec) => { calls.push(['attachStaticImage', spec?.companionFgUrl || '']); return 'attached'; },
+    releaseWebglStage: () => { calls.push(['releaseWebglStage']); },
+    isWebglActive: () => calls.some((c) => c[0] === 'attachStaticImage'),
+    syncVisualState: () => { calls.push(['syncVisualState']); },
+    teardownAll: () => {},
+  };
+  let curBlur = 0;
+  const wrapped = wrapStageBridgeForZeroBlur(rawBridge, {
+    getStateRef: () => ({ slots: { dark: { blurPx: curBlur } } }),
+    getActiveSlot: () => ({ blurPx: curBlur }),
+  });
+  const fgRes = wrapped.attachStaticImage({ style: {} }, { companionFgUrl: 'http://127.0.0.1:7920/fg.png' });
+  assert.equal(fgRes, 'attached');
+  assert.equal(wrapped.isNativeImgBypass(), false, 'companionFgUrl alone must disable zero-blur native bypass');
+  assert.deepEqual(calls, [['attachStaticImage', 'http://127.0.0.1:7920/fg.png']], 'companionFgUrl alone must call attachStaticImage when blurPx <= 0');
+  calls.length = 0;
+  const bypassRes = wrapped.attachStaticImage({ style: {} }, {});
+  assert.equal(bypassRes, false);
+  assert.equal(wrapped.isNativeImgBypass(), true, 'Static image without companion at blurPx <= 0 must enter native bypass');
+  assert.deepEqual(calls, [['releaseWebglStage']], 'Static image without companion must bypass attachStaticImage when blurPx <= 0');
+
+  // 2) Permanent <video> mute lock across L1 runtime mount, volumechange event & teardown (plus L0 fallback)
+  const vEnv = createCuratorSandbox();
+  const createdUrls = [];
+  const revokedUrls = [];
+  let blobSeq = 0;
+  let pendingBlobResolve = null;
+  vEnv.sandbox.URL = {
+    createObjectURL: () => { const u = `blob:mock/${++blobSeq}`; createdUrls.push(u); return u; },
+    revokeObjectURL: (u) => { revokedUrls.push(u); },
+  };
+  vEnv.sandbox.__agPrismWallpaperCall = (raw) => {
+    const req = JSON.parse(raw);
+    if (req.action === 'get-media-blob') return new Promise((resolve) => { pendingBlobResolve = resolve; });
+    return { ok: true };
+  };
+  vEnv.sandbox.atob = (s) => Buffer.from(String(s), 'base64').toString('binary');
+  loadFullRuntimeInSandbox(vEnv);
+  const client = vEnv.sandbox.__agPrismWallpaperFactory({ window: vEnv.sandbox, document: vEnv.doc });
+
+  client.applyConfig({
+    schemaVersion: 2,
+    enabled: true,
+    configMutSeq: 5,
+    rev: 1,
+    slots: {
+      dark: {
+        source: { kind: 'local', path: 'C:/vid/loop.mp4' },
+        mediaType: 'video',
+        mediaUrl: 'http://127.0.0.1:45555/wp/loop.mp4',
+      },
+    },
+  });
+  const vid = vEnv.doc.querySelector('#ag-prism-wallpaper-root video.ag-prism-wp-media');
+  assert.ok(vid, 'L1 video element must mount');
+  assert.equal(vid.muted, true);
+  assert.equal(vid.defaultMuted, true);
+  assert.equal(vid.volume, 0);
+  vid.muted = false;
+  vid.volume = 0.75;
+  vid.dispatchEvent({ type: 'volumechange' });
+  assert.equal(vid.muted, true, 'volumechange handler must re-lock muted=true');
+  assert.equal(vid.defaultMuted, true, 'volumechange handler must re-lock defaultMuted=true');
+  assert.equal(vid.volume, 0, 'volumechange handler must re-lock volume=0');
+
+  // Stale configMutSeq must be rejected while newer configMutSeq is applied
+  client.applyConfig({
+    schemaVersion: 2,
+    enabled: true,
+    configMutSeq: 3,
+    rev: 2,
+    slots: {
+      dark: {
+        source: { kind: 'local', path: 'C:/img/stale.png' },
+        mediaType: 'image',
+        mediaUrl: 'http://127.0.0.1:45555/wp/stale.png',
+      },
+    },
+  });
+  assert.equal(client.getState().configMutSeq ?? client.getState().rev, 1, 'Out-of-order configMutSeq=3 must be ignored after seq=5');
+  assert.ok(vEnv.doc.querySelector('#ag-prism-wallpaper-root video.ag-prism-wp-media'), 'Stale seq=3 must leave current video active');
+
+  // Newer seq=6 switches to image, triggers async blob fallback, then seq=7 switches away before fetch settles
+  client.applyConfig({
+    schemaVersion: 2,
+    enabled: true,
+    configMutSeq: 6,
+    rev: 3,
+    slots: {
+      dark: {
+        source: { kind: 'local', path: 'C:/img/a.png' },
+        mediaType: 'image',
+        mediaUrl: 'http://127.0.0.1:45555/wp/a.png',
+      },
+    },
+  });
+  assert.equal(vid.muted, true, 'Torn-down video must remain muted=true');
+  assert.equal(vid.defaultMuted, true, 'Torn-down video must remain defaultMuted=true');
+  assert.equal(vid.volume, 0, 'Torn-down video must remain volume=0');
+
+  const imgA = vEnv.doc.querySelector('#ag-prism-wallpaper-root img.ag-prism-wp-media');
+  assert.ok(imgA);
+  imgA.dispatchEvent({ type: 'error' });
+  assert.equal(typeof pendingBlobResolve, 'function', 'Image error must start async bridge.getMediaBlob fallback');
+
+  // Switch away (seq=7) while blob fallback for imgA is still in-flight
+  client.applyConfig({
+    schemaVersion: 2,
+    enabled: true,
+    configMutSeq: 7,
+    rev: 4,
+    slots: {
+      dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' } },
+    },
+  });
+  pendingBlobResolve({
+    ok: true,
+    base64: Buffer.from('png-bytes').toString('base64'),
+    mimeType: 'image/png',
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(createdUrls.length, 0, 'Cancelled blob fallback after switchEpoch/blobToken advance must not leak or apply object URL to new target');
+  assert.notEqual(client.getState().renderMode, 'blob-fallback');
+
+  client.destroy();
+  vEnv.clearAllTimers();
 });

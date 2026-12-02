@@ -13,8 +13,8 @@
   const FIXED_DT = 1 / 120, MAX_FRAME_DT = 0.05, MAX_SUBSTEPS = 8, GRAVITY = 460.0, SETTLE_MIN_AGE_SEC = 1.1;
   const WP_OFF = Object.freeze({ on: false, sig: 'off', base: null, glow: null, hex: null, f32: null });
   const WP_ZERO3 = new Float32Array(3);
-  const M = Math, mn = M.min, mx = M.max, ab = M.abs, R = M.round, B = Boolean, cl = (v, a, b) => mx(a, mn(b, v));
-  const gA = (e, k) => e?.getAttribute?.(k), CS = 'data-ag-cs-';
+  const M = Math, mn = M.min, mx = M.max, ab = M.abs, R = M.round, B = Boolean, R0 = M.random, P2 = M.PI * 2, cl = (v, a, b) => mx(a, mn(b, v));
+  const gA = (e, k) => e?.getAttribute?.(k), CS = 'data-ag-cs-', nowMs = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
 
   const clampFillVal = (v) => cl(Number.isFinite(+v) ? +v : 0.46, 0.06, 0.95);
   const rgbaArr = (c, a) => `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${a})`;
@@ -35,30 +35,30 @@
       const t = cl((nx + 1) * 0.5, 0, 1) * (WAVE_NODES - 1), i0 = mn(WAVE_NODES - 2, M.floor(t)), f = t - i0;
       return waveH[i0] * (1 - f) + waveH[i0 + 1] * f;
     };
-    const localSurfaceY = (xPx) => getSurfacePixelY() + M.tan(tiltAngle) * xPx + sampleWaveAt(xPx / TUBE_IN_R);
-    const boreHalfWidthAt = (yPx) => {
+    const lSY = (xPx) => getSurfacePixelY() + M.tan(tiltAngle) * xPx + sampleWaveAt(xPx / TUBE_IN_R);
+    const bHw = (yPx) => {
       if (yPx <= TOP_IN || yPx >= FLOOR_IN) return 0;
       const cyTop = TOP_IN + RC_TOP_IN;
       if (yPx < cyTop) { const dt = cyTop - yPx; return TUBE_IN_R - RC_TOP_IN + M.sqrt(mx(0, RC_TOP_IN * RC_TOP_IN - dt * dt)); }
       const db = yPx - (FLOOR_IN - RC_IN);
       return db <= 0 ? TUBE_IN_R : db >= RC_IN ? TUBE_IN_R - RC_IN : TUBE_IN_R - RC_IN + M.sqrt(mx(0, RC_IN * RC_IN - db * db));
     };
-    const spawnSplashBubbles = (normX, count, gentle = false) => {
+    const spBub = (normX, count, gentle = false) => {
       const surfY = getSurfacePixelY(), vyMul = critBoost ? 1.65 : 1.0;
       for (let i = 0; i < count; i++) {
         if (bubbles.length >= 10) bubblePool.push(bubbles.shift());
-        const b = bubblePool.pop() || {}, jx = (M.random() - 0.5) * 8.0;
-        b.y = gentle ? mn(HEM_Y + 10, mx(surfY + 14, FLOOR_IN - 12 - M.random() * 18)) : mn(HEM_Y + 11, surfY + 5 + M.random() * 14);
-        b.r = gentle ? (critBoost ? 1.15 : 0.95) + M.random() * 0.7 : 1.3 + M.random() * 1.45;
-        const maxX = mx(2, boreHalfWidthAt(b.y) - b.r - 1.2);
+        const b = bubblePool.pop() || {}, jx = (R0() - 0.5) * 8.0;
+        b.y = gentle ? mn(HEM_Y + 10, mx(surfY + 14, FLOOR_IN - 12 - R0() * 18)) : mn(HEM_Y + 11, surfY + 5 + R0() * 14);
+        b.r = gentle ? (critBoost ? 1.15 : 0.95) + R0() * 0.7 : 1.3 + R0() * 1.45;
+        const maxX = mx(2, bHw(b.y) - b.r - 1.2);
         b.x = cl(normX * (TUBE_IN_R - 4) + jx, -maxX, maxX);
-        b.vx = (M.random() - 0.5) * (gentle ? (critBoost ? 5.8 : 3.5) : 9.0);
-        b.vy = (gentle ? -(14 + M.random() * 9) : -(22 + M.random() * 24)) * vyMul;
-        b.phase = M.random() * M.PI * 2; b.aspect = 1.0; b.alpha = gentle ? (critBoost ? 0.86 : 0.72) : 0.92; b.gentle = gentle;
+        b.vx = (R0() - 0.5) * (gentle ? (critBoost ? 5.8 : 3.5) : 9.0);
+        b.vy = (gentle ? -(14 + R0() * 9) : -(22 + R0() * 24)) * vyMul;
+        b.phase = R0() * P2; b.aspect = 1.0; b.alpha = gentle ? (critBoost ? 0.86 : 0.72) : 0.92; b.gentle = gentle;
         bubbles.push(b);
       }
     };
-    const injectWaveRange = (cN, wN, aV) => {
+    const injW = (cN, wN, aV) => {
       const idxF = cl(((cN + 1) * 0.5) * (WAVE_NODES - 1), 0, WAVE_NODES - 1);
       for (let i = 0; i < WAVE_NODES; i++) {
         const d = ab(i - idxF);
@@ -69,7 +69,7 @@
       const s = cl(Number(impulse) || 0, -3.8, 3.8);
       tiltVel += s * 1.85;
       for (let i = 0; i < WAVE_NODES; i++) { const nm = (i / (WAVE_NODES - 1)) * 2 - 1; waveV[i] += nm * s * 18.0 + M.sin(nm * 4.2) * ab(s) * 4.2; }
-      if (ab(s) > 0.85) spawnSplashBubbles(s > 0 ? 0.25 : -0.25, 2, false);
+      if (ab(s) > 0.85) spBub(s > 0 ? 0.25 : -0.25, 2, false);
     };
     const injectTilt = (angleOrImpulse = 0.18) => {
       const s = cl(Number(angleOrImpulse) || 0, -1.6, 1.6);
@@ -79,17 +79,17 @@
     const injectFingerPoke = (normX = 0, normY = 0.5, vx = 0, vy = 0) => {
       const nx = cl(normX, -1, 1), pushX = cl(vx * 0.14, -2.6, 2.6);
       if (ab(normY - getSurfaceYNormalized()) < 0.22) {
-        injectWaveRange(nx, 4.5, -24 + vy * 1.4); tiltVel += pushX * 0.62;
+        injW(nx, 4.5, -24 + vy * 1.4); tiltVel += pushX * 0.62;
         if (nx < -0.35) wetLeft = mn(0.42, wetLeft + 0.16);
         if (nx > 0.35) wetRight = mn(0.42, wetRight + 0.16);
-        spawnSplashBubbles(nx * 0.7, 2, false);
-      } else { injectWaveRange(nx, 3.2, -11.5); tiltVel += (pushX !== 0 ? pushX : nx * 0.4) * 0.44; }
+        spBub(nx * 0.7, 2, false);
+      } else { injW(nx, 3.2, -11.5); tiltVel += (pushX !== 0 ? pushX : nx * 0.4) * 0.44; }
     };
     const spawnDropletNow = () => {
       if (fallingDrops.length >= 4) return;
       pendantProgress = 0; dropCooldown = 0.72;
       const d = dropPool.pop() || {};
-      d.x = (M.random() - 0.5) * 1.8; d.y = LIP_Y + 5.0; d.vx = 0; d.vy = 38.0; d.r = 2.55;
+      d.x = (R0() - 0.5) * 1.8; d.y = LIP_Y + 5.0; d.vx = 0; d.vy = 38.0; d.r = 2.55;
       fallingDrops.push(d);
     };
     const computeEnergy = () => { let e = 0; for (let i = 0; i < WAVE_NODES; i++) e += ab(waveH[i]) + ab(waveV[i]) * 0.05; return e; };
@@ -135,18 +135,18 @@
       if ((streaming || critBoost) && fill > 0.14 && !fallingDrops.length) {
         dustCooldown -= dt;
         if (dustCooldown <= 0 && bubbles.length < (critBoost ? 8 : 4)) {
-          dustCooldown = critBoost ? (0.17 + M.random() * 0.16) : (0.62 + M.random() * 0.45);
-          spawnSplashBubbles((M.random() - 0.5) * 1.15, 1, true);
+          dustCooldown = critBoost ? (0.17 + R0() * 0.16) : (0.62 + R0() * 0.45);
+          spBub((R0() - 0.5) * 1.15, 1, true);
         }
       }
       for (let i = fallingDrops.length - 1; i >= 0; i--) {
         const d = fallingDrops[i];
         d.vx += -GRAVITY * sinT * dt; d.vy += GRAVITY * cosT * dt; d.x += d.vx * dt; d.y += d.vy * dt;
-        const limD = mx(0, boreHalfWidthAt(d.y) - d.r - 0.6);
+        const limD = mx(0, bHw(d.y) - d.r - 0.6);
         if (d.x < -limD) { d.x = -limD; d.vx = ab(d.vx) * 0.12; wetLeft = mx(wetLeft, 0.12); }
         else if (d.x > limD) { d.x = limD; d.vx = -ab(d.vx) * 0.12; wetRight = mx(wetRight, 0.12); }
-        if (d.y >= localSurfaceY(d.x) - 1.5) {
-          const nx = d.x / TUBE_IN_R; injectWaveRange(nx, 4.2, -32.0); spawnSplashBubbles(nx, 3, false);
+        if (d.y >= lSY(d.x) - 1.5) {
+          const nx = d.x / TUBE_IN_R; injW(nx, 4.2, -32.0); spBub(nx, 3, false);
           dropPool.push(d); fallingDrops.splice(i, 1);
         }
       }
@@ -159,10 +159,10 @@
         const wob = M.sin(b.phase) * (b.gentle ? 3.2 : 5.6 + b.r * 2.2) * wobMul;
         b.x += (b.vx + cosT * wob) * dt; b.y += (b.vy + sinT * wob) * dt;
         b.aspect = 1 + (b.gentle ? 0.10 : 0.18) * M.sin(b.phase * 2 + 0.6);
-        const limB = mx(0, boreHalfWidthAt(b.y) - b.r - 1.0);
+        const limB = mx(0, bHw(b.y) - b.r - 1.0);
         b.x = cl(b.x, -limB, limB); b.y = mn(HEM_Y + 11, b.y);
-        if (b.y <= localSurfaceY(b.x) + 2.5) {
-          injectWaveRange(b.x / TUBE_IN_R, 2.0, b.gentle ? (critBoost ? -1.4 : -0.6) : -4.4);
+        if (b.y <= lSY(b.x) + 2.5) {
+          injW(b.x / TUBE_IN_R, 2.0, b.gentle ? (critBoost ? -1.4 : -0.6) : -4.4);
           bubblePool.push(b); bubbles.splice(i, 1);
         }
       }
@@ -347,7 +347,7 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
     return prog;
   }
 
-  function traceClosedCapsule(ctx, cx, rSide, topY, botY, rTop, rBot) {
+  function trCap(ctx, cx, rSide, topY, botY, rTop, rBot) {
     const rt = cl(rTop, 0, rSide), rb = cl(rBot, 0, rSide), lX = cx - rSide, rX = cx + rSide;
     ctx.beginPath(); ctx.moveTo(lX + rt, topY); ctx.lineTo(rX - rt, topY);
     ctx.arcTo(rX, topY, rX, topY + rt, rt); ctx.lineTo(rX, botY - rb);
@@ -356,7 +356,7 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
     ctx.arcTo(lX, topY, lX + rt, topY, rt); ctx.closePath();
   }
 
-  function traceCapsuleColumn(ctx, cx, rSide, topLeftY, topRightY, floorY, rCorner) {
+  function trCol(ctx, cx, rSide, topLeftY, topRightY, floorY, rCorner) {
     const rc = cl(rCorner, 0, rSide), lX = cx - rSide, rX = cx + rSide;
     ctx.beginPath(); ctx.moveTo(lX, topLeftY); ctx.lineTo(lX, mx(topLeftY, floorY - rc));
     ctx.arcTo(lX, floorY, lX + rc, floorY, rc); ctx.lineTo(rX - rc, floorY);
@@ -385,26 +385,27 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
     const readExternalState = () =>
       userGetState ? userGetState() : { isDark: manualDark, camp: 'gemini', critical: manualFill >= 0.85, fill: manualFill, maxTokens: Number(options.maxTokens) > 0 ? Number(options.maxTokens) : 512000, hoveredSlice: -1, streaming: manualStreaming };
 
-    let lastExtFill = clampFillVal(readExternalState().fill ?? manualFill);
-    const resolveEffectiveState = () => {
+    let lastExtFill = clampFillVal(readExternalState().fill ?? manualFill), lastDom = null, lastDomAt = -1, lastRaw = null;
+    const RK = 'isDark fill critical hoveredSlice accentTone palette motion'.split(' ');
+    const resSt = (forceDom) => {
       const raw = readExternalState() || {}, extFill = clampFillVal(raw.fill ?? manualFill);
       if (ab(extFill - lastExtFill) > 1e-6) { lastExtFill = extFill; useManualFill = false; }
-      const effFill = useManualFill ? manualFill : extFill, docEl = getDoc()?.documentElement || null;
-      const mMode = raw.motion || gA(docEl, CS + 'motion') || gA(canvas?.getRootNode?.()?.host, 'data-pv-motion') || '';
-      const rm = reduceMotion || mMode === 'off' || B(docEl && gA(docEl, CS + 'ignore-rm') !== '1' && getWin()?.matchMedia?.('(prefers-reduced-motion:reduce)')?.matches);
-      const subtle = mMode === 'subtle';
-      const rawTone = raw.accentTone || gA(docEl, CS + 'accent') || 'follow';
-      const rawPal = raw.palette || gA(docEl, CS + 'palette') || 'obsidian';
-      const effTone = rawTone === 'iris' || rawTone === 'amber' || rawTone === 'mono' || rawTone === 'cobalt' ? rawTone : rawPal === 'warm' ? 'amber' : 'cobalt';
+      const effFill = useManualFill ? manualFill : extFill, now = nowMs();
+      let d = !forceDom && lastDom && now >= lastDomAt && now - lastDomAt < 12 && (!userGetState || (lastRaw && RK.every((k) => raw[k] === lastRaw[k]))) ? lastDom : null;
+      if (!d) {
+        const docEl = getDoc()?.documentElement || null, mMode = raw.motion || gA(docEl, CS + 'motion') || gA(canvas?.getRootNode?.()?.host, 'data-pv-motion') || '';
+        const rm = reduceMotion || mMode === 'off' || B(docEl && gA(docEl, CS + 'ignore-rm') !== '1' && getWin()?.matchMedia?.('(prefers-reduced-motion:reduce)')?.matches);
+        d = lastDom = { rm: B(rm), subtle: mMode === 'subtle', tone: gA(docEl, CS + 'accent') || 'follow', pal: gA(docEl, CS + 'palette') || 'obsidian', wp: readWpState() };
+        lastDomAt = now; lastRaw = raw;
+      }
+      const rt = raw.accentTone || d.tone, rp = raw.palette || d.pal;
       return {
         isDark: raw.isDark !== undefined ? B(raw.isDark) : manualDark, lightPreset: raw.lightPreset || 'crystal',
-        accentTone: effTone, camp: raw.camp === 'claude' ? 'claude' : 'gemini',
-        critical: raw.critical !== undefined ? B(raw.critical) : effFill >= 0.85, fill: effFill,
-        maxTokens: Number(raw.maxTokens) > 0 ? Number(raw.maxTokens) : 512000,
-        hoveredSlice: typeof raw.hoveredSlice === 'number' ? raw.hoveredSlice : -1,
-        streaming: raw.streaming !== undefined ? B(raw.streaming) : manualStreaming,
-        rm: B(rm), subtle: B(subtle),
-        ratios: Array.isArray(raw.ratios) ? raw.ratios : [0.08, 0.27, 0.12], wp: readWpState(),
+        accentTone: rt === 'iris' || rt === 'amber' || rt === 'mono' || rt === 'cobalt' ? rt : rp === 'warm' ? 'amber' : 'cobalt',
+        camp: raw.camp === 'claude' ? 'claude' : 'gemini', critical: raw.critical !== undefined ? B(raw.critical) : effFill >= 0.85, fill: effFill,
+        maxTokens: Number(raw.maxTokens) > 0 ? Number(raw.maxTokens) : 512000, hoveredSlice: typeof raw.hoveredSlice === 'number' ? raw.hoveredSlice : -1,
+        streaming: raw.streaming !== undefined ? B(raw.streaming) : manualStreaming, rm: d.rm, subtle: d.subtle,
+        ratios: Array.isArray(raw.ratios) ? raw.ratios : [0.08, 0.27, 0.12], wp: d.wp,
       };
     };
 
@@ -465,14 +466,14 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
         if (typeof canvas.className === 'string') cv.className = canvas.className;
         if (canvas.style && cv.style && typeof canvas.style.cssText === 'string') cv.style.cssText = canvas.style.cssText;
         ptrToggle?.(canvas, false); par.replaceChild(cv, canvas);
-        fbCanvas = canvas = cv; cachedCanvasRect = null; cachedCanvasRectAt = 0; ptrToggle?.(canvas, true);
+        fbCanvas = canvas = cv; cr = null; crAt = 0; ptrToggle?.(canvas, true);
         return c2;
       } catch { return null; }
     };
     const restoreGlCanvas = () => {
       if (!fbCanvas || !glCanvas) return;
       try { ptrToggle?.(fbCanvas, false); fbCanvas.parentNode?.replaceChild?.(glCanvas, fbCanvas); fbCanvas.width = fbCanvas.height = 0; } catch {}
-      fbCanvas = ctx2d = null; canvas = glCanvas; cachedCanvasRect = null; cachedCanvasRectAt = 0; ptrToggle?.(canvas, true);
+      fbCanvas = ctx2d = null; canvas = glCanvas; cr = null; crAt = 0; ptrToggle?.(canvas, true);
     };
     const ensure2dFallback = () => {
       if (!ctx2d && canvas?.getContext) {
@@ -484,14 +485,14 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
 
     const onWake = () => { if (typeof options.onWake === 'function') try { options.onWake(); } catch {} };
     const onGlLost = (ev) => {
-      ev?.preventDefault?.(); glContextLost = true; glState = null; dirtyRender = true; lastScaleSig = '';
+      ev?.preventDefault?.(); glContextLost = true; glState = null; dR = true; lastScaleSig = '';
       ensure2dFallback(); onWake();
     };
     const onGlRestored = () => {
       if (!glCanvas) return;
       try {
         const gl = glCanvas.getContext('webgl2', glOpts());
-        if (gl) { restoreGlCanvas(); glState = buildGlState(gl); glContextLost = false; dirtyRender = true; lastScaleSig = ''; onWake(); }
+        if (gl) { restoreGlCanvas(); glState = buildGlState(gl); glContextLost = false; dR = true; lastScaleSig = ''; onWake(); }
       } catch { glState = null; }
     };
 
@@ -513,40 +514,40 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
     }
 
     const getRendererMode = () => (glState && !glContextLost ? 'webgl2' : '2d');
-    let lastPointer = null, elapsedTime = 0, settleClock = 0, dirtyRender = false, renderedSig = '', lastWpOn = false, lastWpCrit = false;
+    let lPt = null, eT = 0, sCk = 0, dR = false, rSig = '', lastWpOn = false, lastWpCrit = false;
     const TINT_HORIZON = new Float32Array([0.192, 0.525, 1.0]), TINT_ASTRAL = new Float32Array([0.325, 0.515, 0.98]), TINT_CRITICAL = new Float32Array([0.96, 0.62, 0.07]);
     const dropArr = new Float32Array(16), bubArr = new Float32Array(32), bubShapeArr = new Float32Array(16), waveTexBuf = new Uint8Array(WAVE_NODES * 4), snapBuf = {}, gradCache = new Map();
 
     const buildVisualSig = (st) =>
       `${st.isDark ? 1 : 0}|${st.lightPreset}|${st.camp}|${st.critical ? 1 : 0}|${st.hoveredSlice}|${st.maxTokens}|${st.fill.toFixed(4)}|${st.accentTone}|${st.rm ? 1 : 0}${st.subtle ? 1 : 0}|${st.wp.sig}`;
-    const notifyWake = () => { dirtyRender = true; onWake(); };
+    const notifyWake = () => { dR = true; lastDom = null; onWake(); };
 
     const wpWin = getWin();
     const onWpVars = () => { getSkin()?.invalidateWpCache?.(getDoc()); gradCache.clear(); lastScaleSig = ''; notifyWake(); };
     wpWin?.addEventListener?.('ag-prism-wp-vars-updated', onWpVars);
 
-    let cachedCanvasRect = null, cachedCanvasRectAt = 0;
-    const readCanvasRect = (force = false) => {
-      const now = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
-      if (!force && cachedCanvasRect && now - cachedCanvasRectAt < 250) return cachedCanvasRect;
-      cachedCanvasRect = canvas.getBoundingClientRect(); cachedCanvasRectAt = now; return cachedCanvasRect;
+    let cr = null, crAt = 0;
+    const readRect = (f = false) => {
+      const now = nowMs();
+      if (!f && cr && now - crAt < 250) return cr;
+      cr = canvas.getBoundingClientRect(); crAt = now; return cr;
     };
     const onPointerMove = (evt) => {
-      const rect = readCanvasRect(false); if (!rect || !rect.width || !rect.height) return;
-      const rx = evt.clientX - rect.left, ry = evt.clientY - rect.top;
-      if (lastPointer) {
-        phys.injectFingerPoke((rx - TUBE_X) / TUBE_IN_R, (ry - (LIP_Y + 8)) / (HEM_Y - LIP_Y + 6), cl(evt.clientX - lastPointer.cx, -24, 24), cl(evt.clientY - lastPointer.cy, -24, 24));
+      const r = readRect(); if (!r?.width || !r.height) return;
+      const rx = evt.clientX - r.left, ry = evt.clientY - r.top;
+      if (lPt) {
+        phys.injectFingerPoke((rx - TUBE_X) / TUBE_IN_R, (ry - (LIP_Y + 8)) / (HEM_Y - LIP_Y + 6), cl(evt.clientX - lPt.cx, -24, 24), cl(evt.clientY - lPt.cy, -24, 24));
         notifyWake();
       }
-      lastPointer = { x: rx, y: ry, cx: evt.clientX, cy: evt.clientY };
+      lPt = { x: rx, y: ry, cx: evt.clientX, cy: evt.clientY };
     };
     const onPointerDown = (evt) => {
-      const rect = readCanvasRect(true); if (!rect || !rect.width || !rect.height) return;
-      const rx = evt.clientX - rect.left, ry = evt.clientY - rect.top, nx = (rx - TUBE_X) / TUBE_IN_R;
-      phys.injectFingerPoke(nx, (ry - (LIP_Y + 8)) / (HEM_Y - LIP_Y + 6), (M.random() - 0.5) * 8, -4);
+      const r = readRect(true); if (!r?.width || !r.height) return;
+      const rx = evt.clientX - r.left, ry = evt.clientY - r.top, nx = (rx - TUBE_X) / TUBE_IN_R;
+      phys.injectFingerPoke(nx, (ry - (LIP_Y + 8)) / (HEM_Y - LIP_Y + 6), (R0() - 0.5) * 8, -4);
       phys.injectSlosh(nx >= 0 ? 1.25 : -1.25); notifyWake();
     };
-    const onPointerLeave = () => { lastPointer = null; cachedCanvasRect = null; cachedCanvasRectAt = 0; };
+    const onPointerLeave = () => { lPt = null; cr = null; crAt = 0; };
     ptrToggle = (el, on) => {
       const m = on ? 'addEventListener' : 'removeEventListener';
       if (!el || typeof el[m] !== 'function') return;
@@ -566,7 +567,7 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
     const D_TOP = ['212, 212, 216', '251, 191, 36', '196, 181, 253', '92, 198, 252'];
     const D_BLD = ['244, 244, 245', '253, 224, 71', '221, 214, 254', '176, 224, 255'];
 
-    const drawScaleMarks = (ctx, st, curFill) => {
+    const dSc = (ctx, st, curFill) => {
       const wp = st.wp, isDark = wp.on ? true : B(st.isDark), maxTok = Number(st.maxTokens) > 0 ? Number(st.maxTokens) : 512000;
       const tickX = TUBE_X + TUBE_OUT_R + 2.4, topCh = LIP_Y + 8, botCh = HEM_Y + 14, hCh = botCh - topCh, ti = tIx(st.accentTone);
       ctx.save(); ctx.font = '500 9px "JetBrains Mono", "Google Sans Mono", ui-monospace, SFMono-Regular, monospace'; ctx.textBaseline = 'middle';
@@ -615,16 +616,16 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
       gradCache.set(key, g); return g;
     };
 
-    const drawFallback2D = (ctx, st) => {
+    const d2D = (ctx, st) => {
       const wp = st.wp, wpOn = wp.on, isDark = wpOn ? true : B(st.isDark), W = [255, 255, 255];
       const tone = st.accentTone || 'cobalt', ti = tIx(tone), snap = phys.readSnapshotInto(snapBuf), surfY = phys.getSurfacePixelY();
       const tilt = snap.tiltAngle, slope = M.tan(tilt) * TUBE_IN_R, isCl = st.camp === 'claude', isCrit = B(st.critical), wpCrit = wpOn && isCrit, calm = B(st.rm || st.subtle);
-      const cw = 0.5 + 0.5 * M.sin(elapsedTime * 4.4), cB = (wpCrit && !calm) ? (0.45 + 0.55 * cw * cw) : 0;
+      const cw = 0.5 + 0.5 * M.sin(eT * 4.4), cB = (wpCrit && !calm) ? (0.45 + 0.55 * cw * cw) : 0;
       const wMix = (i, t, a) => rgbaArr(mixRgb(wp.glow[i], W, t), a);
       const bladeCol = wpOn ? wMix(0, 0.28 + 0.36 * cB, 0.96) : isCrit ? (isDark ? 'rgba(255, 236, 168, 0.94)' : 'rgba(234, 88, 12, 0.96)') : (isDark ? rgT(D_BLD[ti], 0.94) : rgT(['39, 39, 42', '180, 83, 9', '109, 40, 217', '3, 105, 161'][ti], 0.96));
 
       ctx.save();
-      traceClosedCapsule(ctx, TUBE_X, TUBE_OUT_R, TOP_OUT, FLOOR_OUT, RC_OUT, RC_OUT);
+      trCap(ctx, TUBE_X, TUBE_OUT_R, TOP_OUT, FLOOR_OUT, RC_OUT, RC_OUT);
       ctx.fillStyle = wpOn ? rgbaArr(scaleRgb(wp.base, 0.24), 0.16) : (isDark ? (ti === 0 ? 'rgba(24, 24, 27, 0.14)' : 'rgba(11, 16, 30, 0.12)') : getAirGlassGrad2D(ctx, tone));
       ctx.fill();
 
@@ -640,7 +641,7 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
           : snap.fill >= 0.72 ? [0, '#1D4ED8', 0.55, '#4F46E5', 1, '#7C3AED']
           : [0, rgT(lBase, 0.94), 0.52, isCl ? 'rgba(59, 102, 228, 0.93)' : 'rgba(37, 99, 235, 0.93)', 1, rgT(L_TOP[3], 0.94)];
         addG(lG, stops);
-        const colPath = () => traceCapsuleColumn(ctx, TUBE_X, TUBE_IN_R, surfY - slope, surfY + slope, FLOOR_IN, RC_IN);
+        const colPath = () => trCol(ctx, TUBE_X, TUBE_IN_R, surfY - slope, surfY + slope, FLOOR_IN, RC_IN);
         colPath(); ctx.fillStyle = lG; ctx.fill();
         colPath(); ctx.fillStyle = getIonCylGrad(ctx, isDark, tone, wp); ctx.fill();
 
@@ -648,7 +649,7 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
           ctx.save();
           colPath();
           ctx.clip?.();
-          const stP = 11.5, dr = calm ? 0 : (elapsedTime * 11.0) % stP, xL = TUBE_X - TUBE_IN_R - 4, xR = TUBE_X + TUBE_IN_R + 4;
+          const stP = 11.5, dr = calm ? 0 : (eT * 11.0) % stP, xL = TUBE_X - TUBE_IN_R - 4, xR = TUBE_X + TUBE_IN_R + 4;
           for (const [cs, lw, dy] of [[rgbaArr(scaleRgb(wp.base, 0.16), 0.44), 4.2, 0], [rgbaArr(wp.glow[0], +(0.22 + 0.18 * cB).toFixed(2)), 0.85, -2]]) {
             ctx.strokeStyle = cs; ctx.lineWidth = lw;
             for (let y = surfY - 26 + dy + dr; y < FLOOR_IN + 44; y += stP) { ctx.beginPath(); ctx.moveTo(xL, y); ctx.lineTo(xR, y - 34); ctx.stroke(); }
@@ -657,41 +658,40 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
         }
       }
 
+      const fDot = (x, y, rx, ry = rx) => { ctx.beginPath(); ctx.ellipse(TUBE_X + x, y, rx, ry, 0, 0, P2); ctx.fill(); };
       if (!wpOn) ctx.fillStyle = isDark ? (isCl ? 'rgba(182, 198, 255, 0.50)' : 'rgba(176, 224, 255, 0.50)') : 'rgba(255, 255, 255, 0.68)';
       let dI = 0;
       for (let sy = surfY + 7; sy < FLOOR_IN - 6; sy += 7.5) {
         const half = mx(4, TUBE_IN_R - 4);
         for (let sx = -half + 3; sx <= half - 3; sx += 6.2) {
-          if (((M.round(sx + sy) * 37) & 3) === 0) continue;
+          if (((R(sx + sy) * 37) & 3) === 0) continue;
           if (wpOn) ctx.fillStyle = wMix(dI++ % 3, 0.35, '0.60');
-          ctx.beginPath(); ctx.ellipse(TUBE_X + sx, sy, 0.7, 0.7, 0, 0, M.PI * 2); ctx.fill();
+          fDot(sx, sy, 0.7);
         }
       }
       for (let i = 0; i < mn(8, phys.bubbles.length); i++) {
         const b = phys.bubbles[i]; if (b.y <= surfY + 2) continue;
-        const br = mx(0.85, b.r * 0.7);
         ctx.fillStyle = wpOn ? wMix(i % 3, 0.52, '0.90') : (isDark ? 'rgba(220, 242, 255, 0.84)' : 'rgba(240, 249, 255, 0.92)');
-        ctx.beginPath(); ctx.ellipse(TUBE_X + b.x, b.y, br, br, 0, 0, M.PI * 2); ctx.fill();
+        fDot(b.x, b.y, mx(0.85, b.r * 0.7));
         if (!isDark) { ctx.strokeStyle = isCrit ? 'rgba(194, 65, 12, 0.72)' : rgT(L_MID[ti], 0.68); ctx.lineWidth = 0.65; ctx.stroke(); }
       }
       for (let i = 0; i < mn(4, phys.fallingDrops.length); i++) {
-        const d = phys.fallingDrops[i]; ctx.fillStyle = bladeCol;
-        ctx.beginPath(); ctx.ellipse(TUBE_X + d.x, d.y, d.r * 0.75, d.r * 1.15, 0, 0, M.PI * 2); ctx.fill();
+        const d = phys.fallingDrops[i]; ctx.fillStyle = bladeCol; fDot(d.x, d.y, d.r * 0.75, d.r * 1.15);
       }
 
       ctx.save(); ctx.translate(TUBE_X, surfY); ctx.rotate(tilt);
       const eArc = (a, b, f) => { ctx.beginPath(); ctx.ellipse(0, 0, TUBE_IN_R - 0.3, 4, 0, a, b); f ? ctx.fill() : ctx.stroke(); };
       if (wpOn) {
         ctx.fillStyle = addG(ctx.createLinearGradient(-TUBE_IN_R, 0, TUBE_IN_R, 0), [0, rgbaArr(wp.glow[0], 0.54), 0.5, rgbaArr(wp.glow[1], 0.58), 1, rgbaArr(wp.glow[2], 0.54)]);
-        eArc(0, M.PI * 2, 1);
-        ctx.strokeStyle = wMix(2, 0.45, 0.56); ctx.lineWidth = 0.75; eArc(M.PI, M.PI * 2);
+        eArc(0, P2, 1);
+        ctx.strokeStyle = wMix(2, 0.45, 0.56); ctx.lineWidth = 0.75; eArc(M.PI, P2);
         ctx.strokeStyle = addG(ctx.createLinearGradient(-TUBE_IN_R, 0, TUBE_IN_R, 0), [0, wMix(0, 0.25 + 0.35 * cB, 0.96), 0.5, wMix(1, 0.35 + 0.40 * cB, 0.98), 1, wMix(2, 0.25 + 0.35 * cB, 0.96)]);
         ctx.lineWidth = wpCrit ? 1.45 + 0.45 * cB : 1.2; eArc(0, M.PI);
       } else {
         ctx.fillStyle = isCrit ? 'rgba(234, 88, 12, 0.44)' : (isDark ? rgT(D_TOP[ti], ti === 0 ? 0.32 : 0.36) : rgT(L_TOP[ti], ti === 0 ? 0.48 : ti === 3 ? 0.56 : '0.50'));
-        eArc(0, M.PI * 2, 1);
+        eArc(0, P2, 1);
         ctx.strokeStyle = isDark ? rgT(ti === 0 ? '228, 228, 231' : D_BLD[ti], ti < 2 ? 0.42 : 0.44) : rgT(L_MID[ti], ti === 3 ? 0.58 : 0.56);
-        ctx.lineWidth = 0.75; eArc(M.PI, M.PI * 2);
+        ctx.lineWidth = 0.75; eArc(M.PI, P2);
         ctx.strokeStyle = bladeCol; ctx.lineWidth = 1.15; eArc(0, M.PI);
       }
       ctx.restore();
@@ -713,19 +713,19 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
         if (botTY > spY) { ctx.fillStyle = 'rgba(255, 255, 255, 0.58)'; ctx.fillRect(tx + 1.0, spY, 0.85, botTY - spY); }
       }
 
-      traceClosedCapsule(ctx, TUBE_X, TUBE_OUT_R, TOP_OUT, FLOOR_OUT, RC_OUT, RC_OUT);
+      trCap(ctx, TUBE_X, TUBE_OUT_R, TOP_OUT, FLOOR_OUT, RC_OUT, RC_OUT);
       ctx.strokeStyle = wpOn ? rgbaArr(mixRgb(wpCrit ? wp.glow[0] : mixRgb(wp.base, wp.glow[0], 0.45), W, 0.3 + 0.42 * cB), +(0.74 + 0.2 * cB).toFixed(2)) : (isDark ? rgT(ti === 3 ? '172, 204, 248' : D_TOP[ti], ti === 1 ? 0.62 : ti === 2 ? 0.64 : 0.68) : rgT(L_RIM[ti], 0.68));
       ctx.lineWidth = wpCrit ? 1.25 : (isDark ? 1.0 : 1.15); ctx.stroke(); ctx.restore();
     };
 
     const stepInternal = (dtSec, isInitBoot) => {
       if (!glState && !ctx2d) return;
-      const dt = cl(Number(dtSec || 0.016), 0.001, MAX_FRAME_DT), st = resolveEffectiveState(), wp = st.wp;
+      const dt = cl(Number(dtSec || 0.016), 0.001, MAX_FRAME_DT), st = resSt(!isInitBoot), wp = st.wp;
       const wpCrit = B(wp.on && st.critical && !st.rm && !st.subtle);
       lastWpOn = wp.on; lastWpCrit = B(wp.on && st.critical);
       phys.setStreaming(B(st.streaming)); phys.setCriticalBoost(wpCrit);
       if (st.rm) phys.snapFillNow(st.fill);
-      else { phys.setTargetFill(st.fill); if (!isInitBoot) { elapsedTime += dt; settleClock += dt; phys.step(dt); } }
+      else { phys.setTargetFill(st.fill); if (!isInitBoot) { eT += dt; sCk += dt; phys.step(dt); } }
 
       const pm = readVialPerf(), maxDpr = pm === 'performance' ? 1 : pm === 'quality' ? 2 : 1.5;
       const dpr = mn((typeof window !== 'undefined' && window.devicePixelRatio) || 1, maxDpr);
@@ -753,7 +753,7 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
         const sSig = `${st.isDark ? 1 : 0}|${st.accentTone}|${st.critical ? 1 : 0}|${st.maxTokens}|${snap.fill >= 0.238 ? 1 : 0}${snap.fill >= 0.488 ? 1 : 0}${snap.fill >= 0.738 ? 1 : 0}|${targetW}x${targetH}|${wp.sig}`;
         if (sSig !== lastScaleSig && scaleTex && scaleCanvas && scaleCtx) {
           if (scaleCanvas.width !== targetW || scaleCanvas.height !== targetH) { scaleCanvas.width = targetW; scaleCanvas.height = targetH; }
-          scaleCtx.setTransform(dpr, 0, 0, dpr, 0, 0); scaleCtx.clearRect(0, 0, cssW, cssH); drawScaleMarks(scaleCtx, st, snap.fill);
+          scaleCtx.setTransform(dpr, 0, 0, dpr, 0, 0); scaleCtx.clearRect(0, 0, cssW, cssH); dSc(scaleCtx, st, snap.fill);
           gl.activeTexture?.((gl.TEXTURE0 || 0x84c0) + 1); gl.bindTexture?.(T2D, scaleTex);
           gl.pixelStorei?.(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL || 0x9241, true);
           gl.texImage2D?.(T2D, 0, RGBA, RGBA, UB, scaleCanvas);
@@ -764,24 +764,24 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
         if (u.tiltTrig != null) gl.uniform3f(u.tiltTrig, M.cos(snap.tiltAngle), M.sin(snap.tiltAngle), M.tan(snap.tiltAngle));
         gl.uniform3f(u.ratios, Number(st.ratios[0]) || 0, Number(st.ratios[1]) || 0, Number(st.ratios[2]) || 0);
         gl.uniform3fv(u.tint, tintVec); gl.uniform4fv(u.drops, dropArr); gl.uniform4fv(u.bubbles, bubArr); gl.uniform2fv(u.bubShape, bubShapeArr);
-        for (const [k, v] of [['time', elapsedTime], ['dark', st.isDark ? 1 : 0], ['fill', snap.fill], ['tilt', snap.tiltAngle], ['camp', st.camp === 'claude' ? 1 : 0], ['accent', st.accentTone === 'mono' ? 3 : st.accentTone === 'amber' ? 2 : st.accentTone === 'iris' ? 1 : 0], ['critical', st.critical ? 1 : 0], ['pendant', snap.streaming ? snap.pendantSize : 0], ['wetL', snap.wetLeft], ['wetR', snap.wetRight], ['hoverSlice', st.hoveredSlice], ['wpOn', wp.on ? 1 : 0]]) if (u[k] != null) gl.uniform1f(u[k], v);
+        for (const [k, v] of [['time', eT], ['dark', st.isDark ? 1 : 0], ['fill', snap.fill], ['tilt', snap.tiltAngle], ['camp', st.camp === 'claude' ? 1 : 0], ['accent', st.accentTone === 'mono' ? 3 : st.accentTone === 'amber' ? 2 : st.accentTone === 'iris' ? 1 : 0], ['critical', st.critical ? 1 : 0], ['pendant', snap.streaming ? snap.pendantSize : 0], ['wetL', snap.wetLeft], ['wetR', snap.wetRight], ['hoverSlice', st.hoveredSlice], ['wpOn', wp.on ? 1 : 0]]) if (u[k] != null) gl.uniform1f(u[k], v);
         for (const [k, p] of [['wpBase', 'base'], ['wpG0', 'g0'], ['wpG1', 'g1'], ['wpG2', 'g2']]) if (u[k] != null) gl.uniform3fv(u[k], wp.on ? wp.f32[p] : WP_ZERO3);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       } else if (ctx2d) {
         lastScaleSig = ''; ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0); ctx2d.clearRect(0, 0, cssW, cssH);
-        drawFallback2D(ctx2d, st); drawScaleMarks(ctx2d, st, snap.fill);
+        d2D(ctx2d, st); dSc(ctx2d, st, snap.fill);
       }
-      renderedSig = buildVisualSig(st); dirtyRender = false;
+      rSig = buildVisualSig(st); dR = false;
     };
 
     const step = (dtSec) => stepInternal(dtSec, false);
     const isSettled = () => {
-      if (dirtyRender) return false;
-      const st = resolveEffectiveState();
-      if (buildVisualSig(st) !== renderedSig) return false;
+      if (dR) return false;
+      const st = resSt();
+      if (buildVisualSig(st) !== rSig) return false;
       if (st.rm) return true;
       if (st.streaming || (st.wp.on && st.critical && !st.subtle)) return false;
-      if (settleClock < SETTLE_MIN_AGE_SEC) return false;
+      if (sCk < SETTLE_MIN_AGE_SEC) return false;
       const snap = phys.readSnapshotInto(snapBuf);
       return ab(st.fill - snap.fill) < 0.001 && phys.isSettled();
     };
@@ -800,7 +800,7 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
         return {
           rendererMode: getRendererMode(), zeroCopy: Boolean(glState && !glContextLost), singleCanvas: true,
           wallpaperActive: lastWpOn, wallpaperCritical: lastWpCrit,
-          settled: isSettled(), settleClock: Number(settleClock.toFixed(3)), ...phys.getSnapshot(),
+          settled: isSettled(), settleClock: Number(sCk.toFixed(3)), ...phys.getSnapshot(),
         };
       },
       dispose() {

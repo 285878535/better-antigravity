@@ -40,11 +40,12 @@
       appliedCssMode: '', appliedCssText: '', lastBrandSig: '', lastVarsEventSig: '',
       mediaEl: null, rawMirrorEl: null, fxCanvasEl: null, splitCurtainEl: null,
       mediaTag: '', activeSrc: '', activeObjectUrl: '', renderMode: 'idle', lastError: '',
-      blobFallbackTriedKey: '', blobFallbackInFlight: false, explicitStageSlots: { dark: false },
+      blobFallbackTriedKey: '', blobFallbackInFlight: false, blobFallbackToken: 0, explicitStageSlots: { dark: false },
+      switchEpoch: 0, lastConfigMutSeq: -1, activeLiveEpoch: 0, activeLiveSwitchSeq: 0,
       videoRetryCount: 0, videoRetryTimer: null, videoLoadTimer: null, videoResampleTimer: null, videoPausedByRule: false,
       htmlObserver: null, bodyObserver: null, auraObserver: null, dockObserver: null, resizeObserver: null,
       observedResizeNodes: new Set(), listenersBound: false, parallaxBound: false, lastLayoutChanged: true,
-      pointerIdleTimer: null, layoutThrottleTimer: null, sceneFollowupTimer: null, postTransitionTimer: null,
+      pointerIdleTimer: null, layoutThrottleTimer: null, sceneFollowupTimer: null, postTransitionTimer: null, postTransitionIdleId: 0,
       parallaxRafId: 0, cssBatchRafId: 0, pendingParallax: null, currentParallaxScale: 1,
       lastHoleState: null, lastTelemetrySig: '',
       peekActive: false, admireActive: false, admireEnteredAt: 0, admireKeyDownAt: 0, admireKeyHeld: false, splitActive: false, splitPct: 50, varsCssText: '',
@@ -86,16 +87,18 @@
 
     const alive = () => !rt.destroyed && rt.state.enabled;
     const clearT = (k) => { if (rt[k]) { try { clearTimeout(rt[k]); } catch {} rt[k] = null; } };
+    const clearPostIdle = () => { if (!rt.postTransitionIdleId) return; const id = rt.postTransitionIdleId; rt.postTransitionIdleId = 0; try { (win.cancelIdleCallback || (typeof cancelIdleCallback === 'function' ? cancelIdleCallback : null))?.(id); } catch {} };
     const isInThemeTransition = () => Boolean(doc.documentElement?.classList?.contains?.('no-transitions'));
 
     function schedulePostTransitionSync(delayMs = 400) {
       if (!alive()) return;
-      clearT('postTransitionTimer');
+      clearPostIdle(); clearT('postTransitionTimer');
       rt.postTransitionTimer = setTimeout(() => {
         rt.postTransitionTimer = null;
         if (!alive()) return;
         const run = () => { if (!alive()) return; refreshLayout(); rt.dom.applyCssVars({ batch: true }); rt.curator.broadcastCuratorSync(true); };
-        if (isFn(win.requestIdleCallback)) win.requestIdleCallback(run, { timeout: 120 });
+        const ric = win.requestIdleCallback || (typeof requestIdleCallback === 'function' ? requestIdleCallback : null);
+        if (isFn(ric)) { clearPostIdle(); rt.postTransitionIdleId = ric(() => { rt.postTransitionIdleId = 0; run(); }, { timeout: 120 }); }
         else run();
       }, Number.isFinite(delayMs) ? delayMs : 400);
     }
@@ -226,7 +229,6 @@
     const onPerfOrRmChange = () => { if (alive()) { dom.applyCssVars({ batch: true }); syncPlayback(); } };
     const onThemeSwitch = () => {
       if (!alive()) return;
-      // 统一深色沉浸舞台：切主题不重建媒体、不切浅色槽，仅同步光学令牌并在过渡结束后补发只读遥测
       dom.cancelCssBatchRaf?.(); dom.applyCssVars({ batch: false, forceSync: true }); dom.syncProceduralState(false);
       if (isInThemeTransition()) schedulePostTransitionSync(400);
     };
@@ -288,7 +290,7 @@
     };
 
     const PRISM_EVS = [['ag-prism-rm-change', onPerfOrRmChange], ['ag-prism-perf-mode-change', onPerfOrRmChange]];
-    const DOC_EVENTS = [['visibilitychange', onVisibilityChange], ['pointerdown', onDocPointerDown, { passive: true }], ['dblclick', onDocDblClick], ['keydown', onKeyDown], ['keyup', onKeyUp], ...PRISM_EVS];
+    const DOC_EVENTS = [['visibilitychange', onVisibilityChange], ['pointerdown', onDocPointerDown, { passive: true }], ['dblclick', onDocDblClick], ['keydown', onKeyDown], ['keyup', onKeyUp]];
     const WIN_EVENTS = [['blur', onWindowBlur], ['focus', onWindowFocus], ['resize', onWindowResize, { passive: true }], ['popstate', onRouteChange], ['hashchange', onRouteChange], ['message', onWindowMessage], ['ag-prism-theme-switch', onThemeSwitch], ...PRISM_EVS];
 
     const toggleAllEv = (m) => {
@@ -315,36 +317,32 @@
       const obs = (el, attrs, fn) => { if (!el) return null; const m = new MO(fn); try { m.observe(el, { attributes: true, attributeFilter: attrs }); } catch {} return m; };
       const htmlEl = doc.documentElement, CS = 'data-ag-cs-';
       const H_ATTRS = 'win-blur prism-mode motion palette accent pp-open sidebar-collapsed perf-mode ignore-rm lang stream-active'.split(' ').map((k) => (k === 'prism-mode' || k === 'pp-open' ? `data-ag-${k}` : CS + k));
-      rt.htmlObserver = obs(htmlEl, H_ATTRS, (records) => {
+      rt.htmlObserver = obs(htmlEl, H_ATTRS, (recs) => {
         if (rt.destroyed) return;
-        let palChg = false, lpChg = false;
-        for (let i = 0; i < records.length; i++) {
-          const a = records[i]?.attributeName || '';
-          if (a === `${CS}win-blur`) {
-            rt.winBlurred = htmlEl.getAttribute(`${CS}win-blur`) === '1' && !isActiveSidecarIframe();
-            if (rt.winBlurred) { setPeek(false); admireCtl.handleWindowBlur?.(); }
-          } else if (a === `${CS}palette` || a === `${CS}accent`) palChg = true;
-          else if (a === 'data-ag-prism-mode' || a === `${CS}sidebar-collapsed` || a === `${CS}lang` || a === `${CS}perf-mode` || a === `${CS}ignore-rm`) lpChg = true;
+        let pal = 0, lp = 0;
+        for (let i = 0; i < recs.length; i++) {
+          const a = recs[i]?.attributeName || '';
+          if (a === `${CS}win-blur`) { rt.winBlurred = htmlEl.getAttribute(`${CS}win-blur`) === '1' && !isActiveSidecarIframe(); if (rt.winBlurred) { setPeek(false); admireCtl.handleWindowBlur?.(); } }
+          else if (a === `${CS}palette` || a === `${CS}accent`) pal = 1;
+          else if (a === 'data-ag-prism-mode' || a === `${CS}sidebar-collapsed` || a === `${CS}lang` || a === `${CS}perf-mode` || a === `${CS}ignore-rm`) lp = 1;
         }
-        if ((palChg || lpChg) && rt.state.enabled) {
+        if ((pal || lp) && rt.state.enabled) {
           if (isInThemeTransition()) { dom.applyCssVars({ batch: false }); schedulePostTransitionSync(400); }
-          else { if (lpChg) refreshLayout(); dom.applyCssVars(); if (palChg) dom.syncProceduralState(false); }
+          else { if (lp) refreshLayout(); dom.applyCssVars(); if (pal) dom.syncProceduralState(false); }
         }
         syncPlayback();
       });
       const syncDockObserver = () => {
-        if (rt.dockObserver || rt.destroyed) return;
-        rt.dockObserver = obs(doc.querySelector?.('[data-testid="ag-prism-dock-host"]'), ['data-dock-open'], () => { if (alive()) { dom.syncDockOpenAttr?.(); dom.applyCssVars({ batch: true }); rt.liveSceneCtl?.invalidateGeometry?.(); } });
+        if (!rt.dockObserver && !rt.destroyed) rt.dockObserver = obs(doc.querySelector?.('[data-testid="ag-prism-dock-host"]'), ['data-dock-open'], () => { if (alive()) { dom.syncDockOpenAttr?.(); dom.applyCssVars({ batch: true }); rt.liveSceneCtl?.invalidateGeometry?.(); } });
       };
       rt.bodyObserver = obs(doc.body, ['data-has-browser-hole', 'data-has-drawer-browser-hole'], () => { if (!rt.destroyed) { syncDockObserver(); dom.syncHoleAvoidance(); syncPlayback(); } });
       syncDockObserver();
-      try {
-        rt.auraObserver = obs(doc.querySelector?.('[data-aura-phase]'), ['data-aura-phase'], () => { if (alive()) { livingStage.syncAgentBreathing(shouldPauseDynamic() ? null : curator.readAgentSignals()); dom.syncProceduralState(false); } });
-      } catch {}
+      try { rt.auraObserver = obs(doc.querySelector?.('[data-aura-phase]'), ['data-aura-phase'], () => { if (alive()) { livingStage.syncAgentBreathing(shouldPauseDynamic() ? null : curator.readAgentSignals()); dom.syncProceduralState(false); } }); } catch {}
     }
 
     function unbindObserversAndListeners() {
       dom.cancelParallaxRaf(); dom.cancelCssBatchRaf?.(); livingStage.teardownAll(false);
+      clearPostIdle();
       for (const k of 'pointerIdle layoutThrottle sceneFollowup postTransition'.split(' ')) clearT(`${k}Timer`);
       admireCtl.cleanup();
       for (const obs of [rt.htmlObserver, rt.bodyObserver, rt.auraObserver, rt.dockObserver, rt.resizeObserver]) { try { obs?.disconnect?.(); } catch {} }
@@ -398,27 +396,27 @@
 
       const hotLive = needRebuild && wantTag === 'LIVE_SCENE' && rt.mediaTag === 'LIVE_SCENE' && rt.liveSceneCtl && !rt.liveSceneCtl.isDestroyed?.() && rt.liveSceneCtl.matchesConnection?.(ls);
       if (hotLive) {
+        rt.switchEpoch += 1; rt.activeLiveEpoch = rt.switchEpoch; rt.activeLiveSwitchSeq = Number(ls?.switchSeq) || 0;
         rt.dnaData = rt.paletteData = null; rt.activeSrc = targetKey;
         rt.liveSceneCtl.beginHotSwitch(spec.previewUrl || '', ls?.switchSeq, ls?.workshopId);
       } else if (needRebuild) {
-        const switchedMedia = Boolean(rt.activeSrc && rt.activeSrc !== targetKey);
-        if (switchedMedia) rt.dnaData = rt.paletteData = null;
+        if (rt.activeSrc && rt.activeSrc !== targetKey) rt.dnaData = rt.paletteData = null;
         dom.unmountMediaNode({ preserveWebgl: nextUsesStageWebgl });
+        const ep = rt.switchEpoch;
         rt.blobFallbackInFlight = false;
         if (blobKey !== rt.blobFallbackTriedKey) rt.blobFallbackTriedKey = '';
-        const isCur = (el) => alive() && el === rt.mediaEl;
-        const syncSyncOrDefer = () => { if (isInThemeTransition()) schedulePostTransitionSync(400); else curator.broadcastCuratorSync(); notify(); };
+        const isCur = (el) => alive() && el === rt.mediaEl && ep === rt.switchEpoch;
+        const syncD = () => { if (isInThemeTransition()) schedulePostTransitionSync(400); else curator.broadcastCuratorSync(); notify(); };
 
         if (wantTag === 'CANVAS') {
           const cv = mkMedia('canvas', []); mountStageNode(cv, true);
           rt.mediaEl = cv; rt.mediaTag = 'CANVAS'; rt.activeSrc = targetKey; rt.renderMode = 'builtin'; rt.lastError = '';
-          const usingMaster = spec.builtinId === 'daylight-blinds' && rt.stageBridge?.attachDaylightBlindsMaster?.(() => { if (isCur(cv)) dom.attachFxAndProcedural(cv); });
-          if (!usingMaster) dom.attachFxAndProcedural(cv);
+          if (!(spec.builtinId === 'daylight-blinds' && rt.stageBridge?.attachDaylightBlindsMaster?.(() => { if (isCur(cv)) dom.attachFxAndProcedural(cv); }))) dom.attachFxAndProcedural(cv);
         } else if (wantTag === 'LIVE_SCENE') {
-          syncSceneViewport();
+          syncSceneViewport(); rt.activeLiveEpoch = ep; rt.activeLiveSwitchSeq = Number(ls?.switchSeq) || 0;
           const ctl = getLiveSceneMod()?.createLiveSceneController?.({
             window: win, document: doc, stageEl: rt.stageEl, previewUrl: spec.previewUrl || '', liveScene: ls,
-            onFirstFrame: (cv) => { if (isCur(cv)) { curator.sampleSourceDna(cv); dom.applyCssVars(); livingStage.syncMicaLoop?.(); syncSyncOrDefer(); } },
+            onFirstFrame: (cv, fSeq) => { if (isCur(cv) && rt.activeLiveEpoch === rt.switchEpoch && (fSeq === undefined || fSeq >= rt.activeLiveSwitchSeq)) { curator.sampleSourceDna(cv); dom.applyCssVars(); livingStage.syncMicaLoop?.(); syncD(); } },
             onMicaPixels: (rgba, w, h) => { if (alive() && rt.liveSceneCtl === ctl) livingStage.applyExternalMicaPixels?.(rgba, w, h); },
             onCanvasSwap: (cv) => { if (rt.liveSceneCtl === ctl) { rt.mediaEl = cv; if (alive()) livingStage.syncMicaLoop?.(); } },
             onError: (e) => { if (alive() && rt.liveSceneCtl === ctl) rt.lastError = e?.code || 'live-scene-error'; },
@@ -427,58 +425,47 @@
           dom.releaseFxCanvas();
         } else if (wantTag === 'VIDEO') {
           const el = mkMedia('video', [['draggable', 'false'], ['muted', ''], ['loop', ''], ['playsinline', ''], ['preload', 'metadata'], ['tabindex', '-1'], ['crossorigin', 'anonymous']]);
-          el.muted = el.loop = el.playsInline = true;
-          const handleVideoFailure = () => {
+          const lkM = () => { try { el.muted = true; el.defaultMuted = true; el.volume = 0; } catch {} };
+          lkM(); el.loop = el.playsInline = true;
+          el.addEventListener('volumechange', () => { if (!el.muted || el.volume !== 0) lkM(); });
+          const onVF = () => {
             if (!isCur(el)) return;
             dom.clearVideoTimers();
-            if (rt.videoRetryCount < 1) {
-              rt.videoRetryCount += 1;
-              rt.videoRetryTimer = setTimeout(() => { if (isCur(el)) try { el.src = targetKey; el.load?.(); dom.syncVideoPlayback(); } catch { dom.activateBuiltinFallback('video-stream-blocked'); } }, 240);
-              return;
-            }
+            if (rt.videoRetryCount < 1) { rt.videoRetryCount += 1; rt.videoRetryTimer = setTimeout(() => { if (isCur(el)) try { el.src = targetKey; el.load?.(); dom.syncVideoPlayback(); } catch { dom.activateBuiltinFallback('video-stream-blocked'); } }, 240); return; }
             dom.activateBuiltinFallback('video-stream-blocked');
           };
-          let resampled = false;
-          const doResample = () => {
-            if (resampled || !isCur(el)) return;
-            resampled = true;
-            curator.sampleSourceDna(el); dom.applyCssVars(); livingStage.syncAmbilightLoop(); dom.syncProceduralState(false); syncSyncOrDefer();
-          };
+          let rsmp = false;
+          const doRs = () => { if (rsmp || !isCur(el)) return; rsmp = true; curator.sampleSourceDna(el); dom.applyCssVars(); livingStage.syncAmbilightLoop(); dom.syncProceduralState(false); syncD(); };
           const stopAmb = () => { if (!rt.destroyed && el === rt.mediaEl) livingStage.stopAmbilight(false); };
           el.addEventListener('loadeddata', () => {
             if (!isCur(el)) return;
             dom.clearVideoTimers(); rt.videoRetryCount = 0;
             const p = curator.sampleSourceDna(el);
-            if (p && p.meanLuma < 0.015) { resampled = false; rt.videoResampleTimer = setTimeout(doResample, 820); } else resampled = true;
-            dom.applyCssVars(); livingStage.syncAmbilightLoop(); dom.syncProceduralState(false); syncSyncOrDefer();
+            if (p && p.meanLuma < 0.015) { rsmp = false; rt.videoResampleTimer = setTimeout(doRs, 820); } else rsmp = true;
+            dom.applyCssVars(); livingStage.syncAmbilightLoop(); dom.syncProceduralState(false); syncD();
           });
           el.addEventListener('play', () => { if (isCur(el)) livingStage.syncAmbilightLoop(); });
           el.addEventListener('pause', stopAmb); el.addEventListener('ended', stopAmb);
-          el.addEventListener('timeupdate', () => { if (!resampled && isCur(el) && Number(el.currentTime) >= 0.8) { clearT('videoResampleTimer'); doResample(); } });
-          el.addEventListener('error', handleVideoFailure);
+          el.addEventListener('timeupdate', () => { if (!rsmp && isCur(el) && Number(el.currentTime) >= 0.8) { clearT('videoResampleTimer'); doRs(); } });
+          el.addEventListener('error', onVF);
           el.src = targetKey; mountStageNode(el, false);
           rt.mediaEl = el; rt.mediaTag = 'VIDEO'; rt.activeSrc = targetKey; rt.renderMode = 'http'; rt.lastError = '';
           dom.releaseFxCanvas();
-          if (typeof el.readyState === 'number') rt.videoLoadTimer = setTimeout(() => { if (isCur(el) && el.readyState < 2 && !shouldPauseDynamic()) handleVideoFailure(); }, VIDEO_LOAD_TIMEOUT_MS);
+          if (typeof el.readyState === 'number') rt.videoLoadTimer = setTimeout(() => { if (isCur(el) && el.readyState < 2 && !shouldPauseDynamic()) onVF(); }, VIDEO_LOAD_TIMEOUT_MS);
         } else {
           const el = mkMedia('img', [['draggable', 'false'], ['alt', ''], ['decoding', 'async'], ['crossorigin', 'anonymous']]);
           const curRev = rt.state.rev;
-          el.addEventListener('load', () => {
-            if (!isCur(el)) return;
-            curator.sampleSourceDna(el); dom.applyCssVars(); rt.stageBridge?.attachStaticImage?.(el, spec); dom.syncProceduralState(false); syncSyncOrDefer();
-          });
+          el.addEventListener('load', () => { if (isCur(el)) { curator.sampleSourceDna(el); dom.applyCssVars(); rt.stageBridge?.attachStaticImage?.(el, spec); dom.syncProceduralState(false); syncD(); } });
           el.addEventListener('error', () => {
             if (!isCur(el)) return;
             if (rt.activeObjectUrl && el.src === rt.activeObjectUrl) { rt.renderMode = 'error'; rt.lastError = 'image-decode-failed'; notify(); return; }
-            void dom.tryImageBlobFallback(el, curRev, blobKey);
+            void dom.tryImageBlobFallback(el, curRev, blobKey, ep);
           });
           el.src = targetKey; mountStageNode(el, true);
           rt.mediaEl = el; rt.mediaTag = 'IMG'; rt.activeSrc = targetKey; rt.renderMode = 'http'; rt.lastError = '';
           dom.releaseFxCanvas();
         }
-      } else {
-        dom.syncProceduralState(false);
-      }
+      } else dom.syncProceduralState(false);
       dom.applyCssVars({ batch: false, forceSync: true });
 
       if (rt.splitActive) dom.ensureSplitCurtain();
@@ -489,6 +476,14 @@
 
     function applyConfig(nextCfg) {
       if (rt.destroyed || !nextCfg || typeof nextCfg !== 'object') return curator.getState();
+      const rawSeq = nextCfg.configMutSeq;
+      if (rawSeq !== undefined && rawSeq !== null && rawSeq !== '') {
+        const seq = Number(rawSeq);
+        if (Number.isFinite(seq)) {
+          if (seq < rt.lastConfigMutSeq) return curator.getState();
+          rt.lastConfigMutSeq = seq;
+        }
+      }
       if (bridge.isOnline() && rt.lastError === 'bridge-offline') rt.lastError = '';
       const prevRev = rt.state.rev, prevUrl = rt.state.mediaUrl;
       const sKey = (rev, sp) => `${rev}:${sp.slotKey}:${specKey(sp)}`;

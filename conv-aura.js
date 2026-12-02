@@ -665,7 +665,7 @@
       wRef?.addEventListener?.('ag-prism-wp-vars-updated', onWp);
       let bMo = null, unBus = null;
       const dBus = wRef && (wRef.__agDomBus || wRef.__agPrismDomBus), aF = [WB, PP_OPEN, PM_A, ...WA];
-      const onAttr = () => { const pO = wC.o, pL = wC.l; wD = 1; if (!isAB()) wb = false; const w = wpA(); if (w.o !== pO || w.l || pL) state.refreshTheme(); else onVis(); };
+      const onAttr = (rs) => { const pO = wC.o, pL = wC.l, pR = wC.r, pA = wC.a; wD = 1; if (!isAB()) wb = false; const w = wpA(); if (w.o !== pO || w.l !== pL || w.r !== pR || w.a !== pA || rs?.some?.((r) => WA.includes(r?.attributeName))) state.refreshTheme(); else onVis(); };
       if (dBus?.subscribe) {
         try { unBus = dBus.subscribe('conv-aura-root', onAttr, { priority: 'high', attributes: true, attributeFilter: aF, filter: (m) => m?.type === 'attributes' && m.target === getHtml() && aF.includes(m.attributeName), observeOptions: { childList: false, subtree: false, attributes: true, attributeFilter: aF } }); } catch { unBus = null; }
       }

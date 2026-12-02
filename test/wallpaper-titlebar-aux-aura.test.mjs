@@ -465,6 +465,8 @@ test('6. Track 2 hygiene: 100% ASCII CSS, 0 :has(, 0 innerHTML, 0 BOM/CRLF acros
     'vendor/wallpaper/optics-css-surfaces.js',
     'vendor/wallpaper/optics-css.js',
     'vendor/wallpaper/living-stage.js',
+    'vendor/wallpaper/mica-sampler.js',
+    'vendor/wallpaper/optics-vars-applier.js',
     'vendor/wallpaper/recipe-store.mjs',
     'vendor/wallpaper/wallpaper-client.js',
     'vendor/prism-dock/dock-tab-wallpaper-optics.js',
@@ -620,5 +622,69 @@ test('8. Wave Q Track 1: conv-aura prioritizes --ag-wp-glow-0..3 over --ag-wp-pr
     assert.deepEqual(Array.from(draws[draws.length - 1]?.wpPalette?.colors || []), ['#73A4FF', '#00BBFF', '#B38CFF', '#FF903B'], 'conv-aura must fall back to --ag-wp-prism-0..3 when --ag-wp-glow-* is absent');
   } finally {
     ctl.unmount();
+  }
+});
+
+test('10. Wave R Track 3: wallpaper-runtime binds PRISM_EVS only on window (no duplicate doc dispatch) & cleans data-ag-wp-bright-veil when disabled', () => {
+  const { doc } = createSettingsMiniDom();
+  const winListeners = new Map();
+  const docListeners = new Map();
+  const origDocAdd = typeof doc.addEventListener === 'function' ? doc.addEventListener.bind(doc) : () => {};
+  const origDocRem = typeof doc.removeEventListener === 'function' ? doc.removeEventListener.bind(doc) : () => {};
+  doc.addEventListener = (t, fn, opt) => {
+    if (!docListeners.has(t)) docListeners.set(t, new Set());
+    docListeners.get(t).add(fn);
+    return origDocAdd(t, fn, opt);
+  };
+  doc.removeEventListener = (t, fn, opt) => {
+    docListeners.get(t)?.delete(fn);
+    return origDocRem(t, fn, opt);
+  };
+  doc.documentElement.setAttribute('data-ag-wp-bright-veil', '1');
+
+  const win = {
+    document: doc, innerWidth: 1280, innerHeight: 720,
+    setTimeout, clearTimeout,
+    addEventListener(t, fn) { if (!winListeners.has(t)) winListeners.set(t, new Set()); winListeners.get(t).add(fn); },
+    removeEventListener(t, fn) { winListeners.get(t)?.delete(fn); },
+    dispatchEvent(ev) { for (const fn of [...(winListeners.get(ev.type) || [])]) fn(ev); },
+  };
+  const sb = {
+    window: win, document: doc, Math, Number, String, Boolean, Array, Object, Set, Map,
+    Promise, Date, setTimeout, clearTimeout,
+  };
+  sb.window.window = win;
+  sb.globalThis = sb;
+  for (const rel of [
+    'optics-color.js', 'optics-vision.js', 'optics-dna.js', 'optics-tokens.js',
+    'optics-css-stages.js', 'optics-css-theater.js', 'optics-css-surfaces.js', 'optics-css-secondary.js',
+    'optics-css.js', 'optics-layout.js', 'mica-sampler.js', 'living-stage.js', 'home-plaque.js',
+    'webgl-stage.js', 'master-shaders.js', 'wallpaper-procedural.js', 'runtime-curator.js',
+    'stage-bridge.js', 'optics-vars-applier.js', 'runtime-dom.js', 'wallpaper-runtime.js', 'wallpaper-client.js',
+  ]) {
+    vm.runInNewContext(fs.readFileSync(path.join(WP_DIR, rel), 'utf8'), sb, { filename: rel });
+  }
+
+  const client = sb.__agPrismWallpaperFactory({ window: win, document: doc });
+  // Disabled config cleans stale data-ag-wp-bright-veil on L0 immediately
+  client.applyConfig({ schemaVersion: 2, enabled: false });
+  assert.equal(doc.documentElement.getAttribute('data-ag-wp-bright-veil'), null, 'Disabled cold start must clear stale data-ag-wp-bright-veil');
+
+  client.applyConfig({ schemaVersion: 2, enabled: true, slots: { dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' } } } });
+  for (const ev of ['ag-prism-rm-change', 'ag-prism-perf-mode-change']) {
+    assert.equal(winListeners.get(ev)?.size || 0, 1, `PRISM_EVS ${ev} must bind exactly once on window`);
+    assert.equal(docListeners.get(ev)?.size || 0, 0, `PRISM_EVS ${ev} must NOT duplicate listener on document`);
+  }
+
+  let syncCalls = 0;
+  client.subscribe(() => { syncCalls += 1; });
+  const before = syncCalls;
+  win.dispatchEvent({ type: 'ag-prism-rm-change' });
+  win.dispatchEvent({ type: 'ag-prism-perf-mode-change' });
+  assert.ok(syncCalls >= before);
+
+  client.destroy();
+  for (const ev of ['ag-prism-rm-change', 'ag-prism-perf-mode-change']) {
+    assert.equal(winListeners.get(ev)?.size || 0, 0, `destroy() must unbind ${ev} from window`);
   }
 });

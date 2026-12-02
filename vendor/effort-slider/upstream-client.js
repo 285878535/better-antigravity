@@ -2375,150 +2375,89 @@ var liveProf = getActiveProfile(ctx);
 _syncAgDom(ctx, liveProf); _sySubs(panel, ctx, liveProf); notifySeatListeners();
 });
 }
-var onMemCk = null;
-if (memOnly) {
-var qOrch = (c, ob) => {
-var or = ob ? _orchEffMap.get(ob) : "", oi = c ? (c.orchIdx instanceof Map && c.orchIdx.size ? c.orchIdx : c.effortIndex) : null, oby = oi && or ? _luEff(oi, ob) : null, ot = oby?.get(or);
-var dp = c?.orchDef && parseModelLabel(c.orchDef.label), defEff = dp && _slug(dp.base) === _slug(ob) && oby?.has(dp.effort) ? dp.effort : "";
-if (ot && _okOpt(ot) && or !== defEff) { lk = { o: true, b: ob, t: ot, u: Date.now() + 300 }; qM(() => { if (!_isTrigLocked(doc)) _commitAgOpt(c, ot, true, false); }); }
+var onMC=null;
+if(memOnly){
+var qO=(c,ob)=>{
+var or=ob?_orchEffMap.get(ob):"",oi=c?(c.orchIdx instanceof Map&&c.orchIdx.size?c.orchIdx:c.effortIndex):null,oy=oi&&or?_luEff(oi,ob):null,ot=oy?.get(or),dp=c?.orchDef&&parseModelLabel(c.orchDef.label),dE=dp&&_slug(dp.base)===_slug(ob)&&oy?.has(dp.effort)?dp.effort:"";
+if(ot&&_okOpt(ot)&&or!==dE){lk={o:true,b:ob,t:ot,u:Date.now()+300};qM(()=>{if(!_isTrigLocked(doc))_commitAgOpt(c,ot,true,false);});}
 };
-onMemCk = (ev) => {
-var t = ev?.target;
-if (!t?.closest || _isTrigLocked(doc) || _isDis(t)) return;
-if (t.closest(_S_EOPT + "," + _S_OE)) { lk = null; return; }
-if (t.closest('button[aria-label="Edit Model"],a[href]')) return;
-var oRow = t.closest(_S_OR + "[data-model-base]");
-if (oRow) { qOrch(getLiveContext(), (oRow.getAttribute("data-model-base") || "").trim()); return; }
-var pnl = findAntigravityPanel(doc);
-if (pnl && !pnl.contains(t)) {
-var sm = t.closest(_SUB_BOX);
-if (sm && sm !== pnl) {
-var sc = getLiveContext() || _rdAgFiber(sm);
-if (sc && _hasOrch(sc)) {
-var it3 = t.closest(_SUB_IT) || t.closest("button,[tabindex]");
-if (it3 && _L3_RE.test(String(it3.textContent || "").replace(/[✓✔•·]/g, " ").replace(/\s+/g, " ").trim())) { lk = null; return; }
-if (it3 && !_isBox(it3) && !_isDis(t, it3)) {
-var hm = _mPlan(it3, sc);
-if (hm) { if (hm.fam && hm.base) qOrch(sc, hm.base); else lk = null; return; }
+onMC=(ev)=>{
+var t=ev?.target;if(!t?.closest||_isTrigLocked(doc)||_isDis(t))return;
+if(t.closest(_S_EOPT+","+_S_OE)){lk=null;return;}
+if(t.closest('button[aria-label="Edit Model"],a[href]'))return;
+var oR=t.closest(_S_OR+"[data-model-base]");if(oR){qO(getLiveContext(),(oR.getAttribute("data-model-base")||"").trim());return;}
+var pnl=findAntigravityPanel(doc);
+if(pnl&&!pnl.contains(t)){
+var sm=t.closest(_SUB_BOX),sc=sm&&sm!==pnl?(getLiveContext()||_rdAgFiber(sm)):null;
+if(sc&&_hasOrch(sc)){
+var it3=t.closest(_SUB_IT)||t.closest("button,[tabindex]");
+if(it3&&_L3_RE.test(String(it3.textContent||"").replace(/[✓✔•·]/g," ").replace(/\s+/g," ").trim())){lk=null;return;}
+if(it3&&!_isBox(it3)&&!_isDis(t,it3)){var hm=_mPlan(it3,sc);if(hm){if(hm.fam&&hm.base)qO(sc,hm.base);else lk=null;return;}}
 }
 }
-}
-}
-var mi = pnl?.contains(t) && t.closest('[role^="menuitem"]');
-if (!mi || !pnl.contains(mi) || t.closest(_S_MI + "," + _S_MO)) return;
-var g = mi.querySelector(_S_EG);
-if (!g) return;
-var b = (g.getAttribute("data-model-base") || g.textContent || "").trim(); b = parseModelLabel(b)?.base || b;
-var r = b ? _effMap.get(b) : "", c = r ? getLiveContext() : null;
-if (!c) return;
-var curP = c.selectedModel && !_isOrch(c.selectedModel) ? parseModelLabel(c.selectedModel.label) : null;
-if (curP?.base === b) return;
-var by = _luEff(c.effortIndex, b), tgt = by?.get(r);
-if (tgt && _okOpt(tgt)) { lk = { o: false, b, t: tgt, u: Date.now() + 300 }; qM(() => { if (_isTrigLocked(doc)) { lk = null; return; } var live = getLiveContext() || c; if (live?.selectedModel?.label === tgt.label) { lk = null; return; } _commitAgOpt(live, tgt, false, false); }); }
+var mi=pnl?.contains(t)&&t.closest('[role^="menuitem"]');if(!mi||!pnl.contains(mi)||t.closest(_S_MI+","+_S_MO))return;
+var g=mi.querySelector(_S_EG);if(!g)return;
+var b=(g.getAttribute("data-model-base")||g.textContent||"").trim();b=parseModelLabel(b)?.base||b;
+var r=b?_effMap.get(b):"",c=r?getLiveContext():null;if(!c)return;
+var cP=c.selectedModel&&!_isOrch(c.selectedModel)?parseModelLabel(c.selectedModel.label):null;if(cP?.base===b)return;
+var tgt=_luEff(c.effortIndex,b)?.get(r);
+if(tgt&&_okOpt(tgt)){lk={o:false,b,t:tgt,u:Date.now()+300};qM(()=>{if(_isTrigLocked(doc)){lk=null;return;}var lv=getLiveContext()||c;if(lv?.selectedModel?.label===tgt.label){lk=null;return;}_commitAgOpt(lv,tgt,false,false);});}
 };
-doc.addEventListener?.("click", onMemCk, true);
+doc.addEventListener?.("click",onMC,true);
 }
 scan();
-var MO = opts.MutationObserver || win?.MutationObserver || (typeof MutationObserver === "function" ? MutationObserver : null);
-if (_isF(MO)) {
-var ctrlSel = _AG_TRIG_SEL + "," + _S_MP + ',[role="menu"]';
-var noiseSel = '[data-testid="autoscroll-viewport"],.toast-viewport,[data-testid="sidebar-split"]>div:first-child,aside,[data-hover-card-popup]';
-observer = new MO((recs) => {
-if (_intMut) return;
-if (Array.isArray(recs) && recs.length) {
-if (!memOnly && activeSection && activePanel?.contains(activeSection) && recs.every((sr) => { var st = sr?.target, sel = st && (st.nodeType === 1 ? st : st.parentElement); return sel && activeSection.contains(sel); })) return;
-if (!activePanel) {
-var rel = recs.some((r) => {
-var t = r?.target, el = t && (t.nodeType === 1 ? t : t.parentElement);
-if (!el?.closest) return true;
-return (r.type === "characterData" || r.type === "attributes") ? Boolean(el.closest(ctrlSel)) : Boolean(el.closest(ctrlSel) || !el.closest(noiseSel));
+var MO=opts.MutationObserver||win?.MutationObserver||(typeof MutationObserver==="function"?MutationObserver:null);
+if(_isF(MO)){
+var cS=_AG_TRIG_SEL+","+_S_MP+',[role="menu"]',nS='[data-testid="autoscroll-viewport"],.toast-viewport,[data-testid="sidebar-split"]>div:first-child,aside,[data-hover-card-popup]';
+var oCfg={childList:true,subtree:true,characterData:false,attributes:true,attributeFilter:["aria-expanded","data-state","hidden","data-selected","disabled","aria-disabled","data-disabled"]};
+var oP=null,sR=trackedTrigger?.closest?.('[data-testid="composer"],.surface-composer-card,[data-ag-cs-conv-seat="1"],form')||doc.querySelector?.('.surface-composer-card');
+var bP=()=>{if(sR&&activePanel&&activePanel!==oP&&!sR.contains?.(activePanel)){oP=activePanel;try{observer.observe(activePanel,oCfg);}catch{}}};
+observer=new MO((recs)=>{
+if(_intMut)return;
+if(Array.isArray(recs)&&recs.length){
+if(!memOnly&&activeSection&&activePanel?.contains(activeSection)&&recs.every((sr)=>{var st=sr?.target,sel=st&&(st.nodeType===1?st:st.parentElement);return sel&&activeSection.contains(sel);}))return;
+if(!recs.some((r)=>{var t=r?.target,el=t&&(t.nodeType===1?t:t.parentElement);return!el?.closest||((r.type==="characterData"||r.type==="attributes")?Boolean(el.closest(cS)):Boolean(el.closest(cS)||!el.closest(nS)));}))return;
+}
+scan();bP();
 });
-if (!rel) return;
+if(sR&&sR.isConnected!==false){observer.observe(sR,oCfg);observer.observe(doc.body,{childList:true,subtree:false});bP();}
+else observer.observe(doc.body,oCfg);
 }
-}
-scan();
-});
-observer.observe(doc.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["aria-expanded", "data-state", "hidden", "data-selected", "disabled", "aria-disabled", "data-disabled"] });
-}
-return {
-stop: () => {
-observer?.disconnect(); observer = null;
-doc.removeEventListener?.("pointerdown", _trackTarget, _trackOpts);
-doc.removeEventListener?.("focusin", _trackTarget, _trackOpts);
-trackedTrigger = trackedPane = null;
-if (_lastTrigStateByDoc) _lastTrigStateByDoc.delete(doc);
-if (memOnly) { if (onMemCk) doc.removeEventListener?.("click", onMemCk, true); lk = null; _clrSibs(doc); }
-else { _unmntSec(); _clrAgDom(doc); }
+return{
+stop:()=>{
+observer?.disconnect();observer=null;doc.removeEventListener?.("pointerdown",_trackTarget,_trackOpts);doc.removeEventListener?.("focusin",_trackTarget,_trackOpts);
+trackedTrigger=trackedPane=null;if(_lastTrigStateByDoc)_lastTrigStateByDoc.delete(doc);
+if(memOnly){if(onMC)doc.removeEventListener?.("click",onMC,true);lk=null;_clrSibs(doc);}else{_unmntSec();_clrAgDom(doc);}
 },
-rescan: scan,
-setRememberEffort: (on) => {
-var next = on !== false;
-if (next === rememberEffort) return;
-rememberEffort = next;
-if (next) {
-var ld = _loadEffMem(win);
-ld.models.forEach((v, k) => { if (!_effMap.has(k)) _effMap.set(k, v); });
-ld.orch.forEach((v, k) => { if (!_orchEffMap.has(k)) _orchEffMap.set(k, v); });
-} else {
-_effMap.clear();
-_orchEffMap.clear();
-}
+rescan:scan,
+setRememberEffort:(on)=>{
+var nx=on!==false;if(nx===rememberEffort)return;rememberEffort=nx;
+if(nx){var ld=_loadEffMem(win);ld.models.forEach((v,k)=>{if(!_effMap.has(k))_effMap.set(k,v);});ld.orch.forEach((v,k)=>{if(!_orchEffMap.has(k))_orchEffMap.set(k,v);});}
+else{_effMap.clear();_orchEffMap.clear();}
 scan();
 },
-getMemory: () => ({ models: Object.fromEntries(_effMap), orch: Object.fromEntries(_orchEffMap) }),
+getMemory:()=>({models:Object.fromEntries(_effMap),orch:Object.fromEntries(_orchEffMap)}),
 _bindPnl
 };
 }
-function installEffortMemoryGuard(options) {
-return installAntigravityObserver(Object.assign({}, options, { memoryOnly: true, rememberEffort: true }));
-}
-function installCodexEffortSlider(options) {
-var o = options || {}, d = o.document || _doc(), w = o.window || d?.defaultView || _win();
-if (!d?.body) return null;
-try { w?.__agCodexEffortSliderInstance?.stop?.(); } catch {}
+function installEffortMemoryGuard(o){return installAntigravityObserver(Object.assign({},o,{memoryOnly:true,rememberEffort:true}));}
+function installCodexEffortSlider(o={}){
+var d=o.document||_doc(),w=o.window||d?.defaultView||_win();if(!d?.body)return null;
+try{w?.__agCodexEffortSliderInstance?.stop?.();}catch{}
 installStyles(d);
-var _onStoInv = (ev) => { if (!ev || ev.key === SETTINGS_KEY || ev.key === LEGACY_SETTINGS_KEY) _invCfg(); };
-w?.addEventListener?.("storage", _onStoInv); w?.addEventListener?.(SETTINGS_EVENT, _onStoInv);
-var noop = { stop: () => {}, rescan: () => {} };
-var sUi = o.disableContextMenuSettings ? noop : installSettingsUi({ document: d, window: w });
-var agObs = installAntigravityObserver({ document: d, window: w, MutationObserver: o.MutationObserver, rememberEffort: o.rememberEffort });
-var _actGenMnt = null;
-var menuObs = o.skipGenericMenuObserver ? noop : installMenuObserver({
-document: d, window: w, MutationObserver: o.MutationObserver,
-onChange: (cur) => {
-_actGenMnt?.unmount(); _actGenMnt = null;
-var seat = cur?.container && (o.seat || findSeatEffort(w));
-if (seat) _actGenMnt = mountCodexEffortSlider({ container: cur.container, row: cur.row, seat, document: d, window: w });
-}
-});
-var inst = {
-stop: () => {
-_actGenMnt?.unmount(); _actGenMnt = null;
-menuObs.stop(); agObs.stop(); sUi.stop();
-w?.removeEventListener?.("storage", _onStoInv); w?.removeEventListener?.(SETTINGS_EVENT, _onStoInv);
-_invCfg();
-if (w?.__agCodexEffortSliderInstance === inst) delete w.__agCodexEffortSliderInstance;
-},
-rescan: () => { agObs.rescan(); menuObs.rescan(); },
-setRememberEffort: (on) => { agObs.setRememberEffort?.(on); }
+var _onS=(ev)=>{if(!ev||ev.key===SETTINGS_KEY||ev.key===LEGACY_SETTINGS_KEY)_invCfg();},noop={stop:()=>{},rescan:()=>{}};
+w?.addEventListener?.("storage",_onS);w?.addEventListener?.(SETTINGS_EVENT,_onS);
+var sUi=o.disableContextMenuSettings?noop:installSettingsUi({document:d,window:w}),agObs=installAntigravityObserver({document:d,window:w,MutationObserver:o.MutationObserver,rememberEffort:o.rememberEffort}),_act=null;
+var menuObs=o.skipGenericMenuObserver?noop:installMenuObserver({document:d,window:w,MutationObserver:o.MutationObserver,onChange:(cur)=>{_act?.unmount();_act=null;var seat=cur?.container&&(o.seat||findSeatEffort(w));if(seat)_act=mountCodexEffortSlider({container:cur.container,row:cur.row,seat,document:d,window:w});}});
+var inst={
+stop:()=>{_act?.unmount();_act=null;menuObs.stop();agObs.stop();sUi.stop();w?.removeEventListener?.("storage",_onS);w?.removeEventListener?.(SETTINGS_EVENT,_onS);_invCfg();if(w?.__agCodexEffortSliderInstance===inst)delete w.__agCodexEffortSliderInstance;},
+rescan:()=>{agObs.rescan();menuObs.rescan();},setRememberEffort:(on)=>{agObs.setRememberEffort?.(on);}
 };
-if (w) w.__agCodexEffortSliderInstance = inst;
-return inst;
+if(w)w.__agCodexEffortSliderInstance=inst;return inst;
 }
-// 浏览器自动挂载
-if (
-typeof window !== "undefined" &&
-typeof document !== "undefined" &&
-!window.__agCodexEffortSliderDisableAutoBoot && !(globalRoot && globalRoot.__agCodexEffortSliderDisableAutoBoot)
-) {
-var boot = function () {
-if (document.body) installCodexEffortSlider({ document: document, window: window });
-};
-if (document.readyState === "loading") {
-document.addEventListener("DOMContentLoaded", boot, { once: true });
-} else {
-boot();
+if(typeof window!=="undefined"&&typeof document!=="undefined"&&!window.__agCodexEffortSliderDisableAutoBoot&&!(globalRoot&&globalRoot.__agCodexEffortSliderDisableAutoBoot)){
+var boot=()=>{if(document.body)installCodexEffortSlider({document:document,window:window});};
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",boot,{once:true});else boot();
 }
-}
-return {mountCodexEffortSlider,installMenuObserver,installAntigravityObserver,installEffortMemoryGuard,installCodexEffortSlider,findAntigravityTrigger,findAntigravityPanel,resolveModelEffortProfile,normalizeEffortIndex,motionMode,openSettingsPanel,fillColorFor,fillBackgroundFor,valueColorFor,paintDither,surfaceIsDark,markNoTranslate};
+return{mountCodexEffortSlider,installMenuObserver,installAntigravityObserver,installEffortMemoryGuard,installCodexEffortSlider,findAntigravityTrigger,findAntigravityPanel,resolveModelEffortProfile,normalizeEffortIndex,motionMode,openSettingsPanel,fillColorFor,fillBackgroundFor,valueColorFor,paintDither,surfaceIsDark,markNoTranslate};
 });
