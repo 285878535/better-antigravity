@@ -283,16 +283,18 @@ return !ps || ps.length < 3 || (ps.length > 3 && +ps[3] < 0.5) || (0.2126 * ps[0
 }
 // Claude dither + cached wallpaper prism flow (0 per-frame getComputedStyle)
 var _ditherWashCache = typeof WeakMap === "function" ? new WeakMap() : null, _wpPrC = null, _wpPrAt = 0, _wpPrCs = null;
+function _clrWp() { _wpPrC = _wpPrCs = null; _wpPrAt = 0; return null; }
 function _readWpPrism() {
-var d = _doc(), r = d && d.documentElement;
-if (!r || !r.hasAttribute || !r.hasAttribute("data-ag-wp-live")) { _wpPrCs = null; _wpPrAt = 0; return null; }
+var r = _doc()?.documentElement;
+if (!r || !r.hasAttribute?.("data-ag-wp-live")) return _clrWp();
 var st = r.style, raw = [], ok = 1, i;
-var rdP = (s, j) => { var k = "--ag-wp-prism-" + j; return ((s && s.getPropertyValue && (s.getPropertyValue(k + "-rgb") || s.getPropertyValue(k))) || "").trim(); };
+var rdP = (s, j, k) => (k = "--ag-wp-prism-" + j, s?.getPropertyValue ? (s.getPropertyValue(k + "-rgb") || s.getPropertyValue(k) || "").trim() : "");
 for (i = 0; i < 4; i += 1) { raw[i] = rdP(st, i); if (!raw[i]) ok = 0; }
 if (ok) _wpPrCs = null;
 else {
-var now = typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
-if (!_wpPrCs || now - _wpPrAt >= 320 || now < _wpPrAt) { _wpPrAt = now; var w = _win(), cs = w && w.getComputedStyle ? w.getComputedStyle(r) : null; _wpPrCs = cs ? [0, 1, 2, 3].map((j) => rdP(cs, j)) : null; }
+if (r.getAttribute?.("data-ag-wp-tint") === "0") return _clrWp();
+var now = typeof performance < "u" && performance.now ? performance.now() : Date.now();
+if (!_wpPrCs || now - _wpPrAt >= 320 || now < _wpPrAt) { _wpPrAt = now; var cs = _win()?.getComputedStyle?.(r) || null; _wpPrCs = cs ? [0, 1, 2, 3].map((j) => rdP(cs, j)) : null; }
 if (!_wpPrCs) return null;
 raw = _wpPrCs;
 }
@@ -303,8 +305,8 @@ for (i = 0; i < 4; i += 1) {
 var m = /^(\d+)\s*,\s*(\d+)\s*,\s*(\d+)$/.exec(raw[i]), h = !m && /^#([0-9a-f]{6})$/i.exec(raw[i]);
 if (m) ps.push([+m[1], +m[2], +m[3]]); else if (h) { var n = parseInt(h[1], 16); ps.push([(n >> 16) & 255, (n >> 8) & 255, n & 255]); } else return null;
 }
-var mx = (a, b, t) => [(a[0] + (b[0] - a[0]) * t + 0.5) | 0, (a[1] + (b[1] - a[1]) * t + 0.5) | 0, (a[2] + (b[2] - a[2]) * t + 0.5) | 0];
-var rgb = (c) => "rgb(" + c[0] + "," + c[1] + "," + c[2] + ")", dk = (c, f) => ((c[0] * f) | 0) + "," + ((c[1] * f) | 0) + "," + ((c[2] * f) | 0);
+var mx = (a, b, t) => [0, 1, 2].map((q) => (a[q] + (b[q] - a[q]) * t + 0.5) | 0);
+var rgb = (c) => "rgb(" + c.join(",") + ")", dk = (c, f) => c.map((v) => (v * f) | 0).join(",");
 var mid = [], hi = [], W = [255, 255, 255];
 for (i = 0; i < 16; i += 1) { var u = i / 15; mid.push(rgb(mx(u < 0.5 ? mx(ps[0], ps[1], u * 2) : mx(ps[1], ps[2], (u - 0.5) * 2), W, 0.14))); }
 for (i = 0; i < 8; i += 1) hi.push(rgb(mx(mx(ps[0], i < 4 ? ps[1] : ps[2], 0.24), W, 0.46)));
@@ -1236,7 +1238,7 @@ var cachedSurfaceDark = true;
 var cachedSurfaceDarkAt = 0;
 var lastClaudePaintAt = 0;
 var cachedClaudeCtx = null;
-function _stopClRaf() { _cAF(claudeRafId); _cT(); claudeRafId = cachedTrackRect = null; cachedTrackRectAt = lastClaudePaintAt = 0; }
+function _stopClRaf(clr) { _cAF(claudeRafId); _cT(); claudeRafId = cachedTrackRect = null; cachedTrackRectAt = lastClaudePaintAt = 0; var c = clr && cachedClaudeCtx; if (c && claudeCanvasEl.width > 0) { c.setTransform?.(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, claudeCanvasEl.width, claudeCanvasEl.height); } }
 function _clOff() { return destroyed || _isBgWin() || isPrismMotionOff(doc, win); }
 function _schedCl(ms) {
 if (_clTm === null && claudeRafId === null) _clTm = _st(function () { _clTm = null; if (!_clOff() && claudeIntensity > 0) _startClRaf(); }, ms);
@@ -1325,7 +1327,7 @@ if (claudeCanvasEl.style.display !== "block") { claudeCanvasEl.style.display = "
 _startClRaf();
 } else {
 if (claudeCanvasEl.style.display !== "none") claudeCanvasEl.style.display = "none";
-_stopClRaf();
+_stopClRaf(1);
 }
 var energy = snap.locked || motOff ? 0 : energyForPct(p, snap.energyStart), slowdown = motionMode(win, null, doc) === "quick" ? _RM_SLOW : 1;
 if (Math.abs(energy - _lastEng) > 1e-5 || slowdown !== _lastSlow) {
@@ -1534,7 +1536,8 @@ var _trkEvs = [["pointerdown", onPointerDown], ["pointermove", onPointerMove], [
 for (var _ei = 0; _ei < _trkEvs.length; _ei += 1) trackEl.addEventListener(_trkEvs[_ei][0], _trkEvs[_ei][1]);
 rootEl.addEventListener("keydown", onKeyDown);
 function onWinResize() { dragTrackRect = cachedTrackRect = null; _dLW = cachedTrackRectAt = 0; }
-function _wEv(m) { if (win && win[m]) { win[m]("resize", onWinResize); win[m]("blur", onPointerCancel); } }
+function onWpUpd() { _clrWp(); if (!destroyed) { var s = lastSnap || readSeatSnapshot(); lastClaudePaintAt = 0; applyVisualPct(s, ensureMotion(s).x, currentShownIndex(s)); } }
+function _wEv(m) { if (win && win[m]) { win[m]("resize", onWinResize); win[m]("blur", onPointerCancel); win[m]("ag-prism-wp-vars-updated", onWpUpd); } }
 _wEv("addEventListener");
 function syncFromExternal() {
 if (destroyed || dragging) return;
@@ -1565,7 +1568,7 @@ destroyed = true;
 rootEl.removeAttribute?.("data-ces-dragging");
 stopFrames();
 _cancelDragRaf();
-_stopClRaf();
+_stopClRaf(1);
 cachedClaudeCtx = null;
 dragTrackRect = dragSnap = lastSnap = null;
 _dLW = 0;

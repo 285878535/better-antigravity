@@ -487,10 +487,10 @@
         if (state.width !== prevW || state.height !== prevH) wake(true);
       }
 
-      function relB() {
+      function relB(reason = 'hidden') {
         clrT('resizeTimer');
         clrPend();
-        slp('hidden');
+        slp(reason);
         if (bkRel && !hasCvBuf()) return;
         try { state.glow?.releaseBackingStore?.(); } catch {}
         if (!isWorkerGlow()) glowCanvas.width = glowCanvas.height = 0;
@@ -554,7 +554,8 @@
         if (ambient <= 0 || w.o) {
           if (hasCvBuf()) { try { state.glow?.clear?.(); } catch {} }
           state.lastOptics = fillOptics(OPTICS_BUF, 0, 0.08, 0, 0, 0, 'none', 0);
-          slp(w.o ? 'wp-off' : 'ambient-zero');
+          if (w.o) relB('wp-off');
+          else slp('ambient-zero');
           return;
         }
 

@@ -156,16 +156,20 @@
     let raw;
     if (h >= 348 || h < 24) raw = [h, normH(h + 26), normH(h - 26), normH(h + 52)];
     else if (h < 76) raw = [h, normH(h - 24), Math.min(70, h + 18), normH(h + 184)];
+    else if (h < 92) raw = [h, 48, 212, 326];
     else if (h < 185) raw = [h, normH(h + 26), normH(h + 56), 62];
     else if (h < 264) raw = [h, normH(h - 28), normH(h + 36), 54];
     else if (h < 312) raw = [h, normH(h + 32), normH(h - 34), 44];
     else raw = [h, normH(h + 28), normH(h - 32), 60];
-    const out = [h];
+    const out = [h], ok = (c) => out.every((p) => hueGap(c, p) >= 22 && !isRedGreenClash(c, p));
     for (let k = 1; k < raw.length; k++) {
-      let x = cleanPrismH(raw[k], 0.17);
-      for (let s = 0; s < 8; s++) {
-        if (out.every((p) => hueGap(x, p) >= 22 && !isRedGreenClash(x, p))) break;
-        x = cleanPrismH(normH(x + (k % 2 ? 14 : -14)), 0.17);
+      const seed = raw[k], dir = k % 2 ? 1 : -1;
+      let x = cleanPrismH(seed, 0.17);
+      if (!ok(x)) {
+        let found = null;
+        for (let s = 1; s <= 12 && found === null; s++) { const c = cleanPrismH(normH(seed + dir * s * 28), 0.17); if (ok(c)) found = c; }
+        for (let d = 24; d < 360 && found === null; d += 24) { const c = cleanPrismH(normH(h + dir * d), 0.17); if (ok(c)) found = c; }
+        if (found !== null) x = found;
       }
       out.push(x);
     }
@@ -248,6 +252,10 @@
         if (used.every((eh) => hueGap(eh, cand) >= 22 && !isRedGreenClash(eh, cand))) used.push(cand);
       }
       for (let step = 42; used.length < 4 && step <= 320; step += 42) {
+        const cand = cleanPrismH(normH(H0 + step), 0.16);
+        if (used.every((eh) => hueGap(eh, cand) >= 20 && !isRedGreenClash(eh, cand))) used.push(cand);
+      }
+      for (let step = 22; used.length < 4 && step < 360; step += 22) {
         const cand = cleanPrismH(normH(H0 + step), 0.16);
         if (used.every((eh) => hueGap(eh, cand) >= 20 && !isRedGreenClash(eh, cand))) used.push(cand);
       }

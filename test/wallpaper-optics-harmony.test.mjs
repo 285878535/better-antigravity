@@ -146,6 +146,9 @@ test('5-persona taxonomy: vivid jewel prism 360-deg sweep & 5 distinct hero artw
     const oks = ['sp0', 'sp1', 'sp2', 'sp3'].map((k) => vision.srgbToOklch(sp[k].rgb));
     assert.ok(maxHueSpread(oks.map((o) => o.H)) >= 68, `H=${deg} must preserve expressive jewel spread >= 68 deg`);
     for (let i = 0; i < 4; i++) {
+      for (let j = i + 1; j < 4; j++) {
+        assert.ok(hueDiff(oks[i].H, oks[j].H) >= 18, `H=${deg} sp${i}/sp${j} must keep distinct jewel hues >= 18 deg (got ${oks[i].H.toFixed(1)} vs ${oks[j].H.toFixed(1)})`);
+      }
       assert.ok(oks[i].L >= 0.72 && oks[i].L <= 0.84, `H=${deg} sp${i} L=${oks[i].L} out of [0.72, 0.84]`);
       assert.ok(oks[i].C >= 0.135 && oks[i].C <= 0.195, `H=${deg} sp${i} C=${oks[i].C} must stay in vivid jewel band`);
       assert.equal(isMudZone(oks[i]), false, `H=${deg} sp${i} hit muddy olive zone (H=${oks[i].H}, C=${oks[i].C})`);
@@ -917,7 +920,16 @@ test('Wave P: Claude effort slider paintDither fuses wallpaper 4-color jewel pri
   assert.equal(gcsCalls, 1, `getComputedStyle fallback must throttle >=320ms (expected 1 call across 15x16ms frames, got ${gcsCalls})`);
   assert.ok(csCtx.fills.size >= 8, 'Emerald wallpaper dither must emit multi-stop jade-cyan pixels');
 
-  // 4) Wallpaper turned OFF -> immediately restores classic Claude purple dither
+  // 4) adaptiveTint=0 -> strictly 0 getComputedStyle calls even when inline vars are absent
+  attrs.set('data-ag-wp-tint', '0');
+  gcsCalls = 0;
+  const noTintCtx = makeCtx();
+  paintDither(noTintCtx, 240, 28, true, 1, 1.0, 1);
+  assert.equal(gcsCalls, 0, 'data-ag-wp-tint="0" must incur 0 getComputedStyle calls');
+  assert.ok(noTintCtx.fills.has('rgb(208,192,246)'), 'data-ag-wp-tint="0" must paint classic Claude purple');
+  attrs.delete('data-ag-wp-tint');
+
+  // 5) Wallpaper turned OFF -> immediately restores classic Claude purple dither
   attrs.delete('data-ag-wp-live');
   const restoredCtx = makeCtx();
   paintDither(restoredCtx, 240, 28, true, 1, 1.2, 1);

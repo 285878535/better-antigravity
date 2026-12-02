@@ -431,6 +431,7 @@ test('5. Runtime ripple-core & conv-aura: wallpaper prism palette sync, achromat
   clock.stepRaf(20);
   const inst = ctl.getInstance();
   assert.equal(inst.sleepReason, 'wp-off', 'data-ag-wp-bottom-aura="0" must put conv-aura into wp-off sleep');
+  assert.equal(inst.backingReleased, true, 'data-ag-wp-bottom-aura="0" must release backing store');
   assert.ok(clearCalls > clearsBefore, 'Turning off bottom aura must clear canvas buffer');
   assert.equal(drawCalls.length, drawsBeforeOff, 'wp-off must execute 0 extra draws');
   assert.equal(clock.rafs.size, 0, 'wp-off must schedule 0 rAF frames (strict 0fps sleep)');
@@ -516,8 +517,11 @@ test('7. Wave O live QA regressions: WP_BLEED_CLEAR (0,8,1), bottomAura:false no
   assert.equal(norm.slots.light.advanced.bottomAura, true, 'normalizeWallpaperConfig must default light bottomAura=true');
 
   const { doc, win } = createSettingsMiniDom();
+  doc.documentElement.setAttribute('data-ag-wp-bright-veil', '1');
   const client = wpClientMod.createWallpaperClient({ window: win, document: doc });
   try {
+    client.applyConfig({ schemaVersion: 2, enabled: false });
+    assert.equal(doc.documentElement.getAttribute('data-ag-wp-bright-veil'), null, 'Cold-start disabled applyConfig must purge legacy data-ag-wp-bright-veil');
     client.attachRuntimeModules();
     client.applyConfig({
       schemaVersion: 2,

@@ -331,7 +331,7 @@
         try { doc.getElementById?.(STYLE_ID)?.remove?.(); } catch {}
         const h = doc.documentElement;
         if (h) {
-          h.removeAttribute?.(HTML_ATTR); h.removeAttribute?.(HOLE_ATTR); h.removeAttribute?.(LIVE_ATTR);
+          h.removeAttribute?.(HTML_ATTR); h.removeAttribute?.(HOLE_ATTR); h.removeAttribute?.(LIVE_ATTR); h.removeAttribute?.('data-ag-wp-bright-veil');
           for (const k of L0_VARS) h.style?.removeProperty?.(k);
         }
         doc.body?.style?.removeProperty?.('--ag-prism-wp-conv-scrim');
