@@ -46,7 +46,7 @@ void main(){ vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }`;
 precision highp float;
 uniform vec2 uRes, uPointer;
 uniform vec3 uAccent;
-uniform float uTime, uIsDark, uWarmth, uRipple, uHitlGlow;
+uniform float uTime, uIsDark, uWarmth, uRipple;
 in vec2 vUv;
 out vec4 fragColor;
 
@@ -89,10 +89,6 @@ void main(){
     float band = exp(-pow((length(uv) - uRipple * 1.15) / 0.07, 2.0)) * sin(uRipple * 3.14159265) * (1.0 - uRipple * 0.4);
     col += mix(uAccent, vec3(0.95, 0.97, 1.0), 0.45) * band * 0.20;
   }
-  if (uHitlGlow > 0.001) {
-    vec2 ed = min(vUv, 1.0 - vUv);
-    col = mix(col, vec3(0.94, 0.72, 0.35), (1.0 - smoothstep(0.0, 0.085, min(ed.x, ed.y))) * uHitlGlow * 0.20);
-  }
   col += (bnDither(gl_FragCoord.xy) - 0.5) / 255.0;
   fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }`;
@@ -102,7 +98,7 @@ void main(){
 precision highp float;
 uniform vec2 uRes, uPointer;
 uniform vec3 uAccent;
-uniform float uTime, uIsDark, uWarmth, uRipple, uHitlGlow;
+uniform float uTime, uIsDark, uWarmth, uRipple;
 in vec2 vUv;
 out vec4 fragColor;
 
@@ -137,10 +133,6 @@ void main(){
   if (uRipple > 0.001 && uRipple < 0.999) {
     float band = exp(-pow((length(p) - uRipple * 1.15) / 0.07, 2.0)) * sin(uRipple * 3.14159265) * (1.0 - uRipple * 0.4);
     col += mix(uAccent, vec3(0.96, 0.97, 1.0), 0.5) * band * (uIsDark > 0.5 ? 0.18 : 0.12);
-  }
-  if (uHitlGlow > 0.001) {
-    vec2 ed = min(vUv, 1.0 - vUv);
-    col = mix(col, uIsDark > 0.5 ? vec3(0.94, 0.72, 0.35) : vec3(0.84, 0.56, 0.20), (1.0 - smoothstep(0.0, 0.085, min(ed.x, ed.y))) * uHitlGlow * 0.18);
   }
   col += (bnDither(gl_FragCoord.xy) - 0.5) / 255.0;
   fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
@@ -264,7 +256,7 @@ void main(){
       uRes: gl.getUniformLocation(p, 'uRes'), uTime: gl.getUniformLocation(p, 'uTime'),
       uPointer: gl.getUniformLocation(p, 'uPointer'), uAccent: gl.getUniformLocation(p, 'uAccent'),
       uIsDark: gl.getUniformLocation(p, 'uIsDark'), uWarmth: gl.getUniformLocation(p, 'uWarmth'),
-      uRipple: gl.getUniformLocation(p, 'uRipple'), uHitlGlow: gl.getUniformLocation(p, 'uHitlGlow'),
+      uRipple: gl.getUniformLocation(p, 'uRipple'),
     };
   }
 
@@ -330,7 +322,7 @@ void main(){
       const sz = ensureSize(p.width, p.height, p.dpr);
       if (sz.w <= 0 || sz.h <= 0) return false;
       const t = reducedMotion ? 0 : (Number(p.timeSec) || 0), ptr = p.pointer || { x: 0, y: 0 };
-      const rip = reducedMotion ? 0 : cl(Number(p.ripple) || 0, 0, 1), hitl = cl(Number(p.hitlGlow) || 0, 0, 1);
+      const rip = reducedMotion ? 0 : cl(Number(p.ripple) || 0, 0, 1);
 
       if (mode === 'webgl2' && gl && !lost && wid !== 'daylight-blinds' && progs[wid]) {
         const pr = progs[wid], acc = prof.accentRgb || [91, 137, 214];
@@ -340,7 +332,7 @@ void main(){
         gl.uniform3f(pr.uAccent, acc[0] / 255, acc[1] / 255, acc[2] / 255);
         gl.uniform1f(pr.uIsDark, prof.isLight ? 0 : 1);
         gl.uniform1f(pr.uWarmth, prof.key === 'warm-dark' || prof.key === 'alabaster-light' ? 1 : 0);
-        gl.uniform1f(pr.uRipple, rip); gl.uniform1f(pr.uHitlGlow, hitl);
+        gl.uniform1f(pr.uRipple, rip);
         gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
         if (pr.aPos >= 0) { gl.enableVertexAttribArray(pr.aPos); gl.vertexAttribPointer(pr.aPos, 2, gl.FLOAT, false, 0, 0); }
         gl.drawArrays(gl.TRIANGLES, 0, 6);

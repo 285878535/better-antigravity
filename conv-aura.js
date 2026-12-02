@@ -163,7 +163,7 @@
     const WB = 'data-ag-cs-win-blur', PM_A = 'data-ag-cs-perf-mode';
     const PP_OPEN = 'data-ag-pp-open';
     const WA = 'live|bottom-aura|persona|mono|admire'.split('|').map((k) => 'data-ag-wp-' + k).concat('data-ag-prism-wp-peek');
-    const WZ = { l: '', o: false, r: '', m: false, p: null, k: '', s: 1 };
+    const WZ = { l: '', o: false, r: '', a: false, m: false, p: null, k: '', s: 1 };
     let wD = 1, wC = WZ;
     const getHtml = () => getD()?.documentElement || null;
     const ga = (k) => getHtml()?.getAttribute?.(k);
@@ -178,13 +178,14 @@
       const h = getHtml(), l = ga(WA[0]) || '';
       if (!l) return (wD = 0, wC = WZ);
       const o = ga(WA[1]) === '0' || ga(WA[4]) === '1' || ga(WA[5]) === '1';
-      const r = (ga(WA[2]) || '').trim().toLowerCase(), m = r === 'achromatic-silver' || r === 'mono' || ga(WA[3]) === '1';
-      if (!wD && l === wC.l && o === wC.o && r === wC.r && m === wC.m) return wC;
+      const r = (ga(WA[2]) || '').trim().toLowerCase(), ach = r === 'achromatic-silver' || ga(WA[3]) === '1';
+      if (!wD && l === wC.l && o === wC.o && r === wC.r && ach === wC.a) return wC;
       wD = 0;
       const rd = (s) => s ? [0, 1, 2, 3].map((i) => { const p = '--ag-wp-prism-' + i; return (s.getPropertyValue?.(p) || s.getPropertyValue?.(p + '-rgb') || '').trim(); }).filter(Boolean) : [];
-      let c = m ? [] : rd(h?.style);
-      if (!m && !c.length && isF(G.getComputedStyle) && h) try { c = rd(getComputedStyle(h)); } catch {}
-      return (wC = { l, o, r, m, p: m ? { mono: 1 } : c.length ? { colors: c } : null, k: l + r + +m + c, s: m ? .46 : .5 });
+      let c = r === 'mono' ? [] : rd(h?.style);
+      if (r !== 'mono' && !c.length && isF(G.getComputedStyle) && h) try { c = rd(getComputedStyle(h)); } catch {}
+      const m = r === 'mono' || (ach && !c.length);
+      return (wC = { l, o, r, a: ach, m, p: m ? { mono: 1 } : c.length ? { colors: c } : null, k: l + r + +m + c, s: ach || m ? .46 : .5 });
     };
 
     function normAmbientVal(v) {

@@ -889,7 +889,15 @@ test('Wave F: prism-rim-canvas 消费 --ag-wp-prism-0..3 壁纸四色光谱（�
     drainRafs();
     assert.ok(gradStops.some((g) => g.stops.some(([, c]) => c === '#22DD99') && g.stops.some(([, c]) => c === '#AA44FF')), 'ag-prism-wp-vars-updated 必须触发新壁纸光谱重绘');
 
-    // 3b) Wave N 浅色珍珠母贝 (Nacreous Pearl)：readWpSpec() 窄半径 + 0-35% 纯白珠光核 + 35-78% 两段淡彩晕 + 85% 归零 + <=0.42 有效透明度
+    // 3b) Wave O 统一深色宝石流光 + 非壁纸态浅色主题原生 RIM_PALETTES 珍珠母贝兼容校验
+    // 深色壁纸态四色宝石光锋：.97 纯白高光核 + .18/.45/.72/.91 四段宝石光谱
+    const wpDarkRad = gradStops.find(
+      (g) => g.kind === 'radial' && g.stops[0]?.[1] === 'rgba(255,255,255,.97)' && g.stops.some(([, c]) => c === '#22DD99') && g.stops.some(([, c]) => c === '#AA44FF')
+    );
+    assert.ok(wpDarkRad, '深色壁纸态必须消费 0% rgba(255,255,255,.97) 高光核与完整 4 色宝石光谱');
+
+    // 关闭壁纸后切浅色主题：原生非壁纸浅色主题保留 Nacreous Pearl（0-35% 白珠光核 + 85% 归零 + <=0.42 透明度 + 95..130px 窄半径）
+    html.removeAttribute('data-ag-prism-wallpaper');
     dark = false;
     const mirrorBox = makeEl(
       'div',
@@ -903,42 +911,33 @@ test('Wave F: prism-rim-canvas 消费 --ag-wp-prism-0..3 壁纸四色光谱（�
     ctl.markDirty();
     ctl.onPointerMove({ clientX: 260, clientY: 160, target: mirrorBox });
     drainRafs();
-    const wpLightRad = gradStops.find(
-      (g) => g.kind === 'radial' && g.stops[0]?.[1] === 'rgba(255,255,255,.98)' && g.stops.some(([, c]) => c === '#22DD99')
+    const nativeLightRad = gradStops.find(
+      (g) => g.kind === 'radial' && g.stops[0]?.[1] === 'rgba(255,255,255,.98)' && g.stops.some(([o]) => Math.abs(o - 0.85) < 0.01)
     );
-    assert.ok(wpLightRad, '浅色壁纸态 readWpSpec() 必须使用 0% rgba(255,255,255,.98) 珠光核与 sp0 淡彩晕');
+    assert.ok(nativeLightRad, '非壁纸浅色主题必须保留 0% rgba(255,255,255,.98) 珠光核与 85% 衰减归零');
     assert.ok(
-      wpLightRad.stops[1]?.[0] >= 0.32 && wpLightRad.stops[1]?.[0] <= 0.36 && wpLightRad.stops[1]?.[1] === 'rgba(255,255,255,.92)',
-      '浅色壁纸态 0-35% 必须维持高亮纯白珠光核'
-    );
-    assert.ok(
-      wpLightRad.stops.some(([o, c]) => o >= 0.50 && o <= 0.62 && c === '#22DD99') &&
-        wpLightRad.stops.some(([o, c]) => o >= 0.70 && o <= 0.78 && c === '#0099CC') &&
-        wpLightRad.stops.some(([o, c]) => Math.abs(o - 0.85) < 0.01 && String(c).endsWith('00')),
-      '浅色壁纸态仅在 35%-78% 荡开两段珍珠淡彩晕 (sp0/sp1) 并在 85% 处迅速衰减归零'
+      nativeLightRad.stops[1]?.[0] >= 0.32 && nativeLightRad.stops[1]?.[0] <= 0.36 && nativeLightRad.stops[1]?.[1] === 'rgba(255,255,255,.92)',
+      '非壁纸浅色主题 0-35% 必须维持高亮纯白珠光核'
     );
     assert.equal(
-      wpLightRad.stops.some(([, c]) => c === '#AA44FF'),
+      nativeLightRad.stops.some(([, c]) => c === '#22DD99' || c === '#AA44FF'),
       false,
-      '浅色珍珠母贝不得硬塞 4 段高饱和彩虹'
+      '非壁纸浅色主题不得泄漏壁纸四色光谱'
     );
     const compLightStroke = compCvLight?._ctx?.ops.find((op) => op[0] === 'stroke');
-    assert.ok(compLightStroke && compLightStroke[2] <= 0.42, `浅色输入框光锋最大有效透明度必须 <= 0.42，实得 ${compLightStroke?.[2]}`);
+    assert.ok(compLightStroke && compLightStroke[2] <= 0.42, `非壁纸浅色输入框光锋最大有效透明度必须 <= 0.42，实得 ${compLightStroke?.[2]}`);
     const compLightRadial = compCvLight?._ctx?.ops.find((op) => op[0] === 'radial');
-    assert.ok(compLightRadial && compLightRadial[6] >= 95 && compLightRadial[6] <= 130, `浅色输入框光锋半径必须收窄至 95..130px，实得 ${compLightRadial?.[6]}`);
+    assert.ok(compLightRadial && compLightRadial[6] >= 95 && compLightRadial[6] <= 130, `非壁纸浅色输入框光锋半径必须收窄至 95..130px，实得 ${compLightRadial?.[6]}`);
     const mirrorCv = mirrorBox.querySelector('.ag-cs-prism-rim-cv');
     const mirrorStroke = mirrorCv?._ctx?.ops.find((op) => op[0] === 'stroke');
-    assert.ok(mirrorStroke && mirrorStroke[2] <= 0.42, `浅色镜面 mirror 有效透明度必须 <= 0.42，实得 ${mirrorStroke?.[2]}`);
-    assert.ok(
-      gradStops.some((g) => g.stops[0]?.[1] === 'rgba(255,255,255,.98)' && g.stops.some(([o]) => Math.abs(o - 0.85) < 0.01)),
-      '浅色镜面 mirror 必须遵循 0-35% 纯白珠光核 + 85% 衰减归零'
-    );
+    assert.ok(mirrorStroke && mirrorStroke[2] <= 0.42, `非壁纸浅色镜面 mirror 有效透明度必须 <= 0.42，实得 ${mirrorStroke?.[2]}`);
     assert.equal(
       gradStops.some((g) => g.stops.some(([, c]) => String(c).includes('15,23,42') || String(c).includes('rgba(30,64,175,.52)'))),
       false,
-      '浅色壁纸与镜面模式必须彻底消除暗炭色 15,23,42 与 rgba(30,64,175,.52)'
+      '非壁纸浅色与镜面模式必须彻底消除暗炭色 15,23,42 与 rgba(30,64,175,.52)'
     );
     boxes.pop();
+    html.setAttribute('data-ag-prism-wallpaper', 'on');
     dark = true;
     ctl.markDirty();
 
