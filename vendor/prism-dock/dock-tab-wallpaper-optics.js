@@ -1,4 +1,4 @@
-// Obsidian Prism Dock — Wallpaper Optics Subtab Module (uiKit + dock-store, In-Place Reset & Live Preview)
+// Obsidian Prism Dock — Wallpaper Optics Subtab Module (Dynamic Dark/Light Slot, In-Place Reset & Live Preview)
 (function (root) {
   'use strict';
 
@@ -8,21 +8,9 @@
   const isObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
   const isFn = (v) => typeof v === 'function';
 
-  const BOTTOM_AURA_L10N = {
-    'zh-CN': '底部环境氛围光', 'zh-TW': '底部環境氛圍光', en: 'Bottom Ambient Glow', ja: '下部アンビエント光',
-    ko: '하단 앰비언트 광채', es: 'Resplandor ambiental inferior', fr: 'Lueur ambiante inférieure', de: 'Unteres Umgebungslicht', tr: 'Alt Ortam Işığı',
-  };
-
-  function resolveDockLocale(ctx) {
-    const lo = String(ctx?.lang || ctx?.state?.lang || ctx?.doc?.documentElement?.getAttribute?.('lang') || 'en').trim().toLowerCase().replace(/_/g, '-');
-    if (/^zh-(?:tw|hk|mo|hant)/.test(lo)) return 'zh-TW';
-    if (lo.startsWith('zh')) return 'zh-CN';
-    return ['ja', 'ko', 'es', 'fr', 'de', 'tr'].find((k) => lo.startsWith(k)) || 'en';
-  }
-
   function tx(ctx, key, fb) {
-    if (isFn(ctx?.t)) try { const r = ctx.t(key, isObj(fb) ? '' : fb); if (typeof r === 'string' && r.trim() && r !== key) return r; } catch {}
-    return isObj(fb) ? (fb[resolveDockLocale(ctx)] || fb.en) : fb;
+    if (isFn(ctx?.t)) try { const r = ctx.t(key, fb); if (typeof r === 'string' && r.trim() && r !== key) return r; } catch {}
+    return fb || key;
   }
 
   const clampNum = (v, lo, hi, fb) => { const n = Number(v); return !Number.isFinite(n) ? fb : n < lo ? lo : n > hi ? hi : n; };
@@ -40,6 +28,13 @@
   const getUiKit = (ctx) => pickG(ctx, 'uiKit', '__agPrismDockUiKit');
   const getStore = (ctx) => pickG(ctx, 'store', '__agPrismDockStore');
   const getWpRuntime = (ctx) => ctx?.win?.__agPrismWallpaper || pickG(null, '', '__agPrismWallpaper');
+  const showErr = (ctx, err) => {
+    if (isFn(ctx?.showHumanError)) return ctx.showHumanError(err);
+    const br = pickG(ctx, 'bridges', '__agPrismDockBridges');
+    if (isFn(br?.showHumanError)) return br.showHumanError(err, { ctx });
+    ctx?.toast?.(tx(ctx, 'er.gen.w', 'Action failed.'), 'err');
+    return null;
+  };
 
   function makeNode(ctx, tag, opts = {}, children = []) {
     const doc = ctx?.doc || ctx?.win?.document || (typeof document !== 'undefined' ? document : null);
@@ -62,32 +57,34 @@
     btn.classList?.toggle?.('is-modified', mod);
   }
 
-  function normalizeWpState(_ctx, wpState) {
-    const raw = isObj(wpState) ? wpState : {}, cfg = isObj(raw.cfg) ? raw.cfg : (isObj(raw.config) ? raw.config : raw);
-    let slotCfg = isObj(raw.slotCfg) ? raw.slotCfg : null;
-    if (!slotCfg) {
-      const sl = isObj(cfg.slots) ? cfg.slots : {}, pk = sl.dark || cfg.activeSlot || sl.light || {};
-      slotCfg = isObj(pk) ? pk : {};
-    }
-    return { cfg, activeSlotKey: 'dark', slotKey: 'dark', slotCfg };
+  function resolveSlotKey(c, raw, cfg) {
+    const pk = (v) => (v === 'light' || v === 'dark' ? v : '');
+    const ex = pk(raw?.effectiveSlotKey) || pk(raw?.slotKey) || pk(raw?.activeSlotKey) || pk(cfg?.effectiveSlotKey) || pk(cfg?.activeSlotKey);
+    if (ex) return ex;
+    const sy = cfg?.syncLightDarkSlot !== undefined ? cfg.syncLightDarkSlot : raw?.syncLightDarkSlot;
+    const br = pickG(c, 'bridges', '__agPrismDockBridges');
+    const ht = c?.state?.resolvedTheme || c?.state?.theme || (isFn(br?.resolveHostTheme) ? br.resolveHostTheme(c?.doc) : 'dark');
+    return ht === 'light' && sy === false ? 'light' : 'dark';
   }
-
-  function extractOpticsValues(cfg, _slotKey, slotCfg) {
-    const coDef = 0.52, opDef = 0.36;
-    const rawCo = slotCfg.convOverlay !== undefined && slotCfg.convOverlay !== null ? slotCfg.convOverlay : cfg.convOverlay;
+  function normalizeWpState(c, ws) {
+    const r = isObj(ws) ? ws : {}, cfg = isObj(r.cfg) ? r.cfg : (isObj(r.config) ? r.config : r), sk = resolveSlotKey(c, r, cfg);
+    const sl = isObj(cfg.slots) ? cfg.slots : {}, pk = isObj(r.slotCfg) ? r.slotCfg : (isObj(sl[sk]) ? sl[sk] : (isObj(cfg.activeSlot) ? cfg.activeSlot : (sl.dark || sl.light || {})));
+    return { cfg, activeSlotKey: sk, slotKey: sk, slotCfg: isObj(pk) ? pk : {} };
+  }
+  function extractOpticsValues(cfg, sk, sc) {
+    const lt = sk === 'light', coD = lt ? 0.66 : 0.52, opD = lt ? 0.30 : 0.36;
+    const rCo = sc.convOverlay !== undefined && sc.convOverlay !== null ? sc.convOverlay : cfg.convOverlay;
     return {
-      directorMood: ['auto', 'editorial', 'focus', 'immersive'].includes(slotCfg.directorMood) ? slotCfg.directorMood : 'auto',
-      stage: ['melt', 'island', 'aperture'].includes(slotCfg.stage) ? slotCfg.stage : 'melt',
-      adaptiveTint: cfg.adaptiveTint !== false,
-      bottomAura: slotCfg?.advanced?.bottomAura !== false,
-      opacity: clampNum(slotCfg.exposure ?? slotCfg.opacity ?? cfg.opacity, 0.05, 0.95, opDef),
-      blurPx: Math.round(clampNum(slotCfg.blurPx ?? cfg.blurPx, 0, 24, 0)),
-      dimOverlay: clampNum(slotCfg.dimOverlay ?? cfg.dimOverlay, 0, 0.85, 0.45),
-      convOverlay: rawCo === null || rawCo === undefined ? coDef : clampNum(rawCo, 0, 1, coDef),
-      scale: Number(clampNum(slotCfg.scale ?? cfg.scale, 1, 1.25, 1).toFixed(2)),
-      sat: Number(clampNum(slotCfg.sat ?? cfg.sat, 0.5, 1.6, 1).toFixed(2)),
-      fit: (slotCfg.fit || cfg.fit) === 'contain' ? 'contain' : 'cover',
-      pauseOnBlur: cfg.pauseOnBlur !== false,
+      directorMood: ['auto', 'editorial', 'focus', 'immersive'].includes(sc.directorMood) ? sc.directorMood : 'auto',
+      stage: ['melt', 'island', 'aperture'].includes(sc.stage) ? sc.stage : 'melt',
+      adaptiveTint: cfg.adaptiveTint !== false, bottomAura: sc?.advanced?.bottomAura !== false,
+      opacity: clampNum(sc.exposure ?? sc.opacity ?? cfg.opacity, 0.05, 0.95, opD),
+      blurPx: Math.round(clampNum(sc.blurPx ?? cfg.blurPx, 0, 24, 0)),
+      dimOverlay: clampNum(sc.dimOverlay ?? cfg.dimOverlay, 0, 0.85, 0.45),
+      convOverlay: rCo === null || rCo === undefined ? coD : clampNum(rCo, 0, 1, coD),
+      scale: Number(clampNum(sc.scale ?? cfg.scale, 1, 1.25, 1).toFixed(2)),
+      sat: Number(clampNum(sc.sat ?? cfg.sat, 0.5, 1.6, 1).toFixed(2)),
+      fit: (sc.fit || cfg.fit) === 'contain' ? 'contain' : 'cover', pauseOnBlur: cfg.pauseOnBlur !== false,
     };
   }
 
@@ -98,101 +95,81 @@
 
     const { cfg, slotKey, slotCfg } = normalizeWpState(ctx, wpState);
     const vals = extractOpticsValues(cfg, slotKey, slotCfg);
-    const coDef = 0.52, opDef = 0.36, pct = (v) => `${Math.round(v * 100)}%`, slotMeta = { slot: slotKey };
+    const isLight = slotKey === 'light';
+    const coDef = isLight ? 0.66 : 0.52, opDef = isLight ? 0.30 : 0.36;
+    const pct = (v) => `${Math.round(v * 100)}%`, slotMeta = { slot: slotKey, slotKey };
     const pubSt = (patch) => { if (isFn(store?.setWallpaperState)) try { store.setWallpaperState({ effectiveSlotKey: slotKey, activeSlotKey: slotKey, ...patch }); } catch {} };
     pubSt({
       slots: { [slotKey]: { ...slotCfg, opacity: vals.opacity, exposure: vals.opacity, convOverlay: vals.convOverlay } },
       config: { ...cfg, adaptiveTint: vals.adaptiveTint, pauseOnBlur: vals.pauseOnBlur },
     });
 
-    const syncLocalAndStore = (subKey, nextVal, patchObj) => {
-      const p = isObj(patchObj) ? patchObj : {};
-      if (subKey === 'bottomAura') {
-        const b = Boolean(nextVal), setA = (t) => { if (isObj(t)) t.advanced = { ...(isObj(t.advanced) ? t.advanced : {}), bottomAura: b }; };
-        setA(slotCfg);
-        for (const r of [cfg.slots, ctx.state?.wallpaper?.slots]) if (isObj(r)) setA(isObj(r[slotKey]) ? r[slotKey] : (r[slotKey] = {}));
+    const syncSt = (k, nv, p0) => {
+      const p = isObj(p0) ? p0 : {};
+      if (k === 'bottomAura') {
+        const b = Boolean(nv), sA = (t) => { if (isObj(t)) t.advanced = { ...(isObj(t.advanced) ? t.advanced : {}), bottomAura: b }; };
+        sA(slotCfg);
+        for (const r of [cfg.slots, ctx.state?.wallpaper?.slots]) if (isObj(r)) sA(isObj(r[slotKey]) ? r[slotKey] : (r[slotKey] = {}));
         const h = (ctx.doc || ctx.win?.document || G.document)?.documentElement;
         if (h?.getAttribute?.('data-ag-wp-live')) try { h.setAttribute('data-ag-wp-bottom-aura', b ? '1' : '0'); } catch {}
-        pubSt({ slots: { [slotKey]: { advanced: { bottomAura: b } } } });
-        return p;
+        pubSt({ slots: { [slotKey]: { advanced: { bottomAura: b } } } }); return p;
       }
-      const sp = subKey === 'opacity' ? { opacity: nextVal, exposure: nextVal } : { [subKey]: nextVal };
+      const sp = k === 'opacity' ? { opacity: nv, exposure: nv } : { [k]: nv };
       Object.assign(slotCfg, sp); Object.assign(cfg, sp);
       for (const sl of [cfg.slots, ctx.state?.wallpaper?.slots]) if (isObj(sl)) Object.assign(isObj(sl[slotKey]) ? sl[slotKey] : (sl[slotKey] = {}), sp);
-      if (isObj(ctx.state?.wallpaper)) {
-        const w = ctx.state.wallpaper;
-        if (isObj(w.config)) Object.assign(w.config, sp);
-        Object.assign(w, sp);
+      if (isObj(ctx.state?.wallpaper)) { const w = ctx.state.wallpaper; if (isObj(w.config)) Object.assign(w.config, sp); Object.assign(w, sp); }
+      pubSt({ slots: { [slotKey]: sp }, config: sp }); return p;
+    };
+    const saveK = (k, nv, p) => {
+      syncSt(k.startsWith('wp.') ? k.slice(3) : k, nv, p);
+      if (isFn(saveWpConfig)) return Promise.resolve(saveWpConfig(p, { silentBusy: true, skipRefresh: true }));
+      if (isFn(store?.setConfigKey)) return Promise.resolve(store.setConfigKey(k, nv, ctx));
+      return isFn(ctx.callWallpaper) ? Promise.resolve(ctx.callWallpaper('save-config', p)) : Promise.resolve(null);
+    };
+    const resetF = async (k, f, dv, bp) => {
+      syncSt(f, dv, bp(dv));
+      if (isFn(ctx.callWallpaper)) {
+        try {
+          const r = await ctx.callWallpaper('reset-optics-field', { field: f === 'bottomAura' ? 'advanced.bottomAura' : f, slot: slotKey, slotKey });
+          if (r && r.ok !== false) return r;
+          if (r?.code && r.code !== 'unknown_action') { showErr(ctx, r); return r; }
+        } catch (e) { showErr(ctx, e); return null; }
       }
-      pubSt({ slots: { [slotKey]: sp }, config: sp });
-      return p;
+      return saveK(k, dv, bp(dv));
     };
-
-    const persistKey = (key, nextVal, patch) => {
-      syncLocalAndStore(key.startsWith('wp.') ? key.slice(3) : key, nextVal, patch);
-      if (isFn(saveWpConfig)) return Promise.resolve(saveWpConfig(patch, { silentBusy: true, skipRefresh: true }));
-      if (isFn(store?.setConfigKey)) return Promise.resolve(store.setConfigKey(key, nextVal, ctx));
-      return isFn(ctx.callWallpaper) ? Promise.resolve(ctx.callWallpaper('save-config', patch)) : Promise.resolve(null);
-    };
-
     const updaters = {};
-
-    function mountControl(kind, s) {
-      const isT = kind === 'toggle';
-      let cur = isT ? Boolean(s.value) : s.value, sup = false, rowEl = null;
-      const applyUi = (next) => {
-        cur = isT ? Boolean(next) : String(next);
-        if (!rowEl) return;
-        const el = isT
-          ? ((sw) => (sw && (sw.getAttribute?.('aria-checked') === 'true') !== cur ? sw : null))(rowEl.querySelector?.('.prism-switch'))
+    function mCtrl(kind, s) {
+      const isT = kind === 'toggle'; let cur = isT ? Boolean(s.value) : s.value, sup = false, rowEl = null;
+      const ap = (nx) => {
+        cur = isT ? Boolean(nx) : String(nx); if (!rowEl) return;
+        const el = isT ? ((sw) => (sw && (sw.getAttribute?.('aria-checked') === 'true') !== cur ? sw : null))(rowEl.querySelector?.('.prism-switch'))
           : Array.from(rowEl.querySelectorAll?.('.seg-btn') || []).find((b) => b.getAttribute?.('data-value') === cur);
         if (el) { sup = true; try { el.click(); } finally { sup = false; } }
         syncResetBtn(rowEl, cur, s.defVal);
       };
-      const setV = (v) => { cur = isT ? Boolean(v) : String(v); syncResetBtn(rowEl, cur, s.defVal); void persistKey(s.key, cur, s.buildPatch(cur)); };
-      const base = { key: s.key, title: s.label, defaultValue: s.defVal, slotKey, onChange: (v) => { if (!sup) setV(v); }, onReset: (d) => { applyUi(isT ? Boolean(d) : d); void persistKey(s.key, cur, s.buildPatch(cur)); } };
-      rowEl = isT
-        ? kit.toggleRow(ctx, { ...base, checked: cur, testId: s.testId })
-        : kit.segmentRow(ctx, { ...base, value: cur, stacked: true, rowClass: 'ctrl-row prism-row', segClass: 'seg-group prism-seg', btnClass: 'seg-btn', testIdPrefix: s.testIdPrefix, options: s.options });
-      syncResetBtn(rowEl, cur, s.defVal);
-      updaters[s.field] = applyUi;
-      return rowEl;
+      const base = { key: s.key, title: s.label, defaultValue: s.defVal, slotKey, onChange: (v) => { if (!sup) { cur = isT ? Boolean(v) : String(v); syncResetBtn(rowEl, cur, s.defVal); void saveK(s.key, cur, s.buildPatch(cur)); } }, onReset: (d) => { ap(isT ? Boolean(d) : d); void resetF(s.key, s.field, cur, s.buildPatch); } };
+      rowEl = isT ? kit.toggleRow(ctx, { ...base, checked: cur, testId: s.testId }) : kit.segmentRow(ctx, { ...base, value: cur, stacked: true, rowClass: 'ctrl-row prism-row', segClass: 'seg-group prism-seg', btnClass: 'seg-btn', testIdPrefix: s.testIdPrefix, options: s.options });
+      syncResetBtn(rowEl, cur, s.defVal); updaters[s.field] = ap; return rowEl;
     }
-
-    function mountSliderControl(s) {
-      let lastCommitted = Number(s.value), rowEl = null;
-      const preview = (v) => { try { getWpRuntime(ctx)?.previewVisualVars?.({ [s.field]: v }); } catch {} };
-      const normV = (raw) => { const n = clampNum(raw, s.min, s.max, s.defVal); return s.step >= 1 ? Math.round(n) : Number(n.toFixed(2)); };
-      const commit = (raw) => {
-        const norm = normV(raw);
-        syncResetBtn(rowEl, norm, s.defVal);
-        if (eqVal(norm, lastCommitted)) return;
-        lastCommitted = norm;
-        void persistKey(s.key, norm, s.buildPatch(norm));
-      };
-      const applyUi = (raw) => {
-        const norm = normV(raw);
-        lastCommitted = norm;
-        if (rowEl) {
-          const rEl = rowEl.querySelector?.('.prism-range'), vEl = rowEl.querySelector?.('.prism-slider-val');
-          if (rEl) rEl.value = String(norm);
-          if (vEl) vEl.textContent = s.fmt(norm);
-          syncResetBtn(rowEl, norm, s.defVal);
-        }
-        preview(norm);
+    function mSlider(s) {
+      let last = Number(s.value), rowEl = null;
+      const pv = (v) => { try { getWpRuntime(ctx)?.previewVisualVars?.({ [s.field]: v }); } catch {} };
+      const nv = (r) => { const n = clampNum(r, s.min, s.max, s.defVal); return s.step >= 1 ? Math.round(n) : Number(n.toFixed(2)); };
+      const ap = (r) => {
+        const n = nv(r); last = n;
+        if (rowEl) { const re = rowEl.querySelector?.('.prism-range'), ve = rowEl.querySelector?.('.prism-slider-val'); if (re) re.value = String(n); if (ve) ve.textContent = s.fmt(n); syncResetBtn(rowEl, n, s.defVal); }
+        pv(n);
       };
       rowEl = kit.sliderRow(ctx, {
-        key: s.key, controlAttr: s.key, title: s.label, min: s.min, max: s.max, step: s.step, value: s.value,
-        defaultValue: s.defVal, slotKey, format: s.fmt, bindGhost: true, rowClass: 'ctrl-row prism-slider-row',
-        testId: `prism-wp-slider-${s.field}`, attrs: { 'data-testid': `prism-dock-ctrl-wp-${s.field}` },
-        onInput: (n) => { const c = clampNum(n, s.min, s.max, s.defVal); syncResetBtn(rowEl, c, s.defVal); preview(c); },
-        onCommit: commit,
-        onReset: (def) => { applyUi(def); void persistKey(s.key, def, s.buildPatch(def)); },
+        key: s.key, controlAttr: s.key, title: s.label, min: s.min, max: s.max, step: s.step, value: s.value, defaultValue: s.defVal, slotKey, format: s.fmt, bindGhost: true,
+        rowClass: 'ctrl-row prism-slider-row', testId: `prism-wp-slider-${s.field}`, attrs: { 'data-testid': `prism-dock-ctrl-wp-${s.field}` },
+        onInput: (n) => { const c = clampNum(n, s.min, s.max, s.defVal); syncResetBtn(rowEl, c, s.defVal); pv(c); },
+        onCommit: (r) => { const n = nv(r); syncResetBtn(rowEl, n, s.defVal); if (!eqVal(n, last)) { last = n; void saveK(s.key, n, s.buildPatch(n)); } },
+        onReset: (def) => { ap(def); void resetF(s.key, s.field, def, s.buildPatch); },
       });
-      syncResetBtn(rowEl, s.value, s.defVal);
-      updaters[s.field] = applyUi;
-      return rowEl;
+      syncResetBtn(rowEl, s.value, s.defVal); updaters[s.field] = ap; return rowEl;
     }
+    const mountControl = mCtrl, mountSliderControl = mSlider;
 
     const moodRow = mountControl('seg', {
       key: 'wp.directorMood', field: 'directorMood', value: vals.directorMood, defVal: 'auto',
@@ -216,7 +193,7 @@
 
     const bottomAuraRow = mountControl('toggle', {
       key: 'wp.bottomAura', field: 'bottomAura', value: vals.bottomAura, defVal: true,
-      label: tx(ctx, 'wpBottomAura', BOTTOM_AURA_L10N), testId: 'prism-wp-bottom-aura',
+      label: tx(ctx, 'wpBottomAura', 'Bottom Ambient Glow'), testId: 'prism-wp-bottom-aura',
       buildPatch: (v) => ({ ...slotMeta, advanced: { bottomAura: v } }),
     });
 
@@ -249,7 +226,7 @@
         if (!isFn(ctx.callWallpaper) || b?.disabled) return;
         if (b) { b.disabled = true; b.classList?.add('is-loading'); }
         try {
-          const r = await ctx.callWallpaper('reset-media-preset', { slot: slotKey });
+          const r = await ctx.callWallpaper('reset-media-preset', { slot: slotKey, slotKey });
           if (r && r.ok !== false) {
             const nc = isObj(r.config) ? r.config : { ...cfg, slots: { ...(cfg.slots || {}), [slotKey]: {} } };
             const ns = isObj(nc.slots?.[slotKey]) ? nc.slots[slotKey] : {}, nv = extractOpticsValues(nc, slotKey, ns);
@@ -258,55 +235,44 @@
             pubSt({ config: nc, slots: nc.slots });
             for (const [k, fn] of Object.entries(updaters)) if (nv[k] !== undefined) fn(nv[k]);
             ctx.toast?.(tx(ctx, 'statusSaved'), 'ok');
-          } else if (r?.error) ctx.toast?.(String(r.error), 'err');
-        } catch { ctx.toast?.(tx(ctx, 'statusOffline'), 'err'); }
+          } else { showErr(ctx, r || { error: 'config_write_failed' }); }
+        } catch (e) { showErr(ctx, e || { offline: true }); }
         finally { if (b) { b.disabled = false; b.classList?.remove('is-loading'); } }
       },
     });
 
-    const peekRow = kit.actionRow(ctx, {
-      key: 'wp.peek', title: tx(ctx, 'wpPeekBtn'),
-      buttonLabel: tx(ctx, 'actPeek'), buttonClass: 'btn-subtle', testId: 'prism-wp-peek-btn',
-      onClick: () => {
-        try { getWpRuntime(ctx)?.setPeek?.(true); } catch {}
-        if (isFn(ctx.callWallpaper)) void Promise.resolve(ctx.callWallpaper('dispatch-ui', { command: 'set-peek', active: true })).catch(() => {});
-      },
-    });
-
-    const sec = (id, tk, children) => kit.section(ctx, { id, title: tx(ctx, tk), children });
-    const body = makeNode(ctx, 'div', { class: 'wp-subtab-body', attrs: { 'data-subtab': 'optics' } }, [
-      sec('wp-optics-director', 'wallpaper.opticsDirectorTitle', [moodRow, stageRow, adaptiveTintRow, bottomAuraRow]),
-      sec('wp-optics-sliders', 'wallpaper.opticsSlidersTitle', sliderSpecs.map(mountSliderControl)),
-      sec('wp-optics-playback', 'wallpaper.opticsPlaybackTitle', [fitRow, pauseRow, resetPresetRow, peekRow]),
+    const peekRow=kit.actionRow(ctx,{key:'wp.peek',title:tx(ctx,'wpPeekBtn'),buttonLabel:tx(ctx,'actPeek'),buttonClass:'btn-subtle',testId:'prism-wp-peek-btn',onClick:()=>{try{getWpRuntime(ctx)?.setPeek?.(true);}catch{}if(isFn(ctx.callWallpaper))void Promise.resolve(ctx.callWallpaper('dispatch-ui',{command:'set-peek',active:true})).catch(()=>{});}});
+    const sec=(id,tk,children)=>kit.section(ctx,{id,title:tx(ctx,tk),children});
+    const body=makeNode(ctx,'div',{class:'wp-subtab-body',attrs:{'data-subtab':'optics','data-slot':slotKey}},[
+      sec('wp-optics-director','wallpaper.opticsDirectorTitle',[moodRow,stageRow,adaptiveTintRow,bottomAuraRow]),
+      sec('wp-optics-sliders','wallpaper.opticsSlidersTitle',sliderSpecs.map(mountSliderControl)),
+      sec('wp-optics-playback','wallpaper.opticsPlaybackTitle',[fitRow,pauseRow,resetPresetRow,peekRow]),
     ]);
     container?.appendChild?.(body);
     return body;
   }
 
-  function getOpticsSearchItems(ctx) {
-    const gOpt = tx(ctx, 'wpSubOptics', 'Optics & Tuning');
-    return [
-      ['wp.directorMood', 'wpOpticsMood', 'Optics Mood', 'director mood auto editorial focus immersive'],
-      ['wp.stage', 'wpOpticsStage', 'Stage Composition', 'stage melt island aperture'],
-      ['wp.adaptiveTint', 'wpAdaptiveTint', 'Adaptive UI Tint', 'adaptive tint color wallpaper follow theme'],
-      ['wp.bottomAura', 'wpBottomAura', BOTTOM_AURA_L10N, 'bottom aura ambient glow horizon wallpaper light'],
-      ['wp.opacity', 'wpOpacity', 'Reveal', 'opacity exposure brightness reveal slider'],
-      ['wp.blurPx', 'wpBlur', 'Softness', 'blur gaussian softness px slider'],
-      ['wp.dimOverlay', 'wpDim', 'Shield', 'dim scrim shield overlay darkness slider'],
-      ['wp.convOverlay', 'wpConvOverlay', 'Chat Scrim', 'conversation scrim readability overlay slider'],
-      ['wp.scale', 'wpScale', 'Scale', 'scale zoom framing slider'],
-      ['wp.sat', 'wpSaturation', 'Saturation', 'saturation sat vivid color slider'],
-      ['wp.fit', 'wpFit', 'Image Fit', 'fit cover contain aspect'],
-      ['wp.pauseOnBlur', 'wpPauseBlur', 'Pause on Blur', 'pause blur video battery performance'],
-      ['wp.resetMediaPreset', 'wpResetMediaPreset', 'Reset Wallpaper Preset', 'reset media preset default optics'],
-      ['wp.peek', 'wpPeekBtn', 'Peek Wallpaper (Alt+Shift+V)', 'peek preview wallpaper alt shift v'],
-    ].map(([key, lk, fb, kw]) => {
-      const title = tx(ctx, lk, fb);
-      return { id: `wallpaper:${key}`, key, tab: 'wallpaper', subtab: 'optics', controlKey: key, selector: `[data-prism-control="${key}"]`, section: gOpt, group: gOpt, title, label: title, keywords: kw };
-    });
+  function getOpticsSearchItems(ctx){
+    const gOpt=tx(ctx,'wpSubOptics');
+    return[
+      ['wp.directorMood','wpOpticsMood','director mood auto editorial focus immersive'],
+      ['wp.stage','wpOpticsStage','stage melt island aperture'],
+      ['wp.adaptiveTint','wpAdaptiveTint','adaptive tint color wallpaper follow theme'],
+      ['wp.bottomAura','wpBottomAura','bottom aura ambient glow horizon wallpaper light'],
+      ['wp.opacity','wpOpacity','opacity exposure brightness reveal slider'],
+      ['wp.blurPx','wpBlur','blur gaussian softness px slider'],
+      ['wp.dimOverlay','wpDim','dim scrim shield overlay darkness slider'],
+      ['wp.convOverlay','wpConvOverlay','conversation scrim readability overlay slider'],
+      ['wp.scale','wpScale','scale zoom framing slider'],
+      ['wp.sat','wpSaturation','saturation sat vivid color slider'],
+      ['wp.fit','wpFit','fit cover contain aspect'],
+      ['wp.pauseOnBlur','wpPauseBlur','pause blur video battery performance'],
+      ['wp.resetMediaPreset','wpResetMediaPreset','reset media preset default optics'],
+      ['wp.peek','wpPeekBtn','peek preview wallpaper alt shift v'],
+    ].map(([key,lk,kw])=>{const title=tx(ctx,lk);return{id:`wallpaper:${key}`,key,tab:'wallpaper',subtab:'optics',subTab:'optics',fieldId:key,controlKey:key,selector:`[data-prism-control="${key}"]`,section:gOpt,group:gOpt,title,label:title,keywords:kw};});
   }
 
-  const api = { renderOptics, getOpticsSearchItems };
+  const api = { renderOptics, getOpticsSearchItems, resolveSlotKey };
   G.__agPrismDockWallpaperOptics = api;
   if (typeof globalThis !== 'undefined' && globalThis && globalThis !== G) globalThis.__agPrismDockWallpaperOptics = api;
   if (typeof window !== 'undefined' && window && window !== G) window.__agPrismDockWallpaperOptics = api;

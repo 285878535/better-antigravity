@@ -555,7 +555,7 @@ test('Dock 跨页签 DLC 同步、扩展包文案防误解、scene 卡片点击�
   const vmCtx = vm.createContext(sandbox);
   for (const name of [
     'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js', 'dock-bridges.js', 'dock-store.js',
-    'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery.js', 'dock-tab-wallpaper.js',
+    'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery-filter.js', 'dock-wp-gallery.js', 'dock-tab-wallpaper.js',
     'dock-we-props.js', 'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
   ]) {
     const fp = path.join(ROOT, 'vendor', 'prism-dock', name);
@@ -587,7 +587,7 @@ test('Dock 跨页签 DLC 同步、扩展包文案防误解、scene 卡片点击�
   const dlcNode = modSection.querySelector('[data-dlc-id="wallpaper-scene-engine"]');
   assert.ok(dlcNode && dlcNode.textContent.includes('已安装'), '已安装 DLC 行必须展示“已安装”标签');
 
-  // 3) 切回壁纸页 -> 立即同步 DLC 状态，点击未录制 scene 卡片 1001：高亮 + 展开属性面板 + 标出待生成
+  // 3) 切回壁纸页 -> 立即同步 DLC 状态，点击未录制 scene 卡片 1001：高亮 + 揭示 Scene 子页签并切换渲染属性面板 + 标出待生成
   scrolledTargets.length = 0;
   dock.switchTab('wallpaper');
   await new Promise((r) => setTimeout(r, 25));
@@ -596,13 +596,20 @@ test('Dock 跨页签 DLC 同步、扩展包文案防误解、scene 卡片点击�
   card1001.click();
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(hostEl.querySelector('[data-testid="prism-wp-steam-item-1001"]').classList.contains('is-selected'), true, '点击 scene 卡片必须高亮选中');
+  const sceneTabBtn1 = hostEl.querySelector('[data-testid="prism-wp-subtab-scene"]');
+  assert.ok(sceneTabBtn1, '选中 scene 后必须解锁条件式 Scene 子页签');
+  sceneTabBtn1.click();
+  await new Promise((r) => setTimeout(r, 30));
   const propsPanel1 = hostEl.querySelector('[data-testid="prism-wp-we-props"]');
-  assert.ok(propsPanel1 && propsPanel1.getAttribute('data-workshop-id') === '1001', '必须立即展开 WE 原版属性面板');
+  assert.ok(propsPanel1 && propsPanel1.getAttribute('data-workshop-id') === '1001', '切入 Scene 子页签必须渲染 WE 原版属性面板');
   assert.equal(hostEl.querySelector('[data-testid="prism-wp-we-render-btn"]').getAttribute('data-needs-bake'), '1', '未录制 scene 必须高亮一键生成主按钮');
-  assert.ok(scrolledTargets.some((s) => s.testId === 'prism-wp-we-slot'), '展开属性面板后必须滚动到面板位置');
 
-  // 4) 点击已录制过的 scene 卡片 1002：直接应用 bakedScene 播放并显示“已录制 · 可直接播放”
+  // 4) 切回 Gallery 点击已录制过的 scene 卡片 1002 -> 切入 Scene 子页签显示“已录制 · 可直接播放”
+  hostEl.querySelector('[data-testid="prism-wp-subtab-gallery"]').click();
+  await new Promise((r) => setTimeout(r, 20));
   hostEl.querySelector('[data-testid="prism-wp-steam-item-1002"]').click();
+  await new Promise((r) => setTimeout(r, 30));
+  hostEl.querySelector('[data-testid="prism-wp-subtab-scene"]').click();
   await new Promise((r) => setTimeout(r, 30));
   const propsPanel2 = hostEl.querySelector('[data-testid="prism-wp-we-props"]');
   assert.ok(propsPanel2 && propsPanel2.getAttribute('data-workshop-id') === '1002');
@@ -812,7 +819,7 @@ test('Wave L #2 (前端): dock-tab-wallpaper 切槽/切宿主主题清空 ui.sel
   const vmCtx = vm.createContext(sandbox);
   for (const name of [
     'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js', 'dock-bridges.js', 'dock-store.js',
-    'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery.js', 'dock-tab-wallpaper.js',
+    'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery-filter.js', 'dock-wp-gallery.js', 'dock-tab-wallpaper.js',
     'dock-we-props.js', 'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
   ]) {
     const fp = path.join(ROOT, 'vendor', 'prism-dock', name);
@@ -832,12 +839,16 @@ test('Wave L #2 (前端): dock-tab-wallpaper 切槽/切宿主主题清空 ui.sel
   assert.ok(resolveSelect);
   resolveSelect();
   await new Promise((r) => setTimeout(r, 30));
-  assert.ok(hostEl.querySelector('[data-testid="prism-wp-we-props"]'), 'select-steam 完成后应渲染属性面板');
+  const sceneSubBtn = hostEl.querySelector('[data-testid="prism-wp-subtab-scene"]');
+  assert.ok(sceneSubBtn, 'select-steam 完成后应揭示 Scene 子页签');
+  sceneSubBtn.click();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(hostEl.querySelector('[data-testid="prism-wp-we-props"]'), '进入 Scene 子页签后应渲染属性面板');
 
-  // 切换到 Optics 子页签后切回 Gallery -> WE 属性面板随上下文切换清理并按需重挂
+  // 切换到 Optics 子页签后 WE 属性面板随上下文切换卸载
   hostEl.querySelector('[data-testid="prism-wp-subtab-optics"]').click();
   await new Promise((r) => setTimeout(r, 15));
-  assert.equal(Boolean(hostEl.querySelector('[data-testid="prism-wp-we-props"]')), false, '切离 Gallery 子页签必须卸载 WE 属性面板');
+  assert.equal(Boolean(hostEl.querySelector('[data-testid="prism-wp-we-props"]')), false, '切离 Scene 子页签必须卸载 WE 属性面板');
   dock.destroy();
 });
 
@@ -1417,7 +1428,7 @@ function createWaveMDockHarness({ dlcInstalledInit = false, installBehavior = nu
   const vmCtx = vm.createContext(sandbox);
   for (const name of [
     'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js', 'dock-bridges.js', 'dock-store.js',
-    'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery.js', 'dock-tab-wallpaper.js',
+    'dock-ui-kit.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery-filter.js', 'dock-wp-gallery.js', 'dock-tab-wallpaper.js',
     'dock-we-props.js', 'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js', 'dock-shell.js',
   ]) {
     const fp = path.join(ROOT, 'vendor', 'prism-dock', name);

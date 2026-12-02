@@ -11,7 +11,10 @@ var K=[].concat(
   'modTagZero|modTagCss|modTagGpu|modTagHostDom|dlcStateNotInstalled|dlcStateSleeping|dlcBtnDisable|dlcInstalling|dlcUninstallTitle|dlcUninstallDesc|dlcUninstallBtn|dlcOfflineTitle|dlcSceneName|dlcPeriodic3dName'.split('|'),
   'sysResetTitle|sysResetProtectLead|sysResetKeepAi|sysResetKeepWp|sysResetKeepDlc|sysResetKeepMascot'.split('|'),
   P('er.','auth.w|auth.y|auth.a|net.w|net.y|net.a|dlc.w|dlc.y|dlc.a|host.w|host.y|host.a|cfg.w|cfg.y|cfg.a|gen.w|gen.y|gen.a'),
-  P('errAct.','review-key|retry|review-url|choose-profile')
+  P('errAct.','review-key|retry|review-url|choose-profile'),
+  'wpSubScene|wpBottomAura|wpSearchPh|wpFilterAll|wpFilterBuiltin|wpFilterLocal|wpFilterSteam|wpFilterScene|wpFilterFav|wpFilterEmpty|wpFilterClear|wpRecentRemoved|wpRecentRestored|wpSceneDlcHiddenHint|wpSceneNoActive|wpSlotLightTag|wpSlotDarkTag'.split('|'),
+  'wsSubTelemetry|wsSubModels|wsSubSidebar|wsAuto|wsOn|wsOff|wsCompact|wsBoth|wsDlcNo|wsDlcYes|wsDlcWake|wsDlcSleeping|wsDlcInOk|wsDlcUnOk|wsDlcUning|wsStudio|wsHost|wsSidePane|wsExternal|wsSmooth|wsInstant'.split('|'),
+  'aiValidateSave|aiValidating|aiSaveAndLeave|aiFetchModels|aiFetchingModels|aiModelsLoaded|aiModelsEmpty|aiModelFilterPh|aiShowKey|aiHideKey|aiCopyKey|aiCopied|aiDisableProfile|aiEnableProfile|aiDisabledBadge|aiDeletedRebound|aiDisabledRebound|aiDeletedDegraded|aiDisabledDegraded|aiDeletedPlain|aiRestoredProfile|aiUndoExpired|aiThoughtFallbackNote|aiPausedNeedProfile|aiChooseProfileCta|aiPromptEnhancer|aiClearKeysBtn|aiClearKeysTitle|aiClearKeysDesc|aiClearKeysConfirm|aiKeysCleared'.split('|')
 );
 var R={
   'zh-CN':[
@@ -24,6 +27,9 @@ var R={
     '恢复出厂默认|先建无 Key 快照；仅重置偏好，保留：|AI 账号与密钥|本地与收藏壁纸|已装扩展包|桌宠图鉴存档',
     '认证失败。|密钥无效。|检查密钥。|连接失败。|网络、超时或代理异常。|查代理重试。|扩展失败。|下载失败或被占。|导入 ZIP。|打不开设置。|桥接不可用。|在宿主打开。|保存失败。|写入失败或离线。|检查权限。|操作失败。|响应异常。|请重试。',
     '检查密钥|重试|检查地址|选渠道',
+    '场景属性|底部环境氛围光|搜索壁纸标题或 ID…|全部|内置|本地|Steam 媒体|场景|★ 收藏|未找到匹配的壁纸|清空筛选|已从最近移除|已恢复最近壁纸|已隐藏可下载扩展；可在「系统与扩展」开启或离线导入 ZIP。|当前未启用动态场景壁纸|浅色槽位|深色槽位',
+    '遥测与底栏|模型与输入|侧栏与阅读|自动|开启|关闭|紧凑|双槽|3D 扩展未安装|3D 扩展已安装|唤醒 3D 扩展|3D 扩展已休眠|3D 扩展已安装|3D 扩展已卸载|卸载中…|Studio|原生|内置面板|浏览器|顺滑|瞬移',
+    '验证并保存|验证中…|验证并保存并离开|拉取模型列表|拉取中…|已获取 {count} 个模型|未返回模型，请手动输入|筛选已拉取模型…|显示密钥|隐藏密钥|复制密钥|已复制|停用|启用|已停用|已删除「{name}」，已自动切换至「{next}」|已停用「{name}」，已自动切换至「{next}」|已删除「{name}」，依赖功能已安全降级|已停用「{name}」，依赖功能已安全降级|已删除「{name}」|已恢复渠道配置|撤销已过期|已平滑退回免费机翻|已暂停（需选择渠道）|去选渠道|提示词增强|清空全部 API Key|彻底清空全部保存的 API Key|将不可逆地清除已保存的渠道密钥，需要重新填入后才能继续使用 AI 功能。|清空 {count} 个渠道的 API Key|已清空全部 API Key',
   ].join('|').split('|'),
   'zh-TW':[
     '像素寵物|火蟹+貓|雙寵+迷你|四寵|全員+迷你|隱藏留欄|預設或酒館|火蟹|暗影貓|星塵龍|深海鯨|迷你蟹 ×3|點角色切燈|出戰|休息|2D 舞台|隨時可停',
@@ -35,6 +41,9 @@ var R={
     '恢復出廠預設|先建無金鑰快照；僅重設偏好，保留：|AI 帳號與金鑰|本機與收藏桌布|已裝擴充包|桌寵圖鑑存檔',
     '驗證失敗。|金鑰無效。|檢查金鑰。|連線失敗。|網路、逾時或代理異常。|查代理重試。|擴充失敗。|下載失敗或被占。|匯入 ZIP。|打不開設定。|橋接不可用。|在主程式開啟。|儲存失敗。|寫入失敗或離線。|檢查權限。|操作失敗。|回應異常。|請重試。',
     '檢查金鑰|重試|檢查網址|選渠道',
+    '場景屬性|底部環境氛圍光|搜尋桌布標題或 ID…|全部|內建|本機|Steam 媒體|場景|★ 收藏|找不到相符的桌布|清除篩選|已從最近移除|已還原最近桌布|已隱藏可下載擴充；可在「系統與擴充」開啟或離線匯入 ZIP。|目前未啟用動態場景桌布|淺色槽位|深色槽位',
+    '遙測與底欄|模型與輸入|側欄與閱讀|自動|開啟|關閉|精簡|雙槽|3D 擴充未安裝|3D 擴充已安裝|喚醒 3D 擴充|3D 擴充已休眠|3D 擴充已安裝|3D 擴充已卸載|卸載中…|Studio|原生|內建面板|瀏覽器|順滑|瞬移',
+    '驗證並儲存|驗證中…|驗證並儲存並離開|取得模型清單|取得中…|已取得 {count} 個模型|未回傳模型，請手動輸入|篩選已取得模型…|顯示金鑰|隱藏金鑰|複製金鑰|已複製|停用|啟用|已停用|已刪除「{name}」，已自動切換至「{next}」|已停用「{name}」，已自動切換至「{next}」|已刪除「{name}」，相依功能已安全降級|已停用「{name}」，相依功能已安全降級|已刪除「{name}」|已還原渠道設定|復原已過期|已平滑退回免費機翻|已暫停（需選擇渠道）|去選渠道|提示詞增強|清空全部 API Key|徹底清空全部儲存的 API Key|將不可逆地清除已儲存的渠道金鑰，需要重新填入後才能繼續使用 AI 功能。|清空 {count} 個渠道的 API Key|已清空全部 API Key',
   ].join('|').split('|'),
   ja:[
     'マスコット|炎ガニ+猫|定番+ミニ|全員|全員+ミニ|非表示|プリセット|炎ガニ|シャドウ猫|星屑ドラゴン|深海クジラ|ミニ蟹 ×3|クリック切替|出演|休み|2D 舞台|随時無効可',
@@ -46,6 +55,9 @@ var R={
     '初期設定に戻す|キーなし保存後に設定のみ初期化、保持：|AI アカウントとキー|ローカル・お気に入り壁紙|導入済み拡張|マスコット記録',
     '認証失敗。|キー無効。|キー確認。|接続失敗。|通信・代理異常。|代理確認。|拡張エラー。|取得失敗・使用中。|ZIP 導入。|設定不可。|ブリッジ無効。|ホストで開く。|保存失敗。|書込不可・切断。|権限確認。|操作失敗。|異常応答。|再試行。',
     'キー確認|再試行|URL 確認|チャネル',
+    'シーン設定|下部アンビエント光|タイトルや ID で検索…|すべて|内蔵|ローカル|Steam メディア|シーン|★ お気に入り|一致する壁紙がありません|絞り込み解除|最近から削除しました|最近の壁紙を復元しました|ダウンロード項目は非表示です。「システムと拡張」で有効化するか公式 ZIP を導入してください。|アクティブなシーン壁紙がありません|ライト用|ダーク用',
+    'テレメトリ|モデルと入力|サイドバー|自動|オン|オフ|コンパクト|両方|3D 拡張未導入|3D 拡張導入済|3D 拡張を再開|3D 拡張休止中|3D 拡張を導入しました|3D 拡張を削除しました|削除中…|Studio|標準|右パネル|外部|スムーズ|即時',
+    '検証して保存|検証中…|検証して保存し離れる|モデル一覧を取得|取得中…|{count} 件のモデルを取得|モデルなし。手入力してください|モデルを絞り込み…|キーを表示|キーを隠す|キーをコピー|コピー済み|無効化|有効化|無効|「{name}」を削除し「{next}」へ切替|「{name}」を無効化し「{next}」へ切替|「{name}」を削除し関連機能を安全停止|「{name}」を無効化し関連機能を安全停止|「{name}」を削除しました|アカウントを復元しました|元に戻す期限切れ|無料のローカル翻訳へフォールバック済み|一時停止中（アカウントを選択）|アカウント選択|プロンプト強化|全 API キーを削除|保存済み API キーをすべて削除|保存済みアカウントの API キーを完全に削除します。再利用には再入力が必要です。|{count} 件のキーを削除|全 API キーを削除しました',
   ].join('|').split('|'),
   ko:[
     '마스코트|크랩+캣|듀얼+미니|전원|전원+미니|숨김|프리셋|화염 크랩|그림자 캣|별빛 드래곤|심해 고래|미니 크랩 ×3|클릭 전환|출전|휴식|2D 무대|언제든 끄기',
@@ -57,6 +69,9 @@ var R={
     '초기 설정 복원|키 없는 스냅샷 후 설정만 초기화, 보존:|AI 계정·API 키|로컬·즐겨찾기 배경|설치된 확장|마스코트 기록',
     '인증 실패.|키 오류.|키 확인.|연결 오류.|네트워크·프록시 문제.|프록시 확인.|확장 오류.|다운로드·잠금 오류.|ZIP 가져오기.|설정 불가.|연결 불가.|호스트 열기.|저장 실패.|쓰기 오류·오프라인.|권한 확인.|작업 실패.|응답 오류.|재시도.',
     '키 확인|재시도|URL 확인|프로필',
+    '장면 속성|하단 앰비언트 광채|제목 또는 ID 검색…|전체|기본|로컬|Steam 미디어|장면|★ 즐겨찾기|일치하는 배경화면이 없습니다|필터 초기화|최근 항목에서 제거됨|최근 항목 복원됨|다운로드 콘텐츠가 숨겨져 있습니다. 시스템에서 켜거나 공식 ZIP을 가져오세요.|활성 장면 배경화면이 없습니다|라이트 슬롯|다크 슬롯',
+    '텔레메트리|모델 및 입력|사이드바|자동|켜짐|꺼짐|간략|모두|3D 확장 미설치|3D 확장 설치됨|3D 확장 깨우기|3D 확장 절전됨|3D 확장 설치됨|3D 확장 제거됨|제거 중…|Studio|호스트|사이드 패널|외부|부드럽게|즉시',
+    '검증 후 저장|검증 중…|저장 후 나가기|모델 목록 가져오기|가져오는 중…|{count}개 모델 로드됨|반환된 모델 없음. 직접 입력하세요|모델 필터…|키 표시|키 숨기기|키 복사|복사됨|비활성화|활성화|비활성|"{name}" 삭제됨, "{next}"(으)로 전환됨|"{name}" 비활성화, "{next}"(으)로 전환됨|"{name}" 삭제됨, 연결 기능 안전 일시중지|"{name}" 비활성화, 연결 기능 안전 일시중지|"{name}" 삭제됨|계정이 복원되었습니다|되돌리기 만료됨|무료 로컬 번역으로 안전 전환됨|일시중지됨 (계정 선택 필요)|계정 선택|프롬프트 강화|모든 API 키 삭제|저장된 모든 API 키 삭제|저장된 계정의 API 키를 영구 삭제합니다. AI 기능 사용 시 다시 입력해야 합니다.|{count}개 계정 키 삭제|모든 API 키 삭제됨',
   ].join('|').split('|'),
 };
 var reg=G?(G.__agPrismDockI18n=G.__agPrismDockI18n||{packs:{}}):{packs:{}};

@@ -63,7 +63,18 @@ function loadDockScripts(files, extraGlobals = {}) {
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   const vmCtx = vm.createContext(sandbox);
+  const expanded = [];
   for (const name of files) {
+    if (name === 'dock-wp-gallery.js' && !files.includes('dock-wp-gallery-filter.js') && !expanded.includes('dock-wp-gallery-filter.js')) {
+      expanded.push('dock-wp-gallery-filter.js');
+    }
+    if (name === 'dock-i18n-latin.js' && !files.includes('dock-i18n-v2-cjk.js') && !expanded.includes('dock-i18n-v2-cjk.js')) {
+      expanded.push(name, 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js');
+      continue;
+    }
+    expanded.push(name);
+  }
+  for (const name of expanded) {
     const fp = path.join(DOCK_DIR, name);
     vm.runInContext(fs.readFileSync(fp, 'utf8'), vmCtx, { filename: fp });
   }
@@ -513,7 +524,7 @@ test('7. Wave C2 mascot Star Tavern on-demand stage & zero raw roster code expos
   }
 });
 
-test('8. Wave O single-slot optics: mediaPresets supports object map & array, always saves to slots.dark without clobbering light', async () => {
+test('8. Dynamic dark/light wallpaper optics: mediaPresets supports object map & array, light slot saves to slots.light without clobbering dark', async () => {
   const { doc, sandbox } = loadDockScripts([
     'dock-i18n-cjk.js',
     'dock-i18n-latin.js',
@@ -525,7 +536,8 @@ test('8. Wave O single-slot optics: mediaPresets supports object map & array, al
   const store = sandbox.__agPrismDockStore.createDockStore({
     resolvedTheme: 'light',
     wallpaper: {
-      activeSlotKey: 'dark',
+      activeSlotKey: 'light',
+      syncLightDarkSlot: false,
       slots: { dark: { blurPx: 2, exposure: 0.36 }, light: { blurPx: 6, exposure: 0.44 } },
       mediaPresets: { 'local:hero': { exposure: 0.5, blurPx: 3 } },
     },
@@ -537,7 +549,7 @@ test('8. Wave O single-slot optics: mediaPresets supports object map & array, al
   wp0.mediaPresets['local:hero'].blurPx = 99;
   assert.equal(store.getState().wallpaper.mediaPresets['local:hero'].blurPx, 3, 'object map presets must be cloned');
 
-  // Optics subtab in single-slot mode always writes to slots.dark regardless of resolvedTheme='light'
+  // Optics subtab resolves real light slot and writes to slots.light without clobbering slots.dark
   const optPatches = [];
   const host = doc.createElement('div');
   const bridges = sandbox.__agPrismDockBridges;
@@ -551,18 +563,18 @@ test('8. Wave O single-slot optics: mediaPresets supports object map & array, al
   sandbox.__agPrismDockWallpaperOptics.renderOptics(
     host,
     ctx,
-    { cfg: { activeSlotKey: 'light', slots: store.getState().wallpaper.slots }, slotKey: 'light' },
+    { cfg: { activeSlotKey: 'light', syncLightDarkSlot: false, slots: store.getState().wallpaper.slots }, slotKey: 'light' },
     (p) => { optPatches.push({ action: 'save', payload: p }); return Promise.resolve({ ok: true }); }
   );
-  assert.equal(store.getState().wallpaper.effectiveSlotKey, 'dark', 'single-slot optics must lock effectiveSlotKey to dark');
+  assert.equal(store.getState().wallpaper.effectiveSlotKey, 'light', 'light slot optics must resolve effectiveSlotKey to light');
   const blurSlider = host.querySelector('[data-testid="prism-wp-slider-blurPx"]');
   blurSlider.value = '14';
   blurSlider.dispatchEvent({ type: 'change', target: blurSlider });
-  assert.equal(store.getState().wallpaper.slots.dark.blurPx, 14);
-  assert.equal(store.getState().wallpaper.slots.light.blurPx, 6);
+  assert.equal(store.getState().wallpaper.slots.light.blurPx, 14, 'light slot blurPx must update');
+  assert.equal(store.getState().wallpaper.slots.dark.blurPx, 2, 'dark slot blurPx must stay untouched');
   const saveEntry = optPatches.find((x) => x.action === 'save');
-  assert.equal(saveEntry?.payload?.slot, 'dark');
-  assert.equal('activeSlotKey' in (saveEntry?.payload || {}), false);
+  assert.equal(saveEntry?.payload?.slot, 'light');
+  assert.equal(saveEntry?.payload?.slotKey, 'light');
 
   store.setWallpaperState({ mediaPresets: [{ id: 'arr-1' }] });
   assert.deepEqual(JSON.parse(JSON.stringify(store.getState().wallpaper.mediaPresets)), [{ id: 'arr-1' }]);
@@ -1325,4 +1337,497 @@ test('17. Wave R Track 3: openDlcUninstallModal purgePrefs, 9-locale dlcUninstPu
   }
 
   sandbox.__agPrismDockWpGallery?.disposeActive?.('test-cleanup');
+});
+
+test('18. F1 v2.1 UI/UX: resize handle width persistence, 9-locale seg reflow, undo-first module tree & shuttle', async () => {
+  const dockCalls = [];
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js',
+    'dock-i18n-latin.js',
+    'dock-bridges.js',
+    'dock-store.js',
+    'dock-ui-kit.js',
+    'dock-tab-appearance.js',
+    'dock-tab-workspace.js',
+    'dock-tab-system-modules.js',
+    'dock-tab-system-about.js',
+    'dock-tab-system.js',
+    'dock-host-trigger.js',
+    'dock-shell.js',
+  ], {
+    navigator: { language: 'zh-CN' },
+    MutationObserver: class { observe() {} disconnect() {} },
+    addEventListener() {},
+    removeEventListener() {},
+    __agPrismDockCall(raw) {
+      const req = JSON.parse(raw);
+      dockCalls.push(req);
+      if (req.action === 'dock-set-width') {
+        sandbox.__agPrismDockResolve?.(req.id, { ok: true, dockWidthPx: req.payload.widthPx, config: { features: { dockWidthPx: req.payload.widthPx } } });
+      } else if (req.action === 'modules-catalog') {
+        sandbox.__agPrismDockResolve?.(req.id, {
+          ok: true,
+          modules: [
+            { id: 'wallpaper', group: 'standalone', enabled: false, tags: ['zero', 'gpu'], attachedDlcs: [{ id: 'wallpaper-scene-engine', parentModule: 'wallpaper', installed: true, enabled: false, sleeping: true, sizeBytes: 26214400 }] },
+            { id: 'telemetry', group: 'embedded', enabled: true, tags: ['dom'], attachedDlcs: [] },
+          ],
+        });
+      } else if (req.action === 'dlc-state') {
+        sandbox.__agPrismDockResolve?.(req.id, { ok: true, showDownloadableContent: false, installed: [{ id: 'wallpaper-scene-engine', installed: true, sleeping: true }], packs: [{ id: 'wallpaper-scene-engine', installed: true, sleeping: true }, { id: 'periodic-keyboard-3d', installed: false }] });
+      } else if (req.action === 'dlc-set-enabled') {
+        sandbox.__agPrismDockResolve?.(req.id, { ok: true, id: req.payload.packId, autoEnabledParent: 'wallpaper', config: { hiddenDockTabs: '' } });
+      } else {
+        sandbox.__agPrismDockResolve?.(req.id, { ok: true });
+      }
+    },
+  });
+
+  const compCss = fs.readFileSync(path.join(DOCK_DIR, 'dock-components.css'), 'utf8');
+  assert.ok(compCss.includes('@container dock-main (max-width: 440px)'), 'dock-components.css must include @container dock-main narrow reflow rule');
+  assert.ok(compCss.includes('.dock-human-error') && compCss.includes('.prism-shuttle-pulse'), 'dock-components.css must style humanError and shuttle pulse');
+
+  const dock = sandbox.__agPrismDock;
+  dock.open({ tab: 'appearance' });
+  const hostEl = doc.querySelector('[data-testid="ag-prism-dock-host"]');
+  const shadow = hostEl.shadowRoot || hostEl;
+  assert.ok(shadow.querySelector('.dock-resize-handle'), 'Dock must mount .dock-resize-handle');
+
+  assert.equal(typeof sandbox.__agPrismDockShuttle?.open, 'function', '__agPrismDockShuttle.open must exist');
+  sandbox.__agPrismDockShuttle.open({ tab: 'workspace', subTab: 'models', fieldId: 'effortMemory' });
+  assert.equal(dock.getState().activeTab, 'workspace');
+  assert.equal(dock.getState().activeSubtab, 'models');
+  const modPanel = shadow.querySelector('[data-ws-subtab="models"]');
+  assert.ok(modPanel && !modPanel.hidden, 'shuttle must activate workspace models subtab');
+
+  dock.switchTab('system', 'modules');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(dockCalls.some((c) => c.action === 'modules-catalog' || c.action === 'dlc-state'), 'Modules tab must query catalog/DLC state');
+
+  const errCard = sandbox.__agPrismDockUiKit.createHumanErrorCard(
+    { doc, win: sandbox, el: sandbox.__agPrismDockBridges.createEl(doc), bridges: sandbox.__agPrismDockBridges, state: { lang: 'zh-CN' } },
+    { humanError: { code: 'auth_invalid', what: '认证失败', why: 'API Key 无效', action: '请检查密钥', actionId: 'review-key' } }
+  );
+  assert.equal(errCard.querySelector('.err-what')?.textContent, '认证失败');
+  assert.equal(errCard.querySelector('.err-why')?.textContent, 'API Key 无效');
+  assert.equal(errCard.querySelector('.err-action')?.textContent, '请检查密钥');
+  assert.ok(errCard.querySelector('[data-error-action="review-key"]'), 'human error card must render action button');
+  dock.destroy();
+});
+
+test('19. F2 Item 4: Wallpaper 3 flat subtabs (conditional Scene), local search + source pills + clear, remove-recent 6s Undo, light-slot optics reset & showDownloadableContent gate', async () => {
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js',
+    'dock-i18n-latin.js',
+    'dock-bridges.js',
+    'dock-store.js',
+    'dock-ui-kit.js',
+    'dock-tab-wallpaper-optics.js',
+    'dock-wp-gallery-filter.js',
+    'dock-wp-gallery.js',
+    'dock-we-props.js',
+    'dock-tab-wallpaper.js',
+  ]);
+  const bridges = sandbox.__agPrismDockBridges;
+  const wpCalls = [];
+  const dockCalls = [];
+  const toasts = [];
+  const state = {
+    open: true,
+    activeTab: 'wallpaper',
+    activeSubtab: 'gallery',
+    lang: 'zh-CN',
+    resolvedTheme: 'light',
+    config: { language: 'zh-CN', showDownloadableContent: false },
+    wallpaper: {
+      enabled: true,
+      syncLightDarkSlot: false,
+      studioBaseUrl: 'http://127.0.0.1:4567',
+      studioToken: 'tok-f2',
+      config: {
+        enabled: true,
+        syncLightDarkSlot: false,
+        showDownloadableContent: false,
+        slots: {
+          dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' }, blurPx: 0 },
+          light: { source: { kind: 'builtin', builtinId: 'daylight-blinds' }, blurPx: 10, exposure: 0.48 },
+        },
+        library: {
+          recent: [{ id: 'rec-1', name: 'Sunset Local.jpg', path: 'D:/wp/sunset.jpg', kind: 'image' }],
+          favorites: ['builtin:daylight-blinds'],
+        },
+      },
+      steam: {
+        authorized: true,
+        authorizedRoot: 'D:/Steam/431960',
+        scanned: true,
+        items: [
+          { id: 'v101', title: 'Ocean Wave Video', type: 'video', playable: true, hasPreview: true },
+          { id: 's202', title: 'Cyber City Scene', type: 'scene', hasPreview: true },
+        ],
+      },
+    },
+  };
+  let subtabSeen = 'gallery';
+  const ctx = {
+    doc,
+    win: sandbox,
+    lang: 'zh-CN',
+    store: sandbox.__agPrismDockStore,
+    uiKit: sandbox.__agPrismDockUiKit,
+    bridges,
+    el: bridges.createEl(doc),
+    t: bridges.createTranslator(state, { doc, win: sandbox }),
+    state,
+    onSubtabChange: (s) => { subtabSeen = s; state.activeSubtab = s; },
+    toast: (msg, opts) => toasts.push({ msg, opts }),
+    showHumanError: (err, o) => bridges.showHumanError(err, { ctx, ...o }),
+    disableModuleWithUndo: (o) => bridges.disableModuleWithUndo({ ctx, ...o }),
+    refresh: () => {},
+    switchTab: () => {},
+    callDock: async (action, payload) => {
+      dockCalls.push({ action, payload });
+      if (action === 'dlc-state') return { ok: true, installed: [], packs: [{ id: 'wallpaper-scene-engine', installed: false }] };
+      if (action === 'module-disable') return { ok: true, moduleId: payload.moduleId, undoToken: 'undo-wp-1', config: { hiddenDockTabs: 'wallpaper' } };
+      if (action === 'module-undo') return { ok: true, moduleId: 'wallpaper', enabled: true, config: { hiddenDockTabs: '' } };
+      return { ok: true };
+    },
+    callWallpaper: async (action, payload) => {
+      wpCalls.push({ action, payload });
+      if (action === 'remove-recent') return { ok: true, id: payload.id, removed: true, undoToken: 'undo-rec-1', recent: [] };
+      if (action === 'restore-recent') return { ok: true, restored: true, id: 'rec-1', recent: state.wallpaper.config.library.recent };
+      if (action === 'reset-optics-field') return { ok: true, config: state.wallpaper.config };
+      return { ok: true, config: state.wallpaper.config };
+    },
+  };
+
+  const host = doc.createElement('div');
+  sandbox.__agPrismDockModules.wallpaper.render(host, ctx);
+  await new Promise((r) => setTimeout(r, 15));
+
+  assert.equal(host.querySelector('[data-testid="prism-wp-current-strip"]')?.getAttribute('data-slot'), 'light');
+  assert.equal(host.querySelector('[data-testid="prism-wp-subtab-scene"]'), null, 'Scene subtab must stay hidden for non-scene wallpaper');
+  assert.equal(host.querySelector('[data-testid="prism-wp-dlc-strip"]'), null, 'showDownloadableContent=false must suppress promo DLC strip in Gallery');
+
+  const searchInp = host.querySelector('[data-testid="prism-wp-gallery-search"]');
+  assert.ok(searchInp, 'Gallery local search input must render');
+  searchInp.value = 'Ocean Wave';
+  searchInp.dispatchEvent({ type: 'input', target: searchInp });
+  assert.equal(host.querySelector('[data-testid="prism-wp-steam-item-v101"]').hidden, false);
+  assert.equal(host.querySelector('[data-testid="prism-wp-world-obsidian-caustics"]').hidden, true);
+
+  searchInp.value = 'NoSuchWallpaperXYZ';
+  searchInp.dispatchEvent({ type: 'input', target: searchInp });
+  const clearBtn = host.querySelector('[data-testid="prism-wp-filter-clear"]');
+  assert.ok(clearBtn, 'Zero-result filter must render Clear Filters button');
+  clearBtn.click();
+  assert.equal(searchInp.value, '', 'Clear Filters must reset search query');
+  assert.equal(host.querySelector('[data-testid="prism-wp-world-obsidian-caustics"]').hidden, false);
+
+  host.querySelector('[data-testid="prism-wp-filter-fav"]').click();
+  assert.equal(host.querySelector('[data-testid="prism-wp-world-daylight-blinds"]').hidden, false);
+  assert.equal(host.querySelector('[data-testid="prism-wp-world-obsidian-caustics"]').hidden, true);
+  host.querySelector('[data-testid="prism-wp-filter-all"]').click();
+
+  const rmBtn = host.querySelector('[data-testid="prism-wp-remove-recent-rec-1"]');
+  assert.ok(rmBtn, 'Recent card remove button must render');
+  rmBtn.click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.ok(wpCalls.some((c) => c.action === 'remove-recent' && c.payload.id === 'rec-1'));
+  const recToast = toasts.find((t) => Array.isArray(t.opts?.actions) && t.opts.durationMs === 6000);
+  assert.ok(recToast, 'remove-recent must emit 6s Undo Toast');
+  await recToast.opts.actions[0].onClick();
+  assert.ok(wpCalls.some((c) => c.action === 'restore-recent' && c.payload.undoToken === 'undo-rec-1'));
+
+  host.querySelector('[data-testid="prism-wp-subtab-optics"]').click();
+  const blurReset = host.querySelectorAll('button').find((b) => b.getAttribute('data-reset-key') === 'wp.blurPx');
+  assert.ok(blurReset && !blurReset.hidden, 'light slot modified blurPx=10 must show reset glyph');
+  blurReset.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(wpCalls.some((c) => c.action === 'reset-optics-field' && c.payload.field === 'blurPx' && c.payload.slotKey === 'light'));
+
+  state.wallpaper.config.slots.light.source = { kind: 'steam', steamId: 's202' };
+  state.activeSubtab = 'scene';
+  sandbox.__agPrismDockModules.wallpaper.render(host, ctx);
+  assert.ok(host.querySelector('[data-testid="prism-wp-subtab-scene"]'), 'Scene subtab must appear when scene wallpaper is active');
+  assert.ok(host.querySelector('[data-testid="prism-wp-scene-dlc-hidden"]'), 'Scene tab must show gentle hidden-DLC hint when showDownloadableContent=false');
+  assert.ok(host.querySelector('[data-testid="prism-wp-scene-zip-input"]'), 'Scene tab must still allow offline ZIP import');
+
+  state.wallpaper.config.slots.light.source = { kind: 'builtin', builtinId: 'daylight-blinds' };
+  sandbox.__agPrismDockModules.wallpaper.render(host, ctx);
+  assert.equal(subtabSeen, 'gallery', 'Switching active wallpaper to non-scene must auto-fallback from Scene to Gallery');
+  assert.equal(host.querySelector('[data-testid="prism-wp-subtab-scene"]'), null);
+
+  host.querySelector('[data-testid="prism-wp-disable-btn"]').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.ok(dockCalls.some((c) => c.action === 'module-disable' && c.payload.moduleId === 'wallpaper'));
+  sandbox.__agPrismDockWpGallery?.disposeActive?.('test-cleanup');
+});
+
+test('20. F2 Item 5: Workspace 3 scenario subtabs, smooth .ws-subparams collapse, sleeping 3D DLC wake & search subTab/fieldId parity', async () => {
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js',
+    'dock-i18n-latin.js',
+    'dock-bridges.js',
+    'dock-store.js',
+    'dock-ui-kit.js',
+    'dock-tab-workspace.js',
+  ]);
+  const bridges = sandbox.__agPrismDockBridges;
+  const dockCalls = [];
+  const state = {
+    lang: 'zh-CN',
+    activeSubtab: 'telemetry',
+    dlcState: {
+      packs: [{ id: 'periodic-keyboard-3d', installed: true, enabled: false, sleeping: true }],
+      installed: [{ id: 'periodic-keyboard-3d', installed: true, enabled: false, sleeping: true }],
+    },
+    config: {
+      language: 'zh-CN',
+      showDownloadableContent: false,
+      telemetryModule: 'auto',
+      telemetryQuotaMode: 'compact',
+      periodicModelPicker: 'standard',
+      effortSliderModule: 'auto',
+      effortMemory: 'on',
+      sidebarRestyle: true,
+      sidebarCompact: false,
+      projectPartitions: 'on',
+      omniModule: 'on',
+      linkTarget: 'builtin',
+      sidebarStudio: 'on',
+    },
+  };
+  const ctx = {
+    doc, win: sandbox, lang: 'zh-CN',
+    uiKit: sandbox.__agPrismDockUiKit,
+    bridges,
+    el: bridges.createEl(doc),
+    t: bridges.createTranslator(state, { doc, win: sandbox }),
+    state,
+    onSubtabChange: (s) => { state.activeSubtab = s; },
+    patchConfig: (p) => { Object.assign(state.config, p); return Promise.resolve({ ok: true }); },
+    callDock: async (action, payload) => { dockCalls.push({ action, payload }); return { ok: true }; },
+    toast: () => {},
+  };
+
+  const host = doc.createElement('div');
+  sandbox.__agPrismDockModules.workspace.render(host, ctx);
+
+  const bTel = host.querySelector('[data-testid="prism-ws-subtab-telemetry"]');
+  const bMod = host.querySelector('[data-testid="prism-ws-subtab-models"]');
+  const bSide = host.querySelector('[data-testid="prism-ws-subtab-sidebar"]');
+  assert.ok(bTel && bMod && bSide, 'Workspace must render 3 scenario subtabs');
+  assert.equal(host.querySelector('[data-ws-subtab="telemetry"]').hidden, false);
+  assert.equal(host.querySelector('[data-ws-subtab="models"]').hidden, true);
+  assert.equal(host.querySelector('[data-ws-subtab="sidebar"]').hidden, true);
+
+  host.querySelector('[data-prism-key="telemetryModule"]').querySelector('[data-value="off"]').click();
+  assert.equal(host.querySelector('[data-ws-subparams="telemetry"]').getAttribute('data-collapsed'), '1');
+
+  bMod.click();
+  assert.equal(host.querySelector('[data-ws-subtab="models"]').hidden, false);
+  const wakeBtn = host.querySelector('[data-prism-action="dlc-wake"]');
+  assert.ok(wakeBtn, 'Sleeping installed 3D DLC must expose Wake button even when showDownloadableContent=false');
+  wakeBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(dockCalls.some((c) => c.action === 'dlc-set-enabled' && c.payload.packId === 'periodic-keyboard-3d' && c.payload.enabled === true));
+
+  host.querySelector('[data-prism-key="effortSliderModule"]').querySelector('[data-value="off"]').click();
+  assert.equal(host.querySelector('[data-ws-subparams="effortSliderModule"]').getAttribute('data-collapsed'), '1');
+
+  bSide.click();
+  assert.equal(host.querySelector('[data-ws-subtab="sidebar"]').hidden, false);
+  host.querySelector('[data-prism-key="omniModule"]').querySelector('.prism-switch').click();
+  assert.equal(host.querySelector('[data-ws-subparams="omniModule"]').getAttribute('data-collapsed'), '1');
+
+  const items = sandbox.__agPrismDockModules.workspace.getSearchItems(ctx);
+  assert.ok(items.length >= 17);
+  for (const it of items) {
+    assert.ok(['telemetry', 'models', 'sidebar'].includes(it.subTab), `search item ${it.key} must specify valid subTab`);
+    assert.equal(it.subtab, it.subTab);
+    assert.equal(it.fieldId, it.key);
+  }
+});
+
+test('21. F2 Item 6: AI isolated draft + sanitizer + fetch-models race + key mask/eye/copy + Ctrl+S validate-and-save + Frecency rebound/degraded Undo + Clear Keys count', async () => {
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js',
+    'dock-i18n-latin.js',
+    'dock-bridges.js',
+    'dock-store.js',
+    'dock-ui-kit.js',
+    'dock-tab-ai-profiles.js',
+    'dock-tab-ai.js',
+  ]);
+  const bridges = sandbox.__agPrismDockBridges;
+  const profMod = sandbox.__agPrismDockAiProfiles;
+
+  assert.equal(profMod.stripZeroWidth(' \u200Bsk-test\uFEFF '), 'sk-test');
+  assert.equal(profMod.normalizeBaseUrl(' \u200Bapi.openai.com/v1 '), 'https://api.openai.com/v1');
+  assert.equal(profMod.normalizeBaseUrl('localhost:11434/v1'), 'http://localhost:11434/v1');
+  assert.equal(profMod.normalizeBaseUrl('127.0.0.1:8080'), 'http://127.0.0.1:8080');
+  assert.equal(profMod.maskApiKey('sk-1234567890abcdef9f2a'), 'sk-...9f2a');
+
+  const dockCalls = [];
+  const toasts = [];
+  const modals = [];
+  const dirtyGuards = new Map();
+  let copiedText = '';
+  sandbox.navigator = { clipboard: { writeText: async (s) => { copiedText = s; } } };
+
+  let profiles = [
+    { id: 'p1', name: 'Primary DeepSeek', protocol: 'openai-compat', baseUrl: 'https://api.deepseek.com/v1', apiKey: 'sk-...1111', hasApiKey: true, defaultModel: 'deepseek-chat', enabled: true, usedBy: ['thought', 'suggester', 'promptEnhancer'] },
+    { id: 'p2', name: 'Backup Gemini', protocol: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com', apiKey: 'AIz...2222', hasApiKey: true, defaultModel: 'gemini-2.5-flash', enabled: true, usedBy: [] },
+  ];
+  let bindings = {
+    thought: { mode: 'llm', profileId: 'p1', modelOverride: '' },
+    suggester: { enabled: true, profileId: 'p1', modelOverride: '' },
+    promptEnhancer: { enabled: true, profileId: 'p1', modelOverride: '' },
+  };
+  let validateShouldFail = true;
+  const fetchResolvers = [];
+
+  const state = { lang: 'zh-CN', config: { language: 'zh-CN', thoughtTranslate: 'ai' } };
+  const ctx = {
+    doc, win: sandbox, lang: 'zh-CN',
+    uiKit: sandbox.__agPrismDockUiKit,
+    bridges,
+    el: bridges.createEl(doc),
+    t: bridges.createTranslator(state, { doc, win: sandbox }),
+    state,
+    toast: (msg, opts) => toasts.push({ msg, opts }),
+    showHumanError: (err, o) => bridges.showHumanError(err, { ctx, ...o }),
+    disableModuleWithUndo: (o) => bridges.disableModuleWithUndo({ ctx, ...o }),
+    openModal: (cfg) => { modals.push(cfg); return { close() {} }; },
+    registerDirtyGuard: (tab, fn) => { dirtyGuards.set(tab, fn); return () => dirtyGuards.delete(tab); },
+    patchConfig: (p) => { Object.assign(state.config, p); return Promise.resolve({ ok: true }); },
+    refresh: () => {},
+    callDock: async (action, payload) => {
+      dockCalls.push({ action, payload });
+      if (action === 'host-bridge-probe') return { ok: true, probe: { entries: [{ id: 'showThinking', found: true, status: 'READY', checked: true }] } };
+      if (action === 'llm-state') return { ok: true, profiles, bindings };
+      if (action === 'llm-fetch-models') return new Promise((resolve) => { fetchResolvers.push(resolve); });
+      if (action === 'llm-validate-and-save') {
+        if (validateShouldFail) return { ok: false, humanError: { code: 'auth_invalid', what: '认证失败', why: 'API Key 无效', action: '请检查密钥', actionId: 'review-key' } };
+        const saved = { ...payload.profile, id: payload.profile.id || 'p3', hasApiKey: true, enabled: true };
+        profiles = [...profiles, saved];
+        return { ok: true, profile: saved, state: { profiles, bindings } };
+      }
+      if (action === 'llm-delete-profile') {
+        const rem = profiles.filter((p) => p.id !== payload.id);
+        profiles = rem;
+        if (rem.length > 0) {
+          bindings = {
+            thought: { mode: 'llm', profileId: rem[0].id, modelOverride: '' },
+            suggester: { enabled: true, profileId: rem[0].id, modelOverride: '' },
+            promptEnhancer: { enabled: true, profileId: rem[0].id, modelOverride: '' },
+          };
+          return { ok: true, deletedId: payload.id, undoToken: 'undo-rebound-1', fallbackSummary: { rebound: { thought: rem[0].id, suggester: rem[0].id, promptEnhancer: rem[0].id }, degraded: {} }, state: { profiles, bindings } };
+        }
+        bindings = {
+          thought: { mode: 'machine', profileId: '', modelOverride: '' },
+          suggester: { enabled: false, profileId: '', modelOverride: '', status: 'PAUSED_NEEDS_PROFILE' },
+          promptEnhancer: { enabled: false, profileId: '', modelOverride: '', status: 'PAUSED_NEEDS_PROFILE' },
+        };
+        return { ok: true, deletedId: payload.id, undoToken: 'undo-degrade-1', fallbackSummary: { rebound: {}, degraded: { thought: 'machine', suggester: 'PAUSED_NEEDS_PROFILE', promptEnhancer: 'PAUSED_NEEDS_PROFILE' } }, state: { profiles, bindings } };
+      }
+      if (action === 'llm-undo-delete') {
+        profiles = [{ id: 'p2', name: 'Backup Gemini', protocol: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com', apiKey: 'AIz...2222', hasApiKey: true, defaultModel: 'gemini-2.5-flash', enabled: true }];
+        bindings = {
+          thought: { mode: 'llm', profileId: 'p2', modelOverride: '' },
+          suggester: { enabled: true, profileId: 'p2', modelOverride: '' },
+          promptEnhancer: { enabled: true, profileId: 'p2', modelOverride: '' },
+        };
+        return { ok: true, restoredId: 'p2', state: { profiles, bindings } };
+      }
+      return { ok: true };
+    },
+  };
+
+  const host = doc.createElement('div');
+  sandbox.__agPrismDockModules.ai.render(host, ctx);
+  await new Promise((r) => setTimeout(r, 20));
+
+  host.querySelector('[data-dock-action="llm-add-profile"]').click();
+  const editor = host.querySelector('[data-testid="prism-ai-profile-editor"]');
+  assert.ok(editor, 'Inline draft editor must mount');
+  assert.equal(host.querySelector('[data-testid="prism-ai-unsaved-badge"]').hidden, true, 'Clean draft hides Unsaved badge');
+
+  const nameInp = editor.querySelector('[data-dock-field="name"]');
+  const urlInp = editor.querySelector('[data-dock-field="baseUrl"]');
+  const keyInp = editor.querySelector('[data-dock-field="apiKey"]');
+  const modelInp = editor.querySelector('[data-dock-field="defaultModel"]');
+
+  nameInp.value = ' \u200BMy OpenAI\uFEFF ';
+  nameInp.dispatchEvent({ type: 'blur' });
+  assert.equal(nameInp.value, 'My OpenAI');
+  urlInp.value = ' \u200Bapi.example.com/v1 ';
+  urlInp.dispatchEvent({ type: 'blur' });
+  assert.equal(urlInp.value, 'https://api.example.com/v1');
+  keyInp.value = 'sk-abcdef1234569f2a';
+  keyInp.dispatchEvent({ type: 'input' });
+  assert.equal(host.querySelector('[data-testid="prism-ai-unsaved-badge"]').hidden, false, 'Dirty draft must display Unsaved badge');
+  assert.equal(dirtyGuards.get('ai')?.(), true, 'registerDirtyGuard("ai") must report dirty=true');
+
+  assert.equal(editor.querySelector('[data-testid="prism-ai-key-mask"]').textContent, 'sk-...9f2a');
+  const eyeBtn = editor.querySelector('[data-dock-action="toggle-key-visibility"]');
+  eyeBtn.click();
+  assert.equal(keyInp.type, 'text');
+  eyeBtn.click();
+  assert.equal(keyInp.type, 'password');
+  editor.querySelector('[data-dock-action="copy-api-key"]').click();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(copiedText, 'sk-abcdef1234569f2a');
+
+  const fetchBtn = editor.querySelector('[data-dock-action="llm-fetch-models"]');
+  fetchBtn.click();
+  fetchBtn.click();
+  await Promise.resolve();
+  assert.equal(fetchResolvers.length, 1, 'In-flight double-click lock must block duplicate llm-fetch-models');
+  fetchResolvers[0]({ ok: true, models: ['gpt-4o-mini', 'o3-mini'] });
+  await new Promise((r) => setTimeout(r, 10));
+  const modelSel = editor.querySelector('[data-testid="prism-ai-model-select"]');
+  assert.ok(modelSel && modelSel.querySelectorAll('option').length === 2);
+  assert.equal(modelInp.value, 'gpt-4o-mini', 'Auto-selects first fetched model while keeping manual input editable');
+
+  editor.dispatchEvent({ type: 'keydown', key: 'Escape', code: 'Escape' });
+  assert.equal(modals.length, 1, 'Dirty Esc must open retention guard modal');
+  assert.equal(modals[0].actions.length, 3, 'Retention guard must expose Stay / Discard / Verify, Save & Leave');
+
+  editor.dispatchEvent({ type: 'keydown', key: 's', ctrlKey: true });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.ok(dockCalls.some((c) => c.action === 'llm-validate-and-save'));
+  assert.equal(nameInp.value, 'My OpenAI', 'Failed validation must NEVER clear draft');
+  assert.equal(editor.querySelector('[data-testid="prism-ai-editor-error"]')?.querySelector('.err-what')?.textContent, '认证失败');
+
+  validateShouldFail = false;
+  editor.querySelector('[data-dock-action="llm-validate-and-save"]').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(host.querySelector('[data-testid="prism-ai-profile-editor"]'), null, 'Successful save must close editor');
+  assert.equal(dirtyGuards.has('ai'), false, 'Successful save must unregister dirty guard');
+
+  host.querySelector('[data-dock-action="clear-all-api-keys"]').click();
+  const clearModal = modals.at(-1);
+  assert.ok(clearModal && clearModal.confirmText.includes('3'), 'Clear All API Keys confirm button must state exact profile count (3)');
+
+  const modalsBeforeDel = modals.length;
+  host.querySelector('[data-dock-action="llm-delete-profile"][data-profile-id="p1"]').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(modals.length, modalsBeforeDel, 'Deleting profile must NOT block with a modal');
+  const reboundToast = toasts.at(-1);
+  assert.ok(reboundToast.msg.includes('Backup Gemini'), 'Rebound toast must name the fallback profile');
+  assert.equal(reboundToast.opts.durationMs, 6000);
+
+  profiles = [profiles[0]];
+  host.querySelector('[data-dock-action="llm-delete-profile"][data-profile-id="p2"]').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.ok(host.querySelector('[data-testid="prism-ai-thought-fallback"]'), 'Thought must display free local fallback badge');
+  assert.ok(host.querySelector('[data-paused-feature="suggester"]')?.querySelector('[data-dock-action="choose-profile-cta"]'), 'Suggester must render paused Choose Account CTA');
+  assert.ok(host.querySelector('[data-paused-feature="promptEnhancer"]')?.querySelector('[data-dock-action="choose-profile-cta"]'), 'Prompt Enhancer must render paused Choose Account CTA');
+
+  const degToast = toasts.at(-1);
+  await degToast.opts.actions[0].onClick();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.ok(dockCalls.some((c) => c.action === 'llm-undo-delete' && c.payload.undoToken === 'undo-degrade-1'));
+  assert.equal(host.querySelector('[data-paused-feature="suggester"]'), null, 'Undo must clear paused state');
 });

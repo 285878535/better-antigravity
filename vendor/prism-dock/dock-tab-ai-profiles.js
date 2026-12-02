@@ -1,469 +1,208 @@
-// Obsidian Prism 右侧棱镜侧边栏 — AI 统一 LLM 配置中心与配置弹窗子模块
-(function (root, factory) {
-  'use strict';
-  var api = factory();
-  var g = root || (typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : {});
-  g.__agPrismDockAiProfiles = api;
-  if (typeof window !== 'undefined' && window && window !== g) window.__agPrismDockAiProfiles = api;
-  if (typeof module === 'object' && module.exports) module.exports = api;
-})(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this, function () {
-  'use strict';
+// Obsidian Prism Dock — AI LLM Profile Center (Isolated Draft, Sanitizer, Model Fetch, Key Mask, Validate & Save, Undo Delete/Disable)
+(function(root,factory){
+'use strict';
+const api=factory(),g=root||(typeof globalThis!=='undefined'?globalThis:typeof window!=='undefined'?window:{});
+g.__agPrismDockAiProfiles=api;
+if(typeof window!=='undefined'&&window&&window!==g)window.__agPrismDockAiProfiles=api;
+if(typeof module==='object'&&module.exports)module.exports=api;
+})(typeof globalThis!=='undefined'?globalThis:typeof window!=='undefined'?window:this,function(){
+'use strict';
+const PROTOS=['openai-compat','gemini','anthropic'],PLBL={'openai-compat':'OpenAI-Compat',gemini:'Gemini',anthropic:'Anthropic'};
+const FLBL={thought:'dock.ai.thoughtTranslator',suggester:'dock.ai.promptSuggester',promptEnhancer:'aiPromptEnhancer'};
+const ZW=/[\u200B-\u200D\uFEFF]/g,LH=/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+|\/|$)/i,Fn=(v)=>typeof v==='function',S=String;
+const stripZeroWidth=(r)=>S(r==null?'':r).replace(ZW,'').trim();
+const normalizeBaseUrl=(r)=>{const s=stripZeroWidth(r);return!s?'':/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)?s:(LH.test(s)?'http://':'https://')+s;};
+const maskApiKey=(r)=>{const s=stripZeroWidth(r);return!s?'':(s.includes('...')||s.includes('****'))?s:s.length<=8?s.slice(0,2)+'...'+s.slice(-2):s.slice(0,3)+'...'+s.slice(-4);};
+const bindSan=(ip,isU,fn)=>{
+  const ap=(v)=>{const n=isU?normalizeBaseUrl(v):stripZeroWidth(v);if(ip.value!==n)ip.value=n;fn?.(n);};
+  ip.addEventListener('blur',()=>ap(ip.value));
+  ip.addEventListener('paste',(e)=>{const p=e?.clipboardData?.getData?.('text');if(typeof p==='string'){e.preventDefault?.();ap(p);}else setTimeout(()=>ap(ip.value),0);});
+};
+const gDoc=(ct,c)=>c?.doc||ct?.ownerDocument||(typeof document!=='undefined'?document:null);
+const gBr=(c)=>c?.bridges||(typeof globalThis!=='undefined'?globalThis.__agPrismDockBridges:null)||null;
+const gKit=(c)=>c?.uiKit||(typeof globalThis!=='undefined'?globalThis.__agPrismDockUiKit:null)||null;
+const tr=(c,k,v)=>{if(Fn(c?.t))try{const r=c.t(k,v);if(typeof r==='string'&&r&&r!==k)return r;}catch{}return k;};
+const el=(d,t,cl,tx,at)=>{const n=d.createElement(t);if(cl)n.className=cl;if(tx!=null&&tx!=='')n.textContent=S(tx);if(at)for(const[k,v]of Object.entries(at))if(v!=null&&v!==false)n.setAttribute(k,v===true?'':S(v));return n;};
+const clr=(n)=>{if(!n)return;if(Fn(n.replaceChildren))n.replaceChildren();else while(n.firstChild)n.removeChild(n.firstChild);};
+const add=(p,ls)=>{for(const x of ls)if(x)p.appendChild(x);return p;};
+const callD=(c,a,p)=>Fn(c?.callDock)?Promise.resolve().then(()=>c.callDock(a,p||{})):Promise.resolve({ok:false,code:'bridge_offline'});
+const sErr=(c,e,o)=>Fn(c?.showHumanError)?c.showHumanError(e,o):(Fn(gBr(c)?.showHumanError)?gBr(c).showHumanError(e,{ctx:c,...o}):c?.toast?.(tr(c,'er.gen.w'),'error'));
+const putErr=(d,h,c,e,rty)=>{
+  clr(h);const kit=gKit(c),br=gBr(c);
+  if(Fn(kit?.createHumanErrorCard)){h.appendChild(kit.createHumanErrorCard(c,e,(id)=>id==='retry'&&Fn(rty)?rty():br?.runHumanErrorAction?.(id,{ctx:c,onRetry:rty})));return;}
+  const he=br?.formatClientHumanError?br.formatClientHumanError(e,c?.state||'en',d,c?.win):{what:tr(c,'er.gen.w'),why:'',action:''};
+  h.appendChild(add(el(d,'div','dock-human-error','',{role:'alert'}),[el(d,'div','err-what',he.what),he.why?el(d,'div','err-why',he.why):null,he.action?el(d,'div','err-action',he.action):null]));
+};
+const boundOf=(p,bs)=>{const o=[],s=new Set();if(Array.isArray(p?.usedBy))for(const k of p.usedBy)if(k&&!s.has(k)){s.add(k);o.push(k);}if(bs&&p?.id)for(const k of['thought','suggester','promptEnhancer'])if(bs[k]?.profileId===p.id&&!s.has(k)){s.add(k);o.push(k);}return o;};
+const fld=(d,lb,ct,ht)=>add(el(d,'label','dock-form-field'),[el(d,'span','dock-form-label',lb),ct,ht?el(d,'span','dock-form-hint',ht):null]);
 
-  var PROTOCOLS = ['openai-compat', 'gemini', 'anthropic'];
-  var PROTOCOL_LABELS = { 'openai-compat': 'OpenAI-Compat', gemini: 'Gemini', anthropic: 'Anthropic' };
-  var FEATURE_LABELS = {
-    thought: ['dock.ai.thoughtTranslator', 'Thought Translator'],
-    suggester: ['dock.ai.promptSuggester', 'Prompt Suggester'],
-    promptEnhancer: ['dock.ai.promptEnhancer', 'Prompt Enhancer'],
+function buildDraftEditor(d,c,ex0,opts={}){
+  const ex=ex0&&typeof ex0==='object'?ex0:null,isEd=Boolean(ex?.id);
+  const base={protocol:ex?.protocol||'openai-compat',name:ex?.name||'',baseUrl:ex?.baseUrl||'',apiKey:'',defaultModel:ex?.defaultModel||'',timeoutMs:+ex?.timeoutMs||15000,useProxy:ex?ex.useProxy!==false:true};
+  const dr={...base};let sav=0,fSeq=0,fBus=0,clsd=0,kVis=0,cpT=null;
+  const isDirty=()=>!clsd&&(dr.protocol!==base.protocol||stripZeroWidth(dr.name)!==base.name||normalizeBaseUrl(dr.baseUrl)!==base.baseUrl||stripZeroWidth(dr.apiKey)!==''||stripZeroWidth(dr.defaultModel)!==base.defaultModel||Number(dr.timeoutMs)!==base.timeoutMs||Boolean(dr.useProxy)!==Boolean(base.useProxy));
+  const uBadge=el(d,'span','micro-badge is-warn',tr(c,'inputUnsaved'),{'data-testid':'prism-ai-unsaved-badge',hidden:true});uBadge.hidden=true;
+  const syD=()=>{const x=isDirty();uBadge.hidden=!x;x?uBadge.removeAttribute('hidden'):uBadge.setAttribute('hidden','');};
+
+  const pSel=el(d,'select','prism-select dock-input','',{'data-dock-field':'protocol'});
+  for(const p of PROTOS){const o=el(d,'option','',PLBL[p]||p,{value:p});if(dr.protocol===p)o.selected=true;pSel.appendChild(o);}
+  pSel.value=dr.protocol;pSel.addEventListener('change',()=>{dr.protocol=pSel.value||'openai-compat';syD();});
+
+  const nIp=el(d,'input','dock-input','',{type:'text','data-dock-field':'name',placeholder:tr(c,'dock.ai.profileNamePh')});nIp.value=dr.name;
+  nIp.addEventListener('input',()=>{dr.name=nIp.value;syD();});bindSan(nIp,0,(v)=>{dr.name=v;syD();});
+
+  const uIp=el(d,'input','dock-input','',{type:'url','data-dock-field':'baseUrl',placeholder:'https://api.openai.com/v1'});uIp.value=dr.baseUrl;
+  uIp.addEventListener('input',()=>{dr.baseUrl=uIp.value;syD();});bindSan(uIp,1,(v)=>{dr.baseUrl=v;syD();});
+
+  const exMask=ex?.hasApiKey?maskApiKey(ex.apiKey||'****'):'',kHint=tr(c,'dock.ai.keepKeyPh');
+  const kIp=el(d,'input','dock-input','',{type:'password',autocomplete:'off','data-dock-field':'apiKey',placeholder:isEd?(exMask?`${exMask} - ${kHint}`:kHint):'sk-...'});
+  const kMask=el(d,'span','dock-badge-key dock-mono',exMask||tr(c,'dock.ai.noKey'),{'data-testid':'prism-ai-key-mask'});
+  const syK=()=>{const v=stripZeroWidth(kIp.value);kMask.textContent=v?maskApiKey(v):(exMask||tr(c,'dock.ai.noKey'));};
+  kIp.addEventListener('input',()=>{dr.apiKey=kIp.value;syK();syD();});bindSan(kIp,0,(v)=>{dr.apiKey=v;syK();syD();});
+
+  const eyeB=el(d,'button','dock-btn dock-btn-sm',tr(c,'aiShowKey'),{type:'button','data-dock-action':'toggle-key-visibility','aria-pressed':'false'});
+  eyeB.addEventListener('click',()=>{kVis=!kVis;kIp.type=kVis?'text':'password';kIp.setAttribute('type',kIp.type);eyeB.setAttribute('aria-pressed',kVis?'true':'false');eyeB.textContent=tr(c,kVis?'aiHideKey':'aiShowKey');});
+  const cpB=el(d,'button','dock-btn dock-btn-sm',tr(c,'aiCopyKey'),{type:'button','data-dock-action':'copy-api-key'});
+  cpB.addEventListener('click',async()=>{
+    const v=stripZeroWidth(kIp.value)||(ex?.apiKey||'');if(!v)return;
+    try{const cl=c?.win?.navigator?.clipboard||(typeof navigator!=='undefined'?navigator.clipboard:null);if(Fn(cl?.writeText))await cl.writeText(v);}catch{}
+    cpB.textContent='\u2713 '+tr(c,'aiCopied');cpB.classList?.add?.('is-copied');
+    if(cpT)clearTimeout(cpT);cpT=setTimeout(()=>{cpT=null;cpB.textContent=tr(c,'aiCopyKey');cpB.classList?.remove?.('is-copied');},1500);
+  });
+  const kRow=add(el(d,'div','dock-key-ergo'),[kIp,add(el(d,'div','dock-btn-row'),[kMask,eyeB,cpB])]);
+
+  const mIp=el(d,'input','dock-input','',{type:'text','data-dock-field':'defaultModel',placeholder:tr(c,'dock.ai.modelPh')});mIp.value=dr.defaultModel;
+  mIp.addEventListener('input',()=>{dr.defaultModel=mIp.value;syD();});bindSan(mIp,0,(v)=>{dr.defaultModel=v;syD();});
+  const fBtn=el(d,'button','dock-btn dock-btn-sm',tr(c,'aiFetchModels'),{type:'button','data-dock-action':'llm-fetch-models'});
+  const mBox=el(d,'div','dock-model-picker','',{'data-testid':'prism-ai-model-picker',hidden:true});mBox.hidden=true;
+  const errH=el(d,'div','dock-form-error','',{'data-testid':'prism-ai-editor-error'});
+  const tIp=el(d,'input','dock-input','',{type:'number',min:'1000',max:'120000',step:'500','data-dock-field':'timeoutMs'});tIp.value=S(dr.timeoutMs);
+  tIp.addEventListener('input',()=>{dr.timeoutMs=+tIp.value||15000;syD();});
+  const prxCb=el(d,'input','','',{type:'checkbox','data-dock-field':'useProxy'});prxCb.checked=dr.useProxy;
+  prxCb.addEventListener('change',()=>{dr.useProxy=Boolean(prxCb.checked);syD();});
+
+  const snap=()=>{
+    const nm=stripZeroWidth(nIp.value),ur=normalizeBaseUrl(uIp.value),md=stripZeroWidth(mIp.value),ky=stripZeroWidth(kIp.value);
+    nIp.value=dr.name=nm;uIp.value=dr.baseUrl=ur;mIp.value=dr.defaultModel=md;dr.apiKey=ky;
+    const o={protocol:pSel.value||'openai-compat',name:nm,baseUrl:ur,defaultModel:md,timeoutMs:+tIp.value||15000,useProxy:Boolean(prxCb.checked)};
+    if(isEd)o.id=ex.id;if(ky||!isEd)o.apiKey=ky;return o;
   };
+  const doFetch=async()=>{
+    if(fBus)return;const d0=snap(),sq=++fSeq;fBus=1;fBtn.disabled=true;fBtn.textContent=tr(c,'aiFetchingModels');clr(errH);
+    try{
+      const r=await callD(c,'llm-fetch-models',{...(isEd?{id:ex.id}:null),profile:d0,draft:d0});
+      if(clsd||sq!==fSeq)return;
+      if(!r||r.ok===false){putErr(d,errH,c,r||{code:'network_unreachable'},doFetch);sErr(c,r||{code:'network_unreachable'},{onRetry:doFetch});return;}
+      const ls=Array.isArray(r.models)?r.models.filter(Boolean):[];clr(mBox);mBox.hidden=false;mBox.removeAttribute('hidden');
+      if(!ls.length){mBox.appendChild(el(d,'span','dock-muted',tr(c,'aiModelsEmpty')));return;}
+      const fIp=el(d,'input','dock-input','',{type:'search','data-testid':'prism-ai-model-filter',placeholder:tr(c,'aiModelFilterPh')});
+      const sel=el(d,'select','prism-select dock-input','',{'data-testid':'prism-ai-model-select'});
+      const fill=(qs)=>{clr(sel);const q=S(qs||'').trim().toLowerCase(),hs=q?ls.filter((m)=>S(m).toLowerCase().includes(q)):ls;for(const m of hs){const o=el(d,'option','',S(m),{value:S(m),'data-model-option':S(m)});if(S(m)===dr.defaultModel)o.selected=true;sel.appendChild(o);}if(hs.length&&!dr.defaultModel){mIp.value=dr.defaultModel=hs[0];syD();}};
+      fIp.addEventListener('input',()=>fill(fIp.value));
+      sel.addEventListener('change',()=>{if(sel.value){mIp.value=dr.defaultModel=sel.value;syD();}});
+      fill('');add(mBox,[el(d,'span','dock-muted',tr(c,'aiModelsLoaded',{count:ls.length})),fIp,sel]);
+    }catch(e){if(!clsd&&sq===fSeq){putErr(d,errH,c,e||{code:'network_unreachable'},doFetch);sErr(c,e||{code:'network_unreachable'},{onRetry:doFetch});}}
+    finally{if(sq===fSeq){fBus=0;fBtn.disabled=false;fBtn.textContent=tr(c,'aiFetchModels');}}
+  };
+  fBtn.addEventListener('click',()=>{void doFetch();});
 
-  function getDoc(container, ctx) {
-    return (ctx && ctx.doc) || (container && container.ownerDocument) || (typeof document !== 'undefined' ? document : null);
+  const savB=el(d,'button','dock-btn dock-btn-primary',tr(c,'aiValidateSave'),{type:'button','data-dock-action':'llm-validate-and-save'});
+  const canB=el(d,'button','dock-btn',tr(c,'dock.common.cancel'),{type:'button','data-dock-action':'llm-cancel-editor'});
+  const unreg=Fn(c?.registerDirtyGuard)?c.registerDirtyGuard('ai',()=>isDirty()):()=>{};
+  const dropG=()=>{try{unreg?.();}catch{}};
+
+  const doSave=async()=>{
+    if(sav)return false;const d0=snap();clr(errH);
+    if(!d0.name){putErr(d,errH,c,{humanError:{code:'config_write_failed',what:tr(c,'dock.ai.errNameRequired'),why:'',action:''}});return false;}
+    if(!d0.baseUrl){putErr(d,errH,c,{humanError:{code:'invalid_url',what:tr(c,'dock.ai.errUrlRequired'),why:'',action:'',actionId:'review-url'}});return false;}
+    sav=1;savB.disabled=true;savB.textContent=tr(c,'aiValidating');
+    try{
+      const r=await callD(c,'llm-validate-and-save',{profile:d0});
+      if(!r||r.ok===false){putErr(d,errH,c,r||{code:'network_unreachable'},doSave);return false;}
+      clsd=1;dropG();if(cpT){clearTimeout(cpT);cpT=null;}
+      const cr=Fn(opts.onSaved)?await Promise.resolve(opts.onSaved(r,r.profile)).catch(()=>null):null;
+      opts.onClose?.();if(!cr?.toastHandled)c?.toast?.(tr(c,'dock.ai.profileSaved'),'ok');return true;
+    }catch(e){putErr(d,errH,c,e||{code:'network_unreachable'},doSave);return false;}
+    finally{sav=0;if(!clsd){savB.disabled=false;savB.textContent=tr(c,'aiValidateSave');}}
+  };
+  const askClose=()=>{
+    if(!isDirty()){clsd=1;dropG();opts.onClose?.();return;}
+    if(Fn(c?.openModal))c.openModal({title:tr(c,'dirtyLeaveTitle'),body:tr(c,'dirtyLeaveDesc'),actions:[{label:tr(c,'dirtyLeaveStay'),onClick:(cl)=>cl?.()},{label:tr(c,'dirtyLeaveDiscard'),danger:true,onClick:(cl)=>{clsd=1;dropG();cl?.();opts.onClose?.();}},{label:tr(c,'aiSaveAndLeave'),primary:true,onClick:async(cl)=>{const ok=await doSave();if(ok)cl?.();return ok;}}]});
+    else{clsd=1;dropG();opts.onClose?.();}
+  };
+  savB.addEventListener('click',()=>{void doSave();});canB.addEventListener('click',askClose);
+
+  const form=el(d,'div','dock-form dock-profile-editor','',{'data-testid':'prism-ai-profile-editor'});
+  form.addEventListener('keydown',(e)=>{
+    if(!e)return;
+    if((e.ctrlKey||e.metaKey)&&S(e.key||'').toLowerCase()==='s'){e.preventDefault?.();e.stopPropagation?.();void doSave();}
+    else if(e.key==='Escape'||e.code==='Escape'){e.preventDefault?.();e.stopPropagation?.();askClose();}
+  });
+  add(form,[
+    add(el(d,'div','dock-unsaved-bar'),[el(d,'strong','',tr(c,isEd?'dock.ai.editProfile':'dock.ai.addProfileModal')),uBadge]),
+    fld(d,tr(c,'dock.ai.protocol'),pSel),fld(d,tr(c,'dock.ai.profileName'),nIp),fld(d,tr(c,'dock.ai.baseUrl'),uIp),
+    fld(d,tr(c,'dock.ai.apiKey'),kRow,isEd?tr(c,'dock.ai.leaveBlankKeep'):''),
+    fld(d,tr(c,'dock.ai.defaultModel'),add(el(d,'div','dock-model-row'),[add(el(d,'div','dock-inline-group'),[mIp,fBtn]),mBox])),
+    fld(d,tr(c,'dock.ai.timeoutMs'),tIp),
+    add(el(d,'label','dock-check-row'),[prxCb,el(d,'span','',tr(c,'dock.ai.useProxy'))]),
+    errH,opts.hideFooter?null:add(el(d,'div','dock-modal-actions'),[canB,savB]),
+  ]);
+  return{el:form,isDirty,save:doSave,requestClose:askClose,dispose:()=>{clsd=1;dropG();if(cpT){clearTimeout(cpT);cpT=null;}}};
+}
+
+function openProfileModal(c,ex,onSaved,extra){
+  const d=gDoc(extra?.container,c);if(!d)return null;let h=null;
+  const ed=buildDraftEditor(d,c,ex,{hideFooter:true,onSaved,onClose:()=>{try{h?.close?.();}catch{}}});
+  if(Fn(c?.openModal)){
+    h=c.openModal({title:tr(c,ex?.id?'dock.ai.editProfile':'dock.ai.addProfileModal'),content:ed.el,body:ed.el,actions:[{label:tr(c,'dock.common.cancel'),onClick:(cl)=>{if(ed.isDirty())ed.requestClose();else{ed.dispose();cl?.();}}},{label:tr(c,'aiValidateSave'),primary:true,onClick:async(cl)=>{const ok=await ed.save();if(ok)cl?.();return ok;}}],onClose:()=>ed.dispose()});
+    return h;
   }
+  (extra?.container||d.body)?.appendChild?.(ed.el);return{close:()=>{ed.dispose();ed.el.remove?.();}};
+}
 
-  function tr(ctx, key, fallback) {
-    if (ctx && typeof ctx.t === 'function') {
-      try {
-        var v = ctx.t(key, fallback);
-        if (typeof v === 'string' && v && v !== key) return v;
-      } catch (_e) {}
-    }
-    return fallback;
-  }
+function renderProfilesGroup(ct,c,llmSt,opts){
+  if(!ct)return;const d=gDoc(ct,c);if(!d)return;
+  if(Fn(ct.__agAiEditorDispose)){try{ct.__agAiEditorDispose();}catch{}ct.__agAiEditorDispose=null;}
+  const o=opts&&typeof opts==='object'?opts:{},st=llmSt&&typeof llmSt==='object'?llmSt:{profiles:[],bindings:{}};
+  const ps=Array.isArray(st.profiles)?st.profiles:[],bs=st.bindings||{},stale=Fn(o.isStale)?o.isStale:()=>false;
+  const onSv=(r)=>Fn(o.onStateChange)?o.onStateChange(r?.state||r,{action:'save',res:r}):(r?.state&&renderProfilesGroup(ct,c,r.state,o));
 
-  function el(doc, tag, cls, text, attrs) {
-    var node = doc.createElement(tag);
-    if (cls) node.className = cls;
-    if (text !== undefined && text !== null && text !== '') node.textContent = String(text);
-    if (attrs) {
-      var keys = Object.keys(attrs);
-      for (var i = 0; i < keys.length; i += 1) {
-        var v = attrs[keys[i]];
-        if (v !== undefined && v !== null) node.setAttribute(keys[i], String(v));
-      }
-    }
-    return node;
-  }
+  clr(ct);
+  const edH=el(d,'div','dock-profile-editor-host','',{'data-testid':'prism-ai-editor-host'});
+  const openEd=(p,ov)=>{if(Fn(ct.__agAiEditorDispose))try{ct.__agAiEditorDispose();}catch{}clr(edH);const ed=buildDraftEditor(d,c,p,{onSaved:ov||onSv,onClose:()=>{clr(edH);ct.__agAiEditorDispose=null;}});ct.__agAiEditorDispose=ed.dispose;edH.appendChild(ed.el);try{ed.el.scrollIntoView?.({behavior:'smooth',block:'nearest'});}catch{}return ed;};
+  ct.__agOpenInlineEditor=openEd;
 
-  function clearNode(node) {
-    if (!node) return;
-    if (typeof node.replaceChildren === 'function') node.replaceChildren();
-    else while (node.firstChild) node.removeChild(node.firstChild);
-  }
+  const addB=el(d,'button','dock-btn dock-btn-primary',tr(c,'dock.ai.addProfile'),{type:'button','data-dock-action':'llm-add-profile'});
+  addB.addEventListener('click',()=>openEd(null));
+  ct.appendChild(add(el(d,'div','dock-card-head'),[el(d,'h3','dock-card-title',tr(c,'dock.ai.profilesTitle')),addB]));
+  const body=el(d,'div','dock-card-body');body.appendChild(edH);
+  const ls=el(d,'div','profile-list');
+  if(!ps.length){ls.appendChild(el(d,'p','dock-muted',tr(c,'dock.ai.noProfiles')));body.appendChild(ls);ct.appendChild(body);return;}
 
-  function appendAll(parent, children) {
-    for (var i = 0; i < children.length; i += 1) {
-      if (children[i]) parent.appendChild(children[i]);
-    }
-    return parent;
-  }
-
-  function getCfg(ctx) {
-    if (!ctx) return {};
-    if (typeof ctx.getConfig === 'function') {
-      try { var c = ctx.getConfig(); if (c && typeof c === 'object') return c; } catch (_e) {}
-    }
-    return (ctx.state && (ctx.state.cfg || ctx.state.config)) || ctx.cfg || ctx.config || {};
-  }
-
-  function setCfg(ctx, key, value) {
-    try { getCfg(ctx)[key] = value; } catch (_e) {}
-    if (ctx && typeof ctx.setSetting === 'function') return Promise.resolve(ctx.setSetting(key, value));
-    if (ctx && typeof ctx.updateSetting === 'function') return Promise.resolve(ctx.updateSetting(key, value));
-    if (ctx && typeof ctx.saveSetting === 'function') return Promise.resolve(ctx.saveSetting(key, value));
-    if (ctx && typeof ctx.patchConfig === 'function') {
-      var p = {}; p[key] = value;
-      return Promise.resolve(ctx.patchConfig(p));
-    }
-    try {
-      var g = typeof window !== 'undefined' ? window : globalThis;
-      if (g && typeof g.__agPrismSetting === 'function') g.__agPrismSetting(JSON.stringify({ key: key, value: value }));
-    } catch (_e2) {}
-    return Promise.resolve({ ok: true });
-  }
-
-  function invokeDock(ctx, action, payload) {
-    if (ctx && typeof ctx.callDock === 'function') {
-      return Promise.resolve().then(function () { return ctx.callDock(action, payload || {}); });
-    }
-    try {
-      var g = typeof window !== 'undefined' ? window : globalThis;
-      if (g && g.__agPrismDockBridge && typeof g.__agPrismDockBridge.call === 'function') {
-        return Promise.resolve(g.__agPrismDockBridge.call(action, payload || {}));
-      }
-    } catch (_e) {}
-    return Promise.resolve({ ok: false, error: 'dock_bridge_unavailable' });
-  }
-
-  function notify(ctx, msg, tone) {
-    if (!msg) return;
-    if (ctx && typeof ctx.toast === 'function') ctx.toast(msg, tone || 'info');
-    else if (ctx && typeof ctx.showToast === 'function') ctx.showToast(msg, tone || 'info');
-  }
-
-  function makeFormField(doc, labelText, controlEl, hintText) {
-    var row = el(doc, 'label', 'dock-form-field');
-    row.appendChild(el(doc, 'span', 'dock-form-label', labelText));
-    row.appendChild(controlEl);
-    if (hintText) row.appendChild(el(doc, 'span', 'dock-form-hint', hintText));
-    return row;
-  }
-
-  function featureDisplayName(ctx, key) {
-    var pair = FEATURE_LABELS[key];
-    return pair ? tr(ctx, pair[0], pair[1]) : key;
-  }
-
-  function getBoundFeatures(profile, bindings) {
-    var list = [], seen = {};
-    if (profile && Array.isArray(profile.usedBy)) {
-      profile.usedBy.forEach(function (k) { if (k && !seen[k]) { seen[k] = true; list.push(k); } });
-    }
-    if (bindings && typeof bindings === 'object' && profile && profile.id) {
-      ['thought', 'suggester', 'promptEnhancer'].forEach(function (k) {
-        if (bindings[k] && bindings[k].profileId === profile.id && !seen[k]) { seen[k] = true; list.push(k); }
-      });
-    }
-    return list;
-  }
-
-  function openDockModal(doc, container, ctx, opts) {
-    var actions = opts.actions || [];
-    if (ctx && typeof ctx.openModal === 'function') {
-      var handle = null, confirmedByAction = false, primaryAct = null, cancelAct = null;
-      for (var i = 0; i < actions.length; i += 1) {
-        if (actions[i].primary || actions[i].danger) primaryAct = actions[i];
-        else if (!cancelAct) cancelAct = actions[i];
-      }
-      var closeProxy = function () {
-        if (typeof handle === 'function') handle();
-        else if (handle && typeof handle.close === 'function') handle.close();
-        else if (typeof ctx.closeModal === 'function') ctx.closeModal();
-      };
-      var wrapped = actions.map(function (a) {
-        return {
-          label: a.label,
-          tone: a.tone || (a.danger ? 'danger' : a.primary ? 'primary' : 'secondary'),
-          primary: Boolean(a.primary),
-          danger: Boolean(a.danger),
-          onClick: function (sc) {
-            if (a === primaryAct) confirmedByAction = true;
-            var reset = function () { confirmedByAction = false; };
-            var res;
-            try {
-              res = typeof a.onClick === 'function' ? a.onClick(sc || closeProxy) : (sc || closeProxy)();
-            } catch (err) {
-              if (a === primaryAct) reset();
-              throw err;
-            }
-            if (a === primaryAct) Promise.resolve(res).then(reset, reset);
-            return res;
-          },
-        };
-      });
-      handle = ctx.openModal({
-        title: opts.title || '', body: opts.body, content: opts.body, actions: wrapped,
-        confirmText: primaryAct ? primaryAct.label : undefined,
-        cancelText: cancelAct ? cancelAct.label : undefined,
-        danger: Boolean(primaryAct && primaryAct.danger),
-        onConfirm: function () {
-          if (!confirmedByAction && primaryAct && typeof primaryAct.onClick === 'function') {
-            return primaryAct.onClick(closeProxy);
-          }
-          return true;
-        },
-        onCancel: opts.onClose, onClose: opts.onClose,
-      });
-      return handle;
-    }
-    // 兜底轻量 Modal（无宿主 openModal 时自渲染，便于隔离测试与独立挂载）
-    var backdrop = el(doc, 'div', 'dock-modal-backdrop', '', { role: 'dialog', 'aria-modal': 'true' });
-    var dialog = el(doc, 'div', 'dock-modal');
-    var head = el(doc, 'div', 'dock-modal-head');
-    head.appendChild(el(doc, 'h4', 'dock-modal-title', opts.title || ''));
-    var closeBtn = el(doc, 'button', 'dock-btn dock-btn-ghost', 'x', { type: 'button', 'aria-label': 'Close' });
-    var closed = false;
-    function close() {
-      if (closed) return;
-      closed = true;
-      if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
-      if (typeof opts.onClose === 'function') opts.onClose();
-    }
-    closeBtn.addEventListener('click', close);
-    head.appendChild(closeBtn);
-    var bodyWrap = el(doc, 'div', 'dock-modal-body');
-    if (opts.body) bodyWrap.appendChild(opts.body);
-    var foot = el(doc, 'div', 'dock-modal-actions');
-    actions.forEach(function (a) {
-      var btn = el(doc, 'button', 'dock-btn' + (a.danger ? ' dock-btn-danger' : a.primary ? ' dock-btn-primary' : ''), a.label, { type: 'button' });
-      btn.addEventListener('click', function () { if (typeof a.onClick === 'function') a.onClick(close); else close(); });
-      foot.appendChild(btn);
-    });
-    appendAll(dialog, [head, bodyWrap, foot]);
-    backdrop.appendChild(dialog);
-    var host = container || doc.body || doc.documentElement;
-    if (host) host.appendChild(backdrop);
-    return { close: close };
-  }
-
-  function openProfileModal(ctx, existingProfile, onSaved, extraOpts) {
-    var modalContainer = extraOpts && extraOpts.container ? extraOpts.container : null;
-    var doc = getDoc(modalContainer, ctx);
-    if (!doc) return null;
-
-    var existing = existingProfile && typeof existingProfile === 'object' ? existingProfile : null;
-    var isEdit = Boolean(existing && existing.id);
-    var form = el(doc, 'div', 'dock-form');
-
-    var protoSel = el(doc, 'select', 'dock-input', '', { 'data-dock-field': 'protocol' });
-    PROTOCOLS.forEach(function (p) {
-      var o = el(doc, 'option', '', PROTOCOL_LABELS[p] || p, { value: p });
-      if ((existing && existing.protocol ? existing.protocol : 'openai-compat') === p) o.selected = true;
-      protoSel.appendChild(o);
-    });
-
-    var nameInp = el(doc, 'input', 'dock-input', '', {
-      type: 'text', 'data-dock-field': 'name', placeholder: tr(ctx, 'dock.ai.profileNamePh', 'e.g. DeepSeek / Gemini Flash'),
-    });
-    nameInp.value = existing && existing.name ? existing.name : '';
-
-    var urlInp = el(doc, 'input', 'dock-input', '', {
-      type: 'url', 'data-dock-field': 'baseUrl', placeholder: 'https://api.openai.com/v1',
-    });
-    urlInp.value = existing && existing.baseUrl ? existing.baseUrl : '';
-
-    var keepKeyHint = tr(ctx, 'dock.ai.keepKeyPh', 'Leave blank to keep existing key');
-    var keyInp = el(doc, 'input', 'dock-input', '', {
-      type: 'password', autocomplete: 'off', 'data-dock-field': 'apiKey',
-      placeholder: isEdit ? (existing.hasApiKey && existing.apiKey ? existing.apiKey + ' - ' + keepKeyHint : keepKeyHint) : 'sk-...',
-    });
-
-    var modelInp = el(doc, 'input', 'dock-input', '', {
-      type: 'text', 'data-dock-field': 'defaultModel', placeholder: tr(ctx, 'dock.ai.modelPh', 'e.g. gpt-4o-mini'),
-    });
-    modelInp.value = existing && existing.defaultModel ? existing.defaultModel : '';
-
-    var timeoutInp = el(doc, 'input', 'dock-input', '', {
-      type: 'number', min: '1000', max: '120000', step: '500', 'data-dock-field': 'timeoutMs',
-    });
-    timeoutInp.value = String((existing && existing.timeoutMs) || 15000);
-
-    var proxyWrap = el(doc, 'label', 'dock-check-row');
-    var proxyCb = el(doc, 'input', '', '', { type: 'checkbox', 'data-dock-field': 'useProxy' });
-    proxyCb.checked = existing ? existing.useProxy !== false : true;
-    appendAll(proxyWrap, [proxyCb, el(doc, 'span', '', tr(ctx, 'dock.ai.useProxy', 'Use system/configured proxy'))]);
-
-    var errMsg = el(doc, 'div', 'dock-form-error');
-    appendAll(form, [
-      makeFormField(doc, tr(ctx, 'dock.ai.protocol', 'Protocol'), protoSel),
-      makeFormField(doc, tr(ctx, 'dock.ai.profileName', 'Profile Name'), nameInp),
-      makeFormField(doc, tr(ctx, 'dock.ai.baseUrl', 'Base URL'), urlInp),
-      makeFormField(doc, tr(ctx, 'dock.ai.apiKey', 'API Key'), keyInp, isEdit ? tr(ctx, 'dock.ai.leaveBlankKeep', 'Leave blank to keep current API key') : ''),
-      makeFormField(doc, tr(ctx, 'dock.ai.defaultModel', 'Default Model'), modelInp),
-      makeFormField(doc, tr(ctx, 'dock.ai.timeoutMs', 'Timeout (ms)'), timeoutInp),
-      proxyWrap,
-      errMsg,
+  for(const p of ps){
+    const dis=p.enabled===false,card=el(d,'div','dock-profile-item'+(dis?' is-disabled':''),'',{'data-profile-id':p.id,'data-profile-enabled':dis?'0':'1'});
+    const edB=el(d,'button','dock-btn dock-btn-sm',tr(c,'dock.common.edit'),{type:'button','data-dock-action':'llm-edit-profile','data-profile-id':p.id});
+    const tgB=el(d,'button','dock-btn dock-btn-sm',tr(c,dis?'aiEnableProfile':'aiDisableProfile'),{type:'button','data-dock-action':'llm-toggle-profile','data-profile-id':p.id});
+    const dlB=el(d,'button','dock-btn dock-btn-sm dock-btn-danger',tr(c,'dock.common.delete'),{type:'button','data-dock-action':'llm-delete-profile','data-profile-id':p.id});
+    edB.addEventListener('click',()=>openEd(p));
+    const runMut=(btn,act,pay,op)=>async()=>{
+      if(btn.disabled)return;btn.disabled=true;
+      try{const r=await callD(c,act,pay);if(stale())return;if(!r||r.ok===false){btn.disabled=false;sErr(c,r||{code:'config_write_failed'});return;}if(Fn(o.onProfileMutated))o.onProfileMutated(op,p,r);else o.onStateChange?.(r.state||r,{action:op,res:r});}
+      catch(e){if(!stale()){btn.disabled=false;sErr(c,e||{code:'bridge_offline'});}}
+    };
+    tgB.addEventListener('click',runMut(tgB,'llm-set-profile-enabled',{id:p.id,enabled:dis},dis?'enable':'disable'));
+    dlB.addEventListener('click',runMut(dlB,'llm-delete-profile',{id:p.id},'delete'));
+    const uRow=el(d,'div','dock-profile-badges');
+    for(const fk of boundOf(p,bs))uRow.appendChild(el(d,'span','dock-badge dock-badge-active',tr(c,FLBL[fk]||fk)));
+    add(card,[
+      add(el(d,'div','dock-profile-head'),[add(el(d,'div','dock-profile-title'),[el(d,'strong','',p.name||p.id),el(d,'span','dock-badge',PLBL[p.protocol]||p.protocol||'openai-compat'),dis?el(d,'span','dock-badge is-muted',tr(c,'aiDisabledBadge')):null]),add(el(d,'div','dock-profile-actions'),[edB,tgB,dlB])]),
+      add(el(d,'div','dock-profile-meta'),[el(d,'span','dock-mono',p.baseUrl||'-'),p.defaultModel?el(d,'span','dock-badge-subtle',p.defaultModel):null,el(d,'span','dock-badge-key',p.hasApiKey?maskApiKey(p.apiKey||'****'):tr(c,'dock.ai.noKey'))]),
+      uRow.children?.length?uRow:null,
     ]);
-
-    return openDockModal(doc, modalContainer, ctx, {
-      title: isEdit ? tr(ctx, 'dock.ai.editProfile', 'Edit LLM Profile') : tr(ctx, 'dock.ai.addProfileModal', 'Add LLM Profile'),
-      body: form,
-      actions: [
-        { label: tr(ctx, 'dock.common.cancel', 'Cancel'), onClick: function (close) { close(); } },
-        {
-          label: tr(ctx, 'dock.common.save', 'Save'),
-          primary: true,
-          onClick: function (close) {
-            var nameVal = String(nameInp.value || '').trim();
-            var urlVal = String(urlInp.value || '').trim();
-            if (!nameVal) { errMsg.textContent = tr(ctx, 'dock.ai.errNameRequired', 'Profile name is required'); return false; }
-            if (!urlVal) { errMsg.textContent = tr(ctx, 'dock.ai.errUrlRequired', 'Base URL is required'); return false; }
-            var draft = {
-              protocol: protoSel.value || 'openai-compat',
-              name: nameVal,
-              baseUrl: urlVal,
-              defaultModel: String(modelInp.value || '').trim(),
-              timeoutMs: Number(timeoutInp.value) || 15000,
-              useProxy: Boolean(proxyCb.checked),
-            };
-            if (isEdit) draft.id = existing.id;
-            // 编辑态下留空密钥不覆盖已有密钥，仅新增或输入新密钥时下发
-            var rawKey = String(keyInp.value || '').trim();
-            if (rawKey || !isEdit) draft.apiKey = rawKey;
-            errMsg.textContent = '';
-            return invokeDock(ctx, 'llm-save-profile', { profile: draft }).then(function (res) {
-              if (!res || !res.ok) {
-                errMsg.textContent = (res && res.error) || tr(ctx, 'dock.ai.saveFailed', 'Failed to save profile');
-                return false;
-              }
-              var finish = function (cbRes) {
-                close();
-                if (!cbRes || !cbRes.toastHandled) notify(ctx, tr(ctx, 'dock.ai.profileSaved', 'Profile saved'), 'ok');
-                return true;
-              };
-              if (typeof onSaved === 'function') return Promise.resolve(onSaved(res, res.profile)).then(finish, function () { return finish(); });
-              return finish();
-            }).catch(function (err) {
-              errMsg.textContent = (err && err.message) || tr(ctx, 'dock.ai.saveFailed', 'Failed to save profile');
-              return false;
-            });
-          },
-        },
-      ],
-    });
+    ls.appendChild(card);
   }
+  body.appendChild(ls);ct.appendChild(body);
+}
 
-  function openDeleteProfileModal(doc, modalContainer, ctx, profile, llmState, opts) {
-    var bound = getBoundFeatures(profile, llmState && llmState.bindings);
-    var body = el(doc, 'div', 'dock-modal-stack');
-    if (bound.length > 0) {
-      body.appendChild(el(doc, 'p', '', tr(ctx, 'dock.ai.deleteBoundWarn', 'This profile is currently used by the following features. Deleting it will safely pause them:')));
-      var ul = el(doc, 'ul', 'dock-affected-list');
-      bound.forEach(function (k) { ul.appendChild(el(doc, 'li', '', featureDisplayName(ctx, k))); });
-      body.appendChild(ul);
-    } else {
-      body.appendChild(el(doc, 'p', '', tr(ctx, 'dock.ai.deleteConfirm', 'Delete this LLM profile? This action cannot be undone.')));
-    }
-    body.appendChild(el(doc, 'div', 'dock-muted', (profile.name || profile.id || '') + (profile.baseUrl ? ' (' + profile.baseUrl + ')' : '')));
-    var errMsg = el(doc, 'div', 'dock-form-error');
-    body.appendChild(errMsg);
-
-    return openDockModal(doc, modalContainer, ctx, {
-      title: tr(ctx, 'dock.ai.deleteProfileTitle', 'Delete LLM Profile'),
-      body: body,
-      actions: [
-        { label: tr(ctx, 'dock.common.cancel', 'Cancel'), onClick: function (close) { close(); } },
-        {
-          label: bound.length > 0 ? tr(ctx, 'dock.ai.pauseAndDelete', 'Pause Features & Delete') : tr(ctx, 'dock.common.delete', 'Delete'),
-          danger: true,
-          onClick: function (close) {
-            errMsg.textContent = '';
-            return invokeDock(ctx, 'llm-delete-profile', { id: profile.id }).then(function (res) {
-              if (res && res.ok) {
-                if (Array.isArray(res.pausedBindings) && res.pausedBindings.indexOf('thought') >= 0) setCfg(ctx, 'thoughtTranslate', 'off');
-                close();
-                if (opts && typeof opts.onStateChange === 'function') opts.onStateChange(res.state, { action: 'delete', res: res });
-                notify(ctx, tr(ctx, 'dock.ai.profileDeleted', 'Profile deleted'), 'ok');
-                return true;
-              }
-              var msg = (res && res.error) || tr(ctx, 'dock.ai.deleteFailed', 'Delete failed');
-              errMsg.textContent = msg;
-              notify(ctx, msg, 'error');
-              return false;
-            }).catch(function (err) {
-              var msg = (err && err.message) || tr(ctx, 'dock.ai.deleteFailed', 'Delete failed');
-              errMsg.textContent = msg;
-              notify(ctx, msg, 'error');
-              return false;
-            });
-          },
-        },
-      ],
-    });
-  }
-
-  function renderProfilesGroup(container, ctx, llmState, opts) {
-    if (!container) return;
-    var doc = getDoc(container, ctx);
-    if (!doc) return;
-
-    var cfgOpts = opts && typeof opts === 'object' ? opts : {};
-    var state = llmState && typeof llmState === 'object' ? llmState : { profiles: [], bindings: {} };
-    var profiles = Array.isArray(state.profiles) ? state.profiles : [];
-    var bindings = state.bindings && typeof state.bindings === 'object' ? state.bindings : {};
-    var isStale = typeof cfgOpts.isStale === 'function' ? cfgOpts.isStale : function () { return false; };
-    var testStatusById = cfgOpts.testStatusById || container.__agDockTestStatus || (container.__agDockTestStatus = {});
-    var modalContainer = cfgOpts.modalContainer || container;
-
-    function handleSaved(res) {
-      if (typeof cfgOpts.onStateChange === 'function') return cfgOpts.onStateChange(res && res.state, { action: 'save', res: res });
-      if (res && res.state) renderProfilesGroup(container, ctx, res.state, cfgOpts);
-      return null;
-    }
-
-    clearNode(container);
-    var head = el(doc, 'div', 'dock-card-head');
-    head.appendChild(el(doc, 'h3', 'dock-card-title', tr(ctx, 'dock.ai.profilesTitle', 'Unified LLM Profile Center')));
-    var addBtn = el(doc, 'button', 'dock-btn dock-btn-primary', tr(ctx, 'dock.ai.addProfile', '+ Add Profile'), {
-      type: 'button', 'data-dock-action': 'llm-add-profile',
-    });
-    addBtn.addEventListener('click', function () { openProfileModal(ctx, null, handleSaved, { container: modalContainer }); });
-    head.appendChild(addBtn);
-    container.appendChild(head);
-
-    var body = el(doc, 'div', 'dock-card-body');
-    var listEl = el(doc, 'div', 'profile-list');
-    if (!profiles.length) {
-      listEl.appendChild(el(doc, 'p', 'dock-muted', tr(ctx, 'dock.ai.noProfiles', 'No LLM profiles configured yet. Add one to enable AI translation or prompt suggestions.')));
-      body.appendChild(listEl);
-      container.appendChild(body);
-      return;
-    }
-
-    profiles.forEach(function (p) {
-      var card = el(doc, 'div', 'dock-profile-item', '', { 'data-profile-id': p.id });
-      var top = el(doc, 'div', 'dock-profile-head');
-      var titleBox = el(doc, 'div', 'dock-profile-title');
-      titleBox.appendChild(el(doc, 'strong', '', p.name || p.id));
-      titleBox.appendChild(el(doc, 'span', 'dock-badge', PROTOCOL_LABELS[p.protocol] || p.protocol || 'openai-compat'));
-
-      var acts = el(doc, 'div', 'dock-profile-actions');
-      var testBtn = el(doc, 'button', 'dock-btn dock-btn-sm', tr(ctx, 'dock.ai.test', 'Test'), { type: 'button', 'data-dock-action': 'llm-test-profile', 'data-profile-id': p.id });
-      var editBtn = el(doc, 'button', 'dock-btn dock-btn-sm', tr(ctx, 'dock.common.edit', 'Edit'), { type: 'button', 'data-dock-action': 'llm-edit-profile', 'data-profile-id': p.id });
-      var delBtn = el(doc, 'button', 'dock-btn dock-btn-sm dock-btn-danger', tr(ctx, 'dock.common.delete', 'Delete'), { type: 'button', 'data-dock-action': 'llm-delete-profile', 'data-profile-id': p.id });
-      appendAll(acts, [testBtn, editBtn, delBtn]);
-      appendAll(top, [titleBox, acts]);
-
-      var meta = el(doc, 'div', 'dock-profile-meta');
-      meta.appendChild(el(doc, 'span', 'dock-mono', p.baseUrl || '-'));
-      if (p.defaultModel) meta.appendChild(el(doc, 'span', 'dock-badge-subtle', p.defaultModel));
-      meta.appendChild(el(doc, 'span', 'dock-badge-key', p.hasApiKey ? (p.apiKey || '****') : tr(ctx, 'dock.ai.noKey', 'No Key')));
-
-      var usageRow = el(doc, 'div', 'dock-profile-badges');
-      getBoundFeatures(p, bindings).forEach(function (fk) {
-        usageRow.appendChild(el(doc, 'span', 'dock-badge dock-badge-active', featureDisplayName(ctx, fk)));
-      });
-
-      var testInline = el(doc, 'div', 'dock-inline-status', '', { 'data-profile-test-status': p.id });
-      if (testStatusById[p.id]) {
-        testInline.textContent = testStatusById[p.id].text;
-        testInline.className = 'dock-inline-status ' + (testStatusById[p.id].ok ? 'is-ok' : 'is-err');
-      }
-
-      testBtn.addEventListener('click', function () {
-        testBtn.disabled = true;
-        testInline.className = 'dock-inline-status';
-        testInline.textContent = tr(ctx, 'dock.ai.testing', 'Testing...');
-        invokeDock(ctx, 'llm-test-profile', { id: p.id }).then(function (r) {
-          if (isStale()) return;
-          testBtn.disabled = false;
-          var ms = r && typeof r.latencyMs === 'number' ? r.latencyMs + 'ms' : '';
-          if (r && r.ok) {
-            var okTxt = tr(ctx, 'dock.ai.testOk', 'Connected') + (ms ? ' (' + ms + ')' : '');
-            testStatusById[p.id] = { ok: true, text: okTxt };
-            testInline.className = 'dock-inline-status is-ok';
-            testInline.textContent = okTxt;
-            notify(ctx, (p.name || p.id) + ': ' + okTxt, 'ok');
-          } else {
-            var errTxt = (r && r.error) || tr(ctx, 'dock.ai.testFailed', 'Connection failed');
-            testStatusById[p.id] = { ok: false, text: errTxt + (ms ? ' (' + ms + ')' : '') };
-            testInline.className = 'dock-inline-status is-err';
-            testInline.textContent = testStatusById[p.id].text;
-            notify(ctx, (p.name || p.id) + ': ' + errTxt, 'error');
-          }
-        }).catch(function () { if (!isStale()) testBtn.disabled = false; });
-      });
-
-      editBtn.addEventListener('click', function () { openProfileModal(ctx, p, handleSaved, { container: modalContainer }); });
-      delBtn.addEventListener('click', function () { openDeleteProfileModal(doc, modalContainer, ctx, p, state, cfgOpts); });
-
-      appendAll(card, [top, meta, usageRow.childNodes.length ? usageRow : null, testInline]);
-      listEl.appendChild(card);
-    });
-
-    body.appendChild(listEl);
-    container.appendChild(body);
-  }
-
-  return Object.freeze({ renderProfilesGroup: renderProfilesGroup, openProfileModal: openProfileModal });
+return Object.freeze({renderProfilesGroup,openProfileModal,stripZeroWidth,normalizeBaseUrl,maskApiKey});
 });

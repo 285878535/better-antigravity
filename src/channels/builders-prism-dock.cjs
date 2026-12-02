@@ -117,12 +117,17 @@ function buildWpGalleryBundleExpression(opts = null) {
   const o = opts && typeof opts === 'object' ? opts : {};
   const baseDir = resolveBundleRootDir(o.rootDir, 'vendor/prism-dock/dock-wp-gallery.js', o.strictRoot);
   if (!baseDir) return '';
+  const filterPath = path.join(baseDir, 'vendor', 'prism-dock', 'dock-wp-gallery-filter.js');
   const panelPath = path.join(baseDir, 'vendor', 'prism-dock', 'dock-wp-gallery.js');
-  const sig = getFileSig(panelPath);
+  const hasFilter = fs.existsSync(filterPath);
+  const sig = `${hasFilter ? getFileSig(filterPath) : '0'}|${getFileSig(panelPath)}`;
   const cached = !o.noCache ? WP_GALLERY_BUNDLE_CACHE.get(baseDir) : null;
   if (cached && cached.sig === sig && cached.expr) return cached.expr;
 
-  const payload = minifySingleSource(fs.readFileSync(panelPath, 'utf8'), { allowMemberProps: false });
+  const parts = [];
+  if (hasFilter) parts.push(minifySingleSource(fs.readFileSync(filterPath, 'utf8'), { allowMemberProps: false }));
+  parts.push(minifySingleSource(fs.readFileSync(panelPath, 'utf8'), { allowMemberProps: false }));
+  const payload = parts.filter(Boolean).join(';\n');
   if (!payload) return '';
   const codeHash = computeHash(payload);
   const hashJson = serializeJsonForEval(codeHash);
