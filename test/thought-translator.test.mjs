@@ -4061,7 +4061,8 @@ test('Issue #99: thought-client + tool-step-verbs translates v2.35 tool steps be
   // Verify 8-locale static verb table completeness & 0 CJK leakage in non-CJK locales (ko/es/fr/de/tr)
   const verbsApi = sandbox.window.__agPrismToolStepVerbs;
   assert.ok(verbsApi, 'tool-step-verbs module must expose __agPrismToolStepVerbs');
-  assert.equal(verbsApi.TOOL_STEP_VERB_KEYS.length, 17);
+  assert.equal(verbsApi.TOOL_STEP_VERB_KEYS.length, 24);
+  assert.equal(verbsApi.lookupStaticToolVerb('Spawned', 'zh-CN'), '已派生');
   const cjkRe = /[\u3400-\u9FFF\uF900-\uFAFF]/;
   for (const loc of ['zh-CN', 'zh-TW', 'ja', 'ko', 'es', 'fr', 'de', 'tr']) {
     for (const k of verbsApi.TOOL_STEP_VERB_KEYS) {

@@ -399,15 +399,17 @@ function createTestEnv(initialTime = 1000) {
   };
 }
 
-test('dictionary hygiene: vendor/host-i18n/zh-CN.json has 4804 exact + 466 patterns, zero private terms, compact JSON, and safe regexes', () => {
+test('dictionary hygiene: vendor/host-i18n/zh-CN.json has 4809 exact + 466 patterns, zero private terms, compact JSON, and safe regexes', () => {
   const dictPath = path.join(ROOT, 'vendor', 'host-i18n', 'zh-CN.json');
   const raw = fs.readFileSync(dictPath, 'utf8');
   assert.equal(raw.includes('\n  '), false, 'zh-CN.json must be compact JSON without pretty-print indentation');
 
   const dict = JSON.parse(raw);
   const exactKeys = Object.keys(dict.exact || {});
-  assert.equal(exactKeys.length, 4804);
+  assert.equal(exactKeys.length, 4809);
   assert.equal((dict.patterns || []).length, 466);
+  assert.equal(dict.exact.Uninstall, '卸载');
+  assert.equal(dict.exact['You said'], '你说');
   assert.equal(dict.exact['Unlock the power of agent swarms.'], '解锁智能体 Swarm 协作的强大能力。');
   assert.ok(
     dict.exact["Live view of the native swarm board, roster and @mention graph for the current conversation's swarm."]?.includes('Swarm'),
@@ -4126,11 +4128,33 @@ test('domBus omits global characterData:true and capture pointerenter O(1) skips
   });
 
   try {
-    // 1) domBus subscription must NOT subscribe global characterData:true
+    // 1) domBus subscription enables characterData + scoped 5-attr filter, while O(1) parent-chain short-circuit skips prose/editable/code
     const domSub = subscriptions.find((s) => s.id === 'host-i18n-dom');
     assert.ok(domSub, 'host-i18n must subscribe via __agDomBus when available');
-    assert.notEqual(domSub.opts?.observeOptions?.characterData, true, 'host-i18n-dom must not enable global characterData:true on domBus');
-    assert.notEqual(domSub.opts?.characterData, true, 'host-i18n-dom opts.characterData must not be true');
+    assert.equal(domSub.opts?.observeOptions?.characterData, true, 'host-i18n-dom must enable characterData:true for in-place React text updates');
+    assert.equal(domSub.opts?.observeOptions?.attributes, true, 'host-i18n-dom must enable attributes:true with scoped attributeFilter');
+    assert.deepEqual(domSub.opts?.observeOptions?.attributeFilter, ['title', 'placeholder', 'aria-label', 'data-tooltip', 'aria-description']);
+
+    // Verify characterData inside planner-response-text / agent-response / contenteditable / monaco-editor / code / pre does NOT enqueue or translate
+    const streamProse = env.makeEl('div', { attrs: { 'data-testid': 'planner-response-text' } });
+    const streamTxt = env.makeText('Settings');
+    streamProse.append(streamTxt);
+    const monaco = env.makeEl('div', { className: 'monaco-editor' });
+    const monacoTxt = env.makeText('Copy');
+    monaco.append(monacoTxt);
+    const editable = env.makeEl('div', { attrs: { contenteditable: 'true' } });
+    const editableTxt = env.makeText('Settings');
+    editable.append(editableTxt);
+    env.doc.body.append(streamProse, monaco, editable);
+    domSub.cb([
+      { type: 'characterData', target: streamTxt },
+      { type: 'characterData', target: monacoTxt },
+      { type: 'characterData', target: editableTxt },
+    ]);
+    env.advanceTime(200);
+    assert.equal(streamTxt.nodeValue, 'Settings');
+    assert.equal(monacoTxt.nodeValue, 'Copy');
+    assert.equal(editableTxt.nodeValue, 'Settings');
 
     // Clear initial timers after mount
     env.advanceTime(1500);

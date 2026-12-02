@@ -15,7 +15,7 @@ const { packTextJsExpr } = require('../compiler/js-serializer.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
 
-const DICT_COMPRESS_THRESHOLD_BYTES = 470000;
+const DICT_COMPRESS_THRESHOLD_BYTES = 420000;
 
 function createI18nChannelBuilders({ rootDir, readConfig, detectSystemUiLocale, bundleCache }) {
   function resolveHostI18nLocale(language, hostLocaleHint = null) {

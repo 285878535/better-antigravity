@@ -7,6 +7,9 @@
 
   const OWNER_ID = 'obsidian-prism-thought';
   const LOCAL_CACHE_KEY = 'ag_prism_thought_zh_cache_v1';
+  const SHORT_CACHE_KEY = 'ag_prism_short_tr_cache_v1';
+  const SHORT_CACHE_LIMIT = 300;
+  const SHORT_CACHE_MAX_BYTES = 16384;
   const VIEW_MODE_STORAGE_KEY = 'ag_prism_thought_view_mode_v1';
   const STYLE_TAG_KEY = 'ag_prism_thought_style_tag_v1';
   const MEM_CACHE_LIMIT = 1500;
@@ -684,7 +687,8 @@ trackedWaitPanels.delete(panel);
     const kana = (prose.match(/[\u3040-\u30ff]/g) || []).length;
     const han = (prose.match(/[\uac00-\ud7af]/g) || []).length;
     if (tl === 'en') return cjk + kana + han >= 2;
-    const hasLatin = latinWords >= 2 || (latinWords === 1 && tokens.length > 0 && TOOL_VERB_RE.test(prose));
+    const hasPascalTok = skipZhCn && tokens.some((t) => /^[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*$/.test(t));
+    const hasLatin = latinWords >= 2 || (latinWords === 1 && tokens.length > 0 && (TOOL_VERB_RE.test(prose) || hasPascalTok));
     if (tl === 'ja') return hasLatin || (cjk >= 4 && kana === 0);
     if (tl === 'ko') return hasLatin || cjk >= 4 || kana >= 3;
     if (skipZhCn && tl === 'zh-CN' && cjk >= 2 && latinWords < 2 && kana === 0 && han === 0) return false;
@@ -742,62 +746,96 @@ trackedWaitPanels.delete(panel);
     try { getStore()?.setItem(VIEW_MODE_STORAGE_KEY, mode); } catch (_) {}
   }
 
+  function utf8Len(s) {
+    let n = 0;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); n += c < 128 ? 1 : c < 2048 ? 2 : 3; }
+    return n;
+  }
   function loadLocalStorageCache() {
     if (localCacheLoaded) return;
     localCacheLoaded = true;
     const store = getStore();
     if (!store) return;
+    const fillMap = (src, dst) => {
+      let c = 0;
+      if (src && typeof src === 'object') for (const [k, v] of Object.entries(src)) if (k && typeof v === 'string' && v.trim()) { if (!dst.has(k)) dst.set(k, v); c++; }
+      return c;
+    };
     try {
-      if (!activeStyleTag) {
-        const st = store.getItem(STYLE_TAG_KEY);
-        if (st) activeStyleTag = st;
-      }
+      const sp = JSON.parse(store.getItem(SHORT_CACHE_KEY) || 'null');
+      if (sp) { fillMap(sp.t, titleCache); fillMap(sp.s, toolSummaryCache); }
+    } catch (_) {}
+    try {
+      if (!activeStyleTag) { const st = store.getItem(STYLE_TAG_KEY); if (st) activeStyleTag = st; }
       const raw = store.getItem(LOCAL_CACHE_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        let cnt = 0;
-        for (const [k, v] of Object.entries(parsed)) {
-          if (k && typeof v === 'string' && v.trim()) {
-            if (!memCache.has(k)) memCache.set(k, v);
-            cnt++;
-          }
-        }
-        storedCount = cnt;
-      }
+      if (raw) storedCount = fillMap(JSON.parse(raw), memCache);
     } catch (_) {}
   }
 
-  let persistTimer = null;
-  let persistIdle = null;
-
-  function cancelPersistHandles() {
-    if (persistTimer) {
-      clearTimeout(persistTimer);
-      persistTimer = null;
+  let persistTimer = null, persistIdle = null, shortDirty = false, shortTimer = null, shortIdle = null;
+  function cancelPersistHandles(shortOnly) {
+    if (!shortOnly) {
+      if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
+      if (persistIdle) { try { W.cancelIdleCallback?.(persistIdle); } catch (_) {} persistIdle = null; }
     }
-    if (persistIdle) {
-      try { W.cancelIdleCallback?.(persistIdle); } catch (_) {}
-      persistIdle = null;
+    if (shortOnly !== false) {
+      if (shortTimer) { clearTimeout(shortTimer); shortTimer = null; }
+      if (shortIdle) { try { W.cancelIdleCallback?.(shortIdle); } catch (_) {} shortIdle = null; }
     }
   }
-
+  function flushShortCacheNow() {
+    cancelPersistHandles(true);
+    shortDirty = false;
+    try {
+      const store = getStore();
+      if (!store) return;
+      const tE = Array.from(titleCache.entries()), sE = Array.from(toolSummaryCache.entries()), t = {}, s = {};
+      let bytes = 11, cnt = 0;
+      const order = [];
+      for (let i = tE.length - 1, j = sE.length - 1; (i >= 0 || j >= 0) && cnt < SHORT_CACHE_LIMIT; ) {
+        for (const isT of [1, 0]) {
+          const idx = isT ? i-- : j--;
+          if (idx < 0 || cnt >= SHORT_CACHE_LIMIT) continue;
+          const [k, v] = (isT ? tE : sE)[idx];
+          if (!k || typeof v !== 'string' || k.length + v.length > 512) continue;
+          const cost = utf8Len(k) + utf8Len(v) + 8;
+          if (bytes + cost > SHORT_CACHE_MAX_BYTES) { i = j = -1; break; }
+          bytes += cost; cnt++; (isT ? t : s)[k] = v; order.push([isT, k]);
+        }
+      }
+      let out = JSON.stringify({ t, s });
+      while (utf8Len(out) > SHORT_CACHE_MAX_BYTES && order.length) {
+        const [isT, dk] = order.pop();
+        delete (isT ? t : s)[dk];
+        out = JSON.stringify({ t, s });
+      }
+      store.setItem(SHORT_CACHE_KEY, out);
+    } catch (_) {}
+  }
+  function persistShortCache() {
+    shortDirty = true;
+    if (shortTimer || shortIdle) return;
+    shortTimer = setTimeout(() => {
+      shortTimer = null;
+      if (W.requestIdleCallback) { shortIdle = W.requestIdleCallback(() => { shortIdle = null; flushShortCacheNow(); }, { timeout: 1200 }); }
+      else flushShortCacheNow();
+    }, 1200);
+    shortTimer?.unref?.();
+  }
   function flushLocalStorageCacheNow() {
-    cancelPersistHandles();
+    cancelPersistHandles(false);
     cacheDirty = false;
     try {
       const store = getStore();
       if (!store) return;
-      const entries = Array.from(memCache.entries());
-      const picked = [];
+      const entries = Array.from(memCache.entries()), picked = [];
       let totalChars = 0;
       for (let i = entries.length - 1; i >= 0 && picked.length < STORAGE_CACHE_LIMIT; i--) {
         const [k, v] = entries[i];
         if (!k || typeof v !== 'string' || v.length > MAX_STORAGE_ENTRY_CHARS) continue;
         const cost = k.length + v.length + 8;
         if (totalChars + cost > MAX_STORAGE_TOTAL_CHARS) break;
-        totalChars += cost;
-        picked.push([k, v]);
+        totalChars += cost; picked.push([k, v]);
       }
       const writePicked = (list) => {
         const obj = {};
@@ -805,14 +843,9 @@ trackedWaitPanels.delete(panel);
         store.setItem(LOCAL_CACHE_KEY, JSON.stringify(obj));
         storedCount = list.length;
       };
-      try {
-        writePicked(picked);
-      } catch (_) {
-        if (picked.length > 4) try { writePicked(picked.slice(0, picked.length >> 1)); } catch (_) {}
-      }
+      try { writePicked(picked); } catch (_) { if (picked.length > 4) try { writePicked(picked.slice(0, picked.length >> 1)); } catch (_) {} }
     } catch (_) {}
   }
-
   function persistLocalStorageCache() {
     cacheDirty = true;
     if (persistTimer || persistIdle) return;
@@ -820,9 +853,8 @@ trackedWaitPanels.delete(panel);
       persistTimer = setTimeout(() => {
         persistTimer = null;
         if (inflightBySig.size > 0) return sched(2000);
-        if (W.requestIdleCallback) {
-          persistIdle = W.requestIdleCallback(() => { persistIdle = null; flushLocalStorageCacheNow(); }, { timeout: 1500 });
-        } else flushLocalStorageCacheNow();
+        if (W.requestIdleCallback) { persistIdle = W.requestIdleCallback(() => { persistIdle = null; flushLocalStorageCacheNow(); }, { timeout: 1500 }); }
+        else flushLocalStorageCacheNow();
       }, ms);
       persistTimer?.unref?.();
     };
@@ -852,10 +884,10 @@ trackedWaitPanels.delete(panel);
   const clearAllFailCooldowns = () => { failedSigs.clear(); toolSummaryFailedUntil.clear(); titleFailedUntil.clear(); };
   function clearLocalCache() {
     cancelPersistHandles();
-    cacheDirty = false; storedCount = 0;
+    cacheDirty = shortDirty = false; storedCount = 0;
     const cleared = memCache.size;
     memCache.clear(); toolSummaryCache.clear(); titleCache.clear(); clearAllFailCooldowns();
-    try { getStore()?.removeItem?.(LOCAL_CACHE_KEY); } catch (_) {}
+    try { const st = getStore(); st?.removeItem?.(LOCAL_CACHE_KEY); st?.removeItem?.(SHORT_CACHE_KEY); } catch (_) {}
     return { ok: true, cleared, memEntries: 0, storageEntries: 0 };
   }
 
@@ -1973,716 +2005,716 @@ trackedWaitPanels.delete(panel);
       st.raw = '';
       st.tp = curBlk.k;
       st.bs[lastIdx] = { k: curBlk.k, x: '', el };
-    }
+ }
 
-    if (!animateChunks || curBlk.k === 'pre' || hlBks) compactLiveChunks(st, now, true);
-    if (curBlk.x === st.raw) {
-      if (!hlBks) compactLiveChunks(st, now, false);
-    } else if (curBlk.x.startsWith(st.raw)) {
-      const delta = curBlk.x.slice(st.raw.length);
-      if (!animateChunks || curBlk.k === 'pre' || hlBks) {
-        const prevLen = getTnStr(st.tn).length;
-        appendTn(st.tn, delta);
-        if (hlBks && curBlk.k !== 'pre') pushHlSlice(panel, doc, st.tn, prevLen, prevLen + delta.length, now, hlBks);
-      } else {
-        compactLiveChunks(st, now, false);
-        const sp = ce(doc, 'span', C_CK);
-        stc(sp, delta);
-        ap(st.el, sp);
-        st.cks.push({ sp, tn: st.tn, tx: delta, at: now });
-      }
-      st.raw = curBlk.x;
-      st.bs[lastIdx].x = curBlk.x;
-      st.bs[lastIdx].el = st.el;
-    } else {
-      clearPanelHlItems(panel);
-      const activeTn = st.tn;
-      st.cks = st.cks.filter((c) => (c.tn === activeTn ? (c.sp.remove(), false) : true));
-      setTn(activeTn, curBlk.x);
-      st.raw = curBlk.x;
-      st.bs[lastIdx].x = curBlk.x;
-      st.bs[lastIdx].el = st.el;
-    }
+ if (!animateChunks || curBlk.k === 'pre' || hlBks) compactLiveChunks(st, now, true);
+ if (curBlk.x === st.raw) {
+ if (!hlBks) compactLiveChunks(st, now, false);
+ } else if (curBlk.x.startsWith(st.raw)) {
+ const delta = curBlk.x.slice(st.raw.length);
+ if (!animateChunks || curBlk.k === 'pre' || hlBks) {
+ const prevLen = getTnStr(st.tn).length;
+ appendTn(st.tn, delta);
+ if (hlBks && curBlk.k !== 'pre') pushHlSlice(panel, doc, st.tn, prevLen, prevLen + delta.length, now, hlBks);
+ } else {
+ compactLiveChunks(st, now, false);
+ const sp = ce(doc, 'span', C_CK);
+ stc(sp, delta);
+ ap(st.el, sp);
+ st.cks.push({ sp, tn: st.tn, tx: delta, at: now });
+ }
+ st.raw = curBlk.x;
+ st.bs[lastIdx].x = curBlk.x;
+ st.bs[lastIdx].el = st.el;
+ } else {
+ clearPanelHlItems(panel);
+ const activeTn = st.tn;
+ st.cks = st.cks.filter((c) => (c.tn === activeTn ? (c.sp.remove(), false) : true));
+ setTn(activeTn, curBlk.x);
+ st.raw = curBlk.x;
+ st.bs[lastIdx].x = curBlk.x;
+ st.bs[lastIdx].el = st.el;
+ }
 
-    // Advance O(1) incremental checkpoint past fully closed pre-tail blocks (works identically for LF and CRLF)
-    if (splitMeta.se > 0 && splitMeta.sc > 0) {
-      const nextSafeCnt = baseCount + splitMeta.sc;
-      const nextSafeEnd = baseEnd + splitMeta.se;
-      if (nextSafeCnt < st.bs.length && nextSafeEnd > (st.lEnd || 0) && nextSafeEnd < visibleText.length) {
-        st.lCnt = nextSafeCnt;
-        st.lEnd = nextSafeEnd;
-        st.lSrc = visibleText.slice(0, nextSafeEnd);
-      }
-    }
-  }
+ // Advance O(1) incremental checkpoint past fully closed pre-tail blocks (works identically for LF and CRLF)
+ if (splitMeta.se > 0 && splitMeta.sc > 0) {
+ const nextSafeCnt = baseCount + splitMeta.sc;
+ const nextSafeEnd = baseEnd + splitMeta.se;
+ if (nextSafeCnt < st.bs.length && nextSafeEnd > (st.lEnd || 0) && nextSafeEnd < visibleText.length) {
+ st.lCnt = nextSafeCnt;
+ st.lEnd = nextSafeEnd;
+ st.lSrc = visibleText.slice(0, nextSafeEnd);
+ }
+ }
+ }
 
-  function renderSafeMarkdownDom(container, markdownText, fm, panel, prevStreamState = null) {
-    if (!hasAttr(container, 'data-streaming-live') && !findChildByClass(container, C_EB) && ga(container, 'data-raw-zh') === markdownText) {
-      return;
-    }
-    ra(container, 'data-streaming-live');
-    const doc = docOf(container);
-    sa(container, 'data-raw-zh', markdownText);
+ function renderSafeMarkdownDom(container, markdownText, fm, panel, prevStreamState = null) {
+ if (!hasAttr(container, 'data-streaming-live') && !findChildByClass(container, C_EB) && ga(container, 'data-raw-zh') === markdownText) {
+ return;
+ }
+ ra(container, 'data-streaming-live');
+ const doc = docOf(container);
+ sa(container, 'data-raw-zh', markdownText);
 
-    const blocks = splitMarkdownBlocks(markdownText, false);
-    if (
-      prevStreamState &&
-      prevStreamState.bd === container &&
-      blocks.length > 0 &&
-      prevStreamState.bs.length === blocks.length &&
-      prevStreamState.el &&
-      prevStreamState.tp === blocks[blocks.length - 1].k
-    ) {
-      let reusable = true;
-      for (let i = 0; i < blocks.length - 1; i++) {
-        if (prevStreamState.bs[i].k !== blocks[i].k || prevStreamState.bs[i].x !== blocks[i].x) {
-          reusable = false;
-          break;
-        }
-      }
-      if (reusable) {
-        compactLiveChunks(prevStreamState, 0, true);
-        const tailBlk = blocks[blocks.length - 1];
-        if (tailBlk.k === 'pre') stc(prevStreamState.el, tailBlk.x);
-        else if (INLINE_MD_HINT_RE.test(tailBlk.x)) {
-          clearEl(prevStreamState.el);
-          appendInlineFormatted(prevStreamState.el, tailBlk.x, doc, fm, panel, 0);
-        } else if (prevStreamState.tn && getTnStr(prevStreamState.tn) !== tailBlk.x) {
-          setTn(prevStreamState.tn, tailBlk.x);
-        }
-        return;
-      }
-    }
+ const blocks = splitMarkdownBlocks(markdownText, false);
+ if (
+ prevStreamState &&
+ prevStreamState.bd === container &&
+ blocks.length > 0 &&
+ prevStreamState.bs.length === blocks.length &&
+ prevStreamState.el &&
+ prevStreamState.tp === blocks[blocks.length - 1].k
+ ) {
+ let reusable = true;
+ for (let i = 0; i < blocks.length - 1; i++) {
+ if (prevStreamState.bs[i].k !== blocks[i].k || prevStreamState.bs[i].x !== blocks[i].x) {
+ reusable = false;
+ break;
+ }
+ }
+ if (reusable) {
+ compactLiveChunks(prevStreamState, 0, true);
+ const tailBlk = blocks[blocks.length - 1];
+ if (tailBlk.k === 'pre') stc(prevStreamState.el, tailBlk.x);
+ else if (INLINE_MD_HINT_RE.test(tailBlk.x)) {
+ clearEl(prevStreamState.el);
+ appendInlineFormatted(prevStreamState.el, tailBlk.x, doc, fm, panel, 0);
+ } else if (prevStreamState.tn && getTnStr(prevStreamState.tn) !== tailBlk.x) {
+ setTn(prevStreamState.tn, tailBlk.x);
+ }
+ return;
+ }
+ }
 
-    clearEl(container);
-    const listCtx = { le: null, lt: '' };
-    for (let i = 0; i < blocks.length; i++) {
-      const blk = blocks[i];
-      const el = mountStreamBlockContainer(listCtx, blk.k, doc, container);
-      if (blk.k === 'pre') stc(el, blk.x);
-      else appendInlineFormatted(el, blk.x, doc, fm, panel, 0);
-    }
-  }
+ clearEl(container);
+ const listCtx = { le: null, lt: '' };
+ for (let i = 0; i < blocks.length; i++) {
+ const blk = blocks[i];
+ const el = mountStreamBlockContainer(listCtx, blk.k, doc, container);
+ if (blk.k === 'pre') stc(el, blk.x);
+ else appendInlineFormatted(el, blk.x, doc, fm, panel, 0);
+ }
+ }
 
-  const findDirectOverlay = (panel) => findChildByClass(panel, C_OV);
+ const findDirectOverlay = (panel) => findChildByClass(panel, C_OV);
 
-  function resetPanelRetryState(panel, sig) {
-    failedSigs.delete(sig);
-    const pm = panelMeta.get(panel);
-    if (pm && pm.skippedSig) { delete pm.skippedSig; panelMeta.set(panel, pm); }
-    const existing = inflightBySig.get(sig);
-    if (existing) { cancelTranslateRequest(existing); inflightBySig.delete(sig); }
-  }
+ function resetPanelRetryState(panel, sig) {
+ failedSigs.delete(sig);
+ const pm = panelMeta.get(panel);
+ if (pm && pm.skippedSig) { delete pm.skippedSig; panelMeta.set(panel, pm); }
+ const existing = inflightBySig.get(sig);
+ if (existing) { cancelTranslateRequest(existing); inflightBySig.delete(sig); }
+ }
 
-  function retryPanelNow(panel, fallbackRawText = '', fallbackMode = '', oldSig = '') {
-    if (!panel) return false;
-    const activeMode = currentMode === 'off' ? fallbackMode : currentMode;
-    if (!activeMode || activeMode === 'off') return false;
-    if (oldSig) failedSigs.delete(oldSig);
-    clearTriggerStatusBadge(panel);
-    const ov = findDirectOverlay(panel);
-    if (ov) ra(ov, 'data-failed');
-    ra(panel, A_FLD); applyPanelViewMode(panel);
-    const inf = extractPanelInfo(panel), curRaw = inf.t || fallbackRawText;
-    if (!curRaw) return false;
-    const activeLang = resolveActiveLang(), kb = inf.t ? inf.k : computeSkelBody(normalizeTextKey(curRaw));
-    const nextSig = sigFromBody(kb, activeMode, activeLang);
-    resetPanelRetryState(panel, nextSig);
-    startOrJoinTranslation(panel, curRaw, activeMode, nextSig, `sig${kb}`, isPanelCurrentlyExpanded(panel), { force: true, bypassCache: true, priority: 30000 });
-    return true;
-  }
+ function retryPanelNow(panel, fallbackRawText = '', fallbackMode = '', oldSig = '') {
+ if (!panel) return false;
+ const activeMode = currentMode === 'off' ? fallbackMode : currentMode;
+ if (!activeMode || activeMode === 'off') return false;
+ if (oldSig) failedSigs.delete(oldSig);
+ clearTriggerStatusBadge(panel);
+ const ov = findDirectOverlay(panel);
+ if (ov) ra(ov, 'data-failed');
+ ra(panel, A_FLD); applyPanelViewMode(panel);
+ const inf = extractPanelInfo(panel), curRaw = inf.t || fallbackRawText;
+ if (!curRaw) return false;
+ const activeLang = resolveActiveLang(), kb = inf.t ? inf.k : computeSkelBody(normalizeTextKey(curRaw));
+ const nextSig = sigFromBody(kb, activeMode, activeLang);
+ resetPanelRetryState(panel, nextSig);
+ startOrJoinTranslation(panel, curRaw, activeMode, nextSig, `sig${kb}`, isPanelCurrentlyExpanded(panel), { force: true, bypassCache: true, priority: 30000 });
+ return true;
+ }
 
-  function triggerSingleBlockRetranslate(panel) {
-    if (!panel || currentMode === 'off') return;
-    const inf = extractPanelInfo(panel);
-    if (!inf.t) return;
-    const activeLang = resolveActiveLang(), sig = sigFromBody(inf.k, currentMode, activeLang);
-    clearTriggerStatusBadge(panel);
-    memCache.delete(`${withLangSuffix('mt', activeLang)}${inf.k}`);
-    memCache.delete(`${withLangSuffix(activeStyleTag || 'ai_technical', activeLang)}${inf.k}`);
-    resetPanelRetryState(panel, sig); persistLocalStorageCache();
-    startOrJoinTranslation(panel, inf.t, currentMode, sig, `sig${inf.k}`, true, { force: true, bypassCache: true, priority: 30000 });
-  }
+ function triggerSingleBlockRetranslate(panel) {
+ if (!panel || currentMode === 'off') return;
+ const inf = extractPanelInfo(panel);
+ if (!inf.t) return;
+ const activeLang = resolveActiveLang(), sig = sigFromBody(inf.k, currentMode, activeLang);
+ clearTriggerStatusBadge(panel);
+ memCache.delete(`${withLangSuffix('mt', activeLang)}${inf.k}`);
+ memCache.delete(`${withLangSuffix(activeStyleTag || 'ai_technical', activeLang)}${inf.k}`);
+ resetPanelRetryState(panel, sig); persistLocalStorageCache();
+ startOrJoinTranslation(panel, inf.t, currentMode, sig, `sig${inf.k}`, true, { force: true, bypassCache: true, priority: 30000 });
+ }
 
-  function ensureOverlayShell(panel) {
-    const doc = docOf(panel);
-    let ov = findDirectOverlay(panel);
-    if (ov) return ov;
-    const t = getClientPack(), setAttrs = (el, pairs) => { for (const [k, v] of pairs) sa(el, k, v); };
-    ov = markNoTr(ce(doc, 'div', C_OV));
-    setAttrs(ov, [['data-op-thought', '1'], ['data-prism-ignore', '1'], ['data-ag-no-i18n', '']]);
-    const body = markNoTr(ce(doc, 'span', C_BD));
-    sa(body, 'data-ag-no-i18n', ''); ap(ov, body);
-    const fb = markNoTr(ce(doc, 'span', C_FB));
-    sa(fb, 'data-testid', 'thought-fallback-badge'); fb.hidden = true; stc(fb, t[2]); fb.title = t[3];
-    if (fb[K_ST]) fb[K_ST].display = 'none'; ap(ov, fb);
-    const trc = markNoTr(ce(doc, 'span', C_TRC));
-    setAttrs(trc, [['data-testid', 'thought-truncated-badge'], ['data-op-thought', '1'], ['data-prism-ignore', '1'], ['data-ag-no-i18n', '']]);
-    trc.hidden = true;
-    if (trc[K_ST]) Object.assign(trc[K_ST], {
-      display: 'none', marginLeft: '6px', padding: '1px 7px', borderRadius: '999px', fontSize: '10.5px', lineHeight: '16px',
-      border: '1px solid var(--ag-cs-border-1,rgba(128,128,128,.28))', background: 'var(--ag-cs-pill-bg,rgba(128,128,128,.1))', color: 'var(--muted-foreground)',
-    });
-    ap(ov, trc);
-    const rb = markNoTr(ce(doc, 'button', C_RB));
-    rb.type = 'button'; rb.hidden = true; stc(rb, '↻'); rb.title = t[4];
-    setAttrs(rb, [['data-no-press-spring', '1'], ['data-testid', 'thought-retranslate-btn'], ['aria-label', t[4]]]);
-    if (rb[K_ST]) rb[K_ST].display = 'none';
-    onClk(rb, (ev) => { stopEv(ev); triggerSingleBlockRetranslate(panel); }); ap(ov, rb);
-    const tb = markNoTr(ce(doc, 'button', C_TB)), showingRaw = ga(panel, A_SRW) === '1';
-    tb.type = 'button'; setAttrs(tb, [['data-no-press-spring', '1'], ['aria-pressed', String(showingRaw)]]);
-    stc(tb, showingRaw ? t[1] : t[0]);
-    onClk(tb, (ev) => { stopEv(ev); sa(panel, A_MRW, ga(panel, A_SRW) === '1' ? '0' : '1'); applyPanelViewMode(panel); });
-    ap(ov, tb); sa(panel, A_PNL, '1'); panel.insertBefore(ov, panel[K_FC]);
-    return ov;
-  }
+ function ensureOverlayShell(panel) {
+ const doc = docOf(panel);
+ let ov = findDirectOverlay(panel);
+ if (ov) return ov;
+ const t = getClientPack(), setAttrs = (el, pairs) => { for (const [k, v] of pairs) sa(el, k, v); };
+ ov = markNoTr(ce(doc, 'div', C_OV));
+ setAttrs(ov, [['data-op-thought', '1'], ['data-prism-ignore', '1'], ['data-ag-no-i18n', '']]);
+ const body = markNoTr(ce(doc, 'span', C_BD));
+ sa(body, 'data-ag-no-i18n', ''); ap(ov, body);
+ const fb = markNoTr(ce(doc, 'span', C_FB));
+ sa(fb, 'data-testid', 'thought-fallback-badge'); fb.hidden = true; stc(fb, t[2]); fb.title = t[3];
+ if (fb[K_ST]) fb[K_ST].display = 'none'; ap(ov, fb);
+ const trc = markNoTr(ce(doc, 'span', C_TRC));
+ setAttrs(trc, [['data-testid', 'thought-truncated-badge'], ['data-op-thought', '1'], ['data-prism-ignore', '1'], ['data-ag-no-i18n', '']]);
+ trc.hidden = true;
+ if (trc[K_ST]) Object.assign(trc[K_ST], {
+ display: 'none', marginLeft: '6px', padding: '1px 7px', borderRadius: '999px', fontSize: '10.5px', lineHeight: '16px',
+ border: '1px solid var(--ag-cs-border-1,rgba(128,128,128,.28))', background: 'var(--ag-cs-pill-bg,rgba(128,128,128,.1))', color: 'var(--muted-foreground)',
+ });
+ ap(ov, trc);
+ const rb = markNoTr(ce(doc, 'button', C_RB));
+ rb.type = 'button'; rb.hidden = true; stc(rb, '↻'); rb.title = t[4];
+ setAttrs(rb, [['data-no-press-spring', '1'], ['data-testid', 'thought-retranslate-btn'], ['aria-label', t[4]]]);
+ if (rb[K_ST]) rb[K_ST].display = 'none';
+ onClk(rb, (ev) => { stopEv(ev); triggerSingleBlockRetranslate(panel); }); ap(ov, rb);
+ const tb = markNoTr(ce(doc, 'button', C_TB)), showingRaw = ga(panel, A_SRW) === '1';
+ tb.type = 'button'; setAttrs(tb, [['data-no-press-spring', '1'], ['aria-pressed', String(showingRaw)]]);
+ stc(tb, showingRaw ? t[1] : t[0]);
+ onClk(tb, (ev) => { stopEv(ev); sa(panel, A_MRW, ga(panel, A_SRW) === '1' ? '0' : '1'); applyPanelViewMode(panel); });
+ ap(ov, tb); sa(panel, A_PNL, '1'); panel.insertBefore(ov, panel[K_FC]);
+ return ov;
+ }
 
-  function syncOverlayBadges(ov, panel, isFallback, isReady, truncInfo = null) {
-    if (!ov) return;
-    const t = getClientPack(), fb = findChildByClass(ov, C_FB), trc = findChildByClass(ov, C_TRC), rb = findChildByClass(ov, C_RB);
-    if (fb) { fb.hidden = !isFallback; if (fb[K_ST]) fb[K_ST].display = isFallback ? '' : 'none'; stc(fb, t[2]); fb.title = t[3]; }
-    if (trc) {
-      const showTrc = Boolean(isReady && truncInfo && truncInfo.truncated);
-      trc.hidden = !showTrc; if (trc[K_ST]) trc[K_ST].display = showTrc ? 'inline-flex' : 'none';
-      if (showTrc) {
-        const sK = Math.max(1, Math.round((truncInfo.sentChars || SAFE_TRUNCATE_BUDGET) / 1000));
-        const tK = Math.max(sK, Math.round((truncInfo.totalChars || sK * 1000) / 1000));
-        sa(trc, 'data-sent-k', String(sK)); sa(trc, 'data-total-k', String(tK));
-        const msg = (t[22] || '').replace('{0}', String(sK)).replace('{1}', String(tK));
-        stc(trc, msg); trc.title = msg;
-      }
-    }
-    if (panel) { if (isFallback) sa(panel, A_FBK, '1'); else ra(panel, A_FBK); }
-    if (rb) { rb.hidden = !isReady; if (rb[K_ST]) rb[K_ST].display = isReady ? '' : 'none'; rb.disabled = false; rb.title = t[4]; sa(rb, 'aria-label', t[4]); }
-  }
+ function syncOverlayBadges(ov, panel, isFallback, isReady, truncInfo = null) {
+ if (!ov) return;
+ const t = getClientPack(), fb = findChildByClass(ov, C_FB), trc = findChildByClass(ov, C_TRC), rb = findChildByClass(ov, C_RB);
+ if (fb) { fb.hidden = !isFallback; if (fb[K_ST]) fb[K_ST].display = isFallback ? '' : 'none'; stc(fb, t[2]); fb.title = t[3]; }
+ if (trc) {
+ const showTrc = Boolean(isReady && truncInfo && truncInfo.truncated);
+ trc.hidden = !showTrc; if (trc[K_ST]) trc[K_ST].display = showTrc ? 'inline-flex' : 'none';
+ if (showTrc) {
+ const sK = Math.max(1, Math.round((truncInfo.sentChars || SAFE_TRUNCATE_BUDGET) / 1000));
+ const tK = Math.max(sK, Math.round((truncInfo.totalChars || sK * 1000) / 1000));
+ sa(trc, 'data-sent-k', String(sK)); sa(trc, 'data-total-k', String(tK));
+ const msg = (t[22] || '').replace('{0}', String(sK)).replace('{1}', String(tK));
+ stc(trc, msg); trc.title = msg;
+ }
+ }
+ if (panel) { if (isFallback) sa(panel, A_FBK, '1'); else ra(panel, A_FBK); }
+ if (rb) { rb.hidden = !isReady; if (rb[K_ST]) rb[K_ST].display = isReady ? '' : 'none'; rb.disabled = false; rb.title = t[4]; sa(rb, 'aria-label', t[4]); }
+ }
 
-  function renderPendingState(panel, message, pendingKind = '') {
-    if (!panel) return;
-    clearTriggerStatusBadge(panel);
-    const existingOv = findDirectOverlay(panel);
-    if (ga(panel, A_RDY) === '1' && existingOv && ga(existingOv, 'data-pending') !== '1') {
-      const rb = findChildByClass(existingOv, C_RB);
-      if (rb) rb.disabled = true;
-      return;
-    }
-    clearPanelStreamState(panel);
-    const ov = ensureOverlayShell(panel);
-    sa(ov, 'data-pending', '1');
-    ra(ov, 'data-failed');
-    ra(panel, A_FLD);
-    syncOverlayBadges(ov, panel, false, false);
+ function renderPendingState(panel, message, pendingKind = '') {
+ if (!panel) return;
+ clearTriggerStatusBadge(panel);
+ const existingOv = findDirectOverlay(panel);
+ if (ga(panel, A_RDY) === '1' && existingOv && ga(existingOv, 'data-pending') !== '1') {
+ const rb = findChildByClass(existingOv, C_RB);
+ if (rb) rb.disabled = true;
+ return;
+ }
+ clearPanelStreamState(panel);
+ const ov = ensureOverlayShell(panel);
+ sa(ov, 'data-pending', '1');
+ ra(ov, 'data-failed');
+ ra(panel, A_FLD);
+ syncOverlayBadges(ov, panel, false, false);
 
-    const body = findChildByClass(ov, C_BD);
-    if (body) {
-      ra(body, 'data-raw-zh');
-      let hint = findChildByClass(body, C_PH);
-      if (!hint) {
-        clearEl(body);
-        hint = ap(body, markNoTr(ce(docOf(panel), 'span', C_PH)));
-      }
-      if (pendingKind) sa(hint, 'data-pending-kind', pendingKind);
-      if (tc(hint) !== message) stc(hint, message);
-    }
-    sa(panel, A_PND, '1');
-    ra(panel, A_RDY);
-  }
+ const body = findChildByClass(ov, C_BD);
+ if (body) {
+ ra(body, 'data-raw-zh');
+ let hint = findChildByClass(body, C_PH);
+ if (!hint) {
+ clearEl(body);
+ hint = ap(body, markNoTr(ce(docOf(panel), 'span', C_PH)));
+ }
+ if (pendingKind) sa(hint, 'data-pending-kind', pendingKind);
+ if (tc(hint) !== message) stc(hint, message);
+ }
+ sa(panel, A_PND, '1');
+ ra(panel, A_RDY);
+ }
 
-  function clearPendingKeepRaw(panel) {
-    if (!panel || ga(panel, A_RDY) === '1') return;
-    unlockHeight(panel);
-    ra(panel, A_PND);
-    const ov = findDirectOverlay(panel);
-    if (ov && ga(ov, 'data-pending') === '1') {
-      ov.remove();
-      if (ga(panel, A_FLD) !== '1') ra(panel, A_PNL);
-    }
-  }
+ function clearPendingKeepRaw(panel) {
+ if (!panel || ga(panel, A_RDY) === '1') return;
+ unlockHeight(panel);
+ ra(panel, A_PND);
+ const ov = findDirectOverlay(panel);
+ if (ov && ga(ov, 'data-pending') === '1') {
+ ov.remove();
+ if (ga(panel, A_FLD) !== '1') ra(panel, A_PNL);
+ }
+ }
 
-  function renderFailedState(panel, rawText, mode, sig, errInfo = null) {
-    if (!panel) return;
-    clearPanelStreamState(panel);
-    unlockHeight(panel);
-    ra(panel, A_PND);
+ function renderFailedState(panel, rawText, mode, sig, errInfo = null) {
+ if (!panel) return;
+ clearPanelStreamState(panel);
+ unlockHeight(panel);
+ ra(panel, A_PND);
 
-    const failRec = getSigFailureMeta(sig);
-    const reason = (errInfo && errInfo.reason) || (failRec && failRec.r) || 'generic';
-    const detail = sanitizeClientErrorText((errInfo && (errInfo.detail || errInfo.error)) || (failRec && failRec.d) || '');
-    syncTriggerStatusBadge(panel, reason, detail, sig, rawText, mode);
+ const failRec = getSigFailureMeta(sig);
+ const reason = (errInfo && errInfo.reason) || (failRec && failRec.r) || 'generic';
+ const detail = sanitizeClientErrorText((errInfo && (errInfo.detail || errInfo.error)) || (failRec && failRec.d) || '');
+ syncTriggerStatusBadge(panel, reason, detail, sig, rawText, mode);
 
-    const existingOv = findDirectOverlay(panel);
-    if (ga(panel, A_RDY) === '1' && existingOv) {
-      const rb = findChildByClass(existingOv, C_RB);
-      if (rb) rb.disabled = false;
-      return;
-    }
+ const existingOv = findDirectOverlay(panel);
+ if (ga(panel, A_RDY) === '1' && existingOv) {
+ const rb = findChildByClass(existingOv, C_RB);
+ if (rb) rb.disabled = false;
+ return;
+ }
 
-    const doc = docOf(panel);
-    const t = getClientPack();
-    const ov = ensureOverlayShell(panel);
-    ra(ov, 'data-pending');
-    sa(ov, 'data-failed', '1');
-    ra(panel, A_RDY);
-    sa(panel, A_FLD, '1');
-    syncOverlayBadges(ov, panel, false, false);
+ const doc = docOf(panel);
+ const t = getClientPack();
+ const ov = ensureOverlayShell(panel);
+ ra(ov, 'data-pending');
+ sa(ov, 'data-failed', '1');
+ ra(panel, A_RDY);
+ sa(panel, A_FLD, '1');
+ syncOverlayBadges(ov, panel, false, false);
 
-    const body = findChildByClass(ov, C_BD);
-    if (body) {
-      ra(body, 'data-raw-zh');
-      clearEl(body);
-      const errBar = markNoTr(ce(doc, 'span', C_EB));
-      sa(errBar, 'data-fail-reason', reason);
-      const reasonText = getFailureErrorText(reason, t);
-      if (detail) errBar.title = `${reasonText}: ${detail}`;
-      const errTxt = ce(doc, 'span', C_ET);
-      stc(errTxt, reasonText);
-      ap(errBar, errTxt);
+ const body = findChildByClass(ov, C_BD);
+ if (body) {
+ ra(body, 'data-raw-zh');
+ clearEl(body);
+ const errBar = markNoTr(ce(doc, 'span', C_EB));
+ sa(errBar, 'data-fail-reason', reason);
+ const reasonText = getFailureErrorText(reason, t);
+ if (detail) errBar.title = `${reasonText}: ${detail}`;
+ const errTxt = ce(doc, 'span', C_ET);
+ stc(errTxt, reasonText);
+ ap(errBar, errTxt);
 
-      const retryBtn = markNoTr(ce(doc, 'button', C_RT));
-      retryBtn.type = 'button';
-      sa(retryBtn, 'data-testid', 'thought-retry-btn');
-      sa(retryBtn, 'data-no-press-spring', '1');
-      stc(retryBtn, t[6]);
-      onClk(retryBtn, (ev) => {
-        stopEv(ev);
-        retryPanelNow(panel, rawText, mode, sig);
-      });
-      ap(errBar, retryBtn);
-      ap(body, errBar);
-    }
-    applyPanelViewMode(panel);
-  }
+ const retryBtn = markNoTr(ce(doc, 'button', C_RT));
+ retryBtn.type = 'button';
+ sa(retryBtn, 'data-testid', 'thought-retry-btn');
+ sa(retryBtn, 'data-no-press-spring', '1');
+ stc(retryBtn, t[6]);
+ onClk(retryBtn, (ev) => {
+ stopEv(ev);
+ retryPanelNow(panel, rawText, mode, sig);
+ });
+ ap(errBar, retryBtn);
+ ap(body, errBar);
+ }
+ applyPanelViewMode(panel);
+ }
 
-  function renderTranslatedText(panel, text, isPartial, sig, engine = '', streamOpts = null) {
-    if (!panel || typeof text !== 'string' || !text) return;
-    clearTriggerStatusBadge(panel);
-    const ov = ensureOverlayShell(panel);
-    ra(ov, 'data-pending');
-    ra(ov, 'data-failed');
-    ra(panel, A_FLD);
-    const body = findChildByClass(ov, C_BD);
-    if (!body) return;
+ function renderTranslatedText(panel, text, isPartial, sig, engine = '', streamOpts = null) {
+ if (!panel || typeof text !== 'string' || !text) return;
+ clearTriggerStatusBadge(panel);
+ const ov = ensureOverlayShell(panel);
+ ra(ov, 'data-pending');
+ ra(ov, 'data-failed');
+ ra(panel, A_FLD);
+ const body = findChildByClass(ov, C_BD);
+ if (!body) return;
 
-    const isFallback = engine === 'machine-fallback';
-    const steadyPartial =
-      isPartial &&
-      ga(panel, A_RDY) === '1' &&
-      !hasAttr(panel, A_PND) &&
-      (ga(panel, A_FBK) === '1') === isFallback;
+ const isFallback = engine === 'machine-fallback';
+ const steadyPartial =
+ isPartial &&
+ ga(panel, A_RDY) === '1' &&
+ !hasAttr(panel, A_PND) &&
+ (ga(panel, A_FBK) === '1') === isFallback;
 
-    if (isPartial) {
-      if (!lockedHeights.has(panel)) {
-        const curH = panel.offsetHeight || 0;
-        lockedHeights.set(panel, curH);
-        if (curH > 0 && panel[K_ST]) panel[K_ST].minHeight = `${curH}px`;
-      }
-      renderIncrementalStreamDom(panel, body, text, streamOpts?.now || nowMs(), Boolean(streamOpts?.anim && !isMotionOff()));
-      if (steadyPartial) return;
-      syncOverlayBadges(ov, panel, isFallback, false);
-    } else {
-      const commitFinalDom = () => {
-        panelSettleTimers.delete(panel);
-        const prevSt = panelStreamStates.get(panel) || null;
-        panelStreamStates.delete(panel);
-        clearPanelHlItems(panel);
-        if (!isConn(panel) || currentMode === 'off') return;
-        const prevScrollTop = typeof panel.scrollTop === 'number' ? panel.scrollTop : 0;
-        renderSafeMarkdownDom(body, text, ensurePanelFileMap(panel), panel, prevSt);
-        unlockHeight(panel);
-        if (prevScrollTop > 0 && typeof panel.scrollTop === 'number') panel.scrollTop = prevScrollTop;
-      };
+ if (isPartial) {
+ if (!lockedHeights.has(panel)) {
+ const curH = panel.offsetHeight || 0;
+ lockedHeights.set(panel, curH);
+ if (curH > 0 && panel[K_ST]) panel[K_ST].minHeight = `${curH}px`;
+ }
+ renderIncrementalStreamDom(panel, body, text, streamOpts?.now || nowMs(), Boolean(streamOpts?.anim && !isMotionOff()));
+ if (steadyPartial) return;
+ syncOverlayBadges(ov, panel, isFallback, false);
+ } else {
+ const commitFinalDom = () => {
+ panelSettleTimers.delete(panel);
+ const prevSt = panelStreamStates.get(panel) || null;
+ panelStreamStates.delete(panel);
+ clearPanelHlItems(panel);
+ if (!isConn(panel) || currentMode === 'off') return;
+ const prevScrollTop = typeof panel.scrollTop === 'number' ? panel.scrollTop : 0;
+ renderSafeMarkdownDom(body, text, ensurePanelFileMap(panel), panel, prevSt);
+ unlockHeight(panel);
+ if (prevScrollTop > 0 && typeof panel.scrollTop === 'number') panel.scrollTop = prevScrollTop;
+ };
 
-      const st = panelStreamStates.get(panel);
-      const now = nowMs();
-      let youngestAt = 0;
-      if (!isMotionOff()) {
-        if (st && st.cks && st.cks.length) youngestAt = st.cks[st.cks.length - 1].at;
-        for (let i = hlItems.length - 1; i >= 0; i--) {
-          if (hlItems[i].p === panel) {
-            if (hlItems[i].at > youngestAt) youngestAt = hlItems[i].at;
-            break;
-          }
-        }
-      }
-      const remFadeMs = youngestAt > 0 ? Math.max(0, CHUNK_FADE_TTL_MS - Math.max(0, now - youngestAt)) : 0;
+ const st = panelStreamStates.get(panel);
+ const now = nowMs();
+ let youngestAt = 0;
+ if (!isMotionOff()) {
+ if (st && st.cks && st.cks.length) youngestAt = st.cks[st.cks.length - 1].at;
+ for (let i = hlItems.length - 1; i >= 0; i--) {
+ if (hlItems[i].p === panel) {
+ if (hlItems[i].at > youngestAt) youngestAt = hlItems[i].at;
+ break;
+ }
+ }
+ }
+ const remFadeMs = youngestAt > 0 ? Math.max(0, CHUNK_FADE_TTL_MS - Math.max(0, now - youngestAt)) : 0;
 
-      if (remFadeMs > 16) {
-        const prevT = panelSettleTimers.get(panel);
-        if (prevT) clearTimeout(prevT);
-        const timer = setTimeout(commitFinalDom, remFadeMs + 12);
-        if (timer && typeof timer.unref === 'function') timer.unref();
-        panelSettleTimers.set(panel, timer);
-      } else {
-        const prevT = panelSettleTimers.get(panel);
-        if (prevT) {
-          clearTimeout(prevT);
-          panelSettleTimers.delete(panel);
-        }
-        commitFinalDom();
-      }
+ if (remFadeMs > 16) {
+ const prevT = panelSettleTimers.get(panel);
+ if (prevT) clearTimeout(prevT);
+ const timer = setTimeout(commitFinalDom, remFadeMs + 12);
+ if (timer && typeof timer.unref === 'function') timer.unref();
+ panelSettleTimers.set(panel, timer);
+ } else {
+ const prevT = panelSettleTimers.get(panel);
+ if (prevT) {
+ clearTimeout(prevT);
+ panelSettleTimers.delete(panel);
+ }
+ commitFinalDom();
+ }
 
-      syncOverlayBadges(ov, panel, isFallback, true, streamOpts?.truncInfo || null);
-      if (sig) {
-        const effectiveSig = isFallback ? `${sig}:fallback` : sig;
-        sa(panel, A_SIG, effectiveSig);
-        const meta = panelMeta.get(panel) || {};
-        meta.ds = effectiveSig;
-        meta.rs = quickPanelStamp(panel);
-        panelMeta.set(panel, meta);
-      }
-    }
+ syncOverlayBadges(ov, panel, isFallback, true, streamOpts?.truncInfo || null);
+ if (sig) {
+ const effectiveSig = isFallback ? `${sig}:fallback` : sig;
+ sa(panel, A_SIG, effectiveSig);
+ const meta = panelMeta.get(panel) || {};
+ meta.ds = effectiveSig;
+ meta.rs = quickPanelStamp(panel);
+ panelMeta.set(panel, meta);
+ }
+ }
 
-    ra(panel, A_PND);
-    sa(panel, A_RDY, '1');
-    applyPanelViewMode(panel);
-  }
+ ra(panel, A_PND);
+ sa(panel, A_RDY, '1');
+ applyPanelViewMode(panel);
+ }
 
-  function withLangSuffix(baseTag, lang = currentLang) {
-    const tl = normalizeLangCode(lang) || resolveActiveLang();
-    return tl === 'zh-CN' ? baseTag : `${baseTag}_${tl}`;
-  }
+ function withLangSuffix(baseTag, lang = currentLang) {
+ const tl = normalizeLangCode(lang) || resolveActiveLang();
+ return tl === 'zh-CN' ? baseTag : `${baseTag}_${tl}`;
+ }
 
-  const sigFromBody = (kb, mode, lang = currentLang) => {
-    const base = mode === 'machine' ? 'mt' : activeStyleTag || 'ai_pending';
-    return `${withLangSuffix(base, lang)}:sig${kb}`;
-  };
+ const sigFromBody = (kb, mode, lang = currentLang) => {
+ const base = mode === 'machine' ? 'mt' : activeStyleTag || 'ai_pending';
+ return `${withLangSuffix(base, lang)}:sig${kb}`;
+ };
 
-  function findCachedByBody(kb, mode, lang = currentLang) {
-    if (!kb) return '';
-    const base = mode === 'machine' ? 'mt' : activeStyleTag;
-    if (!base) return '';
-    return memCache.get(`${withLangSuffix(base, lang)}${kb}`) || '';
-  }
+ function findCachedByBody(kb, mode, lang = currentLang) {
+ if (!kb) return '';
+ const base = mode === 'machine' ? 'mt' : activeStyleTag;
+ if (!base) return '';
+ return memCache.get(`${withLangSuffix(base, lang)}${kb}`) || '';
+ }
 
-  function claimPanelEntry(panel, entry) {
-    if (!panel) return;
-    const prev = panelActiveEntry.get(panel);
-    if (prev && prev !== entry) {
-      const idx = prev.ps.indexOf(panel);
-      if (idx >= 0) prev.ps.splice(idx, 1);
-      if (!prev.ps.length && !prev.dn) cancelTranslateRequest(prev);
-    }
-    if (entry) {
-      panelActiveEntry.set(panel, entry);
-      if (!entry.ps.includes(panel)) entry.ps.push(panel);
-    } else {
-      panelActiveEntry.delete(panel);
-    }
-  }
+ function claimPanelEntry(panel, entry) {
+ if (!panel) return;
+ const prev = panelActiveEntry.get(panel);
+ if (prev && prev !== entry) {
+ const idx = prev.ps.indexOf(panel);
+ if (idx >= 0) prev.ps.splice(idx, 1);
+ if (!prev.ps.length && !prev.dn) cancelTranslateRequest(prev);
+ }
+ if (entry) {
+ panelActiveEntry.set(panel, entry);
+ if (!entry.ps.includes(panel)) entry.ps.push(panel);
+ } else {
+ panelActiveEntry.delete(panel);
+ }
+ }
 
-  function bindPanelToInflight(entry, panel, expanded) {
-    if (panel) claimPanelEntry(panel, entry);
-    if (panel && expanded) {
-      const shown = entry.sh || entry.lp;
-      if (shown) {
-        renderTranslatedText(panel, shown, true, null, '', { inc: Boolean(entry.sh), anim: false, now: nowMs() });
-      } else {
-        const t = getClientPack();
-        renderPendingState(panel, entry.m === 'machine' ? t[7] : t[8], entry.m === 'machine' ? 'machine' : 'ai');
-      }
-    }
-  }
+ function bindPanelToInflight(entry, panel, expanded) {
+ if (panel) claimPanelEntry(panel, entry);
+ if (panel && expanded) {
+ const shown = entry.sh || entry.lp;
+ if (shown) {
+ renderTranslatedText(panel, shown, true, null, '', { inc: Boolean(entry.sh), anim: false, now: nowMs() });
+ } else {
+ const t = getClientPack();
+ renderPendingState(panel, entry.m === 'machine' ? t[7] : t[8], entry.m === 'machine' ? 'machine' : 'ai');
+ }
+ }
+ }
 
-  function startOrJoinTranslation(panel, rawText, mode, sig, srcSkelHash, expanded, opts = {}) {
-    const force = Boolean(opts.force);
-    const bypassCache = Boolean(opts.bypassCache || opts.force);
-    const priority = Number(opts.priority) || 0;
-    const sendPlan = sliceThoughtForSafeSend(rawText);
-    const truncInfo = sendPlan.truncated ? sendPlan : null;
-    const skelBody = srcSkelHash && srcSkelHash.startsWith('sig') ? srcSkelHash.slice(3) : computeSkelBody(normalizeTextKey(rawText));
+ function startOrJoinTranslation(panel, rawText, mode, sig, srcSkelHash, expanded, opts = {}) {
+ const force = Boolean(opts.force);
+ const bypassCache = Boolean(opts.bypassCache || opts.force);
+ const priority = Number(opts.priority) || 0;
+ const sendPlan = sliceThoughtForSafeSend(rawText);
+ const truncInfo = sendPlan.truncated ? sendPlan : null;
+ const skelBody = srcSkelHash && srcSkelHash.startsWith('sig') ? srcSkelHash.slice(3) : computeSkelBody(normalizeTextKey(rawText));
 
-    if (!force) {
-      const cached = findCachedByBody(skelBody, mode);
-      if (cached) {
-        claimPanelEntry(panel, null);
-        if (panel && expanded) {
-          renderTranslatedText(panel, cached, false, sig, mode === 'machine' ? 'machine' : 'ai', { truncInfo });
-        }
-        return;
-      }
-      if (isSigInCooldown(sig)) {
-        claimPanelEntry(panel, null);
-        const failMeta = getSigFailureMeta(sig);
-        if (panel && expanded && ga(panel, A_FLD) !== '1') {
-          renderFailedState(panel, rawText, mode, sig, failMeta ? { reason: failMeta.r, detail: failMeta.d } : null);
-        } else if (panel && failMeta) {
-          syncTriggerStatusBadge(panel, failMeta.r, failMeta.d, sig, rawText, mode);
-        }
-        return;
-      }
-      const existing = inflightBySig.get(sig);
-      if (existing && !existing.x && nowMs() - existing.at <= INFLIGHT_TTL_MS) {
-        bindPanelToInflight(existing, panel, expanded);
-        return;
-      }
-      if (existing) {
-        cancelFlushHandle(existing);
-        inflightBySig.delete(sig);
-      }
-    } else {
-      failedSigs.delete(sig);
-    }
+ if (!force) {
+ const cached = findCachedByBody(skelBody, mode);
+ if (cached) {
+ claimPanelEntry(panel, null);
+ if (panel && expanded) {
+ renderTranslatedText(panel, cached, false, sig, mode === 'machine' ? 'machine' : 'ai', { truncInfo });
+ }
+ return;
+ }
+ if (isSigInCooldown(sig)) {
+ claimPanelEntry(panel, null);
+ const failMeta = getSigFailureMeta(sig);
+ if (panel && expanded && ga(panel, A_FLD) !== '1') {
+ renderFailedState(panel, rawText, mode, sig, failMeta ? { reason: failMeta.r, detail: failMeta.d } : null);
+ } else if (panel && failMeta) {
+ syncTriggerStatusBadge(panel, failMeta.r, failMeta.d, sig, rawText, mode);
+ }
+ return;
+ }
+ const existing = inflightBySig.get(sig);
+ if (existing && !existing.x && nowMs() - existing.at <= INFLIGHT_TTL_MS) {
+ bindPanelToInflight(existing, panel, expanded);
+ return;
+ }
+ if (existing) {
+ cancelFlushHandle(existing);
+ inflightBySig.delete(sig);
+ }
+ } else {
+ failedSigs.delete(sig);
+ }
 
-    const br = getBridge();
-    if (!br || typeof br.translateStream !== 'function') return;
+ const br = getBridge();
+ if (!br || typeof br.translateStream !== 'function') return;
 
-    const requestId = `op_tr_${nowMs().toString(36)}_${++reqSeq}`;
-    const entry = {
-      id: requestId,
-      sk: srcSkelHash,
-      sc: panel ? quickStructureSig(panel) : null,
-      m: mode,
-      at: nowMs(),
-      x: false,
-      lp: '',
-      tg: '',
-      sh: '',
-      cy: 0,
-      pa: 0,
-      pSk: 0,
-      pRaf: null,
-      dn: false,
-      fn: null,
-      fa: 0,
-      pp: '',
-      fTm: null,
-      tr: truncInfo,
-      ps: [],
-    };
-    if (panel) claimPanelEntry(panel, entry);
-    inflightBySig.set(sig, entry);
+ const requestId = `op_tr_${nowMs().toString(36)}_${++reqSeq}`;
+ const entry = {
+ id: requestId,
+ sk: srcSkelHash,
+ sc: panel ? quickStructureSig(panel) : null,
+ m: mode,
+ at: nowMs(),
+ x: false,
+ lp: '',
+ tg: '',
+ sh: '',
+ cy: 0,
+ pa: 0,
+ pSk: 0,
+ pRaf: null,
+ dn: false,
+ fn: null,
+ fa: 0,
+ pp: '',
+ fTm: null,
+ tr: truncInfo,
+ ps: [],
+ };
+ if (panel) claimPanelEntry(panel, entry);
+ inflightBySig.set(sig, entry);
 
-    if (panel && expanded) {
-      const t = getClientPack();
-      renderPendingState(panel, mode === 'machine' ? t[7] : t[8], mode === 'machine' ? 'machine' : 'ai');
-    }
+ if (panel && expanded) {
+ const t = getClientPack();
+ renderPendingState(panel, mode === 'machine' ? t[7] : t[8], mode === 'machine' ? 'machine' : 'ai');
+ }
 
-    const verifyPanel = (p) => {
-      if (!isConn(p) || panelActiveEntry.get(p) !== entry) return false;
-      const cs = quickStructureSig(p);
-      if (entry.sc && cs && (cs.c !== entry.sc.c || cs.f !== entry.sc.f || cs.l !== entry.sc.l)) {
-        const inf = extractPanelInfo(p);
-        if (inf.t && `sig${inf.k}` !== entry.sk) return false;
-        entry.sc = cs;
-      }
-      return true;
-    };
+ const verifyPanel = (p) => {
+ if (!isConn(p) || panelActiveEntry.get(p) !== entry) return false;
+ const cs = quickStructureSig(p);
+ if (entry.sc && cs && (cs.c !== entry.sc.c || cs.f !== entry.sc.f || cs.l !== entry.sc.l)) {
+ const inf = extractPanelInfo(p);
+ if (inf.t && `sig${inf.k}` !== entry.sk) return false;
+ entry.sc = cs;
+ }
+ return true;
+ };
 
-    const flushPartialToPanels = (partialStr, streamOpts = null) => {
-      const trimmed = String(partialStr || '').trimStart();
-      if (!trimmed || trimmed === entry.lp || entry.x) return;
-      const isFirstChunk = !entry.lp;
-      entry.lp = trimmed;
-      entry.fa = nowMs();
-      entry.pp = '';
-      for (const p of entry.ps) {
-        if (verifyPanel(p)) {
-          if (isFirstChunk) clearPanelStreamState(p);
-          renderTranslatedText(p, trimmed, true, null, '', streamOpts);
-        }
-      }
-    };
+ const flushPartialToPanels = (partialStr, streamOpts = null) => {
+ const trimmed = String(partialStr || '').trimStart();
+ if (!trimmed || trimmed === entry.lp || entry.x) return;
+ const isFirstChunk = !entry.lp;
+ entry.lp = trimmed;
+ entry.fa = nowMs();
+ entry.pp = '';
+ for (const p of entry.ps) {
+ if (verifyPanel(p)) {
+ if (isFirstChunk) clearPanelStreamState(p);
+ renderTranslatedText(p, trimmed, true, null, '', streamOpts);
+ }
+ }
+ };
 
-    const commitFinalPayloadToPanels = (pl) => {
-      if (inflightBySig.get(sig) === entry) inflightBySig.delete(sig);
-      if (!pl || currentMode === 'off' || entry.x) return;
-      for (const p of entry.ps) {
-        if (panelActiveEntry.get(p) === entry) panelActiveEntry.delete(p);
-        if (!isConn(p)) continue;
-        const inf = extractPanelInfo(p);
-        if (inf.t && `sig${inf.k}` !== entry.sk) continue;
-        if (isPanelCurrentlyExpanded(p) && !isHiddenByAncestor(null, p)) {
-          renderTranslatedText(p, pl.z, false, pl.s, pl.e, { truncInfo: pl.tr || entry.tr || null });
-        } else {
-          clearTriggerStatusBadge(p);
-          const m = panelMeta.get(p) || {};
-          m.ps = pl.s;
-          m.rs = inf.s;
-          panelMeta.set(p, m);
-        }
-      }
-      scheduleScan(30);
-    };
+ const commitFinalPayloadToPanels = (pl) => {
+ if (inflightBySig.get(sig) === entry) inflightBySig.delete(sig);
+ if (!pl || currentMode === 'off' || entry.x) return;
+ for (const p of entry.ps) {
+ if (panelActiveEntry.get(p) === entry) panelActiveEntry.delete(p);
+ if (!isConn(p)) continue;
+ const inf = extractPanelInfo(p);
+ if (inf.t && `sig${inf.k}` !== entry.sk) continue;
+ if (isPanelCurrentlyExpanded(p) && !isHiddenByAncestor(null, p)) {
+ renderTranslatedText(p, pl.z, false, pl.s, pl.e, { truncInfo: pl.tr || entry.tr || null });
+ } else {
+ clearTriggerStatusBadge(p);
+ const m = panelMeta.get(p) || {};
+ m.ps = pl.s;
+ m.rs = inf.s;
+ panelMeta.set(p, m);
+ }
+ }
+ scheduleScan(30);
+ };
 
-    const ensurePacerLoop = () => {
-      if (entry.pRaf || entry.pTm || entry.x || currentMode === 'off') return;
-      const raf = getRafFn();
-      if (!raf) return;
-      const stepPacer = () => {
-        entry.pRaf = null;
-        if (currentMode === 'off' || entry.x) return;
-        const now = nowMs();
-        if (isMotionOff()) {
-          if (entry.dn && entry.fn) {
-            entry.sh = entry.fn.z;
-            commitFinalPayloadToPanels(entry.fn);
-          } else if (entry.tg) {
-            entry.sh = entry.tg;
-            flushPartialToPanels(entry.sh, { inc: true, anim: false, now });
-          }
-          return;
-        }
+ const ensurePacerLoop = () => {
+ if (entry.pRaf || entry.pTm || entry.x || currentMode === 'off') return;
+ const raf = getRafFn();
+ if (!raf) return;
+ const stepPacer = () => {
+ entry.pRaf = null;
+ if (currentMode === 'off' || entry.x) return;
+ const now = nowMs();
+ if (isMotionOff()) {
+ if (entry.dn && entry.fn) {
+ entry.sh = entry.fn.z;
+ commitFinalPayloadToPanels(entry.fn);
+ } else if (entry.tg) {
+ entry.sh = entry.tg;
+ flushPartialToPanels(entry.sh, { inc: true, anim: false, now });
+ }
+ return;
+ }
 
-        const target = entry.tg;
-        if (!target) return;
-        if (!target.startsWith(entry.sh)) {
-          let common = 0;
-          const lim = Math.min(target.length, entry.sh.length);
-          while (common < lim && target.charCodeAt(common) === entry.sh.charCodeAt(common)) common++;
-          entry.sh = target.slice(0, common);
-        }
+ const target = entry.tg;
+ if (!target) return;
+ if (!target.startsWith(entry.sh)) {
+ let common = 0;
+ const lim = Math.min(target.length, entry.sh.length);
+ while (common < lim && target.charCodeAt(common) === entry.sh.charCodeAt(common)) common++;
+ entry.sh = target.slice(0, common);
+ }
 
-        const backlog = target.length - entry.sh.length;
-        if (backlog <= 0) {
-          if (entry.dn && entry.fn) commitFinalPayloadToPanels(entry.fn);
-          return;
-        }
+ const backlog = target.length - entry.sh.length;
+ if (backlog <= 0) {
+ if (entry.dn && entry.fn) commitFinalPayloadToPanels(entry.fn);
+ return;
+ }
 
-        const highThroughput = backlog > 128;
-        const rem = (highThroughput ? STREAM_FLUSH_MS : 30) - (now - entry.pa);
-        if (entry.pa > 0 && !entry.dn && rem > 0) {
-          entry.pSk = (entry.pSk || 0) + 1;
-          if ((highThroughput || entry.pSk >= 2) && typeof setTimeout === 'function' && rem > 6) {
-            entry.pSk = 0;
-            entry.pTm = setTimeout(() => {
-              entry.pTm = null;
-              if (!entry.x && currentMode !== 'off') ensurePacerLoop();
-            }, Math.ceil(highThroughput ? rem : rem - 2));
-            entry.pTm?.unref?.();
-          } else {
-            entry.pRaf = raf(stepPacer);
-          }
-          return;
-        }
-        entry.pSk = 0;
+ const highThroughput = backlog > 128;
+ const rem = (highThroughput ? STREAM_FLUSH_MS : 30) - (now - entry.pa);
+ if (entry.pa > 0 && !entry.dn && rem > 0) {
+ entry.pSk = (entry.pSk || 0) + 1;
+ if ((highThroughput || entry.pSk >= 2) && typeof setTimeout === 'function' && rem > 6) {
+ entry.pSk = 0;
+ entry.pTm = setTimeout(() => {
+ entry.pTm = null;
+ if (!entry.x && currentMode !== 'off') ensurePacerLoop();
+ }, Math.ceil(highThroughput ? rem : rem - 2));
+ entry.pTm?.unref?.();
+ } else {
+ entry.pRaf = raf(stepPacer);
+ }
+ return;
+ }
+ entry.pSk = 0;
 
-        if (highThroughput) {
-          entry.cy = 0;
-          entry.pa = now;
-          entry.sh = target;
-        } else {
-          const dt = entry.pa > 0 ? Math.min(80, Math.max(8, now - entry.pa)) : 16.67;
-          const basePerFrame = entry.dn
-            ? Math.max(3.2, backlog / 6.2)
-            : backlog > 48
-            ? Math.max(3.0, backlog / 9.5)
-            : Math.max(1.25, backlog / 11.5);
+ if (highThroughput) {
+ entry.cy = 0;
+ entry.pa = now;
+ entry.sh = target;
+ } else {
+ const dt = entry.pa > 0 ? Math.min(80, Math.max(8, now - entry.pa)) : 16.67;
+ const basePerFrame = entry.dn
+ ? Math.max(3.2, backlog / 6.2)
+ : backlog > 48
+ ? Math.max(3.0, backlog / 9.5)
+ : Math.max(1.25, backlog / 11.5);
 
-          entry.cy += basePerFrame * (dt / 16.67);
-          const minChunk = backlog === 1 || entry.dn || now - entry.pa >= 26 ? 1 : 2;
-          if (entry.cy < minChunk) {
-            entry.pRaf = raf(stepPacer);
-            return;
-          }
+ entry.cy += basePerFrame * (dt / 16.67);
+ const minChunk = backlog === 1 || entry.dn || now - entry.pa >= 26 ? 1 : 2;
+ if (entry.cy < minChunk) {
+ entry.pRaf = raf(stepPacer);
+ return;
+ }
 
-          const nextIdx = advanceSafeChunkEnd(target, entry.sh.length, Math.min(backlog, Math.floor(entry.cy)));
-          entry.cy = Math.max(0, entry.cy - (nextIdx - entry.sh.length));
-          entry.pa = now;
-          entry.sh = target.slice(0, nextIdx);
-        }
+ const nextIdx = advanceSafeChunkEnd(target, entry.sh.length, Math.min(backlog, Math.floor(entry.cy)));
+ entry.cy = Math.max(0, entry.cy - (nextIdx - entry.sh.length));
+ entry.pa = now;
+ entry.sh = target.slice(0, nextIdx);
+ }
 
-        flushPartialToPanels(entry.sh, { inc: true, anim: true, now });
+ flushPartialToPanels(entry.sh, { inc: true, anim: true, now });
 
-        if (entry.sh.length < entry.tg.length) entry.pRaf = raf(stepPacer);
-        else if (entry.dn && entry.fn) commitFinalPayloadToPanels(entry.fn);
-      };
-      entry.pRaf = raf(stepPacer);
-    };
+ if (entry.sh.length < entry.tg.length) entry.pRaf = raf(stepPacer);
+ else if (entry.dn && entry.fn) commitFinalPayloadToPanels(entry.fn);
+ };
+ entry.pRaf = raf(stepPacer);
+ };
 
-    const scheduleAlignedStreamFlush = () => {
-      if (entry.fTm || entry.x) return;
-      entry.fTm = setTimeout(() => {
-        entry.fTm = null;
-        if (currentMode === 'off' || entry.x || !entry.pp) return;
-        if (entry.fa > 0 && nowMs() - entry.fa < STREAM_FLUSH_MS) return scheduleAlignedStreamFlush();
-        flushPartialToPanels(entry.pp);
-      }, STREAM_FLUSH_MS);
-    };
+ const scheduleAlignedStreamFlush = () => {
+ if (entry.fTm || entry.x) return;
+ entry.fTm = setTimeout(() => {
+ entry.fTm = null;
+ if (currentMode === 'off' || entry.x || !entry.pp) return;
+ if (entry.fa > 0 && nowMs() - entry.fa < STREAM_FLUSH_MS) return scheduleAlignedStreamFlush();
+ flushPartialToPanels(entry.pp);
+ }, STREAM_FLUSH_MS);
+ };
 
-    const failEntry = (errOrRes) => {
-      cancelFlushHandle(entry);
-      if (inflightBySig.get(sig) === entry) inflightBySig.delete(sig);
-      if (entry.x || currentMode === 'off') return;
-      const reason = classifyFailureReason(errOrRes);
-      const detail = sanitizeClientErrorText(
-        (errOrRes && (errOrRes.error || errOrRes.message)) || (typeof errOrRes === 'string' ? errOrRes : '')
-      );
-      recordSigFailure(sig, { reason, detail });
-      for (const p of entry.ps) {
-        if (panelActiveEntry.get(p) === entry) {
-          panelActiveEntry.delete(p);
-          if (isConn(p)) {
-            if (isPanelCurrentlyExpanded(p)) {
-              renderFailedState(p, rawText, mode, sig, { reason, detail });
-            } else {
-              clearPendingKeepRaw(p);
-              syncTriggerStatusBadge(p, reason, detail, sig, rawText, mode);
-            }
-          }
-        }
-      }
-    };
+ const failEntry = (errOrRes) => {
+ cancelFlushHandle(entry);
+ if (inflightBySig.get(sig) === entry) inflightBySig.delete(sig);
+ if (entry.x || currentMode === 'off') return;
+ const reason = classifyFailureReason(errOrRes);
+ const detail = sanitizeClientErrorText(
+ (errOrRes && (errOrRes.error || errOrRes.message)) || (typeof errOrRes === 'string' ? errOrRes : '')
+ );
+ recordSigFailure(sig, { reason, detail });
+ for (const p of entry.ps) {
+ if (panelActiveEntry.get(p) === entry) {
+ panelActiveEntry.delete(p);
+ if (isConn(p)) {
+ if (isPanelCurrentlyExpanded(p)) {
+ renderFailedState(p, rawText, mode, sig, { reason, detail });
+ } else {
+ clearPendingKeepRaw(p);
+ syncTriggerStatusBadge(p, reason, detail, sig, rawText, mode);
+ }
+ }
+ }
+ }
+ };
 
-    const reqLang = currentLang || resolveActiveLang();
-    br.translateStream(
-      { text: sendPlan.text, mode, priority, requestId, force, bypassCache, targetLang: reqLang },
-      (partial) => {
-        if (currentMode === 'off' || entry.x || (currentLang || resolveActiveLang()) !== reqLang || typeof partial !== 'string' || !partial.trim()) return;
-        const trimmed = partial.trimStart();
-        if (!trimmed) return;
-        if (canUseSmoothStream()) {
-          entry.tg = trimmed;
-          ensurePacerLoop();
-          return;
-        }
-        entry.pp = trimmed;
-        const now = nowMs();
-        if (entry.fa === 0) flushPartialToPanels(trimmed);
-        else if (now - entry.fa >= STREAM_FLUSH_MS) {
-          cancelFlushHandle(entry);
-          flushPartialToPanels(trimmed);
-        } else scheduleAlignedStreamFlush();
-      }
-    )
-      .then((res) => {
-        if (currentMode === 'off' || entry.x || res?.cancelled) {
-          cancelFlushHandle(entry);
-          if (inflightBySig.get(sig) === entry) inflightBySig.delete(sig);
-          for (const p of entry.ps) {
-            if (isConn(p) && ga(p, A_RDY) !== '1') clearPendingKeepRaw(p);
-          }
-          return;
-        }
-        if (res && res.ok && res.skipped) {
-          cancelFlushHandle(entry);
-          if (inflightBySig.get(sig) === entry) inflightBySig.delete(sig);
-          for (const p of entry.ps) {
-            if (panelActiveEntry.get(p) === entry) panelActiveEntry.delete(p);
-            if (isConn(p)) {
-              cleanOverlayKeepRaw(p);
-              const inf = extractPanelInfo(p);
-              const m = panelMeta.get(p) || {};
-              m.skippedSig = sig;
-              m.rs = inf.s || quickPanelStamp(p);
-              panelMeta.set(p, m);
-            }
-          }
-          return;
-        }
-        if (res && res.ok && typeof res.text === 'string' && res.text.trim()) {
-          const finalZh = res.text.trim();
-          const isFb = res.engine === 'machine-fallback' || Boolean(res.fallback);
-          const eng = isFb ? 'machine-fallback' : res.engine || (mode === 'machine' ? 'machine' : 'ai');
-          failedSigs.delete(sig);
-          const fallbackBase = isFb || mode === 'machine' ? 'mt' : activeStyleTag || 'ai_technical';
-          putMemCache(res.key || `${withLangSuffix(fallbackBase, reqLang)}${skelBody}`, finalZh, true);
+ const reqLang = currentLang || resolveActiveLang();
+ br.translateStream(
+ { text: sendPlan.text, mode, priority, requestId, force, bypassCache, targetLang: reqLang },
+ (partial) => {
+ if (currentMode === 'off' || entry.x || (currentLang || resolveActiveLang()) !== reqLang || typeof partial !== 'string' || !partial.trim()) return;
+ const trimmed = partial.trimStart();
+ if (!trimmed) return;
+ if (canUseSmoothStream()) {
+ entry.tg = trimmed;
+ ensurePacerLoop();
+ return;
+ }
+ entry.pp = trimmed;
+ const now = nowMs();
+ if (entry.fa === 0) flushPartialToPanels(trimmed);
+ else if (now - entry.fa >= STREAM_FLUSH_MS) {
+ cancelFlushHandle(entry);
+ flushPartialToPanels(trimmed);
+ } else scheduleAlignedStreamFlush();
+ }
+ )
+ .then((res) => {
+ if (currentMode === 'off' || entry.x || res?.cancelled) {
+ cancelFlushHandle(entry);
+ if (inflightBySig.get(sig) === entry) inflightBySig.delete(sig);
+ for (const p of entry.ps) {
+ if (isConn(p) && ga(p, A_RDY) !== '1') clearPendingKeepRaw(p);
+ }
+ return;
+ }
+ if (res && res.ok && res.skipped) {
+ cancelFlushHandle(entry);
+ if (inflightBySig.get(sig) === entry) inflightBySig.delete(sig);
+ for (const p of entry.ps) {
+ if (panelActiveEntry.get(p) === entry) panelActiveEntry.delete(p);
+ if (isConn(p)) {
+ cleanOverlayKeepRaw(p);
+ const inf = extractPanelInfo(p);
+ const m = panelMeta.get(p) || {};
+ m.skippedSig = sig;
+ m.rs = inf.s || quickPanelStamp(p);
+ panelMeta.set(p, m);
+ }
+ }
+ return;
+ }
+ if (res && res.ok && typeof res.text === 'string' && res.text.trim()) {
+ const finalZh = res.text.trim();
+ const isFb = res.engine === 'machine-fallback' || Boolean(res.fallback);
+ const eng = isFb ? 'machine-fallback' : res.engine || (mode === 'machine' ? 'machine' : 'ai');
+ failedSigs.delete(sig);
+ const fallbackBase = isFb || mode === 'machine' ? 'mt' : activeStyleTag || 'ai_technical';
+ putMemCache(res.key || `${withLangSuffix(fallbackBase, reqLang)}${skelBody}`, finalZh, true);
 
-          const finalTrunc =
-            entry.tr ||
-            (res.truncated
-              ? { truncated: true, totalChars: res.originalLength || rawText.length, sentChars: res.translatedLength || sendPlan.sentChars }
-              : null);
+ const finalTrunc =
+ entry.tr ||
+ (res.truncated
+ ? { truncated: true, totalChars: res.originalLength || rawText.length, sentChars: res.translatedLength || sendPlan.sentChars }
+ : null);
 
-          if ((currentLang || resolveActiveLang()) !== reqLang) {
+ if ((currentLang || resolveActiveLang()) !== reqLang) {
             cancelFlushHandle(entry);
             if (inflightBySig.get(sig) === entry) inflightBySig.delete(sig);
             for (const p of entry.ps) {
@@ -3064,13 +3096,16 @@ trackedWaitPanels.delete(panel);
  }
  }
  if (!outItems || outItems.length !== strings.length) return onFail();
+ let wroteShort = 0;
  for (let k = 0; k < strings.length; k++) {
  const trText = typeof outItems[k] === 'string' ? outItems[k].trim() : '';
  if (trText && trText !== strings[k]) {
  if (cache.size >= 600) { const oldest = cache.keys().next().value; if (oldest !== undefined) cache.delete(oldest); }
  cache.set(`${prefix}${strings[k]}`, trText);
+ wroteShort = 1;
  }
  }
+ if (wroteShort && (cache === titleCache || cache === toolSummaryCache)) persistShortCache();
  for (let i = 0; i < cands.length; i++) {
  const cand = cands[i], idx = idxMap.get(cand.trimmed);
  const trText = idx !== undefined && typeof outItems[idx] === 'string' ? outItems[idx].trim() : '';
@@ -3081,100 +3116,119 @@ trackedWaitPanels.delete(panel);
  }
  const markToolSummaryFailed = (k, u) => markLruFail(toolSummaryFailedUntil, k, u);
  const pruneDetachedToolSummaryRecords = () => pruneDetachedRecs(toolSummaryRecords, toolSummaryNodeMap);
-function collectToolSummaryTargets(vp) {
-const scope = isConn(cachedConvRoot) && cachedConvRoot.querySelectorAll ? cachedConvRoot : document;
-const thoughtPanelSet = new Set(), tBtns = queryTriggers();
-for (let i = 0; i < tBtns.length; i++) { const tp = nextSib(tBtns[i]); if (tp) thoughtPanelSet.add(tp); }
-const containers = [], seenContainer = new Set(), rawCands = [];
-const stage = (c) => { if (c && !seenContainer.has(c) && isConn(c)) { seenContainer.add(c); rawCands.push(c); } };
-const groupTrigs = scope.querySelectorAll ? scope.querySelectorAll(SEL_TOOL_TRIGGERS) : [];
-const findBody = W.__agPrismToolStepVerbs?.findToolCollapsibleBody;
-for (let i = 0; i < groupTrigs.length; i++) {
-const trig = groupTrigs[i]; if (!trig) continue;
-if (ga(trig, 'data-testid') === 'tool-group-collapsible') stage(trig);
-if (ga(trig, A_EXP) !== 'true') continue;
-const bodyDiv = findBody ? findBody(trig) : nextSib(trig);
-if (bodyDiv && (findBody || String(bodyDiv.tagName || '').toUpperCase() === 'DIV')) stage(bodyDiv);
-}
-const visSet = new Set(); let sawOffTool = false;
-for (let i = 0; i < rawCands.length; i++) {
-const c = rawCands[i];
-if (probeViewportBand(c, vp, true) === 0) { sawOffTool = true; watchOff(c, 't'); continue; }
-if (isHiddenByAncestor(null, c)) continue;
-visSet.add(c); containers.push(c);
-}
-const rowEls = scope.querySelectorAll ? scope.querySelectorAll(SEL_TOOL_ROWS) : [];
-if (rowEls && rowEls.length) {
-const orphanRaw = [];
-for (let i = 0; i < rowEls.length; i++) {
-const r = rowEls[i];
-let insideKnown = false;
-for (let cur = parEl(r); cur; cur = parEl(cur)) if (seenContainer.has(cur)) { insideKnown = true; break; }
-if (!insideKnown) orphanRaw.push(r);
-}
-const byParent = new Map();
-for (let i = 0; i < orphanRaw.length; i++) {
-const r = orphanRaw[i];
-if (probeViewportBand(r, vp, true) === 0) { sawOffTool = true; watchOff(r, 't'); continue; }
-if (isHiddenByAncestor(null, r)) continue;
-const p = parEl(r) || r;
-if (!byParent.has(p)) byParent.set(p, []);
-byParent.get(p).push(r);
-}
-for (const [p, rows] of byParent.entries()) if (!visSet.has(p)) { visSet.add(p); containers.push({ __rows: rows }); }
-}
-hasOffscreenTools = sawOffTool;
-return { containers, thoughtPanelSet };
-}
-function scanToolSummaryContainers(preRead) {
-pruneDetachedToolSummaryRecords();
-if (!translateToolSummaries || currentMode === 'off' || typeof document === 'undefined') return;
-const br = getBridge();
-if (!br || typeof br.translateStream !== 'function') return;
-const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(readViewportDims());
- if (!containers.length) return;
- const activeLang = resolveActiveLang();
- const activeMode = currentMode;
- const modePrefix = `${activeMode}:${activeLang}:`;
- const visitedNodes = new Set();
- const now = nowMs();
- for (let ci = 0; ci < containers.length; ci++) {
- const c = containers[ci];
- const candidates = [];
- if (c && c.__rows) {
- for (let ri = 0; ri < c.__rows.length; ri++) {
- collectToolSummaryTextNodes(c.__rows[ri], candidates, visitedNodes, thoughtPanelSet);
+ function collectToolSummaryTargets(vp) {
+ const scope = isConn(cachedConvRoot) && cachedConvRoot.querySelectorAll ? cachedConvRoot : document;
+ const thoughtPanelSet = new Set(), tBtns = queryTriggers();
+ for (let i = 0; i < tBtns.length; i++) { const tp = nextSib(tBtns[i]); if (tp) thoughtPanelSet.add(tp); }
+ const containers = [], cachedHits = [], seenContainer = new Set(), rawCands = [];
+ const activeLang = resolveActiveLang(), modePrefix = `${currentMode}:${activeLang}:`, visitedNodes = new Set();
+ const stage = (c) => { if (c && !seenContainer.has(c) && isConn(c)) { seenContainer.add(c); rawCands.push(c); } };
+ const groupTrigs = scope.querySelectorAll ? scope.querySelectorAll(SEL_TOOL_TRIGGERS) : [];
+ const findBody = W.__agPrismToolStepVerbs?.findToolCollapsibleBody;
+ for (let i = 0; i < groupTrigs.length; i++) {
+ const trig = groupTrigs[i]; if (!trig) continue;
+ if (ga(trig, 'data-testid') === 'tool-group-collapsible') stage(trig);
+ if (ga(trig, A_EXP) !== 'true') continue;
+ const bodyDiv = findBody ? findBody(trig) : nextSib(trig);
+ if (bodyDiv && (findBody || String(bodyDiv.tagName || '').toUpperCase() === 'DIV')) stage(bodyDiv);
  }
- } else {
- collectToolSummaryTextNodes(c, candidates, visitedNodes, thoughtPanelSet);
+ const visSet = new Set(); let sawOffTool = false;
+ const splitCands = (list, el, isRows) => {
+ const cands = [];
+ if (isRows) { for (let ri = 0; ri < list.length; ri++) collectToolSummaryTextNodes(list[ri], cands, visitedNodes, thoughtPanelSet); }
+ else collectToolSummaryTextNodes(el, cands, visitedNodes, thoughtPanelSet);
+ const cold = [];
+ for (let i = 0; i < cands.length; i++) {
+ const cd = cands[i], hit = cd.staticTr || toolSummaryCache.get(`${modePrefix}${cd.trimmed}`);
+ if (hit) cachedHits.push({ c: cd, t: hit }); else cold.push(cd);
  }
- if (!candidates.length) continue;
- const uncached = [];
- const uniqueTrimmed = [];
- const uniqueIdxMap = new Map();
+ return cold;
+ };
+ for (let i = 0; i < rawCands.length; i++) {
+ const c = rawCands[i];
+ const cold = splitCands(null, c, false);
+ if (!cold.length) { visSet.add(c); continue; }
+ if (probeViewportBand(c, vp, true) === 0) { sawOffTool = true; watchOff(c, 't'); continue; }
+ if (isHiddenByAncestor(null, c)) continue;
+ visSet.add(c); containers.push({ c, cands: cold });
+ }
+ const rowEls = scope.querySelectorAll ? scope.querySelectorAll(SEL_TOOL_ROWS) : [];
+ if (rowEls && rowEls.length) {
+ const orphanRaw = [];
+ for (let i = 0; i < rowEls.length; i++) {
+ const r = rowEls[i]; let insideKnown = false;
+ for (let cur = parEl(r); cur; cur = parEl(cur)) if (seenContainer.has(cur)) { insideKnown = true; break; }
+ if (!insideKnown) orphanRaw.push(r);
+ }
+ const byParent = new Map();
+ for (let i = 0; i < orphanRaw.length; i++) {
+ const r = orphanRaw[i];
+ const p = parEl(r) || r;
+ if (!byParent.has(p)) byParent.set(p, []);
+ byParent.get(p).push(r);
+ }
+ for (const [p, rows] of byParent.entries()) {
+ if (visSet.has(p)) continue;
+ const cold = splitCands(rows, null, true);
+ if (!cold.length) { visSet.add(p); continue; }
+ const visRows = [];
+ for (let ri = 0; ri < rows.length; ri++) {
+ const r = rows[ri];
+ if (probeViewportBand(r, vp, true) === 0) { sawOffTool = true; watchOff(r, 't'); }
+ else if (!isHiddenByAncestor(null, r)) visRows.push(r);
+ }
+ if (visRows.length) {
+ const visSetRow = new Set(visRows);
+ const visCold = cold.filter((cd) => { for (let x = cd.el; x; x = parEl(x)) if (visSetRow.has(x)) return true; return false; });
+ if (visCold.length) { visSet.add(p); containers.push({ __rows: visRows, cands: visCold }); }
+ }
+ }
+ }
+ hasOffscreenTools = sawOffTool;
+ return { containers, thoughtPanelSet, cachedHits };
+ }
+ function queueColdBatch(br, candidates, o) {
+ const now = nowMs(), uncached = [], uniq = [], idxMap = new Map();
  for (let i = 0; i < candidates.length; i++) {
- const cand = candidates[i];
- if (cand.staticTr) { applyToolSummaryText(cand, cand.staticTr, activeLang, activeMode); continue; }
- const cacheKey = `${modePrefix}${cand.trimmed}`;
- const hit = toolSummaryCache.get(cacheKey);
- if (hit) { applyToolSummaryText(cand, hit, activeLang, activeMode); continue; }
- const failUntil = toolSummaryFailedUntil.get(cacheKey);
- if (failUntil) {
- if (now < failUntil) continue;
- toolSummaryFailedUntil.delete(cacheKey);
- }
+ const cand = candidates[i], ck = `${o.prefix}${cand.trimmed}`, hit = cand.staticTr || o.cache.get(ck);
+ if (hit) { o.applyFn(cand, hit, o.lang, o.mode); continue; }
+ const fu = o.failMap.get(ck);
+ if (fu) { if (now < fu) continue; o.failMap.delete(ck); }
  uncached.push(cand);
- if (!uniqueIdxMap.has(cand.trimmed)) {
- uniqueIdxMap.set(cand.trimmed, uniqueTrimmed.length);
- uniqueTrimmed.push(cand.trimmed);
+ if (!idxMap.has(cand.trimmed)) { idxMap.set(cand.trimmed, uniq.length); uniq.push(cand.trimmed); }
+ }
+ if (!uniq.length) return;
+ for (let st = 0; st < uniq.length; st += 24) {
+ const bs = uniq.slice(st, st + 24), bSet = new Set(bs), bCands = uncached.filter((c) => bSet.has(c.trimmed)), bIdx = new Map();
+ for (let k = 0; k < bs.length; k++) bIdx.set(bs[k], k);
+ dispatchBatchTranslate(br, { ...o, strings: bs, cands: bCands, idxMap: bIdx });
  }
  }
- if (!uniqueTrimmed.length) continue;
- dispatchBatchTranslate(br, {
- strings: uniqueTrimmed, cands: uncached, idxMap: uniqueIdxMap, cache: toolSummaryCache, inflight: toolBatchInflight,
+ function scanToolSummaryContainers(preRead, cacheOnly = false) {
+ pruneDetachedToolSummaryRecords();
+ if (!translateToolSummaries || currentMode === 'off' || typeof document === 'undefined') return;
+ const plan = preRead || collectToolSummaryTargets(readViewportDims());
+ const lang = resolveActiveLang(), mode = currentMode, prefix = `${mode}:${lang}:`;
+ if (plan.cachedHits?.length) {
+ for (let i = 0; i < plan.cachedHits.length; i++) applyToolSummaryText(plan.cachedHits[i].c, plan.cachedHits[i].t, lang, mode);
+ }
+ if (cacheOnly || !plan.containers?.length) return;
+ const br = getBridge();
+ if (!br || typeof br.translateStream !== 'function') return;
+ const visitedNodes = new Set();
+ for (let ci = 0; ci < plan.containers.length; ci++) {
+ const c = plan.containers[ci];
+ let cands = c?.cands;
+ if (!cands) {
+ cands = [];
+ if (c && c.__rows) for (let ri = 0; ri < c.__rows.length; ri++) collectToolSummaryTextNodes(c.__rows[ri], cands, visitedNodes, plan.thoughtPanelSet);
+ else collectToolSummaryTextNodes(c, cands, visitedNodes, plan.thoughtPanelSet);
+ }
+ if (cands.length) queueColdBatch(br, cands, {
+ failMap: toolSummaryFailedUntil, cache: toolSummaryCache, inflight: toolBatchInflight,
  markFail: markToolSummaryFailed, applyFn: applyToolSummaryText,
- guardFn: () => translateToolSummaries && currentMode === activeMode && resolveActiveLang() === activeLang,
- prefix: modePrefix, lang: activeLang, mode: activeMode, reqPrefix: 'op_ts_', pri: 8000,
+ guardFn: () => translateToolSummaries && currentMode === mode && resolveActiveLang() === lang,
+ prefix, lang, mode, reqPrefix: 'op_ts_', pri: 8000,
  });
  }
  }
@@ -3498,7 +3552,7 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  if (!Array.isArray(records) || !records.length) return;
  for (let i = 0; i < records.length; i++) {
  if (isTitleMutationRelevant(records[i])) {
- scheduleTitleScan(140);
+ if (scanConversationTitles(null, true)) scheduleTitleScan(140);
  return;
  }
  }
@@ -3514,96 +3568,62 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  }
  const markTitleFailed = (k, u) => markLruFail(titleFailedUntil, k, u);
  const pruneDetachedTitleRecords = () => pruneDetachedRecs(titleRecords, titleNodeMap);
- function scanConversationTitles() {
- pruneDetachedTitleRecords();
- if (!translateTitles || currentMode === 'off' || typeof document === 'undefined') {
- stopTitleObserver();
- return;
- }
- syncTitleObserverTargets();
- const br = getBridge();
- if (!br || typeof br.translateStream !== 'function') return;
+ function collectTitleTargets(vp, cacheOnly = false) {
  const nodes = qsa(SEL_TITLE_CONTAINERS);
- if (!nodes || !nodes.length) {
- hasOffscreenTitles = false;
- return;
+ if (!nodes || !nodes.length) { hasOffscreenTitles = false; return null; }
+ const sidebarOn = isSidebarStudioActive(), activeLang = resolveActiveLang(), modePrefix = `${currentMode}:${activeLang}:`;
+ const visitedNodes = new Set(), cachedHits = [], coldCands = [], bcGroups = new Map();
+ let sawOffscreen = false, totalCands = 0;
+ const processContainer = (el, rootForChild) => {
+ const list = [];
+ collectTitleTextNodes(rootForChild, el, list, visitedNodes, sidebarOn, activeLang, true);
+ if (!list.length) return;
+ const cCold = [];
+ for (let k = 0; k < list.length && totalCands < 40; k++) {
+ totalCands++;
+ const cd = list[k], hit = titleCache.get(`${modePrefix}${cd.trimmed}`) || toolSummaryCache.get(`${modePrefix}${cd.trimmed}`);
+ if (hit) cachedHits.push({ c: cd, t: hit }); else cCold.push(cd);
  }
- const sidebarOn = isSidebarStudioActive();
- const activeLang = resolveActiveLang();
- const activeMode = currentMode;
- const modePrefix = `${activeMode}:${activeLang}:`;
- const visitedNodes = new Set();
- const candidates = [];
- const bcGroups = new Map();
- const vp = readViewportDims();
- let sawOffscreen = false;
- for (let i = 0; i < nodes.length && candidates.length < 40; i++) {
+ if (cCold.length && !cacheOnly) {
+ if (probeViewportBand(el, vp, true) === 0) { sawOffscreen = true; watchOff(el, 'c'); }
+ else if (!isHiddenByAncestor(null, el)) for (let k = 0; k < cCold.length; k++) coldCands.push(cCold[k]);
+ } else if (cCold.length) coldCands.push(...cCold);
+ };
+ for (let i = 0; i < nodes.length && totalCands < 40; i++) {
  const c = nodes[i];
- if (!c || !isConn(c)) continue;
- if (isTitleContainerExcluded(c, sidebarOn)) continue;
- const tid = ga(c, 'data-testid') || '';
- if (tid === 'breadcrumb-segment') {
+ if (!c || !isConn(c) || isTitleContainerExcluded(c, sidebarOn)) continue;
+ if ((ga(c, 'data-testid') || '') === 'breadcrumb-segment') {
  const gRoot = findBreadcrumbGroupRoot(c);
- let segs = bcGroups.get(gRoot);
- if (!segs) {
- segs = [];
- bcGroups.set(gRoot, segs);
+ let segs = bcGroups.get(gRoot); if (!segs) { segs = []; bcGroups.set(gRoot, segs); }
+ segs.push(c); continue;
  }
- segs.push(c);
- continue;
- }
- if (probeViewportBand(c, vp, true) === 0) { sawOffscreen = true; watchOff(c, 'c'); continue; }
- if (isHiddenByAncestor(null, c)) continue;
- const explicitTitleEl = findExplicitPrimaryTitleEl(c, c, sidebarOn);
- collectTitleTextNodes(explicitTitleEl || c, c, candidates, visitedNodes, sidebarOn, activeLang, true);
+ processContainer(c, findExplicitPrimaryTitleEl(c, c, sidebarOn) || c);
  }
  for (const segs of bcGroups.values()) {
- if (candidates.length >= 40) break;
- if (!segs || segs.length < 2) continue;
- const lastSeg = segs[segs.length - 1];
- if (probeViewportBand(lastSeg, vp, true) === 0) { sawOffscreen = true; watchOff(lastSeg, 'c'); continue; }
- if (isHiddenByAncestor(null, lastSeg)) continue;
- collectTitleTextNodes(lastSeg, lastSeg, candidates, visitedNodes, sidebarOn, activeLang, true);
+ if (totalCands >= 40) break;
+ if (segs && segs.length >= 2) processContainer(segs[segs.length - 1], segs[segs.length - 1]);
  }
- hasOffscreenTitles = sawOffscreen;
- if (!candidates.length) return;
- const now = nowMs();
- const uncached = [];
- const uniqueTrimmed = [];
- const uniqueIdxMap = new Map();
- for (let i = 0; i < candidates.length; i++) {
- const cand = candidates[i];
- const cacheKey = `${modePrefix}${cand.trimmed}`;
- const hit = titleCache.get(cacheKey) || toolSummaryCache.get(cacheKey);
- if (hit) {
- applyTitleText(cand, hit, activeLang, activeMode);
- continue;
+ if (!cacheOnly) hasOffscreenTitles = sawOffscreen;
+ return { cachedHits, coldCands, activeLang, activeMode: currentMode, modePrefix };
  }
- const failUntil = titleFailedUntil.get(cacheKey);
- if (failUntil) {
- if (now < failUntil) continue;
- titleFailedUntil.delete(cacheKey);
- }
- uncached.push(cand);
- if (!uniqueIdxMap.has(cand.trimmed)) {
- uniqueIdxMap.set(cand.trimmed, uniqueTrimmed.length);
- uniqueTrimmed.push(cand.trimmed);
- }
- }
- if (!uniqueTrimmed.length) return;
- for (let start = 0; start < uniqueTrimmed.length; start += 24) {
- const batchStrings = uniqueTrimmed.slice(start, start + 24);
- const batchSet = new Set(batchStrings);
- const batchCands = uncached.filter((c) => batchSet.has(c.trimmed));
- const batchIdxMap = new Map();
- for (let k = 0; k < batchStrings.length; k++) batchIdxMap.set(batchStrings[k], k);
- dispatchBatchTranslate(br, {
- strings: batchStrings, cands: batchCands, idxMap: batchIdxMap, cache: titleCache, inflight: titleBatchInflight,
+ function scanConversationTitles(preRead, cacheOnly = false) {
+ pruneDetachedTitleRecords();
+ if (!translateTitles || currentMode === 'off' || typeof document === 'undefined') { stopTitleObserver(); return false; }
+ if (!cacheOnly) syncTitleObserverTargets();
+ const plan = preRead || collectTitleTargets(readViewportDims(), cacheOnly);
+ if (!plan) return false;
+ const { cachedHits, coldCands, activeLang: lang, activeMode: mode, modePrefix: prefix } = plan;
+ for (let i = 0; i < cachedHits.length; i++) applyTitleText(cachedHits[i].c, cachedHits[i].t, lang, mode);
+ if (cacheOnly) return coldCands.length > 0;
+ const br = getBridge();
+ if (!br || typeof br.translateStream !== 'function' || !coldCands.length) return false;
+ queueColdBatch(br, coldCands, {
+ failMap: titleFailedUntil, cache: titleCache, inflight: titleBatchInflight,
  markFail: markTitleFailed, applyFn: applyTitleText,
- guardFn: () => translateTitles && currentMode === activeMode && resolveActiveLang() === activeLang,
- prefix: modePrefix, lang: activeLang, mode: activeMode, reqPrefix: 'op_tt_', pri: 7000,
+ guardFn: () => translateTitles && currentMode === mode && resolveActiveLang() === lang,
+ prefix, lang, mode, reqPrefix: 'op_tt_', pri: 7000,
  });
- }
+ return false;
  }
  function cancelScanSlice() {
  scanSliceGen++;
@@ -3664,6 +3684,7 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  candidates.push({ b: btn, a: allowPreload, p: tier * 1000 + i });
  if (st.idx <= lastIdx && perfNow() - t0 >= SCAN_SLICE_BUDGET_MS) return scheduleScanSlice(gen);
  }
+ st.preTitleTargets = translateTitles && typeof document !== 'undefined' ? collectTitleTargets(vp) : null;
  st.preToolTargets = translateToolSummaries && typeof document !== 'undefined' ? collectToolSummaryTargets(vp) : null;
  hasOffscreenLazyPanels = st.sawOffscreenLazy;
  if (inflightBySig.size > 0) pruneUnneededPendingRequests(activePanelSet);
@@ -3672,6 +3693,8 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  if (candidates.length && perfNow() - t0 >= SCAN_SLICE_BUDGET_MS) return scheduleScanSlice(gen);
  }
  if (st.phase === 'process') {
+ if (st.preTitleTargets) { const tt = st.preTitleTargets; st.preTitleTargets = null; if (translateTitles) scanConversationTitles(tt); }
+ if (st.preToolTargets) { const pt = st.preToolTargets; st.preToolTargets = null; if (translateToolSummaries) scanToolSummaryContainers(pt); }
  const { candidates } = st;
  if (st.idx < candidates.length) {
  syncHydrateBudget = 1;
@@ -3685,13 +3708,9 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  } finally { syncHydrateBudget = 99; }
  }
  st.phase = 'finish';
- if ((translateToolSummaries || translateTitles) && perfNow() - t0 >= SCAN_SLICE_BUDGET_MS) return scheduleScanSlice(gen);
  }
  if (st.gen !== scanSliceGen) return;
- const preToolTargets = st.preToolTargets;
  scanSliceState = null;
- if (translateToolSummaries) scanToolSummaryContainers(preToolTargets);
- if (translateTitles) scanConversationTitles();
  }
  function scanNow() {
  scanTimer = null; scanReschedOnAbort = false;
@@ -3867,6 +3886,7 @@ const { containers, thoughtPanelSet } = preRead || collectToolSummaryTargets(rea
  currentMode = 'off'; syncedOnce = hasOffscreenLazyPanels = hasOffscreenTitles = false;
  clrScan(); getDomBus()?.cancelGroup?.('conv:thought'); clrVis(); stopTitleObserver();
  if (cacheDirty || persistTimer || persistIdle || memCache.size > storedCount) flushLocalStorageCacheNow();
+ if (shortDirty || shortTimer || shortIdle) flushShortCacheNow();
  releasePrismOverlays(); hlBks = null;
  },
  };
