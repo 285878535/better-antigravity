@@ -22,7 +22,7 @@
   const WP = '--ag-prism-wp-', BRAND_P = '--primary --ring --ag-cs-accent --primary-foreground --primary-soft --primary-border'.split(' ');
   const ROOT_V = 'opacity blur filter blur-pad dim fit'.split(' ').map((k) => WP + k);
   const AMB_V = 'amb-rgb amb-top amb-rim'.split(' ').map((k) => WP + k);
-  const GLASS_V = 'rgb rim border blur sat read-a side-a top-a aux-a input-a'.split(' ').map((k) => `--ag-wp-glass-${k}`).concat('--ag-wp-dim-alpha');
+  const GLASS_V = 'rgb rim border blur sat read-a side-a top-a aux-a input-a'.split(' ').map((k) => `--ag-wp-glass-${k}`).concat('--ag-wp-dim-alpha', [0, 1, 2, 3].flatMap((i) => [`--ag-wp-glow-${i}`, `--ag-wp-glow-${i}-rgb`]));
   const FOCAL_V = ['--ag-wp-focal-x', '--ag-wp-focal-y', '--ag-wp-yield-shift-x'];
   const f3 = (v) => v.toFixed(3), n3 = (v) => String(+v.toFixed(3)), rm = (n) => { try { n?.remove?.(); } catch {} };
 
@@ -71,7 +71,7 @@
       setAD(h, LIVE_A, live ? 'dark' : null);
     };
     const emitVars = (dt) => {
-      const sig = `${dt?.tint ?? ''}|${dt?.persona ?? ''}|${dt?.overlayBg ?? ''}|${dt?.overlayFg ?? ''}|${dt?.sp0 ?? ''}`;
+      const sig = `${dt?.tint ?? ''}|${dt?.persona ?? ''}|${dt?.overlayBg ?? ''}|${dt?.overlayFg ?? ''}|${dt?.sp0 ?? ''}|${dt?.glow0 ?? ''}`;
       if (rt.lastVarsEventSig === sig) return;
       rt.lastVarsEventSig = sig;
       try {
@@ -211,16 +211,16 @@
       const toHex = vMod?.rgbToHex || rgbToHex, fbSp = { rgb: dp.vibrantRgb || rt.activeRimRgb, hex: dp.vibrantHex || toHex(rt.activeRimRgb), tuple: dp.vibrantTuple || rgbTuple(rt.activeRimRgb) };
       const resolvedPersona = dna?.persona || dp.persona || (vMod?.classifyWallpaperPersona || cMod.classifyWallpaperPersona)(dna, false, dp.isMonochrome);
       const isMonoP = resolvedPersona === 'achromatic-silver' || dp.isMonochrome;
-      const sp = tintOn ? (vMod?.derivePrismSpectrumTokens?.(sws, rt.activeRimRgb, false, isMonoP, dna) || { sp0: fbSp, sp1: fbSp, sp2: fbSp, sp3: fbSp, persona: resolvedPersona }) : null;
+      const sp = tintOn ? (vMod?.derivePrismSpectrumTokens?.(sws, rt.activeRimRgb, false, isMonoP, dna) || { sp0: fbSp, sp1: fbSp, sp2: fbSp, sp3: fbSp, glow0: fbSp, glow1: fbSp, glow2: fbSp, glow3: fbSp, persona: resolvedPersona }) : null;
       const persona = tintOn ? (sp?.persona || resolvedPersona) : null;
       const trSrc = Array.isArray(dna?.topRightRgb) && dna.topRightRgb.length >= 3 ? dna.topRightRgb : (dna?.edgeColors?.top || [14, 16, 22]);
       const ro = rt.highlightRolloff > 0 ? rt.highlightRolloff : 1, barA = cl(topA * 0.88, 0.15, 0.92, 0.45);
       const ovRgb = [0, 1, 2].map((i) => Math.round(cl((cl(trSrc[i] * ro, 0, 255, 0) * (1 - dimOv) + gRgb[i] * dimOv) * (1 - barA) + gRgb[i] * barA, 0, 255, 18)));
       const ovBg = toHex(ovRgb), apcaFn = vMod?.computeApcaLc || cMod.computeApcaLc;
       const ovFg = apcaFn ? (Math.abs(apcaFn([250, 250, 250], ovRgb)) >= Math.abs(apcaFn([24, 24, 27], ovRgb)) ? '#FAFAFA' : '#18181B') : '#FAFAFA';
-      const pPairs = tintOn && sp ? [0, 1, 2, 3].flatMap((i) => [[`prism-${i}`, sp[`sp${i}`].hex], [`prism-${i}-rgb`, sp[`sp${i}`].tuple]]) : [];
+      const pPairs = tintOn && sp ? [0, 1, 2, 3].flatMap((i) => { const g = sp[`glow${i}`] || sp[`sp${i}`]; return [[`prism-${i}`, sp[`sp${i}`].hex], [`prism-${i}-rgb`, sp[`sp${i}`].tuple], [`glow-${i}`, g.hex], [`glow-${i}-rgb`, g.tuple]]; }) : [];
       const cPairs = [...pPairs, ['titlebar-overlay-bg', ovBg], ['titlebar-overlay-rgb', rgbTuple(ovRgb)], ['titlebar-overlay-fg', ovFg]];
-      if (!tintOn) clearHProps([0, 1, 2, 3].flatMap((i) => [`--ag-wp-prism-${i}`, `--ag-wp-prism-${i}-rgb`]));
+      if (!tintOn) clearHProps([0, 1, 2, 3].flatMap((i) => [`--ag-wp-prism-${i}`, `--ag-wp-prism-${i}-rgb`, `--ag-wp-glow-${i}`, `--ag-wp-glow-${i}-rgb`]));
       syncVarsTag([
         ['focal-x', sy.focalXCss], ['focal-y', sy.focalYCss], ['yield-shift-x', sy.yieldShiftCss],
         ['zone-top-a', zones.top.alpha], ['zone-left-a', zones.left.alpha], ['zone-center-a', zones.center.alpha], ['zone-bottom-a', zones.bottom.alpha],
@@ -262,7 +262,7 @@
         [BAURA_A, adv.bottomAura === false ? '0' : '1'], [VBLUR_A, (isVid && blurPx > 0) || liveBlurOn ? '1' : null],
       ]) setAD(h, a, v);
       syncWpLiveAttr();
-      emitVars({ tint: tintVal, persona, overlayBg: ovBg, overlayFg: ovFg, sp0: sp?.sp0?.hex || '' });
+      emitVars({ tint: tintVal, persona, overlayBg: ovBg, overlayFg: ovFg, sp0: sp?.sp0?.hex || '', glow0: sp?.glow0?.hex || '' });
       if (C.THEATER_MOOD_ATTR) setAD(h, C.THEATER_MOOD_ATTR, mood);
       if (grainOn && rt.grainEl && !rt.grainEl.style.backgroundImage) { const uri = tMod.getStaticBlueNoiseUri(doc); if (uri) rt.grainEl.style.backgroundImage = `url("${uri}")`; }
 
@@ -296,7 +296,7 @@
       if (h?.removeAttribute) { for (const a of C.HTML_ATTRS) h.removeAttribute(a); for (const a of EXTRA_A) h.removeAttribute(a); }
       rt.livingStage?.stopMica?.(true);
       for (const a of EXTRA_A) aCache.set(a, null);
-      emitVars({ tint: '0', persona: null, overlayBg: '', overlayFg: '', sp0: '' });
+      emitVars({ tint: '0', persona: null, overlayBg: '', overlayFg: '', sp0: '', glow0: '' });
     }
     function detachAdoptedStyleSheet() {
       rt.appliedCssMode = ''; rt.appliedCssText = '';

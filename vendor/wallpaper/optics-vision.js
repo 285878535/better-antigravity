@@ -12,7 +12,7 @@
   const {
     APCA_VERSION, PRISM_PERSONAS, SRGB_LUT, clampNum: clamp, parseRgb, rgbToHex, rgbTuple,
     srgbToOklch, oklchToSrgb, maxSrgbC, normHue: normH, hueDistance: hueGap,
-    lerpHue, fixDislikedOklch, computeHueDistributionStats, computeSwatchCircularStats,
+    lerpHue, fixDislikedOklch, oklabDeltaE, solveGlowHero, pickGlowWing, computeHueDistributionStats, computeSwatchCircularStats,
     classifyWallpaperPersona, resolveDualPaletteTokens, computeApcaLc, solveApcaSafeReaderAlpha,
   } = colorMod;
   const r2 = (v) => Number(v.toFixed(2)), r3 = (v) => Number(v.toFixed(3)), r4 = (v) => Number(v.toFixed(4));
@@ -228,7 +228,8 @@
       const bL = warm ? [0.84, 0.80, 0.78, 0.80] : [0.80, 0.78, 0.80, 0.84];
       const bC = warm ? [0.106, 0.114, 0.122, 0.116] : [0.116, 0.122, 0.114, 0.106];
       const out = hues.map((h, i) => solvePrismCh(h, bL[i], bC[i], true));
-      return { sp0: pack(out[0]), sp1: pack(out[1]), sp2: pack(out[2]), sp3: pack(out[3]), isMonochrome: true, persona };
+      const base = { sp0: pack(out[0]), sp1: pack(out[1]), sp2: pack(out[2]), sp3: pack(out[3]), isMonochrome: true, persona };
+      return { ...base, glow0: pack(out[0]), glow1: pack(out[1]), glow2: pack(out[2]), glow3: pack(out[3]), glowMeta: { mode: 'achromatic-opal', template: 'opal', groundHue: null, deltaH: 180, deltaE: 0.45 } };
     }
     const rawH0 = anc.C >= 0.015 ? anc.H : 240;
     const H0 = cleanPrismH(rawH0, Math.max(anc.C, 0.16));
@@ -266,7 +267,27 @@
     const bL = isMuted ? [0.78, 0.74, 0.80, 0.83] : [0.76, 0.73, 0.78, 0.82];
     const bC = isMuted ? [0.162, 0.154, 0.158, 0.148] : [0.188, 0.178, 0.182, 0.164];
     const out = hues.map((h, i) => solvePrismCh(h, bL[i], bC[i], false));
-    return { sp0: pack(out[0]), sp1: pack(out[1]), sp2: pack(out[2]), sp3: pack(out[3]), isMonochrome: false, persona };
+    const base = { sp0: pack(out[0]), sp1: pack(out[1]), sp2: pack(out[2]), sp3: pack(out[3]), isMonochrome: false, persona };
+    const gl = deriveBreakoutGlowTokens(dnaObj || swatches, activeRimRgb, base, false);
+    return { ...base, glow0: gl.glow0, glow1: gl.glow1, glow2: gl.glow2, glow3: gl.glow3, glowMeta: gl.glowMeta };
+  }
+  function deriveBreakoutGlowTokens(dnaOrSw, activeRimRgb, prismSpec, isMono) {
+    const pk = (c) => ({ rgb: c.slice(), hex: rgbToHex(c), tuple: rgbTuple(c) });
+    const d = dnaOrSw && !Array.isArray(dnaOrSw) && typeof dnaOrSw === 'object' ? dnaOrSw : null;
+    const sws = Array.isArray(dnaOrSw) ? dnaOrSw : (Array.isArray(d?.swatches) ? d.swatches : []);
+    const sp = prismSpec?.sp0 ? prismSpec : derivePrismSpectrumTokens(sws, activeRimRgb, false, isMono, d);
+    const isAch = Boolean(isMono === true || sp.isMonochrome || sp.persona === 'achromatic-silver' || d?.persona === 'achromatic-silver');
+    const gOk = d?.groundOklch && Number.isFinite(d.groundOklch.L) ? d.groundOklch : srgbToOklch(Array.isArray(d?.groundRgb) ? d.groundRgb : parseRgb(activeRimRgb || sp.sp0.rgb, [91, 137, 214]));
+    if (isAch) return { glow0: pk(sp.sp0.rgb), glow1: pk(sp.sp1.rgb), glow2: pk(sp.sp2.rgb), glow3: pk(sp.sp3.rgb), glowMeta: { mode: 'achromatic-opal', template: 'opal', groundHue: null, deltaH: 180, deltaE: oklabDeltaE(sp.sp0.rgb, gOk) } };
+    const gCh = gOk.C >= 0.025, gH = gCh ? normH(gOk.H) : normH(srgbToOklch(sp.sp0.rgb).H), gRef = gCh ? gH : null;
+    const clG = cleanPrismH(gH, Math.max(gOk.C, 0.16));
+    const fa = Array.isArray(d?.figureAccents) ? d.figureAccents : (sws.length > 1 && !(d?.chromaProfile?.realSwatchCount < 2) ? sws.slice(1).map((s) => ({ oklch: s.oklch || srgbToOklch(s.rgb || s), areaRatio: 0.08 })) : []);
+    const { g0, mode, tpl } = solveGlowHero(gH, gOk, gRef, fa);
+    const h0 = g0.ok.H, br0 = lerpHue(clG, h0, 0.16);
+    const g3 = pickGlowWing([0, 14, -14, 26, -26, 38, -38].map((x) => normH(br0 + x)), [g0], gOk, gRef, 0.80, 0.168, clG, 12, h0);
+    const g1 = pickGlowWing([38, -38, 56, -56, 76, -76, 98, -98, 122, -122, 148, -148].map((x) => normH(h0 + x)), [g0, g3], gOk, gRef, 0.74, 0.188, h0, 46, h0);
+    const g2 = pickGlowWing([-42, 42, -64, 64, -88, 88, -114, 114, -140, 140, 166, -166].map((x) => normH(h0 + x)), [g0, g1, g3], gOk, gRef, 0.78, 0.184, h0, 72, h0);
+    return { glow0: pk(g0.rgb), glow1: pk(g1.rgb), glow2: pk(g2.rgb), glow3: pk(g3.rgb), glowMeta: { mode, template: tpl, groundHue: r2(gH), deltaH: r2(hueGap(h0, gH)), deltaE: g0.dE } };
   }
   const LAB_EPS = 216 / 24389, LAB_K = 24389 / 27, labF = (v) => (v > LAB_EPS ? Math.cbrt(v) : (LAB_K * (v > 0 ? v : 0) + 16) / 116);
   function extractLab(rgba, width, height, maxW, maxH) {
@@ -519,7 +540,7 @@
   const exported = {
     APCA_VERSION, PRISM_PERSONAS, DIRECTOR_MOOD_IDS, DIRECTOR_MOODS, computeApcaLc, solveApcaSafeReaderAlpha,
     srgbToOklch, oklchToSrgb, rgbToHex, fixDislikedOklch, computeSmartSubjectYield, solveSpatialZoneAlphas, analyzeSpatialLuminanceField,
-    estimateSpatialZonesFromDna, extractDualPaletteFromRgba, resolveDualPaletteTokens, expandJewelHues, derivePrismSpectrumTokens,
+    estimateSpatialZonesFromDna, extractDualPaletteFromRgba, resolveDualPaletteTokens, expandJewelHues, derivePrismSpectrumTokens, deriveBreakoutGlowTokens,
     classifyWallpaperPersona, analyzeSmartComposition, detectCrossPolarityPressure, extractForegroundDepthMask,
     normalizeDirectorMood, resolveDirectorMoodProfile,
   };

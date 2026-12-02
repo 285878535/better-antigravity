@@ -288,7 +288,7 @@ function _readWpPrism() {
 var r = _doc()?.documentElement;
 if (!r || !r.hasAttribute?.("data-ag-wp-live")) return _clrWp();
 var st = r.style, raw = [], ok = 1, i;
-var rdP = (s, j, k) => (k = "--ag-wp-prism-" + j, s?.getPropertyValue ? (s.getPropertyValue(k + "-rgb") || s.getPropertyValue(k) || "").trim() : "");
+var rdP = (s, j, p) => s?.getPropertyValue ? ((p = (k) => (s.getPropertyValue(k + "-rgb") || s.getPropertyValue(k) || "").trim()), p("--ag-wp-glow-" + j) || p("--ag-wp-prism-" + j)) : "";
 for (i = 0; i < 4; i += 1) { raw[i] = rdP(st, i); if (!raw[i]) ok = 0; }
 if (ok) _wpPrCs = null;
 else {

@@ -539,3 +539,86 @@ test('7. Wave O live QA regressions: WP_BLEED_CLEAR (0,8,1), bottomAura:false no
     client.destroy();
   }
 });
+
+test('8. Wave Q Track 1: conv-aura prioritizes --ag-wp-glow-0..3 over --ag-wp-prism-0..3 with seamless fallback & 0 per-frame reflow', () => {
+  const clock = createFakeClock(2000);
+  const { doc } = createSettingsMiniDom();
+  doc.addEventListener = doc.addEventListener || (() => {});
+  doc.removeEventListener = doc.removeEventListener || (() => {});
+  const html = doc.documentElement;
+  const winListeners = new Map();
+  const win = {
+    document: doc,
+    addEventListener: (t, fn) => { const s = winListeners.get(t) || new Set(); s.add(fn); winListeners.set(t, s); },
+    removeEventListener: (t, fn) => { winListeners.get(t)?.delete(fn); },
+    dispatchEvent: (ev) => { for (const fn of winListeners.get(ev.type) || []) fn(ev); },
+  };
+  const inlineMap = new Map();
+  html.style = {
+    setProperty: (k, v) => inlineMap.set(k, String(v)),
+    getPropertyValue: (k) => inlineMap.get(k) || '',
+    removeProperty: (k) => inlineMap.delete(k),
+  };
+  html.setAttribute('data-ag-wp-live', 'dark');
+  html.setAttribute('data-ag-wp-bottom-aura', '1');
+  html.setAttribute('data-ag-wp-persona', 'monochrome-jewel');
+  for (let i = 0; i < 4; i++) {
+    html.style.setProperty(`--ag-wp-prism-${i}`, ['#73A4FF', '#00BBFF', '#B38CFF', '#FF903B'][i]);
+    html.style.setProperty(`--ag-wp-glow-${i}`, ['#FF5820', '#FE6AA2', '#CA83FF', '#23A5FF'][i]);
+  }
+  const seat = doc.createElement('div');
+  const conv = doc.createElement('div');
+  conv.setAttribute('data-testid', 'conversation-view');
+  conv.clientWidth = 900; conv.clientHeight = 700;
+  seat.clientWidth = 900; seat.clientHeight = 700;
+  conv.getBoundingClientRect = () => ({ left: 0, top: 0, width: 900, height: 700, right: 900, bottom: 700 });
+  seat.getBoundingClientRect = () => ({ left: 0, top: 0, width: 900, height: 700, right: 900, bottom: 700 });
+  seat.insertBefore = (c) => seat.appendChild(c);
+  seat.appendChild(conv);
+  doc.body.appendChild(seat);
+
+  const draws = [];
+  let gcsHtmlCalls = 0, gcsTotal = 0;
+  const mockRipple = {
+    mountBrandHorizonGlow: (cv) => ({
+      mode: 'webgl2',
+      resize(w, h) { cv.width = w; cv.height = h; },
+      invalidate() {}, clear() {}, dispose() {},
+      draw(t, dark, str, extra) { draws.push({ wpPalette: extra.wpPalette ? { ...extra.wpPalette, colors: extra.wpPalette.colors?.slice() } : null }); },
+      drawStaticSnapshot(t, dark, str, extra) { draws.push({ wpPalette: extra.wpPalette ? { ...extra.wpPalette, colors: extra.wpPalette.colors?.slice() } : null }); },
+    }),
+  };
+  const sb = {
+    window: win, document: doc, Math, Number, String, Boolean, Array, Object, Set, Map, WeakMap, WeakSet,
+    performance: { now: () => clock.getNow() }, Date: { now: () => clock.getNow() },
+    setTimeout: clock.setTimer, clearTimeout: clock.clearTimer,
+    requestAnimationFrame: clock.requestAnimationFrame, cancelAnimationFrame: clock.cancelAnimationFrame,
+    getComputedStyle: (el) => { gcsTotal++; if (el === html) gcsHtmlCalls++; return { position: 'relative', getPropertyValue: () => '' }; },
+    __agCsRippleCore: mockRipple,
+  };
+  sb.globalThis = sb;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'conv-aura.js'), 'utf8'), sb);
+  const ctl = sb.__agPrismConvAura.createConvAuraController({
+    isDestroyed: () => false, isHomeRippleEnabled: () => true, isDarkTheme: () => true,
+    isMotionStandardOrUltra: () => true, isReducedMotion: () => false, rippleCore: mockRipple,
+    setAttrIfChanged: (el, k, v) => el?.setAttribute?.(k, v), runGuardedMut: (fn) => fn(),
+  });
+  try {
+    ctl.sync();
+    ctl.triggerStart(conv);
+    clock.stepRaf(30);
+    assert.equal(gcsHtmlCalls, 0, 'Inline --ag-wp-glow-* must incur 0 getComputedStyle(html) calls');
+    const gcsSteady = gcsTotal;
+    for (let k = 0; k < 5; k++) clock.stepRaf(30);
+    assert.equal(gcsTotal, gcsSteady, 'Animation frames must incur 0 per-frame getComputedStyle reflow');
+    assert.deepEqual(Array.from(draws[draws.length - 1]?.wpPalette?.colors || []), ['#FF5820', '#FE6AA2', '#CA83FF', '#23A5FF'], 'conv-aura must prioritize --ag-wp-glow-0..3 over --ag-wp-prism-0..3');
+
+    // Remove --ag-wp-glow-* -> dispatch ag-prism-wp-vars-updated -> seamlessly falls back to --ag-wp-prism-0..3
+    for (let i = 0; i < 4; i++) html.style.removeProperty(`--ag-wp-glow-${i}`);
+    win.dispatchEvent({ type: 'ag-prism-wp-vars-updated', detail: { tint: '1' } });
+    clock.stepRaf(30);
+    assert.deepEqual(Array.from(draws[draws.length - 1]?.wpPalette?.colors || []), ['#73A4FF', '#00BBFF', '#B38CFF', '#FF903B'], 'conv-aura must fall back to --ag-wp-prism-0..3 when --ag-wp-glow-* is absent');
+  } finally {
+    ctl.unmount();
+  }
+});

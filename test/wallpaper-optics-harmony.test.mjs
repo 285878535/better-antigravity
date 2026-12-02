@@ -935,3 +935,163 @@ test('Wave P: Claude effort slider paintDither fuses wallpaper 4-color jewel pri
   paintDither(restoredCtx, 240, 28, true, 1, 1.2, 1);
   assert.ok(restoredCtx.fills.has('rgb(208,192,246)'), 'Disabling wallpaper must immediately restore classic Claude purple');
 });
+
+test('Wave Q Track 1: Figure-ground dual-path extraction, 5% rare accent promotion & 360-deg OKLCH breakout glow solver (0 dead-zones)', () => {
+  // 1) 95% Midnight Indigo + 5% Ruby-Rose Lantern: Ground Canopy separates from Figure Saliency and promotes 5% ruby to glow0
+  const rareFrame = makeFrame((x, y) => (x >= 26 && x < 34 && y >= 10 && y < 24 ? [232, 46, 102] : [18, 34, 82]));
+  const rareDna = dnaMod.analyzeArtworkDna(rareFrame, 64, 36, { isLight: false });
+  assert.ok(rareDna.groundOklch && rareDna.groundCoverage >= 0.90, `Expected groundCoverage >= 0.90, got ${rareDna.groundCoverage}`);
+  assert.ok(Array.isArray(rareDna.figureAccents) && rareDna.figureAccents.length >= 1, 'Figure saliency must detect ~5% high-contrast accent');
+  assert.ok(rareDna.figureAccents[0].areaRatio > 0.01 && rareDna.figureAccents[0].areaRatio < 0.12, 'Detected figure accent areaRatio should sit in 1%..12% band');
+  assert.ok(rareDna.figureAccents[0].deltaH >= 45 && rareDna.figureAccents[0].deltaE >= 0.24, 'Detected figure accent must exceed contrast floor');
+
+  const rareSp = vision.derivePrismSpectrumTokens(rareDna.swatches, rareDna.swatches[0].rgb, false, false, rareDna);
+  assert.equal(rareSp.glowMeta.mode, 'figure-accent', 'Genuine 5% ruby accent must be promoted to glow-0');
+  assert.ok(color.hueDistance(color.srgbToOklch(rareSp.sp0.rgb).H, rareDna.groundHue) < 30, 'Interface bloodline sp0 must stay faithful to blue ground');
+  const rareG0 = color.srgbToOklch(rareSp.glow0.rgb);
+  assert.ok(color.hueDistance(rareG0.H, rareDna.groundHue) >= 45 && color.oklabDeltaE(rareG0, rareDna.groundOklch) >= 0.24, 'Promoted glow0 must break out cleanly from blue ground');
+
+  // 2) Full 360-deg x 4-regime sweep (dark, mid, bright, pastel): dH >= 55, dE >= 0.28, 0 ugly zones, 0 red-green / blue+dirty-yellow clash, 0 bunching
+  const regimes = [
+    { name: 'dark', L: 0.35, C: 0.12, persona: 'monochrome-jewel' },
+    { name: 'mid', L: 0.56, C: 0.15, persona: 'monochrome-jewel' },
+    { name: 'bright', L: 0.76, C: 0.12, persona: 'monochrome-jewel' },
+    { name: 'pastel', L: 0.78, C: 0.055, persona: 'muted-pastel' },
+  ];
+  for (const rg of regimes) {
+    for (let H = 0; H < 360; H += 5) {
+      const rgb = color.oklchToRgbGamutSafe(rg.L, rg.C, H);
+      const gOk = color.srgbToOklch(rgb);
+      if (gOk.C < 0.025) continue;
+      const dna = { groundRgb: rgb, groundOklch: gOk, groundHue: gOk.H, figureAccents: [], swatches: [{ rgb, oklch: gOk }], persona: rg.persona };
+      const sp = vision.derivePrismSpectrumTokens(dna.swatches, rgb, false, false, dna);
+      const stops = [sp.glow0, sp.glow1, sp.glow2, sp.glow3].map((x) => color.srgbToOklch(x.rgb));
+      const dH = color.hueDistance(stops[0].H, gOk.H);
+      const dE = color.oklabDeltaE(stops[0], gOk);
+      const ugly0 = color.evaluateUglyColorPenalty(stops[0].L, stops[0].C, stops[0].H, gOk.H);
+      assert.ok(dH >= 55, `${rg.name} H=${H}: glow0 dH=${dH} must be >= 55`);
+      assert.ok(dE >= 0.28, `${rg.name} H=${H}: glow0 dE=${dE} must be >= 0.28`);
+      assert.ok(ugly0 < 0.45, `${rg.name} H=${H}: glow0 uglyPenalty=${ugly0} must be < 0.45`);
+      for (let i = 0; i < 4; i++) {
+        for (let j = i + 1; j < 4; j++) {
+          assert.ok(color.hueDistance(stops[i].H, stops[j].H) >= 24, `${rg.name} H=${H}: stops ${i}&${j} bunched`);
+          assert.equal(color.isGlowPairBad(stops[i].H, stops[j].H), false, `${rg.name} H=${H}: stops ${i}&${j} clashing`);
+        }
+      }
+    }
+  }
+
+  // 3) Achromatic B&W ink preserves Moonlight Opal Starlight Prism across glow0..3 == sp0..3
+  const inkDna = dnaMod.analyzeArtworkDna(makeFrame((x, y) => { const v = 32 + ((x * 3 + y * 5) % 160); return [v, v, v]; }), 64, 36, { isLight: false });
+  const inkSp = vision.derivePrismSpectrumTokens(inkDna.swatches, inkDna.swatches[0].rgb, false, true, inkDna);
+  assert.equal(inkSp.glowMeta.mode, 'achromatic-opal');
+  for (let i = 0; i < 4; i++) assert.equal(inkSp[`glow${i}`].hex, inkSp[`sp${i}`].hex, `B&W ink glow${i} must match Moonlight Opal sp${i}`);
+});
+
+test('Wave Q Track 1: runtime-dom writes/clears --ag-wp-glow-0..3 symmetrically & Claude effort slider prioritizes --ag-wp-glow-*-rgb', () => {
+  // Part A: runtime-dom.js writes --ag-wp-glow-0..3(-rgb), emits glow0, clears on tint=false & teardown
+  const runtimeDom = require(path.join(WP_DIR, 'runtime-dom.js'));
+  const events = [];
+  const byId = new Map();
+  const makeStyle = () => {
+    const m = new Map();
+    return { setProperty(k, v) { m.set(k, String(v)); }, getPropertyValue: (k) => m.get(k) || '', getPropertyPriority: () => '', removeProperty(k) { m.delete(k); } };
+  };
+  const makeNode = (tag) => {
+    const am = new Map(), kids = [];
+    const n = {
+      tagName: tag.toUpperCase(), id: '', textContent: '', style: makeStyle(), children: kids, parentElement: null,
+      setAttribute(k, v) { am.set(k, String(v)); }, getAttribute: (k) => (am.has(k) ? am.get(k) : null),
+      hasAttribute: (k) => am.has(k), removeAttribute(k) { am.delete(k); },
+      appendChild(c) { c.parentElement = n; kids.push(c); if (c.id) byId.set(c.id, c); return c; },
+      remove() { if (n.id) byId.delete(n.id); },
+      querySelector: () => null, querySelectorAll: () => [],
+    };
+    return n;
+  };
+  const html = makeNode('html'), head = makeNode('head'), body = makeNode('body');
+  const doc = {
+    documentElement: html, head, body, hidden: false,
+    createElement: (t) => makeNode(t),
+    getElementById: (id) => byId.get(id) || head.children.find((c) => c.id === id) || null,
+    querySelector: () => null, querySelectorAll: () => [],
+  };
+  const win = { innerWidth: 1440, innerHeight: 900, dispatchEvent: (e) => events.push(e) };
+  const blueDna = dnaMod.analyzeArtworkDna(makeFrame(() => [18, 48, 118]), 64, 36, { isLight: false });
+  const rt = {
+    destroyed: false, state: { enabled: true, _hasV2: true, adaptiveTint: true, opacity: 0.4, blurPx: 0 },
+    dnaData: blueDna, paletteData: blueDna, activeRimRgb: blueDna.swatches[0].rgb.slice(),
+    layoutMetrics: { scene: 'conv', colLeft: 260, colRight: 1180, colWidth: 920, seatWidth: 1180, narrow: false, apL: 0, apT: 0, apR: 0, apB: 0, apW: 0, apH: 0, sbApT: 0, sbApB: 0, sbApH: 0, plaqueLeft: 272 },
+    focalPoint: { fx: 0.5, fy: 0.42 }, splitPct: 50, highlightRolloff: 0,
+    rootEl: doc.createElement('div'), stageEl: doc.createElement('div'), mediaEl: doc.createElement('img'),
+    dimEl: doc.createElement('div'), grainEl: doc.createElement('div'), mediaTag: 'IMG',
+    curator: {
+      getThemeProfile: () => color.DEFAULT_THEME_PROFILES['obsidian-dark'],
+      getActiveSlot: () => ({ stage: 'melt', directorMood: 'auto', exposure: 0.4, blurPx: 0, vibe: 'static', advanced: {} }),
+      detectHostThemeMeta: () => ({ palette: 'obsidian', motion: 'standard', accentKey: 'follow', lightPreset: 'default' }),
+      isMediaCustomized: () => false, getCurrentMediaKey: () => 'local:test-blue',
+      readAgentSignals: () => ({ phase: 'idle' }),
+    },
+    homePlaque: { sync() {}, syncVisibilityOnly() {}, unmount() {} },
+    livingStage: { syncTheaterAct() {}, syncMicaLoop() {}, stopMica() {}, clearGalleryCurtain() {}, stopAmbilight() {}, syncAgentBreathing() {}, syncAmbilightLoop() {}, teardownAll() {} },
+  };
+  const dom = runtimeDom.createRuntimeDomHelpers({
+    win, doc, bridge: {}, rt, notify() {}, getProceduralMod: () => null,
+    isBrowserHoleActive: () => false, shouldPauseDynamic: () => false,
+  });
+  dom.applyCssVars({ forceSync: true });
+  for (let i = 0; i < 4; i++) {
+    assert.match(html.style.getPropertyValue(`--ag-wp-glow-${i}`), /^#[0-9a-f]{6}$/i, `html.style must set --ag-wp-glow-${i}`);
+    assert.match(html.style.getPropertyValue(`--ag-wp-glow-${i}-rgb`), /^\d+,\d+,\d+$/, `html.style must set --ag-wp-glow-${i}-rgb`);
+  }
+  assert.notEqual(html.style.getPropertyValue('--ag-wp-glow-0'), html.style.getPropertyValue('--ag-wp-prism-0'), 'Blue wallpaper breakout glow-0 must diverge from prism-0');
+  const varsTag = doc.getElementById('ag-prism-wp-vars-css');
+  assert.ok(varsTag && varsTag.textContent.includes('--ag-wp-glow-0:') && varsTag.textContent.includes('--ag-wp-glow-3-rgb:'), 'vars style tag must contain --ag-wp-glow-0..3(-rgb)');
+  assert.ok(events.some((e) => e.type === 'ag-prism-wp-vars-updated' && /^#[0-9a-f]{6}$/i.test(e.detail?.glow0 || '')), 'ag-prism-wp-vars-updated event must carry detail.glow0');
+
+  rt.state.adaptiveTint = false;
+  dom.applyCssVars({ forceSync: true });
+  for (let i = 0; i < 4; i++) {
+    assert.equal(html.style.getPropertyValue(`--ag-wp-glow-${i}`), '', `adaptiveTint=false must clear --ag-wp-glow-${i}`);
+    assert.equal(html.style.getPropertyValue(`--ag-wp-glow-${i}-rgb`), '', `adaptiveTint=false must clear --ag-wp-glow-${i}-rgb`);
+  }
+
+  rt.state.adaptiveTint = true;
+  dom.applyCssVars({ forceSync: true });
+  dom.clearCssVarsAndAttrs();
+  for (let i = 0; i < 4; i++) {
+    assert.equal(html.style.getPropertyValue(`--ag-wp-glow-${i}`), '', `clearCssVarsAndAttrs must clear --ag-wp-glow-${i}`);
+    assert.equal(html.style.getPropertyValue(`--ag-wp-glow-${i}-rgb`), '', `clearCssVarsAndAttrs must clear --ag-wp-glow-${i}-rgb`);
+  }
+
+  // Part B: Claude effort slider paintDither prioritizes --ag-wp-glow-*-rgb over --ag-wp-prism-*-rgb (0 per-frame getComputedStyle)
+  const upSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'effort-slider', 'upstream-client.js'), 'utf8');
+  const attrs = new Map([['data-ag-wp-live', 'dark']]);
+  const inline = new Map([
+    ['--ag-wp-prism-0-rgb', '40,80,220'], ['--ag-wp-prism-1-rgb', '60,120,240'],
+    ['--ag-wp-prism-2-rgb', '80,140,250'], ['--ag-wp-prism-3-rgb', '100,160,255'],
+    ['--ag-wp-glow-0-rgb', '255,88,32'], ['--ag-wp-glow-1-rgb', '254,106,162'],
+    ['--ag-wp-glow-2-rgb', '202,131,255'], ['--ag-wp-glow-3-rgb', '35,165,255'],
+  ]);
+  let gcs = 0;
+  const sHtml = {
+    hasAttribute: (k) => attrs.has(k), getAttribute: (k) => attrs.get(k) ?? null,
+    style: { getPropertyValue: (k) => inline.get(k) || '' },
+  };
+  const sb = {
+    window: { document: { documentElement: sHtml }, __agCodexEffortSliderDisableAutoBoot: true, getComputedStyle: () => { gcs++; return { getPropertyValue: () => '' }; } },
+    document: { documentElement: sHtml }, __agCodexEffortSliderDisableAutoBoot: true,
+    performance: { now: () => 2000 }, Date: { now: () => 2000 },
+    Math, Number, String, Boolean, Array, Object, Map, Set, WeakMap, JSON, RegExp,
+  };
+  sb.globalThis = sb;
+  vm.runInNewContext(upSrc, sb);
+  const stops = [];
+  const ctx = {
+    globalAlpha: 1, fillStyle: '', clearRect() {}, fillRect() {},
+    createLinearGradient() { const s = []; stops.push(s); return { addColorStop(o, c) { s.push([o, c]); } }; },
+  };
+  sb.AntigravityCodexEffortSlider.paintDither(ctx, 240, 28, true, 1, 0.5, 1);
+  assert.equal(gcs, 0, 'Inline --ag-wp-glow-*-rgb must incur 0 getComputedStyle calls');
+  assert.ok(stops[0].some(([, c]) => c.includes('122,42,15')), 'Claude slider wash must prioritize --ag-wp-glow-0-rgb (255,88,32 -> 122,42,15) over --ag-wp-prism-0-rgb');
+});

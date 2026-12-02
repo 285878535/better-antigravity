@@ -19,6 +19,8 @@
     oklchToRgb,
     oklchToRgbGamutSafe,
     rgbToHex,
+    hueDistance,
+    evaluateUglyColorPenalty,
     classifyToneKey,
     computeApcaLc,
     solveApcaSafeReaderAlpha,
@@ -212,6 +214,8 @@
       topRightRgb, focal, smartComposition, polarityPressure,
       recommendedDirectorMood: selectRecommendedDirectorMood(archetype, polarityPressure, 0.04, isLight, smartComposition),
       apcaDiagnostics, swatches: pal.swatches, toneKey: classifyToneKey(baseRgb, 0.06), archetype,
+      groundRgb: baseRgb.slice(), groundHex: rgbToHex(baseRgb), groundOklch: baseOk,
+      groundHue: baseOk.H, groundCoverage: 1, figureAccents: [],
       recommendedStage: 'melt', recommendedExposure: isLight ? 0.34 : 0.40,
       recommendedFocal: 'auto', recommendedTopSpanPx: isLight ? 96 : 82,
     };
@@ -318,6 +322,11 @@
     const bkB = new Float64Array(39);
     const bkW = new Float64Array(39);
     const bkCnt = new Int32Array(39);
+    // Ground Canopy (area-weighted 13 bins) + compact per-pixel OKLab cache for Figure Saliency pass
+    const grR = new Float64Array(13), grG = new Float64Array(13), grB = new Float64Array(13), grCnt = new Int32Array(13);
+    const pxL = new Float32Array(count), pxA = new Float32Array(count), pxB = new Float32Array(count);
+    const pxC = new Float32Array(count), pxH = new Float32Array(count);
+    const pxR = new Uint8Array(count), pxG = new Uint8Array(count), pxB2 = new Uint8Array(count);
 
     let chromaSum = 0;
     let maxChroma = 0;
@@ -383,6 +392,9 @@
 
         lumas[validCnt] = relL;
         chromas[validCnt] = okC;
+        pxL[validCnt] = okL; pxA[validCnt] = okA; pxB[validCnt] = okB;
+        pxC[validCnt] = okC; pxH[validCnt] = okH;
+        pxR[validCnt] = r; pxG[validCnt] = g; pxB2[validCnt] = b;
         lumaSum += relL;
         validCnt += 1;
         chromaSum += okC;
@@ -417,6 +429,7 @@
         bkB[slotIdx] += b * wt;
         bkW[slotIdx] += wt;
         bkCnt[slotIdx] += 1;
+        grR[hBin] += r; grG[hBin] += g; grB[hBin] += b; grCnt[hBin] += 1;
       }
     }
 
@@ -574,6 +587,56 @@
 
     const toneKey = classifyToneKey(swatches[0].rgb, meanChroma);
 
+    // Dual-Path Figure-Ground Extraction: (1) Area-Weighted Ground Canopy, (2) Small-Area High-Contrast Figure Saliency
+    let bestGr = 0, bestGrCnt = grCnt[0], bestChrGr = -1, bestChrCnt = 0;
+    for (let b = 1; b < 13; b++) {
+      if (grCnt[b] > bestChrCnt) { bestChrCnt = grCnt[b]; bestChrGr = b; }
+      if (grCnt[b] > bestGrCnt) { bestGrCnt = grCnt[b]; bestGr = b; }
+    }
+    const winGr = bestGr === 0 && bestChrGr > 0 && bestChrCnt >= validCnt * 0.25 ? bestChrGr : bestGr;
+    const gDiv = Math.max(1, grCnt[winGr]);
+    const groundRgb = [Math.round(grR[winGr] / gDiv), Math.round(grG[winGr] / gDiv), Math.round(grB[winGr] / gDiv)];
+    const groundHex = rgbToHex(groundRgb);
+    const groundOklch = rgbToOklch(groundRgb);
+    const groundHue = groundOklch.H;
+    const groundCoverage = Number((grCnt[winGr] / validCnt).toFixed(4));
+    const gRad = groundHue * (Math.PI / 180), gL = groundOklch.L, gA = groundOklch.C * Math.cos(gRad), gB = groundOklch.C * Math.sin(gRad);
+    const gChrom = groundOklch.C >= 0.025;
+    const fgR = new Float64Array(24), fgG = new Float64Array(24), fgB = new Float64Array(24), fgW = new Float64Array(24);
+    const fgDe = new Float64Array(24), fgCnt = new Int32Array(24);
+    for (let i = 0; i < validCnt; i++) {
+      const c = pxC[i], l = pxL[i];
+      if (c < 0.055 || l < 0.14 || l > 0.94) continue;
+      const dE = Math.hypot(l - gL, pxA[i] - gA, pxB[i] - gB);
+      if (dE < 0.18) continue;
+      const h = pxH[i], dH = gChrom ? hueDistance(h, groundHue) : 180;
+      if (gChrom && dH < 36) continue;
+      const bin = Math.min(23, (h / 15) | 0);
+      const w = (0.4 + c * 8) * (0.5 + dE * 3.2);
+      fgR[bin] += pxR[i] * w; fgG[bin] += pxG[i] * w; fgB[bin] += pxB2[i] * w;
+      fgW[bin] += w; fgDe[bin] += dE * w; fgCnt[bin] += 1;
+    }
+    const fgCand = [];
+    const minFgCnt = validCnt < 200 ? 1 : Math.max(2, Math.floor(validCnt * 0.005));
+    for (let b = 0; b < 24; b++) {
+      if (fgCnt[b] < minFgCnt || fgW[b] <= 0) continue;
+      const areaRatio = fgCnt[b] / validCnt;
+      if (areaRatio > 0.45) continue;
+      const rgb = [Math.round(fgR[b] / fgW[b]), Math.round(fgG[b] / fgW[b]), Math.round(fgB[b] / fgW[b])];
+      const oklch = rgbToOklch(rgb);
+      const dH = gChrom ? hueDistance(oklch.H, groundHue) : 180;
+      const avgDe = fgDe[b] / fgW[b];
+      const areaBoost = areaRatio <= 0.15 ? clampNum(areaRatio / 0.02, 0.48, 1.18, 0.8) : clampNum(1.18 - (areaRatio - 0.15) * 1.35, 0.45, 1.18, 0.8);
+      const uglyPen = evaluateUglyColorPenalty(oklch.L, oklch.C, oklch.H, gChrom ? groundHue : null);
+      const saliencyScore = Number((avgDe * (0.65 + oklch.C * 5.2) * areaBoost * Math.max(0.08, 1 - uglyPen * 0.42)).toFixed(4));
+      fgCand.push({ rgb, hex: rgbToHex(rgb), oklch, areaRatio: Number(areaRatio.toFixed(4)), deltaE: Number(avgDe.toFixed(4)), deltaH: Number(dH.toFixed(2)), saliencyScore });
+    }
+    fgCand.sort((a, b) => b.saliencyScore - a.saliencyScore);
+    const figureAccents = [];
+    for (let i = 0; i < fgCand.length && figureAccents.length < 4; i++) {
+      if (figureAccents.every((f) => hueDistance(f.oklch.H, fgCand[i].oklch.H) >= 24)) figureAccents.push(fgCand[i]);
+    }
+
     // 4-archetype optical director classification
     const hasNeonAccents = vividRatio >= 0.012 || (highSatRatio >= 0.025 && maxChroma >= 0.11);
     let archetype;
@@ -656,6 +719,7 @@
       highSatRatio: Number(highSatRatio.toFixed(4)), edgeDensity, pixelCount: validCnt, gridLuma, gridSat,
       topRowGlare, colGlare, edgeTemp, edgeColors, topRightRgb, focal, smartComposition, polarityPressure,
       recommendedDirectorMood, apcaDiagnostics, swatches, toneKey, archetype,
+      groundRgb, groundHex, groundOklch, groundHue, groundCoverage, figureAccents,
       recommendedStage, recommendedExposure, recommendedFocal, recommendedTopSpanPx,
     };
   }

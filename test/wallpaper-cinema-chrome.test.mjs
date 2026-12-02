@@ -246,8 +246,12 @@ test('4. Hover preview card, + button, model selector, 10Ne keycap, Extra High &
     'Model dropdown internal effort badges must harmonize with --ag-wp-prism-0'
   );
   assert.ok(
-    SURFACE_CSS_RULES.some((r) => r.includes(':is(.ces-fill,.ces-energy)') && r.includes('linear-gradient(90deg,var(--ag-wp-prism-3') && r.includes('var(--ag-wp-prism-2')),
-    'Bottom Reasoning Effort slider fill/energy must adopt 3-stop wallpaper prism gradient'
+    SURFACE_CSS_RULES.some((r) => r.includes('--ag-g0:var(--ag-wp-glow-0,var(--ag-wp-prism-0') && r.includes('--ag-g3r:var(--ag-wp-glow-3-rgb,var(--ag-wp-prism-3-rgb')),
+    'Dark wallpaper root must bind --ag-g0..3 / --ag-g0r..3r breakout glow aliases with --ag-wp-prism-* fallback'
+  );
+  assert.ok(
+    SURFACE_CSS_RULES.some((r) => r.includes(':is(.ces-fill,.ces-energy)') && r.includes('linear-gradient(90deg,var(--ag-g3),var(--ag-g0),var(--ag-g2))')),
+    'Bottom Reasoning Effort slider fill/energy must adopt 3-stop breakout glow gradient'
   );
   assert.equal(
     SURFACE_CSS_RULES.some((r) => r.includes('.ces-claude-canvas') && r.includes('opacity:0')),
@@ -263,16 +267,16 @@ test('4. Hover preview card, + button, model selector, 10Ne keycap, Extra High &
     'Wave P: Claude mechanical square knob notch must fuse with wallpaper prism'
   );
   assert.ok(
-    SURFACE_CSS_RULES.some((r) => r.includes('.ces-ag-effort-value,[data-ces-part="value"]') && r.includes('--ag-wp-prism-0') && r.includes('!important')),
-    'Bottom Reasoning Effort level label (e.g. Extra) must adopt --ag-wp-prism-0'
+    SURFACE_CSS_RULES.some((r) => r.includes('.ces-ag-effort-value,[data-ces-part="value"]') && r.includes('var(--ag-g0)') && r.includes('!important')),
+    'Bottom Reasoning Effort level label (e.g. Extra) must adopt breakout glow --ag-g0'
   );
   assert.ok(
-    SURFACE_CSS_RULES.some((r) => r.includes('.ces-knob') && r.includes('--ag-wp-prism-0-rgb')),
-    'Bottom Reasoning Effort slider knob halo must resonate with --ag-wp-prism-0-rgb'
+    SURFACE_CSS_RULES.some((r) => r.includes('.ces-knob') && r.includes('var(--ag-g0r)')),
+    'Bottom Reasoning Effort slider knob halo must resonate with breakout glow --ag-g0r'
   );
   assert.ok(
-    SURFACE_CSS_RULES.some((r) => r.includes('.surface-composer-card') && r.includes(')::after{') && r.includes('--ag-wp-prism-3-rgb')),
-    'Main/subagent composer & ask cards must carry static 1px 4-color prism refraction hairline'
+    SURFACE_CSS_RULES.some((r) => r.includes('.surface-composer-card') && r.includes(')::after{') && r.includes('var(--ag-g3r)')),
+    'Main/subagent composer & ask cards must carry static 1px 4-color breakout glow refraction hairline'
   );
   assert.ok(
     SURFACE_CSS_RULES.some((r) => r.includes('#ag-prism-periodic-picker-root[data-in-flow="0"] .ag-pp2d-shell') && r.includes('backdrop-filter:blur(18px)')),
@@ -368,4 +372,57 @@ test('6. Track 3 engineering hygiene: <= 40,960 B / 800 L per file, 0 innerHTML,
     assert.ok(lines <= 800, `${rel} (${lines} L) must stay <= 800 lines`);
     assert.equal(/\.innerHTML\s*=|insertAdjacentHTML|outerHTML/.test(buf.toString('utf8')), false, `${rel} must contain 0 innerHTML`);
   }
+});
+
+test('7. Wave Q Track 1: 4 right-overview blue/purple leak overrides, running & completion glow badges, and ordinary chrome prism isolation', () => {
+  const { WALLPAPER_CSS } = opticsCss;
+  const { SURFACE_CSS_RULES } = opticsSurfaces;
+  const surfCss = SURFACE_CSS_RULES.join('\n');
+
+  // 1) All 4 hardcoded blue/purple leaks in floating Overview panel overridden with breakout glow (--ag-g0r..g2r)
+  assert.ok(
+    SURFACE_CSS_RULES.some((r) => r.includes('[data-ag-sub-running="1"]{') && r.includes('&::before{background:linear-gradient(') && r.includes('var(--ag-g0r)') && r.includes('var(--ag-g1r)')),
+    'Overview leak #1 & #2: [data-ag-sub-running="1"] row ambient wash, ::before vertical beam & spinner shadow must consume breakout glow'
+  );
+  assert.ok(
+    SURFACE_CSS_RULES.some((r) => r.includes('[data-ag-sub-running="1"]') && r.includes('[data-testid="status-loading-spinner"]') && r.includes('var(--ag-g0r)')),
+    'Overview leak #2b: subagent nested spinner shadow must consume breakout glow'
+  );
+  assert.ok(
+    SURFACE_CSS_RULES.some((r) => r.includes('[data-testid="overview-panel"] .p-1>button[data-ag-sub-sec-running="1"]') && r.includes('var(--ag-g0r)')),
+    'Overview leak #3: [data-ag-sub-sec-running="1"] section button glow must consume breakout glow'
+  );
+  assert.ok(
+    SURFACE_CSS_RULES.some((r) => r.includes('[data-ag-cs-overview-shell="1"][data-ag-overview-running="1"]{') && r.includes('&::before{') && r.includes('&::after{') && r.includes('var(--ag-g0r)')),
+    'Overview leak #4: running overview shell, ::before top radial & ::after breathing sweep must consume breakout glow'
+  );
+  assert.ok(
+    SURFACE_CSS_RULES.some((r) => r.includes('[data-testid="step-plan"][data-ag-sp-running="1"]{') && r.includes('&::after{') && r.includes('var(--ag-g0r)')),
+    'Running step-plan shell & ::after breathing sweep must consume breakout glow'
+  );
+
+  // 2) Running & completion/unread indicators across sidebar, overview, Sidebar Studio, step-plan & streaming spark
+  for (const needle of [
+    '.ag-cs-sidebar-glide-pill[data-ag-cs-glide-running="1"]::after',
+    '.ag-prism-sb-spin',
+    '[data-agent-state-dot]',
+    '[data-testid="unread-dot"]',
+    '[data-testid="status-done"]',
+    '[data-testid="status-task-running"]',
+    '[data-testid="step-plan-item"][data-status="done"]{--_sc:var(--ag-g0)!important}',
+    '[data-testid="step-plan-chip"]>svg circle:last-child{stroke:var(--ag-g0)!important}',
+  ]) {
+    assert.ok(surfCss.includes(needle), `SURFACE_CSS_RULES must wire running/completion indicator: ${needle}`);
+  }
+  assert.ok(
+    WALLPAPER_CSS.includes('.ag-cs-thinking-spark[data-state="streaming"]') && WALLPAPER_CSS.includes('--ag-wp-glow-0'),
+    'optics-css-secondary.js must wire streaming thinking spark to --ag-wp-glow-0'
+  );
+
+  // 3) Ordinary non-glowing chrome strictly stays on --ag-wp-prism-* / --ag-wp-glass-rgb / --ag-wp-vibrant-rgb
+  const sideTab = SURFACE_CSS_RULES.find((r) => r.includes('[data-side-panel-strip]'));
+  assert.ok(sideTab && sideTab.includes('var(--ag-wp-prism-0') && !sideTab.includes('--ag-g0'), 'Ordinary panel tab border must stay on --ag-wp-prism-0');
+  const idleOverview = SURFACE_CSS_RULES.find((r) => r.includes('[data-ag-cs-overview-shell="1"]{'));
+  assert.ok(idleOverview && idleOverview.includes('var(--ag-wp-prism-0-rgb') && !idleOverview.includes('--ag-g0'), 'Idle overview shell border must stay on --ag-wp-prism-0-rgb');
+  assert.equal(/:is\([^)]*::(?:before|after)/.test(WALLPAPER_CSS), false, 'WALLPAPER_CSS must contain 0 :is(...::before/after)');
 });

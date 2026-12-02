@@ -79,11 +79,10 @@
       let next = null, sig = '';
       if (h && isFn(gcs) && ga(h, wa) === 'on' && ga(h, 'data-ag-wp-tint') === '1' && ga(h, wa + '-hole') !== '1') {
         T(() => {
-          const cs = gcs(h), sp = [0, 1, 2, 3].map((i) => (cs?.getPropertyValue?.('--ag-wp-prism-' + i) || '').trim());
-          if (sp.every((v) => /^(?:#[0-9a-f]{3,8}|rgba?\()/i.test(v))) {
-            sig = sp.join('|');
-            const zD = sp[3][0] === '#' && sp[3].length === 7 ? sp[3] + '00' : 'rgba(0,0,0,0)';
-            next = [[0, `rgba(${W},.98)`], [.1, sp[0]], [.34, sp[1]], [.6, sp[2]], [.85, sp[3]], [1, zD]];
+          const cs = gcs(h), g = (k) => (cs?.getPropertyValue?.('--ag-wp-' + k) || '').trim(), sp = [0,1,2,3].map((i) => g('glow-' + i) || g('prism-' + i));
+          if (sp.every((v) => /^(?:#[\da-f]{3,8}|rgba?\()/i.test(v))) {
+            const s3 = sp[3]; sig = sp.join('|');
+            next = [[0,W98],[.1,sp[0]],[.34,sp[1]],[.6,sp[2]],[.85,s3],[1,s3[0]==='#'&&s3.length===7?s3+'00':rz('0,0,0')]];
           }
         });
       }

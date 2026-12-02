@@ -160,8 +160,7 @@
   }) {
     let convAura = null, preferredView = null, overrideAmbient = null, overrideSpectrum = null;
     let externalAwaiting = null, externalErrorPending = false, wb = false;
-    const WB = 'data-ag-cs-win-blur', PM_A = 'data-ag-cs-perf-mode';
-    const PP_OPEN = 'data-ag-pp-open';
+    const WB = 'data-ag-cs-win-blur', PM_A = 'data-ag-cs-perf-mode', PP_OPEN = 'data-ag-pp-open';
     const WA = 'live|bottom-aura|persona|mono|admire'.split('|').map((k) => 'data-ag-wp-' + k).concat('data-ag-prism-wp-peek');
     const WZ = { l: '', o: false, r: '', a: false, m: false, p: null, k: '', s: 1 };
     let wD = 1, wC = WZ;
@@ -181,27 +180,15 @@
       const r = (ga(WA[2]) || '').trim().toLowerCase(), ach = r === 'achromatic-silver' || ga(WA[3]) === '1';
       if (!wD && l === wC.l && o === wC.o && r === wC.r && ach === wC.a) return wC;
       wD = 0;
-      const rd = (s) => s ? [0, 1, 2, 3].map((i) => { const p = '--ag-wp-prism-' + i; return (s.getPropertyValue?.(p) || s.getPropertyValue?.(p + '-rgb') || '').trim(); }).filter(Boolean) : [];
+      const rd = (s, g) => s?.getPropertyValue ? (g = (k) => (s.getPropertyValue('--ag-wp-' + k) || s.getPropertyValue('--ag-wp-' + k + '-rgb') || '').trim(), [0,1,2,3].map((i) => g('glow-' + i) || g('prism-' + i)).filter(Boolean)) : [];
       let c = r === 'mono' ? [] : rd(h?.style);
       if (r !== 'mono' && !c.length && isF(G.getComputedStyle) && h) try { c = rd(getComputedStyle(h)); } catch {}
       const m = r === 'mono' || (ach && !c.length);
       return (wC = { l, o, r, a: ach, m, p: m ? { mono: 1 } : c.length ? { colors: c } : null, k: l + r + +m + c, s: ach || m ? .72 : .85 });
     };
 
-    function normAmbientVal(v) {
-      const n = v == null || v === '' ? 1 : Number(v);
-      return !Number.isFinite(n) ? 1 : n <= 0 ? 0 : n > 1 ? M.min(1, n / 100) : n;
-    }
-
-    function resolveAmbient() {
-      if (overrideAmbient !== null) return normAmbientVal(overrideAmbient);
-      if (isF(getAmbientIntensity)) return normAmbientVal(getAmbientIntensity());
-      try {
-        const raw = ga('data-ag-cs-ambient');
-        if (raw !== null && raw !== '') return normAmbientVal(raw);
-      } catch {}
-      return 1;
-    }
+    const normAmbientVal = (v, n) => (n = v == null || v === '' ? 1 : +v, !Number.isFinite(n) ? 1 : n <= 0 ? 0 : n > 1 ? M.min(1, n / 100) : n);
+    const resolveAmbient = () => normAmbientVal(overrideAmbient !== null ? overrideAmbient : isF(getAmbientIntensity) ? getAmbientIntensity() : ga('data-ag-cs-ambient'));
 
     function resolveSpectrum() {
       const sp = overrideSpectrum ?? getSpectrumMode?.();

@@ -200,6 +200,90 @@
     return { L: lc, C: cc, H: h, fixed: false };
   }
 
+  function oklabDeltaE(a, b) {
+    const o1 = Array.isArray(a) ? srgbToOklch(a) : a;
+    const o2 = Array.isArray(b) ? srgbToOklch(b) : b;
+    if (!o1 || !o2) return 0;
+    const r1 = normHue(o1.H) * (Math.PI / 180), r2h = normHue(o2.H) * (Math.PI / 180);
+    const dL = (o1.L || 0) - (o2.L || 0);
+    const dA = (o1.C || 0) * Math.cos(r1) - (o2.C || 0) * Math.cos(r2h);
+    const dB = (o1.C || 0) * Math.sin(r1) - (o2.C || 0) * Math.sin(r2h);
+    return r4(Math.sqrt(dL * dL + dA * dA + dB * dB));
+  }
+
+  // Penalize muddy yellow/olive, drab brown, toxic grass-green, Christmas red-green clash & blue+dirty-yellow
+  function evaluateUglyColorPenalty(L, C, H, groundH) {
+    const h = normHue(H), lc = clampNum(L, 0, 1, 0.5), cc = clampNum(C, 0, 0.4, 0);
+    if (cc < 0.025) return 0;
+    let pen = 0;
+    if (h >= 78 && h <= 126) pen += h >= 86 ? 2.4 : (lc < 0.76 ? 1.8 : 0.9);
+    if (h >= 44 && h <= 92 && lc < 0.68 && cc > 0.04) pen += (0.68 - lc) * 6.5;
+    if (h >= 120 && h <= 152 && (cc > 0.145 || h < 146)) pen += 1.9 + Math.max(0, cc - 0.145) * 12;
+    if (Number.isFinite(groundH)) {
+      const gh = normHue(groundH);
+      const isR = (x) => x >= 342 || x <= 34;
+      const isG = (x) => x >= 115 && x <= 168;
+      if ((isR(h) && isG(gh)) || (isG(h) && isR(gh))) pen += 4.2;
+      if (gh >= 205 && gh <= 285 && h >= 72 && h <= 132) pen += 3.6;
+      if (h >= 205 && h <= 285 && gh >= 78 && gh <= 128 && lc < 0.64) pen += 1.2;
+    }
+    return r4(pen);
+  }
+
+  const _isR = (h) => h >= 342 || h <= 34, _isG = (h) => h >= 115 && h <= 168;
+  const _isBl = (h) => h >= 205 && h <= 285, _isDy = (h) => h >= 72 && h <= 132;
+  const isGlowPairBad = (a, b) => (_isR(a) && _isG(b)) || (_isG(a) && _isR(b)) || (_isBl(a) && _isDy(b)) || (_isBl(b) && _isDy(a));
+  function solveGlowStop(H, tL, tC, gOk, gHRef, minDe, hero) {
+    const fx = fixDislikedOklch(tL, tC, H, { strict: true }), h = fx.H, br = gOk.L > 0.65;
+    const lLo = hero ? (br ? 0.56 : 0.68) : (br ? 0.62 : 0.70), lHi = br ? 0.84 : 0.83;
+    const cLim = hero ? (br ? 0.256 : 0.222) : 0.198, aimL = hero && br ? 0.63 : tL;
+    let best = null, bestS = -1e9;
+    for (let k = 0; k <= 12; k++) {
+      const cL = lLo + (lHi - lLo) * (k / 12), mc = maxSrgbC(cL, h);
+      const rgb = oklchToRgb(cL, Math.min(mc, hero && br ? cLim : tC), h), ok = srgbToOklch(rgb);
+      const dE = oklabDeltaE(ok, gOk), ugly = evaluateUglyColorPenalty(ok.L, ok.C, ok.H, gHRef);
+      const sc = Math.min(ok.C, cLim) * 3.8 - Math.abs(ok.L - aimL) * (dE >= minDe ? 0.5 : 0.12) - ugly * 6.5 + (dE >= minDe ? Math.min(dE, 0.56) * 0.8 : -(minDe - dE) * 38);
+      if (sc > bestS) { bestS = sc; best = { rgb, ok, dE, ugly }; }
+    }
+    return best;
+  }
+  function pickGlowWing(cands, used, gOk, gHRef, tL, tC, aimRef, aimGap, h0) {
+    let best = null, bestS = -1e9;
+    for (let i = 0; i < cands.length; i++) {
+      const c = solveGlowStop(cands[i], tL, tC, gOk, gHRef, 0.18, false), h = c.ok.H;
+      let sc = Math.min(0.20, c.ok.C) * 2.6 - c.ugly * 14, minG = 360;
+      for (let j = 0; j < used.length; j++) {
+        const uh = used[j].ok.H, g = hueDistance(h, uh);
+        if (g < minG) minG = g;
+        if (isGlowPairBad(h, uh)) sc -= 20;
+      }
+      if (minG < 28) sc -= 10 + (28 - minG) * 0.8;
+      sc += 1.8 * Math.exp(-Math.pow((hueDistance(h, aimRef) - aimGap) / 30, 2));
+      if (used.length >= 3 && Math.max(hueDistance(h0, used[1].ok.H), hueDistance(h0, h), hueDistance(used[1].ok.H, h)) >= 62) sc += 1.4;
+      if (sc > bestS) { bestS = sc; best = c; }
+    }
+    return best;
+  }
+  function solveGlowHero(gH, gOk, gRef, faList) {
+    const gCh = gRef !== null, wG = Math.cos((gH - 42) * (Math.PI / 180));
+    for (let i = 0; i < faList.length; i++) {
+      const f = faList[i], ok = f?.oklch || (f?.rgb ? srgbToOklch(f.rgb) : null);
+      if (!ok || ok.C < 0.055 || (Number.isFinite(f.areaRatio) && f.areaRatio < 0.006)) continue;
+      if ((gCh && hueDistance(ok.H, gH) < 45) || evaluateUglyColorPenalty(ok.L, ok.C, ok.H, gRef) >= 0.5) continue;
+      const c = solveGlowStop(ok.H, 0.77, 0.21, gOk, gRef, 0.24, true);
+      if ((!gCh || hueDistance(c.ok.H, gH) >= 45) && c.dE >= 0.24 && c.ugly < 0.45) return { g0: c, mode: 'figure-accent', tpl: 'figure' };
+    }
+    let best = null, bestS = -1e9, tpl = 'split-comp';
+    for (let off = 60; off <= 300; off += 15) {
+      const c = solveGlowStop(normHue(gH + off), 0.77, 0.214, gOk, gRef, 0.28, true), dH = hueDistance(c.ok.H, gH), w0 = Math.cos((c.ok.H - 42) * (Math.PI / 180));
+      let sc = 2.4 * Math.exp(-Math.pow((dH - 142) / 54, 2)) + Math.min(0.55, c.dE) * 2.8 + Math.min(0.22, c.ok.C) * 3.0 - c.ugly * 16 + (wG * w0 < 0 ? 2.2 * Math.min(1, Math.abs(w0 - wG) * 0.75) : -0.5);
+      if (dH < 55) sc -= 25 + (55 - dH) * 0.5;
+      if (c.dE < 0.28) sc -= 35 + (0.28 - c.dE) * 90;
+      if (sc > bestS) { bestS = sc; best = c; tpl = dH >= 142 ? 'split-comp' : dH >= 112 ? 'warm-cool' : dH >= 85 ? 'jewel-triad' : 'dispersion'; }
+    }
+    return { g0: best, mode: 'template-breakout', tpl };
+  }
+
   function rgbToHex(rgb) {
     const a = parseRgb(rgb, [154, 161, 173]);
     return '#' + [0, 1, 2].map((i) => clampNum(Math.round(a[i]), 0, 255, 0).toString(16).padStart(2, '0')).join('');
@@ -686,50 +770,15 @@
   }
 
   const exported = {
-    APCA_VERSION,
-    PRISM_PERSONAS,
-    STAGE_MODES,
-    OPTICAL_PRESETS,
-    DEFAULT_THEME_PROFILES,
-    SRGB_LUT,
-    clampNum,
-    parseRgb,
-    srgbToLinear,
-    linearToSrgb255,
-    relativeLuminance,
-    rgbToOklch,
-    srgbToOklch,
-    oklchToRgb,
-    oklchToSrgb: oklchToRgb,
-    oklchToRgbGamutSafe,
-    maxSrgbC,
-    normHue,
-    hueDistance,
-    lerpHue,
-    fixDislikedOklch,
-    computeHueDistributionStats,
-    computeSwatchCircularStats,
-    classifyWallpaperPersona,
-    resolveDualPaletteTokens,
-    rgbToHex,
-    rgbTuple,
-    rgbCss,
-    mixRgb,
-    contrastRatioFromLuma,
-    computeApcaLc,
-    solveApcaSafeReaderAlpha,
-    computeEffectiveContrast,
-    solveMinSafeReaderAlpha,
-    deriveCohesiveSurfaceTokens,
-    classifyToneKey,
-    deriveBrandAccentTokens,
+    APCA_VERSION, PRISM_PERSONAS, STAGE_MODES, OPTICAL_PRESETS, DEFAULT_THEME_PROFILES, SRGB_LUT,
+    clampNum, parseRgb, srgbToLinear, linearToSrgb255, relativeLuminance, rgbToOklch, srgbToOklch,
+    oklchToRgb, oklchToSrgb: oklchToRgb, oklchToRgbGamutSafe, maxSrgbC, normHue, hueDistance, lerpHue,
+    fixDislikedOklch, oklabDeltaE, evaluateUglyColorPenalty, isGlowPairBad, solveGlowStop, pickGlowWing, solveGlowHero,
+    computeHueDistributionStats, computeSwatchCircularStats, classifyWallpaperPersona, resolveDualPaletteTokens,
+    rgbToHex, rgbTuple, rgbCss, mixRgb, contrastRatioFromLuma, computeApcaLc, solveApcaSafeReaderAlpha,
+    computeEffectiveContrast, solveMinSafeReaderAlpha, deriveCohesiveSurfaceTokens, classifyToneKey, deriveBrandAccentTokens,
   };
-
   G.__agPrismWpOpticsColor = exported;
-  if (typeof window !== 'undefined') {
-    window.__agPrismWpOpticsColor = exported;
-  }
-  if (typeof module === 'object' && module.exports) {
-    module.exports = exported;
-  }
+  if (typeof window !== 'undefined') window.__agPrismWpOpticsColor = exported;
+  if (typeof module === 'object' && module.exports) module.exports = exported;
 })(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null);

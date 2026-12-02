@@ -973,3 +973,92 @@ test('Wave F: prism-rim-canvas 消费 --ag-wp-prism-0..3 壁纸四色光谱（�
   assert.ok(uiSrc.includes('ATTR_OBSERVED_TIDS') && uiSrc.includes('T_SQ, T_SQC'), 'ATTR_OBSERVED_TIDS 必须包含 T_SQ 与 T_SQC');
   assert.ok(uiSrc.includes("['ag-prism-wp-vars-updated', onWpVars"), 'WIN_LISTENERS 必须注册 ag-prism-wp-vars-updated 并在 teardownCore 对称解绑');
 });
+
+test('Wave Q Track 1: prism-rim-canvas 优先消费 --ag-wp-glow-0..3（缺失时回退 --ag-wp-prism-0..3）且保持零热路径 getComputedStyle', () => {
+  const { doc, html, boxes, makeEl } = createMockRimDom();
+  const gradStops = [];
+  const origCreateEl = doc.createElement;
+  doc.createElement = (tag) => {
+    const el = origCreateEl(tag);
+    if (String(tag).toLowerCase() === 'canvas') {
+      const origGetCtx = el.getContext.bind(el);
+      el.getContext = (k) => {
+        const ctx = origGetCtx(k);
+        if (ctx && !ctx._wqHooked) {
+          ctx._wqHooked = true;
+          const wrapG = (orig, kind) => (...args) => {
+            const g = orig.apply(ctx, args);
+            const rec = { kind, stops: [] };
+            gradStops.push(rec);
+            const origAdd = g.addColorStop.bind(g);
+            g.addColorStop = (o, c) => { rec.stops.push([o, c]); return origAdd(o, c); };
+            return g;
+          };
+          ctx.createRadialGradient = wrapG(ctx.createRadialGradient, 'radial');
+          ctx.createLinearGradient = wrapG(ctx.createLinearGradient, 'linear');
+        }
+        return ctx;
+      };
+    }
+    return el;
+  };
+  const prevDoc = globalThis.document, prevWin = globalThis.window, prevRaf = globalThis.requestAnimationFrame;
+  const prevCancel = globalThis.cancelAnimationFrame, prevPerf = globalThis.performance, prevDpr = globalThis.devicePixelRatio, prevGcs = globalThis.getComputedStyle;
+  const winListeners = new Map();
+  const mockWin = {
+    addEventListener(t, fn) { if (!winListeners.has(t)) winListeners.set(t, new Set()); winListeners.get(t).add(fn); },
+    removeEventListener(t, fn) { winListeners.get(t)?.delete(fn); },
+  };
+  let curVars = {
+    '--ag-wp-prism-0': '#73A4FF', '--ag-wp-prism-1': '#00BBFF', '--ag-wp-prism-2': '#B38CFF', '--ag-wp-prism-3': '#FF903B',
+    '--ag-wp-glow-0': '#FF5820', '--ag-wp-glow-1': '#FE6AA2', '--ag-wp-glow-2': '#CA83FF', '--ag-wp-glow-3': '#23A5FF',
+  };
+  let gcsCalls = 0, now = 100;
+  const rafs = [];
+  globalThis.document = doc;
+  globalThis.window = mockWin;
+  globalThis.requestAnimationFrame = (cb) => { rafs.push(cb); return rafs.length; };
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.performance = { now: () => now };
+  globalThis.devicePixelRatio = 1;
+  globalThis.getComputedStyle = mockWin.getComputedStyle = () => {
+    gcsCalls++;
+    return { borderTopLeftRadius: '16px', getPropertyValue: (k) => curVars[k] || '' };
+  };
+  html.setAttribute('data-ag-prism-wallpaper', 'on');
+  html.setAttribute('data-ag-wp-tint', '1');
+  const composer = makeEl('div', { class: 'surface-composer-card', 'data-ag-cs-prism-box': '1' }, { left: 100, top: 200, right: 500, bottom: 290, width: 400, height: 90 });
+  boxes.push(composer);
+
+  const ctl = createPrismRimCanvasController({
+    isDestroyed: () => false, isDarkTheme: () => true, motionReduced: () => false,
+    getMinFrameGapMs: () => 0, getAmbientIntensity: () => 1, getAccentTone: () => 'default',
+    canMountRealCanvas: () => true,
+    setAttrIfChanged: (el, k, v) => { if (el.getAttribute(k) !== v) el.setAttribute(k, v); },
+    runGuardedMut: (fn) => fn(),
+  });
+  const drain = () => { while (rafs.length) rafs.shift()(now += 16); };
+
+  try {
+    ctl.mountNewBoxes();
+    ctl.onPointerMove({ clientX: 250, clientY: 245, target: composer });
+    drain();
+    assert.ok(gradStops.some((g) => g.stops.some(([, c]) => c === '#FF5820') && g.stops.some(([, c]) => c === '#23A5FF')), '当 --ag-wp-glow-0..3 存在时必须优先消费破壁发光谱');
+    assert.equal(gradStops.some((g) => g.stops.some(([, c]) => c === '#73A4FF')), false, '有 --ag-wp-glow-* 时不得被原 --ag-wp-prism-* 覆盖');
+
+    const gcsBefore = gcsCalls;
+    for (let i = 0; i < 4; i++) { ctl.onPointerMove({ clientX: 260 + i * 15, clientY: 245, target: composer }); drain(); }
+    assert.equal(gcsCalls, gcsBefore, '热路径必须保持 0 getComputedStyle');
+
+    // 移除 --ag-wp-glow-* 后回退到 --ag-wp-prism-0..3
+    curVars = { '--ag-wp-prism-0': '#73A4FF', '--ag-wp-prism-1': '#00BBFF', '--ag-wp-prism-2': '#B38CFF', '--ag-wp-prism-3': '#FF903B' };
+    gradStops.length = 0;
+    for (const fn of winListeners.get('ag-prism-wp-vars-updated') || []) fn({ type: 'ag-prism-wp-vars-updated' });
+    drain();
+    assert.ok(gradStops.some((g) => g.stops.some(([, c]) => c === '#73A4FF') && g.stops.some(([, c]) => c === '#FF903B')), '缺失 --ag-wp-glow-* 时必须无缝回退 --ag-wp-prism-0..3');
+  } finally {
+    ctl.teardown();
+    globalThis.document = prevDoc; globalThis.window = prevWin; globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancel; globalThis.performance = prevPerf; globalThis.devicePixelRatio = prevDpr; globalThis.getComputedStyle = prevGcs;
+  }
+});
