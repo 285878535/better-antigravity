@@ -649,8 +649,20 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       fileEntries,
       opts,
       compileFn: () => {
-        const parts = absPaths.map((p) => minifySingleSource(fs.readFileSync(p, 'utf8'), { allowMemberProps: false }));
-        const minRuntime = parts.join(';\n');
+        const rawBody = absPaths.map((p) => fs.readFileSync(p, 'utf8')).join(';\n');
+        const minBody = minifySingleSource(rawBody, { allowMemberProps: false });
+        const wTpl = `(() => {try{${CHANNEL_MAIN_FRAME_HOST_GUARD}
+const D=document,W=window,T=(f)=>{try{return f();}catch{}},gP=(k)=>W[k]||globalThis[k],P='__agPrismProjectPartitions';
+const clr=()=>{T(()=>gP(P)?.destroy?.());T(()=>D.documentElement?.removeAttribute?.('data-ag-prism-project-partitions'));for(const id of['ag-prism-project-partitions-css','ag-prism-part-hide-css'])T(()=>D.getElementById?.(id)?.remove?.());for(const s of['','Factory','Ui','Host']){const k=P+s;T(()=>{delete W[k];});T(()=>{delete globalThis[k];});}};
+const bootCfg=__BC__,th=__TH__,bp=__BP__,bpe=__BPE__,pb=__PB__;
+const mnt=()=>{if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(String(D.title||''))))return{ok:false,status:'skipped-non-host'};const bx={liveCfg:null};T(()=>{const st=gP('__agPrism')?.getState?.()||gP('__agClaudeStyle')?.getState?.();if(st&&st.cfg&&typeof st.cfg==='object')bx.liveCfg=st.cfg;});if(bx.liveCfg&&bx.liveCfg.projectPartitions!==undefined&&bx.liveCfg.projectPartitions!=='on'&&bx.liveCfg.projectPartitions!=='true'&&bx.liveCfg.projectPartitions!==true){clr();return{ok:true,status:'off',skippedByLiveCfg:true};}const ec=bx.liveCfg||bootCfg,ex=gP(P);if(ex&&ex.__prismCodeHash===th&&ex.getStatus?.()?.status!=='destroyed'){T(()=>ex.sync?.(ec));return{ok:true,reused:true,codeHash:th};}clr();
+__RAW_BODY__;
+const fa=gP(P+'Factory');let md=null;if(fa&&typeof fa.mountProjectPartitions==='function')md=fa.mountProjectPartitions({root:W,doc:D,config:ec,initialState:bp,hasPersistedState:bpe,persistBinding:pb});if(md&&typeof md==='object'){md.__prismCodeHash=th;T(()=>{W[P]=md;});T(()=>{globalThis[P]=md;});}return{ok:true,status:'mounted',codeHash:th};};
+if((needDomMarkerOnReady||!D.documentElement)&&typeof D.addEventListener==='function'){D.addEventListener('DOMContentLoaded',()=>T(mnt),{once:true});return{ok:true,status:'deferred',codeHash:th};}return mnt();}catch(err){return __ERR_BND__(err);}})()`;
+        const minWrap = minifySingleSource(wTpl, { allowMemberProps: false })
+          .replace(/liveCfg\.projectPartitions!==void 0/g, 'liveCfg.projectPartitions!==undefined')
+          .replace(/__ERR_BND__\(([^)]+)\)/, (_, v) => `{ ok: false, status: 'error', channel: 'projectPartitions', error: String(${v} && ${v}.message || ${v}).slice(0, 300), stack: String(${v} && ${v}.stack || '').slice(0, 600) }`);
+        const minRuntime = minWrap.replace('__RAW_BODY__', () => minBody);
         return { minRuntime, codeHash: computeHash(minRuntime) };
       },
       toCacheEntry: (assets, sourceHash) => ({
@@ -683,85 +695,19 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const { minRuntime, codeHash } = readCompiledProjectPartitionsAssets(resolvedOpts);
     if (!minRuntime || !codeHash) return '';
 
-    const bootCfgJson = serializeJsonForEval(cfg);
+    const bootCfgJson = serializeJsonForEval({ projectPartitions: cfg.projectPartitions, language: cfg.language || cfg.lang || 'auto' });
     const hashJson = serializeJsonForEval(codeHash);
     const persisted = typeof readProjectPartitionsData === 'function' ? readProjectPartitionsData() : { exists: false, data: null };
     const bootPartitionsJson = serializeJsonForEval(persisted && persisted.exists ? persisted.data : null);
     const bootPartitionsExists = Boolean(persisted && persisted.exists);
     const persistBindingJson = serializeJsonForEval(PARTITIONS_BINDING);
 
-    return `(() => {
-  try {
-${CHANNEL_MAIN_FRAME_HOST_GUARD}
-
-    const cleanupPartitions = () => {
-      try { (window.__agPrismProjectPartitions || globalThis.__agPrismProjectPartitions)?.destroy?.(); } catch {}
-      try { document.documentElement?.removeAttribute?.('data-ag-prism-project-partitions'); } catch {}
-      try { document.getElementById?.('ag-prism-project-partitions-css')?.remove?.(); } catch {}
-      try { document.getElementById?.('ag-prism-part-hide-css')?.remove?.(); } catch {}
-      for (const k of ['__agPrismProjectPartitions', '__agPrismProjectPartitionsFactory', '__agPrismProjectPartitionsUi', '__agPrismProjectPartitionsHost']) {
-        try { delete window[k]; } catch {}
-        try { delete globalThis[k]; } catch {}
-      }
-    };
-
-    const bootCfg = ${bootCfgJson};
-    const targetHash = ${hashJson};
-    const bootPartitions = ${bootPartitionsJson};
-    const bootPartitionsExists = ${bootPartitionsExists ? 'true' : 'false'};
-    const persistBinding = ${persistBindingJson};
-    const mountOrReuse = () => {
-      if (needDomMarkerOnReady && !hasDomMarker() && (isPlainHttpLocalhost || !/\\bantigravity\\b/i.test(String(document.title || '')))) {
-        return { ok: false, status: 'skipped-non-host' };
-      }
-      let liveCfg = null;
-      try {
-        const st = (window.__agPrism || window.__agClaudeStyle)?.getState?.();
-        if (st && st.cfg && typeof st.cfg === 'object') liveCfg = st.cfg;
-      } catch {}
-      if (liveCfg && liveCfg.projectPartitions !== undefined && liveCfg.projectPartitions !== 'on' && liveCfg.projectPartitions !== true) {
-        cleanupPartitions();
-        return { ok: true, status: 'off', skippedByLiveCfg: true };
-      }
-      const effectiveCfg = liveCfg || bootCfg;
-      const existing = window.__agPrismProjectPartitions || globalThis.__agPrismProjectPartitions;
-      if (existing && existing.__prismCodeHash === targetHash && existing.getStatus?.()?.status !== 'destroyed') {
-        try { existing.sync?.(effectiveCfg); } catch {}
-        return { ok: true, reused: true, codeHash: targetHash };
-      }
-
-      cleanupPartitions();
-      ;${minRuntime};
-
-      const factory = window.__agPrismProjectPartitionsFactory || globalThis.__agPrismProjectPartitionsFactory;
-      let mounted = null;
-      if (factory && typeof factory.mountProjectPartitions === 'function') {
-        mounted = factory.mountProjectPartitions({
-          root: window,
-          doc: document,
-          config: effectiveCfg,
-          initialState: bootPartitions,
-          hasPersistedState: bootPartitionsExists,
-          persistBinding,
-        });
-      }
-      if (mounted && typeof mounted === 'object') {
-        mounted.__prismCodeHash = targetHash;
-        try { window.__agPrismProjectPartitions = mounted; } catch {}
-        try { globalThis.__agPrismProjectPartitions = mounted; } catch {}
-      }
-      return { ok: true, status: 'mounted', codeHash: targetHash };
-    };
-
-    if ((needDomMarkerOnReady || !document.documentElement) && typeof document.addEventListener === 'function') {
-      document.addEventListener('DOMContentLoaded', () => { try { mountOrReuse(); } catch {} }, { once: true });
-      return { ok: true, status: 'deferred', codeHash: targetHash };
-    }
-    return mountOrReuse();
-  } catch (err) {
-    return { ok: false, status: 'error', channel: 'projectPartitions', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
-  }
-  })()`;
+    return minRuntime
+      .replace('__BC__', () => bootCfgJson)
+      .replace('__TH__', () => hashJson)
+      .replace('__BP__', () => bootPartitionsJson)
+      .replace('__BPE__', () => (bootPartitionsExists ? 'true' : 'false'))
+      .replace('__PB__', () => persistBindingJson);
   }
 
   return {

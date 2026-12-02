@@ -88,10 +88,11 @@
     return null;
   }
 
-  function createHostBridge({ win, doc, hostStore = null, hostServices = null, hostRouter = null, onHostChange = null }) {
+  function createHostBridge({ win, doc, hostStore = null, hostServices = null, hostRouter = null, hostClient = null, onHostChange = null }) {
     let store = hostStore;
     let services = hostServices;
     let router = hostRouter;
+    let client = hostClient;
     let storeUnsub = null;
     let pmsUnsub = null;
     let disposed = false;
@@ -173,7 +174,7 @@
     }
 
     function probe() {
-      if (store && services && router) {
+      if (store && services && router && client) {
         bindSubscriptions();
         return true;
       }
@@ -195,7 +196,8 @@
         if (!services && mp?.value?.core?.projectManagementService) services = mp.value;
         if (!router && mp?.value?.navigate && mp?.value?.state?.location) router = mp.value;
         if (!router && mp?.router?.navigate) router = mp.router;
-        if (store && services && router) break;
+        if (!client && typeof mp?.value?.updateConversationAnnotations === 'function' && typeof mp?.value?.deleteCascadeTrajectory === 'function') client = mp.value;
+        if (store && services && router && client) break;
         if (f.child) q.push(f.child);
         if (f.sibling) q.push(f.sibling);
       }
@@ -290,6 +292,8 @@
           title: String(s.annotations?.title || s.summary || s.title || '').trim() || untitledLabel,
           updatedAt: parseTsMs(s.lastModifiedTime) || parseTsMs(s.updatedAt) || parseTsMs(s.createdTime) || 0,
           pinned: Boolean(s.annotations?.pinned),
+          unread: Boolean(s.annotations?.markedAsUnread),
+          conversationGroupId: String(s.annotations?.conversationGroupId || ''),
           running: isRunningConversation(s),
         };
         for (const pid of matched) map.get(pid).push(item);
@@ -342,6 +346,124 @@
       return fresh || nativeCallbacksByProject.get(projectId) || null;
     }
 
+    function findNativeConvMenuItem(cid, id, subId) {
+      const row = cid && doc?.querySelector?.(`[data-testid="conversation-row-sidebar"][data-cascade-id="${cssEsc(cid)}"]`);
+      let f = findFiber(row);
+      for (let d = 0; d < 12 && f; d++, f = f.return) {
+        if (typeof f.memoizedProps?.items !== 'function') continue;
+        const items = safe(() => f.memoizedProps.items());
+        const hit = Array.isArray(items) && items.find((it) => it && it.id === id);
+        if (!hit) return null;
+        return subId ? (Array.isArray(hit.items) && hit.items.find((s) => s && s.id === subId)) || null : hit;
+      }
+      return null;
+    }
+
+    function tryNative(cid, id, subId) {
+      const it = findNativeConvMenuItem(cid, id, subId);
+      return typeof it?.onClick === 'function' && safe(() => (it.onClick(), 1)) !== undefined;
+    }
+
+    function isConversationOpenInPane(cid) {
+      if (!cid) return false;
+      probe();
+      const rootNode = safe(() => store?.getState?.()?.multiConvoLayout?.rootNode);
+      if (rootNode && typeof rootNode === 'object') {
+        const stack = [rootNode];
+        while (stack.length) {
+          const n = stack.pop();
+          if (!n || typeof n !== 'object') continue;
+          if (n.type === 'pane' && n.cascadeId === cid) return true;
+          if (Array.isArray(n.children)) for (let i = 0; i < n.children.length; i++) stack.push(n.children[i]);
+          if (n.first) stack.push(n.first);
+          if (n.second) stack.push(n.second);
+        }
+      }
+      return getActiveCascadeId() === cid;
+    }
+
+    const navHomeIfActive = (cid) => { if (getActiveCascadeId() === cid) navigateViaHost([{ to: '/' }], '/'); };
+
+    async function runClient(fn) {
+      try { await fn(); return { ok: true }; }
+      catch (err) { return { ok: false, error: err }; }
+    }
+
+    function updateAnnotations(cid, ann) {
+      probe();
+      if (!cid || typeof client?.updateConversationAnnotations !== 'function') return Promise.resolve({ ok: false });
+      return runClient(() => client.updateConversationAnnotations(cid, ann, true));
+    }
+
+    async function archiveConversation(cid) {
+      if (!cid) return { ok: false };
+      probe();
+      if (typeof client?.updateConversationAnnotations === 'function') {
+        const r = await updateAnnotations(cid, { archived: true });
+        if (r.ok) navHomeIfActive(cid);
+        return r;
+      }
+      if (tryNative(cid, 'archive')) return { ok: true, silent: true };
+      return { ok: false };
+    }
+
+    const unarchiveConversation = (cid) => updateAnnotations(cid, { archived: false });
+
+    const togglePinConversation = (cid, next, gid = '') =>
+      updateAnnotations(cid, next && gid ? { pinned: true, conversationGroupId: '' } : { pinned: Boolean(next) });
+
+    function setConversationUnread(cid, unread) {
+      if (!unread && tryNative(cid, 'mark-read')) return Promise.resolve({ ok: true });
+      return updateAnnotations(cid, { markedAsUnread: Boolean(unread) });
+    }
+
+    function renameConversation(cid, raw) {
+      const title = String(raw || '').trim().slice(0, 200);
+      return title ? updateAnnotations(cid, { title }) : Promise.resolve({ ok: false });
+    }
+
+    async function stopConversation(cid) {
+      if (!cid) return { ok: false };
+      if (tryNative(cid, 'stop')) return { ok: true };
+      probe();
+      const fn = client?.cancelCascadeInvocation || client?.forceStopCascadeTree;
+      return typeof fn === 'function' ? runClient(() => fn.call(client, { conversationId: cid })) : { ok: false };
+    }
+
+    async function deleteConversation(cid) {
+      probe();
+      if (!cid || typeof client?.deleteCascadeTrajectory !== 'function') return { ok: false };
+      const r = await runClient(() => client.deleteCascadeTrajectory(cid));
+      if (r.ok) navHomeIfActive(cid);
+      return r;
+    }
+
+    function splitConversation(cid, mode, pid) {
+      if (!cid) return { ok: false };
+      const subId = mode === 'right' ? 'split-0' : mode === 'down' ? 'split-1' : 'split-2';
+      if (tryNative(cid, 'split', subId)) return { ok: true };
+      if (mode === 'replace') {
+        navigateViaHost([{ to: '/', search: pid ? { project: pid } : {} }], pid ? `/?project=${encodeURIComponent(pid)}` : '/');
+        return { ok: true };
+      }
+      probe();
+      const cs = services?.core?.commandsService;
+      if ((mode === 'right' || mode === 'down') && isConversationOpenInPane(cid) && typeof cs?.executeCommand === 'function') {
+        if (safe(() => cs.executeCommand(mode === 'right' ? 'splitConvoHorizontal' : 'splitConvoVertical')) !== undefined) return { ok: true };
+      }
+      return { ok: false, unsupported: true };
+    }
+
+    function copyText(text) {
+      const s = String(text || '');
+      if (!s) return false;
+      probe();
+      const cb = services?.editor?.clipboardService;
+      if (typeof cb?.writeText === 'function') { safe(() => cb.writeText(s)); return true; }
+      if (win?.navigator?.clipboard?.writeText) { win.navigator.clipboard.writeText(s).catch(() => {}); return true; }
+      return false;
+    }
+
     function dispose() {
       disposed = true;
       if (changeTimer) { clearTimeout(changeTimer); changeTimer = 0; }
@@ -368,6 +490,16 @@
       captureCallbacksFromRow,
       captureAllNativeProjectCallbacks,
       getNativeProjectCallbacks,
+      isConversationOpenInPane,
+      archiveConversation,
+      unarchiveConversation,
+      togglePinConversation,
+      setConversationUnread,
+      renameConversation,
+      stopConversation,
+      deleteConversation,
+      splitConversation,
+      copyText,
       dispose,
     };
   }
@@ -436,7 +568,7 @@
         parts.push(`N:${convs.length}`);
         for (let i = 0; i < lim; i++) {
           const c = convs[i];
-          parts.push(`C:${c.cascadeId}:${c.title}:${c.pinned ? 1 : 0}:${c.running ? 1 : 0}:${c.running ? '' : formatRelativeTime(c.updatedAt, nowLabel)}`);
+          parts.push(`C:${c.cascadeId}:${c.title}:${c.pinned ? 1 : 0}:${c.unread ? 1 : 0}:${c.running ? 1 : 0}:${c.running ? '' : formatRelativeTime(c.updatedAt, nowLabel)}`);
         }
       }
     }

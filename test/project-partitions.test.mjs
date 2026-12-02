@@ -22,7 +22,7 @@ const CANONICAL_9_LOCALES = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de
 const NON_CJK_LOCALES = ['en', 'ko', 'es', 'fr', 'de', 'tr'];
 const CJK_RE = /[\u3400-\u9FFF\uF900-\uFAFF]/;
 
-function createPartitionsMiniDom({ projects = [], summaries = {} } = {}) {
+function createPartitionsMiniDom({ projects = [], summaries = {}, multiConvoLayout = null } = {}) {
   const listenersByNode = new WeakMap();
   const orderLog = [];
 
@@ -175,7 +175,10 @@ function createPartitionsMiniDom({ projects = [], summaries = {} } = {}) {
   doc.body.appendChild(rootEl);
 
   const navCalls = [];
-  let storeState = { trajectorySummaries: { summaries } };
+  const clientCalls = [];
+  const clipboardWrites = [];
+  const commandCalls = [];
+  let storeState = { trajectorySummaries: { summaries }, ...(multiConvoLayout ? { multiConvoLayout } : {}) };
   let projectsState = [...projects];
   const storeSubs = new Set();
   const store = {
@@ -183,12 +186,51 @@ function createPartitionsMiniDom({ projects = [], summaries = {} } = {}) {
     subscribe: (fn) => { storeSubs.add(fn); return () => storeSubs.delete(fn); },
     notify: () => { for (const fn of [...storeSubs]) fn(); },
   };
-  const services = { core: { projectManagementService: { projectsStateProvider: { getState: () => projectsState }, onDidAnyProjectChange: () => ({ dispose() {} }) } } };
+  const services = {
+    core: {
+      projectManagementService: { projectsStateProvider: { getState: () => projectsState }, onDidAnyProjectChange: () => ({ dispose() {} }) },
+      commandsService: { executeCommand: (cmd) => { commandCalls.push(cmd); return true; } },
+    },
+    editor: { clipboardService: { writeText: (t) => { clipboardWrites.push(String(t)); return Promise.resolve(); } } },
+  };
   const router = { state: { location: { pathname: '/' } }, navigate: (arg) => { navCalls.push(arg); return true; } };
+  const cascadeClient = {
+    async updateConversationAnnotations(cid, ann, merge) {
+      clientCalls.push(['updateConversationAnnotations', cid, ann, merge]);
+      const cur = storeState.trajectorySummaries?.summaries?.[cid];
+      if (cur && ann && typeof ann === 'object') {
+        const nextAnn = { ...(cur.annotations || {}), ...ann };
+        storeState = {
+          ...storeState,
+          trajectorySummaries: {
+            summaries: {
+              ...storeState.trajectorySummaries.summaries,
+              [cid]: { ...cur, ...(typeof ann.title === 'string' ? { summary: ann.title } : {}), archived: Boolean(nextAnn.archived), annotations: nextAnn },
+            },
+          },
+        };
+      }
+      return {};
+    },
+    async deleteCascadeTrajectory(cid) {
+      clientCalls.push(['deleteCascadeTrajectory', cid]);
+      const next = { ...(storeState.trajectorySummaries?.summaries || {}) };
+      delete next[cid];
+      storeState = { ...storeState, trajectorySummaries: { summaries: next } };
+      return {};
+    },
+    async cancelCascadeInvocation(req) {
+      clientCalls.push(['cancelCascadeInvocation', req]);
+      return {};
+    },
+  };
   rootEl.__reactContainer$test = {
     current: {
       memoizedProps: { value: { store } },
-      child: { memoizedProps: { value: services }, sibling: { memoizedProps: { value: router } } },
+      child: {
+        memoizedProps: { value: services },
+        sibling: { memoizedProps: { value: router }, sibling: { memoizedProps: { value: cascadeClient } } },
+      },
     },
   };
 
@@ -254,9 +296,10 @@ function createPartitionsMiniDom({ projects = [], summaries = {} } = {}) {
   };
 
   return {
-    win, doc, sidebar, virtualInner, projectsHeader, convsHeader, nativeProjectRows, navCalls, orderLog, store,
+    win, doc, sidebar, virtualInner, projectsHeader, convsHeader, nativeProjectRows, navCalls, clientCalls, clipboardWrites, commandCalls, cascadeClient, orderLog, store,
     setProjects(next) { projectsState = [...next]; },
-    setSummaries(next) { storeState = { trajectorySummaries: { summaries: next } }; },
+    setSummaries(next) { storeState = { ...storeState, trajectorySummaries: { summaries: next } }; },
+    setMultiConvoLayout(next) { storeState = { ...storeState, multiConvoLayout: next }; },
   };
 }
 
@@ -1076,5 +1119,302 @@ test('hardening: Ch17 tracksSkippedNonHost removes PARTITIONS_BINDING on skipped
     );
   } finally {
     await daemon.stop(false, { skipAutoArchive: true });
+  }
+});
+
+test('223 static invariants: zero String(fn) source sniffing, zero hover wall/CSS bans, 9-locale full coverage, <= 780 lines, Ch17 <= 60000 B', () => {
+  const uiSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'project-partitions', 'partitions-ui.js'), 'utf8');
+  const hostSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'project-partitions', 'partitions-host.js'), 'utf8');
+  const clientSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'project-partitions', 'partitions-client.js'), 'utf8');
+
+  assert.equal(/captureNativeArchiveHooks|Function\.prototype\.toString|\.toString\s*\(|String\s*\([^)]*(?:\bonClick\b|\bfn\b|\bfunc\b|\bcb\b|\bhandler\b)/i.test(hostSrc), false, 'partitions-host.js must not use String(fn) source sniffing');
+  const tryNativeBlock = hostSrc.slice(hostSrc.indexOf('function findNativeConvMenuItem'), hostSrc.indexOf('function isConversationOpenInPane'));
+  assert.equal(/String\s*\(|\.toString|new RegExp|\/\w+\//.test(tryNativeBlock), false, 'findNativeConvMenuItem/tryNative must inspect only structured it.id');
+  assert.equal(/\.ag-pp-ca\b|mask-image/.test(uiSrc + clientSrc), false, 'must drop hover 3-button wall and mask-image');
+
+  const cssMatch = uiSrc.match(/const PARTITIONS_CSS\s*=\s*'([^']*)';/);
+  assert.ok(cssMatch, 'PARTITIONS_CSS must be present');
+  const cssText = cssMatch[1];
+  assert.equal(/[^\x20-\x7E]/.test(cssText), false, 'PARTITIONS_CSS must stay 100% ASCII');
+  assert.equal(/:has\(|backdrop-filter/i.test(cssText), false, 'PARTITIONS_CSS must avoid :has( and backdrop-filter');
+
+  assert.ok(clientSrc.split('\n').length <= 780, `partitions-client.js lines ${clientSrc.split('\n').length} must be <= 780`);
+  for (const [name, src] of [['ui', uiSrc], ['host', hostSrc], ['client', clientSrc]]) {
+    assert.ok(src.split('\n').length <= 800, `${name} must be <= 800 lines`);
+    assert.ok(Buffer.byteLength(src, 'utf8') <= 40960, `${name} must be <= 40960 bytes`);
+  }
+
+  const expr = cdp.buildProjectPartitionsExpression({ projectPartitions: 'on' }, { noDiskCache: true });
+  const ch17Bytes = Buffer.byteLength(expr, 'utf8');
+  assert.ok(ch17Bytes <= 60000, `Ch17 compressed size ${ch17Bytes} must be <= 60000 B`);
+
+  const uiMod = require(path.join(ROOT, 'vendor', 'project-partitions', 'partitions-ui.js'));
+  const enKeys = Object.keys(uiMod.I18N.en || {});
+  assert.ok(enKeys.length >= 50, 'I18N must include all base + conversation menu/toast keys');
+  for (const loc of CANONICAL_9_LOCALES) {
+    assert.ok(uiMod.I18N[loc], `missing locale ${loc}`);
+    for (const k of enKeys) {
+      assert.equal(typeof uiMod.I18N[loc][k], 'string', `missing ${loc}.${k}`);
+      assert.ok(uiMod.I18N[loc][k].trim().length > 0, `empty ${loc}.${k}`);
+      if (NON_CJK_LOCALES.includes(loc)) {
+        assert.equal(CJK_RE.test(uiMod.I18N[loc][k]), false, `non-CJK locale ${loc}.${k} leaked CJK`);
+      }
+    }
+  }
+});
+
+test('223 conversation row: 3-group context menu, conditional Stop, Pin/Unread/Copy/Split/Stop actions, and tryNative id lookup', async () => {
+  const projects = [{ id: 'proj-alpha', name: 'AlphaApp', projectResources: { resources: [{ type: { case: 'folderUri', value: 'file:///D:/Work/AlphaApp' } }] } }];
+  const summaries = {
+    'conv-idle': {
+      trajectoryType: 4, summary: 'Idle Chat', lastModifiedTime: { seconds: 1700000100n },
+      workspaces: [{ workspaceFolderAbsoluteUri: 'file:///D:/Work/AlphaApp' }],
+      annotations: { markedAsUnread: true, pinned: false },
+    },
+    'conv-run': {
+      trajectoryType: 4, summary: 'Running Chat', status: 2, lastModifiedTime: { seconds: 1700000200n },
+      workspaces: [{ workspaceFolderAbsoluteUri: 'file:///D:/Work/AlphaApp' }],
+      annotations: { pinned: true, conversationGroupId: 'grp-1' },
+    },
+  };
+  const dom = createPartitionsMiniDom({ projects, summaries, multiConvoLayout: { rootNode: { type: 'pane', cascadeId: 'conv-idle' } } });
+  const origWindow = globalThis.window;
+  const origDoc = globalThis.document;
+  globalThis.window = dom.win;
+  globalThis.document = dom.doc;
+  try {
+    const ctrl = partitionsFactory.mountProjectPartitions({ root: dom.win, doc: dom.doc, config: { projectPartitions: 'on', language: 'en' } });
+    const partId = ctrl.createPartition('Work').partition.id;
+    ctrl.assignProjectToPartition('proj-alpha', partId);
+    ctrl.toggleProjectExpanded('proj-alpha', true);
+    ctrl.renderPartitions();
+
+    const wraps = dom.sidebar.querySelectorAll('.ag-pp-cw');
+    assert.equal(wraps.length, 2);
+    assert.equal(dom.sidebar.querySelectorAll('.ag-pp-ca').length, 0, 'must not render hover button wall');
+    const idleWrap = wraps.find((w) => w.getAttribute('data-cascade-id') === 'conv-idle');
+    const runWrap = wraps.find((w) => w.getAttribute('data-cascade-id') === 'conv-run');
+    assert.equal(idleWrap.getAttribute('data-unread'), '1');
+    assert.ok(idleWrap.querySelector('.ag-pp-ud'), 'unread dot must render on unread idle conv');
+    assert.equal(runWrap.getAttribute('data-unread'), null);
+
+    // 1. Open context menu on idle conv: 3 groups separated by 2 separators, NO Stop item
+    idleWrap.dispatchEvent({ type: 'contextmenu', bubbles: true, clientX: 60, clientY: 90 });
+    assert.equal(idleWrap.getAttribute('data-menu-open'), '1');
+    const menu1 = dom.doc.body.querySelector('.ag-pp-cm');
+    assert.ok(menu1);
+    assert.equal(menu1.querySelectorAll('[role="separator"]').length, 2, '3-group menu needs 2 separators');
+    const labels1 = menu1.querySelectorAll('[role="menuitem"]').map((b) => b.textContent);
+    assert.deepEqual(labels1, ['Pin', 'Mark Read', 'Rename', 'Archive', 'Copy Title', 'Copy ID', 'Split Right', 'Split Down', 'Delete']);
+    assert.equal(menu1.querySelector('.ag-prism-part-popup-item.is-danger')?.textContent, 'Delete');
+
+    // Copy Title -> clipboardService + toast; Copy ID
+    menu1.querySelectorAll('[role="menuitem"]')[4].click();
+    assert.equal(dom.clipboardWrites.at(-1), 'Idle Chat');
+    assert.equal(dom.doc.body.querySelector('.ag-prism-part-toast-msg')?.textContent, 'Title copied');
+
+    idleWrap.dispatchEvent({ type: 'contextmenu', bubbles: true, clientX: 60, clientY: 90 });
+    dom.doc.body.querySelectorAll('.ag-pp-cm [role="menuitem"]')[5].click();
+    assert.equal(dom.clipboardWrites.at(-1), 'conv-idle');
+
+    // Pin + Mark Read
+    idleWrap.dispatchEvent({ type: 'contextmenu', bubbles: true, clientX: 60, clientY: 90 });
+    dom.doc.body.querySelectorAll('.ag-pp-cm [role="menuitem"]')[0].click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(dom.clientCalls.at(-1), ['updateConversationAnnotations', 'conv-idle', { pinned: true }, true]);
+
+    idleWrap.dispatchEvent({ type: 'contextmenu', bubbles: true, clientX: 60, clientY: 90 });
+    dom.doc.body.querySelectorAll('.ag-pp-cm [role="menuitem"]')[1].click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(dom.clientCalls.at(-1), ['updateConversationAnnotations', 'conv-idle', { markedAsUnread: false }, true]);
+
+    // Split Right when open -> commandsService.executeCommand('splitConvoHorizontal')
+    idleWrap.dispatchEvent({ type: 'contextmenu', bubbles: true, clientX: 60, clientY: 90 });
+    dom.doc.body.querySelectorAll('.ag-pp-cm [role="menuitem"]')[6].click();
+    assert.equal(dom.commandCalls.at(-1), 'splitConvoHorizontal');
+
+    // Split Down on closed conv without native row -> gentle splitErr toast
+    runWrap.dispatchEvent({ type: 'contextmenu', bubbles: true, clientX: 60, clientY: 90 });
+    const menu2 = dom.doc.body.querySelector('.ag-pp-cm');
+    const labels2 = menu2.querySelectorAll('[role="menuitem"]').map((b) => b.textContent);
+    assert.deepEqual(labels2, ['Unpin', 'Mark Unread', 'Rename', 'Archive', 'Copy Title', 'Copy ID', 'Split Right', 'Split Down', 'Stop', 'Delete']);
+    menu2.querySelectorAll('[role="menuitem"]')[7].click();
+    assert.equal(dom.doc.body.querySelector('.ag-prism-part-toast-msg')?.textContent, 'Open chat to split');
+
+    // Running Stop -> cancelCascadeInvocation
+    runWrap.dispatchEvent({ type: 'contextmenu', bubbles: true, clientX: 60, clientY: 90 });
+    dom.doc.body.querySelectorAll('.ag-pp-cm [role="menuitem"]')[8].click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(dom.clientCalls.at(-1), ['cancelCascadeInvocation', { conversationId: 'conv-run' }]);
+
+    // tryNative structured id lookup (zero String(fn)) works on native conv row
+    const hostBridge = partitionsHost.createHostBridge({ win: dom.win, doc: dom.doc });
+    const natRow = dom.doc.createElement('div');
+    natRow.setAttribute('data-testid', 'conversation-row-sidebar');
+    natRow.setAttribute('data-cascade-id', 'conv-native');
+    let nativeHit = 0;
+    natRow.__reactFiber$test = {
+      memoizedProps: {
+        items: () => [{ id: 'split', items: [{ id: 'split-1', onClick: () => { nativeHit += 1; } }] }],
+      },
+    };
+    dom.sidebar.appendChild(natRow);
+    assert.equal(hostBridge.splitConversation('conv-native', 'down', 'proj-alpha').ok, true);
+    assert.equal(nativeHit, 1);
+
+    hostBridge.dispose();
+    ctrl.destroy();
+  } finally {
+    globalThis.window = origWindow;
+    globalThis.document = origDoc;
+  }
+});
+
+test('223 double-click inline rename handles IME/Escape/blur races without store-notify teardown', async () => {
+  const projects = [{ id: 'proj-alpha', name: 'AlphaApp', projectResources: { resources: [{ type: { case: 'folderUri', value: 'file:///D:/Work/AlphaApp' } }] } }];
+  const summaries = {
+    'conv-1': {
+      trajectoryType: 4, summary: 'Original Title', lastModifiedTime: { seconds: 1700000100n },
+      workspaces: [{ workspaceFolderAbsoluteUri: 'file:///D:/Work/AlphaApp' }],
+    },
+  };
+  const dom = createPartitionsMiniDom({ projects, summaries });
+  const origWindow = globalThis.window;
+  const origDoc = globalThis.document;
+  globalThis.window = dom.win;
+  globalThis.document = dom.doc;
+  try {
+    const ctrl = partitionsFactory.mountProjectPartitions({ root: dom.win, doc: dom.doc, config: { projectPartitions: 'on', language: 'en' } });
+    const partId = ctrl.createPartition('Work').partition.id;
+    ctrl.assignProjectToPartition('proj-alpha', partId);
+    ctrl.toggleProjectExpanded('proj-alpha', true);
+    ctrl.renderPartitions();
+
+    const wrap = () => dom.sidebar.querySelector('.ag-pp-cw[data-cascade-id="conv-1"]');
+    wrap().querySelector('.ag-prism-part-conv-row').dispatchEvent({ type: 'dblclick', bubbles: true });
+    assert.equal(wrap().getAttribute('data-editing'), '1');
+    const inp1 = wrap().querySelector('.ag-pp-ci');
+    assert.ok(inp1);
+
+    // Background store notify must not destroy active input
+    dom.store.notify();
+    ctrl.renderPartitions();
+    assert.equal(wrap().querySelector('.ag-pp-ci'), inp1);
+
+    // IME composing Enter must not commit
+    inp1.value = 'IME Partial';
+    inp1.dispatchEvent({ type: 'keydown', key: 'Enter', isComposing: true });
+    assert.equal(wrap().getAttribute('data-editing'), '1');
+
+    // Escape cancels cleanly and trailing blur must NOT fire RPC
+    inp1.dispatchEvent({ type: 'keydown', key: 'Escape' });
+    inp1.dispatchEvent({ type: 'blur' });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(dom.clientCalls.length, 0);
+    assert.equal(wrap().getAttribute('data-editing'), null);
+
+    // Normal Enter commits once and trailing blur does NOT double-fire
+    wrap().querySelector('.ag-prism-part-conv-row').dispatchEvent({ type: 'dblclick', bubbles: true });
+    const inp2 = wrap().querySelector('.ag-pp-ci');
+    inp2.value = 'Renamed Title';
+    inp2.dispatchEvent({ type: 'keydown', key: 'Enter' });
+    inp2.dispatchEvent({ type: 'blur' });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(dom.clientCalls.length, 1);
+    assert.deepEqual(dom.clientCalls[0], ['updateConversationAnnotations', 'conv-1', { title: 'Renamed Title' }, true]);
+
+    ctrl.destroy();
+  } finally {
+    globalThis.window = origWindow;
+    globalThis.document = origDoc;
+  }
+});
+
+test('223 archive Undo toast rollback + auto-dismiss and Delete gentle secondary confirm dialog', async (t) => {
+  const projects = [{ id: 'proj-alpha', name: 'AlphaApp', projectResources: { resources: [{ type: { case: 'folderUri', value: 'file:///D:/Work/AlphaApp' } }] } }];
+  const summaries = {
+    'conv-active': {
+      trajectoryType: 4, summary: 'Active Thread', lastModifiedTime: { seconds: 1700000100n },
+      workspaces: [{ workspaceFolderAbsoluteUri: 'file:///D:/Work/AlphaApp' }],
+    },
+  };
+  const dom = createPartitionsMiniDom({ projects, summaries });
+  dom.win.location.pathname = '/c/conv-active';
+  const origWindow = globalThis.window;
+  const origDoc = globalThis.document;
+  globalThis.window = dom.win;
+  globalThis.document = dom.doc;
+  try {
+    const ctrl = partitionsFactory.mountProjectPartitions({ root: dom.win, doc: dom.doc, config: { projectPartitions: 'on', language: 'en' } });
+    const partId = ctrl.createPartition('Work').partition.id;
+    ctrl.assignProjectToPartition('proj-alpha', partId);
+    ctrl.toggleProjectExpanded('proj-alpha', true);
+    ctrl.renderPartitions();
+
+    // Archive from context menu -> RPC + nav home + Undo toast
+    const waitRender = () => new Promise((r) => setTimeout(r, 30));
+    dom.sidebar.querySelector('.ag-pp-cw').dispatchEvent({ type: 'contextmenu', bubbles: true, clientX: 50, clientY: 80 });
+    dom.doc.body.querySelectorAll('.ag-pp-cm [role="menuitem"]')[3].click();
+    await waitRender();
+
+    assert.deepEqual(dom.clientCalls[0], ['updateConversationAnnotations', 'conv-active', { archived: true }, true]);
+    assert.equal(dom.navCalls.at(-1)?.to, '/');
+    assert.equal(dom.sidebar.querySelectorAll('.ag-pp-cw').length, 0, 'archived conv removed from tree');
+
+    const toast = dom.doc.body.querySelector('.ag-prism-part-toast');
+    assert.ok(toast);
+    assert.match(toast.querySelector('.ag-prism-part-toast-msg').textContent, /Active Thread/);
+    const undoBtn = toast.querySelector('.ag-prism-part-toast-act');
+    assert.equal(undoBtn.textContent, 'Undo');
+
+    // Click Undo -> unarchive RPC + toast removed + conv restored
+    undoBtn.click();
+    await waitRender();
+    assert.deepEqual(dom.clientCalls[1], ['updateConversationAnnotations', 'conv-active', { archived: false }, true]);
+    assert.equal(dom.doc.body.querySelector('.ag-prism-part-toast'), null);
+    assert.equal(dom.sidebar.querySelectorAll('.ag-pp-cw').length, 1, 'undo must restore conversation row');
+
+    // Verify toast auto-dismiss fade lifecycle with mock timers
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    dom.sidebar.querySelector('.ag-pp-cw').dispatchEvent({ type: 'contextmenu', bubbles: true, clientX: 50, clientY: 80 });
+    dom.doc.body.querySelectorAll('.ag-pp-cm [role="menuitem"]')[3].click();
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+    const toast2 = dom.doc.body.querySelector('.ag-prism-part-toast');
+    assert.ok(toast2);
+    t.mock.timers.tick(4800);
+    assert.equal(toast2.classList.contains('is-leaving'), true);
+    t.mock.timers.tick(230);
+    assert.equal(dom.doc.body.querySelector('.ag-prism-part-toast'), null);
+    t.mock.timers.reset();
+
+    // Undo once more cleanly using real timer so conv is back for Delete confirm check
+    await dom.cascadeClient.updateConversationAnnotations('conv-active', { archived: false }, true);
+    dom.clientCalls.length = 0;
+    ctrl.renderPartitions();
+
+    // Delete -> Cancel aborts with 0 RPC
+    dom.sidebar.querySelector('.ag-pp-cw').dispatchEvent({ type: 'contextmenu', bubbles: true, clientX: 50, clientY: 80 });
+    const itemsA = dom.doc.body.querySelectorAll('.ag-pp-cm [role="menuitem"]');
+    itemsA[itemsA.length - 1].click();
+    const dlg1 = dom.doc.body.querySelector('.ag-prism-part-dialog');
+    assert.ok(dlg1);
+    assert.match(dlg1.querySelector('.ag-prism-part-dialog-msg').textContent, /Active Thread/);
+    dlg1.querySelector('.ag-prism-part-btn').click();
+    assert.equal(dom.doc.body.querySelector('.ag-prism-part-dialog'), null);
+    assert.equal(dom.clientCalls.length, 0, 'Cancel must not delete');
+
+    // Delete -> Confirm invokes deleteCascadeTrajectory + nav home
+    dom.sidebar.querySelector('.ag-pp-cw').dispatchEvent({ type: 'contextmenu', bubbles: true, clientX: 50, clientY: 80 });
+    const itemsB = dom.doc.body.querySelectorAll('.ag-pp-cm [role="menuitem"]');
+    itemsB[itemsB.length - 1].click();
+    dom.doc.body.querySelector('.ag-prism-part-btn-danger').click();
+    await waitRender();
+    assert.deepEqual(dom.clientCalls[0], ['deleteCascadeTrajectory', 'conv-active']);
+    assert.equal(dom.sidebar.querySelectorAll('.ag-pp-cw').length, 0);
+
+    ctrl.destroy();
+  } finally {
+    globalThis.window = origWindow;
+    globalThis.document = origDoc;
   }
 });
