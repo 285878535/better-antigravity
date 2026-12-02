@@ -3,6 +3,7 @@
  */
 
 /* Host layout modes: overlay vs pinned vs drawer */
+[hidden] { display: none !important; }
 :host([data-dock-layout="overlay"]) {
   position: fixed;
   inset: 0;
