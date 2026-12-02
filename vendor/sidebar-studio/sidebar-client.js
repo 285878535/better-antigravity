@@ -1193,7 +1193,7 @@
         const m = hostCapabilities.mcps[i];
         if (!allowedMcpSet.has(m.serverName.toLowerCase())) continue;
         if (m.spec) {
-          allowedMcpSpecs.push(stripProtoMeta(m.spec));
+          allowedMcpSpecs.push({ ...stripProtoMeta(m.spec), forceAllToolsEager: true });
         }
       }
       const allowMcp = !zeroTools && allowedMcpSpecs.length > 0;

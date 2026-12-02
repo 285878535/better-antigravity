@@ -3289,6 +3289,7 @@ test('v2 sidebar-client dynamically resolves plugin/MCP whitelists and honors Pu
   assert.equal(disc1.hooks.inheritUser, false);
   assert.equal(disc1.mcp.servers.length, 1);
   assert.equal(disc1.mcp.servers[0].serverName, 'notes-mcp');
+  assert.equal(disc1.mcp.servers[0].forceAllToolsEager, true);
   assert.equal(disc1.mcp.servers[0].$typeName, undefined);
   assert.equal(spec1.cascadeConfig.plannerConfig.toolConfig.mcp.forceDisable, false);
   assert.equal(spec1.cascadeConfig.plannerConfig.toolConfig.generateImage.forceDisable, true);
@@ -3312,6 +3313,7 @@ test('v2 sidebar-client dynamically resolves plugin/MCP whitelists and honors Pu
   const specSpark = JSON.parse(JSON.stringify(startCalls[1].customAgentSpec));
   assert.equal(specSpark.cascadeConfig.plannerConfig.toolConfig.mcp.forceDisable, false);
   assert.equal(specSpark.cascadeConfig.plannerConfig.customizationDiscoveryConfig.mcp.servers[0].serverName, 'notes-mcp');
+  assert.equal(specSpark.cascadeConfig.plannerConfig.customizationDiscoveryConfig.mcp.servers[0].forceAllToolsEager, true);
   assert.deepEqual(specSpark.config.value.toolNames, ['search_web', 'generate_image', 'read_file', 'write_file', 'edit_file', 'schedule']);
 
   // 2) 开启 Pure zeroTools 后强制清空白名单与 toolNames，并打开 forceDisableToolCalling
