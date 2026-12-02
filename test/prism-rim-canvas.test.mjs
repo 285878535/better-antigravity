@@ -889,12 +889,12 @@ test('Wave F: prism-rim-canvas 消费 --ag-wp-prism-0..3 壁纸四色光谱（�
     drainRafs();
     assert.ok(gradStops.some((g) => g.stops.some(([, c]) => c === '#22DD99') && g.stops.some(([, c]) => c === '#AA44FF')), 'ag-prism-wp-vars-updated 必须触发新壁纸光谱重绘');
 
-    // 3b) Wave O 统一深色宝石流光 + 非壁纸态浅色主题原生 RIM_PALETTES 珍珠母贝兼容校验
-    // 深色壁纸态四色宝石光锋：.97 纯白高光核 + .18/.45/.72/.91 四段宝石光谱
+    // 3b) Wave P 统一深色宝石流光 + 非壁纸态浅色主题原生 RIM_PALETTES 珍珠母贝兼容校验
+    // 深色壁纸态四色宝石光锋：.98 纯白高光核 + .10/.34/.60/.85 四段宝石光谱
     const wpDarkRad = gradStops.find(
-      (g) => g.kind === 'radial' && g.stops[0]?.[1] === 'rgba(255,255,255,.97)' && g.stops.some(([, c]) => c === '#22DD99') && g.stops.some(([, c]) => c === '#AA44FF')
+      (g) => g.kind === 'radial' && g.stops[0]?.[1] === 'rgba(255,255,255,.98)' && g.stops.some(([, c]) => c === '#22DD99') && g.stops.some(([, c]) => c === '#AA44FF')
     );
-    assert.ok(wpDarkRad, '深色壁纸态必须消费 0% rgba(255,255,255,.97) 高光核与完整 4 色宝石光谱');
+    assert.ok(wpDarkRad, '深色壁纸态必须消费 0% rgba(255,255,255,.98) 高光核与完整 4 色宝石光谱');
 
     // 关闭壁纸后切浅色主题：原生非壁纸浅色主题保留 Nacreous Pearl（0-35% 白珠光核 + 85% 归零 + <=0.42 透明度 + 95..130px 窄半径）
     html.removeAttribute('data-ag-prism-wallpaper');

@@ -517,7 +517,7 @@ test('moat-3-dual-palette-and-surfaces: Vibrant+Muted, light tinted paper galler
   const vibDarkOklch = vision.srgbToOklch(palDark.vibrantRgb);
   assert.ok(surfLightOklch.C >= 0.022 && surfLightOklch.C <= 0.054, `Light surface chroma must carry soft B3 tint 0.022..0.052 (got ${surfLightOklch.C})`);
   assert.ok(surfDarkOklch.C <= 0.048, `Dark surface chroma must be capped <= 0.045 (got ${surfDarkOklch.C})`);
-  assert.ok(vibDarkOklch.C <= 0.175, `High-sat anime vibrant chroma must be capped (got ${vibDarkOklch.C})`);
+  assert.ok(vibDarkOklch.C <= 0.205, `High-sat anime vibrant chroma must stay within jewel cap (got ${vibDarkOklch.C})`);
 
   // 2) Monochrome image -> isMonochrome===true, silver neutral (no default blue), data-ag-wp-mono="1"
   const monoPx = makeRgbaFrame(128, 72, (x, y) => {
@@ -1050,7 +1050,7 @@ test('wave-i-a2-timeline-b3-gallery-and-trough: secondary module registration, z
   client.syncVideoPlayback();
   assert.equal(env.doc.getElementById('ag-prism-wp-pulse-line'), null, 'Runtime must never mount #ag-prism-wp-pulse-line');
   assert.equal(env.html.getAttribute('data-ag-wp-live'), 'dark', 'Unified dark cinema stage keeps data-ag-wp-live="dark"');
-  assert.equal(env.html.getAttribute('data-ag-wp-bright-veil'), '1', 'Bright image [225,232,240] must activate data-ag-wp-bright-veil="1"');
+  assert.equal(env.html.getAttribute('data-ag-wp-bright-veil'), null, 'Wave P: bright image [225,232,240] must NOT activate data-ag-wp-bright-veil (keeps clear feather cloud)');
   assert.equal(stageCss.includes('autoscroll-viewport'), false);
   client.destroy();
 });

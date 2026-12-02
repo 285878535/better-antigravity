@@ -163,9 +163,9 @@ test('Top 1.1 & Top 4: CSS live-scene zero-default-blur, Mica 5-shell backdrop-f
   const liveOptBlur = SURFACE_CSS_RULES.find((r) => r.includes('[data-ag-wp-video-blur="1"]') && r.includes('canvas.ag-prism-wp-live-scene'));
   assert.ok(liveNoBlur && liveOptBlur);
 
-  // 2) Top 4: No ::before inside :is(...) for Mica or Eco rules (8 dark/common Mica rules after Wave O single-polarity)
+  // 2) Top 4: No ::before inside :is(...) for Mica or Eco rules (7 dark/common Mica rules after Wave P bright-veil removal)
   const micaRules = STAGE_CSS_RULES.filter((r) => r.includes('[data-ag-wp-mica="1"]'));
-  assert.ok(micaRules.length >= 8);
+  assert.ok(micaRules.length >= 7);
   for (const r of micaRules) {
     assert.equal(/:is\([^)]*::before/.test(r), false, `Mica rule must not embed ::before inside :is(): ${r}`);
   }

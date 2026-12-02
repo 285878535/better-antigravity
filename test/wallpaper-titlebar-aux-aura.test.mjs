@@ -270,7 +270,7 @@ test('4. Bottom ambient glow: recipe-store default/validation, 9-locale Dock tog
   }
 });
 
-test('5. Runtime ripple-core & conv-aura: wallpaper prism palette sync, achromatic-silver moonlight, ~0.50 softening & wp-off 0fps sleep', () => {
+test('5. Runtime ripple-core & conv-aura: wallpaper prism palette sync, achromatic-silver moonlight, 0.85/0.72 aura & wp-off 0fps sleep', () => {
   // 5a) ripple-core computeHorizonUniforms: custom wallpaper palette & mono moonlight
   const huColor = rippleCore.computeHorizonUniforms(true, 1, 0.7, 0, 1, 0, 0, {
     colors: ['#E052A0', '#7C5CFF', '#FF9A62', '#FFD166'],
@@ -396,7 +396,7 @@ test('5. Runtime ripple-core & conv-aura: wallpaper prism palette sync, achromat
   clock.stepRaf(20);
   assert.ok(drawCalls.length >= 1, 'Wallpaper live with bottom-aura=1 must paint bottom conv-aura');
   const colorDraw = drawCalls[drawCalls.length - 1];
-  assert.ok(Math.abs(colorDraw.ambient - 0.5) < 0.01, `Colored wallpaper aura must soften ambientIntensity to 0.50 (got ${colorDraw.ambient})`);
+  assert.ok(Math.abs(colorDraw.ambient - 0.85) < 0.01, `Colored wallpaper aura must restore ambientIntensity to 0.85 (got ${colorDraw.ambient})`);
   assert.deepEqual(Array.from(colorDraw.wpPalette?.colors || []), ['#E052A0', '#7C5CFF', '#FF9A62', '#FFD166'], 'conv-aura must forward --ag-wp-prism-0..3 to ripple-core');
 
   // Dynamic wallpaper palette update via ag-prism-wp-vars-updated event
@@ -405,20 +405,20 @@ test('5. Runtime ripple-core & conv-aura: wallpaper prism palette sync, achromat
   clock.stepRaf(20);
   assert.equal(drawCalls[drawCalls.length - 1].wpPalette?.colors?.[0], '#38BDF8', 'ag-prism-wp-vars-updated must refresh cached wallpaper palette immediately');
 
-  // Switch to explicit mono -> moonlight mono at 0.46x; achromatic-silver keeps 0.46x (and consumes Moonlight Opal prism colors once unlocked)
+  // Switch to explicit mono -> moonlight mono at 0.72x; achromatic-silver uses 0.72x (and consumes Moonlight Opal prism colors)
   html.setAttribute('data-ag-wp-persona', 'mono');
   ctl.refreshTheme();
   clock.stepRaf(20);
   const monoDraw = drawCalls[drawCalls.length - 1];
   assert.equal(monoDraw.spectrum, 'mono', 'explicit mono must switch spectrum to mono');
   assert.equal(Boolean(monoDraw.wpPalette?.mono), true, 'explicit mono must pass mono wallpaper palette');
-  assert.ok(Math.abs(monoDraw.ambient - 0.46) < 0.01, `mono must soften ambientIntensity to 0.46 (got ${monoDraw.ambient})`);
+  assert.ok(Math.abs(monoDraw.ambient - 0.72) < 0.01, `mono must scale ambientIntensity to 0.72 (got ${monoDraw.ambient})`);
 
   html.setAttribute('data-ag-wp-persona', 'achromatic-silver');
   ctl.refreshTheme();
   clock.stepRaf(20);
   const achDraw = drawCalls[drawCalls.length - 1];
-  assert.ok(Math.abs(achDraw.ambient - 0.46) < 0.01, `achromatic-silver must soften ambientIntensity to 0.46 (got ${achDraw.ambient})`);
+  assert.ok(Math.abs(achDraw.ambient - 0.72) < 0.01, `achromatic-silver must scale ambientIntensity to 0.72 (got ${achDraw.ambient})`);
   if (!convSrc.includes("r === 'achromatic-silver'") && !convSrc.includes('r==="achromatic-silver"')) {
     assert.equal(achDraw.wpPalette?.colors?.length, 4, 'Unlocked achromatic-silver must consume Moonlight Opal 4-color prism spectrum');
   }

@@ -531,10 +531,10 @@
       if (cnt <= 0 || bkW[s] <= 0) continue;
       const rgb = [Math.round(bkR[s] / bkW[s]), Math.round(bkG[s] / bkW[s]), Math.round(bkB[s] / bkW[s])];
       const oklch = rgbToOklch(rgb);
-      const isDullBackdrop = oklch.C < 0.05 && (oklch.L < 0.22 || oklch.L > 0.92);
-      const lQual = isDullBackdrop ? 0.14 : (oklch.L >= 0.24 && oklch.L <= 0.86 ? 1.25 : 0.78);
-      const pop = Math.pow(cnt, 0.72);
-      ranked.push({ rgb, hex: rgbToHex(rgb), oklch, score: pop * (0.32 + oklch.C * 15.0) * lQual });
+      const isDullBackdrop = oklch.C < 0.04 && (oklch.L < 0.20 || oklch.L > 0.93);
+      const lQual = isDullBackdrop ? 0.14 : (oklch.L >= 0.22 && oklch.L <= 0.88 ? 1.25 : 0.82);
+      const pop = Math.pow(cnt, 0.58);
+      ranked.push({ rgb, hex: rgbToHex(rgb), oklch, score: pop * (0.26 + oklch.C * 22.0) * lQual });
     }
     ranked.sort((a, b) => b.score - a.score);
 
@@ -548,31 +548,25 @@
         const dist = Math.sqrt(dr * dr + dg * dg + db * db);
         let dh = Math.abs(s.oklch.H - cand.oklch.H);
         if (dh > 180) dh = 360 - dh;
-        const bothChromatic = s.oklch.C >= 0.04 && cand.oklch.C >= 0.04;
-        return dist < 40 || (bothChromatic && dh < 32 && Math.abs(s.oklch.L - cand.oklch.L) < 0.22);
+        const bothChromatic = s.oklch.C >= 0.028 && cand.oklch.C >= 0.028;
+        return dist < 34 || (bothChromatic && dh < 24 && Math.abs(s.oklch.L - cand.oklch.L) < 0.20);
       });
       if (!dup) swatches.push({ rgb: cand.rgb, hex: cand.hex, oklch: cand.oklch });
     }
     const realSwatchCount = swatches.length;
     const baseSwatch = swatches[0] || { rgb: fallbackAccent.slice(), oklch: rgbToOklch(fallbackAccent) };
     const isLowChroma = persona === 'achromatic-silver' || (meanChroma < 0.036 && maxChroma < 0.085);
-    const analogSteps = [0, 16, -18, 28];
+    const jewelSteps = [0, 32, -34, 152];
     while (swatches.length < 4) {
       const idx = swatches.length;
       let rgb;
       if (isLowChroma) {
         const lStep = clampNum(0.32 + idx * 0.16, 0.24, 0.82, 0.56);
         rgb = oklchToRgbGamutSafe(lStep, 0.012, baseSwatch.oklch.H || 240);
-      } else if (persona === 'muted-pastel' || persona === 'monochrome-jewel') {
-        const nextH = ((baseSwatch.oklch.H + analogSteps[idx % 4]) % 360 + 360) % 360;
-        const nextL = clampNum(baseSwatch.oklch.L + (idx % 2 === 0 ? 0.08 : -0.06), 0.34, 0.82, 0.58);
-        const cCap = persona === 'muted-pastel' ? 0.085 : 0.15;
-        const nextC = clampNum(baseSwatch.oklch.C * 0.92, 0.04, cCap, Math.min(0.08, cCap));
-        rgb = oklchToRgbGamutSafe(nextL, nextC, nextH);
       } else {
-        const nextH = (baseSwatch.oklch.H + idx * 52) % 360;
-        const nextL = clampNum(baseSwatch.oklch.L + (idx % 2 === 0 ? 0.08 : -0.06), 0.34, 0.78, 0.58);
-        const nextC = clampNum(Math.max(0.08, baseSwatch.oklch.C * 0.88), 0.06, 0.18, 0.12);
+        const nextH = ((baseSwatch.oklch.H + jewelSteps[idx % 4]) % 360 + 360) % 360;
+        const nextL = clampNum(baseSwatch.oklch.L + (idx % 2 === 0 ? 0.07 : -0.05), 0.36, 0.80, 0.60);
+        const nextC = clampNum(Math.max(0.11, baseSwatch.oklch.C * 0.94), 0.10, 0.19, 0.15);
         rgb = oklchToRgbGamutSafe(nextL, nextC, nextH);
       }
       swatches.push({ rgb, hex: rgbToHex(rgb), oklch: rgbToOklch(rgb) });

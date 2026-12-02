@@ -72,6 +72,9 @@ if (!raw.motion && raw.reducedMotion === true) base.motion = "quick";
 return base;
 }
 function _win(w) { return w || (typeof window !== "undefined" ? window : globalRoot); }
+function _doc(d) { return d || (typeof document !== "undefined" ? document : null); }
+function _isF(v) { return typeof v === "function"; }
+function _isN(v) { return typeof v === "number"; }
 function resolveStorage(win) { try { var w = _win(win); return w && w.localStorage || null; } catch (e) { return null; } }
 var _cfgCache = null, _cfgStorage = null;
 function _invCfg() { _cfgCache = _cfgStorage = null; }
@@ -101,15 +104,15 @@ return function () { w.removeEventListener(SETTINGS_EVENT, hC); w.removeEventLis
 function prefersReducedMotion(win) {
 try {
 var w = _win(win);
-if (w && typeof w.__agPrismReducedMotion === "function") return Boolean(w.__agPrismReducedMotion());
-var d = (w && w.document) || (typeof document !== "undefined" ? document : null), r = d && d.documentElement;
+if (w && _isF(w.__agPrismReducedMotion)) return Boolean(w.__agPrismReducedMotion());
+var d = (w && w.document) || _doc(), r = d && d.documentElement;
 if (r && r.getAttribute && r.getAttribute("data-ag-cs-motion") === "off") return true;
 if (r && r.getAttribute && r.getAttribute("data-ag-cs-ignore-rm") === "1") return false;
 return Boolean(w && w.matchMedia && w.matchMedia("(prefers-reduced-motion: reduce)").matches);
 } catch (e) { return false; }
 }
 function getPrismRootAttr(doc, win, attr) {
-try { var d = doc || (win && win.document) || (typeof document !== "undefined" ? document : null), r = d && d.documentElement; return (r && r.getAttribute && r.getAttribute(attr)) || ""; } catch (e) { return ""; }
+try { var d = doc || (win && win.document) || _doc(), r = d && d.documentElement; return (r && r.getAttribute && r.getAttribute(attr)) || ""; } catch (e) { return ""; }
 }
 function isPrismMotionOff(doc, win) { return getPrismRootAttr(doc, win, "data-ag-cs-motion") === "off" || prefersReducedMotion(win); }
 function resolvePrismAccentTone(doc, win) { var ac = getPrismRootAttr(doc, win, "data-ag-cs-accent"); return ac === "mono" || ac === "amber" || ac === "iris" || ac === "cobalt" ? ac : "follow"; }
@@ -141,7 +144,7 @@ return idx;
 }
 function knobOffsetOf(pct, radiusPx) {
 var p = clamp01(pct);
-var r = typeof radiusPx === "number" && Number.isFinite(radiusPx) ? radiusPx : KNOB_RADIUS;
+var r = _isN(radiusPx) && Number.isFinite(radiusPx) ? radiusPx : KNOB_RADIUS;
 return "calc(" + r + "px + (100% - " + (r * 2) + "px) * " + p + ")";
 }
 function motionSettled(state, params) {
@@ -151,9 +154,6 @@ var dist = Math.abs((Number(state.target) || 0) - (Number(state.x) || 0));
 var vel = Math.abs(Number(state.v) || 0);
 return dist <= cfg.snapEps && vel <= cfg.velEps;
 }
-/**
-* 连续物理步进器：基于刹车距离 v^2 / (2 * decel) 平滑追赶 target，无过冲回弹
-*/
 function motionStep(state, dtSeconds, params) {
 if (!state) return;
 var cfg = params || MOTION, dt = Number(dtSeconds);
@@ -186,7 +186,6 @@ var PARTICLE_COUNT = 22, _SF_MEAN = 1.5, _SF_SPR = 0.08, STARFIELD_MIN = 0.5;
 var GOLDEN_RATIO = 0.6180339887498949;
 var MAX_SPEED_FACTOR = 2;
 var _RM_SLOW = 2.6;
-/** 确定性伪随机 [0,1)：不用 Math.random，每次渲染完全一致且可离线断言 */
 function starHash01(index, salt) {
 var value = ((index + 1) * (salt || 1) * 2654435761) % 4294967296;
 return ((value >>> 8) % 1000) / 1000;
@@ -210,7 +209,7 @@ if (text === null || text === undefined) return false;
 if (typeof text === "object") return isOffLevel(text.id || text.name || text.effort || text.label || "");
 return /^(?:off|none|disabled|0|关闭|关|不推理|无)$/.test(String(text).trim().toLowerCase());
 }
-/* ── Claude Ultracode 像素点阵抖动引擎 ──────────────────────────────── */
+// Claude dither engine
 function hash01(a, b, c) {
 var h = (a | 0) * 374761393 + (b | 0) * 668265263 + (c | 0) * 1274126177;
 h = (h ^ (h >>> 13)) * 1274126177;
@@ -273,7 +272,7 @@ return map;
 }
 function surfaceIsDark(win, doc) {
 try {
-var d = doc || (typeof document !== "undefined" ? document : null), w = win || (typeof window !== "undefined" ? window : globalRoot), r = d && d.documentElement;
+var d = doc || _doc(), w = win || _win(), r = d && d.documentElement;
 if (!d || !d.body || !w) return true;
 var pt = r && r.getAttribute ? r.getAttribute("data-ag-cs-theme") : "";
 if (pt === "dark" || pt === "light") return pt === "dark";
@@ -282,27 +281,56 @@ var ps = ((w.getComputedStyle && w.getComputedStyle(d.body).backgroundColor) || 
 return !ps || ps.length < 3 || (ps.length > 3 && +ps[3] < 0.5) || (0.2126 * ps[0] + 0.7152 * ps[1] + 0.0722 * ps[2]) / 255 < 0.5;
 } catch (e) { return true; }
 }
-// Claude 点阵绘制
-var _ditherWashCache = typeof WeakMap === "function" ? new WeakMap() : null;
+// Claude dither + cached wallpaper prism flow (0 per-frame getComputedStyle)
+var _ditherWashCache = typeof WeakMap === "function" ? new WeakMap() : null, _wpPrC = null, _wpPrAt = 0, _wpPrCs = null;
+function _readWpPrism() {
+var d = _doc(), r = d && d.documentElement;
+if (!r || !r.hasAttribute || !r.hasAttribute("data-ag-wp-live")) { _wpPrCs = null; _wpPrAt = 0; return null; }
+var st = r.style, raw = [], ok = 1, i;
+var rdP = (s, j) => { var k = "--ag-wp-prism-" + j; return ((s && s.getPropertyValue && (s.getPropertyValue(k + "-rgb") || s.getPropertyValue(k))) || "").trim(); };
+for (i = 0; i < 4; i += 1) { raw[i] = rdP(st, i); if (!raw[i]) ok = 0; }
+if (ok) _wpPrCs = null;
+else {
+var now = typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
+if (!_wpPrCs || now - _wpPrAt >= 320 || now < _wpPrAt) { _wpPrAt = now; var w = _win(), cs = w && w.getComputedStyle ? w.getComputedStyle(r) : null; _wpPrCs = cs ? [0, 1, 2, 3].map((j) => rdP(cs, j)) : null; }
+if (!_wpPrCs) return null;
+raw = _wpPrCs;
+}
+var sig = raw.join("|");
+if (_wpPrC && _wpPrC.k === sig) return _wpPrC;
+var ps = [];
+for (i = 0; i < 4; i += 1) {
+var m = /^(\d+)\s*,\s*(\d+)\s*,\s*(\d+)$/.exec(raw[i]), h = !m && /^#([0-9a-f]{6})$/i.exec(raw[i]);
+if (m) ps.push([+m[1], +m[2], +m[3]]); else if (h) { var n = parseInt(h[1], 16); ps.push([(n >> 16) & 255, (n >> 8) & 255, n & 255]); } else return null;
+}
+var mx = (a, b, t) => [(a[0] + (b[0] - a[0]) * t + 0.5) | 0, (a[1] + (b[1] - a[1]) * t + 0.5) | 0, (a[2] + (b[2] - a[2]) * t + 0.5) | 0];
+var rgb = (c) => "rgb(" + c[0] + "," + c[1] + "," + c[2] + ")", dk = (c, f) => ((c[0] * f) | 0) + "," + ((c[1] * f) | 0) + "," + ((c[2] * f) | 0);
+var mid = [], hi = [], W = [255, 255, 255];
+for (i = 0; i < 16; i += 1) { var u = i / 15; mid.push(rgb(mx(u < 0.5 ? mx(ps[0], ps[1], u * 2) : mx(ps[1], ps[2], (u - 0.5) * 2), W, 0.14))); }
+for (i = 0; i < 8; i += 1) hi.push(rgb(mx(mx(ps[0], i < 4 ? ps[1] : ps[2], 0.24), W, 0.46)));
+return (_wpPrC = { k: sig, d3: dk(ps[3], 0.46), d0: dk(ps[0], 0.48), d2: dk(ps[2], 0.5), mid, hi });
+}
 function paintDither(ctx, w, h, dark, progress, timeSec, intensity) {
 if (!ctx) return;
-var _mx = Math.max, _mn = Math.min, _pw = Math.pow;
-var strength = typeof intensity === "number" ? clamp01(intensity) : 1;
+var _mx = Math.max, _mn = Math.min, _pw = Math.pow, wp = _readWpPrism(), useDark = dark || !!wp;
+var strength = _isN(intensity) ? clamp01(intensity) : 1;
 ctx.clearRect(0, 0, w, h);
 if (strength <= 0 || w <= 0) return;
 var keepRatio = strength >= 1 ? 1 : 0.25 + 0.75 * strength, alphaMul = 0.45 + 0.55 * strength;
-var wash = null, wKey = progress >= 1 ? w + "|" + (dark ? 1 : 0) : "";
+var wash = null, wKey = progress >= 1 ? w + "|" + (dark ? 1 : 0) + (wp ? "|" + wp.k : "") : "";
 if (wKey && _ditherWashCache) {
 var _wc = _ditherWashCache.get(ctx);
 if (_wc && _wc.k === wKey) wash = _wc.g;
 }
 if (!wash) {
-var k = 1 - progress, s1 = _mx(0, _mn(1, k - 0.08)), s2 = _mx(s1, _mn(1, k + 0.18));
+var k = 1 - progress, s1 = _mx(0, _mn(1, k - 0.08)), s2 = _mx(s1, _mn(1, k + 0.18)), sM = s2 + (1 - s2) * 0.52;
 wash = ctx.createLinearGradient(0, 0, w, 0);
-var stops = dark
+var stops = wp
+? [[0, "rgba(" + wp.d3 + ",0)"], [s1, "rgba(" + wp.d3 + ",0)"], [s2, "rgba(" + wp.d3 + ",0.32)"], [sM, "rgba(" + wp.d0 + ",0.58)"], [1, "rgba(" + wp.d2 + ",0.78)"]]
+: dark
 ? [[0, "rgba(112,78,162,0)"], [s1, "rgba(112,78,162,0)"], [s2, "rgba(118,84,169,0.3)"], [1, "rgba(116,84,170,0.75)"]]
 : [[0, "rgba(142,118,192,0)"], [s1, "rgba(142,118,192,0)"], [s2, "rgba(142,118,192,0.45)"], [1, "rgba(142,118,192,1)"]];
-for (var si = 0; si < 4; si += 1) wash.addColorStop(stops[si][0], stops[si][1]);
+for (var si = 0; si < stops.length; si += 1) wash.addColorStop(stops[si][0], stops[si][1]);
 if (wKey && _ditherWashCache) _ditherWashCache.set(ctx, { k: wKey, g: wash });
 }
 ctx.globalAlpha = strength;
@@ -310,8 +338,8 @@ ctx.fillStyle = wash;
 ctx.fillRect(0, 0, w, h);
 var purple = dark ? "rgb(208,192,246)" : "rgb(150,130,205)";
 var cell = h / 6 > 0 ? h / 6 : CLAUDE_CELL, cols = Math.ceil(w / cell), rows = 6, front = 1 - progress;
-var lmap = !dark ? getMergeMap(cols, rows) : null;
-var lightLut = !dark ? _getLightLut() : null;
+var lmap = !useDark ? getMergeMap(cols, rows) : null;
+var lightLut = !useDark ? _getLightLut() : null;
 var size = cell * 0.72;
 for (var col = 0; col < cols; col += 1) {
 var x = col * cell, t = clamp01(x / _mx(1, w)), fade = clamp01((t - 0.02) / 0.48);
@@ -321,7 +349,7 @@ var base = ditherAlphaAt(x, w, col, row) * alphaMul;
 if (base < 0.05) continue;
 var edgeJit = (hash01(col, row, 31) - 0.5) * 0.05;
 if (t < front + edgeJit) continue;
-var appear = (0.35 + 0.65 * clamp01((t - front - edgeJit) / 0.04)) * (dark ? 1 : alphaMul);
+var appear = (0.35 + 0.65 * clamp01((t - front - edgeJit) / 0.04)) * (useDark ? 1 : alphaMul);
 var rw = _DRW[row];
 var u1 = (t * rw[0] + timeSec * rw[1] + rw[2]) % 1;
 if (u1 < 0) u1 += 1;
@@ -331,7 +359,7 @@ var p1 = _pw(1 - u1, 2.6 + 3.4 * hash01(col, row, 17)), p2 = _pw(1 - u2, 3.4);
 var pulse = _mx(p1, p2 * (0.55 + 0.45 * hash01(col, row, 19))) * 0.85;
 var wAmt = clamp01(pulse * (0.35 + 0.65 * t)) * (0.55 + 0.45 * hash01(col, row, 71));
 if (progress < 0.999) wAmt = _mx(wAmt, clamp01(1 - (t - front) / 0.16) * (0.55 + 0.45 * hash01(col, row, 73)));
-if (!dark) {
+if (!useDark) {
 var lt = clamp01((t - 0.05) / 0.2);
 if (lt <= 0) continue;
 var mv = lmap[row * cols + col];
@@ -359,12 +387,12 @@ var vis = clamp01((t - 0.2) / 0.18), baseAlpha = 0.04 + 0.96 * vis + 0.06 * clam
 var gridAlpha = clamp01(base * baseAlpha * gap * appear * 1.15 * (0.9 + 0.1 * hash01(col, row, 29)));
 if (gridAlpha < 0.008) continue;
 var y = row * cell;
-ctx.globalAlpha = _mn(1, gridAlpha * 0.55);
-ctx.fillStyle = purple;
+ctx.globalAlpha = _mn(1, gridAlpha * (wp ? 0.72 : 0.55));
+ctx.fillStyle = wp ? wp.mid[_mn(15, (clamp01(t * 0.92 + row * 0.032) * 15.99) | 0)] : purple;
 ctx.fillRect(x + 0.5, y + 0.5, size, size);
 if (wAmt > 0.03) {
-ctx.globalAlpha = _mn(1, (gridAlpha / alphaMul) * (0.1 + 0.72 * wAmt));
-ctx.fillStyle = "rgb(220, 204, 255)";
+ctx.globalAlpha = _mn(1, (gridAlpha / alphaMul) * (wp ? 0.14 + 0.78 * wAmt : 0.1 + 0.72 * wAmt));
+ctx.fillStyle = wp ? wp.hi[_mn(7, (t * 7.99) | 0)] : "rgb(220, 204, 255)";
 ctx.fillRect(x + 0.5, y + 0.5, size, size);
 }
 }
@@ -384,7 +412,7 @@ return { start: start, end: end, hasOffFirst: hasOffFirst };
 }
 function energyForPct(pct, startOverride) {
 var p = clamp01(pct);
-var start = typeof startOverride === "number" && Number.isFinite(startOverride) ? clamp01(startOverride) : ENERGY_START;
+var start = _isN(startOverride) && Number.isFinite(startOverride) ? clamp01(startOverride) : ENERGY_START;
 if (p <= start || start >= 1) return 0;
 return clamp01((p - start) / (1 - start));
 }
@@ -401,17 +429,17 @@ function claudeSpeedFor(pct, startOverride) {
 return speedFor(pct, startOverride) / MAX_SPEED_FACTOR;
 }
 function starDurationFor(starOrIndex, speedFactor) {
-var idx = typeof starOrIndex === "number" ? starOrIndex : (starOrIndex && typeof starOrIndex.id === "number" ? starOrIndex.id : 0);
-var speed = Math.min(MAX_SPEED_FACTOR, Math.max(0.35, typeof speedFactor === "number" && Number.isFinite(speedFactor) ? speedFactor : MAX_SPEED_FACTOR));
+var idx = _isN(starOrIndex) ? starOrIndex : (starOrIndex && _isN(starOrIndex.id) ? starOrIndex.id : 0);
+var speed = Math.min(MAX_SPEED_FACTOR, Math.max(0.35, _isN(speedFactor) && Number.isFinite(speedFactor) ? speedFactor : MAX_SPEED_FACTOR));
 return ((_SF_MEAN * MAX_SPEED_FACTOR) / speed) * (1 - _SF_SPR + 2 * _SF_SPR * starHash01(idx, 29));
 }
 function starDelayFor(starOrIndex, duration) {
-var idx = typeof starOrIndex === "number" ? starOrIndex : (starOrIndex && typeof starOrIndex.id === "number" ? starOrIndex.id : 0);
-var p = PARTICLES[idx], ph = p && typeof p.phase === "number" ? p.phase : 0;
-return -((ph + starHash01(idx, 53) * 0.03) % 1) * (typeof duration === "number" && duration > 0 ? duration : starDurationFor(idx, MAX_SPEED_FACTOR));
+var idx = _isN(starOrIndex) ? starOrIndex : (starOrIndex && _isN(starOrIndex.id) ? starOrIndex.id : 0);
+var p = PARTICLES[idx], ph = p && _isN(p.phase) ? p.phase : 0;
+return -((ph + starHash01(idx, 53) * 0.03) % 1) * (_isN(duration) && duration > 0 ? duration : starDurationFor(idx, MAX_SPEED_FACTOR));
 }
 function starLayerOpacityFor(energyOrPct, startOverride) {
-var e = typeof startOverride === "number" ? energyForPct(energyOrPct, startOverride) : clamp01(energyOrPct);
+var e = _isN(startOverride) ? energyForPct(energyOrPct, startOverride) : clamp01(energyOrPct);
 return e <= 0 ? 0 : Math.round((0.6 + 0.4 * e) * 1000) / 1000;
 }
 function parseHexRgb(hex) {
@@ -430,8 +458,8 @@ cobalt: ["#1d4ed8", "#2563eb", "#0284c7", "#38bdf8"]
 };
 function fillColorFor(pct, startOverride, endOverride, isClaude, accentOverride) {
 var p = clamp01(pct);
-var start = typeof startOverride === "number" && Number.isFinite(startOverride) ? startOverride : ENERGY_START;
-var end = typeof endOverride === "number" && Number.isFinite(endOverride) ? endOverride : ENERGY_END;
+var start = _isN(startOverride) && Number.isFinite(startOverride) ? startOverride : ENERGY_START;
+var end = _isN(endOverride) && Number.isFinite(endOverride) ? endOverride : ENERGY_END;
 var tone = accentOverride || resolvePrismAccentTone(null, null);
 var tp = tone === "mono" || (!isClaude && TONE_PAL[tone]) ? TONE_PAL[tone] : isClaude ? ["#71717a", "#a78bfa", "#704ea2"] : ["#4d93f8", "#9333ea", "#4c1d95"];
 if (p <= start + 1e-6) return tp[0];
@@ -440,8 +468,8 @@ return mixHex(tp[1], tp[2], (p - end) / Math.max(1e-6, 1 - end));
 }
 function fillBackgroundFor(pct, startOverride, endOverride, isClaude, accentOverride) {
 var p = clamp01(pct);
-var start = typeof startOverride === "number" && Number.isFinite(startOverride) ? startOverride : ENERGY_START;
-var end = typeof endOverride === "number" && Number.isFinite(endOverride) ? endOverride : ENERGY_END;
+var start = _isN(startOverride) && Number.isFinite(startOverride) ? startOverride : ENERGY_START;
+var end = _isN(endOverride) && Number.isFinite(endOverride) ? endOverride : ENERGY_END;
 var tone = accentOverride || resolvePrismAccentTone(null, null), lg = "linear-gradient(90deg,";
 if (tone === "mono") return p <= 0.05 ? "rgba(161, 161, 170, 0.22)" : lg + " rgba(113, 113, 122, 0.45) 0%, " + fillColorFor(p, start, end, false, "mono") + " 100%)";
 if (isClaude) return p <= 0.05 ? "rgba(142, 118, 192, 0.15)" : lg + " rgba(142, 118, 192, 0.25) 0%, " + fillColorFor(p, start, end, true, "follow") + " 100%)";
@@ -461,7 +489,7 @@ var tp = !isClaude && TONE_PAL[tone];
 var lo = isClaude ? "#94a3b8" : tp ? tp[1] : "#4d93f8";
 var hi = isClaude ? "#c4b5fd" : tp ? tp[3] : "#8b5cf6";
 if (isMax || index === n - 1) return hi;
-var idx = typeof index === "number" && index >= 0 ? index : 0;
+var idx = _isN(index) && index >= 0 ? index : 0;
 var first = hasOffFirst ? 1 : 0;
 if (!tp && idx <= first) return lo;
 if (isClaude && n === 3 && idx === 1) return "#a78bfa";
@@ -470,7 +498,7 @@ return mixHex(lo, hi, clamp01((idx - first) / Math.max(1, n - 1 - first)));
 // 样式表注入
 var SLIDER_CSS = "@keyframes ces-sweep{0%{transform:translateX(100%)}100%{transform:translateX(-100%)}}@keyframes ces-star-sweep{0%{transform:translate3d(0,0,0);opacity:0}6%,94%{opacity:1}100%{transform:translate3d(-100%,0,0);opacity:0}}.ces-inline,.ces-root,.ces-track,.ces-ag-section,.ces-ag-effort-row{box-sizing:border-box}.ces-inline,.ces-root,.ces-ag-section{user-select:none!important;-webkit-user-select:none!important;-webkit-tap-highlight-color:transparent!important}.ces-inline{width:100%;padding-top:6px}.ces-root{position:relative;width:100%;outline:none!important;box-shadow:none!important}.ces-track{position:relative;width:100%;height:28px;border-radius:999px;background:rgba(128,128,145,.18);box-shadow:inset 0 1px 2px rgba(0,0,0,.24),inset 0 0 0 1px rgba(255,255,255,.06);cursor:pointer;touch-action:none;transition:opacity .15s,box-shadow .2s}.ces-root[data-energy='1'] .ces-track{box-shadow:0 0 calc(var(--ces-energy,0) * 16px) rgba(168,85,247,.5),inset 0 1px 2px rgba(0,0,0,.24)}.ces-root[data-energy='0'] .ces-star,.ces-root[data-energy='0'] .ces-energy__sweep{animation-play-state:paused}.ces-track.is-locked{opacity:.45;cursor:not-allowed;filter:saturate(.25)}.ces-fill,.ces-energy,.ces-stars{position:absolute;top:0;left:0;bottom:0;width:var(--ces-fill,14px);border-radius:14px 0 0 14px;pointer-events:none}.ces-fill{background:var(--ces-fill-bg,#4d93f8);overflow:hidden}.ces-energy{overflow:hidden;opacity:var(--ces-energy,0);transition:opacity .2s;background:linear-gradient(90deg,#3b1178,#6d28d9 30%,#9333ea 62%,#c084fc)}.ces-energy__sweep{position:absolute;inset:0;background:linear-gradient(100deg,transparent 18%,rgba(255,255,255,.3) 50%,transparent 82%);transform:translateX(100%);animation:ces-sweep 2.4s linear infinite;pointer-events:none}.ces-stars{opacity:var(--ces-star-opacity,0);transition:opacity .2s;overflow:hidden}.ces-star{position:absolute;left:0;right:0;height:3px;margin-top:-1.5px;pointer-events:none;animation:ces-star-sweep linear infinite}.ces-star__dot{position:absolute;left:100%;top:0;width:3px;height:3px;margin-left:-1.5px;border-radius:50%;background:#f5f3ff;box-shadow:0 0 5px rgba(216,180,254,.95);opacity:var(--ces-b,1);transform:scale(var(--ces-b,1))}.ces-ticks{position:absolute;inset:0;pointer-events:none}.ces-tick{position:absolute;top:50%;width:3px;height:3px;margin:-1.5px 0 0 -1.5px;border-radius:50%;background:rgba(255,255,255,.28);pointer-events:none;transition:background-color .12s}.ces-tick.is-on{background:rgba(255,255,255,.65)}.ces-tick.is-dim{background:rgba(255,255,255,.28)}.ces-knob{position:absolute;top:50%;left:var(--ces-fill,14px);width:28px;height:28px;margin:-14px 0 0 -14px;border-radius:50%;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.34),0 0 0 .5px rgba(0,0,0,.06);pointer-events:none}.ces-root[data-ces-dragging='1'] .ces-knob{will-change:transform}.ces-root[data-theme='claude'] .ces-stars,.ces-root[data-theme='claude'] .ces-energy{display:none!important}.ces-root[data-theme='claude'] .ces-track{background:rgba(128,128,145,.16);box-shadow:inset 0 1px 2px rgba(0,0,0,.22),inset 0 0 0 1px rgba(255,255,255,.08)}.ces-root[data-theme='claude'][data-energy='1'] .ces-track{box-shadow:0 0 16px rgba(167,139,250,.45),inset 0 1px 2px rgba(0,0,0,.22)}.ces-root[data-theme='claude'] .ces-knob{width:24px;height:30px;margin:-15px 0 0 -12px;border-radius:7px;box-shadow:0 2px 6px rgba(0,0,0,.4),0 0 0 .5px rgba(0,0,0,.12);display:flex;align-items:center;justify-content:center}.ces-knob-notch{display:none;width:2px;height:10px;border-radius:999px;background:rgba(0,0,0,.28)}.ces-root[data-theme='claude'] .ces-knob-notch{display:block}.ces-claude-canvas{position:absolute;left:0;top:0;border-radius:14px 0 0 14px;display:none;pointer-events:none}.ces-root[data-theme='claude'][data-energy='1'] .ces-claude-canvas{display:block}@keyframes ces-claude-rise{0%{transform:translateY(20%) scale(.98);opacity:.15}60%{opacity:1}85%{transform:translateY(-2%) scale(1.01)}100%{transform:none;opacity:1}}.ces-ag-effort-value:is(.is-claude-changing,.ces-text-rise){animation:ces-claude-rise .24s cubic-bezier(.2,.85,.25,1)}[data-testid='model-selector-panel'].ces-ag-panel-enhanced{max-height:26rem!important}.ces-ag-section,.ces-ag-effort-row,.ces-track{outline:none!important}.ces-ag-section,.ces-ag-effort-row{display:flex;flex-direction:column;width:100%}.ces-ag-section{flex-shrink:0}.ces-ag-effort-row{padding:6px 8px 8px;border-radius:6px;transition:box-shadow .2s,background-color .2s}.ces-ag-effort-row:hover{background:rgba(128,128,145,.08)}.ces-ag-effort-row[data-ces-max='true'],[data-ces-effort-row='true'][data-ces-max='true']{box-shadow:inset 0 0 0 1px rgba(139,92,246,.42),0 0 14px -4px rgba(139,92,246,.45)!important;background:rgba(139,92,246,.06)}.ces-ag-effort-head{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:18px;padding:1px 0;font-size:12px;line-height:16px;overflow-y:clip;overflow-clip-margin:10px}.ces-ag-effort-title{display:inline-flex;align-items:center;gap:6px;color:inherit;font-weight:500;opacity:.9}.ces-ag-effort-value{position:relative;z-index:1;display:inline-block;font-size:12px;font-weight:600;transition:color .15s}.ces-ag-effort-value::before,.ces-ag-effort-value::after{content:'';position:absolute;border-radius:999px;pointer-events:none;opacity:0;z-index:-1}.ces-ag-effort-value::before{inset:-4px -8px;background:radial-gradient(ellipse,rgba(255,255,255,.45),var(--ces-glow-color,rgba(192,132,252,.55)) 48%,transparent 76%)}.ces-ag-effort-value::after{top:50%;left:50%;width:52px;height:26px;transform:translate(-50%,-50%) scale(.6);background:radial-gradient(ellipse,var(--ces-glow-color,rgba(168,85,247,.85)),var(--ces-glow-color,rgba(168,85,247,.45)) 45%,transparent 75%);filter:blur(8px)}@keyframes ces-glow-flash{0%{opacity:.95;transform:translate(-50%,-50%) scale(.65)}25%{opacity:1;transform:translate(-50%,-50%) scale(1.18)}100%{opacity:0;transform:translate(-50%,-50%) scale(1.55)}}@keyframes ces-text-bloom{0%{opacity:.85;transform:scale(.92)}30%{opacity:1;transform:scale(1.12)}100%{opacity:0;transform:scale(1.24)}}.ces-ag-effort-value.is-glowing::before{animation:ces-text-bloom .4s cubic-bezier(.16,1,.3,1) forwards}.ces-ag-effort-value.is-glowing::after{animation:ces-glow-flash .4s cubic-bezier(.16,1,.3,1) forwards}@media (prefers-reduced-motion:reduce){:root:not([data-ag-cs-ignore-rm='1']) :is(.ces-panel-shaking,.ces-ag-effort-value.is-glowing,.ces-ag-effort-value.is-glowing::before,.ces-ag-effort-value.is-glowing::after,.ces-ag-effort-value.ces-text-rise,.ces-ag-effort-value.is-claude-changing){animation:none!important}}html[data-ces-slider-ready='1'] [data-ces-hide-panel='1'],html[data-ces-slider-ready='1'] [data-ag-cs-orch-l3='1']{display:none!important;visibility:hidden!important;pointer-events:none!important;opacity:0!important}html[data-ces-slider-ready='1'] [role='menuitem'][data-ces-effort-group-item='1']>span.shrink-0:last-child,html[data-ces-slider-ready='1'] [data-ces-orch-row='1']>svg:last-child:not(:first-child):not(.lucide-check),html[data-ces-slider-ready='1'] [data-ces-orch-row='1']>span[data-ces-has-icon='1']:last-child:not(:first-child),html[data-ces-slider-ready='1'] [data-ces-orch-row='1']>:is(div,span):last-child>svg:last-child:not(.lucide-check){display:none!important}html[data-ces-slider-ready='1'] [role='menuitem'][data-ces-effort-group-item='1']>.group-hover\\:hidden{display:flex!important}[role='menuitem'][data-ces-model-selected='true'],[data-ces-orch-row='1'][data-ces-model-selected='true']{background:rgba(128,128,145,.14)}.ces-set{position:fixed;z-index:2147483646;width:268px;padding:12px;border-radius:10px;background:rgba(24,24,28,.96);color:#f4f4f6;border:1px solid rgba(255,255,255,.12);box-shadow:0 12px 32px rgba(0,0,0,.55);backdrop-filter:blur(12px);font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:12px;box-sizing:border-box;user-select:none}.ces-set-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,.08);font-weight:600;font-size:12.5px}.ces-set-ver{font-size:11px;font-weight:400;opacity:.55}.ces-set-group{margin-bottom:10px}.ces-set-label{margin-bottom:5px;font-size:11px;opacity:.72}.ces-set-opts{display:flex;gap:4px}.ces-set-opt{flex:1;padding:5px 6px;border-radius:6px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:#d4d4d8;font-size:11.5px;cursor:pointer;text-align:center;transition:background-color .12s ease,border-color .12s ease,color .12s ease}.ces-set-opt:hover{background:rgba(255,255,255,.1);color:#fff}.ces-set-opt.is-on{background:rgba(139,92,246,.28);border-color:rgba(139,92,246,.75);color:#fff;font-weight:600}.ces-set-actions{display:flex;gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.08)}.ces-set-btn{flex:1;padding:5px 8px;border-radius:6px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);color:#e4e4e7;font-size:11px;cursor:pointer}.ces-set-btn:hover{background:rgba(255,255,255,.14)}[data-testid='model-selector-panel'] .ces-ag-section[data-effort-slot='true']{grid-template-rows:auto auto}[data-testid='model-selector-panel'] .ces-ag-section[data-effort-slot='true']>[role='separator']{grid-row:1;grid-column:1}[data-testid='model-selector-panel'] .ces-ag-section[data-effort-slot='true']>:is(.ces-ag-effort-row,[data-testid='orchestrator-effort-bar']){grid-row:2!important;grid-column:1!important}html[data-ag-cs-style][data-ag-cs-win-blur='1'] :is(.ces-star,.ces-energy__sweep){animation-play-state:paused!important}html[data-ag-cs-style][data-ag-cs-perf-mode='performance'] :is(.ces-star,.ces-energy__sweep){animation-timing-function:steps(24)!important}html[data-ag-cs-style]:is([data-ag-cs-win-blur='1'],[data-ag-cs-perf-mode='performance'],[data-ag-cs-motion='off']) .ces-set{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:rgba(24,24,28,.99)}";
 function installStyles(doc) {
-var d = doc || (typeof document !== "undefined" ? document : null);
+var d = doc || _doc();
 if (!d || !d.head) return null;
 var s = d.getElementById(STYLE_ELEMENT_ID);
 if (!s) { s = d.createElement("style"); s.id = STYLE_ELEMENT_ID; d.head.appendChild(s); }
@@ -500,8 +528,8 @@ return "en";
 }
 function _isZhLang(lk) { var n = _normSliderLang(lk); return n === "zh-CN" || n === "zh-TW"; }
 function openSettingsPanel(options) {
-var o = options || {}, d = o.document || (typeof document !== "undefined" ? document : null);
-var w = o.window || d?.defaultView || (typeof window !== "undefined" ? window : globalRoot);
+var o = options || {}, d = o.document || _doc();
+var w = o.window || d?.defaultView || _win();
 if (!d?.body) return () => {};
 installStyles(d);
 var lk = _normSliderLang(getPrismRootAttr(d, w, "data-ag-cs-lang"), w);
@@ -512,8 +540,8 @@ var mk = (t, c, tx) => { var e = d.createElement(t); if (c) e.className = c; if 
 var p = markNoTranslate(mk("div", "ces-set"));
 p.setAttribute("role", "dialog");
 p.setAttribute("aria-label", SET_TITLE_I18N[lk] || SET_TITLE_I18N.en);
-p.style.left = Math.max(8, Math.min((w?.innerWidth || 800) - 276, typeof o.x === "number" ? o.x : 120)) + "px";
-p.style.top = Math.max(8, Math.min((w?.innerHeight || 600) - 230, typeof o.y === "number" ? o.y : 120)) + "px";
+p.style.left = Math.max(8, Math.min((w?.innerWidth || 800) - 276, _isN(o.x) ? o.x : 120)) + "px";
+p.style.top = Math.max(8, Math.min((w?.innerHeight || 600) - 230, _isN(o.y) ? o.y : 120)) + "px";
 var hd = mk("div", "ces-set-head");
 hd.appendChild(mk("span", "", SET_HEAD_I18N[lk] || SET_HEAD_I18N.en));
 hd.appendChild(mk("span", "ces-set-ver", "v1.2.1"));
@@ -566,8 +594,8 @@ d.body.appendChild(p);
 return cls;
 }
 function installSettingsUi(options) {
-var o = options || {}, d = o.document || (typeof document !== "undefined" ? document : null);
-var w = o.window || d?.defaultView || (typeof window !== "undefined" ? window : globalRoot);
+var o = options || {}, d = o.document || _doc();
+var w = o.window || d?.defaultView || _win();
 if (!d) return { stop: () => {} };
 var ac = null, lt = null, ps = null;
 var inS = (t) => t?.closest?.(".ces-inline, .ces-root, .ces-ag-effort-row") || null;
@@ -635,7 +663,7 @@ var q = scope.querySelector?.(_AG_TRIG_SEL);
 return q && !_isSubTrigger(q) ? q : null;
 }
 function findAntigravityTrigger(doc, hintEl) {
-var d = doc || (typeof document !== "undefined" ? document : null);
+var d = doc || _doc();
 if (!d) return null;
 if (hintEl && hintEl.isConnected !== false) {
 var hHit = _findTriggerInNode(hintEl) || _findTriggerInNode(hintEl.closest?.(_AG_PANE_SEL));
@@ -696,11 +724,11 @@ var dd = tr.getAttribute && tr.getAttribute("data-disabled");
 return dd !== null && dd !== undefined && dd !== "false";
 }
 function findAntigravityPanel(doc) {
-var d = doc || (typeof document !== "undefined" ? document : null);
+var d = doc || _doc();
 return d?.querySelector ? d.querySelector(_S_MP) : null;
 }
 function findInferenceRow(doc) {
-var d = doc || (typeof document !== "undefined" ? document : null);
+var d = doc || _doc();
 if (!d || typeof d.querySelectorAll !== "function") return null;
 var explicit = d.querySelector('[data-ces-effort-row="true"]');
 if (explicit) return explicit;
@@ -734,7 +762,7 @@ if (INFERENCE_LABELS.indexOf(t) < 0) cand = c;
 return cand;
 }
 function syncTriggerColor(doc, label, index, count, isMax, hasOffFirst, isClaude, triggerEl) {
-var d = doc || (typeof document !== "undefined" ? document : null);
+var d = doc || _doc();
 if (!d) return;
 var ag = triggerEl || findAntigravityTrigger(d), col = valueColorFor(label, index, count, isMax, hasOffFirst, typeof isClaude === "boolean" ? isClaude : isClaudeModel(ag ? ag.textContent : ""), resolvePrismAccentTone(d, null)) || "";
 if (ag) {
@@ -750,7 +778,7 @@ for (var j = 0; j < bs.length; j += 1) if ((bs[j].textContent || "").indexOf(" �
 }
 }
 function findSeatEffort(win) {
-var map = (win || (typeof window !== "undefined" ? window : globalRoot));
+var map = (win || _win());
 map = map && map.__dshSeats;
 if (!map || typeof map.forEach !== "function") return null;
 var found = null;
@@ -846,14 +874,14 @@ var props = cur.memoizedProps;
 if (!props || typeof props !== "object") continue;
 var val = props.value;
 if (!sc && val && typeof val === "object" && val.effortIndex instanceof Map && Array.isArray(val.modelOptions)) sc = val;
-if (typeof props.setIsOpen === "function" && typeof props.setSelectedModel === "function" && Array.isArray(props.modelOptions)) { if (!ip) ip = props; op = props; }
+if (_isF(props.setIsOpen) && _isF(props.setSelectedModel) && Array.isArray(props.modelOptions)) { if (!ip) ip = props; op = props; }
 if (!hasC && ("conversationId" in props) && ("placement" in props)) { hasC = true; cid = props.conversationId; }
-if (!gm && val && typeof val === "object" && typeof val.setModelConfigByLabelForConversation === "function") gm = val;
+if (!gm && val && typeof val === "object" && _isF(val.setModelConfigByLabelForConversation)) gm = val;
 if (sc && op && hasC && gm) break;
 }
 if (!sc && !ip && !op && !gm) return null;
 var mos = op?.modelOptions || ip?.modelOptions || sc?.modelOptions || gm?.visibleModelConfigs || [];
-var sel = op?.selectedModel || ip?.selectedModel || sc?.selectedModel || (gm && (hasC && typeof gm.getModelConfigForConversation === "function" ? gm.getModelConfigForConversation(cid) : gm.currentModelConfig)) || null;
+var sel = op?.selectedModel || ip?.selectedModel || sc?.selectedModel || (gm && (hasC && _isF(gm.getModelConfigForConversation) ? gm.getModelConfigForConversation(cid) : gm.currentModelConfig)) || null;
 var _fn = (o, k) => (o && typeof o[k] === "function" ? o[k] : null), ops = Array.isArray(sc?.orchestratorPlanners) ? sc.orchestratorPlanners : [];
 return {
 effortIndex: normalizeEffortIndex(sc?.effortIndex, mos), modelOptions: mos, selectedModel: sel,
@@ -926,11 +954,11 @@ pk.select(def && def.value === targetOption.value ? 0 : targetOption.value);
 if (shouldKeep) { try { ctx.setIsOpen?.(true); } catch {} }
 return true;
 }
-if (typeof ctx.setModelConfigByLabelForConversation === "function") {
+if (_isF(ctx.setModelConfigByLabelForConversation)) {
 ctx.setModelConfigByLabelForConversation(targetOption.label, ctx.conversationId, shouldKeep);
 return true;
 }
-if (typeof ctx.unwrappedSetSelectedModel === "function") {
+if (_isF(ctx.unwrappedSetSelectedModel)) {
 var d = typeof document !== "undefined" ? document : null;
 var pScope = triggerEl && triggerEl.closest ? triggerEl.closest('[data-testid="agent-input-box"],[data-testid="conversation-view"]') : null;
 var ed = pScope?.querySelector?.('[contenteditable="true"]') || d?.querySelector?.('[contenteditable="true"]');
@@ -948,7 +976,7 @@ ed?.removeEventListener?.("focus", onFocus, true);
 if (shouldKeep) { try { ctx.setIsOpen?.(true); } catch {} }
 return true;
 }
-if (typeof ctx.setCurrentModelConfigByLabel === "function") {
+if (_isF(ctx.setCurrentModelConfigByLabel)) {
 ctx.setCurrentModelConfigByLabel(targetOption.label);
 return true;
 }
@@ -1000,15 +1028,15 @@ function mountCodexEffortSlider(options) {
 var opts = options || {};
 var container = opts.container;
 var seat = opts.seat;
-var doc = opts.document || (container && container.ownerDocument) || (typeof document !== "undefined" ? document : null);
-var win = opts.window || (doc && doc.defaultView) || (typeof window !== "undefined" ? window : globalRoot);
+var doc = opts.document || (container && container.ownerDocument) || _doc();
+var win = opts.window || (doc && doc.defaultView) || _win();
 if (!container || !doc) {
 return { unmount: function () {}, refresh: function () {} };
 }
 installStyles(doc);
 function _clrEl(e){if(!e)return;if(e.replaceChildren)e.replaceChildren();else if(e.removeChild){var c;while((c=e.firstChild||(e.children&&e.children[0])))e.removeChild(c);}else if(Array.isArray(e.children))e.children.length=0;}
 _clrEl(container);
-var _sa = function (el, k, v) { if (el && typeof el.setAttribute === "function" && el.getAttribute(k) !== v) el.setAttribute(k, v); };
+var _sa = function (el, k, v) { if (el && _isF(el.setAttribute) && el.getAttribute(k) !== v) el.setAttribute(k, v); };
 function _ce(tag, cls, part, parent) {
 var el = doc.createElement(tag);
 if (cls) el.className = cls;
@@ -1050,14 +1078,7 @@ var lastFrameMs = 0;
 var claudeRafId = null;
 var _clTm = null;
 var _dLW = 0;
-var claudeAnimStart = 0;
-// 点阵流动相位（秒）：按「帧间隔 × 当前速度倍率」累加，而不是 elapsed × 倍率，
-// 这样拖动中速度连续变化时波纹不会因倍率突变而跳帧/倒退
-var claudeFlowTime = 0;
-var claudeLastTs = 0;
-// 当前位置对应的强度与速度（由 applyVisualPct 每次刷新，RAF 循环读取）
-var claudeIntensity = 0;
-var claudeSpeed = 0;
+var claudeAnimStart = 0, claudeFlowTime = 0, claudeLastTs = 0, claudeIntensity = 0, claudeSpeed = 0;
 var dragging = false;
 var buttonDown = false;
 var draftPct = null;
@@ -1086,10 +1107,10 @@ var _cAF = function (id) { if (id !== null && win && win.cancelAnimationFrame) w
 var _st = function (f, ms) { return (win && win.setTimeout || setTimeout)(f, ms); }, _ct = function (id) { if (id) (win && win.clearTimeout || clearTimeout)(id); };
 var _cT = function () { if (_clTm !== null) { _ct(_clTm); _clTm = null; } };
 function nowMs() {
-return win && win.performance && typeof win.performance.now === "function" ? win.performance.now() : Date.now();
+return win && win.performance && _isF(win.performance.now) ? win.performance.now() : Date.now();
 }
 function readSeatSnapshot() {
-var _p = seat && typeof seat._read === "function" ? seat._read() : null, _s = _p || seat;
+var _p = seat && _isF(seat._read) ? seat._read() : null, _s = _p || seat;
 var rawLevels = (_s && (Array.isArray(_s.effortLevels) ? _s.effortLevels : Array.isArray(_s.levels) ? _s.levels : []) || []).slice();
 var levels = rawLevels.map(function (item) {
 var key = extractEffortKey(item);
@@ -1178,7 +1199,7 @@ return;
 _lastShownIdx = safeIdx;
 var st = _syncValOnly(snap, safeIdx);
 syncTriggerColor(doc, st.label, safeIdx, count, st.isMax, snap.hasOffFirst, snap.isClaude);
-if (typeof opts.onVisualChange === "function") {
+if (_isF(opts.onVisualChange)) {
 try {
 opts.onVisualChange({
 index: safeIdx,
@@ -1237,7 +1258,7 @@ claudeRafId = null;
 if (_clOff()) { _stopClRaf(); return; }
 var snap = (dragging && dragSnap) || lastSnap || readSeatSnapshot();
 if (!snap.isClaude || snap.locked || claudeIntensity <= 0) { _stopClRaf(); return; }
-var now = typeof nowTs === "number" && nowTs > 0 ? nowTs : nowMs(), X = Math.max, N = Math.min, R = Math.round;
+var now = _isN(nowTs) && nowTs > 0 ? nowTs : nowMs(), X = Math.max, N = Math.min, R = Math.round;
 var pr = N(1, X(0, now - claudeAnimStart) / CLAUDE_SWEEP_MS), iq = motionMode(win, null, doc) === "quick", idle = !dragging && pr >= 1, gap = idle ? (claudeIntensity >= 0.7 ? 32 : 50) : 15.5;
 if (lastClaudePaintAt > 0 && now - lastClaudePaintAt < gap) {
 if (idle && !iq) _schedCl(X(1, Math.ceil(gap - (now - lastClaudePaintAt))));
@@ -1290,7 +1311,7 @@ if (snap.locked) { if (!trackEl.classList.contains("is-locked")) trackEl.classLi
 else if (trackEl.classList.contains("is-locked")) trackEl.classList.remove("is-locked");
 var curTone = resolvePrismAccentTone(doc, win), motOff = isPrismMotionOff(doc, win);
 var offsetCss = knobOffsetOf(p, KNOB_RADIUS), fillBg = fillBackgroundFor(p, snap.energyStart, snap.energyEnd, snap.isClaude, curTone);
-if (offsetCss !== _lastFillCss) { _lastFillCss = offsetCss; trackEl.style.setProperty("--ces-fill", offsetCss); fillEl.style.setProperty("--ces-fill", offsetCss); energyEl.style.setProperty("--ces-fill", offsetCss); starsEl.style.setProperty("--ces-fill", offsetCss); knobEl.style.setProperty("--ces-fill", offsetCss); }
+if (offsetCss !== _lastFillCss) { _lastFillCss = offsetCss; for (var _fi of [trackEl, fillEl, energyEl, starsEl, knobEl]) _fi.style.setProperty("--ces-fill", offsetCss); }
 if (fillBg !== _lastFillBg) { _lastFillBg = fillBg; trackEl.style.setProperty("--ces-fill-bg", fillBg); }
 var kW = dragging ? (_dLW || trackEl.clientWidth || (dragTrackRect && dragTrackRect.width) || 0) : 0;
 if (kW > 0) {
@@ -1334,7 +1355,7 @@ function stepFrame(ts) {
 rafId = null;
 if (destroyed) return;
 var snap = readSeatSnapshot(), m = ensureMotion(snap), params = motionParamsForMode(motionMode(win, null, doc));
-var now = typeof ts === "number" && ts > 0 ? ts : nowMs();
+var now = _isN(ts) && ts > 0 ? ts : nowMs();
 motionStep(m, lastFrameMs > 0 ? (now - lastFrameMs) / 1000 : 1 / 60, params);
 lastFrameMs = now;
 applyVisualPct(snap, m.x, currentShownIndex(snap));
@@ -1377,11 +1398,11 @@ _lastCmtIdx = idx;
 tracePush("commit", { reason: reason || "drag", index: idx, effort: item.effort, label: item.label });
 if (isNowMax && !wasMax) triggerMaxEffects(snap.isClaude);
 else if (!isNowMax && wasMax) clearMaxEffects();
-if (seat && typeof seat.selectEffort === "function") {
+if (seat && _isF(seat.selectEffort)) {
 try { seat.selectEffort(item.raw !== undefined ? item.raw : item.effort, idx); }
 catch (err) { tracePush("commit-error", { message: String(err && err.message ? err.message : err) }); }
 }
-if (typeof opts.onCommit === "function") try { opts.onCommit(item, idx, reason || "drag"); } catch (err) {}
+if (_isF(opts.onCommit)) try { opts.onCommit(item, idx, reason || "drag"); } catch (err) {}
 }
 function _cancelDragRaf() { _cAF(dragRafId); dragRafId = null; }
 function pctAtClientX(clientX) {
@@ -1429,7 +1450,7 @@ if (imm) {
 m.x = tgt; m.v = m.a = 0; snapIndex = null; stopFrames();
 applyVisualPct(snap, m.x, idx);
 } else {
-if (typeof startX === "number") { m.x = startX; m.v = m.a = 0; }
+if (_isN(startX)) { m.x = startX; m.v = m.a = 0; }
 applyVisualPct(snap, m.x, idx);
 startFrames();
 }
@@ -1439,7 +1460,7 @@ if (!dragging) return;
 _cancelDragRaf();
 var snap = dragSnap || readSeatSnapshot();
 var ptrPct = draftPct !== null ? draftPct : pctFromIndex(snap.officialIndex, snap.count);
-if (typeof clientX === "number") {
+if (_isN(clientX)) {
 var p = pctAtClientX(clientX);
 if (p !== null) ptrPct = p;
 }
@@ -1457,13 +1478,13 @@ snapIndex = finalIndex;
 if (finalIndex !== snap.officialIndex) commitAtIndex(finalIndex, "release");
 _settle(readSeatSnapshot(), finalIndex, mode === "quick", ptrPct);
 }
-function swallowEvent(ev) { if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation(); }
+function swallowEvent(ev) { if (ev && _isF(ev.stopPropagation)) ev.stopPropagation(); }
 function onPointerDown(ev) {
-if (ev && typeof ev.button === "number" && ev.button !== 0) return;
+if (ev && _isN(ev.button) && ev.button !== 0) return;
 var snap = readSeatSnapshot();
 if (snap.locked || snap.count <= 1) return;
 swallowEvent(ev);
-if (typeof ev.preventDefault === "function") ev.preventDefault();
+if (_isF(ev.preventDefault)) ev.preventDefault();
 dragging = buttonDown = true;
 _sa(rootEl, "data-ces-dragging", "1");
 dragSnap = snap;
@@ -1485,7 +1506,7 @@ if (!dragging) return;
 swallowEvent(ev);
 buttonDown = false;
 try { if (trackEl.releasePointerCapture && ev && ev.pointerId !== undefined) trackEl.releasePointerCapture(ev.pointerId); } catch (err) {}
-endDrag(ev && typeof ev.clientX === "number" ? ev.clientX : undefined);
+endDrag(ev && _isN(ev.clientX) ? ev.clientX : undefined);
 }
 function onPointerCancel(ev) {
 if (!dragging) return;
@@ -1503,7 +1524,7 @@ else if (key === "Home") nextIdx = 0;
 else if (key === "End") nextIdx = snap.count - 1;
 else return;
 swallowEvent(ev);
-if (typeof ev.preventDefault === "function") ev.preventDefault();
+if (_isF(ev.preventDefault)) ev.preventDefault();
 snapIndex = nextIdx;
 commitAtIndex(nextIdx, "key");
 _settle(readSeatSnapshot(), nextIdx, motionMode(win, null, doc) === "quick");
@@ -1522,7 +1543,7 @@ m.target = pctFromIndex(idx, snap.count);
 _settle(snap, idx, snap.locked || mode === "quick" || motionSettled(m, motionParamsForMode(mode)));
 }
 var offSeat =
-seat && typeof seat.subscribe === "function"
+seat && _isF(seat.subscribe)
 ? seat.subscribe(function () {
 syncFromExternal();
 })
@@ -1557,8 +1578,8 @@ if (valEl.classList) { valEl.classList.remove("ces-text-rise", "is-claude-changi
 delete valEl.__cesLastLabel;
 delete valEl.__cesLastKey;
 }
-if (typeof offSeat === "function") offSeat();
-if (typeof offSettings === "function") offSettings();
+if (_isF(offSeat)) offSeat();
+if (_isF(offSettings)) offSettings();
 _wEv("removeEventListener");
 for (var _ri = 0; _ri < _trkEvs.length; _ri += 1) trackEl.removeEventListener(_trkEvs[_ri][0], _trkEvs[_ri][1]);
 rootEl.removeEventListener("keydown", onKeyDown);
@@ -1573,9 +1594,9 @@ syncFromExternal();
 }
 // 菜单观察器
 function installMenuObserver(options) {
-var o = options || {}, d = o.document || (typeof document !== "undefined" ? document : null);
-var w = o.window || d?.defaultView || (typeof window !== "undefined" ? window : globalRoot);
-var onC = typeof o.onChange === "function" ? o.onChange : () => {};
+var o = options || {}, d = o.document || _doc();
+var w = o.window || d?.defaultView || _win();
+var onC = _isF(o.onChange) ? o.onChange : () => {};
 if (!d?.body) return { stop: () => {}, rescan: () => {}, getCurrent: () => null };
 var cur = null, obs = null, SKS = ["height", "flexWrap", "paddingTop", "paddingBottom"];
 var detach = () => {
@@ -1604,7 +1625,7 @@ onC(cur);
 };
 scan();
 var MO = o.MutationObserver || w?.MutationObserver || (typeof MutationObserver === "function" ? MutationObserver : null);
-if (typeof MO === "function") { obs = new MO(scan); obs.observe(d.body, { childList: true, subtree: true }); }
+if (_isF(MO)) { obs = new MO(scan); obs.observe(d.body, { childList: true, subtree: true }); }
 return { stop: () => { obs?.disconnect(); obs = null; detach(); }, rescan: scan, getCurrent: () => cur };
 }
 // 模型选择器桥接器
@@ -1656,8 +1677,8 @@ el.__cesLastText = txt;
 _setTxtNode(el, txt, fd);
 }
 function installAntigravityObserver(options) {
-var opts = options || {}, doc = opts.document || (typeof document !== "undefined" ? document : null);
-var win = opts.window || doc?.defaultView || (typeof window !== "undefined" ? window : globalRoot);
+var opts = options || {}, doc = opts.document || _doc();
+var win = opts.window || doc?.defaultView || _win();
 var memOnly = Boolean(opts.memoryOnly);
 if (!doc?.body) return { stop: () => {}, rescan: () => {}, setRememberEffort: () => {}, getMemory: () => ({ models: {}, orch: {} }) };
 if (!memOnly) installStyles(doc);
@@ -1756,11 +1777,6 @@ return (p && _rdAgFiber(p)) || (t && _rdAgFiber(t)) || null;
 function getActiveProfile(ctx) {
 return ctx ? resolveModelEffortProfile(ctx, _actOptOvr || activeBaseOverride || ctx.selectedModel, _curEffMap(), _orchPlanOvr) : null;
 }
-/**
-* 立即同步更新：
-* 1. 底部 Composer 折叠触发按钮的模型名与档位颜色
-* 2. 展开菜单中每一行模型右侧的档位文字与颜色、以及选中态高亮
-*/
 function _syncAgDom(ctx, activeProfile) {
 var profile = ctx && (activeProfile || getActiveProfile(ctx));
 if (!profile) return;
@@ -1870,10 +1886,10 @@ _seatLs.delete(fn);
 };
 }
 };
-function _stp(ev) { ev.stopPropagation(); if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation(); }
+function _stp(ev) { ev.stopPropagation(); if (_isF(ev.stopImmediatePropagation)) ev.stopImmediatePropagation(); }
 function _okOpt(o) { return Boolean(o && !o.disabled && !o.isCustom && o.label); }
-function _canCm(c) { return Boolean(c && (typeof c.setModelConfigByLabelForConversation === "function" || typeof c.unwrappedSetSelectedModel === "function" || typeof c.setCurrentModelConfigByLabel === "function")); }
-function _hasOrch(c) { return Boolean(c && c.orchPick && typeof c.orchPick.select === "function" && Array.isArray(c.orchPlanners) && c.orchPlanners.length); }
+function _canCm(c) { return Boolean(c && (_isF(c.setModelConfigByLabelForConversation) || _isF(c.unwrappedSetSelectedModel) || _isF(c.setCurrentModelConfigByLabel))); }
+function _hasOrch(c) { return Boolean(c && c.orchPick && _isF(c.orchPick.select) && Array.isArray(c.orchPlanners) && c.orchPlanners.length); }
 function _fOrch(c) {
 if (!c) return null;
 if (_okOpt(c.selectedModel) && _isOrch(c.selectedModel)) return c.selectedModel;
@@ -1979,7 +1995,7 @@ var hasL2 = false;
 _boundSubs.forEach((b) => { if (b && (b === o || o.contains?.(b))) hasL2 = true; });
 return hasL2 ? null : o;
 }
-function _ubSub(m) { if (m) { try { if (typeof m.__cesSubUb === "function") m.__cesSubUb(); } catch (e) {} _boundSubs.delete(m); } }
+function _ubSub(m) { if (m) { try { if (_isF(m.__cesSubUb)) m.__cesSubUb(); } catch (e) {} _boundSubs.delete(m); } }
 function _clrL3(ov, m) { try { m?.removeAttribute(_A_L3); if (ov && ov !== m) ov.removeAttribute(_A_L3); } catch {} _hiddenL3.delete(m); }
 function _sySubDom(m, c, p) {
 if (!m || !c || !p) return;
@@ -2173,12 +2189,12 @@ try {
 var PE = (win && win.PointerEvent) || (typeof PointerEvent !== "undefined" ? PointerEvent : null);
 var ME = (win && win.MouseEvent) || (typeof MouseEvent !== "undefined" ? MouseEvent : null);
 var EV = (win && win.Event) || (typeof Event !== "undefined" ? Event : null);
-if (typeof PE === "function") {
+if (_isF(PE)) {
 [["pointerenter", false], ["pointerover", true], ["pointermove", true]].forEach(function (it) {
 trigger.dispatchEvent(new PE(it[0], { bubbles: it[1], cancelable: true, pointerId: pid, pointerType: pt, clientX: cx, clientY: cy }));
 });
-} else if (typeof ME === "function") trigger.dispatchEvent(new ME("mouseenter", { bubbles: false, cancelable: true, clientX: cx, clientY: cy }));
-else if (typeof EV === "function") trigger.dispatchEvent(new EV("pointerenter", { bubbles: false, cancelable: true }));
+} else if (_isF(ME)) trigger.dispatchEvent(new ME("mouseenter", { bubbles: false, cancelable: true, clientX: cx, clientY: cy }));
+else if (_isF(EV)) trigger.dispatchEvent(new EV("pointerenter", { bubbles: false, cancelable: true }));
 } catch (err) {} finally { uSyn = false; }
 }
 }, 300);
@@ -2229,8 +2245,8 @@ _hiddenL3.clear();
 _syHide(null);
 for (var gi of activePanel?.querySelectorAll?.("[" + _A_EG + "]") || []) gi.removeAttribute(_A_EG);
 if (activePanel) {
-try { if (typeof activePanel.__cesAgResetUsageHover === "function") activePanel.__cesAgResetUsageHover(); } catch (e) {}
-try { if (typeof activePanel.__cesAgUnbindPanel === "function") activePanel.__cesAgUnbindPanel(); } catch (e) {}
+try { if (_isF(activePanel.__cesAgResetUsageHover)) activePanel.__cesAgResetUsageHover(); } catch (e) {}
+try { if (_isF(activePanel.__cesAgUnbindPanel)) activePanel.__cesAgUnbindPanel(); } catch (e) {}
 }
 if (doc && doc.activeElement && activeSection && activeSection.contains(doc.activeElement)) {
 try { doc.activeElement.blur(); } catch (e) {}
@@ -2246,7 +2262,7 @@ panel.classList.add("ces-ag-panel-enhanced");
 _bindPnl(panel);
 var mk = function (t, c, p) { var e = doc.createElement(t); e.className = c; if (p) e.setAttribute("data-ces-part", p); return markNoTranslate(e); };
 var section = mk("div", "ces-ag-section", "ag-section");
-var _stopProp = function (ev) { if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation(); };
+var _stopProp = function (ev) { if (ev && _isF(ev.stopPropagation)) ev.stopPropagation(); };
 ["pointerdown", "mousedown", "pointerup", "mouseup", "click"].forEach(function (evName) { section.addEventListener(evName, _stopProp); });
 var sep = doc.createElement("div");
 sep.setAttribute("role", "separator");
@@ -2401,7 +2417,7 @@ doc.addEventListener?.("click", onMemCk, true);
 }
 scan();
 var MO = opts.MutationObserver || win?.MutationObserver || (typeof MutationObserver === "function" ? MutationObserver : null);
-if (typeof MO === "function") {
+if (_isF(MO)) {
 var ctrlSel = _AG_TRIG_SEL + "," + _S_MP + ',[role="menu"]';
 var noiseSel = '[data-testid="autoscroll-viewport"],.toast-viewport,[data-testid="sidebar-split"]>div:first-child,aside,[data-hover-card-popup]';
 observer = new MO((recs) => {
@@ -2454,7 +2470,7 @@ function installEffortMemoryGuard(options) {
 return installAntigravityObserver(Object.assign({}, options, { memoryOnly: true, rememberEffort: true }));
 }
 function installCodexEffortSlider(options) {
-var o = options || {}, d = o.document || (typeof document !== "undefined" ? document : null), w = o.window || d?.defaultView || (typeof window !== "undefined" ? window : globalRoot);
+var o = options || {}, d = o.document || _doc(), w = o.window || d?.defaultView || _win();
 if (!d?.body) return null;
 try { w?.__agCodexEffortSliderInstance?.stop?.(); } catch {}
 installStyles(d);

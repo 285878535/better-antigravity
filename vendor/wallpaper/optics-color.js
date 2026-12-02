@@ -176,18 +176,26 @@
     return oklchToRgb(lc, Math.min(cc, mc), H);
   }
 
-  // MCU DislikeAnalyzer OKLCH guardrail: fixes muddy olive / bile yellow-green (H in [92, 126], C > 0.045, L < 0.72)
+  // Narrow 2-zone chromatic scalpel: (1) muddy olive/dark ochre (H 72..122 murky band), (2) toxic neon green (H 125..150 oversaturated)
   function fixDislikedOklch(L, C, H, opts) {
     const h = normHue(H), lc = clampNum(L, 0, 1, 0.5), cc = clampNum(C, 0, 0.4, 0);
     const light = Boolean(opts && opts.light), strict = Boolean(opts && opts.strict);
     if (opts && (opts.achromatic || opts.persona === 'achromatic-silver')) return { L: lc, C: cc, H: h, fixed: false };
-    const lo = strict ? 90 : 92, hi = strict ? 128 : 126;
-    if (h >= lo && h <= hi && cc > 0.045 && (lc < 0.72 || (strict && lc < 0.92))) {
-      const towardGreen = h >= 109;
-      const fixedH = towardGreen ? (light ? 142 : 138) : (light ? 76 : 82);
-      const fixedL = light ? lc : Math.max(lc, strict ? 0.78 : 0.73);
-      const maxC = light ? (strict ? 0.095 : 0.118) : 0.145;
+    // Scalpel 1a: murky dark yellow-ochre (H 72..92, low-L only; bright luminous gold L>=0.72 stays untouched)
+    if (h >= 72 && h < 92 && cc > 0.045 && lc < (strict ? 0.72 : 0.68)) {
+      return { L: light ? lc : Math.max(lc, 0.75), C: Math.min(cc, light ? 0.135 : 0.180), H: light ? 72 : 70, fixed: true };
+    }
+    // Scalpel 1b: muddy bile olive / drab yellow-green (H 92..122)
+    if (h >= 92 && h <= 122 && cc > 0.045 && (lc < 0.74 || (strict && lc < 0.90))) {
+      const towardGreen = h >= 107;
+      const fixedH = towardGreen ? 152 : (light ? 72 : 70);
+      const fixedL = light ? lc : Math.max(lc, 0.75);
+      const maxC = light ? 0.130 : (towardGreen ? 0.168 : 0.180);
       return { L: fixedL, C: Math.min(cc, maxC), H: fixedH, fixed: true };
+    }
+    // Scalpel 2: piercing fluorescent lime-green (H 125..150 oversaturated -> minimal nudge to cool emerald >=152)
+    if (h >= 125 && h <= 150 && cc > 0.165) {
+      return { L: lc, C: Math.min(cc, 0.168), H: Math.max(h + 6, 152), fixed: true };
     }
     return { L: lc, C: cc, H: h, fixed: false };
   }
@@ -572,11 +580,11 @@
     const vOk = srgbToOklch(raw.vibrantSeed || [154, 161, 173]), mOk = srgbToOklch(raw.mutedSeed || raw.vibrantSeed || [154, 161, 173]);
     const rawVHue = vOk.C >= 0.015 ? vOk.H : (mOk.C >= 0.015 ? mOk.H : 220), mHue = mOk.C >= 0.015 ? mOk.H : rawVHue;
     const tVL = isMuted
-      ? (light ? clampNum(0.54 + (vOk.L - 0.45) * 0.14, 0.52, 0.62, 0.57) : clampNum(0.74 + (vOk.L - 0.45) * 0.12, 0.72, 0.80, 0.76))
-      : (light ? clampNum(0.56 + (vOk.L - 0.40) * 0.16, 0.54, 0.64, 0.59) : clampNum(0.66 + (vOk.L - 0.45) * 0.16, 0.65, 0.76, 0.70));
+      ? (light ? clampNum(0.54 + (vOk.L - 0.45) * 0.14, 0.52, 0.62, 0.57) : clampNum(0.73 + (vOk.L - 0.45) * 0.12, 0.70, 0.79, 0.75))
+      : (light ? clampNum(0.56 + (vOk.L - 0.40) * 0.16, 0.54, 0.64, 0.59) : clampNum(0.71 + (vOk.L - 0.45) * 0.14, 0.68, 0.78, 0.73));
     const tVC = isMuted
-      ? (light ? clampNum(vOk.C * 1.15, 0.055, 0.098, 0.075) : clampNum(vOk.C * 1.12, 0.052, 0.095, 0.072))
-      : (light ? clampNum(vOk.C * 0.90, 0.115, 0.175, 0.14) : clampNum(vOk.C * 0.88, 0.105, 0.160, 0.135));
+      ? (light ? clampNum(vOk.C * 1.25, 0.075, 0.125, 0.098) : clampNum(vOk.C * 1.38, 0.105, 0.148, 0.128))
+      : (light ? clampNum(vOk.C * 0.96, 0.130, 0.190, 0.160) : clampNum(vOk.C * 1.06, 0.140, 0.192, 0.168));
     const fxV = fixDislikedOklch(tVL, tVC, rawVHue, { light });
     const vRgb = oklchToRgbGamutSafe(fxV.L, fxV.C, fxV.H);
     const mC = light ? clampNum(0.024 + Math.min(1, mOk.C / 0.18) * 0.024, 0.024, 0.048, 0.034) : Math.min(0.045, clampNum(mOk.C * 0.28, 0.018, 0.045, 0.030));
@@ -636,12 +644,12 @@
       outRgb = oklchToRgbGamutSafe(light ? 0.46 : 0.72, light ? 0.068 : 0.016, light ? 234 : rawHue);
       actualOk = rgbToOklch(outRgb);
     } else {
-      const lMin = light ? 0.46 : (isMuted ? 0.68 : 0.64);
-      const lMax = light ? 0.55 : (isMuted ? 0.76 : 0.74);
-      const cMin = isMuted ? (light ? 0.062 : 0.058) : (light ? 0.105 : 0.100);
-      const cMax = isMuted ? (light ? 0.105 : 0.098) : 0.155;
+      const lMin = light ? 0.46 : (isMuted ? 0.69 : 0.67);
+      const lMax = light ? 0.55 : (isMuted ? 0.78 : 0.78);
+      const cMin = isMuted ? (light ? 0.072 : 0.108) : (light ? 0.115 : 0.138);
+      const cMax = isMuted ? (light ? 0.122 : 0.156) : (light ? 0.185 : 0.194);
       let workL = clampNum(lMin + (ok.L - 0.30) * 0.16, lMin, lMax, (lMin + lMax) * 0.5);
-      let workC = clampNum(cMin + Math.min(1, ok.C / (isMuted ? 0.10 : 0.22)) * (cMax - cMin), cMin, cMax, (cMin + cMax) * 0.5);
+      let workC = clampNum(cMin + Math.min(1, ok.C / (isMuted ? 0.10 : 0.20)) * (cMax - cMin), cMin, cMax, (cMin + cMax) * 0.5);
       const fixed = fixDislikedOklch(workL, workC, rawHue, { light });
       workL = clampNum(fixed.L, lMin, lMax, workL);
       workC = clampNum(fixed.C, cMin, cMax, workC);

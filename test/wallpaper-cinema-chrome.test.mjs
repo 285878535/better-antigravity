@@ -44,7 +44,7 @@ function findPseudoElementsInsideIs(cssText) {
   return violations;
 }
 
-test('1. Unified dark cinema CSS purge: 0 light rules, WALLPAPER_CSS < 105 KB, bright-veil & Moonlight Opal unlock', () => {
+test('1. Unified dark cinema CSS purge: 0 light rules, WALLPAPER_CSS < 105 KB, 0 bright-veil dark slab & Moonlight Opal unlock', () => {
   const { WALLPAPER_CSS, WALLPAPER_CSS_DARK, WALLPAPER_CSS_LIGHT, getWallpaperCssForMode, HTML_ATTRS } = opticsCss;
   const { STAGE_CSS_RULES } = opticsStages;
   const { SURFACE_CSS_RULES } = opticsSurfaces;
@@ -69,21 +69,14 @@ test('1. Unified dark cinema CSS purge: 0 light rules, WALLPAPER_CSS < 105 KB, b
     assert.equal(text.includes('data-ag-cs-theme="light"'), false, `${label} must contain 0 data-ag-cs-theme="light" rules`);
   }
 
-  // Bright-wallpaper smoked reading veil (centerLuma > 0.52) with presence selector + eco/mica blur-off guards
-  assert.ok(HTML_ATTRS.includes('data-ag-wp-bright-veil'), 'HTML_ATTRS must register data-ag-wp-bright-veil for 0-residue teardown');
-  const brightRules = STAGE_CSS_RULES.filter((r) => r.includes('[data-ag-wp-bright-veil="1"]'));
-  assert.ok(brightRules.length >= 4, 'STAGE_CSS_RULES must define bright-veil surface, text-shadow, eco & mica rules');
-  assert.ok(
-    brightRules.some((r) => r.includes('html[data-ag-wp-live]') && r.includes('[data-ag-cs-conv-seat="1"]::before') && r.includes('backdrop-filter:blur(12px)')),
-    'Bright-veil reading layer must use presence html[data-ag-wp-live] gate and soft frosted smoked veil'
-  );
-  assert.ok(
-    brightRules.some((r) => r.includes('data-ag-cs-perf-mode="performance"') && r.includes('backdrop-filter:none !important;')),
-    'Bright-veil reading layer must disable backdrop-filter in performance/motion-off eco mode'
-  );
-  assert.ok(
-    brightRules.some((r) => r.includes('[data-ag-wp-mica="1"]') && r.includes('backdrop-filter:none !important;')),
-    'Bright-veil reading layer must disable backdrop-filter under Video Mica mode'
+  // Wave P: bright-veil solid dark slab & 12px blur fully removed; HTML_ATTRS retains attr only for legacy-window cleanup
+  assert.ok(HTML_ATTRS.includes('data-ag-wp-bright-veil'), 'HTML_ATTRS keeps data-ag-wp-bright-veil for legacy-window teardown cleanup');
+  const brightRules = STAGE_CSS_RULES.filter((r) => r.includes('data-ag-wp-bright-veil'));
+  assert.equal(brightRules.length, 0, 'STAGE_CSS_RULES must contain 0 bright-veil solid dark veil rules (100% clear feather cloud)');
+  assert.equal(
+    STAGE_CSS_RULES.some((r) => r.includes('[data-ag-cs-conv-seat="1"]::before') && r.includes('blur(12px)')),
+    false,
+    'Clear conversation stage ::before must never apply blur(12px) dark slab'
   );
 
   // Moonlight Opal unlock: achromatic-silver / WP_MONO must never hard-lock --ag-prism-* / --_sb / --_rb to monochrome gray
@@ -255,6 +248,19 @@ test('4. Hover preview card, + button, model selector, 10Ne keycap, Extra High &
   assert.ok(
     SURFACE_CSS_RULES.some((r) => r.includes(':is(.ces-fill,.ces-energy)') && r.includes('linear-gradient(90deg,var(--ag-wp-prism-3') && r.includes('var(--ag-wp-prism-2')),
     'Bottom Reasoning Effort slider fill/energy must adopt 3-stop wallpaper prism gradient'
+  );
+  assert.equal(
+    SURFACE_CSS_RULES.some((r) => r.includes('.ces-claude-canvas') && r.includes('opacity:0')),
+    false,
+    'Wave P: optics-css-surfaces must NOT hide .ces-claude-canvas with opacity:0'
+  );
+  assert.ok(
+    SURFACE_CSS_RULES.some((r) => r.includes('.ces-root[data-theme="claude"][data-energy="1"] .ces-fill') && r.includes('background:transparent!important')),
+    'Wave P: active Claude slider .ces-fill must stay transparent so native prism dither canvas shines through'
+  );
+  assert.ok(
+    SURFACE_CSS_RULES.some((r) => r.includes('.ces-root[data-theme="claude"] .ces-knob-notch')),
+    'Wave P: Claude mechanical square knob notch must fuse with wallpaper prism'
   );
   assert.ok(
     SURFACE_CSS_RULES.some((r) => r.includes('.ces-ag-effort-value,[data-ces-part="value"]') && r.includes('--ag-wp-prism-0') && r.includes('!important')),

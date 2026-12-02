@@ -163,8 +163,7 @@
       const mood = slot.directorMood || 'auto', mTok = tMod.resolveDirectorMoodTokens?.(mood, dna, false) || null;
       const xp = tMod.computeCrossThemeProtection(dna, false, mood);
       const wcag = adv.wcagLock !== false, sMode = (mood === 'focus' || stage === 'island') ? 'smoked' : 'clear';
-      const brightScrim = vMod?.computeBrightObsidianScrim?.(dna, mood, exp, sMode === 'smoked') || null;
-      rt.highlightRolloff = brightScrim && brightScrim.highlightRolloff > 0 ? brightScrim.highlightRolloff : xp.highlightRolloff;
+      rt.highlightRolloff = xp.highlightRolloff;
 
       const isVid = rt.mediaTag === 'VIDEO', isLive = rt.mediaTag === 'LIVE_SCENE', liveBlurOn = isLive && blurPx > 2;
       let fExpr = 'none';
@@ -172,7 +171,7 @@
       else {
         const fp = [];
         if (blurPx > 0) fp.push(`blur(${Math.round(blurPx)}px)`);
-        if (rt.highlightRolloff > 0) fp.push(rt.highlightRolloff <= 0.7 ? `brightness(${rt.highlightRolloff}) contrast(1.06) saturate(1.10)` : `brightness(${rt.highlightRolloff}) contrast(1.04) saturate(1.04)`);
+        if (rt.highlightRolloff > 0) fp.push(`brightness(${rt.highlightRolloff}) contrast(1.04) saturate(1.04)`);
         if (fp.length) fExpr = fp.join(' ');
       }
 
@@ -181,12 +180,10 @@
       const gRgb = Array.isArray(tok.glassRgb) && tok.glassRgb.length >= 3 ? tok.glassRgb : tok.l1, gCss = tok.glassCss || rgbTuple(gRgb);
       const gRim = tok.glassRimCss || 'rgba(255,255,255,0.09)', gBd = tok.glassBorderCss || 'rgba(255,255,255,0.08)';
       const lm = rt.layoutMetrics;
-      const baseReadA = cl(z.readingAlpha, 0.1, 0.86, 0.36);
-      const readA = brightScrim?.brightVeil ? cl(Math.max(baseReadA, 0.44), 0.1, 0.86, baseReadA) : baseReadA;
+      const readA = cl(z.readingAlpha, 0.1, 0.86, 0.36);
       const sideA = cl(z.sidebarAlpha, 0.4, 0.88, 0.54), topA = cl(z.topbarAlpha, 0.2, 0.84, 0.52);
       const auxA = cl(z.auxAlpha, 0.44, 0.88, 0.56), inA = cl(z.inputAlpha, 0.5, 0.9, 0.65);
-      const rawDim = brightScrim ? Math.max(z.scrimDimAlpha, brightScrim.scrimDimAlpha) : z.scrimDimAlpha;
-      const sDim = cl(rawDim, 0.04, sMode === 'smoked' ? 0.48 : 0.36, 0.09);
+      const sDim = cl(z.scrimDimAlpha, 0.04, sMode === 'smoked' ? 0.22 : 0.16, 0.09);
       const dimOv = useV2 ? sDim : cl(st.dimOverlay, 0, 0.85, 0.45);
       const gBlur = Math.round(cl(z.glassBlurPx, 0, 22, sMode === 'smoked' ? 14 : 10)), gSat = Math.round(cl(z.glassSaturatePct, 100, 125, 108));
 
@@ -260,7 +257,7 @@
         [C.WALLPAPER_CURATED_ATTR, '1'], [C.WALLPAPER_PAPER_VEIL_ATTR, null],
         [C.WALLPAPER_AP_RIGHT_ATTR, lm.apRight ? '1' : null], [C.WALLPAPER_AP_SIDE_ATTR, lm.apSide ? '1' : null],
         [C.WALLPAPER_GRAIN_ATTR, grainOn ? '1' : null], [C.WALLPAPER_RIM_ATTR, adv.mascotResonance !== false && st.enabled ? '1' : null],
-        [C.WALLPAPER_SURFACE_ATTR || 'data-ag-wp-surface', sMode], [BRIGHT_A, brightScrim?.brightVeil ? '1' : null],
+        [C.WALLPAPER_SURFACE_ATTR || 'data-ag-wp-surface', sMode], [BRIGHT_A, null],
         [TINT_A, tintVal], [TINT_S, tintVal], [PERS_A, persona], [MONO_A, tintOn && isMonoP ? '1' : null],
         [BAURA_A, adv.bottomAura === false ? '0' : '1'], [VBLUR_A, (isVid && blurPx > 0) || liveBlurOn ? '1' : null],
       ]) setAD(h, a, v);

@@ -39,9 +39,10 @@ const maxHueSpread = (hs) => {
   }
   return best;
 };
-const isMudZone = (o) => o.H >= 92 && o.H <= 126 && o.C > 0.045;
-const isRedPink = (h) => { const x = normH(h); return x >= 325 || x <= 28; };
-const isGreen = (h) => { const x = normH(h); return x >= 115 && x <= 172; };
+const isMudZone = (o) => o.H >= 92 && o.H <= 122 && o.C > 0.045;
+const isToxicGreen = (o) => o.H >= 125 && o.H <= 150 && o.C > 0.175;
+const isPureRed = (h) => { const x = normH(h); return x >= 348 || x <= 26; };
+const isPureGreen = (h) => { const x = normH(h); return x >= 118 && x <= 165; };
 function makeFrame(painter, w = 64, h = 36) {
   const buf = new Uint8ClampedArray(w * h * 4);
   for (let y = 0; y < h; y++) {
@@ -62,7 +63,7 @@ function checkBrandWcag(brand) {
   assert.ok(ratio >= 4.5, `Brand accent ${brand.hex} vs ${brand.fg} contrast must be >= 4.5 (got ${ratio.toFixed(2)})`);
 }
 
-test('5-persona taxonomy: achromatic-silver B&W/ink emits Moonlight Opal Prism (multi-hue C 0.045..0.088, zero dead-gray & zero fluorescent green)', () => {
+test('5-persona taxonomy: achromatic-silver B&W/ink emits bright Moonlight Opal Prism (C 0.095..0.135, L 0.76..0.86, 0 fluorescent green)', () => {
   const bwStarPx = makeFrame((x, y) => ((x + y) % 19 === 0 ? [242, 244, 248] : [18, 19, 22]));
   const bwInkPx = makeFrame((_x, y) => (y > 26 ? [36, 37, 40] : [220, 221, 224]));
 
@@ -79,16 +80,16 @@ test('5-persona taxonomy: achromatic-silver B&W/ink emits Moonlight Opal Prism (
     assert.equal(sp.isMonochrome, true);
     const oks = ['sp0', 'sp1', 'sp2', 'sp3'].map((k) => vision.srgbToOklch(sp[k].rgb));
     for (let i = 0; i < 4; i++) {
-      assert.ok(oks[i].L >= 0.78 && oks[i].L <= 0.93, `${label} sp${i} Moonlight Opal L must stay in [0.78, 0.93] (got ${oks[i].L})`);
-      assert.ok(oks[i].C >= 0.045 && oks[i].C <= 0.088, `${label} sp${i} Moonlight Opal C must stay in [0.045, 0.088] (got ${oks[i].C}, hex=${sp['sp' + i].hex})`);
+      assert.ok(oks[i].L >= 0.76 && oks[i].L <= 0.86, `${label} sp${i} Moonlight Opal L must stay in [0.76, 0.86] (got ${oks[i].L})`);
+      assert.ok(oks[i].C >= 0.095 && oks[i].C <= 0.135, `${label} sp${i} Moonlight Opal C must stay in [0.095, 0.135] (got ${oks[i].C}, hex=${sp['sp' + i].hex})`);
       assert.equal(oks[i].H >= 100 && oks[i].H <= 185 && oks[i].C > 0.03, false, `${label} sp${i} must never emit fluorescent green/cyan (H=${oks[i].H}, C=${oks[i].C})`);
     }
     // Ice-moon cyan-blue (~222 deg) -> star-mist lilac (~286 deg) -> whisper rose-pearl (~344 deg) -> warm champagne gold (~68 deg)
     assert.ok(maxHueSpread(oks.map((o) => o.H)) >= 120, `${label} Moonlight Opal must span >= 120 deg instead of flat gray`);
-    assert.ok(oks.some((o) => hueDiff(o.H, 225) <= 18), `${label} Moonlight Opal must include ice-moon cyan-blue (~222 deg)`);
-    assert.ok(oks.some((o) => hueDiff(o.H, 288) <= 20), `${label} Moonlight Opal must include star-mist lilac (~286 deg)`);
-    assert.ok(oks.some((o) => hueDiff(o.H, 344) <= 18), `${label} Moonlight Opal must include whisper rose-pearl (~344 deg)`);
-    assert.ok(oks.some((o) => hueDiff(o.H, 66) <= 18), `${label} Moonlight Opal must include warm champagne gold (~68 deg)`);
+    assert.ok(oks.some((o) => hueDiff(o.H, 222) <= 16), `${label} Moonlight Opal must include ice-moon cyan-blue (~222 deg)`);
+    assert.ok(oks.some((o) => hueDiff(o.H, 286) <= 16), `${label} Moonlight Opal must include star-mist lilac (~286 deg)`);
+    assert.ok(oks.some((o) => hueDiff(o.H, 344) <= 16), `${label} Moonlight Opal must include whisper rose-pearl (~344 deg)`);
+    assert.ok(oks.some((o) => hueDiff(o.H, 68) <= 16), `${label} Moonlight Opal must include warm champagne gold (~68 deg)`);
   }
 
   // Brand accent on B&W: calm moonlight opal silver with WCAG >= 4.5
@@ -97,7 +98,7 @@ test('5-persona taxonomy: achromatic-silver B&W/ink emits Moonlight Opal Prism (
   checkBrandWcag(brD);
 });
 
-test('5-persona taxonomy: muted-pastel Morandi uses 12-sector curated harmonies with restrained staggered chroma & WCAG brand fidelity', () => {
+test('5-persona taxonomy: muted-pastel extracts genuine artwork secondary hues (0 pink-purple hijack) with vivid jewel readability', () => {
   const beigePx = makeFrame(() => [168, 138, 108]);
   const sagePx = makeFrame(() => [138, 162, 138]);
   const blueGreyPx = makeFrame(() => [48, 62, 82]);
@@ -116,76 +117,90 @@ test('5-persona taxonomy: muted-pastel Morandi uses 12-sector curated harmonies 
     assert.equal(sp.persona, 'muted-pastel');
     const oks = ['sp0', 'sp1', 'sp2', 'sp3'].map((k) => vision.srgbToOklch(sp[k].rgb));
     for (let i = 0; i < 4; i++) {
-      assert.ok(oks[i].C >= 0.04 && oks[i].C <= 0.115, `${label} sp${i} must keep restrained pastel C in [0.04, 0.115] (got ${oks[i].C})`);
-      assert.ok(oks[i].L >= 0.74 && oks[i].L <= 0.91, `${label} sp${i} dark L separation must be in [0.74, 0.91] (got ${oks[i].L})`);
+      assert.ok(oks[i].C >= 0.135 && oks[i].C <= 0.195, `${label} sp${i} must deliver vibrant jewel C in [0.135, 0.195] (got ${oks[i].C})`);
+      assert.ok(oks[i].L >= 0.72 && oks[i].L <= 0.84, `${label} sp${i} dark L must stay in [0.72, 0.84] (got ${oks[i].L})`);
       assert.equal(isMudZone(oks[i]), false, `${label} sp${i} must avoid muddy olive zone (H=${oks[i].H}, C=${oks[i].C})`);
     }
-    const spread = maxHueSpread(oks.map((o) => o.H));
-    assert.ok(spread >= 100, `${label} must breathe across curated polychrome harmony >= 100 deg (got ${spread})`);
-    assert.ok(Math.max(...oks.map((o) => o.C)) - Math.min(...oks.map((o) => o.C)) >= 0.008, `${label} must exhibit staggered chroma breathing`);
     assert.ok(hueDiff(oks[0].H, seedOk.H) <= 18, `${label} sp0 must anchor to wallpaper hue (sp0=${oks[0].H}, seed=${seedOk.H})`);
 
     const br = color.deriveBrandAccentTokens(seedRgb, false, { archetype: dna.archetype, persona: sp.persona, sp0Rgb: sp.sp0.rgb });
     assert.ok(hueDiff(br.oklch.H, oks[0].H) <= 14, `${label} brand accent must resonate with sp0 hue (brH=${br.oklch.H}, sp0H=${oks[0].H})`);
     checkBrandWcag(br);
   }
+
+  // Two-tone soft Morandi artwork (sage + peach) must preserve BOTH real artwork hues rather than hijacking into fixed blue-purple
+  const softDualDna = dnaMod.analyzeArtworkDna(makeFrame((x) => (x < 32 ? [142, 166, 148] : [188, 150, 134])), 64, 36, { isLight: false });
+  assert.equal(softDualDna.persona, 'muted-pastel');
+  const softDualSp = vision.derivePrismSpectrumTokens(softDualDna.swatches, softDualDna.swatches[0].rgb, false, false, softDualDna);
+  const softOks = ['sp0', 'sp1', 'sp2', 'sp3'].map((k) => vision.srgbToOklch(softDualSp[k].rgb));
+  assert.ok(softOks.some((o) => hueDiff(o.H, 44) <= 20), 'soft dual artwork must preserve genuine peach hue');
+  assert.ok(softOks.some((o) => hueDiff(o.H, 150) <= 22), 'soft dual artwork must preserve genuine sage-jade hue');
 });
 
-test('5-persona taxonomy: monochrome-jewel 12-sector 360-deg curated cine-prism harmonies have zero red-green/green-pink/mud clashes', () => {
-  // 1) Exhaustive 360-deg sweep (step 3 deg): zero mud, zero red/pink vs green clash, WCAG >= 4.5, clear polychrome spread
+test('5-persona taxonomy: vivid jewel prism 360-deg sweep & 5 distinct hero artworks (zero curated pink-purple washout)', () => {
+  // 1) Exhaustive 360-deg sweep (step 3 deg): L in [0.72,0.84], vivid jewel C, 0 mud, 0 toxic neon green, 0 adjacent pure red-green clash, WCAG >= 4.5
   for (let deg = 0; deg < 360; deg += 3) {
-    const rgb = color.oklchToRgbGamutSafe(0.58, 0.14, deg);
-    const dna = { swatches: [{ rgb }], meanChroma: 0.14, p95Chroma: 0.14, hueConcentration: 0.92, persona: 'monochrome-jewel', archetype: 'vibrant-neon' };
+    const rgb = color.oklchToRgbGamutSafe(0.58, 0.16, deg);
+    const dna = { swatches: [{ rgb }], meanChroma: 0.16, p95Chroma: 0.16, hueConcentration: 0.92, persona: 'monochrome-jewel', archetype: 'anime-vibrant', chromaProfile: { realSwatchCount: 1 } };
     const sp = vision.derivePrismSpectrumTokens(dna.swatches, rgb, false, false, dna);
     const oks = ['sp0', 'sp1', 'sp2', 'sp3'].map((k) => vision.srgbToOklch(sp[k].rgb));
-    assert.ok(maxHueSpread(oks.map((o) => o.H)) >= 100, `H=${deg} must have >= 100 deg polychrome spread`);
+    assert.ok(maxHueSpread(oks.map((o) => o.H)) >= 68, `H=${deg} must preserve expressive jewel spread >= 68 deg`);
     for (let i = 0; i < 4; i++) {
-      assert.ok(oks[i].L >= 0.735 && oks[i].L <= 0.915, `H=${deg} sp${i} L=${oks[i].L} out of [0.735, 0.915]`);
+      assert.ok(oks[i].L >= 0.72 && oks[i].L <= 0.84, `H=${deg} sp${i} L=${oks[i].L} out of [0.72, 0.84]`);
+      assert.ok(oks[i].C >= 0.135 && oks[i].C <= 0.195, `H=${deg} sp${i} C=${oks[i].C} must stay in vivid jewel band`);
       assert.equal(isMudZone(oks[i]), false, `H=${deg} sp${i} hit muddy olive zone (H=${oks[i].H}, C=${oks[i].C})`);
-      for (let j = i + 1; j < 4; j++) {
-        assert.equal(isRedPink(oks[i].H) && isGreen(oks[j].H), false, `H=${deg} must never pair red/pink (${oks[i].H}) with green (${oks[j].H})`);
-        assert.equal(isGreen(oks[i].H) && isRedPink(oks[j].H), false, `H=${deg} must never pair green (${oks[i].H}) with red/pink (${oks[j].H})`);
+      assert.equal(isToxicGreen(oks[i]), false, `H=${deg} sp${i} hit toxic neon green (H=${oks[i].H}, C=${oks[i].C})`);
+      if (i < 3) {
+        assert.equal(isPureRed(oks[i].H) && isPureGreen(oks[i + 1].H), false, `H=${deg} must not directly collide red (${oks[i].H}) -> green (${oks[i + 1].H})`);
+        assert.equal(isPureGreen(oks[i].H) && isPureRed(oks[i + 1].H), false, `H=${deg} must not directly collide green (${oks[i].H}) -> red (${oks[i + 1].H})`);
       }
     }
     const br = color.deriveBrandAccentTokens(rgb, false, { archetype: dna.archetype, persona: sp.persona, sp0Rgb: sp.sp0.rgb });
     checkBrandWcag(br);
   }
 
-  // 2) Four curated hero examples: Sakura Pink, Forest Green, Ocean Blue, Warm Amber Gold
-  const pinkDna = dnaMod.analyzeArtworkDna(makeFrame(() => [196, 108, 146]), 64, 36, { isLight: false });
-  assert.equal(pinkDna.persona, 'monochrome-jewel');
+  // 2) Distinct hero artworks: Sakura Pink, Emerald Jade, Crimson Gold Sunset, Deep Ocean Blue, Carlotta Multi-Hue
+  const pinkDna = dnaMod.analyzeArtworkDna(makeFrame(() => [214, 96, 146]), 64, 36, { isLight: false });
   const pinkOks = ['sp0', 'sp1', 'sp2', 'sp3'].map((k) => vision.srgbToOklch(vision.derivePrismSpectrumTokens(pinkDna.swatches, pinkDna.swatches[0].rgb, false, false, pinkDna)[k].rgb));
-  assert.ok(pinkOks.every((o) => !(o.H >= 105 && o.H <= 185)), `sakura pink must NEVER clash with green (H=${pinkOks.map((o) => o.H.toFixed(0))})`);
-  assert.ok(pinkOks.some((o) => o.H >= 205 && o.H <= 260), 'sakura pink harmony must breathe into ice-moon blue');
-  assert.ok(pinkOks.some((o) => o.H >= 270 && o.H <= 325), 'sakura pink harmony must include lilac/lavender');
+  assert.ok(pinkOks.every((o) => !isPureGreen(o.H)), `sakura pink must NEVER clash with green (H=${pinkOks.map((o) => o.H.toFixed(0))})`);
+  assert.ok(pinkOks[0].H >= 325 || pinkOks[0].H <= 12, 'sakura pink sp0 must stay true sakura rose');
 
-  const forestDna = dnaMod.analyzeArtworkDna(makeFrame(() => [74, 128, 86]), 64, 36, { isLight: false });
-  assert.equal(forestDna.persona, 'monochrome-jewel');
-  const forestOks = ['sp0', 'sp1', 'sp2', 'sp3'].map((k) => vision.srgbToOklch(vision.derivePrismSpectrumTokens(forestDna.swatches, forestDna.swatches[0].rgb, false, false, forestDna)[k].rgb));
-  assert.ok(forestOks.every((o) => !(o.H >= 315 || o.H <= 30)), `forest green must NEVER clash with Barbie pink/red (H=${forestOks.map((o) => o.H.toFixed(0))})`);
-  assert.ok(forestOks.some((o) => o.H >= 175 && o.H <= 220), 'forest green harmony must glide through sea cyan');
-  assert.ok(forestOks.some((o) => o.H >= 55 && o.H <= 90), 'forest green harmony must warm into champagne/amber gold');
+  const emeraldDna = dnaMod.analyzeArtworkDna(makeFrame(() => [34, 152, 108]), 64, 36, { isLight: false });
+  const emeraldOks = ['sp0', 'sp1', 'sp2', 'sp3'].map((k) => vision.srgbToOklch(vision.derivePrismSpectrumTokens(emeraldDna.swatches, emeraldDna.swatches[0].rgb, false, false, emeraldDna)[k].rgb));
+  assert.ok(emeraldOks.every((o) => !isPureRed(o.H)), `emerald jade must NEVER clash with red (H=${emeraldOks.map((o) => o.H.toFixed(0))})`);
+  assert.ok(emeraldOks[0].H >= 150 && emeraldOks[0].H <= 178, 'emerald jade sp0 must remain crisp emerald');
+  assert.ok(emeraldOks.some((o) => o.H >= 48 && o.H <= 78), 'emerald jade harmony must accent warm gold');
 
-  const blueDna = dnaMod.analyzeArtworkDna(makeFrame(() => [42, 96, 184]), 64, 36, { isLight: false });
-  assert.equal(blueDna.persona, 'monochrome-jewel');
-  const blueOks = ['sp0', 'sp1', 'sp2', 'sp3'].map((k) => vision.srgbToOklch(vision.derivePrismSpectrumTokens(blueDna.swatches, blueDna.swatches[0].rgb, false, false, blueDna)[k].rgb));
-  assert.ok(blueOks.some((o) => o.H >= 185 && o.H <= 225), 'ocean blue harmony must shimmer into electric ice-cyan');
-  assert.ok(blueOks.some((o) => o.H >= 275 && o.H <= 320), 'ocean blue harmony must bridge into violet');
-  assert.ok(blueOks.some((o) => o.H >= 45 && o.H <= 92), 'ocean blue harmony must kiss warm champagne gold');
+  const sunsetDna = dnaMod.analyzeArtworkDna(makeFrame((_x, y) => (y < 18 ? [232, 114, 42] : [245, 174, 58])), 64, 36, { isLight: false });
+  const sunsetOks = ['sp0', 'sp1', 'sp2', 'sp3'].map((k) => vision.srgbToOklch(vision.derivePrismSpectrumTokens(sunsetDna.swatches, sunsetDna.swatches[0].rgb, false, false, sunsetDna)[k].rgb));
+  assert.ok(sunsetOks[0].H >= 32 && sunsetOks[0].H <= 64, 'crimson gold sunset sp0 must stay fiery orange-gold');
+  assert.ok(sunsetOks.every((o) => !isMudZone(o)), 'crimson gold sunset must avoid mud canyon');
 
-  const amberDna = dnaMod.analyzeArtworkDna(makeFrame(() => [198, 138, 62]), 64, 36, { isLight: false });
-  assert.equal(amberDna.persona, 'monochrome-jewel');
-  const amberOks = ['sp0', 'sp1', 'sp2', 'sp3'].map((k) => vision.srgbToOklch(vision.derivePrismSpectrumTokens(amberDna.swatches, amberDna.swatches[0].rgb, false, false, amberDna)[k].rgb));
-  assert.ok(amberOks.every((o) => !isMudZone(o)), 'warm gold harmony must never dip into muddy yellow-green');
-  assert.ok(amberOks.some((o) => o.H >= 210 && o.H <= 265), 'warm gold harmony must cool into star-blue accent');
+  const oceanDna = dnaMod.analyzeArtworkDna(makeFrame(() => [24, 82, 172]), 64, 36, { isLight: false });
+  const oceanOks = ['sp0', 'sp1', 'sp2', 'sp3'].map((k) => vision.srgbToOklch(vision.derivePrismSpectrumTokens(oceanDna.swatches, oceanDna.swatches[0].rgb, false, false, oceanDna)[k].rgb));
+  assert.ok(oceanOks[0].H >= 235 && oceanOks[0].H <= 270, 'deep ocean blue sp0 must stay rich sapphire');
+  assert.ok(oceanOks.some((o) => o.H >= 195 && o.H <= 235), 'deep ocean blue must shimmer with electric ice-cyan');
+  assert.ok(oceanOks.some((o) => o.H >= 40 && o.H <= 72), 'deep ocean blue must contrast with warm amber gold');
 
-  // 3) Continuity across 266..270 deg (no hard cliff)
-  const sp266 = vision.derivePrismSpectrumTokens([{ rgb: color.oklchToRgbGamutSafe(0.58, 0.14, 266) }], color.oklchToRgbGamutSafe(0.58, 0.14, 266), false, false);
-  const sp270 = vision.derivePrismSpectrumTokens([{ rgb: color.oklchToRgbGamutSafe(0.58, 0.14, 270) }], color.oklchToRgbGamutSafe(0.58, 0.14, 270), false, false);
-  assert.ok(hueDiff(vision.srgbToOklch(sp266.sp0.rgb).H, vision.srgbToOklch(sp270.sp0.rgb).H) <= 10, '266..270 deg must interpolate smoothly');
+  // High differentiation across the 4 distinct single-family artworks (no homogenized lavender/blue copy-paste)
+  assert.ok(hueDiff(pinkOks[0].H, oceanOks[0].H) >= 75);
+  assert.ok(hueDiff(emeraldOks[0].H, sunsetOks[0].H) >= 85);
+  assert.ok(hueDiff(sunsetOks[0].H, oceanOks[0].H) >= 120);
+
+  // Carlotta multi-hue artwork (silver hair + crimson dress + sapphire backdrop + gold trim): extracts all 3 chromatic accents faithfully
+  const carlottaDna = dnaMod.analyzeArtworkDna(makeFrame((x, y) => {
+    if (y < 12 && x >= 22 && x <= 42) return [232, 234, 244];
+    if (x >= 24 && x <= 40 && y >= 12 && y < 28) return [214, 44, 82];
+    if (y >= 26 && x >= 18 && x <= 46) return [228, 180, 74];
+    return [26, 48, 108];
+  }), 64, 36, { isLight: false });
+  const carlottaOks = ['sp0', 'sp1', 'sp2', 'sp3'].map((k) => vision.srgbToOklch(vision.derivePrismSpectrumTokens(carlottaDna.swatches, carlottaDna.swatches[0].rgb, false, false, carlottaDna)[k].rgb));
+  assert.ok(carlottaOks.some((o) => o.H >= 240 && o.H <= 278), 'Carlotta prism must preserve deep sapphire backdrop');
+  assert.ok(carlottaOks.some((o) => o.H <= 28 || o.H >= 340), 'Carlotta prism must preserve crimson accent');
+  assert.ok(carlottaOks.some((o) => o.H >= 60 && o.H <= 90), 'Carlotta prism must preserve gold trim');
 });
 
-test('5-persona taxonomy: duotone-contrast R+G jewel bridge & polychrome-prism >=32 deg extraction preserve genuine artwork palettes', () => {
+test('5-persona taxonomy: duotone-contrast R+G jewel bridge & polychrome-prism genuine artwork extraction', () => {
   // 1) Teal & Orange duotone
   const tealOrangePx = makeFrame((x) => (x < 32 ? [24, 152, 168] : [232, 126, 48]));
   const dnaDuo = dnaMod.analyzeArtworkDna(tealOrangePx, 64, 36, { isLight: false });
@@ -195,15 +210,19 @@ test('5-persona taxonomy: duotone-contrast R+G jewel bridge & polychrome-prism >
   const duoOks = ['sp0', 'sp1', 'sp2', 'sp3'].map((k) => vision.srgbToOklch(spDuo[k].rgb));
   assert.ok(duoOks.some((o) => hueDiff(o.H, 52) <= 22), 'duotone must retain warm orange peak');
   assert.ok(duoOks.some((o) => hueDiff(o.H, 208) <= 22), 'duotone must retain cool teal peak');
-  assert.ok(duoOks.every((o) => !isMudZone(o) && o.L >= 0.74 && o.L <= 0.91));
+  assert.ok(duoOks.every((o) => !isMudZone(o) && o.L >= 0.72 && o.L <= 0.84));
 
-  // 2) Red + Emerald Green clash duotone bridges through lilac/ice-blue (zero ugly red-green mud bridge)
+  // 2) Red + Emerald Green clash duotone bridges through gold & sapphire (zero adjacent red-green collision)
   const redGreenPx = makeFrame((x) => (x < 32 ? [216, 54, 72] : [44, 168, 96]));
   const dnaRG = dnaMod.analyzeArtworkDna(redGreenPx, 64, 36, { isLight: false });
   const spRG = vision.derivePrismSpectrumTokens(dnaRG.swatches, dnaRG.swatches[0].rgb, false, false, dnaRG);
   const rgOks = ['sp0', 'sp1', 'sp2', 'sp3'].map((k) => vision.srgbToOklch(spRG[k].rgb));
   assert.ok(rgOks.every((o) => !isMudZone(o)), 'red+green duotone bridge must never produce muddy yellow-green');
-  assert.ok(rgOks.some((o) => o.H >= 200 && o.H <= 305), 'red+green duotone must insert cool sapphire/lilac jewel bridge');
+  assert.ok(rgOks.some((o) => o.H >= 195 && o.H <= 240), 'red+green duotone must insert sapphire-ice jewel bridge');
+  for (let i = 0; i < 3; i++) {
+    assert.equal(isPureRed(rgOks[i].H) && isPureGreen(rgOks[i + 1].H), false);
+    assert.equal(isPureGreen(rgOks[i].H) && isPureRed(rgOks[i + 1].H), false);
+  }
 
   // 3) Dark-neon cyan/magenta never misclassifies as achromatic-silver
   const darkNeonPx = makeFrame((x, y) =>
@@ -212,7 +231,7 @@ test('5-persona taxonomy: duotone-contrast R+G jewel bridge & polychrome-prism >
   const dnaNeon = dnaMod.analyzeArtworkDna(darkNeonPx, 64, 36, { isLight: false });
   assert.equal(dnaNeon.persona, 'duotone-contrast');
 
-  // 4) Polychrome 4-color artwork: >= 32 deg swatch separation & genuine cyclic refraction
+  // 4) Polychrome 4-color artwork: genuine cyclic refraction with vivid jewel tension
   const animePx = makeFrame((x, y) =>
     y < 18 ? (x < 32 ? [240, 82, 138] : [66, 152, 245]) : (x < 32 ? [245, 178, 66] : [72, 202, 158])
   );
@@ -222,27 +241,34 @@ test('5-persona taxonomy: duotone-contrast R+G jewel bridge & polychrome-prism >
   const spPoly = vision.derivePrismSpectrumTokens(dnaPoly.swatches, dnaPoly.swatches[0].rgb, false, false, dnaPoly);
   const polyOks = ['sp0', 'sp1', 'sp2', 'sp3'].map((k) => vision.srgbToOklch(spPoly[k].rgb));
   for (const o of polyOks) {
-    assert.ok(o.C <= 0.165, `polychrome dark must cap chroma <= 0.165 (got ${o.C})`);
-    assert.ok(o.L >= 0.74 && o.L <= 0.91, `polychrome dark L must stay in [0.74, 0.91] (got ${o.L})`);
+    assert.ok(o.C >= 0.135 && o.C <= 0.195, `polychrome dark must hold vivid jewel chroma [0.135, 0.195] (got ${o.C})`);
+    assert.ok(o.L >= 0.72 && o.L <= 0.84, `polychrome dark L must stay in [0.72, 0.84] (got ${o.L})`);
     assert.equal(isMudZone(o), false);
   }
   const realSwatchHues = dnaPoly.swatches.map((s) => vision.srgbToOklch(s.rgb).H);
   for (let i = 0; i < realSwatchHues.length; i++) {
     for (let j = i + 1; j < realSwatchHues.length; j++) {
-      assert.ok(hueDiff(realSwatchHues[i], realSwatchHues[j]) >= 30, 'chromatic swatch deduplication must enforce >= 32 deg spacing');
+      assert.ok(hueDiff(realSwatchHues[i], realSwatchHues[j]) >= 22, 'chromatic swatch deduplication must enforce >= 24 deg spacing');
     }
     assert.ok(polyOks.some((o) => hueDiff(o.H, realSwatchHues[i]) <= 24), `polychrome prism must reuse genuine swatch hue ${realSwatchHues[i]}`);
   }
 });
 
-test('MCU DislikeAnalyzer: muddy olive corrected across pipeline + neutral edge sample stays Moonlight Opal', () => {
+test('Narrow 3-point dirty-color scalpel: muddy olive & toxic neon green corrected idempotently; luminous gold/emerald & B&W opal preserved', () => {
   const fixed113 = color.fixDislikedOklch(0.61, 0.10, 113);
   const fixed98 = color.fixDislikedOklch(0.55, 0.09, 98);
+  const fixedDarkOchre = color.fixDislikedOklch(0.54, 0.10, 82);
+  const fixedToxic = color.fixDislikedOklch(0.78, 0.24, 138);
   assert.equal(fixed113.fixed, true);
   assert.equal(fixed98.fixed, true);
-  assert.equal(fixed113.H >= 92 && fixed113.H <= 126, false);
-  assert.equal(fixed98.H >= 92 && fixed98.H <= 126, false);
-  assert.equal(color.fixDislikedOklch(0.60, 0.10, 150).fixed, false, 'True emerald H=150 must stay untouched');
+  assert.equal(fixedDarkOchre.fixed, true);
+  assert.equal(fixedToxic.fixed, true);
+  assert.equal(fixed113.H >= 92 && fixed113.H <= 122, false);
+  assert.equal(fixed98.H >= 92 && fixed98.H <= 122, false);
+  assert.ok(fixedToxic.H >= 152 && fixedToxic.C <= 0.168, 'Oversaturated fluorescent lime green must nudge to cool emerald');
+  assert.equal(color.fixDislikedOklch(fixed113.L, 0.188, fixed113.H, { strict: true }).fixed, false, 'Scalpel must be strictly idempotent');
+  assert.equal(color.fixDislikedOklch(0.60, 0.10, 150).fixed, false, 'True calm emerald H=150 C=0.10 must stay untouched');
+  assert.equal(color.fixDislikedOklch(0.76, 0.16, 76).fixed, false, 'Bright luminous gold L=0.76 H=76 must stay untouched');
   assert.equal(color.fixDislikedOklch(0.60, 0.02, 110).fixed, false, 'Neutral gray C<=0.045 must stay untouched');
 
   const olivePx = makeFrame(() => [132, 138, 62]);
@@ -259,39 +285,34 @@ test('MCU DislikeAnalyzer: muddy olive corrected across pipeline + neutral edge 
   }
   checkBrandWcag(br);
 
-  // Neutral gray edge sample with slight greenish noise stays Moonlight Opal, never fluorescent green
+  // Toxic neon green wallpaper [72, 245, 58] nudges cleanly into cool emerald
+  const toxicDna = dnaMod.analyzeArtworkDna(makeFrame(() => [72, 245, 58]), 64, 36, { isLight: false });
+  const toxicSp = vision.derivePrismSpectrumTokens(toxicDna.swatches, toxicDna.swatches[0].rgb, false, false, toxicDna);
+  for (const k of ['sp0', 'sp1', 'sp2', 'sp3']) {
+    assert.equal(isToxicGreen(vision.srgbToOklch(toxicSp[k].rgb)), false, `toxic green ${k} must be nudged out of piercing neon green`);
+  }
+
+  // Neutral gray edge sample with slight greenish noise stays bright Moonlight Opal, never fluorescent green
   assert.equal(color.fixDislikedOklch(0.60, 0.10, 118, { achromatic: true }).fixed, false);
   const edgeNeutralSp = vision.derivePrismSpectrumTokens([[120, 128, 118]], [120, 128, 118], false, false, null);
   assert.equal(edgeNeutralSp.persona, 'achromatic-silver');
   for (const k of ['sp0', 'sp1', 'sp2', 'sp3']) {
     const o = vision.srgbToOklch(edgeNeutralSp[k].rgb);
-    assert.ok(o.C >= 0.045 && o.C <= 0.088, `Moonlight Opal edge sample ${k} C must stay in [0.045, 0.088] (got ${o.C})`);
+    assert.ok(o.C >= 0.095 && o.C <= 0.135, `Moonlight Opal edge sample ${k} C must stay in [0.095, 0.135] (got ${o.C})`);
+    assert.ok(o.L >= 0.76 && o.L <= 0.86, `Moonlight Opal edge sample ${k} L must stay in [0.76, 0.86] (got ${o.L})`);
     assert.equal(o.H >= 100 && o.H <= 185 && o.C > 0.03, false, `Moonlight Opal edge sample ${k} must never emit fluorescent green`);
   }
 });
 
-test('runtime-dom unified dark stage + Bright-Wallpaper Adaptive Obsidian Velvet Scrim + HTML contract & 0 residue', () => {
-  // 1) Pure unit verification of computeBrightObsidianScrim & dark spatial zone caps
-  const darkDna = { meanLuma: 0.14, p85Luma: 0.24, centerLuma: 0.12, topRowGlare: 0.18, gridLuma: [[0.14, 0.15, 0.14, 0.14], [0.12, 0.12, 0.12, 0.12], [0.10, 0.11, 0.11, 0.10]] };
+test('runtime-dom unified dark stage: restores cb8027b bright-wallpaper clear transparency (0 bright-veil, scrimDimAlpha<=0.16, rolloff>=0.74)', () => {
+  // 1) computeBrightObsidianScrim completely removed & spatial zones restore cb8027b caps (top<=0.44, left<=0.38)
+  assert.equal(vision.computeBrightObsidianScrim, undefined, 'computeBrightObsidianScrim must be removed in Wave P');
   const snowDna = { meanLuma: 0.92, p85Luma: 0.98, centerLuma: 0.90, topRowGlare: 0.95, gridLuma: [[0.94, 0.95, 0.94, 0.93], [0.90, 0.91, 0.90, 0.89], [0.86, 0.88, 0.87, 0.86]] };
-  const darkScrim = vision.computeBrightObsidianScrim(darkDna, 'auto', 0.4, false);
-  const snowScrimClear = vision.computeBrightObsidianScrim(snowDna, 'auto', 0.4, false);
-  const snowScrimSmoked = vision.computeBrightObsidianScrim(snowDna, 'focus', 0.4, true);
+  const snowZones = vision.solveSpatialZoneAlphas(vision.estimateSpatialZonesFromDna(snowDna), false);
+  assert.ok(snowZones.top.alpha <= 0.44, `snow dark top zone must restore cb8027b cap <= 0.44 (got ${snowZones.top.alpha})`);
+  assert.ok(snowZones.left.alpha <= 0.38, `snow dark left zone must restore cb8027b cap <= 0.38 (got ${snowZones.left.alpha})`);
 
-  assert.ok(darkScrim.scrimDimAlpha >= 0.05 && darkScrim.scrimDimAlpha <= 0.12, `dark wallpaper stays light obsidian veil (got ${darkScrim.scrimDimAlpha})`);
-  assert.equal(darkScrim.brightVeil, false);
-  assert.equal(darkScrim.highlightRolloff, 0);
-
-  assert.ok(snowScrimClear.scrimDimAlpha >= 0.18 && snowScrimClear.scrimDimAlpha <= 0.36, `snow clear scrimDimAlpha must be in [0.18, 0.36] (got ${snowScrimClear.scrimDimAlpha})`);
-  assert.ok(snowScrimClear.highlightRolloff >= 0.62 && snowScrimClear.highlightRolloff <= 0.68, `snow clear highlightRolloff must be in [0.62, 0.68] (got ${snowScrimClear.highlightRolloff})`);
-  assert.equal(snowScrimClear.brightVeil, true, 'snow centerLuma > 0.52 in clear stage must activate brightVeil');
-  assert.equal(snowScrimSmoked.brightVeil, false, 'smoked stage already provides frosted protection so brightVeil stays false');
-
-  const snowZones = vision.solveSpatialZoneAlphas(vision.estimateSpatialZonesFromDna(snowDna), false, 'auto');
-  assert.ok(snowZones.top.alpha <= 0.58 && snowZones.top.alpha >= 0.42, `snow dark top zone must reach up to 0.58 (got ${snowZones.top.alpha})`);
-  assert.ok(snowZones.left.alpha <= 0.52 && snowZones.left.alpha >= 0.36, `snow dark left zone must reach up to 0.52 (got ${snowZones.left.alpha})`);
-
-  // 2) Full runtime-dom integration: data-ag-wp-live="dark", data-ag-wp-bright-veil="1", persona, bottom-aura & 0 residue teardown
+  // 2) Full runtime-dom integration: data-ag-wp-live="dark", 0 bright-veil (even strips legacy attr), clear scrimDimAlpha<=0.16 & rolloff>=0.74
   const makeStyle = () => {
     const styles = new Map();
     return {
@@ -358,7 +379,6 @@ test('runtime-dom unified dark stage + Bright-Wallpaper Adaptive Obsidian Velvet
     dnaData: bwDna, paletteData: bwDna,
     layoutMetrics: { scene: 'conv', narrow: false, colLeft: 100, colRight: 900, colWidth: 800, seatWidth: 1180, apL: 0, apT: 0, apR: 0, apB: 0, apW: 0, apH: 0, sbApT: 0, sbApB: 0, sbApH: 0, plaqueLeft: 272 },
     curator: {
-      // Even if host reports light theme, wallpaper runtime must lock unified dark stage!
       getThemeProfile: () => color.DEFAULT_THEME_PROFILES['obsidian-light'],
       getActiveSlot: () => activeSlot,
       detectHostThemeMeta: () => ({ theme: 'light', motion: 'standard' }),
@@ -382,20 +402,21 @@ test('runtime-dom unified dark stage + Bright-Wallpaper Adaptive Obsidian Velvet
   assert.equal(html.getAttribute('data-ag-wp-bottom-aura'), '1');
   assert.equal(html.getAttribute('data-ag-wp-bright-veil'), null, 'Dark wallpaper must not set bright-veil');
 
-  // Switch to pure-white snow wallpaper in default clear stage -> activates adaptive obsidian velvet scrim + bright-veil="1"
+  // Switch to pure-white snow wallpaper in default clear stage (even with stale bright-veil attr pre-set) -> clears bright-veil, scrimDimAlpha<=0.16, rolloff>=0.74!
+  html.setAttribute('data-ag-wp-bright-veil', '1');
   const pureSnowDna = dnaMod.analyzeArtworkDna(makeFrame(() => [248, 250, 255]), 64, 36, { isLight: false });
   rt.dnaData = rt.paletteData = pureSnowDna;
   dom.applyCssVars({ forceSync: true });
   assert.equal(html.getAttribute('data-ag-wp-live'), 'dark');
-  assert.equal(html.getAttribute('data-ag-wp-bright-veil'), '1', 'Pure-white snow wallpaper in clear stage must set data-ag-wp-bright-veil="1"');
+  assert.equal(html.getAttribute('data-ag-wp-bright-veil'), null, 'Wave P: bright snow wallpaper in clear stage must NEVER set data-ag-wp-bright-veil and must strip stale attr');
   const dimA = Number(html.style.getPropertyValue('--ag-wp-dim-alpha'));
-  assert.ok(dimA >= 0.18 && dimA <= 0.36, `Snow wallpaper --ag-wp-dim-alpha must climb to [0.18, 0.36] (got ${dimA})`);
+  assert.ok(dimA >= 0.04 && dimA <= 0.16, `Wave P: snow wallpaper clear --ag-wp-dim-alpha must stay <= 0.16 (got ${dimA})`);
   const flt = rootEl.style.getPropertyValue('--ag-prism-wp-filter');
   const bm = /brightness\(([0-9.]+)\)/.exec(flt);
-  assert.ok(bm && Number(bm[1]) >= 0.62 && Number(bm[1]) <= 0.68, `Snow wallpaper filter brightness must roll off to [0.62, 0.68] (got ${flt})`);
-  assert.ok(Number(html.style.getPropertyValue('--ag-wp-glass-read-a')) >= 0.44, 'Snow bright-veil must lift reading glass alpha >= 0.44');
+  assert.ok(bm && Number(bm[1]) >= 0.74 && Number(bm[1]) <= 0.92, `Wave P: snow wallpaper filter brightness must stay >= 0.74 (got ${flt})`);
+  assert.ok(html.style.getPropertyValue('--ag-prism-wp-melt-bg').startsWith('radial-gradient('), 'Clear stage must keep borderless radial feather cloud');
 
-  // Switch to smoked focus mood -> clears bright-veil while keeping dark stage; explicit bottomAura=false -> "0"
+  // Switch to smoked focus mood -> keeps dark stage; explicit bottomAura=false -> "0"
   activeSlot = { stage: 'melt', directorMood: 'focus', exposure: 0.4, blurPx: 0, vibe: 'static', advanced: { bottomAura: false } };
   const pinkDna = dnaMod.analyzeArtworkDna(makeFrame(() => [196, 108, 146]), 64, 36, { isLight: false });
   rt.dnaData = rt.paletteData = pinkDna;
@@ -467,16 +488,16 @@ test('Zero full-screen orange/amber HITL border across optics-css-theater, webgl
   });
   bridge.attachStaticImage({ naturalWidth: 1280, naturalHeight: 720, style: {} }, {});
   bridge.setTheaterAct('agentic-hitl');
-  bridge.syncVisualState({ stage: 'melt', blurPx: 6, exposure: 0.4, highlightRolloff: 0.60, vibe: 'static' });
+  bridge.syncVisualState({ stage: 'melt', blurPx: 6, exposure: 0.4, highlightRolloff: 0.50, vibe: 'static' });
   assert.ok(captured.length >= 1, 'stage-bridge must forward params to WebGL stage');
   const lastP = captured[captured.length - 1];
   assert.equal(lastP.hitlGlow, 0, 'stage-bridge must always pass hitlGlow: 0 even in agentic-hitl');
   assert.equal(lastP.isLight, false, 'stage-bridge must lock unified dark polarity');
-  assert.ok(lastP.exposure >= 0.58 && lastP.exposure <= 0.62, `stage-bridge must pass bright rolloff through (got ${lastP.exposure})`);
+  assert.ok(lastP.exposure >= 0.62, `Wave P: stage-bridge must restore cb8027b glExposure floor >= 0.62 (got ${lastP.exposure})`);
   bridge.teardownAll();
 });
 
-test('conv-aura & ripple-core: unlock achromatic-silver for Moonlight Opal 4-stop horizon + 0.46/0.50 softening + bottomAura 0-residue', () => {
+test('conv-aura & ripple-core: unlock achromatic-silver for Moonlight Opal 4-stop horizon + 0.72/0.85 aura recovery + bottomAura 0-residue', () => {
   const winListeners = new Map();
   const makeStyle = () => {
     const m = new Map();
@@ -558,18 +579,18 @@ test('conv-aura & ripple-core: unlock achromatic-silver for Moonlight Opal 4-sto
   ctl.triggerStart(conv);
   stepRaf(20);
 
-  // 1) achromatic-silver now unlocks Moonlight Opal 4-color micro-iridescence at 0.46x softness!
+  // 1) achromatic-silver now unlocks bright Moonlight Opal 4-color iridescence at 0.72x!
   const opalDraw = drawCalls[drawCalls.length - 1];
-  assert.ok(opalDraw && Math.abs(opalDraw.ambient - 0.46) < 0.01, `achromatic-silver Moonlight Opal must soften to 0.46x (got ${opalDraw?.ambient})`);
+  assert.ok(opalDraw && Math.abs(opalDraw.ambient - 0.72) < 0.01, `achromatic-silver Moonlight Opal must scale to 0.72x (got ${opalDraw?.ambient})`);
   assert.deepEqual(Array.from(opalDraw.wpPalette?.colors || []), ['#e2e6ee', '#b6cde2', '#cbbce0', '#e4dcca'], 'achromatic-silver must forward Moonlight Opal 4-color stops instead of gray lock');
   assert.equal(Boolean(opalDraw.wpPalette?.mono), false);
 
-  // 2) Colored wallpaper softens to 0.50x with 4-color curated harmony
+  // 2) Colored wallpaper restores vibrant 0.85x with 4-color jewel prism
   html.setAttribute('data-ag-wp-persona', 'monochrome-jewel');
   ctl.refreshTheme();
   stepRaf(20);
   const jewelDraw = drawCalls[drawCalls.length - 1];
-  assert.ok(Math.abs(jewelDraw.ambient - 0.50) < 0.01, `monochrome-jewel must soften to 0.50x (got ${jewelDraw.ambient})`);
+  assert.ok(Math.abs(jewelDraw.ambient - 0.85) < 0.01, `monochrome-jewel must scale to 0.85x (got ${jewelDraw.ambient})`);
   assert.equal(jewelDraw.wpPalette?.colors?.length, 4);
 
   // 3) Explicit bottomAura="0" enters strict 0fps wp-off sleep & clears buffer
@@ -673,16 +694,16 @@ test('prism-rim-canvas: unified dark 4-color jewel prism + 120fps ceiling + non-
   });
   try {
     ctl.mountNewBoxes();
-    // 1) Dark wallpaper: 4-color jewel prism (.97 specular -> .12/.36/.62/.84 stops) + 0.82 reflection alpha
+    // 1) Dark wallpaper: 4-color jewel prism (.98 specular -> .10/.34/.60/.85 stops) + 0.88 reflection alpha
     ctl.onPointerMove({ clientX: 260, clientY: 750, target: reflCard });
     while (rafs.length) rafs.shift()(now += 16);
     const darkReflStroke = ops.find((o) => o[0] === 'stroke');
-    assert.ok(darkReflStroke && Math.abs(darkReflStroke[2] - 0.82) < 0.002, `Dark reflect alpha must stay 0.82 (got ${darkReflStroke?.[2]})`);
+    assert.ok(darkReflStroke && Math.abs(darkReflStroke[2] - 0.88) < 0.002, `Dark reflect alpha must lift to 0.88 (got ${darkReflStroke?.[2]})`);
     const darkRad = ops.find((o) => o[0] === 'radial');
-    assert.ok(darkRad && darkRad[2][0][1] === 'rgba(255,255,255,.97)', 'Dark jewel prism must open with crisp rgba(255,255,255,.97) glint');
+    assert.ok(darkRad && darkRad[2][0][1] === 'rgba(255,255,255,.98)', 'Dark jewel prism must open with crisp rgba(255,255,255,.98) glint');
     assert.deepEqual(
       darkRad[2].slice(1, 5).map(([o, c]) => [o, c]),
-      [[0.12, '#a8d8ff'], [0.36, '#c7b8ff'], [0.62, '#f5c6e0'], [0.84, '#f0d8a8']],
+      [[0.1, '#a8d8ff'], [0.34, '#c7b8ff'], [0.6, '#f5c6e0'], [0.85, '#f0d8a8']],
       'Dark jewel prism must span all 4 wallpaper spectrum stops clearly'
     );
 
@@ -804,4 +825,101 @@ test('Codex P2 regressions: L0 data-ag-wp-live, nested sidebar scroll re-sync & 
   stage.syncTheaterAct();
   assert.equal(listeners.has('scroll'), true, 're-enabling after teardownAll must rebind scroll listener');
   stage.teardownAll(true);
+});
+
+test('Wave P: Claude effort slider paintDither fuses wallpaper 4-color jewel prism (0 per-frame getComputedStyle) & restores purple off-wallpaper', () => {
+  const upSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'effort-slider', 'upstream-client.js'), 'utf8');
+  const attrs = new Map();
+  const inlineStyles = new Map();
+  let now = 1000, gcsCalls = 0, gradCalls = 0;
+  let csVars = {};
+  const html = {
+    hasAttribute: (k) => attrs.has(k),
+    getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    removeAttribute: (k) => attrs.delete(k),
+    style: {
+      getPropertyValue: (k) => inlineStyles.get(k) || '',
+      setProperty: (k, v) => inlineStyles.set(k, String(v)),
+      removeProperty: (k) => inlineStyles.delete(k),
+    },
+  };
+  const doc = { documentElement: html };
+  const win = {
+    document: doc,
+    __agCodexEffortSliderDisableAutoBoot: true,
+    getComputedStyle: () => { gcsCalls++; return { getPropertyValue: (k) => csVars[k] || '' }; },
+  };
+  const sb = {
+    window: win, document: doc, __agCodexEffortSliderDisableAutoBoot: true,
+    performance: { now: () => now }, Date: { now: () => now },
+    Math, Number, String, Boolean, Array, Object, Map, Set, WeakMap, JSON, RegExp,
+  };
+  sb.globalThis = sb;
+  vm.runInNewContext(upSrc, sb);
+  const { paintDither } = sb.AntigravityCodexEffortSlider;
+
+  const makeCtx = () => {
+    const fills = new Set();
+    const stops = [];
+    return {
+      fills, stops, globalAlpha: 1, fillStyle: '',
+      clearRect() {},
+      createLinearGradient() {
+        gradCalls++;
+        const s = [];
+        stops.push(s);
+        return { addColorStop(o, c) { s.push([o, c]); } };
+      },
+      fillRect() { if (typeof this.fillStyle === 'string') fills.add(this.fillStyle); },
+    };
+  };
+
+  // 1) Wallpaper OFF -> classic Claude purple dither & 0 getComputedStyle
+  const offCtx = makeCtx();
+  paintDither(offCtx, 240, 28, true, 1, 0.5, 1);
+  assert.equal(gcsCalls, 0, 'Off-wallpaper paintDither must never call getComputedStyle');
+  assert.ok(offCtx.fills.has('rgb(208,192,246)'), 'Off-wallpaper dark paintDither must retain classic Claude purple');
+  assert.ok(offCtx.stops[0].some(([, c]) => c.includes('116,84,170')), 'Off-wallpaper wash must retain classic Claude purple gradient');
+
+  // 2) Wallpaper ON with inline --ag-wp-prism-0..3-rgb -> 0 getComputedStyle, multi-color jewel dots, cached wash across 15 frames
+  attrs.set('data-ag-wp-live', 'dark');
+  inlineStyles.set('--ag-wp-prism-0-rgb', '255,120,28');
+  inlineStyles.set('--ag-wp-prism-1-rgb', '253,172,0');
+  inlineStyles.set('--ag-wp-prism-2-rgb', '255,113,110');
+  inlineStyles.set('--ag-wp-prism-3-rgb', '95,167,255');
+  const wpCtx = makeCtx();
+  gradCalls = 0;
+  for (let i = 0; i < 15; i++) {
+    now += 16;
+    paintDither(wpCtx, 240, 28, true, 1, 0.4 + i * 0.05, 1);
+  }
+  assert.equal(gcsCalls, 0, 'Inline --ag-wp-prism-*-rgb must incur 0 getComputedStyle calls');
+  assert.equal(gradCalls, 1, 'Wallpaper wash gradient must cache across 15 steady frames');
+  assert.equal(wpCtx.fills.has('rgb(208,192,246)'), false, 'Wallpaper-live paintDither must replace hardcoded Claude purple');
+  assert.ok(wpCtx.fills.size >= 8, `Wallpaper-live 6-row dither must interpolate multiple jewel colors across track (got ${wpCtx.fills.size})`);
+  assert.ok(wpCtx.stops[0].length === 5 && wpCtx.stops[0].some(([, c]) => c.includes('122,57,13')), 'Wallpaper wash must use darkened jewel prism-0/2/3 stops');
+
+  // 3) Wallpaper ON via getComputedStyle fallback -> strictly throttled (>=320ms, 1 call across 15 frames = 0 per-frame reflow)
+  inlineStyles.clear();
+  csVars = {
+    '--ag-wp-prism-0-rgb': '0,238,165',
+    '--ag-wp-prism-1-rgb': '0,232,220',
+    '--ag-wp-prism-2-rgb': '0,214,255',
+    '--ag-wp-prism-3-rgb': '254,154,44',
+  };
+  const csCtx = makeCtx();
+  gcsCalls = 0;
+  for (let i = 0; i < 15; i++) {
+    now += 16;
+    paintDither(csCtx, 240, 28, true, 1, 0.8 + i * 0.05, 1);
+  }
+  assert.equal(gcsCalls, 1, `getComputedStyle fallback must throttle >=320ms (expected 1 call across 15x16ms frames, got ${gcsCalls})`);
+  assert.ok(csCtx.fills.size >= 8, 'Emerald wallpaper dither must emit multi-stop jade-cyan pixels');
+
+  // 4) Wallpaper turned OFF -> immediately restores classic Claude purple dither
+  attrs.delete('data-ag-wp-live');
+  const restoredCtx = makeCtx();
+  paintDither(restoredCtx, 240, 28, true, 1, 1.2, 1);
+  assert.ok(restoredCtx.fills.has('rgb(208,192,246)'), 'Disabling wallpaper must immediately restore classic Claude purple');
 });

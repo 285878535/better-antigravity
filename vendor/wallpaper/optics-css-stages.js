@@ -27,8 +27,6 @@
   const WP_CLEAR_CONV_D = `${WP_D1}[data-ag-prism-wp-scene="conv"][data-ag-wp-surface="clear"]`;
   const WP_CLEAR_IMM = `${WP_6}[data-ag-wp-surface="clear"][data-ag-wp-mood="immersive"]`;
   const WP_BLEED_CLEAR = `${WP_4}[data-ag-prism-wp-scene="conv"][data-ag-wp-surface="clear"]:not([data-ag-wp-split-panes="1"],[data-ag-wp-overview="1"],[data-ag-wp-admire="1"],[data-ag-prism-wp-peek="1"])`;
-  const WP_BRIGHT_CLEAR_2 = `${WP_2}[data-ag-prism-wp-scene="conv"][data-ag-wp-surface="clear"][data-ag-wp-bright-veil="1"]`;
-  const WP_BRIGHT_CLEAR_3 = `${WP_3}[data-ag-prism-wp-scene="conv"][data-ag-wp-surface="clear"][data-ag-wp-bright-veil="1"]`;
   const WP_SMOKED_D = `${WP_D6}[data-ag-wp-surface="smoked"]`;
   const WP_SMOKED_CONV = `${WP_2}[data-ag-prism-wp-scene="conv"][data-ag-wp-surface="smoked"]`;
   const WP_SMOKED_CONV_D = `${WP_D2}[data-ag-prism-wp-scene="conv"][data-ag-wp-surface="smoked"]`;
@@ -116,16 +114,12 @@
     `${WP_1}[data-ag-prism-wp-scene="home"] ${WPR} .ag-prism-wp-media{filter:none !important;}`,
     `${WP_HOME_D} [data-testid="aux-pane-split"]>div:first-child{background:linear-gradient(180deg,rgba(${RGB_D},0.22) 0,rgba(${RGB_D},0.12) 40px,rgba(${RGB_D},0.04) 70px,transparent 96px) !important;}`,
 
-    // Center Conversation Stage: Default CLEAR Full-Bleed Canvas + Extreme-Bright Obsidian Velvet Veil (centerLuma > 0.52)
+    // Center Conversation Stage: Default CLEAR Full-Bleed Canvas (0px blur, 0 border, borderless feathered cloud + cinema subtitle text-shadow)
     `:where(html[data-ag-wp-live][data-ag-prism-wp-scene="conv"] ${SEAT}>*){position:relative;z-index:1;}`,
     `${WP_2}[data-ag-prism-wp-scene="conv"] [data-testid="aux-pane-split"]>div:first-child{background:${TI};}`,
     `${WP_CONV} ${SEAT}{position:relative !important;isolation:auto !important;box-sizing:border-box !important;padding:0 !important;background:${TI};overflow:hidden !important;}`,
     `${WP_1}[data-ag-prism-wp-scene="conv"] ${SEAT}::before{content:"";position:absolute;inset:0;border-radius:0;border:none;box-shadow:none;pointer-events:none;z-index:0;transition:opacity .42s cubic-bezier(.16,1,.3,1),left .24s,width .24s,right .24s,background-color .32s,border-color .28s;}`,
     `${WP_CONV_D1} ${SEAT}::before{background:transparent;background-image:var(--ag-prism-wp-melt-bg,radial-gradient(66% 58% at 48% 46%,rgba(${RGB_D},var(--ag-wp-glass-read-a,0.36)) 0%,rgba(${RGB_D},0.14) 56%,transparent 100%)),var(--ag-prism-wp-local-cloud,none);${BF_NONE}}`,
-    `${WP_BRIGHT_CLEAR_3} ${SEAT}::before{background:rgba(${RGB_D},max(0.52,var(--ag-wp-glass-read-a,0.56))) !important;background-image:linear-gradient(180deg,rgba(10,12,18,0.22) 0,rgba(10,12,18,0.08) 18%,rgba(10,12,18,0.12) 82%,rgba(10,12,18,0.24) 100%),var(--ag-prism-wp-local-cloud,none) !important;backdrop-filter:blur(12px) saturate(110%) !important;}`,
-    `${WP_BRIGHT_CLEAR_2} ${SEAT} [data-testid="conversation-view"]{text-shadow:0 1px 4px rgba(0,0,0,0.76),0 0 12px rgba(0,0,0,0.36) !important;}`,
-    `${WP_BRIGHT_CLEAR_3}${ECO_GATE} ${SEAT}::before{${BF_NONE}background:rgba(${RGB_D},0.72) !important;}`,
-    `${WP_2}${MICA_GATE}[data-ag-prism-wp-scene="conv"][data-ag-wp-surface="clear"][data-ag-wp-bright-veil="1"] ${SEAT}::before{${BF_NONE_MICA}background:rgba(${RGB_D},0.68) !important;}`,
     `${WP_CLEAR_CONV_D} ${SEAT} [data-testid="conversation-view"]{text-shadow:0 1px 3px rgba(0,0,0,0.62),0 0 10px rgba(0,0,0,0.28) !important;}`,
     `${WP_CLEAR_CONV_D} ${SEAT} [data-testid="conversation-view"] :is(pre,pre *,code,.surface-composer-card,.surface-composer-card p,.surface-composer-card span,.surface-composer-card button,.surface-composer-card [data-lexical-editor="true"],p[data-lexical-placeholder="true"][data-ag-cs-placeholder],[data-testid="user-message-bubble"],.agy-user-bubble,[data-testid="artifact-card"],[data-testid="bubble-artifact-card"],.artifact-card,[data-testid="step-plan-card"],[data-testid="step-plan"],[data-testid="running-items-panel"]){text-shadow:none !important;}`,
     `${WP_1}[data-ag-prism-wp-scene="conv"] [data-testid="agent-input-box"]{background:${TI};}`,

@@ -1,4 +1,4 @@
-// Obsidian Prism — Zero-StyleRecalc 300Hz GPU Canvas Prism Rim & Orchestrator Rim Module (prism-rim-canvas.js)
+// Obsidian Prism — 300Hz GPU Canvas Prism Rim Module (prism-rim-canvas.js)
 (function (root) {
   'use strict';
   const G = root || (typeof globalThis !== 'undefined' ? globalThis : window);
@@ -83,7 +83,7 @@
           if (sp.every((v) => /^(?:#[0-9a-f]{3,8}|rgba?\()/i.test(v))) {
             sig = sp.join('|');
             const zD = sp[3][0] === '#' && sp[3].length === 7 ? sp[3] + '00' : 'rgba(0,0,0,0)';
-            next = [[0, `rgba(${W},.97)`], [.12, sp[0]], [.36, sp[1]], [.62, sp[2]], [.84, sp[3]], [1, zD]];
+            next = [[0, `rgba(${W},.98)`], [.1, sp[0]], [.34, sp[1]], [.6, sp[2]], [.85, sp[3]], [1, zD]];
           }
         });
       }
@@ -347,13 +347,14 @@
         return resA();
       }
 
+      const mkPal = (x, y, rad) => palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark, wpSpec);
       if (isRB || isRT) {
         const gyR = isRT ? -16 * dpr : h + 16 * dpr, grR = (dark ? mx(radius * 1.15, 220) : mn(128, mx(98, radius * 1.05))) * dpr;
         const ob = ly - e.rect.height, md = isRT ? -ly : ob, cd = isRT ? ob : -ly;
         const att = md > 150 ? mx(0, 1 - (md - 150) / 190) : cd > 0 ? mx(0, 1 - cd / 80) : 1;
-        const aR = effA * (dark ? (wpSpec ? .82 : .46) : .30) * att;
+        const aR = effA * (dark ? (wpSpec ? .88 : .46) : .30) * att;
         if (aR > .004) {
-          strokeRad(isRT ? 'rt' : 'rb', `${grR}|${tkK}`, gx, gyR, grR, 1.15 * dpr, aR, (x, y, rad) => palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark, wpSpec));
+          strokeRad(isRT ? 'rt' : 'rb', `${grR}|${tkK}`, gx, gyR, grR, (wpSpec && dark ? 1.25 : 1.15) * dpr, aR, mkPal);
           if (canClip) {
             ctx.save(); strokeRR(ctx, inset, inset, rw, rh, rr); ctx.clip();
             const wh = mn(rh, (isRT ? 16 : 14) * dpr), wr = mx(grR * (dark ? .72 : .82), (dark ? 160 : 102) * dpr), wy = isRT ? -2 * dpr : h + 2 * dpr;
@@ -388,7 +389,7 @@
       }
 
       const nmA = dark ? effA : mn(.40, effA * .36);
-      strokeRad('nm', `${gr}|${tkK}`, gx, gy, gr, (dark ? 1.45 : 1.15) * dpr, nmA, (x, y, rad) => palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark, wpSpec));
+      strokeRad('nm', `${gr}|${tkK}`, gx, gy, gr, (dark ? (wpSpec ? 1.55 : 1.45) : 1.15) * dpr, nmA, mkPal);
       return resA();
     };
 

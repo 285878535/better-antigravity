@@ -185,7 +185,7 @@
       let c = r === 'mono' ? [] : rd(h?.style);
       if (r !== 'mono' && !c.length && isF(G.getComputedStyle) && h) try { c = rd(getComputedStyle(h)); } catch {}
       const m = r === 'mono' || (ach && !c.length);
-      return (wC = { l, o, r, a: ach, m, p: m ? { mono: 1 } : c.length ? { colors: c } : null, k: l + r + +m + c, s: ach || m ? .46 : .5 });
+      return (wC = { l, o, r, a: ach, m, p: m ? { mono: 1 } : c.length ? { colors: c } : null, k: l + r + +m + c, s: ach || m ? .72 : .85 });
     };
 
     function normAmbientVal(v) {

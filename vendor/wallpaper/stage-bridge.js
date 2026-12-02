@@ -166,7 +166,7 @@
       const agxKnee = cl(o.moodTokens && o.moodTokens.agxKnee, 0.6, 0.95, 0.82);
       const expBias = cl(o.moodTokens && o.moodTokens.exposureBias, -0.2, 0.2, 0);
       const rolloff = cl(o.highlightRolloff, 0, 1, 0);
-      const glExposure = rolloff > 0 ? cl(rolloff + expBias * 0.35, 0.56, 1.15, rolloff) : cl(1 + expBias * 0.45, 0.78, 1.18, 1.0);
+      const glExposure = rolloff > 0 ? cl(rolloff + expBias * 0.35, 0.62, 1.15, rolloff) : cl(1 + expBias * 0.45, 0.78, 1.18, 1.0);
       const hasDepth = Boolean(masterDepthImg || companionDepthImg);
 
       webglRenderer.setParams({
