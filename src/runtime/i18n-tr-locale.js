@@ -8,7 +8,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : window, function () {
   'use strict';
   return Object.freeze({
-    sectionTitle: "Obsidian Prism",
+    sectionTitle: "Better Antigravity",
     sectionSubtitle: "Antigravity için sade arayüz ve üretkenlik paketi",
     foldExpandHint: "Görünüm ve özellik ayarlarını genişletmek için tıklayın",
     foldCollapseHint: "Hakkında, güncellemeler ve açık kaynak kredileri",

@@ -2,7 +2,7 @@
 if (typeof module === 'object' && module.exports) module.exports = factory;
 else root.__agCsUiMain = factory;
 })(typeof globalThis !== 'undefined' ? globalThis : window, function (initialConfig) {
-const VERSION = '1.0.9';
+const VERSION = '1.0.10';
 const D = document, W = window, GT = globalThis, ST = setTimeout, CT = clearTimeout, O = Object, AF = Array.from, isA = Array.isArray, M = Math, mx = M.max, mn = M.min, rd = M.round, SJ = JSON.stringify, LS = typeof localStorage !== 'undefined' ? localStorage : null;
 const cT = (t) => { if (t) CT(t); return 0; }, dNow = () => Date.now(), pNow = () => performance.now();
 const rAF = (f) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(f) : 0), cAF = (id) => { if (id && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id); return 0; };
@@ -107,7 +107,9 @@ for (const [k, s, d] of [
 ['cornerStyle', 'sharp|balanced|soft', 'balanced'], ['surfaceHierarchy', 'codex|native', 'codex'],
 ['borderContrast', 'crisp|subtle', 'crisp'], ['inlineCodeStyle', 'neutral|ice|mint|native', 'neutral'],
 ['chatFont', 'default|system-sans|noto-sans|inter|harmony|custom', 'default'],
-['codeFont', 'default|jetbrains|cascadia|sfmono|custom', 'default'], ['ambientIntensity', '0|35|70|100', '100'],
+['chatFontSize', 'default|sm|md|lg|xl', 'default'], ['chatLineHeight', 'default|compact|normal|relaxed', 'default'],
+['sidebarFont', 'default|follow-chat|system-sans|noto-sans|inter|harmony', 'default'], ['sidebarFontSize', 'default|xs|sm|md|lg', 'default'],
+['codeFont', 'default|jetbrains|cascadia|sfmono|custom', 'default'], ['codeFontSize', 'default|xs|sm|md|lg', 'default'], ['ambientIntensity', '0|35|70|100', '100'],
 ['darkAura', 'subtle|balanced|vivid', 'balanced'],
 ]) out[k] = pickOf(out[k], s, d);
 for (const [bKey, sKey] of BOOL_ALIAS_PAIRS) { const v = out[bKey] !== undefined ? out[bKey] : out[sKey], on = v === undefined ? true : v !== false && v !== 'off'; out[bKey] = on; out[sKey] = on ? 'on' : 'off'; }
@@ -116,9 +118,9 @@ out.placeholderStyle = out.promptStyle = (out.placeholderStyle ?? out.promptStyl
 out.mascot = out.mascot === 'off' || out.mascot === false ? 'off' : /^(minis|quad(-minis)?|r:[ckdw0-4,+m]+)$/.test(out.mascot) ? out.mascot : 'crab';
 out.convRipple = normConvRipple(out.convRipple);
 for (const k of BF_KEYS) out[k] = out[k] === true || out[k] === 'on';
-for (const k of ['sidebarNavFold', 'projectPartitions', 'sidebarStudio', 'autoUpdate', 'fileClickMiniIde']) out[k] = out[k] === 'on' || out[k] === true ? 'on' : 'off';
+for (const k of ['sidebarNavFold', 'projectPartitions', 'codeWrap', 'sidebarStudio', 'autoUpdate', 'fileClickMiniIde']) out[k] = out[k] === 'on' || out[k] === true ? 'on' : 'off';
 for (const k of BT_KEYS) out[k] = out[k] === undefined ? true : out[k] !== false && out[k] !== 'off';
-for (const k of ['chatFontCustom', 'codeFontCustom', 'footerUserName', 'footerPlanLabel']) out[k] = typeof out[k] === 'string' ? out[k].replace(/[\0\r\n]/g, '').slice(0, 160) : '';
+for (const k of ['chatFontCustom', 'codeFontCustom', 'footerUserName', 'footerPlanLabel', 'chatTextColor', 'sidebarTextColor', 'inlineCodeColor', 'inlineCodeBg', 'codeBlockColor', 'codeBlockBg']) out[k] = typeof out[k] === 'string' ? out[k].replace(/[\0\r\n]/g, '').slice(0, 160) : '';
 for (const k of ['omniModule', 'effortMemory', 'gitBranchBar', 'miniIdeModule', 'quickTerminalModule', 'filePathTooltip', 'fileDblClickMiniIde']) out[k] = out[k] === 'off' || out[k] === false ? 'off' : 'on';
 out.periodicModelPicker = normPeriodicPicker(out.periodicModelPicker);
 for (const [k, a, b] of [['lightPreset','alabaster','crystal'],['darkAuraStyle','neon','prism'],['thoughtTrigger','expand','preload'],['scrollBottomMotion','instant','smooth'],['thoughtView','bilingual','immersive'],['linkTarget','external','builtin'],['updateChannel','beta','stable'],['telemetryQuotaMode','both','compact']]) out[k] = out[k] === a ? a : b;
@@ -228,7 +230,7 @@ const routeConfigDirtyFlags = (prevCfg, nextCfg, patch) => {
 dirtyFlags.g = true;
 for (const [fs, ks] of [
 ['tcr', 'performanceMode'],
-['t', 'palette|lightPreset|accentTone|ambientIntensity|darkAura|darkAuraStyle|cornerStyle|surfaceHierarchy|borderContrast|inlineCodeStyle|gitBranchBar|miniIdeModule|quickTerminalModule|filePathTooltip|fileClickMiniIde|fileDblClickMiniIde|footerUserName|footerPlanLabel|chatFont|chatFontCustom|codeFont|codeFontCustom|codeLigatures'],
+['t', 'palette|lightPreset|accentTone|ambientIntensity|darkAura|darkAuraStyle|cornerStyle|surfaceHierarchy|borderContrast|inlineCodeStyle|gitBranchBar|miniIdeModule|quickTerminalModule|filePathTooltip|fileClickMiniIde|fileDblClickMiniIde|footerUserName|footerPlanLabel|chatFont|chatFontCustom|chatFontSize|chatLineHeight|chatTextColor|sidebarFont|sidebarFontSize|sidebarTextColor|codeFont|codeFontCustom|codeFontSize|codeWrap|inlineCodeColor|inlineCodeBg|codeBlockColor|codeBlockBg|codeLigatures'],
 ['c', 'accentTone|composerRestyle|placeholderStyle|mascot|smoothCaret|telemetryModule|motionLevel|ignoreReducedMotion|language'],
 ['r', 'homeLayout|homeRipple|homeGlow|convRipple|motionLevel|ignoreReducedMotion|language'],
 ['s', 'sidebarRestyle|sidebarCompact|sidebarNavFold'],
@@ -810,7 +812,7 @@ if (p) { dirtyFlags.c = true; syncHostAnimatedIcons(null); syncDs(); syncMP(late
 if (lang !== lastAppliedLang) { const p = lastAppliedLang; lastAppliedLang = lang; if (p) refreshOpenUiForLanguage(); }
 const tKey = getThemeKey();
 if (tKey !== lastThemeKey) { lastThemeKey = tKey; refreshOptics(); safe(() => hostEnhancerCtl.onThemeChange?.()); }
-const mtKey = `${lang}|${cfg.chatFont}|${cfg.chatFontCustom}|${cf}|${cfg.codeFontCustom}|${lig}|${cn}|${+isCompOn()}|${pm}`;
+const mtKey = `${lang}|${cfg.chatFont}|${cfg.chatFontCustom}|${cfg.chatFontSize}|${cfg.chatLineHeight}|${cfg.sidebarFont}|${cfg.sidebarFontSize}|${cf}|${cfg.codeFontCustom}|${cfg.codeFontSize}|${cfg.codeWrap}|${lig}|${cn}|${+isCompOn()}|${pm}`;
 if (mtKey !== lastMetricsKey) { const h = lastMetricsKey !== ''; lastMetricsKey = mtKey; if (h) { invRim(); smoothCaretCtl.bumpMetricsEpoch(); smoothCaretCtl.queue(false, true, true); } }
 });
 }

@@ -140,7 +140,7 @@ final class PluginManifest {
         let manifestPath = (baseDir as NSString).appendingPathComponent("manifest.json")
         let text = try String(contentsOfFile: manifestPath, encoding: .utf8)
         let raw = try MiniJson.parseObject(text)
-        let version = raw["version"]?.stringValue ?? "1.0.9"
+        let version = raw["version"]?.stringValue ?? "1.0.10"
         let styleId = raw["styleId"]?.stringValue ?? "ag-prism-css"
         let settingBinding = raw["settingBinding"]?.stringValue ?? "__agPrismSetting"
         let removeExpression = raw["removeExpression"]?.stringValue ?? ""
@@ -604,7 +604,10 @@ enum CdpHelper {
         ("sidebar", "on", "O"), ("sidebarNavFold", "off", "off,on"), ("projectPartitions", "off", "O"),
         ("scrollBottomMotion", "smooth", "smooth,instant"), ("accentTone", "follow", "follow,cobalt,iris,amber,mono"),
         ("cornerStyle", "balanced", "sharp,balanced,soft"), ("chatFont", "default", "default,system-sans,noto-sans,inter,harmony,custom"),
-        ("codeFont", "default", "default,jetbrains,cascadia,sfmono,custom"), ("ambientIntensity", "100", "0,35,70,100"),
+        ("chatFontSize", "default", "default,sm,md,lg,xl"), ("chatLineHeight", "default", "default,compact,normal,relaxed"),
+        ("sidebarFont", "default", "default,follow-chat,system-sans,noto-sans,inter,harmony"), ("sidebarFontSize", "default", "default,xs,sm,md,lg"),
+        ("codeFont", "default", "default,jetbrains,cascadia,sfmono,custom"), ("codeFontSize", "default", "default,xs,sm,md,lg"),
+        ("codeWrap", "off", "O"), ("ambientIntensity", "100", "0,35,70,100"),
         ("darkAura", "balanced", "subtle,balanced,vivid"), ("thoughtView", "immersive", "immersive,bilingual"),
         ("omniModule", "on", "O"), ("linkTarget", "builtin", "builtin,external"),
         ("sidebarStudio", "off", "O"), ("hostLocalization", "auto", "A"),
@@ -612,7 +615,7 @@ enum CdpHelper {
     ]
     private static let boolSchemaDefaultTrueKeys = ["homeRipple", "homeGlow", "composerRestyle", "sidebarRestyle", "smoothCaret", "contextMenu"]
     private static let boolSchemaDefaultFalseKeys = ["ignoreReducedMotion", "sidebarCompact", "codeLigatures", "autoArchiveOnExit"]
-    private static let stringSchemaKeys = ["chatFontCustom", "codeFontCustom"]
+    private static let stringSchemaKeys = ["chatFontCustom", "codeFontCustom", "chatTextColor", "sidebarTextColor", "inlineCodeColor", "inlineCodeBg", "codeBlockColor", "codeBlockBg"]
 
     private static func expandEnumSpec(_ spec: String) -> JsonValue {
         let items: [String]

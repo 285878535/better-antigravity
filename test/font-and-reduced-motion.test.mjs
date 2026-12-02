@@ -657,3 +657,97 @@ test('Ch1 / Ch9 / configRefresh budgets, live incremental refresh, full teardown
     assert.ok(nativeEntries.has(f), `Packaging missing ${f}`);
   }
 });
+
+test('Typography & code style config options: schema, CSS scoping, light inline-code, and settings UI', () => {
+  // 1) Schema defaults & validators
+  assert.equal(cdp.DEFAULT_CONFIG.chatFontSize, 'default');
+  assert.equal(cdp.DEFAULT_CONFIG.chatLineHeight, 'default');
+  assert.equal(cdp.DEFAULT_CONFIG.sidebarFont, 'default');
+  assert.equal(cdp.DEFAULT_CONFIG.sidebarFontSize, 'default');
+  assert.equal(cdp.DEFAULT_CONFIG.codeFontSize, 'default');
+  assert.equal(cdp.DEFAULT_CONFIG.codeWrap, 'off');
+
+  const schema = require(path.join(ROOT, 'src', 'config', 'schema.cjs'));
+  const norm = schema.reconcileConfigAliases({
+    chatFontSize: 'lg',
+    chatLineHeight: 'relaxed',
+    sidebarFont: 'follow-chat',
+    sidebarFontSize: 'md',
+    codeFontSize: 'sm',
+    codeWrap: true,
+  });
+  assert.equal(norm.chatFontSize, 'lg');
+  assert.equal(norm.chatLineHeight, 'relaxed');
+  assert.equal(norm.sidebarFont, 'follow-chat');
+  assert.equal(norm.sidebarFontSize, 'md');
+  assert.equal(norm.codeFontSize, 'sm');
+  assert.equal(norm.codeWrap, 'on');
+
+  // 2) CSS generation & collapsed-sidebar safety
+  const css = fontCustomizer.buildCustomFontsCss({
+    chatFont: 'custom',
+    chatFontCustom: 'Inter',
+    chatFontSize: 'lg',
+    chatLineHeight: 'relaxed',
+    sidebarFont: 'follow-chat',
+    sidebarFontSize: 'md',
+    codeFontSize: 'sm',
+    codeWrap: 'on',
+  });
+  assert.ok(css.includes('font-size:15px !important'));
+  assert.ok(css.includes('line-height:1.82 !important'));
+  assert.ok(css.includes('[data-testid="sidebar-split"]>div:first-child'));
+  assert.ok(css.includes('not([data-ag-cs-sidebar-collapsed="1"])'));
+  assert.ok(css.includes('font-size:13.5px !important'));
+  assert.ok(css.includes('font-size:12.5px !important'));
+  assert.ok(css.includes('white-space:pre-wrap !important'));
+
+  // 2b) Color sanitizer & custom color CSS rules
+  assert.equal(fontCustomizer.sanitizeColorInput('#9ec5ff'), '#9ec5ff');
+  assert.equal(fontCustomizer.sanitizeColorInput('rgb(12, 34, 56)'), 'rgb(12, 34, 56)');
+  assert.equal(fontCustomizer.sanitizeColorInput('rgba(102, 157, 246, 0.14)'), 'rgba(102, 157, 246, 0.14)');
+  assert.equal(fontCustomizer.sanitizeColorInput('red; background:url(x)'), '');
+  assert.equal(fontCustomizer.sanitizeColorInput('rgb(300, 0, 0)'), '');
+  assert.equal(fontCustomizer.colorToHexForPicker('rgb(15, 23, 42)'), '#0f172a');
+  const colorCss = fontCustomizer.buildCustomFontsCss({
+    chatTextColor: '#E5E7EB',
+    sidebarTextColor: 'rgb(200, 210, 220)',
+    inlineCodeColor: '#9EC5FF',
+    inlineCodeBg: 'rgba(102, 157, 246, 0.14)',
+    codeBlockColor: '#F1F5F9',
+    codeBlockBg: '#0F172A',
+  });
+  assert.ok(colorCss.includes('color:#E5E7EB !important'));
+  assert.ok(colorCss.includes('color:rgb(200, 210, 220) !important'));
+  assert.ok(colorCss.includes('color:#9EC5FF !important;background-color:rgba(102, 157, 246, 0.14) !important'));
+  assert.ok(colorCss.includes('background-color:#0F172A !important'));
+
+  // 3) Light-mode inlineCodeStyle present in style.css
+  const styleCss = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  assert.ok(styleCss.includes('html[data-ag-cs-style][data-ag-cs-theme="light"]:not([data-ag-cs-inline-code="native"])'));
+  assert.ok(styleCss.includes('html[data-ag-cs-style][data-ag-cs-theme="light"][data-ag-cs-inline-code="ice"]'));
+  assert.ok(styleCss.includes('html[data-ag-cs-style][data-ag-cs-theme="light"][data-ag-cs-inline-code="mint"]'));
+
+  // 4) Settings extension mounts all 6 rows cleanly
+  const { doc, win } = createFakeDom();
+  const rootEl = doc.createElement('div');
+  rootEl.setAttribute('data-body-built', '1');
+  for (const anchor of ['motionLevel', 'codeFont', 'inlineCodeStyle', 'sidebarCompact', 'telemetryModule']) {
+    const r = doc.createElement('div');
+    r.setAttribute('data-ag-cs-row', anchor);
+    rootEl.appendChild(r);
+  }
+  doc.body.appendChild(rootEl);
+  const saved = {};
+  const ok = settingsExt.sync(rootEl, {
+    doc,
+    win,
+    lang: 'zh-CN',
+    effVal: (k) => norm[k] ?? cdp.DEFAULT_CONFIG[k],
+    saveSetting: (k, v) => { saved[k] = v; },
+  });
+  assert.equal(ok, true);
+  for (const rowKey of ['chatFontSize', 'chatLineHeight', 'codeFontSize', 'codeWrap', 'sidebarFont', 'sidebarFontSize']) {
+    assert.ok(rootEl.querySelector(`[data-ag-cs-row="${rowKey}"]`), `Expected settings row ${rowKey}`);
+  }
+});

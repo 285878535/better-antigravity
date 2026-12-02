@@ -177,8 +177,20 @@
     contextMenu: S_T,
     chatFont: mkSp(['default', 'system-sans', 'noto-sans', 'inter', 'harmony', 'custom']),
     chatFontCustom: S_STR,
+    chatFontSize: mkSp(['default', 'sm', 'md', 'lg', 'xl'], 'default'),
+    chatLineHeight: mkSp(['default', 'compact', 'normal', 'relaxed'], 'default'),
+    chatTextColor: S_STR,
+    sidebarFont: mkSp(['default', 'follow-chat', 'system-sans', 'noto-sans', 'inter', 'harmony'], 'default'),
+    sidebarFontSize: mkSp(['default', 'xs', 'sm', 'md', 'lg'], 'default'),
+    sidebarTextColor: S_STR,
     codeFont: mkSp(['default', 'jetbrains', 'cascadia', 'sfmono', 'custom']),
     codeFontCustom: S_STR,
+    codeFontSize: mkSp(['default', 'xs', 'sm', 'md', 'lg'], 'default'),
+    codeWrap: S_OFF,
+    inlineCodeColor: S_STR,
+    inlineCodeBg: S_STR,
+    codeBlockColor: S_STR,
+    codeBlockBg: S_STR,
     codeLigatures: S_F,
     mascot: mkSp(['crab', 'minis', 'quad', 'quad-minis', 'off'], null, { dual: 'crab' }),
     sidebarRestyle: S_T,
@@ -1508,7 +1520,7 @@
     return spec.allowed.includes(val) ? { valid: true, value: val } : { valid: false };
   };
 
-  const buildSanitizedConfigExport = (currentSettings = {}, rawThoughtCfg = null, version = '1.0.9') => {
+  const buildSanitizedConfigExport = (currentSettings = {}, rawThoughtCfg = null, version = '1.0.10') => {
     const settings = {};
     for (const [k, spec] of O.entries(PRISM_SETTINGS_SCHEMA)) {
       if (k === 'language' && String(currentSettings[k] ?? '').trim().toLowerCase() === 'auto') {
@@ -1518,7 +1530,7 @@
       const c = sanitizeKeyVal(k, currentSettings[k]);
       settings[k] = c.valid ? c.value : spec.default;
     }
-    const out = { schema: 'obsidian-prism-config-v1', version: String(version || '1.0.9'), exportedAt: new Date().toISOString(), settings };
+    const out = { schema: 'obsidian-prism-config-v1', version: String(version || '1.0.10'), exportedAt: new Date().toISOString(), settings };
     const tSrc = isObj(rawThoughtCfg) && isObj(rawThoughtCfg.config) ? rawThoughtCfg.config : rawThoughtCfg;
     if (isObj(tSrc) && !isArr(tSrc) && !isFn(tSrc.then) && tSrc.ok !== false) {
       out.thought = {
@@ -2258,7 +2270,7 @@
 
       const initOpen = isStandalone || ['1', 'true'].includes(readStore(STORAGE_SETTINGS_OPEN_KEY));
       const savedTab = readStore(STORAGE_SETTINGS_SUBTAB_KEY);
-      let activeSubTab = ['appearance', 'interaction', 'thought', 'modules', 'beta', 'about', 'all'].includes(savedTab) ? savedTab : 'appearance';
+      let activeSubTab = ['appearance', 'typography', 'interaction', 'thought', 'modules', 'beta', 'about', 'all'].includes(savedTab) ? savedTab : 'appearance';
 
       const sec = doc.createElement('div');
       sec.id = SETTINGS_SEC_ID;
@@ -2308,7 +2320,7 @@
       const brandMark = mkEl('span', 'ag-cs-settings-brand-mark');
       sa(brandMark, 'aria-hidden', 'true');
       mountSvgMarkup(doc, brandMark, renderObsidianPrismBrandSvg(20));
-      const brandTitle = ui.sectionTitle && /Obsidian Prism/i.test(ui.sectionTitle) ? ui.sectionTitle : 'Obsidian Prism';
+      const brandTitle = ui.sectionTitle || 'Better Antigravity';
       const updBadge = mkEl('span', 'ag-cs-update-badge', '');
       sa(updBadge, 'data-ag-cs-update-badge', '1');
       setVis(updBadge, false);
@@ -2619,7 +2631,8 @@
 
           const groups = [
             { id: 'appearance', title: U('grpAppearance'), keys: ['language', 'hostLocalization', 'palette', 'lightPreset', 'surfaceHierarchy', 'borderContrast', 'darkAuraStyle', 'accentTone', 'cornerStyle', 'ambientIntensity', 'darkAura', 'motionLevel', 'targetFps', 'homeLayout', 'homeRipple', 'convRipple', 'logoInk'] },
-            { id: 'interaction', title: U('grpInteraction'), keys: ['footerUserName', 'footerPlanLabel', 'composerRestyle', 'placeholderStyle', 'smoothCaret', 'scrollBottomMotion', 'contextMenu', 'codeFont', 'codeLigatures', 'inlineCodeStyle', 'mascot', 'sidebarRestyle', 'sidebarCompact', 'sidebarNavFold'] },
+            { id: 'typography', title: U('grpTypography', 'Typography & Colors'), keys: ['codeFont', 'codeLigatures', 'inlineCodeStyle'] },
+            { id: 'interaction', title: U('grpInteraction'), keys: ['footerUserName', 'footerPlanLabel', 'composerRestyle', 'placeholderStyle', 'smoothCaret', 'scrollBottomMotion', 'contextMenu', 'mascot', 'sidebarRestyle', 'sidebarCompact', 'sidebarNavFold'] },
             { id: 'thought', title: U('grpThought'), keys: ['thoughtTranslate', 'thoughtTrigger', 'thoughtView'] },
             { id: 'modules', title: U('groupModules'), keys: ['gitBranchBar', 'miniIdeModule', 'quickTerminalModule', 'filePathTooltip', 'fileClickMiniIde', 'fileDblClickMiniIde', 'telemetryModule', 'effortSliderModule', 'effortMemory', 'periodicModelPicker', 'omniModule', 'linkTarget'] },
             { id: 'beta', title: U('grpBeta'), keys: ['sidebarStudio'] },
@@ -2803,6 +2816,7 @@
           };
           for (const [sid, slbl] of [
             ['appearance', U('subTabAppearance', 'Appearance')],
+            ['typography', U('subTabTypography', 'Typography')],
             ['interaction', U('subTabInteraction', 'Workspace')],
             ['thought', U('subTabThought', 'Thought')],
             ['modules', U('subTabModules', 'Modules')],
@@ -2872,7 +2886,7 @@
           };
 
           const repoChip = mkChip(U('aboutRepoSyncTitle', 'Git'), 'data-ag-cs-repo-status');
-          const repoInfo = ap(mkEl('div', 'ag-cs-about-repo-info'), mkEl('span', 'font-medium text-foreground', `Obsidian Prism v${version}`), repoChip);
+          const repoInfo = ap(mkEl('div', 'ag-cs-about-repo-info'), mkEl('span', 'font-medium text-foreground', `Better Antigravity v${version}`), repoChip);
           const syncBtn = mkB('ag-cs-repo-sync-btn', U('aboutRepoSyncBtn', 'Sync'), 'data-ag-cs-repo-sync');
           sa(syncBtn, 'data-tone', 'secondary');
 

@@ -5,6 +5,23 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.0.10] - 2026-12-02
+
+### ✨ New Features / 新增功能
+1. **Dedicated Typography & Fine-Grained Color Tab / 独立「字体排版」分页与精细配色**：
+   - Consolidates all chat, code, and sidebar typography controls into a dedicated **Typography / 字体排版** tab (keeping *Appearance* and *Workspace* clean).
+   - Adds 6 typography presets: `chatFontSize` (`13px–16px`), `chatLineHeight` (`compact` / `normal` / `relaxed`), `codeFontSize` (`11.5px–14.5px`), `codeWrap` (code block soft-wrap), `sidebarFont` (`follow-chat` or independent font), and `sidebarFontSize` (`12px–14.5px`, covering both project headers and conversation rows while preserving collapsed icon bar).
+   - Adds 6 native color pickers + HEX/RGB/RGBA inputs with strict CSS-injection sanitization and one-click reset: `chatTextColor`, `sidebarTextColor`, `inlineCodeColor`, `inlineCodeBg`, `codeBlockColor`, and `codeBlockBg`.
+   - Adds light-mode `inlineCodeStyle` (`neutral` / `ice` / `mint`) support in `style.css`.
+2. **Refreshed Better Antigravity Branding / 全新品牌视觉与图标**：
+   - Redesigned vector `assets/logo.svg` & inline `assets/brand-mark-svg.js` (dark squircle + 4-color Antigravity wing + golden sparkle).
+   - Upgraded sidebar top-left brand icon to calibrated 4-color Antigravity wing with a compact `HARNESS` badge.
+   - Unified settings panel section headers across all 9 locales to **Better Antigravity** (preserving upstream GPL-3.0 credits).
+
+### 🐛 Fixes / 缺陷修复
+1. **Settings Drawer Language Sync & Cross-Tab Search**: Fixed standalone settings drawer `isZhUi()` prioritizing host English DOM over plugin `data-ag-cs-lang`, synced sidebar nav tab labels dynamically, and un-hid matched groups during cross-tab search.
+2. **Sidebar Project Header Priority**: Raised specificity in `font-customizer.js` so custom sidebar font size and text color reliably apply to project headers (`button[data-testid="project-header"] .truncate`) under Harness theme.
+
 ## [1.0.9] - 2026-12-01
 
 ### ✨ New Features / 新增功能

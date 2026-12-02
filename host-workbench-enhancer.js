@@ -2371,6 +2371,11 @@ cachedThemeSig: cachedThemeSample?.sig || null,
           ['path', { d: 'M12 3a9 9 0 0 0 0 18V3z', fill: 'currentColor', stroke: 'none', opacity: '0.28' }],
           ['circle', { cx: '12', cy: '12', r: '3' }],
         ]),
+        typography: () => mkSvg(14, [
+          ['path', { d: 'M4 7V5h16v2' }],
+          ['path', { d: 'M12 5v14' }],
+          ['path', { d: 'M8 19h8' }],
+        ]),
         interaction: () => mkSvg(14, [
           ['rect', { x: '3', y: '4', width: '18', height: '16', rx: '2.5' }],
           ['path', { d: 'M9 4v16' }],
@@ -2400,13 +2405,19 @@ cachedThemeSig: cachedThemeSample?.sig || null,
       };
 
       function isZhUi() {
+        const pluginLang = String(
+          document.documentElement?.getAttribute?.('data-ag-cs-lang') ||
+          window.__agPrism?.getState?.()?.cfg?.language ||
+          ''
+        ).trim().toLowerCase();
+        if (pluginLang && pluginLang !== 'auto') return pluginLang.startsWith('zh');
         const sbTxt = (
           document.querySelector('[data-testid="new-conversation-button"]')?.textContent ||
           document.querySelector('[data-testid="settings-button"]')?.textContent ||
           ''
         ).trim();
-        if (sbTxt) return /[\u4e00-\u9fff]/.test(sbTxt);
-        const l = String(document.documentElement?.lang || document.documentElement?.getAttribute?.('data-ag-cs-lang') || navigator.language || '').toLowerCase();
+        if (sbTxt && /[\u4e00-\u9fff]/.test(sbTxt)) return true;
+        const l = String(navigator.language || document.documentElement?.lang || '').toLowerCase();
         return l.startsWith('zh');
       }
 
@@ -2674,6 +2685,13 @@ cachedThemeSig: cachedThemeSample?.sig || null,
               });
               navList.appendChild(item);
             }
+          } else {
+            for (const sb of subBtns) {
+              const sid = sb.getAttribute('data-ag-cs-subtab') || 'all';
+              const lbl = navList.querySelector(`.ag-ba-modal-nav-item[data-ba-tab="${sid}"] .ag-ba-modal-nav-lbl`);
+              const txt = (sb.textContent || '').trim();
+              if (lbl && txt && lbl.textContent !== txt) lbl.textContent = txt;
+            }
           }
           syncActiveState(sec);
         }
@@ -2725,7 +2743,7 @@ cachedThemeSig: cachedThemeSample?.sig || null,
             const gRows = Array.from(g.querySelectorAll('[data-ag-cs-row]'));
             if (!gRows.length) {
               const gMatch = (g.textContent || '').toLowerCase().includes(q);
-              if (gMatch) { g.removeAttribute('data-ag-ba-hidden'); matchedRows += 1; }
+              if (gMatch) { g.hidden = false; g.removeAttribute('hidden'); g.removeAttribute('data-ag-ba-hidden'); matchedRows += 1; }
               else g.setAttribute('data-ag-ba-hidden', '1');
               continue;
             }
@@ -2740,7 +2758,7 @@ cachedThemeSig: cachedThemeSample?.sig || null,
                 r.setAttribute('data-ag-ba-hidden', '1');
               }
             }
-            if (groupHits > 0) g.removeAttribute('data-ag-ba-hidden');
+            if (groupHits > 0) { g.hidden = false; g.removeAttribute('hidden'); g.removeAttribute('data-ag-ba-hidden'); }
             else g.setAttribute('data-ag-ba-hidden', '1');
           }
           headerTitle.textContent = zh ? '搜索结果' : 'Search Results';
@@ -5687,7 +5705,72 @@ cachedThemeSig: cachedThemeSample?.sig || null,
       }
 
       applySavedSidebarState();
+      // 5b) DeepSeek-style Sidebar Brand Header ([Logo] Antigravity [HARNESS], auto-hides badge when narrow)
+      function createBrandLogoSvg() {
+        const NS = 'http://www.w3.org/2000/svg';
+        const PATH_D =
+          'M12 2.6C15.1 2.6 16.4 8.8 18.2 13.8C19.3 16.8 20.6 18.2 21.1 19.3C21.6 20.4 20.5 21.3 19.3 20.7C17.5 19.8 15.6 13.6 12 13.6C8.4 13.6 6.5 19.8 4.7 20.7C3.5 21.3 2.4 20.4 2.9 19.3C3.4 18.2 4.7 16.8 5.8 13.8C7.6 8.8 8.9 2.6 12 2.6Z';
+        const mk = (tag, attrs) => {
+          const el = document.createElementNS(NS, tag);
+          for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, String(v));
+          return el;
+        };
+        const svg = mk('svg', { viewBox: '0 0 24 24', fill: 'none', class: 'ag-ba-brand-logo', 'data-ag-ba-color-logo': '2' });
+        const defs = mk('defs');
+        const clip = mk('clipPath', { id: 'ag-ba-ag-logo-clip' });
+        clip.appendChild(mk('path', { d: PATH_D }));
+        defs.appendChild(clip);
+
+        const grads = [
+          ['ag-ba-lg-g', '24%', '46%', '46%', '#44C767'],
+          ['ag-ba-lg-y', '42%', '14%', '38%', '#FCCB24'],
+          ['ag-ba-lg-r', '66%', '28%', '46%', '#F35E45'],
+          ['ag-ba-lg-b', '50%', '88%', '56%', '#5AA0FF'],
+        ];
+        for (const [id, cx, cy, r, hex] of grads) {
+          const g = mk('radialGradient', { id, cx, cy, r });
+          g.appendChild(mk('stop', { offset: '0%', 'stop-color': hex, 'stop-opacity': '1' }));
+          g.appendChild(mk('stop', { offset: '52%', 'stop-color': hex, 'stop-opacity': '0.92' }));
+          g.appendChild(mk('stop', { offset: '100%', 'stop-color': hex, 'stop-opacity': '0' }));
+          defs.appendChild(g);
+        }
+        svg.appendChild(defs);
+
+        const grp = mk('g', { 'clip-path': 'url(#ag-ba-ag-logo-clip)' });
+        grp.appendChild(mk('rect', { x: '0', y: '0', width: '24', height: '24', fill: '#4B8EFF' }));
+        for (const [id] of grads) {
+          grp.appendChild(mk('rect', { x: '0', y: '0', width: '24', height: '24', fill: `url(#${id})` }));
+        }
+        grp.appendChild(mk('path', { d: PATH_D, fill: 'none', stroke: 'rgba(255,255,255,0.34)', 'stroke-width': '0.7' }));
+        svg.appendChild(grp);
+        return svg;
+      }
+
+      function ensureSidebarBrandHeader() {
+        const newBtn = document.querySelector('[data-testid="new-conversation-button"]');
+        if (!newBtn || !newBtn.parentElement) return;
+        const parent = newBtn.parentElement;
+        const existing = document.getElementById('ag-ba-sidebar-brand');
+        if (existing && existing.isConnected && existing.parentElement === parent && existing.querySelector('[data-ag-ba-color-logo="2"]')) return;
+        existing?.remove();
+        const row = document.createElement('div');
+        row.id = 'ag-ba-sidebar-brand';
+        row.className = 'ag-ba-sidebar-brand';
+        row.setAttribute('data-ag-owned', '1');
+        row.setAttribute('data-ag-no-i18n', '');
+        row.setAttribute('translate', 'no');
+        const name = document.createElement('span');
+        name.className = 'ag-ba-brand-name';
+        name.textContent = 'Antigravity';
+        const badge = document.createElement('span');
+        badge.className = 'ag-ba-brand-badge';
+        badge.textContent = 'HARNESS';
+        row.append(createBrandLogoSvg(), name, badge);
+        parent.insertBefore(row, newBtn);
+      }
+
       ensureSidebarSash();
+      ensureSidebarBrandHeader();
 
       let footerAttrMo = null;
       if (document.documentElement) {
@@ -5707,6 +5790,7 @@ cachedThemeSig: cachedThemeSample?.sig || null,
             dlgHintRaf = 0;
             ensureCreateDialogDropHint();
             ensureSidebarSash();
+            ensureSidebarBrandHeader();
             if (cachedUserProfile) applySidebarUserFooter(cachedUserProfile);
           });
         });
@@ -5784,6 +5868,7 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         document.removeEventListener('pointerdown', hideTopbarTip, true);
         document.getElementById('ag-ba-topbar-tip')?.remove();
         document.getElementById('ag-ba-sidebar-sash')?.remove();
+        document.getElementById('ag-ba-sidebar-brand')?.remove();
         document.removeEventListener('paste', onComposerPaste, true);
         document.removeEventListener('click', onAddProjectBtnClick, true);
         document.removeEventListener('dragenter', onDragEnter, true);

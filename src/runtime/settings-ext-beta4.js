@@ -34,6 +34,14 @@
     harmony: 'optChatFontHarmony',
     custom: 'optFontCustom',
   });
+  const SIDEBAR_FONT_MODES = Object.freeze(['default', 'follow-chat', 'system-sans', 'noto-sans', 'inter', 'harmony']);
+  const SIDEBAR_FONT_OPT_KEYS = Object.freeze({ default: 'optChatFontDefault', 'follow-chat': 'optSidebarFontFollow', 'system-sans': 'optChatFontSystemSans', 'noto-sans': 'optChatFontNotoSans', inter: 'optChatFontInter', harmony: 'optChatFontHarmony' });
+  const TYPO_SEG_SPECS = Object.freeze([
+    { key: 'chatFontSize', anchor: 'codeFont', before: true, titleKey: 'setChatFontSizeTitle', descKey: 'setChatFontSizeDesc', opts: [['default', 'optSizeDefault'], ['sm', '13px'], ['md', '14px'], ['lg', '15px'], ['xl', '16px']] },
+    { key: 'chatLineHeight', anchor: 'codeFont', before: true, titleKey: 'setChatLineHeightTitle', descKey: 'setChatLineHeightDesc', opts: [['default', 'optSizeDefault'], ['compact', 'optLhCompact'], ['normal', 'optLhNormal'], ['relaxed', 'optLhRelaxed']] },
+    { key: 'codeFontSize', anchor: 'inlineCodeStyle', before: false, titleKey: 'setCodeFontSizeTitle', descKey: 'setCodeFontSizeDesc', opts: [['default', 'optSizeDefault'], ['xs', '11.5px'], ['sm', '12.5px'], ['md', '13.5px'], ['lg', '14.5px']] },
+    { key: 'sidebarFontSize', anchor: 'codeWrap', before: false, titleKey: 'setSidebarFontSizeTitle', descKey: 'setSidebarFontSizeDesc', opts: [['default', 'optSizeDefault'], ['xs', '12px'], ['sm', '12.5px'], ['md', '13.5px'], ['lg', '14.5px']] },
+  ]);
 
   const EXT_CSS = [
     '.ag-cs-font-select{min-width:148px;max-width:210px;height:28px;padding:0 8px;border-radius:var(--ag-cs-r-sm,6px);border:1px solid var(--ag-cs-border-1,rgba(148,163,184,.26));background-color:var(--ag-cs-tonal-2,#13161E);color:var(--foreground,#F2F2F5);font-size:12px;font-weight:500;outline:0;cursor:pointer;}',
@@ -368,6 +376,33 @@
     }, [['on', 'on'], ['off', 'off']]);
   }
 
+  function ensureTypoSegRow(rootEl, doc, ctx, spec) {
+    let row = qs(rootEl, `[data-ag-cs-row="${spec.key}"]`);
+    if (row) return row;
+    const anchorRow = qs(rootEl, `[data-ag-cs-row="${spec.anchor}"]`);
+    if (!anchorRow || !anchorRow.parentElement) return null;
+    const grp = mk(doc, 'div', 'ag-cs-seg-group'); sa(grp, 'role', 'group');
+    row = createExtRowShell(doc, spec.key, anchorRow, spec.before, grp);
+    for (const [val] of spec.opts) {
+      const btn = mk(doc, 'button', SEG_BTN_CLS);
+      btn.type = 'button'; sa(btn, 'type', 'button'); sa(btn, 'data-ag-cs-ext-key', spec.key); sa(btn, 'data-ag-cs-ext-val', JSON.stringify(val)); sa(btn, 'data-ag-cs-ext-opt', val);
+      btn.addEventListener('click', (ev) => { ev?.stopPropagation?.(); applyLiveFontPreview(ctx.win, doc, { [spec.key]: val }); ctx.saveSetting?.(spec.key, val); row.__extResync?.(); });
+      grp.appendChild(btn);
+    }
+    return row;
+  }
+  function ensureSidebarFontRow(rootEl, doc, ctx) {
+    let row = qs(rootEl, '[data-ag-cs-row="sidebarFont"]');
+    if (row) return row;
+    const anchorRow = qs(rootEl, '[data-ag-cs-row="codeWrap"]');
+    if (!anchorRow || !anchorRow.parentElement) return null;
+    const sel = mk(doc, 'select', 'ag-cs-font-select'); sa(sel, 'data-ag-cs-ext-select', 'sidebarFont');
+    for (const m of SIDEBAR_FONT_MODES) { const opt = mk(doc, 'option'); opt.value = m; sa(opt, 'value', m); sel.appendChild(opt); }
+    row = createExtRowShell(doc, 'sidebarFont', anchorRow, false, sel);
+    sel.addEventListener('change', () => { const val = String(sel.value || 'default'); applyLiveFontPreview(ctx.win, doc, { sidebarFont: val }); ctx.saveSetting?.('sidebarFont', val); row.__extResync?.(); });
+    row.__extSelect = sel; return row;
+  }
+
   function syncSwitchRow(row, key, val, dimmed, titleText, descText, extUi, resyncNow) {
     if (!row) return;
     row.__extResync = resyncNow;
@@ -504,21 +539,31 @@
     const homeGlow = readLiveCfg(ctx, 'homeGlow', true) !== false;
     const chatFont = String(readLiveCfg(ctx, 'chatFont', 'default') || 'default');
     const chatFontCustom = String(readLiveCfg(ctx, 'chatFontCustom', '') || '');
+    const chatFontSize = String(readLiveCfg(ctx, 'chatFontSize', 'default') || 'default');
+    const chatLineHeight = String(readLiveCfg(ctx, 'chatLineHeight', 'default') || 'default');
+    const sidebarFont = String(readLiveCfg(ctx, 'sidebarFont', 'default') || 'default');
+    const sidebarFontSize = String(readLiveCfg(ctx, 'sidebarFontSize', 'default') || 'default');
     const codeFont = String(readLiveCfg(ctx, 'codeFont', 'default') || 'default');
     const codeFontCustom = String(readLiveCfg(ctx, 'codeFontCustom', '') || '');
+    const codeFontSize = String(readLiveCfg(ctx, 'codeFontSize', 'default') || 'default');
+    const rawCodeWrap = readLiveCfg(ctx, 'codeWrap', 'off');
+    const codeWrapOn = rawCodeWrap === 'on' || rawCodeWrap === true;
     const telOff = readLiveCfg(ctx, 'telemetryModule', 'auto') === 'off';
     const telQuotaMode = readLiveCfg(ctx, 'telemetryQuotaMode', 'compact') === 'both' ? 'both' : 'compact';
     const rawPart = readLiveCfg(ctx, 'projectPartitions', 'off');
     const partOn = rawPart === 'on' || rawPart === true;
 
-    const extSig = `${lang}|${perfMode}|${ignoreRm ? 1 : 0}|${motionOff ? 1 : 0}|${homeLayoutOff ? 1 : 0}|${homeGlow ? 1 : 0}|${chatFont}|${chatFontCustom}|${codeFont}|${codeFontCustom}|${telOff ? 1 : 0}|${telQuotaMode}|${partOn ? 1 : 0}`;
+    const extSig = `${lang}|${perfMode}|${ignoreRm ? 1 : 0}|${motionOff ? 1 : 0}|${homeLayoutOff ? 1 : 0}|${homeGlow ? 1 : 0}|${chatFont}|${chatFontCustom}|${chatFontSize}|${chatLineHeight}|${sidebarFont}|${sidebarFontSize}|${codeFont}|${codeFontCustom}|${codeFontSize}|${codeWrapOn ? 1 : 0}|${telOff ? 1 : 0}|${telQuotaMode}|${partOn ? 1 : 0}`;
     if (
       rootEl.__extBeta4Sig === extSig &&
       qs(rootEl, '[data-ag-cs-row="performanceMode"]') &&
       qs(rootEl, '[data-ag-cs-row="ignoreReducedMotion"]') &&
       (!qs(rootEl, '[data-ag-cs-row="homeRipple"]') || qs(rootEl, '[data-ag-cs-row="homeGlow"]')) &&
       qs(rootEl, '[data-ag-cs-row="chatFont"]') &&
+      qs(rootEl, '[data-ag-cs-row="chatFontSize"]') &&
       qs(rootEl, 'button[data-ag-cs-code-custom="1"]') &&
+      (!qs(rootEl, '[data-ag-cs-row="inlineCodeStyle"]') || qs(rootEl, '[data-ag-cs-row="codeWrap"]')) &&
+      (!qs(rootEl, '[data-ag-cs-row="codeWrap"]') || (qs(rootEl, '[data-ag-cs-row="sidebarFont"]') && qs(rootEl, '[data-ag-cs-row="chatTextColor"]'))) &&
       (!qs(rootEl, '[data-ag-cs-row="telemetryModule"]') || qs(rootEl, '[data-ag-cs-row="telemetryQuotaMode"]')) &&
       (!qs(rootEl, '[data-ag-cs-row="sidebarNavFold"]') || qs(rootEl, '[data-ag-cs-row="projectPartitions"]'))
     ) {
@@ -658,6 +703,36 @@
         }
       }
 
+      // 3b. 对话正文排版、代码字号/换行与侧边栏字体字号
+      const cwRow = ensureSwitchRow(rootEl, doc, 'codeWrap', 'inlineCodeStyle', (val, row) => { applyLiveFontPreview(ctx.win, doc, { codeWrap: val }); ctx.saveSetting?.('codeWrap', val); row.__extResync?.(); }, [['on', 'on'], ['off', 'off']]);
+      syncSwitchRow(cwRow, 'codeWrap', codeWrapOn, false, extUi.setCodeWrapTitle || 'Wrap Code Blocks', extUi.setCodeWrapDesc || '', extUi, resyncNow);
+      const typoVals = { chatFontSize, chatLineHeight, codeFontSize, sidebarFontSize };
+      for (const spec of TYPO_SEG_SPECS) {
+        const tRow = ensureTypoSegRow(rootEl, doc, ctx, spec);
+        if (!tRow) continue;
+        tRow.__extResync = resyncNow;
+        const tEl = qs(tRow, '[data-k="t"]'), dEl = qs(tRow, '[data-k="d"]');
+        if (tEl && extUi[spec.titleKey]) tEl.textContent = extUi[spec.titleKey];
+        if (dEl && extUi[spec.descKey]) dEl.textContent = extUi[spec.descKey];
+        for (const b of tRow.querySelectorAll?.(`button[data-ag-cs-ext-key="${spec.key}"]`) || []) {
+          const v = ga(b, 'data-ag-cs-ext-opt') || 'default', optDef = spec.opts.find((o) => o[0] === v), act = v === typoVals[spec.key];
+          b.textContent = optDef ? (extUi[optDef[1]] || optDef[1]) : v;
+          sa(b, 'aria-pressed', act ? 'true' : 'false'); if (act) sa(b, 'data-pressed'); else ra(b, 'data-pressed');
+        }
+      }
+      const sbRow = ensureSidebarFontRow(rootEl, doc, ctx);
+      if (sbRow) {
+        sbRow.__extResync = resyncNow;
+        const tEl = qs(sbRow, '[data-k="t"]'), dEl = qs(sbRow, '[data-k="d"]'), sel = sbRow.__extSelect;
+        if (tEl) tEl.textContent = extUi.setSidebarFontTitle || 'Sidebar Font';
+        if (dEl) dEl.textContent = extUi.setSidebarFontDesc || '';
+        if (sel) {
+          for (const opt of sel.children || []) opt.textContent = (SIDEBAR_FONT_OPT_KEYS[opt.value] && extUi[SIDEBAR_FONT_OPT_KEYS[opt.value]]) || opt.value;
+          sel.value = SIDEBAR_FONT_MODES.includes(sidebarFont) ? sidebarFont : 'default';
+        }
+      }
+      ((win && win.__agPrismSettingsTypoExt) || G.__agPrismSettingsTypoExt)?.sync?.(rootEl, ctx, extUi, resyncNow);
+
       // 4. 底栏配额显示模式（模块区，紧随 telemetryModule 下方）
       const qmRow = ensureTelemetryQuotaModeRow(rootEl, doc, ctx);
       if (qmRow) {
@@ -691,14 +766,14 @@
     if (prevVals) {
       if (prevVals.perfMode !== perfMode) applyPerfMode(win, doc, perfMode);
       if (prevVals.ignoreRm !== ignoreRm) applyIgnoreRm(win, doc, ignoreRm);
-      if (prevVals.chatFont !== chatFont || prevVals.chatFontCustom !== chatFontCustom || prevVals.codeFont !== codeFont || prevVals.codeFontCustom !== codeFontCustom) {
-        applyLiveFontPreview(win, doc, { chatFont, chatFontCustom, codeFont, codeFontCustom });
+      if (prevVals.chatFont !== chatFont || prevVals.chatFontCustom !== chatFontCustom || prevVals.chatFontSize !== chatFontSize || prevVals.chatLineHeight !== chatLineHeight || prevVals.sidebarFont !== sidebarFont || prevVals.sidebarFontSize !== sidebarFontSize || prevVals.codeFont !== codeFont || prevVals.codeFontCustom !== codeFontCustom || prevVals.codeFontSize !== codeFontSize || prevVals.codeWrapOn !== codeWrapOn) {
+        applyLiveFontPreview(win, doc, { chatFont, chatFontCustom, chatFontSize, chatLineHeight, sidebarFont, sidebarFontSize, codeFont, codeFontCustom, codeFontSize, codeWrap: codeWrapOn ? 'on' : 'off' });
       }
       if (prevVals.telQuotaMode !== telQuotaMode) applyTelQuota(win, doc, telQuotaMode);
     }
 
     rootEl.__extBeta4Sig = extSig;
-    rootEl.__extBeta4Vals = { perfMode, ignoreRm, chatFont, chatFontCustom, codeFont, codeFontCustom, telQuotaMode };
+    rootEl.__extBeta4Vals = { perfMode, ignoreRm, chatFont, chatFontCustom, chatFontSize, chatLineHeight, sidebarFont, sidebarFontSize, codeFont, codeFontCustom, codeFontSize, codeWrapOn, telQuotaMode };
     return true;
   }
 

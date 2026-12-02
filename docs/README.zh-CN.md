@@ -1,3 +1,15 @@
+<div align="center">
+
+<img src="../assets/logo.svg" width="96" height="96" alt="Better Antigravity Logo" />
+
+# Better Antigravity
+
+**让 Google Antigravity 视觉更有层次、交互更像真正的 IDE**
+
+[English](../README.md) | **简体中文（当前）**
+
+</div>
+
 > **上游致谢 (`GPL-3.0-only`) 与免责声明**
 >
 > 本项目基于 [@RMvdesi](https://github.com/RMvdesi) 的 [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism) 二次开发，遵循 [`GPL-3.0-only`](../LICENSE) 协议开源，完整保留上游署名与变更声明（见 [`NOTICE`](../NOTICE) 与 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md)）。纯运行期无损插件，不修改 `Antigravity.app`（`app.asar`）与宿主数据库；为独立社区开源项目，与 Google LLC 无隶属或背书关系。
@@ -14,7 +26,9 @@
 4. **拖放文件夹秒建项目**：从访达拖文件夹到左侧边栏直接建项目并开新对话（自动去重），系统「创建项目」弹窗同样支持拖入。
 5. **侧边栏自由拖拽调宽与收起**：拖动最左侧栏边框即可调宽或原生收起/展开，自动记忆宽度。
 6. **Harness 石墨主题 & 用户气泡背景**：1:1 DeepSeek Harness 暗色四层层级、自定义用户消息气泡底色与本地 `custom.css` 热覆盖。
-7. **右侧实时预览设置抽屉**：无黑幕遮罩、边调边看效果，支持搜索、按住透视与居中双栏切换。
+7. **右侧实时预览设置抽屉**：无黑幕遮罩、边调边看效果，支持跨分页搜索、按住透视与居中双栏切换。
+8. **独立「字体排版」分页与精细配色**：集中管理对话正文字体/字号/行高、代码块字号与自动换行、侧边栏字体/字号（含项目名称），补齐浅色模式行内代码配色，并新增 **6 项原生拾色器 + HEX/RGB/RGBA 输入**（对话正文色、侧边栏文字色、行内代码文字/背景色、代码块文字/背景色）。
+9. **全新 Better Antigravity 品牌视觉**：重绘深色圆角 + 原版四色飞翼 + 金色星芒矢量 Logo，侧边栏左上角换装原版四色 Antigravity 飞翼图标与精致小号 `HARNESS` 徽标，统一原设置标题为 `Better Antigravity`。
 
 ### ⚡ 针对 Antigravity 的体验优化
 
@@ -128,8 +142,11 @@
 
 ### 1. 安装与启动
 
-- **方式一：直接下载安装包（推荐）**：前往 [**Releases 页面**](https://github.com/285878535/better-antigravity/releases/latest) 下载 **`Better-Antigravity-macOS-universal.dmg`**（Apple Silicon + Intel 通用）或 **`better-antigravity-linux-portable.tar.gz`**。
-- **方式二：源码一键安装（macOS / Windows / Linux 通用）**：
+- **方式一：直接下载安装包（推荐）**：前往 [**Releases 页面**](https://github.com/285878535/better-antigravity/releases/latest) 按系统下载：
+  - **Windows（`x64`）**：运行 **`obsidian-prism-installer.exe`** 一键安装（会自动为 Antigravity 快捷方式补全 `--remote-debugging-port=0` 启动参数并部署后台守护，之后通过桌面/开始菜单快捷方式启动 Antigravity 即可生效）。
+  - **macOS（通用版）**：打开 **`Obsidian-Prism-macOS-universal.dmg`**（Apple Silicon + Intel 通用），安装后通过 **`~/Applications/Better Antigravity.app`** 启动。
+  - **Linux**：解压 **`obsidian-prism-linux-portable.tar.gz`** 按内附脚本安装。
+- **方式二：源码一键安装（macOS / Windows / Linux 通用，需 Node.js >= 22）**：
 ```bash
 git clone https://github.com/285878535/better-antigravity.git
 cd better-antigravity

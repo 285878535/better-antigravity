@@ -105,8 +105,20 @@ const CONFIG_SCHEMA = Object.freeze({
   footerPlanLabel: Object.freeze({ type: 'string', default: '', maxLength: 32 }),
   chatFont: Object.freeze({ type: 'enum', values: Object.freeze(['default', 'system-sans', 'noto-sans', 'inter', 'harmony', 'custom']), default: 'default' }),
   chatFontCustom: Object.freeze({ type: 'string', default: '', maxLength: 160 }),
+  chatFontSize: Object.freeze({ type: 'enum', values: Object.freeze(['default', 'sm', 'md', 'lg', 'xl']), default: 'default' }),
+  chatLineHeight: Object.freeze({ type: 'enum', values: Object.freeze(['default', 'compact', 'normal', 'relaxed']), default: 'default' }),
+  chatTextColor: Object.freeze({ type: 'string', default: '', maxLength: 48 }),
+  sidebarFont: Object.freeze({ type: 'enum', values: Object.freeze(['default', 'follow-chat', 'system-sans', 'noto-sans', 'inter', 'harmony']), default: 'default' }),
+  sidebarFontSize: Object.freeze({ type: 'enum', values: Object.freeze(['default', 'xs', 'sm', 'md', 'lg']), default: 'default' }),
+  sidebarTextColor: Object.freeze({ type: 'string', default: '', maxLength: 48 }),
   codeFont: Object.freeze({ type: 'enum', values: Object.freeze(['default', 'jetbrains', 'cascadia', 'sfmono', 'custom']), default: 'default' }),
   codeFontCustom: Object.freeze({ type: 'string', default: '', maxLength: 160 }),
+  codeFontSize: Object.freeze({ type: 'enum', values: Object.freeze(['default', 'xs', 'sm', 'md', 'lg']), default: 'default' }),
+  codeWrap: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'off', coerceBoolToOnOff: true }),
+  inlineCodeColor: Object.freeze({ type: 'string', default: '', maxLength: 48 }),
+  inlineCodeBg: Object.freeze({ type: 'string', default: '', maxLength: 48 }),
+  codeBlockColor: Object.freeze({ type: 'string', default: '', maxLength: 48 }),
+  codeBlockBg: Object.freeze({ type: 'string', default: '', maxLength: 48 }),
   codeLigatures: Object.freeze({ type: 'boolean', default: false, stringBoolMode: 'strictOn' }),
   ambientIntensity: Object.freeze({ type: 'enum', values: Object.freeze(['0', '35', '70', '100']), default: '100' }),
   darkAura: Object.freeze({ type: 'enum', values: Object.freeze(['subtle', 'balanced', 'vivid']), default: 'balanced' }),
@@ -293,7 +305,7 @@ function reconcileConfigAliases(raw) {
     if (normMascot !== null) out.mascot = normMascot;
   }
 
-  for (const strKey of ['chatFontCustom', 'codeFontCustom']) {
+  for (const strKey of ['chatFontCustom', 'codeFontCustom', 'chatTextColor', 'sidebarTextColor', 'inlineCodeColor', 'inlineCodeBg', 'codeBlockColor', 'codeBlockBg']) {
     if (has(strKey)) {
       const maxLen = CONFIG_SCHEMA[strKey].maxLength || 160;
       out[strKey] = typeof out[strKey] === 'string' ? out[strKey].replace(/[\0\r\n]/g, '').slice(0, maxLen) : '';

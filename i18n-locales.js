@@ -27,7 +27,7 @@
     return arr[idx] !== undefined ? arr[idx] : arr[2];
   }
   const UI_TABLE = {
-    sectionTitle: ['Obsidian Prism · 黑曜棱镜', 'Obsidian Prism · 黑曜稜鏡', 'Obsidian Prism', 'Obsidian Prism · 黒曜プリズム', 'Obsidian Prism · 흑요석 프리즘', 'Obsidian Prism', 'Obsidian Prism', 'Obsidian Prism'],
+    sectionTitle: ['Better Antigravity', 'Better Antigravity', 'Better Antigravity', 'Better Antigravity', 'Better Antigravity', 'Better Antigravity', 'Better Antigravity', 'Better Antigravity'],
     sectionSubtitle: [
       'Clean UI & Productivity Suite for Antigravity',
       'Clean UI & Productivity Suite for Antigravity',

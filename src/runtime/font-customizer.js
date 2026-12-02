@@ -119,36 +119,123 @@
     return sanitizeFontFamilyInput(codeFontCustom, 'code');
   }
 
+  const CHAT_FONT_SIZE_MAP = Object.freeze({ sm: '13px', md: '14px', lg: '15px', xl: '16px' });
+  const CHAT_LINE_HEIGHT_MAP = Object.freeze({ compact: '1.48', normal: '1.65', relaxed: '1.82' });
+  const SIDEBAR_FONT_SIZE_MAP = Object.freeze({ xs: '12px', sm: '12.5px', md: '13.5px', lg: '14.5px' });
+  const CODE_FONT_SIZE_MAP = Object.freeze({ xs: '11.5px', sm: '12.5px', md: '13.5px', lg: '14.5px' });
+  const BODY_SEL = ':is([data-testid="planner-response-text"],[data-testid="agent-response"],[data-testid="user-message"],[data-testid="message-content"],[data-testid="artifact-view"],.ag-prism-thought-body)';
+  const CODE_SEL = ':is(pre,code,.code-block,.code-line,kbd,[data-lexical-editor="true"] code,.monaco-editor .view-lines,[data-testid="background-task-command"],.ag-prism-thought-code,.ag-prism-thought-pre)';
+  const SB_ROW_SEL = ':is([data-testid="conversation-row-sidebar"],.agy-sidebar-row,button[data-testid="project-header"],[data-testid="new-conversation-button"],[data-testid="automations-button"])';
+
+  const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+  const RGB_COLOR_RE = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(0|1|0?\.\d+))?\s*\)$/i;
+
+  function sanitizeColorInput(raw) {
+    if (typeof raw !== 'string') return '';
+    const s = raw.trim().slice(0, 48);
+    if (!s) return '';
+    if (HEX_COLOR_RE.test(s)) return s;
+    const m = RGB_COLOR_RE.exec(s);
+    if (!m) return '';
+    const r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
+    if (r > 255 || g > 255 || b > 255) return '';
+    if (m[4] !== undefined) {
+      const a = Number(m[4]);
+      if (!Number.isFinite(a) || a < 0 || a > 1) return '';
+      return `rgba(${r}, ${g}, ${b}, ${a})`;
+    }
+    return `rgb(${r}, ${g}, ${b})`;
+  }
+
+  function colorToHexForPicker(raw, fallback = '#9EC5FF') {
+    const clean = sanitizeColorInput(raw);
+    if (!clean) return fallback;
+    if (clean[0] === '#') {
+      if (clean.length === 4 || clean.length === 5) {
+        return '#' + clean[1] + clean[1] + clean[2] + clean[2] + clean[3] + clean[3];
+      }
+      return clean.slice(0, 7);
+    }
+    const m = RGB_COLOR_RE.exec(clean);
+    if (!m) return fallback;
+    const hex = (n) => Math.max(0, Math.min(255, Number(n) || 0)).toString(16).padStart(2, '0');
+    return `#${hex(m[1])}${hex(m[2])}${hex(m[3])}`;
+  }
+
+  function resolveSidebarFontStack(sidebarFont, chatFont, chatFontCustom) {
+    const mode = typeof sidebarFont === 'string' ? sidebarFont.trim() : 'default';
+    if (!mode || mode === 'default') return '';
+    if (mode === 'follow-chat') return resolveChatFontStack(chatFont, chatFontCustom);
+    return Object.prototype.hasOwnProperty.call(CHAT_FONT_PRESETS, mode) ? CHAT_FONT_PRESETS[mode] : '';
+  }
+
   function buildCustomFontsCss(cfg) {
     const conf = cfg && typeof cfg === 'object' ? cfg : {};
     const chatStack = resolveChatFontStack(conf.chatFont, conf.chatFontCustom);
     const codeStack = resolveCodeFontStack(conf.codeFont, conf.codeFontCustom);
-    if (!chatStack && !codeStack) return '';
+    const sbStack = resolveSidebarFontStack(conf.sidebarFont, conf.chatFont, conf.chatFontCustom);
+    const chatFs = CHAT_FONT_SIZE_MAP[conf.chatFontSize] || '';
+    const chatLh = CHAT_LINE_HEIGHT_MAP[conf.chatLineHeight] || '';
+    const sbFs = SIDEBAR_FONT_SIZE_MAP[conf.sidebarFontSize] || '';
+    const codeFs = CODE_FONT_SIZE_MAP[conf.codeFontSize] || '';
+    const codeWrapOn = conf.codeWrap === 'on' || conf.codeWrap === true;
+    const chatClr = sanitizeColorInput(conf.chatTextColor);
+    const sbClr = sanitizeColorInput(conf.sidebarTextColor);
+    const icClr = sanitizeColorInput(conf.inlineCodeColor);
+    const icBg = sanitizeColorInput(conf.inlineCodeBg);
+    const cbClr = sanitizeColorInput(conf.codeBlockColor);
+    const cbBg = sanitizeColorInput(conf.codeBlockBg);
+    if (!chatStack && !codeStack && !sbStack && !chatFs && !chatLh && !sbFs && !codeFs && !codeWrapOn && !chatClr && !sbClr && !icClr && !icBg && !cbClr && !cbBg) return '';
 
+    const H = 'html[data-ag-cs-style]';
     const rules = [];
     if (chatStack) {
-      // 精准作用域：会话消息正文与输入框，绝不污染图标字体（codicon/SVG）且保护代码块
       rules.push(
-        `html[data-ag-cs-style] :is([data-testid="conversation-view"],[data-testid="planner-response-text"],[data-testid="agent-response"],[data-testid="user-message"],[data-testid="message-content"],[data-testid="artifact-view"],.ag-prism-thought-body,.ag-prism-thought-overlay,[data-testid="agent-input-box"] :is([data-lexical-editor="true"],[contenteditable="true"],textarea,input)){--font-sans:${chatStack};font-family:${chatStack} !important;}`
-      );
-      rules.push(
-        `html[data-ag-cs-style] :is([data-testid="planner-response-text"],[data-testid="agent-response"],[data-testid="user-message"],[data-testid="message-content"],[data-testid="artifact-view"],.ag-prism-thought-body) :is(p,li,blockquote,h1,h2,h3,h4,h5,h6,td,th,dt,dd,a,strong,em){font-family:${chatStack} !important;}`
-      );
-      rules.push(
-        `html[data-ag-cs-style] :is(pre,code,.code-block,.code-line,kbd,[data-lexical-editor="true"] code,.monaco-editor .view-lines,[data-testid="background-task-command"],.ag-prism-thought-code,.ag-prism-thought-pre){font-family:var(--ag-cs-mono-stack) !important;}`
-      );
-      rules.push(
-        `html[data-ag-cs-style] :is(pre,code,.code-block,.code-line,.monaco-editor .view-lines) :is(span,div){font-family:inherit !important;}`
+        `${H} :is([data-testid="conversation-view"],[data-testid="planner-response-text"],[data-testid="agent-response"],[data-testid="user-message"],[data-testid="message-content"],[data-testid="artifact-view"],.ag-prism-thought-body,.ag-prism-thought-overlay,[data-testid="agent-input-box"] :is([data-lexical-editor="true"],[contenteditable="true"],textarea,input)){--font-sans:${chatStack};font-family:${chatStack} !important;}`,
+        `${H} ${BODY_SEL} :is(p,li,blockquote,h1,h2,h3,h4,h5,h6,td,th,dt,dd,a,strong,em){font-family:${chatStack} !important;}`,
+        `${H} ${CODE_SEL}{font-family:var(--ag-cs-mono-stack) !important;}`,
+        `${H} :is(pre,code,.code-block,.code-line,.monaco-editor .view-lines) :is(span,div){font-family:inherit !important;}`
       );
     }
+    if (chatFs) {
+      rules.push(`${H} ${BODY_SEL},${H} ${BODY_SEL} :is(p,li,blockquote,td,th,dt,dd){font-size:${chatFs} !important;}`);
+    }
+    if (chatLh) {
+      rules.push(`${H} ${BODY_SEL} :is(p,li,blockquote,td,th,dt,dd){line-height:${chatLh} !important;}`);
+    }
+    if (chatClr) {
+      rules.push(`${H} ${BODY_SEL},${H} ${BODY_SEL} :is(p,li,blockquote,h1,h2,h3,h4,h5,h6,td,th,dt,dd,strong,em){color:${chatClr} !important;}`);
+    }
+    if (sbStack) {
+      rules.push(`${H}[data-ag-cs-style] :is([data-testid="sidebar-split"]>div:first-child,[data-testid="conversation-list-sidebar"]) :is([data-testid="conversation-row-sidebar"],.agy-sidebar-row,button[data-testid="project-header"],[data-testid="new-conversation-button"],[data-testid="automations-button"],[data-testid="section-header"],[data-testid="pinned-section-header"],[data-testid="sidebar-navigation-items"] :is(button,a)){font-family:${sbStack} !important;}`);
+    }
+    if (sbFs) {
+      rules.push(`${H}[data-ag-cs-style]:not([data-ag-cs-sidebar-collapsed="1"]) ${SB_ROW_SEL},${H}[data-ag-cs-style]:not([data-ag-cs-sidebar-collapsed="1"]) :is([data-testid="conversation-row-sidebar"],.agy-sidebar-row,button[data-testid="project-header"]) .truncate{font-size:${sbFs} !important;}`);
+    }
+    if (sbClr) {
+      rules.push(`${H}[data-ag-cs-style] :is([data-testid="conversation-row-sidebar"],.agy-sidebar-row,button[data-testid="project-header"],[data-testid="section-header"] :is(h2,button),[data-testid="pinned-section-header"] :is(h2,button)),${H}[data-ag-cs-style] :is([data-testid="conversation-row-sidebar"],.agy-sidebar-row,button[data-testid="project-header"]) :is(.truncate,span:not([data-testid="project-header-icon"])){color:${sbClr} !important;}`);
+    }
     if (codeStack) {
-      // 代码自定义字体：与既有 codeLigatures 开关（--_fvl / --_ffs）100% 兼容协同
       rules.push(
-        `html[data-ag-cs-style][data-ag-cs-code-font="custom"]{--ag-cs-mono-stack:${codeStack};--font-mono:${codeStack} !important;--editor-font-family:${codeStack} !important;}`
+        `${H}[data-ag-cs-code-font="custom"]{--ag-cs-mono-stack:${codeStack};--font-mono:${codeStack} !important;--editor-font-family:${codeStack} !important;}`,
+        `${H}[data-ag-cs-code-font="custom"] ${CODE_SEL}{font-family:${codeStack} !important;font-variant-ligatures:var(--_fvl) !important;font-feature-settings:var(--_ffs) !important;}`
       );
-      rules.push(
-        `html[data-ag-cs-style][data-ag-cs-code-font="custom"] :is(pre,code,.code-block,.code-line,kbd,[data-lexical-editor="true"] code,.monaco-editor .view-lines,[data-testid="background-task-command"],.ag-prism-thought-code,.ag-prism-thought-pre){font-family:${codeStack} !important;font-variant-ligatures:var(--_fvl) !important;font-feature-settings:var(--_ffs) !important;}`
-      );
+    }
+    if (codeFs) {
+      rules.push(`${H} :is([data-testid="conversation-view"],[data-testid="planner-response-text"],[data-testid="agent-response"],[data-testid="user-message"],[data-testid="message-content"],[data-testid="artifact-view"]) :is(pre,pre code,code,.code-block,.code-line){font-size:${codeFs} !important;}`);
+    }
+    if (codeWrapOn) {
+      rules.push(`${H} :is([data-testid="conversation-view"],[data-testid="planner-response-text"],[data-testid="agent-response"],[data-testid="artifact-view"]) :is(pre,pre code,.code-block,.code-line){white-space:pre-wrap !important;overflow-wrap:anywhere !important;word-break:break-word !important;}`);
+    }
+    if (icClr || icBg) {
+      const dec = `${icClr ? `color:${icClr} !important;` : ''}${icBg ? `background-color:${icBg} !important;` : ''}`;
+      rules.push(`${H} :is([data-testid="planner-response-text"],[data-testid="agent-response"],[data-testid="artifact-view"],[data-testid="user-message-bubble"],.agy-user-bubble) :not(pre)>code{${dec}}`);
+    }
+    if (cbClr) {
+      rules.push(`${H} :is([data-testid="conversation-view"],[data-testid="planner-response-text"],[data-testid="agent-response"],[data-testid="artifact-view"]) :is(pre,pre code,.code-block,.code-line){color:${cbClr} !important;}`);
+    }
+    if (cbBg) {
+      rules.push(`${H} :is([data-testid="conversation-view"],[data-testid="planner-response-text"],[data-testid="agent-response"],[data-testid="artifact-view"]) :is(pre,.code-block){background-color:${cbBg} !important;}`);
     }
     return rules.join('\n');
   }
@@ -238,9 +325,16 @@
     DEFAULT_CHAT_FALLBACK,
     DEFAULT_CODE_FALLBACK,
     CHAT_FONT_PRESETS,
+    CHAT_FONT_SIZE_MAP,
+    CHAT_LINE_HEIGHT_MAP,
+    SIDEBAR_FONT_SIZE_MAP,
+    CODE_FONT_SIZE_MAP,
     sanitizeFontFamilyList,
     sanitizeFontFamilyInput,
+    sanitizeColorInput,
+    colorToHexForPicker,
     resolveChatFontStack,
+    resolveSidebarFontStack,
     resolveCodeFontStack,
     buildCustomFontsCss,
     applyCustomFonts,

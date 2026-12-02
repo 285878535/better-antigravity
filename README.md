@@ -14,7 +14,7 @@ Clear 4-tier visual hierarchy & Harness Slate theme · One-click Git branch swit
 
 <p>
   <a href="https://github.com/285878535/better-antigravity/releases"><img src="https://img.shields.io/github/v/release/285878535/better-antigravity?style=flat-square&color=3186ff&label=Release" alt="Latest Release" /></a>
-  <img src="https://img.shields.io/badge/Version-1.0.9-0f172a?style=flat-square" alt="Version 1.0.9" />
+  <img src="https://img.shields.io/badge/Version-1.0.10-0f172a?style=flat-square" alt="Version 1.0.10" />
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20Universal%20%7C%20Linux-1e293b?style=flat-square" alt="Platform" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-2563eb?style=flat-square" alt="License: GPL-3.0" /></a>
   <a href="./NOTICE"><img src="https://img.shields.io/badge/Attribution-Preserved%20(NOTICE)-8b5cf6?style=flat-square" alt="Attribution Preserved" /></a>
@@ -44,7 +44,9 @@ Clear 4-tier visual hierarchy & Harness Slate theme · One-click Git branch swit
 4. **Drag-and-Drop Folder to Create Project**: Drop a folder onto the sidebar to auto-create the project and start a new chat (with duplicate check), or drop into the *Create Project* modal.
 5. **Resizable & Collapsible Left Sidebar**: Drag the sidebar border to resize or collapse/expand natively, with automatic width persistence.
 6. **Harness Slate Theme & User Message Bubbles**: DeepSeek Harness dark theme with 4-tier contrast, customizable user bubble backgrounds, and local `custom.css` hot-reload.
-7. **Live-Preview Settings Drawer**: Non-blocking right-side drawer with instant preview, hold-to-peek, and centered modal toggle.
+7. **Live-Preview Settings Drawer**: Non-blocking right-side drawer with instant preview, hold-to-peek, cross-tab search, and centered modal toggle.
+8. **Dedicated Typography & Fine-Grained Color Tab**: Standalone **Typography** tab consolidating chat body font/size/line-height, code font/size/wrap, sidebar font/size (including project headers), light-mode inline code presets, and 6 native color pickers + HEX/RGB/RGBA inputs (chat text, sidebar text, inline code text/bg, code block text/bg).
+9. **Refreshed Brand Identity**: New vector **Better Antigravity** logo (dark squircle + 4-color Antigravity wing + golden sparkle), true-color sidebar Antigravity wing icon with compact `HARNESS` badge, and unified `Better Antigravity` settings titles.
 
 ### ⚡ Antigravity UX Optimizations
 
@@ -154,8 +156,11 @@ Every new feature is 100% plugin-side with its own on/off toggle in the settings
 
 ### 1. Install
 
-- **Option A — Prebuilt Installer (Recommended)**: Download **`Better-Antigravity-macOS-universal.dmg`** (Apple Silicon + Intel) or **`better-antigravity-linux-portable.tar.gz`** from [**Releases**](https://github.com/285878535/better-antigravity/releases/latest).
-- **Option B — Install from Source (macOS / Windows / Linux)**:
+- **Option A — Prebuilt Installer (Recommended)**: Download from [**Releases**](https://github.com/285878535/better-antigravity/releases/latest):
+  - **Windows (`x64`)**: Run `obsidian-prism-installer.exe` (auto-patches your Antigravity shortcut with `--remote-debugging-port=0` and installs the background watcher).
+  - **macOS (`Universal`)**: Open `Obsidian-Prism-macOS-universal.dmg` (Apple Silicon + Intel) and launch via **`~/Applications/Better Antigravity.app`**.
+  - **Linux**: Extract `obsidian-prism-linux-portable.tar.gz` and run the included installer script.
+- **Option B — Install from Source (macOS / Windows / Linux, Node.js >= 22)**:
 ```bash
 git clone https://github.com/285878535/better-antigravity.git
 cd better-antigravity
