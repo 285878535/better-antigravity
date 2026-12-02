@@ -111,7 +111,7 @@
   }
 
   const OPTICS_BUF = { strength: 0, reach: 0.5, prism: 0, surge: 0, speed: 0, semantic: 'none', frameMs: 110 };
-  const DRAW_EXTRA_BUF = { reach: 0.5, prism: 0, surge: 0, speed: 0, semantic: 'none', ambientIntensity: 1, still: false, spectrum: undefined };
+  const DRAW_EXTRA_BUF = { reach: 0.5, prism: 0, surge: 0, speed: 0, semantic: 'none', ambientIntensity: 1, still: false, spectrum: undefined, conv: true };
 
   function fillOptics(out, strength, reach, prism, surge, speed, semantic, frameMs) {
     out.strength = strength; out.reach = reach; out.prism = prism; out.surge = surge;
@@ -119,7 +119,7 @@
     return out;
   }
 
-  const DA_V = [.86, .98, 1, .98, 1, .286, .318], DA_B = [.58, .7, .82, .86, .94, .232, .264], DA_S = [.28, .36, .52, .54, .66, .175, .205], DA_FL = [0, .64, 0, 0, .7, 0, .22];
+  const DA_V = [.82, .94, 1, .98, 1, .282, .314], DA_B = [.58, .7, .84, .92, .98, .238, .27], DA_S = [.38, .48, .62, .86, .92, .2, .23], DA_FL = [0, .64, 0, 0, .7, 0, .22];
   const gDa = (d, a) => (d ? (a === 'vivid' ? DA_V : a === 'balanced' ? DA_B : DA_S) : 0);
   const sm01 = (a, b, x) => { const t = clamp01((x - a) / (b - a), 0); return t * t * (3 - 2 * t); };
 
@@ -184,7 +184,7 @@
       const extra = DRAW_EXTRA_BUF;
       extra.reach = opt.reach; extra.prism = opt.prism; extra.surge = opt.surge; extra.speed = opt.speed;
       extra.semantic = opt.semantic || 'none'; extra.ambientIntensity = ambientIntensity;
-      extra.still = !!(still); extra.spectrum = spectrum !== undefined && spectrum !== null ? spectrum : undefined;
+      extra.still = !!(still); extra.spectrum = spectrum !== undefined && spectrum !== null ? spectrum : undefined; extra.conv = true;
       if (still && isF(glow.drawStaticSnapshot)) {
         extra.still = true;
         glow.drawStaticSnapshot(now, dark, opt.strength, extra);

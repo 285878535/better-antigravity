@@ -1500,25 +1500,26 @@ color = vec4(rgb * a, a);
     return 0;
   }
 
-  const HORIZON_PRISM_STOPS = [[61, 148, 255], [227, 79, 105], [245, 184, 54], [36, 201, 150], [92, 198, 252]];
+  const HORIZON_PRISM_STOPS = [[66, 133, 244], [150, 110, 224], [234, 78, 70], [251, 188, 4], [42, 190, 113], [92, 198, 252]];
   const HORIZON_NEON_STOPS = [[38, 191, 235], [59, 122, 245], [138, 94, 235], [201, 87, 184]];
   const HORIZON_WARM_STOPS = [[219, 105, 64], [242, 158, 64], [245, 194, 99], [181, 84, 61]];
   const HORIZON_DAYLIGHT_STOPS = [[37, 99, 235], [124, 58, 237], [234, 67, 53], [217, 119, 6], [2, 132, 199]];
-  const _QP = [0, 0, 0, 0], _QC = [0, 0, 0], _QBM = [.92, 1.14, 1.38], _QBB = [.0032, .0503, .0267], _QPS = [3.15, 3.45, 3.4, 3.15], _QPW = [1.44, .96, .92, 1.18];
-  function quadK2(t, st, sh, wm, br, o) {
-    const a = (t - M.floor(t)) * TAU;
-    let ws = 1e-5;
-    _QC[0] = _QC[1] = _QC[2] = 0;
-    for (let i = 0; i < 4; i++) ws += _QP[i] = M.pow(M.max(0, .5 + .5 * M.cos(a - i * 1.5707963)), sh[i] || sh) * (wm ? wm[i] : 1);
-    for (let i = 0; i < 4; i++) for (let k = 0; k < 3; k++) _QC[k] += M.pow(st[i][k] / 255, 2.2) * _QP[i] / ws;
-    if (br) { const k = smooth((_QP[2] * _QP[3] / (ws * ws) - .02) / .3) * .55; for (let j = 0; j < 3; j++) _QC[j] += (_QC[j] * _QBM[j] + _QBB[j] - _QC[j]) * k; }
-    for (let j = 0; j < 3; j++) o[j] = M.min(255, M.pow(M.max(0, _QC[j]), .454545) * 255);
+  function linLoop(t, st, br, o) {
+    const n = st.length;
+    let f = (t - M.floor(t)) * n;
+    const i = M.min(n - 1, M.floor(f)), a = st[i], b = st[(i + 1) % n];
+    f = smooth(f - i);
+    const k = br && i === 3 ? M.sin(f * M.PI) : 0;
+    for (let j = 0; j < 3; j++) {
+      const v = M.sqrt(M.max(0, a[j] * a[j] * (1 - f) + b[j] * b[j] * f));
+      o[j] = M.max(0, M.min(255, v + (j === 0 ? -15 : j === 1 ? 23 : 46) * k));
+    }
     return o;
   }
   function horizonPrismRgb(t, out, dark = true) {
-    if (dark === 2) return quadK2(t, HORIZON_NEON_STOPS, 2.8, 0, 0, out);
-    if (dark === 3) return quadK2(t, HORIZON_WARM_STOPS, 2.55, 0, 0, out);
-    if (dark !== false) return quadK2(t, HORIZON_PRISM_STOPS, _QPS, _QPW, 1, out);
+    if (dark === 2) return linLoop(t, HORIZON_NEON_STOPS, 0, out);
+    if (dark === 3) return linLoop(t, HORIZON_WARM_STOPS, 0, out);
+    if (dark !== false) return linLoop(t, HORIZON_PRISM_STOPS, 1, out);
     const st = HORIZON_DAYLIGHT_STOPS, n = st.length;
     let f = (t - M.floor(t)) * n;
     const i = M.min(n - 1, M.floor(f)), a = st[i], b = st[(i + 1) % n];
@@ -1549,8 +1550,8 @@ const float PI2=6.2831853,INV_FIELD_NORM=1.1304178;
 float hash(highp vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float ign(highp vec2 p){return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715))));}
 float noise(highp vec2 p){highp vec2 i=floor(p);vec2 f=fract(p),u=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1.,0.)),u.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),u.x),u.y);}
-float fbm(highp vec2 p){float v=0.,a=.5;for(int i=0;i<4;i++){v+=a*noise(p);p=p*2.02+17.1;a*=.5;}return v;}
-float fbm3(highp vec2 p){float v=0.0625,a=.5;for(int i=0;i<3;i++){v+=a*noise(p);p=p*2.02+17.1;a*=.5;}return v;}
+float fbm(highp vec2 p){float v=0.,a=.5;for(int i=0;i<4;i++){v+=a*noise(p);p=p*2.03+17.1;a*=.5;}return v;}
+float fbm3(highp vec2 p){float v=0.0625,a=.5;for(int i=0;i<3;i++){v+=a*noise(p);p=p*2.03+17.1;a*=.5;}return v;}
 float ss(float a,float b,float x){return smoothstep(a,b,x);}
 float cl(float x){return clamp(x,0.,1.);}
 vec3 cl3(vec3 x){return clamp(x,0.,1.);}
@@ -1561,26 +1562,23 @@ g.y+=10.*sin(g.x*.007+t*.42)+3.2*sin(g.x*.019-t*.28)-t*1.5;
 float dist=length(fract(g/cell)-.5),aa=clamp(fwidth(dist)*1.15,.035,.14),r=.08+.16*msk;
 return(1.-ss(r-aa,r+aa*.35,dist))*msk;
 }
-const vec3 DEEP_SPACE_BLUE=vec3(.059,.090,.227),ZENITH_BLUE=vec3(.192,.525,1.),SKY_BLUE=vec3(.361,.776,.988),HAZE_BLUE=vec3(.733,.886,1.),PRISM_COBALT=vec3(.24,.58,1.),PRISM_IRIS=vec3(.54,.37,.92),DAY_COBALT=vec3(.145,.388,.922),DAY_IRIS=vec3(.486,.227,.929),DAY_CORAL=vec3(.918,.263,.208),DAY_AMBER=vec3(.851,.467,.024),DAY_CERULEAN=vec3(.008,.518,.780),DAY_TERRACOTTA=vec3(.761,.349,.204),ICE_MIST=vec3(.839,.933,1.),WARM_DARK_B=vec3(.851,.467,.341),MONO_DARK_HI=vec3(.847,.878,.929);
+const vec3 DEEP_SPACE_BLUE=vec3(.059,.090,.227),ZENITH_BLUE=vec3(.192,.525,1.),SKY_BLUE=vec3(.361,.776,.988),HAZE_BLUE=vec3(.733,.886,1.),PRISM_COBALT=vec3(.259,.522,.957),PRISM_IRIS=vec3(.588,.431,.878),DAY_COBALT=vec3(.145,.388,.922),DAY_IRIS=vec3(.486,.227,.929),DAY_CORAL=vec3(.918,.263,.208),DAY_AMBER=vec3(.851,.467,.024),DAY_CERULEAN=vec3(.008,.518,.780),DAY_TERRACOTTA=vec3(.761,.349,.204),ICE_MIST=vec3(.839,.933,1.),WARM_DARK_B=vec3(.851,.467,.341),MONO_DARK_HI=vec3(.847,.878,.929);
 highp float sf(highp float t){return smoothstep(0.,1.,fract(t));}
 highp vec3 lmix(highp vec3 a,highp vec3 b,highp float f){return sqrt(max(mix(a*a,b*b,clamp(f,0.,1.)),vec3(0.)));}
-highp vec3 toL(highp vec3 c){return pow(max(c,vec3(0.)),vec3(2.2));}
-highp vec3 toS(highp vec3 c){return pow(max(c,vec3(0.)),vec3(.454545));}
-highp vec3 qk(highp float ph,vec3 c0,vec3 c1,vec3 c2,vec3 c3,vec4 sh,vec4 wm,float br){
-highp float a=ph*PI2;float ca=cos(a),sa=sin(a);
-vec4 w=pow(max(vec4(0.),.5+.5*vec4(ca,sa,-ca,-sa)),sh)*wm;
-float ws=max(w.x+w.y+w.z+w.w,1e-5);
-highp vec3 ln=(toL(c0)*w.x+toL(c1)*w.y+toL(c2)*w.z+toL(c3)*w.w)/ws;
-if(br>.5)ln=mix(ln,ln*vec3(.92,1.14,1.38)+vec3(.0032,.0503,.0267),ss(.02,.32,w.z*w.w/(ws*ws))*.55);
-return toS(ln);
+highp vec3 q4(highp float x,vec3 c0,vec3 c1,vec3 c2,vec3 c3){
+highp float t=fract(x)*4.,f=sf(t);
+return t<1.?lmix(c0,c1,f):t<2.?lmix(c1,c2,f):t<3.?lmix(c2,c3,f):lmix(c3,c0,f);
 }
 highp vec3 blueLoop(highp float x){
 highp float t=fract(x)*4.,f=sf(t);highp vec3 i=lmix(DEEP_SPACE_BLUE,ZENITH_BLUE,.84),c=lmix(SKY_BLUE,HAZE_BLUE,.35);
 return t<1.?lmix(ZENITH_BLUE,i,f):t<2.?lmix(i,SKY_BLUE,f):t<3.?lmix(SKY_BLUE,c,f):lmix(c,ZENITH_BLUE,f);
 }
-highp vec3 prismLoop(highp float x){return qk(x,PRISM_COBALT,vec3(.89,.31,.41),vec3(.96,.72,.21),vec3(.14,.79,.59),vec4(3.15,3.45,3.4,3.15),vec4(1.44,.96,.92,1.18),1.);}
-highp vec3 neonLoop(highp float x){return qk(x,vec3(.15,.75,.92),vec3(.23,.48,.96),PRISM_IRIS,vec3(.79,.34,.72),vec4(2.8),vec4(1.),0.);}
-highp vec3 warmLoop(highp float x){return qk(x,vec3(.86,.41,.25),vec3(.95,.62,.25),vec3(.96,.76,.39),vec3(.71,.33,.24),vec4(2.55),vec4(1.),0.);}
+highp vec3 prismLoop(highp float x){
+highp float t=fract(x)*6.,f=sf(t);highp vec3 cr=vec3(.918,.306,.275),am=vec3(.984,.737,.016),em=vec3(.165,.745,.445);
+return t<1.?lmix(PRISM_COBALT,PRISM_IRIS,f):t<2.?lmix(PRISM_IRIS,cr,f):t<3.?lmix(cr,am,f):t<4.?cl3(lmix(am,em,f)+vec3(-.06,.09,.18)*sin(f*3.14159)):t<5.?lmix(em,SKY_BLUE,f):lmix(SKY_BLUE,PRISM_COBALT,f);
+}
+highp vec3 neonLoop(highp float x){return q4(x,vec3(.15,.75,.92),vec3(.23,.48,.96),PRISM_IRIS,vec3(.79,.34,.72));}
+highp vec3 warmLoop(highp float x){return q4(x,vec3(.86,.41,.25),vec3(.95,.62,.25),vec3(.96,.76,.39),vec3(.71,.33,.24));}
 vec3 daylightInkLoop(float x){
 float t=fract(x)*5.,f=sf(t);
 return t<1.?mix(DAY_COBALT,DAY_IRIS,f):t<2.?mix(DAY_IRIS,DAY_CORAL,f):t<3.?mix(DAY_CORAL,DAY_AMBER,f):t<4.?mix(DAY_AMBER,DAY_CERULEAN,f):mix(DAY_CERULEAN,DAY_COBALT,f);
@@ -1596,63 +1594,70 @@ vec3 sm(vec3 a,float p){return uPre1.y>.001?mix(a,mix(uSemA,uSemB,.5+.5*sin(p*PI
 void main(){
 highp vec2 uv=gl_FragCoord.xy/max(uRes,vec2(1.));
 float reach=max(uReach,.01),stretch=uPre1.w,sU=max(uSurge,0.);
+bool dk=uDark>.5,cv=dk&&uPre1.x>4.,isP=uSpecModes.w>.5;
 highp float y=uv.y/reach,yCut=y-.25*stretch;
-if(yCut>1.78+.22*sU){outColor=vec4(0.);return;}
+if(yCut>(cv?1.78:1.6)+.22*sU){outColor=vec4(0.);return;}
 highp float t=uTime;
-bool dk=uDark>.5,isP=uSpecModes.w>.5;
-float fc=dk?ss(.06,.52,uPresence):1.,fW=dk?.71:1.,sN=dk?.8:1.,tN=t*sN;
-highp float topFeather=1.-ss((dk?1.08:1.15)+.14*sU,(dk?1.72:1.58)+.22*sU,yCut);
-if(dk)topFeather*=1.-ss(.66,.99,uv.y);
-highp float wA=sin(uv.x*5.2*fW-t*.68*fW),wB=sin(uv.x*8.6*fW+t*.46*fW+1.4),cu=dk?.68+.2*wA+.12*wB:.5+.32*wA+.18*wB;
-highp float xE=dk?mix(.46,1.,ss(0.,.15,uv.x)*(1.-ss(.85,1.,uv.x)))*(1.+.15*exp(-pow((abs(uv.x-.5)-.32)/.13,2.))):mix(.35,1.,ss(0.,.3,uv.x)*(1.-ss(.7,1.,uv.x)));
-highp float jW=(wA*.65+wB*.35)*.24*fW,hMin=max(y+stretch*fW*(.36*(-.2975*sN+jW)-.048125),0.);
-highp float glowUpper=(dk?(.66*exp(-hMin*hMin*2.35)+.34*exp(-hMin*1.98))*(.82+.32*cu)+exp(-uv.y*4.2)*.22*(1.-ss(.65,1.35,y)):exp(-hMin*hMin*4.)*(.76+.42*cu))*xE;
+float fc=cv?ss(.06,.52,uPresence):1.;
+highp float topFeather=1.-ss((cv?1.08:1.15)+.14*sU,(cv?1.72:1.58)+.22*sU,yCut);
+if(cv)topFeather*=1.-ss(.68,.99,uv.y);
+highp float wA=sin(uv.x*5.2-t*.68),wB=sin(uv.x*8.6+t*.46+1.4),cu=.5+.32*wA+.18*wB;
+highp float xE=cv?mix(.56,1.,ss(0.,.16,uv.x)*(1.-ss(.84,1.,uv.x)))*(1.+.16*exp(-pow((abs(uv.x-.5)-.33)/.14,2.))):mix(.35,1.,ss(0.,.3,uv.x)*(1.-ss(.7,1.,uv.x)));
+highp float jW=(wA*.65+wB*.35)*.24,hMin=max(y+stretch*(.36*(-.2975+jW)-.048125),0.);
+highp float glowUpper=(cv?(.76*exp(-hMin*hMin*2.75)+.24*exp(-hMin*2.15))*(.78+.4*cu)+exp(-uv.y*4.5)*.18*(1.-ss(.6,1.3,y)):exp(-hMin*hMin*4.)*(.76+.42*cu))*xE;
 if(glowUpper * topFeather < 0.0008&&abs(uSurge)<.0001){outColor=vec4(0.);return;}
 highp vec2 px=gl_FragCoord.xy/max(uDpr,.5),res=uRes/max(uDpr,.5),p=(px-res*.5)/max(res.y,1.);
-highp vec2 q=p+.09*sN*(vec2(fbm3(p * 2.0*(dk?.925:1.)+vec2(tN*.16,0.)),fbm3(p * 2.0*(dk?.925:1.)+vec2(3.1,-tN*.13)))-.5);
-highp float jut=(fbm3(vec2(px.x/(dk?250.:220.)+tN*.18,tN*.11))-.5)*.68*sN+jW;
-highp float h=max(y+stretch*fW*(.36*jut+.11*(fbm3(vec2(px.x/(dk?105.:90.)-tN*.21,tN*.14+3.))-.5)),0.);
-highp float glow=dk?((.66*exp(-h*h*mix(2.35,2.85,fc))+.34*exp(-h*mix(2.1,1.98,fc)))*(.82+.32*cu)+exp(-uv.y*4.2)*.22*(.14+.86*fc)*(1.-ss(.65,1.35,y))*ss(.02,.25,uPre1.z+uPresence*.35))*xE:exp(-h*h*4.)*(.76+.42*cu)*xE;
+highp vec2 q=p+.09*vec2(fbm3(p * 2.0+vec2(t*.16,0.)),fbm3(p * 2.0+vec2(3.1,-t*.13)))-.045;
+highp float jut=(fbm3(vec2(px.x/220.+t*.18,t*.11))-.5)*.68+jW;
+highp float h=max(y+stretch*(.36*jut+.11*(fbm3(vec2(px.x/90.-t*.21,t*.14+3.))-.5)),0.);
+highp float glow=cv?((.76*exp(-h*h*mix(2.75,3.45,fc))+.24*exp(-h*mix(2.25,2.15,fc)))*(.78+.4*cu)+exp(-uv.y*4.5)*.18*(.15+.85*fc)*(1.-ss(.6,1.3,y))*ss(.02,.25,uPre1.z+uPresence*.35))*xE:exp(-h*h*4.)*(.76+.42*cu)*xE;
 if(glow * topFeather < 0.0008&&abs(uSurge)<.0001){outColor=vec4(0.);return;}
-highp float xQ=uv.x+.046*sin(uv.x*PI2),basePhase=dk?xQ*.85+t*.1+.16*fbm3(q*1.4):px.x/max(res.x,1.)*.9+t*.15+.22*fbm3(q*1.5);
-float sW=uPre1.y,eP=uPre1.z,pP=0.,dPM=0.,dB=0.,sA=0.,sDy=0.,cW=0.,cPh=0.,wM=0.;
-highp vec3 base=sm(evalBaseDark(basePhase),basePhase);highp vec3 colL=toL(base);
-highp float n=fbm(q*(dk?2.6:3.)+tN*.16),fd=(1.-exp(-1.8*glow*(dk?.82+.36*n:.75+.45*n)))*INV_FIELD_NORM;
-if(!dk||eP>.0001||abs(uSurge)>.0001)pP=dk?xQ*(isP?1.5:1.62)-t*.14+(isP?.2:0.)+.19*fbm3(q*1.85+vec2(0.,t*.09))+.1*y:uv.x*1.18-t*.18+.28*fbm3(q*2.1+vec2(0.,t*.12))+.14*y;
+highp float xQ=uv.x+.055*sin(uv.x*PI2),basePhase=cv?xQ*.85+t*.11+.18*fbm3(q*1.45):px.x/max(res.x,1.)*.9+t*.15+.22*fbm3(q*1.5);
+float sW=uPre1.y,eP=uPre1.z,pP=0.,dPM=0.,dB=0.,sA=0.,sDy=0.,cW=0.,cPh=0.;
+highp vec3 base=sm(evalBaseDark(basePhase),basePhase);
+highp float n=fbm(q*3.+t*.16),fd=(1.-exp(-1.8*glow*(.75+.45*n)))*INV_FIELD_NORM;
+if(!dk||eP>.0001||abs(uSurge)>.0001)pP=cv?xQ*(isP?.78:1.05)-t*.11+(isP?.06:0.)+.31*fbm3(q*1.75+vec2(t*.06,-t*.1))+.24*y+.1*jut:uv.x*1.18-t*.18+.28*fbm3(q*2.1+vec2(0.,t*.12))+.14*y;
 vec3 dPT=vec3(0.);
 if(eP>.0001||abs(uSurge)>.0001){
 vec3 pC=sm(evalPrismDark(pP),pP);
 if(eP>.0001){
-if(dk){
-highp vec3 pL=toL(pC);float pu=.28+.72*ss(.18,.96,uPresence*.62+eP*.38),pm=ss(0.,1.,eP),bL=lu(colL);
-vec3 tP=mix(vec3(lu(pL))*(uSpecModes.y>2.5?vec3(1.12,.96,.78):vec3(.85,.97,1.15)),pL,pu);
-wM=cl((pL.r-max(pL.b,isP?pL.g*.82:0.))*1.8);
-colL=mix(mix(colL,bL*vec3(1.16,.92,.62),wM*ss(.04,.52,pm)),tP,pm);
+float ca=.62+.38*ss(-.24,.26,jut);
+if(cv){
+highp vec3 pL=pC*pC,cL=base*base;
+float pm=ss(0.,1.,eP),bL=lu(cL),wM=cl((pL.r-max(pL.b,isP?pL.g*.82:0.))*1.65);
+cL=mix(mix(cL,bL*vec3(1.14,.94,.66),wM*ss(.04,.52,pm)),pL,pm);
+base=sqrt(max(cL,vec3(0.)));
+}else if(dk){
+float wing=ss(.04,.34,fd)*(1.-.18*ss(.76,.99,fd));
+base=mix(base,pC,cl(eP*1.45))*(.86+.28*wing*ca);
 }
-dPT=pC;dPM=clamp(eP*1.25*(.45+.55*(.62+.38*ss(-.24,.26,jut))),0.,.78);
+dPT=pC;dPM=clamp(eP*1.25*(.45+.55*ca),0.,.78);
 }
 if(uSurge>.0001){
 float sp=cl(uSurge),xR=(uv.x-.5)*2.,dy=y-(uPre0.y-.15*xR*xR+.06*jut),arc=(dy>=0.?exp(-dy*dy*24.):exp(-dy*dy*5.2))*uPre0.x*ss(0.,.22,uv.x)*(1.-ss(.78,1.,uv.x));
 sA=arc;sDy=dy-sp*.35;vec3 sC=mix(sm(uSurgeLead,pP+.2),sm(evalPrismDark(pP+sDy*1.3),pP+sDy*1.3),.62);
-fd=cl(fd+arc*(dk?.36:.52));if(dk)colL=mix(colL,toL(sC)*1.18,clamp(arc*.62,0.,.72));
+fd=cl(fd+arc*(cv?.4:.52));if(dk)base=cv?lmix(base,min(sC*1.12,1.),clamp(arc*.68,0.,.78)):mix(base,sC,clamp(arc*.78,0.,.85));
 dB+=arc*.58;dPT=mix(dPT,sC,cl(arc*.85));dPM=max(dPM,clamp(arc*.82,0.,.85));
 }else if(uSurge<-.0001){
 float cp=cl(-uSurge),rx=abs(uv.x-.5),dr=(rx-uPre0.y)/.135,ds=y-uPre0.z,ch=(exp(-dr*dr)+.32*(1.-cp)*exp(-rx*rx*18.))*exp(-ds*ds*13.5)*(1.-ss(1.05,1.35,y))*uPre0.x;
 cW=ch;cPh=uv.x*1.5+rx*2.-cp*.35;vec3 cL=sm(uChimeLead,cPh),cC=mix(mix(cL,evalPrismDark(cPh),.22),cL,sW);
-fd=cl(fd+ch*.46);if(dk)colL=mix(colL,toL(cC)*1.12,clamp(ch*.78,0.,.85));
+fd=cl(fd+ch*.46);if(dk)base=cv?lmix(base,min(cC*1.08,1.),clamp(ch*.78,0.,.86)):mix(base,cC,clamp(ch*.82,0.,.88));
 dB+=ch*.42;dPT=mix(dPT,cC,cl(ch*.8));dPM=max(dPM,clamp(ch*.75,0.,.82));
 }
 }
 float hot=.75*ss(.65,1.,fd);fd*=topFeather;dB*=topFeather;
-float dotMsk=cl(ss(.3,.55,fd)*(1.-ss(.7,.98,fd))*(dk?.52*fc:.8)*ss(.1,.3,-jut)+dB);
-float dA=dotMsk > 0.001 ? halftone(px,res,uv.y,t,7.,dotMsk):0.,gr=hash(px+fract(t*(dk?5.:7.))*91.)-.5,a,da;
+float dotMsk=cl(ss(cv?.22:.3,cv?.48:.55,fd)*(1.-ss(cv?.74:.7,.98,fd))*(cv?.76*(.5+.5*fc):.8)*ss(cv?.04:.12,cv?.28:.32,-jut)+dB);
+float dA=dotMsk > 0.001 ? halftone(px,res,uv.y,t,7.,dotMsk):0.,gr=hash(px+fract(t*7.)*91.)-.5,a,da;
 vec3 c,dc;
-if(dk){
-colL*=mix(vec3(1.),mix(vec3(.68,.9,1.08),vec3(1.04,.78,.48),wM),(1.-ss(.06,.54,fd))*(1.-sW)*.46);
-colL*=1.38*(.94+.26*ss(-.22,.26,jut)*ss(.06,.38,fd)*(1.-.14*ss(.76,.99,fd))*(.4+.6*fc))*(1.+.28*ss(.56,1.,fd)*(.5+.5*fc))*mix(.9,1.18,cl(uIntensity));
-colL/=(1.+.3*colL);c=cl3(toS(colL)+gr*.014);dc=cl3(toS(colL*1.34+vec3(.024)));
-if(dPM>.0001)dc=mix(dc,min(dPT*1.12+.05,1.),dPM*.5);
-a=clamp(fd*.66*mix(.76,1.16,cl(uIntensity))*uPresence,0.,.88);da=clamp(dA*sqrt(a)*.32,0.,.3);
+if(cv){
+highp vec3 fl=base*base*(1.12+.24*ss(-.22,.26,jut)*ss(.06,.38,fd)*(1.-.14*ss(.76,.99,fd))*(.45+.55*fc))*(1.+.24*hot*(.5+.5*fc))*mix(.92,1.18,cl(uIntensity));
+fl/=(1.+.22*fl);c=cl3(sqrt(max(fl,vec3(0.)))+gr*.016);dc=cl3(sqrt(max(fl*1.65+vec3(.04),vec3(0.))));
+if(dPM>.0001)dc=mix(dc,min(dPT*1.24+.1,1.),dPM*.75);
+a=clamp(fd*.68*mix(.76,1.18,cl(uIntensity))*uPresence,0.,.88);da=clamp(dA*sqrt(a)*.68,0.,.58);
+}else if(dk){
+vec3 fill=base*(1.+.28*hot)*mix(.92,1.24,uIntensity);c=fill+gr*.024;dc=min(fill*1.6,1.);
+if(dPM>.0001)dc=mix(dc,min(dPT*1.22+.08,1.),dPM);
+a=clamp(fd*.56*mix(.68,1.24,cl(uIntensity))*uPresence,0.,1.);da=clamp(dA*sqrt(a)*.78,0.,1.);
 }else{
 float wP=uv.x*3.1+t*.48+1.3*n,dW=clamp((.48+.46*eP)*(.58+.42*(.48+.52*ss(-.24,.26,jut))),0.,.94),ePr=uPre0.w;
 vec3 pI=sm(evalInkLight(pP,wP),pP),wB=sm(isP?mix(DAY_COBALT,DAY_CERULEAN,.5+.5*sin(wP)):evalInkLight(basePhase,wP),basePhase),iR=mix(wB,pI,dW);
@@ -1716,7 +1721,9 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
   const _HHA = { 0: [.19956, .36224, .92312], 1: [.635, .247, .141], 5: [.267, .318, .4] };
   const _HG3 = 'baseA,baseB,prismA,prismB,lightA,lightB,surgeLead,chimeLead,hotAnchor,semA,semB'.split(',');
   const _uCap = (k) => 'u' + k[0].toUpperCase() + k.slice(1);
-  function computeHorizonUniforms(dark, presence, prism, surge, speed, spectrumCode, semanticCode) {
+  let _convMode = false;
+  function computeHorizonUniforms(dark, presence, prism, surge, speed, spectrumCode, semanticCode, convMode) {
+    const isConv = convMode !== undefined ? Boolean(convMode) : _convMode;
     const sp = surge > 1e-4 ? M.min(1, M.max(0, surge)) : 0, cp = surge < -1e-4 ? M.min(1, M.max(0, -surge)) : 0;
     const p1m = sp > 0 ? M.pow(1 - sp, 1.45) : cp > 0 ? M.pow(1 - cp, 1.35) : 1;
     const sc = M.max(0, M.min(6, M.round(Number(spectrumCode) || 0))), semId = M.floor((Number(semanticCode) || 0) + .001);
@@ -1724,7 +1731,7 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
     const semPair = (dark ? _H_SEM_D : _H_SEM_L)[semId < 1.5 ? 1 : semId < 2.5 ? 2 : 3];
     return {
       pre0: [sp > 0 ? M.sin(sp * M.PI) * (1 - .32 * sp) : cp > 0 ? M.sin(cp * M.PI) * (1 - .28 * cp) : 0, sp > 0 ? 1.15 * (1 - p1m) : cp > 0 ? .04 + .43 * (1 - p1m) : 0, cp > 0 ? .7 * p1m + .04 : 0, M.pow(M.max(0, M.min(1, presence)), .68)],
-      pre1: [semId, semId > .5 ? M.max(0, M.min(1, 1 - (semanticCode - semId) / .98)) : 0, sc === 5 ? prism * .28 : prism, .6 * (1 + .08 * (speed - 1))],
+      pre1: [semId + (isConv ? 8 : 0), semId > .5 ? M.max(0, M.min(1, 1 - (semanticCode - semId) / .98)) : 0, sc === 5 ? prism * .28 : prism, .6 * (1 + .08 * (speed - 1))],
       modes: [bd[0], pd[0], ld[0], sc === 0 ? 1 : 0],
       baseA: bd[1], baseB: bd[2], prismA: pd[1], prismB: pd[2], lightA: ld[1], lightB: ld[2],
       surgeLead: _HSL[sc] || _HSL[0], chimeLead: _HCL[sc] || _HCL[0], hotAnchor: _HHA[sc] || _HHA[0],
@@ -1799,8 +1806,7 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
         const effPrism = spectrumCode === 5 ? prism * 0.28 : prism, hasPrism = effPrism > 0.0001, hasSurge = abs(surge) > 0.0001, customMode = spectrumCode > 0 || semanticCode > 0;
         const dprS = max(0.5, dpr), cssW = w / dprS, cssH = h / dprS, step = max(1, round(dpr));
         const effPresL = dark ? presence : pow(cl01(presence), 0.68), washGainL = dark ? 1 : (1.02 + 0.6 * cl01(intensity)), darkBreathMod = dark ? (0.68 + 0.56 * cl01(intensity)) : 1;
-        const foc = dark ? smooth((presence - .06) / .46) : 1, pu = cl01(.28 + .72 * smooth((presence * .62 + effPrism * .38 - .18) / .78)), isP = spectrumCode === 0;
-        const fW = dark ? .71 : 1, sN = dark ? .8 : 1, tN = timeSec * sN, nT = spectrumCode === 1 ? [1.12, .96, .78] : [.85, .97, 1.15], wT = [1.16, .92, .62];
+        const cv = dark && _convMode, foc = cv ? smooth((presence - .06) / .46) : 1, isP = spectrumCode === 0, wT = [1.14, .94, .66];
         const sp0 = surge > 0.0001 ? min(1, surge) : 0, cp0 = surge < -0.0001 ? min(1, -surge) : 0;
         const sEnv = sp0 ? sin(sp0 * M.PI) * (1 - 0.32 * sp0) : 0, fY0 = sp0 ? 1.15 * (1 - pow(1 - sp0, 1.45)) : 0;
         const cEnv = cp0 ? sin(cp0 * M.PI) * (1 - 0.28 * cp0) : 0, p1c = cp0 ? pow(1 - cp0, 1.35) : 1, rR0 = 0.04 + 0.43 * (1 - p1c), sY0 = 0.7 * p1c + 0.04;
@@ -1810,19 +1816,18 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
           const persp = 1 / (0.55 + uvY), gyBase = cssH * log(0.55 + uvY);
           for (let px = 0; px < w; px += step) {
             const uvX = px / w, cssX = px / dprS;
-            const waveA = sin(uvX * 5.2 * fW - timeSec * .68 * fW), waveB = sin(uvX * 8.6 * fW + timeSec * .46 * fW + 1.4);
-            const curtain = dark ? .68 + .2 * waveA + .12 * waveB : .5 + .32 * waveA + .18 * waveB;
-            const jut = (valueNoise(cssX / (dark ? 250 : 220) + tN * .18, tN * .11) - .5) * .68 * sN + (waveA * .65 + waveB * .35) * .24 * fW;
-            const hJut = max(0, yNorm + .25 * fW * stretchScale * jut), eX = smooth(uvX / (dark ? .15 : .3)) * (1 - smooth((uvX - (dark ? .85 : .7)) / (dark ? .15 : .3)));
-            const edgeFade = dark ? (.46 + .54 * eX) * (1 + .15 * exp(-pow((abs(uvX - .5) - .32) / .13, 2))) : .35 + .65 * eX;
-            const gVal = dark ? (.68 * exp(-hJut * hJut * (2.35 + .5 * foc)) + .32 * exp(-hJut * 2.05)) * (.82 + .32 * curtain) * edgeFade : exp(-hJut * hJut * 4) * (.76 + .42 * curtain) * edgeFade;
+            const waveA = sin(uvX * 5.2 - timeSec * .68), waveB = sin(uvX * 8.6 + timeSec * .46 + 1.4), curtain = .5 + .32 * waveA + .18 * waveB;
+            const jut = (valueNoise(cssX / 220 + timeSec * .18, timeSec * .11) - .5) * .68 + (waveA * .65 + waveB * .35) * .24;
+            const hJut = max(0, yNorm + .25 * stretchScale * jut), eX = smooth(uvX / (cv ? .16 : .3)) * (1 - smooth((uvX - (cv ? .84 : .7)) / (cv ? .16 : .3)));
+            const edgeFade = cv ? (.56 + .44 * eX) * (1 + .16 * exp(-pow((abs(uvX - .5) - .33) / .14, 2))) : .35 + .65 * eX;
+            const gVal = cv ? (.76 * exp(-hJut * hJut * (2.75 + .7 * foc)) + .24 * exp(-hJut * 2.2)) * (.78 + .4 * curtain) * edgeFade : exp(-hJut * hJut * 4) * (.76 + .42 * curtain) * edgeFade;
             let field = dark ? min(1, gVal * 1.12 * darkBreathMod * presence) : min(1, gVal * 1.12);
             if (!hasSurge && (dark ? field < 0.008 : field * effPresL < 0.008)) continue;
-            const mixSky = .5 + .5 * sin(uvX * 3.2 + timeSec * .48), xEq = uvX + .046 * sin(uvX * TAU);
-            const pPhase = dark ? xEq * (isP ? 1.5 : 1.62) - timeSec * .14 + (isP ? .2 : 0) + .19 * valueNoise(uvX * 2.8 + 1.7, yNorm * 1.4 - timeSec * .09) + .1 * yNorm : uvX * 1.18 - timeSec * .18 + .28 * valueNoise(uvX * 3.1 + 1.7, yNorm * 1.6 - timeSec * .12) + .14 * yNorm;
+            const mixSky = .5 + .5 * sin(uvX * 3.2 + timeSec * .48), xEq = uvX + .055 * sin(uvX * TAU);
+            const pPhase = cv ? xEq * (isP ? .78 : 1.05) - timeSec * .11 + (isP ? .06 : 0) + .31 * valueNoise(uvX * 2.5 + 1.7 + timeSec * .06, yNorm * 1.4 - timeSec * .1) + .24 * yNorm + .1 * jut : uvX * 1.18 - timeSec * .18 + .28 * valueNoise(uvX * 3.1 + 1.7, yNorm * 1.6 - timeSec * .12) + .14 * yNorm;
             let baseR, baseG, baseB, dotR = 0, dotG = 0, dotB = 0;
             if (dark) {
-              if (customMode) { sTone(true, xEq * .85 + timeSec * .1, toneRgb); baseR = toneRgb[0]; baseG = toneRgb[1]; baseB = toneRgb[2]; }
+              if (customMode) { sTone(true, (cv ? xEq * .85 : uvX * .8) + timeSec * .12, toneRgb); baseR = toneRgb[0]; baseG = toneRgb[1]; baseB = toneRgb[2]; }
               else { baseR = 49 + 43 * mixSky; baseG = 134 + 64 * mixSky; baseB = 255 - 3 * mixSky; }
             } else {
               if (customMode) { sTone(false, pPhase, prismRgb); sTone(false, uvX * 0.5 + timeSec * 0.08, toneRgb); }
@@ -1837,11 +1842,16 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
             let dotBoost = 0;
             if (hasPrism || hasSurge) {
               if (dark && hasPrism) {
-                sTone(true, pPhase, prismRgb);
-                const pL = prismRgb[0] * .2126 + prismRgb[1] * .7152 + prismRgb[2] * .0722, bL = baseR * .2126 + baseG * .7152 + baseB * .0722, pm = smooth(effPrism);
-                const wC = cl01((prismRgb[0] - max(prismRgb[2], isP ? prismRgb[1] * .82 : 0)) / 155) * smooth((pm - .04) / .48);
-                const mC = (b, pr, k) => (b + (bL * wT[k] - b) * wC) * (1 - pm) + (pL * nT[k] * (1 - pu) + pr * pu) * pm;
-                baseR = mC(baseR, prismRgb[0], 0); baseG = mC(baseG, prismRgb[1], 1); baseB = mC(baseB, prismRgb[2], 2);
+                sTone(true, cv ? pPhase : pPhase + .18, prismRgb);
+                if (cv) {
+                  const bL = baseR * .2126 + baseG * .7152 + baseB * .0722, pm = smooth(effPrism);
+                  const wC = cl01((prismRgb[0] - max(prismRgb[2], isP ? prismRgb[1] * .82 : 0)) / 155) * smooth((pm - .04) / .48);
+                  const mC = (b, pr, k) => (b + (bL * wT[k] - b) * wC) * (1 - pm) + pr * pm;
+                  baseR = mC(baseR, prismRgb[0], 0); baseG = mC(baseG, prismRgb[1], 1); baseB = mC(baseB, prismRgb[2], 2);
+                } else {
+                  const wP = min(.92, (.35 + .65 * effPrism) * smooth((field - .04) / .32) * (1 - .18 * smooth((field - .72) / .27)) * (.62 + .38 * smooth((jut + .24) / .5)));
+                  baseR += (prismRgb[0] - baseR) * wP; baseG += (prismRgb[1] - baseG) * wP; baseB += (prismRgb[2] - baseB) * wP;
+                }
               }
               if (sp0) {
                 const xRel = (uvX - 0.5) * 2, xSpan = smooth(uvX / 0.22) * (1 - smooth((uvX - 0.78) / 0.22)), dy = yNorm - (fY0 - 0.15 * xRel * xRel + 0.06 * jut);
@@ -1928,7 +1938,7 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
     let aSpec = bSpec || 'default', aSem = bSem, aAmb = bAmb;
     let hasCust = Boolean(extRen) || opts.reach !== undefined || opts.prism !== undefined || opts.surge !== undefined || opts.speed !== undefined;
     let startMs = null, lastClk = null, lastRaw = null, flowSec = 0, lastDraw = -Infinity;
-    let lDark = null, lStr = -1, lReach = -1, lPrism = -1, lSurge = -9, lSpeed = -1;
+    let lDark = null, lStr = -1, lReach = -1, lPrism = -1, lSurge = -9, lSpeed = -1, lConv = null;
     let lSpec = -1, lSem = -1, semMix = 0, holdSem = 0, clrZ = false, stale = true, slp = false;
     const onCL = (e) => { e?.preventDefault?.(); try { opts?.onContextLost?.(e); } catch {} };
     const onCR = () => { try { ren?.build?.(); } catch {} stale = true; };
@@ -1977,7 +1987,7 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
         still = fStatic || Boolean(arg1.still || arg1.staticSnapshot);
         dark = arg1.dark !== false; rawS = arg1.strength ?? arg1.prismStrength ?? 1;
         const nest = sArg && typeof sArg === 'object' ? sArg : (arg1.extra && typeof arg1.extra === 'object' ? arg1.extra : null);
-        if (nest || arg1.reach !== undefined || arg1.prism !== undefined || arg1.surge !== undefined || arg1.speed !== undefined || arg1.spectrum !== undefined || arg1.accent !== undefined || arg1.semantic !== undefined || arg1.ambientIntensity !== undefined || arg1.continuous !== undefined) {
+        if (nest || arg1.reach !== undefined || arg1.prism !== undefined || arg1.surge !== undefined || arg1.speed !== undefined || arg1.spectrum !== undefined || arg1.accent !== undefined || arg1.semantic !== undefined || arg1.ambientIntensity !== undefined || arg1.continuous !== undefined || arg1.conv !== undefined) {
           ex = nest ? { ...arg1, ...nest } : arg1;
         }
       } else {
@@ -2006,7 +2016,8 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
       const ext = Boolean(ex) || hasCust, realSec = still ? 0 : M.max(0, (nowMs - startMs) / 1000);
       const ramp = still || fStatic || ext ? 1 : -(M.cos(M.PI * M.min(1, M.max(0, realSec / 1.4))) - 1) * 0.5;
       const baseP = M.max(0.22, ramp);
-      const dirty = fStatic || dark !== lDark || specC !== lSpec || semC !== lSem || M.abs((semC > 0 ? 1 : 0) - semMix) > 0.005 || M.abs(str - lStr) >= 0.005 || M.abs(reach - lReach) >= 0.002 || M.abs(prism - lPrism) >= 0.002 || M.abs(surge - lSurge) >= 0.001 || M.abs(speed - lSpeed) >= 0.005;
+      const isConv = ex?.conv !== undefined ? Boolean(ex.conv) : (opts.conv !== undefined ? Boolean(opts.conv) : /\bag-cs-conv-glow\b/.test(String(canvas.className || '')));
+      const dirty = fStatic || dark !== lDark || isConv !== lConv || specC !== lSpec || semC !== lSem || M.abs((semC > 0 ? 1 : 0) - semMix) > 0.005 || M.abs(str - lStr) >= 0.005 || M.abs(reach - lReach) >= 0.002 || M.abs(prism - lPrism) >= 0.002 || M.abs(surge - lSurge) >= 0.001 || M.abs(speed - lSpeed) >= 0.005;
       const gap = ren.mode === 'webgl2' || extRen ? 0 : ext ? 14 : baseP < 1 ? 33 : 42;
       if (!extRen && !stale && !dirty && (still || (gap > 0 && M.abs(nowMs - lastDraw) < gap))) { if (fStatic) slp = true; return false; }
       let dt = 0;
@@ -2024,9 +2035,11 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
       const breath = fStatic ? 0.64 : still ? 0.58 : 0.46 + 0.24 * M.sin(flowSec * 1.15) + 0.06 * M.sin(flowSec * 2.05 + 0.9);
       const inten = !ext && str >= 0.999 ? breath * (0.2 + 0.8 * str) : breath * (0.55 + 0.45 * str);
       const pres = baseP * (str <= 0 ? 0 : str >= 0.999 ? 1 : M.pow(str, 0.78));
-      ren.draw(canvas.width || 0, canvas.height || 0, dpr, 12 + flowSec, dark, inten, pres, reach, prism, surge, speed, specC, effSem, { still: Boolean(still), continuous: Boolean(ex?.continuous) });
+      const pCv = _convMode; _convMode = isConv;
+      try { ren.draw(canvas.width || 0, canvas.height || 0, dpr, 12 + flowSec, dark, inten, pres, reach, prism, surge, speed, specC, effSem, { still: Boolean(still), continuous: Boolean(ex?.continuous) }); }
+      finally { _convMode = pCv; }
       clrZ = stale = false;
-      lastDraw = nowMs; lDark = dark; lStr = str; lReach = reach; lPrism = prism; lSurge = surge; lSpeed = speed; lSpec = specC; lSem = semC;
+      lastDraw = nowMs; lDark = dark; lConv = isConv; lStr = str; lReach = reach; lPrism = prism; lSurge = surge; lSpeed = speed; lSpec = specC; lSem = semC;
       return true;
     }
     return {

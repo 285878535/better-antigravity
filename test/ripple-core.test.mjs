@@ -460,7 +460,7 @@ test('mountBrandHorizonGlow 2D supports conversation 4-state optics (idle / star
   }
 
   assert.deepEqual(rippleCore.DEFAULT_HORIZON_AURA, { reach: 0.47, prism: 0, surge: 0, speed: 1 });
-  assert.equal(rippleCore.HORIZON_PRISM_STOPS.length, 5);
+  assert.equal(rippleCore.HORIZON_PRISM_STOPS.length, 6);
   const c0 = rippleCore.horizonPrismRgb(0, [0, 0, 0]);
   const c1 = rippleCore.horizonPrismRgb(1, [0, 0, 0]);
   assert.deepEqual(c0, c1, 'horizonPrismRgb loop must close seamlessly at t=0 and t=1');
@@ -2526,13 +2526,14 @@ test('conv-aura darkAura tiers (subtle / balanced / vivid) scale dark chat optic
   assert.equal(lSubtle.prism, lVivid.prism, 'light mode prism must be unaffected by darkAura');
 });
 
-test('HORIZON_FRAGMENT_SHADER uses 4-pole linear kernels for prism/neon/warm, eliminates mud-green mixing, and supports dual-wing expansion', () => {
+test('HORIZON_FRAGMENT_SHADER decouples home vs conv via uPre1.x, uses 6-color Google x Gemini linear prismLoop + neonLoop/warmLoop, and supports dual-wing expansion', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'ripple-core.js'), 'utf8');
   const frag = rippleCore.HORIZON_FRAGMENT_SHADER;
   assert.equal(src.includes('mix(PRISM_AMBER, SKY_BLUE'), false, 'prismLoop must never mix amber directly into sky blue');
-  assert.ok(frag.includes('vec3 neonLoop(') && frag.includes('vec3 warmLoop(') && frag.includes('highp vec3 qk('), 'shader must define linear 4-pole kernels for prismLoop, neonLoop, and warmLoop');
-  assert.ok(frag.includes('wM=cl((pL.r-max(pL.b,isP?pL.g*.82:0.))*1.8)'), 'shader must isolate warm lobes cleanly without muddying emerald bridge');
-  assert.ok(frag.includes('xQ=uv.x+.046*sin(uv.x*PI2)'), 'shader must apply dual-wing non-linear phase expansion around centered composer');
+  assert.ok(frag.includes('vec3 neonLoop(') && frag.includes('vec3 warmLoop(') && frag.includes('highp vec3 q4('), 'shader must define linear-light prismLoop, neonLoop, and warmLoop');
+  assert.ok(frag.includes('cv=dk&&uPre1.x>4.'), 'shader must decouple home vs conv via uPre1.x without adding new uniforms');
+  assert.ok(frag.includes('wM=cl((pL.r-max(pL.b,isP?pL.g*.82:0.))*1.65)'), 'shader must isolate warm lobes cleanly without muddying emerald bridge');
+  assert.ok(frag.includes('xQ=uv.x+.055*sin(uv.x*PI2)'), 'shader must apply dual-wing non-linear phase expansion around centered composer');
   assert.equal(rippleCore.resolveHorizonSpectrumCode(6), 6);
   assert.equal(rippleCore.resolveHorizonSpectrumCode('neon'), 6);
 });
@@ -2665,7 +2666,7 @@ test('PR #167 A-only shader anti-banding: HORIZON_FRAGMENT_SHADER uses linear-li
   ]) {
     assert.ok(frag.includes(fnSig), `must upgrade ${fnSig} to highp`);
   }
-  assert.ok(frag.includes('lmix(ZENITH_BLUE,i,f)') && frag.includes('highp vec3 toL(') && frag.includes('highp vec3 qk('), 'palette loops must interpolate in linear light via lmix() / toL() quad kernel');
+  assert.ok(frag.includes('lmix(ZENITH_BLUE,i,f)') && frag.includes('lmix(PRISM_COBALT,PRISM_IRIS,f)') && frag.includes('highp vec3 q4('), 'palette loops must interpolate in linear light via lmix()');
 
   // 2) highp gradient chain & preserved PR #103 early-out / halftone guards
   assert.ok(frag.includes('highp float y=uv.y/reach,yCut=y-.25*stretch;'), 'vertical gradient coords must use highp');
@@ -2736,24 +2737,28 @@ test('PR #167 A-only shader anti-banding: HORIZON_FRAGMENT_SHADER uses linear-li
   glow.dispose();
 });
 
-test('Module 1 Optical Darkroom Dichroic Glass: 4-pole linear kernels (prism/neon/warm), Amber->Emerald anti-mud bridge, and Worker uniform compatibility', () => {
+test('Module 1 v8: Home 95d2562 decoupling via uPre1.x, 6-color Google x Gemini linear prismLoop, Amber->Emerald anti-mud bridge, and Worker uniform compatibility', () => {
   const out = [0, 0, 0];
-  // Prism 4 poles: Cobalt (0.0) -> Ruby (0.25) -> Honey Amber (0.50) -> Viridian Emerald (0.75)
-  const cobalt = [...rippleCore.horizonPrismRgb(0, out, true)];
-  const ruby = [...rippleCore.horizonPrismRgb(0.25, out, true)];
-  const amber = [...rippleCore.horizonPrismRgb(0.5, out, true)];
-  const emerald = [...rippleCore.horizonPrismRgb(0.75, out, true)];
-  const aeMid = [...rippleCore.horizonPrismRgb(0.625, out, true)];
-  assert.ok(cobalt[2] > cobalt[0] + 100, `prism t=0 must be cobalt blue, got ${cobalt}`);
-  assert.ok(ruby[0] > ruby[1] + 90 && ruby[0] > ruby[2] + 60, `prism t=0.25 must be ruby rose, got ${ruby}`);
-  assert.ok(amber[0] > 210 && amber[1] > 155 && amber[2] < 100, `prism t=0.50 must be honey amber, got ${amber}`);
-  assert.ok(emerald[1] > emerald[0] + 110 && emerald[1] > emerald[2], `prism t=0.75 must be viridian emerald, got ${emerald}`);
-  assert.ok(aeMid[1] > 175 && aeMid[2] > 110, `Amber->Emerald celadon-jade bridge must stay luminous and mud-free, got ${aeMid}`);
+  // Google x Gemini 6 official stops: Cobalt (0/6) -> Violet (1/6) -> Coral (2/6) -> Amber (3/6) -> Emerald (4/6) -> Sky Cyan (5/6)
+  const cobalt = [...rippleCore.horizonPrismRgb(0 / 6, out, true)];
+  const violet = [...rippleCore.horizonPrismRgb(1 / 6, out, true)];
+  const coral = [...rippleCore.horizonPrismRgb(2 / 6, out, true)];
+  const amber = [...rippleCore.horizonPrismRgb(3 / 6, out, true)];
+  const emerald = [...rippleCore.horizonPrismRgb(4 / 6, out, true)];
+  const sky = [...rippleCore.horizonPrismRgb(5 / 6, out, true)];
+  const aeMid = [...rippleCore.horizonPrismRgb(3.5 / 6, out, true)];
+  assert.deepEqual(cobalt.map(Math.round), [66, 133, 244], `0/6 must be Google Cobalt #4285F4, got ${cobalt}`);
+  assert.deepEqual(violet.map(Math.round), [150, 110, 224], `1/6 must be Gemini Violet #966EE0, got ${violet}`);
+  assert.deepEqual(coral.map(Math.round), [234, 78, 70], `2/6 must be Google Coral #EA4E46, got ${coral}`);
+  assert.deepEqual(amber.map(Math.round), [251, 188, 4], `3/6 must be Google Amber #FBBC04, got ${amber}`);
+  assert.ok(emerald[1] > emerald[0] + 130 && emerald[1] > emerald[2] + 60, `4/6 must be vibrant Google Emerald, got ${emerald}`);
+  assert.deepEqual(sky.map(Math.round), [92, 198, 252], `5/6 must be Gemini Sky Cyan #5CC6FC, got ${sky}`);
+  assert.ok(aeMid[1] > 195 && aeMid[2] > 95, `Amber->Emerald jade bridge must stay luminous and mud-free, got ${aeMid}`);
 
-  // Neon velvet abyssal nebula stays within cool cyan/sapphire/indigo/orchid gamut (never mud olive/amber)
+  // Neon velvet abyssal nebula stays within cool cyan/sapphire/indigo/orchid gamut
   for (let i = 0; i < 8; i++) {
     const n = [...rippleCore.horizonPrismRgb(i / 8, out, 2)];
-    assert.ok(n[2] > 170, `neon sample ${i}/8 must preserve high blue/violet luminous anchor, got ${n}`);
+    assert.ok(n[2] > 175, `neon sample ${i}/8 must preserve high blue/violet luminous anchor, got ${n}`);
   }
   // Warm basalt caramel dusk stays warm throughout full cycle
   for (let i = 0; i < 8; i++) {
@@ -2764,10 +2769,34 @@ test('Module 1 Optical Darkroom Dichroic Glass: 4-pole linear kernels (prism/neo
   const light0 = [...rippleCore.horizonPrismRgb(0, out, false)];
   assert.deepEqual(light0, [37, 99, 235]);
 
-  // OffscreenCanvas Worker uniform contract: modes[1] routes prism=0, neon=2, warm=3 without adding unsupported uniforms
+  // Home vs Conv decoupling in uPre1.x (semId + (conv ? 8 : 0)) & OffscreenCanvas Worker uniform contract
+  assert.equal(rippleCore.computeHorizonUniforms(true, 1, 0, 0, 1, 0, 0).pre1[0], 0, 'Home default must keep pre1[0] < 4 (cv=false)');
+  assert.equal(rippleCore.computeHorizonUniforms(true, 0.7, 0.9, 0, 1, 0, 0, true).pre1[0], 8, 'Conv mode must set pre1[0] >= 8 (cv=true)');
+  assert.equal(rippleCore.computeHorizonUniforms(true, 0.7, 0.9, 0, 1, 0, 2, true).pre1[0], 10, 'Conv semantic mode preserves semId + 8');
   assert.equal(rippleCore.computeHorizonUniforms(true, 0.7, 0.9, 0, 1, 0, 0).modes[1], 0);
   assert.equal(rippleCore.computeHorizonUniforms(true, 0.7, 0.9, 0, 1, 6, 0).modes[1], 2);
   assert.equal(rippleCore.computeHorizonUniforms(true, 0.7, 0.9, 0, 1, 1, 0).modes[1], 3);
+
+  // Verify mountBrandHorizonGlow propagates conv=true synchronously into externalRenderer (Worker path) while keeping Home conv=false
+  const seenPre1x = [];
+  const makeExt = () => ({
+    mode: 'worker-webgl2',
+    canDraw: () => true,
+    resize: () => true,
+    clear() {},
+    dispose() {},
+    draw(_w, _h, _d, _t, dark, _i, pres, _r, prism, surge, speed, spec, sem) {
+      seenPre1x.push(rippleCore.computeHorizonUniforms(dark, pres, prism, surge, speed, spec, sem).pre1[0]);
+    },
+  });
+  const homeGlow = rippleCore.mountBrandHorizonGlow({ width: 320, height: 180, className: 'ag-cs-home-glow' }, { externalRenderer: makeExt() });
+  homeGlow.draw(1000, { dark: true, strength: 1, still: true });
+  homeGlow.dispose();
+  const convGlow = rippleCore.mountBrandHorizonGlow({ width: 320, height: 120, className: 'ag-cs-conv-glow' }, { externalRenderer: makeExt() });
+  convGlow.draw(1000, true, 0.7, { reach: 0.8, prism: 0.9, conv: true, still: true });
+  convGlow.dispose();
+  assert.deepEqual(seenPre1x, [0, 8], 'Worker externalRenderer path must see pre1[0]=0 for Home and pre1[0]=8 for Conv');
+
   const workerSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'runtime', 'ripple-worker.js'), 'utf8');
   const shaderUniforms = [];
   for (const m of rippleCore.HORIZON_FRAGMENT_SHADER.matchAll(/uniform\s+(?:(?:highp|mediump|lowp)\s+)?(?:float|vec[234])\s+([^;]+);/g)) {
