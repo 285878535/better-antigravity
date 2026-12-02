@@ -226,8 +226,6 @@ const WALLPAPER_REMOVE_EXPRESSION = `(() => {
     'ag-prism-wp-hud-css',
     'ag-prism-wp-plaque',
     'ag-prism-wp-plaque-css',
-    'ag-prism-wp-pulse-line',
-    'ag-prism-wp-split-curtain',
     'ag-prism-wp-fg-canvas',
     'ag-prism-wp-hitl-rim',
     'ag-prism-wp-ripple-ring',
@@ -263,17 +261,9 @@ const WALLPAPER_REMOVE_EXPRESSION = `(() => {
         'data-ag-prism-wp-breath',
         'data-ag-prism-wp-ap-right',
         'data-ag-prism-wp-ap-side',
-        'data-ag-prism-wp-paper-veil',
         'data-ag-prism-wp-brand',
         'data-ag-prism-wp-amb',
         'data-ag-prism-wp-curated',
-        'data-ag-prism-wp-curtain',
-        'data-ag-prism-wp-focus',
-        'data-ag-prism-wp-pulse',
-        'data-ag-wp-act',
-        'data-ag-wp-depth-sandwich',
-        'data-ag-wp-ripple',
-        'data-ag-wp-mood',
         'data-ag-wp-live',
         'data-ag-wp-video-blur',
       ].forEach((a) => de.removeAttribute?.(a));
@@ -359,10 +349,11 @@ const WALLPAPER_REMOVE_EXPRESSION = `(() => {
           const extra = [];
           for (let i = 0; i < de.style.length; i++) {
             const k = de.style.item(i);
-            if (k && k.startsWith('--ag-prism-wp-')) extra.push(k);
+            if (k && (k.startsWith('--ag-prism-wp-') || k.startsWith('--ag-wp-'))) extra.push(k);
           }
           extra.forEach((p) => de.style.removeProperty(p));
         }
+        ['--ag-prism-wp-opacity', '--ag-wp-prism-0-rgb', '--ag-wp-glow-0-rgb'].forEach((p) => de.style.removeProperty(p));
       }
     }
   } catch {}
