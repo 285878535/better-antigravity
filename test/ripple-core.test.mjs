@@ -2737,24 +2737,32 @@ test('PR #167 A-only shader anti-banding: HORIZON_FRAGMENT_SHADER uses linear-li
   glow.dispose();
 });
 
-test('Module 1 v9: Home 95d2562 decoupling via uPre1.x, 6-color Darkroom Jewel Velvet prismLoop, Celadon anti-mud bridge, and Worker uniform compatibility', () => {
+test('Module 1 v9.1: Home 95d2562 decoupling via uPre1.x, zero-yellow 6-stop aurora prismLoop, crisp cv dot-matrix wave, and Worker uniform compatibility', () => {
   const out = [0, 0, 0];
-  // v9 Golden Compromise 6 Darkroom Jewel Velvet stops:
-  // Deep Cobalt (0/6) -> Starlight Iris (1/6) -> Smoked Coral (2/6) -> Champagne Amber (3/6) -> Deep Jade (4/6) -> Glacial Sky (5/6)
+  // v9.1 Zero-Yellow Darkroom Aurora 6-stop velvet loop:
+  // Deep Cobalt (0/6) -> Starlight Iris (1/6) -> Smoked Coral Rose (2/6) -> Starlight Orchid Bridge (3/6) -> Glacial Sky (4/6) -> Deep Sea Jade (5/6)
   const cobalt = [...rippleCore.horizonPrismRgb(0 / 6, out, true)];
   const violet = [...rippleCore.horizonPrismRgb(1 / 6, out, true)];
   const coral = [...rippleCore.horizonPrismRgb(2 / 6, out, true)];
-  const amber = [...rippleCore.horizonPrismRgb(3 / 6, out, true)];
-  const emerald = [...rippleCore.horizonPrismRgb(4 / 6, out, true)];
-  const sky = [...rippleCore.horizonPrismRgb(5 / 6, out, true)];
-  const aeMid = [...rippleCore.horizonPrismRgb(3.5 / 6, out, true)];
+  const starIris = [...rippleCore.horizonPrismRgb(3 / 6, out, true)];
+  const sky = [...rippleCore.horizonPrismRgb(4 / 6, out, true)];
+  const jade = [...rippleCore.horizonPrismRgb(5 / 6, out, true)];
   assert.deepEqual(cobalt.map(Math.round), [63, 125, 224], `0/6 must be Deep Cobalt #3F7DE0, got ${cobalt}`);
   assert.deepEqual(violet.map(Math.round), [135, 100, 200], `1/6 must be Starlight Iris #8764C8, got ${violet}`);
-  assert.deepEqual(coral.map(Math.round), [200, 86, 94], `2/6 must be Smoked Coral Rose #C8565E, got ${coral}`);
-  assert.deepEqual(amber.map(Math.round), [204, 154, 72], `3/6 must be Champagne Amber Gold #CC9A48, got ${amber}`);
-  assert.deepEqual(emerald.map(Math.round), [46, 152, 118], `4/6 must be Deep Jade Emerald #2E9876, got ${emerald}`);
-  assert.deepEqual(sky.map(Math.round), [74, 164, 216], `5/6 must be Glacial Sky Cyan #4AA4D8, got ${sky}`);
-  assert.ok(aeMid[1] > 165 && aeMid[2] > 125 && aeMid[1] > aeMid[0] + 35, `Amber->Emerald celadon bridge must stay luminous and mud-free, got ${aeMid}`);
+  assert.deepEqual(coral.map(Math.round), [206, 88, 108], `2/6 must be Smoked Coral Rose #CE586C, got ${coral}`);
+  assert.deepEqual(starIris.map(Math.round), [126, 104, 212], `3/6 must be Starlight Orchid Bridge #7E68D4, got ${starIris}`);
+  assert.deepEqual(sky.map(Math.round), [74, 164, 216], `4/6 must be Glacial Sky #4AA4D8, got ${sky}`);
+  assert.deepEqual(jade.map(Math.round), [45, 154, 130], `5/6 must be Deep Sea Jade #2D9A82, got ${jade}`);
+
+  // Sweep full 360-degree loop (72 samples): strictly 0 yellow/brown and 0 complementary red-green muddy gray
+  for (let i = 0; i < 72; i++) {
+    const c = [...rippleCore.horizonPrismRgb(i / 72, out, true)];
+    const chroma = Math.max(...c) - Math.min(...c);
+    assert.ok(!(c[0] > 155 && c[1] > 125 && c[2] < 105), `sample ${i}/72 must contain 0 yellow/brown, got ${c}`);
+    assert.ok(chroma >= 70 && c[2] >= 105, `sample ${i}/72 must stay clean aurora chroma without red-green muddy gray, got ${c}`);
+  }
+  assert.ok(!rippleCore.HORIZON_FRAGMENT_SHADER.includes('sin(f*3.14159)'), 'v9.1 prismLoop must remove obsolete amber->emerald bridge hack');
+  assert.ok(rippleCore.HORIZON_FRAGMENT_SHADER.includes('halftone(px,res,uv.y,t,cv?10.5:7.,dotMsk)'), 'v9.1 must preserve home cell=7 and use crisp 0.5x DPR cell=10.5 dot-matrix wave for cv');
 
   // Neon velvet abyssal nebula stays within cool cyan/sapphire/indigo/orchid gamut
   for (let i = 0; i < 8; i++) {

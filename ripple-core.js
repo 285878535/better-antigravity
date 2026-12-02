@@ -1500,26 +1500,22 @@ color = vec4(rgb * a, a);
     return 0;
   }
 
-  const HORIZON_PRISM_STOPS = [[63, 125, 224], [135, 100, 200], [200, 86, 94], [204, 154, 72], [46, 152, 118], [74, 164, 216]];
+  const HORIZON_PRISM_STOPS = [[63, 125, 224], [135, 100, 200], [206, 88, 108], [126, 104, 212], [74, 164, 216], [45, 154, 130]];
   const HORIZON_NEON_STOPS = [[38, 191, 235], [59, 122, 245], [138, 94, 235], [201, 87, 184]];
   const HORIZON_WARM_STOPS = [[219, 105, 64], [242, 158, 64], [245, 194, 99], [181, 84, 61]];
   const HORIZON_DAYLIGHT_STOPS = [[37, 99, 235], [124, 58, 237], [234, 67, 53], [217, 119, 6], [2, 132, 199]];
-  function linLoop(t, st, br, o) {
+  function linLoop(t, st, o) {
     const n = st.length;
     let f = (t - M.floor(t)) * n;
     const i = M.min(n - 1, M.floor(f)), a = st[i], b = st[(i + 1) % n];
     f = smooth(f - i);
-    const k = br && i === 3 ? M.sin(f * M.PI) : 0;
-    for (let j = 0; j < 3; j++) {
-      const v = M.sqrt(M.max(0, a[j] * a[j] * (1 - f) + b[j] * b[j] * f));
-      o[j] = M.max(0, M.min(255, v + (j === 0 ? -23 : j === 1 ? 20 : 38) * k));
-    }
+    for (let j = 0; j < 3; j++) o[j] = M.sqrt(M.max(0, a[j] * a[j] * (1 - f) + b[j] * b[j] * f));
     return o;
   }
   function horizonPrismRgb(t, out, dark = true) {
-    if (dark === 2) return linLoop(t, HORIZON_NEON_STOPS, 0, out);
-    if (dark === 3) return linLoop(t, HORIZON_WARM_STOPS, 0, out);
-    if (dark !== false) return linLoop(t, HORIZON_PRISM_STOPS, 1, out);
+    if (dark === 2) return linLoop(t, HORIZON_NEON_STOPS, out);
+    if (dark === 3) return linLoop(t, HORIZON_WARM_STOPS, out);
+    if (dark !== false) return linLoop(t, HORIZON_PRISM_STOPS, out);
     const st = HORIZON_DAYLIGHT_STOPS, n = st.length;
     let f = (t - M.floor(t)) * n;
     const i = M.min(n - 1, M.floor(f)), a = st[i], b = st[(i + 1) % n];
@@ -1574,8 +1570,8 @@ highp float t=fract(x)*4.,f=sf(t);highp vec3 i=lmix(DEEP_SPACE_BLUE,ZENITH_BLUE,
 return t<1.?lmix(ZENITH_BLUE,i,f):t<2.?lmix(i,SKY_BLUE,f):t<3.?lmix(SKY_BLUE,c,f):lmix(c,ZENITH_BLUE,f);
 }
 highp vec3 prismLoop(highp float x){
-highp float t=fract(x)*6.,f=sf(t);highp vec3 cr=vec3(.784,.337,.369),am=vec3(.8,.604,.282),em=vec3(.18,.596,.463),sk=vec3(.29,.643,.847);
-return t<1.?lmix(PRISM_COBALT,PRISM_IRIS,f):t<2.?lmix(PRISM_IRIS,cr,f):t<3.?lmix(cr,am,f):t<4.?cl3(lmix(am,em,f)+vec3(-.09,.08,.15)*sin(f*3.14159)):t<5.?lmix(em,sk,f):lmix(sk,PRISM_COBALT,f);
+highp float t=fract(x)*6.,f=sf(t);highp vec3 cr=vec3(.808,.345,.424),ir=vec3(.494,.408,.831),sk=vec3(.29,.643,.847),em=vec3(.176,.604,.51);
+return t<1.?lmix(PRISM_COBALT,PRISM_IRIS,f):t<2.?lmix(PRISM_IRIS,cr,f):t<3.?lmix(cr,ir,f):t<4.?lmix(ir,sk,f):t<5.?lmix(sk,em,f):lmix(em,PRISM_COBALT,f);
 }
 highp vec3 neonLoop(highp float x){return q4(x,vec3(.15,.75,.92),vec3(.23,.48,.96),PRISM_IRIS,vec3(.79,.34,.72));}
 highp vec3 warmLoop(highp float x){return q4(x,vec3(.86,.41,.25),vec3(.95,.62,.25),vec3(.96,.76,.39),vec3(.71,.33,.24));}
@@ -1646,14 +1642,14 @@ dB+=ch*.42;dPT=mix(dPT,cC,cl(ch*.8));dPM=max(dPM,clamp(ch*.75,0.,.82));
 }
 }
 float hot=.75*ss(.65,1.,fd);fd*=topFeather;dB*=topFeather;
-float dotMsk=cl(ss(cv?.24:.3,cv?.5:.55,fd)*(1.-ss(cv?.73:.7,.98,fd))*(cv?.64*(.5+.5*fc):.8)*ss(cv?.06:.12,cv?.29:.32,-jut)+dB);
-float dA=dotMsk > 0.001 ? halftone(px,res,uv.y,t,7.,dotMsk):0.,gr=hash(px+fract(t*7.)*91.)-.5,a,da;
+float dotMsk=cl((cv?ss(.18,.44,fd)*(1.-ss(.74,.99,fd))*(.88*(.45+.55*fc))*(.34+.66*ss(-.1,.24,-jut)):ss(.3,.55,fd)*(1.-ss(.7,.98,fd))*.8*ss(.12,.32,-jut))+dB);
+float dA=dotMsk > 0.001 ? halftone(px,res,uv.y,t,cv?10.5:7.,dotMsk):0.,gr=hash(px+fract(t*7.)*91.)-.5,a,da;
 vec3 c,dc;
 if(cv){
 highp vec3 fl=base*base*(1.18+.24*ss(-.22,.26,jut)*ss(.06,.38,fd)*(1.-.14*ss(.76,.99,fd))*(.45+.55*fc))*(1.+.24*hot*(.5+.5*fc))*mix(.94,1.18,cl(uIntensity));
-fl/=(1.+.26*fl);c=cl3(sqrt(max(fl,vec3(0.)))+gr*.015);dc=cl3(sqrt(max(fl*1.54+vec3(.032),vec3(0.))));
-if(dPM>.0001)dc=mix(dc,min(dPT*1.18+.07,1.),dPM*.68);
-a=clamp(fd*.7*mix(.78,1.18,cl(uIntensity))*uPresence,0.,.86);da=clamp(dA*sqrt(a)*.54,0.,.44);
+fl/=(1.+.26*fl);c=cl3(sqrt(max(fl,vec3(0.)))+gr*.015);dc=cl3(sqrt(max(fl*1.72+vec3(.048),vec3(0.))));
+if(dPM>.0001)dc=mix(dc,min(dPT*1.24+.1,1.),dPM*.74);
+a=clamp(fd*.7*mix(.78,1.18,cl(uIntensity))*uPresence,0.,.86);da=clamp(dA*sqrt(a)*.74,0.,.7);
 }else if(dk){
 vec3 fill=base*(1.+.28*hot)*mix(.92,1.24,uIntensity);c=fill+gr*.024;dc=min(fill*1.6,1.);
 if(dPM>.0001)dc=mix(dc,min(dPT*1.22+.08,1.),dPM);
