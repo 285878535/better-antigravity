@@ -193,6 +193,7 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
     'workbenchEnhancer',
     'contextMenu',
     'projectPartitions',
+    'visualAccents',
   ];
 
   const descriptors = cdp.getChannelDescriptors();
@@ -271,6 +272,8 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
   assert.equal(cdp.findChannel('swarmI18n').build(gatedOffCfg), '');
   assert.equal(cdp.findChannel('projectPartitions').shouldEnable(gatedOffCfg), false);
   assert.equal(cdp.findChannel('projectPartitions').build(gatedOffCfg), '');
+  assert.equal(cdp.findChannel('visualAccents').shouldEnable(gatedOffCfg), false);
+  assert.equal(cdp.findChannel('visualAccents').build(gatedOffCfg), '');
   assert.equal(cdp.findChannel('thought').shouldEnable(gatedOffCfg), false);
   assert.equal(cdp.findChannel('thought').build(gatedOffCfg), '');
   assert.equal(cdp.findChannel('periodicPicker').shouldEnable(gatedOffCfg), false);
@@ -290,7 +293,7 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
 
   const offReport = cdp.getChannelBudgetReport(gatedOffCfg, { noDiskCache: true });
   assert.equal(offReport.ok, true);
-  for (const id of ['omni', 'sidebar', 'swarmI18n', 'thought', 'periodicPicker', 'mascot', 'homeStudio', 'telemetry', 'effortSlider', 'workbenchEnhancer', 'contextMenu', 'projectPartitions']) {
+  for (const id of ['omni', 'sidebar', 'swarmI18n', 'thought', 'periodicPicker', 'mascot', 'homeStudio', 'telemetry', 'effortSlider', 'workbenchEnhancer', 'contextMenu', 'projectPartitions', 'visualAccents']) {
     const row = offReport.channels.find((c) => c.id === id);
     assert.equal(row.enabled, false);
     assert.equal(row.bytes, 0);
@@ -516,10 +519,10 @@ test('Phase 4D: settings-panel schema aligns with schema.cjs, cdp.js prunes 8 zo
   assert.equal(rootAttrs.get('data-theme'), 'dark', 'REMOVE_EXPRESSION must NEVER delete host documentElement[data-theme]');
 });
 
-test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 56 keys in src/config/schema.cjs', () => {
+test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 58 keys in src/config/schema.cjs', () => {
   const schema = cdp.CONFIG_SCHEMA;
   const allSchemaKeys = Object.keys(schema).sort();
-  assert.equal(allSchemaKeys.length, 56, 'CONFIG_SCHEMA expected 56 keys');
+  assert.equal(allSchemaKeys.length, 58, 'CONFIG_SCHEMA expected 58 keys');
 
   const canonicalLangs = [...schema.language.values];
   const autoOnOff = ['auto', 'on', 'off'];
@@ -658,30 +661,33 @@ test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 
   );
 });
 
-test('settings-panel PRISM_SETTINGS_SCHEMA stays 100% in sync with all 47 user-facing keys in CONFIG_SCHEMA', () => {
+test('settings-panel PRISM_SETTINGS_SCHEMA stays 100% in sync with all non-dockOnly user-facing keys in CONFIG_SCHEMA', () => {
   const settingsPanel = require(path.join(ROOT, 'settings-panel.js'));
   const cfgSchema = cdp.CONFIG_SCHEMA;
   const panelSchema = settingsPanel.PRISM_SETTINGS_SCHEMA;
 
   const INTERNAL_ALIASES = new Set(['lang', 'homeMode', 'ripple', 'composer', 'promptStyle', 'sidebar']);
   const DAEMON_ONLY_KEYS = new Set(['pollIntervalMs', 'autoPromptCdpRelaunch', 'autoRelaunchOnBareLaunch']);
+  const DOCK_ONLY_KEYS = new Set(['userBubbleStyle', 'permissionIconTone']);
 
   // Verify exclusion sets match schema.cjs metadata exactly
   const actualAliases = Object.entries(cfgSchema).filter(([, s]) => Boolean(s.aliasOf)).map(([k]) => k).sort();
   const actualDaemonOnly = Object.entries(cfgSchema).filter(([, s]) => s.inValidators === false).map(([k]) => k).sort();
+  const actualDockOnly = Object.entries(cfgSchema).filter(([, s]) => Boolean(s.dockOnly)).map(([k]) => k).sort();
   assert.deepEqual(actualAliases, [...INTERNAL_ALIASES].sort(), 'Internal alias exclusion list must match schema.cjs aliasOf keys');
   assert.deepEqual(actualDaemonOnly, [...DAEMON_ONLY_KEYS].sort(), 'Daemon-only exclusion list must match schema.cjs inValidators:false keys');
+  assert.deepEqual(actualDockOnly, [...DOCK_ONLY_KEYS].sort(), 'Dock-only exclusion list must match schema.cjs dockOnly:true keys');
 
-  for (const excluded of [...INTERNAL_ALIASES, ...DAEMON_ONLY_KEYS]) {
+  for (const excluded of [...INTERNAL_ALIASES, ...DAEMON_ONLY_KEYS, ...DOCK_ONLY_KEYS]) {
     assert.equal(
       Object.prototype.hasOwnProperty.call(panelSchema, excluded),
       false,
-      `PRISM_SETTINGS_SCHEMA must exclude internal/daemon-only key '${excluded}'`
+      `PRISM_SETTINGS_SCHEMA must exclude internal/daemon-only/dock-only key '${excluded}'`
     );
   }
 
   const expectedUserFacingKeys = Object.keys(cfgSchema)
-    .filter((k) => !INTERNAL_ALIASES.has(k) && !DAEMON_ONLY_KEYS.has(k))
+    .filter((k) => !INTERNAL_ALIASES.has(k) && !DAEMON_ONLY_KEYS.has(k) && !DOCK_ONLY_KEYS.has(k))
     .sort();
   assert.deepEqual(
     Object.keys(panelSchema).sort(),

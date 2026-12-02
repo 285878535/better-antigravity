@@ -838,7 +838,7 @@ namespace AgyClaudeStyle
         private static readonly string[] NotOffBoolKeys = new string[] { "homeGlow", "smoothCaret", "contextMenu" };
         private static readonly string[] BoolToOnOffKeys = new string[] { "telemetryModule", "effortSliderModule", "effortMemory", "sidebarNavFold", "projectPartitions", "omniModule", "sidebarStudio", "autoUpdate" };
 
-        // Schema 表（与 schema.cjs 56 键对齐）
+        // Schema 表（与 schema.cjs 58 键对齐）
         private static readonly string[,] EnumSchemaSpecs = new string[,]
         {
             { "language", "auto", "L" }, { "lang", "auto", "L" },
@@ -854,6 +854,7 @@ namespace AgyClaudeStyle
             { "mascot", "crab", "crab,minis,quad,quad-minis,dual,off" }, { "logoInk", "accent", "accent,foreground" },
             { "sidebar", "on", "O" }, { "sidebarNavFold", "off", "off,on" }, { "projectPartitions", "off", "O" },
             { "scrollBottomMotion", "smooth", "smooth,instant" }, { "accentTone", "follow", "follow,cobalt,iris,amber,mono" },
+            { "userBubbleStyle", "classic", "classic,prism,aura" }, { "permissionIconTone", "off", "off,duotone" },
             { "cornerStyle", "balanced", "sharp,balanced,soft" }, { "chatFont", "default", "default,system-sans,noto-sans,inter,harmony,custom" },
             { "codeFont", "default", "default,jetbrains,cascadia,sfmono,custom" }, { "ambientIntensity", "100", "0,35,70,100" },
             { "darkAura", "balanced", "subtle,balanced,vivid" }, { "thoughtView", "immersive", "immersive,bilingual" },

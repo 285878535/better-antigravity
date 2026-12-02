@@ -91,6 +91,8 @@ const CONFIG_SCHEMA = Object.freeze({
   scrollBottomMotion: Object.freeze({ type: 'enum', values: Object.freeze(['smooth', 'instant']), default: 'smooth' }),
   contextMenu: Object.freeze({ type: 'boolean', default: true, stringBoolMode: 'notOff' }),
   accentTone: Object.freeze({ type: 'enum', values: Object.freeze(['follow', 'cobalt', 'iris', 'amber', 'mono']), default: 'follow' }),
+  userBubbleStyle: Object.freeze({ type: 'enum', values: Object.freeze(['classic', 'prism', 'aura']), default: 'classic', dockOnly: true }),
+  permissionIconTone: Object.freeze({ type: 'enum', values: Object.freeze(['off', 'duotone']), default: 'off', dockOnly: true }),
   cornerStyle: Object.freeze({ type: 'enum', values: Object.freeze(['sharp', 'balanced', 'soft']), default: 'balanced' }),
   chatFont: Object.freeze({ type: 'enum', values: Object.freeze(['default', 'system-sans', 'noto-sans', 'inter', 'harmony', 'custom']), default: 'default' }),
   chatFontCustom: Object.freeze({ type: 'string', default: '', maxLength: 160 }),

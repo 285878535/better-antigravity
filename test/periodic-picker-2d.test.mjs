@@ -802,13 +802,22 @@ test('Native click replay strictly dispatches Event instances (rejects plain obj
   assert.equal(escEv.defaultPrevented, true);
   assert.equal(ctrl.isOpen(), false);
 
-  /* Left micro-badge tap toggles instantly */
+  /* Unified whole-trigger interaction: short tap on left micro-badge must NOT instant-open 2D picker; 420ms long-press toggles it */
   const badge = sb.triggerBtn.querySelector('.ag-pp-mini-keycap');
   assert.ok(badge, 'Left micro-badge must be mounted inside model trigger');
   badge.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 110, clientY: 690 }));
-  assert.equal(ctrl.isOpen(), true);
+  sb.advance(50);
+  badge.dispatchEvent(new sb.PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, clientX: 110, clientY: 690 }));
+  assert.equal(ctrl.isOpen(), false, 'Short tap on left micro-badge must NOT open 2D picker (unified click -> native dropdown)');
+  await Promise.resolve();
   badge.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 110, clientY: 690 }));
-  assert.equal(ctrl.isOpen(), false);
+  sb.advance(430);
+  assert.equal(ctrl.isOpen(), true, '420ms long-press on trigger/badge must open 2D picker');
+  sb.doc.dispatchDocEvent('pointerup', { button: 0, target: badge });
+  badge.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 110, clientY: 690 }));
+  sb.advance(430);
+  assert.equal(ctrl.isOpen(), false, '420ms long-press while open must close 2D picker');
+  sb.doc.dispatchDocEvent('pointerup', { button: 0, target: badge });
 
   /* Short click on trigger text: dispatches real PointerEvent/MouseEvent instances + microtask setIsOpen(true) fallback */
   setIsOpenCalls.length = 0;
@@ -1085,22 +1094,25 @@ test('Phase 2 v4: zero low-power badge/copy across 9 locales, top prism reflecti
     assert.equal(LOW_POWER_RE.test(JSON.stringify(pack)), false, `Low-power wording leaked in ${loc}`);
   }
 
-  /* 2) CSS must remove legacy top monochrome bar / mode-pill and ship paired 0fr<->1fr drawer timings */
+  /* 2) CSS removes legacy mode-pill/top-beam/0fr-reflow and mounts independent ::before frosted glass compositor layer */
   const css = sb.win.__agPeriodic2dStyle.buildPicker2dCss();
   assert.equal(css.includes('mode-pill'), false, 'Legacy .ag-pp2d-mode-pill CSS must be removed');
-  assert.equal(css.includes('shell::before'), false, 'Legacy static top bar shell::before must be removed');
   assert.equal(css.includes('shell::after'), false, 'Legacy top sweep beam shell::after must be removed');
   assert.equal(css.includes('agPp2dBeam'), false, 'Legacy top beam keyframes must be removed');
+  assert.equal(css.includes('grid-template-rows:0fr'), false, 'Legacy 0fr layout reflow transition must be eliminated');
+  assert.equal(css.includes('grid-template-rows:1fr'), false, 'Legacy 1fr layout reflow transition must be eliminated');
   for (const token of [
-    'grid-template-rows:0fr',
-    'grid-template-rows:1fr',
+    '.ag-pp2d-shell::before{',
+    'backdrop-filter:blur(20px) saturate(145%)',
+    'transform:translateZ(0)',
+    'contain:layout style paint',
     '--p2-open-dur:130ms;--p2-close-dur:110ms',
     '--p2-open-dur:190ms;--p2-close-dur:165ms',
     '--p2-open-dur:230ms;--p2-close-dur:200ms',
     'cubic-bezier(0.22,1,0.36,1)',
     'cubic-bezier(0.4,0,0.2,1)',
   ]) {
-    assert.equal(css.includes(token), true, `Missing v4 drawer CSS token: ${token}`);
+    assert.equal(css.includes(token), true, `Missing v5 compositor frosted glass CSS token: ${token}`);
   }
 
   /* 3) Open mounts drawer + top prism reflection contract, removes bottom-right mode pill */
@@ -1123,19 +1135,17 @@ test('Phase 2 v4: zero low-power badge/copy across 9 locales, top prism reflecti
 
   /* 4) Closing starts graceful drawer retract & removes data-ag-cs-prism-box immediately to prevent ghost rim */
   const syncBeforeClose = rimSyncs.length;
-  const badge = sb.triggerBtn.querySelector('.ag-pp-mini-keycap');
-  badge.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 110, clientY: 690 }));
+  ctrl.close();
   assert.equal(ctrl.isOpen(), false);
   assert.equal(rootEl.getAttribute('data-closing'), '1');
   assert.equal(rootEl.getAttribute('data-open'), '0');
   assert.equal(shellEl.hasAttribute('data-ag-cs-prism-box'), false, 'Closing must strip data-ag-cs-prism-box immediately');
   assert.ok(rimSyncs.length > syncBeforeClose, 'Closing must notify __agPrismRimSync to clear rim');
 
-  /* 5) Mid-close anti-race revive: tapping micro-badge 90ms into 200ms ultra retract reuses SAME rootEl with 0 flicker / 0 duplicate DOM */
+  /* 5) Mid-close anti-race revive: reopening 90ms into 200ms ultra retract reuses SAME rootEl with 0 flicker / 0 duplicate DOM */
   sb.advance(90);
   assert.equal(sb.doc.querySelectorAll('#ag-prism-periodic-picker-root').length, 1, 'Closing drawer must stay mounted mid-retract');
-  badge.dispatchEvent(new sb.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 110, clientY: 690 }));
-  assert.equal(ctrl.isOpen(), true, 'Mid-close tap must revive drawer immediately');
+  assert.equal(ctrl.open(sb.triggerBtn), true, 'Mid-close reopen must revive drawer immediately');
   const rootsAfterRevive = sb.doc.querySelectorAll('#ag-prism-periodic-picker-root');
   assert.equal(rootsAfterRevive.length, 1, 'Mid-close revive must NEVER leave duplicate DOM roots');
   assert.equal(rootsAfterRevive[0], rootEl, 'Mid-close revive must reuse existing DOM root in place without remount flicker');

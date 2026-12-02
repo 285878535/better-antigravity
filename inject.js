@@ -59,7 +59,7 @@ const INLINE_DIFF_MAX_URI_LENGTH = 2048;
 // 全部运行期下沉通道（Ch13~Ch16）与清理句柄均直接从 cdp.CHANNEL_REGISTRY 唯一真相源派生
 function getRuntimeRegistryChannels(mod) {
   return Array.isArray(mod?.CHANNEL_REGISTRY)
-    ? mod.CHANNEL_REGISTRY.filter((ch) => ch && (ch.tier === 'runtime' || ch.id === 'projectPartitions'))
+    ? mod.CHANNEL_REGISTRY.filter((ch) => ch && (ch.tier === 'runtime' || ch.id === 'projectPartitions' || ch.id === 'visualAccents'))
     : [];
 }
 function buildRuntimeChannelBundleMap(mod, cfg, cacheOpts = null) {
@@ -935,6 +935,8 @@ async function watch() {
         projectPartitionsMounted: false,
         projectPartitionsBindingAdded: false,
         projectPartitionsBindingPending: null,
+        visualAccentsScriptId: null,
+        visualAccentsMounted: false,
         docGen: 0,
         mainFrameId: null,
         hasFrameTree: false,

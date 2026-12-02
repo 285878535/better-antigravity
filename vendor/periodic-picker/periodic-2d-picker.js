@@ -352,8 +352,13 @@
       var p = hold, chk = ringOn || Boolean(p && p.ring);
       if (p) {
         if (p.rTm) clrT(p.rTm); if (p.oTm) clrT(p.oTm);
-        if (p.ring && p.ring.raf && cRaf) cRaf(p.ring.raf);
-        if (p.ring && p.ring.el) sty.safeRemove(p.ring.el);
+        if (p.ring) {
+          if (isFn(p.ring.remove)) p.ring.remove();
+          else {
+            if (p.ring.raf && cRaf) cRaf(p.ring.raf);
+            if (p.ring.el) sty.safeRemove(p.ring.el);
+          }
+        }
         hold = null;
       }
       ringOn = false;
@@ -408,14 +413,6 @@
     function onDown(ev) {
       if (isMod(ev)) return;
       var tgt = sy.normTarget(ev.target);
-      var hb = tgt && isFn(tgt.closest) ? tgt.closest('.ag-pp-mini-keycap') : null;
-      if (hb && !br.isInsideExcludedZone(hb)) {
-        var bt = hb.closest('button,[role="button"]') || br.matchModelTriggerButton(hb, rt, doc);
-        if (isLock(bt)) { if (view) close(); return; }
-        cancelHold(false); pendLpBtn = null; armSup(bt || hb); sy.stopEv(ev);
-        if (view) close(); else open(bt);
-        return;
-      }
       if (view && sy.isIn(view.rootEl, tgt)) return;
       var trig = br.matchModelTriggerButton(tgt, rt, doc);
       if (!trig) { if (view) close(); return; }
@@ -459,8 +456,11 @@
         if (hold.rTm) { clrT(hold.rTm); hold.rTm = 0; }
         if (hold.oTm) { clrT(hold.oTm); hold.oTm = 0; }
         if (hold.ring) {
-          if (hold.ring.raf && cRaf) cRaf(hold.ring.raf);
-          if (hold.ring.el) sty.safeRemove(hold.ring.el);
+          if (isFn(hold.ring.remove)) hold.ring.remove();
+          else {
+            if (hold.ring.raf && cRaf) cRaf(hold.ring.raf);
+            if (hold.ring.el) sty.safeRemove(hold.ring.el);
+          }
           hold.ring = null;
         }
         if (br.setHoldTooltipSuppression) br.setHoldTooltipSuppression(doc, false);

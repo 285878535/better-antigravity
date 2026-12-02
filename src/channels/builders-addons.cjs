@@ -15,6 +15,7 @@ const { packTextJsExpr } = require('../compiler/js-serializer.cjs');
 const { minifyEmbeddedGlslTemplates } = require('../compiler/part-preprocess.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
+const { createVisualAccentsBuilder } = require('./builder-visual-accents.cjs');
 
 function createAddonChannelBuilders({ rootDir, readConfig, readProjectPartitionsData = null, bundleCache }) {
   function shouldEnableThought(config = null) {
@@ -710,6 +711,8 @@ if((needDomMarkerOnReady||!D.documentElement)&&typeof D.addEventListener==='func
       .replace('__PB__', () => persistBindingJson);
   }
 
+  const visualAccentsBuilder = createVisualAccentsBuilder({ rootDir, readConfig, bundleCache });
+
   return {
     shouldEnableThought,
     buildThoughtExpression,
@@ -719,6 +722,7 @@ if((needDomMarkerOnReady||!D.documentElement)&&typeof D.addEventListener==='func
     buildSuggesterExpression,
     shouldEnableProjectPartitions,
     buildProjectPartitionsExpression,
+    ...visualAccentsBuilder,
   };
 }
 

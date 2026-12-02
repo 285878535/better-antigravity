@@ -36,6 +36,8 @@
   "scrollBottomMotion": "smooth",
   "contextMenu": true,
   "accentTone": "follow",
+  "userBubbleStyle": "classic",
+  "permissionIconTone": "off",
   "cornerStyle": "balanced",
   "chatFont": "default",
   "chatFontCustom": "",

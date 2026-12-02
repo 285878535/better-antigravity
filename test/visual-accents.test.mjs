@@ -1,0 +1,429 @@
+// Ch22 Visual Accents + Module 2/3/4 统一契约测试：三零门禁、CSS 纯净性、9 语种/Fiber 识别、无损挂载与彻底卸载
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(import.meta.dirname, '..');
+const cdp = require(path.join(ROOT, 'cdp.js'));
+const visualAccents = require(path.join(ROOT, 'src', 'runtime', 'visual-accents.js'));
+const i18nExtBeta4 = require(path.join(ROOT, 'src', 'runtime', 'i18n-ext-beta4.js'));
+const domBus = require(path.join(ROOT, 'src', 'runtime', 'dom-bus.js'));
+
+function createMiniDom() {
+  function makeNode(tag, ns = null) {
+    const attrs = new Map();
+    const children = [];
+    const node = {
+      nodeType: 1,
+      tagName: ns ? String(tag) : String(tag).toUpperCase(),
+      namespaceURI: ns,
+      id: '',
+      className: '',
+      textContent: '',
+      parentNode: null,
+      parentElement: null,
+      children,
+      childNodes: children,
+      setAttribute(k, v) {
+        const s = String(v);
+        attrs.set(k, s);
+        if (k === 'id') node.id = s;
+        if (k === 'class') node.className = s;
+      },
+      getAttribute(k) {
+        return attrs.has(k) ? attrs.get(k) : null;
+      },
+      hasAttribute(k) {
+        return attrs.has(k);
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+        if (k === 'id') node.id = '';
+        if (k === 'class') node.className = '';
+      },
+      appendChild(c) {
+        if (c.parentNode) c.remove();
+        c.parentNode = c.parentElement = node;
+        children.push(c);
+        return c;
+      },
+      insertBefore(c, ref) {
+        if (c.parentNode) c.remove();
+        c.parentNode = c.parentElement = node;
+        const idx = ref ? children.indexOf(ref) : -1;
+        if (idx >= 0) children.splice(idx, 0, c);
+        else children.push(c);
+        return c;
+      },
+      remove() {
+        if (node.parentNode) {
+          const i = node.parentNode.children.indexOf(node);
+          if (i >= 0) node.parentNode.children.splice(i, 1);
+          node.parentNode = node.parentElement = null;
+        }
+      },
+      querySelector(sel) {
+        return queryAll(node, sel)[0] || null;
+      },
+      querySelectorAll(sel) {
+        return queryAll(node, sel);
+      },
+    };
+    return node;
+  }
+
+  function matchesSimple(el, part) {
+    const p = part.trim();
+    if (!p) return false;
+    if (p.startsWith('#')) return el.id === p.slice(1);
+    const mTagAttr = p.match(/^([a-zA-Z0-9_-]+)?(?:\[([^\]]+)\])?$/);
+    if (!mTagAttr) return false;
+    const [, tag, attrExpr] = mTagAttr;
+    if (tag && el.tagName.toLowerCase() !== tag.toLowerCase()) return false;
+    if (!attrExpr) return Boolean(tag);
+    const mEq = attrExpr.match(/^([a-zA-Z0-9_-]+)(\^)?="([^"]*)"$/);
+    if (mEq) {
+      const [, k, prefix, val] = mEq;
+      const actual = el.getAttribute(k);
+      if (actual === null) return false;
+      return prefix === '^' ? actual.startsWith(val) : actual === val;
+    }
+    return el.hasAttribute(attrExpr);
+  }
+
+  function queryAll(rootNode, selector) {
+    const out = [];
+    const groups = String(selector || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const walk = (cur) => {
+      for (const ch of cur.children) {
+        for (const g of groups) {
+          if (matchesSimple(ch, g)) {
+            if (!out.includes(ch)) out.push(ch);
+            break;
+          }
+        }
+        walk(ch);
+      }
+    };
+    walk(rootNode);
+    return out;
+  }
+
+  const html = makeNode('html');
+  const head = makeNode('head');
+  const body = makeNode('body');
+  html.appendChild(head);
+  html.appendChild(body);
+  html.setAttribute('data-ag-cs-style', '1');
+
+  const doc = {
+    readyState: 'complete',
+    title: 'Antigravity',
+    documentElement: html,
+    head,
+    body,
+    createElement: (tag) => makeNode(tag, null),
+    createElementNS: (ns, tag) => makeNode(tag, ns),
+    getElementById: (id) => queryAll(html, '#' + id)[0] || null,
+    querySelector: (sel) => queryAll(html, sel)[0] || null,
+    querySelectorAll: (sel) => queryAll(html, sel),
+  };
+  return { doc, html, head, body, makeNode };
+}
+
+test('Ch22 visualAccents: strict 0 B when classic + off, compiles cleanly within 40 KB budget when enabled', () => {
+  assert.equal(typeof cdp.shouldEnableVisualAccents, 'function');
+  assert.equal(typeof cdp.buildVisualAccentsExpression, 'function');
+  assert.equal(typeof cdp.VISUAL_ACCENTS_REMOVE_EXPRESSION, 'string');
+  assert.ok(cdp.VISUAL_ACCENTS_REMOVE_EXPRESSION.length > 0);
+
+  const defaultCfg = { ...cdp.DEFAULT_CONFIG };
+  assert.equal(defaultCfg.userBubbleStyle, 'classic');
+  assert.equal(defaultCfg.permissionIconTone, 'off');
+  assert.equal(cdp.shouldEnableVisualAccents(defaultCfg), false);
+  assert.equal(cdp.buildVisualAccentsExpression(defaultCfg, { noDiskCache: true }), '');
+
+  for (const cfg of [
+    { ...defaultCfg, userBubbleStyle: 'prism', permissionIconTone: 'off' },
+    { ...defaultCfg, userBubbleStyle: 'aura', permissionIconTone: 'off' },
+    { ...defaultCfg, userBubbleStyle: 'classic', permissionIconTone: 'duotone' },
+    { ...defaultCfg, userBubbleStyle: 'prism', permissionIconTone: 'duotone' },
+  ]) {
+    assert.equal(cdp.shouldEnableVisualAccents(cfg), true);
+    const expr = cdp.buildVisualAccentsExpression(cfg, { noDiskCache: true });
+    const bytes = Buffer.byteLength(expr, 'utf8');
+    assert.ok(bytes > 0 && bytes <= 40 * 1024, `Ch22 payload ${bytes} B must be within 40 KB budget`);
+    assert.doesNotThrow(() => new vm.Script(expr), 'Ch22 compiled expression must be valid JS');
+    assert.equal(expr.includes('innerHTML'), false, 'Ch22 payload must contain 0 innerHTML');
+  }
+});
+
+test('Ch22 visualAccents CSS purity: 100% ASCII, 0 :has(, 0 backdrop-filter, 0 blur(), 4 themes + Mono + guards', () => {
+  const css = visualAccents.buildVisualAccentsCss();
+  assert.equal(/[^\x00-\x7F]/.test(css), false, 'Ch22 CSS must be 100% pure ASCII');
+  assert.equal(css.includes(':has('), false, 'Ch22 CSS must contain 0 :has(');
+  assert.equal(/backdrop-filter/i.test(css), false, 'Ch22 bubble/icon CSS must contain 0 backdrop-filter');
+  assert.equal(/\bblur\s*\(/i.test(css), false, 'Ch22 bubble/icon CSS must contain 0 blur()');
+  assert.equal(/feGaussianBlur/i.test(css), false, 'Ch22 CSS must contain 0 feGaussianBlur');
+
+  // All declared custom properties must use --ag-prism-va-* namespace
+  const declaredVars = [...css.matchAll(/(--[A-Za-z0-9_-]+)\s*:/g)].map((m) => m[1]);
+  assert.ok(declaredVars.length >= 60, 'Expected full 4-theme + Mono token table');
+  for (const v of declaredVars) {
+    assert.ok(v.startsWith('--ag-prism-va-'), `Unexpected CSS var namespace in Ch22: ${v}`);
+  }
+
+  for (const required of [
+    '[data-ag-cs-palette="warm"]:not([data-ag-cs-theme="light"])',
+    '[data-ag-cs-theme="light"]',
+    '[data-ag-cs-light-preset="alabaster"]',
+    '[data-ag-cs-accent="mono"]:not([data-ag-cs-theme="light"])',
+    '[data-ag-cs-accent="mono"][data-ag-cs-theme="light"]',
+    '[data-ag-prism-bubble-style="prism"]',
+    '[data-ag-prism-bubble-style="aura"]',
+    '[data-ag-prism-perm-tone="duotone"]',
+    '[data-ag-cs-perf-mode="performance"]',
+    'prefers-reduced-motion:reduce',
+  ]) {
+    assert.ok(css.includes(required), `Ch22 CSS missing required selector/guard: ${required}`);
+  }
+});
+
+test('Ch22 preset detection cascade: data-testid -> React Fiber -> 9-locale text fallback', () => {
+  // 1) data-testid detection
+  assert.equal(visualAccents.detectPresetFromTestId('permissions-preset-option-request_review'), 'request_review');
+  assert.equal(visualAccents.detectPresetFromTestId('permissions-preset-option-default'), 'default');
+  assert.equal(visualAccents.detectPresetFromTestId('permissions-preset-option-auto'), 'auto');
+  assert.equal(visualAccents.detectPresetFromTestId('permissions-preset-option-turbo'), 'turbo');
+  assert.equal(visualAccents.detectPresetFromTestId('permissions-global-settings-option'), 'globe');
+
+  // 2) React Fiber memoizedProps detection
+  const fiberEl = {
+    getAttribute: () => '',
+    textContent: 'Unknown Label',
+    __reactFiber$abc123: { return: { memoizedProps: { preset: 'turbo' } } },
+  };
+  assert.equal(visualAccents.detectPresetFromElement(fiberEl, true), 'turbo');
+
+  // 3) 9-locale text fallback (zh-CN, zh-TW, en, ja, ko, es, fr, de, tr)
+  const samples = [
+    ['请求审查', 'request_review'],
+    ['請求審查', 'request_review'],
+    ['Request Review', 'request_review'],
+    ['レビューを要求', 'request_review'],
+    ['검토 요청', 'request_review'],
+    ['Solicitar revisión', 'request_review'],
+    ['Demander une révision', 'request_review'],
+    ['Überprüfung anfordern', 'request_review'],
+    ['İnceleme iste', 'request_review'],
+    ['默认', 'default'],
+    ['預設', 'default'],
+    ['Default', 'default'],
+    ['デフォルト', 'default'],
+    ['기본', 'default'],
+    ['Predeterminado', 'default'],
+    ['Par défaut', 'default'],
+    ['Standard', 'default'],
+    ['Varsayılan', 'default'],
+    ['自动', 'auto'],
+    ['自動', 'auto'],
+    ['Auto', 'auto'],
+    ['オート', 'auto'],
+    ['자동', 'auto'],
+    ['Automático', 'auto'],
+    ['Automatique', 'auto'],
+    ['Automatisch', 'auto'],
+    ['Otomatik', 'auto'],
+    ['极速', 'turbo'],
+    ['極速', 'turbo'],
+    ['Turbo', 'turbo'],
+    ['ターボ', 'turbo'],
+    ['터보', 'turbo'],
+    ['全局设置', 'globe'],
+    ['Global Settings', 'globe'],
+  ];
+  for (const [label, expected] of samples) {
+    assert.equal(visualAccents.detectPresetFromText(label), expected, `Failed 9-locale detection for "${label}"`);
+  }
+});
+
+test('Ch22 Duotone SVG geometry: userSpaceOnUse gradients, unique monotonic IDs, 0 feGaussianBlur, all 5 kinds', () => {
+  const { doc } = createMiniDom();
+  const seenGradIds = new Set();
+
+  for (const kind of ['request_review', 'default', 'auto', 'turbo', 'globe']) {
+    const svg = visualAccents.createDuotonePermSvg(doc, kind, 19);
+    assert.equal(svg.tagName, 'svg');
+    assert.equal(svg.getAttribute('viewBox'), '0 0 24 24');
+    assert.equal(svg.getAttribute('data-kind'), kind);
+    assert.equal(svg.getAttribute('data-ag-prism-va-icon'), '1');
+
+    const grads = svg.querySelectorAll('linearGradient');
+    assert.equal(grads.length, 2, `${kind} must define stroke + fill linearGradients`);
+    for (const g of grads) {
+      assert.equal(g.getAttribute('gradientUnits'), 'userSpaceOnUse', `${kind} gradient must enforce userSpaceOnUse`);
+      const gid = g.getAttribute('id');
+      assert.ok(gid && !seenGradIds.has(gid), `Gradient id must be globally unique: ${gid}`);
+      seenGradIds.add(gid);
+    }
+    assert.equal(svg.querySelectorAll('feGaussianBlur').length, 0, 'Must contain 0 feGaussianBlur');
+    assert.equal(svg.querySelectorAll('filter').length, 0, 'Must contain 0 SVG <filter>');
+  }
+});
+
+test('Ch22 non-invasive mount, DOM bus sync, hot-switch, and zero-residue teardown', () => {
+  const { doc, html, body, makeNode } = createMiniDom();
+  const bus = domBus.createInstance(doc, {});
+  const win = { document: doc, __agPrismDomBus: bus };
+
+  // Build mock host footer trigger (icon SVG + label + chevron SVG) and permissions menu
+  const trigger = makeNode('button');
+  trigger.setAttribute('data-testid', 'permissions-selector-trigger');
+  const trigOrigSvg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const trigLabel = makeNode('span');
+  trigLabel.textContent = 'Turbo';
+  const trigChevron = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  trigChevron.setAttribute('class', 'lucide-chevron-down');
+  trigger.appendChild(trigOrigSvg);
+  trigger.appendChild(trigLabel);
+  trigger.appendChild(trigChevron);
+  body.appendChild(trigger);
+
+  const menu = makeNode('div');
+  menu.setAttribute('data-testid', 'permissions-menu');
+  const optAuto = makeNode('button');
+  optAuto.setAttribute('data-testid', 'permissions-preset-option-auto');
+  optAuto.setAttribute('aria-checked', 'true');
+  const optIconSlot = makeNode('span');
+  optIconSlot.setAttribute('data-icon', '1');
+  const optOrigSvg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  optIconSlot.appendChild(optOrigSvg);
+  optAuto.appendChild(optIconSlot);
+  const optGlobal = makeNode('button');
+  optGlobal.setAttribute('data-testid', 'permissions-global-settings-option');
+  const globOrigSvg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  optGlobal.appendChild(globOrigSvg);
+  menu.appendChild(optAuto);
+  menu.appendChild(optGlobal);
+  body.appendChild(menu);
+
+  const handle = visualAccents.mountVisualAccents({
+    root: win,
+    doc,
+    config: { userBubbleStyle: 'prism', permissionIconTone: 'duotone' },
+  });
+
+  // Verify non-invasive mount
+  assert.equal(html.getAttribute('data-ag-prism-bubble-style'), 'prism');
+  assert.equal(html.getAttribute('data-ag-prism-perm-tone'), 'duotone');
+  assert.ok(doc.getElementById(visualAccents.STYLE_ID), 'Ch22 style tag must be mounted');
+  assert.equal(trigOrigSvg.parentNode, trigger, 'Host trigger SVG must NEVER be removed');
+  assert.equal(trigOrigSvg.getAttribute('data-ag-prism-va-orig-svg'), '1');
+  assert.equal(trigChevron.getAttribute('data-ag-prism-va-orig-svg'), null, 'Chevron SVG must remain untouched');
+  assert.equal(trigger.querySelector('svg[data-ag-prism-va-icon="1"]')?.getAttribute('data-kind'), 'turbo');
+  assert.equal(optOrigSvg.parentNode, optIconSlot, 'Host menu option SVG must NEVER be removed');
+  assert.equal(optOrigSvg.getAttribute('data-ag-prism-va-orig-svg'), '1');
+  assert.equal(optAuto.getAttribute('data-ag-prism-perm-preset'), 'auto');
+  assert.equal(optAuto.getAttribute('data-ag-prism-va-selected'), '1');
+  assert.equal(optIconSlot.querySelector('svg[data-ag-prism-va-icon="1"]')?.getAttribute('data-kind'), 'auto');
+  assert.equal(optGlobal.querySelector('svg[data-ag-prism-va-icon="1"]')?.getAttribute('data-kind'), 'globe');
+  assert.equal(bus.getDebugState().subscriberCount, 1, 'Must subscribe via __agPrismDomBus (0 wild body MO)');
+
+  // Idempotent rescan reuses existing SVG node without recreating
+  const firstIconRef = optIconSlot.querySelector('svg[data-ag-prism-va-icon="1"]');
+  handle.scanNow();
+  assert.equal(optIconSlot.querySelector('svg[data-ag-prism-va-icon="1"]'), firstIconRef, 'Rescan must be idempotent');
+
+  // Hot-switch: prism -> aura, duotone -> off (icons cleaned, bubble stays active)
+  handle.sync({ userBubbleStyle: 'aura', permissionIconTone: 'off' });
+  assert.equal(html.getAttribute('data-ag-prism-bubble-style'), 'aura');
+  assert.equal(html.getAttribute('data-ag-prism-perm-tone'), null);
+  assert.equal(doc.querySelectorAll('[data-ag-prism-va-icon]').length, 0);
+  assert.equal(trigOrigSvg.getAttribute('data-ag-prism-va-orig-svg'), null, 'Host SVG restored immediately when permTone=off');
+  assert.equal(bus.getDebugState().subscriberCount, 0, 'DomBus subscription detached when permTone=off');
+
+  // Hot-switch back to classic + off triggers full auto-destroy
+  handle.sync({ userBubbleStyle: 'classic', permissionIconTone: 'off' });
+  assert.equal(handle.getStatus().status, 'destroyed');
+  assert.equal(doc.getElementById(visualAccents.STYLE_ID), null);
+  assert.equal(html.getAttribute('data-ag-prism-bubble-style'), null);
+  assert.equal(html.getAttribute('data-ag-prism-perm-tone'), null);
+
+  // Re-mount and verify VISUAL_ACCENTS_REMOVE_EXPRESSION cleans 100% of DOM & globals
+  const handle2 = visualAccents.mountVisualAccents({
+    root: win,
+    doc,
+    config: { userBubbleStyle: 'prism', permissionIconTone: 'duotone' },
+  });
+  win.__agPrismVisualAccents = handle2;
+  win.__agPrismVisualAccentsFactory = visualAccents;
+  const sb = { window: win, document: doc };
+  sb.globalThis = sb;
+  sb.__agPrismVisualAccents = handle2;
+  sb.__agPrismVisualAccentsFactory = visualAccents;
+  vm.runInNewContext(cdp.VISUAL_ACCENTS_REMOVE_EXPRESSION, sb);
+
+  assert.equal(doc.getElementById(visualAccents.STYLE_ID), null);
+  assert.equal(doc.querySelectorAll('[data-ag-prism-va-icon]').length, 0);
+  assert.equal(doc.querySelectorAll('[data-ag-prism-va-orig-svg]').length, 0);
+  assert.equal(doc.querySelectorAll('[data-ag-prism-perm-preset]').length, 0);
+  assert.equal(html.getAttribute('data-ag-prism-bubble-style'), null);
+  assert.equal(html.getAttribute('data-ag-prism-perm-tone'), null);
+  assert.equal(win.__agPrismVisualAccents, undefined);
+  assert.equal(sb.__agPrismVisualAccents, undefined);
+  assert.equal(trigOrigSvg.parentNode, trigger, 'Host trigger SVG remains intact after teardown');
+  bus.dispose();
+});
+
+test('i18n-ext-beta4 covers new userBubbleStyle & permissionIconTone keys across all 9 locales with 0 CJK leaks', () => {
+  const NEW_KEYS = [
+    'setUserBubbleStyleTitle',
+    'setUserBubbleStyleDesc',
+    'optUserBubbleClassic',
+    'optUserBubblePrism',
+    'optUserBubbleAura',
+    'setPermissionIconToneTitle',
+    'setPermissionIconToneDesc',
+    'optPermissionIconOff',
+    'optPermissionIconDuotone',
+  ];
+  const NON_CJK = new Set(['en', 'ko', 'es', 'fr', 'de', 'tr']);
+  const CJK_RE = /[\u3400-\u9FFF\uF900-\uFAFF]/;
+
+  for (const loc of i18nExtBeta4.LOCALES) {
+    const dict = i18nExtBeta4.getStrings(loc);
+    for (const k of NEW_KEYS) {
+      assert.ok(typeof dict[k] === 'string' && dict[k].length > 0, `i18n-ext-beta4[${loc}].${k} must be non-empty`);
+      if (NON_CJK.has(loc)) {
+        assert.equal(CJK_RE.test(dict[k]), false, `i18n-ext-beta4[${loc}].${k} leaked CJK: "${dict[k]}"`);
+      }
+    }
+  }
+});
+
+test('style.css unified Module 2 classic warm/light polish & Module 4 ::before frosted glass extraction', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  // Module 2 classic: warm dark and alabaster light define --_k0 and --_kb; light bubble uses porcelain sheen
+  assert.ok(css.includes('--_k0:#1F1D1A;--_kb:#F5EBDA1B;'), 'Warm dark palette must override --_k0 and --_kb for classic bubbles');
+  assert.ok(css.includes('--_k0:#FFFDF9;--_kb:#3E302021;'), 'Alabaster light palette must override --_k0 and --_kb for classic bubbles');
+  assert.ok(
+    css.includes(':is([data-testid="user-message-bubble"],.agy-user-bubble){background-image:linear-gradient(180deg,#FFFFFF52,#0F172A07)!important;'),
+    'Light mode classic bubble must render subtle porcelain sheen instead of flat none'
+  );
+  // Module 4: .agy-overlay glass extracted onto independent ::before composited layer with perf/motion-off guard
+  assert.ok(
+    css.includes(':is(.agy-overlay:not([data-hover-card-popup]):not([data-testid="model-selector-panel"]),[data-testid="permissions-menu"],[data-testid="context-menu-popup"],[data-testid="context-menu-submenu-popup"]){background:0 0!important;backdrop-filter:none!important;isolation:isolate;&::before{'),
+    'Native dropdown overlays must extract backdrop-filter onto independent ::before composited layer'
+  );
+  assert.ok(
+    css.includes('& :is(.agy-overlay,[data-testid="permissions-menu"],[data-testid="context-menu-popup"],[data-testid="context-menu-submenu-popup"])::before,& :is([data-ag-cs-overview-shell="1"],.animate-overview-panel)::before{backdrop-filter:none!important}'),
+    'performance / motion="off" guard must disable backdrop-filter on extracted ::before glass layers'
+  );
+});

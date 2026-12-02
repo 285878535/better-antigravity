@@ -6,7 +6,7 @@
   const getD = () => (typeof document !== 'undefined' ? document : null), isF = (v) => typeof v === 'function';
 
   const CONV_AURA_HEIGHT_RATIO = 0.32, START_MS = 1150, COMP_MS = 1400, IDLE_MS = 1200, DEC_MS = 1600, DEC_CLR_MS = 400;
-  const ERR_MS = 900, LONG_TH_MS = 15000, LONG_C_MS = 1200, FOC_MS = 600;
+  const ERR_MS = 900, LONG_TH_MS = 15000, LONG_C_MS = 1200, FOC_MS = 600, LIFT_MS = 720;
   const scaleConvReach = (r) => M.max(0.08, M.min(0.98, +(r / CONV_AURA_HEIGHT_RATIO).toFixed(4)));
   const clamp01 = (v, fb = 1) => { const n = Number(v); return Number.isFinite(n) ? M.max(0, M.min(1, n)) : fb; };
   const CONV_GLOW_SCALE = 0.5;
@@ -119,15 +119,16 @@
     return out;
   }
 
-  const DA_V = [.62, .76, .88, .68, .9, .24, .28], DA_B = [.46, .6, .74, .5, .8, .2, .25], DA_FD = [0, .31, 0, 0, .7, 0, .22], DA_FL = [0, .64, 0, 0, .7, 0, .22];
-  const gDa = (d, a) => (d ? (a === 'vivid' ? DA_V : a === 'balanced' ? DA_B : 0) : 0);
+  const DA_V = [.86, .98, 1, .98, 1, .286, .318], DA_B = [.58, .7, .82, .86, .94, .232, .264], DA_S = [.28, .36, .52, .54, .66, .175, .205], DA_FL = [0, .64, 0, 0, .7, 0, .22];
+  const gDa = (d, a) => (d ? (a === 'vivid' ? DA_V : a === 'balanced' ? DA_B : DA_S) : 0);
+  const sm01 = (a, b, x) => { const t = clamp01((x - a) / (b - a), 0); return t * t * (3 - 2 * t); };
 
   function computeConvAuraOptics(phase, phaseAt, now, dark, wasRunning, out = {}, da = 'subtle') {
     const dt = gDa(dark, da);
-    const idleStr = dt ? dt[0] : dark ? 0.21 : 0.52;
-    const runBase = dt ? dt[1] : dark ? 0.31 : 0.64;
-    const peakStr = dt ? dt[2] : dark ? 0.46 : 0.78;
-    const idlePrism = dt ? dt[3] : dark ? 0.14 : 0.26;
+    const idleStr = dt ? dt[0] : 0.52;
+    const runBase = dt ? dt[1] : 0.64;
+    const peakStr = dt ? dt[2] : 0.78;
+    const idlePrism = dt ? dt[3] : 0.26;
     const runPrism = dt ? dt[4] : 0.7;
     const idleReach = dt ? dt[5] : 0.16;
     const runReach = dt ? dt[6] : 0.22;
@@ -614,17 +615,28 @@
         }
 
         const flow = isMotionStandardOrUltra() && !isP();
-        const lEl = state.liftoffAt > 0 ? now - state.liftoffAt : -1, inLift = flow && lEl >= 0 && lEl < 520;
+        const lEl = state.liftoffAt > 0 ? now - state.liftoffAt : -1, inLift = flow && lEl >= 0 && lEl < LIFT_MS;
         if (state.liftoffAt > 0 && !inLift) state.liftoffAt = 0;
         const pBefore = state.phase, sc0 = state.convView || getD(), rRec = sc0 && runCache.get(sc0), dRec = sc0 && decCache.get(sc0);
         const hitT = (r) => !!(r && r.ep === cacheEpoch && r.at >= 0 && M.abs(now - r.at) < 200);
         const cacheHitRun = !!(pBefore === 'running' && !inLift && !forceImmediateDraw && !externalAwaiting && !externalErrorPending && hitT(rRec) && rRec.val && hitT(dRec) && !dRec.val && cachedErrorAt >= 0 && M.abs(now - cachedErrorAt) < 200);
         const phase = cacheHitRun ? 'running' : advancePhase(now), pChg = phase !== pBefore;
-        const dark = isDarkTheme(), spectrum = resolveSpectrum(), da = getHtml()?.getAttribute?.('data-ag-cs-dark-aura') || 'balanced';
+        const dark = isDarkTheme(), spectrum = resolveSpectrum(), da = ga('data-ag-cs-dark-aura') || 'balanced';
+        const pal = String(ga('data-ag-cs-palette') || '').toLowerCase(), spDef = !spectrum || spectrum === 'follow' || spectrum === 'default';
+        const isWarmD = dark && (spectrum === 'warm' || spectrum === 'claude' || (spDef && (pal === 'warm' || pal === 'claude')));
+        const wS = isWarmD ? .9 : 1, wR = isWarmD ? .93 : 1;
         let opt = computeConvAuraOptics(phase, state.phaseAt, now, dark, state.wasRunning, OPTICS_BUF, da);
+        if (isWarmD && opt.semantic === 'none') { opt.strength *= wS; opt.reach = M.max(.08, M.min(.98, +(opt.reach * wR).toFixed(4))); }
         if (inLift) {
-          const p = M.max(0, M.min(1, lEl / 520)), ease = 1 - M.pow(1 - p, 2.25), dt = gDa(dark, da) || (dark ? DA_FD : DA_FL);
-          opt = fillOptics(OPTICS_BUF, 0.92 + (dt[1] - 0.92) * ease, scaleConvReach(0.31 + (dt[6] - 0.31) * ease), 0.78 + (dt[4] - 0.78) * ease, 0.38 * (1 - ease), 1.65 + (1.45 - 1.65) * ease, 'none', 16);
+          const p = clamp01(lEl / LIFT_MS, 0), dt = gDa(dark, da) || DA_FL;
+          if (dark) {
+            const lc = p * p * (3 - 2 * p), eo = 1 - M.pow(1 - p, 2.35), bl = M.pow(sm01(.08, .96, p), 1.48);
+            const fw = M.sin(p * M.PI) * (1 - .25 * p) * sm01(.02, .28, p), tStr = dt[1] * wS, tR = dt[6] * wR, s0 = M.min(.11, tStr * .16), r0 = .086 * wR;
+            opt = fillOptics(OPTICS_BUF, s0 + (tStr - s0) * (.42 * lc + .58 * eo) + .045 * fw, scaleConvReach(r0 + (tR - r0) * (.35 * lc + .65 * eo) + .018 * fw), .02 + (dt[4] - .02) * bl, +(.12 * fw).toFixed(4), .78 + .52 * eo, 'none', 16);
+          } else {
+            const ease = 1 - M.pow(1 - p, 2.25);
+            opt = fillOptics(OPTICS_BUF, .78 + (dt[1] - .78) * ease, scaleConvReach(.28 + (dt[6] - .28) * ease), .45 + (dt[4] - .45) * ease, .28 * (1 - ease), 1.55 - .1 * ease, 'none', 16);
+          }
         }
         const isGpu = !!(state.glow && (state.glow.mode === 'webgl2' || state.glow.mode === 'worker-webgl2'));
         const sGpu = isGpu && isF(getMinFrameGapMs), rawPG = rw()?.getPerfMinGapMs?.(getD() || docRef) || 0;
@@ -679,7 +691,7 @@
         if (host.hasAttribute('data-aura-sleep')) host.removeAttribute('data-aura-sleep');
         const PD = { start: START_MS, complete: COMP_MS, 'awaiting-decision': DEC_MS, 'error-halted': ERR_MS, 'long-task-complete': LONG_C_MS, idle: IDLE_MS };
         let nextD = burst ? bGap : sMs;
-        if (inLift) nextD = M.min(nextD, M.max(8, 520 - lEl + 4));
+        if (inLift) nextD = M.min(nextD, M.max(8, LIFT_MS - lEl + 4));
         else if (PD[phase]) nextD = M.min(nextD, M.max(phase === 'idle' ? 20 : 16, PD[phase] - pEl + 4));
         clearTimeout(state.timer);
         if (sAct) { wake(false); return; }
@@ -870,6 +882,7 @@
   G.__agPrismConvAura = {
     CONV_AURA_HEIGHT_RATIO, CONV_AURA_IDLE_SLEEP_MS: IDLE_MS, CONV_AURA_DECISION_BREATH_MS: DEC_MS,
     CONV_AURA_ERROR_MS: ERR_MS, CONV_AURA_LONG_TASK_THRESHOLD_MS: LONG_TH_MS, CONV_AURA_LONG_COMPLETE_MS: LONG_C_MS,
+    CONV_AURA_LIFT_MS: LIFT_MS,
     isConvRunning, isAwaitingDecision, computeConvAuraOptics, createConvAuraController,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

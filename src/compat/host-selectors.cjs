@@ -254,6 +254,11 @@ const HOST_INTERACTION_SELECTORS = Object.freeze({
   scrollToBottomButton: '.agy-scroll-bottom',
   autoscrollOverlayHost: '[data-autoscroll-overlay-host]',
   auxPaneSplit: '[data-testid="aux-pane-split"]',
+  userMessageBubble: '[data-testid="user-message-bubble"], .agy-user-bubble',
+  permissionsSelectorTrigger: '[data-testid="permissions-selector-trigger"]',
+  permissionsMenu: '[data-testid="permissions-menu"]',
+  permissionsPresetOption: '[data-testid^="permissions-preset-option-"]',
+  permissionsGlobalSettingsOption: '[data-testid="permissions-global-settings-option"]',
 });
 
 module.exports = {
