@@ -66,7 +66,7 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
       compileFn: () => {
         const minRuntime = absPaths.map(assetPath => {
           const source = fs.readFileSync(assetPath, 'utf8');
-          return minifySingleSource(minifyEmbeddedCssTemplate(source), { allowMemberProps: false });
+          return minifySingleSource(minifyEmbeddedCssTemplate(minifyEmbeddedGlslTemplates(source)), { allowMemberProps: false });
         }).join(';\n');
         const codeHash = computeHash(minRuntime);
         return { minRuntime, codeHash };
@@ -92,7 +92,12 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
     const { minRuntime, codeHash } = readCompiledTelemetryAssets(resolvedOpts);
     if (!minRuntime || !codeHash) return '';
 
-    const bootCfgJson = serializeJsonForEval(cfg);
+    const bootCfgJson = serializeJsonForEval({
+      telemetryModule: cfg.telemetryModule,
+      telemetryQuotaMode: cfg.telemetryQuotaMode,
+      language: cfg.language,
+      ...(cfg.__fallbackDelayMs !== undefined ? { __fallbackDelayMs: cfg.__fallbackDelayMs } : {}),
+    });
     const hashJson = serializeJsonForEval(codeHash);
 
     return `(() => {

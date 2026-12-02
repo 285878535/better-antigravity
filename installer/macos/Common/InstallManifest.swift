@@ -18,6 +18,7 @@ enum InstallManifestHelper {
         "repo-meta.json",
         "wallpapers/",
         "backups/",
+        "dlc/",
     ]
 
     static let userOwnedAssetPaths: [String] = [

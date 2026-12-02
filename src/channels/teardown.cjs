@@ -19,385 +19,65 @@ const PURGE_DATA_FILES = Object.freeze([
 
 const REMOVE_EXPRESSION = `(() => {
   const _hadStyleOrRt = Boolean(document.getElementById?.(${JSON.stringify(STYLE_ID)}) || window.__agPrism || window.__agClaudeStyle || window.__agPrismCssMgr);
-  try {
-    document.querySelectorAll?.('#ag-prism-wallpaper-root video')?.forEach?.((v) => {
-      try { v.pause?.(); } catch {}
-      try { v.removeAttribute?.('src'); } catch {}
-      try { v.src = ''; } catch {}
-      try { v.load?.(); } catch {}
-    });
-    document.querySelectorAll?.('#ag-prism-wallpaper-root canvas, #ag-prism-wp-hud canvas')?.forEach?.((c) => {
-      try { c.width = 0; c.height = 0; } catch {}
-    });
-  } catch (e) {}
-  try { (window.__agPrismWallpaperHud || globalThis.__agPrismWallpaperHud)?.destroy?.(); } catch (e) {}
-  try { (window.__agPrismWallpaper || globalThis.__agPrismWallpaper)?.destroy?.(); } catch (e) {}
-  try { document.querySelector?.('[data-testid="prism-wallpaper-slot"]')?.__agPrismWpUiHandle?.destroy?.(); } catch (e) {}
-  try { (window.__agPrismSuggester || globalThis.__agPrismSuggester)?.destroy?.(); } catch (e) {}
-  try { document.querySelector?.('[data-testid="prism-suggester-slot"]')?.__agPrismSgUiHandle?.destroy?.(); } catch (e) {}
-  try { window.__agPrismInlineDiff?.destroy?.(); } catch (e) {}
-  try {
-    if (window.__agPrismTelemetry && typeof window.__agPrismTelemetry.destroy === 'function') {
-      window.__agPrismTelemetry.destroy();
-    }
-  } catch (e) {}
-  try {
-    if (window.__agPrismEffortSlider && typeof window.__agPrismEffortSlider.destroy === 'function') {
-      window.__agPrismEffortSlider.destroy();
-    }
-  } catch (e) {}
-  try {
-    if (window.__agPrismThought && typeof window.__agPrismThought.destroy === 'function') {
-      window.__agPrismThought.destroy();
-    }
-  } catch (e) {}
-  try {
-    if (window.__agPrismOmni && typeof window.__agPrismOmni.destroy === 'function') {
-      window.__agPrismOmni.destroy();
-    }
-  } catch (e) {}
-  try {
-    if (window.__agPrismSidebar && typeof window.__agPrismSidebar.destroy === 'function') {
-      window.__agPrismSidebar.destroy({ preserveRuntimeState: false });
-    }
-  } catch (e) {}
-  try {
-    if (window.__agPrismHostI18n && typeof window.__agPrismHostI18n.destroy === 'function') {
-      window.__agPrismHostI18n.destroy();
-    }
-    document.querySelectorAll?.('[data-prism-anchor="appearance"]')?.forEach?.((n) => n.removeAttribute?.('data-prism-anchor'));
-  } catch (e) {}
-  try {
-    if (window.__agPrismPeriodicStub && typeof window.__agPrismPeriodicStub.destroy === 'function') {
-      window.__agPrismPeriodicStub.destroy();
-    }
-    if (window.__agPrismPeriodicPicker && typeof window.__agPrismPeriodicPicker.destroy === 'function') {
-      window.__agPrismPeriodicPicker.destroy();
-    }
-    document
-      .querySelectorAll?.('#ag-prism-periodic-stub-css, #ag-prism-periodic-picker-css, #ag-prism-periodic-picker-root, .ag-pp-hold-ring, .ag-pp-mini-keycap')
-      .forEach((n) => n.remove());
-  } catch (e) {}
-  try {
-    window.__agPrismContextMenu?.destroy?.();
-  } catch (e) {}
-  try {
-    (window.__agPrismProjectPartitions || globalThis.__agPrismProjectPartitions)?.destroy?.();
-  } catch (e) {}
-  try {
-    (window.__agPrismDock || globalThis.__agPrismDock)?.destroy?.();
-    for (const k of ['__agPrismDock', '__agPrismDockModules', '__agPrismDockSlots', '__agPrismDockI18n', '__agPrismDockBridges', '__agPrismDockCssText', '__agPrismDockCodeHash', '__agPrismDockBridge', '__agPrismDockResolve', '__agPrismAgyDockManaged']) {
-      try { delete window[k]; } catch {}
-      try { delete globalThis[k]; } catch {}
-    }
-  } catch (e) {}
-  try {
-    (window.__agPrismMascotHop || globalThis.__agPrismMascotHop)?.dispose?.();
-  } catch (e) {}
+${Object.values(channelTeardowns.CHANNEL_TEARDOWN_MAP).map((expr) => `  try { ${expr}; } catch {}`).join('\n')}
   if (Array.isArray(globalThis.__agCsCleanups)) {
     while (globalThis.__agCsCleanups.length) {
       const fn = globalThis.__agCsCleanups.pop();
-      try {
-        if (typeof fn === 'function') fn();
-      } catch (e) {}
+      try { if (typeof fn === 'function') fn(); } catch {}
     }
   }
   delete globalThis.__agCsCleanups;
-  try { (window.__agPrismDomBus || globalThis.__agPrismDomBus)?.dispose?.(document, window); } catch (e) {}
-  try { (window.__agPrismFontCustomizer || globalThis.__agPrismFontCustomizer)?.dispose?.(document); } catch (e) {}
-  try { (window.__agPrismReducedMotionGuard || globalThis.__agPrismReducedMotionGuard)?.dispose?.(document); } catch (e) {}
-  try { (window.__agPrismSettingsExtBeta4 || globalThis.__agPrismSettingsExtBeta4)?.dispose?.(document); } catch (e) {}
-  try { (window.__agPrismRippleWorker || globalThis.__agPrismRippleWorker)?.disposeAll?.(); } catch (e) {}
+  try { (window.__agPrismDomBus || globalThis.__agPrismDomBus)?.dispose?.(document, window); } catch {}
+  try { (window.__agPrismFontCustomizer || globalThis.__agPrismFontCustomizer)?.dispose?.(document); } catch {}
+  try { (window.__agPrismReducedMotionGuard || globalThis.__agPrismReducedMotionGuard)?.dispose?.(document); } catch {}
+  try { (window.__agPrismSettingsExtBeta4 || globalThis.__agPrismSettingsExtBeta4)?.dispose?.(document); } catch {}
+  try { (window.__agPrismRippleWorker || globalThis.__agPrismRippleWorker)?.disposeAll?.(); } catch {}
   try {
-    if (window.__agPrism && typeof window.__agPrism.destroy === 'function') {
-      window.__agPrism.destroy();
-    } else if (window.__agClaudeStyle && typeof window.__agClaudeStyle.destroy === 'function') {
-      window.__agClaudeStyle.destroy();
-    }
-  } catch (e) {}
-  if (window.__agCsI18n && typeof window.__agCsI18n.destroy === 'function') {
-    window.__agCsI18n.destroy();
-  }
-  try {
-    if (window.__agPrismRepoBridge && typeof window.__agPrismRepoBridge.dispose === 'function') {
-      window.__agPrismRepoBridge.dispose();
-    }
-  } catch (e) {}
-  try {
-    if (window.__agPrismThoughtBridge && typeof window.__agPrismThoughtBridge.dispose === 'function') {
-      window.__agPrismThoughtBridge.dispose();
-    }
-  } catch (e) {}
-  try {
-    if (window.__agPrismUsageBridge && typeof window.__agPrismUsageBridge.dispose === 'function') {
-      window.__agPrismUsageBridge.dispose();
-    }
-  } catch (e) {}
-  try {
-    if (window.__agPrismOmniBridge && typeof window.__agPrismOmniBridge.dispose === 'function') {
-      window.__agPrismOmniBridge.dispose();
-    }
-  } catch (e) {}
-  try {
-    if (window.__agPrismSidebarBridge && typeof window.__agPrismSidebarBridge.dispose === 'function') {
-      window.__agPrismSidebarBridge.dispose();
-    }
-  } catch (e) {}
-  try {
-    if (window.__agPrismWallpaperBridge && typeof window.__agPrismWallpaperBridge.dispose === 'function') {
-      window.__agPrismWallpaperBridge.dispose();
-    }
-  } catch (e) {}
-  try {
-    if (window.__agPrismSuggesterBridge && typeof window.__agPrismSuggesterBridge.dispose === 'function') {
-      window.__agPrismSuggesterBridge.dispose();
-    }
-  } catch (e) {}
-  delete window.__agPrism;
-  delete window.__agClaudeStyle;
-  delete window.__agPrismTelemetry;
-  delete window.__agPrismEffortSlider;
-  delete window.__agPrismThought;
-  delete window.__agPrismThoughtSettingsUi;
-  delete window.__agPrismOmni;
-  delete window.__agPrismOmniBridge;
-  delete window.__agPrismOmniResolve;
-  delete window.__agPrismOmniServerMeta;
-  try { delete window.__agPrismOmniBootCfg; delete globalThis.__agPrismOmniBootCfg; } catch {}
-  try { delete window.__agPrismOmniDisableAutoBoot; delete globalThis.__agPrismOmniDisableAutoBoot; } catch {}
-  delete window.__agPrismSidebar;
-  delete window.__agPrismSidebarBridge;
-  delete window.__agPrismSidebarResolve;
-  delete window.__agPrismSidebarMeta;
-  for (const k of ['__agPrismSidebarHostOps', '__agPrismSidebarLastSendError', '__agPrismSidebarLastStartStage', '__agPrismSidebarLastStartFallback', '__agPrismSidebarLastSendFallback']) {
-    try { delete window[k]; } catch {}
-    try { delete globalThis[k]; } catch {}
-  }
-  delete window.__agPrismMetricsResolve;
-  try { delete window.__agPrismMetricsBridge; delete globalThis.__agPrismMetricsBridge; } catch {}
-  delete window.__agPrismRepoBridge;
-  delete window.__agPrismRepoResolve;
-  delete window.__agPrismThoughtBridge;
-  delete window.__agPrismThoughtOnChunk;
-  delete window.__agPrismThoughtResolve;
-  delete window.__agPrismUsageBridge;
-  delete window.__agPrismUsageResolve;
-  try { delete window.__agPrismInlineDiff; } catch {}
-  try { delete window.__agPrismInlineDiffFactory; } catch {}
-  try { delete window.__agPrismInlineDiffResolve; } catch {}
-  try { delete window.__agPrismResolveInlineDiff; delete globalThis.__agPrismResolveInlineDiff; } catch {}
-  try { delete window.__agPrismWallpaper; } catch {}
-  try { delete window.__agPrismWallpaperFactory; } catch {}
-  try { delete window.__agPrismWallpaperRuntime; } catch {}
-  try { delete window.__agPrismWallpaperSettingsUi; } catch {}
-  try { delete window.__agPrismWallpaperSettingsI18n; } catch {}
-  try { delete window.__agPrismWpSettingsI18n; } catch {}
-  try { delete window.__prismMountWallpaperUi; } catch {}
-  try { delete window.__agPrismWallpaperBridge; } catch {}
-  try { delete window.__agPrismWallpaperResolve; } catch {}
-  try { delete window.__agPrismWallpaperProcedural; } catch {}
-  try { delete window.__agPrismWallpaperHud; } catch {}
-  try { delete window.__agPrismWallpaperHudFactory; } catch {}
-  try {
-    for (const k of Object.keys(window)) {
-      if ((k.startsWith('__agPrismWallpaper') || k.startsWith('__agPrismWp')) && k !== '__agPrismWallpaperCall') {
-        try { delete window[k]; } catch {}
-        try { delete globalThis[k]; } catch {}
-      }
-    }
+    if (window.__agPrism && typeof window.__agPrism.destroy === 'function') window.__agPrism.destroy();
+    else if (window.__agClaudeStyle && typeof window.__agClaudeStyle.destroy === 'function') window.__agClaudeStyle.destroy();
   } catch {}
-  try { delete window.__agPrismSuggester; } catch {}
-  try { delete window.__agPrismSuggesterFactory; } catch {}
-  try { delete window.__agPrismSuggesterSettingsUi; } catch {}
-  try { delete window.__prismMountSuggesterUi; } catch {}
-  try { delete window.__agPrismSuggesterBridge; } catch {}
-  try { delete window.__agPrismSuggesterResolve; } catch {}
-  delete window.__agPrismBrandLogoSvg;
-  delete window.__agPrismHostI18n;
-  delete window.__agPrismHostI18nFactory;
-  delete window.__agPrismPeriodicPicker;
-  delete window.__agPrismPeriodicPickerFactory;
-  delete window.__agPrismKeyboard3D;
-  delete window.__agPrismPeriodicKeyboard3D;
-  delete window.__agPrismOledScreen;
-  delete window.__agPrismGrainAssets;
-  for (const k of ['__agPrismPeriodicStub', '__agPrismPeriodicStubFactory', '__agPeriodicPendingOpen', '__agPeriodicFullLoaded', '__agPeriodicStubHash', '__prismPickerMode', '__agPeriodic2dStyle', '__agPeriodic2dView', '__agPeriodic2dPicker', '__agPeriodicAudioFx', '__agPeriodicModelCatalog', '__agPeriodicHostBridge', '__agPeriodicOrchLiveBadge', '__agPeriodicMockHost', '__agPeriodicBentoUi', '__agPeriodicPbrGrainAssets', '__agPeriodicOledScreen', '__agPeriodicKeyboard3D']) {
-    try { delete window[k]; } catch {}
-    try { delete globalThis[k]; } catch {}
+  try { window.__agCsI18n?.destroy?.(); } catch {}
+  try { document.querySelectorAll?.('[data-prism-anchor="appearance"]')?.forEach?.((n) => n.removeAttribute?.('data-prism-anchor')); } catch {}
+  for (const b of ['__agPrismRepoBridge', '__agPrismThoughtBridge', '__agPrismUsageBridge']) {
+    try { window[b]?.dispose?.(); } catch {}
   }
-  try { document.documentElement?.removeAttribute?.('data-ag-pp-holding'); } catch {}
-  for (const k of ['__agPrismProjectPartitions', '__agPrismProjectPartitionsFactory', '__agPrismProjectPartitionsUi', '__agPrismProjectPartitionsHost']) {
-    try { delete window[k]; } catch {}
-    try { delete globalThis[k]; } catch {}
-  }
-  delete window.__agPrismContextMenu;
-  delete window.__agCsI18n;
-  delete globalThis.__agSP;
-  delete globalThis.__agM;
-  delete globalThis.__agPrismBrandLogoSvg;
-  delete globalThis.__agPrismHostI18n;
-  delete globalThis.__agPrismHostI18nFactory;
-  delete globalThis.__agPrismHostI18nReversePatterns;
-  delete globalThis.__agPrismPeriodicPicker;
-  delete globalThis.__agPrismPeriodicPickerFactory;
-  delete globalThis.__agPrismKeyboard3D;
-  delete globalThis.__agPrismPeriodicKeyboard3D;
-  delete globalThis.__agPrismOledScreen;
-  delete globalThis.__agPrismGrainAssets;
-  delete globalThis.__agPrismContextMenu;
-  delete globalThis.__agPrismTelemetry;
-  delete globalThis.__agPrismEffortSlider;
-  delete globalThis.__agPrismThought;
-  delete globalThis.__agPrismInlineDiff;
-  delete globalThis.__agPrismInlineDiffFactory;
-  delete globalThis.__agPrismWallpaper;
-  delete globalThis.__agPrismWallpaperFactory;
-  delete globalThis.__agPrismWallpaperRuntime;
-  delete globalThis.__agPrismWallpaperSettingsUi;
-  delete globalThis.__agPrismWallpaperSettingsI18n;
-  delete globalThis.__agPrismWpSettingsI18n;
-  delete globalThis.__prismMountWallpaperUi;
-  delete globalThis.__agPrismWallpaperBridge;
-  delete globalThis.__agPrismWallpaperResolve;
-  delete globalThis.__agPrismWallpaperProcedural;
-  delete globalThis.__agPrismWallpaperHud;
-  delete globalThis.__agPrismWallpaperHudFactory;
-  delete globalThis.__agPrismSuggester;
-  delete globalThis.__agPrismSuggesterFactory;
-  delete globalThis.__agPrismSuggesterSettingsUi;
-  delete globalThis.__prismMountSuggesterUi;
-  delete globalThis.__agPrismSuggesterBridge;
-  delete globalThis.__agPrismSuggesterResolve;
-  delete globalThis.__agPrismOmni;
-  delete globalThis.__agPrismSidebar;
-  delete globalThis.__agPrismThoughtSettingsUi;
-  delete globalThis.__agPrismSettingsPanel;
-  try { delete window.__agPrismHomeStudioPanel; } catch {}
-  try { delete window.__agHomeStudioPanel; } catch {}
-  delete globalThis.__agPrismHomeStudioPanel;
-  delete globalThis.__agHomeStudioPanel;
-  delete globalThis.__agPrismHomeRippleHost;
-  delete globalThis.__agPrismModelGlyphCrystal;
-  delete globalThis.__agPrismStreamChoreography;
-  delete globalThis.__agPrismRimCanvas;
-  delete globalThis.__agPrismHostEnhancer;
-  delete globalThis.__agPrismConvAura;
-  delete globalThis.__agPrismSmoothCaret;
-  for (const k of ['__agPrismSvgUtil', '__agPrismRipple', '__agRippleForce2D', '__agPulseExternalBridge']) {
-    try { delete window[k]; } catch {}
-    try { delete globalThis[k]; } catch {}
-  }
-  delete globalThis.AntigravityCodexEffortSlider;
-  delete globalThis.__agCodexEffortSliderDisableAutoBoot;
   delete globalThis.__agCsUiMain;
-  delete globalThis.__agDualMascotRig;
-  delete globalThis.__agPrismMascotArt;
-  try { delete window.__agPrismMascotHop; } catch {}
-  try { delete globalThis.__agPrismMascotHop; } catch {}
-  delete globalThis.__agCrystalPrismCore;
-  delete globalThis.__agVialCore;
-  delete globalThis.__agMotionEngine;
-  delete globalThis.__agAnimatedIcons;
-  delete globalThis.__agCsPulseVialBridge;
-  delete globalThis.__agCsRippleCore;
-  delete globalThis.__agCsUsageCore;
-  delete globalThis.__agCsI18nCore;
-  for (const k of ['__agPrismDomBus', '__agPrismPerfCaps', '__agPrismReducedMotion', '__agPrismApplyIgnoreReducedMotion', '__agPrismReducedMotionGuard', '__agPrismFontCustomizer', '__agPrismI18nExtBeta4', '__agPrismSettingsExtBeta4', '__agPrismRippleWorker', '__agPrismThemeToggle', '__agPrismToggleTheme']) {
+  for (const k of [
+    '__agPrism', '__agClaudeStyle', '__agCsI18n', '__agSP', '__agM', '__agCsLocales',
+    '__agPrismMetricsResolve', '__agPrismRepoBridge', '__agPrismRepoResolve',
+    '__agPrismThoughtBridge', '__agPrismThoughtOnChunk', '__agPrismThoughtResolve',
+    '__agPrismUsageBridge', '__agPrismUsageResolve', '__agPrismBrandLogoSvg',
+    '__agPrismHomeRippleHost', '__agPrismModelGlyphCrystal', '__agPrismStreamChoreography',
+    '__agPrismRimCanvas', '__agPrismSmoothCaret', '__agPrismSvgUtil', '__agPrismRipple', '__agRippleForce2D',
+    '__agMotionEngine', '__agAnimatedIcons', '__agCsRippleCore', '__agCsUsageCore', '__agCsI18nCore',
+    '__agPrismDomBus', '__agPrismPerfCaps', '__agPrismReducedMotion', '__agPrismApplyIgnoreReducedMotion',
+    '__agPrismReducedMotionGuard', '__agPrismFontCustomizer', '__agPrismI18nExtBeta4',
+    '__agPrismSettingsExtBeta4', '__agPrismRippleWorker', '__agPrismThemeToggle', '__agPrismToggleTheme',
+  ]) {
     try { delete window[k]; } catch {}
     try { delete globalThis[k]; } catch {}
   }
-  delete globalThis.__agCsLocales;
   const root = document.documentElement;
   if (root) {
     [
-      'data-ag-prism',
-      'data-ag-cs-style',
-      'data-ag-cs-theme',
-      'data-ag-cs-palette',
-      'data-ag-cs-light-preset',
-      'data-ag-cs-motion',
-      'data-ag-cs-ignore-rm',
-      'data-ag-cs-perf-mode',
-      'data-ag-perf-busy',
-      'data-ag-cs-stream-active',
-      'data-ag-cs-target-fps',
-      'data-ag-cs-telemetry',
-      'data-ag-cs-effort-slider',
-      'data-ces-slider-ready',
-      'data-ag-cs-thought-translate',
-      'data-ag-prism-thought-owner',
-      'data-ag-cs-home',
-      'data-ag-cs-composer',
-      'data-ag-cs-logo-ink',
-      'data-ag-cs-sidebar',
-      'data-ag-cs-sidebar-compact',
-      'data-ag-cs-sidebar-collapsed',
-      'data-ag-cs-sb-fold',
-      'data-ag-cs-has-crab',
-      'data-ag-cs-model-menu',
-      'data-ag-cs-takeover-open',
-      'data-ag-cs-lang',
-      'data-ag-prism-lang',
-      'data-ag-prism-lang-owned',
-      'data-ag-cs-cjk',
-      'data-ag-cs-effort-accent',
-      'data-ag-cs-perf-backdrop',
-      'data-ag-cs-accent',
-      'data-ag-cs-corners',
-      'data-ag-cs-chat-font',
-      'data-ag-cs-code-font',
-      'data-ag-cs-ligatures',
-      'data-ag-cs-ambient',
-      'data-ag-cs-dark-aura',
-      'data-ag-cs-dark-aura-style',
-      'data-ag-prism-thought-view',
-      'data-ag-prism-omni',
-      'data-ag-prism-link-target',
-      'data-ag-prism-sidebar-studio',
-      'data-ag-prism-host-i18n',
-      'data-ag-prism-periodic-picker',
-      'data-ag-prism-project-partitions',
-      'data-ag-pp-open',
-      'data-ag-prism-mode',
-      'data-ag-prism-chat-kind',
-      'data-ag-prism-chat-telemetry',
-      'data-ag-prism-sidebar-host-sync',
-      'data-ag-prism-sidebar-space',
-      'data-ag-prism-scope',
-      'data-ag-cs-space',
-      'data-ag-cs-space-palette',
-      'data-ag-cs-space-accent',
-      'data-ag-cs-win-blur',
-      'data-ag-cs-blur-p',
-      'data-ag-cs-scroll-bottom',
-      'data-ag-cs-resizing',
-      'data-ag-cs-mascot-drag',
-      'data-ag-prism-wallpaper',
-      'data-ag-prism-wallpaper-hole',
-      'data-ag-prism-wp-peek',
-      'data-ag-prism-wp-split',
-      'data-ag-prism-wp-rim',
-      'data-ag-prism-wp-stage',
-      'data-ag-prism-wp-scene',
-      'data-ag-prism-wp-narrow',
-      'data-ag-prism-wp-grain',
-      'data-ag-prism-wp-breath',
-      'data-ag-prism-wp-ap-right',
-      'data-ag-prism-wp-ap-side',
-      'data-ag-prism-wp-paper-veil',
-      'data-ag-prism-wp-brand',
-      'data-ag-prism-wp-amb',
-      'data-ag-prism-wp-curated',
-      'data-ag-prism-wp-curtain',
-      'data-ag-prism-wp-focus',
-      'data-ag-prism-wp-pulse',
-      'data-ag-wp-live',
-      'data-ag-wp-video-blur',
-      'data-ag-prism-suggester',
+      'data-ag-prism', 'data-ag-cs-style', 'data-ag-cs-theme', 'data-ag-cs-palette', 'data-ag-cs-light-preset',
+      'data-ag-cs-motion', 'data-ag-cs-ignore-rm', 'data-ag-cs-perf-mode', 'data-ag-perf-busy', 'data-ag-cs-stream-active',
+      'data-ag-cs-target-fps', 'data-ag-cs-telemetry', 'data-ag-cs-effort-slider', 'data-ces-slider-ready',
+      'data-ag-cs-thought-translate', 'data-ag-prism-thought-owner', 'data-ag-cs-home', 'data-ag-cs-composer',
+      'data-ag-cs-logo-ink', 'data-ag-cs-sidebar', 'data-ag-cs-sidebar-compact', 'data-ag-cs-sidebar-collapsed',
+      'data-ag-cs-sb-fold', 'data-ag-cs-model-menu', 'data-ag-cs-takeover-open', 'data-ag-cs-lang',
+      'data-ag-prism-lang', 'data-ag-prism-lang-owned', 'data-ag-cs-cjk', 'data-ag-cs-effort-accent',
+      'data-ag-cs-perf-backdrop', 'data-ag-cs-accent', 'data-ag-cs-corners', 'data-ag-cs-chat-font',
+      'data-ag-cs-code-font', 'data-ag-cs-ligatures', 'data-ag-cs-ambient', 'data-ag-cs-dark-aura',
+      'data-ag-cs-dark-aura-style', 'data-ag-prism-thought-view', 'data-ag-prism-omni', 'data-ag-prism-link-target',
+      'data-ag-prism-mode', 'data-ag-prism-chat-kind', 'data-ag-prism-chat-telemetry',
+      'data-ag-prism-sidebar-host-sync', 'data-ag-prism-sidebar-space', 'data-ag-prism-scope',
+      'data-ag-cs-space', 'data-ag-cs-space-palette', 'data-ag-cs-space-accent',
+      'data-ag-cs-win-blur', 'data-ag-cs-blur-p', 'data-ag-cs-scroll-bottom', 'data-ag-cs-resizing', 'data-ag-cs-mascot-drag',
     ].forEach((attr) => root.removeAttribute(attr));
     if (root.attributes && typeof root.attributes.length === 'number') {
       Array.from(root.attributes).forEach((attr) => {
-        if (attr && typeof attr.name === 'string' && attr.name.startsWith('data-ag-prism-wp-')) {
+        if (attr && typeof attr.name === 'string' && (attr.name.startsWith('data-ag-prism-wp-') || attr.name.startsWith('data-ag-wp-'))) {
           root.removeAttribute(attr.name);
         }
       });
@@ -407,85 +87,6 @@ const REMOVE_EXPRESSION = `(() => {
     if (root.style && typeof root.style.removeProperty === 'function') {
       root.style.removeProperty('--ag-spring-sidebar-ease');
       root.style.removeProperty('--ag-spring-sidebar-dur');
-      [
-        '--ag-prism-wp-opacity',
-        '--ag-prism-wp-media-opacity',
-        '--ag-prism-wp-blur',
-        '--ag-prism-wp-filter',
-        '--ag-prism-wp-blur-pad',
-        '--ag-prism-wp-dim',
-        '--ag-prism-wp-fit',
-        '--ag-prism-wp-scrim-rgb',
-        '--ag-prism-wp-sidebar-rgb',
-        '--ag-prism-wp-tint-rgb',
-        '--ag-prism-wp-rim-rgb',
-        '--ag-prism-wp-reading-alpha',
-        '--ag-prism-wp-sidebar-alpha',
-        '--ag-prism-wp-home-alpha',
-        '--ag-prism-wp-shell-alpha',
-        '--ag-prism-wp-split-x',
-        '--ag-prism-wp-px',
-        '--ag-prism-wp-py',
-        '--ag-prism-wp-scale',
-        '--ag-prism-wp-l0',
-        '--ag-prism-wp-l1',
-        '--ag-prism-wp-l2',
-        '--ag-prism-wp-l3',
-        '--ag-prism-wp-l4',
-        '--ag-prism-wp-l0-rgb',
-        '--ag-prism-wp-l1-rgb',
-        '--ag-prism-wp-l2-rgb',
-        '--ag-prism-wp-l3-rgb',
-        '--ag-prism-wp-l4-rgb',
-        '--ag-prism-wp-code-bg',
-        '--ag-prism-wp-code-rgb',
-        '--ag-prism-wp-code-head-rgb',
-        '--ag-prism-wp-border',
-        '--ag-prism-wp-border-strong',
-        '--ag-prism-wp-divider',
-        '--ag-prism-wp-rim-top',
-        '--ag-prism-wp-shadow',
-        '--ag-prism-wp-island-shadow',
-        '--ag-prism-wp-surf-alpha',
-        '--ag-prism-wp-comp-alpha',
-        '--ag-prism-wp-code-alpha',
-        '--ag-prism-wp-focal-x',
-        '--ag-prism-wp-focal-y',
-        '--ag-prism-wp-obj-pos',
-        '--ag-prism-wp-col-left',
-        '--ag-prism-wp-col-right',
-        '--ag-prism-wp-col-width',
-        '--ag-prism-wp-melt-bg',
-        '--ag-prism-wp-sidebar-melt',
-        '--ag-prism-wp-top-guard',
-        '--ag-prism-wp-local-cloud',
-        '--ag-prism-wp-ap-l',
-        '--ag-prism-wp-ap-t',
-        '--ag-prism-wp-ap-r',
-        '--ag-prism-wp-ap-b',
-        '--ag-prism-wp-ap-w',
-        '--ag-prism-wp-ap-h',
-        '--ag-prism-wp-sb-ap-t',
-        '--ag-prism-wp-sb-ap-b',
-        '--ag-prism-wp-sb-ap-h',
-        '--ag-prism-wp-plaque-left',
-        '--ag-prism-wp-amb-rgb',
-        '--ag-prism-wp-amb-top',
-        '--ag-prism-wp-amb-rim',
-        '--ag-prism-wp-brand-rgb',
-        '--ag-prism-wp-brand-hex',
-        '--ag-prism-wp-brand-fg',
-        '--ag-prism-wp-brand-soft',
-        '--ag-prism-wp-brand-border',
-      ].forEach((p) => root.style.removeProperty(p));
-      if (typeof root.style.length === 'number' && typeof root.style.item === 'function') {
-        const extra = [];
-        for (let i = 0; i < root.style.length; i++) {
-          const k = root.style.item(i);
-          if (k && k.startsWith('--ag-prism-wp-')) extra.push(k);
-        }
-        extra.forEach((p) => root.style.removeProperty(p));
-      }
     }
   }
   const chunkParents = new Set();
@@ -678,7 +279,7 @@ const REMOVE_EXPRESSION = `(() => {
   const nodes = document.querySelectorAll(
     '#' + ${JSON.stringify(STYLE_ID)} +
     ', #' + ${JSON.stringify(LEGACY_STYLE_ID)} +
-    ', #ag-prism-host-alert-css, #ag-prism-mascot-hop-style, .ag-prism-mascot-hop-layer, #ag-prism-custom-fonts-style, #ag-prism-settings-ext-beta4-css, #ag-prism-local-fonts-list, #ag-prism-settings-v101-css, #ag-prism-studio-v101-css, #ag-prism-omni-css, #ag-prism-sidebar-studio-css, #ag-prism-periodic-stub-css, #ag-prism-periodic-picker-css, #ag-prism-periodic-picker-root, .ag-pp-hold-ring, .ag-pp-mini-keycap, #ag-prism-project-partitions-css, #ag-prism-part-hide-css, .ag-prism-partitions-root, .ag-prism-part-add-btn, .ag-prism-part-menu-item, .ag-prism-part-menu-sep, .ag-prism-part-popup, .ag-prism-part-dialog-backdrop, #ag-prism-inline-diff-css, #ag-prism-wallpaper-root, #ag-prism-wallpaper-css, #ag-prism-wallpaper-ui-css, #ag-prism-wp-optics-css, #ag-prism-wp-hud, #ag-prism-wp-hud-css, #ag-prism-wp-plaque, #ag-prism-wp-plaque-css, #ag-prism-wp-pulse-line, #ag-prism-wp-split-curtain, #ag-prism-suggester-css, #ag-prism-model-dd-css, [data-testid="prism-suggest-trigger"], [data-testid="prism-ghost-overlay"], #ag-prism-storage-guard, #ag-prism-storage-guard-css, #ag-prism-dock-trigger-css, [data-testid="ag-prism-dock-trigger"], [data-testid="ag-prism-dock-host"], #ag-prism-overlay-portal, #ag-cs-settings-sec, [data-testid="prism-thought-ai-config"], [data-testid="prism-thought-general-config"], .ag-omni-dock, .ag-omni-menu, .ag-prism-omni-menu, .ag-prism-omni-pane, [data-ag-prism-omni-owned="1"], [data-ag-prism-sidebar-owned="1"], .ag-prism-sidebar-studio, .ag-prism-sidebar-rail, .ag-prism-sidebar-popover, .ag-prism-sidebar-modal, .ag-cs-home-panel, .ag-cs-home-panel-seat, .ag-cs-ripple-layer, .ag-cs-ripple-host, .ag-cs-conv-aura-host, .ag-cs-crab, .ag-cs-dual-stage, .ag-cs-crab-stage, .ag-cs-mascot-stage, .ag-cs-mascot, .ag-v2-mascot-stage, .ag-v2-habitat-prop, .ag-cs-crystal-bar, [data-testid="orchestrator-effort-bar"], .ag-cs-prism-rim-cv, .ag-cs-code-fold-btn, .ag-cs-nav-outline-popover, .ag-cs-nav-outline-trigger, .ag-cs-smooth-caret, .ag-cs-perf-backdrop, .ag-cs-ctx-menu, .ag-cs-ctx-toast'
+    ', #ag-prism-host-alert-css, #ag-prism-mascot-hop-style, .ag-prism-mascot-hop-layer, #ag-prism-custom-fonts-style, #ag-prism-settings-ext-beta4-css, #ag-prism-local-fonts-list, #ag-prism-settings-v101-css, #ag-prism-studio-v101-css, #ag-prism-omni-css, #ag-prism-sidebar-studio-css, #ag-prism-periodic-stub-css, #ag-prism-periodic-picker-css, #ag-prism-periodic-picker-root, .ag-pp-hold-ring, .ag-pp-mini-keycap, #ag-prism-project-partitions-css, #ag-prism-part-hide-css, .ag-prism-partitions-root, .ag-prism-part-add-btn, .ag-prism-part-menu-item, .ag-prism-part-menu-sep, .ag-prism-part-popup, .ag-prism-part-dialog-backdrop, #ag-prism-inline-diff-css, #ag-prism-wallpaper-root, #ag-prism-wallpaper-css, #ag-prism-wallpaper-ui-css, #ag-prism-wp-optics-css, #ag-prism-wp-hud, #ag-prism-wp-hud-css, #ag-prism-wp-plaque, #ag-prism-wp-plaque-css, #ag-prism-suggester-css, #ag-prism-model-dd-css, [data-testid="prism-suggest-trigger"], [data-testid="prism-ghost-overlay"], #ag-prism-storage-guard, #ag-prism-storage-guard-css, #ag-prism-dock-trigger-css, [data-testid="ag-prism-dock-trigger"], [data-testid="ag-prism-dock-host"], #ag-prism-overlay-portal, #ag-cs-settings-sec, [data-testid="prism-thought-ai-config"], [data-testid="prism-thought-general-config"], .ag-omni-dock, .ag-omni-menu, .ag-prism-omni-menu, .ag-prism-omni-pane, [data-ag-prism-omni-owned="1"], [data-ag-prism-sidebar-owned="1"], .ag-prism-sidebar-studio, .ag-prism-sidebar-rail, .ag-prism-sidebar-popover, .ag-prism-sidebar-modal, .ag-cs-home-panel, .ag-cs-home-panel-seat, .ag-cs-ripple-layer, .ag-cs-ripple-host, .ag-cs-conv-aura-host, .ag-cs-crab, .ag-cs-dual-stage, .ag-cs-crab-stage, .ag-cs-mascot-stage, .ag-cs-mascot, .ag-v2-mascot-stage, .ag-v2-habitat-prop, .ag-cs-crystal-bar, [data-testid="orchestrator-effort-bar"], .ag-cs-prism-rim-cv, .ag-cs-code-fold-btn, .ag-cs-nav-outline-popover, .ag-cs-nav-outline-trigger, .ag-cs-smooth-caret, .ag-cs-perf-backdrop, .ag-cs-ctx-menu, .ag-cs-ctx-toast'
   );
   nodes.forEach((n) => n.remove());
   try { (window.__agPrismTitleBarOverlay || globalThis.__agPrismTitleBarOverlay)?.dispose?.(document, window); } catch (e) {}

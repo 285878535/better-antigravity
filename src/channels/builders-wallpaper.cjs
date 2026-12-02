@@ -12,6 +12,7 @@ const {
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
+const { reconcileConfigAliases } = require('../config/schema.cjs');
 
 const WALLPAPER_L0_FILES = Object.freeze([
   'vendor/wallpaper/wallpaper-client.js',
@@ -137,21 +138,32 @@ function createWallpaperChannelBuilders({ rootDir, readConfig, bundleCache }) {
   }
 
   // Ch7 L0 常驻轻壳（桥接 + 最小挂载 + 9 语种设置卡，严控 <= 64 KB 预算，零内联 L1/L2）
-  function buildWallpaperExpression(_config = null, opts = null) {
+  function shouldEnableWallpaper(config = null) {
+    const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
+    return cfg?.features?.wallpaper !== false;
+  }
+
+  function buildWallpaperExpression(config = null, opts = null) {
+    let cfg = config, buildOpts = opts;
+    if (!buildOpts && cfg && typeof cfg === 'object' && ('cachePath' in cfg || 'noDiskCache' in cfg || 'deferCacheWrite' in cfg)) {
+      buildOpts = cfg;
+      cfg = null;
+    }
+    if (!shouldEnableWallpaper(cfg)) return '';
     let minClient = '';
     let minSettingsUi = '';
     let codeHash = '';
-    if (opts && typeof opts.customClientSource === 'string' && typeof opts.customSettingsUiSource === 'string') {
-      minClient = opts.customClientSource ? minifySingleSource(opts.customClientSource) : '';
+    if (buildOpts && typeof buildOpts.customClientSource === 'string' && typeof buildOpts.customSettingsUiSource === 'string') {
+      minClient = buildOpts.customClientSource ? minifySingleSource(buildOpts.customClientSource) : '';
       const minI18nCustom =
-        typeof opts.customSettingsUiI18nSource === 'string' && opts.customSettingsUiI18nSource
-          ? minifySingleSource(opts.customSettingsUiI18nSource)
+        typeof buildOpts.customSettingsUiI18nSource === 'string' && buildOpts.customSettingsUiI18nSource
+          ? minifySingleSource(buildOpts.customSettingsUiI18nSource)
           : '';
-      const minUiCustom = opts.customSettingsUiSource ? minifySingleSource(opts.customSettingsUiSource) : '';
+      const minUiCustom = buildOpts.customSettingsUiSource ? minifySingleSource(buildOpts.customSettingsUiSource) : '';
       minSettingsUi = minI18nCustom && minUiCustom ? `${minI18nCustom};\n${minUiCustom}` : minUiCustom;
       codeHash = minClient && minSettingsUi ? computeHash(`${minClient}\n${minSettingsUi}`) : '';
     } else {
-      const compiled = readCompiledWallpaperAssets(opts);
+      const compiled = readCompiledWallpaperAssets(buildOpts);
       minClient = compiled.minClient;
       minSettingsUi = compiled.minSettingsUi;
       codeHash = compiled.codeHash;
@@ -203,7 +215,6 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         'ag-prism-wp-hud-css',
         'ag-prism-wp-plaque',
         'ag-prism-wp-plaque-css',
-        'ag-prism-wp-split-curtain',
         'ag-prism-wp-fg-canvas',
         'ag-prism-wp-hitl-rim',
         'ag-prism-wp-ripple-ring',
@@ -438,6 +449,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   }
 
   return {
+    shouldEnableWallpaper,
     buildWallpaperExpression,
     buildWallpaperRuntimeExpression,
     buildWallpaperHudExpression,

@@ -9,7 +9,7 @@ import zlib from 'node:zlib';
 import { createRequire } from 'node:module';
 
 import { createSettingsMiniDom } from './helpers/mini-dom.mjs';
-import { installLocalEngineDlc, installRemotePack, uninstallPack, getInstallStatus, getDlcState } from '../src/daemon/dlc-manager-service.mjs';
+import { installLocalEngineDlc, installRemotePack, uninstallPack, getInstallStatus, getDlcState, importOfflineZip } from '../src/daemon/dlc-manager-service.mjs';
 import { executePrismDockAction } from '../src/daemon/prism-dock-rpc.mjs';
 import { ChannelServiceManager } from '../src/daemon/channel-services.mjs';
 import { createWallpaperService } from '../vendor/wallpaper/wallpaper-service.mjs';
@@ -1754,4 +1754,12 @@ test('Codex P1 回归：下载途中 uninstallPack 中止并串行阻塞在途 i
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('Wave R DLC facade exports offline engine import and both installer manifests protect dlc/', () => {
+  assert.equal(typeof importOfflineZip, 'function');
+  const cs = fs.readFileSync(path.join(ROOT, 'installer', 'common', 'InstallManifest.cs'), 'utf8');
+  const swift = fs.readFileSync(path.join(ROOT, 'installer', 'macos', 'Common', 'InstallManifest.swift'), 'utf8');
+  assert.match(cs, /"dlc\/"/);
+  assert.match(swift, /"dlc\/"/);
 });
