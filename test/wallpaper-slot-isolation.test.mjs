@@ -158,7 +158,7 @@ function createDispatcherHarness(svc, initialCfg) {
   };
 }
 
-test('Track 2 #1: 顶栏/Dock 经 SETTING_BINDING 切离 live-scene 立即真关窗(0 standby)并广播清零，切回即拉起并推最新 liveScene', async () => {
+test('Wave O Track 1 #1: 单槽 live-scene 在宿主主题切换时保持零重连，点太阳暂关 (enabled:false) 立即真关窗零 standby 且恢复即重连', async () => {
   const env = createFakeEnv(makeTmp());
   let hostCfgRef = { themeOverride: 'dark', skin: 'prism-obsidian' };
   const svc = createWallpaperService({
@@ -178,7 +178,6 @@ test('Track 2 #1: 顶栏/Dock 经 SETTING_BINDING 切离 live-scene 立即真关
   const harness = createDispatcherHarness(svc, hostCfgRef);
   hostCfgRef = harness.getHostCfg();
 
-  // Keep getActiveTheme synchronized with dispatcher's hostCfg
   const origUpdate = harness.rpc.channelOrchestrator.updateConfigSetting;
   harness.rpc.channelOrchestrator.updateConfigSetting = (k, v) => {
     const ok = origUpdate(k, v);
@@ -196,104 +195,119 @@ test('Track 2 #1: 顶栏/Dock 经 SETTING_BINDING 切离 live-scene 立即真关
     await svc.handleRpc('authorize-steam', { path: env.steamRoot });
     await svc.handleRpc('scan-steam');
 
-    // 1) Dark 槽选 live-scene A，Light 槽选普通静默视频 998877
-    const selDark = await svc.handleRpc('select-steam', { workshopId: '3462279189', slot: 'dark' });
-    assert.equal(selDark.ok, true);
-    assert.equal(selDark.liveScene.workshopId, '3462279189');
-    const selLight = await svc.handleRpc('select-steam', { workshopId: '998877', slot: 'light' });
-    assert.equal(selLight.ok, true);
-    // Editing inactive light slot must NOT kill active dark live-scene!
-    assert.equal(env.wgcRunner.getActiveBridge()?.workshopId, '3462279189');
-    assert.equal(env.wgcRunner.stopCalls.length, 0);
-
-    // 2) 模拟顶栏太阳/月亮图标通过 SETTING_BINDING 切到浅色普通视频 -> refresh 立即执行，随后真关窗 (standby=0!) 且广播清零 liveScene
-    harness.evals.length = 0;
-    await harness.sendSetting({ key: 'themeOverride', value: 'light' });
-    assert.equal(harness.events[0], 'refresh:light:prism-obsidian');
-    assert.equal(env.wgcRunner.standbyCalls.length, 0, '切离场景绝不可进入 45s WARM_STANDBY');
-    assert.equal(env.wgcRunner.stopCalls.length, 1, '切到浅色普通视频必须立即 stopLiveBridge');
-    assert.equal(env.wgcRunner.stopCalls[0].closeWeWindow, true, '必须传 closeWeWindow: true 真关 WE 窗口');
-    assert.equal(env.wgcRunner.getActiveBridge(), null);
-    assert.equal(svc.getConfigSync('light').liveScene, undefined);
-    assert.equal(harness.evals.some((e) => e.includes('__agPrismWallpaper?.applyConfig?.') && !e.includes('"liveScene"')), true);
-
-    // 3) 模拟切回深色 live-scene A -> 自动自愈拉起并向前端广播新 port/token
-    harness.evals.length = 0;
-    await harness.sendSetting({ action: 'patch-batch', entries: { themeOverride: 'dark' } });
-    assert.equal(env.wgcRunner.getActiveBridge()?.workshopId, '3462279189');
-    const darkCfg = svc.getConfigSync('dark');
-    assert.equal(darkCfg.liveScene.workshopId, '3462279189');
-    assert.equal(darkCfg.liveScene.port, 58002);
-    assert.equal(harness.evals.some((e) => e.includes('__agPrismWallpaper?.applyConfig?.') && e.includes('"workshopId":"3462279189"') && e.includes('"port":58002')), true);
-
-    // 4) 模拟 themeOverride='auto' 下切 skin -> prism-crystal（亮色）同样触发真关窗
-    await harness.sendSetting({ action: 'patch-batch', entries: { themeOverride: 'auto', skin: 'prism-crystal' } });
-    assert.equal(env.wgcRunner.standbyCalls.length, 0);
-    assert.equal(env.wgcRunner.stopCalls.length, 2);
-    assert.equal(env.wgcRunner.getActiveBridge(), null);
-  } finally {
-    await svc.dispose();
-    fs.rmSync(env.tmp, { recursive: true, force: true });
-  }
-});
-
-test('Track 2 #2: 双槽均配 live-scene (A <-> B) 互切复用常驻桥零关窗；非活跃槽配场景不后台偷跑', async () => {
-  const env = createFakeEnv(makeTmp());
-  let theme = 'light';
-  const svc = createWallpaperService({
-    baseDir: env.tmp,
-    configPath: env.configPath,
-    sidecarDataDir: env.sidecarDataDir,
-    dlcDir: env.dlcDir,
-    platform: 'win32',
-    wgcRunner: env.wgcRunner,
-    getActiveTheme: () => theme,
-    detectEnvironmentImpl: async () => ({
-      ok: true, supported: true, weExe: env.weExe, ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
-      preferredEncoder: 'libx264', wgcAvailable: true, engineMode: 'live-wgc',
-    }),
-    execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
-  });
-  const harness = createDispatcherHarness(svc, { themeOverride: 'light', skin: 'prism-crystal' });
-
-  try {
-    await svc.handleRpc('authorize-steam', { path: env.steamRoot });
-    await svc.handleRpc('scan-steam');
-
-    // 1) 当前在浅色普通视频模式，用户仅在 Dock 预览 Tab 给“深色槽”配置场景 A -> 绝不能在后台偷跑拉起 WE 窗口！
-    await svc.handleRpc('select-steam', { workshopId: '998877', slot: 'light' });
-    const bgDark = await svc.handleRpc('select-steam', { workshopId: '3462279189', slot: 'dark' });
-    assert.equal(bgDark.ok, true);
-    assert.equal(bgDark.deferredUntilSlotActive, true);
-    assert.equal(env.wgcRunner.startCalls.length, 0, '非活跃槽配置场景绝不可在后台偷跑启动');
-    assert.equal(env.wgcRunner.getActiveBridge(), null);
-
-    // 2) 给浅色槽也选中场景 B -> 立即拉起 B
-    const fgLight = await svc.handleRpc('select-steam', { workshopId: '3632513108', slot: 'light' });
-    assert.equal(fgLight.ok, true);
-    assert.equal(fgLight.liveScene.workshopId, '3632513108');
+    // 1) 单槽选择 live-scene A（即使带 slot: 'light' 参数也统一落主槽 dark）
+    const sel = await svc.handleRpc('select-steam', { workshopId: '3462279189', slot: 'light' });
+    assert.equal(sel.ok, true);
+    assert.equal(sel.slot, 'dark');
+    assert.equal(sel.liveScene.workshopId, '3462279189');
     assert.equal(env.wgcRunner.startCalls.length, 1);
 
-    // 3) 从浅色场景 B 切向深色场景 A -> 复用常驻桥零关窗热切！
-    theme = 'dark';
-    await harness.sendSetting({ key: 'themeOverride', value: 'dark' });
-    assert.equal(env.wgcRunner.stopCalls.length, 0, '场景 A <-> 场景 B 互切不应关窗');
+    // 2) OS / 配置主题在浅色与深色间切换时（壁纸保持 enabled=true）绝不触发冗余场景重连或关窗
+    await harness.sendSetting({ key: 'themeOverride', value: 'light' });
+    assert.equal(env.wgcRunner.startCalls.length, 1, '壁纸开启时切换主题绝不可重连场景');
+    assert.equal(env.wgcRunner.stopCalls.length, 0);
     assert.equal(env.wgcRunner.standbyCalls.length, 0);
-    assert.equal(env.wgcRunner.startCalls.length, 2);
-    assert.equal(env.wgcRunner.startCalls[1].reusedBridge, true);
     assert.equal(env.wgcRunner.getActiveBridge()?.workshopId, '3462279189');
+
+    // 3) 模拟点太阳暂关壁纸 (enabled: false) -> 立即 stopLiveBridge({ closeWeWindow: true }), 0 standby, 完整保留场景配置
+    harness.evals.length = 0;
+    const paused = await svc.handleRpc('save-config', { enabled: false });
+    assert.equal(paused.ok, true);
+    assert.equal(env.wgcRunner.standbyCalls.length, 0, '关壁纸绝不可进入 45s WARM_STANDBY');
+    assert.equal(env.wgcRunner.stopCalls.length, 1);
+    assert.equal(env.wgcRunner.stopCalls[0].closeWeWindow, true);
+    assert.equal(env.wgcRunner.getActiveBridge(), null);
+    assert.equal(svc.getConfigSync('dark').liveScene, undefined);
+    assert.equal(svc.getConfigSync('dark').slots.dark.source.steamId, '3462279189');
+
+    // 4) 模拟点 Toast [恢复壁纸] (enabled: true) -> 立即恢复原 live-scene A
+    const resumed = await svc.handleRpc('save-config', { enabled: true });
+    assert.equal(resumed.ok, true);
+    assert.equal(env.wgcRunner.startCalls.length, 2);
+    assert.equal(env.wgcRunner.getActiveBridge()?.workshopId, '3462279189');
+    assert.equal(svc.getConfigSync('dark').liveScene.workshopId, '3462279189');
   } finally {
     await svc.dispose();
     fs.rmSync(env.tmp, { recursive: true, force: true });
   }
 });
 
-test('Track 2 #3: 关闭总开关、切回本地视频/builtin、clear-media、we-scene-switch-mode(baked-loop) 一律真关窗零 standby', async () => {
+test('Wave O Track 1 #2: 单槽无损继承旧 slots.light（slots.dark 为空时）且不覆盖已有 dark 壁纸 + live-scene A <-> B 复用常驻桥', async () => {
+  const env = createFakeEnv(makeTmp());
+  const { readConfigFileSync, writeConfigFileAtomicSync } = await import('../vendor/wallpaper/recipe-store.mjs');
+
+  try {
+    // A) 旧配置文件：slots.dark 为空/默认 obsidian-caustics，slots.light 有用户本地壁纸 -> 无损继承进 slots.dark，且之后切回 builtin 不回弹
+    writeConfigFileAtomicSync(env.configPath, {
+      schemaVersion: 2,
+      enabled: true,
+      slots: {
+        dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' } },
+        light: { source: { kind: 'local', path: env.localVideo }, stage: 'island', blurPx: 8 },
+      },
+    });
+    const migrated = readConfigFileSync(env.configPath);
+    assert.equal(migrated.slots.dark.source.kind, 'local');
+    assert.equal(path.normalize(migrated.slots.dark.source.path), path.normalize(env.localVideo));
+    assert.equal(migrated.slots.dark.stage, 'island');
+    assert.equal(migrated.slots.dark.blurPx, 8);
+    assert.equal(migrated.slots.light.source.builtinId, 'daylight-blinds', '迁移后重置旧 light 槽防后续切回 obsidian-caustics 回弹');
+
+    // B) 旧配置文件：slots.dark 已有用户壁纸时绝不被 slots.light 覆盖
+    const darkImg = path.join(env.tmp, 'dark-keep.jpg');
+    makeJpg(darkImg);
+    writeConfigFileAtomicSync(env.configPath, {
+      schemaVersion: 2,
+      enabled: true,
+      slots: {
+        dark: { source: { kind: 'local', path: darkImg } },
+        light: { source: { kind: 'local', path: env.localVideo } },
+      },
+    });
+    const preserved = readConfigFileSync(env.configPath);
+    assert.equal(path.normalize(preserved.slots.dark.source.path), path.normalize(darkImg));
+
+    // C) live-scene A <-> B 互切复用常驻桥零关窗
+    const svc = createWallpaperService({
+      baseDir: env.tmp,
+      configPath: env.configPath,
+      sidecarDataDir: env.sidecarDataDir,
+      dlcDir: env.dlcDir,
+      platform: 'win32',
+      wgcRunner: env.wgcRunner,
+      detectEnvironmentImpl: async () => ({
+        ok: true, supported: true, weExe: env.weExe, ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+        preferredEncoder: 'libx264', wgcAvailable: true, engineMode: 'live-wgc',
+      }),
+      execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+    });
+    try {
+      await svc.handleRpc('authorize-steam', { path: env.steamRoot });
+      await svc.handleRpc('scan-steam');
+      const rA = await svc.handleRpc('select-steam', { workshopId: '3462279189', slot: 'dark' });
+      assert.equal(rA.ok, true);
+      assert.equal(rA.liveScene.workshopId, '3462279189');
+
+      const rB = await svc.handleRpc('select-steam', { workshopId: '3632513108', slot: 'dark' });
+      assert.equal(rB.ok, true);
+      assert.equal(env.wgcRunner.stopCalls.length, 0);
+      assert.equal(env.wgcRunner.standbyCalls.length, 0);
+      assert.equal(env.wgcRunner.startCalls.length, 2);
+      assert.equal(env.wgcRunner.startCalls[1].reusedBridge, true);
+      assert.equal(env.wgcRunner.getActiveBridge()?.workshopId, '3632513108');
+    } finally {
+      await svc.dispose();
+    }
+  } finally {
+    fs.rmSync(env.tmp, { recursive: true, force: true });
+  }
+});
+
+test('Wave O Track 1 #3: 关闭总开关、切回本地视频/builtin、clear-media、we-scene-switch-mode(baked-loop) 一律真关窗零 standby', async () => {
   const env = createFakeEnv(makeTmp());
   const bakedCacheFile = path.join(env.dlcDir, 'wallpaper-scene-engine', 'rendered-cache', '3462279189_0123456789ab.mp4');
   makeMp4(bakedCacheFile);
 
-  let theme = 'dark';
   const svc = createWallpaperService({
     baseDir: env.tmp,
     configPath: env.configPath,
@@ -301,7 +315,7 @@ test('Track 2 #3: 关闭总开关、切回本地视频/builtin、clear-media、w
     dlcDir: env.dlcDir,
     platform: 'win32',
     wgcRunner: env.wgcRunner,
-    getActiveTheme: () => theme,
+    getActiveTheme: () => 'dark',
     detectEnvironmentImpl: async () => ({
       ok: true, supported: true, weExe: env.weExe, ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
       preferredEncoder: 'libx264', wgcAvailable: true, engineMode: 'live-wgc',
@@ -322,12 +336,9 @@ test('Track 2 #3: 关闭总开关、切回本地视频/builtin、clear-media、w
     assert.equal(env.wgcRunner.stopCalls[0].closeWeWindow, true);
     assert.equal(env.wgcRunner.getActiveBridge(), null);
 
-    // 2) 复开 enabled: true 自动拉起 -> 双槽都曾有同场景时把当前 dark 槽改为本地视频 -> 必须立即真关窗（不可被惰性 light 槽串音保活）
+    // 2) 复开 enabled: true 自动拉起 -> 改为本地视频 -> 立即真关窗
     await svc.handleRpc('save-config', { enabled: true });
     assert.equal(env.wgcRunner.getActiveBridge()?.workshopId, '3462279189');
-    await svc.handleRpc('save-config', {
-      slots: { light: { mediaType: 'live-scene', source: { kind: 'steam', steamId: '3462279189', mediaType: 'scene', sceneId: '3462279189' } } },
-    });
     await svc.handleRpc('save-config', { slot: 'dark', mediaPath: env.localVideo });
     assert.equal(env.wgcRunner.standbyCalls.length, 0);
     assert.equal(env.wgcRunner.stopCalls.length, 2);
@@ -341,37 +352,23 @@ test('Track 2 #3: 关闭总开关、切回本地视频/builtin、clear-media、w
     assert.equal(env.wgcRunner.stopCalls.length, 3);
     assert.equal(env.wgcRunner.getActiveBridge(), null);
 
-    // 4) 切回场景后走 we-scene-switch-mode -> baked-loop -> 真关窗
+    // 4) 切回场景后走 we-scene-apply-baked 无效路径不先杀桥 -> we-scene-switch-mode -> baked-loop -> 真关窗
     await svc.handleRpc('select-steam', { workshopId: '3462279189', slot: 'dark' });
     assert.equal(env.wgcRunner.getActiveBridge()?.workshopId, '3462279189');
     const propsInfo = await svc.handleRpc('we-scene-props-get', { workshopId: '3462279189' });
     const bakedPath = path.join(env.dlcDir, 'wallpaper-scene-engine', 'rendered-cache', `3462279189_${propsInfo.propsHash}.mp4`);
     makeMp4(bakedPath);
 
-    // Codex P1 回归：非活跃 light 槽应用烘焙或无效路径，以及非活跃 light 槽 pick-media / select-recent，绝不误杀 dark 正在运行的 live-scene 桥
-    const stopsBeforeInactive = env.wgcRunner.stopCalls.length;
-    const badApply = await svc.handleRpc('we-scene-apply-baked', { workshopId: '3462279189', bakedPath: path.join(env.tmp, 'missing.mp4'), slot: 'dark' }, { getActiveTheme: () => theme });
+    const stopsBeforeBad = env.wgcRunner.stopCalls.length;
+    const badApply = await svc.handleRpc('we-scene-apply-baked', { workshopId: '3462279189', bakedPath: path.join(env.tmp, 'missing.mp4'), slot: 'dark' });
     assert.equal(badApply.ok, false);
-    assert.equal(env.wgcRunner.stopCalls.length, stopsBeforeInactive, '校验失败前绝不可先杀桥');
-    const inactiveBaked = await svc.handleRpc('we-scene-apply-baked', { workshopId: '3462279189', bakedPath, slot: 'light' }, { getActiveTheme: () => theme });
-    assert.equal(inactiveBaked.ok, true);
-    assert.equal(env.wgcRunner.stopCalls.length, stopsBeforeInactive, '编辑非活跃 light 槽应用烘焙绝不可杀 dark 桥');
-    const pickInactive = await svc.handleRpc('pick-media', { slot: 'light', autoEnable: true }, { getActiveTheme: () => theme });
-    // pick-media without mock falls back to manual-input-required; test select-recent instead after saving localVideo to light via save-config
-    assert.ok(pickInactive);
-    await svc.handleRpc('save-config', { slot: 'light', mediaPath: env.localVideo }, { getActiveTheme: () => theme });
-    const lightCfg = svc.getConfigSync('dark');
-    const recId = lightCfg.library?.recent?.[0]?.id;
-    assert.ok(recId);
-    await svc.handleRpc('select-recent', { id: recId, slot: 'light' }, { getActiveTheme: () => theme });
-    assert.equal(env.wgcRunner.stopCalls.length, stopsBeforeInactive, '非活跃 light 槽 select-recent 绝不可杀 dark 桥');
-    assert.equal(env.wgcRunner.getActiveBridge()?.workshopId, '3462279189');
+    assert.equal(env.wgcRunner.stopCalls.length, stopsBeforeBad, '校验失败前绝不可先杀桥');
 
-    const baked = await svc.handleRpc('we-scene-switch-mode', { mode: 'baked-loop', workshopId: '3462279189', slot: 'dark' }, { getActiveTheme: () => theme });
+    const baked = await svc.handleRpc('we-scene-switch-mode', { mode: 'baked-loop', workshopId: '3462279189', slot: 'dark' });
     assert.equal(baked.ok, true);
     assert.equal(baked.cached, true);
     assert.equal(env.wgcRunner.standbyCalls.length, 0);
-    assert.equal(env.wgcRunner.stopCalls.length, stopsBeforeInactive + 1);
+    assert.equal(env.wgcRunner.stopCalls.length, stopsBeforeBad + 1);
     assert.equal(env.wgcRunner.getActiveBridge(), null);
   } finally {
     await svc.dispose();

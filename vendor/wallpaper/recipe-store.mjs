@@ -330,6 +330,14 @@ export function sanitizeStoredConfig(raw) {
     const rawSlots = isPlainObject(src.slots) ? src.slots : {};
     darkSlot = sanitizeSlotConfig(rawSlots.dark, 'dark');
     lightSlot = sanitizeSlotConfig(rawSlots.light, 'light');
+    // 单槽迁移兼容：当主槽 slots.dark 为空/默认且旧 slots.light 存在用户自定义壁纸时无损继承
+    const rawDarkMissing = !isPlainObject(rawSlots.dark) || !isPlainObject(rawSlots.dark.source);
+    const darkIsDefault = darkSlot.source.kind === 'builtin' && darkSlot.source.builtinId === DEFAULT_DARK_BUILTIN_ID && !darkSlot.mediaType && (rawDarkMissing || !hasOwn(rawSlots.dark.source, 'kind') || strLow(rawSlots.dark.source.kind) === 'builtin');
+    const lightHasCustom = isPlainObject(rawSlots.light) && (lightSlot.source.kind !== 'builtin' || (lightSlot.source.builtinId && lightSlot.source.builtinId !== DEFAULT_LIGHT_BUILTIN_ID && lightSlot.source.builtinId !== DEFAULT_DARK_BUILTIN_ID));
+    if (darkIsDefault && lightHasCustom) {
+      darkSlot = sanitizeSlotConfig(lightSlot, 'dark');
+      lightSlot = cloneDefaultSlot('light');
+    }
   }
 
   const rawSteam = isPlainObject(src.steam) ? src.steam : {};
@@ -341,23 +349,20 @@ export function sanitizeStoredConfig(raw) {
   const rawHotkey = typeof src.peekHotkey === 'string' ? src.peekHotkey.trim() : '';
 
   const darkPath = darkSlot.source.kind !== 'builtin' && darkSlot.source.path ? darkSlot.source.path : '';
-  const lightPath = lightSlot.source.kind !== 'builtin' && lightSlot.source.path ? lightSlot.source.path : '';
-  const primarySlotPath = darkPath || lightPath;
+  const primarySlotPath = darkPath;
   let mirroredMediaPath = '';
   if (isLegacyV1) {
     mirroredMediaPath = primarySlotPath || legacyMediaPath;
   } else if (hasOwn(src, 'mediaPath') || hasOwn(src, 'path')) {
     const rawMirror = typeof src.mediaPath === 'string' ? src.mediaPath.trim() : (typeof src.path === 'string' ? src.path.trim() : '');
     if (!rawMirror) mirroredMediaPath = '';
-    else if (rawMirror === darkPath || rawMirror === lightPath) mirroredMediaPath = rawMirror;
+    else if (rawMirror === darkPath) mirroredMediaPath = rawMirror;
     else mirroredMediaPath = primarySlotPath;
   } else {
     mirroredMediaPath = primarySlotPath;
   }
   const inferredType = inferMediaTypeFromPath(mirroredMediaPath);
-  const mirroredIsScene =
-    (mirroredMediaPath && darkSlot.source.kind === 'steam' && darkSlot.source.mediaType === 'scene' && mirroredMediaPath === darkPath) ||
-    (mirroredMediaPath && lightSlot.source.kind === 'steam' && lightSlot.source.mediaType === 'scene' && mirroredMediaPath === lightPath);
+  const mirroredIsScene = Boolean(mirroredMediaPath && darkSlot.source.kind === 'steam' && darkSlot.source.mediaType === 'scene' && mirroredMediaPath === darkPath);
   const mirroredMediaType = mirroredMediaPath
     ? (mirroredIsScene ? 'scene' : (inferredType || (ALLOWED_SLOT_MEDIA_TYPES.has(src.mediaType) ? src.mediaType : '')))
     : '';

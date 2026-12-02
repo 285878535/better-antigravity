@@ -85,8 +85,11 @@
     const en = win?.electronNative;
     if (!en || typeof en.setTitleBarOverlay !== 'function' || en.customWindowControls === true) return null;
 
-    const td = opts.teardown === true, dk = typeof opts.isDark === 'boolean' ? opts.isDark : dDk(doc);
+    const td = opts.teardown === true, ga = (e, k) => e?.getAttribute?.(k);
     const pal = td ? 'host' : String(opts.palette || 'obsidian'), lp = String(opts.lightPreset || 'crystal'), sId = String(opts.styleId || 'ag-prism-css');
+    const h = doc?.documentElement || null, okC = td || pal === 'host' || Boolean(doc?.getElementById?.(sId)?.sheet);
+    const lv = ga(h, 'data-ag-wp-live'), wpOn = !td && (ga(h, 'data-ag-prism-wallpaper') === 'on' || lv === '1' || lv === 'dark') && ga(h, 'data-ag-prism-wallpaper-hole') !== '1';
+    const dk = wpOn ? true : (typeof opts.isDark === 'boolean' ? opts.isDark : dDk(doc));
     if (td) ub();
     else {
       if (bW !== win) {
@@ -102,8 +105,6 @@
         ? (dk ? ['#131313', '#fafafa'] : ['#ffffff', '#000000'])
         : (dk ? ['#09090b', '#c4c4ce'] : lp === 'alabaster' ? ['#ebe6dc', '#3f3830'] : ['#e8eef6', '#334155']);
 
-    const h = doc?.documentElement || null, okC = td || pal === 'host' || Boolean(doc?.getElementById?.(sId)?.sheet);
-    const wpOn = !td && h?.getAttribute?.('data-ag-prism-wallpaper') === 'on' && h.getAttribute('data-ag-prism-wallpaper-hole') !== '1';
     let cs = null;
     if (h && (okC || wpOn) && win?.getComputedStyle) try { cs = win.getComputedStyle(h); } catch {}
     const rv = (k) => String(cs?.getPropertyValue?.(k) || h?.style?.getPropertyValue?.(k) || '').trim();

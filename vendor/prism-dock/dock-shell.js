@@ -1,4 +1,4 @@
-// Obsidian Prism Dock 外壳控制器（Shadow DOM、触发按钮、快捷键、外轨与 Tab 上下文）
+// Obsidian Prism Dock Shell
 (function(root,factory){
 const api=factory(root);
 if(root)root.__agPrismDock=api;
@@ -71,11 +71,13 @@ const ICONS=F({
 const isObj=(v)=>!!(v&&typeof v==='object'&&!Array.isArray(v));
 const isFn=(v)=>typeof v==='function',isStr=(v)=>typeof v==='string',isBool=(v)=>typeof v==='boolean';
 const yn=(v)=>(v?'true':'false'),qs=(n,s)=>n?.querySelector?.(s),ok=(f)=>{try{return f();}catch{}};
-const sa=(n,k,v)=>{if(n&&isFn(n.getAttribute)&&n.getAttribute(k)!==String(v))n.setAttribute(k,String(v));};
+const ga=(n,k)=>n?.getAttribute?.(k),ra=(n,k)=>n?.removeAttribute?.(k);
+const sa=(n,k,v)=>{if(n&&isFn(n.getAttribute)&&ga(n,k)!==String(v))n.setAttribute(k,String(v));};
 const sas=(n,m)=>{if(n)for(const[k,v]of Object.entries(m))sa(n,k,v);};
-const optA=(n,k,v)=>(v?sa(n,k,v):n?.removeAttribute?.(k));
+const optA=(n,k,v)=>(v?sa(n,k,v):ra(n,k));
 const tog=(n,c,on)=>n?.classList?.toggle?.(c,!!on);
 const clrT=(s)=>{for(const id of s)ok(()=>clearTimeout(id));s.clear();};
+const isWpOn=(d)=>{const h=d?.documentElement,l=ga(h,'data-ag-wp-live');return ga(h,'data-ag-prism-wallpaper')==='on'||l==='1'||l==='dark';};
 const getBridges=(w)=>{
   let b=G.__agPrismDockBridges||w?.__agPrismDockBridges;
   if(!b&&typeof require==='function')ok(()=>{b=require('./dock-bridges.js');});
@@ -105,7 +107,7 @@ const normPatch=(p)=>{
 const inEdit=(ev,sr)=>{
   for(const n of[isFn(ev?.composedPath)?ev.composedPath()[0]:null,ev?.target,sr?.activeElement]){
     if(!n)continue;
-    if(/^(INPUT|TEXTAREA|SELECT)$/.test(String(n.tagName||'').toUpperCase())||n.isContentEditable||n.getAttribute?.('contenteditable')==='true')return true;
+    if(/^(INPUT|TEXTAREA|SELECT)$/.test(String(n.tagName||'').toUpperCase())||n.isContentEditable||ga(n,'contenteditable')==='true')return true;
   }
   return false;
 };
@@ -138,7 +140,7 @@ function createDockShell(io={}){
   let qEl=null,cBtn=null,mPill=null,addB=null;
   let main=null,rail=null,tip=null,modL=null,tstL=null;
   let trB=null,thC=null,obs=null,thObs=null,unTrig=null,unTh=null,raf=0,rzRaf=0,tWait=false,tipT=0,closeT=0,inStoreSync=false;
-  const getTh=()=>(!thC&&!dead&&D&&(thC=ok(()=>(G.__agPrismThemeToggle||W?.__agPrismThemeToggle)?.mountForDock?.({W,D,S,sa,patchConfig,ok,isDead:()=>dead}))||null),thC);
+  const getTh=()=>(!thC&&!dead&&D&&(thC=ok(()=>(G.__agPrismThemeToggle||W?.__agPrismThemeToggle)?.mountForDock?.({W,D,S,sa,patchConfig,ok,isDead:()=>dead,callWp:callWallpaper}))||null),thC);
   const iCss=isStr(io.cssText)?io.cssText:'';
   const clns=[],gT=new Set(),tT=new Set(),rBtns=new Map();
   const cfg0={...DEFAULT_CONFIG,...(isObj(io.config)?normPatch(io.config):null)};
@@ -257,9 +259,9 @@ function createDockShell(io={}){
   };
   const thm=()=>{
     if(!host)return;
-    const a=B.resolveThemeAttrs(S.config,D,W,io);
-    S.theme=a.theme;S.lang=a.lang;S.agyDockManaged=a.agyDockManaged;
-    sas(host,{'data-theme':a.theme,'data-accent':a.accent,'data-dark-tone':a.darkTone,'data-light-paper':a.lightPaper,'data-skin':a.skin,[OPEN]:S.open?'1':'0'});
+    const a=B.resolveThemeAttrs(S.config,D,W,io),eff=isWpOn(D)?'dark':a.theme;
+    S.theme=eff;S.lang=a.lang;S.agyDockManaged=a.agyDockManaged;
+    sas(host,{'data-theme':eff,'data-accent':a.accent,'data-dark-tone':a.darkTone,'data-light-paper':a.lightPaper,'data-skin':a.skin,[OPEN]:S.open?'1':'0'});
     optA(host,'data-glass',a.glass);optA(host,'data-agy-dock',a.agyDockManaged?'1':'');
     syncStore();
   };
@@ -416,7 +418,7 @@ function createDockShell(io={}){
     else if(S.modifiedOnly)drawMod();
     else{
       const{modules,slots}=reg(W),mod=modules[S.activeTab];
-      if(mod&&isFn(mod.render)){try{mod.render(main,ctx);}catch(err){empty(String(err?.message||err),' is-error');}}
+      if(mod&&isFn(mod.render))try{mod.render(main,ctx);}catch(err){empty(String(err?.message||err),' is-error');}
       else empty(t('searchNoMatch'));
       for(const s of slots)if(s&&s.tab===S.activeTab&&isFn(s.render))renderSlots(s.section?(qs(main,`[data-dock-section="${s.section}"]`)||main):main,S.activeTab,s.section);
       if(S.highlightSection)locateHighlight();
@@ -461,11 +463,11 @@ function createDockShell(io={}){
   const aO=(v)=>v==='dark'||v==='light'||v==='auto',aT=(v)=>v==='dark'||v==='light';
   const syncHostTheme=(ov,eff)=>{
     if(dead)return;
-    const prevTh=S.theme,prevOv=S.config.themeOverride;
+    const prevTh=S.theme,prevOv=S.config.themeOverride,rEff=isWpOn(D)?'dark':eff;
     if(aO(ov))S.config.themeOverride=ov;
     else if(S.config.themeOverride!=='auto'&&aT(eff))S.config.themeOverride=eff;
     thm();
-    if(aT(eff)&&S.config.themeOverride==='auto'&&S.theme!==eff){S.theme=eff;sa(host,'data-theme',eff);}
+    if(aT(rEff)&&S.config.themeOverride==='auto'&&S.theme!==rEff){S.theme=rEff;sa(host,'data-theme',rEff);}
     syncStore();
     if(S.theme!==prevTh||S.config.themeOverride!==prevOv){
       updHead();
@@ -488,12 +490,16 @@ function createDockShell(io={}){
       return{mode:S.config.themeOverride,resolvedTheme:S.theme};
     }
     const nextOv=req==='toggle'?(S.theme==='dark'?'light':'dark'):req;
+    if(isWpOn(D)&&nextOv==='light'){
+      const h=D?.documentElement;ra(h,'data-ag-prism-wallpaper');ra(h,'data-ag-wp-live');
+      void callWallpaper('save-config',{enabled:false});
+    }
     patchConfig({themeOverride:nextOv});
     return{mode:S.config.themeOverride,resolvedTheme:S.theme};
   }
   const onHostThemeAttr=()=>{
     if(dead||!D?.documentElement)return;
-    const h=D.documentElement,ov=h.getAttribute?.('data-ag-cs-theme-override'),th=h.getAttribute?.('data-ag-cs-theme');
+    const h=D.documentElement,ov=ga(h,'data-ag-cs-theme-override'),th=ga(h,'data-ag-cs-theme');
     if(aO(ov))syncHostTheme(ov,th);
     else if(aT(th))syncHostTheme(S.config.themeOverride==='auto'?'auto':th,th);
     else return thm();
@@ -586,18 +592,17 @@ function createDockShell(io={}){
     if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!inEdit(e,sr)){e.preventDefault?.();ok(()=>{qEl?.focus?.();qEl?.select?.();});}
   };
   const onOpenEv=(ev)=>{if(!dead)open(isObj(ev?.detail)?ev.detail:{});};
+  const qAF=(f)=>(isFn(W?.requestAnimationFrame)?W.requestAnimationFrame(f):setTimeout(f,16));
   const onResize=()=>{
     if(dead||!S.open||rzRaf)return;
-    const run=()=>{rzRaf=0;if(!dead)syncInset();};
-    rzRaf=isFn(W?.requestAnimationFrame)?W.requestAnimationFrame(run):setTimeout(run,16);
+    rzRaf=qAF(()=>{rzRaf=0;if(!dead)syncInset();});
   };
   const winEvs=[['keydown',onKey],['ag-prism-open-dock',onOpenEv],['ag-prism-theme-switch',onThemeSwitch],['resize',onResize],['blur',stopPeek]];
   const setEv=(add)=>{const m=add?'addEventListener':'removeEventListener';if(W&&isFn(W[m])){for(const[e,f]of winEvs)W[m](e,f);bound=add;}};
   const schedTrig=()=>{
     if(dead||tWait||(trB?.isConnected&&(!thC||thC.hasBtn())))return;
     tWait=true;
-    const run=()=>{tWait=false;raf=0;if(!dead)trig();};
-    raf=isFn(W?.requestAnimationFrame)?W.requestAnimationFrame(run):setTimeout(run,16);
+    raf=qAF(()=>{tWait=false;raf=0;if(!dead)trig();});
   };
   const init=()=>{
     if(!D){W=io.window||WIN||G;D=io.document||W?.document||DOC;if(D&&!el)el=B.createEl(D);}
@@ -607,7 +612,7 @@ function createDockShell(io={}){
     if(!bound)setEv(true);
     const bus=getBus();
     if(!thObs&&!unTh&&D.documentElement){
-      const af=['data-ag-cs-theme','data-ag-cs-theme-override'];
+      const af=['data-ag-cs-theme','data-ag-cs-theme-override','data-ag-prism-wallpaper','data-ag-wp-live'];
       if(isFn(bus?.subscribe))unTh=ok(()=>bus.subscribe('prism-dock-theme',onHostThemeAttr,{doc:D,win:W,priority:'high',observeOptions:{childList:false,subtree:false,attributes:true,attributeFilter:af}}))||null;
       else if(isFn(W?.MutationObserver))ok(()=>{thObs=new W.MutationObserver(onHostThemeAttr);thObs.observe(D.documentElement,{attributes:true,attributeFilter:af});});
     }

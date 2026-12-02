@@ -95,7 +95,7 @@ const onSlotOrContextChange=()=>{stopPoll();clrPend();weP()?.disposeActive?.();}
 const disposeActive=(r)=>{resetPool();weP()?.disposeActive?.();if(r!=='rerender'){stopPoll();clrPend();g.h=null;}};
 const isDlcInstalled=()=>!!g.b?.state?.dlcOk;
 const isAlive=()=>!!(g.h&&g.c?.state?.open!==false&&g.c?.hostEl?.getAttribute?.('data-dock-open')!=='0'&&!(Fn(g.h.closest)&&g.h.closest('.prism-dock.is-closed')));
-const curSlot=()=>{const{wp,cfg}=g.b.getWp(g.c);return cfg.syncLightDarkSlot?'dark':g.b.resolveSlotKey(g.c,wp,cfg);};
+const curSlot=()=>'dark';
 const mapErr=(raw)=>{
   const s=S(raw||'');
   return lt(g.c,/sha256|mismatch|corrupt|crc/i.test(s)?'errSha':/unsupported_platform|win32/i.test(s)?'errWin'
@@ -262,8 +262,8 @@ const subGrid=(wp,cfg,eff,src,fav,sr,list,bId,gId,tKey)=>sub(lt(g.c,tKey),dv('wp
 
 function updSteam(){
   const box=g.h,c=g.c,br=g.b;if(!box||!c||!br)return;
-  const{wp,cfg}=br.getWp(c),sk=br.resolveSlotKey(c,wp,cfg),eff=cfg.syncLightDarkSlot?'dark':sk;
-  const src=O(br.getSlotCfg(cfg,sk)?.source)?br.getSlotCfg(cfg,sk).source:{},fav=new Set(A(cfg.library?.favorites)?cfg.library.favorites:[]);
+  const{wp,cfg}=br.getWp(c),eff='dark';
+  const src=O(br.getSlotCfg(cfg,eff)?.source)?br.getSlotCfg(cfg,eff).source:{},fav=new Set(A(cfg.library?.favorites)?cfg.library.favorites:[]);
   const items=A(wp.steam?.items)&&wp.steam.items.length?wp.steam.items:br.state.steamItems,sr=Fn(box.closest)?box.closest('.dock-main'):null;
   const light=items.filter((x)=>x&&x.type!=='scene'&&x.type!=='web'),scenes=items.filter((x)=>x&&x.type==='scene'),webs=items.filter((x)=>x&&x.type==='web');
 
@@ -310,14 +310,13 @@ function openDlcUninstallModal(c,br){
 function renderGallery(container,c,br){
   if(!container||!c||!br)return;
   resetPool();br.clearNode(container);g.h=container;g.c=c;g.b=br;
-  const ui=br.state,{wp,cfg}=br.getWp(c),sk=br.resolveSlotKey(c,wp,cfg),eff=cfg.syncLightDarkSlot?'dark':sk;
-  const src=O(br.getSlotCfg(cfg,sk)?.source)?br.getSlotCfg(cfg,sk).source:{},fav=new Set(A(cfg.library?.favorites)?cfg.library.favorites:[]);
+  const ui=br.state,{wp,cfg}=br.getWp(c),eff='dark';
+  const src=O(br.getSlotCfg(cfg,eff)?.source)?br.getSlotCfg(cfg,eff).source:{},fav=new Set(A(cfg.library?.favorites)?cfg.library.favorites:[]);
   const recent=A(cfg.library?.recent)?cfg.library.recent:[],items=A(wp.steam?.items)&&wp.steam.items.length?wp.steam.items:ui.steamItems;
   const sr=Fn(container.closest)?container.closest('.dock-main'):null;
   void syncDlc(true);
 
-  const sm=cfg.syncLightDarkSlot?{slot:eff}:{activeSlotKey:eff,slot:eff};
-  const saveSrc=(source)=>{ui.autoScanTried=false;g.sc='';void cw('save-config',{enabled:true,...sm,source});};
+  const saveSrc=(source)=>{ui.autoScanTried=false;g.sc='';void cw('save-config',{enabled:true,slot:eff,source});};
   const wCard=(w,id)=>buildCard({kind:'builtin',id:w.id,title:tx(w.tKey,w.fb),grad:w.grad,thumb:br.buildMasterUrl(wp,cfg,w.id),sel:src.kind==='builtin'&&src.builtinId===w.id,fav:fav.has('builtin:'+w.id),tid:id||'',onSel:()=>saveSrc({kind:'builtin',builtinId:w.id}),onFav:()=>void cw('toggle-favorite',{key:'builtin:'+w.id})},sr);
   const rCard=(x,rm)=>buildCard({kind:'recent',id:x.id,title:x.name||br.baseName(x.path),thumb:x.kind==='video'?'':br.buildThumbUrl(c,wp,cfg,'/api/wallpaper/media/recent/'+encodeURIComponent(x.id)),badge:tx(x.kind==='video'?'wpTypeVideo':'wpTypeImage'),sel:src.kind==='local'&&src.path===x.path,fav:fav.has('recent:'+x.id),tid:rm?'recent-'+x.id:'',onSel:()=>{ui.autoScanTried=false;g.sc='';void cw('select-recent',{id:x.id,slot:eff,autoEnable:true});},onFav:()=>void cw('toggle-favorite',{key:'recent:'+x.id}),...(rm?{onRm:()=>void cw('remove-recent',{id:x.id})}:null)},sr);
 

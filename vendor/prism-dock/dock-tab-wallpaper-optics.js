@@ -87,30 +87,22 @@
     btn.classList?.toggle?.('is-modified', mod);
   }
 
-  function normalizeWpState(ctx, wpState) {
+  function normalizeWpState(_ctx, wpState) {
     const raw = isObj(wpState) ? wpState : {};
     const cfg = isObj(raw.cfg) ? raw.cfg : (isObj(raw.config) ? raw.config : raw);
-    const isSynced = Boolean(raw.syncLightDarkSlot !== undefined ? raw.syncLightDarkSlot : cfg.syncLightDarkSlot);
-    const storeWp = getStore(ctx)?.getState?.()?.wallpaper || null;
-    const rawActive = (raw.activeSlotKey === 'light' || raw.activeSlotKey === 'dark')
-      ? raw.activeSlotKey
-      : ((raw.slotKey === 'light' || raw.slotKey === 'dark')
-        ? raw.slotKey
-        : (cfg.activeSlotKey || storeWp?.activeSlotKey || ctx?.state?.wallpaper?.activeSlotKey || ctx?.state?.resolvedTheme));
-    const activeSlotKey = rawActive === 'light' ? 'light' : 'dark';
-    const effSlot = isSynced ? 'dark' : activeSlotKey;
     let slotCfg = isObj(raw.slotCfg) ? raw.slotCfg : null;
     if (!slotCfg) {
       const slots = isObj(cfg.slots) ? cfg.slots : {};
-      const picked = slots[effSlot] || (!isSynced ? slots[activeSlotKey] : null) || cfg.activeSlot || {};
+      const d = slots.dark, l = slots.light;
+      const hasC = (x) => isObj(x?.source) && (x.source.kind !== 'builtin' || (x.source.builtinId && x.source.builtinId !== 'obsidian-caustics' && x.source.builtinId !== 'daylight-blinds'));
+      const picked = hasC(d) ? d : (hasC(l) ? l : (d || cfg.activeSlot || l || {}));
       slotCfg = isObj(picked) ? picked : {};
     }
-    return { cfg, activeSlotKey, slotKey: effSlot, isSynced, slotCfg };
+    return { cfg, activeSlotKey: 'dark', slotKey: 'dark', slotCfg };
   }
 
-  function extractOpticsValues(cfg, slotKey, slotCfg) {
-    const coDef = slotKey === 'light' ? 0.66 : 0.52;
-    const opDef = slotKey === 'light' ? 0.3 : 0.36;
+  function extractOpticsValues(cfg, _slotKey, slotCfg) {
+    const coDef = 0.52, opDef = 0.36;
     const rawCo = slotCfg.convOverlay !== undefined && slotCfg.convOverlay !== null ? slotCfg.convOverlay : cfg.convOverlay;
     return {
       directorMood: ['auto', 'editorial', 'focus', 'immersive'].includes(slotCfg.directorMood) ? slotCfg.directorMood : 'auto',
@@ -134,20 +126,18 @@
     const store = getStore(ctx);
     if (!kit) return null;
 
-    const { cfg, activeSlotKey, slotKey, isSynced, slotCfg } = normalizeWpState(ctx, wpState);
+    const { cfg, slotKey, slotCfg } = normalizeWpState(ctx, wpState);
     const vals = extractOpticsValues(cfg, slotKey, slotCfg);
-    const coDef = slotKey === 'light' ? 0.66 : 0.52;
-    const opDef = slotKey === 'light' ? 0.3 : 0.36;
+    const coDef = 0.52, opDef = 0.36;
     const pct = (v) => `${Math.round(v * 100)}%`;
-    const slotMeta = isSynced ? { slot: slotKey } : { activeSlotKey: slotKey, slot: slotKey };
+    const slotMeta = { slot: slotKey };
 
     const pubSt = (patch) => {
       if (store && isFn(store.setWallpaperState)) {
-        try { store.setWallpaperState({ effectiveSlotKey: slotKey, ...(isSynced ? {} : { activeSlotKey }), ...patch }); } catch {}
+        try { store.setWallpaperState({ effectiveSlotKey: slotKey, activeSlotKey: slotKey, ...patch }); } catch {}
       }
     };
     pubSt({
-      syncLightDarkSlot: isSynced,
       slots: { [slotKey]: { ...slotCfg, opacity: vals.opacity, exposure: vals.opacity, convOverlay: vals.convOverlay } },
       config: { ...cfg, adaptiveTint: vals.adaptiveTint, pauseOnBlur: vals.pauseOnBlur },
     });

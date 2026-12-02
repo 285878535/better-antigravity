@@ -8,15 +8,15 @@
   'use strict';
 
   const TI = {
-    'zh-CN': '浅色|深色|右键自动',
-    'zh-TW': '淺色|深色|右鍵自動',
-    en: 'Light|Dark|R-click: Auto',
-    ja: 'ライト|ダーク|右クリック自動',
-    ko: '라이트|다크|우클릭 자동',
-    es: 'Claro|Oscuro|Clic der.: Auto',
-    fr: 'Clair|Sombre|Clic droit: Auto',
-    de: 'Hell|Dunkel|Rechtsklick: Auto',
-    tr: 'Açık|Koyu|Sağ tık: Oto',
+    'zh-CN': '浅色|深色|右键自动|壁纸采用深色舞台 · 点击暂关壁纸并切至浅色|已暂关壁纸并切回浅色模式|恢复壁纸',
+    'zh-TW': '淺色|深色|右鍵自動|桌布採用深色舞台 · 點擊暫關桌布並切至淺色|已暫關桌布並切回淺色模式|恢復桌布',
+    en: 'Light|Dark|R-click: Auto|Wallpaper uses dark stage · Click to pause & switch to light|Wallpaper paused for light mode|Restore',
+    ja: 'ライト|ダーク|右クリック自動|壁紙はダーク舞台固定 · クリックで一時停止してライトへ|ライトモードのため壁紙を一時停止しました|壁紙を戻す',
+    ko: '라이트|다크|우클릭 자동|배경은 다크 무대 사용 · 클릭하여 일시 중지 후 라이트로|라이트 모드를 위해 배경을 일시 중지함|배경 복원',
+    es: 'Claro|Oscuro|Clic der.: Auto|El fondo usa escena oscura · Clic para pausar y cambiar a claro|Fondo pausado para modo claro|Restaurar',
+    fr: 'Clair|Sombre|Clic droit: Auto|Le fond utilise la scène sombre · Cliquer pour pauser et passer au clair|Fond en pause pour le mode clair|Rétablir',
+    de: 'Hell|Dunkel|Rechtsklick: Auto|Hintergrund nutzt dunkle Bühne · Klicken für hellen Modus|Hintergrund für hellen Modus pausiert|Wiederherstellen',
+    tr: 'Açık|Koyu|Sağ tık: Oto|Duvar kağıdı koyu sahne kullanır · Açık mod için duraklat|Duvar kağıdı açık mod için duraklatıldı|Geri Yükle',
   };
   const TC = 'theme-dark|theme-light|dark|light|dark-theme|light-theme'.split('|');
   const NT = 'no-transitions';
@@ -32,11 +32,15 @@
     const sp = (e, k, v) => e?.style?.setProperty?.(k, v);
     const gp = (e, k) => e?.style?.getPropertyValue?.(k) || '';
 
-    let sn = null, gn = 0, pd = null, gT = 0, tT = 0, lp = 0, ld = 0, bt = null, idEl = null, idHad = false;
+    let sn = null, gn = 0, pd = null, gT = 0, tT = 0, lp = 0, ld = 0, bt = null, idEl = null, idHad = false, wpSeq = 1;
     const ov = () => gC().themeOverride || 'auto';
+    const isWpOn = () => {
+      const h = de(), l = h?.getAttribute?.('data-ag-wp-live');
+      return Boolean(h && (h.getAttribute?.('data-ag-prism-wallpaper') === 'on' || l === '1' || l === 'dark'));
+    };
     const rdC = (e) => TC.filter((c) => clHas(e, c));
     const hd = (a, b) => !(a.length ? a : b).some((c) => c.includes('l'));
-    const dk = () => (ov() === 'auto' ? hd(rdC(D.body), rdC(de())) : ov() === 'dark');
+    const dk = () => isWpOn() || (ov() === 'auto' ? hd(rdC(D.body), rdC(de())) : ov() === 'dark');
     const tx = () => (TI[gL()] || TI.en).split('|');
 
     const dom = (o, h) => {
@@ -76,13 +80,49 @@
 
     const syncBtn = () => {
       if (!bt?.isConnected) return;
-      const t = tx(), p = `${t[dk() ? 0 : 1]} (${t[2]})`;
+      const t = tx(), wpOn = isWpOn(), p = wpOn ? t[3] : `${t[dk() ? 0 : 1]} (${t[2]})`;
       sA(bt, 'data-override', ov());
       sA(bt, 'title', p);
       sA(bt, 'aria-label', p);
     };
 
-    const tst = () => {
+    const syncWpClient = (enabled, cfg) => {
+      try {
+        const wc = W?.__agPrismWallpaper;
+        if (typeof wc?.applyConfig === 'function') {
+          wc.applyConfig(cfg || { ...(wc.getState?.() || null), enabled });
+          return true;
+        }
+      } catch {}
+      return false;
+    };
+
+    const wpSave = (enabled) => {
+      const h = de();
+      if (!syncWpClient(enabled) && h) {
+        if (enabled) sA(h, 'data-ag-prism-wallpaper', 'on');
+        else { h.removeAttribute?.('data-ag-prism-wallpaper'); h.removeAttribute?.('data-ag-wp-live'); }
+      }
+      const call = typeof ctx.wP === 'function'
+        ? () => ctx.wP('save-config', { enabled })
+        : typeof W?.__agPrismDockBridges?.callWallpaper === 'function'
+          ? () => W.__agPrismDockBridges.callWallpaper('save-config', { enabled }, W)
+          : typeof W?.__agPrismWallpaperBridge?.call === 'function'
+            ? () => W.__agPrismWallpaperBridge.call('save-config', { enabled })
+            : typeof W?.__agPrismWallpaperCall === 'function'
+              ? () => W.__agPrismWallpaperCall(JSON.stringify({ id: ++wpSeq, action: 'save-config', payload: { enabled } }))
+              : null;
+      if (!call) return Promise.resolve(null);
+      try {
+        return Promise.resolve(call()).then((r) => {
+          if (!isD() && r?.config) syncWpClient(enabled, r.config);
+          return r;
+        }).catch(() => null);
+      } catch { return Promise.resolve(null); }
+    };
+
+    const clrTst = (t) => { while (t.firstChild) t.removeChild(t.firstChild); };
+    const tst = (wpPrevOv = null) => {
       try {
         let t = qs('.ag-prism-theme-toast');
         if (!t) {
@@ -91,19 +131,70 @@
           sA(t, 'data-ag-owned', 1);
           (D.body || de())?.appendChild?.(t);
         }
-        t.textContent = tx()[2];
-        CT(tT);
-        tT = ST(() => t.remove(), 1800);
+        clrTst(t);
+        const ls = tx();
+        if (wpPrevOv !== null) {
+          if (t.style) {
+            sp(t, 'pointer-events', 'auto');
+            sp(t, 'display', 'flex');
+            sp(t, 'align-items', 'center');
+            sp(t, 'gap', '10px');
+          }
+          const msg = D.createElement('span');
+          msg.textContent = ls[4];
+          const rb = D.createElement('button');
+          rb.type = 'button';
+          rb.className = 'ag-prism-wp-restore-btn';
+          sA(rb, 'data-testid', 'ag-prism-wp-restore-btn');
+          rb.textContent = ls[5];
+          if (rb.style) {
+            sp(rb, 'appearance', 'none');
+            sp(rb, 'border', '1px solid currentColor');
+            sp(rb, 'border-radius', '6px');
+            sp(rb, 'background', 'transparent');
+            sp(rb, 'color', 'inherit');
+            sp(rb, 'font', 'inherit');
+            sp(rb, 'font-weight', '600');
+            sp(rb, 'padding', '2px 8px');
+            sp(rb, 'cursor', 'pointer');
+            sp(rb, 'flex', 'none');
+          }
+          const onRestore = (e) => {
+            e?.stopPropagation?.();
+            CT(tT); tT = 0;
+            try { t.remove(); } catch {}
+            if (isD()) return;
+            ++gn;
+            if (wpPrevOv && ov() !== wpPrevOv) { sO(wpPrevOv); eO(wpPrevOv); }
+            void wpSave(true);
+            aR();
+            try { oT(); } catch {}
+            try { W.dispatchEvent?.(new CustomEvent('ag-prism-theme-switch', { detail: { mode: ov(), resolvedTheme: 'dark', themeOverride: ov(), effectiveTheme: 'dark' } })); } catch {}
+          };
+          if (typeof rb.addEventListener === 'function') rb.addEventListener('click', onRestore);
+          else rb.onclick = onRestore;
+          t.appendChild(msg);
+          t.appendChild(rb);
+          CT(tT);
+          tT = ST(() => { tT = 0; try { t.remove(); } catch {} }, 4000);
+        } else {
+          if (t.style) { t.style.removeProperty?.('pointer-events'); t.style.removeProperty?.('display'); }
+          t.textContent = ls[2];
+          CT(tT);
+          tT = ST(() => { tT = 0; try { t.remove(); } catch {} }, 1800);
+        }
       } catch {}
     };
 
     const tg = (m = 'toggle', ox, oy) => {
       const h = de();
       if (isD() || !h) return { ok: false };
+      const wasWp = isWpOn(), prevOv = ov();
       const nv = m === 'dark' || m === 'light' || m === 'auto' ? m : (pd ?? dk()) ? 'light' : 'dark';
-      const ed = nv === 'auto' ? (sn ? hd(sn[0], sn[1]) : hd(rdC(D.body), rdC(h))) : nv === 'dark';
+      const pauseWp = wasWp && nv === 'light';
+      const ed = nv === 'auto' ? (wasWp && !pauseWp ? true : (sn ? hd(sn[0], sn[1]) : hd(rdC(D.body), rdC(h)))) : nv === 'dark';
       const rt = ed ? 'dark' : 'light';
-      const d = { mode: nv, resolvedTheme: rt, themeOverride: nv, effectiveTheme: rt };
+      const d = { mode: nv, resolvedTheme: rt, themeOverride: nv, effectiveTheme: rt, ...(pauseWp ? { pausedWallpaper: true } : {}) };
       const g = ++gn;
       const r = bt?.isConnected ? bt.getBoundingClientRect?.() : null;
       const iw = W.innerWidth || 1280, ih = W.innerHeight || 800;
@@ -116,11 +207,13 @@
 
       const cm = () => {
         if (!ok()) return;
+        if (pauseWp) void wpSave(false);
         sO(nv);
         aR();
         try {
           W.dispatchEvent?.(new CustomEvent('ag-prism-theme-switch', { detail: { ...d, forceSlotSync: true } }));
         } catch {}
+        if (pauseWp) tst(prevOv);
       };
 
       let dn = 0;
@@ -219,22 +312,22 @@
     };
 
     W.__agPrismToggleTheme = tg;
-    return { ov, dk, dom, syncBtn, mount, hasBtn: () => Boolean(bt && bt.isConnected), stop, dispose: () => stop(true) };
+    return { ov, dk, isWpOn, dom, syncBtn, mount, hasBtn: () => Boolean(bt && bt.isConnected), stop, dispose: () => stop(true) };
   }
 
-  function mountForDock({ W, D, S, sa, patchConfig, ok, isDead }) {
+  function mountForDock({ W, D, S, sa, patchConfig, ok, isDead, callWp }) {
     const ctl = createThemeToggleController({
       W, D, gC: () => S.config,
       sO: (v) => { S.config.themeOverride = v; ok(() => W?.__agPrism?.sync?.({ themeOverride: v })); },
       gL: () => S.lang || S.config.language || 'en', isD: isDead,
       mR: () => !S.config.ignoreReducedMotion && !!ok(() => W.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches),
-      aR: () => { ctl.dom(S.config.themeOverride || 'auto', D.documentElement); ctl.syncBtn(); },
+      aR: () => { ctl.dom(ctl.isWpOn() ? 'dark' : (S.config.themeOverride || 'auto'), D.documentElement); ctl.syncBtn(); },
       eO: (v) => patchConfig({ themeOverride: v }, { rerender: false }),
       oT: () => ok(() => W?.__agPrism?.syncHostEnhancer?.()),
-      gM: (fn) => fn(), sA: sa,
+      gM: (fn) => fn(), sA: sa, wP: callWp,
     });
     return {
-      sync: (m = 1) => { ok(() => ctl.dom(S.config.themeOverride || 'auto', D.documentElement)); if (m) ok(() => ctl.mount()); ok(() => ctl.syncBtn()); },
+      sync: (m = 1) => { ok(() => ctl.dom(ctl.isWpOn() ? 'dark' : (S.config.themeOverride || 'auto'), D.documentElement)); if (m) ok(() => ctl.mount()); ok(() => ctl.syncBtn()); },
       hasBtn: () => ctl.hasBtn(),
       dispose: () => ctl.dispose(),
     };

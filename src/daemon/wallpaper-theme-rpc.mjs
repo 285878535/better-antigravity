@@ -158,11 +158,13 @@ export async function dispatchSetThemeAction(rpc, rawPayload = {}, { preferredEn
 
   let nextOv = '';
   let effTheme = '';
+  let pausedWallpaper = false;
   if (picked) {
     const val = await evalToggle(picked.entry, picked.ctxId, mode);
     if (val && val.ok && (val.themeOverride === 'auto' || val.themeOverride === 'dark' || val.themeOverride === 'light')) {
       nextOv = val.themeOverride;
       effTheme = val.effectiveTheme === 'light' ? 'light' : 'dark';
+      pausedWallpaper = Boolean(val.pausedWallpaper);
     }
   }
   if (!nextOv) {
@@ -192,10 +194,12 @@ export async function dispatchSetThemeAction(rpc, rawPayload = {}, { preferredEn
   let latestCfg = null;
   try {
     const svc = await rpc.channelOrchestrator?.ensureWallpaperService?.();
-    if (typeof svc?.reconcileActiveLiveScene === 'function') {
-      await svc.reconcileActiveLiveScene('theme-switch', { activeTheme: effTheme }).catch(() => null);
+    if (pausedWallpaper && typeof svc?.handleRpc === 'function') {
+      await svc.handleRpc('save-config', { enabled: false }).catch(() => null);
+    } else if (typeof svc?.reconcileActiveLiveScene === 'function') {
+      await svc.reconcileActiveLiveScene('theme-switch', { activeTheme: 'dark' }).catch(() => null);
     }
-    latestCfg = typeof svc?.getConfigSync === 'function' ? svc.getConfigSync(effTheme) : null;
+    latestCfg = typeof svc?.getConfigSync === 'function' ? svc.getConfigSync('dark') : null;
   } catch {}
   const activeSkin = detectActiveSkinFromConfig(cdp);
   const syncPayload = {
