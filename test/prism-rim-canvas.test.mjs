@@ -1063,7 +1063,7 @@ test('Wave Q Track 1: prism-rim-canvas 优先消费 --ag-wp-glow-0..3（缺失�
   }
 });
 
-test('Wave S: 暗色壁纸主输入框双层晶核高光 (1.55*dpr + nmc 0.95*dpr) / 反射卡克制 0.52 & 1.2*dpr / 非壁纸浅色珍珠母贝零回归', () => {
+test('Wave S: 暗色壁纸主输入框 3 层水晶棱镜 (4.2*dpr 色散光晕 + 1.85*dpr 主棱镜 + nmc 1.15*dpr) 与切面微光 / 反射卡克制 0.52 & 1.2*dpr / 非壁纸浅色珍珠母贝零回归', () => {
   const { doc, html, boxes, makeEl } = createMockRimDom();
   const gradLog = [];
   const origCreateEl = doc.createElement;
@@ -1135,32 +1135,37 @@ test('Wave S: 暗色壁纸主输入框双层晶核高光 (1.55*dpr + nmc 0.95*dp
   try {
     ctl.mountNewBoxes();
 
-    // 1) Dark wallpaper: composer hover produces primary 1.55*dpr 4-color stroke + narrower nmc Crystal Specular Core
+    // 1) Dark wallpaper: composer hover produces 3 strokes (4.2*dpr aura + 1.85*dpr prism + 1.15*dpr crystal edge) + inner bevel shimmer
     ctl.onPointerMove({ clientX: 280, clientY: 250, target: composer });
     drain();
     const compCv = composer.querySelector('.ag-cs-prism-rim-cv');
     const compStrokes = compCv._ctx.ops.filter((o) => o[0] === 'stroke');
-    assert.equal(compStrokes.length, 2, '暗色壁纸主输入框悬停必须绘制双层描边（主 4 色棱镜 + 晶核高光）');
-    assert.ok(Math.abs(compStrokes[0][1] - 1.55 * dpr) < 0.002, `主棱镜描边线宽必须为 1.55*dpr (got ${compStrokes[0][1]})`);
-    assert.ok(Math.abs(compStrokes[1][1] - 0.95 * dpr) < 0.002, `晶核高光线宽必须为 0.95*dpr (got ${compStrokes[1][1]})`);
-    assert.ok(Math.abs(compStrokes[1][2] - 0.92) < 0.002, `晶核高光不透明度必须为 min(1, nmA*0.92)=0.92 (got ${compStrokes[1][2]})`);
+    assert.equal(compStrokes.length, 3, '暗色壁纸主输入框悬停必须绘制 3 层水晶棱镜描边（宽色散光晕 + 主 4 色棱镜 + 晶核高光刃）');
+    assert.ok(Math.abs(compStrokes[0][1] - 4.2 * dpr) < 0.002, `水晶色散光晕线宽必须为 4.2*dpr (got ${compStrokes[0][1]})`);
+    assert.ok(Math.abs(compStrokes[0][2] - 0.42) < 0.002, `水晶色散光晕不透明度必须为 min(1, nmA*0.42)=0.42 (got ${compStrokes[0][2]})`);
+    assert.ok(Math.abs(compStrokes[1][1] - 1.85 * dpr) < 0.002, `主棱镜描边线宽必须为 1.85*dpr (got ${compStrokes[1][1]})`);
+    assert.ok(Math.abs(compStrokes[1][2] - 1) < 0.002, `主棱镜不透明度必须为 min(1, nmA*1.05)=1 (got ${compStrokes[1][2]})`);
+    assert.ok(Math.abs(compStrokes[2][1] - 1.15 * dpr) < 0.002, `晶核高光刃线宽必须为 1.15*dpr (got ${compStrokes[2][1]})`);
+    assert.ok(Math.abs(compStrokes[2][2] - 1) < 0.002, `晶核高光刃不透明度必须为 min(1, nmA)=1 (got ${compStrokes[2][2]})`);
 
     const compGrads = gradLog.filter((g) => g.el === compCv);
-    const expectedGr = 240 * dpr;
-    const nmGrad = compGrads.find((g) => Math.abs(g.args[5] - expectedGr) < 0.5);
-    const nmcGrad = compGrads.find((g) => Math.abs(g.args[5] - expectedGr * 0.42) < 0.5);
-    assert.ok(nmGrad, '必须构建主棱镜 4 色径向渐变');
+    const expectedGr = 240 * dpr, expectedGrW = expectedGr * 1.16;
+    const nmGrad = compGrads.find((g) => Math.abs(g.args[5] - expectedGrW) < 0.5);
+    const nmcGrad = compGrads.find((g) => Math.abs(g.args[5] - expectedGr * 0.54) < 0.5);
+    const bevelGrad = compGrads.find((g) => Math.abs(g.args[5] - expectedGr * 0.34) < 0.5);
+    assert.ok(nmGrad, '必须构建半径为 gr*1.16 的主棱镜 4 色径向渐变');
     assert.deepEqual(
       nmGrad.stops.slice(0, 5),
       [[0, 'rgba(255,255,255,.98)'], [0.1, '#60A5FA'], [0.34, '#A78BFA'], [0.6, '#F472B6'], [0.85, '#FBBF24']],
       '主棱镜 4 色光谱色标顺序不可破坏'
     );
-    assert.ok(nmcGrad, '暗色壁纸主输入框必须构建半径为 gr*0.42 的晶核高光渐变');
+    assert.ok(nmcGrad, '暗色壁纸主输入框必须构建半径为 gr*0.54 的晶核高光刃渐变');
     assert.deepEqual(
       nmcGrad.stops,
-      [[0, 'rgba(255,255,255,.98)'], [0.22, 'rgba(248,252,255,.82)'], [0.54, 'rgba(255,255,255,.24)'], [1, 'rgba(255,255,255,0)']],
-      '晶核高光渐变必须采用铂白晶核色标'
+      [[0, 'rgba(255,255,255,.98)'], [0.26, 'rgba(250,253,255,.88)'], [0.58, 'rgba(255,255,255,.30)'], [1, 'rgba(255,255,255,0)']],
+      '晶核高光刃渐变必须采用铂白晶核色标'
     );
+    assert.ok(bevelGrad, '暗色壁纸主输入框必须在剪裁内绘制 gr*0.34 玻璃切面近点折射微光');
 
     // Hot path: subsequent pointer moves reuse cached nm/nmc gradients with 0 getComputedStyle
     const gcsBefore = gcsCalls, gradsBefore = gradLog.length;
