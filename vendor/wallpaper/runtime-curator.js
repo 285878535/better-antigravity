@@ -39,6 +39,7 @@
 
   function releaseVideoElement(videoEl) {
     if (!videoEl) return;
+    try { videoEl.muted = true; videoEl.volume = 0; } catch {}
     try {
       if (videoEl.__agRvfcHandle && typeof videoEl.cancelVideoFrameCallback === 'function') {
         videoEl.cancelVideoFrameCallback(videoEl.__agRvfcHandle);

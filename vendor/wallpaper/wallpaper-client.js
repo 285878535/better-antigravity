@@ -45,7 +45,7 @@
   const M_IDS = ['auto', 'editorial', 'focus', 'immersive'];
   const STAGES = ['melt', 'island', 'aperture'];
   const FOCALS = ['auto', 'left', 'center', 'right'];
-  const ADV_BOOLS = ['mascotResonance', 'brandResonance', 'ambilight', 'galleryCurtain', 'focusSink', 'homePlaque', 'bottomAura'];
+  const ADV_BOOLS = ['mascotResonance', 'brandResonance', 'ambilight', 'homePlaque', 'bottomAura'];
   const normDS = (v, fb) => (typeof v === 'boolean' ? (v ? 'auto' : 'off') : oneOf(v, ['auto', 'off'], fb));
 
   function markNoTr(el) {
@@ -55,6 +55,7 @@
 
   function releaseVideoElement(v) {
     if (!v) return;
+    try { v.muted = true; v.volume = 0; } catch {}
     try { if (v.__agRvfcHandle && v.cancelVideoFrameCallback) v.cancelVideoFrameCallback(v.__agRvfcHandle); v.__agRvfcHandle = 0; } catch {}
     try { v.pause?.(); v.removeAttribute?.('src'); v.src = ''; v.load?.(); } catch {}
   }
@@ -106,7 +107,7 @@
         wcagLock: true, zonalReadingMask: isLight ? 0.92 : 0.9, zonalSidebarTrans: isLight ? 0.62 : 0.64,
         oklchTintStrength: isLight ? 0.08 : 0.1, selectedSwatchIndex: 0, mascotResonance: true,
         focalMode: 'auto', depthSandwich: 'auto', surfaceCohesion: 0.75, filmGrain: true, brandResonance: true,
-        ambilight: true, galleryCurtain: true, focusSink: true, homePlaque: true, bottomAura: true,
+        ambilight: true, homePlaque: true, bottomAura: true,
       },
     };
   }
@@ -280,7 +281,7 @@
     const bridge = opts.bridge || createWallpaperBridge(win, (cfg) => { if (!destroyed) applyConfig(cfg); });
     const subs = new Set(), qCmds = [];
     let state = normalizeWallpaperConfig({ enabled: false });
-    let destroyed = false, winBlurred = false, l1 = null, rtReq = false, lastError = '';
+    let destroyed = false, winBlurred = false, l1 = null, rtReq = false, lastError = '', lastConfigMutSeq = -1, applyEpoch = 0;
     try { if (isFn(doc.hasFocus) && doc.hasFocus() === false) winBlurred = true; } catch {}
 
     let l0Root = null, l0Dim = null, l0Media = null, l0Tag = '', l0Src = '', l0Sheet = null;
@@ -359,6 +360,7 @@
       const html = doc.documentElement, hole = isHole();
       if (html) {
         html.setAttribute(HTML_ATTR, 'on');
+        html.removeAttribute?.('data-ag-wp-bright-veil');
         if (hole) { html.setAttribute(HOLE_ATTR, '1'); html.removeAttribute?.(LIVE_ATTR); }
         else { html.removeAttribute?.(HOLE_ATTR); html.setAttribute(LIVE_ATTR, 'dark'); }
       }
@@ -368,9 +370,12 @@
         const m = markNoTr(doc.createElement(wantTag.toLowerCase()));
         m.className = 'ag-prism-wp-media'; m.setAttribute('aria-hidden', 'true'); m.setAttribute('crossorigin', 'anonymous');
         if (wantTag === 'VIDEO') {
-          m.muted = m.loop = m.playsInline = true;
+          const lockMuted = () => { try { m.muted = true; m.defaultMuted = true; m.volume = 0; } catch {} };
+          lockMuted();
+          m.loop = m.playsInline = true;
           for (const a of ['muted', 'loop', 'playsinline']) m.setAttribute(a, '');
           m.setAttribute('preload', 'metadata');
+          m.addEventListener?.('volumechange', () => { if (!m.muted || m.volume !== 0) lockMuted(); });
         } else {
           m.setAttribute('alt', ''); m.setAttribute('decoding', 'async');
         }
@@ -432,7 +437,16 @@
 
     function applyConfig(nextCfg) {
       if (destroyed || !nextCfg || typeof nextCfg !== 'object') return getState();
+      const rawSeq = nextCfg.configMutSeq;
+      if (rawSeq !== undefined && rawSeq !== null && rawSeq !== '') {
+        const seq = Number(rawSeq);
+        if (Number.isFinite(seq)) {
+          if (seq < lastConfigMutSeq) return getState();
+          lastConfigMutSeq = seq;
+        }
+      }
       if (bridge.isOnline() && lastError === 'bridge-offline') { lastError = ''; l1?.setLastError(''); }
+      applyEpoch += 1;
       state = normalizeWallpaperConfig(nextCfg, state);
       if (!state.enabled && !l1) { unmountL0(true); notify(); return getState(); }
       const rt = ensureL1();
@@ -456,11 +470,17 @@
 
     async function refresh() {
       if (destroyed) return { ok: false, destroyed: true };
+      const seqBefore = lastConfigMutSeq, epBefore = applyEpoch;
       const res = await bridge.getConfig();
       if (destroyed) return { ok: false, destroyed: true };
       if (res?.ok) {
         if (lastError === 'bridge-offline') { lastError = ''; l1?.setLastError(''); }
-        if (res.config) applyConfig(res.config); else notify();
+        if (res.config) {
+          const rSeq = res.config.configMutSeq;
+          const hasSeq = rSeq !== undefined && rSeq !== null && rSeq !== '' && Number.isFinite(Number(rSeq));
+          if (!hasSeq && (lastConfigMutSeq !== seqBefore || applyEpoch !== epBefore)) return res;
+          applyConfig(res.config);
+        } else notify();
       } else if (res?.offline) {
         lastError = 'bridge-offline'; l1?.setLastError('bridge-offline'); notify();
       }

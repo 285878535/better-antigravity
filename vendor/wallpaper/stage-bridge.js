@@ -24,6 +24,7 @@
   // 严格按序销毁 <video>：cancelVideoFrameCallback -> pause -> removeAttribute('src') -> load -> remove
   function destroyVideoStrict(videoEl, removeNode) {
     if (!videoEl) return;
+    try { videoEl.muted = true; videoEl.volume = 0; } catch {}
     try {
       if (videoEl.__agRvfcHandle && typeof videoEl.cancelVideoFrameCallback === 'function') {
         videoEl.cancelVideoFrameCallback(videoEl.__agRvfcHandle);
@@ -76,7 +77,7 @@
       const raw = String(doc.documentElement?.getAttribute?.('data-ag-cs-perf-mode') || '').trim().toLowerCase();
       return raw === 'performance' || raw === 'eco';
     };
-    const isHardRelease = () => !isEnabled() || isBrowserHoleActive() || doc.hidden === true || isEcoMode();
+    const isHardRelease = () => !isEnabled() || isBrowserHoleActive() || isEcoMode();
     const isReducedMotion = () => {
       const lm = getLivingMod();
       return lm && typeof lm.isReducedMotionActive === 'function'
@@ -113,7 +114,7 @@
     }
 
     function ensureWebglStage() {
-      if (isDestroyed() || !isEnabled() || isEcoMode() || isBrowserHoleActive() || doc.hidden === true) return null;
+      if (isDestroyed() || !isEnabled() || isEcoMode() || isBrowserHoleActive()) return null;
       const stageEl = getStageEl();
       const wgMod = getWebglMod();
       if (!stageEl || !wgMod || typeof wgMod.createWebglStageRenderer !== 'function') return null;
@@ -136,14 +137,11 @@
       return webglRenderer;
     }
 
-    function computeActTuning(act, baseBlurPx, moodTokens, lm) {
+    function computeBlurStrength(act, baseBlurPx, moodTokens, lm) {
       const bokeh = cl(moodTokens && moodTokens.bokehStrength, 0, 0.85, 0.28);
       const userBlur = cl(baseBlurPx, 0, 24, 0) / 24;
-      const isHome = act === 'home-editorial' || (lm && lm.scene === 'home');
-      if (isHome) return { actDim: 0, hitlGlow: 0, blurStrength: 0 };
-      const stableBlur = cl(Math.max(userBlur, bokeh * 0.48), 0, 1, 0);
-      // 统一深色舞台全幕零橙黄边框、零亮度跳变（actDim=0, hitlGlow=0）
-      return { actDim: 0, hitlGlow: 0, blurStrength: stableBlur };
+      if (act === 'home-editorial' || (lm && lm.scene === 'home')) return 0;
+      return cl(Math.max(userBlur, bokeh * 0.48), 0, 1, 0);
     }
 
     function computeReadingRect(lm) {
@@ -159,7 +157,7 @@
       if (!o) return;
       const lm = o.layoutMetrics || getLayoutMetrics();
       const dna = getDnaData(), sc = dna && dna.smartComposition;
-      const tuning = computeActTuning(currentAct, o.blurPx, o.moodTokens, lm);
+      const blurStrength = computeBlurStrength(currentAct, o.blurPx, o.moodTokens, lm);
       const fo = o.focalOut || {};
       const focalX = cl(fo.objectPositionX !== undefined ? fo.objectPositionX / 100 : fo.fx, 0, 1, 0.5);
       const focalY = cl(fo.objectPositionY !== undefined ? fo.objectPositionY / 100 : fo.fy, 0, 1, 0.42);
@@ -173,9 +171,9 @@
         focalX, focalY,
         subjectX: cl(sc ? sc.focalX : fo.fx, 0.1, 0.9, 0.5),
         subjectY: cl(sc ? sc.focalY : fo.fy, 0.1, 0.9, 0.42),
-        subjectRadius: 0.24, blurStrength: tuning.blurStrength,
+        subjectRadius: 0.24, blurStrength,
         agxMix: cl(0.45 + (0.92 - agxKnee) * 1.4, 0.35, 0.88, 0.68),
-        exposure: glExposure, actDim: tuning.actDim, hitlGlow: 0,
+        exposure: glExposure, actDim: 0, hitlGlow: 0,
         parallaxStrength: hasDepth && !isReducedMotion() && o.vibe !== 'static' ? 0.018 : 0,
         opacity: 1, fit: o.fit === 'contain' ? 'contain' : 'cover', isLight: false,
         reducedMotion: isReducedMotion(), maxDpr: readMaxDpr(),

@@ -25,8 +25,6 @@
   const CURATOR_SW = [
     ['brandResonance', 'brand-resonance', 'advBrand', 'advBrandTip'],
     ['ambilight', 'ambilight', 'advAmbilight', 'advAmbilightTip'],
-    ['galleryCurtain', 'gallery-curtain', 'advCurtain', 'advCurtainTip'],
-    ['focusSink', 'focus-sink', 'advFocusSink', 'advFocusSinkTip'],
     ['homePlaque', 'home-plaque', 'advHomePlaque', 'advHomePlaqueTip'],
   ];
   const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);

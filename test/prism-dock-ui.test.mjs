@@ -70,13 +70,16 @@ function loadDockScripts(files, extraGlobals = {}) {
   return { doc, sandbox };
 }
 
-test('1. dock-shell.js and dock-bridges.js unify on data-ag-cs-theme-override with zero data-ag-theme-override', () => {
+test('1. dock-shell.js, dock-host-trigger.js and dock-bridges.js unify on data-ag-cs-theme-override with zero data-ag-theme-override', () => {
   const shellSrc = fs.readFileSync(path.join(DOCK_DIR, 'dock-shell.js'), 'utf8');
+  const trigSrc = fs.readFileSync(path.join(DOCK_DIR, 'dock-host-trigger.js'), 'utf8');
   const bridgesSrc = fs.readFileSync(path.join(DOCK_DIR, 'dock-bridges.js'), 'utf8');
 
   assert.equal(shellSrc.includes('data-ag-theme-override'), false, 'dock-shell.js must contain 0 data-ag-theme-override');
+  assert.equal(trigSrc.includes('data-ag-theme-override'), false, 'dock-host-trigger.js must contain 0 data-ag-theme-override');
   assert.equal(bridgesSrc.includes('data-ag-theme-override'), false, 'dock-bridges.js must contain 0 data-ag-theme-override');
-  assert.equal(shellSrc.includes('data-ag-cs-theme-override'), true, 'dock-shell.js must use data-ag-cs-theme-override');
+  assert.equal(shellSrc.includes('data-ag-cs-theme-override') || trigSrc.includes('data-ag-cs-theme-override'), true, 'trigger host module must use data-ag-cs-theme-override');
+  assert.equal(trigSrc.includes('data-ag-cs-theme-override'), true, 'dock-host-trigger.js must use data-ag-cs-theme-override');
   assert.equal(bridgesSrc.includes('data-ag-cs-theme-override'), true, 'dock-bridges.js must use data-ag-cs-theme-override');
 });
 
@@ -574,6 +577,7 @@ test('9. Wave D-Fix P2-3: dock-shell patchConfig sends only incremental patch to
     'dock-store.js',
     'dock-ui-kit.js',
     'dock-tab-appearance.js',
+    'dock-host-trigger.js',
     'dock-shell.js',
   ], {
     navigator: { language: 'zh-CN' },
@@ -734,6 +738,7 @@ test('12. Wave O Dock dark stage lock without themeOverride mutation + wallpaper
     'dock-tab-wallpaper-optics.js',
     'dock-wp-gallery.js',
     'dock-tab-wallpaper.js',
+    'dock-host-trigger.js',
     'dock-shell.js',
   ], {
     navigator: { language: 'zh-CN' },
@@ -784,16 +789,20 @@ test('12. Wave O Dock dark stage lock without themeOverride mutation + wallpaper
   const compCss = fs.readFileSync(path.join(DOCK_DIR, 'dock-components.css'), 'utf8');
   const shellPath = path.join(DOCK_DIR, 'dock-shell.js');
   const shellSrc = fs.readFileSync(shellPath, 'utf8');
+  const trigPath = path.join(DOCK_DIR, 'dock-host-trigger.js');
+  const trigSrc = fs.readFileSync(trigPath, 'utf8');
   const wpSrc = fs.readFileSync(path.join(DOCK_DIR, 'dock-tab-wallpaper.js'), 'utf8');
   assertCssHygiene(compCss, 'dock-components.css');
   assert.match(compCss, /\.wp-sticky-card\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;[^}]*z-index:\s*6;[^}]*background:\s*linear-gradient\(var\(--group-bg\),\s*var\(--group-bg\)\),\s*var\(--dock-solid\);/, 'dock-components.css must define opaque .wp-sticky-card at z-index 6');
   assert.match(compCss, /\.wp-sticky-card::before\s*\{[^}]*top:\s*-14px;[^}]*height:\s*28px;[^}]*background:\s*var\(--dock-solid\);[^}]*z-index:\s*-1;/, 'dock-components.css must define .wp-sticky-card::before top mask');
-  assert.ok(shellSrc.includes("ic('prism',18)"), 'dock-shell.js must render 18px prism icon in titlebar trigger');
-  assert.ok(shellSrc.includes("prism:'M12 4.2L3.2 19.8h17.6L12 4.2z|M12 4.2v15.6|M7.6 12h8.8'"), 'dock-shell.js ICONS.prism must use y=4.2..19.8 optical alignment path');
+  assert.ok(trigSrc.includes("ic('prism',18)"), 'dock-host-trigger.js must render 18px prism icon in titlebar trigger');
+  assert.ok(trigSrc.includes("prism:'M12 4.2L3.2 19.8h17.6L12 4.2z|M12 4.2v15.6|M7.6 12h8.8'"), 'dock-host-trigger.js ICONS.prism must use y=4.2..19.8 optical alignment path');
   assert.match(shellSrc, /& svg\{width:18px;height:18px;[^}]*stroke-width:1\.8;/, 'dock-shell.js TRIG_CSS must use 18x18 SVG with 1.8 stroke-width');
-  assert.ok(Buffer.byteLength(shellSrc, 'utf8') <= 40960, 'dock-shell.js must remain <= 40,960 B');
+  assert.ok(Buffer.byteLength(shellSrc, 'utf8') <= 32768, 'dock-shell.js must remain <= 32,768 B after dock-host-trigger split');
   assert.ok(shellSrc.trimEnd().split('\n').length <= 800, 'dock-shell.js must remain <= 800 lines');
-  assert.ok(wpSrc.includes("stickySec.style.zIndex = '6'"), 'dock-tab-wallpaper.js must align inline sticky zIndex to 6');
+  assert.ok(Buffer.byteLength(trigSrc, 'utf8') <= 40960, 'dock-host-trigger.js must remain <= 40,960 B');
+  assert.ok(trigSrc.trimEnd().split('\n').length <= 800, 'dock-host-trigger.js must remain <= 800 lines');
+  assert.match(wpSrc, /zIndex:\s*['"]6['"]/, 'dock-tab-wallpaper.js must align inline sticky zIndex to 6');
 
   // 4) Live mounted titlebar trigger SVG attributes check (viewBox 0 0 24 24, 18x18)
   const bar = doc.createElement('div');
@@ -1051,5 +1060,269 @@ test('15. Wave M dual-zone gallery IA: Zone 1 light media & Zone 2 >65 scenes wi
   lightGrid.querySelector('[data-testid="prism-wp-steam-item-v2"]').click();
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(wpCalls.filter((c) => c.action === 'select-steam' && c.payload?.workshopId === 'v2').length, 1);
+  sandbox.__agPrismDockWpGallery?.disposeActive?.('test-cleanup');
+});
+
+test('16. Wave R Track 3: wallpaper tab incremental syncActiveSelection preserves .wp-card and <img> DOM nodes without rebuild', async () => {
+  const wpCalls = [];
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js',
+    'dock-i18n-latin.js',
+    'dock-bridges.js',
+    'dock-store.js',
+    'dock-ui-kit.js',
+    'dock-tab-wallpaper-optics.js',
+    'dock-wp-gallery.js',
+    'dock-tab-wallpaper.js',
+  ], {
+    navigator: { language: 'zh-CN' },
+  });
+
+  const bridges = sandbox.__agPrismDockBridges;
+  const uiKit = sandbox.__agPrismDockUiKit;
+  const store = sandbox.__agPrismDockStore;
+  const state = {
+    open: true,
+    activeTab: 'wallpaper',
+    activeSubtab: 'gallery',
+    lang: 'zh-CN',
+    config: { language: 'zh-CN' },
+    wallpaper: {
+      enabled: true,
+      studioBaseUrl: 'http://127.0.0.1:4567',
+      studioToken: 'tok-inc',
+      masterAssets: {
+        'obsidian-caustics': { beauty: 'http://127.0.0.1:4567/masters/caustics.jpg' },
+        'daylight-blinds': { beauty: 'http://127.0.0.1:4567/masters/daylight-blinds.avif' },
+      },
+      config: {
+        enabled: true,
+        slots: { dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' } }, light: {} },
+        library: { recent: [], favorites: [] },
+      },
+      steam: { authorized: true, authorizedRoot: 'D:/Steam/431960', scanned: true, items: [{ id: 's1', title: 'Scene 1', type: 'scene', hasPreview: true }] },
+    },
+  };
+  const ctx = {
+    doc,
+    win: sandbox,
+    lang: 'zh-CN',
+    el: bridges.createEl(doc),
+    t: bridges.createTranslator(state, { doc, win: sandbox }),
+    store,
+    uiKit,
+    state,
+    callWallpaper: async (action, payload) => {
+      wpCalls.push({ action, payload });
+      if (action === 'save-config' && payload?.source) {
+        state.wallpaper.config.slots.dark.source = payload.source;
+        state.wallpaper.slots = state.wallpaper.config.slots;
+      }
+      if (action === 'save-config' && payload?.enabled !== undefined) {
+        state.wallpaper.config.enabled = !!payload.enabled;
+        state.wallpaper.enabled = !!payload.enabled;
+      }
+      return { ok: true, config: state.wallpaper.config };
+    },
+    refresh: () => {},
+  };
+
+  const host = doc.createElement('div');
+  sandbox.__agPrismDockModules.wallpaper.render(host, ctx);
+
+  const stickyBefore = host.querySelector('[data-testid="prism-wp-sticky"]');
+  assert.equal(stickyBefore.style.zIndex, '6', 'Mounted sticky card must align zIndex to 6');
+  const cardCausticsBefore = host.querySelector('[data-testid="prism-wp-world-obsidian-caustics"]');
+  const cardBlindsBefore = host.querySelector('[data-testid="prism-wp-world-daylight-blinds"]');
+  const imgBlindsBefore = cardBlindsBefore.querySelector('img.wp-card-canvas');
+  assert.ok(cardCausticsBefore && cardBlindsBefore && imgBlindsBefore, 'Builtin cards and <img> thumb must mount');
+  assert.equal(cardCausticsBefore.classList.contains('is-selected'), true);
+  assert.equal(cardBlindsBefore.getAttribute('aria-pressed'), 'false');
+
+  // Switch selection to daylight-blinds: click triggers save-config + syncActiveSelection without tearing down DOM
+  cardBlindsBefore.click();
+  await new Promise((r) => setTimeout(r, 0));
+
+  // Re-render with identical gallery topology signature must hit incremental fast path (0 DOM node replacement)
+  sandbox.__agPrismDockModules.wallpaper.render(host, ctx);
+  assert.strictEqual(host.querySelector('[data-testid="prism-wp-sticky"]'), stickyBefore, 'Sticky section must stay identical DOM node');
+  assert.strictEqual(host.querySelector('[data-testid="prism-wp-world-obsidian-caustics"]'), cardCausticsBefore, '.wp-card node must be preserved across selection');
+  assert.strictEqual(host.querySelector('[data-testid="prism-wp-world-daylight-blinds"]'), cardBlindsBefore, '.wp-card node must be preserved across selection');
+  assert.strictEqual(cardBlindsBefore.querySelector('img.wp-card-canvas'), imgBlindsBefore, '<img> thumbnail node must NOT be destroyed/re-created on switch');
+  assert.equal(cardCausticsBefore.classList.contains('is-selected'), false);
+  assert.equal(cardCausticsBefore.getAttribute('aria-pressed'), 'false');
+  assert.equal(cardBlindsBefore.classList.contains('is-selected'), true);
+  assert.equal(cardBlindsBefore.getAttribute('aria-pressed'), 'true');
+
+  // Toggle master off -> updates aria-checked & reset button in-place without rebuilding gallery cards
+  const masterBtn = host.querySelector('[data-testid="prism-wp-master-enabled"]');
+  const resetBtn = host.querySelector('.dock-reset-btn');
+  assert.ok(resetBtn, 'Master reset button must mount');
+  assert.equal(resetBtn.getAttribute('data-testid'), 'prism-dock-reset-wp.enabled');
+  assert.equal(masterBtn.getAttribute('aria-checked'), 'true');
+  assert.equal(resetBtn.hidden, false);
+  masterBtn.click();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(masterBtn.getAttribute('aria-checked'), 'false');
+  assert.equal(masterBtn.classList.contains('is-on'), false);
+  assert.equal(resetBtn.hidden, true);
+  assert.strictEqual(host.querySelector('[data-testid="prism-wp-world-daylight-blinds"]'), cardBlindsBefore);
+
+  sandbox.__agPrismDockWpGallery?.disposeActive?.('test-cleanup');
+});
+
+test('17. Wave R Track 3: openDlcUninstallModal purgePrefs, 9-locale dlcUninstPurge hygiene, and pure-DOM humanError rendering', async () => {
+  const dockCalls = [];
+  const modalOpens = [];
+  const toasts = [];
+  let innerHtmlWrites = 0;
+
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js',
+    'dock-i18n-latin.js',
+    'dock-bridges.js',
+    'dock-store.js',
+    'dock-ui-kit.js',
+    'dock-tab-wallpaper-optics.js',
+    'dock-wp-gallery.js',
+    'dock-tab-wallpaper.js',
+  ], {
+    navigator: { language: 'zh-CN' },
+  });
+
+  const origCreate = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const n = origCreate(tag);
+    Object.defineProperty(n, 'innerHTML', {
+      configurable: true,
+      get() { return ''; },
+      set() { innerHtmlWrites += 1; },
+    });
+    return n;
+  };
+
+  const bridges = sandbox.__agPrismDockBridges;
+  const uiKit = sandbox.__agPrismDockUiKit;
+  const store = sandbox.__agPrismDockStore;
+  const state = {
+    open: true,
+    activeTab: 'wallpaper',
+    activeSubtab: 'gallery',
+    lang: 'zh-CN',
+    config: { language: 'zh-CN' },
+    wallpaper: {
+      enabled: true,
+      studioBaseUrl: 'http://127.0.0.1:4567',
+      studioToken: 'tok-dlc',
+      config: { enabled: true, slots: { dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' } }, light: {} }, library: { recent: [], favorites: [] } },
+      steam: { authorized: true, authorizedRoot: 'D:/Steam/431960', scanned: true, items: [{ id: 's1', title: 'Scene 1', type: 'scene', hasPreview: true }] },
+    },
+  };
+  let nextUninstResp = { ok: true };
+  let nextInstallResp = {
+    ok: false,
+    humanError: { what: '下载源连接失败', why: '本地代理拒绝连接', action: '检查代理或导入离线 ZIP' },
+  };
+  const ctx = {
+    doc,
+    win: sandbox,
+    lang: 'zh-CN',
+    el: bridges.createEl(doc),
+    t: bridges.createTranslator(state, { doc, win: sandbox }),
+    store,
+    uiKit,
+    state,
+    toast: (msg, tone) => toasts.push({ msg, tone }),
+    openModal: (cfg) => { modalOpens.push(cfg); return { close() {} }; },
+    switchTab: () => {},
+    refresh: () => {},
+    callWallpaper: async () => ({ ok: true }),
+    callDock: async (action, payload) => {
+      dockCalls.push({ action, payload });
+      if (action === 'dlc-status') return { ok: true, installed: false };
+      if (action === 'dlc-uninstall') return nextUninstResp;
+      if (action === 'dlc-install') return nextInstallResp;
+      return { ok: true };
+    },
+  };
+
+  const host = doc.createElement('div');
+  sandbox.__agPrismDockModules.wallpaper.render(host, ctx);
+  const gal = sandbox.__agPrismDockWpGallery;
+
+  // 1) Uninstall modal default purgePrefs === false
+  const br = {
+    GOLDEN_WORLDS: [],
+    state,
+    tx: (c, k, fb) => ctx.t(k) || fb || k,
+    mk: (c, t, a, ch) => { const n = ctx.el(t, a || {}); if (a?.class) n.className = a.class; if (Array.isArray(ch)) for (const x of ch) if (x && typeof x === 'object') n.appendChild(x); return n; },
+    clearNode: (e) => { while (e?.firstChild) e.removeChild(e.firstChild); },
+    baseName: (p) => String(p || '').split(/[/\\]/).pop() || '',
+    normPath: (p) => String(p || '').trim().replace(/\\/g, '/').toLowerCase(),
+    buildThumbUrl: () => '',
+    getWp: () => ({ wp: state.wallpaper, cfg: state.wallpaper.config }),
+    getSlotCfg: (c) => c.slots.dark,
+    onDlcStateChanged: () => {},
+  };
+  gal.openDlcUninstallModal(ctx, br);
+  assert.equal(modalOpens.length, 1);
+  const cb1 = modalOpens[0].content.querySelector('[data-testid="prism-wp-dlc-purge-prefs"]');
+  assert.ok(cb1, 'openDlcUninstallModal must render purgePrefs checkbox');
+  assert.equal(cb1.checked, false, 'purgePrefs checkbox must default to unchecked');
+  assert.equal(await modalOpens[0].onConfirm(), true);
+  assert.deepEqual({ ...(dockCalls.find((x) => x.action === 'dlc-uninstall')?.payload) }, {
+    packId: 'wallpaper-scene-engine',
+    id: 'wallpaper-scene-engine',
+    purgePrefs: false,
+  });
+
+  // 2) Checked purgePrefs=true + humanError { what, why, action } pure-DOM failure banner
+  dockCalls.length = 0;
+  nextUninstResp = {
+    ok: false,
+    humanError: { what: '卸载未完成', why: '场景扩展目录被占用', action: '先停止活跃场景后重试' },
+  };
+  gal.openDlcUninstallModal(ctx, br);
+  const m2 = modalOpens[1];
+  const cb2 = m2.content.querySelector('[data-testid="prism-wp-dlc-purge-prefs"]');
+  cb2.checked = true;
+  assert.equal(await m2.onConfirm(), false, 'Failed dlc-uninstall must return false to keep modal open');
+  assert.equal(dockCalls[0].payload.purgePrefs, true, 'purgePrefs=true must pass through to callDock');
+  const errBox = m2.content.querySelector('.dock-form-error');
+  assert.equal(errBox.querySelector('.err-what')?.textContent, '卸载未完成');
+  assert.equal(errBox.querySelector('.err-why')?.textContent, '场景扩展目录被占用');
+  assert.equal(errBox.querySelector('.err-action')?.textContent, '先停止活跃场景后重试');
+
+  // 3) Install banner failure humanError rendering in Zone 2
+  const instBtn = host.querySelector('[data-testid="prism-wp-scene-dlc-install"]');
+  assert.ok(instBtn);
+  instBtn.click();
+  await new Promise((r) => setTimeout(r, 20));
+  const dlcErr = host.querySelector('[data-testid="prism-wp-dlc-error"]');
+  assert.ok(dlcErr, 'Failed dlc-install must render pure-DOM humanError block');
+  assert.equal(dlcErr.querySelector('.err-what')?.textContent, '下载源连接失败');
+  assert.equal(dlcErr.querySelector('.err-why')?.textContent, '本地代理拒绝连接');
+  assert.equal(dlcErr.querySelector('.err-action')?.textContent, '检查代理或导入离线 ZIP');
+  assert.equal(innerHtmlWrites, 0, 'Must have 0 innerHTML writes across humanError and modal DOM');
+
+  // 4) Verify 9-locale dlcUninstPurge completeness & hygiene in dock-wp-gallery.js
+  const galSrc = fs.readFileSync(path.join(DOCK_DIR, 'dock-wp-gallery.js'), 'utf8');
+  const CANON9 = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr'];
+  const NON_CJK = ['en', 'ko', 'es', 'fr', 'de', 'tr'];
+  assert.ok(galSrc.includes('同时清除个人场景调参偏好'), 'zh-CN dlcUninstPurge copy must match spec');
+  assert.ok(galSrc.includes('同時清除個人場景調參偏好'), 'zh-TW dlcUninstPurge copy must match spec');
+  for (const loc of CANON9) {
+    const m = galSrc.match(new RegExp(`['"]?${loc}['"]?\\s*:\\s*'((?:\\\\.|[^'\\\\])*)'`));
+    assert.ok(m, `Missing locale row for ${loc} in dock-wp-gallery.js`);
+    const cols = m[1].replace(/\\'/g, "'").split('|');
+    assert.equal(cols.length, 35, `Locale row ${loc} must match 35 pipe-delimited keys`);
+    const purgeText = cols[29];
+    assert.ok(purgeText && purgeText.trim().length > 0, `${loc} dlcUninstPurge must be non-empty`);
+    if (NON_CJK.includes(loc)) {
+      assert.equal(/[\u3400-\u9FFF\uF900-\uFAFF]/.test(purgeText), false, `CJK Hanzi leaked in ${loc} dlcUninstPurge`);
+    }
+    assert.equal(/octopath|八方旅人/i.test(m[1]), false, `Forbidden game term found in ${loc}`);
+  }
+
   sandbox.__agPrismDockWpGallery?.disposeActive?.('test-cleanup');
 });

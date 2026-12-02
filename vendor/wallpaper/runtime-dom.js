@@ -6,37 +6,22 @@
   const req = typeof require === 'function' ? require : null;
   const isFn = (x) => typeof x === 'function';
   const pick = (k, r, opt) => G[k] || (typeof window !== 'undefined' && window[k]) || (req ? (opt ? (() => { try { return req(r); } catch { return null; } })() : req(r)) : null);
-  const cMod = pick('__agPrismWpOpticsColor', './optics-color.js'), vMod = pick('__agPrismWpOpticsVision', './optics-vision.js', true);
-  const dMod = pick('__agPrismWpOpticsDna', './optics-dna.js'), tMod = pick('__agPrismWpOpticsTokens', './optics-tokens.js');
+  const cMod = pick('__agPrismWpOpticsColor', './optics-color.js'), dMod = pick('__agPrismWpOpticsDna', './optics-dna.js', true), vMod = pick('__agPrismWpOpticsVision', './optics-vision.js', true), tMod = pick('__agPrismWpOpticsTokens', './optics-tokens.js');
   const C = pick('__agPrismWpOpticsCss', './optics-css.js'), lMod = pick('__agPrismWpLivingStage', './living-stage.js');
-  const curMod = pick('__agPrismWpRuntimeCurator', './runtime-curator.js');
-  const { clampNum: cl, rgbTuple, rgbCss, rgbToHex } = cMod, { markNoTrOwned: mkOwn } = C;
+  const curMod = pick('__agPrismWpRuntimeCurator', './runtime-curator.js'), varsMod = pick('__agPrismWpOpticsVarsApplier', './optics-vars-applier.js', true);
+  const { clampNum: cl, rgbTuple } = cMod, { markNoTrOwned: mkOwn } = C;
   const VARS_ID = C.WALLPAPER_VARS_STYLE_ID || 'ag-prism-wp-vars-css', DOCK_ATTR = C.WALLPAPER_DOCK_OPEN_ATTR || 'data-ag-dock-open';
   const TINT_A = C.WALLPAPER_ADAPTIVE_TINT_ATTR || 'data-ag-wp-adaptive-tint', TINT_S = C.WALLPAPER_TINT_ATTR || 'data-ag-wp-tint';
   const PERS_A = C.WALLPAPER_PERSONA_ATTR || 'data-ag-wp-persona', MONO_A = C.WALLPAPER_MONO_ATTR || 'data-ag-wp-mono';
   const LIVE_A = 'data-ag-wp-live', VBLUR_A = 'data-ag-wp-video-blur', BAURA_A = 'data-ag-wp-bottom-aura', BRIGHT_A = 'data-ag-wp-bright-veil', AMB_A = C.WALLPAPER_AMB_ATTR || 'data-ag-prism-wp-amb';
   const EXTRA_A = [LIVE_A, VBLUR_A, PERS_A, MONO_A, BAURA_A, BRIGHT_A];
-  const AP_KEYS = 'ap-l:apL ap-t:apT ap-r:apR ap-b:apB ap-w:apW ap-h:apH sb-ap-t:sbApT sb-ap-b:sbApB sb-ap-h:sbApH plaque-left:plaqueLeft'.split(' ').map((s) => s.split(':'));
-  const DP_KEYS = 'vibrant-rgb:vibrantTuple vibrant-hex:vibrantHex vibrant-soft:vibrantSoft vibrant-border:vibrantBorder muted-rgb:mutedTuple muted-hex:mutedHex surface-tint-rgb:surfaceTintTuple surface-paper-bg:surfacePaperBg surface-border:surfaceBorder refract-color:refractColor'.split(' ').map((s) => s.split(':'));
   const { isReducedMotionActive: isRM, readPerfCaps, isPerformanceEcoMode: isEco } = lMod, { decodeBase64ToBytes: b64Bytes, releaseVideoElement: relVid } = curMod;
   const WP = '--ag-prism-wp-', BRAND_P = '--primary --ring --ag-cs-accent --primary-foreground --primary-soft --primary-border'.split(' ');
   const ROOT_V = 'opacity blur filter blur-pad dim fit'.split(' ').map((k) => WP + k);
   const AMB_V = 'amb-rgb amb-top amb-rim'.split(' ').map((k) => WP + k);
   const GLASS_V = 'rgb rim border blur sat read-a side-a top-a aux-a input-a'.split(' ').map((k) => `--ag-wp-glass-${k}`).concat('--ag-wp-dim-alpha', [0, 1, 2, 3].flatMap((i) => [`--ag-wp-glow-${i}`, `--ag-wp-glow-${i}-rgb`]));
   const FOCAL_V = ['--ag-wp-focal-x', '--ag-wp-focal-y', '--ag-wp-yield-shift-x'];
-  const f3 = (v) => v.toFixed(3), n3 = (v) => String(+v.toFixed(3)), rm = (n) => { try { n?.remove?.(); } catch {} };
-
-  function fallbackZonal(mood, exp, sm) {
-    const s = sm === 'smoked' || (sm !== 'clear' && mood === 'focus'), t = cl((Number(exp) - 0.05) / 0.9, 0, 1, 0.39);
-    const rd = s ? 0.78 - t * 0.1 : 0.4 - t * 0.14;
-    return { readingAlpha: +rd.toFixed(3), sidebarAlpha: s ? 0.72 : 0.52, topbarAlpha: s ? 0.62 : 0.52, auxAlpha: s ? 0.7 : 0.56, inputAlpha: s ? 0.74 : 0.65, scrimDimAlpha: s ? 0.13 : 0.09, glassBlurPx: s ? (mood === 'focus' ? 18 : 14) : 10, glassSaturatePct: 108, surfaceMode: s ? 'smoked' : 'clear' };
-  }
-
-  function resolveDarkStageProfile(cu) {
-    const p = cu?.getThemeProfile?.();
-    if (!p || !p.isLight) return p || cMod.DEFAULT_THEME_PROFILES['obsidian-dark'];
-    return cMod.DEFAULT_THEME_PROFILES[p.isWarm ? 'warm-dark' : 'obsidian-dark'];
-  }
+  const rm = (n) => { try { n?.remove?.(); } catch {} };
 
   function createRuntimeDomHelpers(ctx) {
     const { win, doc, bridge, rt, notify, getProceduralMod, isBrowserHoleActive: isHole, shouldPauseDynamic: isPaused } = ctx;
@@ -141,136 +126,51 @@
       });
     }
 
-    function applyCssVarsNow() {
+    const varsFactory = varsMod?.createOpticsVarsApplier || varsMod?.createCssVarsApplier;
+    const fbVarsApplier = /* WP_VARS_FALLBACK_START */ function () {
       if (rt.destroyed || !rt.state.enabled) return;
       const h = doc.documentElement; if (!h?.style?.setProperty) return;
-      const cu = rt.curator, st = rt.state, prof = resolveDarkStageProfile(cu), slot = cu.getActiveSlot(), adv = slot.advanced || {};
+      const cu = rt.curator, st = rt.state, p0 = cu?.getThemeProfile?.(), prof = !p0 || !p0.isLight ? (p0 || cMod.DEFAULT_THEME_PROFILES['obsidian-dark']) : cMod.DEFAULT_THEME_PROFILES[p0.isWarm ? 'warm-dark' : 'obsidian-dark'];
+      const slot = cu.getActiveSlot(), adv = slot.advanced || {}, lm = rt.layoutMetrics || {};
       if (rt.appliedCssMode !== 'dark') ensureStyleTag();
-      if (!rt.dnaData) rt.dnaData = rt.paletteData = dMod.buildFallbackDna(prof.accentRgb, false);
+      if (!rt.dnaData && dMod?.buildFallbackDna) rt.dnaData = rt.paletteData = dMod.buildFallbackDna(prof.accentRgb, false);
       if (!rt.paletteData) rt.paletteData = rt.dnaData;
-      const dna = rt.dnaData, pal = rt.paletteData, sws = pal.swatches || [];
+      const dna = rt.dnaData, sws = rt.paletteData?.swatches || [];
       const activeSw = sws[cl(adv.selectedSwatchIndex, 0, Math.max(0, sws.length - 1), 0)] || { rgb: prof.accentRgb };
       rt.activeRimRgb = (activeSw.rgb || prof.accentRgb).slice();
-
       const useV2 = Boolean(st._hasV2), stage = slot.stage === 'island' || slot.stage === 'aperture' ? slot.stage : 'melt';
-      const exp = cl(useV2 ? slot.exposure : st.opacity, 0.05, useV2 ? 0.95 : 0.85, 0.4), expT = cl((exp - 0.05) / 0.9, 0, 1, 0.39);
-      const rawB = cl(useV2 ? slot.blurPx : st.blurPx, 0, 24, 0), eco = isEco(doc, win);
-      const blurPx = eco && useV2 && !cu.isMediaCustomized(cu.getCurrentMediaKey()) ? 0 : rawB;
-      const mediaOp = useV2 ? 1 : exp, fit = (useV2 ? slot.fit : st.fit) === 'contain' ? 'contain' : 'cover';
-      const blurPad = blurPx > 0 ? Math.min(48, Math.ceil(blurPx * 2)) : 0;
-
+      const exp = cl(useV2 ? slot.exposure : st.opacity, 0.05, useV2 ? 0.95 : 0.85, 0.4), blurPx = cl(useV2 ? slot.blurPx : st.blurPx, 0, 24, 0), eco = isEco(doc, win);
       const tok = cMod.deriveCohesiveSurfaceTokens(rt.activeRimRgb, prof, cl(adv.surfaceCohesion, 0, 1, 0.75));
-      const mood = slot.directorMood || 'auto', mTok = tMod.resolveDirectorMoodTokens?.(mood, dna, false) || null;
-      const xp = tMod.computeCrossThemeProtection(dna, false, mood);
-      const wcag = adv.wcagLock !== false, sMode = (mood === 'focus' || stage === 'island') ? 'smoked' : 'clear';
+      const mood = slot.directorMood || 'auto', xp = tMod.computeCrossThemeProtection(dna, false, mood), sMode = (mood === 'focus' || stage === 'island') ? 'smoked' : 'clear';
       rt.highlightRolloff = xp.highlightRolloff;
-
-      const isVid = rt.mediaTag === 'VIDEO', isLive = rt.mediaTag === 'LIVE_SCENE', liveBlurOn = isLive && blurPx > 2;
-      let fExpr = 'none';
-      if (isVid || isLive) { if ((isVid && blurPx > 0) || liveBlurOn) fExpr = `blur(${Math.round(blurPx)}px)`; }
-      else {
-        const fp = [];
-        if (blurPx > 0) fp.push(`blur(${Math.round(blurPx)}px)`);
-        if (rt.highlightRolloff > 0) fp.push(`brightness(${rt.highlightRolloff}) contrast(1.04) saturate(1.04)`);
-        if (fp.length) fExpr = fp.join(' ');
-      }
-
-      const tintOn = st.adaptiveTint !== false, tintVal = tintOn ? '1' : '0';
-      const z = tMod.computeZonalSmokedGlassAlphas ? tMod.computeZonalSmokedGlassAlphas(dna, mood, exp, false, wcag, sMode) : fallbackZonal(mood, exp, sMode);
-      const gRgb = Array.isArray(tok.glassRgb) && tok.glassRgb.length >= 3 ? tok.glassRgb : tok.l1, gCss = tok.glassCss || rgbTuple(gRgb);
-      const gRim = tok.glassRimCss || 'rgba(255,255,255,0.09)', gBd = tok.glassBorderCss || 'rgba(255,255,255,0.08)';
-      const lm = rt.layoutMetrics;
-      const readA = cl(z.readingAlpha, 0.1, 0.86, 0.36);
-      const sideA = cl(z.sidebarAlpha, 0.4, 0.88, 0.54), topA = cl(z.topbarAlpha, 0.2, 0.84, 0.52);
-      const auxA = cl(z.auxAlpha, 0.44, 0.88, 0.56), inA = cl(z.inputAlpha, 0.5, 0.9, 0.65);
-      const sDim = cl(z.scrimDimAlpha, 0.04, sMode === 'smoked' ? 0.22 : 0.16, 0.09);
-      const dimOv = useV2 ? sDim : cl(st.dimOverlay, 0, 0.85, 0.45);
-      const gBlur = Math.round(cl(z.glassBlurPx, 0, 22, sMode === 'smoked' ? 14 : 10)), gSat = Math.round(cl(z.glassSaturatePct, 100, 125, 108));
-
-      const effW = pal.meanLuma * 0.55 + pal.p85Luma * 0.45, wv = Math.round(cl(effW, 0, 1, 0.14) * 255);
-      rt.currentContrast = cMod.computeEffectiveContrast(effW, readA, blurPx, { ...prof, scrimRgb: gRgb });
-      if (vMod?.computeApcaLc) { const iv = 1 - readA; rt.currentApcaLc = vMod.computeApcaLc(prof.fgRgb, [gRgb[0] * readA + wv * iv, gRgb[1] * readA + wv * iv, gRgb[2] * readA + wv * iv]); }
-      rt.lowContrastWarning = Boolean(!wcag && rt.currentContrast < 4.5);
-
-      const rEdge = cl(0.46 - expT * 0.46, 0, 0.46, 0.16), lEdge = cl(0.62 - expT * 0.42, 0.14, 0.62, 0.4);
-      const nEdge = cl(0.66 - expT * 0.4, 0.22, 0.66, 0.44), homeA = cl(0.24 - exp * 0.16, 0.04, 0.24);
-      const surfA = cl(Math.max(readA + 0.06, 0.62), 0.58, 0.9, 0.72), compA = cl(inA + 0.04, 0.6, 0.92, 0.72), codeA = cl(Math.max(readA + 0.16, 0.86), 0.8, 0.94, 0.88);
-      const focalOut = tMod.resolveFocalAndObjectPos({ ...adv, directorMood: mood }, rt.focalPoint, dna?.smartComposition, lm);
-      const meltGrad = sMode === 'clear' && tMod.buildClearFeatherCloudGradient
-        ? tMod.buildClearFeatherCloudGradient(gRgb, readA, lm.colLeft, lm.colRight, lm.seatWidth, lm.narrow)
-        : tMod.buildMeltScrimGradient(gRgb, readA, rEdge, lm.colLeft, lm.colRight, lm.seatWidth, lm.narrow, focalOut.fx, lEdge, nEdge);
-      const sideGrad = tMod.buildSidebarMeltGradient(gRgb, sideA), topGrad = tMod.buildTopGuardGradient(gRgb, dna.topRowGlare, dna.recommendedTopSpanPx, false);
-      const cloudGrad = tMod.buildLocalLightFieldCloud(gRgb, dna, lm, win.innerWidth || 1440, false, false, mood);
-
-      const dockOpen = syncDockOpenAttr(), sc = dna?.smartComposition;
-      const sy = vMod?.computeSmartSubjectYield ? vMod.computeSmartSubjectYield(sc || rt.focalPoint, { ...lm, dockOpen }, dockOpen) : { focalXCss: `${Math.round(focalOut.fx * 100)}%`, focalYCss: `${Math.round(focalOut.fy * 100)}%`, yieldShiftCss: dockOpen ? '-7.5%' : '0%' };
-      const zones = sc?.rawZones && vMod?.solveSpatialZoneAlphas ? vMod.solveSpatialZoneAlphas(sc.rawZones, false) : (vMod?.estimateSpatialZonesFromDna?.(dna, false) || { top: { alpha: 0 }, left: { alpha: 0 }, center: { alpha: 0 }, bottom: { alpha: 0 } });
-      const cp = dna?.chromaProfile;
-      const dSeed = sc?.dualPaletteRaw ? (cp ? { ...sc.dualPaletteRaw, ...cp } : sc.dualPaletteRaw) : { ...(cp || {}), effectiveChroma: dna?.effChroma ?? dna?.meanChroma ?? 0.06, meanChroma: dna?.meanChroma ?? 0.06, p95Chroma: dna?.p95Chroma ?? dna?.meanChroma ?? 0.06, vibrantSeed: rt.activeRimRgb, mutedSeed: rt.activeRimRgb };
-      const dp = (vMod?.resolveDualPaletteTokens || cMod.resolveDualPaletteTokens)(dSeed, false);
-      const toHex = vMod?.rgbToHex || rgbToHex, fbSp = { rgb: dp.vibrantRgb || rt.activeRimRgb, hex: dp.vibrantHex || toHex(rt.activeRimRgb), tuple: dp.vibrantTuple || rgbTuple(rt.activeRimRgb) };
-      const resolvedPersona = dna?.persona || dp.persona || (vMod?.classifyWallpaperPersona || cMod.classifyWallpaperPersona)(dna, false, dp.isMonochrome);
-      const isMonoP = resolvedPersona === 'achromatic-silver' || dp.isMonochrome;
-      const sp = tintOn ? (vMod?.derivePrismSpectrumTokens?.(sws, rt.activeRimRgb, false, isMonoP, dna) || { sp0: fbSp, sp1: fbSp, sp2: fbSp, sp3: fbSp, glow0: fbSp, glow1: fbSp, glow2: fbSp, glow3: fbSp, persona: resolvedPersona }) : null;
-      const persona = tintOn ? (sp?.persona || resolvedPersona) : null;
-      const trSrc = Array.isArray(dna?.topRightRgb) && dna.topRightRgb.length >= 3 ? dna.topRightRgb : (dna?.edgeColors?.top || [14, 16, 22]);
-      const ro = rt.highlightRolloff > 0 ? rt.highlightRolloff : 1, barA = cl(topA * 0.88, 0.15, 0.92, 0.45);
-      const ovRgb = [0, 1, 2].map((i) => Math.round(cl((cl(trSrc[i] * ro, 0, 255, 0) * (1 - dimOv) + gRgb[i] * dimOv) * (1 - barA) + gRgb[i] * barA, 0, 255, 18)));
-      const ovBg = toHex(ovRgb), apcaFn = vMod?.computeApcaLc || cMod.computeApcaLc;
-      const ovFg = apcaFn ? (Math.abs(apcaFn([250, 250, 250], ovRgb)) >= Math.abs(apcaFn([24, 24, 27], ovRgb)) ? '#FAFAFA' : '#18181B') : '#FAFAFA';
-      const pPairs = tintOn && sp ? [0, 1, 2, 3].flatMap((i) => { const g = sp[`glow${i}`] || sp[`sp${i}`]; return [[`prism-${i}`, sp[`sp${i}`].hex], [`prism-${i}-rgb`, sp[`sp${i}`].tuple], [`glow-${i}`, g.hex], [`glow-${i}-rgb`, g.tuple]]; }) : [];
-      const cPairs = [...pPairs, ['titlebar-overlay-bg', ovBg], ['titlebar-overlay-rgb', rgbTuple(ovRgb)], ['titlebar-overlay-fg', ovFg]];
-      if (!tintOn) clearHProps([0, 1, 2, 3].flatMap((i) => [`--ag-wp-prism-${i}`, `--ag-wp-prism-${i}-rgb`, `--ag-wp-glow-${i}`, `--ag-wp-glow-${i}-rgb`]));
-      syncVarsTag([
-        ['focal-x', sy.focalXCss], ['focal-y', sy.focalYCss], ['yield-shift-x', sy.yieldShiftCss],
-        ['zone-top-a', zones.top.alpha], ['zone-left-a', zones.left.alpha], ['zone-center-a', zones.center.alpha], ['zone-bottom-a', zones.bottom.alpha],
-        ...(tintOn ? DP_KEYS.map(([k, p]) => [k, dp[p]]) : []),
-        ...cPairs,
-      ]);
-      setSD(h, cPairs, '--ag-wp-');
-      setSD(rt.rootEl, [[FOCAL_V[0], sy.focalXCss], [FOCAL_V[1], sy.focalYCss], [FOCAL_V[2], sy.yieldShiftCss]]);
-
-      const meta = cu.detectHostThemeMeta(), pVal = adv.parallax ?? slot.parallax ?? st.parallax;
-      const pActive = !eco && !isRM(doc, win) && slot.vibe !== 'static' && (meta.motion === 'standard' || meta.motion === 'ultra') && !(pVal !== undefined && Number(pVal) <= 0);
-      const pScale = pActive ? 1.022 : 1; rt.currentParallaxScale = pScale;
-      if (!pActive || isPaused()) resetStageTransform();
-      else if (rt.stageEl?.style && !rt.stageEl.style.transform) rt.stageEl.style.transform = `translate3d(0px,0px,0) scale(${pScale})`;
-      ctx.syncParallaxListener?.();
-      const rimT = rgbTuple(rt.activeRimRgb), opV = n3(exp), blV = `${Math.round(blurPx)}px`, bpV = `${blurPad}px`, dmV = n3(dimOv);
-      setSD(rt.rootEl, [['opacity', opV], ['blur', blV], ['filter', fExpr], ['blur-pad', bpV], ['dim', dmV], ['fit', fit]], WP);
-      setSD(rt.stageEl, [['blur-pad', bpV]], WP);
-      setSD(rt.mediaEl, [['opacity', opV], ['blur', blV], ['filter', fExpr], ['fit', fit]], WP);
-      setSD(rt.rawMirrorEl, [['fit', fit]], WP); setSD(rt.dimEl, [['dim', dmV]], WP);
-      if (doc.body?.style) {
-        if (typeof st.convOverlay === 'number') setSD(doc.body, [['--ag-prism-wp-conv-scrim', `${Math.round(st.convOverlay * 100)}%`]]);
-        else { sCache.get(doc.body)?.delete('--ag-prism-wp-conv-scrim'); doc.body.style.removeProperty?.('--ag-prism-wp-conv-scrim'); }
-      }
-      setSD(h, [['rgb', gCss], ['rim', gRim], ['border', gBd], ['blur', `${gBlur}px`], ['sat', `${gSat}%`], ['read-a', f3(readA)], ['side-a', f3(sideA)], ['top-a', f3(topA)], ['aux-a', f3(auxA)], ['input-a', f3(inA)]], '--ag-wp-glass-');
-      setSD(h, [['--ag-wp-dim-alpha', f3(sDim)]]);
-      const hKeys = 'media-opacity scrim-rgb sidebar-rgb tint-rgb rim-rgb reading-alpha sidebar-alpha home-alpha shell-alpha scale split-x'.split(' ');
-      const hVals = [n3(mediaOp), rgbTuple(tok.l0), rgbTuple(tok.l1), rimT, rimT, f3(readA), f3(sideA), f3(homeA), '0.000', String(pScale), `${rt.splitPct.toFixed(2)}%`];
-      setSD(h, hKeys.map((k, i) => [k, hVals[i]]).concat([0, 1, 2, 3, 4].flatMap((i) => [[`l${i}`, rgbCss(tok[`l${i}`])], [`l${i}-rgb`, rgbTuple(tok[`l${i}`])]]), [['code-bg', rgbCss(tok.codeRgb)], ['code-rgb', rgbTuple(tok.codeRgb)], ['code-head-rgb', rgbTuple(tok.codeHeadRgb)], ['border', tok.border], ['border-strong', tok.borderStrong], ['divider', tok.divider], ['rim-top', tok.rimTop], ['shadow', tok.shadow], ['island-shadow', tok.islandShadow], ['surf-alpha', f3(surfA)], ['comp-alpha', f3(compA)], ['code-alpha', f3(codeA)], ['focal-x', `${Math.round(focalOut.fx * 100)}%`], ['focal-y', `${Math.round(focalOut.fy * 100)}%`], ['obj-pos', focalOut.objPos], ['col-left', `${lm.colLeft.toFixed(1)}px`], ['col-right', `${lm.colRight.toFixed(1)}px`], ['col-width', `${lm.colWidth.toFixed(1)}px`], ['melt-bg', meltGrad], ['sidebar-melt', sideGrad], ['top-guard', topGrad], ['local-cloud', cloudGrad]], AP_KEYS.map(([k, p]) => [k, `${lm[p]}px`])), WP);
-      const brandOn = Boolean(st.enabled && adv.brandResonance !== false), grainOn = Boolean(!eco && adv.filmGrain !== false && st.enabled);
-      syncBrandPriorityVars(brandOn, brandOn ? cMod.deriveBrandAccentTokens(rt.activeRimRgb, false, { archetype: dna.archetype, persona: resolvedPersona, sp0Rgb: sp?.sp0?.rgb }) : null);
-      for (const [a, v] of [
-        [C.WALLPAPER_STAGE_ATTR, stage], [C.WALLPAPER_SCENE_ATTR, lm.scene], [C.WALLPAPER_NARROW_ATTR, lm.narrow ? '1' : '0'],
-        [C.WALLPAPER_CURATED_ATTR, '1'], [C.WALLPAPER_PAPER_VEIL_ATTR, null],
-        [C.WALLPAPER_AP_RIGHT_ATTR, lm.apRight ? '1' : null], [C.WALLPAPER_AP_SIDE_ATTR, lm.apSide ? '1' : null],
-        [C.WALLPAPER_GRAIN_ATTR, grainOn ? '1' : null], [C.WALLPAPER_RIM_ATTR, adv.mascotResonance !== false && st.enabled ? '1' : null],
-        [C.WALLPAPER_SURFACE_ATTR || 'data-ag-wp-surface', sMode], [BRIGHT_A, null],
-        [TINT_A, tintVal], [TINT_S, tintVal], [PERS_A, persona], [MONO_A, tintOn && isMonoP ? '1' : null],
-        [BAURA_A, adv.bottomAura === false ? '0' : '1'], [VBLUR_A, (isVid && blurPx > 0) || liveBlurOn ? '1' : null],
-      ]) setAD(h, a, v);
-      syncWpLiveAttr();
-      const spSig = sp ? [0, 1, 2, 3].map((i) => sp[`sp${i}`]?.hex || '').join(',') : '';
-      const glowSig = sp ? [0, 1, 2, 3].map((i) => sp[`glow${i}`]?.hex || '').join(',') : '';
-      emitVars({ tint: tintVal, persona, overlayBg: ovBg, overlayFg: ovFg, sp0: sp?.sp0?.hex || '', glow0: sp?.glow0?.hex || '', spSig, glowSig });
-      if (C.THEATER_MOOD_ATTR) setAD(h, C.THEATER_MOOD_ATTR, mood);
-      if (grainOn && rt.grainEl && !rt.grainEl.style.backgroundImage) { const uri = tMod.getStaticBlueNoiseUri(doc); if (uri) rt.grainEl.style.backgroundImage = `url("${uri}")`; }
-
+      const z = tMod.computeZonalSmokedGlassAlphas ? tMod.computeZonalSmokedGlassAlphas(dna, mood, exp, false, adv.wcagLock !== false, sMode) : { readingAlpha: 0.36, sidebarAlpha: 0.54, topbarAlpha: 0.52, auxAlpha: 0.56, inputAlpha: 0.65, scrimDimAlpha: 0.09, glassBlurPx: 10, glassSaturatePct: 108 };
+      const gRgb = Array.isArray(tok.glassRgb) && tok.glassRgb.length >= 3 ? tok.glassRgb : tok.l1, readA = cl(z.readingAlpha, 0.1, 0.86, 0.36), sDim = cl(z.scrimDimAlpha, 0.04, sMode === 'smoked' ? 0.22 : 0.16, 0.09);
+      const meltGrad = sMode === 'clear' && tMod.buildClearFeatherCloudGradient ? tMod.buildClearFeatherCloudGradient(gRgb, readA, lm.colLeft || 100, lm.colRight || 900, lm.seatWidth || 1180, lm.narrow) : tMod.buildMeltScrimGradient(gRgb, readA, 0.16, lm.colLeft || 100, lm.colRight || 900, lm.seatWidth || 1180, lm.narrow, 0.5, 0.4, 0.44);
+      const fp = []; if (blurPx > 0) fp.push(`blur(${Math.round(blurPx)}px)`); if (rt.highlightRolloff > 0) fp.push(`brightness(${rt.highlightRolloff}) contrast(1.04) saturate(1.04)`);
+      const isVL = rt.mediaTag === 'VIDEO' || rt.mediaTag === 'LIVE_SCENE', fExpr = isVL ? (blurPx > 0 ? `blur(${Math.round(blurPx)}px)` : 'none') : (fp.length ? fp.join(' ') : 'none');
+      setSD(rt.rootEl, [['filter', fExpr], ['blur', `${Math.round(blurPx)}px`], ['opacity', String(+exp.toFixed(3))]], WP);
+      setSD(rt.mediaEl, [['filter', fExpr], ['blur', `${Math.round(blurPx)}px`], ['opacity', String(+exp.toFixed(3))]], WP);
+      setSD(h, [['--ag-wp-dim-alpha', sDim.toFixed(3)], [`${WP}melt-bg`, meltGrad]]);
+      const tintOn = st.adaptiveTint !== false, cp = dna?.chromaProfile;
+      const dSeed = dna?.smartComposition?.dualPaletteRaw ? (cp ? { ...dna.smartComposition.dualPaletteRaw, ...cp } : dna.smartComposition.dualPaletteRaw) : { ...(cp || {}), effectiveChroma: dna?.effChroma ?? dna?.meanChroma ?? 0.06, meanChroma: dna?.meanChroma ?? 0.06, p95Chroma: dna?.p95Chroma ?? dna?.meanChroma ?? 0.06, vibrantSeed: rt.activeRimRgb, mutedSeed: rt.activeRimRgb };
+      const dp = (vMod?.resolveDualPaletteTokens || cMod.resolveDualPaletteTokens)(dSeed, false), resolvedP = dna?.persona || dp.persona || (vMod?.classifyWallpaperPersona || cMod.classifyWallpaperPersona)(dna, false, dp.isMonochrome);
+      const isMonoP = resolvedP === 'achromatic-silver' || dp.isMonochrome, persona = tintOn ? resolvedP : null;
+      syncDockOpenAttr(); syncWpLiveAttr();
+      for (const [a, v] of [[TINT_A, tintOn ? '1' : '0'], [TINT_S, tintOn ? '1' : '0'], [PERS_A, persona], [MONO_A, tintOn && isMonoP ? '1' : null], [BAURA_A, adv.bottomAura === false ? '0' : '1'], [BRIGHT_A, null], [C.WALLPAPER_SURFACE_ATTR || 'data-ag-wp-surface', sMode]]) setAD(h, a, v);
       rt.homePlaque.sync(); rt.livingStage.syncTheaterAct?.(); rt.livingStage.syncMicaLoop?.();
-      rt.stageBridge?.syncVisualState?.({ focalOut, moodTokens: mTok, prof, layoutMetrics: lm, exposure: exp, blurPx, fit, vibe: slot.vibe, activeRimRgb: rt.activeRimRgb, tokens: tok, highlightRolloff: rt.highlightRolloff, paused: isPaused() });
-    }
+    } /* WP_VARS_FALLBACK_END */;
+    const applyCssVarsNow = isFn(varsFactory)
+      ? varsFactory({
+          win, doc, rt, isPaused, sCacheRef: () => sCache, setSD, setAD, clearHProps,
+          syncVarsTag, syncDockOpenAttr, syncWpLiveAttr, syncBrandPriorityVars,
+          resetStageTransform, emitVars, ensureStyleTag, syncParallaxListener: () => ctx.syncParallaxListener?.(),
+        })
+      : (isFn(fbVarsApplier) ? fbVarsApplier : () => {
+          if (rt.destroyed || !rt.state.enabled) return;
+          if (rt.appliedCssMode !== 'dark') ensureStyleTag();
+          syncDockOpenAttr(); syncWpLiveAttr();
+          rt.homePlaque.sync(); rt.livingStage.syncTheaterAct?.(); rt.livingStage.syncMicaLoop?.();
+        });
 
     function applyCssVars(opts) {
       if (rt.destroyed || !rt.state.enabled) return;
@@ -343,7 +243,7 @@
       if (rt.splitCurtainEl) rt.splitCurtainEl.hidden = hole || !rt.splitActive;
       rt.homePlaque.syncVisibilityOnly(hole);
       const prev = rt.lastHoleState; rt.lastHoleState = hole;
-      if (hole) { syncBrandPriorityVars(false, null); rt.livingStage.clearGalleryCurtain(true); rt.livingStage.stopAmbilight(false); rt.procEngine?.pause?.(true); rt.stageBridge?.syncLifecycle?.(true); }
+      if (hole) { syncBrandPriorityVars(false, null); rt.livingStage.stopAmbilight(false); rt.procEngine?.pause?.(true); rt.stageBridge?.syncLifecycle?.(true); }
       else if (rt.state.enabled && (prev === true || (!rt.brandApplied && rt.curator.getActiveSlot()?.advanced?.brandResonance !== false))) applyCssVars();
       return hole;
     }
@@ -394,11 +294,13 @@
       if (rt.destroyed) return false;
       if (Number.isFinite(Number(pct))) rt.splitPct = cl(pct, 10, 90, 50);
       rt.splitActive = Boolean(active) && rt.state.enabled && !isHole();
-      if (rt.splitActive) { rt.livingStage.clearGalleryCurtain(true); applyCssVars(); ensureSplitCurtain(); } else unmountSplitCurtain();
+      if (rt.splitActive) { applyCssVars(); ensureSplitCurtain(); } else unmountSplitCurtain();
       rt.livingStage.syncMicaLoop?.();
       notify(); return rt.splitActive;
     }
     function unmountMediaNode(opts) {
+      rt.switchEpoch = (rt.switchEpoch || 0) + 1;
+      rt.blobFallbackToken = (rt.blobFallbackToken || 0) + 1;
       rt.livingStage.stopAmbilight(true); clearVideoTimers(); rt.videoRetryCount = 0; releaseFxCanvas();
       rt.liveSceneCtl?.destroy?.(); rt.liveSceneCtl = null;
       rt.stageBridge?.unmountMedia?.({ preserveWebgl: Boolean(opts?.preserveWebgl) });
@@ -462,13 +364,16 @@
       rt.stageEl.appendChild(cv); rt.mediaEl = cv; rt.mediaTag = 'CANVAS'; rt.activeSrc = 'builtin:fallback'; rt.renderMode = 'fallback-builtin';
       attachFxAndProcedural(cv); notify();
     }
-    async function tryImageBlobFallback(img, rev, bKey) {
+    async function tryImageBlobFallback(img, rev, bKey, ep) {
       const spec = rt.curator.resolveActiveMediaSpec(), key = bKey || `${rev}:${spec.slotKey}:${spec.mediaUrl || ''}`;
       if (rt.destroyed || rt.blobFallbackInFlight || rt.blobFallbackTriedKey === key || !rt.state.enabled || spec.mediaType !== 'image') return;
+      if (ep !== undefined && ep !== rt.switchEpoch) return;
       rt.blobFallbackTriedKey = key; rt.blobFallbackInFlight = true;
+      const blobToken = (rt.blobFallbackToken = (rt.blobFallbackToken || 0) + 1);
       try {
         const res = await bridge.getMediaBlob({ rev, slot: spec.slotKey });
         if (rt.destroyed || !rt.state.enabled || rt.state.rev !== rev || img !== rt.mediaEl) return;
+        if (blobToken !== rt.blobFallbackToken || (ep !== undefined && ep !== rt.switchEpoch)) return;
         if (!res?.ok || !res.base64 || !res.mimeType) { rt.renderMode = 'error'; rt.lastError = res?.code || res?.error || 'csp-blocked'; notify(); return; }
         const bytes = b64Bytes(res.base64, win), BC = win.Blob || (typeof Blob !== 'undefined' ? Blob : null), uApi = win.URL || (typeof URL !== 'undefined' ? URL : null);
         if (!BC || !uApi?.createObjectURL || !bytes.length) { rt.renderMode = 'error'; rt.lastError = 'blob-api-unavailable'; notify(); return; }
@@ -476,8 +381,8 @@
         rt.activeObjectUrl = rt.activeSrc = nextUrl; rt.renderMode = 'blob-fallback'; rt.lastError = '';
         img.setAttribute('data-render-mode', 'blob-fallback'); img.src = nextUrl;
         if (rt.rawMirrorEl) rt.rawMirrorEl.src = nextUrl; notify();
-      } catch { if (!rt.destroyed) { rt.renderMode = 'error'; rt.lastError = 'csp-fallback-failed'; notify(); } }
-      finally { rt.blobFallbackInFlight = false; }
+      } catch { if (!rt.destroyed && blobToken === rt.blobFallbackToken && (ep === undefined || ep === rt.switchEpoch)) { rt.renderMode = 'error'; rt.lastError = 'csp-fallback-failed'; notify(); } }
+      finally { if (blobToken === rt.blobFallbackToken) rt.blobFallbackInFlight = false; }
     }
 
     return {

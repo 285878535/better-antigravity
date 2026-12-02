@@ -171,6 +171,7 @@ const PRISM_DOCK_JS_FILES = Object.freeze([
   'vendor/prism-dock/dock-tab-system-about.js',
   'vendor/prism-dock/dock-tab-system.js',
   'src/runtime/theme-toggle.js',
+  'vendor/prism-dock/dock-host-trigger.js',
   'vendor/prism-dock/dock-shell.js',
 ]);
 
@@ -203,11 +204,11 @@ function compileCompactI18nChunk(i18nEntries) {
         if (canFlat) {
           const flat = [keys.join('|'), ...langs.map((l) => [l, ...rows[l]].join('|'))].join('\n');
           const packed = packTextJsExpr(flat, 5600);
-          return `(()=>{const ls=${packed}.split("\\n"),ks=ls[0].split("|"),g=typeof globalThis!=="undefined"?globalThis:window,reg=g.__agPrismDockI18n=g.__agPrismDockI18n||{packs:{}};if(!reg.packs||typeof reg.packs!=="object")reg.packs={};for(let a=1;a<ls.length;a++){const c=ls[a].split("|"),p={};for(let i=0;i<ks.length;i++)p[ks[i]]=c[i+1]||"";reg.packs[c[0]]=p}if(typeof window!=="undefined"&&window!==g)window.__agPrismDockI18n=reg})()`;
+          return `(()=>{const l=${packed}.split("\\n"),k=l[0].split("|"),g=typeof globalThis!=="undefined"?globalThis:window,r=g.__agPrismDockI18n=g.__agPrismDockI18n||{packs:{}};if(!r.packs||typeof r.packs!=="object")r.packs={};for(let a=1;a<l.length;a++){const c=l[a].split("|"),p={};for(let i=0;i<k.length;i++)p[k[i]]=c[i+1]||"";r.packs[c[0]]=p}typeof window!=="undefined"&&window!==g&&(window.__agPrismDockI18n=r)})()`;
         }
         const json = JSON.stringify({ k: keys, r: rows }).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
         const packed = packTextJsExpr(json, 5600);
-        return `(()=>{const d=JSON.parse(${packed}),g=typeof globalThis!=="undefined"?globalThis:window,reg=g.__agPrismDockI18n=g.__agPrismDockI18n||{packs:{}};if(!reg.packs||typeof reg.packs!=="object")reg.packs={};for(const l of Object.keys(d.r)){const p={},v=d.r[l];for(let i=0;i<d.k.length;i++)p[d.k[i]]=v[i]||"";reg.packs[l]=p}if(typeof window!=="undefined"&&window!==g)window.__agPrismDockI18n=reg})()`;
+        return `(()=>{const d=JSON.parse(${packed}),g=typeof globalThis!=="undefined"?globalThis:window,r=g.__agPrismDockI18n=g.__agPrismDockI18n||{packs:{}};if(!r.packs||typeof r.packs!=="object")r.packs={};for(const l of Object.keys(d.r)){const p={},v=d.r[l];for(let i=0;i<d.k.length;i++)p[d.k[i]]=v[i]||"";r.packs[l]=p}typeof window!=="undefined"&&window!==g&&(window.__agPrismDockI18n=r)})()`;
       }
     }
   } catch {}
@@ -268,16 +269,23 @@ function createPrismDockChannelBuilders({ rootDir, readConfig, detectSystemUiLoc
       const parts = [];
       if (minCss) {
         const cssExpr = packCssJsExpr(minCss, { flatten: false });
-        parts.push(`(()=>{const c=${cssExpr};try{globalThis.__agPrismDockCssText=c}catch{}if(typeof window!=="undefined")try{window.__agPrismDockCssText=c}catch{}})()`);
+        parts.push(`(()=>{const c=${cssExpr},g=globalThis,w=typeof window!=='undefined'?window:g;try{g.__agPrismDockCssText=c;w.__agPrismDockCssText=c}catch{}})()`);
       }
       const i18nChunk = compileCompactI18nChunk(i18nEntries);
       if (i18nChunk) parts.push(i18nChunk);
       if (runtimeEntries.length > 0) {
-        const combined = runtimeEntries.map((e) => fs.readFileSync(e.fullPath, 'utf8')).join(';\n');
+        const hasHostTrig = runtimeEntries.some((e) => e.rel === 'vendor/prism-dock/dock-host-trigger.js');
+        const combined = runtimeEntries.map((e) => {
+          let src = fs.readFileSync(e.fullPath, 'utf8');
+          if (hasHostTrig && e.rel === 'vendor/prism-dock/dock-shell.js') {
+            src = src.replace(/\/\* CH20_ELIDE_START \*\/[\s\S]*?\/\* CH20_ELIDE_END \*\//g, '0');
+          }
+          return src;
+        }).join(';\n');
         const minCore = minifySingleSource(combined);
         if (minCore) parts.push(minCore);
       }
-      const minRuntime = parts.join(';\n');
+      const minRuntime = parts.join(';');
       const codeHash = minRuntime ? computeHash(minRuntime) : '';
       return { minCss, minRuntime, codeHash };
     };
@@ -330,70 +338,10 @@ function createPrismDockChannelBuilders({ rootDir, readConfig, detectSystemUiLoc
     const bootCfgJson = serializeJsonForEval(cfg);
     const hashJson = serializeJsonForEval(codeHash);
 
-    return `(() => {
-  try {
-${CHANNEL_MAIN_FRAME_HOST_GUARD}
-
-    const cleanupPrismDock = () => {
-      try { (window.__agPrismDock || globalThis.__agPrismDock)?.destroy?.(); } catch {}
-      try { document.querySelector?.('[data-testid="ag-prism-dock-host"]')?.remove?.(); } catch {}
-      try { document.querySelector?.('[data-testid="ag-prism-dock-trigger"]')?.remove?.(); } catch {}
-      try { document.getElementById?.('ag-prism-theme-toggle')?.remove?.(); } catch {}
-      try { document.querySelectorAll?.('.ag-prism-theme-toast')?.forEach?.((n) => n.remove()); } catch {}
-      for (const k of ['__agPrismDock', '__agPrismDockBridges', '__agPrismDockStore', '__agPrismDockUiKit', '__agPrismDockI18n', '__agPrismDockModules', '__agPrismDockWeProps', '__agPrismDockWePropsHash', '__agPrismDockWpGallery', '__agPrismDockWpGalleryHash', '__agPrismDockCssText', '__agPrismDockCodeHash', '__agPrismThemeToggle', '__agPrismToggleTheme']) {
-        try { delete window[k]; } catch {}
-        try { delete globalThis[k]; } catch {}
-      }
-    };
-
-    const bootCfg = ${bootCfgJson};
-    const targetHash = ${hashJson};
-    const mountOrReuse = () => {
-      if (needDomMarkerOnReady && !hasDomMarker() && (isPlainHttpLocalhost || !/\\bantigravity\\b/i.test(String(document.title || '')))) {
-        return { ok: false, status: 'skipped-non-host' };
-      }
-      let liveCfg = null;
-      try {
-        const st = (window.__agPrism || window.__agClaudeStyle)?.getState?.();
-        if (st && st.cfg && typeof st.cfg === 'object') liveCfg = st.cfg;
-      } catch {}
-      if (liveCfg && (liveCfg.prismDock === 'off' || liveCfg.prismDock === false)) {
-        cleanupPrismDock();
-        return { ok: true, status: 'off', skippedByLiveCfg: true };
-      }
-      const effectiveCfg = liveCfg || bootCfg;
-      const existing = window.__agPrismDock || globalThis.__agPrismDock;
-      if (existing && existing.__prismCodeHash === targetHash && !existing.getState?.()?.destroyed) {
-        try { existing.sync?.(effectiveCfg); } catch {}
-        return { ok: true, reused: true, codeHash: targetHash };
-      }
-
-      cleanupPrismDock();
-      try { globalThis.__agPrismDockCodeHash = targetHash; } catch {}
-      if (typeof window !== 'undefined') {
-        try { window.__agPrismDockCodeHash = targetHash; } catch {}
-      }
-      ;${minRuntime};
-
-      const mounted = window.__agPrismDock || globalThis.__agPrismDock;
-      if (mounted && typeof mounted === 'object') {
-        mounted.__prismCodeHash = targetHash;
-        try { window.__agPrismDock = mounted; } catch {}
-        try { globalThis.__agPrismDock = mounted; } catch {}
-        try { mounted.sync?.(effectiveCfg); } catch {}
-      }
-      return { ok: true, status: 'mounted', codeHash: targetHash };
-    };
-
-    if ((needDomMarkerOnReady || !document.documentElement) && typeof document.addEventListener === 'function') {
-      document.addEventListener('DOMContentLoaded', () => { try { mountOrReuse(); } catch {} }, { once: true });
-      return { ok: true, status: 'deferred', codeHash: targetHash };
-    }
-    return mountOrReuse();
-  } catch (err) {
-    return { ok: false, status: 'error', channel: 'prismDock', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
-  }
-  })()`;
+    return `(()=>{try{\n${CHANNEL_MAIN_FRAME_HOST_GUARD}\n` +
+      `const g=globalThis,w=typeof window!=='undefined'?window:g,d=document,DK='__agPrismDock',gD=()=>w[DK]||g[DK],sv=(k,v)=>{try{g[k]=w[k]=v}catch{}},cD=()=>{try{gD()?.destroy?.()}catch{}try{d.querySelectorAll?.('[data-testid="ag-prism-dock-host"],[data-testid="ag-prism-dock-trigger"],#ag-prism-theme-toggle,.ag-prism-theme-toast')?.forEach?.(n=>n.remove())}catch{}for(const s of'Dock DockHostTrigger DockBridges DockStore DockUiKit DockI18n DockModules DockWeProps DockWePropsHash DockWpGallery DockWpGalleryHash DockCssText DockCodeHash ThemeToggle ToggleTheme'.split(' ')){const k='__agPrism'+s;try{delete w[k];delete g[k]}catch{}}};` +
+      `const bC=${bootCfgJson};const targetHash = ${hashJson};const tH=targetHash,mR=()=>{if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(d.title||'')))return{ok:!1,status:'skipped-non-host'};let lC=null;try{const s=(w.__agPrism||w.__agClaudeStyle)?.getState?.();if(s?.cfg&&typeof s.cfg==='object')lC=s.cfg}catch{}const lp=lC?.prismDock;if(lp==='off'||lp===!1){cD();return{ok:!0,status:'off',skippedByLiveCfg:!0}}const eC=lC||bC,ex=gD();if(ex&&ex.__prismCodeHash===tH&&!ex.getState?.()?.destroyed){try{ex.sync?.(eC)}catch{}return{ok:!0,reused:!0,codeHash:tH}}cD();sv(DK+'CodeHash',tH);${minRuntime};const m=gD();if(m&&typeof m==='object'){m.__prismCodeHash=tH;sv(DK,m);try{m.sync?.(eC)}catch{}}return{ok:!0,status:'mounted',codeHash:tH}};` +
+      `if((needDomMarkerOnReady||!d.documentElement)&&d.addEventListener){d.addEventListener('DOMContentLoaded',()=>{try{mR()}catch{}},{once:!0});return{ok:!0,status:'deferred',codeHash:tH}}return mR()}catch(e){return{ok:false,status: 'error', channel: 'prismDock',error:String(e?.message||e).slice(0,300),stack:String(e?.stack||'').slice(0,600)}}})()`;
   }
 
   const buildMascotStageBundle = (opts = null) =>

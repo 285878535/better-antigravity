@@ -31,6 +31,7 @@ const WALLPAPER_L1_RUNTIME_FILES = Object.freeze([
   'vendor/wallpaper/optics-css-secondary.js',
   'vendor/wallpaper/optics-css.js',
   'vendor/wallpaper/optics-layout.js',
+  'vendor/wallpaper/mica-sampler.js',
   'vendor/wallpaper/living-stage.js',
   'vendor/wallpaper/home-plaque.js',
   'vendor/wallpaper/webgl-stage.js',
@@ -38,6 +39,7 @@ const WALLPAPER_L1_RUNTIME_FILES = Object.freeze([
   'vendor/wallpaper/wallpaper-procedural.js',
   'vendor/wallpaper/runtime-curator.js',
   'vendor/wallpaper/stage-bridge.js',
+  'vendor/wallpaper/optics-vars-applier.js',
   'vendor/wallpaper/runtime-dom.js',
   'vendor/wallpaper/live-scene-stage.js',
   'vendor/wallpaper/wallpaper-admire.js',
@@ -70,8 +72,13 @@ function compileOrderedVendorGroup(rootDir, relList, prevCache) {
     return prevCache;
   }
   const chunks = [];
+  const hasVarsApplier = present.some((item) => item.rel === 'vendor/wallpaper/optics-vars-applier.js');
   for (const item of present) {
-    const minPart = minifySingleSource(fs.readFileSync(item.abs, 'utf8'));
+    let src = fs.readFileSync(item.abs, 'utf8');
+    if (hasVarsApplier && item.rel === 'vendor/wallpaper/runtime-dom.js') {
+      src = src.replace(/\/\* WP_VARS_FALLBACK_START \*\/[\s\S]*?\/\* WP_VARS_FALLBACK_END \*\//g, 'null');
+    }
+    const minPart = minifySingleSource(src);
     if (minPart) chunks.push(minPart);
   }
   const minBundle = chunks.join(';\n');
@@ -194,10 +201,12 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const cleanupWallpaper = () => {
       try {
         document.querySelectorAll?.('#ag-prism-wallpaper-root video')?.forEach?.((v) => {
+          try { v.muted = true; v.volume = 0; } catch {}
           try { v.pause?.(); } catch {}
           try { v.removeAttribute?.('src'); } catch {}
           try { v.src = ''; } catch {}
           try { v.load?.(); } catch {}
+          try { v.remove?.(); } catch {}
         });
         document.querySelectorAll?.('#ag-prism-wallpaper-root canvas, #ag-prism-wp-hud canvas')?.forEach?.((c) => {
           try { c.width = 0; c.height = 0; } catch {}

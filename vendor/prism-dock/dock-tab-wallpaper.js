@@ -8,14 +8,14 @@ const GOLDEN_WORLDS='obsidian-caustics|Caustics|#0f1628,#23498f 55%,#5b8ff9;dayl
 const LRE=/^(http:\/\/127\.0\.0\.1:\d{1,5})(?:\/|$)/i,VRE=/\.(?:mp4|webm|mov|mkv|m4v)(?:[?#]|$)/i;
 const A=Array.isArray,S=String,O=(v)=>!!(v&&typeof v==='object'&&!A(v)),Fn=(v)=>typeof v==='function',St=(v)=>typeof v==='string';
 const gw=(k)=>G[k]||(typeof window!=='undefined'?window[k]:null)||null;
-const ui={subtab:'gallery',localFilter:'all',steamCandidates:[],steamItems:[],studioToken:'',footerEl:null,dlcOk:false,dlcChk:false,ep:-1,renderGen:0};
+const ui={subtab:'gallery',localFilter:'all',steamCandidates:[],steamItems:[],studioToken:'',footerEl:null,dlcOk:false,dlcChk:false,ep:-1,renderGen:0,box:null,stickyEl:null,lastSub:'',rSig:''};
 const lm=(k,rel,m)=>{const x=gw(k);if(x&&Fn(x[m]))return x;try{const r=typeof require==='function'&&require(rel);if(r&&Fn(r[m]))return r;}catch{}return null;};
 const gal=()=>lm('__agPrismDockWpGallery','./dock-wp-gallery.js','renderGallery');
 const opt=()=>lm('__agPrismDockWallpaperOptics','./dock-tab-wallpaper-optics.js','renderOptics');
 const tx=(c,k,fb)=>{try{const r=c?.t?.(k);if(St(r)&&r.trim()&&r!==k)return r;}catch{}return fb||k;};
 const clr=(e)=>{while(e?.firstChild)e.removeChild(e.firstChild);};
 const td=(s)=>({'data-testid':'prism-wp-'+s});
-const mk=(c,t,a,ch)=>{const o=O(a)?a:{},n=c?.el?.(t,o);if(!n)return null;if(o.class&&n.className!==o.class)n.className=o.class;if(A(ch))for(const x of ch)if(x&&typeof x==='object')n.appendChild(x);return n;};
+const mk=(c,t,a,ch)=>{const o=O(a)?a:{},n=c?.el?.(t,o);if(!n)return null;if(o.class&&n.className!==o.class)n.className=o.class;if(A(ch))for(const x of ch)if(O(x))n.appendChild(x);return n;};
 const dv=(c,cl,ch,ex)=>mk(c,'div',St(ex)?{class:cl,...td(ex)}:{class:cl,...ex},ch);
 const bt=(c,cl,t,fn,id)=>{const b=mk(c,'button',{type:'button',class:cl,text:t,...(id?td(id):null)});if(fn)b.addEventListener('click',fn);return b;};
 const bn=(p)=>S(p||'').trim().split(/[/\\]/).pop()||'';
@@ -23,7 +23,8 @@ const nP=(p)=>S(p||'').trim().replace(/\\/g,'/').toLowerCase();
 const pS=(...a)=>a.find((v)=>St(v)&&v.trim())?.trim()||'';
 const gWp=(c)=>{const wp=O(c?.state?.wallpaper)?c.state.wallpaper:O(c?.state?.wallpaperState)?c.state.wallpaperState:{};return{wp,cfg:O(wp.config)?wp.config:wp};};
 const gSc=(cfg)=>{const sl=cfg?.slots,r=sl?.dark||cfg?.activeSlot||sl?.light;return O(r)?r:{};};
-const rSlot=()=>'dark';
+const gIt=(wp)=>A(wp.steam?.items)&&wp.steam.items.length?wp.steam.items:ui.steamItems;
+const tdS=(s)=>'[data-testid="prism-wp-'+s+'"]',qs=(n,s)=>n?.querySelector?.(s),stSel=tdS('sticky'),eff='dark';
 const rBase=(w,g)=>{const h=pS(w.studioBaseUrl,g.studioBaseUrl,w.mediaUrl,g.mediaUrl,g.slotMediaUrls?.dark),p=+w.studioPort||+g.studioPort||+w.diagnostics?.serverPort||0;return LRE.test(h)?LRE.exec(h)[1]:(p>0&&p<=65535&&Number.isInteger(p)?'http://127.0.0.1:'+p:'');};
 const rTok=(c,w,g)=>pS(w.studioToken,g.studioToken,c?.state?.studioToken,ui.studioToken,G.__SIDECAR_UI_TOKEN__);
 const thU=(c,w,g,rt)=>{const b=rBase(w,g);if(!b)return'';const r=rt[0]==='/'?rt:'/'+rt,t=rTok(c,w,g);return!t||/[?&]token=/.test(r)?b+r:b+r+(r.includes('?')?'&':'?')+'token='+encodeURIComponent(t);};
@@ -34,7 +35,7 @@ function syncR(c,r){
   const t=pS(r.studioToken,r.config?.studioToken,r.uiToken);if(t)ui.studioToken=t;
   if(!O(c?.state))return;
   const nx={...(O(c.state.wallpaper)?c.state.wallpaper:null),...(O(r.config)?{...r.config,config:r.config}:null),...(O(r.steam)?{steam:r.steam}:null)};
-  for(const k of['diagnostics','masterAssets','studioBaseUrl','studioPort','serverRunning'])if(r[k]!==undefined)nx[k]=r[k];
+  for(const k of'diagnostics masterAssets studioBaseUrl studioPort serverRunning'.split(' '))if(r[k]!==undefined)nx[k]=r[k];
   if(t)nx.studioToken=c.state.studioToken=t;c.state.wallpaper=nx;syncSt(c,nx);
 }
 async function callWp(c,act,p,o){
@@ -46,7 +47,32 @@ const mkSeg=(c,pfx,cur,opts,fn,cmp,ex)=>dv(c,(cmp?'seg-group is-compact':'seg-gr
   const a=S(cur)===S(v),b=bt(c,a?'seg-btn is-active':'seg-btn',l,()=>fn(v),pfx+'-'+v);
   b.setAttribute('aria-pressed',S(a));b.setAttribute('data-value',S(v));return b;
 }),{role:'group'});
-const bridge=Object.freeze({GOLDEN_WORLDS,state:ui,tx,mk,clearNode:clr,baseName:bn,normPath:nP,getWp:gWp,resolveSlotKey:rSlot,getSlotCfg:gSc,resolveLoopbackBase:rBase,resolveStudioToken:rTok,buildThumbUrl:thU,buildMasterUrl:mU,syncStoreWp:syncSt,syncResp:syncR,callWp,makeSeg:mkSeg,onDlcStateChanged:(c,on)=>{ui.dlcOk=!!on;ui.dlcChk=true;gal()?.syncFooter?.(c,bridge);}});
+function sD(c,wp,cfg){
+  const sc=gSc(cfg),it=gIt(wp),s=O(sc.source)?sc.source:{},w=GOLDEN_WORLDS.find((x)=>x.id===s.builtinId)||GOLDEN_WORLDS[0],dn=tx(c,w.tKey,w.fb);
+  let tu=mU(wp,cfg,w.id),nm=s.kind==='builtin'||!cfg.mediaPath?dn:bn(cfg.mediaPath)||dn;
+  if(s.kind==='steam'&&s.steamId){tu=thU(c,wp,cfg,'/api/wallpaper/media/steam-thumb/'+encodeURIComponent(S(s.steamId)));nm=it.find((x)=>S(x.id)===S(s.steamId))?.title||'Steam #'+s.steamId;}
+  else if(s.kind==='local'&&s.path){nm=bn(s.path);const u=pS(cfg.slotMediaUrls?.[eff],wp.slotMediaUrls?.[eff],wp.mediaUrl,cfg.mediaUrl);tu=!VRE.test(s.path+u)&&cfg.mediaType!=='video'&&LRE.test(u)?u:'';}
+  return{sc,w,tu,nm,en:!!cfg.enabled,it};
+}
+function apStrip(c,st,d){
+  if(!st)return;const sw=qs(st,tdS('master-enabled')),rb=qs(st,'.dock-reset-btn');
+  if(sw){if('checked'in sw)sw.checked=d.en;sw.setAttribute?.('aria-checked',yn(d.en));sw.classList?.toggle?.('is-on',d.en);}
+  if(rb){rb.hidden=!d.en;rb.classList?.toggle?.('is-modified',d.en);}
+  const ne=qs(st,'.wp-strip-name');if(ne){ne.textContent=d.nm;ne.setAttribute?.('title',d.nm);}
+  const tm=qs(st,'.wp-thumb-mini');if(!tm)return;
+  if(tm.style)tm.style.backgroundImage=d.w.grad;
+  const ex=tm.querySelector?.('img.wp-card-canvas');
+  if(d.tu&&LRE.test(d.tu)){if(ex){if(ex.src!==d.tu)ex.src=d.tu;}else{const im=mk(c,'img',{class:'wp-card-canvas',alt:'',src:d.tu,style:{objectFit:'cover'}});im.addEventListener('error',()=>im.parentNode?.removeChild?.(im));tm.appendChild(im);}}
+  else ex?.parentNode?.removeChild?.(ex);
+}
+const yn=(b)=>b?'true':'false';
+function syncActiveSelection(c){
+  if(!c)return;const{wp,cfg}=gWp(c),d=sD(c,wp,cfg);
+  syncSt(c,{activeSlotKey:eff,effectiveSlotKey:eff,config:cfg,slots:cfg.slots});
+  apStrip(c,ui.stickyEl||ui.box?.querySelector?.(stSel)||c.shadow?.querySelector?.(stSel),d);
+  gal()?.syncActiveSelection?.(c,bridge);
+}
+const bridge=Object.freeze({GOLDEN_WORLDS,state:ui,tx,mk,clearNode:clr,baseName:bn,normPath:nP,getWp:gWp,resolveSlotKey:()=>eff,getSlotCfg:gSc,resolveLoopbackBase:rBase,resolveStudioToken:rTok,buildThumbUrl:thU,buildMasterUrl:mU,syncStoreWp:syncSt,syncResp:syncR,callWp,makeSeg:mkSeg,syncActiveSelection,onDlcStateChanged:(c,on)=>{ui.dlcOk=!!on;ui.dlcChk=true;gal()?.syncFooter?.(c,bridge);}});
 
 function mountGal(slot,c,gen){
   const m=gal();if(m)return m.renderGallery(slot,c,bridge);
@@ -60,34 +86,33 @@ function mountGal(slot,c,gen){
 
 function render(box,c){
   const kit=c?.uiKit||gw('__agPrismDockUiKit');if(!box||!c||!kit)return;
+  if(/^(?:gallery|optics)$/.test(c.state?.activeSubtab||''))ui.subtab=c.state.activeSubtab;
+  const{wp,cfg}=gWp(c),d=sD(c,wp,cfg),{sc,it}=d,lb=cfg.library,mp=(a,f)=>A(a)?a.map(f):'';
+  const sig=[nP(c.lang||c.state?.lang||''),ui.localFilter,+ui.dlcOk,ui.steamCandidates.length,cfg.steam?.authorizedRoot||wp.steam?.authorizedRoot||'',mp(lb?.recent,(x)=>x?.id),mp(lb?.favorites,(x)=>x),mp(it,(x)=>x?.id+':'+x?.type)].join('|');
+  if(box===ui.box&&ui.lastSub===ui.subtab&&ui.subtab==='gallery'&&ui.rSig===sig&&qs(box,stSel)&&qs(box,tdS('gallery-host'))&&qs(box,tdS('zone-light'))){
+    syncActiveSelection(c);gal()?.syncFooter?.(c,bridge);return;
+  }
   const gen=++ui.renderGen;gal()?.disposeActive?.('rerender');gw('__agPrismDockWeProps')?.disposeActive?.();clr(box);
-  const{wp,cfg}=gWp(c);
+  ui.box=box;ui.lastSub=ui.subtab;ui.rSig=sig;
   if(!ui.hydrated&&!ui.hydrating&&Fn(c?.callWallpaper)){
     if(wp.slots||wp.config)ui.hydrated=true;
-    else{ui.hydrating=true;const d=()=>{ui.hydrating=false;ui.hydrated=true;gal()?.onHydrated?.(c,bridge);};void callWp(c,'get-state',{},{silentError:true}).then(d,d);}
+    else{ui.hydrating=true;const done=()=>{ui.hydrating=false;ui.hydrated=true;gal()?.onHydrated?.(c,bridge);};void callWp(c,'get-state',{},{silentError:true}).then(done,done);}
   }
-  if(/^(?:gallery|optics)$/.test(c.state?.activeSubtab||''))ui.subtab=c.state.activeSubtab;
-  const eff='dark',sc=gSc(cfg);
   syncSt(c,{activeSlotKey:eff,effectiveSlotKey:eff,config:cfg,slots:cfg.slots});
-  const items=A(wp.steam?.items)&&wp.steam.items.length?wp.steam.items:ui.steamItems,s=O(sc.source)?sc.source:{},w=GOLDEN_WORLDS.find((x)=>x.id===s.builtinId)||GOLDEN_WORLDS[0];
-  let tu=mU(wp,cfg,w.id),nm=s.kind==='builtin'||!cfg.mediaPath?tx(c,w.tKey,w.fb):bn(cfg.mediaPath)||tx(c,w.tKey,w.fb);
-  if(s.kind==='steam'&&s.steamId){tu=thU(c,wp,cfg,'/api/wallpaper/media/steam-thumb/'+encodeURIComponent(S(s.steamId)));nm=items.find((x)=>S(x.id)===S(s.steamId))?.title||'Steam #'+s.steamId;}
-  else if(s.kind==='local'&&s.path){nm=bn(s.path);const u=pS(cfg.slotMediaUrls?.[eff],wp.slotMediaUrls?.[eff],wp.mediaUrl,cfg.mediaUrl);tu=!VRE.test(s.path+u)&&cfg.mediaType!=='video'&&LRE.test(u)?u:'';}
-  const tm=dv(c,'wp-thumb-mini',null,{style:{backgroundImage:w.grad},'aria-hidden':'true'});
-  if(tu&&LRE.test(tu)){const im=mk(c,'img',{class:'wp-card-canvas',alt:'',decoding:'async',loading:'lazy',src:tu,style:{objectFit:'cover'}});im.addEventListener('error',()=>im.parentNode?.removeChild?.(im));tm.appendChild(im);}
-  const tog=(k,tk,chk,id,rc)=>kit.toggleRow(c,{key:'wp.'+k,title:tx(c,tk),checked:chk,defaultValue:false,slotKey:eff,testId:'prism-wp-'+id,...(rc?{rowClass:rc}:null),onChange:(v)=>{void callWp(c,'save-config',{[k]:v});},onReset:(d)=>{void callWp(c,'save-config',{[k]:!!d});}});
-  const stickySec=kit.section(c,{
+  const sv=(v)=>void callWp(c,'save-config',{enabled:!!v},{skipRefresh:true}).then(()=>syncActiveSelection(c));
+  const stEl=ui.stickyEl=kit.section(c,{
     id:'wp-sticky',className:'dock-group is-subdominant wp-sticky-card',attrs:td('sticky'),
     children:[
-      tog('enabled','wpMasterEnable',!!cfg.enabled,'master-enabled'),
-      dv(c,'wp-current-strip',[tm,dv(c,'wp-strip-meta',[dv(c,'wp-strip-top',[dv(c,'wp-strip-titles wp-strip-info',[mk(c,'span',{class:'wp-strip-name',text:nm,title:nm})])])])],{...td('current-strip'),'data-slot':eff}),
+      kit.toggleRow(c,{key:'wp.enabled',title:tx(c,'wpMasterEnable'),checked:d.en,defaultValue:false,slotKey:eff,testId:'prism-wp-master-enabled',onChange:sv,onReset:sv}),
+      dv(c,'wp-current-strip',[dv(c,'wp-thumb-mini',null,{'aria-hidden':'true'}),dv(c,'wp-strip-meta',[dv(c,'wp-strip-top',[dv(c,'wp-strip-titles wp-strip-info',[mk(c,'span',{class:'wp-strip-name'})])])])],{...td('current-strip'),'data-slot':eff}),
       dv(c,'dock-subtabs',[mkSeg(c,'subtab',ui.subtab,[['gallery',tx(c,'wpSubGallery')],['optics',tx(c,'wpSubOptics')]],(v)=>{if(ui.subtab!==v){if(v==='optics')gal()?.disposeActive?.('subtab-optics');ui.subtab=v;c.refresh?.();}})],'subtabs'),
     ],
   });
-  if (stickySec?.style) { stickySec.style.position = 'sticky'; stickySec.style.top = '0'; stickySec.style.zIndex = '6'; }
-  box.appendChild(stickySec);
+  apStrip(c,stEl,d);
+  if(stEl?.style)Object.assign(stEl.style,{position:'sticky',top:'0',zIndex:'6'});
+  box.appendChild(stEl);
   if(ui.subtab==='optics')opt()?.renderOptics(box,c,{cfg,slotKey:eff,slotCfg:sc},(p,o)=>callWp(c,'save-config',p,o));
-  else{const slot=dv(c,'wp-gallery-host',null,'gallery-host');box.appendChild(slot);mountGal(slot,c,gen);}
+  else{const s=dv(c,'wp-gallery-host',null,'gallery-host');box.appendChild(s);mountGal(s,c,gen);}
   const dis=()=>gal()?.openDisableModal?gal().openDisableModal(c,bridge):c.callDock?.('wp-gallery-open',{}).then(()=>gal()?.openDisableModal?.(c,bridge));
   ui.footerEl=mk(c,'footer',{class:'dock-footer-note','data-prism-control':'wp.disableModule',...td('quiet-footer')},[mk(c,'span',{class:'dock-footer-text',text:tx(c,'wpDisableDesc')}),dv(c,'dock-footer-actions',[bt(c,'btn-danger-quiet',tx(c,'wpDisableBtn'),dis,'disable-btn')])]);
   gal()?.syncFooter?.(c,bridge);box.appendChild(ui.footerEl);

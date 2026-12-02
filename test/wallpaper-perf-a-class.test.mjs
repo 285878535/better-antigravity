@@ -493,6 +493,7 @@ test('Top 1.2 & 1.3: Hot-switch keeps WS/Decoder/canvas alive, interaction & str
   class FakeVD {
     constructor({ output }) { this.output = output; this.state = 'unconfigured'; this.closed = false; decList.push(this); }
     configure() { this.state = 'configured'; }
+    reset() { this.state = 'unconfigured'; }
     decode() { this.output({ displayWidth: 1280, displayHeight: 720, close() {} }); }
     close() { this.state = 'closed'; this.closed = true; }
   }
@@ -814,6 +815,7 @@ test('Top 3: 300Hz quality cap (<=120fps) in conv-aura & prism-rim-canvas, and 2
 
 test('Top 5: dock-shell subscribes to domBus (0 extra MO), narrow MO fallback without bus, and clrTab disposes WE props on draw/close/destroy', () => {
   const bridgesSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'prism-dock', 'dock-bridges.js'), 'utf8');
+  const trigSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'prism-dock', 'dock-host-trigger.js'), 'utf8');
   const shellSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'prism-dock', 'dock-shell.js'), 'utf8');
 
   // 1) With domBus: 0 standalone MutationObserver instances, subscribes prism-dock-trig (low/160ms) & prism-dock-theme, unsubscribes on destroy
@@ -842,6 +844,7 @@ test('Top 5: dock-shell subscribes to domBus (0 extra MO), narrow MO fallback wi
     };
     sb.window = sb.globalThis = sb;
     vm.runInNewContext(bridgesSrc, sb);
+    vm.runInNewContext(trigSrc, sb);
     vm.runInNewContext(shellSrc, sb);
 
     const dock = sb.__agPrismDock;
@@ -901,6 +904,7 @@ test('Top 5: dock-shell subscribes to domBus (0 extra MO), narrow MO fallback wi
     };
     sb.window = sb.globalThis = sb;
     vm.runInNewContext(bridgesSrc, sb);
+    vm.runInNewContext(trigSrc, sb);
     vm.runInNewContext(shellSrc, sb);
 
     const childObs = observedTargets.find((x) => x.opts?.childList === true);
@@ -931,6 +935,7 @@ test('Top 5: dock-shell subscribes to domBus (0 extra MO), narrow MO fallback wi
     const realBus = domBusMod.createInstance(doc, sb);
     sb.__agPrismDomBus = realBus;
     vm.runInNewContext(bridgesSrc, sb);
+    vm.runInNewContext(trigSrc, sb);
     vm.runInNewContext(shellSrc, sb);
     assert.equal(realBus.getDebugState().subscriberCount, 2, 'Real domBus must register prism-dock-theme + prism-dock-trig');
     doc.documentElement.setAttribute('data-ag-cs-theme', 'light');
@@ -1143,4 +1148,409 @@ test('Wave M seam: scene_state=streaming re-syncs pauseOnBlur/throttle state on 
   workerWs.onmessage({ data: JSON.stringify({ type: 'scene_state', workshopId: '1002', switchSeq: 2, status: 'streaming' }) });
   assert.deepEqual(sentWorker, [{ type: 'pause' }, { type: 'throttle', fps: 30 }]);
   workerSelf.onmessage({ data: { type: 'destroy' } });
+});
+
+test('Wave R Track 3 (1/2): live-scene chunkSeqQueue & Worker sqQ reject delayed pre-switch decoded frames + reset/closeDecoder clears queues', () => {
+  const clock = createFakeClock(2000);
+  const { doc } = createCanvasDom();
+  const stageEl = doc.createElement('div');
+  doc.body.appendChild(stageEl);
+
+  // 1) Main-thread async VideoDecoder delay across beginHotSwitch(seq=2)
+  const pendingOut = [];
+  const closedFrames = [];
+  let resetCalls = 0;
+  let drawCount = 0;
+  let wsInst = null;
+  class DelayedWs {
+    constructor() { this.readyState = 1; wsInst = this; }
+    send() {}
+    close() { this.readyState = 3; }
+  }
+  class DelayedDec {
+    constructor({ output, error }) { this.output = output; this.error = error; this.state = 'unconfigured'; }
+    configure() { this.state = 'configured'; }
+    reset() { resetCalls += 1; this.state = 'unconfigured'; }
+    decode() {
+      pendingOut.push(() => {
+        this.output({ displayWidth: 1280, displayHeight: 720, close() { closedFrames.push(true); } });
+      });
+    }
+    close() { this.state = 'closed'; }
+  }
+  class MockChunk { constructor(i) { Object.assign(this, i); } }
+
+  const origCE = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = origCE(tag);
+    if (String(tag).toLowerCase() === 'canvas') {
+      el.getContext = (k) => (k === '2d' ? { clearRect() {}, drawImage() { drawCount += 1; } } : null);
+    }
+    return el;
+  };
+  const fakeWin = {
+    document: doc, innerWidth: 1280, innerHeight: 720,
+    setTimeout: clock.setTimer, clearTimeout: clock.clearTimer,
+    requestAnimationFrame: clock.requestAnimationFrame, cancelAnimationFrame: clock.cancelAnimationFrame,
+    Date: { now: clock.getNow }, performance: { now: clock.getNow },
+    addEventListener() {}, removeEventListener() {},
+  };
+  const ctl = liveSceneMod.createLiveSceneController({
+    window: fakeWin, document: doc, stageEl,
+    liveScene: { port: 59988, token: 'tok', fps: 60, switchSeq: 1, workshopId: '1001' },
+    useWorker: false,
+    WebSocketImpl: DelayedWs, VideoDecoderImpl: DelayedDec, EncodedVideoChunkImpl: MockChunk,
+  });
+  wsInst.onopen({});
+  const cfgPkt = buildFramePacket({ type: 0x02, flags: 0, width: 1280, height: 720, tsMs: 0, payload: [1, 100, 0, 40] });
+  wsInst.onmessage({ data: cfgPkt });
+  wsInst.onmessage({ data: buildFramePacket({ type: 0x01, flags: 1, width: 1280, height: 720, tsMs: 16, payload: [0, 0, 0, 1, 0x65] }) });
+  assert.equal(pendingOut.length, 1);
+
+  // Hot-switch to seq=2 BEFORE seq=1 frame output arrives; clears chunkSeqQueue & resets decoder
+  ctl.beginHotSwitch('', 2, '1002');
+  assert.equal(resetCalls, 1, 'beginHotSwitch must reset existing decoder');
+  pendingOut.shift()();
+  assert.equal(drawCount, 0, 'Late pre-switch frame emitted during/after hot-switch must NOT draw');
+  assert.equal(closedFrames.length, 1, 'Rejected late frame must be closed to avoid GPU leak');
+
+  clock.advance(4500);
+  wsInst.onmessage({ data: buildFramePacket({ type: 0x01, flags: 1, width: 1280, height: 720, tsMs: 32, payload: [0, 0, 0, 1, 0x65] }) });
+  pendingOut.shift()();
+  assert.equal(drawCount, 1, 'Post-switch keyframe with seq >= activeSwitchSeq must draw');
+  ctl.destroy();
+
+  // 2) Worker mode sqQ + hot_switch + decode throw rollback
+  let wWs = null;
+  let wDraws = 0;
+  let wResetCalls = 0;
+  let shouldThrow = false;
+  const wPending = [];
+  const wClosed = [];
+  class WorkerWs { constructor() { this.readyState = 1; wWs = this; } send() {} close() { this.readyState = 3; } }
+  class WorkerDec {
+    constructor({ output, error }) { this.output = output; this.error = error; this.state = 'unconfigured'; }
+    configure() { this.state = 'configured'; }
+    reset() { wResetCalls += 1; this.state = 'unconfigured'; }
+    decode() {
+      if (shouldThrow) throw new Error('bad chunk');
+      wPending.push(() => {
+        this.output({ displayWidth: 1280, displayHeight: 720, close() { wClosed.push(true); } });
+      });
+    }
+    close() { this.state = 'closed'; }
+  }
+  const wSelf = { onmessage: null, postMessage() {}, close() {} };
+  vm.runInNewContext(liveSceneMod.LIVE_SCENE_WORKER_SRC, {
+    self: wSelf,
+    ArrayBuffer, Uint8Array, DataView,
+    performance: { now: clock.getNow }, Date: { now: clock.getNow },
+    setTimeout: clock.setTimer, clearTimeout: clock.clearTimer,
+    WebSocket: WorkerWs, VideoDecoder: WorkerDec, EncodedVideoChunk: MockChunk,
+    OffscreenCanvas: class { constructor(w, h) { this.width = w; this.height = h; } getContext() { return { clearRect() {}, drawImage() {}, getImageData: () => ({ data: new Uint8ClampedArray(4) }) }; } },
+  });
+  const wCanvas = { getContext: (k) => (k === '2d' ? { clearRect() {}, drawImage() { wDraws += 1; } } : null), width: 1280, height: 720 };
+  wSelf.onmessage({ data: { type: 'init', canvas: wCanvas, port: 59988, token: 'tok', width: 1280, height: 720, baseFps: 60, switchSeq: 1 } });
+  wWs.onopen({});
+  wWs.onmessage({ data: cfgPkt });
+  wWs.onmessage({ data: buildFramePacket({ type: 0x01, flags: 1, width: 1280, height: 720, tsMs: 16, payload: [0, 0, 0, 1, 0x65] }) });
+  assert.equal(wPending.length, 1);
+  wSelf.onmessage({ data: { type: 'hot_switch', switchSeq: 2 } });
+  assert.equal(wResetCalls, 1, 'Worker hot_switch must reset decoder');
+  wPending.shift()();
+  assert.equal(wDraws, 0, 'Worker must reject delayed pre-switch decoded frame');
+  assert.equal(wClosed.length, 1, 'Worker must close rejected delayed frame');
+  shouldThrow = true;
+  wWs.onmessage({ data: buildFramePacket({ type: 0x01, flags: 1, width: 1280, height: 720, tsMs: 32, payload: [0, 0, 0, 1, 0x65] }) });
+  shouldThrow = false;
+  wSelf.onmessage({ data: { type: 'clear_switch_guard' } });
+  wWs.onmessage({ data: buildFramePacket({ type: 0x01, flags: 1, width: 1280, height: 720, tsMs: 48, payload: [0, 0, 0, 1, 0x65] }) });
+  wPending.shift()();
+  assert.equal(wDraws, 1, 'Worker seq=2 frame after failed decode rollback must draw cleanly');
+  wSelf.onmessage({ data: { type: 'destroy' } });
+});
+
+test('Wave R Track 3 (2/3): mica-sampler 4000ms empty-selector cache TTL, clearMicaCache(), and +-2 RGB dirty check', () => {
+  const clock = createFakeClock(10000);
+  const { doc } = createCanvasDom();
+  doc.hasFocus = () => true;
+  doc.hidden = false;
+  let qsaCount = 0;
+  const origQsa = doc.querySelectorAll.bind(doc);
+  doc.querySelectorAll = (sel) => { qsaCount += 1; return origQsa(sel); };
+  const fakeWin = {
+    document: doc,
+    setTimeout: clock.setTimer, clearTimeout: clock.clearTimer,
+    Date: { now: clock.getNow }, performance: { now: clock.getNow },
+  };
+  const micaSb = {
+    window: fakeWin, document: doc,
+    Date: { now: clock.getNow }, performance: { now: clock.getNow },
+    setTimeout: clock.setTimer, clearTimeout: clock.clearTimer,
+    Math, Number, String, Boolean, Array, Object, Set, Map, Float64Array, Uint8ClampedArray,
+  };
+  micaSb.window.window = fakeWin;
+  micaSb.globalThis = micaSb;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'vendor', 'wallpaper', 'optics-color.js'), 'utf8'), micaSb);
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'vendor', 'wallpaper', 'mica-sampler.js'), 'utf8'), micaSb);
+  const micaMod = micaSb.__agPrismWpMicaSampler;
+  const vid = doc.createElement('video');
+  vid.paused = false;
+  const ctl = micaMod.createMicaSamplerController({
+    win: fakeWin, doc,
+    isDestroyed: () => false, isEnabled: () => true, isBrowserHoleActive: () => false, isPeekOrSplitActive: () => false,
+    getRenderMode: () => 'http', isEcoMode: () => false, isReducedMotion: () => false,
+    isStreamActive: () => false,
+    getMediaEl: () => vid, getMediaTag: () => 'VIDEO',
+    getThemeProfile: () => ({ isLight: false, accentRgb: [91, 137, 214] }),
+    getLayoutMetrics: () => ({ scene: 'conv' }),
+    isMicaFrozen: () => false,
+  });
+  const rgba1 = new Uint8ClampedArray(30 * 17 * 4);
+  const fillRgba = (r, g, b) => {
+    for (let i = 0; i < rgba1.length; i += 4) { rgba1[i] = r; rgba1[i + 1] = g; rgba1[i + 2] = b; rgba1[i + 3] = 255; }
+  };
+  fillRgba(100, 120, 140);
+
+  ctl.applyExternalMicaPixels(rgba1, 30, 17);
+  const q1 = qsaCount;
+  assert.ok(q1 >= 5);
+  clock.setNow(12500);
+  ctl.applyExternalMicaPixels(rgba1, 30, 17);
+  assert.equal(qsaCount, q1, 'Missing shell selectors must stay cached inside 4000ms TTL');
+  clock.setNow(14500);
+  ctl.applyExternalMicaPixels(rgba1, 30, 17);
+  assert.ok(qsaCount > q1, 'Expired 4000ms empty TTL must re-query');
+  const q2 = qsaCount;
+  ctl.clearMicaCache();
+  ctl.applyExternalMicaPixels(rgba1, 30, 17);
+  assert.ok(qsaCount > q2, 'clearMicaCache() must flush empty selector TTL immediately');
+
+  const shells = mountFiveMicaShells(doc);
+  let setPropCount = 0;
+  for (const node of [shells.topEl, shells.sideChild, shells.auxChild, shells.inputEl, shells.readEl]) {
+    const origSP = node.style.setProperty.bind(node.style);
+    node.style.setProperty = (k, v) => { setPropCount += 1; return origSP(k, v); };
+  }
+  ctl.clearMicaCache();
+  fillRgba(100, 120, 140);
+  assert.equal(ctl.applyExternalMicaPixels(rgba1, 30, 17), true);
+  assert.ok(setPropCount >= 5);
+  const afterFirstWrite = setPropCount;
+
+  fillRgba(101, 121, 139);
+  assert.equal(ctl.applyExternalMicaPixels(rgba1, 30, 17), true);
+  assert.equal(setPropCount, afterFirstWrite, 'RGB delta <= 2 must skip style.setProperty completely');
+
+  fillRgba(150, 80, 210);
+  assert.equal(ctl.applyExternalMicaPixels(rgba1, 30, 17), true);
+  assert.ok(setPropCount > afterFirstWrite, 'RGB delta > 2 must write updated Mica gradients');
+  ctl.stopMica(true);
+});
+
+test('Wave R Track 3 (4/5): conv-aura ignores non-optical root attrs when wallpaper is active & vial-core reuses single-frame state', () => {
+  const clock = createFakeClock(5000);
+  const { doc } = createCanvasDom();
+  const html = doc.documentElement;
+  html.setAttribute('data-ag-cs-theme', 'dark');
+  html.setAttribute('data-ag-cs-style', '1');
+  html.setAttribute('data-ag-prism-wallpaper', 'on');
+  html.setAttribute('data-ag-wp-live', 'dark');
+  const seat = doc.createElement('div');
+  seat.setAttribute('data-ag-cs-conv-seat', '1');
+  const conv = doc.createElement('div');
+  conv.setAttribute('data-testid', 'conversation-view');
+  seat.clientWidth = conv.clientWidth = 900;
+  seat.clientHeight = conv.clientHeight = 700;
+  seat.getBoundingClientRect = conv.getBoundingClientRect = () => ({ left: 0, top: 0, width: 900, height: 700, right: 900, bottom: 700 });
+  seat.appendChild(conv);
+  doc.body.appendChild(seat);
+
+  const auraCbs = [];
+  const fakeWin = {
+    document: doc,
+    setTimeout: clock.setTimer, clearTimeout: clock.clearTimer,
+    requestAnimationFrame: clock.requestAnimationFrame, cancelAnimationFrame: clock.cancelAnimationFrame,
+    Date: { now: clock.getNow }, performance: { now: clock.getNow },
+    addEventListener() {}, removeEventListener() {},
+    __agDomBus: { subscribe: (id, cb) => { auraCbs.push({ id, cb }); return () => {}; } },
+  };
+  const mockRipple = {
+    mountBrandHorizonGlow: (cv) => ({
+      mode: 'webgl2', resize(w, h) { cv.width = w; cv.height = h; },
+      invalidate() {}, clear() {}, dispose() {}, draw() {}, drawStaticSnapshot() {},
+    }),
+  };
+  const auraSb = {
+    window: fakeWin, document: doc, Math, Number, String, Boolean, Array, Object, Set, Map, WeakMap, WeakSet,
+    performance: { now: clock.getNow }, Date: { now: clock.getNow },
+    setTimeout: clock.setTimer, clearTimeout: clock.clearTimer,
+    requestAnimationFrame: clock.requestAnimationFrame, cancelAnimationFrame: clock.cancelAnimationFrame,
+    getComputedStyle: () => ({ position: 'relative', getPropertyValue: () => '' }),
+    __agCsRippleCore: mockRipple,
+  };
+  auraSb.window.window = auraSb.window;
+  auraSb.globalThis = auraSb;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'conv-aura.js'), 'utf8'), auraSb);
+  const ctl = auraSb.__agPrismConvAura.createConvAuraController({
+    isDestroyed: () => false, isHomeRippleEnabled: () => true, isDarkTheme: () => true,
+    isMotionStandardOrUltra: () => true, isReducedMotion: () => false, rippleCore: mockRipple,
+    setAttrIfChanged: (el, k, v) => el?.setAttribute?.(k, v), runGuardedMut: (fn) => fn(),
+  });
+  ctl.sync();
+  ctl.triggerStart(conv);
+  const inst = ctl.getInstance();
+  assert.ok(inst);
+  let rtCalls = 0;
+  const origRT = inst.refreshTheme;
+  inst.refreshTheme = () => { rtCalls += 1; return origRT(); };
+  const attrSub = auraCbs.find((x) => x.id === 'conv-aura-root');
+  assert.ok(attrSub, 'conv-aura must subscribe to conv-aura-root on __agDomBus');
+  attrSub.cb([{ type: 'attributes', target: html, attributeName: 'data-ag-cs-win-blur' }, { type: 'attributes', target: html, attributeName: 'data-ag-pp-open' }]);
+  assert.equal(rtCalls, 0, 'Non-optical root attr changes must NOT trigger refreshTheme while wallpaper is active');
+  html.setAttribute('data-ag-wp-persona', 'mono');
+  attrSub.cb([{ type: 'attributes', target: html, attributeName: 'data-ag-wp-persona' }]);
+  assert.equal(rtCalls, 1, 'Optical root attr change must trigger refreshTheme');
+  ctl.unmount();
+
+  let vialNow = 10000;
+  let attrReadCount = 0;
+  const vHtml = {
+    getAttribute(k) {
+      if (String(k).startsWith('data-ag-wp-') || String(k).startsWith('data-ag-cs-')) attrReadCount += 1;
+      return k === 'data-ag-cs-theme' ? 'dark' : null;
+    },
+    style: createStyleStore(),
+  };
+  const noop2d = new Proxy({}, {
+    get(_t, k) {
+      if (k === 'createLinearGradient') return () => ({ addColorStop() {} });
+      if (k === 'measureText') return () => ({ width: 24 });
+      return () => {};
+    },
+  });
+  const vDoc = {
+    documentElement: vHtml,
+    createElement: () => ({ width: 0, height: 0, style: createStyleStore(), addEventListener() {}, removeEventListener() {}, getContext: (k) => (k === '2d' ? noop2d : null) }),
+  };
+  const vialSb = {
+    window: { devicePixelRatio: 1, document: vDoc, getComputedStyle: () => vHtml.style, addEventListener() {}, removeEventListener() {} },
+    document: vDoc, Math, Number, String, Boolean, Array, Object, Set, Map, Uint8Array, Float32Array,
+    performance: { now: () => vialNow }, Date: { now: () => vialNow },
+  };
+  vialSb.window.window = vialSb.window;
+  vialSb.globalThis = vialSb;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'vial-core.js'), 'utf8'), vialSb);
+  const canvas = vDoc.createElement('canvas');
+  const vial = vialSb.__agVialCore.mountPhysicalWaterVial(canvas, { getDoc: () => vDoc, getWin: () => vialSb.window });
+  const baselineReads = attrReadCount;
+  vial.step(0.016);
+  const readsAfterStep = attrReadCount;
+  assert.ok(readsAfterStep > baselineReads, 'step() must resolve effective state');
+  vialNow += 4;
+  vial.isSettled();
+  assert.equal(attrReadCount, readsAfterStep, 'isSettled() within <12ms single frame must reuse cached lastSt');
+  vialNow += 15;
+  vial.isSettled();
+  assert.ok(attrReadCount > readsAfterStep, 'After >=12ms single-frame TTL expires, isSettled() must resolve fresh state');
+  const readsAfterExpire = attrReadCount;
+  vial.wake();
+  vial.step(0.016);
+  assert.ok(attrReadCount > readsAfterExpire, 'wake() must clear cached lastSt so next step refreshes state');
+  vial.dispose();
+});
+
+test('Wave R Track 3 (6): effort-slider upstream-client narrows MO root to seatRoot, sets characterData:false & filters stream noise even when activePanel is open', () => {
+  const { doc } = createCanvasDom();
+  const origCE = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = origCE(tag);
+    if (typeof el.getBoundingClientRect !== 'function') el.getBoundingClientRect = () => ({ left: 10, top: 10, width: 120, height: 30, right: 130, bottom: 40 });
+    if (typeof el.contains !== 'function') el.contains = (t) => { for (let p = t; p; p = p.parentNode) if (p === el) return true; return false; };
+    return el;
+  };
+  const seatRoot = doc.createElement('div');
+  seatRoot.className = 'surface-composer-card';
+  const trig = doc.createElement('button');
+  trig.setAttribute('aria-haspopup', 'dialog');
+  trig.setAttribute('aria-expanded', 'true');
+  trig.textContent = 'Claude Opus';
+  seatRoot.appendChild(trig);
+
+  const autoscroll = doc.createElement('div');
+  autoscroll.setAttribute('data-testid', 'autoscroll-viewport');
+  const streamChild = doc.createElement('div');
+  autoscroll.appendChild(streamChild);
+
+  const panel = doc.createElement('div');
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('data-testid', 'model-selector-panel');
+  panel.textContent = 'Model selector';
+  const modelOpts = [
+    { label: 'Claude Opus (Medium)', value: 'opus-med' },
+    { label: 'Claude Opus (High)', value: 'opus-high' },
+  ];
+  const effortIndex = new Map([['Claude Opus', new Map([['medium', modelOpts[0]], ['high', modelOpts[1]]])]]);
+  panel.__reactFiber$mock = {
+    memoizedProps: {
+      setIsOpen: () => {},
+      setSelectedModel: () => {},
+      modelOptions: modelOpts,
+      selectedModel: modelOpts[0],
+      value: { effortIndex, modelOptions: modelOpts, setIsOpen: () => {}, setSelectedModel: () => {} },
+    },
+    return: null,
+  };
+
+  doc.body.appendChild(seatRoot);
+  doc.body.appendChild(autoscroll);
+  doc.body.appendChild(panel);
+
+  let obsInst = null;
+  const observed = [];
+  class SpyMO {
+    constructor(cb) { this.cb = cb; obsInst = this; }
+    observe(target, opts) { observed.push({ target, opts }); }
+    disconnect() {}
+  }
+
+  const esSb = {
+    window: {
+      __agCodexEffortSliderDisableAutoBoot: true,
+      document: doc, MutationObserver: SpyMO,
+      addEventListener() {}, removeEventListener() {},
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    },
+    document: doc, Math, Number, String, Boolean, Array, Object, Set, Map, Promise, Date,
+    setTimeout, clearTimeout, queueMicrotask,
+    MutationObserver: SpyMO,
+  };
+  esSb.window.window = esSb.window;
+  esSb.globalThis = esSb;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'vendor', 'effort-slider', 'upstream-client.js'), 'utf8'), esSb);
+
+  const agObs = esSb.AntigravityCodexEffortSlider.installAntigravityObserver({
+    document: doc, window: esSb.window, MutationObserver: SpyMO,
+  });
+
+  const seatObs = observed.find((x) => x.target === seatRoot);
+  const bodyObs = observed.find((x) => x.target === doc.body);
+  assert.ok(seatObs, 'MO must observe seatRoot when present');
+  assert.equal(seatObs.opts.subtree, true);
+  assert.equal(seatObs.opts.characterData, false, 'observer config must set characterData:false');
+  assert.ok(bodyObs, 'MO must observe doc.body for portal mount only');
+  assert.equal(bodyObs.opts.subtree, false, 'doc.body observer must stay shallow (subtree:false)');
+  assert.ok(observed.some((x) => x.target === panel), 'External portal activePanel must also be observed when mounted outside seatRoot');
+
+  let qsaOnNoise = 0;
+  const origQsa = doc.querySelectorAll.bind(doc);
+  doc.querySelectorAll = (sel) => { qsaOnNoise += 1; return origQsa(sel); };
+  obsInst.cb([{ type: 'childList', target: streamChild }]);
+  assert.equal(qsaOnNoise, 0, 'Noise mutation inside autoscroll-viewport must NOT run scan() even when activePanel is open');
+
+  obsInst.cb([{ type: 'childList', target: trig }]);
+  assert.ok(qsaOnNoise > 0, 'Mutation targeting trigger/menu must invoke scan()');
+
+  doc.querySelectorAll = origQsa;
+  agObs.stop();
 });
