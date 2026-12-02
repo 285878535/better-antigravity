@@ -270,6 +270,22 @@ test('MCU DislikeAnalyzer: muddy olive / bile yellow-green (H in [92,126], C>0.0
     }
     checkBrandWcag(br);
   }
+
+  // Codex P2 guard: low-chroma neutral/edge sampling with H in [109,128] or achromatic option must never emit neon green
+  assert.equal(color.fixDislikedOklch(0.60, 0.10, 118, { achromatic: true }).fixed, false);
+  const lightFix = color.fixDislikedOklch(0.60, 0.14, 118, { light: true, strict: true });
+  assert.ok(lightFix.C <= 0.095, `light strict fixDislikedOklch must cap chroma <= 0.095 (got ${lightFix.C})`);
+  const edgeNeutralSp = vision.derivePrismSpectrumTokens([[120, 128, 118]], [120, 128, 118], true, false, null);
+  assert.equal(edgeNeutralSp.persona, 'achromatic-silver');
+  for (const k of ['sp0', 'sp1', 'sp2', 'sp3']) {
+    const o = vision.srgbToOklch(edgeNeutralSp[k].rgb);
+    assert.ok(o.C <= 0.02, `achromatic edge sample ${k} must remain silver (C=${o.C})`);
+  }
+  const lowChromaTintSp = vision.derivePrismSpectrumTokens([[116, 129, 108]], [116, 129, 108], true, false, { meanChroma: 0.040, p95Chroma: 0.048, hueConcentration: 0.9 });
+  for (const k of ['sp0', 'sp1', 'sp2', 'sp3']) {
+    const o = vision.srgbToOklch(lowChromaTintSp[k].rgb);
+    assert.ok(o.L >= 0.78 && o.C <= 0.105, `light H=109..128 Nacreous Pearl ${k} must stay pastel (L=${o.L}, C=${o.C})`);
+  }
 });
 
 test('runtime-dom cross-track HTML contract: data-ag-wp-persona (5-value) & data-ag-wp-bottom-aura lifecycle + 0 residue', () => {

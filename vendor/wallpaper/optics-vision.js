@@ -194,7 +194,7 @@
     const isAch = persona === 'achromatic-silver';
     const anc = bOk.C >= 0.025 ? bOk : (oks.find((o) => o.C >= 0.025) || bOk);
     const rawH0 = anc.C >= 0.015 ? anc.H : 240;
-    const H0 = isAch ? rawH0 : fixDislikedOklch(0.60, Math.max(0.08, anc.C), rawH0, { light, strict: true }).H;
+    const H0 = isAch ? rawH0 : fixDislikedOklch(0.60, anc.C, rawH0, { light, strict: true }).H;
     if (isAch) {
       const silverH = anc.C >= 0.008 && anc.H >= 25 && anc.H <= 85 ? 60 : (light ? 234 : 240);
       const hues = [silverH, normH(silverH + 8), normH(silverH - 6), silverH];

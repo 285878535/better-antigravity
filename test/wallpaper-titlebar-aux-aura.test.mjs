@@ -98,7 +98,7 @@ test('1. Fig.1 Titlebar continuity, v2.37 selectors, single-pane header bleed (0
   // Single-pane clear bleed gated away from split-panes, admire, peek & smoked
   const bodyBleed = opticsStages.STAGE_CSS_RULES.find((r) => r.includes('[data-main-content-body]{margin-top:-40px !important;padding-top:0 !important;}'));
   assert.ok(bodyBleed, 'Must pull [data-main-content-body] up -40px in single-pane clear conv mode');
-  assert.ok(bodyBleed.includes('[data-ag-wp-surface="clear"]') && bodyBleed.includes('[data-ag-wp-split-panes="1"]'), 'Header bleed must gate on clear mode and exclude split-panes');
+  assert.ok(bodyBleed.includes('[data-ag-wp-surface="clear"]') && bodyBleed.includes('[data-ag-wp-split-panes="1"]') && bodyBleed.includes('[data-ag-wp-overview="1"]'), 'Header bleed must gate on clear mode and exclude split-panes and overview');
   assert.ok(stageCss.includes('[data-testid="overview-panel-host-gutter"]{top:calc(40px + 0.75rem) !important;}'), 'Must compensate overview-panel-host-gutter by 40px');
   assert.ok(stageCss.includes(':is([data-testid="overlay-scrollbar"],nav[data-testid="conversation-navigator"],[data-ag-cs-code-sticky="1"]){top:40px !important;}'), 'Must compensate overlay-scrollbar, navigator & sticky code header');
   assert.ok(WALLPAPER_CSS.includes('[data-testid="autoscroll-viewport"]{scroll-padding-top:48px !important;}'), 'Must set scroll-padding-top:48px on clear autoscroll-viewport');
@@ -126,12 +126,21 @@ test('1. Fig.1 Titlebar continuity, v2.37 selectors, single-pane header bleed (0
   stage.syncTheaterAct();
   assert.equal(doc.documentElement.getAttribute('data-ag-wp-split-panes'), '1', 'syncTheaterAct must set data-ag-wp-split-panes="1" when [data-split-panes] exists');
   splitEl.remove();
+  const ovEl = doc.createElement('div');
+  ovEl.setAttribute('data-testid', 'overview-panel');
+  doc.body.appendChild(ovEl);
   stage.syncTheaterAct();
   assert.equal(doc.documentElement.getAttribute('data-ag-wp-split-panes'), null, 'syncTheaterAct must remove data-ag-wp-split-panes in single-pane mode');
+  assert.equal(doc.documentElement.getAttribute('data-ag-wp-overview'), '1', 'syncTheaterAct must set data-ag-wp-overview="1" when overview panel is open');
+  ovEl.remove();
+  stage.syncTheaterAct();
+  assert.equal(doc.documentElement.getAttribute('data-ag-wp-overview'), null, 'syncTheaterAct must remove data-ag-wp-overview when closed');
   doc.body.appendChild(splitEl);
+  doc.body.appendChild(ovEl);
   stage.syncTheaterAct();
   stage.teardownAll();
   assert.equal(doc.documentElement.getAttribute('data-ag-wp-split-panes'), null, 'teardownAll must leave 0 split-panes residue');
+  assert.equal(doc.documentElement.getAttribute('data-ag-wp-overview'), null, 'teardownAll must leave 0 overview residue');
 });
 
 test('2. Fig.2 Right aux pane, subagent detail & split tiling panes: single-layer outer glass, transparent inner, tiered reading veil', () => {

@@ -21,38 +21,21 @@
   });
 
   function resolveDockLocale(ctx) {
-    const raw = String(ctx?.lang || ctx?.state?.lang || ctx?.doc?.documentElement?.getAttribute?.('lang') || 'en').trim();
-    const lo = raw.toLowerCase().replace(/_/g, '-');
-    if (lo === 'zh-tw' || lo === 'zh-hk' || lo === 'zh-mo' || lo.startsWith('zh-hant')) return 'zh-TW';
+    const lo = String(ctx?.lang || ctx?.state?.lang || ctx?.doc?.documentElement?.getAttribute?.('lang') || 'en').trim().toLowerCase().replace(/_/g, '-');
+    if (/^zh-(?:tw|hk|mo|hant)/.test(lo)) return 'zh-TW';
     if (lo.startsWith('zh')) return 'zh-CN';
-    if (lo.startsWith('ja')) return 'ja';
-    if (lo.startsWith('ko')) return 'ko';
-    if (lo.startsWith('es')) return 'es';
-    if (lo.startsWith('fr')) return 'fr';
-    if (lo.startsWith('de')) return 'de';
-    if (lo.startsWith('tr')) return 'tr';
-    return 'en';
-  }
-
-  function tx9(ctx, key, map) {
-    if (ctx && isFn(ctx.t)) {
-      try {
-        const res = ctx.t(key, '');
-        if (typeof res === 'string' && res.trim() && res !== key) return res;
-      } catch {}
-    }
-    const loc = resolveDockLocale(ctx);
-    return map[loc] || map.en;
+    const hit = ['ja', 'ko', 'es', 'fr', 'de', 'tr'].find((k) => lo.startsWith(k));
+    return hit || 'en';
   }
 
   function tx(ctx, key, fallback) {
     if (ctx && isFn(ctx.t)) {
       try {
-        const res = ctx.t(key, fallback);
+        const res = ctx.t(key, isObj(fallback) ? '' : fallback);
         if (typeof res === 'string' && res.trim() && res !== key) return res;
       } catch {}
     }
-    return fallback;
+    return isObj(fallback) ? (fallback[resolveDockLocale(ctx)] || fallback.en) : fallback;
   }
 
   function clampNum(val, lo, hi, fb) {
@@ -72,17 +55,10 @@
     return String(a) === String(b);
   }
 
-  function getUiKit(ctx) {
-    return ctx?.uiKit || G.__agPrismDockUiKit || (typeof window !== 'undefined' ? window.__agPrismDockUiKit : null) || null;
-  }
-
-  function getStore(ctx) {
-    return ctx?.store || G.__agPrismDockStore || (typeof window !== 'undefined' ? window.__agPrismDockStore : null) || null;
-  }
-
-  function getWpRuntime(ctx) {
-    return ctx?.win?.__agPrismWallpaper || G.__agPrismWallpaper || (typeof window !== 'undefined' ? window.__agPrismWallpaper : null) || null;
-  }
+  const pickG = (ctx, ck, gk) => ctx?.[ck] || G[gk] || (typeof window !== 'undefined' ? window[gk] : null) || null;
+  const getUiKit = (ctx) => pickG(ctx, 'uiKit', '__agPrismDockUiKit');
+  const getStore = (ctx) => pickG(ctx, 'store', '__agPrismDockStore');
+  const getWpRuntime = (ctx) => ctx?.win?.__agPrismWallpaper || pickG(null, '', '__agPrismWallpaper');
 
   function makeNode(ctx, tag, opts = {}, children = []) {
     const doc = ctx?.doc || ctx?.win?.document || (typeof document !== 'undefined' ? document : null);
@@ -165,72 +141,38 @@
     const pct = (v) => `${Math.round(v * 100)}%`;
     const slotMeta = isSynced ? { slot: slotKey } : { activeSlotKey: slotKey, slot: slotKey };
 
-    if (store && isFn(store.setWallpaperState)) {
-      try {
-        const initState = {
-          effectiveSlotKey: slotKey,
-          syncLightDarkSlot: isSynced,
-          slots: { [slotKey]: { ...slotCfg, opacity: vals.opacity, exposure: vals.opacity, convOverlay: vals.convOverlay } },
-          config: { ...cfg, adaptiveTint: vals.adaptiveTint, pauseOnBlur: vals.pauseOnBlur },
-        };
-        if (!isSynced) initState.activeSlotKey = activeSlotKey;
-        store.setWallpaperState(initState);
-      } catch {}
-    }
+    const pubSt = (patch) => {
+      if (store && isFn(store.setWallpaperState)) {
+        try { store.setWallpaperState({ effectiveSlotKey: slotKey, ...(isSynced ? {} : { activeSlotKey }), ...patch }); } catch {}
+      }
+    };
+    pubSt({
+      syncLightDarkSlot: isSynced,
+      slots: { [slotKey]: { ...slotCfg, opacity: vals.opacity, exposure: vals.opacity, convOverlay: vals.convOverlay } },
+      config: { ...cfg, adaptiveTint: vals.adaptiveTint, pauseOnBlur: vals.pauseOnBlur },
+    });
 
     const syncLocalAndStore = (subKey, nextVal, patchObj) => {
       const p = isObj(patchObj) ? patchObj : {};
       if (subKey === 'bottomAura') {
-        const nextBool = Boolean(nextVal);
-        const mergeAdv = (target) => {
-          if (!isObj(target)) return;
-          target.advanced = { ...(isObj(target.advanced) ? target.advanced : {}), bottomAura: nextBool };
-        };
-        mergeAdv(slotCfg);
-        if (isObj(cfg.slots)) {
-          if (!isObj(cfg.slots[slotKey])) cfg.slots[slotKey] = {};
-          mergeAdv(cfg.slots[slotKey]);
-        }
-        if (isObj(ctx.state?.wallpaper?.slots)) {
-          if (!isObj(ctx.state.wallpaper.slots[slotKey])) ctx.state.wallpaper.slots[slotKey] = {};
-          mergeAdv(ctx.state.wallpaper.slots[slotKey]);
-        }
+        const b = Boolean(nextVal), setA = (t) => { if (isObj(t)) t.advanced = { ...(isObj(t.advanced) ? t.advanced : {}), bottomAura: b }; };
+        setA(slotCfg);
+        for (const r of [cfg.slots, ctx.state?.wallpaper?.slots]) { if (isObj(r)) { if (!isObj(r[slotKey])) r[slotKey] = {}; setA(r[slotKey]); } }
         const h = (ctx.doc || ctx.win?.document || (typeof document !== 'undefined' ? document : null))?.documentElement;
-        if (h?.getAttribute?.('data-ag-wp-live')) {
-          try { h.setAttribute('data-ag-wp-bottom-aura', nextBool ? '1' : '0'); } catch {}
-        }
-        if (store && isFn(store.setWallpaperState)) {
-          try {
-            const nextSt = { effectiveSlotKey: slotKey, slots: { [slotKey]: { advanced: { bottomAura: nextBool } } } };
-            if (!isSynced) nextSt.activeSlotKey = activeSlotKey;
-            store.setWallpaperState(nextSt);
-          } catch {}
-        }
+        if (h?.getAttribute?.('data-ag-wp-live')) { try { h.setAttribute('data-ag-wp-bottom-aura', b ? '1' : '0'); } catch {} }
+        pubSt({ slots: { [slotKey]: { advanced: { bottomAura: b } } } });
         return p;
       }
-      const slotPatch = subKey === 'opacity' ? { opacity: nextVal, exposure: nextVal } : { [subKey]: nextVal };
-      Object.assign(slotCfg, slotPatch);
-      Object.assign(cfg, slotPatch);
-      if (isObj(cfg.slots)) {
-        if (!isObj(cfg.slots[slotKey])) cfg.slots[slotKey] = {};
-        Object.assign(cfg.slots[slotKey], slotPatch);
-      }
+      const sp = subKey === 'opacity' ? { opacity: nextVal, exposure: nextVal } : { [subKey]: nextVal };
+      Object.assign(slotCfg, sp); Object.assign(cfg, sp);
+      if (isObj(cfg.slots)) { if (!isObj(cfg.slots[slotKey])) cfg.slots[slotKey] = {}; Object.assign(cfg.slots[slotKey], sp); }
       if (isObj(ctx.state?.wallpaper)) {
         const w = ctx.state.wallpaper;
-        if (isObj(w.config)) Object.assign(w.config, slotPatch);
-        if (isObj(w.slots)) {
-          if (!isObj(w.slots[slotKey])) w.slots[slotKey] = {};
-          Object.assign(w.slots[slotKey], slotPatch);
-        }
-        Object.assign(w, slotPatch);
+        if (isObj(w.config)) Object.assign(w.config, sp);
+        if (isObj(w.slots)) { if (!isObj(w.slots[slotKey])) w.slots[slotKey] = {}; Object.assign(w.slots[slotKey], sp); }
+        Object.assign(w, sp);
       }
-      if (store && isFn(store.setWallpaperState)) {
-        try {
-          const nextSt = { effectiveSlotKey: slotKey, slots: { [slotKey]: slotPatch }, config: slotPatch };
-          if (!isSynced) nextSt.activeSlotKey = activeSlotKey;
-          store.setWallpaperState(nextSt);
-        } catch {}
-      }
+      pubSt({ slots: { [slotKey]: sp }, config: sp });
       return p;
     };
 
@@ -251,89 +193,32 @@
 
     const updaters = {};
 
-    function mountSegControl(spec) {
-      let curVal = spec.value;
-      let suppress = false;
-      let rowEl = null;
+    function mountControl(kind, spec) {
+      const isT = kind === 'toggle';
+      let cur = isT ? Boolean(spec.value) : spec.value, sup = false, rowEl = null;
       const applyUi = (next) => {
-        curVal = String(next);
+        cur = isT ? Boolean(next) : String(next);
         if (rowEl) {
-          const btns = rowEl.querySelectorAll?.('.seg-btn') || [];
-          const btn = Array.from(btns).find((b) => b.getAttribute?.('data-value') === curVal);
-          if (btn) {
-            suppress = true;
-            try { btn.click(); } finally { suppress = false; }
-          }
-          syncResetBtn(rowEl, curVal, spec.defVal);
+          const el = isT
+            ? ((sw) => (sw && (sw.getAttribute?.('aria-checked') === 'true') !== cur ? sw : null))(rowEl.querySelector?.('.prism-switch'))
+            : Array.from(rowEl.querySelectorAll?.('.seg-btn') || []).find((b) => b.getAttribute?.('data-value') === cur);
+          if (el) { sup = true; try { el.click(); } finally { sup = false; } }
+          syncResetBtn(rowEl, cur, spec.defVal);
         }
       };
-      rowEl = kit.segmentRow(ctx, {
-        key: spec.key,
-        title: spec.label,
-        value: curVal,
-        defaultValue: spec.defVal,
-        slotKey,
-        stacked: true,
-        rowClass: 'ctrl-row prism-row',
-        segClass: 'seg-group prism-seg',
-        btnClass: 'seg-btn',
-        testIdPrefix: spec.testIdPrefix,
-        options: spec.options,
-        onChange: (v) => {
-          if (suppress) return;
-          curVal = String(v);
-          syncResetBtn(rowEl, curVal, spec.defVal);
-          void persistKey(spec.key, curVal, spec.buildPatch(curVal));
-        },
-        onReset: (def) => {
-          applyUi(def);
-          void persistKey(spec.key, def, spec.buildPatch(def));
-        },
-      });
-      syncResetBtn(rowEl, curVal, spec.defVal);
+      const base = {
+        key: spec.key, title: spec.label, defaultValue: spec.defVal, slotKey,
+        onChange: (v) => { if (sup) return; cur = isT ? Boolean(v) : String(v); syncResetBtn(rowEl, cur, spec.defVal); void persistKey(spec.key, cur, spec.buildPatch(cur)); },
+        onReset: (def) => { const d = isT ? Boolean(def) : def; applyUi(d); void persistKey(spec.key, d, spec.buildPatch(d)); },
+      };
+      rowEl = isT
+        ? kit.toggleRow(ctx, { ...base, checked: cur, testId: spec.testId })
+        : kit.segmentRow(ctx, { ...base, value: cur, stacked: true, rowClass: 'ctrl-row prism-row', segClass: 'seg-group prism-seg', btnClass: 'seg-btn', testIdPrefix: spec.testIdPrefix, options: spec.options });
+      syncResetBtn(rowEl, cur, spec.defVal);
       updaters[spec.field] = applyUi;
       return rowEl;
     }
-
-    function mountToggleControl(spec) {
-      let curVal = Boolean(spec.value);
-      let suppress = false;
-      let rowEl = null;
-      const applyUi = (next) => {
-        const target = Boolean(next);
-        curVal = target;
-        if (rowEl) {
-          const sw = rowEl.querySelector?.('.prism-switch');
-          const domOn = sw?.getAttribute?.('aria-checked') === 'true';
-          if (sw && domOn !== target) {
-            suppress = true;
-            try { sw.click(); } finally { suppress = false; }
-          }
-          syncResetBtn(rowEl, target, spec.defVal);
-        }
-      };
-      rowEl = kit.toggleRow(ctx, {
-        key: spec.key,
-        title: spec.label,
-        checked: curVal,
-        defaultValue: spec.defVal,
-        slotKey,
-        testId: spec.testId,
-        onChange: (next) => {
-          if (suppress) return;
-          curVal = Boolean(next);
-          syncResetBtn(rowEl, curVal, spec.defVal);
-          void persistKey(spec.key, curVal, spec.buildPatch(curVal));
-        },
-        onReset: (def) => {
-          applyUi(def);
-          void persistKey(spec.key, Boolean(def), spec.buildPatch(Boolean(def)));
-        },
-      });
-      syncResetBtn(rowEl, curVal, spec.defVal);
-      updaters[spec.field] = applyUi;
-      return rowEl;
-    }
+    const mountSegControl = (s) => mountControl('seg', s), mountToggleControl = (s) => mountControl('toggle', s);
 
     function mountSliderControl(spec) {
       let lastCommitted = Number(spec.value);
@@ -424,7 +309,7 @@
 
     const bottomAuraRow = mountToggleControl({
       key: 'wp.bottomAura', field: 'bottomAura', value: vals.bottomAura, defVal: true,
-      label: tx9(ctx, 'wpBottomAura', BOTTOM_AURA_L10N), testId: 'prism-wp-bottom-aura',
+      label: tx(ctx, 'wpBottomAura', BOTTOM_AURA_L10N), testId: 'prism-wp-bottom-aura',
       buildPatch: (v) => ({ ...slotMeta, advanced: { bottomAura: v } }),
     });
 
@@ -497,13 +382,7 @@
             if (isObj(ctx.state?.wallpaper)) {
               ctx.state.wallpaper = { ...ctx.state.wallpaper, config: nextCfg, ...nextCfg };
             }
-            if (store && isFn(store.setWallpaperState)) {
-              try {
-                const nextSt = { effectiveSlotKey: slotKey, config: nextCfg, slots: nextCfg.slots };
-                if (!isSynced) nextSt.activeSlotKey = activeSlotKey;
-                store.setWallpaperState(nextSt);
-              } catch {}
-            }
+            pubSt({ config: nextCfg, slots: nextCfg.slots });
             for (const [k, fn] of Object.entries(updaters)) {
               if (nextVals[k] !== undefined) fn(nextVals[k]);
             }
@@ -573,19 +452,7 @@
       item('wp.directorMood', 'wpOpticsMood', 'Optics Mood', 'director mood auto editorial focus immersive'),
       item('wp.stage', 'wpOpticsStage', 'Stage Composition', 'stage melt island aperture'),
       item('wp.adaptiveTint', 'wpAdaptiveTint', 'Adaptive UI Tint', 'adaptive tint color wallpaper follow theme'),
-      {
-        id: 'wallpaper:wp.bottomAura',
-        key: 'wp.bottomAura',
-        tab: 'wallpaper',
-        subtab: 'optics',
-        controlKey: 'wp.bottomAura',
-        selector: '[data-prism-control="wp.bottomAura"]',
-        section: gOpt,
-        group: gOpt,
-        title: tx9(ctx, 'wpBottomAura', BOTTOM_AURA_L10N),
-        label: tx9(ctx, 'wpBottomAura', BOTTOM_AURA_L10N),
-        keywords: 'bottom aura ambient glow horizon wallpaper light',
-      },
+      item('wp.bottomAura', 'wpBottomAura', BOTTOM_AURA_L10N, 'bottom aura ambient glow horizon wallpaper light'),
       item('wp.opacity', 'wpOpacity', 'Reveal', 'opacity exposure brightness reveal slider'),
       item('wp.blurPx', 'wpBlur', 'Softness', 'blur gaussian softness px slider'),
       item('wp.dimOverlay', 'wpDim', 'Shield', 'dim scrim shield overlay darkness slider'),

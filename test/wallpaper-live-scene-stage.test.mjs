@@ -455,9 +455,9 @@ test('L1 wallpaper-runtime 端到端接入: live-scene 挂载、鼠标归一化�
     assert.equal(wsInstances.length, 1);
     wsInstances[0].onopen?.({});
 
-    // 触发 pointermove -> 透传归一化坐标 (250/1000=0.25, 125/500=0.25)
+    // 触发 pointermove -> 1280x720 在 1000x500 cover 视口下的逆映射归一化坐标 (nx=0.25, ny=0.2778)
     for (const fn of listeners.get('pointermove') || []) fn({ clientX: 250, clientY: 125 });
-    assert.deepEqual(wsInstances[0].sent[0], { type: 'mouse', nx: 0.25, ny: 0.25 });
+    assert.deepEqual(wsInstances[0].sent[0], { type: 'mouse', nx: 0.25, ny: 0.2778 });
 
     // 隐藏窗口 -> 发送 pause
     doc.hidden = true;

@@ -1992,11 +1992,12 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
 
   function mountBrandHorizonGlow(canvas, opts = {}) {
     if (!canvas) {
+      const N = () => {}, F0 = () => false, dA = () => ({ ...DEFAULT_HORIZON_AURA });
       return {
-        mode: 'none', resize() {}, invalidate() {}, clear() {}, draw() {}, dispose() {},
-        setAuraParams: () => ({ ...DEFAULT_HORIZON_AURA }), getAuraParams: () => ({ ...DEFAULT_HORIZON_AURA }),
+        mode: 'none', resize: N, invalidate: N, clear: N, draw: N, dispose: N,
+        setAuraParams: dA, getAuraParams: dA,
         getExtendedState: () => ({ ...DEFAULT_HORIZON_AURA, spectrum: 'default', semantic: 'none', ambientIntensity: 1, sleeping: true }),
-        drawStaticSnapshot: () => false, isSleeping: () => true, isContextLost: () => false,
+        drawStaticSnapshot: F0, isSleeping: () => true, isContextLost: F0,
       };
     }
     const extRen = opts.externalRenderer || null, cf = clampFinite;
@@ -2042,10 +2043,9 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
         Object.assign(bAura, DEFAULT_HORIZON_AURA);
         bSpec = null; bSem = aSem = 'none'; bAmb = aAmb = 1; aSpec = 'default'; hasCust = !!extRen;
       } else {
-        if (ex.reach !== U) bAura.reach = cf(ex.reach, bAura.reach, .05, 1);
-        if (ex.prism !== U) bAura.prism = cf(ex.prism, bAura.prism, 0, 1);
-        if (ex.surge !== U) bAura.surge = cf(ex.surge, bAura.surge, -1, 1);
-        if (ex.speed !== U) bAura.speed = cf(ex.speed, bAura.speed, 0, 3);
+        for (const k of ['reach', 'prism', 'surge', 'speed']) {
+          if (ex[k] !== U) bAura[k] = cf(ex[k], bAura[k], k === 'surge' ? -1 : k === 'reach' ? .05 : 0, k === 'speed' ? 3 : 1);
+        }
         if (ex.spectrum !== U || ex.accent !== U) bSpec = aSpec = String(ex.spectrum ?? ex.accent);
         if (ex.semantic !== U) bSem = aSem = String(ex.semantic);
         if (ex.ambientIntensity !== U) bAmb = aAmb = cf(ex.ambientIntensity, bAmb, 0, 1);

@@ -70,28 +70,35 @@
     return { px: ax.p, lx: ax.l, py: ay.p, ly: ay.l };
   }
 
-  /**
-   * 逆映射视口坐标 (clientX, clientY) 至源场景纹理归一化坐标 [0, 1]^2，自动吸收画布矩形、object-fit 与 object-position 偏移。
-   */
+  function resolveCanvasRect(rect, canvasEl, wOverride) {
+    let bw = rect ? (Number.isFinite(Number(rect.width)) ? Number(rect.width) : (Number(rect.right) - Number(rect.left))) : 0;
+    let bh = rect ? (Number.isFinite(Number(rect.height)) ? Number(rect.height) : (Number(rect.bottom) - Number(rect.top))) : 0;
+    if (Number.isFinite(bw) && Number.isFinite(bh) && bw > 0 && bh > 0) {
+      return { left: Number(rect?.left) || 0, top: Number(rect?.top) || 0, width: bw, height: bh };
+    }
+    const w = wOverride || canvasEl?.ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : G);
+    bw = Number(w?.innerWidth) || 0; bh = Number(w?.innerHeight) || 0;
+    return (Number.isFinite(bw) && Number.isFinite(bh) && bw > 0 && bh > 0) ? { left: 0, top: 0, width: bw, height: bh } : null;
+  }
+
+  /** Map viewport (clientX, clientY) to scene UV [0, 1]^2 across rect, object-fit and object-position. */
   function mapClientPointToSceneNormalized(clientX, clientY, canvasEl, srcWidth, srcHeight, geomOverride) {
     const g = geomOverride && typeof geomOverride === 'object' ? geomOverride : null;
-    const rect = g?.rect || canvasEl?.getBoundingClientRect?.() || null;
-    const boxW = rect ? (Number.isFinite(Number(rect.width)) ? Number(rect.width) : (Number(rect.right) - Number(rect.left))) : 0;
-    const boxH = rect ? (Number.isFinite(Number(rect.height)) ? Number(rect.height) : (Number(rect.bottom) - Number(rect.top))) : 0;
-    if (!Number.isFinite(boxW) || !Number.isFinite(boxH) || boxW <= 0 || boxH <= 0) return { nx: 0.5, ny: 0.5 };
-    const lx = Number(clientX) - (Number(rect.left) || 0), ly = Number(clientY) - (Number(rect.top) || 0);
+    const box = resolveCanvasRect(g?.rect || canvasEl?.getBoundingClientRect?.(), canvasEl, null);
+    if (!box) return { nx: 0.5, ny: 0.5 };
+    const lx = Number(clientX) - box.left, ly = Number(clientY) - box.top;
     const sw = Number(srcWidth) > 0 ? Number(srcWidth) : (Number(canvasEl?.width) || 0);
     const sh = Number(srcHeight) > 0 ? Number(srcHeight) : (Number(canvasEl?.height) || 0);
-    if (sw <= 0 || sh <= 0) return { nx: clamp01(lx / boxW), ny: clamp01(ly / boxH) };
+    if (sw <= 0 || sh <= 0) return { nx: clamp01(lx / box.width), ny: clamp01(ly / box.height) };
     const st = g?.style || canvasEl?.ownerDocument?.defaultView?.getComputedStyle?.(canvasEl) || G?.getComputedStyle?.(canvasEl) || canvasEl?.style || {};
     const fit = String(g?.objectFit || readStyleProp(st, 'objectFit', 'object-fit') || 'cover').trim().toLowerCase();
     const pos = g?.pos || parseObjectPosition(g?.objectPosition || readStyleProp(st, 'objectPosition', 'object-position') || '50% 50%');
-    let renW = boxW, renH = boxH;
-    if (fit === 'contain') { const s = Math.min(boxW / sw, boxH / sh); renW = sw * s; renH = sh * s; }
+    let renW = box.width, renH = box.height;
+    if (fit === 'contain') { const s = Math.min(box.width / sw, box.height / sh); renW = sw * s; renH = sh * s; }
     else if (fit === 'none') { renW = sw; renH = sh; }
-    else if (fit === 'scale-down') { const s = Math.min(1, boxW / sw, boxH / sh); renW = sw * s; renH = sh * s; }
-    else if (fit !== 'fill') { const s = Math.max(boxW / sw, boxH / sh); renW = sw * s; renH = sh * s; }
-    const dx = (boxW - renW) * pos.px + pos.lx, dy = (boxH - renH) * pos.py + pos.ly;
+    else if (fit === 'scale-down') { const s = Math.min(1, box.width / sw, box.height / sh); renW = sw * s; renH = sh * s; }
+    else if (fit !== 'fill') { const s = Math.max(box.width / sw, box.height / sh); renW = sw * s; renH = sh * s; }
+    const dx = (box.width - renW) * pos.px + pos.lx, dy = (box.height - renH) * pos.py + pos.ly;
     return { nx: renW > 0 ? clamp01((lx - dx) / renW) : 0.5, ny: renH > 0 ? clamp01((ly - dy) / renH) : 0.5 };
   }
 
@@ -524,14 +531,9 @@
     function readGeomCached() {
       const now = nowMs();
       if (!geomDirty && geomCache && (now - geomCache.at) < GEOM_CACHE_TTL_MS) return geomCache;
-      const rect = isFn(canvas?.getBoundingClientRect) ? canvas.getBoundingClientRect() : null;
+      const rect = resolveCanvasRect(isFn(canvas?.getBoundingClientRect) ? canvas.getBoundingClientRect() : null, canvas, win);
       const cs = (isFn(win?.getComputedStyle) ? win.getComputedStyle(canvas) : null) || canvas?.ownerDocument?.defaultView?.getComputedStyle?.(canvas) || canvas?.style || {};
-      geomCache = {
-        rect,
-        objectFit: readStyleProp(cs, 'objectFit', 'object-fit') || 'cover',
-        pos: parseObjectPosition(readStyleProp(cs, 'objectPosition', 'object-position') || '50% 50%'),
-        at: now,
-      };
+      geomCache = { rect, objectFit: readStyleProp(cs, 'objectFit', 'object-fit') || 'cover', pos: parseObjectPosition(readStyleProp(cs, 'objectPosition', 'object-position') || '50% 50%'), at: now };
       geomDirty = false;
       return geomCache;
     }
@@ -641,33 +643,19 @@
 
     const onInteract = () => { if (!destroyed) notifyInteraction(INTERACTION_HOLD_MS); };
     const INTERACT_EVS = ['scroll', 'wheel', 'keydown'];
-    function bindInteractListeners() {
-      if (interactBound) return;
-      interactBound = true;
-      if (doc && isFn(doc.addEventListener)) {
-        for (let i = 0; i < INTERACT_EVS.length; i++) {
-          try { doc.addEventListener(INTERACT_EVS[i], onInteract, { capture: true, passive: true }); } catch {}
-        }
-      }
-      try { win?.addEventListener?.('resize', invalidateGeometry, { passive: true }); } catch {}
-      try { stageEl?.addEventListener?.('transitionend', invalidateGeometry, { passive: true }); } catch {}
-    }
-    function unbindInteractListeners() {
-      if (!interactBound) return;
-      interactBound = false;
-      if (doc && isFn(doc.removeEventListener)) {
-        for (let i = 0; i < INTERACT_EVS.length; i++) {
-          try { doc.removeEventListener(INTERACT_EVS[i], onInteract, true); } catch {}
-        }
-      }
-      try { win?.removeEventListener?.('resize', invalidateGeometry); } catch {}
-      try { stageEl?.removeEventListener?.('transitionend', invalidateGeometry); } catch {}
+    function toggleInteract(on) {
+      if (interactBound === on) return;
+      interactBound = on;
+      const m = on ? 'addEventListener' : 'removeEventListener', o = on ? { capture: true, passive: true } : true;
+      for (let i = 0; i < INTERACT_EVS.length; i++) try { doc?.[m]?.(INTERACT_EVS[i], onInteract, o); } catch {}
+      try { win?.[m]?.('resize', invalidateGeometry, on ? { passive: true } : undefined); } catch {}
+      try { stageEl?.[m]?.('transitionend', invalidateGeometry, on ? { passive: true } : undefined); } catch {}
     }
 
     function destroy() {
       if (destroyed) return;
       destroyed = true;
-      clearMouseTrailing(); unbindInteractListeners();
+      clearMouseTrailing(); toggleInteract(false);
       clrT(interactionTimer); interactionTimer = null; interactionActive = false;
       clearHotSwitchGuard(); clrT(reconnectTimer); reconnectTimer = null;
       removeCoverNow(); terminateWorker();
@@ -680,7 +668,7 @@
       try { canvas.width = 0; canvas.height = 0; canvas.remove?.(); } catch {}
     }
 
-    bindInteractListeners();
+    toggleInteract(true);
     if (!tryStartWorkerMode()) startMainThreadMode();
 
     return {

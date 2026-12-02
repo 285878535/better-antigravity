@@ -180,12 +180,14 @@
   function fixDislikedOklch(L, C, H, opts) {
     const h = normHue(H), lc = clampNum(L, 0, 1, 0.5), cc = clampNum(C, 0, 0.4, 0);
     const light = Boolean(opts && opts.light), strict = Boolean(opts && opts.strict);
+    if (opts && (opts.achromatic || opts.persona === 'achromatic-silver')) return { L: lc, C: cc, H: h, fixed: false };
     const lo = strict ? 90 : 92, hi = strict ? 128 : 126;
     if (h >= lo && h <= hi && cc > 0.045 && (lc < 0.72 || (strict && lc < 0.92))) {
       const towardGreen = h >= 109;
       const fixedH = towardGreen ? (light ? 142 : 138) : (light ? 76 : 82);
       const fixedL = light ? lc : Math.max(lc, strict ? 0.78 : 0.73);
-      return { L: fixedL, C: Math.min(cc, 0.145), H: fixedH, fixed: true };
+      const maxC = light ? (strict ? 0.095 : 0.118) : 0.145;
+      return { L: fixedL, C: Math.min(cc, maxC), H: fixedH, fixed: true };
     }
     return { L: lc, C: cc, H: h, fixed: false };
   }
@@ -581,8 +583,8 @@
     const mL = light ? clampNum(0.950 + (mOk.L - 0.50) * 0.024, 0.935, 0.965, 0.952) : clampNum(0.182 + (mOk.L - 0.45) * 0.026, 0.168, 0.212, 0.186);
     const mRgb = oklchToRgbGamutSafe(mL, mC, mHue);
     const sRgb = oklchToRgbGamutSafe(
-      light ? clampNum(mL + 0.004, 0.938, 0.968, 0.956) : clampNum(mL - 0.008, 0.160, 0.200, 0.178),
-      light ? clampNum(mC * 0.94, 0.024, 0.048, 0.032) : Math.min(0.045, mC * 0.95),
+      light ? clampNum(mL + 0.004, 0.938, 0.952, 0.948) : clampNum(mL - 0.008, 0.160, 0.200, 0.178),
+      light ? clampNum(mC * 0.94, 0.027, 0.048, 0.032) : Math.min(0.045, mC * 0.95),
       mHue
     );
     return fmt(vRgb, mRgb, sRgb, false, srgbToOklch(sRgb).tone);
@@ -629,6 +631,9 @@
       const mL = light ? 0.42 : 0.78;
       const mC = light ? 0.016 : 0.012;
       outRgb = oklchToRgbGamutSafe(mL, mC, mH);
+      actualOk = rgbToOklch(outRgb);
+    } else if (archetype === 'minimal-editorial' && !sp0Ok) {
+      outRgb = oklchToRgbGamutSafe(light ? 0.46 : 0.72, light ? 0.068 : 0.016, light ? 234 : rawHue);
       actualOk = rgbToOklch(outRgb);
     } else {
       const lMin = light ? 0.46 : (isMuted ? 0.68 : 0.64);

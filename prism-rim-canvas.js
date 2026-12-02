@@ -5,6 +5,7 @@
   if (!G) return;
 
   const W = '255,255,255', W98 = `rgba(${W},.98)`, W92 = `rgba(${W},.92)`, NP = '218,226,240';
+  const rz = (c) => `rgba(${c},0)`;
   const RIM_PALETTES = Object.fromEntries(
     (
       'default|0=rgba(255,255,255,.96)/.24=#4285F4/.5=#9B72CB/.74=#EA4335/.92=#FBBC04/1=rgba(251,188,4,0)|.56=#C8DDF5/.76=#D6D0F2/.85=rgba(214,208,242,0)/1=rgba(214,208,242,0);' +
@@ -28,7 +29,7 @@
   const dis = (e) => !e || e.isConnected === false;
   const addS = (g, a) => { for (let i = 0; i < a.length; i += 2) g.addColorStop(a[i], a[i + 1]); return g; };
   const palS = (g, tk, dk, ws) => { for (const [o, c] of (ws ? ws[dk ? 0 : 1] : (RIM_PALETTES[tk] || RIM_PALETTES.default)[dk ? 'dark' : 'light'])) g.addColorStop(o, c); return g; };
-  const rg = (c, a) => `rgba(${c},${a.toFixed(4)})`, rz = (c) => `rgba(${c},0)`;
+  const rg = (c, a) => `rgba(${c},${a.toFixed(4)})`;
   const fillRad = (ctx, cx, cy, r, w, h, st) => {
     const x0 = cx > r ? (cx - r) | 0 : 0, y0 = cy > r ? (cy - r) | 0 : 0;
     const x1 = mn(w, Math.ceil(cx + r)), y1 = mn(h, Math.ceil(cy + r));
@@ -98,27 +99,28 @@
     };
     const onWpVars = () => { if (!isDestroyed() && readWpSpec() && canDraw()) { drawAt = 0; schedRaf(); } };
 
-    const readAmb = () => parseAmbientScale(getAmbientIntensity ? getAmbientIntensity() : ga(getHtml(), 'data-ag-cs-ambient'));
+    const gh = (k) => ga(getHtml(), k);
+    const readAmb = () => parseAmbientScale(getAmbientIntensity ? getAmbientIntensity() : gh('data-ag-cs-ambient'));
 
     const toneKeyOf = (dark) => {
-      const h = getHtml(), t = getAccentTone?.() || ga(h, 'data-ag-cs-accent') || 'follow';
+      const t = getAccentTone?.() || gh('data-ag-cs-accent') || 'follow';
       if (t === 'mono' || t === 'cobalt' || t === 'iris' || t === 'amber') return t;
-      const p = ga(h, 'data-ag-cs-palette') || 'obsidian';
-      return p === 'warm' || p === 'claude' || (!dark && p === 'obsidian' && ga(h, 'data-ag-cs-light-preset') === 'alabaster') ? 'warm' : 'default';
+      const p = gh('data-ag-cs-palette') || 'obsidian';
+      return p === 'warm' || p === 'claude' || (!dark && p === 'obsidian' && gh('data-ag-cs-light-preset') === 'alabaster') ? 'warm' : 'default';
     };
 
     const rimOff = () => {
       if (motionReduced?.()) return true;
-      const h = getHtml(), m = ga(h, 'data-ag-cs-motion') || '', p = ga(h, 'data-ag-cs-perf-mode') || '';
+      const m = gh('data-ag-cs-motion') || '', p = gh('data-ag-cs-perf-mode') || '';
       return m === 'off' || m === 'subtle' || p === 'performance' || p === 'eco';
     };
 
     const isH = () => !!(getDoc()?.hidden);
-    const isWB = () => isH() || ga(getHtml(), 'data-ag-cs-win-blur') === '1';
+    const isWB = () => isH() || gh('data-ag-cs-win-blur') === '1';
     const isRimOn = () => !rimOff() && readAmb() > 0.001;
     const ptrIn = () => ptr.x >= -1000;
     const hasLitRim = () => pBoxes.some((e) => !e.cl) || !!(orchE && !orchE.cl);
-    const dragOff = () => { const h = getHtml(); return ga(h, 'data-ag-cs-resizing') === '1' || ga(h, 'data-ag-cs-mascot-drag') === '1'; };
+    const dragOff = () => gh('data-ag-cs-resizing') === '1' || gh('data-ag-cs-mascot-drag') === '1';
     const canDraw = () => !isWB() && !dragOff() && isRimOn() && ptrIn();
     const wake = () => { if (canDraw()) { drawAt = 0; schedRaf(); } };
     const clrT = (id) => (id ? (isFn(G.clearTimeout) && clearTimeout(id), 0) : 0);
@@ -350,10 +352,9 @@
       }
 
       if (isRB || isRT) {
-        const gyR = isRT ? -16 * dpr : h + 16 * dpr, grR = (dark ? mx(radius * 1.15, 220) : mn(128, mx(98, radius * 1.05))) * dpr, ob = ly - e.rect.height, ot = -ly;
-        const att = isRT
-          ? (ot > 150 ? mx(0, 1 - (ot - 150) / 190) : ob > 0 ? mx(0, 1 - ob / 80) : 1)
-          : (ob > 150 ? mx(0, 1 - (ob - 150) / 190) : ly < 0 ? mx(0, 1 + ly / 80) : 1);
+        const gyR = isRT ? -16 * dpr : h + 16 * dpr, grR = (dark ? mx(radius * 1.15, 220) : mn(128, mx(98, radius * 1.05))) * dpr;
+        const ob = ly - e.rect.height, md = isRT ? -ly : ob, cd = isRT ? ob : -ly;
+        const att = md > 150 ? mx(0, 1 - (md - 150) / 190) : cd > 0 ? mx(0, 1 - cd / 80) : 1;
         const aR = effA * (dark ? (wpSpec ? .68 : .46) : (wpSpec ? .36 : .30)) * att;
         if (aR > .004) {
           strokeRad(isRT ? 'rt' : 'rb', `${grR}|${tkK}`, gx, gyR, grR, 1.15 * dpr, aR, (x, y, rad) => palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark, wpSpec));

@@ -340,6 +340,22 @@ test('wallpaper-service 与 we-scene-rpc 视口匹配分辨率联动（select-st
     assert.equal(swRes.ok, true);
     assert.equal(startCalls[1].width, 1628);
     assert.equal(startCalls[1].height, 1080);
+
+    // 校验 we-scene-viewport 全链路白名单与 prism-dock-rpc 穿透
+    const { WALLPAPER_ALLOWED_ACTIONS, WALLPAPER_MUTATING_ACTIONS } = await import('../src/daemon/constants.mjs');
+    const { executePrismDockAction } = await import('../src/daemon/prism-dock-rpc.mjs');
+    const studioSrc = fs.readFileSync(path.join(ROOT, 'src', 'daemon', 'wallpaper-studio-server.mjs'), 'utf8');
+    assert.equal(WALLPAPER_ALLOWED_ACTIONS.has('we-scene-viewport'), true, 'WALLPAPER_ALLOWED_ACTIONS must include we-scene-viewport');
+    assert.equal(WALLPAPER_MUTATING_ACTIONS.has('we-scene-viewport'), false, 'we-scene-viewport must remain non-mutating');
+    assert.ok(studioSrc.includes("'we-scene-viewport'"), 'wallpaper-studio-server WE_SCENE_ALLOWED_ACTIONS must include we-scene-viewport');
+
+    const dockVpRes = await executePrismDockAction('we-scene-viewport', { viewportWidth: 1920, viewportHeight: 1080 }, {
+      baseDir: tmpRoot,
+      rpc: { channelOrchestrator: { ensureWallpaperService: async () => svc } },
+    });
+    assert.equal(dockVpRes.ok, true);
+    assert.equal(dockVpRes.width, 1920);
+    assert.equal(dockVpRes.height, 1080);
   } finally {
     await svc.dispose();
     fs.rmSync(tmpRoot, { recursive: true, force: true });
