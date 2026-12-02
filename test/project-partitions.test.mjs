@@ -86,6 +86,14 @@ function createPartitionsMiniDom({ projects = [], summaries = {}, multiConvoLayo
       get isConnected() { let p = el; while (p) { if (p === doc.documentElement) return true; p = p.parentElement; } return false; },
       get firstElementChild() { return el.children[0] || null; },
       get firstChild() { return el.children[0] || null; },
+      get nextElementSibling() {
+        const sibs = el.parentElement?.children;
+        if (!sibs) return null;
+        const idx = sibs.indexOf(el);
+        if (idx < 0) return null;
+        for (let i = idx + 1; i < sibs.length; i++) if (sibs[i]?.nodeType === 1) return sibs[i];
+        return null;
+      },
       get textContent() { return el.children.length ? el._text + el.children.map((c) => c.textContent).join('') : el._text; },
       set textContent(v) { el._text = String(v ?? ''); el.children.length = 0; },
       setAttribute(k, v) { attrs.set(k, String(v)); if (k === 'id') el.id = String(v); if (k === 'class') el.className = String(v); },
@@ -1416,5 +1424,144 @@ test('223 archive Undo toast rollback + auto-dismiss and Delete gentle secondary
   } finally {
     globalThis.window = origWindow;
     globalThis.document = origDoc;
+  }
+});
+
+test('virtualizer scrollMargin sync: tracks partition height via ResizeObserver, preserves base margin across React setOptions, and restores on delete/destroy', () => {
+  const projects = [
+    { id: 'proj-a', name: 'Alpha', projectResources: { resources: [] } },
+    { id: 'proj-b', name: 'Beta', projectResources: { resources: [] } },
+  ];
+  const dom = createPartitionsMiniDom({ projects, summaries: {} });
+
+  // Build a mock TanStack Virtual instance placed deep in the hook chain (hook index 37, matching Antigravity host)
+  let measureCalls = 0;
+  let notifyCalls = 0;
+  let clearCacheCalls = 0;
+  const itemSizeCache = new Map([['header-proj-a', 0], ['header-proj-b', 33]]);
+  itemSizeCache.clear = () => { clearCacheCalls += 1; };
+  const origSetOptions = function setOptions(nextOpts) {
+    this.options = Object.assign({}, this.options, nextOpts);
+  };
+  const mockVirt = {
+    options: { count: 20, scrollMargin: 0, overscan: 10 },
+    itemSizeCache,
+    setOptions: origSetOptions,
+    getMeasurements() { measureCalls += 1; return []; },
+    maybeNotify() { notifyCalls += 1; },
+  };
+  let hookHead = { memoizedState: { current: mockVirt }, next: null };
+  for (let i = 0; i < 37; i++) hookHead = { memoizedState: i, next: hookHead };
+  dom.sidebar.__reactFiber$test = {
+    memoizedProps: {},
+    return: {
+      memoizedProps: {
+        items: [{ type: 'section-header', id: 'main-section-header' }, { type: 'header', id: 'header-proj-a' }],
+        onToggleCollapseSection: () => {},
+        scrollMargin: 0,
+      },
+      memoizedState: hookHead,
+      return: null,
+    },
+  };
+
+  // Mock ResizeObserver on dom.win
+  const roInstances = [];
+  class MockResizeObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.targets = new Set();
+      this.disconnected = false;
+      roInstances.push(this);
+    }
+    observe(el) { this.targets.add(el); }
+    unobserve(el) { this.targets.delete(el); }
+    disconnect() { this.disconnected = true; this.targets.clear(); }
+    trigger() { this.cb([]); }
+  }
+  dom.win.ResizeObserver = MockResizeObserver;
+
+  // Simulate virtual canvas sibling inside conversation-list-sidebar
+  const virtualCanvas = dom.sidebar.firstElementChild;
+  let partHeight = 540;
+  let canvasOffsetTop = 552;
+  Object.defineProperty(virtualCanvas, 'offsetTop', { configurable: true, get: () => canvasOffsetTop });
+
+  const origW = globalThis.window;
+  const origD = globalThis.document;
+  globalThis.window = dom.win;
+  globalThis.document = dom.doc;
+  try {
+    assert.equal(partitionsHost.findSidebarVirtualizer(dom.sidebar), mockVirt, 'must find virtualizer even at deep hook index 37');
+
+    const ctrl = partitionsFactory.mountProjectPartitions({
+      root: dom.win,
+      doc: dom.doc,
+      config: { projectPartitions: 'on', language: 'en' },
+    });
+
+    // No partitions yet -> scrollMargin remains 0
+    assert.equal(mockVirt.options.scrollMargin, 0);
+
+    // Create partition -> .ag-prism-partitions-root is inserted before virtualCanvas
+    const created = ctrl.createPartition('Games');
+    assert.equal(created.ok, true);
+    const partRoot = dom.sidebar.querySelector('.ag-prism-partitions-root');
+    assert.ok(partRoot);
+    const secHead = partRoot.querySelector('.ag-prism-part-sec-head');
+    assert.ok(secHead && secHead.classList.contains('bg-sidebar'), 'partition header must carry bg-sidebar for sticky backdrop parity');
+    assert.match(partitionsFactory.PARTITIONS_CSS, /\.ag-prism-part-sec-head\{[^}]*position:sticky;top:0;z-index:5;[^}]*background-color:var\(--sidebar,/, 'partition header CSS must be sticky at top:0 with sidebar background');
+    Object.defineProperty(partRoot, 'offsetTop', { configurable: true, get: () => 0 });
+    Object.defineProperty(partRoot, 'offsetHeight', { configurable: true, get: () => partHeight });
+
+    // Trigger ResizeObserver (partHeight=540, canvasOffsetTop=552 -> measurePartitionMarginOffset yields 552)
+    assert.equal(roInstances.length, 1);
+    assert.equal(roInstances[0].targets.has(partRoot), true);
+    roInstances[0].trigger();
+    assert.equal(mockVirt.options.scrollMargin, 552, 'scrollMargin must sync to canvas.offsetTop - rootEl.offsetTop');
+    assert.ok(measureCalls >= 1 && notifyCalls >= 1, 'virtualizer must recompute measurements and notify');
+    assert.equal(clearCacheCalls, 0, 'must NOT clear itemSizeCache (preserves measured 0px hidden rows)');
+
+    // Subsequent React re-render calling setOptions({ scrollMargin: 0 }) or non-zero base must preserve partition offset
+    mockVirt.setOptions({ count: 20, scrollMargin: 0, overscan: 10 });
+    assert.equal(mockVirt.options.scrollMargin, 552, 'wrapped setOptions must add partition offset over base 0');
+    mockVirt.setOptions({ count: 20, scrollMargin: 12, overscan: 10 });
+    assert.equal(mockVirt.options.scrollMargin, 564, 'wrapped setOptions must add partition offset over non-zero base');
+
+    // Collapsed sidebar (display: none -> offsetHeight=0 even if canvas has padding-top offsetTop=8) must report 0
+    partHeight = 0;
+    canvasOffsetTop = 8;
+    roInstances[0].trigger();
+    assert.equal(mockVirt.options.scrollMargin, 12, 'collapsed partition root must contribute 0 offset');
+
+    // Re-expand to 320px -> updates immediately
+    partHeight = 320;
+    canvasOffsetTop = 320;
+    roInstances[0].trigger();
+    assert.equal(mockVirt.options.scrollMargin, 332);
+
+    // Deleting last partition restores original setOptions, resets scrollMargin to base, and disconnects ResizeObserver
+    ctrl.deletePartition(created.partition.id);
+    assert.equal(mockVirt.setOptions, origSetOptions, 'deleting all partitions must restore original setOptions');
+    assert.equal(mockVirt.options.scrollMargin, 12, 'scrollMargin must reset to base margin when no partitions remain');
+    assert.equal(roInstances[0].disconnected, true, 'ResizeObserver must disconnect when no partitions remain');
+
+    // Re-create partition and verify destroy() also restores cleanly
+    const created2 = ctrl.createPartition('Papers');
+    assert.equal(created2.ok, true);
+    const partRoot2 = dom.sidebar.querySelector('.ag-prism-partitions-root');
+    Object.defineProperty(partRoot2, 'offsetTop', { configurable: true, get: () => 0 });
+    Object.defineProperty(partRoot2, 'offsetHeight', { configurable: true, get: () => 240 });
+    canvasOffsetTop = 240;
+    roInstances[1].trigger();
+    assert.equal(mockVirt.options.scrollMargin, 252);
+
+    ctrl.destroy();
+    assert.equal(mockVirt.setOptions, origSetOptions, 'destroy() must restore original setOptions');
+    assert.equal(mockVirt.options.scrollMargin, 12, 'destroy() must reset scrollMargin to base margin');
+    assert.equal(roInstances[1].disconnected, true, 'destroy() must disconnect ResizeObserver');
+  } finally {
+    globalThis.window = origW;
+    globalThis.document = origD;
   }
 });
