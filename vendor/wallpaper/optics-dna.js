@@ -549,7 +549,7 @@
         let dh = Math.abs(s.oklch.H - cand.oklch.H);
         if (dh > 180) dh = 360 - dh;
         const bothChromatic = s.oklch.C >= 0.04 && cand.oklch.C >= 0.04;
-        return dist < 40 || (bothChromatic && dh < 26 && Math.abs(s.oklch.L - cand.oklch.L) < 0.22);
+        return dist < 40 || (bothChromatic && dh < 32 && Math.abs(s.oklch.L - cand.oklch.L) < 0.22);
       });
       if (!dup) swatches.push({ rgb: cand.rgb, hex: cand.hex, oklch: cand.oklch });
     }

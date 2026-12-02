@@ -107,7 +107,7 @@ uniform vec2 uResolution, uMediaSize, uFocalOffset, uSubjectCenter, uPointer;
 uniform vec4 uReadingRect;
 uniform vec3 uScrimColor, uAccentColor;
 uniform float uFitContain, uHasDepth, uParallaxStrength, uBlurStrength, uSubjectRadius;
-uniform float uAgxMix, uExposure, uActDim, uRippleProgress, uHitlGlow, uOpacity, uIsLight;
+uniform float uAgxMix, uExposure, uActDim, uRippleProgress, uOpacity, uIsLight;
 in vec2 vUv;
 out vec4 fragColor;
 
@@ -194,12 +194,6 @@ void main(){
     float band = exp(-pow((length(p) - uRippleProgress * 1.18) / 0.065, 2.0));
     float env = sin(uRippleProgress * 3.14159265) * (1.0 - uRippleProgress * 0.45);
     col = clamp(col + mix(uAccentColor, vec3(0.96, 0.97, 1.0), 0.45) * (band * env * (uIsLight > 0.5 ? 0.14 : 0.22)), 0.0, 1.0);
-  }
-
-  if (uHitlGlow > 0.001) {
-    vec2 ed = min(vUv, 1.0 - vUv);
-    float rim = (1.0 - smoothstep(0.0, 0.09, min(ed.x, ed.y))) * clamp(uHitlGlow, 0.0, 1.0);
-    col = mix(col, uIsLight > 0.5 ? vec3(0.86, 0.55, 0.18) : vec3(0.95, 0.72, 0.34), rim * (uIsLight > 0.5 ? 0.18 : 0.24));
   }
 
   vec3 bn = texture(uBlueNoiseTex, gl_FragCoord.xy / 64.0).rgb;
@@ -339,7 +333,7 @@ void main(){
       'uImageTex', 'uBlurTex', 'uDepthTex', 'uBlueNoiseTex', 'uResolution', 'uMediaSize', 'uFocalOffset',
       'uSubjectCenter', 'uPointer', 'uReadingRect', 'uScrimColor', 'uAccentColor', 'uFitContain',
       'uHasDepth', 'uParallaxStrength', 'uBlurStrength', 'uSubjectRadius', 'uAgxMix', 'uExposure',
-      'uActDim', 'uRippleProgress', 'uHitlGlow', 'uOpacity', 'uIsLight',
+      'uActDim', 'uRippleProgress', 'uOpacity', 'uIsLight',
     ];
 
     function initGpuResources() {
@@ -426,7 +420,7 @@ void main(){
 
     const cur = {
       focalX: 0.5, focalY: 0.42, subjectX: 0.5, subjectY: 0.42, subjectRadius: 0.24,
-      blurStrength: 0, agxMix: 0.72, exposure: 1, actDim: 0, hitlGlow: 0,
+      blurStrength: 0, agxMix: 0.72, exposure: 1, actDim: 0,
       pointerX: 0, pointerY: 0, parallaxStrength: 0.018, opacity: 1,
     };
     const tgt = { ...cur };
@@ -511,7 +505,7 @@ void main(){
         ['uFitContain', cfg.fitContain ? 1 : 0], ['uHasDepth', hasDepth ? 1 : 0],
         ['uParallaxStrength', reducedMotion ? 0 : cur.parallaxStrength], ['uBlurStrength', cur.blurStrength],
         ['uSubjectRadius', cur.subjectRadius], ['uAgxMix', cur.agxMix], ['uExposure', cur.exposure],
-        ['uActDim', cur.actDim], ['uRippleProgress', rp], ['uHitlGlow', cur.hitlGlow],
+        ['uActDim', cur.actDim], ['uRippleProgress', rp],
         ['uOpacity', cur.opacity], ['uIsLight', cfg.isLight ? 1 : 0],
       ];
       for (let i = 0; i < u1.length; i++) gl.uniform1f(uFin[u1[i][0]], u1[i][1]);
@@ -624,7 +618,7 @@ void main(){
       if (p.blurStrength !== undefined) sn('blurStrength', p.blurStrength, 0, 1);
       else if (p.blurPx !== undefined) sn('blurStrength', Number(p.blurPx) / 24, 0, 1);
       sn('agxMix', p.agxMix, 0, 1); sn('exposure', p.exposure, 0.4, 1.35);
-      sn('actDim', p.actDim, 0, 0.85); sn('hitlGlow', p.hitlGlow, 0, 1);
+      sn('actDim', p.actDim, 0, 0.85);
       sn('parallaxStrength', p.parallaxStrength, 0, 0.04); sn('opacity', p.opacity, 0, 1);
       if (p.fit !== undefined && cfg.fitContain !== (p.fit === 'contain')) { cfg.fitContain = p.fit === 'contain'; changed = true; }
       if (p.isLight !== undefined && cfg.isLight !== Boolean(p.isLight)) { cfg.isLight = Boolean(p.isLight); changed = true; }

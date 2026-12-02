@@ -352,7 +352,7 @@ test('5. All 15 segmented rows across workspace(7), wallpaper-optics(3), ai(3), 
   assert.deepEqual(toggleCalls, ['light', 'auto', 'auto'], 'themeOverride segment and reset must route through __agPrismToggleTheme and preserve auto');
 });
 
-test('6. Wave C1 wallpaper tab: synced slot hides dual switcher, Steam scene badge localized, and optics sliders update in-place without refresh', async () => {
+test('6. Wave O single-slot wallpaper tab: removes dual slot switcher & sync toggle, Steam scene badge localized, and optics sliders update in-place without refresh', async () => {
   const { doc, sandbox } = loadDockScripts([
     'dock-i18n-cjk.js',
     'dock-i18n-latin.js',
@@ -367,18 +367,15 @@ test('6. Wave C1 wallpaper tab: synced slot hides dual switcher, Steam scene bad
       set src(_v) { setTimeout(() => this.onload?.(), 0); }
     },
   });
-  const i18nPacks = sandbox.__agPrismDockI18n.packs;
   const wpCalls = [];
   let refreshCount = 0;
   const wpState = {
     enabled: true,
-    syncLightDarkSlot: true,
     activeSlotKey: 'dark',
     studioBaseUrl: 'http://127.0.0.1:4567',
     studioToken: 'tok-test',
     config: {
       enabled: true,
-      syncLightDarkSlot: true,
       adaptiveTint: true,
       slots: {
         dark: { source: { kind: 'steam', steamId: '2860663011' }, blurPx: 0, exposure: 0.36 },
@@ -410,12 +407,14 @@ test('6. Wave C1 wallpaper tab: synced slot hides dual switcher, Steam scene bad
     };
   };
 
-  // Gallery subtab checks
+  // Gallery subtab checks: single-slot removes dark/light switcher, sync toggle & editing badge
   const galHost = doc.createElement('div');
   sandbox.__agPrismDockModules.wallpaper.render(galHost, makeCtx('gallery'));
-  const slotSeg = galHost.querySelector('[data-testid="prism-wp-slot-dark"]')?.parentElement;
-  assert.ok(slotSeg && slotSeg.hidden === true, 'dual slot switcher must be hidden when syncLightDarkSlot=true');
-  assert.ok(galHost.querySelector('[data-testid="prism-wp-editing-label"]')?.textContent.includes('暗色壁纸'), 'editing label must display localized active slot');
+  assert.equal(galHost.querySelector('[data-testid="prism-wp-slot-dark"]'), null, 'dual slot switcher dark button must be removed');
+  assert.equal(galHost.querySelector('[data-testid="prism-wp-slot-light"]'), null, 'dual slot switcher light button must be removed');
+  assert.equal(galHost.querySelector('[data-testid="prism-wp-sync-slots"]'), null, 'syncLightDarkSlot toggle must be removed');
+  assert.equal(galHost.querySelector('[data-testid="prism-wp-editing-label"]'), null, 'dual slot editing label must be removed');
+  assert.equal(galHost.querySelector('[data-testid="prism-wp-current-strip"]')?.getAttribute('data-slot'), 'dark');
   assert.ok(galHost.querySelector('[data-testid="prism-wp-path-fold"]')?.tagName.toLowerCase() === 'details', 'manual path input must be tucked into a collapsed details element');
   const sceneCard = galHost.querySelector('[data-testid="prism-wp-steam-item-2860663011"]');
   assert.ok(sceneCard && sceneCard.textContent.includes('场景'), 'Steam scene card must render localized scene badge');
@@ -440,15 +439,12 @@ test('6. Wave C1 wallpaper tab: synced slot hides dual switcher, Steam scene bad
   assert.ok(wpCalls.some((c) => c.action === 'reset-media-preset'), 'clicking reset media preset must invoke reset-media-preset RPC');
   assert.ok(wpCalls.some((c) => c.action === 'dispatch-ui' && c.payload?.command === 'set-peek'), 'clicking peek button must invoke set-peek command');
 
-  // Theme switch auto-follows current light/dark slot when syncLightDarkSlot=false
-  wpState.syncLightDarkSlot = false;
-  wpState.config.syncLightDarkSlot = false;
-  wpState.activeSlotKey = 'dark';
+  // Host resolvedTheme='light' still stays on single dark workspace
   const lightCtx = makeCtx('gallery');
   lightCtx.state.resolvedTheme = 'light';
   const lightGal = doc.createElement('div');
   sandbox.__agPrismDockModules.wallpaper.render(lightGal, lightCtx);
-  assert.ok(lightGal.querySelector('[data-testid="prism-wp-editing-label"]')?.textContent.includes('浅色壁纸'), 'switching host theme to light must auto-select light slot');
+  assert.equal(lightGal.querySelector('[data-testid="prism-wp-current-strip"]')?.getAttribute('data-slot'), 'dark', 'single-slot wallpaper workspace must stay on dark');
 });
 
 test('7. Wave C2 mascot Star Tavern on-demand stage & zero raw roster code exposure, plus Wave C3 consumer i18n check', async () => {
@@ -514,7 +510,7 @@ test('7. Wave C2 mascot Star Tavern on-demand stage & zero raw roster code expos
   }
 });
 
-test('8. Wave D-Fix P2-2: mediaPresets supports object map & array, syncLightDarkSlot preserves activeSlotKey', async () => {
+test('8. Wave O single-slot optics: mediaPresets supports object map & array, always saves to slots.dark without clobbering light', async () => {
   const { doc, sandbox } = loadDockScripts([
     'dock-i18n-cjk.js',
     'dock-i18n-latin.js',
@@ -526,8 +522,7 @@ test('8. Wave D-Fix P2-2: mediaPresets supports object map & array, syncLightDar
   const store = sandbox.__agPrismDockStore.createDockStore({
     resolvedTheme: 'light',
     wallpaper: {
-      activeSlotKey: 'light',
-      syncLightDarkSlot: false,
+      activeSlotKey: 'dark',
       slots: { dark: { blurPx: 2, exposure: 0.36 }, light: { blurPx: 6, exposure: 0.44 } },
       mediaPresets: { 'local:hero': { exposure: 0.5, blurPx: 3 } },
     },
@@ -539,25 +534,7 @@ test('8. Wave D-Fix P2-2: mediaPresets supports object map & array, syncLightDar
   wp0.mediaPresets['local:hero'].blurPx = 99;
   assert.equal(store.getState().wallpaper.mediaPresets['local:hero'].blurPx, 3, 'object map presets must be cloned');
 
-  // Entering syncLightDarkSlot=true keeps activeSlotKey='light' while effectiveSlotKey='dark'
-  store.setWallpaperState({ syncLightDarkSlot: true });
-  assert.equal(store.getState().wallpaper.activeSlotKey, 'light');
-  assert.equal(store.getState().wallpaper.effectiveSlotKey, 'dark');
-  assert.deepEqual(JSON.parse(JSON.stringify(store.getState().wallpaper.mediaPresets)), { 'local:hero': { exposure: 0.5, blurPx: 3 } });
-
-  // Store setConfigKey writes dark slot only & omits activeSlotKey overwrite
-  const wpCalls = [];
-  await store.setConfigKey('wp.blurPx', 10, {
-    callWallpaper: (action, payload) => { wpCalls.push({ action, payload }); return { ok: true }; },
-  });
-  assert.equal(store.getState().wallpaper.activeSlotKey, 'light', 'setConfigKey must preserve activeSlotKey under sync mode');
-  assert.equal(store.getState().wallpaper.effectiveSlotKey, 'dark');
-  assert.equal(store.getState().wallpaper.slots.dark.blurPx, 10);
-  assert.equal(store.getState().wallpaper.slots.light.blurPx, 6);
-  assert.equal(wpCalls[0]?.payload?.slot, 'dark');
-  assert.equal('activeSlotKey' in (wpCalls[0]?.payload || {}), false, 'synced save-config must not overwrite activeSlotKey');
-
-  // Optics subtab in syncLightDarkSlot=true must also keep activeSlotKey='light' and write dark slot only
+  // Optics subtab in single-slot mode always writes to slots.dark regardless of resolvedTheme='light'
   const optPatches = [];
   const host = doc.createElement('div');
   const bridges = sandbox.__agPrismDockBridges;
@@ -571,23 +548,20 @@ test('8. Wave D-Fix P2-2: mediaPresets supports object map & array, syncLightDar
   sandbox.__agPrismDockWallpaperOptics.renderOptics(
     host,
     ctx,
-    { cfg: { syncLightDarkSlot: true, activeSlotKey: 'light', slots: store.getState().wallpaper.slots }, slotKey: 'light' },
+    { cfg: { activeSlotKey: 'light', slots: store.getState().wallpaper.slots }, slotKey: 'light' },
     (p) => { optPatches.push({ action: 'save', payload: p }); return Promise.resolve({ ok: true }); }
   );
-  assert.equal(store.getState().wallpaper.activeSlotKey, 'light', 'renderOptics must not clobber activeSlotKey');
+  assert.equal(store.getState().wallpaper.effectiveSlotKey, 'dark', 'single-slot optics must lock effectiveSlotKey to dark');
   const blurSlider = host.querySelector('[data-testid="prism-wp-slider-blurPx"]');
   blurSlider.value = '14';
   blurSlider.dispatchEvent({ type: 'change', target: blurSlider });
-  assert.equal(store.getState().wallpaper.activeSlotKey, 'light', 'optics slider commit must preserve activeSlotKey');
   assert.equal(store.getState().wallpaper.slots.dark.blurPx, 14);
   assert.equal(store.getState().wallpaper.slots.light.blurPx, 6);
   const saveEntry = optPatches.find((x) => x.action === 'save');
   assert.equal(saveEntry?.payload?.slot, 'dark');
   assert.equal('activeSlotKey' in (saveEntry?.payload || {}), false);
 
-  // Leaving sync mode restores effectiveSlotKey back to remembered 'light' & array mediaPresets stays supported
-  store.setWallpaperState({ syncLightDarkSlot: false, mediaPresets: [{ id: 'arr-1' }] });
-  assert.equal(store.getState().wallpaper.effectiveSlotKey, 'light');
+  store.setWallpaperState({ mediaPresets: [{ id: 'arr-1' }] });
   assert.deepEqual(JSON.parse(JSON.stringify(store.getState().wallpaper.mediaPresets)), [{ id: 'arr-1' }]);
 });
 
@@ -747,9 +721,10 @@ test('11. Wave D-Fix P2-6: IME composing / keyCode 229 Enter guard on wallpaper 
   }
 });
 
-test('12. Wallpaper tab immediate slot sync on theme switch + sticky header shield + 16px dock trigger icon', () => {
+test('12. Wave O Dock dark stage lock without themeOverride mutation + wallpaper tab single-slot + sticky header shield + 18px dock trigger icon', () => {
   const listeners = new Map();
-  let curTheme = 'dark';
+  let curTheme = 'light';
+  const wpCalls = [];
   const { doc, sandbox } = loadDockScripts([
     'dock-i18n-cjk.js',
     'dock-i18n-latin.js',
@@ -770,38 +745,39 @@ test('12. Wallpaper tab immediate slot sync on theme switch + sticky header shie
     removeEventListener(type, fn) {
       listeners.get(type)?.delete(fn);
     },
-    __agPrismToggleTheme(mode) {
-      const next = mode === 'toggle' ? (curTheme === 'dark' ? 'light' : 'dark') : (mode === 'auto' ? 'dark' : mode);
-      curTheme = next;
-      doc.documentElement.setAttribute('data-ag-cs-theme', next);
-      doc.documentElement.setAttribute('data-ag-cs-theme-override', mode === 'toggle' ? next : mode);
-      return { ok: true, mode: mode === 'toggle' ? next : mode, resolvedTheme: next, themeOverride: mode === 'toggle' ? next : mode, effectiveTheme: next };
+    __agPrismWallpaperCall(raw) {
+      wpCalls.push(JSON.parse(raw));
+      return Promise.resolve({ ok: true });
     },
   });
   doc.documentElement.setAttribute('data-ag-cs-theme', 'dark');
-  doc.documentElement.setAttribute('data-ag-cs-theme-override', 'dark');
+  doc.documentElement.setAttribute('data-ag-cs-theme-override', 'light');
+  doc.documentElement.setAttribute('data-ag-prism-wallpaper', 'on');
 
   const dock = sandbox.__agPrismDock;
+  dock.sync({ themeOverride: 'light' });
   dock.open({ tab: 'wallpaper' });
   const hostEl = doc.querySelector('[data-testid="ag-prism-dock-host"]');
-  assert.equal(hostEl.querySelector('[data-testid="prism-wp-current-strip"]')?.getAttribute('data-slot'), 'dark', 'initial wallpaper slot should be dark');
+  assert.equal(hostEl.getAttribute('data-theme'), 'dark', 'wallpaper active must force Dock presentation theme to dark');
+  assert.equal(dock.getState().config.themeOverride, 'light', 'wallpaper active must preserve themeOverride="light"');
+  assert.equal(hostEl.querySelector('[data-testid="prism-wp-current-strip"]')?.getAttribute('data-slot'), 'dark', 'single-slot wallpaper must use dark slot');
 
-  // 1) Staying on wallpaper tab and toggling theme via Dock header button (setThemeMode) must redraw and switch to light slot immediately
+  // Clicking Dock header theme button while wallpaper active pauses wallpaper and switches to light
   const themeBtn = hostEl.querySelector('[data-dock-action="theme"]');
   assert.ok(themeBtn, 'dock header theme button must exist');
   themeBtn.click();
-  assert.equal(hostEl.querySelector('[data-testid="prism-wp-current-strip"]')?.getAttribute('data-slot'), 'light', 'setThemeMode(toggle->light) must flip wallpaper slot to light immediately');
-  assert.ok(hostEl.querySelector('[data-testid="prism-wp-editing-label"]')?.textContent.includes('浅色壁纸'), 'editing label must reflect light slot');
+  assert.ok(wpCalls.some((c) => c.action === 'save-config' && c.payload?.enabled === false), 'clicking Dock theme button while wallpaper is on must save-config enabled:false');
+  assert.equal(doc.documentElement.getAttribute('data-ag-prism-wallpaper'), null);
+  assert.equal(hostEl.getAttribute('data-theme'), 'light', 'after pausing wallpaper Dock must revert to light theme');
+  assert.equal(hostEl.querySelector('[data-testid="prism-wp-current-strip"]')?.getAttribute('data-slot'), 'dark', 'single-slot wallpaper must remain on dark slot');
 
-  // 2) Dispatching ag-prism-theme-switch (onThemeSwitch) back to dark must redraw and flip back to dark slot immediately
-  curTheme = 'dark';
-  doc.documentElement.setAttribute('data-ag-cs-theme', 'dark');
-  doc.documentElement.setAttribute('data-ag-cs-theme-override', 'dark');
+  // Re-enabling wallpaper restores dark stage without touching themeOverride
+  doc.documentElement.setAttribute('data-ag-prism-wallpaper', 'on');
   for (const fn of listeners.get('ag-prism-theme-switch') || []) {
-    fn({ detail: { mode: 'dark', resolvedTheme: 'dark' } });
+    fn({ detail: { mode: 'light', resolvedTheme: 'dark' } });
   }
-  assert.equal(hostEl.querySelector('[data-testid="prism-wp-current-strip"]')?.getAttribute('data-slot'), 'dark', 'ag-prism-theme-switch must flip wallpaper slot back to dark immediately');
-  assert.ok(hostEl.querySelector('[data-testid="prism-wp-editing-label"]')?.textContent.includes('暗色壁纸'), 'editing label must reflect dark slot');
+  assert.equal(hostEl.getAttribute('data-theme'), 'dark', 're-enabling wallpaper must restore dark Dock presentation');
+  assert.equal(dock.getState().config.themeOverride, 'light');
   dock.destroy();
 
   // 3) CSS sticky shield & Wave F 18px optically aligned dock trigger icon contract

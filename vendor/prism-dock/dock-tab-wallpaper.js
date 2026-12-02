@@ -8,7 +8,7 @@ const GOLDEN_WORLDS='obsidian-caustics|Caustics|#0f1628,#23498f 55%,#5b8ff9;dayl
 const LRE=/^(http:\/\/127\.0\.0\.1:\d{1,5})(?:\/|$)/i,VRE=/\.(?:mp4|webm|mov|mkv|m4v)(?:[?#]|$)/i;
 const A=Array.isArray,S=String,O=(v)=>!!(v&&typeof v==='object'&&!A(v)),Fn=(v)=>typeof v==='function',St=(v)=>typeof v==='string';
 const gw=(k)=>G[k]||(typeof window!=='undefined'?window[k]:null)||null;
-const ui={subtab:'gallery',activeSlotKey:'',lastHostTheme:'',localFilter:'all',steamCandidates:[],steamItems:[],studioToken:'',footerEl:null,dlcOk:false,dlcChk:false,ep:-1,renderGen:0};
+const ui={subtab:'gallery',localFilter:'all',steamCandidates:[],steamItems:[],studioToken:'',footerEl:null,dlcOk:false,dlcChk:false,ep:-1,renderGen:0};
 const lm=(k,rel,m)=>{const x=gw(k);if(x&&Fn(x[m]))return x;try{const r=typeof require==='function'&&require(rel);if(r&&Fn(r[m]))return r;}catch{}return null;};
 const gal=()=>lm('__agPrismDockWpGallery','./dock-wp-gallery.js','renderGallery');
 const opt=()=>lm('__agPrismDockWallpaperOptics','./dock-tab-wallpaper-optics.js','renderOptics');
@@ -22,13 +22,9 @@ const bn=(p)=>S(p||'').trim().split(/[/\\]/).pop()||'';
 const nP=(p)=>S(p||'').trim().replace(/\\/g,'/').toLowerCase();
 const pS=(...a)=>a.find((v)=>St(v)&&v.trim())?.trim()||'';
 const gWp=(c)=>{const wp=O(c?.state?.wallpaper)?c.state.wallpaper:O(c?.state?.wallpaperState)?c.state.wallpaperState:{};return{wp,cfg:O(wp.config)?wp.config:wp};};
-const gSc=(cfg,k)=>{const sl=cfg?.slots,r=sl?.[cfg.syncLightDarkSlot&&sl.dark?'dark':k]||sl?.[k]||cfg.activeSlot;return O(r)?r:{};};
-const rSlot=(c,wp,cfg)=>{
-  const cur=(c?.state?.resolvedTheme||c?.state?.theme||wp.effectiveSlotKey||wp.activeSlotKey||cfg.activeSlotKey)==='light'?'light':'dark';
-  if(ui.lastHostTheme&&ui.lastHostTheme!==cur){ui.activeSlotKey='';gal()?.onSlotOrContextChange?.('theme-switch');}
-  ui.lastHostTheme=cur;return cfg.syncLightDarkSlot?'dark':(/^(?:dark|light)$/.test(ui.activeSlotKey)?ui.activeSlotKey:cur);
-};
-const rBase=(w,g)=>{const h=pS(w.studioBaseUrl,g.studioBaseUrl,w.mediaUrl,g.mediaUrl,g.slotMediaUrls?.dark,g.slotMediaUrls?.light),p=+w.studioPort||+g.studioPort||+w.diagnostics?.serverPort||0;return LRE.test(h)?LRE.exec(h)[1]:(p>0&&p<=65535&&Number.isInteger(p)?'http://127.0.0.1:'+p:'');};
+const gSc=(cfg)=>{const sl=cfg?.slots,r=sl?.dark||cfg?.activeSlot||sl?.light;return O(r)?r:{};};
+const rSlot=()=>'dark';
+const rBase=(w,g)=>{const h=pS(w.studioBaseUrl,g.studioBaseUrl,w.mediaUrl,g.mediaUrl,g.slotMediaUrls?.dark),p=+w.studioPort||+g.studioPort||+w.diagnostics?.serverPort||0;return LRE.test(h)?LRE.exec(h)[1]:(p>0&&p<=65535&&Number.isInteger(p)?'http://127.0.0.1:'+p:'');};
 const rTok=(c,w,g)=>pS(w.studioToken,g.studioToken,c?.state?.studioToken,ui.studioToken,G.__SIDECAR_UI_TOKEN__);
 const thU=(c,w,g,rt)=>{const b=rBase(w,g);if(!b)return'';const r=rt[0]==='/'?rt:'/'+rt,t=rTok(c,w,g);return!t||/[?&]token=/.test(r)?b+r:b+r+(r.includes('?')?'&':'?')+'token='+encodeURIComponent(t);};
 const mU=(w,g,id)=>{const b=pS(w.masterAssets?.[id]?.beauty,g.masterAssets?.[id]?.beauty);return LRE.test(b)?b:(id==='daylight-blinds'?thU(null,w,g,'/masters/daylight-blinds.avif'):'');};
@@ -71,29 +67,26 @@ function render(box,c){
     else{ui.hydrating=true;const d=()=>{ui.hydrating=false;ui.hydrated=true;gal()?.onHydrated?.(c,bridge);};void callWp(c,'get-state',{},{silentError:true}).then(d,d);}
   }
   if(/^(?:gallery|optics)$/.test(c.state?.activeSubtab||''))ui.subtab=c.state.activeSubtab;
-  const sk=rSlot(c,wp,cfg),sc=gSc(cfg,sk),syn=!!cfg.syncLightDarkSlot,eff=syn?'dark':sk;
-  syncSt(c,{activeSlotKey:sk,syncLightDarkSlot:syn,config:cfg,slots:cfg.slots});
+  const eff='dark',sc=gSc(cfg);
+  syncSt(c,{activeSlotKey:eff,effectiveSlotKey:eff,config:cfg,slots:cfg.slots});
   const items=A(wp.steam?.items)&&wp.steam.items.length?wp.steam.items:ui.steamItems,s=O(sc.source)?sc.source:{},w=GOLDEN_WORLDS.find((x)=>x.id===s.builtinId)||GOLDEN_WORLDS[0];
   let tu=mU(wp,cfg,w.id),nm=s.kind==='builtin'||!cfg.mediaPath?tx(c,w.tKey,w.fb):bn(cfg.mediaPath)||tx(c,w.tKey,w.fb);
   if(s.kind==='steam'&&s.steamId){tu=thU(c,wp,cfg,'/api/wallpaper/media/steam-thumb/'+encodeURIComponent(S(s.steamId)));nm=items.find((x)=>S(x.id)===S(s.steamId))?.title||'Steam #'+s.steamId;}
   else if(s.kind==='local'&&s.path){nm=bn(s.path);const u=pS(cfg.slotMediaUrls?.[eff],wp.slotMediaUrls?.[eff],wp.mediaUrl,cfg.mediaUrl);tu=!VRE.test(s.path+u)&&cfg.mediaType!=='video'&&LRE.test(u)?u:'';}
   const tm=dv(c,'wp-thumb-mini',null,{style:{backgroundImage:w.grad},'aria-hidden':'true'});
   if(tu&&LRE.test(tu)){const im=mk(c,'img',{class:'wp-card-canvas',alt:'',decoding:'async',loading:'lazy',src:tu,style:{objectFit:'cover'}});im.addEventListener('error',()=>im.parentNode?.removeChild?.(im));tm.appendChild(im);}
-  const seg=mkSeg(c,'slot',sk,[['dark',tx(c,'wpSlotDark')],['light',tx(c,'wpSlotLight')]],(v)=>{ui.activeSlotKey=v;gal()?.onSlotOrContextChange?.('slot-switch');if(O(c.state?.wallpaper))c.state.wallpaper.activeSlotKey=v;syncSt(c,{activeSlotKey:v});c.refresh?.();},true,'wp-slot-seg');
-  if(syn){seg.hidden=true;seg.setAttribute?.('hidden','');}
-  const tog=(k,tk,chk,id,rc)=>kit.toggleRow(c,{key:'wp.'+k,title:tx(c,tk),checked:chk,defaultValue:false,slotKey:eff,testId:'prism-wp-'+id,...(rc?{rowClass:rc}:null),onChange:(v)=>{if(k==='syncLightDarkSlot')gal()?.onSlotOrContextChange?.('sync-toggle');void callWp(c,'save-config',{[k]:v});},onReset:(d)=>{if(k==='syncLightDarkSlot')gal()?.onSlotOrContextChange?.('sync-toggle');void callWp(c,'save-config',{[k]:!!d});}});
+  const tog=(k,tk,chk,id,rc)=>kit.toggleRow(c,{key:'wp.'+k,title:tx(c,tk),checked:chk,defaultValue:false,slotKey:eff,testId:'prism-wp-'+id,...(rc?{rowClass:rc}:null),onChange:(v)=>{void callWp(c,'save-config',{[k]:v});},onReset:(d)=>{void callWp(c,'save-config',{[k]:!!d});}});
   const stickySec=kit.section(c,{
     id:'wp-sticky',className:'dock-group is-subdominant wp-sticky-card',attrs:td('sticky'),
     children:[
       tog('enabled','wpMasterEnable',!!cfg.enabled,'master-enabled'),
-      dv(c,'wp-current-strip',[tm,dv(c,'wp-strip-meta',[dv(c,'wp-strip-top',[dv(c,'wp-strip-titles wp-strip-info',[mk(c,'span',{class:'wp-strip-name',text:nm,title:nm}),mk(c,'span',{class:'wp-strip-editing',text:tx(c,eff==='light'?'wpEditingLight':'wpEditingDark'),...td('editing-label')})]),seg])])],{...td('current-strip'),'data-slot':eff}),
-      tog('syncLightDarkSlot','wpSlotSync',syn,'sync-slots','ctrl-row wp-sync-row'),
+      dv(c,'wp-current-strip',[tm,dv(c,'wp-strip-meta',[dv(c,'wp-strip-top',[dv(c,'wp-strip-titles wp-strip-info',[mk(c,'span',{class:'wp-strip-name',text:nm,title:nm})])])])],{...td('current-strip'),'data-slot':eff}),
       dv(c,'dock-subtabs',[mkSeg(c,'subtab',ui.subtab,[['gallery',tx(c,'wpSubGallery')],['optics',tx(c,'wpSubOptics')]],(v)=>{if(ui.subtab!==v){if(v==='optics')gal()?.disposeActive?.('subtab-optics');ui.subtab=v;c.refresh?.();}})],'subtabs'),
     ],
   });
   if (stickySec?.style) { stickySec.style.position = 'sticky'; stickySec.style.top = '0'; stickySec.style.zIndex = '6'; }
   box.appendChild(stickySec);
-  if(ui.subtab==='optics')opt()?.renderOptics(box,c,{cfg,slotKey:sk,slotCfg:sc},(p,o)=>callWp(c,'save-config',p,o));
+  if(ui.subtab==='optics')opt()?.renderOptics(box,c,{cfg,slotKey:eff,slotCfg:sc},(p,o)=>callWp(c,'save-config',p,o));
   else{const slot=dv(c,'wp-gallery-host',null,'gallery-host');box.appendChild(slot);mountGal(slot,c,gen);}
   const dis=()=>gal()?.openDisableModal?gal().openDisableModal(c,bridge):c.callDock?.('wp-gallery-open',{}).then(()=>gal()?.openDisableModal?.(c,bridge));
   ui.footerEl=mk(c,'footer',{class:'dock-footer-note','data-prism-control':'wp.disableModule',...td('quiet-footer')},[mk(c,'span',{class:'dock-footer-text',text:tx(c,'wpDisableDesc')}),dv(c,'dock-footer-actions',[bt(c,'btn-danger-quiet',tx(c,'wpDisableBtn'),dis,'disable-btn')])]);
@@ -103,7 +96,7 @@ function render(box,c){
 function getSearchItems(c){
   const gG=tx(c,'wpSubGallery'),gO=tx(c,'wpSubOptics'),rawO=opt()?.getOpticsSearchItems?.(c);
   const m=(r)=>{const[k,tk,kw]=r.split('|'),t=tx(c,tk);return{id:'wallpaper:'+k,key:k,tab:'wallpaper',subtab:'gallery',section:gG,title:t,label:t,keywords:kw.split(' ')};};
-  return[...'wp.enabled|wpMasterEnable|wallpaper;wp.syncLightDarkSlot|wpSlotSync|slot;wp.gallery|wpCuratedWorlds|world light zone 轻量;wp.local|wpLocalImport|local video;wp.steam|wpSteamTitle|steam scene engine dlc addon 引擎 拓展 扩展;wp.recent|wpRecentTitle|recent;wp.disableModule|wpDisableBtn|disable uninstall 卸载'.split(';').map(m),...(A(rawO)?rawO.map((o)=>({...o,key:o.key||o.controlKey,tab:'wallpaper',subtab:'optics',section:o.section||gO,title:o.title||o.label})):[])];
+  return[...'wp.enabled|wpMasterEnable|wallpaper;wp.gallery|wpCuratedWorlds|world;wp.local|wpLocalImport|local video;wp.steam|wpSteamTitle|steam scene dlc;wp.recent|wpRecentTitle|recent;wp.disableModule|wpDisableBtn|disable uninstall'.split(';').map(m),...(A(rawO)?rawO.map((o)=>({...o,key:o.key||o.controlKey,tab:'wallpaper',subtab:'optics',section:o.section||gO,title:o.title||o.label})):[])];
 }
 G.__agPrismDockModules=G.__agPrismDockModules||{};
 const mod=G.__agPrismDockModules.wallpaper={render,getSearchItems};

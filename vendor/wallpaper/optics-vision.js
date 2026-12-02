@@ -34,13 +34,13 @@
   }
   function solveSpatialZoneAlphas(rawZones, isLight) {
     const light = Boolean(isLight), rz = rawZones && typeof rawZones === 'object' ? rawZones : {};
-    const caps = { top: 0.44, left: 0.38, center: 0.42, bottom: 0.44 }, out = {};
+    const caps = light ? { top: 0.44, left: 0.38, center: 0.42, bottom: 0.44 } : { top: 0.58, left: 0.52, center: 0.42, bottom: 0.44 }, out = {};
     for (const key of ['top', 'left', 'center', 'bottom']) {
       const z = rz[key] && typeof rz[key] === 'object' ? rz[key] : { luma: light ? 0.82 : 0.16, clutter: 0.08 };
       const luma = clamp(z.luma, 0, 1, light ? 0.82 : 0.16), clutter = clamp(z.clutter, 0, 1, 0.08), cap = caps[key];
-      const contrastRisk = light ? clamp((0.72 - luma) / 0.62, 0, 1, 0) : clamp((luma - 0.26) / 0.62, 0, 1, 0);
+      const contrastRisk = light ? clamp((0.72 - luma) / 0.62, 0, 1, 0) : clamp((luma - 0.24) / 0.60, 0, 1, 0);
       const busy = clamp((clutter - 0.20) / 0.65, 0, 1, 0);
-      const need = Math.max(contrastRisk * 0.92, busy * (light ? 0.48 : 0.52), contrastRisk * 0.68 + busy * 0.34);
+      const need = Math.max(contrastRisk * 0.94, busy * (light ? 0.48 : 0.52), contrastRisk * 0.70 + busy * 0.34);
       out[key] = { luma: r4(luma), clutter: r4(clutter), alpha: r3(need <= 0.02 ? 0 : clamp(need * cap, 0, cap, 0)) };
     }
     return out;
@@ -146,32 +146,46 @@
     const vibrantSeed = bestB >= 0 && !isMonochrome ? [Math.round(hR[bestB] / hW[bestB]), Math.round(hG[bestB] / hW[bestB]), Math.round(hB[bestB] / hW[bestB])] : (isMonochrome ? [154, 161, 173] : mutedSeed.slice());
     return { effectiveChroma, meanChroma, p95Chroma, hueConcentration, top2HueCoverage: dist.top2HueCoverage, activeHueCount: dist.activeHueCount, persona, isMonochrome, vibrantSeed, mutedSeed };
   }
-  function safeAnalogousDir(H0) {
-    const h = normH(H0);
-    if (h >= 120 && h <= 195) return 1;
-    if (h >= 35 && h < 120) return -1;
-    if (h >= 330 || h < 20) return -1;
-    return 1;
-  }
-  function buildMudSafeAnalogous(H0, deltas) {
-    const base = fixDislikedOklch(0.60, 0.10, H0, { strict: true }).H, dir = safeAnalogousDir(base);
-    return deltas.map((d) => {
-      let h = normH(base + dir * d);
-      if (h >= 92 && h <= 126) h = dir > 0 ? normH(Math.max(132, base + Math.abs(d) * 0.6)) : normH(Math.min(86, base - Math.abs(d) * 0.6));
-      return h;
-    });
+  // 12-sector continuous-interpolated cinema-prism harmony ribbon (unwrapped [129..449], mud-canyon split at 109 deg)
+  const CURATED_HARMONIES = [
+    [129, 164, 198, 74], [142, 170, 202, 74], [168, 198, 238, 66], [195, 228, 276, 56],
+    [225, 196, 278, 64], [255, 212, 294, 50], [285, 226, 326, 60], [315, 224, 278, 34],
+    [345, 222, 294, 24], [375, 232, 338, 42], [405, 246, 8, 76], [432, 224, 332, 40], [449, 218, 342, 54],
+  ];
+  const isRedPinkHue = (h) => { const n = normH(h); return n >= 328 || n <= 30; };
+  const isGreenHue = (h) => { const n = normH(h); return n >= 115 && n <= 172; };
+  const isRedGreenClash = (a, b) => (isRedPinkHue(a) && isGreenHue(b)) || (isGreenHue(a) && isRedPinkHue(b));
+  function sampleCuratedHarmony(rawH) {
+    const h = fixDislikedOklch(0.60, 0.12, rawH, { strict: true }).H, hu = h < 109 ? h + 360 : h;
+    let idx = 0;
+    while (idx < CURATED_HARMONIES.length - 2 && hu > CURATED_HARMONIES[idx + 1][0]) idx++;
+    const a = CURATED_HARMONIES[idx], b = CURATED_HARMONIES[idx + 1], t = clamp((hu - a[0]) / Math.max(1, b[0] - a[0]), 0, 1, 0);
+    const c1 = lerpHue(a[1], b[1], t), c2 = lerpHue(a[2], b[2], t), c3 = lerpHue(a[3], b[3], t);
+    const isWarm = h >= 305 || h < 109, raw = isWarm ? [c3, c2, c1] : [c1, c2, c3];
+    const dirs = isWarm ? [-1, -1, 1] : [h >= 210 && h < 240 ? -1 : 1, h >= 295 && h < 330 ? -1 : 1, -1];
+    const out = [h];
+    for (let k = 0; k < 3; k++) {
+      let x = raw[k];
+      for (let s = 0; s < 10; s++) {
+        if (!(x >= 90 && x <= 128) && out.every((p) => hueGap(x, p) >= 24)) break;
+        x = normH(x + dirs[k] * 10);
+        if (x >= 90 && x <= 128) x = dirs[k] > 0 ? 136 : 82;
+      }
+      out.push(x);
+    }
+    return out;
   }
   function orderHuesCyclically(anchorH, rest) {
     if (rest.length <= 1) return [anchorH, ...rest];
     const cw = rest.slice().sort((a, b) => normH(a - anchorH) - normH(b - anchorH));
     const ccw = rest.slice().sort((a, b) => normH(anchorH - a) - normH(anchorH - b));
-    const cost = (seq) => { let p = anchorH, s = 0; for (let i = 0; i < seq.length; i++) { s += hueGap(p, seq[i]); p = seq[i]; } return s; };
+    const cost = (seq) => { let p = anchorH, s = 0; for (let i = 0; i < seq.length; i++) { s += hueGap(p, seq[i]) + (isRedGreenClash(p, seq[i]) ? 180 : 0); p = seq[i]; } return s; };
     return [anchorH, ...(cost(cw) <= cost(ccw) ? cw : ccw)];
   }
-  function solvePrismCh(H, tL, tC, light, ultraLowC) {
+  function solvePrismCh(H, tL, tC, ultraLowC) {
     let h = normH(H), tl = tL, tc = tC;
-    if (!ultraLowC) { const fx = fixDislikedOklch(tl, tc, h, { light, strict: true }); h = fx.H; tl = fx.L; tc = fx.C; }
-    const lLo = light ? 0.802 : 0.722, lHi = light ? 0.908 : 0.948;
+    if (!ultraLowC) { const fx = fixDislikedOklch(tl, tc, h, { strict: true }); h = fx.H; tl = fx.L; tc = fx.C; }
+    const lLo = ultraLowC ? 0.78 : 0.74, lHi = ultraLowC ? 0.93 : 0.90;
     let bL = clamp(tl, lLo, lHi, (lLo + lHi) * 0.5), bC = maxSrgbC(bL, h);
     if (bC < tc) {
       let oL = bL, oS = -1, oC = bC;
@@ -184,80 +198,90 @@
     return oklchToSrgb(bL, Math.min(tc, bC), h);
   }
   function derivePrismSpectrumTokens(swatches, activeRimRgb, isLight, isMono, archOrDna) {
-    const light = Boolean(isLight), pack = (c) => ({ rgb: c.slice(), hex: rgbToHex(c), tuple: rgbTuple(c) });
+    const pack = (c) => ({ rgb: c.slice(), hex: rgbToHex(c), tuple: rgbTuple(c) });
     const raw = (activeRimRgb ? [activeRimRgb] : []).concat(Array.isArray(swatches) ? swatches.map((s) => (s && s.rgb) || s) : []), oks = [];
     for (let i = 0; i < raw.length; i++) { const rgb = raw[i] ? parseRgb(raw[i], null) : null; if (rgb) oks.push(srgbToOklch(rgb)); }
     const bOk = oks[0] || srgbToOklch([91, 137, 214]), swStats = computeSwatchCircularStats(oks);
     const dnaObj = archOrDna && typeof archOrDna === 'object' ? archOrDna : null;
     const merged = dnaObj ? { ...swStats, ...dnaObj, ...(dnaObj.chromaProfile || {}) } : swStats;
-    const persona = classifyWallpaperPersona(merged, light, isMono === true ? true : undefined);
+    const persona = classifyWallpaperPersona(merged, false, isMono === true ? true : undefined);
     const isAch = persona === 'achromatic-silver';
     const anc = bOk.C >= 0.025 ? bOk : (oks.find((o) => o.C >= 0.025) || bOk);
-    const rawH0 = anc.C >= 0.015 ? anc.H : 240;
-    const H0 = isAch ? rawH0 : fixDislikedOklch(0.60, anc.C, rawH0, { light, strict: true }).H;
     if (isAch) {
-      const silverH = anc.C >= 0.008 && anc.H >= 25 && anc.H <= 85 ? 60 : (light ? 234 : 240);
-      const hues = [silverH, normH(silverH + 8), normH(silverH - 6), silverH];
-      const bL = light ? [0.88, 0.84, 0.90, 0.86] : [0.94, 0.85, 0.75, 0.89];
-      const bC = light ? [0.013, 0.015, 0.009, 0.011] : [0.010, 0.013, 0.011, 0.008];
-      const out = hues.map((h, i) => solvePrismCh(h, bL[i], bC[i], light, true));
+      // Moonlight Opal Prism: crisp ice-moon white -> misty star blue -> pale lilac -> restrained champagne silver
+      const warm = anc.C >= 0.008 && anc.H >= 25 && anc.H <= 85;
+      const hues = warm ? [68, 60, 326, 226] : [228, 224, 288, 66];
+      const bL = warm ? [0.91, 0.84, 0.82, 0.85] : [0.91, 0.83, 0.81, 0.88];
+      const bC = warm ? [0.025, 0.052, 0.050, 0.046] : [0.025, 0.056, 0.054, 0.036];
+      const out = hues.map((h, i) => solvePrismCh(h, bL[i], bC[i], true));
       return { sp0: pack(out[0]), sp1: pack(out[1]), sp2: pack(out[2]), sp3: pack(out[3]), isMonochrome: true, persona };
     }
-    const distinctH = [H0];
-    const maxReal = dnaObj?.chromaProfile?.realSwatchCount;
+    const rawH0 = anc.C >= 0.015 ? anc.H : 240;
+    const H0 = fixDislikedOklch(0.60, anc.C, rawH0, { strict: true }).H;
+    const distinctH = [H0], maxReal = dnaObj?.chromaProfile?.realSwatchCount;
     const swLimit = Number.isFinite(maxReal) && maxReal > 0 ? Math.min(oks.length, maxReal + 1) : oks.length;
     for (let i = 1; i < swLimit && distinctH.length < 4; i++) {
-      if (oks[i].C < 0.035) continue;
-      const ch = fixDislikedOklch(0.60, oks[i].C, oks[i].H, { light, strict: true }).H;
-      if (distinctH.every((eh) => hueGap(eh, ch) >= 22)) distinctH.push(ch);
+      if (oks[i].C < 0.040) continue;
+      const ch = fixDislikedOklch(0.60, oks[i].C, oks[i].H, { strict: true }).H;
+      if (distinctH.every((eh) => hueGap(eh, ch) >= 32)) distinctH.push(ch);
     }
-    if (light) {
-      let hues;
-      if (persona === 'muted-pastel') hues = buildMudSafeAnalogous(H0, [0, 14, -14, 24]);
-      else if (persona === 'monochrome-jewel') hues = buildMudSafeAnalogous(H0, [0, 18, -18, 30]);
-      else if (persona === 'duotone-contrast' && distinctH.length >= 2) {
-        const g = hueGap(H0, distinctH[1]), rawHb = g <= 54 ? distinctH[1] : lerpHue(H0, distinctH[1], 54 / Math.max(1, g));
-        const crossesMud = (rawHb >= 90 && rawHb <= 128) || (H0 < 109 && rawHb > 109 && rawHb < 180) || (H0 >= 109 && rawHb < 109 && rawHb > 40);
-        const hbSafe = crossesMud ? normH(H0 + (H0 >= 109 ? 38 : -38)) : rawHb;
-        hues = [H0, lerpHue(H0, hbSafe, 0.35), lerpHue(H0, hbSafe, 0.68), hbSafe];
-      } else {
-        let td = safeAnalogousDir(H0);
-        if (distinctH.length >= 2) { let d = normH(distinctH[1] - H0); if (d > 180) d -= 360; if (Math.abs(d) >= 12) td = d >= 0 ? 1 : -1; }
-        hues = [0, 18 * td, -16 * td, 34 * td].map((off) => { let h = normH(H0 + off); return h >= 92 && h <= 126 ? (H0 >= 109 ? 136 : 84) : h; });
-      }
-      const bL = [0.84, 0.87, 0.82, 0.89];
-      const baseC = persona === 'muted-pastel' ? clamp(Math.max(anc.C, merged.meanChroma || 0.05) * 1.08, 0.050, 0.072, 0.060) : clamp(Math.max(anc.C, 0.07) * 0.62, 0.064, 0.086, 0.076);
-      const bC = [baseC, clamp(baseC * 0.90, 0.048, 0.088, 0.068), clamp(baseC * 0.96, 0.050, 0.090, 0.072), clamp(baseC * 0.80, 0.046, 0.080, 0.058)];
-      const out = hues.map((h, i) => solvePrismCh(h, bL[i], bC[i], true, false));
-      return { sp0: pack(out[0]), sp1: pack(out[1]), sp2: pack(out[2]), sp3: pack(out[3]), isMonochrome: false, persona };
-    }
+    const curated = sampleCuratedHarmony(H0);
     let hues, bL, bC;
     if (persona === 'muted-pastel') {
-      hues = buildMudSafeAnalogous(H0, [0, 14, -16, 24]);
-      if (distinctH.length >= 2 && hueGap(H0, distinctH[1]) <= 42) hues[1] = distinctH[1];
-      bL = [0.85, 0.78, 0.81, 0.88];
-      const cB = clamp(Math.max(anc.C, merged.meanChroma || 0.05) * 1.15, 0.056, 0.092, 0.072);
-      bC = [cB, cB * 0.95, cB * 0.90, cB * 0.82];
+      hues = curated;
+      bL = [0.87, 0.80, 0.82, 0.89];
+      const cB = clamp(Math.max(anc.C, merged.meanChroma || 0.05) * 1.25, 0.082, 0.118, 0.096);
+      bC = [cB, cB * 0.94, cB * 0.86, cB * 0.74];
     } else if (persona === 'monochrome-jewel') {
-      hues = buildMudSafeAnalogous(H0, [0, 18, -20, 32]);
-      bL = [0.83, 0.76, 0.80, 0.87];
-      const cB = clamp(Math.max(anc.C, 0.11) * 0.94, 0.105, 0.152, 0.132);
-      bC = [cB, cB * 0.96, cB * 0.92, cB * 0.84];
+      hues = curated;
+      bL = [0.85, 0.78, 0.81, 0.88];
+      const cB = clamp(Math.max(anc.C, 0.12) * 0.96, 0.118, 0.152, 0.138);
+      bC = [cB, cB * 0.95, cB * 0.88, cB * 0.76];
     } else if (persona === 'duotone-contrast') {
-      const hb = distinctH.length >= 2 ? distinctH[1] : normH(H0 + 150);
-      hues = [H0, lerpHue(H0, hb, 0.28), hb, lerpHue(hb, H0, 0.22)];
-      bL = [0.83, 0.78, 0.80, 0.86];
-      bC = [0.145, 0.138, 0.128, 0.124];
+      if (distinctH.length >= 2) {
+        const H1 = distinctH[1];
+        if (isRedGreenClash(H0, H1)) {
+          hues = isRedPinkHue(H0) ? [H0, 288, 222, H1] : [H0, 218, 288, H1];
+        } else {
+          let mid = lerpHue(H0, H1, 0.30);
+          if ((mid >= 90 && mid <= 128) || isRedGreenClash(H0, mid) || hueGap(H0, mid) < 22 || hueGap(H1, mid) < 22) {
+            mid = curated.find((ch) => hueGap(ch, H0) >= 26 && hueGap(ch, H1) >= 26) ?? curated[1];
+          }
+          const sp3 = [curated[3], curated[2], curated[1]].find((ch) => hueGap(ch, H0) >= 26 && hueGap(ch, H1) >= 26 && hueGap(ch, mid) >= 24) ?? curated[3];
+          hues = [H0, mid, H1, sp3];
+        }
+      } else hues = curated;
+      bL = [0.84, 0.78, 0.81, 0.88];
+      bC = [0.146, 0.136, 0.138, 0.114];
     } else {
-      const used = distinctH.slice(0, 4), dir = safeAnalogousDir(H0), fills = [28, -28, 52];
-      let fi = 0;
-      while (used.length < 4) used.push(normH(used[used.length - 1] + dir * fills[fi++ % fills.length]));
+      const used = distinctH.slice(0, 4);
+      for (let k = 1; k < curated.length && used.length < 4; k++) {
+        if (used.every((eh) => hueGap(eh, curated[k]) >= 28)) used.push(curated[k]);
+      }
+      for (let k = 1; k < curated.length && used.length < 4; k++) used.push(curated[k]);
       hues = orderHuesCyclically(used[0], used.slice(1));
-      bL = [0.83, 0.78, 0.80, 0.85];
-      bC = [0.148, 0.142, 0.140, 0.134];
+      bL = [0.85, 0.78, 0.81, 0.88];
+      bC = [0.148, 0.140, 0.132, 0.122];
     }
-    const out = hues.map((h, i) => solvePrismCh(h, bL[i], bC[i], false, false));
+    const out = hues.map((h, i) => solvePrismCh(h, bL[i], bC[i], false));
     return { sp0: pack(out[0]), sp1: pack(out[1]), sp2: pack(out[2]), sp3: pack(out[3]), isMonochrome: false, persona };
+  }
+  function computeBrightObsidianScrim(dna, mood, exp, isSmoked) {
+    const d = dna && typeof dna === 'object' ? dna : {}, m = normalizeDirectorMood(mood);
+    const meanL = clamp(d.meanLuma, 0, 1, 0.16), p85L = clamp(d.p85Luma, 0, 1, meanL);
+    const g = Array.isArray(d.gridLuma) ? d.gridLuma : null;
+    const rc = (r, c) => (g ? (Array.isArray(g[r]) ? clamp(g[r][c], 0, 1, meanL) : (g.length >= 12 ? clamp(g[r * 4 + c], 0, 1, meanL) : meanL)) : meanL);
+    let cSum = 0, cMax = 0;
+    for (let r = 0; r < 3; r++) for (let c = 1; c <= 2; c++) { const v = rc(r, c); cSum += v; if (v > cMax) cMax = v; }
+    const centerLuma = r4(g ? (cSum / 6) * 0.56 + Math.max(cMax, p85L) * 0.44 : meanL * 0.56 + p85L * 0.44);
+    const expT = clamp((Number(exp) - 0.05) / 0.90, 0, 1, 0.389), mBias = m === 'focus' ? 0.045 : m === 'immersive' ? -0.035 : m === 'editorial' ? -0.015 : 0;
+    const baseLow = clamp((isSmoked ? 0.12 : 0.085) + mBias - (expT - 0.389) * 0.04, 0.05, 0.16, 0.09);
+    const bt = clamp((meanL - 0.30) / 0.62, 0, 1, 0), sT = bt * bt * (3 - 2 * bt), hiCap = isSmoked ? 0.48 : 0.42;
+    const scrimDimAlpha = r3(clamp(baseLow + sT * (hiCap - baseLow) + (m === 'focus' ? 0.02 * sT : 0), 0.04, hiCap, 0.10));
+    const gE = clamp(Math.max((meanL - 0.48) / 0.44, (p85L - 0.72) / 0.28), 0, 1, 0);
+    const mSh = m === 'focus' ? -0.025 : m === 'immersive' ? 0.02 : 0;
+    const highlightRolloff = gE > 0 ? r3(clamp(0.80 - gE * 0.22 + mSh, 0.58, 0.86, 0.68)) : 0;
+    return { centerLuma, scrimDimAlpha, highlightRolloff, brightVeil: Boolean(!isSmoked && centerLuma > 0.52) };
   }
   const LAB_EPS = 216 / 24389, LAB_K = 24389 / 27, labF = (v) => (v > LAB_EPS ? Math.cbrt(v) : (LAB_K * (v > 0 ? v : 0) + 16) / 116);
   function extractLab(rgba, width, height, maxW, maxH) {
@@ -510,8 +534,8 @@
   const exported = {
     APCA_VERSION, PRISM_PERSONAS, DIRECTOR_MOOD_IDS, DIRECTOR_MOODS, computeApcaLc, solveApcaSafeReaderAlpha,
     srgbToOklch, oklchToSrgb, rgbToHex, fixDislikedOklch, computeSmartSubjectYield, solveSpatialZoneAlphas, analyzeSpatialLuminanceField,
-    estimateSpatialZonesFromDna, extractDualPaletteFromRgba, resolveDualPaletteTokens, derivePrismSpectrumTokens,
-    classifyWallpaperPersona, analyzeSmartComposition, detectCrossPolarityPressure, extractForegroundDepthMask,
+    estimateSpatialZonesFromDna, extractDualPaletteFromRgba, resolveDualPaletteTokens, sampleCuratedHarmony, derivePrismSpectrumTokens,
+    computeBrightObsidianScrim, classifyWallpaperPersona, analyzeSmartComposition, detectCrossPolarityPressure, extractForegroundDepthMask,
     normalizeDirectorMood, resolveDirectorMoodProfile,
   };
 

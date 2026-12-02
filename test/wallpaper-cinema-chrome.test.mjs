@@ -1,0 +1,345 @@
+// Wave O Track 3: Unified Dark Cinema CSS Slim-down, Sidebar 3 Black-Block Cure, Model Selector Chrome Fusion,
+// Subagent Single-Radius Composer, Zero :is(...::before/after) & Zero HITL Rim Trigger Regression Suite
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { assertCssHygiene, assertFileHygiene, createSettingsMiniDom } from './helpers/mini-dom.mjs';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(import.meta.dirname, '..');
+const WP_DIR = path.join(ROOT, 'vendor', 'wallpaper');
+
+const opticsCss = require(path.join(WP_DIR, 'optics-css.js'));
+const opticsStages = require(path.join(WP_DIR, 'optics-css-stages.js'));
+const opticsSurfaces = require(path.join(WP_DIR, 'optics-css-surfaces.js'));
+const opticsSecondary = require(path.join(WP_DIR, 'optics-css-secondary.js'));
+const livingStageMod = require(path.join(WP_DIR, 'living-stage.js'));
+const hostSelectors = require(path.join(ROOT, 'src', 'compat', 'host-selectors.cjs'));
+
+function findPseudoElementsInsideIs(cssText) {
+  const violations = [];
+  for (const rawLine of String(cssText || '').split('\n')) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('@')) continue;
+    const sel = line.split('{')[0];
+    let idx = 0;
+    while ((idx = sel.indexOf(':is(', idx)) >= 0) {
+      let depth = 1;
+      let j = idx + 4;
+      while (j < sel.length && depth > 0) {
+        if (sel[j] === '(') depth += 1;
+        else if (sel[j] === ')') depth -= 1;
+        j += 1;
+      }
+      const inner = sel.slice(idx + 4, j - 1);
+      if (/::(?:before|after)\b/.test(inner)) {
+        violations.push(sel);
+        break;
+      }
+      idx = j;
+    }
+  }
+  return violations;
+}
+
+test('1. Unified dark cinema CSS purge: 0 light rules, WALLPAPER_CSS < 105 KB, bright-veil & Moonlight Opal unlock', () => {
+  const { WALLPAPER_CSS, WALLPAPER_CSS_DARK, WALLPAPER_CSS_LIGHT, getWallpaperCssForMode, HTML_ATTRS } = opticsCss;
+  const { STAGE_CSS_RULES } = opticsStages;
+  const { SURFACE_CSS_RULES } = opticsSurfaces;
+  const { SECONDARY_CSS_RULES } = opticsSecondary;
+
+  const bytes = Buffer.byteLength(WALLPAPER_CSS, 'utf8');
+  assert.ok(bytes < 105 * 1024, `WALLPAPER_CSS (${bytes} B) must drop below 105 KiB (target < 105 KB vs 143,066 B baseline)`);
+  assert.ok(bytes < 115000, `WALLPAPER_CSS (${bytes} B) must stay strictly < 115,000 B`);
+  assert.equal(WALLPAPER_CSS_DARK, WALLPAPER_CSS, 'WALLPAPER_CSS_DARK must stay exported and equal unified WALLPAPER_CSS');
+  assert.equal(WALLPAPER_CSS_LIGHT, WALLPAPER_CSS, 'WALLPAPER_CSS_LIGHT must resolve to unified WALLPAPER_CSS for backward compat');
+  assert.equal(getWallpaperCssForMode('dark'), WALLPAPER_CSS);
+  assert.equal(getWallpaperCssForMode('light'), WALLPAPER_CSS);
+
+  // Zero light-polarity wallpaper rules anywhere in WALLPAPER_CSS or sub-modules
+  for (const [label, text] of [
+    ['WALLPAPER_CSS', WALLPAPER_CSS],
+    ['STAGE_CSS_RULES', STAGE_CSS_RULES.join('\n')],
+    ['SURFACE_CSS_RULES', SURFACE_CSS_RULES.join('\n')],
+    ['SECONDARY_CSS_RULES', SECONDARY_CSS_RULES.join('\n')],
+  ]) {
+    assert.equal(text.includes('data-ag-wp-live="light"'), false, `${label} must contain 0 data-ag-wp-live="light" rules`);
+    assert.equal(text.includes('data-ag-cs-theme="light"'), false, `${label} must contain 0 data-ag-cs-theme="light" rules`);
+  }
+
+  // Bright-wallpaper smoked reading veil (centerLuma > 0.52) with presence selector + eco/mica blur-off guards
+  assert.ok(HTML_ATTRS.includes('data-ag-wp-bright-veil'), 'HTML_ATTRS must register data-ag-wp-bright-veil for 0-residue teardown');
+  const brightRules = STAGE_CSS_RULES.filter((r) => r.includes('[data-ag-wp-bright-veil="1"]'));
+  assert.ok(brightRules.length >= 4, 'STAGE_CSS_RULES must define bright-veil surface, text-shadow, eco & mica rules');
+  assert.ok(
+    brightRules.some((r) => r.includes('html[data-ag-wp-live]') && r.includes('[data-ag-cs-conv-seat="1"]::before') && r.includes('backdrop-filter:blur(12px)')),
+    'Bright-veil reading layer must use presence html[data-ag-wp-live] gate and soft frosted smoked veil'
+  );
+  assert.ok(
+    brightRules.some((r) => r.includes('data-ag-cs-perf-mode="performance"') && r.includes('backdrop-filter:none !important;')),
+    'Bright-veil reading layer must disable backdrop-filter in performance/motion-off eco mode'
+  );
+  assert.ok(
+    brightRules.some((r) => r.includes('[data-ag-wp-mica="1"]') && r.includes('backdrop-filter:none !important;')),
+    'Bright-veil reading layer must disable backdrop-filter under Video Mica mode'
+  );
+
+  // Moonlight Opal unlock: achromatic-silver / WP_MONO must never hard-lock --ag-prism-* / --_sb / --_rb to monochrome gray
+  const monoPrismLock = SURFACE_CSS_RULES.find(
+    (r) => r.includes('achromatic-silver') && (/--ag-prism-cobalt:\s*#/.test(r) || /--_sb:/.test(r) || /--_rb:/.test(r))
+  );
+  assert.equal(monoPrismLock, undefined, 'achromatic-silver must NOT hard-lock --ag-prism-*/--_sb/--_rb to dead gray');
+});
+
+test('2. Zero CSS Selectors L4 :is(...::before/after) traps & sidebar hover action frosted micro-capsule', () => {
+  const { WALLPAPER_CSS } = opticsCss;
+  const violations = findPseudoElementsInsideIs(WALLPAPER_CSS);
+  assert.deepEqual(violations, [], `WALLPAPER_CSS must contain 0 :is(...::before/after) Blink-dropped rules, found: ${violations.join('\n')}`);
+
+  // Top-level .agy-row-actions::before & .agy-row-shortcut-badge::before purge rules (outside :is)
+  const purgeRule = WALLPAPER_CSS.split('\n').find(
+    (r) => r.includes('.agy-row-actions::before') && r.includes('.agy-row-shortcut-badge::before')
+  );
+  assert.ok(purgeRule, 'Must declare top-level .agy-row-actions::before and .agy-row-shortcut-badge::before purge rule');
+  assert.ok(
+    purgeRule.includes('content:none !important;') &&
+    purgeRule.includes('display:none !important;') &&
+    purgeRule.includes('-webkit-mask-image:none !important;') &&
+    purgeRule.includes('mask-image:none !important;'),
+    'Hover action ::before purge must clear content, display, and both mask-image properties'
+  );
+
+  // Frosted smoked micro-capsule for .agy-row-actions + hover button polish + eco fallback
+  const actionsRule = WALLPAPER_CSS.split('\n').find(
+    (r) => r.includes('.agy-row-actions{') && r.includes('backdrop-filter:blur(10px)')
+  );
+  assert.ok(actionsRule, '.agy-row-actions must render as a lightweight blur(10px) frosted smoked micro-capsule');
+  assert.ok(WALLPAPER_CSS.includes('.agy-row-actions button:hover{'), '.agy-row-actions button:hover must highlight cleanly');
+  assert.ok(
+    WALLPAPER_CSS.split('\n').some((r) => r.includes('data-ag-cs-perf-mode="performance"') && r.includes('.agy-row-actions') && r.includes('backdrop-filter:none !important;')),
+    '.agy-row-actions must disable backdrop-filter in eco mode'
+  );
+});
+
+test('3. Sidebar 6 black bands eradicated: 0 broad div.bg-sidebar & runtime scroll-gated sticky veil (living-stage.js)', () => {
+  const { WALLPAPER_CSS, HTML_ATTRS } = opticsCss;
+  const { STAGE_CSS_RULES } = opticsStages;
+  assert.ok(HTML_ATTRS.includes('data-ag-wp-sb-scrolled'), 'HTML_ATTRS must register data-ag-wp-sb-scrolled');
+  assert.equal(
+    WALLPAPER_CSS.includes('[data-testid="conversation-list-sidebar"] div.bg-sidebar'),
+    false,
+    'WALLPAPER_CSS must contain 0 broad [data-testid="conversation-list-sidebar"] div.bg-sidebar black-band rules'
+  );
+  const stickyRule = STAGE_CSS_RULES.find(
+    (r) => r.includes('[data-ag-wp-sb-scrolled="1"]') && r.includes('[data-sidebar-section-drop-id][style*="sticky"]') && r.includes('backdrop-filter:blur(14px)')
+  );
+  assert.ok(stickyRule, 'STAGE_CSS_RULES must softly veil ONLY the active sticky section header when data-ag-wp-sb-scrolled="1"');
+
+  // Runtime scroll lifecycle test via living-stage.js
+  const { doc, win } = createSettingsMiniDom();
+  const docListeners = new Map();
+  doc.addEventListener = (t, fn) => {
+    if (!docListeners.has(t)) docListeners.set(t, new Set());
+    docListeners.get(t).add(fn);
+  };
+  doc.removeEventListener = (t, fn) => { docListeners.get(t)?.delete(fn); };
+  doc.dispatchEvent = (ev) => {
+    for (const fn of [...(docListeners.get(ev.type) || [])]) fn(ev);
+  };
+  let enabled = true;
+  const sbList = doc.createElement('div');
+  sbList.setAttribute('data-testid', 'conversation-list-sidebar');
+  sbList.scrollTop = 0;
+  const nestedScroller = doc.createElement('div');
+  nestedScroller.scrollTop = 0;
+  sbList.appendChild(nestedScroller);
+  doc.body.appendChild(sbList);
+
+  const stage = livingStageMod.createLivingStageController({
+    win, doc,
+    markNoTrOwned: (el) => el,
+    isDestroyed: () => false,
+    isEnabled: () => enabled,
+    isBrowserHoleActive: () => false,
+    shouldPauseDynamic: () => false,
+    getActiveSlot: () => ({ vibe: 'ambient' }),
+    getThemeProfile: () => ({ isLight: false }),
+    getLayoutMetrics: () => ({ scene: 'conv' }),
+    getMediaEl: () => null,
+    getMediaTag: () => '',
+    getRenderMode: () => 'image',
+    readAgentSignals: () => ({ phase: 'idle' }),
+    onCuratorSync: () => {},
+  });
+
+  // Static at scrollTop = 0 and scrollTop = 2 -> 0 black bars (attr absent)
+  stage.syncTheaterAct();
+  assert.equal(doc.documentElement.getAttribute('data-ag-wp-sb-scrolled'), null, 'scrollTop=0 must not set data-ag-wp-sb-scrolled');
+  sbList.scrollTop = 2;
+  sbList.dispatchEvent({ type: 'scroll', target: sbList });
+  assert.equal(doc.documentElement.getAttribute('data-ag-wp-sb-scrolled'), null, 'scrollTop=2 must not set data-ag-wp-sb-scrolled');
+
+  // Scrolled past threshold (> 2) -> sets data-ag-wp-sb-scrolled="1"
+  sbList.scrollTop = 36;
+  sbList.dispatchEvent({ type: 'scroll', target: sbList });
+  assert.equal(doc.documentElement.getAttribute('data-ag-wp-sb-scrolled'), '1', 'scrollTop>2 must set data-ag-wp-sb-scrolled="1"');
+  assert.equal(stage.getStatus().sbScrolled, true);
+
+  // Scrolled back to 0 -> immediately clears attr
+  sbList.scrollTop = 0;
+  sbList.dispatchEvent({ type: 'scroll', target: sbList });
+  assert.equal(doc.documentElement.getAttribute('data-ag-wp-sb-scrolled'), null, 'Returning to scrollTop=0 must clear data-ag-wp-sb-scrolled');
+
+  // Nested scrollable container inside conversation-list-sidebar via doc capture listener
+  nestedScroller.scrollTop = 24;
+  doc.dispatchEvent({ type: 'scroll', target: nestedScroller });
+  assert.equal(doc.documentElement.getAttribute('data-ag-wp-sb-scrolled'), '1', 'Nested sidebar viewport scroll must set data-ag-wp-sb-scrolled="1"');
+
+  // Disabling wallpaper or teardown clears attr with 0 residue
+  enabled = false;
+  stage.syncTheaterAct();
+  assert.equal(doc.documentElement.getAttribute('data-ag-wp-sb-scrolled'), null, 'Disabling wallpaper must clear data-ag-wp-sb-scrolled');
+  enabled = true;
+  sbList.scrollTop = 18;
+  stage.syncTheaterAct();
+  assert.equal(doc.documentElement.getAttribute('data-ag-wp-sb-scrolled'), '1');
+  stage.teardownAll();
+  assert.equal(doc.documentElement.getAttribute('data-ag-wp-sb-scrolled'), null, 'teardownAll must leave 0 data-ag-wp-sb-scrolled residue');
+});
+
+test('4. Hover preview card, + button, model selector, 10Ne keycap, Extra High & expanded model overlays full fusion', () => {
+  const { SURFACE_CSS_RULES } = opticsSurfaces;
+  const surfCss = SURFACE_CSS_RULES.join('\n');
+
+  // host-selectors.cjs contract alignment
+  assert.equal(hostSelectors.HOST_SELECTOR_CONTRACTS.length, 13, 'Must preserve 13 core HOST_SELECTOR_CONTRACTS');
+  const hoverContract = hostSelectors.HOST_SELECTOR_CONTRACTS.find((c) => c.id === 'hoverCardPortal');
+  assert.ok(hoverContract && hoverContract.primary.selector.includes('[data-hover-card-popup]'), 'hoverCardPortal primary must include Base UI [data-hover-card-popup]');
+  assert.equal(hostSelectors.HOST_INTERACTION_SELECTORS.hoverCardPopup, '[data-hover-card-popup]');
+
+  // Hover card popup & expanded model overlay frosted obsidian glass
+  const overlayGlassRule = SURFACE_CSS_RULES.find(
+    (r) => r.includes('[data-hover-card-popup]') && r.includes('.agy-overlay[data-ag-cs-model-overlay="1"]') && r.includes('backdrop-filter:blur(18px)')
+  );
+  assert.ok(overlayGlassRule, 'Hover card popup & model overlay must share blur(18px) smoked obsidian glass + prism hairline');
+  const hoverAlphaRule = SURFACE_CSS_RULES.find((r) => r.includes('[data-hover-card-popup]{background-color:rgba(') && r.includes(',0.72)'));
+  assert.ok(hoverAlphaRule, 'Hover card popup must use airy 0.72 smoked glass background');
+
+  // + button & model-selector-trigger glassification (strictly beats style.css:464,467)
+  const triggerBase = SURFACE_CSS_RULES.find(
+    (r) => r.includes('.agy-composer-footer>div:nth-child(1)>button[aria-haspopup="menu"]') && r.includes('[data-testid="model-selector-trigger"]') && !r.includes(':hover')
+  );
+  const triggerHover = SURFACE_CSS_RULES.find(
+    (r) => r.includes('.agy-composer-footer>div:nth-child(1)>button[aria-haspopup="menu"]') && r.includes(':hover') && r.includes('[aria-expanded="true"]')
+  );
+  assert.ok(triggerBase && (triggerBase.match(/\[data-ag-wp-live\]/g) || []).length >= 6, '+ and model-selector-trigger glass rule must beat style.css specificity');
+  assert.ok(triggerHover && (triggerHover.match(/\[data-ag-wp-live\]/g) || []).length >= 7, '+ and model-selector-trigger hover/expanded rule must beat style.css specificity');
+
+  // Extra High effort label taming (overrides inline #8b5cf6 purple via !important + --ag-wp-prism-0)
+  const effortRule = SURFACE_CSS_RULES.find((r) => r.includes('[data-ces-part="trigger-effort"]') && r.includes('--ag-wp-prism-0') && r.includes('!important'));
+  assert.ok(effortRule, '[data-ces-part="trigger-effort"] must harmonize with --ag-wp-prism-0 and override inline #8b5cf6');
+
+  // 10Ne periodic mini-keycap normal & hover prism resonance
+  const keycapBase = SURFACE_CSS_RULES.find((r) => r.includes('.ag-pp-mini-keycap{') && r.includes('--ag-wp-prism-0-rgb'));
+  assert.ok(keycapBase, '.ag-pp-mini-keycap must resonate with --ag-wp-prism-0-rgb in resting state');
+
+  // Expanded orchestrator-effort-bar, selected row & floating 2D periodic picker glass
+  assert.ok(surfCss.includes('[data-testid="model-selector-panel"] [data-testid="orchestrator-effort-bar"]'), 'orchestrator-effort-bar must harmonize with wallpaper');
+  assert.ok(surfCss.includes('[data-testid="model-selector-panel"] [data-ces-model-selected="true"]'), 'Selected model row must harmonize with --ag-wp-prism-0-rgb');
+  assert.ok(
+    SURFACE_CSS_RULES.some((r) => r.includes('#ag-prism-periodic-picker-root[data-in-flow="0"] .ag-pp2d-shell') && r.includes('backdrop-filter:blur(18px)')),
+    'Floating 2D periodic picker shell must adopt frosted obsidian glass'
+  );
+});
+
+test('5. Subagent single-radius composer (0 double-border square wrapper) & 0 HITL orange-yellow rim trigger', () => {
+  const { WALLPAPER_CSS } = opticsCss;
+  const { SURFACE_CSS_RULES } = opticsSurfaces;
+
+  // No rule in WALLPAPER_CSS may paint border:1px or non-none box-shadow onto subagent outer agent-input-box
+  for (const r of WALLPAPER_CSS.split('\n')) {
+    if (!r.includes('[data-testid="subagent-tab-composer"] [data-testid="agent-input-box"]')) continue;
+    assert.ok(
+      r.includes('background:transparent !important;') && r.includes('border:0 !important;') && r.includes('box-shadow:none !important;'),
+      `Subagent agent-input-box rule must strictly reset to transparent/border:0/box-shadow:none, got: ${r}`
+    );
+  }
+  assert.equal(
+    SURFACE_CSS_RULES.some((r) => r.includes('[data-testid="subagent-tab-composer"] [data-testid="agent-input-box"]')),
+    false,
+    'SURFACE_CSS_RULES must never frame square outer [data-testid="agent-input-box"]'
+  );
+
+  // Zero HITL rim mount or agentic-hitl state in living-stage.js (static + runtime)
+  const lsSrc = fs.readFileSync(path.join(WP_DIR, 'living-stage.js'), 'utf8');
+  assert.equal(lsSrc.includes('ag-prism-wp-hitl-rim'), false, 'living-stage.js must contain 0 ag-prism-wp-hitl-rim references');
+  assert.equal(lsSrc.includes('agentic-hitl'), false, 'living-stage.js must contain 0 agentic-hitl act triggers');
+
+  const { doc, win } = createSettingsMiniDom();
+  for (const [k, v] of [
+    ['data-testid', 'side-question-card'],
+    ['data-testid', 'interaction-takeover-card'],
+    ['data-ag-cs-prism-reflect', 'bottom'],
+  ]) {
+    const el = doc.createElement('div');
+    el.setAttribute(k, v);
+    doc.body.appendChild(el);
+  }
+  const takeoverFrame = doc.createElement('div');
+  takeoverFrame.className = 'agy-takeover-frame';
+  doc.body.appendChild(takeoverFrame);
+
+  const stage = livingStageMod.createLivingStageController({
+    win, doc,
+    markNoTrOwned: (el) => el,
+    isDestroyed: () => false,
+    isEnabled: () => true,
+    isBrowserHoleActive: () => false,
+    shouldPauseDynamic: () => false,
+    getActiveSlot: () => ({ vibe: 'ambient' }),
+    getThemeProfile: () => ({ isLight: false }),
+    getLayoutMetrics: () => ({ scene: 'conv' }),
+    getMediaEl: () => null,
+    getMediaTag: () => '',
+    getRenderMode: () => 'image',
+    readAgentSignals: () => ({ phase: 'approval' }),
+    onCuratorSync: () => {},
+  });
+
+  for (const phase of ['approval', 'hitl', 'waiting-user', 'needs-approval']) {
+    const act = stage.syncTheaterAct({ phase });
+    assert.notEqual(act, 'agentic-hitl', `phase="${phase}" must NEVER enter agentic-hitl`);
+    assert.equal(doc.documentElement.getAttribute('data-ag-wp-act'), 'focus-coding');
+    assert.equal(doc.getElementById('ag-prism-wp-hitl-rim'), null, 'Must NEVER mount #ag-prism-wp-hitl-rim');
+    assert.equal(stage.getStatus().hitlActive, false, 'hitlActive must always remain false');
+  }
+  stage.teardownAll();
+});
+
+test('6. Track 3 engineering hygiene: <= 40,960 B / 800 L per file, 0 innerHTML, 0 :has(, 100% ASCII CSS, LF/0-BOM', () => {
+  const { WALLPAPER_CSS } = opticsCss;
+  assertCssHygiene(WALLPAPER_CSS, 'WALLPAPER_CSS');
+  assert.equal(/[^\x09\x0a\x0d\x20-\x7e]/.test(WALLPAPER_CSS), false, 'WALLPAPER_CSS must be 100% pure ASCII');
+  assert.equal(/:has\s*\(/.test(WALLPAPER_CSS), false, 'WALLPAPER_CSS must contain 0 :has(');
+  assert.equal(/\bsteps\s*\(/i.test(WALLPAPER_CSS), false, 'WALLPAPER_CSS must contain 0 steps()');
+
+  const ownedSourceFiles = [
+    'vendor/wallpaper/optics-css.js',
+    'vendor/wallpaper/optics-css-stages.js',
+    'vendor/wallpaper/optics-css-surfaces.js',
+    'vendor/wallpaper/optics-css-secondary.js',
+    'vendor/wallpaper/living-stage.js',
+    'src/compat/host-selectors.cjs',
+  ];
+  assertFileHygiene(ownedSourceFiles.map((f) => path.join(ROOT, f)));
+  for (const rel of ownedSourceFiles) {
+    const full = path.join(ROOT, rel);
+    const buf = fs.readFileSync(full);
+    const lines = buf.toString('utf8').split('\n').length;
+    assert.ok(buf.length <= 40960, `${rel} (${buf.length} B) must stay <= 40,960 B`);
+    assert.ok(lines <= 800, `${rel} (${lines} L) must stay <= 800 lines`);
+    assert.equal(/\.innerHTML\s*=|insertAdjacentHTML|outerHTML/.test(buf.toString('utf8')), false, `${rel} must contain 0 innerHTML`);
+  }
+});

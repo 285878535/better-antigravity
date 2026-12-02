@@ -43,9 +43,8 @@ export function createWeSceneReconciler(deps) {
         const goal = reconcileDesired;
         const mySeq = goal.seq;
         const cfg = getConfig();
-        const rawTheme = goal.optsArg?.activeTheme || (typeof getActiveTheme === 'function' ? getActiveTheme() : '') || 'dark';
-        const effSlot = cfg?.syncLightDarkSlot ? 'dark' : normalizeSlotName(rawTheme);
-        const sc = cfg?.slots?.[effSlot];
+        const effSlot = 'dark';
+        const sc = cfg?.slots?.dark;
         const wid = sc?.source?.kind === 'steam' ? String(sc?.source?.steamId || '').trim() : '';
         const curLive = typeof getLiveSceneState === 'function' ? getLiveSceneState() : null;
         const activeBr = wgcRunner?.getActiveBridge?.() || null;
@@ -102,9 +101,8 @@ export function createWeSceneReconciler(deps) {
           return { ok: false, code: 'service-disposed' };
         }
         const cfgNow = getConfig();
-        const themeNow = reconcileDesired?.optsArg?.activeTheme || (typeof getActiveTheme === 'function' ? getActiveTheme() : '') || 'dark';
-        const slotNow = cfgNow?.syncLightDarkSlot ? 'dark' : normalizeSlotName(themeNow);
-        const scNow = cfgNow?.slots?.[slotNow];
+        const slotNow = 'dark';
+        const scNow = cfgNow?.slots?.dark;
         const widNow = scNow?.source?.kind === 'steam' ? String(scNow?.source?.steamId || '').trim() : '';
         if (reconcileDesired?.seq !== mySeq || !cfgNow?.enabled || scNow?.mediaType !== 'live-scene' || widNow !== wid) {
           if (reconcileDesired?.seq !== mySeq) continue;

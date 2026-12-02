@@ -28,7 +28,7 @@
   const ra = (e, k) => e?.removeAttribute?.(k);
   const dis = (e) => !e || e.isConnected === false;
   const addS = (g, a) => { for (let i = 0; i < a.length; i += 2) g.addColorStop(a[i], a[i + 1]); return g; };
-  const palS = (g, tk, dk, ws) => { for (const [o, c] of (ws ? ws[dk ? 0 : 1] : (RIM_PALETTES[tk] || RIM_PALETTES.default)[dk ? 'dark' : 'light'])) g.addColorStop(o, c); return g; };
+  const palS = (g, tk, dk, ws) => { for (const [o, c] of (dk && ws ? ws : (RIM_PALETTES[tk] || RIM_PALETTES.default)[dk ? 'dark' : 'light'])) g.addColorStop(o, c); return g; };
   const rg = (c, a) => `rgba(${c},${a.toFixed(4)})`;
   const fillRad = (ctx, cx, cy, r, w, h, st) => {
     const x0 = cx > r ? (cx - r) | 0 : 0, y0 = cy > r ? (cy - r) | 0 : 0;
@@ -83,11 +83,7 @@
           if (sp.every((v) => /^(?:#[0-9a-f]{3,8}|rgba?\()/i.test(v))) {
             sig = sp.join('|');
             const zD = sp[3][0] === '#' && sp[3].length === 7 ? sp[3] + '00' : 'rgba(0,0,0,0)';
-            const zL = sp[1][0] === '#' && sp[1].length === 7 ? sp[1] + '00' : 'rgba(255,255,255,0)';
-            next = [
-              [[0, `rgba(${W},.96)`], [.20, sp[0]], [.46, sp[1]], [.72, sp[2]], [.90, sp[3]], [1, zD]],
-              [[0, W98], [.34, W92], [.56, sp[0]], [.76, sp[1]], [.85, zL], [1, zL]],
-            ];
+            next = [[0, `rgba(${W},.97)`], [.18, sp[0]], [.45, sp[1]], [.72, sp[2]], [.91, sp[3]], [1, zD]];
           }
         });
       }
@@ -97,7 +93,7 @@
       if (orchE) orchE._gc = null;
       return true;
     };
-    const onWpVars = () => { if (!isDestroyed() && readWpSpec() && canDraw()) { drawAt = 0; schedRaf(); } };
+    const onWpVars = () => { if (!isDestroyed() && readWpSpec() && canDraw()) schedRaf(); };
 
     const gh = (k) => ga(getHtml(), k);
     const readAmb = () => parseAmbientScale(getAmbientIntensity ? getAmbientIntensity() : gh('data-ag-cs-ambient'));
@@ -278,7 +274,7 @@
       if ((rW || 0) * (rH || 0) > 120000) return;
       const dO = Math.hypot(lx < 0 ? -lx : lx > rW ? lx - rW : 0, ly < 0 ? -ly : ly > rH ? ly - rH : 0);
       if (dO > 42) return;
-      const a = effA * mx(0, 1 - dO / 42) * (dark ? 1 : (wpSpec ? 0.40 : 0.36));
+      const a = effA * mx(0, 1 - dO / 42) * (dark ? 1 : .36);
       if (a <= 0.01) return;
       const rx = gx + 3.2 * dpr, ry = gy + 4.2 * dpr, gk = `${dpr}|${dark ? 1 : 0}`;
       const cx = rx + 2 * dpr, cy = ry + 3 * dpr, rr = 26 * dpr;
@@ -355,7 +351,7 @@
         const gyR = isRT ? -16 * dpr : h + 16 * dpr, grR = (dark ? mx(radius * 1.15, 220) : mn(128, mx(98, radius * 1.05))) * dpr;
         const ob = ly - e.rect.height, md = isRT ? -ly : ob, cd = isRT ? ob : -ly;
         const att = md > 150 ? mx(0, 1 - (md - 150) / 190) : cd > 0 ? mx(0, 1 - cd / 80) : 1;
-        const aR = effA * (dark ? (wpSpec ? .68 : .46) : (wpSpec ? .36 : .30)) * att;
+        const aR = effA * (dark ? (wpSpec ? .68 : .46) : .30) * att;
         if (aR > .004) {
           strokeRad(isRT ? 'rt' : 'rb', `${grR}|${tkK}`, gx, gyR, grR, 1.15 * dpr, aR, (x, y, rad) => palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark, wpSpec));
           if (canClip) {
@@ -391,7 +387,7 @@
         return resA();
       }
 
-      const nmA = dark ? effA : mn(.40, effA * (wpSpec ? .40 : .36));
+      const nmA = dark ? effA : mn(.40, effA * .36);
       strokeRad('nm', `${gr}|${tkK}`, gx, gy, gr, (dark ? 1.45 : 1.15) * dpr, nmA, (x, y, rad) => palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark, wpSpec));
       return resA();
     };
@@ -551,15 +547,16 @@
         return;
       }
       const now = typeof rafNow === 'number' && rafNow > 0 ? rafNow : performance.now();
-      const qGap = (ga(getHtml(), 'data-ag-cs-perf-mode') || busOf()?.getPerfCaps?.()?.mode) === 'quality' ? 8.3 : 0;
-      const minGap = mx(qGap, Number(getMinFrameGapMs?.() ?? 0) || 0);
-      if (minGap > 0 && drawAt > 0 && now - drawAt < minGap) {
-        if (isFn(G.setTimeout)) { if (!gapT) gapT = setTimeout(() => { gapT = 0; if (!isDestroyed() && canDraw()) schedRaf(); }, mx(1, Math.ceil(minGap - (now - drawAt)))); }
+      const h = getHtml(), qGap = (ga(h, 'data-ag-prism-wallpaper') === 'on' || (ga(h, 'data-ag-cs-perf-mode') || busOf()?.getPerfCaps?.()?.mode) === 'quality') ? 8.3 : 0;
+      const minGap = mx(qGap, +(getMinFrameGapMs?.() || 0) || 0);
+      const rem = minGap > 0 && drawAt > 0 ? minGap - (now - drawAt) : 0;
+      if (rem > 0) {
+        if (isFn(G.setTimeout)) { if (!gapT) gapT = setTimeout(() => { gapT = 0; if (!isDestroyed() && canDraw()) schedRaf(); }, mx(1, Math.ceil(rem))); }
         else schedRaf();
         return;
       }
       clrGap(); drawAt = now;
-      const { x, y } = ptr, allowRd = ptrIn(), bus = busOf(), hasRo = !!(boxRo || szOffs.size > 0), trk = getActiveCrystalTrack ? getActiveCrystalTrack() : null;
+      const { x, y } = ptr, allowRd = ptrIn(), bus = busOf(), hasRo = !!(boxRo || szOffs.size > 0), trk = getActiveCrystalTrack?.() || null;
       if (pDirty || !pBoxes.length || (!hasRo && now - cacheAt > 2500) || trk !== (orchE ? orchE.box : null) || pBoxes.some((e) => dis(e.box) || ga(e.box, PB) !== '1' || e.rb !== (!e.mm && ga(e.box, RF) === 'bottom') || e.rt !== (!e.mm && ga(e.box, RF) === 'top') || (e.cv && e.cv.isConnected === false) || (allowRd && (e.br < 0 || (!e.rect && !bus?.isSkipped?.(e.box)))))) {
         rfBox(now, allowRd); rectAt = allowRd ? now : 0;
       } else if (allowRd && (!rectAt || (!hasRo && now - rectAt >= 64))) rdRec(now);
@@ -676,11 +673,10 @@
       runGuardedMut(() => { prOrp(); if (isH()) hidRim(); else if (!isRimOn()) offRim(); else wake(); });
     };
 
+    const offOrHide = () => (isH() ? (hidRim(), 1) : !isRimOn() ? (runGuardedMut(() => { prOrp(false); offRim(); }), 1) : 0);
     const mountNewBoxes = () => {
       pDirty = true; rectAt = 0;
-      if (isDestroyed()) return;
-      if (isH()) return hidRim();
-      if (!isRimOn()) return runGuardedMut(() => { prOrp(false); offRim(); });
+      if (isDestroyed() || offOrHide()) return;
       runGuardedMut(() => {
         prOrp(false);
         for (const box of qsa(`[${PB}="1"]`)) if (!dis(box) && ga(box, CV_A) !== '1') ensureCv(box);
@@ -690,9 +686,7 @@
 
     const rescanNow = () => {
       pDirty = true; rectAt = 0; sbT = null; sbAt = 0; readWpSpec();
-      if (isDestroyed()) return;
-      if (isH()) return hidRim();
-      if (!isRimOn()) return runGuardedMut(() => { prOrp(false); offRim(); });
+      if (isDestroyed() || offOrHide()) return;
       const now = performance.now();
       rfBox(now, ptrIn());
       rectAt = ptrIn() ? now : 0;

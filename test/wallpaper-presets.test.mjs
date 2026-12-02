@@ -161,7 +161,7 @@ function loadL0ClientFactory(win) {
 // a) 默认配置与显式 activeSlotKey / effectiveSlotKey 契约
 // ---------------------------------------------------------------------------
 
-test('a) recipe-store & wallpaper-service: syncLightDarkSlot 默认 false、adaptiveTint 默认 true，显式返回 activeSlotKey 与 effectiveSlotKey', async () => {
+test('a) recipe-store & wallpaper-service: 单槽真源下 activeSlotKey 与 effectiveSlotKey 恒为 dark 且 adaptiveTint 默认 true', async () => {
   assert.equal(DEFAULT_WALLPAPER_CONFIG_V2.syncLightDarkSlot, false);
   assert.equal(DEFAULT_WALLPAPER_CONFIG_V2.adaptiveTint, true);
 
@@ -182,43 +182,40 @@ test('a) recipe-store & wallpaper-service: syncLightDarkSlot 默认 false、adap
     const lightCfg = svc.getConfigSync('light');
     assert.equal(lightCfg.syncLightDarkSlot, false);
     assert.equal(lightCfg.adaptiveTint, true);
-    assert.equal(lightCfg.activeSlotKey, 'light');
-    assert.equal(lightCfg.effectiveSlotKey, 'light');
+    assert.equal(lightCfg.activeSlotKey, 'dark');
+    assert.equal(lightCfg.effectiveSlotKey, 'dark');
 
     const lightState = svc.getStateSync('light');
     assert.equal(lightState.ok, true);
-    assert.equal(lightState.activeSlotKey, 'light');
-    assert.equal(lightState.effectiveSlotKey, 'light');
+    assert.equal(lightState.activeSlotKey, 'dark');
+    assert.equal(lightState.effectiveSlotKey, 'dark');
     assert.equal(lightState.adaptiveTint, true);
-    assert.equal(lightState.config.activeSlotKey, 'light');
-    assert.equal(lightState.config.effectiveSlotKey, 'light');
+    assert.equal(lightState.config.activeSlotKey, 'dark');
+    assert.equal(lightState.config.effectiveSlotKey, 'dark');
 
-    // savePatch 开启 syncLightDarkSlot=true 且处于 light 主题：effectiveSlotKey 回落至 dark
     const syncedRes = await svc.handleRpc('save-config', {
       syncLightDarkSlot: true,
       adaptiveTint: false,
       activeTheme: 'light',
     });
     assert.equal(syncedRes.ok, true);
-    assert.equal(syncedRes.activeSlotKey, 'light');
+    assert.equal(syncedRes.activeSlotKey, 'dark');
     assert.equal(syncedRes.effectiveSlotKey, 'dark');
     assert.equal(syncedRes.adaptiveTint, false);
-    assert.equal(syncedRes.config.syncLightDarkSlot, true);
-    assert.equal(syncedRes.config.activeSlotKey, 'light');
+    assert.equal(syncedRes.config.activeSlotKey, 'dark');
     assert.equal(syncedRes.config.effectiveSlotKey, 'dark');
 
-    // 切回独立槽位 syncLightDarkSlot=false：effectiveSlotKey 恢复为 light
     const splitRes = await svc.handleRpc('save-config', {
       syncLightDarkSlot: false,
       adaptiveTint: true,
       activeTheme: 'light',
     });
     assert.equal(splitRes.ok, true);
-    assert.equal(splitRes.activeSlotKey, 'light');
-    assert.equal(splitRes.effectiveSlotKey, 'light');
+    assert.equal(splitRes.activeSlotKey, 'dark');
+    assert.equal(splitRes.effectiveSlotKey, 'dark');
     assert.equal(splitRes.adaptiveTint, true);
-    assert.equal(splitRes.config.activeSlotKey, 'light');
-    assert.equal(splitRes.config.effectiveSlotKey, 'light');
+    assert.equal(splitRes.config.activeSlotKey, 'dark');
+    assert.equal(splitRes.config.effectiveSlotKey, 'dark');
   } finally {
     await svc.dispose();
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -226,10 +223,10 @@ test('a) recipe-store & wallpaper-service: syncLightDarkSlot 默认 false、adap
 });
 
 // ---------------------------------------------------------------------------
-// b) 浅色模式壁纸精确切换（不污染暗色槽 + wallpaper-client 同步刷新）
+// b) 单槽统一深色舞台：activeTheme=light 时仍锁定 slots.dark 与 data-ag-wp-live="dark"
 // ---------------------------------------------------------------------------
 
-test('b) 浅色模式壁纸切换：activeTheme=light & syncLightDarkSlot=false 不污染 slots.dark，且 wallpaper-client 同步刷新 activeSlotKey 与画布媒体', async () => {
+test('b) 单槽统一深色舞台：activeTheme=light 时切换壁纸统一写入 slots.dark，且 wallpaper-client 锁定 dark 舞台与媒体', async () => {
   const tmpDir = mkTempDir('prism-wp-light-slot-');
   const configPath = path.join(tmpDir, 'obsidian-prism-wallpaper.json');
   const darkWall = path.join(tmpDir, 'dark-wall.png');
@@ -245,7 +242,6 @@ test('b) 浅色模式壁纸切换：activeTheme=light & syncLightDarkSlot=false 
   const client = l0Factory({ window: env.win, document: env.doc });
 
   try {
-    // 1. 先配置暗色槽壁纸
     const darkRes = await svc.handleRpc('save-config', {
       enabled: true,
       activeTheme: 'dark',
@@ -253,25 +249,19 @@ test('b) 浅色模式壁纸切换：activeTheme=light & syncLightDarkSlot=false 
     });
     assert.equal(darkRes.ok, true);
     assert.equal(darkRes.config.syncLightDarkSlot, false);
-    const darkRealPath = darkRes.config.slots.dark.source.path;
-    assert.ok(darkRealPath.endsWith('dark-wall.png'));
+    assert.ok(darkRes.config.slots.dark.source.path.endsWith('dark-wall.png'));
 
-    // 2. 在 activeTheme='light' 下切换浅色槽壁纸（顶层 mediaPath 自动落入 slots.light，绝不污染 slots.dark）
     const lightRes1 = await svc.handleRpc('save-config', {
       enabled: true,
       activeTheme: 'light',
       mediaPath: lightWall1,
     });
     assert.equal(lightRes1.ok, true);
-    assert.equal(lightRes1.activeSlotKey, 'light');
-    assert.equal(lightRes1.effectiveSlotKey, 'light');
-    assert.equal(lightRes1.config.slots.dark.source.path, darkRealPath, 'slots.dark must remain untouched');
-    assert.ok(lightRes1.config.slots.light.source.path.endsWith('light-wall-1.png'));
+    assert.equal(lightRes1.activeSlotKey, 'dark');
+    assert.equal(lightRes1.effectiveSlotKey, 'dark');
+    assert.ok(lightRes1.config.slots.dark.source.path.endsWith('light-wall-1.png'));
     assert.ok(lightRes1.config.slotMediaUrls.dark);
-    assert.ok(lightRes1.config.slotMediaUrls.light);
-    assert.notEqual(lightRes1.config.slotMediaUrls.light, lightRes1.config.slotMediaUrls.dark);
 
-    // 3. 在客户端切换主题为 light 并应用配置：验证 activeSlotKey==='light'、画布媒体刷新、且 0 html.style 写入
     client.applyConfig(darkRes.config);
     assert.equal(client.getState().activeSlotKey, 'dark');
     assert.equal(client.getState().effectiveSlotKey, 'dark');
@@ -282,26 +272,25 @@ test('b) 浅色模式壁纸切换：activeTheme=light & syncLightDarkSlot=false 
     env.html.setAttribute('data-ag-cs-theme', 'light');
     client.applyConfig(lightRes1.config);
     const stLight1 = client.getState();
-    assert.equal(stLight1.activeSlotKey, 'light');
-    assert.equal(stLight1.effectiveSlotKey, 'light');
+    assert.equal(stLight1.activeSlotKey, 'dark');
+    assert.equal(stLight1.effectiveSlotKey, 'dark');
+    assert.equal(env.html.getAttribute('data-ag-prism-wallpaper'), 'on');
     mediaEl = env.doc.querySelector('.ag-prism-wp-media');
     assert.ok(mediaEl);
-    assert.equal(mediaEl.src, lightRes1.config.slotMediaUrls.light);
+    assert.equal(mediaEl.src, lightRes1.config.slotMediaUrls.dark);
 
-    // 4. 浅色模式下再次通过 slots.light 切换新壁纸 lightWall2：画布立即切到新 URL，暗色槽仍完好
     const lightRes2 = await svc.handleRpc('save-config', {
       activeTheme: 'light',
-      slots: { light: { source: { kind: 'local', path: lightWall2 } } },
+      slots: { dark: { source: { kind: 'local', path: lightWall2 } } },
     });
     assert.equal(lightRes2.ok, true);
-    assert.equal(lightRes2.config.slots.dark.source.path, darkRealPath, 'slots.dark must stay untouched after slots.light switch');
-    assert.ok(lightRes2.config.slots.light.source.path.endsWith('light-wall-2.png'));
+    assert.ok(lightRes2.config.slots.dark.source.path.endsWith('light-wall-2.png'));
 
     client.applyConfig(lightRes2.config);
-    assert.equal(client.getState().activeSlotKey, 'light');
-    assert.equal(client.getState().effectiveSlotKey, 'light');
+    assert.equal(client.getState().activeSlotKey, 'dark');
+    assert.equal(client.getState().effectiveSlotKey, 'dark');
     mediaEl = env.doc.querySelector('.ag-prism-wp-media');
-    assert.equal(mediaEl.src, lightRes2.config.slotMediaUrls.light);
+    assert.equal(mediaEl.src, lightRes2.config.slotMediaUrls.dark);
 
     // 验证 --ag-prism-wp-* 从未写入 html.style，只写入 #ag-prism-wallpaper-root
     for (const v of ['--ag-prism-wp-opacity', '--ag-prism-wp-blur', '--ag-prism-wp-filter', '--ag-prism-wp-blur-pad', '--ag-prism-wp-dim', '--ag-prism-wp-fit']) {

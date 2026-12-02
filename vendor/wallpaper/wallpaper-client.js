@@ -8,6 +8,7 @@
   const STYLE_ID = 'ag-prism-wallpaper-css';
   const HTML_ATTR = 'data-ag-prism-wallpaper';
   const HOLE_ATTR = 'data-ag-prism-wallpaper-hole';
+  const LIVE_ATTR = 'data-ag-wp-live';
   const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype']);
   const MAX_RECIPES = 64;
   const NO_TR = [['translate', 'no'], ['data-no-translate', 'true'], ['data-ag-localization-skip', 'true'], ['data-agy-no-translate', 'true'], ['data-antigravity-zh-skip', '1'], ['data-ag-no-i18n', '']];
@@ -198,7 +199,7 @@
 
   function createWallpaperBridge(win, onMutate) {
     const pending = new Map();
-    let seq = 1, disposed = false;
+    let seq = 1, mutApplied = 0, disposed = false;
 
     function resolve(id, resp) {
       const nid = Number(id), ent = pending.get(nid);
@@ -206,7 +207,10 @@
       pending.delete(nid);
       if (ent.t) { try { clearTimeout(ent.t); } catch {} }
       const out = resp && typeof resp === 'object' ? resp : { ok: false, error: 'invalid-response' };
-      if (isFn(onMutate) && out.ok && isObj(out.config) && MUT_ACT.has(ent.a)) { try { onMutate(out.config); } catch {} }
+      if (isFn(onMutate) && out.ok && isObj(out.config) && MUT_ACT.has(ent.a) && nid > mutApplied) {
+        mutApplied = nid;
+        try { onMutate(out.config); } catch {}
+      }
       ent.r(out);
       return true;
     }
@@ -283,13 +287,8 @@
 
     const notify = () => { const snap = getState(); for (const fn of subs) { try { fn(snap); } catch {} } };
     const isHole = () => Boolean(doc.body && (doc.body.getAttribute?.('data-has-browser-hole') === 'true' || doc.body.getAttribute?.('data-has-drawer-browser-hole') === 'true'));
-    const detectSlotKey = () => {
-      const h = doc.documentElement, b = doc.body, t = h?.getAttribute?.('data-ag-cs-theme');
-      if (t === 'light' || t === 'dark') return t;
-      const dt = str(h?.getAttribute?.('data-theme') || b?.getAttribute?.('data-theme')).trim().toLowerCase();
-      return (dt === 'light' || h?.classList?.contains?.('theme-light') || b?.classList?.contains?.('theme-light')) ? 'light' : 'dark';
-    };
-    const getEffSlot = () => (state.syncLightDarkSlot ? 'dark' : detectSlotKey());
+    const detectSlotKey = () => 'dark';
+    const getEffSlot = () => 'dark';
     const getFactory = () => win?.__agPrismWallpaperRuntimeFactory || G.__agPrismWallpaperRuntimeFactory || bundledRuntimeFactory;
 
     function detachL0Sheet() {
@@ -332,7 +331,7 @@
         try { doc.getElementById?.(STYLE_ID)?.remove?.(); } catch {}
         const h = doc.documentElement;
         if (h) {
-          h.removeAttribute?.(HTML_ATTR); h.removeAttribute?.(HOLE_ATTR);
+          h.removeAttribute?.(HTML_ATTR); h.removeAttribute?.(HOLE_ATTR); h.removeAttribute?.(LIVE_ATTR);
           for (const k of L0_VARS) h.style?.removeProperty?.(k);
         }
         doc.body?.style?.removeProperty?.('--ag-prism-wp-conv-scrim');
@@ -357,8 +356,12 @@
         else doc.body.appendChild(el);
         l0Root = el; l0Dim = dim;
       }
-      const html = doc.documentElement;
-      if (html) html.setAttribute(HTML_ATTR, 'on');
+      const html = doc.documentElement, hole = isHole();
+      if (html) {
+        html.setAttribute(HTML_ATTR, 'on');
+        if (hole) { html.setAttribute(HOLE_ATTR, '1'); html.removeAttribute?.(LIVE_ATTR); }
+        else { html.removeAttribute?.(HOLE_ATTR); html.setAttribute(LIVE_ATTR, 'dark'); }
+      }
       const wantTag = mType === 'video' ? 'VIDEO' : 'IMG';
       if (!l0Media || l0Tag !== wantTag || l0Src !== url) {
         if (l0Media) { if (l0Tag === 'VIDEO') releaseVideoElement(l0Media); try { l0Media.remove?.(); } catch {} }
@@ -387,7 +390,6 @@
         if (typeof state.convOverlay === 'number') doc.body.style.setProperty?.('--ag-prism-wp-conv-scrim', `${Math.round(state.convOverlay * 100)}%`);
         else doc.body.style.removeProperty?.('--ag-prism-wp-conv-scrim');
       }
-      const hole = isHole();
       const ppOpen = Boolean(
         html && isFn(html.getAttribute) && html.getAttribute('data-ag-pp-open') === '1' &&
         /^(performance|eco)$/.test(String(html.dataset?.agCsPerfMode || html.getAttribute('data-ag-cs-perf-mode') || '').trim().toLowerCase())

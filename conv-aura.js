@@ -163,7 +163,7 @@
     const WB = 'data-ag-cs-win-blur', PM_A = 'data-ag-cs-perf-mode';
     const PP_OPEN = 'data-ag-pp-open';
     const WA = 'live|bottom-aura|persona|mono|admire'.split('|').map((k) => 'data-ag-wp-' + k).concat('data-ag-prism-wp-peek');
-    const WZ = { l: '', o: false, r: '', m: false, p: null, k: '', s: 1 };
+    const WZ = { l: '', o: false, r: '', a: false, m: false, p: null, k: '', s: 1 };
     let wD = 1, wC = WZ;
     const getHtml = () => getD()?.documentElement || null;
     const ga = (k) => getHtml()?.getAttribute?.(k);
@@ -178,13 +178,14 @@
       const h = getHtml(), l = ga(WA[0]) || '';
       if (!l) return (wD = 0, wC = WZ);
       const o = ga(WA[1]) === '0' || ga(WA[4]) === '1' || ga(WA[5]) === '1';
-      const r = (ga(WA[2]) || '').trim().toLowerCase(), m = r === 'achromatic-silver' || r === 'mono' || ga(WA[3]) === '1';
-      if (!wD && l === wC.l && o === wC.o && r === wC.r && m === wC.m) return wC;
+      const r = (ga(WA[2]) || '').trim().toLowerCase(), ach = r === 'achromatic-silver' || ga(WA[3]) === '1';
+      if (!wD && l === wC.l && o === wC.o && r === wC.r && ach === wC.a) return wC;
       wD = 0;
       const rd = (s) => s ? [0, 1, 2, 3].map((i) => { const p = '--ag-wp-prism-' + i; return (s.getPropertyValue?.(p) || s.getPropertyValue?.(p + '-rgb') || '').trim(); }).filter(Boolean) : [];
-      let c = m ? [] : rd(h?.style);
-      if (!m && !c.length && isF(G.getComputedStyle) && h) try { c = rd(getComputedStyle(h)); } catch {}
-      return (wC = { l, o, r, m, p: m ? { mono: 1 } : c.length ? { colors: c } : null, k: l + r + +m + c, s: m ? .46 : .5 });
+      let c = r === 'mono' ? [] : rd(h?.style);
+      if (r !== 'mono' && !c.length && isF(G.getComputedStyle) && h) try { c = rd(getComputedStyle(h)); } catch {}
+      const m = r === 'mono' || (ach && !c.length);
+      return (wC = { l, o, r, a: ach, m, p: m ? { mono: 1 } : c.length ? { colors: c } : null, k: l + r + +m + c, s: ach || m ? .46 : .5 });
     };
 
     function normAmbientVal(v) {
@@ -489,7 +490,7 @@
       function relB() {
         clrT('resizeTimer');
         clrPend();
-        slpA('hidden');
+        slp('hidden');
         if (bkRel && !hasCvBuf()) return;
         try { state.glow?.releaseBackingStore?.(); } catch {}
         if (!isWorkerGlow()) glowCanvas.width = glowCanvas.height = 0;
@@ -534,25 +535,26 @@
         } else if (!bkRel) applySize(w, parentH);
       }
 
-      function slpA(reason = 'settled') {
+      function enterAuraSleep(reason = 'settled') {
         clrT('timer'); clrRaf(); frameWanted = false;
         state.sleeping = true; state.sleepReason = reason;
         state.glow?.setPaused?.(true);
         setA(host, 'data-aura-sleep', '1');
       }
+      const slp = enterAuraSleep;
 
       function drawNow(now) {
         state.rafId = 0;
         frameWanted = false;
         if (isD() || convAura !== state) return;
         if (isH()) { relB(); return; }
-        if (rippleCore?.mountBrandHorizonGlow && state.glow?.mode === 'none') { slpA('settled'); return; }
+        if (rippleCore?.mountBrandHorizonGlow && state.glow?.mode === 'none') { slp('settled'); return; }
 
         const ambient = resolveAmbient(), w = wpA();
         if (ambient <= 0 || w.o) {
           if (hasCvBuf()) { try { state.glow?.clear?.(); } catch {} }
           state.lastOptics = fillOptics(OPTICS_BUF, 0, 0.08, 0, 0, 0, 'none', 0);
-          slpA(w.o ? 'wp-off' : 'ambient-zero');
+          slp(w.o ? 'wp-off' : 'ambient-zero');
           return;
         }
 
@@ -596,19 +598,19 @@
           state.pendingErrorClear = false; if (hasCvBuf()) try { state.glow?.clear?.(); } catch {}
           setPh(state, 'idle', now - IDLE_MS);
           opt.strength = opt.surge = opt.speed = 0; state.lastOptics = opt;
-          return slpA();
+          return enterAuraSleep();
         }
         const hold = (l, r, p, m, f) => { const o = fillOptics(OPTICS_BUF, l, scaleConvReach(r), p, 0, 0, m, 0); state.lastOptics = o; state[f] = true; paint(o, true); };
-        if (stDec) { hold(dark ? .22 : .42, .18, .3, 'awaiting-decision', 'decisionHolding'); return slpA(); }
+        if (stDec) { hold(dark ? .22 : .42, .18, .3, 'awaiting-decision', 'decisionHolding'); return slp(); }
         if (stLng) {
-          if (!checkWindowFocused()) { hold(dark ? .16 : .3, .17, .24, 'long-task-complete', 'unfocusedHold'); attFW(state); return slpA('settled'); }
+          if (!checkWindowFocused()) { hold(dark ? .16 : .3, .17, .24, 'long-task-complete', 'unfocusedHold'); attFW(state); return slp('settled'); }
           setPh(state, 'idle', now - IDLE_MS);
           const iO = computeConvAuraOptics('idle', state.phaseAt, now, dark, false, OPTICS_BUF, da);
-          state.lastOptics = iO; paint(iO, true); return slpA();
+          state.lastOptics = iO; paint(iO, true); return slp();
         }
         const still = !flow || stIdl;
         state.lastOptics = opt; paint(opt, still);
-        if (isD() || !flow || stIdl) { slpA(!flow ? (isP() ? 'hidden' : 'motion-still') : 'settled'); return; }
+        if (isD() || !flow || stIdl) { slp(!flow ? (isP() ? 'hidden' : 'motion-still') : 'settled'); return; }
         state.sleeping = false; state.sleepReason = '';
         if (host.hasAttribute('data-aura-sleep')) host.removeAttribute('data-aura-sleep');
         const PD = { start: START_MS, complete: COMP_MS, 'awaiting-decision': DEC_MS, 'error-halted': ERR_MS, 'long-task-complete': LONG_C_MS, idle: IDLE_MS };
@@ -628,7 +630,7 @@
         if (bkRel) layout(true);
         if (isP()) {
           if (!drawnOnce && hasCvBuf()) drawImm();
-          return slpA('hidden');
+          return slp('hidden');
         }
         if (immediate) { clrRaf(); frameWanted = false; return drawImm(); }
         if (frameWanted) return;
@@ -653,9 +655,9 @@
         const r = bkRel, pChg = getPerfMode() !== lastPerfKey;
         if (r || pChg) { layout(true); state.glow?.invalidate?.(); }
         if (!isP()) { if (r || pChg || state.sleepReason === 'hidden') wakeUp(state); }
-        else { if (r && !drawnOnce && hasCvBuf()) drawImm(); slpA('hidden'); }
+        else { if (r && !drawnOnce && hasCvBuf()) drawImm(); slp('hidden'); }
       };
-      const onBlur = () => { wb = true; slpA('hidden'); };
+      const onBlur = () => { wb = true; slp('hidden'); };
       const onFocus = () => { wb = false; onVis(); };
       const onPaneAct = (ev) => {
         if (isD()) return;

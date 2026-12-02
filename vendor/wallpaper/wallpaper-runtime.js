@@ -40,13 +40,13 @@
       appliedCssMode: '', appliedCssText: '', lastBrandSig: '', lastVarsEventSig: '',
       mediaEl: null, rawMirrorEl: null, fxCanvasEl: null, splitCurtainEl: null,
       mediaTag: '', activeSrc: '', activeObjectUrl: '', renderMode: 'idle', lastError: '',
-      blobFallbackTriedKey: '', blobFallbackInFlight: false, explicitStageSlots: { dark: false, light: false },
+      blobFallbackTriedKey: '', blobFallbackInFlight: false, explicitStageSlots: { dark: false },
       videoRetryCount: 0, videoRetryTimer: null, videoLoadTimer: null, videoResampleTimer: null, videoPausedByRule: false,
       htmlObserver: null, bodyObserver: null, auraObserver: null, dockObserver: null, resizeObserver: null,
       observedResizeNodes: new Set(), listenersBound: false, parallaxBound: false, lastLayoutChanged: true,
       pointerIdleTimer: null, layoutThrottleTimer: null, sceneFollowupTimer: null, postTransitionTimer: null,
       parallaxRafId: 0, cssBatchRafId: 0, pendingParallax: null, currentParallaxScale: 1,
-      lastHoleState: null, lastTelemetrySig: '', lastThemeSwitchTheme: '', lastThemeSwitchAt: 0,
+      lastHoleState: null, lastTelemetrySig: '',
       peekActive: false, admireActive: false, admireEnteredAt: 0, admireKeyDownAt: 0, admireKeyHeld: false, splitActive: false, splitPct: 50, varsCssText: '',
       paletteData: null, dnaData: null, focalPoint: { fx: 0.5, fy: 0.42 },
       smartComposition: null, polarityPressure: null, apcaDiagnostics: null, currentApcaLc: 0,
@@ -94,7 +94,7 @@
       rt.postTransitionTimer = setTimeout(() => {
         rt.postTransitionTimer = null;
         if (!alive()) return;
-        const run = () => { if (!alive()) return; refreshLayout(); rt.dom.applyCssVars({ batch: true }); rt.curator.broadcastCuratorSync(); };
+        const run = () => { if (!alive()) return; refreshLayout(); rt.dom.applyCssVars({ batch: true }); rt.curator.broadcastCuratorSync(true); };
         if (isFn(win.requestIdleCallback)) win.requestIdleCallback(run, { timeout: 120 });
         else run();
       }, Number.isFinite(delayMs) ? delayMs : 400);
@@ -224,15 +224,10 @@
     const onRouteChange = () => { if (alive()) scheduleLayoutRefresh(60); };
     const onWindowMessage = (ev) => { if (!rt.destroyed && ev?.data?.type === 'wallpaper-studio-ready') curator.broadcastCuratorSync(true); };
     const onPerfOrRmChange = () => { if (alive()) { dom.applyCssVars({ batch: true }); syncPlayback(); } };
-    const onThemeSwitch = (ev) => {
+    const onThemeSwitch = () => {
       if (!alive()) return;
-      const d = ev?.detail && typeof ev.detail === 'object' ? ev.detail : {};
-      const eff = d.effectiveTheme === 'light' || d.effectiveTheme === 'dark' ? d.effectiveTheme : '';
-      if (eff && doc.documentElement?.getAttribute?.('data-ag-cs-theme') !== eff) doc.documentElement?.setAttribute?.('data-ag-cs-theme', eff);
-      if (d.forceSlotSync === true && rt.state.syncLightDarkSlot) rt.state.syncLightDarkSlot = false;
-      rt.lastThemeSwitchTheme = eff || curator.detectHostThemeMeta().theme;
-      rt.lastThemeSwitchAt = Date.now();
-      dom.cancelCssBatchRaf?.(); renderMedia(); dom.applyCssVars({ batch: false, forceSync: true });
+      // 统一深色沉浸舞台：切主题不重建媒体、不切浅色槽，仅同步光学令牌并在过渡结束后补发只读遥测
+      dom.cancelCssBatchRaf?.(); dom.applyCssVars({ batch: false, forceSync: true }); dom.syncProceduralState(false);
       if (isInThemeTransition()) schedulePostTransitionSync(400);
     };
     const onDocDblClick = admireCtl.onDocDblClick;
@@ -319,29 +314,23 @@
       if (!isFn(MO)) return;
       const obs = (el, attrs, fn) => { if (!el) return null; const m = new MO(fn); try { m.observe(el, { attributes: true, attributeFilter: attrs }); } catch {} return m; };
       const htmlEl = doc.documentElement, CS = 'data-ag-cs-';
-      const H_ATTRS = 'win-blur prism-mode motion theme palette light-preset accent pp-open sidebar-collapsed perf-mode ignore-rm lang stream-active'.split(' ').map((k) => (k === 'prism-mode' || k === 'pp-open' ? `data-ag-${k}` : CS + k));
+      const H_ATTRS = 'win-blur prism-mode motion palette accent pp-open sidebar-collapsed perf-mode ignore-rm lang stream-active'.split(' ').map((k) => (k === 'prism-mode' || k === 'pp-open' ? `data-ag-${k}` : CS + k));
       rt.htmlObserver = obs(htmlEl, H_ATTRS, (records) => {
         if (rt.destroyed) return;
-        let thChg = false, palChg = false, lpChg = false;
+        let palChg = false, lpChg = false;
         for (let i = 0; i < records.length; i++) {
           const a = records[i]?.attributeName || '';
           if (a === `${CS}win-blur`) {
             rt.winBlurred = htmlEl.getAttribute(`${CS}win-blur`) === '1' && !isActiveSidecarIframe();
             if (rt.winBlurred) { setPeek(false); admireCtl.handleWindowBlur?.(); }
-          } else if (a === `${CS}theme`) thChg = true;
-          else if (a === `${CS}palette` || a === `${CS}light-preset` || a === `${CS}accent`) palChg = true;
+          } else if (a === `${CS}palette` || a === `${CS}accent`) palChg = true;
           else if (a === 'data-ag-prism-mode' || a === `${CS}sidebar-collapsed` || a === `${CS}lang` || a === `${CS}perf-mode` || a === `${CS}ignore-rm`) lpChg = true;
         }
-        const curTh = htmlEl.getAttribute(`${CS}theme`) || '';
-        const skipDup = thChg && !palChg && curTh === rt.lastThemeSwitchTheme && (Date.now() - rt.lastThemeSwitchAt) < 80;
-        if ((thChg || palChg) && !skipDup && rt.state.enabled) renderMedia();
-        else {
-          if (lpChg && rt.state.enabled) {
-            if (isInThemeTransition()) { dom.applyCssVars({ batch: false }); schedulePostTransitionSync(400); }
-            else { refreshLayout(); dom.applyCssVars(); }
-          }
-          syncPlayback();
+        if ((palChg || lpChg) && rt.state.enabled) {
+          if (isInThemeTransition()) { dom.applyCssVars({ batch: false }); schedulePostTransitionSync(400); }
+          else { if (lpChg) refreshLayout(); dom.applyCssVars(); if (palChg) dom.syncProceduralState(false); }
         }
+        syncPlayback();
       });
       const syncDockObserver = () => {
         if (rt.dockObserver || rt.destroyed) return;
@@ -505,9 +494,7 @@
       const sKey = (rev, sp) => `${rev}:${sp.slotKey}:${specKey(sp)}`;
       const prevBlobKey = sKey(prevRev, curator.resolveActiveMediaSpec());
       const prevMediaKey = curator.getCurrentMediaKey(), prevRecipes = rt.state.mediaRecipes;
-      if (nextCfg.slots && typeof nextCfg.slots === 'object') {
-        for (const k of ['dark', 'light']) { if (RE_STAGE.test(String(nextCfg.slots[k]?.stage || ''))) rt.explicitStageSlots[k] = true; }
-      }
+      if (RE_STAGE.test(String(nextCfg.slots?.dark?.stage || ''))) rt.explicitStageSlots.dark = true;
       rt.state = normalizeWallpaperConfig(nextCfg, rt.state);
       curator.reconcileRecipesOnConfig(nextCfg, prevMediaKey, prevRecipes);
       const nextBlobKey = sKey(rt.state.rev, curator.resolveActiveMediaSpec());
@@ -529,7 +516,7 @@
       if (patch.dimOverlay !== undefined) slot.dimOverlay = rt.state.dimOverlay = clampNum(patch.dimOverlay, 0, 0.85, rt.state.dimOverlay);
       if ('convOverlay' in patch) { rt.state.convOverlay = patch.convOverlay === null || patch.convOverlay === '' ? null : clampNum(patch.convOverlay, 0, 1, rt.state.convOverlay); touched = true; }
       if (patch.fit === 'cover' || patch.fit === 'contain') slot.fit = rt.state.fit = patch.fit;
-      if (RE_STAGE.test(String(patch.stage || ''))) { slot.stage = patch.stage; rt.explicitStageSlots[curator.getActiveSlotKey()] = true; touched = true; }
+      if (RE_STAGE.test(String(patch.stage || ''))) { slot.stage = patch.stage; rt.explicitStageSlots.dark = true; touched = true; }
       if (RE_MOOD.test(String(patch.directorMood || ''))) { slot.directorMood = patch.directorMood; touched = true; }
       if (/^(?:focus|balanced|airy|custom)$/.test(String(patch.preset || ''))) slot.preset = patch.preset;
       if (RE_VIBE.test(String(patch.vibe || ''))) slot.vibe = patch.vibe;

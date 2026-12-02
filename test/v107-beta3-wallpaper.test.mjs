@@ -1946,44 +1946,40 @@ test('Issue #59 regression: WALLPAPER_CSS penetrates v2.34+ inset-shell, sheet, 
   const codeWithoutComments = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '');
   assert.equal(/\binnerHTML\b/.test(codeWithoutComments), false, 'wallpaper-client.js must contain 0 innerHTML usage');
 
-  // Dark + light outer shell & sheet containers must be transparent under concise html[data-ag-wp-live] gate (no outer color-mix stacking)
+  // Unified dark cinema outer shell & sheet containers must be transparent under concise html[data-ag-wp-live] gate (no outer color-mix stacking)
   assert.match(
     css,
-    /html(?:\[data-ag-wp-live\])+ :is\(\.agy-shell,\.agy-inset-shell,\.agy-sheet,\[data-ag-cs-home-sheet="1"\],\[data-main-content-body\]\)\{background:transparent !important;background-color:transparent !important;\}/,
+    /html(?:\[data-ag-wp-live\])+ :is\(\.agy-shell,\.agy-inset-shell,\.agy-sheet,\[data-ag-cs-home-sheet="1"\],\[data-main-content-body\]\)\{background:transparent !important;\}/,
     'Outer shell/inset-shell/sheet/home-sheet/main-content-body must be transparent under html[data-ag-wp-live]'
+  );
+  assert.match(
+    css,
+    /html(?:\[data-ag-wp-live\])+ :is\(\.agy-shell,\.agy-inset-shell,\.agy-sheet,\[data-main-content-body\],\[data-testid="sidebar-split"\],\[data-testid="sidebar-split"\]>div:first-child\)\{background-color:transparent !important;background-image:none !important;/,
+    'Outer shell/sheet/sidebar-split must clear background-color & background-image under html[data-ag-wp-live]'
   );
   assert.match(
     css,
     /html\[data-ag-wp-live="dark"\](?:\[data-ag-wp-live\])*:not\(\[data-ag-prism-wp-stage\]\) :is\(aside,\[data-testid="sidebar-split"\]>div:first-child,\.agy-shell \.bg-sidebar\)/,
     'Dark mode html[data-ag-wp-live="dark"] must style sidebar translucency including .agy-shell .bg-sidebar'
   );
-  assert.match(
-    css,
-    /html\[data-ag-wp-live="light"\](?:\[data-ag-wp-live\])*:not\(\[data-ag-prism-wp-stage\]\) :is\(aside,\[data-testid="sidebar-split"\]>div:first-child,\.agy-shell \.bg-sidebar\)/,
-    'Light mode html[data-ag-wp-live="light"] must style sidebar translucency including .agy-shell .bg-sidebar'
-  );
+  assert.equal(css.includes('data-ag-wp-live="light"'), false, 'Unified dark cinema stage must not emit obsolete data-ag-wp-live="light" rules');
 
   // Nested two-layer flex-1 containers inside .agy-sheet must be transparent under html[data-ag-wp-live]
   assert.match(
     css,
-    /html(?:\[data-ag-wp-live\])+ \.agy-sheet>div\.flex-1\.min-h-0\.flex\.flex-col,html(?:\[data-ag-wp-live\])+ \.agy-sheet>div\.flex-1\.min-h-0\.flex\.flex-col>div\.flex-1\.min-w-0\.h-full\{background:transparent !important;background-color:transparent !important;\}/,
+    /html(?:\[data-ag-wp-live\])+ \.agy-sheet>div\.flex-1\.min-h-0\.flex\.flex-col,html(?:\[data-ag-wp-live\])+ \.agy-sheet>div\.flex-1\.min-h-0\.flex\.flex-col>div\.flex-1\.min-w-0\.h-full\{background:transparent !important;\}/,
     'Nested .agy-sheet > div.flex-1.min-h-0.flex.flex-col and > div.flex-1.min-w-0.h-full must be transparent'
   );
 
-  // Sidebar rule keeps existing substring order and appends .agy-shell .bg-sidebar in both dark and light rules
+  // Sidebar rule keeps existing substring order and appends .agy-shell .bg-sidebar in unified dark rule
   const sidebarMatches = css.match(/:is\(aside,\[data-testid="sidebar-split"\]>div:first-child,\.agy-shell \.bg-sidebar\)/g) || [];
-  assert.equal(sidebarMatches.length, 2, 'Dark & light html[data-ag-wp-live=*] sidebar selectors must include .agy-shell .bg-sidebar after existing order');
+  assert.equal(sidebarMatches.length, 1, 'Unified dark html[data-ag-wp-live="dark"] sidebar selector must include .agy-shell .bg-sidebar after existing order');
 
-  // Tuned conversation seat scrims (dark default ~52%, light default ~66%, customizable via --ag-prism-wp-conv-scrim)
+  // Tuned dark conversation seat scrim (default ~52%, customizable via --ag-prism-wp-conv-scrim)
   assert.match(
     css,
     /html\[data-ag-wp-live="dark"\](?:\[data-ag-wp-live\])*:not\(\[data-ag-prism-wp-stage\]\) \[data-ag-cs-conv-seat="1"\]\{background-color:color-mix\(in srgb,var\(--background,#0B0B0E\) var\(--ag-prism-wp-conv-scrim,52%\),transparent\) !important;\}/,
     'Dark conv-seat scrim should default to 52% color-mix and honor --ag-prism-wp-conv-scrim'
-  );
-  assert.match(
-    css,
-    /html\[data-ag-wp-live="light"\](?:\[data-ag-wp-live\])*:not\(\[data-ag-prism-wp-stage\]\) \[data-ag-cs-conv-seat="1"\]\{background-color:color-mix\(in srgb,var\(--background,#F4F7FB\) var\(--ag-prism-wp-conv-scrim,66%\),transparent\) !important;\}/,
-    'Light conv-seat scrim should default to 66% color-mix and honor --ag-prism-wp-conv-scrim'
   );
 
   // Runtime airtight Browser Hole avoidance: syncHoleAvoidance removes data-ag-wp-live on browser/drawer hole and restores it when cleared
@@ -2010,11 +2006,11 @@ test('Issue #59 regression: WALLPAPER_CSS penetrates v2.34+ inset-shell, sheet, 
 
   holeEnv.html.setAttribute('data-ag-cs-theme', 'light');
   holeClient.previewVisualVars({});
-  assert.equal(holeEnv.html.getAttribute('data-ag-wp-live'), 'light', 'Light theme must set data-ag-wp-live="light"');
+  assert.equal(holeEnv.html.getAttribute('data-ag-wp-live'), 'dark', 'Unified dark cinema stage keeps data-ag-wp-live="dark" even if host theme attr is light');
   holeEnv.body.setAttribute('data-has-drawer-browser-hole', 'true');
   assert.equal(holeEnv.html.getAttribute('data-ag-wp-live'), null, 'syncHoleAvoidance must remove data-ag-wp-live on drawer browser hole');
   holeEnv.body.removeAttribute('data-has-drawer-browser-hole');
-  assert.equal(holeEnv.html.getAttribute('data-ag-wp-live'), 'light', 'Clearing drawer browser hole must restore data-ag-wp-live="light"');
+  assert.equal(holeEnv.html.getAttribute('data-ag-wp-live'), 'dark', 'Clearing drawer browser hole must restore data-ag-wp-live="dark"');
   holeClient.destroy();
   assert.equal(holeEnv.html.getAttribute('data-ag-wp-live'), null, 'destroy() must remove data-ag-wp-live');
 });

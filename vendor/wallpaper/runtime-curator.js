@@ -168,9 +168,9 @@
       };
     }
 
-    const getActiveSlotKey = () => (detectHostThemeMeta().theme === 'light' ? 'light' : 'dark');
-    const getEffectiveSlotKey = () => (rt.state.syncLightDarkSlot ? 'dark' : getActiveSlotKey());
-    const getActiveSlot = () => rt.state.slots[getEffectiveSlotKey()] || rt.state.slots.dark;
+    const getActiveSlotKey = () => 'dark';
+    const getEffectiveSlotKey = () => 'dark';
+    const getActiveSlot = () => rt.state.slots.dark;
 
     function readAgentSignals() {
       let phase = 'idle';

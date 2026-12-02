@@ -1819,6 +1819,7 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
     if (wp?.c) {
       const [a, b, c, d] = wp.c, mul = (v, k) => v.map((x) => M.min(1, x * k)), mw = (v, w) => v.map((x) => x + (1 - x) * w);
       const lk = a[0] * .2126 + a[1] * .7152 + a[2] * .0722 > .76 ? .76 : 1;
+      hu.pre1[2] = M.max(prism, .36);
       hu.modes = [1, 1, 4, 0]; hu.baseA = mul(a, .86); hu.baseB = mul(b, .92); hu.prismA = c; hu.prismB = d;
       hu.lightA = mul(a, lk); hu.lightB = mul(b, lk); hu.surgeLead = mw(a, .35); hu.chimeLead = mw(d, .45); hu.hotAnchor = mul(c, .72);
     }
@@ -1863,8 +1864,9 @@ outColor=clamp(vec4(premulRgb,outAlpha),0.,1.);
     if (semanticCode === 2) return dark ? s(217 - 41 * w, 88 - 28 * w, 93 - 25 * w) : s(220 - 62 * w, 38 - 10 * w, 38 - 8 * w);
     if (semanticCode >= 3) return dark ? s(80 + 12 * w, 190 + 8 * w, 147 + 105 * w) : s(5 - 3 * w, 150 - 18 * w, 105 + 94 * w);
     if (_wp?.c) {
-      const a = _wp.c[0], b = _wp.c[dark ? 2 : 1], k = !dark && a[0] * .2126 + a[1] * .7152 + a[2] * .0722 > .76 ? 194 : 255;
-      return s((a[0] + (b[0] - a[0]) * w) * k, (a[1] + (b[1] - a[1]) * w) * k, (a[2] + (b[2] - a[2]) * w) * k);
+      const f = (phase - M.floor(phase)) * 4, i = f | 0, u = f - i, a = _wp.c[i], b = _wp.c[(i + 1) & 3];
+      const k = !dark && a[0] * .2126 + a[1] * .7152 + a[2] * .0722 > .76 ? 194 : 255;
+      return s((a[0] + (b[0] - a[0]) * u) * k, (a[1] + (b[1] - a[1]) * u) * k, (a[2] + (b[2] - a[2]) * u) * k);
     }
     if (spectrumCode === 6) return horizonPrismRgb(phase, out, 2);
     if (spectrumCode === 5) return dark ? s(158 + 58 * w, 168 + 56 * w, 185 + 52 * w) : s(68 + 38 * w, 81 + 40 * w, 102 + 43 * w);

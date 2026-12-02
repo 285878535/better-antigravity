@@ -1531,7 +1531,7 @@ test('savePatch: 显式 slots.source 不被遗留 mediaPath 覆写、enabled:fal
     assert.equal(switchToBuiltin.config.path, '');
     assert.equal(switchToBuiltin.config.mediaType, '');
 
-    // 2) 浅色槽旧文件被删除后，暗色槽切换壁纸绝不被连坐阻断，且浅色槽仅记录非阻断警告
+    // 2) 单槽模式统一以 slots.dark 为真源：旧 light 槽文件缺失不阻断 dark 槽切换；slotMediaUrls.light 镜像统一单槽
     const dualSeed = await svc.handleRpc('save-config', {
       enabled: true,
       slots: {
@@ -1540,7 +1540,7 @@ test('savePatch: 显式 slots.source 不被遗留 mediaPath 覆写、enabled:fal
       },
     });
     assert.equal(dualSeed.ok, true);
-    assert.ok(dualSeed.config.slotMediaUrls.light);
+    assert.ok(dualSeed.config.slotMediaUrls.dark);
 
     fs.unlinkSync(lightDead);
 
@@ -1554,10 +1554,9 @@ test('savePatch: 显式 slots.source 不被遗留 mediaPath 覆写、enabled:fal
     assert.equal(switchDarkWhileLightDead.config.slots.dark.source.kind, 'local');
     assert.equal(path.normalize(switchDarkWhileLightDead.config.slots.dark.source.path), path.normalize(realDarkB));
     assert.ok(switchDarkWhileLightDead.config.slotMediaUrls.dark);
-    assert.equal(switchDarkWhileLightDead.config.slotMediaUrls.light, '');
-    assert.equal(switchDarkWhileLightDead.warnings?.light, 'file-not-found');
+    assert.equal(switchDarkWhileLightDead.config.slotMediaUrls.light, switchDarkWhileLightDead.config.slotMediaUrls.dark);
 
-    // 主动切换损坏目标槽本身仍须被拦截
+    // 主动传入缺失媒体路径仍须被拦截
     const badExplicitLight = await svc.handleRpc('save-config', {
       enabled: true,
       slot: 'light',

@@ -627,9 +627,9 @@
     let actualOk;
     if (isAch) {
       const warmSilver = ok.C >= 0.008 && ok.H >= 25 && ok.H <= 85;
-      const mH = warmSilver ? 60 : 238;
-      const mL = light ? 0.42 : 0.78;
-      const mC = light ? 0.016 : 0.012;
+      const mH = warmSilver ? 62 : 228;
+      const mL = light ? 0.42 : 0.80;
+      const mC = light ? 0.016 : 0.024;
       outRgb = oklchToRgbGamutSafe(mL, mC, mH);
       actualOk = rgbToOklch(outRgb);
     } else if (archetype === 'minimal-editorial' && !sp0Ok) {

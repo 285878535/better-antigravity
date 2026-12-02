@@ -138,15 +138,25 @@ export function buildStudioIframeSyncStatement(syncMsgJson, studioPort = 0) {
 }
 
 export async function dispatchSetThemeAction(rpc, rawPayload = {}, { preferredEntry = null } = {}) {
+  const run = () => dispatchSetThemeActionUnlocked(rpc, rawPayload, { preferredEntry });
+  if (!rpc || typeof rpc !== 'object') return run();
+  const prev = rpc._themeSetQueue || Promise.resolve();
+  const next = prev.then(run, run);
+  rpc._themeSetQueue = next.then(() => undefined, () => undefined);
+  return next;
+}
+
+async function dispatchSetThemeActionUnlocked(rpc, rawPayload = {}, { preferredEntry = null } = {}) {
   const inp = rawPayload && typeof rawPayload === 'object' && !Array.isArray(rawPayload) ? rawPayload : {};
   const mode = typeof inp.mode === 'string' && inp.mode.trim() ? inp.mode.trim().toLowerCase() : 'toggle';
   if (!VALID_THEME_MODES.has(mode)) return { ok: false, error: `Invalid theme mode: ${mode}` };
   const cdp = rpc.getCdp?.();
   const picked = pickTrustedHostEntry(rpc, preferredEntry);
 
-  const evalToggle = async (targetEntry, ctxId, targetMode) => {
+  const evalToggle = async (targetEntry, ctxId, targetMode, skipWpSave = false) => {
     const mJson = serializeJsonForEval(targetMode);
-    const expr = `(()=>{try{const f=window.__agPrismToggleTheme||globalThis.__agPrismToggleTheme;return typeof f==='function'?f(${mJson}):{ok:false,error:'toggle_theme_unavailable'};}catch(e){return{ok:false,error:String(e&&e.message||e).slice(0,200)};}})()`;
+    const callExpr = skipWpSave ? `f(${mJson},null,null,true)` : `f(${mJson})`;
+    const expr = `(()=>{try{const f=window.__agPrismToggleTheme||globalThis.__agPrismToggleTheme;return typeof f==='function'?${callExpr}:{ok:false,error:'toggle_theme_unavailable'};}catch(e){return{ok:false,error:String(e&&e.message||e).slice(0,200)};}})()`;
     const p = { expression: expr, returnByValue: true, awaitPromise: false };
     if (typeof ctxId === 'number') p.contextId = ctxId;
     try {
@@ -156,13 +166,22 @@ export async function dispatchSetThemeAction(rpc, rawPayload = {}, { preferredEn
     }
   };
 
+  let svc = null;
+  let preMutSeq = -1;
+  try {
+    svc = await rpc.channelOrchestrator?.ensureWallpaperService?.();
+    if (typeof svc?.getMutationSeq === 'function') preMutSeq = svc.getMutationSeq();
+  } catch {}
+
   let nextOv = '';
   let effTheme = '';
+  let pausedWallpaper = false;
   if (picked) {
-    const val = await evalToggle(picked.entry, picked.ctxId, mode);
+    const val = await evalToggle(picked.entry, picked.ctxId, mode, false);
     if (val && val.ok && (val.themeOverride === 'auto' || val.themeOverride === 'dark' || val.themeOverride === 'light')) {
       nextOv = val.themeOverride;
       effTheme = val.effectiveTheme === 'light' ? 'light' : 'dark';
+      pausedWallpaper = Boolean(val.pausedWallpaper);
     }
   }
   if (!nextOv) {
@@ -180,10 +199,24 @@ export async function dispatchSetThemeAction(rpc, rawPayload = {}, { preferredEn
     }
   } catch {}
 
+  try {
+    if (!svc) svc = await rpc.channelOrchestrator?.ensureWallpaperService?.();
+    if (pausedWallpaper && typeof svc?.handleRpc === 'function') {
+      const curCfg = typeof svc?.getConfigSync === 'function' ? svc.getConfigSync('dark') : null;
+      const curSeq = typeof svc?.getMutationSeq === 'function' ? svc.getMutationSeq() : -1;
+      const userAlreadyRestored = Boolean(curCfg?.enabled) && preMutSeq >= 0 && curSeq > preMutSeq;
+      if (!userAlreadyRestored && curCfg?.enabled !== false) {
+        await svc.handleRpc('save-config', { enabled: false }).catch(() => null);
+      }
+    } else if (!pausedWallpaper && typeof svc?.reconcileActiveLiveScene === 'function') {
+      await svc.reconcileActiveLiveScene('theme-switch', { activeTheme: 'dark' }).catch(() => null);
+    }
+  } catch {}
+
   for (const other of rpc.sessionRegistry?.sessions?.values?.() || []) {
     if (!other || other === picked?.entry || other.session?.closed || other.wallpaperSkipped) continue;
     const t = rpc.resolveTrustedBroadcastContextId(other);
-    if (t.ok) await evalToggle(other, t.contextId, nextOv).catch(() => null);
+    if (t.ok) await evalToggle(other, t.contextId, nextOv, true).catch(() => null);
   }
 
   const studioPort = resolveStudioPortFromRpc(rpc);
@@ -191,11 +224,8 @@ export async function dispatchSetThemeAction(rpc, rawPayload = {}, { preferredEn
   const studioMeta = buildStudioMasterMeta(studioPort);
   let latestCfg = null;
   try {
-    const svc = await rpc.channelOrchestrator?.ensureWallpaperService?.();
-    if (typeof svc?.reconcileActiveLiveScene === 'function') {
-      await svc.reconcileActiveLiveScene('theme-switch', { activeTheme: effTheme }).catch(() => null);
-    }
-    latestCfg = typeof svc?.getConfigSync === 'function' ? svc.getConfigSync(effTheme) : null;
+    if (!svc) svc = await rpc.channelOrchestrator?.ensureWallpaperService?.();
+    latestCfg = typeof svc?.getConfigSync === 'function' ? svc.getConfigSync('dark') : null;
   } catch {}
   const activeSkin = detectActiveSkinFromConfig(cdp);
   const syncPayload = {

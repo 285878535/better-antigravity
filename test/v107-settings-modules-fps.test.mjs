@@ -666,31 +666,35 @@ test('prism-rim-canvas (1A & #8b): follows targetFps (native/180/120/60) without
   px += 12;
   ctl.onPointerMove({ clientX: px, clientY: 140 });
   clock.flushRafs(5);
-  assert.equal(lastGradientStops[0][1], 'rgba(255,255,255,.94)', 'Light obsidian + alabaster must use white specular core at stop 0');
-  assert.equal(lastGradientStops[1][1], '#FCD34D', 'Light obsidian + alabaster must carry luminous warm watercolor hue at stop 1');
+  assert.equal(lastGradientStops[0][1], 'rgba(255,255,255,.98)', 'Light obsidian + alabaster must use white specular core at stop 0');
+  assert.equal(lastGradientStops[1][1], 'rgba(255,255,255,.92)', 'Light obsidian + alabaster must use pearlescent halo at stop 1');
+  assert.equal(lastGradientStops[2][1], '#F3DAC4', 'Light obsidian + alabaster must carry luminous warm pearl hue at stop 2');
 
   html.setAttribute('data-ag-cs-palette', 'host');
   px += 12;
   ctl.onPointerMove({ clientX: px, clientY: 140 });
   clock.flushRafs(5);
-  assert.equal(lastGradientStops[0][1], 'rgba(255,255,255,.94)', 'Light host + alabaster must use white specular core at stop 0');
-  assert.equal(lastGradientStops[1][1], '#60A5FA', 'Light host + alabaster must stay default luminous blue hue at stop 1');
+  assert.equal(lastGradientStops[0][1], 'rgba(255,255,255,.98)', 'Light host + alabaster must use white specular core at stop 0');
+  assert.equal(lastGradientStops[1][1], 'rgba(255,255,255,.92)', 'Light host + alabaster must use pearlescent halo at stop 1');
+  assert.equal(lastGradientStops[2][1], '#C8DDF5', 'Light host + alabaster must stay default cool blue pearl hue at stop 2');
 
   html.setAttribute('data-ag-cs-palette', 'warm');
   px += 12;
   ctl.onPointerMove({ clientX: px, clientY: 140 });
   clock.flushRafs(5);
-  assert.equal(lastGradientStops[0][1], 'rgba(255,255,255,.94)', 'Light warm palette must keep white specular core at stop 0');
-  assert.equal(lastGradientStops[1][1], '#FCD34D', 'Light warm palette must keep luminous warm watercolor hue at stop 1');
+  assert.equal(lastGradientStops[0][1], 'rgba(255,255,255,.98)', 'Light warm palette must keep white specular core at stop 0');
+  assert.equal(lastGradientStops[1][1], 'rgba(255,255,255,.92)', 'Light warm palette must keep pearlescent halo at stop 1');
+  assert.equal(lastGradientStops[2][1], '#F3DAC4', 'Light warm palette must keep luminous warm pearl hue at stop 2');
 
-  for (const [tone, expectedHue] of [['cobalt', '#7DD3FC'], ['iris', '#DDD6FE'], ['amber', '#FEF08A'], ['mono', '#E0F2FE']]) {
+  for (const [tone, expectedHue] of [['cobalt', '#C5E2F5'], ['iris', '#DCD2F5'], ['amber', '#F3E4BC'], ['mono', '#DCE2EA']]) {
     accentTone = tone;
     html.setAttribute('data-ag-cs-accent', tone);
     px += 12;
     ctl.onPointerMove({ clientX: px, clientY: 140 });
     clock.flushRafs(5);
-    assert.equal(lastGradientStops[0][1], 'rgba(255,255,255,.94)', `Light ${tone} must use white specular core at stop 0`);
-    assert.equal(lastGradientStops[1][1], expectedHue, `Light ${tone} must carry luminous watercolor hue ${expectedHue} at stop 1`);
+    assert.equal(lastGradientStops[0][1], 'rgba(255,255,255,.98)', `Light ${tone} must use white specular core at stop 0`);
+    assert.equal(lastGradientStops[1][1], 'rgba(255,255,255,.92)', `Light ${tone} must use pearlescent halo at stop 1`);
+    assert.equal(lastGradientStops[2][1], expectedHue, `Light ${tone} must carry luminous pearl hue ${expectedHue} at stop 2`);
   }
   accentTone = 'follow';
   html.setAttribute('data-ag-cs-accent', 'follow');

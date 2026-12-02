@@ -817,10 +817,10 @@ test('Wave L #2 (前端): dock-tab-wallpaper 切槽/切宿主主题清空 ui.sel
   await new Promise((r) => setTimeout(r, 30));
   assert.ok(hostEl.querySelector('[data-testid="prism-wp-we-props"]'), 'select-steam 完成后应渲染属性面板');
 
-  // 切换到浅色槽（浅色槽为 builtin daylight-blinds）-> 必须清空 ui.selSc，绝不把深色槽 scene 面板串台到浅色槽
-  hostEl.querySelector('[data-testid="prism-wp-slot-light"]').click();
-  await new Promise((r) => setTimeout(r, 25));
-  assert.equal(Boolean(hostEl.querySelector('[data-testid="prism-wp-we-props"]')), false, '切换到非场景浅色槽后必须清空 ui.selSc 不串台');
+  // 切换到 Optics 子页签后切回 Gallery -> WE 属性面板随上下文切换清理并按需重挂
+  hostEl.querySelector('[data-testid="prism-wp-subtab-optics"]').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(Boolean(hostEl.querySelector('[data-testid="prism-wp-we-props"]')), false, '切离 Gallery 子页签必须卸载 WE 属性面板');
   dock.destroy();
 });
 
@@ -974,8 +974,9 @@ test('Wave L #2/#3/#4/#5 (后端): 跨切换记忆、enabled 复开/主题切换
     assert.equal(reEnable.config.liveScene.switchSeq, 3);
     assert.equal(wgc1.startCalls[2].fps, 60);
 
-    // 5) dispatchSetThemeAction 切到 light（浅色槽为 builtin）-> 立即真关窗停桥；切回 dark -> reconcile 拉起并推宿主 applyConfig
+    // 5) dispatchSetThemeAction 单槽下切主题且未暂关壁纸时不冗余重连；若暂关壁纸 (pausedWallpaper:true) 则立即真关窗停桥
     const hostEvalExprs = [];
+    let pauseOnNextLight = false;
     const hostEntry = {
       id: 'win-theme-1',
       session: {
@@ -985,7 +986,7 @@ test('Wave L #2/#3/#4/#5 (后端): 跨切换记忆、enabled 复开/主题切换
           if (String(params?.expression || '').includes('__agPrismToggleTheme')) {
             const m = /"([a-z]+)"/.exec(String(params.expression));
             const mode = m ? m[1] : 'toggle';
-            return { result: { value: { ok: true, themeOverride: mode, effectiveTheme: mode } } };
+            return { result: { value: { ok: true, themeOverride: mode, effectiveTheme: mode, ...(pauseOnNextLight && mode === 'light' ? { pausedWallpaper: true } : {}) } } };
           }
           return { result: { value: { ok: true } } };
         },
@@ -998,15 +999,45 @@ test('Wave L #2/#3/#4/#5 (后端): 跨切换记忆、enabled 复开/主题切换
       sessionRegistry: { sessions: new Map([['win-theme-1', hostEntry]]) },
       channelOrchestrator: { ensureWallpaperService: async () => svc1 },
     };
-    const toLight = await dispatchSetThemeAction(fakeRpc, { mode: 'light' });
-    assert.equal(toLight.ok, true);
-    assert.equal(wgc1.stopCalls.length, 3, '切到非场景浅色主题应立即真关窗停桥');
-    assert.equal(wgc1.standbyCalls.length, 0, '切到非场景浅色主题不得进入 WARM_STANDBY');
-    const toDark = await dispatchSetThemeAction(fakeRpc, { mode: 'dark' });
-    assert.equal(toDark.ok, true);
+    const keepDarkOnAuto = await dispatchSetThemeAction(fakeRpc, { mode: 'auto' });
+    assert.equal(keepDarkOnAuto.ok, true);
+    assert.equal(wgc1.stopCalls.length, 2, '壁纸开启期间切 auto 不得关停 live-scene');
+    assert.equal(wgc1.startCalls.length, 3, '壁纸开启期间切主题不得冗余重建 live-scene');
+
+    pauseOnNextLight = true;
+    const toLightPause = await dispatchSetThemeAction(fakeRpc, { mode: 'light' });
+    assert.equal(toLightPause.ok, true);
+    assert.equal(wgc1.stopCalls.length, 3, '点太阳暂关壁纸切浅色必须立即真关窗停桥');
+    assert.equal(wgc1.standbyCalls.length, 0, '暂关壁纸不得进入 WARM_STANDBY');
+    const reEnabled = await svc1.handleRpc('save-config', { enabled: true });
+    assert.equal(reEnabled.ok, true);
     assert.equal(svc1.getConfigSync('dark').liveScene.workshopId, '887766');
     assert.equal(svc1.getConfigSync('dark').liveScene.switchSeq, 4);
-    assert.equal(hostEvalExprs.some((e) => e.includes('__agPrismWallpaper?.applyConfig?.') && e.includes('"switchSeq":4')), true);
+
+    // 5b) Codex P1 回归：多窗延迟广播期间若用户点击恢复壁纸，迟到的 set-theme 绝不可再次覆盖为 enabled=false
+    const slaveEntry = {
+      id: 'win-theme-slave',
+      session: {
+        closed: false,
+        send: async (_m, params) => {
+          const expr = String(params?.expression || '');
+          if (expr.includes('__agPrismToggleTheme')) {
+            await new Promise((r) => setTimeout(r, 35));
+            assert.ok(expr.includes('true'), 'passive window broadcast must pass skipWpSave=true');
+          }
+          return { result: { value: { ok: true } } };
+        },
+      },
+    };
+    fakeRpc.sessionRegistry.sessions.set('win-theme-slave', slaveEntry);
+    const raceTask = dispatchSetThemeAction(fakeRpc, { mode: 'light' });
+    await new Promise((r) => setTimeout(r, 10));
+    await svc1.handleRpc('save-config', { enabled: true });
+    const raceRes = await raceTask;
+    assert.equal(raceRes.ok, true);
+    assert.equal(svc1.getConfigSync('dark').enabled, true, '并发恢复后迟到的跨窗广播绝不可撤销 enabled=true');
+    assert.ok(hostEvalExprs.at(-1).includes('"enabled":true'), '并发恢复后跨窗广播必须携带 enabled:true');
+    fakeRpc.sessionRegistry.sessions.delete('win-theme-slave');
 
     // 6) we-scene-props-reset 与 we-scene-props-sync-we 实时应用全量 wePayload
     applyPayloads.length = 0;
@@ -1096,17 +1127,17 @@ test('Codex P1/P2 回归：白名单路由 sync-we/reset、reconcile 并发目�
       slots: { dark: { mediaType: 'live-scene', source: { kind: 'steam', steamId: '554433', path: path.join(sceneDir, 'preview.jpg'), mediaType: 'scene', sceneId: '554433' } } },
     });
     await mockWgc.stopLiveBridge();
-    // 1) dark reconcile 在 detectEnvironment 挂起期间，立刻切到 light(builtin) 并触发二次 reconcile -> 合并追随最新目标，绝不提交旧暗槽
+    // 1) dark reconcile 在 detectEnvironment 挂起期间，立刻关闭壁纸 (enabled: false) 并触发二次 reconcile -> 合并追随最新目标，绝不提交旧场景
     gateDetect = true;
-    const pDark = svc.reconcileActiveLiveScene('boot', { activeTheme: 'dark' });
+    const pBoot = svc.reconcileActiveLiveScene('boot', { activeTheme: 'dark' });
     await new Promise((r) => setTimeout(r, 10));
-    curTheme = 'light';
-    const pLight = svc.reconcileActiveLiveScene('theme-switch', { activeTheme: 'light' });
+    await svc.handleRpc('save-config', { enabled: false });
+    const pStop = svc.reconcileActiveLiveScene('disable', { activeTheme: 'dark' });
     releaseDetect?.();
-    const [r1, r2] = await Promise.all([pDark, pLight]);
+    const [r1, r2] = await Promise.all([pBoot, pStop]);
     assert.equal(r1.ok, true);
     assert.equal(r2.ok, true);
-    assert.equal(svc.getConfigSync('light').liveScene, undefined);
+    assert.equal(svc.getConfigSync('dark').liveScene, undefined);
     assert.equal(mockWgc.getActiveBridge(), null);
     assert.ok(standbyCount >= 0);
 
@@ -1124,7 +1155,7 @@ test('Codex P1/P2 回归：白名单路由 sync-we/reset、reconcile 并发目�
 });
 
 test('Wave L P0/P2 回归：200 项多属性场景仅下发最小差异键（含 native 还原默认值），且 dock-we-props 采用两行独立不裁切表头', async () => {
-  const dockWePropsSrc = fs.readFileSync(path.join(process.cwd(), 'vendor', 'prism-dock', 'dock-we-props.js'), 'utf8');
+  const dockWePropsSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'prism-dock', 'dock-we-props.js'), 'utf8');
   assert.ok(dockWePropsSrc.includes("'we-props-head-top'") && dockWePropsSrc.includes("'we-props-head-sub'"), 'dock-we-props 必须分两行布局标题与按钮区');
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-wave-l-diff200-'));
@@ -1578,8 +1609,8 @@ test('Wave M (前端): 未装 DLC 点 Scene -> 引导下载轮询实时进度 ->
   h.dock.destroy();
 });
 
-test('Wave M (前端): 切槽/关面板清 pendingSceneId 防串槽 + 失败三段式人话报错与一键重试恢复自动拉起', async () => {
-  // Part A: 切 Dark->Light 槽后后台装完绝不写入错误槽位
+test('Wave M (前端): 切子页签/关面板清 pendingSceneId 防误触发 + 失败三段式人话报错与一键重试恢复自动拉起', async () => {
+  // Part A: 切向 optics 子页签后后台装完绝不误拉起 select-steam
   let resolveA = null;
   let setInstA = null;
   const hA = createWaveMDockHarness({
@@ -1592,8 +1623,8 @@ test('Wave M (前端): 切槽/关面板清 pendingSceneId 防串槽 + 失败三�
   await hA.flush();
   hA.hostEl.querySelector('[data-testid="prism-wp-scene-dlc-install"]').click();
   await hA.flush();
-  // 中途切换 Dark -> Light 槽
-  hA.hostEl.querySelector('[data-testid="prism-wp-slot-light"]').click();
+  // 中途切换至 optics 子页签（离开 gallery 上下文）
+  hA.hostEl.querySelector('[data-testid="prism-wp-subtab-optics"]').click();
   await hA.flush();
   setInstA(true);
   resolveA({ ok: true, id: 'wallpaper-scene-engine' });

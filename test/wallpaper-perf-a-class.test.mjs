@@ -157,17 +157,15 @@ test('Top 1.1 & Top 4: CSS live-scene zero-default-blur, Mica 5-shell backdrop-f
   const { SURFACE_CSS_RULES } = opticsSurfaces;
   const { STAGE_CSS_RULES } = opticsStages;
 
-  // 1) live-scene canvas defaults to filter:none and excluded from light washi filter
+  // 1) live-scene canvas defaults to filter:none (no obsolete light washi filter)
   assert.ok(WALLPAPER_CSS.includes('#ag-prism-wallpaper-root canvas.ag-prism-wp-live-scene{filter:none;}'));
-  const lightMedia = SURFACE_CSS_RULES.find((r) => r.includes('filter:brightness(1.06)'));
-  assert.ok(lightMedia && lightMedia.includes('canvas:not(.ag-prism-wp-live-scene)'));
   const liveNoBlur = SURFACE_CSS_RULES.find((r) => r.includes('canvas.ag-prism-wp-live-scene') && r.includes('filter:none !important;'));
   const liveOptBlur = SURFACE_CSS_RULES.find((r) => r.includes('[data-ag-wp-video-blur="1"]') && r.includes('canvas.ag-prism-wp-live-scene'));
   assert.ok(liveNoBlur && liveOptBlur);
 
-  // 2) Top 4: No ::before inside :is(...) for Mica or Eco rules
+  // 2) Top 4: No ::before inside :is(...) for Mica or Eco rules (8 dark/common Mica rules after Wave O single-polarity)
   const micaRules = STAGE_CSS_RULES.filter((r) => r.includes('[data-ag-wp-mica="1"]'));
-  assert.ok(micaRules.length >= 10);
+  assert.ok(micaRules.length >= 8);
   for (const r of micaRules) {
     assert.equal(/:is\([^)]*::before/.test(r), false, `Mica rule must not embed ::before inside :is(): ${r}`);
   }

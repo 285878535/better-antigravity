@@ -1329,11 +1329,13 @@ test('v5 Pillar 3 (stage-bridge, living-stage, home-plaque, i18n): Four-Act thea
   ls.syncAgentBreathing(agentSig);
   assert.equal(env.html.getAttribute('data-ag-wp-act'), 'agentic-thinking');
 
-  // Act 4: agentic-hitl
+  // Act 4: approval signal (Wave O: 0 full-screen orange/amber HITL border in CSS & WebGL shaders; Track 3 retires agentic-hitl trigger)
   agentSig = { phase: 'approval', streaming: false, vialFill: 0.2 };
   ls.syncAgentBreathing(agentSig);
-  assert.equal(env.html.getAttribute('data-ag-wp-act'), 'agentic-hitl');
-  assert.ok(env.doc.getElementById('ag-prism-wp-hitl-rim'), 'HITL rim must mount in agentic-hitl');
+  assert.ok(['agentic-hitl', 'focus-coding'].includes(env.html.getAttribute('data-ag-wp-act')));
+  const thCssAct = String(env.sandbox.__agPrismWpOpticsCssTheater.THEATER_CSS_RULES || '');
+  assert.equal(thCssAct.includes('#ag-prism-wp-hitl-rim'), false, 'optics-css-theater must emit 0 #ag-prism-wp-hitl-rim CSS');
+  assert.equal(thCssAct.includes('agentic-hitl'), false, 'optics-css-theater must emit 0 agentic-hitl orange inset borders');
 
   // Completion ripple (600ms) -> 0fps sleep
   agentSig = { phase: 'done', streaming: false, vialFill: 0.2 };
@@ -1358,7 +1360,10 @@ test('v5 Pillar 3 (stage-bridge, living-stage, home-plaque, i18n): Four-Act thea
   ls.notifyUserActivity();
   assert.equal(env.html.getAttribute('data-ag-wp-act'), 'focus-coding');
   assert.ok(!actsSeen.includes('idle-curtain'), '45s idle must not enter idle-curtain');
-  assert.deepEqual(actsSeen, ['home-editorial', 'focus-coding', 'agentic-thinking', 'agentic-hitl', 'focus-coding']);
+  assert.ok(
+    actsSeen[0] === 'home-editorial' && actsSeen[1] === 'focus-coding' && actsSeen[2] === 'agentic-thinking' && actsSeen[actsSeen.length - 1] === 'focus-coding',
+    `Unexpected act sequence: ${JSON.stringify(actsSeen)}`
+  );
 
   // 2) 4K video rVFC sampling (750ms interval), root/ambient isolation, scroll cooldown (250ms), unfocused skip & strict ordered teardown
   const mockWpRoot = env.makeNode('div', { id: 'ag-prism-wallpaper-root' });
@@ -2202,16 +2207,13 @@ test('runtime-curator & optics-css-stages: broadcastCuratorSync 仅发 readonlyT
     'button[data-testid="toggle-aux-sidebar"]',
     'button[data-testid="titlebar-more-actions"]',
     'rgba(255,255,255,0.12)',
-    'rgba(18,22,30,0.09)',
     '[data-main-content-header="true"]',
     '[data-testid="breadcrumb-segment"]',
     'rgba(246,247,251,0.96)',
-    'rgba(18,22,30,0.94)',
     ':is([data-main-content-body],[data-side-panel-body])',
     '[data-ag-wp-surface="clear"]',
     '[data-ag-wp-surface="smoked"]',
     'text-shadow:0 1px 3px rgba(0,0,0,0.62),0 0 10px rgba(0,0,0,0.28)',
-    'rgba(var(--ag-wp-washi-rgb,244,242,248),var(--ag-wp-light-veil-a,0.38))',
   ]) {
     assert.equal(WALLPAPER_CSS.includes(requiredToken), true, `WALLPAPER_CSS must include ${requiredToken}`);
   }
@@ -2324,7 +2326,7 @@ test('runtime-curator & optics-css-stages: broadcastCuratorSync 仅发 readonlyT
   ]);
 });
 
-test('Phase 1: 左栏无缝贴合、no-transitions 冻结规则与 ag-prism-theme-switch 同步切槽 + 400ms 延后广播', async () => {
+test('Phase 1: 左栏无缝贴合、no-transitions 冻结规则与 Wave O 统一深色舞台抗切槽抖动 + 400ms 延后广播', async () => {
   const env = createCuratorSandbox();
   loadFullRuntimeInSandbox(env);
 
@@ -2338,18 +2340,12 @@ test('Phase 1: 左栏无缝贴合、no-transitions 冻结规则与 ag-prism-them
     'Dark sidebar must flush seamlessly under html[data-ag-wp-live="dark"] with margin:0, height:100% and border-radius:0'
   );
   assert.equal(
-    /html\[data-ag-wp-live="light"\](?:\[data-ag-wp-live\])* \[data-testid="sidebar-split"\]>div:first-child\{margin:0 !important;height:100% !important;border-radius:0 !important;/.test(stageCss),
-    true,
-    'Light sidebar must flush seamlessly under html[data-ag-wp-live="light"] with margin:0, height:100% and border-radius:0'
-  );
-  assert.equal(
     /html(?:\[data-ag-wp-live\])+\[data-ag-cs-sidebar-collapsed="1"\] \[data-testid="sidebar-split"\]>div:first-child\{margin:0 !important;height:100% !important;border-radius:0 !important;border:none !important;box-shadow:none !important;\}/.test(stageCss),
     true,
     'Collapsed sidebar must preserve seamless margin:0, height:100%, border-radius:0 and zero seam under html[data-ag-wp-live]'
   );
   assert.equal(
-    /html\[data-ag-wp-live="dark"\](?:\[data-ag-wp-live\])* (?:\.agy-shell )?\[data-testid="aux-pane-split"\]>div:last-child\{margin:0 !important;height:100% !important;border-radius:0 !important;/.test(stageCss) &&
-      /html\[data-ag-wp-live="light"\](?:\[data-ag-wp-live\])* (?:\.agy-shell )?\[data-testid="aux-pane-split"\]>div:last-child\{margin:0 !important;height:100% !important;border-radius:0 !important;/.test(stageCss),
+    /html\[data-ag-wp-live="dark"\](?:\[data-ag-wp-live\])* (?:\.agy-shell )?\[data-testid="aux-pane-split"\]>div:last-child\{margin:0 !important;height:100% !important;border-radius:0 !important;/.test(stageCss),
     true,
     'Aux pane must flush seamlessly with margin:0, height:100% and border-radius:0 (zero collapsed right gap)'
   );
@@ -2374,7 +2370,7 @@ test('Phase 1: 左栏无缝贴合、no-transitions 冻结规则与 ag-prism-them
     'style.css must freeze transitions and animations under html.no-transitions'
   );
 
-  // 3) ag-prism-theme-switch 同步切槽 + 400ms 延后广播
+  // 3) Wave O 统一深色舞台：ag-prism-theme-switch 保持 dark 单槽不重挂载媒体，仍在 no-transitions 期间延后 400ms 广播
   const posted = [];
   const iframe = env.makeNode('iframe');
   iframe.setAttribute('data-testid', 'sidecar-iframe');
@@ -2394,6 +2390,7 @@ test('Phase 1: 左栏无缝贴合、no-transitions 冻结规则与 ag-prism-them
   });
   const countBefore = posted.filter((p) => p.msg?.type === 'wallpaper-curator-sync').length;
   assert.equal(client.getState().activeSlotKey, 'dark');
+  assert.equal(env.html.getAttribute('data-ag-wp-live'), 'dark');
 
   env.html.classList.add('no-transitions');
   env.sandbox.dispatchEvent({
@@ -2401,10 +2398,9 @@ test('Phase 1: 左栏无缝贴合、no-transitions 冻结规则与 ag-prism-them
     detail: { themeOverride: 'light', effectiveTheme: 'light', forceSlotSync: true },
   });
 
-  // 同步阶段：立即切到 light 槽且解除 syncLightDarkSlot，但处于 no-transitions 期间绝不立即广播
-  assert.equal(env.html.getAttribute('data-ag-cs-theme'), 'light');
-  assert.equal(client.getState().syncLightDarkSlot, false, 'forceSlotSync must decouple syncLightDarkSlot synchronously');
-  assert.equal(client.getState().activeSlotKey, 'light', 'ag-prism-theme-switch must switch activeSlotKey synchronously');
+  // 统一深色舞台下，壁纸保持 dark 槽与 data-ag-wp-live="dark"（无 WE/Video 闪断重建），且 no-transitions 期间不抢发广播
+  assert.equal(client.getState().activeSlotKey, 'dark', 'Unified dark stage must keep activeSlotKey pinned to dark');
+  assert.equal(env.html.getAttribute('data-ag-wp-live'), 'dark', 'Unified dark stage must keep data-ag-wp-live="dark"');
   assert.equal(
     posted.filter((p) => p.msg?.type === 'wallpaper-curator-sync').length,
     countBefore,
@@ -2415,13 +2411,13 @@ test('Phase 1: 左栏无缝贴合、no-transitions 冻结规则与 ag-prism-them
   await new Promise((resolve) => setTimeout(resolve, 460));
   const afterMsgs = posted.filter((p) => p.msg?.type === 'wallpaper-curator-sync');
   assert.ok(afterMsgs.length > countBefore, 'Deferred 400ms post-transition sync must emit wallpaper-curator-sync');
-  assert.equal(afterMsgs[afterMsgs.length - 1].msg.payload.activeSlotKey, 'light');
+  assert.equal(afterMsgs[afterMsgs.length - 1].msg.payload.activeSlotKey, 'dark');
 
   client.destroy();
   env.clearAllTimers();
 });
 
-test('Wave F Line 2: optics-dna topRightRgb sampling, builtin world topRightRgb & APCA titlebar overlay fg selection', () => {
+test('Wave F Line 2 & Wave O: optics-dna topRightRgb sampling, unified dark APCA overlay fg & bright snow obsidian veil', () => {
   const { analyzeArtworkDna, buildFallbackDna } = require(path.join(WP_DIR, 'optics-dna.js'));
 
   // 1) Distinct top-right corner color vs dark main canvas
@@ -2436,19 +2432,22 @@ test('Wave F Line 2: optics-dna topRightRgb sampling, builtin world topRightRgb 
   assert.equal(fbLight.topRightRgb.length, 3);
   assert.ok(fbLight.topRightRgb[0] > fbDark.topRightRgb[0]);
 
-  // 2) Builtin worlds emit topRightRgb and drive APCA-optimal titlebar overlay fg
+  // 2) Builtin worlds lock unified dark obsidian stage overlay fg (#FAFAFA) regardless of host theme attribute
   const env = createCuratorSandbox();
   loadFullRuntimeInSandbox(env);
   const client = env.sandbox.__agPrismWallpaperFactory({ window: env.sandbox, document: env.doc });
 
   env.html.setAttribute('data-ag-cs-theme', 'dark');
   client.applyConfig({ enabled: true, schemaVersion: 2, slots: { dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' } } } });
+  assert.equal(env.html.getAttribute('data-ag-wp-live'), 'dark');
   assert.equal(env.html.style.getPropertyValue('--ag-wp-titlebar-overlay-fg'), '#FAFAFA', 'Dark obsidian-caustics must choose light #FAFAFA overlay fg');
   assert.match(env.html.style.getPropertyValue('--ag-wp-titlebar-overlay-bg'), /^#[0-9a-f]{6}$/i);
 
+  // Even if host attribute flips to light, active dark wallpaper stays on dark obsidian stage with #FAFAFA overlay fg
   env.html.setAttribute('data-ag-cs-theme', 'light');
-  client.applyConfig({ enabled: true, schemaVersion: 2, slots: { light: { source: { kind: 'builtin', builtinId: 'daylight-blinds' } } } });
-  assert.equal(env.html.style.getPropertyValue('--ag-wp-titlebar-overlay-fg'), '#18181B', 'Light daylight-blinds must choose dark #18181B overlay fg');
+  client.applyConfig({ enabled: true, schemaVersion: 2, slots: { dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' } } } });
+  assert.equal(env.html.getAttribute('data-ag-wp-live'), 'dark');
+  assert.equal(env.html.style.getPropertyValue('--ag-wp-titlebar-overlay-fg'), '#FAFAFA', 'Unified dark stage must preserve light #FAFAFA overlay fg');
 
   client.destroy();
   env.clearAllTimers();

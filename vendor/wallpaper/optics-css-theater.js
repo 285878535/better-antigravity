@@ -36,9 +36,6 @@
   const WP_ON = 'html[data-ag-prism-wallpaper="on"]';
   const WP_1 = 'html[data-ag-wp-live]';
   const WP_2 = 'html[data-ag-wp-live][data-ag-wp-live]';
-  const WP_D2 = 'html[data-ag-wp-live="dark"][data-ag-wp-live]';
-  const WP_L1 = 'html[data-ag-wp-live="light"]';
-  const WP_L2 = 'html[data-ag-wp-live="light"][data-ag-wp-live]';
 
   const THEATER_CSS_LIST = [
     // Smooth GPU-composited transitions across Four-Act Spatial Theater (opacity/transform only, zero backdrop-filter toggling)
@@ -53,17 +50,7 @@
     `${WP_1}[data-ag-wp-act="focus-coding"] #ag-prism-wallpaper-root .ag-prism-wp-dim{opacity:1;transition:opacity .35s cubic-bezier(.22,1,.36,1);}`,
     `${WP_2}[data-ag-wp-act="focus-coding"] .agy-shell{opacity:1;transition:opacity .35s cubic-bezier(.22,1,.36,1);}`,
 
-    // Act 3: agentic-thinking (Zero flicker steady presence; no background breathing opacity oscillation)
-
-    // Act 4: agentic-hitl (Restrained warm amber-gold edge aura for human approval, never harsh flashing)
-    '@keyframes ag-prism-wp-hitl-breathe{0%,100%{opacity:0.42;}50%{opacity:0.86;}}',
-    '#ag-prism-wp-hitl-rim{position:fixed;inset:0;z-index:2147483570;pointer-events:none;user-select:none;opacity:0;visibility:hidden;box-shadow:inset 0 0 0 2px rgba(242,184,75,0.28),inset 0 0 38px 2px rgba(242,184,75,0.16);transition:opacity .35s cubic-bezier(.22,1,.36,1),visibility .35s;}',
-    `${WP_L1} #ag-prism-wp-hitl-rim{box-shadow:inset 0 0 0 2px rgba(217,119,6,0.24),inset 0 0 34px 2px rgba(217,119,6,0.12);}`,
-    `${WP_1}[data-ag-wp-act="agentic-hitl"] #ag-prism-wp-hitl-rim{opacity:1;visibility:visible;animation:ag-prism-wp-hitl-breathe 3.4s ease-in-out infinite;}`,
-    `${WP_D2}[data-ag-wp-act="agentic-hitl"] .agy-shell{box-shadow:inset 0 0 0 1px rgba(242,184,75,0.22);}`,
-    `${WP_L2}[data-ag-wp-act="agentic-hitl"] .agy-shell{box-shadow:inset 0 0 0 1px rgba(217,119,6,0.20);}`,
-
-    // Act 5: idle-curtain (Zero shell dimming; Hold-to-Admire handles explicit full-bleed artwork showcase)
+    // Act 3/4/5: zero-flicker steady stage (no full-screen orange/amber HITL rim or shell dimming)
 
     // Depth-Sandwich Z-Index Choreography (Layers 0..3: stage, dim, plaque, fg-canvas)
     '#ag-prism-wp-plaque{position:fixed;left:var(--ag-prism-wp-plaque-left,272px);bottom:18px;z-index:2;pointer-events:auto;user-select:none;opacity:0;visibility:hidden;transform:translate3d(0,6px,0);transition:left .18s,opacity .36s cubic-bezier(.22,1,.36,1),transform .36s cubic-bezier(.22,1,.36,1),visibility .36s,background-color .24s;}',
@@ -78,13 +65,13 @@
     `${WP_1}[data-ag-wp-ripple="1"]:not([data-ag-cs-motion="off"]) #ag-prism-wp-ripple-ring{visibility:visible;animation:ag-prism-wp-theater-ripple .6s cubic-bezier(.22,1,.36,1) 1 forwards;}`,
 
     // Browser-hole & peek strict hiding for all v5 theater overlays
-    ':is(body[data-has-browser-hole="true"],body[data-has-drawer-browser-hole="true"],html[data-ag-prism-wallpaper-hole="1"]) :is(#ag-prism-wp-fg-canvas,#ag-prism-wp-plaque,#ag-prism-wp-hitl-rim,#ag-prism-wp-ripple-ring),html[data-ag-prism-wp-peek="1"] :is(#ag-prism-wp-fg-canvas,#ag-prism-wp-plaque){display:none !important;visibility:hidden !important;opacity:0 !important;animation:none !important;}',
+    ':is(body[data-has-browser-hole="true"],body[data-has-drawer-browser-hole="true"],html[data-ag-prism-wallpaper-hole="1"]) :is(#ag-prism-wp-fg-canvas,#ag-prism-wp-plaque,#ag-prism-wp-ripple-ring),html[data-ag-prism-wp-peek="1"] :is(#ag-prism-wp-fg-canvas,#ag-prism-wp-plaque){display:none !important;visibility:hidden !important;opacity:0 !important;animation:none !important;}',
 
     // Explicit motion="off" static fallback (preserves clean opacity state without motion)
-    'html[data-ag-cs-motion="off"] :is(#ag-prism-wallpaper-root .ag-prism-wp-webgl,#ag-prism-wp-fg-canvas,#ag-prism-wp-plaque,#ag-prism-wp-hitl-rim,#ag-prism-wp-ripple-ring){animation:none !important;transition-property:opacity !important;transition-duration:.12s !important;transform:none !important;}',
+    'html[data-ag-cs-motion="off"] :is(#ag-prism-wallpaper-root .ag-prism-wp-webgl,#ag-prism-wp-fg-canvas,#ag-prism-wp-plaque,#ag-prism-wp-ripple-ring){animation:none !important;transition-property:opacity !important;transition-duration:.12s !important;transform:none !important;}',
 
     // Standard OS prefers-reduced-motion: reduce (disables all animations & transforms, preserves calm static opacity)
-    '@media (prefers-reduced-motion: reduce){:is(#ag-prism-wallpaper-root :is(.ag-prism-wp-webgl,.ag-prism-wp-media,.ag-prism-wp-dim),#ag-prism-wp-fg-canvas,#ag-prism-wp-plaque,#ag-prism-wp-hitl-rim,#ag-prism-wp-ripple-ring){animation:none !important;transition-property:opacity !important;transition-duration:.12s !important;transform:none !important;}html[data-ag-wp-ripple="1"] #ag-prism-wp-ripple-ring{display:none !important;}}',
+    '@media (prefers-reduced-motion: reduce){:is(#ag-prism-wallpaper-root :is(.ag-prism-wp-webgl,.ag-prism-wp-media,.ag-prism-wp-dim),#ag-prism-wp-fg-canvas,#ag-prism-wp-plaque,#ag-prism-wp-ripple-ring){animation:none !important;transition-property:opacity !important;transition-duration:.12s !important;transform:none !important;}html[data-ag-wp-ripple="1"] #ag-prism-wp-ripple-ring{display:none !important;}}',
   ];
 
   const THEATER_CSS_RULES = THEATER_CSS_LIST.join('\n');

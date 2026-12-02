@@ -142,8 +142,7 @@
       const isHome = act === 'home-editorial' || (lm && lm.scene === 'home');
       if (isHome) return { actDim: 0, hitlGlow: 0, blurStrength: 0 };
       const stableBlur = cl(Math.max(userBlur, bokeh * 0.48), 0, 1, 0);
-      if (act === 'agentic-hitl') return { actDim: 0, hitlGlow: 1.0, blurStrength: stableBlur };
-      // 所有稳定态与思考态保持 actDim: 0，杜绝思考、敲字、失焦亮度跳变
+      // 统一深色舞台全幕零橙黄边框、零亮度跳变（actDim=0, hitlGlow=0）
       return { actDim: 0, hitlGlow: 0, blurStrength: stableBlur };
     }
 
@@ -167,7 +166,7 @@
       const agxKnee = cl(o.moodTokens && o.moodTokens.agxKnee, 0.6, 0.95, 0.82);
       const expBias = cl(o.moodTokens && o.moodTokens.exposureBias, -0.2, 0.2, 0);
       const rolloff = cl(o.highlightRolloff, 0, 1, 0);
-      const glExposure = rolloff > 0 ? cl(rolloff + expBias * 0.35, 0.62, 1.15, rolloff) : cl(1 + expBias * 0.45, 0.78, 1.18, 1.0);
+      const glExposure = rolloff > 0 ? cl(rolloff + expBias * 0.35, 0.56, 1.15, rolloff) : cl(1 + expBias * 0.45, 0.78, 1.18, 1.0);
       const hasDepth = Boolean(masterDepthImg || companionDepthImg);
 
       webglRenderer.setParams({
@@ -176,9 +175,9 @@
         subjectY: cl(sc ? sc.focalY : fo.fy, 0.1, 0.9, 0.42),
         subjectRadius: 0.24, blurStrength: tuning.blurStrength,
         agxMix: cl(0.45 + (0.92 - agxKnee) * 1.4, 0.35, 0.88, 0.68),
-        exposure: glExposure, actDim: tuning.actDim, hitlGlow: tuning.hitlGlow,
+        exposure: glExposure, actDim: tuning.actDim, hitlGlow: 0,
         parallaxStrength: hasDepth && !isReducedMotion() && o.vibe !== 'static' ? 0.018 : 0,
-        opacity: 1, fit: o.fit === 'contain' ? 'contain' : 'cover', isLight: Boolean(o.prof && o.prof.isLight),
+        opacity: 1, fit: o.fit === 'contain' ? 'contain' : 'cover', isLight: false,
         reducedMotion: isReducedMotion(), maxDpr: readMaxDpr(),
         scrimRgb: (o.tokens && o.tokens.l0) || (o.prof && o.prof.scrimRgb) || [11, 11, 14],
         accentRgb: o.activeRimRgb || (o.prof && o.prof.accentRgb) || [91, 137, 214],

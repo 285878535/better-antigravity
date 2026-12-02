@@ -313,6 +313,7 @@ export function sanitizeStoredConfig(raw) {
 
   let darkSlot;
   let lightSlot;
+  let singleSlotMigrated = Boolean(src.singleSlotMigrated);
   if (isLegacyV1) {
     darkSlot = cloneDefaultSlot('dark');
     lightSlot = cloneDefaultSlot('light');
@@ -326,10 +327,20 @@ export function sanitizeStoredConfig(raw) {
       if (hasOwn(src, 'blurPx')) darkSlot.blurPx = legacyBlurPx;
       if (hasOwn(src, 'opacity')) darkSlot.exposure = legacyOpacity;
     }
+    singleSlotMigrated = true;
   } else {
     const rawSlots = isPlainObject(src.slots) ? src.slots : {};
     darkSlot = sanitizeSlotConfig(rawSlots.dark, 'dark');
     lightSlot = sanitizeSlotConfig(rawSlots.light, 'light');
+    // 单槽迁移兼容：仅在尚未标记迁移时执行一次，防止用户切回默认壁纸后再次回弹
+    const rawDarkMissing = !isPlainObject(rawSlots.dark) || !isPlainObject(rawSlots.dark.source);
+    const darkIsDefault = darkSlot.source.kind === 'builtin' && darkSlot.source.builtinId === DEFAULT_DARK_BUILTIN_ID && !darkSlot.mediaType && (rawDarkMissing || !hasOwn(rawSlots.dark.source, 'kind') || strLow(rawSlots.dark.source.kind) === 'builtin');
+    const lightHasCustom = isPlainObject(rawSlots.light) && (lightSlot.source.kind !== 'builtin' || (lightSlot.source.builtinId && lightSlot.source.builtinId !== DEFAULT_LIGHT_BUILTIN_ID && lightSlot.source.builtinId !== DEFAULT_DARK_BUILTIN_ID));
+    if (!singleSlotMigrated && darkIsDefault && lightHasCustom) {
+      darkSlot = sanitizeSlotConfig(lightSlot, 'dark');
+      lightSlot = cloneDefaultSlot('light');
+    }
+    singleSlotMigrated = true;
   }
 
   const rawSteam = isPlainObject(src.steam) ? src.steam : {};
@@ -341,23 +352,20 @@ export function sanitizeStoredConfig(raw) {
   const rawHotkey = typeof src.peekHotkey === 'string' ? src.peekHotkey.trim() : '';
 
   const darkPath = darkSlot.source.kind !== 'builtin' && darkSlot.source.path ? darkSlot.source.path : '';
-  const lightPath = lightSlot.source.kind !== 'builtin' && lightSlot.source.path ? lightSlot.source.path : '';
-  const primarySlotPath = darkPath || lightPath;
+  const primarySlotPath = darkPath;
   let mirroredMediaPath = '';
   if (isLegacyV1) {
     mirroredMediaPath = primarySlotPath || legacyMediaPath;
   } else if (hasOwn(src, 'mediaPath') || hasOwn(src, 'path')) {
     const rawMirror = typeof src.mediaPath === 'string' ? src.mediaPath.trim() : (typeof src.path === 'string' ? src.path.trim() : '');
     if (!rawMirror) mirroredMediaPath = '';
-    else if (rawMirror === darkPath || rawMirror === lightPath) mirroredMediaPath = rawMirror;
+    else if (rawMirror === darkPath) mirroredMediaPath = rawMirror;
     else mirroredMediaPath = primarySlotPath;
   } else {
     mirroredMediaPath = primarySlotPath;
   }
   const inferredType = inferMediaTypeFromPath(mirroredMediaPath);
-  const mirroredIsScene =
-    (mirroredMediaPath && darkSlot.source.kind === 'steam' && darkSlot.source.mediaType === 'scene' && mirroredMediaPath === darkPath) ||
-    (mirroredMediaPath && lightSlot.source.kind === 'steam' && lightSlot.source.mediaType === 'scene' && mirroredMediaPath === lightPath);
+  const mirroredIsScene = Boolean(mirroredMediaPath && darkSlot.source.kind === 'steam' && darkSlot.source.mediaType === 'scene' && mirroredMediaPath === darkPath);
   const mirroredMediaType = mirroredMediaPath
     ? (mirroredIsScene ? 'scene' : (inferredType || (ALLOWED_SLOT_MEDIA_TYPES.has(src.mediaType) ? src.mediaType : '')))
     : '';
@@ -365,6 +373,7 @@ export function sanitizeStoredConfig(raw) {
   return {
     version: 1,
     schemaVersion: WALLPAPER_SCHEMA_VERSION,
+    singleSlotMigrated,
     enabled: Boolean(src.enabled),
     syncLightDarkSlot: Boolean(src.syncLightDarkSlot),
     adaptiveTint: src.adaptiveTint === undefined ? true : Boolean(src.adaptiveTint),
