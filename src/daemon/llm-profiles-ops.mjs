@@ -24,11 +24,16 @@ export function profileFailure(result, opts = {}) {
     else if (result.blocked) code = 'ssrf_blocked';
     else code = 'network_unreachable';
   }
-  const humanError = formatDockHumanError(code, {}, opts.locale);
+  const humanCode = code === 'config_write_conflict' ? 'config_write_failed' : code;
+  const humanError = formatDockHumanError(humanCode, {}, opts.locale);
   return { ok: false, code, humanError, error: humanError.message,
     ...(result.status ? { status: result.status } : {}),
     ...(result.blocked ? { blocked: true } : {}),
     ...(result.latencyMs !== undefined ? { latencyMs: result.latencyMs } : {}) };
+}
+
+function writeErrorCode(err) {
+  return err?.code === 'config_write_conflict' ? 'config_write_conflict' : 'config_write_failed';
 }
 
 async function parseModels(response) {
@@ -92,8 +97,8 @@ export async function validateAndSaveProfile(service, draft, opts = {}) {
     }
     const result = service._insertPreparedProfile(candidate);
     return result.ok ? { ...result, ...result.state } : profileFailure(result, opts);
-  } catch {
-    return profileFailure({ code: 'config_write_failed' }, opts);
+  } catch (err) {
+    return profileFailure({ code: writeErrorCode(err) }, opts);
   }
 }
 
@@ -112,14 +117,7 @@ function configAccess(service, opts) {
 }
 
 function commitProfileChange(service, store, previous, nextCfg, writeConfig) {
-  service._persist(store);
-  if (!nextCfg) return;
-  try {
-    writeConfig(nextCfg);
-  } catch (err) {
-    service._persist(previous);
-    throw err;
-  }
+  service._persistTransaction(store, nextCfg ? () => writeConfig(nextCfg) : null, { previous });
 }
 
 export function commitBindings(service, previous, profiles, bindings, thoughtPatched, opts) {
@@ -216,8 +214,8 @@ export function changeProfileAvailability(service, profileId, operation, opts = 
       pausedBindings: Object.keys(degraded).filter((key) => key !== 'thought'),
       undoToken, fallbackSummary: { rebound, degraded },
     });
-  } catch {
-    return profileFailure({ code: 'config_write_failed' }, opts);
+  } catch (err) {
+    return profileFailure({ code: writeErrorCode(err) }, opts);
   }
 }
 
@@ -251,7 +249,7 @@ export function undoDeleteProfile(service, token, opts = {}) {
     commitProfileChange(service, { ...previous, profiles, bindings }, previous, nextCfg, access.write);
     deleteUndo(service, token);
     return saveResult(service, { restoredId: snapshot.profile.id });
-  } catch {
-    return profileFailure({ code: 'config_write_failed' }, opts);
+  } catch (err) {
+    return profileFailure({ code: writeErrorCode(err) }, opts);
   }
 }

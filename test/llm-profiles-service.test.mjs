@@ -788,3 +788,196 @@ test('Profile undo keeps one entry per profile and evicts the oldest entry at 24
   assert.equal(service._profileUndo.size, 24);
   assert.equal(service._profileUndo.has(duplicate), false);
 });
+
+test('A1: 旧面板删号切换与清空同步移除 Dock 凭据并安全降级绑定（损坏/ENOENT 不误删，升级自动回填 legacySyncedIds）', (t) => {
+  const dir = mkTmp('prism-llm-a1-del-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const thoughtPath = path.join(dir, LEGACY_THOUGHT_FILENAME);
+  const storePath = path.join(dir, DEFAULT_LLM_PROFILES_FILENAME);
+  const bumpWrite = (file, data) => {
+    const content = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+    const prevMtime = fs.existsSync(file) ? fs.statSync(file).mtimeMs : Date.now();
+    fs.writeFileSync(file, content, 'utf8');
+    const nextTime = new Date(Math.max(Date.now(), prevMtime) + 2000);
+    fs.utimesSync(file, nextTime, nextTime);
+  };
+
+  bumpWrite(thoughtPath, {
+    mode: 'llm',
+    activeProfileId: 'acct-a',
+    profiles: [
+      { id: 'acct-a', name: 'Account A', baseUrl: 'https://a.example.com/v1', apiKey: 'sk-secret-a-111', model: 'model-a' },
+      { id: 'acct-b', name: 'Account B', baseUrl: 'https://b.example.com/v1', apiKey: 'sk-secret-b-222', model: 'model-b' },
+    ],
+  });
+  const svc = createLlmProfilesService({ configDir: dir });
+  assert.equal(svc.loadStore().profiles.length, 2);
+  assert.equal(svc.saveBindings({
+    suggester: { enabled: true, profileId: 'acct-a' },
+    promptEnhancer: { enabled: true, profileId: 'acct-a' },
+  }).ok, true);
+
+  // 1) 模拟旧文件已升级自无 legacySyncedIds 的旧版 store：先擦除 legacySyncedIds 后 reload，应能按 legacyOrigin 回填
+  const rawStore = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+  delete rawStore.legacySyncedIds;
+  fs.writeFileSync(storePath, JSON.stringify(rawStore, null, 2), 'utf8');
+  const upgraded = svc.reload();
+  assert.deepEqual(upgraded.legacySyncedIds.thought.sort(), ['acct-a', 'acct-b']);
+
+  // 2) 旧 Thought 删除 acct-a 并切换到 acct-b -> Dock loadStore() 移除 acct-a 凭据且无法再绑定 acct-a
+  bumpWrite(thoughtPath, {
+    mode: 'llm',
+    activeProfileId: 'acct-b',
+    profiles: [
+      { id: 'acct-b', name: 'Account B', baseUrl: 'https://b.example.com/v1', apiKey: 'sk-secret-b-222', model: 'model-b' },
+    ],
+  });
+  const afterSwitch = svc.loadStore();
+  assert.deepEqual(afterSwitch.profiles.map((p) => p.id), ['acct-b']);
+  assert.equal(svc.getProfileSecret('acct-a'), null);
+  assert.equal(afterSwitch.bindings.thought.profileId, 'acct-b');
+  assert.equal(afterSwitch.bindings.suggester.profileId, 'acct-b');
+  assert.equal(afterSwitch.bindings.promptEnhancer.profileId, 'acct-b');
+  assert.deepEqual(afterSwitch.legacySyncedIds.thought, ['acct-b']);
+  const rebindMissing = svc.saveBindings({ thought: { mode: 'llm', profileId: 'acct-a' } });
+  assert.equal(rebindMissing.ok, false);
+  assert.equal(svc.saveBindings({ thought: { mode: 'llm', profileId: 'acct-b' } }).ok, true);
+  assert.equal(JSON.parse(fs.readFileSync(thoughtPath, 'utf8')).profiles.some((p) => p.id === 'acct-a'), false);
+
+  // 3) JSON 损坏或 ENOENT 时绝不误删旧同步账号
+  bumpWrite(thoughtPath, '{broken json');
+  assert.equal(svc.loadStore().profiles.length, 1);
+  fs.unlinkSync(thoughtPath);
+  assert.equal(svc.loadStore().profiles.length, 1);
+
+  // 4) 旧文件存在且用户主动删空 profiles: [] 且无 baseUrl -> 清理独占档案并按规约降级全部绑定
+  bumpWrite(thoughtPath, { mode: 'llm', activeProfileId: '', profiles: [] });
+  const emptied = svc.loadStore();
+  assert.equal(emptied.profiles.length, 0);
+  assert.deepEqual(emptied.legacySyncedIds.thought, []);
+  assert.deepEqual(emptied.bindings.thought, { mode: 'machine', profileId: '', modelOverride: '' });
+  assert.deepEqual(emptied.bindings.suggester, { enabled: false, profileId: '', modelOverride: '', status: 'PAUSED_NEEDS_PROFILE' });
+  assert.deepEqual(emptied.bindings.promptEnhancer, { enabled: false, profileId: '', modelOverride: '', status: 'PAUSED_NEEDS_PROFILE' });
+});
+
+test('A2: 禁用与删除唯一启用 Thought 档案在 writeConfig 抛错时逐字节精准回滚并还原内存与扩展字段', (t) => {
+  for (const op of ['disableProfile', 'deleteProfile']) {
+    const dir = mkTmp(`prism-llm-a2-${op}-`);
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const thoughtPath = path.join(dir, LEGACY_THOUGHT_FILENAME);
+    const sugPath = path.join(dir, LEGACY_SUGGESTER_FILENAME);
+    const storePath = path.join(dir, DEFAULT_LLM_PROFILES_FILENAME);
+    const cfgPath = path.join(dir, 'config.json');
+
+    const initialThoughtText = JSON.stringify({
+      mode: 'llm',
+      activeProfileId: 'only-one',
+      customBanner: { keep: true, note: 'retain-exact-fields' },
+      profiles: [
+        { id: 'only-one', name: 'Only One', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-only-secret-111', model: 'm1', customRowTag: 'vip-ext' },
+      ],
+    }, null, 4); // 故意使用 4 空格缩进且无末尾换行，校验字节级原样回滚
+    const initialSugText = JSON.stringify({ enabled: true, activeProfileId: 'only-one', customRule: 'keep-sug' }, null, 2);
+    fs.writeFileSync(thoughtPath, initialThoughtText, 'utf8');
+    fs.writeFileSync(sugPath, initialSugText, 'utf8');
+    fs.writeFileSync(cfgPath, JSON.stringify({ thoughtTranslate: 'ai' }), 'utf8');
+
+    const svc = createLlmProfilesService({ configDir: dir });
+    const beforeStoreObj = structuredClone(svc.loadStore());
+    const beforeStoreText = fs.readFileSync(storePath, 'utf8');
+
+    const res = svc[op]('only-one', {
+      getConfig: () => JSON.parse(fs.readFileSync(cfgPath, 'utf8')),
+      writeConfig: () => { throw new Error('simulated_write_config_failure'); },
+    });
+    assert.equal(res.ok, false);
+    assert.equal(res.code, 'config_write_failed');
+    assert.equal(fs.readFileSync(thoughtPath, 'utf8'), initialThoughtText);
+    assert.equal(fs.readFileSync(sugPath, 'utf8'), initialSugText);
+    assert.equal(fs.readFileSync(storePath, 'utf8'), beforeStoreText);
+    assert.deepEqual(svc._store, beforeStoreObj);
+    assert.equal(svc.resolveBinding('thought')?.profile.id, 'only-one');
+
+    // 回滚后修订状态与磁盘仍保持同步，后续正常提交应可直接成功
+    const okAfter = svc[op]('only-one');
+    assert.equal(okAfter.ok, true);
+    assert.equal(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).thoughtTranslate, 'machine');
+  }
+});
+
+test('A2: 写入前与回滚期并发修订漂移均拒绝静默覆写外部变更且不泄露密钥', (t) => {
+  const dir = mkTmp('prism-llm-a2-cas-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const thoughtPath = path.join(dir, LEGACY_THOUGHT_FILENAME);
+  const storePath = path.join(dir, DEFAULT_LLM_PROFILES_FILENAME);
+  const logs = [];
+  const secret = 'sk-cas-secret-999888';
+
+  fs.writeFileSync(thoughtPath, JSON.stringify({
+    mode: 'llm',
+    activeProfileId: 'p1',
+    profiles: [{ id: 'p1', name: 'P1', baseUrl: 'https://api.example.com/v1', apiKey: secret, model: 'm1', tag: 'AAA' }],
+  }, null, 2), 'utf8');
+
+  const svc = createLlmProfilesService({ configDir: dir, logger: (line) => logs.push(line) });
+  const beforeStore = structuredClone(svc.loadStore());
+  const beforeStoreText = fs.readFileSync(storePath, 'utf8');
+
+  // 1) 写入前并发漂移：getConfig 阶段外部修改旧文件 -> 拒绝覆盖并返回 config_write_conflict
+  const externalBeforeWrite = JSON.stringify({
+    mode: 'llm',
+    activeProfileId: 'p1',
+    profiles: [{ id: 'p1', name: 'P1', baseUrl: 'https://api.example.com/v1', apiKey: secret, model: 'm1', tag: 'EXT' }],
+  }, null, 2);
+  const driftRes = svc.disableProfile('p1', {
+    getConfig: () => {
+      fs.writeFileSync(thoughtPath, externalBeforeWrite, 'utf8');
+      return { thoughtTranslate: 'ai' };
+    },
+    writeConfig: () => { throw new Error('must_not_reach_writeConfig'); },
+  });
+  assert.equal(driftRes.ok, false);
+  assert.equal(driftRes.code, 'config_write_conflict');
+  assert.equal(fs.readFileSync(thoughtPath, 'utf8'), externalBeforeWrite);
+  assert.equal(fs.readFileSync(storePath, 'utf8'), beforeStoreText);
+  assert.deepEqual(svc._store, beforeStore);
+
+  // 重载同步后，再测 2) 回滚期并发漂移：writeConfig 期间外部覆写旧文件后抛错 -> 不覆盖外部新修订，仅还原未冲突的 llm-profiles.json
+  svc.reload();
+  const syncedStoreText = fs.readFileSync(storePath, 'utf8');
+  const syncedStore = structuredClone(svc._store);
+  const externalMidRollback = JSON.stringify({
+    mode: 'llm',
+    activeProfileId: 'p1',
+    profiles: [{ id: 'p1', name: 'P1', baseUrl: 'https://api.example.com/v1', apiKey: secret, model: 'm1', tag: 'NEW' }],
+  }, null, 2);
+  const midRes = svc.disableProfile('p1', {
+    getConfig: () => ({ thoughtTranslate: 'ai' }),
+    writeConfig: () => {
+      fs.writeFileSync(thoughtPath, externalMidRollback, 'utf8');
+      throw new Error('cfg_write_boom');
+    },
+  });
+  assert.equal(midRes.ok, false);
+  assert.equal(midRes.code, 'config_write_conflict');
+  assert.equal(fs.readFileSync(thoughtPath, 'utf8'), externalMidRollback);
+  assert.equal(fs.readFileSync(storePath, 'utf8'), syncedStoreText);
+  assert.deepEqual(svc._store, syncedStore);
+  assert.ok(logs.some((line) => line.includes('rollback-conflict')));
+  assert.equal(logs.some((line) => line.includes(secret)), false);
+  assert.equal(JSON.stringify(midRes).includes(secret), false);
+
+  // 3) llm-profiles.json 本身发生写入前漂移 -> 同样拒绝静默覆写
+  svc.reload();
+  const extStoreText = JSON.stringify({ ...svc._store, lastLegacySyncAt: 999999 }, null, 2) + '\n';
+  const storeDrift = svc.saveBindings({ thought: { mode: 'machine' } }, {
+    getConfig: () => {
+      fs.writeFileSync(storePath, extStoreText, 'utf8');
+      return { thoughtTranslate: 'ai' };
+    },
+    writeConfig: () => {},
+  });
+  assert.equal(storeDrift.ok, false);
+  assert.equal(storeDrift.code, 'config_write_conflict');
+  assert.equal(fs.readFileSync(storePath, 'utf8'), extStoreText);
+});

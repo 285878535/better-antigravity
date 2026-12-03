@@ -23,8 +23,8 @@ import {
   requestModelsViaProxy, undoDeleteProfile, validateAndSaveProfile,
 } from './llm-profiles-ops.mjs';
 import {
-  LEGACY_SUGGESTER_FILENAME, LEGACY_THOUGHT_FILENAME,
-  mirrorToLegacyFiles, syncFromLegacyFiles,
+  captureFileSnapshot, fileStamp, LEGACY_SUGGESTER_FILENAME, LEGACY_THOUGHT_FILENAME,
+  runLegacyPersistTransaction, syncFromLegacyFiles,
 } from './llm-legacy-sync.mjs';
 
 export const DEFAULT_LLM_PROFILES_FILENAME = 'llm-profiles.json';
@@ -51,7 +51,13 @@ export function createDefaultBindings() {
 }
 
 export function createDefaultStore() {
-  return { version: 1, profiles: [], bindings: createDefaultBindings(), lastLegacySyncAt: 0 };
+  return {
+    version: 1,
+    profiles: [],
+    bindings: createDefaultBindings(),
+    lastLegacySyncAt: 0,
+    legacySyncedIds: { thought: [], suggester: [] },
+  };
 }
 
 function cloneBindings(b) {
@@ -190,6 +196,19 @@ function normalizeBindings(rawBindings, validIds) {
   };
 }
 
+function normalizeLegacySyncedIds(rawSynced, profiles) {
+  const validIds = new Set(profiles.map((p) => p.id));
+  const out = {};
+  for (const origin of ['thought', 'suggester']) {
+    if (Array.isArray(rawSynced?.[origin])) {
+      out[origin] = [...new Set(rawSynced[origin].filter((id) => typeof id === 'string' && validIds.has(id)))];
+    } else {
+      out[origin] = profiles.filter((p) => p.legacyOrigin === origin).map((p) => p.id);
+    }
+  }
+  return out;
+}
+
 function normalizeStore(raw) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const profiles = [];
@@ -211,6 +230,7 @@ function normalizeStore(raw) {
     lastLegacySyncAt: Number(src.lastLegacySyncAt) || 0,
     legacyRevisions: Object.fromEntries(['thought', 'suggester'].filter((key) => typeof src.legacyRevisions?.[key] === 'string')
       .map((key) => [key, src.legacyRevisions[key]])),
+    legacySyncedIds: normalizeLegacySyncedIds(src.legacySyncedIds, profiles),
   };
 }
 
@@ -400,6 +420,9 @@ export class LlmProfilesService {
     this._logger = typeof opts.logger === 'function' ? opts.logger : null;
     this._onLegacyConfigSynced = typeof opts.onLegacyConfigSynced === 'function' ? opts.onLegacyConfigSynced : null;
     this._store = null;
+    this._storeRevision = undefined;
+    this._storeText = undefined;
+    this._expectedLegacyRevisions = null;
     this._profileUndo = new Map();
   }
 
@@ -418,43 +441,83 @@ export class LlmProfilesService {
 
   _writeStore(store) {
     assertNoSymlink(this.filePath);
-    atomicWriteFileExclusiveSync(this.filePath, JSON.stringify(store, null, 2) + '\n', 0o600);
+    const nextText = JSON.stringify(store, null, 2) + '\n';
+    atomicWriteFileExclusiveSync(this.filePath, nextText, 0o600);
+    const stamp = fileStamp(this.filePath);
     this._store = store;
+    this._storeRevision = stamp.revision;
+    this._storeText = nextText;
+    return { revision: stamp.revision, text: nextText };
   }
 
   _notifyLegacySync() {
     try { this._onLegacyConfigSynced?.(); } catch {}
   }
 
+  /** 基于磁盘原始字节快照与修订 CAS 的跨文件事务落盘；任意阶段抛错时按逆序精准还原。 */
+  _persistTransaction(store, afterPersistFn = null, opts = {}) {
+    const previous = opts.previous || this._store || createDefaultStore();
+    try {
+      const { nextState, expectedLegacyRevisions } = runLegacyPersistTransaction({
+        filePath: this.filePath,
+        legacyConfigDir: this.legacyConfigDir,
+        state: { ...previous, ...store },
+        previous,
+        prevStoreRev: this._storeRevision,
+        prevStoreText: this._storeText,
+        prevExpectedLegacy: this._expectedLegacyRevisions ? { ...this._expectedLegacyRevisions } : null,
+        writeStore: (next) => this._writeStore(next),
+        afterPersistFn,
+        logError: (ctx, msg) => this._logError(ctx, msg),
+      });
+      this._expectedLegacyRevisions = expectedLegacyRevisions;
+      this._notifyLegacySync();
+      return nextState;
+    } catch (error) {
+      const meta = error?._rollbackMeta || error?.errors?.[0]?._rollbackMeta;
+      this._store = previous;
+      if (meta) {
+        this._storeRevision = meta.storeRevision;
+        this._storeText = meta.storeText;
+        this._expectedLegacyRevisions = meta.expectedLegacyRevisions;
+      }
+      throw error;
+    }
+  }
+
   _persist(store) {
-    const previous = this._store || createDefaultStore();
-    mirrorToLegacyFiles({
-      legacyConfigDir: this.legacyConfigDir, state: { ...previous, ...store }, previous,
-      saveState: (next) => this._writeStore(next),
-    });
-    this._notifyLegacySync();
+    return this._persistTransaction(store);
   }
 
   loadStore(thoughtMode) {
     if (!this._store) {
-      assertNoSymlink(this.filePath);
-      if (fs.existsSync(this.filePath)) {
+      const snap = captureFileSnapshot(this.filePath);
+      if (snap.existed) {
+        this._storeRevision = snap.revision;
+        this._storeText = snap.text;
         try {
-          const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8').replace(/^\uFEFF/, ''));
+          const parsed = JSON.parse(snap.text.replace(/^\uFEFF/, ''));
           if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) this._store = normalizeStore(parsed);
         } catch (err) {
-          if (String(err?.message || '').includes('symbolic link')) throw err;
           this._logError('load', err?.message || String(err));
         }
+      } else {
+        this._storeRevision = null;
+        this._storeText = '';
       }
     }
     this._store ||= createDefaultStore();
     syncFromLegacyFiles({
-      legacyConfigDir: this._legacySearchDirs, state: this._store, thoughtMode,
+      legacyConfigDir: this._legacySearchDirs,
+      state: this._store,
+      thoughtMode,
       normalizeProfile: (record, index) => {
         const profile = normalizeProfileRecord(record, index);
         assertStaticProfileSafety(parseProfileEndpoint(profile.baseUrl, true));
         return profile;
+      },
+      onPrimaryRevisions: (revs) => {
+        this._expectedLegacyRevisions = revs;
       },
       saveState: (next) => { this._writeStore(next); this._notifyLegacySync(); },
     });
@@ -463,6 +526,9 @@ export class LlmProfilesService {
 
   reload() {
     this._store = null;
+    this._storeRevision = undefined;
+    this._storeText = undefined;
+    this._expectedLegacyRevisions = null;
     return this.loadStore();
   }
 
@@ -539,7 +605,7 @@ export class LlmProfilesService {
     const nextProfiles = [...store.profiles];
     if (existingIdx >= 0) nextProfiles[existingIdx] = nextRecord;
     else nextProfiles.push(nextRecord);
-    const nextStore = { version: 1, profiles: nextProfiles, bindings: cloneBindings(store.bindings) };
+    const nextStore = { ...store, version: 1, profiles: nextProfiles, bindings: cloneBindings(store.bindings) };
     this._persist(nextStore);
     return { ok: true, profile: this._sanitizeProfile(nextRecord, nextStore.bindings), state: this.getSanitizedState() };
   }
@@ -592,8 +658,8 @@ export class LlmProfilesService {
     const profiles = store.profiles.map((p) => usedIds.has(p.id) ? { ...p, lastUsedAt: Date.now() } : p);
     try {
       commitBindings(this, store, profiles, nextBindings, Boolean(opts && patch.thought?.mode !== undefined), opts || {});
-    } catch {
-      return { ok: false, code: 'config_write_failed' };
+    } catch (err) {
+      return { ok: false, code: err?.code === 'config_write_conflict' ? 'config_write_conflict' : 'config_write_failed' };
     }
     return { ok: true, bindings: cloneBindings(nextBindings), state: this.getSanitizedState() };
   }
@@ -605,7 +671,7 @@ export class LlmProfilesService {
       if (p.apiKey) clearedCount += 1;
       return { ...p, apiKey: '' };
     });
-    this._persist({ version: 1, profiles: nextProfiles, bindings: cloneBindings(store.bindings) });
+    this._persist({ ...store, version: 1, profiles: nextProfiles, bindings: cloneBindings(store.bindings) });
     this._profileUndo.clear();
     return { ok: true, clearedCount, state: this.getSanitizedState() };
   }
