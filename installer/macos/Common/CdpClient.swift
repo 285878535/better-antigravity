@@ -457,7 +457,7 @@ enum CdpHelper {
     private static let strictOnBoolKeys = ["ignoreReducedMotion", "sidebarCompact", "codeLigatures", "autoArchiveOnExit", "prismDockPinned"]
     private static let notOffBoolKeys = ["homeGlow", "smoothCaret", "contextMenu", "showDownloadableContent"]
 
-    // 单源声明式 Schema 表（与 src/config/schema.cjs 全部 61 键 100% 对齐）
+    // Schema (63 keys)
     private static let enumSchemaSpecs: [(String, String, String)] = [
         ("language", "auto", "L"), ("lang", "auto", "L"),
         ("palette", "obsidian", "host,obsidian,warm,claude"), ("themeOverride", "auto", "auto,dark,light"), ("lightPreset", "crystal", "crystal,alabaster"),
@@ -472,6 +472,7 @@ enum CdpHelper {
         ("mascot", "crab", "crab,minis,quad,quad-minis,dual,off"), ("logoInk", "accent", "accent,foreground"),
         ("sidebar", "on", "O"), ("sidebarNavFold", "off", "off,on"), ("projectPartitions", "off", "O"),
         ("scrollBottomMotion", "smooth", "smooth,instant"), ("accentTone", "follow", "follow,cobalt,iris,amber,mono"),
+        ("userBubbleStyle", "classic", "classic,prism,aura"), ("permissionIconTone", "off", "off,duotone"),
         ("cornerStyle", "balanced", "sharp,balanced,soft"), ("chatFont", "default", "default,system-sans,noto-sans,inter,harmony,custom"),
         ("codeFont", "default", "default,jetbrains,cascadia,sfmono,custom"), ("ambientIntensity", "100", "0,35,70,100"),
         ("darkAura", "balanced", "subtle,balanced,vivid"), ("thoughtView", "immersive", "immersive,bilingual"),

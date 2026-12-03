@@ -649,7 +649,6 @@
       '.ag-pp-hold-ring{position:fixed;pointer-events:none;z-index:2147483645;box-sizing:border-box;}',
       '.ag-pp-hold-ring svg{display:block;width:100%;height:100%;overflow:visible;}',
       '.ag-pp-mini-keycap{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:0.5px;height:16px;padding:0 5px;margin:0;border-radius:4px;box-sizing:border-box;flex:0 0 auto;background:var(--mk-bg,rgba(255,255,255,0.045));color:var(--mk-fg,var(--secondary-foreground,#C8D0DF));border:1px solid var(--mk-border,rgba(218,228,255,0.19));box-shadow:none;font-family:var(--ag-cs-mono-stack,"JetBrains Mono","Google Sans Code","SF Mono","Cascadia Code",Consolas,ui-monospace,monospace);font-size:9.5px;font-weight:600;line-height:1;vertical-align:middle;pointer-events:none;user-select:none;-webkit-user-select:none;font-variant-numeric:tabular-nums;letter-spacing:0.015em;}',
-      'html[data-ag-pp-open="1"] .ag-pp-mini-keycap{pointer-events:auto;cursor:pointer;}',
       '.ag-pp-mk-z{position:relative;font-size:9.5px;font-weight:600;line-height:1;letter-spacing:0.01em;}',
       '.ag-pp-mk-z:empty{display:none;}',
       '.ag-pp-mk-sym{position:relative;font-size:9.5px;font-weight:600;line-height:1;letter-spacing:0.015em;}',
@@ -1033,130 +1032,60 @@
       return picked;
     }
 
-    function resolveHoldRingStops(profile) {
-      if (profile.accent === 'cobalt') {
-        return {
-          track: profile.isLight ? 'rgba(63,102,133,0.20)' : 'rgba(81,125,159,0.24)',
-          stops: profile.isLight
-            ? [['0%', '#3F6685'], ['100%', '#517D9F']]
-            : [['0%', '#517D9F'], ['100%', '#7DA4C4']],
-        };
-      }
-      if (profile.accent === 'iris') {
-        return {
-          track: profile.isLight ? 'rgba(66,86,139,0.20)' : 'rgba(130,148,204,0.24)',
-          stops: profile.isLight
-            ? [['0%', '#31426E'], ['100%', '#566CA3']]
-            : [['0%', '#42568B'], ['100%', '#8B9FD4']],
-        };
-      }
-      if (profile.accent === 'amber') {
-        return {
-          track: profile.isLight ? 'rgba(180,108,42,0.22)' : 'rgba(214,162,84,0.24)',
-          stops: profile.isLight
-            ? [['0%', '#B46928'], ['100%', '#D48B3E']]
-            : [['0%', '#C98A42'], ['100%', '#E0B06A']],
-        };
-      }
-      if (profile.accent === 'mono') {
-        return {
-          track: profile.isLight ? 'rgba(35,38,44,0.18)' : 'rgba(212,215,224,0.20)',
-          stops: profile.isLight
-            ? [['0%', '#23262C'], ['100%', '#525866']]
-            : [['0%', '#F2F4F8'], ['100%', '#8E96A4']],
-        };
-      }
-      if (profile.palette === 'warm' || profile.palette === 'claude' || profile.id === 'alabaster-light') {
-        return {
-          track: profile.isLight ? 'rgba(170,110,64,0.18)' : 'rgba(217,138,78,0.22)',
-          stops: [['0%', '#D8B36A'], ['52%', '#D98A4E'], ['100%', '#DCE4F0']],
-        };
-      }
-      return {
-        track: profile.isLight ? 'rgba(51,65,85,0.18)' : 'rgba(226,232,240,0.22)',
-        stops: [['0%', '#7DD3FC'], ['35%', '#DCE4F0'], ['70%', '#D98A4E'], ['100%', '#4F7CF0']],
-      };
+    function resolveHoldRingStops(p) {
+      if (p.accent === 'cobalt') return { track: p.isLight ? 'rgba(37,99,235,0.16)' : 'rgba(102,157,246,0.20)', stops: p.isLight ? [['0%', '#3B82F6'], ['100%', '#1D4ED8']] : [['0%', '#8AC4FF'], ['100%', '#4F8BFF']] };
+      if (p.accent === 'iris') return { track: p.isLight ? 'rgba(124,58,237,0.16)' : 'rgba(165,138,248,0.20)', stops: p.isLight ? [['0%', '#8B5CF6'], ['100%', '#5B21B6']] : [['0%', '#C4B5FD'], ['100%', '#8B5CF6']] };
+      if (p.accent === 'amber') return { track: p.isLight ? 'rgba(180,83,9,0.18)' : 'rgba(242,184,75,0.20)', stops: p.isLight ? [['0%', '#D97706'], ['100%', '#B45309']] : [['0%', '#FDE68A'], ['100%', '#D97706']] };
+      if (p.accent === 'mono') return { track: p.isLight ? 'rgba(15,23,42,0.15)' : 'rgba(212,215,224,0.18)', stops: p.isLight ? [['0%', '#475569'], ['100%', '#0F172A']] : [['0%', '#F2F4F8'], ['100%', '#9BA3B4']] };
+      if (p.id === 'warm-dark') return { track: 'rgba(245,232,212,0.18)', stops: [['0%', '#F2B18C'], ['100%', '#D97757']] };
+      if (p.id === 'alabaster-light') return { track: 'rgba(52,40,26,0.15)', stops: [['0%', '#D97757'], ['100%', '#A8431E']] };
+      if (p.isLight) return { track: 'rgba(15,23,42,0.14)', stops: [['0%', '#3B82F6'], ['100%', '#1D4ED8']] };
+      return { track: 'rgba(218,228,255,0.16)', stops: [['0%', '#8AC4FF'], ['100%', '#669DF6']] };
     }
 
     function spawnHoldRing(doc, rt, btn, reqRaf, holdOpenDelayMs, holdRingDelayMs) {
       if (!doc || !doc.body || !btn || typeof btn.getBoundingClientRect !== 'function') return null;
       var rect = btn.getBoundingClientRect();
       if (!rect || rect.width <= 0 || rect.height <= 0) return null;
-
-      var profile = resolvePrismThemeProfile(doc, rt);
-      var ringSpec = resolveHoldRingStops(profile);
-      var pad = 3;
-      var w = Math.round(rect.width + pad * 2);
-      var h = Math.round(rect.height + pad * 2);
-      var radius = 10;
+      var spec = resolveHoldRingStops(resolvePrismThemeProfile(doc, rt));
+      var pad = 2, w = Math.round(rect.width + 4), h = Math.round(rect.height + 4);
+      var rw = Math.max(2, w - 2), rh = Math.max(2, h - 2), maxR = Math.min(rw, rh) / 2, r = maxR;
       try {
         if (rt && typeof rt.getComputedStyle === 'function') {
-          var cs = rt.getComputedStyle(btn);
-          var parsedR = parseFloat(cs && cs.borderRadius);
-          if (Number.isFinite(parsedR) && parsedR >= 0) {
-            radius = Math.min(Math.round(h / 2), Math.round(parsedR + pad));
-          }
+          var pr = parseFloat((rt.getComputedStyle(btn) || {}).borderRadius);
+          if (Number.isFinite(pr) && pr >= 0) r = Math.min(maxR, pr + pad - 1);
         }
       } catch (e) {}
-
-      var wrap = mkEl(doc, 'div', 'ag-pp-hold-ring');
-      markPeriodicOwnedRoot(wrap);
-      setStyleVar(wrap, 'left', Math.round(rect.left - pad) + 'px');
-      setStyleVar(wrap, 'top', Math.round(rect.top - pad) + 'px');
-      setStyleVar(wrap, 'width', w + 'px');
-      setStyleVar(wrap, 'height', h + 'px');
-
-      var perim = Math.max(40, Math.round(2 * (w + h)));
-      var svg = mkSvg(doc, 'svg', { viewBox: '0 0 ' + w + ' ' + h, fill: 'none' });
-      var defs = mkSvg(doc, 'defs');
-      var gradId = 'ag-pp-ring-grad';
-      var grad = mkSvg(doc, 'linearGradient', { id: gradId, x1: '0%', y1: '0%', x2: '100%', y2: '100%' });
-      for (var i = 0; i < ringSpec.stops.length; i += 1) {
-        grad.appendChild(mkSvg(doc, 'stop', { offset: ringSpec.stops[i][0], 'stop-color': ringSpec.stops[i][1] }));
-      }
-      defs.appendChild(grad);
-      svg.appendChild(defs);
-
-      svg.appendChild(
-        mkSvg(doc, 'rect', {
-          x: '1',
-          y: '1',
-          width: String(Math.max(2, w - 2)),
-          height: String(Math.max(2, h - 2)),
-          rx: String(radius),
-          ry: String(radius),
-          stroke: ringSpec.track,
-          'stroke-width': '2',
-        })
-      );
-      var progRect = mkSvg(doc, 'rect', {
-        x: '1',
-        y: '1',
-        width: String(Math.max(2, w - 2)),
-        height: String(Math.max(2, h - 2)),
-        rx: String(radius),
-        ry: String(radius),
-        stroke: 'url(#' + gradId + ')',
-        'stroke-width': '2.2',
-        'stroke-linecap': 'round',
-        'stroke-dasharray': String(perim),
-        'stroke-dashoffset': String(perim),
-      });
-      svg.appendChild(progRect);
-      wrap.appendChild(svg);
-      doc.body.appendChild(wrap);
-
-      var openMs = Number(holdOpenDelayMs) || 420;
-      var ringMs = Number(holdRingDelayMs) || 110;
-      var remainMs = Math.max(80, openMs - ringMs);
-      var raf = reqRaf
-        ? reqRaf(function () {
-            setStyleVar(progRect, 'transition', 'stroke-dashoffset ' + remainMs + 'ms linear');
-            progRect.setAttribute('stroke-dashoffset', '0');
-          })
-        : 0;
-
-      return { el: wrap, raf: raf };
+      var rs = r.toFixed(2), wrap = markPeriodicOwnedRoot(mkEl(doc, 'div', 'ag-pp-hold-ring'));
+      setStyleVar(wrap, 'left', Math.round(rect.left - pad) + 'px'); setStyleVar(wrap, 'top', Math.round(rect.top - pad) + 'px');
+      setStyleVar(wrap, 'width', w + 'px'); setStyleVar(wrap, 'height', h + 'px');
+      var svg = mkSvg(doc, 'svg', { viewBox: '0 0 ' + w + ' ' + h, fill: 'none', 'aria-hidden': 'true' }), defs = mkSvg(doc, 'defs');
+      var grad = mkSvg(doc, 'linearGradient', { id: 'ag-pp-ring-grad', x1: '0%', y1: '0%', x2: '100%', y2: '100%' });
+      for (var i = 0; i < spec.stops.length; i += 1) grad.appendChild(mkSvg(doc, 'stop', { offset: spec.stops[i][0], 'stop-color': spec.stops[i][1] }));
+      defs.appendChild(grad); svg.appendChild(defs);
+      svg.appendChild(mkSvg(doc, 'rect', { x: '1', y: '1', width: String(rw), height: String(rh), rx: rs, ry: rs, stroke: spec.track, 'stroke-width': '0.9' }));
+      var perim = Math.max(20, 2 * (rw + rh) - (8 - 2 * Math.PI) * r);
+      var prog = mkSvg(doc, 'rect', { x: '1', y: '1', width: String(rw), height: String(rh), rx: rs, ry: rs, stroke: 'url(#ag-pp-ring-grad)', 'stroke-width': '1.4', 'stroke-linecap': 'round' });
+      svg.appendChild(prog); wrap.appendChild(svg); doc.body.appendChild(wrap);
+      try { if (typeof prog.getTotalLength === 'function') { var m = prog.getTotalLength(); if (Number.isFinite(m) && m > 20) perim = m; } } catch (e2) {}
+      var ps = perim.toFixed(2), stopped = false;
+      prog.setAttribute('stroke-dasharray', ps);
+      var cRaf = rt && typeof rt.cancelAnimationFrame === 'function' ? rt.cancelAnimationFrame.bind(rt) : null;
+      var hdl = { el: wrap, raf: 0, stop: function () { stopped = true; if (hdl.raf && cRaf) cRaf(hdl.raf); hdl.raf = 0; }, remove: function () { hdl.stop(); safeRemove(wrap); } };
+      if (isReducedMotion(doc, rt)) { prog.setAttribute('stroke-dashoffset', '0'); prog.setAttribute('opacity', '0.78'); return hdl; }
+      prog.setAttribute('stroke-dashoffset', ps);
+      var rem = Math.max(80, (Number(holdOpenDelayMs) || 420) - (Number(holdRingDelayMs) || 110));
+      var now = function () { return rt && rt.performance && typeof rt.performance.now === 'function' ? rt.performance.now() : Date.now(); };
+      var t0 = now();
+      var step = function () {
+        hdl.raf = 0;
+        if (stopped || (doc && doc.hidden) || wrap.isConnected === false) return;
+        var p = Math.max(0, Math.min(1, (now() - t0) / rem));
+        prog.setAttribute('stroke-dashoffset', (perim * (1 - p)).toFixed(2));
+        if (p < 1 && reqRaf) hdl.raf = reqRaf(step);
+      };
+      if (reqRaf) hdl.raf = reqRaf(step); else prog.setAttribute('stroke-dashoffset', '0');
+      return hdl;
     }
 
     /* ── Deskmat Topographic Silkscreen & Studio Floor Rig ──────────────────── */

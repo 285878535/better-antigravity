@@ -610,6 +610,31 @@ const PRISM_DOCK_REMOVE_EXPRESSION = `(() => {
   return { ok: true, status: 'off' };
 })()`;
 
+const VISUAL_ACCENTS_REMOVE_EXPRESSION = `(() => {
+  try { (window.__agPrismVisualAccents || globalThis.__agPrismVisualAccents)?.destroy?.(); } catch {}
+  try {
+    const r = document.documentElement;
+    if (r) {
+      r.removeAttribute?.('data-ag-prism-bubble-style');
+      r.removeAttribute?.('data-ag-prism-perm-tone');
+    }
+  } catch {}
+  try { document.getElementById?.('ag-prism-visual-accents-css')?.remove?.(); } catch {}
+  try { document.querySelectorAll?.('[data-ag-prism-va-icon]')?.forEach?.((n) => n.remove?.()); } catch {}
+  try { document.querySelectorAll?.('[data-ag-prism-va-orig-svg]')?.forEach?.((n) => n.removeAttribute?.('data-ag-prism-va-orig-svg')); } catch {}
+  try {
+    document.querySelectorAll?.('[data-ag-prism-perm-preset],[data-ag-prism-va-selected]')?.forEach?.((n) => {
+      n.removeAttribute?.('data-ag-prism-perm-preset');
+      n.removeAttribute?.('data-ag-prism-va-selected');
+    });
+  } catch {}
+  for (const k of ['__agPrismVisualAccents', '__agPrismVisualAccentsFactory']) {
+    try { delete window[k]; } catch {}
+    try { delete globalThis[k]; } catch {}
+  }
+  return { ok: true, status: 'off' };
+})()`;
+
 const CHANNEL_TEARDOWN_MAP = Object.freeze({
   omni: OMNI_REMOVE_EXPRESSION,
   sidebar: SIDEBAR_REMOVE_EXPRESSION,
@@ -629,6 +654,7 @@ const CHANNEL_TEARDOWN_MAP = Object.freeze({
   contextMenu: CONTEXT_MENU_REMOVE_EXPRESSION,
   projectPartitions: PROJECT_PARTITIONS_REMOVE_EXPRESSION,
   prismDock: PRISM_DOCK_REMOVE_EXPRESSION,
+  visualAccents: VISUAL_ACCENTS_REMOVE_EXPRESSION,
 });
 
 module.exports = {
@@ -652,5 +678,6 @@ module.exports = {
   CONTEXT_MENU_REMOVE_EXPRESSION,
   PROJECT_PARTITIONS_REMOVE_EXPRESSION,
   PRISM_DOCK_REMOVE_EXPRESSION,
+  VISUAL_ACCENTS_REMOVE_EXPRESSION,
   CHANNEL_TEARDOWN_MAP,
 };

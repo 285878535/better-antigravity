@@ -809,6 +809,8 @@ test('Phase 4D: all 16 channel builders wrap execution in structured try/catch e
     workbenchEnhancer: 'on',
     contextMenu: true,
     projectPartitions: 'on',
+    userBubbleStyle: 'prism',
+    permissionIconTone: 'duotone',
   };
 
   for (const ch of cdp.CHANNEL_REGISTRY) {

@@ -48,7 +48,7 @@ ${Object.values(channelTeardowns.CHANNEL_TEARDOWN_MAP).map((expr) => `  try { ${
     '__agPrismThoughtBridge', '__agPrismThoughtOnChunk', '__agPrismThoughtResolve',
     '__agPrismUsageBridge', '__agPrismUsageResolve', '__agPrismBrandLogoSvg',
     '__agPrismHomeRippleHost', '__agPrismModelGlyphCrystal', '__agPrismStreamChoreography',
-    '__agPrismRimCanvas', '__agPrismSmoothCaret', '__agPrismSvgUtil', '__agPrismRipple', '__agRippleForce2D',
+    '__agPrismRimCanvas', '__agPrismConvAura', '__agPrismSmoothCaret', '__agPrismSvgUtil', '__agPrismRipple', '__agRippleForce2D',
     '__agMotionEngine', '__agAnimatedIcons', '__agCsRippleCore', '__agCsUsageCore', '__agCsI18nCore',
     '__agPrismDomBus', '__agPrismPerfCaps', '__agPrismReducedMotion', '__agPrismApplyIgnoreReducedMotion',
     '__agPrismReducedMotionGuard', '__agPrismFontCustomizer', '__agPrismI18nExtBeta4',
@@ -65,15 +65,18 @@ ${Object.values(channelTeardowns.CHANNEL_TEARDOWN_MAP).map((expr) => `  try { ${
       'data-ag-cs-target-fps', 'data-ag-cs-telemetry', 'data-ag-cs-effort-slider', 'data-ces-slider-ready',
       'data-ag-cs-thought-translate', 'data-ag-prism-thought-owner', 'data-ag-cs-home', 'data-ag-cs-composer',
       'data-ag-cs-logo-ink', 'data-ag-cs-sidebar', 'data-ag-cs-sidebar-compact', 'data-ag-cs-sidebar-collapsed',
-      'data-ag-cs-sb-fold', 'data-ag-cs-model-menu', 'data-ag-cs-takeover-open', 'data-ag-cs-lang',
+      'data-ag-cs-sb-fold', 'data-ag-cs-has-crab', 'data-ag-cs-model-menu', 'data-ag-cs-takeover-open', 'data-ag-cs-lang',
       'data-ag-prism-lang', 'data-ag-prism-lang-owned', 'data-ag-cs-cjk', 'data-ag-cs-effort-accent',
       'data-ag-cs-perf-backdrop', 'data-ag-cs-accent', 'data-ag-cs-corners', 'data-ag-cs-chat-font',
       'data-ag-cs-code-font', 'data-ag-cs-ligatures', 'data-ag-cs-ambient', 'data-ag-cs-dark-aura',
       'data-ag-cs-dark-aura-style', 'data-ag-prism-thought-view', 'data-ag-prism-omni', 'data-ag-prism-link-target',
+      'data-ag-prism-sidebar-studio', 'data-ag-prism-host-i18n', 'data-ag-prism-periodic-picker', 'data-ag-prism-project-partitions',
+      'data-ag-prism-bubble-style', 'data-ag-prism-perm-tone', 'data-ag-pp-open',
       'data-ag-prism-mode', 'data-ag-prism-chat-kind', 'data-ag-prism-chat-telemetry',
       'data-ag-prism-sidebar-host-sync', 'data-ag-prism-sidebar-space', 'data-ag-prism-scope',
       'data-ag-cs-space', 'data-ag-cs-space-palette', 'data-ag-cs-space-accent',
       'data-ag-cs-win-blur', 'data-ag-cs-blur-p', 'data-ag-cs-scroll-bottom', 'data-ag-cs-resizing', 'data-ag-cs-mascot-drag',
+      'data-ag-prism-wallpaper', 'data-ag-prism-wallpaper-hole', 'data-ag-prism-suggester',
     ].forEach((attr) => root.removeAttribute(attr));
     if (root.attributes && typeof root.attributes.length === 'number') {
       Array.from(root.attributes).forEach((attr) => {
@@ -276,10 +279,15 @@ ${Object.values(channelTeardowns.CHANNEL_TEARDOWN_MAP).map((expr) => `  try { ${
     s.removeAttribute('data-ag-turbo-dedup');
   });
   document.querySelectorAll('img[data-ag-turbo-img]').forEach((img) => img.removeAttribute('data-ag-turbo-img'));
+  document.querySelectorAll('[data-ag-prism-va-orig-svg]').forEach((el) => el.removeAttribute('data-ag-prism-va-orig-svg'));
+  document.querySelectorAll('[data-ag-prism-perm-preset],[data-ag-prism-va-selected]').forEach((el) => {
+    el.removeAttribute('data-ag-prism-perm-preset');
+    el.removeAttribute('data-ag-prism-va-selected');
+  });
   const nodes = document.querySelectorAll(
     '#' + ${JSON.stringify(STYLE_ID)} +
     ', #' + ${JSON.stringify(LEGACY_STYLE_ID)} +
-    ', #ag-prism-host-alert-css, #ag-prism-mascot-hop-style, .ag-prism-mascot-hop-layer, #ag-prism-custom-fonts-style, #ag-prism-settings-ext-beta4-css, #ag-prism-local-fonts-list, #ag-prism-settings-v101-css, #ag-prism-studio-v101-css, #ag-prism-omni-css, #ag-prism-sidebar-studio-css, #ag-prism-periodic-stub-css, #ag-prism-periodic-picker-css, #ag-prism-periodic-picker-root, .ag-pp-hold-ring, .ag-pp-mini-keycap, #ag-prism-project-partitions-css, #ag-prism-part-hide-css, .ag-prism-partitions-root, .ag-prism-part-add-btn, .ag-prism-part-menu-item, .ag-prism-part-menu-sep, .ag-prism-part-popup, .ag-prism-part-dialog-backdrop, #ag-prism-inline-diff-css, #ag-prism-wallpaper-root, #ag-prism-wallpaper-css, #ag-prism-wallpaper-ui-css, #ag-prism-wp-optics-css, #ag-prism-wp-hud, #ag-prism-wp-hud-css, #ag-prism-wp-plaque, #ag-prism-wp-plaque-css, #ag-prism-suggester-css, #ag-prism-model-dd-css, [data-testid="prism-suggest-trigger"], [data-testid="prism-ghost-overlay"], #ag-prism-storage-guard, #ag-prism-storage-guard-css, #ag-prism-dock-trigger-css, [data-testid="ag-prism-dock-trigger"], [data-testid="ag-prism-dock-host"], #ag-prism-overlay-portal, #ag-cs-settings-sec, [data-testid="prism-thought-ai-config"], [data-testid="prism-thought-general-config"], .ag-omni-dock, .ag-omni-menu, .ag-prism-omni-menu, .ag-prism-omni-pane, [data-ag-prism-omni-owned="1"], [data-ag-prism-sidebar-owned="1"], .ag-prism-sidebar-studio, .ag-prism-sidebar-rail, .ag-prism-sidebar-popover, .ag-prism-sidebar-modal, .ag-cs-home-panel, .ag-cs-home-panel-seat, .ag-cs-ripple-layer, .ag-cs-ripple-host, .ag-cs-conv-aura-host, .ag-cs-crab, .ag-cs-dual-stage, .ag-cs-crab-stage, .ag-cs-mascot-stage, .ag-cs-mascot, .ag-v2-mascot-stage, .ag-v2-habitat-prop, .ag-cs-crystal-bar, [data-testid="orchestrator-effort-bar"], .ag-cs-prism-rim-cv, .ag-cs-code-fold-btn, .ag-cs-nav-outline-popover, .ag-cs-nav-outline-trigger, .ag-cs-smooth-caret, .ag-cs-perf-backdrop, .ag-cs-ctx-menu, .ag-cs-ctx-toast'
+    ', #ag-prism-host-alert-css, #ag-prism-mascot-hop-style, .ag-prism-mascot-hop-layer, #ag-prism-custom-fonts-style, #ag-prism-settings-ext-beta4-css, #ag-prism-local-fonts-list, #ag-prism-settings-v101-css, #ag-prism-studio-v101-css, #ag-prism-omni-css, #ag-prism-sidebar-studio-css, #ag-prism-periodic-stub-css, #ag-prism-periodic-picker-css, #ag-prism-periodic-picker-root, .ag-pp-hold-ring, .ag-pp-mini-keycap, #ag-prism-project-partitions-css, #ag-prism-part-hide-css, .ag-prism-partitions-root, .ag-prism-part-add-btn, .ag-prism-part-menu-item, .ag-prism-part-menu-sep, .ag-prism-part-popup, .ag-prism-part-dialog-backdrop, #ag-prism-visual-accents-css, [data-ag-prism-va-icon], #ag-prism-inline-diff-css, #ag-prism-wallpaper-root, #ag-prism-wallpaper-css, #ag-prism-wallpaper-ui-css, #ag-prism-wp-optics-css, #ag-prism-wp-hud, #ag-prism-wp-hud-css, #ag-prism-wp-plaque, #ag-prism-wp-plaque-css, #ag-prism-suggester-css, #ag-prism-model-dd-css, [data-testid="prism-suggest-trigger"], [data-testid="prism-ghost-overlay"], #ag-prism-storage-guard, #ag-prism-storage-guard-css, #ag-prism-dock-trigger-css, [data-testid="ag-prism-dock-trigger"], [data-testid="ag-prism-dock-host"], #ag-prism-overlay-portal, #ag-cs-settings-sec, [data-testid="prism-thought-ai-config"], [data-testid="prism-thought-general-config"], .ag-omni-dock, .ag-omni-menu, .ag-prism-omni-menu, .ag-prism-omni-pane, [data-ag-prism-omni-owned="1"], [data-ag-prism-sidebar-owned="1"], .ag-prism-sidebar-studio, .ag-prism-sidebar-rail, .ag-prism-sidebar-popover, .ag-prism-sidebar-modal, .ag-cs-home-panel, .ag-cs-home-panel-seat, .ag-cs-ripple-layer, .ag-cs-ripple-host, .ag-cs-conv-aura-host, .ag-cs-crab, .ag-cs-dual-stage, .ag-cs-crab-stage, .ag-cs-mascot-stage, .ag-cs-mascot, .ag-v2-mascot-stage, .ag-v2-habitat-prop, .ag-cs-crystal-bar, [data-testid="orchestrator-effort-bar"], .ag-cs-prism-rim-cv, .ag-cs-code-fold-btn, .ag-cs-nav-outline-popover, .ag-cs-nav-outline-trigger, .ag-cs-smooth-caret, .ag-cs-perf-backdrop, .ag-cs-ctx-menu, .ag-cs-ctx-toast'
   );
   nodes.forEach((n) => n.remove());
   try { (window.__agPrismTitleBarOverlay || globalThis.__agPrismTitleBarOverlay)?.dispose?.(document, window); } catch (e) {}

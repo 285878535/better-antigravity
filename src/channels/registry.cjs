@@ -426,6 +426,29 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
       return lang ? `on:${lang}` : 'on';
     },
   }),
+  defineSpec({
+    id: 'visualAccents', channelNumber: 22, order: 220, tier: 'addon', topLevelPack: true,
+    label: 'Visual Accents (User Bubbles & Duotone Permission Icons)',
+    configKeys: ['userBubbleStyle', 'permissionIconTone', 'palette', 'lightPreset', 'accentTone', 'performanceMode', 'motionLevel'],
+    files: ['src/runtime/visual-accents.js'],
+    mountGlobal: '__agPrismVisualAccents', respectSkippedByLiveCfg: true, tracksSkippedNonHost: true, budgetBytes: 40 * 1024,
+    probeLines: [
+      "hasVisualAccents: Boolean((window.__agPrismVisualAccents || globalThis.__agPrismVisualAccents) && (window.__agPrismVisualAccents || globalThis.__agPrismVisualAccents).getStatus?.()?.status !== 'destroyed')",
+      "visualAccentsCodeHash: String((window.__agPrismVisualAccents || globalThis.__agPrismVisualAccents)?.__prismCodeHash || '')",
+    ],
+    fieldOverrides: {
+      skippedField: 'visualAccentsSkipped',
+      cdpShouldFn: 'shouldEnableVisualAccents',
+      cdpBuildFn: 'buildVisualAccentsExpression',
+      cdpRemoveConst: 'VISUAL_ACCENTS_REMOVE_EXPRESSION',
+    },
+    defaultShouldEnable: (cfg) => cfg?.userBubbleStyle === 'prism' || cfg?.userBubbleStyle === 'aura' || cfg?.permissionIconTone === 'duotone',
+    cfgSig: (cfg) => {
+      const b = cfg?.userBubbleStyle === 'prism' || cfg?.userBubbleStyle === 'aura' ? cfg.userBubbleStyle : 'classic';
+      const p = cfg?.permissionIconTone === 'duotone' ? 'duotone' : 'off';
+      return b === 'classic' && p === 'off' ? 'off' : `${b}:${p}`;
+    },
+  }),
 ]);
 
 // 从唯一真相源自动派生：磁盘缓存键清单、缓存格式映射、Runtime 下沉通道 ID 清单
@@ -490,6 +513,7 @@ function createChannelRegistry({ builders, readConfig }) {
     bindEntry('contextMenu', builders.shouldEnableContextMenu, builders.buildContextMenuChannelExpression),
     bindEntry('projectPartitions', builders.shouldEnableProjectPartitions, builders.buildProjectPartitionsExpression),
     bindEntry('prismDock', alwaysEnabled, builders.buildPrismDockExpression),
+    bindEntry('visualAccents', builders.shouldEnableVisualAccents, builders.buildVisualAccentsExpression),
   ]);
 
   const registryById = new Map(CHANNEL_REGISTRY.map((ch) => [ch.id, ch]));
