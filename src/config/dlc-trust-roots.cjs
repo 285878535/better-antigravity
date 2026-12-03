@@ -8,7 +8,7 @@ const PERIODIC_3D_TRUSTED_FILES = Object.freeze({
   'audio-fx.js': Object.freeze(['4a63607e6b214a3db938a930053e7054361412fcf14e62b22e169db826c42d09']),
   'oled-cyber-screen.js': Object.freeze(['023ff73b8273d15f843503a3bb26076cbad37b506cba5e04a981884dbefb70c8']),
   'keyboard-3d-gl.js': Object.freeze(['5e4c7d024256a85cf150746cc54ab72e9dbb3452fc44070b568a42ab1c4543f9']),
-  'bento-ui.js': Object.freeze(['89d9bebe94193a3a86655d55d21296d9b88ea2c2dfd32898d51389983ce24eb0']),
+  'bento-ui.js': Object.freeze(['5d1ae4ea3887bcfe1968a3f107782645ea9bc853052f07e7daecff763d30179b']),
   'periodic-picker.js': Object.freeze(['fe072b1e6dd7da3c23def262245aa9d7d493aed920920b7fb4125ff413923d9c']),
 });
 

@@ -147,7 +147,8 @@ function createMockCdpServer(options = {}) {
           },
         };
       } else if (
-        expr.includes('const targetHash =') &&
+        !expr.includes('globalThis.__agCsUiMain') &&
+        !expr.includes('"codeHash":') &&
         (expr.includes('__agPrismTelemetry') ||
           expr.includes('__agPrismEffortSlider') ||
           expr.includes('__agPrismHostEnhancer') ||

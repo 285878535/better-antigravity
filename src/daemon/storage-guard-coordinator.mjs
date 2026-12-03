@@ -306,8 +306,24 @@ export async function resolveStorageGuardLanguage(upd, targetEntry, cfg = null, 
   return normalizeLang(sysLocale, 'en');
 }
 
+export function isStorageGuardDisabled(upd, _testOverrides = null) {
+  if (_testOverrides?.storageGuard !== undefined) {
+    return _testOverrides.storageGuard === 'off' || _testOverrides.storageGuard === false;
+  }
+  if (_testOverrides?.config?.storageGuard !== undefined) {
+    return _testOverrides.config.storageGuard === 'off' || _testOverrides.config.storageGuard === false;
+  }
+  try {
+    const cfg = upd?.getCdp?.()?.readConfig?.();
+    return cfg?.storageGuard === 'off' || cfg?.storageGuard === false;
+  } catch {
+    return false;
+  }
+}
+
 export async function checkStorageGuardAndNotify(upd, _testOverrides = null) {
   if (!upd.isRunning() && !_testOverrides) return { shown: false, reason: 'not-running' };
+  if (isStorageGuardDisabled(upd, _testOverrides)) return { shown: false, reason: 'disabled' };
   const now = Number.isFinite(_testOverrides?.now) ? _testOverrides.now : Date.now();
   const state = readStorageGuardState(upd);
   if (state.snoozeUntilMs > now) {

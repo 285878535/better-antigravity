@@ -135,25 +135,22 @@
     for (var i = 0; i < spec.stops.length; i += 1) grad.appendChild(sty.mkSvg(doc, 'stop', { offset: spec.stops[i][0], 'stop-color': spec.stops[i][1] }));
     defs.appendChild(grad); svg.appendChild(defs);
     svg.appendChild(sty.mkSvg(doc, 'rect', { x: '1', y: '1', width: String(rw), height: String(rh), rx: rStr, ry: rStr, stroke: spec.track, 'stroke-width': '0.9' }));
-    var perim = Math.max(20, 2 * (rw + rh) - (8 - 2 * Math.PI) * r);
-    var prog = sty.mkSvg(doc, 'rect', { x: '1', y: '1', width: String(rw), height: String(rh), rx: rStr, ry: rStr, stroke: 'url(#ag-pp-ring-grad)', 'stroke-width': '1.4', 'stroke-linecap': 'round' });
+    var prog = sty.mkSvg(doc, 'rect', { x: '1', y: '1', width: String(rw), height: String(rh), rx: rStr, ry: rStr, pathLength: '1', stroke: 'url(#ag-pp-ring-grad)', 'stroke-width': '1.4', 'stroke-linecap': 'round', 'stroke-dasharray': '1' });
     svg.appendChild(prog); wrap.appendChild(svg); doc.body.appendChild(wrap);
-    try {
-      if (isFn(prog.getTotalLength)) {
-        var measured = prog.getTotalLength();
-        if (Number.isFinite(measured) && measured > 20) perim = measured;
-      }
-    } catch (e2) {}
-    var perimStr = perim.toFixed(2);
-    prog.setAttribute('stroke-dasharray', perimStr);
     var reduced = Boolean(sty && isFn(sty.isReducedMotion) && sty.isReducedMotion(doc, rt));
     var cRaf = rt && isFn(rt.cancelAnimationFrame) ? rt.cancelAnimationFrame.bind(rt) : null;
-    var stopped = false;
+    var stopped = false, anim = null;
     var handle = {
       el: wrap,
       raf: 0,
+      anim: null,
       stop: function () {
         stopped = true;
+        if (anim) {
+          try { if (isFn(anim.cancel)) anim.cancel(); } catch (e2) {}
+          anim = null;
+          handle.anim = null;
+        }
         if (handle.raf && cRaf) cRaf(handle.raf);
         handle.raf = 0;
       },
@@ -167,15 +164,24 @@
       prog.setAttribute('opacity', '0.78');
       return handle;
     }
-    prog.setAttribute('stroke-dashoffset', perimStr);
+    prog.setAttribute('stroke-dashoffset', '1');
     var remainMs = Math.max(80, (Number(holdOpenDelayMs) || 420) - (Number(holdRingDelayMs) || 110));
+    if (isFn(prog.animate)) {
+      try {
+        anim = prog.animate([{ strokeDashoffset: '1' }, { strokeDashoffset: '0' }], { duration: remainMs, easing: 'linear', fill: 'forwards' });
+      } catch (e3) { anim = null; }
+      if (anim) {
+        handle.anim = anim;
+        return handle;
+      }
+    }
     var nowMs = function () { return rt && rt.performance && isFn(rt.performance.now) ? rt.performance.now() : Date.now(); };
     var startMs = nowMs();
     var step = function () {
       handle.raf = 0;
       if (stopped || (doc && doc.hidden) || wrap.isConnected === false) return;
       var p = Math.max(0, Math.min(1, (nowMs() - startMs) / remainMs));
-      prog.setAttribute('stroke-dashoffset', (perim * (1 - p)).toFixed(2));
+      prog.setAttribute('stroke-dashoffset', p >= 1 ? '0' : (1 - p).toFixed(4));
       if (p < 1 && reqRaf) handle.raf = reqRaf(step);
     };
     if (reqRaf) handle.raf = reqRaf(step);
@@ -271,8 +277,8 @@
       b.setAttribute('data-sig', sig);
       var zn = b.querySelector ? b.querySelector('.ag-pp-mk-z') : b.firstChild;
       var sn = b.querySelector ? b.querySelector('.ag-pp-mk-sym') : b.children && b.children[1];
-      if (zn) zn.textContent = zT;
-      if (sn) sn.textContent = sT;
+      if (zn && zn.textContent !== zT) zn.textContent = zT;
+      if (sn && sn.textContent !== sT) sn.textContent = sT;
       if (isA) {
         b.removeAttribute('data-z');
         b.setAttribute('data-aux-id', d.auxId);

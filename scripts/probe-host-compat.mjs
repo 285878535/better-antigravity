@@ -256,6 +256,63 @@ function matchSelectorGroup(allElements, selector) {
   return hits;
 }
 
+export const V237_UI_SURFACE_SPECS = Object.freeze([
+  Object.freeze({ id: 'stepPlanChip', selector: '[data-testid="step-plan-chip"]' }),
+  Object.freeze({ id: 'askQuestionReadonly', selector: '[data-testid="ask-question-entry-readonly"]' }),
+  Object.freeze({ id: 'sidecarIframe', selector: '[data-testid="sidecar-iframe-slot"], iframe[data-testid="sidecar-iframe"]' }),
+  Object.freeze({ id: 'xtermTerminal', selector: '.xterm, [data-testid="bottom-terminal-panel"]' }),
+  Object.freeze({ id: 'titlebarWindowControls', selector: '[data-testid="pane-titlebar-toolbar"], [data-testid="window-controls"], .agy-window-controls' }),
+  Object.freeze({ id: 'overviewReviewDetail', selector: '[data-testid="overview-panel-row-review-detail"]' }),
+  Object.freeze({ id: 'overviewDecoratorRow', selector: '[data-testid="overview-decorator-row"]' }),
+]);
+
+export function evaluateV237UiSurfacesInDoc(doc, specs = V237_UI_SURFACE_SPECS) {
+  const entries = (Array.isArray(specs) ? specs : V237_UI_SURFACE_SPECS).map((s) => {
+    let count = 0;
+    try {
+      count = doc?.querySelectorAll ? doc.querySelectorAll(s.selector).length : 0;
+    } catch {}
+    return { id: s.id, selector: s.selector, found: count > 0, count };
+  });
+  const customWinControlsAttr = doc?.documentElement?.getAttribute?.('data-ag-custom-win-controls') === '1';
+  const foundCount = entries.filter((e) => e.found).length;
+  return {
+    advisory: true,
+    nonGating: true,
+    status: foundCount > 0 ? 'DETECTED' : 'IDLE',
+    customWindowControls: customWinControlsAttr,
+    customWinControlsAttr,
+    entries,
+  };
+}
+
+export function buildLiveV237SurfacesExpression(specs = V237_UI_SURFACE_SPECS) {
+  const payload = JSON.stringify((Array.isArray(specs) ? specs : V237_UI_SURFACE_SPECS).map((s) => ({ id: s.id, selector: s.selector })));
+  return `(() => {
+    const specs = ${payload};
+    const entries = specs.map((s) => {
+      let count = 0;
+      try {
+        count = typeof document !== 'undefined' && document.querySelectorAll ? document.querySelectorAll(s.selector).length : 0;
+      } catch {}
+      return { id: s.id, selector: s.selector, found: count > 0, count };
+    });
+    const attr = typeof document !== 'undefined' && document.documentElement && document.documentElement.getAttribute
+      ? document.documentElement.getAttribute('data-ag-custom-win-controls') === '1'
+      : false;
+    const hostCwc = typeof electronNative !== 'undefined' && electronNative && electronNative.customWindowControls === true;
+    const foundCount = entries.filter((e) => e.found).length;
+    return {
+      advisory: true,
+      nonGating: true,
+      status: foundCount > 0 ? 'DETECTED' : 'IDLE',
+      customWindowControls: Boolean(hostCwc || attr),
+      customWinControlsAttr: attr,
+      entries,
+    };
+  })()`;
+}
+
 export function runSnapshotProbe(htmlPath, opts = {}) {
   const absPath = path.resolve(htmlPath);
   const doc = parseHtmlToReadonlyDoc(fs.readFileSync(absPath, 'utf8'));
@@ -267,6 +324,7 @@ export function runSnapshotProbe(htmlPath, opts = {}) {
     title: doc.title,
     ...evaluateSelectorsInDoc(doc, { contracts: opts.contracts || HOST_SELECTOR_CONTRACTS, snapshotShellOnly }),
     settingsBridge: evaluateSettingsBridgeInDoc(doc, HOST_SETTINGS_BRIDGE_SPEC),
+    v237UiSurfaces: evaluateV237UiSurfacesInDoc(doc),
   };
 }
 
@@ -302,12 +360,19 @@ export async function runLiveProbe(opts = {}) {
     } catch {
       settingsBridge = { advisory: true, nonGating: true, status: 'UNAVAILABLE', entries: [] };
     }
+    let v237UiSurfaces = null;
+    try {
+      v237UiSurfaces = await session.evaluate(buildLiveV237SurfacesExpression(), false, 2500);
+    } catch {
+      v237UiSurfaces = { advisory: true, nonGating: true, status: 'UNAVAILABLE', entries: [] };
+    }
     return {
       source: 'live', port, targetTitle: target.title || '',
       browser: versionInfo?.Browser || '',
       userAgent: versionInfo?.['User-Agent'] || probeRes?.host?.userAgent || '',
       ...probeRes,
       settingsBridge,
+      v237UiSurfaces,
     };
   } finally {
     session.close();
@@ -333,6 +398,16 @@ export function formatCompatReport(report) {
       const b = e.found ? '[READY]' : '[FALLBACK]';
       const detail = e.id === 'showThinking' ? `checked=${String(e.checked)}` : `method=${e.method || 'none'}`;
       lines.push(`${b.padEnd(11)} ${String(e.id || '').padEnd(22)} ${String(e.tier || 'advisory').padEnd(9)} ${String(e.scope || '').padEnd(13)} ${detail} fallbackToNative=${Boolean(e.fallbackToNative)}`);
+    }
+  }
+  if (report.v237UiSurfaces && Array.isArray(report.v237UiSurfaces.entries)) {
+    lines.push('-'.repeat(86));
+    const cwc = report.v237UiSurfaces.customWindowControls ? 'on' : 'off';
+    const cwcAttr = report.v237UiSurfaces.customWinControlsAttr ? '1' : '0';
+    lines.push(`v2.37 UI Surfaces (Advisory / Non-gating) : status=${report.v237UiSurfaces.status || 'IDLE'} customWindowControls=${cwc} attr=${cwcAttr}`);
+    for (const s of report.v237UiSurfaces.entries) {
+      const b = s.found ? '[FOUND]' : '[IDLE]';
+      lines.push(`${b.padEnd(11)} ${String(s.id || '').padEnd(24)} n=${Number(s.count || 0)}`);
     }
   }
   return lines.join('\n');

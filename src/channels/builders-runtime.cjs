@@ -12,11 +12,11 @@ const {
 } = require('../utils/fs-safe.cjs');
 const { reconcileConfigAliases } = require('../config/schema.cjs');
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
-const { minifyEmbeddedCssTemplate } = require('../compiler/js-serializer.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { minifyEmbeddedGlslTemplates, stripUnusedUpstreamMenuObserver } = require('../compiler/part-preprocess.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
 const { shouldEnableSuggester: isSuggesterEnabled, shouldEnableWorkbenchEnhancer: isEnhancerEnabled } = require('./registry.cjs');
+const { createTelemetryChannelBuilders } = require('./builders-telemetry.cjs');
 
 function unwrapConfigAndOpts(config, opts, cfgKeys) {
   let resolvedCfg = config;
@@ -40,152 +40,12 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
     return isSuggesterEnabled(cfg);
   }
 
-  // ── Channel 13: Telemetry (vial-core + pulse-vial-bridge + inline-fallback) ──
-  function shouldEnableTelemetry(config = null) {
-    const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
-    return cfg.telemetryModule !== 'off' && cfg.telemetryModule !== false;
-  }
-
-  function readCompiledTelemetryAssets(opts = null) {
-    const rels = [
-      'vial-core.js',
-      'vendor/pulse-dashboard/capsule-skin.js',
-      'pulse-vial-bridge.js',
-      'vendor/pulse-dashboard/inline-fallback.js',
-    ];
-    const absPaths = rels.map((rel) => path.join(rootDir, ...rel.split('/')));
-    if (absPaths.some((p) => !fs.existsSync(p))) {
-      return { sig: '', minRuntime: '', codeHash: '' };
-    }
-    const sig = absPaths.map((p) => getFileSig(p)).join('|');
-    const cachePath = resolveBundleCachePathOption(opts);
-    const curMem = bundleCache.getChannelMemCache('telemetry');
-    if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
-      return curMem;
-    }
-    const fileEntries = rels.map((rel, i) => ({ rel, fullPath: absPaths[i] }));
-    return bundleCache.resolveChannelAssetsWithDiskCache({
-      channelName: 'telemetry',
-      sig,
-      fileEntries,
-      opts,
-      compileFn: () => {
-        const minRuntime = absPaths.map(assetPath => {
-          const source = fs.readFileSync(assetPath, 'utf8');
-          return minifySingleSource(minifyEmbeddedCssTemplate(minifyEmbeddedGlslTemplates(source)), { allowMemberProps: false });
-        }).join(';\n');
-        const codeHash = computeHash(minRuntime);
-        return { minRuntime, codeHash };
-      },
-      toCacheEntry: (assets, sourceHash) => ({
-        sourceHash,
-        codeHash: assets.codeHash,
-        minRuntime: assets.minRuntime,
-        payloadSha256: sha256Text(`${assets.codeHash}\0${assets.minRuntime}`),
-        updatedAt: Date.now(),
-      }),
-      fromCacheEntry: (entry) => ({
-        minRuntime: entry.minRuntime,
-        codeHash: entry.codeHash,
-      }),
-    });
-  }
-
-  function buildTelemetryChannelExpression(config = null, opts = null) {
-    const { resolvedCfg, resolvedOpts } = unwrapConfigAndOpts(config, opts, ['telemetryModule', 'telemetryQuotaMode', 'language', 'lang']);
-    const cfg = resolvedCfg && typeof resolvedCfg === 'object' ? reconcileConfigAliases(resolvedCfg) : readConfig();
-    if (!shouldEnableTelemetry(cfg)) return '';
-    const { minRuntime, codeHash } = readCompiledTelemetryAssets(resolvedOpts);
-    if (!minRuntime || !codeHash) return '';
-
-    const bootCfgJson = serializeJsonForEval({
-      telemetryModule: cfg.telemetryModule,
-      telemetryQuotaMode: cfg.telemetryQuotaMode,
-      language: cfg.language,
-      ...(cfg.__fallbackDelayMs !== undefined ? { __fallbackDelayMs: cfg.__fallbackDelayMs } : {}),
-    });
-    const hashJson = serializeJsonForEval(codeHash);
-
-    return `(() => {
-  try {
-${CHANNEL_MAIN_FRAME_HOST_GUARD}
-
-    const cleanupTelemetry = () => {
-      try { (window.__agPrism || window.__agClaudeStyle)?.detachTelemetry?.(); } catch {}
-      try { (window.__agCsPulseBridgeInst || globalThis.__agCsPulseBridgeInst)?.destroy?.(); } catch {}
-      try { (window.__agPrismTelemetry || globalThis.__agPrismTelemetry)?.destroy?.(); } catch {}
-      try { document.querySelectorAll?.('[data-ag-prism-fallback="1"]')?.forEach?.((n) => n.remove()); } catch {}
-      try {
-        document.querySelectorAll?.('[data-ag-prism-hidden="1"]')?.forEach?.((el) => {
-          el.removeAttribute('data-ag-prism-hidden');
-          const st = el.style;
-          if (st && typeof st.removeProperty === 'function') {
-            ['display','position','left','top','width','height','opacity','pointer-events','visibility','overflow'].forEach((p) => st.removeProperty(p));
-          }
-        });
-      } catch {}
-      for (const k of ['__agPrismTelemetry','__agVialCore','__agPrismCapsuleSkin','__agCsPulseVialBridge','__agCsPulseBridgeInst']) {
-        try { delete window[k]; } catch {}
-        try { delete globalThis[k]; } catch {}
-      }
-    };
-    const getLiveCfg = () => {
-      try {
-        const st = (window.__agPrism || window.__agClaudeStyle)?.getState?.();
-        return st && st.cfg && typeof st.cfg === 'object' ? st.cfg : null;
-      } catch { return null; }
-    };
-
-    const bootCfg = ${bootCfgJson};
-    const targetHash = ${hashJson};
-    const mountOrReuse = () => {
-      if (needDomMarkerOnReady && !hasDomMarker() && (isPlainHttpLocalhost || !/\\bantigravity\\b/i.test(String(document.title || '')))) {
-        return { ok: false, status: 'skipped-non-host' };
-      }
-      const liveCfg = getLiveCfg();
-      if (liveCfg && (liveCfg.telemetryModule === 'off' || liveCfg.telemetryModule === false)) {
-        cleanupTelemetry();
-        return { ok: true, status: 'off', skippedByLiveCfg: true };
-      }
-      const effectiveCfg = liveCfg || bootCfg;
-      const existing = window.__agPrismTelemetry || globalThis.__agPrismTelemetry;
-      const hasVial = Boolean(window.__agVialCore || globalThis.__agVialCore);
-      const hasBridge = Boolean(window.__agCsPulseVialBridge || globalThis.__agCsPulseVialBridge);
-      if (existing && existing.__prismCodeHash === targetHash && hasVial && hasBridge) {
-        try { existing.sync?.(effectiveCfg); } catch {}
-        try { (window.__agPrism || window.__agClaudeStyle)?.syncTelemetry?.(); } catch {}
-        return { ok: true, reused: true, codeHash: targetHash };
-      }
-
-      cleanupTelemetry();
-      ;${minRuntime};
-
-      const mounted = window.__agPrismTelemetry || globalThis.__agPrismTelemetry;
-      if (mounted && typeof mounted === 'object') {
-        mounted.__prismCodeHash = targetHash;
-        try { window.__agPrismTelemetry = mounted; } catch {}
-        try { globalThis.__agPrismTelemetry = mounted; } catch {}
-      }
-      const vc = globalThis.__agVialCore || window.__agVialCore;
-      if (vc) { try { window.__agVialCore = vc; globalThis.__agVialCore = vc; } catch {} }
-      const pv = globalThis.__agCsPulseVialBridge || window.__agCsPulseVialBridge;
-      if (pv) { try { window.__agCsPulseVialBridge = pv; globalThis.__agCsPulseVialBridge = pv; } catch {} }
-      try { mounted?.sync?.(effectiveCfg); } catch {}
-      try { (window.__agPrism || window.__agClaudeStyle)?.syncTelemetry?.(); } catch {}
-      try { (window.__agPrism || window.__agClaudeStyle)?.syncAbsorbed?.(); } catch {}
-      return { ok: true, status: 'mounted', codeHash: targetHash };
-    };
-
-    if ((needDomMarkerOnReady || !document.documentElement) && typeof document.addEventListener === 'function') {
-      document.addEventListener('DOMContentLoaded', () => { try { mountOrReuse(); } catch {} }, { once: true });
-      return { ok: true, status: 'deferred', codeHash: targetHash };
-    }
-    return mountOrReuse();
-  } catch (err) {
-    return { ok: false, status: 'error', channel: 'telemetry', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
-  }
-  })()`;
-  }
+  // ── Channel 13: Telemetry (delegated to builders-telemetry.cjs) ────────────
+  const { shouldEnableTelemetry, buildTelemetryChannelExpression } = createTelemetryChannelBuilders({
+    rootDir,
+    readConfig,
+    bundleCache,
+  });
 
   // ── Channel 14: Effort Slider (crystal-prism-core + upstream-client + slider-coexist) ──
   function shouldEnableEffortSlider(config = null) {
@@ -335,7 +195,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   })()`;
   }
 
-  // ── Channel 15: Workbench Enhancer (host-workbench-enhancer.js) ────────────
+  // ── Channel 15: Workbench Enhancer (overlay-scrollbar-clip.js + host-workbench-enhancer.js) ──
   function shouldEnableWorkbenchEnhancer(config = null) {
     const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
     return isEnhancerEnabled(cfg);
@@ -346,19 +206,31 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     if (!fs.existsSync(filePath)) {
       return { sig: '', minRuntime: '', codeHash: '' };
     }
-    const sig = getFileSig(filePath);
+    const clipRel = 'vendor/workbench/overlay-scrollbar-clip.js';
+    const clipPath = path.join(rootDir, 'vendor', 'workbench', 'overlay-scrollbar-clip.js');
+    const hasClip = fs.existsSync(clipPath);
+    const sig = hasClip ? `${getFileSig(clipPath)}|${getFileSig(filePath)}` : getFileSig(filePath);
     const cachePath = resolveBundleCachePathOption(opts);
     const curMem = bundleCache.getChannelMemCache('workbenchEnhancer');
     if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
       return curMem;
     }
+    const fileEntries = hasClip
+      ? [{ rel: clipRel, fullPath: clipPath }, { rel: 'host-workbench-enhancer.js', fullPath: filePath }]
+      : [{ rel: 'host-workbench-enhancer.js', fullPath: filePath }];
     return bundleCache.resolveChannelAssetsWithDiskCache({
       channelName: 'workbenchEnhancer',
       sig,
-      fileEntries: [{ rel: 'host-workbench-enhancer.js', fullPath: filePath }],
+      fileEntries,
       opts,
       compileFn: () => {
-        const minRuntime = minifySingleSource(fs.readFileSync(filePath, 'utf8'), { allowMemberProps: false });
+        const parts = hasClip
+          ? [
+              minifySingleSource(fs.readFileSync(clipPath, 'utf8'), { allowMemberProps: true }),
+              minifySingleSource(fs.readFileSync(filePath, 'utf8'), { allowMemberProps: false }),
+            ]
+          : [minifySingleSource(fs.readFileSync(filePath, 'utf8'), { allowMemberProps: false })];
+        const minRuntime = parts.join(';');
         const codeHash = computeHash(minRuntime);
         return { minRuntime, codeHash };
       },
@@ -387,71 +259,14 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
     const hashJson = serializeJsonForEval(codeHash);
 
-    return `(() => {
-  try {
+    return `(()=>{try{
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
-
-    const cleanupEnhancer = () => {
-      try { (window.__agPrism || window.__agClaudeStyle)?.detachHostEnhancer?.(); } catch {}
-      try {
-        document.querySelectorAll?.('.ag-cs-code-fold-btn,.ag-cs-nav-outline-popover,.ag-cs-nav-outline-trigger,.ag-cs-sb-more-wrap')?.forEach?.((n) => n.remove());
-      } catch {}
-      try { delete window.__agPrismHostEnhancer; } catch {}
-      try { delete globalThis.__agPrismHostEnhancer; } catch {}
-    };
-    const isLiveDisabled = () => {
-      try {
-        const c = (window.__agPrism || window.__agClaudeStyle)?.getState?.()?.cfg;
-        if (!c || typeof c !== 'object') return false;
-        return !(${isEnhancerEnabled})(c);
-      } catch { return false; }
-    };
-
-    const targetHash = ${hashJson};
-    const mountOrReuse = () => {
-      if (needDomMarkerOnReady && !hasDomMarker() && (isPlainHttpLocalhost || !/\\bantigravity\\b/i.test(String(document.title || '')))) {
-        return { ok: false, status: 'skipped-non-host' };
-      }
-      if (isLiveDisabled()) {
-        cleanupEnhancer();
-        return { ok: true, status: 'off', skippedByLiveCfg: true };
-      }
-      const existing = window.__agPrismHostEnhancer || globalThis.__agPrismHostEnhancer;
-      if (existing && existing.__prismCodeHash === targetHash) {
-        try {
-          const api = window.__agPrism || window.__agClaudeStyle;
-          if (typeof api?.syncHostEnhancer === 'function') api.syncHostEnhancer();
-          else api?.sync?.();
-        } catch {}
-        return { ok: true, reused: true, codeHash: targetHash };
-      }
-
-      cleanupEnhancer();
-      ;${minRuntime};
-
-      const mod = globalThis.__agPrismHostEnhancer || window.__agPrismHostEnhancer;
-      if (mod && typeof mod === 'object') {
-        mod.__prismCodeHash = targetHash;
-        try { window.__agPrismHostEnhancer = mod; } catch {}
-        try { globalThis.__agPrismHostEnhancer = mod; } catch {}
-      }
-      try {
-        const api = window.__agPrism || window.__agClaudeStyle;
-        if (typeof api?.syncHostEnhancer === 'function') api.syncHostEnhancer();
-        else api?.sync?.();
-      } catch {}
-      return { ok: true, status: 'mounted', codeHash: targetHash };
-    };
-
-    if ((needDomMarkerOnReady || !document.documentElement) && typeof document.addEventListener === 'function') {
-      document.addEventListener('DOMContentLoaded', () => { try { mountOrReuse(); } catch {} }, { once: true });
-      return { ok: true, status: 'deferred', codeHash: targetHash };
-    }
-    return mountOrReuse();
-  } catch (err) {
-    return { ok: false, status: 'error', channel: 'workbenchEnhancer', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
-  }
-  })()`;
+const _w=window,_g=globalThis,_a=()=>_w.__agPrism||_w.__agClaudeStyle,sc=()=>_w.__agPrismScrollbarClip||_g.__agPrismScrollbarClip,_s=()=>{try{const a=_a();typeof a?.syncHostEnhancer==='function'?a.syncHostEnhancer():a?.sync?.()}catch{}};
+const _c=()=>{try{_a()?.detachHostEnhancer?.()}catch{}try{const c=sc();c?.__activeGuard?.destroy?.();c?.c?.(document)}catch{}try{document.querySelectorAll?.('.ag-cs-code-fold-btn,.ag-cs-nav-outline-popover,.ag-cs-nav-outline-trigger,.ag-cs-sb-more-wrap')?.forEach?.(n=>n.remove())}catch{}for(const g of[_w,_g])try{delete g.__agPrismHostEnhancer;delete g.__agPrismScrollbarClip}catch{}};
+const _d=()=>{try{const c=_a()?.getState?.()?.cfg;return !!(c&&typeof c==='object'&&!(${isEnhancerEnabled})(c))}catch{return !1}},_h=${hashJson};
+const _m=()=>{if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(String(document.title||''))))return{ok:!1,status:'skipped-non-host'};if(_d()){_c();return{ok:!0,status:'off',skippedByLiveCfg:!0}}const ex=_w.__agPrismHostEnhancer||_g.__agPrismHostEnhancer;if(ex&&ex.__prismCodeHash===_h){_s();return{ok:!0,reused:!0,codeHash:_h}}_c();${minRuntime};const mod=_g.__agPrismHostEnhancer||_w.__agPrismHostEnhancer;if(mod&&typeof mod==='object'){sc()?.w?.(mod);mod.__prismCodeHash=_h;for(const g of[_w,_g])try{g.__agPrismHostEnhancer=mod}catch{}}_s();return{ok:!0,status:'mounted',codeHash:_h}};
+if((needDomMarkerOnReady||!document.documentElement)&&typeof document.addEventListener==='function'){document.addEventListener('DOMContentLoaded',()=>{try{_m()}catch{}},{once:!0});return{ok:!0,status:'deferred',codeHash:_h}}
+return _m();}catch(err){return{ok:!1,status: 'error', channel: 'workbenchEnhancer',error:String(err&&err.message||err).slice(0,300),stack:String(err&&err.stack||'').slice(0,600)}}})()`;
   }
 
   // ── Channel 16: Context Menu & /btw (context-menu-btw.js) ──────────────────

@@ -29,6 +29,7 @@ export const INLINE_DIFF_BINDING = '__agPrismInlineDiffCall';
 export const SIDEBAR_BINDING = '__agPrismSidebarCall';
 export const WALLPAPER_BINDING = '__agPrismWallpaperCall';
 export const SUGGESTER_BINDING = '__agPrismSuggestCall';
+export const PROMPT_ENHANCER_BINDING = '__agPrismPromptEnhancerCall';
 export const PARTITIONS_BINDING = '__agPrismPartitionsCall';
 export const PARTITIONS_MAX_PAYLOAD_BYTES = 65536;
 export const PRISM_DOCK_BINDING = '__agPrismDockCall';
@@ -97,6 +98,16 @@ export const SUGGESTER_ALLOWED_ACTIONS = new Set([
   'suggest',
   'cancel',
   'clear-cache',
+]);
+
+export const PROMPT_ENHANCER_MAX_PAYLOAD_BYTES = 131072;
+export const PROMPT_ENHANCER_ALLOWED_ACTIONS = new Set([
+  'get-config',
+  'save-config',
+  'fetch-models',
+  'test-connection',
+  'enhance',
+  'cancel',
 ]);
 
 export const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

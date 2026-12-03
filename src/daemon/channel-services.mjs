@@ -28,6 +28,7 @@ export class ChannelServiceManager {
     wallpaperService = null,
     wallpaperStudioServer = null,
     suggesterService = null,
+    promptEnhancerService = null,
     sidecarDataDir = '',
     dlcDir = '',
   } = {}) {
@@ -57,6 +58,9 @@ export class ChannelServiceManager {
     this._lazySuggesterService = suggesterService;
     this._suggesterServicePromise = null;
     this._suggesterStopped = false;
+    this._lazyPromptEnhancerService = promptEnhancerService;
+    this._promptEnhancerServicePromise = null;
+    this._promptEnhancerStopped = false;
     this._disposing = false;
   }
 
@@ -87,6 +91,7 @@ export class ChannelServiceManager {
     this._thoughtStopped = false;
     this._wallpaperStopped = false;
     this._suggesterStopped = false;
+    this._promptEnhancerStopped = false;
     if (this._rootDir) {
       try { refreshLegacyLlmState({ channelServices: this }, this._rootDir); } catch {}
     }
@@ -98,6 +103,7 @@ export class ChannelServiceManager {
     this._thoughtStopped = true;
     this._wallpaperStopped = true;
     this._suggesterStopped = true;
+    this._promptEnhancerStopped = true;
   }
 
   getSidebarServerMeta() {
@@ -151,6 +157,7 @@ export class ChannelServiceManager {
     if (this._lazyThoughtService) this._lazyThoughtService._config = null;
     if (this._suggesterTranslator) this._suggesterTranslator._config = null;
     if (this._lazySuggesterService) this._lazySuggesterService._configCache = null;
+    this._lazyPromptEnhancerService?.reloadConfig?.();
   }
 
   async resolveSuggesterTranslator() {
@@ -167,6 +174,11 @@ export class ChannelServiceManager {
     const aiEnabled = registry.shouldEnableSuggester(cfg);
     this._thoughtStopped = !aiEnabled || cfg.thoughtTranslate === 'off' || cfg.thoughtTranslate === false;
     this._suggesterStopped = !aiEnabled;
+    const peEnabled =
+      typeof registry.shouldEnablePromptEnhancer === 'function'
+        ? Boolean(registry.shouldEnablePromptEnhancer(cfg))
+        : Boolean(aiEnabled && (cfg?.promptEnhancer === 'on' || cfg?.promptEnhancer === true));
+    this._promptEnhancerStopped = !peEnabled;
     this._sidebarStopped = cfg.sidebarStudio !== 'on';
     const oldTransport = !this._thoughtStopped ? this._suggesterTranslator : null;
     if (oldTransport) this._suggesterTranslator = null;
@@ -174,6 +186,7 @@ export class ChannelServiceManager {
       oldTransport && disposeService(oldTransport),
       this._thoughtStopped && this.stopThoughtService(),
       this._suggesterStopped && this.stopSuggesterService(),
+      this._promptEnhancerStopped && this.stopPromptEnhancerService(),
       this._sidebarStopped && this.stopSidebarService(),
     ]);
   }
@@ -322,6 +335,57 @@ export class ChannelServiceManager {
     await oldSrv.stop?.().catch?.(() => {});
   }
 
+  async ensurePromptEnhancerService() {
+    if (this._promptEnhancerStopped || this._disposing) return null;
+    if (this._lazyPromptEnhancerService) return this._lazyPromptEnhancerService;
+    if (this._promptEnhancerServicePromise) return this._promptEnhancerServicePromise;
+    this._promptEnhancerServicePromise = (async () => {
+      const svcPath = this._rootDir
+        ? path.join(this._rootDir, 'vendor', 'prompt-enhancer', 'enhancer-service.mjs')
+        : '';
+      const mod = svcPath && fs.existsSync(svcPath)
+        ? await import(pathToFileURL(svcPath).href)
+        : await import('../../vendor/prompt-enhancer/enhancer-service.mjs');
+      const factory = mod?.createPromptEnhancerService || mod?.default;
+      if (this._promptEnhancerStopped || this._disposing || typeof factory !== 'function') return null;
+      const svc = factory({
+        getEnabled: () => {
+          const cfg = this._getCdp?.()?.readConfig?.();
+          if (!cfg) return !this._promptEnhancerStopped;
+          const hidden = Array.isArray(cfg.hiddenDockTabs)
+            ? cfg.hiddenDockTabs
+            : String(cfg.hiddenDockTabs || '').split(',').map((s) => s.trim());
+          return (
+            !this._promptEnhancerStopped &&
+            (cfg.promptEnhancer === 'on' || cfg.promptEnhancer === true) &&
+            cfg.features?.ai !== false &&
+            !hidden.includes('ai')
+          );
+        },
+        logger: (m) => this._log(m),
+      });
+      if (this._promptEnhancerStopped || this._disposing) {
+        await disposeService(svc);
+        return null;
+      }
+      this._lazyPromptEnhancerService = svc;
+      return svc;
+    })();
+    try {
+      return await this._promptEnhancerServicePromise;
+    } finally {
+      this._promptEnhancerServicePromise = null;
+    }
+  }
+
+  async stopPromptEnhancerService() {
+    this._promptEnhancerStopped = true;
+    await this._promptEnhancerServicePromise?.catch(() => null);
+    const service = this._lazyPromptEnhancerService;
+    this._lazyPromptEnhancerService = null;
+    await disposeService(service);
+  }
+
   async stopSuggesterService() {
     this._suggesterStopped = true;
     await this._suggesterServicePromise?.catch(() => null);
@@ -348,5 +412,6 @@ export class ChannelServiceManager {
       } catch {}
     }
     await this.stopSuggesterService();
+    await this.stopPromptEnhancerService();
   }
 }

@@ -37,6 +37,9 @@ const { createStudioChannelBuilders } = require('./src/channels/builders-studio.
 const { createAddonChannelBuilders } = require('./src/channels/builders-addons.cjs');
 const { createRuntimeChannelBuilders } = require('./src/channels/builders-runtime.cjs');
 const { createPrismDockChannelBuilders } = require('./src/channels/builders-prism-dock.cjs');
+const { createCh18Ch19ChannelBuilders } = require('./src/channels/builders-ch18-ch19.cjs');
+const { createCh23Ch24Builders } = require('./src/channels/builders-ch23-ch24.cjs');
+const { createMascotBondBuilder } = require('./src/channels/builders-mascot-bond.cjs');
 const { createChannelRegistry } = require('./src/channels/registry.cjs');
 
 const PLUGIN_VERSION = fsSafe.readPkgVersionSafe(ROOT_DIR);
@@ -104,14 +107,15 @@ const addonBuilders = createAddonChannelBuilders({
 });
 const runtimeBuilders = createRuntimeChannelBuilders({ rootDir: ROOT_DIR, readConfig: configStore.readConfig, bundleCache });
 const prismDockBuilders = createPrismDockChannelBuilders({
-  rootDir: ROOT_DIR,
-  readConfig: configStore.readConfig,
-  detectSystemUiLocale: localeDialog.detectSystemUiLocale,
-  bundleCache,
+  rootDir: ROOT_DIR, readConfig: configStore.readConfig, detectSystemUiLocale: localeDialog.detectSystemUiLocale, bundleCache,
 });
+const ch18Ch19Builders = createCh18Ch19ChannelBuilders({ rootDir: ROOT_DIR, readConfig: configStore.readConfig, bundleCache });
+const ch23Ch24Builders = createCh23Ch24Builders({ rootDir: ROOT_DIR, readConfig: configStore.readConfig, bundleCache });
+const mascotBondBuilders = createMascotBondBuilder({ rootDir: ROOT_DIR, readConfig: configStore.readConfig, bundleCache });
 const channelRegistry = createChannelRegistry({
-  builders: { ...coreBuilders, ...i18nBuilders, ...studioBuilders, ...addonBuilders, ...runtimeBuilders, ...prismDockBuilders },
+  builders: { ...coreBuilders, ...i18nBuilders, ...studioBuilders, ...addonBuilders, ...runtimeBuilders, ...prismDockBuilders, ...ch18Ch19Builders, ...ch23Ch24Builders, ...mascotBondBuilders },
   readConfig: configStore.readConfig,
+  teardownMap: teardown.CHANNEL_TEARDOWN_MAP,
 });
 
 const { setChannelMemCache: _dropSetChannelMemCache, ...publicBundleCache } = bundleCache;
@@ -142,6 +146,7 @@ module.exports = {
   SUGGESTER_BINDING: schema.SUGGESTER_BINDING,
   PARTITIONS_BINDING: schema.PARTITIONS_BINDING,
   PRISM_DOCK_BINDING: schema.PRISM_DOCK_BINDING,
+  PROMPT_ENHANCER_BINDING: schema.PROMPT_ENHANCER_BINDING || '__agPrismPromptEnhancerCall',
   PORT_FILE: fsSafe.PORT_FILE,
   PID_FILE,
   CONFIG_FILE: configStore.CONFIG_FILE,
@@ -262,6 +267,9 @@ module.exports = {
   ...publicTeardown,
   ...runtimeBuilders,
   ...prismDockBuilders,
+  ...ch18Ch19Builders,
+  ...ch23Ch24Builders,
+  ...mascotBondBuilders,
   ...publicChannelRegistry,
 };
 

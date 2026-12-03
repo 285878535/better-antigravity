@@ -61,5 +61,18 @@
   "themeId": "classic",
   "showDownloadableContent": true,
   "hiddenDockTabs": "",
-  "prismDockPinned": false
+  "prismDockPinned": false,
+  "sidePanelVerticalTabs": "off",
+  "customCss": "off",
+  "uiFont": "default",
+  "uiFontCustom": "",
+  "terminalFont": "default",
+  "terminalFontCustom": "",
+  "promptEnhancer": "off",
+  "contextGuard": "off",
+  "compactThreshold": "80",
+  "telemetryMetrics": "",
+  "telemetrySpeedCard": false,
+  "telemetryCardOrder": "",
+  "storageGuard": "on"
 }

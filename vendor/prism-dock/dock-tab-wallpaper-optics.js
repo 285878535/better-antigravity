@@ -4,10 +4,10 @@ const G=R||(typeof globalThis!=='undefined'?globalThis:typeof window!=='undefine
 const O=(v)=>!!(v&&typeof v==='object'&&!Array.isArray(v)),Fn=(v)=>typeof v==='function';
 const pG=(x,ck,gk)=>x?.[ck]||G[gk]||(typeof window!=='undefined'?window[gk]:null)||null;
 const gK=(x)=>pG(x,'uiKit','__agPrismDockUiKit'),gB=(x)=>pG(x,'bridges','__agPrismDockBridges'),gS=(x)=>pG(x,'store','__agPrismDockStore'),gW=(x)=>x?.win?.__agPrismWallpaper||pG(0,'','__agPrismWallpaper');
-const tx=(x,k,fb)=>{const f=gB(x)?.tx;if(Fn(f))return f(x,k,fb);if(Fn(x?.t))try{const r=x.t(k,fb);if(typeof r==='string'&&r.trim()&&r!==k)return r;}catch{}return fb||k;};
+const tx=(x,k,fb)=>{const f=gB(x)?.tx;if(Fn(f))return f(x,k,fb);/* CH20_ELIDE_START */if(Fn(x?.t))try{const r=x.t(k,fb);if(typeof r==='string'&&r.trim()&&r!==k)return r;}catch{}return fb||k;/* CH20_ELIDE_END */};
 const clp=(v,a,b,fb)=>{const n=+v;return!Number.isFinite(n)?fb:n<a?a:n>b?b:n;};
-const eq=(a,b)=>{const f=gB()?.eqVal||gS()?.eqVal;return Fn(f)?f(a,b):(a===b||(typeof a==='boolean'||typeof b==='boolean'?!!a===!!b:a!==''&&b!==''&&a!=null&&b!=null&&Number.isFinite(+a)&&Number.isFinite(+b)?Math.abs(+a-+b)<=1e-6:String(a)===String(b)));};
-const sE=(x,e)=>Fn(x?.showHumanError)?x.showHumanError(e):(Fn(gB(x)?.showHumanError)?gB(x).showHumanError(e,{ctx:x}):(x?.toast?.(tx(x,'er.gen.w'),'err'),null));
+const eq=(a,b)=>{const f=gB()?.eqVal||gS()?.eqVal;return Fn(f)?f(a,b):/* CH20_ELIDE_START */(a===b||(typeof a==='boolean'||typeof b==='boolean'?!!a===!!b:a!==''&&b!==''&&a!=null&&b!=null&&Number.isFinite(+a)&&Number.isFinite(+b)?Math.abs(+a-+b)<=1e-6:String(a)===String(b)))/* CH20_ELIDE_END */;};
+const sE=(x,e)=>Fn(x?.showHumanError)?x.showHumanError(e):(Fn(gB(x)?.showHumanError)?gB(x).showHumanError(e,{ctx:x}):/* CH20_ELIDE_START */(x?.toast?.(tx(x,'er.gen.w'),'err'),null)/* CH20_ELIDE_END */);
 const syR=(r,c,d)=>{const b=r?.querySelector?.('[data-reset-key]');if(!b)return;const m=!eq(c,d);b.hidden=!m;m?b.removeAttribute?.('hidden'):b.setAttribute?.('hidden','');b.classList?.toggle?.('is-modified',m);};
 const rSk=()=>'dark';
 const nW=(c,ws)=>{const r=O(ws)?ws:{},cfg=O(r.cfg)?r.cfg:(O(r.config)?r.config:r),sl=O(cfg.slots)?cfg.slots:{},pk=O(r.slotCfg)?r.slotCfg:(O(sl.dark)?sl.dark:(O(cfg.activeSlot)?cfg.activeSlot:(sl.light||{})));return{cfg,activeSlotKey:'dark',slotKey:'dark',slotCfg:O(pk)?pk:{}};};

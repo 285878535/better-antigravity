@@ -85,11 +85,11 @@ function createDockHostTrigger(R){
   return{syncInset:sI,syncWidth:sW,bindResize:bR,lay:ly,thm:tm,setThemeMode:sTM,onThemeSwitch:onTS,trig:tr,bindObservers:bO,getTriggerBtn:()=>tB,destroy:ds};
 }
 const unp=(s,sp)=>{const o={};for(const p of s.split(';')){const[g,vs]=p.split('=');if(!sp)o[g]=vs;else for(const x of vs.split(' ')){const[k,v]=x.split(':');o[k]=g+(v||k);}}return F(o);};
-const keyToTab=(k)=>(k==='mascot'?'mascot':k.startsWith('thought')?'ai':/^(?:palette|theme|light|dark|motion|accent|corner|chatFont|codeFont|codeLig|uiFontSize|ambient|logoInk|home|convRipple|userBubbleStyle|permissionIconTone)/.test(k)?'appearance':/^(?:telemetry|effort|periodic|composer|placeholder|sidebar|project|smoothCaret|scrollBottom|contextMenu|omni|linkTarget)/.test(k)?'workspace':'system');
+const keyToTab=(k)=>(k==='mascot'?'mascot':(k==='promptEnhancer'||k.startsWith('thought'))?'ai':/^(?:palette|theme|light|dark|motion|accent|corner|chatFont|codeFont|codeLig|uiFont|terminalFont|customCss|ambient|logoInk|home|convRipple|userBubbleStyle|permissionIconTone)/.test(k)?'appearance':/^(?:telemetry|effort|periodic|composer|placeholder|sidebar|sidePanel|contextGuard|compactThreshold|project|smoothCaret|scrollBottom|contextMenu|omni|linkTarget)/.test(k)?'workspace':'system');
 const[WP_I18N,KEY_I18N,VAL_I18N]=[
   'wp=enabled:MasterEnable directorMood:OpticsMood stage:OpticsStage fit:Fit opacity:Opacity blurPx:Blur pauseOnBlur:PauseBlur adaptiveTint:AdaptiveTint bottomAura:BottomAura',
-  'app=themeId:ThemeId uiFontSize:UiFontSize userBubbleStyle:UserBubbleStyle permissionIconTone:PermissionIconTone;=pollIntervalMs:sysPollInterval prismDockPinned:actPin mascot:masGrpRoster hiddenDockTabs:sysModulesTitle features.dockWidthPx:dockResizeLabel',
-  'ao.=warm host prism aura duotone neon subtle vivid follow cobalt iris amber mono sharp soft accent custom studio full ultra native obsidian:obs balanced:bal crystal:crys alabaster:alab foreground:fg default:def system-sans:sysSans medium:med performance:perf quality:qual;appTheme=dark:Dark light:Light;wpStage=melt:Melt island:Island aperture:Aperture;wpMood=editorial:Editorial focus:Focus;wpFit=cover:Cover contain:Contain;mas=crab:Crab minis:Minis quad:Quad quad-minis:QuadMinis;aiThought=machine:Machine ai:Llm llm:Llm;dock.ai.=preload expand bilingual;dock.sys.=stable:channelStable beta:channelBeta;ws=keyboard3d:Picker3d compact:Compact both:Both builtin:SidePane external:External smooth:Smooth instant:Instant',
+  'app=themeId:ThemeId uiFontSize:UiFontSize userBubbleStyle:UserBubbleStyle permissionIconTone:PermissionIconTone uiFont:UiFont uiFontCustom:UiFontCustom terminalFont:TerminalFont terminalFontCustom:TerminalFontCustom customCss:CustomCss;=pollIntervalMs:sysPollInterval prismDockPinned:actPin mascot:masGrpRoster hiddenDockTabs:sysModulesTitle features.dockWidthPx:dockResizeLabel telemetryCardOrder:wsTelModule telemetryMetrics:wsTelMetrics',
+  'ao.=warm host prism aura duotone neon subtle vivid follow cobalt iris amber mono sharp soft accent custom studio full ultra native obsidian:obs balanced:bal crystal:crys alabaster:alab foreground:fg default:def system-sans:sysSans medium:med performance:perf quality:qual nerd-mono:nerdMono;appTheme=dark:Dark light:Light;wpStage=melt:Melt island:Island aperture:Aperture;wpMood=editorial:Editorial focus:Focus;wpFit=cover:Cover contain:Contain;mas=crab:Crab minis:Minis quad:Quad quad-minis:QuadMinis;aiThought=machine:Machine ai:Llm llm:Llm;dock.ai.=preload expand bilingual;dock.sys.=stable:channelStable beta:channelBeta;ws=keyboard3d:Picker3d compact:Compact both:Both builtin:SidePane external:External smooth:Smooth instant:Instant',
 ].map((s)=>unp(s,1));
 const LANG_NAMES=unp('zh-CN=简体中文;zh-TW=繁體中文;en=English;ja=日本語;ko=한국어;es=Español;fr=Français;de=Deutsch;tr=Türkçe');
 const FRESH_OVR=F({homeRipple:false,homeGlow:false,hiddenDockTabs:'wallpaper,mascot,ai',mascot:'off',convRipple:'off'});
@@ -114,7 +114,7 @@ function collectMods(S,DEF,SKIP,st){
   }
   return o;
 }
-const UF=F({pollIntervalMs:' ms',ambientIntensity:'%',targetFps:' FPS'});
+const UF=F({pollIntervalMs:' ms',ambientIntensity:'%',targetFps:' FPS',compactThreshold:'%'});
 function formatModVal(t,lg,tL,k,v){
   if(v===true||v==='on')return t('dock.common.on');if(v===false||v==='off')return t('ao.off');
   if(v==='auto')return t(k==='themeOverride'?'appThemeAuto':'dock.common.auto');if(v===''||v==null)return t('ao.def');

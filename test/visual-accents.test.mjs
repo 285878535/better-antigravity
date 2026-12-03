@@ -729,3 +729,106 @@ test('Ch22 accentTone cobalt/iris/amber dark+light CSS overrides & root attribut
   assert.equal(obs.disconnected, true, 'destroy() must disconnect root MutationObserver with zero leak');
   bus.dispose();
 });
+
+test('Ch22 PR #246 running accent polish & 2.37 non-above-the-fold rules: ASCII, 0 :has(, balanced braces & perf/rm guards', () => {
+  const css = visualAccents.buildVisualAccentsCss();
+  assert.equal(/[^\x00-\x7F]/.test(css), false, 'Ch22 CSS must remain 100% pure ASCII');
+  assert.equal(css.includes(':has('), false, 'Ch22 CSS must remain 0 :has(');
+
+  let braceDepth = 0;
+  let parenDepth = 0;
+  for (let i = 0; i < css.length; i += 1) {
+    const ch = css[i];
+    if (ch === '{') braceDepth += 1;
+    else if (ch === '}') braceDepth -= 1;
+    else if (ch === '(') parenDepth += 1;
+    else if (ch === ')') parenDepth -= 1;
+    assert.ok(braceDepth >= 0, `Unmatched closing brace at offset ${i}`);
+    assert.ok(parenDepth >= 0, `Unmatched closing paren at offset ${i}`);
+  }
+  assert.equal(braceDepth, 0, 'Ch22 CSS curly braces must be strictly balanced');
+  assert.equal(parenDepth, 0, 'Ch22 CSS parentheses must be strictly balanced');
+
+  const accRun = 'html[data-ag-cs-style][data-ag-cs-accent]:not([data-ag-cs-accent="follow"]):not([data-ag-cs-accent="mono"])';
+  const warmLight = 'html[data-ag-cs-style][data-ag-cs-theme="light"]:is([data-ag-cs-palette="warm"],[data-ag-cs-light-preset="alabaster"])';
+  for (const snippet of [
+    accRun,
+    `${accRun} [data-testid="status-loading-spinner"]`,
+    `${accRun} [data-testid="status-loading-spinner"]::before`,
+    `${accRun} [data-testid="status-loading-spinner"] [data-agent-state-dot]:first-child`,
+    `${accRun} [data-ag-cs-row-running="1"]`,
+    `${accRun} .ag-cs-sidebar-glide-pill[data-ag-cs-glide-running="1"]`,
+    'var(--ag-cs-accent)',
+    'var(--_rb)',
+    'var(--_ro)',
+    `${warmLight}[data-ag-cs-accent]:not([data-ag-cs-accent="follow"])`,
+    '[data-testid="step-plan-chip"]',
+    '[data-testid="step-plan-chip"]:is(:hover,[aria-expanded="true"],[data-state="open"])',
+    '[data-testid="ask-question-entry-readonly"]',
+    'inset 0 1px 0 var(--ag-prism-va-rtop)',
+    '[data-testid="overview-panel-row-review-detail"]',
+    '[data-testid="overview-decorator-row"]',
+  ]) {
+    assert.ok(css.includes(snippet), `Ch22 CSS missing PR #246 / 2.37 rule or token: ${snippet}`);
+  }
+
+  // Verify 2.37 polish selectors are guarded under performance/motion="off" and prefers-reduced-motion:reduce
+  const rmIdx = css.indexOf('@media (prefers-reduced-motion:reduce){');
+  assert.ok(rmIdx >= 0, 'Missing prefers-reduced-motion guard block');
+  const rmBlock = css.slice(rmIdx);
+  for (const sel of [
+    '[data-testid="step-plan-chip"]',
+    '[data-testid="ask-question-entry-readonly"]',
+    '[data-testid="overview-panel-row-review-detail"]',
+    '[data-testid="overview-decorator-row"]',
+  ]) {
+    assert.ok(
+      css.slice(0, rmIdx).includes('[data-ag-cs-perf-mode="performance"]') &&
+      css.slice(css.indexOf('[data-ag-cs-perf-mode="performance"]'), rmIdx).includes(sel),
+      `Performance/motion-off guard missing 2.37 selector: ${sel}`
+    );
+    assert.ok(rmBlock.includes(sel), `prefers-reduced-motion guard missing 2.37 selector: ${sel}`);
+  }
+});
+
+test('Ch22 registry visualAccents channel: <= 40,960 B when enabled, 0 B when off, full destroy() cleanup', () => {
+  const ch = cdp.findChannel('visualAccents');
+  assert.ok(ch, 'Expected visualAccents channel in registry');
+
+  const offCfg = { ...cdp.DEFAULT_CONFIG, userBubbleStyle: 'classic', permissionIconTone: 'off' };
+  const offExpr = ch.build(offCfg, { noDiskCache: true });
+  assert.equal(Buffer.byteLength(offExpr, 'utf8'), 0, 'visualAccents channel must emit 0 B when disabled');
+
+  const onCfg = { ...cdp.DEFAULT_CONFIG, userBubbleStyle: 'prism', permissionIconTone: 'duotone', accentTone: 'cobalt' };
+  const onExpr = ch.build(onCfg, { noDiskCache: true });
+  const onBytes = Buffer.byteLength(onExpr, 'utf8');
+  assert.ok(onBytes > 0 && onBytes <= 40960, `visualAccents enabled payload ${onBytes} B must be <= 40,960 B`);
+  assert.equal(onExpr.includes('innerHTML'), false, 'Compiled Ch22 channel must contain 0 innerHTML');
+
+  const { doc, html, body, makeNode } = createMiniDom();
+  const bus = domBus.createInstance(doc, {});
+  const win = { document: doc, __agPrismDomBus: bus };
+  const trigger = makeNode('button');
+  trigger.setAttribute('data-testid', 'permissions-selector-trigger');
+  const origSvg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const lbl = makeNode('span');
+  lbl.textContent = 'Default';
+  trigger.appendChild(origSvg);
+  trigger.appendChild(lbl);
+  body.appendChild(trigger);
+
+  const handle = visualAccents.mountVisualAccents({ root: win, doc, config: onCfg });
+  assert.ok(doc.getElementById(visualAccents.STYLE_ID), 'Style tag must exist when mounted');
+  assert.equal(html.getAttribute('data-ag-prism-bubble-style'), 'prism');
+  assert.equal(html.getAttribute('data-ag-prism-perm-tone'), 'duotone');
+
+  handle.destroy();
+  assert.equal(handle.getStatus().status, 'destroyed');
+  assert.equal(doc.getElementById(visualAccents.STYLE_ID), null, 'destroy() must remove #ag-prism-visual-accents-css');
+  assert.equal(html.getAttribute('data-ag-prism-bubble-style'), null);
+  assert.equal(html.getAttribute('data-ag-prism-perm-tone'), null);
+  assert.equal(doc.querySelectorAll('[data-ag-prism-va-icon]').length, 0);
+  assert.equal(doc.querySelectorAll('[data-ag-prism-va-orig-svg]').length, 0);
+  assert.equal(doc.querySelectorAll('[data-ag-prism-perm-preset],[data-ag-prism-va-selected]').length, 0);
+  bus.dispose();
+});

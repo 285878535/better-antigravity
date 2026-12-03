@@ -11,7 +11,7 @@ import { createSettingsMiniDom } from './helpers/mini-dom.mjs';
 import { buildZip } from '../scripts/build-common.mjs';
 import { formatDockHumanError } from '../src/daemon/dock-human-errors.mjs';
 import { AGY_DOCK_MANAGED_HIDE_CSS } from '../scripts/build-agy-dock-zip.mjs';
-import { PRISM_DOCK_BINDING, PRISM_DOCK_MAX_PAYLOAD_BYTES, WALLPAPER_BINDING } from '../src/daemon/constants.mjs';
+import { PRISM_DOCK_BINDING, PRISM_DOCK_MAX_PAYLOAD_BYTES, PROMPT_ENHANCER_BINDING, PROMPT_ENHANCER_MAX_PAYLOAD_BYTES, WALLPAPER_BINDING } from '../src/daemon/constants.mjs';
 import { executePrismDockAction, handlePrismDockBinding } from '../src/daemon/prism-dock-rpc.mjs';
 import { RpcDispatcher } from '../src/daemon/rpc-dispatcher.mjs';
 import { createLlmProfilesService } from '../src/daemon/llm-profiles-service.mjs';
@@ -1544,5 +1544,153 @@ test('dlc-install for wallpaper-scene-engine respects concurrent wallpaper disab
     assert.equal(leakRes.rollbackRecovery?.code, 'wallpaper_restore_failed');
     assert.equal(JSON.stringify(leakRes.rollbackRecovery).includes('secret'), false);
     assert.equal(JSON.stringify(leakRes.rollbackRecovery).includes('wgc-bridge.exe'), false);
+  }
+});
+
+test('Wave A+B wiring: Dock custom-css-* actions, PROMPT_ENHANCER_BINDING routing, llm-save-bindings reloadLlmConfig, and module-overhead', async () => {
+  const tmpDir = makeTempDir('ag-prism-wave-ab-');
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'config.json'), JSON.stringify(cdp.DEFAULT_CONFIG, null, 2) + '\n', 'utf8');
+
+    // 1) custom-css-* Dock actions route through handleCustomCssSettingAction & refreshCustomAssetsChannel
+    let refreshCalls = 0;
+    let openedFile = '';
+    const dockCtx = {
+      baseDir: tmpDir,
+      configDir: tmpDir,
+      openExternalFile: async (p) => { openedFile = p; return true; },
+      channelOrchestrator: {
+        async refreshCustomAssetsChannel(opts) {
+          assert.equal(opts?.forceEval, true);
+          refreshCalls += 1;
+          return { ok: true, refreshed: true, updated: 1 };
+        },
+        broadcastConfigRefresh: async () => {},
+      },
+    };
+    const status0 = await executePrismDockAction('custom-css-status', {}, dockCtx);
+    assert.equal(status0.ok, true);
+    assert.equal(status0.exists, false);
+    const created = await executePrismDockAction('custom-css-create-template', {}, dockCtx);
+    assert.equal(created.ok, true);
+    assert.equal(created.created, true);
+    assert.ok(openedFile.endsWith('custom.css'));
+    const reloaded = await executePrismDockAction('custom-css-reload', {}, dockCtx);
+    assert.equal(reloaded.ok, true);
+    assert.equal(reloaded.refreshed, true);
+    assert.ok(refreshCalls >= 2);
+    const opened = await executePrismDockAction('custom-css-open', {}, dockCtx);
+    assert.equal(opened.ok, true);
+
+    // 2) module-overhead reflects newly registered channels
+    const ov = await executePrismDockAction('module-overhead', {}, { baseDir: tmpDir, configDir: tmpDir });
+    assert.equal(ov.ok, true);
+    const channelIds = new Set(ov.modules.flatMap((m) => m.channels.map((c) => c.id)));
+    for (const id of ['customAssets', 'sidePanelVtabs', 'contextGuard', 'mascotBond', 'promptEnhancer']) {
+      assert.equal(channelIds.has(id), true, `module-overhead missing channel ${id}`);
+    }
+
+    // 3) llm-save-profile + llm-save-bindings with promptEnhancer invokes services.reloadLlmConfig()
+    let reloadLlmCalls = 0;
+    const llmService = createLlmProfilesService({
+      configDir: tmpDir,
+      legacyConfigDir: tmpDir,
+    });
+    const fakeServices = {
+      reloadLlmConfig() { reloadLlmCalls += 1; },
+    };
+    const saveProf = await executePrismDockAction('llm-save-profile', {
+      profile: { name: 'Enhancer Test', preset: 'openai', baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-test-1234', model: 'gpt-4o-mini' },
+    }, {
+      baseDir: tmpDir,
+      configDir: tmpDir,
+      llmProfilesService: llmService,
+      channelServices: fakeServices,
+    });
+    assert.equal(saveProf.ok, true);
+    const profId = saveProf.profile?.id || saveProf.state?.profiles?.[0]?.id;
+    assert.ok(profId);
+    const beforeBindingsReload = reloadLlmCalls;
+    const bindRes = await executePrismDockAction('llm-save-bindings', {
+      bindings: { promptEnhancer: { profileId: profId, enabled: true } },
+    }, {
+      baseDir: tmpDir,
+      configDir: tmpDir,
+      llmProfilesService: llmService,
+      channelServices: fakeServices,
+    });
+    assert.equal(bindRes.ok, true);
+    assert.equal(bindRes.state?.bindings?.promptEnhancer?.profileId, profId);
+    assert.ok(reloadLlmCalls > beforeBindingsReload, 'llm-save-bindings must invoke services.reloadLlmConfig()');
+
+    // 4) RpcDispatcher isolates frames, enforces payload cap, and resolves PROMPT_ENHANCER_BINDING calls
+    const evals = [];
+    const peActionCalls = [];
+    const entry = {
+      mainFrameId: 'MAIN-F1',
+      hasFrameTree: true,
+      sidebarHostVerified: true,
+      sidebarDocument: 1,
+      sidebarVerifiedDocument: 1,
+      sidebarHostContextId: 10,
+      contextFrames: new Map([
+        [10, { frameId: 'MAIN-F1', isDefault: true, type: 'default', docGen: 1 }],
+        [11, { frameId: 'SUB-IFRAME', isDefault: true, type: 'default', docGen: 1 }],
+        [12, { frameId: 'MAIN-F1', isDefault: false, type: 'isolated', docGen: 1 }],
+      ]),
+      session: {
+        closed: false,
+        async send(method, params) {
+          if (method === 'Runtime.evaluate') evals.push(params);
+          return {};
+        },
+      },
+    };
+    const dispatcher = new RpcDispatcher({
+      getCdp: () => ({ ...cdp, readConfig: () => ({ ...cdp.DEFAULT_CONFIG, features: { ai: true }, promptEnhancer: 'on' }), invalidateConfigCache() {} }),
+      channelOrchestrator: {
+        _rootDir: tmpDir,
+        isRunning: () => true,
+        broadcastConfigRefresh: async () => {},
+        async ensurePromptEnhancerService() {
+          return {
+            async handleAction(action, payload) {
+              peActionCalls.push({ action, payload });
+              return { ok: true, action, echoed: payload?.mode || 'expand' };
+            },
+          };
+        },
+      },
+    });
+
+    assert.equal(await dispatcher.handleBindingCall(entry, {
+      name: PROMPT_ENHANCER_BINDING,
+      payload: JSON.stringify({ id: 1, action: 'get-config' }),
+      executionContextId: 11,
+    }), undefined);
+    assert.equal(await dispatcher.handleBindingCall(entry, {
+      name: PROMPT_ENHANCER_BINDING,
+      payload: JSON.stringify({ id: 2, action: 'get-config' }),
+      executionContextId: 12,
+    }), undefined);
+    assert.equal(await dispatcher.handleBindingCall(entry, {
+      name: PROMPT_ENHANCER_BINDING,
+      payload: JSON.stringify({ id: 3, action: 'get-config', pad: 'x'.repeat(PROMPT_ENHANCER_MAX_PAYLOAD_BYTES + 32) }),
+      executionContextId: 10,
+    }), undefined);
+    assert.equal(evals.length, 0);
+
+    const okPe = await dispatcher.handleBindingCall(entry, {
+      name: PROMPT_ENHANCER_BINDING,
+      payload: JSON.stringify({ id: 99, action: 'enhance', payload: { mode: 'struct' } }),
+      executionContextId: 10,
+    });
+    assert.equal(okPe.ok, true);
+    assert.equal(okPe.action, 'enhance');
+    assert.equal(peActionCalls.length, 1);
+    assert.equal(evals.length, 1);
+    assert.ok(evals[0].expression.includes('__agPrismPromptEnhancerResolve(99,'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

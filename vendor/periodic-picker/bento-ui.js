@@ -249,6 +249,7 @@
       'display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;',
       'padding:0;gap:0;overflow:hidden;border-top:1px solid var(--pp-dock-hairline);',
       'background:var(--pp-felt-bg);box-shadow:none;',
+      'will-change:height,opacity;',
       'transition:height 300ms cubic-bezier(0.22,1,0.36,1),opacity 180ms ease;',
       '}',
       '#ag-prism-periodic-picker-root[data-stage-mode="drawer"][data-in-flow="0"]{position:fixed;left:0;right:0;bottom:0;top:auto;z-index:2147483640;}',
@@ -383,7 +384,7 @@
       '.ag-pp-stage{transition-delay:40ms;}',
       '.ag-pp-right-wing{transition-delay:80ms;}',
       '#ag-prism-periodic-picker-root[data-open="1"] .ag-pp-bento-grid,#ag-prism-periodic-picker-root[data-open="1"] .ag-pp-stage,#ag-prism-periodic-picker-root[data-open="1"] .ag-pp-right-wing{',
-      'opacity:1;transform:translate3d(0,0,0);',
+      'opacity:1;transform:none;',
       '}',
       '.ag-pp-bento-grid{position:relative;z-index:4;flex:0 0 clamp(284px,24.8%,338px);width:clamp(284px,24.8%,338px);height:100%;min-width:0;display:flex;flex-direction:column;contain:layout style;}',
       '.ag-pp-flip-inner{position:relative;width:100%;height:100%;display:flex;flex-direction:column;}',
@@ -409,7 +410,7 @@
       'opacity:var(--ag-pp-right-rim-alpha,0);',
       '}',
       /* Gentle 160ms Session-Switch Content Cross-Fade */
-      '@keyframes ag-pp-session-fade{0%{opacity:0.36;transform:translate3d(0,3px,0);}100%{opacity:1;transform:translate3d(0,0,0);}}',
+      '@keyframes ag-pp-session-fade{0%{opacity:0.36;transform:translate3d(0,3px,0);}100%{opacity:1;transform:none;}}',
       '.ag-pp-bento-card.is-session-switching .ag-pp-spec-body,.ag-pp-bento-card.is-session-switching .ag-pp-tele-screen,.ag-pp-bento-card.is-session-switching .ag-pp-tele-subscreen{animation:ag-pp-session-fade 160ms cubic-bezier(0.22,1,0.36,1) both;}',
       '.ag-pp-cnc-header{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 3px;height:13px;flex:0 0 auto;}',
       '.ag-pp-cnc-label{font-family:"JetBrains Mono","SF Mono",Consolas,monospace;font-size:8.5px;font-weight:720;letter-spacing:0.10em;text-transform:uppercase;color:var(--pp-cnc-engraving);line-height:1;white-space:nowrap;}',
@@ -675,6 +676,7 @@
       }
       if (typeof el.style.setProperty === 'function') el.style.setProperty(prop, String(val)); else el.style[prop] = String(val);
     }
+    function setTxt(el, v) { if (!el) return; var s = String(v); if (el.textContent !== s) el.textContent = s; }
     function mkEl(doc, tag, className, text) { var el = doc.createElement(tag); if (className) el.className = className; if (text !== undefined && text !== null) el.textContent = String(text); return el; }
     function mkSvg(doc, tag, attrs) {
       var el = typeof doc.createElementNS === 'function' ? doc.createElementNS(SVG_NS, tag) : doc.createElement(tag);
@@ -1064,24 +1066,33 @@
       for (var i = 0; i < spec.stops.length; i += 1) grad.appendChild(mkSvg(doc, 'stop', { offset: spec.stops[i][0], 'stop-color': spec.stops[i][1] }));
       defs.appendChild(grad); svg.appendChild(defs);
       svg.appendChild(mkSvg(doc, 'rect', { x: '1', y: '1', width: String(rw), height: String(rh), rx: rs, ry: rs, stroke: spec.track, 'stroke-width': '0.9' }));
-      var perim = Math.max(20, 2 * (rw + rh) - (8 - 2 * Math.PI) * r);
-      var prog = mkSvg(doc, 'rect', { x: '1', y: '1', width: String(rw), height: String(rh), rx: rs, ry: rs, stroke: 'url(#ag-pp-ring-grad)', 'stroke-width': '1.4', 'stroke-linecap': 'round' });
+      var prog = mkSvg(doc, 'rect', { x: '1', y: '1', width: String(rw), height: String(rh), rx: rs, ry: rs, pathLength: '1', stroke: 'url(#ag-pp-ring-grad)', 'stroke-width': '1.4', 'stroke-linecap': 'round', 'stroke-dasharray': '1' });
       svg.appendChild(prog); wrap.appendChild(svg); doc.body.appendChild(wrap);
-      try { if (typeof prog.getTotalLength === 'function') { var m = prog.getTotalLength(); if (Number.isFinite(m) && m > 20) perim = m; } } catch (e2) {}
-      var ps = perim.toFixed(2), stopped = false;
-      prog.setAttribute('stroke-dasharray', ps);
-      var cRaf = rt && typeof rt.cancelAnimationFrame === 'function' ? rt.cancelAnimationFrame.bind(rt) : null;
-      var hdl = { el: wrap, raf: 0, stop: function () { stopped = true; if (hdl.raf && cRaf) cRaf(hdl.raf); hdl.raf = 0; }, remove: function () { hdl.stop(); safeRemove(wrap); } };
+      var stopped = false, anim = null, cRaf = rt && typeof rt.cancelAnimationFrame === 'function' ? rt.cancelAnimationFrame.bind(rt) : null;
+      var hdl = {
+        el: wrap, raf: 0, anim: null,
+        stop: function () {
+          stopped = true;
+          if (anim) { try { if (typeof anim.cancel === 'function') anim.cancel(); } catch (e2) {} anim = hdl.anim = null; }
+          if (hdl.raf && cRaf) cRaf(hdl.raf);
+          hdl.raf = 0;
+        },
+        remove: function () { hdl.stop(); safeRemove(wrap); },
+      };
       if (isReducedMotion(doc, rt)) { prog.setAttribute('stroke-dashoffset', '0'); prog.setAttribute('opacity', '0.78'); return hdl; }
-      prog.setAttribute('stroke-dashoffset', ps);
+      prog.setAttribute('stroke-dashoffset', '1');
       var rem = Math.max(80, (Number(holdOpenDelayMs) || 420) - (Number(holdRingDelayMs) || 110));
+      if (typeof prog.animate === 'function') {
+        try { anim = prog.animate([{ strokeDashoffset: '1' }, { strokeDashoffset: '0' }], { duration: rem, easing: 'linear', fill: 'forwards' }); } catch (e3) { anim = null; }
+        if (anim) { hdl.anim = anim; return hdl; }
+      }
       var now = function () { return rt && rt.performance && typeof rt.performance.now === 'function' ? rt.performance.now() : Date.now(); };
       var t0 = now();
       var step = function () {
         hdl.raf = 0;
         if (stopped || (doc && doc.hidden) || wrap.isConnected === false) return;
         var p = Math.max(0, Math.min(1, (now() - t0) / rem));
-        prog.setAttribute('stroke-dashoffset', (perim * (1 - p)).toFixed(2));
+        prog.setAttribute('stroke-dashoffset', p >= 1 ? '0' : (1 - p).toFixed(4));
         if (p < 1 && reqRaf) hdl.raf = reqRaf(step);
       };
       if (reqRaf) hdl.raf = reqRaf(step); else prog.setAttribute('stroke-dashoffset', '0');
@@ -2315,9 +2326,7 @@
       if (bentoRefs.auxNextBtn) {
         bentoRefs.auxNextBtn.setAttribute('aria-label', pack.auxNext);
       }
-      if (bentoRefs.auxPageTxt) {
-        bentoRefs.auxPageTxt.textContent = (page + 1) + '/' + total;
-      }
+      setTxt(bentoRefs.auxPageTxt, (page + 1) + '/' + total);
 
       var pSig = total + ':' + page + ':' + langKey;
       if (bentoRefs._lastPagerSig === pSig) return;
@@ -2457,39 +2466,31 @@
         setStyleVar(bentoRefs.specCard, '--ag-pp-spec-glow', specGlowRgba);
       }
 
-      bentoRefs.famText.textContent = bSpec.badge || '';
-      bentoRefs.stateTag.textContent = bSpec.stateText || '';
-      bentoRefs.titleEl.textContent = bSpec.title || '';
-      bentoRefs.taglineEl.textContent = bSpec.tagline || '';
+      setTxt(bentoRefs.famText, bSpec.badge || '');
+      setTxt(bentoRefs.stateTag, bSpec.stateText || '');
+      setTxt(bentoRefs.titleEl, bSpec.title || '');
+      setTxt(bentoRefs.taglineEl, bSpec.tagline || '');
 
       if (Array.isArray(bentoRefs.microTagNodes)) {
         var tags = Array.isArray(bSpec.microTags) ? bSpec.microTags : [];
         for (var ti = 0; ti < bentoRefs.microTagNodes.length; ti += 1) {
           var tNode = bentoRefs.microTagNodes[ti];
           var tVal = tags[ti] || '';
-          tNode.textContent = tVal;
+          setTxt(tNode, tVal);
           setStyleVar(tNode, 'display', tVal ? 'inline-flex' : 'none');
         }
       }
 
-      if (bentoRefs.compactPillText) {
-        bentoRefs.compactPillText.textContent = committed.compactPillLabel || '6C · High';
-      }
-      if (bentoRefs.compactTitle) bentoRefs.compactTitle.textContent = bSpec.title || '';
-      if (bentoRefs.compactMetrics) {
-        bentoRefs.compactMetrics.textContent = isKnownBenchmark
-          ? (bSpec.compactText || '')
-          : (bSpec.activeEffortLabel || bSpec.activeEffort || 'Native');
-      }
-      if (bentoRefs.compactToggleLbl) {
-        bentoRefs.compactToggleLbl.textContent = compactExpanded ? pack.detailsClose : pack.detailsOpen;
-      }
+      setTxt(bentoRefs.compactPillText, committed.compactPillLabel || '6C · High');
+      setTxt(bentoRefs.compactTitle, bSpec.title || '');
+      setTxt(bentoRefs.compactMetrics, isKnownBenchmark ? (bSpec.compactText || '') : (bSpec.activeEffortLabel || bSpec.activeEffort || 'Native'));
+      setTxt(bentoRefs.compactToggleLbl, compactExpanded ? pack.detailsClose : pack.detailsOpen);
 
       if (bentoRefs.cardFlipBtn && bentoRefs.cardFlipLabel) {
         bentoRefs.cardFlipBtn.setAttribute('aria-pressed', cardFlipped ? 'true' : 'false');
         var flipText = cardFlipped ? pack.specBtn : '512K';
         var flipTitle = cardFlipped ? pack.flipToSpec : pack.flipToTele;
-        bentoRefs.cardFlipLabel.textContent = flipText;
+        setTxt(bentoRefs.cardFlipLabel, flipText);
         bentoRefs.cardFlipBtn.setAttribute('aria-label', flipTitle);
         bentoRefs.cardFlipBtn.title = flipTitle;
       }
@@ -2497,7 +2498,7 @@
         var backText = pack.specBtn;
         var backTitle = pack.flipToSpec;
         bentoRefs.cardFlipBackBtn.setAttribute('aria-pressed', cardFlipped ? 'true' : 'false');
-        bentoRefs.cardFlipBackLabel.textContent = backText;
+        setTxt(bentoRefs.cardFlipBackLabel, backText);
         bentoRefs.cardFlipBackBtn.setAttribute('aria-label', backTitle);
         bentoRefs.cardFlipBackBtn.title = backTitle;
       }
@@ -2517,12 +2518,12 @@
         if (bentoRefs.radarLegend && bentoRefs.legPriText && bentoRefs.legSecText) {
           if (bSpec.runnerRatios) {
             bentoRefs.radarLegend.setAttribute('data-show', '1');
-            bentoRefs.legPriText.textContent = bSpec.shortTag || 'Planner';
-            bentoRefs.legSecText.textContent = '1H';
+            setTxt(bentoRefs.legPriText, bSpec.shortTag || 'Planner');
+            setTxt(bentoRefs.legSecText, '1H');
           } else if (bSpec.compareRatios) {
             bentoRefs.radarLegend.setAttribute('data-show', '1');
-            bentoRefs.legPriText.textContent = bSpec.shortTag || pack.hoverTag;
-            bentoRefs.legSecText.textContent = bSpec.compareTag || pack.activeTag;
+            setTxt(bentoRefs.legPriText, bSpec.shortTag || pack.hoverTag);
+            setTxt(bentoRefs.legSecText, bSpec.compareTag || pack.activeTag);
           } else {
             bentoRefs.radarLegend.setAttribute('data-show', '0');
           }
@@ -2534,11 +2535,11 @@
           if (!br) continue;
           var rItem = rows[ri];
           if (rItem) {
-            br.lbl.textContent = (pack.radarAxes && pack.radarAxes[ri]) || rItem.label;
+            setTxt(br.lbl, (pack.radarAxes && pack.radarAxes[ri]) || rItem.label);
             setStyleVar(br.fill, 'width', Math.max(8, Math.min(100, Number(rItem.fillPct) || 20)) + '%');
-            br.val.textContent = rItem.valText;
+            setTxt(br.val, rItem.valText);
             if (br.delta) {
-              br.delta.textContent = rItem.deltaText || '';
+              setTxt(br.delta, rItem.deltaText || '');
               br.delta.setAttribute('data-dir', rItem.deltaDir || '');
               if (rItem.deltaText) hasAnyDelta = true;
             }
@@ -2549,37 +2550,30 @@
         }
       } else {
         if (bentoRefs.specCard) bentoRefs.specCard.setAttribute('data-comparing', '0');
-        if (bentoRefs.metaKicker) {
-          bentoRefs.metaKicker.textContent = pack.metaKicker;
-        }
-        if (bentoRefs.metaModelKey) bentoRefs.metaModelKey.textContent = pack.metaModel;
-        if (bentoRefs.metaModelVal) bentoRefs.metaModelVal.textContent = bSpec.title || '—';
-        if (bentoRefs.metaEffortKey) bentoRefs.metaEffortKey.textContent = pack.metaEffort;
-        if (bentoRefs.metaEffortVal) {
-          bentoRefs.metaEffortVal.textContent = bSpec.activeEffortLabel || bSpec.activeEffort || pack.metaDefault;
-        }
-        if (bentoRefs.metaIdKey) bentoRefs.metaIdKey.textContent = pack.metaId;
+        setTxt(bentoRefs.metaKicker, pack.metaKicker);
+        setTxt(bentoRefs.metaModelKey, pack.metaModel);
+        setTxt(bentoRefs.metaModelVal, bSpec.title || '—');
+        setTxt(bentoRefs.metaEffortKey, pack.metaEffort);
+        setTxt(bentoRefs.metaEffortVal, bSpec.activeEffortLabel || bSpec.activeEffort || pack.metaDefault);
+        setTxt(bentoRefs.metaIdKey, pack.metaId);
         if (bentoRefs.metaIdVal) {
-          var nativeTagText = bSpec.modelId || (Array.isArray(bSpec.microTags) && bSpec.microTags.length ? bSpec.microTags.join(' · ') : '') || bSpec.badge || '—';
-          bentoRefs.metaIdVal.textContent = nativeTagText;
+          setTxt(bentoRefs.metaIdVal, bSpec.modelId || (Array.isArray(bSpec.microTags) && bSpec.microTags.length ? bSpec.microTags.join(' · ') : '') || bSpec.badge || '—');
         }
-        if (bentoRefs.metaNote) {
-          bentoRefs.metaNote.textContent = pack.metaNote;
-        }
+        setTxt(bentoRefs.metaNote, pack.metaNote);
       }
 
       if (bentoRefs.sourceCiteEl) {
-        bentoRefs.sourceCiteEl.textContent = useShortCite ? BENCHMARK_SOURCE_CITATION_SHORT : BENCHMARK_SOURCE_CITATION;
+        setTxt(bentoRefs.sourceCiteEl, useShortCite ? BENCHMARK_SOURCE_CITATION_SHORT : BENCHMARK_SOURCE_CITATION);
         bentoRefs.sourceCiteEl.title = BENCHMARK_SOURCE_CITATION;
       }
       if (bentoRefs.infoBtn && pack.infoAria) {
         bentoRefs.infoBtn.setAttribute('aria-label', pack.infoAria);
       }
       if (bentoRefs.ttHead && Array.isArray(bentoRefs.ttLines)) {
-        bentoRefs.ttHead.textContent = pack.ttHead;
+        setTxt(bentoRefs.ttHead, pack.ttHead);
         var ttCopy = pack.ttLines;
         for (var tli = 0; tli < bentoRefs.ttLines.length; tli += 1) {
-          bentoRefs.ttLines[tli].textContent = ttCopy[tli] || '';
+          setTxt(bentoRefs.ttLines[tli], ttCopy[tli] || '');
         }
       }
 
@@ -2610,7 +2604,7 @@
         var btnPool = bentoRefs._effortBtnPool;
         var hasLevels = Boolean(bSpec.isAvailable && bSpec.levels && bSpec.levels.length > 0);
         if (!hasLevels) {
-          lockedNoteEl.textContent = bSpec.stateText || pack.locked;
+          setTxt(lockedNoteEl, bSpec.stateText || pack.locked);
           setStyleVar(lockedNoteEl, 'display', '');
           lockedNoteEl.hidden = false;
           lockedNoteEl.removeAttribute('aria-hidden');
@@ -2651,7 +2645,7 @@
               bentoRefs.effortCapsuleGroup.appendChild(cBtn);
               btnPool.push(cBtn);
             }
-            if (cBtn.textContent !== lvl.label) cBtn.textContent = lvl.label;
+            setTxt(cBtn, lvl.label);
             if (cBtn.getAttribute('data-bento-effort') !== lvl.effort) {
               cBtn.setAttribute('data-bento-effort', lvl.effort);
             }
@@ -2681,10 +2675,10 @@
           }
         }
       }
-      bentoRefs.effortNoteEl.textContent = bSpec.tierNote || '';
+      setTxt(bentoRefs.effortNoteEl, bSpec.tierNote || '');
 
       /* Right MOD-02: Real 512K Telemetry or Honest Offline Placeholder */
-      bentoRefs.teleKicker.textContent = 'MOD-02 // TELEMETRY';
+      setTxt(bentoRefs.teleKicker, 'MOD-02 // TELEMETRY');
       if (bentoRefs.telePod) bentoRefs.telePod.setAttribute('data-telemetry-available', teleAvailable ? '1' : '0');
       if (bentoRefs.teleScreen) bentoRefs.teleScreen.setAttribute('data-telemetry-available', teleAvailable ? '1' : '0');
       if (bentoRefs.compactTeleWrap) bentoRefs.compactTeleWrap.setAttribute('data-telemetry-available', teleAvailable ? '1' : '0');
@@ -2692,55 +2686,48 @@
       if (!teleAvailable) {
         var isDisabled = tele && tele.reason === 'disabled';
         bentoRefs.teleHealth.setAttribute('data-level', 'offline');
-        bentoRefs.teleHealth.textContent = isDisabled ? pack.badgeDisabled : pack.badgeOffline;
-        if (bentoRefs.teleOfflineTitle) {
-          bentoRefs.teleOfflineTitle.textContent = isDisabled ? pack.teleDisabledTitle : pack.teleOffTitle;
-        }
-        if (bentoRefs.teleOfflineSub) {
-          bentoRefs.teleOfflineSub.textContent = pack.teleOffSub;
-        }
-        bentoRefs.bigNumEl.textContent = '—';
-        bentoRefs.capLblEl.textContent = '—';
+        setTxt(bentoRefs.teleHealth, isDisabled ? pack.badgeDisabled : pack.badgeOffline);
+        setTxt(bentoRefs.teleOfflineTitle, isDisabled ? pack.teleDisabledTitle : pack.teleOffTitle);
+        setTxt(bentoRefs.teleOfflineSub, pack.teleOffSub);
+        setTxt(bentoRefs.bigNumEl, '—');
+        setTxt(bentoRefs.capLblEl, '—');
         setStyleVar(bentoRefs.crystalFill, 'width', '0%');
-        bentoRefs.cacheLbl.textContent = pack.kv;
-        bentoRefs.cacheVal.textContent = '—';
-        bentoRefs.freeLbl.textContent = pack.free;
-        bentoRefs.freeVal.textContent = '—';
+        setTxt(bentoRefs.cacheLbl, pack.kv);
+        setTxt(bentoRefs.cacheVal, '—');
+        setTxt(bentoRefs.freeLbl, pack.free);
+        setTxt(bentoRefs.freeVal, '—');
         if (bentoRefs.teleScreen) bentoRefs.teleScreen.setAttribute('data-has-pulse', '0');
         updateTelemetryPulseSvg(bentoRefs.pulseSvgRefs, null, committedAccentHex, committedSecondaryHex);
-        if (bentoRefs.compact512k) bentoRefs.compact512k.textContent = pack.teleOff;
+        setTxt(bentoRefs.compact512k, pack.teleOff);
         if (bentoRefs.compact512kFill) setStyleVar(bentoRefs.compact512kFill, 'width', '0%');
       } else {
         var ratio = tele.maxTokens > 0 ? Math.max(0, Math.min(1, tele.usedTokens / tele.maxTokens)) : 0;
         var healthLevel = tele.healthLevel || (ratio > 0.78 ? 'warn' : 'ok');
         bentoRefs.teleHealth.setAttribute('data-level', healthLevel);
-        bentoRefs.teleHealth.textContent = healthLevel === 'warn' ? pack.badgeTight : pack.badgeOptimal;
+        setTxt(bentoRefs.teleHealth, healthLevel === 'warn' ? pack.badgeTight : pack.badgeOptimal);
         var usedLbl = tele.usedLabel || String(tele.usedTokens);
         var maxLbl = tele.maxLabel || String(tele.maxTokens);
         var pctVal = typeof tele.pct === 'number' && Number.isFinite(tele.pct) ? tele.pct : Math.round(ratio * 1000) / 10;
-        bentoRefs.bigNumEl.textContent = usedLbl + ' / ' + maxLbl;
-        bentoRefs.capLblEl.textContent = tele.percentText || pctVal.toFixed(1) + '%';
+        setTxt(bentoRefs.bigNumEl, usedLbl + ' / ' + maxLbl);
+        setTxt(bentoRefs.capLblEl, tele.percentText || pctVal.toFixed(1) + '%');
         var fillPctStr = Math.max(3, Math.min(100, ratio * 100)).toFixed(1) + '%';
         setStyleVar(bentoRefs.crystalFill, 'width', fillPctStr);
-        bentoRefs.cacheLbl.textContent = pack.kv;
-        bentoRefs.cacheVal.textContent =
-          typeof tele.kvCacheRate === 'number' && Number.isFinite(tele.kvCacheRate)
-            ? Math.round(tele.kvCacheRate) + '%'
-            : (tele.cacheText && tele.cacheText !== '—' ? tele.cacheText : '—');
-        bentoRefs.freeLbl.textContent = pack.free;
-        bentoRefs.freeVal.textContent = tele.freeLabel || '—';
+        setTxt(bentoRefs.cacheLbl, pack.kv);
+        setTxt(bentoRefs.cacheVal, typeof tele.kvCacheRate === 'number' && Number.isFinite(tele.kvCacheRate)
+          ? Math.round(tele.kvCacheRate) + '%'
+          : (tele.cacheText && tele.cacheText !== '—' ? tele.cacheText : '—'));
+        setTxt(bentoRefs.freeLbl, pack.free);
+        setTxt(bentoRefs.freeVal, tele.freeLabel || '—');
 
         var hasRealPulse = Array.isArray(tele.pulsePoints) && tele.pulsePoints.length >= 2;
         if (bentoRefs.teleScreen) bentoRefs.teleScreen.setAttribute('data-has-pulse', hasRealPulse ? '1' : '0');
         updateTelemetryPulseSvg(bentoRefs.pulseSvgRefs, hasRealPulse ? tele.pulsePoints : null, committedAccentHex, committedSecondaryHex);
-        if (bentoRefs.compact512k) bentoRefs.compact512k.textContent = usedLbl + ' / ' + maxLbl;
+        setTxt(bentoRefs.compact512k, usedLbl + ' / ' + maxLbl);
         if (bentoRefs.compact512kFill) setStyleVar(bentoRefs.compact512kFill, 'width', fillPctStr);
       }
 
       /* Bottom Sub-Screen */
-      if (bentoRefs.soloSwitchTitle) {
-        bentoRefs.soloSwitchTitle.textContent = committed.switchSpec || 'High · 0.88U Cobalt Diamond Prism';
-      }
+      setTxt(bentoRefs.soloSwitchTitle, committed.switchSpec || 'High · 0.88U Cobalt Diamond Prism');
       if (bentoRefs.soloAcousticsRefs) {
         var acEnergy = committed.litDots ? 0.45 + committed.litDots * 0.14 : 0.35;
         updateSoloAcousticsSvg(bentoRefs.soloAcousticsRefs, committedAccentHex, committedSecondaryHex, acEnergy, committed.telemetrySeed);
@@ -2751,13 +2738,11 @@
           bentoRefs.pinholeDots[pd].setAttribute('data-lit', pd < litN ? '1' : '0');
         }
       }
-      if (bentoRefs.orchTopoTitle) {
-        bentoRefs.orchTopoTitle.textContent = pack.orchTopo;
-      }
-      if (bentoRefs.plannerRoleEl) bentoRefs.plannerRoleEl.textContent = pack.planner;
-      if (bentoRefs.runnerRoleEl) bentoRefs.runnerRoleEl.textContent = pack.runner;
-      if (bentoRefs.plannerValEl) bentoRefs.plannerValEl.textContent = bSpec.plannerTopoLabel || '6C High';
-      if (bentoRefs.runnerValEl) bentoRefs.runnerValEl.textContent = '1H High';
+      setTxt(bentoRefs.orchTopoTitle, pack.orchTopo);
+      setTxt(bentoRefs.plannerRoleEl, pack.planner);
+      setTxt(bentoRefs.runnerRoleEl, pack.runner);
+      setTxt(bentoRefs.plannerValEl, bSpec.plannerTopoLabel || '6C High');
+      setTxt(bentoRefs.runnerValEl, '1H High');
 
       /* Integrated Machined Controls */
       var isFull = stageMode === 'fullscreen';
@@ -2765,7 +2750,7 @@
       var modeTitle = isFull ? pack.dockReturn : pack.stageExpand;
       var modePathD = isFull ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5';
 
-      bentoRefs.modeLabelSpan.textContent = modeBtnText;
+      setTxt(bentoRefs.modeLabelSpan, modeBtnText);
       bentoRefs.stageModeBtn.setAttribute('data-stage-mode', stageMode);
       bentoRefs.stageModeBtn.setAttribute('aria-pressed', isFull ? 'true' : 'false');
       bentoRefs.stageModeBtn.setAttribute('aria-label', modeTitle);

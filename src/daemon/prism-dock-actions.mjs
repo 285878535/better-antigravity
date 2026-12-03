@@ -423,25 +423,30 @@ async function llmAction(action, payload, env) {
   let result;
   switch (action) {
     case 'llm-state': return { ok: true, ...service.getSanitizedState() };
-    case 'llm-save-profile': return service.saveProfile(draft);
+    case 'llm-save-profile': result = await service.saveProfile(draft); break;
     case 'llm-save-bindings': {
       const bindings = payload.bindings ?? payload.patch ?? payload;
-      result = service.saveBindings(bindings, configOpts);
+      result = await service.saveBindings(bindings, configOpts);
       break;
     }
     case 'llm-test-profile': return service.testProfile(target, opts);
     case 'llm-fetch-models': return service.fetchModels(target, opts);
-    case 'llm-validate-and-save': return service.validateAndSaveProfile(draft, { ...opts, skipProbe: (payload.skipProbe ?? draft.skipProbe) === true });
-    case 'llm-delete-profile': result = service.deleteProfile(id, configOpts); break;
-    case 'llm-disable-profile': result = service.disableProfile(id, configOpts); break;
+    case 'llm-validate-and-save':
+      result = await service.validateAndSaveProfile(draft, { ...opts, skipProbe: (payload.skipProbe ?? draft.skipProbe) === true });
+      break;
+    case 'llm-delete-profile': result = await service.deleteProfile(id, configOpts); break;
+    case 'llm-disable-profile': result = await service.disableProfile(id, configOpts); break;
     case 'llm-set-profile-enabled':
       if (typeof payload.enabled !== 'boolean') return { ok: false, code: 'invalid_enabled' };
-      result = service.setProfileEnabled(id, payload.enabled, configOpts);
+      result = await service.setProfileEnabled(id, payload.enabled, configOpts);
       break;
-    case 'llm-undo-delete': result = service.undoDeleteProfile(payload.undoToken, configOpts); break;
+    case 'llm-undo-delete': result = await service.undoDeleteProfile(payload.undoToken, configOpts); break;
     default: return undefined;
   }
-  if (result.ok && configChanged) return { ...result, refreshed: await env.refresh() };
+  if (result?.ok && action !== 'llm-state' && action !== 'llm-test-profile' && action !== 'llm-fetch-models') {
+    try { resolveServices(env.ctx)?.reloadLlmConfig?.(); } catch {}
+  }
+  if (result?.ok && configChanged) return { ...result, refreshed: await env.refresh() };
   return result;
 }
 

@@ -1,0 +1,540 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import vm from 'node:vm';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(import.meta.dirname, '..');
+
+const builders = require('../src/channels/builders-ch23-ch24.cjs');
+const peI18n = require('../vendor/prompt-enhancer/prompt-enhancer-i18n.js');
+const pePanel = require('../vendor/prompt-enhancer/prompt-enhancer-panel.js');
+const peClient = require('../vendor/prompt-enhancer/prompt-enhancer-client.js');
+import {
+  PromptEnhancerService,
+  isReasoningModel,
+  cleanEnhancedOutput,
+  detectOutputIssue,
+  sanitizeEnhancerTurns,
+} from '../vendor/prompt-enhancer/enhancer-service.mjs';
+
+function createMockDom({ initialText = '', cascadeId = 'cid-alpha', language = 'en' } = {}) {
+  const listeners = [];
+  let listenerBalance = 0;
+
+  function makeEl(tagName = 'div') {
+    const attrs = new Map();
+    const handlers = new Map();
+    const children = [];
+    const el = {
+      tagName: tagName.toUpperCase(),
+      nodeType: 1,
+      id: '',
+      className: '',
+      children,
+      childNodes: children,
+      parentNode: null,
+      hidden: false,
+      disabled: false,
+      isConnected: true,
+      value: tagName === 'textarea' ? initialText : '',
+      textContent: '',
+      style: {},
+      setAttribute(k, v) {
+        attrs.set(String(k), String(v));
+        if (k === 'id') el.id = String(v);
+      },
+      getAttribute(k) { return attrs.has(String(k)) ? attrs.get(String(k)) : null; },
+      hasAttribute(k) { return attrs.has(String(k)); },
+      removeAttribute(k) { attrs.delete(String(k)); },
+      appendChild(c) {
+        if (!c) return c;
+        c.parentNode = el;
+        c.isConnected = el.isConnected;
+        children.push(c);
+        return c;
+      },
+      remove() {
+        if (el.parentNode) {
+          const idx = el.parentNode.children.indexOf(el);
+          if (idx >= 0) el.parentNode.children.splice(idx, 1);
+          el.parentNode = null;
+        }
+        el.isConnected = false;
+      },
+      contains(node) {
+        if (node === el) return true;
+        return children.some((c) => c === node || c.contains?.(node));
+      },
+      matches(sel) {
+        const parts = String(sel).split(',').map((s) => s.trim()).filter(Boolean);
+        return parts.some((p) => {
+          if (p.startsWith('#')) return el.id === p.slice(1);
+          if (p.startsWith('.')) return el.className.split(/\s+/).includes(p.slice(1));
+          const m = /^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/.exec(p);
+          if (m) return m[2] !== undefined ? el.getAttribute(m[1]) === m[2] : el.hasAttribute(m[1]);
+          const mp = /^\[([a-zA-Z0-9_-]+)\^="([^"]*)"\]$/.exec(p);
+          if (mp) return String(el.getAttribute(mp[1]) || '').startsWith(mp[2]);
+          return el.tagName.toLowerCase() === p.toLowerCase();
+        });
+      },
+      closest(sel) {
+        let cur = el;
+        while (cur) {
+          if (cur.matches?.(sel)) return cur;
+          cur = cur.parentNode;
+        }
+        return null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => {
+          for (const c of n.children || []) {
+            if (c.matches?.(sel)) out.push(c);
+            walk(c);
+          }
+        };
+        walk(el);
+        return out;
+      },
+      querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+      addEventListener(ev, fn, opts) {
+        if (!handlers.has(ev)) handlers.set(ev, []);
+        handlers.get(ev).push({ fn, opts });
+        listeners.push({ el, ev, fn });
+        listenerBalance += 1;
+      },
+      removeEventListener(ev, fn) {
+        const arr = handlers.get(ev);
+        if (!arr) return;
+        const i = arr.findIndex((x) => x.fn === fn);
+        if (i >= 0) {
+          arr.splice(i, 1);
+          listenerBalance -= 1;
+        }
+      },
+      dispatchEvent(ev) {
+        const evt = typeof ev === 'object' ? ev : { type: String(ev) };
+        if (!evt.target) evt.target = el;
+        evt.preventDefault = evt.preventDefault || (() => {});
+        evt.stopPropagation = evt.stopPropagation || (() => {});
+        for (const h of [...(handlers.get(evt.type) || [])]) h.fn(evt);
+        return true;
+      },
+      click() { el.dispatchEvent({ type: 'click', target: el }); },
+      focus() {},
+      getBoundingClientRect() { return { width: 420, height: 80, top: 10, left: 10 }; },
+      get ownerDocument() { return doc; },
+    };
+    return el;
+  }
+
+  const html = makeEl('html');
+  html.setAttribute('data-ag-cs-lang', language);
+  const head = makeEl('head');
+  const body = makeEl('body');
+  html.appendChild(head);
+  html.appendChild(body);
+
+  const convView = makeEl('div');
+  convView.setAttribute('data-testid', 'conversation-view');
+  convView.setAttribute('data-cascade-id', cascadeId);
+  const uMsg = makeEl('div');
+  uMsg.setAttribute('data-testid', 'user-message-bubble');
+  uMsg.textContent = 'Implement safe retry queue';
+  convView.appendChild(uMsg);
+
+  const rootBox = makeEl('div');
+  rootBox.setAttribute('data-testid', 'agent-input-box');
+  const editor = makeEl('textarea');
+  editor.setAttribute('data-testid', 'composer-editor-input');
+  editor.value = initialText;
+  const footer = makeEl('div');
+  footer.setAttribute('data-testid', 'composer-footer');
+  rootBox.appendChild(editor);
+  rootBox.appendChild(footer);
+  convView.appendChild(rootBox);
+  body.appendChild(convView);
+
+  const storeMap = new Map();
+  const ss = {
+    getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null),
+    setItem: (k, v) => storeMap.set(k, String(v)),
+    removeItem: (k) => storeMap.delete(k),
+  };
+
+  const doc = {
+    documentElement: html,
+    head,
+    body,
+    title: 'Antigravity',
+    createElement: (t) => makeEl(t),
+    createElementNS: (_ns, t) => makeEl(t),
+    querySelector: (s) => html.querySelector(s),
+    querySelectorAll: (s) => html.querySelectorAll(s),
+    getElementById: (id) => html.querySelector(`#${id}`),
+    addEventListener: (ev, fn, o) => html.addEventListener(ev, fn, o),
+    removeEventListener: (ev, fn, o) => html.removeEventListener(ev, fn, o),
+    dispatchEvent: (ev) => html.dispatchEvent(ev),
+    execCommand: () => false,
+  };
+
+  const domBusHandlers = new Set();
+  const win = {
+    document: doc,
+    location: { protocol: 'https:', href: 'https://127.0.0.1/chat' },
+    navigator: { language, clipboard: { writeText: async () => {} } },
+    sessionStorage: ss,
+    top: null,
+    self: null,
+    Event: class MockEvent { constructor(type) { this.type = type; } },
+    MutationObserver: class MockMO {
+      constructor(cb) { this.cb = cb; }
+      observe() {}
+      disconnect() {}
+    },
+    __agPrismDomBus: {
+      subscribe(opts) {
+        domBusHandlers.add(opts.onMatch);
+        return () => domBusHandlers.delete(opts.onMatch);
+      },
+    },
+    get listenerBalance() { return listenerBalance; },
+    get domBusCount() { return domBusHandlers.size; },
+    setCascadeId(nextId) { convView.setAttribute('data-cascade-id', nextId); },
+  };
+  win.top = win;
+  win.self = win;
+  return { win, doc, editor, footer, rootBox, sessionStorage: ss };
+}
+
+test('Ch23 builder defaults off to 0B and round-trips mount/remove cleanly', () => {
+  assert.equal(builders.buildPromptEnhancerChannel({}), '');
+  assert.equal(builders.buildPromptEnhancerChannel({ promptEnhancer: 'off' }), '');
+  assert.equal(builders.buildPromptEnhancerChannel({ promptEnhancer: 'on', features: { ai: false } }), '');
+  assert.equal(builders.buildPromptEnhancerChannel({ promptEnhancer: 'on', hiddenDockTabs: 'ai' }), '');
+
+  const code = builders.buildPromptEnhancerChannel({ promptEnhancer: 'on', language: 'en' }, { noCache: true });
+  assert.ok(code.length > 1000);
+  assert.equal(/innerHTML|outerHTML|insertAdjacentHTML/.test(code), false);
+  assert.equal(/:has\(/.test(code), false);
+
+  const { win, doc, sessionStorage } = createMockDom({ initialText: 'hello' });
+  const ctx = vm.createContext({
+    globalThis: null, window: win, document: doc, sessionStorage,
+    setTimeout, clearTimeout, setInterval, clearInterval, URL, Map, Set, Promise, Object, Array, JSON, Error, Date, Number, String, Boolean, RegExp, Math,
+  });
+  ctx.globalThis = ctx;
+  ctx.window = win;
+  win.globalThis = ctx;
+
+  const res = vm.runInContext(code, ctx);
+  assert.equal(res.ok, true);
+  assert.equal(res.status, 'mounted');
+  assert.ok(ctx.__agPrismPromptEnhancer);
+  assert.ok(doc.querySelector('[data-testid="prism-prompt-enhancer-btn"]'));
+  assert.ok(win.domBusCount === 1);
+
+  const rmRes = vm.runInContext(builders.PROMPT_ENHANCER_REMOVE_EXPRESSION, ctx);
+  assert.equal(rmRes.ok, true);
+  assert.equal(ctx.__agPrismPromptEnhancer, undefined);
+  assert.equal(ctx.__agPrismPromptEnhancerFactory, undefined);
+  assert.equal(ctx.__agPrismPromptEnhancerPanelFactory, undefined);
+  assert.equal(ctx.__agPrismPromptEnhancerI18n, undefined);
+  assert.equal(doc.querySelector('[data-testid="prism-prompt-enhancer-btn"]'), null);
+  assert.equal(doc.getElementById('ag-prism-prompt-enhancer-css'), null);
+  assert.equal(win.listenerBalance, 0);
+  assert.equal(win.domBusCount, 0);
+});
+
+test('Ch23 P1-1 hot reload / undo hydration & P1-2 zero leaked listeners', async () => {
+  const { win, doc, editor, sessionStorage } = createMockDom({ initialText: 'draft one', language: 'en' });
+  let calls = 0;
+  win.__agPrismPromptEnhancerCall = (jsonStr) => {
+    const req = JSON.parse(jsonStr);
+    calls += 1;
+    setTimeout(() => {
+      win.__agPrismPromptEnhancerResolve(req.id, { ok: true, enhanced: 'Structured goal:\n- Build retry queue cleanly.' });
+    }, 5);
+  };
+
+  // First-boot default MUST keep includeRecentContext=false so chat history never leaks automatically
+  let lastReqPayload = null;
+  const rt = peClient.createRuntime({ win, doc, config: { enabled: true, lang: 'en' } });
+  const prevCall = win.__agPrismPromptEnhancerCall;
+  win.__agPrismPromptEnhancerCall = (jsonStr) => { lastReqPayload = JSON.parse(jsonStr).payload; prevCall(jsonStr); };
+  const st1 = rt.getDebugState();
+  assert.equal(st1.active, true);
+  assert.ok(st1.activeListeners > 0);
+  assert.equal(win.domBusCount, 1);
+
+  const enhanceOut = await rt.triggerEnhancement({ preview: false });
+  assert.equal(enhanceOut.ok, true);
+  assert.equal(lastReqPayload.includeRecentContext, false);
+  assert.deepEqual(lastReqPayload.recentContext, []);
+  assert.equal(calls, 1);
+  assert.equal(editor.value, 'Structured goal:\n- Build retry queue cleanly.');
+
+  // Disable via hot-reload applyConfig (P1-2: zero leaked listeners)
+  rt.applyConfig({ enabled: false });
+  assert.equal(rt.getDebugState().active, false);
+  assert.equal(rt.getDebugState().activeListeners, 0);
+  assert.equal(win.listenerBalance, 0);
+  assert.equal(win.domBusCount, 0);
+  assert.equal(doc.querySelector('[data-testid="prism-prompt-enhancer-btn"]'), null);
+
+  // Re-enable via hot-reload applyConfig (P1-1: remounts cleanly with localized labels)
+  rt.applyConfig({ enabled: true, lang: 'zh-CN' });
+  assert.equal(rt.getDebugState().active, true);
+  assert.equal(doc.querySelector('[data-testid="prism-prompt-enhancer-btn"]').getAttribute('aria-label'), '优化当前提示词');
+
+  // Enhance again from a clean draft, then simulate real browser reload preserving sessionStorage undo
+  editor.value = 'draft before reload';
+  const enhanceOut2 = await rt.triggerEnhancement({ preview: false });
+  assert.equal(enhanceOut2.ok, true);
+  assert.equal(editor.value, 'Structured goal:\n- Build retry queue cleanly.');
+
+  // Simulate reload on fresh runtime sharing the same DOM + sessionStorage (previous runtime unmounted by page unload)
+  const rt2 = peClient.createRuntime({ win, doc, sessionStorage, config: { enabled: true, lang: 'en' } });
+  const restoreBtn2 = doc.querySelector('[data-testid="prism-prompt-enhancer-restore"]');
+  assert.ok(restoreBtn2);
+  assert.equal(restoreBtn2.hidden, false);
+
+  const undoRes = rt2.restoreDraft();
+  assert.equal(undoRes.ok, true);
+  assert.equal(editor.value, 'draft before reload');
+
+  rt2.destroy();
+  rt.destroy();
+  assert.equal(win.listenerBalance, 0);
+  assert.equal(win.domBusCount, 0);
+});
+
+test('Ch23 P2-2 oversize >10k skips API cleanly without truncating/overwriting, and conflict preserves draft', async () => {
+  const bigPrompt = 'X'.repeat(10005);
+  const { win, doc, editor } = createMockDom({ initialText: bigPrompt, language: 'en' });
+  let rpcCount = 0;
+  win.__agPrismPromptEnhancerCall = () => { rpcCount += 1; };
+
+  const rt = peClient.createRuntime({ win, doc, config: { enabled: true, lang: 'en' } });
+  const tooLongRes = await rt.triggerEnhancement();
+  assert.equal(tooLongRes.ok, false);
+  assert.equal(tooLongRes.reason, 'too-long');
+  assert.equal(rpcCount, 0);
+  assert.equal(editor.value, bigPrompt);
+  assert.equal(editor.value.length, 10005);
+
+  // Mid-flight draft modification must NOT overwrite the user's new draft
+  editor.value = 'initial short prompt';
+  win.__agPrismPromptEnhancerCall = (jsonStr) => {
+    const req = JSON.parse(jsonStr);
+    // Simulate user editing composer while AI is generating
+    editor.value = 'user kept typing something important';
+    setTimeout(() => {
+      win.__agPrismPromptEnhancerResolve(req.id, { ok: true, enhanced: 'Enhanced version of initial prompt' });
+    }, 5);
+  };
+
+  const conflictRes = await rt.triggerEnhancement({ preview: false });
+  assert.equal(conflictRes.conflict, true);
+  assert.equal(editor.value, 'user kept typing something important');
+  assert.ok(doc.querySelector('[data-testid="prism-prompt-enhancer-panel"]'));
+  assert.ok(doc.querySelector('[data-testid="prism-prompt-enhancer-notice"]'));
+  assert.equal(pePanel.sanitizeEnhancedText('```markdown\nClean prompt\n```'), 'Clean prompt');
+
+  // Leading/trailing whitespace edit mid-flight triggers conflict instead of silent overwrite
+  editor.value = 'initial short prompt';
+  win.__agPrismPromptEnhancerCall = (jsonStr) => {
+    const req = JSON.parse(jsonStr);
+    editor.value = '  initial short prompt';
+    setTimeout(() => {
+      win.__agPrismPromptEnhancerResolve(req.id, { ok: true, enhanced: 'Whitespace-safe enhanced output' });
+    }, 5);
+  };
+  const wsConflict = await rt.triggerEnhancement({ preview: false });
+  assert.equal(wsConflict.conflict, true);
+  assert.equal(editor.value, '  initial short prompt');
+
+  rt.destroy();
+  assert.equal(win.listenerBalance, 0);
+});
+
+test('Ch23 P2-1 reasoning models, llm-profiles 3 protocols, SSRF block & secret redaction', async () => {
+  assert.equal(isReasoningModel('o1'), true);
+  assert.equal(isReasoningModel('o3-mini'), true);
+  assert.equal(isReasoningModel('o4-mini'), true);
+  assert.equal(isReasoningModel('gpt-5'), true);
+  assert.equal(isReasoningModel('deepseek-reasoner'), true);
+  assert.equal(isReasoningModel('gemini-2.5-flash-thinking'), true);
+  assert.equal(isReasoningModel('gpt-4o'), false);
+
+  const capturedBodies = [];
+  const logs = [];
+  const secretKey = 'sk-test-secret-1234567890abcdef';
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-pe-test-'));
+
+  let server;
+  try {
+    let openai400Once = true;
+    server = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => { raw += c; });
+      req.on('end', () => {
+        const parsed = raw ? JSON.parse(raw) : null;
+        capturedBodies.push({ url: req.url, headers: req.headers, body: parsed });
+
+        if (req.url === '/v1/chat/completions') {
+          if (openai400Once && parsed?.model === 'gpt-4o' && parsed?.top_p !== undefined) {
+            openai400Once = false;
+            res.writeHead(400, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: 'Unsupported parameter: top_p' } }));
+            return;
+          }
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ choices: [{ message: { content: 'Refined task specification with concrete checks.' } }] }));
+          return;
+        }
+        if (req.url === '/v1/messages') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ content: [{ type: 'text', text: 'Anthropic refined specification.' }] }));
+          return;
+        }
+        if (req.url.startsWith('/v1beta/models/')) {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Gemini refined specification.' }] } }] }));
+          return;
+        }
+        res.writeHead(401, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: `Invalid key ${secretKey}` } }));
+      });
+    });
+
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+    const base = `http://127.0.0.1:${port}`;
+
+    // Write llm-profiles.json with 3 protocols
+    const svc = new PromptEnhancerService({
+      configDir: tmpDir,
+      legacyConfigDir: tmpDir,
+      getEnabled: () => true,
+      logger: (m) => logs.push(m),
+    });
+
+    svc._llmProfilesService.saveProfile({
+      id: 'p-openai', name: 'OpenAI', protocol: 'openai-compat',
+      baseUrl: `${base}/v1`, apiKey: secretKey, defaultModel: 'o3-mini', enabled: true,
+    });
+    svc._llmProfilesService.saveProfile({
+      id: 'p-anthropic', name: 'Anthropic', protocol: 'anthropic',
+      baseUrl: base, apiKey: secretKey, defaultModel: 'claude-sonnet-4-5', enabled: true,
+    });
+    svc._llmProfilesService.saveProfile({
+      id: 'p-gemini', name: 'Gemini', protocol: 'gemini',
+      baseUrl: base, apiKey: secretKey, defaultModel: 'gemini-2.5-flash-thinking', enabled: true,
+    });
+    svc.saveConfig({ profileId: 'p-openai', model: 'o3-mini' });
+
+    // 1. OpenAI o3-mini omits temperature/top_p and uses max_completion_tokens
+    const rOpenAi = await svc.enhance({ prompt: 'fix auth bug', profileId: 'p-openai', model: 'o3-mini' });
+    assert.equal(rOpenAi.ok, true);
+    const req1 = capturedBodies.find((x) => x.url === '/v1/chat/completions');
+    assert.equal(req1.body.temperature, undefined);
+    assert.equal(req1.body.top_p, undefined);
+    assert.equal(typeof req1.body.max_completion_tokens, 'number');
+    assert.equal(req1.body.max_tokens, undefined);
+
+    // 1b. Adaptive 400/422 retry strips offending parameter and succeeds
+    const rAdaptive = await svc.enhance({ prompt: 'fix auth bug', profileId: 'p-openai', model: 'gpt-4o', extraBody: { top_p: 0.9 } });
+    assert.equal(rAdaptive.ok, true);
+    assert.equal(openai400Once, false);
+
+    // 2. Anthropic protocol
+    const rAnth = await svc.enhance({ prompt: 'fix cache bug', profileId: 'p-anthropic', model: 'claude-sonnet-4-5' });
+    assert.equal(rAnth.ok, true);
+    assert.match(rAnth.enhanced, /Anthropic refined/);
+
+    // 3. Gemini thinking protocol omits temperature/topP in generationConfig
+    const rGem = await svc.enhance({ prompt: 'optimize sql query', profileId: 'p-gemini', model: 'gemini-2.5-flash-thinking' });
+    assert.equal(rGem.ok, true);
+    const reqGem = capturedBodies.find((x) => x.url.startsWith('/v1beta/models/'));
+    assert.equal(reqGem.body.generationConfig?.temperature, undefined);
+
+    // 4. Reload config invalidation
+    fs.writeFileSync(svc.configFile, JSON.stringify({ version: 1, profileId: 'p-anthropic', model: 'claude-sonnet-4-5' }), 'utf8');
+    const reloaded = svc.reloadConfig();
+    assert.equal(reloaded.profileId, 'p-anthropic');
+
+    // 5. SSRF block (metadata IP, private IP, plain non-loopback HTTP)
+    const ssrf1 = await svc.enhance({ prompt: 'hi', baseUrl: 'https://169.254.169.254/latest', model: 'gpt-4o', apiKey: secretKey });
+    assert.equal(ssrf1.ok, false);
+    assert.equal(ssrf1.blocked, true);
+
+    const ssrf2 = await svc.enhance({ prompt: 'hi', baseUrl: 'http://api.example.com/v1', model: 'gpt-4o', apiKey: secretKey });
+    assert.equal(ssrf2.ok, false);
+    assert.equal(ssrf2.blocked, true);
+
+    // 6. Redaction check on error body
+    const fail401 = await svc._sendOutbound(`${base}/unauthorized`, { method: 'GET', headers: {} }, {
+      id: 'x', protocol: 'openai-compat', baseUrl: base, apiKey: secretKey, timeoutMs: 3000, useProxy: false, allowInsecureHttp: false,
+    });
+    assert.equal(fail401.ok, false);
+    assert.equal(String(fail401.error || '').includes(secretKey), false);
+    assert.equal(logs.some((l) => l.includes(secretKey)), false);
+
+    // 7. Helper sanity: context turns redaction + cleanEnhancedOutput + detectOutputIssue
+    const turns = sanitizeEnhancerTurns([{ role: 'user', text: `Use ${secretKey}` }], [secretKey]);
+    assert.equal(turns[0].text.includes(secretKey), false);
+    assert.equal(cleanEnhancedOutput('Here is the enhanced prompt:\n\nBuild a clean module.'), 'Build a clean module.');
+    assert.equal(detectOutputIssue('Fix the bug', 'Sorry, I cannot assist with that.'), 'safety-blocked');
+    assert.equal(detectOutputIssue('Fix bug in foo.ts', 'Fix the bug cleanly.'), 'missing-tokens');
+
+    // 8. Gemini models/ prefix normalization & testConnection reply secret redaction
+    const rGemPrefixed = await svc.enhance({ prompt: 'add unit test', profileId: 'p-gemini', model: 'models/gemini-2.5-flash-thinking' });
+    assert.equal(rGemPrefixed.ok, true);
+    const prefixedReq = capturedBodies.find((x) => x.url.includes('/v1beta/models/gemini-2.5-flash-thinking:generateContent'));
+    assert.ok(prefixedReq);
+
+    const connRes = await svc.testConnection({ profileId: 'p-openai', model: 'o3-mini' });
+    assert.equal(connRes.ok, true);
+    assert.equal(String(connRes.reply || '').includes(secretKey), false);
+  } finally {
+    await new Promise((r) => (server ? server.close(r) : r()));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Ch23 9 locales complete, non-CJK zero Han chars, yue mapped cleanly, files obey <=800 lines / 40KB / LF', () => {
+  const expectedLocales = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr'];
+  assert.deepEqual(Object.keys(peI18n.CLIENT_TEXT).sort(), [...expectedLocales].sort());
+  const keys = Object.keys(peI18n.CLIENT_TEXT.en);
+  for (const loc of expectedLocales) {
+    assert.deepEqual(Object.keys(peI18n.CLIENT_TEXT[loc]).sort(), [...keys].sort());
+    if (!['zh-CN', 'zh-TW', 'ja', 'ko'].includes(loc)) {
+      for (const [k, v] of Object.entries(peI18n.CLIENT_TEXT[loc])) {
+        assert.equal(/[\u4e00-\u9fff]/.test(v), false, `Han char leaked in ${loc}.${k}`);
+      }
+    }
+  }
+  assert.equal(peI18n.resolveLocale('yue-HK'), 'zh-CN');
+
+  for (const rel of [
+    'vendor/prompt-enhancer/prompt-enhancer-i18n.js',
+    'vendor/prompt-enhancer/prompt-enhancer-panel.js',
+    'vendor/prompt-enhancer/prompt-enhancer-client.js',
+    'vendor/prompt-enhancer/enhancer-helpers.mjs',
+    'vendor/prompt-enhancer/enhancer-service.mjs',
+    'src/channels/builders-ch23-ch24.cjs',
+  ]) {
+    const buf = fs.readFileSync(path.join(ROOT, rel));
+    const txt = buf.toString('utf8');
+    assert.ok(buf.length <= 40960, `${rel} exceeds 40KB (${buf.length})`);
+    assert.ok(txt.split('\n').length <= 800, `${rel} exceeds 800 lines`);
+    assert.equal(txt.includes('\r'), false, `${rel} contains CRLF`);
+    assert.equal(buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf, false, `${rel} has BOM`);
+  }
+});

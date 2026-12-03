@@ -8,6 +8,7 @@ import { createDlcManagerService } from './dlc-manager-service.mjs';
 import { createWeBridgeService } from './wallpaper-we-bridge.mjs';
 import { executeSceneDlcInstall, executeSceneDlcUninstall, resolveDlcContextOptions } from './wallpaper-runtime-lifecycle.mjs';
 import { annotateDlcState, handleDockActions, refreshLegacyLlmState, withDockHumanError } from './prism-dock-actions.mjs';
+import { handleCustomCssSettingAction } from './custom-css-loader.mjs';
 const require = createRequire(import.meta.url);
 const { DEFAULT_CONFIG } = require('../config/schema.cjs');
 const { CHANNEL_STATIC_SPECS } = require('../channels/registry.cjs');
@@ -17,12 +18,12 @@ const DOCK_RPC_DLC_CACHE = new WeakMap();
 const DOCK_RPC_WE_BRIDGE_CACHE = new WeakMap();
 
 const MODULE_OVERHEAD_DEFINITIONS = Object.freeze([
-  Object.freeze({ id: 'appearance', tier: 'core', removable: false, channelIds: Object.freeze(['homeStudio', 'periodicPicker']), hostDependencies: Object.freeze(['document.documentElement[data-theme]', '.agy-home', '[data-testid="model-selector-trigger"]']) }),
-  Object.freeze({ id: 'workspace', tier: 'core', removable: false, channelIds: Object.freeze(['omni', 'sidebar', 'inlineDiff', 'telemetry', 'effortSlider', 'workbenchEnhancer', 'contextMenu', 'projectPartitions']), hostDependencies: Object.freeze(['.agy-shell', '[data-testid="conversation-view"]', '[data-testid="agent-input-box"]']) }),
+  Object.freeze({ id: 'appearance', tier: 'core', removable: false, channelIds: Object.freeze(['homeStudio', 'periodicPicker', 'customAssets']), hostDependencies: Object.freeze(['document.documentElement[data-theme]', '.agy-home', '[data-testid="model-selector-trigger"]']) }),
+  Object.freeze({ id: 'workspace', tier: 'core', removable: false, channelIds: Object.freeze(['omni', 'sidebar', 'inlineDiff', 'telemetry', 'effortSlider', 'workbenchEnhancer', 'contextMenu', 'projectPartitions', 'sidePanelVtabs', 'contextGuard']), hostDependencies: Object.freeze(['.agy-shell', '[data-testid="conversation-view"]', '[data-testid="agent-input-box"]']) }),
   Object.freeze({ id: 'system', tier: 'core', removable: false, channelIds: Object.freeze(['settings', 'hostI18n', 'swarmI18n']), hostDependencies: Object.freeze(['[role="dialog"]', 'config.json', 'backups/snapshots/']) }),
   Object.freeze({ id: 'wallpaper', tier: 'optional', removable: true, channelIds: Object.freeze(['wallpaper']), hostDependencies: Object.freeze(['__agPrismWallpaperCall', 'obsidian-prism-wallpaper.json', 'wallpapers/']) }),
-  Object.freeze({ id: 'mascot', tier: 'optional', removable: true, channelIds: Object.freeze(['mascot']), hostDependencies: Object.freeze(['[data-testid="agent-input-box"]', 'dual-mascot-rig']) }),
-  Object.freeze({ id: 'ai', tier: 'optional', removable: true, channelIds: Object.freeze(['thought', 'suggester']), hostDependencies: Object.freeze(['__agPrismThoughtCall', '__agPrismSuggestCall', 'llm-profiles.json']) }),
+  Object.freeze({ id: 'mascot', tier: 'optional', removable: true, channelIds: Object.freeze(['mascot', 'mascotBond']), hostDependencies: Object.freeze(['[data-testid="agent-input-box"]', 'dual-mascot-rig']) }),
+  Object.freeze({ id: 'ai', tier: 'optional', removable: true, channelIds: Object.freeze(['thought', 'suggester', 'promptEnhancer']), hostDependencies: Object.freeze(['__agPrismThoughtCall', '__agPrismSuggestCall', 'llm-profiles.json']) }),
 ]);
 
 const isPlainObject = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
@@ -52,6 +53,7 @@ function buildRefreshLegacyAiExpr(clearThoughtCache = false) {
   return `(() => {
   try { window.__agPrismSuggesterSettingsUi?.reloadProfiles?.(); } catch {}
   try { window.__agPrismSuggester?.sync?.(); } catch {}
+  try { window.__agPrismPromptEnhancer?.sync?.(); } catch {}
 ${clearStmt}  try { window.__agPrismThought?.reloadConfig?.(); } catch {}
   try { window.__agPrismThought?.getConfig?.()?.catch?.(() => {}); } catch {}
   try { window.__agPrismThought?.scan?.(); } catch {}
@@ -342,6 +344,14 @@ async function dispatchPrismDockAction(act, payload, ctx, baseDir, configDir) {
         return { ok: false, reason: String(res.reason || res.error || 'wp_gallery_inject_failed') };
       }
       return { ok: false, reason: 'wp_gallery_eval_empty' };
+    }
+    case 'custom-css-open':
+    case 'custom-css-create-template':
+    case 'custom-css-status':
+    case 'custom-css-reload': {
+      const rpcArg = ctx.rpc || { channelOrchestrator: ctx.channelOrchestrator, rootDir: baseDir, getRootDir: () => baseDir };
+      const depsArg = { pluginRoot: baseDir, rootDir: baseDir, openExternalFile: ctx.openExternalFile };
+      return await handleCustomCssSettingAction(rpcArg, act, depsArg);
     }
     case 'module-overhead': return buildModuleOverheadReport(readCurrentConfig(ctx, baseDir));
     default: return { ok: false, error: 'Unknown Prism Dock action' };

@@ -7,7 +7,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : window, function (G, cjsSkin) {
   'use strict';
 
-  const WAVE_NODES = 24, TUBE_X = 34, TUBE_OUT_R = 21.6, TUBE_IN_R = 19.6, LIP_Y = 18.5;
+  const WAVE_NODES = 24, TUBE_X = 48, TUBE_OUT_R = 19.2, TUBE_IN_R = 17.3, LIP_Y = 18.5;
   const TOP_OUT = 18.5, TOP_IN = 20.5, RC_TOP_OUT = 14.5, RC_TOP_IN = 12.5, HEM_Y = 175.0;
   const FLOOR_OUT = 198.0, FLOOR_IN = 195.0, RC_OUT = 14.5, RC_IN = 12.5;
   const FIXED_DT = 1 / 120, MAX_FRAME_DT = 0.05, MAX_SUBSTEPS = 8, GRAVITY = 460.0, SETTLE_MIN_AGE_SEC = 1.1;
@@ -200,7 +200,7 @@ uniform float u_dark,u_fill,u_tilt,u_camp,u_accent,u_critical,u_pendant,u_wetL,u
 uniform vec3 u_tiltTrig;uniform vec3 u_tint,u_ratios,u_wpBase,u_wpG0,u_wpG1,u_wpG2;
 uniform sampler2D u_waveTex;uniform sampler2D u_scaleTex;
 uniform vec4 u_drops[4],u_bubbles[8];uniform vec2 u_bubShape[8];
-const highp float CX=34.,R_OUT=21.6,R_IN=19.6,TOP_OUT=18.5,TOP_IN=20.5,LIP_Y=18.5,HEM_Y=175.,FLOOR_OUT=198.,FLOOR_IN=195.,RC_OUT = 14.5,RC_IN=12.5,H_BO=89.75,Y_MO=108.25,H_BI=87.25,Y_MI=107.75;
+const highp float CX=48.0,R_OUT=19.2,R_IN=17.3,TOP_OUT=18.5,TOP_IN=20.5,LIP_Y=18.5,HEM_Y=175.,FLOOR_OUT=198.,FLOOR_IN=195.,RC_OUT = 14.5,RC_IN=12.5,H_BO=89.75,Y_MO=108.25,H_BI=87.25,Y_MI=107.75;
 const vec3 ION_DEEP=vec3(.059,.090,.227),ION_SYS=vec3(.106,.286,.698),ION_CONV=vec3(.192,.525,1.),ION_TOOL=vec3(.361,.776,.988),ION_HAZE=vec3(.690,.875,1.);
 const vec3 DAY_AIR = vec3(0.880, 0.920, 0.980);
 const vec3 DAY_RIM_REF = vec3(0.118, 0.251, 0.686);
@@ -411,6 +411,7 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
 
     let glState = null, glContextLost = false, lastScaleSig = '', lastWpGradSig = '';
     let scaleCanvas = null, scaleCtx = null, fbCanvas = null, ptrToggle = null;
+    let cr = null, crDirty = true, ro = null;
     const glCanvas = canvas;
     const readVialPerf = () => {
       const rw = typeof globalThis !== 'undefined' && globalThis.__agPrismRippleWorker;
@@ -465,15 +466,15 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
         cv.width = canvas.width || 0; cv.height = canvas.height || 0;
         if (typeof canvas.className === 'string') cv.className = canvas.className;
         if (canvas.style && cv.style && typeof canvas.style.cssText === 'string') cv.style.cssText = canvas.style.cssText;
-        ptrToggle?.(canvas, false); par.replaceChild(cv, canvas);
-        fbCanvas = canvas = cv; cr = null; crAt = 0; ptrToggle?.(canvas, true);
+        ptrToggle?.(canvas, false); ro?.unobserve?.(canvas); par.replaceChild(cv, canvas);
+        fbCanvas = canvas = cv; cr = null; crDirty = true; ptrToggle?.(canvas, true); ro?.observe?.(canvas);
         return c2;
       } catch { return null; }
     };
     const restoreGlCanvas = () => {
       if (!fbCanvas || !glCanvas) return;
-      try { ptrToggle?.(fbCanvas, false); fbCanvas.parentNode?.replaceChild?.(glCanvas, fbCanvas); fbCanvas.width = fbCanvas.height = 0; } catch {}
-      fbCanvas = ctx2d = null; canvas = glCanvas; cr = null; crAt = 0; ptrToggle?.(canvas, true);
+      try { ptrToggle?.(fbCanvas, false); ro?.unobserve?.(fbCanvas); fbCanvas.parentNode?.replaceChild?.(glCanvas, fbCanvas); fbCanvas.width = fbCanvas.height = 0; } catch {}
+      fbCanvas = ctx2d = null; canvas = glCanvas; cr = null; crDirty = true; ptrToggle?.(canvas, true); ro?.observe?.(canvas);
     };
     const ensure2dFallback = () => {
       if (!ctx2d && canvas?.getContext) {
@@ -526,12 +527,19 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
     const onWpVars = () => { getSkin()?.invalidateWpCache?.(getDoc()); gradCache.clear(); lastScaleSig = ''; notifyWake(); };
     wpWin?.addEventListener?.('ag-prism-wp-vars-updated', onWpVars);
 
-    let cr = null, crAt = 0;
-    const readRect = (f = false) => {
-      const now = nowMs();
-      if (!f && cr && now - crAt < 250) return cr;
-      cr = canvas.getBoundingClientRect(); crAt = now; return cr;
+    const markRectDirty = () => { crDirty = true; };
+    const readRect = () => {
+      if (!cr || crDirty) {
+        const r = canvas?.getBoundingClientRect?.();
+        if (r?.width > 0 && r?.height > 0) { cr = r; crDirty = false; }
+        else return r || null;
+      }
+      return cr;
     };
+    const RoCtor = wpWin?.ResizeObserver || (typeof ResizeObserver === 'function' ? ResizeObserver : null);
+    if (RoCtor && canvas) { try { ro = new RoCtor(markRectDirty); ro.observe?.(canvas); } catch { ro = null; } }
+    wpWin?.addEventListener?.('resize', markRectDirty, { passive: true });
+    wpWin?.addEventListener?.('scroll', markRectDirty, { capture: true, passive: true });
     const onPointerMove = (evt) => {
       const r = readRect(); if (!r?.width || !r.height) return;
       const rx = evt.clientX - r.left, ry = evt.clientY - r.top;
@@ -542,12 +550,12 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
       lPt = { x: rx, y: ry, cx: evt.clientX, cy: evt.clientY };
     };
     const onPointerDown = (evt) => {
-      const r = readRect(true); if (!r?.width || !r.height) return;
+      const r = readRect(); if (!r?.width || !r.height) return;
       const rx = evt.clientX - r.left, ry = evt.clientY - r.top, nx = (rx - TUBE_X) / TUBE_IN_R;
       phys.injectFingerPoke(nx, (ry - (LIP_Y + 8)) / (HEM_Y - LIP_Y + 6), (R0() - 0.5) * 8, -4);
       phys.injectSlosh(nx >= 0 ? 1.25 : -1.25); notifyWake();
     };
-    const onPointerLeave = () => { lPt = null; cr = null; crAt = 0; };
+    const onPointerLeave = () => { lPt = null; crDirty = true; };
     ptrToggle = (el, on) => {
       const m = on ? 'addEventListener' : 'removeEventListener';
       if (!el || typeof el[m] !== 'function') return;
@@ -569,11 +577,11 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
 
     const dSc = (ctx, st, curFill) => {
       const wp = st.wp, isDark = wp.on ? true : B(st.isDark), maxTok = Number(st.maxTokens) > 0 ? Number(st.maxTokens) : 512000;
-      const tickX = TUBE_X + TUBE_OUT_R + 2.4, topCh = LIP_Y + 8, botCh = HEM_Y + 14, hCh = botCh - topCh, ti = tIx(st.accentTone);
-      ctx.save(); ctx.font = '500 9px "JetBrains Mono", "Google Sans Mono", ui-monospace, SFMono-Regular, monospace'; ctx.textBaseline = 'middle';
+      const tickX = TUBE_X + TUBE_OUT_R + 1.8, topCh = LIP_Y + 8, botCh = HEM_Y + 14, hCh = botCh - topCh, ti = tIx(st.accentTone);
+      ctx.save(); ctx.font = '500 9px Inter, system-ui, "Segoe UI", sans-serif'; ctx.textBaseline = 'middle';
       for (const sf of [0.125, 0.375, 0.625, 0.875]) {
         ctx.fillStyle = isDark ? 'rgba(168, 190, 224, 0.18)' : 'rgba(30, 41, 59, 0.24)';
-        ctx.fillRect(tickX, R(botCh - sf * hCh) - 0.4, 2.0, 0.85);
+        ctx.fillRect(tickX, R(botCh - sf * hCh) - 0.4, 1.8, 0.85);
       }
       const activeCols = wp.on ? wp.hex : (isDark ? D_TICK_HEX : L_TICK_HEX)[ti];
       const glowCols = ['161, 161, 170, 0.20', '217, 119, 6, 0.18', '139, 92, 246, 0.18', isDark ? '92, 198, 252, 0.18' : '37, 99, 235, 0.16'];
@@ -581,12 +589,12 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
         const frac = [0.25, 0.5, 0.75][i], ty = R(botCh - frac * hCh), reached = curFill >= frac - 0.012;
         if (reached) {
           ctx.fillStyle = wp.on ? rgbaArr(i < 2 ? wp.base : wp.glow[0], st.critical ? 0.34 : 0.22) : `rgba(${st.critical ? '234, 88, 12, 0.20' : glowCols[ti]})`;
-          ctx.fillRect(tickX - 0.5, ty - 1.1, 4.5, 2.2);
+          ctx.fillRect(tickX - 0.5, ty - 1.1, 4.0, 2.2);
         }
         ctx.fillStyle = reached ? (st.critical && !wp.on ? (isDark ? '#F59E0B' : '#EA580C') : activeCols[i]) : (isDark ? 'rgba(172, 194, 228, 0.28)' : 'rgba(30, 41, 59, 0.38)');
-        ctx.fillRect(tickX, ty - 0.5, 3.5, 1.0);
+        ctx.fillRect(tickX, ty - 0.5, 3.0, 1.0);
         ctx.fillStyle = reached ? (isDark ? 'rgba(222, 236, 252, 0.88)' : 'rgba(15, 23, 42, 0.90)') : (isDark ? 'rgba(140, 154, 178, 0.58)' : 'rgba(30, 41, 59, 0.62)');
-        ctx.fillText(formatTickTokens(maxTok * frac), tickX + 5.6, ty + 0.3);
+        ctx.fillText(formatTickTokens(maxTok * frac), tickX + 4.2, ty + 0.3);
       }
       ctx.restore();
     };
@@ -805,6 +813,10 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
       },
       dispose() {
         wpWin?.removeEventListener?.('ag-prism-wp-vars-updated', onWpVars);
+        wpWin?.removeEventListener?.('resize', markRectDirty);
+        wpWin?.removeEventListener?.('scroll', markRectDirty, { capture: true });
+        try { ro?.disconnect?.(); } catch {}
+        ro = null;
         if (ptrToggle) { ptrToggle(canvas, false); if (glCanvas && glCanvas !== canvas) ptrToggle(glCanvas, false); }
         glCanvas?.removeEventListener?.('webglcontextlost', onGlLost);
         glCanvas?.removeEventListener?.('webglcontextrestored', onGlRestored);
@@ -820,5 +832,5 @@ outColor=clamp(vec4(sc.rgb+vC*vA*(1.-sc.a),sc.a+vA*(1.-sc.a)),0.,1.);}`;
     };
   }
 
-  return { WAVE_NODES, RC_OUT, RC_IN, SETTLE_MIN_AGE_SEC, createWaterVialPhysics, mountPhysicalWaterVial };
+  return { WAVE_NODES, TUBE_X, TUBE_OUT_R, TUBE_IN_R, RC_OUT, RC_IN, SETTLE_MIN_AGE_SEC, createWaterVialPhysics, mountPhysicalWaterVial };
 });

@@ -257,6 +257,149 @@ test('live-scene-stage forwardPointer 与 wallpaper-runtime 指针热路径 0 �
   }
 });
 
+test('live-scene-stage 指针热路径跨 500ms+ 与多帧同分辨率解码 0 回流，仅 ResizeObserver / resize / 分辨率变化刷新且 destroy 释放', () => {
+  const { doc } = createSettingsMiniDom();
+  const stageEl = doc.createElement('div');
+  doc.body.appendChild(stageEl);
+  let now = 2000;
+  let rectReadCount = 0;
+  let styleReadCount = 0;
+  let boxRect = { left: 0, top: 0, width: 1920, height: 1080 };
+
+  const origCreate = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = origCreate(tag);
+    el.style = { setProperty() {}, getPropertyValue: () => '', removeProperty() {} };
+    if (String(tag).toLowerCase() === 'canvas') {
+      el.width = 0;
+      el.height = 0;
+      el.getBoundingClientRect = () => { rectReadCount += 1; return { ...boxRect }; };
+      el.getContext = () => ({ drawImage() {} });
+    }
+    return el;
+  };
+
+  const roInstances = [];
+  class FakeResizeObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.observed = [];
+      this.disconnected = false;
+      roInstances.push(this);
+    }
+    observe(target) { this.observed.push(target); }
+    disconnect() { this.disconnected = true; }
+    trigger() { if (!this.disconnected) this.cb([]); }
+  }
+
+  const wsList = [];
+  class FakeWS {
+    constructor() { this.readyState = 0; this.sent = []; wsList.push(this); }
+    send(m) { this.sent.push(JSON.parse(m)); }
+    close() { this.readyState = 3; }
+    emitOpen() { this.readyState = 1; this.onopen?.({}); }
+    emitFrame(buf) { this.onmessage?.({ data: buf }); }
+  }
+  let frameW = 1920;
+  let frameH = 1080;
+  class FakeVD {
+    constructor({ output }) { this.output = output; this.state = 'configured'; }
+    configure() {}
+    decode() { this.output({ displayWidth: frameW, displayHeight: frameH, close() {} }); }
+    close() { this.state = 'closed'; }
+  }
+  class FakeChunk { constructor(i) { Object.assign(this, i); } }
+
+  const makePacket = (isKey, w, h, tsMs) => {
+    const buf = new ArrayBuffer(15);
+    const dv = new DataView(buf);
+    dv.setUint8(0, 0x01);
+    dv.setUint8(1, isKey ? 1 : 0);
+    dv.setUint16(2, w, true);
+    dv.setUint16(4, h, true);
+    dv.setUint32(6, tsMs, true);
+    new Uint8Array(buf, 10).set([0, 0, 0, 1, isKey ? 0x65 : 0x41]);
+    return buf;
+  };
+
+  const fakeWin = {
+    document: doc,
+    innerWidth: 1920,
+    innerHeight: 1080,
+    Date: { now: () => now },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    ResizeObserver: FakeResizeObserver,
+    getComputedStyle: () => { styleReadCount += 1; return { objectFit: 'cover', objectPosition: '50% 50%' }; },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  doc.defaultView = fakeWin;
+
+  const ctl = liveSceneMod.createLiveSceneController({
+    window: fakeWin,
+    document: doc,
+    stageEl,
+    liveScene: { port: 55200, token: 'tok-hotpath', width: 1920, height: 1080, fps: 60 },
+    useWorker: false,
+    WebSocketImpl: FakeWS,
+    VideoDecoderImpl: FakeVD,
+    EncodedVideoChunkImpl: FakeChunk,
+  });
+
+  try {
+    assert.equal(roInstances.length, 1, 'Must attach ResizeObserver on mount');
+    assert.equal(roInstances[0].observed.includes(stageEl), true);
+    assert.equal(roInstances[0].observed.includes(ctl.canvas), true);
+
+    wsList[0].emitOpen();
+    // First key frame reveals canvas (invalidates geometry once before first pointer read)
+    wsList[0].emitFrame(makePacket(true, 1920, 1080, 16));
+    assert.equal(ctl.hasFirstFrame(), true);
+
+    // Initial pointer read warms geometry cache once
+    ctl.forwardPointer(100, 100);
+    assert.equal(rectReadCount, 1);
+    assert.equal(styleReadCount, 1);
+
+    // 500ms+ continuous pointermove interleaved with 15 same-resolution decoded frames -> ZERO extra reflows
+    for (let i = 1; i <= 15; i++) {
+      now += 40;
+      wsList[0].emitFrame(makePacket(false, 1920, 1080, 16 + i * 33));
+      ctl.forwardPointer(100 + i * 50, 100 + i * 20);
+    }
+    assert.equal(rectReadCount, 1, '500ms+ continuous pointermove + same-resolution frames must NOT re-read getBoundingClientRect');
+    assert.equal(styleReadCount, 1, '500ms+ continuous pointermove + same-resolution frames must NOT re-read getComputedStyle');
+
+    // ResizeObserver notification refreshes geometry cache to 2
+    boxRect = { left: 0, top: 0, width: 1600, height: 900 };
+    roInstances[0].trigger();
+    now += 20;
+    ctl.forwardPointer(800, 450);
+    assert.equal(rectReadCount, 2, 'ResizeObserver callback must invalidate and refresh getBoundingClientRect');
+    assert.equal(styleReadCount, 2, 'ResizeObserver callback must invalidate and refresh getComputedStyle');
+
+    // Explicit invalidateGeometry() refreshes to 3
+    ctl.invalidateGeometry();
+    now += 20;
+    ctl.forwardPointer(400, 225);
+    assert.equal(rectReadCount, 3, 'invalidateGeometry() must refresh getBoundingClientRect');
+    assert.equal(styleReadCount, 3, 'invalidateGeometry() must refresh getComputedStyle');
+
+    // Resolution change on decoded frame refreshes to 4
+    frameW = 2560;
+    frameH = 1440;
+    wsList[0].emitFrame(makePacket(true, 2560, 1440, 999));
+    now += 20;
+    ctl.forwardPointer(800, 450);
+    assert.equal(rectReadCount, 4, 'Frame resolution change must invalidate and refresh geometry');
+    assert.equal(styleReadCount, 4);
+  } finally {
+    ctl.destroy();
+  }
+  assert.equal(roInstances[0].disconnected, true, 'destroy() must disconnect ResizeObserver to prevent leaks');
+});
+
 test('computeAspectMatchedSceneSize: 偶数对齐、边界钳位与缺失参数回退 1920x1080', () => {
   assert.deepEqual(computeAspectMatchedSceneSize(1804, 1196), { width: 1628, height: 1080 });
   assert.deepEqual(computeAspectMatchedSceneSize(1920, 1080), { width: 1920, height: 1080 });

@@ -1,6 +1,6 @@
 // Obsidian Prism Dock — AI LLM Profile Center
 (function(G){'use strict';if(!G)return;
-const PS=['openai-compat','gemini','anthropic'],PL={'openai-compat':'OpenAI-Compat',gemini:'Gemini',anthropic:'Anthropic'},FL={thought:'dock.ai.thoughtTranslator',suggester:'dock.ai.promptSuggester'};
+const PS=['openai-compat','gemini','anthropic'],PL={'openai-compat':'OpenAI-Compat',gemini:'Gemini',anthropic:'Anthropic'},FL={thought:'dock.ai.thoughtTranslator',suggester:'dock.ai.promptSuggester',promptEnhancer:'dock.ai.promptEnhancer'};
 const ZW=/[\u200B-\u200D\uFEFF]/g,LH=/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+|\/|$)/i,Fn=(v)=>typeof v==='function',S=String,EN='network_unreachable';
 const sz=(r)=>S(r==null?'':r).replace(ZW,'').trim();
 const nu=(r)=>{const s=sz(r);return s?(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)?s:(LH.test(s)?'http://':'https://')+s).replace(/([^:/])\/+$/,'$1'):'';};
@@ -15,14 +15,14 @@ const gB=(c)=>c?.bridges||G.__agPrismDockBridges||null,gK=(c)=>c?.uiKit||G.__agP
 const tx=(c,k,v)=>gB(c)?.tx?.(c,k,v)??k,callD=(c,a,p)=>gB(c).callD(c,a,p);
 const sEr=(c,e,o)=>Fn(c?.showHumanError)?c.showHumanError(e,o):gB(c)?.showHumanError?.(e,{ctx:c,...o});
 const shw=(el,on)=>{el.hidden=!on;on?el.removeAttribute('hidden'):el.setAttribute('hidden','');};
-const bnd=(p,bs)=>{const o=[],s=new Set();if(Array.isArray(p?.usedBy))for(const k of p.usedBy)if(k&&k!=='promptEnhancer'&&!s.has(k)){s.add(k);o.push(k);}if(bs&&p?.id)for(const k of['thought','suggester'])if(bs[k]?.profileId===p.id&&!s.has(k)){s.add(k);o.push(k);}return o;};
+const bnd=(p,bs)=>{const o=[],s=new Set();if(Array.isArray(p?.usedBy))for(const k of p.usedBy)if(k&&!s.has(k)){s.add(k);o.push(k);}if(bs&&p?.id)for(const k of['thought','suggester','promptEnhancer'])if(bs[k]?.profileId===p.id&&!s.has(k)){s.add(k);o.push(k);}return o;};
 const H=(d,c)=>{
   const k=gK(c),b=gB(c),T=(s,v)=>b?.tx?.(c,s,v)??s,cln=(n)=>k.clr(n);
   const E=(t,cl,s,at,ks)=>k.mk(d,t,{...(cl?{class:cl}:0),...(s!=null&&s!==''?{text:s}:0),...at},ks);
   const dv=(cl,ks,at)=>E('div',cl,'',at,ks);
   const B=(cl,s,at,fn)=>E('button','dock-btn'+(cl?' '+cl:''),s,{type:'button',...at,...(fn?{onClick:fn}:0)});
   const F=(lb,ct0,ht)=>E('label','dock-form-field','',0,[E('span','dock-form-label',lb),ct0,ht?E('span','dock-form-hint',ht):0]);
-  const pEr=(h,e,ry)=>{cln(h);h.appendChild(Fn(k?.createHumanErrorCard)?k.createHumanErrorCard(c,e,(id)=>id==='retry'&&Fn(ry)?ry():b?.runHumanErrorAction?.(id,{ctx:c,onRetry:ry}),{onDismiss:()=>cln(h)}):E('div','dock-human-error',T('er.gen.w'),{role:'alert'}));};
+  const pEr=(h,e,ry)=>{cln(h);h.appendChild(Fn(k?.createHumanErrorCard)?k.createHumanErrorCard(c,e,(id)=>id==='retry'&&Fn(ry)?ry():b?.runHumanErrorAction?.(id,{ctx:c,onRetry:ry}),{onDismiss:()=>cln(h)}):/* CH20_ELIDE_START */E('div','dock-human-error',T('er.gen.w'),{role:'alert'})/* CH20_ELIDE_END */);};
   return{T,E,dv,cln,B,F,pEr};
 };
 const mkDirtyModal=(c,onDisc,onSav)=>c.openModal({title:tx(c,'dirtyLeaveTitle'),body:tx(c,'dirtyLeaveDesc'),actions:[{label:tx(c,'dirtyLeaveStay'),onClick:(cl)=>cl?.()},{label:tx(c,'dirtyLeaveDiscard'),danger:true,onClick:(cl)=>{cl?.();onDisc();}},{label:tx(c,'aiSaveAndLeave'),primary:true,onClick:async(cl)=>{const ok=await onSav();if(ok)cl?.();return ok;}}]});
@@ -116,7 +116,7 @@ function openProfileModal(c,ex,onSv,extra){
   const d=gD(extra?.container,c);if(!d)return null;let h=0;
   const ed=mkEd(d,c,ex,{hideFooter:true,inModal:true,onSaved:onSv,onClose:()=>{try{h?.close?.();}catch{}}});
   if(Fn(c?.openModal))return(h=c.openModal({title:tx(c,ex?.id?'dock.ai.editProfile':'dock.ai.addProfileModal'),content:ed.el,body:ed.el,onBeforeClose:()=>{if(ed.isDirty()){ed.requestClose();return false;}return true;},actions:[{label:tx(c,'dock.common.cancel'),onClick:(cl)=>{if(ed.isDirty())ed.requestClose();else{ed.dispose();cl?.();}}},{label:tx(c,'aiValidateSave'),primary:true,onClick:async(cl)=>{const ok=await ed.save();if(ok)cl?.();return ok;}}],onClose:()=>ed.dispose()}));
-  (extra?.container||d.body)?.appendChild?.(ed.el);return{close:()=>{ed.dispose();ed.el.remove?.();}};
+  /* CH20_ELIDE_START */(extra?.container||d.body)?.appendChild?.(ed.el);return{close:()=>{ed.dispose();ed.el.remove?.();}};/* CH20_ELIDE_END */
 }
 
 function renderProfilesGroup(ct,c,lS,opts){

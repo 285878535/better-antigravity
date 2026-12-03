@@ -10,7 +10,10 @@ var K=[].concat(
   'aiValidateSave|aiValidating|aiSaveAndLeave|aiFetchModels|aiFetchingModels|aiModelsLoaded|aiModelsEmpty|aiModelFilterPh|aiShowKey|aiHideKey|aiCopyKey|aiCopied|aiDisableProfile|aiEnableProfile|aiDisabledBadge|aiDeletedRebound|aiDisabledRebound|aiDeletedDegraded|aiDisabledDegraded|aiDeletedPlain|aiRestoredProfile|aiUndoExpired|aiThoughtFallbackNote|aiPausedNeedProfile|aiChooseProfileCta'.split('|'),
   'wsPicker3dLockedHint|aiClearKeysBtn|aiClearKeysTitle|aiClearKeysDesc|aiClearKeysConfirm|aiKeysCleared|modCleanCacheTitle|aiCopyNewKeyOnly|wsDlcCorrupted|wsDlcCorruptedHint|dlcStateCorrupted'.split('|'),
   'appUserBubbleStyle|appUserBubbleStyleDesc|ao.aura|appPermissionIconTone|appPermissionIconToneDesc|ao.duotone|wpPausedLightToast|wpBackToWpMode|modDescEffortSlider|modDescProjectPartitions'.split('|'),
-  'appZoom|appUiFontSize|appPaletteHostHint|appNativeAppearBtn|appNativeAppearDesc|ovPerf|ovPerfFps|ovMotion|ovHomeOff|ovWp|sysCopyPath|dlcStateInactive|dlcBtnSwitch3d|dlcBtnForceUninst|dlcBtnRepair|wsGrpInteract|searchNeedParent|aiThinkingMigrated|aiOpenNativeAppear|aiOpenProxyBtn|sysHostLocHint|sysArchiveConfirmDesc|sysArchiveConfirmBtn|sysArchiveStarted|sysImportPartial|loadFailed|aiAllowInsecureHttp|aiAllowInsecureHttpErr|aiEffectiveModel'.split('|')
+  'appZoom|appUiFontSize|appPaletteHostHint|appNativeAppearBtn|appNativeAppearDesc|ovPerf|ovPerfFps|ovMotion|ovHomeOff|ovWp|sysCopyPath|dlcStateInactive|dlcBtnSwitch3d|dlcBtnForceUninst|dlcBtnRepair|wsGrpInteract|searchNeedParent|aiThinkingMigrated|aiOpenNativeAppear|aiOpenProxyBtn|sysHostLocHint|sysArchiveConfirmDesc|sysArchiveConfirmBtn|sysArchiveStarted|sysImportPartial|loadFailed|aiAllowInsecureHttp|aiAllowInsecureHttpErr|aiEffectiveModel'.split('|'),
+  'appUiFont|appUiFontCustom|appTerminalFont|appTerminalFontCustom|ao.nerdMono|appCustomCss|appCustomCssDesc|appCustomCssOpen|appCustomCssTemplate|appCustomCssReload|appCustomCssOpened|appCustomCssTemplated|appCustomCssReloaded'.split('|'),
+  'wsTelSpeedCard|wsTelSpeedCardDesc|wsTelMetrics|wsTelMetricsDesc|wsTelMetricsMinOne|wsMetAuto|wsMetFive|wsMetWeek|wsMetSpeed|wsMetTtft|wsMetCache|wsMetTokens|wsMetContext|wsGrpContextGuard|wsContextGuard|wsCompactThreshold|wsContextGuardSafeHint|wsSidePanelVtabs|wsSidePanelVtabsDesc'.split('|'),
+  'dock.ai.promptEnhancer|masCodexTitle|masCodexDesc|masCodexBtn|masCodexSummary|masCodexUnavailable|dock.sys.storageGuard|dock.sys.storageGuardDesc'.split('|')
 );
 var R={
   'zh-CN':[
@@ -22,7 +25,10 @@ var R={
     '验证并保存|验证中…|验证并保存并离开|拉取模型列表|拉取中…|已获取 {count} 个模型|未返回模型，请手动输入|筛选已拉取模型…|显示密钥|隐藏密钥|复制密钥|已复制|停用|启用|已停用|已删除「{name}」，已自动切换至「{next}」|已停用「{name}」，已自动切换至「{next}」|已删除「{name}」，相关 AI 功能已自动暂停或改用机翻|已停用「{name}」，相关 AI 功能已自动暂停或改用机翻|已删除「{name}」|已恢复 AI 账号|撤销已过期|已平滑退回免费机翻|已暂停（需选择账号）|去选账号',
     '请先安装「3D 键盘扩展包」|清空全部 API Key|彻底清空全部保存的 API Key|仅清空已保存的 API 密钥并暂停相关 AI 功能，不会停用或隐藏 AI 面板。|清空 {count} 个账号的 API Key|已清空全部 API Key|清理{name}缓存|仅可复制新输入的密钥|3D 扩展包已损坏，请卸载后重装|3D 扩展包文件已损坏，请先卸载并重新安装|已损坏 · 需修复',
     '用户气泡材质|经典保留轻盈底纹，可选棱镜玻璃与柔雾光晕|柔雾|彩色权限图标|为 4 档权限按钮启用双色渐变图标样式|双色|已切换浅色模式，壁纸已暂停|切回壁纸模式|模型思考深度滑块|侧栏项目三级分组',
-    '界面缩放|界面字号|由 Prism 配色主导；切回「原版色板」可用软件自带 19 套主题|打开 Antigravity 原版外观 ↗|原版色板、对比度与对话步骤|省电模式暂停，切回平衡生效|省电模式已限帧|动效关闭时暂停|仅工作室首页生效|壁纸开启时由壁纸主导|复制路径|已安装（未启用）|切换到 3D|强制卸载|覆盖修复 / 更新|交互与阅读|需先开启上方开关|已迁至原版外观的对话步骤设置|前往原版外观调整对话步骤 ↗|配置网络代理 →|仅支持简体中文与土耳其语|将安全归档历史对话并短暂重启 Antigravity。|确认归档并重启|正在归档并重启…|已导入，跳过 {count} 项不支持字段|加载失败|允许明文 HTTP（风险：API Key 将明文传输）|非本地 HTTP 存在密钥泄露风险，请勾选确认或改用 HTTPS。|当前生效模型'
+    '界面缩放|界面字号|由 Prism 配色主导；切回「原版色板」可用软件自带 19 套主题|打开 Antigravity 原版外观 ↗|原版色板、对比度与对话步骤|省电模式暂停，切回平衡生效|省电模式已限帧|动效关闭时暂停|仅工作室首页生效|壁纸开启时由壁纸主导|复制路径|已安装（未启用）|切换到 3D|强制卸载|覆盖修复 / 更新|交互与阅读|需先开启上方开关|已迁至原版外观的对话步骤设置|前往原版外观调整对话步骤 ↗|配置网络代理 →|仅支持简体中文与土耳其语|将安全归档历史对话并短暂重启 Antigravity。|确认归档并重启|正在归档并重启…|已导入，跳过 {count} 项不支持字段|加载失败|允许明文 HTTP（风险：API Key 将明文传输）|非本地 HTTP 存在密钥泄露风险，请勾选确认或改用 HTTPS。|当前生效模型',
+    '界面字体|自定义界面字体|终端字体|自定义终端字体|Nerd Font 等宽|自定义样式表 (custom.css)|加载本地 custom.css（拦截外部 @import）|打开文件|生成模板|重新加载|已打开 custom.css|已创建 custom.css 模板|已重新加载 custom.css',
+    '独立速率小窗|悬浮显示速率、首字延迟与缓存命中率|底栏显示指标|勾选底栏与悬浮卡片指标（至少 1 项）|至少保留 1 项显示指标|智能额度|5h 额度|每周额度|生成速率|首字延迟|缓存命中|Token 用量|上下文占比|自动压缩守护|上下文临界自动压缩|触发压缩阈值|有未发送草稿或待审批操作时会自动暂缓|右侧竖向标签页|右侧辅助面板改用可折叠竖向标签轨道',
+    'AI 提示词增强|羁绊与互动图鉴|互动提升羁绊并点亮全部 18 项图鉴|打开图鉴|最高羁绊 Lv.{lv} · 已点亮 {done}/{total} 项|请先启用桌宠以加载互动图鉴|自动归档提醒|历史对话较高时提醒；关闭后彻底安静'
   ].join('|').split('|'),
   'zh-TW':[
     '火蟹+貓|雙寵+迷你|四寵|全員+迷你|隱藏留欄|預設或酒館|火蟹|暗影貓|星塵龍|深海鯨|迷你蟹 ×3|點角色切燈|出戰|休息|2D 舞台|隨時可停|拖曳調寬|未儲存|未儲存變更|離開將捨草稿。|繼續|捨棄|復原|清快取…',
@@ -33,7 +39,10 @@ var R={
     '驗證並儲存|驗證中…|驗證並儲存並離開|取得模型清單|取得中…|已取得 {count} 個模型|未回傳模型，請手動輸入|篩選已取得模型…|顯示金鑰|隱藏金鑰|複製金鑰|已複製|停用|啟用|已停用|已刪除「{name}」，已自動切換至「{next}」|已停用「{name}」，已自動切換至「{next}」|已刪除「{name}」，相關 AI 功能已自動暫停或改用機翻|已停用「{name}」，相關 AI 功能已自動暫停或改用機翻|已刪除「{name}」|已還原 AI 帳號|復原已過期|已平滑退回免費機翻|已暫停（需選擇帳號）|去選帳號',
     '請先安裝「3D 鍵盤擴充包」|清空全部 API Key|徹底清空全部儲存的 API Key|僅清空已儲存的 API 金鑰並暫停相關 AI 功能，不會停用或隱藏 AI 面板。|清空 {count} 個帳號的 API Key|已清空全部 API Key|清理{name}快取|僅可複製新輸入的金鑰|3D 擴充包已損壞，請卸載後重裝|3D 擴充包檔案已損壞，請先卸載並重新安裝|已損壞 · 需修復',
     '使用者氣泡材質|經典保留輕盈底紋，可選稜鏡玻璃與柔霧光暈|柔霧|彩色權限圖示|為 4 檔權限按鈕啟用雙色漸層圖示樣式|雙色|已切換淺色模式，桌布已暫停|切回桌布模式|模型思考深度滑桿|側欄專案三層分組',
-    '介面縮放|介面字號|由 Prism 配色主導；切回「原版色板」可用內建 19 套主題|開啟 Antigravity 原版外觀 ↗|原版色板、對比度與對話步驟|省電模式暫停，切回平衡生效|省電模式已限幀|動效關閉時暫停|僅工作室首頁生效|桌布開啟時由桌布主導|複製路徑|已安裝（未啟用）|切換到 3D|強制卸載|覆蓋修復 / 更新|互動與閱讀|需先開啟上方開關|已移至原版外觀的對話步驟設定|前往原版外觀調整對話步驟 ↗|設定網路代理 →|僅支援簡體中文與土耳其語|將安全封存歷史對話並短暫重啟 Antigravity。|確認封存並重啟|正在封存並重啟…|已匯入，略過 {count} 項不支援欄位|載入失敗|允許明文 HTTP（風險：API Key 將明文傳輸）|非本機 HTTP 存在金鑰外洩風險，請勾選確認或改用 HTTPS。|目前生效模型'
+    '介面縮放|介面字號|由 Prism 配色主導；切回「原版色板」可用內建 19 套主題|開啟 Antigravity 原版外觀 ↗|原版色板、對比度與對話步驟|省電模式暫停，切回平衡生效|省電模式已限幀|動效關閉時暫停|僅工作室首頁生效|桌布開啟時由桌布主導|複製路徑|已安裝（未啟用）|切換到 3D|強制卸載|覆蓋修復 / 更新|互動與閱讀|需先開啟上方開關|已移至原版外觀的對話步驟設定|前往原版外觀調整對話步驟 ↗|設定網路代理 →|僅支援簡體中文與土耳其語|將安全封存歷史對話並短暫重啟 Antigravity。|確認封存並重啟|正在封存並重啟…|已匯入，略過 {count} 項不支援欄位|載入失敗|允許明文 HTTP（風險：API Key 將明文傳輸）|非本機 HTTP 存在金鑰外洩風險，請勾選確認或改用 HTTPS。|目前生效模型',
+    '介面字型|自訂介面字型|終端機字型|自訂終端機字型|Nerd Font 等寬|自訂樣式表 (custom.css)|載入本機 custom.css（攔截外部 @import）|開啟檔案|建立範本|重新載入|已開啟 custom.css|已建立 custom.css 範本|已重新載入 custom.css',
+    '獨立速率小窗|懸浮顯示速率、首字延遲與快取命中率|底欄顯示指標|勾選底欄與懸浮卡片指標（至少 1 項）|至少保留 1 項顯示指標|智慧額度|5h 額度|每週額度|生成速率|首字延遲|快取命中|Token 用量|上下文佔比|自動壓縮守護|上下文臨界自動壓縮|觸發壓縮閾值|有未發送草稿或待審批操作時會自動暫緩|右側縱向分頁列|右側輔助面板改用可摺疊縱向分頁軌道',
+    'AI 提示詞增強|羈絆與互動圖鑑|互動提升羈絆並點亮全部 18 項圖鑑|開啟圖鑑|最高羈絆 Lv.{lv} · 已點亮 {done}/{total} 項|請先啟用桌寵以載入互動圖鑑|自動封存提醒|歷史對話較高時提醒；關閉後徹底安靜'
   ].join('|').split('|'),
   ja:[
     '炎ガニ+猫|定番+ミニ|全員|全員+ミニ|非表示|プリセット|炎ガニ|シャドウ猫|星屑ドラゴン|深海クジラ|ミニ蟹 ×3|クリック切替|出演|休み|2D 舞台|随時無効可|幅調整|未保存|未保存変更|下書きが消えます。|続ける|破棄|戻す|キャッシュ削除…',
@@ -44,7 +53,10 @@ var R={
     '検証して保存|検証中…|検証して保存し離れる|モデル一覧を取得|取得中…|{count} 件のモデルを取得|モデルなし。手入力してください|モデルを絞り込み…|キーを表示|キーを隠す|キーをコピー|コピー済み|無効化|有効化|無効|「{name}」を削除し「{next}」へ切替|「{name}」を無効化し「{next}」へ切替|「{name}」を削除し関連 AI 機能を一時停止しました|「{name}」を無効化し関連 AI 機能を一時停止しました|「{name}」を削除しました|AI アカウントを復元しました|元に戻す期限切れ|無料のローカル翻訳へフォールバック済み|一時停止中（アカウントを選択）|アカウント選択',
     '先に「3D キーボード拡張パック」を導入してください|全 API キーを削除|保存済み API キーをすべて削除|保存済みの API キーのみ削除し関連 AI 機能を一時停止します。AI タブは無効化・非表示になりません。|{count} 件のキーを削除|全 API キーを削除しました|{name}のキャッシュを削除|新しく入力したキーのみコピーできます|3D 拡張が破損しています。削除後に再導入してください|3D 拡張ファイルが破損しています。先に削除して再導入してください|破損 · 要修復',
     'ユーザー気泡の質感|定番の軽快な質感を維持、プリズムとオーラも選択可|オーラ|カラー権限アイコン|4 段階の権限ボタンに 2 色グラデーションアイコンを適用|二色|ライトモードに切替、壁紙を一時停止しました|壁紙モードへ戻す|推論深度スライダー|サイドバー項目グループ',
-    '表示倍率|UI 文字サイズ|Prism 配色優先中。「標準パレット」で内蔵 19 テーマ使用可|標準外観を開く ↗|標準テーマ・コントラスト・会話ステップ|省電力で一時停止|省電力で FPS 制限|動作オフで停止|Studio ホームのみ有効|壁紙が背景を管理|パスコピー|導入済（未有効）|3D に切替|強制削除|修復 / 更新|操作と閲覧|上のスイッチをオンにしてください|標準外観の会話ステップ設定へ移動しました|標準外観で調整 ↗|代理設定へ →|簡体字中国語とトルコ語のみ|履歴を安全に保存し Antigravity を再起動します。|保存して再起動|保存・再起動中…|導入完了（{count} 件スキップ）|読込失敗|平文 HTTP を許可（API キーが平文送信されます）|外部 HTTP はキー漏洩の恐れがあります。確認にチェックするか HTTPS を使用してください。|有効なモデル'
+    '表示倍率|UI 文字サイズ|Prism 配色優先中。「標準パレット」で内蔵 19 テーマ使用可|標準外観を開く ↗|標準テーマ・コントラスト・会話ステップ|省電力で一時停止|省電力で FPS 制限|動作オフで停止|Studio ホームのみ有効|壁紙が背景を管理|パスコピー|導入済（未有効）|3D に切替|強制削除|修復 / 更新|操作と閲覧|上のスイッチをオンにしてください|標準外観の会話ステップ設定へ移動しました|標準外観で調整 ↗|代理設定へ →|簡体字中国語とトルコ語のみ|履歴を安全に保存し Antigravity を再起動します。|保存して再起動|保存・再起動中…|導入完了（{count} 件スキップ）|読込失敗|平文 HTTP を許可（API キーが平文送信されます）|外部 HTTP はキー漏洩の恐れがあります。確認にチェックするか HTTPS を使用してください。|有効なモデル',
+    'UI フォント|カスタム UI フォント|ターミナルフォント|カスタム端末フォント|Nerd Font 等幅|カスタム CSS (custom.css)|ローカルの custom.css を自動反映（外部 @import 遮断）|ファイルを開く|テンプレート作成|再読み込み|custom.css を開きました|custom.css テンプレートを作成しました|custom.css を再読み込みしました',
+    '独立速度カード|生成速度・初回応答・キャッシュ率カードを表示|下部バー表示指標|下部バーとカードの指標を選択（最低 1 項目）|最低 1 つの指標を残してください|自動枠|5h 枠|週間枠|生成速度|初回応答|キャッシュ|トークン|コンテキスト|自動圧縮ガード|上限付近で自動圧縮|圧縮開始しきい値|未送信の下書きや承認待ちがある場合は自動で一時停止します|右パネル縦タブ|右パネルを折りたたみ可能な縦タブレールに切替',
+    'AI プロンプト強化|絆とインタラクション図鑑|絆を深めて全 18 種の図鑑を解放しよう|図鑑を開く|最高絆 Lv.{lv} · 解放済み {done}/{total}|図鑑を開くには先にマスコットを有効にしてください|自動アーカイブ通知|履歴容量が大きい時に通知（オフで完全停止）'
   ].join('|').split('|'),
   ko:[
     '크랩+캣|듀얼+미니|전원|전원+미니|숨김|프리셋|화염 크랩|그림자 캣|별빛 드래곤|심해 고래|미니 크랩 ×3|클릭 전환|출전|휴식|2D 무대|언제든 끄기|너비 조절|미저장|미저장 변경|초안이 사라집니다.|계속|취소|되돌리기|캐시 정리…',
@@ -55,7 +67,10 @@ var R={
     '검증 후 저장|검증 중…|저장 후 나가기|모델 목록 가져오기|가져오는 중…|{count}개 모델 로드됨|반환된 모델 없음. 직접 입력하세요|모델 필터…|키 표시|키 숨기기|키 복사|복사됨|비활성화|활성화|비활성|"{name}" 삭제됨, "{next}"(으)로 전환됨|"{name}" 비활성화, "{next}"(으)로 전환됨|"{name}" 삭제됨, 관련 AI 기능이 일시 중지되었습니다|"{name}" 비활성화, 관련 AI 기능이 일시 중지되었습니다|"{name}" 삭제됨|AI 계정이 복원되었습니다|되돌리기 만료됨|무료 로컬 번역으로 안전 전환됨|일시중지됨 (계정 선택 필요)|계정 선택',
     '먼저 "3D 키보드 확장팩"을 설치하세요|모든 API 키 삭제|저장된 모든 API 키 삭제|저장된 API 키만 삭제하고 관련 AI 기능을 일시 중지합니다. AI 탭은 비활성화되거나 숨겨지지 않습니다.|{count}개 계정 키 삭제|모든 API 키 삭제됨|{name} 캐시 정리|새로 입력한 키만 복사할 수 있습니다|3D 확장이 손상되었습니다. 제거 후 다시 설치하세요|3D 확장 파일이 손상되었습니다. 먼저 제거 후 다시 설치하세요|손상됨 · 복구 필요',
     '사용자 말풍선 질감|클래식은 가벼운 기본 질감, 프리즘·오라 질감 선택 가능|오라|컬러 권한 아이콘|4단계 권한 버튼에 투톤 그라데이션 아이콘 적용|듀오톤|라이트 모드로 전환됨, 배경 일시 중지|배경 모드로 복귀|추론 강도 슬라이더|프로젝트 섹션 그룹',
-    '화면 배율|UI 글꼴 크기|Prism 색상 우선; 기본 팔레트에서 내장 19개 테마 사용|기본 외관 열기 ↗|내장 테마·대비·대화 단계|절전 모드에서 중지|절전 모드 FPS 제한|모션 꺼짐 시 중지|스튜디오 홈 전용|배경화면이 주도|경로 복사|설치됨 (미사용)|3D로 전환|강제 제거|복구 / 업데이트|상호작용 및 읽기|위 스위치를 먼저 켜세요|기본 외관의 대화 단계로 이동됨|기본 외관 열기 ↗|프록시 설정 →|중국어 간체·튀르키예어만 지원|대화 기록을 안전 보관 후 Antigravity를 재시작합니다.|보관 후 재시작|보관 및 재시작 중…|가져옴 ({count}건 제외)|불러오기 실패|평문 HTTP 허용 (위험: API 키가 평문 전송됨)|외부 HTTP는 키 유출 위험이 있습니다. 확인을 체크하거나 HTTPS를 사용하세요.|적용 중인 모델'
+    '화면 배율|UI 글꼴 크기|Prism 색상 우선; 기본 팔레트에서 내장 19개 테마 사용|기본 외관 열기 ↗|내장 테마·대비·대화 단계|절전 모드에서 중지|절전 모드 FPS 제한|모션 꺼짐 시 중지|스튜디오 홈 전용|배경화면이 주도|경로 복사|설치됨 (미사용)|3D로 전환|강제 제거|복구 / 업데이트|상호작용 및 읽기|위 스위치를 먼저 켜세요|기본 외관의 대화 단계로 이동됨|기본 외관 열기 ↗|프록시 설정 →|중국어 간체·튀르키예어만 지원|대화 기록을 안전 보관 후 Antigravity를 재시작합니다.|보관 후 재시작|보관 및 재시작 중…|가져옴 ({count}건 제외)|불러오기 실패|평문 HTTP 허용 (위험: API 키가 평문 전송됨)|외부 HTTP는 키 유출 위험이 있습니다. 확인을 체크하거나 HTTPS를 사용하세요.|적용 중인 모델',
+    'UI 글꼴|맞춤 UI 글꼴|터미널 글꼴|맞춤 터미널 글꼴|Nerd Font 고정폭|사용자 지정 CSS (custom.css)|로컬 custom.css 자동 반영(외부 @import 차단)|파일 열기|템플릿 생성|다시 불러오기|custom.css를 열었습니다|custom.css 템플릿을 생성했습니다|custom.css를 다시 불러왔습니다',
+    '독립 속도 카드|생성 속도·첫 토큰·캐시 적중률을 독립 카드로 표시|하단 바 표시 지표|하단 바와 카드 지표 선택(최소 1개 유지)|최소 1개의 지표는 유지해야 합니다|자동 할당량|5시간 할당량|주간 할당량|생성 속도|첫 토큰 지연|캐시 적중|토큰|컨텍스트|자동 압축 가드|임계치 도달 시 자동 압축|압축 실행 임계치|보내지 않은 초안이나 승인 대기 작업이 있으면 자동으로 일시 중지됩니다|오른쪽 세로 탭|오른쪽 보조 패널에 접이식 세로 탭 사용',
+    'AI 프롬프트 강화|유대 및 상호작용 도감|유대 레벨을 올리고 18종 도감을 모두 해금하세요|도감 열기|최고 유대 Lv.{lv} · 해금 {done}/{total}|도감을 열려면 먼저 마스코트를 켜세요|자동 보관 알림|대화 기록이 커지면 알림(끄면 완전 무음)'
   ].join('|').split('|'),
 };
 var reg=G?(G.__agPrismDockI18n=G.__agPrismDockI18n||{packs:{}}):{packs:{}};

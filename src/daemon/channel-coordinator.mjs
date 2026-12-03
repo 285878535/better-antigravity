@@ -173,6 +173,9 @@ export function computeSpecCfgSig(spec, cfg, exprHash = '') {
     if (spec.id === 'hostI18n') {
       return typeof spec.cfgSig === 'function' ? spec.cfgSig(cfg) : `${cfg?.hostLocalization || 'auto'}:${cfg?.language || cfg?.lang || 'auto'}`;
     }
+    if (spec.id === 'contextGuard') {
+      return `${exprHash}:${cfg?.compactThreshold || '80'}`;
+    }
     if (spec.tracksSkippedNonHost) {
       return exprHash;
     }

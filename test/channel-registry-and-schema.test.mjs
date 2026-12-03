@@ -203,6 +203,7 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
     'periodicPicker',
     'settings',
     'mascot',
+    'mascotBond',
     'suggester',
     'homeStudio',
     'telemetry',
@@ -210,8 +211,12 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
     'workbenchEnhancer',
     'contextMenu',
     'projectPartitions',
+    'sidePanelVtabs',
+    'customAssets',
     'prismDock',
     'visualAccents',
+    'promptEnhancer',
+    'contextGuard',
   ];
 
   const descriptors = cdp.getChannelDescriptors();
@@ -283,6 +288,10 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
     sidebarRestyle: false,
     motionLevel: 'off',
     contextMenu: false,
+    sidePanelVerticalTabs: 'off',
+    customCss: 'off',
+    promptEnhancer: 'off',
+    contextGuard: 'off',
   };
   assert.equal(cdp.findChannel('omni').shouldEnable(gatedOffCfg), false);
   assert.equal(cdp.findChannel('sidebar').shouldEnable(gatedOffCfg), false);
@@ -298,6 +307,8 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
   assert.equal(cdp.findChannel('periodicPicker').build(gatedOffCfg), '');
   assert.equal(cdp.findChannel('mascot').shouldEnable(gatedOffCfg), false);
   assert.equal(cdp.findChannel('mascot').build(gatedOffCfg), '');
+  assert.equal(cdp.findChannel('mascotBond').shouldEnable(gatedOffCfg), false);
+  assert.equal(cdp.findChannel('mascotBond').build(gatedOffCfg), '');
   assert.equal(cdp.findChannel('homeStudio').shouldEnable(gatedOffCfg), false);
   assert.equal(cdp.findChannel('homeStudio').build(gatedOffCfg), '');
   assert.equal(cdp.findChannel('telemetry').shouldEnable(gatedOffCfg), false);
@@ -308,13 +319,36 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
   assert.equal(cdp.findChannel('workbenchEnhancer').build(gatedOffCfg), '');
   assert.equal(cdp.findChannel('contextMenu').shouldEnable(gatedOffCfg), false);
   assert.equal(cdp.findChannel('contextMenu').build(gatedOffCfg), '');
+  assert.equal(cdp.findChannel('sidePanelVtabs').shouldEnable(gatedOffCfg), false);
+  assert.equal(cdp.findChannel('sidePanelVtabs').build(gatedOffCfg), '');
+  assert.equal(cdp.findChannel('customAssets').shouldEnable(gatedOffCfg), false);
+  assert.equal(cdp.findChannel('customAssets').build(gatedOffCfg), '');
+  assert.equal(cdp.findChannel('promptEnhancer').shouldEnable(gatedOffCfg), false);
+  assert.equal(cdp.findChannel('promptEnhancer').build(gatedOffCfg), '');
+  assert.equal(cdp.findChannel('contextGuard').shouldEnable(gatedOffCfg), false);
+  assert.equal(cdp.findChannel('contextGuard').build(gatedOffCfg), '');
 
   const offReport = cdp.getChannelBudgetReport(gatedOffCfg, { noDiskCache: true });
   assert.equal(offReport.ok, true);
-  for (const id of ['omni', 'sidebar', 'swarmI18n', 'thought', 'periodicPicker', 'mascot', 'homeStudio', 'telemetry', 'effortSlider', 'workbenchEnhancer', 'contextMenu', 'projectPartitions', 'visualAccents']) {
+  for (const id of ['omni', 'sidebar', 'swarmI18n', 'thought', 'periodicPicker', 'mascot', 'mascotBond', 'homeStudio', 'telemetry', 'effortSlider', 'workbenchEnhancer', 'contextMenu', 'projectPartitions', 'sidePanelVtabs', 'customAssets', 'visualAccents', 'promptEnhancer', 'contextGuard']) {
     const row = offReport.channels.find((c) => c.id === id);
     assert.equal(row.enabled, false);
     assert.equal(row.bytes, 0);
+  }
+
+  const newOnCfg = {
+    ...cdp.DEFAULT_CONFIG,
+    mascot: 'crab',
+    sidePanelVerticalTabs: 'on',
+    customCss: 'on',
+    promptEnhancer: 'on',
+    contextGuard: 'on',
+  };
+  const newOnReport = cdp.getChannelBudgetReport(newOnCfg, { noDiskCache: true });
+  for (const id of ['mascotBond', 'sidePanelVtabs', 'customAssets', 'promptEnhancer', 'contextGuard']) {
+    const row = newOnReport.channels.find((c) => c.id === id);
+    assert.equal(row.enabled, true, `${id} should be enabled`);
+    assert.ok(row.bytes > 0 && row.bytes <= row.budgetBytes, `${id} bytes ${row.bytes} must fit budget ${row.budgetBytes}`);
   }
 });
 
@@ -537,10 +571,10 @@ test('Phase 4D: settings-panel schema aligns with schema.cjs, cdp.js prunes 8 zo
   assert.equal(rootAttrs.get('data-theme'), 'dark', 'REMOVE_EXPRESSION must NEVER delete host documentElement[data-theme]');
 });
 
-test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 65 keys in src/config/schema.cjs', () => {
+test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 78 keys in src/config/schema.cjs', () => {
   const schema = cdp.CONFIG_SCHEMA;
   const allSchemaKeys = Object.keys(schema).sort();
-  assert.equal(allSchemaKeys.length, 65, 'CONFIG_SCHEMA expected 65 keys');
+  assert.equal(allSchemaKeys.length, 78, 'CONFIG_SCHEMA expected 78 keys');
 
   const canonicalLangs = [...schema.language.values];
   const autoOnOff = ['auto', 'on', 'off'];
@@ -710,7 +744,12 @@ test('settings-panel PRISM_SETTINGS_SCHEMA stays 100% in sync with all non-dockO
   const INTERNAL_ALIASES = new Set(['lang', 'homeMode', 'ripple', 'composer', 'promptStyle', 'sidebar']);
   const DAEMON_ONLY_KEYS = new Set(['pollIntervalMs', 'configVersion', 'autoPromptCdpRelaunch', 'autoRelaunchOnBareLaunch']);
   const RUNTIME_TOGGLE_KEYS = new Set(['themeOverride', 'themeId', 'showDownloadableContent', 'hiddenDockTabs', 'prismDockPinned']);
-  const DOCK_ONLY_KEYS = new Set(['userBubbleStyle', 'permissionIconTone', 'uiFontSize']);
+  const DOCK_ONLY_KEYS = new Set([
+    'userBubbleStyle', 'permissionIconTone', 'uiFontSize',
+    'sidePanelVerticalTabs', 'customCss', 'uiFont', 'uiFontCustom',
+    'terminalFont', 'terminalFontCustom', 'promptEnhancer', 'contextGuard',
+    'compactThreshold', 'telemetryMetrics', 'telemetrySpeedCard', 'telemetryCardOrder', 'storageGuard',
+  ]);
 
   // Verify visualAccents channel tracks themeOverride for hot theme switching
   const vaSpec = cdp.findChannel('visualAccents');

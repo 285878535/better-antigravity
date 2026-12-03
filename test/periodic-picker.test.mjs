@@ -8717,3 +8717,109 @@ test('Wave F: 2D periodic-2d-style & 3D bento-ui wallpaper adaptive prism CSS (0
   );
   assert.equal(bentoSrc.includes(':has('), false, 'bento-ui.js must contain 0 :has(');
 });
+
+test('Issue #245 regression: lazy stub mini-keycap CSS aligns with full Ch8 layout, covers light/dark host themes without polluting inline-var badges', () => {
+  // 1) Stub CSS string embedded in buildPeriodicPickerStubExpression must exist and stay pure-ASCII
+  const stubExpr = cdp.buildPeriodicPickerStubExpression(cdp.DEFAULT_CONFIG, { noDiskCache: true });
+  assert.ok(stubExpr.includes('ag-prism-periodic-stub-css'), 'Stub expr must inject #ag-prism-periodic-stub-css');
+  const cssExtract = /textContent='((?:[^'\\]|\\.)*)'/.exec(stubExpr);
+  assert.ok(cssExtract, 'Stub expr must embed stub CSS via style.textContent');
+  const stubCss = cssExtract[1];
+  assert.equal(/[^\x00-\x7f]/.test(stubCss), false, 'Stub CSS must stay 100% ASCII');
+
+  // 2) Layout/typography must match full Ch8 vendor/periodic-picker/periodic-2d-style.js so cold-start -> hydration is visually seamless
+  const style2dSrc = fs.readFileSync(path.join(PERIODIC_PICKER_DIR, 'periodic-2d-style.js'), 'utf8');
+  const fullKeycapBody = /\.ag-pp-mini-keycap\{([^}]*)\}/.exec(style2dSrc)[1];
+  const stubKeycapBody = /\.ag-pp-mini-keycap\{([^}]*)\}/.exec(stubCss)[1];
+  const fullMargin = /margin:([^;]+)/.exec(fullKeycapBody)[1];
+  const stubMargin = /margin:([^;]+)/.exec(stubKeycapBody)[1];
+  assert.equal(stubMargin.replace(/\s+/g, ' '), fullMargin.replace(/\s+/g, ' '), 'Stub keycap margin must match full Ch8 margin (0 3px 0 0)');
+  const fullZ = /\.ag-pp-mk-z\{([^}]*)\}/.exec(style2dSrc)[1];
+  const stubZ = /\.ag-pp-mk-z\{([^}]*)\}/.exec(stubCss)[1];
+  assert.equal(
+    /font-size:([^;]+)/.exec(stubZ)[1].replace(/\s+/g, ''),
+    /font-size:([^;]+)/.exec(fullZ)[1].replace(/\s+/g, ''),
+    'Stub .ag-pp-mk-z font-size must match full Ch8 (no visual jump on upgrade)'
+  );
+  const fullZOpacity = /opacity:([^;]+)/.exec(fullZ);
+  const stubZOpacity = /opacity:([^;]+)/.exec(stubZ);
+  assert.equal(
+    stubZOpacity ? Number(stubZOpacity[1]) : 1,
+    fullZOpacity ? Number(fullZOpacity[1]) : 1,
+    'Stub .ag-pp-mk-z opacity must match full Ch8 (no visual jump on upgrade)'
+  );
+
+  // 3) Dark fallback remains default; light override exists for every light-theme signal chain (prism attr, host data-theme, html/body class flip on theme switch)
+  assert.ok(stubCss.includes('background:var(--mk-bg,rgba(255,255,255,.045))'), 'Base dark-surface fallback must remain the default');
+  assert.ok(stubCss.includes('border:1px solid var(--mk-border,rgba(218,228,255,.19))'), 'Base dark-surface border fallback must remain');
+  for (const lightSel of [
+    'html[data-ag-cs-theme="light"] .ag-pp-mini-keycap',
+    'html[data-theme="light"] .ag-pp-mini-keycap',
+    'html.light .ag-pp-mini-keycap',
+    'body.theme-light .ag-pp-mini-keycap',
+    'body.light-theme .ag-pp-mini-keycap',
+    'body.light .ag-pp-mini-keycap',
+  ]) {
+    assert.ok(stubCss.includes(lightSel), `Stub CSS must cover light-theme signal: ${lightSel}`);
+  }
+
+  // 4) Light override must be pure var()-fallback based (non-polluting): dark-tinted surface/border/ink visible on white surfaces,
+  //    but never overriding inline --mk-bg/--mk-fg/--mk-border stamped by resolveThemeNativeMiniBadgeColors in full Ch8
+  const lightBlocks = [
+    ...(stubCss.match(/html\[data-ag-cs-theme="light"\] \.ag-pp-mini-keycap[^{]*\{[^}]*\}/g) || []),
+    ...(stubCss.match(/body\.theme-light \.ag-pp-mini-keycap[^{]*\{[^}]*\}/g) || []),
+  ];
+  assert.equal(lightBlocks.length, 2, 'Both html and body light-theme keycap override blocks must exist');
+  for (const lightBlock of lightBlocks) {
+    assert.ok(lightBlock.includes('background:var(--mk-bg,rgba(15,23,42,.07))'), 'Light bg fallback must use dark-tinted translucent fill');
+    assert.ok(lightBlock.includes('border-color:var(--mk-border,rgba(15,23,42,.2))'), 'Light border fallback must use dark-tinted visible hairline');
+    assert.ok(lightBlock.includes('color:var(--mk-fg,'), 'Light fg fallback must resolve dark ink');
+    const lightDecls = /\{([^}]*)\}/.exec(lightBlock)[1];
+    // Strip balanced var(--mk-*,...) fallback expressions; anything colored left outside them would pollute inline-var badges
+    let bareColors = '';
+    for (let i = 0; i < lightDecls.length; i += 1) {
+      if (lightDecls.startsWith('var(--mk-', i)) {
+        let depth = 0;
+        while (i < lightDecls.length) {
+          if (lightDecls[i] === '(') depth += 1;
+          else if (lightDecls[i] === ')') { depth -= 1; if (depth === 0) break; }
+          i += 1;
+        }
+        continue;
+      }
+      bareColors += lightDecls[i];
+    }
+    assert.equal(/rgba\(|#[0-9A-Fa-f]{3,8}\b/.test(bareColors), false, 'Every light color must live strictly inside var() fallback position so inline --mk-* vars always win (no pollution of full Ch8 badges)');
+    assert.equal(lightBlock.includes('!important'), false, 'Light override must not use !important');
+  }
+  assert.equal(stubCss.includes(':has('), false, 'Stub CSS must contain 0 :has()');
+
+  // 5) Runtime: stub mount injects singleton #ag-prism-periodic-stub-css; upgrading to full Ch8 removes it (0 style pollution after hydration)
+  const env = createPeriodicSandbox({ mock2d: true, theme: 'light' });
+  const triggerBtn = env.makeElement('button', {
+    attrs: { 'data-testid': 'model-selector-trigger' },
+    text: 'Gemini 4 Carbon (High)',
+  });
+  env.body.appendChild(triggerBtn);
+  env.window.__agPeriodicMockHost = {
+    modelOptions: [{ label: 'Gemini 4 Carbon (High)', modelId: 'gemini-4-c-high' }],
+    selectedModel: { label: 'Gemini 4 Carbon (High)', modelId: 'gemini-4-c-high' },
+    setModelConfigByLabelForConversation: () => {},
+  };
+  const stubRes = vm.runInContext(stubExpr, env.sandbox);
+  assert.equal(stubRes.ok, true, 'Stub expr must mount in light-theme host sandbox');
+  assert.equal(stubRes.status, 'stub');
+  const stubStyleEl = env.document.getElementById('ag-prism-periodic-stub-css');
+  assert.ok(stubStyleEl, 'Stub mount must inject #ag-prism-periodic-stub-css even before first click');
+  assert.ok(stubStyleEl.textContent.includes('html[data-ag-cs-theme="light"]'), 'Injected stub CSS must carry light-theme override rules');
+  assert.equal(env.document.getElementById('ag-prism-periodic-picker-css'), null, 'Full picker CSS must NOT exist during stub phase');
+
+  const fullExpr = cdp.buildPeriodicPickerExpression(cdp.DEFAULT_CONFIG, { noDiskCache: true });
+  const fullRes = vm.runInContext(fullExpr, env.sandbox);
+  assert.equal(fullRes.ok, true, 'Full Ch8 must upgrade cleanly over stub');
+  assert.equal(env.document.getElementById('ag-prism-periodic-stub-css'), null, 'Full Ch8 upgrade must remove stub CSS (no leftover light/dark fallback rules)');
+  assert.ok(env.document.getElementById('ag-prism-periodic-picker-css'), 'Full Ch8 picker CSS must be mounted after upgrade');
+
+  vm.runInContext(cdp.PERIODIC_PICKER_REMOVE_EXPRESSION, env.sandbox);
+  assert.deepEqual(env.getCounts(), { docListeners: 0, winListeners: 0, activeTimers: 0, activeRafs: 0, activeObservers: 0 }, 'Symmetric teardown must leave 0 listeners/timers/rafs/observers');
+});

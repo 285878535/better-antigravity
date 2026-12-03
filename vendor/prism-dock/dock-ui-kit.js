@@ -134,5 +134,8 @@ function loadErrCard(x,err,onRty,tid,rTid){
   if(b&&rTid)b.setAttribute?.('data-testid',rTid);
   return c;
 }
-return Object.freeze({section,toggleRow,segmentRow,sliderRow,selectRow,actionRow,resetButton,shouldStackSegment,createSubTabs,createHumanErrorCard,loadErrCard,mk,clr});
+const el=(d)=>(tg,cl,s,at,ks)=>{const aS=Array.isArray(s),aA=Array.isArray(at);return mk(d,tg,{...(cl?{class:cl}:0),...(!aS&&s!=null&&s!==''?{text:s}:0),...(aS||aA?0:at)},aS?s:(aA?at:ks));};
+const seg=(ux,t,k,tk,lc,os,v,fn)=>segmentRow(ux,{key:k,reset:false,title:t(tk),value:v,options:os.split(' ').map((p)=>{const[a,b]=p.split(':');return[a,t(b)];}),rowClass:'dock-row',labelWrapClass:'dock-row-info',labelClass:lc,segClass:'dock-segment',btnClass:'dock-seg-btn',role:'radiogroup',itemRole:'radio',settingAttr:k,skipSame:1,onChange:fn});
+const sw=(ux,t,rc,tk,ck,act,fn)=>{const r=toggleRow(ux,{reset:false,title:t(tk),checked:ck,rowClass:rc,labelWrapClass:'dock-row-info',labelClass:'dock-row-title',switchClass:'dock-switch',onChange:fn});r.querySelector?.('[role="switch"]')?.setAttribute?.('data-dock-action',act);return r;};
+return Object.freeze({section,toggleRow,segmentRow,sliderRow,selectRow,actionRow,resetButton,shouldStackSegment,createSubTabs,createHumanErrorCard,loadErrCard,mk,clr,el,seg,sw});
 });

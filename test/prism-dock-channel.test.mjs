@@ -377,12 +377,27 @@ test('3. 9-locale parity, 0 Hanzi in dock-i18n-latin.js, and 0 banned game terms
   const enKeys = Object.keys(packs.en || {}).sort();
   assert.ok(enKeys.length > 0, 'en pack must be non-empty');
 
+  const TRACK_B_KEYS = [
+    'appUiFont', 'appUiFontCustom', 'appTerminalFont', 'appTerminalFontCustom', 'ao.nerdMono',
+    'appCustomCss', 'appCustomCssDesc', 'appCustomCssOpen', 'appCustomCssTemplate', 'appCustomCssReload',
+    'wsTelSpeedCard', 'wsTelMetrics', 'wsTelMetricsMinOne', 'wsMetAuto', 'wsMetFive', 'wsMetWeek',
+    'wsMetSpeed', 'wsMetTtft', 'wsMetCache', 'wsMetTokens', 'wsMetContext', 'wsGrpContextGuard',
+    'wsContextGuard', 'wsCompactThreshold', 'wsContextGuardSafeHint', 'wsSidePanelVtabs',
+    'dock.ai.promptEnhancer', 'masCodexTitle', 'masCodexDesc', 'masCodexBtn', 'masCodexSummary',
+    'dock.sys.storageGuard', 'dock.sys.storageGuardDesc',
+  ];
+  for (const k of TRACK_B_KEYS) assert.ok(enKeys.includes(k), `missing Track B i18n key in en: ${k}`);
+
   for (const loc of CANONICAL_9_LOCALES) {
     assert.ok(packs[loc] && typeof packs[loc] === 'object', `missing locale pack: ${loc}`);
     assert.deepEqual(Object.keys(packs[loc]).sort(), enKeys, `locale ${loc} key parity mismatch vs en`);
     for (const k of enKeys) {
       assert.equal(typeof packs[loc][k], 'string', `${loc}.${k} must be a string`);
       assert.ok(packs[loc][k].trim().length > 0, `${loc}.${k} must be non-empty`);
+      assert.equal(/[|\n]/.test(packs[loc][k]), false, `${loc}.${k} must not contain | or newline`);
+      if (loc === 'ko' || loc === 'en' || loc === 'es' || loc === 'fr' || loc === 'de' || loc === 'tr') {
+        assert.equal(CJK_RE.test(packs[loc][k]), false, `non-CJK/ko locale ${loc}.${k} must have 0 Hanzi`);
+      }
     }
   }
 
@@ -874,4 +889,36 @@ test('6. P0-B regressions: browser WebContentsView dual-track yield, PR#104 scop
   const decSrc = b91Match[0].slice(0, -1);
   assert.throws(() => vm.runInNewContext(`${decSrc}("A",10)`, {}), /b91/, 'Truncated/empty stored block must throw cleanly');
   assert.throws(() => vm.runInNewContext(`${decSrc}("bad\\"",10)`, {}), /b91/, 'Invalid BasE91 character must throw cleanly');
+});
+
+test('7. Track B runtime alignment: store/schema 13-key parity and positional open("workspace", "telemetry") navigation', async () => {
+  const schema = require(path.join(ROOT, 'src', 'config', 'schema.cjs'));
+  const { sandbox } = createDockTestEnv();
+  const dock = sandbox.__agPrismDock;
+  const storeDef = sandbox.__agPrismDockStore.DEFAULT_CONFIG;
+  for (const k of [
+    'sidePanelVerticalTabs', 'customCss', 'uiFont', 'uiFontCustom', 'terminalFont', 'terminalFontCustom',
+    'promptEnhancer', 'contextGuard', 'compactThreshold', 'telemetryMetrics', 'telemetrySpeedCard',
+    'telemetryCardOrder', 'storageGuard',
+  ]) {
+    assert.equal(storeDef[k], schema.DEFAULT_CONFIG[k], `store.DEFAULT_CONFIG.${k} must match schema.cjs`);
+  }
+
+  dock.open('workspace', 'telemetry');
+  await new Promise((r) => setImmediate(r));
+  let st = dock.getState();
+  assert.equal(st.open, true);
+  assert.equal(st.activeTab, 'workspace');
+  assert.equal(st.activeSubtab, 'telemetry');
+
+  dock.open('workspace', 'sidebar');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(dock.getState().activeSubtab, 'sidebar');
+
+  dock.open({ tab: 'workspace', subtab: 'telemetry' });
+  await new Promise((r) => setImmediate(r));
+  st = dock.getState();
+  assert.equal(st.activeTab, 'workspace');
+  assert.equal(st.activeSubtab, 'telemetry');
+  dock.destroy();
 });

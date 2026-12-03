@@ -80,6 +80,7 @@ export class ChannelOrchestrator {
       thoughtService: deps.thoughtService || null,
       wallpaperService: deps.wallpaperService || null,
       suggesterService: deps.suggesterService || null,
+      promptEnhancerService: deps.promptEnhancerService || null,
       onOmniServerStarted: (srv) => {
         const cdp = this.getCdp();
         if (typeof cdp?.buildOmniClientExpression === 'function') {
@@ -729,4 +730,21 @@ export class ChannelOrchestrator {
   ensureThoughtService() { return this.services.ensureThoughtService(); }
   ensureWallpaperService() { return this.services.ensureWallpaperService(); }
   ensureSuggesterService() { return this.services.ensureSuggesterService(); }
+  ensurePromptEnhancerService() { return this.services.ensurePromptEnhancerService(); }
+
+  async refreshCustomAssetsChannel(opts = {}) {
+    const cdp = this.getCdp();
+    const cfg = typeof cdp?.readConfig === 'function' ? cdp.readConfig() : null;
+    this.buildChannelExpr('customAssets', cfg, opts?.forceEval ? { noCache: true } : this.getChannelCacheOpts(true));
+    let updated = 0;
+    const sessions = this.sessionRegistry?.sessions?.values?.();
+    if (sessions) {
+      for (const entry of sessions) {
+        if (!entry || entry.session?.closed || !entry.sidebarHostVerified) continue;
+        await this.syncChannelOnEntry('customAssets', entry, cfg, { runCleanup: true });
+        updated += 1;
+      }
+    }
+    return { ok: true, refreshed: true, updated };
+  }
 }

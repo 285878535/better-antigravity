@@ -312,6 +312,13 @@
 .prism-roster-badge{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:10px;background:var(--recessed)}
 .prism-roster-chips{display:flex;flex-wrap:wrap;gap:5px}
 .prism-roster-chip{font-size:10.5px;padding:2px 7px;border-radius:var(--radius-pill);border:1px solid var(--hairline-strong);background:var(--group-bg);color:var(--ink-primary)}
+.prism-metric-pills{display:flex;flex-wrap:wrap;gap:6px}
+.prism-metric-pill{padding:4px 9px;border-radius:var(--radius-pill);border:1px solid var(--hairline-strong);background:var(--recessed);color:var(--ink-secondary);font-size:11.5px;font-weight:500;cursor:pointer;transition:background 130ms ease,border-color 130ms ease,color 130ms ease}
+.prism-metric-pill:hover{background:var(--group-hover);color:var(--ink-primary)}
+.prism-metric-pill.is-active,.prism-metric-pill[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--ink-primary);font-weight:600}
+.prism-codex-card{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:var(--recessed)}
+.prism-codex-meta{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1 1 auto}
+.prism-codex-summary{font-size:11.5px;font-weight:600;color:var(--ink-primary);font-variant-numeric:tabular-nums}
 .prism-picker-block{display:flex;flex-direction:column;gap:6px}
 .prism-dlc-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:7px 10px;border-radius:9px;background:var(--recessed)}
 .prism-dlc-status{font-size:11.5px;color:var(--ink-secondary)}
@@ -437,7 +444,7 @@
 /* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
   .prism-dock, .rail-btn, .rail-tooltip, .prism-switch, .prism-switch::after, .dock-switch, .dock-switch::after,
-  .wp-card, .dock-group, .prism-group, .dock-card, .prism-card, .ctrl-row, .prism-row, .dock-row, .ws-subparams, .is-highlighted {
+  .wp-card, .dock-group, .prism-group, .dock-card, .prism-card, .ctrl-row, .prism-row, .dock-row, .ws-subparams, .is-highlighted, .prism-metric-pill {
     transition: none !important; animation: none !important;
   }
 }

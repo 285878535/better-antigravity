@@ -8,7 +8,6 @@
   const FRAME_TYPE_VIDEO = 0x01;
   const BACKOFF_MS = [300, 600, 1200, 2400, 5000];
   const MOUSE_THROTTLE_MS = 8;
-  const GEOM_CACHE_TTL_MS = 100;
   const COVER_FADE_MS = 260;
   const HOT_SWITCH_GUARD_MS = 2500;
   const INTERACTION_HOLD_MS = 200;
@@ -155,19 +154,13 @@
     const stageEl = opts.stageEl || null;
     const liveScene = opts.liveScene && typeof opts.liveScene === 'object' ? opts.liveScene : null;
     const previewUrl = typeof opts.previewUrl === 'string' ? opts.previewUrl.trim() : '';
-    const onFirstFrame = isFn(opts.onFirstFrame) ? opts.onFirstFrame : null;
-    const onFrameDrawn = isFn(opts.onFrameDrawn) ? opts.onFrameDrawn : null;
-    const onMicaPixels = isFn(opts.onMicaPixels) ? opts.onMicaPixels : null;
-    const onCanvasSwap = isFn(opts.onCanvasSwap) ? opts.onCanvasSwap : null;
-    const onSceneState = isFn(opts.onSceneState) ? opts.onSceneState : null;
-    const onError = isFn(opts.onError) ? opts.onError : null;
-    const WebSocketCtor = opts.WebSocketImpl || win?.WebSocket || G.WebSocket || null;
-    const VideoDecoderCtor = opts.VideoDecoderImpl || win?.VideoDecoder || G.VideoDecoder || null;
-    const EncodedChunkCtor = opts.EncodedVideoChunkImpl || win?.EncodedVideoChunk || G.EncodedVideoChunk || null;
-    const WorkerCtor = opts.WorkerImpl || win?.Worker || G.Worker || null;
-    const BlobCtor = opts.BlobImpl || win?.Blob || G.Blob || null;
-    const UrlApi = opts.UrlApi || win?.URL || G.URL || null;
-    const OffscreenCtor = opts.OffscreenCanvasImpl || win?.OffscreenCanvas || G.OffscreenCanvas || null;
+    const fnOpt = (k) => (isFn(opts[k]) ? opts[k] : null);
+    const ctorOpt = (ok, k) => opts[ok] || win?.[k] || G[k] || null;
+    const onFirstFrame = fnOpt('onFirstFrame'), onFrameDrawn = fnOpt('onFrameDrawn'), onMicaPixels = fnOpt('onMicaPixels');
+    const onCanvasSwap = fnOpt('onCanvasSwap'), onSceneState = fnOpt('onSceneState'), onError = fnOpt('onError');
+    const WebSocketCtor = ctorOpt('WebSocketImpl', 'WebSocket'), VideoDecoderCtor = ctorOpt('VideoDecoderImpl', 'VideoDecoder');
+    const EncodedChunkCtor = ctorOpt('EncodedVideoChunkImpl', 'EncodedVideoChunk'), WorkerCtor = ctorOpt('WorkerImpl', 'Worker');
+    const BlobCtor = ctorOpt('BlobImpl', 'Blob'), UrlApi = ctorOpt('UrlApi', 'URL'), OffscreenCtor = ctorOpt('OffscreenCanvasImpl', 'OffscreenCanvas');
     const hasMainMocks = Boolean(opts.WebSocketImpl || opts.VideoDecoderImpl || opts.EncodedVideoChunkImpl);
 
     if (!doc || !stageEl || !liveScene) return null;
@@ -178,55 +171,31 @@
     const throttleFps = Math.min(30, baseFps);
 
     const setT = (fn, ms) => (isFn(win?.setTimeout) ? win.setTimeout(fn, ms) : setTimeout(fn, ms));
-    const clrT = (id) => {
-      if (id === null || id === undefined) return;
-      try { (isFn(win?.clearTimeout) ? win.clearTimeout : clearTimeout)(id); } catch {}
-    };
+    const clrT = (id) => { if (id != null) try { (isFn(win?.clearTimeout) ? win.clearTimeout : clearTimeout)(id); } catch {} };
     const nowMs = () => (win?.Date && isFn(win.Date.now) ? win.Date.now() : Date.now());
-    const emitError = (code, err) => {
-      if (destroyed || !onError) return;
-      try { onError({ code, error: String(err?.message || err || code) }); } catch {}
-    };
+    const emitError = (code, err) => { if (!destroyed && onError) try { onError({ code, error: String(err?.message || err || code) }); } catch {} };
     const isDomStreaming = () => {
       const bus = win?.__agDomBus || win?.__agPrismDomBus || G.__agDomBus || G.__agPrismDomBus || null;
-      if (isFn(bus?.isStreaming)) {
-        try { if (bus.isStreaming()) return true; } catch {}
-      }
+      if (isFn(bus?.isStreaming)) try { if (bus.isStreaming()) return true; } catch {}
       return doc.documentElement?.getAttribute?.('data-ag-cs-stream-active') === '1';
     };
 
-    let destroyed = false;
-    let paused = false;
-    let throttled = false;
-    let interactionActive = false;
-    let interactionTimer = null;
-    let waitingForKey = true;
-    let firstFrameShown = false;
-    let hotSwitchPending = false;
-    let switchingGuard = false;
-    let hotSwitchGuardTimer = null;
-    let activeSwitchSeq = Number(liveScene.switchSeq) || 0;
-    let lastStreamingSeq = 0;
-    let workshopId = String(liveScene.workshopId || '');
-    let sceneStatus = 'streaming';
-    let reconnectAttempt = 0;
-    let reconnectTimer = null;
-    let coverRemoveTimer = null;
+    const ResizeObsCtor = win?.ResizeObserver || G?.ResizeObserver || null;
+    let destroyed = false, paused = false, throttled = false, interactionActive = false, interactionTimer = null;
+    let waitingForKey = true, firstFrameShown = false, hotSwitchPending = false, switchingGuard = false, hotSwitchGuardTimer = null;
+    let activeSwitchSeq = Number(liveScene.switchSeq) || 0, lastStreamingSeq = 0, workshopId = String(liveScene.workshopId || ''), sceneStatus = 'streaming';
+    let reconnectAttempt = 0, reconnectTimer = null, coverRemoveTimer = null;
     let lastMouseSentAt = 0, pendingMouse = null, mouseTrailingTimer = null;
-    let lastFrameW = Number(liveScene.width) > 0 ? Number(liveScene.width) : 0;
-    let lastFrameH = Number(liveScene.height) > 0 ? Number(liveScene.height) : 0;
-    let ws = null;
-    let decoder = null;
+    let lastFrameW = Number(liveScene.width) > 0 ? Number(liveScene.width) : 0, lastFrameH = Number(liveScene.height) > 0 ? Number(liveScene.height) : 0;
+    let ws = null, decoder = null, activeCodec = CODEC_PRIMARY, decodedCount = 0;
     const chunkSeqQueue = [];
-    let activeCodec = CODEC_PRIMARY;
-    let decodedCount = 0;
-    let worker = null;
-    let workerUrl = '';
-    let workerMode = false;
-    let interactBound = false;
-    let geomCache = null;
-    let geomDirty = true;
+    let worker = null, workerUrl = '', workerMode = false, interactBound = false, geomCache = null, geomDirty = true, geomRo = null;
     const invalidateGeometry = () => { geomDirty = true; };
+    const syncGeomRo = (on) => {
+      if (geomRo) { try { geomRo.disconnect?.(); } catch {} geomRo = null; }
+      if (!on || destroyed || !isFn(ResizeObsCtor)) return;
+      try { geomRo = new ResizeObsCtor(invalidateGeometry); geomRo.observe?.(stageEl); if (canvas) geomRo.observe?.(canvas); } catch { geomRo = null; }
+    };
 
     const setCv = (cv, o) => { if (cv.style) { cv.style.opacity = o ? '1' : '0'; cv.style.transition = `opacity ${COVER_FADE_MS}ms ease`; } return cv; };
     const createCoverEl = (url, above) => {
@@ -267,9 +236,10 @@
     }
 
     function completeFrameReveal(fw, fh, fSeq, dnaMeta) {
+      const prevW = lastFrameW, prevH = lastFrameH;
       if (fw > 0) lastFrameW = fw;
       if (fh > 0) lastFrameH = fh;
-      invalidateGeometry();
+      if (!firstFrameShown || (fw > 0 && fw !== prevW) || (fh > 0 && fh !== prevH)) invalidateGeometry();
       const needReveal = !firstFrameShown || (hotSwitchPending && !switchingGuard);
       if (!needReveal) return;
       firstFrameShown = true;
@@ -362,6 +332,7 @@
       if (destroyed) return;
       const hdr = parseLiveSceneFrameHeader(rawBuf);
       if (!hdr || !hdr.payload || hdr.payload.byteLength === 0) return;
+      if ((hdr.width > 0 && hdr.width !== lastFrameW) || (hdr.height > 0 && hdr.height !== lastFrameH)) invalidateGeometry();
       if (hdr.width > 0) lastFrameW = hdr.width;
       if (hdr.height > 0) lastFrameH = hdr.height;
       if (waitingForKey) { if (!hdr.isKey) return; waitingForKey = false; }
@@ -432,10 +403,9 @@
       if (destroyed) return;
       terminateWorker();
       const oldC = canvas, fresh = createSceneCanvas(firstFrameShown);
-      if (oldC?.replaceWith) { try { oldC.replaceWith(fresh); } catch { try { oldC.remove?.(); } catch {} stageEl.appendChild(fresh); } }
-      else if (oldC?.parentNode?.replaceChild) { try { oldC.parentNode.replaceChild(fresh, oldC); } catch { try { oldC.remove?.(); } catch {} stageEl.appendChild(fresh); } }
-      else { try { oldC?.remove?.(); } catch {} stageEl.appendChild(fresh); }
-      canvas = fresh; invalidateGeometry();
+      try { if (oldC?.replaceWith) oldC.replaceWith(fresh); else if (oldC?.parentNode?.replaceChild) oldC.parentNode.replaceChild(fresh, oldC); else { oldC?.remove?.(); stageEl.appendChild(fresh); } }
+      catch { try { oldC?.remove?.(); } catch {} stageEl.appendChild(fresh); }
+      canvas = fresh; invalidateGeometry(); if (interactBound) syncGeomRo(true);
       if (onCanvasSwap) { try { onCanvasSwap(fresh, oldC); } catch {} }
       startMainThreadMode();
     }
@@ -511,11 +481,10 @@
     }
 
     function readGeomCached() {
-      const now = nowMs();
-      if (!geomDirty && geomCache && (now - geomCache.at) < GEOM_CACHE_TTL_MS) return geomCache;
+      if (!geomDirty && geomCache) return geomCache;
       const rect = resolveCanvasRect(isFn(canvas?.getBoundingClientRect) ? canvas.getBoundingClientRect() : null, canvas, win);
       const cs = (isFn(win?.getComputedStyle) ? win.getComputedStyle(canvas) : null) || canvas?.ownerDocument?.defaultView?.getComputedStyle?.(canvas) || canvas?.style || {};
-      geomCache = { rect, objectFit: readStyleProp(cs, 'objectFit', 'object-fit') || 'cover', pos: parseObjectPosition(readStyleProp(cs, 'objectPosition', 'object-position') || '50% 50%'), at: now };
+      geomCache = { rect, style: cs, objectFit: readStyleProp(cs, 'objectFit', 'object-fit') || 'cover', pos: parseObjectPosition(readStyleProp(cs, 'objectPosition', 'object-position') || '50% 50%') };
       geomDirty = false;
       return geomCache;
     }
@@ -599,10 +568,11 @@
     const toggleInteract = (on) => {
       if (interactBound === on) return;
       interactBound = on;
-      const m = on ? 'addEventListener' : 'removeEventListener', o = on ? { capture: true, passive: true } : true;
+      const m = on ? 'addEventListener' : 'removeEventListener', o = on ? { capture: true, passive: true } : true, p = on ? { passive: true } : undefined;
       for (const ev of ['scroll', 'wheel', 'keydown']) try { doc?.[m]?.(ev, onInteract, o); } catch {}
-      try { win?.[m]?.('resize', invalidateGeometry, on ? { passive: true } : undefined); } catch {}
-      try { stageEl?.[m]?.('transitionend', invalidateGeometry, on ? { passive: true } : undefined); } catch {}
+      try { win?.[m]?.('resize', invalidateGeometry, p); } catch {}
+      for (const ev of ['transitionend', 'transitioncancel']) try { stageEl?.[m]?.(ev, invalidateGeometry, p); } catch {}
+      syncGeomRo(on);
     };
     function destroy() {
       if (destroyed) return;

@@ -35,9 +35,12 @@ const LOAD_3D = [
   'periodic-picker.js',
 ];
 
-function createInteractionSandbox({ borderRadius = '9999px', rect = { left: 100, top: 680, width: 206, height: 28 } } = {}) {
+function createInteractionSandbox({ borderRadius = '9999px', rect = { left: 100, top: 680, width: 206, height: 28 }, enableWaapi = false } = {}) {
   let now = 5000;
   let seq = 1;
+  let waapiEnabled = Boolean(enableWaapi);
+  let getTotalLengthCalls = 0;
+  const waapiCalls = [];
   const timers = new Map();
   const intervals = new Map();
   const rafs = new Map();
@@ -244,10 +247,27 @@ function createInteractionSandbox({ borderRadius = '9999px', rect = { left: 100,
           right: rect.left + rect.width, bottom: rect.top + rect.height,
         };
       },
+      getTotalLength() {
+        getTotalLengthCalls += 1;
+        return 420;
+      },
       blur() {},
       focus() { docRef.activeElement = el; },
       _bus: bus,
     };
+    if (waapiEnabled) {
+      el.animate = (keyframes, options) => {
+        const rec = {
+          el,
+          keyframes,
+          options,
+          canceled: false,
+          cancel() { this.canceled = true; },
+        };
+        waapiCalls.push(rec);
+        return rec;
+      };
+    }
     return el;
   };
 
@@ -361,10 +381,12 @@ function createInteractionSandbox({ borderRadius = '9999px', rect = { left: 100,
   };
 
   return {
-    win, doc, triggerBtn, rafs, timers,
+    win, doc, triggerBtn, rafs, timers, waapiCalls,
+    get getTotalLengthCalls() { return getTotalLengthCalls; },
     PointerEvent: MockPointerEvent,
     MouseEvent: MockMouseEvent,
     setBorderRadius(val) { curBorderRadius = val; },
+    setWaapi(val) { waapiEnabled = Boolean(val); },
     setNow(v) { now = v; },
     getNow: () => now,
     advance(ms) {
@@ -491,59 +513,102 @@ test('Unified 2D / 3D / Stub long-press contract: .ag-pp-mini-keycap is strictly
   stub.destroy();
 });
 
-test('Full-pill optical hold ring (2D & 3D): exact capsule radius/perimeter, 0.9/1.4px strokes, performance.now() rAF progression & prefers-reduced-motion static fallback', () => {
+test('Full-pill optical hold ring (2D & 3D): pathLength=1 zero-reflow (0 getTotalLength), WAAPI primary (0 rAF) + normalized rAF fallback & reduced-motion static fallback', () => {
   const verifyRing = (label, spawnFn, sb) => {
-    // A) True capsule pill (206x28, border-radius: 9999px) -> pad=2 => 210x32, inner 208x30, r=15
+    // A) WAAPI path: True capsule pill (206x28, border-radius: 9999px) -> pad=2 => 210x32, inner 208x30, r=15
+    sb.setWaapi(true);
+    sb.setBorderRadius('9999px');
+    const waapiStart = sb.waapiCalls.length;
+    const hdlWaapi = spawnFn();
+    assert.ok(hdlWaapi && hdlWaapi.el, `${label} [WAAPI]: must return ring handle with DOM element`);
+    assert.equal(hdlWaapi.el.style.width, '210px', `${label}: pad=2 must produce width=210px`);
+    assert.equal(hdlWaapi.el.style.height, '32px', `${label}: pad=2 must produce height=32px`);
+    assert.equal(hdlWaapi.el.style.left, '98px', `${label}: left must offset by -pad`);
+    assert.equal(hdlWaapi.el.style.top, '678px', `${label}: top must offset by -pad`);
+
+    const svgW = hdlWaapi.el.querySelector('svg');
+    assert.equal(svgW.getAttribute('viewBox'), '0 0 210 32');
+    const rectsW = svgW.querySelectorAll('rect');
+    assert.equal(rectsW.length, 2, `${label}: must render hairline track + optical arc rect`);
+    const [trackW, progW] = rectsW;
+    assert.equal(trackW.getAttribute('stroke-width'), '0.9', `${label}: track stroke-width must be 0.9`);
+    assert.equal(progW.getAttribute('stroke-width'), '1.4', `${label}: optical arc stroke-width must be 1.4`);
+    assert.equal(progW.getAttribute('stroke-linecap'), 'round');
+    assert.equal(trackW.getAttribute('rx'), '15.00', `${label}: pill endcap rx must equal 15.00`);
+    assert.equal(progW.getAttribute('rx'), '15.00');
+    assert.equal(progW.getAttribute('pathLength'), '1', `${label}: must normalize stroke via pathLength="1"`);
+    assert.equal(progW.getAttribute('stroke-dasharray'), '1', `${label}: must set stroke-dasharray="1"`);
+    assert.equal(progW.getAttribute('stroke-dashoffset'), '1', `${label}: starts at normalized 1 (0% charged)`);
+    assert.equal(sb.getTotalLengthCalls, 0, `${label}: must perform 0 synchronous getTotalLength() reflows`);
+    assert.equal(sb.rafs.size, 0, `${label} [WAAPI]: must schedule 0 rAF loops when prog.animate is available`);
+    assert.equal(sb.waapiCalls.length, waapiStart + 1, `${label} [WAAPI]: must invoke prog.animate once`);
+    const animRec = sb.waapiCalls[waapiStart];
+    assert.equal(hdlWaapi.anim, animRec, `${label} [WAAPI]: must expose WAAPI anim instance on handle`);
+    assert.deepEqual(JSON.parse(JSON.stringify(animRec.keyframes)), [{ strokeDashoffset: '1' }, { strokeDashoffset: '0' }], `${label} [WAAPI]: keyframes must animate 1 -> 0`);
+    assert.deepEqual(JSON.parse(JSON.stringify(animRec.options)), { duration: 310, easing: 'linear', fill: 'forwards' }, `${label} [WAAPI]: duration must be 420 - 110 = 310ms`);
+    assert.equal(animRec.canceled, false);
+    hdlWaapi.remove();
+    assert.equal(animRec.canceled, true, `${label} [WAAPI]: handle.remove() must cancel WAAPI animation`);
+    assert.equal(hdlWaapi.anim, null, `${label} [WAAPI]: handle.anim must be cleared after stop/remove`);
+    assert.equal(sb.doc.querySelector('.ag-pp-hold-ring'), null);
+
+    // WAAPI + reduced motion / motion="off" -> 0 WAAPI calls, 0 rAFs, static '0'
+    sb.win._reducedMotion = true;
+    const hdlWaapiRm = spawnFn();
+    const progWaapiRm = hdlWaapiRm.el.querySelectorAll('rect')[1];
+    assert.equal(sb.waapiCalls.length, waapiStart + 1, `${label} [WAAPI]: prefers-reduced-motion must trigger 0 animations`);
+    assert.equal(sb.rafs.size, 0, `${label} [WAAPI]: prefers-reduced-motion must schedule 0 rAFs`);
+    assert.equal(progWaapiRm.getAttribute('stroke-dashoffset'), '0');
+    assert.equal(progWaapiRm.getAttribute('opacity'), '0.78');
+    hdlWaapiRm.remove();
+    sb.win._reducedMotion = false;
+
+    sb.doc.documentElement.setAttribute('data-ag-cs-motion', 'off');
+    const hdlWaapiOff = spawnFn();
+    const progWaapiOff = hdlWaapiOff.el.querySelectorAll('rect')[1];
+    assert.equal(sb.waapiCalls.length, waapiStart + 1, `${label} [WAAPI]: motion="off" must trigger 0 animations`);
+    assert.equal(sb.rafs.size, 0, `${label} [WAAPI]: motion="off" must schedule 0 rAFs`);
+    assert.equal(progWaapiOff.getAttribute('stroke-dashoffset'), '0');
+    assert.equal(progWaapiOff.getAttribute('opacity'), '0.78');
+    hdlWaapiOff.remove();
+    sb.doc.documentElement.removeAttribute('data-ag-cs-motion');
+
+    // B) Non-WAAPI fallback path: normalized 1 -> 0 rAF progression
+    sb.setWaapi(false);
     sb.setBorderRadius('9999px');
     const hdl = spawnFn();
-    assert.ok(hdl && hdl.el, `${label}: must return ring handle with DOM element`);
-    assert.equal(hdl.el.style.width, '210px', `${label}: pad=2 must produce width=210px`);
-    assert.equal(hdl.el.style.height, '32px', `${label}: pad=2 must produce height=32px`);
-    assert.equal(hdl.el.style.left, '98px', `${label}: left must offset by -pad`);
-    assert.equal(hdl.el.style.top, '678px', `${label}: top must offset by -pad`);
+    assert.ok(hdl && hdl.el, `${label} [rAF]: must return ring handle with DOM element`);
+    const prog = hdl.el.querySelectorAll('rect')[1];
+    assert.equal(prog.getAttribute('pathLength'), '1');
+    assert.equal(prog.getAttribute('stroke-dasharray'), '1');
+    assert.equal(prog.getAttribute('stroke-dashoffset'), '1', `${label} [rAF]: starts at normalized 1 (0% charged)`);
+    assert.equal(sb.getTotalLengthCalls, 0, `${label} [rAF]: 0 getTotalLength() calls`);
 
-    const svg = hdl.el.querySelector('svg');
-    assert.equal(svg.getAttribute('viewBox'), '0 0 210 32');
-    const rects = svg.querySelectorAll('rect');
-    assert.equal(rects.length, 2, `${label}: must render hairline track + optical arc rect`);
-    const [track, prog] = rects;
-    assert.equal(track.getAttribute('stroke-width'), '0.9', `${label}: track stroke-width must be 0.9`);
-    assert.equal(prog.getAttribute('stroke-width'), '1.4', `${label}: optical arc stroke-width must be 1.4`);
-    assert.equal(prog.getAttribute('stroke-linecap'), 'round');
-    assert.equal(track.getAttribute('rx'), '15.00', `${label}: pill endcap rx must equal 15.00`);
-    assert.equal(prog.getAttribute('rx'), '15.00');
-
-    const expectedCapsulePerim = 2 * (208 - 30) + Math.PI * 30;
-    const dashArray = parseFloat(prog.getAttribute('stroke-dasharray'));
-    assert.ok(Math.abs(dashArray - expectedCapsulePerim) < 0.05, `${label}: exact capsule perimeter expected ~${expectedCapsulePerim.toFixed(2)}, got ${dashArray}`);
-    assert.ok(Math.abs(parseFloat(prog.getAttribute('stroke-dashoffset')) - dashArray) < 0.05, `${label}: starts at 0% charged`);
-
-    // performance.now() driven rAF progression: 50% at +155ms, 100% at +310ms -> auto-stops rAF
-    assert.equal(sb.rafs.size, 1, `${label}: must schedule single rAF`);
+    // performance.now() driven normalized rAF progression: 50% at +155ms, 100% at +310ms -> auto-stops rAF
+    assert.equal(sb.rafs.size, 1, `${label} [rAF]: must schedule single rAF when WAAPI unavailable`);
     sb.flushRaf(155);
     const midOffset = parseFloat(prog.getAttribute('stroke-dashoffset'));
-    assert.ok(Math.abs(midOffset - dashArray * 0.5) < 1.0, `${label}: 50% elapsed must advance dashoffset to ~50% (got ${midOffset})`);
-    assert.equal(sb.rafs.size, 1, `${label}: continues rAF while < 100%`);
+    assert.ok(Math.abs(midOffset - 0.5) < 0.02, `${label} [rAF]: 50% elapsed must advance normalized dashoffset to ~0.5 (got ${midOffset})`);
+    assert.equal(sb.rafs.size, 1, `${label} [rAF]: continues rAF while < 100%`);
     sb.flushRaf(155);
-    assert.equal(parseFloat(prog.getAttribute('stroke-dashoffset')), 0, `${label}: 100% elapsed must reach dashoffset 0`);
-    assert.equal(sb.rafs.size, 0, `${label}: must stop rAF loop cleanly upon completion`);
+    assert.equal(prog.getAttribute('stroke-dashoffset'), '0', `${label} [rAF]: 100% elapsed must reach dashoffset '0'`);
+    assert.equal(sb.rafs.size, 0, `${label} [rAF]: must stop rAF loop cleanly upon completion`);
     hdl.remove();
     assert.equal(sb.doc.querySelector('.ag-pp-hold-ring'), null);
 
-    // B) Rounded-rect trigger (border-radius: 8px) -> concentric r = 8 + (2 - 1) = 9.00
+    // C) Rounded-rect trigger (border-radius: 8px) -> concentric r = 8 + (2 - 1) = 9.00 & mid-charge remove()
     sb.setBorderRadius('8px');
     const hdlRect = spawnFn();
     const progRect = hdlRect.el.querySelectorAll('rect')[1];
     assert.equal(progRect.getAttribute('rx'), '9.00', `${label}: concentric rounded-rect rx must be parsedR + 1 = 9.00`);
-    const expectedRrPerim = 2 * (208 + 30) - (8 - 2 * Math.PI) * 9;
-    assert.ok(Math.abs(parseFloat(progRect.getAttribute('stroke-dasharray')) - expectedRrPerim) < 0.05, `${label}: rounded-rect perimeter mismatch`);
-    // Mid-charge remove() cancels active rAF immediately with 0 leaks
+    assert.equal(progRect.getAttribute('pathLength'), '1');
+    assert.equal(progRect.getAttribute('stroke-dasharray'), '1');
     assert.equal(sb.rafs.size, 1);
     hdlRect.remove();
     assert.equal(sb.rafs.size, 0, `${label}: handle.remove() must cancel active rAF immediately`);
     assert.equal(sb.doc.querySelector('.ag-pp-hold-ring'), null);
 
-    // C) prefers-reduced-motion: reduce -> 0 rAF loop, immediate static armed ring; ignore-rm restores live rAF
+    // D) prefers-reduced-motion: reduce -> 0 rAF loop, immediate static armed ring; ignore-rm restores live rAF
     sb.win._reducedMotion = true;
     const hdlRm = spawnFn();
     const progRm = hdlRm.el.querySelectorAll('rect')[1];
@@ -562,12 +627,17 @@ test('Full-pill optical hold ring (2D & 3D): exact capsule radius/perimeter, 0.9
     sb.doc.documentElement.removeAttribute('data-ag-cs-ignore-rm');
     sb.win._reducedMotion = false;
 
-    // D) data-ag-cs-motion="off" also suppresses rAF loop
+    // E) data-ag-cs-motion="off" also suppresses rAF loop
     sb.doc.documentElement.setAttribute('data-ag-cs-motion', 'off');
     const hdlOff = spawnFn();
+    const progOff = hdlOff.el.querySelectorAll('rect')[1];
     assert.equal(sb.rafs.size, 0, `${label}: data-ag-cs-motion="off" must schedule 0 rAFs`);
+    assert.equal(progOff.getAttribute('stroke-dashoffset'), '0');
+    assert.equal(progOff.getAttribute('opacity'), '0.78');
     hdlOff.remove();
     sb.doc.documentElement.removeAttribute('data-ag-cs-motion');
+
+    assert.equal(sb.getTotalLengthCalls, 0, `${label}: total getTotalLength() calls across all paths must remain 0`);
   };
 
   // Run against 2D periodic-2d-sync.js

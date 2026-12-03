@@ -1843,14 +1843,15 @@ test('21. F2 Item 6: AI isolated draft + sanitizer + fetch-models race + key mas
   await new Promise((r) => setTimeout(r, 15));
   assert.ok(host.querySelector('[data-testid="prism-ai-thought-fallback"]'), 'Thought must display free local fallback badge');
   assert.ok(host.querySelector('[data-paused-feature="suggester"]')?.querySelector('[data-dock-action="choose-profile-cta"]'), 'Suggester must render paused Choose Account CTA');
-  assert.equal(host.querySelector('[data-dock-feature="promptEnhancer"]'), null, 'Unimplemented Prompt Enhancer placeholder must be hidden');
-  assert.equal(host.querySelector('[data-paused-feature="promptEnhancer"]'), null, 'Prompt Enhancer paused banner must not render');
+  assert.ok(host.querySelector('[data-dock-feature="promptEnhancer"]'), 'Unlocked Prompt Enhancer feature block must render');
+  assert.ok(host.querySelector('[data-paused-feature="promptEnhancer"]')?.querySelector('[data-dock-action="choose-profile-cta"]'), 'Prompt Enhancer must render paused Choose Account CTA when last profile deleted');
 
   const degToast = toasts.at(-1);
   await degToast.opts.actions[0].onClick();
   await new Promise((r) => setTimeout(r, 15));
   assert.ok(dockCalls.some((c) => c.action === 'llm-undo-delete' && c.payload.undoToken === 'undo-degrade-1'));
   assert.equal(host.querySelector('[data-paused-feature="suggester"]'), null, 'Undo must clear paused state');
+  assert.equal(host.querySelector('[data-paused-feature="promptEnhancer"]'), null, 'Undo must clear promptEnhancer paused state');
 });
 
 test('22. H2 Audit-Zero regressions: AI modal inline dirty confirm & copy guard, decouple redraw, WP card role/dedupe/slot isolation, Appearance dlcEpoch, WS 3D modal, System routing & real actions', async () => {
@@ -2176,9 +2177,10 @@ test('23. Wave U4 consumer polish: dismissible errors/toasts, 6-param wallpaper 
   await new Promise((r) => setTimeout(r, 15));
   assert.equal(aiHost.querySelector('[data-dock-setting="thoughtTranslate"]').querySelector('[data-value="off"]')?.getAttribute('aria-checked'), 'true', 'explicit cfg.thoughtTranslate="off" must stay off even when bindings.thought.mode==="llm"');
   assert.equal(aiHost.querySelector('[data-dock-setting="thoughtTranslate"]').querySelector('[data-value="ai"]')?.getAttribute('aria-checked'), 'false');
-  assert.equal(aiHost.querySelector('[data-dock-feature="promptEnhancer"]'), null);
-  assert.equal(aiHost.textContent.includes('提示词增强'), false, 'profile badges must not leak promptEnhancer');
-  assert.equal(aiMod.getSearchItems(makeCtx()).some((i) => i.id === 'ai-prompt-enhancer'), false);
+  assert.ok(aiHost.querySelector('[data-dock-feature="promptEnhancer"]'), 'Ch23 unlocked Prompt Enhancer section must render');
+  assert.equal(aiHost.querySelector('[data-dock-action="toggle-prompt-enhancer"]')?.getAttribute('aria-checked'), 'true', 'unset cfg.promptEnhancer falls back to active promptEnhancer binding');
+  assert.equal(aiHost.querySelector('[data-binding-feature="promptEnhancer"]')?.value, 'leg-1');
+  assert.equal(aiMod.getSearchItems(makeCtx()).some((i) => i.id === 'ai-prompt-enhancer'), true);
 
   const aiHostUnset = doc.createElement('div');
   aiMod.render(aiHostUnset, makeCtx({
@@ -3702,4 +3704,224 @@ test('29. P0-B frontend broken-link regressions: allowInsecureHttp & HTTP errors
     const applyBtn = aboutHost.querySelector('[data-dock-action="apply-update"]');
     assert.equal(applyBtn.disabled, false, 'About tab auto update-status with hasUpdate=true must unlock apply-update button');
   }
+});
+
+test('30. Wave A+B Track B wiring: 13 store defaults, Appearance fonts/customCss RPCs, Workspace telemetry/contextGuard/vtabs, AI promptEnhancer, Mascot codex, System storageGuard', async () => {
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+    'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js',
+    'dock-tab-appearance.js', 'dock-tab-workspace.js', 'dock-tab-ai-profiles.js', 'dock-tab-ai.js',
+    'dock-tab-mascot.js', 'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js',
+  ]);
+  const bridges = sandbox.__agPrismDockBridges;
+  const storeMod = sandbox.__agPrismDockStore;
+  const def = storeMod.DEFAULT_CONFIG;
+  assert.deepEqual(
+    {
+      sidePanelVerticalTabs: def.sidePanelVerticalTabs,
+      customCss: def.customCss,
+      uiFont: def.uiFont,
+      uiFontCustom: def.uiFontCustom,
+      terminalFont: def.terminalFont,
+      terminalFontCustom: def.terminalFontCustom,
+      promptEnhancer: def.promptEnhancer,
+      contextGuard: def.contextGuard,
+      compactThreshold: def.compactThreshold,
+      telemetryMetrics: def.telemetryMetrics,
+      telemetrySpeedCard: def.telemetrySpeedCard,
+      telemetryCardOrder: def.telemetryCardOrder,
+      storageGuard: def.storageGuard,
+    },
+    {
+      sidePanelVerticalTabs: 'off',
+      customCss: 'off',
+      uiFont: 'default',
+      uiFontCustom: '',
+      terminalFont: 'default',
+      terminalFontCustom: '',
+      promptEnhancer: 'off',
+      contextGuard: 'off',
+      compactThreshold: '80',
+      telemetryMetrics: '',
+      telemetrySpeedCard: false,
+      telemetryCardOrder: '',
+      storageGuard: 'on',
+    },
+    'store.DEFAULT_CONFIG must align with all 13 Track B config keys'
+  );
+  assert.equal(storeMod.normCfgVal('telemetryMetrics', ['five', 'cache']), 'five,cache');
+  assert.equal(storeMod.normCfgVal('telemetrySpeedCard', 'on'), true);
+  assert.equal(storeMod.normCfgVal('storageGuard', false), 'off');
+
+  const dockCalls = [];
+  const toasts = [];
+  const humanErrs = [];
+  const telSyncs = [];
+  const codexOpens = [];
+  const cleanups = [];
+  let failCustomCssReload = false;
+  const winBus = new Map();
+  sandbox.addEventListener = (t, fn) => { if (!winBus.has(t)) winBus.set(t, new Set()); winBus.get(t).add(fn); };
+  sandbox.removeEventListener = (t, fn) => winBus.get(t)?.delete(fn);
+  sandbox.dispatchEvent = (ev) => { for (const fn of [...(winBus.get(ev?.type) || [])]) fn(ev); };
+  sandbox.__agPrismTelemetry = { sync: (cfg) => telSyncs.push({ ...cfg }) };
+  sandbox.__agPrismMascotCodexUi = { openCodex: (o) => codexOpens.push(o) };
+  sandbox.localStorage = {
+    getItem: (k) => (k === 'ag-prism:mascot-bond-v1' ? JSON.stringify({ pets: { clawd: { xp: 95 } }, codex: { pet_head: { n: 1, p: ['clawd'] }, feed_fish: { n: 2, p: ['cat'] } } }) : null),
+  };
+
+  const state = { lang: 'zh-CN', activeSubtab: 'telemetry', config: { ...def, language: 'zh-CN' } };
+  const makeCtx = (extra = {}) => ({
+    doc, win: sandbox, lang: 'zh-CN',
+    store: storeMod, uiKit: sandbox.__agPrismDockUiKit, bridges,
+    el: bridges.createEl(doc), t: bridges.createTranslator(state, { doc, win: sandbox }),
+    state,
+    toast: (msg, tone) => toasts.push({ msg, tone }),
+    showHumanError: (e) => humanErrs.push(e),
+    onTabCleanup: (fn) => cleanups.push(fn),
+    patchConfig: (p) => { Object.assign(state.config, p); return Promise.resolve({ ok: true }); },
+    callDock: async (action, payload) => {
+      dockCalls.push({ action, payload });
+      if (action === 'custom-css-reload' && failCustomCssReload) return { ok: false, code: 'config_write_failed' };
+      if (action === 'host-bridge-probe') return { ok: true, probe: { entries: [{ id: 'showThinking', found: true, status: 'READY', checked: true }] } };
+      if (action === 'llm-state') {
+        return {
+          ok: true,
+          profiles: [{ id: 'p1', name: 'DeepSeek', protocol: 'openai-compat', baseUrl: 'https://api.deepseek.com/v1', hasApiKey: true, defaultModel: 'deepseek-chat', enabled: true }],
+          bindings: { thought: { mode: 'off', profileId: '', modelOverride: '' }, suggester: { enabled: false, profileId: '', modelOverride: '' }, promptEnhancer: { enabled: false, profileId: '', modelOverride: '' } },
+        };
+      }
+      if (action === 'llm-save-bindings') return { ok: true, state: { profiles: [{ id: 'p1', name: 'DeepSeek', protocol: 'openai-compat', baseUrl: 'https://api.deepseek.com/v1', hasApiKey: true, defaultModel: 'deepseek-chat', enabled: true }], bindings: { thought: { mode: 'off', profileId: '', modelOverride: '' }, suggester: { enabled: false, profileId: '', modelOverride: '' }, promptEnhancer: payload.bindings?.promptEnhancer || { enabled: false, profileId: '', modelOverride: '' } } } };
+      return { ok: true };
+    },
+    ...extra,
+  });
+
+  // 1) Appearance: uiFont + uiFontCustom, terminalFont + terminalFontCustom, customCss + 3 RPCs
+  const appMod = sandbox.__agPrismDockModules.appearance;
+  const appHost = doc.createElement('div');
+  appMod.render(appHost, makeCtx());
+  const uiSel = appHost.querySelector('[data-testid="prism-dock-uiFont-select"]');
+  const termSel = appHost.querySelector('[data-testid="prism-dock-terminalFont-select"]');
+  assert.ok(uiSel && termSel, 'uiFont and terminalFont selects must render');
+  assert.equal(appHost.querySelector('[data-testid="prism-dock-uiFontCustom-input"]'), null);
+  assert.equal(appHost.querySelector('[data-testid="prism-dock-terminalFontCustom-input"]'), null);
+  assert.equal(appMod.getSearchItems(makeCtx()).some((i) => i.key === 'uiFontCustom'), false);
+
+  uiSel.value = 'custom';
+  uiSel.dispatchEvent({ type: 'change' });
+  termSel.value = 'custom';
+  termSel.dispatchEvent({ type: 'change' });
+  appMod.render(appHost, makeCtx());
+  const uiInp = appHost.querySelector('[data-testid="prism-dock-uiFontCustom-input"]');
+  const termInp = appHost.querySelector('[data-testid="prism-dock-terminalFontCustom-input"]');
+  assert.ok(uiInp && termInp, 'uiFontCustom & terminalFontCustom inputs must render when preset is custom');
+  uiInp.value = ' "Inter", sans-serif ';
+  appHost.querySelector('[data-testid="prism-dock-uiFontCustom-apply"]').click();
+  assert.equal(state.config.uiFontCustom, '"Inter", sans-serif');
+  assert.equal(appMod.getSearchItems(makeCtx()).some((i) => i.key === 'terminalFontCustom'), true);
+
+  const cssRow = appHost.querySelector('[data-testid="prism-dock-ctrl-customCss"]');
+  const cssSw = cssRow.querySelector('[role="switch"]');
+  assert.equal(cssSw.getAttribute('aria-checked'), 'false');
+  cssSw.click();
+  assert.equal(state.config.customCss, 'on');
+  appHost.querySelector('[data-testid="prism-custom-css-open"]').click();
+  appHost.querySelector('[data-testid="prism-custom-css-template"]').click();
+  appHost.querySelector('[data-testid="prism-custom-css-reload"]').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(
+    dockCalls.filter((c) => c.action.startsWith('custom-css-')).map((c) => c.action),
+    ['custom-css-open', 'custom-css-create-template', 'custom-css-reload']
+  );
+  failCustomCssReload = true;
+  appHost.querySelector('[data-testid="prism-custom-css-reload"]').click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.ok(humanErrs.some((e) => e.code === 'config_write_failed'));
+
+  // 2) Workspace: telemetrySpeedCard, telemetryMetrics pills + min-1 + reset + sync, contextGuard + compactThreshold, sidePanelVerticalTabs
+  const wsMod = sandbox.__agPrismDockModules.workspace;
+  const wsHost = doc.createElement('div');
+  wsMod.render(wsHost, makeCtx());
+  const scSw = wsHost.querySelector('[data-prism-key="telemetrySpeedCard"]').querySelector('[role="switch"]');
+  assert.equal(scSw.getAttribute('aria-checked'), 'false');
+  scSw.click();
+  assert.equal(state.config.telemetrySpeedCard, true);
+  assert.ok(telSyncs.some((s) => s.telemetrySpeedCard === true), 'telemetrySpeedCard toggle must trigger telemetry.sync');
+
+  const pAuto = wsHost.querySelector('[data-testid="prism-dock-telemetryMetrics-auto"]');
+  const pFive = wsHost.querySelector('[data-testid="prism-dock-telemetryMetrics-five"]');
+  assert.equal(pAuto.getAttribute('aria-pressed'), 'true', 'compact quota default activates auto metric pill');
+  assert.equal(pFive.getAttribute('aria-pressed'), 'false');
+  pFive.click();
+  assert.equal(state.config.telemetryMetrics, 'auto,five,speed,cache,context');
+  for (const k of ['auto', 'five', 'speed', 'cache']) {
+    wsHost.querySelector(`[data-testid="prism-dock-telemetryMetrics-${k}"]`).click();
+  }
+  assert.equal(state.config.telemetryMetrics, 'context');
+  wsHost.querySelector('[data-testid="prism-dock-telemetryMetrics-context"]').click();
+  assert.equal(state.config.telemetryMetrics, 'context', 'Must prevent deselecting last active metric');
+  assert.ok(toasts.some((t) => String(t.msg).includes('1') && t.tone === 'warn'));
+  wsHost.querySelector('[data-reset-key="telemetryMetrics"]').click();
+  assert.equal(state.config.telemetryMetrics, '');
+
+  const cgRow = wsHost.querySelector('[data-prism-key="contextGuard"]');
+  const cgParams = wsHost.querySelector('[data-ws-subparams="contextGuard"]');
+  assert.equal(cgParams.getAttribute('data-collapsed'), '1');
+  cgRow.querySelector('[role="switch"]').click();
+  assert.equal(state.config.contextGuard, 'on');
+  assert.equal(cgParams.getAttribute('data-collapsed'), '0');
+  const ctSel = wsHost.querySelector('[data-testid="prism-dock-compactThreshold-select"]');
+  assert.equal(ctSel.value, '80');
+  ctSel.value = '85';
+  ctSel.dispatchEvent({ type: 'change' });
+  assert.equal(state.config.compactThreshold, '85');
+  assert.ok(wsHost.querySelector('[data-testid="prism-ws-contextGuard-hint"]'));
+
+  const vtSw = wsHost.querySelector('[data-prism-key="sidePanelVerticalTabs"]').querySelector('[role="switch"]');
+  assert.equal(vtSw.getAttribute('aria-checked'), 'false');
+  vtSw.click();
+  assert.equal(state.config.sidePanelVerticalTabs, 'on');
+  assert.equal(wsMod.getSearchItems(makeCtx()).some((i) => i.key === 'sidePanelVerticalTabs' && i.subTab === 'sidebar'), true);
+  assert.equal(wsMod.getSearchItems(makeCtx()).some((i) => i.key === 'telemetryMetrics' && i.subTab === 'telemetry'), true);
+
+  // 3) AI: promptEnhancer toggle + binding selector
+  const aiMod = sandbox.__agPrismDockModules.ai;
+  const aiHost = doc.createElement('div');
+  aiMod.render(aiHost, makeCtx());
+  await new Promise((r) => setTimeout(r, 15));
+  const peSw = aiHost.querySelector('[data-dock-action="toggle-prompt-enhancer"]');
+  assert.equal(peSw.getAttribute('aria-checked'), 'false');
+  peSw.click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(state.config.promptEnhancer, 'on');
+  assert.ok(dockCalls.some((c) => c.action === 'llm-save-bindings' && c.payload?.bindings?.promptEnhancer?.enabled === true && c.payload.bindings.promptEnhancer.profileId === 'p1'));
+  assert.equal(aiMod.getSearchItems(makeCtx()).some((i) => i.id === 'ai-prompt-enhancer'), true);
+
+  // 4) Mascot: Bond & Interaction Codex summary, live event update, openCodex + unavailable fallback
+  const masMod = sandbox.__agPrismDockModules.mascot;
+  const masHost = doc.createElement('div');
+  masMod.render(masHost, makeCtx());
+  const cdxSum = masHost.querySelector('[data-testid="prism-mascot-codex-summary"]');
+  assert.ok(cdxSum && cdxSum.textContent.includes('Lv.3') && cdxSum.textContent.includes('2/18'), `unexpected codex summary: ${cdxSum?.textContent}`);
+  sandbox.dispatchEvent({ type: 'ag-prism:mascot-bond-updated', detail: { snapshot: { pets: { clawd: { xp: 220 } }, codex: { a: { n: 1 }, b: { n: 1 }, c: { n: 1 } } } } });
+  assert.ok(cdxSum.textContent.includes('Lv.4') && cdxSum.textContent.includes('3/18'));
+  masHost.querySelector('[data-testid="prism-mascot-codex-open"]').click();
+  assert.equal(codexOpens.length, 1);
+  delete sandbox.__agPrismMascotCodexUi;
+  masHost.querySelector('[data-testid="prism-mascot-codex-open"]').click();
+  assert.ok(toasts.some((t) => t.tone === 'info'));
+  for (const fn of cleanups) fn();
+  assert.equal(masMod.getSearchItems(makeCtx()).some((i) => i.id === 'mascot:codex'), true);
+
+  // 5) System: storageGuard default 'on', toggle 'off', search parity
+  const sysMod = sandbox.__agPrismDockModules.system;
+  const sysHost = doc.createElement('div');
+  const sysCtx = makeCtx({ state: { lang: 'zh-CN', activeSubtab: 'general', config: state.config } });
+  sysMod.render(sysHost, sysCtx);
+  const sgSw = sysHost.querySelector('[data-prism-control="storageGuard"]').querySelector('[role="switch"]');
+  assert.equal(sgSw.getAttribute('aria-checked'), 'true', 'storageGuard must default to on');
+  sgSw.click();
+  assert.equal(state.config.storageGuard, 'off');
+  assert.equal(sysMod.getSearchItems(sysCtx).some((i) => i.id === 'sys-storage-guard' && i.key === 'storageGuard'), true);
 });

@@ -13,6 +13,7 @@ const WALLPAPER_BINDING = '__agPrismWallpaperCall';
 const SUGGESTER_BINDING = '__agPrismSuggestCall';
 const PARTITIONS_BINDING = '__agPrismPartitionsCall';
 const PRISM_DOCK_BINDING = '__agPrismDockCall';
+const PROMPT_ENHANCER_BINDING = '__agPrismPromptEnhancerCall';
 
 const CANONICAL_LANG_VALUES = Object.freeze(['auto', 'zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr']);
 const ON_OFF_VALUES = Object.freeze(['on', 'off']);
@@ -178,6 +179,19 @@ const CONFIG_SCHEMA = {
   showDownloadableContent: Object.freeze({ type: 'boolean', default: true, stringBoolMode: 'notOff' }),
   hiddenDockTabs: Object.freeze({ type: 'string', default: '', maxLength: 64, customValidate: normalizeHiddenDockTabs }),
   prismDockPinned: Object.freeze({ type: 'boolean', default: false, stringBoolMode: 'strictOn' }),
+  sidePanelVerticalTabs: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'off', coerceBoolToOnOff: true, dockOnly: true }),
+  customCss: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'off', coerceBoolToOnOff: true, dockOnly: true }),
+  uiFont: Object.freeze({ type: 'enum', values: Object.freeze(['default', 'system-sans', 'noto-sans', 'inter', 'harmony', 'custom']), default: 'default', dockOnly: true }),
+  uiFontCustom: Object.freeze({ type: 'string', default: '', maxLength: 160, dockOnly: true }),
+  terminalFont: Object.freeze({ type: 'enum', values: Object.freeze(['default', 'jetbrains', 'cascadia', 'sfmono', 'nerd-mono', 'custom']), default: 'default', dockOnly: true }),
+  terminalFontCustom: Object.freeze({ type: 'string', default: '', maxLength: 160, dockOnly: true }),
+  promptEnhancer: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'off', coerceBoolToOnOff: true, dockOnly: true }),
+  contextGuard: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'off', coerceBoolToOnOff: true, dockOnly: true }),
+  compactThreshold: Object.freeze({ type: 'enum', values: Object.freeze(['off', '75', '80', '85', '90']), default: '80', dockOnly: true }),
+  telemetryMetrics: Object.freeze({ type: 'string', default: '', maxLength: 160, dockOnly: true }),
+  telemetrySpeedCard: Object.freeze({ type: 'boolean', default: false, stringBoolMode: 'strictOn', dockOnly: true }),
+  telemetryCardOrder: Object.freeze({ type: 'string', default: '', maxLength: 160, dockOnly: true }),
+  storageGuard: Object.freeze({ type: 'enum', values: ON_OFF_VALUES, default: 'on', coerceBoolToOnOff: true, dockOnly: true }),
 };
 Object.defineProperty(CONFIG_SCHEMA, 'features', {
   value: Object.freeze({ type: 'object', optional: true, inValidators: false, customValidate: validateFeaturesConfig }),
@@ -369,10 +383,23 @@ function reconcileConfigAliases(raw) {
     if (normTabs !== null) out.hiddenDockTabs = normTabs;
   }
 
-  for (const strKey of ['chatFontCustom', 'codeFontCustom']) {
+  for (const strKey of ['chatFontCustom', 'codeFontCustom', 'uiFontCustom', 'terminalFontCustom']) {
     if (has(strKey)) {
       const maxLen = CONFIG_SCHEMA[strKey].maxLength || 160;
       out[strKey] = typeof out[strKey] === 'string' ? out[strKey].replace(/[\0\r\n]/g, '').slice(0, maxLen) : '';
+    }
+  }
+
+  for (const listKey of ['telemetryMetrics', 'telemetryCardOrder']) {
+    if (has(listKey)) {
+      const maxLen = CONFIG_SCHEMA[listKey].maxLength || 160;
+      const rawVal = out[listKey];
+      const strVal = Array.isArray(rawVal)
+        ? rawVal.map((x) => String(x || '').trim().toLowerCase()).filter(Boolean).join(',')
+        : typeof rawVal === 'string'
+          ? rawVal
+          : '';
+      out[listKey] = strVal.replace(/[\0\r\n]/g, '').slice(0, maxLen);
     }
   }
 
@@ -408,6 +435,7 @@ module.exports = {
   SUGGESTER_BINDING,
   PARTITIONS_BINDING,
   PRISM_DOCK_BINDING,
+  PROMPT_ENHANCER_BINDING,
   CONFIG_SCHEMA,
   DEFAULT_CONFIG,
   DEFAULT_FEATURES,

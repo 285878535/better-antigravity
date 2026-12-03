@@ -232,3 +232,109 @@ test('scripts/probe-host-compat.mjs CLI 对 workbench/replica.html 与破损快�
   assert.ok(matrixDoc.includes('v2.33') && matrixDoc.includes('v2.34') && matrixDoc.includes('v2.35'));
   assert.ok(matrixDoc.includes('2 个次版本'));
 });
+
+test('L6 2.37.0: v237UiSurfaces 非阻断探测与零写沙盒表达式回归', async () => {
+  const probeMod = await import('../scripts/probe-host-compat.mjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-compat-v237-'));
+  try {
+    const htmlPath = path.join(tmpDir, 'v237.html');
+    fs.writeFileSync(
+      htmlPath,
+      [
+        '<!doctype html><html data-ag-custom-win-controls="1"><body>',
+        '<div data-testid="conversation-view"></div>',
+        '<div data-testid="step-plan-chip"></div>',
+        '<div data-testid="ask-question-entry-readonly"></div>',
+        '<div data-testid="sidecar-iframe-slot"><iframe data-testid="sidecar-iframe"></iframe></div>',
+        '<div class="xterm"></div>',
+        '<div data-testid="window-controls"></div>',
+        '<div data-testid="overview-panel-row-review-detail"></div>',
+        '<div data-testid="overview-decorator-row"></div>',
+        '</body></html>',
+      ].join(''),
+      'utf8'
+    );
+    const rep = runSnapshotProbe(htmlPath);
+    assert.equal(rep.v237UiSurfaces.advisory, true);
+    assert.equal(rep.v237UiSurfaces.nonGating, true);
+    assert.equal(rep.v237UiSurfaces.status, 'DETECTED');
+    assert.equal(rep.v237UiSurfaces.entries.length, probeMod.V237_UI_SURFACE_SPECS.length);
+    for (const e of rep.v237UiSurfaces.entries) {
+      assert.equal(e.found, true, `Expected v237 surface ${e.id} to be detected`);
+    }
+    const cwcEval = probeMod.evaluateV237UiSurfacesInDoc({
+      documentElement: { getAttribute: (k) => (k === 'data-ag-custom-win-controls' ? '1' : null) },
+      querySelectorAll: () => [],
+    });
+    assert.equal(cwcEval.customWindowControls, true);
+    const text = formatCompatReport(rep);
+    assert.ok(text.includes('v2.37 UI Surfaces (Advisory / Non-gating)'));
+    assert.ok(text.includes('stepPlanChip'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  const expr = probeMod.buildLiveV237SurfacesExpression();
+  assert.doesNotThrow(() => new vm.Script(expr));
+  for (const forbidden of ['.click(', '.focus(', '.setAttribute(', '.removeAttribute(', 'innerHTML']) {
+    assert.equal(expr.includes(forbidden), false, `Must not include ${forbidden}`);
+  }
+  const live = vm.runInNewContext(expr, {
+    electronNative: { customWindowControls: true },
+    document: {
+      documentElement: { getAttribute: (k) => (k === 'data-ag-custom-win-controls' ? '1' : null) },
+      querySelectorAll: (sel) => (sel.includes('step-plan-chip') ? [{}] : []),
+    },
+  });
+  assert.equal(live.customWindowControls, true);
+  assert.equal(live.status, 'DETECTED');
+  assert.equal(live.entries.find((e) => e.id === 'stepPlanChip')?.count, 1);
+});
+
+test('L6 2.37.0: titlebar-overlay.js customWindowControls DOM 同步与卸载清理回归', () => {
+  const attrs = new Map();
+  const props = new Map();
+  const html = {
+    setAttribute(k, v) { attrs.set(String(k), String(v)); },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+    removeAttribute(k) { attrs.delete(String(k)); },
+    style: {
+      setProperty(k, v) { props.set(String(k), String(v)); },
+      getPropertyValue(k) { return props.get(String(k)) || ''; },
+      removeProperty(k) { props.delete(String(k)); },
+    },
+  };
+  let overlayCalls = 0;
+  const doc = {
+    documentElement: html,
+    body: { classList: { contains: (c) => c === 'theme-light' } },
+  };
+  const sb = {
+    document: doc,
+    electronNative: {
+      customWindowControls: true,
+      setTitleBarOverlay() { overlayCalls += 1; },
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    setTimeout() { return 1; },
+    clearTimeout() {},
+    getComputedStyle() { return { getPropertyValue: () => '' }; },
+    Set, Map, Array, Object, Number, Math, String, Boolean,
+  };
+  sb.window = sb;
+  sb.globalThis = sb;
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT_DIR, 'src', 'runtime', 'titlebar-overlay.js'), 'utf8'), sb);
+  const helper = sb.__agPrismTitleBarOverlay;
+  const res = helper.syncTitleBarOverlay({ doc, win: sb, palette: 'obsidian', lightPreset: 'crystal' });
+  assert.equal(res, null);
+  assert.equal(overlayCalls, 0);
+  assert.equal(html.getAttribute('data-ag-custom-win-controls'), '1');
+  assert.equal(html.style.getPropertyValue('--ag-prism-winbar-bg'), '#e8eef6');
+  assert.equal(html.style.getPropertyValue('--ag-prism-winbar-fg'), '#334155');
+
+  helper.dispose(doc, sb);
+  assert.equal(html.getAttribute('data-ag-custom-win-controls'), null);
+  assert.equal(html.style.getPropertyValue('--ag-prism-winbar-bg'), '');
+  assert.equal(html.style.getPropertyValue('--ag-prism-winbar-fg'), '');
+});

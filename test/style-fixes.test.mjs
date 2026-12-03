@@ -234,3 +234,41 @@ test('Fix 4 (Issue #251): unframed tables drop contain:layout style and use over
     'changed-files-card listitem content-visibility:auto rule must remain intact'
   );
 });
+
+test('Fix 5 (PR #246 + L6 2.37.0): running indicator accent sync, custom win-controls, sidecar-iframe, permissions separator fix, xterm wallpaper contrast, and budgets', () => {
+  assert.ok(
+    rawCss.includes('&[data-ag-cs-accent]:not([data-ag-cs-accent="follow"]):not([data-ag-cs-accent="mono"]){--ag-cs-run-star:var(--ag-cs-accent);'),
+    'PR #246: dark non-mono accent must sync --ag-cs-run-star, --_rs, --ag-cs-run-wash, --_rb, and --_ro'
+  );
+  assert.ok(
+    rawCss.includes('&[data-ag-cs-accent]:not([data-ag-cs-accent="follow"]){--ag-cs-run-star:var(--ag-cs-accent);--_ro:0 1px 3px #0F172A1A,0 0 8px var(--_s2)}'),
+    'PR #246: light accent (including mono) must sync --ag-cs-run-star and --_ro'
+  );
+  assert.ok(
+    rawCss.includes('&[data-ag-custom-win-controls="1"]{') &&
+      rawCss.includes('[data-testid="window-control-close"]'),
+    'L6 #1: style.css must style [data-ag-custom-win-controls="1"] titlebar controls and close hover'
+  );
+  assert.ok(
+    rawCss.includes('iframe[data-testid="sidecar-iframe"]'),
+    'L6 #2: style.css must include iframe[data-testid="sidecar-iframe"] background/color-scheme parity'
+  );
+  assert.equal(
+    rawCss.includes('[data-testid="permissions-project-options"]+[role="separator"]'),
+    false,
+    'L6 #4: permissions-project-options + [role="separator"] must not be globally hidden'
+  );
+  assert.ok(
+    rawCss.includes('& [data-testid="permissions-sandbox-hint"],& [data-ag-perm-sandbox-sep="1"]{display:none!important}'),
+    'L6 #4: permissions-sandbox-hint and tagged sandbox separator must stay hidden'
+  );
+  assert.ok(
+    rawCss.includes('& .xterm{background:var(--ag-cs-tonal-0)!important}&[data-ag-prism-wallpaper="on"] .xterm{background:#0B0B0ED9!important;color:#F2F2F5!important}'),
+    'L6 #5: .xterm must preserve tonal-0 base and readable contrast plate when wallpaper is on'
+  );
+  assert.ok(
+    rawCss.includes('& [data-testid="step-plan-chip"]{border-radius:var(--ag-cs-r-sm)!important}'),
+    'L6 #3: style.css must retain base step-plan-chip radius while Ch22 provides full surface polish'
+  );
+  assert.ok(rawCss.split('\n').length <= 856, 'style.css must stay <= 856 lines');
+});

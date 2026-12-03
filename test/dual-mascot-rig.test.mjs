@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -3901,6 +3904,190 @@ test('PR #250: pointermove with buttons=0 terminates orphan drag while synthetic
     assert.equal(mockWin.countListeners('pointermove', true), baseMove);
     assert.equal(mockWin.countListeners('pointerup', true), baseUp);
     assert.equal(mockWin.countListeners('pointercancel', true), baseCancel);
+  } finally {
+    stage.dispose();
+  }
+});
+
+test('PR #204: lazy mascot-bond binding, interaction event hooks, state/flush API, and dispose cleanup', async () => {
+  // 0) Browser VM mode (no CommonJS require): degrades safely to null before __agPrismMascotBond loads, then binds lazily once loaded
+  const rigPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dual-mascot-rig.js');
+  const vmDoc = createRigMockDom(760);
+  const vmSandbox = {
+    window: vmDoc.doc.defaultView,
+    document: vmDoc.doc,
+    performance: { now: () => Date.now() },
+    setTimeout,
+    clearTimeout,
+    requestAnimationFrame: (fn) => setTimeout(() => fn(Date.now()), 16),
+    cancelAnimationFrame: (id) => clearTimeout(id),
+    Math,
+    Number,
+    Date,
+    Object,
+    Array,
+    Set,
+    Map,
+    String,
+    Boolean,
+  };
+  vmSandbox.globalThis = vmSandbox;
+  vm.runInNewContext(fs.readFileSync(rigPath, 'utf8'), vmSandbox);
+  const vmHost = vmDoc.doc.createElement('div');
+  vmDoc.doc.body.appendChild(vmHost);
+  const vmStage = vmSandbox.__agDualMascotRig.mountDualMascotStage(vmHost, { mascot: 'crab', reducedMotion: true });
+  try {
+    assert.equal(vmStage.getBondState(), null);
+    assert.equal(vmStage.flushBond(), false);
+    vmStage.poke('cat');
+    let lateMounts = 0;
+    vmSandbox.window.__agPrismMascotBond = {
+      mountRigBond() {
+        lateMounts += 1;
+        return { rb() {}, ri() {}, state: () => ({ late: true }), flush: () => true, dispose() {} };
+      },
+    };
+    assert.deepEqual(vmStage.getBondState(), { late: true });
+    assert.equal(lateMounts, 1);
+  } finally {
+    vmStage.dispose();
+  }
+
+  // 1) Node / full-hook verification with explicit mockWin.__agPrismMascotBond
+  const { mockWin, stage, findActorEl, findMiniEl } = createBoundaryDragHarness({ reducedMotion: false });
+  const prevGlobalBond = globalThis.__agPrismMascotBond;
+  delete globalThis.__agPrismMascotBond;
+  try {
+    const rbCalls = [];
+    const riCalls = [];
+    let mountCount = 0;
+    let disposeCount = 0;
+    let flushCount = 0;
+    let capturedCtx = null;
+
+    mockWin.__agPrismMascotBond = {
+      mountRigBond(winArg, ctx) {
+        mountCount += 1;
+        capturedCtx = { winArg, ctx };
+        return {
+          rb(key, arg, now) { rbCalls.push({ key, arg, now }); },
+          ri(type, pair, now) { riCalls.push({ type, pair, now }); },
+          state() { return { mounted: true, rbCount: rbCalls.length, riCount: riCalls.length }; },
+          flush() { flushCount += 1; return true; },
+          dispose() { disposeCount += 1; },
+        };
+      },
+    };
+
+    // Exercise core interaction hooks + recordInteraction passthrough
+    stage.poke('cat');
+    assert.equal(mountCount, 1, 'Bond bridge must lazily mount exactly once when __agPrismMascotBond arrives');
+    assert.equal(capturedCtx.winArg, mockWin);
+    assert.equal(typeof capturedCtx.ctx.nowFn, 'function');
+    assert.equal(typeof capturedCtx.ctx.mains, 'function');
+    assert.equal(typeof capturedCtx.ctx.workers, 'function');
+    assert.equal(typeof capturedCtx.ctx.tower, 'function');
+    assert.equal(typeof capturedCtx.ctx.ent, 'function');
+    assert.equal(typeof capturedCtx.ctx.isMini, 'function');
+    assert.ok(rbCalls.some((c) => c.key === 'poke' && c.arg === 'cat'));
+
+    stage.stackOnto('cat', 'clawd');
+    assert.ok(rbCalls.some((c) => c.key === 'tower_stack' && c.arg === 't:clawd'));
+
+    // Mini-crab click -> mini_crabs hook
+    const miniEl = findMiniEl('cowboy');
+    miniEl.dispatch('pointerdown', { pointerId: 31, buttons: 1, clientX: 60, clientY: 80 });
+    miniEl.dispatch('pointerup', { pointerId: 31, buttons: 0, clientX: 60, clientY: 80 });
+    assert.ok(rbCalls.some((c) => c.key === 'mini_crabs'));
+
+    // Long-press pet (>360ms) -> pet hook
+    const catEl = findActorEl('cat');
+    catEl.dispatch('pointerdown', { pointerId: 32, buttons: 1, clientX: 480, clientY: 80 });
+    await new Promise((r) => setTimeout(r, 410));
+    catEl.dispatch('pointerup', { pointerId: 32, buttons: 0, clientX: 480, clientY: 80 });
+    assert.ok(rbCalls.some((c) => c.key === 'pet' && c.arg === 'cat'));
+
+    // NOTIFY hooks & onUserType punctuation
+    stage.notify('model-shift');
+    stage.notify('code-copied');
+    stage.notify('files-changed');
+    stage.notify('complete');
+    stage.notify('orchestrator', { on: true });
+    stage.notify('streamDone', { error: false });
+    stage.notify('ripple', { x: 240 });
+    stage.notify('send');
+    stage.onUserType('hello!');
+    stage.feed('cat', 'donut');
+
+    const keys = new Set(rbCalls.map((c) => c.key));
+    for (const expected of ['poke', 'pet', 'tower_stack', 'mini_crabs', 'camp_handoff', 'code_copied', 'files_changed', 'task_complete', 'ripple_gaze', 'send_salute', 'typing_punct']) {
+      assert.ok(keys.has(expected), `Expected bond hook '${expected}' to be invoked`);
+    }
+    assert.ok(riCalls.some((c) => c.type === 'feedDonut' && c.pair === 'cat'), 'recordInteraction must forward to bnd.ri');
+
+    assert.equal(stage.getBondState()?.mounted, true);
+    assert.equal(stage.flushBond(), true);
+    assert.equal(flushCount, 1);
+    assert.equal(mountCount, 1, 'Subsequent calls must reuse cached bond instance');
+
+    // 3) dispose() cleans up bond and prevents re-mounting afterwards
+    stage.dispose();
+    assert.equal(disposeCount, 1);
+    assert.equal(stage.getBondState(), null);
+    assert.equal(stage.flushBond(), false);
+    assert.equal(mountCount, 1);
+  } finally {
+    stage.dispose();
+    if (prevGlobalBond === undefined) delete globalThis.__agPrismMascotBond;
+    else globalThis.__agPrismMascotBond = prevGlobalBond;
+  }
+});
+
+test('Issue #132 regression: single-pet (r:c1) hover under subtle/performance/dozing keeps actor.x and translate3d unchanged without left jump', () => {
+  const { doc, html } = createRigMockDom(760);
+  const hostEl = doc.createElement('div');
+  doc.body.appendChild(hostEl);
+
+  // Switch from full motion to subtle + performance mode while only single pet (r:c1) is active
+  html.setAttribute('data-ag-cs-motion', 'standard');
+  const stage = rig.mountDualMascotStage(hostEl, { mascot: 'r:c1', camp: 'claude', reducedMotion: false });
+  try {
+    html.setAttribute('data-ag-cs-motion', 'subtle');
+    html.setAttribute('data-ag-cs-perf-mode', 'performance');
+
+    const snap0 = stage.getLayoutSnapshot();
+    assert.equal(snap0.actors.length, 1);
+    const clawd0 = snap0.actors[0];
+    assert.equal(clawd0.id, 'clawd');
+    assert.ok(clawd0.x > 500, `Single pet resting x should remain on the right side (got ${clawd0.x})`);
+
+    const actorEl = hostEl.querySelector('.ag-v2-mascot-actor');
+    assert.ok(actorEl, 'Single pet actor element must exist');
+    assert.equal(actorEl.getAttribute('data-no-press-spring'), '1', 'Actor must keep data-no-press-spring="1" exemption for subtle CSS');
+    assert.equal(actorEl.getAttribute('role'), 'button');
+    const initialTransform = actorEl.style.transform;
+    assert.equal(initialTransform, `translate3d(${Math.round(clawd0.x)}px, 0px, 0)`);
+
+    // Hover across stage and actor (pointerenter + pointermove without pointerdown)
+    for (let i = 0; i < 4; i++) {
+      hostEl.dispatchEvent({ type: 'pointerenter', clientX: clawd0.x + 48, clientY: 40 });
+      hostEl.dispatchEvent({ type: 'pointermove', clientX: clawd0.x + 48 - i * 4, clientY: 40 });
+      actorEl.dispatchEvent({ type: 'pointerenter', clientX: clawd0.x + 48, clientY: 40 });
+      actorEl.dispatchEvent({ type: 'pointermove', clientX: clawd0.x + 48 - i * 4, clientY: 40 });
+    }
+    const snapAfterHover = stage.getLayoutSnapshot();
+    assert.equal(snapAfterHover.actors[0].x, clawd0.x, 'Hovering single pet in subtle mode must never shift actor.x');
+    assert.equal(actorEl.style.transform, initialTransform, 'Hovering single pet in subtle mode must preserve translate3d transform');
+
+    // Also verify hover-wake from dozing state keeps actor.x and translate3d X pinned in place
+    stage.triggerDemo('doze');
+    assert.equal(stage.getLayoutSnapshot().dozing, true);
+    hostEl.dispatchEvent({ type: 'pointerenter', clientX: clawd0.x + 48, clientY: 40 });
+    hostEl.dispatchEvent({ type: 'pointermove', clientX: clawd0.x + 48, clientY: 40 });
+    const snapAfterWake = stage.getLayoutSnapshot();
+    assert.equal(snapAfterWake.dozing, false, 'Hovering should wake dozing single pet');
+    assert.equal(snapAfterWake.actors[0].x, clawd0.x, 'Waking single pet on hover must keep actor.x unchanged');
+    assert.equal(actorEl.style.transform, initialTransform, 'Waking single pet on hover must keep translate3d unchanged');
   } finally {
     stage.dispose();
   }

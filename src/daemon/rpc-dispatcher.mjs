@@ -1,9 +1,9 @@
-// Obsidian Prism Binding RPC 表驱动分发器与统一主帧上下文鉴权（Tier 2，独立组合类，无原型 Mixin）
+// Binding RPC table dispatcher & main-frame host context guard (Tier 2)
 import { OMNI_BINDING } from '../../vendor/omni-viewer/omni-server.mjs';
 import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
 import {
   METRICS_BINDING, REPO_BINDING, THOUGHT_BINDING, USAGE_BINDING, INLINE_DIFF_BINDING,
-  SIDEBAR_BINDING, WALLPAPER_BINDING, SUGGESTER_BINDING, PARTITIONS_BINDING, PRISM_DOCK_BINDING,
+  SIDEBAR_BINDING, WALLPAPER_BINDING, SUGGESTER_BINDING, PROMPT_ENHANCER_BINDING, PARTITIONS_BINDING, PRISM_DOCK_BINDING,
   WALLPAPER_MAX_PAYLOAD_BYTES, WALLPAPER_ALLOWED_ACTIONS, SUGGESTER_MAX_PAYLOAD_BYTES, SUGGESTER_ALLOWED_ACTIONS,
 } from './constants.mjs';
 import { serializeJsonForEval, formatJsonArgForEval } from './fs-atomic.mjs';
@@ -13,6 +13,7 @@ import { readSafeInlineDiff } from './inline-diff-service.mjs';
 import { deliverPeriodicPickerFullToEntry } from './channel-sync-engine.mjs';
 import { buildMetricsBindingReply } from './metrics-delta.mjs';
 import { handleProjectPartitionsBinding } from './project-partitions-rpc.mjs';
+import { handlePromptEnhancerBinding } from './prompt-enhancer-rpc.mjs';
 import { handlePrismDockBinding, REFRESH_DOCK_AI, refreshLlmCacheFromLegacy } from './prism-dock-rpc.mjs';
 import {
   detectActiveThemeFromConfig, detectActiveSkinFromConfig, deliverWallpaperRuntimeToEntry,
@@ -23,7 +24,6 @@ export {
   deliverWallpaperHudToEntry, dispatchWallpaperUiCommand, broadcastWallpaperConfigToWindows, executeWallpaperRpc,
 };
 
-// 统一 Fire-and-Forget 回调派发：强制 returnByValue:false / awaitPromise:false 且表达式末尾 ;void 0，防 V8 Inspector objectId 泄漏
 function sendFireAndForgetEval(session, expr, executionContextId = null, timeoutMs = 0, { rethrow = false } = {}) {
   if (!session || session.closed || !expr) return Promise.resolve();
   let trimmed = String(expr).trim();
@@ -34,47 +34,34 @@ function sendFireAndForgetEval(session, expr, executionContextId = null, timeout
   return rethrow ? p : p.catch(() => {});
 }
 
-/**
- * 公共主帧执行上下文基础校验（fail-closed）。
- */
 export function isTrustedMainFrameBindingCall(entry, executionContextId) {
   if (!entry) return false;
   const hasCtxId = typeof executionContextId === 'number';
   const contexts = entry.contextFrames instanceof Map ? entry.contextFrames : null;
   const meta = hasCtxId && contexts ? contexts.get(executionContextId) : null;
-
   if (meta) {
     if (meta.isDefault !== true) return false;
     if (meta.type && meta.type !== 'default') return false;
     if (!entry.mainFrameId || !meta.frameId || meta.frameId !== entry.mainFrameId) return false;
     return true;
   }
-
   if (entry.hasFrameTree || entry.mainFrameId) return false;
   if (contexts && contexts.size > 0) return false;
   if (hasCtxId) return false;
-  if (!isAutomatedTestRuntime()) return false;
-  return true;
+  return isAutomatedTestRuntime();
 }
 
-/**
- * 统一受信任宿主上下文守卫：校验窗口存活、sidebarHostVerified、主帧默认上下文引用、docGen 文档代际及 sidebarHostContextId。
- */
 export function isTrustedHostContext(
   entry, ctxId, expectedDocGen = null,
   { stopped = false, expectedContext = undefined, requireTrackedFrames = false, strictContextType = false } = {}
 ) {
   if (stopped || !entry || entry.session?.closed) return false;
   if (entry.sidebarHostVerified !== true) return false;
-
   const contexts = entry.contextFrames instanceof Map ? entry.contextFrames : null;
   const hasTrackedFrames = Boolean(entry.hasFrameTree || entry.mainFrameId || (contexts && contexts.size > 0));
-
   if (!requireTrackedFrames && !hasTrackedFrames) {
-    if (!isTrustedMainFrameBindingCall(entry, ctxId)) return false;
-    return isAutomatedTestRuntime();
+    return isTrustedMainFrameBindingCall(entry, ctxId) && isAutomatedTestRuntime();
   }
-
   if (typeof ctxId !== 'number' || !contexts) return false;
   const currentMeta = contexts.get(ctxId);
   if (!currentMeta) return false;
@@ -82,7 +69,6 @@ export function isTrustedHostContext(
   if (currentMeta.isDefault !== true) return false;
   if (strictContextType ? currentMeta.type !== 'default' : currentMeta.type && currentMeta.type !== 'default') return false;
   if (!entry.mainFrameId || currentMeta.frameId !== entry.mainFrameId) return false;
-
   if (typeof entry.sidebarDocument === 'number') {
     if (typeof entry.sidebarVerifiedDocument === 'number' && entry.sidebarVerifiedDocument !== entry.sidebarDocument) return false;
     if (expectedDocGen !== null && entry.sidebarDocument !== expectedDocGen) return false;
@@ -607,6 +593,7 @@ async function handleSuggesterBinding(rpc, entry, payload, executionContextId) {
 
 const PARTITIONS_RPC_HELPERS = Object.freeze({ isTrustedHostContext, resolveTrustedBroadcastContextId, sendFireAndForgetEval });
 const dispatchProjectPartitionsBinding = (rpc, entry, payload, ctxId) => handleProjectPartitionsBinding(rpc, entry, payload, ctxId, PARTITIONS_RPC_HELPERS);
+const dispatchPromptEnhancerBinding = (rpc, entry, payload, ctxId) => handlePromptEnhancerBinding(rpc, entry, payload, ctxId, PARTITIONS_RPC_HELPERS);
 const DOCK_WRITE_ACTIONS = new Set([
   'dock-set-width', 'module-disable', 'module-enable', 'module-undo',
   'config-patch', 'dlc-set-enabled', 'snapshot-restore', 'config-import',
@@ -648,7 +635,8 @@ const STATIC_BINDING_TABLE = Object.freeze({
   [REPO_BINDING]: handleRepoBinding, [METRICS_BINDING]: handleMetricsBinding, [THOUGHT_BINDING]: handleThoughtBinding,
   [USAGE_BINDING]: handleUsageBinding, [INLINE_DIFF_BINDING]: handleInlineDiffBinding, [OMNI_BINDING]: handleOmniBinding,
   [SIDEBAR_BINDING]: handleSidebarBinding, [WALLPAPER_BINDING]: handleWallpaperBinding, [SUGGESTER_BINDING]: handleSuggesterBinding,
-  [PARTITIONS_BINDING]: dispatchProjectPartitionsBinding, [PRISM_DOCK_BINDING]: dispatchPrismDockBinding,
+  [PROMPT_ENHANCER_BINDING]: dispatchPromptEnhancerBinding, [PARTITIONS_BINDING]: dispatchProjectPartitionsBinding,
+  [PRISM_DOCK_BINDING]: dispatchPrismDockBinding,
 });
 
 export class RpcDispatcher {
@@ -691,6 +679,7 @@ export class RpcDispatcher {
     if (name === cdp?.SETTING_BINDING || name === cdp?.LEGACY_SETTING_BINDING) return handleSettingBinding(this, entry, payload, executionContextId);
     if (name === (cdp?.WALLPAPER_BINDING || WALLPAPER_BINDING)) return handleWallpaperBinding(this, entry, payload, executionContextId);
     if (name === (cdp?.SUGGESTER_BINDING || SUGGESTER_BINDING)) return handleSuggesterBinding(this, entry, payload, executionContextId);
+    if (name === (cdp?.PROMPT_ENHANCER_BINDING || PROMPT_ENHANCER_BINDING)) return dispatchPromptEnhancerBinding(this, entry, payload, executionContextId);
     if (name === (cdp?.PARTITIONS_BINDING || PARTITIONS_BINDING)) return dispatchProjectPartitionsBinding(this, entry, payload, executionContextId);
     const handler = STATIC_BINDING_TABLE[name];
     if (typeof handler === 'function') return handler(this, entry, payload, executionContextId);

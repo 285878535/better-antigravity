@@ -21,9 +21,15 @@ const ALWAYS_BOOT_CFG_KEYS = new Set([
 ]);
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
 const { minifyCss, packCssJsExpr } = require('../compiler/css-pack.cjs');
-const { packTextJsExpr } = require('../compiler/js-serializer.cjs');
+const { tokenizeJs } = require('../compiler/js-tokenizer.cjs');
+const { mangleSafeLocals } = require('../compiler/js-mangler.cjs');
+const { packTextJsExpr, decodeSimpleJsString } = require('../compiler/js-serializer.cjs');
 const { minifyEmbeddedGlslTemplates } = require('../compiler/part-preprocess.cjs');
-const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
+const {
+  minifySingleSource,
+  scanModulePoolCandidates,
+  applyModulePoolReplacements,
+} = require('../compiler/js-string-pool.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
 
 const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..', '..');
@@ -38,7 +44,7 @@ const DOCK_OUTER_BODY_MIN = (
 const g=globalThis,w=typeof window!=='undefined'?window:g,d=document,DK='__agPrismDock',gD=()=>w[DK]||g[DK],sv=(k,v)=>{try{g[k]=w[k]=v}catch{}},cD=()=>{try{gD()?.destroy?.()}catch{}try{d.querySelectorAll?.('[data-testid="ag-prism-dock-host"],[data-testid="ag-prism-dock-trigger"],#ag-prism-theme-toggle,.ag-prism-theme-toast')?.forEach?.(n=>n.remove())}catch{}for(const s of'Dock DockHostTrigger DockBridges DockStore DockUiKit DockI18n DockModules DockWeProps DockWePropsHash DockWpGallery DockWpGalleryHash DockCssText DockCodeHash ThemeToggle ToggleTheme'.split(' ')){const k='__agPrism'+s;try{delete w[k];delete g[k]}catch{}}};
 const bC=__BC__,tH=__TH__,mR=()=>{if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(d.title||'')))return{ok:!1,status:'skipped-non-host'};let lC=null;try{const s=(w.__agPrism||w.__agClaudeStyle)?.getState?.();if(s?.cfg&&typeof s.cfg==='object')lC=s.cfg}catch{}const lp=lC?.prismDock;if(lp==='off'||lp===!1){cD();return{ok:!0,status:'off',skippedByLiveCfg:!0}}const gE=()=>{const bs=g.__agPrismDockStore?.DEFAULT_CONFIG?{...g.__agPrismDockStore.DEFAULT_CONFIG,...bC}:{...bC};if(!lC)return bs;const o={...bs,...lC};for(const k of['pollIntervalMs','features','configVersion'])if(o[k]==null){if(bC[k]!=null)o[k]=bC[k];else delete o[k]}return o},ex=gD();if(ex&&ex.__prismCodeHash===tH&&!ex.getState?.()?.destroyed){try{ex.sync?.(gE())}catch{}return{ok:!0,reused:!0,codeHash:tH}}cD();sv(DK+'CodeHash',tH);__RT__;const m=gD();if(m&&typeof m==='object'){m.__prismCodeHash=tH;sv(DK,m);try{m.sync?.(gE())}catch{}}return{ok:!0,status:'mounted',codeHash:tH}};
 if((needDomMarkerOnReady||!d.documentElement)&&d.addEventListener){d.addEventListener('DOMContentLoaded',()=>{try{mR()}catch{}},{once:!0});return{ok:!0,status:'deferred',codeHash:tH}}return mR()}catch(e){return __ERR_BND__(e)}`,
-    { allowMemberProps: false }
+    { allowMemberProps: true }
   ).replace(/__ERR_BND__\(([^)]+)\)/, (_, v) => `{ok:!1,status: 'error', channel: 'prismDock',error:String(${v}&&${v}.message||${v}).slice(0,300),stack:String(${v}&&${v}.stack||'').slice(0,600)}`) +
   '})()'
 );
@@ -268,9 +274,9 @@ function packI18nTextExpr(text) {
   return lzExpr;
 }
 
-// 在隔离沙箱中读取词典包并压缩为单表表达式，避免键名在 CJK/Latin 文件中重复占用体积
-function compileCompactI18nChunk(i18nEntries) {
-  if (!i18nEntries.length) return '';
+// 在隔离沙箱中读取词典包并提取可扁平化的纯文本或回退表达式
+function extractCompactI18nData(i18nEntries) {
+  if (!i18nEntries.length) return { flat: '', fallback: '' };
   try {
     const sandbox = { globalThis: null, window: null };
     sandbox.globalThis = sandbox;
@@ -291,19 +297,167 @@ function compileCompactI18nChunk(i18nEntries) {
         const canFlat = !keys.some((k) => /[|\n]/.test(k)) && langs.every((l) => rows[l].every((v) => !/[|\n]/.test(v)));
         if (canFlat) {
           const flat = [keys.join('|'), ...langs.map((l) => [l, ...rows[l]].join('|'))].join('\n');
-          const packed = packI18nTextExpr(flat);
-          return `(()=>{const l=${packed}.split("\\n"),k=l[0].split("|"),g=typeof globalThis!=="undefined"?globalThis:window,r=g.__agPrismDockI18n=g.__agPrismDockI18n||{packs:{}};if(!r.packs||typeof r.packs!=="object")r.packs={};for(let a=1;a<l.length;a++){const c=l[a].split("|"),p={};for(let i=0;i<k.length;i++)p[k[i]]=c[i+1]||"";r.packs[c[0]]=p}typeof window!=="undefined"&&window!==g&&(window.__agPrismDockI18n=r)})()`;
+          return { flat, fallback: '' };
         }
         const json = JSON.stringify({ k: keys, r: rows }).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
         const packed = packI18nTextExpr(json);
-        return `(()=>{const d=JSON.parse(${packed}),g=typeof globalThis!=="undefined"?globalThis:window,r=g.__agPrismDockI18n=g.__agPrismDockI18n||{packs:{}};if(!r.packs||typeof r.packs!=="object")r.packs={};for(const l of Object.keys(d.r)){const p={},v=d.r[l];for(let i=0;i<d.k.length;i++)p[d.k[i]]=v[i]||"";r.packs[l]=p}typeof window!=="undefined"&&window!==g&&(window.__agPrismDockI18n=r)})()`;
+        return {
+          flat: '',
+          fallback: `(()=>{const d=JSON.parse(${packed}),g=typeof globalThis!=="undefined"?globalThis:window,r=g.__agPrismDockI18n=g.__agPrismDockI18n||{packs:{}};if(!r.packs||typeof r.packs!=="object")r.packs={};for(const l of Object.keys(d.r)){const p={},v=d.r[l];for(let i=0;i<d.k.length;i++)p[d.k[i]]=v[i]||"";r.packs[l]=p}typeof window!=="undefined"&&window!==g&&(window.__agPrismDockI18n=r)})()`,
+        };
       }
     }
   } catch {}
+  return {
+    flat: '',
+    fallback: i18nEntries
+      .map((e) => minifySingleSource(fs.readFileSync(e.fullPath, 'utf8'), { allowMemberProps: false }))
+      .filter(Boolean)
+      .join(';\n'),
+  };
+}
+
+function buildI18nUnpackCode(packedExprVar, packedExprInline, hasGW) {
+  const srcExpr = packedExprVar || packedExprInline;
+  const gwDecl = hasGW ? '' : ',g=typeof globalThis!=="undefined"?globalThis:window,w=typeof window!=="undefined"?window:g';
+  return `const l=${srcExpr}.split("\\n"),k=l[0].split("|")${gwDecl},r=g.__agPrismDockI18n=g.__agPrismDockI18n||{packs:{}};if(!r.packs||typeof r.packs!=="object")r.packs={};for(let a=1;a<l.length;a++){const c=l[a].split("|"),p={};for(let i=0;i<k.length;i++)p[k[i]]=c[i+1]||"";r.packs[c[0]]=p}w!==g&&(w.__agPrismDockI18n=r)`;
+}
+
+function compileFallbackI18nPart(i18nEntries, i18nData) {
+  if (i18nData.flat) {
+    const packed = packI18nTextExpr(i18nData.flat);
+    return `(()=>{${buildI18nUnpackCode(null, packed)}})()`;
+  }
+  if (i18nData.fallback) return i18nData.fallback;
   return i18nEntries
     .map((e) => minifySingleSource(fs.readFileSync(e.fullPath, 'utf8'), { allowMemberProps: false }))
     .filter(Boolean)
     .join(';\n');
+}
+
+// 核心运行时纯数据池 + CSS + 9 语词典联合 Deflate/BasE91 静态打包（0 eval / 0 new Function）
+function compileMergedDockCore(combined, i18nFlat = '', minCss = '') {
+  const baseline = minifySingleSource(combined);
+  try {
+    const tokens = mangleSafeLocals(tokenizeJs(combined));
+    const usedVals = new Set();
+    const prevSig = new Array(tokens.length).fill(null);
+    const nextSig = new Array(tokens.length).fill(null);
+    let last = null;
+    for (let i = 0; i < tokens.length; i++) {
+      prevSig[i] = last;
+      if (tokens[i].type !== 'ws' && tokens[i].type !== 'nl') {
+        last = tokens[i];
+        usedVals.add(tokens[i].val);
+      }
+    }
+    last = null;
+    for (let i = tokens.length - 1; i >= 0; i--) {
+      nextSig[i] = last;
+      if (tokens[i].type !== 'ws' && tokens[i].type !== 'nl') last = tokens[i];
+    }
+
+    const occurrences = scanModulePoolCandidates(tokens, true);
+    let wVar = null;
+    let dVar = null;
+    for (let i = 2; i < tokens.length; i++) {
+      if (tokens[i].type === 'id' && tokens[i].val === 'typeof' && prevSig[i]?.val === '=') {
+        let eq = i - 1;
+        while (eq > 0 && tokens[eq] !== prevSig[i]) eq--;
+        const vName = prevSig[eq]?.val;
+        if (vName && nextSig[i]?.val === 'window') wVar = vName;
+        if (vName && nextSig[i]?.val === 'document') { dVar = vName; break; }
+      }
+    }
+    const nAlias = !usedVals.has('_N') ? '_N' : '';
+    const uAlias = !usedVals.has('_U') ? '_U' : '';
+    let nUsed = 0;
+    let uUsed = 0;
+    for (let i = 0; i < tokens.length; i++) {
+      const t = tokens[i];
+      const p = prevSig[i];
+      const nx = nextSig[i];
+      if (
+        t.type === 'id' &&
+        (t.val === 'window' || t.val === 'document') &&
+        (!p || (p.val !== '.' && p.val !== '?.' && p.val !== 'typeof' && p.val !== 'let' && p.val !== 'const' && p.val !== 'var' && p.val !== 'function' && p.val !== 'class' && p.val !== '{' && p.val !== ',')) &&
+        (!nx || (nx.val !== ':' && nx.val !== '=' && nx.val !== '=>'))
+      ) {
+        const rep = t.val === 'window' ? wVar : dVar;
+        if (rep && nx && (nx.val === '.' || nx.val === '?.')) t.val = rep;
+      }
+      if (nAlias && t.type === 'id' && t.val === 'null' && (!p || (p.val !== '.' && p.val !== '?.' && p.val !== '{' && p.val !== ',')) && (!nx || nx.val !== ':')) {
+        t.val = nAlias;
+        nUsed++;
+      } else if (uAlias && t.type === 'id' && t.val === 'void' && nx?.type === 'lit' && nx.val === '0' && (!p || (p.val !== '.' && p.val !== '?.' && p.val !== '{' && p.val !== ','))) {
+        let z = i + 1;
+        while (z < tokens.length && (tokens[z].type === 'ws' || tokens[z].type === 'nl')) z++;
+        if (tokens[z] === nx) {
+          t.val = uAlias;
+          tokens[z].val = '';
+          tokens[z].type = 'ws';
+          uUsed++;
+        }
+      } else if (t.type === 'id' && t.val.startsWith('__ag') && t.val.length >= 8 && p && (p.val === '.' || p.val === '?.')) {
+        let dotIdx = i - 1;
+        while (dotIdx >= 0 && (tokens[dotIdx].type === 'ws' || tokens[dotIdx].type === 'nl')) dotIdx--;
+        if (dotIdx >= 0 && tokens[dotIdx] === p) {
+          if (!occurrences.has(t.val)) occurrences.set(t.val, []);
+          occurrences.get(t.val).push({ kind: p.val === '.' ? 'dotProp' : 'optProp', startIdx: p.val === '.' ? dotIdx : i, endIdx: i, origBytes: (p.val === '.' ? 1 : 0) + t.val.length });
+        }
+      }
+      if (t.type !== 'lit' || (t.val[0] !== "'" && t.val[0] !== '"')) continue;
+      if (p?.val === '?' && nx?.val === ':') {
+        const s = decodeSimpleJsString(t.val);
+        if (s && !s.includes('\x7f') && Buffer.byteLength(s, 'utf8') >= 8) {
+          if (!occurrences.has(s)) occurrences.set(s, []);
+          occurrences.get(s).push({ kind: 'str', startIdx: i, endIdx: i, origBytes: Buffer.byteLength(t.val, 'utf8') });
+        }
+      }
+    }
+    const selected = [];
+    for (const [strVal, list] of occurrences.entries()) {
+      const valBytes = Buffer.byteLength(strVal, 'utf8');
+      const strList = list.filter((x) => x.kind === 'str');
+      const propList = list.filter((x) => x.kind !== 'str');
+      const bodySave = strList.reduce((s, x) => s + x.origBytes - 2, 0) + propList.reduce((s, x) => s + x.origBytes - 4, 0);
+      const headerCost = 3 + 0.52 * (valBytes + 1);
+      if (bodySave > headerCost) {
+        selected.push({ strVal, list, totalOrig: bodySave - headerCost });
+      }
+    }
+    if (selected.length > 0) {
+      selected.sort((a, b) => b.totalOrig - a.totalOrig);
+      const aliasParts = [];
+      if (nUsed > 2) aliasParts.push(`${nAlias}=null`);
+      if (uUsed > 2) aliasParts.push(`${uAlias}=void 0`);
+      const aliasStmt = aliasParts.length ? `let ${aliasParts.join(',')};` : '';
+      let mergedI18n = false;
+      let mergedCss = false;
+      const packed = applyModulePoolReplacements(tokens, selected, (activeItems, bodyCode) => {
+        const varNames = activeItems.map((x) => x.varName);
+        const joined = activeItems.map((x) => x.strVal).join('\x7f');
+        if (minCss && i18nFlat && !minCss.includes('\x02') && !i18nFlat.includes('\x02') && !joined.includes('\x02')) {
+          mergedCss = true;
+          mergedI18n = true;
+          const allExpr = packI18nTextExpr(`${minCss}\x02${i18nFlat}\x02${joined}`);
+          return `(()=>{const g=globalThis,w=typeof window!=="undefined"?window:g,__p=${allExpr}.split("\\x02"),__c=__p[0];try{g.__agPrismDockCssText=__c;w.__agPrismDockCssText=__c}catch{};${buildI18nUnpackCode('__p[1]', null, true)};const[${varNames.join(',')}]=__p[2].split("\\x7f");${aliasStmt}${bodyCode}})()`;
+        }
+        if (i18nFlat && !i18nFlat.includes('\x02') && !joined.includes('\x02')) {
+          mergedI18n = true;
+          const bothExpr = packI18nTextExpr(`${i18nFlat}\x02${joined}`);
+          return `(()=>{const g=globalThis,w=typeof window!=="undefined"?window:g,__p=${bothExpr}.split("\\x02");${buildI18nUnpackCode('__p[0]', null, true)};const[${varNames.join(',')}]=__p[1].split("\\x7f");${aliasStmt}${bodyCode}})()`;
+        }
+        const poolExpr = packI18nTextExpr(joined);
+        return `{const[${varNames.join(',')}]=${poolExpr}.split("\\x7f");${aliasStmt}${bodyCode}}`;
+      });
+      if (packed) {
+        new vm.Script(packed, { filename: 'prism-dock-core-bundle.js' });
+        return { code: packed, mergedI18n, mergedCss };
+      }
+    }
+  } catch {}
+  return { code: baseline, mergedI18n: false, mergedCss: false };
 }
 
 function collectExistingEntries(rootDir, relList, sigParts) {
@@ -355,12 +509,7 @@ function createPrismDockChannelBuilders({ rootDir, readConfig, detectSystemUiLoc
       const i18nEntries = jsEntries.filter((e) => I18N_REL_SET.has(e.rel));
       const runtimeEntries = jsEntries.filter((e) => !I18N_REL_SET.has(e.rel));
       const parts = [];
-      if (minCss) {
-        const cssExpr = packCssJsExpr(minCss, { flatten: false });
-        parts.push(`(()=>{const c=${cssExpr},g=globalThis,w=typeof window!=='undefined'?window:g;try{g.__agPrismDockCssText=c;w.__agPrismDockCssText=c}catch{}})()`);
-      }
-      const i18nChunk = compileCompactI18nChunk(i18nEntries);
-      if (i18nChunk) parts.push(i18nChunk);
+      const i18nData = extractCompactI18nData(i18nEntries);
       if (runtimeEntries.length > 0) {
         const hasI18n = i18nEntries.length > 0;
         const hasHostTrig = runtimeEntries.some((e) => e.rel === 'vendor/prism-dock/dock-host-trigger.js');
@@ -382,20 +531,39 @@ function createPrismDockChannelBuilders({ rootDir, readConfig, detectSystemUiLoc
             .replace(/'use strict';/g, '')
             .replace(/\bif\s*\(\s*typeof\s+module\s*===\s*'object'\s*(?:&&\s*module\s*)?&&\s*module\.exports\s*\)\s*module\.exports\s*=\s*[^;]+;/g, '')
             .replace(/\bif\s*\(\s*typeof\s+globalThis\s*!==\s*'undefined'\s*&&\s*globalThis\s*&&\s*globalThis\s*!==\s*[A-Za-z_$][\w$]*\s*\)\s*globalThis\.[A-Za-z_$][\w$]*\s*=\s*[^;]+;/g, '')
+            .replace(/\bif\s*\(\s*typeof\s+window\s*!==\s*'undefined'\s*&&\s*(?:window\s*&&\s*)?window\s*!==\s*[A-Za-z_$][\w$]*\s*\)\s*\{\s*window\.__ag[^{}]+\}/g, '')
+            .replace(/\bif\s*\(\s*typeof\s+window\s*!==\s*'undefined'\s*&&\s*(?:window\s*&&\s*)?window\s*!==\s*[A-Za-z_$][\w$]*\s*\)\s*window\.__ag[A-Za-z_$][\w$]*\s*=\s*[^;]+;/g, '')
             .replace(/typeof\s+globalThis\s*!==\s*'undefined'\s*\?\s*globalThis\s*:\s*\(\s*typeof\s+window\s*!==\s*'undefined'\s*\?\s*window\s*:\s*(?:this|null|\{\})\s*\)/g, 'globalThis')
             .replace(/typeof\s+globalThis\s*!==\s*'undefined'\s*\?\s*globalThis\s*:\s*typeof\s+window\s*!==\s*'undefined'\s*\?\s*window\s*:\s*(?:this|null|\{\})/g, 'globalThis')
             .replace(/typeof\s+globalThis\s*!==\s*'undefined'\s*\?\s*globalThis\s*:\s*window\b/g, 'globalThis')
             .replace(/typeof\s+globalThis\s*!==\s*'undefined'\s*\?\s*globalThis\.([A-Za-z_$][\w$]*)\s*:\s*null\b/g, 'globalThis.$1')
             .replace(/typeof\s+globalThis\s*!==\s*'undefined'\s*\?\s*globalThis\[([^\]]+)\]\s*:\s*(?:\(\s*typeof\s+window\s*!==\s*'undefined'\s*\?\s*window\[\1\]\s*:\s*null\s*\)|null\b)/g, 'globalThis[$1]')
+            .replace(/typeof\s+window\s*!==\s*'undefined'\s*\?\s*window\.([A-Za-z_$][\w$]*)\s*:\s*null\b/g, '__W?.$1')
+            .replace(/typeof\s+window\s*!==\s*'undefined'\s*\?\s*window\[([^\]]+)\]\s*:\s*null\b/g, '__W?.[$1]')
             .replace(/typeof\s+window\s*!==\s*'undefined'\s*\?\s*window\s*:\s*null\b/g, '__W')
             .replace(/typeof\s+window\s*!==\s*'undefined'\s*\?\s*window\s*:\s*globalThis\b/g, '(__W||globalThis)')
             .replace(/typeof\s+window\s*!==\s*'undefined'\s*&&\s*window\s*&&\s*window\s*!==\s*([A-Za-z_$][\w$]*)/g, '__W&&__W!==$1')
             .replace(/typeof\s+document\s*!==\s*'undefined'\s*\?\s*document\s*:\s*null\b/g, '__D');
           return src;
         }).join(';\n');
-        const combined = `(()=>{'use strict';const __W=typeof window!=='undefined'?window:null,__D=typeof document!=='undefined'?document:null;\n${combinedBody}\n})();`;
-        const minCore = minifySingleSource(combined);
-        if (minCore) parts.push(minCore);
+        const combined = `(()=>{'use strict';const __W=typeof window!=='undefined'?window:null,__D=typeof document!=='undefined'?document:null;\n${combinedBody};\nif(__W&&__W!==globalThis){for(const _k of Object.keys(globalThis))if(_k.startsWith('__ag'))try{__W[_k]=globalThis[_k]}catch{}}\n})();`;
+        const compiledCore = compileMergedDockCore(combined, i18nData.flat, minCss);
+        if (minCss && !compiledCore.mergedCss) {
+          const cssExpr = packCssJsExpr(minCss, { flatten: false });
+          parts.push(`(()=>{const c=${cssExpr},g=globalThis,w=typeof window!=='undefined'?window:g;try{g.__agPrismDockCssText=c;w.__agPrismDockCssText=c}catch{}})()`);
+        }
+        if (!compiledCore.mergedI18n) {
+          const i18nChunk = compileFallbackI18nPart(i18nEntries, i18nData);
+          if (i18nChunk) parts.push(i18nChunk);
+        }
+        if (compiledCore.code) parts.push(compiledCore.code);
+      } else {
+        if (minCss) {
+          const cssExpr = packCssJsExpr(minCss, { flatten: false });
+          parts.push(`(()=>{const c=${cssExpr},g=globalThis,w=typeof window!=='undefined'?window:g;try{g.__agPrismDockCssText=c;w.__agPrismDockCssText=c}catch{}})()`);
+        }
+        const i18nChunk = compileFallbackI18nPart(i18nEntries, i18nData);
+        if (i18nChunk) parts.push(i18nChunk);
       }
       const minRuntime = parts.join(';');
       const codeHash = minRuntime ? computeHash(minRuntime) : '';
