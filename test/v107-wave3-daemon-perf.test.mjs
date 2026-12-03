@@ -32,6 +32,8 @@ import {
   scanConversationStorageAsync,
   saveCatalogIndex,
 } from '../sidecars/daemon/conversation-archive.mjs';
+import { buildPeriodic3dZip } from '../scripts/build-dlc-pack.mjs';
+import { importOfflineZip } from '../src/dlc/dlc-manager.mjs';
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -260,6 +262,9 @@ test('Wave3 P1-6b & P2-7a: Channel 2~5 share .bundle-cache.json, detect same-len
   const snap = await createIsolatedPlugin('prism-w3-ch25-cache-');
   const cacheDir = path.join(snap.rootTmp, 'shared-cache');
   const cachePath = path.join(cacheDir, '.bundle-cache.json');
+  const dlcDir = path.join(snap.rootTmp, 'dlc');
+  const built3d = buildPeriodic3dZip({ rootDir: ROOT, outDir: path.join(snap.rootTmp, 'dlc-out') });
+  assert.equal(importOfflineZip(built3d.zipPath, { dlcDir }).ok, true);
   const prevEnv = process.env.AG_PRISM_BUNDLE_CACHE_PATH;
   try {
     delete process.env.AG_PRISM_BUNDLE_CACHE_PATH;
@@ -304,7 +309,7 @@ test('Wave3 P1-6b & P2-7a: Channel 2~5 share .bundle-cache.json, detect same-len
     );
     const periodicPickerCold = cdpCold.buildPeriodicPickerExpression(
       { ...cdpCold.DEFAULT_CONFIG, periodicModelPicker: 'keyboard3d' },
-      { cachePath, deferCacheWrite: true }
+      { cachePath, deferCacheWrite: true, dlcDir }
     );
     const settingsCold = cdpCold.buildSettingsChannelExpression(null, {
       cachePath,
@@ -380,7 +385,7 @@ test('Wave3 P1-6b & P2-7a: Channel 2~5 share .bundle-cache.json, detect same-len
       hostI18nHit = cdpHit.buildHostI18nExpression({ ...cdpHit.DEFAULT_CONFIG, hostLocalization: 'on' }, null, { cachePath });
       thoughtHit = cdpHit.buildThoughtExpression({ ...cdpHit.DEFAULT_CONFIG, thoughtTranslate: 'ai' }, { cachePath });
       inlineDiffHit = cdpHit.buildInlineDiffInjectExpression(cdpHit.DEFAULT_CONFIG, { cachePath });
-      periodicPickerHit = cdpHit.buildPeriodicPickerExpression({ ...cdpHit.DEFAULT_CONFIG, periodicModelPicker: 'keyboard3d' }, { cachePath });
+      periodicPickerHit = cdpHit.buildPeriodicPickerExpression({ ...cdpHit.DEFAULT_CONFIG, periodicModelPicker: 'keyboard3d' }, { cachePath, dlcDir });
       settingsHit = cdpHit.buildSettingsChannelExpression(null, { cachePath });
       mascotHit = cdpHit.buildMascotChannelExpression({ ...cdpHit.DEFAULT_CONFIG, mascot: 'crab' }, { cachePath });
       homeStudioHit = cdpHit.buildHomeStudioChannelExpression({ ...cdpHit.DEFAULT_CONFIG, homeLayout: 'studio' }, { cachePath });

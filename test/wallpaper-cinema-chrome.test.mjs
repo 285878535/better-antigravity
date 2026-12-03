@@ -463,3 +463,51 @@ test('7. Wave Q Track 1: 4 right-overview blue/purple leak overrides, running & 
   assert.ok(idleOverview && idleOverview.includes('var(--ag-wp-prism-0-rgb') && !idleOverview.includes('--ag-g0'), 'Idle overview shell border must stay on --ag-wp-prism-0-rgb');
   assert.equal(/:is\([^)]*::(?:before|after)/.test(WALLPAPER_CSS), false, 'WALLPAPER_CSS must contain 0 :is(...::before/after)');
 });
+
+test('8. Wave U3: Sidebar Pinned Conversations zero black-bar cure (specificity > style.css, Mica scroll-gate & sticky host selectors)', () => {
+  const { STAGE_CSS_RULES } = opticsStages;
+  const { WALLPAPER_CSS } = opticsCss;
+
+  // 1) Unscrolled transparent rule beats style.css:180 (0,4,2) & clears bg-background/bg-sidebar/bg-ide-sidebar-background/pinned/drop-id/sticky
+  const unscrolledClear = STAGE_CSS_RULES.find(
+    (r) =>
+      r.includes('[data-ag-prism-wallpaper="on"]:not([data-ag-wp-sb-scrolled="1"])') &&
+      r.includes('[data-testid="pinned-section-header"]') &&
+      r.includes('.bg-background') &&
+      r.includes('.bg-sidebar') &&
+      r.includes('.bg-ide-sidebar-background') &&
+      r.includes('[data-sidebar-section-drop-id]') &&
+      r.includes('[class*="sticky"]') &&
+      r.includes('[style*="sticky"]')
+  );
+  assert.ok(unscrolledClear, 'STAGE_CSS_RULES must clear sidebar headers/sticky wrappers when unscrolled');
+  assert.ok(
+    (unscrolledClear.match(/\[data-ag-wp-live\]/g) || []).length >= 4,
+    'Unscrolled sidebar transparent rule must repeat [data-ag-wp-live] >= 4 times to decisively beat style.css (0,4,2)'
+  );
+  assert.ok(
+    unscrolledClear.includes('background:transparent !important;background-color:transparent !important;backdrop-filter:none !important;'),
+    'Unscrolled sidebar transparent rule must clear background, background-color, and backdrop-filter'
+  );
+
+  // 2) Mica sticky rule MUST be strictly scroll-gated (zero static rgba(...,0.86) black bar at scrollTop===0)
+  const micaStickyRules = STAGE_CSS_RULES.filter((r) => r.includes('[data-ag-wp-mica="1"]') && r.includes('[data-sidebar-section-drop-id][style*="sticky"]'));
+  assert.ok(micaStickyRules.length >= 1, 'STAGE_CSS_RULES must declare Mica scroll-gated sticky rule');
+  for (const r of micaStickyRules) {
+    assert.ok(r.includes('[data-ag-wp-sb-scrolled="1"]'), `Mica sticky rule must be gated by [data-ag-wp-sb-scrolled="1"], got: ${r}`);
+    assert.equal(r.includes('0.86)'), false, `Mica sticky rule must use restrained translucent gradient instead of solid 0.86 black bar: ${r}`);
+    assert.ok(r.includes('linear-gradient(180deg,'), 'Mica scrolled sticky header must use soft top-down translucent gradient');
+  }
+
+  // 3) Scrolled sticky rules cover pinned-section-header & [class*="sticky"] in addition to [data-sidebar-section-drop-id][style*="sticky"]
+  const scrolledSticky = STAGE_CSS_RULES.find(
+    (r) => r.includes('[data-ag-wp-sb-scrolled="1"]') && r.includes('backdrop-filter:blur(14px)')
+  );
+  assert.ok(
+    scrolledSticky &&
+    scrolledSticky.includes('[data-testid="pinned-section-header"]') &&
+    scrolledSticky.includes('[class*="sticky"]'),
+    'Scrolled sticky veil must also cover [data-testid="pinned-section-header"] and [class*="sticky"]'
+  );
+  assert.equal(Buffer.byteLength(WALLPAPER_CSS, 'utf8') <= 94000, true, 'WALLPAPER_CSS must stay <= 94,000 B');
+});

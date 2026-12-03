@@ -290,16 +290,16 @@
     let readingAlpha;
     if (!light) {
       const clearRanges = {
-        immersive: [0.16, 0.28, 0.52, 54],
-        editorial: [0.24, 0.38, 0.58, 60],
-        auto: [0.28, 0.44, 0.64, 65],
-        focus: [0.36, 0.50, 0.68, 70],
+        immersive: [0.12, 0.34, 0.52, 54],
+        editorial: [0.18, 0.42, 0.58, 60],
+        auto: [0.22, 0.48, 0.64, 65],
+        focus: [0.30, 0.56, 0.68, 70],
       };
       const smokedRanges = {
-        immersive: [0.64, 0.72, 0.78, 68],
-        editorial: [0.66, 0.74, 0.80, 72],
-        auto: [0.68, 0.76, 0.82, 76],
-        focus: [0.70, 0.80, 0.84, 80],
+        immersive: [0.56, 0.78, 0.80, 68],
+        editorial: [0.59, 0.80, 0.81, 72],
+        auto: [0.62, 0.81, 0.82, 76],
+        focus: [0.64, 0.83, 0.84, 80],
       };
       const table = isSmoked ? smokedRanges : clearRanges;
       const [loA, hiA, snowCap, moodLc] = table[moodId] || table.auto;
@@ -355,19 +355,19 @@
       const leftWorstL = clampNum(Math.max(leftWeighted, l20 * 0.98, l10 * 0.88, l00 * 0.82), 0, 1, meanL);
       if (!isSmoked) {
         const clearSideShift = moodId === 'immersive' ? -0.05 : (moodId === 'editorial' ? -0.025 : 0);
-        const sideBase = clampNum(0.51 + clearSideShift - (expT - 0.389) * 0.10 + leftWorstL * 0.13, 0.44, 0.62, 0.52);
+        const sideBase = clampNum(0.51 + clearSideShift - (expT - 0.389) * 0.16 + leftWorstL * 0.13, 0.36, 0.68, 0.52);
         const goalLc = moodId === 'immersive' ? 69 : (moodId === 'editorial' ? 72 : 75);
         const rawSideApca = solveApca([22, 26, 36], leftWorstL, [236, 236, 239], goalLc);
-        const sideFloor = clampNum(rawSideApca, 0.44, 0.79, 0.52);
-        sidebarAlpha = clampNum(locked ? Math.max(sideBase, sideFloor) : Math.max(sideBase, sideFloor - 0.06), 0.44, 0.79, sideBase);
+        const sideFloor = clampNum(rawSideApca, 0.36, 0.79, 0.52);
+        sidebarAlpha = clampNum(locked ? Math.max(sideBase, sideFloor) : Math.max(sideBase, sideFloor - 0.06), 0.36, 0.79, sideBase);
       } else {
         const smokedSideShift = moodId === 'focus' ? 0.04 : (moodId === 'immersive' ? -0.03 : (moodId === 'editorial' ? -0.015 : 0));
-        const sideBase = 0.70 + smokedSideShift - (expT - 0.389) * 0.08 + leftWorstL * 0.09;
+        const sideBase = 0.70 + smokedSideShift - (expT - 0.389) * 0.14 + leftWorstL * 0.09;
         const goalLc = moodId === 'focus' ? 79 : (moodId === 'immersive' ? 70 : (moodId === 'editorial' ? 72 : 75));
         const rawSideApca = solveApca([22, 26, 36], leftWorstL, [236, 236, 239], goalLc);
         const sideBlurRelief = clampNum((glassBlurPx - 10) / 40, 0, 0.25, 0.10) * 0.10;
-        const sideFloor = clampNum(rawSideApca - sideBlurRelief, 0.64, 0.83, 0.70);
-        sidebarAlpha = clampNum(locked ? Math.max(sideBase, sideFloor) : Math.max(sideBase, sideFloor - 0.05), 0.64, 0.83, 0.72);
+        const sideFloor = clampNum(rawSideApca - sideBlurRelief, 0.58, 0.83, 0.70);
+        sidebarAlpha = clampNum(locked ? Math.max(sideBase, sideFloor) : Math.max(sideBase, sideFloor - 0.05), 0.58, 0.83, 0.72);
       }
     } else {
       const leftWorstL = clampNum(Math.min(leftWeighted, l20 * 1.04, l10 * 1.12, l00 * 1.16), 0, 1, meanL);
@@ -432,11 +432,11 @@
       if (!isSmoked) {
         const baseDim = moodId === 'immersive' ? 0.055 : (moodId === 'editorial' ? 0.080 : 0.105);
         const glareDim = clampNum((meanL - 0.32) * 0.08, 0, 0.05, 0);
-        scrimDimAlpha = clampNum(baseDim + glareDim - (expT - 0.389) * 0.05, 0.04, 0.16, 0.10);
+        scrimDimAlpha = clampNum(baseDim + glareDim - (expT - 0.389) * 0.18, 0.02, 0.24, 0.10);
       } else {
         const baseDim = moodId === 'focus' ? 0.165 : (moodId === 'immersive' ? 0.08 : (moodId === 'editorial' ? 0.11 : 0.13));
         const glareDim = clampNum((meanL - 0.28) * 0.08, 0, 0.055, 0);
-        scrimDimAlpha = clampNum(baseDim + glareDim - (expT - 0.389) * 0.06, 0.06, 0.22, 0.13);
+        scrimDimAlpha = clampNum(baseDim + glareDim - (expT - 0.389) * 0.18, 0.04, 0.30, 0.13);
       }
     } else {
       if (!isSmoked) {

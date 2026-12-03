@@ -267,19 +267,26 @@ export function createWallpaperService(opts = {}) {
     const hasSlots = isPlainObject(src.slots);
     const sp = hasSlots && isPlainObject(src.slots[slotKey]) ? src.slots[slotKey] : null;
     const dp = hasOwn(src, 'slot') && targetSlot === slotKey ? (isPlainObject(src.patch) ? src.patch : src) : null;
+    const sa = sp && isPlainObject(sp.advanced) ? sp.advanced : null;
+    const da = dp && isPlainObject(dp.advanced) ? dp.advanced : null;
     const top = !hasSlots && !hasOwn(src, 'slot') && targetSlot === slotKey, flat = !hasSlots && targetSlot === slotKey;
     const sf = (k) => Boolean((sp && hasOwn(sp, k)) || (dp && hasOwn(dp, k)));
+    const af = (k) => Boolean((sa && hasOwn(sa, k)) || (da && hasOwn(da, k)));
     const f = {
-      exposure: sf('exposure') || sf('opacity') || (flat && hasOwn(src, 'opacity')),
+      exposure: sf('exposure') || sf('opacity') || (flat && (hasOwn(src, 'opacity') || hasOwn(src, 'exposure'))),
       blurPx: sf('blurPx') || (flat && hasOwn(src, 'blurPx')),
       fit: sf('fit') || (flat && hasOwn(src, 'fit')),
       directorMood: sf('directorMood') || sf('mood') || (top && (hasOwn(src, 'directorMood') || hasOwn(src, 'mood'))),
+      preset: sf('preset'),
+      focalMode: af('focalMode'), depthSandwich: af('depthSandwich'), selectedSwatchIndex: af('selectedSwatchIndex'),
+      bottomAura: af('bottomAura') || sf('bottomAura') || (top && hasOwn(src, 'bottomAura')),
       dimOverlay: hasOwn(src, 'dimOverlay'), convOverlay: hasOwn(src, 'convOverlay'),
     };
     for (const k of ['scale', 'sat', 'stage', 'focalX', 'focalY']) f[k] = sf(k) || (top && hasOwn(src, k));
-    const slotTouched = Boolean(f.exposure || f.blurPx || f.scale || f.sat || f.stage || f.directorMood || f.fit || f.focalX || f.focalY || sf('preset'));
+    const recipeTouched = Boolean(f.exposure || f.blurPx || f.stage || f.directorMood || f.fit || f.preset || f.focalMode || f.depthSandwich || f.selectedSwatchIndex || f.bottomAura);
+    const slotTouched = Boolean(recipeTouched || f.scale || f.sat || f.focalX || f.focalY);
     const topTouched = Boolean((f.dimOverlay || f.convOverlay) && targetSlot === slotKey);
-    return { ...f, slotTouched, topTouched, any: slotTouched || topTouched };
+    return { ...f, recipeTouched, slotTouched, topTouched, any: slotTouched || topTouched };
   }
 
   function getStateSync(input) {
@@ -369,6 +376,28 @@ export function createWallpaperService(opts = {}) {
     const dCh = !isSameSlotSource(prevSources.dark, nextCfg.slots.dark.source);
     const mKey = targetSlot;
     applyMediaPresetsLifecycle(nextCfg, src, prevSources, targetSlot, mKey, getExplicitTuningFlags, resolveCanonKey);
+    const resetRecipeKey = hasOwn(src, 'resetRecipeKey') && typeof src.resetRecipeKey === 'string' ? src.resetRecipeKey.trim() : '';
+    const recipeNow = Date.now();
+    for (const key of SLOTS) {
+      const tf = getExplicitTuningFlags(src, key, targetSlot);
+      if (!tf.recipeTouched) continue;
+      const sl = nextCfg.slots[key];
+      const cands = getSlotMediaRecipeKeys(sl, nextCfg, key);
+      const isRst = Boolean(resetRecipeKey && cands.some((c) => c === resetRecipeKey || (c.startsWith('path:') && resetRecipeKey.startsWith('path:') && c.toLowerCase() === resetRecipeKey.toLowerCase())));
+      if (isRst) continue;
+      const recEntry = {
+        stage: sl.stage, directorMood: sl.directorMood, exposure: sl.exposure, blurPx: sl.blurPx,
+        focalMode: sl.advanced?.focalMode || 'auto', depthSandwich: sl.advanced?.depthSandwich || 'auto',
+        selectedSwatchIndex: sl.advanced?.selectedSwatchIndex ?? 0, customized: true, updatedAt: recipeNow,
+      };
+      const recMap = isPlainObject(nextCfg.mediaRecipes) ? nextCfg.mediaRecipes : (nextCfg.mediaRecipes = {});
+      const targets = new Set();
+      for (const c of cands) if (hasOwn(recMap, c) && isValidMediaRecipeKey(c)) targets.add(c);
+      const mk = computeMediaKey(sl, key);
+      if (isValidMediaRecipeKey(mk)) targets.add(mk);
+      else { const ck = resolveCanonKey(sl, nextCfg, key); if (isValidMediaRecipeKey(ck)) targets.add(ck); }
+      for (const tk of targets) recMap[tk] = { ...recEntry };
+    }
 
     const nextActive = nextMedia.dark || null;
     const mSrc = nextCfg.slots.dark.source;
@@ -385,7 +414,7 @@ export function createWallpaperService(opts = {}) {
     }
     const mObj = nextCfg.slots.dark;
     if (!hasTopFit || targetSlot === 'light') nextCfg.fit = mObj.fit;
-    if (!hasTopOpacity || targetSlot === 'light') nextCfg.opacity = clampNumber(mObj.exposure, 0.05, 0.85, nextCfg.opacity, 2);
+    if (!hasTopOpacity || targetSlot === 'light') nextCfg.opacity = clampNumber(mObj.exposure, 0.05, 0.95, nextCfg.opacity, 2);
     if (!hasTopBlur || targetSlot === 'light') nextCfg.blurPx = clampNumber(mObj.blurPx, 0, 24, nextCfg.blurPx, 0);
 
     const wErr = writeOrFail(nextCfg, resolvedTheme);

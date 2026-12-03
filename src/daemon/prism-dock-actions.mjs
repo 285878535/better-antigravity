@@ -1,3 +1,4 @@
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { assertNotSymlinkSync, writeFileAtomicSync } from './fs-atomic.mjs';
@@ -6,6 +7,7 @@ import { disableModule, enableModule, getModulesCatalog, readDockWidthPx, setMod
 import { createLlmProfilesService } from './llm-profiles-service.mjs';
 import { resolveWallpaperLifecycleOptions, stopWallpaperRuntime } from './wallpaper-runtime-lifecycle.mjs';
 import { formatDockHumanError } from './dock-human-errors.mjs';
+import { isAutomatedTestRuntime } from './pid-lock.mjs';
 
 const require = createRequire(import.meta.url);
 const { CONFIG_SCHEMA, DEFAULT_CONFIG, reconcileConfigAliases, validateConfigEntry } = require('../config/schema.cjs');
@@ -66,8 +68,22 @@ function writeConfig(env, cfg) {
 
 function getLlmService({ ctx, configDir }) {
   if (ctx.llmProfilesService) return ctx.llmProfilesService;
-  if (!LLM_CACHE.has(configDir)) LLM_CACHE.set(configDir, createLlmProfilesService({ configDir }));
-  return LLM_CACHE.get(configDir);
+  const defaultLegacyDir = isAutomatedTestRuntime() ? configDir : path.join(os.homedir(), '.gemini', 'config');
+  const legacyConfigDir = path.resolve(ctx.legacyConfigDir || ctx.rpc?.legacyConfigDir || defaultLegacyDir);
+  const cacheKey = JSON.stringify([configDir, legacyConfigDir]);
+  if (!LLM_CACHE.has(cacheKey)) {
+    const services = ctx.channelServices || ctx.rpc?.channelOrchestrator?.services;
+    LLM_CACHE.set(cacheKey, createLlmProfilesService({
+      configDir,
+      legacyConfigDir,
+      onLegacyConfigSynced: () => services?.reloadLlmConfig?.(),
+    }));
+  }
+  return LLM_CACHE.get(cacheKey);
+}
+
+export function refreshLegacyLlmState(ctx, configDir, thoughtMode) {
+  getLlmService({ ctx, configDir }).loadStore(thoughtMode === 'ai' ? 'llm' : thoughtMode);
 }
 
 function lifecycleOptions(env, moduleId) {
@@ -175,7 +191,11 @@ async function llmAction(action, payload, env) {
   switch (action) {
     case 'llm-state': return { ok: true, ...service.getSanitizedState() };
     case 'llm-save-profile': return service.saveProfile(draft);
-    case 'llm-save-bindings': return service.saveBindings(isObject(payload.bindings) ? payload.bindings : isObject(payload.patch) ? payload.patch : payload);
+    case 'llm-save-bindings': {
+      const bindings = payload.bindings ?? payload.patch ?? payload;
+      result = service.saveBindings(bindings, configOpts);
+      break;
+    }
     case 'llm-test-profile': return service.testProfile(target, opts);
     case 'llm-fetch-models': return service.fetchModels(target, opts);
     case 'llm-validate-and-save': return service.validateAndSaveProfile(draft, { ...opts, skipProbe: (payload.skipProbe ?? draft.skipProbe) === true });

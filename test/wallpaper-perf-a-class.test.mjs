@@ -187,7 +187,7 @@ test('Top 1.1 & Top 4: CSS live-scene zero-default-blur, Mica 5-shell backdrop-f
   assert.ok(SURFACE_CSS_RULES.some((r) => r.includes('[data-testid="side-question-panel"]') && r.includes('backdrop-filter:blur(')));
   assert.ok(STAGE_CSS_RULES.some((r) => r.includes('#ag-prism-wp-plaque{') && r.includes('backdrop-filter:blur(')));
 
-  // 4) runtime-dom.js live-scene blurPx <= 2 -> filter:none & no data-ag-wp-video-blur; blurPx > 2 -> blur + attr
+  // 4) runtime-dom.js live-scene blurPx <= 0.2 -> filter:none & no data-ag-wp-video-blur; blurPx > 0.2 -> blur + attr
   const { doc } = createCanvasDom();
   const wpClientMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'wallpaper-client.js'));
   class FakeWS { constructor() { this.readyState = 1; } send() {} close() {} }
@@ -205,9 +205,13 @@ test('Top 1.1 & Top 4: CSS live-scene zero-default-blur, Mica 5-shell backdrop-f
       schemaVersion: 2, enabled: true, mediaType: 'live-scene',
       liveScene: { port: 51111, token: 'tok', width: 1280, height: 720, workshopId: '101' },
       slotMediaMeta: { dark: { mediaType: 'live-scene', liveScene: { port: 51111, token: 'tok', width: 1280, height: 720, workshopId: '101' } } },
-      slots: { dark: { mediaType: 'live-scene', blurPx: 2, source: { kind: 'steam', steamId: '101' } } },
+      slots: { dark: { mediaType: 'live-scene', blurPx: 0, source: { kind: 'steam', steamId: '101' } } },
     });
     const rootEl = doc.getElementById('ag-prism-wallpaper-root');
+    assert.equal(rootEl.style.getPropertyValue('--ag-prism-wp-filter'), 'none');
+    assert.equal(doc.documentElement.getAttribute('data-ag-wp-video-blur'), null);
+
+    client.previewVisualVars({ blurPx: 0.2 });
     assert.equal(rootEl.style.getPropertyValue('--ag-prism-wp-filter'), 'none');
     assert.equal(doc.documentElement.getAttribute('data-ag-wp-video-blur'), null);
 

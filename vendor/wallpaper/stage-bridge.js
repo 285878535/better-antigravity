@@ -137,11 +137,13 @@
       return webglRenderer;
     }
 
-    function computeBlurStrength(act, baseBlurPx, moodTokens, lm) {
+    function computeBlurStrength(act, baseBlurPx, moodTokens, lm, customized) {
       const bokeh = cl(moodTokens && moodTokens.bokehStrength, 0, 0.85, 0.28);
-      const userBlur = cl(baseBlurPx, 0, 24, 0) / 24;
+      const rawPx = cl(baseBlurPx, 0, 24, 0);
+      const userBlur = cl(rawPx / 18, 0, 1, 0);
       if (act === 'home-editorial' || (lm && lm.scene === 'home')) return 0;
-      return cl(Math.max(userBlur, bokeh * 0.48), 0, 1, 0);
+      if (customized || rawPx <= 0) return userBlur;
+      return cl(Math.max(userBlur, bokeh * 0.24), 0, 1, 0);
     }
 
     function computeReadingRect(lm) {
@@ -157,14 +159,18 @@
       if (!o) return;
       const lm = o.layoutMetrics || getLayoutMetrics();
       const dna = getDnaData(), sc = dna && dna.smartComposition;
-      const blurStrength = computeBlurStrength(currentAct, o.blurPx, o.moodTokens, lm);
+      const blurStrength = computeBlurStrength(currentAct, o.blurPx, o.moodTokens, lm, Boolean(o.customized));
       const fo = o.focalOut || {};
       const focalX = cl(fo.objectPositionX !== undefined ? fo.objectPositionX / 100 : fo.fx, 0, 1, 0.5);
       const focalY = cl(fo.objectPositionY !== undefined ? fo.objectPositionY / 100 : fo.fy, 0, 1, 0.42);
       const agxKnee = cl(o.moodTokens && o.moodTokens.agxKnee, 0.6, 0.95, 0.82);
       const expBias = cl(o.moodTokens && o.moodTokens.exposureBias, -0.2, 0.2, 0);
       const rolloff = cl(o.highlightRolloff, 0, 1, 0);
-      const glExposure = rolloff > 0 ? cl(rolloff + expBias * 0.35, 0.62, 1.15, rolloff) : cl(1 + expBias * 0.45, 0.78, 1.18, 1.0);
+      const userExp = cl(o.exposure, 0.05, 0.95, 0.40);
+      const expT = cl((userExp - 0.05) / 0.90, 0, 1, 0.389);
+      const glExposure = rolloff > 0
+        ? cl(rolloff * (0.76 + expT * 0.48) + expBias * 0.35, 0.62, 1.22, rolloff)
+        : cl(0.66 + expT * 0.56 + expBias * 0.35, 0.55, 1.25, 1.0);
       const hasDepth = Boolean(masterDepthImg || companionDepthImg);
 
       webglRenderer.setParams({

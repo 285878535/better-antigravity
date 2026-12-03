@@ -50,6 +50,21 @@ const PERIODIC_PICKER_ALL_MODULE_FILES = Object.freeze([
   ...new Set([...PERIODIC_PICKER_MODULE_FILES, ...PERIODIC_PICKER_2D_MODULE_FILES]),
 ]);
 
+function shouldEnableSuggester(cfg) {
+  const hidden = Array.isArray(cfg?.hiddenDockTabs) ? cfg.hiddenDockTabs : String(cfg?.hiddenDockTabs || '').split(',');
+  return cfg?.features?.ai !== false && !hidden.includes('ai');
+}
+
+function shouldEnableWorkbenchEnhancer(cfg) {
+  if (cfg?.workbenchEnhancer === 'off' || cfg?.workbenchEnhancer === false) return false;
+  return !(
+    cfg?.sidebarRestyle === false &&
+    (cfg.sidebarNavFold === 'off' || cfg.sidebarNavFold === false) &&
+    (cfg.scrollBottomMotion === 'instant' || cfg.scrollBottomMotion === 'off') &&
+    ['off', 'subtle', 'minimal'].includes(cfg.motionLevel)
+  );
+}
+
 // 静态元数据清单（全部 18 条延迟/按需通道 Ch2~Ch17 + Ch20 唯一真相源）
 const CHANNEL_STATIC_SPECS = Object.freeze([
   defineSpec({
@@ -254,7 +269,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   }),
   defineSpec({
     id: 'suggester', cacheFormat: 'clientAndUi', channelNumber: 11, order: 110, tier: 'addon', topLevelPack: true,
-    label: 'Prompt Suggester',
+    label: 'Prompt Suggester', configKeys: ['hiddenDockTabs'],
     files: ['vendor/prompt-suggester/suggester-client.js', 'vendor/prompt-suggester/suggester-settings-ui.js'],
     mountGlobal: '__agPrismSuggester', bindingConst: 'SUGGESTER_BINDING',
     probeHashKey: '', probeExtraKeys: ['hasSuggesterUi'], tracksSkippedNonHost: true, budgetBytes: 72 * 1024,
@@ -265,10 +280,10 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
     fieldOverrides: {
       sigField: 'lastSuggesterHash', scriptSigField: 'lastSuggesterScriptHash',
       skippedField: 'suggesterSkipped', bindingAddedField: 'suggesterBindingAdded',
-      probeHashField: '', cdpShouldFn: '', cdpBuildFn: 'buildSuggesterExpression', cdpRemoveConst: 'SUGGESTER_REMOVE_EXPRESSION',
+      probeHashField: '', cdpShouldFn: 'shouldEnableSuggester', cdpBuildFn: 'buildSuggesterExpression', cdpRemoveConst: 'SUGGESTER_REMOVE_EXPRESSION',
     },
-    defaultShouldEnable: () => true,
-    cfgSig: () => 'on',
+    defaultShouldEnable: shouldEnableSuggester,
+    cfgSig: (cfg) => shouldEnableSuggester(cfg) ? 'on' : 'off',
   }),
   defineSpec({
     id: 'homeStudio', channelNumber: 12, order: 120, tier: 'studio',
@@ -329,24 +344,8 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
       'hasWorkbenchEnhancer: Boolean(window.__agPrismHostEnhancer || globalThis.__agPrismHostEnhancer)',
       "workbenchEnhancerCodeHash: String((window.__agPrismHostEnhancer || globalThis.__agPrismHostEnhancer)?.__prismCodeHash || '')",
     ],
-    defaultShouldEnable: (cfg) => {
-      if (cfg?.workbenchEnhancer === 'off' || cfg?.workbenchEnhancer === false) return false;
-      return !(
-        cfg?.sidebarRestyle === false &&
-        (cfg?.sidebarNavFold === 'off' || cfg?.sidebarNavFold === false) &&
-        (cfg?.scrollBottomMotion === 'instant' || cfg?.scrollBottomMotion === 'off') &&
-        (cfg?.motionLevel === 'off' || cfg?.motionLevel === 'minimal')
-      );
-    },
-    cfgSig: (cfg) => {
-      if (cfg?.workbenchEnhancer === 'off' || cfg?.workbenchEnhancer === false) return 'off';
-      return (
-        cfg?.sidebarRestyle === false &&
-        (cfg?.sidebarNavFold === 'off' || cfg?.sidebarNavFold === false) &&
-        (cfg?.scrollBottomMotion === 'instant' || cfg?.scrollBottomMotion === 'off') &&
-        (cfg?.motionLevel === 'off' || cfg?.motionLevel === 'minimal')
-      ) ? 'off' : 'on';
-    },
+    defaultShouldEnable: shouldEnableWorkbenchEnhancer,
+    cfgSig: (cfg) => shouldEnableWorkbenchEnhancer(cfg) ? 'on' : 'off',
   }),
   defineSpec({
     id: 'contextMenu', channelNumber: 16, order: 160, tier: 'runtime', topLevelPack: true, staticRuntimePack: true,
@@ -483,7 +482,7 @@ function createChannelRegistry({ builders, readConfig }) {
     bindEntry('periodicPicker', builders.shouldEnablePeriodicPicker, builders.buildPeriodicPickerExpression),
     bindEntry('settings', alwaysEnabled, builders.buildSettingsChannelExpression),
     bindEntry('mascot', builders.shouldEnableMascot, builders.buildMascotChannelExpression),
-    bindEntry('suggester', alwaysEnabled, builders.buildSuggesterExpression),
+    bindEntry('suggester', builders.shouldEnableSuggester, builders.buildSuggesterExpression),
     bindEntry('homeStudio', builders.shouldEnableHomeStudio, builders.buildHomeStudioChannelExpression),
     bindEntry('telemetry', builders.shouldEnableTelemetry, builders.buildTelemetryChannelExpression),
     bindEntry('effortSlider', builders.shouldEnableEffortSlider, builders.buildEffortSliderChannelExpression),
@@ -563,6 +562,8 @@ module.exports = {
   PERIODIC_PICKER_MODULE_FILES,
   PERIODIC_PICKER_2D_MODULE_FILES,
   resolvePeriodicPickerMode,
+  shouldEnableSuggester,
+  shouldEnableWorkbenchEnhancer,
   CHANNEL_STATIC_SPECS,
   CHANNEL_CACHE_NAMES,
   CHANNEL_CACHE_FORMAT_MAP,

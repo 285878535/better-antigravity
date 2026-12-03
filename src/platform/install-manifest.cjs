@@ -5,19 +5,33 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { PERIODIC_3D_ONLY_FILES } = require('../channels/builders-studio.cjs');
 const {
   DEFAULT_SYNC_SUBDIRS,
   SYNC_SRC_ALLOWED_EXTS,
   isSafeManagedRelPath,
-  shouldExcludeSyncRelPath,
+  shouldExcludeSyncRelPath: shouldExcludeBaseSyncRelPath,
   normalizeSyncSubdirs,
-  collectManagedSubdirFiles,
+  collectManagedSubdirFiles: collectBaseManagedSubdirFiles,
 } = require('../utils/sync-manifest.cjs');
 
 const INSTALL_MANIFEST_FILENAME = 'install-manifest.json';
 const INSTALL_MANIFEST_SCHEMA_VERSION = 2;
 const INSTALL_MANIFEST_LAYOUT_VERSION = 2;
 const VALID_SCOPES = Object.freeze(['install', 'plugin', 'both']);
+const PERIODIC_3D_ONLY_PATHS = Object.freeze(PERIODIC_3D_ONLY_FILES.map((name) => `vendor/periodic-picker/${name}`));
+
+function isPeriodic3dSourcePath(relPath) {
+  return PERIODIC_3D_ONLY_PATHS.includes(relPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase());
+}
+
+function shouldExcludeSyncRelPath(relPath) {
+  return shouldExcludeBaseSyncRelPath(relPath) || isPeriodic3dSourcePath(relPath);
+}
+
+function collectManagedSubdirFiles(rootDir, subDir, opts) {
+  return collectBaseManagedSubdirFiles(rootDir, subDir, opts).filter((rel) => !shouldExcludeSyncRelPath(rel));
+}
 
 const PROTECTED_USER_PATHS = Object.freeze([
   'config.json', 'project-partitions.json', 'llm-profiles.json', 'custom.css', '.bundle-cache.json', '.bundle-cache/', '.daemon.pid', '.watch.pid',
@@ -69,6 +83,7 @@ const DEFAULT_OBSOLETE_PATHS = Object.freeze([
   'src/daemon/wallpaper-scene-pkg.mjs',
   'src/daemon/wallpaper-scene-tex.mjs',
   'src/daemon/wallpaper-scene-util.mjs',
+  ...PERIODIC_3D_ONLY_PATHS,
 ]);
 const ATOMIC_UPGRADE_RETRY_BACKOFFS_MS = Object.freeze([100, 250, 500]);
 
@@ -135,6 +150,7 @@ function buildInstallManifest({
     if (!item || typeof item !== 'object') continue;
     const rawPath = String(item.path ?? item.name ?? '').replace(/\\/g, '/');
     if (!isSafeManagedRelPath(rawPath)) throw new Error(`Unsafe managed entry path in manifest: "${rawPath}"`);
+    if (isPeriodic3dSourcePath(rawPath)) continue;
     const scope = VALID_SCOPES.includes(item.scope) ? item.scope : 'plugin';
     let sha256 = typeof item.sha256 === 'string' ? item.sha256.trim().toLowerCase() : '';
     let size = Number.isInteger(item.size) && item.size >= 0 ? item.size : -1;
@@ -551,6 +567,7 @@ module.exports = {
   computeBufferSha256,
   computeFileSha256,
   isSafeManagedRelPath,
+  isPeriodic3dSourcePath,
   shouldExcludeSyncRelPath,
   normalizeSyncSubdirs,
   collectManagedSubdirFiles,

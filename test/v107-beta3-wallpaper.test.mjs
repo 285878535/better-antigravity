@@ -710,7 +710,7 @@ test('wallpaper-service: atomic config persistence, lazy 127.0.0.1 HTTP 206 Rang
     assert.equal(saved.ok, true);
     assert.equal(saved.serverRunning, true);
     assert.equal(svc.isEnabledSync(), true);
-    assert.equal(saved.config.opacity, 0.85);
+    assert.equal(saved.config.opacity, 0.95);
     assert.equal(saved.config.blurPx, 24);
     assert.equal(saved.config.dimOverlay, 0);
     assert.equal(saved.config.fit, 'contain');

@@ -25,6 +25,11 @@ const EMBEDDED_MODULES = Object.freeze({
   omniViewer: { configKey: 'omniModule', onValue: 'on', tags: ['pure-css'] },
   sidebarStudio: { configKey: 'sidebarStudio', onValue: 'on', tags: ['host-dom'] },
 });
+const DOCK_CATALOG_MODULES = Object.freeze(['wallpaper', 'mascot', 'ai', 'periodicModelPicker', 'telemetry', 'sidebarStudio', 'omniViewer']);
+const MODULE_IMPACT_LEVELS = Object.freeze({
+  wallpaper: 'high-gpu', mascot: 'medium', ai: 'medium', periodicModelPicker: 'medium',
+  telemetry: 'medium', sidebarStudio: 'medium', omniViewer: 'light',
+});
 const DLC_PARENTS = Object.freeze({
   'wallpaper-scene-engine': 'wallpaper',
   'periodic-keyboard-3d': 'periodicModelPicker',
@@ -133,6 +138,7 @@ function moduleEnabled(id, cfg) {
     return mode !== 'off' && mode !== false;
   }
   if (normalizeHiddenDockTabsList(cfg.hiddenDockTabs).split(',').includes(id)) return false;
+  if (id === 'ai' && cfg.features?.ai === false) return false;
   return id !== 'wallpaper' || cfg.features?.wallpaper !== false;
 }
 
@@ -159,7 +165,7 @@ export function getModulesCatalog(baseDir, currentCfg = null, opts = {}) {
   const { root, configDir, snapshotsDir, memoryPath } = resolveDirs(baseDir, opts);
   const cfg = readMainConfig(root, currentCfg);
   const memoryStore = readModuleMemory(root, snapshotsDir, memoryPath);
-  return [...ALLOWED_DOCK_MODULES, ...Object.keys(EMBEDDED_MODULES)].map((id) => {
+  return DOCK_CATALOG_MODULES.map((id) => {
     const embedded = EMBEDDED_MODULES[id];
     const enabled = moduleEnabled(id, cfg);
     const attachedDlcs = Object.keys(DLC_PARENTS).filter((dlcId) => DLC_PARENTS[dlcId] === id)
@@ -167,10 +173,12 @@ export function getModulesCatalog(baseDir, currentCfg = null, opts = {}) {
     return {
       id,
       group: embedded ? 'embedded' : 'standalone',
+      category: embedded ? 'tools' : 'visual',
       enabled,
       ...(embedded ? { configKey: embedded.configKey, offValue: 'off', onValue: embedded.onValue } : {}),
       tags: embedded ? [...embedded.tags] : [id === 'ai' ? 'pure-css' : 'canvas-gpu'],
-      runtimeBytesLabel: enabled ? '' : '0 B',
+      impactLevel: MODULE_IMPACT_LEVELS[id],
+      suspendedLabelKey: enabled ? '' : 'searchDisabledModule',
       attachedDlcs,
       ...getModuleCacheStats(id, root, configDir),
     };
@@ -214,6 +222,7 @@ function rememberUndo(root, moduleId, cfg, memoryStore, sidecarWrites) {
   const keys = embedded ? [embedded.configKey] : moduleId === 'ai' ? ['thoughtTranslate'] : moduleId === 'mascot' ? ['mascot'] : [];
   for (const key of keys) prevConfigPatch[key] = cfg[key];
   if (moduleId === 'wallpaper') prevConfigPatch.featuresWallpaper = cfg.features?.wallpaper;
+  if (moduleId === 'ai') prevConfigPatch.featuresAi = cfg.features?.ai;
   const undo = {
     token, root, moduleId, prevConfigPatch, sidecars, prevModule: memoryStore.modules[moduleId],
     prevSleepingDlcs: { ...memoryStore.sleepingDlcs }, expiresAt: Date.now() + MODULE_UNDO_MS,
@@ -398,6 +407,7 @@ export function disableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
     if (cfg.thoughtTrigger !== undefined) rememberedConfig.thoughtTrigger = cfg.thoughtTrigger;
     if (cfg.thoughtView !== undefined) rememberedConfig.thoughtView = cfg.thoughtView;
     nextCfg.thoughtTranslate = 'off';
+    nextCfg.features = { ...(cfg.features && typeof cfg.features === 'object' && !Array.isArray(cfg.features) ? cfg.features : {}), ai: false };
     for (const suggPath of findSidecarFiles(sidecarRoots, 'obsidian-prism-suggester.json')) {
       const suggCfg = readJsonSafeSync(suggPath, 'obsidian-prism-suggester.json');
       if (suggCfg) {
@@ -506,6 +516,8 @@ function enableModuleInternal(baseDir, moduleId, currentCfg, opts, wakeDlcId) {
         restoredKeys.push(key);
       }
     }
+    nextCfg.features = { ...(cfg.features && typeof cfg.features === 'object' && !Array.isArray(cfg.features) ? cfg.features : {}), ai: true };
+    restoredKeys.push('features.ai');
     if (Object.prototype.hasOwnProperty.call(memSidecar, 'suggesterEnabled')) {
       for (const suggPath of findSidecarFiles(sidecarRoots, 'obsidian-prism-suggester.json')) {
         const suggCfg = readJsonSafeSync(suggPath, 'obsidian-prism-suggester.json');
@@ -601,6 +613,9 @@ export function undoModuleDisable(baseDir, undoToken, currentCfg = null, opts = 
       nextCfg.features = { ...nextCfg.features };
       if (value === undefined) delete nextCfg.features.wallpaper;
       else nextCfg.features.wallpaper = value;
+    } else if (key === 'featuresAi') {
+      nextCfg.features = { ...(nextCfg.features && typeof nextCfg.features === 'object' && !Array.isArray(nextCfg.features) ? nextCfg.features : {}) };
+      nextCfg.features.ai = true;
     } else if (value === undefined) delete nextCfg[key];
     else nextCfg[key] = value;
   }

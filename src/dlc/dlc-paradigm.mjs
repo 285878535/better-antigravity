@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { revertDlcConfig, revertWallpaperConfig } from './dlc-config.mjs';
+import { PERIODIC_3D_ONLY_FILES } from '../channels/builders-studio.cjs';
 import { humanError } from './dlc-errors.mjs';
 
 export const MAX_DLC_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
@@ -50,6 +51,7 @@ function isAllowedExternalUrl(raw) {
   try {
     const parsed = new URL(raw);
     if (parsed.username || parsed.password) return false;
+    if (raw === 'http://www.w3.org/2000/svg' || raw === 'http://www.w3.org/1999/xlink') return true;
     if (parsed.origin === 'https://rmvdesi.github.io') {
       return parsed.pathname.startsWith('/obsidian-prism/') && !/%(?:2f|5c)/i.test(parsed.pathname);
     }
@@ -252,6 +254,14 @@ export function prepareDlcZipInstall(zipBuf, opts, deps) {
     if (!pathCheck.ok) return fail(pathCheck.error, { id: check.manifest.id, locale: opts.locale, file: entry.path, ext: pathCheck.ext });
   }
   const fileMap = new Map(parsed.entries.map((entry) => [entry.path, entry.data]));
+  if (check.manifest.id === 'periodic-keyboard-3d') {
+    const declared = check.manifest.integrity.files;
+    if (manifestEntry.path !== 'dlc.manifest.json' || rawManifest.parentModule !== uiAddon.parentModule
+      || Object.keys(declared).length !== PERIODIC_3D_ONLY_FILES.length
+      || PERIODIC_3D_ONLY_FILES.some((name) => !fileMap.get(name)?.length || !Object.hasOwn(declared, name))) {
+      return fail('dlc_integrity_failed', { id: check.manifest.id, locale: opts.locale });
+    }
+  }
   const fileCheck = validateDlcPackageFiles(check.manifest, fileMap, {
     sha256Hex: deps.sha256Hex, trustedEngineReleases: opts.trustedEngineReleases, zipSha256: actualSha, locale: opts.locale,
   });
@@ -357,7 +367,9 @@ export function commitValidatedDlcEntries(entries, manifest, dlcDir, meta, deps)
       if (!deps.isWithinDir(fs.realpathSync(parentDir), realStaging, true)) throw new Error('zip_slip_detected');
       writeExclusive(destFile, entry.data);
     }
-    const metaJson = `${JSON.stringify({ id: manifest.id, version: manifest.version, source: meta.source || 'offline', ...(meta.mode ? { mode: meta.mode } : {}), sha256: meta.sha256 || '', totalBytes: meta.totalBytes || 0, fileCount: entries.length, installedAt: new Date().toISOString() }, null, 2)}\n`;
+    const periodicManifest = manifest.id === 'periodic-keyboard-3d' && entries.find((entry) => entry.path === 'dlc.manifest.json');
+    const manifestSha256 = periodicManifest && crypto.createHash('sha256').update(periodicManifest.data).digest('hex');
+    const metaJson = `${JSON.stringify({ ...(manifestSha256 ? { manifestSha256 } : {}), id: manifest.id, version: manifest.version, source: meta.source || 'offline', ...(meta.mode ? { mode: meta.mode } : {}), sha256: meta.sha256 || '', totalBytes: meta.totalBytes || 0, fileCount: entries.length, installedAt: new Date().toISOString() }, null, 2)}\n`;
     writeExclusive(path.join(stagingDir, '.dlc-meta.json'), Buffer.from(metaJson, 'utf8'));
     if (targetExists) {
       backupDir = path.join(dlcDir, `.backup-${manifest.id}-${process.pid}-${nonce}`);

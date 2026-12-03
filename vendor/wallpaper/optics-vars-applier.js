@@ -51,37 +51,41 @@
       rt.activeRimRgb = (activeSw.rgb || prof.accentRgb).slice();
 
       const useV2 = Boolean(st._hasV2), stage = slot.stage === 'island' || slot.stage === 'aperture' ? slot.stage : 'melt';
-      const exp = cl(useV2 ? slot.exposure : st.opacity, 0.05, useV2 ? 0.95 : 0.85, 0.4), expT = cl((exp - 0.05) / 0.9, 0, 1, 0.39);
+      const exp = cl(useV2 ? slot.exposure : st.opacity, 0.05, 0.95, 0.4), expT = cl((exp - 0.05) / 0.9, 0, 1, 0.39);
       const rawB = cl(useV2 ? slot.blurPx : st.blurPx, 0, 24, 0), eco = isEco(doc, win);
-      const blurPx = eco && useV2 && !cu.isMediaCustomized(cu.getCurrentMediaKey()) ? 0 : rawB;
-      const mediaOp = useV2 ? 1 : exp, fit = (useV2 ? slot.fit : st.fit) === 'contain' ? 'contain' : 'cover';
+      const curMk = cu.getCurrentMediaKey();
+      const isCust = cu.isMediaCustomized(curMk) || (rawB > 0 && rt.lastCuratedMediaKey === curMk);
+      const blurPx = eco && useV2 && !isCust ? 0 : rawB;
+      const mediaOp = useV2 ? cl(0.28 + Math.pow(expT, 0.72) * 0.72, 0.28, 1, 0.64) : exp;
+      const fit = (useV2 ? slot.fit : st.fit) === 'contain' ? 'contain' : 'cover';
       const blurPad = blurPx > 0 ? Math.min(48, Math.ceil(blurPx * 2)) : 0;
 
-      const tok = cMod.deriveCohesiveSurfaceTokens(rt.activeRimRgb, prof, cl(adv.surfaceCohesion, 0, 1, 0.75));
+      const tintOn = st.adaptiveTint !== false, tintVal = tintOn ? '1' : '0';
+      const tok = cMod.deriveCohesiveSurfaceTokens(tintOn ? rt.activeRimRgb : prof.accentRgb, prof, cl(adv.surfaceCohesion, 0, 1, 0.75));
       const mood = slot.directorMood || 'auto', mTok = tMod.resolveDirectorMoodTokens?.(mood, dna, false) || null;
       const xp = tMod.computeCrossThemeProtection(dna, false, mood);
       const wcag = adv.wcagLock !== false, sMode = (mood === 'focus' || stage === 'island') ? 'smoked' : 'clear';
       rt.highlightRolloff = xp.highlightRolloff;
 
-      const isVid = rt.mediaTag === 'VIDEO', isLive = rt.mediaTag === 'LIVE_SCENE', liveBlurOn = isLive && blurPx > 2;
+      const isVid = rt.mediaTag === 'VIDEO', isLive = rt.mediaTag === 'LIVE_SCENE', vidOrLiveBlurOn = (isVid || isLive) && blurPx > 0.2;
+      const blurStr = `${blurPx > 0 && blurPx < 1 ? +blurPx.toFixed(1) : Math.round(blurPx)}px`;
       let fExpr = 'none';
-      if (isVid || isLive) { if ((isVid && blurPx > 0) || liveBlurOn) fExpr = `blur(${Math.round(blurPx)}px)`; }
+      if (isVid || isLive) { if (vidOrLiveBlurOn) fExpr = `blur(${blurStr})`; }
       else {
         const fp = [];
-        if (blurPx > 0) fp.push(`blur(${Math.round(blurPx)}px)`);
+        if (blurPx > 0) fp.push(`blur(${blurStr})`);
         if (rt.highlightRolloff > 0) fp.push(`brightness(${rt.highlightRolloff}) contrast(1.04) saturate(1.04)`);
         if (fp.length) fExpr = fp.join(' ');
       }
 
-      const tintOn = st.adaptiveTint !== false, tintVal = tintOn ? '1' : '0';
       const z = tMod.computeZonalSmokedGlassAlphas ? tMod.computeZonalSmokedGlassAlphas(dna, mood, exp, false, wcag, sMode) : fallbackZonal(mood, exp, sMode);
       const gRgb = Array.isArray(tok.glassRgb) && tok.glassRgb.length >= 3 ? tok.glassRgb : tok.l1, gCss = tok.glassCss || rgbTuple(gRgb);
       const gRim = tok.glassRimCss || 'rgba(255,255,255,0.09)', gBd = tok.glassBorderCss || 'rgba(255,255,255,0.08)';
       const lm = rt.layoutMetrics;
       const readA = cl(z.readingAlpha, 0.1, 0.86, 0.36);
-      const sideA = cl(z.sidebarAlpha, 0.4, 0.88, 0.54), topA = cl(z.topbarAlpha, 0.2, 0.84, 0.52);
+      const sideA = cl(z.sidebarAlpha, 0.34, 0.88, 0.54), topA = cl(z.topbarAlpha, 0.2, 0.84, 0.52);
       const auxA = cl(z.auxAlpha, 0.44, 0.88, 0.56), inA = cl(z.inputAlpha, 0.5, 0.9, 0.65);
-      const sDim = cl(z.scrimDimAlpha, 0.04, sMode === 'smoked' ? 0.22 : 0.16, 0.09);
+      const sDim = cl(z.scrimDimAlpha, 0.02, sMode === 'smoked' ? 0.30 : 0.24, 0.09);
       const dimOv = useV2 ? sDim : cl(st.dimOverlay, 0, 0.85, 0.45);
       const gBlur = Math.round(cl(z.glassBlurPx, 0, 22, sMode === 'smoked' ? 14 : 10)), gSat = Math.round(cl(z.glassSaturatePct, 100, 125, 108));
 
@@ -133,10 +137,16 @@
       if (!pActive || isPaused()) resetStageTransform();
       else if (rt.stageEl?.style && !rt.stageEl.style.transform) rt.stageEl.style.transform = `translate3d(0px,0px,0) scale(${pScale})`;
       syncParallaxListener?.();
-      const rimT = rgbTuple(rt.activeRimRgb), opV = n3(exp), blV = `${Math.round(blurPx)}px`, bpV = `${blurPad}px`, dmV = n3(dimOv);
-      setSD(rt.rootEl, [['opacity', opV], ['blur', blV], ['filter', fExpr], ['blur-pad', bpV], ['dim', dmV], ['fit', fit]], WP);
+      const rimT = rgbTuple(rt.activeRimRgb), opV = n3(exp), mopV = n3(mediaOp), blV = blurStr, bpV = `${blurPad}px`, dmV = n3(dimOv);
+      setSD(rt.rootEl, [['opacity', opV], ['media-opacity', mopV], ['blur', blV], ['filter', fExpr], ['blur-pad', bpV], ['dim', dmV], ['fit', fit]], WP);
       setSD(rt.stageEl, [['blur-pad', bpV]], WP);
-      setSD(rt.mediaEl, [['opacity', opV], ['blur', blV], ['filter', fExpr], ['fit', fit]], WP);
+      setSD(rt.mediaEl, [['opacity', opV], ['media-opacity', mopV], ['blur', blV], ['filter', fExpr], ['fit', fit]], WP);
+      if (isLive) {
+        if (rt.mediaEl?.style && (rt.liveSceneCtl?.hasFirstFrame?.() || rt.mediaEl.style.opacity !== '0')) rt.mediaEl.style.opacity = mopV;
+        const cov = rt.liveSceneCtl?.getCoverEl?.();
+        if (cov) setSD(cov, [['fit', fit]], WP);
+        rt.liveSceneCtl?.invalidateGeometry?.();
+      }
       setSD(rt.rawMirrorEl, [['fit', fit]], WP); setSD(rt.dimEl, [['dim', dmV]], WP);
       if (doc.body?.style) {
         const sCache = sCacheRef();
@@ -145,10 +155,10 @@
       }
       setSD(h, [['rgb', gCss], ['rim', gRim], ['border', gBd], ['blur', `${gBlur}px`], ['sat', `${gSat}%`], ['read-a', f3(readA)], ['side-a', f3(sideA)], ['top-a', f3(topA)], ['aux-a', f3(auxA)], ['input-a', f3(inA)]], '--ag-wp-glass-');
       setSD(h, [['--ag-wp-dim-alpha', f3(sDim)]]);
-      const hKeys = 'media-opacity scrim-rgb sidebar-rgb tint-rgb rim-rgb reading-alpha sidebar-alpha home-alpha shell-alpha scale split-x'.split(' ');
-      const hVals = [n3(mediaOp), rgbTuple(tok.l0), rgbTuple(tok.l1), rimT, rimT, f3(readA), f3(sideA), f3(homeA), '0.000', String(pScale), `${rt.splitPct.toFixed(2)}%`];
+      const hKeys = 'media-opacity focus-media-opacity scrim-rgb sidebar-rgb tint-rgb rim-rgb reading-alpha sidebar-alpha home-alpha shell-alpha scale split-x'.split(' ');
+      const hVals = [mopV, mopV, rgbTuple(tok.l0), rgbTuple(tok.l1), rimT, rimT, f3(readA), f3(sideA), f3(homeA), '0.000', String(pScale), `${rt.splitPct.toFixed(2)}%`];
       setSD(h, hKeys.map((k, i) => [k, hVals[i]]).concat([0, 1, 2, 3, 4].flatMap((i) => [[`l${i}`, rgbCss(tok[`l${i}`])], [`l${i}-rgb`, rgbTuple(tok[`l${i}`])]]), [['code-bg', rgbCss(tok.codeRgb)], ['code-rgb', rgbTuple(tok.codeRgb)], ['code-head-rgb', rgbTuple(tok.codeHeadRgb)], ['border', tok.border], ['border-strong', tok.borderStrong], ['divider', tok.divider], ['rim-top', tok.rimTop], ['shadow', tok.shadow], ['island-shadow', tok.islandShadow], ['surf-alpha', f3(surfA)], ['comp-alpha', f3(compA)], ['code-alpha', f3(codeA)], ['focal-x', `${Math.round(focalOut.fx * 100)}%`], ['focal-y', `${Math.round(focalOut.fy * 100)}%`], ['obj-pos', focalOut.objPos], ['col-left', `${lm.colLeft.toFixed(1)}px`], ['col-right', `${lm.colRight.toFixed(1)}px`], ['col-width', `${lm.colWidth.toFixed(1)}px`], ['melt-bg', meltGrad], ['sidebar-melt', sideGrad], ['top-guard', topGrad], ['local-cloud', cloudGrad]], AP_KEYS.map(([k, p]) => [k, `${lm[p]}px`])), WP);
-      const brandOn = Boolean(st.enabled && adv.brandResonance !== false), grainOn = Boolean(!eco && adv.filmGrain !== false && st.enabled);
+      const brandOn = Boolean(st.enabled && tintOn && adv.brandResonance !== false), grainOn = Boolean(!eco && adv.filmGrain !== false && st.enabled);
       syncBrandPriorityVars(brandOn, brandOn ? cMod.deriveBrandAccentTokens(rt.activeRimRgb, false, { archetype: dna.archetype, persona: resolvedPersona, sp0Rgb: sp?.sp0?.rgb }) : null);
       for (const [a, v] of [
         [C.WALLPAPER_STAGE_ATTR, stage], [C.WALLPAPER_SCENE_ATTR, lm.scene], [C.WALLPAPER_NARROW_ATTR, lm.narrow ? '1' : '0'],
@@ -157,7 +167,7 @@
         [C.WALLPAPER_GRAIN_ATTR, grainOn ? '1' : null], [C.WALLPAPER_RIM_ATTR, adv.mascotResonance !== false && st.enabled ? '1' : null],
         [C.WALLPAPER_SURFACE_ATTR || 'data-ag-wp-surface', sMode],
         [TINT_A, tintVal], [TINT_S, tintVal], [PERS_A, persona], [MONO_A, tintOn && isMonoP ? '1' : null],
-        [BAURA_A, adv.bottomAura === false ? '0' : '1'], [BRIGHT_A, null], [VBLUR_A, (isVid && blurPx > 0) || liveBlurOn ? '1' : null],
+        [BAURA_A, adv.bottomAura === false ? '0' : '1'], [BRIGHT_A, null], [VBLUR_A, vidOrLiveBlurOn ? '1' : null],
       ]) setAD(h, a, v);
       syncWpLiveAttr();
       const spSig = sp ? [0, 1, 2, 3].map((i) => sp[`sp${i}`]?.hex || '').join(',') : '';
@@ -167,7 +177,7 @@
       if (grainOn && rt.grainEl && !rt.grainEl.style.backgroundImage) { const uri = tMod.getStaticBlueNoiseUri(doc); if (uri) rt.grainEl.style.backgroundImage = `url("${uri}")`; }
 
       rt.homePlaque.sync(); rt.livingStage.syncTheaterAct?.(); rt.livingStage.syncMicaLoop?.();
-      rt.stageBridge?.syncVisualState?.({ focalOut, moodTokens: mTok, prof, layoutMetrics: lm, exposure: exp, blurPx, fit, vibe: slot.vibe, activeRimRgb: rt.activeRimRgb, tokens: tok, highlightRolloff: rt.highlightRolloff, paused: isPaused() });
+      rt.stageBridge?.syncVisualState?.({ focalOut, moodTokens: mTok, prof, layoutMetrics: lm, exposure: exp, blurPx, customized: isCust, fit, vibe: slot.vibe, activeRimRgb: rt.activeRimRgb, tokens: tok, highlightRolloff: rt.highlightRolloff, paused: isPaused() });
     };
   }
 

@@ -1,10 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { ChannelServiceManager } from '../src/daemon/channel-services.mjs';
+import { RpcDispatcher } from '../src/daemon/rpc-dispatcher.mjs';
+import { PRISM_DOCK_BINDING, SUGGESTER_BINDING, THOUGHT_BINDING } from '../src/daemon/constants.mjs';
+import { ThoughtTranslatorService } from '../vendor/thought-translator/translator-service.mjs';
+import { createPromptSuggesterService } from '../vendor/prompt-suggester/suggester-service.mjs';
 
 import {
   DEFAULT_LLM_PROFILES_FILENAME,
@@ -25,6 +32,51 @@ const { PROTECTED_USER_PATHS, isProtectedUserPath } = require(path.join(ROOT, 's
 function mkTmp(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
+
+test('legacy RPC saves refresh Dock state and a Dock save reloads both legacy services across config directories', async (t) => {
+  const baseDir = mkTmp('prism-llm-rpc-');
+  const legacyConfigDir = path.join(baseDir, 'legacy');
+  fs.mkdirSync(legacyConfigDir);
+  const thoughtService = new ThoughtTranslatorService({ configFile: path.join(legacyConfigDir, LEGACY_THOUGHT_FILENAME) });
+  const suggesterService = createPromptSuggesterService({ configDir: legacyConfigDir, translatorService: thoughtService });
+  const services = new ChannelServiceManager({ thoughtService, suggesterService });
+  t.after(async () => { await services.disposeAll(); fs.rmSync(baseDir, { recursive: true, force: true }); });
+  const evals = [];
+  const entry = {
+    mainFrameId: 'main', sidebarHostVerified: true, sidebarHostContextId: 1,
+    contextFrames: new Map([[1, { frameId: 'main', isDefault: true, type: 'default' }]]),
+    session: { send: async (_method, params) => { evals.push(params.expression); } },
+  };
+  const rpc = new RpcDispatcher({
+    sessionRegistry: { sessions: new Map([[1, entry]]) },
+    channelOrchestrator: { _rootDir: baseDir, isRunning: () => true, services,
+      ensureThoughtService: () => services.ensureThoughtService(),
+      ensureSuggesterService: () => services.ensureSuggesterService() },
+  });
+  rpc.legacyConfigDir = legacyConfigDir;
+  const call = (name, action, payload = {}) => rpc.handleBindingCall(entry, {
+    name, payload: JSON.stringify({ id: 1, action, payload, input: payload }), executionContextId: 1,
+  });
+  const profile = { id: 'legacy-test', baseUrl: 'https://example.com/v1', apiKey: 'test-key-secret', model: 'old-model' };
+  await call(THOUGHT_BINDING, 'save-config', { profiles: [profile], activeProfileId: profile.id });
+  await call(SUGGESTER_BINDING, 'save-config', { enabled: true, activeProfileId: profile.id });
+  const state = await call(PRISM_DOCK_BINDING, 'llm-state');
+  assert.equal(state.bindings.thought.profileId, profile.id);
+  assert.equal(state.bindings.suggester.enabled, true);
+  assert.equal(state.profiles[0].apiKey, 'tes****ret');
+  assert.ok(evals.some((expr) => expr.includes('__agPrismDock.sync()')));
+  const saved = await call(PRISM_DOCK_BINDING, 'llm-save-profile', { ...profile, model: 'new-model', apiKey: 'new-test-key' });
+  assert.equal(saved.ok, true);
+  assert.equal(thoughtService.loadStore().profiles[0].apiKey, 'new-test-key');
+  assert.equal(thoughtService.loadStore().profiles[0].model, 'new-model');
+  assert.equal(suggesterService.getConfigSync().activeProfileId, profile.id);
+  const bindings = await call(PRISM_DOCK_BINDING, 'llm-save-bindings', { thought: { modelOverride: 'translation-only' } });
+  assert.equal(bindings.ok, true);
+  assert.equal(thoughtService.loadStore().profiles[0].model, 'translation-only');
+  assert.equal((await suggesterService.getPublicState()).backend.model, 'new-model');
+  assert.ok(evals.some((expr) => expr.includes('__prismThoughtUiHandle?.reloadConfig')));
+  assert.ok(evals.every((expr) => !expr.includes('new-test-key') && !expr.includes('test-key-secret')));
+});
 
 test('首次加载无感迁移旧版 multi-profile thought + suggester 配置且绝不删除旧文件', () => {
   const dir = mkTmp('prism-llm-mig-multi-');
@@ -111,6 +163,82 @@ test('首次加载无感迁移旧版 multi-profile thought + suggester 配置且
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('legacy LLM settings import changed files and mirror new profile credentials without dropping custom fields', () => {
+  const dir = mkTmp('prism-llm-bidirectional-');
+  try {
+    const thoughtPath = path.join(dir, LEGACY_THOUGHT_FILENAME);
+    const suggesterPath = path.join(dir, LEGACY_SUGGESTER_FILENAME);
+    fs.writeFileSync(thoughtPath, JSON.stringify({
+      mode: 'llm',
+      activeProfileId: 'thought-main',
+      customPrompt: 'retain this template',
+      profiles: [{ id: 'thought-main', name: 'Thought', baseUrl: 'https://api.example.com/v1', apiKey: 'old-secret-key-111', model: 'old-model', customField: 'keep' }],
+    }, null, 2));
+    fs.writeFileSync(suggesterPath, JSON.stringify({
+      enabled: true,
+      activeProfileId: 'suggest-main',
+      modelsByProfile: { 'suggest-main': 'suggest-old-model' },
+      triggerRules: ['keep'],
+      profiles: [{ id: 'suggest-main', baseUrl: 'https://api.example.net/v1', apiKey: 'suggest-secret-key-222', model: 'suggest-old-model' }],
+    }, null, 2));
+
+    let reloads = 0;
+    const svc = createLlmProfilesService({ configDir: dir, onLegacyConfigSynced: () => { reloads += 1; } });
+    const imported = svc.getSanitizedState();
+    assert.equal(imported.profiles.length, 2);
+    assert.equal(imported.bindings.thought.mode, 'llm');
+    assert.equal(imported.bindings.suggester.enabled, true);
+    assert.equal(imported.profiles.find((profile) => profile.id === 'thought-main').legacyOrigin, 'thought');
+    assert.equal(imported.profiles.find((profile) => profile.id === 'suggest-main').legacyOrigin, 'suggester');
+    assert.equal(imported.profiles.find((profile) => profile.id === 'thought-main').apiKey, 'old****111');
+    assert.equal(fs.readFileSync(thoughtPath, 'utf8').includes('retain this template'), true);
+
+    const saved = svc.saveProfile({
+      id: 'thought-main', name: 'Thought', baseUrl: 'https://api.example.com/v1',
+      apiKey: 'new-plain-key-333', defaultModel: 'new-model', protocol: 'openai-compat', timeoutMs: 9000, useProxy: false,
+    });
+    assert.equal(saved.ok, true);
+    const thoughtRaw = JSON.parse(fs.readFileSync(thoughtPath, 'utf8'));
+    assert.equal(thoughtRaw.customPrompt, 'retain this template');
+    assert.equal(thoughtRaw.profiles[0].customField, 'keep');
+    assert.equal(thoughtRaw.profiles[0].apiKey, 'new-plain-key-333');
+    assert.equal(thoughtRaw.profiles[0].model, 'new-model');
+    assert.equal(thoughtRaw.profiles[0].timeoutMs, 9000);
+    assert.equal(thoughtRaw.profiles[0].useProxy, false);
+    assert.equal(JSON.parse(fs.readFileSync(suggesterPath, 'utf8')).triggerRules[0], 'keep');
+    assert.equal(svc.getSanitizedState().profiles.find((profile) => profile.id === 'thought-main').apiKey.includes('new-plain-key-333'), false);
+
+    const future = Date.now() + 5000;
+    const updated = JSON.parse(fs.readFileSync(thoughtPath, 'utf8'));
+    updated.profiles[0].apiKey = 'changed-from-legacy-444';
+    updated.profiles[0].model = 'external-model';
+    fs.writeFileSync(thoughtPath, JSON.stringify(updated, null, 2));
+    fs.utimesSync(thoughtPath, new Date(future), new Date(future));
+    const refreshed = svc.getSanitizedState();
+    assert.equal(refreshed.profiles.find((profile) => profile.id === 'thought-main').defaultModel, 'external-model');
+    assert.equal(svc.getProfileSecret('thought-main').apiKey, 'changed-from-legacy-444');
+    assert.ok(reloads >= 3);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(dir, DEFAULT_LLM_PROFILES_FILENAME)).mode & 0o777, 0o600);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('legacy profiles sharing an endpoint and ID preserve their separate credentials', (t) => {
+  const dir = mkTmp('prism-llm-legacy-collision-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const raw = { id: 'default', baseUrl: 'https://example.com/v1', model: 'model' };
+  fs.writeFileSync(path.join(dir, LEGACY_THOUGHT_FILENAME), JSON.stringify({ ...raw, apiKey: 'thought-key' }));
+  const file = path.join(dir, LEGACY_SUGGESTER_FILENAME);
+  fs.writeFileSync(file, JSON.stringify({ ...raw, apiKey: 'suggester-key', enabled: true }));
+  const svc = createLlmProfilesService({ configDir: dir });
+  const { thought, suggester } = svc.getSanitizedState().bindings;
+  assert.notEqual(suggester.profileId, thought.profileId);
+  fs.writeFileSync(file, JSON.stringify({ ...raw, apiKey: 'updated-suggester-key', enabled: true }));
+  assert.equal(svc.resolveBinding('suggester').profile.apiKey, 'updated-suggester-key');
+  assert.equal(svc.resolveBinding('thought').profile.apiKey, 'thought-key');
 });
 
 test('首次加载兼容单配置格式旧版 obsidian-prism-thought.json 无感迁移', () => {
@@ -554,4 +682,109 @@ test('PROTECTED_USER_PATHS 与 sensitive-path-rules.json 覆盖新配置资产�
   assert.ok(rules.basenames.includes('obsidian-prism-thought.json'));
   assert.ok(rules.basenames.includes('llm-profiles.json'));
   assert.equal(new Set(rules.basenames).size, rules.basenames.length, 'basenames 不得含重复条目');
+});
+
+test('Profile probe uses the validated address and keeps Host/SNI', async () => {
+  const tmpDir = mkTmp('ag-prism-p14-pin-');
+  try {
+    const svc = createLlmProfilesService({ configDir: tmpDir });
+    let dnsCalls = 0;
+    let capturedOpts = null;
+    const pinnedRes = await svc.testProfile(
+      { protocol: 'openai-compat', baseUrl: 'https://rebind.example/v1', apiKey: 'sk-pin-secret-123456' },
+      {
+        dnsLookup: async () => {
+          dnsCalls += 1;
+          return dnsCalls === 1 ? [{ address: '93.184.216.34', family: 4 }] : [{ address: '127.0.0.1', family: 4 }];
+        },
+        requestImpl: (reqOpts, onRes) => {
+          capturedOpts = reqOpts;
+          const req = new EventEmitter();
+          req.destroy = () => {};
+          req.end = () => {
+            const res = new EventEmitter();
+            res.statusCode = 200;
+            res.resume = () => {};
+            res.destroy = () => {};
+            process.nextTick(() => onRes(res));
+          };
+          return req;
+        },
+      }
+    );
+    assert.equal(pinnedRes.ok, true);
+    assert.equal(pinnedRes.status, 200);
+    assert.equal(dnsCalls, 1);
+    assert.ok(capturedOpts && typeof capturedOpts.lookup === 'function');
+    assert.equal(capturedOpts.headers.Host, 'rebind.example');
+    assert.equal(capturedOpts.servername, 'rebind.example');
+    assert.equal(capturedOpts.agent, false);
+    const singleLookup = await new Promise((resolve, reject) =>
+      capturedOpts.lookup('rebind.example', {}, (err, addr, fam) => (err ? reject(err) : resolve({ addr, fam })))
+    );
+    assert.deepEqual(singleLookup, { addr: '93.184.216.34', fam: 4 });
+    const allLookup = await new Promise((resolve, reject) =>
+      capturedOpts.lookup('rebind.example', { all: true }, (err, list) => (err ? reject(err) : resolve(list)))
+    );
+    assert.deepEqual(allLookup, [{ address: '93.184.216.34', family: 4 }]);
+    assert.equal(dnsCalls, 1);
+    let reqCalledOnEmpty = false;
+    const emptyRes = await svc.testProfile(
+      { protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1' },
+      {
+        skipDnsLookup: true,
+        requestImpl: () => {
+          reqCalledOnEmpty = true;
+          throw new Error('must_not_connect_without_pinned_ip');
+        },
+      }
+    );
+    assert.equal(emptyRes.ok, false);
+    assert.equal(emptyRes.blocked, true);
+    assert.equal(reqCalledOnEmpty, false);
+    let receivedAuth = '';
+    let receivedHost = '';
+    const srv = http.createServer((req, res) => {
+      receivedAuth = String(req.headers.authorization || '');
+      receivedHost = String(req.headers.host || '');
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"data":[]}');
+    });
+    await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = srv.address();
+      const liveRes = await svc.testProfile({
+        protocol: 'openai-compat',
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        apiKey: 'sk-live-loopback-999',
+      });
+      assert.equal(liveRes.ok, true);
+      assert.equal(liveRes.status, 200);
+      assert.equal(receivedAuth, 'Bearer sk-live-loopback-999');
+      assert.equal(receivedHost, `127.0.0.1:${port}`);
+    } finally {
+      await new Promise((resolve) => srv.close(resolve));
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Profile undo keeps one entry per profile and evicts the oldest entry at 24', (t) => {
+  const baseDir = mkTmp('prism-llm-undo-');
+  t.after(() => fs.rmSync(baseDir, { recursive: true, force: true }));
+  const service = createLlmProfilesService({ configDir: baseDir });
+  for (let i = 0; i < 25; i += 1) {
+    assert.equal(service.saveProfile({ id: `profile-${i}`, baseUrl: 'https://example.com/v1', model: 'm' }).ok, true);
+  }
+  const disable = (id) => service.disableProfile(id, { readConfig: () => ({}) }).undoToken;
+  const original = disable('profile-0');
+  assert.ok(original);
+  const duplicate = disable('profile-0');
+  assert.ok(duplicate);
+  assert.equal(service._profileUndo.has(original), false);
+  assert.equal(service._profileUndo.size, 1);
+  for (let i = 1; i < 25; i += 1) assert.ok(disable(`profile-${i}`));
+  assert.equal(service._profileUndo.size, 24);
+  assert.equal(service._profileUndo.has(duplicate), false);
 });

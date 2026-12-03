@@ -2,8 +2,11 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const {
+  assertSafeRegularFileSync,
   getFileSig,
   sha256Text,
   computeHash,
@@ -27,6 +30,62 @@ const PERIODIC_PICKER_ALL_GLOBALS_STR =
   '__agPrismKeyboard3D,__agPrismPeriodicKeyboard3D,__agPrismOledScreen,__agPrismGrainAssets,' +
   '__agPeriodicAudioFx,__agPeriodicModelCatalog,__agPeriodicHostBridge,__agPeriodicOrchLiveBadge,__agPeriodicBentoUi,' +
   '__agPeriodicPbrGrainAssets,__agPeriodicOledScreen,__agPeriodicKeyboard3D';
+
+const PERIODIC_3D_ONLY_FILES = Object.freeze(
+  PERIODIC_PICKER_MODULE_FILES.filter((name) => !PERIODIC_PICKER_2D_MODULE_FILES.includes(name))
+);
+const PERIODIC_3D_DLC_ID = 'periodic-keyboard-3d';
+const MAX_PERIODIC_DLC_BYTES = 64 * 1024 * 1024;
+const MAX_PERIODIC_METADATA_BYTES = 64 * 1024;
+const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
+
+function readVerifiedPeriodic3d({ homeDir = os.homedir(), dlcDir, rootDir = path.resolve(__dirname, '..', '..') } = {}) {
+  const dlcRoot = dlcDir || path.join(homeDir, '.gemini', 'antigravity', 'sidecar_data', 'obsidian-prism', 'dlc');
+  const dir = path.resolve(dlcRoot, PERIODIC_3D_DLC_ID);
+  function readFile(file, maxBytes) {
+    const { stat } = assertSafeRegularFileSync(file, maxBytes);
+    if (stat.nlink > 1 || stat.size <= 0) throw new Error('invalid_dlc_file');
+    return fs.readFileSync(file);
+  }
+  try {
+    const realDir = fs.realpathSync(dir);
+    if (path.relative(dir, realDir)) return null;
+    if (rootDir) {
+      const lifecyclePath = path.join(rootDir, 'backups', 'snapshots', 'module-memory.json');
+      try {
+        const lifecycle = JSON.parse(readFile(lifecyclePath, MAX_PERIODIC_METADATA_BYTES));
+        if (lifecycle?.sleepingDlcs?.[PERIODIC_3D_DLC_ID] || lifecycle?.disabledDlcs?.[PERIODIC_3D_DLC_ID]) return null;
+      } catch (error) {
+        if (error.code !== 'ENOENT') return null;
+      }
+    }
+    const meta = JSON.parse(readFile(path.join(dir, '.dlc-meta.json'), MAX_PERIODIC_METADATA_BYTES));
+    const manifestData = readFile(path.join(dir, 'dlc.manifest.json'), MAX_PERIODIC_METADATA_BYTES);
+    const manifestHash = sha256(manifestData);
+    if (meta?.id !== PERIODIC_3D_DLC_ID || meta.sleeping === true || meta.manifestSha256 !== manifestHash) return null;
+    const manifest = JSON.parse(manifestData.toString('utf8').replace(/^\uFEFF/, ''));
+    const files = manifest?.integrity?.files;
+    if (manifest?.id !== meta.id || manifest.kind !== 'ui-addon' || manifest.parentModule !== 'periodicModelPicker'
+      || manifest.version !== meta.version || manifest.sleeping === true || manifest.integrity?.algorithm !== 'sha256'
+      || !files || Object.keys(files).length !== PERIODIC_3D_ONLY_FILES.length) return null;
+    let remaining = MAX_PERIODIC_DLC_BYTES;
+    const contents = new Map();
+    for (const name of PERIODIC_3D_ONLY_FILES) {
+      if (remaining <= 0) return null;
+      const file = readFile(path.join(dir, name), remaining);
+      remaining -= file.length;
+      if (remaining < 0 || sha256(file) !== files[name]) return null;
+      contents.set(name, file);
+    }
+    return { dir, manifestHash, contents };
+  } catch {
+    return null;
+  }
+}
+
+function resolveVerifiedPeriodic3dDir(opts) {
+  return readVerifiedPeriodic3d(opts)?.dir ?? null;
+}
 
 function normalizeChannelLocale9(raw, detectSystemUiLocale) {
   const s0 = String(raw || 'auto').trim().toLowerCase().replace(/_/g, '-');
@@ -60,36 +119,13 @@ function createStudioChannelBuilders({ rootDir, readConfig, detectSystemUiLocale
 
   // 纯数据表模块（非热渲染循环）保留属性键池化，给 Ch8 820 KB 预算留足充裕安全余量，其余热交互/渲染模块恢复原生 V8 .prop IC
   const PERIODIC_PICKER_DATA_ONLY_MODULES = new Set(['pbr-grain-assets.js', 'model-catalog.js']);
-  // 3D 模式必需核心资源清单：任一缺失或不可读时自动平滑降级回 standard（2D 模块列表）防止白屏报错
-  const PERIODIC_PICKER_3D_REQUIRED_FILES = Object.freeze([
-    'pbr-grain-assets.js',
-    'oled-cyber-screen.js',
-    'keyboard-3d-gl.js',
-    'bento-ui.js',
-    'periodic-picker.js',
-  ]);
-
-  function hasPeriodicPicker3dAssets() {
-    const baseDir = path.join(rootDir, 'vendor', 'periodic-picker');
-    for (const name of PERIODIC_PICKER_3D_REQUIRED_FILES) {
-      const fp = path.join(baseDir, name);
-      try {
-        fs.accessSync(fp, fs.constants.R_OK);
-        const st = fs.statSync(fp);
-        if (!st || !st.isFile() || st.size <= 0) return false;
-      } catch {
-        return false;
-      }
-    }
-    return true;
+  function hasPeriodicPicker3dAssets(opts = {}) {
+    return Boolean(resolveVerifiedPeriodic3dDir({ ...opts, rootDir }));
   }
 
-  function resolveEffectivePeriodicPickerMode(cfg) {
+  function resolveEffectivePeriodicPickerMode(cfg, opts = {}) {
     const requested = resolvePeriodicPickerMode(cfg);
-    if (requested === 'keyboard3d' && !hasPeriodicPicker3dAssets()) {
-      return 'standard';
-    }
-    return requested;
+    return requested === 'keyboard3d' && !hasPeriodicPicker3dAssets(opts) ? 'standard' : requested;
   }
 
   function readCompiledPeriodicPickerStubAssets(opts = null) {
@@ -132,7 +168,7 @@ function createStudioChannelBuilders({ rootDir, readConfig, detectSystemUiLocale
   // 第八通道首帧轻触发桩（<2 KB）：三态识别（standard/keyboard3d 启轻桩，off 零注入）；3D 资源缺失时自动平滑降级为 standard；若页面已挂载模式与目标模式不一致则先对称拆旧再挂桩
   function buildPeriodicPickerStubExpression(config = null, opts = null) {
     const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
-    const targetMode = resolveEffectivePeriodicPickerMode(cfg);
+    const targetMode = resolveEffectivePeriodicPickerMode(cfg, opts || {});
     if (targetMode === 'off') {
       return '';
     }
@@ -175,19 +211,17 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   })()`;
   }
 
-  function readCompiledPeriodicPickerAssets(opts = null, mode = 'standard', targetLang = 'en') {
-    let resolvedMode = mode === 'keyboard3d' || mode === '3d' ? 'keyboard3d' : 'standard';
-    if (resolvedMode === 'keyboard3d' && !hasPeriodicPicker3dAssets()) {
-      resolvedMode = 'standard';
-    }
-    const is3d = resolvedMode === 'keyboard3d';
+  function readCompiledPeriodicPickerAssets(opts, periodic3d, targetLang) {
+    const is3d = Boolean(periodic3d);
+    const resolvedMode = is3d ? 'keyboard3d' : 'standard';
     const resolvedLang = is3d ? normalizeChannelLocale9(targetLang, detectSystemUiLocale) : '';
     const moduleList = is3d ? PERIODIC_PICKER_MODULE_FILES : PERIODIC_PICKER_2D_MODULE_FILES;
     const entryFile = is3d ? 'periodic-picker.js' : 'periodic-2d-picker.js';
     const cacheChannelName = is3d ? 'periodicPicker' : 'periodicPicker2d';
 
     const baseDir = path.join(rootDir, 'vendor', 'periodic-picker');
-    const rtPath = path.join(baseDir, entryFile);
+    const sourceDir = is3d ? periodic3d.dir : baseDir;
+    const rtPath = path.join(sourceDir, entryFile);
     if (!fs.existsSync(rtPath)) {
       return { sig: '', minRuntime: '', codeHash: '', mode: resolvedMode };
     }
@@ -196,13 +230,20 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const presentModules = [];
     const sigParts = [`mode:${resolvedMode}`];
     if (is3d) {
-      sigParts.push(`lang:${resolvedLang}`);
+      sigParts.push(`dlc:${periodic3d.manifestHash}`, `lang:${resolvedLang}`);
       sigParts.push(`i18n9:${hasI18n9Loc ? getFileSig(i18n9LocPath) : 'none'}`);
     }
     for (const name of moduleList) {
+      if (is3d && PERIODIC_3D_ONLY_FILES.includes(name)) {
+        presentModules.push({
+          name, content: periodic3d.contents.get(name),
+          fullPath: path.join(periodic3d.dir, name), rel: `dlc/${PERIODIC_3D_DLC_ID}/${name}`,
+        });
+        continue;
+      }
       const filePath = path.join(baseDir, name);
       if (fs.existsSync(filePath)) {
-        presentModules.push({ name, filePath, rel: `vendor/periodic-picker/${name}` });
+        presentModules.push({ name, fullPath: filePath, rel: `vendor/periodic-picker/${name}` });
         sigParts.push(`${name}:${getFileSig(filePath)}`);
       } else {
         sigParts.push(`${name}:none`);
@@ -214,11 +255,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
       return curMem;
     }
-    const fileEntries = presentModules.map((mod) => ({
-      rel: mod.rel,
-      fullPath: mod.filePath,
-      name: mod.name,
-    }));
+    const fileEntries = [...presentModules];
     if (hasI18n9Loc) {
       fileEntries.push({
         rel: 'vendor/periodic-picker/periodic-i18n-9loc.js',
@@ -226,7 +263,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         name: 'periodic-i18n-9loc.js',
       });
     }
-    const extraTag = `${resolvedMode}:${resolvedLang}:${presentModules.map((mod) => mod.name).join(',')}`;
+    const extraTag = `${resolvedMode}:${resolvedLang}:${presentModules.map((mod) => mod.name).join(',')}${is3d ? `:${periodic3d.manifestHash}` : ''}`;
     return bundleCache.resolveChannelAssetsWithDiskCache({
       channelName: cacheChannelName,
       sig,
@@ -273,15 +310,15 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   // 第八通道按模式条件编译按需注入：standard 仅打 2D 模块，keyboard3d 打完整 3D 包（3D 核心资源缺失/不可读时自动平滑降级回 standard 2D），off 返回 ''；支持跨模式无缝对称热切
   function buildPeriodicPickerExpression(config = null, opts = null) {
     const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
-    let targetMode = resolveEffectivePeriodicPickerMode(cfg);
-    if (targetMode === 'off') {
-      return '';
+    const requested = resolvePeriodicPickerMode(cfg);
+    if (requested === 'off') return '';
+    const periodic3d = requested === 'keyboard3d' ? readVerifiedPeriodic3d({ ...opts, rootDir }) : null;
+    const language = cfg.language || cfg.lang || 'auto';
+    let assets = readCompiledPeriodicPickerAssets(opts, periodic3d, language);
+    if (periodic3d && (!assets.minRuntime || !assets.codeHash)) {
+      assets = readCompiledPeriodicPickerAssets(opts, null, language);
     }
-    let assets = readCompiledPeriodicPickerAssets(opts, targetMode, cfg.language || cfg.lang || 'auto');
-    if (targetMode === 'keyboard3d' && (!assets.minRuntime || !assets.codeHash)) {
-      targetMode = 'standard';
-      assets = readCompiledPeriodicPickerAssets(opts, targetMode, cfg.language || cfg.lang || 'auto');
-    }
+    const targetMode = assets.mode;
     const { minRuntime, codeHash } = assets;
     if (!minRuntime || !codeHash) {
       return '';
@@ -552,6 +589,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     ...wallpaperBuilders,
     shouldEnablePeriodicPicker,
     hasPeriodicPicker3dAssets,
+    resolveEffectivePeriodicPickerMode,
     buildPeriodicPickerStubExpression,
     buildPeriodicPickerExpression,
     shouldEnableHomeStudio,
@@ -563,4 +601,6 @@ module.exports = {
   PERIODIC_PICKER_MODULE_FILES,
   PERIODIC_PICKER_2D_MODULE_FILES,
   createStudioChannelBuilders,
+  PERIODIC_3D_ONLY_FILES,
+  resolveVerifiedPeriodic3dDir,
 };

@@ -8,7 +8,11 @@ import zlib from 'node:zlib';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import {
+  BUILTIN_DLC_CATALOG,
   DLC_MANIFEST_URL,
+  createDlcManagerService,
+  installPack,
+  resolveVerifiedPeriodic3dDir,
   CLASSIC_THEME_MANIFEST,
   BLOCKED_DLC_EXTENSIONS,
   MAX_DLC_UNCOMPRESSED_BYTES,
@@ -20,6 +24,9 @@ import {
   importOfflineZip,
   uninstallPack,
 } from '../src/daemon/dlc-manager-service.mjs';
+import { buildPeriodic3dZip } from '../scripts/build-dlc-pack.mjs';
+import { collectNativePluginEntries, createInstallManifestPayload } from '../scripts/build-common.mjs';
+import { applyManifestAtomicUpgrade } from '../src/platform/install-manifest.cjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -443,23 +450,24 @@ test('builders-studio.cjs smoothly degrades keyboard3d to standard 2D when 3D as
       bundleCache,
     });
 
-    assert.equal(builders.hasPeriodicPicker3dAssets(), false);
+    const opts = { dlcDir: path.join(tmpRoot, 'dlc'), noDiskCache: true };
+    assert.equal(builders.hasPeriodicPicker3dAssets(opts), false);
 
     // 1) Stub 表达式自动平滑降级为 standard
     const stubExpr = builders.buildPeriodicPickerStubExpression(
       { periodicModelPicker: 'keyboard3d', language: 'zh-CN' },
-      { noDiskCache: true }
+      opts
     );
     assert.ok(stubExpr.includes('targetMode="standard"'), 'Stub must degrade targetMode to standard when 3D assets missing');
 
     // 2) Full 表达式自动平滑降级为 standard（打入 2D 模块，不含 3D 渲染器实现，与 standard 模式 100% 一致，不白屏返回空串）
     const expr = builders.buildPeriodicPickerExpression(
       { periodicModelPicker: 'keyboard3d', language: 'zh-CN' },
-      { noDiskCache: true }
+      opts
     );
     const standardExpr = builders.buildPeriodicPickerExpression(
       { periodicModelPicker: 'standard', language: 'zh-CN' },
-      { noDiskCache: true }
+      opts
     );
     assert.ok(expr.length > 1000, 'Fallback 2D bundle expression must be non-empty');
     assert.ok(expr.includes('const targetMode = "standard";'), 'Must smoothly degrade targetMode to standard');
@@ -468,5 +476,121 @@ test('builders-studio.cjs smoothly degrades keyboard3d to standard 2D when 3D as
     assert.equal(expr, standardExpr, 'Degraded keyboard3d output must match standard 2D output identically');
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('official 3D archive installs via explicit ZIP, hosted catalog, local archive and source checkout', async () => {
+  const root = makeTempDir('prism-periodic-install-');
+  const id = 'periodic-keyboard-3d';
+  const pluginDir = path.join(root, 'plugin');
+  const catalog = BUILTIN_DLC_CATALOG.find((pack) => pack.id === id);
+  const outDir = path.join(pluginDir, 'dist', 'dlc');
+  const built = buildPeriodic3dZip({ rootDir: ROOT_DIR, outDir });
+  const zip = fs.readFileSync(built.zipPath);
+  const catalogJson = JSON.parse(fs.readFileSync(built.manifestPath, 'utf8'));
+  const fetchFn = async (url) => url === DLC_MANIFEST_URL ? makeJsonResponse(catalogJson) : makeBinResponse(zip);
+  const missingCatalog = async () => makeJsonResponse({ packs: [] });
+  const offline = async () => { throw new Error('offline'); };
+  const dnsLookup = async () => [{ address: '185.199.108.153', family: 4 }];
+  const dlcOpts = (tag) => ({ dlcDir: path.join(root, tag), pluginDir, dnsLookup });
+  try {
+    assert.equal(catalog.estimatedBytes, 1510000);
+    assert.equal(catalog.localZipSupported, true);
+    assert.equal(built.sha256, makeSha256(zip));
+    assert.deepEqual(catalogJson.packs[0].files, built.files);
+    assert.equal(built.files.length, 6);
+    const explicit = await installPack(id, { ...dlcOpts('explicit'), zipPath: built.zipPath, fetchFn: () => assert.fail('explicit ZIP used network') });
+    assert.equal(explicit.ok, true);
+    for (const file of built.files) {
+      assert.equal(makeSha256(fs.readFileSync(path.join(explicit.installDir, file))), explicit.manifest.integrity.files[file]);
+    }
+    const service = createDlcManagerService(dlcOpts('remote'));
+    assert.equal((await service.installRemotePack(id, { fetchFn })).ok, true);
+    const badCatalog = { packs: [{ ...catalogJson.packs[0], sha256: '0'.repeat(64) }] };
+    const bad = await installPack(id, { ...dlcOpts('bad'), fetchFn: async (url) => url === DLC_MANIFEST_URL ? makeJsonResponse(badCatalog) : makeBinResponse(zip) });
+    assert.equal(bad.error, 'sha256_mismatch');
+    assert.equal(fs.existsSync(path.join(root, 'bad', id)), false);
+    assert.equal((await installPack(id, { ...dlcOpts('prebuilt'), fetchFn: missingCatalog })).ok, true);
+
+    const sourceRoot = path.join(root, 'source');
+    const pickerDir = path.join(sourceRoot, 'vendor', 'periodic-picker');
+    fs.mkdirSync(pickerDir, { recursive: true });
+    fs.writeFileSync(path.join(sourceRoot, '.git'), 'worktree fixture');
+    for (const name of built.files) {
+      fs.copyFileSync(path.join(ROOT_DIR, 'vendor', 'periodic-picker', name), path.join(pickerDir, name));
+    }
+    assert.equal((await installPack(id, { ...dlcOpts('built'), rootDir: sourceRoot, fetchFn: offline })).ok, true);
+    assert.equal(fs.existsSync(path.join(sourceRoot, 'dist')), false);
+
+    fs.unlinkSync(built.zipPath);
+    const unavailable = await installPack(id, { ...dlcOpts('unavailable'), fetchFn: offline });
+    assert.equal(unavailable.code, 'dlc_download_failed');
+    assert.deepEqual(Object.keys(unavailable.humanError), ['what', 'why', 'action']);
+    assert.equal(fs.existsSync(path.join(root, 'unavailable', id)), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Ch8 reads only verified DLC bytes and the install manifest removes old 3D source copies', () => {
+  const root = makeTempDir('prism-periodic-channel-');
+  const dlcDir = path.join(root, 'dlc');
+  const pluginDir = path.join(root, 'plugin');
+  const cdp = require('../cdp.js');
+  const cfg = { periodicModelPicker: 'keyboard3d', language: 'en' };
+  const opts = { dlcDir, noDiskCache: true };
+  const id = 'periodic-keyboard-3d';
+  try {
+    const built = buildPeriodic3dZip({ rootDir: ROOT_DIR, outDir: path.join(root, 'archive') });
+    const removedPaths = built.files.map((name) => `vendor/periodic-picker/${name}`);
+    const entries = collectNativePluginEntries();
+    const managedFiles = new Set(entries.map((entry) => entry.name));
+    for (const rel of removedPaths) assert.equal(managedFiles.has(`native-plugin/${rel}`), false, rel);
+    assert.ok(managedFiles.has('native-plugin/vendor/periodic-picker/periodic-2d-picker.js'));
+    const { manifest } = createInstallManifestPayload({ pluginEntries: entries });
+    for (const rel of removedPaths) {
+      assert.ok(manifest.obsoletePaths.includes(rel), rel);
+      const legacy = path.join(pluginDir, rel);
+      fs.mkdirSync(path.dirname(legacy), { recursive: true });
+      fs.writeFileSync(legacy, 'old 3D source');
+    }
+    const stagedFiles = new Map(entries.map(({ name, data }) => [name.slice('native-plugin/'.length), data]));
+    const configPath = path.join(pluginDir, 'config.json');
+    fs.writeFileSync(configPath, JSON.stringify(cfg));
+    applyManifestAtomicUpgrade({ targetDir: pluginDir, stagedFiles, manifest, scope: 'plugin' });
+    for (const rel of removedPaths) assert.equal(fs.existsSync(path.join(pluginDir, rel)), false, rel);
+    assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), cfg);
+
+    const standard = cdp.buildPeriodicPickerExpression({ ...cfg, periodicModelPicker: 'standard' }, opts);
+    assert.equal(cdp.buildPeriodicPickerExpression(cfg, opts), standard);
+    const install = importOfflineZip(built.zipPath, { dlcDir });
+    assert.equal(install.ok, true);
+    assert.equal(resolveVerifiedPeriodic3dDir({ dlcDir }), install.installDir);
+    const installedCdp = require(path.join(pluginDir, 'cdp.js'));
+    const expr = installedCdp.buildPeriodicPickerExpression(cfg, opts);
+    assert.ok(Buffer.byteLength(expr, 'utf8') <= 820 * 1024);
+    assert.match(expr, /const targetMode = "keyboard3d";/);
+    assert.match(expr, /createKeyboard3DRenderer/);
+    assert.match(cdp.buildPeriodicPickerStubExpression(cfg, opts), /targetMode="keyboard3d"/);
+    const memoryPath = path.join(pluginDir, 'backups', 'snapshots', 'module-memory.json');
+    fs.mkdirSync(path.dirname(memoryPath), { recursive: true });
+    fs.writeFileSync(memoryPath, JSON.stringify({ sleepingDlcs: { [id]: { parentModule: 'periodicModelPicker' } } }));
+    assert.equal(installedCdp.buildPeriodicPickerExpression(cfg, opts), standard);
+    fs.unlinkSync(memoryPath);
+    const metaPath = path.join(install.installDir, '.dlc-meta.json');
+    const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    fs.writeFileSync(metaPath, JSON.stringify({ ...meta, sleeping: true }));
+    assert.equal(cdp.buildPeriodicPickerExpression(cfg, opts), standard);
+    fs.writeFileSync(metaPath, JSON.stringify(meta));
+    fs.appendFileSync(path.join(install.installDir, 'keyboard-3d-gl.js'), '// changed');
+    assert.equal(resolveVerifiedPeriodic3dDir({ dlcDir }), null);
+    assert.equal(cdp.buildPeriodicPickerExpression(cfg, opts), standard);
+
+    assert.equal(uninstallPack(id, { pluginDir, dlcDir }).ok, true);
+    assert.equal(fs.existsSync(install.installDir), false);
+    assert.equal(JSON.parse(fs.readFileSync(configPath, 'utf8')).periodicModelPicker, 'standard');
+    assert.equal(cdp.buildPeriodicPickerExpression(cfg, opts), standard);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

@@ -2,7 +2,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -458,92 +457,6 @@ test('DLC CDN policy permits redirects from official sources', async () => {
   }
 });
 
-test('Profile probe uses the validated address and keeps Host/SNI', async () => {
-  const tmpDir = makeTempDir('ag-prism-p14-pin-');
-  try {
-    const svc = createLlmProfilesService({ configDir: tmpDir });
-    let dnsCalls = 0;
-    let capturedOpts = null;
-    const pinnedRes = await svc.testProfile(
-      { protocol: 'openai-compat', baseUrl: 'https://rebind.example/v1', apiKey: 'sk-pin-secret-123456' },
-      {
-        dnsLookup: async () => {
-          dnsCalls += 1;
-          return dnsCalls === 1 ? [{ address: '93.184.216.34', family: 4 }] : [{ address: '127.0.0.1', family: 4 }];
-        },
-        requestImpl: (reqOpts, onRes) => {
-          capturedOpts = reqOpts;
-          const req = new EventEmitter();
-          req.destroy = () => {};
-          req.end = () => {
-            const res = new EventEmitter();
-            res.statusCode = 200;
-            res.resume = () => {};
-            res.destroy = () => {};
-            process.nextTick(() => onRes(res));
-          };
-          return req;
-        },
-      }
-    );
-    assert.equal(pinnedRes.ok, true);
-    assert.equal(pinnedRes.status, 200);
-    assert.equal(dnsCalls, 1);
-    assert.ok(capturedOpts && typeof capturedOpts.lookup === 'function');
-    assert.equal(capturedOpts.headers.Host, 'rebind.example');
-    assert.equal(capturedOpts.servername, 'rebind.example');
-    assert.equal(capturedOpts.agent, false);
-    const singleLookup = await new Promise((resolve, reject) =>
-      capturedOpts.lookup('rebind.example', {}, (err, addr, fam) => (err ? reject(err) : resolve({ addr, fam })))
-    );
-    assert.deepEqual(singleLookup, { addr: '93.184.216.34', fam: 4 });
-    const allLookup = await new Promise((resolve, reject) =>
-      capturedOpts.lookup('rebind.example', { all: true }, (err, list) => (err ? reject(err) : resolve(list)))
-    );
-    assert.deepEqual(allLookup, [{ address: '93.184.216.34', family: 4 }]);
-    assert.equal(dnsCalls, 1);
-    let reqCalledOnEmpty = false;
-    const emptyRes = await svc.testProfile(
-      { protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1' },
-      {
-        skipDnsLookup: true,
-        requestImpl: () => {
-          reqCalledOnEmpty = true;
-          throw new Error('must_not_connect_without_pinned_ip');
-        },
-      }
-    );
-    assert.equal(emptyRes.ok, false);
-    assert.equal(emptyRes.blocked, true);
-    assert.equal(reqCalledOnEmpty, false);
-    let receivedAuth = '';
-    let receivedHost = '';
-    const srv = http.createServer((req, res) => {
-      receivedAuth = String(req.headers.authorization || '');
-      receivedHost = String(req.headers.host || '');
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end('{"data":[]}');
-    });
-    await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
-    try {
-      const { port } = srv.address();
-      const liveRes = await svc.testProfile({
-        protocol: 'openai-compat',
-        baseUrl: `http://127.0.0.1:${port}/v1`,
-        apiKey: 'sk-live-loopback-999',
-      });
-      assert.equal(liveRes.ok, true);
-      assert.equal(liveRes.status, 200);
-      assert.equal(receivedAuth, 'Bearer sk-live-loopback-999');
-      assert.equal(receivedHost, `127.0.0.1:${port}`);
-    } finally {
-      await new Promise((resolve) => srv.close(resolve));
-    }
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
-});
-
 test('Inline diff protects personal assets', () => {
   const rules = JSON.parse(fs.readFileSync(path.join(ROOT, 'sidecars', 'daemon', 'sensitive-path-rules.json'), 'utf8'));
   const subpathRe = new RegExp(rules.subpathPattern);
@@ -681,17 +594,21 @@ test('Dock lifecycle wakes an installed DLC, restores a module, and persists wid
   const ctx = { baseDir, dlcManagerService: { discoverDlcPacks: () => ({ installed: [pack] }) } };
   const call = (action, payload) => executePrismDockAction(action, payload, ctx);
   const picker = async () => (await call('modules-catalog')).modules.find(({ id }) => id === 'periodicModelPicker');
+  const catalog = await call('modules-catalog');
+  assert.deepEqual(catalog.modules.map(({ id }) => id), ['wallpaper', 'mascot', 'ai', 'periodicModelPicker', 'telemetry', 'sidebarStudio', 'omniViewer']);
   const initial = await picker();
   assert.equal(initial.group, 'embedded');
   assert.equal(initial.attachedDlcs[0].installed, true);
   fs.writeFileSync(path.join(baseDir, 'config.json'), JSON.stringify({ periodicModelPicker: 'off' }));
   const directlyDisabled = await picker();
-  assert.equal(directlyDisabled.runtimeBytesLabel, '0 B');
+  assert.equal(directlyDisabled.impactLevel, 'medium');
+  assert.equal(directlyDisabled.suspendedLabelKey, 'searchDisabledModule');
+  assert.equal(Object.hasOwn(directlyDisabled, 'runtimeBytesLabel'), false);
   assert.equal(directlyDisabled.attachedDlcs[0].sleeping, true);
   assert.equal(directlyDisabled.attachedDlcs[0].enabled, false);
   fs.writeFileSync(path.join(baseDir, 'config.json'), JSON.stringify({ periodicModelPicker: 'keyboard3d' }));
   const disabled = await call('module-disable', { id: initial.id });
-  assert.equal((await picker()).runtimeBytesLabel, '0 B');
+  assert.equal((await picker()).suspendedLabelKey, 'searchDisabledModule');
   assert.equal((await picker()).attachedDlcs[0].sleeping, true);
   const wake = await call('dlc-set-enabled', { id: pack.id, enabled: true });
   assert.equal(wake.autoEnabledParent, initial.id);
@@ -702,6 +619,10 @@ test('Dock lifecycle wakes an installed DLC, restores a module, and persists wid
   assert.equal((await call('module-undo', { undoToken: disabled.undoToken })).ok, false);
   assert.equal((await call('dock-set-width', { widthPx: 600 })).dockWidthPx, 560);
   assert.equal((await call('get-state')).config.features.dockWidthPx, 560);
+  const aiDisabled = await call('module-disable', { id: 'ai' });
+  assert.equal(aiDisabled.config.features.ai, false);
+  const aiRestored = await call('module-undo', { undoToken: aiDisabled.undoToken });
+  assert.equal(aiRestored.config.features.ai, true);
 });
 
 test('Dock leaves module state and keys intact when key cleanup fails', async (t) => {
@@ -748,24 +669,6 @@ test('Dock reports the files and bytes in module cache targets', async (t) => {
   assert.equal(disabled.cacheFiles, 2);
   assert.equal((await catalogStats()).cacheFiles, 0);
   assert.equal(fs.readFileSync(path.join(external, 'untouched'), 'utf8'), 'outside cache');
-});
-
-test('Profile undo keeps one entry per profile and evicts the oldest entry at 24', (t) => {
-  const baseDir = tempDir(t);
-  const service = createLlmProfilesService({ configDir: baseDir });
-  for (let i = 0; i < 25; i += 1) {
-    assert.equal(service.saveProfile({ id: `profile-${i}`, baseUrl: 'https://example.com/v1', model: 'm' }).ok, true);
-  }
-  const disable = (id) => service.disableProfile(id, { readConfig: () => ({}) }).undoToken;
-  const original = disable('profile-0');
-  assert.ok(original);
-  const duplicate = disable('profile-0');
-  assert.ok(duplicate);
-  assert.equal(service._profileUndo.has(original), false);
-  assert.equal(service._profileUndo.size, 1);
-  for (let i = 1; i < 25; i += 1) assert.ok(disable(`profile-${i}`));
-  assert.equal(service._profileUndo.size, 24);
-  assert.equal(service._profileUndo.has(duplicate), false);
 });
 
 test('Dock pulls normalized models, rebinds by last use, and undoes AI fallback', async (t) => {

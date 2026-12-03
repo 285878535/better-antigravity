@@ -265,7 +265,7 @@ if (pal === 'obsidian' && !isDarkTheme() && getLightPreset() === 'alabaster') re
 return 'default';
 };
 
-const isMascotEnabled = () => cfg.mascot !== 'off', isStudioHome = () => cfg.homeLayout === 'studio', isCompOn = () => cfg.composerRestyle !== false, isCaretOn = () => cfg.smoothCaret !== false;
+const isMascotEnabled = () => cfg.mascot !== 'off' && cfg.mascot !== false, isStudioHome = () => cfg.homeLayout === 'studio', isCompOn = () => cfg.composerRestyle !== false, isCaretOn = () => cfg.smoothCaret !== false;
 
 let _rmFn = null;
 let _rmMql = null;
@@ -388,17 +388,13 @@ const notifyMascot = (eventName, payload) => { try { msRig?.notify?.(eventName, 
 const getLightweightActiveInfo = (card) => {
 if (!card) return null;
 const inputBox = cl(card, S_IB), cv = cl(card, S_CV), cid = cv ? resolveCascadeId(inputBox) : '';
-let r = !!qs(card, _ts('input-cancel-button')), t = false, e = false;
+let r = !!qs(card, _ts('input-cancel-button')), e = false;
 if (cid) {
 const sum = sumOf(ensureHooks(true)?.store?.getState?.(), cid);
 if (sum.notFullyIdle || sum.hasActivity || sum.status === 2 || sum.hasRunningSubagents) r = true;
 if (sum.status === 3 || sum.hasError) e = true;
 }
-if (cv && r) {
-const th = qs(cv, `${S_TKT},${S_WF}`);
-if (th && incS(String(th[K_TC] || ''), '...')) t = true;
-}
-return { c: cid, r, t, e };
+return { r, e };
 };
 
 let crabRemoveAttrTimer = 0, queuedCrabAnchor = null, lastQueuedRoofH = 48, prevRoofKind = '', hasTt = false;
@@ -598,9 +594,6 @@ scheduleTransient: (fn, ms) => ST(fn, ms), measureSidebarSelectionSnapshot: () =
 measureVisibleChangedHeaders: () => [], measureNewLensOverlays: () => [], isStreamMutating: () => false, hasStreamObserver: () => false,
 }));
 const syncMP = (m) => safe(() => modelGlyphCtl.syncModelSelectorPanel?.(m)), syncWf = (s) => streamChoreoCtl.syncWorkedForAutoUnfold(s), syncDs = () => streamChoreoCtl.syncDualStreamEngine(), stSbRun = (r) => streamChoreoCtl.stampSidebarRowRunningImmediate?.(r), trigLift = () => streamChoreoCtl.triggerHomeLiftoffRippleBurst();
-
-
-
 let lastThemeKey = '';
 let lastAppliedLang = '';
 let lastAppliedMotion = '';
@@ -848,9 +841,9 @@ for (const [l, u] of spans) { if (l - cur > bw) { b0 = cur; b1 = l; bw = l - cur
 if (sw - cur > bw) { b0 = cur; b1 = sw; bw = sw - cur; }
 return bw < 104 ? [0, 0, 1] : [rd(b0), rd(sw - b1), 0];
 };
-const measureCardClr = (card, ib, act, isPri = true, m = null, pTk = null, skipLay = false) => {
+const measureCardClr = (card, ib, isPrimary, m, pTk, skipLay) => {
 if (!ib) return null;
-const inSub = !!(cl(ib, S_SUB)), ea = !!(act && !inSub && ga(de(), 'data-ag-prism-mode') !== 'chat'), og = !inSub && !!isPri;
+const inSub = !!cl(ib, S_SUB), og = !inSub && isPrimary, ea = og && ga(de(), 'data-ag-prism-mode') !== 'chat';
 const mo = !!(ea && qs(ib, '[role="listbox"],[role="option"],' + _ts('slash-command-menu')));
 let _lay = skipLay ? false : undefined, low = false, visTk = false, queuedAnchor = null, queuedRoofH = 0, ttZ = [0, 0, 0], seenTt = false;
 const getLay = () => (_lay ??= (card?.offsetHeight || rc(card)?.height || 0) > 0), sh = cl(card, '#antigravity\\.agentSidePanelInputBox') || card[K_PE], ops = [];
@@ -916,8 +909,7 @@ for (const s of qa(scope, '[' + A_TK + ']')) if (!seen.has(s) && (inSub || !cl(s
 }
 return { ib, mo, ops, og, tko: og && ea && visTk, qa: queuedAnchor, qh: queuedRoofH, tt: seenTt, ttZ };
 };
-const syncCrabClearance = (card, ib, act, isPri = true, pl = null) => {
-const p = pl || measureCardClr(card, ib, act, isPri);
+const syncCrabClearance = (p) => {
 if (!p) return;
 tA(p.ib, 'data-ag-cs-menu-open', p.mo);
 for (const [el, a, on, g] of p.ops) setClr(el, a, on, g);
@@ -991,9 +983,11 @@ for (const el of incAttr ? [...findTkCards(D), ...qa(D, `[${A_TK}="1"]`)] : find
 return false;
 };
 const measureCrabClearanceAll = (skipLay = false) => {
-const cs = AF(qa(D, S_IBCC)), pc = resolveActivePrimaryCard(cs), pv = findConvForTarget(pc, pc);
-const mOn = isMascotEnabled(), m = new Map(), pTk = new Set(), bc = new Map();
-for (const c of pc ? [pc, ...cs.filter((x) => x !== pc)] : cs) bc.set(c, measureCardClr(c, cl(c, S_IB), c === pc && mOn, c === pc, m, pTk, skipLay));
+const mascotOn = isMascotEnabled();
+const cs = AF(qa(D, S_IBCC)), pc = resolveActivePrimaryCard(cs), pv = findConvForTarget(pc, pc), m = new Map();
+if (!mascotOn) return { cs, pc, pv, ad: detectVisibleDecisionTakeover(m, pv) };
+const pTk = new Set(), bc = new Map();
+for (const c of pc ? [pc, ...cs.filter((x) => x !== pc)] : cs) bc.set(c, measureCardClr(c, cl(c, S_IB), c === pc, m, pTk, skipLay));
 const ad = detectVisibleDecisionTakeover(m, pv);
 return { cs, pc, pv, bc, ad, awA: ad || detectVisibleDecisionTakeover(m, pv, true) };
 };
@@ -1032,8 +1026,15 @@ sas(ov, [[A_PB, '1'], [A_PM, '1']]);
 if (touched) markRim();
 };
 
+let hadCrabClearance = true;
+const clearCrabClearance = () => {
+for (const a of [A_Q, A_TK, A_TT]) qaE(D, `[${a}]`, (e) => setClr(e, a, false));
+raAll('data-ag-cs-menu-open');
+};
 function syncComposers(measured, skipSparks = false) {
-const cp = measured?.cp || measureCrabClearanceAll(), cards = cp.cs, primaryCard = cp.pc, primaryConv = cp.pv, ui = uiText(getLang()), mascotOn = isMascotEnabled(), hs = streamChoreoCtl.heroState, mg = modelGlyphCtl;
+const cp = measured?.cp || measureCrabClearanceAll(), { cs: cards, pc: primaryCard, pv: primaryConv, bc } = cp, ui = uiText(getLang()), mascotOn = !!bc, hs = streamChoreoCtl.heroState, mg = modelGlyphCtl;
+if (!bc && hadCrabClearance) { clearCrabClearance(); ra(de(), A_TKO); }
+hadCrabClearance = mascotOn;
 if (!measured) syncModelMenuRootAttrs(qs(D, MODEL_PANEL_SEL));
 if (!primaryCard || cl(primaryCard, S_SUB)) tA(de(), A_TKO, false);
 const inHomeCtx = !!qs(D, '.agy-home'), basePathCtx = (inHomeCtx ? 'H:' : 'C:') + (W.location?.pathname || ''), paneModelMap = new Map();
@@ -1048,7 +1049,7 @@ setAttrIfChanged(card, A_PB, '1');
 } else if (ha(card, A_PB)) {
 clrPb(card); invRim();
 }
-syncCrabClearance(card, inputBox, mascotOn && isPrimary, isPrimary, cp.bc.get(card) || null);
+if (bc) syncCrabClearance(bc.get(card));
 const p = qs(card, 'div.relative.w-full p.pointer-events-none');
 tA(p, 'data-ag-cs-placeholder', isCompOn() && cfg.placeholderStyle === 'studio', ui.studioPlaceholder || 'How can I help you today?');
 const modelBtn = qs(card, _ts('model-selector-trigger')), mInfo = mg.syncModelGlyphOnButton(modelBtn);
@@ -1079,11 +1080,11 @@ syncQueuedPrismBoxes();
 latestPrimaryModelInfo = primaryModelInfo;
 latestPaneModelMap = paneModelMap;
 if (primaryCard || primaryConv) notifyActivePaneModules(primaryCard, primaryConv);
-const pPl = primaryCard ? cp.bc.get(primaryCard) : null, pO = readOpenPulseCardState();
+const pPl = bc?.get(primaryCard), pO = readOpenPulseCardState();
 const pCov = !!(pO.o && (!pO.h || !primaryConv || hasIn(primaryConv, pO.h) || hasIn(primaryCard, pO.h)));
 const onCardRoof = !pPl?.qa, ttZ = onCardRoof && pPl?.ttZ ? pPl.ttZ : [0, 0, 0];
 hasTt = !!(mascotOn && onCardRoof && pPl?.tt);
-const mascotShouldPeek = !!(cp.awA || cp.ad || pPl?.tko || pPl?.mo || ttZ[2] || pPl?.ops?.some(([, a, o]) => o && a !== A_TT) || pCov || ga(de(), 'data-ag-pp-open') === '1');
+const mascotShouldPeek = cp.awA || pPl?.tko || pPl?.mo || ttZ[2] || pPl?.ops?.some(([, a, o]) => o && a !== A_TT) || pCov || ga(de(), 'data-ag-pp-open') === '1';
 const activeInfoForCrab = getLightweightActiveInfo(primaryCard);
 queuedCrabAnchor = pPl?.qa || null;
 syncCrab(primaryCard, activeInfoForCrab, primaryModelInfo, mascotShouldPeek ? 'peek' : 'none', pPl?.qh || 0, ttZ[0], ttZ[1]);
@@ -2235,9 +2236,8 @@ activePaneCard = activeConvView = lastNotifiedPaneCard = lastNotifiedConvView = 
 cancelScheduledSync(); streamChoreoCtl.clearTransientTimers();
 clrS(bleedEls);
 dirtyTableRemoved = false;
-clearWinBlur(); finishResizing(false); unmountCrab(); msLastHostSleep = false;
+clearWinBlur(); finishResizing(false); unmountCrab();
 safe(() => offIo?.disconnect?.()); offIo = null; offObs.clear(); raAll(OFF_A);
-crabRemoveAttrTimer = cT(crabRemoveAttrTimer);
 for (const t of pulseHealTimers) CT(t);
 pulseHealTimers.clear(); syncMotionOffStyle(false); streamChoreoCtl.disconnectStreamObserver();
 cPoll();
@@ -2356,7 +2356,7 @@ for (const k of 'cancelDeferredHydration|flushAllStreamArtifacts|clearWorkedForA
 for (const [o, k] of [[0, disposeActiveHomeStudio], [0, restoreAllHostAnimatedIcons], [smoothCaretCtl, 'teardown'], [prismRimCtl, 'teardown'], [rippleCtl, 'unmount'], [convAuraCtl, 'unmount'], [0, unmountCrab], [0, restoreHostTurbo]]) safe(() => (o ? o[k]() : k()));
 qaE(D, `[${A_PB}]`, clrPb);
 qaE(D, '[data-ag-cs-effort]', (e) => { ra(e, 'data-ag-cs-effort'); e[K_CL].remove('ag-cs-effort-badge'); });
-qaE(D, `[${A_Q}],[${A_TK}],[${A_TT}]`, (e) => { for (const a of [A_Q, A_TK, A_TT]) ra(e, a); rp(e, 'margin-bottom'); });
+clearCrabClearance();
 qaE(D, '[data-ag-row-stagger]', (e) => { ra(e, 'data-ag-row-stagger'); rp(e, '--ag-row-i'); });
 qaE(D, `.agy-overlay,.agy-fastpick,${_ts('context-menu-popup')},${_ts('context-menu-submenu-popup')},[data-ag-cs-overview-shell]`, (e) => { rp(e, '--ag-origin-x'); rp(e, '--ag-origin-y'); });
 for (const s of 'placeholder|orch-active|model-overlay|aux-dual|overview-shell|prism-mirror|prism-reflect|settings-dlg|settings-nav|nav-active|conv-seat|conv-ripple-host|vp-wrap|swapping|vp-live|home-sheet|row-running|menu-open|auto-unfolded|outer-open|caustic|fiber-camp|pane-camp|sonar|stage-glide|liftoff-bubble|thought-streaming|spark-streaming|prism-cv|code-folded|bg-cmd-wrap|input-layer|hdr-open|rich-pre|glide-item|crab-anchor|bleed|rz'.split('|')) raAll('data-ag-cs-' + s);

@@ -13,7 +13,7 @@ import { readSafeInlineDiff } from './inline-diff-service.mjs';
 import { deliverPeriodicPickerFullToEntry } from './channel-sync-engine.mjs';
 import { buildMetricsBindingReply } from './metrics-delta.mjs';
 import { handleProjectPartitionsBinding } from './project-partitions-rpc.mjs';
-import { handlePrismDockBinding } from './prism-dock-rpc.mjs';
+import { handlePrismDockBinding, REFRESH_DOCK_AI, refreshLlmCacheFromLegacy } from './prism-dock-rpc.mjs';
 import {
   detectActiveThemeFromConfig, detectActiveSkinFromConfig, deliverWallpaperRuntimeToEntry,
   deliverWallpaperHudToEntry, dispatchWallpaperUiCommand, broadcastWallpaperConfigToWindows, executeWallpaperRpc,
@@ -171,6 +171,8 @@ async function handleSettingBinding(rpc, entry, payload, executionContextId) {
       if (entry && Number.isSafeInteger(parsed.clientEpoch) && parsed.clientEpoch > 0) {
         entry.pendingAckEpoch = parsed.clientEpoch;
       }
+      const mode = parsed.action === 'patch-batch' ? parsed.entries?.thoughtTranslate : parsed.key === 'thoughtTranslate' ? parsed.value : undefined;
+      if (mode !== undefined) refreshLlmCacheFromLegacy(rpc, mode);
       await rpc.invokeBroadcastConfigRefresh();
       await reconcileWallpaperOnThemeSetting(rpc, parsed);
     }
@@ -268,7 +270,8 @@ async function handleThoughtBinding(rpc, entry, payload, executionContextId) {
   let result;
   try {
     const svc = await rpc.channelOrchestrator.ensureThoughtService();
-    if (action === 'get-config') {
+    if (!svc) result = { ok: false, error: 'thought_service_unavailable' };
+    else if (action === 'get-config') {
       result = svc.getSanitizedConfig();
     } else if (action === 'save-config') {
       result = svc.saveConfig(input);
@@ -377,16 +380,18 @@ async function handleThoughtBinding(rpc, entry, payload, executionContextId) {
   } catch (err) {
     result = { ok: false, error: sanitizeSecretText(err?.message || err) };
   }
-
+  const saved = action === 'save-config' && result?.ok;
+  if (saved) refreshLlmCacheFromLegacy(rpc);
   if (!entry.session.closed) {
     const safeId = Number(reqId) | 0;
     const payloadExpr = formatJsonArgForEval(result);
     const resolveExpr = `window.__agPrismThoughtResolve && window.__agPrismThoughtResolve(${safeId}, ${payloadExpr})`;
     await sendFireAndForgetEval(entry.session, resolveExpr, executionContextId);
   }
-  if (action === 'save-config' && result && result.ok) {
-    const selfNotifyExpr = '(() => { try { window.__agPrismSuggesterSettingsUi?.reloadProfiles?.(); } catch {} try { window.__agPrismSuggester?.sync?.(); } catch {} })()';
-    const peerNotifyExpr = "(() => { try { window.__agPrismSuggesterSettingsUi?.reloadProfiles?.(); } catch {} try { window.__agPrismSuggester?.sync?.(); } catch {} try { const sec = document.getElementById?.('ag-cs-settings-sec') || document.getElementById?.('ag-prism-settings-sec'); sec?.__prismThoughtUiHandle?.reloadConfig?.(); } catch {} })()";
+  if (saved) {
+    const sync = "try { window.__agPrismSuggesterSettingsUi?.reloadProfiles?.(); window.__agPrismSuggester?.sync?.(); } catch {}";
+    const selfNotifyExpr = `(() => { ${sync} ${REFRESH_DOCK_AI} })()`;
+    const peerNotifyExpr = `(() => { ${sync} ${REFRESH_DOCK_AI} try { (document.getElementById?.('ag-cs-settings-sec') || document.getElementById?.('ag-prism-settings-sec'))?.__prismThoughtUiHandle?.reloadConfig?.(); } catch {} })()`;
     const notifyTasks = [];
     if (!entry.session.closed) {
       notifyTasks.push(sendFireAndForgetEval(entry.session, selfNotifyExpr, executionContextId, 2000));
@@ -408,20 +413,19 @@ async function handleUsageBinding(rpc, entry, payload, executionContextId) {
   const reqId = parsed && Number.isSafeInteger(parsed.id) ? parsed.id : null;
   if (reqId === null) return;
   const tel = rpc.telemetrySubsystem;
-  tel.beginActivity();
-  let result;
-  try {
-    const reqScopeKey = typeof parsed.scopeKey === 'string' && parsed.scopeKey.trim() ? parsed.scopeKey.trim() : '';
-    result = await tel.fetchUsageRollupBatch(parsed.items, {
-      action: parsed.action || 'fetch-batch',
-      includeSummaries: Boolean(parsed.includeSummaries),
-      entry,
-      ...(reqScopeKey ? { scopeKey: reqScopeKey } : {}),
-    });
-  } catch (err) {
-    result = { ok: false, error: sanitizeSecretText(err?.message || err), records: [] };
-  } finally {
-    tel.endActivity();
+  const cfg = rpc.getCdp?.()?.readConfig?.() || {};
+  let result = { ok: true, disabled: true, usage: null };
+  if (cfg.telemetryModule !== 'off' && cfg.telemetryModule !== false && !tel.isDisabled?.(cfg)) {
+    tel.beginActivity();
+    try {
+      const scopeKey = typeof parsed.scopeKey === 'string' ? parsed.scopeKey.trim() : '';
+      result = await tel.fetchUsageRollupBatch(parsed.items, {
+        action: parsed.action || 'fetch-batch', includeSummaries: Boolean(parsed.includeSummaries), entry,
+        ...(scopeKey ? { scopeKey } : {}),
+      });
+    } catch (err) {
+      result = { ok: false, error: sanitizeSecretText(err?.message || err), records: [] };
+    } finally { tel.endActivity(); }
   }
   if (!entry.session.closed) {
     const safeId = Number(reqId) | 0;
@@ -646,6 +650,8 @@ async function handleSuggesterBinding(rpc, entry, payload, executionContextId) {
   } catch (err) {
     result = { ok: false, error: sanitizeSecretText(err?.message || err) };
   }
+  const saved = action === 'save-config' && result?.ok;
+  if (saved) refreshLlmCacheFromLegacy(rpc);
 
   if (checkCtx()) {
     const safeId = Number(reqId) | 0;
@@ -655,7 +661,7 @@ async function handleSuggesterBinding(rpc, entry, payload, executionContextId) {
   }
 
   const shouldBroadcastSync =
-    (action === 'save-config' && Boolean(result && result.ok)) ||
+    saved ||
     (action === 'test-connection' && Boolean(Array.isArray(actionPayload?.profiles) || (result && result.ok)));
   if (shouldBroadcastSync) {
     let syncConfig = result?.config && typeof result.config === 'object' ? result.config : null;
@@ -678,8 +684,8 @@ async function handleSuggesterBinding(rpc, entry, payload, executionContextId) {
       : '';
     const thoughtReloadStmt =
       "try { const sec = document.getElementById?.('ag-cs-settings-sec') || document.getElementById?.('ag-prism-settings-sec'); sec?.__prismThoughtUiHandle?.reloadConfig?.(); } catch {}";
-    const selfSyncExpr = `(() => { ${thoughtReloadStmt} ${applyStmt} })()`;
-    const peerSyncExpr = `(() => { ${applyStmt} try { window.__agPrismSuggesterSettingsUi?.reloadProfiles?.(); } catch {} ${thoughtReloadStmt} })()`;
+    const selfSyncExpr = `(() => { ${thoughtReloadStmt} ${applyStmt} ${saved ? REFRESH_DOCK_AI : ''} })()`;
+    const peerSyncExpr = `(() => { ${applyStmt} try { window.__agPrismSuggesterSettingsUi?.reloadProfiles?.(); } catch {} ${thoughtReloadStmt} ${saved ? REFRESH_DOCK_AI : ''} })()`;
     const broadcastTasks = [];
     if (checkCtx()) {
       broadcastTasks.push(sendFireAndForgetEval(entry.session, selfSyncExpr, executionContextId, 2000));

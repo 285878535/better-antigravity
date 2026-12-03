@@ -585,6 +585,8 @@ export async function runBroadcastConfigRefresh(orch) {
 
       const cdpPre = orch.getCdp();
       const preCfg = typeof cdpPre?.readConfig === 'function' ? cdpPre.readConfig() : {};
+      await orch.services.syncOptionalServices(preCfg || {});
+      if (orch._configSeq !== snapSeq) { restoreAllAcks(); orch._broadcastPending = true; continue; }
       if (orch.isChannelEnabled(orch.getRegisteredChannel('omni'), preCfg)) {
         await orch.ensureOmniServer().catch(() => null);
         if (orch._configSeq !== snapSeq) { restoreAllAcks(); orch._broadcastPending = true; continue; }

@@ -7,7 +7,7 @@ import { ALLOWED_DOCK_MODULES, PROTECTED_CORE_MODULES } from './module-lifecycle
 import { createDlcManagerService } from './dlc-manager-service.mjs';
 import { createWeBridgeService } from './wallpaper-we-bridge.mjs';
 import { executeSceneDlcUninstall, resolveDlcContextOptions } from './wallpaper-runtime-lifecycle.mjs';
-import { annotateDlcState, handleDockActions, withDockHumanError } from './prism-dock-actions.mjs';
+import { annotateDlcState, handleDockActions, refreshLegacyLlmState, withDockHumanError } from './prism-dock-actions.mjs';
 const require = createRequire(import.meta.url);
 const { DEFAULT_CONFIG } = require('../config/schema.cjs');
 const { CHANNEL_STATIC_SPECS } = require('../channels/registry.cjs');
@@ -37,6 +37,21 @@ function resolveBaseDir(ctx) {
 function resolveConfigDir(ctx, baseDir) {
   return typeof ctx.configDir === 'string' && ctx.configDir.trim() ? path.resolve(ctx.configDir.trim()) : baseDir;
 }
+
+export function refreshLlmCacheFromLegacy(rpc, thoughtMode) {
+  if (!rpc?.channelOrchestrator?._rootDir) return;
+  const ctx = { rpc };
+  try { refreshLegacyLlmState(ctx, resolveBaseDir(ctx), thoughtMode); } catch {}
+}
+
+export const REFRESH_DOCK_AI = "if (window.__agPrismDock?.getState?.()?.activeTab === 'ai') window.__agPrismDock.sync();";
+const REFRESH_LEGACY_AI = `(() => {
+  try { window.__agPrismSuggesterSettingsUi?.reloadProfiles?.(); } catch {}
+  try { window.__agPrismSuggester?.sync?.(); } catch {}
+  try { (document.getElementById('ag-cs-settings-sec') || document.getElementById('ag-prism-settings-sec'))?.__prismThoughtUiHandle?.reloadConfig?.(); } catch {}
+})()`;
+const LLM_SETTINGS_MUTATIONS = new Set(['llm-save-profile', 'llm-save-bindings', 'llm-validate-and-save',
+  'llm-delete-profile', 'llm-disable-profile', 'llm-set-profile-enabled', 'llm-undo-delete']);
 function readCurrentConfig(ctx, baseDir) {
   if (typeof ctx.readConfig === 'function') {
     const c = ctx.readConfig();
@@ -330,6 +345,17 @@ export async function handlePrismDockBinding(rpc, entry, payload, executionConte
     const safeId = Number(reqId) | 0;
     const resolveExpr = `(() => { const r = ${formatJsonArgForEval(result)}; if (typeof window.__agPrismDockResolve === 'function') window.__agPrismDockResolve(${safeId}, r); else if (window.__agPrismDockBridge && typeof window.__agPrismDockBridge.resolve === 'function') window.__agPrismDockBridge.resolve(${safeId}, r); })()`;
     await sendFireAndForgetEval(entry.session, resolveExpr, executionContextId);
+  }
+  if (result?.ok && LLM_SETTINGS_MUTATIONS.has(action)) {
+    const tasks = [];
+    if (checkCtx()) tasks.push(sendFireAndForgetEval(entry.session, REFRESH_LEGACY_AI, executionContextId, 1000));
+    for (const other of rpc?.sessionRegistry?.sessions?.values() || []) {
+      const target = other !== entry && resolveTrustedBroadcastContextId(other);
+      if (target?.ok) {
+        tasks.push(sendFireAndForgetEval(other.session, `(() => { ${REFRESH_LEGACY_AI}; ${REFRESH_DOCK_AI} })()`, target.contextId, 1000));
+      }
+    }
+    await Promise.allSettled(tasks);
   }
   return result;
 }

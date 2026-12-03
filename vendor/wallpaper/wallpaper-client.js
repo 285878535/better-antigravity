@@ -183,7 +183,7 @@
       mediaRecipes, mediaPresets,
       mediaPath: mPath, mediaType: mType, mediaUrl: mUrl,
       ...(liveScene ? { liveScene } : { liveScene: null }),
-      opacity: clamp(n.opacity, 0.05, 0.85, p.opacity ?? 0.28),
+      opacity: clamp(n.opacity, 0.05, 0.95, p.opacity ?? 0.28),
       blurPx: clamp(n.blurPx, 0, 24, p.blurPx ?? 0),
       dimOverlay: clamp(n.dimOverlay, 0, 0.85, p.dimOverlay ?? 0.45),
       convOverlay: normConv(n.convOverlay, p.convOverlay ?? null),

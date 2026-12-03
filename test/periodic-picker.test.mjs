@@ -6,6 +6,8 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { buildPeriodic3dZip } from '../scripts/build-dlc-pack.mjs';
+import { importOfflineZip } from '../src/dlc/dlc-manager.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1392,87 +1394,95 @@ test('Security static audit (8 vendor files: 0 innerHTML, 0 setPrefValue, 0 loca
   assert.equal(mainExpr.includes('__agPeriodicBentoUi'), false, 'Channel 1 must not embed __agPeriodicBentoUi');
   assert.equal(mainExpr.includes('__agPrismPeriodicPickerFactory'), false, 'Channel 1 must not embed __agPrismPeriodicPickerFactory');
 
-  const mountExpr = cdp.buildPeriodicPickerExpression({ ...cdp.DEFAULT_CONFIG, periodicModelPicker: 'keyboard3d' });
-  assert.doesNotThrow(() => new vm.Script(mountExpr));
-  assert.equal(mountExpr.includes('__agPrismGrainAssets'), true, 'Channel 8 must bundle pbr-grain-assets.js');
-  assert.equal(mountExpr.includes('__agPeriodicAudioFx'), true, 'Channel 8 must bundle audio-fx.js');
-  assert.equal(mountExpr.includes('__agPeriodicModelCatalog'), true, 'Channel 8 must bundle model-catalog.js');
-  assert.equal(mountExpr.includes('__agPeriodicHostBridge'), true, 'Channel 8 must bundle host-bridge.js');
-  assert.equal(mountExpr.includes('__agPeriodicOrchLiveBadge'), true, 'Channel 8 must bundle orch-live-badge.js');
-  assert.equal(mountExpr.includes('__agPrismOledScreen'), true, 'Channel 8 must bundle oled-cyber-screen.js');
-  assert.equal(mountExpr.includes('__agPrismKeyboard3D'), true, 'Channel 8 must bundle keyboard-3d-gl.js');
-  assert.equal(mountExpr.includes('__agPeriodicBentoUi'), true, 'Channel 8 must bundle bento-ui.js');
-  assert.equal(mountExpr.includes('__agPrismPeriodicPickerFactory'), true, 'Channel 8 must bundle periodic-picker.js');
+  const dlcTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-pp-audit-dlc-'));
+  const dlcDir = path.join(dlcTmp, 'dlc');
+  try {
+    const built3d = buildPeriodic3dZip({ rootDir: ROOT_DIR, outDir: path.join(dlcTmp, 'out') });
+    assert.equal(importOfflineZip(built3d.zipPath, { dlcDir }).ok, true);
+    const mountExpr = cdp.buildPeriodicPickerExpression({ ...cdp.DEFAULT_CONFIG, periodicModelPicker: 'keyboard3d' }, { dlcDir, noDiskCache: true });
+    assert.doesNotThrow(() => new vm.Script(mountExpr));
+    assert.equal(mountExpr.includes('__agPrismGrainAssets'), true, 'Channel 8 must bundle pbr-grain-assets.js');
+    assert.equal(mountExpr.includes('__agPeriodicAudioFx'), true, 'Channel 8 must bundle audio-fx.js');
+    assert.equal(mountExpr.includes('__agPeriodicModelCatalog'), true, 'Channel 8 must bundle model-catalog.js');
+    assert.equal(mountExpr.includes('__agPeriodicHostBridge'), true, 'Channel 8 must bundle host-bridge.js');
+    assert.equal(mountExpr.includes('__agPeriodicOrchLiveBadge'), true, 'Channel 8 must bundle orch-live-badge.js');
+    assert.equal(mountExpr.includes('__agPrismOledScreen'), true, 'Channel 8 must bundle oled-cyber-screen.js');
+    assert.equal(mountExpr.includes('__agPrismKeyboard3D'), true, 'Channel 8 must bundle keyboard-3d-gl.js');
+    assert.equal(mountExpr.includes('__agPeriodicBentoUi'), true, 'Channel 8 must bundle bento-ui.js');
+    assert.equal(mountExpr.includes('__agPrismPeriodicPickerFactory'), true, 'Channel 8 must bundle periodic-picker.js');
 
-  for (const cleanupExpr of [cdp.PERIODIC_PICKER_REMOVE_EXPRESSION, cdp.REMOVE_EXPRESSION]) {
-    const env = createPeriodicSandbox({ mock2d: true, mockWebGL2: true });
-    const triggerBtn = env.makeElement('button', {
-      attrs: { 'data-testid': 'model-selector-trigger' },
-      text: 'Gemini 4 Carbon (High)',
-    });
-    env.body.appendChild(triggerBtn);
-    env.window.__agPeriodicMockHost = {
-      modelOptions: [{ label: 'Gemini 4 Carbon (High)', modelId: 'gemini-4-c-high' }],
-      selectedModel: { label: 'Gemini 4 Carbon (High)', modelId: 'gemini-4-c-high' },
-      setModelConfigByLabelForConversation: () => {},
-    };
+    for (const cleanupExpr of [cdp.PERIODIC_PICKER_REMOVE_EXPRESSION, cdp.REMOVE_EXPRESSION]) {
+      const env = createPeriodicSandbox({ mock2d: true, mockWebGL2: true });
+      const triggerBtn = env.makeElement('button', {
+        attrs: { 'data-testid': 'model-selector-trigger' },
+        text: 'Gemini 4 Carbon (High)',
+      });
+      env.body.appendChild(triggerBtn);
+      env.window.__agPeriodicMockHost = {
+        modelOptions: [{ label: 'Gemini 4 Carbon (High)', modelId: 'gemini-4-c-high' }],
+        selectedModel: { label: 'Gemini 4 Carbon (High)', modelId: 'gemini-4-c-high' },
+        setModelConfigByLabelForConversation: () => {},
+      };
 
-    const mountRes = vm.runInContext(mountExpr, env.sandbox);
-    assert.equal(mountRes.ok, true);
-    assert.equal(typeof env.window.__agPrismGrainAssets?.getGrainTextures, 'function');
-    assert.equal(typeof env.window.__agPrismOledScreen?.createOledScreenPainter, 'function');
-    assert.equal(typeof env.window.__agPrismKeyboard3D?.createKeyboard3DRenderer, 'function');
-    assert.equal(typeof env.window.__agPrismPeriodicPickerFactory?.mountPeriodicPicker, 'function');
-    assert.ok(triggerBtn.querySelector('.ag-pp-mini-keycap'), 'Mini keycap badge should mount on Carbon trigger');
+      const mountRes = vm.runInContext(mountExpr, env.sandbox);
+      assert.equal(mountRes.ok, true);
+      assert.equal(typeof env.window.__agPrismGrainAssets?.getGrainTextures, 'function');
+      assert.equal(typeof env.window.__agPrismOledScreen?.createOledScreenPainter, 'function');
+      assert.equal(typeof env.window.__agPrismKeyboard3D?.createKeyboard3DRenderer, 'function');
+      assert.equal(typeof env.window.__agPrismPeriodicPickerFactory?.mountPeriodicPicker, 'function');
+      assert.ok(triggerBtn.querySelector('.ag-pp-mini-keycap'), 'Mini keycap badge should mount on Carbon trigger');
 
-    // Activate modal, blind key shake timer, and pointermove tilt rAF
-    env.window.__agPrismPeriodicPicker.open(triggerBtn);
-    const deskmatStage = env.document.querySelector('.ag-pp-deskmat-stage');
-    assert.ok(deskmatStage, 'Topographic deskmat stage must mount on open');
-    assert.equal(deskmatStage.getAttribute('data-has-topo'), '1');
-    const blindKey = env.document.querySelector('button[data-z="2"]');
-    blindKey.dispatchEvent(env.createEventObj('click'));
-    const modal = env.document.querySelector('.ag-pp-modal');
-    modal.dispatchEvent(env.createEventObj('pointermove', { clientX: 150, clientY: 150 }));
+      // Activate modal, blind key shake timer, and pointermove tilt rAF
+      env.window.__agPrismPeriodicPicker.open(triggerBtn);
+      const deskmatStage = env.document.querySelector('.ag-pp-deskmat-stage');
+      assert.ok(deskmatStage, 'Topographic deskmat stage must mount on open');
+      assert.equal(deskmatStage.getAttribute('data-has-topo'), '1');
+      const blindKey = env.document.querySelector('button[data-z="2"]');
+      blindKey.dispatchEvent(env.createEventObj('click'));
+      const modal = env.document.querySelector('.ag-pp-modal');
+      modal.dispatchEvent(env.createEventObj('pointermove', { clientX: 150, clientY: 150 }));
 
-    assert.ok(env.document.getElementById('ag-prism-periodic-picker-css'));
-    assert.ok(env.document.getElementById('ag-prism-periodic-picker-root'));
-    assert.equal(env.html.getAttribute('data-ag-prism-periodic-picker'), '1');
+      assert.ok(env.document.getElementById('ag-prism-periodic-picker-css'));
+      assert.ok(env.document.getElementById('ag-prism-periodic-picker-root'));
+      assert.equal(env.html.getAttribute('data-ag-prism-periodic-picker'), '1');
 
-    vm.runInContext(cleanupExpr, env.sandbox);
+      vm.runInContext(cleanupExpr, env.sandbox);
 
-    assert.equal(env.document.getElementById('ag-prism-periodic-picker-css'), null);
-    assert.equal(env.document.getElementById('ag-prism-periodic-picker-root'), null);
-    assert.equal(env.document.querySelector('.ag-pp-hold-ring'), null);
-    assert.equal(env.document.querySelectorAll('.ag-pp-deskmat-stage').length, 0);
-    assert.equal(env.document.querySelectorAll('.ag-pp-mini-keycap').length, 0);
-    assert.equal(env.html.hasAttribute('data-ag-prism-periodic-picker'), false);
-    assert.equal(env.html.hasAttribute('data-ag-pp-open'), false);
-    assert.equal(env.html.hasAttribute('data-ag-pp-holding'), false);
-    for (const gKey of [
-      '__agPrismPeriodicPicker',
-      '__agPrismPeriodicPickerFactory',
-      '__agPrismKeyboard3D',
-      '__agPrismPeriodicKeyboard3D',
-      '__agPrismOledScreen',
-      '__agPrismGrainAssets',
-      '__agPeriodicAudioFx',
-      '__agPeriodicModelCatalog',
-      '__agPeriodicHostBridge',
-      '__agPeriodicOrchLiveBadge',
-      '__agPeriodicBentoUi',
-    ]) {
-      assert.equal(env.window[gKey], undefined, `${gKey} must be deleted from window`);
-      assert.equal(env.sandbox[gKey], undefined, `${gKey} must be deleted from globalThis`);
+      assert.equal(env.document.getElementById('ag-prism-periodic-picker-css'), null);
+      assert.equal(env.document.getElementById('ag-prism-periodic-picker-root'), null);
+      assert.equal(env.document.querySelector('.ag-pp-hold-ring'), null);
+      assert.equal(env.document.querySelectorAll('.ag-pp-deskmat-stage').length, 0);
+      assert.equal(env.document.querySelectorAll('.ag-pp-mini-keycap').length, 0);
+      assert.equal(env.html.hasAttribute('data-ag-prism-periodic-picker'), false);
+      assert.equal(env.html.hasAttribute('data-ag-pp-open'), false);
+      assert.equal(env.html.hasAttribute('data-ag-pp-holding'), false);
+      for (const gKey of [
+        '__agPrismPeriodicPicker',
+        '__agPrismPeriodicPickerFactory',
+        '__agPrismKeyboard3D',
+        '__agPrismPeriodicKeyboard3D',
+        '__agPrismOledScreen',
+        '__agPrismGrainAssets',
+        '__agPeriodicAudioFx',
+        '__agPeriodicModelCatalog',
+        '__agPeriodicHostBridge',
+        '__agPeriodicOrchLiveBadge',
+        '__agPeriodicBentoUi',
+      ]) {
+        assert.equal(env.window[gKey], undefined, `${gKey} must be deleted from window`);
+        assert.equal(env.sandbox[gKey], undefined, `${gKey} must be deleted from globalThis`);
+      }
+
+      // Verify zero residual timers/listeners/rAFs/observers immediately on teardown
+      const counts = env.getCounts();
+      assert.equal(counts.docListeners, 0, 'All document listeners must be removed');
+      assert.equal(counts.winListeners, 0, 'All window listeners must be removed');
+      assert.equal(counts.activeTimers, 0, 'All timers must be cleared');
+      assert.equal(counts.activeRafs, 0, 'All rAF callbacks must be cancelled');
+      assert.equal(counts.activeObservers, 0, 'All MutationObservers must be disconnected');
     }
-
-    // Verify zero residual timers/listeners/rAFs/observers immediately on teardown
-    const counts = env.getCounts();
-    assert.equal(counts.docListeners, 0, 'All document listeners must be removed');
-    assert.equal(counts.winListeners, 0, 'All window listeners must be removed');
-    assert.equal(counts.activeTimers, 0, 'All timers must be cleared');
-    assert.equal(counts.activeRafs, 0, 'All rAF callbacks must be cancelled');
-    assert.equal(counts.activeObservers, 0, 'All MutationObservers must be disconnected');
+  } finally {
+    fs.rmSync(dlcTmp, { recursive: true, force: true });
   }
 });
 
@@ -7184,10 +7194,13 @@ test('v1.0.8-beta (g) Closed-state 0 document.body MutationObserver + onHostTrig
 test('v1.0.8-beta (h) Channel 8 unified .bundle-cache.json disk cache second hit (standard 2D + keyboard3d independent slots)', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-pp-bundle-cache-'));
   const cachePath = path.join(tmpDir, '.bundle-cache.json');
+  const dlcDir = path.join(tmpDir, 'dlc');
   try {
+    const built3d = buildPeriodic3dZip({ rootDir: ROOT_DIR, outDir: path.join(tmpDir, 'out') });
+    assert.equal(importOfflineZip(built3d.zipPath, { dlcDir }).ok, true);
     cdp.resetBundleCacheStats();
     const expr2dFirst = cdp.buildPeriodicPickerExpression(cdp.DEFAULT_CONFIG, { cachePath });
-    const expr3dFirst = cdp.buildPeriodicPickerExpression({ ...cdp.DEFAULT_CONFIG, periodicModelPicker: 'keyboard3d' }, { cachePath });
+    const expr3dFirst = cdp.buildPeriodicPickerExpression({ ...cdp.DEFAULT_CONFIG, periodicModelPicker: 'keyboard3d' }, { cachePath, dlcDir });
     assert.ok(expr2dFirst.length > 1000 && expr3dFirst.length > expr2dFirst.length);
     const statsAfterFirst = cdp.getBundleCacheStats();
     assert.equal(statsAfterFirst.channelDiskMisses >= 2, true);
@@ -7201,7 +7214,7 @@ test('v1.0.8-beta (h) Channel 8 unified .bundle-cache.json disk cache second hit
     // Reset memory cache path tracking and rebuild both modes from disk cache
     cdp.resetBundleCacheStats();
     const expr2dSecond = cdp.buildPeriodicPickerExpression(cdp.DEFAULT_CONFIG, { cachePath });
-    const expr3dSecond = cdp.buildPeriodicPickerExpression({ ...cdp.DEFAULT_CONFIG, periodicModelPicker: 'keyboard3d' }, { cachePath });
+    const expr3dSecond = cdp.buildPeriodicPickerExpression({ ...cdp.DEFAULT_CONFIG, periodicModelPicker: 'keyboard3d' }, { cachePath, dlcDir });
     const statsAfterSecond = cdp.getBundleCacheStats();
     assert.equal(expr2dSecond, expr2dFirst, 'Disk-cached standard 2D payload must match cold-compiled payload identically');
     assert.equal(expr3dSecond, expr3dFirst, 'Disk-cached keyboard3d payload must match cold-compiled payload identically');
@@ -8422,141 +8435,156 @@ test('Phase 2 tri-state config compatibility, Ch8 conditional 2D/3D bundling, ho
 
   const expr2d = cdp.buildPeriodicPickerExpression({ ...cdp.DEFAULT_CONFIG, periodicModelPicker: 'standard' }, { noDiskCache: true });
   const expr2dFromLegacyOn = cdp.buildPeriodicPickerExpression({ ...cdp.DEFAULT_CONFIG, periodicModelPicker: 'on' }, { noDiskCache: true });
-  const expr3d = cdp.buildPeriodicPickerExpression({ ...cdp.DEFAULT_CONFIG, periodicModelPicker: 'keyboard3d' }, { noDiskCache: true });
   assert.equal(expr2d, expr2dFromLegacyOn, 'Legacy "on" must compile to identical standard 2D bundle');
 
-  const bytes2d = Buffer.byteLength(expr2d, 'utf8');
-  const bytes3d = Buffer.byteLength(expr3d, 'utf8');
-  assert.ok(bytes2d > 10000 && bytes2d < 260 * 1024, `Standard 2D Ch8 bundle should stay lightweight (<260 KiB, got ${bytes2d} B)`);
-  assert.ok(bytes3d > bytes2d * 3 && bytes3d <= 839680, `Keyboard 3D Ch8 bundle must stay full 3D and <= 839,680 B (got ${bytes3d} B)`);
+  const dlcTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-pp-phase2-dlc-'));
+  const dlcDir = path.join(dlcTmp, 'dlc');
+  try {
+    const emptyDlcDir = path.join(dlcTmp, 'empty-dlc');
+    assert.equal(
+      cdp.buildPeriodicPickerExpression({ ...cdp.DEFAULT_CONFIG, periodicModelPicker: 'keyboard3d' }, { noDiskCache: true, dlcDir: emptyDlcDir }),
+      expr2d,
+      'Without installed 3D DLC, keyboard3d must safely fall back to standard 2D bundle'
+    );
+    const built3d = buildPeriodic3dZip({ rootDir: ROOT_DIR, outDir: path.join(dlcTmp, 'out') });
+    assert.equal(importOfflineZip(built3d.zipPath, { dlcDir }).ok, true);
+    const expr3d = cdp.buildPeriodicPickerExpression({ ...cdp.DEFAULT_CONFIG, periodicModelPicker: 'keyboard3d' }, { noDiskCache: true, dlcDir });
 
-  // Standard 2D bundle must include 2D modules + orch-live-badge and contain ZERO 3D/WebGL2/Audio/Bento/Grain implementation source
-  assert.equal(expr2d.includes('__agPeriodicModelCatalog'), true);
-  assert.equal(expr2d.includes('__agPeriodicHostBridge'), true);
-  assert.equal(expr2d.includes('__agPeriodicOrchLiveBadge'), true);
-  assert.equal(expr2d.includes('__agPeriodic2dStyle'), true);
-  assert.equal(expr2d.includes('__agPeriodic2dView'), true);
-  assert.equal(expr2d.includes('__agPeriodic2dPicker'), true);
-  for (const forbidden3d of ['createKeyboard3DRenderer', 'createOledScreenPainter', 'getGrainTextures', 'createPeriodicBentoUi', 'createPeriodicAudioFx', 'webgl2', 'gl_Position']) {
-    assert.equal(expr2d.includes(forbidden3d), false, `Standard 2D bundle must NOT contain 3D/WebGL2 implementation symbol ${forbidden3d}`);
-  }
-  assert.equal(expr3d.includes('createKeyboard3DRenderer'), true);
-  assert.equal(expr3d.includes('createOledScreenPainter'), true);
-  assert.equal(expr3d.includes('mountPeriodic2dView'), false, 'Keyboard 3D bundle must NOT contain 2D view implementation');
+    const bytes2d = Buffer.byteLength(expr2d, 'utf8');
+    const bytes3d = Buffer.byteLength(expr3d, 'utf8');
+    assert.ok(bytes2d > 10000 && bytes2d < 260 * 1024, `Standard 2D Ch8 bundle should stay lightweight (<260 KiB, got ${bytes2d} B)`);
+    assert.ok(bytes3d > bytes2d * 3 && bytes3d <= 839680, `Keyboard 3D Ch8 bundle must stay full 3D and <= 839,680 B (got ${bytes3d} B)`);
 
-  // 3) Live browser hot-switch standard -> keyboard3d -> standard -> remove with 0 leaked globals/listeners/timers
-  const env = createPeriodicSandbox({ mock2d: true, mockWebGL2: true });
-  const triggerBtn = env.makeElement('button', {
-    attrs: { 'data-testid': 'model-selector-trigger' },
-    text: 'Gemini 4 Carbon (High)',
-  });
-  env.body.appendChild(triggerBtn);
-  env.window.__agPeriodicMockHost = {
-    modelOptions: [{ label: 'Gemini 4 Carbon (High)', modelId: 'gemini-4-c-high' }],
-    selectedModel: { label: 'Gemini 4 Carbon (High)', modelId: 'gemini-4-c-high' },
-    setModelConfigByLabelForConversation: () => {},
-  };
+    // Standard 2D bundle must include 2D modules + orch-live-badge and contain ZERO 3D/WebGL2/Audio/Bento/Grain implementation source
+    assert.equal(expr2d.includes('__agPeriodicModelCatalog'), true);
+    assert.equal(expr2d.includes('__agPeriodicHostBridge'), true);
+    assert.equal(expr2d.includes('__agPeriodicOrchLiveBadge'), true);
+    assert.equal(expr2d.includes('__agPeriodic2dStyle'), true);
+    assert.equal(expr2d.includes('__agPeriodic2dView'), true);
+    assert.equal(expr2d.includes('__agPeriodic2dPicker'), true);
+    for (const forbidden3d of ['createKeyboard3DRenderer', 'createOledScreenPainter', 'getGrainTextures', 'createPeriodicBentoUi', 'createPeriodicAudioFx', 'webgl2', 'gl_Position']) {
+      assert.equal(expr2d.includes(forbidden3d), false, `Standard 2D bundle must NOT contain 3D/WebGL2 implementation symbol ${forbidden3d}`);
+    }
+    assert.equal(expr3d.includes('createKeyboard3DRenderer'), true);
+    assert.equal(expr3d.includes('createOledScreenPainter'), true);
+    assert.equal(expr3d.includes('mountPeriodic2dView'), false, 'Keyboard 3D bundle must NOT contain 2D view implementation');
 
-  const res2d = vm.runInContext(expr2d, env.sandbox);
-  assert.equal(res2d.ok, true);
-  assert.equal(res2d.pickerMode, 'standard');
-  assert.equal(env.window.__agPrismPeriodicPicker.__prismPickerMode, 'standard');
-  assert.equal(env.window.__prismPickerMode, 'standard');
-  assert.ok(env.window.__agPeriodic2dPicker);
-  assert.equal(env.window.__agPrismKeyboard3D, undefined);
+    // 3) Live browser hot-switch standard -> keyboard3d -> standard -> remove with 0 leaked globals/listeners/timers
+    const env = createPeriodicSandbox({ mock2d: true, mockWebGL2: true });
+    const triggerBtn = env.makeElement('button', {
+      attrs: { 'data-testid': 'model-selector-trigger' },
+      text: 'Gemini 4 Carbon (High)',
+    });
+    env.body.appendChild(triggerBtn);
+    env.window.__agPeriodicMockHost = {
+      modelOptions: [{ label: 'Gemini 4 Carbon (High)', modelId: 'gemini-4-c-high' }],
+      selectedModel: { label: 'Gemini 4 Carbon (High)', modelId: 'gemini-4-c-high' },
+      setModelConfigByLabelForConversation: () => {},
+    };
 
-  // Hot-switch standard -> keyboard3d
-  const res3d = vm.runInContext(expr3d, env.sandbox);
-  assert.equal(res3d.ok, true);
-  assert.equal(res3d.pickerMode, 'keyboard3d');
-  assert.equal(env.window.__agPrismPeriodicPicker.__prismPickerMode, 'keyboard3d');
-  assert.equal(env.window.__prismPickerMode, 'keyboard3d');
-  assert.equal(env.window.__agPeriodic2dStyle, undefined, 'Switching to keyboard3d must clean __agPeriodic2dStyle');
-  assert.equal(env.window.__agPeriodic2dView, undefined, 'Switching to keyboard3d must clean __agPeriodic2dView');
-  assert.equal(env.window.__agPeriodic2dPicker, undefined, 'Switching to keyboard3d must clean __agPeriodic2dPicker');
-  assert.ok(env.window.__agPrismKeyboard3D, 'keyboard3d mode must mount 3D renderer module');
+    const res2d = vm.runInContext(expr2d, env.sandbox);
+    assert.equal(res2d.ok, true);
+    assert.equal(res2d.pickerMode, 'standard');
+    assert.equal(env.window.__agPrismPeriodicPicker.__prismPickerMode, 'standard');
+    assert.equal(env.window.__prismPickerMode, 'standard');
+    assert.ok(env.window.__agPeriodic2dPicker);
+    assert.equal(env.window.__agPrismKeyboard3D, undefined);
 
-  // Hot-switch keyboard3d -> standard
-  const resBack2d = vm.runInContext(expr2d, env.sandbox);
-  assert.equal(resBack2d.ok, true);
-  assert.equal(resBack2d.pickerMode, 'standard');
-  assert.equal(env.window.__agPrismPeriodicPicker.__prismPickerMode, 'standard');
-  assert.equal(env.window.__agPrismKeyboard3D, undefined, 'Switching back to standard must clean __agPrismKeyboard3D');
-  assert.equal(env.window.__agPrismGrainAssets, undefined, 'Switching back to standard must clean __agPrismGrainAssets');
-  assert.equal(env.window.__agPeriodicBentoUi, undefined, 'Switching back to standard must clean __agPeriodicBentoUi');
-  assert.ok(env.window.__agPeriodicOrchLiveBadge, 'standard mode must keep __agPeriodicOrchLiveBadge mounted for live Orchestrator keycap');
-  assert.ok(env.window.__agPeriodic2dPicker);
+    // Hot-switch standard -> keyboard3d
+    const res3d = vm.runInContext(expr3d, env.sandbox);
+    assert.equal(res3d.ok, true);
+    assert.equal(res3d.pickerMode, 'keyboard3d');
+    assert.equal(env.window.__agPrismPeriodicPicker.__prismPickerMode, 'keyboard3d');
+    assert.equal(env.window.__prismPickerMode, 'keyboard3d');
+    assert.equal(env.window.__agPeriodic2dStyle, undefined, 'Switching to keyboard3d must clean __agPeriodic2dStyle');
+    assert.equal(env.window.__agPeriodic2dView, undefined, 'Switching to keyboard3d must clean __agPeriodic2dView');
+    assert.equal(env.window.__agPeriodic2dPicker, undefined, 'Switching to keyboard3d must clean __agPeriodic2dPicker');
+    assert.ok(env.window.__agPrismKeyboard3D, 'keyboard3d mode must mount 3D renderer module');
 
-  // Symmetric teardown via PERIODIC_PICKER_REMOVE_EXPRESSION
-  vm.runInContext(cdp.PERIODIC_PICKER_REMOVE_EXPRESSION, env.sandbox);
-  for (const k of ['__agPeriodic2dStyle', '__agPeriodic2dView', '__agPeriodic2dPicker', '__prismPickerMode', '__agPrismPeriodicPicker', '__agPeriodicOrchLiveBadge']) {
-    assert.equal(env.window[k], undefined, `PERIODIC_PICKER_REMOVE_EXPRESSION must clean ${k}`);
-    assert.equal(env.sandbox[k], undefined, `PERIODIC_PICKER_REMOVE_EXPRESSION must clean globalThis.${k}`);
-  }
-  assert.deepEqual(env.getCounts(), { docListeners: 0, winListeners: 0, activeTimers: 0, activeRafs: 0, activeObservers: 0 });
+    // Hot-switch keyboard3d -> standard
+    const resBack2d = vm.runInContext(expr2d, env.sandbox);
+    assert.equal(resBack2d.ok, true);
+    assert.equal(resBack2d.pickerMode, 'standard');
+    assert.equal(env.window.__agPrismPeriodicPicker.__prismPickerMode, 'standard');
+    assert.equal(env.window.__agPrismKeyboard3D, undefined, 'Switching back to standard must clean __agPrismKeyboard3D');
+    assert.equal(env.window.__agPrismGrainAssets, undefined, 'Switching back to standard must clean __agPrismGrainAssets');
+    assert.equal(env.window.__agPeriodicBentoUi, undefined, 'Switching back to standard must clean __agPeriodicBentoUi');
+    assert.ok(env.window.__agPeriodicOrchLiveBadge, 'standard mode must keep __agPeriodicOrchLiveBadge mounted for live Orchestrator keycap');
+    assert.ok(env.window.__agPeriodic2dPicker);
 
-  // 4) Daemon channel-sync-engine hot-switch: standard -> keyboard3d tears down old instance & resets periodicPickerFullDelivered
-  const { runBroadcastConfigRefresh } = await import('../src/daemon/channel-sync-engine.mjs');
-  const evalLog = [];
-  const nextCfg = { ...cdp.DEFAULT_CONFIG, periodicModelPicker: 'keyboard3d' };
-  const stubExpr3d = cdp.buildPeriodicPickerStubExpression(nextCfg, { noDiskCache: true });
-  const stubHash = /const targetHash = "([^"]+)"/.exec(stubExpr3d)?.[1] || 'stubHash';
-  const entry = {
-    wsUrl: 'ws://127.0.0.1:9222/page/p2',
-    periodicPickerMounted: true,
-    periodicPickerFullDelivered: true,
-    periodicPickerScriptId: 'pp-script-1',
-    lastPeriodicPickerSig: `standard:${stubHash}`,
-    lastPeriodicPickerScriptSig: `standard:${stubHash}`,
-    session: {
-      closed: false,
-      async evaluate(expr) {
-        evalLog.push(String(expr));
-        return { ok: true, refreshed: expr.includes('refreshConfig') || false };
+    // Symmetric teardown via PERIODIC_PICKER_REMOVE_EXPRESSION
+    vm.runInContext(cdp.PERIODIC_PICKER_REMOVE_EXPRESSION, env.sandbox);
+    for (const k of ['__agPeriodic2dStyle', '__agPeriodic2dView', '__agPeriodic2dPicker', '__prismPickerMode', '__agPrismPeriodicPicker', '__agPeriodicOrchLiveBadge']) {
+      assert.equal(env.window[k], undefined, `PERIODIC_PICKER_REMOVE_EXPRESSION must clean ${k}`);
+      assert.equal(env.sandbox[k], undefined, `PERIODIC_PICKER_REMOVE_EXPRESSION must clean globalThis.${k}`);
+    }
+    assert.deepEqual(env.getCounts(), { docListeners: 0, winListeners: 0, activeTimers: 0, activeRafs: 0, activeObservers: 0 });
+
+    // 4) Daemon channel-sync-engine hot-switch: standard -> keyboard3d tears down old instance & resets periodicPickerFullDelivered
+    const { runBroadcastConfigRefresh } = await import('../src/daemon/channel-sync-engine.mjs');
+    const evalLog = [];
+    const nextCfg = { ...cdp.DEFAULT_CONFIG, periodicModelPicker: 'keyboard3d' };
+    const stubExpr3d = cdp.buildPeriodicPickerStubExpression(nextCfg, { noDiskCache: true, dlcDir });
+    const stubHash = /const targetHash = "([^"]+)"/.exec(stubExpr3d)?.[1] || 'stubHash';
+    const entry = {
+      wsUrl: 'ws://127.0.0.1:9222/page/p2',
+      periodicPickerMounted: true,
+      periodicPickerFullDelivered: true,
+      periodicPickerScriptId: 'pp-script-1',
+      lastPeriodicPickerSig: `standard:${stubHash}`,
+      lastPeriodicPickerScriptSig: `standard:${stubHash}`,
+      session: {
+        closed: false,
+        async evaluate(expr) {
+          evalLog.push(String(expr));
+          return { ok: true, refreshed: expr.includes('refreshConfig') || false };
+        },
+        async send(method, params) {
+          if (method === 'Runtime.evaluate') evalLog.push(String(params.expression || ''));
+          if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'pp-script-2' };
+          return {};
+        },
       },
-      async send(method, params) {
-        if (method === 'Runtime.evaluate') evalLog.push(String(params.expression || ''));
-        if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'pp-script-2' };
-        return {};
+    };
+    const fakeOrch = {
+      _configSeq: 2,
+      _broadcastRunning: false,
+      _broadcastPending: false,
+      _broadcastWaiters: [],
+      injectExpr: '(() => ({ ok: true }))()',
+      services: { omniServer: null, stopOmniServer: async () => {}, syncOptionalServices: async () => {} },
+      sessionRegistry: {
+        sessions: new Map([['p2', entry]]),
+        runExclusive: (_e, fn) => fn(),
       },
-    },
-  };
-  const fakeOrch = {
-    _configSeq: 2,
-    _broadcastRunning: false,
-    _broadcastPending: false,
-    _broadcastWaiters: [],
-    injectExpr: '(() => ({ ok: true }))()',
-    services: { omniServer: null, stopOmniServer: async () => {} },
-    sessionRegistry: {
-      sessions: new Map([['p2', entry]]),
-      runExclusive: (_e, fn) => fn(),
-    },
-    swarmManager: { syncSwarmSessionsForConfig: async () => {}, syncIsolatedHostI18n: async () => null },
-    getCdp: () => ({
-      readConfig: () => nextCfg,
-      buildConfigRefreshExpression: () => '(() => ({ ok: true, refreshed: true }))()',
-    }),
-    getRegisteredChannel: (id) => cdp.findChannel(id),
-    isChannelEnabled: (spec, cfg) => spec.id === 'periodicPicker' && cdp.shouldEnablePeriodicPicker(cfg),
-    hasChannelFile: (spec) => spec.id === 'periodicPicker',
-    ensureOmniServer: async () => null,
-    ensureSidebarService: async () => null,
-    invokeRebuildBundle: () => {},
-    getChannelExpr: (id) => (id === 'periodicPicker' ? stubExpr3d : ''),
-    setChannelExpr: () => {},
-    buildChannelExpr: (spec) => (spec.id === 'periodicPicker' ? stubExpr3d : ''),
-    getChannelExprHash: (spec) => (spec.id === 'periodicPicker' ? stubHash : ''),
-    getChannelCfgSig: (spec, cfg) => (spec.id === 'periodicPicker' ? `${spec.cfgSig(cfg)}:${stubHash}` : ''),
-    getChannelCleanupExpression: (spec) => (spec.id === 'periodicPicker' ? cdp.PERIODIC_PICKER_REMOVE_EXPRESSION : ''),
-  };
-  await runBroadcastConfigRefresh(fakeOrch);
-  assert.equal(entry.periodicPickerFullDelivered, false, 'Mode switch must reset periodicPickerFullDelivered=false for next on-demand full load');
-  assert.equal(entry.lastPeriodicPickerSig, `keyboard3d:${stubHash}`);
-  assert.ok(
-    evalLog.some((e) => e.includes('__agPeriodic2dPicker') && e.includes('__prismPickerMode')),
-    'Mode switch must evaluate PERIODIC_PICKER_REMOVE_EXPRESSION before remounting stub'
-  );
+      swarmManager: { syncSwarmSessionsForConfig: async () => {}, syncIsolatedHostI18n: async () => null },
+      getCdp: () => ({
+        readConfig: () => nextCfg,
+        buildConfigRefreshExpression: () => '(() => ({ ok: true, refreshed: true }))()',
+      }),
+      getRegisteredChannel: (id) => cdp.findChannel(id),
+      isChannelEnabled: (spec, cfg) => spec.id === 'periodicPicker' && cdp.shouldEnablePeriodicPicker(cfg),
+      hasChannelFile: (spec) => spec.id === 'periodicPicker',
+      ensureOmniServer: async () => null,
+      ensureSidebarService: async () => null,
+      invokeRebuildBundle: () => {},
+      getChannelExpr: (id) => (id === 'periodicPicker' ? stubExpr3d : ''),
+      setChannelExpr: () => {},
+      buildChannelExpr: (spec) => (spec.id === 'periodicPicker' ? stubExpr3d : ''),
+      getChannelExprHash: (spec) => (spec.id === 'periodicPicker' ? stubHash : ''),
+      getChannelCfgSig: (spec, cfg) => (spec.id === 'periodicPicker' ? `${spec.cfgSig(cfg)}:${stubHash}` : ''),
+      getChannelCleanupExpression: (spec) => (spec.id === 'periodicPicker' ? cdp.PERIODIC_PICKER_REMOVE_EXPRESSION : ''),
+    };
+    await runBroadcastConfigRefresh(fakeOrch);
+    assert.equal(entry.periodicPickerFullDelivered, false, 'Mode switch must reset periodicPickerFullDelivered=false for next on-demand full load');
+    assert.equal(entry.lastPeriodicPickerSig, `keyboard3d:${stubHash}`);
+    assert.ok(
+      evalLog.some((e) => e.includes('__agPeriodic2dPicker') && e.includes('__prismPickerMode')),
+      'Mode switch must evaluate PERIODIC_PICKER_REMOVE_EXPRESSION before remounting stub'
+    );
+  } finally {
+    fs.rmSync(dlcTmp, { recursive: true, force: true });
+  }
 
   // 5) 9-locale i18n completeness (0 CJK in non-CJK locales) & 3-segment settings UI control
   const i18nExt = require(path.join(ROOT_DIR, 'src', 'runtime', 'i18n-ext-beta4.js'));

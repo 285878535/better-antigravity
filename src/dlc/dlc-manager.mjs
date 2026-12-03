@@ -3,6 +3,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { PERIODIC_3D_ONLY_FILES } from '../channels/builders-studio.cjs';
 import { assertNoSymlink } from '../security/net-guard.mjs';
 import { humanError } from './dlc-errors.mjs';
 import {
@@ -33,6 +35,7 @@ export {
   isTrustedDlcUrl, validateZipEntryPath, parseSafeZipBuffer, validateDlcPackManifest,
 };
 
+export { resolveVerifiedPeriodic3dDir } from '../channels/builders-studio.cjs';
 export const DLC_MANIFEST_URL = 'https://rmvdesi.github.io/obsidian-prism/dlc/manifest.json';
 export const PERIODIC_CONSOLE_UPSTREAM = Object.freeze({ repo: 'RMvdesi/prism-periodic-console', license: 'GPL-3.0-only' });
 
@@ -48,7 +51,12 @@ export const WALLPAPER_SCENE_ENGINE_PACK = Object.freeze({
   license: 'GPL-3.0-only', highResource: true, platform: 'win32', localBridgeSupported: true,
   description: '支持原版 Wallpaper Engine 场景属性定制与高清循环录播（高占用外挂引擎）。',
 });
-export const BUILTIN_DLC_CATALOG = Object.freeze([WALLPAPER_SCENE_ENGINE_PACK]);
+export const PERIODIC_KEYBOARD_3D_PACK = Object.freeze({
+  id: 'periodic-keyboard-3d', kind: 'ui-addon', parentModule: 'periodicModelPicker',
+  name: '3D Periodic Keyboard', version: '1.0.0', minPrismVersion: '1.0.9', license: 'GPL-3.0-only',
+  highResource: true, estimatedBytes: 1510000, localZipSupported: true,
+});
+export const BUILTIN_DLC_CATALOG = Object.freeze([WALLPAPER_SCENE_ENGINE_PACK, PERIODIC_KEYBOARD_3D_PACK]);
 
 const fail = (error, extra) => (extra ? { ok: false, error, ...extra } : { ok: false, error });
 const strT = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -270,6 +278,7 @@ export async function getDlcState(opts = {}) {
         version: s(it.version, loc?.version, bp?.version), minPrismVersion: s(it.minPrismVersion, loc?.minPrismVersion, bp?.minPrismVersion),
         license: s(it.license, loc?.license, bp?.license), description: s(it.description, loc?.description, bp?.description),
         url: typeof it.url === 'string' ? it.url : '', sha256: typeof it.sha256 === 'string' ? it.sha256.toLowerCase() : '',
+        ...(bp?.localZipSupported ? { localZipSupported: true, estimatedBytes: bp.estimatedBytes, parentModule: bp.parentModule } : {}),
         ...(hr !== undefined ? { highResource: hr } : {}), ...(plat ? { platform: plat } : {}), ...(lb !== undefined ? { localBridgeSupported: lb } : {}),
         ...(loc?.mode ? { mode: loc.mode } : {}), installed: Boolean(loc), installedVersion: loc?.version || null, removable: Boolean(loc), sizeBytes: loc?.sizeBytes || Number(it.sizeBytes) || 0,
       });
@@ -292,14 +301,18 @@ export function getInstallStatus(packId = WALLPAPER_SCENE_ENGINE_PACK.id, opts =
   return st ? { ok: true, ...st } : { ok: true, id, phase: 'idle', receivedBytes: 0, totalBytes: 0, percent: 0, error: '' };
 }
 
-export async function installRemotePack(packId, opts = {}) {
+export function installRemotePack(packId, opts = {}) {
+  return strT(packId) === PERIODIC_KEYBOARD_3D_PACK.id ? installPack(packId, opts) : installFromRemote(packId, opts);
+}
+
+async function installFromRemote(packId, opts) {
   const id = strT(packId);
   if (!DLC_PACK_ID_RE.test(id) || id === 'classic') return fail('invalid_pack_id');
   const key = statusKey(id, opts);
   if (INFLIGHT_INSTALLS.has(key)) return INFLIGHT_INSTALLS.get(key).promise;
   const myEp = PACK_EPOCHS.get(key) || 0, ac = new AbortController();
   const sig = opts.signal && AbortSignal.any ? AbortSignal.any([opts.signal, ac.signal]) : (opts.signal || ac.signal);
-  const can = () => ac.signal.aborted || (PACK_EPOCHS.get(key) || 0) !== myEp;
+  const can = () => sig.aborted || (PACK_EPOCHS.get(key) || 0) !== myEp;
   const run = (async () => {
     const onP = opts.onProgress;
     let pm = isObj(opts.packMeta) ? opts.packMeta : null, tot = Number(pm?.sizeBytes) || 0, rec = 0;
@@ -308,7 +321,7 @@ export async function installRemotePack(packId, opts = {}) {
     upd('connecting', 0, tot, 0);
     if (!pm) {
       try { pm = (await fetchRemoteCatalog(opts.manifestUrl || DLC_MANIFEST_URL, { ...opts, signal: sig })).packs.find((p) => strT(p?.id) === id) || null; } catch (err) {
-        return abt(can() ? 'install_cancelled' : String(err?.message || 'manifest_fetch_failed'));
+        return abt(can() ? 'install_cancelled' : String(err?.message || 'manifest_fetch_failed'), { catalogUnavailable: !can() });
       }
     }
     if (can()) return abt('install_cancelled');
@@ -333,12 +346,11 @@ export async function installRemotePack(packId, opts = {}) {
     upd('verifying', zBuf.byteLength, fTot, 100);
     const act = sha256Hex(zBuf);
     if (act !== exp) return abt('sha256_mismatch', { expected: exp, actual: act });
-    if (can()) return abt('install_cancelled');
     upd('extracting', zBuf.byteLength, fTot, 100);
+    if (can()) return abt('install_cancelled');
     const res = installVerifiedZipBuffer(zBuf, {
-      ...opts, expectedPackId: id, expectedKind: pm.kind ?? null, source: 'remote', sha256: act,
+      ...opts, expectedPackId: id, expectedKind: pm.kind ?? opts.expectedKind ?? null, source: 'remote', sha256: act,
     });
-    if (can()) { try { const { targetDir, exists } = resolveSafePackTarget(getDlcRootDir(opts), id); if (exists) rmTree(targetDir); } catch {} return abt('install_cancelled'); }
     upd(res.ok ? 'done' : 'error', zBuf.byteLength, fTot, 100, res.ok ? '' : (res.error || 'dlc_extract_failed'));
     return res;
   })().finally(() => { INFLIGHT_INSTALLS.delete(key); });
@@ -366,6 +378,40 @@ export function importOfflineZip(zipPath, opts = {}) {
   const res = installVerifiedZipBuffer(zipBuf, { ...opts, source: 'offline', sha256: actualSha, sha256Verified, allowEngineBinaries: allowBin });
   if (res.ok) setInstallState(statusKey(res.id, opts), res.id, 'done', zipBuf.byteLength, zipBuf.byteLength, 100);
   return res;
+}
+
+export async function installPack(packId, opts = {}) {
+  const id = strT(packId);
+  if (id !== PERIODIC_KEYBOARD_3D_PACK.id) return installFromRemote(id, opts);
+  const installOpts = { ...opts, expectedPackId: id, expectedKind: PERIODIC_KEYBOARD_3D_PACK.kind };
+  if (opts.zipPath !== undefined) return importOfflineZip(opts.zipPath, installOpts);
+  const key = statusKey(id, opts), epoch = PACK_EPOCHS.get(key) || 0;
+  const cancelled = () => opts.signal?.aborted || (PACK_EPOCHS.get(key) || 0) !== epoch;
+  const timeout = AbortSignal.timeout(Math.max(500, Number(opts.timeoutMs) || 15_000));
+  const remote = await installFromRemote(id, { ...installOpts, signal: opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout });
+  if (remote.ok) return remote;
+  if (cancelled()) return fail('install_cancelled');
+  if (!remote.catalogUnavailable && remote.error !== 'pack_not_found' && !timeout.aborted) return remote;
+  const archive = `${id}-v${PERIODIC_KEYBOARD_3D_PACK.version}.zip`;
+  const rootDir = path.resolve(opts.rootDir || opts.pluginDir || fileURLToPath(new URL('../..', import.meta.url)));
+  const candidate = path.join(rootDir, 'dist', 'dlc', archive);
+  if (fs.existsSync(candidate)) return importOfflineZip(candidate, installOpts);
+  if (fs.existsSync(path.join(rootDir, '.git'))
+    && PERIODIC_3D_ONLY_FILES.every((name) => fs.existsSync(path.join(rootDir, 'vendor', 'periodic-picker', name)))) {
+    let outDir;
+    try {
+      const { buildPeriodic3dZip } = await import('../../scripts/build-dlc-pack.mjs');
+      if (cancelled()) return fail('install_cancelled');
+      outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-periodic-3d-'));
+      const built = buildPeriodic3dZip({ rootDir, outDir });
+      return importOfflineZip(built.zipPath, { ...installOpts, expectedSha256: built.sha256 });
+    } catch { /* No usable local archive. */ } finally { rmTree(outDir); }
+  }
+  return fail('dlc_download_failed', { id, code: 'dlc_download_failed', reason: remote.error, humanError: {
+    what: '3D Periodic Keyboard install failed.',
+    why: 'No pack is available.',
+    action: `Import ${archive}.`,
+  } });
 }
 
 function clearReadOnlyRecursive(dirPath, rootDir) {
@@ -490,7 +536,9 @@ function finalizeUninstallSyncOrTail(id, opts, rmRes, runtimeStopped, windowsCle
   for (const dir of opts.cacheDirs || []) {
     try { assertNoSymlink(dir, { expectDir: true }); fs.rmSync(dir, { recursive: true, force: true }); } catch {}
   }
-  const fallback = DLC_PARADIGM_REGISTRY[packKind]?.uninstallFallback({ id, opts }) || { reverted: [] };
+  const fallbackOpts = id === PERIODIC_KEYBOARD_3D_PACK.id && opts.pluginDir && !opts.configJsonPath && !opts.configPath
+    ? { ...opts, configJsonPath: path.join(opts.pluginDir, 'config.json') } : opts;
+  const fallback = DLC_PARADIGM_REGISTRY[packKind]?.uninstallFallback({ id, opts: fallbackOpts }) || { reverted: [] };
   if (fallback.error) {
     return { ok: false, id, removed: true, verifiedRemoved: true, freedBytes: rmRes.freedBytes, code: 'dlc_config_fallback_failed', error: fallback.error, fallback, humanError: humanError('dlc_config_fallback_failed', id, opts.locale) };
   }
@@ -593,7 +641,7 @@ export function createDlcManagerService(d = {}) {
   return {
     manifestUrl: d.manifestUrl || DLC_MANIFEST_URL,
     getThemeManifest: cSvc(getThemeManifest, d), getDlcState: (o = {}) => getDlcState({ ...d, ...o }),
-    getInstallStatus: cSvc(getInstallStatus, d), installRemotePack: cSvc(installRemotePack, d),
+    getInstallStatus: cSvc(getInstallStatus, d), installRemotePack: cSvc(installRemotePack, d), installPack: cSvc(installPack, d),
     installLocalEngineDlc: cSvc(installLocalEngineDlc, d), importOfflineZip: cSvc(importOfflineZip, d),
     verifyDlcPackage: cSvc(verifyDlcPackage, d), discoverDlcPacks: (o = {}) => discoverDlcPacks({ ...d, ...o }),
     activateDlcPackage: cSvc(activateDlcPackage, d), deactivateDlcPackage: cSvc(deactivateDlcPackage, d),

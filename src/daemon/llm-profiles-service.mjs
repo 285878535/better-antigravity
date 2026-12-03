@@ -19,13 +19,16 @@ import {
 } from '../security/net-guard.mjs';
 import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
 import {
-  changeProfileAvailability, cleanProfileInput, fetchModels, PAUSED_NEEDS_PROFILE,
+  changeProfileAvailability, cleanProfileInput, commitBindings, fetchModels, PAUSED_NEEDS_PROFILE,
   requestModelsViaProxy, undoDeleteProfile, validateAndSaveProfile,
 } from './llm-profiles-ops.mjs';
+import {
+  LEGACY_SUGGESTER_FILENAME, LEGACY_THOUGHT_FILENAME,
+  mirrorToLegacyFiles, syncFromLegacyFiles,
+} from './llm-legacy-sync.mjs';
 
 export const DEFAULT_LLM_PROFILES_FILENAME = 'llm-profiles.json';
-export const LEGACY_THOUGHT_FILENAME = 'obsidian-prism-thought.json';
-export const LEGACY_SUGGESTER_FILENAME = 'obsidian-prism-suggester.json';
+export { LEGACY_SUGGESTER_FILENAME, LEGACY_THOUGHT_FILENAME };
 export const VALID_PROTOCOLS = Object.freeze(['openai-compat', 'gemini', 'anthropic']);
 export const VALID_THOUGHT_MODES = Object.freeze(['off', 'machine', 'llm']);
 export const BINDING_KEYS = Object.freeze(['thought', 'suggester', 'promptEnhancer']);
@@ -48,7 +51,7 @@ export function createDefaultBindings() {
 }
 
 export function createDefaultStore() {
-  return { version: 1, profiles: [], bindings: createDefaultBindings() };
+  return { version: 1, profiles: [], bindings: createDefaultBindings(), lastLegacySyncAt: 0 };
 }
 
 function cloneBindings(b) {
@@ -115,12 +118,12 @@ function normalizeBaseUrl(rawUrl) {
   return s.replace(/\/+$/, '');
 }
 
-function parseProfileEndpoint(text) {
+function parseProfileEndpoint(text, allowLegacyHttp = false) {
   if (!text || CTRL_CHAR_RE.test(text) || text.length > 1024) throw new Error('Invalid endpoint URL');
   const parsed = new URL(text);
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('Unsupported endpoint protocol');
   if (parsed.username || parsed.password || parsed.search || parsed.hash) throw new Error('Endpoint URL must not embed credentials, a query or a fragment');
-  if (parsed.protocol === 'http:' && !isExplicitLoopbackHost(parsed.hostname)) {
+  if (parsed.protocol === 'http:' && !allowLegacyHttp && !isExplicitLoopbackHost(parsed.hostname)) {
     throw new Error('Remote endpoints must use HTTPS (plain HTTP is only allowed for 127.0.0.1 / localhost)');
   }
   return parsed;
@@ -150,6 +153,8 @@ function normalizeProfileRecord(raw, index = 0, fallbackUseProxy = true) {
     enabled: src.enabled !== false,
     lastUsedAt: Number(src.lastUsedAt) || 0,
     updatedAt: Number(src.updatedAt) || 0,
+    ...(src.legacyOrigin === 'thought' || src.legacyOrigin === 'suggester' ? { legacyOrigin: src.legacyOrigin } : {}),
+    ...(typeof src.legacyProfileId === 'string' ? { legacyProfileId: src.legacyProfileId.slice(0, 64) } : {}),
   };
 }
 
@@ -199,7 +204,14 @@ function normalizeStore(raw) {
       if (profiles.length >= MAX_PROFILES) break;
     } catch {}
   }
-  return { version: 1, profiles, bindings: normalizeBindings(src.bindings, new Set(profiles.filter((p) => p.enabled).map((p) => p.id))) };
+  return {
+    version: 1,
+    profiles,
+    bindings: normalizeBindings(src.bindings, new Set(profiles.filter((p) => p.enabled).map((p) => p.id))),
+    lastLegacySyncAt: Number(src.lastLegacySyncAt) || 0,
+    legacyRevisions: Object.fromEntries(['thought', 'suggester'].filter((key) => typeof src.legacyRevisions?.[key] === 'string')
+      .map((key) => [key, src.legacyRevisions[key]])),
+  };
 }
 
 /**
@@ -366,35 +378,6 @@ function buildProbeRequest(profile) {
   return { protocol, url, headers };
 }
 
-function readJsonFileSafely(filePath) {
-  if (!fs.existsSync(filePath)) return null;
-  assertNoSymlink(filePath);
-  const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
-  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
-}
-
-function extractLegacyThoughtProfiles(rawThought) {
-  const fallbackUseProxy = rawThought.proxyMode !== 'direct';
-  const candidates =
-    Array.isArray(rawThought.profiles) && rawThought.profiles.length > 0
-      ? rawThought.profiles.filter((item) => item && typeof item === 'object' && !Array.isArray(item))
-      : ['baseUrl', 'apiKey', 'model', 'defaultModel'].some((k) => typeof rawThought[k] === 'string')
-      ? [{ ...rawThought, id: rawThought.id || 'default', name: rawThought.name || 'Default' }]
-      : [];
-  const profiles = [];
-  const seen = new Set();
-  for (const item of candidates) {
-    try {
-      const rec = normalizeProfileRecord(item, profiles.length, fallbackUseProxy);
-      if ((!rec.baseUrl && !rec.apiKey && !rec.defaultModel) || seen.has(rec.id)) continue;
-      seen.add(rec.id);
-      profiles.push(rec);
-      if (profiles.length >= MAX_PROFILES) break;
-    } catch {}
-  }
-  return profiles;
-}
-
 export class LlmProfilesService {
   constructor(opts = {}) {
     const homeDir = opts.homeDir || os.homedir();
@@ -406,13 +389,16 @@ export class LlmProfilesService {
       : defaultDir;
     this.filePath = opts.filePath ? path.resolve(opts.filePath) : path.join(this.configDir, DEFAULT_LLM_PROFILES_FILENAME);
 
-    const searchDirs = [path.dirname(this.filePath)];
-    if (opts.legacyConfigDir) searchDirs.push(path.resolve(opts.legacyConfigDir));
-    else if (!opts.configDir && !opts.filePath) searchDirs.push(path.join(homeDir, '.gemini', 'config'));
-    this._legacySearchDirs = [...new Set(searchDirs)];
+    this.legacyConfigDir = opts.legacyConfigDir
+      ? path.resolve(opts.legacyConfigDir)
+      : opts.configDir || opts.filePath
+        ? path.dirname(this.filePath)
+        : path.join(homeDir, '.gemini', 'config');
+    this._legacySearchDirs = [...new Set([this.legacyConfigDir, path.dirname(this.filePath)])];
     this._fetchImpl = typeof opts.fetchImpl === 'function' ? opts.fetchImpl : null;
     this._dnsLookup = typeof opts.dnsLookup === 'function' ? opts.dnsLookup : null;
     this._logger = typeof opts.logger === 'function' ? opts.logger : null;
+    this._onLegacyConfigSynced = typeof opts.onLegacyConfigSynced === 'function' ? opts.onLegacyConfigSynced : null;
     this._store = null;
     this._profileUndo = new Map();
   }
@@ -430,69 +416,49 @@ export class LlmProfilesService {
     } catch {}
   }
 
-  _persist(store) {
+  _writeStore(store) {
     assertNoSymlink(this.filePath);
     atomicWriteFileExclusiveSync(this.filePath, JSON.stringify(store, null, 2) + '\n', 0o600);
     this._store = store;
   }
 
-  _readLegacyJson(filename, tag) {
-    for (const dir of this._legacySearchDirs) {
-      const candidate = path.join(dir, filename);
-      if (!fs.existsSync(candidate)) continue;
-      try { return readJsonFileSafely(candidate); } catch (err) { this._logError(tag, err?.message || String(err)); return null; }
-    }
-    return null;
+  _notifyLegacySync() {
+    try { this._onLegacyConfigSynced?.(); } catch {}
   }
 
-  _tryMigrateLegacy() {
-    const rawThought = this._readLegacyJson(LEGACY_THOUGHT_FILENAME, 'migrate-thought');
-    const rawSug = this._readLegacyJson(LEGACY_SUGGESTER_FILENAME, 'migrate-suggester');
-    const profiles = rawThought ? extractLegacyThoughtProfiles(rawThought) : [];
-    if (profiles.length === 0) return null;
-
-    const validIds = new Set(profiles.map((p) => p.id));
-    const bindings = createDefaultBindings();
-    const rawThoughtPid = typeof rawThought.activeProfileId === 'string' ? rawThought.activeProfileId.trim() : '';
-    const thoughtPid = validIds.has(rawThoughtPid) ? rawThoughtPid : profiles[0].id;
-    const activeProfile = profiles.find((p) => p.id === thoughtPid);
-    bindings.thought = {
-      mode: VALID_THOUGHT_MODES.includes(rawThought.mode) ? rawThought.mode : activeProfile && (activeProfile.apiKey || activeProfile.baseUrl) ? 'llm' : 'off',
-      profileId: thoughtPid,
-      modelOverride: typeof rawThought.modelOverride === 'string' ? rawThought.modelOverride.trim().slice(0, 140) : '',
-    };
-
-    if (rawSug) {
-      const rawSugPid = String(rawSug.activeProfileId || rawSug.profileId || '').trim();
-      const sugPid = validIds.has(rawSugPid) ? rawSugPid : rawSug.enabled ? thoughtPid : '';
-      const modelsMap = rawSug.modelsByProfile && typeof rawSug.modelsByProfile === 'object' && !Array.isArray(rawSug.modelsByProfile) ? rawSug.modelsByProfile : null;
-      const sugModelOverride = modelsMap && sugPid && !FORBIDDEN_KEYS.has(sugPid) && typeof modelsMap[sugPid] === 'string'
-        ? modelsMap[sugPid].trim().slice(0, 140)
-        : typeof rawSug.modelOverride === 'string' ? rawSug.modelOverride.trim().slice(0, 140) : '';
-      bindings.suggester = { enabled: Boolean(rawSug.enabled) && Boolean(sugPid), profileId: sugPid, modelOverride: sugModelOverride };
-    }
-
-    const migrated = normalizeStore({ version: 1, profiles, bindings });
-    this._persist(migrated);
-    return migrated;
+  _persist(store) {
+    const previous = this._store || createDefaultStore();
+    mirrorToLegacyFiles({
+      legacyConfigDir: this.legacyConfigDir, state: { ...previous, ...store }, previous,
+      saveState: (next) => this._writeStore(next),
+    });
+    this._notifyLegacySync();
   }
 
-  loadStore() {
-    if (this._store) return this._store;
-    assertNoSymlink(this.filePath);
-    if (fs.existsSync(this.filePath)) {
-      try {
-        const parsed = readJsonFileSafely(this.filePath);
-        if (parsed) return (this._store = normalizeStore(parsed));
-      } catch (err) {
-        if (String(err?.message || '').includes('symbolic link')) throw err;
-        this._logError('load', err?.message || String(err));
+  loadStore(thoughtMode) {
+    if (!this._store) {
+      assertNoSymlink(this.filePath);
+      if (fs.existsSync(this.filePath)) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8').replace(/^\uFEFF/, ''));
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) this._store = normalizeStore(parsed);
+        } catch (err) {
+          if (String(err?.message || '').includes('symbolic link')) throw err;
+          this._logError('load', err?.message || String(err));
+        }
       }
-    } else {
-      const migrated = this._tryMigrateLegacy();
-      if (migrated) return migrated;
     }
-    return (this._store = createDefaultStore());
+    this._store ||= createDefaultStore();
+    syncFromLegacyFiles({
+      legacyConfigDir: this._legacySearchDirs, state: this._store, thoughtMode,
+      normalizeProfile: (record, index) => {
+        const profile = normalizeProfileRecord(record, index);
+        assertStaticProfileSafety(parseProfileEndpoint(profile.baseUrl, true));
+        return profile;
+      },
+      saveState: (next) => { this._writeStore(next); this._notifyLegacySync(); },
+    });
+    return this._store;
   }
 
   reload() {
@@ -507,6 +473,7 @@ export class LlmProfilesService {
       defaultModel: p.defaultModel, timeoutMs: p.timeoutMs, useProxy: Boolean(p.useProxy),
       enabled: p.enabled !== false, lastUsedAt: p.lastUsedAt, updatedAt: p.updatedAt,
       usedBy: BINDING_KEYS.filter((k) => bindings[k] && bindings[k].profileId === p.id),
+      ...(p.legacyOrigin ? { legacyOrigin: p.legacyOrigin } : {}),
     };
   }
 
@@ -560,6 +527,7 @@ export class LlmProfilesService {
       timeoutMs: draft.timeoutMs !== undefined ? clampTimeoutMs(draft.timeoutMs, DEFAULT_TIMEOUT_MS) : existing ? existing.timeoutMs : DEFAULT_TIMEOUT_MS,
       useProxy: typeof draft.useProxy === 'boolean' ? draft.useProxy : existing ? existing.useProxy : true,
       enabled: existing?.enabled !== false,
+      ...(existing?.legacyOrigin ? { legacyOrigin: existing.legacyOrigin, legacyProfileId: existing.legacyProfileId } : {}),
       lastUsedAt: Date.now(),
       updatedAt: Date.now(),
     };
@@ -588,7 +556,7 @@ export class LlmProfilesService {
   fetchModels(draftOrId, opts) { return fetchModels(this, draftOrId, opts); }
   validateAndSaveProfile(draft, opts) { return validateAndSaveProfile(this, draft, opts); }
 
-  saveBindings(patch) {
+  saveBindings(patch, opts) {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return { ok: false, error: 'Bindings patch must be an object' };
     const store = this.loadStore();
     const validIds = new Set(store.profiles.filter((p) => p.enabled !== false).map((p) => p.id));
@@ -622,7 +590,11 @@ export class LlmProfilesService {
     }
 
     const profiles = store.profiles.map((p) => usedIds.has(p.id) ? { ...p, lastUsedAt: Date.now() } : p);
-    this._persist({ version: 1, profiles, bindings: nextBindings });
+    try {
+      commitBindings(this, store, profiles, nextBindings, Boolean(opts && patch.thought?.mode !== undefined), opts || {});
+    } catch {
+      return { ok: false, code: 'config_write_failed' };
+    }
     return { ok: true, bindings: cloneBindings(nextBindings), state: this.getSanitizedState() };
   }
 

@@ -122,6 +122,16 @@ function commitProfileChange(service, store, previous, nextCfg, writeConfig) {
   }
 }
 
+export function commitBindings(service, previous, profiles, bindings, thoughtPatched, opts) {
+  const access = configAccess(service, opts);
+  const cfg = thoughtPatched ? access.read() : null;
+  const mode = bindings.thought.mode === 'llm' ? 'ai' : bindings.thought.mode;
+  const hidden = Array.isArray(cfg?.hiddenDockTabs) ? cfg.hiddenDockTabs : String(cfg?.hiddenDockTabs || '').split(',');
+  const nextCfg = cfg && cfg.features?.ai !== false && !hidden.includes('ai') && cfg.thoughtTranslate !== mode
+    ? { ...cfg, thoughtTranslate: mode } : null;
+  commitProfileChange(service, { ...previous, profiles, bindings }, previous, nextCfg, access.write);
+}
+
 function deleteUndo(service, token) {
   clearTimeout(service._profileUndo.get(token)?.timer);
   service._profileUndo.delete(token);

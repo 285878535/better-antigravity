@@ -1210,3 +1210,246 @@ test('Wave R Track 4: WEDNESDAY dark-night near-B&W classifies as achromatic-sil
   assert.notEqual(carlottaDna.persona, 'achromatic-silver', 'Carlotta multi-hue must never classify as achromatic-silver');
   assert.notEqual(vision.extractDualPaletteFromRgba(carlottaPx, 64, 36).persona, 'achromatic-silver');
 });
+
+test('Wave U3: mediaRecipes anti-rollback sync, 0.95 opacity/exposure ceiling unification & non-stale reconcile', async (t) => {
+  const os = await import('node:os');
+  const { createWallpaperService } = await import('../vendor/wallpaper/wallpaper-service.mjs');
+  const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'prism-u3-recipe-')));
+  const imgFile = path.join(tmp, 'hero.jpg');
+  fs.writeFileSync(imgFile, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]));
+  const svc = createWallpaperService({ baseDir: tmp, configPath: path.join(tmp, 'wallpaper.json') });
+  t.after(async () => {
+    await svc.dispose();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  // 1) Mount image and seed an older customized mediaRecipe
+  const mounted = await svc.handleRpc('save-config', { enabled: true, mediaPath: imgFile });
+  assert.equal(mounted.ok, true);
+  const mk = `path:${imgFile.toLowerCase()}`;
+  const seeded = await svc.handleRpc('save-config', {
+    mediaRecipes: {
+      [mk]: { stage: 'melt', directorMood: 'auto', exposure: 0.36, blurPx: 0, customized: true, updatedAt: 1000 },
+    },
+  });
+  assert.equal(seeded.ok, true);
+
+  // 2) Dock saves new 6 golden controls -> backend MUST sync mediaRecipes[mk] (customized:true) & preserve 0.92 ceiling (no 0.85 clamp)
+  const tuned = await svc.handleRpc('save-config', {
+    slot: 'dark',
+    directorMood: 'immersive',
+    stage: 'aperture',
+    exposure: 0.92,
+    blurPx: 10,
+    fit: 'contain',
+    bottomAura: false,
+  });
+  assert.equal(tuned.ok, true);
+  assert.equal(tuned.config.slots.dark.exposure, 0.92);
+  assert.equal(tuned.config.opacity, 0.92, 'Top-level opacity must share [0.05, 0.95] ceiling with slot.exposure');
+  assert.equal(tuned.config.slots.dark.blurPx, 10);
+  assert.equal(tuned.config.slots.dark.fit, 'contain');
+  assert.equal(tuned.config.slots.dark.stage, 'aperture');
+  assert.equal(tuned.config.slots.dark.directorMood, 'immersive');
+  assert.equal(tuned.config.slots.dark.advanced.bottomAura, false);
+  assert.ok(tuned.config.mediaRecipes[mk], 'Backend must sync mediaRecipes[activeMediaKey]');
+  assert.equal(tuned.config.mediaRecipes[mk].customized, true);
+  assert.equal(tuned.config.mediaRecipes[mk].exposure, 0.92);
+  assert.equal(tuned.config.mediaRecipes[mk].blurPx, 10);
+  assert.equal(tuned.config.mediaRecipes[mk].stage, 'aperture');
+  assert.equal(tuned.config.mediaRecipes[mk].directorMood, 'immersive');
+
+  // 3) Re-applying config or stale unchanged recipe in runtime-curator must NEVER roll back slot values
+  const clientMod = require(path.join(WP_DIR, 'wallpaper-client.js'));
+  const { createSettingsMiniDom } = await import('./helpers/mini-dom.mjs');
+  const { doc } = createSettingsMiniDom();
+  const win = { document: doc, innerWidth: 1440, innerHeight: 900, dispatchEvent() {}, addEventListener() {}, removeEventListener() {} };
+  const client = clientMod.createWallpaperClient({ window: win, document: doc });
+  client.applyConfig(tuned.config);
+  assert.equal(client.getState().activeSlot.exposure, 0.92);
+  assert.equal(client.getState().activeSlot.blurPx, 10);
+  assert.equal(client.getState().activeSlot.stage, 'aperture');
+  assert.equal(client.getState().activeSlot.directorMood, 'immersive');
+  assert.equal(client.getState().activeSlot.fit, 'contain');
+
+  // Stale identical updatedAt recipe must NOT revert fresh slot patch on same mediaKey
+  const staleCfg = {
+    ...tuned.config,
+    slots: { ...tuned.config.slots, dark: { ...tuned.config.slots.dark, exposure: 0.78, blurPx: 5 } },
+  };
+  client.applyConfig(staleCfg);
+  assert.equal(client.getState().activeSlot.exposure, 0.78, 'Same-media unchanged mediaRecipes must not roll back newer slot.exposure');
+  assert.equal(client.getState().activeSlot.blurPx, 5, 'Same-media unchanged mediaRecipes must not roll back newer slot.blurPx');
+  client.destroy();
+});
+
+test('Wave U3: 6 golden controls live wiring (exposure/mediaOp, blur>0.2, Eco custom blur, live-wgc onCanvasSwap, WebGL & adaptiveTint reset)', async () => {
+  const { createSettingsMiniDom } = await import('./helpers/mini-dom.mjs');
+  const runtimeDom = require(path.join(WP_DIR, 'runtime-dom.js'));
+  const wpRuntime = require(path.join(WP_DIR, 'wallpaper-runtime.js'));
+  const clientMod = require(path.join(WP_DIR, 'wallpaper-client.js'));
+
+  // 1) Theater CSS must consume --ag-prism-wp-media-opacity in both home-editorial and focus-coding
+  const thCss = String(theaterCss.THEATER_CSS_RULES || '');
+  assert.ok(thCss.includes('home-editorial"] #ag-prism-wallpaper-root :is(.ag-prism-wp-media,.ag-prism-wp-webgl){opacity:var(--ag-prism-wp-media-opacity,1)'), 'home-editorial must consume --ag-prism-wp-media-opacity');
+  assert.ok(thCss.includes('focus-coding"] #ag-prism-wallpaper-root :is(.ag-prism-wp-media,.ag-prism-wp-webgl){opacity:var(--ag-prism-wp-focus-media-opacity,var(--ag-prism-wp-media-opacity,0.92))'), 'focus-coding must consume --ag-prism-wp-focus-media-opacity / --ag-prism-wp-media-opacity');
+
+  // 2) optics-vars-applier: exposure drives media-opacity + readingAlpha + scrimDim, blur>0.2 enables video/live blur, Eco honors customized blur, adaptiveTint=false restores brand vars
+  const patchStyle = (el) => {
+    const m = new Map();
+    el.style = {
+      opacity: '',
+      setProperty(k, v) { m.set(String(k), String(v)); },
+      getPropertyValue: (k) => m.get(String(k)) || '',
+      getPropertyPriority: () => '',
+      removeProperty(k) { m.delete(String(k)); },
+    };
+    return el;
+  };
+  const { doc } = createSettingsMiniDom();
+  const html = patchStyle(doc.documentElement);
+  patchStyle(doc.body);
+  const win = { document: doc, innerWidth: 1440, innerHeight: 900, dispatchEvent() {}, addEventListener() {}, removeEventListener() {} };
+  const blueDna = dnaMod.analyzeArtworkDna(makeFrame(() => [28, 76, 168]), 64, 36, { isLight: false });
+  const rootEl = patchStyle(doc.createElement('div'));
+  const stageEl = patchStyle(doc.createElement('div'));
+  const liveCanvas = patchStyle(doc.createElement('canvas'));
+  liveCanvas.style.opacity = '1';
+  const dimEl = patchStyle(doc.createElement('div'));
+  let activeSlot = { stage: 'melt', directorMood: 'auto', exposure: 0.10, blurPx: 0, fit: 'cover', vibe: 'static', advanced: { bottomAura: true } };
+  let isCustomized = false;
+  let hasFirstFrame = true;
+  let geomInvalidated = 0;
+  const sbCalls = [];
+  const rt = {
+    destroyed: false, state: { enabled: true, _hasV2: true, adaptiveTint: true, opacity: 0.10, blurPx: 0, fit: 'cover' },
+    dnaData: blueDna, paletteData: blueDna, activeRimRgb: blueDna.swatches[0].rgb.slice(),
+    layoutMetrics: { scene: 'conv', colLeft: 260, colRight: 1180, colWidth: 920, seatWidth: 1180, narrow: false, apL: 0, apT: 0, apR: 0, apB: 0, apW: 0, apH: 0, sbApT: 0, sbApB: 0, sbApH: 0, plaqueLeft: 272 },
+    focalPoint: { fx: 0.5, fy: 0.42 }, splitPct: 50, highlightRolloff: 0,
+    rootEl, stageEl, mediaEl: liveCanvas, dimEl, mediaTag: 'LIVE_SCENE',
+    liveSceneCtl: { hasFirstFrame: () => hasFirstFrame, getCoverEl: () => null, invalidateGeometry: () => { geomInvalidated += 1; } },
+    stageBridge: { syncVisualState: (o) => sbCalls.push(o) },
+    curator: {
+      getThemeProfile: () => color.DEFAULT_THEME_PROFILES['obsidian-dark'],
+      getActiveSlot: () => activeSlot,
+      detectHostThemeMeta: () => ({ palette: 'obsidian', motion: 'standard', accentKey: 'follow', lightPreset: 'default' }),
+      isMediaCustomized: () => isCustomized,
+      getCurrentMediaKey: () => 'steam:999',
+      readAgentSignals: () => ({ phase: 'idle' }),
+    },
+    homePlaque: { sync() {}, syncVisibilityOnly() {}, unmount() {} },
+    livingStage: { syncTheaterAct() {}, syncMicaLoop() {}, stopMica() {}, teardownAll() {} },
+  };
+  const dom = runtimeDom.createRuntimeDomHelpers({
+    win, doc, bridge: {}, rt, notify() {}, getProceduralMod: () => null,
+    isBrowserHoleActive: () => false, shouldPauseDynamic: () => false,
+  });
+
+  // Low exposure = 0.10
+  dom.applyCssVars({ forceSync: true });
+  const lowOp = Number(html.style.getPropertyValue('--ag-prism-wp-media-opacity'));
+  const lowDim = Number(html.style.getPropertyValue('--ag-wp-dim-alpha'));
+  assert.ok(lowOp >= 0.28 && lowOp <= 0.45, `Low exposure=0.10 media-opacity must be restrained (got ${lowOp})`);
+  assert.equal(liveCanvas.style.opacity, String(lowOp), 'Live scene canvas inline opacity must sync with media-opacity');
+
+  // High exposure = 0.95 + fit=contain + blurPx=1 (live-wgc > 0.2 threshold)
+  activeSlot = { ...activeSlot, exposure: 0.95, blurPx: 1, fit: 'contain' };
+  dom.applyCssVars({ forceSync: true });
+  const highOp = Number(html.style.getPropertyValue('--ag-prism-wp-media-opacity'));
+  const highDim = Number(html.style.getPropertyValue('--ag-wp-dim-alpha'));
+  assert.ok(highOp >= 0.99, `High exposure=0.95 media-opacity must reach ~1.0 (got ${highOp})`);
+  assert.ok(highOp - lowOp >= 0.55, `Exposure sweep 0.10..0.95 must create clear visual delta >= 0.55 (got ${highOp - lowOp})`);
+  assert.ok(highDim < lowDim, `High exposure must lower scrim dim alpha (${highDim} < ${lowDim})`);
+  assert.equal(html.getAttribute('data-ag-wp-video-blur'), '1', 'live-wgc blurPx=1 (> 0.2) must enable data-ag-wp-video-blur="1"');
+  assert.equal(liveCanvas.style.getPropertyValue('--ag-prism-wp-blur'), '1px');
+  assert.equal(liveCanvas.style.getPropertyValue('--ag-prism-wp-fit'), 'contain');
+  assert.ok(geomInvalidated >= 1, 'Live scene geometry cache must invalidate on fit/vars sync');
+
+  // Eco mode: uncustomized blur -> 0; customized blur -> honored
+  html.setAttribute('data-ag-cs-perf-mode', 'performance');
+  activeSlot = { ...activeSlot, blurPx: 8 };
+  isCustomized = false;
+  dom.applyCssVars({ forceSync: true });
+  assert.equal(liveCanvas.style.getPropertyValue('--ag-prism-wp-blur'), '0px', 'Eco uncustomized blur should stay 0px');
+  isCustomized = true;
+  dom.applyCssVars({ forceSync: true });
+  assert.equal(liveCanvas.style.getPropertyValue('--ag-prism-wp-blur'), '8px', 'Eco user-customized blur must be honored');
+  assert.equal(html.getAttribute('data-ag-wp-video-blur'), '1');
+  html.removeAttribute('data-ag-cs-perf-mode');
+
+  // adaptiveTint=false immediately clears data-ag-prism-wp-brand & restores obsidian default primary
+  assert.equal(html.getAttribute('data-ag-prism-wp-brand'), '1');
+  rt.state.adaptiveTint = false;
+  dom.applyCssVars({ forceSync: true });
+  assert.equal(html.getAttribute('data-ag-prism-wp-brand'), null, 'adaptiveTint=false must clear data-ag-prism-wp-brand');
+  assert.equal(html.style.getPropertyValue('--primary'), '', 'adaptiveTint=false must restore default --primary');
+
+  // 3) stage-bridge WebGL: exposure drives glExposure & customized/zero blurPx respected (no forced bokeh)
+  const webglParams = [];
+  const wgStage = { children: [], appendChild(c) { c.parentElement = wgStage; this.children.push(c); return c; }, insertBefore(c) { c.parentElement = wgStage; this.children.unshift(c); return c; } };
+  const sbCtl = stageBridge.createStageBridgeController({
+    doc: { documentElement: { getAttribute: () => null, setAttribute() {}, removeAttribute() {} }, body: wgStage, createElement: (t) => ({ tagName: t.toUpperCase(), style: { setProperty() {} }, setAttribute() {}, remove() {}, parentElement: null }), getElementById: () => null },
+    win: { innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1, __agPrismWpWebglStage: { createWebglStageRenderer: () => ({ supported: true, setImage: () => true, setParams: (p) => webglParams.push(p), resize() {}, setPointer() {}, triggerCompletionRipple() {}, renderOnce() {}, destroy() {} }) } },
+    markNoTrOwned() {}, isBrowserHoleActive: () => false, isDestroyed: () => false, isEnabled: () => true, shouldPauseDynamic: () => false,
+    getStateRef: () => ({ enabled: true }), getActiveSlot: () => activeSlot, getLayoutMetrics: () => ({ scene: 'conv', colLeft: 260, colRight: 1180, colWidth: 920 }),
+    getDnaData: () => null, getStageEl: () => wgStage, getHomePlaque: () => null,
+  });
+  sbCtl.attachStaticImage({ naturalWidth: 1280, naturalHeight: 720, style: {} }, {});
+  sbCtl.syncVisualState({ exposure: 0.10, blurPx: 0, customized: true, moodTokens: { bokehStrength: 0.64 }, vibe: 'static' });
+  const pLow = webglParams[webglParams.length - 1];
+  sbCtl.syncVisualState({ exposure: 0.95, blurPx: 9, customized: true, moodTokens: { bokehStrength: 0.64 }, vibe: 'static' });
+  const pHigh = webglParams[webglParams.length - 1];
+  assert.equal(pLow.blurStrength, 0, 'WebGL stage-bridge must respect blurPx=0 with zero forced bokeh');
+  assert.ok(pHigh.blurStrength >= 0.49 && pHigh.blurStrength <= 0.51, `WebGL stage-bridge must map customized blurPx=9 to ~0.50 (got ${pHigh.blurStrength})`);
+  assert.ok(pHigh.exposure > pLow.exposure + 0.35, `WebGL glExposure must visibly respond to slot.exposure (${pLow.exposure} -> ${pHigh.exposure})`);
+  sbCtl.teardownAll();
+
+  // 4) wallpaper-runtime: live-wgc onCanvasSwap re-syncs blur/fit/opacity onto swapped canvas immediately
+  const { doc: dSwap } = createSettingsMiniDom();
+  patchStyle(dSwap.documentElement);
+  patchStyle(dSwap.body);
+  const origCe = dSwap.createElement.bind(dSwap);
+  dSwap.createElement = (t) => patchStyle(origCe(t));
+  let capturedLiveOpts = null;
+  const firstCv = dSwap.createElement('canvas');
+  const swappedCv = dSwap.createElement('canvas');
+  const prevLiveMod = globalThis.__agPrismWpLiveSceneStage;
+  const mockLiveMod = {
+    createLiveSceneController: (o) => {
+      capturedLiveOpts = o;
+      o.stageEl.appendChild(firstCv);
+      return {
+        get canvas() { return firstCv; },
+        hasFirstFrame: () => true, getCoverEl: () => null, isPaused: () => false, isWorkerMode: () => false,
+        isDestroyed: () => false, matchesConnection: () => false, invalidateGeometry() {}, setPaused() {}, syncThrottle() {}, destroy() {},
+      };
+    },
+  };
+  globalThis.__agPrismWpLiveSceneStage = mockLiveMod;
+  const wSwap = {
+    document: dSwap, innerWidth: 1440, innerHeight: 900,
+    dispatchEvent() {}, addEventListener() {}, removeEventListener() {},
+    __agPrismWpLiveSceneStage: mockLiveMod,
+  };
+  const rtInst = wpRuntime.createWallpaperRuntime({
+    window: wSwap, document: dSwap,
+    bridge: { isOnline: () => false, call: () => Promise.resolve({ ok: false }) },
+    normalizeWallpaperConfig: clientMod.normalizeWallpaperConfig,
+  });
+  try {
+    rtInst.applyConfig({
+      schemaVersion: 2, enabled: true,
+      slots: { dark: { source: { kind: 'steam', steamId: '12345' }, mediaType: 'live-scene', exposure: 0.80, blurPx: 6, fit: 'contain' } },
+      slotMediaMeta: { dark: { mediaType: 'live-scene', liveScene: { port: 59001, token: 'tok', width: 1280, height: 720, fps: 30, workshopId: '12345' } } },
+    });
+    assert.ok(capturedLiveOpts && typeof capturedLiveOpts.onCanvasSwap === 'function');
+    capturedLiveOpts.onCanvasSwap(swappedCv);
+    assert.equal(swappedCv.style.getPropertyValue('--ag-prism-wp-blur'), '6px', 'onCanvasSwap must immediately reapply --ag-prism-wp-blur');
+    assert.equal(swappedCv.style.getPropertyValue('--ag-prism-wp-fit'), 'contain', 'onCanvasSwap must immediately reapply --ag-prism-wp-fit');
+    assert.ok(Number(swappedCv.style.opacity) > 0.8, `onCanvasSwap must immediately sync canvas inline opacity (got ${swappedCv.style.opacity})`);
+  } finally {
+    rtInst.destroy();
+    if (prevLiveMod === undefined) delete globalThis.__agPrismWpLiveSceneStage;
+    else globalThis.__agPrismWpLiveSceneStage = prevLiveMod;
+  }
+});

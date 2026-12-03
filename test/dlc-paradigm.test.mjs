@@ -558,6 +558,13 @@ test('static scans reject executable UI code, unsafe URLs, and unsafe CSS in bot
       const files = { 'theme.css': css };
       assert.equal(importOfflineZip(writePackageZip(root, packageManifest('active-theme', 'theme', files), files), { dlcDir: path.join(root, 'active-theme', 'dlc') }).code, 'dlc_static_security_failed');
     }
+    const namespaceFiles = {
+      'entry.js': 'document.createElementNS("http://www.w3.org/2000/svg", "svg"); const xlink = "http://www.w3.org/1999/xlink";',
+    };
+    const addonDir = path.join(root, 'namespace-addon');
+    assert.equal(importOfflineZip(writePackageZip(root, packageManifest('namespace-addon', 'ui-addon', namespaceFiles), namespaceFiles), { dlcDir: addonDir }).ok, true);
+    const foreignFiles = { 'entry.js': 'const url = "http://www.w3.org/2000/svg/other";' };
+    assert.equal(importOfflineZip(writePackageZip(root, packageManifest('foreign-url', 'ui-addon', foreignFiles), foreignFiles), { dlcDir: addonDir }).code, 'dlc_static_security_failed');
     const allowedFiles = { 'entry.js': 'fetch("https://rmvdesi.github.io/obsidian-prism/a"); fetch("http://127.0.0.1:4312/status");' };
     assert.equal(importOfflineZip(writePackageZip(root, packageManifest('allowed-urls', 'ui-addon', allowedFiles), allowedFiles), { dlcDir: path.join(root, 'allowed-urls', 'dlc') }).ok, true);
     const themeFiles = {
@@ -573,7 +580,14 @@ test('all package kinds install, verify, activate, deactivate, and apply symmetr
   const root = tmp('kind-lifecycle'), dlcDir = path.join(root, 'dlc'), configDir = path.join(root, 'config');
   fs.mkdirSync(configDir, { recursive: true });
   try {
-    const uiId = 'periodic-keyboard-3d', uiFiles = { 'entry.js': 'export const mode = "3d";' };
+    const uiId = 'periodic-keyboard-3d';
+    const uiFiles = Object.fromEntries([
+      'audio-fx.js', 'bento-ui.js', 'keyboard-3d-gl.js',
+      'oled-cyber-screen.js', 'pbr-grain-assets.js', 'periodic-picker.js',
+    ].map((name) => [name, 'const mode = "3d";']));
+    const partial = { 'entry.js': 'const mode = "3d";' };
+    const partialManifest = packageManifest(uiId, 'ui-addon', partial, { parentModule: 'periodicModelPicker' });
+    assert.equal(importOfflineZip(writePackageZip(root, partialManifest, partial), { dlcDir }).code, 'dlc_integrity_failed');
     fs.writeFileSync(path.join(configDir, 'config.json'), JSON.stringify({ periodicModelPicker: 'keyboard3d' }));
     const uiManifest = packageManifest(uiId, 'ui-addon', uiFiles, { parentModule: 'periodicModelPicker' });
     assert.equal(importOfflineZip(writePackageZip(root, uiManifest, uiFiles), { dlcDir }).ok, true);

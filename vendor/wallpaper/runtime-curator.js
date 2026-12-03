@@ -319,7 +319,7 @@
       rt.lastCuratedMediaKey = mk || getCurrentMediaKey();
       slot.stage = isBuiltin ? 'melt' : (dna.recommendedStage || 'melt');
       slot.exposure = clampNum(dna.recommendedExposure, 0.05, 0.95, slot.exposure);
-      rt.state.opacity = clampNum(slot.exposure, 0.05, 0.85, rt.state.opacity);
+      rt.state.opacity = clampNum(slot.exposure, 0.05, 0.95, rt.state.opacity);
       slot.blurPx = 0;
       rt.state.blurPx = 0;
       slot.preset = 'balanced';
@@ -651,7 +651,9 @@
         applyDirectorAutoCurate(rt.dnaData || buildFallbackDna(prof.accentRgb, prof.isLight), nextMediaKey, true);
       } else if (nextCfg.mediaRecipes && nextCfg.mediaRecipes[nextMediaKey]?.customized === true) {
         rt.pendingCuratorResetKey = '';
-        applyStoredRecipeForMedia(nextMediaKey);
+        const prevRec = prevRecipes?.[nextMediaKey], nextRec = rt.state.mediaRecipes?.[nextMediaKey];
+        const recChanged = !prevRec || !prevRec.customized || (nextRec && Number(nextRec.updatedAt || 0) !== Number(prevRec.updatedAt || 0));
+        if (recChanged || !nextCfg.slots?.dark) applyStoredRecipeForMedia(nextMediaKey);
       }
     }
 

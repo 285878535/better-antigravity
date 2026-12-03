@@ -350,7 +350,7 @@ export function sanitizeStoredConfig(raw) {
     path: mirroredMediaPath,
     mediaType: mirroredMediaType,
     fit: darkSlot.fit || legacyFit,
-    opacity: clampNumber(hasOwn(src, 'opacity') ? src.opacity : darkSlot.exposure, 0.05, 0.85, DEFAULT_WALLPAPER_CONFIG.opacity, 2),
+    opacity: clampNumber(hasOwn(src, 'opacity') ? src.opacity : darkSlot.exposure, 0.05, 0.95, DEFAULT_WALLPAPER_CONFIG.opacity, 2),
     blurPx: clampNumber(hasOwn(src, 'blurPx') ? src.blurPx : darkSlot.blurPx, 0, 24, DEFAULT_WALLPAPER_CONFIG.blurPx, 0),
     dimOverlay: clampNumber(hasOwn(src, 'dimOverlay') ? src.dimOverlay : legacyDimOverlay, 0, 0.85, DEFAULT_WALLPAPER_CONFIG.dimOverlay, 2),
     convOverlay: normalizeConvOverlay(src.convOverlay, null),
@@ -527,11 +527,12 @@ export function applyTopAndSlotPatches(nextCfg, src, targetSlot) {
   mergeRecipesPatch(nextCfg, src);
 
   const hasSlotsPatch = isPlainObject(src.slots);
-  const hasTopOpacity = !hasSlotsPatch && hasOwn(src, 'opacity');
+  const hasTopOpacity = !hasSlotsPatch && (hasOwn(src, 'opacity') || (!hasOwn(src, 'slot') && hasOwn(src, 'exposure')));
   const hasTopBlur = !hasSlotsPatch && hasOwn(src, 'blurPx');
   const hasTopFit = !hasSlotsPatch && hasOwn(src, 'fit');
   if (hasTopOpacity) {
-    nextCfg.opacity = clampNumber(src.opacity, 0.05, 0.85, nextCfg.opacity, 2);
+    const rawOp = !hasOwn(src, 'slot') && hasOwn(src, 'exposure') ? src.exposure : src.opacity;
+    nextCfg.opacity = clampNumber(rawOp, 0.05, 0.95, nextCfg.opacity, 2);
     nextCfg.slots[targetSlot].exposure = nextCfg.opacity;
   }
   if (hasTopBlur) {
@@ -554,6 +555,7 @@ export function applyTopAndSlotPatches(nextCfg, src, targetSlot) {
     const sl = nextCfg.slots[targetSlot];
     if (hasOwn(src, 'stage')) sl.stage = pickAllowedStr(src.stage, ALLOWED_STAGES, sl.stage);
     if (hasOwn(src, 'directorMood') || hasOwn(src, 'mood')) sl.directorMood = pickAllowedStr(hasOwn(src, 'directorMood') ? src.directorMood : src.mood, ALLOWED_DIRECTOR_MOODS, sl.directorMood);
+    if (hasOwn(src, 'bottomAura') && typeof src.bottomAura === 'boolean') sl.advanced.bottomAura = src.bottomAura;
     if (hasOwn(src, 'scale')) sl.scale = clampNumber(src.scale, 0.5, 2.5, sl.scale ?? 1, 2);
     if (hasOwn(src, 'sat')) sl.sat = clampNumber(src.sat, 0, 2, sl.sat ?? 1, 2);
     if (hasOwn(src, 'focalX')) sl.focalX = clampNumber(src.focalX, 0, 1, sl.focalX ?? 0.5, 3);
