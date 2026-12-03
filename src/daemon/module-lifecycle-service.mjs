@@ -150,15 +150,40 @@ function dlcStatus(id, cfg, memoryStore, installedDlcs) {
     (parentModule === 'periodicModelPicker' && !moduleEnabled(parentModule, cfg)));
   const parentActive = moduleEnabled(parentModule, cfg) &&
     (parentModule !== 'periodicModelPicker' || cfg.periodicModelPicker === 'keyboard3d');
+  const disabled = Boolean(memoryStore.disabledDlcs[id]);
   return {
     id,
     kind: pack?.kind || 'engine',
     parentModule,
     installed,
-    enabled: installed && parentActive && !sleeping && !memoryStore.disabledDlcs[id],
+    enabled: installed && parentActive && !sleeping && !disabled,
+    disabled,
     sleeping,
     sizeBytes: Number.isFinite(pack?.sizeBytes) ? pack.sizeBytes : 0,
   };
+}
+
+/**
+ * 重装或离线导入 DLC 后清理 module-memory.json 中遗留的 disabledDlcs / sleepingDlcs 标记，防止状态陈旧。
+ */
+export function clearStaleDlcLifecycleMemory(baseDir, dlcId, currentCfg = null, opts = {}) {
+  if (typeof dlcId !== 'string' || !Object.hasOwn(DLC_PARENTS, dlcId)) return false;
+  const { root, snapshotsDir, memoryPath } = resolveDirs(baseDir, opts);
+  if (!fs.existsSync(memoryPath)) return false;
+  const memoryStore = readModuleMemory(root, snapshotsDir, memoryPath);
+  const cfg = readMainConfig(root, currentCfg);
+  const parentModule = DLC_PARENTS[dlcId];
+  let changed = false;
+  if (Object.hasOwn(memoryStore.disabledDlcs, dlcId)) {
+    delete memoryStore.disabledDlcs[dlcId];
+    changed = true;
+  }
+  if (moduleEnabled(parentModule, cfg) && Object.hasOwn(memoryStore.sleepingDlcs, dlcId)) {
+    delete memoryStore.sleepingDlcs[dlcId];
+    changed = true;
+  }
+  if (changed) writeJsonSafeSync(memoryPath, memoryStore, MODULE_MEMORY_FILENAME);
+  return changed;
 }
 
 export function getModulesCatalog(baseDir, currentCfg = null, opts = {}) {

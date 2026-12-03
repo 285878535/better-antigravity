@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { PRISM_DOCK_MAX_PAYLOAD_BYTES } from './constants.mjs';
 import { formatJsonArgForEval } from './fs-atomic.mjs';
-import { ALLOWED_DOCK_MODULES, PROTECTED_CORE_MODULES } from './module-lifecycle-service.mjs';
+import { ALLOWED_DOCK_MODULES, PROTECTED_CORE_MODULES, clearStaleDlcLifecycleMemory } from './module-lifecycle-service.mjs';
 import { createDlcManagerService } from './dlc-manager-service.mjs';
 import { createWeBridgeService } from './wallpaper-we-bridge.mjs';
 import { executeSceneDlcUninstall, resolveDlcContextOptions } from './wallpaper-runtime-lifecycle.mjs';
@@ -216,11 +216,17 @@ async function dispatchPrismDockAction(act, payload, ctx, baseDir, configDir) {
       const packId = payload.packId ?? payload.id;
       if (payload.localBridge === true || payload.mode === 'local-we-bridge') {
         const res = getDlcService(ctx, baseDir).installLocalEngineDlc(packId, safeDlcOpts);
-        if (res?.ok) await triggerBroadcastRefresh(ctx);
+        if (res?.ok) {
+          clearStaleDlcLifecycleMemory(baseDir, res.id || packId, readCurrentConfig(ctx, baseDir), { configDir });
+          await triggerBroadcastRefresh(ctx);
+        }
         return res;
       }
       const remoteRes = await getDlcService(ctx, baseDir).installRemotePack(packId, safeDlcOpts);
-      if (remoteRes?.ok) await triggerBroadcastRefresh(ctx);
+      if (remoteRes?.ok) {
+        clearStaleDlcLifecycleMemory(baseDir, remoteRes.id || packId, readCurrentConfig(ctx, baseDir), { configDir });
+        await triggerBroadcastRefresh(ctx);
+      }
       return remoteRes;
     }
     case 'dlc-install-status': {
@@ -231,7 +237,10 @@ async function dispatchPrismDockAction(act, payload, ctx, baseDir, configDir) {
       const importRes = getDlcService(ctx, baseDir).importOfflineZip(payload.zipPath ?? payload.path, {
         ...(ctx.dlcOpts || {}), ...(typeof payload.expectedSha256 === 'string' ? { expectedSha256: payload.expectedSha256 } : {}),
       });
-      if (importRes?.ok) await triggerBroadcastRefresh(ctx);
+      if (importRes?.ok) {
+        clearStaleDlcLifecycleMemory(baseDir, importRes.id, readCurrentConfig(ctx, baseDir), { configDir });
+        await triggerBroadcastRefresh(ctx);
+      }
       return importRes;
     }
     case 'dlc-uninstall': {

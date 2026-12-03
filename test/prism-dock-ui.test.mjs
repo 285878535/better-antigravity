@@ -2179,3 +2179,81 @@ test('23. Wave U4 consumer polish: dismissible errors/toasts, 6-param wallpaper 
     assert.equal(modTxt.includes(jargon), false, `Modules tab must contain zero jargon: ${jargon}`);
   }
 });
+
+test('24. Wave U regression: installed 3D DLC in 2D standard mode never shows sleeping/disabled in Workspace or System Modules', async () => {
+  const { doc, sandbox: win } = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+    'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js',
+    'dock-tab-workspace.js', 'dock-tab-system-modules.js', 'dock-host-trigger.js',
+  ]);
+  const bridges = win.__agPrismDockBridges;
+  const kit = win.__agPrismDockUiKit;
+  const wsMod = win.__agPrismDockModules.workspace;
+  const sysMod = win.__agPrismDockSystemModules;
+  const calls = [];
+  const patches = [];
+  const mkCtx = (state, extra = {}) => ({
+    doc, win, lang: 'zh-CN', uiKit: kit, bridges, store: win.__agPrismDockStore,
+    el: bridges.createEl(doc), t: bridges.createTranslator(state),
+    state, toast: () => {},
+    patchConfig: (p) => { patches.push(p); Object.assign(state.config, p); return Promise.resolve({ ok: true }); },
+    callDock: async (action, payload) => { calls.push({ action, payload }); return { ok: true }; },
+    ...extra,
+  });
+
+  // 1) Installed 3D DLC + periodicModelPicker='standard' -> sleeping=false, no Wake button, no sleeping copy, unlocked 3D
+  const st2d = {
+    lang: 'zh-CN',
+    activeSubtab: 'models',
+    config: { language: 'zh-CN', periodicModelPicker: 'standard', showDownloadableContent: true },
+    dlcState: {
+      packs: [{ id: 'periodic-keyboard-3d', installed: true, enabled: false, sleeping: false, disabled: false, sizeBytes: 1510000 }],
+      installed: [{ id: 'periodic-keyboard-3d', installed: true, enabled: false, sleeping: false, disabled: false, sizeBytes: 1510000 }],
+    },
+  };
+  const wsHost = doc.createElement('div');
+  wsMod.render(wsHost, mkCtx(st2d));
+  const btn3d = wsHost.querySelector('[data-prism-key="periodicModelPicker"]').querySelector('[data-value="keyboard3d"]');
+  assert.equal(btn3d.getAttribute('data-locked'), null, 'installed 3D button must have zero lock attribute in 2D mode');
+  assert.equal(wsHost.querySelector('[data-prism-action="dlc-wake"]'), null, 'installed 3D in 2D mode must NOT show Wake button');
+  assert.equal(wsHost.querySelector('[data-prism-action="dlc-uninstall"]') !== null, true);
+  assert.equal(wsHost.textContent.includes('已休眠'), false, 'installed 3D in 2D mode must NEVER say 已休眠');
+  assert.equal(wsHost.querySelector('.prism-dlc-status').textContent, '3D 扩展已安装');
+
+  btn3d.click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(patches.some((p) => p.periodicModelPicker === 'keyboard3d'), true, 'clicking 3D must switch periodicModelPicker to keyboard3d');
+  assert.equal(calls.some((c) => c.action === 'dlc-set-enabled' && c.payload?.id === 'periodic-keyboard-3d' && c.payload?.enabled === true), true, 'clicking 3D clears any stale disabledDlcs flag');
+
+  // 2) System -> Modules: installed 3D DLC in 2D standard mode shows 已安装 (never 已休眠 or 已停用)
+  const modHost = doc.createElement('div');
+  const stMod = { lang: 'zh-CN', activeSubtab: 'modules', config: { language: 'zh-CN', periodicModelPicker: 'standard', showDownloadableContent: true } };
+  const p3dPack = { id: 'periodic-keyboard-3d', installed: true, enabled: false, sleeping: false, disabled: false, sizeBytes: 1510000 };
+  sysMod.renderModules(modHost, mkCtx(stMod, {
+    callDock: async (a) => a === 'modules-catalog'
+      ? { ok: true, modules: [{ id: 'periodicModelPicker', group: 'embedded', category: 'tools', enabled: true, impactLevel: 'medium', attachedDlcs: [p3dPack] }] }
+      : a === 'dlc-state' ? { ok: true, packs: [p3dPack], installed: [p3dPack] } : { ok: true },
+  }));
+  await new Promise((r) => setTimeout(r, 15));
+  const dlcNode = modHost.querySelector('[data-dlc-id="periodic-keyboard-3d"]');
+  assert.ok(dlcNode, 'System -> Modules must render periodic-keyboard-3d DLC row');
+  assert.equal(dlcNode.getAttribute('data-dlc-sleeping'), '0');
+  assert.equal(dlcNode.querySelector('.dock-mod-tags').textContent.includes('已安装'), true, 'System -> Modules must show 已安装 in 2D mode');
+  assert.equal(dlcNode.querySelector('.dock-mod-tags').textContent.includes('已休眠'), false);
+  assert.equal(dlcNode.querySelector('.dock-mod-tags').textContent.includes('已停用'), false);
+
+  // 3) Parent periodicModelPicker='off' (sleeping=true) -> Workspace shows sleeping status & Wake button
+  const stOff = {
+    lang: 'zh-CN',
+    activeSubtab: 'models',
+    config: { language: 'zh-CN', periodicModelPicker: 'off', showDownloadableContent: true },
+    dlcState: {
+      packs: [{ id: 'periodic-keyboard-3d', installed: true, enabled: false, sleeping: true, sizeBytes: 1510000 }],
+      installed: [{ id: 'periodic-keyboard-3d', installed: true, enabled: false, sleeping: true, sizeBytes: 1510000 }],
+    },
+  };
+  const wsOffHost = doc.createElement('div');
+  wsMod.render(wsOffHost, mkCtx(stOff));
+  assert.ok(wsOffHost.querySelector('[data-prism-action="dlc-wake"]'), 'sleeping 3D DLC when parent=off must show Wake button');
+  assert.equal(wsOffHost.textContent.includes('已休眠'), true);
+});

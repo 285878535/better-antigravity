@@ -71,11 +71,11 @@ function swRow(c,k,tk,isOn,asOO,fn){
 const subP=(c,id,col,ks)=>{const w=mk(c,'div','ws-subparams',0,{'data-ws-subparams':id}),inn=mk(c,'div','ws-subparams-inner');for(const x of ks)if(x)inn.appendChild(x);w.appendChild(inn);w._inner=inn;setCol(w,col);return w;};
 const resSlot=(c,sec)=>mk(c,'div','ws-reserved-slot',0,{'data-dock-section':sec});
 const dlcInfo=(st)=>{
-  if(!st||typeof st!=='object')return{installed:false,sleeping:false,sizeBytes:0};
+  if(!st||typeof st!=='object')return{installed:false,enabled:false,sleeping:false,sizeBytes:0};
   const hit=(p)=>{const id=typeof p==='string'?p:p?.id;return id===DLC_ID||id==='keyboard3d';};
   const ins=A(st.installed)?st.installed:[],pks=A(st.packs)?st.packs:[],pk=pks.find(hit)||ins.find(hit)||(!A(st.packs)&&st.packs?st.packs[DLC_ID]:null);
   const installed=B(ins.some(hit)||pk?.installed);
-  return{installed,sleeping:B(installed&&(pk?.sleeping===true||pk?.enabled===false)),sizeBytes:Number(pk?.sizeBytes||0)};
+  return{installed,enabled:B(installed&&pk?.enabled===true),sleeping:B(installed&&pk?.sleeping===true),sizeBytes:Number(pk?.sizeBytes||0)};
 };
 const brOf=(c)=>c?.bridges||(typeof globalThis!=='undefined'?globalThis.__agPrismDockBridges:null)||null;
 
@@ -124,6 +124,7 @@ function renderWorkspace(ct,c){
       if(val!=='keyboard3d')return false;
       if(!inf.installed){c.toast?.(tr(c,'wsPicker3dLockedHint'),'info');setCol(dWrap,false);if(barEl){try{barEl.scrollIntoView?.({behavior:'smooth',block:'nearest'});}catch{}barEl.classList?.add?.('prism-shuttle-pulse');setTimeout(()=>barEl?.classList?.remove?.('prism-shuttle-pulse'),1800);}return true;}
       if(inf.sleeping){void wakeFn?.();return true;}
+      if(!inf.enabled&&Fn(c?.callDock))void c.callDock('dlc-set-enabled',{id:DLC_ID,packId:DLC_ID,enabled:true}).then((r)=>{if(r&&r.ok!==false){inf.enabled=true;void syncDlc('woken');}}).catch(()=>{});
       return false;
     }));
     if(inf.installed||showDlc){

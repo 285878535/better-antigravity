@@ -755,3 +755,49 @@ test('Dock localizes three-part failures and snapshots preferences without readi
   assert.equal(fs.readFileSync(path.join(baseDir, 'backups', 'snapshots', result.snapshotId + '.json'), 'utf8').includes('protected-secret'), false);
   for (const asset of assets) assert.equal(fs.readFileSync(path.join(baseDir, asset), 'utf8'), 'personal asset');
 });
+
+test('3D DLC in 2D standard mode reports sleeping=false & reinstall clears stale module-memory DLC flags', async (t) => {
+  const baseDir = tempDir(t);
+  const snapshotsDir = path.join(baseDir, 'backups', 'snapshots');
+  fs.mkdirSync(snapshotsDir, { recursive: true });
+  const memPath = path.join(snapshotsDir, 'module-memory.json');
+  fs.writeFileSync(path.join(baseDir, 'config.json'), JSON.stringify({ periodicModelPicker: 'standard' }));
+  fs.writeFileSync(memPath, JSON.stringify({
+    version: 1,
+    modules: {},
+    disabledDlcs: { 'periodic-keyboard-3d': true },
+    sleepingDlcs: { 'periodic-keyboard-3d': { parentModule: 'periodicModelPicker', sleepingAt: '2026-01-01T00:00:00.000Z' } },
+  }));
+
+  const pack = { id: 'periodic-keyboard-3d', installed: true, kind: 'ui-addon', sizeBytes: 481373 };
+  const ctx = {
+    baseDir,
+    dlcManagerService: {
+      discoverDlcPacks: () => ({ installed: [pack] }),
+      installRemotePack: async () => ({ ok: true, id: 'periodic-keyboard-3d' }),
+      importOfflineZip: () => ({ ok: true, id: 'periodic-keyboard-3d' }),
+    },
+  };
+
+  // Reinstall via dlc-install clears stale disabledDlcs and sleepingDlcs when parent module is active
+  const installRes = await executePrismDockAction('dlc-install', { id: 'periodic-keyboard-3d' }, ctx);
+  assert.equal(installRes.ok, true);
+  const memAfterInstall = JSON.parse(fs.readFileSync(memPath, 'utf8'));
+  assert.equal(Object.hasOwn(memAfterInstall.disabledDlcs || {}, 'periodic-keyboard-3d'), false);
+  assert.equal(Object.hasOwn(memAfterInstall.sleepingDlcs || {}, 'periodic-keyboard-3d'), false);
+
+  // In 2D standard mode: installed=true, sleeping=false, disabled=false, enabled=false
+  const cat2d = await executePrismDockAction('modules-catalog', {}, ctx);
+  const p3d2d = cat2d.modules.find((m) => m.id === 'periodicModelPicker').attachedDlcs[0];
+  assert.equal(p3d2d.installed, true);
+  assert.equal(p3d2d.sleeping, false);
+  assert.equal(p3d2d.disabled, false);
+  assert.equal(p3d2d.enabled, false);
+
+  // Re-dirty stale disabledDlcs and verify dlc-import-zip also clears it
+  fs.writeFileSync(memPath, JSON.stringify({ version: 1, modules: {}, disabledDlcs: { 'periodic-keyboard-3d': true }, sleepingDlcs: {} }));
+  const importRes = await executePrismDockAction('dlc-import-zip', { zipPath: 'fake.zip' }, ctx);
+  assert.equal(importRes.ok, true);
+  const memAfterImport = JSON.parse(fs.readFileSync(memPath, 'utf8'));
+  assert.equal(Object.hasOwn(memAfterImport.disabledDlcs || {}, 'periodic-keyboard-3d'), false);
+});

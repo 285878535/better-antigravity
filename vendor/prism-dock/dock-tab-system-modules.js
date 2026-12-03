@@ -44,7 +44,8 @@ function renderModules(ct,ctx,H0){
 
   const mkDlc=(p,pid)=>{
     const ins=!!p.installed,slp=ins&&!!p.sleeping,en=ins&&!!p.enabled&&!slp,nm=dLbl(p),sz=gB(ctx)?.formatBytes?.(p.sizeBytes)||'';
-    const bgs=mk(d,'div','dock-mod-tags','',0,[slp?mk(d,'span','micro-badge is-sleeping',t(ctx,'dlcStateSleeping')):ins?mk(d,'span',en?'micro-badge is-ok':'micro-badge',t(ctx,en?'dock.sys.dlcInstalled':'dock.common.disabled')):mk(d,'span','micro-badge',t(ctx,'dlcStateNotInstalled')),sz?mk(d,'span','micro-badge',sz):0]);
+    const rdy=ins&&!slp&&(en||(p.id==='periodic-keyboard-3d'&&p.disabled!==true));
+    const bgs=mk(d,'div','dock-mod-tags','',0,[slp?mk(d,'span','micro-badge is-sleeping',t(ctx,'dlcStateSleeping')):ins?mk(d,'span',rdy?'micro-badge is-ok':'micro-badge',t(ctx,rdy?'dock.sys.dlcInstalled':'dock.common.disabled')):mk(d,'span','micro-badge',t(ctx,'dlcStateNotInstalled')),sz?mk(d,'span','micro-badge',sz):0]);
     const inf=mk(d,'div','dock-row-info','',0,[mk(d,'span','ctrl-label',nm+(p.version?` v${p.version}`:'')),bgs,p.description?mk(d,'span','ctrl-desc',p.description):0]);
     const eS=mk(d,'div','dock-slot'),pr=mk(d,'div','dock-dlc-progress','',{hidden:true},[mk(d,'span','dock-muted',t(ctx,'dlcInstalling')),mk(d,'div','telemetry-bar-track','',0,[mk(d,'div','telemetry-bar-fill','',{style:'width:68%'})])]),ac=mk(d,'div','dock-btn-row');
     if(!ins){
