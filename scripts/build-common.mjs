@@ -17,6 +17,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const cdp = require(path.join(ROOT_DIR, 'cdp.js'));
+const { createFreshInstallConfig } = require(path.join(ROOT_DIR, 'src', 'config', 'schema.cjs'));
 
 const VALIDATORS = { ...cdp.VALIDATORS };
 
@@ -66,6 +67,14 @@ function createManifest() {
 function resolveActiveConfigFile(configPath) {
   if (configPath) return configPath;
   return path.join(ROOT_DIR, 'config.example.json');
+}
+
+function resolveActiveConfigPayload(configPath = null) {
+  if (Buffer.isBuffer(configPath)) return configPath;
+  if (typeof configPath === 'string' && configPath.trim()) {
+    return fs.readFileSync(path.resolve(configPath.trim()));
+  }
+  return Buffer.from(JSON.stringify(createFreshInstallConfig(), null, 2) + '\n', 'utf8');
 }
 
 // --- Pure Node PNG + Multi-Size ICO + Apple ICNS generator (4-Color Prismatic Star on Obsidian Badge) ---
@@ -238,7 +247,7 @@ function collectOptionalOmniTopEntries() {
   return entries;
 }
 
-function collectNativePluginEntries(activeConfigFile) {
+function collectNativePluginEntries(activeConfigOrPath) {
   const entries = [];
   const seen = new Set();
   const pushEntry = (zipRel, fileBuf) => {
@@ -257,11 +266,17 @@ function collectNativePluginEntries(activeConfigFile) {
     } catch {}
   }
 
-  if (activeConfigFile && fs.existsSync(activeConfigFile)) {
-    try {
-      pushEntry('native-plugin/config.json', fs.readFileSync(activeConfigFile));
-    } catch {}
-  }
+  try {
+    let cfgBuf = null;
+    if (Buffer.isBuffer(activeConfigOrPath)) {
+      cfgBuf = activeConfigOrPath;
+    } else if (typeof activeConfigOrPath === 'string' && activeConfigOrPath.trim()) {
+      if (fs.existsSync(activeConfigOrPath)) cfgBuf = fs.readFileSync(activeConfigOrPath);
+    } else {
+      cfgBuf = resolveActiveConfigPayload(null);
+    }
+    if (cfgBuf) pushEntry('native-plugin/config.json', cfgBuf);
+  } catch {}
 
   const walkSubDir = (subRel) => {
     const absDir = path.join(ROOT_DIR, subRel);
@@ -465,6 +480,7 @@ export {
   VALIDATORS,
   createManifest,
   resolveActiveConfigFile,
+  resolveActiveConfigPayload,
   collectOptionalOmniTopEntries,
   collectOptionalSidebarTopEntries,
   collectOptionalThoughtTopEntries,

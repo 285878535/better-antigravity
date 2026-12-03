@@ -13,7 +13,8 @@ import {
 } from './dlc-paradigm.mjs';
 import {
   migrateLegacyDlcPacks, readMigrationTombstones, recordMigrationTombstone, clearMigrationTombstone,
-  manifestPathFor, ensureSignedLocalBridgeManifest,
+  readMigrationState, manifestPathFor, ensureSignedLocalBridgeManifest,
+  clearReadOnlyRecursive, isLegacyDeletePendingShell,
 } from './dlc-migration.mjs';
 import {
   DLC_PACK_ID_RE, SHA256_HEX_RE, isWithinDir, sha256Hex, validateDlcPackManifest, verifyInstalledPackDir,
@@ -102,36 +103,42 @@ export function getDlcRootDir(opts = {}) {
   return path.join(base, 'dlc');
 }
 
-function resolveSafePackTarget(dlcDir, packId, { createDlcDir = false } = {}) {
+function resolveSafePackTarget(dlcDir, packId, { createDlcDir = false, allowNonDirTarget = false } = {}) {
   if (createDlcDir) fs.mkdirSync(dlcDir, { recursive: true, mode: 0o700 });
   assertNoSymlink(dlcDir, { expectDir: true });
   const realDlc = fs.realpathSync(dlcDir), targetDir = path.join(dlcDir, packId);
   if (!isWithinDir(targetDir, dlcDir, false)) throw new Error('path_traversal_detected');
-  let exists = false;
+  let exists = false, isFile = false;
   try {
     const st = fs.lstatSync(targetDir);
-    if (st.isSymbolicLink() || !st.isDirectory() || !isWithinDir(fs.realpathSync(targetDir), realDlc, false)) {
-      throw new Error('refused_symlink_target');
-    }
+    if (st.isSymbolicLink()) throw new Error('refused_symlink_target');
+    if (st.isDirectory()) {
+      if (!isWithinDir(fs.realpathSync(targetDir), realDlc, false)) throw new Error('refused_symlink_target');
+    } else if (allowNonDirTarget && st.isFile()) {
+      if (normCmp(fs.realpathSync(path.dirname(targetDir))) !== normCmp(realDlc)
+        || !isWithinDir(path.join(realDlc, packId), realDlc, false)) throw new Error('refused_symlink_target');
+      isFile = true;
+    } else throw new Error('refused_symlink_target');
     exists = true;
   } catch (err) {
     if (!err || err.code !== 'ENOENT') throw err;
   }
-  return { realDlc, targetDir, exists };
+  return { realDlc, targetDir, exists, isFile };
 }
 
-function collectPackInstallDirs(packId, opts = {}, { ignoreTombstones = false } = {}) {
+function collectPackInstallDirs(packId, opts = {}, { ignoreTombstones = false, ignoreMigrationState = false, includeNonDirTargets = false } = {}) {
   const rootDir = getDlcRootDir(opts);
   const tombstones = ignoreTombstones ? null : readMigrationTombstones(rootDir);
+  const migrated = ignoreMigrationState ? null : readMigrationState(rootDir);
   const candidates = [rootDir, opts.legacyDlcDir, opts.pluginDir ? path.join(opts.pluginDir, 'dlc') : null];
   const seen = new Set();
   const dirs = [];
   for (let i = 0; i < candidates.length; i += 1) {
     const dir = candidates[i];
     if (!dir || !fs.existsSync(dir)) continue;
-    if (i > 0 && tombstones?.has(packId)) continue;
+    if (i > 0 && (tombstones?.has(packId) || migrated?.has(packId))) continue;
     try {
-      const { targetDir, exists } = resolveSafePackTarget(path.resolve(dir), packId);
+      const { targetDir, exists } = resolveSafePackTarget(path.resolve(dir), packId, { allowNonDirTarget: includeNonDirTargets });
       if (!exists) continue;
       const cmp = normCmp(targetDir);
       if (!seen.has(cmp)) {
@@ -148,6 +155,11 @@ function findPackInstallDir(packId, opts = {}) {
 }
 
 function calcDirSizeSafe(dirPath, rootDir) {
+  try {
+    const st = fs.lstatSync(dirPath);
+    if (st.isSymbolicLink()) return 0;
+    if (st.isFile()) return st.size;
+  } catch { return 0; }
   let total = 0;
   const walk = (cur) => {
     let items;
@@ -196,16 +208,18 @@ export function getThemeManifest(themeId = 'classic', opts = {}) {
 
 export function discoverDlcPacks(opts = {}) {
   if (opts.legacyDlcDir || opts.pluginDir) migrateLegacyDlcPacks(opts);
-  const tombstones = readMigrationTombstones(getDlcRootDir(opts));
+  const rootDir = getDlcRootDir(opts);
+  const tombstones = readMigrationTombstones(rootDir);
+  const migrated = readMigrationState(rootDir);
   const seen = new Map();
-  const candidates = [getDlcRootDir(opts), opts.legacyDlcDir, opts.pluginDir ? path.join(opts.pluginDir, 'dlc') : null];
+  const candidates = [rootDir, opts.legacyDlcDir, opts.pluginDir ? path.join(opts.pluginDir, 'dlc') : null];
   for (let i = 0; i < candidates.length; i += 1) {
     const dir = candidates[i];
     if (!dir || !fs.existsSync(dir)) continue;
     let ents;
     try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
     for (const ent of ents) {
-      if (i > 0 && tombstones.has(ent.name)) continue;
+      if (i > 0 && (tombstones.has(ent.name) || migrated.has(ent.name))) continue;
       if (ent.isDirectory() && !ent.isSymbolicLink() && DLC_PACK_ID_RE.test(ent.name) && !seen.has(ent.name)) seen.set(ent.name, true);
     }
   }
@@ -242,6 +256,7 @@ export async function deactivateDlcPackage(packId, opts = {}) {
 export function installVerifiedZipBuffer(zipBuf, opts = {}) {
   const validated = prepareDlcZipInstall(zipBuf, {
     ...opts, sha256Verified: opts.sha256Verified === true, remoteCatalogVerified: opts.remoteCatalogVerified === true,
+    allowOfficialBinaryOfflineImport: opts.allowOfficialBinaryOfflineImport === true,
   }, {
     parseSafeZipBuffer, validateZipEntryPath, validateDlcPackManifest, sha256Hex,
   });
@@ -406,8 +421,10 @@ export function importOfflineZip(zipPath, opts = {}) {
     sha256Verified = true;
   }
   const allowBin = opts.allowEngineBinaries !== false && (opts.allowEngineBinaries ?? true);
+  const allowOfficialBinaryOfflineImport = !opts.expectedSha256 && opts.allowOfficialBinaryOfflineImport !== false;
   const res = installVerifiedZipBuffer(zipBuf, {
-    ...opts, remoteCatalogVerified: false, source: 'offline', sha256: actualSha, sha256Verified, allowEngineBinaries: allowBin,
+    ...opts, remoteCatalogVerified: false, source: 'offline', sha256: actualSha, sha256Verified,
+    allowOfficialBinaryOfflineImport, allowEngineBinaries: allowBin,
   });
   if (res.ok) setInstallState(statusKey(res.id, opts), res.id, 'done', zipBuf.byteLength, zipBuf.byteLength, 100);
   return res;
@@ -458,58 +475,14 @@ export async function installPack(packId, opts = {}) {
   });
 }
 
-function clearReadOnlyRecursive(dirPath, rootDir) {
-  const stack = [dirPath];
-  while (stack.length > 0) {
-    const cur = stack.pop();
-    if (!cur || !isWithinDir(cur, rootDir, true)) continue;
-    try {
-      const st = fs.lstatSync(cur);
-      if (st.isSymbolicLink()) continue;
-      if (st.isDirectory()) {
-        try { fs.chmodSync(cur, 0o777); } catch {}
-        for (const ent of fs.readdirSync(cur, { withFileTypes: true })) {
-          if (!ent.isSymbolicLink?.()) stack.push(path.join(cur, ent.name));
-        }
-      } else if (st.isFile()) {
-        try { fs.chmodSync(cur, 0o666); } catch {}
-      }
-    } catch {}
-  }
-}
-
-function isLegacyDeletePendingShell(dirPath) {
-  const stack = [dirPath];
-  while (stack.length > 0) {
-    const cur = stack.pop();
-    if (!cur) continue;
-    let st;
-    try {
-      st = fs.lstatSync(cur);
-    } catch (err) {
-      if (err && (err.code === 'EPERM' || err.code === 'ENOENT' || err.code === 'EACCES' || err.code === 'EBUSY')) continue;
-      return false;
-    }
-    if (st.isSymbolicLink() || !st.isDirectory()) return false;
-    let entries;
-    try {
-      entries = fs.readdirSync(cur, { withFileTypes: true });
-    } catch (err) {
-      if (err && (err.code === 'EPERM' || err.code === 'ENOENT' || err.code === 'EACCES' || err.code === 'EBUSY')) continue;
-      return false;
-    }
-    for (const ent of entries) {
-      if (ent.name === 'dlc.manifest.json' || ent.name === 'manifest.json' || !ent.isDirectory?.()) return false;
-      stack.push(path.join(cur, ent.name));
-    }
-  }
-  return true;
-}
-
 function tryRemovePackOnce(id, opts, key) {
   const canonicalCmp = normCmp(path.join(getDlcRootDir(opts), id));
-  const targetDirs = collectPackInstallDirs(id, opts, { ignoreTombstones: true });
+  const targetDirs = collectPackInstallDirs(id, opts, { ignoreTombstones: true, ignoreMigrationState: true, includeNonDirTargets: true });
   const rmFn = opts.rmSyncImpl || fs.rmSync;
+  const rmTarget = (p, isFile) => {
+    if (isFile) { try { fs.chmodSync(p, 0o666); } catch {} fs.unlinkSync(p); }
+    else { clearReadOnlyRecursive(p, p); fs.rmSync(p, { recursive: true, force: true }); }
+  };
   if (!opts.rmSyncImpl) {
     const escapedId = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const trashNameRe = new RegExp(`^\\.trash-${escapedId}-\\d+-[0-9a-f]+$`, 'i');
@@ -519,54 +492,46 @@ function tryRemovePackOnce(id, opts, key) {
         assertNoSymlink(parent, { expectDir: true });
         const realParent = fs.realpathSync(parent);
         for (const ent of fs.readdirSync(parent, { withFileTypes: true })) {
-          if (!ent.isDirectory() || ent.isSymbolicLink?.() || !trashNameRe.test(ent.name)) continue;
+          if (ent.isSymbolicLink?.() || (!ent.isDirectory() && !ent.isFile()) || !trashNameRe.test(ent.name)) continue;
           try {
             const staleTrash = path.join(parent, ent.name);
             if (!isWithinDir(staleTrash, parent, false)) continue;
-            assertNoSymlink(staleTrash, { expectDir: true });
+            assertNoSymlink(staleTrash, { expectDir: ent.isDirectory() });
             if (!isWithinDir(fs.realpathSync(staleTrash), realParent, false)) continue;
-            clearReadOnlyRecursive(staleTrash, staleTrash);
-            try { fs.rmSync(staleTrash, { recursive: true, force: true }); } catch {}
+            try { rmTarget(staleTrash, ent.isFile()); } catch {}
           } catch {}
         }
       } catch {}
     }
   }
   if (targetDirs.length === 0) return { ok: true, id, removed: false, verifiedRemoved: true, freedBytes: 0, targetDir: null, remainingDirs: [], legacyPendingDirs: [] };
-  let freedBytes = 0;
-  let lastError = null;
-  const remainingDirs = [];
-  const legacyPendingDirs = [];
+  let freedBytes = 0, lastError = null;
+  const remainingDirs = [], legacyPendingDirs = [];
   for (const dir of targetDirs) {
     const before = calcDirSizeSafe(dir, dir);
+    let isFile = false;
+    try { const st = fs.lstatSync(dir); isFile = !st.isSymbolicLink() && st.isFile(); } catch {}
     try { rmFn(dir, { recursive: true, force: true }); } catch (err) { lastError = err; }
     if (fs.existsSync(dir) && !opts.rmSyncImpl) {
-      clearReadOnlyRecursive(dir, dir);
-      try { fs.rmSync(dir, { recursive: true, force: true }); } catch (err) { lastError = err; }
+      try { rmTarget(dir, isFile); } catch (err) { lastError = err; }
     }
     if (fs.existsSync(dir) && !opts.rmSyncImpl) {
       const trashDir = path.join(path.dirname(dir), `.trash-${id}-${process.pid}-${crypto.randomBytes(4).toString('hex')}`);
       try {
         fs.renameSync(dir, trashDir);
-        clearReadOnlyRecursive(trashDir, trashDir);
-        try { fs.rmSync(trashDir, { recursive: true, force: true }); } catch (err) { lastError = err; }
-        if (fs.existsSync(trashDir)) {
-          try { fs.renameSync(trashDir, dir); } catch {}
-        }
-      } catch (err) {
-        lastError = err;
-      }
+        try { rmTarget(trashDir, isFile); } catch (err) { lastError = err; }
+        if (fs.existsSync(trashDir)) { try { fs.renameSync(trashDir, dir); } catch {} }
+      } catch (err) { lastError = err; }
     }
     if (fs.existsSync(dir)) {
-      if (normCmp(dir) !== canonicalCmp && isLegacyDeletePendingShell(dir)) legacyPendingDirs.push(dir);
+      if (normCmp(dir) !== canonicalCmp && !isFile && isLegacyDeletePendingShell(dir)) legacyPendingDirs.push(dir);
       else remainingDirs.push(dir);
-    } else {
-      freedBytes += before;
-    }
+    } else freedBytes += before;
   }
   INSTALL_STATUS.delete(key);
-  const ok = remainingDirs.length === 0 && legacyPendingDirs.length === 0;
-  return { ok, id, removed: remainingDirs.length === 0, verifiedRemoved: ok, freedBytes, targetDir: remainingDirs[0] || legacyPendingDirs[0] || targetDirs[0], remainingDirs, legacyPendingDirs, lastError };
+  const verifiedRemoved = remainingDirs.length === 0 && legacyPendingDirs.length === 0 && targetDirs.every((p) => !fs.existsSync(p));
+  const removed = targetDirs.length > 0 && remainingDirs.length === 0;
+  return { ok: verifiedRemoved, id, removed, verifiedRemoved, freedBytes, targetDir: remainingDirs[0] || legacyPendingDirs[0] || targetDirs[0], remainingDirs, legacyPendingDirs, lastError };
 }
 
 function resolveInstalledPackKind(id, opts) {

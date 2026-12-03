@@ -26,6 +26,7 @@ const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const rootCdp = require(path.join(ROOT_DIR, 'cdp.js'));
+const { createFreshInstallConfig } = require(path.join(ROOT_DIR, 'src', 'config', 'schema.cjs'));
 const { isPeriodic3dSourcePath } = require(path.join(ROOT_DIR, 'src', 'platform', 'install-manifest.cjs'));
 
 function parseZipEntries(buf) {
@@ -186,6 +187,15 @@ test('buildAgyDockZip packages complete v1.0.8 archive, strips standalone files 
     assert.ok(entries.has('agy-dock-entry.mjs'));
     assert.ok(entries.has('cdp.js'));
     assert.ok(entries.has('config.json'));
+    const packagedCfg = JSON.parse(entries.get('config.json').toString('utf8'));
+    assert.deepEqual(packagedCfg, createFreshInstallConfig());
+    assert.equal(packagedCfg.configVersion, 2);
+    assert.equal(packagedCfg.mascot, 'off');
+    assert.equal(packagedCfg.homeGlow, false);
+    assert.equal(packagedCfg.homeRipple, false);
+    assert.equal(packagedCfg.convRipple, 'off');
+    assert.equal(packagedCfg.hiddenDockTabs, 'wallpaper,mascot,ai');
+    assert.deepEqual(packagedCfg.features, { wallpaper: false, mascot: false, ai: false });
     assert.ok(entries.has('sidecars/daemon/main.mjs'));
     assert.ok(entries.has('sidecars/daemon/update-service.mjs'));
 

@@ -70,17 +70,36 @@ function readVerifiedPeriodic3d({ homeDir = os.homedir(), dlcDir, rootDir = path
         if (error.code !== 'ENOENT') return null;
       }
     }
-    const meta = JSON.parse(readFile(path.join(dir, '.dlc-meta.json'), MAX_PERIODIC_METADATA_BYTES));
-    const manifestData = readFile(path.join(dir, 'dlc.manifest.json'), MAX_PERIODIC_METADATA_BYTES);
+    let manifestData = null;
+    for (const manifestName of ['dlc.manifest.json', 'manifest.json']) {
+      try {
+        manifestData = readFile(path.join(dir, manifestName), MAX_PERIODIC_METADATA_BYTES);
+        break;
+      } catch (error) {
+        if (error?.code !== 'ENOENT') return null;
+      }
+    }
+    if (!manifestData) return null;
     const manifestHash = sha256(manifestData);
-    if (meta?.id !== PERIODIC_3D_DLC_ID || meta.sleeping === true || meta.manifestSha256 !== manifestHash) return null;
     const manifest = JSON.parse(manifestData.toString('utf8').replace(/^\uFEFF/, ''));
+    let meta = null;
+    try {
+      meta = JSON.parse(readFile(path.join(dir, '.dlc-meta.json'), MAX_PERIODIC_METADATA_BYTES));
+    } catch (error) {
+      if (error?.code !== 'ENOENT') return null;
+    }
+    if (meta !== null) {
+      if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return null;
+      if (meta.id !== PERIODIC_3D_DLC_ID || meta.sleeping === true) return null;
+      if (meta.version && meta.version !== manifest?.version) return null;
+      if (meta.manifestSha256 && meta.manifestSha256 !== manifestHash) return null;
+    }
     const manifestCore = parseSemverCore(manifest?.version);
     const minCore = parseSemverCore(PERIODIC_3D_MIN_VERSION);
     if (!manifestCore || !minCore || compareSemver(manifestCore, minCore) < 0) return null;
     const files = manifest?.integrity?.files;
-    if (manifest?.id !== meta.id || manifest.kind !== 'ui-addon' || manifest.parentModule !== 'periodicModelPicker'
-      || manifest.version !== meta.version || manifest.sleeping === true || manifest.integrity?.algorithm !== 'sha256'
+    if (manifest?.id !== PERIODIC_3D_DLC_ID || manifest.kind !== 'ui-addon' || manifest.parentModule !== 'periodicModelPicker'
+      || manifest.sleeping === true || manifest.integrity?.algorithm !== 'sha256'
       || !files || Object.keys(files).length !== PERIODIC_3D_ONLY_FILES.length) return null;
     let remaining = MAX_PERIODIC_DLC_BYTES;
     const contents = new Map();

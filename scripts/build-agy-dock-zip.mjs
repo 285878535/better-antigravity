@@ -15,12 +15,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { ROOT_DIR, cdp, buildZip } from './build-common.mjs';
 
 const require = createRequire(import.meta.url);
+const { createFreshInstallConfig } = require('../src/config/schema.cjs');
 const {
   DEFAULT_SYNC_SUBDIRS,
   isSafeManagedRelPath,
@@ -591,10 +593,7 @@ function collectRuntimeFilesFromWorktree(repoDir, cleanVer) {
     } catch {}
   }
 
-  const cfgExample = path.join(resolvedRepo, 'config.example.json');
-  if (fs.existsSync(cfgExample)) {
-    push('config.json', fs.readFileSync(cfgExample));
-  }
+  push('config.json', Buffer.from(JSON.stringify(createFreshInstallConfig(), null, 2) + '\n', 'utf8'));
 
   const walk = (subRel) => {
     const absDir = path.join(resolvedRepo, subRel);
@@ -680,9 +679,15 @@ function collectRuntimeFilesFromGitRef(repoDir, gitRef, versionOverride = null) 
     if (trackedSet.has(extraDoc)) push(extraDoc, readGitFile(extraDoc));
   }
 
-  if (trackedSet.has('config.example.json')) {
-    push('config.json', readGitFile('config.example.json'));
+  let gitFreshCfg = null;
+  if (trackedSet.has('src/config/schema.cjs')) {
+    try {
+      const mod = { exports: {} };
+      vm.runInNewContext(readGitFile('src/config/schema.cjs').toString('utf8'), { module: mod, exports: mod.exports });
+      if (typeof mod.exports?.createFreshInstallConfig === 'function') gitFreshCfg = mod.exports.createFreshInstallConfig();
+    } catch {}
   }
+  push('config.json', Buffer.from(JSON.stringify(gitFreshCfg || createFreshInstallConfig(), null, 2) + '\n', 'utf8'));
 
   for (const rel of tracked) {
     if (!DEFAULT_SYNC_SUBDIRS.some((sub) => rel.startsWith(`${sub}/`))) {

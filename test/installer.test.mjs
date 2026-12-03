@@ -40,6 +40,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const cdp = require(path.join(ROOT_DIR, 'cdp.js'));
+const { createFreshInstallConfig } = require(path.join(ROOT_DIR, 'src', 'config', 'schema.cjs'));
 const cliInstaller = require(path.join(ROOT_DIR, 'tools', 'install-plugin.cjs'));
 
 function createMockCdpServer(options = {}) {
@@ -548,9 +549,20 @@ test(
       assert.ok(fs.existsSync(path.join(nativePluginDir, 'host-workbench-enhancer.js')));
       assert.ok(fs.existsSync(path.join(nativePluginDir, 'config.json')));
 
-      const activeCfgPath = path.join(ROOT_DIR, 'config.example.json');
-      const expectedCfg = fs.readFileSync(activeCfgPath, 'utf8');
-      assert.equal(fs.readFileSync(path.join(installDir, 'config.json'), 'utf8'), expectedCfg);
+      const expectedFreshCfg = createFreshInstallConfig();
+      const expectedCfg = JSON.stringify(expectedFreshCfg, null, 2) + '\n';
+      const installedCfgRaw = fs.readFileSync(path.join(installDir, 'config.json'), 'utf8');
+      const nativeCfgRaw = fs.readFileSync(path.join(nativePluginDir, 'config.json'), 'utf8');
+      assert.equal(installedCfgRaw, expectedCfg);
+      assert.equal(nativeCfgRaw, expectedCfg);
+      const installedCfgObj = JSON.parse(installedCfgRaw);
+      assert.equal(installedCfgObj.configVersion, 2);
+      assert.equal(installedCfgObj.mascot, 'off');
+      assert.equal(installedCfgObj.homeGlow, false);
+      assert.equal(installedCfgObj.homeRipple, false);
+      assert.equal(installedCfgObj.convRipple, 'off');
+      assert.equal(installedCfgObj.hiddenDockTabs, 'wallpaper,mascot,ai');
+      assert.deepEqual(installedCfgObj.features, { wallpaper: false, mascot: false, ai: false });
 
       // Verify exact CDP sequence & valid JS payload
       const calls = mockCdp.getCalls();

@@ -933,3 +933,210 @@ test('P1-A: validateDlcPackManifest preserves engine-dlc capabilities.controlTok
   assert.equal(valid.manifest.capabilities.bakeDir, true);
   assert.equal(Object.hasOwn(valid.manifest.capabilities, 'unknownExtra'), false);
 });
+
+test('unconditional force uninstall cleans corrupted, legacy-manifest, missing-fields, 1.0.0, and file-occupied targets across both paths', async () => {
+  const root = tmp('force-uninstall');
+  const configDir = path.join(root, 'config');
+  fs.mkdirSync(configDir, { recursive: true });
+  const cases = [
+    {
+      name: 'corrupted-tampered',
+      id: 'corrupted-pack',
+      setup(dir) {
+        installPack(dir, 'corrupted-pack', validManifest('corrupted-pack'), { 'theme.css': 'body{}' });
+        fs.writeFileSync(path.join(dir, 'corrupted-pack', 'theme.css'), 'tampered-bytes');
+      },
+    },
+    {
+      name: 'missing-integrity-files',
+      id: 'no-integrity-pack',
+      setup(dir) {
+        const p = path.join(dir, 'no-integrity-pack');
+        fs.mkdirSync(p, { recursive: true });
+        fs.writeFileSync(path.join(p, 'dlc.manifest.json'), JSON.stringify({ id: 'no-integrity-pack', kind: 'theme', version: '1.0.0' }));
+      },
+    },
+    {
+      name: 'missing-kind',
+      id: 'no-kind-pack',
+      setup(dir) {
+        const p = path.join(dir, 'no-kind-pack');
+        fs.mkdirSync(p, { recursive: true });
+        fs.writeFileSync(path.join(p, 'dlc.manifest.json'), JSON.stringify({ id: 'no-kind-pack', version: '1.0.0' }));
+      },
+    },
+    {
+      name: 'legacy-manifest-only',
+      id: 'legacy-manifest-pack',
+      setup(dir) {
+        const p = path.join(dir, 'legacy-manifest-pack');
+        fs.mkdirSync(p, { recursive: true });
+        fs.writeFileSync(path.join(p, 'manifest.json'), JSON.stringify({ id: 'legacy-manifest-pack', version: '1.0.0' }));
+      },
+    },
+    {
+      name: 'old-v100-engine',
+      id: 'wallpaper-scene-engine',
+      setup(dir) {
+        const p = path.join(dir, 'wallpaper-scene-engine');
+        fs.mkdirSync(path.join(p, 'bin'), { recursive: true });
+        fs.writeFileSync(path.join(p, 'manifest.json'), JSON.stringify({ id: 'wallpaper-scene-engine', version: '1.0.0' }));
+        fs.writeFileSync(path.join(p, 'bin', 'obsidian-prism-wgc-bridge.exe'), 'old-100-exe');
+      },
+    },
+    {
+      name: 'regular-file-occupation',
+      id: 'file-occupied-pack',
+      setup(dir) {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, 'file-occupied-pack'), 'dirty-regular-file-placeholder');
+      },
+    },
+  ];
+  try {
+    for (const tc of cases) {
+      const dlcDir = path.join(root, tc.name, 'sidecar', 'dlc');
+      const pluginDir = path.join(root, tc.name, 'plugin');
+      const legacyDir = path.join(pluginDir, 'dlc');
+      tc.setup(dlcDir);
+      tc.setup(legacyDir);
+      const res = await uninstallPack(tc.id, { dlcDir, pluginDir, legacyDlcDir: legacyDir, geminiConfigDir: configDir });
+      assert.equal(res.ok, true, `${tc.name} uninstall must succeed: ${res.error}`);
+      assert.equal(res.removed, true, `${tc.name} removed must be true`);
+      assert.equal(res.verifiedRemoved, true, `${tc.name} verifiedRemoved must be true`);
+      assert.equal(fs.existsSync(path.join(dlcDir, tc.id)), false, `${tc.name} canonical target must be removed`);
+      assert.equal(fs.existsSync(path.join(legacyDir, tc.id)), false, `${tc.name} legacy target must be removed`);
+      const tombstonesPath = path.join(dlcDir, '.dlc-migration-tombstones.json');
+      assert.equal(fs.existsSync(tombstonesPath), true, `${tc.name} must write tombstone`);
+      const tomb = JSON.parse(fs.readFileSync(tombstonesPath, 'utf8'));
+      assert.ok(tomb.uninstalled.includes(tc.id), `${tc.name} tombstone must include ${tc.id}`);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('migrated legacy pack does not resurrect after external manual deletion of canonical dlc directory', () => {
+  const root = tmp('no-resurrect');
+  const pluginDir = path.join(root, 'plugin');
+  const legacyDir = path.join(pluginDir, 'dlc');
+  const dlcDir = path.join(root, 'sidecar', 'dlc');
+  const id = 'no-zombie-theme';
+  try {
+    const legacyPack = installPack(legacyDir, id, validManifest(id, { capabilities: { palette: true } }), { 'theme.css': 'body{}' });
+    const opts = { pluginDir, legacyDlcDir: legacyDir, dlcDir };
+
+    // First discovery migrates from legacy to canonical while keeping source intact
+    const first = discoverDlcPacks(opts);
+    assert.equal(first.packs.length, 1);
+    assert.equal(first.packs[0].verified, true);
+    assert.equal(fs.existsSync(path.join(dlcDir, id, 'theme.css')), true);
+    assert.equal(fs.existsSync(path.join(legacyPack, 'theme.css')), true);
+    const statePath = path.join(dlcDir, '.dlc-migration-state.json');
+    assert.equal(fs.existsSync(statePath), true);
+    assert.ok(JSON.parse(fs.readFileSync(statePath, 'utf8')).migrated.includes(id));
+
+    // User manually deletes canonical directory outside uninstallPack
+    fs.rmSync(path.join(dlcDir, id), { recursive: true, force: true });
+    assert.equal(fs.existsSync(path.join(dlcDir, id)), false);
+
+    // Must NOT resurrect from legacyDir
+    const second = discoverDlcPacks(opts);
+    assert.equal(second.packs.length, 0);
+    assert.equal(fs.existsSync(path.join(dlcDir, id)), false);
+    assert.equal(verifyDlcPackage(id, opts).ok, false);
+    assert.equal(verifyDlcPackage(id, opts).status, 'not_installed');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('installLocalEngineDlc repairs corrupted/dirty 1.0.0 dirs and regular-file occupation while preserving rendered-cache mp4s', () => {
+  const root = tmp('local-engine-repair');
+  const id = 'wallpaper-scene-engine';
+  try {
+    // 1) Corrupted directory with old 1.0.0 untrusted exe + extra dirty files + valid rendered-cache/*.mp4
+    const dlcDir1 = path.join(root, 'case1', 'dlc');
+    const packDir1 = path.join(dlcDir1, id);
+    const cacheDir1 = path.join(packDir1, 'rendered-cache');
+    fs.mkdirSync(path.join(packDir1, 'bin'), { recursive: true });
+    fs.mkdirSync(cacheDir1, { recursive: true });
+    fs.writeFileSync(path.join(packDir1, 'manifest.json'), JSON.stringify({ id, version: '1.0.0' }));
+    fs.writeFileSync(path.join(packDir1, 'bin', 'obsidian-prism-wgc-bridge.exe'), 'untrusted-old-100-binary');
+    fs.writeFileSync(path.join(packDir1, 'dirty-leftover.tmp'), 'stale');
+    fs.writeFileSync(path.join(cacheDir1, 'scene_ok.mp4'), Buffer.from('mp4-video-data'));
+
+    const opts1 = { dlcDir: dlcDir1, platform: 'win32', arch: 'x64' };
+    const repaired1 = installLocalEngineDlc(id, opts1);
+    assert.equal(repaired1.ok, true, `Repair of corrupted dir failed: ${repaired1.error}`);
+    assert.equal(verifyDlcPackage(id, opts1).ok, true);
+    assert.equal(fs.existsSync(path.join(packDir1, 'local-bridge.txt')), true);
+    assert.equal(fs.existsSync(path.join(packDir1, 'dirty-leftover.tmp')), false);
+    assert.equal(fs.existsSync(path.join(packDir1, 'bin', 'obsidian-prism-wgc-bridge.exe')), false);
+    assert.equal(fs.existsSync(path.join(cacheDir1, 'scene_ok.mp4')), true);
+
+    // 2) Regular file occupying target path
+    const dlcDir2 = path.join(root, 'case2', 'dlc');
+    fs.mkdirSync(dlcDir2, { recursive: true });
+    fs.writeFileSync(path.join(dlcDir2, id), 'dirty-file-blocker');
+    const opts2 = { dlcDir: dlcDir2, platform: 'win32', arch: 'x64' };
+    const repaired2 = installLocalEngineDlc(id, opts2);
+    assert.equal(repaired2.ok, true, `Repair of file-occupied target failed: ${repaired2.error}`);
+    assert.equal(fs.lstatSync(path.join(dlcDir2, id)).isDirectory(), true);
+    assert.equal(verifyDlcPackage(id, opts2).ok, true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('importOfflineZip allows official/trusted engine-dlc ZIP without expectedSha256 while rejecting unknown native binaries and extra files', () => {
+  const root = tmp('offline-engine-allow');
+  const id = 'wallpaper-scene-engine';
+  const bridgeFile = 'bin/obsidian-prism-wgc-bridge.exe';
+  const dlcDir = path.join(root, 'dlc');
+  const baseOpts = { dlcDir, platform: 'win32', arch: 'x64' };
+  try {
+    // 1) Verify official-binary path via prepareDlcZipInstall with allowOfficialBinaryOfflineImport: true (matching officialTrustedBinaries without expectedSha256)
+    const officialHash = DLC_PARADIGM_REGISTRY['engine-dlc'].officialTrustedBinaries[id].files[bridgeFile][0];
+    const fakeOfficialExe = Buffer.from('FAKE_OFFICIAL_WGC_BRIDGE');
+    const stubSha256Hex = (buf) => (
+      Buffer.compare(Buffer.from(buf), fakeOfficialExe) === 0
+        ? officialHash
+        : crypto.createHash('sha256').update(buf).digest('hex')
+    );
+    const officialManifest = {
+      ...validManifest(id, { kind: 'engine-dlc', compat: { platforms: ['win32'], arch: ['x64'] } }),
+      integrity: { algorithm: 'sha256', files: { [bridgeFile]: officialHash } },
+    };
+    const officialZip = buildZip({ 'dlc.manifest.json': JSON.stringify(officialManifest), [bridgeFile]: fakeOfficialExe });
+    const deps = { parseSafeZipBuffer, validateDlcPackManifest, validateZipEntryPath, sha256Hex: stubSha256Hex };
+    const allowedOfficial = prepareDlcZipInstall(officialZip, { platform: 'win32', arch: 'x64', allowOfficialBinaryOfflineImport: true }, deps);
+    assert.equal(allowedOfficial.ok, true);
+
+    // 2) End-to-end importOfflineZip without expectedSha256 succeeds when binary matches trustedEngineReleases
+    const signedExe = Buffer.from('signed-wgc-bridge-v110');
+    const signedHash = crypto.createHash('sha256').update(signedExe).digest('hex');
+    const trustedEngineReleases = { [id]: { files: { [bridgeFile]: [signedHash] } } };
+    const goodZipPath = writePackageZip(root, packageManifest(id, 'engine-dlc', { [bridgeFile]: signedExe }), { [bridgeFile]: signedExe });
+    const okImp = importOfflineZip(goodZipPath, { ...baseOpts, trustedEngineReleases });
+    assert.equal(okImp.ok, true, okImp.error);
+    assert.equal(verifyDlcPackage(id, { ...baseOpts, trustedEngineReleases }).ok, true);
+
+    // 3) Unknown .exe / .dll / .node or extra undeclared/untrusted files remain strictly rejected
+    for (const badFile of ['bin/unknown.exe', 'bin/hook.dll', 'bin/native.node']) {
+      const payload = Buffer.from(`rogue-${badFile}`);
+      const badZipPath = writePackageZip(root, packageManifest(id, 'engine-dlc', { [badFile]: payload }), { [badFile]: payload });
+      const res = importOfflineZip(badZipPath, { ...baseOpts, dlcDir: path.join(root, 'bad-bin') });
+      assert.equal(res.ok, false, `Must reject ${badFile}`);
+      assert.equal(res.code, 'dlc_untrusted_engine_binary');
+    }
+    const extraFiles = { [bridgeFile]: signedExe, 'extra.txt': 'untrusted-extra' };
+    const extraZipPath = writePackageZip(root, packageManifest(id, 'engine-dlc', extraFiles), extraFiles);
+    const extraRes = importOfflineZip(extraZipPath, { ...baseOpts, dlcDir: path.join(root, 'bad-extra'), trustedEngineReleases });
+    assert.equal(extraRes.ok, false);
+    assert.equal(extraRes.code, 'dlc_untrusted_engine_binary');
+    assert.equal(extraRes.reason, 'untrusted_file_name');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

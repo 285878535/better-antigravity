@@ -235,6 +235,7 @@ function createCh1Templates({
         }
         T(() => P('ProjectPartitions')?.[e?.projectPartitions === 'on' || e?.projectPartitions === true ? 'sync' : 'destroy']?.(e));
         T(() => P('VisualAccents')?.sync?.(e));
+        T(() => P('Dock')?.sync?.(e));
         if (de) {
           if (e?.thoughtTranslate && e.thoughtTranslate !== 'off') de.setAttribute('data-ag-prism-thought-view', e.thoughtView === 'bilingual' ? 'bilingual' : 'immersive');
           else de.removeAttribute('data-ag-prism-thought-view');

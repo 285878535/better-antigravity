@@ -856,6 +856,7 @@ namespace AgyClaudeStyle
             { "scrollBottomMotion", "smooth", "smooth,instant" }, { "accentTone", "follow", "follow,cobalt,iris,amber,mono" },
             { "userBubbleStyle", "classic", "classic,prism,aura" }, { "permissionIconTone", "off", "off,duotone" },
             { "cornerStyle", "balanced", "sharp,balanced,soft" }, { "chatFont", "default", "default,system-sans,noto-sans,inter,harmony,custom" },
+            { "uiFontSize", "default", "default,12px,14px,16px" },
             { "codeFont", "default", "default,jetbrains,cascadia,sfmono,custom" }, { "ambientIntensity", "100", "0,35,70,100" },
             { "darkAura", "balanced", "subtle,balanced,vivid" }, { "thoughtView", "immersive", "immersive,bilingual" },
             { "omniModule", "on", "O" }, { "linkTarget", "builtin", "builtin,external" },
@@ -883,6 +884,7 @@ namespace AgyClaudeStyle
             for (int i = 0; i < StringSchemaKeys.Length; i++) d[StringSchemaKeys[i]] = "";
             d["themeId"] = "classic";
             d["pollIntervalMs"] = 2500L;
+            d["configVersion"] = 1L;
             return d;
         }
 
@@ -1136,6 +1138,8 @@ namespace AgyClaudeStyle
             if (res.TryGetValue("hiddenDockTabs", out htObj) && htObj is string && (normTabs = NormalizeHiddenDockTabs((string)htObj)) != null) res["hiddenDockTabs"] = normTabs;
             object pollObj; long pollInt;
             if (res.TryGetValue("pollIntervalMs", out pollObj) && TryGetSchemaInteger(pollObj, out pollInt)) res["pollIntervalMs"] = pollInt;
+            object cvObj; long cvInt;
+            if (res.TryGetValue("configVersion", out cvObj) && TryGetSchemaInteger(cvObj, out cvInt)) res["configVersion"] = cvInt;
             return res;
         }
 
@@ -1169,6 +1173,7 @@ namespace AgyClaudeStyle
                             if (TryGetSchemaInteger(kv.Value, out iv) && iv >= 500L && iv <= 60000L) cfg[kv.Key] = iv;
                             continue;
                         }
+                        if (kv.Key == "configVersion") { long iv; if (TryGetSchemaInteger(kv.Value, out iv) && iv >= 1L && iv <= 10L) cfg[kv.Key] = iv; continue; }
                         if (kv.Key == "autoPromptCdpRelaunch" || kv.Key == "autoRelaunchOnBareLaunch")
                         {
                             if (kv.Value is bool) cfg[kv.Key] = kv.Value;
@@ -1215,6 +1220,7 @@ namespace AgyClaudeStyle
             if (key == "themeId") return value is string && IsValidThemeId((string)value);
             if (key == "hiddenDockTabs") return value is string && NormalizeHiddenDockTabs((string)value) != null;
             if (key == "pollIntervalMs") { long iv; return TryGetSchemaInteger(value, out iv) && iv >= 500L && iv <= 60000L; }
+            if (key == "configVersion") { long iv; return TryGetSchemaInteger(value, out iv) && iv >= 1L && iv <= 10L; }
             if (key == "autoPromptCdpRelaunch" || key == "autoRelaunchOnBareLaunch") return value is bool;
             object rule = null;
             if ((manifest == null || manifest.Validators == null || !manifest.Validators.TryGetValue(key, out rule)) && !BuiltinValidators.TryGetValue(key, out rule)) return false;

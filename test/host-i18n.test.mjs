@@ -873,7 +873,15 @@ test('Channel 4 isolation: main bundle < 690 KiB without dict, shouldEnableHostI
 
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'off', language: 'zh-CN' }), true);
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'off', language: 'en' }), true);
-  assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'on', language: 'en' }), true);
+  assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'on', language: 'en' }), false);
+  for (const nonSupportedLang of ['en', 'ja', 'ko', 'zh-TW', 'es', 'fr', 'de']) {
+    assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'on', language: nonSupportedLang }), false, `${nonSupportedLang} must not enable zh-CN host i18n even when hostLocalization=on`);
+    assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'auto', language: nonSupportedLang }), false);
+    assert.equal(cdp.getHostI18nDictionaryPath({ hostLocalization: 'on', language: nonSupportedLang }), '');
+    assert.equal(cdp.buildHostI18nExpression({ hostLocalization: 'on', language: nonSupportedLang }), '');
+  }
+  assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'on', language: 'zh-CN' }), true);
+  assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'on', language: 'tr' }), true);
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'auto', language: 'zh-CN' }), true);
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'auto', language: 'tr' }), true);
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'auto', language: 'auto' }, 'tr-TR'), true);
@@ -884,6 +892,10 @@ test('Channel 4 isolation: main bundle < 690 KiB without dict, shouldEnableHostI
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'auto', language: 'zh-TW' }), false);
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'auto', language: 'auto' }, 'zh-CN'), true);
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'auto', language: 'auto' }, 'en-US'), false);
+  assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'on', language: 'auto' }, 'en-US'), true);
+  assert.equal(path.basename(cdp.getHostI18nDictionaryPath({ hostLocalization: 'on', language: 'auto' }, 'en-US')), 'zh-CN.json');
+  assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'on', language: 'auto' }, 'tr-TR'), true);
+  assert.equal(path.basename(cdp.getHostI18nDictionaryPath({ hostLocalization: 'on', language: 'auto' }, 'tr-TR')), 'tr.json');
 
   const offExpr = cdp.buildHostI18nExpression({ hostLocalization: 'off', language: 'zh-CN' });
   assert.ok(Buffer.byteLength(offExpr, 'utf8') > 100000, 'off mode must mount Channel 4 for reverse English restore');

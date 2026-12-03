@@ -6,12 +6,12 @@ import { formatJsonArgForEval } from './fs-atomic.mjs';
 import { ALLOWED_DOCK_MODULES, PROTECTED_CORE_MODULES, clearStaleDlcLifecycleMemory } from './module-lifecycle-service.mjs';
 import { createDlcManagerService } from './dlc-manager-service.mjs';
 import { createWeBridgeService } from './wallpaper-we-bridge.mjs';
-import { executeSceneDlcUninstall, resolveDlcContextOptions } from './wallpaper-runtime-lifecycle.mjs';
+import { executeSceneDlcInstall, executeSceneDlcUninstall, resolveDlcContextOptions } from './wallpaper-runtime-lifecycle.mjs';
 import { annotateDlcState, handleDockActions, refreshLegacyLlmState, withDockHumanError } from './prism-dock-actions.mjs';
 const require = createRequire(import.meta.url);
 const { DEFAULT_CONFIG } = require('../config/schema.cjs');
 const { CHANNEL_STATIC_SPECS } = require('../channels/registry.cjs');
-const { HOST_SETTINGS_BRIDGE_SPEC, buildLiveBridgeProbeExpression } = require('../compat/host-settings-bridge.cjs');
+const { HOST_SETTINGS_BRIDGE_SPEC, buildLiveBridgeProbeExpression, buildOpenAppearanceSettingsExpression } = require('../compat/host-settings-bridge.cjs');
 const { buildMascotStageBundleExpression, buildWePropsBundleExpression, buildWpGalleryBundleExpression } = require('../channels/builders-prism-dock.cjs');
 const DOCK_RPC_DLC_CACHE = new WeakMap();
 const DOCK_RPC_WE_BRIDGE_CACHE = new WeakMap();
@@ -51,7 +51,7 @@ const REFRESH_LEGACY_AI = `(() => {
   try { (document.getElementById('ag-cs-settings-sec') || document.getElementById('ag-prism-settings-sec'))?.__prismThoughtUiHandle?.reloadConfig?.(); } catch {}
 })()`;
 const LLM_SETTINGS_MUTATIONS = new Set(['llm-save-profile', 'llm-save-bindings', 'llm-validate-and-save',
-  'llm-delete-profile', 'llm-disable-profile', 'llm-set-profile-enabled', 'llm-undo-delete']);
+  'llm-delete-profile', 'llm-disable-profile', 'llm-set-profile-enabled', 'llm-undo-delete', 'ai-clear-keys']);
 function readCurrentConfig(ctx, baseDir) {
   if (typeof ctx.readConfig === 'function') {
     const c = ctx.readConfig();
@@ -134,13 +134,13 @@ async function handleWeSceneAction(act, payload, ctx, _baseDir) {
   return res;
 }
 
-async function evalInHostContext(ctx, expression, timeoutMs = 3500) {
-  if (typeof ctx.evaluateInHost === 'function') return ctx.evaluateInHost(expression, timeoutMs);
+async function evalInHostContext(ctx, expression, timeoutMs = 3500, awaitPromise = false) {
+  if (typeof ctx.evaluateInHost === 'function') return ctx.evaluateInHost(expression, timeoutMs, awaitPromise);
   const entry = ctx.entry;
   if (!entry || !entry.session || entry.session.closed) {
     return { ok: false, fallbackToNative: true, reason: 'no_active_host_session' };
   }
-  const params = { expression, returnByValue: true, awaitPromise: false };
+  const params = { expression, returnByValue: true, awaitPromise: Boolean(awaitPromise) };
   if (typeof ctx.executionContextId === 'number' && ctx.executionContextId > 0) params.contextId = ctx.executionContextId;
   const res = await entry.session.send('Runtime.evaluate', params, timeoutMs);
   if (res?.exceptionDetails) return { ok: false, fallbackToNative: true, reason: 'host_eval_exception' };
@@ -211,27 +211,13 @@ async function dispatchPrismDockAction(act, payload, ctx, baseDir, configDir) {
     case 'dlc-install': {
       // 严禁透传不可信 CDP/RPC 客户端提交的 payload.packMeta / payload.manifest / trustedUiReleases / remoteCatalogVerified
       const safeDlcOpts = isPlainObject(ctx.dlcOpts) ? { ...ctx.dlcOpts } : {};
-      delete safeDlcOpts.packMeta;
-      delete safeDlcOpts.manifest;
-      delete safeDlcOpts.remoteCatalogVerified;
-      delete safeDlcOpts.trustedUiReleases;
-      safeDlcOpts.remoteCatalogVerified = false;
-      safeDlcOpts.trustedUiReleases = undefined;
-      const packId = payload.packId ?? payload.id;
-      if (payload.localBridge === true || payload.mode === 'local-we-bridge') {
-        const res = getDlcService(ctx, baseDir).installLocalEngineDlc(packId, safeDlcOpts);
-        if (res?.ok) {
-          clearStaleDlcLifecycleMemory(baseDir, res.id || packId, readCurrentConfig(ctx, baseDir), { configDir });
-          await triggerBroadcastRefresh(ctx);
-        }
-        return res;
-      }
-      const remoteRes = await getDlcService(ctx, baseDir).installRemotePack(packId, safeDlcOpts);
-      if (remoteRes?.ok) {
-        clearStaleDlcLifecycleMemory(baseDir, remoteRes.id || packId, readCurrentConfig(ctx, baseDir), { configDir });
-        await triggerBroadcastRefresh(ctx);
-      }
-      return remoteRes;
+      delete safeDlcOpts.packMeta; delete safeDlcOpts.manifest;
+      safeDlcOpts.remoteCatalogVerified = false; safeDlcOpts.trustedUiReleases = undefined;
+      const rawPackId = payload.packId ?? payload.id;
+      const packId = typeof rawPackId === 'string' ? rawPackId.trim() : rawPackId;
+      return await executeSceneDlcInstall({
+        ctx, baseDir, configDir, packId, payload, safeDlcOpts, getDlcService, getWeBridgeService, readCurrentConfig, triggerBroadcastRefresh,
+      });
     }
     case 'dlc-install-status': {
       const packId = payload.packId ?? payload.id ?? 'wallpaper-scene-engine';
@@ -274,17 +260,35 @@ async function dispatchPrismDockAction(act, payload, ctx, baseDir, configDir) {
     case 'host-bridge-spec': return { ok: true, spec: HOST_SETTINGS_BRIDGE_SPEC };
     case 'host-bridge-probe': {
       const probe = await evalInHostContext(ctx, buildLiveBridgeProbeExpression(), 3500);
-      if (isPlainObject(probe) && Array.isArray(probe.entries)) return { ok: true, probe, fallbackToNative: probe.status === 'UNAVAILABLE' };
-      return { ok: true, fallbackToNative: true, probe: { advisory: true, nonGating: true, status: 'UNAVAILABLE', entries: [] } };
+      if (isPlainObject(probe) && Array.isArray(probe.entries)) {
+        const showTh = probe.entries.find((e) => e?.id === 'showThinking');
+        const migrated = !showTh || showTh.found === false;
+        return {
+          ok: true, probe, fallbackToNative: probe.status === 'UNAVAILABLE',
+          ...(migrated ? { status: 'migrated_to_appearance', targetTab: 'Appearance' } : {}),
+        };
+      }
+      return { ok: true, fallbackToNative: true, status: 'migrated_to_appearance', targetTab: 'Appearance', probe: { advisory: true, nonGating: true, status: 'UNAVAILABLE', entries: [] } };
     }
     case 'host-bridge-toggle-thinking': {
       const nextVal = typeof payload.nextVal === 'boolean' ? payload.nextVal : typeof payload.value === 'boolean' ? payload.value : undefined;
       const res = await evalInHostContext(ctx, buildToggleThinkingExpression(nextVal), 3500);
-      return isPlainObject(res) ? { ok: Boolean(res.ok), ...res } : { ok: false, fallbackToNative: true, reason: 'anchor_missing' };
+      if (isPlainObject(res)) {
+        const migrated = !res.ok && res.reason === 'anchor_missing';
+        return { ok: Boolean(res.ok), ...res, ...(migrated ? { status: 'migrated_to_appearance', targetTab: 'Appearance' } : {}) };
+      }
+      return { ok: false, fallbackToNative: true, reason: 'anchor_missing', status: 'migrated_to_appearance', targetTab: 'Appearance' };
     }
     case 'host-bridge-open-settings': {
       const res = await evalInHostContext(ctx, buildOpenNativeSettingsExpression(), 3500);
       return isPlainObject(res) ? { ok: Boolean(res.ok), ...res } : { ok: false, fallbackToNative: true, reason: 'trigger_missing' };
+    }
+    case 'host-bridge-open-appearance': {
+      const res = await evalInHostContext(ctx, buildOpenAppearanceSettingsExpression(), 3500, true);
+      if (isPlainObject(res) && res.ok === true && res.navigated === true) return { ok: true, ...res };
+      const reason = String((isPlainObject(res) && (res.reason || res.status)) || 'appearance_nav_missing');
+      const status = String((isPlainObject(res) && (res.status || res.reason)) || 'appearance_nav_missing');
+      return { ok: false, navigated: false, openedSettings: Boolean(res?.openedSettings), fallbackToNative: true, status, reason };
     }
     case 'mascot-stage-open': {
       const expr = buildMascotStageBundleExpression({ rootDir: baseDir });
@@ -338,7 +342,7 @@ export async function executePrismDockAction(action, actionPayload = {}, ctx = {
     locale ||= readCurrentConfig(ctx, baseDir).language;
     return withDockHumanError(await dispatchPrismDockAction(act, { ...payload, locale }, ctx, baseDir, configDir), locale, act);
   } catch (err) {
-    return withDockHumanError({ ok: false, code: err?.code }, locale, act);
+    return withDockHumanError({ ok: false, code: err?.code, ...(err?.rollbackRecovery ? { rollbackRecovery: err.rollbackRecovery } : {}) }, locale, act);
   }
 }
 

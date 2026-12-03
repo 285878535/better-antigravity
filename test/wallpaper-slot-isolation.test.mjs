@@ -461,3 +461,47 @@ test('Wave O Track 1 #3: 关闭总开关、切回本地视频/builtin、clear-me
     fs.rmSync(env.tmp, { recursive: true, force: true });
   }
 });
+
+test('we-scene-props-set dirtyKeys merges only dirty keys and exiting wallpaper mode falls back empty preWallpaperTheme to auto', async (t) => {
+  const tmp = makeTmp('prism-we-dirty-');
+  const steamRoot = path.join(tmp, 'steam', '431960');
+  const sceneDir = path.join(steamRoot, '998877');
+  makeJpg(path.join(sceneDir, 'preview.jpg'));
+  fs.writeFileSync(path.join(sceneDir, 'project.json'), JSON.stringify({
+    title: 'Dirty Merge Scene',
+    type: 'scene',
+    preview: 'preview.jpg',
+    general: {
+      properties: {
+        speed: { type: 'slider', value: 1, min: 0, max: 5 },
+        bloom: { type: 'slider', value: 2, min: 0, max: 5 },
+      },
+    },
+  }));
+  const svc = createWallpaperService({ baseDir: tmp, configPath: path.join(tmp, 'wallpaper.json') });
+  t.after(async () => {
+    await svc.dispose();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  await svc.handleRpc('authorize-steam', { path: steamRoot });
+  await svc.handleRpc('scan-steam');
+
+  // First writer updates bloom=4
+  const first = await svc.handleRpc('we-scene-props-set', { workshopId: '998877', properties: { speed: 1, bloom: 4 }, dirtyKeys: ['bloom'] });
+  assert.equal(first.ok, true, first.error);
+  assert.equal(first.values.bloom, 4);
+
+  // Second writer sends stale bloom=2 in properties, but dirtyKeys=['speed'] must only merge speed=3 and preserve bloom=4
+  const second = await svc.handleRpc('we-scene-props-set', { workshopId: '998877', properties: { speed: 3, bloom: 2, __proto__: { polluted: true } }, dirtyKeys: ['speed', '__proto__'] });
+  assert.equal(second.ok, true, second.error);
+  assert.equal(second.values.speed, 3);
+  assert.equal(second.values.bloom, 4);
+  assert.equal(({}).polluted, undefined);
+
+  // Exiting wallpaper mode with empty preWallpaperTheme falls back to 'auto'
+  const exited = await svc.handleRpc('save-config', { enabled: false, preWallpaperTheme: '' });
+  assert.equal(exited.ok, true);
+  assert.equal(exited.config.enabled, false);
+  assert.equal(exited.config.preWallpaperTheme, 'auto');
+});

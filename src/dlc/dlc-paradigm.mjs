@@ -297,7 +297,8 @@ export function verifyTrustedEngineFiles(packId, files, opts = {}) {
     }
   }
   if (!addedRelease && opts.checkZipHash !== false && zipHashes.length === 0
-    && opts.isZipInstall === true && opts.remoteCatalogVerified !== true && opts.sha256Verified !== true) {
+    && opts.isZipInstall === true && opts.remoteCatalogVerified !== true
+    && opts.sha256Verified !== true && opts.allowOfficialBinaryOfflineImport !== true) {
     return fail('dlc_untrusted_engine_binary', { id: packId, locale: opts.locale, reason: 'untrusted_zip_hash' });
   }
   return { ok: true };
@@ -329,7 +330,7 @@ export function prepareDlcZipInstall(zipBuf, opts, deps) {
   const fileMap = new Map(parsed.entries.map((entry) => [entry.path, entry.data]));
   if (check.manifest.id === 'periodic-keyboard-3d') {
     const declared = check.manifest.integrity.files;
-    if (manifestEntry.path !== 'dlc.manifest.json' || rawManifest.parentModule !== uiAddon.parentModule
+    if (!DLC_MANIFEST_FILES.includes(manifestEntry.path) || rawManifest.parentModule !== uiAddon.parentModule
       || Object.keys(declared).length !== PERIODIC_3D_ONLY_FILES.length
       || PERIODIC_3D_ONLY_FILES.some((name) => !fileMap.get(name)?.length || !Object.hasOwn(declared, name))) {
       return fail('dlc_integrity_failed', { id: check.manifest.id, locale: opts.locale });
@@ -338,7 +339,9 @@ export function prepareDlcZipInstall(zipBuf, opts, deps) {
   const fileCheck = validateDlcPackageFiles(check.manifest, fileMap, {
     sha256Hex: deps.sha256Hex, trustedEngineReleases: opts.trustedEngineReleases,
     trustedUiReleases: opts.trustedUiReleases, remoteCatalogVerified: opts.remoteCatalogVerified === true,
-    sha256Verified: opts.sha256Verified === true, isZipInstall: true,
+    sha256Verified: opts.sha256Verified === true,
+    allowOfficialBinaryOfflineImport: opts.allowOfficialBinaryOfflineImport === true,
+    isZipInstall: true,
     zipSha256: actualSha, locale: opts.locale,
   });
   return fileCheck.ok ? { ok: true, manifest: check.manifest, parsed, actualSha } : fileCheck;
@@ -364,23 +367,61 @@ export function installLocalEnginePackage(packId, opts, deps) {
   const dlcDir = deps.getDlcRootDir(opts), key = deps.statusKey(id, opts), targetDir = path.join(dlcDir, id), payloads = new Map();
   try {
     if (fs.existsSync(targetDir)) {
-      const visit = (dir) => {
-        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-          const abs = path.join(dir, entry.name), stat = fs.lstatSync(abs);
-          if (stat.isSymbolicLink()) throw new Error('refused_symlink_migration');
-          if (stat.isDirectory()) {
-            if (dir === targetDir && id === 'wallpaper-scene-engine' && entry.name === 'rendered-cache') {
-              assertSafeEngineRuntimeCacheDir(abs, 'refused_symlink_migration');
-              continue;
+      const targetStat = fs.lstatSync(targetDir);
+      if (targetStat.isSymbolicLink()) throw new Error('refused_symlink_migration');
+      if (targetStat.isDirectory() && opts.forceLocalReceipt !== true) {
+        const existingFiles = new Map();
+        let canInspect = true;
+        const visit = (dir) => {
+          for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const abs = path.join(dir, entry.name), stat = fs.lstatSync(abs);
+            if (stat.isSymbolicLink()) { canInspect = false; return; }
+            if (stat.isDirectory()) {
+              if (dir === targetDir && id === 'wallpaper-scene-engine' && entry.name === 'rendered-cache') continue;
+              visit(abs);
+              if (!canInspect) return;
+            } else if (stat.isFile()) {
+              const rel = path.relative(targetDir, abs).split(path.sep).join('/');
+              if (!['dlc.manifest.json', 'manifest.json', '.dlc-meta.json'].includes(rel)) {
+                existingFiles.set(rel, fs.readFileSync(abs));
+              }
+            } else {
+              canInspect = false;
+              return;
             }
-            visit(abs);
-          } else if (stat.isFile()) {
-            const rel = path.relative(targetDir, abs).split(path.sep).join('/');
-            if (!['dlc.manifest.json', 'manifest.json', '.dlc-meta.json'].includes(rel)) payloads.set(rel, fs.readFileSync(abs));
-          } else throw new Error('invalid_migration_entry');
+          }
+        };
+        visit(targetDir);
+        const bridgeRel = 'bin/obsidian-prism-wgc-bridge.exe';
+        if (canInspect && existingFiles.size === 1 && existingFiles.has(bridgeRel)) {
+          const trust = verifyTrustedEngineFiles(id, existingFiles, {
+            sha256Hex: deps.sha256Hex, trustedEngineReleases: opts.trustedEngineReleases,
+            checkZipHash: false, localBridgeMode: false, locale: opts.locale,
+          });
+          if (trust.ok) {
+            let manifestHealthy = true;
+            const mFile = DLC_MANIFEST_FILES.map((n) => path.join(targetDir, n)).find((p) => {
+              try { const st = fs.lstatSync(p); return st.isFile() && !st.isSymbolicLink(); } catch { return false; }
+            });
+            if (mFile) {
+              try {
+                const mObj = JSON.parse(fs.readFileSync(mFile, 'utf8').replace(/^\uFEFF/, ''));
+                const mCheck = deps.validateDlcPackManifest(mObj, {
+                  expectedPackId: id, currentPrismVersion: opts.currentPrismVersion || null, platform, arch: opts.arch, locale: opts.locale,
+                });
+                const exeDigest = deps.sha256Hex(existingFiles.get(bridgeRel));
+                const declKeys = mCheck.ok ? Object.keys(mCheck.manifest.integrity.files) : [];
+                if (!mCheck.ok || declKeys.length !== 1 || declKeys[0] !== bridgeRel || mCheck.manifest.integrity.files[bridgeRel] !== exeDigest) {
+                  manifestHealthy = false;
+                }
+              } catch {
+                manifestHealthy = false;
+              }
+            }
+            if (manifestHealthy) payloads.set(bridgeRel, existingFiles.get(bridgeRel));
+          }
         }
-      };
-      visit(targetDir);
+      }
     }
     if (payloads.size === 0) payloads.set('local-bridge.txt', Buffer.from(deps.localBridgeReceipt));
     const integrityFiles = Object.fromEntries([...payloads].map(([rel, data]) => [rel, deps.sha256Hex(data)]));
@@ -425,8 +466,10 @@ export function commitValidatedDlcEntries(entries, manifest, dlcDir, meta, deps)
     try { fs.writeFileSync(fd, data); try { fs.fsyncSync(fd); } catch {} } finally { fs.closeSync(fd); }
   };
   const removeTree = (target) => { if (target) try { fs.rmSync(target, { recursive: true, force: true }); } catch {} };
-  let realDlc, targetDir, targetExists;
-  try { ({ realDlc, targetDir, exists: targetExists } = deps.resolveSafePackTarget(dlcDir, manifest.id, { createDlcDir: true })); } catch (error) {
+  let realDlc, targetDir, targetExists, targetIsFile = false;
+  try {
+    ({ realDlc, targetDir, exists: targetExists, isFile: targetIsFile = false } = deps.resolveSafePackTarget(dlcDir, manifest.id, { createDlcDir: true, allowNonDirTarget: true }));
+  } catch (error) {
     return { ok: false, error: String(error?.message || 'target_stat_failed') };
   }
   const nonce = crypto.randomBytes(6).toString('hex');
@@ -444,7 +487,8 @@ export function commitValidatedDlcEntries(entries, manifest, dlcDir, meta, deps)
       if (!deps.isWithinDir(fs.realpathSync(parentDir), realStaging, true)) throw new Error('zip_slip_detected');
       writeExclusive(destFile, entry.data);
     }
-    const periodicManifest = manifest.id === 'periodic-keyboard-3d' && entries.find((entry) => entry.path === 'dlc.manifest.json');
+    const periodicManifest = manifest.id === 'periodic-keyboard-3d'
+      && (entries.find((entry) => entry.path === 'dlc.manifest.json') || entries.find((entry) => entry.path === 'manifest.json'));
     const manifestSha256 = periodicManifest && crypto.createHash('sha256').update(periodicManifest.data).digest('hex');
     const metaJson = `${JSON.stringify({ ...(manifestSha256 ? { manifestSha256 } : {}), id: manifest.id, version: manifest.version, source: meta.source || 'offline', ...(meta.mode ? { mode: meta.mode } : {}), sha256: meta.sha256 || '', totalBytes: meta.totalBytes || 0, fileCount: entries.length, installedAt: new Date().toISOString() }, null, 2)}\n`;
     writeExclusive(path.join(stagingDir, '.dlc-meta.json'), Buffer.from(metaJson, 'utf8'));
@@ -454,7 +498,7 @@ export function commitValidatedDlcEntries(entries, manifest, dlcDir, meta, deps)
       try {
         renameDir(stagingDir, targetDir);
         stagingDir = null;
-        if (manifest.id === 'wallpaper-scene-engine' && manifest.kind === 'engine-dlc') {
+        if (!targetIsFile && manifest.id === 'wallpaper-scene-engine' && manifest.kind === 'engine-dlc') {
           const prevCacheDir = path.join(backupDir, 'rendered-cache');
           if (fs.existsSync(prevCacheDir)) {
             const cacheStat = fs.lstatSync(prevCacheDir);

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { getDefaultDlcBaseDir } from './dlc-manager-service.mjs';
-import { cleanupWallpaperSceneDlcOnUninstall } from './module-lifecycle-service.mjs';
+import { clearStaleDlcLifecycleMemory, cleanupWallpaperSceneDlcOnUninstall } from './module-lifecycle-service.mjs';
 import { cleanupAllSceneWindows } from './wallpaper-scene-ledger.mjs';
 import { resolveWallpaperConfigPath } from '../../vendor/wallpaper/media-security.mjs';
 import { assertNotSymlinkSync } from './fs-atomic.mjs';
@@ -142,6 +142,97 @@ export function resolveWallpaperLifecycleOptions(ctx, configDir) {
   return options;
 }
 
+const DOCK_SCENE_DLC_INFLIGHT = new WeakMap();
+const isPlainObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+const safeRecoveryCode = (v, fb = 'wallpaper_restore_failed') => (typeof v === 'string' && /^[a-z0-9][a-z0-9_-]{0,47}$/i.test(v.trim()) ? v.trim() : fb);
+
+function isWallpaperDisabledNow(ctx, baseDir, readCurrentConfig) {
+  const isOff = (c) => isPlainObj(c) && (c.features?.wallpaper === false || (Array.isArray(c.hiddenDockTabs) ? c.hiddenDockTabs : typeof c.hiddenDockTabs === 'string' ? c.hiddenDockTabs.split(',') : []).some((s) => String(s || '').trim() === 'wallpaper'));
+  if (isOff(readCurrentConfig(ctx, baseDir))) return true;
+  try { const p = path.join(baseDir, 'config.json'); return fs.existsSync(p) && isOff(JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, ''))); } catch { return false; }
+}
+
+export async function executeSceneDlcInstall({
+  ctx, baseDir, configDir, packId, payload, safeDlcOpts, getDlcService, getWeBridgeService, readCurrentConfig, triggerBroadcastRefresh,
+}) {
+  const isSceneEngine = packId === 'wallpaper-scene-engine', services = ctx.rpc?.channelOrchestrator?.services;
+  const dlcSvc = getDlcService(ctx, baseDir), flightHost = isSceneEngine ? (services || dlcSvc) : null;
+  if (flightHost && DOCK_SCENE_DLC_INFLIGHT.has(flightHost)) return await DOCK_SCENE_DLC_INFLIGHT.get(flightHost);
+  const runInstall = async () => {
+    const wasWallpaperStopped = Boolean(services?._wallpaperStopped);
+    let pauseOwner = null;
+    if (isSceneEngine) {
+      try { await services?._lazyWallpaperService?.wgcRunner?.stopLiveBridge?.({ closeWeWindow: true, forceCloseWeWindow: true, reason: 'dlc-upgrade' }).catch?.(() => {}); } catch {}
+      try { await stopWallpaperRuntime(ctx, baseDir, getWeBridgeService); } catch {}
+      if (services && !wasWallpaperStopped) { pauseOwner = Symbol('dlc-install'); services._wallpaperDlcPauseOwner = pauseOwner; }
+    }
+    const canRestore = () => !wasWallpaperStopped && (!services || !pauseOwner || services._wallpaperDlcPauseOwner === pauseOwner) && !isWallpaperDisabledNow(ctx, baseDir, readCurrentConfig);
+    const releaseOwner = () => { if (services && pauseOwner && services._wallpaperDlcPauseOwner === pauseOwner) services._wallpaperDlcPauseOwner = null; };
+    const abortDisabled = async (attempted) => {
+      if (services) { services._wallpaperStopped = true; try { await services.stopWallpaperStudioServer?.(); } catch {} }
+      releaseOwner();
+      return { ok: true, skipped: true, attempted, studioRestarted: false, liveReconciled: false, code: 'wallpaper_disabled_concurrently' };
+    };
+    const recoverSceneEngine = async () => {
+      if (!isSceneEngine) return null;
+      if (!canRestore()) return await abortDisabled(false);
+      if (!services && typeof ctx.restoreWallpaperRuntime !== 'function') return null;
+      let errCode = '', studioRestarted = false, liveReconciled = false, recRes = null;
+      if (services) {
+        services._wallpaperStopped = false;
+        try { await services.startWallpaperStudioServer?.(); studioRestarted = true; } catch (e) { errCode ||= safeRecoveryCode(e?.code); }
+        if (!canRestore()) return await abortDisabled(true);
+      }
+      if (typeof ctx.restoreWallpaperRuntime === 'function') {
+        try { await ctx.restoreWallpaperRuntime(); } catch (e) { errCode ||= safeRecoveryCode(e?.code); }
+        if (!canRestore()) return await abortDisabled(true);
+      }
+      if (typeof services?.ensureWallpaperService === 'function') {
+        let restoredSvc = null;
+        try { restoredSvc = await services.ensureWallpaperService(); } catch (e) { errCode ||= safeRecoveryCode(e?.code); }
+        if (!canRestore()) return await abortDisabled(true);
+        try { recRes = await restoredSvc?.reconcileActiveLiveScene?.('dlc-install-rollback'); } catch (e) { errCode ||= safeRecoveryCode(e?.code); }
+        if (!canRestore()) return await abortDisabled(true);
+        liveReconciled = Boolean(recRes?.ok);
+      }
+      releaseOwner();
+      try { await triggerBroadcastRefresh(ctx); } catch {}
+      const recFailed = Boolean(recRes && recRes.ok === false && !recRes.skipped);
+      if (errCode || recFailed) return { ok: false, attempted: true, studioRestarted, liveReconciled: false, code: safeRecoveryCode((recFailed && (recRes?.code || recRes?.reason)) || errCode) };
+      return { ok: true, attempted: true, studioRestarted, liveReconciled, code: 'recovered' };
+    };
+    const useLocalBridge = payload.forceRemote !== true && (payload.localBridge === true || payload.mode === 'local-we-bridge');
+    let res;
+    try {
+      if (useLocalBridge) {
+        if (payload.forceLocalReceipt === true || payload.repair === true) { safeDlcOpts.forceLocalReceipt = true; safeDlcOpts.overwrite = true; }
+        res = dlcSvc.installLocalEngineDlc(packId, safeDlcOpts);
+      } else res = await dlcSvc.installRemotePack(packId, safeDlcOpts);
+    } catch (err) {
+      const recovery = await recoverSceneEngine();
+      if (recovery && err && typeof err === 'object') try { err.rollbackRecovery = recovery; } catch {}
+      throw err;
+    }
+    if (res?.ok === true) {
+      if (isSceneEngine && services) {
+        if (canRestore()) {
+          services._wallpaperStopped = false;
+          try { await services.startWallpaperStudioServer?.(); } catch {}
+          if (!canRestore()) { services._wallpaperStopped = true; try { await services.stopWallpaperStudioServer?.(); } catch {} }
+        } else services._wallpaperStopped = true;
+        releaseOwner();
+      }
+      clearStaleDlcLifecycleMemory(baseDir, res.id || packId, readCurrentConfig(ctx, baseDir), { configDir });
+      await triggerBroadcastRefresh(ctx);
+    } else { const recovery = await recoverSceneEngine(); if (recovery && isPlainObj(res)) res = { ...res, rollbackRecovery: recovery }; }
+    return res;
+  };
+  if (!flightHost) return await runInstall();
+  const flight = runInstall();
+  DOCK_SCENE_DLC_INFLIGHT.set(flightHost, flight);
+  try { return await flight; } finally { if (DOCK_SCENE_DLC_INFLIGHT.get(flightHost) === flight) DOCK_SCENE_DLC_INFLIGHT.delete(flightHost); }
+}
+
 export async function stopWallpaperRuntime(ctx, baseDir, getWeBridgeService) {
   if (typeof ctx.stopAllWallpaperRuntime === 'function') {
     await ctx.stopAllWallpaperRuntime();
@@ -150,6 +241,7 @@ export async function stopWallpaperRuntime(ctx, baseDir, getWeBridgeService) {
   const services = ctx.rpc?.channelOrchestrator?.services;
   if (!services) return;
   services._wallpaperStopped = true;
+  services._wallpaperDlcPauseOwner = null;
   await services._wallpaperServicePromise?.catch?.(() => null);
   const wpSvc = services._lazyWallpaperService;
   let weExe = '';

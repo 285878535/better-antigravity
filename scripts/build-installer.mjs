@@ -17,7 +17,7 @@ import {
   cdp,
   VALIDATORS,
   createManifest,
-  resolveActiveConfigFile,
+  resolveActiveConfigPayload,
   collectOptionalOmniTopEntries,
   collectNativePluginEntries,
   createInstallManifestPayload,
@@ -200,7 +200,7 @@ function buildInstaller({
       compileWatcherBinary({ csc, icoPath, stageDir, watcherOut: watcherPath, verInfo });
     }
 
-    const activeConfigFile = resolveActiveConfigFile(configPath);
+    const activeConfigPayload = resolveActiveConfigPayload(configPath);
     const optionalOmniTopEntries = collectOptionalOmniTopEntries();
     const watcherBytes = fs.readFileSync(watcherPath);
 
@@ -208,7 +208,7 @@ function buildInstaller({
       { name: 'obsidian-prism-watcher.exe', data: watcherBytes },
       { name: 'manifest.json', data: Buffer.from(manifestJson, 'utf8') },
       { name: 'style.css', data: Buffer.from(cdp.readCss(), 'utf8') },
-      { name: 'config.json', data: fs.readFileSync(activeConfigFile) },
+      { name: 'config.json', data: activeConfigPayload },
       { name: 'config.example.json', data: fs.readFileSync(path.join(ROOT_DIR, 'config.example.json')) },
       ...manifest.parts.map((part) => ({
         name: part,
@@ -216,7 +216,7 @@ function buildInstaller({
       })),
       ...optionalOmniTopEntries,
     ];
-    const nativeEntries = collectNativePluginEntries(activeConfigFile);
+    const nativeEntries = collectNativePluginEntries(activeConfigPayload);
     const installManifestPayload = createInstallManifestPayload({
       version: verInfo.version,
       installEntries: topEntries,

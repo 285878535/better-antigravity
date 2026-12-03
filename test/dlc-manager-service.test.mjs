@@ -26,7 +26,8 @@ import {
   uninstallPack,
 } from '../src/daemon/dlc-manager-service.mjs';
 import { DLC_PARADIGM_REGISTRY } from '../src/dlc/dlc-paradigm.mjs';
-import { buildPeriodic3dZip } from '../scripts/build-dlc-pack.mjs';
+import { buildPeriodic3dZip, buildWallpaperSceneEngineZip } from '../scripts/build-dlc-pack.mjs';
+import { executePrismDockAction } from '../src/daemon/prism-dock-rpc.mjs';
 import { collectNativePluginEntries, createInstallManifestPayload } from '../scripts/build-common.mjs';
 import { applyManifestAtomicUpgrade } from '../src/platform/install-manifest.cjs';
 
@@ -812,6 +813,150 @@ test('periodic-keyboard-3d trust root enforces 1.1.0, blocks remoteCatalogVerifi
     });
     assert.equal(resolveVerifiedPeriodic3dDir({ dlcDir: forgedDiskDlcDir }), null);
     assert.equal(cdp.buildPeriodicPickerExpression(cfg, { dlcDir: forgedDiskDlcDir, noDiskCache: true }), standardExpr);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('resolveVerifiedPeriodic3dDir and dlc-state both accept valid manifest.json-only periodic-keyboard-3d v1.1.0 pack', async () => {
+  const root = makeTempDir('prism-periodic-manifest-compat-');
+  const dlcDir = path.join(root, 'dlc');
+  const id = 'periodic-keyboard-3d';
+  const packDir = path.join(dlcDir, id);
+  const fileNames = [
+    'pbr-grain-assets.js',
+    'audio-fx.js',
+    'oled-cyber-screen.js',
+    'keyboard-3d-gl.js',
+    'bento-ui.js',
+    'periodic-picker.js',
+  ];
+  try {
+    fs.mkdirSync(packDir, { recursive: true });
+    const integrityFiles = {};
+    for (const name of fileNames) {
+      const buf = fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'periodic-picker', name));
+      fs.writeFileSync(path.join(packDir, name), buf);
+      integrityFiles[name] = makeSha256(buf);
+    }
+    const manifest = {
+      id,
+      kind: 'ui-addon',
+      parentModule: 'periodicModelPicker',
+      name: '3D Periodic Keyboard',
+      version: '1.1.0',
+      compat: { minPrismVersion: '1.0.9' },
+      license: 'GPL-3.0-only',
+      integrity: { algorithm: 'sha256', files: integrityFiles },
+    };
+    // Only write manifest.json (no dlc.manifest.json, no .dlc-meta.json)
+    fs.writeFileSync(path.join(packDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+
+    assert.equal(resolveVerifiedPeriodic3dDir({ dlcDir }), packDir);
+    const state = await getDlcState({ dlcDir, showDownloadableContent: false });
+    assert.equal(state.ok, true);
+    const entry = state.installed.find((p) => p.id === id);
+    assert.ok(entry, 'dlc-state must discover manifest.json-only periodic-keyboard-3d');
+    assert.equal(entry.verified, true);
+    assert.equal(entry.corrupted, false);
+
+    // Also verify offline ZIP using manifest.json installs and validates cleanly
+    const zipBuf = buildTestZip([
+      { name: 'manifest.json', data: JSON.stringify(manifest) },
+      ...fileNames.map((name) => ({ name, data: fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'periodic-picker', name)) })),
+    ]);
+    const zipPath = path.join(root, 'periodic-manifest-only.zip');
+    fs.writeFileSync(zipPath, zipBuf);
+    const dlcDir2 = path.join(root, 'dlc2');
+    const imp = importOfflineZip(zipPath, { dlcDir: dlcDir2 });
+    assert.equal(imp.ok, true, imp.error);
+    assert.equal(resolveVerifiedPeriodic3dDir({ dlcDir: dlcDir2 }), path.join(dlcDir2, id));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('buildWallpaperSceneEngineZip builds compliant v1.1.0 engine-dlc archive without requiring .NET 8', () => {
+  const root = makeTempDir('prism-build-wgc-dlc-');
+  const fakeExePath = path.join(root, 'obsidian-prism-wgc-bridge.exe');
+  const outDir = path.join(root, 'out');
+  try {
+    const exeBytes = Buffer.from('MZ-FAKE-WGC-BRIDGE-V110-PAYLOAD');
+    fs.writeFileSync(fakeExePath, exeBytes);
+    const built = buildWallpaperSceneEngineZip({
+      exePath: fakeExePath,
+      outDir,
+      version: '1.1.0',
+      releaseTag: 'v1.0.9-beta.2',
+    });
+    assert.equal(built.ok, true);
+    assert.equal(built.id, 'wallpaper-scene-engine');
+    assert.equal(built.version, '1.1.0');
+    assert.equal(built.protocolVersion, 2);
+    assert.deepEqual(built.capabilities, { controlToken: true, bakeDir: true });
+    assert.equal(built.url, 'https://github.com/RMvdesi/obsidian-prism/releases/download/v1.0.9-beta.2/wallpaper-scene-engine-v1.1.0.zip');
+    assert.equal(fs.existsSync(built.zipPath), true);
+    assert.equal(fs.existsSync(built.manifestPath), true);
+
+    const parsed = parseSafeZipBuffer(fs.readFileSync(built.zipPath), { kind: 'engine-dlc' });
+    assert.equal(parsed.ok, true);
+    const manifestEntry = parsed.entries.find((e) => e.path === 'dlc.manifest.json');
+    assert.ok(manifestEntry, 'ZIP must include dlc.manifest.json');
+    const manifest = JSON.parse(manifestEntry.data.toString('utf8'));
+    assert.equal(manifest.id, 'wallpaper-scene-engine');
+    assert.equal(manifest.kind, 'engine-dlc');
+    assert.equal(manifest.protocolVersion, 2);
+    assert.equal(manifest.capabilities.controlToken, true);
+    assert.equal(manifest.capabilities.bakeDir, true);
+    assert.equal(manifest.integrity.files['bin/obsidian-prism-wgc-bridge.exe'], makeSha256(exeBytes));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('prism-dock-rpc dlc-install stops wallpaper runtime before upgrading wallpaper-scene-engine and supports forceRemote/repair', async () => {
+  const root = makeTempDir('prism-rpc-engine-upgrade-');
+  const dlcDir = path.join(root, 'dlc');
+  const events = [];
+  try {
+    const packDir = path.join(dlcDir, 'wallpaper-scene-engine');
+    fs.mkdirSync(path.join(packDir, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(packDir, 'manifest.json'), JSON.stringify({ id: 'wallpaper-scene-engine', version: '1.0.0' }));
+    fs.writeFileSync(path.join(packDir, 'bin', 'obsidian-prism-wgc-bridge.exe'), 'old-corrupted-100');
+
+    const ctx = {
+      baseDir: root,
+      configDir: root,
+      dlcDir,
+      dlcOpts: { dlcDir, platform: 'win32', arch: 'x64' },
+      readConfig: () => ({ language: 'en' }),
+      broadcastConfigRefresh: async () => { events.push('refresh'); },
+      stopAllWallpaperRuntime: async () => { events.push('stop-runtime'); },
+    };
+
+    const repairRes = await executePrismDockAction('dlc-install', {
+      packId: 'wallpaper-scene-engine',
+      localBridge: true,
+      repair: true,
+    }, ctx);
+    assert.equal(repairRes.ok, true, repairRes.error);
+    assert.deepEqual(events.slice(0, 2), ['stop-runtime', 'refresh']);
+    assert.equal(fs.existsSync(path.join(packDir, 'local-bridge.txt')), true);
+
+    let remoteCalled = false;
+    const remoteRes = await executePrismDockAction('dlc-install', {
+      packId: 'wallpaper-scene-engine',
+      localBridge: true,
+      forceRemote: true,
+    }, {
+      ...ctx,
+      dlcManagerService: {
+        installLocalEngineDlc() { throw new Error('must_not_call_local_when_forceRemote'); },
+        async installRemotePack(id) { remoteCalled = id === 'wallpaper-scene-engine'; return { ok: true, id }; },
+      },
+    });
+    assert.equal(remoteRes.ok, true);
+    assert.equal(remoteCalled, true);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

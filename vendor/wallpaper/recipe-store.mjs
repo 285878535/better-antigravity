@@ -518,6 +518,7 @@ export function applySlotPatchObject(baseSlot, patchObj, slotKey) {
 export function applyTopAndSlotPatches(nextCfg, src, targetSlot) {
   if (hasOwn(src, 'enabled')) nextCfg.enabled = Boolean(src.enabled);
   if (hasOwn(src, 'preWallpaperTheme')) nextCfg.preWallpaperTheme = normalizePreWallpaperTheme(src.preWallpaperTheme);
+  if (hasOwn(src, 'enabled') && src.enabled === false && !nextCfg.preWallpaperTheme) nextCfg.preWallpaperTheme = 'auto';
   if (hasOwn(src, 'syncLightDarkSlot')) nextCfg.syncLightDarkSlot = Boolean(src.syncLightDarkSlot);
   if (hasOwn(src, 'adaptiveTint')) nextCfg.adaptiveTint = Boolean(src.adaptiveTint);
   if (hasOwn(src, 'pauseOnBlur')) nextCfg.pauseOnBlur = Boolean(src.pauseOnBlur);

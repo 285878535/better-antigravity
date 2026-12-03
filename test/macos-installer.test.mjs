@@ -17,6 +17,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const cdp = require(path.join(ROOT_DIR, 'cdp.js'));
+const { createFreshInstallConfig } = require(path.join(ROOT_DIR, 'src', 'config', 'schema.cjs'));
 const installPluginMod = require(path.join(ROOT_DIR, 'tools', 'install-plugin.cjs'));
 
 function runBin(binPath, args, timeoutMs = 20000) {
@@ -622,8 +623,7 @@ test(
       assert.ok(fs.existsSync(path.join(installDir, 'manifest.json')));
       assert.ok(fs.existsSync(path.join(installDir, '.watch.pid')));
 
-      const activeCfgPath = path.join(ROOT_DIR, 'config.example.json');
-      const expectedCfg = fs.readFileSync(activeCfgPath, 'utf8');
+      const expectedCfg = JSON.stringify(createFreshInstallConfig(), null, 2) + '\n';
       assert.equal(fs.readFileSync(path.join(installDir, 'config.json'), 'utf8'), expectedCfg);
 
       // Verify exact CDP sequence & valid JS payload

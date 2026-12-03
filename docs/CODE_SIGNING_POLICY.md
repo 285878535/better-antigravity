@@ -15,7 +15,8 @@
 - **100% Open Source & Zero Runtime npm Dependencies**: All source code (JavaScript/ESM, C# Windows installer/watcher, Swift macOS installer/watcher, and Linux portable scripts) is publicly auditable in this repository with zero closed-source blobs and zero external runtime `node_modules` dependencies.
 - **Signed Artifacts Scope**:
   1. `obsidian-prism-watcher.exe` — Background optical bridge watcher (embedded inside the Windows installer payload);
-  2. `obsidian-prism-installer.exe` — Standalone Windows installer & uninstaller.
+  2. `obsidian-prism-installer.exe` — Standalone Windows installer & uninstaller;
+  3. `obsidian-prism-wgc-bridge.exe` & `wallpaper-scene-engine` DLC (`wallpaper-scene-engine-v*.zip`) — Zero-occlusion Windows Graphics Capture scene bridge compiled from [`tools/wgc-scene-bridge/ObsidianPrismWgcBridge.csproj`](../tools/wgc-scene-bridge/ObsidianPrismWgcBridge.csproj), signed first via SignPath Foundation, then packaged into the official `wallpaper-scene-engine` DLC archive with SHA-256 integrity verification.
 
 ---
 
@@ -35,6 +36,16 @@ Because `obsidian-prism-installer.exe` embeds `obsidian-prism-watcher.exe` insid
 2. **Step 2 — Embed Signed Watcher, Build & Sign Installer**:
    `node scripts/build-installer.mjs --prebuilt-watcher dist/signed/obsidian-prism-watcher.exe --out dist/unsigned/obsidian-prism-installer.exe`
    Compute exact SHA-256 digests into `install-manifest.json`, embed the signed `watcher.exe` into `AGY_PAYLOAD.zip`, compile `installer.exe` with synchronized PE version metadata derived from `package.json#version`, then submit `obsidian-prism-installer.exe` to SignPath Foundation.
+3. **Step 3 — Build, Sign & Package `wallpaper-scene-engine` (`obsidian-prism-wgc-bridge.exe`)**:
+   `dotnet publish tools/wgc-scene-bridge/ObsidianPrismWgcBridge.csproj -c Release -r win-x64 -o dist/unsigned/wgc-bridge`
+   Submit `obsidian-prism-wgc-bridge.exe` to SignPath Foundation, retrieve `dist/signed-wgc-bridge/obsidian-prism-wgc-bridge.exe`, and package `wallpaper-scene-engine-v*.zip` via `node scripts/build-dlc-pack.mjs --pack wallpaper-scene-engine`. Both the standalone `.exe` and DLC `.zip` are attached to the official `v*` GitHub Release alongside `SHA256SUMS.txt`.
+
+### Hybrid Same-Repo Dual-Track DLC Hosting / 混合同仓双轨 DLC 托管规则
+
+To keep binary signing traceable while keeping pure web assets fast and decoupled from installer tags:
+
+1. **Pure JS/CSS Lightweight DLCs & Catalog (`manifest.json`)**: Pure front-end DLC packages (e.g., `periodic-keyboard-3d`, visual themes) and the unified catalog `manifest.json` are hosted on a same-repository `--orphan` branch published via **GitHub Pages** (`https://rmvdesi.github.io/obsidian-prism/dlc/`).
+2. **Native Binary Engine DLC (`wallpaper-scene-engine`)**: Native `.exe` engine binaries **MUST** remain in the public main repository CI ([`.github/workflows/release.yml`](../.github/workflows/release.yml)), undergo SignPath Foundation code signing on protected `v*` release tags, and be distributed via official GitHub Releases (`https://github.com/RMvdesi/obsidian-prism/releases/download/<tag>/wallpaper-scene-engine-v*.zip`) with hashes anchored in `SHA256SUMS.txt` and `src/dlc/dlc-paradigm.mjs`.
 
 ---
 

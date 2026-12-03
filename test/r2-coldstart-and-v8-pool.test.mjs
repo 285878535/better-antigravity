@@ -329,7 +329,7 @@ test('R2 Task 3: compile cache hook, sharded .bundle-cache/ + legacy cleanup, fa
       for (let i = 0; i < 3; i++) {
         const cdpFresh = loadFreshCdp(path.join(pluginDir, 'cdp.js'));
         const t0 = performance.now();
-        lastHitExpr = cdpFresh.buildInjectExpression(cdpFresh.DEFAULT_CONFIG, { cachePath: shardDir });
+        lastHitExpr = cdpFresh.buildInjectExpression(cdpFresh.readConfig(), { cachePath: shardDir });
         hitSamples.push(performance.now() - t0);
         lastSt = cdpFresh.getBundleCacheStats();
         assert.equal(lastHitExpr, coldExpr);
@@ -353,7 +353,7 @@ test('R2 Task 3: compile cache hook, sharded .bundle-cache/ + legacy cleanup, fa
     const ch1Obj = JSON.parse(fs.readFileSync(ch1File, 'utf8'));
     fs.writeFileSync(ch1File, JSON.stringify({ ...ch1Obj, sourceHash: '0'.repeat(64) }), 'utf8');
     const cdpTamper = loadFreshCdp(path.join(pluginDir, 'cdp.js'));
-    const healedExpr = cdpTamper.buildInjectExpression(cdpTamper.DEFAULT_CONFIG, { cachePath: shardDir });
+    const healedExpr = cdpTamper.buildInjectExpression(cdpTamper.readConfig(), { cachePath: shardDir });
     assert.equal(healedExpr, coldExpr);
     assert.equal(cdpTamper.getBundleCacheStats().diskHits, 0);
     assert.equal(cdpTamper.getBundleCacheStats().diskMisses, 1);
@@ -368,7 +368,7 @@ test('R2 Task 3: compile cache hook, sharded .bundle-cache/ + legacy cleanup, fa
     fs.utimesSync(stylePath, origStat.atime, origStat.mtime);
 
     const cdpAfterEdit = loadFreshCdp(path.join(pluginDir, 'cdp.js'));
-    const exprAfterEdit = cdpAfterEdit.buildInjectExpression(cdpAfterEdit.DEFAULT_CONFIG, { cachePath: shardDir });
+    const exprAfterEdit = cdpAfterEdit.buildInjectExpression(cdpAfterEdit.readConfig(), { cachePath: shardDir });
     assert.notEqual(exprAfterEdit, coldExpr, '1-byte same-mtime edit must invalidate fast-stat cache via SHA-256 fallback');
     assert.equal(cdpAfterEdit.getBundleCacheStats().diskHits, 0);
     assert.equal(cdpAfterEdit.getBundleCacheStats().diskFastStatHits, 0);

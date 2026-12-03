@@ -45,12 +45,17 @@
 
 ---
 
-### 铁律 ④ · 声明式微内核扩展原则与多通道真实体积预算
-*Declarative Microkernel, On-Demand Lazy Channels & Live Payload Budgets*
+### 铁律 ④ · 声明式微内核扩展原则、北极星三层切分与双轨 DLC 托管
+*Declarative Microkernel, North Star Three-Tier Split, Hybrid Dual-Track DLC Hosting & Live Payload Budgets*
 
-1. **按需延迟通道优先**：新功能与重型交互能力优先设计为独立按需通道（`CHANNEL_REGISTRY` 注册的 17 条按需通道，含 Phase 3B 下沉的 `telemetry` / `effortSlider` / `workbenchEnhancer` / `contextMenu` 与 Ch17 `projectPartitions`，或独立 Sidecar 服务），而非塞入主入口 Channel 1。
-2. **开关关闭三零保障**：功能开关处于 `off` 时，必须保证 **0 编译开销、0 页面注入、0 运行期常驻内存**。
-3. **核心入口与 17 条按需通道独立字节预算（实测基线）**：
+1. **北极星宪章与三层切分（「克制光学工作台」）**：
+   - **专业优先轻量化**：一切演进服务于「克制光学工作台」，拒绝重型堆料与视觉噪点；全新安装坚守专业克制默认态，老用户配置与资产 **100% 无损继承**；
+   - **Core 骨肉 × 按需层 × DLC 三层切分**：Core 只留光学底座与核心交互骨架；可选能力一律按需通道化（关闭态三零）；重资产与原生引擎彻底剥离至外挂 DLC 层；
+   - **混合同仓双轨 DLC 托管**：纯 JS/CSS 轻包与目录 `manifest.json` 走同仓 `--orphan` 分支 + GitHub Pages 分发；原生 `.exe` 引擎（如 `wallpaper-scene-engine` / `obsidian-prism-wgc-bridge.exe`）留在公开主仓 CI 构建 + SignPath 签名，随 `v*` Release 分发，并受官方签核哈希与安全锚点红线死锁；
+   - **宿主追平退场法则与 `v1.1.0` 三步外科瘦身**：宿主原生能力追平时对应通道有序退场；`v1.1.0` 依次执行 ① 下线 `Ch9` 旧设置模态框、② `Ch1` 特效继续下沉至 `<= 280 KB`、③ 确立宿主 DOM 锚点配额门禁。
+2. **按需延迟通道优先**：新功能与重型交互能力优先设计为独立按需通道（`CHANNEL_REGISTRY` 注册的按需通道，或独立 Sidecar / DLC），而非塞入主入口 Channel 1。
+3. **开关关闭三零保障**：功能开关处于 `off` 时，必须保证 **0 编译开销、0 页面注入、0 运行期常驻内存**。
+4. **核心入口与按需通道独立字节预算（实测基线）**：
    - **Channel 1 全语种（`auto` + 9 语：`zh-CN`/`zh-TW`/`en`/`ja`/`ko`/`es`/`fr`/`de`/`tr`）**：硬上限 `< 390,000 B`（W6 棘轮 `<= 389,200 B`，`crystal-prism-core.js` 已归位 Ch14，当前实测 `auto = 378,896 B`，9 语单包 `378,043–378,374 B`，含 `tr = 378,230 B`）；
    - **`pulse-vial-bridge.js`**：硬上限 `< 31,000 B`（当前实测 `30,970 B`）；
    - **增量 `configRefresh` 表达式**（不含语言包切换）：硬上限 `< 4,096 B`（当前实测 `3,866 B`）；

@@ -474,7 +474,7 @@ enum CdpHelper {
         ("scrollBottomMotion", "smooth", "smooth,instant"), ("accentTone", "follow", "follow,cobalt,iris,amber,mono"),
         ("userBubbleStyle", "classic", "classic,prism,aura"), ("permissionIconTone", "off", "off,duotone"),
         ("cornerStyle", "balanced", "sharp,balanced,soft"), ("chatFont", "default", "default,system-sans,noto-sans,inter,harmony,custom"),
-        ("codeFont", "default", "default,jetbrains,cascadia,sfmono,custom"), ("ambientIntensity", "100", "0,35,70,100"),
+        ("uiFontSize", "default", "default,12px,14px,16px"), ("codeFont", "default", "default,jetbrains,cascadia,sfmono,custom"), ("ambientIntensity", "100", "0,35,70,100"),
         ("darkAura", "balanced", "subtle,balanced,vivid"), ("thoughtView", "immersive", "immersive,bilingual"),
         ("omniModule", "on", "O"), ("linkTarget", "builtin", "builtin,external"),
         ("sidebarStudio", "off", "O"), ("hostLocalization", "auto", "A"),
@@ -501,6 +501,7 @@ enum CdpHelper {
         for k in stringSchemaKeys { d[k] = .string("") }
         d["themeId"] = .string("classic")
         d["pollIntervalMs"] = .int(2500)
+        d["configVersion"] = .int(1)
         return d
     }
 
@@ -705,40 +706,24 @@ enum CdpHelper {
         if let kf = out["codeFontCustom"] { out["codeFontCustom"] = .string(sanitizeCustomFont(kf)) }
         if let ht = out["hiddenDockTabs"]?.stringValue, let nt = normalizeHiddenDockTabs(ht) { out["hiddenDockTabs"] = .string(nt) }
         if let pv = out["pollIntervalMs"], let iv = extractSchemaInteger(pv) { out["pollIntervalMs"] = .int(iv) }
+        if let cv = out["configVersion"], let iv = extractSchemaInteger(cv) { out["configVersion"] = .int(iv) }
         return out
     }
 
     static func readConfig(baseDir: String, manifest: PluginManifest) -> [String: JsonValue] {
         var cfg = createDefaultConfig()
-        for (k, v) in manifest.defaultConfig {
-            if case .null = v { continue }
-            cfg[k] = v
-        }
+        for (k, v) in manifest.defaultConfig { if case .null = v { continue }; cfg[k] = v }
         let cfgPath = (baseDir as NSString).appendingPathComponent("config.json")
-        if let text = try? String(contentsOfFile: cfgPath, encoding: .utf8),
-           let userCfg = try? MiniJson.parseObject(text) {
+        if let text = try? String(contentsOfFile: cfgPath, encoding: .utf8), let userCfg = try? MiniJson.parseObject(text) {
             var reconciled = reconcileConfigAliases(userCfg)
-            if reconciled["homeGlow"] == nil, reconciled["homeRipple"]?.boolValue == false {
-                reconciled["homeGlow"] = .bool(false)
-            }
+            if reconciled["homeGlow"] == nil, reconciled["homeRipple"]?.boolValue == false { reconciled["homeGlow"] = .bool(false) }
             for (k, v) in reconciled {
                 if case .null = v { continue }
-                if k == "pollIntervalMs" {
-                    if let iv = extractSchemaInteger(v), iv >= 500 && iv <= 60000 { cfg[k] = .int(iv) }
-                    continue
-                }
-                if k == "autoPromptCdpRelaunch" || k == "autoRelaunchOnBareLaunch" {
-                    if v.boolValue != nil { cfg[k] = v }
-                    continue
-                }
-                if k == "features" {
-                    if let normFeat = validateFeaturesConfig(v) { cfg[k] = .object(normFeat) }
-                    continue
-                }
-                let isKnown = builtinValidators[k] != nil || manifest.validators[k] != nil
-                if !isKnown || validateConfigEntry(manifest: manifest, key: k, value: v) {
-                    cfg[k] = v
-                }
+                if k == "pollIntervalMs" { if let iv = extractSchemaInteger(v), iv >= 500 && iv <= 60000 { cfg[k] = .int(iv) }; continue }
+                if k == "configVersion" { if let iv = extractSchemaInteger(v), iv >= 1 && iv <= 10 { cfg[k] = .int(iv) }; continue }
+                if k == "autoPromptCdpRelaunch" || k == "autoRelaunchOnBareLaunch" { if v.boolValue != nil { cfg[k] = v }; continue }
+                if k == "features" { if let normFeat = validateFeaturesConfig(v) { cfg[k] = .object(normFeat) }; continue }
+                if (builtinValidators[k] == nil && manifest.validators[k] == nil) || validateConfigEntry(manifest: manifest, key: k, value: v) { cfg[k] = v }
             }
         }
         return reconcileConfigAliases(cfg)
@@ -746,12 +731,9 @@ enum CdpHelper {
 
     static func resolvePerfModeAutoTag(baseDir: String) -> Int {
         let cfgPath = (baseDir as NSString).appendingPathComponent("config.json")
-        guard let text = try? String(contentsOfFile: cfgPath, encoding: .utf8),
-              let raw = try? MiniJson.parseObject(text),
-              let pmStr = raw["performanceMode"]?.stringValue else { return 1 }
+        guard let text = try? String(contentsOfFile: cfgPath, encoding: .utf8), let raw = try? MiniJson.parseObject(text), let pmStr = raw["performanceMode"]?.stringValue else { return 1 }
         let norm = pmStr.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if norm == "performance" || norm == "eco" || norm == "balanced" || norm == "quality" { return 0 }
-        return norm == "auto" ? 2 : 1
+        return (norm == "performance" || norm == "eco" || norm == "balanced" || norm == "quality") ? 0 : (norm == "auto" ? 2 : 1)
     }
 
     static func validateConfigEntry(manifest: PluginManifest, key: String, value: JsonValue) -> Bool {
@@ -760,14 +742,9 @@ enum CdpHelper {
         if key == "mascot" { return normalizeMascotConfigValue(value.stringValue) != nil }
         if key == "themeId" { return isValidThemeId(value.stringValue) }
         if key == "hiddenDockTabs" { return normalizeHiddenDockTabs(value.stringValue) != nil }
-        if key == "pollIntervalMs" {
-            guard let iv = extractSchemaInteger(value) else { return false }
-            return iv >= 500 && iv <= 60000
-        }
-        if key == "autoPromptCdpRelaunch" || key == "autoRelaunchOnBareLaunch" {
-            if case .bool = value { return true }
-            return false
-        }
+        if key == "pollIntervalMs" { guard let iv = extractSchemaInteger(value) else { return false }; return iv >= 500 && iv <= 60000 }
+        if key == "configVersion" { guard let iv = extractSchemaInteger(value) else { return false }; return iv >= 1 && iv <= 10 }
+        if key == "autoPromptCdpRelaunch" || key == "autoRelaunchOnBareLaunch" { if case .bool = value { return true }; return false }
         guard let rule = manifest.validators[key] ?? builtinValidators[key] else { return false }
         if let ruleStr = rule.stringValue {
             if ruleStr == "boolean" {

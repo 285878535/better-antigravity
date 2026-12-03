@@ -302,3 +302,119 @@ test('probe-host-compat.mjs 集成 settingsBridge 建议项且不破坏 brokenCr
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('host-bridge-open-appearance navigates to Appearance tab and probe/toggle report migrated_to_appearance on 2.37+', async () => {
+  const { executePrismDockAction } = await import('../src/daemon/prism-dock-rpc.mjs');
+  assert.equal(selectorsMod.HOST_SELECTOR_CONTRACTS.length, 13, 'HOST_SELECTOR_CONTRACTS length must stay 13');
+  assert.equal(typeof bridge.buildOpenAppearanceSettingsExpression, 'function');
+  assert.ok(bridge.HOST_SETTINGS_BRIDGE_SPEC.appearanceNav.selectors.includes('[data-testid="settings-nav-item-Appearance"]'));
+
+  // 1) Execute buildOpenAppearanceSettingsExpression in VM: clicking native settings creates dialog + Appearance nav
+  const doc = createMockDoc();
+  let appearanceClicked = 0;
+  const openBtn = doc.createElement('button');
+  openBtn.setAttribute('data-testid', 'settings-button');
+  openBtn._onClick = () => {
+    setTimeout(() => {
+      const dlg = doc.createElement('div');
+      dlg.setAttribute('role', 'dialog');
+      const appTab = doc.createElement('button');
+      appTab.setAttribute('data-testid', 'settings-nav-item-Appearance');
+      appTab._onClick = () => { appearanceClicked += 1; };
+      dlg.appendChild(appTab);
+    }, 20);
+  };
+  const expr = bridge.buildOpenAppearanceSettingsExpression();
+  const sandbox = { window: {}, globalThis: null, document: doc, setTimeout, Promise, Date };
+  sandbox.globalThis = sandbox;
+  const navRes = await vm.runInNewContext(expr, sandbox);
+  assert.equal(navRes.ok, true);
+  assert.equal(navRes.navigated, true);
+  assert.equal(navRes.tab, 'Appearance');
+  assert.equal(navRes.selector, '[data-testid="settings-nav-item-Appearance"]');
+  assert.equal(appearanceClicked, 1);
+
+  // 2) RPC routing: host-bridge-open-appearance passes awaitPromise=true, and probe/toggle mark migrated_to_appearance
+  let sawAwaitPromise = false;
+  const rpcRes = await executePrismDockAction('host-bridge-open-appearance', {}, {
+    evaluateInHost: async (_e, _t, awaitPromise) => {
+      sawAwaitPromise = Boolean(awaitPromise);
+      return { ok: true, navigated: true, tab: 'Appearance', selector: '[data-testid="settings-nav-item-Appearance"]' };
+    },
+  });
+  assert.equal(sawAwaitPromise, true);
+  assert.equal(rpcRes.ok, true);
+  assert.equal(rpcRes.navigated, true);
+  assert.equal(rpcRes.tab, 'Appearance');
+
+  const probeMigrated = await executePrismDockAction('host-bridge-probe', {}, {
+    evaluateInHost: async () => ({
+      advisory: true, nonGating: true, status: 'PARTIAL',
+      entries: [{ id: 'showThinking', found: false, checked: null, fallbackToNative: true }],
+    }),
+  });
+  assert.equal(probeMigrated.ok, true);
+  assert.equal(probeMigrated.status, 'migrated_to_appearance');
+  assert.equal(probeMigrated.targetTab, 'Appearance');
+
+  const toggleMigrated = await executePrismDockAction('host-bridge-toggle-thinking', { nextVal: true }, {
+    evaluateInHost: async () => ({ ok: false, fallbackToNative: true, reason: 'anchor_missing' }),
+  });
+  assert.equal(toggleMigrated.ok, false);
+  assert.equal(toggleMigrated.status, 'migrated_to_appearance');
+  assert.equal(toggleMigrated.targetTab, 'Appearance');
+
+  // 3) Settings opens but Appearance nav item never appears -> ok: false, navigated: false, openedSettings: true, status/reason: 'appearance_nav_missing'
+  const missingNavDoc = createMockDoc();
+  let settingsClicked = 0;
+  const settingsBtn = missingNavDoc.createElement('button');
+  settingsBtn.setAttribute('data-testid', 'settings-button');
+  settingsBtn._onClick = () => {
+    settingsClicked += 1;
+    const dlg = missingNavDoc.createElement('div');
+    dlg.setAttribute('role', 'dialog');
+  };
+  let fakeNow = 1000;
+  const FakeDate = { now: () => fakeNow };
+  const fastTimeout = (fn) => { fakeNow += 400; fn(); };
+  const missingNavSandbox = { window: {}, globalThis: null, document: missingNavDoc, setTimeout: fastTimeout, Promise, Date: FakeDate };
+  missingNavSandbox.globalThis = missingNavSandbox;
+  const missingNavRes = await vm.runInNewContext(bridge.buildOpenAppearanceSettingsExpression(), missingNavSandbox);
+  assert.equal(settingsClicked, 1);
+  assert.equal(missingNavRes.ok, false);
+  assert.equal(missingNavRes.navigated, false);
+  assert.equal(missingNavRes.openedSettings, true);
+  assert.equal(missingNavRes.status, 'appearance_nav_missing');
+  assert.equal(missingNavRes.reason, 'appearance_nav_missing');
+  assert.equal(missingNavRes.fallbackToNative, true);
+
+  const missingTriggerSandbox = { window: {}, globalThis: null, document: createMockDoc(), setTimeout: fastTimeout, Promise, Date: FakeDate };
+  missingTriggerSandbox.globalThis = missingTriggerSandbox;
+  const missingTriggerRes = await vm.runInNewContext(bridge.buildOpenAppearanceSettingsExpression(), missingTriggerSandbox);
+  assert.equal(missingTriggerRes.ok, false);
+  assert.equal(missingTriggerRes.navigated, false);
+  assert.equal(missingTriggerRes.openedSettings, false);
+  assert.equal(missingTriggerRes.status, 'trigger_missing');
+  assert.equal(missingTriggerRes.reason, 'trigger_missing');
+  assert.equal(missingTriggerRes.fallbackToNative, true);
+
+  const rpcMissingNav = await executePrismDockAction('host-bridge-open-appearance', {}, {
+    evaluateInHost: async () => missingNavRes,
+  });
+  assert.equal(rpcMissingNav.ok, false);
+  assert.equal(rpcMissingNav.navigated, false);
+  assert.equal(rpcMissingNav.openedSettings, true);
+  assert.equal(rpcMissingNav.status, 'appearance_nav_missing');
+  assert.equal(rpcMissingNav.reason, 'appearance_nav_missing');
+  assert.equal(rpcMissingNav.fallbackToNative, true);
+
+  // Even if an older/external host eval returned { ok: true, navigated: false }, RPC enforces ok: false
+  const rpcHalfOpen = await executePrismDockAction('host-bridge-open-appearance', {}, {
+    evaluateInHost: async () => ({ ok: true, navigated: false, openedSettings: true, reason: 'appearance_nav_missing' }),
+  });
+  assert.equal(rpcHalfOpen.ok, false);
+  assert.equal(rpcHalfOpen.navigated, false);
+  assert.equal(rpcHalfOpen.openedSettings, true);
+  assert.equal(rpcHalfOpen.status, 'appearance_nav_missing');
+  assert.equal(rpcHalfOpen.reason, 'appearance_nav_missing');
+});

@@ -454,9 +454,10 @@ test('Battle 2 Channel 1 Slimming (< 550 KB across all 9 language modes), SYNC_R
 });
 
 test('Battle 2 hostLocalization="off": reverse English restoration, 3-tier gentle suppression, Prism zh-CN isolation & lossless rollback', async () => {
-  // Channel 4 gating: off -> true (mounts reverse mode), on -> true, auto+en -> false (0 B)
+  // Channel 4 gating: off -> true (mounts reverse mode), on+non-zh/tr -> false, auto+en -> false (0 B)
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'off', language: 'zh-CN' }), true);
-  assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'on', language: 'en' }), true);
+  assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'on', language: 'en' }), false);
+  assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'on', language: 'zh-CN' }), true);
   assert.equal(cdp.shouldEnableHostI18n({ hostLocalization: 'auto', language: 'en' }), false);
   assert.equal(cdp.buildHostI18nExpression({ hostLocalization: 'auto', language: 'en' }), '');
   const offExpr = cdp.buildHostI18nExpression({ hostLocalization: 'off', language: 'zh-CN' });

@@ -371,7 +371,16 @@ export function createWeSceneRpcHelper(deps) {
       const { item, parsed, weExe, meta } = cx;
       const prevVals = propsStore.load(item.id, { parsedSchema: parsed, weExe, projectMeta: meta })?.values || {};
       const incoming = isPlainObject(input.properties) ? input.properties : (isPlainObject(input.values) ? input.values : {});
-      const normalized = parsed.properties.length > 0 ? normalizePropertyValues(parsed, { ...prevVals, ...incoming }) : { ...prevVals, ...incoming };
+      let dirtyPatch = incoming;
+      if (Array.isArray(input.dirtyKeys)) {
+        dirtyPatch = {};
+        for (const rawKey of input.dirtyKeys) {
+          if (typeof rawKey !== 'string' || !rawKey || rawKey === '__proto__' || rawKey === 'constructor' || rawKey === 'prototype') continue;
+          if (Object.prototype.hasOwnProperty.call(incoming, rawKey)) dirtyPatch[rawKey] = incoming[rawKey];
+        }
+      }
+      const mergedVals = { ...prevVals, ...dirtyPatch };
+      const normalized = parsed.properties.length > 0 ? normalizePropertyValues(parsed, mergedVals) : mergedVals;
       const savedEntry = propsStore.save(item.id, normalized, { parsedSchema: parsed, source: 'prism', weExe, projectMeta: meta });
       if (!savedEntry.ok) return savedEntry;
       const wePayload = toWePayload(parsed, normalized);

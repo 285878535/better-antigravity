@@ -1567,11 +1567,23 @@ async function installPlugin(opts = {}) {
         atomicWriteFileSync(targetCfg, cfgContent, { encoding: "utf8", mode: 0o600 });
         copiedFiles += 1;
       } else {
-        const exampleCfgStat = assertNotSymbolicLink(srcExampleCfg, "source config.example.json");
-        if (exampleCfgStat && exampleCfgStat.isFile()) {
-          const cfgContent = fs.readFileSync(srcExampleCfg, "utf8");
-          atomicWriteFileSync(targetCfg, cfgContent, { encoding: "utf8", mode: 0o600 });
+        let freshContent = null;
+        try {
+          const { createFreshInstallConfig } = require("../src/config/schema.cjs");
+          if (typeof createFreshInstallConfig === "function") {
+            freshContent = JSON.stringify(createFreshInstallConfig(), null, 2) + "\n";
+          }
+        } catch {}
+        if (freshContent) {
+          atomicWriteFileSync(targetCfg, freshContent, { encoding: "utf8", mode: 0o600 });
           copiedFiles += 1;
+        } else {
+          const exampleCfgStat = assertNotSymbolicLink(srcExampleCfg, "source config.example.json");
+          if (exampleCfgStat && exampleCfgStat.isFile()) {
+            const cfgContent = fs.readFileSync(srcExampleCfg, "utf8");
+            atomicWriteFileSync(targetCfg, cfgContent, { encoding: "utf8", mode: 0o600 });
+            copiedFiles += 1;
+          }
         }
       }
     }

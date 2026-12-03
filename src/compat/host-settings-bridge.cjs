@@ -64,6 +64,15 @@
       triggerSelector: 'button, [role="button"], [role="menuitem"], a[role="button"]',
       labelKeywords: OPEN_SETTINGS_KEYWORDS,
     }),
+    appearanceNav: Object.freeze({
+      id: 'appearanceNav', tier: 'advisory', scope: 'settings-dialog',
+      selectors: Object.freeze([
+        '[data-testid="settings-nav-item-Appearance"]',
+        '[role="dialog"] [data-testid*="appearance" i]',
+        '[role="dialog"] button[aria-label*="appearance" i]',
+      ]),
+      dialogSelector: '[role="dialog"]',
+    }),
   });
 
   const ALL_THINKING_TERMS = Object.freeze(Object.values(SHOW_THINKING_KEYWORDS).flat().map((s) => s.toLowerCase()));
@@ -72,63 +81,45 @@
   function safeAttr(el, name) {
     if (!el) return null;
     try {
-      if (typeof el.getAttribute === 'function') {
-        const v = el.getAttribute(name);
-        return v === undefined ? null : v;
-      }
+      if (typeof el.getAttribute === 'function') { const v = el.getAttribute(name); return v === undefined ? null : v; }
       if (el.attrs && Object.prototype.hasOwnProperty.call(el.attrs, name)) return el.attrs[name];
     } catch {}
     return null;
   }
-
   function hasAttr(el, name) {
     if (!el) return false;
-    try {
-      if (typeof el.hasAttribute === 'function') return el.hasAttribute(name);
-      return Boolean(el.attrs && Object.prototype.hasOwnProperty.call(el.attrs, name));
-    } catch { return false; }
+    try { return typeof el.hasAttribute === 'function' ? el.hasAttribute(name) : Boolean(el.attrs && Object.prototype.hasOwnProperty.call(el.attrs, name)); } catch { return false; }
   }
-
   function safeQueryAll(root, selector) {
     if (!root || typeof root.querySelectorAll !== 'function' || !selector) return [];
     try { const list = root.querySelectorAll(selector); return list ? Array.from(list) : []; } catch { return []; }
   }
-
   function hasClass(el, cls) {
     if (!el || !cls) return false;
     if (el.classList && typeof el.classList.contains === 'function') return el.classList.contains(cls);
     if (el.classes && typeof el.classes.has === 'function') return el.classes.has(cls);
     return String(el.className || safeAttr(el, 'class') || '').split(/\s+/).includes(cls);
   }
-
   function matchesToken(el, token) {
     if (!el || !token) return false;
     if (token.startsWith('#')) return (el.id || safeAttr(el, 'id')) === token.slice(1);
     if (token.startsWith('.')) return hasClass(el, token.slice(1));
     if (token.startsWith('[')) {
       const m = /^\[([^\]=]+)(?:="([^"]*)")?\]$/.exec(token);
-      if (!m || !hasAttr(el, m[1])) return false;
-      return m[2] === undefined || safeAttr(el, m[1]) === m[2];
+      return Boolean(m && hasAttr(el, m[1]) && (m[2] === undefined || safeAttr(el, m[1]) === m[2]));
     }
     const dot = token.indexOf('.');
-    if (dot > 0) return String(el.tagName || '').toUpperCase() === token.slice(0, dot).toUpperCase() && hasClass(el, token.slice(dot + 1));
-    return String(el.tagName || '').toUpperCase() === token.toUpperCase();
+    return dot > 0 ? String(el.tagName || '').toUpperCase() === token.slice(0, dot).toUpperCase() && hasClass(el, token.slice(dot + 1)) : String(el.tagName || '').toUpperCase() === token.toUpperCase();
   }
-
   function isInsideIgnoredAncestor(el) {
     for (let cur = el; cur && cur.tag !== '#document'; cur = cur.parentElement || cur.parent) {
-      for (let i = 0; i < IGNORED_ANCESTOR_SELECTORS.length; i++) {
-        if (matchesToken(cur, IGNORED_ANCESTOR_SELECTORS[i])) return true;
-      }
+      for (let i = 0; i < IGNORED_ANCESTOR_SELECTORS.length; i++) if (matchesToken(cur, IGNORED_ANCESTOR_SELECTORS[i])) return true;
     }
     return false;
   }
-
   function findFirstDescendant(root, token) {
     if (!root || !token) return null;
-    if (typeof root.querySelector === 'function') {
-      try { const hit = root.querySelector(token); if (hit) return hit; } catch {}
-    }
+    if (typeof root.querySelector === 'function') { try { const hit = root.querySelector(token); if (hit) return hit; } catch {} }
     const queue = Array.isArray(root.children) ? [...root.children] : [];
     while (queue.length > 0) {
       const node = queue.shift();
@@ -137,37 +128,25 @@
     }
     return null;
   }
-
   function isElementVisible(el) {
     if (!el || el.hidden === true || hasAttr(el, 'hidden')) return false;
     if (String(safeAttr(el, 'aria-hidden') || '').toLowerCase() === 'true') return false;
     if (el.style && (el.style.display === 'none' || el.style.visibility === 'hidden')) return false;
     if (/display\s*:\s*none|visibility\s*:\s*hidden/.test(String(safeAttr(el, 'style') || '').toLowerCase())) return false;
-    if (typeof el.getBoundingClientRect === 'function') {
-      try { const r = el.getBoundingClientRect(); if (r && r.width === 0 && r.height === 0) return false; } catch {}
-    }
+    if (typeof el.getBoundingClientRect === 'function') { try { const r = el.getBoundingClientRect(); if (r && r.width === 0 && r.height === 0) return false; } catch {} }
     return true;
   }
-
   function isElementDisabled(el) {
     return !el || Boolean(el.disabled === true || hasAttr(el, 'disabled') || String(safeAttr(el, 'aria-disabled') || '').toLowerCase() === 'true');
   }
-
   function isInteractiveSwitch(el) {
     if (!el) return false;
-    const tag = String(el.tagName || '').toUpperCase();
-    const role = String(safeAttr(el, 'role') || '').toLowerCase();
-    const type = String(safeAttr(el, 'type') || el.type || '').toLowerCase();
+    const tag = String(el.tagName || '').toUpperCase(), role = String(safeAttr(el, 'role') || '').toLowerCase(), type = String(safeAttr(el, 'type') || el.type || '').toLowerCase();
     return role === 'switch' || role === 'checkbox' || (tag === 'INPUT' && type === 'checkbox') || (tag === 'BUTTON' && hasAttr(el, 'aria-pressed'));
   }
-
   function readSwitchChecked(el) {
     if (!el) return null;
-    for (const attr of ['aria-checked', 'aria-pressed', 'data-checked']) {
-      const v = safeAttr(el, attr);
-      if (v === 'true') return true;
-      if (v === 'false') return false;
-    }
+    for (const attr of ['aria-checked', 'aria-pressed', 'data-checked']) { const v = safeAttr(el, attr); if (v === 'true') return true; if (v === 'false') return false; }
     const ds = String(safeAttr(el, 'data-state') || '').toLowerCase();
     if (ds === 'checked') return true;
     if (ds === 'unchecked') return false;
@@ -309,5 +288,18 @@
     return `(() => { const c = ${specJson}, qsa = (s) => { try { return Array.from(document.querySelectorAll(s)); } catch { return []; } }, ign = (e) => c.ignored.some((s) => { try { return Boolean(e.closest(s)); } catch { return false; } }), vis = (e) => { if (!e || e.hidden || e.getAttribute('aria-hidden') === 'true') return false; try { const r = e.getBoundingClientRect(); if (r && r.width === 0 && r.height === 0) return false; } catch {} return true; }, chk = (e) => { for (const a of ['aria-checked', 'aria-pressed', 'data-checked']) { const v = e.getAttribute(a); if (v === 'true') return true; if (v === 'false') return false; } const d = (e.getAttribute('data-state') || '').toLowerCase(); return d === 'checked' ? true : d === 'unchecked' ? false : (typeof e.checked === 'boolean' ? e.checked : null); }; let th = { found: false, checked: null, selector: '', fallbackToNative: true }; for (const s of c.thinkingSelectors) { const h = qsa(s).find((n) => !ign(n) && vis(n)); if (h) { const v = chk(h); th = { found: true, checked: v, selector: s, fallbackToNative: v === null }; break; } } if (!th.found) { const n = qsa(c.controlSelector).find((e) => !ign(e) && vis(e) && c.thinkingTerms.some((k) => ((e.getAttribute('aria-label') || '') + ' ' + (e.getAttribute('title') || '') + ' ' + (e.textContent || '')).toLowerCase().includes(k))); if (n) { const v = chk(n); th = { found: true, checked: v, selector: 'semantic:showThinking', fallbackToNative: v === null }; } } let st = { found: false, method: '', selector: '' }; for (const s of c.settingsSelectors) { if (qsa(s).find((n) => !ign(n) && vis(n) && !n.disabled && n.getAttribute('aria-disabled') !== 'true')) { st = { found: true, method: 'selector', selector: s }; break; } } if (!st.found) { const ts = new Set(c.settingsTerms); for (const e of qsa(c.triggerSelector)) { if (ign(e) || !vis(e) || e.disabled) continue; const ic = c.iconSelectors.find((s) => { try { return Boolean(e.querySelector(s)); } catch { return false; } }); if (ic) { st = { found: true, method: 'icon', selector: ic }; break; } if ([e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('data-tooltip-id'), e.textContent].some((x) => { const t = String(x || '').replace(/\\s+/g, ' ').trim().toLowerCase(); return t && t.length <= 40 && ts.has(t); })) { st = { found: true, method: 'semantic-label', selector: 'semantic:openNativeSettings' }; break; } } } return { advisory: true, nonGating: true, status: th.found && st.found ? 'OK' : (th.found || st.found ? 'PARTIAL' : 'UNAVAILABLE'), entries: [{ id: 'showThinking', tier: 'advisory', scope: 'settings-bridge', ...th, status: th.found ? (th.checked === null ? 'UNREADABLE' : 'READY') : 'FALLBACK_NATIVE' }, { id: 'openNativeSettings', tier: 'advisory', scope: 'shell', found: st.found, method: st.method, selector: st.selector, fallbackToNative: !st.found, status: st.found ? 'READY' : 'ABSENT' }] }; })()`;
   }
 
-  return Object.freeze({ HOST_SETTINGS_BRIDGE_SPEC, detectShowThinking, toggleShowThinking, openNativeSettings, evaluateSettingsBridgeInDoc, buildLiveBridgeProbeExpression });
+  function buildOpenAppearanceSettingsExpression() {
+    const specJson = JSON.stringify({
+      ignored: IGNORED_ANCESTOR_SELECTORS,
+      settingsSelectors: HOST_SETTINGS_BRIDGE_SPEC.openNativeSettings.selectors,
+      iconSelectors: HOST_SETTINGS_BRIDGE_SPEC.openNativeSettings.iconSelectors,
+      triggerSelector: HOST_SETTINGS_BRIDGE_SPEC.openNativeSettings.triggerSelector,
+      settingsTerms: [...ALL_SETTINGS_TERMS],
+      dialogSelector: HOST_SETTINGS_BRIDGE_SPEC.appearanceNav.dialogSelector,
+      appearanceSelectors: HOST_SETTINGS_BRIDGE_SPEC.appearanceNav.selectors,
+    });
+    return `(async () => { const c = ${specJson}, qsa = (s, r = document) => { try { return Array.from(r.querySelectorAll(s)); } catch { return []; } }, ign = (e) => c.ignored.some((s) => { try { return Boolean(e.closest?.(s)); } catch { return false; } }), vis = (e) => !(!e || e.hidden || e.disabled || e.getAttribute?.('aria-hidden') === 'true' || e.getAttribute?.('aria-disabled') === 'true'); const findApp = () => { if (!qsa(c.dialogSelector).some((d) => !ign(d) && vis(d))) return null; for (const s of c.appearanceSelectors) { const h = qsa(s).find((n) => !ign(n) && vis(n) && typeof n.click === 'function'); if (h) return { el: h, selector: s }; } return null; }; const openNative = () => { const b = window.__agPrismHostSettingsBridge || globalThis.__agPrismHostSettingsBridge; if (b && typeof b.openNativeSettings === 'function') return b.openNativeSettings(document); for (const s of c.settingsSelectors) { const h = qsa(s).find((n) => !ign(n) && vis(n) && typeof n.click === 'function'); if (h) { h.click(); return { ok: true, method: 'selector', selector: s }; } } const ts = new Set(c.settingsTerms); for (const e of qsa(c.triggerSelector)) { if (ign(e) || !vis(e) || typeof e.click !== 'function') continue; const ic = c.iconSelectors.find((s) => { try { return Boolean(e.querySelector?.(s)); } catch { return false; } }); if (ic) { e.click(); return { ok: true, method: 'icon', selector: ic }; } if ([e.getAttribute?.('aria-label'), e.getAttribute?.('title'), e.textContent].some((x) => ts.has(String(x || '').replace(/\\s+/g, ' ').trim().toLowerCase()))) { e.click(); return { ok: true, method: 'semantic-label', selector: 'semantic:openNativeSettings' }; } } return { ok: false, reason: 'trigger_missing' }; }; const existing = findApp(); if (existing) { existing.el.click(); return { ok: true, navigated: true, tab: 'Appearance', selector: existing.selector }; } const opened = openNative(); if (!opened || !opened.ok) { const r = opened?.reason || 'trigger_missing'; return { ok: false, navigated: false, openedSettings: false, status: r, reason: r, fallbackToNative: true }; } const deadline = Date.now() + 1200; while (Date.now() <= deadline) { const hit = findApp(); if (hit) { hit.el.click(); return { ok: true, navigated: true, tab: 'Appearance', selector: hit.selector }; } await new Promise((r) => setTimeout(r, 40)); } return { ok: false, navigated: false, openedSettings: true, status: 'appearance_nav_missing', reason: 'appearance_nav_missing', fallbackToNative: true }; })()`;
+  }
+
+  return Object.freeze({ HOST_SETTINGS_BRIDGE_SPEC, detectShowThinking, toggleShowThinking, openNativeSettings, evaluateSettingsBridgeInDoc, buildLiveBridgeProbeExpression, buildOpenAppearanceSettingsExpression });
 });

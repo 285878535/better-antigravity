@@ -5,12 +5,16 @@ import { fileURLToPath } from 'node:url';
 import { prepareDlcZipInstall } from '../src/dlc/dlc-paradigm.mjs';
 import { validateDlcPackManifest, sha256Hex } from '../src/dlc/dlc-integrity.mjs';
 import { parseSafeZipBuffer, validateZipEntryPath } from '../src/dlc/dlc-zip.mjs';
+import { assertNoSymlink } from '../src/security/net-guard.mjs';
 
 import { buildZip } from './build-common.mjs';
 import { PERIODIC_3D_ONLY_FILES } from '../src/channels/builders-studio.cjs';
 
 const PACK_ID = 'periodic-keyboard-3d';
 const PACK_VERSION = '1.1.0';
+const ENGINE_PACK_ID = 'wallpaper-scene-engine';
+const ENGINE_PACK_VERSION = '1.1.0';
+const ENGINE_BRIDGE_REL = 'bin/obsidian-prism-wgc-bridge.exe';
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function readSources(rootDir) {
@@ -71,11 +75,127 @@ export function buildPeriodic3dZip({ rootDir = ROOT_DIR, outDir = null } = {}) {
   return { ...summary, fileHashes: manifest.integrity.files, ok: true, zipPath, manifestPath };
 }
 
+export function buildWallpaperSceneEngineZip({
+  exePath,
+  rootDir = ROOT_DIR,
+  outDir = null,
+  version = ENGINE_PACK_VERSION,
+  releaseTag = '',
+  url = '',
+} = {}) {
+  if (typeof exePath !== 'string' || !exePath.trim() || exePath.includes('\0')) {
+    throw new Error('missing_wgc_bridge_exe');
+  }
+  const resolvedExe = assertNoSymlink(path.resolve(exePath.trim()));
+  const exeStat = fs.lstatSync(resolvedExe);
+  if (exeStat.isSymbolicLink() || !exeStat.isFile() || exeStat.size <= 0) {
+    throw new Error(`invalid_wgc_bridge_exe:${resolvedExe}`);
+  }
+  const exeData = fs.readFileSync(resolvedExe);
+  const exeSha256 = sha256Hex(exeData);
+  const packVersion = String(version || ENGINE_PACK_VERSION).trim() || ENGINE_PACK_VERSION;
+  const manifest = {
+    id: ENGINE_PACK_ID,
+    kind: 'engine-dlc',
+    parentModule: 'wallpaper',
+    name: 'Wallpaper Scene Engine',
+    version: packVersion,
+    protocolVersion: 2,
+    capabilities: { controlToken: true, bakeDir: true },
+    compat: { minPrismVersion: '1.0.9', platforms: ['win32'], arch: ['x64'] },
+    license: 'GPL-3.0-only',
+    highResource: true,
+    platform: 'win32',
+    localBridgeSupported: true,
+    integrity: {
+      algorithm: 'sha256',
+      files: { [ENGINE_BRIDGE_REL]: exeSha256 },
+    },
+  };
+  const manifestData = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  const entries = [
+    { name: 'dlc.manifest.json', data: manifestData },
+    { name: ENGINE_BRIDGE_REL, data: exeData },
+  ];
+  const zip = buildZip(entries);
+  const trustedEngineReleases = {
+    [ENGINE_PACK_ID]: { files: { [ENGINE_BRIDGE_REL]: [exeSha256] } },
+  };
+  const prepared = prepareDlcZipInstall(zip, {
+    expectedPackId: ENGINE_PACK_ID,
+    expectedKind: 'engine-dlc',
+    currentPrismVersion: '1.0.9',
+    platform: 'win32',
+    arch: 'x64',
+    trustedEngineReleases,
+    sha256Verified: true,
+  }, {
+    parseSafeZipBuffer, validateDlcPackManifest, validateZipEntryPath, sha256Hex,
+  });
+  if (!prepared.ok) throw new Error(`wallpaper_scene_engine_zip_self_check_failed:${prepared.error}`);
+
+  const resolvedRoot = path.resolve(rootDir);
+  const resolvedOut = path.resolve(outDir || path.join(resolvedRoot, 'dist', 'dlc'));
+  fs.mkdirSync(resolvedOut, { recursive: true });
+  const zipName = `${ENGINE_PACK_ID}-v${packVersion}.zip`;
+  const zipPath = path.join(resolvedOut, zipName);
+  fs.writeFileSync(zipPath, zip);
+  const tag = String(releaseTag || '').trim() || `v${packVersion}`;
+  const resolvedUrl = String(url || '').trim()
+    || `https://github.com/RMvdesi/obsidian-prism/releases/download/${encodeURIComponent(tag)}/${zipName}`;
+  const summary = {
+    id: ENGINE_PACK_ID,
+    kind: manifest.kind,
+    parentModule: manifest.parentModule,
+    name: manifest.name,
+    version: packVersion,
+    protocolVersion: manifest.protocolVersion,
+    capabilities: manifest.capabilities,
+    license: manifest.license,
+    minPrismVersion: manifest.compat.minPrismVersion,
+    highResource: manifest.highResource,
+    platform: manifest.platform,
+    localBridgeSupported: manifest.localBridgeSupported,
+    url: resolvedUrl,
+    sha256: prepared.actualSha,
+    sizeBytes: zip.length,
+    files: [ENGINE_BRIDGE_REL],
+  };
+  const manifestPath = path.join(resolvedOut, 'wallpaper-scene-engine.manifest.json');
+  fs.writeFileSync(manifestPath, `${JSON.stringify({ packs: [summary] }, null, 2)}\n`);
+  return { ...summary, fileHashes: manifest.integrity.files, ok: true, zipPath, manifestPath };
+}
+
+function parseCliArgs(args) {
+  const opts = {};
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--pack') opts.pack = args[++i] || '';
+    else if (arg === '--exe') opts.exePath = args[++i] || '';
+    else if (arg === '--out-dir') opts.outDir = args[++i] || '';
+    else if (arg === '--version') opts.version = args[++i] || '';
+    else if (arg === '--release-tag') opts.releaseTag = args[++i] || '';
+    else if (arg === '--url') opts.url = args[++i] || '';
+  }
+  return opts;
+}
+
 function cli() {
-  const args = process.argv.slice(2);
-  const pack = args[0] === '--pack' ? args[1] : '';
-  if (pack !== PACK_ID) throw new Error(`unsupported_pack:${pack || ''}`);
-  const result = buildPeriodic3dZip({});
+  const opts = parseCliArgs(process.argv.slice(2));
+  let result;
+  if (opts.pack === PACK_ID) {
+    result = buildPeriodic3dZip({ ...(opts.outDir ? { outDir: opts.outDir } : {}) });
+  } else if (opts.pack === ENGINE_PACK_ID) {
+    result = buildWallpaperSceneEngineZip({
+      exePath: opts.exePath,
+      ...(opts.outDir ? { outDir: opts.outDir } : {}),
+      ...(opts.version ? { version: opts.version } : {}),
+      ...(opts.releaseTag ? { releaseTag: opts.releaseTag } : {}),
+      ...(opts.url ? { url: opts.url } : {}),
+    });
+  } else {
+    throw new Error(`unsupported_pack:${opts.pack || ''}`);
+  }
   process.stdout.write(`${JSON.stringify(result)}${os.EOL}`);
 }
 

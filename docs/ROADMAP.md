@@ -37,6 +37,23 @@
   3. **Zero runtime npm dependencies**: Keep `0` third-party `node_modules` dependencies in `package.json`; rely strictly on Node >= 22 built-ins and standard Web APIs. *(不引入运行期 npm 依赖)*
   4. **No bloated cross-domain panels inside `Channel 1`**: Refuse heavy editors, unrelated workflows, or high-maintenance external service panels inside core runtime `Ch1`. *(不堆叠小众高耦合重功能进核心包)*
 
+### North Star Charter & Hybrid Dual-Track DLC Architecture / 北极星宪章与混合同仓双轨 DLC 托管
+
+1. **Professional-First Restrained Optical Workbench / 专业优先轻量化「克制光学工作台」**：坚持以高频开发效率、清晰视觉层次与 300Hz 流畅度为第一目标，拒绝炫技堆料与视觉噪音。
+2. **Three-Tier Architecture Split / Core 骨肉 × 按需层 × DLC 三层切分**：
+   - **Core 骨肉层**：仅保留光学基底、统一侧栏控制中枢与核心交互骨架；
+   - **按需扩展层（On-Demand Channels）**：低频或可选功能全部独立通道化，开关关闭时严格满足 **0 编译、0 注入、0 常驻内存**；
+   - **DLC 外挂层（Hybrid Same-Repo Dual-Track）**：
+     - **纯 JS/CSS 轻包与统一目录 `manifest.json`**（如 `periodic-keyboard-3d`、主题包）托管于同仓 `--orphan` 分支并通过 **GitHub Pages** 分发；
+     - **原生 `.exe` 引擎 DLC**（如 `wallpaper-scene-engine` / `obsidian-prism-wgc-bridge.exe`）留在公开主仓由 [`.github/workflows/release.yml`](../.github/workflows/release.yml) 公开构建并经 **SignPath Foundation** 签名，随 `v*` GitHub Release 附 `SHA256SUMS.txt` 分发。
+3. **Fresh Install Restrained Defaults × 100% Legacy Inheritance / 全新安装专业克制默认态 × 老用户 100% 继承**：全新安装默认呈现克制高效的专业工作台；老用户已有 `config.json` 与个人偏好 100% 无损继承，绝不静默重置。
+4. **External Visual & Security Anchor Redlines / 外挂视觉与安全锚点红线**：所有外挂 DLC 严格受三类封闭范式（`theme` / `ui-addon` / `engine-dlc`）、文件后缀白名单、静态安全扫描及官方签核 SHA-256 信任根约束，绝不放行未签核第三方原生可执行文件。
+5. **Host Parity Sunset Law / 宿主追平退场法则**：一旦 Antigravity 宿主原生补齐同类能力且体验追平，Prism 对应通道按「默认关闭 → 标记废弃 → 安全退场」有序收缩，不与宿主叠床架屋。
+6. **`v1.1.0` Three-Step Surgical Slimming / `v1.1.0` 三步外科瘦身**：
+   - **Step 1**：正式下线历史 `Ch9` (`settings-panel.js`) 旧设置模态框，全权由 `Ch20` (`prismDock`) 接管；
+   - **Step 2**：将 `Ch1` 剩余非首屏视觉特效继续下沉至按需通道，把 `Ch1` 压降至 **`<= 280 KB`**；
+   - **Step 3**：建立并锁死**宿主 DOM 锚点配额**，控制对宿主不稳定选择器的依赖面。
+
 ---
 
 ## 2. On-Demand Channel Registry / 按需通道槽位登记表 (`src/channels/registry.cjs`)

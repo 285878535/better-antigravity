@@ -55,6 +55,8 @@ function normalizeMascotConfigValue(raw) {
 
 const THEME_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const DOCK_TAB_ORDER = Object.freeze(['wallpaper', 'mascot', 'ai']);
+const DEFAULT_FEATURES = Object.freeze({ wallpaper: true, mascot: true, ai: true });
+const FRESH_INSTALL_CONFIG_VERSION = 2;
 
 function normalizeThemeId(raw) {
   if (typeof raw !== 'string' || raw.length > 64) return null;
@@ -62,11 +64,25 @@ function normalizeThemeId(raw) {
 }
 
 function normalizeHiddenDockTabs(raw) {
-  if (typeof raw !== 'string' || raw.length > 64 || /[\0\r\n]/.test(raw)) return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return '';
+  let parts;
+  if (Array.isArray(raw)) {
+    if (raw.length > 16) return null;
+    parts = [];
+    for (const item of raw) {
+      if (typeof item !== 'string' || item.length > 64 || /[\0\r\n]/.test(item)) return null;
+      parts.push(item);
+    }
+  } else if (typeof raw === 'string') {
+    if (raw.length > 64 || /[\0\r\n]/.test(raw)) return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    parts = trimmed.split(',');
+  } else {
+    return null;
+  }
+  if (parts.length === 0) return '';
   const seen = new Set();
-  for (const part of trimmed.split(',')) {
+  for (const part of parts) {
     const tok = part.trim();
     if (!tok || !DOCK_TAB_ORDER.includes(tok)) return null;
     seen.add(tok);
@@ -86,7 +102,9 @@ function validateFeaturesConfig(raw) {
     } else if (key === 'dockWidthPx') {
       if (!Number.isInteger(value) || value < 380 || value > 560) return null;
       out.dockWidthPx = value;
-    } else if (typeof value !== 'boolean') {
+    } else if (typeof value === 'boolean') {
+      out[key] = value;
+    } else {
       return null;
     }
   }
@@ -138,6 +156,7 @@ const CONFIG_SCHEMA = {
   cornerStyle: Object.freeze({ type: 'enum', values: Object.freeze(['sharp', 'balanced', 'soft']), default: 'balanced' }),
   chatFont: Object.freeze({ type: 'enum', values: Object.freeze(['default', 'system-sans', 'noto-sans', 'inter', 'harmony', 'custom']), default: 'default' }),
   chatFontCustom: Object.freeze({ type: 'string', default: '', maxLength: 160 }),
+  uiFontSize: Object.freeze({ type: 'enum', values: Object.freeze(['default', '12px', '14px', '16px']), default: 'default', dockOnly: true }),
   codeFont: Object.freeze({ type: 'enum', values: Object.freeze(['default', 'jetbrains', 'cascadia', 'sfmono', 'custom']), default: 'default' }),
   codeFontCustom: Object.freeze({ type: 'string', default: '', maxLength: 160 }),
   codeLigatures: Object.freeze({ type: 'boolean', default: false, stringBoolMode: 'strictOn' }),
@@ -152,6 +171,7 @@ const CONFIG_SCHEMA = {
   updateChannel: Object.freeze({ type: 'enum', values: Object.freeze(['stable', 'beta']), default: 'stable' }),
   autoArchiveOnExit: Object.freeze({ type: 'boolean', default: false, stringBoolMode: 'strictOn' }),
   pollIntervalMs: Object.freeze({ type: 'integer', default: 2500, min: 500, max: 60000, inValidators: false }),
+  configVersion: Object.freeze({ type: 'integer', default: 1, min: 1, max: 10, inValidators: false }),
   autoPromptCdpRelaunch: Object.freeze({ type: 'boolean', optional: true, strictBoolean: true, inValidators: false }),
   autoRelaunchOnBareLaunch: Object.freeze({ type: 'boolean', optional: true, strictBoolean: true, inValidators: false }),
   themeId: Object.freeze({ type: 'string', default: 'classic', maxLength: 64, customValidate: normalizeThemeId }),
@@ -344,7 +364,7 @@ function reconcileConfigAliases(raw) {
     if (normMascot !== null) out.mascot = normMascot;
   }
 
-  if (has('hiddenDockTabs') && typeof out.hiddenDockTabs === 'string') {
+  if (has('hiddenDockTabs') && (typeof out.hiddenDockTabs === 'string' || Array.isArray(out.hiddenDockTabs))) {
     const normTabs = normalizeHiddenDockTabs(out.hiddenDockTabs);
     if (normTabs !== null) out.hiddenDockTabs = normTabs;
   }
@@ -358,6 +378,22 @@ function reconcileConfigAliases(raw) {
 
   if (rawPerfAuto) _autoPerfModeConfigs.add(out);
   return out;
+}
+
+function createFreshInstallConfig(overrides = {}) {
+  const extra = overrides && typeof overrides === 'object' && !Array.isArray(overrides) ? overrides : {};
+  const extraFeatures = extra.features && typeof extra.features === 'object' && !Array.isArray(extra.features) ? extra.features : null;
+  return reconcileConfigAliases({
+    ...DEFAULT_CONFIG,
+    configVersion: FRESH_INSTALL_CONFIG_VERSION,
+    mascot: 'off',
+    homeGlow: false,
+    homeRipple: false,
+    convRipple: 'off',
+    hiddenDockTabs: 'wallpaper,mascot,ai',
+    ...extra,
+    features: { ...DEFAULT_FEATURES, wallpaper: false, mascot: false, ai: false, ...(extraFeatures || {}) },
+  });
 }
 
 module.exports = {
@@ -374,6 +410,8 @@ module.exports = {
   PRISM_DOCK_BINDING,
   CONFIG_SCHEMA,
   DEFAULT_CONFIG,
+  DEFAULT_FEATURES,
+  FRESH_INSTALL_CONFIG_VERSION,
   VALIDATORS,
   normalizeMascotConfigValue,
   normalizeThemeId,
@@ -383,4 +421,5 @@ module.exports = {
   isPerformanceModeExplicit,
   wasPerformanceModeAuto,
   reconcileConfigAliases,
+  createFreshInstallConfig,
 };

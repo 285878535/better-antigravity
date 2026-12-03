@@ -20,6 +20,7 @@ const { createVisualAccentsBuilder } = require('./builder-visual-accents.cjs');
 function createAddonChannelBuilders({ rootDir, readConfig, readProjectPartitionsData = null, bundleCache }) {
   function shouldEnableThought(config = null) {
     const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
+    if (cfg.features && cfg.features.ai === false) return false;
     const raw = typeof cfg.thoughtTranslate === 'string' ? cfg.thoughtTranslate.trim().toLowerCase() : '';
     if (!raw || raw === 'off' || raw === 'false' || raw === '0' || raw === 'none') {
       return false;

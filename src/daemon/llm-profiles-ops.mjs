@@ -335,3 +335,40 @@ export function undoDeleteProfile(service, token, opts = {}) {
     return profileFailure({ code: writeErrorCode(err) }, opts);
   }
 }
+
+export function clearAllProfileApiKeys(service, opts = {}) {
+  const store = service.loadStore();
+  let clearedCount = 0;
+  const nextProfiles = store.profiles.map((p) => {
+    if (p.apiKey) clearedCount += 1;
+    return { ...p, apiKey: '' };
+  });
+  const nextBindings = {
+    thought: { ...store.bindings.thought },
+    suggester: { ...store.bindings.suggester },
+    promptEnhancer: { ...store.bindings.promptEnhancer },
+  };
+  const pausedBindings = [];
+  if (opts?.pauseBindings !== false) {
+    if (nextBindings.thought.mode === 'llm') {
+      nextBindings.thought = { ...nextBindings.thought, mode: 'machine', profileId: '', modelOverride: '' };
+      pausedBindings.push('thought');
+    }
+    for (const key of ['suggester', 'promptEnhancer']) {
+      if (nextBindings[key].enabled || nextBindings[key].profileId) {
+        nextBindings[key] = { enabled: false, profileId: '', modelOverride: '', status: PAUSED_NEEDS_PROFILE };
+        pausedBindings.push(key);
+      }
+    }
+  }
+  const nextStore = { ...store, version: 1, profiles: nextProfiles, bindings: nextBindings };
+  if (typeof opts?.getConfig === 'function' && typeof opts?.writeConfig === 'function') {
+    const cfg = opts.getConfig();
+    const nextCfg = cfg && cfg.thoughtTranslate === 'ai' ? { ...cfg, thoughtTranslate: 'machine' } : null;
+    commitProfileChange(service, nextStore, store, nextCfg, opts.writeConfig);
+  } else {
+    service._persist(nextStore);
+  }
+  service._profileUndo.clear();
+  return { ok: true, clearedCount, pausedBindings, state: service.getSanitizedState() };
+}

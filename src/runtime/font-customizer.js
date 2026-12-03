@@ -119,13 +119,19 @@
     return sanitizeFontFamilyInput(codeFontCustom, 'code');
   }
 
+  const VALID_UI_FONT_SIZES = new Set(['12px', '14px', '16px']);
+
   function buildCustomFontsCss(cfg) {
     const conf = cfg && typeof cfg === 'object' ? cfg : {};
     const chatStack = resolveChatFontStack(conf.chatFont, conf.chatFontCustom);
     const codeStack = resolveCodeFontStack(conf.codeFont, conf.codeFontCustom);
-    if (!chatStack && !codeStack) return '';
+    const uiSize = typeof conf.uiFontSize === 'string' && VALID_UI_FONT_SIZES.has(conf.uiFontSize.trim()) ? conf.uiFontSize.trim() : '';
+    if (!chatStack && !codeStack && !uiSize) return '';
 
     const rules = [];
+    if (uiSize) {
+      rules.push(`html[data-ag-cs-style] .theme-standalone{--text-base:${uiSize};font-size:var(--text-base)!important}`);
+    }
     if (chatStack) {
       // 精准作用域：会话消息正文与输入框，绝不污染图标字体（codicon/SVG）且保护代码块
       rules.push(

@@ -504,6 +504,11 @@ test('Channel 5 (5/5): PrismDaemon Channel 5 lifecycle (off skip, off->ai hot-in
     skipHostConfig: true,
     startDaemon: false,
   });
+  const installedCfgPath = path.join(targetPluginDir, 'config.json');
+  const installedCfg = JSON.parse(fs.readFileSync(installedCfgPath, 'utf8'));
+  installedCfg.hiddenDockTabs = '';
+  installedCfg.features = { ...(installedCfg.features || {}), ai: true };
+  fs.writeFileSync(installedCfgPath, JSON.stringify(installedCfg, null, 2) + '\n', 'utf8');
 
   const sockets = new Set();
   const pageConns = new Map();

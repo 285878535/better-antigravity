@@ -24,6 +24,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
       # Default unsigned build path (active whenever SignPath Foundation repo variable is not enabled)
       - name: Build standalone Windows installer (unsigned default)
         if: ${{ vars.SIGNPATH_ENABLED != 'true' }}
@@ -85,6 +88,45 @@ jobs:
         with:
           name: windows-installer
           path: dist/obsidian-prism-installer.exe
+
+      # WGC Scene Bridge (.NET 8) & wallpaper-scene-engine DLC package (signed via SignPath when enabled)
+      - name: Build unsigned obsidian-prism-wgc-bridge.exe
+        run: dotnet publish tools/wgc-scene-bridge/ObsidianPrismWgcBridge.csproj -c Release -r win-x64 -o dist/unsigned/wgc-bridge
+      - name: "[SignPath WGC 1/2] Upload unsigned wgc-bridge.exe artifact"
+        id: upload-unsigned-wgc-bridge
+        if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-wgc-bridge
+          path: dist/unsigned/wgc-bridge/obsidian-prism-wgc-bridge.exe
+          retention-days: 1
+      - name: "[SignPath WGC 2/2] Sign obsidian-prism-wgc-bridge.exe via SignPath Foundation"
+        if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'obsidian-prism' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'initial' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'test-signing' }}
+          github-artifact-id: ${{ steps.upload-unsigned-wgc-bridge.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/signed-wgc-bridge
+      - name: Stage unsigned obsidian-prism-wgc-bridge.exe (SignPath disabled)
+        if: ${{ vars.SIGNPATH_ENABLED != 'true' }}
+        run: |
+          New-Item -ItemType Directory -Force dist/signed-wgc-bridge | Out-Null
+          Copy-Item dist/unsigned/wgc-bridge/obsidian-prism-wgc-bridge.exe dist/signed-wgc-bridge/obsidian-prism-wgc-bridge.exe -Force
+      - name: Package wallpaper-scene-engine DLC archive
+        run: node scripts/build-dlc-pack.mjs --pack wallpaper-scene-engine --exe dist/signed-wgc-bridge/obsidian-prism-wgc-bridge.exe --out-dir dist/dlc --release-tag "${{ github.ref_name }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wgc-bridge-exe
+          path: dist/signed-wgc-bridge/obsidian-prism-wgc-bridge.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wallpaper-scene-engine-dlc
+          path: dist/dlc/wallpaper-scene-engine-v*.zip
 
   build-macos:
     if: github.event.repository.private == false
@@ -179,7 +221,7 @@ jobs:
           (
             cd artifacts
             shopt -s nullglob
-            FILES=(windows-installer/* macos-dmg/* linux-portable/* plugin-zip/*.zip)
+            FILES=(windows-installer/* macos-dmg/* linux-portable/* wgc-bridge-exe/* wallpaper-scene-engine-dlc/*.zip plugin-zip/*.zip)
             sha256sum -- "${FILES[@]}" | sed -E 's|^([0-9a-fA-F]{64}  ).*/|\1|' > SHA256SUMS.txt
           )
           cat artifacts/SHA256SUMS.txt
@@ -191,7 +233,7 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
         run: |
           shopt -s nullglob
-          ASSETS=(artifacts/windows-installer/* artifacts/macos-dmg/* artifacts/linux-portable/* artifacts/plugin-zip/*.zip artifacts/SHA256SUMS.txt)
+          ASSETS=(artifacts/windows-installer/* artifacts/macos-dmg/* artifacts/linux-portable/* artifacts/wgc-bridge-exe/* artifacts/wallpaper-scene-engine-dlc/*.zip artifacts/plugin-zip/*.zip artifacts/SHA256SUMS.txt)
           PRERELEASE_CREATE_ARGS=()
           PRERELEASE_EDIT_ARGS=(--prerelease=false)
           if [[ "${TAG_NAME#v}" == *-* ]]; then

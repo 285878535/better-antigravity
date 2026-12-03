@@ -19,7 +19,7 @@ import {
 } from '../security/net-guard.mjs';
 import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
 import {
-  changeProfileAvailability, cleanProfileInput, commitBindings, fetchModels, PAUSED_NEEDS_PROFILE,
+  changeProfileAvailability, cleanProfileInput, clearAllProfileApiKeys, commitBindings, fetchModels, PAUSED_NEEDS_PROFILE,
   requestModelsViaProxy, resolveConfiguredProxy, undoDeleteProfile, validateAndSaveProfile,
 } from './llm-profiles-ops.mjs';
 import {
@@ -74,6 +74,17 @@ function isMaskedOrEmptyApiKey(rawVal, existingSecret = '') {
   if (rawVal === undefined || rawVal === null) return true;
   const s = cleanProfileInput(rawVal);
   return !s || s.includes('****') || Boolean(existingSecret && s === maskApiKey(existingSecret));
+}
+
+function resolveEndpointOrigin(rawUrl) {
+  try { const norm = normalizeBaseUrl(rawUrl); return norm ? new URL(norm).origin : ''; } catch { return ''; }
+}
+function requiresKeyReentryOnOriginChange(draft, existing) {
+  if (!existing || !existing.apiKey || draft.clearApiKey === true || draft.baseUrl === undefined) return false;
+  if (!isMaskedOrEmptyApiKey(draft.apiKey, existing.apiKey)) return false;
+  const rawNext = cleanProfileInput(draft.baseUrl);
+  const prevOrigin = resolveEndpointOrigin(existing.baseUrl), nextOrigin = rawNext ? resolveEndpointOrigin(rawNext) : '';
+  return prevOrigin ? (!rawNext || !nextOrigin || nextOrigin !== prevOrigin) : (!existing.baseUrl && Boolean(rawNext));
 }
 
 function resolveEffectiveApiKey(draft, existing = null) {
@@ -301,18 +312,8 @@ function pinnedProbeRequest(probeUrl, headers, pinnedIp, family, { timeoutMs, si
         try { signal.removeEventListener('abort', onAbort); } catch {}
       }
     };
-    const finishResolve = (val) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve(val);
-    };
-    const finishReject = (err) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(err);
-    };
+    const finishResolve = (val) => { if (settled) return; settled = true; cleanup(); resolve(val); };
+    const finishReject = (err) => { if (settled) return; settled = true; cleanup(); reject(err); };
     const onAbort = () => {
       const reason = signal?.reason instanceof Error ? signal.reason : new Error(`Request timed out after ${timeoutMs}ms`);
       if (req && typeof req.destroy === 'function') req.destroy(reason);
@@ -588,6 +589,9 @@ export class LlmProfilesService {
       const code = err.message.includes('SSRF protection') ? 'ssrf_blocked' : 'invalid_url';
       return { ok: false, code, error: 'Invalid or unsupported endpoint URL' };
     }
+    if (requiresKeyReentryOnOriginChange(draft, existing)) {
+      return { ok: false, code: 'ai_reenter_key_for_new_url', error: 'Re-enter API key when changing endpoint URL' };
+    }
 
     const rawModel = draft.defaultModel !== undefined ? draft.defaultModel : draft.model;
     const nextRecord = {
@@ -671,17 +675,7 @@ export class LlmProfilesService {
     return { ok: true, bindings: cloneBindings(nextBindings), state: this.getSanitizedState() };
   }
 
-  clearAllApiKeys() {
-    const store = this.loadStore();
-    let clearedCount = 0;
-    const nextProfiles = store.profiles.map((p) => {
-      if (p.apiKey) clearedCount += 1;
-      return { ...p, apiKey: '' };
-    });
-    this._persist({ ...store, version: 1, profiles: nextProfiles, bindings: cloneBindings(store.bindings) });
-    this._profileUndo.clear();
-    return { ok: true, clearedCount, state: this.getSanitizedState() };
-  }
+  clearAllApiKeys(opts = {}) { return clearAllProfileApiKeys(this, opts); }
 
   _resolveTestTarget(profileIdOrDraft, store) {
     if (typeof profileIdOrDraft === 'string') {
@@ -694,6 +688,9 @@ export class LlmProfilesService {
     const lookupId = cleanProfileInput(profileIdOrDraft.profileId ?? profileIdOrDraft.id);
     const existing = lookupId ? store.profiles.find((p) => p.id === lookupId) : null;
     if (profileIdOrDraft.profileId && !existing) return { code: 'profile_not_found', error: 'Profile not found' };
+    if (requiresKeyReentryOnOriginChange(profileIdOrDraft, existing)) {
+      return { code: 'ai_reenter_key_for_new_url', error: 'Re-enter API key when changing endpoint URL' };
+    }
     return {
       target: {
         id: existing ? existing.id : String(profileIdOrDraft.id || 'draft'),

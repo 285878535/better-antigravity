@@ -537,10 +537,10 @@ test('Phase 4D: settings-panel schema aligns with schema.cjs, cdp.js prunes 8 zo
   assert.equal(rootAttrs.get('data-theme'), 'dark', 'REMOVE_EXPRESSION must NEVER delete host documentElement[data-theme]');
 });
 
-test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 63 keys in src/config/schema.cjs', () => {
+test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 65 keys in src/config/schema.cjs', () => {
   const schema = cdp.CONFIG_SCHEMA;
   const allSchemaKeys = Object.keys(schema).sort();
-  assert.equal(allSchemaKeys.length, 63, 'CONFIG_SCHEMA expected 63 keys');
+  assert.equal(allSchemaKeys.length, 65, 'CONFIG_SCHEMA expected 65 keys');
 
   const canonicalLangs = [...schema.language.values];
   const autoOnOff = ['auto', 'on', 'off'];
@@ -587,7 +587,9 @@ test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 
     }
     assert.match(src, patterns.themeIdDefault, `${label} must set default themeId = "classic"`);
     assert.match(src, patterns.pollDefault, `${label} must set default pollIntervalMs = 2500`);
+    assert.match(src, patterns.configVersionDefault, `${label} must set default configVersion = 1`);
     defaults.pollIntervalMs = 2500;
+    defaults.configVersion = 1;
 
     // Bidirectional 1:1 parity for all non-optional keys & defaults and validators
     assert.deepEqual(Object.keys(defaults).sort(), Object.keys(cdp.DEFAULT_CONFIG).sort(), `${label} default keys must match DEFAULT_CONFIG 1:1`);
@@ -621,6 +623,7 @@ test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 
     strKeys: /StringSchemaKeys\s*=\s*new\s+string\[\]\s*\{([^}]+)\}/,
     themeIdDefault: /d\["themeId"\]\s*=\s*"classic";/,
     pollDefault: /d\["pollIntervalMs"\]\s*=\s*2500L;/,
+    configVersionDefault: /d\["configVersion"\]\s*=\s*1L;/,
     strictOn: /StrictOnBoolKeys\s*=\s*new\s+string\[\]\s*\{([^}]+)\}/,
     notOff: /NotOffBoolKeys\s*=\s*new\s+string\[\]\s*\{([^}]+)\}/,
     boolToOnOff: /BoolToOnOffKeys\s*=\s*new\s+string\[\]\s*\{([^}]+)\}/,
@@ -651,6 +654,7 @@ test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 
     strKeys: /stringSchemaKeys\s*=\s*\[([^\]]+)\]/,
     themeIdDefault: /d\["themeId"\]\s*=\s*\.string\("classic"\)/,
     pollDefault: /d\["pollIntervalMs"\]\s*=\s*\.int\(2500\)/,
+    configVersionDefault: /d\["configVersion"\]\s*=\s*\.int\(1\)/,
     strictOn: /strictOnBoolKeys\s*=\s*\[([^\]]+)\]/,
     notOff: /notOffBoolKeys\s*=\s*\[([^\]]+)\]/,
     boolToOnOff: /for k in \[([^\]]+)\] \{\s*\n\s*if let v = out\[k\], case \.bool/,
@@ -704,9 +708,9 @@ test('settings-panel PRISM_SETTINGS_SCHEMA stays 100% in sync with all non-dockO
   const panelSchema = settingsPanel.PRISM_SETTINGS_SCHEMA;
 
   const INTERNAL_ALIASES = new Set(['lang', 'homeMode', 'ripple', 'composer', 'promptStyle', 'sidebar']);
-  const DAEMON_ONLY_KEYS = new Set(['pollIntervalMs', 'autoPromptCdpRelaunch', 'autoRelaunchOnBareLaunch']);
+  const DAEMON_ONLY_KEYS = new Set(['pollIntervalMs', 'configVersion', 'autoPromptCdpRelaunch', 'autoRelaunchOnBareLaunch']);
   const RUNTIME_TOGGLE_KEYS = new Set(['themeOverride', 'themeId', 'showDownloadableContent', 'hiddenDockTabs', 'prismDockPinned']);
-  const DOCK_ONLY_KEYS = new Set(['userBubbleStyle', 'permissionIconTone']);
+  const DOCK_ONLY_KEYS = new Set(['userBubbleStyle', 'permissionIconTone', 'uiFontSize']);
 
   // Verify exclusion sets match schema.cjs metadata exactly
   const actualAliases = Object.entries(cfgSchema).filter(([, s]) => Boolean(s.aliasOf)).map(([k]) => k).sort();
@@ -772,5 +776,58 @@ test('settings-panel PRISM_SETTINGS_SCHEMA stays 100% in sync with all non-dockO
     } else {
       assert.fail(`Unexpected CONFIG_SCHEMA.${key}.type: ${cfgSpec.type}`);
     }
+  }
+});
+
+test('Fresh install configVersion=2 restrained defaults vs legacy minimal config preservation & schema helpers', () => {
+  const schemaMod = require(path.join(ROOT, 'src', 'config', 'schema.cjs'));
+  const { createConfigStore } = require(path.join(ROOT, 'src', 'config', 'store.cjs'));
+
+  // 1) validateFeaturesConfig retains arbitrary boolean flags & normalizeHiddenDockTabs accepts arrays
+  assert.deepEqual(schemaMod.validateFeaturesConfig({ wallpaper: false, mascot: false, ai: true, dockWidthPx: 440 }), {
+    wallpaper: false, mascot: false, ai: true, dockWidthPx: 440,
+  });
+  assert.equal(schemaMod.normalizeHiddenDockTabs(['ai', 'wallpaper', 'mascot']), 'wallpaper,mascot,ai');
+  assert.equal(schemaMod.reconcileConfigAliases({ hiddenDockTabs: ['mascot', 'ai'] }).hiddenDockTabs, 'mascot,ai');
+  assert.equal(schemaMod.FRESH_INSTALL_CONFIG_VERSION, 2);
+  assert.deepEqual(schemaMod.DEFAULT_FEATURES, { wallpaper: true, mascot: true, ai: true });
+
+  const fresh = schemaMod.createFreshInstallConfig();
+  assert.equal(fresh.configVersion, 2);
+  assert.equal(fresh.mascot, 'off');
+  assert.equal(fresh.homeGlow, false);
+  assert.equal(fresh.homeRipple, false);
+  assert.equal(fresh.convRipple, 'off');
+  assert.equal(fresh.hiddenDockTabs, 'wallpaper,mascot,ai');
+  assert.deepEqual(fresh.features, { wallpaper: false, mascot: false, ai: false });
+
+  // 2) ensureConfigExists writes configVersion=2 on fresh dir, while existing minimal legacy config preserves legacy defaults
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-fresh-cfg-'));
+  try {
+    const freshStore = createConfigStore({ rootDir: path.join(tmpDir, 'fresh') });
+    const created = freshStore.ensureConfigExists();
+    assert.equal(created.created, true);
+    assert.equal(created.config.configVersion, 2);
+    assert.equal(created.config.mascot, 'off');
+    assert.equal(created.config.hiddenDockTabs, 'wallpaper,mascot,ai');
+    assert.deepEqual(created.config.features, { wallpaper: false, mascot: false, ai: false });
+    const secondCall = freshStore.ensureConfigExists();
+    assert.equal(secondCall.created, false);
+    assert.equal(secondCall.config.configVersion, 2);
+
+    // Existing minimal legacy config.json without configVersion keeps mascot/homeGlow/wallpaper/AI intact
+    const legacyDir = path.join(tmpDir, 'legacy');
+    fs.mkdirSync(legacyDir, { recursive: true });
+    fs.writeFileSync(path.join(legacyDir, 'config.json'), JSON.stringify({ palette: 'warm' }) + '\n', 'utf8');
+    const legacyStore = createConfigStore({ rootDir: legacyDir });
+    const legacyRes = legacyStore.ensureConfigExists();
+    assert.equal(legacyRes.created, false);
+    assert.equal(legacyRes.config.palette, 'warm');
+    assert.equal(legacyRes.config.configVersion, 1);
+    assert.equal(legacyRes.config.mascot, 'crab');
+    assert.equal(legacyRes.config.homeGlow, true);
+    assert.equal(legacyRes.config.hiddenDockTabs, '');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

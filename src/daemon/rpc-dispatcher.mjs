@@ -157,26 +157,40 @@ async function reconcileWallpaperOnThemeSetting(rpc, parsed) {
 
 async function handleSettingBinding(rpc, entry, payload, executionContextId) {
   if (typeof payload !== 'string' || payload.length > 8192) return;
+  let parsed;
+  try { parsed = JSON.parse(payload); } catch { return; }
+  if (!parsed || typeof parsed !== 'object') return;
+  const reqId = Number.isSafeInteger(parsed.id) ? parsed.id : null;
+  const reply = async (res) => {
+    if (reqId !== null && !entry?.session?.closed) {
+      await sendFireAndForgetEval(entry.session, `window.__agPrismSettingResolve?.(${reqId | 0},${formatJsonArgForEval(res)})`, executionContextId);
+    }
+    return res;
+  };
   try {
-    const parsed = JSON.parse(payload);
-    if (!parsed || typeof parsed !== 'object') return;
     if (parsed.action === 'request-settings-panel') { await rpc.channelOrchestrator.deliverSettingsChannelToEntry(entry, executionContextId); return; }
     if (parsed.action === 'request-home-studio-panel') { await rpc.channelOrchestrator.deliverHomeStudioChannelToEntry(entry, executionContextId); return; }
     if (parsed.action === 'request-periodic-picker') { await deliverPeriodicPickerFullToEntry(rpc.channelOrchestrator, entry, executionContextId); return; }
-    const updated =
-      parsed.action === 'patch-batch' && parsed.entries && typeof parsed.entries === 'object'
-        ? rpc.channelOrchestrator.updateConfigBatch(parsed.entries)
-        : rpc.channelOrchestrator.updateConfigSetting(parsed.key, parsed.value);
-    if (updated) {
-      if (entry && Number.isSafeInteger(parsed.clientEpoch) && parsed.clientEpoch > 0) {
-        entry.pendingAckEpoch = parsed.clientEpoch;
-      }
-      const mode = parsed.action === 'patch-batch' ? parsed.entries?.thoughtTranslate : parsed.key === 'thoughtTranslate' ? parsed.value : undefined;
-      if (mode !== undefined) refreshLlmCacheFromLegacy(rpc, mode);
+    const orch = rpc.channelOrchestrator;
+    const isBatch = parsed.action === 'patch-batch' && parsed.entries && typeof parsed.entries === 'object';
+    let res;
+    if (typeof orch.updateConfigBatchWithResult === 'function') {
+      res = orch.updateConfigBatchWithResult(isBatch ? parsed.entries : { [parsed.key]: parsed.value });
+    } else {
+      const ok = Boolean(isBatch ? orch.updateConfigBatch(parsed.entries) : orch.updateConfigSetting(parsed.key, parsed.value));
+      res = { ok, config: rpc.getCdp?.()?.readConfig?.() || null, ...(ok ? {} : { error: 'config_write_failed' }) };
+    }
+    if (res.ok) {
+      if (entry && Number.isSafeInteger(parsed.clientEpoch) && parsed.clientEpoch > 0) entry.pendingAckEpoch = parsed.clientEpoch;
+      const mode = isBatch ? parsed.entries?.thoughtTranslate : parsed.key === 'thoughtTranslate' ? parsed.value : undefined;
+      if (mode !== undefined) refreshLlmCacheFromLegacy(rpc, rpc.getCdp?.()?.readConfig?.()?.features?.ai === false ? 'off' : mode);
       await rpc.invokeBroadcastConfigRefresh();
       await reconcileWallpaperOnThemeSetting(rpc, parsed);
     }
-  } catch {}
+    return await reply(res);
+  } catch (err) {
+    return await reply({ ok: false, config: rpc.getCdp?.()?.readConfig?.() || null, error: sanitizeSecretText(err?.message || 'config_write_failed') });
+  }
 }
 
 async function handleRepoBinding(rpc, entry, payload, executionContextId) {
@@ -381,7 +395,7 @@ async function handleThoughtBinding(rpc, entry, payload, executionContextId) {
     result = { ok: false, error: sanitizeSecretText(err?.message || err) };
   }
   const saved = action === 'save-config' && result?.ok;
-  if (saved) refreshLlmCacheFromLegacy(rpc);
+  if (saved) refreshLlmCacheFromLegacy(rpc, rpc.getCdp?.()?.readConfig?.()?.features?.ai === false ? 'off' : undefined);
   if (!entry.session.closed) {
     const safeId = Number(reqId) | 0;
     const payloadExpr = formatJsonArgForEval(result);
@@ -651,7 +665,7 @@ async function handleSuggesterBinding(rpc, entry, payload, executionContextId) {
     result = { ok: false, error: sanitizeSecretText(err?.message || err) };
   }
   const saved = action === 'save-config' && result?.ok;
-  if (saved) refreshLlmCacheFromLegacy(rpc);
+  if (saved) refreshLlmCacheFromLegacy(rpc, rpc.getCdp?.()?.readConfig?.()?.features?.ai === false ? 'off' : undefined);
 
   if (checkCtx()) {
     const safeId = Number(reqId) | 0;
@@ -742,24 +756,10 @@ export class RpcDispatcher {
   getCdp() { return this._getCdp(); }
   resolveTrustedBroadcastContextId(other) { return resolveTrustedBroadcastContextId(other); }
 
-  invokeExecuteRepoAction(payload) {
-    if (typeof this._invokeExecuteRepoAction === 'function') return this._invokeExecuteRepoAction(payload);
-    return this.updateStorageSubsystem.executeRepoAction(payload);
-  }
-
-  invokeBroadcastConfigRefresh() {
-    if (typeof this._invokeBroadcastConfigRefresh === 'function') return this._invokeBroadcastConfigRefresh();
-    return this.channelOrchestrator.broadcastConfigRefresh();
-  }
-
-  invokeEnsureMainFrameId(entry, timeoutMs, retries) {
-    if (typeof this._invokeEnsureMainFrameId === 'function') return this._invokeEnsureMainFrameId(entry, timeoutMs, retries);
-    return this.sessionRegistry.ensureMainFrameId(entry, timeoutMs, retries);
-  }
-
-  invokeVerifyAndHealEntry(entry, force = false) {
-    return typeof this._invokeVerifyAndHealEntry === 'function' ? this._invokeVerifyAndHealEntry(entry, force) : this.channelOrchestrator?.verifyAndHealEntry?.(entry, force);
-  }
+  invokeExecuteRepoAction(payload) { return typeof this._invokeExecuteRepoAction === 'function' ? this._invokeExecuteRepoAction(payload) : this.updateStorageSubsystem.executeRepoAction(payload); }
+  invokeBroadcastConfigRefresh() { return typeof this._invokeBroadcastConfigRefresh === 'function' ? this._invokeBroadcastConfigRefresh() : this.channelOrchestrator.broadcastConfigRefresh(); }
+  invokeEnsureMainFrameId(entry, timeoutMs, retries) { return typeof this._invokeEnsureMainFrameId === 'function' ? this._invokeEnsureMainFrameId(entry, timeoutMs, retries) : this.sessionRegistry.ensureMainFrameId(entry, timeoutMs, retries); }
+  invokeVerifyAndHealEntry(entry, force = false) { return typeof this._invokeVerifyAndHealEntry === 'function' ? this._invokeVerifyAndHealEntry(entry, force) : this.channelOrchestrator?.verifyAndHealEntry?.(entry, force); }
   deliverWallpaperRuntimeToEntry(e, ctx) { return deliverWallpaperRuntimeToEntry(this, e, ctx); }
   deliverWallpaperHudToEntry(e, ctx, opts) { return deliverWallpaperHudToEntry(this, e, ctx, opts); }
   dispatchWallpaperUiCommand(cmd, opts) { return dispatchWallpaperUiCommand(this, cmd, opts); }
@@ -769,31 +769,17 @@ export class RpcDispatcher {
   async handleBindingCall(entry, { name, payload, executionContextId }) {
     if (!isTrustedMainFrameBindingCall(entry, executionContextId)) {
       if (!entry || entry.mainFrameId || entry.session?.closed) return;
-      const hasCtxId = typeof executionContextId === 'number';
-      const meta = hasCtxId && entry.contextFrames instanceof Map ? entry.contextFrames.get(executionContextId) : null;
+      const meta = typeof executionContextId === 'number' && entry.contextFrames instanceof Map ? entry.contextFrames.get(executionContextId) : null;
       if (meta && (meta.isDefault !== true || (meta.type && meta.type !== 'default'))) return;
       await this.invokeEnsureMainFrameId(entry, 3000, 0);
       if (!isTrustedMainFrameBindingCall(entry, executionContextId)) return;
     }
-
     const cdp = this.getCdp();
-    if (name === cdp?.SETTING_BINDING || name === cdp?.LEGACY_SETTING_BINDING) {
-      return handleSettingBinding(this, entry, payload, executionContextId);
-    }
-    const activeWallpaperBinding = cdp?.WALLPAPER_BINDING || WALLPAPER_BINDING;
-    if (name === activeWallpaperBinding) {
-      return handleWallpaperBinding(this, entry, payload, executionContextId);
-    }
-    const activeSuggesterBinding = cdp?.SUGGESTER_BINDING || SUGGESTER_BINDING;
-    if (name === activeSuggesterBinding) {
-      return handleSuggesterBinding(this, entry, payload, executionContextId);
-    }
-    if (name === (cdp?.PARTITIONS_BINDING || PARTITIONS_BINDING)) {
-      return dispatchProjectPartitionsBinding(this, entry, payload, executionContextId);
-    }
+    if (name === cdp?.SETTING_BINDING || name === cdp?.LEGACY_SETTING_BINDING) return handleSettingBinding(this, entry, payload, executionContextId);
+    if (name === (cdp?.WALLPAPER_BINDING || WALLPAPER_BINDING)) return handleWallpaperBinding(this, entry, payload, executionContextId);
+    if (name === (cdp?.SUGGESTER_BINDING || SUGGESTER_BINDING)) return handleSuggesterBinding(this, entry, payload, executionContextId);
+    if (name === (cdp?.PARTITIONS_BINDING || PARTITIONS_BINDING)) return dispatchProjectPartitionsBinding(this, entry, payload, executionContextId);
     const handler = STATIC_BINDING_TABLE[name];
-    if (typeof handler === 'function') {
-      return handler(this, entry, payload, executionContextId);
-    }
+    if (typeof handler === 'function') return handler(this, entry, payload, executionContextId);
   }
 }

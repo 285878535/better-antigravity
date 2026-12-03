@@ -92,7 +92,7 @@ if (out.palette === 'claude') out.palette = 'warm';
 out.performanceMode = normPerfMode(out.performanceMode);
 out.homeLayout = out.homeMode = pickOf(out.homeLayout ?? out.homeMode, 'classic|off', 'studio');
 out.ambientIntensity = String(out.ambientIntensity ?? '100');
-for (const s of 'palette:host|obsidian|warm:obsidian;themeOverride:dark|light:auto;motionLevel:off|subtle|standard|ultra:ultra;targetFps:60|120|180|native:180;telemetryModule:on|off:auto;effortSliderModule:on|off:auto;hostLocalization:on|off:auto;thoughtTranslate:machine|ai:off;accentTone:follow|cobalt|iris|amber|mono:follow;cornerStyle:sharp|balanced|soft:balanced;chatFont:default|system-sans|noto-sans|inter|harmony|custom:default;codeFont:default|jetbrains|cascadia|sfmono|custom:default;ambientIntensity:0|35|70|100:100;darkAura:subtle|balanced|vivid:balanced'.split(';')) { const [k, v, d] = s.split(':'); out[k] = pickOf(out[k], v, d); }
+for (const s of 'palette:host|obsidian|warm:obsidian;themeOverride:dark|light:auto;motionLevel:off|subtle|standard|ultra:ultra;targetFps:60|120|180|native:180;telemetryModule:on|off:auto;effortSliderModule:on|off:auto;hostLocalization:on|off:auto;thoughtTranslate:machine|ai:off;accentTone:follow|cobalt|iris|amber|mono:follow;cornerStyle:sharp|balanced|soft:balanced;chatFont:default|system-sans|noto-sans|inter|harmony|custom:default;uiFontSize:12px|14px|16px:default;codeFont:default|jetbrains|cascadia|sfmono|custom:default;ambientIntensity:0|35|70|100:100;darkAura:subtle|balanced|vivid:balanced'.split(';')) { const [k, v, d] = s.split(':'); out[k] = pickOf(out[k], v, d); }
 for (const [bKey, sKey, isB] of ALIAS_PAIRS) if (isB) { const v = out[bKey] !== undefined ? out[bKey] : out[sKey], on = v !== false && v !== 'off'; out[bKey] = on; out[sKey] = on ? 'on' : 'off'; }
 if (out.homeGlow === undefined && out.homeRipple === false) out.homeGlow = false;
 out.placeholderStyle = out.promptStyle = (out.placeholderStyle ?? out.promptStyle) === 'host' ? 'host' : 'studio';
@@ -204,7 +204,7 @@ return [key, value];
 
 const routeConfigDirtyFlags = (prevCfg, nextCfg, patch) => {
 dirtyFlags.g = true;
-for (const e of 'tcr:performanceMode;t:themeOverride|palette|lightPreset|accentTone|ambientIntensity|darkAura|darkAuraStyle|cornerStyle|chatFont|chatFontCustom|codeFont|codeFontCustom|codeLigatures;c:accentTone|composerRestyle|placeholderStyle|mascot|smoothCaret|telemetryModule|motionLevel|ignoreReducedMotion|language;r:homeLayout|homeRipple|homeGlow|convRipple|motionLevel|ignoreReducedMotion|language;s:sidebarRestyle|sidebarCompact|sidebarNavFold;l,tk:thoughtTranslate|thoughtTrigger|thoughtView'.split(';')) {
+for (const e of 'tcr:performanceMode;t:themeOverride|palette|lightPreset|accentTone|ambientIntensity|darkAura|darkAuraStyle|cornerStyle|chatFont|chatFontCustom|uiFontSize|codeFont|codeFontCustom|codeLigatures;c:accentTone|composerRestyle|placeholderStyle|mascot|smoothCaret|telemetryModule|motionLevel|ignoreReducedMotion|language;r:homeLayout|homeRipple|homeGlow|convRipple|motionLevel|ignoreReducedMotion|language;s:sidebarRestyle|sidebarCompact|sidebarNavFold;l,tk:thoughtTranslate|thoughtTrigger|thoughtView'.split(';')) {
 const [fs, ks] = e.split(':');
 if (ks.split('|').some((k) => prevCfg[k] !== nextCfg[k] || O.hasOwn(patch, k))) for (const f of incS(fs, ',') ? fs.split(',') : fs) dirtyFlags[f] = true;
 }
@@ -710,7 +710,7 @@ safe(() => tel?.sync?.(cfg)); safe(() => eff?.sync?.(cfg));
 
 
 if (crystalArrived) syncMP(latestPrimaryModelInfo);
-safe(() => { if (hiMode === 'auto' && curLang !== 'zh-CN' && curLang !== 'tr') { hiInst?.destroy?.(); ra(de(), 'data-ag-prism-host-i18n'); } else if (isFn(hiInst?.setMode)) hiInst.setMode(hiMode === 'on' ? 'on' : hiMode === 'off' ? 'off' : 'auto'); });
+safe(() => { if (hiMode !== 'off' && curLang !== 'zh-CN' && curLang !== 'tr') { hiInst?.destroy?.(); ra(de(), 'data-ag-prism-host-i18n'); } else if (isFn(hiInst?.setMode)) hiInst.setMode(hiMode === 'on' ? 'on' : hiMode === 'off' ? 'off' : 'auto'); });
 safe(() => th?.sync?.(cfg)); safe(() => (onOffMode('omniModule') === 'off' ? omni?.destroy?.() : omni?.sync?.(cfg, meta)));
 safe(() => sb?.sync?.(cfg, sbMeta)); safe(() => ctxMenu?.sync?.({ enabled: ctxEnabled, lang: curLang, motionLevel: motionLv }));
 safe(() => byId(SETTINGS_SEC_ID)?.__prismMountThoughtUi?.());
@@ -757,7 +757,7 @@ if (lang !== lastAppliedLang) { const p = lastAppliedLang; lastAppliedLang = lan
 const tKey = getThemeKey();
 if (tKey !== lastThemeKey) { lastThemeKey = tKey; rfO(); safe(() => hostEnhancerCtl.onThemeChange?.()); syncTitleBarOv(false); }
 else if (forceAbsorbed) syncTitleBarOv(false);
-const mtKey = `${lang}|${cfg.chatFont}|${cfg.chatFontCustom}|${cf}|${cfg.codeFontCustom}|${lig}|${cn}|${+isCompOn()}|${pm}`;
+const mtKey = `${lang}|${cfg.chatFont}|${cfg.chatFontCustom}|${cfg.uiFontSize}|${cf}|${cfg.codeFontCustom}|${lig}|${cn}|${+isCompOn()}|${pm}`;
 if (mtKey !== lastMetricsKey) { const h = lastMetricsKey !== ''; lastMetricsKey = mtKey; if (h) { invRim(); smoothCaretCtl.bumpMetricsEpoch(); smoothCaretCtl.queue(false, true, true); } }
 });
 }

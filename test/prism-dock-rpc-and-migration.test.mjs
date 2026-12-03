@@ -21,6 +21,8 @@ import { isSensitiveInlineDiffPath, resolveInlineDiffCandidatePath } from '../sr
 import { attachStudioMetaToResult } from '../src/daemon/wallpaper-theme-rpc.mjs';
 import { WallpaperStudioServer, executeWallpaperRpc } from '../src/daemon/wallpaper-studio-server.mjs';
 import { createWallpaperService } from '../vendor/wallpaper/wallpaper-service.mjs';
+import { clearAiModuleApiKeys } from '../src/daemon/module-lifecycle-service.mjs';
+import { writeFileAtomicSync } from '../src/daemon/fs-atomic.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -924,4 +926,623 @@ test('Phase 2 DLC lifecycle: wallpaper-scene-engine dynamically sleeps when wall
   // 4) Unregistered paradigm kind is still rejected
   const badKind = await call('dlc-set-enabled', { id: 'rogue-pack', enabled: true });
   assert.equal(badKind.ok, false);
+});
+
+test('Dock ai-clear-keys, archive-and-restart, open-archive-dir, granular DLC errors, authoritative setting ack, and AI disable thought lock', async (t) => {
+  const baseDir = tempDir(t);
+  const cfgPath = path.join(baseDir, 'config.json');
+  fs.writeFileSync(cfgPath, JSON.stringify({ thoughtTranslate: 'ai', hiddenDockTabs: '', features: { ai: true, wallpaper: true } }), 'utf8');
+  fs.writeFileSync(path.join(baseDir, 'obsidian-prism-thought.json'), JSON.stringify({ mode: 'llm', apiKey: 'sk-legacy-thought-999' }), 'utf8');
+  fs.writeFileSync(path.join(baseDir, 'obsidian-prism-suggester.json'), JSON.stringify({ enabled: true, apiKey: 'sk-legacy-sugg-999' }), 'utf8');
+
+  const llmSvc = createLlmProfilesService({ configDir: baseDir, legacyConfigDir: baseDir });
+  llmSvc.saveProfile({ id: 'p1', name: 'Main', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-live-1234567890', defaultModel: 'm1' });
+  llmSvc.saveBindings({
+    thought: { mode: 'llm', profileId: 'p1', modelOverride: 'm1' },
+    suggester: { enabled: true, profileId: 'p1', modelOverride: '' },
+    promptEnhancer: { enabled: true, profileId: 'p1', modelOverride: '' },
+  });
+
+  // 1) ai-clear-keys clears all keys & pauses bindings WITHOUT hiding AI tab or disabling features.ai
+  const cleared = await executePrismDockAction('ai-clear-keys', {}, { baseDir, configDir: baseDir, legacyConfigDir: baseDir, llmProfilesService: llmSvc });
+  assert.equal(cleared.ok, true);
+  assert.equal(cleared.apiKeysCleared, true);
+  assert.ok(cleared.clearedCount >= 1);
+  assert.ok(cleared.pausedBindings.includes('thought'));
+  assert.ok(cleared.pausedBindings.includes('suggester'));
+  assert.ok(cleared.pausedBindings.includes('promptEnhancer'));
+  assert.equal(cleared.config.thoughtTranslate, 'machine');
+  assert.equal(cleared.config.hiddenDockTabs, '');
+  assert.equal(cleared.config.features.ai, true);
+  const stAfterClear = llmSvc.getSanitizedState();
+  assert.equal(stAfterClear.profiles.every((p) => p.hasApiKey === false && p.apiKey === ''), true);
+  assert.equal(stAfterClear.bindings.thought.mode, 'machine');
+  assert.equal(stAfterClear.bindings.suggester.enabled, false);
+  assert.equal(stAfterClear.bindings.suggester.status, 'PAUSED_NEEDS_PROFILE');
+  assert.equal(stAfterClear.bindings.promptEnhancer.enabled, false);
+  assert.equal(stAfterClear.bindings.promptEnhancer.status, 'PAUSED_NEEDS_PROFILE');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(baseDir, 'obsidian-prism-thought.json'), 'utf8')).mode, 'machine');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(baseDir, 'obsidian-prism-suggester.json'), 'utf8')).enabled, false);
+
+  // 2) archive-and-restart forwarding & open-archive-dir safe execFile (no shell interpolation, ignores client path)
+  const repoCalls = [];
+  const archUnconfirmed = await executePrismDockAction('archive-and-restart', {}, {
+    baseDir,
+    executeRepoAction: async (req) => { repoCalls.push(req); return req.confirm ? { ok: true, scheduled: true } : { ok: false, error: 'confirmation_required' }; },
+  });
+  assert.equal(archUnconfirmed.ok, false);
+  assert.equal(archUnconfirmed.code, 'confirmation_required');
+  const archConfirmed = await executePrismDockAction('archive-and-restart', { confirm: true, archiveDir: '/evil/override' }, {
+    baseDir,
+    executeRepoAction: async (req) => { repoCalls.push(req); return { ok: true, scheduled: true }; },
+  });
+  assert.equal(archConfirmed.ok, true);
+  assert.equal(repoCalls[1].archiveDir, undefined);
+
+  const safeArchiveDir = path.join(baseDir, 'archive-dir');
+  const execCalls = [];
+  const openOk = await executePrismDockAction('open-archive-dir', { archiveDir: '/untrusted/client/path' }, {
+    baseDir,
+    archiveDir: safeArchiveDir,
+    execFileImpl: (cmd, args, opts, cb) => { execCalls.push({ cmd, args, opts }); cb(null); },
+  });
+  assert.equal(openOk.ok, true);
+  assert.equal(openOk.opened, true);
+  assert.equal(openOk.archiveDir, safeArchiveDir);
+  assert.equal(execCalls.length, 1);
+  assert.deepEqual(execCalls[0].args, [safeArchiveDir]);
+  assert.equal(execCalls[0].opts.shell, undefined);
+
+  const openFail = await executePrismDockAction('open-archive-dir', { locale: 'en' }, {
+    baseDir,
+    archiveDir: safeArchiveDir,
+    execFileImpl: (_cmd, _args, _opts, cb) => cb(Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT', errno: -2 })),
+  });
+  assert.equal(openFail.ok, false);
+  assert.equal(openFail.opened, false);
+  assert.equal(openFail.code, 'open_archive_dir_failed');
+  assert.equal(openFail.archiveDir, safeArchiveDir);
+  assert.equal(openFail.humanError.code, 'open_archive_dir_failed');
+  assert.equal(openFail.humanError.actionId, 'copy-archive-path');
+
+  // 3) withDockHumanError preserves granular DLC failure codes & maps 9-locale three-part copy
+  const dlcCases = [
+    ['dlc_untrusted_engine_binary', 'dlc_untrusted_engine_binary'],
+    ['dlc_untrusted_ui_addon', 'dlc_untrusted_engine_binary'],
+    ['dlc_unknown_kind', 'dlc_unsupported_kind'],
+    ['dlc_disallowed_extension', 'dlc_unsupported_file_type'],
+    ['dlc_undeclared_file', 'dlc_manifest_mismatch'],
+    ['dlc_integrity_failed', 'dlc_manifest_mismatch'],
+    ['sha256_mismatch', 'dlc_manifest_mismatch'],
+    ['zip_archive_too_large', 'dlc_zip_too_large'],
+    ['pack_http_429', 'dlc_http_429'],
+    ['TimeoutError', 'dlc_network_timeout'],
+    ['dlc_files_locked', 'dlc_files_locked'],
+  ];
+  for (const [rawCode, expectedHumanCode] of dlcCases) {
+    const res = await executePrismDockAction('dlc-install', { id: 'periodic-keyboard-3d', locale: 'en' }, {
+      baseDir,
+      dlcManagerService: { installRemotePack: async () => ({ ok: false, code: rawCode, error: rawCode }) },
+    });
+    assert.equal(res.ok, false);
+    assert.equal(res.code, rawCode, `Original structured code ${rawCode} must not be overwritten`);
+    assert.equal(res.humanError.code, expectedHumanCode, `${rawCode} must map to ${expectedHumanCode}`);
+    for (const loc of CANONICAL_9_LOCALES) {
+      const h = formatDockHumanError(expectedHumanCode, {}, loc);
+      assert.equal(h.code, expectedHumanCode);
+      assert.ok(h.what && h.why && h.action);
+      if (NON_CJK_LOCALES.includes(loc)) assert.equal(CJK_RE.test(h.message), false, `CJK leak in ${loc}/${expectedHumanCode}`);
+    }
+  }
+
+  // 4) handleSettingBinding authoritative result & shouldEnableThought features.ai=false guard & disableModule('ai') thought sync
+  assert.equal(cdp.shouldEnableThought({ thoughtTranslate: 'ai', features: { ai: false } }), false);
+  assert.equal(cdp.shouldEnableThought({ thoughtTranslate: 'machine', features: { ai: false } }), false);
+  assert.equal(cdp.shouldEnableThought({ thoughtTranslate: 'ai', features: { ai: true } }), true);
+
+  fs.writeFileSync(path.join(baseDir, 'obsidian-prism-thought.json'), JSON.stringify({ mode: 'llm', apiKey: '' }), 'utf8');
+  const disAi = await executePrismDockAction('module-disable', { id: 'ai' }, { baseDir, configDir: baseDir, legacyConfigDir: baseDir });
+  assert.equal(disAi.ok, true);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(baseDir, 'obsidian-prism-thought.json'), 'utf8')).mode, 'off');
+  const enAi = await executePrismDockAction('module-enable', { id: 'ai' }, { baseDir, configDir: baseDir, legacyConfigDir: baseDir });
+  assert.equal(enAi.ok, true);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(baseDir, 'obsidian-prism-thought.json'), 'utf8')).mode, 'llm');
+
+  const settingEvals = [];
+  const settingEntry = {
+    mainFrameId: 'main', sidebarHostVerified: true, sidebarHostContextId: 1,
+    contextFrames: new Map([[1, { frameId: 'main', isDefault: true, type: 'default' }]]),
+    session: { closed: false, send: async (_m, p) => { settingEvals.push(p.expression); } },
+  };
+  const settingRpc = new RpcDispatcher({
+    getCdp: () => ({ ...cdp, readConfig: () => ({ ...cdp.DEFAULT_CONFIG, palette: 'warm' }) }),
+    sessionRegistry: { sessions: new Map([[1, settingEntry]]) },
+    channelOrchestrator: {
+      updateConfigBatchWithResult: (entries) => entries.palette === 'bad'
+        ? { ok: false, config: { palette: 'warm' }, error: 'config_write_failed' }
+        : { ok: true, config: { palette: entries.palette } },
+      broadcastConfigRefresh: async () => {},
+    },
+  });
+  const okAck = await settingRpc.handleBindingCall(settingEntry, {
+    name: cdp.SETTING_BINDING,
+    payload: JSON.stringify({ id: 42, key: 'palette', value: 'obsidian' }),
+    executionContextId: 1,
+  });
+  assert.deepEqual(okAck, { ok: true, config: { palette: 'obsidian' } });
+  assert.ok(settingEvals.some((e) => e.includes('__agPrismSettingResolve?.(42,')));
+  const failAck = await settingRpc.handleBindingCall(settingEntry, {
+    name: cdp.SETTING_BINDING,
+    payload: JSON.stringify({ id: 43, key: 'palette', value: 'bad' }),
+    executionContextId: 1,
+  });
+  assert.equal(failAck.ok, false);
+  assert.equal(failAck.error, 'config_write_failed');
+  assert.ok(settingEvals.some((e) => e.includes('__agPrismSettingResolve?.(43,')));
+});
+
+test('dlc-install for wallpaper-scene-engine recovers wallpaper runtime on failure/throw and restarts server before broadcast on success', async (t) => {
+  const baseDir = tempDir(t);
+  fs.writeFileSync(path.join(baseDir, 'config.json'), JSON.stringify({ features: { wallpaper: true } }), 'utf8');
+
+  for (const mode of ['return-fail', 'throw-err']) {
+    const events = [];
+    const services = {
+      _wallpaperStopped: false,
+      _lazyWallpaperService: {
+        wgcRunner: {
+          isRunning: () => true,
+          stopLiveBridge: async () => { events.push('stopLiveBridge'); },
+        },
+        dispose: async () => { events.push('dispose'); },
+      },
+      stopWallpaperStudioServer: async () => { events.push('stopServer'); },
+      startWallpaperStudioServer: async () => { events.push(`startServer:stopped=${services._wallpaperStopped}`); },
+      ensureWallpaperService: async () => {
+        events.push('ensureWallpaperService');
+        return {
+          reconcileActiveLiveScene: async (reason) => { events.push(`reconcile:${reason}`); },
+        };
+      },
+    };
+    const ctx = {
+      baseDir,
+      configDir: baseDir,
+      rpc: { channelOrchestrator: { services } },
+      restoreWallpaperRuntime: async () => { events.push('restoreWallpaperRuntime'); },
+      broadcastConfigRefresh: async () => { events.push('broadcastConfigRefresh'); },
+      dlcManagerService: {
+        installRemotePack: async () => {
+          events.push('installRemotePack');
+          if (mode === 'throw-err') throw Object.assign(new Error('network down'), { code: 'dlc_network_timeout' });
+          return { ok: false, code: 'dlc_network_timeout', error: 'timeout' };
+        },
+      },
+    };
+    const res = await executePrismDockAction('dlc-install', { packId: 'wallpaper-scene-engine', locale: 'en' }, ctx);
+    assert.equal(res.ok, false, `${mode} should fail`);
+    assert.equal(services._wallpaperStopped, false, `${mode} must restore _wallpaperStopped=false`);
+    assert.ok(events.includes('startServer:stopped=false'), `${mode} must restart studio server after clearing _wallpaperStopped`);
+    assert.ok(events.includes('restoreWallpaperRuntime'), `${mode} must call restoreWallpaperRuntime`);
+    assert.ok(events.includes('ensureWallpaperService'), `${mode} must call ensureWallpaperService`);
+    assert.ok(events.includes('reconcile:dlc-install-rollback'), `${mode} must reconcile active live scene`);
+    assert.ok(events.includes('broadcastConfigRefresh'), `${mode} must broadcast refresh on rollback`);
+  }
+
+  // Success path: restore _wallpaperStopped & startWallpaperStudioServer BEFORE broadcastConfigRefresh
+  const okEvents = [];
+  const okServices = {
+    _wallpaperStopped: false,
+    _lazyWallpaperService: { dispose: async () => {} },
+    stopWallpaperStudioServer: async () => {},
+    startWallpaperStudioServer: async () => { okEvents.push(`startServer:stopped=${okServices._wallpaperStopped}`); },
+  };
+  const okRes = await executePrismDockAction('dlc-install', { packId: 'wallpaper-scene-engine' }, {
+    baseDir,
+    configDir: baseDir,
+    rpc: { channelOrchestrator: { services: okServices } },
+    broadcastConfigRefresh: async () => { okEvents.push('broadcastConfigRefresh'); },
+    dlcManagerService: { installRemotePack: async () => ({ ok: true, id: 'wallpaper-scene-engine' }) },
+  });
+  assert.equal(okRes.ok, true);
+  assert.equal(okServices._wallpaperStopped, false);
+  assert.ok(okEvents.indexOf('startServer:stopped=false') >= 0);
+  assert.ok(okEvents.indexOf('startServer:stopped=false') < okEvents.indexOf('broadcastConfigRefresh'));
+});
+
+test('clearAiModuleApiKeys strips UTF-8 BOM and atomically rolls back llm-profiles.json and earlier sidecars on mid-way failure', (t) => {
+  const baseDir = tempDir(t);
+  const cfgPath = path.join(baseDir, 'config.json');
+  const thoughtPath = path.join(baseDir, 'obsidian-prism-thought.json');
+  const suggPath = path.join(baseDir, 'obsidian-prism-suggester.json');
+  const llmPath = path.join(baseDir, 'llm-profiles.json');
+
+  // 1) BOM-prefixed sidecars are parsed and scrubbed cleanly
+  fs.writeFileSync(cfgPath, JSON.stringify({ thoughtTranslate: 'ai', features: { ai: true } }) + '\n', 'utf8');
+  fs.writeFileSync(thoughtPath, '\uFEFF' + JSON.stringify({ mode: 'llm', apiKey: 'sk-bom-thought-123' }), 'utf8');
+  fs.writeFileSync(suggPath, '\uFEFF' + JSON.stringify({ enabled: true, apiKey: 'sk-bom-sugg-456' }), 'utf8');
+  const llmSvc = createLlmProfilesService({ configDir: baseDir, legacyConfigDir: baseDir });
+  llmSvc.saveProfile({ id: 'bom1', name: 'Bom1', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-bom-main-789', defaultModel: 'm1' });
+  llmSvc.saveBindings({ thought: { mode: 'llm', profileId: 'bom1' }, suggester: { enabled: true, profileId: 'bom1' } });
+  // Re-apply BOM on sidecars after saveBindings legacy mirror
+  fs.writeFileSync(thoughtPath, '\uFEFF' + JSON.stringify({ mode: 'llm', apiKey: 'sk-bom-thought-123' }), 'utf8');
+  fs.writeFileSync(suggPath, '\uFEFF' + JSON.stringify({ enabled: true, apiKey: 'sk-bom-sugg-456' }), 'utf8');
+
+  const bomRes = clearAiModuleApiKeys(baseDir, null, {
+    configDir: baseDir,
+    legacyConfigDir: baseDir,
+    resetProfiles: () => llmSvc.clearAllApiKeys(),
+  });
+  assert.equal(bomRes.ok, true);
+  assert.equal(JSON.parse(fs.readFileSync(thoughtPath, 'utf8')).apiKey, '');
+  assert.equal(JSON.parse(fs.readFileSync(thoughtPath, 'utf8')).mode, 'machine');
+  assert.equal(JSON.parse(fs.readFileSync(suggPath, 'utf8')).apiKey, '');
+  assert.equal(JSON.parse(fs.readFileSync(suggPath, 'utf8')).enabled, false);
+  assert.equal(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).thoughtTranslate, 'machine');
+
+  // 2) Corrupt sidecar JSON throws config_write_failed BEFORE mutating llm-profiles.json
+  const dirBad = tempDir(t);
+  const badLlmPath = path.join(dirBad, 'llm-profiles.json');
+  const badSuggPath = path.join(dirBad, 'obsidian-prism-suggester.json');
+  fs.writeFileSync(path.join(dirBad, 'config.json'), JSON.stringify({ thoughtTranslate: 'ai' }), 'utf8');
+  fs.writeFileSync(badLlmPath, JSON.stringify({ version: 1, profiles: [{ id: 'p1', apiKey: 'sk-untouched' }], bindings: {} }), 'utf8');
+  fs.writeFileSync(badSuggPath, '{invalid-json', 'utf8');
+  const llmBytesBeforeBad = fs.readFileSync(badLlmPath);
+  let resetCalledOnBad = false;
+  assert.throws(
+    () => clearAiModuleApiKeys(dirBad, null, {
+      configDir: dirBad,
+      resetProfiles: () => { resetCalledOnBad = true; return { ok: true }; },
+    }),
+    (err) => err?.code === 'config_write_failed'
+  );
+  assert.equal(resetCalledOnBad, false, 'resetProfiles must not run when sidecar validation fails');
+  assert.deepEqual(fs.readFileSync(badLlmPath), llmBytesBeforeBad);
+
+  // 3a) Mid-way write failure with resetProfiles (config.json fails after resetProfiles mutated llm-profiles + legacy sidecars)
+  const dirRoll = tempDir(t);
+  const rCfg = path.join(dirRoll, 'config.json');
+  const rThought = path.join(dirRoll, 'obsidian-prism-thought.json');
+  const rSugg = path.join(dirRoll, 'obsidian-prism-suggester.json');
+  const rLlm = path.join(dirRoll, 'llm-profiles.json');
+  fs.writeFileSync(rCfg, JSON.stringify({ thoughtTranslate: 'ai', features: { ai: true } }) + '\n', 'utf8');
+  const rollSvc = createLlmProfilesService({ configDir: dirRoll, legacyConfigDir: dirRoll });
+  rollSvc.saveProfile({ id: 'r1', name: 'R1', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-rollback-main-999', defaultModel: 'm1' });
+  rollSvc.saveBindings({ thought: { mode: 'llm', profileId: 'r1' }, suggester: { enabled: true, profileId: 'r1' } });
+  fs.writeFileSync(rThought, '\uFEFF' + JSON.stringify({ mode: 'llm', apiKey: 'sk-rollback-thought-111' }), 'utf8');
+  fs.writeFileSync(rSugg, '\uFEFF' + JSON.stringify({ enabled: true, apiKey: 'sk-rollback-sugg-222' }), 'utf8');
+
+  const preLlmBytes = fs.readFileSync(rLlm);
+  const preThoughtBytes = fs.readFileSync(rThought);
+  const preSuggBytes = fs.readFileSync(rSugg);
+  const preCfgBytes = fs.readFileSync(rCfg);
+
+  assert.throws(
+    () => clearAiModuleApiKeys(dirRoll, null, {
+      configDir: dirRoll,
+      legacyConfigDir: dirRoll,
+      resetProfiles: () => rollSvc.clearAllApiKeys(),
+      writeFileAtomicSync: (fp, content, options) => {
+        if (path.basename(fp) === 'config.json') {
+          throw Object.assign(new Error('EACCES simulated config failure'), { code: 'EACCES' });
+        }
+        writeFileAtomicSync(fp, content, options);
+      },
+    }),
+    (err) => err?.code === 'config_write_failed'
+  );
+  assert.deepEqual(fs.readFileSync(rLlm), preLlmBytes, 'llm-profiles.json must roll back to exact pre-call bytes');
+  assert.deepEqual(fs.readFileSync(rThought), preThoughtBytes, 'thought sidecar must roll back to exact pre-call bytes');
+  assert.deepEqual(fs.readFileSync(rSugg), preSuggBytes, 'suggester sidecar must roll back to exact pre-call bytes');
+  assert.deepEqual(fs.readFileSync(rCfg), preCfgBytes, 'config.json must stay at exact pre-call bytes');
+
+  // 3b) Direct mode (without resetProfiles): second sidecar failure rolls back llm-profiles.json AND BOM thought sidecar
+  let directWrites = 0;
+  assert.throws(
+    () => clearAiModuleApiKeys(dirRoll, null, {
+      configDir: dirRoll,
+      legacyConfigDir: dirRoll,
+      writeFileAtomicSync: (fp, content, options) => {
+        directWrites += 1;
+        if (path.basename(fp) === 'obsidian-prism-suggester.json') {
+          throw Object.assign(new Error('EACCES simulated second sidecar failure'), { code: 'EACCES' });
+        }
+        writeFileAtomicSync(fp, content, options);
+      },
+    }),
+    (err) => err?.code === 'config_write_failed'
+  );
+  assert.ok(directWrites >= 3, 'must have written llm-profiles.json and thought sidecar before failing on suggester');
+  assert.deepEqual(fs.readFileSync(rLlm), preLlmBytes, 'direct mode llm-profiles.json must roll back to exact pre-call bytes');
+  assert.deepEqual(fs.readFileSync(rThought), preThoughtBytes, 'direct mode BOM thought sidecar must roll back to exact pre-call bytes');
+  assert.deepEqual(fs.readFileSync(rSugg), preSuggBytes, 'direct mode suggester sidecar must stay at exact pre-call bytes');
+  assert.deepEqual(fs.readFileSync(rCfg), preCfgBytes, 'direct mode config.json must stay at exact pre-call bytes');
+});
+
+test('clearAiModuleApiKeys rollback never overwrites untouched config.json or concurrent external edits', (t) => {
+  // 1) Untouched config.json (thoughtTranslate: 'machine') externally updated during call must stay intact on rollback
+  const dir1 = tempDir(t);
+  const cfgPath = path.join(dir1, 'config.json');
+  const llmPath = path.join(dir1, 'llm-profiles.json');
+  const thoughtPath = path.join(dir1, 'obsidian-prism-thought.json');
+  const suggPath = path.join(dir1, 'obsidian-prism-suggester.json');
+  fs.writeFileSync(cfgPath, JSON.stringify({ thoughtTranslate: 'machine', palette: 'obsidian', features: { ai: true } }) + '\n', 'utf8');
+  fs.writeFileSync(llmPath, JSON.stringify({ version: 1, profiles: [{ id: 'p1', apiKey: 'sk-orig-1' }], bindings: {} }) + '\n', 'utf8');
+  fs.writeFileSync(thoughtPath, JSON.stringify({ mode: 'llm', apiKey: 'sk-orig-t' }) + '\n', 'utf8');
+  fs.writeFileSync(suggPath, JSON.stringify({ enabled: true, apiKey: 'sk-orig-s' }) + '\n', 'utf8');
+  const preLlm1 = fs.readFileSync(llmPath);
+  const preThought1 = fs.readFileSync(thoughtPath);
+  const externalCfg = JSON.stringify({ thoughtTranslate: 'machine', palette: 'warm', features: { ai: true } }) + '\n';
+
+  assert.throws(
+    () => clearAiModuleApiKeys(dir1, null, {
+      configDir: dir1,
+      legacyConfigDir: dir1,
+      resetProfiles: () => {
+        fs.writeFileSync(llmPath, JSON.stringify({ version: 1, profiles: [{ id: 'p1', apiKey: '' }], bindings: {} }) + '\n', 'utf8');
+        fs.writeFileSync(cfgPath, externalCfg, 'utf8');
+        return { ok: true, clearedCount: 1, pausedBindings: [] };
+      },
+      writeFileAtomicSync: (fp, content, options) => {
+        if (path.basename(fp) === 'obsidian-prism-suggester.json') {
+          throw Object.assign(new Error('EACCES simulated sidecar failure'), { code: 'EACCES' });
+        }
+        writeFileAtomicSync(fp, content, options);
+      },
+    }),
+    (err) => err?.code === 'config_write_failed' && !(err instanceof AggregateError)
+  );
+  assert.equal(fs.readFileSync(cfgPath, 'utf8'), externalCfg, 'externally updated untouched config.json must NOT be overwritten by rollback');
+  assert.deepEqual(fs.readFileSync(llmPath), preLlm1, 'llm-profiles.json modified by resetProfiles must roll back');
+  assert.deepEqual(fs.readFileSync(thoughtPath), preThought1, 'thought sidecar must roll back');
+
+  // 2a) Direct mode: external modification of already-written first sidecar before rollback throws AggregateError without clobbering
+  const dir2 = tempDir(t);
+  const cfg2 = path.join(dir2, 'config.json');
+  const llm2 = path.join(dir2, 'llm-profiles.json');
+  const thought2 = path.join(dir2, 'obsidian-prism-thought.json');
+  const sugg2 = path.join(dir2, 'obsidian-prism-suggester.json');
+  fs.writeFileSync(cfg2, JSON.stringify({ thoughtTranslate: 'machine' }) + '\n', 'utf8');
+  fs.writeFileSync(llm2, JSON.stringify({ version: 1, profiles: [{ id: 'p1', apiKey: 'sk-orig-2' }], bindings: {} }) + '\n', 'utf8');
+  fs.writeFileSync(thought2, JSON.stringify({ mode: 'llm', apiKey: 'sk-orig-t2' }) + '\n', 'utf8');
+  fs.writeFileSync(sugg2, JSON.stringify({ enabled: true, apiKey: 'sk-orig-s2' }) + '\n', 'utf8');
+  const preLlm2 = fs.readFileSync(llm2);
+  const externalThought = JSON.stringify({ mode: 'llm', apiKey: 'sk-external-concurrent' }) + '\n';
+
+  let caughtDirect = null;
+  try {
+    clearAiModuleApiKeys(dir2, null, {
+      configDir: dir2,
+      legacyConfigDir: dir2,
+      writeFileAtomicSync: (fp, content, options) => {
+        if (path.basename(fp) === 'obsidian-prism-suggester.json') {
+          fs.writeFileSync(thought2, externalThought, 'utf8');
+          throw Object.assign(new Error('EACCES simulated second sidecar failure'), { code: 'EACCES' });
+        }
+        writeFileAtomicSync(fp, content, options);
+      },
+    });
+  } catch (err) {
+    caughtDirect = err;
+  }
+  assert.ok(caughtDirect instanceof AggregateError, 'concurrent modification during rollback must throw AggregateError');
+  assert.equal(caughtDirect.code, 'config_write_failed');
+  assert.ok(caughtDirect.errors.some((e) => /Rollback conflict on obsidian-prism-thought\.json/.test(String(e?.message || ''))));
+  assert.equal(fs.readFileSync(thought2, 'utf8'), externalThought, 'externally modified thought sidecar must NOT be clobbered');
+  assert.deepEqual(fs.readFileSync(llm2), preLlm2, 'unmodified llm-profiles.json must still roll back');
+
+  // 2b) resetProfiles mode: external modification of llm-profiles.json before rollback throws AggregateError without clobbering
+  const dir3 = tempDir(t);
+  const cfg3 = path.join(dir3, 'config.json');
+  const llm3 = path.join(dir3, 'llm-profiles.json');
+  const sugg3 = path.join(dir3, 'obsidian-prism-suggester.json');
+  fs.writeFileSync(cfg3, JSON.stringify({ thoughtTranslate: 'machine' }) + '\n', 'utf8');
+  fs.writeFileSync(llm3, JSON.stringify({ version: 1, profiles: [{ id: 'p1', apiKey: 'sk-orig-3' }], bindings: {} }) + '\n', 'utf8');
+  fs.writeFileSync(sugg3, JSON.stringify({ enabled: true, apiKey: 'sk-orig-s3' }) + '\n', 'utf8');
+  const externalLlm = JSON.stringify({ version: 1, profiles: [{ id: 'p1', apiKey: 'sk-external-llm' }], bindings: {} }) + '\n';
+
+  let caughtReset = null;
+  try {
+    clearAiModuleApiKeys(dir3, null, {
+      configDir: dir3,
+      legacyConfigDir: dir3,
+      resetProfiles: () => {
+        fs.writeFileSync(llm3, JSON.stringify({ version: 1, profiles: [{ id: 'p1', apiKey: '' }], bindings: {} }) + '\n', 'utf8');
+        return { ok: true, clearedCount: 1, pausedBindings: [] };
+      },
+      writeFileAtomicSync: (fp, content, options) => {
+        if (path.basename(fp) === 'obsidian-prism-suggester.json') {
+          fs.writeFileSync(llm3, externalLlm, 'utf8');
+          throw Object.assign(new Error('EACCES simulated sidecar failure'), { code: 'EACCES' });
+        }
+        writeFileAtomicSync(fp, content, options);
+      },
+    });
+  } catch (err) {
+    caughtReset = err;
+  }
+  assert.ok(caughtReset instanceof AggregateError, 'concurrent modification on llm-profiles.json must throw AggregateError');
+  assert.equal(caughtReset.code, 'config_write_failed');
+  assert.ok(caughtReset.errors.some((e) => /Rollback conflict on llm-profiles\.json/.test(String(e?.message || ''))));
+  assert.equal(fs.readFileSync(llm3, 'utf8'), externalLlm, 'externally modified llm-profiles.json must NOT be clobbered');
+});
+
+test('dlc-install for wallpaper-scene-engine respects concurrent wallpaper disable and surfaces reconcileActiveLiveScene failures', async (t) => {
+  // 1) Concurrent wallpaper disable (via config.json or revoked pauseOwner) blocks restart on BOTH failure and success
+  const scenarios = [
+    { name: 'fail-via-config', outcome: 'return-fail', disableMode: 'config' },
+    { name: 'throw-via-owner', outcome: 'throw-err', disableMode: 'owner' },
+    { name: 'success-via-config', outcome: 'success', disableMode: 'config' },
+    { name: 'success-via-owner', outcome: 'success', disableMode: 'owner' },
+  ];
+  for (const sc of scenarios) {
+    const baseDir = tempDir(t);
+    const cfgPath = path.join(baseDir, 'config.json');
+    fs.writeFileSync(cfgPath, JSON.stringify({ features: { wallpaper: true } }), 'utf8');
+    const calls = [];
+    const services = {
+      _wallpaperStopped: false,
+      _lazyWallpaperService: {
+        wgcRunner: { isRunning: () => true, stopLiveBridge: async () => {} },
+        dispose: async () => {},
+      },
+      stopWallpaperStudioServer: async () => {},
+      startWallpaperStudioServer: async () => { calls.push('startWallpaperStudioServer'); },
+      ensureWallpaperService: async () => {
+        calls.push('ensureWallpaperService');
+        return { reconcileActiveLiveScene: async () => { calls.push('reconcileActiveLiveScene'); return { ok: true }; } };
+      },
+    };
+    const res = await executePrismDockAction('dlc-install', { packId: 'wallpaper-scene-engine', locale: 'en' }, {
+      baseDir,
+      configDir: baseDir,
+      // Stale readConfig returning wallpaper:true verifies isWallpaperDisabledNow also checks fresh config.json on disk
+      readConfig: () => ({ features: { wallpaper: true } }),
+      rpc: { channelOrchestrator: { services } },
+      restoreWallpaperRuntime: async () => { calls.push('restoreWallpaperRuntime'); },
+      broadcastConfigRefresh: async () => {},
+      dlcManagerService: {
+        installRemotePack: async () => {
+          if (sc.disableMode === 'config') {
+            fs.writeFileSync(cfgPath, JSON.stringify({ features: { wallpaper: false } }), 'utf8');
+          } else {
+            services._wallpaperDlcPauseOwner = null;
+          }
+          if (sc.outcome === 'throw-err') throw Object.assign(new Error('network down'), { code: 'dlc_network_timeout' });
+          if (sc.outcome === 'return-fail') return { ok: false, code: 'dlc_network_timeout', error: 'timeout' };
+          return { ok: true, id: 'wallpaper-scene-engine' };
+        },
+      },
+    });
+    assert.equal(res.ok, sc.outcome === 'success', sc.name);
+    assert.equal(services._wallpaperStopped, true, `${sc.name}: _wallpaperStopped must remain true`);
+    assert.equal(services._wallpaperDlcPauseOwner, null, `${sc.name}: _wallpaperDlcPauseOwner must be cleared`);
+    assert.deepEqual(calls, [], `${sc.name}: wallpaper runtime must NOT be restarted`);
+    if (sc.outcome !== 'success') {
+      assert.equal(res.rollbackRecovery?.ok, true, sc.name);
+      assert.equal(res.rollbackRecovery?.skipped, true, sc.name);
+      assert.equal(res.rollbackRecovery?.studioRestarted, false, sc.name);
+      assert.equal(res.rollbackRecovery?.liveReconciled, false, sc.name);
+      assert.equal(res.rollbackRecovery?.code, 'wallpaper_disabled_concurrently', sc.name);
+    }
+  }
+
+  // 2) reconcileActiveLiveScene failure surfaces whitelisted rollbackRecovery without raw error text or paths
+  for (const mode of ['return-fail', 'throw-err']) {
+    const baseDir = tempDir(t);
+    fs.writeFileSync(path.join(baseDir, 'config.json'), JSON.stringify({ features: { wallpaper: true } }), 'utf8');
+    const services = {
+      _wallpaperStopped: false,
+      _lazyWallpaperService: {
+        wgcRunner: { isRunning: () => true, stopLiveBridge: async () => {} },
+        dispose: async () => {},
+      },
+      stopWallpaperStudioServer: async () => {},
+      startWallpaperStudioServer: async () => {},
+      ensureWallpaperService: async () => ({
+        reconcileActiveLiveScene: async (reason) => {
+          assert.equal(reason, 'dlc-install-rollback');
+          return { ok: false, code: 'reconcile_failed', message: 'secret C:\\Users\\alice\\wallpaper.json' };
+        },
+      }),
+    };
+    const res = await executePrismDockAction('dlc-install', { packId: 'wallpaper-scene-engine', locale: 'en' }, {
+      baseDir,
+      configDir: baseDir,
+      rpc: { channelOrchestrator: { services } },
+      broadcastConfigRefresh: async () => {},
+      dlcManagerService: {
+        installRemotePack: async () => {
+          if (mode === 'throw-err') throw Object.assign(new Error('network down'), { code: 'dlc_network_timeout' });
+          return { ok: false, code: 'dlc_network_timeout', error: 'timeout' };
+        },
+      },
+    });
+    assert.equal(res.ok, false, mode);
+    assert.equal(res.rollbackRecovery?.ok, false, mode);
+    assert.equal(res.rollbackRecovery?.attempted, true, mode);
+    assert.equal(res.rollbackRecovery?.studioRestarted, true, mode);
+    assert.equal(res.rollbackRecovery?.liveReconciled, false, mode);
+    assert.equal(res.rollbackRecovery?.code, 'reconcile_failed', mode);
+    assert.equal(res.rollbackRecovery?.reconcile, undefined, mode);
+    assert.equal(JSON.stringify(res.rollbackRecovery).includes('alice'), false, mode);
+  }
+
+  // 3) Overlapping dlc-install calls coalesce via singleflight lock and keep Studio running; raw exception text never leaks
+  {
+    const baseDir = tempDir(t);
+    const cfgPath = path.join(baseDir, 'config.json');
+    fs.writeFileSync(cfgPath, JSON.stringify({ features: { wallpaper: true } }), 'utf8');
+    let releaseInstall, markStarted;
+    const started = new Promise((r) => { markStarted = r; });
+    let installCalls = 0, stopCalls = 0, startCalls = 0;
+    const services = {
+      _wallpaperStopped: false,
+      _lazyWallpaperService: {
+        wgcRunner: { isRunning: () => true, stopLiveBridge: async () => {} },
+        dispose: async () => {},
+      },
+      stopWallpaperStudioServer: async () => { stopCalls += 1; },
+      startWallpaperStudioServer: async () => { startCalls += 1; },
+    };
+    const ctx = {
+      baseDir,
+      configDir: baseDir,
+      rpc: { channelOrchestrator: { services } },
+      broadcastConfigRefresh: async () => {},
+      dlcManagerService: {
+        installRemotePack: () => {
+          installCalls += 1;
+          return new Promise((resolve) => { releaseInstall = resolve; markStarted(); });
+        },
+      },
+    };
+    const p1 = executePrismDockAction('dlc-install', { packId: 'wallpaper-scene-engine' }, ctx);
+    await started;
+    const p2 = executePrismDockAction('dlc-install', { packId: 'wallpaper-scene-engine' }, ctx);
+    releaseInstall({ ok: true, id: 'wallpaper-scene-engine' });
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, true);
+    assert.equal(installCalls, 1, 'overlapping dlc-install must coalesce on singleflight lock');
+    assert.equal(stopCalls, 1, 'stopWallpaperStudioServer must only run once');
+    assert.equal(startCalls, 1, 'startWallpaperStudioServer must restore Studio once');
+    assert.equal(services._wallpaperStopped, false);
+    assert.equal(services._wallpaperDlcPauseOwner, null);
+
+    // Mid-await disable during startWallpaperStudioServer aborts reconcile + raw Error.message never leaks
+    let reconcileCalled = false;
+    const services2 = {
+      _wallpaperStopped: false,
+      _lazyWallpaperService: { wgcRunner: { isRunning: () => true, stopLiveBridge: async () => {} }, dispose: async () => {} },
+      stopWallpaperStudioServer: async () => {},
+      startWallpaperStudioServer: async () => { fs.writeFileSync(cfgPath, JSON.stringify({ features: { wallpaper: false } }), 'utf8'); },
+      ensureWallpaperService: async () => ({ reconcileActiveLiveScene: async () => { reconcileCalled = true; return { ok: true }; } }),
+    };
+    const midRes = await executePrismDockAction('dlc-install', { packId: 'wallpaper-scene-engine', locale: 'en' }, {
+      baseDir, configDir: baseDir, rpc: { channelOrchestrator: { services: services2 } }, broadcastConfigRefresh: async () => {},
+      dlcManagerService: { installRemotePack: async () => ({ ok: false, code: 'dlc_network_timeout' }) },
+    });
+    assert.equal(reconcileCalled, false, 'mid-recovery disable must abort reconcileActiveLiveScene');
+    assert.equal(services2._wallpaperStopped, true);
+    assert.equal(midRes.rollbackRecovery?.code, 'wallpaper_disabled_concurrently');
+
+    // Recovery throw with local path message must sanitize to whitelisted code
+    fs.writeFileSync(cfgPath, JSON.stringify({ features: { wallpaper: true } }), 'utf8');
+    const services3 = {
+      _wallpaperStopped: false,
+      _lazyWallpaperService: { wgcRunner: { isRunning: () => true, stopLiveBridge: async () => {} }, dispose: async () => {} },
+      stopWallpaperStudioServer: async () => {},
+      startWallpaperStudioServer: async () => {},
+      ensureWallpaperService: async () => ({ reconcileActiveLiveScene: async () => { throw new Error('EPERM C:\\Users\\secret\\wgc-bridge.exe'); } }),
+    };
+    const leakRes = await executePrismDockAction('dlc-install', { packId: 'wallpaper-scene-engine', locale: 'en' }, {
+      baseDir, configDir: baseDir, rpc: { channelOrchestrator: { services: services3 } }, broadcastConfigRefresh: async () => {},
+      dlcManagerService: { installRemotePack: async () => ({ ok: false, code: 'dlc_network_timeout' }) },
+    });
+    assert.equal(leakRes.rollbackRecovery?.ok, false);
+    assert.equal(leakRes.rollbackRecovery?.code, 'wallpaper_restore_failed');
+    assert.equal(JSON.stringify(leakRes.rollbackRecovery).includes('secret'), false);
+    assert.equal(JSON.stringify(leakRes.rollbackRecovery).includes('wgc-bridge.exe'), false);
+  }
 });

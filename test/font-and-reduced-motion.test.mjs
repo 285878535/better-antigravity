@@ -657,3 +657,21 @@ test('Ch1 / Ch9 / configRefresh budgets, live incremental refresh, full teardown
     assert.ok(nativeEntries.has(f), `Packaging missing ${f}`);
   }
 });
+
+test('uiFontSize schema validation and applyCustomFonts CSS injection across default/12px/14px/16px', () => {
+  assert.equal(cdp.DEFAULT_CONFIG.uiFontSize, 'default');
+  assert.deepEqual(cdp.VALIDATORS.uiFontSize, ['default', '12px', '14px', '16px']);
+  assert.equal(cdp.validateConfigEntry('uiFontSize', '14px'), true);
+  assert.equal(cdp.validateConfigEntry('uiFontSize', '99px'), false);
+
+  const { doc } = createFakeDom();
+  for (const sz of ['12px', '14px', '16px']) {
+    const res = fontCustomizer.applyCustomFonts({ uiFontSize: sz }, doc);
+    assert.equal(res.active, true);
+    assert.ok(res.css.includes(`html[data-ag-cs-style] .theme-standalone{--text-base:${sz};font-size:var(--text-base)!important}`));
+    assert.equal(doc.getElementById(fontCustomizer.STYLE_ID)?.textContent, res.css);
+  }
+  const reset = fontCustomizer.applyCustomFonts({ uiFontSize: 'default' }, doc);
+  assert.equal(reset.active, false);
+  assert.equal(doc.getElementById(fontCustomizer.STYLE_ID), null);
+});

@@ -215,7 +215,7 @@ async function dispatchSetThemeActionUnlocked(rpc, rawPayload = {}, { preferredE
       const curSeq = typeof svc?.getMutationSeq === 'function' ? svc.getMutationSeq() : -1;
       const userAlreadyRestored = Boolean(curCfg?.enabled) && preMutSeq >= 0 && curSeq > preMutSeq;
       if (!userAlreadyRestored && curCfg?.enabled !== false) {
-        const memPre = preWallpaperTheme || curCfg?.preWallpaperTheme || prevCfgOv;
+        const memPre = preWallpaperTheme || curCfg?.preWallpaperTheme || prevCfgOv || 'auto';
         await svc.handleRpc('save-config', { enabled: false, ...(memPre ? { preWallpaperTheme: memPre } : {}) }).catch(() => null);
       }
     } else if (!pausedWallpaper && typeof svc?.reconcileActiveLiveScene === 'function') {

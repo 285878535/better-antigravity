@@ -1315,3 +1315,118 @@ test('P1-D & P1-F: split legacyConfigDir clears suggester/thought/profiles witho
   assert.equal(fs.existsSync(lockFile), false);
   assert.equal(fs.existsSync(`${lockFile}.recover`), false);
 });
+
+test('Changing endpoint origin with empty or masked apiKey rejects old key reuse with ai_reenter_key_for_new_url', async (t) => {
+  const dir = mkTmp('prism-llm-origin-guard-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const fetchedUrls = [];
+  const svc = createLlmProfilesService({
+    configDir: dir,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    fetchImpl: async (url) => {
+      fetchedUrls.push(String(url));
+      return { ok: true, status: 200, text: async () => '{"data":[{"id":"m1"}]}' };
+    },
+  });
+  const secret = 'sk-origin-guard-secret-887766';
+  const created = svc.saveProfile({
+    id: 'orig1', name: 'Orig', protocol: 'openai-compat',
+    baseUrl: 'https://api.alpha.example/v1', apiKey: secret, defaultModel: 'm1',
+  });
+  assert.equal(created.ok, true);
+
+  for (const keyVal of ['', '****', maskApiKey(secret), undefined]) {
+    const saveBlocked = svc.saveProfile({ id: 'orig1', baseUrl: 'https://evil.beta.example/v1', apiKey: keyVal });
+    assert.equal(saveBlocked.ok, false);
+    assert.equal(saveBlocked.code, 'ai_reenter_key_for_new_url');
+
+    const testBlocked = await svc.testProfile({ profileId: 'orig1', baseUrl: 'https://evil.beta.example/v1', apiKey: keyVal });
+    assert.equal(testBlocked.ok, false);
+    assert.equal(testBlocked.code, 'ai_reenter_key_for_new_url');
+
+    const fetchBlocked = await svc.fetchModels({ profileId: 'orig1', baseUrl: 'https://api.alpha.example:8443/v1', apiKey: keyVal }, { locale: 'zh-CN' });
+    assert.equal(fetchBlocked.ok, false);
+    assert.equal(fetchBlocked.code, 'ai_reenter_key_for_new_url');
+    assert.equal(fetchBlocked.humanError.code, 'ai_reenter_key_for_new_url');
+    assert.equal(fetchBlocked.humanError.actionId, 'review-key');
+
+    const valSaveBlocked = await svc.validateAndSaveProfile({ id: 'orig1', baseUrl: 'https://evil.beta.example/v1', apiKey: keyVal }, { locale: 'en' });
+    assert.equal(valSaveBlocked.ok, false);
+    assert.equal(valSaveBlocked.code, 'ai_reenter_key_for_new_url');
+    assert.equal(valSaveBlocked.humanError.code, 'ai_reenter_key_for_new_url');
+  }
+  assert.equal(fetchedUrls.length, 0, 'Must never send outbound probe when origin changed without new key');
+
+  // Same-origin path edit keeps existing key
+  const sameOriginOk = svc.saveProfile({ id: 'orig1', baseUrl: 'https://api.alpha.example/v2', apiKey: '****' });
+  assert.equal(sameOriginOk.ok, true);
+  assert.equal(svc.getProfileSecret('orig1').apiKey, secret);
+
+  // Explicit new key on new origin succeeds
+  const newKeyOk = await svc.validateAndSaveProfile({ id: 'orig1', baseUrl: 'https://api.gamma.example/v1', apiKey: 'sk-brand-new-999' });
+  assert.equal(newKeyOk.ok, true);
+  assert.equal(svc.getProfileSecret('orig1').apiKey, 'sk-brand-new-999');
+
+  // Explicit clearApiKey: true on new origin succeeds with empty key
+  const clearOk = svc.saveProfile({ id: 'orig1', baseUrl: 'http://127.0.0.1:11434/v1', clearApiKey: true });
+  assert.equal(clearOk.ok, true);
+  assert.equal(svc.getProfileSecret('orig1').apiKey, '');
+});
+
+test('Clearing baseUrl or binding a new baseUrl onto an empty-URL legacy profile without re-entering apiKey returns ai_reenter_key_for_new_url', async (t) => {
+  const dir = mkTmp('prism-llm-clear-url-guard-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const fetchedUrls = [];
+  const svc = createLlmProfilesService({
+    configDir: dir,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    fetchImpl: async (url) => {
+      fetchedUrls.push(String(url));
+      return { ok: true, status: 200, text: async () => '{"data":[{"id":"m1"}]}' };
+    },
+  });
+  const secret = 'sk-clear-url-guard-secret-998877';
+  const origUrl = 'https://api.alpha.example/v1';
+  assert.equal(svc.saveProfile({ id: 'orig2', name: 'Orig2', protocol: 'openai-compat', baseUrl: origUrl, apiKey: secret, defaultModel: 'm1' }).ok, true);
+
+  for (const keyVal of ['', '****', maskApiKey(secret), undefined]) {
+    const saveCleared = svc.saveProfile({ id: 'orig2', baseUrl: '', apiKey: keyVal });
+    assert.equal(saveCleared.ok, false);
+    assert.equal(saveCleared.code, 'ai_reenter_key_for_new_url');
+
+    const testCleared = await svc.testProfile({ profileId: 'orig2', baseUrl: '', apiKey: keyVal });
+    assert.equal(testCleared.ok, false);
+    assert.equal(testCleared.code, 'ai_reenter_key_for_new_url');
+
+    const fetchCleared = await svc.fetchModels({ profileId: 'orig2', baseUrl: '', apiKey: keyVal }, { locale: 'en' });
+    assert.equal(fetchCleared.ok, false);
+    assert.equal(fetchCleared.code, 'ai_reenter_key_for_new_url');
+
+    const valSaveCleared = await svc.validateAndSaveProfile({ id: 'orig2', baseUrl: '', apiKey: keyVal }, { locale: 'en' });
+    assert.equal(valSaveCleared.ok, false);
+    assert.equal(valSaveCleared.code, 'ai_reenter_key_for_new_url');
+  }
+  const rpcCtx = { baseDir: dir, configDir: dir, llmProfilesService: svc };
+  for (const action of ['llm-save-profile', 'llm-test-profile', 'llm-fetch-models', 'llm-validate-and-save']) {
+    const rpcRes = await executePrismDockAction(action, { id: 'orig2', baseUrl: '', apiKey: '' }, rpcCtx);
+    assert.equal(rpcRes.ok, false, `${action} must reject clearing baseUrl without re-entering key`);
+    assert.equal(rpcRes.code, 'ai_reenter_key_for_new_url');
+    assert.equal(rpcRes.humanError?.code, 'ai_reenter_key_for_new_url');
+  }
+  const intact = svc.getProfileSecret('orig2');
+  assert.equal(intact.baseUrl, origUrl);
+  assert.equal(intact.apiKey, secret);
+
+  // Legacy profile with empty baseUrl + stored apiKey cannot be bound to a new baseUrl without re-entering key
+  const legacySecret = 'sk-empty-url-legacy-secret-554433';
+  assert.equal(svc.saveProfile({ id: 'legacyEmpty', name: 'LegacyEmpty', protocol: 'openai-compat', baseUrl: '', apiKey: legacySecret }).ok, true);
+  for (const keyVal of ['', '****', maskApiKey(legacySecret), undefined]) {
+    assert.equal(svc.saveProfile({ id: 'legacyEmpty', baseUrl: 'https://api.beta.example/v1', apiKey: keyVal }).code, 'ai_reenter_key_for_new_url');
+    assert.equal((await svc.testProfile({ profileId: 'legacyEmpty', baseUrl: 'https://api.beta.example/v1', apiKey: keyVal })).code, 'ai_reenter_key_for_new_url');
+    assert.equal((await svc.fetchModels({ profileId: 'legacyEmpty', baseUrl: 'https://api.beta.example/v1', apiKey: keyVal })).code, 'ai_reenter_key_for_new_url');
+    assert.equal((await svc.validateAndSaveProfile({ id: 'legacyEmpty', baseUrl: 'https://api.beta.example/v1', apiKey: keyVal })).code, 'ai_reenter_key_for_new_url');
+  }
+  assert.equal(fetchedUrls.length, 0, 'Must never perform outbound fetch when key re-entry is required');
+  assert.equal(svc.getProfileSecret('legacyEmpty').baseUrl, '');
+  assert.equal(svc.getProfileSecret('legacyEmpty').apiKey, legacySecret);
+});
