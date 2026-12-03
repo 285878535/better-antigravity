@@ -8,13 +8,13 @@ if(typeof module==='object'&&module.exports)module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:typeof window!=='undefined'?window:this,function(){
 'use strict';
 const PROTOS=['openai-compat','gemini','anthropic'],PLBL={'openai-compat':'OpenAI-Compat',gemini:'Gemini',anthropic:'Anthropic'};
-const FLBL={thought:'dock.ai.thoughtTranslator',suggester:'dock.ai.promptSuggester',promptEnhancer:'aiPromptEnhancer'};
-const ZW=/[\u200B-\u200D\uFEFF]/g,LH=/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+|\/|$)/i,Fn=(v)=>typeof v==='function',S=String;
-const stripZeroWidth=(r)=>S(r==null?'':r).replace(ZW,'').trim();
-const normalizeBaseUrl=(r)=>{const s=stripZeroWidth(r);return!s?'':/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)?s:(LH.test(s)?'http://':'https://')+s;};
-const maskApiKey=(r)=>{const s=stripZeroWidth(r);return!s?'':(s.includes('...')||s.includes('****'))?s:s.length<=8?s.slice(0,2)+'...'+s.slice(-2):s.slice(0,3)+'...'+s.slice(-4);};
+const FLBL={thought:'dock.ai.thoughtTranslator',suggester:'dock.ai.promptSuggester'};
+const ZW=/[\u200B-\u200D\uFEFF]/g,LH=/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+|\/|$)/i,Fn=(v)=>typeof v==='function',S=String,E_NET='network_unreachable';
+const sz=(r)=>S(r==null?'':r).replace(ZW,'').trim();
+const nu=(r)=>{const s=sz(r);return!s?'':/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)?s:(LH.test(s)?'http://':'https://')+s;};
+const mkK=(r)=>{const s=sz(r);return!s?'':(s.includes('...')||s.includes('****'))?s:s.length<=8?s.slice(0,2)+'...'+s.slice(-2):s.slice(0,3)+'...'+s.slice(-4);};
 const bindSan=(ip,isU,fn)=>{
-  const ap=(v)=>{const n=isU?normalizeBaseUrl(v):stripZeroWidth(v);if(ip.value!==n)ip.value=n;fn?.(n);};
+  const ap=(v)=>{const n=isU?nu(v):sz(v);if(ip.value!==n)ip.value=n;fn?.(n);};
   ip.addEventListener('blur',()=>ap(ip.value));
   ip.addEventListener('paste',(e)=>{const p=e?.clipboardData?.getData?.('text');if(typeof p==='string'){e.preventDefault?.();ap(p);}else setTimeout(()=>ap(ip.value),0);});
 };
@@ -27,20 +27,15 @@ const clr=(n)=>{if(!n)return;if(Fn(n.replaceChildren))n.replaceChildren();else w
 const add=(p,ls)=>{for(const x of ls)if(x)p.appendChild(x);return p;};
 const callD=(c,a,p)=>Fn(c?.callDock)?Promise.resolve().then(()=>c.callDock(a,p||{})):Promise.resolve({ok:false,code:'bridge_offline'});
 const sErr=(c,e,o)=>Fn(c?.showHumanError)?c.showHumanError(e,o):(Fn(gBr(c)?.showHumanError)?gBr(c).showHumanError(e,{ctx:c,...o}):c?.toast?.(tr(c,'er.gen.w'),'error'));
-const putErr=(d,h,c,e,rty)=>{
-  clr(h);const kit=gKit(c),br=gBr(c);
-  if(Fn(kit?.createHumanErrorCard)){h.appendChild(kit.createHumanErrorCard(c,e,(id)=>id==='retry'&&Fn(rty)?rty():br?.runHumanErrorAction?.(id,{ctx:c,onRetry:rty})));return;}
-  const he=br?.formatClientHumanError?br.formatClientHumanError(e,c?.state||'en',d,c?.win):{what:tr(c,'er.gen.w'),why:'',action:''};
-  h.appendChild(add(el(d,'div','dock-human-error','',{role:'alert'}),[el(d,'div','err-what',he.what),he.why?el(d,'div','err-why',he.why):null,he.action?el(d,'div','err-action',he.action):null]));
-};
-const boundOf=(p,bs)=>{const o=[],s=new Set();if(Array.isArray(p?.usedBy))for(const k of p.usedBy)if(k&&!s.has(k)){s.add(k);o.push(k);}if(bs&&p?.id)for(const k of['thought','suggester','promptEnhancer'])if(bs[k]?.profileId===p.id&&!s.has(k)){s.add(k);o.push(k);}return o;};
+const putErr=(d,h,c,e,rty)=>{clr(h);const kit=gKit(c),br=gBr(c);if(Fn(kit?.createHumanErrorCard))h.appendChild(kit.createHumanErrorCard(c,e,(id)=>id==='retry'&&Fn(rty)?rty():br?.runHumanErrorAction?.(id,{ctx:c,onRetry:rty}),{onDismiss:()=>clr(h)}));else h.appendChild(el(d,'div','dock-human-error',tr(c,'er.gen.w'),{role:'alert'}));};
+const boundOf=(p,bs)=>{const o=[],s=new Set();if(Array.isArray(p?.usedBy))for(const k of p.usedBy)if(k&&k!=='promptEnhancer'&&!s.has(k)){s.add(k);o.push(k);}if(bs&&p?.id)for(const k of['thought','suggester'])if(bs[k]?.profileId===p.id&&!s.has(k)){s.add(k);o.push(k);}return o;};
 const fld=(d,lb,ct,ht)=>add(el(d,'label','dock-form-field'),[el(d,'span','dock-form-label',lb),ct,ht?el(d,'span','dock-form-hint',ht):null]);
 
 function buildDraftEditor(d,c,ex0,opts={}){
   const ex=ex0&&typeof ex0==='object'?ex0:null,isEd=Boolean(ex?.id);
   const base={protocol:ex?.protocol||'openai-compat',name:ex?.name||'',baseUrl:ex?.baseUrl||'',apiKey:'',defaultModel:ex?.defaultModel||'',timeoutMs:+ex?.timeoutMs||15000,useProxy:ex?ex.useProxy!==false:true};
   const dr={...base};let sav=0,fSeq=0,fBus=0,clsd=0,kVis=0,cpT=null;
-  const isDirty=()=>!clsd&&(dr.protocol!==base.protocol||stripZeroWidth(dr.name)!==base.name||normalizeBaseUrl(dr.baseUrl)!==base.baseUrl||stripZeroWidth(dr.apiKey)!==''||stripZeroWidth(dr.defaultModel)!==base.defaultModel||Number(dr.timeoutMs)!==base.timeoutMs||Boolean(dr.useProxy)!==Boolean(base.useProxy));
+  const isDirty=()=>!clsd&&(dr.protocol!==base.protocol||sz(dr.name)!==base.name||nu(dr.baseUrl)!==base.baseUrl||sz(dr.apiKey)!==''||sz(dr.defaultModel)!==base.defaultModel||Number(dr.timeoutMs)!==base.timeoutMs||Boolean(dr.useProxy)!==Boolean(base.useProxy));
   const uBadge=el(d,'span','micro-badge is-warn',tr(c,'inputUnsaved'),{'data-testid':'prism-ai-unsaved-badge',hidden:true});uBadge.hidden=true;
   const syD=()=>{const x=isDirty();uBadge.hidden=!x;x?uBadge.removeAttribute('hidden'):uBadge.setAttribute('hidden','');};
 
@@ -54,15 +49,15 @@ function buildDraftEditor(d,c,ex0,opts={}){
   const uIp=el(d,'input','dock-input','',{type:'url','data-dock-field':'baseUrl',placeholder:'https://api.openai.com/v1'});uIp.value=dr.baseUrl;
   uIp.addEventListener('input',()=>{dr.baseUrl=uIp.value;syD();});bindSan(uIp,1,(v)=>{dr.baseUrl=v;syD();});
 
-  const exMask=ex?.hasApiKey?maskApiKey(ex.apiKey||'****'):'',kHint=tr(c,'dock.ai.keepKeyPh');
+  const exMask=ex?.hasApiKey?mkK(ex.apiKey||'****'):'',kHint=tr(c,'dock.ai.keepKeyPh');
   const kIp=el(d,'input','dock-input','',{type:'password',autocomplete:'off','data-dock-field':'apiKey',placeholder:isEd?(exMask?`${exMask} - ${kHint}`:kHint):'sk-...'});
   const kMask=el(d,'span','dock-badge-key dock-mono',exMask||tr(c,'dock.ai.noKey'),{'data-testid':'prism-ai-key-mask'});
   const eyeB=el(d,'button','dock-btn dock-btn-sm',tr(c,'aiShowKey'),{type:'button','data-dock-action':'toggle-key-visibility','aria-pressed':'false'});
   eyeB.addEventListener('click',()=>{kVis=!kVis;kIp.type=kVis?'text':'password';kIp.setAttribute('type',kIp.type);eyeB.setAttribute('aria-pressed',kVis?'true':'false');eyeB.textContent=tr(c,kVis?'aiHideKey':'aiShowKey');});
   const cpB=el(d,'button','dock-btn dock-btn-sm',tr(c,'aiCopyKey'),{type:'button','data-dock-action':'copy-api-key'});
   const syK=()=>{
-    const v=stripZeroWidth(kIp.value),hasPlain=Boolean(v);
-    kMask.textContent=hasPlain?maskApiKey(v):(exMask||tr(c,'dock.ai.noKey'));
+    const v=sz(kIp.value),hasPlain=Boolean(v);
+    kMask.textContent=hasPlain?mkK(v):(exMask||tr(c,'dock.ai.noKey'));
     cpB.disabled=!hasPlain;
     const tip=hasPlain?tr(c,'aiCopyKey'):tr(c,'aiCopyNewKeyOnly');
     cpB.setAttribute('title',tip);cpB.setAttribute('aria-label',tip);
@@ -70,7 +65,7 @@ function buildDraftEditor(d,c,ex0,opts={}){
   syK();
   kIp.addEventListener('input',()=>{dr.apiKey=kIp.value;syK();syD();});bindSan(kIp,0,(v)=>{dr.apiKey=v;syK();syD();});
   cpB.addEventListener('click',async()=>{
-    const v=stripZeroWidth(kIp.value);
+    const v=sz(kIp.value);
     if(!v){c?.toast?.(tr(c,'aiCopyNewKeyOnly'),'warn');return;}
     try{const cl=c?.win?.navigator?.clipboard||(typeof navigator!=='undefined'?navigator.clipboard:null);if(Fn(cl?.writeText))await cl.writeText(v);}catch{}
     cpB.textContent='\u2713 '+tr(c,'aiCopied');cpB.classList?.add?.('is-copied');
@@ -89,7 +84,7 @@ function buildDraftEditor(d,c,ex0,opts={}){
   prxCb.addEventListener('change',()=>{dr.useProxy=Boolean(prxCb.checked);syD();});
 
   const snap=()=>{
-    const nm=stripZeroWidth(nIp.value),ur=normalizeBaseUrl(uIp.value),md=stripZeroWidth(mIp.value),ky=stripZeroWidth(kIp.value);
+    const nm=sz(nIp.value),ur=nu(uIp.value),md=sz(mIp.value),ky=sz(kIp.value);
     nIp.value=dr.name=nm;uIp.value=dr.baseUrl=ur;mIp.value=dr.defaultModel=md;dr.apiKey=ky;
     const o={protocol:pSel.value||'openai-compat',name:nm,baseUrl:ur,defaultModel:md,timeoutMs:+tIp.value||15000,useProxy:Boolean(prxCb.checked)};
     if(isEd)o.id=ex.id;if(ky||!isEd)o.apiKey=ky;return o;
@@ -99,7 +94,7 @@ function buildDraftEditor(d,c,ex0,opts={}){
     try{
       const r=await callD(c,'llm-fetch-models',{...(isEd?{id:ex.id}:null),profile:d0,draft:d0});
       if(clsd||sq!==fSeq)return;
-      if(!r||r.ok===false){putErr(d,errH,c,r||{code:'network_unreachable'},doFetch);sErr(c,r||{code:'network_unreachable'},{onRetry:doFetch});return;}
+      if(!r||r.ok===false){putErr(d,errH,c,r||{code:E_NET},doFetch);sErr(c,r||{code:E_NET},{onRetry:doFetch});return;}
       const ls=Array.isArray(r.models)?r.models.filter(Boolean):[];clr(mBox);mBox.hidden=false;mBox.removeAttribute('hidden');
       if(!ls.length){mBox.appendChild(el(d,'span','dock-muted',tr(c,'aiModelsEmpty')));return;}
       const fIp=el(d,'input','dock-input','',{type:'search','data-testid':'prism-ai-model-filter',placeholder:tr(c,'aiModelFilterPh')});
@@ -108,7 +103,7 @@ function buildDraftEditor(d,c,ex0,opts={}){
       fIp.addEventListener('input',()=>fill(fIp.value));
       sel.addEventListener('change',()=>{if(sel.value){mIp.value=dr.defaultModel=sel.value;syD();}});
       fill('');add(mBox,[el(d,'span','dock-muted',tr(c,'aiModelsLoaded',{count:ls.length})),fIp,sel]);
-    }catch(e){if(!clsd&&sq===fSeq){putErr(d,errH,c,e||{code:'network_unreachable'},doFetch);sErr(c,e||{code:'network_unreachable'},{onRetry:doFetch});}}
+    }catch(e){if(!clsd&&sq===fSeq){putErr(d,errH,c,e||{code:E_NET},doFetch);sErr(c,e||{code:E_NET},{onRetry:doFetch});}}
     finally{if(sq===fSeq){fBus=0;fBtn.disabled=false;fBtn.textContent=tr(c,'aiFetchModels');}}
   };
   fBtn.addEventListener('click',()=>{void doFetch();});
@@ -133,11 +128,11 @@ function buildDraftEditor(d,c,ex0,opts={}){
     sav=1;savB.disabled=true;savB.textContent=tr(c,'aiValidating');
     try{
       const r=await callD(c,'llm-validate-and-save',{profile:d0});
-      if(!r||r.ok===false){putErr(d,errH,c,r||{code:'network_unreachable'},doSave);return false;}
+      if(!r||r.ok===false){putErr(d,errH,c,r||{code:E_NET},doSave);return false;}
       dispose();
       const cr=Fn(opts.onSaved)?await Promise.resolve(opts.onSaved(r,r.profile)).catch(()=>null):null;
       opts.onClose?.();if(!cr?.toastHandled)c?.toast?.(tr(c,'dock.ai.profileSaved'),'ok');return true;
-    }catch(e){putErr(d,errH,c,e||{code:'network_unreachable'},doSave);return false;}
+    }catch(e){putErr(d,errH,c,e||{code:E_NET},doSave);return false;}
     finally{sav=0;if(!clsd){savB.disabled=false;savB.textContent=tr(c,'aiValidateSave');}}
   };
   const dSaveB=el(d,'button','dock-btn dock-btn-sm dock-btn-primary',tr(c,'aiSaveAndLeave'),{type:'button','data-dock-action':'dirty-save-leave'});
@@ -221,7 +216,7 @@ function renderProfilesGroup(ct,c,llmSt,opts){
     for(const fk of boundOf(p,bs))uRow.appendChild(el(d,'span','dock-badge dock-badge-active',tr(c,FLBL[fk]||fk)));
     add(card,[
       add(el(d,'div','dock-profile-head'),[add(el(d,'div','dock-profile-title'),[el(d,'strong','',p.name||p.id),el(d,'span','dock-badge',PLBL[p.protocol]||p.protocol||'openai-compat'),dis?el(d,'span','dock-badge is-muted',tr(c,'aiDisabledBadge')):null]),add(el(d,'div','dock-profile-actions'),[edB,tgB,dlB])]),
-      add(el(d,'div','dock-profile-meta'),[el(d,'span','dock-mono',p.baseUrl||'-'),p.defaultModel?el(d,'span','dock-badge-subtle',p.defaultModel):null,el(d,'span','dock-badge-key',p.hasApiKey?maskApiKey(p.apiKey||'****'):tr(c,'dock.ai.noKey'))]),
+      add(el(d,'div','dock-profile-meta'),[el(d,'span','dock-mono',p.baseUrl||'-'),p.defaultModel?el(d,'span','dock-badge-subtle',p.defaultModel):null,el(d,'span','dock-badge-key',p.hasApiKey?mkK(p.apiKey||'****'):tr(c,'dock.ai.noKey'))]),
       uRow.children?.length?uRow:null,
     ]);
     ls.appendChild(card);
@@ -229,5 +224,5 @@ function renderProfilesGroup(ct,c,llmSt,opts){
   body.appendChild(ls);ct.appendChild(body);
 }
 
-return Object.freeze({renderProfilesGroup,openProfileModal,stripZeroWidth,normalizeBaseUrl,maskApiKey});
+return Object.freeze({renderProfilesGroup,openProfileModal,stripZeroWidth:sz,normalizeBaseUrl:nu,maskApiKey:mkK});
 });

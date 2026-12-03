@@ -40,8 +40,8 @@ function renderGen(ph,d,ctx,st,stale){
   const pu=mk(d,'input','dock-input','',{type:'text','data-dock-field':'proxyUrl',placeholder:'http://127.0.0.1:7890'});
   const callTh=(a,p)=>{
     const w=ctx?.win||(typeof window!=='undefined'?window:null),tb=w?.__agPrismThoughtBridge||(typeof globalThis!=='undefined'?globalThis.__agPrismThoughtBridge:null);
-    if(tb&&typeof tb.call==='function')return Promise.resolve(tb.call(a,p||{}));
-    if(typeof w?.__agPrismThoughtCall==='function')return new Promise((res)=>{try{const rv=w.__agPrismThoughtCall(JSON.stringify({id:Date.now(),action:a,payload:p||{}}));if(rv&&typeof rv.then==='function')rv.then(res,()=>res({ok:false,code:'bridge_offline'}));else res(rv&&typeof rv==='object'?rv:{ok:true});}catch{res({ok:false,code:'bridge_offline'});}});
+    if(typeof tb?.call==='function')return Promise.resolve(tb.call(a,p||{}));
+    if(typeof w?.__agPrismThoughtCall==='function')return new Promise((res)=>{try{const rv=w.__agPrismThoughtCall(JSON.stringify({id:Date.now(),action:a,payload:p||{}}));typeof rv?.then==='function'?rv.then(res,()=>res({ok:false,code:'bridge_offline'})):res(rv&&typeof rv==='object'?rv:{ok:true});}catch{res({ok:false,code:'bridge_offline'});}});
     return Promise.resolve({ok:false,code:'bridge_offline'});
   };
   const ps=mkBt(d,cm('save'),'proxy-save');

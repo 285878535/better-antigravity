@@ -71,7 +71,7 @@ function createDockHostTrigger(R){
 }
 const unp=(s,fn)=>{const o={};for(const p of s.split(';')){const[g,vs]=p.split('=');fn(o,g,vs);}return o;};
 const keyToTab=(k)=>(k==='mascot'?'mascot':k.startsWith('thought')?'ai':/^(?:palette|theme|light|dark|motion|accent|corner|chatFont|codeFont|codeLig|ambient|logoInk|home|convRipple)/.test(k)?'appearance':/^(?:telemetry|effort|periodic|composer|placeholder|sidebar|project|smoothCaret|scrollBottom|contextMenu|omni|linkTarget)/.test(k)?'workspace':'system');
-const WP_I18N=F({directorMood:'wpOpticsMood',stage:'wpOpticsStage',fit:'wpFit',opacity:'wpOpacity',blurPx:'wpBlur',scale:'wpScale',sat:'wpSaturation',dimOverlay:'wpDim',convOverlay:'wpConvOverlay',pauseOnBlur:'wpPauseBlur',adaptiveTint:'wpAdaptiveTint',bottomAura:'wpBottomAura'});
+const WP_I18N=F({directorMood:'wpOpticsMood',stage:'wpOpticsStage',fit:'wpFit',opacity:'wpOpacity',blurPx:'wpBlur',pauseOnBlur:'wpPauseBlur',adaptiveTint:'wpAdaptiveTint',bottomAura:'wpBottomAura'});
 const KEY_I18N=F({themeId:'appThemeId',prismDockPinned:'actPin',mascot:'masGrpRoster',hiddenDockTabs:'sysModulesTitle'});
 const VAL_I18N=F(unp('ao.=warm host prism neon subtle vivid follow cobalt iris amber mono sharp soft accent custom studio full ultra native obsidian:obs balanced:bal crystal:crys alabaster:alab foreground:fg default:def system-sans:sysSans medium:med performance:perf quality:qual;appTheme=dark:Dark light:Light;wpStage=melt:Melt island:Island aperture:Aperture;wpMood=editorial:Editorial focus:Focus;wpFit=cover:Cover contain:Contain;mas=crab:Crab minis:Minis quad:Quad quad-minis:QuadMinis;aiThought=machine:Machine ai:Llm llm:Llm;dock.ai.=preload expand bilingual;dock.sys.=stable:channelStable beta:channelBeta;=keyboard3d:wsPicker3d',(o,p,vs)=>{for(const x of vs.split(' ')){const[k,v]=x.split(':');o[k]=p+(v||k);}}));
 const VAL_9LOC=F(unp('compact=紧凑|精簡|Compact|コンパクト|간략|Compacto|Compact|Kompakt|Kompakt;both=双槽|雙槽|Both|両方|모두|Ambas|Les deux|Beide|İkisi;builtin=内置面板|內建面板|Side Pane|右パネル|사이드 패널|Panel lateral|Panneau latéral|Seitenpanel|Yan Panel;external=浏览器|瀏覽器|External|外部|외부|Externo|Externe|Extern|Harici;smooth=顺滑|順滑|Smooth|スムーズ|부드럽게|Suave|Fluide|Sanft|Akıcı;instant=瞬移|瞬移|Instant|即時|즉시|Instantáneo|Instantané|Sofort|Anlık',(o,k,v)=>{o[k]=v.split('|');}));
@@ -87,6 +87,7 @@ function collectMods(S,DEF,SKIP,st){
       const sl=wp.slots?.[sk]||{},wc=wp.config||{};
       for(const k of Object.keys(WP_I18N)){
         if(k==='adaptiveTint'){if(wc.adaptiveTint!==void 0&&Boolean(wc.adaptiveTint)!==true)o.push({key:'wp.adaptiveTint',wpField:k,slotKey:sk,current:false,defVal:true,tab:'wallpaper',subtab:'optics'});continue;}
+        if(k==='fit'&&(!sl?.source?.kind||sl.source.kind==='builtin'))continue;
         if(st.isModified('wp.'+k,sk)){
           const cur=k==='opacity'?(sl.exposure??sl.opacity??wc.exposure??wc.opacity):(k==='bottomAura'?(sl.advanced?.bottomAura??wc.advanced?.bottomAura??sl.bottomAura??wc.bottomAura):(sl[k]!==void 0?sl[k]:wc[k]));
           o.push({key:'wp.'+k,wpField:k,slotKey:sk,current:cur,defVal:st.getDefaultValue('wp.'+k,sk),tab:'wallpaper',subtab:'optics'});
@@ -103,7 +104,7 @@ function formatModVal(t,lang,tabLbl,k,v){
   if(k==='language'&&LANG_NAMES[s])return LANG_NAMES[s];
   if(k==='hiddenDockTabs')return s.split(',').map((i)=>i.trim()).filter(Boolean).map((i)=>tabLbl(i)).join(', ')||t('ao.def');
   if(k==='ambientIntensity'&&/^\d+$/.test(s))return `${s}%`;if(k==='targetFps'&&/^\d+$/.test(s))return `${s} FPS`;
-  if(/^wp\.(?:opacity|dimOverlay|convOverlay|scale|sat)$/.test(k)&&Number.isFinite(Number(v)))return `${Math.round(Number(v)*100)}%`;
+  if(k==='wp.opacity'&&Number.isFinite(Number(v)))return `${Math.round(Number(v)*100)}%`;
   if(k==='wp.blurPx'&&Number.isFinite(Number(v)))return `${Math.round(Number(v))}px`;
   if(s==='immersive')return t(k==='thoughtView'?'dock.ai.immersive':'wpMoodImmersive');
   if(s==='standard')return t(k==='periodicModelPicker'?'wsPicker2d':'ao.std');if(s==='classic')return t(k==='themeId'?'appThemeClassic':'ao.classic');

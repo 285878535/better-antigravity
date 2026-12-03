@@ -134,7 +134,11 @@ test('3. dock-store.js state bus: subscription, defaults, per-slot wallpaper sta
   assert.equal(store.getDefaultValue('themeOverride'), 'auto');
   assert.equal(store.getDefaultValue('wp.opacity', 'dark'), 0.36);
   assert.equal(store.getDefaultValue('wp.opacity', 'light'), 0.3);
-  assert.equal(store.getDefaultValue('wp.convOverlay', 'light'), 0.66);
+  assert.equal(store.getDefaultValue('wp.blurPx', 'dark'), 0);
+  assert.equal(store.getDefaultValue('wp.convOverlay', 'light'), undefined);
+  assert.equal(store.getDefaultValue('wp.dimOverlay', 'dark'), undefined);
+  assert.equal(store.getDefaultValue('wp.scale', 'dark'), undefined);
+  assert.equal(store.getDefaultValue('wp.sat', 'dark'), undefined);
   assert.equal(store.isModified('palette'), false);
 
   await store.setConfigKey('palette', 'warm', { patchConfig: (p) => patches.push({ ...p }) });
@@ -321,7 +325,7 @@ test('5. All 15 segmented rows across workspace(7), wallpaper-optics(3), ai(3), 
   sandbox.__agPrismDockWallpaperOptics.renderOptics(
     wpHost,
     makeCtx(),
-    { cfg: { enabled: true, fit: 'cover' }, slotKey: 'dark', slotCfg: { directorMood: 'editorial', stage: 'melt' } },
+    { cfg: { enabled: true, fit: 'cover' }, slotKey: 'dark', slotCfg: { directorMood: 'editorial', stage: 'melt', source: { kind: 'local', path: 'C:/bg.jpg' } } },
     () => Promise.resolve({ ok: true })
   );
   const wpSegs = wpHost.querySelectorAll('.prism-seg');
@@ -504,19 +508,23 @@ test('7. Wave C2 mascot Star Tavern on-demand stage & zero raw roster code expos
   assert.equal(host.textContent.includes('r:c1,k1+m'), false, 'mascot tab must never expose raw r:c1,k1+m roster code');
   const lineup = host.querySelector('[data-testid="prism-mascot-lineup"]');
   assert.ok(lineup && lineup.textContent.includes('火蟹') && lineup.textContent.includes('迷你蟹'), 'lineup chips must show consumer role names');
+  assert.equal(host.querySelector('[data-testid="prism-mascot-tavern-toggle"]'), null, 'fake Star Tavern toggle must be removed');
   const openBtn = host.querySelector('[data-testid="prism-mascot-tavern-open"]');
   assert.ok(openBtn, 'Star Tavern open button must render in mascot tab');
+  assert.equal(openBtn.textContent, '打开酒馆');
   await openBtn.click();
   await new Promise((r) => setTimeout(r, 15));
   assert.ok(dockCalls.some((c) => c.action === 'mascot-stage-open'), 'opening tavern stage must request mascot-stage-open RPC on demand');
+  assert.equal(openBtn.textContent, '关闭酒馆', 'button must switch to close label while stage is open');
+  assert.equal(openBtn.classList.contains('is-active'), true, 'button must mark active while stage is open');
   const slotD = host.querySelector('[data-testid="prism-tavern-slot-d"]');
   assert.ok(slotD, 'inline fallback stage must render 5 interactive role slots');
   slotD.click();
   assert.ok(patches.some((p) => typeof p.mascot === 'string' && p.mascot.includes('d1')), 'clicking tavern slot must update mascot config live');
-  const tavToggle = host.querySelector('[data-testid="prism-mascot-tavern-toggle"]');
-  tavToggle?.click();
+  await openBtn.click();
   const inlineHost = host.querySelector('[data-testid="prism-mascot-tavern-inline"]');
-  assert.equal(inlineHost?.hidden, true, 'disabling Star Tavern toggle must collapse and dispose stage cleanly');
+  assert.equal(inlineHost?.hidden, true, 'clicking close button must collapse and dispose stage cleanly');
+  assert.equal(openBtn.textContent, '打开酒馆', 'button must reset to open label after closing stage');
 
   // Wave C3 i18n check: zero engineering jargon in 9-locale consumer packs
   const cjk = fs.readFileSync(path.join(DOCK_DIR, 'dock-i18n-cjk.js'), 'utf8');
@@ -1826,7 +1834,8 @@ test('21. F2 Item 6: AI isolated draft + sanitizer + fetch-models race + key mas
   await new Promise((r) => setTimeout(r, 15));
   assert.ok(host.querySelector('[data-testid="prism-ai-thought-fallback"]'), 'Thought must display free local fallback badge');
   assert.ok(host.querySelector('[data-paused-feature="suggester"]')?.querySelector('[data-dock-action="choose-profile-cta"]'), 'Suggester must render paused Choose Account CTA');
-  assert.ok(host.querySelector('[data-paused-feature="promptEnhancer"]')?.querySelector('[data-dock-action="choose-profile-cta"]'), 'Prompt Enhancer must render paused Choose Account CTA');
+  assert.equal(host.querySelector('[data-dock-feature="promptEnhancer"]'), null, 'Unimplemented Prompt Enhancer placeholder must be hidden');
+  assert.equal(host.querySelector('[data-paused-feature="promptEnhancer"]'), null, 'Prompt Enhancer paused banner must not render');
 
   const degToast = toasts.at(-1);
   await degToast.opts.actions[0].onClick();
@@ -2006,4 +2015,167 @@ test('22. H2 Audit-Zero regressions: AI modal inline dirty confirm & copy guard,
   assert.equal(cacheModals.length, 1);
   assert.ok(cacheModals[0].title.includes('桌宠'), 'Clear cache modal title must reflect current module label');
   assert.ok(cacheModals[0].confirmText.includes('500.0 KB / 4'), 'Clear cache confirm button must include exact size and file count');
+});
+
+test('23. Wave U4 consumer polish: dismissible errors/toasts, 6-param wallpaper optics, 3D hard-lock loop, AI legacy sync & zero-jargon modules', async () => {
+  const { doc, sandbox: win } = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+    'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js',
+    'dock-tab-wallpaper-optics.js', 'dock-tab-workspace.js', 'dock-tab-ai-profiles.js', 'dock-tab-ai.js',
+    'dock-tab-system-modules.js', 'dock-host-trigger.js',
+  ]);
+  const bridges = win.__agPrismDockBridges;
+  const kit = win.__agPrismDockUiKit;
+  const optMod = win.__agPrismDockWallpaperOptics;
+  const wsMod = win.__agPrismDockModules.workspace;
+  const aiMod = win.__agPrismDockModules.ai;
+  const sysMod = win.__agPrismDockSystemModules;
+  const makeCtx = (extra = {}) => ({
+    doc, win, lang: 'zh-CN', uiKit: kit, bridges, store: win.__agPrismDockStore,
+    el: bridges.createEl(doc), t: bridges.createTranslator({ lang: 'zh-CN' }),
+    state: { lang: 'zh-CN', config: { language: 'zh-CN' } },
+    toast: () => {}, patchConfig: () => Promise.resolve({ ok: true }),
+    callDock: async () => ({ ok: true }), callWallpaper: async () => ({ ok: true }),
+    ...extra,
+  });
+
+  // 1) createHumanErrorCard [x] dismiss + dual signature & showToast [x] dismiss
+  const errHost = doc.createElement('div');
+  let dismissed1 = 0, dismissed2 = 0;
+  const card1 = kit.createHumanErrorCard(makeCtx(), { code: 'network_unreachable' }, null, { onDismiss: () => { dismissed1 += 1; } });
+  errHost.appendChild(card1);
+  const close1 = card1.querySelector('.dock-human-error-close');
+  assert.ok(close1, 'createHumanErrorCard must render .dock-human-error-close');
+  close1.click();
+  assert.equal(dismissed1, 1);
+  assert.equal(errHost.children.length, 0);
+
+  const card2 = kit.createHumanErrorCard({ code: 'dlc_download_failed' }, null, makeCtx(), { onDismiss: () => { dismissed2 += 1; } });
+  errHost.appendChild(card2);
+  card2.querySelector('.dock-human-error-close').click();
+  assert.equal(dismissed2, 1);
+
+  const toastLayer = doc.createElement('div');
+  const timers = new Set();
+  const tEl = bridges.showToast(toastLayer, 'Hello', { tone: 'info', durationMs: 5000 }, { doc, win, el: bridges.createEl(doc), toastTimers: timers, t: bridges.createTranslator({ lang: 'zh-CN' }) });
+  const tClose = tEl.querySelector('.dock-toast-close');
+  assert.ok(tClose, 'showToast must render .dock-toast-close');
+  tClose.click();
+  assert.equal(toastLayer.children.length, 0, 'clicking toast close button must immediately remove toast');
+  assert.equal(timers.size, 0, 'clicking toast close button must clear pending timer');
+
+  // 2) Wallpaper optics: 6 golden params only, fit hidden on builtin, shown on local
+  const optBuiltinHost = doc.createElement('div');
+  const wpBuiltin = { cfg: { slots: { dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' }, exposure: 0.36, blurPx: 0 } } }, slotKey: 'dark' };
+  optMod.renderOptics(optBuiltinHost, makeCtx({ state: { lang: 'zh-CN', config: {}, wallpaper: wpBuiltin.cfg } }), wpBuiltin);
+  assert.ok(optBuiltinHost.querySelector('[data-testid="prism-wp-slider-opacity"]'));
+  assert.ok(optBuiltinHost.querySelector('[data-testid="prism-wp-slider-blurPx"]'));
+  assert.equal(optBuiltinHost.querySelector('[data-testid="prism-wp-slider-opacity"]').min, '0.1');
+  assert.equal(optBuiltinHost.querySelector('[data-testid="prism-wp-slider-blurPx"]').max, '18');
+  for (const dead of ['scale', 'sat', 'dimOverlay', 'convOverlay']) {
+    assert.equal(optBuiltinHost.querySelector(`[data-testid="prism-wp-slider-${dead}"]`), null, `removed control ${dead} must not render`);
+  }
+  assert.equal(optBuiltinHost.querySelector('[data-testid="prism-wp-fit-cover"]'), null, 'fit must stay hidden for builtin shader');
+  assert.equal(optMod.getOpticsSearchItems(makeCtx({ state: { lang: 'zh-CN', wallpaper: wpBuiltin.cfg } })).some((i) => i.key === 'wp.fit'), false);
+
+  const optLocalHost = doc.createElement('div');
+  const wpLocal = { cfg: { slots: { dark: { source: { kind: 'local', path: 'C:/bg.jpg' }, exposure: 0.4, blurPx: 2 } } }, slotKey: 'dark' };
+  optMod.renderOptics(optLocalHost, makeCtx({ state: { lang: 'zh-CN', config: {}, wallpaper: wpLocal.cfg } }), wpLocal);
+  assert.ok(optLocalHost.querySelector('[data-testid="prism-wp-fit-cover"]'), 'fit must render for non-builtin local media');
+  assert.equal(optMod.getOpticsSearchItems(makeCtx({ state: { lang: 'zh-CN', wallpaper: wpLocal.cfg } })).some((i) => i.key === 'wp.fit'), true);
+
+  // 3) Workspace 3D periodic keyboard hard-lock + install failure dismissible card + uninstall relock
+  const wsHost = doc.createElement('div');
+  const wsPatches = [], wsToasts = [], wsModals = [];
+  let wsInstallShouldFail = true;
+  const wsState = { lang: 'zh-CN', activeSubtab: 'models', config: { language: 'zh-CN', periodicModelPicker: 'standard', showDownloadableContent: true }, dlcState: { packs: [{ id: 'periodic-keyboard-3d', installed: false }], installed: [] } };
+  const wsCtx = makeCtx({
+    state: wsState,
+    toast: (m, o) => wsToasts.push({ m, o }),
+    patchConfig: (p) => { wsPatches.push(p); Object.assign(wsState.config, p); return Promise.resolve({ ok: true }); },
+    openModal: (o) => { wsModals.push(o); return { close() {} }; },
+    callDock: async (a) => {
+      if (a === 'dlc-install') return wsInstallShouldFail ? { ok: false, code: 'dlc_download_failed' } : { ok: true, id: 'periodic-keyboard-3d' };
+      if (a === 'dlc-uninstall') return { ok: true, id: 'periodic-keyboard-3d' };
+      return { ok: true };
+    },
+  });
+  wsMod.render(wsHost, wsCtx);
+  const k3dLocked = wsHost.querySelector('[data-prism-key="periodicModelPicker"]').querySelector('[data-value="keyboard3d"]');
+  assert.ok(k3dLocked, '3D keyboard button must stay visible in locked state');
+  assert.equal(k3dLocked.getAttribute('data-locked'), '1');
+  assert.equal(k3dLocked.getAttribute('aria-disabled'), 'true');
+  assert.equal(k3dLocked.classList.contains('is-locked'), true);
+  k3dLocked.click();
+  assert.equal(wsPatches.some((p) => p.periodicModelPicker === 'keyboard3d'), false, 'clicking locked 3D button must NEVER patch keyboard3d');
+  assert.ok(wsToasts.some((t) => t.m.includes('3D')), 'clicking locked 3D button must toast install guidance');
+
+  wsHost.querySelector('[data-prism-action="dlc-install"]').click();
+  await new Promise((r) => setTimeout(r, 15));
+  const wsErrSlot = wsHost.querySelector('[data-testid="prism-ws-dlc-error"]');
+  assert.ok(wsErrSlot.querySelector('.dock-human-error-close'), 'install failure must render dismissible human error card');
+  wsErrSlot.querySelector('.dock-human-error-close').click();
+  assert.equal(wsErrSlot.children.length, 0, 'dismissing workspace DLC error card must clear slot completely');
+
+  // Install succeeds -> unlocks; then uninstall -> reverts to standard and relocks
+  wsInstallShouldFail = false;
+  wsHost.querySelector('[data-prism-action="dlc-install"]').click();
+  await new Promise((r) => setTimeout(r, 15));
+  const k3dUnlocked = wsHost.querySelector('[data-prism-key="periodicModelPicker"]').querySelector('[data-value="keyboard3d"]');
+  assert.equal(k3dUnlocked.getAttribute('data-locked'), null, 'installed 3D keyboard must unlock');
+  wsHost.querySelector('[data-prism-action="dlc-uninstall"]').click();
+  assert.equal(wsModals.length, 1);
+  await wsModals[0].onConfirm();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(wsState.config.periodicModelPicker, 'standard', 'uninstall must revert picker to standard');
+  assert.equal(wsHost.querySelector('[data-prism-key="periodicModelPicker"]').querySelector('[data-value="keyboard3d"]').getAttribute('data-locked'), '1', 'uninstall must immediately re-lock 3D keyboard');
+
+  // 4) AI legacy sync auto-surfaces 'ai' mode when cfg.thoughtTranslate is still 'off' & hides promptEnhancer
+  const aiHost = doc.createElement('div');
+  aiMod.render(aiHost, makeCtx({
+    state: { lang: 'zh-CN', config: { language: 'zh-CN', thoughtTranslate: 'off' } },
+    callDock: async (a) => {
+      if (a === 'llm-state') {
+        return {
+          ok: true,
+          profiles: [{ id: 'leg-1', name: 'Legacy DeepSeek', protocol: 'openai-compat', baseUrl: 'https://api.deepseek.com/v1', apiKey: 'sk-****9999', hasApiKey: true, defaultModel: 'deepseek-chat', enabled: true, usedBy: ['thought', 'promptEnhancer'] }],
+          bindings: { thought: { mode: 'llm', profileId: 'leg-1', modelOverride: '' }, suggester: { enabled: false, profileId: '', modelOverride: '' }, promptEnhancer: { enabled: true, profileId: 'leg-1', modelOverride: '' } },
+        };
+      }
+      return { ok: true };
+    },
+  }));
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(aiHost.querySelector('[data-dock-setting="thoughtTranslate"]').querySelector('[data-value="ai"]')?.getAttribute('aria-checked'), 'true', 'legacy llm thought binding must surface AI mode');
+  assert.equal(aiHost.querySelector('[data-dock-feature="promptEnhancer"]'), null);
+  assert.equal(aiHost.textContent.includes('提示词增强'), false, 'profile badges must not leak promptEnhancer');
+  assert.equal(aiMod.getSearchItems(makeCtx()).some((i) => i.id === 'ai-prompt-enhancer'), false);
+
+  // 5) System Modules: 7-item consumer groups & impactLevel badges with zero programmer jargon
+  const modHost = doc.createElement('div');
+  sysMod.renderModules(modHost, makeCtx({
+    state: { lang: 'zh-CN', activeSubtab: 'modules', config: { language: 'zh-CN', showDownloadableContent: true } },
+    callDock: async (a) => {
+      if (a === 'modules-catalog') {
+        return {
+          ok: true,
+          modules: [
+            { id: 'wallpaper', group: 'standalone', category: 'visual', enabled: true, impactLevel: 'high-gpu', attachedDlcs: [] },
+            { id: 'mascot', group: 'standalone', category: 'visual', enabled: false, impactLevel: 'medium', attachedDlcs: [] },
+            { id: 'omniViewer', group: 'embedded', category: 'tools', enabled: true, impactLevel: 'light', attachedDlcs: [] },
+            { id: 'telemetry', group: 'embedded', category: 'tools', enabled: true, impactLevel: 'medium', attachedDlcs: [] },
+          ],
+        };
+      }
+      if (a === 'dlc-state') return { ok: true, packs: [], installed: [] };
+      return { ok: true };
+    },
+  }));
+  await new Promise((r) => setTimeout(r, 15));
+  const modTxt = modHost.textContent;
+  assert.ok(modTxt.includes('视觉与互动') && modTxt.includes('工作台组件'));
+  assert.ok(modTxt.includes('高显存') && modTxt.includes('中占用') && modTxt.includes('轻量') && modTxt.includes('已停用 · 不加载'));
+  for (const jargon of ['0 B', '纯 CSS', 'Canvas/GPU', 'Host-DOM', '宿主 DOM', '独立栏目', '嵌入式模块', '遥测']) {
+    assert.equal(modTxt.includes(jargon), false, `Modules tab must contain zero jargon: ${jargon}`);
+  }
 });

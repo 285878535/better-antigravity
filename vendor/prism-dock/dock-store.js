@@ -34,13 +34,12 @@
 
   const WALLPAPER_DEFAULTS = Object.freeze({
     enabled: false, syncLightDarkSlot: false, directorMood: 'auto', stage: 'melt',
-    opacity: 0.36, exposure: 0.36, blurPx: 0, dimOverlay: 0.45, convOverlay: 0.52,
-    scale: 1, sat: 1, fit: 'cover', pauseOnBlur: true, adaptiveTint: true, bottomAura: true,
+    opacity: 0.36, exposure: 0.36, blurPx: 0, fit: 'cover', pauseOnBlur: true, adaptiveTint: true, bottomAura: true,
   });
 
   const WALLPAPER_SLOT_DEFAULTS = Object.freeze({
-    dark: Object.freeze({ opacity: 0.36, exposure: 0.36, convOverlay: 0.52 }),
-    light: Object.freeze({ opacity: 0.3, exposure: 0.3, convOverlay: 0.66 }),
+    dark: Object.freeze({ opacity: 0.36, exposure: 0.36 }),
+    light: Object.freeze({ opacity: 0.3, exposure: 0.3 }),
   });
 
   const LEGACY_MAP = Object.freeze({
@@ -89,20 +88,17 @@
   }
 
   function cloneWp(wp) {
-    const st = cloneSteam(wp.steam);
-    return {
-      effectiveSlotKey: wp.effectiveSlotKey,
-      activeSlotKey: wp.activeSlotKey,
-      syncLightDarkSlot: Boolean(wp.syncLightDarkSlot),
+    const st = cloneSteam(wp.steam), out = {
+      effectiveSlotKey: wp.effectiveSlotKey, activeSlotKey: wp.activeSlotKey, syncLightDarkSlot: Boolean(wp.syncLightDarkSlot),
       slots: { dark: cloneSlot(wp.slots?.dark), light: cloneSlot(wp.slots?.light) },
-      mediaPresets: cloneMediaPresets(wp.mediaPresets, {}),
-      config: isObj(wp.config) ? { ...wp.config } : {},
-      ...(st ? { steam: st } : {}),
-      ...(isObj(wp.diagnostics) ? { diagnostics: { ...wp.diagnostics } } : {}),
-      ...(typeof wp.studioBaseUrl === 'string' && wp.studioBaseUrl ? { studioBaseUrl: wp.studioBaseUrl } : {}),
-      ...(typeof wp.studioToken === 'string' && wp.studioToken ? { studioToken: wp.studioToken } : {}),
-      ...(wp.serverRunning !== undefined ? { serverRunning: Boolean(wp.serverRunning) } : {}),
+      mediaPresets: cloneMediaPresets(wp.mediaPresets, {}), config: isObj(wp.config) ? { ...wp.config } : {},
     };
+    if (st) out.steam = st;
+    if (isObj(wp.diagnostics)) out.diagnostics = { ...wp.diagnostics };
+    if (typeof wp.studioBaseUrl === 'string' && wp.studioBaseUrl) out.studioBaseUrl = wp.studioBaseUrl;
+    if (typeof wp.studioToken === 'string' && wp.studioToken) out.studioToken = wp.studioToken;
+    if (wp.serverRunning !== undefined) out.serverRunning = Boolean(wp.serverRunning);
+    return out;
   }
 
   function eqVal(a, b) {
@@ -125,202 +121,115 @@
   }
 
   function createDockStore(init = {}) {
-    const o = isObj(init) ? init : {};
-    const listeners = new Set();
-    const cfg0 = { ...DEFAULT_CONFIG, ...(isObj(o.config) ? o.config : null) };
-    const ov0 = isOv(o.themeOverride) ? o.themeOverride : (isOv(cfg0.themeOverride) ? cfg0.themeOverride : 'auto');
-    cfg0.themeOverride = ov0;
+    const o = isObj(init) ? init : {}, ls = new Set();
+    const c0 = { ...DEFAULT_CONFIG, ...(isObj(o.config) ? o.config : null) };
+    const ov0 = isOv(o.themeOverride) ? o.themeOverride : (isOv(c0.themeOverride) ? c0.themeOverride : 'auto');
+    c0.themeOverride = ov0;
     const th0 = isTheme(o.resolvedTheme) ? o.resolvedTheme : (isTheme(ov0) ? ov0 : 'dark');
-    const wp0 = isObj(o.wallpaper) ? o.wallpaper : {};
-
-    const sync0 = Boolean(wp0.syncLightDarkSlot);
-    const active0 = normSlot(wp0.activeSlotKey || wp0.effectiveSlotKey, th0);
-    const eff0 = sync0 ? 'dark' : normSlot(wp0.effectiveSlotKey, active0);
-
-    const state = {
-      config: cfg0,
-      themeOverride: ov0,
-      resolvedTheme: th0,
-      lang: typeof o.lang === 'string' && o.lang ? o.lang : (cfg0.language || 'auto'),
+    const w0 = isObj(o.wallpaper) ? o.wallpaper : {}, sy0 = Boolean(w0.syncLightDarkSlot);
+    const ac0 = normSlot(w0.activeSlotKey || w0.effectiveSlotKey, th0), ef0 = sy0 ? 'dark' : normSlot(w0.effectiveSlotKey, ac0);
+    const st = {
+      config: c0, themeOverride: ov0, resolvedTheme: th0,
+      lang: typeof o.lang === 'string' && o.lang ? o.lang : (c0.language || 'auto'),
       wallpaper: {
-        effectiveSlotKey: eff0,
-        activeSlotKey: active0,
-        syncLightDarkSlot: sync0,
-        slots: { dark: cloneSlot(wp0.slots?.dark), light: cloneSlot(wp0.slots?.light) },
-        mediaPresets: cloneMediaPresets(wp0.mediaPresets, {}),
-        config: isObj(wp0.config) ? { ...wp0.config } : {},
+        effectiveSlotKey: ef0, activeSlotKey: ac0, syncLightDarkSlot: sy0,
+        slots: { dark: cloneSlot(w0.slots?.dark), light: cloneSlot(w0.slots?.light) },
+        mediaPresets: cloneMediaPresets(w0.mediaPresets, {}), config: isObj(w0.config) ? { ...w0.config } : {},
       },
     };
-
-    const getState = () => ({
-      config: { ...state.config },
-      themeOverride: state.themeOverride,
-      resolvedTheme: state.resolvedTheme,
-      lang: state.lang,
-      wallpaper: cloneWp(state.wallpaper),
-    });
-
-    function notify(meta) {
-      if (!listeners.size) return;
-      const snap = getState();
-      for (const fn of [...listeners]) { try { fn(snap, meta || {}); } catch {} }
-    }
-
-    function subscribe(fn) {
-      if (!isFn(fn)) return () => {};
-      listeners.add(fn);
-      return () => { listeners.delete(fn); };
-    }
-
-    function applyWallpaper(wpState, silent) {
-      if (!isObj(wpState)) return getState().wallpaper;
-      const src = isObj(wpState.config) ? wpState.config : (isObj(wpState.cfg) ? wpState.cfg : wpState);
-      const nextSync = wpState.syncLightDarkSlot !== undefined
-        ? Boolean(wpState.syncLightDarkSlot)
-        : (src.syncLightDarkSlot !== undefined ? Boolean(src.syncLightDarkSlot) : state.wallpaper.syncLightDarkSlot);
-      const slotsSrc = isObj(wpState.slots) ? wpState.slots : (isObj(src.slots) ? src.slots : null);
-      const nextDark = slotsSrc && isObj(slotsSrc.dark) ? { ...state.wallpaper.slots.dark, ...cloneSlot(slotsSrc.dark) } : { ...state.wallpaper.slots.dark };
-      const nextLight = slotsSrc && isObj(slotsSrc.light) ? { ...state.wallpaper.slots.light, ...cloneSlot(slotsSrc.light) } : { ...state.wallpaper.slots.light };
-      const incomingActive = isTheme(wpState.activeSlotKey)
-        ? wpState.activeSlotKey
-        : (!nextSync && isTheme(wpState.slotKey)
-          ? wpState.slotKey
-          : (isTheme(src.activeSlotKey) ? src.activeSlotKey : null));
-      const nextActive = normSlot(incomingActive || state.wallpaper.activeSlotKey, state.resolvedTheme);
-      const nextEff = nextSync ? 'dark' : (isTheme(wpState.effectiveSlotKey) ? wpState.effectiveSlotKey : nextActive);
-      if (isObj(wpState.slotCfg)) Object.assign(nextEff === 'light' ? nextLight : nextDark, cloneSlot(wpState.slotCfg));
-      const presetsRaw = (Array.isArray(wpState.mediaPresets) || isObj(wpState.mediaPresets))
-        ? wpState.mediaPresets
-        : ((Array.isArray(src.mediaPresets) || isObj(src.mediaPresets)) ? src.mediaPresets : null);
-      const presets = presetsRaw !== null ? cloneMediaPresets(presetsRaw) : cloneMediaPresets(state.wallpaper.mediaPresets, {});
-
-      const mergedCfg = { ...state.wallpaper.config };
-      for (const [k, v] of Object.entries(src)) {
-        if (k !== 'slots' && k !== 'mediaPresets' && k !== 'config' && k !== 'cfg' && k !== 'slotCfg') mergedCfg[k] = v;
-      }
-      mergedCfg.syncLightDarkSlot = nextSync;
-      mergedCfg.activeSlotKey = nextActive;
-
-      state.wallpaper = {
-        effectiveSlotKey: nextEff,
-        activeSlotKey: nextActive,
-        syncLightDarkSlot: nextSync,
-        slots: { dark: nextDark, light: nextLight },
-        mediaPresets: presets,
-        config: mergedCfg,
-        ...(isObj(wpState.steam) ? { steam: cloneSteam(wpState.steam) } : (state.wallpaper.steam ? { steam: state.wallpaper.steam } : {})),
-        ...(isObj(wpState.diagnostics) ? { diagnostics: { ...wpState.diagnostics } } : (state.wallpaper.diagnostics ? { diagnostics: state.wallpaper.diagnostics } : {})),
-        ...(typeof wpState.studioBaseUrl === 'string' && wpState.studioBaseUrl ? { studioBaseUrl: wpState.studioBaseUrl } : (state.wallpaper.studioBaseUrl ? { studioBaseUrl: state.wallpaper.studioBaseUrl } : {})),
-        ...(typeof wpState.studioToken === 'string' && wpState.studioToken ? { studioToken: wpState.studioToken } : (state.wallpaper.studioToken ? { studioToken: state.wallpaper.studioToken } : {})),
-        ...(wpState.serverRunning !== undefined ? { serverRunning: Boolean(wpState.serverRunning) } : (state.wallpaper.serverRunning !== undefined ? { serverRunning: state.wallpaper.serverRunning } : {})),
-      };
+    const getState = () => ({ config: { ...st.config }, themeOverride: st.themeOverride, resolvedTheme: st.resolvedTheme, lang: st.lang, wallpaper: cloneWp(st.wallpaper) });
+    const notify = (m) => { if (!ls.size) return; const sn = getState(); for (const fn of [...ls]) try { fn(sn, m || {}); } catch {} };
+    const subscribe = (fn) => (!isFn(fn) ? () => {} : (ls.add(fn), () => { ls.delete(fn); }));
+    function applyWp(ws, silent) {
+      if (!isObj(ws)) return getState().wallpaper;
+      const src = isObj(ws.config) ? ws.config : (isObj(ws.cfg) ? ws.cfg : ws), cw = st.wallpaper;
+      const nSy = ws.syncLightDarkSlot !== undefined ? Boolean(ws.syncLightDarkSlot) : (src.syncLightDarkSlot !== undefined ? Boolean(src.syncLightDarkSlot) : cw.syncLightDarkSlot);
+      const ss = isObj(ws.slots) ? ws.slots : (isObj(src.slots) ? src.slots : null);
+      const nD = ss && isObj(ss.dark) ? { ...cw.slots.dark, ...cloneSlot(ss.dark) } : { ...cw.slots.dark };
+      const nL = ss && isObj(ss.light) ? { ...cw.slots.light, ...cloneSlot(ss.light) } : { ...cw.slots.light };
+      const inA = isTheme(ws.activeSlotKey) ? ws.activeSlotKey : (!nSy && isTheme(ws.slotKey) ? ws.slotKey : (isTheme(src.activeSlotKey) ? src.activeSlotKey : null));
+      const nA = normSlot(inA || cw.activeSlotKey, st.resolvedTheme), nE = nSy ? 'dark' : (isTheme(ws.effectiveSlotKey) ? ws.effectiveSlotKey : nA);
+      if (isObj(ws.slotCfg)) Object.assign(nE === 'light' ? nL : nD, cloneSlot(ws.slotCfg));
+      const pr = (Array.isArray(ws.mediaPresets) || isObj(ws.mediaPresets)) ? ws.mediaPresets : ((Array.isArray(src.mediaPresets) || isObj(src.mediaPresets)) ? src.mediaPresets : null);
+      const mc = { ...cw.config };
+      for (const [k, v] of Object.entries(src)) if (!/^(?:slots|mediaPresets|config|cfg|slotCfg)$/.test(k)) mc[k] = v;
+      mc.syncLightDarkSlot = nSy; mc.activeSlotKey = nA;
+      const nw = { effectiveSlotKey: nE, activeSlotKey: nA, syncLightDarkSlot: nSy, slots: { dark: nD, light: nL }, mediaPresets: pr !== null ? cloneMediaPresets(pr) : cloneMediaPresets(cw.mediaPresets, {}), config: mc };
+      if (isObj(ws.steam)) nw.steam = cloneSteam(ws.steam); else if (cw.steam) nw.steam = cw.steam;
+      if (isObj(ws.diagnostics)) nw.diagnostics = { ...ws.diagnostics }; else if (cw.diagnostics) nw.diagnostics = cw.diagnostics;
+      for (const k of ['studioBaseUrl', 'studioToken']) { if (typeof ws[k] === 'string' && ws[k]) nw[k] = ws[k]; else if (cw[k]) nw[k] = cw[k]; }
+      if (ws.serverRunning !== undefined) nw.serverRunning = Boolean(ws.serverRunning); else if (cw.serverRunning !== undefined) nw.serverRunning = cw.serverRunning;
+      st.wallpaper = nw;
       if (!silent) notify({ type: 'wallpaper' });
       return getState().wallpaper;
     }
-
-    const setWallpaperState = (wpState) => applyWallpaper(wpState, false);
-
-    function syncFromShell(snap) {
-      if (!isObj(snap)) return getState();
-      if (isObj(snap.config)) state.config = { ...state.config, ...snap.config };
-      const nextOv = isOv(snap.themeOverride) ? snap.themeOverride : (isOv(state.config.themeOverride) ? state.config.themeOverride : state.themeOverride);
-      state.themeOverride = nextOv;
-      state.config.themeOverride = nextOv;
-      const cand = snap.resolvedTheme || snap.effectiveTheme || snap.theme;
-      if (isTheme(cand)) state.resolvedTheme = cand;
-      else if (isTheme(nextOv)) state.resolvedTheme = nextOv;
-      if (typeof snap.lang === 'string' && snap.lang.trim()) state.lang = snap.lang.trim();
-      else if (typeof state.config.language === 'string' && state.config.language.trim()) state.lang = state.config.language.trim();
-      const wpSnap = isObj(snap.wallpaper) ? snap.wallpaper : (isObj(snap.wallpaperState) ? snap.wallpaperState : null);
-      if (wpSnap) applyWallpaper(wpSnap, true);
-      else if (!state.wallpaper.syncLightDarkSlot && isTheme(state.resolvedTheme)) {
-        state.wallpaper.effectiveSlotKey = state.wallpaper.activeSlotKey || state.resolvedTheme;
-      }
-      notify({ type: 'sync' });
-      return getState();
+    const setWallpaperState = (ws) => applyWp(ws, false);
+    function syncFromShell(sn) {
+      if (!isObj(sn)) return getState();
+      if (isObj(sn.config)) st.config = { ...st.config, ...sn.config };
+      const nO = isOv(sn.themeOverride) ? sn.themeOverride : (isOv(st.config.themeOverride) ? st.config.themeOverride : st.themeOverride);
+      st.themeOverride = st.config.themeOverride = nO;
+      const cd = sn.resolvedTheme || sn.effectiveTheme || sn.theme;
+      if (isTheme(cd)) st.resolvedTheme = cd; else if (isTheme(nO)) st.resolvedTheme = nO;
+      if (typeof sn.lang === 'string' && sn.lang.trim()) st.lang = sn.lang.trim();
+      else if (typeof st.config.language === 'string' && st.config.language.trim()) st.lang = st.config.language.trim();
+      const ws = isObj(sn.wallpaper) ? sn.wallpaper : (isObj(sn.wallpaperState) ? sn.wallpaperState : null);
+      if (ws) applyWp(ws, true);
+      else if (!st.wallpaper.syncLightDarkSlot && isTheme(st.resolvedTheme)) st.wallpaper.effectiveSlotKey = st.wallpaper.activeSlotKey || st.resolvedTheme;
+      notify({ type: 'sync' }); return getState();
     }
-
-    function getDefaultValue(key, slotKey) {
-      if (typeof key !== 'string' || !key) return undefined;
-      if (key.startsWith('wp.')) {
-        const sub = key.slice(3);
-        const sk = normSlot(slotKey, state.wallpaper.effectiveSlotKey || state.resolvedTheme);
-        const sm = WALLPAPER_SLOT_DEFAULTS[sk] || WALLPAPER_SLOT_DEFAULTS.dark;
-        if (Object.prototype.hasOwnProperty.call(sm, sub)) return sm[sub];
-        return Object.prototype.hasOwnProperty.call(WALLPAPER_DEFAULTS, sub) ? WALLPAPER_DEFAULTS[sub] : undefined;
+    function getDefaultValue(k, sk0) {
+      if (typeof k !== 'string' || !k) return undefined;
+      if (k.startsWith('wp.')) {
+        const sub = k.slice(3), sk = normSlot(sk0, st.wallpaper.effectiveSlotKey || st.resolvedTheme), sm = WALLPAPER_SLOT_DEFAULTS[sk] || WALLPAPER_SLOT_DEFAULTS.dark;
+        return Object.prototype.hasOwnProperty.call(sm, sub) ? sm[sub] : (Object.prototype.hasOwnProperty.call(WALLPAPER_DEFAULTS, sub) ? WALLPAPER_DEFAULTS[sub] : undefined);
       }
-      return Object.prototype.hasOwnProperty.call(DEFAULT_CONFIG, key) ? DEFAULT_CONFIG[key] : undefined;
+      return Object.prototype.hasOwnProperty.call(DEFAULT_CONFIG, k) ? DEFAULT_CONFIG[k] : undefined;
     }
-
-    function readWpVal(sub, slotKey) {
-      const wp = state.wallpaper;
-      const sk = isTheme(slotKey) ? slotKey : (wp.syncLightDarkSlot ? 'dark' : normSlot(wp.effectiveSlotKey, state.resolvedTheme));
-      const slot = wp.slots?.[sk] || {}, cfg = wp.config || {};
-      if (sub === 'opacity' || sub === 'exposure') return slot.exposure ?? slot.opacity ?? cfg.exposure ?? cfg.opacity;
-      if (sub === 'syncLightDarkSlot') return Boolean(wp.syncLightDarkSlot);
-      if (sub === 'adaptiveTint') return cfg.adaptiveTint;
-      if (sub === 'bottomAura') return slot.advanced?.bottomAura ?? cfg.advanced?.bottomAura ?? slot.bottomAura ?? cfg.bottomAura;
-      return slot[sub] !== undefined ? slot[sub] : cfg[sub];
+    function readWpVal(sub, sk0) {
+      const w = st.wallpaper, sk = isTheme(sk0) ? sk0 : (w.syncLightDarkSlot ? 'dark' : normSlot(w.effectiveSlotKey, st.resolvedTheme)), sl = w.slots?.[sk] || {}, c = w.config || {};
+      if (sub === 'opacity' || sub === 'exposure') return sl.exposure ?? sl.opacity ?? c.exposure ?? c.opacity;
+      if (sub === 'syncLightDarkSlot') return Boolean(w.syncLightDarkSlot);
+      if (sub === 'adaptiveTint') return c.adaptiveTint;
+      if (sub === 'bottomAura') return sl.advanced?.bottomAura ?? c.advanced?.bottomAura ?? sl.bottomAura ?? c.bottomAura;
+      return sl[sub] !== undefined ? sl[sub] : c[sub];
     }
-
-    function isModified(key, slotKey) {
-      if (typeof key !== 'string' || !key) return false;
-      const def = getDefaultValue(key, slotKey);
-      if (def === undefined) return false;
-      if (key.startsWith('wp.')) {
-        const cur = readWpVal(key.slice(3), slotKey);
-        return cur !== undefined && cur !== null && !eqVal(cur, def);
-      }
-      const raw = state.config[key];
-      return raw !== undefined && raw !== null && !eqVal(normCfgVal(key, raw), def);
+    function isModified(k, sk) {
+      if (typeof k !== 'string' || !k) return false;
+      const d = getDefaultValue(k, sk); if (d === undefined) return false;
+      if (k.startsWith('wp.')) { const v = readWpVal(k.slice(3), sk); return v != null && !eqVal(v, d); }
+      const r = st.config[k]; return r != null && !eqVal(normCfgVal(k, r), d);
     }
-
-    function setConfigKey(key, val, ctx) {
-      if (typeof key !== 'string' || !key) return Promise.resolve(null);
-      if (key.startsWith('wp.')) {
-        const sub = key.slice(3);
-        const isSynced = Boolean(state.wallpaper.syncLightDarkSlot);
-        const sk = isSynced ? 'dark' : normSlot(state.wallpaper.effectiveSlotKey, state.resolvedTheme);
-        const p = sub === 'opacity'
-          ? { opacity: val, exposure: val }
-          : (sub === 'bottomAura' ? { advanced: { ...(isObj(state.wallpaper.slots?.[sk]?.advanced) ? state.wallpaper.slots[sk].advanced : null), bottomAura: Boolean(val) } } : { [sub]: val });
-        applyWallpaper({ slots: { [sk]: p }, config: p }, false);
-        const savePayload = isSynced ? { slot: sk, ...p } : { activeSlotKey: sk, slot: sk, ...p };
-        if (isFn(ctx?.callWallpaper)) return Promise.resolve(ctx.callWallpaper('save-config', savePayload));
-        return Promise.resolve({ ok: true });
+    function setConfigKey(k, v, x) {
+      if (typeof k !== 'string' || !k) return Promise.resolve(null);
+      if (k.startsWith('wp.')) {
+        const sub = k.slice(3), sy = Boolean(st.wallpaper.syncLightDarkSlot), sk = sy ? 'dark' : normSlot(st.wallpaper.effectiveSlotKey, st.resolvedTheme);
+        const p = sub === 'opacity' ? { opacity: v, exposure: v } : (sub === 'bottomAura' ? { advanced: { ...(isObj(st.wallpaper.slots?.[sk]?.advanced) ? st.wallpaper.slots[sk].advanced : null), bottomAura: Boolean(v) } } : { [sub]: v });
+        applyWp({ slots: { [sk]: p }, config: p }, false);
+        return isFn(x?.callWallpaper) ? Promise.resolve(x.callWallpaper('save-config', sy ? { slot: sk, ...p } : { activeSlotKey: sk, slot: sk, ...p })) : Promise.resolve({ ok: true });
       }
-      state.config[key] = val;
-      if (key === 'themeOverride' && isOv(val)) {
-        state.themeOverride = val;
-        state.resolvedTheme = isTheme(val) ? val : detectHostTheme(ctx);
-      }
-      if ((key === 'language' || key === 'lang') && typeof val === 'string') state.lang = val;
-      notify({ type: 'config', key, value: val });
-      if (isFn(ctx?.patchConfig)) return Promise.resolve(ctx.patchConfig({ [key]: val }));
-      if (isFn(ctx?.setSetting)) return Promise.resolve(ctx.setSetting(key, val));
-      const win = ctx?.win || (typeof window !== 'undefined' ? window : G);
-      if (isFn(win?.__agPrismSetting)) { try { win.__agPrismSetting(JSON.stringify({ key, value: val })); } catch {} }
+      st.config[k] = v;
+      if (k === 'themeOverride' && isOv(v)) { st.themeOverride = v; st.resolvedTheme = isTheme(v) ? v : detectHostTheme(x); }
+      if ((k === 'language' || k === 'lang') && typeof v === 'string') st.lang = v;
+      notify({ type: 'config', key: k, value: v });
+      if (isFn(x?.patchConfig)) return Promise.resolve(x.patchConfig({ [k]: v }));
+      if (isFn(x?.setSetting)) return Promise.resolve(x.setSetting(k, v));
+      const w = x?.win || (typeof window !== 'undefined' ? window : G);
+      if (isFn(w?.__agPrismSetting)) try { w.__agPrismSetting(JSON.stringify({ key: k, value: v })); } catch {}
       return Promise.resolve({ ok: true });
     }
-
-    function setThemeMode(mode, ctx) {
-      const target = isOv(mode) ? mode : (state.resolvedTheme === 'dark' ? 'light' : 'dark');
-      const win = ctx?.win || (typeof window !== 'undefined' ? window : G);
-      const toggleFn = isFn(win?.__agPrismToggleTheme) ? win.__agPrismToggleTheme : (isFn(G?.__agPrismToggleTheme) ? G.__agPrismToggleTheme : null);
-      if (toggleFn) {
-        let res = null;
-        try { res = toggleFn(target); } catch {}
-        const nextOv = isOv(res?.themeOverride) ? res.themeOverride : target;
-        const nextEff = isTheme(res?.effectiveTheme) ? res.effectiveTheme : (isTheme(nextOv) ? nextOv : detectHostTheme(ctx));
-        state.themeOverride = nextOv;
-        state.config.themeOverride = nextOv;
-        state.resolvedTheme = nextEff;
-        notify({ type: 'theme', themeOverride: nextOv, resolvedTheme: nextEff });
-        return Promise.resolve(res || { ok: true, themeOverride: nextOv, effectiveTheme: nextEff });
+    function setThemeMode(m, x) {
+      const tg = isOv(m) ? m : (st.resolvedTheme === 'dark' ? 'light' : 'dark'), w = x?.win || (typeof window !== 'undefined' ? window : G);
+      const fn = isFn(w?.__agPrismToggleTheme) ? w.__agPrismToggleTheme : (isFn(G?.__agPrismToggleTheme) ? G.__agPrismToggleTheme : null);
+      if (fn) {
+        let r = null; try { r = fn(tg); } catch {}
+        const nO = isOv(r?.themeOverride) ? r.themeOverride : tg, nE = isTheme(r?.effectiveTheme) ? r.effectiveTheme : (isTheme(nO) ? nO : detectHostTheme(x));
+        st.themeOverride = st.config.themeOverride = nO; st.resolvedTheme = nE;
+        notify({ type: 'theme', themeOverride: nO, resolvedTheme: nE });
+        return Promise.resolve(r || { ok: true, themeOverride: nO, effectiveTheme: nE });
       }
-      return setConfigKey('themeOverride', target, ctx);
+      return setConfigKey('themeOverride', tg, x);
     }
-
     return { getState, subscribe, syncFromShell, setConfigKey, setThemeMode, setWallpaperState, getDefaultValue, isModified };
   }
 

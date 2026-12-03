@@ -4,9 +4,10 @@ const a=f(),g=r||(typeof globalThis!=='undefined'?globalThis:typeof window!=='un
 g.__agPrismDockSystemModules=a;if(typeof window!=='undefined'&&window&&window!==g)window.__agPrismDockSystemModules=a;
 if(typeof module==='object'&&module.exports)module.exports=a;
 })(typeof globalThis!=='undefined'?globalThis:typeof window!=='undefined'?window:this,function(){'use strict';
-const M=Object.freeze(Object.fromEntries('wallpaper:tabWallpaper:modDescWallpaper mascot:tabMascot:modDescMascot ai:tabAi:modDescAi telemetry:wsTelModule:modDescTelemetry periodicModelPicker:wsPicker2d:modDescPeriodic effortSlider:wsEffortModule:modDescEffort projectPartitions:wsProjectPartitions:modDescPartitions omniViewer:wsOmniModule:modDescOmni sidebarStudio:wsSidebarStudio:modDescSidebar'.split(' ').map((s)=>{const[k,a,b]=s.split(':');return[k,[a,b]];})));
+const M=Object.freeze(Object.fromEntries('wallpaper:tabWallpaper:modDescWallpaper mascot:tabMascot:modDescMascot ai:tabAi:modDescAi telemetry:wsTelModule:modDescTelemetry periodicModelPicker:wsPicker2d:modDescPeriodic omniViewer:wsOmniModule:modDescOmni sidebarStudio:wsSidebarStudio:modDescSidebar'.split(' ').map((s)=>{const[k,a,b]=s.split(':');return[k,[a,b]];})));
 const DN=Object.freeze({'wallpaper-scene-engine':'dlcSceneName','periodic-keyboard-3d':'dlcPeriodic3dName'});
-const TG=Object.freeze({'pure-css':['modTagCss','dock-tag-css'],'canvas-gpu':['modTagGpu','dock-tag-gpu'],'host-dom':['modTagHostDom','dock-tag-dom']});
+const IMP=Object.freeze({'high-gpu':['modTagGpu','dock-tag-gpu'],medium:['modTagMedium','dock-tag-medium'],light:['modTagLight','dock-tag-light']});
+const impactOf=(m)=>{if(m?.impactLevel&&IMP[m.impactLevel])return IMP[m.impactLevel];const ts=Array.isArray(m?.tags)?m.tags:[];if(ts.includes('canvas-gpu')||ts.includes('gpu'))return IMP['high-gpu'];if(ts.includes('pure-css')||ts.includes('css'))return IMP.light;return IMP.medium;};
 const fbH=()=>{
   const gB=(x)=>x?.bridges||(typeof globalThis!=='undefined'?globalThis.__agPrismDockBridges:null),gK=(x)=>x?.uiKit||(typeof globalThis!=='undefined'?globalThis.__agPrismDockUiKit:null);
   const mk=(d,tg,cl,tx,at,ks)=>{const n=d.createElement(tg);if(cl)n.className=cl;if(tx!=null&&tx!=='')n.textContent=String(tx);if(at)for(const[k,v]of Object.entries(at))if(v!=null&&v!==false)n.setAttribute(k,v===true?'':String(v));if(ks)for(const c of ks)if(c)n.appendChild(c);return n;};
@@ -20,7 +21,8 @@ function renderModules(ct,ctx,H0){
   const st=(ctx&&ctx.state)||{},stale=()=>ct.__agDockSysModSeq!==seq||(st.activeSubtab&&st.activeSubtab!=='modules');
   clr(ct);const cfg=st.config||st.cfg||{};let showDlc=cfg.showDownloadableContent!==false;
   const mLbl=(id)=>M[id]?t(ctx,M[id][0]):id,dLbl=(p)=>p.name||(DN[p.id]?t(ctx,DN[p.id]):p.id);
-  const errNode=(e,cb)=>{const k=gK(ctx);if(k?.createHumanErrorCard)return k.createHumanErrorCard(e,(id)=>{if((id==='retry'||id==='retry-uninstall')&&cb)cb();else gB(ctx)?.runHumanErrorAction?.(id,{ctx,onRetry:cb});},ctx);const h=gB(ctx)?.formatClientHumanError?.(e,st,d,ctx?.win)||{what:t(ctx,'er.gen.w')};return mk(d,'div','dock-human-error','',{role:'alert'},[mk(d,'div','err-what',h.what),h.why?mk(d,'div','err-why',h.why):0,h.action?mk(d,'div','err-action',h.action):0]);};
+  const focusZip=()=>{const box=ct.querySelector?.('#dlc-offline-import');if(box){try{box.scrollIntoView?.({behavior:'smooth',block:'center'});}catch{}box.classList?.add?.('prism-shuttle-pulse');setTimeout(()=>box.classList?.remove?.('prism-shuttle-pulse'),1800);try{box.querySelector?.('input')?.focus?.();}catch{}}};
+  const errNode=(e,cb,slot)=>{const k=gK(ctx);return k?.createHumanErrorCard?k.createHumanErrorCard(e,(id)=>{if((id==='retry'||id==='retry-uninstall')&&cb)cb();else if(id==='import-zip')focusZip();else gB(ctx)?.runHumanErrorAction?.(id,{ctx,onRetry:cb});},ctx,{onDismiss:()=>clr(slot)}):mk(d,'div','dock-human-error',t(ctx,'er.gen.w'),{role:'alert'});};
 
   const dlcSw=mkSw(d,showDlc,t(ctx,'sysShowDlcToggle'),(nx,b)=>{
     showDlc=nx;setSw(b,nx);if(typeof ctx?.patchConfig==='function')ctx.patchConfig({showDownloadableContent:nx},{rerender:false});else try{cfg.showDownloadableContent=nx;}catch{}void load();
@@ -36,7 +38,7 @@ function renderModules(ct,ctx,H0){
     const p=String(zIn.value||'').trim();clr(zEr);
     if(!p)return ctx?.toast?.(t(ctx,'dock.sys.dlcZipEmpty'),'warn');
     zBt.disabled=true;
-    void cd(ctx,'dlc-import-zip',{zipPath:p}).then((r)=>{if(stale())return;zBt.disabled=false;if(r?.ok){zIn.value='';ctx?.toast?.(t(ctx,'dock.sys.dlcImported'),'ok');void load();}else{zEr.appendChild(errNode(r||{code:'dlc_download_failed'}));er(ctx,r||{code:'dlc_download_failed'});}}).catch((e)=>{if(!stale()){zBt.disabled=false;er(ctx,e);}});
+    void cd(ctx,'dlc-import-zip',{zipPath:p}).then((r)=>{if(stale())return;zBt.disabled=false;if(r?.ok){zIn.value='';ctx?.toast?.(t(ctx,'dock.sys.dlcImported'),'ok');void load();}else{zEr.appendChild(errNode(r||{code:'dlc_download_failed'},null,zEr));er(ctx,r||{code:'dlc_download_failed'});}}).catch((e)=>{if(!stale()){zBt.disabled=false;zEr.appendChild(errNode(e||{code:'dlc_download_failed'},null,zEr));er(ctx,e);}});
   });
   ct.appendChild(mk(d,'section','dock-card','',{id:'dlc-offline-import','data-field-id':'dlc-offline-import','data-dock-section':'dlc-offline'},[mk(d,'h3','dock-card-title',t(ctx,'dlcOfflineTitle')),mk(d,'div','dock-inline-group','',0,[zIn,zBt]),zEr]));
 
@@ -47,11 +49,11 @@ function renderModules(ct,ctx,H0){
     const eS=mk(d,'div','dock-slot'),pr=mk(d,'div','dock-dlc-progress','',{hidden:true},[mk(d,'span','dock-muted',t(ctx,'dlcInstalling')),mk(d,'div','telemetry-bar-track','',0,[mk(d,'div','telemetry-bar-fill','',{style:'width:68%'})])]),ac=mk(d,'div','dock-btn-row');
     if(!ins){
       const ib=mk(d,'button','dock-btn dock-btn-sm dock-btn-primary',t(ctx,'dock.sys.install'),{type:'button','data-dock-action':'dlc-install','data-dlc-id':p.id});
-      const go=()=>{ib.disabled=true;pr.hidden=false;clr(eS);void cd(ctx,'dlc-install',p.id==='wallpaper-scene-engine'?{packId:p.id,localBridge:true}:{packId:p.id}).then((r)=>{if(stale())return;ib.disabled=false;pr.hidden=true;if(r?.ok){ctx?.toast?.(t(ctx,'dock.sys.dlcInstalledToast'),'ok');void load();}else{eS.appendChild(errNode(r||{code:'dlc_download_failed'},go));er(ctx,r||{code:'dlc_download_failed'},go);}}).catch((e)=>{if(!stale()){ib.disabled=false;pr.hidden=true;er(ctx,e,go);}});};
+      const go=()=>{ib.disabled=true;pr.hidden=false;clr(eS);void cd(ctx,'dlc-install',p.id==='wallpaper-scene-engine'?{packId:p.id,localBridge:true}:{packId:p.id}).then((r)=>{if(stale())return;ib.disabled=false;pr.hidden=true;if(r?.ok){ctx?.toast?.(t(ctx,'dock.sys.dlcInstalledToast'),'ok');void load();}else{eS.appendChild(errNode(r||{code:'dlc_download_failed'},go,eS));er(ctx,r||{code:'dlc_download_failed'},go);}}).catch((e)=>{if(!stale()){ib.disabled=false;pr.hidden=true;eS.appendChild(errNode(e||{code:'dlc_download_failed'},go,eS));er(ctx,e,go);}});};
       ib.addEventListener('click',go);ac.appendChild(ib);
     }else{
       const nx=slp||!en,tb=mk(d,'button','dock-btn dock-btn-sm'+(nx?' dock-btn-primary':''),t(ctx,nx?'aiSuggesterEnable':'dlcBtnDisable'),{type:'button','data-dock-action':nx?'dlc-enable':'dlc-disable','data-dlc-id':p.id});
-      tb.addEventListener('click',()=>{tb.disabled=true;clr(eS);void cd(ctx,'dlc-set-enabled',{id:p.id,packId:p.id,enabled:nx}).then((r)=>{if(stale())return;tb.disabled=false;if(r?.ok){ctx?.toast?.(r.autoEnabledParent?t(ctx,'modAutoEnabledParent',{name:mLbl(r.autoEnabledParent)}):t(ctx,'statusSaved'),r.autoEnabledParent?'info':'ok');ctx?.refresh?.(r.config?{config:r.config}:{});void load();}else{eS.appendChild(errNode(r||{code:'unknown_error'}));er(ctx,r||{code:'unknown_error'});}}).catch((e)=>{if(!stale()){tb.disabled=false;er(ctx,e);}});});
+      tb.addEventListener('click',()=>{tb.disabled=true;clr(eS);void cd(ctx,'dlc-set-enabled',{id:p.id,packId:p.id,enabled:nx}).then((r)=>{if(stale())return;tb.disabled=false;if(r?.ok){ctx?.toast?.(r.autoEnabledParent?t(ctx,'modAutoEnabledParent',{name:mLbl(r.autoEnabledParent)}):t(ctx,'statusSaved'),r.autoEnabledParent?'info':'ok');ctx?.refresh?.(r.config?{config:r.config}:{});void load();}else{eS.appendChild(errNode(r||{code:'unknown_error'},null,eS));er(ctx,r||{code:'unknown_error'});}}).catch((e)=>{if(!stale()){tb.disabled=false;eS.appendChild(errNode(e||{code:'unknown_error'},null,eS));er(ctx,e);}});});
       const ub=mk(d,'button','dock-btn dock-btn-sm dock-btn-danger',t(ctx,'dock.sys.uninstall'),{type:'button','data-dock-action':'dlc-uninstall','data-dlc-id':p.id});
       ub.addEventListener('click',()=>{
         const run=async()=>{const r=await cd(ctx,'dlc-uninstall',{packId:p.id,id:p.id});if(r?.ok){ctx?.toast?.(t(ctx,'dock.sys.dlcRemoved'),'ok');void load();return true;}er(ctx,r||{code:'dlc_files_locked'});return false;};
@@ -63,7 +65,8 @@ function renderModules(ct,ctx,H0){
   };
 
   const mkMod=(m,dm)=>{
-    const lbl=mLbl(m.id),dk=M[m.id]?.[1],tgs=mk(d,'div','dock-mod-tags','',0,!m.enabled?[mk(d,'span','micro-badge dock-tag-zero',t(ctx,'modTagZero'))]:(m.tags||[]).filter((x)=>TG[x]).map((tg)=>mk(d,'span',`micro-badge ${TG[tg][1]}`,t(ctx,TG[tg][0]))));
+    const lbl=mLbl(m.id),dk=M[m.id]?.[1],[ik,ic]=impactOf(m);
+    const tgs=mk(d,'div','dock-mod-tags','',0,[!m.enabled?mk(d,'span','micro-badge dock-tag-zero',t(ctx,'modTagZero')):mk(d,'span',`micro-badge ${ic}`,t(ctx,ik))]);
     const sw=mkSw(d,!!m.enabled,lbl,(nx,b)=>{
       b.disabled=true;
       if(!nx){
@@ -87,8 +90,8 @@ function renderModules(ct,ctx,H0){
     const ms=Array.isArray(cr?.modules)?cr.modules:[];
     if(!ms.length)return tree.appendChild(mk(d,'p','dock-muted',t(ctx,'dock.sys.noModules')));
     const aIds=new Set();for(const m of ms)for(const x of(m.attachedDlcs||[]))if(x?.id)aIds.add(x.id);
-    for(const[grp,sk,tk]of[['standalone','modules-standalone','sysModGrpStandalone'],['embedded','modules-embedded','sysModGrpEmbedded']]){
-      const list=ms.filter((m)=>(m.group||'embedded')===grp);if(!list.length)continue;
+    for(const[cat,sk,tk]of[['visual','modules-standalone','sysModGrpStandalone'],['tools','modules-embedded','sysModGrpEmbedded']]){
+      const list=ms.filter((m)=>{const c=m.category||(m.group==='standalone'?'visual':'tools');return c===cat;});if(!list.length)continue;
       tree.appendChild(mk(d,'section','dock-card','',{'data-dock-section':sk},[mk(d,'h3','dock-card-title',t(ctx,tk)),mk(d,'div','dock-module-list','',0,list.map((m)=>mkMod(m,dm)))]));
     }
     const ex=[...dm.values()].filter((p)=>!aIds.has(p.id)&&p.id!=='lithos-demo'&&(p.installed||showDlc));

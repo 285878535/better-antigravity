@@ -53,7 +53,7 @@ function render(ct,x){
   add(root,[bCard,pCard,fCard,foot]);
 
   const st={profiles:[],bindings:{thought:{mode:'off',profileId:'',modelOverride:''},suggester:{enabled:false,profileId:'',modelOverride:''},promptEnhancer:{enabled:false,profileId:'',modelOverride:''}}};
-  let deg={thought:0,suggester:0,promptEnhancer:0};
+  let deg={thought:0,suggester:0};
   const applySt=(s)=>{
     if(!s||typeof s!=='object')return;
     if(Array.isArray(s.profiles))st.profiles=s.profiles;
@@ -104,14 +104,14 @@ function render(ct,x){
     applySt(r?.state||r);const fb=r?.fallbackSummary||{},rb=fb.rebound||{},dg=fb.degraded||{};
     const rIds=Object.values(rb).filter(Boolean),dKs=Object.keys(dg);
     if(dg.thought==='machine'){setCfg(x,'thoughtTranslate','machine');deg.thought=1;}
-    if(dg.suggester)deg.suggester=1;if(dg.promptEnhancer)deg.promptEnhancer=1;
+    if(dg.suggester)deg.suggester=1;
     rAll(true);
     if(op==='enable')return void x?.toast?.(t('statusSaved'),'ok');
     const nm=p?.name||p?.id||'';
     const msg=rIds.length?t(op==='disable'?'aiDisabledRebound':'aiDeletedRebound',{name:nm,next:st.profiles.find((z)=>z.id===rIds[0])?.name||rIds[0]}):dKs.length?t(op==='disable'?'aiDisabledDegraded':'aiDeletedDegraded',{name:nm}):t('aiDeletedPlain',{name:nm});
     const acts=r?.undoToken?[{label:t('toastUndo'),primary:true,onClick:async()=>{
       const u=await callD(x,'llm-undo-delete',{undoToken:r.undoToken});if(stale())return;
-      if(u&&u.ok!==false){deg={thought:0,suggester:0,promptEnhancer:0};applySt(u.state||u);if(st.bindings.thought.mode==='llm')setCfg(x,'thoughtTranslate','ai');rAll(true);x?.toast?.(t('aiRestoredProfile'),'ok');}
+      if(u&&u.ok!==false){deg={thought:0,suggester:0};applySt(u.state||u);if(st.bindings.thought.mode==='llm')setCfg(x,'thoughtTranslate','ai');rAll(true);x?.toast?.(t('aiRestoredProfile'),'ok');}
       else if(u?.code==='undo_expired')x?.toast?.(t('aiUndoExpired'),'warn');
       else sErr(x,u||{code:'unknown_error'});
     }}]:[];
@@ -146,9 +146,10 @@ function render(ct,x){
   };
 
   const rFeat=()=>{
-    clr(fBody);const cfg=gCfg(x),av=avail(),m=cfg.thoughtTranslate||(st.bindings.thought.mode==='llm'?'ai':st.bindings.thought.mode)||'off';
+    clr(fBody);const cfg=gCfg(x),av=avail(),bTh=st.bindings.thought||{},bAi=bTh.mode==='llm'&&Boolean(bTh.profileId);
+    const m=(bAi&&(!cfg.thoughtTranslate||cfg.thoughtTranslate==='off'))?'ai':(cfg.thoughtTranslate||(bTh.mode==='llm'?'ai':bTh.mode)||'off');
     const ttB=E('div','dock-subblock','',{'data-dock-feature':'thought'});
-    const ttS=mkSeg(d,[{value:'off',label:t('dock.common.off')},{value:'machine',label:t('dock.ai.machine')},{value:'ai',label:t('dock.ai.aiMode')}],m,(nx)=>{deg.thought=0;setCfg(x,'thoughtTranslate',nx);const pid=st.bindings.thought.profileId||av[0]?.id||'';if(nx==='ai'&&pid)svBind({thought:{mode:'llm',profileId:pid}});else if(nx!=='ai')svBind({thought:{mode:nx}});else rFeat();},'thoughtTranslate');
+    const ttS=mkSeg(d,[{value:'off',label:t('dock.common.off')},{value:'machine',label:t('dock.ai.machine')},{value:'ai',label:t('dock.ai.aiMode')}],m,(nx)=>{deg.thought=0;setCfg(x,'thoughtTranslate',nx);const pid=st.bindings.thought.profileId||av[0]?.id||'';if(nx==='ai'&&pid){st.bindings.thought={...st.bindings.thought,mode:'llm',profileId:pid};svBind({thought:{mode:'llm',profileId:pid}});}else if(nx!=='ai'){st.bindings.thought={...st.bindings.thought,mode:nx};svBind({thought:{mode:nx}});}else rFeat();},'thoughtTranslate');
     ttB.appendChild(add(E('div','dock-row is-stacked','',{'data-prism-control':'thoughtTranslate'}),[E('span','dock-row-title',t('dock.ai.thoughtTranslator')),ttS]));
     if(deg.thought&&m==='machine')ttB.appendChild(E('div','micro-badge is-ok',t('aiThoughtFallbackNote'),{'data-testid':'prism-ai-thought-fallback'}));
     if(m==='ai'){
@@ -158,7 +159,7 @@ function render(ct,x){
         bBind('thought',st.bindings.thought,(dd)=>{const pid=dd.profileId!==undefined?dd.profileId:st.bindings.thought.profileId,ov=dd.modelOverride!==undefined?dd.modelOverride:st.bindings.thought.modelOverride;svBind({thought:{mode:pid?'llm':'off',profileId:pid,modelOverride:ov}});}),
       ]);
     }
-    add(fBody,[ttB,togBlk('suggester','dock.ai.promptSuggester','toggle-suggester'),togBlk('promptEnhancer','aiPromptEnhancer','toggle-prompt-enhancer')]);
+    add(fBody,[ttB,togBlk('suggester','dock.ai.promptSuggester','toggle-suggester')]);
   };
   const rProf=(force)=>{
     if(!force&&pCard.querySelector?.('[data-testid="prism-ai-profile-editor"]'))return;
@@ -188,7 +189,6 @@ function getSearchItems(x){
     ['ai-thought-trigger','ai-bindings-section','dock.ai.thoughtTrigger','thought trigger preload expand','thoughtTrigger'],
     ['ai-thought-view','ai-bindings-section','dock.ai.thoughtView','thought layout bilingual immersive','thoughtView'],
     ['ai-prompt-suggester','ai-bindings-section','dock.ai.promptSuggester','prompt suggester autocomplete account custom model'],
-    ['ai-prompt-enhancer','ai-bindings-section','aiPromptEnhancer','prompt enhancer optimize rewrite account'],
     ['ai-disable-module','ai-footer','dock.ai.disableTab','disable hide ai clear cache api keys'],
   ].map(([id,section,tk,keywords,key])=>({id,tab:'ai',section,fieldId:key||section,...(key?{key}:null),label:tr(x,tk),keywords}));
 }

@@ -150,17 +150,10 @@ function mountSceneTab(slot,c,gen,eff,wp,cfg,sn){
   clr(slot);slot.appendChild(dv(c,'empty-state-muted',null,{...td('scene-loading'),text:tx(c,'dock.sys.loadingModules')}));
   const ok=()=>ui.renderGen===gen&&ui.subtab==='scene'&&slot.parentNode&&slot.isConnected!==false;
   const showFail=(err)=>{
-    if(!ok())return;
-    clr(slot);
+    if(!ok())return;clr(slot);
     const kit=c?.uiKit||gw('__agPrismDockUiKit'),retry=()=>mountSceneTab(slot,c,gen,eff,wp,cfg,sn);
-    if(Fn(kit?.createHumanErrorCard)){slot.appendChild(kit.createHumanErrorCard(c,err||{code:'dlc_download_failed'},(id)=>{if(id==='retry')retry();}));return;}
-    const br=c?.bridges||gw('__agPrismDockBridges'),he=Fn(br?.formatClientHumanError)?br.formatClientHumanError(c,err||{code:'dlc_download_failed'}):null;
-    slot.appendChild(dv(c,'dock-human-error',[
-      dv(c,'err-what',null,{text:he?.what||tx(c,'er.dlc.w')}),
-      dv(c,'err-why',null,{text:he?.why||tx(c,'er.dlc.y')}),
-      dv(c,'err-action',null,{text:he?.action||tx(c,'er.dlc.a')}),
-      dv(c,'dock-human-error-foot',[bt(c,'btn-subtle dock-btn-sm',tx(c,'errAct.retry'),retry,'scene-retry')]),
-    ],{role:'alert',...td('scene-error')}));
+    if(Fn(kit?.createHumanErrorCard)){slot.appendChild(kit.createHumanErrorCard(c,err||{code:'dlc_download_failed'},(id)=>{if(id==='retry')retry();},{onDismiss:()=>clr(slot)}));return;}
+    slot.appendChild(dv(c,'dock-human-error',[dv(c,'err-what',null,{text:tx(c,'er.dlc.w')}),dv(c,'dock-human-error-foot',[bt(c,'btn-subtle dock-btn-sm',tx(c,'errAct.retry'),retry,'scene-retry')])],{role:'alert',...td('scene-error')}));
   };
   if(!Fn(c?.callDock))return showFail({code:'bridge_offline'});
   ui.weP=ui.weP||Promise.resolve(c.callDock('we-scene-props-open',{})).finally(()=>{ui.weP=null;});

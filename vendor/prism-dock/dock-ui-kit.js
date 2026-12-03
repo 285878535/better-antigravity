@@ -97,15 +97,20 @@ function createSubTabs(a,b,c,d){
   for(const i of its){if(!isO(i)||!i.id)continue;const id=String(i.id),on=id===cur,bt=mk(x,'button',{type:'button',class:on?'dock-subtab-btn is-active':'dock-subtab-btn',text:String(i.label||id),attrs:{role:'tab','data-subtab':id,'aria-selected':on?'true':'false','data-testid':i.testId||`prism-subtab-${id}`},on:{click(ev){ev?.stopPropagation?.();if(id===cur)return;setActive(id);onC?.(id,bt);}}});bs.set(id,bt);bar.appendChild(bt);}
   bar.setActive=setActive;return bar;
 }
-function createHumanErrorCard(a,b,c){
+function createHumanErrorCard(a,b,c,d){
   const ef=isO(a)&&('what'in a||'message'in a||'code'in a||'humanError'in a),x=ef?(c||null):a,raw=ef?a:b,onA=isF(ef?b:c)?(ef?b:c):null;
+  const opt=isO(d)?d:(ef?(isO(c)?c:null):(!isF(c)&&isO(c)?c:null)),onD=isF(opt?.onDismiss)?opt.onDismiss:(isF(x?.onDismiss)?x.onDismiss:null);
   const br=x?.bridges||G?.__agPrismDockBridges||(typeof window!=='undefined'?window.__agPrismDockBridges:null);
   const he=br?.formatClientHumanError?br.formatClientHumanError(raw,x?.state||'en',gD(x),x?.win):{what:String(raw?.what||tx(x,'er.gen.w','')),why:String(raw?.why||''),action:String(raw?.action||''),actionId:raw?.actionId||'retry'};
-  const ks=[mk(x,'div',{class:'err-what',text:he.what}),he.why?mk(x,'div',{class:'err-why',text:he.why}):null,he.action?mk(x,'div',{class:'err-action',text:he.action}):null].filter(Boolean);
+  const clLbl=tx(x,'actClose','Close');
+  let card=null;
+  const clB=mk(x,'button',{type:'button',class:'dock-human-error-close',text:'\u00d7',title:clLbl,attrs:{'aria-label':clLbl,'data-error-dismiss':'1'},on:{click(ev){ev?.stopPropagation?.();try{card?.remove?.();}catch{}try{onD?.();}catch{}}}});
+  const ks=[mk(x,'div',{class:'dock-human-error-head'},[mk(x,'div',{class:'err-what',text:he.what}),clB]),he.why?mk(x,'div',{class:'err-why',text:he.why}):null,he.action?mk(x,'div',{class:'err-action',text:he.action}):null].filter(Boolean);
   if(he.actionId&&(onA||/^(?:review-key|open-proxy|import-zip|open-native-settings|choose-profile|review-url)$/.test(he.actionId))){
     ks.push(mk(x,'div',{class:'dock-human-error-foot'},[mk(x,'button',{type:'button',class:'btn-subtle dock-btn-sm',text:br?.getErrorActionLabel?br.getErrorActionLabel(he.actionId,x||'en',gD(x),x?.win):tx(x,'errAct.retry',''),attrs:{'data-error-action':he.actionId},on:{click(ev){ev?.stopPropagation?.();if(onA)onA(he.actionId,he);else br?.runHumanErrorAction?.(he.actionId,{ctx:x});}}})]));
   }
-  return mk(x,'div',{class:'dock-human-error',attrs:{role:'alert','data-error-code':he.code||''}},ks);
+  card=mk(x,'div',{class:'dock-human-error',attrs:{role:'alert','data-error-code':he.code||''}},ks);
+  return card;
 }
 return Object.freeze({section,toggleRow,segmentRow,sliderRow,selectRow,actionRow,resetButton,shouldStackSegment,createSubTabs,createHumanErrorCard});
 });

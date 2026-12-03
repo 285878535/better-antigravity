@@ -2,7 +2,7 @@
 (function(G){'use strict';
 if(!G)return;
 const CC=Object.freeze({palette:true,lightPreset:true,darkAura:true,accentTone:true,cornerStyle:true,logoInk:true});
-const DF=Object.freeze({themeOverride:'auto',themeId:'classic',palette:'obsidian',darkAuraStyle:'prism',darkAura:'balanced',lightPreset:'crystal',accentTone:'follow',ambientIntensity:'100',cornerStyle:'balanced',logoInk:'accent',chatFont:'default',chatFontCustom:'',codeFont:'default',codeFontCustom:'',homeLayout:'studio',homeGlow:true,homeRipple:true,convRipple:'off',motionLevel:'ultra',performanceMode:'balanced',targetFps:'180',codeLigatures:false,ignoreReducedMotion:false});
+const DF=G.__agPrismDockStore?.DEFAULT_CONFIG||Object.freeze({themeOverride:'auto',themeId:'classic',palette:'obsidian',darkAuraStyle:'prism',darkAura:'balanced',lightPreset:'crystal',accentTone:'follow',ambientIntensity:'100',cornerStyle:'balanced',logoInk:'accent',chatFont:'default',chatFontCustom:'',codeFont:'default',codeFontCustom:'',homeLayout:'studio',homeGlow:true,homeRipple:true,convRipple:'off',motionLevel:'ultra',performanceMode:'balanced',targetFps:'180',codeLigatures:false,ignoreReducedMotion:false});
 const LG=Object.freeze({palette:{claude:'warm'},performanceMode:{auto:'balanced',eco:'performance'}});
 const C={mt:'',m:null,mp:'',dl:0,dp:0,ep:-1,packs:[]};
 const tx=(x,k,fb)=>{if(typeof x?.t==='function'){try{const r=x.t(k);if(typeof r==='string'&&r.trim()&&r!==k)return r;}catch{}}return fb||k;};

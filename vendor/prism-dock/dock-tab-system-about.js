@@ -6,12 +6,10 @@ if(typeof module==='object'&&module.exports)module.exports=a;
 })(typeof globalThis!=='undefined'?globalThis:typeof window!=='undefined'?window:this,function(){'use strict';
 const t0=(x,k)=>x?.t?.(k)||k;
 function renderAbout(ct,ctx,H0){
-  if(!ct)return;const d=H0?H0.gD(ct,ctx):(ctx?.doc||ct.ownerDocument||(typeof document!=='undefined'?document:null));if(!d)return;
-  const t=H0?H0.t:t0,clr=H0?H0.clr:(n)=>{n.replaceChildren?n.replaceChildren():(n.textContent='');};
-  const mk=H0?H0.mk:(d0,tg,cl,tx,at,ks)=>{const n=d0.createElement(tg);if(cl)n.className=cl;if(tx!=null&&tx!=='')n.textContent=String(tx);if(at)for(const[k,v]of Object.entries(at))if(v!=null&&v!==false)n.setAttribute(k,String(v));if(ks)for(const c of ks)if(c)n.appendChild(c);return n;};
-  const cd=H0?H0.cd:(x,a,p)=>Promise.resolve(x?.callDock?.(a,p||{})||{ok:false});
-  const cr=H0?H0.cr:(x,a,p)=>Promise.resolve(x?.callRepo?.(a,p||{})||{ok:false});
-  const er=H0?H0.er:(x,e)=>x?.showHumanError?.(e);
+  if(!ct)return;const H=H0||{},d=H.gD?H.gD(ct,ctx):(ctx?.doc||ct.ownerDocument||(typeof document!=='undefined'?document:null));if(!d)return;
+  const t=H.t||t0,clr=H.clr||((n)=>{n.replaceChildren?n.replaceChildren():(n.textContent='');});
+  const mk=H.mk||((d0,tg,cl,tx,at,ks)=>{const n=d0.createElement(tg);if(cl)n.className=cl;if(tx!=null&&tx!=='')n.textContent=String(tx);if(at)for(const[k,v]of Object.entries(at))if(v!=null&&v!==false)n.setAttribute(k,String(v));if(ks)for(const c of ks)if(c)n.appendChild(c);return n;});
+  const cd=H.cd||((x,a,p)=>Promise.resolve(x?.callDock?.(a,p||{})||{ok:false})),cr=H.cr||((x,a,p)=>Promise.resolve(x?.callRepo?.(a,p||{})||{ok:false})),er=H.er||((x,e)=>x?.showHumanError?.(e));
   clr(ct);
   const st=(ctx&&ctx.state)||{},ver=(ctx&&ctx.version)||st.version||(typeof globalThis!=='undefined'&&globalThis.__agPrism?.version)||'1.0.9';
   const uS=mk(d,'span','dock-muted',t(ctx,'dock.sys.updateIdle'));

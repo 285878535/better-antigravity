@@ -21,8 +21,8 @@
   // 子模块历史命名空间键名 -> dock-i18n 权威键名映射（零重复存盘，9 语实时生效）
   const ka = (p, s) => s.split(' ').map((x) => { const [k, v] = x.split(':'); return [p + k, v]; });
   const KEY_ALIASES = Object.freeze(Object.fromEntries([
-    ...ka('wallpaper.', 'worldCaustics:wpWorldCaustics worldBlinds:wpWorldBlinds worldMica:wpWorldMica worldFacets:wpWorldFacets worldMeridian:wpWorldMeridian directorMood:wpOpticsMood moodAuto:wpMoodAuto moodEditorial:wpMoodEditorial moodFocus:wpMoodFocus moodImmersive:wpMoodImmersive stage:wpOpticsStage stageMelt:wpStageMelt stageIsland:wpStageIsland stageAperture:wpStageAperture opacity:wpOpacity blurPx:wpBlur dimOverlay:wpDim convOverlay:wpConvOverlay scale:wpScale sat:wpSaturation fit:wpFit fitCover:wpFitCover fitContain:wpFitContain pauseOnBlur:wpPauseBlur'),
-    ...ka('dock.ai.', 'hostBridgeTitle:aiHostBridgeTitle showThinking:aiShowThinking bridgeFallbackHint:aiBridgeFallback openNativeSettings:aiOpenNativeSettings profilesTitle:aiProfilesTitle addProfile:aiProfileAdd addProfileModal:aiProfileAdd noProfiles:aiProfileEmpty profileName:aiProfileName protocol:aiProfileProtocol baseUrl:aiProfileBaseUrl apiKey:aiProfileApiKey leaveBlankKeep:aiProfileApiKeyKeep keepKeyPh:aiProfileApiKeyKeep defaultModel:aiProfileDefaultModel timeoutMs:aiProfileTimeout useProxy:aiProfileUseProxy test:aiProfileTest testing:aiProfileTesting testOk:aiProfileTestOk thoughtTranslator:aiThoughtTitle machine:aiThoughtMachine aiMode:aiThoughtLlm thoughtTrigger:aiThoughtTrigger thoughtView:aiThoughtView promptSuggester:aiSuggesterTitle boundProfile:aiBindProfile selectProfile:aiSelectProfile createFirstProfile:aiQuickAddProfile modelOverrideFold:aiModelOverride modelOverridePh:aiModelOverrideHint disableTab:aiDisableBtn'),
+    ...ka('wallpaper.', 'directorMood:wpOpticsMood stage:wpOpticsStage opacity:wpOpacity blurPx:wpBlur fit:wpFit pauseOnBlur:wpPauseBlur'),
+    ...ka('dock.ai.', 'hostBridgeTitle:aiHostBridgeTitle showThinking:aiShowThinking bridgeFallbackHint:aiBridgeFallback openNativeSettings:aiOpenNativeSettings profilesTitle:aiProfilesTitle addProfile:aiProfileAdd addProfileModal:aiProfileAdd noProfiles:aiProfileEmpty profileName:aiProfileName protocol:aiProfileProtocol baseUrl:aiProfileBaseUrl apiKey:aiProfileApiKey leaveBlankKeep:aiProfileApiKeyKeep keepKeyPh:aiProfileApiKeyKeep defaultModel:aiProfileDefaultModel timeoutMs:aiProfileTimeout useProxy:aiProfileUseProxy test:aiProfileTest thoughtTranslator:aiThoughtTitle machine:aiThoughtMachine aiMode:aiThoughtLlm thoughtTrigger:aiThoughtTrigger thoughtView:aiThoughtView promptSuggester:aiSuggesterTitle boundProfile:aiBindProfile selectProfile:aiSelectProfile createFirstProfile:aiQuickAddProfile modelOverrideFold:aiModelOverride modelOverridePh:aiModelOverrideHint disableTab:aiDisableBtn'),
     ...ka('dock.sys.', 'subManage:sysSubManage langTitle:sysGrpLang language:sysLanguage hostLoc:sysHostLoc proxyTitle:sysGrpProxy storageTitle:sysGrpStorage autoArchive:sysAutoArchive archiveNow:sysArchiveNow openDir:sysOpenArchiveDir snapshotsTitle:sysSnapshotsTitle createSnapshot:sysSnapshotCreate previewRestore:sysSnapshotRestore previewRestoreTitle:sysSnapshotDiffTitle noSnapshots:sysSnapshotEmpty exportCfg:sysExportConfig importCfg:sysImportConfig resetDefaults:sysResetAll advTitle:sysAdvTitle pollInterval:sysPollInterval dlcTitle:sysDlcTitle importZip:sysDlcImportZip aboutTitle:sysAboutTitle checkUpdate:sysCheckUpdate hostSettings:sysOpenNativeSettings ackTitle:sysAckTitle uninstallPlugin:sysUninstallBtn uninstallWarn:sysUninstallConfirm uninstallConfirm:sysUninstallBtn'),
     ...ka('dock.mod.', 'appearance:tabAppearance wallpaper:tabWallpaper workspace:tabWorkspace mascot:tabMascot ai:tabAi system:tabSystem'),
     ['dock.common.cancel', 'confirmCancel'], ['dock.common.off', 'aiThoughtOff'],
@@ -51,7 +51,7 @@
     return normalizeLang(raw, doc, win);
   }
 
-  function createTranslator(state, opts = {}) {
+  function mkTr(state, opts = {}) {
     return function t(key, varsOrFb) {
       const w = defWin(opts.win), d = defDoc(opts.doc, w);
       const lang = (typeof state === 'string' ? normalizeLang(state, d, w) : (state?.lang || resolveLang(state?.config || state, d, w))) || 'zh-CN';
@@ -108,39 +108,39 @@
     return br;
   }
 
-  const rpcBuckets = new WeakMap();
-  const getBkt = (win) => { const t = defWin(win); let b = rpcBuckets.get(t); if (!b) { b = { dock: null, wp: null, repo: null }; rpcBuckets.set(t, b); } return { t, b }; };
-  const ensureDockBridge = (win) => { const { t, b } = getBkt(win); if (!b.dock) b.dock = createPendingRpc(() => t?.__agPrismDockCall, '__agPrismDockResolve', '__agPrismDockBridge', t, 15000); if (t) try { if (!isFn(t.__agPrismDockResolve)) t.__agPrismDockResolve = b.dock.resolve; if (!t.__agPrismDockBridge) t.__agPrismDockBridge = b.dock; } catch {} return b.dock; };
-  const callDock = (a, p = {}, win) => { const { t } = getBkt(win), r = ensureDockBridge(t), ex = t?.__agPrismDockBridge; return ex && ex !== r && isFn(ex.call) ? Promise.resolve(ex.call(a, p)) : r.call(a, p); };
-  const callWallpaper = (a, p = {}, win) => { const { t, b } = getBkt(win), ex = t?.__agPrismWallpaperBridge || G.__agPrismWallpaperBridge; if (ex && isFn(ex.call)) return Promise.resolve(ex.call(a, p)); if (!b.wp) b.wp = createPendingRpc(() => t?.__agPrismWallpaperCall, '__agPrismWallpaperResolve', null, t, 20000); return b.wp.call(a, p); };
+  const rBkt = new WeakMap();
+  const getBkt = (w) => { const t = defWin(w); let b = rBkt.get(t); if (!b) rBkt.set(t, b = { dock: null, wp: null, repo: null }); return { t, b }; };
+  const ensDock = (w) => { const { t, b } = getBkt(w); if (!b.dock) b.dock = createPendingRpc(() => t?.__agPrismDockCall, '__agPrismDockResolve', '__agPrismDockBridge', t, 15000); if (t) try { if (!isFn(t.__agPrismDockResolve)) t.__agPrismDockResolve = b.dock.resolve; if (!t.__agPrismDockBridge) t.__agPrismDockBridge = b.dock; } catch {} return b.dock; };
+  const callDock = (a, p = {}, w) => { const { t } = getBkt(w), r = ensDock(t), ex = t?.__agPrismDockBridge; return ex && ex !== r && isFn(ex.call) ? Promise.resolve(ex.call(a, p)) : r.call(a, p); };
+  const callWallpaper = (a, p = {}, w) => { const { t, b } = getBkt(w), ex = t?.__agPrismWallpaperBridge || G.__agPrismWallpaperBridge; if (ex && isFn(ex.call)) return Promise.resolve(ex.call(a, p)); if (!b.wp) b.wp = createPendingRpc(() => t?.__agPrismWallpaperCall, '__agPrismWallpaperResolve', null, t, 20000); return b.wp.call(a, p); };
   const AGY_BLK = new Set('update uninstall update-status check-update apply-update pull sync status'.split(' '));
   const isAgyM = (w, s) => { const t = defWin(w), d = t?.document || (typeof document !== 'undefined' ? document : null); return Boolean(s?.agyDockManaged || t?.__agPrismAgyDockManaged || G.__agPrismAgyDockManaged || d?.documentElement?.getAttribute?.('data-agy-dock') === '1' || t?.__agPrismDock?.getState?.()?.agyDockManaged); };
-  const callRepo = (a, p = {}, win, s = null) => { const act = String(a || ''); if (AGY_BLK.has(act) && isAgyM(win, s)) return Promise.resolve({ ok: false, managedByAgyDock: true, error: 'Managed by Antigravity Dock' }); const { t, b } = getBkt(win), ex = t?.__agPrismRepoBridge || G.__agPrismRepoBridge, arg = isObj(p) ? { ...p, action: act } : { action: act }; if (isFn(ex)) return Promise.resolve(ex(arg)); if (ex && isFn(ex.call)) return Promise.resolve(ex.call(arg)); if (!b.repo) b.repo = createPendingRpc(() => t?.__agPrismRepoCall, '__agPrismRepoResolve', null, t, 15000); return b.repo.call(act, p); };
-  const disposeWindowRpcs = (win) => { const b = rpcBuckets.get(defWin(win)); if (b) { b.dock?.dispose?.(); b.wp?.dispose?.(); b.repo?.dispose?.(); } };
+  const callRepo = (a, p = {}, w, s = null) => { const act = String(a || ''); if (AGY_BLK.has(act) && isAgyM(w, s)) return Promise.resolve({ ok: false, managedByAgyDock: true, error: 'Managed by Antigravity Dock' }); const { t, b } = getBkt(w), ex = t?.__agPrismRepoBridge || G.__agPrismRepoBridge, arg = isObj(p) ? { ...p, action: act } : { action: act }; if (isFn(ex)) return Promise.resolve(ex(arg)); if (ex && isFn(ex.call)) return Promise.resolve(ex.call(arg)); if (!b.repo) b.repo = createPendingRpc(() => t?.__agPrismRepoCall, '__agPrismRepoResolve', null, t, 15000); return b.repo.call(act, p); };
+  const dispRpc = (w) => { const b = rBkt.get(defWin(w)); if (b) { b.dock?.dispose?.(); b.wp?.dispose?.(); b.repo?.dispose?.(); } };
 
-  const activeModals = new WeakMap();
-  const hasOpenModal = (layer) => Boolean(layer && activeModals.has(layer));
+  const aMod = new WeakMap();
+  const hasOpenModal = (l) => Boolean(l && aMod.has(l));
   const clrEl = (n) => { if (n) n.replaceChildren ? n.replaceChildren() : (n.textContent = ''); };
-  function closeModal(layer) {
-    if (!layer) return;
-    const fn = activeModals.get(layer);
-    if (fn) { activeModals.delete(layer); try { fn(); } catch {} }
-    clrEl(layer); layer.hidden = true;
+  function closeModal(l) {
+    if (!l) return;
+    const fn = aMod.get(l);
+    if (fn) { aMod.delete(l); try { fn(); } catch {} }
+    clrEl(l); l.hidden = true;
   }
 
   function openModal(a, b, c = {}) {
     const isL = !!(a && (a.nodeType || isFn(a.appendChild))), ly = isL ? a : a?.modalLayer, raw = isL ? b : a, cfg = isL ? (c || {}) : (b || {});
     if (!ly || cfg.isDestroyed?.()) return Promise.resolve(false);
-    const e = isFn(cfg.el) ? cfg.el : createEl(cfg.doc || ly.ownerDocument), t = isFn(cfg.t) ? cfg.t : createTranslator(cfg.state || {}), o = isFn(raw) ? {} : (raw || {});
+    const e = isFn(cfg.el) ? cfg.el : createEl(cfg.doc || ly.ownerDocument), t = isFn(cfg.t) ? cfg.t : mkTr(cfg.state || {}), o = isFn(raw) ? {} : (raw || {});
     closeModal(ly);
     let cFn = () => {};
     const pr = new Promise((res) => {
       let dn = 0, bs = 0;
-      const fin = (ok, ic) => { if (dn) return; dn = 1; if (activeModals.get(ly) === can) activeModals.delete(ly); clrEl(ly); ly.hidden = true; if (ic) try { o.onCancel?.(); } catch {} if (!ic || o.onClose !== o.onCancel) try { o.onClose?.(); } catch {} res(!!ok); };
+      const fin = (ok, ic) => { if (dn) return; dn = 1; if (aMod.get(ly) === can) aMod.delete(ly); clrEl(ly); ly.hidden = true; if (ic) try { o.onCancel?.(); } catch {} if (!ic || o.onClose !== o.onCancel) try { o.onClose?.(); } catch {} res(!!ok); };
       const can = () => fin(false, true), cls = (ok = true) => fin(!!ok, false);
-      cFn = can; activeModals.set(ly, can);
+      cFn = can; aMod.set(ly, can);
       const eb = e('div', { class: 'dock-modal-error dock-inline-status is-err', role: 'alert', hidden: true });
-      const sE = (m) => { const he = formatClientHumanError(m, cfg.state || {}, cfg.doc || ly.ownerDocument, cfg.win); eb.textContent = he.message || he.what || t('er.gen.w'); eb.hidden = false; }, cE = () => { eb.textContent = ''; eb.hidden = true; };
+      const sE = (m) => { const he = fmtErr(m, cfg.state || {}, cfg.doc || ly.ownerDocument, cfg.win); eb.textContent = he.message || he.what || t('er.gen.w'); eb.hidden = false; }, cE = () => { eb.textContent = ''; eb.hidden = true; };
       let card;
       if (isFn(raw)) { card = e('div', { class: 'dock-modal-card', role: 'dialog', 'aria-modal': 'true' }); try { raw(card, cls); } catch (err) { sE(err); card.appendChild(eb); } }
       else {
@@ -187,8 +187,10 @@
     const arm = (ms) => { if (dead || c.isDestroyed?.()) return; if (tid) { ct(tid); c.toastTimers?.delete?.(tid); tid = 0; } st = Date.now(); rem = Math.max(600, ms); tid = setTimeout(() => { c.toastTimers?.delete?.(tid); tid = 0; off(); }, rem); c.toastTimers?.add?.(tid); };
     const ps = () => { if (dead || !tid) return; ct(tid); c.toastTimers?.delete?.(tid); tid = 0; rem = Math.max(800, rem - (Date.now() - st)); };
     const rs = () => { if (!dead && !tid) arm(rem); };
+    const clLbl = (isFn(c.t) ? c.t : mkTr(c.state || {}, { doc: c.doc || ly.ownerDocument, win: c.win }))('actClose', 'Close');
     const ks = [e('span', { class: 'dock-toast-msg' }, String(tx || ''))];
     if (ac.length) ks.push(e('span', { class: 'dock-toast-actions' }, ac.map((x) => e('button', { type: 'button', class: x.primary ? 'dock-toast-btn is-primary' : 'dock-toast-btn', onClick: async (ev) => { ev?.stopPropagation?.(); if (!isFn(x.onClick)) { off(); return; } ps(); try { if (await x.onClick(off) !== false) off(); else rs(); } catch { off(); } } }, String(x.label || '')))));
+    ks.push(e('button', { type: 'button', class: 'dock-toast-close', title: clLbl, 'aria-label': clLbl, 'data-toast-dismiss': '1', onClick: (ev) => { ev?.stopPropagation?.(); off(); } }, '\u00d7'));
     const it = e('div', { class: 'dock-toast', 'data-tone': String(lv || 'info'), role: 'status', onPointerenter: ps, onPointerleave: rs, onMouseenter: ps, onMouseleave: rs }, ks);
     it.dismiss = off; ly.appendChild(it); arm(dur); return it;
   }
@@ -210,20 +212,20 @@
     return 'unknown_error';
   }
 
-  function formatClientHumanError(e, loc, doc, win) {
+  function fmtErr(e, loc, doc, win) {
     const p = isObj(e?.humanError) ? e.humanError : null;
     if (p && typeof p.what === 'string' && p.what.trim()) {
       const code = ERR_META[p.code] ? p.code : inferErrorCode(e), actionId = p.actionId || ERR_META[code][0];
       const what = p.what.trim(), why = String(p.why || '').trim(), action = String(p.action || '').trim();
       return { code, what, why, action, actionId, message: p.message || [what, why, action].filter(Boolean).join(' ') };
     }
-    const code = inferErrorCode(e), [actionId, bk] = ERR_META[code], t = createTranslator(loc || 'en', { doc, win });
+    const code = inferErrorCode(e), [actionId, bk] = ERR_META[code], t = mkTr(loc || 'en', { doc, win });
     const what = t(`er.${bk}.w`), why = t(`er.${bk}.y`, ''), action = t(`er.${bk}.a`, '');
     return { code, what, why, action, actionId, message: [what, why, action].filter(Boolean).join(' ') };
   }
 
   const ACT_SH = Object.freeze({ 'review-key': ['ai', '', 'ai-profiles-section'], 'review-url': ['ai', '', 'ai-profiles-section'], 'open-proxy': ['system', 'general', 'sys-proxy-section'], 'import-zip': ['system', 'modules', 'dlc-offline-import'], 'choose-profile': ['ai', '', 'ai-bindings-section'] });
-  function runHumanErrorAction(id, o = {}) {
+  function runErrA(id, o = {}) {
     const c = o?.ctx || o, w = defWin(c?.win || o?.win), sh = w?.__agPrismDockShuttle || G.__agPrismDockShuttle, t0 = ACT_SH[id];
     if (t0) { sh?.open?.({ tab: t0[0], subTab: t0[1], fieldId: t0[2] }); return true; }
     if (id === 'open-native-settings') { void (isFn(c?.callDock) ? c.callDock('host-bridge-open-settings', {}) : callDock('host-bridge-open-settings', {}, w)); return true; }
@@ -232,12 +234,12 @@
   }
 
   const ACT_LBL = Object.freeze({ 'open-proxy': 'sysProxySummary', 'import-zip': 'sysDlcImportZip', 'open-native-settings': 'sysOpenNativeSettings', 'retry-uninstall': 'errAct.retry' });
-  const getErrorActionLabel = (id, c, doc, win) => { const tf = isFn(c?.t) ? c.t : createTranslator(c || 'en', { doc, win }); return tf(ACT_LBL[id] || `errAct.${id}`, tf('errAct.retry')); };
+  const errALbl = (id, c, doc, win) => { const tf = isFn(c?.t) ? c.t : mkTr(c || 'en', { doc, win }); return tf(ACT_LBL[id] || `errAct.${id}`, tf('errAct.retry')); };
 
-  function showHumanError(e, o = {}) {
-    const c = o?.ctx || null, st = o?.state || c?.state || o?.locale || 'en', d = o?.doc || c?.doc, w = o?.win || c?.win, he = formatClientHumanError(e, st, d, w);
+  function shErr(e, o = {}) {
+    const c = o?.ctx || null, st = o?.state || c?.state || o?.locale || 'en', d = o?.doc || c?.doc, w = o?.win || c?.win, he = fmtErr(e, st, d, w);
     const acts = (NAV_ACT.has(he.actionId) || isFn(o?.onRetry) || isFn(o?.onAction))
-      ? [{ label: getErrorActionLabel(he.actionId, c || st, d, w), primary: true, onClick: () => (isFn(o?.onAction) ? o.onAction(he.actionId, he) : runHumanErrorAction(he.actionId, { ctx: c, win: w, onRetry: o?.onRetry })) }] : [];
+      ? [{ label: errALbl(he.actionId, c || st, d, w), primary: true, onClick: () => (isFn(o?.onAction) ? o.onAction(he.actionId, he) : runErrA(he.actionId, { ctx: c, win: w, onRetry: o?.onRetry })) }] : [];
     const to = { tone: o?.tone || 'error', durationMs: o?.durationMs || 6500, actions: acts };
     if (o?.toastLayer) showToast(o.toastLayer, he.message, to, o); else c?.toast?.(he.message, to);
     return he;
@@ -248,11 +250,10 @@
   async function disableModuleWithUndo(o = {}) {
     const c = o?.ctx || null, id = String(o?.moduleId || '').trim();
     if (!id) return { ok: false };
-    const t = isFn(c?.t) ? c.t : createTranslator(c?.state || {}), lbl = o.moduleLabel || id, cd = isFn(c?.callDock) ? c.callDock : (a, p) => callDock(a, p, c?.win);
-    const solo = id === 'wallpaper' || id === 'mascot' || id === 'ai';
+    const t = isFn(c?.t) ? c.t : mkTr(c?.state || {}), lbl = o.moduleLabel || id, cd = isFn(c?.callDock) ? c.callDock : (a, p) => callDock(a, p, c?.win), solo = id === 'wallpaper' || id === 'mascot' || id === 'ai';
     let r;
-    try { r = await cd('module-disable', { moduleId: id }); } catch (e) { showHumanError(e, { ctx: c }); return { ok: false }; }
-    if (!r || r.ok === false) { showHumanError(r || { error: 'unknown_error' }, { ctx: c }); return { ok: false, res: r }; }
+    try { r = await cd('module-disable', { moduleId: id }); } catch (e) { shErr(e, { ctx: c }); return { ok: false }; }
+    if (!r || r.ok === false) { shErr(r || { error: 'unknown_error' }, { ctx: c }); return { ok: false, res: r }; }
     if (isFn(o.onAfterDisable)) try { o.onAfterDisable(r); } catch {}
     c?.refresh?.(isObj(r.config) ? { config: r.config } : {});
     if (solo && c?.state?.activeTab === id) c?.switchTab?.(o.fallbackTab || c?.state?.lastCoreTab || 'appearance', '', { force: true });
@@ -261,18 +262,16 @@
       const u = await cd('module-undo', { undoToken: r.undoToken }).catch((e) => ({ ok: false, error: e?.message }));
       if (u && u.ok !== false) { c?.refresh?.(isObj(u.config) ? { config: u.config } : {}); if (solo) c?.switchTab?.(id, '', { force: true }); if (isFn(o.onAfterUndo)) try { o.onAfterUndo(u); } catch {} c?.toast?.(t('modRestored', { name: lbl }), 'ok'); }
       else if (u?.code === 'INVALID_UNDO_TOKEN') c?.toast?.(t('modUndoExpired'), 'warn');
-      else showHumanError(u || { error: 'unknown_error' }, { ctx: c });
+      else shErr(u || { error: 'unknown_error' }, { ctx: c });
     } });
     if (solo || isFn(o.onCleanCache)) acts.push({ label: t('toastCleanCache'), onClick: () => {
       if (!isFn(c?.openModal)) return;
-      const bytes = o.cacheBytes ?? r?.cacheSizeBytes ?? r?.memory?.cacheSizeBytes ?? 0;
-      const cnt = Number(o.cacheFiles ?? r?.cacheFiles ?? r?.memory?.cacheFiles ?? 0);
-      const sz = formatBytes(bytes), sl = sz && cnt > 0 ? `${sz} / ${cnt}` : (sz || (cnt > 0 ? String(cnt) : ''));
-      const modTitle = t('modCleanCacheTitle', { name: lbl });
-      c.openModal({ title: modTitle, body: t('modCleanCacheDesc'), confirmText: sl ? t('modCleanCacheConfirm', { size: sl }) : modTitle, cancelText: t('confirmCancel'), danger: true, onConfirm: async () => {
+      const sz = formatBytes(o.cacheBytes ?? r?.cacheSizeBytes ?? r?.memory?.cacheSizeBytes ?? 0), cnt = Number(o.cacheFiles ?? r?.cacheFiles ?? r?.memory?.cacheFiles ?? 0);
+      const sl = sz && cnt > 0 ? `${sz} / ${cnt}` : (sz || (cnt > 0 ? String(cnt) : '')), mt = t('modCleanCacheTitle', { name: lbl });
+      c.openModal({ title: mt, body: t('modCleanCacheDesc'), confirmText: sl ? t('modCleanCacheConfirm', { size: sl }) : mt, cancelText: t('confirmCancel'), danger: true, onConfirm: async () => {
         const cr = isFn(o.onCleanCache) ? await o.onCleanCache() : await cd('module-disable', { moduleId: id, clearCache: true });
         if (cr && cr.ok !== false) { c?.toast?.(t('modCacheCleared'), 'ok'); return true; }
-        showHumanError(cr || { error: 'unknown_error' }, { ctx: c }); return false;
+        shErr(cr || { error: 'unknown_error' }, { ctx: c }); return false;
       } });
     } });
     c?.toast?.(t('modDisabledUndo', { name: lbl }), { durationMs: 6000, tone: 'info', actions: acts });
@@ -306,7 +305,7 @@
 
   function renderResetDot(ctx, key, defVal, onReset) {
     const st = ctx?.state || {}, dv = defVal !== undefined ? defVal : ctx?.defaultConfig?.[key], cur = st.config?.[key], md = cur !== undefined && cur !== dv;
-    const el = isFn(ctx?.el) ? ctx.el : createEl(ctx?.doc), lb = (isFn(ctx?.t) ? ctx.t : createTranslator(st))('btnResetDefault');
+    const el = isFn(ctx?.el) ? ctx.el : createEl(ctx?.doc), lb = (isFn(ctx?.t) ? ctx.t : mkTr(st))('btnResetDefault');
     return el('button', { type: 'button', class: 'dock-reset-dot reset-dot-btn dock-reset-btn' + (md ? ' is-modified' : ''), hidden: !md, title: `${lb}: ${String(dv ?? '')}`, 'aria-label': `${lb} ${key}`, 'data-reset-key': key, onClick: (ev) => { ev?.stopPropagation?.(); isFn(onReset) ? onReset(dv, key) : ctx?.patchConfig?.({ [key]: dv }); } }, el('span', { class: 'dot-icon', 'aria-hidden': 'true' }, '\u21ba'));
   }
 
@@ -326,19 +325,19 @@
       darkTone: cfg.palette === 'claude' ? 'warm' : (cfg.palette || 'obsidian'),
       lightPaper: cfg.lightPreset || 'crystal', glass: cfg.performanceMode === 'performance' ? 'solid' : '',
       skin: (cfg.themeId && cfg.themeId !== 'classic' && cfg.themeId !== 'lithos-demo') ? String(cfg.themeId) : '',
-      agyDockManaged: !!(initOpts?.agyDockManaged || w?.__agPrismAgyDockManaged || d?.documentElement?.getAttribute?.('data-agy-dock') === '1'),
+      agyDockManaged: !!(initOpts?.agyDockManaged || w?.__agPrismAgyDockManaged || G.__agPrismAgyDockManaged || d?.documentElement?.getAttribute?.('data-agy-dock') === '1'),
     };
   }
 
-  const defBridge = ensureDockBridge(defWin());
+  const defBridge = ensDock(defWin());
   if (typeof window !== 'undefined' && window && window !== G) {
     try { if (!isFn(window.__agPrismDockResolve)) window.__agPrismDockResolve = defBridge.resolve; if (!window.__agPrismDockBridge) window.__agPrismDockBridge = defBridge; } catch {}
   }
 
   return {
-    normalizeLang, resolveLang, createTranslator, createEl, callDock, callWallpaper, callRepo,
+    normalizeLang, resolveLang, createTranslator: mkTr, createEl, callDock, callWallpaper, callRepo,
     openModal, closeModal, hasOpenModal, showToast, bindGhostSlider, renderResetDot, resolveHostTheme,
-    resolveTheme, resolveThemeAttrs, ensureDockBridge, disposeWindowRpcs,
-    formatClientHumanError, runHumanErrorAction, getErrorActionLabel, showHumanError, formatBytes, disableModuleWithUndo,
+    resolveTheme, resolveThemeAttrs, ensureDockBridge: ensDock, disposeWindowRpcs: dispRpc,
+    formatClientHumanError: fmtErr, runHumanErrorAction: runErrA, getErrorActionLabel: errALbl, showHumanError: shErr, formatBytes, disableModuleWithUndo,
   };
 });
