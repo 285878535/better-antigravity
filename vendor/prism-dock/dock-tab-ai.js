@@ -6,10 +6,11 @@ const tx=(x,k,v)=>gB(x)?.tx?.(x,k,v)??/* CH20_ELIDE_START */k/* CH20_ELIDE_END *
 const gCfg=(x)=>gB(x)?.gCfg?gB(x).gCfg(x):/* CH20_ELIDE_START */(x?.state?.cfg||x?.state?.config||x?.cfg||x?.config||{})/* CH20_ELIDE_END */;
 const setCfg=(x,k,v,o)=>gB(x)?.setCfg?gB(x).setCfg(x,k,v,o):/* CH20_ELIDE_START */Promise.resolve(x?.patchConfig?x.patchConfig({[k]:v},o||{rerender:false}):{ok:true})/* CH20_ELIDE_END */;
 const callD=(x,a,p)=>gB(x).callD(x,a,p),sErr=(x,e,o)=>Fn(x?.showHumanError)?x.showHumanError(e,o):gB(x)?.showHumanError?.(e,{ctx:x,...o});
-const pMod=()=>G.__agPrismDockAiProfiles/* CH20_ELIDE_START */||(()=>{try{return typeof require==='function'?require('./dock-tab-ai-profiles.js'):null;}catch{return null;}})()/* CH20_ELIDE_END */;
+const pMod=()=>G.__agPrismDockAiProfiles||/* CH20_ELIDE_START */(()=>{try{return typeof require==='function'?require('./dock-tab-ai-profiles.js'):null;}catch{return null;}})()/* CH20_ELIDE_END */;
 const setSw=(b,ck)=>{b.setAttribute('aria-checked',ck?'true':'false');b.classList?.toggle?.('is-on',ck);};
 const isMig=(...os)=>os.some((o)=>o?.status==='migrated_to_appearance'||o?.targetTab==='Appearance');
 const defB=()=>({thought:{mode:'off',profileId:'',modelOverride:''},suggester:{enabled:false,profileId:'',modelOverride:''},promptEnhancer:{enabled:false,profileId:'',modelOverride:''}});
+const nxOv=(bd0,dd,pid)=>dd.modelOverride!==void 0?dd.modelOverride:(dd.profileId!==void 0&&pid!==(bd0?.profileId||'')?'':(bd0?.modelOverride||''));
 
 function render(ct,x){
   const K=gK(x),d=x?.doc||ct?.ownerDocument||(typeof document!=='undefined'?document:null);if(!ct||!d||!K)return;
@@ -81,7 +82,7 @@ function render(ct,x){
   };
   const togBlk=(fk,tk,act)=>{
     const bd=st.bindings[fk]||{enabled:false,profileId:'',modelOverride:''};
-    return E('div','dock-subblock','',{'data-dock-feature':fk},[swR('dock-row',tk,Boolean(bd.enabled)&&bd.status!=='PAUSED_NEEDS_PROFILE',act,(on,b)=>{const av=avail();if(on&&!av.length){setSw(b,false);return openBind(fk);}const pid=bd.profileId||av[0]?.id||'';svBind({[fk]:{enabled:on&&!!pid,profileId:pid}});}),bBind(fk,bd,(dd)=>{const pid=dd.profileId!==void 0?dd.profileId:bd.profileId;svBind({[fk]:{enabled:pid?Boolean(bd.enabled||bd.status==='PAUSED_NEEDS_PROFILE'):false,profileId:pid,modelOverride:dd.modelOverride!==void 0?dd.modelOverride:bd.modelOverride}});})]);
+    return E('div','dock-subblock','',{'data-dock-feature':fk},[swR('dock-row',tk,Boolean(bd.enabled)&&bd.status!=='PAUSED_NEEDS_PROFILE',act,(on,b)=>{const av=avail();if(on&&!av.length){setSw(b,false);return openBind(fk);}const pid=bd.profileId||av[0]?.id||'';svBind({[fk]:{enabled:on&&!!pid,profileId:pid,...(pid!==(bd.profileId||'')?{modelOverride:''}:0)}});}),bBind(fk,bd,(dd)=>{const pid=dd.profileId!==void 0?dd.profileId:bd.profileId;svBind({[fk]:{enabled:pid?Boolean(bd.enabled||bd.status==='PAUSED_NEEDS_PROFILE'):false,profileId:pid,modelOverride:nxOv(bd,dd,pid)}});})]);
   };
   const rFeat=()=>{
     cln(fBody);const cfg=gCfg(x),av=avail(),bTh=st.bindings.thought||{},bAi=bTh.mode==='llm'&&!!bTh.profileId,m=(cfg.thoughtTranslate==='off'||cfg.thoughtTranslate==='machine'||cfg.thoughtTranslate==='ai')?cfg.thoughtTranslate:(bAi?'ai':(bTh.mode==='llm'?'ai':bTh.mode)||'off');
@@ -90,13 +91,13 @@ function render(ct,x){
       seg('thoughtTranslate','dock.ai.thoughtTranslator','dock-row-title','off:dock.common.off machine:dock.ai.machine ai:dock.ai.aiMode',m,(nx)=>{
         deg.thought=0;if(nx==='ai'&&!avail().length){openBind('thought');return rFeat();}
         setCfg(x,'thoughtTranslate',nx);const pid=st.bindings.thought.profileId||av[0]?.id||'';
-        if(nx==='ai'&&pid)svT({mode:'llm',profileId:pid});else if(nx!=='ai')svT({mode:nx});else rFeat();
+        if(nx==='ai'&&pid)svT({mode:'llm',profileId:pid,...(pid!==(st.bindings.thought.profileId||'')?{modelOverride:''}:0)});else if(nx!=='ai')svT({mode:nx});else rFeat();
       }),
       deg.thought&&m==='machine'?E('div','micro-badge is-ok',t('aiThoughtFallbackNote'),{'data-testid':'prism-ai-thought-fallback'}):0,
       ...(m==='ai'?[
         seg('thoughtTrigger','dock.ai.thoughtTrigger','dock-row-label','preload:dock.ai.preload expand:dock.ai.expand',cfg.thoughtTrigger||'preload',(v)=>setCfg(x,'thoughtTrigger',v)),
-        seg('thoughtView','dock.ai.thoughtView','dock-row-label','immersive:dock.ai.immersive bilingual:dock.ai.bilingual',cfg.thoughtView||'immersive',(v)=>{setCfg(x,'thoughtView',v);const w=x?.win||G,tb=w?.__agPrismThoughtBridge||G.__agPrismThoughtBridge,f=w?.__agPrismThoughtCall;if(Fn(tb?.call))void Promise.resolve(tb.call('save-config',{viewMode:v})).catch(()=>{});else if(Fn(f))try{void Promise.resolve(f(JSON.stringify({id:Date.now(),action:'save-config',payload:{viewMode:v}}))).catch(()=>{});}catch{}}),
-        bBind('thought',bTh,(dd)=>{const pid=dd.profileId!==void 0?dd.profileId:bTh.profileId;svBind({thought:{mode:pid?'llm':'off',profileId:pid,modelOverride:dd.modelOverride!==void 0?dd.modelOverride:bTh.modelOverride}});}),
+        seg('thoughtView','dock.ai.thoughtView','dock-row-label','immersive:dock.ai.immersive bilingual:dock.ai.bilingual',cfg.thoughtView||'immersive',(v)=>{setCfg(x,'thoughtView',v);const w=x?.win||G,tb=w?.__agPrismThoughtBridge||G.__agPrismThoughtBridge,f=w?.__agPrismThoughtCall;if(Fn(tb?.call))void Promise.resolve(tb.call({action:'save-config',viewMode:v})).catch(()=>{});else if(Fn(f))try{void Promise.resolve(f(JSON.stringify({id:Date.now(),action:'save-config',input:{action:'save-config',viewMode:v}}))).catch(()=>{});}catch{}}),
+        bBind('thought',bTh,(dd)=>{const pid=dd.profileId!==void 0?dd.profileId:bTh.profileId;svBind({thought:{mode:pid?'llm':'off',profileId:pid,modelOverride:nxOv(bTh,dd,pid)}});}),
       ]:[]),
     ]);
     const cfgPe=cfg.promptEnhancer,bdPe=st.bindings.promptEnhancer||{enabled:false,profileId:'',modelOverride:''};
@@ -106,14 +107,14 @@ function render(ct,x){
         const av0=avail();if(on&&!av0.length){setSw(b,false);return openBind('promptEnhancer');}
         const pid=av0.some((p)=>p.id===bdPe.profileId)?bdPe.profileId:(av0[0]?.id||'');
         setCfg(x,'promptEnhancer',on?'on':'off');
-        svBind({promptEnhancer:{enabled:on&&!!pid,profileId:pid}});
+        svBind({promptEnhancer:{enabled:on&&!!pid,profileId:pid,...(pid!==(bdPe.profileId||'')?{modelOverride:''}:0)}});
       }),
       bBind('promptEnhancer',bdPe,(dd)=>{
         const pid=dd.profileId!==void 0?dd.profileId:bdPe.profileId;
         const nextEn=pid?Boolean(peOn||bdPe.status==='PAUSED_NEEDS_PROFILE'):false;
         if(!pid)setCfg(x,'promptEnhancer','off');
         else if(nextEn)setCfg(x,'promptEnhancer','on');
-        svBind({promptEnhancer:{enabled:nextEn,profileId:pid,modelOverride:dd.modelOverride!==void 0?dd.modelOverride:bdPe.modelOverride}});
+        svBind({promptEnhancer:{enabled:nextEn,profileId:pid,modelOverride:nxOv(bdPe,dd,pid)}});
       }),
     ]);
     add(fBody,[ttB,togBlk('suggester','dock.ai.promptSuggester','toggle-suggester'),peB]);
@@ -124,7 +125,7 @@ function render(ct,x){
     if(llmErr&&!st.profiles.length&&!pCard.__agAiEditor?.isDirty?.()){cln(pCard);add(pCard,[E('h3','dock-card-title',t('dock.ai.profilesTitle')),Fn(K.loadErrCard)?K.loadErrCard(ux,llmErr,()=>void loadLlm(),'prism-ai-load-error','prism-ai-load-retry'):/* CH20_ELIDE_START */E('div','dock-human-error','',{role:'alert','data-testid':'prism-ai-load-error'},[E('div','err-what',t('loadFailed'))])/* CH20_ELIDE_END */]);return;}
     const m=pMod();
     if(Fn(m?.renderProfilesGroup))m.renderProfilesGroup(pCard,x,st,{isStale:stale,modalContainer:ct,onStateChange:(n)=>{mutSeq++;if(n)applySt(n);rAll(true);},onProfileMutated:onMut});
-    else/* CH20_ELIDE_START */{cln(pCard);add(pCard,[E('h3','dock-card-title',t('dock.ai.profilesTitle')),E('p','dock-muted',t('dock.ai.profilesUnavailable'))]);}/* CH20_ELIDE_END */
+    else /* CH20_ELIDE_START */{cln(pCard);add(pCard,[E('h3','dock-card-title',t('dock.ai.profilesTitle')),E('p','dock-muted',t('dock.ai.profilesUnavailable'))]);}/* CH20_ELIDE_END */
   };
   const rAll=(force)=>{if(!stale()){rProf(force);rFeat();}};
   clrB.addEventListener('click',()=>{

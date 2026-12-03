@@ -4,7 +4,6 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const zlib = require('zlib');
 const {
   getFileSig,
   sha256Text,
@@ -15,14 +14,19 @@ const { reconcileConfigAliases } = require('../config/schema.cjs');
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
 const { tokenizeJs } = require('../compiler/js-tokenizer.cjs');
 const { mangleSafeLocals } = require('../compiler/js-mangler.cjs');
-const { minifyEmbeddedCssTemplate, packTextJsExpr } = require('../compiler/js-serializer.cjs');
-const { minifyEmbeddedGlslTemplates } = require('../compiler/part-preprocess.cjs');
+const { minifyEmbeddedCssTemplate, serializeTokens, decodeSimpleJsString } = require('../compiler/js-serializer.cjs');
+const {
+  minifyEmbeddedGlslTemplates,
+  desugarInterpolatedTemplateTokens,
+  foldStaticCssConstTokens,
+} = require('../compiler/part-preprocess.cjs');
 const {
   minifyJs,
   minifySingleSource,
   scanModulePoolCandidates,
   applyModulePoolReplacements,
 } = require('../compiler/js-string-pool.cjs');
+const { packDeflateBase91Expr } = require('../compiler/pack-deflate-b91.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
 
 const TELEMETRY_FILES = Object.freeze([
@@ -44,58 +48,8 @@ const TELEMETRY_CFG_KEYS = Object.freeze([
   'lang',
 ]);
 
-// 91 字符安全 ASCII（32..126 剔除 " < > \），用于将纯数据 deflateRaw 字节流无损嵌入 JS 字符串
-const SAFE_B91_CHARS = (() => {
-  const out = [];
-  for (let c = 32; c <= 126; c++) {
-    if (c !== 34 && c !== 60 && c !== 62 && c !== 92) out.push(String.fromCharCode(c));
-  }
-  return out;
-})();
-
-function encodeSafeBase91(buf) {
-  let b = 0;
-  let n = 0;
-  let out = '';
-  for (let i = 0; i < buf.length; i++) {
-    b |= buf[i] << n;
-    n += 8;
-    if (n > 13) {
-      let v = b & 8191;
-      if (v > 88) { b >>= 13; n -= 13; }
-      else { v = b & 16383; b >>= 14; n -= 14; }
-      out += SAFE_B91_CHARS[v % 91] + SAFE_B91_CHARS[(v / 91) | 0];
-    }
-  }
-  if (n) {
-    out += SAFE_B91_CHARS[b % 91];
-    if (n > 7 || b > 90) out += SAFE_B91_CHARS[(b / 91) | 0];
-  }
-  return out;
-}
-
-// 零依赖纯 JS 同步 RFC 1951 Inflate + Base91 纯数据解码器（0 eval / 0 Function / 0 atob，仅解压纯数据字符串）
-const PACK_DEFLATE_B91_DEC = minifySingleSource(
-  `(s,u)=>{const E=()=>{throw new Error('b91')};if(typeof s!=='string'||!(u>=0))E();const m=c=>c-32-(c>34)-(c>60)-(c>62)-(c>92),d=[],O=new Uint8Array(u);let v=-1,b=0,n=0,i=0,p=0,P=0,L=0,f=0,t,e,q,h,k;for(;i<s.length;i++){const x=s.charCodeAt(i),c=m(x);if(x<32||x>126||x===34||x===60||x===62||x===92||c<0||c>90)E();if(v<0)v=c;else{v+=c*91;b|=v<<n;n+=(v&8191)>88?13:14;do{d.push(b&255);b>>=8;n-=8}while(n>7);v=-1}}if(v>=0)d.push((b|v<<n)&255);const g=w=>{while(L<w){if(p>=d.length)E();P|=d[p++]<<L;L+=8}const r=P&((1<<w)-1);P>>>=w;L-=w;return r},H=a=>{let M=0,C=[],S=[],T={},j=0;for(;j<a.length;j++)if(a[j]>M)M=a[j];for(j=0;j<=M;j++)C[j]=0;for(j=0;j<a.length;j++)C[a[j]]++;C[0]=0;for(let c=0,z=1;z<=M;z++){c=(c+C[z-1])<<1;S[z]=c}for(j=0;j<a.length;j++){const l=a[j];if(l)T[(S[l]++<<4)|l]=j}return[T,M]},D=([T,M])=>{let c=0,l=1;for(;l<=M;l++){c=(c<<1)|g(1);const r=T[(c<<4)|l];if(r!==void 0)return r}E()};const FL=[],FD=[];for(i=0;i<288;i++)FL[i]=i<144?8:i<256?9:i<280?7:8;for(i=0;i<32;i++)FD[i]=5;const FH=H(FL),DH=H(FD),LO=[16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];for(q=0;!f;){f=g(1);t=g(2);if(t===3)E();if(!t){L&=~7;p-=L>>3;P=L=0;if(p+4>d.length)E();e=d[p]|(d[p+1]<<8);if((e^(d[p+2]|(d[p+3]<<8)))!==65535)E();p+=4;if(p+e>d.length||q+e>u)E();while(e--)O[q++]=d[p++]}else{if(t===1){h=FH;k=DH}else{const hl=g(5)+257,hd=g(5)+1,hc=g(4)+4,cl=new Uint8Array(19),ll=[];if(hl>286||hd>30)E();for(i=0;i<hc;i++)cl[LO[i]]=g(3);const CH=H(cl);for(i=0;i<hl+hd;){const x=D(CH);if(x<16)ll[i++]=x;else{if(x===16&&!i)E();const r=x===16?g(2)+3:x===17?g(3)+3:g(7)+11,z=x===16?ll[i-1]:0;if(i+r>hl+hd)E();for(let j=0;j<r;j++)ll[i++]=z}}h=H(ll.slice(0,hl));k=H(ll.slice(hl))}for(;;){const s0=D(h);if(s0<256){if(q>=u)E();O[q++]=s0}else if(s0===256)break;else{const eb=s0>264&&s0<285?(s0-261)>>2:0,ln=s0<265?s0-254:s0===285?258:((((s0-261)&3)|4)<<eb)+3+g(eb),ds=D(k),de=ds>3?(ds>>1)-1:0,db=ds<4?ds+1:(((ds&1)|2)<<de)+1+g(de);if(!db||db>q||q+ln>u)E();for(let j=0;j<ln;j++){O[q]=O[q-db];q++}}}}}if(typeof TextDecoder==='function')return new TextDecoder().decode(O.subarray(0,q));let R='';for(i=0;i<q;){const c=O[i++];if(c<128)R+=String.fromCharCode(c);else if(c<224)R+=String.fromCharCode(((c&31)<<6)|(O[i++]&63));else if(c<240)R+=String.fromCharCode(((c&15)<<12)|((O[i++]&63)<<6)|(O[i++]&63));else{const cp=(((c&7)<<18)|((O[i++]&63)<<12)|((O[i++]&63)<<6)|(O[i++]&63))-65536;R+=String.fromCharCode(55296|(cp>>10),56320|(cp&1023))}}return R}`,
-  { allowMemberProps: false }
-);
-
-const TELEMETRY_WRAPPER_TPL = (
-  '(()=>{' +
-  minifySingleSource(
-    `try{${CHANNEL_MAIN_FRAME_HOST_GUARD}
-const g=globalThis,w=typeof window!=='undefined'?window:g,d=document,GK='__agPrismTelemetry __agVialCore __agPrismCapsuleSkin __agCsPulseCardLayout __agCsTelemetrySpeedCard __agCsPulseVialBridge __agCsPulseBridgeInst'.split(' '),HP='display position left top width height opacity pointer-events visibility overflow'.split(' '),gp=()=>w.__agPrism||w.__agClaudeStyle;
-const sv=(k,v)=>{if(v)try{w[k]=g[k]=v}catch{}};
-const cl=()=>{try{gp()?.detachTelemetry?.()}catch{}try{(w[GK[6]]||g[GK[6]])?.destroy?.()}catch{}try{(w[GK[0]]||g[GK[0]])?.destroy?.()}catch{}try{d.querySelectorAll?.('[data-ag-prism-fallback="1"]')?.forEach?.(n=>n.remove())}catch{}try{d.querySelectorAll?.('[data-ag-prism-hidden="1"]')?.forEach?.(e=>{e.removeAttribute('data-ag-prism-hidden');const s=e.style;if(s?.removeProperty)for(const p of HP)s.removeProperty(p)})}catch{}for(const k of GK)try{delete w[k];delete g[k]}catch{}};
-const bC=__BC__,tH=__TH__,mR=()=>{if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(''+(d.title||''))))return{ok:!1,status:'skipped-non-host'};let lC=null;try{const s=gp()?.getState?.();if(s?.cfg&&typeof s.cfg==='object')lC=s.cfg}catch{}if(lC&&(lC.telemetryModule==='off'||lC.telemetryModule===!1)){cl();return{ok:!0,status:'off',skippedByLiveCfg:!0}}const eC=lC||bC,ex=w[GK[0]]||g[GK[0]];if(ex&&ex.__prismCodeHash===tH&&(w[GK[1]]||g[GK[1]])&&(w[GK[5]]||g[GK[5]])){try{ex.sync?.(eC)}catch{}try{gp()?.syncTelemetry?.()}catch{}return{ok:!0,reused:!0,codeHash:tH}}cl();__RT__;const mt=w[GK[0]]||g[GK[0]];if(mt&&typeof mt==='object'){mt.__prismCodeHash=tH;sv(GK[0],mt)}for(let i=1;i<6;i++)sv(GK[i],g[GK[i]]||w[GK[i]]);try{mt?.sync?.(eC)}catch{}try{gp()?.syncTelemetry?.()}catch{}try{gp()?.syncAbsorbed?.()}catch{}return{ok:!0,status:'mounted',codeHash:tH}};
-if((needDomMarkerOnReady||!d.documentElement)&&d.addEventListener){d.addEventListener('DOMContentLoaded',()=>{try{mR()}catch{}},{once:!0});return{ok:!0,status:'deferred',codeHash:tH}}return mR()}catch(e){return __ERR_BND__(e)}`,
-    { allowMemberProps: false }
-  ).replace(
-    /__ERR_BND__\(([^)]+)\)/,
-    (_, v) => `{ok:!1,status: 'error', channel: 'telemetry',error:String(${v}&&${v}.message||${v}).slice(0,300),stack:String(${v}&&${v}.stack||'').slice(0,600)}`
-  ) +
-  '})()'
-);
+const TELEMETRY_WRAPPER_TPL =
+  '((bC,tH)=>{try{return(__RT__)(bC,tH)}catch(e){return{ok:!1,status: \'error\', channel: \'telemetry\',error:String(e&&e.message||e).slice(0,300),stack:String(e&&e.stack||\'\').slice(0,600)}}})(__BC__,__TH__)';
 
 function unwrapConfigAndOpts(config, opts, cfgKeys) {
   let resolvedCfg = config;
@@ -113,20 +67,9 @@ function unwrapConfigAndOpts(config, opts, cfgKeys) {
   return { resolvedCfg, resolvedOpts };
 }
 
-// 纯数据静态压缩：对比 packTextJsExpr 与 Deflate+Base91，经 vm 沙箱往返一致校验后择优
+// 纯数据静态压缩：复用共享 L1 packDeflateBase91Expr，优先调用 Ch1 __agB91 并对比 LZSS 择优
 function packDataPoolExpr(text) {
-  const lzExpr = packTextJsExpr(text, 760);
-  try {
-    const raw = Buffer.from(text, 'utf8');
-    const def = zlib.deflateRawSync(raw, { level: 9 });
-    const b91 = encodeSafeBase91(def);
-    const expr = `(${PACK_DEFLATE_B91_DEC})("${b91}",${raw.length})`;
-    if (Buffer.byteLength(expr, 'utf8') < Buffer.byteLength(lzExpr, 'utf8')) {
-      const check = vm.runInNewContext(expr, {}, { timeout: 1500 });
-      if (check === text) return expr;
-    }
-  } catch {}
-  return lzExpr;
+  return packDeflateBase91Expr(text, { lzThreshold: 760, sharedGlobal: true, vmTimeoutMs: 1500 });
 }
 
 // 编译期将各模块静态 CSS/i18n 表展开为纯字面量（便于跨模块统一字符串池与 Deflate 高倍率压缩）
@@ -212,6 +155,7 @@ function preprocessTelemetryEntry(rel, rawSrc) {
   }
 
   src = src
+    .replace(/(?:^|[;\n])\s*(['"])use strict\1\s*;?/g, '')
     .replace(/'use strict';|"use strict";/g, '')
     .replace(/\bif\s*\(\s*typeof\s+module\s*===\s*['"]object['"]\s*(?:&&\s*module\s*)?&&\s*module\.exports\s*\)\s*\{\s*module\.exports\s*=\s*[^}]+\}\s*else\s*\{/g, '{')
     .replace(/\bif\s*\(\s*typeof\s+module\s*===\s*['"]object['"]\s*(?:&&\s*module\s*)?&&\s*module\.exports\s*\)\s*module\.exports\s*=\s*[^;]+;\s*else\b/g, '')
@@ -228,17 +172,25 @@ function preprocessTelemetryEntry(rel, rawSrc) {
   return minifyJs(src);
 }
 
-// 单层合并 + 静态纯数据/成员属性池打包（0 eval, 0 new Function）
+// 单层合并 + 宿卫/挂载器统一入池 + 静态纯数据/成员属性池 Deflate/Base91 打包（0 eval, 0 new Function）
 function compileMergedTelemetryPayload(entries) {
   const bodies = entries.map((e) => preprocessTelemetryEntry(e.rel, fs.readFileSync(e.fullPath, 'utf8'))).filter(Boolean);
   if (!bodies.length) return '';
-  const combined = `(()=>{'use strict';const __W=typeof window!=='undefined'?window:null,__D=typeof document!=='undefined'?document:null;${bodies.join(';')}})();`;
-  const baseline = minifySingleSource(combined, { allowMemberProps: false });
+  // 仅对惰性挂载体执行全局别名提升，防止 SAFE_ALIAS_GLOBALS（如 clearTimeout/setTimeout）越过轻量守卫提前求值
+  const mangledBodies = serializeTokens(mangleSafeLocals(foldStaticCssConstTokens(tokenizeJs(`(()=>{${bodies.join(';')}})()`))));
+  const buildCombined = (bodyExpr) => `'use strict';const __W=typeof window!=='undefined'?window:null,__D=typeof document!=='undefined'?document:null;${CHANNEL_MAIN_FRAME_HOST_GUARD}
+const g=globalThis,w=__W||g,d=__D||document,GK='__agPrismTelemetry __agVialCore __agPrismCapsuleSkin __agCsPulseCardLayout __agCsTelemetrySpeedCard __agCsPulseVialBridge __agCsPulseBridgeInst'.split(' '),HP='display position left top width height opacity pointer-events visibility overflow'.split(' '),gp=()=>w.__agPrism||w.__agClaudeStyle;
+const sv=(k,v)=>{if(v)try{w[k]=g[k]=v}catch{}};
+const cl=()=>{try{gp()?.detachTelemetry?.()}catch{}try{(w[GK[6]]||g[GK[6]])?.destroy?.()}catch{}try{(w[GK[0]]||g[GK[0]])?.destroy?.()}catch{}try{d.querySelectorAll?.('[data-ag-prism-fallback="1"]')?.forEach?.(n=>n.remove())}catch{}try{d.querySelectorAll?.('[data-ag-prism-hidden="1"]')?.forEach?.(e=>{e.removeAttribute('data-ag-prism-hidden');const s=e.style;if(s?.removeProperty)for(const p of HP)s.removeProperty(p)})}catch{}for(const k of GK)try{delete w[k];delete g[k]}catch{}};
+const mR=()=>{if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(''+(d.title||''))))return{ok:!1,status:'skipped-non-host'};let lC=null;try{const s=gp()?.getState?.();if(s?.cfg&&typeof s.cfg==='object')lC=s.cfg}catch{}if(lC&&(lC.telemetryModule==='off'||lC.telemetryModule===!1)){cl();return{ok:!0,status:'off',skippedByLiveCfg:!0}}const eC=lC||bC,ex=w[GK[0]]||g[GK[0]];if(ex&&ex.__prismCodeHash===tH&&(w[GK[1]]||g[GK[1]])&&(w[GK[5]]||g[GK[5]])){try{ex.sync?.(eC)}catch{}try{gp()?.syncTelemetry?.()}catch{}return{ok:!0,reused:!0,codeHash:tH}}cl();${bodyExpr};const mt=w[GK[0]]||g[GK[0]];if(mt&&typeof mt==='object'){mt.__prismCodeHash=tH;sv(GK[0],mt)}for(let i=1;i<6;i++)sv(GK[i],g[GK[i]]||w[GK[i]]);try{mt?.sync?.(eC)}catch{}try{gp()?.syncTelemetry?.()}catch{}try{gp()?.syncAbsorbed?.()}catch{}return{ok:!0,status:'mounted',codeHash:tH}};
+if((needDomMarkerOnReady||!d.documentElement)&&d.addEventListener){d.addEventListener('DOMContentLoaded',()=>{try{mR()}catch{}},{once:!0});return{ok:!0,status:'deferred',codeHash:tH}}return mR()`;
+  const combined = buildCombined(mangledBodies);
+  const baseBodies = minifySingleSource(`(()=>{${bodies.join(';')}})()`, { allowMemberProps: false });
+  const baseline = `(bC,tH)=>{${minifyJs(buildCombined(baseBodies))}}`;
 
   try {
-    const tokens = mangleSafeLocals(tokenizeJs(combined));
+    const tokens = desugarInterpolatedTemplateTokens(foldStaticCssConstTokens(tokenizeJs(combined)));
     const occurrences = scanModulePoolCandidates(tokens, true);
-    const { decodeSimpleJsString } = require('../compiler/js-serializer.cjs');
     const prevSig = new Array(tokens.length).fill(null);
     const nextSig = new Array(tokens.length).fill(null);
     let last = null;
@@ -275,18 +227,23 @@ function compileMergedTelemetryPayload(entries) {
       const count = list.length;
       const totalOrig = list.reduce((s, x) => s + x.origBytes, 0);
       const hasStrLit = list.some((x) => x.kind === 'str');
-      if ((count >= 2 && totalOrig > valBytes * 0.5 + 6 + count * 3) || (hasStrLit && valBytes >= 10)) {
+      if ((count >= 2 && totalOrig > valBytes * 0.35 + 4 + count * 2) || (hasStrLit && valBytes >= 8)) {
         selected.push({ strVal, list, totalOrig });
       }
     }
     if (selected.length > 0) {
       selected.sort((a, b) => b.list.length - a.list.length || b.totalOrig - a.totalOrig);
-      const packed = applyModulePoolReplacements(tokens, selected, (activeItems, bodyCode) => {
+      const packedRaw = applyModulePoolReplacements(tokens, selected, (activeItems, bodyCode) => {
         const varNames = activeItems.map((x) => x.varName);
         const joined = activeItems.map((x) => x.strVal).join('\x7f');
         const poolExpr = packDataPoolExpr(joined);
-        return `{const[${varNames.join(',')}]=${poolExpr}.split("\\x7f");${bodyCode}}`;
+        const iStrict = bodyCode.indexOf("'use strict';");
+        const safeBody = iStrict > 0
+          ? bodyCode.slice(0, iStrict).replace(/=(setTimeout|clearTimeout|setInterval|clearInterval|performance)(?=[,;])/g, (_, gn) => `=(typeof ${gn}<'u'?${gn}:void 0)`) + bodyCode.slice(iStrict)
+          : bodyCode;
+        return `(bC,tH)=>{'use strict';const[${varNames.join(',')}]=${poolExpr}.split("\\x7f");${safeBody}}`;
       });
+      const packed = packedRaw ? minifyJs(packedRaw) : '';
       if (packed && Buffer.byteLength(packed, 'utf8') + 20 < Buffer.byteLength(baseline, 'utf8')) {
         new vm.Script(packed, { filename: 'telemetry-channel-bundle.js' });
         return packed;
@@ -328,7 +285,7 @@ function createTelemetryChannelBuilders({ rootDir, readConfig, bundleCache }) {
       return { sig: '', minRuntime: '', codeHash: '' };
     }
 
-    const sig = sigParts.join('|');
+    const sig = `v2|${sigParts.join('|')}`;
     const cachePath = resolveBundleCachePathOption(opts);
     const hasCache = Boolean(
       bundleCache &&
@@ -382,11 +339,9 @@ function createTelemetryChannelBuilders({ rootDir, readConfig, bundleCache }) {
       ...(cfg.__fallbackDelayMs !== undefined ? { __fallbackDelayMs: cfg.__fallbackDelayMs } : {}),
     });
     const hashJson = serializeJsonForEval(codeHash);
+    const tplMap = { __BC__: bootCfgJson, __TH__: hashJson, __RT__: minRuntime };
 
-    return TELEMETRY_WRAPPER_TPL
-      .replace('__BC__', () => bootCfgJson)
-      .replace('__TH__', () => hashJson)
-      .replace('__RT__', () => minRuntime);
+    return TELEMETRY_WRAPPER_TPL.replace(/__BC__|__TH__|__RT__/g, (m) => tplMap[m]);
   }
 
   return {

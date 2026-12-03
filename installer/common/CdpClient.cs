@@ -876,6 +876,14 @@ namespace AgyClaudeStyle
             d["configVersion"] = 1L;
             return d;
         }
+        public static Dictionary<string, object> CreateFreshInstallConfig()
+        {
+            Dictionary<string, object> d = CreateDefaultConfig();
+            d["configVersion"] = 2L; d["mascot"] = "off"; d["homeGlow"] = false; d["homeRipple"] = false; d["ripple"] = "off";
+            d["convRipple"] = "off"; d["hiddenDockTabs"] = "wallpaper,mascot,ai";
+            d["features"] = new Dictionary<string, object>(StringComparer.Ordinal) { { "wallpaper", false }, { "mascot", false }, { "ai", false } };
+            return d;
+        }
 
         public static Dictionary<string, object> CreateDefaultValidators()
         {
@@ -1133,6 +1141,8 @@ namespace AgyClaudeStyle
 
         public static Dictionary<string, object> ReadConfig(string baseDir, PluginManifest manifest)
         {
+            string cfgPath = Path.Combine(baseDir, "config.json");
+            if (!File.Exists(cfgPath)) return CreateFreshInstallConfig();
             Dictionary<string, object> cfg = CreateDefaultConfig();
             if (manifest != null && manifest.DefaultConfig != null)
             {
@@ -1143,7 +1153,6 @@ namespace AgyClaudeStyle
             }
             try
             {
-                string cfgPath = Path.Combine(baseDir, "config.json");
                 if (File.Exists(cfgPath))
                 {
                     Dictionary<string, object> userCfg = ReconcileConfigAliases(MiniJson.ParseObject(File.ReadAllText(cfgPath, Encoding.UTF8)));

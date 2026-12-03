@@ -1316,12 +1316,16 @@ test('security-daemon 11 (#229 P1-2, P1-4, P2-4): WALLPAPER_BINDING 禁内联 To
 
     // 1) P1-2: _buildWallpaperExprForConfig 严禁将 initialWallpaperConfig / Bearer Token / mediaPath 内联到 NewDocument 表达式
     const capturedOpts = [];
+    const activeWpCfg = { ...daemon.cdp.DEFAULT_CONFIG, features: { wallpaper: true, mascot: false, ai: false } };
     const origBuildWp = daemon.cdp.buildWallpaperExpression;
+    const origShouldWp = daemon.cdp.shouldEnableWallpaper;
     daemon.cdp = {
       ...daemon.cdp,
+      readConfig: () => ({ ...activeWpCfg }),
+      shouldEnableWallpaper: (cfg) => origShouldWp(cfg || activeWpCfg),
       buildWallpaperExpression(cfg, opts) {
         capturedOpts.push(opts);
-        return origBuildWp(cfg, opts);
+        return origBuildWp(cfg || activeWpCfg, opts);
       },
     };
     const expr1 = daemon._buildWallpaperExprForConfig();

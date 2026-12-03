@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   isStorageGuardDisabled,
   checkStorageGuardAndNotify,
+  dismissStorageGuardBanners,
 } from '../src/daemon/storage-guard-coordinator.mjs';
 
 function createFakeUpd({
@@ -170,4 +171,18 @@ test('isStorageGuardDisabled respects override precedence and not-running check 
   assert.deepEqual(resStopped, { shown: false, reason: 'not-running' });
   assert.equal(stats.readConfigCalls, 0);
   assert.equal(stats.getSessionsCalls, 0);
+});
+
+test('dismissStorageGuardBanners evaluates dismiss script on active windows and resets _storageGuardBannerShownAt', async () => {
+  const evals = [];
+  const sessions = new Map([
+    ['open-1', { session: { closed: false, async evaluate(expr) { evals.push(expr); return { dismissed: true }; } } }],
+    ['closed-1', { session: { closed: true, async evaluate(expr) { evals.push(expr); return { dismissed: true }; } } }],
+  ]);
+  const upd = { _storageGuardBannerShownAt: 123456, getSessions: () => sessions };
+  const count = await dismissStorageGuardBanners(upd);
+  assert.equal(count, 1);
+  assert.equal(upd._storageGuardBannerShownAt, 0);
+  assert.equal(evals.length, 1);
+  assert.ok(evals[0].includes('ag-prism-storage-guard'));
 });

@@ -1565,3 +1565,86 @@ test('virtualizer scrollMargin sync: tracks partition height via ResizeObserver,
     globalThis.document = origD;
   }
 });
+
+test('partitions-client 0fps background sleep stops polling on hidden/win-blur, resumes on focus/visible, and removes all listeners on destroy', () => {
+  const dom = createPartitionsMiniDom();
+  let seq = 1;
+  const activeIntervals = new Map();
+  dom.win.setInterval = (fn, ms) => {
+    const id = seq++;
+    activeIntervals.set(id, { fn, ms });
+    return id;
+  };
+  dom.win.clearInterval = (id) => {
+    activeIntervals.delete(id);
+  };
+  const trackedDocEvents = new Map();
+  const trackedWinEvents = new Map();
+  const origDocAdd = dom.doc.addEventListener.bind(dom.doc);
+  const origDocRm = dom.doc.removeEventListener.bind(dom.doc);
+  dom.doc.addEventListener = (t, fn) => {
+    if (!trackedDocEvents.has(t)) trackedDocEvents.set(t, new Set());
+    trackedDocEvents.get(t).add(fn);
+    origDocAdd(t, fn);
+  };
+  dom.doc.removeEventListener = (t, fn) => {
+    trackedDocEvents.get(t)?.delete(fn);
+    origDocRm(t, fn);
+  };
+  const origWinAdd = dom.win.addEventListener.bind(dom.win);
+  const origWinRm = dom.win.removeEventListener.bind(dom.win);
+  dom.win.addEventListener = (t, fn) => {
+    if (!trackedWinEvents.has(t)) trackedWinEvents.set(t, new Set());
+    trackedWinEvents.get(t).add(fn);
+    origWinAdd(t, fn);
+  };
+  dom.win.removeEventListener = (t, fn) => {
+    trackedWinEvents.get(t)?.delete(fn);
+    origWinRm(t, fn);
+  };
+  dom.doc.hidden = false;
+
+  const ctrl = partitionsFactory.createProjectPartitionsController({
+    win: dom.win,
+    doc: dom.doc,
+    config: { language: 'en', projectPartitions: 'on' },
+  });
+
+  try {
+    assert.equal(activeIntervals.size, 1, 'init() must start poll interval when visible & focused');
+    assert.equal(trackedDocEvents.get('visibilitychange')?.size, 1);
+    assert.equal(trackedWinEvents.get('focus')?.size, 1);
+    assert.equal(trackedWinEvents.get('blur')?.size, 1);
+
+    // 1) Tab hidden stops interval immediately (0fps sleep)
+    dom.doc.hidden = true;
+    dom.doc.dispatchEvent({ type: 'visibilitychange' });
+    assert.equal(activeIntervals.size, 0, 'doc.hidden=true must clear poll interval');
+
+    // 2) Tab visible resumes interval
+    dom.doc.hidden = false;
+    dom.doc.dispatchEvent({ type: 'visibilitychange' });
+    assert.equal(activeIntervals.size, 1, 'visibilitychange back to visible must restart poll interval');
+
+    // 3) Window blur attribute stops interval even on tick or blur event
+    dom.doc.documentElement.setAttribute('data-ag-cs-win-blur', '1');
+    dom.win.dispatchEvent({ type: 'blur' });
+    assert.equal(activeIntervals.size, 0, 'win-blur must clear poll interval');
+
+    // Focus while still blurred attribute stays paused
+    dom.win.dispatchEvent({ type: 'focus' });
+    assert.equal(activeIntervals.size, 0, 'focus while data-ag-cs-win-blur=1 must stay paused');
+
+    // Clearing blur attribute + focus resumes interval
+    dom.doc.documentElement.removeAttribute('data-ag-cs-win-blur');
+    dom.win.dispatchEvent({ type: 'focus' });
+    assert.equal(activeIntervals.size, 1, 'focus after blur cleared must restart poll interval');
+  } finally {
+    ctrl.destroy();
+  }
+
+  assert.equal(activeIntervals.size, 0, 'destroy() must leave 0 active intervals');
+  assert.equal(trackedDocEvents.get('visibilitychange')?.size || 0, 0, 'destroy() must remove visibilitychange listener');
+  assert.equal(trackedWinEvents.get('focus')?.size || 0, 0, 'destroy() must remove focus listener');
+  assert.equal(trackedWinEvents.get('blur')?.size || 0, 0, 'destroy() must remove blur listener');
+});

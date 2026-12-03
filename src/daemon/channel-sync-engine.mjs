@@ -6,9 +6,20 @@ import {
 } from './constants.mjs';
 import {
   ENTRY_FSM_STATES, ensureEntryFsm, transitionEntryState, recordEntryCh1Outcome,
-  resetAllChannelCircuits, recordChannelSuccess, recordChannelSkipped, recordChannelOff, recordChannelFailure,
+  resetAllChannelCircuits, recordChannelSuccess, recordChannelSkipped, recordChannelOff,
 } from './session-fsm.mjs';
 import { CHANNEL_STATIC_SPECS, buildSidebarCleanupExpression } from './channel-coordinator.mjs';
+import { dismissStorageGuardBanners } from './storage-guard-coordinator.mjs';
+import {
+  cloneConfigSnapshot,
+  syncBundleForConfigRefresh,
+  evalFireAndForgetSafe,
+  evalChannelExpressionSafe,
+  extractChannelFailureDetail,
+  recordChannelEvalFailure,
+} from './channel-refresh-fastpath.mjs';
+
+export { evalFireAndForgetSafe, evalChannelExpressionSafe, extractChannelFailureDetail, recordChannelEvalFailure };
 
 const BINDING_BY_CHANNEL = Object.freeze({
   omni: { name: () => OMNI_BINDING, addedField: 'omniBindingAdded' },
@@ -50,41 +61,16 @@ function isPersistentChannelEnabled(orch, spec, cfg) {
   );
 }
 
-export function evalFireAndForgetSafe(session, expr, timeoutMs = 0, executionContextId = null) {
-  if (!session || session.closed || !expr) return Promise.resolve();
-  let trimmed = String(expr).trim();
-  while (trimmed.endsWith(';')) trimmed = trimmed.slice(0, -1).trimEnd();
-  const expression = `${trimmed};void 0`;
-  const hasCtx = typeof executionContextId === 'number' && executionContextId > 0;
-  const hasOwnEval = Object.prototype.hasOwnProperty.call(session, 'evaluate') && typeof session.evaluate === 'function';
-  if (typeof session.send === 'function' && (hasCtx || !hasOwnEval || Boolean(session.parent))) {
-    const params = { expression, returnByValue: false, awaitPromise: false };
-    if (hasCtx) params.contextId = executionContextId;
-    const p = timeoutMs > 0 ? session.send('Runtime.evaluate', params, timeoutMs) : session.send('Runtime.evaluate', params);
-    return p.catch(() => {});
-  }
-  if (typeof session.evaluate === 'function') {
-    const p = timeoutMs > 0 ? session.evaluate(expr, false, timeoutMs) : session.evaluate(expr);
-    return p.catch(() => {});
-  }
-  return Promise.resolve();
-}
-
-function buildEffectiveCleanupExpr(orch, spec, forceSidebarCleanup = false) {
-  if (spec.id === 'sidebar') return buildSidebarCleanupExpression(forceSidebarCleanup);
-  const base = orch.getChannelCleanupExpression(spec);
-  if (spec.id === 'periodicPicker') {
-    return `(() => { ${PERIODIC_STUB_CLEANUP_SNIPPET} ${base ? `try { (${base}); } catch {}` : ''} })()`;
-  }
-  return base;
-}
-
 function resetEntryChannelState(entry, spec, markSkipped = false) {
   const f = spec.fields;
   if (f.mountedField) entry[f.mountedField] = false;
   if (f.sigField) entry[f.sigField] = '';
   if (f.scriptSigField) entry[f.scriptSigField] = '';
   if (f.skippedField) entry[f.skippedField] = Boolean(markSkipped);
+  if (spec.id === 'sidebar') {
+    entry.lastSidebarSig = '';
+    entry.lastSidebarScriptSig = '';
+  }
   if (spec.id === 'hostI18n') entry.hostI18nSkippedByLiveCfg = false;
   if (spec.id === 'periodicPicker') entry.periodicPickerFullDelivered = false;
   if (spec.id === 'wallpaper') {
@@ -93,46 +79,6 @@ function resetEntryChannelState(entry, spec, markSkipped = false) {
     entry.wallpaperHudMounted = false;
   }
   recordChannelOff(entry, spec.id);
-}
-
-export async function evalChannelExpressionSafe(session, expr, timeoutMs) {
-  try {
-    return timeoutMs > 0 ? await session.evaluate(expr, false, timeoutMs) : await session.evaluate(expr);
-  } catch (err) {
-    return {
-      ok: false,
-      status: 'eval-error',
-      error: String(err && err.message ? err.message : err || 'evaluate-threw').slice(0, 300),
-      stack: String(err && err.stack ? err.stack : '').slice(0, 600),
-    };
-  }
-}
-
-export function extractChannelFailureDetail(evalRes) {
-  if (!evalRes || typeof evalRes !== 'object') {
-    return { error: 'empty-eval-result', stack: '', hasCrashDetail: false };
-  }
-  const errStr = typeof evalRes.error === 'string' && evalRes.error.trim() ? evalRes.error.trim() : '';
-  const statusStr = typeof evalRes.status === 'string' && evalRes.status.trim() ? evalRes.status.trim() : '';
-  const stackStr = typeof evalRes.stack === 'string' && evalRes.stack.trim() ? evalRes.stack.trim() : '';
-  return {
-    error: errStr || statusStr || 'channel-eval-failed',
-    stack: stackStr,
-    hasCrashDetail: Boolean(errStr || statusStr === 'error' || statusStr === 'eval-error'),
-  };
-}
-
-export function recordChannelEvalFailure(orch, entry, channelId, evalRes, { now = Date.now(), stage = '' } = {}) {
-  const detail = extractChannelFailureDetail(evalRes);
-  const redactedErr = typeof orch?.redact === 'function' ? orch.redact(detail.error) : detail.error;
-  const st = recordChannelFailure(entry, channelId, { now, error: redactedErr, stage });
-  if (detail.hasCrashDetail && typeof orch?.log === 'function') {
-    const stackPreview = detail.stack
-      ? ` | ${String(typeof orch.redact === 'function' ? orch.redact(detail.stack) : detail.stack).replace(/[\r\n]+/g, ' ').slice(0, 220)}`
-      : '';
-    orch.log(`[!] Channel "${channelId}" failed [${stage || 'unknown'}] (fails=${st?.failCount || 1}): ${st?.lastError || redactedErr}${stackPreview}`);
-  }
-  return st;
 }
 
 export async function ensureChannelBinding(orch, entry, channelId, timeoutMs = 2600, force = false) {
@@ -144,6 +90,15 @@ export async function ensureChannelBinding(orch, entry, channelId, timeoutMs = 2
   const ok = await entry.session.send('Runtime.addBinding', { name: bindingName }, timeoutMs).then(() => true).catch(() => false);
   if (ok && meta.addedField) entry[meta.addedField] = true;
   return ok;
+}
+
+function buildEffectiveCleanupExpr(orch, spec, forceSidebarCleanup = false) {
+  if (spec.id === 'sidebar') return buildSidebarCleanupExpression(forceSidebarCleanup);
+  const base = orch.getChannelCleanupExpression(spec);
+  if (spec.id === 'periodicPicker') {
+    return `(() => { ${PERIODIC_STUB_CLEANUP_SNIPPET} ${base ? `try { (${base}); } catch {}` : ''} })()`;
+  }
+  return base;
 }
 
 export async function removeChannelBinding(orch, entry, channelId, timeoutMs = 2000) {
@@ -243,6 +198,7 @@ async function recordPersistentEvalOutcome(orch, entry, spec, evalRes, { chHash,
       recordChannelEvalFailure(orch, entry, 'sidebar', evalRes, { now, stage });
     } else {
       entry.sidebarMounted = true;
+      if (chSig) entry.lastSidebarSig = chSig;
       recordChannelSuccess(entry, 'sidebar', { scriptId });
     }
   } else if (id === 'hostI18n') {
@@ -371,14 +327,14 @@ export async function healSingleChannelOnEntry(orch, entry, spec, cfg, probe, { 
 
   if (id === 'omni' && !afterCh1Heal) {
     await orch.ensureOmniServer().catch(() => null);
-    await ensureChannelBinding(orch, entry, 'omni', 2600, true);
+    await ensureChannelBinding(orch, entry, 'omni', 2600);
   } else if (id === 'sidebar' && !afterCh1Heal) {
     await orch.ensureSidebarService().catch(() => null);
-    await ensureChannelBinding(orch, entry, 'sidebar', 2600, true);
+    await ensureChannelBinding(orch, entry, 'sidebar', 2600);
   } else if ((id === 'thought' || id === 'inlineDiff') && !afterCh1Heal) {
-    await ensureChannelBinding(orch, entry, id, 2600, true);
+    await ensureChannelBinding(orch, entry, id, 2600);
   } else if (BINDING_MANAGED_SET.has(id)) {
-    await ensureChannelBinding(orch, entry, id, 2600, true);
+    await ensureChannelBinding(orch, entry, id, 2600);
   }
 
   const activeExpr = orch.ensureChannelExpr(spec, cfg);
@@ -386,27 +342,22 @@ export async function healSingleChannelOnEntry(orch, entry, spec, cfg, probe, { 
 
   const chHash = orch.getChannelExprHash(spec, activeExpr);
   const chSig = id === 'omni' ? activeExpr : orch.getChannelCfgSig(spec, cfg, activeExpr);
-
-  if (f.scriptField && id !== 'sidebar') {
-    const needScriptReplace =
+  const needScriptReplace = Boolean(
+    f.scriptField && id !== 'sidebar' && (
       !entry[f.scriptField] ||
       (HASH_RECONCILE_CHANNELS.has(id) && Boolean(chHash && entry[f.scriptSigField] !== chHash)) ||
-      (id !== 'omni' && id !== 'thought' && !spec.tracksSkippedNonHost && Boolean(chSig && entry[f.scriptSigField] !== chSig));
-    if (needScriptReplace) {
-      const addedId = await replaceEntryNewDocScript(entry, f.scriptField, activeExpr);
-      const nextScriptSig = id === 'wallpaper' && chHash ? chHash : chSig;
-      if (f.scriptSigField) entry[f.scriptSigField] = addedId ? nextScriptSig : '';
-    }
-  }
+      (id !== 'omni' && id !== 'thought' && !spec.tracksSkippedNonHost && Boolean(chSig && entry[f.scriptSigField] !== chSig))
+    )
+  );
 
   const docSkip = entry?.channelStates?.[id];
   const isSkipped = Boolean(
     (spec.tracksSkippedNonHost && f.skippedField && entry[f.skippedField]) ||
       (docSkip?.status === 'skipped' && docSkip.skippedDocGen === (typeof entry.sidebarDocument === 'number' ? entry.sidebarDocument : 0))
   );
-  if (isSkipped) return;
+
   let needsEval = !isSkipped && (forceEval || afterCh1Heal || !probe);
-  if (!needsEval) {
+  if (!isSkipped && !needsEval) {
     if (id === 'omni' || id === 'sidebar') needsEval = true;
     else if (id === 'thought') needsEval = !probe.hasThought || !probe.hasThoughtSettingsUi || !entry.thoughtMounted;
     else if (id === 'inlineDiff') needsEval = !probe.hasInlineDiff || !entry.inlineDiffMounted;
@@ -414,14 +365,26 @@ export async function healSingleChannelOnEntry(orch, entry, spec, cfg, probe, { 
     else if (id === 'suggester') needsEval = probe.hasSuggester === false || probe.hasSuggesterUi === false || !entry.suggesterMounted;
     else needsEval = !probe[f.probeHasField] || Boolean(chHash && f.probeHashField && probe[f.probeHashField] !== chHash);
   }
-  if (!needsEval || entry.session.closed) return;
 
+  const nextScriptSig = id === 'wallpaper' && chHash ? chHash : chSig;
   const evalTimeoutMs = id === 'omni' || id === 'sidebar' ? 3500 : 4500;
-  const evalRes = await evalChannelExpressionSafe(entry.session, activeExpr, evalTimeoutMs);
+  const scriptTask = needScriptReplace
+    ? replaceEntryNewDocScript(entry, f.scriptField, activeExpr).then((addedId) => {
+        if (f.scriptSigField) entry[f.scriptSigField] = addedId ? nextScriptSig : '';
+        return addedId;
+      })
+    : Promise.resolve(entry[f.scriptField]);
+  const evalTask = needsEval && !entry.session.closed
+    ? evalChannelExpressionSafe(entry.session, activeExpr, evalTimeoutMs)
+    : Promise.resolve(null);
+
+  const [scriptId, evalRes] = await Promise.all([scriptTask, evalTask]);
+  if (isSkipped || !needsEval || !evalRes) return;
+
   await recordPersistentEvalOutcome(orch, entry, spec, evalRes, {
     chHash,
     chSig,
-    scriptId: entry[f.scriptField],
+    scriptId: scriptId || entry[f.scriptField],
     stage: 'heal',
     now,
     resetThoughtOnFail: afterCh1Heal,
@@ -439,7 +402,6 @@ async function applySinglePersistentChannel(orch, entry, spec, getCurrentCfg) {
   if (id === 'hostI18n' && cfgNow?.hostLocalization === 'off' && !entry.session.closed) {
     await orch.swarmManager.syncIsolatedHostI18n(entry, true);
   }
-  if (f.scriptField) await replaceEntryNewDocScript(entry, f.scriptField, '');
 
   const enabledNow = isPersistentChannelEnabled(orch, spec, cfgNow);
 
@@ -450,10 +412,13 @@ async function applySinglePersistentChannel(orch, entry, spec, getCurrentCfg) {
     if (activeExpr) {
       const chHash = orch.getChannelExprHash(spec, activeExpr);
       const chSig = id === 'omni' ? activeExpr : orch.getChannelCfgSig(spec, cfgNow, activeExpr);
-      const addedId = f.scriptField ? await replaceEntryNewDocScript(entry, f.scriptField, activeExpr) : null;
       const nextScriptSig = id === 'wallpaper' && chHash ? chHash : chSig;
+      const [addedId, evalRes] = await Promise.all([
+        f.scriptField ? replaceEntryNewDocScript(entry, f.scriptField, activeExpr) : Promise.resolve(null),
+        evalChannelExpressionSafe(entry.session, activeExpr, 0),
+      ]);
       if (f.scriptSigField) entry[f.scriptSigField] = addedId ? nextScriptSig : '';
-      const evalRes = await evalChannelExpressionSafe(entry.session, activeExpr, 0);
+      if (id === 'sidebar') entry.lastSidebarScriptSig = addedId ? chSig : '';
       await recordPersistentEvalOutcome(orch, entry, spec, evalRes, {
         chHash,
         chSig,
@@ -464,16 +429,23 @@ async function applySinglePersistentChannel(orch, entry, spec, getCurrentCfg) {
     } else if (hadBefore) {
       await cleanupChannelOnEntry(orch, entry, spec, { forceSidebarCleanup: hadBefore, timeoutMs: 0 });
     } else {
+      if (f.scriptField && entry[f.scriptField]) await replaceEntryNewDocScript(entry, f.scriptField, '');
       resetEntryChannelState(entry, spec, false);
     }
   } else if (id === 'sidebar') {
-    await removeChannelBinding(orch, entry, 'sidebar');
-    await evalFireAndForgetSafe(entry.session, buildSidebarCleanupExpression(hadBefore), 0);
+    await Promise.all([
+      f.scriptField && entry[f.scriptField] ? replaceEntryNewDocScript(entry, f.scriptField, '') : Promise.resolve(null),
+      removeChannelBinding(orch, entry, 'sidebar'),
+      evalFireAndForgetSafe(entry.session, buildSidebarCleanupExpression(hadBefore), 0),
+    ]);
     entry.sidebarMounted = false;
+    entry.lastSidebarSig = '';
+    entry.lastSidebarScriptSig = '';
     recordChannelOff(entry, 'sidebar');
   } else if (hadBefore) {
     await cleanupChannelOnEntry(orch, entry, spec, { timeoutMs: 0 });
   } else {
+    if (f.scriptField && entry[f.scriptField]) await replaceEntryNewDocScript(entry, f.scriptField, '');
     resetEntryChannelState(entry, spec, false);
   }
 
@@ -522,6 +494,10 @@ export async function applyAllChannelsToEntry(orch, entry) {
         if (chOpts && built) usedChCache = true;
       }
       if (usedChCache && orch.isRunning()) orch.scheduleBundleCacheFlush();
+    }
+    if (!orch._lastBroadcastCfg) {
+      const snapCfg = getCurrentCfg();
+      if (snapCfg) orch._lastBroadcastCfg = cloneConfigSnapshot(snapCfg);
     }
 
     // Tier 1：Ch1 样式与运行期主框架优先注入
@@ -609,13 +585,22 @@ export async function runBroadcastConfigRefresh(orch) {
         if (orch._configSeq !== snapSeq) { restoreAllAcks(); orch._broadcastPending = true; continue; }
       }
 
-      orch.invokeRebuildBundle({ deferDiskCacheWrite: true });
+      const { currentCfg } = syncBundleForConfigRefresh(orch, preCfg, PERSISTENT_SPECS, isPersistentChannelEnabled);
       const cdp = orch.getCdp();
       const injectSnap = orch.injectExpr;
-      const currentCfg = typeof cdp?.readConfig === 'function' ? cdp.readConfig() : {};
       orch._configFingerprintTracker?.recordApplied(currentCfg);
       if (currentCfg?.telemetryModule === 'off') orch.onTelemetryDisabled?.();
       orch.onConfigRefreshed?.(currentCfg);
+      const storageGuardOffNow = currentCfg?.storageGuard === 'off' || currentCfg?.storageGuard === false;
+      if (storageGuardOffNow) {
+        if (orch._deps?.updateStorageSubsystem) orch._deps.updateStorageSubsystem._storageGuardEpoch = Number(orch._deps.updateStorageSubsystem._storageGuardEpoch || 0) + 1;
+        if (!orch._storageGuardDismissedOnOff) {
+          orch._storageGuardDismissedOnOff = true;
+          await dismissStorageGuardBanners(activeItems);
+        }
+      } else {
+        orch._storageGuardDismissedOnOff = false;
+      }
 
       const channelSnaps = PERSISTENT_SPECS.map((spec) => {
         const id = spec.id;
@@ -690,20 +675,26 @@ export async function runBroadcastConfigRefresh(orch) {
               );
 
               if (id === 'sidebar') {
+                const sidebarChanged = Boolean(
+                  enabled && snap &&
+                    (forceFullConvergence || !refreshedFast || entry.lastSidebarSig !== sig || !entry.sidebarScriptId || !entry.sidebarMounted)
+                );
                 if (enabled) {
-                  if (!skippedStale && !entry.session.closed) {
+                  if (!skippedStale && !entry.session.closed && sidebarChanged) {
                     await ensureChannelBinding(orch, entry, 'sidebar');
                     if (snap && !entry.session.closed) {
                       const sbRes = await evalChannelExpressionSafe(entry.session, snap, 0);
                       await recordPersistentEvalOutcome(orch, entry, spec, sbRes, { chHash: hash, chSig: sig, scriptId: entry.sidebarScriptId, stage: 'broadcast' });
                     }
                   }
-                } else {
+                } else if (!skippedStale) {
                   await removeChannelBinding(orch, entry, 'sidebar');
-                  if (hadBefore && !skippedStale && !entry.session.closed) {
+                  if (hadBefore && !entry.session.closed) {
                     await evalFireAndForgetSafe(entry.session, buildSidebarCleanupExpression(true), 0);
                   }
                   entry.sidebarMounted = false;
+                  entry.lastSidebarSig = '';
+                  entry.lastSidebarScriptSig = '';
                   recordChannelOff(entry, 'sidebar');
                 }
                 continue;
@@ -770,16 +761,17 @@ export async function runBroadcastConfigRefresh(orch) {
             }
 
             await replaceEntryNewDocScript(entry, 'scriptId', injectSnap);
-            for (const cs of channelSnaps) {
-              const f = cs.spec.fields;
-              if (!f.scriptField) continue;
-              if (cs.spec.id === 'sidebar') {
-                await replaceEntryNewDocScript(entry, 'sidebarScriptId', cs.enabled && cs.snap ? cs.snap : '');
-              } else {
+            await Promise.all(
+              channelSnaps.map((cs) => {
+                const f = cs.spec.fields;
+                if (!f.scriptField) return Promise.resolve();
+                if (cs.spec.id === 'sidebar') {
+                  return syncPersistentNewDocScript(entry, Boolean(cs.enabled && cs.snap), cs.snap, 'sidebarScriptId', 'lastSidebarScriptSig', cs.sig);
+                }
                 const targetScriptSig = cs.spec.id === 'wallpaper' && cs.hash ? cs.hash : cs.sig;
-                await syncPersistentNewDocScript(entry, Boolean(cs.enabled && cs.snap), cs.snap, f.scriptField, f.scriptSigField, targetScriptSig);
-              }
-            }
+                return syncPersistentNewDocScript(entry, Boolean(cs.enabled && cs.snap), cs.snap, f.scriptField, f.scriptSigField, targetScriptSig);
+              })
+            );
 
             entry.appliedConfigSeq = snapSeq;
             entry._configConvergenceDirty = false;

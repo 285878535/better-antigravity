@@ -1652,8 +1652,22 @@ test('20. F2 Item 5: Workspace 3 scenario subtabs, smooth .ws-subparams collapse
   await new Promise((r) => setTimeout(r, 10));
   assert.ok(dockCalls.some((c) => c.action === 'dlc-set-enabled' && c.payload.packId === 'periodic-keyboard-3d' && c.payload.enabled === true));
 
+  // P1-B7: turning effortSliderModule='off' while periodicModelPicker='keyboard3d' must keep effortMemory unlocked
   host.querySelector('[data-prism-key="effortSliderModule"]').querySelector('[data-value="off"]').click();
+  assert.equal(host.querySelector('[data-ws-subparams="effortSliderModule"]').getAttribute('data-collapsed'), '0');
+  assert.equal(
+    sandbox.__agPrismDockModules.workspace.getSearchItems(ctx).find((i) => i.key === 'effortMemory')?.disabled,
+    false,
+    'effortMemory search item must stay enabled while periodicModelPicker is active'
+  );
+  // Only collapses/disables when BOTH effortSliderModule==='off' AND periodicModelPicker==='off'
+  host.querySelector('[data-prism-key="periodicModelPicker"]').querySelector('[data-value="off"]').click();
   assert.equal(host.querySelector('[data-ws-subparams="effortSliderModule"]').getAttribute('data-collapsed'), '1');
+  assert.equal(
+    sandbox.__agPrismDockModules.workspace.getSearchItems(ctx).find((i) => i.key === 'effortMemory')?.disabled,
+    true,
+    'effortMemory search item must disable when both effortSliderModule and periodicModelPicker are off'
+  );
 
   bSide.click();
   assert.equal(host.querySelector('[data-ws-subtab="sidebar"]').hidden, false);
@@ -3528,7 +3542,14 @@ test('29. P0-B frontend broken-link regressions: allowInsecureHttp & HTTP errors
 
     const calls = [];
     const thoughtCalls = [];
-    sandbox.__agPrismThoughtBridge = { call: async (a, p) => { thoughtCalls.push({ a, p }); return { ok: true }; } };
+    // Real Ch1 single-arg signature (ch1-templates.cjs): non-object first arg drops payload!
+    sandbox.__agPrismThoughtBridge = {
+      call: async (input) => {
+        const normalized = input && typeof input === 'object' ? { ...input } : { action: String(input || '') };
+        thoughtCalls.push(normalized);
+        return { ok: true };
+      },
+    };
     const state = { lang: 'zh-CN', config: { language: 'zh-CN', thoughtTranslate: 'ai', thoughtView: 'immersive' } };
     const host = doc.createElement('div');
     doc.body.appendChild(host);
@@ -3578,7 +3599,7 @@ test('29. P0-B frontend broken-link regressions: allowInsecureHttp & HTTP errors
     assert.ok(tvBtn, 'thoughtView bilingual button must render');
     tvBtn.click();
     await new Promise((r) => setTimeout(r, 10));
-    assert.ok(thoughtCalls.some((c) => c.a === 'save-config' && c.p?.viewMode === 'bilingual'), 'thoughtView must sync viewMode to thought bridge');
+    assert.ok(thoughtCalls.some((c) => c.action === 'save-config' && c.viewMode === 'bilingual'), 'thoughtView must sync viewMode via real single-arg Ch1 thought bridge');
 
     // Editing existing http:// profile preserves allowInsecureHttp row & sends clearStaleOverrides when defaultModel changes
     host.querySelector('[data-dock-action="llm-edit-profile"][data-profile-id="p-http"]').click();
@@ -3924,4 +3945,164 @@ test('30. Wave A+B Track B wiring: 13 store defaults, Appearance fonts/customCss
   sgSw.click();
   assert.equal(state.config.storageGuard, 'off');
   assert.equal(sysMod.getSearchItems(sysCtx).some((i) => i.id === 'sys-storage-guard' && i.key === 'storageGuard'), true);
+});
+
+test('33. Track 5B regressions: P0-B1 system proxy dk action channel, P1-B5 telemetryCardOrder reorder+sync+reset, P1-B6 profileId switch clears modelOverride', async () => {
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+    'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js',
+    'dock-tab-system.js', 'dock-tab-workspace.js', 'dock-tab-ai-profiles.js', 'dock-tab-ai.js',
+  ]);
+  const bridges = sandbox.__agPrismDockBridges;
+
+  // A) P0-B1: System general proxy uses dk('proxy-get') / dk('proxy-save', payload), never __agPrismThoughtBridge or __agPrismThoughtCall
+  {
+    const thoughtCalls = [];
+    sandbox.__agPrismThoughtBridge = {
+      call: async (input) => { thoughtCalls.push(input); return { ok: true }; },
+    };
+    sandbox.__agPrismThoughtCall = () => { thoughtCalls.push('rawThoughtCall'); return { ok: true }; };
+    const sysCalls = [];
+    const errors = [];
+    const toasts = [];
+    let rejectInvalid = false;
+    const state = { lang: 'zh-CN', activeSubtab: 'general', config: { language: 'zh-CN', autoArchiveOnExit: false, storageGuard: 'on' } };
+    const host = doc.createElement('div');
+    doc.body.appendChild(host);
+    const ctx = {
+      doc, win: sandbox, lang: 'zh-CN', state,
+      uiKit: sandbox.__agPrismDockUiKit, bridges, store: sandbox.__agPrismDockStore,
+      el: bridges.createEl(doc), t: bridges.createTranslator(state, { doc, win: sandbox }),
+      toast: (msg, tone) => toasts.push({ msg, tone }),
+      showHumanError: (err) => errors.push(err),
+      patchConfig: (p) => { Object.assign(state.config, p); return Promise.resolve({ ok: true }); },
+      callDock: async (action, payload) => {
+        sysCalls.push({ action, payload });
+        if (action === 'proxy-get') return { ok: true, proxyMode: 'custom', customProxyUrl: 'http://127.0.0.1:8888', hasProxyCredentials: false };
+        if (action === 'proxy-save') {
+          if (rejectInvalid) return { ok: false, code: 'invalid_proxy_url' };
+          return { ok: true, proxyMode: payload.proxyMode, customProxyUrl: payload.customProxyUrl, hasProxyCredentials: false };
+        }
+        return { ok: true, snapshots: [] };
+      },
+    };
+    sandbox.__agPrismDockModules.system.render(host, ctx);
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(thoughtCalls.length, 0, 'System proxy must NEVER invoke legacy thought bridge');
+    assert.ok(sysCalls.some((c) => c.action === 'proxy-get'), 'System general must hydrate via proxy-get');
+    const pm = host.querySelector('[data-dock-field="proxyMode"]');
+    const pu = host.querySelector('[data-dock-field="proxyUrl"]');
+    const ps = host.querySelector('[data-dock-action="proxy-save"]');
+    assert.equal(pm.value, 'custom');
+    assert.equal(pu.value, 'http://127.0.0.1:8888');
+
+    pm.value = 'custom';
+    pu.value = 'socks5://127.0.0.1:1080';
+    ps.click();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.ok(
+      sysCalls.some((c) => c.action === 'proxy-save' && c.payload?.proxyMode === 'custom' && c.payload?.customProxyUrl === 'socks5://127.0.0.1:1080'),
+      'Saving proxy must invoke dk("proxy-save", payload)'
+    );
+    assert.equal(thoughtCalls.length, 0, 'Saving proxy must NEVER fall back to __agPrismThoughtBridge');
+    assert.equal(ps.disabled, false);
+
+    rejectInvalid = true;
+    pu.value = 'not-a-valid-url';
+    ps.click();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(errors[errors.length - 1]?.code, 'invalid_proxy_url');
+    assert.equal(ps.disabled, false);
+  }
+
+  // B) P1-B5: Workspace telemetryCardOrder reorder, canonical '', reset dot, and __agPrismTelemetry.sync
+  {
+    const syncCalls = [];
+    const patches = [];
+    sandbox.__agPrismTelemetry = { sync: (cfg) => syncCalls.push(cfg?.telemetryCardOrder ?? null) };
+    const state = {
+      lang: 'zh-CN', activeSubtab: 'telemetry',
+      config: { language: 'zh-CN', telemetryModule: 'auto', telemetryCardOrder: '' },
+    };
+    const host = doc.createElement('div');
+    doc.body.appendChild(host);
+    const ctx = {
+      doc, win: sandbox, lang: 'zh-CN', state,
+      uiKit: sandbox.__agPrismDockUiKit, bridges, store: sandbox.__agPrismDockStore,
+      el: bridges.createEl(doc), t: bridges.createTranslator(state, { doc, win: sandbox }),
+      toast: () => {},
+      showHumanError: () => {},
+      patchConfig: (p) => { patches.push(p); Object.assign(state.config, p); return Promise.resolve({ ok: true }); },
+      callDock: async () => ({ ok: true }),
+    };
+    const wsMod = sandbox.__agPrismDockModules.workspace;
+    wsMod.render(host, ctx);
+
+    const orderIds = () => Array.from(host.querySelectorAll('[data-order-id]')).map((el) => el.getAttribute('data-order-id'));
+    assert.deepEqual(orderIds(), ['ctx', 'perf', 'quota']);
+    host.querySelector('[data-testid="prism-dock-telemetryCardOrder-perf-up"]').click();
+    assert.deepEqual(orderIds(), ['perf', 'ctx', 'quota']);
+    assert.equal(state.config.telemetryCardOrder, 'perf,ctx,quota');
+    assert.equal(syncCalls[syncCalls.length - 1], 'perf,ctx,quota');
+
+    const rstDot = host.querySelector('[data-testid="prism-dock-reset-telemetryCardOrder"]');
+    assert.equal(rstDot.hidden, false);
+    rstDot.click();
+    assert.deepEqual(orderIds(), ['ctx', 'perf', 'quota']);
+    assert.equal(state.config.telemetryCardOrder, '');
+    assert.equal(syncCalls[syncCalls.length - 1], '');
+    assert.equal(rstDot.hidden, true);
+
+    assert.equal(wsMod.getSearchItems(ctx).some((i) => i.key === 'telemetryCardOrder' && i.subTab === 'telemetry' && i.disabled === false), true);
+  }
+
+  // C) P1-B6: AI binding profileId switch must reset stale modelOverride to ''
+  {
+    const bindSaves = [];
+    const profiles = [
+      { id: 'p1', name: 'OpenAI', protocol: 'openai-compat', baseUrl: 'https://api.openai.com/v1', hasApiKey: true, defaultModel: 'gpt-4o', enabled: true },
+      { id: 'p2', name: 'Anthropic', protocol: 'anthropic', baseUrl: 'https://api.anthropic.com', hasApiKey: true, defaultModel: 'claude-sonnet', enabled: true },
+    ];
+    let bindings = {
+      thought: { mode: 'llm', profileId: 'p1', modelOverride: 'gpt-4o-mini-old' },
+      suggester: { enabled: true, profileId: 'p1', modelOverride: 'gpt-4o-sug-old' },
+      promptEnhancer: { enabled: true, profileId: 'p1', modelOverride: 'gpt-4o-enh-old' },
+    };
+    const state = { lang: 'zh-CN', config: { language: 'zh-CN', thoughtTranslate: 'ai', promptEnhancer: 'on' } };
+    const host = doc.createElement('div');
+    doc.body.appendChild(host);
+    const ctx = {
+      doc, win: sandbox, lang: 'zh-CN', state,
+      uiKit: sandbox.__agPrismDockUiKit, bridges, store: sandbox.__agPrismDockStore,
+      el: bridges.createEl(doc), t: bridges.createTranslator(state, { doc, win: sandbox }),
+      toast: () => {},
+      showHumanError: () => {},
+      patchConfig: (p) => { Object.assign(state.config, p); return Promise.resolve({ ok: true }); },
+      callDock: async (action, payload) => {
+        if (action === 'llm-state') return { ok: true, profiles, bindings };
+        if (action === 'llm-save-bindings') {
+          bindSaves.push(payload.bindings);
+          for (const [k, v] of Object.entries(payload.bindings || {})) {
+            bindings = { ...bindings, [k]: { ...bindings[k], ...v } };
+          }
+          return { ok: true, state: { profiles, bindings } };
+        }
+        return { ok: true };
+      },
+    };
+    sandbox.__agPrismDockModules.ai.render(host, ctx);
+    await new Promise((r) => setTimeout(r, 15));
+
+    for (const fk of ['thought', 'suggester', 'promptEnhancer']) {
+      const sel = host.querySelector(`[data-binding-feature="${fk}"]`);
+      assert.ok(sel, `binding select for ${fk} must exist`);
+      sel.value = 'p2';
+      sel.dispatchEvent({ type: 'change', target: sel });
+      await new Promise((r) => setTimeout(r, 15));
+      const hit = [...bindSaves].reverse().find((b) => b[fk]);
+      assert.equal(hit?.[fk]?.profileId, 'p2', `${fk} must save new profileId`);
+      assert.equal(hit?.[fk]?.modelOverride, '', `${fk} profile switch must clear stale modelOverride to ''`);
+    }
+  }
 });

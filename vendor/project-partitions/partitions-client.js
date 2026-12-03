@@ -576,6 +576,28 @@
       if (needSidebarCheck) scheduleRender(false);
     }
 
+    const isPartitionPollPaused = () =>
+      Boolean(destroyed || !enabled || doc?.hidden || doc?.documentElement?.getAttribute?.('data-ag-cs-win-blur') === '1');
+    const clearPollInterval = (id) => {
+      if (isFn(win?.clearInterval)) win.clearInterval(id);
+      else clearInterval(id);
+    };
+    function stopPoll() {
+      if (pollTm) { clearPollInterval(pollTm); pollTm = 0; }
+    }
+    function runPartitionPollTick() {
+      if (isPartitionPollPaused()) { stopPoll(); return; }
+      if (obsList?.isConnected && (state.partitions.length === 0 || qs(obsList, '.ag-prism-partitions-root'))) return;
+      const listEl = qs(doc, '[data-testid="conversation-list-sidebar"]');
+      if (listEl && (obsList !== listEl || (state.partitions.length > 0 && !qs(listEl, '.ag-prism-partitions-root')))) scheduleRender(false);
+    }
+    function startPoll() {
+      if (isPartitionPollPaused()) { stopPoll(); return; }
+      if (pollTm) return;
+      pollTm = isFn(win?.setInterval) ? win.setInterval(runPartitionPollTick, 1500) : setInterval(runPartitionPollTick, 1500);
+      pollTm?.unref?.();
+    }
+
     function init() {
       if (!doc || !win) return;
       if (opts.hasPersistedState && isObj(opts.initialState)) {
@@ -597,8 +619,20 @@
       };
       const onStorage = (e) => { if (!destroyed && e && e.key === STORAGE_KEY) { state = loadState(); scheduleRender(true); } };
       const onPopState = () => { if (!destroyed && enabled) scheduleRender(false); };
+      const onVisOrFocus = (ev) => {
+        if (isPartitionPollPaused() || ev?.type === 'blur') { stopPoll(); return; }
+        if (!pollTm) { startPoll(); runPartitionPollTick(); }
+      };
 
-      for (const [t, ev, fn, cap] of [[doc, 'pointerdown', onPointerDown, true], [doc, 'keydown', onKeyDown, true], [win, 'storage', onStorage], [win, 'popstate', onPopState]]) {
+      for (const [t, ev, fn, cap] of [
+        [doc, 'pointerdown', onPointerDown, true],
+        [doc, 'keydown', onKeyDown, true],
+        [doc, 'visibilitychange', onVisOrFocus],
+        [win, 'storage', onStorage],
+        [win, 'popstate', onPopState],
+        [win, 'focus', onVisOrFocus],
+        [win, 'blur', onVisOrFocus],
+      ]) {
         on(t, ev, fn, cap);
         cleanups.push(() => t.removeEventListener?.(ev, fn, cap));
       }
@@ -614,13 +648,7 @@
         if (isFn(MO) && doc.body) { bodyMo = new MO(handleDomMutations); bodyMo.observe(doc.body, { childList: true, subtree: true }); }
       }
 
-      pollTm = setInterval(() => {
-        if (destroyed || !enabled) return;
-        if (obsList?.isConnected && (state.partitions.length === 0 || qs(obsList, '.ag-prism-partitions-root'))) return;
-        const listEl = qs(doc, '[data-testid="conversation-list-sidebar"]');
-        if (listEl && (obsList !== listEl || (state.partitions.length > 0 && !qs(listEl, '.ag-prism-partitions-root')))) scheduleRender(false);
-      }, 1500);
-      pollTm?.unref?.();
+      startPoll();
 
       scheduleRender(true);
       requestDiskLoad();
@@ -632,6 +660,7 @@
       if (isStr(cfgObj.language)) cfgLang = cfgObj.language !== 'auto' ? cfgObj.language : '';
       enabled = cfgObj.projectPartitions === 'on' || cfgObj.projectPartitions === true;
       if (!enabled) { destroy(); return; }
+      startPoll();
       scheduleRender(true);
     }
 
@@ -639,7 +668,7 @@
       if (destroyed) return;
       destroyed = true; enabled = false; editingCid = ''; lastSig = ''; lastHideSig = '';
       knownProjectIds.clear(); cancelPendingRaf();
-      if (pollTm) { clearInterval(pollTm); pollTm = 0; }
+      stopPoll();
       clrToastTms(); diskTm = clrTm(diskTm);
       cancelCloseSub(); closeAllPopups(); closeDialog();
       rmNode(toastEl);

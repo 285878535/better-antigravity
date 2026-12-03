@@ -13,7 +13,8 @@ var K=[].concat(
   'appZoom|appUiFontSize|appPaletteHostHint|appNativeAppearBtn|appNativeAppearDesc|ovPerf|ovPerfFps|ovMotion|ovHomeOff|ovWp|sysCopyPath|dlcStateInactive|dlcBtnSwitch3d|dlcBtnForceUninst|dlcBtnRepair|wsGrpInteract|searchNeedParent|aiThinkingMigrated|aiOpenNativeAppear|aiOpenProxyBtn|sysHostLocHint|sysArchiveConfirmDesc|sysArchiveConfirmBtn|sysArchiveStarted|sysImportPartial|loadFailed|aiAllowInsecureHttp|aiAllowInsecureHttpErr|aiEffectiveModel'.split('|'),
   'appUiFont|appUiFontCustom|appTerminalFont|appTerminalFontCustom|ao.nerdMono|appCustomCss|appCustomCssDesc|appCustomCssOpen|appCustomCssTemplate|appCustomCssReload|appCustomCssOpened|appCustomCssTemplated|appCustomCssReloaded'.split('|'),
   'wsTelSpeedCard|wsTelSpeedCardDesc|wsTelMetrics|wsTelMetricsDesc|wsTelMetricsMinOne|wsMetAuto|wsMetFive|wsMetWeek|wsMetSpeed|wsMetTtft|wsMetCache|wsMetTokens|wsMetContext|wsGrpContextGuard|wsContextGuard|wsCompactThreshold|wsContextGuardSafeHint|wsSidePanelVtabs|wsSidePanelVtabsDesc'.split('|'),
-  'dock.ai.promptEnhancer|masCodexTitle|masCodexDesc|masCodexBtn|masCodexSummary|masCodexUnavailable|dock.sys.storageGuard|dock.sys.storageGuardDesc'.split('|')
+  'dock.ai.promptEnhancer|masCodexTitle|masCodexDesc|masCodexBtn|masCodexSummary|masCodexUnavailable|dock.sys.storageGuard|dock.sys.storageGuardDesc'.split('|'),
+  'wsTelCardOrder|wsTelCardOrderDesc|wsOrdCtx|wsOrdPerf|wsOrdQuota|wsOrdUp|wsOrdDown'.split('|')
 );
 var R={
   'zh-CN':[
@@ -28,7 +29,8 @@ var R={
     '界面缩放|界面字号|由 Prism 配色主导；切回「原版色板」可用软件自带 19 套主题|打开 Antigravity 原版外观 ↗|原版色板、对比度与对话步骤|省电模式暂停，切回平衡生效|省电模式已限帧|动效关闭时暂停|仅工作室首页生效|壁纸开启时由壁纸主导|复制路径|已安装（未启用）|切换到 3D|强制卸载|覆盖修复 / 更新|交互与阅读|需先开启上方开关|已迁至原版外观的对话步骤设置|前往原版外观调整对话步骤 ↗|配置网络代理 →|仅支持简体中文与土耳其语|将安全归档历史对话并短暂重启 Antigravity。|确认归档并重启|正在归档并重启…|已导入，跳过 {count} 项不支持字段|加载失败|允许明文 HTTP（风险：API Key 将明文传输）|非本地 HTTP 存在密钥泄露风险，请勾选确认或改用 HTTPS。|当前生效模型',
     '界面字体|自定义界面字体|终端字体|自定义终端字体|Nerd Font 等宽|自定义样式表 (custom.css)|加载本地 custom.css（拦截外部 @import）|打开文件|生成模板|重新加载|已打开 custom.css|已创建 custom.css 模板|已重新加载 custom.css',
     '独立速率小窗|悬浮显示速率、首字延迟与缓存命中率|底栏显示指标|勾选底栏与悬浮卡片指标（至少 1 项）|至少保留 1 项显示指标|智能额度|5h 额度|每周额度|生成速率|首字延迟|缓存命中|Token 用量|上下文占比|自动压缩守护|上下文临界自动压缩|触发压缩阈值|有未发送草稿或待审批操作时会自动暂缓|右侧竖向标签页|右侧辅助面板改用可折叠竖向标签轨道',
-    'AI 提示词增强|羁绊与互动图鉴|互动提升羁绊并点亮全部 18 项图鉴|打开图鉴|最高羁绊 Lv.{lv} · 已点亮 {done}/{total} 项|请先启用桌宠以加载互动图鉴|自动归档提醒|历史对话较高时提醒；关闭后彻底安静'
+    'AI 提示词增强|羁绊与互动图鉴|互动提升羁绊并点亮全部 18 项图鉴|打开图鉴|最高羁绊 Lv.{lv} · 已点亮 {done}/{total} 项|请先启用桌宠以加载互动图鉴|自动归档提醒|历史对话较高时提醒；关闭后彻底安静',
+    '卡片显示顺序|调整悬浮与详情面板的 3 个区块顺序|上下文用量|速率与性能|配额与额度|上移|下移'
   ].join('|').split('|'),
   'zh-TW':[
     '火蟹+貓|雙寵+迷你|四寵|全員+迷你|隱藏留欄|預設或酒館|火蟹|暗影貓|星塵龍|深海鯨|迷你蟹 ×3|點角色切燈|出戰|休息|2D 舞台|隨時可停|拖曳調寬|未儲存|未儲存變更|離開將捨草稿。|繼續|捨棄|復原|清快取…',
@@ -42,7 +44,8 @@ var R={
     '介面縮放|介面字號|由 Prism 配色主導；切回「原版色板」可用內建 19 套主題|開啟 Antigravity 原版外觀 ↗|原版色板、對比度與對話步驟|省電模式暫停，切回平衡生效|省電模式已限幀|動效關閉時暫停|僅工作室首頁生效|桌布開啟時由桌布主導|複製路徑|已安裝（未啟用）|切換到 3D|強制卸載|覆蓋修復 / 更新|互動與閱讀|需先開啟上方開關|已移至原版外觀的對話步驟設定|前往原版外觀調整對話步驟 ↗|設定網路代理 →|僅支援簡體中文與土耳其語|將安全封存歷史對話並短暫重啟 Antigravity。|確認封存並重啟|正在封存並重啟…|已匯入，略過 {count} 項不支援欄位|載入失敗|允許明文 HTTP（風險：API Key 將明文傳輸）|非本機 HTTP 存在金鑰外洩風險，請勾選確認或改用 HTTPS。|目前生效模型',
     '介面字型|自訂介面字型|終端機字型|自訂終端機字型|Nerd Font 等寬|自訂樣式表 (custom.css)|載入本機 custom.css（攔截外部 @import）|開啟檔案|建立範本|重新載入|已開啟 custom.css|已建立 custom.css 範本|已重新載入 custom.css',
     '獨立速率小窗|懸浮顯示速率、首字延遲與快取命中率|底欄顯示指標|勾選底欄與懸浮卡片指標（至少 1 項）|至少保留 1 項顯示指標|智慧額度|5h 額度|每週額度|生成速率|首字延遲|快取命中|Token 用量|上下文佔比|自動壓縮守護|上下文臨界自動壓縮|觸發壓縮閾值|有未發送草稿或待審批操作時會自動暫緩|右側縱向分頁列|右側輔助面板改用可摺疊縱向分頁軌道',
-    'AI 提示詞增強|羈絆與互動圖鑑|互動提升羈絆並點亮全部 18 項圖鑑|開啟圖鑑|最高羈絆 Lv.{lv} · 已點亮 {done}/{total} 項|請先啟用桌寵以載入互動圖鑑|自動封存提醒|歷史對話較高時提醒；關閉後徹底安靜'
+    'AI 提示詞增強|羈絆與互動圖鑑|互動提升羈絆並點亮全部 18 項圖鑑|開啟圖鑑|最高羈絆 Lv.{lv} · 已點亮 {done}/{total} 項|請先啟用桌寵以載入互動圖鑑|自動封存提醒|歷史對話較高時提醒；關閉後徹底安靜',
+    '卡片顯示順序|調整懸浮與詳情面板的 3 個區塊順序|上下文用量|速率與效能|配額與額度|上移|下移'
   ].join('|').split('|'),
   ja:[
     '炎ガニ+猫|定番+ミニ|全員|全員+ミニ|非表示|プリセット|炎ガニ|シャドウ猫|星屑ドラゴン|深海クジラ|ミニ蟹 ×3|クリック切替|出演|休み|2D 舞台|随時無効可|幅調整|未保存|未保存変更|下書きが消えます。|続ける|破棄|戻す|キャッシュ削除…',
@@ -56,7 +59,8 @@ var R={
     '表示倍率|UI 文字サイズ|Prism 配色優先中。「標準パレット」で内蔵 19 テーマ使用可|標準外観を開く ↗|標準テーマ・コントラスト・会話ステップ|省電力で一時停止|省電力で FPS 制限|動作オフで停止|Studio ホームのみ有効|壁紙が背景を管理|パスコピー|導入済（未有効）|3D に切替|強制削除|修復 / 更新|操作と閲覧|上のスイッチをオンにしてください|標準外観の会話ステップ設定へ移動しました|標準外観で調整 ↗|代理設定へ →|簡体字中国語とトルコ語のみ|履歴を安全に保存し Antigravity を再起動します。|保存して再起動|保存・再起動中…|導入完了（{count} 件スキップ）|読込失敗|平文 HTTP を許可（API キーが平文送信されます）|外部 HTTP はキー漏洩の恐れがあります。確認にチェックするか HTTPS を使用してください。|有効なモデル',
     'UI フォント|カスタム UI フォント|ターミナルフォント|カスタム端末フォント|Nerd Font 等幅|カスタム CSS (custom.css)|ローカルの custom.css を自動反映（外部 @import 遮断）|ファイルを開く|テンプレート作成|再読み込み|custom.css を開きました|custom.css テンプレートを作成しました|custom.css を再読み込みしました',
     '独立速度カード|生成速度・初回応答・キャッシュ率カードを表示|下部バー表示指標|下部バーとカードの指標を選択（最低 1 項目）|最低 1 つの指標を残してください|自動枠|5h 枠|週間枠|生成速度|初回応答|キャッシュ|トークン|コンテキスト|自動圧縮ガード|上限付近で自動圧縮|圧縮開始しきい値|未送信の下書きや承認待ちがある場合は自動で一時停止します|右パネル縦タブ|右パネルを折りたたみ可能な縦タブレールに切替',
-    'AI プロンプト強化|絆とインタラクション図鑑|絆を深めて全 18 種の図鑑を解放しよう|図鑑を開く|最高絆 Lv.{lv} · 解放済み {done}/{total}|図鑑を開くには先にマスコットを有効にしてください|自動アーカイブ通知|履歴容量が大きい時に通知（オフで完全停止）'
+    'AI プロンプト強化|絆とインタラクション図鑑|絆を深めて全 18 種の図鑑を解放しよう|図鑑を開く|最高絆 Lv.{lv} · 解放済み {done}/{total}|図鑑を開くには先にマスコットを有効にしてください|自動アーカイブ通知|履歴容量が大きい時に通知（オフで完全停止）',
+    'カード表示順|ポップオーバー内の 3 セクション順を調整|コンテキスト|速度と性能|利用枠|上へ|下へ'
   ].join('|').split('|'),
   ko:[
     '크랩+캣|듀얼+미니|전원|전원+미니|숨김|프리셋|화염 크랩|그림자 캣|별빛 드래곤|심해 고래|미니 크랩 ×3|클릭 전환|출전|휴식|2D 무대|언제든 끄기|너비 조절|미저장|미저장 변경|초안이 사라집니다.|계속|취소|되돌리기|캐시 정리…',
@@ -70,7 +74,8 @@ var R={
     '화면 배율|UI 글꼴 크기|Prism 색상 우선; 기본 팔레트에서 내장 19개 테마 사용|기본 외관 열기 ↗|내장 테마·대비·대화 단계|절전 모드에서 중지|절전 모드 FPS 제한|모션 꺼짐 시 중지|스튜디오 홈 전용|배경화면이 주도|경로 복사|설치됨 (미사용)|3D로 전환|강제 제거|복구 / 업데이트|상호작용 및 읽기|위 스위치를 먼저 켜세요|기본 외관의 대화 단계로 이동됨|기본 외관 열기 ↗|프록시 설정 →|중국어 간체·튀르키예어만 지원|대화 기록을 안전 보관 후 Antigravity를 재시작합니다.|보관 후 재시작|보관 및 재시작 중…|가져옴 ({count}건 제외)|불러오기 실패|평문 HTTP 허용 (위험: API 키가 평문 전송됨)|외부 HTTP는 키 유출 위험이 있습니다. 확인을 체크하거나 HTTPS를 사용하세요.|적용 중인 모델',
     'UI 글꼴|맞춤 UI 글꼴|터미널 글꼴|맞춤 터미널 글꼴|Nerd Font 고정폭|사용자 지정 CSS (custom.css)|로컬 custom.css 자동 반영(외부 @import 차단)|파일 열기|템플릿 생성|다시 불러오기|custom.css를 열었습니다|custom.css 템플릿을 생성했습니다|custom.css를 다시 불러왔습니다',
     '독립 속도 카드|생성 속도·첫 토큰·캐시 적중률을 독립 카드로 표시|하단 바 표시 지표|하단 바와 카드 지표 선택(최소 1개 유지)|최소 1개의 지표는 유지해야 합니다|자동 할당량|5시간 할당량|주간 할당량|생성 속도|첫 토큰 지연|캐시 적중|토큰|컨텍스트|자동 압축 가드|임계치 도달 시 자동 압축|압축 실행 임계치|보내지 않은 초안이나 승인 대기 작업이 있으면 자동으로 일시 중지됩니다|오른쪽 세로 탭|오른쪽 보조 패널에 접이식 세로 탭 사용',
-    'AI 프롬프트 강화|유대 및 상호작용 도감|유대 레벨을 올리고 18종 도감을 모두 해금하세요|도감 열기|최고 유대 Lv.{lv} · 해금 {done}/{total}|도감을 열려면 먼저 마스코트를 켜세요|자동 보관 알림|대화 기록이 커지면 알림(끄면 완전 무음)'
+    'AI 프롬프트 강화|유대 및 상호작용 도감|유대 레벨을 올리고 18종 도감을 모두 해금하세요|도감 열기|최고 유대 Lv.{lv} · 해금 {done}/{total}|도감을 열려면 먼저 마스코트를 켜세요|자동 보관 알림|대화 기록이 커지면 알림(끄면 완전 무음)',
+    '카드 표시 순서|팝오버 내 3개 섹션 순서를 조정합니다|컨텍스트|속도 및 성능|할당량|위로|아래로'
   ].join('|').split('|'),
 };
 var reg=G?(G.__agPrismDockI18n=G.__agPrismDockI18n||{packs:{}}):{packs:{}};

@@ -648,11 +648,13 @@ export class LlmProfilesService {
           skipDnsLookup: Boolean(opts.skipDnsLookup),
           allowUnresolvedForProxy: Boolean(opts.allowUnresolvedForProxy || activeProxy),
           allowInsecureHttp,
+          signal: controller.signal,
         });
       } catch (err) {
         const safeErr = redactProfileSecrets(err?.message || String(err), secrets);
         this._logError('test-blocked', safeErr, target.apiKey);
-        return { ok: false, code: /blocked|SSRF/i.test(safeErr) ? 'ssrf_blocked' : 'network_unreachable', blocked: true, error: safeErr, latencyMs: 0 };
+        const timedOut = Boolean(controller.signal.aborted || err?.name === 'AbortError' || err?.name === 'TimeoutError' || err?.code === 'ETIMEDOUT' || err?.code === 'TimeoutError');
+        return { ok: false, code: /blocked|SSRF/i.test(safeErr) ? 'ssrf_blocked' : timedOut ? 'timeout' : 'network_unreachable', blocked: true, error: safeErr, latencyMs: 0 };
       }
       let pinnedIp = '', pinnedFamily = 0;
       if (!customFetch) {
@@ -698,7 +700,8 @@ export class LlmProfilesService {
         } catch (err) {
           const safeErr = redactProfileSecrets(err?.message || String(err), secrets);
           this._logError('test-parse', safeErr, target.apiKey);
-          return { ok: false, code: err?.code === 'invalid_response' ? 'invalid_response' : 'network_unreachable', status: res.status, latencyMs, error: safeErr };
+          const timedOut = Boolean(controller.signal.aborted || err?.name === 'AbortError' || err?.name === 'TimeoutError' || err?.code === 'ETIMEDOUT' || err?.code === 'TimeoutError');
+          return { ok: false, code: err?.code === 'invalid_response' ? 'invalid_response' : timedOut ? 'timeout' : 'network_unreachable', status: res.status, latencyMs, error: safeErr };
         }
       }
       return { ok: true, status: res.status, latencyMs, protocol: probe.protocol,
@@ -707,7 +710,19 @@ export class LlmProfilesService {
       const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
       const safeErr = redactProfileSecrets(err?.message || String(err), secrets);
       this._logError('test-fetch', safeErr, target.apiKey);
-      return { ok: false, code: controller.signal.aborted ? 'network_unreachable' : err?.code === 'proxy_error' ? 'proxy_error' : 'network_unreachable', latencyMs, error: safeErr };
+      const isTimeout = Boolean(
+        controller.signal.aborted
+        || err?.name === 'AbortError'
+        || err?.name === 'TimeoutError'
+        || err?.code === 'ETIMEDOUT'
+        || err?.code === 'TimeoutError'
+      );
+      return {
+        ok: false,
+        code: isTimeout ? 'timeout' : err?.code === 'proxy_error' ? 'proxy_error' : 'network_unreachable',
+        latencyMs,
+        error: safeErr,
+      };
     } finally {
       clearTimeout(timer);
     }

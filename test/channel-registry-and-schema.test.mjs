@@ -848,6 +848,9 @@ test('Fresh install configVersion=2 restrained defaults vs legacy minimal config
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-fresh-cfg-'));
   try {
     const freshStore = createConfigStore({ rootDir: path.join(tmpDir, 'fresh') });
+    const missingRead = freshStore.readConfig();
+    assert.equal(missingRead.configVersion, 1);
+
     const created = freshStore.ensureConfigExists();
     assert.equal(created.created, true);
     assert.equal(created.config.configVersion, 2);
@@ -873,4 +876,13 @@ test('Fresh install configVersion=2 restrained defaults vs legacy minimal config
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('Registry aligns Ch3/Ch20 tiers and allows Ch8 periodicPicker to consume effortMemory when effortSliderModule is off', () => {
+  assert.equal(cdp.findChannel('sidebar').tier, 'addon');
+  assert.equal(cdp.findChannel('prismDock').tier, 'core');
+  const ch8 = cdp.findChannel('periodicPicker');
+  assert.ok(ch8.configKeys.includes('effortMemory'));
+  assert.equal(ch8.cfgSig({ periodicModelPicker: 'standard', effortSliderModule: 'off', effortMemory: 'on' }), 'standard');
+  assert.equal(ch8.cfgSig({ periodicModelPicker: 'standard', effortSliderModule: 'off', effortMemory: 'off' }), 'standard:memOff');
 });

@@ -70,13 +70,29 @@
     return [0, 1, 2].map((i) => (a < 1 ? Math.round(q[i] * a + base[i] * (1 - a)) : cl8(q[i])));
   }
 
-  function dDk(doc) {
-    for (const el of [doc?.body, doc?.documentElement]) {
-      const cl = el?.classList;
-      if (!cl?.contains) continue;
-      if (['theme-light', 'light-theme', 'light'].some((c) => cl.contains(c))) return false;
-      if (['theme-dark', 'dark', 'dark-theme'].some((c) => cl.contains(c))) return true;
+  function dDk(doc, win) {
+    const es = [doc?.body, doc?.documentElement], has = (c, s) => s.split('|').some((k) => c.contains(k));
+    for (const e of es) {
+      const c = e?.classList;
+      if (c?.contains) {
+        if (has(c, 'theme-light|light-theme|light')) return false;
+        if (has(c, 'theme-dark|dark|dark-theme')) return true;
+      }
     }
+    let cs = '';
+    for (const e of es) {
+      let g = '';
+      try { g = e && win?.getComputedStyle?.(e)?.getPropertyValue?.('color-scheme') || ''; } catch {}
+      cs += ' ' + String(e?.style?.colorScheme || e?.style?.getPropertyValue?.('color-scheme') || g).toLowerCase();
+    }
+    if (cs.includes('light') !== cs.includes('dark')) return cs.includes('dark');
+    try {
+      if (win?.matchMedia) {
+        const q = (s) => win.matchMedia(`(prefers-color-scheme: ${s})`)?.matches, d = q('dark');
+        if (q('light') === true && d !== true) return false;
+        if (typeof d === 'boolean') return d;
+      }
+    } catch {}
     return true;
   }
 
@@ -93,7 +109,7 @@
     const pal = td ? 'host' : String(opts.palette || 'obsidian'), lp = String(opts.lightPreset || 'crystal'), sId = String(opts.styleId || 'ag-prism-css');
     const okC = td || pal === 'host' || Boolean(doc?.getElementById?.(sId)?.sheet);
     const lv = ga('data-ag-wp-live'), wpOn = !td && (ga('data-ag-prism-wallpaper') === 'on' || lv === '1' || lv === 'dark') && ga('data-ag-prism-wallpaper-hole') !== '1';
-    const dk = wpOn ? true : (typeof opts.isDark === 'boolean' ? opts.isDark : dDk(doc));
+    const dk = wpOn ? true : (typeof opts.isDark === 'boolean' ? opts.isDark : dDk(doc, win));
     if (td) ub();
     else {
       if (bW !== win) {

@@ -966,3 +966,29 @@ test('composer horizontal inset and narrow footer 28px rail alignment contracts'
     'narrow data-t~="2" model trigger must remove zero-width text span & keycap right margin and center icon symmetrically'
   );
 });
+
+test('L6 v2.37 default-tier style.css covers 6 native selectors across dark/light and matrix.md tracks convergence', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  const lightIdx = css.indexOf('html[data-ag-cs-style][data-ag-cs-theme="light"]');
+  assert.ok(lightIdx > 0);
+  const base = css.slice(0, lightIdx);
+  const light = css.slice(lightIdx);
+
+  for (const sel of [
+    '[data-testid^="ask-"][data-testid$="-entry-readonly"]',
+    '[data-testid="step-plan-chip"]',
+    '[data-testid="overview-decorator-row"]',
+    '[data-testid="overview-panel-row-review-detail"]',
+    '.agy-sheet .rounded-xl.bg-card',
+    '[data-testid="load-older-messages-button"]',
+    '[data-testid="system-message-row"]',
+  ]) {
+    assert.ok(base.includes(sel), `style.css base block must include ${sel}`);
+    assert.ok(light.includes(sel), `style.css light block must include ${sel}`);
+  }
+
+  const matrixMd = fs.readFileSync(path.join(ROOT, 'docs', 'host-compat', 'matrix.md'), 'utf8');
+  assert.ok(matrixMd.includes('AGY_CUSTOM_WINDOW_CONTROLS') && matrixMd.includes('已补齐'));
+  assert.ok(matrixMd.includes('ask-question-entry-readonly') && matrixMd.includes('load-older-messages-button') && matrixMd.includes('system-message-row'));
+  assert.ok(matrixMd.includes('data-ag-perm-sandbox-sep="1"'));
+});

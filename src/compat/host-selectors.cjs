@@ -289,6 +289,14 @@ const HOST_INTERACTION_SELECTORS = Object.freeze({
   permissionsGlobalSettingsOption: '[data-testid="permissions-global-settings-option"]',
   agySheet: '.agy-sheet',
   browserHoleActive: '[data-browser-hole]:not([data-browser-hole="false"])',
+  // Ch18 (sidePanelVtabs) 宿主结构与状态指示器选择器收口（@host-compat）
+  sidePanelMobileLayout: '[data-testid="mobile-layout"]',
+  auxDrawerPopup: '.aux-drawer-popup',
+  auxDrawerBackdrop: '.aux-drawer-backdrop',
+  sideQuestionConversation: '[data-testid="side-question-conversation"]',
+  statusLoadingSpinner: '[data-testid="status-loading-spinner"], [data-testid="status-task-running"]',
+  inputCancelButton: '[data-testid="input-cancel-button"]',
+  tilingFocusedCascade: '[data-tiling-pane][data-focused="true"] [data-cascade-id]',
 });
 
 module.exports = {

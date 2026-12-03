@@ -4140,10 +4140,10 @@ test('domBus omits global characterData:true and capture pointerenter O(1) skips
   });
 
   try {
-    // 1) domBus subscription enables characterData + scoped 5-attr filter, while O(1) parent-chain short-circuit skips prose/editable/code
+    // 1) domBus subscription omits global characterData:true (Wave P3) and keeps scoped 5-attr filter, while O(1) parent-chain short-circuit skips prose/editable/code
     const domSub = subscriptions.find((s) => s.id === 'host-i18n-dom');
     assert.ok(domSub, 'host-i18n must subscribe via __agDomBus when available');
-    assert.equal(domSub.opts?.observeOptions?.characterData, true, 'host-i18n-dom must enable characterData:true for in-place React text updates');
+    assert.notEqual(domSub.opts?.observeOptions?.characterData, true, 'host-i18n-dom must omit global characterData:true (Wave P3 redline)');
     assert.equal(domSub.opts?.observeOptions?.attributes, true, 'host-i18n-dom must enable attributes:true with scoped attributeFilter');
     assert.deepEqual(domSub.opts?.observeOptions?.attributeFilter, ['title', 'placeholder', 'aria-label', 'data-tooltip', 'aria-description']);
 
@@ -4794,14 +4794,13 @@ test('dom-bus normal priority + rAF flush translates streaming/scroll mutations 
   });
 
   try {
-    // 1) host-i18n-dom subscription uses priority: 'normal' (not 'low') and keeps full observeOptions
+    // 1) host-i18n-dom subscription uses priority: 'normal' (not 'low') and omits global characterData:true (Wave P3)
     const domSub = subscriptions.find((s) => s.id === 'host-i18n-dom');
     assert.ok(domSub, 'host-i18n must subscribe host-i18n-dom via dom-bus');
     assert.equal(domSub.opts?.priority, 'normal', 'host-i18n-dom must subscribe with priority: normal');
     assert.deepEqual(domSub.opts?.observeOptions, {
       childList: true,
       subtree: true,
-      characterData: true,
       attributes: true,
       attributeFilter: ['title', 'placeholder', 'aria-label', 'data-tooltip', 'aria-description'],
     });
@@ -4873,4 +4872,69 @@ test('dom-bus normal priority + rAF flush translates streaming/scroll mutations 
     inst.destroy();
     rawBus.dispose(env.doc, env.win);
   }
+});
+
+test('OPT-08: _dObs(true) genuinely invokes domBus unsubscribe on blur hibernation and mode=off, and re-subscribes on wake/mode=on', () => {
+  const env = createTestEnv(1000);
+  const dict = {
+    exact: { Settings: '设置' },
+    patterns: [],
+  };
+  const domBusMod = require(path.join(ROOT, 'src', 'runtime', 'dom-bus.js'));
+  const rawBus = domBusMod.createInstance(env.doc, env.win);
+  let subCount = 0;
+  let unsubCount = 0;
+  const spyBus = Object.assign({}, rawBus, {
+    subscribe(id, cb, opts) {
+      if (id === 'host-i18n-dom') subCount++;
+      const unsub = rawBus.subscribe(id, cb, opts);
+      return () => {
+        if (id === 'host-i18n-dom') unsubCount++;
+        unsub?.();
+      };
+    },
+  });
+  env.win.__agDomBus = spyBus;
+  env.win.__agPrismDomBus = spyBus;
+
+  const inst = runtime.mountHostI18n({
+    root: env.win,
+    doc: env.doc,
+    dict,
+    mode: 'on',
+    nowFn: env.nowFn,
+    rafFn: env.rafFn,
+    cancelRafFn: env.cancelRafFn,
+    setTimeoutFn: env.setTimeoutFn,
+    clearTimeoutFn: env.clearTimeoutFn,
+  });
+
+  try {
+    assert.equal(subCount, 1, 'initial mount must subscribe host-i18n-dom once');
+    assert.equal(unsubCount, 0);
+    assert.equal(subCount - unsubCount, 1, 'initial active host-i18n-dom subscription must be 1');
+
+    // 1) Blur enters hibernation -> _dObs(true) must invoke domBus unsubscribe
+    env.win.dispatchEvent({ type: 'blur' });
+    assert.equal(unsubCount, 1, '_eHib() blur hibernation must genuinely unsubscribe host-i18n-dom');
+    assert.equal(subCount - unsubCount, 0, 'hibernation must leave 0 active host-i18n-dom subscriptions');
+
+    // 2) Focus wakes from hibernation -> _wHib() must re-subscribe host-i18n-dom
+    env.win.dispatchEvent({ type: 'focus' });
+    assert.equal(subCount - unsubCount, 1, '_wHib() focus wake must re-subscribe host-i18n-dom cleanly');
+
+    // 3) Switching mode off/on must genuinely invoke domBus unsubscribe before re-subscribing (no stacked listeners)
+    const unsubsBeforeOff = unsubCount;
+    inst.setMode('off');
+    assert.ok(unsubCount > unsubsBeforeOff, 'setMode("off") must invoke _dObs(true) domBus unsubscribe');
+    assert.equal(subCount - unsubCount, 1, 'mode=off reverse-channel must hold at most 1 active subscription');
+    const unsubsBeforeOn = unsubCount;
+    inst.setMode('on');
+    assert.ok(unsubCount > unsubsBeforeOn, 'setMode("on") must invoke _dObs(true) before re-subscribing');
+    assert.equal(subCount - unsubCount, 1, 'setMode("on") must hold exactly 1 active host-i18n-dom subscription');
+  } finally {
+    inst.destroy();
+    rawBus.dispose(env.doc, env.win);
+  }
+  assert.equal(subCount - unsubCount, 0, 'destroy() must invoke final _dObs(true) unsubscribe with 0 leaks');
 });

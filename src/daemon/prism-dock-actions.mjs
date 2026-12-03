@@ -13,10 +13,11 @@ import { createLlmProfilesService } from './llm-profiles-service.mjs';
 import { resolveWallpaperLifecycleOptions, stopWallpaperRuntime } from './wallpaper-runtime-lifecycle.mjs';
 import { detectActiveThemeFromConfig } from './wallpaper-theme-rpc.mjs';
 import { formatDockHumanError } from './dock-human-errors.mjs';
+import { dismissStorageGuardBanners } from './storage-guard-coordinator.mjs';
 import { isAutomatedTestRuntime } from './pid-lock.mjs';
 
 const require = createRequire(import.meta.url);
-const { CONFIG_SCHEMA, DEFAULT_CONFIG, reconcileConfigAliases, validateConfigEntry } = require('../config/schema.cjs');
+const { CONFIG_SCHEMA, DEFAULT_CONFIG, createFreshInstallConfig, reconcileConfigAliases, validateConfigEntry } = require('../config/schema.cjs');
 const LLM_CACHE = new Map();
 const RESET_SNAPSHOTS = new Map();
 const WP_LIFECYCLE_GEN = new Map();
@@ -25,13 +26,16 @@ const DOCK_TAB_ORDER = ['wallpaper', 'mascot', 'ai'];
 const SENSITIVE_KEY = /(?:key|token|secret|password|auth)/i;
 const FAILURE_CODES = /^[a-z][a-z0-9_-]{0,63}$/i;
 const LEGACY_RESET_KEYS = [...new Set((
-  'language palette themeOverride lightPreset darkAuraStyle motionLevel performanceMode targetFps ' +
-  'telemetryModule telemetryQuotaMode effortSliderModule effortMemory periodicModelPicker thoughtTranslate thoughtTrigger thoughtView ' +
-  'homeLayout homeRipple homeGlow convRipple composerRestyle placeholderStyle mascot logoInk sidebarRestyle sidebarCompact ' +
-  'sidebarNavFold projectPartitions smoothCaret scrollBottomMotion contextMenu accentTone cornerStyle uiFontSize userBubbleStyle ' +
-  'permissionIconTone chatFont chatFontCustom codeFont codeFontCustom codeLigatures ambientIntensity darkAura omniModule linkTarget ' +
-  'sidebarStudio hostLocalization autoUpdate updateChannel autoArchiveOnExit pollIntervalMs themeId showDownloadableContent ' +
-  'hiddenDockTabs prismDockPinned'
+  'language lang palette themeOverride lightPreset darkAuraStyle motionLevel performanceMode targetFps ' +
+  'telemetryModule telemetryQuotaMode telemetryMetrics telemetrySpeedCard telemetryCardOrder ' +
+  'effortSliderModule effortMemory periodicModelPicker thoughtTranslate thoughtTrigger thoughtView ' +
+  'homeLayout homeMode homeRipple homeGlow convRipple ripple composerRestyle composer placeholderStyle promptStyle ' +
+  'mascot logoInk sidebarRestyle sidebar sidebarCompact sidebarNavFold projectPartitions scrollBottomMotion smoothCaret ' +
+  'contextMenu accentTone cornerStyle uiFontSize userBubbleStyle permissionIconTone chatFont chatFontCustom ' +
+  'codeFont codeFontCustom codeLigatures ambientIntensity darkAura omniModule linkTarget sidebarStudio ' +
+  'hostLocalization autoUpdate updateChannel autoArchiveOnExit pollIntervalMs configVersion themeId ' +
+  'showDownloadableContent hiddenDockTabs prismDockPinned sidePanelVerticalTabs customCss uiFont uiFontCustom ' +
+  'terminalFont terminalFontCustom promptEnhancer contextGuard compactThreshold storageGuard ignoreReducedMotion'
 ).split(' '))];
 
 const isObject = (value) => Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -51,7 +55,8 @@ export function withDockHumanError(result, locale, action) {
   if (result?.ok !== false) return result;
   const { stack: _stack, humanError: previous, error, reason, fallback, cleanup, ...details } = result;
   const code = [details.code, error, reason].find((value) => typeof value === 'string' && FAILURE_CODES.test(value));
-  const rawFriendly = (previous?.code || code)?.replaceAll('-', '_');
+  const prevCode = typeof previous?.code === 'string' && FAILURE_CODES.test(previous.code) ? previous.code : code;
+  const rawFriendly = prevCode?.replaceAll('-', '_');
   let friendlyCode = rawFriendly;
   if (['EACCES', 'EPERM', 'ENOSPC', 'EROFS', 'EIO'].includes(code)) friendlyCode = 'config_write_failed';
   else if (rawFriendly === 'DLC_CORRUPTED') friendlyCode = 'dlc_integrity_failed';
@@ -63,9 +68,19 @@ export function withDockHumanError(result, locale, action) {
   else if (rawFriendly === 'pack_http_429' || rawFriendly === 'manifest_http_429') friendlyCode = 'dlc_http_429';
   else if (action.startsWith('dlc-') && (['TimeoutError', 'ETIMEDOUT', 'timeout'].includes(rawFriendly) || /timeout|ETIMEDOUT/i.test(String(error || '')))) {
     friendlyCode = 'dlc_network_timeout';
+  } else if (['TimeoutError', 'ETIMEDOUT', 'timeout'].includes(rawFriendly)) {
+    friendlyCode = 'timeout';
   }
   if (action.startsWith('host-bridge-')) friendlyCode = 'host_bridge_unavailable';
-  const humanError = formatDockHumanError(friendlyCode, details, locale);
+  const hasRichPrev = Boolean(
+    (!action || action.startsWith('llm-'))
+    && isObject(previous)
+    && typeof previous.what === 'string' && previous.what
+    && typeof previous.why === 'string' && previous.why
+    && typeof previous.action === 'string' && previous.action
+    && typeof previous.message === 'string' && previous.message
+  );
+  const humanError = hasRichPrev ? previous : formatDockHumanError(friendlyCode, details, locale);
   const safeDetail = (value) => {
     if (!isObject(value)) return value;
     const { error: detailError, stack: _detailStack, ...fields } = value;
@@ -75,7 +90,9 @@ export function withDockHumanError(result, locale, action) {
     ...details,
     code: code || humanError.code,
     ...(typeof reason === 'string' && FAILURE_CODES.test(reason) ? { reason } : {}),
-    error: (code && code === error) || error === 'Unknown Prism Dock action' ? error : humanError.message,
+    error: (code && code === error) || error === 'Unknown Prism Dock action' || (hasRichPrev && typeof error === 'string' && error)
+      ? error
+      : humanError.message,
     ...(fallback ? { fallback: safeDetail(fallback) } : {}),
     ...(cleanup ? { cleanup: safeDetail(cleanup) } : {}),
     humanError,
@@ -363,17 +380,36 @@ function beforeResetSnapshot(env, cfg) {
   return createSnapshot(env.baseDir, 'before-reset', scrubbed);
 }
 
+async function dismissStorageGuardIfDisabled(ctx, prevCfg, nextCfg) {
+  const offNow = nextCfg?.storageGuard === 'off' || nextCfg?.storageGuard === false;
+  const offBefore = prevCfg?.storageGuard === 'off' || prevCfg?.storageGuard === false;
+  if (!offNow || offBefore) return;
+  if (ctx?.rpc?.updateStorageSubsystem) {
+    ctx.rpc.updateStorageSubsystem._storageGuardBannerShownAt = 0;
+    ctx.rpc.updateStorageSubsystem._storageGuardEpoch = Number(ctx.rpc.updateStorageSubsystem._storageGuardEpoch || 0) + 1;
+  }
+  if (ctx?.rpc?.sessionRegistry?.sessions && !ctx?.rpc?.channelOrchestrator) {
+    await dismissStorageGuardBanners(ctx.rpc.sessionRegistry.sessions);
+  }
+}
+
 async function resetPreferences(env, keys, resetWidth = false) {
   const current = env.readConfig();
   const snapshot = beforeResetSnapshot(env, current);
-  const patch = Object.fromEntries(keys.map((key) => [key, DEFAULT_CONFIG[key]]));
+  const isFreshV2 = Number(current?.configVersion) >= 2;
+  const baseDefaults = isFreshV2 ? createFreshInstallConfig() : DEFAULT_CONFIG;
+  const patch = Object.fromEntries(keys.map((key) => [key, baseDefaults[key]]));
+  if (isFreshV2) patch.configVersion = Math.max(2, Number(current.configVersion) || 2);
   const nextCfg = { ...current, ...reconcileConfigAliases(patch) };
   const baseFeatures = isObject(current.features) ? { ...current.features } : {};
   if (resetWidth) delete baseFeatures.dockWidthPx;
   const hiddenSet = new Set(String(nextCfg.hiddenDockTabs || '').split(',').map((s) => s.trim()).filter(Boolean));
-  nextCfg.features = { ...baseFeatures, ai: !hiddenSet.has('ai'), wallpaper: !hiddenSet.has('wallpaper') };
+  nextCfg.features = isFreshV2
+    ? { ...baseFeatures, wallpaper: !hiddenSet.has('wallpaper'), mascot: !hiddenSet.has('mascot'), ai: !hiddenSet.has('ai') }
+    : { ...baseFeatures, ai: !hiddenSet.has('ai'), wallpaper: !hiddenSet.has('wallpaper') };
   writeConfig(env, nextCfg);
   const syncedCfg = await syncFeaturesAndAiAfterConfigWrite(env, nextCfg);
+  await dismissStorageGuardIfDisabled(env.ctx, current, syncedCfg);
   return {
     ok: true, snapshotId: snapshot.id, appliedKeys: keys, rejectedKeys: [],
     config: safeConfig(syncedCfg), refreshed: await env.refresh(),
@@ -389,8 +425,11 @@ async function importPreferences(env, payload) {
   if (isObject(raw?.config) && Object.keys(raw).every((key) => ['version', 'exportedAt', 'config'].includes(key))) raw = raw.config;
   if (!isObject(raw)) return { ok: false, code: 'invalid_config' };
   const entries = Object.entries(raw);
-  if (entries.length === LEGACY_RESET_KEYS.length && LEGACY_RESET_KEYS.every((key) => raw[key] === DEFAULT_CONFIG[key])) {
-    return resetPreferences(env, LEGACY_RESET_KEYS);
+  if (
+    (entries.length === LEGACY_RESET_KEYS.length && LEGACY_RESET_KEYS.every((key) => raw[key] === DEFAULT_CONFIG[key]))
+    || (entries.length === 55 && entries.every(([k, v]) => LEGACY_RESET_KEYS.includes(k) && v === DEFAULT_CONFIG[k]))
+  ) {
+    return resetPreferences(env, entries.length === 55 ? entries.map(([k]) => k) : LEGACY_RESET_KEYS);
   }
   const patch = {}, appliedKeys = [], rejectedKeys = [];
   for (const [key, value] of entries) {
@@ -399,10 +438,12 @@ async function importPreferences(env, payload) {
     appliedKeys.push(key);
   }
   if (!appliedKeys.length) return { ok: false, code: 'empty_config_patch', appliedKeys, rejectedKeys };
-  const nextCfg = { ...env.readConfig(), ...reconcileConfigAliases(patch) };
+  const prevCfg = env.readConfig();
+  const nextCfg = { ...prevCfg, ...reconcileConfigAliases(patch) };
   writeConfig(env, nextCfg);
   const preserveExplicitDisabledFeatures = Object.hasOwn(raw, 'features') || !Object.hasOwn(raw, 'hiddenDockTabs');
   const syncedCfg = await syncFeaturesAndAiAfterConfigWrite(env, nextCfg, { preserveExplicitDisabledFeatures });
+  await dismissStorageGuardIfDisabled(env.ctx, prevCfg, syncedCfg);
   return { ok: true, appliedKeys, rejectedKeys, config: safeConfig(syncedCfg), refreshed: await env.refresh() };
 }
 
@@ -432,7 +473,11 @@ async function llmAction(action, payload, env) {
     case 'llm-test-profile': return service.testProfile(target, opts);
     case 'llm-fetch-models': return service.fetchModels(target, opts);
     case 'llm-validate-and-save':
-      result = await service.validateAndSaveProfile(draft, { ...opts, skipProbe: (payload.skipProbe ?? draft.skipProbe) === true });
+      result = await service.validateAndSaveProfile(draft, {
+        ...opts,
+        skipProbe: (payload.skipProbe ?? draft.skipProbe) === true,
+        clearStaleOverrides: (payload.clearStaleOverrides ?? draft.clearStaleOverrides) === true,
+      });
       break;
     case 'llm-delete-profile': result = await service.deleteProfile(id, configOpts); break;
     case 'llm-disable-profile': result = await service.disableProfile(id, configOpts); break;
@@ -658,6 +703,7 @@ export async function handleDockActions(action, payload, env) {
       const rawEntries = isObject(payload.entries) ? payload.entries : (isObject(payload.patch) ? payload.patch : (isObject(payload.config) ? payload.config : null));
       const patchInput = rawEntries || (typeof payload.key === 'string' ? { [payload.key]: payload.value } : null);
       if (!isObject(patchInput)) return { ok: false, code: 'invalid_config' };
+      const prevCfg = env.readConfig();
       const orch = ctx.rpc?.channelOrchestrator;
       if (typeof orch?.updateConfigBatchWithResult === 'function') {
         const res = orch.updateConfigBatchWithResult(patchInput);
@@ -669,6 +715,7 @@ export async function handleDockActions(action, payload, env) {
             })
           : res.config;
         await reconcileWallpaperThemeAfterPatch(ctx, patchInput, outCfg);
+        await dismissStorageGuardIfDisabled(ctx, prevCfg, outCfg);
         return { ok: true, config: safeConfig(outCfg), refreshed: await env.refresh() };
       }
       const validPatch = {}, appliedKeys = [], rejectedKeys = [];
@@ -678,7 +725,7 @@ export async function handleDockActions(action, payload, env) {
         appliedKeys.push(k);
       }
       if (!appliedKeys.length) return { ok: false, code: 'empty_config_patch', appliedKeys, rejectedKeys };
-      const nextCfg = { ...env.readConfig(), ...reconcileConfigAliases(validPatch) };
+      const nextCfg = { ...prevCfg, ...reconcileConfigAliases(validPatch) };
       try { writeConfig(env, nextCfg); } catch { return { ok: false, code: 'config_write_failed', config: safeConfig(env.readConfig()) }; }
       const hasFeatureTouch = Object.hasOwn(patchInput, 'hiddenDockTabs') || Object.hasOwn(patchInput, 'features');
       const outCfg = hasFeatureTouch
@@ -687,6 +734,7 @@ export async function handleDockActions(action, payload, env) {
           })
         : nextCfg;
       await reconcileWallpaperThemeAfterPatch(ctx, patchInput, outCfg);
+      await dismissStorageGuardIfDisabled(ctx, prevCfg, outCfg);
       return { ok: true, appliedKeys, rejectedKeys, config: safeConfig(outCfg), refreshed: await env.refresh() };
     }
     case 'dlc-set-enabled': {
@@ -720,9 +768,11 @@ export async function handleDockActions(action, payload, env) {
       return { ok: true, diff: diffSnapshot(baseDir, payload.id, env.readConfig()) };
     case 'snapshot-restore': {
       if (!payload.id) return { ok: false, code: 'snapshot_id_required' };
+      const prevCfg = env.readConfig();
       const result = restoreSnapshot(baseDir, payload.id);
       env.markConfig(result.config);
       const syncedCfg = await syncFeaturesAndAiAfterConfigWrite(env, result.config, { preserveExplicitDisabledFeatures: true });
+      await dismissStorageGuardIfDisabled(ctx, prevCfg, syncedCfg);
       return { ok: true, id: result.id, config: syncedCfg, refreshed: await env.refresh() };
     }
     case 'config-export':

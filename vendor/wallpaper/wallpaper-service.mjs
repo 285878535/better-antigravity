@@ -483,7 +483,7 @@ export function createWallpaperService(opts = {}) {
       return stateSnapshots.getStateSync();
     }
     if (act === 'save-config' || act === 'set-config') return savePatch(input, { activeTheme: 'dark' });
-    if (act === 'reset-media-preset') return resetMediaPreset({ ...input, slotKey: 'dark' });
+    if (act === 'reset-media-preset') return resetMediaPreset({ ...input, slotKey: targetSlotOf(withT()) });
     if (act === 'pick-media') return pickMediaNative(withT(), hTheme);
     if (act === 'clear-media') return clearMedia(input);
     if (act === 'get-media-blob') return getMediaBlob(input);

@@ -85,47 +85,26 @@ final class PluginManifest {
     let validators: [String: JsonValue]
     let removeExpression: String
 
-    init(
-        version: String,
-        styleId: String,
-        settingBinding: String,
-        parts: [String],
-        defaultConfig: [String: JsonValue],
-        validators: [String: JsonValue],
-        removeExpression: String
-    ) {
-        self.version = version
-        self.styleId = styleId
-        self.settingBinding = settingBinding
-        self.parts = parts
-        self.defaultConfig = defaultConfig
-        self.validators = validators
-        self.removeExpression = removeExpression
+    init(version: String, styleId: String, settingBinding: String, parts: [String], defaultConfig: [String: JsonValue], validators: [String: JsonValue], removeExpression: String) {
+        self.version = version; self.styleId = styleId; self.settingBinding = settingBinding; self.parts = parts
+        self.defaultConfig = defaultConfig; self.validators = validators; self.removeExpression = removeExpression
     }
 
     static func load(baseDir: String) throws -> PluginManifest {
-        let manifestPath = (baseDir as NSString).appendingPathComponent("manifest.json")
-        let text = try String(contentsOfFile: manifestPath, encoding: .utf8)
-        let raw = try MiniJson.parseObject(text)
-        let version = raw["version"]?.stringValue ?? "1.0.9-beta.2"
-        let styleId = raw["styleId"]?.stringValue ?? "ag-prism-css"
-        let settingBinding = raw["settingBinding"]?.stringValue ?? "__agPrismSetting"
-        let removeExpression = raw["removeExpression"]?.stringValue ?? ""
+        let raw = try MiniJson.parseObject(try String(contentsOfFile: (baseDir as NSString).appendingPathComponent("manifest.json"), encoding: .utf8))
         var parts: [String] = []
-        if let arr = raw["parts"]?.arrayValue {
-            for item in arr { if let s = item.stringValue, !s.isEmpty { parts.append(s) } }
-        }
+        if let arr = raw["parts"]?.arrayValue { for item in arr { if let s = item.stringValue, !s.isEmpty { parts.append(s) } } }
         var defaultConfig = CdpHelper.createDefaultConfig()
-        if let rawDef = raw["defaultConfig"]?.objectValue {
-            for (k, v) in rawDef { if case .null = v { continue }; defaultConfig[k] = v }
-        }
+        if let rawDef = raw["defaultConfig"]?.objectValue { for (k, v) in rawDef { if case .null = v { continue }; defaultConfig[k] = v } }
         var validators = CdpHelper.createDefaultValidators()
-        if let rawVal = raw["validators"]?.objectValue {
-            for (k, v) in rawVal { if case .null = v { continue }; validators[k] = v }
-        }
+        if let rawVal = raw["validators"]?.objectValue { for (k, v) in rawVal { if case .null = v { continue }; validators[k] = v } }
+        let version = raw["version"]?.stringValue ?? "1.0.9-beta.2"
         return PluginManifest(
-            version: version, styleId: styleId, settingBinding: settingBinding,
-            parts: parts, defaultConfig: defaultConfig, validators: validators, removeExpression: removeExpression
+            version: version,
+            styleId: raw["styleId"]?.stringValue ?? "ag-prism-css",
+            settingBinding: raw["settingBinding"]?.stringValue ?? "__agPrismSetting",
+            parts: parts, defaultConfig: defaultConfig, validators: validators,
+            removeExpression: raw["removeExpression"]?.stringValue ?? ""
         )
     }
 }
@@ -477,11 +456,7 @@ enum CdpHelper {
     private static let stringSchemaKeys = ["chatFontCustom","codeFontCustom","themeId","hiddenDockTabs","uiFontCustom","terminalFontCustom","telemetryMetrics","telemetryCardOrder"]
 
     private static func expandEnumSpec(_ spec: String) -> JsonValue {
-        let items: [String]
-        if spec == "L" { items = canonicalLangValues }
-        else if spec == "A" { items = autoOnOffValues }
-        else if spec == "O" { items = onOffValues }
-        else { items = spec.split(separator: ",").map(String.init) }
+        let items = spec == "L" ? canonicalLangValues : (spec == "A" ? autoOnOffValues : (spec == "O" ? onOffValues : spec.split(separator: ",").map(String.init)))
         return .array(items.map { .string($0) })
     }
 
@@ -494,6 +469,14 @@ enum CdpHelper {
         d["themeId"] = .string("classic")
         d["pollIntervalMs"] = .int(2500)
         d["configVersion"] = .int(1)
+        return d
+    }
+
+    static func createFreshInstallConfig() -> [String: JsonValue] {
+        var d = createDefaultConfig()
+        d["configVersion"] = .int(2); d["mascot"] = .string("off"); d["homeGlow"] = .bool(false); d["homeRipple"] = .bool(false); d["ripple"] = .string("off")
+        d["convRipple"] = .string("off"); d["hiddenDockTabs"] = .string("wallpaper,mascot,ai")
+        d["features"] = .object(["wallpaper": .bool(false), "mascot": .bool(false), "ai": .bool(false)])
         return d
     }
 
@@ -702,9 +685,10 @@ enum CdpHelper {
     }
 
     static func readConfig(baseDir: String, manifest: PluginManifest) -> [String: JsonValue] {
+        let cfgPath = (baseDir as NSString).appendingPathComponent("config.json")
+        if !FileManager.default.fileExists(atPath: cfgPath) { return createFreshInstallConfig() }
         var cfg = createDefaultConfig()
         for (k, v) in manifest.defaultConfig { if case .null = v { continue }; cfg[k] = v }
-        let cfgPath = (baseDir as NSString).appendingPathComponent("config.json")
         if let text = try? String(contentsOfFile: cfgPath, encoding: .utf8), let userCfg = try? MiniJson.parseObject(text) {
             var reconciled = reconcileConfigAliases(userCfg)
             if reconciled["homeGlow"] == nil, reconciled["homeRipple"]?.boolValue == false { reconciled["homeGlow"] = .bool(false) }
@@ -2130,10 +2114,7 @@ enum CdpHelper {
     }
 
     static func shortTitle(_ page: CdpPageInfo) -> String {
-        let t = !page.title.isEmpty ? page.title : page.url
-        if t.count > 60 {
-            return String(t.prefix(57)) + "..."
-        }
-        return t
+        let t = page.title.isEmpty ? page.url : page.title
+        return t.count > 60 ? String(t.prefix(57)) + "..." : t
     }
 }

@@ -611,6 +611,9 @@ export class DaemonLoop {
     this.recoverPendingRunInBackgroundOnBoot();
     const initialPort = discoverActivePort(this._getOverridePort(), this._getPortFile());
     this.log(`[boot] PrismDaemon started (pid=${process.pid}, activePort=${initialPort || 'none'}, root=${rootDir})`);
+    if (watchFiles && claimPid && !fs.existsSync(path.join(rootDir, '.git'))) {
+      try { this._getCdp?.()?.ensureConfigExists?.(); } catch {}
+    }
     this._rebuildBundle();
     const bootCfg = this._getCdp?.()?.readConfig?.() || {};
     this._lastWallpaperFeatureEnabled = bootCfg?.features?.wallpaper !== false;

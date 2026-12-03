@@ -2252,3 +2252,23 @@ test('Redteam R2 P1-1 & P1-4: 198.18.0.0/15 literal/direct SSRF blocked, allowUn
   const diskStore2 = JSON.parse(fs.readFileSync(path.join(dirLeg, DEFAULT_LLM_PROFILES_FILENAME), 'utf8'));
   assert.equal(diskStore2.profiles.find((p) => p.id === 'relay1')?.apiKey, '');
 });
+
+test('testProfile classifies aborted/timed-out probe as code="timeout" rather than network_unreachable', async (t) => {
+  const dir = mkTmp('prism-llm-timeout-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const svc = createLlmProfilesService({
+    configDir: dir,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    fetchImpl: async (_url, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        reject(Object.assign(new Error('The operation was aborted due to timeout'), { name: 'AbortError' }));
+      }, { once: true });
+    }),
+  });
+  const res = await svc.testProfile(
+    { protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-timeout-test' },
+    { timeoutMs: 20 }
+  );
+  assert.equal(res.ok, false);
+  assert.equal(res.code, 'timeout');
+});

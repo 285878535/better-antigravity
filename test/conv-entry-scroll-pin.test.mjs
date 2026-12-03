@@ -415,11 +415,16 @@ test('ui-runtime integration: route jump arms bottom pin, syncBleedTables compen
     disconnect() { this.disconnected = true; this.cb = null; }
   }
 
+  const rafQueue = [];
+  const flushRafs = () => {
+    const batch = rafQueue.splice(0, rafQueue.length);
+    for (const fn of batch) fn(1016);
+  };
   const sb = {
     document: fakeDoc,
     window: {},
     performance: { now: () => 1000 },
-    requestAnimationFrame: () => 1,
+    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
     cancelAnimationFrame: () => {},
     setTimeout: () => 1,
     clearTimeout: () => {},
@@ -440,7 +445,7 @@ test('ui-runtime integration: route jump arms bottom pin, syncBleedTables compen
   assert.equal(roList.length, 1, 'Entering formal conversation via ui-runtime must arm entry bottom pin');
   assert.equal(roList[0].disconnected, false);
 
-  // 新宽表格写入 data-ag-cs-bleed="1" 时模拟撑高 -> 贴底态自动贴至新底部
+  // 新宽表格写入 data-ag-cs-bleed="1" 时模拟撑高 -> 读写分离：同步阶段仅 Phase 1 读一次，零写后回读 FSL；下一 rAF 自动贴至新底部
   const bleedWrap = new FakeEl('div', 'flex items-start');
   const origSetAttr = bleedWrap.setAttribute.bind(bleedWrap);
   bleedWrap.setAttribute = (k, v) => {
@@ -452,13 +457,17 @@ test('ui-runtime integration: route jump arms bottom pin, syncBleedTables compen
   bleedWrap.appendChild(tableHost);
   content.appendChild(bleedWrap);
 
+  scrollHeightReads = 0;
   sb.window.__agPrism.sync();
   assert.equal(bleedWrap.getAttribute('data-ag-cs-bleed'), '1');
+  assert.equal(scrollHeightReads, 1, 'OPT-09: syncBleedTables must read scrollHeight only once in Phase 1 (0 post-write FSL)');
+  flushRafs();
   assert.equal(vp.scrollTop, vpScrollHeight - vp.clientHeight, 'New bleed table while pinned must keep viewport at bottom');
 
   // 无新宽表格再次 sync -> syncBleedTables 热路径 0 次 scrollHeight 读取
   scrollHeightReads = 0;
   sb.window.__agPrism.sync();
+  flushRafs();
   assert.equal(scrollHeightReads, 0, 'syncBleedTables must perform 0 scrollHeight reads when no new wide tables exist');
 
   // 历史中段态出现新宽表格 -> 精准补偿 prevTop + delta
@@ -474,7 +483,10 @@ test('ui-runtime integration: route jump arms bottom pin, syncBleedTables compen
   };
   bleedWrap2.appendChild(new FakeEl('div', 'md-table-host'));
   content.appendChild(bleedWrap2);
+  scrollHeightReads = 0;
   sb.window.__agPrism.sync();
+  assert.equal(scrollHeightReads, 1, 'OPT-09: mid-history syncBleedTables must read scrollHeight only once before write');
+  flushRafs();
   assert.equal(vp.scrollTop, 2100, 'New bleed table in mid-history view must compensate scrollTop by delta');
 
   // 重新武装贴底后调用 destroy() -> teardownCore 彻底释放 ResizeObserver 与全部监听

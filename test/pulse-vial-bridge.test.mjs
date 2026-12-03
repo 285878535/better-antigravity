@@ -97,7 +97,19 @@ function createPulseMockEnv({ cascadeId = '11111111-2222-4333-8444-555555555555'
   function matchesSelector(el, selector) {
     return String(selector)
       .split(',')
-      .some((part) => matchSingleToken(el, part.trim()));
+      .some((part) => {
+        const p = part.trim();
+        if (p.includes('>')) {
+          const segs = p.split(/\s*>\s*/);
+          let cur = el;
+          for (let i = segs.length - 1; i >= 0; i--) {
+            if (!cur || !matchSingleToken(cur, segs[i])) return false;
+            cur = cur.parentNode;
+          }
+          return true;
+        }
+        return matchSingleToken(el, p);
+      });
   }
 
   function walkTree(rootNode, cb) {
@@ -2402,4 +2414,120 @@ test('PR #237 regression fixes: T(7) Resetting soon when ms<=0, clamped quota %,
   assert.equal(rows.length, 2);
   const q5hText = rows[0].querySelector('.pv-qval').textContent;
   assert.match(q5hText, /^100% · Resetting soon$/, `Expected clamped 100% + T(7) Resetting soon, got: ${q5hText}`);
+});
+
+test('Task 4b: external capsule telemetryMetrics filtering, onOrderChange persistence, layout reset & inline-fallback order sync', async (t) => {
+  const layoutMod = require('../vendor/pulse-dashboard/telemetry-popover-layout.js');
+  const inlineMod = require('../vendor/pulse-dashboard/inline-fallback.js');
+  const { win, doc, getPulseHost } = createPulseMockEnv();
+  const host = getPulseHost();
+  const sr = host.shadowRoot;
+
+  // Add .bar > .chip[data-card] nodes for speed/ttft/cache/five/week
+  const bar = doc.createElement('div');
+  bar.setAttribute('class', 'bar');
+  const chips = {};
+  for (const card of ['speed', 'ttft', 'cache', 'five', 'week']) {
+    const ch = doc.createElement('div');
+    ch.setAttribute('class', 'chip');
+    ch.setAttribute('data-card', card);
+    bar.appendChild(ch);
+    chips[card] = ch;
+  }
+  sr.appendChild(bar);
+
+  let attachedCfg = null;
+  const syncedCfgs = [];
+  win.__agCsPulseCardLayout = {
+    ATTRS: ['data-ag-cs-telemetry-card-order'],
+    attach(cfg) { attachedCfg = cfg; },
+    sync(cfg) { syncedCfgs.push(cfg); },
+    detach() {},
+    getCardWidth: () => 396,
+  };
+
+  const settingCalls = [];
+  win.__agPrismSetting = (raw) => settingCalls.push(JSON.parse(raw));
+  win.agPulseHost = { getMetrics: async () => ({ quotaContext: 't4b', groups: [], speed: { tps: 50, context: { usedFraction: 0.25 } } }) };
+
+  doc.documentElement.setAttribute('data-ag-cs-telemetry-metrics', 'speed,auto');
+  doc.documentElement.setAttribute('data-ag-cs-telemetry-card-order', 'ttft,speed,cache');
+  const bridge = bridgeMod.mountPulseVialBridge({ win, doc, autoPoll: false, allowMultiple: true });
+  t.after(() => bridge.destroy());
+
+  await bridge.sync();
+  assert.equal(chips.speed.hidden, false);
+  assert.equal(chips.five.hidden, false);
+  assert.equal(chips.week.hidden, false);
+  assert.equal(chips.ttft.hidden, true);
+  assert.equal(chips.ttft.getAttribute('data-pv-mf'), '1');
+  assert.equal(chips.cache.hidden, true);
+  assert.equal(chips.cache.getAttribute('data-pv-mf'), '1');
+
+  assert.ok(attachedCfg, 'cardLayout.attach must receive context');
+  const lastSync = syncedCfgs[syncedCfgs.length - 1];
+  assert.equal(lastSync.cfgOrder, 'ttft,speed,cache');
+  assert.deepEqual(lastSync.cfgItems, { speed: true, ttft: false, cache: false });
+
+  // Trigger onOrderChange and verify __agPrismWriteEpoch + __agPrismSetting + root attribute
+  lastSync.onOrderChange(['cache', 'speed', 'ttft']);
+  assert.equal(doc.documentElement.getAttribute('data-ag-cs-telemetry-card-order'), 'cache,speed,ttft');
+  assert.equal(win.__agPrismWriteEpoch, 1);
+  assert.equal(settingCalls.length, 1);
+  assert.deepEqual(settingCalls[0], { key: 'telemetryCardOrder', value: 'cache,speed,ttft', clientEpoch: 1 });
+
+  // Clear telemetry-metrics -> chips restore cleanly
+  doc.documentElement.setAttribute('data-ag-cs-telemetry-metrics', '');
+  await bridge.sync();
+  assert.equal(chips.ttft.hidden, false);
+  assert.equal(chips.ttft.hasAttribute('data-pv-mf'), false);
+  assert.equal(chips.cache.hidden, false);
+
+  // Verify layout module handles cfgOrder="" and cfgItems=null resets
+  const { buildPulseStatusBar } = createPulseMockEnv();
+  const hostLay = buildPulseStatusBar();
+  const laySr = hostLay.shadowRoot;
+  const layCd = laySr.getElementById('context-card');
+  const layHd = laySr.querySelector('.heading');
+  const layBw = doc.createElement('div');
+  const layQe = doc.createElement('div');
+  layCd.appendChild(layBw);
+  layCd.appendChild(layQe);
+  const layCtx = {
+    sr: laySr,
+    cd: layCd,
+    hd: layHd,
+    bw: layBw,
+    qE: layQe,
+    doc,
+    win,
+    storage: win.localStorage,
+    st: { f: 0.2, rt: [0.1, 0.05, 0.05] },
+    rE: doc.createElement('div'),
+    qK: doc.createElement('div'),
+    kS: (n) => `${n}`,
+    fS: (s) => `${s}s`,
+    T: (i) => `T${i}`,
+    cs: ['#111', '#222', '#333'],
+    cfgOrder: 'quota,perf,ctx',
+    cfgItems: { speed: true, ttft: true, cache: false },
+  };
+  const layState = layoutMod.attach(layCtx);
+  assert.ok(layState, 'layoutMod.attach must initialize layout state');
+  layoutMod.sync({ ...layCtx, cfgOrder: 'quota,perf,ctx', cfgItems: { speed: true, ttft: true, cache: false } });
+  assert.equal(layState.cO, 'quota,perf,ctx');
+  assert.deepEqual(layState.p.order, ['quota', 'perf', 'ctx']);
+  assert.equal(layState.p.items.cache, false);
+  assert.equal(layState.K.cache[0].hidden, true);
+  layoutMod.sync({ ...layCtx, cfgOrder: '', cfgItems: null });
+  assert.equal(layState.cO, '', 'cfgOrder="" must clear cached override');
+  assert.equal(layState.p.items.cache, true, 'cfgItems=null must restore default item visibility');
+  assert.equal(layState.K.cache[0].hidden, false, 'cfgItems=null must unhide cache KPI');
+  layoutMod.detach(laySr);
+
+  // Verify inline-fallback syncs telemetryCardOrder into getState()
+  const fbCtrl = inlineMod.createTelemetryController({ window: win, document: doc });
+  t.after(() => fbCtrl.destroy());
+  fbCtrl.sync({ telemetryCardOrder: 'cache,ttft,speed' });
+  assert.equal(fbCtrl.getState().telemetryCardOrder, 'cache,ttft,speed');
 });

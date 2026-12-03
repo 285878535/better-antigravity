@@ -4323,7 +4323,7 @@ test('SSOT sync (#258 light cold-start, shared __agPrismWriteEpoch, __fromFile w
       document: doc, navigator: { language: 'en' }, location: { pathname: '/' },
       innerWidth: 1200, innerHeight: 800, devicePixelRatio: 1,
       localStorage: { _m: { ...lsInit }, getItem(k) { return this._m[k] ?? null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } },
-      matchMedia: () => ({ matches: matchesDark, addEventListener() {}, removeEventListener() {} }),
+      matchMedia: (q) => ({ matches: String(q).includes('light') ? !matchesDark : matchesDark, addEventListener() {}, removeEventListener() {} }),
       getComputedStyle: () => ({ backgroundColor: computedBg, getPropertyValue: () => '' }),
       MutationObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} },
       addEventListener(ev, fn) { if (!winListeners.has(ev)) winListeners.set(ev, new Set()); winListeners.get(ev).add(fn); },
@@ -4375,13 +4375,21 @@ test('SSOT sync (#258 light cold-start, shared __agPrismWriteEpoch, __fromFile w
     e2.sb.__agPrism.sync({ cornerStyle: 'soft' });
     assert.ok(e2.dockSyncs.length > syncCountBeforeApiSync, 'api.sync must notify __agPrismDock.sync');
 
-    // 3b) Computed backgroundColor luma resolves light/dark before colorScheme/matchMedia fallback
-    const eBgLight = makeEnv({ computedBg: 'rgb(245, 245, 247)', colorScheme: 'dark', matchesDark: true });
+    // 3b) #258 / PR #274: explicit colorScheme / prefers-color-scheme:light beats cold-start dark placeholder bg; without them, computed backgroundColor luma resolves light/dark before dark fallback
+    const eCsLight = makeEnv({ computedBg: 'rgb(11, 11, 14)', colorScheme: 'light', matchesDark: true });
+    vm.runInNewContext(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'en' }, { noDiskCache: true }), eCsLight.sb);
+    assert.equal(eCsLight.html.getAttribute('data-ag-cs-theme'), 'light', 'Explicit colorScheme="light" must beat cold-start dark placeholder backgroundColor');
+    const eMmLight = makeEnv({ computedBg: 'rgb(11, 11, 14)', colorScheme: '', matchesDark: false });
+    vm.runInNewContext(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'en' }, { noDiskCache: true }), eMmLight.sb);
+    assert.equal(eMmLight.html.getAttribute('data-ag-cs-theme'), 'light', 'prefers-color-scheme:light must beat cold-start dark placeholder backgroundColor');
+    const eBgLight = makeEnv({ computedBg: 'rgb(245, 245, 247)', colorScheme: '', matchesDark: true });
     vm.runInNewContext(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'en' }, { noDiskCache: true }), eBgLight.sb);
-    assert.equal(eBgLight.html.getAttribute('data-ag-cs-theme'), 'light', 'Light computed backgroundColor must beat dark fallback');
-    const eBgDark = makeEnv({ computedBg: 'rgb(11, 11, 14)', colorScheme: 'light', matchesDark: false });
+    assert.equal(eBgLight.html.getAttribute('data-ag-cs-theme'), 'light', 'Light computed backgroundColor must beat dark fallback when colorScheme/prefers-light unset');
+    const eBgDark = makeEnv({ computedBg: 'rgb(11, 11, 14)', colorScheme: '', matchesDark: true });
     vm.runInNewContext(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'en' }, { noDiskCache: true }), eBgDark.sb);
     assert.equal(eBgDark.html.getAttribute('data-ag-cs-theme'), 'dark', 'Dark computed backgroundColor must resolve dark');
+    eCsLight.sb.__agPrism.destroy();
+    eMmLight.sb.__agPrism.destroy();
     eBgLight.sb.__agPrism.destroy();
     eBgDark.sb.__agPrism.destroy();
 

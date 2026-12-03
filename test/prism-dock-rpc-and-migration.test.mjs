@@ -598,7 +598,11 @@ test('Dock lifecycle wakes an installed DLC, restores a module, and persists wid
   const call = (action, payload) => executePrismDockAction(action, payload, ctx);
   const picker = async () => (await call('modules-catalog')).modules.find(({ id }) => id === 'periodicModelPicker');
   const catalog = await call('modules-catalog');
-  assert.deepEqual(catalog.modules.map(({ id }) => id), ['wallpaper', 'mascot', 'ai', 'periodicModelPicker', 'effortSlider', 'telemetry', 'sidebarStudio', 'projectPartitions', 'omniViewer']);
+  assert.deepEqual(catalog.modules.map(({ id }) => id), [
+    'wallpaper', 'mascot', 'ai', 'periodicModelPicker', 'effortSlider', 'telemetry',
+    'sidebarStudio', 'projectPartitions', 'omniViewer',
+    'sidePanelVtabs', 'customAssets', 'visualAccents', 'promptEnhancer', 'contextGuard',
+  ]);
   const initial = await picker();
   assert.equal(initial.group, 'embedded');
   assert.equal(initial.attachedDlcs[0].installed, true);
@@ -1693,4 +1697,68 @@ test('Wave A+B wiring: Dock custom-css-* actions, PROMPT_ENHANCER_BINDING routin
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('P0-B2 & P2-B11: llm-validate-and-save forwards clearStaleOverrides and withDockHumanError preserves granular LLM details & timeout code', async (t) => {
+  const dir = tempDir(t);
+  let probeCalls = 0;
+  let forceTimeout = false;
+  const svc = createLlmProfilesService({
+    configDir: dir,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    fetchImpl: async () => {
+      probeCalls += 1;
+      if (forceTimeout) throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'AbortError' });
+      return { ok: true, status: 200, text: async () => '{"data":[{"id":"glm-5.3"}]}' };
+    },
+  });
+  const ctx = { baseDir: dir, configDir: dir, legacyConfigDir: dir, llmProfilesService: svc };
+  const created = await executePrismDockAction('llm-validate-and-save', {
+    profile: { id: 'p-glm', name: 'GLM', protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test-123', defaultModel: 'glm-4.5' },
+  }, ctx);
+  assert.equal(created.ok, true);
+  assert.equal(probeCalls, 1);
+
+  const bound = await executePrismDockAction('llm-save-bindings', {
+    bindings: { thought: { mode: 'llm', profileId: 'p-glm', modelOverride: 'glm-4.5-air' } },
+  }, ctx);
+  assert.equal(bound.ok, true);
+
+  const saved = await executePrismDockAction('llm-validate-and-save', {
+    profile: { id: 'p-glm', defaultModel: 'glm-5.3' },
+    clearStaleOverrides: true,
+    locale: 'en',
+  }, ctx);
+  assert.equal(saved.ok, true);
+  assert.equal(saved.bindings.thought.modelOverride, '');
+  assert.equal(svc.resolveBinding('thought').effectiveModel, 'glm-5.3');
+
+  // Timeout in llm-test-profile must surface code='timeout' and preserve timeout humanError (never network_unreachable)
+  forceTimeout = true;
+  const timedOut = await executePrismDockAction('llm-test-profile', {
+    profile: { protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-test-123' },
+    locale: 'en',
+  }, ctx);
+  assert.equal(timedOut.ok, false);
+  assert.equal(timedOut.code, 'timeout');
+  assert.equal(timedOut.humanError.code, 'timeout');
+
+  // Granular HTTP error why detail from llm-profiles-ops must be preserved by withDockHumanError
+  const { withDockHumanError } = await import('../src/daemon/prism-dock-actions.mjs');
+  const richErr = withDockHumanError({
+    ok: false,
+    code: 'http_502',
+    error: 'HTTP 502: Bad Gateway upstream',
+    humanError: {
+      code: 'http_502',
+      actionId: 'retry',
+      what: 'Action failed.',
+      why: 'The service returned an unexpected result. (HTTP 502: Bad Gateway upstream)',
+      action: 'Try again.',
+      message: 'Action failed. The service returned an unexpected result. (HTTP 502: Bad Gateway upstream) Try again.',
+    },
+  }, 'en', 'llm-fetch-models');
+  assert.equal(richErr.code, 'http_502');
+  assert.ok(richErr.humanError.why.includes('HTTP 502: Bad Gateway upstream'));
+  assert.equal(richErr.error, 'HTTP 502: Bad Gateway upstream');
 });

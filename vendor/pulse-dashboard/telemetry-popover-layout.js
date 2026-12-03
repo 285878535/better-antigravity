@@ -77,8 +77,11 @@ function apply(h,c){
   if(!h||!c)return;h.l=c;
   let ch=0,o=c.cfgOrder!=null?pO(c.cfgOrder):null;
   if(o){const s=o.join(",");if(s!==h.cO){h.cO=s;h.p.order.join(",")!==s&&(h.p.order=o,ch=1)}}
+  else if(c.cfgOrder===""&&h.cO){h.cO="";const d=dP().order;h.p.order.join(",")!==d.join(",")&&(h.p.order=d,ch=1)}
   for(const[fk,ks,pk,ck]of[["cfgBlocks",BI,"blocks","cB"],["cfgItems",II,"items","cI"]]){
-    const src=c[fk];if(!iO(src))continue;
+    const src=c[fk];
+    if(src===null){if(h[ck]){h[ck]="";h.p=nP({...h.p,[pk]:mM(ks)});ch=1}continue}
+    if(!iO(src))continue;
     const s=ks.map(k=>iB(src[k])?+src[k]:"_").join("");
     if(s!==h[ck]){h[ck]=s;const m={...h.p[pk]};for(const k of ks)iB(src[k])&&(m[k]=src[k]);h.p=nP({...h.p,[pk]:m});ch=1}
   }

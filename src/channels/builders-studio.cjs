@@ -4,6 +4,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const vm = require('vm');
 const crypto = require('crypto');
 const {
   assertSafeRegularFileSync,
@@ -14,8 +15,18 @@ const {
 } = require('../utils/fs-safe.cjs');
 const { reconcileConfigAliases } = require('../config/schema.cjs');
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
+const { minifyCss } = require('../compiler/css-pack.cjs');
+const { tokenizeJs } = require('../compiler/js-tokenizer.cjs');
+const { mangleSafeLocals } = require('../compiler/js-mangler.cjs');
 const { minifyEmbeddedCssTemplate } = require('../compiler/js-serializer.cjs');
-const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
+const { desugarInterpolatedTemplateTokens, foldStaticCssConstTokens } = require('../compiler/part-preprocess.cjs');
+const {
+  minifyJs,
+  minifySingleSource,
+  scanModulePoolCandidates,
+  applyModulePoolReplacements,
+} = require('../compiler/js-string-pool.cjs');
+const { packDeflateBase91Expr } = require('../compiler/pack-deflate-b91.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
 const {
   PERIODIC_PICKER_MODULE_FILES,
@@ -550,13 +561,40 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
           );
         }
         if (hasStorage) parts.push(stripNodeCjs(fs.readFileSync(storagePath, 'utf8')));
-        parts.push(
-          stripNodeCjs(minifyEmbeddedCssTemplate(fs.readFileSync(studioPath, 'utf8'))).replace(
-            "const getStoreApi = () => G.__agPrismHomeStorage || (typeof require === 'function' ? (() => { try { return require('./src/runtime/home-studio-storage.js'); } catch { return null; } })() : null);",
-            'const getStoreApi = () => G.__agPrismHomeStorage || null;'
-          )
+        let studioSrc = stripNodeCjs(minifyEmbeddedCssTemplate(fs.readFileSync(studioPath, 'utf8'))).replace(
+          "const getStoreApi = () => G.__agPrismHomeStorage || (typeof require === 'function' ? (() => { try { return require('./src/runtime/home-studio-storage.js'); } catch { return null; } })() : null);",
+          'const getStoreApi = () => G.__agPrismHomeStorage || null;'
         );
-        const rawWrapped = `'use strict';return (() => {
+        parts.push(studioSrc);
+        const combinedParts = parts.join('\n;\n').replace(/(?:^|[;\n])\s*(['"])use strict\1\s*;?/g, '\n');
+        let packedParts = '';
+        try {
+          const tokens = desugarInterpolatedTemplateTokens(mangleSafeLocals(foldStaticCssConstTokens(tokenizeJs(combinedParts))));
+          const occurrences = scanModulePoolCandidates(tokens, true);
+          const selected = [];
+          for (const [strVal, list] of occurrences.entries()) {
+            const valBytes = Buffer.byteLength(strVal, 'utf8');
+            const totalOrig = list.reduce((s, x) => s + x.origBytes, 0);
+            const hasStrLit = list.some((x) => x.kind === 'str');
+            if ((list.length >= 2 && totalOrig > valBytes * 0.35 + 4 + list.length * 2) || (hasStrLit && valBytes >= 8)) {
+              selected.push({ strVal, list, totalOrig });
+            }
+          }
+          if (selected.length > 0) {
+            selected.sort((a, b) => b.list.length - a.list.length || b.totalOrig - a.totalOrig);
+            const candidate = applyModulePoolReplacements(tokens, selected, (activeItems, bodyCode) => {
+              const varNames = activeItems.map((x) => x.varName);
+              const joined = activeItems.map((x) => x.strVal).join('\x7f');
+              const poolExpr = packDeflateBase91Expr(joined, { lzThreshold: 760, sharedGlobal: true });
+              return `{const[${varNames.join(',')}]=${poolExpr}.split("\\x7f");${bodyCode}}`;
+            });
+            if (candidate) {
+              new vm.Script(candidate, { filename: 'home-studio-bundle.js' });
+              packedParts = candidate;
+            }
+          }
+        } catch {}
+        const wrapRaw = (body) => `'use strict';return (() => {
           const R = (ok, status, x) => ({ ok, status, ...x });
           const W = window, G = globalThis, D = document, T = (f) => { try { f(); } catch {} }, K = '__agPrismHomeStudioPanel', L = '__agHomeStudioPanel';
           let sf = 1;
@@ -570,12 +608,14 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
           }
           if (getM()?.__prismCodeHash === targetHash) { syncA(); return { ok: true, reused: true, codeHash: targetHash }; }
           T(() => a?.detachHomeStudio?.());
-          ${parts.join('\n;\n')};
+          ${body};
           T(() => { const m = getM(); if (m && typeof m === 'object') { m.__prismCodeHash = targetHash; W[K] = G[K] = W[L] = G[L] = m; } });
           syncA();
           return R(true, 'mounted', { codeHash: targetHash });
         })()`;
-        const minRuntime = minifySingleSource(rawWrapped);
+        const baseline = minifySingleSource(wrapRaw(combinedParts));
+        const pooledMin = packedParts ? minifyJs(wrapRaw(packedParts)) : '';
+        const minRuntime = pooledMin && Buffer.byteLength(pooledMin, 'utf8') + 20 < Buffer.byteLength(baseline, 'utf8') ? pooledMin : baseline;
         const codeHash = computeHash(minRuntime);
         return { minRuntime, codeHash };
       },
@@ -617,7 +657,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       return '';
     }
     const hashJson = serializeJsonForEval(codeHash);
-    return `(()=>{try{const targetHash = ${hashJson};${minRuntime}}catch(e){return { ok: false, status: 'error', channel: 'homeStudio', error: String(e&&e.message||e).slice(0,300), stack: String(e&&e.stack||'').slice(0,600) };}})()`;
+    return `(()=>{try{const targetHash = ${hashJson};${minRuntime}}catch(e){return{ok:!1,status: 'error', channel: 'homeStudio',error:String(e&&e.message||e).slice(0,300),stack:String(e&&e.stack||'').slice(0,600)}}})()`;
   }
 
   return {

@@ -779,6 +779,65 @@ test('6. P0-B regressions: browser WebContentsView dual-track yield, PR#104 scop
   assert.equal(doc.documentElement.getAttribute('data-ag-dock-sheet-yield'), '1');
   assert.equal(getStyleVar(hostEl, '--dock-right-offset'), '');
 
+  // 2b) P0-B3 anti-oscillation + 24px hysteresis (396->420) + OPT-09 ly() zero-FSL read-before-write
+  hostEl.getBoundingClientRect = () => ({ width: 420, height: 900 });
+  holeRect = { left: 320, right: 1380, width: 1060, height: 900 };
+  scopeRect = { left: 320, right: 1380, width: 1060, height: 900 };
+  roCb();
+  advanceTimersBy(20);
+  assert.equal(dock.getState().layout, 'pinned', 'Shrunk right edge (1380+420=1800) must stay pinned without oscillating back to overlay');
+  assert.equal(hostEl.parentNode, sheet);
+  assert.equal(doc.documentElement.getAttribute('data-ag-dock-sheet-yield'), '1');
+
+  // Hysteresis: left=410 (>=396 but <420) must hold pinned while already yielded
+  holeRect = { left: 410, right: 1380, width: 970, height: 900 };
+  scopeRect = { left: 410, right: 1380, width: 970, height: 900 };
+  roCb();
+  advanceTimersBy(20);
+  assert.equal(dock.getState().layout, 'pinned', 'Hysteresis band (410 < 420) must keep pinned layout');
+  assert.equal(doc.documentElement.getAttribute('data-ag-dock-sheet-yield'), '1');
+
+  // Exit threshold: left=425 (>=420) returns cleanly to overlay; also verify read-before-write (no FSL)
+  const fslOps = [];
+  const wrapRead = (obj, method) => {
+    const orig = obj[method].bind(obj);
+    obj[method] = (...a) => { fslOps.push(`read:${method}`); return orig(...a); };
+    return () => { obj[method] = orig; };
+  };
+  const wrapWrite = (obj, method) => {
+    const orig = obj[method].bind(obj);
+    obj[method] = (...a) => { fslOps.push(`write:${method}`); return orig(...a); };
+    return () => { obj[method] = orig; };
+  };
+  const unwraps = [
+    wrapRead(hostEl, 'getBoundingClientRect'),
+    wrapRead(hole, 'getBoundingClientRect'),
+    wrapRead(scope, 'getBoundingClientRect'),
+    wrapWrite(hostEl, 'setAttribute'),
+    wrapWrite(hostEl.style, 'setProperty'),
+    wrapWrite(doc.documentElement, 'setAttribute'),
+    wrapWrite(doc.documentElement, 'removeAttribute'),
+  ];
+  holeRect = { left: 425, right: 1380, width: 955, height: 900 };
+  scopeRect = { left: 425, right: 1380, width: 955, height: 900 };
+  roCb();
+  advanceTimersBy(20);
+  for (const fn of unwraps) fn();
+  const firstWriteIdx = fslOps.findIndex((op) => op.startsWith('write:'));
+  assert.ok(firstWriteIdx > 0, 'ly() must perform layout reads before writes');
+  assert.equal(fslOps.slice(firstWriteIdx).some((op) => op.startsWith('read:')), false, `ly() must not read layout after DOM writes (ops=${fslOps.join(',')})`);
+  assert.equal(dock.getState().layout, 'overlay', 'Widening beyond 420px hysteresis threshold must exit flexYield back to overlay');
+  assert.equal(hostEl.parentNode?.id, 'ag-prism-overlay-portal');
+  assert.equal(doc.documentElement.getAttribute('data-ag-dock-sheet-yield'), null);
+  assert.equal(getStyleVar(hostEl, '--dock-right-offset'), '1375px');
+
+  // Re-enter pinned for step 3 close check
+  holeRect = { left: 320, right: 1800, width: 1480, height: 900 };
+  scopeRect = { left: 320, right: 1800, width: 1480, height: 900 };
+  roCb();
+  advanceTimersBy(20);
+  assert.equal(dock.getState().layout, 'pinned');
+
   // 3) Closing dock returns host to Portal, strips data-ag-dock-sheet-yield, and disconnects ResizeObserver
   dock.close({ immediate: true });
   assert.equal(hostEl.parentNode?.id, 'ag-prism-overlay-portal', 'Closed dock must return to overlay portal');
@@ -884,9 +943,9 @@ test('6. P0-B regressions: browser WebContentsView dual-track yield, PR#104 scop
   const freshCfg = schema.createFreshInstallConfig();
   const freshExpr = cdp.buildPrismDockExpression(freshCfg, { noDiskCache: true });
   assert.ok(freshExpr.includes('"configVersion":2') && freshExpr.includes('"pollIntervalMs":2500'), 'bootCfg must retain configVersion & pollIntervalMs');
-  const b91Match = freshExpr.match(/\(\(s,u\)=>\{(?:const|let) E=\(\)=>\{throw (?:new )?Error\(['"]b91['"]\)\};[\s\S]*?\}\)\(/);
-  assert.ok(b91Match, 'Compiled Ch20 must include hardened BasE91+Deflate decoder');
-  const decSrc = b91Match[0].slice(0, -1);
+  const { PACK_DEFLATE_B91_DEC } = require(path.join(ROOT, 'src', 'compiler', 'pack-deflate-b91.cjs'));
+  assert.ok(freshExpr.includes(`(${PACK_DEFLATE_B91_DEC})(`), 'Compiled Ch20 must include shared hardened BasE91+Deflate decoder');
+  const decSrc = `(${PACK_DEFLATE_B91_DEC})`;
   assert.throws(() => vm.runInNewContext(`${decSrc}("A",10)`, {}), /b91/, 'Truncated/empty stored block must throw cleanly');
   assert.throws(() => vm.runInNewContext(`${decSrc}("bad\\"",10)`, {}), /b91/, 'Invalid BasE91 character must throw cleanly');
 });

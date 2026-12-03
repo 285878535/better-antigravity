@@ -419,3 +419,49 @@ test('多实例共享存储合并增量无覆盖丢失，且 readSnapshot 在延
   a.dispose();
   b.dispose();
 });
+
+test('P1-B4 & w155 P2: MASCOT_BOND_REMOVE_EXPRESSION disposes before delete, and features.mascot === false gates mascotBond & mascot', () => {
+  const events = [];
+  const env = createVmEnv();
+  env.sandbox.__agPrismMascotCodexUi = {
+    dispose() {
+      events.push(`codex:${Boolean(env.sandbox.__agPrismMascotCodexUi)}`);
+    },
+  };
+  env.sandbox.__agPrismMascotBond = {
+    dispose() {
+      events.push(`bond:${Boolean(env.sandbox.__agPrismMascotBond)}`);
+    },
+  };
+  env.sandbox.__agPrismMascotBondI18n = { version: 1 };
+  env.sandbox.__agPrismMascotBondPending = 'pending-tok';
+
+  const res = vm.runInNewContext(bondBuilder.MASCOT_BOND_REMOVE_EXPRESSION, env.sandbox);
+  assert.deepEqual({ ...res }, { ok: true, status: 'off' });
+  assert.deepEqual(events, ['codex:true', 'bond:true']);
+  assert.equal(env.sandbox.__agPrismMascotCodexUi, undefined);
+  assert.equal(env.sandbox.__agPrismMascotBond, undefined);
+  assert.equal(env.sandbox.__agPrismMascotBondI18n, undefined);
+  assert.equal(env.sandbox.__agPrismMascotBondPending, undefined);
+
+  assert.equal(bondBuilder.shouldEnableMascotBond({ features: { mascot: false } }), false);
+  assert.equal(bondBuilder.buildMascotBondChannelExpression({ features: { mascot: false } }, { noDiskCache: true }), '');
+  assert.equal(bondBuilder.buildMascotBondCoreExpression({ features: { mascot: false } }, { noDiskCache: true }), '');
+
+  const cdp = require('../cdp.js');
+  const chMascot = cdp.CHANNEL_REGISTRY.find((c) => c.id === 'mascot');
+  const chBond = cdp.CHANNEL_REGISTRY.find((c) => c.id === 'mascotBond');
+  assert.equal(chMascot.shouldEnable({ features: { mascot: false } }), false);
+  assert.equal(chMascot.build({ features: { mascot: false } }, { noDiskCache: true }), '');
+  assert.equal(chBond.shouldEnable({ features: { mascot: false } }), false);
+  assert.equal(chBond.build({ features: { mascot: false } }, { noDiskCache: true }), '');
+
+  const fullExpr = bondBuilder.buildMascotBondChannelExpression({ mascot: 'crab' }, { noDiskCache: true });
+  const liveOffEnv = createVmEnv();
+  let codexDisposed = 0;
+  liveOffEnv.sandbox.__agPrismMascotCodexUi = { dispose() { codexDisposed += 1; } };
+  liveOffEnv.sandbox.__agPrism = { getState: () => ({ cfg: { features: { mascot: false } } }) };
+  const liveOffRes = vm.runInNewContext(fullExpr, liveOffEnv.sandbox);
+  assert.deepEqual({ ...liveOffRes }, { ok: true, status: 'off', skippedByLiveCfg: true });
+  assert.equal(codexDisposed, 1);
+});

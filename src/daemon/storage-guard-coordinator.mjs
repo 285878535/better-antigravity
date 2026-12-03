@@ -321,9 +321,40 @@ export function isStorageGuardDisabled(upd, _testOverrides = null) {
   }
 }
 
+export async function dismissStorageGuardBanners(target) {
+  if (!target) return 0;
+  if (typeof target === 'object' && !Array.isArray(target) && !(target instanceof Map)) {
+    target._storageGuardEpoch = Number(target._storageGuardEpoch || 0) + 1;
+    if (Object.prototype.hasOwnProperty.call(target, '_storageGuardBannerShownAt')) {
+      target._storageGuardBannerShownAt = 0;
+    }
+  }
+  let entries;
+  if (typeof target.getSessions === 'function') entries = [...target.getSessions().values()];
+  else if (target instanceof Map) entries = [...target.values()];
+  else if (typeof target[Symbol.iterator] === 'function') entries = [...target];
+  else return 0;
+  const active = entries.filter((entry) => entry && entry.session && !entry.session.closed);
+  if (active.length === 0) return 0;
+  const dismissExpr = buildStorageGuardDismissExpression();
+  await Promise.allSettled(
+    active.map((entry) => {
+      if (typeof entry.session.evaluate === 'function') {
+        return entry.session.evaluate(dismissExpr).catch(() => {});
+      }
+      if (typeof entry.session.send === 'function') {
+        return entry.session.send('Runtime.evaluate', { expression: dismissExpr, returnByValue: false, awaitPromise: false }, 2000).catch(() => {});
+      }
+      return Promise.resolve();
+    })
+  );
+  return active.length;
+}
+
 export async function checkStorageGuardAndNotify(upd, _testOverrides = null) {
   if (!upd.isRunning() && !_testOverrides) return { shown: false, reason: 'not-running' };
   if (isStorageGuardDisabled(upd, _testOverrides)) return { shown: false, reason: 'disabled' };
+  const epoch = Number(upd?._storageGuardEpoch || 0);
   const now = Number.isFinite(_testOverrides?.now) ? _testOverrides.now : Date.now();
   const state = readStorageGuardState(upd);
   if (state.snoozeUntilMs > now) {
@@ -410,9 +441,15 @@ export async function checkStorageGuardAndNotify(upd, _testOverrides = null) {
     },
   });
 
+  if (isStorageGuardDisabled(upd, _testOverrides) || Number(upd?._storageGuardEpoch || 0) !== epoch) {
+    return { shown: false, reason: 'disabled' };
+  }
   const evalRes = await targetEntry.session
     .send('Runtime.evaluate', { expression: expr, returnByValue: true }, 4000)
     .catch(() => null);
+  if (isStorageGuardDisabled(upd, _testOverrides) || Number(upd?._storageGuardEpoch || 0) !== epoch) {
+    return { shown: false, reason: 'disabled' };
+  }
   const mounted = Boolean(evalRes?.result?.value?.mounted);
   if (mounted) {
     upd._storageGuardBannerShownAt = now;

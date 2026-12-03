@@ -563,11 +563,20 @@ test('static scans reject executable UI code, unsafe URLs, and unsafe CSS in bot
       'entry.js': 'document.createElementNS("http://www.w3.org/2000/svg", "svg"); const xlink = "http://www.w3.org/1999/xlink";',
     };
     const addonDir = path.join(root, 'namespace-addon');
-    assert.equal(importOfflineZip(writePackageZip(root, packageManifest('namespace-addon', 'ui-addon', namespaceFiles), namespaceFiles), { dlcDir: addonDir }).ok, true);
+    const trustedFor = (id, filesObj) => ({
+      [id]: {
+        files: Object.fromEntries(Object.entries(filesObj).map(([k, v]) => [k, [crypto.createHash('sha256').update(v).digest('hex')]])),
+      },
+    });
+    assert.equal(importOfflineZip(writePackageZip(root, packageManifest('namespace-addon', 'ui-addon', namespaceFiles), namespaceFiles), {
+      dlcDir: addonDir, trustedUiReleases: trustedFor('namespace-addon', namespaceFiles),
+    }).ok, true);
     const foreignFiles = { 'entry.js': 'const url = "http://www.w3.org/2000/svg/other";' };
     assert.equal(importOfflineZip(writePackageZip(root, packageManifest('foreign-url', 'ui-addon', foreignFiles), foreignFiles), { dlcDir: addonDir }).code, 'dlc_static_security_failed');
     const allowedFiles = { 'entry.js': 'fetch("https://rmvdesi.github.io/obsidian-prism/a"); fetch("http://127.0.0.1:4312/status");' };
-    assert.equal(importOfflineZip(writePackageZip(root, packageManifest('allowed-urls', 'ui-addon', allowedFiles), allowedFiles), { dlcDir: path.join(root, 'allowed-urls', 'dlc') }).ok, true);
+    assert.equal(importOfflineZip(writePackageZip(root, packageManifest('allowed-urls', 'ui-addon', allowedFiles), allowedFiles), {
+      dlcDir: path.join(root, 'allowed-urls', 'dlc'), trustedUiReleases: trustedFor('allowed-urls', allowedFiles),
+    }).ok, true);
     const themeFiles = {
       'theme.css': '@import "styles/base.css"; a { background: url("assets/example.png"); }',
       'styles/base.css': "a { background: url('../assets/example.png'); }",
@@ -712,8 +721,28 @@ test('ui-addon CSS static scan blocks protocol-relative, commented, single-quote
     };
     const okRes = importOfflineZip(writePackageZip(root, packageManifest('ui-css-ok', 'ui-addon', validFiles), validFiles), {
       dlcDir: path.join(root, 'dlc', 'ui-css-ok'),
+      trustedUiReleases: {
+        'ui-css-ok': {
+          files: Object.fromEntries(Object.entries(validFiles).map(([k, v]) => [k, [crypto.createHash('sha256').update(v).digest('hex')]])),
+        },
+      },
     });
     assert.equal(okRes.ok, true);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('ui-addon strictly rejects unofficial packIds outside officialPackIds allowlist', () => {
+  const root = tmp('ui-addon-allowlist');
+  try {
+    assert.deepEqual([...DLC_PARADIGM_REGISTRY['ui-addon'].officialPackIds], ['periodic-keyboard-3d']);
+    const rogueFiles = { 'entry.js': 'const harmless = 1;' };
+    const rogueZip = writePackageZip(root, packageManifest('unofficial-ui-addon', 'ui-addon', rogueFiles), rogueFiles);
+    const dlcDir = path.join(root, 'dlc');
+    const res = importOfflineZip(rogueZip, { dlcDir });
+    assert.equal(res.ok, false);
+    assert.equal(res.code, 'dlc_untrusted_ui_addon');
+    assert.equal(res.reason, 'untrusted_pack_id');
+    assert.equal(fs.existsSync(path.join(dlcDir, 'unofficial-ui-addon')), false);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

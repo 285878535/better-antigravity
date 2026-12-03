@@ -736,3 +736,94 @@ test('Ch18 100% zero-residue teardown via SIDE_PANEL_VTABS_REMOVE_EXPRESSION & d
   assert.equal(env2.moInstances.size, 0);
   assert.equal(env2.roInstances.size, 0);
 });
+
+test('Ch18 vtabs-fiber enforces read-only peek(), extractUnsubFn===null circuit breaker, rAF throttling & host-selectors.cjs registration', () => {
+  const fiberSrc = fs.readFileSync(path.join(VENDOR_DIR, 'vtabs-fiber.js'), 'utf8');
+  assert.equal(/agentMgr\s*\.\s*subscribe/.test(fiberSrc), false, 'vtabs-fiber.js must NEVER invoke host agentMgr.subscribe()');
+
+  const hostSelectors = require(path.join(ROOT, 'src', 'compat', 'host-selectors.cjs'));
+  assert.equal(hostSelectors.HOST_SELECTOR_CONTRACTS.length, 13);
+  for (const k of ['sidePanelBody', 'sidePanelStrip', 'sidePanelMobileLayout', 'auxDrawerPopup', 'auxDrawerBackdrop', 'sideQuestionConversation', 'statusLoadingSpinner', 'inputCancelButton']) {
+    assert.equal(typeof hostSelectors.HOST_INTERACTION_SELECTORS[k], 'string', `HOST_INTERACTION_SELECTORS.${k} must exist`);
+  }
+
+  const initFiber = require(path.join(VENDOR_DIR, 'vtabs-fiber.js'));
+  const ns = {
+    REDUX_MISS_COOLDOWN_MS: 2500,
+    safe: (fn) => { try { return fn(); } catch { return undefined; } },
+    isFn: (v) => typeof v === 'function',
+    ga: (el, k) => el?.getAttribute?.(k) ?? null,
+    qs: (r, s) => r?.querySelector?.(s) || null,
+    qa: (r, s) => r?.querySelectorAll?.(s) || [],
+    isTreeVisible: () => true,
+    isOwnNode: () => false,
+    getTabId: () => '',
+  };
+  initFiber(ns);
+
+  // 1) agentMgr without subscribe() still passes isAgentStateMgr; detectBtwRunning reads peek() only
+  let subscribeCalled = 0;
+  let onDidChangeCalls = 0;
+  const prov = {
+    getState: () => ({ status: 2 }),
+    onDidChange: () => { onDidChangeCalls += 1; return { notUnsub: true }; }, // invalid unsub -> trips circuit breaker
+  };
+  const agentMgr = {
+    getAgentStates: () => ({}),
+    peek: (id) => (id === 'sq-1' ? prov : null),
+    subscribe: () => { subscribeCalled += 1; return () => {}; },
+  };
+  assert.equal(ns.isAgentStateMgr({ getAgentStates: () => ({}), peek: () => null }), true);
+  assert.deepEqual(ns.detectBtwRunning(null, null, null, false, null, null, agentMgr, 'sq-1', null), { running: true, scope: 'tab' });
+
+  // 2) extractUnsubFn === null hard circuit breaker prevents repeated subscribe / onDidChange
+  let reduxSubCalls = 0;
+  let reduxCb = null;
+  let syncCount = 0;
+  let rafQueue = [];
+  const win = {
+    requestAnimationFrame: (cb) => { rafQueue.push(cb); return rafQueue.length; },
+    cancelAnimationFrame: () => {},
+    setTimeout: (cb) => { rafQueue.push(cb); return rafQueue.length; },
+    clearTimeout: () => {},
+  };
+  let curSnap = { sidePanelV2: { a: 1 }, sidePanel: null, sideQuestion: null, multiConvoLayout: null };
+  const reduxStore = {
+    getState: () => curSnap,
+    subscribe: (cb) => {
+      reduxSubCalls += 1;
+      reduxCb = cb;
+      if (reduxSubCalls === 1) return { invalid: true }; // trips redux circuit breaker first
+      return () => {};
+    },
+  };
+  const mgr = ns.createHostSubscriptionManager({
+    doc: { defaultView: win },
+    win,
+    isActive: () => true,
+    getBoundStrip: () => ({}),
+    scheduleSync: () => { syncCount += 1; },
+  });
+  const sqSet = new Set(['sq-1']);
+  for (let i = 0; i < 4; i++) mgr.syncBtwLiveSubscriptions(agentMgr, reduxStore, curSnap, sqSet);
+  assert.equal(subscribeCalled, 0, 'Must perform 0 agentMgr.subscribe() calls');
+  assert.equal(onDidChangeCalls, 1, 'Invalid onDidChange unsub must trip circuit breaker after 1st attempt');
+  assert.equal(reduxSubCalls, 1, 'Invalid reduxStore.subscribe unsub must trip circuit breaker after 1st attempt');
+  assert.deepEqual(mgr.isSubscriptionCircuitBroken(), { agentDidChangeUnsupported: true, reduxSubUnsupported: true });
+
+  // 3) After invalidate() with valid unsub, burst Redux notifications coalesce via rAF throttle
+  mgr.invalidate();
+  const validStore = {
+    getState: () => curSnap,
+    subscribe: (cb) => { reduxCb = cb; return () => {}; },
+  };
+  mgr.syncBtwLiveSubscriptions(null, validStore, curSnap, sqSet);
+  for (let i = 0; i < 15; i++) {
+    curSnap = { sidePanelV2: { a: i + 2 }, sidePanel: null, sideQuestion: null, multiConvoLayout: null };
+    reduxCb();
+  }
+  assert.equal(syncCount, 0, 'Burst Redux notifications must coalesce until rAF/timer flushes');
+  while (rafQueue.length) rafQueue.shift()();
+  assert.equal(syncCount, 1, 'Coalesced burst must trigger only 1 scheduleSync');
+  mgr.teardownAll();
+});

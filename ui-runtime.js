@@ -322,17 +322,20 @@ const thOv = () => cfg.themeOverride || 'auto';
 const isDarkTheme = () => {
 if (isWpOn()) return true;
 const ov = thOv(); if (ov !== 'auto') return ov === 'dark';
-const hasC = (s) => [D.body, de()].some((e) => s.split('|').some((c) => clHas(e, c)));
+const es = [D.body, de()], hasC = (s) => es.some((e) => s.split('|').some((c) => clHas(e, c)));
 if (hasC('theme-light|light-theme|light')) return false;
 if (hasC('theme-dark|dark-theme|dark')) return true;
+const ss = es.map((e) => csOf(e));
 let cs = '';
-for (const e of [D.body, de()]) {
-const st = safe(() => e && W.getComputedStyle?.(e)), m = String(st?.backgroundColor || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
-if (m && (m[4] === undefined || +m[4] > 0.05)) return 0.299 * m[1] + 0.587 * m[2] + 0.114 * m[3] < 140;
-cs += ' ' + lcw(e?.style?.colorScheme || st?.getPropertyValue?.('color-scheme'));
-}
+for (let i = 0; i < 2; i++) cs += ' ' + lcw(es[i]?.style?.colorScheme || gp(es[i], 'color-scheme') || ss[i]?.getPropertyValue?.('color-scheme'));
 if (incS(cs, 'light') !== incS(cs, 'dark')) return incS(cs, 'dark');
-return safe(() => W.matchMedia?.('(prefers-color-scheme: dark)'))?.matches ?? true;
+const mm = (t) => safe(() => W.matchMedia?.(`(prefers-color-scheme: ${t})`))?.matches, md = mm('dark');
+if (mm('light') === true && md !== true) return false;
+for (const st of ss) {
+const m = String(st?.backgroundColor || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+if (m && (m[4] === undefined || +m[4] > 0.05)) return 0.299 * m[1] + 0.587 * m[2] + 0.114 * m[3] < 140;
+}
+return md ?? true;
 };
 
 
@@ -612,10 +615,10 @@ if (!rules?.length || el.getAttribute?.('data-ag-cs-flat') === key + ':' + (el.t
 const scan = (s, st, fn) => {
 for (let i = st, q = ''; i <= s.length; i++) {
 const c = s[i];
-if (c === '\\') { i++; continue; }
-if (q) { if (c === q) q = ''; continue; }
-if (c === '"' || c === "'") { q = c; continue; }
-if (fn(c, i)) return i;
+if (c === '\\') i++;
+else if (q) { if (c === q) q = ''; }
+else if (c === '"' || c === "'") q = c;
+else if (fn(c, i)) return i;
 }
 return -1;
 };
@@ -640,10 +643,8 @@ else if (!nd && c === ':' && s.slice(i, i + 4) === ':is(') return 1;
 });
 if (idx < 0) return [s];
 let d = 0;
-const end = scan(s, idx + 3, (c) => (c === '(' ? (d++, 0) : c === ')' && !--d));
-if (end < 0) return [s];
-const parts = splitC(s.slice(idx + 4, end));
-if (!parts.length || parts.length > 40 || (parts.length === 1 && /[\s>+~]/.test(parts[0]))) return [s];
+const end = scan(s, idx + 3, (c) => (c === '(' ? (d++, 0) : c === ')' && !--d)), parts = end < 0 ? 0 : splitC(s.slice(idx + 4, end));
+if (!parts?.length || parts.length > 40 || (parts.length === 1 && /[\s>+~]/.test(parts[0]))) return [s];
 const pre = s.slice(0, idx), post = s.slice(end + 1), res = [];
 for (const p of parts) for (const sub of expIs(pre + p + post)) if (res.push(sub) > 200) return [s];
 return res;
@@ -651,11 +652,9 @@ return res;
 const expSel = (s) => splitC(s).flatMap(expIs).join(',');
 const walk = (rs, ps) => {
 const out = [];
-for (const r of rs) {
-const { type: tp, selectorText: sl, style: sy, cssRules: cr, conditionText: ct, cssText: tx } = r;
+for (const { type: tp, selectorText: sl, style: sy, cssRules: cr, conditionText: ct, cssText: tx } of rs) {
 if (tp === 1) {
-let sel = sl;
-if (ps) sel = splitC(ps).flatMap((p) => splitC(sel).map((c) => { const fi = c.indexOf('&'); return fi < 0 ? p + ' ' + c : fi === 0 && c.indexOf('&', 1) < 0 ? p + c.slice(1) : c.replace(/&/g, ':is(' + p + ')'); })).join(',');
+const sel = ps ? splitC(ps).flatMap((p) => splitC(sl).map((c) => { const fi = c.indexOf('&'); return fi < 0 ? p + ' ' + c : !fi && c.indexOf('&', 1) < 0 ? p + c.slice(1) : c.replace(/&/g, ':is(' + p + ')'); })).join(',') : sl;
 if (sy?.cssText) out.push(expSel(sel) + '{' + sy.cssText + '}');
 if (cr?.length) out.push(...walk(cr, sel));
 } else if (tp === 4 || tp === 12) {
@@ -666,10 +665,7 @@ else if (tx) out.push(tx);
 }
 return out;
 };
-try {
-const flat = walk(rules, '').join('\n');
-if (flat) runGuardedMut(() => { el.textContent = flat; el.setAttribute?.('data-ag-cs-flat', key + ':' + flat.length); });
-} catch {}
+try { const flat = walk(rules, '').join('\n'); if (flat) runGuardedMut(() => { el.textContent = flat; el.setAttribute?.('data-ag-cs-flat', key + ':' + flat.length); }); } catch {}
   }
 
 const syncMotionOffStyle = (isOff) => {
@@ -703,7 +699,7 @@ const omni = wp('Omni'), meta = wp('OmniServerMeta') || null, sb = wp('Sidebar')
 const ctxMenu = getCtx(), hiInst = wp('HostI18n');
 ownedCtxMenu = ctxMenu || null;
 const motionLv = getMotLvl(), ctxEnabled = cfg.contextMenu !== false && cfg.contextMenu !== 'off' && !destroyed, hiMode = aoMode('hostLocalization'), curLang = getLang();
-const key = [VERSION, curLang, motionLv, getTelemetryMode(), cfg.telemetryQuotaMode, aoMode('effortSliderModule'), onOffMode('effortMemory'), hiMode, getThoughtTranslateMode(), cfg.thoughtTrigger === 'expand' ? 'expand' : 'preload', getThoughtView(), onOffMode('omniModule'), getLinkTarget(), +(cfg.sidebarStudio === 'on'), +ctxEnabled, meta?.baseUrl || '', sbMeta?.version || '', ...[sbMeta?.serviceReady, tel, eff, cp, hiInst, th, thUi, omni, sb, ctxMenu].map((x) => +!!x)].join('|');
+const key = [VERSION, curLang, motionLv, getTelemetryMode(), cfg.telemetryQuotaMode, cfg.telemetryMetrics || '', +(cfg.telemetrySpeedCard === true), cfg.telemetryCardOrder || '', aoMode('effortSliderModule'), onOffMode('effortMemory'), hiMode, getThoughtTranslateMode(), cfg.thoughtTrigger === 'expand' ? 'expand' : 'preload', getThoughtView(), onOffMode('omniModule'), getLinkTarget(), +(cfg.sidebarStudio === 'on'), +ctxEnabled, meta?.baseUrl || '', sbMeta?.version || '', ...[sbMeta?.serviceReady, tel, eff, cp, hiInst, th, thUi, omni, sb, ctxMenu].map((x) => +!!x)].join('|');
 if (!force && key === lastAbsorbedSyncKey) return;
 const crystalArrived = Boolean(cp && cp !== lastCrystalPrismCore);
 lastCrystalPrismCore = cp || null;
@@ -721,7 +717,7 @@ safe(() => byId(SETTINGS_SEC_ID)?.__prismMountThoughtUi?.());
 const markRim = (d) => prismRimCtl.markDirty?.(d), invRim = () => { prismRimCtl.invalidateMetrics?.(); markRim(); };
 const syncTitleBarOv = (td = false) => safe(() => wMod('__agPrismTitleBarOverlay')?.syncTitleBarOverlay?.({ win: W, doc: D, isDark: isDarkTheme(), palette: getEffPal(), lightPreset: getLightPreset(), teardown: td }));
 const getThemeKey = () => `${getEffPal()}|${getLightPreset()}|${isDarkTheme() ? 'd' : 'l'}|${thOv()}|${getAccentTone()}|${getAmbientIntensitySetting()}|${cfg.darkAura}|${cfg.darkAuraStyle}|${getCornerStyle()}`;
-const CS_BASE_K = 'style|theme|theme-override|palette|light-preset|motion|perf-mode|target-fps|telemetry|telemetry-quota|effort-slider|effort-memory|thought-translate|accent|corners|scroll-bottom|code-font|ligatures|ambient|dark-aura|dark-aura-style|home|composer|logo-ink|sidebar|sidebar-compact|sb-fold|lang'.split('|');
+const CS_BASE_K = 'style|theme|theme-override|palette|light-preset|motion|perf-mode|target-fps|telemetry|telemetry-quota|effort-slider|effort-memory|thought-translate|accent|corners|scroll-bottom|code-font|ligatures|ambient|dark-aura|dark-aura-style|home|composer|logo-ink|sidebar|sidebar-compact|sb-fold|lang|telemetry-metrics|telemetry-speed-card|telemetry-card-order'.split('|');
 function applyRootAttrs(forceAbsorbed = false) {
 const html = de();
 if (!html) return;
@@ -729,7 +725,7 @@ const lang = getLang(), mLv = getMotLvl(), pm = normPerfMode(cfg.performanceMode
 const tel = getTelemetryMode(), cn = getCornerStyle(), cf = getCodeFont(), lig = isCodeLigaturesEnabled() ? '1' : '0';
 runGuardedMut(() => {
 const dk = isDarkTheme(), thStr = dk ? 'dark' : 'light';
-const csV = ['1', thStr, themeOv, getEffPal(), getLightPreset(), mLv, pm, getTargetFps(), tel, cfg.telemetryQuotaMode, aoMode('effortSliderModule'), onOffMode('effortMemory'), getThoughtTranslateMode(), getAccentTone(), cn, cfg.scrollBottomMotion, cf, lig, String(getAmbientFloat()), cfg.darkAura, cfg.darkAuraStyle, cfg.homeLayout, cfg.composer, cfg.logoInk === 'foreground' ? 'foreground' : 'accent', cfg.sidebar, cfg.sidebarCompact ? 'on' : 'off', cfg.sidebarNavFold, lang];
+const csV = ['1', thStr, themeOv, getEffPal(), getLightPreset(), mLv, pm, getTargetFps(), tel, cfg.telemetryQuotaMode, aoMode('effortSliderModule'), onOffMode('effortMemory'), getThoughtTranslateMode(), getAccentTone(), cn, cfg.scrollBottomMotion, cf, lig, String(getAmbientFloat()), cfg.darkAura, cfg.darkAuraStyle, cfg.homeLayout, cfg.composer, cfg.logoInk === 'foreground' ? 'foreground' : 'accent', cfg.sidebar, cfg.sidebarCompact ? 'on' : 'off', cfg.sidebarNavFold, lang, String(cfg.telemetryMetrics || ''), cfg.telemetrySpeedCard === true ? '1' : '0', String(cfg.telemetryCardOrder || '')];
 for (let i = 0; i < CS_BASE_K.length; i++) setAttrIfChanged(html, 'data-ag-cs-' + CS_BASE_K[i], csV[i]);
 if (D.body) { setAttrIfChanged(D.body, 'data-ag-cs-theme', thStr); setAttrIfChanged(D.body, 'data-ag-cs-theme-override', themeOv); }
 for (const [k, v] of [['', VERSION], ['-omni', onOffMode('omniModule')], ['-link-target', getLinkTarget()], ['-sidebar-studio', cfg.sidebarStudio]]) setAttrIfChanged(html, 'data-ag-prism' + k, v);
@@ -1346,7 +1342,20 @@ const OWN_PLUGIN_SELECTOR = pfx('.ag-cs-', 'home-panel-seat,ripple-host,conv-aur
     }
   };
 
-  const A_BL = 'data-ag-cs-bleed', BLEED_TRIGS = new Set([T_TH, 'tool-group-collapsible', T_WF]), bleedEls = new Set();
+  const A_BL = 'data-ag-cs-bleed', BLEED_TRIGS = new Set([T_TH, 'tool-group-collapsible', T_WF]), bleedEls = new Set(), pendBlVps = new Map();
+  let blRaf = 0;
+  const maxST = (v) => mx(0, (v.scrollHeight || 0) - (v.clientHeight || 0));
+  const flushBlScr = (bus) => {
+    const ws = [];
+    if (!destroyed) for (const [vp, [px, pt, pin]] of pendBlVps) if (!isDis(vp)) {
+      const nm = maxST(vp), dl = nm - px;
+      if (pin ? (vp.scrollTop || 0) < nm - 1 : dl > 0) ws.push([vp, pin ? nm : pt + dl]);
+    }
+    pendBlVps.clear();
+    if (!ws.length) return;
+    const ap = () => { if (!destroyed) for (const [vp, nt] of ws) vp.scrollTop = nt; };
+    isFn(bus?.mutate) ? bus.mutate('bleed-scroll-w', ap) : ap();
+  };
   const A_NTH = 'data-ag-no-thead';
   const stampNoTheadTables = (roots) => {
     const mark = (tb) => {
@@ -1368,8 +1377,7 @@ const OWN_PLUGIN_SELECTOR = pfx('.ag-cs-', 'home-panel-seat,ripple-host,conv-aur
     if (isInc) {
       for (const e of bleedEls) if (isDis(e)) { bleedEls.delete(e); pruneOld = true; }
       if (!roots.length && !pruneOld) return;
-      stampNoTheadTables(roots);
-    } else stampNoTheadTables(null);
+    }
     let hosts;
     if (isInc && !pruneOld) {
       const hs = new Set();
@@ -1381,12 +1389,8 @@ const OWN_PLUGIN_SELECTOR = pfx('.ag-cs-', 'home-panel-seat,ripple-host,conv-aur
       }
       hosts = AF(hs);
     } else hosts = D.getElementsByClassName ? D.getElementsByClassName('md-table-host') : qa(D, '.md-table-host');
-    if (!hosts.length && (!bleedEls.size || (isInc && !pruneOld))) return;
-    const next = isInc && !pruneOld ? null : new Set();
-    const bleedVps = new Map();
-    const maxScrollTop = (v) => mx(0, (v.scrollHeight || 0) - (v.clientHeight || 0));
-
-
+    if (!hosts.length && (!bleedEls.size || (isInc && !pruneOld))) { stampNoTheadTables(isInc ? roots : null); return; }
+    const isFull = !isInc || pruneOld, targets = new Set(), bleedVps = new Map();
     for (const h of hosts) {
       if (isDis(h)) continue;
       const vp = cl(h, S_VP);
@@ -1395,36 +1399,26 @@ const OWN_PLUGIN_SELECTOR = pfx('.ag-cs-', 'home-panel-seat,ripple-host,conv-aur
           const p = c[K_PE]; let pv = c.previousElementSibling;
           if (pv === undefined) { pv = null; const ch = chOf(p); if (ch) for (let i = 1; i < ch.length; i++) if (ch[i] === c) { pv = ch[i - 1]; break; } }
           if ((vp && clHas(c, 'flex') && clHas(c, 'items-start') && (p === vp || clHas(p, 'flex-col'))) || BLEED_TRIGS.has(tidOf(pv)) || (clHas(c, 'flex') && clHas(c, 'flex-row') && clHas(p, 'flex-col'))) {
-            if (next) next.add(c);
-            if (vp && !bleedEls.has(c) && !bleedVps.has(vp)) {
-              const px = maxScrollTop(vp), pt = vp.scrollTop || 0;
+            targets.add(c);
+            if (vp && !bleedEls.has(c) && !bleedVps.has(vp) && !pendBlVps.has(vp)) {
+              const px = maxST(vp), pt = vp.scrollTop || 0;
               bleedVps.set(vp, [px, pt, !!(scCtl.isConvEntryPinActive?.(vp)) || px - pt <= 140]);
             }
-            if (!next) { setAttrIfChanged(c, A_BL, '1'); bleedEls.add(c); }
           }
         }
         if (c === vp) break;
       }
     }
-    if (next) {
-      for (const e of bleedEls) if (!next.has(e)) { ra(e, A_BL); bleedEls.delete(e); }
-      for (const e of next) { setAttrIfChanged(e, A_BL, '1'); bleedEls.add(e); }
-    }
-
-
+    let chg = false;
+    stampNoTheadTables(isInc ? roots : null);
+    if (isFull) for (const e of bleedEls) if (!targets.has(e)) { ra(e, A_BL); bleedEls.delete(e); chg = true; }
+    for (const e of targets) { if (ga(e, A_BL) !== '1') { sa(e, A_BL, '1'); chg = true; } bleedEls.add(e); }
     if (!bleedVps.size) return;
-    const scrollWrites = [];
-    for (const [vp, [px, pt, shouldPin]] of bleedVps) {
-      const nextMax = maxScrollTop(vp);
-      const curTop = vp.scrollTop || 0;
-      const delta = nextMax - px;
-      if (shouldPin) {
-        if (curTop < nextMax - 1) scrollWrites.push([vp, nextMax]);
-      } else if (delta > 0) {
-        scrollWrites.push([vp, pt + delta]);
-      }
-    }
-    for (const [vp, nextTop] of scrollWrites) vp.scrollTop = nextTop;
+    if (!chg) { for (const [vp, [px, pt, pin]] of bleedVps) if (pin && pt < px - 1) vp.scrollTop = px; return; }
+    for (const [vp, snap] of bleedVps) if (!pendBlVps.has(vp)) pendBlVps.set(vp, snap);
+    const bus = getDomBus();
+    if (isFn(bus?.measure)) bus.measure('bleed-scroll', () => flushBlScr(bus));
+    else if (!blRaf && !(blRaf = rAF(() => { blRaf = 0; flushBlScr(null); }))) flushBlScr(null);
   };
 
 const AH_ID = 'ag-prism-host-alert-css', TS_A = 'data-ag-turbo-dedup', TI_A = 'data-ag-turbo-img', RTL_D = ':dir(rtl)', HAS_T = ':h' + 'as(';
@@ -2230,7 +2224,7 @@ if (coreTornDown) return;
 coreTornDown = destroyed = true;
 actPane = activeConvView = lastNotifiedPaneCard = lastNotifiedConvView = null; latestPaneModelMap.clear(); lastCrystalPrismCore = null;
 cancelScheduledSync(); scCtl.clearTransientTimers?.();
-clrS(bleedEls);
+blRaf = cAF(blRaf); pendBlVps.clear(); clrS(bleedEls);
 dirtyTableRemoved = false;
 clearWinBlur(); finishResizing(false); unmountCrab();
 safe(() => offIo?.disconnect?.()); offIo = null; offObs.clear(); raAll(OFF_A);

@@ -132,11 +132,11 @@ test('Guard 3: scripts/collect-host-diff.mjs 离线冒烟与 --help / 只读安�
 });
 
 // 用例 4：host-i18n 防劣化静态与边界守护断言（依赖战线 1 在 host-i18n-runtime.js 落盘）
-test('Guard 4: host-i18n-runtime.js 开启 characterData+attributes、移除 agent-input-box 误杀且豁免 overview-panel-row-terminal', () => {
+test('Guard 4: host-i18n-runtime.js 禁绝全局 characterData:true 污染 (Wave P3)、保持 attributes、移除 agent-input-box 误杀且豁免 overview-panel-row-terminal', () => {
   const runtimePath = path.join(ROOT_DIR, 'vendor', 'host-i18n', 'host-i18n-runtime.js');
   const src = fs.readFileSync(runtimePath, 'utf8');
 
-  // 4a) domBusInst.subscribe('host-i18n-dom', ...) 必须显式开启 characterData: true 与 attributes: true
+  // 4a) domBusInst.subscribe('host-i18n-dom', ...) 必须启用 attributes: true 且严禁全局 characterData: true (Wave P3)
   const subIdx = src.indexOf("domBusInst.subscribe('host-i18n-dom'");
   assert.ok(subIdx >= 0, "host-i18n-runtime.js must subscribe to 'host-i18n-dom' via domBusInst");
   const subTail = src.slice(subIdx, subIdx + 600);
@@ -144,9 +144,9 @@ test('Guard 4: host-i18n-runtime.js 开启 characterData+attributes、移除 age
   const subCall = subEnd >= 0 ? subTail.slice(0, subEnd + 3) : subTail;
   assert.ok(
     /\bobserveOptions\s*:/.test(subCall) &&
-      /\bcharacterData\s*:\s*true\b/.test(subCall) &&
+      !/\bcharacterData\s*:\s*true\b/.test(subCall) &&
       /\battributes\s*:\s*true\b/.test(subCall),
-    `domBus subscription 'host-i18n-dom' observeOptions must enable both characterData: true and attributes: true (got: ${subCall})`
+    `domBus subscription 'host-i18n-dom' observeOptions must omit global characterData:true and enable attributes:true (got: ${subCall})`
   );
 
   // 4b) CHAT_PROSE_TESTIDS 不得包含 'agent-input-box'（避免封死输入底栏与权限选择器）

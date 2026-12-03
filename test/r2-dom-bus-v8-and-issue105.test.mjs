@@ -505,7 +505,7 @@ test('MO convergence into dom-bus & offscreen skipping across host-i18n, omni-cl
   assert.equal(activeMos.length, 2, 'host-i18n dom (subtree) & winBlur (root-attr subtree:false) must isolate into rootMo + rootAttrMo');
   const subtreeMo = activeMos.find((m) => m.opts?.subtree === true);
   const rootAttrMo = activeMos.find((m) => m.opts?.subtree === false && m.opts?.attributes === true);
-  assert.equal(subtreeMo.opts?.characterData, true, 'Global subtree rootMo must enable characterData:true for host-i18n');
+  assert.notEqual(subtreeMo.opts?.characterData, true, 'Global subtree rootMo must omit global characterData:true (Wave P3 redline)');
   assert.deepEqual(
     subtreeMo.opts?.attributeFilter,
     ['aria-description', 'aria-label', 'data-tooltip', 'placeholder', 'title'],

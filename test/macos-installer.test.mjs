@@ -1263,6 +1263,8 @@ test('macOS Cold-start event-driven Launch Guard (default-on with opt-out): Laun
   assert.ok(setupSwift.includes('"--auto-relaunch"') && setupSwift.includes('"--no-auto-relaunch"'), 'Setup supports --auto-relaunch / --no-auto-relaunch');
   assert.ok(setupSwift.includes('CdpHelper.buildWatcherWatchArgs('), 'Setup uses shared buildWatcherWatchArgs helper');
   assert.match(setupSwift, /<key>LimitLoadToSessionType<\/key>\s*<string>Aqua<\/string>/, 'LaunchAgent limits load to Aqua GUI session');
+  assert.ok(cdpSwift.includes('static func createFreshInstallConfig()'), 'CdpClient.swift defines createFreshInstallConfig()');
+  assert.match(cdpSwift, /!FileManager\.default\.fileExists\(atPath:\s*cfgPath\)\s*\{\s*return createFreshInstallConfig\(\)/, 'CdpClient.swift readConfig returns createFreshInstallConfig() when config.json is missing');
   assert.match(setupSwift, /<key>ProcessType<\/key>\s*<string>Background<\/string>/, 'LaunchAgent sets ProcessType to Background');
 
   // 6) build-macos.mjs compiles LaunchGuard.swift into watcher & setup and links AppKit for Universal Watcher binary

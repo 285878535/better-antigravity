@@ -4,6 +4,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 const {
   getFileSig,
   sha256Text,
@@ -12,8 +13,22 @@ const {
 } = require('../utils/fs-safe.cjs');
 const { reconcileConfigAliases } = require('../config/schema.cjs');
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
-const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
-const { minifyEmbeddedGlslTemplates, stripUnusedUpstreamMenuObserver } = require('../compiler/part-preprocess.cjs');
+const { tokenizeJs } = require('../compiler/js-tokenizer.cjs');
+const { mangleSafeLocals } = require('../compiler/js-mangler.cjs');
+const { serializeTokens } = require('../compiler/js-serializer.cjs');
+const {
+  minifyJs,
+  minifySingleSource,
+  scanModulePoolCandidates,
+  applyModulePoolReplacements,
+} = require('../compiler/js-string-pool.cjs');
+const {
+  minifyEmbeddedGlslTemplates,
+  stripUnusedUpstreamMenuObserver,
+  desugarInterpolatedTemplateTokens,
+  foldStaticCssConstTokens,
+} = require('../compiler/part-preprocess.cjs');
+const { packDeflateBase91Expr } = require('../compiler/pack-deflate-b91.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
 const { shouldEnableSuggester: isSuggesterEnabled, shouldEnableWorkbenchEnhancer: isEnhancerEnabled } = require('./registry.cjs');
 const { createTelemetryChannelBuilders } = require('./builders-telemetry.cjs');
@@ -209,7 +224,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const clipRel = 'vendor/workbench/overlay-scrollbar-clip.js';
     const clipPath = path.join(rootDir, 'vendor', 'workbench', 'overlay-scrollbar-clip.js');
     const hasClip = fs.existsSync(clipPath);
-    const sig = hasClip ? `${getFileSig(clipPath)}|${getFileSig(filePath)}` : getFileSig(filePath);
+    const sig = `v2|${hasClip ? `${getFileSig(clipPath)}|${getFileSig(filePath)}` : getFileSig(filePath)}`;
     const cachePath = resolveBundleCachePathOption(opts);
     const curMem = bundleCache.getChannelMemCache('workbenchEnhancer');
     if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
@@ -224,15 +239,47 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       fileEntries,
       opts,
       compileFn: () => {
-        const parts = hasClip
-          ? [
-              minifySingleSource(fs.readFileSync(clipPath, 'utf8'), { allowMemberProps: true }),
-              minifySingleSource(fs.readFileSync(filePath, 'utf8'), { allowMemberProps: false }),
-            ]
-          : [minifySingleSource(fs.readFileSync(filePath, 'utf8'), { allowMemberProps: false })];
-        const minRuntime = parts.join(';');
-        const codeHash = computeHash(minRuntime);
-        return { minRuntime, codeHash };
+        const clipMin = hasClip ? minifySingleSource(fs.readFileSync(clipPath, 'utf8'), { allowMemberProps: true }) : '';
+        const enhRaw = fs.readFileSync(filePath, 'utf8').replace(/(?:^|[;\n])\s*(['"])use strict\1\s*;?/g, '');
+        const mangledEnh = serializeTokens(mangleSafeLocals(foldStaticCssConstTokens(tokenizeJs(`(()=>{${enhRaw}})()`))));
+        const buildCombined = (bodyExpr) => `'use strict';${CHANNEL_MAIN_FRAME_HOST_GUARD}
+const _w=window,_g=globalThis,_a=()=>_w.__agPrism||_w.__agClaudeStyle,sc=()=>_w.__agPrismScrollbarClip||_g.__agPrismScrollbarClip,_s=()=>{try{const a=_a();typeof a?.syncHostEnhancer==='function'?a.syncHostEnhancer():a?.sync?.()}catch{}};
+const _c=()=>{try{_a()?.detachHostEnhancer?.()}catch{}try{const c=sc();c?.__activeGuard?.destroy?.();c?.c?.(document)}catch{}try{document.querySelectorAll?.('.ag-cs-code-fold-btn,.ag-cs-nav-outline-popover,.ag-cs-nav-outline-trigger,.ag-cs-sb-more-wrap')?.forEach?.(n=>n.remove())}catch{}for(const g of[_w,_g])try{delete g.__agPrismHostEnhancer;delete g.__agPrismScrollbarClip}catch{}};
+const _d=()=>{try{const c=_a()?.getState?.()?.cfg;return !!(c&&typeof c==='object'&&!(${isEnhancerEnabled})(c))}catch{return !1}};
+const _m=()=>{if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(String(document.title||''))))return{ok:!1,status:'skipped-non-host'};if(_d()){_c();return{ok:!0,status:'off',skippedByLiveCfg:!0}}const ex=_w.__agPrismHostEnhancer||_g.__agPrismHostEnhancer;if(ex&&ex.__prismCodeHash===_h){_s();return{ok:!0,reused:!0,codeHash:_h}}_c();_cl&&_cl();${bodyExpr};const mod=_g.__agPrismHostEnhancer||_w.__agPrismHostEnhancer;if(mod&&typeof mod==='object'){sc()?.w?.(mod);mod.__prismCodeHash=_h;for(const g of[_w,_g])try{g.__agPrismHostEnhancer=mod}catch{}}_s();return{ok:!0,status:'mounted',codeHash:_h}};
+if((needDomMarkerOnReady||!document.documentElement)&&typeof document.addEventListener==='function'){document.addEventListener('DOMContentLoaded',()=>{try{_m()}catch{}},{once:!0});return{ok:!0,status:'deferred',codeHash:_h}}return _m();`;
+        const combined = buildCombined(mangledEnh);
+        const baseEnh = minifySingleSource(`(()=>{${enhRaw}})()`, { allowMemberProps: false });
+        let minRuntime = `(_h,_cl)=>{${minifyJs(buildCombined(baseEnh))}}`;
+        try {
+          const tokens = desugarInterpolatedTemplateTokens(foldStaticCssConstTokens(tokenizeJs(combined)));
+          const occurrences = scanModulePoolCandidates(tokens, false);
+          const selected = [];
+          for (const [strVal, list] of occurrences.entries()) {
+            const valBytes = Buffer.byteLength(strVal, 'utf8');
+            const totalOrig = list.reduce((s, x) => s + x.origBytes, 0);
+            const hasStrLit = list.some((x) => x.kind === 'str');
+            if ((list.length >= 2 && totalOrig > valBytes * 0.35 + 4 + list.length * 2) || (hasStrLit && valBytes >= 8)) {
+              selected.push({ strVal, list, totalOrig });
+            }
+          }
+          if (selected.length > 0) {
+            selected.sort((a, b) => b.list.length - a.list.length || b.totalOrig - a.totalOrig);
+            const packed = applyModulePoolReplacements(tokens, selected, (activeItems, bodyCode) => {
+              const varNames = activeItems.map((x) => x.varName);
+              const joined = activeItems.map((x) => x.strVal).join('\x7f');
+              const poolExpr = packDeflateBase91Expr(joined, { lzThreshold: 760, sharedGlobal: true });
+              return `(_h,_cl)=>{'use strict';const[${varNames.join(',')}]=${poolExpr}.split("\\x7f");${bodyCode}}`;
+            });
+            if (packed && Buffer.byteLength(packed, 'utf8') + 20 < Buffer.byteLength(minRuntime, 'utf8')) {
+              new vm.Script(packed, { filename: 'workbench-enhancer-bundle.js' });
+              minRuntime = packed;
+            }
+          }
+        } catch {}
+        const wrapExpr = clipMin ? `((_h)=>(${minRuntime})(_h,()=>{${clipMin}}))` : `((_h)=>(${minRuntime})(_h,0))`;
+        const codeHash = computeHash(wrapExpr);
+        return { minRuntime: wrapExpr, codeHash };
       },
       toCacheEntry: (assets, sourceHash) => ({
         sourceHash,
@@ -259,14 +306,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
     const hashJson = serializeJsonForEval(codeHash);
 
-    return `(()=>{try{
-${CHANNEL_MAIN_FRAME_HOST_GUARD}
-const _w=window,_g=globalThis,_a=()=>_w.__agPrism||_w.__agClaudeStyle,sc=()=>_w.__agPrismScrollbarClip||_g.__agPrismScrollbarClip,_s=()=>{try{const a=_a();typeof a?.syncHostEnhancer==='function'?a.syncHostEnhancer():a?.sync?.()}catch{}};
-const _c=()=>{try{_a()?.detachHostEnhancer?.()}catch{}try{const c=sc();c?.__activeGuard?.destroy?.();c?.c?.(document)}catch{}try{document.querySelectorAll?.('.ag-cs-code-fold-btn,.ag-cs-nav-outline-popover,.ag-cs-nav-outline-trigger,.ag-cs-sb-more-wrap')?.forEach?.(n=>n.remove())}catch{}for(const g of[_w,_g])try{delete g.__agPrismHostEnhancer;delete g.__agPrismScrollbarClip}catch{}};
-const _d=()=>{try{const c=_a()?.getState?.()?.cfg;return !!(c&&typeof c==='object'&&!(${isEnhancerEnabled})(c))}catch{return !1}},_h=${hashJson};
-const _m=()=>{if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(String(document.title||''))))return{ok:!1,status:'skipped-non-host'};if(_d()){_c();return{ok:!0,status:'off',skippedByLiveCfg:!0}}const ex=_w.__agPrismHostEnhancer||_g.__agPrismHostEnhancer;if(ex&&ex.__prismCodeHash===_h){_s();return{ok:!0,reused:!0,codeHash:_h}}_c();${minRuntime};const mod=_g.__agPrismHostEnhancer||_w.__agPrismHostEnhancer;if(mod&&typeof mod==='object'){sc()?.w?.(mod);mod.__prismCodeHash=_h;for(const g of[_w,_g])try{g.__agPrismHostEnhancer=mod}catch{}}_s();return{ok:!0,status:'mounted',codeHash:_h}};
-if((needDomMarkerOnReady||!document.documentElement)&&typeof document.addEventListener==='function'){document.addEventListener('DOMContentLoaded',()=>{try{_m()}catch{}},{once:!0});return{ok:!0,status:'deferred',codeHash:_h}}
-return _m();}catch(err){return{ok:!1,status: 'error', channel: 'workbenchEnhancer',error:String(err&&err.message||err).slice(0,300),stack:String(err&&err.stack||'').slice(0,600)}}})()`;
+    return `((_h)=>{try{return(${minRuntime})(_h)}catch(err){return{ok:!1,status: 'error', channel: 'workbenchEnhancer',error:String(err&&err.message||err).slice(0,300),stack:String(err&&err.stack||'').slice(0,600)}}})(${hashJson})`;
   }
 
   // ── Channel 16: Context Menu & /btw (context-menu-btw.js) ──────────────────

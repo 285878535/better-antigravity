@@ -1,14 +1,34 @@
 // Obsidian Prism - Right Side Panel Vertical Tabs Read-Only Fiber/Redux/AgentState (vtabs-fiber.js)
+// @host-compat: 选择器统一收口至 src/compat/host-selectors.cjs (HOST_INTERACTION_SELECTORS)
 (function (G) {
   'use strict';
+
+  const HOST_SEL = (() => {
+    try {
+      if (typeof require === 'function') {
+        const mod = require('../../src/compat/host-selectors.cjs');
+        if (mod && mod.HOST_INTERACTION_SELECTORS) return mod.HOST_INTERACTION_SELECTORS;
+      }
+    } catch {}
+    return (G && G.__agPrismHostSelectors) || {};
+  })();
+  const SEL_AUX_SPLIT = HOST_SEL.auxPaneSplit || '[data-testid="aux-pane-split"]';
+  const SEL_CONV_VIEW = '[data-testid="conversation-view"]';
+  const SEL_TILING_FOCUSED = HOST_SEL.tilingFocusedCascade || '[data-tiling-pane][data-focused="true"] [data-cascade-id]';
+  const SEL_SQ_PANEL = HOST_SEL.sideQuestionPanel || '[data-testid="side-question-panel"]';
+  const SEL_SQ_CONV = HOST_SEL.sideQuestionConversation || '[data-testid="side-question-conversation"]';
+  const SEL_STATUS_SPIN = (HOST_SEL.statusLoadingSpinner || '[data-testid="status-loading-spinner"], [data-testid="status-task-running"]') + ', .animate-spin';
+  const SEL_CANCEL_OR_SPIN = (HOST_SEL.inputCancelButton || '[data-testid="input-cancel-button"]') + ', [data-testid="status-loading-spinner"]';
+  const MAX_FIBER_VISIT_BUDGET = 2500;
 
   function init(ns) {
     const { REDUX_MISS_COOLDOWN_MS, safe, isFn, ga, qs, qa, isTreeVisible, isOwnNode, getTabId } = ns;
     const CASCADE_RUNNING_STR_RE = /running|canceling|busy|streaming|in_progress|loading/i;
 
     const isReduxStoreLike = (s) => Boolean(s && typeof s === 'object' && safe(() => isFn(s.getState)));
+    // 严格只读：仅校验只读方法 getAgentStates 与 peek，绝不要求或调用 subscribe
     const isAgentStateMgr = (v) =>
-      Boolean(v && typeof v === 'object' && safe(() => isFn(v.getAgentStates) && isFn(v.peek) && isFn(v.subscribe)));
+      Boolean(v && typeof v === 'object' && safe(() => isFn(v.getAgentStates) && isFn(v.peek)));
 
     function inspectFiberHostTargets(obj, needStore, needAgentMgr) {
       let store = null;
@@ -47,15 +67,17 @@
         };
         const seen = new WeakSet();
         const queue = [];
-        const enqueue = (n) => { if (n && typeof n === 'object' && !seen.has(n)) { seen.add(n); queue.push(n); } };
-        const roots = [strip, strip?.parentElement, qs(doc, '[data-testid="aux-pane-split"]'), qs(doc, '[data-testid="conversation-view"]'), doc.getElementById?.('root'), doc.body?.firstElementChild, doc.body];
-        for (let rIdx = 0; rIdx < roots.length; rIdx++) {
+        let visitCount = 0;
+        const enqueue = (n) => { if (visitCount + queue.length < MAX_FIBER_VISIT_BUDGET && n && typeof n === 'object' && !seen.has(n)) { seen.add(n); queue.push(n); } };
+        const roots = [strip, strip?.parentElement, qs(doc, SEL_AUX_SPLIT), qs(doc, SEL_CONV_VIEW), doc.getElementById?.('root'), doc.body?.firstElementChild, doc.body];
+        for (let rIdx = 0; rIdx < roots.length && visitCount < MAX_FIBER_VISIT_BUDGET; rIdx++) {
           const r = roots[rIdx];
           if (!r || typeof r !== 'object') continue;
           const keys = safe(() => Object.keys(r)) || [];
-          for (let kIdx = 0; kIdx < keys.length; kIdx++) {
+          for (let kIdx = 0; kIdx < keys.length && visitCount < MAX_FIBER_VISIT_BUDGET; kIdx++) {
             const k = keys[kIdx];
             if (k.startsWith('__reactProps$')) {
+              visitCount += 1;
               if (probe(safe(() => r[k]))) return { store: foundStore, agentMgr: foundAgentMgr };
               continue;
             }
@@ -63,12 +85,13 @@
             const val = safe(() => r[k]);
             if (!val || typeof val !== 'object') continue;
             const starts = [safe(() => val.current), safe(() => val.stateNode?.current), val];
-            for (let sIdx = 0; sIdx < starts.length; sIdx++) {
+            for (let sIdx = 0; sIdx < starts.length && visitCount < MAX_FIBER_VISIT_BUDGET; sIdx++) {
               const s0 = starts[sIdx];
               if (!s0 || typeof s0 !== 'object') continue;
               let cur = s0;
-              for (let depth = 0; cur && typeof cur === 'object' && depth < 256 && !seen.has(cur); depth++) {
+              for (let depth = 0; cur && typeof cur === 'object' && depth < 256 && visitCount < MAX_FIBER_VISIT_BUDGET && !seen.has(cur); depth++) {
                 seen.add(cur);
+                visitCount += 1;
                 if (probe(cur)) return { store: foundStore, agentMgr: foundAgentMgr };
                 if (cur === s0) { enqueue(safe(() => cur.child)); enqueue(safe(() => cur.sibling)); }
                 cur = safe(() => cur.return);
@@ -76,8 +99,9 @@
             }
           }
         }
-        for (let qIdx = 0; qIdx < queue.length && qIdx < 2500; qIdx++) {
+        for (let qIdx = 0; qIdx < queue.length && visitCount < MAX_FIBER_VISIT_BUDGET; qIdx++) {
           const f = queue[qIdx];
+          visitCount += 1;
           if (probe(f)) return { store: foundStore, agentMgr: foundAgentMgr };
           enqueue(safe(() => f.child));
           enqueue(safe(() => f.sibling));
@@ -124,7 +148,7 @@
         if (m?.[1]) cascadeId = safe(() => decodeURIComponent(m[1])) || m[1];
       }
       if (!cascadeId && doc) {
-        const activePane = qs(doc, '[data-tiling-pane][data-focused="true"] [data-cascade-id]') || qs(doc, '[data-testid="conversation-view"][data-cascade-id]') || qs(doc, '[data-cascade-id]');
+        const activePane = qs(doc, SEL_TILING_FOCUSED) || qs(doc, `${SEL_CONV_VIEW}[data-cascade-id]`) || qs(doc, '[data-cascade-id]');
         cascadeId = String(ga(activePane, 'data-cascade-id') || '').trim();
       }
       const search = String(safe(() => win?.location?.search || G.location?.search) || '');
@@ -279,16 +303,16 @@
         return false;
       }));
       if (tabReduxRunning) return { running: true, scope: 'tab' };
-      if (hasVisibleSelector(tab, '[data-testid="status-loading-spinner"], [data-testid="status-task-running"], .animate-spin', doc)) {
+      if (hasVisibleSelector(tab, SEL_STATUS_SPIN, doc)) {
         return { running: true, scope: 'tab' };
       }
       if (active) {
         if (safe(() => isObjRunningFlag(reduxState?.sideQuestion))) return { running: true, scope: 'active' };
         if (bodyEl) {
-          const sqScopes = qa(bodyEl, '[data-testid="side-question-conversation"], [data-testid="side-question-panel"]');
+          const sqScopes = qa(bodyEl, `${SEL_SQ_CONV}, ${SEL_SQ_PANEL}`);
           for (let i = 0; i < sqScopes.length; i++) {
             if (!isTreeVisible(sqScopes[i], doc)) continue;
-            if (hasVisibleSelector(sqScopes[i], '[data-testid="input-cancel-button"], [data-testid="status-loading-spinner"]', doc)) {
+            if (hasVisibleSelector(sqScopes[i], SEL_CANCEL_OR_SPIN, doc)) {
               return { running: true, scope: 'active' };
             }
           }
@@ -339,8 +363,53 @@
       let reduxUnsub = null;
       let lastReduxSnap = null;
       let trackedBtwSqIds = [];
+      let agentDidChangeUnsupported = false;
+      let reduxSubUnsupported = false;
+      let throttleTimer = null;
+      let throttleIsRaf = false;
+      let lastSyncAt = 0;
+      const THROTTLE_MIN_MS = 16;
 
-      function invalidate() { cachedReduxStore = null; cachedAgentMgr = null; lastStoreMissAt = 0; lastAgentMissAt = 0; }
+      function cancelThrottle() {
+        if (throttleTimer === null) return;
+        const id = throttleTimer;
+        const wasRaf = throttleIsRaf;
+        throttleTimer = null;
+        throttleIsRaf = false;
+        const win = ctx.win || ctx.doc?.defaultView || G;
+        if (wasRaf && isFn(win?.cancelAnimationFrame)) safe(() => win.cancelAnimationFrame(id));
+        else if (isFn(win?.clearTimeout)) safe(() => win.clearTimeout(id));
+        else safe(() => clearTimeout(id));
+      }
+
+      function scheduleThrottledSync() {
+        if (!ctx.isActive() || throttleTimer !== null) return;
+        const win = ctx.win || ctx.doc?.defaultView || G;
+        const now = Date.now();
+        const raf = isFn(win?.requestAnimationFrame) ? (fn) => win.requestAnimationFrame(fn) : null;
+        const fire = () => {
+          throttleTimer = null;
+          throttleIsRaf = false;
+          if (!ctx.isActive()) return;
+          lastSyncAt = Date.now();
+          ctx.scheduleSync();
+        };
+        if (raf && now - lastSyncAt >= THROTTLE_MIN_MS) {
+          throttleIsRaf = true;
+          throttleTimer = safe(() => raf(fire)) ?? null;
+          if (throttleTimer !== null) return;
+          throttleIsRaf = false;
+        }
+        const waitMs = Math.max(0, THROTTLE_MIN_MS - (now - lastSyncAt));
+        const st = isFn(win?.setTimeout) ? (fn, ms) => win.setTimeout(fn, ms) : setTimeout;
+        throttleTimer = safe(() => st(fire, waitMs || 0)) ?? null;
+      }
+
+      function invalidate() {
+        cachedReduxStore = null; cachedAgentMgr = null;
+        lastStoreMissAt = 0; lastAgentMissAt = 0;
+        agentDidChangeUnsupported = false; reduxSubUnsupported = false;
+      }
 
       function getCachedHostContext(strip) {
         if (cachedReduxStore && !isReduxStoreLike(cachedReduxStore)) cachedReduxStore = null;
@@ -359,11 +428,8 @@
       function disposeEntry(entry) {
         if (!entry) return;
         const d = entry.dispose;
-        const u = entry.unsubscribe;
         entry.dispose = null;
-        entry.unsubscribe = null;
         if (d) safe(d);
-        if (u) safe(u);
       }
 
       function teardownReduxSub() {
@@ -376,85 +442,90 @@
       }
 
       function teardownAll() {
+        cancelThrottle();
         for (const entry of btwAgentSubs.values()) disposeEntry(entry);
         btwAgentSubs.clear();
         teardownReduxSub();
       }
 
-      function attachProviderDidChange(entry, sqId, prov, agentMgr) {
-        if (!entry || !prov || !isFn(prov.onDidChange) || entry.dispose) return;
-        const disp = safe(() => prov.onDidChange(() => {
-          if (syncingSubs || !ctx.isActive()) return;
-          if (!entry.unsubscribe && agentMgr && isCascadeStatusRunning(safe(() => prov.getState?.()))) {
-            const prevSync = syncingSubs;
-            syncingSubs = true;
-            try { entry.unsubscribe = extractUnsubFn(safe(() => agentMgr.subscribe?.(sqId))); }
-            finally { syncingSubs = prevSync; }
-          }
-          ctx.scheduleSync();
-        }));
-        entry.dispose = extractUnsubFn(disp);
+      function attachProviderDidChange(entry, prov) {
+        if (!entry || !prov || !isFn(prov.onDidChange) || entry.dispose || agentDidChangeUnsupported) return;
+        let ret = null;
+        try {
+          ret = prov.onDidChange(() => {
+            if (syncingSubs || !ctx.isActive()) return;
+            scheduleThrottledSync();
+          });
+        } catch {
+          agentDidChangeUnsupported = true;
+          return;
+        }
+        const disp = extractUnsubFn(ret);
+        if (!disp) {
+          // 返回值既非函数亦无 .unsubscribe/.dispose：立即置位硬熔断锁并退回纯 DOM 模式
+          agentDidChangeUnsupported = true;
+          return;
+        }
+        entry.dispose = disp;
       }
 
-      function syncBtwLiveSubscriptions(agentMgr, reduxStore, reduxState, activeBtwSqIds, runningBtwSqIds) {
+      function syncBtwLiveSubscriptions(agentMgr, reduxStore, reduxState, activeBtwSqIds) {
         const prevSyncing = syncingSubs;
         syncingSubs = true;
         try {
           for (const [sqId, entry] of Array.from(btwAgentSubs.entries())) {
-            if (!activeBtwSqIds.has(sqId) || !agentMgr) { disposeEntry(entry); btwAgentSubs.delete(sqId); }
-          }
-          if (agentMgr && activeBtwSqIds.size > 0) {
-            for (const sqId of activeBtwSqIds) {
-              const isRunningFromScan = Boolean(runningBtwSqIds?.has(sqId));
-              let entry = btwAgentSubs.get(sqId) || null;
-              let prov = safe(() => agentMgr.peek?.(sqId)) || null;
-              if (!prov) {
-                if (isRunningFromScan) {
-                  if (!entry) { entry = { provider: null, dispose: null, unsubscribe: null }; btwAgentSubs.set(sqId, entry); }
-                  if (!entry.unsubscribe) {
-                    const sub = safe(() => agentMgr.subscribe?.(sqId));
-                    entry.unsubscribe = extractUnsubFn(sub);
-                    prov = safe(() => sub?.agentStateProvider) || safe(() => agentMgr.peek?.(sqId)) || null;
-                  } else {
-                    prov = entry.provider || safe(() => agentMgr.peek?.(sqId)) || null;
-                  }
-                  if (prov) {
-                    if (entry.provider && entry.provider !== prov) { const oldD = entry.dispose; entry.dispose = null; if (oldD) safe(oldD); }
-                    entry.provider = prov;
-                    attachProviderDidChange(entry, sqId, prov, agentMgr);
-                  }
-                } else if (entry) { disposeEntry(entry); btwAgentSubs.delete(sqId); }
-                continue;
-              }
-              if (entry && entry.provider && entry.provider !== prov) { disposeEntry(entry); btwAgentSubs.delete(sqId); entry = null; }
-              if (!entry) { entry = { provider: prov, dispose: null, unsubscribe: null }; btwAgentSubs.set(sqId, entry); }
-              else entry.provider = prov;
-              attachProviderDidChange(entry, sqId, prov, agentMgr);
-              const shouldHoldSub = isCascadeStatusRunning(safe(() => prov.getState?.())) || isRunningFromScan;
-              if (shouldHoldSub && !entry.unsubscribe) {
-                const sub = safe(() => agentMgr.subscribe?.(sqId));
-                entry.unsubscribe = extractUnsubFn(sub);
-                const subProv = safe(() => sub?.agentStateProvider);
-                if (subProv && !entry.dispose) { entry.provider = subProv; attachProviderDidChange(entry, sqId, subProv, agentMgr); }
-              } else if (!shouldHoldSub && entry.unsubscribe) {
-                const u = entry.unsubscribe; entry.unsubscribe = null; safe(u);
-              }
+            if (!activeBtwSqIds.has(sqId) || !agentMgr || agentDidChangeUnsupported) {
+              disposeEntry(entry);
+              btwAgentSubs.delete(sqId);
             }
           }
-          if (activeBtwSqIds.size > 0 && reduxStore && isFn(reduxStore.subscribe)) {
+          // 严守宪章 §四-1 红线：绝不主动订阅宿主内部状态，仅通过只读 peek() 观察已有 provider
+          if (agentMgr && !agentDidChangeUnsupported && activeBtwSqIds.size > 0) {
+            for (const sqId of activeBtwSqIds) {
+              const prov = safe(() => agentMgr.peek?.(sqId)) || null;
+              let entry = btwAgentSubs.get(sqId) || null;
+              if (!prov) {
+                if (entry) { disposeEntry(entry); btwAgentSubs.delete(sqId); }
+                continue;
+              }
+              if (entry && entry.provider && entry.provider !== prov) {
+                disposeEntry(entry);
+                btwAgentSubs.delete(sqId);
+                entry = null;
+              }
+              if (!entry) { entry = { provider: prov, dispose: null }; btwAgentSubs.set(sqId, entry); }
+              else entry.provider = prov;
+              attachProviderDidChange(entry, prov);
+            }
+          }
+          if (!reduxSubUnsupported && activeBtwSqIds.size > 0 && reduxStore && isFn(reduxStore.subscribe)) {
             trackedBtwSqIds = Array.from(activeBtwSqIds);
             lastReduxSnap = captureReduxRelevantSnap(reduxState, trackedBtwSqIds);
             if (reduxSubStore !== reduxStore || !reduxUnsub) {
               const oldU = reduxUnsub; reduxUnsub = null; reduxSubStore = null; if (oldU) safe(oldU);
               const targetStore = reduxStore;
-              reduxSubStore = targetStore;
-              reduxUnsub = extractUnsubFn(safe(() => targetStore.subscribe(() => {
-                if (!ctx.isActive() || !ctx.getBoundStrip() || trackedBtwSqIds.length === 0) return;
-                const nextSnap = captureReduxRelevantSnap(safe(() => targetStore.getState?.()) || null, trackedBtwSqIds);
-                if (!hasReduxRelevantChange(lastReduxSnap, nextSnap)) return;
-                lastReduxSnap = nextSnap;
-                ctx.scheduleSync();
-              })));
+              let rawSub = null;
+              try {
+                rawSub = targetStore.subscribe(() => {
+                  if (!ctx.isActive() || !ctx.getBoundStrip() || trackedBtwSqIds.length === 0) return;
+                  const nextSnap = captureReduxRelevantSnap(safe(() => targetStore.getState?.()) || null, trackedBtwSqIds);
+                  if (!hasReduxRelevantChange(lastReduxSnap, nextSnap)) return;
+                  lastReduxSnap = nextSnap;
+                  scheduleThrottledSync();
+                });
+              } catch {
+                reduxSubUnsupported = true;
+                rawSub = null;
+              }
+              const unsub = extractUnsubFn(rawSub);
+              if (!unsub) {
+                // extractUnsubFn === null 硬熔断：停止后续重订，零报错静默退回 DOM 模式
+                reduxSubUnsupported = true;
+                teardownReduxSub();
+              } else {
+                reduxSubStore = targetStore;
+                reduxUnsub = unsub;
+              }
             }
           } else teardownReduxSub();
         } finally { syncingSubs = prevSyncing; }
@@ -465,6 +536,7 @@
         getBtwSubProvider: (sqId) => (sqId ? btwAgentSubs.get(sqId)?.provider || null : null),
         syncBtwLiveSubscriptions,
         hasActiveSubscriptions: () => btwAgentSubs.size > 0 || Boolean(reduxUnsub),
+        isSubscriptionCircuitBroken: () => ({ agentDidChangeUnsupported, reduxSubUnsupported }),
         teardownAll,
       };
     }

@@ -6,29 +6,18 @@ import schema from '../config/schema.cjs';
 import { assertNotSymlinkSync, hasSymlinkSegment, isPathWithinRoot, writeFileAtomicSync } from './fs-atomic.mjs';
 import { MODULE_MEMORY_FILENAME, createSnapshot } from './config-snapshot-service.mjs';
 import { DLC_PARADIGM_REGISTRY } from '../dlc/dlc-paradigm.mjs';
+import {
+  ALLOWED_DOCK_MODULES,
+  PROTECTED_CORE_MODULES,
+  EMBEDDED_MODULES,
+  DOCK_CATALOG_MODULES,
+  MODULE_IMPACT_LEVELS,
+  DLC_PARENTS,
+  isManageableParentModule,
+  isRegisteredDlcKind,
+} from './module-catalog-defs.mjs';
 
-export const ALLOWED_DOCK_MODULES = Object.freeze(['wallpaper', 'mascot', 'ai']);
-export const PROTECTED_CORE_MODULES = Object.freeze(['appearance', 'workspace', 'system']);
-
-const EMBEDDED_MODULES = Object.freeze({
-  telemetry: { configKey: 'telemetryModule', onValue: 'auto', tags: ['canvas-gpu', 'host-dom'] },
-  periodicModelPicker: { configKey: 'periodicModelPicker', onValue: 'standard', tags: ['host-dom'] },
-  effortSlider: { configKey: 'effortSliderModule', onValue: 'on', tags: ['host-dom'] },
-  projectPartitions: { configKey: 'projectPartitions', onValue: 'on', tags: ['host-dom'] },
-  omniViewer: { configKey: 'omniModule', onValue: 'on', tags: ['pure-css'] },
-  sidebarStudio: { configKey: 'sidebarStudio', onValue: 'on', tags: ['host-dom'] },
-});
-export const DOCK_CATALOG_MODULES = Object.freeze(['wallpaper', 'mascot', 'ai', 'periodicModelPicker', 'effortSlider', 'telemetry', 'sidebarStudio', 'projectPartitions', 'omniViewer']);
-const MODULE_IMPACT_LEVELS = Object.freeze({
-  wallpaper: 'high-gpu', mascot: 'medium', ai: 'medium', periodicModelPicker: 'medium',
-  effortSlider: 'light', telemetry: 'medium', sidebarStudio: 'medium', projectPartitions: 'light', omniViewer: 'light',
-});
-const DLC_PARENTS = Object.freeze({
-  'wallpaper-scene-engine': 'wallpaper',
-  'periodic-keyboard-3d': 'periodicModelPicker',
-});
-const isManageableParentModule = (id) => Boolean(id && (ALLOWED_DOCK_MODULES.includes(id) || Object.hasOwn(EMBEDDED_MODULES, id)));
-const isRegisteredDlcKind = (kind) => typeof kind === 'string' && Object.hasOwn(DLC_PARADIGM_REGISTRY, kind);
+export { ALLOWED_DOCK_MODULES, PROTECTED_CORE_MODULES, DOCK_CATALOG_MODULES };
 const moduleUndos = new Map();
 const MODULE_UNDO_MS = 20_000;
 const MAX_UNDO_ENTRIES = 24;
@@ -118,8 +107,16 @@ export function isAttachedDlcDisabled(baseDir, id) {
 function moduleEnabled(id, cfg) {
   const embedded = EMBEDDED_MODULES[id];
   if (embedded) {
+    const offVal = embedded.offValue || 'off';
     const mode = cfg[embedded.configKey] ?? schema.DEFAULT_CONFIG[embedded.configKey];
-    return mode !== 'off' && mode !== false;
+    if (mode !== offVal && mode !== false) return true;
+    if (embedded.extraOffDefaults) {
+      for (const [k, defOff] of Object.entries(embedded.extraOffDefaults)) {
+        const cur = cfg[k] ?? schema.DEFAULT_CONFIG[k];
+        if (cur !== undefined && cur !== defOff && cur !== false) return true;
+      }
+    }
+    return false;
   }
   if (normalizeHiddenDockTabsList(cfg.hiddenDockTabs).split(',').includes(id)) return false;
   if (id === 'ai' && cfg.features?.ai === false) return false;
@@ -190,7 +187,7 @@ export function getModulesCatalog(baseDir, currentCfg = null, opts = {}) {
       .map((dlcId) => dlcStatus(dlcId, cfg, memoryStore, opts.installedDlcs));
     return {
       id, group: embedded ? 'embedded' : 'standalone', category: embedded ? 'tools' : 'visual', enabled,
-      ...(embedded ? { configKey: embedded.configKey, offValue: 'off', onValue: embedded.onValue } : {}),
+      ...(embedded ? { configKey: embedded.configKey, offValue: embedded.offValue || 'off', onValue: embedded.onValue } : {}),
       tags: embedded ? [...embedded.tags] : [id === 'ai' ? 'pure-css' : 'canvas-gpu'],
       impactLevel: MODULE_IMPACT_LEVELS[id], suspendedLabelKey: enabled ? '' : 'searchDisabledModule',
       attachedDlcs, ...getModuleCacheStats(id, root, configDir),
@@ -259,7 +256,9 @@ function rememberUndo(root, moduleId, cfg, memoryStore, sidecarWrites, extraPatc
   });
   const prevConfigPatch = { hidden: normalizeHiddenDockTabsList(cfg.hiddenDockTabs).split(',').includes(moduleId), ...(extraPatch || {}) };
   const embedded = EMBEDDED_MODULES[moduleId];
-  const keys = embedded ? [embedded.configKey] : moduleId === 'ai' ? ['thoughtTranslate'] : moduleId === 'mascot' ? ['mascot'] : [];
+  const keys = embedded
+    ? [embedded.configKey, ...(embedded.extraOffDefaults ? Object.keys(embedded.extraOffDefaults) : [])]
+    : moduleId === 'ai' ? ['thoughtTranslate'] : moduleId === 'mascot' ? ['mascot'] : [];
   for (const key of keys) prevConfigPatch[key] = cfg[key];
   if (moduleId === 'wallpaper') prevConfigPatch.featuresWallpaper = cfg.features?.wallpaper;
   if (moduleId === 'ai') prevConfigPatch.featuresAi = cfg.features?.ai;
@@ -437,8 +436,15 @@ export function disableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
   let undoExtra = null;
 
   if (embedded) {
+    const offVal = embedded.offValue || 'off';
     rememberedConfig[embedded.configKey] = cfg[embedded.configKey] ?? embedded.onValue;
-    nextCfg[embedded.configKey] = 'off';
+    nextCfg[embedded.configKey] = offVal;
+    if (embedded.extraOffDefaults) {
+      for (const [ek, eOff] of Object.entries(embedded.extraOffDefaults)) {
+        if (Object.hasOwn(cfg, ek)) rememberedConfig[ek] = cfg[ek];
+        nextCfg[ek] = eOff;
+      }
+    }
   } else if (id === 'mascot') {
     rememberedConfig.mascot = strTrim(cfg.mascot) || 'crab';
     nextCfg.mascot = 'off';
@@ -595,9 +601,15 @@ function enableModuleInternal(baseDir, moduleId, currentCfg, opts, wakeDlcId) {
   const memSidecar = isObj(memEntry?.sidecar) ? memEntry.sidecar : {};
   const sidecarRoots = getSidecarRoots(configDir, root, opts);
   if (embedded) {
-    const key = embedded.configKey, saved = memConfig[key];
-    nextCfg[key] = wakeDlcId ? 'keyboard3d' : saved && saved !== 'off' ? saved : embedded.onValue;
+    const key = embedded.configKey, saved = memConfig[key], offVal = embedded.offValue || 'off';
+    const hasExtraEnabled = embedded.extraOffDefaults && Object.entries(embedded.extraOffDefaults).some(([ek, eOff]) => Object.hasOwn(memConfig, ek) && memConfig[ek] !== eOff && memConfig[ek] !== false);
+    nextCfg[key] = wakeDlcId ? 'keyboard3d' : (saved && saved !== offVal && saved !== false) ? saved : (hasExtraEnabled && (saved === offVal || saved === false)) ? saved : embedded.onValue;
     restoredKeys.push(key);
+    if (embedded.extraOffDefaults) {
+      for (const ek of Object.keys(embedded.extraOffDefaults)) {
+        if (Object.hasOwn(memConfig, ek)) { nextCfg[ek] = memConfig[ek]; restoredKeys.push(ek); }
+      }
+    }
   } else if (id === 'mascot') {
     nextCfg.mascot = strTrim(memConfig.mascot) && memConfig.mascot !== 'off' ? memConfig.mascot : 'crab';
     restoredKeys.push('mascot');

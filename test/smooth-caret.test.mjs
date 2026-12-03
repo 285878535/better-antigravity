@@ -234,3 +234,52 @@ test('smooth-caret preserves Issue #210 inline quote chip alignment and clamps o
     assert.equal(caret.style.transform, 'translate3d(392px, 11px, 0)');
   });
 });
+
+test('smooth-caret (#232 / PR #275): clamps caret against narrower outer host clientWidth and horizontal scrollLeft with zero reflow in applyMutations', () => {
+  withCaretEnv({
+    padLeft: '6px',
+    padRight: '6px',
+    clientWidth: 800,
+    edRect: { left: 100, top: 400, right: 900, bottom: 460, width: 800, height: 60 },
+    hostRect: { left: 100, top: 400, right: 460, bottom: 460, width: 360, height: 60 },
+  }, ({ ctl, host, ed, makeEl, makeTxt, setSel }) => {
+    let hostRectReads = 0;
+    let hostCWReads = 0;
+    Object.defineProperty(host, 'clientWidth', {
+      configurable: true,
+      get() { hostCWReads += 1; return 360; },
+    });
+    const origHostRect = host.getBoundingClientRect;
+    host.getBoundingClientRect = () => { hostRectReads += 1; return origHostRect(); };
+
+    const p = makeEl('p');
+    const txt = makeTxt('x'.repeat(120));
+    p.appendChild(txt);
+    ed.appendChild(p);
+
+    // 1) ed.clientWidth=800 > host.clientWidth=360, caret at x=700 -> clamps to 460 - 6 - 2 = 452 -> translate3d(352px, ...)
+    setSel(txt, 100, [{ left: 700, top: 410, height: 18 }]);
+    const snap1 = ctl.measureSnapshot(false, true);
+    const readsAfterMeasure = hostRectReads + hostCWReads;
+    assert.ok(readsAfterMeasure >= 2, 'measureSnapshot must read hostRect & host.clientWidth in read phase');
+    ctl.applyMutations(snap1, true);
+    assert.equal(hostRectReads + hostCWReads, readsAfterMeasure, 'applyMutations must perform 0 layout reads');
+    const caret = host.querySelector('.ag-cs-smooth-caret');
+    assert.equal(caret.style.transform, 'translate3d(352px, 10px, 0)');
+
+    // 2) With host.scrollLeft=100 (ed shifted left by 100px in viewport), overflowing caret stays inside visible host right edge
+    host.scrollLeft = 100;
+    ed.getBoundingClientRect = () => ({ left: 0, top: 400, right: 800, bottom: 460, width: 800, height: 60 });
+    setSel(txt, 110, [{ left: 600, top: 410, height: 18 }]);
+    ctl.invalidateSelection();
+    ctl.sync(true, false);
+    // Clamped viewport x = 452; host-local x = 452 - 100 + 100(scrollLeft) = 452 -> renders at viewport 100 + 452 - 100 = 452
+    assert.equal(caret.style.transform, 'translate3d(452px, 10px, 0)');
+
+    // 3) Caret scrolled past host left edge (viewport left=50 < hostRect.left=100) clamps to host visible left edge (viewport 100 -> local 100px)
+    setSel(txt, 5, [{ left: 50, top: 410, height: 18 }]);
+    ctl.invalidateSelection();
+    ctl.sync(false, false);
+    assert.equal(caret.style.transform, 'translate3d(100px, 10px, 0)');
+  });
+});

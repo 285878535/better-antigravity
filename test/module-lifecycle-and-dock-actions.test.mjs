@@ -25,7 +25,7 @@ import { PrismDaemon } from '../src/daemon/index.mjs';
 import { createProxyFetch } from '../sidecars/daemon/proxy-fetch.mjs';
 
 const require = createRequire(import.meta.url);
-const { DEFAULT_CONFIG } = require('../src/config/schema.cjs');
+const { DEFAULT_CONFIG, createFreshInstallConfig } = require('../src/config/schema.cjs');
 
 function makeTmpDir(prefix = 'prism-lifecycle-dock-') {
   return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -835,4 +835,95 @@ test('Redteam R2 P1-5: proxy-get and proxy-save patch ONLY proxyMode/customProxy
   assert.equal(onDisk2.profiles, undefined);
   assert.equal(onDisk2.apiKey, legacyPayload.apiKey);
   assert.equal(onDisk2.customProxyUrl, 'http://user1:pwSecret1@127.0.0.1:7899');
+});
+
+test('config-reset preserves v2 FRE defaults for configVersion>=2 and supports Ch18/19/22/23/24 module lifecycle', async (t) => {
+  const dir = makeTmpDir('prism-v2-reset-mods-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  let currentCfg = {
+    ...createFreshInstallConfig(),
+    palette: 'warm',
+    mascot: 'crab',
+    homeGlow: true,
+    sidePanelVerticalTabs: 'on',
+    customCss: 'on',
+    uiFont: 'inter',
+    userBubbleStyle: 'aura',
+    permissionIconTone: 'duotone',
+    promptEnhancer: 'on',
+    contextGuard: 'on',
+    hiddenDockTabs: '',
+    features: { wallpaper: true, mascot: true, ai: true, dockWidthPx: 460 },
+  };
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(currentCfg, null, 2), 'utf8');
+
+  const ctx = {
+    baseDir: dir,
+    configDir: dir,
+    legacyConfigDir: dir,
+    readConfig: () => currentCfg,
+    writeConfig: (c) => {
+      currentCfg = c;
+      fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(c, null, 2), 'utf8');
+    },
+    broadcastConfigRefresh: async () => {},
+  };
+
+  // 1) v2 config-reset returns to createFreshInstallConfig() instead of v1 DEFAULT_CONFIG
+  const resetRes = await executePrismDockAction('config-reset', {}, ctx);
+  assert.equal(resetRes.ok, true);
+  assert.equal(resetRes.config.configVersion, 2);
+  assert.equal(resetRes.config.mascot, 'off');
+  assert.equal(resetRes.config.homeGlow, false);
+  assert.equal(resetRes.config.homeRipple, false);
+  assert.equal(resetRes.config.convRipple, 'off');
+  assert.equal(resetRes.config.hiddenDockTabs, 'wallpaper,mascot,ai');
+  assert.equal(resetRes.config.sidePanelVerticalTabs, 'off');
+  assert.deepEqual(resetRes.config.features, { wallpaper: false, mascot: false, ai: false });
+
+  // 2) Ch18/19/22/23/24 embedded modules support catalog/disable/enable/undo
+  currentCfg = {
+    ...currentCfg,
+    sidePanelVerticalTabs: 'on',
+    customCss: 'on',
+    uiFont: 'inter',
+    userBubbleStyle: 'aura',
+    permissionIconTone: 'duotone',
+    promptEnhancer: 'on',
+    contextGuard: 'on',
+  };
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(currentCfg, null, 2), 'utf8');
+
+  for (const [modId, key, offExpected, activeExpected] of [
+    ['sidePanelVtabs', 'sidePanelVerticalTabs', 'off', 'on'],
+    ['customAssets', 'customCss', 'off', 'on'],
+    ['visualAccents', 'userBubbleStyle', 'classic', 'aura'],
+    ['promptEnhancer', 'promptEnhancer', 'off', 'on'],
+    ['contextGuard', 'contextGuard', 'off', 'on'],
+  ]) {
+    const dis = await executePrismDockAction('module-disable', { id: modId }, ctx);
+    assert.equal(dis.ok, true, `disable ${modId}`);
+    assert.equal(dis.config[key], offExpected);
+    if (modId === 'visualAccents') assert.equal(dis.config.permissionIconTone, 'off');
+    if (modId === 'customAssets') assert.equal(dis.config.uiFont, 'default');
+    const en = await executePrismDockAction('module-enable', { id: modId }, ctx);
+    assert.equal(en.ok, true, `enable ${modId}`);
+    assert.equal(en.config[key], activeExpected);
+    if (modId === 'visualAccents') assert.equal(en.config.permissionIconTone, 'duotone');
+    if (modId === 'customAssets') assert.equal(en.config.uiFont, 'inter');
+  }
+
+  // 3) Sub-key-only enabled customAssets (customCss='off', uiFont='inter') preserves customCss='off' on disable->enable
+  currentCfg = { ...currentCfg, customCss: 'off', uiFont: 'inter', configVersion: 3 };
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(currentCfg, null, 2), 'utf8');
+  const subDis = await executePrismDockAction('module-disable', { id: 'customAssets' }, ctx);
+  assert.equal(subDis.config.uiFont, 'default');
+  const subEn = await executePrismDockAction('module-enable', { id: 'customAssets' }, ctx);
+  assert.equal(subEn.config.customCss, 'off');
+  assert.equal(subEn.config.uiFont, 'inter');
+
+  const v3Reset = await executePrismDockAction('config-reset', {}, ctx);
+  assert.equal(v3Reset.config.configVersion, 3);
+  assert.equal(v3Reset.config.mascot, 'off');
 });

@@ -116,12 +116,15 @@
       return rec;
     }
 
-    function measureBox(doc, ed, refresh, hasSel, range, isCol) {
+    function measureBox(doc, ed, refresh, hasSel, range, isCol, hR, hCW, hCL) {
       const edR = rectOf(ed), [padL, gh, emptyTop, , padR] = getMetrics(ed, refresh), NO_BOX = { collapsed: false };
-      const l0 = edR?.left ?? 0, r0 = edR ? l0 + (ed.clientWidth || edR.width || (edR.right - l0) || 0) : 0;
+      const l0 = edR?.left ?? 0, rEd = edR ? l0 + (ed.clientWidth || edR.width || edR.right - l0 || 0) : 0;
+      const h0 = hR?.left ?? l0, hL = h0 + (hCL || 0), hW = hCW || hR?.width || (hR ? hR.right - h0 : 0);
+      const rH = (hR || hCW > 0) && hW > 4 ? (hCW ? hL + hCW : h0 + hW) : 0;
+      const r0 = rEd > 0 && rH > 0 ? M.min(rEd, rH) : rEd || rH, lB = hR && hW > 4 ? M.max(l0, hL) : l0;
       const mkBox = (left, top, height) => {
         if ((ed.scrollHeight || 0) > (ed.clientHeight || 0) + 2 && edR.height > 0 && (top < edR.top - 4 || top + height > edR.bottom + 6)) return NO_BOX;
-        if (r0 > l0 + 4) left = M.max(l0, M.min(left, r0 - padR - 2));
+        if (r0 > lB + 4) left = M.max(lB, M.min(left, r0 - padR - 2));
         return { collapsed: true, left, top, height };
       };
       const mkR = (r, l) => mkBox(l ?? r.left, r.top, r.height);
@@ -280,10 +283,11 @@
           if (prev[3] === scKey) continue;
           scrolledOnly = true;
         }
-        const measured = measureBox(doc, ed, refresh, rc > 0, r0, col);
-        const hostRect = measured?.collapsed ? rectOf(host) : null;
-        sigCache.set(ed, [sigStr, fn, pn, scKey, !(measured?.collapsed && hostRect)]);
-        list.push([ed, host, focused, measured, hostRect, host.clientLeft || 0, host.clientTop || 0, hsl, hst, isQuickEmpty(ed, fn), scrolledOnly]);
+        const hostRect = rc > 0 && !col ? null : rectOf(host), hCL = hostRect ? host.clientLeft || 0 : 0;
+        const measured = measureBox(doc, ed, refresh, rc > 0, r0, col, hostRect, hostRect ? host.clientWidth || 0 : 0, hCL);
+        const effHostR = measured?.collapsed ? hostRect : null;
+        sigCache.set(ed, [sigStr, fn, pn, scKey, !(measured?.collapsed && effHostR)]);
+        list.push([ed, host, focused, measured, effHostR, hCL, host.clientTop || 0, hsl, hst, isQuickEmpty(ed, fn), scrolledOnly]);
       }
       return list;
     }

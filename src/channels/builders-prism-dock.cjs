@@ -4,7 +4,6 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const zlib = require('zlib');
 const { getFileSig, sha256Text, computeHash, serializeJsonForEval } = require('../utils/fs-safe.cjs');
 const { DEFAULT_CONFIG, reconcileConfigAliases } = require('../config/schema.cjs');
 const DEFAULT_BOOT_CFG = reconcileConfigAliases(DEFAULT_CONFIG);
@@ -21,9 +20,15 @@ const ALWAYS_BOOT_CFG_KEYS = new Set([
 ]);
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
 const { minifyCss, packCssJsExpr } = require('../compiler/css-pack.cjs');
-const { tokenizeJs } = require('../compiler/js-tokenizer.cjs');
+const { JS_KEYWORDS, BLOCK_PREV_TOKENS, tokenizeJs } = require('../compiler/js-tokenizer.cjs');
 const { mangleSafeLocals } = require('../compiler/js-mangler.cjs');
-const { packTextJsExpr, decodeSimpleJsString } = require('../compiler/js-serializer.cjs');
+const {
+  serializeTokens,
+  decodeSimpleJsString,
+  decodeSimpleTemplateBody,
+  hasLoneUtf16Surrogate,
+} = require('../compiler/js-serializer.cjs');
+const { packDeflateBase91Expr } = require('../compiler/pack-deflate-b91.cjs');
 const { minifyEmbeddedGlslTemplates } = require('../compiler/part-preprocess.cjs');
 const {
   minifySingleSource,
@@ -45,7 +50,7 @@ const g=globalThis,w=typeof window!=='undefined'?window:g,d=document,DK='__agPri
 const bC=__BC__,tH=__TH__,mR=()=>{if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(d.title||'')))return{ok:!1,status:'skipped-non-host'};let lC=null;try{const s=(w.__agPrism||w.__agClaudeStyle)?.getState?.();if(s?.cfg&&typeof s.cfg==='object')lC=s.cfg}catch{}const lp=lC?.prismDock;if(lp==='off'||lp===!1){cD();return{ok:!0,status:'off',skippedByLiveCfg:!0}}const gE=()=>{const bs=g.__agPrismDockStore?.DEFAULT_CONFIG?{...g.__agPrismDockStore.DEFAULT_CONFIG,...bC}:{...bC};if(!lC)return bs;const o={...bs,...lC};for(const k of['pollIntervalMs','features','configVersion'])if(o[k]==null){if(bC[k]!=null)o[k]=bC[k];else delete o[k]}return o},ex=gD();if(ex&&ex.__prismCodeHash===tH&&!ex.getState?.()?.destroyed){try{ex.sync?.(gE())}catch{}return{ok:!0,reused:!0,codeHash:tH}}cD();sv(DK+'CodeHash',tH);__RT__;const m=gD();if(m&&typeof m==='object'){m.__prismCodeHash=tH;sv(DK,m);try{m.sync?.(gE())}catch{}}return{ok:!0,status:'mounted',codeHash:tH}};
 if((needDomMarkerOnReady||!d.documentElement)&&d.addEventListener){d.addEventListener('DOMContentLoaded',()=>{try{mR()}catch{}},{once:!0});return{ok:!0,status:'deferred',codeHash:tH}}return mR()}catch(e){return __ERR_BND__(e)}`,
     { allowMemberProps: true }
-  ).replace(/__ERR_BND__\(([^)]+)\)/, (_, v) => `{ok:!1,status: 'error', channel: 'prismDock',error:String(${v}&&${v}.message||${v}).slice(0,300),stack:String(${v}&&${v}.stack||'').slice(0,600)}`) +
+  ).replace(/__ERR_BND__\(([^)]+)\)/, (_, v) => `{ok:!1,status: 'error', channel: 'prismDock',error:String(${v}?.message||${v}).slice(0,300),stack:String(${v}?.stack||'').slice(0,600)}`) +
   '})()'
 );
 
@@ -59,134 +64,99 @@ function resolveBundleRootDir(baseDir, sentinelRel, strictRoot) {
   return fs.existsSync(sentinel) ? dir : '';
 }
 
-// 星辰像素酒馆按需舞台包独立编译（禁止合入 Ch20 buildPrismDockExpression，保持关闭态 0 B）
-function buildMascotStageBundleExpression(opts = null) {
+function buildAuxDockBundle(spec, opts = null) {
   const o = opts && typeof opts === 'object' ? opts : {};
-  const baseDir = resolveBundleRootDir(o.rootDir, 'vendor/clawd-mascot/octopath-stage-webgl.js', o.strictRoot);
+  const baseDir = resolveBundleRootDir(o.rootDir, spec.sentinelRel, o.strictRoot);
   if (!baseDir) return '';
-  const atlasPath = path.join(baseDir, 'vendor', 'clawd-mascot', 'tavern-atlas-data.js');
-  const stageGlPath = path.join(baseDir, 'vendor', 'clawd-mascot', 'octopath-stage-webgl.js');
-  const panelPath = path.join(baseDir, 'vendor', 'prism-dock', 'dock-mascot-stage.js');
-
-  const hasAtlas = fs.existsSync(atlasPath);
-  const hasPanel = fs.existsSync(panelPath);
-  const sig = `${hasAtlas ? getFileSig(atlasPath) : '0'}|${getFileSig(stageGlPath)}|${hasPanel ? getFileSig(panelPath) : '0'}`;
-  const cached = !o.noCache ? MASCOT_STAGE_BUNDLE_CACHE.get(baseDir) : null;
+  const files = spec.files.map((f) => ({ ...f, fullPath: path.join(baseDir, ...f.rel.split('/')) }));
+  const sig = files.map((f) => (!f.optional || fs.existsSync(f.fullPath) ? getFileSig(f.fullPath) : '0')).join('|');
+  const cached = !o.noCache ? spec.cache.get(baseDir) : null;
   if (cached && cached.sig === sig && cached.expr) return cached.expr;
 
   const parts = [];
-  if (hasAtlas) parts.push(fs.readFileSync(atlasPath, 'utf8').trim());
-  parts.push(minifySingleSource(minifyEmbeddedGlslTemplates(fs.readFileSync(stageGlPath, 'utf8')), { allowMemberProps: false }));
-  if (hasPanel) parts.push(minifySingleSource(fs.readFileSync(panelPath, 'utf8'), { allowMemberProps: false }));
+  for (const f of files) {
+    if (f.optional && !fs.existsSync(f.fullPath)) continue;
+    const raw = fs.readFileSync(f.fullPath, 'utf8');
+    if (f.raw) parts.push(raw.trim());
+    else parts.push(minifySingleSource(f.glsl ? minifyEmbeddedGlslTemplates(raw) : raw, { allowMemberProps: false }));
+  }
   const payload = parts.filter(Boolean).join(';\n');
   if (!payload) return '';
-
   const codeHash = computeHash(payload);
   const hashJson = serializeJsonForEval(codeHash);
   const expr = `(() => {
   try {
     const targetHash = ${hashJson};
-    const existing = (typeof window !== 'undefined' && window && window.__agStarTavernStage) || globalThis.__agStarTavernStage;
-    const prevHash = (typeof window !== 'undefined' && window && window.__agStarTavernStageHash) || globalThis.__agStarTavernStageHash;
-    if (existing && typeof existing.createStage === 'function' && prevHash === targetHash) {
-      return { ok: true, injected: false, reused: true, hasStageEngine: true, codeHash: targetHash };
+    const existing = (typeof window !== 'undefined' && window && window.${spec.globalKey}) || globalThis.${spec.globalKey};
+    const prevHash = (typeof window !== 'undefined' && window && window.${spec.hashKey}) || globalThis.${spec.hashKey};
+    if (existing && typeof existing.${spec.readyMethod} === 'function' && prevHash === targetHash) {
+      return { ok: true, injected: false, reused: true, ${spec.readyProp}: true, codeHash: targetHash };
     }
     ;${payload};
-    globalThis.__agStarTavernStage = globalThis.__agOctopathStageWebGL;
-    if (typeof window !== 'undefined' && window) window.__agStarTavernStage = window.__agOctopathStageWebGL;
-    globalThis.__agStarTavernStageHash = targetHash;
-    if (typeof window !== 'undefined' && window) window.__agStarTavernStageHash = targetHash;
-    const ready = Boolean(globalThis.__agStarTavernStage && typeof globalThis.__agStarTavernStage.createStage === 'function');
-    return { ok: ready, injected: true, reused: false, hasStageEngine: ready, codeHash: targetHash };
+    ${spec.postAlias ? `globalThis.${spec.globalKey} = globalThis.${spec.postAlias};if (typeof window !== 'undefined' && window) window.${spec.globalKey} = window.${spec.postAlias};` : ''}
+    globalThis.${spec.hashKey} = targetHash;
+    if (typeof window !== 'undefined' && window) window.${spec.hashKey} = targetHash;
+    const ready = Boolean(((typeof window !== 'undefined' && window && window.${spec.globalKey}) || globalThis.${spec.globalKey})?.${spec.readyMethod});
+    return { ok: ready, injected: true, reused: false, ${spec.readyProp}: ready, codeHash: targetHash };
   } catch (err) {
-    return { ok: false, injected: false, hasStageEngine: false, reason: 'stage_bundle_error', error: String(err && err.message || err).slice(0, 240) };
+    return { ok: false, injected: false, ${spec.readyProp}: false, reason: '${spec.errReason}', error: String(err && err.message || err).slice(0, 240) };
   }
 })()`;
-
-  MASCOT_STAGE_BUNDLE_CACHE.set(baseDir, { sig, codeHash, expr });
+  spec.cache.set(baseDir, { sig, codeHash, expr });
   return expr;
+}
+
+// 星辰像素酒馆按需舞台包独立编译（禁止合入 Ch20 buildPrismDockExpression，保持关闭态 0 B）
+function buildMascotStageBundleExpression(opts = null) {
+  return buildAuxDockBundle({
+    sentinelRel: 'vendor/clawd-mascot/octopath-stage-webgl.js',
+    cache: MASCOT_STAGE_BUNDLE_CACHE,
+    globalKey: '__agStarTavernStage',
+    hashKey: '__agStarTavernStageHash',
+    postAlias: '__agOctopathStageWebGL',
+    readyMethod: 'createStage',
+    readyProp: 'hasStageEngine',
+    errReason: 'stage_bundle_error',
+    files: [
+      { rel: 'vendor/clawd-mascot/tavern-atlas-data.js', optional: true, raw: true },
+      { rel: 'vendor/clawd-mascot/octopath-stage-webgl.js', glsl: true },
+      { rel: 'vendor/prism-dock/dock-mascot-stage.js', optional: true },
+    ],
+  }, opts);
 }
 
 // Wallpaper Engine 场景属性编辑器与 DLC 横幅按需包（不合入 Ch20，未启用/未点击 Scene 时 0 B 占用）
 function buildWePropsBundleExpression(opts = null) {
-  const o = opts && typeof opts === 'object' ? opts : {};
-  const baseDir = resolveBundleRootDir(o.rootDir, 'vendor/prism-dock/dock-we-props.js', o.strictRoot);
-  if (!baseDir) return '';
-  const parserPath = path.join(baseDir, 'vendor', 'prism-dock', 'dock-we-props-parser.js');
-  const panelPath = path.join(baseDir, 'vendor', 'prism-dock', 'dock-we-props.js');
-  const hasParser = fs.existsSync(parserPath);
-  const sig = `${hasParser ? getFileSig(parserPath) : '0'}|${getFileSig(panelPath)}`;
-  const cached = !o.noCache ? WE_PROPS_BUNDLE_CACHE.get(baseDir) : null;
-  if (cached && cached.sig === sig && cached.expr) return cached.expr;
-
-  const parts = [];
-  if (hasParser) parts.push(minifySingleSource(fs.readFileSync(parserPath, 'utf8'), { allowMemberProps: false }));
-  parts.push(minifySingleSource(fs.readFileSync(panelPath, 'utf8'), { allowMemberProps: false }));
-  const payload = parts.filter(Boolean).join(';\n');
-  if (!payload) return '';
-  const codeHash = computeHash(payload);
-  const hashJson = serializeJsonForEval(codeHash);
-  const expr = `(() => {
-  try {
-    const targetHash = ${hashJson};
-    const existing = (typeof window !== 'undefined' && window && window.__agPrismDockWeProps) || globalThis.__agPrismDockWeProps;
-    const prevHash = (typeof window !== 'undefined' && window && window.__agPrismDockWePropsHash) || globalThis.__agPrismDockWePropsHash;
-    if (existing && typeof existing.mountSceneSlot === 'function' && prevHash === targetHash) {
-      return { ok: true, injected: false, reused: true, hasWeProps: true, codeHash: targetHash };
-    }
-    ;${payload};
-    globalThis.__agPrismDockWePropsHash = targetHash;
-    if (typeof window !== 'undefined' && window) window.__agPrismDockWePropsHash = targetHash;
-    const ready = Boolean(((typeof window !== 'undefined' && window && window.__agPrismDockWeProps) || globalThis.__agPrismDockWeProps)?.mountSceneSlot);
-    return { ok: ready, injected: true, reused: false, hasWeProps: ready, codeHash: targetHash };
-  } catch (err) {
-    return { ok: false, injected: false, hasWeProps: false, reason: 'we_props_bundle_error', error: String(err && err.message || err).slice(0, 240) };
-  }
-})()`;
-
-  WE_PROPS_BUNDLE_CACHE.set(baseDir, { sig, codeHash, expr });
-  return expr;
+  return buildAuxDockBundle({
+    sentinelRel: 'vendor/prism-dock/dock-we-props.js',
+    cache: WE_PROPS_BUNDLE_CACHE,
+    globalKey: '__agPrismDockWeProps',
+    hashKey: '__agPrismDockWePropsHash',
+    readyMethod: 'mountSceneSlot',
+    readyProp: 'hasWeProps',
+    errReason: 'we_props_bundle_error',
+    files: [
+      { rel: 'vendor/prism-dock/dock-we-props-parser.js', optional: true },
+      { rel: 'vendor/prism-dock/dock-we-props.js' },
+    ],
+  }, opts);
 }
 
 // 壁纸工坊双区画廊与 DLC 引导按需包（不合入 Ch20，未打开壁纸画廊时 0 B 占用）
 function buildWpGalleryBundleExpression(opts = null) {
-  const o = opts && typeof opts === 'object' ? opts : {};
-  const baseDir = resolveBundleRootDir(o.rootDir, 'vendor/prism-dock/dock-wp-gallery.js', o.strictRoot);
-  if (!baseDir) return '';
-  const filterPath = path.join(baseDir, 'vendor', 'prism-dock', 'dock-wp-gallery-filter.js');
-  const panelPath = path.join(baseDir, 'vendor', 'prism-dock', 'dock-wp-gallery.js');
-  const hasFilter = fs.existsSync(filterPath);
-  const sig = `${hasFilter ? getFileSig(filterPath) : '0'}|${getFileSig(panelPath)}`;
-  const cached = !o.noCache ? WP_GALLERY_BUNDLE_CACHE.get(baseDir) : null;
-  if (cached && cached.sig === sig && cached.expr) return cached.expr;
-
-  const parts = [];
-  if (hasFilter) parts.push(minifySingleSource(fs.readFileSync(filterPath, 'utf8'), { allowMemberProps: false }));
-  parts.push(minifySingleSource(fs.readFileSync(panelPath, 'utf8'), { allowMemberProps: false }));
-  const payload = parts.filter(Boolean).join(';\n');
-  if (!payload) return '';
-  const codeHash = computeHash(payload);
-  const hashJson = serializeJsonForEval(codeHash);
-  const expr = `(() => {
-  try {
-    const targetHash = ${hashJson};
-    const existing = (typeof window !== 'undefined' && window && window.__agPrismDockWpGallery) || globalThis.__agPrismDockWpGallery;
-    const prevHash = (typeof window !== 'undefined' && window && window.__agPrismDockWpGalleryHash) || globalThis.__agPrismDockWpGalleryHash;
-    if (existing && typeof existing.renderGallery === 'function' && prevHash === targetHash) {
-      return { ok: true, injected: false, reused: true, hasWpGallery: true, codeHash: targetHash };
-    }
-    ;${payload};
-    globalThis.__agPrismDockWpGalleryHash = targetHash;
-    if (typeof window !== 'undefined' && window) window.__agPrismDockWpGalleryHash = targetHash;
-    const ready = Boolean(((typeof window !== 'undefined' && window && window.__agPrismDockWpGallery) || globalThis.__agPrismDockWpGallery)?.renderGallery);
-    return { ok: ready, injected: true, reused: false, hasWpGallery: ready, codeHash: targetHash };
-  } catch (err) {
-    return { ok: false, injected: false, hasWpGallery: false, reason: 'wp_gallery_bundle_error', error: String(err && err.message || err).slice(0, 240) };
-  }
-})()`;
-
-  WP_GALLERY_BUNDLE_CACHE.set(baseDir, { sig, codeHash, expr });
-  return expr;
+  return buildAuxDockBundle({
+    sentinelRel: 'vendor/prism-dock/dock-wp-gallery.js',
+    cache: WP_GALLERY_BUNDLE_CACHE,
+    globalKey: '__agPrismDockWpGallery',
+    hashKey: '__agPrismDockWpGalleryHash',
+    readyMethod: 'renderGallery',
+    readyProp: 'hasWpGallery',
+    errReason: 'wp_gallery_bundle_error',
+    files: [
+      { rel: 'vendor/prism-dock/dock-wp-gallery-filter.js', optional: true },
+      { rel: 'vendor/prism-dock/dock-wp-gallery.js' },
+    ],
+  }, opts);
 }
 
 const PRISM_DOCK_CSS_FILES = Object.freeze([
@@ -225,53 +195,83 @@ const I18N_REL_SET = new Set([
   'vendor/prism-dock/dock-i18n-v2-latin.js',
 ]);
 
-// 91 字符安全 ASCII（32..126 剔除 " < > \），用于将 deflateRaw 字节流无损嵌入 JS 字符串
-const SAFE_B91_CHARS = (() => {
-  const out = [];
-  for (let c = 32; c <= 126; c++) if (c !== 34 && c !== 60 && c !== 62 && c !== 92) out.push(String.fromCharCode(c));
-  return out;
-})();
-
-function encodeSafeBase91(buf) {
-  let b = 0;
-  let n = 0;
-  let out = '';
-  for (let i = 0; i < buf.length; i++) {
-    b |= buf[i] << n;
-    n += 8;
-    if (n > 13) {
-      let v = b & 8191;
-      if (v > 88) { b >>= 13; n -= 13; }
-      else { v = b & 16383; b >>= 14; n -= 14; }
-      out += SAFE_B91_CHARS[v % 91] + SAFE_B91_CHARS[(v / 91) | 0];
-    }
-  }
-  if (n) {
-    out += SAFE_B91_CHARS[b % 91];
-    if (n > 7 || b > 90) out += SAFE_B91_CHARS[(b / 91) | 0];
-  }
-  return out;
+function packI18nTextExpr(text) {
+  return packDeflateBase91Expr(text, { lzThreshold: 5600, minSavingsBytes: 64 });
 }
 
-// 零依赖纯 JS 同步 RFC 1951 Inflate + BasE91 解码器（无 eval/Function/atob，兼容裸 vm 沙箱与 Chromium）
-const PACK_DEFLATE_B91_DEC = minifySingleSource(
-  `(s,u)=>{const E=()=>{throw new Error('b91')};if(typeof s!=='string'||!(u>=0))E();const m=c=>c-32-(c>34)-(c>60)-(c>62)-(c>92),d=[],O=new Uint8Array(u);let v=-1,b=0,n=0,i=0,p=0,P=0,L=0,f=0,t,e,q,h,k;for(;i<s.length;i++){const x=s.charCodeAt(i),c=m(x);if(x<32||x>126||x===34||x===60||x===62||x===92||c<0||c>90)E();if(v<0)v=c;else{v+=c*91;b|=v<<n;n+=(v&8191)>88?13:14;do{d.push(b&255);b>>=8;n-=8}while(n>7);v=-1}}if(v>=0)d.push((b|v<<n)&255);const g=w=>{while(L<w){if(p>=d.length)E();P|=d[p++]<<L;L+=8}const r=P&((1<<w)-1);P>>>=w;L-=w;return r},H=a=>{let M=0,C=[],S=[],T={},j=0;for(;j<a.length;j++)if(a[j]>M)M=a[j];for(j=0;j<=M;j++)C[j]=0;for(j=0;j<a.length;j++)C[a[j]]++;C[0]=0;for(let c=0,z=1;z<=M;z++){c=(c+C[z-1])<<1;S[z]=c}for(j=0;j<a.length;j++){const l=a[j];if(l)T[(S[l]++<<4)|l]=j}return[T,M]},D=([T,M])=>{let c=0,l=1;for(;l<=M;l++){c=(c<<1)|g(1);const r=T[(c<<4)|l];if(r!==void 0)return r}E()};const FL=[],FD=[];for(i=0;i<288;i++)FL[i]=i<144?8:i<256?9:i<280?7:8;for(i=0;i<32;i++)FD[i]=5;const FH=H(FL),DH=H(FD),LO=[16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];for(q=0;!f;){f=g(1);t=g(2);if(t===3)E();if(!t){L&=~7;p-=L>>3;P=L=0;if(p+4>d.length)E();e=d[p]|(d[p+1]<<8);if((e^(d[p+2]|(d[p+3]<<8)))!==65535)E();p+=4;if(p+e>d.length||q+e>u)E();while(e--)O[q++]=d[p++]}else{if(t===1){h=FH;k=DH}else{const hl=g(5)+257,hd=g(5)+1,hc=g(4)+4,cl=new Uint8Array(19),ll=[];if(hl>286||hd>30)E();for(i=0;i<hc;i++)cl[LO[i]]=g(3);const CH=H(cl);for(i=0;i<hl+hd;){const x=D(CH);if(x<16)ll[i++]=x;else{if(x===16&&!i)E();const r=x===16?g(2)+3:x===17?g(3)+3:g(7)+11,z=x===16?ll[i-1]:0;if(i+r>hl+hd)E();for(let j=0;j<r;j++)ll[i++]=z}}h=H(ll.slice(0,hl));k=H(ll.slice(hl))}for(;;){const s0=D(h);if(s0<256){if(q>=u)E();O[q++]=s0}else if(s0===256)break;else{const eb=s0>264&&s0<285?(s0-261)>>2:0,ln=s0<265?s0-254:s0===285?258:((((s0-261)&3)|4)<<eb)+3+g(eb),ds=D(k),de=ds>3?(ds>>1)-1:0,db=ds<4?ds+1:(((ds&1)|2)<<de)+1+g(de);if(!db||db>q||q+ln>u)E();for(let j=0;j<ln;j++){O[q]=O[q-db];q++}}}}}if(typeof TextDecoder==='function')return new TextDecoder().decode(O.subarray(0,q));let R='';for(i=0;i<q;){const c=O[i++];if(c<128)R+=String.fromCharCode(c);else if(c<224)R+=String.fromCharCode(((c&31)<<6)|(O[i++]&63));else if(c<240)R+=String.fromCharCode(((c&15)<<12)|((O[i++]&63)<<6)|(O[i++]&63));else{const cp=(((c&7)<<18)|((O[i++]&63)<<12)|((O[i++]&63)<<6)|(O[i++]&63))-65536;R+=String.fromCharCode(55296|(cp>>10),56320|(cp&1023))}}return R}`,
-  { allowMemberProps: false }
-);
-
-function packI18nTextExpr(text) {
-  const lzExpr = packTextJsExpr(text, 5600);
-  try {
-    const raw = Buffer.from(text, 'utf8');
-    const def = zlib.deflateRawSync(raw, { level: 9 });
-    const b91 = encodeSafeBase91(def);
-    const expr = `(${PACK_DEFLATE_B91_DEC})("${b91}",${raw.length})`;
-    if (Buffer.byteLength(expr, 'utf8') + 64 < Buffer.byteLength(lzExpr, 'utf8')) {
-      const check = vm.runInNewContext(expr, {}, { timeout: 1000 });
-      if (check === text) return expr;
+const TPL_SAFE_PREV = new Set(['(', '[', ',', '=', ':', '?', 'return', '=>', '??', '||', '&&']);
+const TPL_SAFE_NEXT = new Set([')', ']', ',', ';', '}', ':']);
+const isSimpleTplExpr = (ets) => {
+  const sig = ets.filter((t) => t.type !== 'ws' && t.type !== 'nl');
+  if (!sig.length || sig[0].type !== 'id' || JS_KEYWORDS.has(sig[0].val) || sig.length % 2 === 0) return false;
+  for (let i = 1; i < sig.length; i++) if (i % 2 ? (sig[i].val !== '.' && sig[i].val !== '?.') : sig[i].type !== 'id') return false;
+  return true;
+};
+function splitSimpleTemplates(tokens) {
+  const out = [];
+  let lastSig = null;
+  for (let i = 0; i < tokens.length; i++) {
+    const tk = tokens[i];
+    if (tk.type === 'ws' || tk.type === 'nl') { out.push(tk); continue; }
+    if (tk.type === 'lit' && tk.val === '`' && i + 1 < tokens.length && tokens[i + 1].type === 'lit' && tokens[i + 1].val.endsWith('${')) {
+      const canTag = lastSig && (lastSig.type === 'id' || ')]}\'"`'.includes(lastSig.val[lastSig.val.length - 1]));
+      if (!canTag || (JS_KEYWORDS.has(lastSig.val) && lastSig.val !== 'this' && lastSig.val !== 'super')) {
+        const segs = [], exprs = [];
+        let j = i + 1, ok = true, closed = false;
+        while (j < tokens.length && ok) {
+          const cur = tokens[j];
+          if (cur.type !== 'lit') { ok = false; break; }
+          if (cur.val.endsWith('`')) {
+            const dec = decodeSimpleTemplateBody(cur.val.slice(0, -1));
+            if (dec === null || hasLoneUtf16Surrogate(dec)) ok = false;
+            else { segs.push(dec); closed = true; j++; }
+            break;
+          }
+          if (!cur.val.endsWith('${')) { ok = false; break; }
+          const dec = decodeSimpleTemplateBody(cur.val.slice(0, -2));
+          if (dec === null || hasLoneUtf16Surrogate(dec)) { ok = false; break; }
+          segs.push(dec); j++;
+          let depth = 1; const et = [];
+          while (j < tokens.length && depth > 0) {
+            const e = tokens[j];
+            if (e.type === 'lit' && e.val === '`') { ok = false; break; }
+            if ((e.type === 'lit' && e.val.endsWith('${')) || (e.type === 'punc' && e.val === '{')) depth++;
+            else if (e.type === 'punc' && e.val === '}' && --depth === 0) { j++; break; }
+            et.push(e); j++;
+          }
+          if (!ok || depth !== 0 || !et.length) { ok = false; break; }
+          exprs.push(et);
+        }
+        if (ok && closed && exprs.length && segs.some((s) => Buffer.byteLength(s, 'utf8') >= 4)) {
+          let nextSig = null;
+          for (let k = j; k < tokens.length; k++) if (tokens[k].type !== 'ws' && tokens[k].type !== 'nl') { nextSig = tokens[k]; break; }
+          const wrap = !(lastSig && TPL_SAFE_PREV.has(lastSig.val) && nextSig && TPL_SAFE_NEXT.has(nextSig.val));
+          const repl = wrap ? [{ type: 'punc', val: '(' }] : [];
+          let hasT = false, strOn = false;
+          for (let k = 0; k < segs.length; k++) {
+            if (segs[k]) {
+              if (hasT) repl.push({ type: 'punc', val: '+' });
+              repl.push({ type: 'lit', val: JSON.stringify(segs[k]).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029') });
+              hasT = strOn = true;
+            }
+            if (k < exprs.length) {
+              if (!strOn && !hasT && !segs[k + 1]) { repl.push({ type: 'lit', val: '""' }); hasT = strOn = true; }
+              if (hasT) repl.push({ type: 'punc', val: '+' });
+              const simple = isSimpleTplExpr(exprs[k]);
+              if (!simple) repl.push({ type: 'punc', val: '(' });
+              repl.push(...exprs[k]);
+              if (!simple) repl.push({ type: 'punc', val: ')' });
+              hasT = true;
+            }
+          }
+          if (wrap) repl.push({ type: 'punc', val: ')' });
+          out.push(...repl); lastSig = repl[repl.length - 1]; i = j - 1; continue;
+        }
+      }
     }
-  } catch {}
-  return lzExpr;
+    out.push(tk); lastSig = tk;
+  }
+  return out;
 }
 
 // 在隔离沙箱中读取词典包并提取可扁平化的纯文本或回退表达式
@@ -296,7 +296,9 @@ function extractCompactI18nData(i18nEntries) {
         }
         const canFlat = !keys.some((k) => /[|\n]/.test(k)) && langs.every((l) => rows[l].every((v) => !/[|\n]/.test(v)));
         if (canFlat) {
-          const flat = [keys.join('|'), ...langs.map((l) => [l, ...rows[l]].join('|'))].join('\n');
+          const idxOrder = keys.map((k, i) => [k, i]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map((x) => x[1]);
+          const sortedKeys = idxOrder.map((i) => keys[i]);
+          const flat = [sortedKeys.join('|'), ...langs.map((l) => [l, ...idxOrder.map((i) => rows[l][i])].join('|'))].join('\n');
           return { flat, fallback: '' };
         }
         const json = JSON.stringify({ k: keys, r: rows }).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
@@ -319,8 +321,8 @@ function extractCompactI18nData(i18nEntries) {
 
 function buildI18nUnpackCode(packedExprVar, packedExprInline, hasGW) {
   const srcExpr = packedExprVar || packedExprInline;
-  const gwDecl = hasGW ? '' : ',g=typeof globalThis!=="undefined"?globalThis:window,w=typeof window!=="undefined"?window:g';
-  return `const l=${srcExpr}.split("\\n"),k=l[0].split("|")${gwDecl},r=g.__agPrismDockI18n=g.__agPrismDockI18n||{packs:{}};if(!r.packs||typeof r.packs!=="object")r.packs={};for(let a=1;a<l.length;a++){const c=l[a].split("|"),p={};for(let i=0;i<k.length;i++)p[k[i]]=c[i+1]||"";r.packs[c[0]]=p}w!==g&&(w.__agPrismDockI18n=r)`;
+  const gwDecl = hasGW ? '' : ',g=typeof globalThis!="undefined"?globalThis:window,w=typeof window!="undefined"?window:g';
+  return `let l=${srcExpr}.split("\\n"),k=l[0].split("|")${gwDecl},r=g.__agPrismDockI18n||={packs:{}},P=r.packs;if(!P||typeof P!="object")P=r.packs={};for(let a=1,c,p,i;a<l.length;a++){for(c=l[a].split("|"),p={},i=0;i<k.length;i++)p[k[i]]=c[i+1]||"";P[c[0]]=p}w!=g&&(w.__agPrismDockI18n=r)`;
 }
 
 function compileFallbackI18nPart(i18nEntries, i18nData) {
@@ -335,19 +337,55 @@ function compileFallbackI18nPart(i18nEntries, i18nData) {
     .join(';\n');
 }
 
+const ONE_CHAR_CANDIDATES = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ$'.split('');
+
+function collectFreeOneCharIds(moduleTokenLists) {
+  const used = new Set();
+  for (let m = 0; m < moduleTokenLists.length; m++) {
+    const tks = moduleTokenLists[m];
+    let prev = null;
+    for (let i = 0; i < tks.length; i++) {
+      const t = tks[i];
+      if (t.type === 'ws' || t.type === 'nl') continue;
+      if (t.type === 'id' && t.val.length === 1 && (!prev || (prev.val !== '.' && prev.val !== '?.'))) {
+        used.add(t.val);
+      }
+      prev = t;
+    }
+  }
+  return ONE_CHAR_CANDIDATES.filter((ch) => !used.has(ch));
+}
+
+function manglePerModuleSafe(tokens, reservedOneChar) {
+  if (!reservedOneChar || !reservedOneChar.length) return mangleSafeLocals(tokens);
+  const prefix = [];
+  for (let i = 0; i < reservedOneChar.length; i++) {
+    if (i > 0) prefix.push({ type: 'punc', val: ',' });
+    prefix.push({ type: 'id', val: reservedOneChar[i] });
+  }
+  prefix.push({ type: 'punc', val: ';' });
+  const mangled = mangleSafeLocals([...prefix, ...tokens]);
+  let cut = 0;
+  while (cut < mangled.length && mangled[cut].val !== ';') cut++;
+  return cut < mangled.length ? mangled.slice(cut + 1) : mangled;
+}
+
 // 核心运行时纯数据池 + CSS + 9 语词典联合 Deflate/BasE91 静态打包（0 eval / 0 new Function）
 function compileMergedDockCore(combined, i18nFlat = '', minCss = '') {
-  const baseline = minifySingleSource(combined);
   try {
-    const tokens = mangleSafeLocals(tokenizeJs(combined));
+    const tokens = tokenizeJs(combined);
     const usedVals = new Set();
     const prevSig = new Array(tokens.length).fill(null);
     const nextSig = new Array(tokens.length).fill(null);
+    const prevSigIdx = new Array(tokens.length).fill(-1);
     let last = null;
+    let lastIdx = -1;
     for (let i = 0; i < tokens.length; i++) {
       prevSig[i] = last;
+      prevSigIdx[i] = lastIdx;
       if (tokens[i].type !== 'ws' && tokens[i].type !== 'nl') {
         last = tokens[i];
+        lastIdx = i;
         usedVals.add(tokens[i].val);
       }
     }
@@ -358,6 +396,8 @@ function compileMergedDockCore(combined, i18nFlat = '', minCss = '') {
     }
 
     const occurrences = scanModulePoolCandidates(tokens, true);
+    const seenOccStart = new Set();
+    for (const list of occurrences.values()) for (const o of list) seenOccStart.add(o.startIdx);
     let wVar = null;
     let dVar = null;
     for (let i = 2; i < tokens.length; i++) {
@@ -369,10 +409,14 @@ function compileMergedDockCore(combined, i18nFlat = '', minCss = '') {
         if (vName && nextSig[i]?.val === 'document') { dVar = vName; break; }
       }
     }
-    const nAlias = !usedVals.has('_N') ? '_N' : '';
+    const nAlias = !usedVals.has('N') ? 'N' : (!usedVals.has('_N') ? '_N' : '');
+    const eAlias = !usedVals.has('$') ? '$' : '';
     const uAlias = !usedVals.has('_U') ? '_U' : '';
-    let nUsed = 0;
-    let uUsed = 0;
+    const gAlias = !usedVals.has('_G') ? '_G' : '';
+    const nIdxs = [];
+    const eIdxs = [];
+    const uIdxs = [];
+    const gIdxs = [];
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i];
       const p = prevSig[i];
@@ -387,36 +431,93 @@ function compileMergedDockCore(combined, i18nFlat = '', minCss = '') {
         if (rep && nx && (nx.val === '.' || nx.val === '?.')) t.val = rep;
       }
       if (nAlias && t.type === 'id' && t.val === 'null' && (!p || (p.val !== '.' && p.val !== '?.' && p.val !== '{' && p.val !== ',')) && (!nx || nx.val !== ':')) {
-        t.val = nAlias;
-        nUsed++;
+        nIdxs.push(i);
       } else if (uAlias && t.type === 'id' && t.val === 'void' && nx?.type === 'lit' && nx.val === '0' && (!p || (p.val !== '.' && p.val !== '?.' && p.val !== '{' && p.val !== ','))) {
         let z = i + 1;
         while (z < tokens.length && (tokens[z].type === 'ws' || tokens[z].type === 'nl')) z++;
-        if (tokens[z] === nx) {
-          t.val = uAlias;
-          tokens[z].val = '';
-          tokens[z].type = 'ws';
-          uUsed++;
-        }
+        if (tokens[z] === nx) uIdxs.push([i, z]);
+      } else if (
+        gAlias &&
+        t.type === 'id' &&
+        t.val === 'globalThis' &&
+        (!p || (p.val !== '.' && p.val !== '?.' && p.val !== 'typeof' && p.val !== 'let' && p.val !== 'const' && p.val !== 'var' && p.val !== 'function' && p.val !== 'class' && p.val !== '{' && p.val !== ',')) &&
+        (!nx || (nx.val !== ':' && nx.val !== '=' && nx.val !== '=>'))
+      ) {
+        gIdxs.push(i);
       } else if (t.type === 'id' && t.val.startsWith('__ag') && t.val.length >= 8 && p && (p.val === '.' || p.val === '?.')) {
         let dotIdx = i - 1;
         while (dotIdx >= 0 && (tokens[dotIdx].type === 'ws' || tokens[dotIdx].type === 'nl')) dotIdx--;
-        if (dotIdx >= 0 && tokens[dotIdx] === p) {
+        if (dotIdx >= 0 && tokens[dotIdx] === p && !seenOccStart.has(p.val === '.' ? dotIdx : i)) {
           if (!occurrences.has(t.val)) occurrences.set(t.val, []);
-          occurrences.get(t.val).push({ kind: p.val === '.' ? 'dotProp' : 'optProp', startIdx: p.val === '.' ? dotIdx : i, endIdx: i, origBytes: (p.val === '.' ? 1 : 0) + t.val.length });
+          const sIdx = p.val === '.' ? dotIdx : i;
+          occurrences.get(t.val).push({ kind: p.val === '.' ? 'dotProp' : 'optProp', startIdx: sIdx, endIdx: i, origBytes: (p.val === '.' ? 1 : 0) + t.val.length });
+          seenOccStart.add(sIdx);
         }
+      } else if (
+        t.type === 'id' &&
+        t.val.length >= 5 &&
+        t.val !== '__proto__' &&
+        !JS_KEYWORDS.has(t.val) &&
+        nx?.val === ':' &&
+        p &&
+        (p.val === ',' || (p.val === '{' && prevSigIdx[i] >= 0 && prevSig[prevSigIdx[i]] && !BLOCK_PREV_TOKENS.has(prevSig[prevSigIdx[i]].val))) &&
+        !seenOccStart.has(i)
+      ) {
+        if (!occurrences.has(t.val)) occurrences.set(t.val, []);
+        occurrences.get(t.val).push({ kind: 'optProp', startIdx: i, endIdx: i, origBytes: t.val.length });
+        seenOccStart.add(i);
       }
       if (t.type !== 'lit' || (t.val[0] !== "'" && t.val[0] !== '"')) continue;
-      if (p?.val === '?' && nx?.val === ':') {
+      const isObjOrCaseKey = nx?.val === ':' && p?.val !== '?';
+      const isUnsafeStrPos =
+        isObjOrCaseKey ||
+        nx?.val === '(' ||
+        (p && (p.val === 'import' || p.val === 'from' || p.val === 'get' || p.val === 'set' || p.val === 'async' || p.val === 'case')) ||
+        (nx && (nx.val === '=' || nx.val === ';') && p && (p.val === '{' || p.val === ';' || p.val === '}' || p.val === 'static'));
+      if (eAlias && (t.val === "''" || t.val === '""') && !isUnsafeStrPos) {
+        eIdxs.push(i);
+        continue;
+      }
+      if (isObjOrCaseKey && p && (p.val === '{' || p.val === ',') && !seenOccStart.has(i)) {
         const s = decodeSimpleJsString(t.val);
-        if (s && !s.includes('\x7f') && Buffer.byteLength(s, 'utf8') >= 8) {
+        if (s && s !== '__proto__' && !s.includes('\x7f') && Buffer.byteLength(s, 'utf8') >= 5) {
+          if (!occurrences.has(s)) occurrences.set(s, []);
+          occurrences.get(s).push({ kind: 'optProp', startIdx: i, endIdx: i, origBytes: Buffer.byteLength(t.val, 'utf8') });
+          seenOccStart.add(i);
+        }
+        continue;
+      }
+      if (p?.val === '?' && nx?.val === ':' && !seenOccStart.has(i)) {
+        const s = decodeSimpleJsString(t.val);
+        if (s && !s.includes('\x7f') && Buffer.byteLength(s, 'utf8') >= 1) {
           if (!occurrences.has(s)) occurrences.set(s, []);
           occurrences.get(s).push({ kind: 'str', startIdx: i, endIdx: i, origBytes: Buffer.byteLength(t.val, 'utf8') });
+          seenOccStart.add(i);
+        }
+      } else if (!isUnsafeStrPos && !seenOccStart.has(i)) {
+        const s = decodeSimpleJsString(t.val);
+        if (s && !s.includes('\x7f')) {
+          const vb = Buffer.byteLength(s, 'utf8');
+          if (vb === 1 || vb === 2) {
+            if (!occurrences.has(s)) occurrences.set(s, []);
+            occurrences.get(s).push({ kind: 'str', startIdx: i, endIdx: i, origBytes: Buffer.byteLength(t.val, 'utf8') });
+            seenOccStart.add(i);
+          }
         }
       }
     }
+    const nUsed = nIdxs.length;
+    const eUsed = eIdxs.length;
+    const uUsed = uIdxs.length;
+    const gUsed = gIdxs.length;
+    if (nUsed > 2) for (const idx of nIdxs) tokens[idx].val = nAlias;
+    if (eUsed > 6) for (const idx of eIdxs) { tokens[idx].type = 'id'; tokens[idx].val = eAlias; }
+    if (uUsed > 2) for (const [idx, z] of uIdxs) { tokens[idx].val = uAlias; tokens[z].val = ''; tokens[z].type = 'ws'; }
+    if (gUsed > 2) for (const idx of gIdxs) tokens[idx].val = gAlias;
     const selected = [];
-    for (const [strVal, list] of occurrences.entries()) {
+    for (const [strVal, rawList] of occurrences.entries()) {
+      const list = rawList.filter((x) => (x.kind === 'str' ? x.origBytes > 2 : x.origBytes > 4));
+      if (!list.length) continue;
       const valBytes = Buffer.byteLength(strVal, 'utf8');
       const strList = list.filter((x) => x.kind === 'str');
       const propList = list.filter((x) => x.kind !== 'str');
@@ -427,29 +528,39 @@ function compileMergedDockCore(combined, i18nFlat = '', minCss = '') {
       }
     }
     if (selected.length > 0) {
-      selected.sort((a, b) => b.totalOrig - a.totalOrig);
+      selected.sort((a, b) => b.list.length - a.list.length || b.totalOrig - a.totalOrig);
       const aliasParts = [];
       if (nUsed > 2) aliasParts.push(`${nAlias}=null`);
+      if (eUsed > 6) aliasParts.push(`${eAlias}=""`);
       if (uUsed > 2) aliasParts.push(`${uAlias}=void 0`);
-      const aliasStmt = aliasParts.length ? `let ${aliasParts.join(',')};` : '';
+      if (gUsed > 2) aliasParts.push(`${gAlias}=globalThis`);
       let mergedI18n = false;
       let mergedCss = false;
       const packed = applyModulePoolReplacements(tokens, selected, (activeItems, bodyCode) => {
-        const varNames = activeItems.map((x) => x.varName);
-        const joined = activeItems.map((x) => x.strVal).join('\x7f');
+        const sortedItems = [...activeItems].sort((a, b) => (a.strVal < b.strVal ? -1 : a.strVal > b.strVal ? 1 : 0));
+        const varNames = sortedItems.map((x) => x.varName);
+        const joined = sortedItems.map((x) => x.strVal).join('\x7f');
+        const poolTail =
+          aliasParts.length > 0
+            ? bodyCode.startsWith('let ')
+              ? `,${aliasParts.join(',')},${bodyCode.slice(4)}`
+              : `,${aliasParts.join(',')};${bodyCode}`
+            : bodyCode.startsWith('let ')
+              ? `,${bodyCode.slice(4)}`
+              : `;${bodyCode}`;
         if (minCss && i18nFlat && !minCss.includes('\x02') && !i18nFlat.includes('\x02') && !joined.includes('\x02')) {
           mergedCss = true;
           mergedI18n = true;
-          const allExpr = packI18nTextExpr(`${minCss}\x02${i18nFlat}\x02${joined}`);
-          return `(()=>{const g=globalThis,w=typeof window!=="undefined"?window:g,__p=${allExpr}.split("\\x02"),__c=__p[0];try{g.__agPrismDockCssText=__c;w.__agPrismDockCssText=__c}catch{};${buildI18nUnpackCode('__p[1]', null, true)};const[${varNames.join(',')}]=__p[2].split("\\x7f");${aliasStmt}${bodyCode}})()`;
+          const allExpr = packI18nTextExpr(`${minCss}\x02${joined}\x02${i18nFlat}`);
+          return `(()=>{let g=globalThis,w=typeof window!="undefined"?window:g,__p=${allExpr}.split("\\x02");try{g.__agPrismDockCssText=w.__agPrismDockCssText=__p[0]}catch{}${buildI18nUnpackCode('__p[2]', null, true)};let[${varNames.join(',')}]=__p[1].split("\\x7f")${poolTail}})()`;
         }
         if (i18nFlat && !i18nFlat.includes('\x02') && !joined.includes('\x02')) {
           mergedI18n = true;
-          const bothExpr = packI18nTextExpr(`${i18nFlat}\x02${joined}`);
-          return `(()=>{const g=globalThis,w=typeof window!=="undefined"?window:g,__p=${bothExpr}.split("\\x02");${buildI18nUnpackCode('__p[0]', null, true)};const[${varNames.join(',')}]=__p[1].split("\\x7f");${aliasStmt}${bodyCode}})()`;
+          const bothExpr = packI18nTextExpr(`${joined}\x02${i18nFlat}`);
+          return `(()=>{let g=globalThis,w=typeof window!="undefined"?window:g,__p=${bothExpr}.split("\\x02");${buildI18nUnpackCode('__p[1]', null, true)};let[${varNames.join(',')}]=__p[0].split("\\x7f")${poolTail}})()`;
         }
         const poolExpr = packI18nTextExpr(joined);
-        return `{const[${varNames.join(',')}]=${poolExpr}.split("\\x7f");${aliasStmt}${bodyCode}}`;
+        return `{let[${varNames.join(',')}]=${poolExpr}.split("\\x7f")${poolTail}}`;
       });
       if (packed) {
         new vm.Script(packed, { filename: 'prism-dock-core-bundle.js' });
@@ -457,7 +568,7 @@ function compileMergedDockCore(combined, i18nFlat = '', minCss = '') {
       }
     }
   } catch {}
-  return { code: baseline, mergedI18n: false, mergedCss: false };
+  return { code: minifySingleSource(combined), mergedI18n: false, mergedCss: false };
 }
 
 function collectExistingEntries(rootDir, relList, sigParts) {
@@ -522,7 +633,7 @@ function createPrismDockChannelBuilders({ rootDir, readConfig, detectSystemUiLoc
           if (rel === 'vendor/prism-dock/dock-ui-kit.js') return hasBridges && hasStore;
           return true;
         };
-        const combinedBody = runtimeEntries.map((e) => {
+        const moduleTokenLists = runtimeEntries.map((e) => {
           let src = fs.readFileSync(e.fullPath, 'utf8');
           if (canElideEntry(e.rel)) {
             src = src.replace(/\/\* CH20_ELIDE_START \*\/[\s\S]*?\/\* CH20_ELIDE_END \*\//g, '0');
@@ -531,7 +642,7 @@ function createPrismDockChannelBuilders({ rootDir, readConfig, detectSystemUiLoc
             .replace(/'use strict';/g, '')
             .replace(/\bif\s*\(\s*typeof\s+module\s*===\s*'object'\s*(?:&&\s*module\s*)?&&\s*module\.exports\s*\)\s*module\.exports\s*=\s*[^;]+;/g, '')
             .replace(/\bif\s*\(\s*typeof\s+globalThis\s*!==\s*'undefined'\s*&&\s*globalThis\s*&&\s*globalThis\s*!==\s*[A-Za-z_$][\w$]*\s*\)\s*globalThis\.[A-Za-z_$][\w$]*\s*=\s*[^;]+;/g, '')
-            .replace(/\bif\s*\(\s*typeof\s+window\s*!==\s*'undefined'\s*&&\s*(?:window\s*&&\s*)?window\s*!==\s*[A-Za-z_$][\w$]*\s*\)\s*\{\s*window\.__ag[^{}]+\}/g, '')
+            .replace(/\bif\s*\(\s*typeof\s+window\s*!==\s*'undefined'\s*&&\s*(?:window\s*&&\s*)?window\s*!==\s*[A-Za-z_$][\w$]*\s*\)\s*\{\s*window\.__ag[^{}]*(?:\{\s*\}[^{}]*)?\}/g, '')
             .replace(/\bif\s*\(\s*typeof\s+window\s*!==\s*'undefined'\s*&&\s*(?:window\s*&&\s*)?window\s*!==\s*[A-Za-z_$][\w$]*\s*\)\s*window\.__ag[A-Za-z_$][\w$]*\s*=\s*[^;]+;/g, '')
             .replace(/typeof\s+globalThis\s*!==\s*'undefined'\s*\?\s*globalThis\s*:\s*\(\s*typeof\s+window\s*!==\s*'undefined'\s*\?\s*window\s*:\s*(?:this|null|\{\})\s*\)/g, 'globalThis')
             .replace(/typeof\s+globalThis\s*!==\s*'undefined'\s*\?\s*globalThis\s*:\s*typeof\s+window\s*!==\s*'undefined'\s*\?\s*window\s*:\s*(?:this|null|\{\})/g, 'globalThis')
@@ -544,9 +655,11 @@ function createPrismDockChannelBuilders({ rootDir, readConfig, detectSystemUiLoc
             .replace(/typeof\s+window\s*!==\s*'undefined'\s*\?\s*window\s*:\s*globalThis\b/g, '(__W||globalThis)')
             .replace(/typeof\s+window\s*!==\s*'undefined'\s*&&\s*window\s*&&\s*window\s*!==\s*([A-Za-z_$][\w$]*)/g, '__W&&__W!==$1')
             .replace(/typeof\s+document\s*!==\s*'undefined'\s*\?\s*document\s*:\s*null\b/g, '__D');
-          return src;
-        }).join(';\n');
-        const combined = `(()=>{'use strict';const __W=typeof window!=='undefined'?window:null,__D=typeof document!=='undefined'?document:null;\n${combinedBody};\nif(__W&&__W!==globalThis){for(const _k of Object.keys(globalThis))if(_k.startsWith('__ag'))try{__W[_k]=globalThis[_k]}catch{}}\n})();`;
+          return splitSimpleTemplates(tokenizeJs(src));
+        });
+        const freeOneCharIds = collectFreeOneCharIds(moduleTokenLists);
+        const combinedBody = moduleTokenLists.map((tks) => serializeTokens(manglePerModuleSafe(tks, freeOneCharIds))).join(';\n');
+        const combined = `(()=>{'use strict';let __W=typeof window!=='undefined'?window:null,__D=typeof document!=='undefined'?document:null;\n${combinedBody};\nif(__W&&__W!==globalThis){for(let _k of Object.keys(globalThis))if(_k.startsWith('__ag'))try{__W[_k]=globalThis[_k]}catch{}}\n})();`;
         const compiledCore = compileMergedDockCore(combined, i18nData.flat, minCss);
         if (minCss && !compiledCore.mergedCss) {
           const cssExpr = packCssJsExpr(minCss, { flatten: false });

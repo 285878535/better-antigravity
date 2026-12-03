@@ -1,12 +1,76 @@
 // Obsidian Prism 更新检查、Git 热更协调与 Repo Action 统一分发引擎（Tier 1，无原型 Mixin，由 UpdateStorageSubsystem 组合调用）
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { isBlockedUncPath } from '../../vendor/omni-viewer/omni-server.mjs';
 import { RELEASES_PAGE_URL } from '../../sidecars/daemon/update-service.mjs';
+import { createProxyFetch } from '../../sidecars/daemon/proxy-fetch.mjs';
 import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
 import { copyUpdatedRuntimeFromRepo } from '../platform/repo-sync.cjs';
 import { PKG_VERSION } from './constants.mjs';
 import { execGit, sanitizeGitRemoteUrl } from './fs-atomic.mjs';
+
+const GIT_PROXY_ENV_KEYS = ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy'];
+const GIT_PROXY_ENV_UPPER = new Set(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY']);
+
+function resolveThoughtConfigPath(upd) {
+  const explicit = [upd?.thoughtConfigFile, upd?._thoughtConfigFile, upd?.channelOrchestrator?.services?._lazyThoughtService?.configFile].find((p) => typeof p === 'string' && p.trim());
+  if (explicit) return explicit.trim();
+  if (upd?.rootDir) {
+    const local = path.join(upd.rootDir, 'obsidian-prism-thought.json');
+    if (fs.existsSync(local)) return local;
+  }
+  return path.join(os.homedir(), '.gemini', 'config', 'obsidian-prism-thought.json');
+}
+
+function readThoughtProxyMode(filePath) {
+  try {
+    const st = fs.lstatSync(filePath);
+    if (!st || st.isSymbolicLink() || !st.isFile() || st.size > 65536) return '';
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return typeof parsed?.proxyMode === 'string' ? parsed.proxyMode : '';
+  } catch { return ''; }
+}
+
+async function resolveGitProxyExecOpts(upd, rawRemoteUrl, baseNetGitCfg = [], repoDir = '') {
+  const extraConfigs = [...baseNetGitCfg];
+  if (!rawRemoteUrl || !/^(?:https?|ssh|git):\/\/|^[^/\\:\s]+@[^/\\:\s]+:/i.test(rawRemoteUrl)) return { extraConfigs, envOverride: null };
+  const thoughtConfigFile = resolveThoughtConfigPath(upd);
+  const baseEnv = upd?._env || process.env;
+  if (readThoughtProxyMode(thoughtConfigFile) === 'direct') {
+    const cleanEnv = { ...baseEnv };
+    for (const k of Object.keys(cleanEnv)) { if (GIT_PROXY_ENV_UPPER.has(k.toUpperCase())) delete cleanEnv[k]; }
+    extraConfigs.push('-c', 'http.proxy=', '-c', 'https.proxy=');
+    try {
+      const proxyKeysOut = await execGit(['config', '--name-only', '--get-regexp', '^(http|remote)\\..*\\.proxy$'], repoDir || upd?.rootDir || process.cwd(), 2000);
+      for (const k of proxyKeysOut.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) extraConfigs.push('-c', `${k}=`);
+    } catch {}
+    return { extraConfigs, envOverride: cleanEnv };
+  }
+  try {
+    const pf = createProxyFetch({ thoughtConfigFile, env: baseEnv, ...(typeof upd?._execFileAsyncFn === 'function' ? { execFileAsyncFn: upd._execFileAsyncFn } : {}) });
+    const proxyInfo = await pf.resolveProxyForUrl(/^https?:\/\//i.test(rawRemoteUrl) ? rawRemoteUrl : 'https://github.com/');
+    if (proxyInfo?.href) {
+      const nextEnv = { ...baseEnv };
+      for (const k of GIT_PROXY_ENV_KEYS) nextEnv[k] = proxyInfo.href;
+      return { extraConfigs, envOverride: nextEnv };
+    }
+  } catch {}
+  return { extraConfigs, envOverride: null };
+}
+
+function execGitWithProxy(upd, args, cwd, timeoutMs, extraConfigs = [], envOverride = null) {
+  if (typeof upd?._execGitFn === 'function') return upd._execGitFn(args, cwd, timeoutMs, extraConfigs, envOverride);
+  if (!envOverride) return execGit(args, cwd, timeoutMs, extraConfigs);
+  const cfgFlags = ['-c', 'protocol.ext.allow=never', '-c', 'submodule.recurse=false', '-c', 'core.fsmonitor=false', ...extraConfigs];
+  return new Promise((resolve, reject) => {
+    execFile('git', [...cfgFlags, ...args], { cwd, env: envOverride, encoding: 'utf8', windowsHide: true, timeout: timeoutMs, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) reject(new Error(String(stderr || err.message || 'git command failed').trim()));
+      else resolve(String(stdout || '').trim());
+    });
+  });
+}
 
 export function resolveGitRepoDir(upd) {
   const candidates = [];
@@ -115,7 +179,8 @@ export async function inspectGitRepoState(upd, { fetchRemote = false } = {}) {
   if (hasRemote) {
     if (fetchRemote) {
       try {
-        await execGit(['fetch', '--quiet', '--no-recurse-submodules', remoteName], repoDir, 8000, netGitCfg);
+        const proxyExec = await resolveGitProxyExecOpts(upd, remoteUrl, netGitCfg, repoDir);
+        await execGitWithProxy(upd, ['fetch', '--quiet', '--no-recurse-submodules', remoteName], repoDir, 8000, proxyExec.extraConfigs, proxyExec.envOverride);
       } catch {}
     }
     try {
@@ -172,7 +237,8 @@ export async function executeGitPullHotReload(upd, gitState, actionName = 'pull'
       branch && branch !== 'HEAD'
         ? ['pull', '--ff-only', '--no-recurse-submodules', remoteName, branch]
         : ['pull', '--ff-only', '--no-recurse-submodules'];
-    const pullOut = await execGit(pullArgs, repoDir, 15000, netGitCfg);
+    const proxyExec = await resolveGitProxyExecOpts(upd, remoteUrl, netGitCfg);
+    const pullOut = await execGitWithProxy(upd, pullArgs, repoDir, 15000, proxyExec.extraConfigs, proxyExec.envOverride);
     const nextCommit = await execGit(['rev-parse', '--short', 'HEAD'], repoDir, 5000).catch(() => prevCommit);
     const nextFullSha = await execGit(['rev-parse', 'HEAD'], repoDir, 5000).catch(() => prevFullSha);
     const updated = Boolean(nextCommit && nextCommit !== prevCommit);

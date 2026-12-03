@@ -2501,6 +2501,7 @@ test(
           '    string dir = args[0];',
           '    var m = PluginManifest.Load(dir);',
           '    var defaults = CdpHelper.CreateDefaultConfig();',
+          '    var freshMissing = CdpHelper.ReadConfig(Path.Combine(dir, "missing-cfg-dir"), m);',
           '    var validators = CdpHelper.CreateDefaultValidators();',
           '    var readBefore = CdpHelper.ReadConfig(dir, m);',
           '    var valChecks = new Dictionary<string, object>(StringComparer.Ordinal) {',
@@ -2540,6 +2541,7 @@ test(
           '    var persisted = MiniJson.ParseObject(File.ReadAllText(Path.Combine(dir, "config.json"), System.Text.Encoding.UTF8));',
           '    var outObj = new Dictionary<string, object>(StringComparer.Ordinal) {',
           '      { "defaults", defaults },',
+          '      { "freshMissing", freshMissing },',
           '      { "validators", validators },',
           '      { "manifestDefaultCount", m.DefaultConfig.Count },',
           '      { "manifestValidatorCount", m.Validators.Count },',
@@ -2576,6 +2578,13 @@ test(
 
       const res = JSON.parse(execFileSync(probeExe, [cfgDir], { encoding: 'utf8' }));
       assert.deepEqual(res.defaults, cdp.DEFAULT_CONFIG, 'C# CreateDefaultConfig() must match DEFAULT_CONFIG 100%');
+      assert.equal(res.freshMissing.configVersion, 2, 'C# ReadConfig on missing config.json must return v2 FRE');
+      assert.equal(res.freshMissing.mascot, 'off');
+      assert.equal(res.freshMissing.homeGlow, false);
+      assert.equal(res.freshMissing.homeRipple, false);
+      assert.equal(res.freshMissing.convRipple, 'off');
+      assert.equal(res.freshMissing.hiddenDockTabs, 'wallpaper,mascot,ai');
+      assert.deepEqual(res.freshMissing.features, { wallpaper: false, mascot: false, ai: false });
       assert.deepEqual(res.validators, cdp.VALIDATORS, 'C# CreateDefaultValidators() must match VALIDATORS 100%');
       assert.equal(res.manifestDefaultCount, Object.keys(cdp.DEFAULT_CONFIG).length);
       assert.equal(res.manifestValidatorCount, Object.keys(cdp.VALIDATORS).length);

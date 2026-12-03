@@ -123,6 +123,7 @@ const uiAddon = Object.freeze({
   kind: 'ui-addon',
   parentModule: 'periodicModelPicker',
   allowedExtensions: freezeList(['.js', '.css', '.json', '.png', '.webp', '.woff2', '.glsl', '.md', '.txt']),
+  officialPackIds: freezeList(Object.keys(OFFICIAL_PACK_KINDS).filter((id) => OFFICIAL_PACK_KINDS[id].kind === 'ui-addon')),
   officialTrustedReleases: Object.freeze({
     'periodic-keyboard-3d': Object.freeze({
       minVersion: PERIODIC_3D_MIN_VERSION,
@@ -225,11 +226,13 @@ export function validateDlcPackageFiles(manifest, files, opts = {}) {
 }
 
 export function verifyTrustedUiAddonFiles(packId, files, opts = {}) {
-  if (packId !== 'periodic-keyboard-3d') return { ok: true };
   const fileMap = files instanceof Map ? files : new Map(Object.entries(files || {}));
   const injected = isPlainObject(opts.trustedUiReleases) ? opts.trustedUiReleases : {};
   const baseRelease = Object.hasOwn(uiAddon.officialTrustedReleases, packId) ? uiAddon.officialTrustedReleases[packId] : null;
   const addedRelease = Object.hasOwn(injected, packId) ? injected[packId] : null;
+  if (!uiAddon.officialPackIds.includes(packId) && !isPlainObject(addedRelease)) {
+    return fail('dlc_untrusted_ui_addon', { id: packId, locale: opts.locale, reason: 'untrusted_pack_id' });
+  }
   const release = isPlainObject(addedRelease) ? addedRelease : baseRelease;
   if (!isPlainObject(addedRelease) && release?.minVersion && opts.packVersion !== undefined && opts.packVersion !== null) {
     const curCore = parseSemverCore(opts.packVersion);

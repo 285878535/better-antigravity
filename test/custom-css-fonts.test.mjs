@@ -547,6 +547,341 @@ test('PR #209 __agPrismDomBus subscription (priority:low, throttleMs:80, 0 chara
   }
 });
 
+test('terminal-font-sync applyFontToTerminal try/finally cleans tracking maps when restore setter throws TypeError', () => {
+  const env = createMockDom();
+  const { term } = env.attachMockXterm('Consolas, monospace', '100%');
+  try {
+    const target = terminalFontSync.TERMINAL_FONT_PRESETS.jetbrains;
+    const applied = terminalFontSync.applyFontToTerminal(term, target, env.win);
+    assert.equal(applied, true);
+    assert.equal(terminalFontSync.getTrackedCount(), 1);
+    env.flushRafOnce();
+    env.flushRafOnce();
+
+    // Simulate unmounted xterm whose fontFamily setter throws TypeError during restore
+    let currentFont = term.options.fontFamily;
+    let shouldThrow = true;
+    Object.defineProperty(term.options, 'fontFamily', {
+      configurable: true,
+      enumerable: true,
+      get() { return currentFont; },
+      set(v) {
+        if (shouldThrow) throw new TypeError('xterm instance disposed');
+        currentFont = v;
+      },
+    });
+
+    const restoreRes = terminalFontSync.applyFontToTerminal(term, '', env.win);
+    assert.equal(restoreRes, false, 'throwing restore must return false without uncaught exception');
+    assert.equal(terminalFontSync.getTrackedCount(), 0, 'finally block must untrack term despite TypeError');
+
+    // Confirm xtermOriginals & xtermApplied were both purged: second restore is a no-op even when setter recovers
+    shouldThrow = false;
+    assert.equal(terminalFontSync.applyFontToTerminal(term, '', env.win), false);
+    assert.equal(currentFont, target);
+
+    // Re-applying tracks fresh with current font as original
+    assert.equal(terminalFontSync.applyFontToTerminal(term, terminalFontSync.TERMINAL_FONT_PRESETS.cascadia, env.win), true);
+    assert.equal(terminalFontSync.getTrackedCount(), 1);
+  } finally {
+    terminalFontSync.dispose(env.doc);
+  }
+});
+
+test('terminal-font-sync nudgeTerminalResize setTimeout fallback restores prevWidth on hung rAF & dispose() forces immediate restore', async () => {
+  const env = createMockDom();
+  const timers = new Map();
+  let nextTimerId = 1;
+  let unrefCalls = 0;
+  let clearedTimers = 0;
+  let cancelledRafs = 0;
+  env.win.cancelAnimationFrame = () => { cancelledRafs += 1; };
+  env.win.setTimeout = (fn, ms) => {
+    const id = {
+      _id: nextTimerId++,
+      unref() { unrefCalls += 1; },
+    };
+    timers.set(id, { fn, ms });
+    return id;
+  };
+  env.win.clearTimeout = (id) => {
+    if (timers.delete(id)) clearedTimers += 1;
+  };
+
+  try {
+    const { host, term } = env.attachMockXterm('Consolas, monospace', '88%');
+
+    // 1) Normal 2-frame completion clears the 120ms fallback timer synchronously
+    terminalFontSync.sync({ terminalFont: 'jetbrains' }, env.doc);
+    assert.equal(timers.size, 1);
+    assert.equal(unrefCalls, 1);
+    assert.equal([...timers.values()][0].ms, 120);
+    env.flushRafOnce();
+    assert.equal(host.style.width, 'calc(100% - 1px)');
+    env.flushRafOnce();
+    assert.equal(host.style.width, '88%');
+    assert.equal(timers.size, 0);
+    assert.equal(clearedTimers, 1);
+
+    // 2) Hung 2nd rAF: 120ms fallback timer restores prevWidth, cancels hung rAF, and releases xtermNudging
+    terminalFontSync.sync({ terminalFont: 'cascadia' }, env.doc);
+    assert.equal(timers.size, 1);
+    env.flushRafOnce();
+    assert.equal(host.style.width, 'calc(100% - 1px)');
+    assert.equal(env.rafQueue.length, 1);
+    // Simulate 120ms timeout firing while 2nd rAF never triggers
+    const [fallbackEntry] = [...timers.entries()];
+    timers.delete(fallbackEntry[0]);
+    fallbackEntry[1].fn();
+    assert.equal(host.style.width, '88%');
+    assert.equal(cancelledRafs, 1);
+    // Flushing the stale 2nd rAF later is a safe no-op
+    env.flushRafOnce();
+    assert.equal(host.style.width, '88%');
+
+    // Confirm xtermNudging was released so a new nudge can run immediately
+    terminalFontSync.nudgeTerminalResize(term, env.win);
+    assert.equal(timers.size, 1);
+    env.flushRafOnce();
+    assert.equal(host.style.width, 'calc(100% - 1px)');
+
+    // 3) dispose(doc) before 120ms timeout immediately restores prevWidth, cancels rAF & clears fallback timer
+    const prevCancelled = cancelledRafs;
+    const prevCleared = clearedTimers;
+    terminalFontSync.dispose(env.doc);
+    assert.equal(host.style.width, '88%');
+    assert.equal(timers.size, 0);
+    assert.ok(cancelledRafs > prevCancelled, 'dispose must cancel pending rAF');
+    assert.ok(clearedTimers > prevCleared, 'dispose must clear pending fallback timeout');
+    assert.equal(term.options.fontFamily, 'Consolas, monospace');
+    assert.equal(terminalFontSync.getTrackedCount(), 0);
+    // Flushing any stale queued rAF after dispose must NOT re-mutate width
+    env.flushRafOnce();
+    assert.equal(host.style.width, '88%');
+
+    // 4) Real wall-clock 120ms fallback timer check (with real setTimeout)
+    const realEnv = createMockDom();
+    const realTerm = realEnv.attachMockXterm('Consolas, monospace', '76%');
+    try {
+      terminalFontSync.sync({ terminalFont: 'sfmono' }, realEnv.doc);
+      realEnv.flushRafOnce();
+      assert.equal(realTerm.host.style.width, 'calc(100% - 1px)');
+      await new Promise((r) => setTimeout(r, 155));
+      assert.equal(realTerm.host.style.width, '76%');
+    } finally {
+      terminalFontSync.dispose(realEnv.doc);
+    }
+  } finally {
+    terminalFontSync.dispose(env.doc);
+  }
+});
+
+test('terminal-font-sync WeakRef dead-entry cleanup (GC deref=undefined, isConnected=false, and no-WeakRef fallback)', () => {
+  // 1) isConnected === false pruning during syncTerminalFonts without blocking live terminals
+  const env = createMockDom();
+  try {
+    const t1 = env.attachMockXterm('Consolas, monospace');
+    const t2 = env.attachMockXterm('Menlo, monospace');
+    t1.xtermEl.isConnected = true;
+    t2.xtermEl.isConnected = true;
+
+    const r1 = terminalFontSync.sync({ terminalFont: 'jetbrains' }, env.doc);
+    assert.equal(r1.updated, 2);
+    assert.equal(terminalFontSync.getTrackedCount(), 2);
+    // Duplicate trackXterm is deduplicated
+    terminalFontSync.trackXterm(t1.term);
+    assert.equal(terminalFontSync.getTrackedCount(), 2);
+
+    // Mark t2 disconnected -> syncTerminalFonts skips t2, prunes it, and still updates t1
+    t2.xtermEl.isConnected = false;
+    const r2 = terminalFontSync.sync({ terminalFont: 'cascadia' }, env.doc);
+    assert.equal(r2.updated, 1);
+    assert.equal(t1.term.options.fontFamily, terminalFontSync.TERMINAL_FONT_PRESETS.cascadia);
+    assert.equal(t2.term.options.fontFamily, terminalFontSync.TERMINAL_FONT_PRESETS.jetbrains);
+    assert.equal(terminalFontSync.getTrackedCount(), 1);
+
+    const visited = [];
+    terminalFontSync.forEachTrackedXterm((t) => visited.push(t));
+    assert.deepEqual(visited, [t1.term]);
+
+    terminalFontSync.dispose(env.doc);
+    assert.equal(terminalFontSync.getTrackedCount(), 0);
+  } finally {
+    terminalFontSync.dispose(env.doc);
+  }
+
+  // 2) Simulated GC via controllable FakeWeakRef + FinalizationRegistry in isolated VM context
+  const termSyncSrc = fs.readFileSync(path.join(ROOT, 'vendor', 'custom-assets', 'terminal-font-sync.js'), 'utf8');
+  const refs = new Map();
+  class FakeWeakRef {
+    constructor(val) {
+      this._val = val;
+      refs.set(val, this);
+    }
+    deref() { return this._val; }
+  }
+  const vmEnv = createMockDom();
+  const sandbox = {
+    window: vmEnv.win,
+    document: vmEnv.doc,
+    requestAnimationFrame: vmEnv.win.requestAnimationFrame,
+    setTimeout,
+    clearTimeout,
+    WeakRef: FakeWeakRef,
+    FinalizationRegistry: undefined,
+    console,
+  };
+  sandbox.globalThis = sandbox;
+  const apiWeak = vm.runInNewContext(`${termSyncSrc}; globalThis.__agPrismTerminalFontSync;`, sandbox);
+  const a = vmEnv.attachMockXterm('Consolas, monospace');
+  const b = vmEnv.attachMockXterm('Menlo, monospace');
+  apiWeak.sync({ terminalFont: 'jetbrains' }, vmEnv.doc);
+  assert.equal(apiWeak.getTrackedCount(), 2);
+
+  // Simulate GC collecting b.term (WeakRef.deref() -> undefined) and remove b from DOM
+  b.host.remove();
+  refs.get(b.term)._val = undefined;
+  const walked = [];
+  apiWeak.forEachTrackedXterm((t) => walked.push(t));
+  assert.deepEqual(walked, [a.term]);
+  assert.equal(apiWeak.getTrackedCount(), 1);
+  // Restore remaining live terminal cleanly
+  const resetWeak = apiWeak.sync({ terminalFont: 'default' }, vmEnv.doc);
+  assert.equal(resetWeak.updated, 1);
+  assert.equal(a.term.options.fontFamily, 'Consolas, monospace');
+  assert.equal(apiWeak.getTrackedCount(), 0);
+  apiWeak.dispose(vmEnv.doc);
+
+  // 3) Environment without WeakRef falls back cleanly
+  const fbEnv = createMockDom();
+  const fbSandbox = {
+    window: fbEnv.win,
+    document: fbEnv.doc,
+    requestAnimationFrame: fbEnv.win.requestAnimationFrame,
+    setTimeout,
+    clearTimeout,
+    WeakRef: undefined,
+    FinalizationRegistry: undefined,
+    console,
+  };
+  fbSandbox.globalThis = fbSandbox;
+  const apiFallback = vm.runInNewContext(`${termSyncSrc}; globalThis.__agPrismTerminalFontSync;`, fbSandbox);
+  const f1 = fbEnv.attachMockXterm('Consolas, monospace');
+  f1.xtermEl.isConnected = true;
+  apiFallback.sync({ terminalFont: 'sfmono' }, fbEnv.doc);
+  assert.equal(apiFallback.getTrackedCount(), 1);
+  f1.xtermEl.isConnected = false;
+  assert.equal(apiFallback.getTrackedCount(), 0);
+  apiFallback.dispose(fbEnv.doc);
+});
+
+test('terminal-font-sync prioritizes non-Fiber public paths, bounds Fiber probe, and trips circuit breaker safely', () => {
+  const env = createMockDom();
+  try {
+    // 1) Pure non-Fiber public paths (__agTerminal, terminal, win.__agXtermInstances) skip Fiber completely
+    const mkPlainXterm = (font) => {
+      const host = env.mkElement('div');
+      const xtermEl = env.mkElement('div');
+      xtermEl.classList.add('xterm');
+      host.appendChild(xtermEl);
+      env.doc.body.appendChild(host);
+      const term = {
+        options: { fontFamily: font },
+        element: xtermEl,
+        resize() {},
+        refresh() {},
+      };
+      return { host, xtermEl, term };
+    };
+
+    const pub1 = mkPlainXterm('Consolas, monospace');
+    pub1.xtermEl.__agTerminal = pub1.term;
+    let trapReadCount = 0;
+    Object.defineProperty(pub1.host, '__reactFiber$trap', {
+      enumerable: true,
+      get() { trapReadCount += 1; throw new Error('Fiber must not be touched when public handle matches'); },
+    });
+
+    const pub2 = mkPlainXterm('Menlo, monospace');
+    pub2.host.terminal = pub2.term;
+
+    const pub3 = mkPlainXterm('Courier New, monospace');
+    env.win.__agXtermInstances = [pub3.term];
+
+    const foundPub = terminalFontSync.findXtermInstances(env.doc);
+    assert.equal(foundPub.length, 3);
+    assert.equal(trapReadCount, 0, 'public path must bypass React Fiber entirely');
+    assert.equal(terminalFontSync.getFiberProbeState().tripped, false);
+
+    // 2) Pure DOM .xterm with no Fiber returns [] cleanly without tripping circuit
+    const domOnlyEnv = createMockDom();
+    const domEl = domOnlyEnv.mkElement('div');
+    domEl.classList.add('xterm');
+    domOnlyEnv.doc.body.appendChild(domEl);
+    assert.deepEqual(terminalFontSync.findXtermInstances(domOnlyEnv.doc), []);
+    assert.equal(terminalFontSync.getFiberProbeState().tripped, false);
+
+    // 3) Bounded Fiber probe: hook beyond step >= 8 is NOT matched; 3 consecutive misses trip circuit breaker
+    const driftEnv = createMockDom();
+    const driftHost = driftEnv.mkElement('div');
+    const driftEl = driftEnv.mkElement('div');
+    driftEl.classList.add('xterm');
+    driftHost.appendChild(driftEl);
+    driftEnv.doc.body.appendChild(driftHost);
+    const hiddenTerm = { options: { fontFamily: 'monospace' }, element: driftEl, resize() {}, refresh() {} };
+    // Build a 10-step hook chain placing hiddenTerm at index 9 (>= FIBER_MAX_HOOK_STEPS = 8)
+    let deepHook = { memoizedState: { current: hiddenTerm }, next: null };
+    for (let i = 0; i < 9; i++) deepHook = { memoizedState: null, next: deepHook };
+    let fiberReads = 0;
+    Object.defineProperty(driftHost, '__reactFiber$drift', {
+      enumerable: true,
+      get() {
+        fiberReads += 1;
+        return { stateNode: null, memoizedState: deepHook, return: null };
+      },
+    });
+
+    assert.deepEqual(terminalFontSync.findXtermInstances(driftEnv.doc), []);
+    assert.equal(terminalFontSync.getFiberProbeState().tripped, false);
+    assert.deepEqual(terminalFontSync.findXtermInstances(driftEnv.doc), []);
+    assert.equal(terminalFontSync.getFiberProbeState().tripped, false);
+    assert.deepEqual(terminalFontSync.findXtermInstances(driftEnv.doc), []);
+    assert.equal(terminalFontSync.getFiberProbeState().tripped, true, '3 consecutive full-scan Fiber misses must trip circuit');
+
+    // Subsequent scan must silently skip Fiber (0 new fiberReads), while public path & glyph CSS still work
+    const readsAtTrip = fiberReads;
+    assert.deepEqual(terminalFontSync.findXtermInstances(driftEnv.doc), []);
+    assert.equal(fiberReads, readsAtTrip, 'tripped circuit must not touch Fiber again');
+    driftEl.__agTerminal = hiddenTerm;
+    assert.deepEqual(terminalFontSync.findXtermInstances(driftEnv.doc), [hiddenTerm]);
+    assert.ok(terminalFontSync.buildTerminalGlyphStackCss(true).includes('.xterm-rows'));
+
+    // 4) Throwing Fiber getters never throw uncaught errors and trip circuit at error threshold
+    terminalFontSync.dispose(driftEnv.doc);
+    assert.equal(terminalFontSync.getFiberProbeState().tripped, false);
+    const errEnv = createMockDom();
+    const errHost = errEnv.mkElement('div');
+    const errEl = errEnv.mkElement('div');
+    errEl.classList.add('xterm');
+    errHost.appendChild(errEl);
+    errEnv.doc.body.appendChild(errHost);
+    const throwingFiber = {};
+    for (const k of ['stateNode', 'ref', 'memoizedState', 'return']) {
+      Object.defineProperty(throwingFiber, k, {
+        enumerable: true,
+        get() { throw new TypeError(`blocked ${k}`); },
+      });
+    }
+    errHost.__reactFiber$broken = throwingFiber;
+    assert.doesNotThrow(() => {
+      assert.deepEqual(terminalFontSync.findXtermInstances(errEnv.doc), []);
+    });
+    assert.equal(terminalFontSync.getFiberProbeState().tripped, true);
+  } finally {
+    terminalFontSync.dispose(env.doc);
+  }
+});
+
 // 6. 9-Locale i18n & Zero-Residue Teardown (CUSTOM_ASSETS_REMOVE_EXPRESSION)
 test('custom-assets-i18n covers all 9 canonical locales with 0 CJK in non-CJK, 0 yue, 0 forbidden terms', () => {
   assert.deepEqual([...customAssetsI18n.LOCALES], CANONICAL_9_LOCALES);

@@ -1562,10 +1562,24 @@ if (mapRec) attrCount += mapRec.count;
 });
 return textCount + attrCount;
 }
-var busDomUnsub = null;
+var busDomUnsub = null, _onDomMut = null, _scObs = [], _scEls = new WeakSet();
+var _SC_SEL = '[data-testid="worked-for-collapsible"],[data-testid="step-plan-chip"],[data-testid="thinking-collapsible-trigger"],[data-testid="tool-group-collapsible"],[data-testid="pane-titlebar-toolbar"],[data-testid="title-menu-bar"],[data-testid="status-loading-spinner"]';
+function _clrScChar() { while (_scObs.length) { try { _scObs.pop().disconnect(); } catch (e) {} } _scEls = new WeakSet(); }
+function _attachScChar(root) {
+if (!root || !_onDomMut || state.destroyed || !state.active || state.mode === 'off' || _scObs.length >= 48) return;
+var MO = customMutationObserver || (win && win.MutationObserver) || (typeof MutationObserver !== 'undefined' ? MutationObserver : null);
+if (!MO) return;
+var addOne = function (el) {
+if (!el || el.nodeType !== 1 || el.isConnected === false || _scEls.has(el) || _scObs.length >= 48) return;
+_scEls.add(el);
+try { var m = new MO(_onDomMut); m.observe(el, { childList: true, characterData: true, subtree: true }); _scObs.push(m); } catch (e) {}
+};
+if (isFn(root.matches) && root.matches(_SC_SEL)) addOne(root);
+if (isFn(root.querySelectorAll)) { try { var ls = root.querySelectorAll(_SC_SEL); for (var i = 0; i < ls.length && _scObs.length < 48; i++) addOne(ls[i]); } catch (e) {} }
+}
 function getHostDomBus() { return (!customMutationObserver && win && (win.__agDomBus || win.__agPrismDomBus)) || null; }
-function _dObs(hard) { if (observer && (observing || hard)) { try { observer.disconnect(hard); } catch (e) {} observing = false; } if (hard) { lastFastPassAt = 0; lastFastPassCount = 0; sBC = new WeakMap(); } }
-function _rObs() { if (!state.destroyed && state.active && observer && !observing && doc && doc.documentElement) { try { observer.observe(doc.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['title', 'placeholder', 'aria-label', 'data-tooltip', 'aria-description'] }); observing = true; } catch (e) {} } }
+function _dObs(hard) { if (observer && (observing || hard)) { try { observer.disconnect(hard); } catch (e) {} observing = false; } if (hard) { _clrScChar(); lastFastPassAt = 0; lastFastPassCount = 0; sBC = new WeakMap(); } }
+function _rObs() { if (!state.destroyed && state.active && observer && !observing && doc && doc.documentElement) { try { observer.observe(doc.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['title', 'placeholder', 'aria-label', 'data-tooltip', 'aria-description'] }); observing = true; } catch (e) {} } }
 function _dDrt() { if (dirtyObserver && _dpa) { try { dirtyObserver.disconnect(); } catch (e) {} } _dpa = false; }
 function _aDrt() {
 if (state.destroyed || !state.active || _dpa || !doc || !doc.documentElement) return;
@@ -1573,7 +1587,7 @@ var MOClass = customMutationObserver || (win && win.MutationObserver) || (typeof
 if (!MOClass) { _mwp = _hd = true; return; }
 try {
 if (!dirtyObserver) dirtyObserver = new MOClass(function () { _mwp = _hd = true; _dDrt(); });
-dirtyObserver.observe(doc.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['title', 'placeholder', 'aria-label', 'data-tooltip', 'aria-description'] });
+dirtyObserver.observe(doc.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['title', 'placeholder', 'aria-label', 'data-tooltip', 'aria-description'] });
 _dpa = true;
 } catch (e) { _dpa = false; _mwp = _hd = true; }
 }
@@ -1594,7 +1608,7 @@ _phcn.length = 0;
 if (focusWakeTimer !== null) { try { clearTimeoutFn(focusWakeTimer); } catch (e) {} focusWakeTimer = null; }
 }
 function _catl() {
-_dDrt(); dirtyObserver = null; clearOffRetryTimers(); _cpwt();
+_dDrt(); _clrScChar(); _onDomMut = null; dirtyObserver = null; clearOffRetryTimers(); _cpwt();
 while (layer2bTimers.length > 0) { try { clearTimeoutFn(layer2bTimers.pop()); } catch (e) {} }
 if (winBlurObserver) { try { winBlurObserver.disconnect(); } catch (e) {} winBlurObserver = null; }
 if (doc && isFn(doc.removeEventListener)) {
@@ -2188,13 +2202,14 @@ _trEl(doc.documentElement, visitedSet, null, null);
 _ssc();
 } catch (e) {}
 _rObs();
+_attachScChar(doc.documentElement);
 }
 function _sbs() {
 if (!state.active || state.destroyed || !doc || !doc.documentElement) return;
 if (!hasRafSupport) {
 _isd = false;
 _sfs();
-if (isPaused()) _dObs();
+if (isPaused()) _dObs(true);
 return;
 }
 var visitedSet = new WeakSet();
@@ -2206,6 +2221,7 @@ _ssc();
 } catch (e) {}
 if (!isPaused() || (state.mode === 'auto' && nowFn() - bootAt <= _L2W)) {
 _rObs();
+_attachScChar(doc.documentElement);
 }
 if (state.active && !state.destroyed && _pns.length > 0) {
 _isd = true;
@@ -2691,7 +2707,7 @@ if (done > 0) { lastFastPassAt = perfNowFn(); lastFastPassCount = done; }
 return handled;
 }
 var domBusInst = getHostDomBus();
-var onDomMutations = function (mutations) {
+var onDomMutations = _onDomMut = function (mutations) {
 if (!observing || !state.active || state.destroyed) return;
 var mNow = nowFn(), inLayer2b = state.mode === 'auto' && mNow - bootAt <= _L2W, pausedNow = isPaused();
 if (pausedNow) {
@@ -2780,6 +2796,7 @@ if (!pausedNow && targetBound.state !== -1 && targetBound.state !== 3 && (!targe
 continue;
 }
 if (exemptElements.has(addedNode) || isChatProseSelf(addedNode) || _idi(addedNode) || isFocusGuard(addedNode)) continue;
+if (!pausedNow) _attachScChar(addedNode);
 if (_ihcp(addedNode)) {
 realMut = true;
 if (!pausedNow) _shcn(addedNode);
@@ -2884,7 +2901,7 @@ if (!pausedNow && _pns.length > 0) _sf();
 if (domBusInst && isFn(domBusInst.subscribe)) {
 observer = {
 observe: function () {
-if (!busDomUnsub) busDomUnsub = domBusInst.subscribe('host-i18n-dom', onDomMutations, { doc: doc, win: win, priority: 'normal', observeOptions: { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['title', 'placeholder', 'aria-label', 'data-tooltip', 'aria-description'] } });
+if (!busDomUnsub) busDomUnsub = domBusInst.subscribe('host-i18n-dom', onDomMutations, { doc: doc, win: win, priority: 'normal', observeOptions: { childList: true, subtree: true, attributes: true, attributeFilter: ['title', 'placeholder', 'aria-label', 'data-tooltip', 'aria-description'] } });
 },
 disconnect: function (hard) {
 if (hard && busDomUnsub) { try { busDomUnsub(); } catch (e) {} busDomUnsub = null; }
@@ -2913,7 +2930,7 @@ _sbs();
 } else if (state.mode === 'off' && !isDocHidden()) {
 // 窗口可见但暂时失焦（如热切换配置/外部改 config.json）时，off 模式先同步执行一次全量还原，随后保持 0fps 休眠
 _sfs();
-_dObs();
+_dObs(true);
 hibernating = true;
 _mwp = true;
 } else if (state.mode !== 'off' && canDrainVisibleBlur()) {
@@ -3198,7 +3215,7 @@ _wHib();
 _sfs();
 } else if (!(doc && doc.hidden === true)) {
 _sfs();
-_dObs();
+_dObs(true);
 }
 }
 return instance.getStatus();

@@ -1,6 +1,6 @@
 // Obsidian Prism Dock -- System Tab
 (function(G){'use strict';
-const P=Promise,UE='unknown_error',BO='bridge_offline',J=JSON.stringify;
+const P=Promise,UE='unknown_error',BO='bridge_offline',JS=JSON.stringify;
 const LANGS='auto|Auto;zh-CN|简体中文;zh-TW|繁體中文;en|English;ja|日本語;ko|한국어;es|Español;fr|Français;de|Deutsch;tr|Türkçe'.split(';').map((x)=>{const[v,l]=x.split('|');return[v,v==='auto'?l:`${l} (${v})`];});
 const gB=(x)=>x?.bridges||G.__agPrismDockBridges,gK=(x)=>x?.uiKit||G.__agPrismDockUiKit;
 const tx=(x,k,v)=>(gB(x)?.tx||/* CH20_ELIDE_START */((a,b,c)=>{try{const r=a?.t?.(b,c);if(typeof r==='string'&&r&&r!==b)return r;}catch{}return typeof c==='string'?c:b;})/* CH20_ELIDE_END */)(x,k,v);
@@ -37,11 +37,10 @@ function renderGen(ph,d,ctx,st,stale){
   const fl=s('proxyFollowSystem'),dl=s('proxyDirect'),pb=sp('dock-badge',fl),setPb=(m,u)=>{pb.textContent=m==='custom'&&u?u:m==='direct'?dl:fl;};
   const pm=E('select',{class:'prism-select dock-input','data-dock-field':'proxyMode'},opt([['auto',fl],['direct',dl],['custom',s('proxyCustom')]]));
   const pu=E('input',{class:'dock-input',type:'text','data-dock-field':'proxyUrl',placeholder:'http://127.0.0.1:7890'});
-  const cTh=(a,p)=>{const w=ctx?.win||G,tb=w?.__agPrismThoughtBridge||G.__agPrismThoughtBridge,f=w?.__agPrismThoughtCall,off={ok:false,code:BO};return tb?.call?P.resolve(tb.call(a,p)):f?P.resolve().then(()=>f(J({id:Date.now(),action:a,payload:p}))).then((r)=>r&&typeof r==='object'?r:{ok:true},()=>off):P.resolve(off);};
-  const ps=bt(cm('save'),'proxy-save',()=>{const m=pm.value||'auto',u=String(pu.value||'').trim();setPb(m,u);void cTh('save-config',{proxyMode:m,customProxyUrl:u}).then((r)=>r?.ok!==false?say(s('proxySaved'),'ok'):shE(r||{code:BO}));});
-  void cTh('get-config',{}).then((r)=>{if(stale()||st.activeSubtab!=='general'||!r||r.ok===false)return;const tc=r.config||r,m=tc.proxyMode==='direct'||tc.proxyMode==='custom'?tc.proxyMode:'auto',u=String(tc.customProxyUrl||'').trim();pm.value=m;pu.value=u;setPb(m,u);}).catch(()=>{});
+  const ps=bt(cm('save'),'proxy-save',()=>{const m=pm.value||'auto',u=String(pu.value||'').trim();ps.disabled=true;void dk('proxy-save',{proxyMode:m,customProxyUrl:u}).then((r)=>{ps.disabled=false;if(r&&r.ok!==false){const nm=r.proxyMode==='direct'||r.proxyMode==='custom'?r.proxyMode:m,nu=r.customProxyUrl!==void 0?String(r.customProxyUrl||'').trim():u;pm.value=nm;pu.value=nu;setPb(nm,nu);say(s('proxySaved'),'ok');}else shE(r||{code:BO});},(e)=>{ps.disabled=false;shE(e||{code:BO});});});
+  void dk('proxy-get',{}).then((r)=>{if(stale()||st.activeSubtab!=='general'||!r||r.ok===false)return;const tc=r.config||r,m=tc.proxyMode==='direct'||tc.proxyMode==='custom'?tc.proxyMode:'auto',u=String(tc.customProxyUrl||'').trim();pm.value=m;pu.value=u;setPb(m,u);}).catch(()=>{});
 
-  const setArc=(nx)=>ctx?.patchConfig/* CH20_ELIDE_START */||ctx?.setSetting/* CH20_ELIDE_END */?void setC('autoArchiveOnExit',nx):void rp('storage-auto-exit',{autoArchiveOnExit:nx});
+  const setArc=(nx)=>ctx?.patchConfig||/* CH20_ELIDE_START */ctx?.setSetting/* CH20_ELIDE_END */?void setC('autoArchiveOnExit',nx):void rp('storage-auto-exit',{autoArchiveOnExit:nx});
   const aaRow=tog('autoArchiveOnExit','autoArchive',cfg.autoArchiveOnExit===true,false,setArc,()=>{const sw=aaRow?.querySelector?.('[role="switch"]');if(sw){sw.setAttribute('aria-checked','false');sw.classList?.remove?.('is-on');}setArc(false);});
   const sgOn=cfg.storageGuard!=='off'&&cfg.storageGuard!==false;
   const sgRow=tog('storageGuard','storageGuard',sgOn,'on',(nx)=>void setC('storageGuard',nx?'on':'off'),()=>{const sw=sgRow?.querySelector?.('[role="switch"]');if(sw){sw.setAttribute('aria-checked','true');sw.classList?.add?.('is-on');}void setC('storageGuard','on');},{desc:s('storageGuardDesc')});
@@ -59,7 +58,7 @@ function renderGen(ph,d,ctx,st,stale){
   const sl=dv('dock-snapshot-list');
   const openDiff=(sn)=>void dk('snapshot-diff',{id:sn.id}).then((r)=>{
     if(stale())return;if(!r?.ok||!r.diff)return shE(r||{code:UE});
-    const df=r.diff,ls=[...(df.changed||[]).map((c)=>`~ ${c.key}: ${J(c.after)} -> ${J(c.before)}`),...[['removed','+'],['added','-']].flatMap(([k0,sg])=>(df[k0]||[]).map((i)=>`${sg} ${i.key}: ${J(i.value)}`))];
+    const df=r.diff,ls=[...(df.changed||[]).map((c)=>`~ ${c.key}: ${JS(c.after)} -> ${JS(c.before)}`),...[['removed','+'],['added','-']].flatMap(([k0,sg])=>(df[k0]||[]).map((i)=>`${sg} ${i.key}: ${JS(i.value)}`))];
     om({title:s('previewRestoreTitle'),content:dv('dock-modal-stack',[dv('dock-muted',`${sn.reason||'manual'} · ${fTs(sn.createdAt,sn.timestampMs)}`),dv('dock-diff-box',ls.length?ls.map((ln)=>dv('dock-diff-line dock-mono',ln)):[mu(s('diffNoChanges'))])]),confirmText:s('restoreConfirm'),onConfirm:()=>cfmDk('snapshot-restore',{id:sn.id},s('restoredToast'))});
   });
   const rfSnap=()=>void dk('snapshot-list',{}).then((r)=>{
@@ -72,7 +71,7 @@ function renderGen(ph,d,ctx,st,stale){
 
   const ex=bt(s('exportCfg'),'config-export',()=>void dk('config-export',{}).then((r)=>{
     if(!r?.ok)return shE(r||{code:UE});
-    const body=J({version:r.version||1,exportedAt:r.exportedAt||new Date().toISOString(),config:r.config||{}},null,2);
+    const body=JS({version:r.version||1,exportedAt:r.exportedAt||new Date().toISOString(),config:r.config||{}},null,2);
     try{navigator?.clipboard?.writeText?.(body)?.catch?.(()=>{});}catch{}
     try{const u=URL?.createObjectURL?.(new Blob([body],{type:'application/json'}));if(u){const a=E('a',{href:u,download:'obsidian-prism-config.json'});d.body?.appendChild?.(a);a.click?.();a.remove?.();setTimeout(()=>{try{URL.revokeObjectURL(u);}catch{}},1500);}}catch{}
     say(s('exportedToast'),'ok');
