@@ -720,3 +720,75 @@ test('applyProperties 超 1000 字符自动分批下发、带 120ms 间隔并过
   assert.equal('bad"key' in merged, false);
   assert.equal('injectRAW~(' in merged, false);
 });
+
+test('cleanupForUninstall 递增 propEpoch 并等待在途 applyPropertiesDebounced 排干后再删目录', async () => {
+  const tmpRoot = makeTempDir('prism-we-drain-');
+  const dlcDir = path.join(tmpRoot, 'dlc');
+  fs.mkdirSync(path.join(dlcDir, 'wallpaper-scene-engine', 'rendered-cache'), { recursive: true });
+  saveSceneProperties('660001', { speed: 1 }, { baseDir: tmpRoot });
+
+  let execCalls = 0;
+  let releaseDetect;
+  let detectStarted;
+  const detectEntered = new Promise((r) => { detectStarted = r; });
+  const detectGate = new Promise((r) => { releaseDetect = r; });
+  const events = [];
+
+  try {
+    const svc = createWeBridgeService({
+      baseDir: tmpRoot,
+      dlcDir,
+      warmupMs: 0,
+      detectEnvironmentImpl: async () => {
+        events.push('detect_start');
+        detectStarted();
+        await detectGate;
+        events.push('detect_end');
+        return {
+          ok: true,
+          supported: true,
+          weExe: 'C:\\WE\\wallpaper64.exe',
+          ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+          encoders: { h264_nvenc: false, libx264: true },
+          captureModes: { gdigrab: true, ddagrab: false },
+        };
+      },
+      execFileImpl: (_file, args, _opts, cb) => {
+        if (Array.isArray(args) && args.includes('applyProperties')) execCalls += 1;
+        cb(null, '', '');
+      },
+    });
+
+    // 1) 待触发防抖桶 + 已进入 detectEnvironment 的在途任务
+    const pendingBucketP = svc.applyPropertiesDebounced('660002', { bloom: true }, { delayMs: 500, persist: true });
+    const inflightP = svc.applyPropertiesDebounced('660001', { speed: 9 }, { delayMs: 5, persist: true });
+    await detectEntered;
+
+    let cleanupResolved = false;
+    const cleanupP = svc.cleanupForUninstall({ clearProps: true }).then((res) => {
+      cleanupResolved = true;
+      events.push('cleanup_done');
+      return res;
+    });
+
+    // pendingBucketP 立即取消；在途任务未结束前 cleanupForUninstall 必须阻塞等待排干
+    const pendingRes = await pendingBucketP;
+    assert.equal(pendingRes.ok, false);
+    assert.equal(pendingRes.cancelled, true);
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(cleanupResolved, false, '在途 applyPropertiesDebounced 未排干前不得继续删目录');
+
+    releaseDetect();
+    const [inflightRes, cleanupRes] = await Promise.all([inflightP, cleanupP]);
+    assert.equal(inflightRes.ok, false);
+    assert.equal(inflightRes.cancelled, true);
+    assert.equal(execCalls, 0, 'propEpoch 过期后不得再下发 applyProperties');
+    assert.equal(cleanupRes.ok, true);
+    assert.equal(cleanupRes.removedCacheDir, true);
+    assert.equal(cleanupRes.removedPropsDir, true);
+    assert.equal(fs.existsSync(path.join(tmpRoot, 'we-scene-props')), false);
+    assert.ok(events.indexOf('detect_end') < events.indexOf('cleanup_done'));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

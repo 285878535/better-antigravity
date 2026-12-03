@@ -14,7 +14,8 @@ import {
   resolveWgcBridgeExePath,
 } from '../src/daemon/wallpaper-wgc-runner.mjs';
 import { detectWeEnvironment, computePropertiesHash } from '../src/daemon/wallpaper-we-bridge.mjs';
-import { installLocalEngineDlc } from '../src/daemon/dlc-manager-service.mjs';
+import { installLocalEngineDlc, uninstallDlcPackage } from '../src/daemon/dlc-manager-service.mjs';
+import { connectWs, sendBridgeControl } from '../src/daemon/wgc-transport.mjs';
 import { executePrismDockAction } from '../src/daemon/prism-dock-rpc.mjs';
 import { createWallpaperService } from '../vendor/wallpaper/wallpaper-service.mjs';
 
@@ -1404,6 +1405,556 @@ test('Live-QA 回归：resolveWgcBridgeExePath 优先 sidecarDataDir，且 rebin
       assert.ok(stopCalls.some((c) => c.closeWeWindow === true && c.forceCloseWeWindow === true && c.weExe === 'C:\\WE\\wallpaper64.exe'), 'rebind 超时退化必须以 forceCloseWeWindow=true 立即清理旧场景窗');
     } finally {
       await svc.dispose();
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Task B4: legacy manifest.json without integrity fails isSceneDlcInstalled, untrusted exe refused, and split controlToken stays private', async () => {
+  const tmp = makeTmp('prism-wgc-trust-');
+  const dlcDir = path.join(tmp, 'dlc');
+  const packDir = path.join(dlcDir, 'wallpaper-scene-engine');
+  const exePath = path.join(packDir, 'bin', 'obsidian-prism-wgc-bridge.exe');
+  const steamRoot = path.join(tmp, 'workshop', '431960');
+  const sceneDir = path.join(steamRoot, '881122');
+
+  try {
+    fs.mkdirSync(path.dirname(exePath), { recursive: true });
+    fs.mkdirSync(sceneDir, { recursive: true });
+    fs.writeFileSync(path.join(sceneDir, 'project.json'), JSON.stringify({ type: 'scene', title: 'Trust Scene', preview: 'preview.jpg' }));
+    makeSampleJpg(path.join(sceneDir, 'preview.jpg'));
+
+    // 1) Legacy manifest.json without integrity.files + untrusted binary -> fails isSceneDlcInstalled() and WGC binary verification
+    const untrustedBytes = Buffer.from('MZ-untrusted-binary');
+    fs.writeFileSync(path.join(packDir, 'manifest.json'), JSON.stringify({ id: 'wallpaper-scene-engine', version: '1.0.0' }));
+    fs.writeFileSync(exePath, untrustedBytes);
+
+    const untrustedRunner = createWgcRunner({ dlcDir });
+    assert.equal(untrustedRunner.isWgcBridgeReady(), false);
+    const untrustedStart = await untrustedRunner.startLiveBridge({
+      workshopId: '881122',
+      projectJsonPath: path.join(sceneDir, 'project.json'),
+      weExe: 'C:\\WE\\wallpaper64.exe',
+      ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+    });
+    assert.equal(untrustedStart.ok, false);
+    assert.equal(untrustedStart.code, 'wgc_bridge_untrusted');
+
+    const svcUntrusted = createWallpaperService({
+      baseDir: tmp,
+      dlcDir,
+      configPath: path.join(tmp, 'wallpaper.json'),
+      platform: 'win32',
+      detectEnvironmentImpl: async () => ({
+        ok: true, supported: true, weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+        preferredEncoder: 'libx264', wgcAvailable: false,
+      }),
+    });
+    try {
+      await svcUntrusted.handleRpc('authorize-steam', { path: steamRoot });
+      await svcUntrusted.handleRpc('scan-steam');
+      const envLegacy = await svcUntrusted.handleRpc('we-scene-env', {});
+      assert.equal(envLegacy.dlcInstalled, false);
+      const renderLegacy = await svcUntrusted.handleRpc('we-scene-render', { workshopId: '881122' });
+      assert.equal(renderLegacy.ok, false);
+      assert.equal(renderLegacy.code, 'scene-dlc-required');
+    } finally {
+      await svcUntrusted.dispose();
+    }
+
+    // 2) Valid signed engine DLC + trusted binary hash -> passes trust check, passes --control-token & --bake-dir, hides controlToken
+    const signedBytes = Buffer.from('MZ-signed-trusted-binary');
+    const signedHash = crypto.createHash('sha256').update(signedBytes).digest('hex');
+    fs.writeFileSync(exePath, signedBytes);
+    fs.writeFileSync(path.join(packDir, 'dlc.manifest.json'), JSON.stringify({
+      id: 'wallpaper-scene-engine',
+      kind: 'engine-dlc',
+      name: 'Wallpaper Scene Engine',
+      version: '1.1.0',
+      minPrismVersion: '1.0.9',
+      license: 'GPL-3.0-only',
+      compat: { platforms: ['win32'], arch: ['x64'] },
+      capabilities: { controlToken: true, bakeDir: true },
+      integrity: { algorithm: 'sha256', files: { 'bin/obsidian-prism-wgc-bridge.exe': signedHash } },
+    }));
+    const trustedEngineReleases = {
+      'wallpaper-scene-engine': { files: { 'bin/obsidian-prism-wgc-bridge.exe': [signedHash] } },
+    };
+
+    const spawnedRecords = [];
+    const wsUrls = [];
+    let activeChild = null;
+    const trustedRunner = createWgcRunner({
+      dlcDir,
+      trustedEngineReleases,
+      stopGraceMs: 10,
+      openWaitMs: 0,
+      readyTimeoutMs: 250,
+      weBridge: { closeSceneWindow: async () => ({ ok: true }) },
+      execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+      spawnImpl: (_f, args) => {
+        if (Array.isArray(args) && args.includes('openWallpaper')) {
+          const w = new EventEmitter(); w.unref = () => {}; return w;
+        }
+        spawnedRecords.push([...args]);
+        activeChild = createFakeWgcChild({ autoReadyPort: 59444, readyDelayMs: 5 });
+        return activeChild;
+      },
+      wsConnectImpl: async (wsUrl, handlers) => {
+        wsUrls.push(wsUrl);
+        return {
+          send(raw) {
+            const msg = JSON.parse(String(raw));
+            if (msg.type === 'bake') {
+              queueMicrotask(() => handlers.onMessage?.(JSON.stringify({ type: 'bake_done', ok: true, outputPath: msg.outputPath, bytes: 128 })));
+            }
+            return true;
+          },
+          sendJson(obj) { return this.send(JSON.stringify(obj)); },
+          close() {},
+        };
+      },
+    });
+    try {
+      assert.equal(trustedRunner.isWgcBridgeReady(), true);
+      const startRes = await trustedRunner.startLiveBridge({
+        workshopId: '881122',
+        projectJsonPath: path.join(sceneDir, 'project.json'),
+        weExe: 'C:\\WE\\wallpaper64.exe',
+        ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      });
+      assert.equal(startRes.ok, true);
+      assert.equal('controlToken' in startRes, false, 'formatBridgeResult must NOT expose controlToken');
+      const active = trustedRunner.getActiveBridge();
+      assert.equal('controlToken' in active, false, 'getActiveBridge must NOT expose controlToken');
+
+      const args = spawnedRecords[0];
+      const streamTok = args[args.indexOf('--token') + 1];
+      const ctrlTok = args[args.indexOf('--control-token') + 1];
+      const bakeDir = args[args.indexOf('--bake-dir') + 1];
+      assert.equal(streamTok, startRes.token);
+      assert.match(ctrlTok, /^[0-9a-f]{48}$/);
+      assert.notEqual(ctrlTok, streamTok);
+      assert.equal(bakeDir, path.join(dlcDir, 'wallpaper-scene-engine', 'rendered-cache'));
+
+      // Non-control connectWs uses read-only stream token; requestBakeViaWgc & WS control fallback use controlToken
+      await connectWs(active, {}, {}, { wsConnectImpl: async (u) => { wsUrls.push(u); return { close() {} }; } });
+      assert.ok(wsUrls[0].includes(`token=${streamTok}`));
+
+      const bakeRes = await trustedRunner.requestBakeViaWgc({ outputPath: path.join(tmp, 'out.mp4'), durationSec: 5 });
+      assert.equal(bakeRes.ok, true);
+      assert.ok(wsUrls[1].includes(`token=${ctrlTok}`), 'requestBakeViaWgc must connect with controlToken');
+
+      activeChild.stdin.destroyed = true;
+      await trustedRunner.setPaused(true);
+      assert.ok(wsUrls[2].includes(`token=${ctrlTok}`), 'WS control fallback must connect with controlToken');
+
+      const dummyBridge = { port: 59444, token: 'stream-only', controlToken: 'ctrl-only', exited: false };
+      let fallbackUrl = '';
+      await sendBridgeControl(dummyBridge, { type: 'pause' }, 100, {
+        wsConnectImpl: async (u) => { fallbackUrl = u; return { send() {}, close() {} }; },
+      });
+      assert.ok(fallbackUrl.includes('token=ctrl-only'));
+    } finally {
+      await trustedRunner.dispose();
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Task B4: pre-await epoch lock in we-scene-render & we-scene-switch-mode aborts stale ops and cleans bridge', async () => {
+  const tmp = makeTmp('prism-wgc-epoch-lock-');
+  const dlcDir = path.join(tmp, 'dlc');
+  const steamRoot = path.join(tmp, 'workshop', '431960');
+  const sceneDir = path.join(steamRoot, '882233');
+  fs.mkdirSync(sceneDir, { recursive: true });
+  fs.writeFileSync(path.join(sceneDir, 'project.json'), JSON.stringify({ type: 'scene', title: 'Epoch Scene', preview: 'preview.jpg' }));
+  makeSampleJpg(path.join(sceneDir, 'preview.jpg'));
+  assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32' }).ok, true);
+
+  let stopCalls = 0;
+  let bakeCalls = 0;
+  let startRenderCalls = 0;
+  let cancelRenderCalls = 0;
+  let activeBr = null;
+  let detectGate = null;
+  let bakeGate = null;
+  let startRenderGate = null;
+  let detectEntered = null;
+  let bakeEntered = null;
+  let startRenderEntered = null;
+
+  const svc = createWallpaperService({
+    baseDir: tmp,
+    dlcDir,
+    configPath: path.join(tmp, 'wallpaper.json'),
+    platform: 'win32',
+    weBridge: {
+      computePropertiesHash: () => 'abcdef012345',
+      detectEnvironment: async () => {
+        detectEntered?.();
+        if (detectGate) await detectGate;
+        return {
+          ok: true, supported: true, wgcAvailable: true,
+          weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe', preferredEncoder: 'libx264',
+        };
+      },
+      startSceneRender: async () => {
+        startRenderCalls += 1;
+        startRenderEntered?.();
+        if (startRenderGate) await startRenderGate;
+        return { ok: true, jobId: 'job-stale', status: 'completed', outputPath: path.join(dlcDir, 'wallpaper-scene-engine', 'rendered-cache', '882233_abcdef012345.mp4') };
+      },
+      cancelRender: async () => { cancelRenderCalls += 1; return { ok: true, cancelled: true }; },
+      closeSceneWindow: async () => ({ ok: true }),
+      cleanupForUninstall: async () => ({ ok: true }),
+      waitForRender: async () => ({ status: 'completed' }),
+      getRenderStatus: () => ({ ok: true, status: 'idle' }),
+    },
+    wgcRunner: {
+      isWgcBridgeReady: () => true,
+      getActiveBridge: () => activeBr,
+      getState: () => ({ state: activeBr ? 'ACTIVE_STREAMING' : 'IDLE', starting: false, baking: false }),
+      startLiveBridge: async ({ workshopId }) => {
+        activeBr = { workshopId, port: 59111, token: 'tok', width: 1280, height: 720, fps: 60, switchSeq: 1, state: 'ACTIVE_STREAMING' };
+        return { ok: true, ...activeBr };
+      },
+      requestBakeViaWgc: async ({ outputPath }) => {
+        bakeCalls += 1;
+        bakeEntered?.();
+        if (bakeGate) await bakeGate;
+        makeSampleMp4(outputPath);
+        return { ok: true, via: 'wgc', outputPath, bytes: 64 };
+      },
+      stopLiveBridge: async () => { stopCalls += 1; activeBr = null; return { ok: true }; },
+      enterWarmStandby: async () => ({ ok: true }),
+      cancelBake: () => true,
+      dispose: async () => {},
+    },
+  });
+
+  try {
+    await svc.handleRpc('authorize-steam', { path: steamRoot });
+    await svc.handleRpc('scan-steam');
+
+    // 1) Invalidate epoch during first detectEnvironment inside we-scene-render -> aborts before startLiveBridge / requestBakeViaWgc / startSceneRender
+    let releaseDetect1;
+    detectGate = new Promise((r) => { releaseDetect1 = r; });
+    const enteredDetect1 = new Promise((r) => { detectEntered = r; });
+    const renderP1 = svc.handleRpc('we-scene-render', { workshopId: '882233', slot: 'dark' });
+    await enteredDetect1;
+    await svc.suspendSceneDlc();
+    releaseDetect1();
+    const res1 = await renderP1;
+    assert.equal(res1.ok, false);
+    assert.equal(res1.code, 'scene_session_superseded');
+    assert.equal(bakeCalls, 0);
+    assert.equal(startRenderCalls, 0);
+
+    // 2) Invalidate epoch during requestBakeViaWgc -> deletes produced mp4, stops bridge, does NOT fall back to startSceneRender
+    detectGate = null;
+    detectEntered = null;
+    let releaseBake2;
+    bakeGate = new Promise((r) => { releaseBake2 = r; });
+    const enteredBake2 = new Promise((r) => { bakeEntered = r; });
+    const renderP2 = svc.handleRpc('we-scene-render', { workshopId: '882233', slot: 'dark' });
+    await enteredBake2;
+    await svc.suspendSceneDlc();
+    releaseBake2();
+    const res2 = await renderP2;
+    assert.equal(res2.ok, false);
+    assert.equal(res2.code, 'scene_session_superseded');
+    assert.equal(startRenderCalls, 0, 'stale WGC bake must NOT fall back to startSceneRender');
+    assert.equal(fs.existsSync(path.join(dlcDir, 'wallpaper-scene-engine', 'rendered-cache', '882233_abcdef012345.mp4')), false);
+    assert.ok(stopCalls >= 1);
+
+    // 3) Invalidate during we-scene-switch-mode (live-wgc detectEnvironment) -> stops bridge & returns scene_session_superseded
+    bakeGate = null;
+    bakeEntered = null;
+    let releaseDetect3;
+    detectGate = new Promise((r) => { releaseDetect3 = r; });
+    const enteredDetect3 = new Promise((r) => { detectEntered = r; });
+    const switchP3 = svc.handleRpc('we-scene-switch-mode', { mode: 'live-wgc', workshopId: '882233', slot: 'dark' });
+    await enteredDetect3;
+    await svc.suspendSceneDlc();
+    releaseDetect3();
+    const res3 = await switchP3;
+    assert.equal(res3.ok, false);
+    assert.equal(res3.code, 'scene_session_superseded');
+    assert.equal(svc.wgcRunner.getActiveBridge(), null);
+
+    // 3b) Invalidate during weBridge.startSceneRender -> cancels render & does not apply
+    let releaseStartRender;
+    startRenderGate = new Promise((r) => { releaseStartRender = r; });
+    const enteredStartRender = new Promise((r) => { startRenderEntered = r; });
+    const origReqBake = svc.wgcRunner.requestBakeViaWgc;
+    svc.wgcRunner.requestBakeViaWgc = null;
+    const renderP3b = svc.handleRpc('we-scene-render', { workshopId: '882233', slot: 'dark' });
+    await enteredStartRender;
+    await svc.suspendSceneDlc();
+    releaseStartRender();
+    const res3b = await renderP3b;
+    svc.wgcRunner.requestBakeViaWgc = origReqBake;
+    startRenderGate = null;
+    startRenderEntered = null;
+    assert.equal(res3b.ok, false);
+    assert.equal(res3b.code, 'scene_session_superseded');
+    assert.ok(cancelRenderCalls >= 1);
+
+    // 4) Uninstall DLC during detectEnvironment -> returns scene-dlc-required
+    let releaseDetect4;
+    detectGate = new Promise((r) => { releaseDetect4 = r; });
+    const enteredDetect4 = new Promise((r) => { detectEntered = r; });
+    const renderP4 = svc.handleRpc('we-scene-render', { workshopId: '882233', slot: 'dark' });
+    await enteredDetect4;
+    await uninstallDlcPackage('wallpaper-scene-engine', {
+      dlcDir,
+      geminiConfigDir: tmp,
+      stopRuntime: async () => { await svc.cleanupSceneDlc(); },
+    });
+    releaseDetect4();
+    const res4 = await renderP4;
+    assert.equal(res4.ok, false);
+    assert.equal(res4.code, 'scene-dlc-required');
+  } finally {
+    await svc.dispose();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('P1-6, P1-7 & P1-8: legacy 1.0.0 WGC omits --control-token/--bake-dir, bake filters mismatched requestId + C# /control isolation, and unreaped child blocks dual bridge', async () => {
+  const tmp = makeTmp('prism-wgc-p1-');
+  const dlcDir = path.join(tmp, 'dlc');
+  const packDir = path.join(dlcDir, 'wallpaper-scene-engine');
+  const exePath = path.join(packDir, 'bin', 'obsidian-prism-wgc-bridge.exe');
+  const steamRoot = path.join(tmp, 'workshop', '431960');
+  const sceneDir = path.join(steamRoot, '883344');
+
+  try {
+    fs.mkdirSync(path.dirname(exePath), { recursive: true });
+    fs.mkdirSync(sceneDir, { recursive: true });
+    fs.writeFileSync(path.join(sceneDir, 'project.json'), JSON.stringify({ type: 'scene', title: 'P1 Scene', preview: 'preview.jpg' }));
+    makeSampleJpg(path.join(sceneDir, 'preview.jpg'));
+
+    // 1) P1-6: signed 1.0.0 binary omits --control-token and --bake-dir
+    const legacyBytes = Buffer.from('MZ-signed-1.0.0-legacy');
+    const legacyHash = crypto.createHash('sha256').update(legacyBytes).digest('hex');
+    fs.writeFileSync(exePath, legacyBytes);
+    fs.writeFileSync(path.join(packDir, 'dlc.manifest.json'), JSON.stringify({
+      id: 'wallpaper-scene-engine',
+      kind: 'engine-dlc',
+      name: 'Wallpaper Scene Engine',
+      version: '1.0.0',
+      minPrismVersion: '1.0.9',
+      license: 'GPL-3.0-only',
+      compat: { platforms: ['win32'], arch: ['x64'] },
+      integrity: { algorithm: 'sha256', files: { 'bin/obsidian-prism-wgc-bridge.exe': legacyHash } },
+    }));
+    const legacySpawnArgs = [];
+    const legacyUrls = [];
+    const legacyRunner = createWgcRunner({
+      dlcDir,
+      trustedEngineReleases: { 'wallpaper-scene-engine': { files: { 'bin/obsidian-prism-wgc-bridge.exe': [legacyHash] } } },
+      stopGraceMs: 10,
+      openWaitMs: 0,
+      readyTimeoutMs: 250,
+      weBridge: { closeSceneWindow: async () => ({ ok: true }) },
+      execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+      spawnImpl: (_f, args) => {
+        legacySpawnArgs.push([...args]);
+        return createFakeWgcChild({ autoReadyPort: 59455, readyDelayMs: 5 });
+      },
+      wsConnectImpl: async (u) => { legacyUrls.push(u); return { send() {}, close() {} }; },
+    });
+    try {
+      const legacyStart = await legacyRunner.startLiveBridge({
+        workshopId: '883344', projectJsonPath: path.join(sceneDir, 'project.json'),
+        weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      });
+      assert.equal(legacyStart.ok, true);
+      assert.equal(legacySpawnArgs[0].includes('--control-token'), false, '1.0.0 legacy EXE must NOT receive --control-token');
+      assert.equal(legacySpawnArgs[0].includes('--bake-dir'), false, '1.0.0 legacy EXE must NOT receive --bake-dir');
+      await sendBridgeControl({ port: 59455, token: legacyStart.token, controlToken: '', exited: false }, { type: 'pause' }, 100, {
+        wsConnectImpl: async (u) => { legacyUrls.push(u); return { send() {}, close() {} }; },
+      });
+      assert.ok(legacyUrls[0].includes('/stream?token=' + legacyStart.token));
+    } finally {
+      await legacyRunner.dispose();
+    }
+
+    // 2) P1-7: requestId correlation ignores mismatched late bake_done/bake_progress + C# Program.cs/LocalWebSocketServer.cs control-only broadcast
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const csharpServerSrc = fs.readFileSync(path.join(repoRoot, 'tools', 'wgc-scene-bridge', 'LocalWebSocketServer.cs'), 'utf8');
+    const csharpProgSrc = fs.readFileSync(path.join(repoRoot, 'tools', 'wgc-scene-bridge', 'Program.cs'), 'utf8');
+    assert.match(csharpServerSrc, /BroadcastControlTextJson[\s\S]*IsControlAuthorized/);
+    assert.match(csharpProgSrc, /BroadcastControlTextJson/);
+    assert.match(csharpProgSrc, /requestId/);
+
+    const sentBakePayloads = [];
+    const progressPct = [];
+    const reqRunner = createWgcRunner({
+      dlcDir,
+      supportsControlToken: true,
+      wgcBridgeExe: exePath,
+      stopGraceMs: 10,
+      openWaitMs: 0,
+      readyTimeoutMs: 250,
+      weBridge: { closeSceneWindow: async () => ({ ok: true }) },
+      execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+      spawnImpl: () => createFakeWgcChild({ autoReadyPort: 59456, readyDelayMs: 5 }),
+      wsConnectImpl: async (_u, handlers) => ({
+        send(raw) {
+          const msg = JSON.parse(String(raw));
+          sentBakePayloads.push(msg);
+          if (msg.type === 'bake') {
+            queueMicrotask(() => {
+              handlers.onMessage?.(JSON.stringify({ type: 'bake_progress', pct: 88, requestId: 'stale-other-req' }));
+              handlers.onMessage?.(JSON.stringify({ type: 'bake_done', ok: true, outputPath: 'C:\\stale\\bad.mp4', bytes: 9, requestId: 'stale-other-req' }));
+              handlers.onMessage?.(JSON.stringify({ type: 'bake_progress', pct: 42, requestId: msg.requestId }));
+              handlers.onMessage?.(JSON.stringify({ type: 'bake_done', ok: true, outputPath: msg.outputPath, bytes: 256, requestId: msg.requestId }));
+            });
+          }
+          return true;
+        },
+        close() {},
+      }),
+    });
+    try {
+      assert.equal((await reqRunner.startLiveBridge({
+        workshopId: '883344', projectJsonPath: path.join(sceneDir, 'project.json'),
+        weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      })).ok, true);
+      const bakeRes = await reqRunner.requestBakeViaWgc({
+        outputPath: path.join(tmp, 'req-match.mp4'), durationSec: 4,
+        onProgress: (p) => progressPct.push(p.pct),
+      });
+      assert.equal(bakeRes.ok, true);
+      assert.ok(sentBakePayloads[0].requestId);
+      assert.equal(bakeRes.requestId, sentBakePayloads[0].requestId);
+      assert.equal(bakeRes.bytes, 256);
+      assert.deepEqual(progressPct, [42]);
+    } finally {
+      await reqRunner.dispose();
+    }
+
+    // 3) P1-8: stubborn child failing to exit blocks spawning a second concurrent bridge until real exit fires
+    let stubbornChild = null;
+    let spawnCount = 0;
+    const unreapedRunner = createWgcRunner({
+      dlcDir,
+      wgcBridgeExe: exePath,
+      stopGraceMs: 10,
+      openWaitMs: 0,
+      readyTimeoutMs: 250,
+      weBridge: { closeSceneWindow: async () => ({ ok: true }) },
+      execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+      spawnImpl: (_f, args) => {
+        if (Array.isArray(args) && args.includes('openWallpaper')) {
+          const w = new EventEmitter(); w.unref = () => {}; return w;
+        }
+        spawnCount += 1;
+        const p = createFakeWgcChild({ autoReadyPort: 59457, readyDelayMs: 5 });
+        p.exitCode = null;
+        p.signalCode = null;
+        p.kill = () => false;
+        stubbornChild = p;
+        return p;
+      },
+    });
+    try {
+      assert.equal((await unreapedRunner.startLiveBridge({
+        workshopId: '883344', projectJsonPath: path.join(sceneDir, 'project.json'),
+        weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      })).ok, true);
+      const stopFail = await unreapedRunner.stopLiveBridge({ closeWeWindow: false });
+      assert.equal(stopFail.ok, false);
+      assert.equal(stopFail.code, 'wgc_stop_failed');
+      assert.equal(stopFail.unreaped, true);
+      assert.equal(unreapedRunner.getState().unreaped, true);
+
+      const secondStart = await unreapedRunner.startLiveBridge({
+        workshopId: '883344', projectJsonPath: path.join(sceneDir, 'project.json'),
+        weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      });
+      assert.equal(secondStart.ok, false);
+      assert.equal(secondStart.code, 'wgc_stop_failed');
+      assert.equal(spawnCount, 1, 'Must NOT spawn second bridge while prior child is unreaped');
+
+      stubbornChild.exitCode = 0;
+      stubbornChild.emit('exit', 0, null);
+      assert.equal(unreapedRunner.getState().unreaped, false);
+      const thirdStart = await unreapedRunner.startLiveBridge({
+        workshopId: '883344', projectJsonPath: path.join(sceneDir, 'project.json'),
+        weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      });
+      assert.equal(thirdStart.ok, true);
+      assert.equal(spawnCount, 2);
+      stubbornChild.exitCode = 0;
+      stubbornChild.emit('exit', 0, null);
+    } finally {
+      if (stubbornChild) { stubbornChild.exitCode = 0; stubbornChild.emit('exit', 0, null); }
+      await unreapedRunner.dispose();
+    }
+
+    // 4) P1-A / P1-B / P1-E: 1.0.5 engine-dlc with capabilities.controlToken=true passes --control-token;
+    // target_closed keeps exited=false while child stays alive (blocks dual spawn via unreaped); C# CancelActiveBake checks requestId
+    const csharpBakeSrc = fs.readFileSync(path.join(repoRoot, 'tools', 'wgc-scene-bridge', 'BakeRecorder.cs'), 'utf8');
+    assert.match(csharpBakeSrc, /CancelActiveBake\(string\?\s*requestId/);
+    assert.match(csharpBakeSrc, /_activeRequestId/);
+    assert.match(csharpProgSrc, /CancelActiveBake\(reqId\)/);
+
+    const signed105Bytes = Buffer.from('MZ-signed-1.0.5-cap');
+    const signed105Hash = crypto.createHash('sha256').update(signed105Bytes).digest('hex');
+    fs.writeFileSync(exePath, signed105Bytes);
+    fs.writeFileSync(path.join(packDir, 'dlc.manifest.json'), JSON.stringify({
+      id: 'wallpaper-scene-engine', kind: 'engine-dlc', name: 'Wallpaper Scene Engine',
+      version: '1.0.5', minPrismVersion: '1.0.9', license: 'GPL-3.0-only',
+      compat: { platforms: ['win32'], arch: ['x64'] },
+      protocolVersion: 2,
+      capabilities: { controlToken: true },
+      integrity: { algorithm: 'sha256', files: { 'bin/obsidian-prism-wgc-bridge.exe': signed105Hash } },
+    }));
+    const capSpawnArgs = [];
+    let tcStubbornChild = null;
+    const capRunner = createWgcRunner({
+      dlcDir,
+      trustedEngineReleases: { 'wallpaper-scene-engine': { files: { 'bin/obsidian-prism-wgc-bridge.exe': [signed105Hash] } } },
+      stopGraceMs: 10, openWaitMs: 0, readyTimeoutMs: 250,
+      weBridge: { closeSceneWindow: async () => ({ ok: true }) },
+      execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+      spawnImpl: (_f, args) => {
+        if (Array.isArray(args) && args.includes('openWallpaper')) { const w = new EventEmitter(); w.unref = () => {}; return w; }
+        capSpawnArgs.push([...args]);
+        const p = createFakeWgcChild({ autoReadyPort: 59458, readyDelayMs: 5 });
+        p.exitCode = null; p.signalCode = null; p.kill = () => false;
+        tcStubbornChild = p;
+        return p;
+      },
+    });
+    try {
+      assert.equal((await capRunner.startLiveBridge({
+        workshopId: '883344', projectJsonPath: path.join(sceneDir, 'project.json'),
+        weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      })).ok, true);
+      assert.equal(capSpawnArgs[0].includes('--control-token'), true, 'P1-A: capabilities.controlToken must survive verifyDlcPackage on 1.0.5');
+      tcStubbornChild.stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'target_closed', reason: 'capture_item_closed', workshopId: '883344', wePid: 999999991 })}\n`));
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(capRunner.getActiveBridge(), null);
+      assert.equal(capRunner.getState().unreaped, true, 'P1-B: target_closed while child alive must retain unreaped guard');
+      const blocked = await capRunner.startLiveBridge({
+        workshopId: '883344', projectJsonPath: path.join(sceneDir, 'project.json'),
+        weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+      });
+      assert.equal(blocked.ok, false);
+      assert.equal(blocked.code, 'wgc_stop_failed');
+      assert.equal(capSpawnArgs.length, 1);
+      tcStubbornChild.exitCode = 0;
+      tcStubbornChild.emit('exit', 0, null);
+    } finally {
+      if (tcStubbornChild) { tcStubbornChild.exitCode = 0; tcStubbornChild.emit('exit', 0, null); }
+      await capRunner.dispose();
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

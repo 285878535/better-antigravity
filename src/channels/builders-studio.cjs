@@ -22,6 +22,10 @@ const {
   PERIODIC_PICKER_2D_MODULE_FILES,
   resolvePeriodicPickerMode,
 } = require('./registry.cjs');
+const {
+  PERIODIC_3D_MIN_VERSION,
+  PERIODIC_3D_TRUSTED_FILES,
+} = require('../config/dlc-trust-roots.cjs');
 const { createWallpaperChannelBuilders } = require('./builders-wallpaper.cjs');
 
 const PERIODIC_PICKER_ALL_GLOBALS_STR =
@@ -38,6 +42,13 @@ const PERIODIC_3D_DLC_ID = 'periodic-keyboard-3d';
 const MAX_PERIODIC_DLC_BYTES = 64 * 1024 * 1024;
 const MAX_PERIODIC_METADATA_BYTES = 64 * 1024;
 const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
+const parseSemverCore = (raw) => {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(String(raw || '').trim());
+  if (!m) return null;
+  const nums = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return nums.every(Number.isSafeInteger) ? nums : null;
+};
+const compareSemver = (a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
 
 function readVerifiedPeriodic3d({ homeDir = os.homedir(), dlcDir, rootDir = path.resolve(__dirname, '..', '..') } = {}) {
   const dlcRoot = dlcDir || path.join(homeDir, '.gemini', 'antigravity', 'sidecar_data', 'obsidian-prism', 'dlc');
@@ -64,6 +75,9 @@ function readVerifiedPeriodic3d({ homeDir = os.homedir(), dlcDir, rootDir = path
     const manifestHash = sha256(manifestData);
     if (meta?.id !== PERIODIC_3D_DLC_ID || meta.sleeping === true || meta.manifestSha256 !== manifestHash) return null;
     const manifest = JSON.parse(manifestData.toString('utf8').replace(/^\uFEFF/, ''));
+    const manifestCore = parseSemverCore(manifest?.version);
+    const minCore = parseSemverCore(PERIODIC_3D_MIN_VERSION);
+    if (!manifestCore || !minCore || compareSemver(manifestCore, minCore) < 0) return null;
     const files = manifest?.integrity?.files;
     if (manifest?.id !== meta.id || manifest.kind !== 'ui-addon' || manifest.parentModule !== 'periodicModelPicker'
       || manifest.version !== meta.version || manifest.sleeping === true || manifest.integrity?.algorithm !== 'sha256'
@@ -74,7 +88,11 @@ function readVerifiedPeriodic3d({ homeDir = os.homedir(), dlcDir, rootDir = path
       if (remaining <= 0) return null;
       const file = readFile(path.join(dir, name), remaining);
       remaining -= file.length;
-      if (remaining < 0 || sha256(file) !== files[name]) return null;
+      const digest = sha256(file);
+      const trustedHashes = Object.hasOwn(PERIODIC_3D_TRUSTED_FILES, name) ? PERIODIC_3D_TRUSTED_FILES[name] : null;
+      if (remaining < 0 || digest !== files[name] || !Array.isArray(trustedHashes) || !trustedHashes.includes(digest)) {
+        return null;
+      }
       contents.set(name, file);
     }
     return { dir, manifestHash, contents };

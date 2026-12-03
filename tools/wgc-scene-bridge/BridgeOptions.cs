@@ -10,6 +10,8 @@ internal sealed class BridgeOptions
     public string WindowTitle { get; init; } = "ObsidianPrismScene";
     public int Port { get; init; }
     public string Token { get; init; } = string.Empty;
+    public string ControlToken { get; init; } = string.Empty;
+    public string BakeDir { get; init; } = string.Empty;
     public int Fps { get; init; } = 60;
     public string CaptureMode { get; init; } = "auto";
     public int Width { get; init; } = 1920;
@@ -24,6 +26,10 @@ internal sealed class BridgeOptions
         var windowTitle = "ObsidianPrismScene";
         var port = 0;
         var token = string.Empty;
+        var controlToken = string.Empty;
+        var controlTokenProvided = false;
+        var bakeDir = string.Empty;
+        var bakeDirProvided = false;
         var fps = 60;
         var captureMode = "auto";
         var width = 1920;
@@ -64,6 +70,14 @@ internal sealed class BridgeOptions
                     break;
                 case "--token":
                     token = val.Trim();
+                    break;
+                case "--control-token":
+                    controlTokenProvided = true;
+                    controlToken = val.Trim();
+                    break;
+                case "--bake-dir":
+                    bakeDirProvided = true;
+                    bakeDir = val.Trim();
                     break;
                 case "--fps":
                     if (!int.TryParse(val, out fps) || fps < 1 || fps > 120)
@@ -139,6 +153,28 @@ internal sealed class BridgeOptions
             error = "--token must be a 48-character hex string";
             return false;
         }
+        if (controlTokenProvided)
+        {
+            if (string.IsNullOrEmpty(controlToken) || controlToken.Length != 48 || !IsHexString(controlToken))
+            {
+                options = new BridgeOptions();
+                error = "--control-token must be a 48-character hex string";
+                return false;
+            }
+            if (string.Equals(controlToken, token, StringComparison.OrdinalIgnoreCase))
+            {
+                options = new BridgeOptions();
+                error = "--control-token must differ from --token";
+                return false;
+            }
+        }
+        var normalizedBakeDir = string.Empty;
+        if (bakeDirProvided && !BakeRecorder.TryValidateBakeDir(bakeDir, out normalizedBakeDir, out var bakeDirErr))
+        {
+            options = new BridgeOptions();
+            error = $"Invalid --bake-dir: {bakeDirErr}";
+            return false;
+        }
         if (encoder is not ("h264_nvenc" or "libx264"))
         {
             options = new BridgeOptions();
@@ -155,6 +191,8 @@ internal sealed class BridgeOptions
             WindowTitle = windowTitle,
             Port = port,
             Token = token,
+            ControlToken = controlToken,
+            BakeDir = normalizedBakeDir,
             Fps = fps,
             CaptureMode = captureMode,
             Width = width,

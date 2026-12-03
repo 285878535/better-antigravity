@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   WORKSHOP_ID_RE,
   isPlainObject,
+  isStrictlyWithinDir,
 } from '../../vendor/wallpaper/media-security.mjs';
 import { validateBakedSceneVideoPath } from '../../vendor/wallpaper/media-stream.mjs';
 import { resolveAuthorizedSteamItem } from '../../vendor/wallpaper/steam-connector.mjs';
@@ -38,6 +39,7 @@ export function createWeSceneRpcHelper(deps) {
 
   const pendingApplyByJobId = new Map();
   let sceneSessionEpoch = 0;
+  let activeSceneRenderCount = 0;
   let lastViewport = { width: 0, height: 0 };
   const noteViewport = (p) => {
     const vw = Number(p?.viewportWidth), vh = Number(p?.viewportHeight);
@@ -58,27 +60,18 @@ export function createWeSceneRpcHelper(deps) {
 
   function isSceneDlcInstalled() {
     try {
-      const packDir = path.join(dlcDir, 'wallpaper-scene-engine');
-      const newManifest = path.join(packDir, 'dlc.manifest.json');
-      const oldManifest = path.join(packDir, 'manifest.json');
-      if (!fs.existsSync(newManifest) && !fs.existsSync(oldManifest) && (pluginDir || legacyDlcDir)) {
-        verifyDlcPackage('wallpaper-scene-engine', { dlcDir, pluginDir, legacyDlcDir });
-      }
-      if (fs.existsSync(newManifest)) {
-        return Boolean(verifyDlcPackage('wallpaper-scene-engine', { dlcDir, pluginDir, legacyDlcDir }).ok);
-      }
-      if (!fs.existsSync(oldManifest)) return false;
-      const raw = JSON.parse(fs.readFileSync(oldManifest, 'utf8').replace(/^\uFEFF/, '') || '{}');
-      if (raw && (raw.integrity || (raw.minPrismVersion && raw.license))) {
-        return Boolean(verifyDlcPackage('wallpaper-scene-engine', { dlcDir, pluginDir, legacyDlcDir }).ok);
-      }
-      return true;
+      return Boolean(verifyDlcPackage('wallpaper-scene-engine', { dlcDir, pluginDir, legacyDlcDir }).ok);
     } catch { return false; }
   }
 
   function invalidatePendingSceneOps() {
     sceneSessionEpoch += 1;
+    const hadPending = pendingApplyByJobId.size > 0 || activeSceneRenderCount > 0;
     pendingApplyByJobId.clear();
+    if (hadPending) {
+      try { Promise.resolve(weBridge?.cancelRender?.()).catch(() => {}); } catch {}
+    }
+    return sceneSessionEpoch;
   }
 
   function isPathUnderRenderedCache(rawPath) {
@@ -255,7 +248,10 @@ export function createWeSceneRpcHelper(deps) {
 
   const { applyBakedSceneToSlot, handleBakeAction } = createWeSceneBakeHandler({
     renderedCacheDir, validateOpts, wgcRunner, weBridge, normalizeSlotName, getConfig, getConfigSync,
-    isDisposed, getSceneSessionEpoch: () => sceneSessionEpoch, isSceneDlcInstalled, dlcErr, notSceneErr,
+    isDisposed, getSceneSessionEpoch: () => sceneSessionEpoch, invalidatePendingSceneOps,
+    onRenderEnter: () => { activeSceneRenderCount += 1; },
+    onRenderLeave: () => { activeSceneRenderCount = Math.max(0, activeSceneRenderCount - 1); },
+    isSceneDlcInstalled, dlcErr, notSceneErr,
     resolveSteamSceneItem, buildProjectMeta, detectWeExeSafe, prepareSceneProps, inspectScenePropsAndCache,
     resolveSceneSize, buildLiveSceneDescriptor, setLiveSlotState, stopLiveBridgeClean, savePatch, pendingApplyByJobId,
   });
@@ -266,13 +262,9 @@ export function createWeSceneRpcHelper(deps) {
     const cfg = getConfig();
     const hookTheme = typeof safeHooks.getActiveTheme === 'function' ? safeHooks.getActiveTheme() : '';
     const hostTheme = hookTheme || (typeof getActiveTheme === 'function' ? getActiveTheme() : '') || (typeof input.activeTheme === 'string' && input.activeTheme.trim() ? input.activeTheme.trim() : '');
-    const activeEffSlot = cfg.syncLightDarkSlot ? 'dark' : (hostTheme ? normalizeSlotName(hostTheme) : '');
-    const resolveTargetSlot = () => (
-      Object.prototype.hasOwnProperty.call(input, 'slot')
-        ? normalizeSlotName(input.slot)
-        : (cfg.syncLightDarkSlot ? 'dark' : normalizeSlotName(hostTheme || 'dark'))
-    );
-    const isActiveSlot = (sk) => (activeEffSlot ? sk === activeEffSlot : (!getLiveSceneState?.() || getLiveSceneState()?.slot === sk));
+    const activeEffSlot = 'dark';
+    const resolveTargetSlot = () => 'dark';
+    const isActiveSlot = (sk) => normalizeSlotName(sk) === 'dark';
     const notifyBroadcast = async (cfgSnap) => {
       if (!cfgSnap || typeof cfgSnap !== 'object') return;
       if (typeof safeHooks.onConfigChanged === 'function') await Promise.resolve(safeHooks.onConfigChanged(cfgSnap)).catch(() => {});
@@ -422,5 +414,9 @@ export function createWeSceneRpcHelper(deps) {
 
   function clearPending() { pendingApplyByJobId.clear(); }
 
-  return { propsStore, isSceneDlcInstalled, isPathUnderRenderedCache, prepareSceneProps, inspectScenePropsAndCache, reconcileActiveLiveScene, handleAction, clearPending, invalidatePendingSceneOps, noteViewport, resolveSceneSize };
+  return {
+    propsStore, isSceneDlcInstalled, isPathUnderRenderedCache, prepareSceneProps, inspectScenePropsAndCache,
+    reconcileActiveLiveScene, handleAction, clearPending, invalidatePendingSceneOps,
+    getSceneSessionEpoch: () => sceneSessionEpoch, noteViewport, resolveSceneSize,
+  };
 }

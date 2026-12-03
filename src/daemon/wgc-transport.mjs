@@ -24,10 +24,10 @@ function waitForExit(child, timeoutMs) {
   });
 }
 
-export function killChildSync(child) {
-  if (!child || child.killed) return;
+export function killChildSync(child, signal = 'SIGTERM') {
+  if (!child || (signal === 'SIGTERM' && child.killed)) return;
   try {
-    if (typeof child.kill === 'function') child.kill('SIGTERM');
+    if (typeof child.kill === 'function') child.kill(signal);
   } catch {
     try { child.kill?.(); } catch {}
   }
@@ -35,12 +35,17 @@ export function killChildSync(child) {
 
 export async function terminateChildAndAwaitExit(child, { graceMs = 600, waitExitTimeoutMs = 1500 } = {}) {
   if (await waitForExit(child, graceMs)) return true;
-  killChildSync(child);
-  return waitForExit(child, Math.max(500, waitExitTimeoutMs));
+  killChildSync(child, 'SIGTERM');
+  if (await waitForExit(child, Math.max(500, waitExitTimeoutMs))) return true;
+  killChildSync(child, 'SIGKILL');
+  return waitForExit(child, Math.max(250, Math.min(500, waitExitTimeoutMs)));
 }
 
 export async function connectWs(bridge, handlers = {}, connectOpts = {}, { wsConnectImpl } = {}) {
-  const wsUrl = `ws://127.0.0.1:${bridge.port}/stream?token=${encodeURIComponent(bridge.token)}`;
+  const useControl = connectOpts?.control === true && Boolean(bridge.controlToken);
+  const activeToken = useControl ? bridge.controlToken : bridge.token;
+  const endpoint = useControl ? '/control' : '/stream';
+  const wsUrl = `ws://127.0.0.1:${bridge.port}${endpoint}?token=${encodeURIComponent(activeToken)}`;
   if (typeof wsConnectImpl === 'function') return Promise.resolve(wsConnectImpl(wsUrl, handlers, connectOpts));
   return connectLoopbackWebSocket(wsUrl, handlers, connectOpts);
 }
@@ -51,9 +56,9 @@ export async function sendBridgeControl(bridge, payload, timeoutMs = 250, opts =
   if (stdin && typeof stdin.write === 'function' && !stdin.destroyed) {
     try { stdin.write(`${JSON.stringify(payload)}\n`); return true; } catch {}
   }
-  if (bridge.port > 0 && bridge.token) {
+  if (bridge.port > 0 && (bridge.controlToken || bridge.token)) {
     try {
-      const ws = await connectWs(bridge, {}, { connectTimeoutMs: timeoutMs }, opts);
+      const ws = await connectWs(bridge, {}, { connectTimeoutMs: timeoutMs, control: true }, opts);
       const sent = sendWsMessage(ws, payload);
       try { ws?.close?.(1000); } catch {}
       return sent;
@@ -179,7 +184,6 @@ export function attachBridgeEventListener(bridge, { logStderr, onSwitchAck, onTa
         });
       } else if (message.event === 'target_closed') {
         bridge.targetClosed = true;
-        bridge.exited = true;
         try { bridge.cleanupStdout?.(); } catch {}
         for (const [sequence, waiter] of bridge.switchWaiters?.entries?.() || []) {
           bridge.switchWaiters.delete(sequence);

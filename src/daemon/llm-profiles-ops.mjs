@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertNoSymlink, atomicWriteFileExclusiveSync } from '../security/net-guard.mjs';
+import { createProxyFetch, redactProxySecrets } from '../../sidecars/daemon/proxy-fetch.mjs';
 import { formatDockHumanError } from './dock-human-errors.mjs';
 
 const BINDINGS = ['thought', 'suggester', 'promptEnhancer'];
@@ -50,22 +51,103 @@ async function parseModels(response) {
   return [...new Set(models.filter((id) => typeof id === 'string').map((id) => id.trim()).filter(Boolean))].sort();
 }
 
-export async function requestModelsViaProxy(url, init, pinnedIp) {
-  if (new URL(url).protocol !== 'https:' || !pinnedIp) return null;
-  const { ThoughtTranslatorService } = await import('../../vendor/thought-translator/translator-service.mjs');
-  proxyResolver ??= new ThoughtTranslatorService();
-  const proxy = await proxyResolver._resolveProxyForUrlAsync(url);
-  if (!proxy) return null;
-  // Keep validation, TLS verification and Host on the original URL. Only the
-  // tunnel's destination uses the address vetted by the outbound guard.
-  const authorityHost = pinnedIp.includes(':') ? `[${pinnedIp}]` : pinnedIp;
-  const transport = Object.create(proxyResolver);
-  transport._openConnectTunnel = (info, authority, authHeader, signal) =>
-    proxyResolver._openConnectTunnel(info, `${authorityHost}${authority.slice(authority.lastIndexOf(':'))}`, authHeader, signal);
-  transport._resolveSocks5ConnectHost = () => pinnedIp;
-  return transport._fetchViaProxy(url, init, proxy).catch(() => {
-    throw Object.assign(new Error('Proxy request failed'), { code: 'proxy_error' });
+function resolveThoughtConfigFile(opts = {}) {
+  if (opts.thoughtConfigFile) return opts.thoughtConfigFile;
+  if (opts.configDir) {
+    const primary = path.join(opts.configDir, 'obsidian-prism-thought.json');
+    if (!opts.legacyConfigDir || fs.existsSync(primary)) return primary;
+    return path.join(opts.legacyConfigDir, 'obsidian-prism-thought.json');
+  }
+  return undefined;
+}
+
+function formatProxyOverrideConfig(proxy) {
+  if (!proxy || typeof proxy !== 'object') return null;
+  let url = proxy.href || '';
+  if (!url && proxy.protocol && proxy.hostname && proxy.port) {
+    const auth = proxy.username || proxy.password
+      ? `${encodeURIComponent(proxy.username || '')}:${encodeURIComponent(proxy.password || '')}@`
+      : '';
+    const host = proxy.hostname.includes(':') && !proxy.hostname.startsWith('[') ? `[${proxy.hostname}]` : proxy.hostname;
+    url = `${proxy.protocol}//${auth}${host}:${proxy.port}/`;
+  }
+  return url ? { proxyMode: 'custom', customProxyUrl: url } : null;
+}
+
+function createConfiguredProxyFetch(opts = {}, proxyOverride = null) {
+  const overrideCfg = formatProxyOverrideConfig(proxyOverride);
+  return createProxyFetch({
+    env: opts.env || (overrideCfg && !opts.proxyConfig ? {} : process.env),
+    platform: opts.platform,
+    execFileFn: opts.execFileFn,
+    execFileAsyncFn: opts.execFileAsyncFn,
+    thoughtConfigFile: resolveThoughtConfigFile(opts),
+    readFileFn: opts.readFileFn,
+    getConfig: opts.getConfig,
+    config: opts.proxyConfig || overrideCfg || undefined,
+    dnsLookup: opts.dnsLookup,
+    tlsOptions: opts.tlsOptions,
+    maxResponseBytes: opts.maxResponseBytes,
+    directFetchFn: () => { throw new Error('Proxy unavailable'); },
   });
+}
+
+export async function resolveConfiguredProxy(url, opts = {}) {
+  if (opts.proxyResolver) {
+    if (typeof opts.proxyResolver === 'function') return opts.proxyResolver(url, opts.signal);
+    if (typeof opts.proxyResolver.resolveProxyForUrl === 'function') return opts.proxyResolver.resolveProxyForUrl(url, opts.signal);
+    if (typeof opts.proxyResolver._resolveProxyForUrlAsync === 'function') return opts.proxyResolver._resolveProxyForUrlAsync(url, opts.signal);
+  }
+  const pf = typeof opts.proxyFetch === 'function' ? opts.proxyFetch : createConfiguredProxyFetch(opts);
+  if (typeof pf.resolveProxyForUrl === 'function') return pf.resolveProxyForUrl(url, opts.signal);
+  return null;
+}
+
+export async function requestModelsViaProxy(url, init = {}, pinnedIp = '', opts = {}) {
+  if (new URL(url).protocol !== 'https:') return null;
+  const proxy = opts.proxy !== undefined ? opts.proxy : await resolveConfiguredProxy(url, { ...opts, signal: init?.signal });
+  const hasCustomProxyFetch = typeof opts.proxyFetch === 'function';
+  const customFetchFallback = hasCustomProxyFetch && typeof opts.proxyFetch.resolveProxyForUrl !== 'function' && Boolean(opts.allowUnresolvedForProxy);
+  if (!proxy && !customFetchFallback) return null;
+  if (!pinnedIp && !proxy && !opts.allowUnresolvedForProxy) return null;
+
+  const reqInit = { ...init, redirect: 'manual' };
+  try {
+    if (hasCustomProxyFetch) {
+      return await opts.proxyFetch(url, reqInit);
+    }
+    if (pinnedIp) {
+      const { ThoughtTranslatorService } = await import('../../vendor/thought-translator/translator-service.mjs');
+      const hasCustomTranslatorOpts = Boolean(
+        opts.env || opts.platform || opts.execFileFn || opts.execFileAsyncFn
+        || opts.thoughtConfigFile || opts.configDir || opts.legacyConfigDir || opts.tlsOptions || opts.dnsLookup
+      );
+      const resolver = hasCustomTranslatorOpts
+        ? new ThoughtTranslatorService({
+            configFile: resolveThoughtConfigFile(opts),
+            proxyEnv: opts.env,
+            proxyPlatform: opts.platform,
+            proxyExecFile: opts.execFileFn,
+            proxyExecFileAsync: opts.execFileAsyncFn,
+            proxyTlsOptions: opts.tlsOptions,
+            dnsLookup: opts.dnsLookup,
+          })
+        : (proxyResolver ??= new ThoughtTranslatorService());
+      // Keep validation, TLS verification and Host on the original URL. Only the
+      // tunnel's destination uses the address vetted by the outbound guard.
+      const authorityHost = pinnedIp.includes(':') ? `[${pinnedIp}]` : pinnedIp;
+      const transport = Object.create(resolver);
+      transport._openConnectTunnel = (info, authority, authHeader, signal) =>
+        resolver._openConnectTunnel(info, `${authorityHost}${authority.slice(authority.lastIndexOf(':'))}`, authHeader, signal);
+      transport._resolveSocks5ConnectHost = () => pinnedIp;
+      return await transport._fetchViaProxy(url, reqInit, proxy);
+    }
+    const pf = createConfiguredProxyFetch(opts, proxy);
+    return await pf(url, reqInit);
+  } catch (err) {
+    const safeMsg = redactProxySecrets(err?.message || String(err || 'Proxy request failed'), proxy);
+    throw Object.assign(new Error(safeMsg || 'Proxy request failed'), { code: 'proxy_error' });
+  }
 }
 
 export async function fetchModels(service, draftOrId, opts = {}) {

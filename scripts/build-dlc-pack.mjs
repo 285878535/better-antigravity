@@ -10,7 +10,7 @@ import { buildZip } from './build-common.mjs';
 import { PERIODIC_3D_ONLY_FILES } from '../src/channels/builders-studio.cjs';
 
 const PACK_ID = 'periodic-keyboard-3d';
-const PACK_VERSION = '1.0.0';
+const PACK_VERSION = '1.1.0';
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function readSources(rootDir) {

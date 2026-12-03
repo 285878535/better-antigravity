@@ -13,6 +13,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const liveSceneMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'live-scene-stage.js'));
 const wpClientMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'wallpaper-client.js'));
 const { computeAspectMatchedSceneSize } = await import('../src/daemon/wallpaper-wgc-runner.mjs');
+const { installLocalEngineDlc } = await import('../src/daemon/dlc-manager-service.mjs');
 const { createWallpaperService } = await import('../vendor/wallpaper/wallpaper-service.mjs');
 
 const { mapClientPointToSceneNormalized, parseObjectPosition } = liveSceneMod;
@@ -275,9 +276,10 @@ test('wallpaper-service 与 we-scene-rpc 视口匹配分辨率联动（select-st
   const sceneDir = path.join(steamRoot, '300001');
   const dlcDir = path.join(tmpRoot, 'dlc');
   fs.mkdirSync(sceneDir, { recursive: true });
-  fs.mkdirSync(path.join(dlcDir, 'wallpaper-scene-engine', 'bin'), { recursive: true });
-  fs.writeFileSync(path.join(dlcDir, 'wallpaper-scene-engine', 'manifest.json'), '{}');
-  fs.writeFileSync(path.join(dlcDir, 'wallpaper-scene-engine', 'bin', 'obsidian-prism-wgc-bridge.exe'), 'stub');
+  assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmpRoot, dlcDir, platform: 'win32' }).ok, true);
+  const mockWgcExe = path.join(tmpRoot, 'mock-bin', 'obsidian-prism-wgc-bridge.exe');
+  fs.mkdirSync(path.dirname(mockWgcExe), { recursive: true });
+  fs.writeFileSync(mockWgcExe, 'stub');
   fs.writeFileSync(path.join(sceneDir, 'project.json'), JSON.stringify({ title: 'Scene VP', type: 'scene', file: 'scene.json', preview: 'preview.jpg' }));
   fs.writeFileSync(path.join(sceneDir, 'preview.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]));
 
@@ -285,7 +287,7 @@ test('wallpaper-service 与 we-scene-rpc 视口匹配分辨率联动（select-st
   let activeBr = null;
   const mockRunner = {
     isWgcBridgeReady: () => true,
-    resolveExePath: () => path.join(dlcDir, 'wallpaper-scene-engine', 'bin', 'obsidian-prism-wgc-bridge.exe'),
+    resolveExePath: () => mockWgcExe,
     getActiveBridge: () => activeBr,
     getState: () => ({ state: activeBr ? 'ACTIVE_STREAMING' : 'IDLE', starting: false, baking: false, activeBridge: activeBr }),
     async startLiveBridge(params) {

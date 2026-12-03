@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { revertDlcConfig, revertWallpaperConfig } from './dlc-config.mjs';
+import { PERIODIC_3D_MIN_VERSION, PERIODIC_3D_TRUSTED_FILES } from '../config/dlc-trust-roots.cjs';
 import { PERIODIC_3D_ONLY_FILES } from '../channels/builders-studio.cjs';
 import { humanError } from './dlc-errors.mjs';
 
@@ -100,11 +101,23 @@ function scanThemeCssUrls(source, relPath) {
 function scanCss(buffer, themePath = null) {
   const source = Buffer.from(buffer).toString('utf8');
   if (/[^\u0000-\x7f]/.test(source)) return 'non_ascii_css';
-  if (/:has\s*\(/i.test(source)) return 'css_has_selector';
-  if (/@import\s+(?:url\s*\(\s*)?['"]?https?:/i.test(source)) return 'external_css_import';
-  if (themePath && /javascript\s*:|expression\s*\(/i.test(source)) return 'active_css_content';
-  return themePath ? scanThemeCssUrls(source, themePath) : null;
+  const stripped = source.replace(/\/\*[\s\S]*?\*\//g, ' ');
+  if (/:has\s*\(/i.test(source) || /:has\s*\(/i.test(stripped)) return 'css_has_selector';
+  if (/@(?:\\|import(?![\w-])[^;\n{}]*\\)/i.test(stripped)) return 'external_css_import';
+  if (/@import(?![\w-])\s*(?:url\s*\(\s*)?['"]?\s*(?:https?:|\/\/|data:|blob:|javascript:|ftp:|file:)/i.test(stripped)) {
+    return 'external_css_import';
+  }
+  if (/javascript\s*:|expression\s*\(/i.test(stripped)) return 'active_css_content';
+  return scanThemeCssUrls(source, themePath || 'entry.css');
 }
+
+const parseSemverCore = (raw) => {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(String(raw || '').trim());
+  if (!m) return null;
+  const nums = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return nums.every(Number.isSafeInteger) ? nums : null;
+};
+const compareSemver = (a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
 
 const uiAddon = Object.freeze({
   kind: 'ui-addon',
@@ -112,19 +125,13 @@ const uiAddon = Object.freeze({
   allowedExtensions: freezeList(['.js', '.css', '.json', '.png', '.webp', '.woff2', '.glsl', '.md', '.txt']),
   officialTrustedReleases: Object.freeze({
     'periodic-keyboard-3d': Object.freeze({
-      files: Object.freeze({
-        'pbr-grain-assets.js': freezeList(['42bb4854a3be43537f2c29a5218b5670bfd3a420028e3c6067fab994a3132a53']),
-        'audio-fx.js': freezeList(['4a63607e6b214a3db938a930053e7054361412fcf14e62b22e169db826c42d09']),
-        'oled-cyber-screen.js': freezeList(['023ff73b8273d15f843503a3bb26076cbad37b506cba5e04a981884dbefb70c8']),
-        'keyboard-3d-gl.js': freezeList(['5e4c7d024256a85cf150746cc54ab72e9dbb3452fc44070b568a42ab1c4543f9']),
-        'bento-ui.js': freezeList(['89d9bebe94193a3a86655d55d21296d9b88ea2c2dfd32898d51389983ce24eb0']),
-        'periodic-picker.js': freezeList(['fe072b1e6dd7da3c23def262245aa9d7d493aed920920b7fb4125ff413923d9c']),
-      }),
+      minVersion: PERIODIC_3D_MIN_VERSION,
+      files: PERIODIC_3D_TRUSTED_FILES,
     }),
   }),
   staticSecurityScan(relPath, buffer) {
     const ext = path.posix.extname(relPath);
-    const reason = ext === '.js' ? scanJs(buffer) : ext === '.css' ? scanCss(buffer) : null;
+    const reason = ext === '.js' ? scanJs(buffer) : ext === '.css' ? scanCss(buffer, relPath) : null;
     return reason ? fail('dlc_static_security_failed', { reason }) : { ok: true };
   },
   activate: callLifecycle('activate'),
@@ -140,6 +147,9 @@ const engineDlc = Object.freeze({
   officialTrustedBinaries: Object.freeze({
     'wallpaper-scene-engine': Object.freeze({
       files: Object.freeze({
+        // v1.0.0 signed legacy binary hash (keeps --token-only protocol compat).
+        // When CI rebuilds WGC C# v1.1.0 (--control-token / --bake-dir / /control + requestId),
+        // append or update the newly signed binary SHA-256 here alongside the release manifest.
         'bin/obsidian-prism-wgc-bridge.exe': freezeList(['11a2cb29bef0986125dd916ec77bc45dd9ce8bd06b241499e0c3f99e997d4b83']),
       }),
     }),
@@ -208,7 +218,7 @@ export function validateDlcPackageFiles(manifest, files, opts = {}) {
     if (!trust.ok) return trust;
   }
   if (manifest.kind === 'ui-addon') {
-    const trust = verifyTrustedUiAddonFiles(manifest.id, fileMap, opts);
+    const trust = verifyTrustedUiAddonFiles(manifest.id, fileMap, { ...opts, packVersion: manifest?.version });
     if (!trust.ok) return trust;
   }
   return { ok: true };
@@ -216,12 +226,18 @@ export function validateDlcPackageFiles(manifest, files, opts = {}) {
 
 export function verifyTrustedUiAddonFiles(packId, files, opts = {}) {
   if (packId !== 'periodic-keyboard-3d') return { ok: true };
-  if (opts.remoteCatalogVerified === true) return { ok: true };
   const fileMap = files instanceof Map ? files : new Map(Object.entries(files || {}));
   const injected = isPlainObject(opts.trustedUiReleases) ? opts.trustedUiReleases : {};
   const baseRelease = Object.hasOwn(uiAddon.officialTrustedReleases, packId) ? uiAddon.officialTrustedReleases[packId] : null;
   const addedRelease = Object.hasOwn(injected, packId) ? injected[packId] : null;
   const release = isPlainObject(addedRelease) ? addedRelease : baseRelease;
+  if (!isPlainObject(addedRelease) && release?.minVersion && opts.packVersion !== undefined && opts.packVersion !== null) {
+    const curCore = parseSemverCore(opts.packVersion);
+    const minCore = parseSemverCore(release.minVersion);
+    if (!curCore || (minCore && compareSemver(curCore, minCore) < 0)) {
+      return fail('dlc_untrusted_ui_addon', { id: packId, locale: opts.locale, reason: 'untrusted_ui_addon_version' });
+    }
+  }
   const trustedFiles = isPlainObject(release?.files) ? release.files : null;
   if (!trustedFiles) return fail('dlc_untrusted_ui_addon', { id: packId, locale: opts.locale, reason: 'missing_trusted_files' });
   const required = Object.keys(trustedFiles);
@@ -265,16 +281,24 @@ export function verifyTrustedEngineFiles(packId, files, opts = {}) {
   if (localReceipt) return { ok: true };
   const required = Object.keys(trustedFiles || {});
   if (!required.length) return fail('dlc_untrusted_engine_binary', { id: packId, locale: opts.locale, reason: 'missing_trusted_files' });
-  const native = [...files.keys()].filter((rel) => DLC_NATIVE_EXTENSIONS.includes(path.posix.extname(rel)));
-  for (const rel of new Set([...required, ...native])) {
-    const value = files.get(rel), accepted = trustedFiles[rel];
+  const excluded = (rel) => DLC_MANIFEST_FILES.includes(rel) || rel === '.dlc-meta.json';
+  const actual = [...files.keys()].filter((rel) => !excluded(rel));
+  for (const rel of new Set([...required, ...actual])) {
+    if (!Object.hasOwn(trustedFiles, rel)) {
+      return fail('dlc_untrusted_engine_binary', { id: packId, locale: opts.locale, file: rel, reason: 'untrusted_file_name' });
+    }
     if (!files.has(rel)) {
       return fail('dlc_untrusted_engine_binary', { id: packId, locale: opts.locale, file: rel, reason: 'missing_trusted_file' });
     }
+    const value = files.get(rel), accepted = trustedFiles[rel];
     const digest = typeof opts.sha256Hex === 'function' ? opts.sha256Hex(Buffer.isBuffer(value) ? value : Buffer.from(value)) : '';
     if (!Array.isArray(accepted) || !accepted.includes(digest)) {
       return fail('dlc_untrusted_engine_binary', { id: packId, locale: opts.locale, file: rel, reason: 'untrusted_binary_hash' });
     }
+  }
+  if (!addedRelease && opts.checkZipHash !== false && zipHashes.length === 0
+    && opts.isZipInstall === true && opts.remoteCatalogVerified !== true && opts.sha256Verified !== true) {
+    return fail('dlc_untrusted_engine_binary', { id: packId, locale: opts.locale, reason: 'untrusted_zip_hash' });
   }
   return { ok: true };
 }
@@ -314,6 +338,7 @@ export function prepareDlcZipInstall(zipBuf, opts, deps) {
   const fileCheck = validateDlcPackageFiles(check.manifest, fileMap, {
     sha256Hex: deps.sha256Hex, trustedEngineReleases: opts.trustedEngineReleases,
     trustedUiReleases: opts.trustedUiReleases, remoteCatalogVerified: opts.remoteCatalogVerified === true,
+    sha256Verified: opts.sha256Verified === true, isZipInstall: true,
     zipSha256: actualSha, locale: opts.locale,
   });
   return fileCheck.ok ? { ok: true, manifest: check.manifest, parsed, actualSha } : fileCheck;
@@ -394,6 +419,7 @@ export function isPlainDlcObject(value) {
 }
 
 export function commitValidatedDlcEntries(entries, manifest, dlcDir, meta, deps) {
+  const renameDir = typeof deps.renameSync === 'function' ? deps.renameSync : fs.renameSync;
   const writeExclusive = (filePath, data) => {
     const fd = fs.openSync(filePath, 'wx', 0o600);
     try { fs.writeFileSync(fd, data); try { fs.fsyncSync(fd); } catch {} } finally { fs.closeSync(fd); }
@@ -424,9 +450,9 @@ export function commitValidatedDlcEntries(entries, manifest, dlcDir, meta, deps)
     writeExclusive(path.join(stagingDir, '.dlc-meta.json'), Buffer.from(metaJson, 'utf8'));
     if (targetExists) {
       backupDir = path.join(dlcDir, `.backup-${manifest.id}-${process.pid}-${nonce}`);
-      fs.renameSync(targetDir, backupDir);
+      renameDir(targetDir, backupDir);
       try {
-        fs.renameSync(stagingDir, targetDir);
+        renameDir(stagingDir, targetDir);
         stagingDir = null;
         if (manifest.id === 'wallpaper-scene-engine' && manifest.kind === 'engine-dlc') {
           const prevCacheDir = path.join(backupDir, 'rendered-cache');
@@ -434,27 +460,60 @@ export function commitValidatedDlcEntries(entries, manifest, dlcDir, meta, deps)
             const cacheStat = fs.lstatSync(prevCacheDir);
             if (cacheStat.isSymbolicLink() || !cacheStat.isDirectory()) throw new Error('refused_symlink_migration');
             assertSafeEngineRuntimeCacheDir(prevCacheDir, 'refused_symlink_migration');
-            fs.renameSync(prevCacheDir, path.join(targetDir, 'rendered-cache'));
+            renameDir(prevCacheDir, path.join(targetDir, 'rendered-cache'));
           }
         }
       } catch (error) {
+        let rollbackError = null;
         try {
           if (fs.existsSync(targetDir)) removeTree(targetDir);
-          fs.renameSync(backupDir, targetDir);
-        } catch {}
+          renameDir(backupDir, targetDir);
+        } catch (rbErr) {
+          rollbackError = rbErr;
+        }
+        const preservedBackupDir = backupDir;
         backupDir = null;
+        if (rollbackError) {
+          throw Object.assign(
+            new Error(
+              `DLC update failed (${String(error?.message || error)}) and rollback restore failed (${String(rollbackError?.message || rollbackError)}). `
+              + `Preserved backup at: ${preservedBackupDir}`
+            ),
+            {
+              code: 'dlc_rollback_failed',
+              cause: error,
+              rollbackError,
+              backupDir: preservedBackupDir,
+              targetDir,
+            }
+          );
+        }
         throw error;
       }
       removeTree(backupDir);
       backupDir = null;
     } else {
-      fs.renameSync(stagingDir, targetDir);
+      renameDir(stagingDir, targetDir);
       stagingDir = null;
     }
     deps.clearMigrationTombstone(manifest.id, dlcDir);
     return { ok: true, id: manifest.id, version: manifest.version, manifest, fileCount: entries.length, totalBytes: meta.totalBytes || 0, sha256: meta.sha256 || '', installDir: targetDir };
   } catch (error) {
-    return { ok: false, error: String(error?.message || 'dlc_extract_failed') };
+    return {
+      ok: false,
+      ...(error?.code ? { code: error.code } : {}),
+      error: String(error?.message || 'dlc_extract_failed'),
+      ...(error?.backupDir ? {
+        backupDir: error.backupDir,
+        targetDir: error.targetDir,
+        rollbackFailed: true,
+        recoverySteps: [
+          'Close any process or viewer locking the DLC directory.',
+          `Move or rename "${error.backupDir}" back to "${error.targetDir}", or retry reinstalling the DLC.`,
+          'Verify DLC integrity after restore.',
+        ],
+      } : {}),
+    };
   } finally {
     removeTree(stagingDir);
     removeTree(backupDir);

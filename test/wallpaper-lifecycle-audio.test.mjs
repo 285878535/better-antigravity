@@ -14,6 +14,7 @@ import {
 } from '../src/daemon/wallpaper-scene-ledger.mjs';
 import { createWgcRunner } from '../src/daemon/wallpaper-wgc-runner.mjs';
 import { createWeBridgeService } from '../src/daemon/wallpaper-we-bridge.mjs';
+import { installLocalEngineDlc } from '../src/daemon/dlc-manager-service.mjs';
 import { clearWeConfigParseCache, readWeNativeOverrides } from '../src/daemon/wallpaper-we-props-store.mjs';
 import { createWallpaperService } from '../vendor/wallpaper/wallpaper-service.mjs';
 
@@ -333,10 +334,10 @@ test('selectSteamItem switchEpoch monotonic guard rejects superseded switch', as
   fs.writeFileSync(path.join(sceneB, 'preview.jpg'), tinyJpg);
 
   const dlcDir = path.join(root, 'dlc');
-  const manifestDir = path.join(dlcDir, 'wallpaper-scene-engine');
-  fs.mkdirSync(path.join(manifestDir, 'bin'), { recursive: true });
-  fs.writeFileSync(path.join(manifestDir, 'manifest.json'), JSON.stringify({ id: 'wallpaper-scene-engine', version: '1.0.0' }));
-  fs.writeFileSync(path.join(manifestDir, 'bin', 'obsidian-prism-wgc-bridge.exe'), Buffer.from('MZ'));
+  assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: root, dlcDir, platform: 'win32' }).ok, true);
+  const mockWgcExe = path.join(root, 'mock-bin', 'obsidian-prism-wgc-bridge.exe');
+  fs.mkdirSync(path.dirname(mockWgcExe), { recursive: true });
+  fs.writeFileSync(mockWgcExe, Buffer.from('MZ'));
 
   let envDelaySeq = 0;
   const svc = createWallpaperService({
@@ -350,7 +351,7 @@ test('selectSteamItem switchEpoch monotonic guard rejects superseded switch', as
       await new Promise((r) => setTimeout(r, mySeq === 1 ? 60 : 5));
       return {
         ok: true, supported: true, weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
-        preferredEncoder: 'libx264', wgcAvailable: true, wgcBridgeExe: path.join(manifestDir, 'bin', 'obsidian-prism-wgc-bridge.exe'),
+        preferredEncoder: 'libx264', wgcAvailable: true, wgcBridgeExe: mockWgcExe,
       };
     },
     wgcRunner: {

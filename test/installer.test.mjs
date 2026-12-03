@@ -2630,3 +2630,137 @@ test(
     }
   }
 );
+
+test('C# & Swift features 嵌套校验、63 键对齐与 InstallManifest 默认受保护名单同步', (t) => {
+  // 1) 静态校验 Swift 与 C# 源码同步覆盖 features 校验与默认受保护名单
+  const swiftCdp = fs.readFileSync(path.join(ROOT_DIR, 'installer', 'macos', 'Common', 'CdpClient.swift'), 'utf8');
+  assert.match(swiftCdp, /static func validateFeaturesConfig\(/);
+  assert.match(swiftCdp, /dockWidthPx/);
+  assert.match(swiftCdp, /if key == "features"\s*\{\s*return validateFeaturesConfig\(value\) != nil\s*\}/);
+
+  const swiftManifest = fs.readFileSync(path.join(ROOT_DIR, 'installer', 'macos', 'Common', 'InstallManifest.swift'), 'utf8');
+  for (const protectedEntry of ['"project-partitions.json"', '"llm-profiles.json"', '".bundle-cache/"']) {
+    assert.ok(swiftManifest.includes(protectedEntry), `InstallManifest.swift missing ${protectedEntry}`);
+  }
+
+  // 2) 若当前平台具备 .NET Framework csc.exe，则实际编译运行 C# 校验 features 与 InstallManifestHelper
+  if (process.platform !== 'win32') {
+    t.skip('Windows C# compiler (csc.exe) unavailable on this platform');
+    return;
+  }
+  const winDir = process.env.WINDIR || 'C:\\Windows';
+  const csc = [
+    path.join(winDir, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'),
+    path.join(winDir, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe'),
+  ].find((p) => fs.existsSync(p));
+  if (!csc) {
+    t.skip('Windows C# compiler (csc.exe) unavailable on this platform');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-cs-sync-'));
+  try {
+    const cfgDir = path.join(tmpDir, 'cfg');
+    fs.mkdirSync(cfgDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(cfgDir, 'manifest.json'),
+      JSON.stringify({ version: '1.0.9', styleId: 'ag-prism-css', settingBinding: '__agPrismSetting', parts: ['ui-runtime.js'] }),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(cfgDir, 'config.json'),
+      JSON.stringify({
+        features: { wallpaper: 'on', dockWidthPx: 440, extraBool: true },
+      }),
+      'utf8'
+    );
+
+    const probeCs = path.join(tmpDir, 'SyncProbe.cs');
+    const probeExe = path.join(tmpDir, 'sync-probe.exe');
+    fs.writeFileSync(
+      probeCs,
+      [
+        'using System;',
+        'using System.Collections.Generic;',
+        'using System.IO;',
+        'using AgyClaudeStyle;',
+        'using AgyClaudeStyle.Installer;',
+        'class SyncProbe {',
+        '  static void Main(string[] args) {',
+        '    Console.OutputEncoding = System.Text.Encoding.UTF8;',
+        '    string dir = args[0];',
+        '    var m = PluginManifest.Load(dir);',
+        '    var readCfg = CdpHelper.ReadConfig(dir, m);',
+        '    var okFeat = new Dictionary<string, object>(StringComparer.Ordinal) { { "wallpaper", "off" }, { "dockWidthPx", 380 }, { "customFlag", false } };',
+        '    var badWidthLow = new Dictionary<string, object>(StringComparer.Ordinal) { { "dockWidthPx", 379 } };',
+        '    var badWidthHigh = new Dictionary<string, object>(StringComparer.Ordinal) { { "dockWidthPx", 561 } };',
+        '    var badWallpaper = new Dictionary<string, object>(StringComparer.Ordinal) { { "wallpaper", "maybe" } };',
+        '    var badProto = new Dictionary<string, object>(StringComparer.Ordinal) { { "constructor", true } };',
+        '    var badType = new Dictionary<string, object>(StringComparer.Ordinal) { { "extra", "yes" } };',
+        '    bool updated = CdpHelper.UpdateConfigBatch(dir, m, new Dictionary<string, object>(StringComparer.Ordinal) {',
+        '      { "features", new Dictionary<string, object>(StringComparer.Ordinal) { { "wallpaper", false }, { "dockWidthPx", 460 } } }',
+        '    });',
+        '    var persisted = MiniJson.ParseObject(File.ReadAllText(Path.Combine(dir, "config.json"), System.Text.Encoding.UTF8));',
+        '    var outObj = new Dictionary<string, object>(StringComparer.Ordinal) {',
+        '      { "readFeatures", readCfg.ContainsKey("features") ? readCfg["features"] : null },',
+        '      { "okFeat", CdpHelper.ValidateConfigEntry(m, "features", okFeat) },',
+        '      { "badWidthLow", CdpHelper.ValidateConfigEntry(m, "features", badWidthLow) },',
+        '      { "badWidthHigh", CdpHelper.ValidateConfigEntry(m, "features", badWidthHigh) },',
+        '      { "badWallpaper", CdpHelper.ValidateConfigEntry(m, "features", badWallpaper) },',
+        '      { "badProto", CdpHelper.ValidateConfigEntry(m, "features", badProto) },',
+        '      { "badType", CdpHelper.ValidateConfigEntry(m, "features", badType) },',
+        '      { "badScalar", CdpHelper.ValidateConfigEntry(m, "features", true) },',
+        '      { "updated", updated },',
+        '      { "persistedFeatures", persisted.ContainsKey("features") ? persisted["features"] : null },',
+        '      { "protPartitions", InstallManifestHelper.IsProtectedUserPath("project-partitions.json", null) },',
+        '      { "protLlm", InstallManifestHelper.IsProtectedUserPath("llm-profiles.json", null) },',
+        '      { "protCacheDir", InstallManifestHelper.IsProtectedUserPath(".bundle-cache/chunk.json", null) },',
+        '      { "protUnrelated", InstallManifestHelper.IsProtectedUserPath("ui-runtime.js", null) }',
+        '    };',
+        '    Console.Write(MiniJson.Stringify(outObj, false));',
+        '  }',
+        '}',
+      ].join('\n'),
+      'utf8'
+    );
+
+    execFileSync(
+      csc,
+      [
+        '/nologo',
+        '/utf8output',
+        '/codepage:65001',
+        '/warnaserror',
+        '/target:exe',
+        `/out:${probeExe}`,
+        '/r:System.dll',
+        '/r:System.Core.dll',
+        '/r:System.Net.Http.dll',
+        '/r:System.IO.Compression.dll',
+        path.join(ROOT_DIR, 'installer', 'common', 'MiniJson.cs'),
+        path.join(ROOT_DIR, 'installer', 'common', 'CdpClient.cs'),
+        path.join(ROOT_DIR, 'installer', 'common', 'InstallManifest.cs'),
+        probeCs,
+      ],
+      { stdio: 'pipe' }
+    );
+
+    const out = JSON.parse(execFileSync(probeExe, [cfgDir], { encoding: 'utf8' }));
+    assert.deepEqual(out.readFeatures, { wallpaper: true, dockWidthPx: 440, extraBool: true });
+    assert.equal(out.okFeat, true);
+    assert.equal(out.badWidthLow, false);
+    assert.equal(out.badWidthHigh, false);
+    assert.equal(out.badWallpaper, false);
+    assert.equal(out.badProto, false);
+    assert.equal(out.badType, false);
+    assert.equal(out.badScalar, false);
+    assert.equal(out.updated, true);
+    assert.deepEqual(out.persistedFeatures, { wallpaper: false, dockWidthPx: 460 });
+    assert.equal(out.protPartitions, true);
+    assert.equal(out.protLlm, true);
+    assert.equal(out.protCacheDir, true);
+    assert.equal(out.protUnrelated, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

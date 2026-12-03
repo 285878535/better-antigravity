@@ -12,6 +12,7 @@ import {
   UpdateService,
   LATEST_RELEASE_API,
 } from '../sidecars/daemon/update-service.mjs';
+import { safeTrustedFetch } from '../src/dlc/dlc-zip.mjs';
 import {
   SYSTEM_PROXY_CACHE_TTL_MS,
   createProxyFetch,
@@ -620,4 +621,97 @@ test('proxyFetch routes plain HTTP requests, blocks default redirects, and clean
   assert.equal(Buffer.from(first.value).toString('utf8'), 'partial-');
   ac.abort();
   await assert.rejects(() => reader.read());
+});
+
+test('dlc-zip safeTrustedFetch routes through proxy without local DNS, strips auth on redirect, and blocks untrusted URLs', async (t) => {
+  const tlsPair = createTestTlsPair(['rmvdesi.github.io', 'objects.githubusercontent.com']);
+  const seenRequests = [];
+  const connectHosts = [];
+  let redirectEvil = false;
+
+  const originServer = https.createServer({ key: tlsPair.key, cert: tlsPair.cert }, (req, res) => {
+    seenRequests.push({ host: req.headers.host, url: req.url, auth: req.headers.authorization, cookie: req.headers.cookie });
+    if (req.url === '/obsidian-prism/dlc/pack.zip') {
+      res.writeHead(302, {
+        Location: redirectEvil
+          ? 'https://evil.example.com/bad.zip'
+          : 'https://objects.githubusercontent.com/dlc/pack-cdn.zip',
+      });
+      res.end();
+      return;
+    }
+    if (req.url === '/dlc/pack-cdn.zip') {
+      res.writeHead(200, { 'Content-Type': 'application/zip' });
+      res.end('PK-proxy-dlc-ok');
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const originAddr = await listenServer(originServer);
+  t.after(() => closeServer(originServer));
+
+  const activeSockets = new Set();
+  const proxyServer = http.createServer((_req, res) => { res.writeHead(405); res.end(); });
+  proxyServer.on('connect', (req, clientSocket, head) => {
+    activeSockets.add(clientSocket);
+    clientSocket.once('close', () => activeSockets.delete(clientSocket));
+    connectHosts.push(req.url);
+    if (String(req.url).startsWith('evil.example.com')) {
+      clientSocket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+      return;
+    }
+    const target = net.connect(originAddr.port, '127.0.0.1', () => {
+      clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (head?.length) target.write(head);
+      target.pipe(clientSocket);
+      clientSocket.pipe(target);
+    });
+    activeSockets.add(target);
+    target.once('close', () => { activeSockets.delete(target); if (!clientSocket.destroyed) clientSocket.destroy(); });
+    clientSocket.once('close', () => { if (!target.destroyed) target.destroy(); });
+    target.on('error', () => clientSocket.destroy());
+    clientSocket.on('error', () => target.destroy());
+  });
+  const proxyAddr = await listenServer(proxyServer);
+  t.after(async () => {
+    for (const s of activeSockets) try { s.destroy(); } catch {}
+    await closeServer(proxyServer);
+  });
+
+  const failingDns = async () => { throw Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' }); };
+  const proxyOpts = {
+    env: { HTTPS_PROXY: `http://127.0.0.1:${proxyAddr.port}` },
+    platform: 'linux',
+    thoughtConfigFile: path.join(os.tmpdir(), 'nonexistent-thought-cfg.json'),
+    dnsLookup: failingDns,
+    tlsOptions: { ca: tlsPair.cert },
+    headers: { 'User-Agent': 'Obsidian-Prism-DlcManager', Authorization: 'Bearer secret', Cookie: 'sid=123' },
+  };
+
+  // 1) Even with failing local DNS, active proxy sets allowUnresolvedForProxy and follows trusted CDN redirect while stripping Authorization/Cookie
+  const res = await safeTrustedFetch('https://rmvdesi.github.io/obsidian-prism/dlc/pack.zip', proxyOpts);
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), 'PK-proxy-dlc-ok');
+  assert.deepEqual(connectHosts, ['rmvdesi.github.io:443', 'objects.githubusercontent.com:443']);
+  assert.equal(seenRequests[0].auth, 'Bearer secret');
+  assert.equal(seenRequests[1].auth, undefined);
+  assert.equal(seenRequests[1].cookie, undefined);
+
+  // 2) Untrusted host and untrusted redirect are rejected BEFORE opening CONNECT tunnel
+  connectHosts.length = 0;
+  await assert.rejects(() => safeTrustedFetch('https://evil.example.com/pack.zip', proxyOpts), /untrusted_dlc_url/);
+  assert.deepEqual(connectHosts, []);
+
+  redirectEvil = true;
+  await assert.rejects(() => safeTrustedFetch('https://rmvdesi.github.io/obsidian-prism/dlc/pack.zip', proxyOpts), /untrusted_redirect_url/);
+  assert.deepEqual(connectHosts, ['rmvdesi.github.io:443']);
+
+  // 3) Without proxy, failing local DNS still rejects (no allowUnresolvedForProxy bypass)
+  await assert.rejects(
+    () => safeTrustedFetch('https://rmvdesi.github.io/obsidian-prism/dlc/pack.zip', {
+      env: {}, platform: 'linux', thoughtConfigFile: path.join(os.tmpdir(), 'nonexistent-thought-cfg.json'), dnsLookup: failingDns,
+    }),
+    /ENOTFOUND/
+  );
 });

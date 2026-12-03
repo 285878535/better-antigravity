@@ -605,6 +605,25 @@ enum CdpHelper {
         return order.filter { seen.contains($0) }.joined(separator: ",")
     }
 
+    static func validateFeaturesConfig(_ value: JsonValue) -> [String: JsonValue]? {
+        guard case .object(let dict) = value else { return nil }
+        var out: [String: JsonValue] = [:]
+        for (k, v) in dict {
+            if k == "__proto__" || k == "constructor" || k == "prototype" { return nil }
+            if k == "wallpaper" {
+                if case .bool(let b) = v { out[k] = .bool(b) }
+                else if let s = v.stringValue, s == "on" || s == "true" || s == "off" || s == "false" {
+                    out[k] = .bool(s == "on" || s == "true")
+                } else { return nil }
+            } else if k == "dockWidthPx" {
+                guard let iv = extractSchemaInteger(v), iv >= 380 && iv <= 560 else { return nil }
+                out[k] = .int(iv)
+            } else if case .bool = v { out[k] = v }
+            else { return nil }
+        }
+        return out
+    }
+
     private static func toBoolOnOff(_ val: JsonValue?) -> Bool {
         guard let v = val else { return true }
         if case .bool(let b) = v { return b }
@@ -621,6 +640,13 @@ enum CdpHelper {
 
     static func reconcileConfigAliases(_ raw: [String: JsonValue]) -> [String: JsonValue] {
         var out = raw
+        if case .object(var featDict) = out["features"] {
+            if let wVal = featDict["wallpaper"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               wVal == "on" || wVal == "true" || wVal == "off" || wVal == "false" {
+                featDict["wallpaper"] = .bool(wVal == "on" || wVal == "true")
+            }
+            out["features"] = .object(featDict)
+        }
         if let lang = out["language"] { out["lang"] = lang }
         else if let lang = out["lang"] { out["language"] = lang }
 
@@ -705,6 +731,10 @@ enum CdpHelper {
                     if v.boolValue != nil { cfg[k] = v }
                     continue
                 }
+                if k == "features" {
+                    if let normFeat = validateFeaturesConfig(v) { cfg[k] = .object(normFeat) }
+                    continue
+                }
                 let isKnown = builtinValidators[k] != nil || manifest.validators[k] != nil
                 if !isKnown || validateConfigEntry(manifest: manifest, key: k, value: v) {
                     cfg[k] = v
@@ -726,6 +756,7 @@ enum CdpHelper {
 
     static func validateConfigEntry(manifest: PluginManifest, key: String, value: JsonValue) -> Bool {
         guard !key.isEmpty else { return false }
+        if key == "features" { return validateFeaturesConfig(value) != nil }
         if key == "mascot" { return normalizeMascotConfigValue(value.stringValue) != nil }
         if key == "themeId" { return isValidThemeId(value.stringValue) }
         if key == "hiddenDockTabs" { return normalizeHiddenDockTabs(value.stringValue) != nil }
@@ -848,33 +879,15 @@ enum CdpHelper {
         let comm = runPsQuery(pid: pid, format: "comm=").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if comm.isEmpty { return false }
         let commBase = (comm as NSString).lastPathComponent
-        if commBase == "obsidian-prism-watcher" ||
-           comm.contains("obsidian-prism") ||
-           comm.contains("agy-claude-style") {
-            return true
-        }
+        if commBase == "obsidian-prism-watcher" || comm.contains("obsidian-prism") || comm.contains("agy-claude-style") { return true }
         if comm.contains("node") || comm.contains("watcher") {
-            let cmd = runPsQuery(pid: pid, format: "command=")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .replacingOccurrences(of: "\\", with: "/")
-                .lowercased()
+            let cmd = runPsQuery(pid: pid, format: "command=").trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\\", with: "/").lowercased()
             if cmd.isEmpty { return false }
-            if cmd.contains("obsidian-prism") ||
-               cmd.contains("antigravity-prism") ||
-               cmd.contains("agy-claude-style") ||
-               cmd.contains("sidecars/daemon/main.mjs") ||
-               cmd.contains("daemon/main.mjs") ||
-               cmd.contains("watch.js") {
-                return true
-            }
+            if cmd.contains("obsidian-prism") || cmd.contains("antigravity-prism") || cmd.contains("agy-claude-style") ||
+               cmd.contains("sidecars/daemon/main.mjs") || cmd.contains("daemon/main.mjs") || cmd.contains("watch.js") { return true }
             if !pluginDir.isEmpty {
-                let normPlugin = pluginDir
-                    .replacingOccurrences(of: "\\", with: "/")
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                    .lowercased()
-                if !normPlugin.isEmpty && cmd.contains(normPlugin) {
-                    return true
-                }
+                let normPlugin = pluginDir.replacingOccurrences(of: "\\", with: "/").trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+                if !normPlugin.isEmpty && cmd.contains(normPlugin) { return true }
             }
             return false
         }
@@ -884,17 +897,13 @@ enum CdpHelper {
             var hasPrismOwner = args.contains("obsidian-prism") || args.contains("antigravity-prism") || args.contains("agy-claude-style")
             if !hasPrismOwner && !pluginDir.isEmpty {
                 let normPlugin = pluginDir.replacingOccurrences(of: "\\", with: "/").lowercased()
-                if !normPlugin.isEmpty && args.contains(normPlugin) {
-                    hasPrismOwner = true
-                }
+                if !normPlugin.isEmpty && args.contains(normPlugin) { hasPrismOwner = true }
             }
             let hasDaemonEntry = args.contains("sidecars/daemon/main.mjs") || args.contains("/daemon/main.mjs") || args.contains("/watch.js")
             let matchedLock = (!pluginDir.isEmpty && readNativeDaemonPid(pluginDir: pluginDir) == pid) ||
                               (readNativeDaemonPid(pluginDir: getDefaultNativePluginDir()) == pid)
             if (hasPrismOwner || matchedLock) && hasDaemonEntry { return true }
-            if matchedLock && args.contains("sidecar_sdk/register_loader.js") && args.contains("main.mjs") {
-                return true
-            }
+            if matchedLock && args.contains("sidecar_sdk/register_loader.js") && args.contains("main.mjs") { return true }
             return false
         }
         return false
@@ -971,9 +980,7 @@ enum CdpHelper {
     static func isSymbolicLinkOrUnsafePath(_ path: String) -> Bool {
         guard !path.isEmpty else { return true }
         var st = stat()
-        if lstat(path, &st) != 0 {
-            return errno != ENOENT
-        }
+        if lstat(path, &st) != 0 { return errno != ENOENT }
         return (st.st_mode & S_IFMT) == S_IFLNK
     }
 
@@ -989,23 +996,16 @@ enum CdpHelper {
         } else {
             var scan = normDir
             for _ in 0..<64 {
-                if (scan as NSString).lastPathComponent.caseInsensitiveCompare(".gemini") == .orderedSame {
-                    stopRoot = scan
-                    break
-                }
+                if (scan as NSString).lastPathComponent.caseInsensitiveCompare(".gemini") == .orderedSame { stopRoot = scan; break }
                 let up = (scan as NSString).deletingLastPathComponent
                 if up.isEmpty || up == scan { break }
                 scan = up
             }
         }
-        var cur = normDir
-        var reachedStop = false
+        var cur = normDir, reachedStop = false
         for _ in 0..<64 {
             if isSymbolicLinkOrUnsafePath(cur) { return true }
-            if cur == stopRoot {
-                reachedStop = true
-                break
-            }
+            if cur == stopRoot { reachedStop = true; break }
             let parent = (cur as NSString).deletingLastPathComponent
             if parent.isEmpty || parent == cur { break }
             cur = parent
@@ -1206,32 +1206,23 @@ enum CdpHelper {
     }
 
     static func findFallbackNodeExecutable() -> String? {
-        let fm = FileManager.default
-        let home = fm.homeDirectoryForCurrentUser.path
+        let fm = FileManager.default, home = fm.homeDirectoryForCurrentUser.path
         var candidates: [String] = []
         if let pathEnv = ProcessInfo.processInfo.environment["PATH"], !pathEnv.isEmpty {
             for seg in pathEnv.split(separator: ":") {
                 let dir = String(seg).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !dir.isEmpty {
-                    candidates.append((dir as NSString).appendingPathComponent("node"))
-                }
+                if !dir.isEmpty { candidates.append((dir as NSString).appendingPathComponent("node")) }
             }
         }
-        candidates.append("/opt/homebrew/bin/node")
-        candidates.append("/usr/local/bin/node")
-        candidates.append((home as NSString).appendingPathComponent(".volta/bin/node"))
-        candidates.append((home as NSString).appendingPathComponent(".local/share/fnm/aliases/default/bin/node"))
-        candidates.append((home as NSString).appendingPathComponent("Library/Application Support/fnm/aliases/default/bin/node"))
-
-        for cand in candidates {
-            if fm.isExecutableFile(atPath: cand) { return cand }
-        }
-
+        candidates.append(contentsOf: ["/opt/homebrew/bin/node", "/usr/local/bin/node",
+            (home as NSString).appendingPathComponent(".volta/bin/node"),
+            (home as NSString).appendingPathComponent(".local/share/fnm/aliases/default/bin/node"),
+            (home as NSString).appendingPathComponent("Library/Application Support/fnm/aliases/default/bin/node")])
+        for cand in candidates { if fm.isExecutableFile(atPath: cand) { return cand } }
         let nvmVersions = (home as NSString).appendingPathComponent(".nvm/versions/node")
         if let dirs = try? fm.contentsOfDirectory(atPath: nvmVersions) {
             for ver in dirs.sorted().reversed() {
-                let cand = ((nvmVersions as NSString).appendingPathComponent(ver) as NSString)
-                    .appendingPathComponent("bin/node")
+                let cand = ((nvmVersions as NSString).appendingPathComponent(ver) as NSString).appendingPathComponent("bin/node")
                 if fm.isExecutableFile(atPath: cand) { return cand }
             }
         }
@@ -1239,71 +1230,40 @@ enum CdpHelper {
     }
 
     @discardableResult
-    static func ensureNativeDaemonRunning(
-        pluginDir: String,
-        cdpPort: Int? = nil,
-        preferredApp: String? = nil,
-        log: ((String) -> Void)? = nil
-    ) -> Bool {
-        if ProcessInfo.processInfo.environment["AG_PRISM_NO_NATIVE_DAEMON"] == "1" {
-            return false
-        }
-        guard !pluginDir.isEmpty else { return false }
+    static func ensureNativeDaemonRunning(pluginDir: String, cdpPort: Int? = nil, preferredApp: String? = nil, log: ((String) -> Void)? = nil) -> Bool {
+        if ProcessInfo.processInfo.environment["AG_PRISM_NO_NATIVE_DAEMON"] == "1" || pluginDir.isEmpty { return false }
         if isNativeDaemonAlive(pluginDir: pluginDir) { return true }
-
         let daemonEntry = (pluginDir as NSString).appendingPathComponent("sidecars/daemon/main.mjs")
         guard FileManager.default.fileExists(atPath: daemonEntry) else { return false }
-
-        let runtime: (executable: String, runAsNode: Bool)?
-        if let electronRt = findAntigravityNodeRuntime(preferredApp: preferredApp) {
-            runtime = electronRt
-        } else if let nodeBin = findFallbackNodeExecutable() {
-            runtime = (nodeBin, false)
-        } else {
-            runtime = nil
-        }
+        let runtime: (executable: String, runAsNode: Bool)? =
+            findAntigravityNodeRuntime(preferredApp: preferredApp) ?? findFallbackNodeExecutable().map { ($0, false) }
         guard let rt = runtime else { return false }
-
         var args = [daemonEntry, "--root", pluginDir]
-        if let port = cdpPort, port > 0 {
-            args.append("--port")
-            args.append(String(port))
-        }
-
+        if let port = cdpPort, port > 0 { args.append(contentsOf: ["--port", String(port)]) }
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: rt.executable)
         proc.arguments = args
         proc.currentDirectoryURL = URL(fileURLWithPath: pluginDir)
         var env = ProcessInfo.processInfo.environment
-        if rt.runAsNode {
-            env["ELECTRON_RUN_AS_NODE"] = "1"
-        } else {
-            env.removeValue(forKey: "ELECTRON_RUN_AS_NODE")
-        }
+        if rt.runAsNode { env["ELECTRON_RUN_AS_NODE"] = "1" } else { env.removeValue(forKey: "ELECTRON_RUN_AS_NODE") }
         proc.environment = env
         proc.standardInput = FileHandle.nullDevice
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
-
         do {
             try proc.run()
             let rtLabel = rt.runAsNode ? "Electron RunAsNode" : "Node.js"
             let deadline = Date().addingTimeInterval(3.0)
             while Date() < deadline {
                 if isNativeDaemonAlive(pluginDir: pluginDir) {
-                    log?(InstallerI18n.tr(
-                        "已自举启动五通道原生 Sidecar Daemon (\(rtLabel))",
-                        "Bootstrapped native 5-channel Sidecar Daemon (\(rtLabel))"
-                    ))
+                    log?(InstallerI18n.tr("已自举启动五通道原生 Sidecar Daemon (\(rtLabel))", "Bootstrapped native 5-channel Sidecar Daemon (\(rtLabel))"))
                     return true
                 }
                 if !proc.isRunning { break }
                 Thread.sleep(forTimeInterval: 0.1)
             }
             return isNativeDaemonAlive(pluginDir: pluginDir)
-        } catch {
-            return false
-        }
+        } catch { return false }
     }
 
     static let cdpOptInFlag = "--remote-debugging-port=0"
@@ -1315,19 +1275,14 @@ enum CdpHelper {
     static func parseBsdElapsedSeconds(_ raw: String) -> Int64 {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.isEmpty { return 0 }
-        var days: Int64 = 0
-        var timePart = s
+        var days: Int64 = 0, timePart = s
         if let dashIdx = s.firstIndex(of: "-") {
             days = Int64(s[..<dashIdx]) ?? 0
             timePart = String(s[s.index(after: dashIdx)...])
         }
         let parts = timePart.split(separator: ":").compactMap { Int64($0) }
-        if parts.count == 3 {
-            return days * 86400 + parts[0] * 3600 + parts[1] * 60 + parts[2]
-        }
-        if parts.count == 2 {
-            return days * 86400 + parts[0] * 60 + parts[1]
-        }
+        if parts.count == 3 { return days * 86400 + parts[0] * 3600 + parts[1] * 60 + parts[2] }
+        if parts.count == 2 { return days * 86400 + parts[0] * 60 + parts[1] }
         return Int64(timePart) ?? 0
     }
 
@@ -1844,29 +1799,16 @@ enum CdpHelper {
     (() => {
       try { window.__agPrismThought?.destroy?.(); } catch {}
       try { document.querySelectorAll?.('[data-testid="prism-thought-ai-config"]')?.forEach?.((el) => el.remove()); } catch {}
-      try { delete window.__agPrismThought; } catch {}
-      try { delete globalThis.__agPrismThought; } catch {}
-      try { delete window.__agPrismThoughtSettingsUi; } catch {}
-      try { delete globalThis.__agPrismThoughtSettingsUi; } catch {}
-      try {
-        const sec = document.getElementById?.('ag-cs-settings-sec') || document.getElementById?.('ag-prism-settings-sec');
-        if (sec) {
-          sec.__prismThoughtUiHandle = null;
-          sec.__prismMountThoughtUi?.();
-        }
-      } catch {}
+      try { delete window.__agPrismThought; delete globalThis.__agPrismThought; delete window.__agPrismThoughtSettingsUi; delete globalThis.__agPrismThoughtSettingsUi; } catch {}
+      try { const sec = document.getElementById?.('ag-cs-settings-sec') || document.getElementById?.('ag-prism-settings-sec'); if (sec) { sec.__prismThoughtUiHandle = null; sec.__prismMountThoughtUi?.(); } } catch {}
       return { ok: true, status: 'off' };
     })()
     """
 
     static func shouldEnableThought(_ cfg: [String: JsonValue]?) -> Bool {
-        guard let cfg = cfg else { return false }
-        let reconciled = reconcileConfigAliases(cfg)
-        guard let rawStr = reconciled["thoughtTranslate"]?.stringValue else { return false }
+        guard let cfg = cfg, let rawStr = reconcileConfigAliases(cfg)["thoughtTranslate"]?.stringValue else { return false }
         let raw = rawStr.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if raw.isEmpty || raw == "off" || raw == "false" || raw == "0" || raw == "none" {
-            return false
-        }
+        if raw.isEmpty || raw == "off" || raw == "false" || raw == "0" || raw == "none" { return false }
         return raw == "machine" || raw == "ai" || raw == "on" || raw == "auto"
     }
 
@@ -1878,9 +1820,7 @@ enum CdpHelper {
         let targetUrl = rootUrl.appendingPathComponent(relPath).resolvingSymlinksInPath().standardizedFileURL
         guard targetUrl.path.hasPrefix(rootPrefix) else { return nil }
         var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: targetUrl.path, isDirectory: &isDir), !isDir.boolValue else {
-            return nil
-        }
+        guard FileManager.default.fileExists(atPath: targetUrl.path, isDirectory: &isDir), !isDir.boolValue else { return nil }
         return targetUrl.path
     }
 
@@ -2006,11 +1946,7 @@ enum CdpHelper {
       try { window.__agPrismInlineDiff?.destroy?.(); } catch {}
       try { document.getElementById?.('ag-prism-inline-diff-css')?.remove?.(); } catch {}
       try { document.querySelectorAll?.('.ag-cs-inline-diff-box, .ag-cs-diff-ctx-menu')?.forEach?.((el) => el.remove()); } catch {}
-      try { delete window.__agPrismInlineDiff; } catch {}
-      try { delete globalThis.__agPrismInlineDiff; } catch {}
-      try { delete window.__agPrismInlineDiffFactory; } catch {}
-      try { delete globalThis.__agPrismInlineDiffFactory; } catch {}
-      try { delete window.__agPrismInlineDiffResolve; } catch {}
+      try { delete window.__agPrismInlineDiff; delete globalThis.__agPrismInlineDiff; delete window.__agPrismInlineDiffFactory; delete globalThis.__agPrismInlineDiffFactory; delete window.__agPrismInlineDiffResolve; } catch {}
       return { ok: true, status: 'off' };
     })()
     """

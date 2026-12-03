@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
-import { getDefaultDlcBaseDir } from './dlc-manager-service.mjs';
+import { getDefaultDlcBaseDir, verifyDlcPackage } from './dlc-manager-service.mjs';
+import { DLC_PARADIGM_REGISTRY } from '../dlc/dlc-paradigm.mjs';
+import { assertNoSymlink } from '../security/net-guard.mjs';
 import {
   DEFAULT_WE_WINDOW_TITLE, assertSafeWeArgs, assertValidWorkshopId, buildApplyPropertiesArgs,
   buildCloseWallpaperArgs, buildOpenWallpaperArgs, execWeCommand, sanitizeWindowTitle,
@@ -37,20 +39,52 @@ const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const DEFAULT_READY_TIMEOUT_MS = 25000, DEFAULT_WAIT_WINDOW_MS = 18000, DEFAULT_OPEN_WAIT_MS = 300;
 const DEFAULT_STOP_GRACE_MS = 600, DEFAULT_STANDBY_MS = 45000;
 
+function resolveWgcDlcDir({ rootDir, baseDir, sidecarDataDir, dlcDir, homeDir } = {}) {
+  if (typeof dlcDir === 'string' && dlcDir.trim()) return path.resolve(dlcDir.trim());
+  return path.join(
+    typeof sidecarDataDir === 'string' && sidecarDataDir.trim()
+      ? path.resolve(sidecarDataDir.trim())
+      : (typeof baseDir === 'string' && baseDir.trim()
+        ? path.resolve(baseDir.trim())
+        : (typeof rootDir === 'string' && rootDir.trim() ? path.resolve(rootDir.trim()) : getDefaultDlcBaseDir(homeDir || os.homedir()))),
+    'dlc'
+  );
+}
+
+function readInstalledEngineManifest(dlcDir) {
+  try {
+    const manifestPath = path.join(dlcDir, 'wallpaper-scene-engine', 'dlc.manifest.json');
+    assertNoSymlink(path.join(dlcDir, 'wallpaper-scene-engine'), { expectDir: true });
+    assertNoSymlink(manifestPath);
+    if (!fs.existsSync(manifestPath)) return null;
+    const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    return isPlainObject(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function isSemverAtLeast(version, minMajor = 1, minMinor = 1, minPatch = 0) {
+  const m = /^\s*v?(\d+)\.(\d+)\.(\d+)/.exec(String(version || ''));
+  if (!m) return false;
+  const maj = Number(m[1]), min = Number(m[2]), pat = Number(m[3]);
+  if (maj !== minMajor) return maj > minMajor;
+  if (min !== minMinor) return min > minMinor;
+  return pat >= minPatch;
+}
+
+function supportsControlTokenProtocol(manifest, opts = {}) {
+  if (opts.supportsControlToken !== undefined) return Boolean(opts.supportsControlToken);
+  if (!manifest || typeof manifest !== 'object') return false;
+  if (manifest.capabilities?.controlToken === true) return true;
+  if (Number(manifest.protocolVersion) >= 2) return true;
+  return isSemverAtLeast(manifest.version, 1, 1, 0);
+}
+
 /** 解析 WGC 伴生采集桥二进制绝对路径。 */
-export function resolveWgcBridgeExePath({ rootDir, baseDir, sidecarDataDir, dlcDir, wgcBridgeExe, homeDir } = {}) {
-  if (typeof wgcBridgeExe === 'string' && wgcBridgeExe.trim()) return path.resolve(wgcBridgeExe.trim());
-  const resolvedDlcDir = typeof dlcDir === 'string' && dlcDir.trim()
-    ? path.resolve(dlcDir.trim())
-    : path.join(
-      typeof sidecarDataDir === 'string' && sidecarDataDir.trim()
-        ? path.resolve(sidecarDataDir.trim())
-        : (typeof baseDir === 'string' && baseDir.trim()
-          ? path.resolve(baseDir.trim())
-          : (typeof rootDir === 'string' && rootDir.trim() ? path.resolve(rootDir.trim()) : getDefaultDlcBaseDir(homeDir || os.homedir()))),
-      'dlc'
-    );
-  return path.join(resolvedDlcDir, 'wallpaper-scene-engine', 'bin', 'obsidian-prism-wgc-bridge.exe');
+export function resolveWgcBridgeExePath(opts = {}) {
+  if (typeof opts.wgcBridgeExe === 'string' && opts.wgcBridgeExe.trim()) return path.resolve(opts.wgcBridgeExe.trim());
+  return path.join(resolveWgcDlcDir(opts), 'wallpaper-scene-engine', 'bin', 'obsidian-prism-wgc-bridge.exe');
 }
 
 /** 创建 WGC 实时采集桥子进程运行器。 */
@@ -59,6 +93,9 @@ export function createWgcRunner(opts = {}) {
   const spawnImpl = typeof opts.spawnImpl === 'function' ? opts.spawnImpl : spawn;
   const execFileImpl = typeof opts.execFileImpl === 'function' ? opts.execFileImpl : execFile;
   const weBridge = opts.weBridge || null;
+  const resolvedDlcDir = resolveWgcDlcDir(opts);
+  const shouldVerifyBinary = (typeof opts.existsSync !== 'function' && !(typeof opts.wgcBridgeExe === 'string' && opts.wgcBridgeExe.trim()))
+    || opts.strictBinaryVerify === true;
   const readyTimeoutMs = clampInt(opts.readyTimeoutMs ?? opts.timeoutMs, 100, 60000, DEFAULT_READY_TIMEOUT_MS);
   const waitWindowMs = clampInt(opts.waitWindowMs, 500, 60000, DEFAULT_WAIT_WINDOW_MS);
   const openWaitMs = clampInt(opts.openWaitMs, 0, 5000, DEFAULT_OPEN_WAIT_MS);
@@ -71,7 +108,40 @@ export function createWgcRunner(opts = {}) {
     rootDir: opts.rootDir, baseDir: opts.baseDir, sidecarDataDir: opts.sidecarDataDir, dlcDir: opts.dlcDir, wgcBridgeExe: opts.wgcBridgeExe, homeDir: opts.homeDir,
   });
 
-  let opQueue = Promise.resolve(), sessionEpoch = 0, switchSeq = 0, coldStartSeq = 0, activeBridge = null;
+  function verifyTrustedBridgeExe(wgcExe) {
+    if (!shouldVerifyBinary) {
+      const localManifest = readInstalledEngineManifest(resolvedDlcDir);
+      return { ok: true, supportsControlToken: supportsControlTokenProtocol(localManifest, opts) };
+    }
+    try {
+      const pkgRes = verifyDlcPackage('wallpaper-scene-engine', {
+        dlcDir: resolvedDlcDir,
+        pluginDir: opts.pluginDir,
+        legacyDlcDir: opts.legacyDlcDir,
+        trustedEngineReleases: opts.trustedEngineReleases,
+      });
+      if (!pkgRes?.ok) return { ok: false, supportsControlToken: false };
+      assertNoSymlink(wgcExe);
+      const packDir = path.join(resolvedDlcDir, 'wallpaper-scene-engine');
+      assertNoSymlink(packDir, { expectDir: true });
+      const normCmp = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+      const realExe = fs.realpathSync(wgcExe);
+      const realPack = fs.realpathSync(packDir);
+      const exeCmp = normCmp(realExe);
+      const packCmp = normCmp(realPack);
+      const packPrefix = packCmp.endsWith(path.sep) ? packCmp : `${packCmp}${path.sep}`;
+      if (exeCmp === packCmp || !exeCmp.startsWith(packPrefix)) return { ok: false, supportsControlToken: false };
+      const exeHash = crypto.createHash('sha256').update(fs.readFileSync(realExe)).digest('hex').toLowerCase();
+      const trustedList = opts.trustedEngineReleases?.['wallpaper-scene-engine']?.files?.['bin/obsidian-prism-wgc-bridge.exe']
+        || DLC_PARADIGM_REGISTRY['engine-dlc']?.officialTrustedBinaries?.['wallpaper-scene-engine']?.files?.['bin/obsidian-prism-wgc-bridge.exe'];
+      const ok = Array.isArray(trustedList) && trustedList.some((h) => String(h || '').toLowerCase() === exeHash);
+      return { ok, supportsControlToken: ok ? supportsControlTokenProtocol(pkgRes.manifest, opts) : false };
+    } catch {
+      return { ok: false, supportsControlToken: false };
+    }
+  }
+
+  let opQueue = Promise.resolve(), sessionEpoch = 0, switchSeq = 0, coldStartSeq = 0, activeBridge = null, unreapedBridge = null;
   const log = typeof opts.log === 'function' ? opts.log : null;
   const logBridgeStderr = (chunk) => {
     if (!log) return;
@@ -104,6 +174,7 @@ export function createWgcRunner(opts = {}) {
   const onProcessExit = () => {
     clearStandbyTimer(); clearPropRetryTimers();
     if (activeBridge && !activeBridge.exited) { activeBridge.exited = true; killChildSync(activeBridge.child); activeBridge = null; }
+    if (unreapedBridge && !unreapedBridge.exited) { unreapedBridge.exited = true; killChildSync(unreapedBridge.child, 'SIGKILL'); unreapedBridge = null; }
     cleanupLedgerSyncBestEffort({ ledgerPath: opts.sceneLedgerPath, sidecarDataDir: opts.sidecarDataDir });
     runnerState = WGC_RUNNER_STATES.IDLE;
   };
@@ -198,23 +269,38 @@ export function createWgcRunner(opts = {}) {
   async function _stopUnlocked({ closeWeWindow = true, forceCloseWeWindow = false, weExe = '' } = {}) {
     sessionEpoch += 1;
     const prev = activeBridge; activeBridge = null; resetToIdleState();
-    if (prev && !prev.exited) {
-      try { prev.cleanupStdout?.(); } catch {}
-      const child = prev.child;
-      await sendBridgeControl(prev, { type: 'shutdown' }, Math.min(400, stopGraceMs || 200));
+    const targetBridge = prev || (unreapedBridge && !unreapedBridge.exited ? unreapedBridge : null);
+    let terminated = true;
+    if (targetBridge && !targetBridge.exited) {
+      try { targetBridge.cleanupStdout?.(); } catch {}
+      const child = targetBridge.child;
+      await sendBridgeControl(targetBridge, { type: 'shutdown' }, Math.min(400, stopGraceMs || 200));
       try { if (child?.stdin && typeof child.stdin.end === 'function' && !child.stdin.destroyed) child.stdin.end(); } catch {}
-      await terminateChildAndAwaitExit(child, { graceMs: stopGraceMs, waitExitTimeoutMs: Math.max(500, stopGraceMs) });
-      prev.exited = true;
+      terminated = await terminateChildAndAwaitExit(child, { graceMs: stopGraceMs, waitExitTimeoutMs: Math.max(500, stopGraceMs) });
+      if (terminated) {
+        targetBridge.exited = true;
+        targetBridge.unreaped = false;
+        if (unreapedBridge === targetBridge) unreapedBridge = null;
+      } else {
+        targetBridge.unreaped = true;
+        unreapedBridge = targetBridge;
+      }
     }
-    const shouldCloseWe = closeWeWindow !== false && (Boolean(prev) || forceCloseWeWindow === true);
+    const shouldCloseWe = closeWeWindow !== false && (Boolean(targetBridge) || forceCloseWeWindow === true);
     if (shouldCloseWe) {
-      const title = prev?.windowTitle || defaultTitle;
-      const resolvedWeExe = prev?.weExe || trimStr(weExe);
-      await closeWeSceneWindowSafe(title, resolvedWeExe, prev, { force: forceCloseWeWindow });
+      const title = targetBridge?.windowTitle || defaultTitle;
+      const resolvedWeExe = targetBridge?.weExe || trimStr(weExe);
+      await closeWeSceneWindowSafe(title, resolvedWeExe, targetBridge, { force: forceCloseWeWindow });
       removeSceneWindow(title, sceneLedgerOptions);
       await cleanupAllSceneWindows({ keepTitle: '', weExe: resolvedWeExe, ...sceneLedgerOptions }).catch(() => {});
     }
-    return { ok: true, stopped: Boolean(prev), closedWeWindow: shouldCloseWe, state: runnerState };
+    if (!terminated) {
+      return {
+        ok: false, code: 'wgc_stop_failed', error: 'WGC bridge process failed to exit cleanly',
+        stopped: false, unreaped: true, closedWeWindow: shouldCloseWe, state: runnerState,
+      };
+    }
+    return { ok: true, stopped: Boolean(targetBridge), unreaped: false, closedWeWindow: shouldCloseWe, state: runnerState };
   }
 
   const bridgeCapabilities = (b) => ({
@@ -325,10 +411,17 @@ export function createWgcRunner(opts = {}) {
       }
 
       // 2) 冷启动新桥
-      if (activeBridge) await _stopUnlocked({ closeWeWindow: true });
+      if (activeBridge || (unreapedBridge && !unreapedBridge.exited)) {
+        const stopRes = await _stopUnlocked({ closeWeWindow: true });
+        if (!stopRes.ok) {
+          return failS(stopRes.code || 'wgc_stop_failed', stopRes.error || 'Previous WGC bridge process is still alive', { unreaped: true });
+        }
+      }
 
       const wgcExe = resolveExePath();
       if (!safeExists(existsFn, wgcExe)) return { ok: false, code: 'wgc_bridge_missing', error: 'WGC bridge executable not found', wgcBridgeExe: wgcExe };
+      const trust = verifyTrustedBridgeExe(wgcExe);
+      if (!trust.ok) return { ok: false, code: 'wgc_bridge_untrusted', error: 'WGC bridge binary failed trust verification', wgcBridgeExe: wgcExe };
       const projectJsonPath = trimStr(params.projectJsonPath);
       const weExe = trimStr(params.weExe);
       const ffmpegExe = trimStr(params.ffmpegExe);
@@ -363,12 +456,18 @@ export function createWgcRunner(opts = {}) {
       try {
         // 先拉起采集桥进入监听，再开 WE 窗口压底拦截
         const token = crypto.randomBytes(24).toString('hex');
+        const controlToken = trust.supportsControlToken ? crypto.randomBytes(24).toString('hex') : '';
         const captureMode = typeof params.captureMode === 'string' && /^(?:auto|wgc|printwindow)$/.test(params.captureMode.trim()) ? params.captureMode.trim() : '';
         const spawnArgs = [
-          '--window-title', safeTitle, '--port', '0', '--token', token, '--fps', String(safeFps),
-          '--width', String(w), '--height', String(h), '--ffmpeg', ffmpegExe, '--encoder', preferredEncoder,
+          '--window-title', safeTitle, '--port', '0', '--token', token,
+          ...(controlToken ? ['--control-token', controlToken] : []),
+          '--fps', String(safeFps), '--width', String(w), '--height', String(h),
+          '--ffmpeg', ffmpegExe, '--encoder', preferredEncoder,
           '--parent-pid', String(process.pid), '--wait-ms', String(waitWindowMs),
         ];
+        if (trust.supportsControlToken && resolvedDlcDir && typeof opts.existsSync !== 'function') {
+          spawnArgs.push('--bake-dir', path.join(resolvedDlcDir, 'wallpaper-scene-engine', 'rendered-cache'));
+        }
         if (captureMode) spawnArgs.push('--capture', captureMode);
         try { child = spawnImpl(wgcExe, spawnArgs, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
         catch (err) {
@@ -376,31 +475,49 @@ export function createWgcRunner(opts = {}) {
           return { ok: false, code: 'wgc_spawn_failed', error: String(err?.message || err) };
         }
 
+        const trackUnreapedOnExit = (targetChild, title, execWe) => {
+          const entry = { child: targetChild, windowTitle: title, weExe: execWe, exited: false, unreaped: true, targetClosed: true };
+          unreapedBridge = entry;
+          const clear = () => {
+            entry.exited = true;
+            entry.unreaped = false;
+            if (unreapedBridge === entry) unreapedBridge = null;
+          };
+          targetChild?.once?.('exit', clear);
+          targetChild?.once?.('close', clear);
+        };
         const handshake = await waitTransportBridgeReady(child, readyTimeoutMs, startOp, triggerOpenWe, logBridgeStderr);
         if (openPromise) {
           try { await openPromise; } catch (err) {
-            await terminateChildAndAwaitExit(child, { graceMs: 0, waitExitTimeoutMs: Math.max(500, stopGraceMs) });
+            const termOk = await terminateChildAndAwaitExit(child, { graceMs: 0, waitExitTimeoutMs: Math.max(500, stopGraceMs) });
+            if (!termOk) trackUnreapedOnExit(child, safeTitle, weExe);
             await closeWeSceneWindowSafe(safeTitle, weExe, null, { force: true });
             removeSceneWindow(safeTitle, sceneLedgerOptions);
             await cleanupAllSceneWindows({ keepTitle: '', weExe, ...sceneLedgerOptions }).catch(() => {});
-            return { ok: false, code: 'we_open_failed', error: String(err?.message || err) };
+            return { ok: false, code: termOk ? 'we_open_failed' : 'wgc_stop_failed', unreaped: !termOk, error: String(err?.message || err) };
           }
         }
         if (disposed || startOp.cancelled || !handshake.ok) {
-          await terminateChildAndAwaitExit(child, { graceMs: 0, waitExitTimeoutMs: Math.max(500, stopGraceMs) });
+          const termOk = await terminateChildAndAwaitExit(child, { graceMs: 0, waitExitTimeoutMs: Math.max(500, stopGraceMs) });
+          if (!termOk) trackUnreapedOnExit(child, safeTitle, weExe);
           if (openPromise) {
             await closeWeSceneWindowSafe(safeTitle, weExe, null, { force: true });
           }
           removeSceneWindow(safeTitle, sceneLedgerOptions);
           await cleanupAllSceneWindows({ keepTitle: '', weExe, ...sceneLedgerOptions }).catch(() => {});
-          return { ok: false, code: (disposed || startOp.cancelled) ? 'wgc_start_cancelled' : (handshake.code || 'wgc_start_failed'), error: (disposed || startOp.cancelled) ? 'WGC bridge start cancelled' : (handshake.error || 'WGC bridge failed to start') };
+          return {
+            ok: false,
+            unreaped: !termOk,
+            code: !termOk && !disposed && !startOp.cancelled ? 'wgc_stop_failed' : ((disposed || startOp.cancelled) ? 'wgc_start_cancelled' : (handshake.code || 'wgc_start_failed')),
+            error: (disposed || startOp.cancelled) ? 'WGC bridge start cancelled' : (handshake.error || 'WGC bridge failed to start'),
+          };
         }
 
         const readyCaps = Array.isArray(handshake.readyMsg?.capabilities) ? handshake.readyMsg.capabilities : [];
         const effectiveFps = clampInt(handshake.readyMsg?.fps, 1, 60, safeFps);
         switchSeq += 1;
         const bridge = {
-          epoch: startOp.epoch, switchSeq, workshopId: id, port: handshake.port, token, width: w, height: h, fps: effectiveFps, requestedFps: safeFps,
+          epoch: startOp.epoch, switchSeq, workshopId: id, port: handshake.port, token, controlToken, width: w, height: h, fps: effectiveFps, requestedFps: safeFps,
           windowTitle: safeTitle, autoTitle: !hasExplicitTitle, weExe, previewUrl, projectDir, child, exited: false, targetClosed: false,
           wePid: clampInt(handshake.readyMsg?.wePid, 0, 0x7fffffff, 0), startedAt: Date.now(),
           captureBackend: trimStr(handshake.readyMsg?.captureBackend, null),
@@ -415,6 +532,10 @@ export function createWgcRunner(opts = {}) {
           },
           onTargetClosed: (target, message) => {
             if (activeBake?.bridge === target) activeBake.cancel('we_target_closed');
+            if (!target.exited) {
+              target.unreaped = true;
+              unreapedBridge = target;
+            }
             if (activeBridge === target) { activeBridge = null; resetToIdleState(); }
             try { onBridgeExit?.({ workshopId: target.workshopId, port: target.port, epoch: target.epoch, reason: message.reason || 'target_closed' }); } catch {}
           },
@@ -428,7 +549,8 @@ export function createWgcRunner(opts = {}) {
         await cleanupAllSceneWindows({ keepTitle: safeTitle, weExe, ...sceneLedgerOptions }).catch(() => {});
 
         const markExited = () => {
-          if (bridge.exited) return; bridge.exited = true;
+          if (bridge.exited) return; bridge.exited = true; bridge.unreaped = false;
+          if (unreapedBridge === bridge) unreapedBridge = null;
           try { bridge.cleanupStdout?.(); } catch {}
           if (activeBake?.bridge === bridge) activeBake.cancel('wgc_bridge_exited');
           if (activeBridge === bridge) { activeBridge = null; resetToIdleState(); }
@@ -453,7 +575,8 @@ export function createWgcRunner(opts = {}) {
 
       const safeStandbyMs = clampInt(standbyMs, 0, 3600000, DEFAULT_STANDBY_MS);
       if (safeStandbyMs === 0) {
-        await _stopUnlocked({ closeWeWindow: true });
+        const stopRes = await _stopUnlocked({ closeWeWindow: true });
+        if (!stopRes.ok) return { ...stopRes, standby: false, recycled: false };
         return { ok: true, standby: false, recycled: true, state: runnerState };
       }
       const expectedEpoch = bridge.epoch, expectedSeq = bridge.switchSeq;
@@ -505,8 +628,8 @@ export function createWgcRunner(opts = {}) {
     sessionEpoch += 1;
     if (activeStartOp) activeStartOp.cancel('stopped');
     if (activeBake) activeBake.cancel('stopped');
-    if (!activeBridge && !activeStartOp && forceCloseWeWindow !== true) {
-      resetToIdleState(); return Promise.resolve({ ok: true, stopped: false, closedWeWindow: false, state: runnerState });
+    if (!activeBridge && !(unreapedBridge && !unreapedBridge.exited) && !activeStartOp && forceCloseWeWindow !== true) {
+      resetToIdleState(); return Promise.resolve({ ok: true, stopped: false, unreaped: false, closedWeWindow: false, state: runnerState });
     }
     return runSerialized(() => _stopUnlocked({ closeWeWindow, forceCloseWeWindow, weExe }));
   }
@@ -526,18 +649,24 @@ export function createWgcRunner(opts = {}) {
     return {
       state: runnerState, sessionEpoch, switchSeq, paused: isPaused, throttledFps, standbyReason,
       standbyUntil: standbyDeadlineAt, hasStandbyTimer: Boolean(standbyTimer), starting: Boolean(activeStartOp),
-      baking: Boolean(activeBake), pendingPropTimers: propRetryTimers.size, activeBridge: getActiveBridge(),
+      baking: Boolean(activeBake), unreaped: Boolean(unreapedBridge && !unreapedBridge.exited),
+      pendingPropTimers: propRetryTimers.size, activeBridge: getActiveBridge(),
     };
   }
 
-  const isWgcBridgeReady = () => safeExists(existsFn, resolveExePath());
+  const isWgcBridgeReady = () => {
+    const wgcExe = resolveExePath();
+    return safeExists(existsFn, wgcExe) && verifyTrustedBridgeExe(wgcExe).ok;
+  };
 
   function dispose() {
     disposed = true; sessionEpoch += 1;
     clearStandbyTimer(); clearPropRetryTimers(); unbindWatchdog();
     if (activeStartOp) activeStartOp.cancel('disposed');
     if (activeBake) activeBake.cancel('disposed');
-    if (!activeBridge && !activeStartOp) { resetToIdleState(); return Promise.resolve({ ok: true, stopped: false, closedWeWindow: false, state: runnerState }); }
+    if (!activeBridge && !(unreapedBridge && !unreapedBridge.exited) && !activeStartOp) {
+      resetToIdleState(); return Promise.resolve({ ok: true, stopped: false, closedWeWindow: false, state: runnerState });
+    }
     return runSerialized(() => _stopUnlocked({ closeWeWindow: true }));
   }
 

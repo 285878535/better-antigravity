@@ -44,7 +44,7 @@
 To prevent channel collisions and core bundle bloat, every injected module is governed by [`src/channels/registry.cjs`](../src/channels/registry.cjs) as the single source of truth and enforced by [`test/gates/bundle-budget.test.mjs`](../test/gates/bundle-budget.test.mjs):
 
 - **Core Entry `Ch1` (Core Runtime)**: Hard ceiling **`< 390,000 B`** (W6 ratchet `<= 389,200 B`; `crystal-prism-core.js` resides in `Ch14`, current baseline `auto = 378,896 B`). Non-first-paint heavy modules must never be added to `Ch1`. *(主入口硬上限 `< 390,000 B`，严禁塞入非首屏重模块)*
-- **Allocated On-Demand / Deferred Channels (18 channels total: `Ch2`–`Ch17` & `Ch22`, incl. `Ch4.5`)**:
+- **Allocated On-Demand / Deferred Channels (19 channels total: `Ch2`–`Ch17` (incl. `Ch4.5`), `Ch20` (`prismDock`), & `Ch22` (`visualAccents`))**:
 
 | Channel | ID | Module Label | Tier | Primary Config Keys | Budget (`budgetBytes`) | Default State |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -65,6 +65,7 @@ To prevent channel collisions and core bundle bloat, every injected module is go
 | `Ch15` | `workbenchEnhancer` | Workbench Deep-Surface Enhancer | `runtime` | `sidebarNavFold`, `scrollBottomMotion`, `sidebarRestyle`, `motionLevel` | `57,344 B` (`56 KB`) | `on` |
 | `Ch16` | `contextMenu` | Context Menu & `/btw` Side Chat | `runtime` | `contextMenu`, `language`, `motionLevel` | `28,672 B` (`28 KB`) | `on` |
 | `Ch17` | `projectPartitions` | Project Partitions 3-Level Hierarchy | `addon` | `projectPartitions`, `language` | `65,536 B` (`64 KB`) | `off` (`0 B`) |
+| `Ch20` | `prismDock` | Unified Prism Dock & Settings Studio | `addon` | `language`, `themeOverride`, `themeId`, `showDownloadableContent`, `hiddenDockTabs`, `prismDockPinned` | `262,144 B` (`256 KB`) | `on` (`hiddenDockTabs` / `features`) |
 | `Ch22` | `visualAccents` | Visual Accents (User Bubbles & Duotone Permission Icons) | `addon` | `userBubbleStyle`, `permissionIconTone` | `40,960 B` (`40 KB`) | `classic` / `off` (`0 B`) |
 
 ### `Ch18+` Reserved Channel Slot Registry / `Ch18+` 预留通道槽位表 & 准入规则
@@ -75,10 +76,12 @@ To prevent channel slot collisions across parallel backlog PRs and upcoming arch
 | --- | --- | --- | --- |
 | `Ch18` | `sidePanelVtabs` | [PR #104](https://github.com/RMvdesi/obsidian-prism/pull/104) (`@Chil1T`) | Side-panel vertical tabs *(default-off + hideable tab compliant)* |
 | `Ch19` | `customStyle` | [PR #185](https://github.com/RMvdesi/obsidian-prism/pull/185) (`@Chil1T`) | Custom stylesheet channel *(default-off + hideable tab compliant)* |
-| `Ch20` | `prismDock` | Core Team (`自研`) | Unified right-hand Prism Settings & Control Sidebar Dock *(右侧统一棱镜设置控制板)* |
-| `Ch21` | `wallpaperStudio` | Core Team (`预留`) | Wallpaper graduation slot *(or consolidated into `Ch11` / `prismDock`)* *(Wallpaper 转正预留 / 或与 `Ch11` 融合)* |
-| `Ch22` | `visualAccents` | Core Team (`已分配`) | On-demand user bubble styles (`prism` / `aura`) & duotone flat permission icons (`duotone`); default `classic` + `off` = `0 B` *(按需气泡质感与双色棱镜权限图标，默认关闭态 0 B)* |
-| `Ch23+` | *Queue / RFC* | Scheduled Backlog ([PR #118](https://github.com/RMvdesi/obsidian-prism/pull/118) / [PR #141](https://github.com/RMvdesi/obsidian-prism/pull/141)) & New RFCs | Reserved for pre-`v1.0.8` scheduled backlog PRs (`#118` / `#141`) and future approved RFC reservations *(预留给已排期存量 PR 及后续 RFC 领号)* |
+| `Ch20` | `prismDock` | Core Team (`Allocated / Active`) | Unified right-hand Prism Dock & Settings Studio *(右侧统一棱镜侧边栏与设置控制板)* |
+| `Ch21` | `wallpaperStudio` | Core Team (`Reserved / Consolidated into Ch7 & Ch20 prismDock`) | Wallpaper graduation slot consolidated into `Ch7` & `Ch20` `prismDock` *(Wallpaper 转正并合入 `Ch7` 与 `Ch20 prismDock`)* |
+| `Ch22` | `visualAccents` | Core Team (`Allocated / Active`) | On-demand user bubble styles (`prism` / `aura`) & duotone flat permission icons (`duotone`); default `classic` + `off` = `0 B` *(按需气泡质感与双色棱镜权限图标，默认关闭态 0 B)* |
+| `Ch23` | `sidePanel` | [PR #118](https://github.com/RMvdesi/obsidian-prism/pull/118) (`#118 -> Ch23`) | Side-panel backlog slot *(pre-`v1.0.8` scheduled backlog `#118`)* |
+| `Ch24` | `autoCompact` | [PR #141](https://github.com/RMvdesi/obsidian-prism/pull/141) (`#141 -> Ch24`) | Auto-compact backlog slot *(pre-`v1.0.8` scheduled backlog `#141`)* |
+| `Ch25+` | *Queue / RFC* | Queue / New RFCs | Reserved for future approved RFC channel reservations *(预留给后续已对齐 RFC 领号)* |
 
 1. **Issue / RFC First**: Any proposal touching **> 3 files** or adding a **`Ch18+` on-demand channel** **MUST first submit a GitHub Issue / RFC** to align on product necessity, Non-Goals, config keys, and byte budget before implementation, and receive an assigned channel slot from maintainers (see [Discussions #205](https://github.com/RMvdesi/obsidian-prism/discussions/205)). *(先领号，再开工：>3 文件新功能或新增 `Ch18+` 通道须先提 Issue/RFC 对齐并领号)*
 2. **Pause Policy for Unaligned Large PRs**: Large feature PRs opened without prior direction alignment and slot reservation will be paused without a review schedule to protect architecture hygiene and maintainer bandwidth. *(未对齐大 PR 暂停评审且不承诺排期)*

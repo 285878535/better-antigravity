@@ -89,7 +89,7 @@ internal static class Program
         using var frameSignal = new AutoResetEvent(false);
         capturer.FrameReady += _ => frameSignal.Set();
         using IVideoStreamEncoder encoder = VideoStreamEncoderFactory.Create(capturer, opts.FfmpegPath, opts.Encoder, opts.Width, opts.Height, opts.Fps);
-        var bakeRecorder = new BakeRecorder(opts.FfmpegPath, opts.Encoder, opts.Width, opts.Height, capturer);
+        var bakeRecorder = new BakeRecorder(opts.FfmpegPath, opts.Encoder, opts.Width, opts.Height, capturer, opts.BakeDir);
         using var controlGate = new SemaphoreSlim(1, 1);
         var controlChannel = Channel.CreateUnbounded<(string Type, long Seq, string WorkshopId, string PreviewUrl, string WindowTitle, long Generation)>(
             new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
@@ -410,8 +410,11 @@ internal static class Program
                     break;
                 }
                 case "cancel_bake":
-                    bakeRecorder.CancelActiveBake();
+                {
+                    var reqId = TryReadString(root, "requestId").Trim();
+                    bakeRecorder.CancelActiveBake(reqId);
                     break;
+                }
                 case "shutdown":
                     bakeRecorder.CancelActiveBake();
                     controlChannel.Writer.TryComplete();
@@ -432,24 +435,27 @@ internal static class Program
         wsServer = new LocalWebSocketServer(
             opts.Port,
             opts.Token,
+            opts.ControlToken,
             () => encoder.GetLatestKeyframePacket(),
             (nx, ny) => windowManager.ForwardMouseMove(nx, ny),
             HandleControlCommand,
-            (outPath, durSec) =>
+            (outPath, durSec, requestId) =>
             {
                 bakeRecorder.TryStartBake(
                     outPath,
                     durSec,
-                    pct => wsServer?.BroadcastTextJson(JsonSerializer.Serialize(new { type = "bake_progress", pct })),
-                    (ok, path, bytes, err) => wsServer?.BroadcastTextJson(JsonSerializer.Serialize(new
+                    pct => wsServer?.BroadcastControlTextJson(JsonSerializer.Serialize(new { type = "bake_progress", pct, requestId })),
+                    (ok, path, bytes, err) => wsServer?.BroadcastControlTextJson(JsonSerializer.Serialize(new
                     {
                         type = "bake_done",
                         ok,
                         outputPath = path,
                         bytes,
-                        error = err
+                        error = err,
+                        requestId
                     })),
-                    cts.Token);
+                    cts.Token,
+                    requestId);
             });
 
         string? encoderFatal = null;

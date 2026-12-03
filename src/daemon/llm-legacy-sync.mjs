@@ -1,7 +1,206 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { assertNoSymlink, atomicWriteFileExclusiveSync } from '../security/net-guard.mjs';
+
+const SLEEP_SAB = new Int32Array(new SharedArrayBuffer(4));
+const ACTIVE_LOCK_DEPTH = new Map();
+
+function syncSleepMs(ms) {
+  if (ms <= 0) return;
+  try { Atomics.wait(SLEEP_SAB, 0, 0, ms); } catch {}
+}
+
+function isPidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+function pathExistsOrSymlink(targetPath) {
+  try {
+    fs.lstatSync(targetPath);
+    return true;
+  } catch (err) {
+    return err?.code !== 'ENOENT';
+  }
+}
+
+export function withCrossProcessConfigLock(targetFilePath, fn, opts = {}) {
+  const resolvedTarget = path.resolve(String(targetFilePath || ''));
+  const lockFile = `${resolvedTarget}.lock`;
+  const lockKey = process.platform === 'win32' ? lockFile.toLowerCase() : lockFile;
+  const currentDepth = ACTIVE_LOCK_DEPTH.get(lockKey) || 0;
+  if (currentDepth > 0) {
+    ACTIVE_LOCK_DEPTH.set(lockKey, currentDepth + 1);
+    let asyncHeld = false;
+    const dec = () => {
+      const left = (ACTIVE_LOCK_DEPTH.get(lockKey) || 1) - 1;
+      if (left <= 0) ACTIVE_LOCK_DEPTH.delete(lockKey);
+      else ACTIVE_LOCK_DEPTH.set(lockKey, left);
+    };
+    try {
+      const res = fn();
+      if (res && typeof res.then === 'function') { asyncHeld = true; return res.finally(dec); }
+      return res;
+    } finally {
+      if (!asyncHeld) dec();
+    }
+  }
+
+  const lockTimeoutMs = opts.lockTimeoutMs !== undefined ? Math.max(1, Number(opts.lockTimeoutMs) || 1) : 5000;
+  const staleTtlMs = opts.staleTtlMs !== undefined ? Math.max(1, Number(opts.staleTtlMs) || 1) : 10_000;
+  const lockDir = path.dirname(lockFile);
+  assertNoSymlink(lockDir, { expectDir: true });
+  fs.mkdirSync(lockDir, { recursive: true });
+  assertNoSymlink(lockDir, { expectDir: true });
+  assertNoSymlink(lockFile);
+
+  const nonce = randomBytes(12).toString('hex');
+  const deadline = Date.now() + lockTimeoutMs;
+  let acquired = false;
+  while (!acquired) {
+    assertNoSymlink(lockFile);
+    try {
+      const fd = fs.openSync(lockFile, 'wx', 0o600);
+      try {
+        fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, nonce, acquiredAt: Date.now() }), 'utf8');
+      } finally {
+        fs.closeSync(fd);
+      }
+      acquired = true;
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err;
+      let stale = false;
+      try {
+        const st = fs.lstatSync(lockFile);
+        if (st.isSymbolicLink()) throw new Error(`Refusing symbolic link path: ${lockFile}`);
+        if (!st.isFile() || (typeof st.nlink === 'number' && st.nlink > 1)) {
+          throw new Error(`Refusing unsafe non-regular or hardlinked target: ${lockFile}`);
+        }
+        let rawText = '';
+        try {
+          rawText = fs.readFileSync(lockFile, 'utf8');
+        } catch (readErr) {
+          if (readErr?.code === 'ENOENT') stale = true;
+          else throw readErr;
+        }
+        if (!stale) {
+          let parsed = null;
+          try { parsed = rawText ? JSON.parse(rawText) : null; } catch {}
+          const now = Date.now();
+          const acquiredAt = Number(parsed?.acquiredAt);
+          const pid = Number(parsed?.pid);
+          const hasValidPid = Number.isInteger(pid) && pid > 0;
+          const pidAlive = hasValidPid ? (pid === process.pid ? true : isPidAlive(pid)) : false;
+          const ageMs = Number.isFinite(acquiredAt) ? now - acquiredAt : now - st.mtimeMs;
+          let staleMeta = null;
+          if (hasValidPid) {
+            // 活进程持有锁期间严禁仅按 TTL 抢删；仅当持有者进程已死才回收陈旧锁
+            if (!pidAlive && ((now - st.mtimeMs > 100) || ageMs > staleTtlMs)) {
+              stale = true;
+              staleMeta = { nonce: typeof parsed?.nonce === 'string' ? parsed.nonce : null, rawText, mtimeMs: st.mtimeMs };
+            }
+          } else if (ageMs > staleTtlMs || (now - st.mtimeMs > staleTtlMs)) {
+            stale = true;
+            staleMeta = { nonce: typeof parsed?.nonce === 'string' ? parsed.nonce : null, rawText, mtimeMs: st.mtimeMs };
+          }
+          if (stale && staleMeta) {
+            let unlinked = false;
+            const recoverLock = `${lockFile}.recover`;
+            const recoverNonce = randomBytes(8).toString('hex');
+            let recoverHeld = false;
+            try {
+              assertNoSymlink(recoverLock);
+              try {
+                const rfd = fs.openSync(recoverLock, 'wx', 0o600);
+                try {
+                  fs.writeFileSync(rfd, JSON.stringify({ pid: process.pid, nonce: recoverNonce, at: Date.now() }), 'utf8');
+                } finally {
+                  fs.closeSync(rfd);
+                }
+                recoverHeld = true;
+              } catch (rErr) {
+                if (rErr?.code === 'EEXIST') {
+                  try {
+                    const rst = fs.lstatSync(recoverLock);
+                    if (!rst.isSymbolicLink() && Date.now() - rst.mtimeMs > 2000) {
+                      let rpid = 0;
+                      try { rpid = Number(JSON.parse(fs.readFileSync(recoverLock, 'utf8'))?.pid); } catch {}
+                      if (!Number.isInteger(rpid) || rpid <= 0 || !isPidAlive(rpid)) {
+                        try { fs.unlinkSync(recoverLock); } catch {}
+                      }
+                    }
+                  } catch {}
+                  continue;
+                }
+                throw rErr;
+              }
+              const stCheck = fs.lstatSync(lockFile);
+              if (stCheck.isSymbolicLink()) throw new Error(`Refusing symbolic link path: ${lockFile}`);
+              if (!stCheck.isFile()) continue;
+              const curRaw = fs.readFileSync(lockFile, 'utf8');
+              let curParsed = null;
+              try { curParsed = curRaw ? JSON.parse(curRaw) : null; } catch {}
+              const sameOwner = staleMeta.nonce !== null
+                ? curParsed?.nonce === staleMeta.nonce
+                : (curRaw === staleMeta.rawText && stCheck.mtimeMs === staleMeta.mtimeMs);
+              if (!sameOwner) continue;
+              const staleTmp = `${lockFile}.stale-${process.pid}-${randomBytes(4).toString('hex')}`;
+              fs.renameSync(lockFile, staleTmp);
+              try { fs.unlinkSync(staleTmp); } catch {}
+              unlinked = true;
+            } catch (unlinkErr) {
+              if (unlinkErr?.code === 'ENOENT') unlinked = true;
+              else if (/symbolic link/i.test(String(unlinkErr?.message || ''))) throw unlinkErr;
+            } finally {
+              if (recoverHeld) {
+                try {
+                  const rParsed = JSON.parse(fs.readFileSync(recoverLock, 'utf8'));
+                  if (rParsed?.nonce === recoverNonce) fs.unlinkSync(recoverLock);
+                } catch {}
+              }
+            }
+            if (unlinked) continue;
+          }
+        }
+      } catch (statErr) {
+        if (statErr?.code === 'ENOENT') continue;
+        throw statErr;
+      }
+      if (Date.now() >= deadline) {
+        throw Object.assign(new Error('Config lock timeout'), { code: 'config_write_conflict' });
+      }
+      syncSleepMs(Math.min(25, Math.max(10, deadline - Date.now())));
+    }
+  }
+
+  ACTIVE_LOCK_DEPTH.set(lockKey, 1);
+  let asyncHeld = false;
+  const release = () => {
+    const left = (ACTIVE_LOCK_DEPTH.get(lockKey) || 1) - 1;
+    if (left <= 0) ACTIVE_LOCK_DEPTH.delete(lockKey);
+    else ACTIVE_LOCK_DEPTH.set(lockKey, left);
+    if (left > 0) return;
+    try {
+      const st = fs.lstatSync(lockFile);
+      if (st.isSymbolicLink() || !st.isFile()) return;
+      const raw = fs.readFileSync(lockFile, 'utf8');
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed?.nonce === nonce) fs.unlinkSync(lockFile);
+    } catch {}
+  };
+  try {
+    const res = fn();
+    if (res && typeof res.then === 'function') { asyncHeld = true; return res.finally(release); }
+    return res;
+  } finally {
+    if (!asyncHeld) release();
+  }
+}
 
 export const LEGACY_THOUGHT_FILENAME = 'obsidian-prism-thought.json';
 export const LEGACY_SUGGESTER_FILENAME = 'obsidian-prism-suggester.json';
@@ -262,48 +461,62 @@ function importSource(state, source, origin, normalizeProfile, thoughtMode) {
   return { ...state, profiles, bindings, legacySyncedIds };
 }
 
-export function syncFromLegacyFiles({ legacyConfigDir, state, saveState, normalizeProfile = (record) => record, thoughtMode, onPrimaryRevisions }) {
+export function syncFromLegacyFiles({
+  legacyConfigDir, state, resolveState = null, saveState, normalizeProfile = (record) => record,
+  thoughtMode, onPrimaryRevisions, lockFilePath = null, lockTimeoutMs, staleTtlMs,
+}) {
   const dirs = [legacyConfigDir].flat().filter(Boolean);
-  const revisions = { ...state.legacyRevisions };
-  const primaryRevisions = {};
-  let next = state;
-  for (const [origin, filename] of Object.entries(FILES)) {
-    let source = null;
-    let primarySource = null;
-    for (const [idx, dir] of dirs.entries()) {
-      const read = readSource(dir, filename, revisions[origin]);
-      if (idx === 0) primarySource = read;
-      if (read) {
-        source = read;
-        break;
+  const runSync = () => {
+    const baseState = typeof resolveState === 'function' ? resolveState() : state;
+    const revisions = { ...baseState.legacyRevisions };
+    const primaryRevisions = {};
+    let next = baseState;
+    for (const [origin, filename] of Object.entries(FILES)) {
+      let source = null;
+      let primarySource = null;
+      for (const [idx, dir] of dirs.entries()) {
+        const read = readSource(dir, filename, revisions[origin]);
+        if (idx === 0) primarySource = read;
+        if (read) {
+          source = read;
+          break;
+        }
+      }
+      if (dirs[0]) {
+        primaryRevisions[origin] = primarySource === null
+          ? null
+          : (primarySource ? primarySource.revision : revisions[origin]);
+      }
+      if (!source?.raw) {
+        if (primarySource === null && source === null && Object.hasOwn(revisions, origin)) {
+          delete revisions[origin];
+          next = { ...next, legacyRevisions: revisions };
+        }
+        continue;
+      }
+      next = importSource(next, source, origin, normalizeProfile, thoughtMode);
+      revisions[origin] = source.revision;
+      next.lastLegacySyncAt = Math.max(next.lastLegacySyncAt || 0, source.mtimeMs);
+    }
+    onPrimaryRevisions?.(primaryRevisions);
+    if (MODES.has(thoughtMode) && thoughtMode !== next.bindings.thought.mode) {
+      const thought = next.bindings.thought;
+      if (thoughtMode !== 'llm' || thought.profileId) {
+        next = { ...next, bindings: { ...next.bindings, thought: { ...thought, mode: thoughtMode } } };
       }
     }
-    if (dirs[0]) {
-      primaryRevisions[origin] = primarySource === null ? null : primarySource?.revision;
+    if (next !== baseState) {
+      next.legacyRevisions = revisions;
+      saveState?.(next, baseState);
     }
-    if (!source?.raw) {
-      if (primarySource === null && source === null && Object.hasOwn(revisions, origin)) {
-        delete revisions[origin];
-        next = { ...next, legacyRevisions: revisions };
-      }
-      continue;
-    }
-    next = importSource(next, source, origin, normalizeProfile, thoughtMode);
-    revisions[origin] = source.revision;
-    next.lastLegacySyncAt = Math.max(next.lastLegacySyncAt || 0, source.mtimeMs);
-  }
-  onPrimaryRevisions?.(primaryRevisions);
-  if (MODES.has(thoughtMode) && thoughtMode !== next.bindings.thought.mode) {
-    const thought = next.bindings.thought;
-    if (thoughtMode !== 'llm' || thought.profileId) {
-      next = { ...next, bindings: { ...next.bindings, thought: { ...thought, mode: thoughtMode } } };
-    }
-  }
-  if (next !== state) {
-    next.legacyRevisions = revisions;
-    saveState?.(next);
-  }
-  return next;
+    return next;
+  };
+  const shouldLock = Boolean(lockFilePath) && (
+    pathExistsOrSymlink(path.dirname(path.resolve(lockFilePath)))
+    || dirs.some((d) => pathExistsOrSymlink(path.join(d, LEGACY_THOUGHT_FILENAME)) || pathExistsOrSymlink(path.join(d, LEGACY_SUGGESTER_FILENAME)))
+    || Object.keys(state?.legacyRevisions || {}).length > 0
+  );
+  return shouldLock ? withCrossProcessConfigLock(lockFilePath, runSync, { lockTimeoutMs, staleTtlMs }) : runSync();
 }
 
 function legacyCredentials(profile, model) {
@@ -389,7 +602,10 @@ function collectMirroredSyncedIds(merged, profiles, origin, claimedByOther) {
   return out;
 }
 
-export function mirrorToLegacyFiles({ legacyConfigDir, state, previous = state, saveState, journal = null, expectedRevisions = null }) {
+export function mirrorToLegacyFiles({
+  legacyConfigDir, state, previous = state, saveState, journal = null,
+  expectedRevisions = null, lockFilePath = null, lockTimeoutMs, staleTtlMs,
+}) {
   const bindingProfile = (key) => state.profiles.find((profile) =>
     profile.id === state.bindings[key].profileId && profile.enabled !== false);
   const thought = bindingProfile('thought');
@@ -460,83 +676,89 @@ export function mirrorToLegacyFiles({ legacyConfigDir, state, previous = state, 
     execute();
     return next;
   }
-  try {
-    execute();
-  } catch (error) {
-    const { conflicts, failures } = rollbackWrittenFiles(written);
-    if (conflicts.length) {
-      error.rollbackConflicts = conflicts;
-      if (!error.code) error.code = 'config_write_conflict';
+  const runTopLevel = () => {
+    try {
+      execute();
+    } catch (error) {
+      const { conflicts, failures } = rollbackWrittenFiles(written);
+      if (conflicts.length) {
+        error.rollbackConflicts = conflicts;
+        if (!error.code) error.code = 'config_write_conflict';
+      }
+      if (failures.length) throw new AggregateError([error, ...failures], 'Legacy configuration rollback failed');
+      throw error;
     }
-    if (failures.length) throw new AggregateError([error, ...failures], 'Legacy configuration rollback failed');
-    throw error;
-  }
-  return next;
+    return next;
+  };
+  const lockTarget = lockFilePath || (legacyConfigDir ? path.join(legacyConfigDir, 'llm-profiles.json') : null);
+  return lockTarget ? withCrossProcessConfigLock(lockTarget, runTopLevel, { lockTimeoutMs, staleTtlMs }) : runTopLevel();
 }
 
 /** 统一事务提交：落盘前捕获 store + 双旧文件字节快照，校对 CAS 后串联 writeStore 与 afterPersistFn，失败时逆序还原。 */
 export function runLegacyPersistTransaction({
   filePath, legacyConfigDir, state, previous, prevStoreRev, prevStoreText,
-  prevExpectedLegacy, writeStore, afterPersistFn, logError,
+  prevExpectedLegacy, writeStore, afterPersistFn, logError, lockTimeoutMs, staleTtlMs,
 }) {
-  const storeSnap = captureFileSnapshot(filePath);
-  if (
-    prevStoreRev !== undefined
-    && (storeSnap.revision !== prevStoreRev || (prevStoreRev !== null && prevStoreText !== undefined && storeSnap.text !== prevStoreText))
-  ) {
-    throw Object.assign(new Error('Profile store changed concurrently'), { code: 'config_write_conflict' });
-  }
-  const journal = [];
-  let nextState = null;
-  try {
-    nextState = mirrorToLegacyFiles({
-      legacyConfigDir, state, previous, journal, expectedRevisions: prevExpectedLegacy,
-      saveState: (next) => {
-        if (!matchesDiskSnapshot(filePath, storeSnap.revision, storeSnap.existed ? storeSnap.text : undefined)) {
-          throw Object.assign(new Error('Profile store changed before write'), { code: 'config_write_conflict' });
+  return withCrossProcessConfigLock(filePath, () => {
+    const storeSnap = captureFileSnapshot(filePath);
+    if (
+      prevStoreRev !== undefined
+      && (storeSnap.revision !== prevStoreRev || (prevStoreRev !== null && prevStoreText !== undefined && storeSnap.text !== prevStoreText))
+    ) {
+      throw Object.assign(new Error('Profile store changed concurrently'), { code: 'config_write_conflict' });
+    }
+    const journal = [];
+    let nextState = null;
+    try {
+      nextState = mirrorToLegacyFiles({
+        legacyConfigDir, state, previous, journal, expectedRevisions: prevExpectedLegacy,
+        saveState: (next) => {
+          if (!matchesDiskSnapshot(filePath, storeSnap.revision, storeSnap.existed ? storeSnap.text : undefined)) {
+            throw Object.assign(new Error('Profile store changed before write'), { code: 'config_write_conflict' });
+          }
+          const written = writeStore(next);
+          journal.push({
+            file: storeSnap.file,
+            snapshot: storeSnap,
+            writtenRevision: written.revision,
+            writtenText: written.text,
+          });
+        },
+      });
+      if (typeof afterPersistFn === 'function') afterPersistFn(nextState);
+    } catch (error) {
+      const { conflicts, failures, restored } = rollbackWrittenFiles(journal);
+      const storeRestored = restored.get(storeSnap.file);
+      let nextExpectedLegacy = null;
+      if (prevExpectedLegacy) {
+        nextExpectedLegacy = { ...prevExpectedLegacy };
+        for (const [origin, filename] of Object.entries(FILES)) {
+          const legRestored = restored.get(path.resolve(legacyConfigDir, filename));
+          if (legRestored) nextExpectedLegacy[origin] = legRestored.revision;
         }
-        const written = writeStore(next);
-        journal.push({
-          file: storeSnap.file,
-          snapshot: storeSnap,
-          writtenRevision: written.revision,
-          writtenText: written.text,
-        });
-      },
-    });
-    if (typeof afterPersistFn === 'function') afterPersistFn(nextState);
-  } catch (error) {
-    const { conflicts, failures, restored } = rollbackWrittenFiles(journal);
-    const storeRestored = restored.get(storeSnap.file);
-    let nextExpectedLegacy = null;
-    if (prevExpectedLegacy) {
-      nextExpectedLegacy = { ...prevExpectedLegacy };
-      for (const [origin, filename] of Object.entries(FILES)) {
-        const legRestored = restored.get(path.resolve(legacyConfigDir, filename));
-        if (legRestored) nextExpectedLegacy[origin] = legRestored.revision;
       }
+      error._rollbackMeta = {
+        storeRevision: storeRestored ? storeRestored.revision : storeSnap.revision,
+        storeText: storeRestored ? storeRestored.text : storeSnap.text,
+        expectedLegacyRevisions: nextExpectedLegacy,
+      };
+      if (conflicts.length) {
+        logError?.('rollback-conflict', `Concurrent modification skipped rollback for: ${conflicts.map((c) => c.file).join(', ')}`);
+        error.rollbackConflicts = conflicts;
+        if (!error.code) error.code = 'config_write_conflict';
+      }
+      if (failures.length) {
+        logError?.('rollback-failed', failures.map((f) => f?.message || String(f)).join('; '));
+        throw new AggregateError([error, ...failures], 'Profile transaction rollback failed');
+      }
+      throw error;
     }
-    error._rollbackMeta = {
-      storeRevision: storeRestored ? storeRestored.revision : storeSnap.revision,
-      storeText: storeRestored ? storeRestored.text : storeSnap.text,
-      expectedLegacyRevisions: nextExpectedLegacy,
+    return {
+      nextState,
+      expectedLegacyRevisions: nextState?.legacyRevisions ? {
+        thought: nextState.legacyRevisions.thought ?? null,
+        suggester: nextState.legacyRevisions.suggester ?? null,
+      } : prevExpectedLegacy,
     };
-    if (conflicts.length) {
-      logError?.('rollback-conflict', `Concurrent modification skipped rollback for: ${conflicts.map((c) => c.file).join(', ')}`);
-      error.rollbackConflicts = conflicts;
-      if (!error.code) error.code = 'config_write_conflict';
-    }
-    if (failures.length) {
-      logError?.('rollback-failed', failures.map((f) => f?.message || String(f)).join('; '));
-      throw new AggregateError([error, ...failures], 'Profile transaction rollback failed');
-    }
-    throw error;
-  }
-  return {
-    nextState,
-    expectedLegacyRevisions: nextState?.legacyRevisions ? {
-      thought: nextState.legacyRevisions.thought ?? null,
-      suggester: nextState.legacyRevisions.suggester ?? null,
-    } : prevExpectedLegacy,
-  };
+  }, { lockTimeoutMs, staleTtlMs });
 }

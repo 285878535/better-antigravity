@@ -675,3 +675,144 @@ test('officialTrustedReleases matches repo periodic-picker hashes & uninstall re
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('periodic-keyboard-3d trust root enforces 1.1.0, blocks remoteCatalogVerified bypass, and builders-studio rejects 1.0.0 / forged meta', async () => {
+  const root = makeTempDir('prism-periodic-trust-');
+  const id = 'periodic-keyboard-3d';
+  const cdp = require(path.join(ROOT_DIR, 'cdp.js'));
+  const cfg = { periodicModelPicker: 'keyboard3d', language: 'en' };
+  const fileNames = [
+    'pbr-grain-assets.js',
+    'audio-fx.js',
+    'oled-cyber-screen.js',
+    'keyboard-3d-gl.js',
+    'bento-ui.js',
+    'periodic-picker.js',
+  ];
+  try {
+    // 1) buildPeriodic3dZip emits 1.1.0 with minPrismVersion 1.0.9 and accurate integrity.files
+    const built = buildPeriodic3dZip({ rootDir: ROOT_DIR, outDir: path.join(root, 'out') });
+    assert.equal(built.version, '1.1.0');
+    assert.equal(built.minPrismVersion, '1.0.9');
+    const parsedZip = parseSafeZipBuffer(fs.readFileSync(built.zipPath));
+    assert.equal(parsedZip.ok, true);
+    const builtManifest = JSON.parse(parsedZip.entries.find((e) => e.path === 'dlc.manifest.json').data.toString('utf8'));
+    assert.equal(builtManifest.version, '1.1.0');
+    assert.equal(builtManifest.compat.minPrismVersion, '1.0.9');
+    for (const name of fileNames) {
+      assert.equal(builtManifest.integrity.files[name], makeSha256(fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'periodic-picker', name))));
+    }
+
+    // 2) installRemotePack still rejects tampered files and old 1.0.0 version (no remoteCatalogVerified bypass)
+    const dnsLookup = async () => [{ address: '185.199.108.153', family: 4 }];
+    const officialPayload = Object.fromEntries(fileNames.map((name) => [name, fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'periodic-picker', name))]));
+    const makeRemoteZip = (version, overrides = {}) => {
+      const payload = { ...officialPayload, ...overrides };
+      const manifest = {
+        id,
+        kind: 'ui-addon',
+        parentModule: 'periodicModelPicker',
+        name: '3D Periodic Keyboard',
+        version,
+        compat: { minPrismVersion: '1.0.9' },
+        license: 'GPL-3.0-only',
+        integrity: {
+          algorithm: 'sha256',
+          files: Object.fromEntries(Object.entries(payload).map(([k, v]) => [k, makeSha256(Buffer.from(v))])),
+        },
+      };
+      return buildTestZip([
+        { name: 'dlc.manifest.json', data: JSON.stringify(manifest) },
+        ...Object.entries(payload).map(([name, data]) => ({ name, data })),
+      ]);
+    };
+
+    const tamperedZip = makeRemoteZip('1.1.0', { 'keyboard-3d-gl.js': Buffer.from('const tampered = 1;') });
+    const tamperedMeta = {
+      id, kind: 'ui-addon', version: '1.1.0',
+      url: 'https://rmvdesi.github.io/obsidian-prism/dlc/periodic-keyboard-3d-tampered.zip',
+      sha256: makeSha256(tamperedZip), sizeBytes: tamperedZip.byteLength,
+    };
+    const tamperedRes = await installRemotePack(id, {
+      dlcDir: path.join(root, 'remote-tamper'),
+      dnsLookup,
+      packMeta: tamperedMeta,
+      fetchFn: async () => makeBinResponse(tamperedZip),
+    });
+    assert.equal(tamperedRes.ok, false);
+    assert.equal(tamperedRes.code, 'dlc_untrusted_ui_addon');
+    assert.equal(tamperedRes.reason, 'untrusted_ui_addon_hash');
+
+    const oldZip = makeRemoteZip('1.0.0');
+    const oldMeta = {
+      id, kind: 'ui-addon', version: '1.0.0',
+      url: 'https://rmvdesi.github.io/obsidian-prism/dlc/periodic-keyboard-3d-v1.0.0.zip',
+      sha256: makeSha256(oldZip), sizeBytes: oldZip.byteLength,
+    };
+    const oldRes = await installRemotePack(id, {
+      dlcDir: path.join(root, 'remote-old'),
+      dnsLookup,
+      packMeta: oldMeta,
+      fetchFn: async () => makeBinResponse(oldZip),
+    });
+    assert.equal(oldRes.ok, false);
+    assert.equal(oldRes.code, 'dlc_untrusted_ui_addon');
+    assert.equal(oldRes.reason, 'untrusted_ui_addon_version');
+
+    const officialZip = fs.readFileSync(built.zipPath);
+    const officialRemoteRes = await installRemotePack(id, {
+      dlcDir: path.join(root, 'remote-ok'),
+      dnsLookup,
+      packMeta: {
+        id, kind: 'ui-addon', version: '1.1.0',
+        url: built.url, sha256: built.sha256, sizeBytes: built.sizeBytes,
+      },
+      fetchFn: async () => makeBinResponse(officialZip),
+    });
+    assert.equal(officialRemoteRes.ok, true);
+
+    // 3) builders-studio.cjs rejects old 1.0.0 3D DLC and forged .dlc-meta.json with untrusted hashes -> falls back to standard 2D
+    const standardExpr = cdp.buildPeriodicPickerExpression({ ...cfg, periodicModelPicker: 'standard' }, { noDiskCache: true });
+
+    const installDiskFixture = (tag, version, overrides = {}) => {
+      const dlcDir = path.join(root, tag);
+      const packDir = path.join(dlcDir, id);
+      fs.mkdirSync(packDir, { recursive: true });
+      const payload = { ...officialPayload, ...overrides };
+      for (const [name, data] of Object.entries(payload)) {
+        fs.writeFileSync(path.join(packDir, name), data);
+      }
+      const manifest = {
+        id,
+        kind: 'ui-addon',
+        parentModule: 'periodicModelPicker',
+        name: '3D Periodic Keyboard',
+        version,
+        compat: { minPrismVersion: '1.0.9' },
+        license: 'GPL-3.0-only',
+        integrity: {
+          algorithm: 'sha256',
+          files: Object.fromEntries(Object.entries(payload).map(([k, v]) => [k, makeSha256(Buffer.from(v))])),
+        },
+      };
+      const manifestData = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+      fs.writeFileSync(path.join(packDir, 'dlc.manifest.json'), manifestData);
+      fs.writeFileSync(path.join(packDir, '.dlc-meta.json'), JSON.stringify({
+        id, version, source: 'offline', manifestSha256: makeSha256(manifestData),
+      }));
+      return dlcDir;
+    };
+
+    const oldDiskDlcDir = installDiskFixture('disk-old-100', '1.0.0');
+    assert.equal(resolveVerifiedPeriodic3dDir({ dlcDir: oldDiskDlcDir }), null);
+    assert.equal(cdp.buildPeriodicPickerExpression(cfg, { dlcDir: oldDiskDlcDir, noDiskCache: true }), standardExpr);
+
+    const forgedDiskDlcDir = installDiskFixture('disk-forged-110', '1.1.0', {
+      'keyboard-3d-gl.js': Buffer.from('window.__forged3d = true;'),
+    });
+    assert.equal(resolveVerifiedPeriodic3dDir({ dlcDir: forgedDiskDlcDir }), null);
+    assert.equal(cdp.buildPeriodicPickerExpression(cfg, { dlcDir: forgedDiskDlcDir, noDiskCache: true }), standardExpr);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

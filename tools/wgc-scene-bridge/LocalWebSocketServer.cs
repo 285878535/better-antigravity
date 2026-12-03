@@ -19,16 +19,24 @@ namespace ObsidianPrism.WgcBridge;
 /// </summary>
 internal sealed class LocalWebSocketServer : IDisposable
 {
+    private const int MaxConcurrentClients = 16;
+    private const int MaxClientTextMessageBytes = 65536;
+    private static readonly TimeSpan HeaderReadTimeout = TimeSpan.FromSeconds(5);
+    private static readonly byte[] UnauthorizedControlBytes =
+        Encoding.UTF8.GetBytes("{\"type\":\"error\",\"code\":\"unauthorized_control_command\"}");
+
     private readonly int _requestedPort;
-    private readonly byte[] _expectedTokenBytes;
+    private readonly byte[] _expectedStreamTokenHash;
+    private readonly byte[] _expectedControlTokenHash;
     private readonly Func<byte[]?> _getKeyframePacket;
     private readonly Action<double, double> _onMouse;
     private readonly Action<string, JsonElement> _onControlCommand;
-    private readonly Action<string, int> _onBake;
+    private readonly Action<string, int, string> _onBake;
 
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
     private readonly ConcurrentDictionary<Guid, ClientSession> _clients = new();
+    private int _activeClientCount;
     private bool _disposed;
 
     public int BoundPort { get; private set; }
@@ -39,10 +47,27 @@ internal sealed class LocalWebSocketServer : IDisposable
         Func<byte[]?> getKeyframePacket,
         Action<double, double> onMouse,
         Action<string, JsonElement> onControlCommand,
-        Action<string, int> onBake)
+        Action<string, int, string> onBake)
+        : this(port, token, string.Empty, getKeyframePacket, onMouse, onControlCommand, onBake)
+    {
+    }
+
+    public LocalWebSocketServer(
+        int port,
+        string token,
+        string controlToken,
+        Func<byte[]?> getKeyframePacket,
+        Action<double, double> onMouse,
+        Action<string, JsonElement> onControlCommand,
+        Action<string, int, string> onBake)
     {
         _requestedPort = port;
-        _expectedTokenBytes = Encoding.UTF8.GetBytes(token);
+        _expectedStreamTokenHash = string.IsNullOrEmpty(token)
+            ? Array.Empty<byte>()
+            : SHA256.HashData(Encoding.UTF8.GetBytes(token));
+        _expectedControlTokenHash = string.IsNullOrEmpty(controlToken)
+            ? Array.Empty<byte>()
+            : SHA256.HashData(Encoding.UTF8.GetBytes(controlToken));
         _getKeyframePacket = getKeyframePacket;
         _onMouse = onMouse;
         _onControlCommand = onControlCommand;
@@ -62,16 +87,22 @@ internal sealed class LocalWebSocketServer : IDisposable
     {
         foreach (var kvp in _clients)
         {
-            kvp.Value.EnqueueVideo(packet, isKey);
+            if (kvp.Value.ReceiveVideo)
+            {
+                kvp.Value.EnqueueVideo(packet, isKey);
+            }
         }
     }
 
-    public void BroadcastTextJson(string json)
+    public void BroadcastControlTextJson(string json)
     {
         var bytes = Encoding.UTF8.GetBytes(json);
         foreach (var kvp in _clients)
         {
-            kvp.Value.EnqueueText(bytes);
+            if (kvp.Value.IsControlAuthorized)
+            {
+                kvp.Value.EnqueueText(bytes);
+            }
         }
     }
 
@@ -82,7 +113,23 @@ internal sealed class LocalWebSocketServer : IDisposable
             try
             {
                 var tcp = await _listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
-                _ = Task.Run(() => HandleClientAsync(tcp, ct), ct);
+                if (Interlocked.Increment(ref _activeClientCount) > MaxConcurrentClients)
+                {
+                    Interlocked.Decrement(ref _activeClientCount);
+                    try { tcp.Close(); } catch { }
+                    continue;
+                }
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await HandleClientAsync(tcp, ct).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        Interlocked.Decrement(ref _activeClientCount);
+                    }
+                }, CancellationToken.None);
             }
             catch (OperationCanceledException)
             {
@@ -103,6 +150,7 @@ internal sealed class LocalWebSocketServer : IDisposable
     {
         var clientId = Guid.NewGuid();
         WebSocket? ws = null;
+        ClientSession? session = null;
         try
         {
             tcp.NoDelay = true;
@@ -114,7 +162,13 @@ internal sealed class LocalWebSocketServer : IDisposable
                 return;
             }
 
-            if (!TryValidateUpgradeRequest(requestText, out var wsKey, out var statusCode, out var statusText))
+            if (!TryValidateUpgradeRequest(
+                requestText,
+                out var wsKey,
+                out var statusCode,
+                out var statusText,
+                out var isControlAuthorized,
+                out var isControlEndpoint))
             {
                 var errResp = Encoding.ASCII.GetBytes($"HTTP/1.1 {statusCode} {statusText}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
                 await stream.WriteAsync(errResp, ct).ConfigureAwait(false);
@@ -132,19 +186,22 @@ internal sealed class LocalWebSocketServer : IDisposable
             await stream.FlushAsync(ct).ConfigureAwait(false);
 
             ws = WebSocket.CreateFromStream(stream, isServer: true, subProtocol: null, keepAliveInterval: TimeSpan.FromSeconds(15));
-            var session = new ClientSession(ws);
+            session = new ClientSession(ws, isControlAuthorized, receiveVideo: !isControlEndpoint);
             _clients[clientId] = session;
 
-            // 秒开缓存：新客户端连上立刻下发最新 SPS/PPS+IDR
-            var cachedIdr = _getKeyframePacket();
-            if (cachedIdr is not null)
+            // 秒开缓存：仅流订阅端下发最新 SPS/PPS+IDR
+            if (session.ReceiveVideo)
             {
-                session.EnqueueVideo(cachedIdr, isKey: true);
+                var cachedIdr = _getKeyframePacket();
+                if (cachedIdr is not null)
+                {
+                    session.EnqueueVideo(cachedIdr, isKey: true);
+                }
             }
 
             using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var sendTask = session.RunSendLoopAsync(sessionCts.Token);
-            var recvTask = RunReceiveLoopAsync(ws, sessionCts.Token);
+            var recvTask = RunReceiveLoopAsync(session, ws, sessionCts.Token);
             await Task.WhenAny(sendTask, recvTask).ConfigureAwait(false);
             sessionCts.Cancel();
             await Task.WhenAll(IgnoreErrors(sendTask), IgnoreErrors(recvTask)).ConfigureAwait(false);
@@ -156,12 +213,13 @@ internal sealed class LocalWebSocketServer : IDisposable
         finally
         {
             _clients.TryRemove(clientId, out _);
+            session?.Dispose();
             ws?.Dispose();
             tcp.Dispose();
         }
     }
 
-    private async Task RunReceiveLoopAsync(WebSocket ws, CancellationToken ct)
+    private async Task RunReceiveLoopAsync(ClientSession session, WebSocket ws, CancellationToken ct)
     {
         var buffer = new byte[16384];
         using var msgBuf = new MemoryStream();
@@ -171,18 +229,16 @@ internal sealed class LocalWebSocketServer : IDisposable
             var res = await ws.ReceiveAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
             if (res.MessageType == WebSocketMessageType.Close)
             {
-                if (ws.State == WebSocketState.CloseReceived)
-                {
-                    await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None).ConfigureAwait(false);
-                }
+                await session.CloseOutputSafeAsync(WebSocketCloseStatus.NormalClosure, "bye").ConfigureAwait(false);
                 break;
             }
 
             if (res.MessageType != WebSocketMessageType.Text) continue;
-            if (msgBuf.Length + res.Count > 65536)
+            if (msgBuf.Length + res.Count > MaxClientTextMessageBytes)
             {
                 msgBuf.SetLength(0);
-                continue;
+                await session.CloseOutputSafeAsync(WebSocketCloseStatus.MessageTooBig, "message_too_big").ConfigureAwait(false);
+                break;
             }
 
             msgBuf.Write(buffer, 0, res.Count);
@@ -190,11 +246,11 @@ internal sealed class LocalWebSocketServer : IDisposable
 
             var json = Encoding.UTF8.GetString(msgBuf.GetBuffer(), 0, (int)msgBuf.Length);
             msgBuf.SetLength(0);
-            DispatchClientCommand(json);
+            DispatchClientCommand(session, json);
         }
     }
 
-    private void DispatchClientCommand(string json)
+    private void DispatchClientCommand(ClientSession session, string json)
     {
         try
         {
@@ -206,27 +262,44 @@ internal sealed class LocalWebSocketServer : IDisposable
             switch (type)
             {
                 case "mouse":
-                    if (root.TryGetProperty("nx", out var nxProp) && root.TryGetProperty("ny", out var nyProp))
+                    if (root.TryGetProperty("nx", out var nxProp) && root.TryGetProperty("ny", out var nyProp)
+                        && nxProp.TryGetDouble(out var nx) && nyProp.TryGetDouble(out var ny)
+                        && double.IsFinite(nx) && double.IsFinite(ny))
                     {
-                        _onMouse(nxProp.GetDouble(), nyProp.GetDouble());
+                        _onMouse(nx, ny);
                     }
                     break;
                 case "bake":
-                {
-                    var outputPath = root.TryGetProperty("outputPath", out var outProp) ? (outProp.GetString() ?? string.Empty) : string.Empty;
-                    var duration = root.TryGetProperty("durationSec", out var durProp) ? durProp.GetInt32() : 15;
-                    _onBake(outputPath, duration);
-                    break;
-                }
+                case "cancel_bake":
                 case "prepare_switch":
                 case "rebind":
                 case "pause":
                 case "resume":
                 case "standby":
                 case "throttle":
-                case "cancel_bake":
                 case "shutdown":
-                    _onControlCommand(type, root.Clone());
+                    if (!session.IsControlAuthorized)
+                    {
+                        session.EnqueueText(UnauthorizedControlBytes);
+                        return;
+                    }
+                    if (type == "bake")
+                    {
+                        var outputPath = root.TryGetProperty("outputPath", out var outProp) && outProp.ValueKind == JsonValueKind.String
+                            ? (outProp.GetString() ?? string.Empty)
+                            : string.Empty;
+                        var duration = root.TryGetProperty("durationSec", out var durProp) && durProp.TryGetInt32(out var d)
+                            ? d
+                            : 15;
+                        var requestId = root.TryGetProperty("requestId", out var reqProp) && reqProp.ValueKind == JsonValueKind.String
+                            ? (reqProp.GetString() ?? string.Empty)
+                            : string.Empty;
+                        _onBake(outputPath, duration, requestId);
+                    }
+                    else
+                    {
+                        _onControlCommand(type, root.Clone());
+                    }
                     break;
             }
         }
@@ -238,11 +311,22 @@ internal sealed class LocalWebSocketServer : IDisposable
 
     private static async Task<string?> ReadHttpHeaderAsync(NetworkStream stream, CancellationToken ct)
     {
+        using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        headerCts.CancelAfter(HeaderReadTimeout);
+        var hct = headerCts.Token;
         var buf = new byte[8192];
         var total = 0;
         while (total < buf.Length)
         {
-            var n = await stream.ReadAsync(buf.AsMemory(total, buf.Length - total), ct).ConfigureAwait(false);
+            int n;
+            try
+            {
+                n = await stream.ReadAsync(buf.AsMemory(total, buf.Length - total), hct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return null;
+            }
             if (n <= 0) return null;
             total += n;
             var str = Encoding.ASCII.GetString(buf, 0, total);
@@ -252,11 +336,19 @@ internal sealed class LocalWebSocketServer : IDisposable
         return null;
     }
 
-    private bool TryValidateUpgradeRequest(string rawHeader, out string wsKey, out int statusCode, out string statusText)
+    private bool TryValidateUpgradeRequest(
+        string rawHeader,
+        out string wsKey,
+        out int statusCode,
+        out string statusText,
+        out bool isControlAuthorized,
+        out bool isControlEndpoint)
     {
         wsKey = string.Empty;
         statusCode = 400;
         statusText = "Bad Request";
+        isControlAuthorized = false;
+        isControlEndpoint = false;
 
         var lines = rawHeader.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
         if (lines.Length == 0) return false;
@@ -273,7 +365,8 @@ internal sealed class LocalWebSocketServer : IDisposable
         var qIdx = target.IndexOf('?');
         var path = qIdx >= 0 ? target[..qIdx] : target;
         var query = qIdx >= 0 ? target[(qIdx + 1)..] : string.Empty;
-        if (!string.Equals(path, "/stream", StringComparison.Ordinal))
+        isControlEndpoint = string.Equals(path, "/control", StringComparison.Ordinal);
+        if (!isControlEndpoint && !string.Equals(path, "/stream", StringComparison.Ordinal))
         {
             statusCode = 404;
             statusText = "Not Found";
@@ -309,13 +402,37 @@ internal sealed class LocalWebSocketServer : IDisposable
             statusText = "Unauthorized";
             return false;
         }
-        var tokenBytes = Encoding.UTF8.GetBytes(token);
-        if (tokenBytes.Length != _expectedTokenBytes.Length
-            || !CryptographicOperations.FixedTimeEquals(tokenBytes, _expectedTokenBytes))
+
+        var tokenHash = SHA256.HashData(Encoding.UTF8.GetBytes(token));
+        Span<byte> zeroHash = stackalloc byte[32];
+        var hasControl = _expectedControlTokenHash.Length == 32;
+        var hasStream = _expectedStreamTokenHash.Length == 32;
+        var matchedControl = CryptographicOperations.FixedTimeEquals(
+            tokenHash,
+            hasControl ? _expectedControlTokenHash : zeroHash) & hasControl;
+        var matchedStream = CryptographicOperations.FixedTimeEquals(
+            tokenHash,
+            hasStream ? _expectedStreamTokenHash : zeroHash) & hasStream;
+
+        if (isControlEndpoint)
         {
-            statusCode = 401;
-            statusText = "Unauthorized";
-            return false;
+            if (!matchedControl)
+            {
+                statusCode = matchedStream ? 403 : 401;
+                statusText = matchedStream ? "Forbidden" : "Unauthorized";
+                return false;
+            }
+            isControlAuthorized = true;
+        }
+        else
+        {
+            if (!(matchedStream | matchedControl))
+            {
+                statusCode = 401;
+                statusText = "Unauthorized";
+                return false;
+            }
+            isControlAuthorized = matchedControl;
         }
 
         if (!headers.TryGetValue("Upgrade", out var upgrade) || !string.Equals(upgrade, "websocket", StringComparison.OrdinalIgnoreCase)
@@ -401,7 +518,7 @@ internal sealed class LocalWebSocketServer : IDisposable
         _cts?.Dispose();
     }
 
-    private sealed class ClientSession
+    private sealed class ClientSession : IDisposable
     {
         private const int MaxVideoQueue = 2;
         private readonly WebSocket _ws;
@@ -409,19 +526,26 @@ internal sealed class LocalWebSocketServer : IDisposable
         private readonly Queue<byte[]> _textQueue = new();
         private readonly List<(byte[] Payload, bool IsKey)> _videoQueue = new(MaxVideoQueue);
         private readonly SemaphoreSlim _signal = new(0);
+        private readonly SemaphoreSlim _wsSendLock = new(1, 1);
         private bool _completed;
+        private bool _disposed;
         private bool _waitForKey;
 
-        public ClientSession(WebSocket ws)
+        public bool IsControlAuthorized { get; }
+        public bool ReceiveVideo { get; }
+
+        public ClientSession(WebSocket ws, bool isControlAuthorized, bool receiveVideo)
         {
             _ws = ws;
+            IsControlAuthorized = isControlAuthorized;
+            ReceiveVideo = receiveVideo;
         }
 
         public void EnqueueVideo(byte[] packet, bool isKey)
         {
             lock (_lock)
             {
-                if (_completed) return;
+                if (_completed || _disposed) return;
                 if (_waitForKey)
                 {
                     if (!isKey) return;
@@ -458,28 +582,28 @@ internal sealed class LocalWebSocketServer : IDisposable
                     }
                 }
                 _videoQueue.Add((packet, isKey));
+                _signal.Release();
             }
-            _signal.Release();
         }
 
         public void EnqueueText(byte[] utf8Json)
         {
             lock (_lock)
             {
-                if (_completed) return;
+                if (_completed || _disposed) return;
                 _textQueue.Enqueue(utf8Json);
+                _signal.Release();
             }
-            _signal.Release();
         }
 
         public void Complete()
         {
             lock (_lock)
             {
-                if (_completed) return;
+                if (_completed || _disposed) return;
                 _completed = true;
+                _signal.Release();
             }
-            _signal.Release();
         }
 
         private bool TryDequeue(out byte[] payload, out WebSocketMessageType kind)
@@ -505,6 +629,37 @@ internal sealed class LocalWebSocketServer : IDisposable
             }
         }
 
+        public async Task CloseOutputSafeAsync(WebSocketCloseStatus status, string statusDescription)
+        {
+            Complete();
+            await _wsSendLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (_ws.State == WebSocketState.Open || _ws.State == WebSocketState.CloseReceived)
+                {
+                    using var timeoutCts = new CancellationTokenSource(1000);
+                    await _ws.CloseOutputAsync(status, statusDescription, timeoutCts.Token).ConfigureAwait(false);
+                }
+            }
+            catch { }
+            finally
+            {
+                _wsSendLock.Release();
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_lock)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                _completed = true;
+                _signal.Dispose();
+            }
+            _wsSendLock.Dispose();
+        }
+
         public async Task RunSendLoopAsync(CancellationToken ct)
         {
             while (!ct.IsCancellationRequested)
@@ -512,8 +667,16 @@ internal sealed class LocalWebSocketServer : IDisposable
                 await _signal.WaitAsync(ct).ConfigureAwait(false);
                 while (TryDequeue(out var payload, out var kind))
                 {
-                    if (_ws.State != WebSocketState.Open) return;
-                    await _ws.SendAsync(payload.AsMemory(), kind, endOfMessage: true, ct).ConfigureAwait(false);
+                    await _wsSendLock.WaitAsync(ct).ConfigureAwait(false);
+                    try
+                    {
+                        if (_ws.State != WebSocketState.Open) return;
+                        await _ws.SendAsync(payload.AsMemory(), kind, endOfMessage: true, ct).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        _wsSendLock.Release();
+                    }
                 }
                 lock (_lock)
                 {

@@ -20,11 +20,11 @@ import {
 import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
 import {
   changeProfileAvailability, cleanProfileInput, commitBindings, fetchModels, PAUSED_NEEDS_PROFILE,
-  requestModelsViaProxy, undoDeleteProfile, validateAndSaveProfile,
+  requestModelsViaProxy, resolveConfiguredProxy, undoDeleteProfile, validateAndSaveProfile,
 } from './llm-profiles-ops.mjs';
 import {
   captureFileSnapshot, fileStamp, LEGACY_SUGGESTER_FILENAME, LEGACY_THOUGHT_FILENAME,
-  runLegacyPersistTransaction, syncFromLegacyFiles,
+  matchesDiskSnapshot, runLegacyPersistTransaction, syncFromLegacyFiles,
 } from './llm-legacy-sync.mjs';
 
 export const DEFAULT_LLM_PROFILES_FILENAME = 'llm-profiles.json';
@@ -490,36 +490,43 @@ export class LlmProfilesService {
   }
 
   loadStore(thoughtMode) {
-    if (!this._store) {
+    const refreshFromDisk = () => {
       const snap = captureFileSnapshot(this.filePath);
-      if (snap.existed) {
-        this._storeRevision = snap.revision;
-        this._storeText = snap.text;
-        try {
-          const parsed = JSON.parse(snap.text.replace(/^\uFEFF/, ''));
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) this._store = normalizeStore(parsed);
-        } catch (err) {
-          this._logError('load', err?.message || String(err));
+      if (!this._store || snap.revision !== this._storeRevision || (snap.existed && snap.text !== this._storeText)) {
+        this._store = null;
+        this._storeRevision = snap.existed ? snap.revision : null;
+        this._storeText = snap.existed ? snap.text : '';
+        if (snap.existed) {
+          try {
+            const parsed = JSON.parse(snap.text.replace(/^\uFEFF/, ''));
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) this._store = normalizeStore(parsed);
+          } catch (err) { this._logError('load', err?.message || String(err)); }
         }
-      } else {
-        this._storeRevision = null;
-        this._storeText = '';
+        this._store ||= createDefaultStore();
+        this._expectedLegacyRevisions = null;
       }
-    }
-    this._store ||= createDefaultStore();
+      return this._store;
+    };
+    refreshFromDisk();
     syncFromLegacyFiles({
       legacyConfigDir: this._legacySearchDirs,
       state: this._store,
+      resolveState: refreshFromDisk,
       thoughtMode,
+      lockFilePath: this.filePath,
       normalizeProfile: (record, index) => {
         const profile = normalizeProfileRecord(record, index);
         assertStaticProfileSafety(parseProfileEndpoint(profile.baseUrl, true));
         return profile;
       },
-      onPrimaryRevisions: (revs) => {
-        this._expectedLegacyRevisions = revs;
+      onPrimaryRevisions: (revs) => { this._expectedLegacyRevisions = revs; },
+      saveState: (next) => {
+        if (!matchesDiskSnapshot(this.filePath, this._storeRevision, this._storeRevision !== null ? this._storeText : undefined)) {
+          throw Object.assign(new Error('Profile store changed before legacy sync write'), { code: 'config_write_conflict' });
+        }
+        this._writeStore(next);
+        this._notifyLegacySync();
       },
-      saveState: (next) => { this._writeStore(next); this._notifyLegacySync(); },
     });
     return this._store;
   }
@@ -706,58 +713,57 @@ export class LlmProfilesService {
     const secrets = this._collectAllSecrets(target.apiKey);
     if (!target.baseUrl) return { ok: false, code: 'invalid_url', error: 'Base URL is required', latencyMs: 0 };
 
-    let probe;
-    let safety;
+    let probe, safety;
     try { parseProfileEndpoint(normalizeBaseUrl(target.baseUrl)); probe = buildProbeRequest(target); }
     catch (err) {
-      const error = redactProfileSecrets(err?.message || String(err), secrets);
-      return { ok: false, code: 'invalid_url', blocked: true, error, latencyMs: 0 };
+      return { ok: false, code: 'invalid_url', blocked: true, error: redactProfileSecrets(err?.message || String(err), secrets), latencyMs: 0 };
     }
-    try {
-      safety = await validateOutboundProfileUrl(probe.url, {
-        dnsLookup: opts.dnsLookup || this._dnsLookup || undefined,
-        skipDnsLookup: Boolean(opts.skipDnsLookup),
-        allowUnresolvedForProxy: Boolean(opts.allowUnresolvedForProxy),
-      });
-    } catch (err) {
-      const safeErr = redactProfileSecrets(err?.message || String(err), secrets);
-      this._logError('test-blocked', safeErr, target.apiKey);
-      const code = /blocked|SSRF/i.test(safeErr) ? 'ssrf_blocked' : 'network_unreachable';
-      return { ok: false, code, blocked: true, error: safeErr, latencyMs: 0 };
-    }
-
     const customFetch = typeof opts.fetchImpl === 'function' ? opts.fetchImpl : this._fetchImpl;
-    let pinnedIp = '';
-    let pinnedFamily = 0;
-    if (!customFetch) {
-      pinnedIp =
-        Array.isArray(safety?.resolvedAddresses) && safety.resolvedAddresses.length > 0
-          ? String(safety.resolvedAddresses[0] || '').trim().replace(/^\[|\]$/g, '')
-          : '';
-      pinnedFamily = net.isIP(pinnedIp);
-      if (pinnedFamily !== 4 && pinnedFamily !== 6) {
-        const safeErr = 'Blocked outbound request: no validated resolved IP address for DNS pinning';
-        this._logError('test-blocked', safeErr, target.apiKey);
-        return { ok: false, blocked: true, error: safeErr, latencyMs: 0 };
-      }
-    }
-
     const timeoutMs = clampTimeoutMs(opts.timeoutMs ?? target.timeoutMs, DEFAULT_TIMEOUT_MS);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new Error(`Request timed out after ${timeoutMs}ms`)), timeoutMs);
     const startedAt = performance.now();
-
     try {
+      const proxyOpts = {
+        ...opts,
+        configDir: this.configDir,
+        legacyConfigDir: this.legacyConfigDir,
+        dnsLookup: opts.dnsLookup || this._dnsLookup || undefined,
+        signal: controller.signal,
+      };
+      const activeProxy = !customFetch && !opts.requestImpl && target.useProxy
+        ? await resolveConfiguredProxy(probe.url, proxyOpts)
+        : null;
+      try {
+        safety = await validateOutboundProfileUrl(probe.url, {
+          dnsLookup: proxyOpts.dnsLookup,
+          skipDnsLookup: Boolean(opts.skipDnsLookup),
+          allowUnresolvedForProxy: Boolean(opts.allowUnresolvedForProxy || activeProxy),
+        });
+      } catch (err) {
+        const safeErr = redactProfileSecrets(err?.message || String(err), secrets);
+        this._logError('test-blocked', safeErr, target.apiKey);
+        return { ok: false, code: /blocked|SSRF/i.test(safeErr) ? 'ssrf_blocked' : 'network_unreachable', blocked: true, error: safeErr, latencyMs: 0 };
+      }
+      let pinnedIp = '', pinnedFamily = 0;
+      if (!customFetch) {
+        pinnedIp = Array.isArray(safety?.resolvedAddresses) && safety.resolvedAddresses.length > 0
+          ? String(safety.resolvedAddresses[0] || '').trim().replace(/^\[|\]$/g, '') : '';
+        pinnedFamily = net.isIP(pinnedIp);
+        const willUseProxy = Boolean(activeProxy && new URL(probe.url).protocol === 'https:');
+        if (!willUseProxy && pinnedFamily !== 4 && pinnedFamily !== 6) {
+          const safeErr = 'Blocked outbound request: no validated resolved IP address for DNS pinning';
+          this._logError('test-blocked', safeErr, target.apiKey);
+          return { ok: false, blocked: true, error: safeErr, latencyMs: 0 };
+        }
+      }
       const init = { method: 'GET', headers: probe.headers, redirect: 'manual', signal: controller.signal };
       const proxyResponse = !customFetch && !opts.requestImpl && target.useProxy &&
-        await requestModelsViaProxy(probe.url, init, pinnedIp);
+        await requestModelsViaProxy(probe.url, init, pinnedIp, { ...proxyOpts, proxy: activeProxy });
       const res = customFetch
         ? await customFetch(probe.url, init)
         : proxyResponse || await pinnedProbeRequest(probe.url, probe.headers, pinnedIp, pinnedFamily, {
-            timeoutMs,
-            signal: controller.signal,
-            requestImpl: opts.requestImpl,
-            maxResponseBytes: opts.maxResponseBytes,
+            timeoutMs, signal: controller.signal, requestImpl: opts.requestImpl, maxResponseBytes: opts.maxResponseBytes,
           });
       const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
       if (res.status >= 300 && res.status < 400) {

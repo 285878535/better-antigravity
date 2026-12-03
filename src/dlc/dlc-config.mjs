@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { assertNoSymlink } from '../security/net-guard.mjs';
-import { writeFileAtomicSync } from '../daemon/fs-atomic.mjs';
+import { writeFileAtomicSync } from '../utils/fs-atomic.cjs';
 
 function isSceneSource(slot) {
   const source = slot?.source && typeof slot.source === 'object' ? slot.source : slot;

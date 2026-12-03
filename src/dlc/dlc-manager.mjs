@@ -53,7 +53,7 @@ export const WALLPAPER_SCENE_ENGINE_PACK = Object.freeze({
 });
 export const PERIODIC_KEYBOARD_3D_PACK = Object.freeze({
   id: 'periodic-keyboard-3d', kind: 'ui-addon', parentModule: 'periodicModelPicker',
-  name: '3D Periodic Keyboard', version: '1.0.0', minPrismVersion: '1.0.9', license: 'GPL-3.0-only',
+  name: '3D Periodic Keyboard', version: '1.1.0', minPrismVersion: '1.0.9', license: 'GPL-3.0-only',
   highResource: true, estimatedBytes: 1510000, localZipSupported: true,
 });
 export const BUILTIN_DLC_CATALOG = Object.freeze([WALLPAPER_SCENE_ENGINE_PACK, PERIODIC_KEYBOARD_3D_PACK]);
@@ -240,7 +240,9 @@ export async function deactivateDlcPackage(packId, opts = {}) {
 }
 
 export function installVerifiedZipBuffer(zipBuf, opts = {}) {
-  const validated = prepareDlcZipInstall(zipBuf, opts, {
+  const validated = prepareDlcZipInstall(zipBuf, {
+    ...opts, sha256Verified: opts.sha256Verified === true, remoteCatalogVerified: opts.remoteCatalogVerified === true,
+  }, {
     parseSafeZipBuffer, validateZipEntryPath, validateDlcPackManifest, sha256Hex,
   });
   if (!validated.ok) return validated;
@@ -509,15 +511,23 @@ function tryRemovePackOnce(id, opts, key) {
   const targetDirs = collectPackInstallDirs(id, opts, { ignoreTombstones: true });
   const rmFn = opts.rmSyncImpl || fs.rmSync;
   if (!opts.rmSyncImpl) {
+    const escapedId = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const trashNameRe = new RegExp(`^\\.trash-${escapedId}-\\d+-[0-9a-f]+$`, 'i');
     const parents = new Set([getDlcRootDir(opts), opts.legacyDlcDir, opts.pluginDir ? path.join(opts.pluginDir, 'dlc') : null].filter(Boolean));
     for (const parent of parents) {
       try {
+        assertNoSymlink(parent, { expectDir: true });
+        const realParent = fs.realpathSync(parent);
         for (const ent of fs.readdirSync(parent, { withFileTypes: true })) {
-          if (ent.isDirectory() && !ent.isSymbolicLink?.() && ent.name.startsWith(`.trash-${id}-`)) {
+          if (!ent.isDirectory() || ent.isSymbolicLink?.() || !trashNameRe.test(ent.name)) continue;
+          try {
             const staleTrash = path.join(parent, ent.name);
+            if (!isWithinDir(staleTrash, parent, false)) continue;
+            assertNoSymlink(staleTrash, { expectDir: true });
+            if (!isWithinDir(fs.realpathSync(staleTrash), realParent, false)) continue;
             clearReadOnlyRecursive(staleTrash, staleTrash);
             try { fs.rmSync(staleTrash, { recursive: true, force: true }); } catch {}
-          }
+          } catch {}
         }
       } catch {}
     }
@@ -578,21 +588,22 @@ function finalizeUninstallSyncOrTail(id, opts, rmRes, runtimeStopped, windowsCle
   for (const dir of opts.cacheDirs || []) {
     try { assertNoSymlink(dir, { expectDir: true }); fs.rmSync(dir, { recursive: true, force: true }); } catch {}
   }
+  const verifiedRemoved = Boolean(rmRes.verifiedRemoved ?? (rmRes.remainingDirs?.length === 0 && rmRes.legacyPendingDirs?.length === 0));
   const fallbackOpts = id === PERIODIC_KEYBOARD_3D_PACK.id && opts.pluginDir && !opts.configJsonPath && !opts.configPath
     ? { ...opts, configJsonPath: path.join(opts.pluginDir, 'config.json') } : opts;
   const fallback = DLC_PARADIGM_REGISTRY[packKind]?.uninstallFallback({ id, opts: fallbackOpts }) || { reverted: [] };
   if (fallback.error) {
-    return { ok: false, id, removed: true, verifiedRemoved: true, freedBytes: rmRes.freedBytes, code: 'dlc_config_fallback_failed', error: fallback.error, fallback, humanError: humanError('dlc_config_fallback_failed', id, opts.locale) };
+    return { ok: false, id, removed: true, verifiedRemoved, freedBytes: rmRes.freedBytes, code: 'dlc_config_fallback_failed', error: fallback.error, fallback, humanError: humanError('dlc_config_fallback_failed', id, opts.locale) };
   }
   const cfgDir = opts.geminiConfigDir || path.join(opts.homeDir || os.homedir(), '.gemini', 'config');
   const prefsPath = opts.wePropsConfigPath || path.join(cfgDir, 'obsidian-prism-we-props.json');
   let prefsPurged = false;
   if (opts.purgePrefs === true && fs.existsSync(prefsPath)) {
     try { assertNoSymlink(prefsPath); fs.unlinkSync(prefsPath); prefsPurged = true; } catch (err) {
-      return { ok: false, id, removed: true, verifiedRemoved: true, freedBytes: rmRes.freedBytes, code: 'dlc_preferences_purge_failed', error: String(err?.message || err), humanError: humanError('dlc_preferences_purge_failed', id, opts.locale) };
+      return { ok: false, id, removed: true, verifiedRemoved, freedBytes: rmRes.freedBytes, code: 'dlc_preferences_purge_failed', error: String(err?.message || err), humanError: humanError('dlc_preferences_purge_failed', id, opts.locale) };
     }
   }
-  return { ok: true, id, removed: Boolean(rmRes.targetDir), verifiedRemoved: true, freedBytes: rmRes.freedBytes, purgePrefs: Boolean(opts.purgePrefs), prefsPurged, runtimeStopped, windowsCleaned, fallback };
+  return { ok: true, id, removed: Boolean(rmRes.targetDir), verifiedRemoved, freedBytes: rmRes.freedBytes, purgePrefs: Boolean(opts.purgePrefs), prefsPurged, runtimeStopped, windowsCleaned, fallback };
 }
 
 async function finishUninstallAsync(id, opts, initialRm, runtimeStopped, windowsCleaned, packKind) {
@@ -626,12 +637,12 @@ async function finishUninstallAsync(id, opts, initialRm, runtimeStopped, windows
       const fbRes = await opts.fallbackConfig({ id, purgePrefs: Boolean(opts.purgePrefs), wallpaperConfigPath: res.fallback?.wallpaperConfigPath, reverted: res.fallback?.reverted || [] });
       if (fbRes && fbRes.ok === false && res.ok) {
         const code = fbRes.code || 'dlc_preferences_purge_failed';
-        return { ok: false, id, removed: Boolean(mergedRm.targetDir), verifiedRemoved: true, freedBytes: mergedRm.freedBytes, code, error: fbRes.error || code, ...(fbRes.lockedPath ? { lockedPath: fbRes.lockedPath } : {}), humanError: humanError(code, id, opts.locale) };
+        return { ok: false, id, removed: Boolean(mergedRm.targetDir), verifiedRemoved: res.verifiedRemoved, freedBytes: mergedRm.freedBytes, code, error: fbRes.error || code, ...(fbRes.lockedPath ? { lockedPath: fbRes.lockedPath } : {}), humanError: humanError(code, id, opts.locale) };
       }
     } catch (err) {
       if (res.ok) {
         const code = err?.code === 'dlc_preferences_purge_failed' || err?.code === 'dlc_config_fallback_failed' ? err.code : 'dlc_uninstall_failed';
-        return { ok: false, id, removed: Boolean(mergedRm.targetDir), verifiedRemoved: true, freedBytes: mergedRm.freedBytes, code, error: String(err?.message || code), ...(err?.lockedPath ? { lockedPath: err.lockedPath } : {}), humanError: humanError(code, id, opts.locale) };
+        return { ok: false, id, removed: Boolean(mergedRm.targetDir), verifiedRemoved: res.verifiedRemoved, freedBytes: mergedRm.freedBytes, code, error: String(err?.message || code), ...(err?.lockedPath ? { lockedPath: err.lockedPath } : {}), humanError: humanError(code, id, opts.locale) };
       }
     }
   }

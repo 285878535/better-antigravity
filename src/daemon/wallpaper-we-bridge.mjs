@@ -248,6 +248,8 @@ export function createWeBridgeService(opts = {}) {
   let cachedEnv = null; let envCachedAt = 0; let envInFlight = null;
   const envCacheTtlMs = clampInt(opts.envCacheTtlMs, 0, 300000, 30000);
   const debounceBuckets = new Map();
+  let propEpoch = 0;
+  const inflightPropTasks = new Set();
 
   async function detectEnvironment(forceRefresh = false) {
     if (forceRefresh !== true && cachedEnv && Date.now() - envCachedAt < envCacheTtlMs) return cachedEnv;
@@ -285,6 +287,7 @@ export function createWeBridgeService(opts = {}) {
     const targetTitle = sanitizeWindowTitle(windowTitle || defaultTitle);
     const waitMs = clampInt(delayMs, 0, 5000, 100);
     const bucketKey = `${id}::${targetTitle}`;
+    const capturedEpoch = propEpoch;
     let bucket = debounceBuckets.get(bucketKey);
     if (!bucket) { bucket = { timer: null, pendingProps: {}, mergedCount: 0, persist: false, waiters: [] }; debounceBuckets.set(bucketKey, bucket); }
     Object.assign(bucket.pendingProps, cleanProps);
@@ -294,32 +297,50 @@ export function createWeBridgeService(opts = {}) {
 
     return new Promise((resolve) => {
       bucket.waiters.push(resolve);
-      bucket.timer = setTimeout(async () => {
+      bucket.timer = setTimeout(() => {
         debounceBuckets.delete(bucketKey);
         const snapshotProps = { ...bucket.pendingProps };
         const { mergedCount, persist: shouldPersist } = bucket;
         const waiters = bucket.waiters.slice();
-        let result;
-        try {
-          if (shouldPersist && WORKSHOP_ID_RE.test(id)) {
-            saveSceneProperties(id, { ...loadSceneProperties(id, { baseDir }), ...snapshotProps }, { baseDir });
+        const cancelledResult = () => ({ ok: false, cancelled: true, workshopId: id, properties: snapshotProps, mergedCount });
+        const task = (async () => {
+          let result;
+          try {
+            if (capturedEpoch !== propEpoch) {
+              result = cancelledResult();
+            } else {
+              if (shouldPersist && WORKSHOP_ID_RE.test(id)) {
+                saveSceneProperties(id, { ...loadSceneProperties(id, { baseDir }), ...snapshotProps }, { baseDir });
+              }
+              const envInfo = await detectEnvironment(false);
+              if (capturedEpoch !== propEpoch) {
+                result = cancelledResult();
+              } else if (!envInfo?.supported || !envInfo?.weExe) {
+                result = { ok: false, error: 'we_not_found', workshopId: id, properties: snapshotProps, mergedCount };
+              } else {
+                const args = buildApplyPropertiesArgs({ windowTitle: targetTitle, properties: snapshotProps });
+                if (capturedEpoch !== propEpoch) {
+                  result = cancelledResult();
+                } else {
+                  await execWeCommand(envInfo.weExe, args, { execFileImpl });
+                  result = { ok: true, workshopId: id, windowTitle: targetTitle, properties: snapshotProps, mergedCount, args };
+                }
+              }
+            }
+          } catch (err) {
+            result = capturedEpoch !== propEpoch
+              ? cancelledResult()
+              : {
+                  ok: false, error: err?.message || String(err), code: err?.code ?? null,
+                  stderr: typeof err?.stderr === 'string' ? err.stderr.slice(-400) : '',
+                  workshopId: id, properties: snapshotProps, mergedCount,
+                };
           }
-          const envInfo = await detectEnvironment(false);
-          if (!envInfo?.supported || !envInfo?.weExe) {
-            result = { ok: false, error: 'we_not_found', workshopId: id, properties: snapshotProps, mergedCount };
-          } else {
-            const args = buildApplyPropertiesArgs({ windowTitle: targetTitle, properties: snapshotProps });
-            await execWeCommand(envInfo.weExe, args, { execFileImpl });
-            result = { ok: true, workshopId: id, windowTitle: targetTitle, properties: snapshotProps, mergedCount, args };
-          }
-        } catch (err) {
-          result = {
-            ok: false, error: err?.message || String(err), code: err?.code ?? null,
-            stderr: typeof err?.stderr === 'string' ? err.stderr.slice(-400) : '',
-            workshopId: id, properties: snapshotProps, mergedCount,
-          };
-        }
-        for (const fn of waiters) fn(result);
+          for (const fn of waiters) fn(result);
+        })().finally(() => {
+          inflightPropTasks.delete(task);
+        });
+        inflightPropTasks.add(task);
       }, waitMs);
     });
   }
@@ -341,10 +362,14 @@ export function createWeBridgeService(opts = {}) {
   });
 
   async function cleanupForUninstall({ clearProps = false } = {}) {
+    propEpoch += 1;
     for (const [key, bucket] of debounceBuckets.entries()) {
       if (bucket.timer) clearTimeout(bucket.timer);
       for (const fn of bucket.waiters) fn({ ok: false, cancelled: true });
       debounceBuckets.delete(key);
+    }
+    if (inflightPropTasks.size > 0) {
+      await Promise.allSettled([...inflightPropTasks]);
     }
     const cancelRes = await recorder.cancelRender();
     let closedWindow = false;

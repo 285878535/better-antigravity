@@ -994,6 +994,33 @@ namespace AgyClaudeStyle
             return string.Join(",", o.ToArray());
         }
 
+        private static bool TryNormalizeFeaturesValue(object value, out Dictionary<string, object> normalized) {
+            normalized = null;
+            Dictionary<string, object> src = value as Dictionary<string, object>;
+            if (src == null) return false;
+            Dictionary<string, object> dst = new Dictionary<string, object>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, object> kv in src) {
+                if (kv.Key == "__proto__" || kv.Key == "constructor" || kv.Key == "prototype") return false;
+                if (kv.Key == "wallpaper") {
+                    if (kv.Value is bool) dst["wallpaper"] = kv.Value;
+                    else {
+                        string ws = kv.Value as string;
+                        if (ws == "on" || ws == "true") dst["wallpaper"] = true;
+                        else if (ws == "off" || ws == "false") dst["wallpaper"] = false;
+                        else return false;
+                    }
+                } else if (kv.Key == "dockWidthPx") {
+                    long dw;
+                    if (!TryGetSchemaInteger(kv.Value, out dw) || dw < 380L || dw > 560L) return false;
+                    dst["dockWidthPx"] = dw;
+                } else if (kv.Value is bool) {
+                    dst[kv.Key] = kv.Value;
+                } else return false;
+            }
+            normalized = dst;
+            return true;
+        }
+
         private static bool ToBoolOnOff(object v)
         {
             if (v is bool) return (bool)v;
@@ -1013,6 +1040,17 @@ namespace AgyClaudeStyle
             Dictionary<string, object> res = raw != null
                 ? new Dictionary<string, object>(raw, StringComparer.Ordinal)
                 : new Dictionary<string, object>(StringComparer.Ordinal);
+            object featObj;
+            if (res.TryGetValue("features", out featObj) && featObj is Dictionary<string, object>) {
+                Dictionary<string, object> featCopy = new Dictionary<string, object>((Dictionary<string, object>)featObj, StringComparer.Ordinal);
+                object wpObj;
+                if (featCopy.TryGetValue("wallpaper", out wpObj) && wpObj is string) {
+                    string ws = ((string)wpObj).Trim().ToLowerInvariant();
+                    if (ws == "on" || ws == "true") featCopy["wallpaper"] = true;
+                    else if (ws == "off" || ws == "false") featCopy["wallpaper"] = false;
+                }
+                res["features"] = featCopy;
+            }
             if (res.ContainsKey("language")) res["lang"] = res["language"];
             else if (res.ContainsKey("lang")) res["language"] = res["lang"];
 
@@ -1136,6 +1174,12 @@ namespace AgyClaudeStyle
                             if (kv.Value is bool) cfg[kv.Key] = kv.Value;
                             continue;
                         }
+                        if (kv.Key == "features")
+                        {
+                            Dictionary<string, object> normFeat;
+                            if (TryNormalizeFeaturesValue(kv.Value, out normFeat)) cfg["features"] = normFeat;
+                            continue;
+                        }
                         bool isKnown = BuiltinValidators.ContainsKey(kv.Key) || (manifest != null && manifest.Validators != null && manifest.Validators.ContainsKey(kv.Key));
                         if (!isKnown || ValidateConfigEntry(manifest, kv.Key, kv.Value))
                         {
@@ -1166,6 +1210,7 @@ namespace AgyClaudeStyle
 
         public static bool ValidateConfigEntry(PluginManifest manifest, string key, object value) {
             if (string.IsNullOrEmpty(key)) return false;
+            if (key == "features") { Dictionary<string, object> normFeat; return TryNormalizeFeaturesValue(value, out normFeat); }
             if (key == "mascot") return value is string && NormalizeMascotConfigValue((string)value) != null;
             if (key == "themeId") return value is string && IsValidThemeId((string)value);
             if (key == "hiddenDockTabs") return value is string && NormalizeHiddenDockTabs((string)value) != null;
@@ -2733,18 +2778,11 @@ namespace AgyClaudeStyle
             string userStartMenu = Environment.GetFolderPath(Environment.SpecialFolder.StartMenu);
             string userPrograms = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
             string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            string quickLaunch = !string.IsNullOrEmpty(appData)
-                ? Path.Combine(appData, @"Microsoft\Internet Explorer\Quick Launch")
-                : null;
-            string taskbarPinned = !string.IsNullOrEmpty(appData)
-                ? Path.Combine(appData, @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar")
-                : null;
-            string startMenuPinned = !string.IsNullOrEmpty(appData)
-                ? Path.Combine(appData, @"Microsoft\Internet Explorer\Quick Launch\User Pinned\StartMenu")
-                : null;
-            string implicitPinned = !string.IsNullOrEmpty(appData)
-                ? Path.Combine(appData, @"Microsoft\Internet Explorer\Quick Launch\User Pinned\ImplicitAppShortcuts")
-                : null;
+            string ql = !string.IsNullOrEmpty(appData) ? Path.Combine(appData, @"Microsoft\Internet Explorer\Quick Launch") : null;
+            string quickLaunch = ql;
+            string taskbarPinned = ql != null ? Path.Combine(ql, @"User Pinned\TaskBar") : null;
+            string startMenuPinned = ql != null ? Path.Combine(ql, @"User Pinned\StartMenu") : null;
+            string implicitPinned = ql != null ? Path.Combine(ql, @"User Pinned\ImplicitAppShortcuts") : null;
             string commonDesktop = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory);
             string commonStartMenu = Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu);
             string commonPrograms = Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms);
@@ -4055,90 +4093,45 @@ namespace AgyClaudeStyle
             void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
         }
 
-        private static ushort ReadUInt16LE(byte[] buf, int offset)
-        {
-            return (ushort)(buf[offset] | (buf[offset + 1] << 8));
+        private static ushort ReadUInt16LE(byte[] buf, int offset) { return (ushort)(buf[offset] | (buf[offset + 1] << 8)); }
+        private static uint ReadUInt32LE(byte[] buf, int offset) { return (uint)(buf[offset] | (buf[offset + 1] << 8) | (buf[offset + 2] << 16) | (buf[offset + 3] << 24)); }
+        private static void WriteUInt16LE(byte[] buf, int offset, ushort val) { buf[offset] = (byte)(val & 0xFF); buf[offset + 1] = (byte)((val >> 8) & 0xFF); }
+        private static void WriteUInt32LE(byte[] buf, int offset, uint val) {
+            buf[offset] = (byte)(val & 0xFF); buf[offset + 1] = (byte)((val >> 8) & 0xFF);
+            buf[offset + 2] = (byte)((val >> 16) & 0xFF); buf[offset + 3] = (byte)((val >> 24) & 0xFF);
         }
-
-        private static uint ReadUInt32LE(byte[] buf, int offset)
-        {
-            return (uint)(buf[offset]
-                | (buf[offset + 1] << 8)
-                | (buf[offset + 2] << 16)
-                | (buf[offset + 3] << 24));
-        }
-
-        private static void WriteUInt16LE(byte[] buf, int offset, ushort val)
-        {
-            buf[offset] = (byte)(val & 0xFF);
-            buf[offset + 1] = (byte)((val >> 8) & 0xFF);
-        }
-
-        private static void WriteUInt32LE(byte[] buf, int offset, uint val)
-        {
-            buf[offset] = (byte)(val & 0xFF);
-            buf[offset + 1] = (byte)((val >> 8) & 0xFF);
-            buf[offset + 2] = (byte)((val >> 16) & 0xFF);
-            buf[offset + 3] = (byte)((val >> 24) & 0xFF);
-        }
-
-        private static bool HasNonAscii(string text)
-        {
+        private static bool HasNonAscii(string text) {
             if (string.IsNullOrEmpty(text)) return false;
-            for (int i = 0; i < text.Length; i++)
-            {
-                if (text[i] > 0x7F) return true;
-            }
+            for (int i = 0; i < text.Length; i++) if (text[i] > 0x7F) return true;
             return false;
         }
-
-        private static string ReadNullTerminatedAnsi(byte[] buf, int start, int limit)
-        {
+        private static string ReadNullTerminatedAnsi(byte[] buf, int start, int limit) {
             if (start < 0 || start >= limit || limit > buf.Length) return "";
             int end = start;
             while (end < limit && buf[end] != 0) end++;
-            if (end <= start) return "";
-            return Encoding.Default.GetString(buf, start, end - start);
+            return end <= start ? "" : Encoding.Default.GetString(buf, start, end - start);
         }
-
-        private static string ReadNullTerminatedUtf16LE(byte[] buf, int start, int limit)
-        {
+        private static string ReadNullTerminatedUtf16LE(byte[] buf, int start, int limit) {
             if (start < 0 || start + 1 >= limit || limit > buf.Length) return "";
             int end = start;
             while (end + 1 < limit && (buf[end] != 0 || buf[end + 1] != 0)) end += 2;
-            if (end <= start) return "";
-            return Encoding.Unicode.GetString(buf, start, end - start);
+            return end <= start ? "" : Encoding.Unicode.GetString(buf, start, end - start);
         }
-
-        private static string JoinPathParts(string basePart, string suffix)
-        {
-            string b = basePart ?? "";
-            string s = suffix ?? "";
+        private static string JoinPathParts(string basePart, string suffix) {
+            string b = basePart ?? "", s = suffix ?? "";
             if (b.Length == 0) return s;
             if (s.Length == 0) return b;
-            if (b.EndsWith("\\", StringComparison.Ordinal) ||
-                b.EndsWith("/", StringComparison.Ordinal) ||
-                s.StartsWith("\\", StringComparison.Ordinal) ||
-                s.StartsWith("/", StringComparison.Ordinal))
-            {
-                return b + s;
-            }
+            if (b.EndsWith("\\", StringComparison.Ordinal) || b.EndsWith("/", StringComparison.Ordinal) ||
+                s.StartsWith("\\", StringComparison.Ordinal) || s.StartsWith("/", StringComparison.Ordinal)) return b + s;
             return b + "\\" + s;
         }
-
-        private static string ResolveRelativeTarget(string lnkPath, string relativePath)
-        {
+        private static string ResolveRelativeTarget(string lnkPath, string relativePath) {
             if (string.IsNullOrEmpty(relativePath)) return "";
             if (string.IsNullOrEmpty(lnkPath)) return relativePath;
-            try
-            {
+            try {
                 string dir = Path.GetDirectoryName(lnkPath);
-                if (!string.IsNullOrEmpty(dir))
-                {
-                    return Path.GetFullPath(Path.Combine(dir, relativePath));
-                }
-            }
-            catch { }
+                if (!string.IsNullOrEmpty(dir)) return Path.GetFullPath(Path.Combine(dir, relativePath));
+            } catch { }
             return relativePath;
         }
 
@@ -4222,108 +4215,62 @@ namespace AgyClaudeStyle
             return "";
         }
 
-        private static string ExtractTargetFromExtraData(byte[] buf, int startOff, int endOff)
-        {
+        private static string ExtractTargetFromExtraData(byte[] buf, int startOff, int endOff) {
             if (startOff < 0 || endOff > buf.Length || endOff - startOff < 4) return "";
             int off = startOff;
-            while (off + 4 <= endOff)
-            {
+            while (off + 4 <= endOff) {
                 uint blockSizeU = ReadUInt32LE(buf, off);
-                if (blockSizeU < 4u) break;
-                if (blockSizeU > (uint)(endOff - off)) break;
+                if (blockSizeU < 4u || blockSizeU > (uint)(endOff - off)) break;
                 int blockSize = (int)blockSizeU;
-                if (blockSize >= 8)
-                {
-                    uint sig = ReadUInt32LE(buf, off + 4);
-                    // EnvironmentVariableDataBlock (MS-SHLLINK 2.5.4)
-                    if (sig == 0xA0000001u && blockSize >= 0x0314)
-                    {
-                        string uni = ReadNullTerminatedUtf16LE(buf, off + 268, off + 268 + 520);
-                        if (uni.Length > 0) return Environment.ExpandEnvironmentVariables(uni);
-                        string ansi = ReadNullTerminatedAnsi(buf, off + 8, off + 8 + 260);
-                        if (ansi.Length > 0) return Environment.ExpandEnvironmentVariables(ansi);
-                    }
+                // EnvironmentVariableDataBlock (MS-SHLLINK 2.5.4)
+                if (blockSize >= 8 && ReadUInt32LE(buf, off + 4) == 0xA0000001u && blockSize >= 0x0314) {
+                    string uni = ReadNullTerminatedUtf16LE(buf, off + 268, off + 268 + 520);
+                    if (uni.Length > 0) return Environment.ExpandEnvironmentVariables(uni);
+                    string ansi = ReadNullTerminatedAnsi(buf, off + 8, off + 8 + 260);
+                    if (ansi.Length > 0) return Environment.ExpandEnvironmentVariables(ansi);
                 }
                 off += blockSize;
             }
             return "";
         }
-
-        private static bool IsDriveSpec(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return false;
-            if (s.Length != 2 && s.Length != 3) return false;
+        private static bool IsDriveSpec(string s) {
+            if (string.IsNullOrEmpty(s) || (s.Length != 2 && s.Length != 3)) return false;
             char c0 = s[0];
             bool isAlpha = (c0 >= 'A' && c0 <= 'Z') || (c0 >= 'a' && c0 <= 'z');
-            if (!isAlpha || s[1] != ':') return false;
-            return s.Length == 2 || s[2] == '\\';
+            return isAlpha && s[1] == ':' && (s.Length == 2 || s[2] == '\\');
         }
-
-        private static string ExtractTargetFromIdList(byte[] buf, int startOff, int len)
-        {
+        private static string ExtractTargetFromIdList(byte[] buf, int startOff, int len) {
             if (len < 4 || startOff < 0 || startOff + len > buf.Length) return "";
-            int endOff = startOff + len;
-            int off = startOff;
+            int endOff = startOff + len, off = startOff;
             string drive = "";
             List<string> segments = new List<string>();
-            while (off + 2 <= endOff)
-            {
+            while (off + 2 <= endOff) {
                 ushort itemSize = ReadUInt16LE(buf, off);
-                if (itemSize == 0) break;
                 if (itemSize < 3 || off + itemSize > endOff) break;
                 int itemEnd = off + itemSize;
                 byte type = buf[off + 2];
-                if (type >= 0x20 && type <= 0x2F && itemSize >= 6)
-                {
+                if (type >= 0x20 && type <= 0x2F && itemSize >= 6) {
                     string drv = ReadNullTerminatedAnsi(buf, off + 3, itemEnd).Trim();
-                    if (IsDriveSpec(drv))
-                    {
-                        drive = drv.EndsWith("\\", StringComparison.Ordinal) ? drv : (drv + "\\");
-                    }
-                }
-                else if (type >= 0x30 && type <= 0x3F && itemSize >= 16)
-                {
+                    if (IsDriveSpec(drv)) drive = drv.EndsWith("\\", StringComparison.Ordinal) ? drv : (drv + "\\");
+                } else if (type >= 0x30 && type <= 0x3F && itemSize >= 16) {
                     string name = "";
-                    if (itemSize >= 20)
-                    {
+                    if (itemSize >= 20) {
                         ushort extOff = ReadUInt16LE(buf, itemEnd - 2);
-                        if (extOff >= 14 && extOff + 10 <= itemSize - 2)
-                        {
+                        if (extOff >= 14 && extOff + 10 <= itemSize - 2) {
                             int extAbs = off + extOff;
-                            ushort extSize = ReadUInt16LE(buf, extAbs);
-                            ushort extVer = ReadUInt16LE(buf, extAbs + 2);
-                            uint extSig = ReadUInt32LE(buf, extAbs + 4);
-                            if (extSig == 0xBEEF0004u && extSize >= 16 && extOff + extSize <= itemSize)
-                            {
-                                int nameOff = 0;
-                                if (extVer == 3) nameOff = extAbs + 20;
-                                else if (extVer == 7) nameOff = extAbs + 38;
-                                else if (extVer == 8) nameOff = extAbs + 42;
-                                else if (extVer >= 9) nameOff = extAbs + 46;
-                                if (nameOff > 0 && nameOff + 2 <= extAbs + extSize)
-                                {
-                                    name = ReadNullTerminatedUtf16LE(buf, nameOff, extAbs + extSize);
-                                }
+                            ushort extSize = ReadUInt16LE(buf, extAbs), extVer = ReadUInt16LE(buf, extAbs + 2);
+                            if (ReadUInt32LE(buf, extAbs + 4) == 0xBEEF0004u && extSize >= 16 && extOff + extSize <= itemSize) {
+                                int nameOff = extVer == 3 ? extAbs + 20 : (extVer == 7 ? extAbs + 38 : (extVer == 8 ? extAbs + 42 : (extVer >= 9 ? extAbs + 46 : 0)));
+                                if (nameOff > 0 && nameOff + 2 <= extAbs + extSize) name = ReadNullTerminatedUtf16LE(buf, nameOff, extAbs + extSize);
                             }
                         }
                     }
-                    if (name.Length == 0)
-                    {
-                        if ((type & 0x04) != 0)
-                        {
-                            name = ReadNullTerminatedUtf16LE(buf, off + 14, itemEnd);
-                        }
-                        else
-                        {
-                            name = ReadNullTerminatedAnsi(buf, off + 14, itemEnd);
-                        }
-                    }
+                    if (name.Length == 0) name = (type & 0x04) != 0 ? ReadNullTerminatedUtf16LE(buf, off + 14, itemEnd) : ReadNullTerminatedAnsi(buf, off + 14, itemEnd);
                     if (name.Length > 0) segments.Add(name);
                 }
                 off += itemSize;
             }
-            if (drive.Length == 0 || segments.Count == 0) return "";
-            return drive + string.Join("\\", segments.ToArray());
+            return (drive.Length == 0 || segments.Count == 0) ? "" : drive + string.Join("\\", segments.ToArray());
         }
 
         public static WindowsLnkInfo ParseBuffer(byte[] buf, string lnkPath = "")
@@ -4465,30 +4412,15 @@ namespace AgyClaudeStyle
             return info;
         }
 
-        private static byte[] EncodeStringDataField(string text, bool isUnicode)
-        {
+        private static byte[] EncodeStringDataField(string text, bool isUnicode) {
             string s = text ?? "";
-            if (isUnicode)
-            {
-                if (s.Length > 0xFFFF)
-                {
-                    throw new InvalidOperationException("StringData field exceeds 65535 UTF-16 code units");
-                }
-                byte[] payload = Encoding.Unicode.GetBytes(s);
-                byte[] res = new byte[2 + payload.Length];
-                WriteUInt16LE(res, 0, (ushort)s.Length);
-                Buffer.BlockCopy(payload, 0, res, 2, payload.Length);
-                return res;
-            }
-            byte[] ansiPayload = Encoding.ASCII.GetBytes(s);
-            if (ansiPayload.Length > 0xFFFF)
-            {
-                throw new InvalidOperationException("StringData field exceeds 65535 ANSI bytes");
-            }
-            byte[] ansiRes = new byte[2 + ansiPayload.Length];
-            WriteUInt16LE(ansiRes, 0, (ushort)ansiPayload.Length);
-            Buffer.BlockCopy(ansiPayload, 0, ansiRes, 2, ansiPayload.Length);
-            return ansiRes;
+            byte[] payload = isUnicode ? Encoding.Unicode.GetBytes(s) : Encoding.ASCII.GetBytes(s);
+            int count = isUnicode ? s.Length : payload.Length;
+            if (count > 0xFFFF) throw new InvalidOperationException(isUnicode ? "StringData field exceeds 65535 UTF-16 code units" : "StringData field exceeds 65535 ANSI bytes");
+            byte[] res = new byte[2 + payload.Length];
+            WriteUInt16LE(res, 0, (ushort)count);
+            Buffer.BlockCopy(payload, 0, res, 2, payload.Length);
+            return res;
         }
 
         public static byte[] UpdateArguments(byte[] buf, string nextArguments)
@@ -4552,42 +4484,27 @@ namespace AgyClaudeStyle
             return merged;
         }
 
-        private static byte[] ReadRawLnkBytesSafely(string lnkPath, out string resolvedPath)
-        {
+        private static byte[] ReadRawLnkBytesSafely(string lnkPath, out string resolvedPath) {
             if (string.IsNullOrEmpty(lnkPath)) throw new ArgumentException("Empty .lnk path");
             resolvedPath = Path.GetFullPath(lnkPath);
             string parentDir = Path.GetDirectoryName(resolvedPath);
             if (string.IsNullOrEmpty(parentDir) || CdpHelper.IsUnsafeReparsePoint(parentDir))
-            {
                 throw new InvalidOperationException("Refusing unsafe reparse point parent directory");
-            }
             if (CdpHelper.IsUnsafeReparsePoint(resolvedPath))
-            {
                 throw new InvalidOperationException("Refusing unsafe reparse point .lnk file");
-            }
             FileInfo fi = new FileInfo(resolvedPath);
             if (!fi.Exists) throw new FileNotFoundException("Shortcut file not found", resolvedPath);
-            if (fi.Length > MaxFileBytes)
-            {
-                throw new InvalidDataException("Refusing oversized .lnk file");
-            }
-            using (FileStream fs = new FileStream(resolvedPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-            {
-                if (fs.Length > MaxFileBytes)
-                {
-                    throw new InvalidDataException("Refusing oversized .lnk file");
-                }
-                int len = (int)fs.Length;
+            if (fi.Length > MaxFileBytes) throw new InvalidDataException("Refusing oversized .lnk file");
+            using (FileStream fs = new FileStream(resolvedPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
+                if (fs.Length > MaxFileBytes) throw new InvalidDataException("Refusing oversized .lnk file");
+                int len = (int)fs.Length, readTotal = 0;
                 byte[] bytes = new byte[len];
-                int readTotal = 0;
-                while (readTotal < len)
-                {
+                while (readTotal < len) {
                     int n = fs.Read(bytes, readTotal, len - readTotal);
                     if (n <= 0) break;
                     readTotal += n;
                 }
-                if (readTotal != len)
-                {
+                if (readTotal != len) {
                     byte[] trimmed = new byte[readTotal];
                     Buffer.BlockCopy(bytes, 0, trimmed, 0, readTotal);
                     return trimmed;
@@ -4595,144 +4512,72 @@ namespace AgyClaudeStyle
                 return bytes;
             }
         }
-
-        public static WindowsLnkInfo ReadFile(string lnkPath)
-        {
+        public static WindowsLnkInfo ReadFile(string lnkPath) {
             string resolvedPath;
-            byte[] bytes = ReadRawLnkBytesSafely(lnkPath, out resolvedPath);
-            return ParseBuffer(bytes, resolvedPath);
+            return ParseBuffer(ReadRawLnkBytesSafely(lnkPath, out resolvedPath), resolvedPath);
         }
-
-        private static bool BytesEqual(byte[] a, byte[] b)
-        {
+        private static bool BytesEqual(byte[] a, byte[] b) {
             if (a == null || b == null || a.Length != b.Length) return false;
-            for (int i = 0; i < a.Length; i++)
-            {
-                if (a[i] != b[i]) return false;
-            }
+            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
             return true;
         }
-
-        public static void WriteArguments(string lnkPath, string nextArguments)
-        {
+        public static void WriteArguments(string lnkPath, string nextArguments) {
             string resolvedPath;
             byte[] origBytes = ReadRawLnkBytesSafely(lnkPath, out resolvedPath);
             byte[] updatedBytes = UpdateArguments(origBytes, nextArguments);
             if (BytesEqual(origBytes, updatedBytes)) return;
-
             string dir = Path.GetDirectoryName(resolvedPath);
-            string tmpPath = Path.Combine(
-                dir,
-                "." + Path.GetFileName(resolvedPath) + "." + Process.GetCurrentProcess().Id + "." + Guid.NewGuid().ToString("N") + ".tmp"
-            );
-            try
-            {
-                using (FileStream fs = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
+            string tmpPath = Path.Combine(dir, "." + Path.GetFileName(resolvedPath) + "." + Process.GetCurrentProcess().Id + "." + Guid.NewGuid().ToString("N") + ".tmp");
+            try {
+                using (FileStream fs = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
                     fs.Write(updatedBytes, 0, updatedBytes.Length);
                     fs.Flush(true);
                 }
-                if (CdpHelper.IsUnsafeReparsePoint(resolvedPath))
-                {
-                    throw new InvalidOperationException("Refusing unsafe reparse point .lnk file");
-                }
+                if (CdpHelper.IsUnsafeReparsePoint(resolvedPath)) throw new InvalidOperationException("Refusing unsafe reparse point .lnk file");
                 CdpHelper.ClearReadOnlyAndHiddenAttributes(resolvedPath);
                 CdpHelper.AtomicReplaceFile(tmpPath, resolvedPath);
-            }
-            finally
-            {
-                try
-                {
-                    if (File.Exists(tmpPath)) File.Delete(tmpPath);
-                }
-                catch { }
+            } finally {
+                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
             }
         }
-
-        private static void SaveNewShortcutOnCurrentThread(
-            string fullLnkPath,
-            string targetPath,
-            string arguments,
-            string workingDir,
-            string description
-        )
-        {
+        private static void SaveNewShortcutOnCurrentThread(string fullLnkPath, string targetPath, string arguments, string workingDir, string description) {
             object comObj = null;
-            try
-            {
+            try {
                 comObj = new ShellLinkCoClass();
                 IShellLinkW link = (IShellLinkW)comObj;
                 if (!string.IsNullOrEmpty(targetPath)) link.SetPath(targetPath);
                 if (!string.IsNullOrEmpty(arguments)) link.SetArguments(arguments);
                 if (!string.IsNullOrEmpty(workingDir)) link.SetWorkingDirectory(workingDir);
                 if (!string.IsNullOrEmpty(description)) link.SetDescription(description);
-                System.Runtime.InteropServices.ComTypes.IPersistFile persist =
-                    (System.Runtime.InteropServices.ComTypes.IPersistFile)comObj;
-                persist.Save(fullLnkPath, true);
-            }
-            finally
-            {
-                if (comObj != null && Marshal.IsComObject(comObj))
-                {
-                    try { Marshal.FinalReleaseComObject(comObj); } catch { }
-                }
+                ((System.Runtime.InteropServices.ComTypes.IPersistFile)comObj).Save(fullLnkPath, true);
+            } finally {
+                if (comObj != null && Marshal.IsComObject(comObj)) { try { Marshal.FinalReleaseComObject(comObj); } catch { } }
             }
         }
-
-        public static void SaveNewShortcut(
-            string lnkPath,
-            string targetPath,
-            string arguments,
-            string workingDir,
-            string description
-        )
-        {
+        public static void SaveNewShortcut(string lnkPath, string targetPath, string arguments, string workingDir, string description) {
             if (string.IsNullOrEmpty(lnkPath)) throw new ArgumentException("Empty shortcut path");
             string fullLnkPath = Path.GetFullPath(lnkPath);
             string parentDir = Path.GetDirectoryName(fullLnkPath);
             if (string.IsNullOrEmpty(parentDir) || CdpHelper.IsUnsafeReparsePoint(parentDir))
-            {
                 throw new InvalidOperationException("Refusing unsafe reparse point parent directory");
-            }
             if (CdpHelper.IsUnsafeReparsePoint(fullLnkPath))
-            {
                 throw new InvalidOperationException("Refusing unsafe reparse point shortcut target");
-            }
-            if (!Directory.Exists(parentDir))
-            {
-                Directory.CreateDirectory(parentDir);
-            }
-            if (File.Exists(fullLnkPath))
-            {
-                CdpHelper.ClearReadOnlyAndHiddenAttributes(fullLnkPath);
-            }
-
-            if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
-            {
+            if (!Directory.Exists(parentDir)) Directory.CreateDirectory(parentDir);
+            if (File.Exists(fullLnkPath)) CdpHelper.ClearReadOnlyAndHiddenAttributes(fullLnkPath);
+            if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA) {
                 SaveNewShortcutOnCurrentThread(fullLnkPath, targetPath, arguments, workingDir, description);
                 return;
             }
-
             Exception threadEx = null;
-            Thread staThread = new Thread(() =>
-            {
-                try
-                {
-                    SaveNewShortcutOnCurrentThread(fullLnkPath, targetPath, arguments, workingDir, description);
-                }
-                catch (Exception ex)
-                {
-                    threadEx = ex;
-                }
+            Thread staThread = new Thread(() => {
+                try { SaveNewShortcutOnCurrentThread(fullLnkPath, targetPath, arguments, workingDir, description); }
+                catch (Exception ex) { threadEx = ex; }
             });
             staThread.SetApartmentState(ApartmentState.STA);
             staThread.IsBackground = true;
             staThread.Start();
             staThread.Join();
-            if (threadEx != null)
-            {
-                throw new InvalidOperationException("Failed to save Windows shortcut: " + threadEx.Message, threadEx);
-            }
+            if (threadEx != null) throw new InvalidOperationException("Failed to save Windows shortcut: " + threadEx.Message, threadEx);
         }
     }
 }

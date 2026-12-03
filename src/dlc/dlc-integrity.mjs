@@ -14,6 +14,7 @@ export const DLC_PACK_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
 export const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
 const THEME_CAP_KEYS = Object.freeze(['palette', 'lightPreset', 'darkAura', 'accentTone', 'cornerStyle', 'logoInk']);
+const ENGINE_CAP_KEYS = Object.freeze(['controlToken', 'bakeDir']);
 
 const fail = (error, extra = {}) => ({
   ok: false, error, ...(error.startsWith('dlc_') ? { code: error, humanError: humanError(error, extra.id || 'package', extra.locale) } : {}), ...extra,
@@ -104,11 +105,19 @@ export function validateDlcPackManifest(raw, { expectedPackId = null, expectedKi
 
   const desc = strT(raw.description).slice(0, 500), up = strT(raw.upstream).slice(0, 160), repo = strT(raw.repository).slice(0, 200), plat = strT(raw.platform).slice(0, 32);
   const hi = raw.highResource !== undefined ? Boolean(raw.highResource) : undefined, lb = raw.localBridgeSupported !== undefined ? Boolean(raw.localBridgeSupported) : undefined;
+  const capKeys = kind === 'theme' ? THEME_CAP_KEYS : [...THEME_CAP_KEYS, ...ENGINE_CAP_KEYS];
   let cap = null;
   if (raw.capabilities !== undefined) {
     if (!isObj(raw.capabilities)) return fail('invalid_theme_capabilities');
-    cap = Object.fromEntries(THEME_CAP_KEYS.map((k) => [k, Boolean(raw.capabilities[k])]));
+    cap = Object.fromEntries(
+      capKeys
+        .filter((k) => kind === 'theme' || raw.capabilities[k] !== undefined)
+        .map((k) => [k, Boolean(raw.capabilities[k])])
+    );
   }
+  const protocolVersion = Number.isInteger(raw.protocolVersion) && raw.protocolVersion > 0
+    ? raw.protocolVersion
+    : undefined;
   if ((/prism-periodic-console/i.test(up) || /prism-periodic-console/i.test(repo)) && !/^GPL-3\.0/i.test(lic)) return fail('gpl3_license_required');
 
   const integrity = raw.integrity;
@@ -130,6 +139,7 @@ export function validateDlcPackManifest(raw, { expectedPackId = null, expectedKi
       ...(hi !== undefined ? { highResource: hi } : {}), ...(plat ? { platform: plat } : {}),
       ...(lb !== undefined ? { localBridgeSupported: lb } : {}), ...(desc ? { description: desc } : {}),
       ...(up ? { upstream: up } : {}), ...(repo ? { repository: repo } : {}), ...(cap ? { capabilities: cap } : {}),
+      ...(protocolVersion !== undefined ? { protocolVersion } : {}),
       ...(raw.compat ? { compat: { ...(minV ? { minPrismVersion: minV } : {}), ...(maxV ? { maxPrismVersion: maxV } : {}), ...(Array.isArray(platforms) ? { platforms: [...platforms] } : {}), ...(Array.isArray(archs) ? { arch: [...archs] } : {}) } } : {}),
       integrity: { algorithm: 'sha256', files: { ...integrity.files } },
       ...(raw.provides !== undefined ? { provides: raw.provides } : {}),
@@ -190,7 +200,8 @@ export function verifyInstalledPackDir(packId, targetDir, opts = {}) {
       } catch {}
     }
     const verified = validateDlcPackageFiles(check.manifest, files, {
-      sha256Hex, trustedEngineReleases: opts.trustedEngineReleases, trustedUiReleases: opts.trustedUiReleases, zipSha256, checkZipHash, localBridgeMode, locale: opts.locale,
+      sha256Hex, trustedEngineReleases: opts.trustedEngineReleases, trustedUiReleases: opts.trustedUiReleases,
+      packVersion: check.manifest.version, zipSha256, checkZipHash, localBridgeMode, locale: opts.locale,
     });
     if (!verified.ok) return damaged({ code: verified.code, error: verified.error, file: verified.file, reason: verified.reason, missingFiles: verified.missingFiles || [], mismatchedFiles: verified.mismatchedFiles || [], humanError: verified.humanError });
     return { ok: true, id: packId, installed: true, corrupted: false, status: 'verified', version: check.manifest.version, manifest: check.manifest, installDir: targetDir, checkedFiles: Object.keys(check.manifest.integrity.files) };

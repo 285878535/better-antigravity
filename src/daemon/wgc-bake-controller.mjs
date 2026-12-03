@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { sendWsMessage } from './wallpaper-wgc-ws.mjs';
 
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
@@ -35,6 +36,7 @@ export function createWgcBakeController({
     const safeDuration = clampInt(durationSec, 1, 300, 15);
     const timeout = clampInt(timeoutMs ?? defaultTimeoutMs, 1000, 600000, Math.max(30000, (safeDuration + 30) * 1000));
     const bridge = snapshot.bridge;
+    const requestId = randomUUID();
     return new Promise((resolve) => {
       let settled = false;
       let wsClient = null;
@@ -49,10 +51,11 @@ export function createWgcBakeController({
       };
       const bakeHandle = {
         bridge,
+        requestId,
         cancel(reason = 'bake_cancelled') {
           if (settled) return;
-          try { if (wsClient) sendWsMessage(wsClient, { type: 'cancel_bake' }); } catch {}
-          void sendBridgeControl(bridge, { type: 'cancel_bake' }).catch(() => {});
+          try { if (wsClient) sendWsMessage(wsClient, { type: 'cancel_bake', requestId }); } catch {}
+          void sendBridgeControl(bridge, { type: 'cancel_bake', requestId }).catch(() => {});
           finish(bakeFail(String(reason || 'bake_cancelled'), { cancelled: true }));
         },
       };
@@ -61,6 +64,8 @@ export function createWgcBakeController({
       timer.unref?.();
       function handleJson(message) {
         if (!isPlainObject(message) || settled) return;
+        const msgReqId = typeof message.requestId === 'string' ? message.requestId.trim() : '';
+        if (msgReqId && msgReqId !== requestId) return;
         if (message.type === 'bake_progress') {
           try { onProgress?.({ pct: clampInt(message.pct, 0, 100, 0), ...message }); } catch {}
         } else if (message.type === 'bake_done') {
@@ -70,6 +75,7 @@ export function createWgcBakeController({
             finish({
               ok: true,
               via: 'wgc',
+              requestId,
               outputPath: trimString(message.outputPath, targetOut),
               bytes: Number.isFinite(Number(message.bytes)) ? Number(message.bytes) : 0,
             });
@@ -84,11 +90,11 @@ export function createWgcBakeController({
         onError: (error) => finish(bakeFail(String(error?.message || error || 'ws_error'))),
         onClose: () => finish(bakeFail('ws_closed_before_bake_done')),
       };
-      connectWs(bridge, handlers, { connectTimeoutMs: Math.min(5000, timeout) })
+      connectWs(bridge, handlers, { connectTimeoutMs: Math.min(5000, timeout), control: true })
         .then((ws) => {
           wsClient = ws;
           if (settled) { try { ws?.close?.(1000); } catch {} return; }
-          if (!sendWsMessage(ws, { type: 'bake', outputPath: targetOut, durationSec: safeDuration })) finish(bakeFail('ws_send_failed'));
+          if (!sendWsMessage(ws, { type: 'bake', requestId, outputPath: targetOut, durationSec: safeDuration })) finish(bakeFail('ws_send_failed'));
         })
         .catch((error) => finish(bakeFail(String(error?.message || error || 'ws_connect_failed'))));
     });

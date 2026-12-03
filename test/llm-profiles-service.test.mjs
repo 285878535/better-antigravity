@@ -1,15 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ChannelServiceManager } from '../src/daemon/channel-services.mjs';
+import { executePrismDockAction } from '../src/daemon/prism-dock-rpc.mjs';
 import { RpcDispatcher } from '../src/daemon/rpc-dispatcher.mjs';
 import { PRISM_DOCK_BINDING, SUGGESTER_BINDING, THOUGHT_BINDING } from '../src/daemon/constants.mjs';
+import { withCrossProcessConfigLock } from '../src/daemon/llm-legacy-sync.mjs';
+import { requestModelsViaProxy, resolveConfiguredProxy } from '../src/daemon/llm-profiles-ops.mjs';
 import { ThoughtTranslatorService } from '../vendor/thought-translator/translator-service.mjs';
 import { createPromptSuggesterService } from '../vendor/prompt-suggester/suggester-service.mjs';
 
@@ -980,4 +987,331 @@ test('A2: 写入前与回滚期并发修订漂移均拒绝静默覆写外部变�
   assert.equal(storeDrift.ok, false);
   assert.equal(storeDrift.code, 'config_write_conflict');
   assert.equal(fs.readFileSync(storePath, 'utf8'), extStoreText);
+});
+
+function createSelfSignedTlsPair(dnsName = 'api.openai.com') {
+  const derLen = (len) => {
+    if (len < 0x80) return Buffer.from([len]);
+    const bytes = [];
+    for (let n = len; n > 0; n >>= 8) bytes.unshift(n & 0xff);
+    return Buffer.from([0x80 | bytes.length, ...bytes]);
+  };
+  const derTag = (tag, content) => {
+    const body = Buffer.isBuffer(content) ? content : Buffer.concat(content);
+    return Buffer.concat([Buffer.from([tag]), derLen(body.length), body]);
+  };
+  const derSeq = (...items) => derTag(0x30, items);
+  const derSet = (...items) => derTag(0x31, items);
+  const derInt = (val) => {
+    const b = Buffer.isBuffer(val) ? val : Buffer.from([val]);
+    return derTag(0x02, b[0] & 0x80 ? Buffer.concat([Buffer.from([0]), b]) : b);
+  };
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const spki = publicKey.export({ type: 'spki', format: 'der' });
+  const algId = derSeq(derTag(0x06, Buffer.from([0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b])), Buffer.from([0x05, 0x00]));
+  const name = derSeq(derSet(derSeq(derTag(0x06, Buffer.from([0x55, 0x04, 0x03])), derTag(0x0c, Buffer.from('PrismLlmTestCA', 'utf8')))));
+  const validity = derSeq(derTag(0x17, Buffer.from('240101000000Z', 'ascii')), derTag(0x17, Buffer.from('350101000000Z', 'ascii')));
+  const exts = derTag(0xa3, derSeq(
+    derSeq(derTag(0x06, Buffer.from([0x55, 0x1d, 0x11])), derTag(0x04, derSeq(derTag(0x82, Buffer.from(dnsName, 'ascii')))))
+  ));
+  const tbs = derSeq(derTag(0xa0, derInt(2)), derInt(crypto.randomBytes(8).map((b, i) => (i === 0 ? b & 0x7f : b))), algId, name, validity, name, spki, exts);
+  const derCert = derSeq(tbs, algId, derTag(0x03, Buffer.concat([Buffer.from([0]), crypto.sign('sha256', tbs, privateKey)])));
+  const b64 = derCert.toString('base64').match(/.{1,64}/g).join('\n');
+  return { cert: `-----BEGIN CERTIFICATE-----\n${b64}\n-----END CERTIFICATE-----\n`, key: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
+}
+
+test('Task B2: testProfile succeeds via proxy when local DNS fails while skipDnsLookup without proxy remains blocked', async (t) => {
+  const dir = mkTmp('prism-llm-proxy-nodns-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const tlsPair = createSelfSignedTlsPair('api.openai.com');
+  const originServer = https.createServer({ key: tlsPair.key, cert: tlsPair.cert }, (req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ data: [{ id: 'gpt-proxy-model' }] }));
+  });
+  await new Promise((r) => originServer.listen(0, '127.0.0.1', r));
+  const originAddr = originServer.address();
+  t.after(() => new Promise((r) => { try { originServer.closeAllConnections?.(); } catch {} originServer.close(r); }));
+
+  const expectedAuth = `Basic ${Buffer.from('puser:pSecret#99', 'utf8').toString('base64')}`;
+  const connectTargets = [];
+  const activeSockets = new Set();
+  const proxyServer = http.createServer((_req, res) => { res.writeHead(405); res.end(); });
+  proxyServer.on('connect', (req, clientSocket, head) => {
+    activeSockets.add(clientSocket);
+    clientSocket.once('close', () => activeSockets.delete(clientSocket));
+    connectTargets.push(req.url);
+    if (req.headers['proxy-authorization'] !== expectedAuth) {
+      clientSocket.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n');
+      return;
+    }
+    const upstream = net.connect(originAddr.port, '127.0.0.1', () => {
+      clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (head?.length) upstream.write(head);
+      upstream.pipe(clientSocket);
+      clientSocket.pipe(upstream);
+    });
+    activeSockets.add(upstream);
+    upstream.once('close', () => { activeSockets.delete(upstream); if (!clientSocket.destroyed) clientSocket.destroy(); });
+    clientSocket.once('close', () => { if (!upstream.destroyed) upstream.destroy(); });
+    upstream.on('error', () => clientSocket.destroy());
+    clientSocket.on('error', () => upstream.destroy());
+  });
+  await new Promise((r) => proxyServer.listen(0, '127.0.0.1', r));
+  const proxyAddr = proxyServer.address();
+  t.after(async () => {
+    for (const s of activeSockets) try { s.destroy(); } catch {}
+    await new Promise((r) => { try { proxyServer.closeAllConnections?.(); } catch {} proxyServer.close(r); });
+  });
+
+  // Configure Ch5 custom proxy in obsidian-prism-thought.json
+  fs.writeFileSync(path.join(dir, LEGACY_THOUGHT_FILENAME), JSON.stringify({
+    proxyMode: 'custom',
+    customProxyUrl: `http://puser:pSecret%2399@127.0.0.1:${proxyAddr.port}`,
+  }), 'utf8');
+
+  const failingDns = async () => { throw Object.assign(new Error('ENOTFOUND api.openai.com'), { code: 'ENOTFOUND' }); };
+  const svc = createLlmProfilesService({ configDir: dir, dnsLookup: failingDns });
+
+  // 1) Configured proxy + local DNS fails (ENOTFOUND) -> resolves proxy from thought.json & fetches models via CONNECT tunnel
+  const okRes = await svc.fetchModels(
+    { protocol: 'openai-compat', baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-test-proxy-key', useProxy: true },
+    { env: {}, platform: 'linux', tlsOptions: { ca: tlsPair.cert } }
+  );
+  assert.equal(okRes.ok, true, okRes.error);
+  assert.deepEqual(okRes.models, ['gpt-proxy-model']);
+  assert.deepEqual(connectTargets, ['api.openai.com:443']);
+
+  // 2) SSRF URLs and DNS rebinding remain blocked even when proxy is configured
+  const ssrfRes = await svc.testProfile(
+    { protocol: 'openai-compat', baseUrl: 'https://metadata.google.internal/v1', useProxy: true },
+    { env: {}, platform: 'linux' }
+  );
+  assert.equal(ssrfRes.ok, false);
+  assert.equal(ssrfRes.blocked, true);
+
+  // 3) No proxy (useProxy: false or direct env) + skipDnsLookup STILL fails closed with blocked: true
+  const noProxyBlocked = await svc.testProfile(
+    { protocol: 'openai-compat', baseUrl: 'https://api.openai.com/v1', useProxy: false },
+    { skipDnsLookup: true, env: {}, platform: 'linux' }
+  );
+  assert.equal(noProxyBlocked.ok, false);
+  assert.equal(noProxyBlocked.blocked, true);
+
+  // 4) Proxy failure wraps with code='proxy_error' and redacts proxy password
+  const badRes = await svc.testProfile(
+    { protocol: 'openai-compat', baseUrl: 'https://api.openai.com/v1', useProxy: true },
+    {
+      env: { HTTPS_PROXY: `http://puser:WrongSecret99@127.0.0.1:${proxyAddr.port}` },
+      platform: 'linux',
+      tlsOptions: { ca: tlsPair.cert },
+    }
+  );
+  assert.equal(badRes.ok, false);
+  assert.equal(badRes.code, 'proxy_error');
+  assert.equal(badRes.error.includes('WrongSecret99'), false);
+
+  // 5) Direct helper resolveConfiguredProxy & requestModelsViaProxy sanity check
+  const resolvedProxy = await resolveConfiguredProxy('https://api.openai.com/v1', { configDir: dir, env: {}, platform: 'linux' });
+  assert.equal(resolvedProxy?.port, proxyAddr.port);
+  await assert.rejects(
+    () => requestModelsViaProxy('https://api.openai.com/v1/models', { method: 'GET' }, '', {
+      env: { HTTPS_PROXY: `http://puser:WrongSecret99@127.0.0.1:${proxyAddr.port}` },
+      tlsOptions: { ca: tlsPair.cert },
+    }),
+    (err) => err?.code === 'proxy_error' && !err.message.includes('WrongSecret99')
+  );
+});
+
+test('Task B3: withCrossProcessConfigLock enforces wx mutual exclusion, reentrancy, nonce safety, stale recovery, and symlink refusal', async (t) => {
+  const dir = mkTmp('prism-llm-lock-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const target = path.join(dir, 'llm-profiles.json');
+  const lockFile = `${target}.lock`;
+
+  // 1) Reentrant calls inside fn() do not self-deadlock and release lock only on outermost exit
+  const reentrantVal = withCrossProcessConfigLock(target, () => {
+    assert.equal(fs.existsSync(lockFile), true);
+    return withCrossProcessConfigLock(target, () => {
+      assert.equal(fs.existsSync(lockFile), true);
+      return 'ok-reentrant';
+    });
+  });
+  assert.equal(reentrantVal, 'ok-reentrant');
+  assert.equal(fs.existsSync(lockFile), false);
+
+  // 2) Active lock held by live PID causes timeout with code='config_write_conflict'
+  fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, nonce: 'other-nonce', acquiredAt: Date.now() }), 'utf8');
+  assert.throws(
+    () => withCrossProcessConfigLock(target, () => 'never', { lockTimeoutMs: 60, staleTtlMs: 10_000 }),
+    (err) => err?.code === 'config_write_conflict'
+  );
+  fs.unlinkSync(lockFile);
+
+  // 3) Stale lock cleanup: dead PID (>100ms old) and corrupt old lock are reclaimed; live PID is NEVER stolen on staleTtlMs alone
+  fs.writeFileSync(lockFile, JSON.stringify({ pid: 999999991, nonce: 'dead-pid', acquiredAt: Date.now() }), 'utf8');
+  const back200 = new Date(Date.now() - 250);
+  fs.utimesSync(lockFile, back200, back200);
+  assert.equal(withCrossProcessConfigLock(target, () => 'cleaned-dead-pid', { lockTimeoutMs: 200 }), 'cleaned-dead-pid');
+  assert.equal(fs.existsSync(lockFile), false);
+
+  fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, nonce: 'live-old-ts', acquiredAt: Date.now() - 5000 }), 'utf8');
+  assert.throws(
+    () => withCrossProcessConfigLock(target, () => 'never-steal-live', { lockTimeoutMs: 60, staleTtlMs: 500 }),
+    (err) => err?.code === 'config_write_conflict'
+  );
+  assert.equal(fs.existsSync(lockFile), true);
+  assert.equal(JSON.parse(fs.readFileSync(lockFile, 'utf8')).nonce, 'live-old-ts');
+  fs.unlinkSync(lockFile);
+
+  fs.writeFileSync(lockFile, '{corrupt', 'utf8');
+  const back2s = new Date(Date.now() - 2000);
+  fs.utimesSync(lockFile, back2s, back2s);
+  assert.equal(withCrossProcessConfigLock(target, () => 'cleaned-corrupt', { lockTimeoutMs: 200, staleTtlMs: 500 }), 'cleaned-corrupt');
+  assert.equal(fs.existsSync(lockFile), false);
+
+  // 4) Nonce guard in finally never unlinks another owner's lock
+  withCrossProcessConfigLock(target, () => {
+    fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, nonce: 'newer-owner', acquiredAt: Date.now() }), 'utf8');
+  });
+  assert.equal(fs.existsSync(lockFile), true);
+  assert.equal(JSON.parse(fs.readFileSync(lockFile, 'utf8')).nonce, 'newer-owner');
+  fs.unlinkSync(lockFile);
+
+  // 5) Symlink lock target (or symlink dir) is rejected without deleting symlink
+  const realOther = path.join(dir, 'outside.txt');
+  fs.writeFileSync(realOther, 'keep-me', 'utf8');
+  let symLockCreated = false;
+  try { fs.symlinkSync(realOther, lockFile, 'file'); symLockCreated = true; } catch {}
+  if (symLockCreated) {
+    assert.throws(() => withCrossProcessConfigLock(target, () => 'never', { lockTimeoutMs: 50 }), /symbolic link/i);
+    assert.equal(fs.lstatSync(lockFile).isSymbolicLink(), true);
+    fs.unlinkSync(lockFile);
+  }
+
+  // 6) True cross-process contention: two child processes increment shared counter safely under lock
+  const counterFile = path.join(dir, 'counter.json');
+  fs.writeFileSync(counterFile, JSON.stringify({ count: 0 }), 'utf8');
+  const syncModUrl = pathToFileURL(path.join(ROOT, 'src', 'daemon', 'llm-legacy-sync.mjs')).href;
+  const workerScript = [
+    `import fs from 'node:fs';`,
+    `import { withCrossProcessConfigLock } from ${JSON.stringify(syncModUrl)};`,
+    `const target = process.argv[1];`,
+    `for (let i = 0; i < 8; i++) {`,
+    `  withCrossProcessConfigLock(target, () => {`,
+    `    const data = JSON.parse(fs.readFileSync(target, 'utf8'));`,
+    `    data.count += 1;`,
+    `    fs.writeFileSync(target, JSON.stringify(data), 'utf8');`,
+    `  }, { lockTimeoutMs: 4000 });`,
+    `}`,
+  ].join('\n');
+  const runChild = () => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', workerScript, counterFile], { stdio: 'pipe', windowsHide: true });
+    let stderr = '';
+    child.stderr.on('data', (d) => { stderr += d; });
+    child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`child exit ${code}: ${stderr}`))));
+  });
+  await Promise.all([runChild(), runChild()]);
+  assert.equal(JSON.parse(fs.readFileSync(counterFile, 'utf8')).count, 16);
+});
+
+test('P1-3 & P1-4: module-disable AI clearApiKeys succeeds without CAS rollback, and loadStore cache refreshes external master writes before legacy sync', async (t) => {
+  const dir = mkTmp('prism-llm-p1-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  // P1-3: real LlmProfilesService already loaded in memory + module-disable clearApiKeys:true clears keys irreversibly
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ thoughtTranslate: 'ai', omniModule: 'on' }), 'utf8');
+  fs.writeFileSync(path.join(dir, LEGACY_THOUGHT_FILENAME), JSON.stringify({
+    enabled: true, protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-legacy-wipe', model: 'gpt-4o',
+  }), 'utf8');
+  const svc = createLlmProfilesService({ configDir: dir });
+  const initialState = svc.getSanitizedState();
+  assert.equal(initialState.profiles.length, 1);
+  assert.equal(initialState.profiles[0].hasApiKey, true);
+
+  const disRes = await executePrismDockAction('module-disable', { id: 'ai', clearApiKeys: true }, { baseDir: dir, llmProfilesService: svc });
+  assert.equal(disRes.ok, true);
+  assert.equal(disRes.apiKeysCleared, true);
+  const llmDisk = JSON.parse(fs.readFileSync(path.join(dir, DEFAULT_LLM_PROFILES_FILENAME), 'utf8'));
+  const legDisk = JSON.parse(fs.readFileSync(path.join(dir, LEGACY_THOUGHT_FILENAME), 'utf8'));
+  assert.equal(llmDisk.profiles[0].apiKey, '');
+  assert.equal(legDisk.apiKey, '');
+  assert.equal(svc.getSanitizedState().profiles[0].hasApiKey, false);
+
+  // P1-4: Instance A holds cached store; Instance B writes a new profile to llm-profiles.json; legacy changes -> A reloads disk master first
+  const dirB = mkTmp('prism-llm-p14-');
+  t.after(() => fs.rmSync(dirB, { recursive: true, force: true }));
+  const svcA = createLlmProfilesService({ configDir: dirB });
+  const svcB = createLlmProfilesService({ configDir: dirB });
+  const saveA = svcA.saveProfile({ id: 'p-first', name: 'First', protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-first-secret-1111', defaultModel: 'm1' });
+  assert.equal(saveA.ok, true);
+  assert.equal(svcB.getSanitizedState().profiles.length, 1);
+  const saveB = svcB.saveProfile({ id: 'p-second', name: 'Second', protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-second-secret-2222', defaultModel: 'm2' });
+  assert.equal(saveB.ok, true);
+  fs.writeFileSync(path.join(dirB, LEGACY_THOUGHT_FILENAME), JSON.stringify({
+    enabled: true, protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-leg-3333', model: 'm3',
+  }), 'utf8');
+
+  const mergedOnA = svcA.getSanitizedState();
+  const ids = mergedOnA.profiles.map((p) => p.id);
+  assert.equal(ids.includes('p-first'), true);
+  assert.equal(ids.includes('p-second'), true, 'Instance A must NOT overwrite Instance B external master profile');
+});
+
+test('P1-D & P1-F: split legacyConfigDir clears suggester/thought/profiles without clobbering external writes, and concurrent stale recovery stays race-free', async (t) => {
+  // P1-D: split baseDir vs legacyConfigDir with obsidian-prism-suggester.json
+  const baseDir = mkTmp('prism-llm-split-base-');
+  const legacyDir = mkTmp('prism-llm-split-leg-');
+  t.after(() => { fs.rmSync(baseDir, { recursive: true, force: true }); fs.rmSync(legacyDir, { recursive: true, force: true }); });
+  fs.writeFileSync(path.join(baseDir, 'config.json'), JSON.stringify({ thoughtTranslate: 'ai', omniModule: 'on' }), 'utf8');
+  fs.writeFileSync(path.join(legacyDir, LEGACY_THOUGHT_FILENAME), JSON.stringify({
+    enabled: true, protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-thought-split', model: 'm1',
+  }), 'utf8');
+  fs.writeFileSync(path.join(legacyDir, LEGACY_SUGGESTER_FILENAME), JSON.stringify({
+    enabled: true, protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-sugg-split', model: 'm2',
+  }), 'utf8');
+
+  const svc = createLlmProfilesService({ configDir: baseDir, legacyConfigDir: legacyDir });
+  assert.equal(svc.getSanitizedState().profiles.length, 2);
+  const disRes = await executePrismDockAction('module-disable', { id: 'ai', clearApiKeys: true }, {
+    baseDir, legacyConfigDir: legacyDir, llmProfilesService: svc,
+  });
+  assert.equal(disRes.ok, true);
+  const llmDisk = JSON.parse(fs.readFileSync(path.join(baseDir, DEFAULT_LLM_PROFILES_FILENAME), 'utf8'));
+  const thoughtDisk = JSON.parse(fs.readFileSync(path.join(legacyDir, LEGACY_THOUGHT_FILENAME), 'utf8'));
+  const suggDisk = JSON.parse(fs.readFileSync(path.join(legacyDir, LEGACY_SUGGESTER_FILENAME), 'utf8'));
+  assert.equal(llmDisk.profiles.every((p) => p.apiKey === ''), true);
+  assert.equal(thoughtDisk.apiKey, '');
+  assert.equal(suggDisk.apiKey, '');
+
+  // P1-F: concurrent dead-PID stale lock recovery across 2 racing child processes never unlinks winner's new lock
+  const lockDir = mkTmp('prism-llm-recover-');
+  t.after(() => fs.rmSync(lockDir, { recursive: true, force: true }));
+  const target = path.join(lockDir, 'shared.json');
+  const lockFile = `${target}.lock`;
+  fs.writeFileSync(target, JSON.stringify({ count: 0 }), 'utf8');
+  fs.writeFileSync(lockFile, JSON.stringify({ pid: 999999991, nonce: 'dead-race', acquiredAt: Date.now() - 5000 }), 'utf8');
+  const oldTime = new Date(Date.now() - 5000);
+  fs.utimesSync(lockFile, oldTime, oldTime);
+  const syncModUrl = pathToFileURL(path.join(ROOT, 'src', 'daemon', 'llm-legacy-sync.mjs')).href;
+  const raceScript = [
+    `import fs from 'node:fs';`,
+    `import { withCrossProcessConfigLock } from ${JSON.stringify(syncModUrl)};`,
+    `const t = process.argv[1];`,
+    `withCrossProcessConfigLock(t, () => {`,
+    `  const d = JSON.parse(fs.readFileSync(t, 'utf8'));`,
+    `  d.count += 1;`,
+    `  const end = Date.now() + 20; while (Date.now() < end) {}`,
+    `  fs.writeFileSync(t, JSON.stringify(d), 'utf8');`,
+    `}, { lockTimeoutMs: 5000 });`,
+  ].join('\n');
+  const spawnOne = () => new Promise((resolve, reject) => {
+    const c = spawn(process.execPath, ['--input-type=module', '-e', raceScript, target], { stdio: 'pipe', windowsHide: true });
+    let err = ''; c.stderr.on('data', (d) => { err += d; });
+    c.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`exit ${code}: ${err}`))));
+  });
+  await Promise.all([spawnOne(), spawnOne(), spawnOne()]);
+  assert.equal(JSON.parse(fs.readFileSync(target, 'utf8')).count, 3);
+  assert.equal(fs.existsSync(lockFile), false);
+  assert.equal(fs.existsSync(`${lockFile}.recover`), false);
 });

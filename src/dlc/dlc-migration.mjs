@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { assertNoSymlink } from '../security/net-guard.mjs';
-import { writeFileAtomicSync } from '../daemon/fs-atomic.mjs';
+import { writeFileAtomicSync } from '../utils/fs-atomic.cjs';
 import { DLC_PARADIGM_REGISTRY } from './dlc-paradigm.mjs';
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;

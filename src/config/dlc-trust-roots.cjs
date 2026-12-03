@@ -1,0 +1,18 @@
+// Obsidian Prism DLC 官方信任根常量（L0，零副作用）
+'use strict';
+
+const PERIODIC_3D_MIN_VERSION = '1.1.0';
+
+const PERIODIC_3D_TRUSTED_FILES = Object.freeze({
+  'pbr-grain-assets.js': Object.freeze(['42bb4854a3be43537f2c29a5218b5670bfd3a420028e3c6067fab994a3132a53']),
+  'audio-fx.js': Object.freeze(['4a63607e6b214a3db938a930053e7054361412fcf14e62b22e169db826c42d09']),
+  'oled-cyber-screen.js': Object.freeze(['023ff73b8273d15f843503a3bb26076cbad37b506cba5e04a981884dbefb70c8']),
+  'keyboard-3d-gl.js': Object.freeze(['5e4c7d024256a85cf150746cc54ab72e9dbb3452fc44070b568a42ab1c4543f9']),
+  'bento-ui.js': Object.freeze(['89d9bebe94193a3a86655d55d21296d9b88ea2c2dfd32898d51389983ce24eb0']),
+  'periodic-picker.js': Object.freeze(['fe072b1e6dd7da3c23def262245aa9d7d493aed920920b7fb4125ff413923d9c']),
+});
+
+module.exports = {
+  PERIODIC_3D_MIN_VERSION,
+  PERIODIC_3D_TRUSTED_FILES,
+};

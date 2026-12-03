@@ -170,7 +170,7 @@ const ROOT_NODE_SCRIPTS = new Set(['cdp.js', 'inject.js', 'remove.js']);
 function getSrcInternalLayer(rel) {
   if (/^src\/(?:config|utils)\//.test(rel)) return 0;
   if (/^src\/(?:cdp|compat|compiler|channels|security)\//.test(rel)) return 1;
-  if (/^src\/platform\//.test(rel)) return 2;
+  if (/^src\/(?:platform|dlc)\//.test(rel)) return 2;
   if (/^src\/daemon\//.test(rel)) return 3;
   return -1;
 }
@@ -204,9 +204,9 @@ test('Law 1: Zero external runtime node_modules dependencies, 0 static/Worker cy
   for (const f of codeFiles) {
     // Enforce uniform src/ extension conventions (0 mixed extensions per subdir) & Node 22.0-22.11 CJS safety
     if (f.startsWith('src/')) {
-      if (/^src\/(?:daemon|security)\//.test(f)) {
+      if (/^src\/(?:daemon|security|dlc)\//.test(f)) {
         if (!f.endsWith('.mjs')) {
-          extViolations.push(`${f}: src/{daemon,security}/ modules must use .mjs (0 mixed extensions)`);
+          extViolations.push(`${f}: src/{daemon,security,dlc}/ modules must use .mjs (0 mixed extensions)`);
         }
       } else if (/^src\/(?:utils|config|cdp|compat|compiler|channels|platform)\//.test(f)) {
         if (!f.endsWith('.cjs')) {

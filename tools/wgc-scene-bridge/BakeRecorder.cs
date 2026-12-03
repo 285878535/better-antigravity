@@ -1,35 +1,173 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace ObsidianPrism.WgcBridge;
 
 /// <summary>
-/// 复用零遮挡 WGC 画面执行按需 60fps MP4 固化录播（含路径白名单防穿越校验）。
+/// 复用零遮挡 WGC 画面执行按需 60fps MP4 固化录播（含专用目录白名单与防穿越/防符号链接校验）。
 /// </summary>
 internal sealed class BakeRecorder
 {
+    private static readonly Regex SafeOutputFileNameRegex = new(
+        @"^[A-Za-z0-9][A-Za-z0-9_-]{0,80}\.mp4$",
+        RegexOptions.CultureInvariant);
+
     private readonly string _ffmpegPath;
     private readonly string _preferredEncoder;
     private readonly int _width;
     private readonly int _height;
     private readonly ICaptureSource _capturer;
+    private readonly string? _dedicatedBakeDir;
     private readonly object _bakeLock = new();
     private CancellationTokenSource? _activeBakeCts;
+    private string _activeRequestId = string.Empty;
     private int _isRunning;
 
-    public BakeRecorder(string ffmpegPath, string preferredEncoder, int width, int height, ICaptureSource capturer)
+    public BakeRecorder(
+        string ffmpegPath,
+        string preferredEncoder,
+        int width,
+        int height,
+        ICaptureSource capturer,
+        string? dedicatedBakeDir = null)
     {
         _ffmpegPath = ffmpegPath;
         _preferredEncoder = preferredEncoder;
         _width = width;
         _height = height;
         _capturer = capturer;
+        _dedicatedBakeDir = string.IsNullOrWhiteSpace(dedicatedBakeDir) ? null : dedicatedBakeDir.Trim();
     }
 
-    public static bool TryValidateOutputPath(string rawPath, out string fullPath, out string error)
+    internal static bool HasDotDotSegment(string rawPath)
+    {
+        var parts = rawPath.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (parts[i] == "..") return true;
+        }
+        return false;
+    }
+
+    internal static bool TryValidateBakeDir(string? rawBakeDir, out string fullBakeDir, out string error)
+    {
+        fullBakeDir = string.Empty;
+        error = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(rawBakeDir))
+        {
+            error = "missing_bake_dir";
+            return false;
+        }
+
+        var trimmed = rawBakeDir.Trim();
+        if (trimmed.StartsWith(@"\\", StringComparison.Ordinal) || trimmed.StartsWith("//", StringComparison.Ordinal))
+        {
+            error = "unc_bake_dir_forbidden";
+            return false;
+        }
+        if (!Path.IsPathRooted(trimmed))
+        {
+            error = "relative_bake_dir_forbidden";
+            return false;
+        }
+        if (HasDotDotSegment(trimmed))
+        {
+            error = "path_traversal_forbidden";
+            return false;
+        }
+
+        string resolved;
+        try
+        {
+            resolved = Path.GetFullPath(trimmed).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch
+        {
+            error = "invalid_bake_dir";
+            return false;
+        }
+
+        if (string.IsNullOrEmpty(resolved) || resolved.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            error = "invalid_bake_dir";
+            return false;
+        }
+        if (!string.Equals(Path.GetFileName(resolved), "rendered-cache", StringComparison.OrdinalIgnoreCase))
+        {
+            error = "bake_dir_must_be_rendered_cache";
+            return false;
+        }
+        if (File.Exists(resolved))
+        {
+            error = "bake_dir_is_file";
+            return false;
+        }
+
+        var chainRoot = Path.GetPathRoot(resolved) ?? resolved;
+        if (HasReparsePointInChain(resolved, chainRoot, stopBeforeRoot: true))
+        {
+            error = "reparse_point_forbidden";
+            return false;
+        }
+
+        fullBakeDir = resolved;
+        return true;
+    }
+
+    private static bool TryResolveBakeRoot(string? dedicatedBakeDir, out string normBakeRoot, out string error)
+    {
+        if (!string.IsNullOrWhiteSpace(dedicatedBakeDir))
+        {
+            return TryValidateBakeDir(dedicatedBakeDir, out normBakeRoot, out error);
+        }
+
+        normBakeRoot = string.Empty;
+        error = string.Empty;
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (string.IsNullOrWhiteSpace(userProfile))
+        {
+            error = "bake_root_unavailable";
+            return false;
+        }
+
+        string resolvedProfile;
+        string resolvedDefault;
+        try
+        {
+            resolvedProfile = Path.GetFullPath(userProfile).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            resolvedDefault = Path.GetFullPath(Path.Combine(
+                resolvedProfile,
+                ".gemini",
+                "antigravity",
+                "sidecar_data",
+                "obsidian-prism",
+                "dlc",
+                "wallpaper-scene-engine",
+                "rendered-cache"))
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch
+        {
+            error = "bake_root_unavailable";
+            return false;
+        }
+
+        if (File.Exists(resolvedDefault) || HasReparsePointInChain(resolvedDefault, resolvedProfile, stopBeforeRoot: false))
+        {
+            error = "reparse_point_forbidden";
+            return false;
+        }
+
+        normBakeRoot = resolvedDefault;
+        return true;
+    }
+
+    public static bool TryValidateOutputPath(string rawPath, out string fullPath, out string error, string? dedicatedBakeDir = null)
     {
         fullPath = string.Empty;
         error = string.Empty;
@@ -49,6 +187,11 @@ internal sealed class BakeRecorder
             error = "relative_path_forbidden";
             return false;
         }
+        if (HasDotDotSegment(rawPath))
+        {
+            error = "path_traversal_forbidden";
+            return false;
+        }
 
         string resolved;
         try
@@ -61,43 +204,42 @@ internal sealed class BakeRecorder
             return false;
         }
 
-        if (!resolved.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase))
+        if (resolved.StartsWith(@"\\", StringComparison.Ordinal))
         {
-            error = "must_be_mp4";
+            error = "unc_path_forbidden";
             return false;
         }
 
-        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        var allowedRoots = new[]
+        if (!TryResolveBakeRoot(dedicatedBakeDir, out var normBakeRoot, out var rootErr))
         {
-            string.IsNullOrWhiteSpace(userProfile) ? string.Empty : Path.Combine(userProfile, ".gemini", "antigravity", "sidecar_data", "obsidian-prism"),
-            string.IsNullOrWhiteSpace(userProfile) ? string.Empty : Path.Combine(userProfile, ".gemini", "config", "plugins", "obsidian-prism"),
-            string.IsNullOrWhiteSpace(localAppData) ? string.Empty : Path.Combine(localAppData, "obsidian-prism"),
-            string.IsNullOrWhiteSpace(appData) ? string.Empty : Path.Combine(appData, "obsidian-prism"),
-            Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-        };
-
-        var matchedRoot = string.Empty;
-        foreach (var root in allowedRoots)
-        {
-            if (string.IsNullOrWhiteSpace(root)) continue;
-            var normRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            if (resolved.StartsWith(normRoot, StringComparison.OrdinalIgnoreCase))
-            {
-                matchedRoot = normRoot.TrimEnd(Path.DirectorySeparatorChar);
-                break;
-            }
+            error = rootErr;
+            return false;
         }
 
-        if (string.IsNullOrEmpty(matchedRoot))
+        var parentDir = (Path.GetDirectoryName(resolved) ?? string.Empty).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (!string.Equals(parentDir, normBakeRoot, StringComparison.OrdinalIgnoreCase))
         {
             error = "output_path_outside_allowlist";
             return false;
         }
 
-        if (HasReparsePointInChain(resolved, matchedRoot))
+        var fileName = Path.GetFileName(resolved);
+        if (!fileName.EndsWith(".mp4", StringComparison.Ordinal))
+        {
+            error = "must_be_mp4";
+            return false;
+        }
+        if (!SafeOutputFileNameRegex.IsMatch(fileName))
+        {
+            error = "invalid_output_filename";
+            return false;
+        }
+        if (Directory.Exists(resolved))
+        {
+            error = "output_path_is_directory";
+            return false;
+        }
+        if (HasReparsePointInChain(resolved, normBakeRoot, stopBeforeRoot: false))
         {
             error = "reparse_point_forbidden";
             return false;
@@ -107,19 +249,21 @@ internal sealed class BakeRecorder
         return true;
     }
 
-    private static bool HasReparsePointInChain(string targetFullPath, string matchedRoot)
+    private static bool HasReparsePointInChain(string targetFullPath, string matchedRoot, bool stopBeforeRoot = false)
     {
         try
         {
             var cur = targetFullPath;
             while (!string.IsNullOrEmpty(cur))
             {
+                var atRoot = cur.Equals(matchedRoot, StringComparison.OrdinalIgnoreCase);
+                if (atRoot && stopBeforeRoot) break;
                 if (File.Exists(cur) || Directory.Exists(cur))
                 {
                     var attrs = File.GetAttributes(cur);
                     if ((attrs & FileAttributes.ReparsePoint) != 0) return true;
                 }
-                if (cur.Equals(matchedRoot, StringComparison.OrdinalIgnoreCase)) break;
+                if (atRoot) break;
                 var parent = Path.GetDirectoryName(cur);
                 if (string.IsNullOrEmpty(parent) || parent.Equals(cur, StringComparison.OrdinalIgnoreCase)) break;
                 cur = parent;
@@ -132,10 +276,16 @@ internal sealed class BakeRecorder
         return false;
     }
 
-    public void CancelActiveBake()
+    public void CancelActiveBake(string? requestId = null)
     {
         lock (_bakeLock)
         {
+            var req = requestId?.Trim() ?? string.Empty;
+            if (!string.IsNullOrEmpty(req) && !string.IsNullOrEmpty(_activeRequestId)
+                && !string.Equals(req, _activeRequestId, StringComparison.Ordinal))
+            {
+                return;
+            }
             try { _activeBakeCts?.Cancel(); } catch { }
         }
     }
@@ -145,9 +295,10 @@ internal sealed class BakeRecorder
         int durationSec,
         Action<int> onProgress,
         Action<bool, string, long, string?> onDone,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? requestId = null)
     {
-        if (!TryValidateOutputPath(rawOutputPath, out var outputPath, out var err))
+        if (!TryValidateOutputPath(rawOutputPath, out var outputPath, out var err, _dedicatedBakeDir))
         {
             onDone(false, rawOutputPath, 0, err);
             return false;
@@ -164,6 +315,7 @@ internal sealed class BakeRecorder
         {
             bakeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             _activeBakeCts = bakeCts;
+            _activeRequestId = requestId?.Trim() ?? string.Empty;
         }
 
         var clampedSec = Math.Clamp(durationSec <= 0 ? 15 : durationSec, 1, 120);
@@ -182,17 +334,25 @@ internal sealed class BakeRecorder
         const int bakeFps = 60;
         var totalFrames = durationSec * bakeFps;
         var frameBuf = new byte[_width * _height * 4];
+        var dir = Path.GetDirectoryName(outputPath);
+        if (string.IsNullOrEmpty(dir))
+        {
+            onDone(false, outputPath, 0, "invalid_output_path");
+            return;
+        }
         var tempOutputPath = Path.Combine(
-            Path.GetDirectoryName(outputPath) ?? Path.GetTempPath(),
+            dir,
             $"{Path.GetFileNameWithoutExtension(outputPath)}.part.{Environment.ProcessId}.mp4");
         Process? proc = null;
 
         try
         {
-            var dir = Path.GetDirectoryName(outputPath);
-            if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+            if (!TryValidateOutputPath(outputPath, out _, out var postDirErr, _dedicatedBakeDir)
+                || HasReparsePointInChain(tempOutputPath, dir, stopBeforeRoot: false))
             {
-                Directory.CreateDirectory(dir);
+                onDone(false, outputPath, 0, string.IsNullOrEmpty(postDirErr) ? "reparse_point_forbidden" : postDirErr);
+                return;
             }
 
             // 等待真实非暂停且有效的新帧就绪，防止温备/刚切换时录下黑帧或旧场景残留帧
@@ -316,7 +476,11 @@ internal sealed class BakeRecorder
             proc?.Dispose();
             lock (_bakeLock)
             {
-                if (ReferenceEquals(_activeBakeCts, bakeCts)) _activeBakeCts = null;
+                if (ReferenceEquals(_activeBakeCts, bakeCts))
+                {
+                    _activeBakeCts = null;
+                    _activeRequestId = string.Empty;
+                }
                 Interlocked.Exchange(ref _isRunning, 0);
             }
             bakeCts.Dispose();
