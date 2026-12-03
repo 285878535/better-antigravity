@@ -22,8 +22,10 @@ import {
   getDlcState,
   installRemotePack,
   importOfflineZip,
+  uninstallDlcPackage,
   uninstallPack,
 } from '../src/daemon/dlc-manager-service.mjs';
+import { DLC_PARADIGM_REGISTRY } from '../src/dlc/dlc-paradigm.mjs';
 import { buildPeriodic3dZip } from '../scripts/build-dlc-pack.mjs';
 import { collectNativePluginEntries, createInstallManifestPayload } from '../scripts/build-common.mjs';
 import { applyManifestAtomicUpgrade } from '../src/platform/install-manifest.cjs';
@@ -590,6 +592,85 @@ test('Ch8 reads only verified DLC bytes and the install manifest removes old 3D 
     assert.equal(fs.existsSync(install.installDir), false);
     assert.equal(JSON.parse(fs.readFileSync(configPath, 'utf8')).periodicModelPicker, 'standard');
     assert.equal(cdp.buildPeriodicPickerExpression(cfg, opts), standard);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('officialTrustedReleases matches repo periodic-picker hashes & uninstall retry serializes with installPack while blocking importOfflineZip', async () => {
+  const root = makeTempDir('prism-periodic-b1-b3-');
+  const dlcDir = path.join(root, 'dlc');
+  const configDir = path.join(root, 'config');
+  fs.mkdirSync(configDir, { recursive: true });
+  const id = 'periodic-keyboard-3d';
+  try {
+    // 1) Verify officialTrustedReleases 6 file SHA-256 digests match vendor/periodic-picker/*
+    const trustedFiles = DLC_PARADIGM_REGISTRY['ui-addon'].officialTrustedReleases[id]?.files;
+    assert.ok(trustedFiles && Object.keys(trustedFiles).length === 6);
+    for (const [name, hashes] of Object.entries(trustedFiles)) {
+      const actual = makeSha256(fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'periodic-picker', name)));
+      assert.deepEqual(hashes, [actual], `officialTrustedReleases mismatch for ${name}`);
+    }
+
+    // 2) Install once, then start uninstallDlcPackage with retryDelaysMs wait
+    const built = buildPeriodic3dZip({ rootDir: ROOT_DIR, outDir: path.join(root, 'archive') });
+    assert.equal(importOfflineZip(built.zipPath, { dlcDir }).ok, true);
+
+    let rmCalls = 0;
+    const uninstallPromise = uninstallDlcPackage(id, {
+      dlcDir,
+      geminiConfigDir: configDir,
+      retryDelaysMs: [90],
+      rmSyncImpl(target, options) {
+        rmCalls += 1;
+        if (rmCalls === 1) {
+          const err = new Error('busy');
+          err.code = 'EBUSY';
+          throw err;
+        }
+        fs.rmSync(target, options);
+      },
+    });
+    await new Promise((r) => setTimeout(r, 15));
+
+    // During retryDelaysMs wait, synchronous importOfflineZip and uninstallPack return dlc_operation_in_progress
+    const blockedImport = importOfflineZip(built.zipPath, { dlcDir });
+    assert.equal(blockedImport.ok, false);
+    assert.equal(blockedImport.code, 'dlc_operation_in_progress');
+
+    const blockedUninstall = uninstallPack(id, { dlcDir, geminiConfigDir: configDir });
+    assert.equal(blockedUninstall.ok, false);
+    assert.equal(blockedUninstall.code, 'dlc_operation_in_progress');
+
+    // Queued async installPack waits until uninstall finishes retrying and never gets deleted by the retry
+    const reinstallPromise = installPack(id, { dlcDir, zipPath: built.zipPath });
+    const [unRes, reRes] = await Promise.all([uninstallPromise, reinstallPromise]);
+    assert.equal(unRes.ok, true, unRes.error);
+    assert.equal(reRes.ok, true, reRes.error);
+    assert.equal(rmCalls, 2);
+    assert.equal(fs.existsSync(path.join(dlcDir, id, 'keyboard-3d-gl.js')), true, 'Reinstalled pack must survive prior uninstall retry');
+
+    // 3) Concurrent uninstallDlcPackage bumps epoch and supersedes prior waiting retry
+    let firstRmCalls = 0;
+    const firstUn = uninstallDlcPackage(id, {
+      dlcDir,
+      geminiConfigDir: configDir,
+      retryDelaysMs: [80],
+      rmSyncImpl() {
+        firstRmCalls += 1;
+        const err = new Error('busy');
+        err.code = 'EBUSY';
+        throw err;
+      },
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    const secondUn = uninstallDlcPackage(id, { dlcDir, geminiConfigDir: configDir });
+    const [r1, r2] = await Promise.all([firstUn, secondUn]);
+    assert.equal(r1.ok, false);
+    assert.equal(r1.code, 'dlc_uninstall_superseded');
+    assert.equal(firstRmCalls, 1);
+    assert.equal(r2.ok, true);
+    assert.equal(fs.existsSync(path.join(dlcDir, id)), false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

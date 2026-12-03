@@ -1,6 +1,7 @@
 const REASON_GROUPS = Object.freeze({
   dlc_files_locked: 'locked',
   dlc_untrusted_engine_binary: 'untrusted',
+  dlc_untrusted_ui_addon: 'untrusted',
   dlc_disallowed_extension: 'extension',
   dlc_static_security_failed: 'security',
   dlc_undeclared_file: 'undeclared',

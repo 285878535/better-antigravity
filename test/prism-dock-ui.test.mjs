@@ -2257,3 +2257,78 @@ test('24. Wave U regression: installed 3D DLC in 2D standard mode never shows sl
   assert.ok(wsOffHost.querySelector('[data-prism-action="dlc-wake"]'), 'sleeping 3D DLC when parent=off must show Wake button');
   assert.equal(wsOffHost.textContent.includes('已休眠'), true);
 });
+
+test('25. Corrupted 3D DLC keeps Workspace keyboard3d locked, blocks enable, and hides Enable button in System Modules', async () => {
+  const { doc, sandbox: win } = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+    'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js',
+    'dock-tab-workspace.js', 'dock-tab-system-modules.js', 'dock-host-trigger.js',
+  ]);
+  const bridges = win.__agPrismDockBridges;
+  const kit = win.__agPrismDockUiKit;
+  const wsMod = win.__agPrismDockModules.workspace;
+  const sysMod = win.__agPrismDockSystemModules;
+  const patches = [];
+  const toasts = [];
+  const calls = [];
+  const corruptPack = { id: 'periodic-keyboard-3d', installed: true, verified: false, corrupted: true, enabled: false, sleeping: false, sizeBytes: 1510000 };
+
+  const wsState = {
+    lang: 'zh-CN',
+    activeSubtab: 'models',
+    config: { language: 'zh-CN', periodicModelPicker: 'keyboard3d', showDownloadableContent: true },
+    dlcState: { packs: [corruptPack], installed: [corruptPack] },
+  };
+  const wsCtx = {
+    doc, win, lang: 'zh-CN', uiKit: kit, bridges, store: win.__agPrismDockStore,
+    el: bridges.createEl(doc), t: bridges.createTranslator(wsState),
+    state: wsState,
+    toast: (m, o) => toasts.push({ m, o }),
+    patchConfig: (p) => { patches.push(p); Object.assign(wsState.config, p); return Promise.resolve({ ok: true }); },
+    callDock: async (action, payload) => { calls.push({ action, payload }); return { ok: true }; },
+  };
+
+  const wsHost = doc.createElement('div');
+  wsMod.render(wsHost, wsCtx);
+  const segGroup = wsHost.querySelector('[data-prism-key="periodicModelPicker"]');
+  const btn2d = segGroup.querySelector('[data-value="standard"]');
+  const btn3d = segGroup.querySelector('[data-value="keyboard3d"]');
+  assert.equal(btn3d.getAttribute('data-locked'), '1', 'Corrupted 3D DLC must keep keyboard3d locked');
+  assert.equal(btn3d.getAttribute('aria-disabled'), 'true');
+  assert.equal(btn2d.getAttribute('aria-pressed'), 'true', 'Active segment must fall back to 2D standard when 3D is corrupted');
+  assert.equal(btn3d.getAttribute('aria-pressed'), 'false');
+
+  const bar = wsHost.querySelector('[data-prism-dlc="periodic-keyboard-3d"]');
+  assert.equal(bar.getAttribute('data-dlc-corrupted'), '1');
+  assert.equal(wsHost.querySelector('[data-prism-action="dlc-wake"]'), null, 'Corrupted DLC must not show Wake button');
+  assert.ok(wsHost.querySelector('[data-prism-action="dlc-uninstall"]'), 'Corrupted DLC must retain Uninstall button');
+  assert.ok(bar.textContent.includes('损坏'), 'Corrupted DLC bar must indicate corruption');
+
+  btn3d.click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(patches.some((p) => p.periodicModelPicker === 'keyboard3d'), false, 'Clicking locked corrupted 3D must never patch keyboard3d');
+  assert.equal(calls.some((c) => c.action === 'dlc-set-enabled'), false, 'Clicking locked corrupted 3D must not call dlc-set-enabled');
+  assert.ok(toasts.some((t) => t.o === 'error' && t.m.includes('损坏')), 'Clicking locked corrupted 3D must show error toast');
+  assert.ok(wsHost.querySelector('[data-testid="prism-ws-dlc-error"]')?.querySelector('.dock-human-error'), 'Clicking locked corrupted 3D must render human error card');
+
+  // System -> Modules view: badge shows corrupted state, no Enable/Disable button, Uninstall & Reinstall kept
+  const modHost = doc.createElement('div');
+  const sysState = { lang: 'zh-CN', activeSubtab: 'modules', config: { language: 'zh-CN', periodicModelPicker: 'standard', showDownloadableContent: true } };
+  sysMod.renderModules(modHost, {
+    doc, win, lang: 'zh-CN', uiKit: kit, bridges, store: win.__agPrismDockStore,
+    el: bridges.createEl(doc), t: bridges.createTranslator(sysState),
+    state: sysState, toast: () => {},
+    callDock: async (a) => a === 'modules-catalog'
+      ? { ok: true, modules: [{ id: 'periodicModelPicker', group: 'embedded', category: 'tools', enabled: true, impactLevel: 'medium', attachedDlcs: [corruptPack] }] }
+      : a === 'dlc-state' ? { ok: true, packs: [corruptPack], installed: [corruptPack] } : { ok: true },
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  const dlcNode = modHost.querySelector('[data-dlc-id="periodic-keyboard-3d"]');
+  assert.ok(dlcNode, 'System -> Modules must render corrupted 3D DLC row');
+  assert.equal(dlcNode.getAttribute('data-dlc-corrupted'), '1');
+  assert.ok(dlcNode.querySelector('.micro-badge.is-danger')?.textContent.includes('损坏'), 'Corrupted DLC badge must show error state');
+  assert.equal(dlcNode.querySelector('[data-dock-action="dlc-enable"]'), null, 'System Modules must NOT render Enable button for corrupted DLC');
+  assert.equal(dlcNode.querySelector('[data-dock-action="dlc-disable"]'), null, 'System Modules must NOT render Disable button for corrupted DLC');
+  assert.ok(dlcNode.querySelector('[data-dock-action="dlc-uninstall"]'), 'System Modules must keep Uninstall button');
+  assert.ok(dlcNode.querySelector('[data-dock-action="dlc-install"]'), 'System Modules must keep Reinstall capability');
+});

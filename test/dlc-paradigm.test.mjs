@@ -590,10 +590,22 @@ test('all package kinds install, verify, activate, deactivate, and apply symmetr
     assert.equal(importOfflineZip(writePackageZip(root, partialManifest, partial), { dlcDir }).code, 'dlc_integrity_failed');
     fs.writeFileSync(path.join(configDir, 'config.json'), JSON.stringify({ periodicModelPicker: 'keyboard3d' }));
     const uiManifest = packageManifest(uiId, 'ui-addon', uiFiles, { parentModule: 'periodicModelPicker' });
-    assert.equal(importOfflineZip(writePackageZip(root, uiManifest, uiFiles), { dlcDir }).ok, true);
+    const uiArchive = writePackageZip(root, uiManifest, uiFiles);
+    assert.equal(importOfflineZip(uiArchive, { dlcDir }).code, 'dlc_untrusted_ui_addon');
+    assert.equal(importOfflineZip(uiArchive, { dlcDir, remoteCatalogVerified: true }).code, 'dlc_untrusted_ui_addon');
+    assert.equal(fs.existsSync(path.join(dlcDir, uiId)), false);
+    const trustedUiReleases = {
+      [uiId]: {
+        files: Object.fromEntries(Object.entries(uiFiles).map(([name, data]) => [
+          name, [crypto.createHash('sha256').update(data).digest('hex')],
+        ])),
+      },
+    };
+    const uiOpts = { dlcDir, trustedUiReleases };
+    assert.equal(importOfflineZip(uiArchive, uiOpts).ok, true);
     const uiEvents = [];
-    assert.equal((await activateDlcPackage(uiId, { dlcDir, activate: () => uiEvents.push('activate') })).ok, true);
-    assert.equal((await deactivateDlcPackage(uiId, { dlcDir, deactivate: () => uiEvents.push('deactivate') })).deactivated, true);
+    assert.equal((await activateDlcPackage(uiId, { ...uiOpts, activate: () => uiEvents.push('activate') })).ok, true);
+    assert.equal((await deactivateDlcPackage(uiId, { ...uiOpts, deactivate: () => uiEvents.push('deactivate') })).deactivated, true);
     const uiUninstall = await uninstallDlcPackage(uiId, { dlcDir, geminiConfigDir: configDir });
     assert.equal(uiUninstall.ok, true);
     assert.deepEqual(uiEvents, ['activate', 'deactivate']);

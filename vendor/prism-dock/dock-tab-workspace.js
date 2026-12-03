@@ -71,11 +71,14 @@ function swRow(c,k,tk,isOn,asOO,fn){
 const subP=(c,id,col,ks)=>{const w=mk(c,'div','ws-subparams',0,{'data-ws-subparams':id}),inn=mk(c,'div','ws-subparams-inner');for(const x of ks)if(x)inn.appendChild(x);w.appendChild(inn);w._inner=inn;setCol(w,col);return w;};
 const resSlot=(c,sec)=>mk(c,'div','ws-reserved-slot',0,{'data-dock-section':sec});
 const dlcInfo=(st)=>{
-  if(!st||typeof st!=='object')return{installed:false,enabled:false,sleeping:false,sizeBytes:0};
+  if(!st||typeof st!=='object')return{installed:false,corrupted:false,usable:false,enabled:false,sleeping:false,sizeBytes:0};
   const hit=(p)=>{const id=typeof p==='string'?p:p?.id;return id===DLC_ID||id==='keyboard3d';};
-  const ins=A(st.installed)?st.installed:[],pks=A(st.packs)?st.packs:[],pk=pks.find(hit)||ins.find(hit)||(!A(st.packs)&&st.packs?st.packs[DLC_ID]:null);
+  const ins=A(st.installed)?st.installed:[],pks=A(st.packs)?st.packs:[],pksH=pks.find(hit),insH=ins.find(hit);
+  const pk=(pksH||insH)?{...(pksH||{}),...(insH||{})}:(!A(st.packs)&&st.packs?st.packs[DLC_ID]:null);
   const installed=B(ins.some(hit)||pk?.installed);
-  return{installed,enabled:B(installed&&pk?.enabled===true),sleeping:B(installed&&pk?.sleeping===true),sizeBytes:Number(pk?.sizeBytes||0)};
+  const corrupted=B(installed&&(pk?.corrupted===true||pk?.verified===false));
+  const usable=B(installed&&pk?.verified!==false&&pk?.corrupted!==true);
+  return{installed,corrupted,usable,enabled:B(usable&&pk?.enabled===true),sleeping:B(installed&&pk?.sleeping===true),sizeBytes:Number(pk?.sizeBytes||0)};
 };
 const brOf=(c)=>c?.bridges||(typeof globalThis!=='undefined'?globalThis.__agPrismDockBridges:null)||null;
 
@@ -107,7 +110,7 @@ function renderWorkspace(ct,c){
   const pHost=mk(c,'div','prism-picker-block'),showDlc=rBool(cfg,'showDownloadableContent',true);
   const openZip=()=>{if(!brOf(c)?.runHumanErrorAction?.('import-zip',{ctx:c}))c?.switchTab?.('system','modules',{highlightSection:'dlc-offline-import'});};
   const drawPicker=(dSt)=>{
-    clr(pHost);const inf=dlcInfo(dSt),rawP=nPick(gCfg(c).periodicModelPicker),curP=(!inf.installed&&rawP==='keyboard3d')?'standard':rawP;
+    clr(pHost);const inf=dlcInfo(dSt),rawP=nPick(gCfg(c).periodicModelPicker),curP=(!inf.usable&&rawP==='keyboard3d')?'standard':rawP;
     const dWrap=subP(c,'periodicModelPicker',curP==='off',[]),errH=mk(c,'div','dock-slot',0,{'data-testid':'prism-ws-dlc-error'});
     let barEl=null,wakeFn=null;
     const putErr=(eObj,rty)=>{
@@ -116,27 +119,32 @@ function renderWorkspace(ct,c){
     };
     const syncDlc=async(op)=>{
       let nx=null;try{const f=await c.callDock('dlc-state',{showDownloadableContent:showDlc});if(f&&f.ok!==false&&(A(f.packs)||A(f.installed)))nx=f;}catch{}
-      if(!nx){const u=op==='uninstalled',p0={id:DLC_ID,installed:!u,enabled:!u,sleeping:false,sizeBytes:u?0:(inf.sizeBytes||0)};nx={ok:true,showDownloadableContent:showDlc,packs:[p0],installed:u?[]:[p0]};}
+      if(!nx){const u=op==='uninstalled',p0={id:DLC_ID,installed:!u,verified:!u,corrupted:false,enabled:!u,sleeping:false,sizeBytes:u?0:(inf.sizeBytes||0)};nx={ok:true,showDownloadableContent:showDlc,packs:[p0],installed:u?[]:[p0]};}
       cachedDlc=nx;if(c?.state)c.state.dlcState=nx;
       if(Fn(c.refresh))await c.refresh();else if(ct.__prismWsGen===gen)drawPicker(cachedDlc);
     };
-    pHost.appendChild(segRow(c,'periodicModelPicker','wsPickerMode',[['standard','wsPicker2d'],['keyboard3d','wsPicker3d'],['off','wsOff']],curP,(v)=>setCol(dWrap,v==='off'),inf.installed?'':'keyboard3d',(val)=>{
+    pHost.appendChild(segRow(c,'periodicModelPicker','wsPickerMode',[['standard','wsPicker2d'],['keyboard3d','wsPicker3d'],['off','wsOff']],curP,(v)=>setCol(dWrap,v==='off'),inf.usable?'':'keyboard3d',(val)=>{
       if(val!=='keyboard3d')return false;
-      if(!inf.installed){c.toast?.(tr(c,'wsPicker3dLockedHint'),'info');setCol(dWrap,false);if(barEl){try{barEl.scrollIntoView?.({behavior:'smooth',block:'nearest'});}catch{}barEl.classList?.add?.('prism-shuttle-pulse');setTimeout(()=>barEl?.classList?.remove?.('prism-shuttle-pulse'),1800);}return true;}
-      if(inf.sleeping){void wakeFn?.();return true;}
-      if(!inf.enabled&&Fn(c?.callDock))void c.callDock('dlc-set-enabled',{id:DLC_ID,packId:DLC_ID,enabled:true}).then((r)=>{if(r&&r.ok!==false){inf.enabled=true;void syncDlc('woken');}}).catch(()=>{});
+      if(!inf.usable){
+        c.toast?.(tr(c,inf.installed?'wsDlcCorruptedHint':'wsPicker3dLockedHint'),inf.installed?'error':'info');
+        setCol(dWrap,false);
+        if(inf.installed)putErr({code:'dlc_integrity_failed'});
+        if(barEl){try{barEl.scrollIntoView?.({behavior:'smooth',block:'nearest'});}catch{}barEl.classList?.add?.('prism-shuttle-pulse');setTimeout(()=>barEl?.classList?.remove?.('prism-shuttle-pulse'),1800);}
+        return true;
+      }
+      if((inf.sleeping||!inf.enabled)&&Fn(c?.callDock)){void wakeFn?.();return true;}
       return false;
     }));
     if(inf.installed||showDlc){
-      const bar=barEl=mk(c,'div','prism-dlc-bar'+(inf.sleeping?' is-sleeping':''),0,{'data-prism-dlc':DLC_ID,'data-dlc-sleeping':inf.sleeping?'1':'0'}),acts=mk(c,'div','dock-btn-row');
-      bar.appendChild(mk(c,'span','prism-dlc-status',tr(c,inf.installed?(inf.sleeping?'wsDlcSleeping':'wsDlcYes'):'wsDlcNo')));
+      const bar=barEl=mk(c,'div','prism-dlc-bar'+(inf.corrupted?' is-corrupted':(inf.sleeping?' is-sleeping':'')),0,{'data-prism-dlc':DLC_ID,'data-dlc-sleeping':inf.sleeping?'1':'0','data-dlc-corrupted':inf.corrupted?'1':'0'}),acts=mk(c,'div','dock-btn-row');
+      bar.appendChild(mk(c,'span','prism-dlc-status',tr(c,inf.corrupted?'wsDlcCorrupted':(inf.installed?(inf.sleeping?'wsDlcSleeping':'wsDlcYes'):'wsDlcNo'))));
       wakeFn=async(wb)=>{
         if(!Fn(c?.callDock))return;if(wb)wb.disabled=true;clr(errH);
         const f=(er)=>{if(wb)wb.disabled=false;putErr(er,()=>wakeFn(wb));sErr(c,er);};
         try{const r=await c.callDock('dlc-set-enabled',{id:DLC_ID,packId:DLC_ID,enabled:true});if(r&&r.ok!==false){patch(c,{periodicModelPicker:'keyboard3d'});await syncDlc('woken');}else f(r||{code:'unknown_error'});}
         catch(er){f(er||{code:'bridge_offline'});}
       };
-      if(inf.installed&&inf.sleeping){const wb=mk(c,'button','prism-btn-accent',tr(c,'wsDlcWake'),{type:'button','data-prism-action':'dlc-wake'});wb.addEventListener('click',(e)=>{e?.stopPropagation?.();void wakeFn(wb);});acts.appendChild(wb);}
+      if(inf.usable&&inf.sleeping){const wb=mk(c,'button','prism-btn-accent',tr(c,'wsDlcWake'),{type:'button','data-prism-action':'dlc-wake'});wb.addEventListener('click',(e)=>{e?.stopPropagation?.();void wakeFn(wb);});acts.appendChild(wb);}
       const iL=tr(c,inf.installed?'wsDlcUninstall':'wsDlcInstall'),btn=mk(c,'button',inf.installed?'prism-btn-ghost':'prism-btn-accent',iL,{type:'button','data-prism-action':inf.installed?'dlc-uninstall':'dlc-install'});
       const runDlc=async()=>{
         btn.disabled=true;btn.textContent=tr(c,inf.installed?'wsDlcUning':'dlcInstalling');clr(errH);

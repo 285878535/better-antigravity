@@ -146,6 +146,8 @@ function dlcStatus(id, cfg, memoryStore, installedDlcs) {
   const parentModule = DLC_PARENTS[id];
   const pack = installedDlcs?.find((item) => item?.id === id && item.installed !== false);
   const installed = Boolean(pack);
+  const corrupted = installed && (pack?.corrupted === true || pack?.verified === false);
+  const verified = installed && !corrupted;
   const sleeping = installed && (Boolean(memoryStore.sleepingDlcs[id]) ||
     (parentModule === 'periodicModelPicker' && !moduleEnabled(parentModule, cfg)));
   const parentActive = moduleEnabled(parentModule, cfg) &&
@@ -156,7 +158,9 @@ function dlcStatus(id, cfg, memoryStore, installedDlcs) {
     kind: pack?.kind || 'engine',
     parentModule,
     installed,
-    enabled: installed && parentActive && !sleeping && !disabled,
+    verified,
+    corrupted,
+    enabled: verified && parentActive && !sleeping && !disabled,
     disabled,
     sleeping,
     sizeBytes: Number.isFinite(pack?.sizeBytes) ? pack.sizeBytes : 0,
@@ -597,6 +601,9 @@ export function setModuleDlcEnabled(baseDir, dlcId, enabled, currentCfg = null, 
   const memoryStore = readModuleMemory(root, snapshotsDir, memoryPath);
   const status = dlcStatus(dlcId, cfg, memoryStore, opts.installedDlcs);
   if (!status.installed) throw makeModuleError('DLC_NOT_INSTALLED', 'The requested DLC is not installed');
+  if (enabled === true && status.corrupted) {
+    throw makeModuleError('DLC_CORRUPTED', 'The requested DLC is corrupted and must be reinstalled');
+  }
   const { parentModule } = status;
   if (enabled && !moduleEnabled(parentModule, cfg)) {
     const res = enableModuleInternal(baseDir, parentModule, cfg, opts, dlcId);

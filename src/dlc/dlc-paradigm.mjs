@@ -110,6 +110,18 @@ const uiAddon = Object.freeze({
   kind: 'ui-addon',
   parentModule: 'periodicModelPicker',
   allowedExtensions: freezeList(['.js', '.css', '.json', '.png', '.webp', '.woff2', '.glsl', '.md', '.txt']),
+  officialTrustedReleases: Object.freeze({
+    'periodic-keyboard-3d': Object.freeze({
+      files: Object.freeze({
+        'pbr-grain-assets.js': freezeList(['42bb4854a3be43537f2c29a5218b5670bfd3a420028e3c6067fab994a3132a53']),
+        'audio-fx.js': freezeList(['4a63607e6b214a3db938a930053e7054361412fcf14e62b22e169db826c42d09']),
+        'oled-cyber-screen.js': freezeList(['023ff73b8273d15f843503a3bb26076cbad37b506cba5e04a981884dbefb70c8']),
+        'keyboard-3d-gl.js': freezeList(['5e4c7d024256a85cf150746cc54ab72e9dbb3452fc44070b568a42ab1c4543f9']),
+        'bento-ui.js': freezeList(['5b58c458e87721605a19d91c0f0254496812e0ca0a1fc72264aa21a7dc3a0f0a']),
+        'periodic-picker.js': freezeList(['67d99891dee30d44e36ed0f4b3612e1f648ddc0a39c9ce1bae22f1d756934e83']),
+      }),
+    }),
+  }),
   staticSecurityScan(relPath, buffer) {
     const ext = path.posix.extname(relPath);
     const reason = ext === '.js' ? scanJs(buffer) : ext === '.css' ? scanCss(buffer) : null;
@@ -195,6 +207,43 @@ export function validateDlcPackageFiles(manifest, files, opts = {}) {
     const trust = verifyTrustedEngineFiles(manifest.id, fileMap, opts);
     if (!trust.ok) return trust;
   }
+  if (manifest.kind === 'ui-addon') {
+    const trust = verifyTrustedUiAddonFiles(manifest.id, fileMap, opts);
+    if (!trust.ok) return trust;
+  }
+  return { ok: true };
+}
+
+export function verifyTrustedUiAddonFiles(packId, files, opts = {}) {
+  if (packId !== 'periodic-keyboard-3d') return { ok: true };
+  if (opts.remoteCatalogVerified === true) return { ok: true };
+  const fileMap = files instanceof Map ? files : new Map(Object.entries(files || {}));
+  const injected = isPlainObject(opts.trustedUiReleases) ? opts.trustedUiReleases : {};
+  const baseRelease = Object.hasOwn(uiAddon.officialTrustedReleases, packId) ? uiAddon.officialTrustedReleases[packId] : null;
+  const addedRelease = Object.hasOwn(injected, packId) ? injected[packId] : null;
+  const release = isPlainObject(addedRelease) ? addedRelease : baseRelease;
+  const trustedFiles = isPlainObject(release?.files) ? release.files : null;
+  if (!trustedFiles) return fail('dlc_untrusted_ui_addon', { id: packId, locale: opts.locale, reason: 'missing_trusted_files' });
+  const required = Object.keys(trustedFiles);
+  const excluded = (rel) => DLC_MANIFEST_FILES.includes(rel) || rel === '.dlc-meta.json';
+  const actual = [...fileMap.keys()].filter((rel) => !excluded(rel));
+  if (!required.length) return fail('dlc_untrusted_ui_addon', { id: packId, locale: opts.locale, reason: 'missing_trusted_files' });
+  const hashFn = typeof opts.sha256Hex === 'function' ? opts.sha256Hex : (buf) => crypto.createHash('sha256').update(buf).digest('hex').toLowerCase();
+  for (const rel of new Set([...required, ...actual])) {
+    if (!Object.hasOwn(trustedFiles, rel)) {
+      return fail('dlc_untrusted_ui_addon', { id: packId, file: rel, locale: opts.locale, reason: 'untrusted_file_name' });
+    }
+    if (!fileMap.has(rel)) {
+      return fail('dlc_untrusted_ui_addon', { id: packId, file: rel, locale: opts.locale, reason: 'missing_trusted_file' });
+    }
+    const value = fileMap.get(rel);
+    const digest = hashFn(Buffer.isBuffer(value) ? value : Buffer.from(value));
+    const accepted = trustedFiles[rel];
+    const matched = Array.isArray(accepted) ? accepted.includes(digest) : (typeof accepted === 'string' && accepted === digest);
+    if (!matched) {
+      return fail('dlc_untrusted_ui_addon', { id: packId, file: rel, locale: opts.locale, reason: 'untrusted_ui_addon_hash' });
+    }
+  }
   return { ok: true };
 }
 
@@ -263,7 +312,9 @@ export function prepareDlcZipInstall(zipBuf, opts, deps) {
     }
   }
   const fileCheck = validateDlcPackageFiles(check.manifest, fileMap, {
-    sha256Hex: deps.sha256Hex, trustedEngineReleases: opts.trustedEngineReleases, zipSha256: actualSha, locale: opts.locale,
+    sha256Hex: deps.sha256Hex, trustedEngineReleases: opts.trustedEngineReleases,
+    trustedUiReleases: opts.trustedUiReleases, remoteCatalogVerified: opts.remoteCatalogVerified === true,
+    zipSha256: actualSha, locale: opts.locale,
   });
   return fileCheck.ok ? { ok: true, manifest: check.manifest, parsed, actualSha } : fileCheck;
 }

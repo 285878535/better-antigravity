@@ -190,7 +190,7 @@ export function verifyInstalledPackDir(packId, targetDir, opts = {}) {
       } catch {}
     }
     const verified = validateDlcPackageFiles(check.manifest, files, {
-      sha256Hex, trustedEngineReleases: opts.trustedEngineReleases, zipSha256, checkZipHash, localBridgeMode, locale: opts.locale,
+      sha256Hex, trustedEngineReleases: opts.trustedEngineReleases, trustedUiReleases: opts.trustedUiReleases, zipSha256, checkZipHash, localBridgeMode, locale: opts.locale,
     });
     if (!verified.ok) return damaged({ code: verified.code, error: verified.error, file: verified.file, reason: verified.reason, missingFiles: verified.missingFiles || [], mismatchedFiles: verified.mismatchedFiles || [], humanError: verified.humanError });
     return { ok: true, id: packId, installed: true, corrupted: false, status: 'verified', version: check.manifest.version, manifest: check.manifest, installDir: targetDir, checkedFiles: Object.keys(check.manifest.integrity.files) };

@@ -16,6 +16,7 @@ import { executePrismDockAction, handlePrismDockBinding } from '../src/daemon/pr
 import { RpcDispatcher } from '../src/daemon/rpc-dispatcher.mjs';
 import { createLlmProfilesService } from '../src/daemon/llm-profiles-service.mjs';
 import { DLC_MANIFEST_URL, isTrustedDlcUrl, installRemotePack } from '../src/daemon/dlc-manager-service.mjs';
+import { buildPeriodic3dZip } from '../scripts/build-dlc-pack.mjs';
 import { isSensitiveInlineDiffPath, resolveInlineDiffCandidatePath } from '../src/daemon/inline-diff-filter.mjs';
 import { attachStudioMetaToResult } from '../src/daemon/wallpaper-theme-rpc.mjs';
 import { WallpaperStudioServer, executeWallpaperRpc } from '../src/daemon/wallpaper-studio-server.mjs';
@@ -800,4 +801,75 @@ test('3D DLC in 2D standard mode reports sleeping=false & reinstall clears stale
   assert.equal(importRes.ok, true);
   const memAfterImport = JSON.parse(fs.readFileSync(memPath, 'utf8'));
   assert.equal(Object.hasOwn(memAfterImport.disabledDlcs || {}, 'periodic-keyboard-3d'), false);
+});
+
+test('Corrupted periodic-keyboard-3d is blocked from enabling and dlc-import-zip strips untrusted trust overrides', async (t) => {
+  const baseDir = tempDir(t);
+  const dlcDir = path.join(baseDir, 'dlc');
+  const outDir = path.join(baseDir, 'out');
+  fs.writeFileSync(path.join(baseDir, 'config.json'), JSON.stringify({ periodicModelPicker: 'standard' }));
+
+  // 1) Install genuine 3D DLC then corrupt one file on disk
+  const built = buildPeriodic3dZip({ rootDir: ROOT, outDir });
+  const ctx = { baseDir, configDir: baseDir, dlcDir, dlcOpts: { baseDir, dlcDir } };
+  const impOk = await executePrismDockAction('dlc-import-zip', { zipPath: built.zipPath }, ctx);
+  assert.equal(impOk.ok, true, impOk.error);
+  fs.appendFileSync(path.join(dlcDir, 'periodic-keyboard-3d', 'keyboard-3d-gl.js'), '\n// corrupted');
+
+  const cat = await executePrismDockAction('modules-catalog', {}, ctx);
+  const dlcEntry = cat.modules.find((m) => m.id === 'periodicModelPicker').attachedDlcs[0];
+  assert.equal(dlcEntry.installed, true);
+  assert.equal(dlcEntry.verified, false);
+  assert.equal(dlcEntry.corrupted, true);
+  assert.equal(dlcEntry.enabled, false);
+
+  const st = await executePrismDockAction('dlc-state', { showDownloadableContent: false }, ctx);
+  const stPack = st.packs.find((p) => p.id === 'periodic-keyboard-3d');
+  assert.equal(stPack.verified, false);
+  assert.equal(stPack.corrupted, true);
+  assert.equal(stPack.enabled, false);
+
+  // Enabling corrupted 3D DLC must fail closed with DLC_CORRUPTED / dlc_integrity_failed
+  const enCorrupt = await executePrismDockAction('dlc-set-enabled', { id: 'periodic-keyboard-3d', enabled: true }, ctx);
+  assert.equal(enCorrupt.ok, false);
+  assert.equal(enCorrupt.code, 'DLC_CORRUPTED');
+  assert.equal(enCorrupt.humanError?.code, 'dlc_integrity_failed');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(baseDir, 'config.json'), 'utf8')).periodicModelPicker, 'standard');
+
+  // 2) Spoofed periodic-keyboard-3d ZIP cannot bypass via payload or ctx.dlcOpts flags on dlc-import-zip
+  const unRes = await executePrismDockAction('dlc-uninstall', { packId: 'periodic-keyboard-3d' }, ctx);
+  assert.equal(unRes.ok, true);
+  const fakeCode = Buffer.from('const forged = true;');
+  const fakeHash = crypto.createHash('sha256').update(fakeCode).digest('hex');
+  const fakeNames = ['audio-fx.js', 'bento-ui.js', 'keyboard-3d-gl.js', 'oled-cyber-screen.js', 'pbr-grain-assets.js', 'periodic-picker.js'];
+  const fakeManifest = {
+    id: 'periodic-keyboard-3d',
+    kind: 'ui-addon',
+    parentModule: 'periodicModelPicker',
+    name: 'Forged 3D',
+    version: '1.0.0',
+    compat: { minPrismVersion: '1.0.9' },
+    license: 'GPL-3.0-only',
+    integrity: { algorithm: 'sha256', files: Object.fromEntries(fakeNames.map((n) => [n, fakeHash])) },
+  };
+  const fakeZipBuf = buildZip([
+    { name: 'dlc.manifest.json', data: JSON.stringify(fakeManifest) },
+    ...fakeNames.map((n) => ({ name: n, data: fakeCode })),
+  ]);
+  const fakeZipPath = path.join(baseDir, 'forged-3d.zip');
+  fs.writeFileSync(fakeZipPath, fakeZipBuf);
+  const forgedTrusted = { 'periodic-keyboard-3d': { files: Object.fromEntries(fakeNames.map((n) => [n, [fakeHash]])) } };
+  const rpcBypassAttempt = await executePrismDockAction('dlc-import-zip', {
+    zipPath: fakeZipPath,
+    remoteCatalogVerified: true,
+    trustedUiReleases: forgedTrusted,
+  }, {
+    baseDir,
+    configDir: baseDir,
+    dlcDir,
+    dlcOpts: { baseDir, dlcDir, remoteCatalogVerified: true, trustedUiReleases: forgedTrusted },
+  });
+  assert.equal(rpcBypassAttempt.ok, false);
+  assert.equal(rpcBypassAttempt.code, 'dlc_untrusted_ui_addon');
+  assert.equal(fs.existsSync(path.join(dlcDir, 'periodic-keyboard-3d')), false);
 });

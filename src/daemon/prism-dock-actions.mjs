@@ -37,6 +37,7 @@ export function withDockHumanError(result, locale, action) {
   const code = [details.code, error, reason].find((value) => typeof value === 'string' && FAILURE_CODES.test(value));
   let friendlyCode = (previous?.code || code)?.replaceAll('-', '_');
   if (['EACCES', 'EPERM', 'ENOSPC', 'EROFS', 'EIO'].includes(code)) friendlyCode = 'config_write_failed';
+  if (friendlyCode === 'DLC_CORRUPTED') friendlyCode = 'dlc_integrity_failed';
   if (action.startsWith('host-bridge-')) friendlyCode = 'host_bridge_unavailable';
   if (action === 'dlc-install' && friendlyCode !== 'dlc_files_locked') friendlyCode = 'dlc_download_failed';
   const humanError = formatDockHumanError(friendlyCode, details, locale);
@@ -102,7 +103,7 @@ export function annotateDlcState(state, baseDir, cfg, configDir) {
   const byId = new Map(modules.flatMap(({ attachedDlcs }) => attachedDlcs.map((dlc) => [dlc.id, dlc])));
   const annotate = (pack) => {
     const dlc = byId.get(pack.id);
-    return dlc ? { ...pack, parentModule: dlc.parentModule, enabled: dlc.enabled, sleeping: dlc.sleeping } : pack;
+    return dlc ? { ...pack, parentModule: dlc.parentModule, verified: dlc.verified, corrupted: dlc.corrupted, enabled: dlc.enabled, sleeping: dlc.sleeping } : pack;
   };
   return { ...state, packs: state.packs.map(annotate), installed: state.installed?.map(annotate) };
 }

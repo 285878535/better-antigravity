@@ -49,7 +49,10 @@ export function buildPeriodic3dZip({ rootDir = ROOT_DIR, outDir = null } = {}) {
   const manifestData = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   const entries = [{ name: 'dlc.manifest.json', data: manifestData }, ...[...files].map(([name, data]) => ({ name, data }))];
   const zip = buildZip(entries);
-  const prepared = prepareDlcZipInstall(zip, { expectedPackId: PACK_ID, expectedKind: 'ui-addon', currentPrismVersion: '1.0.9' }, {
+  const trustedUiReleases = {
+    [PACK_ID]: { files: Object.fromEntries(Object.entries(manifest.integrity.files).map(([k, v]) => [k, [v]])) },
+  };
+  const prepared = prepareDlcZipInstall(zip, { expectedPackId: PACK_ID, expectedKind: 'ui-addon', currentPrismVersion: '1.0.9', trustedUiReleases }, {
     parseSafeZipBuffer, validateDlcPackManifest, validateZipEntryPath, sha256Hex,
   });
   if (!prepared.ok) throw new Error(`periodic_3d_zip_self_check_failed:${prepared.error}`);
@@ -65,7 +68,7 @@ export function buildPeriodic3dZip({ rootDir = ROOT_DIR, outDir = null } = {}) {
   };
   const manifestPath = path.join(resolvedOut, 'manifest.json');
   fs.writeFileSync(manifestPath, `${JSON.stringify({ packs: [summary] }, null, 2)}\n`);
-  return { ...summary, ok: true, zipPath, manifestPath };
+  return { ...summary, fileHashes: manifest.integrity.files, ok: true, zipPath, manifestPath };
 }
 
 function cli() {

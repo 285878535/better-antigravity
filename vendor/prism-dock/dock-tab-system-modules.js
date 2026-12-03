@@ -43,26 +43,35 @@ function renderModules(ct,ctx,H0){
   ct.appendChild(mk(d,'section','dock-card','',{id:'dlc-offline-import','data-field-id':'dlc-offline-import','data-dock-section':'dlc-offline'},[mk(d,'h3','dock-card-title',t(ctx,'dlcOfflineTitle')),mk(d,'div','dock-inline-group','',0,[zIn,zBt]),zEr]));
 
   const mkDlc=(p,pid)=>{
-    const ins=!!p.installed,slp=ins&&!!p.sleeping,en=ins&&!!p.enabled&&!slp,nm=dLbl(p),sz=gB(ctx)?.formatBytes?.(p.sizeBytes)||'';
-    const rdy=ins&&!slp&&(en||(p.id==='periodic-keyboard-3d'&&p.disabled!==true));
-    const bgs=mk(d,'div','dock-mod-tags','',0,[slp?mk(d,'span','micro-badge is-sleeping',t(ctx,'dlcStateSleeping')):ins?mk(d,'span',rdy?'micro-badge is-ok':'micro-badge',t(ctx,rdy?'dock.sys.dlcInstalled':'dock.common.disabled')):mk(d,'span','micro-badge',t(ctx,'dlcStateNotInstalled')),sz?mk(d,'span','micro-badge',sz):0]);
+    const ins=!!p.installed,crp=ins&&(p.corrupted===true||p.verified===false),slp=ins&&!crp&&!!p.sleeping,en=ins&&!crp&&!!p.enabled&&!slp,nm=dLbl(p),sz=gB(ctx)?.formatBytes?.(p.sizeBytes)||'';
+    const rdy=ins&&!crp&&!slp&&(en||(p.id==='periodic-keyboard-3d'&&p.disabled!==true));
+    const stBg=crp?mk(d,'span','micro-badge is-danger',t(ctx,'dlcStateCorrupted')):slp?mk(d,'span','micro-badge is-sleeping',t(ctx,'dlcStateSleeping')):ins?mk(d,'span',rdy?'micro-badge is-ok':'micro-badge',t(ctx,rdy?'dock.sys.dlcInstalled':'dock.common.disabled')):mk(d,'span','micro-badge',t(ctx,'dlcStateNotInstalled'));
+    const bgs=mk(d,'div','dock-mod-tags','',0,[stBg,sz?mk(d,'span','micro-badge',sz):0]);
     const inf=mk(d,'div','dock-row-info','',0,[mk(d,'span','ctrl-label',nm+(p.version?` v${p.version}`:'')),bgs,p.description?mk(d,'span','ctrl-desc',p.description):0]);
     const eS=mk(d,'div','dock-slot'),pr=mk(d,'div','dock-dlc-progress','',{hidden:true},[mk(d,'span','dock-muted',t(ctx,'dlcInstalling')),mk(d,'div','telemetry-bar-track','',0,[mk(d,'div','telemetry-bar-fill','',{style:'width:68%'})])]),ac=mk(d,'div','dock-btn-row');
-    if(!ins){
-      const ib=mk(d,'button','dock-btn dock-btn-sm dock-btn-primary',t(ctx,'dock.sys.install'),{type:'button','data-dock-action':'dlc-install','data-dlc-id':p.id});
+    const mkInst=(lblKey)=>{
+      const ib=mk(d,'button','dock-btn dock-btn-sm dock-btn-primary',t(ctx,lblKey),{type:'button','data-dock-action':'dlc-install','data-dlc-id':p.id});
       const go=()=>{ib.disabled=true;pr.hidden=false;clr(eS);void cd(ctx,'dlc-install',p.id==='wallpaper-scene-engine'?{packId:p.id,localBridge:true}:{packId:p.id}).then((r)=>{if(stale())return;ib.disabled=false;pr.hidden=true;if(r?.ok){ctx?.toast?.(t(ctx,'dock.sys.dlcInstalledToast'),'ok');void load();}else{eS.appendChild(errNode(r||{code:'dlc_download_failed'},go,eS));er(ctx,r||{code:'dlc_download_failed'},go);}}).catch((e)=>{if(!stale()){ib.disabled=false;pr.hidden=true;eS.appendChild(errNode(e||{code:'dlc_download_failed'},go,eS));er(ctx,e,go);}});};
-      ib.addEventListener('click',go);ac.appendChild(ib);
+      ib.addEventListener('click',go);return ib;
+    };
+    if(!ins){
+      ac.appendChild(mkInst('dock.sys.install'));
     }else{
-      const nx=slp||!en,tb=mk(d,'button','dock-btn dock-btn-sm'+(nx?' dock-btn-primary':''),t(ctx,nx?'aiSuggesterEnable':'dlcBtnDisable'),{type:'button','data-dock-action':nx?'dlc-enable':'dlc-disable','data-dlc-id':p.id});
-      tb.addEventListener('click',()=>{tb.disabled=true;clr(eS);void cd(ctx,'dlc-set-enabled',{id:p.id,packId:p.id,enabled:nx}).then((r)=>{if(stale())return;tb.disabled=false;if(r?.ok){ctx?.toast?.(r.autoEnabledParent?t(ctx,'modAutoEnabledParent',{name:mLbl(r.autoEnabledParent)}):t(ctx,'statusSaved'),r.autoEnabledParent?'info':'ok');ctx?.refresh?.(r.config?{config:r.config}:{});void load();}else{eS.appendChild(errNode(r||{code:'unknown_error'},null,eS));er(ctx,r||{code:'unknown_error'});}}).catch((e)=>{if(!stale()){tb.disabled=false;eS.appendChild(errNode(e||{code:'unknown_error'},null,eS));er(ctx,e);}});});
+      if(crp){
+        ac.appendChild(mkInst('dlcBtnReinstall'));
+      }else{
+        const nx=slp||!en,tb=mk(d,'button','dock-btn dock-btn-sm'+(nx?' dock-btn-primary':''),t(ctx,nx?'aiSuggesterEnable':'dlcBtnDisable'),{type:'button','data-dock-action':nx?'dlc-enable':'dlc-disable','data-dlc-id':p.id});
+        tb.addEventListener('click',()=>{tb.disabled=true;clr(eS);void cd(ctx,'dlc-set-enabled',{id:p.id,packId:p.id,enabled:nx}).then((r)=>{if(stale())return;tb.disabled=false;if(r?.ok){ctx?.toast?.(r.autoEnabledParent?t(ctx,'modAutoEnabledParent',{name:mLbl(r.autoEnabledParent)}):t(ctx,'statusSaved'),r.autoEnabledParent?'info':'ok');ctx?.refresh?.(r.config?{config:r.config}:{});void load();}else{eS.appendChild(errNode(r||{code:'unknown_error'},null,eS));er(ctx,r||{code:'unknown_error'});}}).catch((e)=>{if(!stale()){tb.disabled=false;eS.appendChild(errNode(e||{code:'unknown_error'},null,eS));er(ctx,e);}});});
+        ac.appendChild(tb);
+      }
       const ub=mk(d,'button','dock-btn dock-btn-sm dock-btn-danger',t(ctx,'dock.sys.uninstall'),{type:'button','data-dock-action':'dlc-uninstall','data-dlc-id':p.id});
       ub.addEventListener('click',()=>{
         const run=async()=>{const r=await cd(ctx,'dlc-uninstall',{packId:p.id,id:p.id});if(r?.ok){ctx?.toast?.(t(ctx,'dock.sys.dlcRemoved'),'ok');void load();return true;}er(ctx,r||{code:'dlc_files_locked'});return false;};
         ctx?.openModal?ctx.openModal({title:`${t(ctx,'dlcUninstallTitle')}: ${nm}`,body:t(ctx,'dlcUninstallDesc'),confirmText:sz?t(ctx,'dlcUninstallBtn',{size:sz}):t(ctx,'dock.sys.uninstall'),cancelText:t(ctx,'confirmCancel'),danger:true,onConfirm:run}):void run();
       });
-      ac.appendChild(tb);ac.appendChild(ub);
+      ac.appendChild(ub);
     }
-    return mk(d,'div','dock-dlc-node'+(slp?' is-sleeping':''),'',{'data-dlc-id':p.id,'data-parent-module':pid||'','data-dlc-sleeping':slp?'1':'0'},[mk(d,'div','dock-mod-head','',0,[inf,ac]),pr,eS]);
+    return mk(d,'div','dock-dlc-node'+(crp?' is-corrupted':(slp?' is-sleeping':'')),'',{'data-dlc-id':p.id,'data-parent-module':pid||'','data-dlc-sleeping':slp?'1':'0','data-dlc-corrupted':crp?'1':'0'},[mk(d,'div','dock-mod-head','',0,[inf,ac]),pr,eS]);
   };
 
   const mkMod=(m,dm)=>{

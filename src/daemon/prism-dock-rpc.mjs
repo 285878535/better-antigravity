@@ -209,10 +209,14 @@ async function dispatchPrismDockAction(act, payload, ctx, baseDir, configDir) {
       return { ok: true, themeId, manifest: getDlcService(ctx, baseDir).getThemeManifest(themeId, ctx.dlcOpts || {}) };
     }
     case 'dlc-install': {
-      // 严禁透传不可信 CDP/RPC 客户端提交的 payload.packMeta / payload.manifest，强制走官方 DLC_MANIFEST_URL 校验或本地正版 WE 桥
+      // 严禁透传不可信 CDP/RPC 客户端提交的 payload.packMeta / payload.manifest / trustedUiReleases / remoteCatalogVerified
       const safeDlcOpts = isPlainObject(ctx.dlcOpts) ? { ...ctx.dlcOpts } : {};
       delete safeDlcOpts.packMeta;
       delete safeDlcOpts.manifest;
+      delete safeDlcOpts.remoteCatalogVerified;
+      delete safeDlcOpts.trustedUiReleases;
+      safeDlcOpts.remoteCatalogVerified = false;
+      safeDlcOpts.trustedUiReleases = undefined;
       const packId = payload.packId ?? payload.id;
       if (payload.localBridge === true || payload.mode === 'local-we-bridge') {
         const res = getDlcService(ctx, baseDir).installLocalEngineDlc(packId, safeDlcOpts);
@@ -234,8 +238,16 @@ async function dispatchPrismDockAction(act, payload, ctx, baseDir, configDir) {
       return getDlcService(ctx, baseDir).getInstallStatus(packId, ctx.dlcOpts || {});
     }
     case 'dlc-import-zip': {
+      const safeDlcOpts = isPlainObject(ctx.dlcOpts) ? { ...ctx.dlcOpts } : {};
+      delete safeDlcOpts.packMeta;
+      delete safeDlcOpts.manifest;
+      delete safeDlcOpts.remoteCatalogVerified;
+      delete safeDlcOpts.trustedUiReleases;
       const importRes = getDlcService(ctx, baseDir).importOfflineZip(payload.zipPath ?? payload.path, {
-        ...(ctx.dlcOpts || {}), ...(typeof payload.expectedSha256 === 'string' ? { expectedSha256: payload.expectedSha256 } : {}),
+        ...safeDlcOpts,
+        remoteCatalogVerified: false,
+        trustedUiReleases: undefined,
+        ...(typeof payload.expectedSha256 === 'string' ? { expectedSha256: payload.expectedSha256 } : {}),
       });
       if (importRes?.ok) {
         clearStaleDlcLifecycleMemory(baseDir, importRes.id, readCurrentConfig(ctx, baseDir), { configDir });
