@@ -4,7 +4,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { createRequire } from 'node:module';
 import { createSettingsMiniDom, assertCssHygiene, assertFileHygiene } from './helpers/mini-dom.mjs';
+
+const require = createRequire(import.meta.url);
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DOCK_DIR = path.join(ROOT, 'vendor', 'prism-dock');
@@ -35,6 +38,12 @@ function loadDockScripts(files, extraGlobals = {}) {
         else if (ch) node.appendChild(ch);
       }
     };
+    if (!('lastChild' in node)) {
+      Object.defineProperty(node, 'lastChild', {
+        configurable: true,
+        get() { return node.children[node.children.length - 1] || null; },
+      });
+    }
     return node;
   };
   doc.createElement = (tag) => patchEl(origCreate(tag));
@@ -373,6 +382,7 @@ test('5. All 15 segmented rows across workspace(7), wallpaper-optics(3), ai(3), 
 });
 
 test('6. Wave O single-slot wallpaper tab: removes dual slot switcher & sync toggle, Steam scene badge localized, and optics sliders update in-place without refresh', async () => {
+  const wpPreviews = [];
   const { doc, sandbox } = loadDockScripts([
     'dock-i18n-cjk.js',
     'dock-i18n-latin.js',
@@ -385,6 +395,9 @@ test('6. Wave O single-slot wallpaper tab: removes dual slot switcher & sync tog
   ], {
     Image: class MockImage {
       set src(_v) { setTimeout(() => this.onload?.(), 0); }
+    },
+    __agPrismWallpaper: {
+      previewVisualVars: (vars) => wpPreviews.push(vars),
     },
   });
   const wpCalls = [];
@@ -454,10 +467,12 @@ test('6. Wave O single-slot wallpaper tab: removes dual slot switcher & sync tog
   blurSlider.dispatchEvent({ type: 'change', target: blurSlider });
   assert.equal(blurReset.hidden, false, 'modified wp.blurPx slider must reveal reset glyph in-place');
   assert.equal(refreshCount, prevRefresh, 'slider adjustment must NOT call ctx.refresh()');
+  assert.ok(wpPreviews.some((p) => p.blurPx === 8), 'wp.blurPx slider input must trigger real-time previewVisualVars');
+  assert.equal(optHost.querySelector('[data-testid="prism-wp-peek-btn"]'), null, 'optics subtab must not render removed prism-wp-peek-btn');
   optHost.querySelector('[data-testid="prism-wp-reset-media-preset"]')?.click();
-  optHost.querySelector('[data-testid="prism-wp-peek-btn"]')?.click();
+  await new Promise((r) => setTimeout(r, 0));
   assert.ok(wpCalls.some((c) => c.action === 'reset-media-preset'), 'clicking reset media preset must invoke reset-media-preset RPC');
-  assert.ok(wpCalls.some((c) => c.action === 'dispatch-ui' && c.payload?.command === 'set-peek'), 'clicking peek button must invoke set-peek command');
+  assert.equal(wpCalls.some((c) => c.action === 'dispatch-ui' && c.payload?.command === 'set-peek'), false, 'optics subtab must never invoke legacy dispatch-ui set-peek command');
 
   // Host resolvedTheme='light' still stays on single dark workspace
   const lightCtx = makeCtx('gallery');
@@ -941,12 +956,10 @@ test('14. Wave J: dock-tokens.css & dock-layout.css separate light-mode readable
   // while supplying high-luminance white-core --prism-blade / --prism-blade-glow / --prism-top-sheen
   const lightSelectors = [
     ':host([data-theme="light"])',
-    ':host([data-theme="light"][data-accent="prism"])',
-    ':host([data-theme="light"][data-accent="glacier"])',
+    ':host([data-theme="light"][data-accent="cobalt"])',
+    ':host([data-theme="light"][data-accent="iris"])',
     ':host([data-theme="light"][data-accent="amber"])',
-    ':host([data-theme="light"][data-accent="moss"])',
-    ':host([data-theme="light"][data-accent="dusk"])',
-    ':host([data-theme="light"][data-skin="lithos-demo"])',
+    ':host([data-theme="light"][data-accent="mono"])',
   ];
 
   for (const sel of lightSelectors) {
@@ -1976,21 +1989,42 @@ test('22. H2 Audit-Zero regressions: AI modal inline dirty confirm & copy guard,
   assert.ok(wsModals[0].confirmText.includes('2.0 MB'), 'Confirm button must state exact freed size');
   assert.equal(wsCalls.some((x) => x.a === 'dlc-uninstall'), false, 'Must not uninstall before confirmation');
 
-  // 6) System highlightSection auto-routes general keys and never calls fake proxy-set / storage-archive actions
+  // 6) System highlightSection auto-routes general keys, confirms archive-and-restart via modal, calls open-archive-dir, and never calls fake proxy-set / storage-archive actions
   const sysHost = doc.createElement('div');
+  const sysModals = [];
+  const dockCalls = [];
   const repoCalls = [];
   const sysCtx = {
     ...baseCtx,
     state: { lang: 'zh-CN', activeSubtab: '', highlightSection: 'pollIntervalMs', config: { language: 'zh-CN' } },
-    callRepo: async (a, p) => { repoCalls.push({ a, p }); return { ok: true, archiveDir: 'C:/tmp/archive' }; },
-    callDock: async () => ({ ok: true, snapshots: [] }),
+    openModal(o) { sysModals.push(o); return { close() {} }; },
+    callRepo: async (a, p) => { repoCalls.push({ a, p }); return { ok: true }; },
+    callDock: async (a, p) => { dockCalls.push({ a, p }); return { ok: true, snapshots: [], archiveDir: 'C:/tmp/archive' }; },
   };
   sysMod.render(sysHost, sysCtx);
   assert.equal(sysCtx.state.activeSubtab, 'general', 'pollIntervalMs highlightSection must auto-switch to general subtab');
-  sysHost.querySelector('[data-dock-action="prepare-archive"]').click();
   await new Promise((r) => setTimeout(r, 10));
+  dockCalls.length = 0;
+
+  const arcBtn = sysHost.querySelector('[data-dock-action="archive-and-restart"]');
+  const openDirBtn = sysHost.querySelector('[data-dock-action="open-archive-dir"]');
+  assert.ok(arcBtn && openDirBtn, 'System general must render archive-and-restart and open-archive-dir actions');
+
+  arcBtn.click();
+  assert.equal(sysModals.length, 1, 'archive-and-restart must open confirmation modal');
+  assert.equal(dockCalls.length, 0, 'Must have zero callDock calls before archive confirmation');
+  await sysModals[0].onConfirm(() => {});
+  assert.equal(dockCalls.length, 1, 'Confirming archive modal must emit exactly 1 archive-and-restart call');
+  assert.equal(dockCalls[0].a, 'archive-and-restart');
+  assert.deepEqual({ ...dockCalls[0].p }, { confirm: true });
+
+  openDirBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(dockCalls.length, 2, 'Clicking open-archive-dir must call open-archive-dir');
+  assert.equal(dockCalls[1].a, 'open-archive-dir');
+  assert.deepEqual({ ...dockCalls[1].p }, {}, 'Clicking open-archive-dir must pass empty payload');
   assert.equal(repoCalls.some((c) => c.a === 'storage-archive' || c.a === 'proxy-set'), false, 'Must never call nonexistent repo actions');
-  assert.equal(repoCalls.some((c) => c.a === 'prepare-archive'), true, 'Must call real prepare-archive action');
+  assert.equal(dockCalls.some((c) => c.a === 'storage-archive' || c.a === 'proxy-set'), false, 'Must never call nonexistent dock actions');
 
   // 7) disableModuleWithUndo clear-cache modal uses module-specific title and size
   const cacheModals = [];
@@ -2211,15 +2245,15 @@ test('24. Wave U regression: installed 3D DLC in 2D standard mode never shows sl
   assert.equal(btn3d.getAttribute('data-locked'), null, 'installed 3D button must have zero lock attribute in 2D mode');
   assert.equal(wsHost.querySelector('[data-prism-action="dlc-wake"]'), null, 'installed 3D in 2D mode must NOT show Wake button');
   assert.equal(wsHost.querySelector('[data-prism-action="dlc-uninstall"]') !== null, true);
-  assert.equal(wsHost.textContent.includes('已休眠'), false, 'installed 3D in 2D mode must NEVER say 已休眠');
-  assert.equal(wsHost.querySelector('.prism-dlc-status').textContent, '3D 扩展已安装');
+  assert.equal(wsHost.textContent.includes('已休眠') || wsHost.textContent.includes('已暂停'), false, 'installed 3D in 2D mode must NEVER say sleeping/paused');
+  assert.equal(wsHost.querySelector('.prism-dlc-status').textContent, '已安装（未启用）');
 
   btn3d.click();
   await new Promise((r) => setTimeout(r, 15));
   assert.equal(patches.some((p) => p.periodicModelPicker === 'keyboard3d'), true, 'clicking 3D must switch periodicModelPicker to keyboard3d');
   assert.equal(calls.some((c) => c.action === 'dlc-set-enabled' && c.payload?.id === 'periodic-keyboard-3d' && c.payload?.enabled === true), true, 'clicking 3D clears any stale disabledDlcs flag');
 
-  // 2) System -> Modules: installed 3D DLC in 2D standard mode shows 已安装 (never 已休眠 or 已停用)
+  // 2) System -> Modules: installed 3D DLC in 2D standard mode shows 已安装 (never 已休眠/已暂停 or 已停用)
   const modHost = doc.createElement('div');
   const stMod = { lang: 'zh-CN', activeSubtab: 'modules', config: { language: 'zh-CN', periodicModelPicker: 'standard', showDownloadableContent: true } };
   const p3dPack = { id: 'periodic-keyboard-3d', installed: true, enabled: false, sleeping: false, disabled: false, sizeBytes: 1510000 };
@@ -2233,7 +2267,7 @@ test('24. Wave U regression: installed 3D DLC in 2D standard mode never shows sl
   assert.ok(dlcNode, 'System -> Modules must render periodic-keyboard-3d DLC row');
   assert.equal(dlcNode.getAttribute('data-dlc-sleeping'), '0');
   assert.equal(dlcNode.querySelector('.dock-mod-tags').textContent.includes('已安装'), true, 'System -> Modules must show 已安装 in 2D mode');
-  assert.equal(dlcNode.querySelector('.dock-mod-tags').textContent.includes('已休眠'), false);
+  assert.equal(dlcNode.querySelector('.dock-mod-tags').textContent.includes('已休眠') || dlcNode.querySelector('.dock-mod-tags').textContent.includes('已暂停'), false);
   assert.equal(dlcNode.querySelector('.dock-mod-tags').textContent.includes('已停用'), false);
 
   // 3) Parent periodicModelPicker='off' (sleeping=true) -> Workspace shows sleeping status & Wake button
@@ -2249,7 +2283,8 @@ test('24. Wave U regression: installed 3D DLC in 2D standard mode never shows sl
   const wsOffHost = doc.createElement('div');
   wsMod.render(wsOffHost, mkCtx(stOff));
   assert.ok(wsOffHost.querySelector('[data-prism-action="dlc-wake"]'), 'sleeping 3D DLC when parent=off must show Wake button');
-  assert.equal(wsOffHost.textContent.includes('已休眠'), true);
+  assert.equal(wsOffHost.querySelector('[data-prism-dlc="periodic-keyboard-3d"]')?.getAttribute('data-dlc-sleeping'), '1');
+  assert.equal(wsOffHost.querySelector('.prism-dlc-status').textContent, '3D 扩展包已暂停');
 });
 
 test('25. Corrupted 3D DLC keeps Workspace keyboard3d locked, blocks enable, and hides Enable button in System Modules', async () => {
@@ -2366,7 +2401,7 @@ test('26. Phase 2 UI/UX closure: Ch22 Appearance controls, stale themeId fallbac
   const permCtrl = hostEl.querySelector('[data-testid="prism-dock-ctrl-permissionIconTone"]');
   assert.ok(bubCtrl && permCtrl, 'Appearance Color & Atmosphere must render userBubbleStyle and permissionIconTone');
   assert.ok(bubCtrl.textContent.includes('用户气泡材质'));
-  assert.ok(permCtrl.textContent.includes('权限图标双色语义') && !permCtrl.textContent.includes('135°'));
+  assert.ok(permCtrl.textContent.includes('彩色权限图标') && !permCtrl.textContent.includes('135°'));
 
   hostEl.querySelector('[data-testid="prism-dock-userBubbleStyle-aura"]').click();
   hostEl.querySelector('[data-testid="prism-dock-permissionIconTone-duotone"]').click();
@@ -2415,8 +2450,11 @@ test('26. Phase 2 UI/UX closure: Ch22 Appearance controls, stale themeId fallbac
   assert.ok(mods.some((m) => m.key === 'wp.blurPx' && m.slotKey === 'dark' && m.current === 8), 'collectMods must track single canonical dark wallpaper slot');
   dock.destroy();
 
-  // 4) focusFieldIn must automatically expand collapsed .ws-subparams[data-collapsed="1"][inert]
+  // 4) focusFieldIn must keep [data-collapsed="1"][inert] sealed, notify onBlockedParent & highlight parent; non-inert <details> still expands & focuses
   const fakeMain = doc.createElement('div');
+  const parentCard = doc.createElement('section');
+  parentCard.className = 'prism-card';
+  parentCard.setAttribute('data-dock-section', 'telemetry');
   const subWrap = doc.createElement('div');
   subWrap.className = 'ws-subparams';
   subWrap.setAttribute('data-collapsed', '1');
@@ -2425,12 +2463,51 @@ test('26. Phase 2 UI/UX closure: Ch22 Appearance controls, stale themeId fallbac
   const targetRow = doc.createElement('div');
   targetRow.setAttribute('data-prism-control', 'telemetryQuotaMode');
   subWrap.appendChild(targetRow);
-  fakeMain.appendChild(subWrap);
-  const focused = ht.focusFieldIn(fakeMain, 'telemetryQuotaMode', 'prism-shuttle-pulse', new Set(), () => false);
-  assert.equal(focused, targetRow);
-  assert.equal(subWrap.getAttribute('data-collapsed'), '0', 'focusFieldIn must uncollapse .ws-subparams');
-  assert.equal(subWrap.getAttribute('inert'), null, 'focusFieldIn must remove inert attribute');
-  assert.equal(subWrap.inert, false);
+  parentCard.appendChild(subWrap);
+  fakeMain.appendChild(parentCard);
+  const blockedCalls = [];
+  const blockedTimers = new Set();
+  const focused = ht.focusFieldIn(fakeMain, 'telemetryQuotaMode', 'prism-shuttle-pulse', blockedTimers, () => false, {
+    onBlockedParent: (parentNode, blockedChild) => blockedCalls.push({ parentNode, blockedChild }),
+  });
+  assert.equal(focused, parentCard, 'focusFieldIn must return non-inert parent node when target is inside [data-collapsed="1"][inert]');
+  assert.equal(subWrap.getAttribute('data-collapsed'), '1', 'focusFieldIn must NOT strip data-collapsed="1"');
+  assert.notEqual(subWrap.getAttribute('inert'), null, 'focusFieldIn must NOT strip inert attribute');
+  assert.equal(subWrap.inert, true, 'focusFieldIn must preserve subWrap.inert === true');
+  assert.equal(blockedCalls.length, 1, 'focusFieldIn must trigger onBlockedParent callback');
+  assert.equal(blockedCalls[0].parentNode, parentCard);
+  assert.equal(blockedCalls[0].blockedChild, targetRow);
+  assert.equal(parentCard.classList.contains('prism-shuttle-pulse'), true, 'focusFieldIn must highlight parent node');
+  assert.equal(targetRow.classList.contains('prism-shuttle-pulse'), false, 'inert child must NOT be highlighted');
+  for (const tid of blockedTimers) clearTimeout(tid);
+
+  // Non-inert parent inside collapsed <details> expands <details> and focuses child control
+  const detailsEl = doc.createElement('details');
+  const openWrap = doc.createElement('div');
+  openWrap.setAttribute('data-collapsed', '0');
+  const openRow = doc.createElement('div');
+  openRow.setAttribute('data-prism-control', 'codeLigatures');
+  const focusBtn = doc.createElement('button');
+  focusBtn.setAttribute('type', 'button');
+  focusBtn.setAttribute('tabindex', '0');
+  let btnFocused = false;
+  focusBtn.focus = () => { btnFocused = true; };
+  openRow.appendChild(focusBtn);
+  openWrap.appendChild(openRow);
+  detailsEl.appendChild(openWrap);
+  fakeMain.appendChild(detailsEl);
+  const openBlocked = [];
+  const openTimers = new Set();
+  const focusedOpen = ht.focusFieldIn(fakeMain, 'codeLigatures', 'prism-shuttle-pulse', openTimers, () => false, {
+    onBlockedParent: (p) => openBlocked.push(p),
+  });
+  assert.equal(focusedOpen, openRow);
+  assert.equal(openBlocked.length, 0, 'Non-inert parent must NOT trigger onBlockedParent');
+  assert.equal(detailsEl.open, true, 'focusFieldIn must expand <details> when parent is not inert');
+  assert.notEqual(detailsEl.getAttribute('open'), null, 'focusFieldIn must set open attribute on <details>');
+  assert.equal(openRow.classList.contains('prism-shuttle-pulse'), true, 'focusFieldIn must highlight target row when not inert');
+  assert.equal(btnFocused, true, 'focusFieldIn must focus child control when parent is not inert');
+  for (const tid of openTimers) clearTimeout(tid);
 
   // 5) AI Profiles: openEd dirty guard on switching profiles + IME guard on Ctrl+S/Esc + llm-save-bindings failure error (no false success toast)
   const aiHost = doc.createElement('div');
@@ -2528,4 +2605,896 @@ test('26. Phase 2 UI/UX closure: Ch22 Appearance controls, stale themeId fallbac
   const wpSceneDlc = modHost.querySelector('[data-dlc-id="wallpaper-scene-engine"]');
   assert.equal(wpSceneDlc.getAttribute('data-dlc-sleeping'), '1', 'wallpaper-scene-engine must display sleeping state when parent wallpaper disabled');
   assert.equal(fs.readFileSync(path.join(DOCK_DIR, 'dock-tab-system-modules.js'), 'utf8').includes('width:68%'), false, 'System Modules must not hardcode fake width:68% progress');
+});
+
+test('27. Dock Track 2 regressions: Appearance zoom/font/native bridge, AI clear-keys stale race, System hostLocalization gating, Shell/Trigger rollback & dirty rail guard', async () => {
+  // 1) Appearance: electronNative zoom controls sync percentage, uiFontSize writes patchConfig, native appearance button calls host-bridge-open-appearance
+  let zoomLevel = 0;
+  const zoomOps = [];
+  const { doc: appDoc, sandbox: appWin } = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+    'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js', 'dock-tab-appearance.js',
+  ], {
+    electronNative: {
+      getZoomLevel: async () => zoomLevel,
+      zoomIn: async () => { zoomLevel += 1; zoomOps.push('in'); },
+      zoomOut: async () => { zoomLevel -= 1; zoomOps.push('out'); },
+      resetZoom: async () => { zoomLevel = 0; zoomOps.push('reset'); },
+    },
+  });
+  const appBridges = appWin.__agPrismDockBridges;
+  const appPatches = [];
+  const appDockCalls = [];
+  const appState = { lang: 'zh-CN', config: { language: 'zh-CN', uiFontSize: 'default' } };
+  const appHost = appDoc.createElement('div');
+  appWin.__agPrismDockModules.appearance.render(appHost, {
+    doc: appDoc, win: appWin, lang: 'zh-CN', uiKit: appWin.__agPrismDockUiKit, bridges: appBridges,
+    store: appWin.__agPrismDockStore, el: appBridges.createEl(appDoc), t: appBridges.createTranslator(appState),
+    state: appState, toast: () => {}, showHumanError: () => {},
+    patchConfig: (p) => { appPatches.push(p); Object.assign(appState.config, p); return Promise.resolve({ ok: true }); },
+    callDock: async (a, p) => { appDockCalls.push({ a, p }); return { ok: true }; },
+  });
+  await new Promise((r) => setTimeout(r, 15));
+
+  const zoomCtrl = appHost.querySelector('[data-testid="prism-dock-ctrl-hostZoom"]');
+  const zoomReset = appHost.querySelector('[data-testid="prism-host-zoom-reset"]');
+  const zoomIn = appHost.querySelector('[data-testid="prism-host-zoom-in"]');
+  const zoomOut = appHost.querySelector('[data-testid="prism-host-zoom-out"]');
+  assert.ok(zoomCtrl && zoomReset && zoomIn && zoomOut, 'Appearance must render hostZoom controls when electronNative exposes zoom APIs');
+  assert.equal(zoomReset.textContent, '100%');
+
+  zoomIn.click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(zoomReset.textContent, '120%', 'zoomIn must sync zoom percentage to 120%');
+
+  zoomOut.click();
+  await new Promise((r) => setTimeout(r, 15));
+  zoomOut.click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(zoomReset.textContent, '83%', 'zoomOut must sync zoom percentage to 83%');
+
+  zoomReset.click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(zoomReset.textContent, '100%', 'resetZoom must restore 100% display');
+  assert.deepEqual(zoomOps, ['in', 'out', 'out', 'reset']);
+
+  appHost.querySelector('[data-testid="prism-dock-uiFontSize-14px"]').click();
+  assert.equal(appPatches.some((p) => p.uiFontSize === '14px'), true, 'Switching uiFontSize must write to patchConfig');
+
+  appHost.querySelector('[data-testid="prism-app-open-native-appearance"]').click();
+  await new Promise((r) => setTimeout(r, 15));
+  const openAppearCall = appDockCalls.find((c) => c.a === 'host-bridge-open-appearance');
+  assert.ok(openAppearCall, 'Clicking native appearance button must call host-bridge-open-appearance');
+  assert.deepEqual({ ...openAppearCall.p }, {});
+
+  // 2) System: language='auto' + navigator.languages=['en-US'] disables hostLocalization, switching to 'zh-CN' re-enables it
+  const { doc: sysDoc, sandbox: sysWin } = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+    'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js',
+    'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js',
+  ], {
+    navigator: { language: 'en-US', languages: ['en-US'] },
+  });
+  const sysBridges = sysWin.__agPrismDockBridges;
+  const sysPatches = [];
+  const sysState = { lang: 'en', activeSubtab: 'general', config: { language: 'auto', hostLocalization: 'auto' } };
+  const sysHost = sysDoc.createElement('div');
+  sysWin.__agPrismDockModules.system.render(sysHost, {
+    doc: sysDoc, win: sysWin, lang: 'en', uiKit: sysWin.__agPrismDockUiKit, bridges: sysBridges,
+    store: sysWin.__agPrismDockStore, el: sysBridges.createEl(sysDoc), t: sysBridges.createTranslator(sysState, { doc: sysDoc, win: sysWin }),
+    state: sysState, toast: () => {}, showHumanError: () => {},
+    patchConfig: (p) => { sysPatches.push(p); Object.assign(sysState.config, p); return Promise.resolve({ ok: true }); },
+    callDock: async () => ({ ok: true, snapshots: [] }),
+    callRepo: async () => ({ ok: true }),
+  });
+  await new Promise((r) => setTimeout(r, 15));
+
+  const hlSegAuto = sysHost.querySelector('[data-dock-setting="hostLocalization"]');
+  assert.ok(hlSegAuto, 'System general must render hostLocalization segment');
+  assert.equal(hlSegAuto.getAttribute('aria-disabled'), 'true', 'hostLocalization must be disabled when language=auto resolves to en-US');
+  assert.equal(hlSegAuto.classList.contains('is-disabled'), true);
+  assert.equal(Array.from(hlSegAuto.querySelectorAll('.dock-seg-btn')).every((b) => b.disabled === true), true);
+
+  const langSel = sysHost.querySelector('[data-dock-setting="language"]');
+  langSel.value = 'zh-CN';
+  langSel.dispatchEvent({ type: 'change', target: langSel });
+  await new Promise((r) => setTimeout(r, 15));
+
+  assert.equal(sysPatches.some((p) => p.language === 'zh-CN'), true, 'Changing language dropdown must patch language=zh-CN');
+  const hlSegZh = sysHost.querySelector('[data-dock-setting="hostLocalization"]');
+  assert.equal(hlSegZh.getAttribute('aria-disabled'), null, 'hostLocalization must re-enable after switching language to zh-CN');
+  assert.equal(hlSegZh.classList.contains('is-disabled'), false);
+  assert.equal(Array.from(hlSegZh.querySelectorAll('.dock-seg-btn')).every((b) => b.disabled === false), true);
+
+  // 3) Shell/Trigger & AI: dockWidthPx=null not miscounted, __agPrismSettingResolve rollback, ai-clear-keys + stale llm-state guard + AI dirty rail click guard
+  const settingPayloads = [];
+  const dockCalls = [];
+  let resolveLateLlm = null;
+  const { doc, sandbox: win } = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+    'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js',
+    'dock-tab-appearance.js', 'dock-tab-ai-profiles.js', 'dock-tab-ai.js',
+    'dock-host-trigger.js', 'dock-shell.js',
+  ], {
+    navigator: { language: 'zh-CN', languages: ['zh-CN'] },
+    MutationObserver: class { observe() {} disconnect() {} },
+    addEventListener() {},
+    removeEventListener() {},
+    __agPrismSetting: (raw) => { settingPayloads.push(JSON.parse(raw)); },
+    __agPrismDockCall: (raw) => {
+      const req = JSON.parse(raw);
+      dockCalls.push(req);
+      if (req.action === 'llm-state') {
+        return new Promise((resolve) => { resolveLateLlm = resolve; });
+      }
+      if (req.action === 'host-bridge-probe') {
+        return Promise.resolve({ ok: true, status: 'migrated_to_appearance', targetTab: 'Appearance' });
+      }
+      if (req.action === 'llm-validate-and-save') {
+        return Promise.resolve({
+          ok: true,
+          profile: { id: 'p1', name: 'Live', protocol: 'openai-compat', baseUrl: 'https://a.example.com/v1', hasApiKey: true, enabled: true },
+          state: {
+            profiles: [{ id: 'p1', name: 'Live', protocol: 'openai-compat', baseUrl: 'https://a.example.com/v1', hasApiKey: true, apiKey: 'sk-...live', enabled: true }],
+            bindings: { thought: { mode: 'llm', profileId: 'p1', modelOverride: '' }, suggester: { enabled: true, profileId: 'p1', modelOverride: '' }, promptEnhancer: { enabled: false, profileId: '', modelOverride: '' } },
+          },
+        });
+      }
+      if (req.action === 'ai-clear-keys') {
+        return Promise.resolve({
+          ok: true,
+          clearedCount: 1,
+          pausedBindings: ['thought', 'suggester'],
+          apiKeysCleared: true,
+          state: {
+            profiles: [{ id: 'p1', name: 'Live', protocol: 'openai-compat', baseUrl: 'https://a.example.com/v1', hasApiKey: false, apiKey: '', enabled: true }],
+            bindings: { thought: { mode: 'machine', profileId: '', modelOverride: '' }, suggester: { enabled: false, status: 'PAUSED_NEEDS_PROFILE', profileId: '', modelOverride: '' }, promptEnhancer: { enabled: false, profileId: '', modelOverride: '' } },
+          },
+          config: { thoughtTranslate: 'machine', hiddenDockTabs: '' },
+        });
+      }
+      return Promise.resolve({ ok: true });
+    },
+  });
+
+  const dock = win.__agPrismDock;
+  const ht = win.__agPrismDockHostTrigger;
+  const hostEl = doc.querySelector('[data-testid="ag-prism-dock-host"]');
+
+  try {
+    // features: { dockWidthPx: null } must NOT be miscounted as a modified item
+  dock.sync({ language: 'auto', hiddenDockTabs: '', features: { dockWidthPx: null } });
+  const nullWidthMods = ht.collectMods(dock.getState(), win.__agPrismDockStore.DEFAULT_CONFIG, new Set(), win.__agPrismDockStore);
+  assert.equal(nullWidthMods.some((m) => m.key === 'features.dockWidthPx'), false, 'features.dockWidthPx=null must not appear in collectMods');
+  assert.equal(dock.getState().modifiedCount, 0, 'features.dockWidthPx=null must keep modifiedCount at 0');
+
+  // __agPrismSettingResolve(id, { ok: false }) must roll back UI and modifiedCount
+  dock.open({ tab: 'appearance' });
+  assert.equal(dock.getState().modifiedCount, 0);
+  hostEl.querySelector('[data-testid="prism-dock-cornerStyle-sharp"]').click();
+  assert.equal(dock.getState().config.cornerStyle, 'sharp');
+  assert.equal(dock.getState().modifiedCount, 1);
+  assert.equal(hostEl.querySelector('.modified-pill').getAttribute('data-count'), '1');
+  assert.equal(hostEl.querySelector('[data-testid="prism-dock-cornerStyle-sharp"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(hostEl.querySelector('[data-testid="prism-dock-reset-cornerStyle"]').hidden, false);
+  assert.equal(settingPayloads.length, 1);
+
+  win.__agPrismSettingResolve(settingPayloads[0].id, { ok: false, code: 'config_write_failed' });
+  assert.equal(dock.getState().config.cornerStyle, 'balanced', 'Failed setting resolve must roll back config value');
+  assert.equal(dock.getState().modifiedCount, 0, 'Failed setting resolve must roll back modifiedCount to 0');
+  assert.equal(hostEl.querySelector('.modified-pill').getAttribute('data-count'), '0');
+  assert.equal(hostEl.querySelector('.modified-pill').classList.contains('is-hidden'), true);
+  assert.equal(hostEl.querySelector('[data-testid="prism-dock-cornerStyle-balanced"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(hostEl.querySelector('[data-testid="prism-dock-cornerStyle-sharp"]').getAttribute('aria-pressed'), 'false');
+  assert.equal(hostEl.querySelector('[data-testid="prism-dock-reset-cornerStyle"]').hidden, true);
+
+  // Switch to AI tab while initial llm-state (#1) remains pending in-flight
+  dock.switchTab('ai');
+  assert.equal(typeof resolveLateLlm, 'function', 'Initial llm-state request must be captured');
+
+  // Create & save a live profile first so clear-all-api-keys becomes visible and bindings are active
+  hostEl.querySelector('[data-dock-action="llm-add-profile"]').click();
+  const addEd = hostEl.querySelector('[data-testid="prism-ai-profile-editor"]');
+  addEd.querySelector('[data-dock-field="name"]').value = 'Live';
+  addEd.querySelector('[data-dock-field="baseUrl"]').value = 'https://a.example.com/v1';
+  addEd.querySelector('[data-dock-field="apiKey"]').value = 'sk-live-secret';
+  addEd.querySelector('[data-dock-action="llm-validate-and-save"]').click();
+  await new Promise((r) => setTimeout(r, 15));
+
+  // Re-clicking current AI tab rail button while AI editor has a dirty draft must NOT destroy editor
+  hostEl.querySelector('[data-dock-action="llm-edit-profile"][data-profile-id="p1"]').click();
+  const dirtyEd = hostEl.querySelector('[data-testid="prism-ai-profile-editor"]');
+  const dirtyName = dirtyEd.querySelector('[data-dock-field="name"]');
+  dirtyName.value = 'Dirty Draft Retained';
+  dirtyName.dispatchEvent({ type: 'input', target: dirtyName });
+  hostEl.querySelector('.rail-btn[data-tab="ai"]').click();
+  const modalLayer = hostEl.querySelector('.dock-modal-layer');
+  assert.equal(modalLayer.hidden, true, 'Re-clicking active AI rail button must not trigger dirty-leave modal');
+  assert.equal(hostEl.querySelector('[data-testid="prism-ai-profile-editor"]'), dirtyEd, 'Re-clicking active AI rail button must not destroy dirty editor');
+  assert.equal(dirtyEd.querySelector('[data-dock-field="name"]').value, 'Dirty Draft Retained');
+
+  // Discard dirty draft cleanly before testing ai-clear-keys
+  dirtyEd.querySelector('[data-dock-action="llm-cancel-editor"]').click();
+  assert.equal(modalLayer.hidden, false);
+  modalLayer.querySelector('.dock-modal-actions').querySelector('.is-danger').click();
+  assert.equal(hostEl.querySelector('[data-testid="prism-ai-profile-editor"]'), null);
+
+  const clearBtn = hostEl.querySelector('[data-dock-action="clear-all-api-keys"]');
+  assert.ok(clearBtn, 'clear-all-api-keys button must be rendered in AI footer');
+  assert.equal(clearBtn.hidden, false, 'Saved profile key must keep clear-all-api-keys button visible');
+  assert.equal(hostEl.querySelector('[data-dock-setting="thoughtTranslate"]').querySelector('[data-value="ai"]').getAttribute('aria-checked'), 'true');
+  assert.equal(hostEl.querySelector('[data-dock-action="toggle-suggester"]').getAttribute('aria-checked'), 'true');
+
+  // Trigger ai-clear-keys and confirm in modal
+  clearBtn.click();
+  assert.equal(modalLayer.hidden, false, 'Clicking clear-all-api-keys must open confirmation modal');
+  modalLayer.querySelector('.dock-modal-actions').querySelector('.is-danger').click();
+  await new Promise((r) => setTimeout(r, 15));
+
+  assert.equal(dock.getState().activeTab, 'ai', 'ai-clear-keys must remain on AI tab');
+  assert.equal(hostEl.querySelector('[data-dock-action="clear-all-api-keys"]').hidden, true, 'clear-all-api-keys must hide once keys are cleared');
+  assert.equal(hostEl.querySelector('[data-dock-setting="thoughtTranslate"]').querySelector('[data-value="machine"]').getAttribute('aria-checked'), 'true', 'Bindings must refresh thoughtTranslate to machine');
+  assert.equal(hostEl.querySelector('[data-dock-action="toggle-suggester"]').getAttribute('aria-checked'), 'false', 'Bindings must pause suggester');
+  assert.ok(hostEl.querySelector('[data-paused-feature="suggester"]'), 'Paused suggester banner must render after clearing keys');
+  assert.equal(dockCalls.some((c) => c.action === 'module-disable'), false, 'ai-clear-keys must never trigger module-disable');
+  assert.equal(dock.getState().config.hiddenDockTabs, '', 'ai-clear-keys must never modify hiddenDockTabs');
+
+  // Resolve stale/late initial llm-state containing old keys: must be ignored without overwriting cleared keys
+  resolveLateLlm({
+    ok: true,
+    profiles: [{ id: 'p_stale', name: 'Stale Old', protocol: 'openai-compat', baseUrl: 'https://stale.example.com/v1', hasApiKey: true, apiKey: 'sk-...old9', enabled: true }],
+    bindings: { thought: { mode: 'llm', profileId: 'p_stale' }, suggester: { enabled: true, profileId: 'p_stale' } },
+  });
+  await new Promise((r) => setTimeout(r, 15));
+
+  assert.equal(hostEl.querySelector('[data-dock-action="clear-all-api-keys"]').hidden, true, 'Late stale llm-state must not restore cleared keys');
+  assert.equal(hostEl.textContent.includes('Stale Old'), false, 'Late stale llm-state must not overwrite profile list');
+  assert.equal(hostEl.textContent.includes('sk-...old9'), false);
+  assert.equal(hostEl.querySelector('[data-dock-setting="thoughtTranslate"]').querySelector('[data-value="machine"]').getAttribute('aria-checked'), 'true');
+  assert.equal(hostEl.querySelector('[data-dock-action="toggle-suggester"]').getAttribute('aria-checked'), 'false');
+  assert.equal(dockCalls.some((c) => c.action === 'module-disable'), false);
+  assert.equal(dock.getState().config.hiddenDockTabs, '');
+  } finally {
+    dock.destroy();
+  }
+});
+
+test('28. Redteam P1-2..P1-6 frontend regressions: AI draft retention & autoFetch, WP toggle race/fail, fresh configVersion>=2 modifiedCount=0, navigated=false toast & settings-panel open-dock guard', async () => {
+  const settingsPanel = require(path.join(ROOT, 'settings-panel.js'));
+  const i18nLocales = require(path.join(ROOT, 'i18n-locales.js'));
+  const schema = require(path.join(ROOT, 'src', 'config', 'schema.cjs'));
+
+  // A) P1-2: AI dirty inline draft preservation on onMut + ai-clear-keys
+  {
+    const { doc, sandbox } = loadDockScripts([
+      'dock-i18n-cjk.js', 'dock-i18n-latin.js',
+      'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js',
+      'dock-tab-ai-profiles.js', 'dock-tab-ai.js',
+    ], {
+      navigator: { language: 'zh-CN', languages: ['zh-CN'] },
+    });
+    const bridges = sandbox.__agPrismDockBridges;
+    const state = { lang: 'zh-CN', config: { language: 'zh-CN', thoughtTranslate: 'ai' } };
+    const el = bridges.createEl(doc);
+    const t = bridges.createTranslator(state, { doc, win: sandbox });
+    const modalLayer = doc.createElement('div');
+    modalLayer.className = 'dock-modal-layer';
+    modalLayer.hidden = true;
+    const host = doc.createElement('div');
+    doc.body.appendChild(host);
+    doc.body.appendChild(modalLayer);
+
+    let profiles = [
+      { id: 'p1', name: 'Primary P1', protocol: 'openai-compat', baseUrl: 'https://p1.example.com/v1', apiKey: 'sk-...1111', hasApiKey: true, defaultModel: 'm1', enabled: true, usedBy: ['thought', 'suggester'] },
+      { id: 'p2', name: 'Backup P2', protocol: 'openai-compat', baseUrl: 'https://p2.example.com/v1', apiKey: 'sk-...2222', hasApiKey: true, defaultModel: 'm2', enabled: true, usedBy: [] },
+    ];
+    let bindings = {
+      thought: { mode: 'llm', profileId: 'p1', modelOverride: '' },
+      suggester: { enabled: true, profileId: 'p1', modelOverride: '' },
+      promptEnhancer: { enabled: false, profileId: '', modelOverride: '' },
+    };
+    const ctx = {
+      doc, win: sandbox, lang: 'zh-CN',
+      uiKit: sandbox.__agPrismDockUiKit, bridges, el, t, state,
+      toast: () => {},
+      showHumanError: (err, o) => bridges.showHumanError(err, { ctx, ...o }),
+      openModal: (o) => bridges.openModal(modalLayer, o, { el, t, doc, win: sandbox, state, toastTimers: new Set(), isDestroyed: () => false }),
+      patchConfig: (p) => { Object.assign(state.config, p); return Promise.resolve({ ok: true }); },
+      callDock: async (action, payload) => {
+        if (action === 'host-bridge-probe') return { ok: true, status: 'migrated_to_appearance', targetTab: 'Appearance' };
+        if (action === 'llm-state') return { ok: true, profiles, bindings };
+        if (action === 'llm-set-profile-enabled') {
+          profiles = profiles.map((p) => (p.id === payload.id ? { ...p, enabled: Boolean(payload.enabled) } : p));
+          return { ok: true, state: { profiles, bindings }, fallbackSummary: { rebound: {}, degraded: {} } };
+        }
+        if (action === 'ai-clear-keys') {
+          profiles = profiles.map((p) => ({ ...p, apiKey: '', hasApiKey: false }));
+          bindings = {
+            thought: { mode: 'machine', profileId: '', modelOverride: '' },
+            suggester: { enabled: false, status: 'PAUSED_NEEDS_PROFILE', profileId: '', modelOverride: '' },
+            promptEnhancer: { enabled: false, profileId: '', modelOverride: '' },
+          };
+          return { ok: true, clearedCount: 2, pausedBindings: ['thought', 'suggester'], apiKeysCleared: true, state: { profiles, bindings }, config: { thoughtTranslate: 'machine' } };
+        }
+        return { ok: true };
+      },
+    };
+
+    sandbox.__agPrismDockModules.ai.render(host, ctx);
+    await new Promise((r) => setTimeout(r, 15));
+
+    host.querySelector('[data-dock-action="llm-edit-profile"][data-profile-id="p1"]').click();
+    const editorEl = host.querySelector('[data-testid="prism-ai-profile-editor"]');
+    assert.ok(editorEl, 'P1-2: inline editor must mount for p1');
+    const nameInp = editorEl.querySelector('[data-dock-field="name"]');
+    nameInp.value = 'Unsaved Draft Name';
+    nameInp.dispatchEvent({ type: 'input', target: nameInp });
+    assert.equal(editorEl.querySelector('[data-testid="prism-ai-unsaved-badge"]').hidden, false, 'P1-2: unsaved badge must be visible when dirty');
+
+    host.querySelector('[data-dock-action="llm-toggle-profile"][data-profile-id="p2"]').click();
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(host.querySelector('[data-testid="prism-ai-profile-editor"]'), editorEl, 'P1-2: toggling p2 must keep exact dirty editor DOM node mounted');
+    assert.equal(editorEl.querySelector('[data-dock-field="name"]').value, 'Unsaved Draft Name', 'P1-2: toggling p2 must preserve unsaved draft value');
+    const p2Card = host.querySelector('.profile-list').querySelector('[data-profile-id="p2"]');
+    assert.equal(p2Card.getAttribute('data-profile-enabled'), '0', 'P1-2: p2 card must reflect disabled state');
+
+    const clearBtn = host.querySelector('[data-dock-action="clear-all-api-keys"]');
+    assert.equal(clearBtn.hidden, false, 'P1-2: clear-all-api-keys must be visible before clearing');
+    clearBtn.click();
+    assert.equal(modalLayer.hidden, false, 'P1-2: clear-all-api-keys must open confirmation modal');
+    modalLayer.querySelector('.dock-modal-actions').querySelector('.is-danger').click();
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(host.querySelector('[data-testid="prism-ai-profile-editor"]'), editorEl, 'P1-2: ai-clear-keys must keep exact dirty editor DOM node mounted');
+    assert.equal(editorEl.querySelector('[data-dock-field="name"]').value, 'Unsaved Draft Name', 'P1-2: ai-clear-keys must preserve unsaved draft value');
+    const cardKeyBadges = Array.from(host.querySelector('.profile-list').querySelectorAll('.dock-badge-key'));
+    assert.equal(cardKeyBadges.length, 2, 'P1-2: both profile cards must render key badges');
+    assert.equal(cardKeyBadges.every((b) => b.textContent === '未设密钥'), true, 'P1-2: saved cards must show no-key badge after ai-clear-keys');
+    assert.equal(host.querySelector('[data-dock-action="clear-all-api-keys"]').hidden, true, 'P1-2: clear-all-api-keys button must hide after clearing');
+    assert.equal(host.querySelector('[data-dock-action="toggle-suggester"]').getAttribute('aria-checked'), 'false', 'P1-2: suggester must pause after clearing keys');
+    assert.ok(host.querySelector('[data-paused-feature="suggester"]'), 'P1-2: paused suggester banner must appear');
+    host.querySelector('#ai-profiles-section')?.__agAiEditorDispose?.();
+  }
+
+  // B) P1-5: AI profile aF re-fetch on protocol/URL/key change & silent auto-fetch never mutating defaultModel
+  {
+    const { doc, sandbox } = loadDockScripts([
+      'dock-i18n-cjk.js', 'dock-i18n-latin.js',
+      'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js',
+      'dock-tab-ai-profiles.js', 'dock-tab-ai.js',
+    ], {
+      navigator: { language: 'zh-CN', languages: ['zh-CN'] },
+    });
+    const bridges = sandbox.__agPrismDockBridges;
+    const state = { lang: 'zh-CN', config: { language: 'zh-CN', thoughtTranslate: 'off' } };
+    const fetchCalls = [];
+    const host = doc.createElement('div');
+    doc.body.appendChild(host);
+
+    const ctx = {
+      doc, win: sandbox, lang: 'zh-CN',
+      uiKit: sandbox.__agPrismDockUiKit, bridges,
+      el: bridges.createEl(doc),
+      t: bridges.createTranslator(state, { doc, win: sandbox }),
+      state,
+      toast: () => {},
+      showHumanError: () => {},
+      callDock: async (action, payload) => {
+        if (action === 'host-bridge-probe') return { ok: true, status: 'migrated_to_appearance', targetTab: 'Appearance' };
+        if (action === 'llm-state') return { ok: true, profiles: [], bindings: {} };
+        if (action === 'llm-fetch-models') {
+          fetchCalls.push(payload);
+          const u = payload?.draft?.baseUrl || '';
+          if (u === 'https://a.example.com/v1') return { ok: true, models: ['model-a1', 'model-a2'] };
+          return { ok: true, models: ['model-b1'] };
+        }
+        return { ok: true };
+      },
+    };
+
+    sandbox.__agPrismDockModules.ai.render(host, ctx);
+    await new Promise((r) => setTimeout(r, 15));
+
+    host.querySelector('[data-dock-action="llm-add-profile"]').click();
+    const ed = host.querySelector('[data-testid="prism-ai-profile-editor"]');
+    assert.ok(ed, 'P1-5: add-profile inline editor must open');
+    const protoSel = ed.querySelector('[data-dock-field="protocol"]');
+    const urlInp = ed.querySelector('[data-dock-field="baseUrl"]');
+    const keyInp = ed.querySelector('[data-dock-field="apiKey"]');
+    const modelInp = ed.querySelector('[data-dock-field="defaultModel"]');
+    assert.equal(modelInp.value, '');
+
+    urlInp.value = 'https://a.example.com/v1';
+    keyInp.value = 'sk-alpha-1111';
+    keyInp.dispatchEvent({ type: 'blur', target: keyInp });
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(fetchCalls.length, 1, 'P1-5: initial blur with URL + key must trigger silent llm-fetch-models');
+    assert.equal(modelInp.value, '', 'P1-5: silent auto-fetch must NOT auto-fill defaultModel');
+    const sl1 = ed.querySelector('[data-testid="prism-ai-model-select"]');
+    assert.ok(sl1, 'P1-5: model dropdown must render after silent fetch');
+    assert.ok(sl1.querySelector('option[value=""]'), 'P1-5: silent dropdown must include empty placeholder option');
+    assert.deepEqual(
+      Array.from(sl1.querySelectorAll('option')).map((o) => o.value),
+      ['', 'model-a1', 'model-a2'],
+      'P1-5: silent dropdown must contain placeholder plus fetched models',
+    );
+    assert.equal(sl1.value, '', 'P1-5: silent dropdown must keep empty value selected');
+
+    urlInp.value = 'https://b.example.com/v1';
+    urlInp.dispatchEvent({ type: 'blur', target: urlInp });
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(fetchCalls.length, 2, 'P1-5: changing baseUrl must trigger a 2nd llm-fetch-models call');
+    assert.equal(fetchCalls[1].draft.baseUrl, 'https://b.example.com/v1');
+    const sl2 = ed.querySelector('[data-testid="prism-ai-model-select"]');
+    assert.deepEqual(Array.from(sl2.querySelectorAll('option')).map((o) => o.value), ['', 'model-b1']);
+    assert.equal(modelInp.value, '', 'P1-5: 2nd silent auto-fetch must still keep defaultModel empty');
+
+    keyInp.value = 'sk-beta-2222';
+    keyInp.dispatchEvent({ type: 'blur', target: keyInp });
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(fetchCalls.length, 3, 'P1-5: changing apiKey must trigger a 3rd llm-fetch-models call');
+    assert.equal(fetchCalls[2].draft.apiKey, 'sk-beta-2222');
+
+    protoSel.value = 'gemini';
+    protoSel.dispatchEvent({ type: 'change', target: protoSel });
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(fetchCalls.length, 4, 'P1-5: changing protocol must trigger a 4th llm-fetch-models call');
+    assert.equal(fetchCalls[3].draft.protocol, 'gemini');
+
+    host.querySelector('#ai-profiles-section')?.__agAiEditorDispose?.();
+  }
+
+  // C) P1-3: Wallpaper master switch concurrent svSeq race, failure no-refresh rollback, and await patchConfig
+  {
+    const { doc, sandbox } = loadDockScripts([
+      'dock-i18n-cjk.js', 'dock-i18n-latin.js',
+      'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js',
+      'dock-wp-gallery.js', 'dock-tab-wallpaper.js',
+    ], {
+      navigator: { language: 'zh-CN', languages: ['zh-CN'] },
+    });
+    const bridges = sandbox.__agPrismDockBridges;
+    const wpStore = sandbox.__agPrismDockStore.createDockStore({
+      config: { language: 'zh-CN', themeOverride: 'auto' },
+      lang: 'zh-CN',
+    });
+    const baseSlots = { dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' } }, light: {} };
+    const wpState = {
+      config: { language: 'zh-CN', themeOverride: 'auto' },
+      resolvedTheme: 'dark',
+      activeSubtab: 'gallery',
+      wallpaper: {
+        enabled: false,
+        preWallpaperTheme: 'auto',
+        config: { enabled: false, preWallpaperTheme: 'auto', slots: baseSlots, library: { recent: [], favorites: [] } },
+      },
+    };
+    const saveResolvers = [];
+    let refreshCount = 0;
+    let patchImpl = async () => ({ ok: true });
+    const wpCtx = {
+      doc, win: sandbox, lang: 'zh-CN',
+      store: wpStore, uiKit: sandbox.__agPrismDockUiKit, bridges,
+      el: bridges.createEl(doc),
+      t: bridges.createTranslator(wpState, { doc, win: sandbox }),
+      state: wpState,
+      toast: () => {},
+      showHumanError: () => {},
+      patchConfig: (p, o) => patchImpl(p, o),
+      refresh: () => { refreshCount += 1; },
+      callWallpaper: (action) => {
+        if (action === 'save-config') return new Promise((resolve) => { saveResolvers.push(resolve); });
+        return Promise.resolve({ ok: true });
+      },
+    };
+    const wpHost = doc.createElement('div');
+    doc.body.appendChild(wpHost);
+    sandbox.__agPrismDockModules.wallpaper.render(wpHost, wpCtx);
+
+    const sw = wpHost.querySelector('[data-testid="prism-wp-master-enabled"]');
+    assert.ok(sw, 'P1-3: wallpaper master switch must render');
+    assert.equal(sw.getAttribute('aria-checked'), 'false');
+
+    // Case 1: Concurrent clicks out-of-order (r1 resolves first -> stale, ignored; r2 resolves second -> commits)
+    sw.click();
+    sw.click();
+    assert.equal(saveResolvers.length, 2, 'P1-3: two concurrent clicks must queue two save-config calls');
+    saveResolvers[0]({ ok: true, config: { enabled: true, preWallpaperTheme: 'auto', slots: baseSlots } });
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(wpStore.getState().wallpaper.config.enabled, false, 'P1-3: stale r1 must not overwrite store enabled=false');
+    assert.equal(wpState.wallpaper.config.enabled, false, 'P1-3: stale r1 must not overwrite state.wallpaper.config.enabled=false');
+    assert.equal(refreshCount, 0, 'P1-3: stale r1 must not trigger refresh');
+
+    saveResolvers[1]({ ok: true, config: { enabled: false, preWallpaperTheme: 'auto', slots: baseSlots } });
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(wpStore.getState().wallpaper.config.enabled, false, 'P1-3: r2 must keep store enabled=false');
+    assert.equal(refreshCount, 1, 'P1-3: latest r2 must trigger refresh exactly once');
+
+    // Case 2: Failure skips refresh and rolls back enabled + switch aria-checked
+    const refreshCountBefore = refreshCount;
+    sw.click();
+    assert.equal(saveResolvers.length, 3);
+    saveResolvers[2]({ ok: false, code: 'config_write_failed' });
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(wpState.wallpaper.config.enabled, false, 'P1-3: failed save-config must roll back state enabled=false');
+    assert.equal(wpStore.getState().wallpaper.config.enabled, false, 'P1-3: failed save-config must roll back store enabled=false');
+    assert.equal(sw.getAttribute('aria-checked'), 'false', 'P1-3: failed save-config must roll back switch aria-checked=false');
+    assert.equal(refreshCount, refreshCountBefore, 'P1-3: failed save-config must NOT call refresh');
+
+    // Case 3: Closing awaits patchConfig before calling refresh when __agPrismToggleTheme is absent
+    assert.equal(sandbox.__agPrismToggleTheme, undefined);
+    wpState.wallpaper.enabled = true;
+    wpState.wallpaper.preWallpaperTheme = 'light';
+    wpState.wallpaper.config.enabled = true;
+    wpState.wallpaper.config.preWallpaperTheme = 'light';
+    wpState.config.themeOverride = 'dark';
+    wpStore.setWallpaperState({ enabled: true, preWallpaperTheme: 'light', config: wpState.wallpaper.config });
+    sw.setAttribute('aria-checked', 'true');
+
+    let resPatch = null;
+    const patchCalls = [];
+    patchImpl = (p) => {
+      patchCalls.push({ ...p });
+      return new Promise((resolve) => { resPatch = () => resolve({ ok: true }); });
+    };
+    const refreshBeforeClose = refreshCount;
+    sw.click();
+    assert.equal(saveResolvers.length, 4);
+    saveResolvers[3]({ ok: true, config: { enabled: false, preWallpaperTheme: 'light', slots: baseSlots } });
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(typeof resPatch, 'function', 'P1-3: turning off wallpaper must call patchConfig to restore preWallpaperTheme');
+    assert.deepEqual(patchCalls, [{ themeOverride: 'light' }]);
+    assert.equal(refreshCount, refreshBeforeClose, 'P1-3: refresh must wait until patchConfig resolves');
+
+    resPatch();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(refreshCount, refreshBeforeClose + 1, 'P1-3: refresh must run after patchConfig resolves');
+
+    // Case 4 (P1-B): Rapid double-click (ON then OFF) where BOTH save-config fail -> rolls back to lastCommitted (false), NOT inverted to true
+    patchImpl = async () => ({ ok: true });
+    assert.equal(wpState.wallpaper.config.enabled, false);
+    assert.equal(sw.getAttribute('aria-checked'), 'false');
+    const refreshBeforeDoubleFail = refreshCount;
+    sw.click();
+    sw.click();
+    assert.equal(saveResolvers.length, 6, 'P1-B: rapid double-click must queue two save-config calls');
+    saveResolvers[4]({ ok: false, code: 'config_write_failed' });
+    saveResolvers[5]({ ok: false, code: 'config_write_failed' });
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(wpStore.getState().wallpaper.config.enabled, false, 'P1-B: double-fail must keep store enabled=false (no inversion)');
+    assert.equal(wpState.wallpaper.config.enabled, false, 'P1-B: double-fail must keep state enabled=false (no inversion)');
+    assert.equal(sw.getAttribute('aria-checked'), 'false', 'P1-B: double-fail must keep switch aria-checked=false');
+    assert.equal(refreshCount, refreshBeforeDoubleFail, 'P1-B: double-fail must not trigger refresh');
+
+    // Case 5 (P1-B): Rapid double-click where seq=1 succeeds (enabled=true) then seq=2 fails -> rolls back to server truth lastCommitted (true)
+    const refreshBeforePartialFail = refreshCount;
+    sw.click();
+    sw.click();
+    assert.equal(saveResolvers.length, 8);
+    saveResolvers[6]({ ok: true, config: { enabled: true, preWallpaperTheme: 'auto', slots: baseSlots } });
+    await new Promise((r) => setTimeout(r, 15));
+    saveResolvers[7]({ ok: false, code: 'config_write_failed' });
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(wpStore.getState().wallpaper.config.enabled, true, 'P1-B: seq=1 success + seq=2 fail must roll back store to server truth enabled=true');
+    assert.equal(wpState.wallpaper.config.enabled, true, 'P1-B: seq=1 success + seq=2 fail must roll back state to server truth enabled=true');
+    assert.equal(sw.getAttribute('aria-checked'), 'true', 'P1-B: seq=1 success + seq=2 fail must roll back switch aria-checked=true');
+    assert.equal(refreshCount, refreshBeforePartialFail, 'P1-B: failed seq=2 rollback must not trigger refresh');
+
+    // Case 6 (Round 3 P1-2): Rapid OFF->ON->OFF where seq=N+1 fails FIRST then seq=N resolves LATE as ok:true with svInFlight===0 -> UI syncs to true
+    wpState.wallpaper.enabled = false;
+    wpState.wallpaper.preWallpaperTheme = 'auto';
+    wpState.wallpaper.config.enabled = false;
+    wpState.wallpaper.config.preWallpaperTheme = 'auto';
+    wpStore.setWallpaperState({ enabled: false, preWallpaperTheme: 'auto', config: wpState.wallpaper.config });
+    sw.setAttribute('aria-checked', 'false');
+    // Re-render once while svInFlight===0 so lastCommitted anchors at enabled=false
+    sandbox.__agPrismDockModules.wallpaper.render(wpHost, wpCtx);
+    const sw6 = wpHost.querySelector('[data-testid="prism-wp-master-enabled"]');
+    const refreshBeforeLateWin = refreshCount;
+    sw6.click();
+    sw6.click();
+    assert.equal(saveResolvers.length, 10);
+    saveResolvers[9]({ ok: false, code: 'config_write_failed' });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(sw6.getAttribute('aria-checked'), 'false', 'Round 3 P1-2: first-failing newer seq rolls back to false while older req is still in flight');
+    saveResolvers[8]({ ok: true, config: { enabled: true, preWallpaperTheme: 'auto', slots: baseSlots } });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(wpStore.getState().wallpaper.config.enabled, true, 'Round 3 P1-2: late-succeeding older req with svInFlight===0 must sync store to enabled=true');
+    assert.equal(wpState.wallpaper.config.enabled, true, 'Round 3 P1-2: late-succeeding older req with svInFlight===0 must sync state to enabled=true');
+    assert.equal(sw6.getAttribute('aria-checked'), 'true', 'Round 3 P1-2: late-succeeding older req with svInFlight===0 must sync switch aria-checked=true');
+    assert.equal(refreshCount, refreshBeforeLateWin, 'Round 3 P1-2: stale-seq reconciliation must not trigger refresh');
+  }
+
+  // D) P1-4: collectMods fresh install configVersion >= 2 returns modifiedCount === 0 vs legacy < 2
+  {
+    const { doc, sandbox: win } = loadDockScripts([
+      'dock-i18n-cjk.js', 'dock-i18n-latin.js',
+      'dock-bridges.js', 'dock-store.js', 'dock-host-trigger.js', 'dock-shell.js',
+    ], {
+      navigator: { language: 'zh-CN', languages: ['zh-CN'] },
+      MutationObserver: class { observe() {} disconnect() {} },
+      addEventListener() {},
+      removeEventListener() {},
+    });
+    const ht = win.__agPrismDockHostTrigger;
+    const store = win.__agPrismDockStore;
+    const freshCfg = schema.createFreshInstallConfig();
+    const freshDock = win.__agPrismDock.createDockShell({ window: win, document: doc, config: freshCfg });
+    try {
+      assert.equal(freshCfg.configVersion, 2);
+      assert.equal(freshCfg.homeRipple, false);
+      assert.equal(freshCfg.homeGlow, false);
+      assert.equal(freshCfg.hiddenDockTabs, 'wallpaper,mascot,ai');
+      assert.equal(freshCfg.mascot, 'off');
+      assert.equal(freshCfg.convRipple, 'off');
+
+      assert.equal(
+        ht.collectMods({ config: freshCfg }, store.DEFAULT_CONFIG, new Set(), store).length,
+        0,
+        'P1-4: fresh install configVersion>=2 must have 0 collectMods entries',
+      );
+      assert.equal(freshDock.getState().modifiedCount, 0, 'P1-4: fresh createDockShell must report modifiedCount === 0');
+
+      const schemaDefMods = ht.collectMods({ config: freshCfg }, schema.DEFAULT_CONFIG, new Set(), store);
+      assert.equal(
+        schemaDefMods.some((m) => m.key === 'configVersion'),
+        false,
+        'P1-4: passing schema.DEFAULT_CONFIG as DEF must never count configVersion',
+      );
+
+      const legacyMods = ht.collectMods(
+        { config: { ...store.DEFAULT_CONFIG, configVersion: 1, homeGlow: false } },
+        store.DEFAULT_CONFIG,
+        new Set(),
+        store,
+      );
+      assert.ok(legacyMods.length >= 1, 'P1-4: legacy configVersion=1 with homeGlow=false must report modification');
+      assert.ok(legacyMods.some((m) => m.key === 'homeGlow' && m.defVal === true && m.current === false));
+
+      const freshGlowOnMods = ht.collectMods(
+        { config: { ...freshCfg, homeGlow: true } },
+        store.DEFAULT_CONFIG,
+        new Set(),
+        store,
+      );
+      assert.ok(
+        freshGlowOnMods.some((m) => m.key === 'homeGlow' && m.defVal === false && m.current === true),
+        'P1-4: fresh configVersion=2 turning homeGlow=true must report homeGlow with defVal=false',
+      );
+    } finally {
+      freshDock.destroy();
+      win.__agPrismDock?.destroy?.();
+    }
+  }
+
+  // E) P1-6 / P1-A: host-bridge-open-appearance real backend contract (openedSettings=true fallback vs openedSettings=false error) across Appearance, System, AI, and Bridges
+  {
+    // 1) Appearance tab: openedSettings=true + navigated=false -> info toast, 0 errors; openedSettings=false -> showHumanError
+    const { doc: appDoc, sandbox: appWin } = loadDockScripts([
+      'dock-i18n-cjk.js', 'dock-i18n-latin.js',
+      'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js', 'dock-tab-appearance.js',
+    ]);
+    const appBridges = appWin.__agPrismDockBridges;
+    const appState = { lang: 'zh-CN', resolvedTheme: 'dark', config: { ...appWin.__agPrismDockStore.DEFAULT_CONFIG, language: 'zh-CN' } };
+    const appToasts = [];
+    const appErrs = [];
+    let appBridgeResp = { ok: false, navigated: false, openedSettings: true, reason: 'appearance_nav_missing', fallbackToNative: true };
+    const appHost = appDoc.createElement('div');
+    appDoc.body.appendChild(appHost);
+    appWin.__agPrismDockModules.appearance.render(appHost, {
+      doc: appDoc, win: appWin, lang: 'zh-CN',
+      uiKit: appWin.__agPrismDockUiKit, bridges: appBridges, store: appWin.__agPrismDockStore,
+      el: appBridges.createEl(appDoc), t: appBridges.createTranslator(appState, { doc: appDoc, win: appWin }),
+      state: appState,
+      toast: (msg, tone) => appToasts.push({ msg, tone }),
+      showHumanError: (e) => appErrs.push(e),
+      patchConfig: async () => ({ ok: true }),
+      callDock: async (action) => {
+        if (action === 'host-bridge-open-appearance') return appBridgeResp;
+        return { ok: true };
+      },
+    });
+    const appNavBtn = appHost.querySelector('[data-testid="prism-app-open-native-appearance"]');
+    appNavBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.ok(appToasts.length >= 1 && appToasts.some((x) => x.tone === 'info'), 'P1-A: Appearance must show info toast when navigated=false & openedSettings=true');
+    assert.equal(appErrs.length, 0, 'P1-A: Appearance must not invoke showHumanError when openedSettings=true');
+
+    appBridgeResp = { ok: false, navigated: false, openedSettings: false, reason: 'trigger_missing', fallbackToNative: true };
+    appNavBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(appErrs.length, 1, 'P1-A: Appearance must invoke showHumanError when openedSettings=false');
+    assert.equal(appErrs[0].reason, 'trigger_missing');
+
+    // 2) System tab (general): openedSettings=true + navigated=false -> info toast, 0 errors; openedSettings=false -> showHumanError
+    const { doc: sysDoc, sandbox: sysWin } = loadDockScripts([
+      'dock-i18n-cjk.js', 'dock-i18n-latin.js',
+      'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js',
+      'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js',
+    ], {
+      navigator: { language: 'zh-CN', languages: ['zh-CN'] },
+    });
+    const sysBridges = sysWin.__agPrismDockBridges;
+    const sysState = { lang: 'zh-CN', activeSubtab: 'general', config: { ...sysWin.__agPrismDockStore.DEFAULT_CONFIG, language: 'zh-CN' } };
+    const sysToasts = [];
+    const sysErrs = [];
+    let sysBridgeResp = { ok: false, navigated: false, openedSettings: true, reason: 'appearance_nav_missing', fallbackToNative: true };
+    const sysHost = sysDoc.createElement('div');
+    sysDoc.body.appendChild(sysHost);
+    sysWin.__agPrismDockModules.system.render(sysHost, {
+      doc: sysDoc, win: sysWin, lang: 'zh-CN',
+      uiKit: sysWin.__agPrismDockUiKit, bridges: sysBridges, store: sysWin.__agPrismDockStore,
+      el: sysBridges.createEl(sysDoc), t: sysBridges.createTranslator(sysState, { doc: sysDoc, win: sysWin }),
+      state: sysState,
+      toast: (msg, tone) => sysToasts.push({ msg, tone }),
+      showHumanError: (e) => sysErrs.push(e),
+      patchConfig: async () => ({ ok: true }),
+      callDock: async (action) => {
+        if (action === 'host-bridge-open-appearance') return sysBridgeResp;
+        return { ok: true, snapshots: [] };
+      },
+      callRepo: async () => ({ ok: true }),
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    const sysNavBtn = sysHost.querySelector('[data-testid="prism-sys-open-native-appearance"]');
+    sysNavBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.ok(sysToasts.length >= 1 && sysToasts.some((x) => x.tone === 'info'), 'P1-A: System general must show info toast when navigated=false & openedSettings=true');
+    assert.equal(sysErrs.length, 0, 'P1-A: System general must not invoke showHumanError when openedSettings=true');
+
+    sysBridgeResp = { ok: false, navigated: false, openedSettings: false, reason: 'trigger_missing', fallbackToNative: true };
+    sysNavBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(sysErrs.length, 1, 'P1-A: System general must invoke showHumanError when openedSettings=false');
+    assert.equal(sysErrs[0].reason, 'trigger_missing');
+
+    // 2b) AI tab rBMig + dock-bridges formatClientHumanError & runHumanErrorAction contract alignment
+    const { doc: aiDoc, sandbox: aiWin } = loadDockScripts([
+      'dock-i18n-cjk.js', 'dock-i18n-latin.js',
+      'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js', 'dock-tab-ai.js',
+    ]);
+    const aiBridges = aiWin.__agPrismDockBridges;
+    const aiState = { lang: 'zh-CN', config: { ...aiWin.__agPrismDockStore.DEFAULT_CONFIG, language: 'zh-CN' } };
+    const aiToasts = [];
+    const aiErrs = [];
+    let aiBridgeResp = { ok: false, navigated: false, openedSettings: true, reason: 'appearance_nav_missing', fallbackToNative: true };
+    const aiHost = aiDoc.createElement('div');
+    aiDoc.body.appendChild(aiHost);
+    aiWin.__agPrismDockModules.ai.render(aiHost, {
+      doc: aiDoc, win: aiWin, lang: 'zh-CN',
+      uiKit: aiWin.__agPrismDockUiKit, bridges: aiBridges, store: aiWin.__agPrismDockStore,
+      el: aiBridges.createEl(aiDoc), t: aiBridges.createTranslator(aiState, { doc: aiDoc, win: aiWin }),
+      state: aiState,
+      toast: (msg, tone) => aiToasts.push({ msg, tone }),
+      showHumanError: (e) => aiErrs.push(e),
+      callDock: async (action) => {
+        if (action === 'host-bridge-probe') return { ok: true, status: 'migrated_to_appearance', targetTab: 'Appearance' };
+        if (action === 'host-bridge-open-appearance') return aiBridgeResp;
+        return { ok: true, profiles: [], bindings: {} };
+      },
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    const aiNavBtn = aiHost.querySelector('[data-testid="prism-ai-open-native-appearance"]');
+    assert.ok(aiNavBtn, 'P1-A: AI migrated bridge button must render');
+    aiNavBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.ok(aiToasts.length >= 1 && aiToasts.some((x) => x.tone === 'info'), 'P1-A: AI rBMig must show info toast when navigated=false & openedSettings=true');
+    assert.equal(aiErrs.length, 0, 'P1-A: AI rBMig must not invoke showHumanError when openedSettings=true');
+
+    aiBridgeResp = { ok: false, navigated: false, openedSettings: false, reason: 'trigger_missing', fallbackToNative: true };
+    aiNavBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(aiErrs.length, 1, 'P1-A: AI rBMig must invoke showHumanError when openedSettings=false');
+
+    const navMissingFmt = aiBridges.formatClientHumanError({ reason: 'appearance_nav_missing' }, 'en', aiDoc, aiWin);
+    assert.equal(navMissingFmt.code, 'appearance_nav_missing');
+    assert.equal(navMissingFmt.actionId, 'open-native-settings');
+
+    const eaToasts = [];
+    const eaErrs = [];
+    let eaImpl = async () => ({ ok: false, navigated: false, openedSettings: true, reason: 'appearance_nav_missing' });
+    const eaCtx = {
+      doc: aiDoc, win: aiWin, state: aiState,
+      t: aiBridges.createTranslator(aiState, { doc: aiDoc, win: aiWin }),
+      toast: (msg, tone) => eaToasts.push({ msg, tone }),
+      showHumanError: (e) => eaErrs.push(e),
+      callDock: () => eaImpl(),
+    };
+    assert.equal(aiBridges.runHumanErrorAction('open-native-appearance', { ctx: eaCtx }), true);
+    await new Promise((r) => setTimeout(r, 15));
+    assert.ok(eaToasts.some((x) => x.tone === 'info'), 'P1-A: runHumanErrorAction must toast info on partial fallback');
+    assert.equal(eaErrs.length, 0);
+
+    eaImpl = async () => ({ ok: false, navigated: false, openedSettings: false, reason: 'trigger_missing' });
+    aiBridges.runHumanErrorAction('open-native-appearance', { ctx: eaCtx });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(eaErrs.length, 1, 'P1-A: runHumanErrorAction must surface error when openedSettings=false');
+
+    eaImpl = () => Promise.reject(new Error('rpc_boom'));
+    aiBridges.runHumanErrorAction('open-native-settings', { ctx: eaCtx });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(eaErrs.length, 2, 'P1-A: runHumanErrorAction must surface error on rejection');
+    assert.equal(eaErrs[1].code, 'host_bridge_unavailable');
+
+    // 3) Ch9 settings-panel.js [data-ag-cs-open-dock] keeps dialog open when Dock not ready, closes when open() returns true
+    const prevWindow = globalThis.window;
+    const prevDocument = globalThis.document;
+    const prevCustomEvent = globalThis.CustomEvent;
+    const hadGlobalDock = Object.prototype.hasOwnProperty.call(globalThis, '__agPrismDock');
+    const prevGlobalDock = globalThis.__agPrismDock;
+    try {
+      delete globalThis.__agPrismDock;
+      const runOpenDockCase = (dockObj) => {
+        const { doc, dialog } = createSettingsMiniDom();
+        let dialogClosedCount = 0;
+        const closeBtn = doc.createElement('button');
+        closeBtn.setAttribute('aria-label', 'Close');
+        closeBtn.addEventListener('click', () => { dialogClosedCount += 1; });
+        dialog.appendChild(closeBtn);
+
+        const mockWin = {
+          document: doc,
+          CustomEvent: class MockCustomEvent { constructor(type) { this.type = type; } },
+          dispatchEvent() {},
+          ...(dockObj !== undefined ? { __agPrismDock: dockObj } : null),
+        };
+        globalThis.window = mockWin;
+        globalThis.document = doc;
+        globalThis.CustomEvent = mockWin.CustomEvent;
+
+        settingsPanel.mountOrSyncSettingsSection({
+          version: '1.0.8',
+          lazyFold: false,
+          getLang: () => 'zh-CN',
+          isZh: () => true,
+          uiText: (l) => i18nLocales.getUiStrings(l),
+          formatSettingsSummary: () => 'Obsidian',
+          getThoughtTranslateMode: () => 'off',
+          handledGroupClicks: new WeakSet(),
+          runGuardedMut: (fn) => fn(),
+          saveSetting() {},
+          saveSettingsBatch() {},
+          resolveSettingRowActiveValue: (k) => schema.DEFAULT_CONFIG[k],
+        });
+
+        const sec = doc.getElementById(settingsPanel.SETTINGS_SEC_ID);
+        assert.ok(sec, 'P1-6: settings section must mount');
+        const banner = sec.querySelector('[data-ag-cs-migrate="1"]');
+        assert.ok(banner, 'P1-6: migration banner must render');
+        banner.querySelector('[data-ag-cs-open-dock]').click();
+        return { dialogClosedCount, banner };
+      };
+
+      const noDockRes = runOpenDockCase(undefined);
+      assert.equal(noDockRes.dialogClosedCount, 0, 'P1-6: missing __agPrismDock must keep dialog open');
+      assert.equal(noDockRes.banner.getAttribute('data-ag-dock-not-ready'), '1');
+      assert.equal(noDockRes.banner.textContent.includes('Alt+Shift+P'), true);
+
+      const falseOpenRes = runOpenDockCase({ open() { return false; } });
+      assert.equal(falseOpenRes.dialogClosedCount, 0, 'P1-6: __agPrismDock.open() returning false must keep dialog open');
+      assert.equal(falseOpenRes.banner.getAttribute('data-ag-dock-not-ready'), '1');
+      assert.equal(falseOpenRes.banner.textContent.includes('Alt+Shift+P'), true);
+
+      const trueOpenRes = runOpenDockCase({ open() { return true; } });
+      assert.equal(trueOpenRes.dialogClosedCount, 1, 'P1-6: __agPrismDock.open() returning true must close dialog');
+      assert.equal(trueOpenRes.banner.getAttribute('data-ag-dock-not-ready'), null);
+    } finally {
+      globalThis.window = prevWindow;
+      globalThis.document = prevDocument;
+      globalThis.CustomEvent = prevCustomEvent;
+      if (hadGlobalDock) globalThis.__agPrismDock = prevGlobalDock;
+      else delete globalThis.__agPrismDock;
+    }
+  }
 });

@@ -604,7 +604,7 @@ test('Dock 跨页签 DLC 同步、扩展包文案防误解、scene 卡片点击�
   assert.ok(propsPanel1 && propsPanel1.getAttribute('data-workshop-id') === '1001', '切入 Scene 子页签必须渲染 WE 原版属性面板');
   assert.equal(hostEl.querySelector('[data-testid="prism-wp-we-render-btn"]').getAttribute('data-needs-bake'), '1', '未录制 scene 必须高亮一键生成主按钮');
 
-  // 4) 切回 Gallery 点击已录制过的 scene 卡片 1002 -> 切入 Scene 子页签显示“已录制 · 可直接播放”
+  // 4) 切回 Gallery 点击已生成过的 scene 卡片 1002 -> 切入 Scene 子页签显示“已生成 · 可直接播放”
   hostEl.querySelector('[data-testid="prism-wp-subtab-gallery"]').click();
   await new Promise((r) => setTimeout(r, 20));
   hostEl.querySelector('[data-testid="prism-wp-steam-item-1002"]').click();
@@ -613,7 +613,7 @@ test('Dock 跨页签 DLC 同步、扩展包文案防误解、scene 卡片点击�
   await new Promise((r) => setTimeout(r, 30));
   const propsPanel2 = hostEl.querySelector('[data-testid="prism-wp-we-props"]');
   assert.ok(propsPanel2 && propsPanel2.getAttribute('data-workshop-id') === '1002');
-  assert.ok(propsPanel2.textContent.includes('已录制 · 可直接播放'));
+  assert.ok(propsPanel2.textContent.includes('已生成 · 可直接播放'));
   assert.equal(hostEl.querySelector('[data-testid="prism-wp-we-render-btn"]').getAttribute('data-needs-bake'), null);
   dock.destroy();
 });
@@ -2008,5 +2008,106 @@ test('P1-1 & P1-2: savePatch/clearMedia/pickMedia cancel pending we-scene-render
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('dock-we-props: 脏属性 flushSave 返回 config_write_failed 时中止切实时/生成且不发下游请求', async () => {
+  const dom = createSettingsMiniDom();
+  const expr = buildWePropsBundleExpression({ rootDir: ROOT });
+  const sandbox = {
+    window: null,
+    globalThis: null,
+    document: dom.doc,
+    setTimeout,
+    clearTimeout,
+  };
+  sandbox.window = sandbox.globalThis = sandbox;
+  vm.runInNewContext(expr, sandbox);
+  const weProps = sandbox.__agPrismDockWeProps;
+
+  const wpCalls = [];
+  const callWp = async (action, payload) => {
+    wpCalls.push({ action, payload });
+    if (action === 'we-scene-env') return { ok: true, wgcBridgeReady: true };
+    if (action === 'we-scene-props-get') {
+      return {
+        ok: true,
+        engineMode: 'baked-loop',
+        propsSource: 'prism',
+        defaults: { bloom: true },
+        values: { bloom: true },
+        schema: [{ key: 'bloom', type: 'bool', label: '泛光', value: true }],
+      };
+    }
+    if (action === 'we-scene-props-set') {
+      return { ok: false, code: 'config_write_failed' };
+    }
+    return { ok: true };
+  };
+
+  const ctx = {
+    doc: dom.doc,
+    win: sandbox,
+    lang: 'zh-CN',
+    platform: 'win32',
+    t: (k) => k,
+    toast: () => {},
+    refresh: () => {},
+  };
+
+  const host = dom.doc.createElement('section');
+  weProps.mountSceneSlot(ctx, host, {
+    installed: true,
+    selectedSceneId: '4466',
+    items: [{ id: '4466', title: 'AbortOnFlushFailScene', type: 'scene' }],
+    slotKey: 'dark',
+    callWp,
+  });
+  await new Promise((r) => setTimeout(r, 20));
+
+  const slotHost = host.querySelector('[data-testid="prism-wp-we-slot"]');
+  try {
+    const toggleBtn = host.querySelector('[data-we-prop="bloom"]');
+    const swLiveBtn = host.querySelector('[data-testid="prism-wp-we-switch-live"]');
+    const renderBtn = host.querySelector('[data-testid="prism-wp-we-render-btn"]');
+    const errBox = host.querySelector('[data-testid="prism-wp-we-save-error"]');
+    const progBox = host.querySelector('[data-testid="prism-wp-we-progress"]');
+
+    // 1) 制造脏属性后立即点击「切实时场景」-> flushSave 失败后中止，绝不发 we-scene-switch-mode
+    toggleBtn.click();
+    swLiveBtn.click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(
+      wpCalls.filter((c) => c.action === 'we-scene-props-set').length,
+      1,
+      '切实时前必须先 flushSave 尝试落盘'
+    );
+    assert.equal(
+      wpCalls.some((c) => c.action === 'we-scene-switch-mode'),
+      false,
+      'flushSave 返回 config_write_failed 后绝不可继续下发 we-scene-switch-mode'
+    );
+    assert.equal(errBox.hidden, false);
+    assert.equal(swLiveBtn.disabled, false);
+
+    // 2) 脏属性仍保留，点击「生成循环壁纸」-> flushSave 再次失败后中止，绝不发 we-scene-render
+    renderBtn.click();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(
+      wpCalls.filter((c) => c.action === 'we-scene-props-set').length,
+      2,
+      '生成动作前必须重新尝试 flushSave 保留的脏属性'
+    );
+    assert.equal(
+      wpCalls.some((c) => c.action === 'we-scene-render'),
+      false,
+      'flushSave 返回 config_write_failed 后绝不可继续下发 we-scene-render'
+    );
+    assert.equal(errBox.hidden, false);
+    assert.equal(progBox.hidden, true);
+    assert.equal(renderBtn.disabled, false);
+  } finally {
+    slotHost?.__agWePropsDispose?.();
+    await new Promise((r) => setTimeout(r, 10));
   }
 });

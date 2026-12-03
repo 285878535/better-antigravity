@@ -5,7 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { getFileSig, sha256Text, computeHash, serializeJsonForEval } = require('../utils/fs-safe.cjs');
-const { reconcileConfigAliases } = require('../config/schema.cjs');
+const { DEFAULT_CONFIG, reconcileConfigAliases } = require('../config/schema.cjs');
+const DEFAULT_BOOT_CFG = reconcileConfigAliases(DEFAULT_CONFIG);
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
 const { minifyCss, packCssJsExpr } = require('../compiler/css-pack.cjs');
 const { packTextJsExpr } = require('../compiler/js-serializer.cjs');
@@ -17,6 +18,18 @@ const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..', '..');
 const MASCOT_STAGE_BUNDLE_CACHE = new Map();
 const WE_PROPS_BUNDLE_CACHE = new Map();
 const WP_GALLERY_BUNDLE_CACHE = new Map();
+
+const DOCK_OUTER_BODY_MIN = (
+  '(()=>{' +
+  minifySingleSource(
+    `try{${CHANNEL_MAIN_FRAME_HOST_GUARD}
+const g=globalThis,w=typeof window!=='undefined'?window:g,d=document,DK='__agPrismDock',gD=()=>w[DK]||g[DK],sv=(k,v)=>{try{g[k]=w[k]=v}catch{}},cD=()=>{try{gD()?.destroy?.()}catch{}try{d.querySelectorAll?.('[data-testid="ag-prism-dock-host"],[data-testid="ag-prism-dock-trigger"],#ag-prism-theme-toggle,.ag-prism-theme-toast')?.forEach?.(n=>n.remove())}catch{}for(const s of'Dock DockHostTrigger DockBridges DockStore DockUiKit DockI18n DockModules DockWeProps DockWePropsHash DockWpGallery DockWpGalleryHash DockCssText DockCodeHash ThemeToggle ToggleTheme'.split(' ')){const k='__agPrism'+s;try{delete w[k];delete g[k]}catch{}}};
+const bC=__BC__,tH=__TH__,mR=()=>{if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(d.title||'')))return{ok:!1,status:'skipped-non-host'};let lC=null;try{const s=(w.__agPrism||w.__agClaudeStyle)?.getState?.();if(s?.cfg&&typeof s.cfg==='object')lC=s.cfg}catch{}const lp=lC?.prismDock;if(lp==='off'||lp===!1){cD();return{ok:!0,status:'off',skippedByLiveCfg:!0}}const gE=()=>lC||(g.__agPrismDockStore?.DEFAULT_CONFIG?{...g.__agPrismDockStore.DEFAULT_CONFIG,...bC}:bC),ex=gD();if(ex&&ex.__prismCodeHash===tH&&!ex.getState?.()?.destroyed){try{ex.sync?.(gE())}catch{}return{ok:!0,reused:!0,codeHash:tH}}cD();sv(DK+'CodeHash',tH);__RT__;const m=gD();if(m&&typeof m==='object'){m.__prismCodeHash=tH;sv(DK,m);try{m.sync?.(gE())}catch{}}return{ok:!0,status:'mounted',codeHash:tH}};
+if((needDomMarkerOnReady||!d.documentElement)&&d.addEventListener){d.addEventListener('DOMContentLoaded',()=>{try{mR()}catch{}},{once:!0});return{ok:!0,status:'deferred',codeHash:tH}}return mR()}catch(e){return __ERR_BND__(e)}`,
+    { allowMemberProps: false }
+  ).replace(/__ERR_BND__\(([^)]+)\)/, (_, v) => `{ok:!1,status: 'error', channel: 'prismDock',error:String(${v}&&${v}.message||${v}).slice(0,300),stack:String(${v}&&${v}.stack||'').slice(0,600)}`) +
+  '})()'
+);
 
 function resolveBundleRootDir(baseDir, sentinelRel, strictRoot) {
   let dir = typeof baseDir === 'string' && baseDir.trim() ? path.resolve(baseDir.trim()) : DEFAULT_ROOT_DIR;
@@ -288,13 +301,29 @@ function createPrismDockChannelBuilders({ rootDir, readConfig, detectSystemUiLoc
       const i18nChunk = compileCompactI18nChunk(i18nEntries);
       if (i18nChunk) parts.push(i18nChunk);
       if (runtimeEntries.length > 0) {
+        const hasI18n = i18nEntries.length > 0;
         const hasHostTrig = runtimeEntries.some((e) => e.rel === 'vendor/prism-dock/dock-host-trigger.js');
+        const hasBridges = runtimeEntries.some((e) => e.rel === 'vendor/prism-dock/dock-bridges.js');
+        const hasStore = runtimeEntries.some((e) => e.rel === 'vendor/prism-dock/dock-store.js');
+        const canElideEntry = (rel) => {
+          if (rel === 'vendor/prism-dock/dock-shell.js') return hasHostTrig && hasStore;
+          if (rel === 'vendor/prism-dock/dock-bridges.js') return hasI18n;
+          if (rel === 'vendor/prism-dock/dock-store.js' || rel === 'vendor/prism-dock/dock-ui-kit.js') return hasBridges;
+          return true;
+        };
         const combined = runtimeEntries.map((e) => {
           let src = fs.readFileSync(e.fullPath, 'utf8');
-          if (hasHostTrig && e.rel === 'vendor/prism-dock/dock-shell.js') {
+          if (canElideEntry(e.rel)) {
             src = src.replace(/\/\* CH20_ELIDE_START \*\/[\s\S]*?\/\* CH20_ELIDE_END \*\//g, '0');
           }
-          src = src.replace(/\bif\s*\(\s*typeof\s+module\s*===\s*'object'\s*&&\s*module\.exports\s*\)\s*module\.exports\s*=\s*[^;]+;/g, '');
+          src = src
+            .replace(/\bif\s*\(\s*typeof\s+module\s*===\s*'object'\s*(?:&&\s*module\s*)?&&\s*module\.exports\s*\)\s*module\.exports\s*=\s*[^;]+;/g, '')
+            .replace(/\bif\s*\(\s*typeof\s+globalThis\s*!==\s*'undefined'\s*&&\s*globalThis\s*&&\s*globalThis\s*!==\s*[A-Za-z_$][\w$]*\s*\)\s*globalThis\.[A-Za-z_$][\w$]*\s*=\s*[^;]+;/g, '')
+            .replace(/typeof\s+globalThis\s*!==\s*'undefined'\s*\?\s*globalThis\s*:\s*\(\s*typeof\s+window\s*!==\s*'undefined'\s*\?\s*window\s*:\s*(?:this|null|\{\})\s*\)/g, 'globalThis')
+            .replace(/typeof\s+globalThis\s*!==\s*'undefined'\s*\?\s*globalThis\s*:\s*typeof\s+window\s*!==\s*'undefined'\s*\?\s*window\s*:\s*(?:this|null|\{\})/g, 'globalThis')
+            .replace(/typeof\s+globalThis\s*!==\s*'undefined'\s*\?\s*globalThis\s*:\s*window\b/g, 'globalThis')
+            .replace(/typeof\s+globalThis\s*!==\s*'undefined'\s*\?\s*globalThis\.([A-Za-z_$][\w$]*)\s*:\s*null\b/g, 'globalThis.$1')
+            .replace(/typeof\s+globalThis\s*!==\s*'undefined'\s*\?\s*globalThis\[([^\]]+)\]\s*:\s*(?:\(\s*typeof\s+window\s*!==\s*'undefined'\s*\?\s*window\[\1\]\s*:\s*null\s*\)|null\b)/g, 'globalThis[$1]');
           return src;
         }).join(';\n');
         const minCore = minifySingleSource(combined);
@@ -350,13 +379,19 @@ function createPrismDockChannelBuilders({ rootDir, readConfig, detectSystemUiLoc
     const { minRuntime, codeHash } = readCompiledPrismDockAssets(resolvedOpts, resolvedLocale);
     if (!minRuntime || !codeHash) return '';
 
-    const bootCfgJson = serializeJsonForEval(cfg);
+    const bootCfg = {};
+    for (const [k, v] of Object.entries(cfg)) {
+      if (v === undefined) continue;
+      if (Object.prototype.hasOwnProperty.call(DEFAULT_BOOT_CFG, k) && v === DEFAULT_BOOT_CFG[k]) continue;
+      bootCfg[k] = v;
+    }
+    const bootCfgJson = serializeJsonForEval(bootCfg);
     const hashJson = serializeJsonForEval(codeHash);
 
-    return `(()=>{try{\n${CHANNEL_MAIN_FRAME_HOST_GUARD}\n` +
-      `const g=globalThis,w=typeof window!=='undefined'?window:g,d=document,DK='__agPrismDock',gD=()=>w[DK]||g[DK],sv=(k,v)=>{try{g[k]=w[k]=v}catch{}},cD=()=>{try{gD()?.destroy?.()}catch{}try{d.querySelectorAll?.('[data-testid="ag-prism-dock-host"],[data-testid="ag-prism-dock-trigger"],#ag-prism-theme-toggle,.ag-prism-theme-toast')?.forEach?.(n=>n.remove())}catch{}for(const s of'Dock DockHostTrigger DockBridges DockStore DockUiKit DockI18n DockModules DockWeProps DockWePropsHash DockWpGallery DockWpGalleryHash DockCssText DockCodeHash ThemeToggle ToggleTheme'.split(' ')){const k='__agPrism'+s;try{delete w[k];delete g[k]}catch{}}};` +
-      `const bC=${bootCfgJson};const targetHash = ${hashJson};const tH=targetHash,mR=()=>{if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(d.title||'')))return{ok:!1,status:'skipped-non-host'};let lC=null;try{const s=(w.__agPrism||w.__agClaudeStyle)?.getState?.();if(s?.cfg&&typeof s.cfg==='object')lC=s.cfg}catch{}const lp=lC?.prismDock;if(lp==='off'||lp===!1){cD();return{ok:!0,status:'off',skippedByLiveCfg:!0}}const eC=lC||bC,ex=gD();if(ex&&ex.__prismCodeHash===tH&&!ex.getState?.()?.destroyed){try{ex.sync?.(eC)}catch{}return{ok:!0,reused:!0,codeHash:tH}}cD();sv(DK+'CodeHash',tH);${minRuntime};const m=gD();if(m&&typeof m==='object'){m.__prismCodeHash=tH;sv(DK,m);try{m.sync?.(eC)}catch{}}return{ok:!0,status:'mounted',codeHash:tH}};` +
-      `if((needDomMarkerOnReady||!d.documentElement)&&d.addEventListener){d.addEventListener('DOMContentLoaded',()=>{try{mR()}catch{}},{once:!0});return{ok:!0,status:'deferred',codeHash:tH}}return mR()}catch(e){return{ok:false,status: 'error', channel: 'prismDock',error:String(e?.message||e).slice(0,300),stack:String(e?.stack||'').slice(0,600)}}})()`;
+    return DOCK_OUTER_BODY_MIN
+      .replace('__BC__', () => bootCfgJson)
+      .replace('__TH__', () => hashJson)
+      .replace('__RT__', () => minRuntime);
   }
 
   const buildMascotStageBundle = (opts = null) =>

@@ -112,7 +112,7 @@
     };
 
     const tEl = mk('span', `${P}title`, tx('title')), dEl = mk('span', `${P}desc`, tx('desc')), enSw = sw(`${T}enable`, false);
-    const thSw = mk('div', `${P}thumb`, null, { 'aria-hidden': 'true' }), thName = mk('span', `${P}thumb-name`, tx('worldCaustics')), thSub = mk('span', `${P}thumb-sub`, tx('slotDark'));
+    const thSw = mk('div', `${P}thumb`, null, { 'aria-hidden': 'true' }), thName = mk('span', `${P}thumb-name`, tx('worldCaustics')), thSub = mk('span', `${P}thumb-sub`, 'Prism Dock (Alt+Shift+P)');
     const pickB = btn('ag-cs-thought-btn', `${T}pick-btn`, tx('pickBtn')), clrB = btn('ag-cs-thought-btn', `${T}clear-btn`, tx('clearBtn'));
     const moodB = {
       auto: btn(segCls, `${T}mood-auto`, tx('moodAuto')),
@@ -163,9 +163,8 @@
     function render() {
       guard(() => {
         enSw.grp.setAttribute('data-switch-on', st.enabled ? '1' : '0'); setPr(enSw.bOn, st.enabled); setPr(enSw.bOff, !st.enabled);
-        const sl = st.activeSlot || {}, effSl = st.syncLightDarkSlot && st.slots?.dark ? st.slots.dark : sl, src = effSl.source || sl.source || {};
-        const defWorld = st.activeSlotKey === 'light' && !st.syncLightDarkSlot ? 'daylight-blinds' : 'obsidian-caustics';
-        const worldKey = WORLD_KEY[src.builtinId] || WORLD_KEY[defWorld] || 'worldCaustics';
+        const sl = st.slots?.dark || st.activeSlot || {}, src = sl.source || {};
+        const worldKey = WORLD_KEY[src.builtinId] || 'worldCaustics';
         const displayName = src.kind === 'builtin'
           ? tx(worldKey)
           : src.kind === 'steam' && src.steamId
@@ -180,7 +179,7 @@
                     ? baseName(st.mediaPath)
                     : tx('noSource');
         thName.textContent = displayName;
-        thSub.textContent = tx(st.syncLightDarkSlot ? 'slotSync' : st.activeSlotKey === 'light' ? 'slotLight' : 'slotDark');
+        thSub.textContent = 'Prism Dock (Alt+Shift+P)';
         if (st.swatches?.[0]?.hex) thSw.style.backgroundImage = `linear-gradient(135deg,#12151f 0%,${st.swatches[0].hex} 100%)`;
 
         const mood = ['auto', 'editorial', 'focus', 'immersive'].includes(sl.directorMood) ? sl.directorMood : 'auto';
@@ -190,7 +189,7 @@
 
         const num = (v, fb) => (Number.isFinite(Number(v)) ? Number(v) : fb);
         const op = num(sl.exposure ?? st.opacity, 0.36), bl = num(sl.blurPx ?? st.blurPx, 0), dm = num(st.dimOverlay, 0.45);
-        const coDef = st.activeSlotKey === 'light' ? 0.66 : 0.52;
+        const coDef = 0.52;
         const co = st.convOverlay === null || st.convOverlay === undefined ? coDef : num(st.convOverlay, coDef);
         opC.inp.value = String(op); opC.val.textContent = `${Math.round(op * 100)}%`;
         blC.inp.value = String(bl); blC.val.textContent = `${Math.round(bl)}`;
@@ -239,7 +238,7 @@
         (src.kind === 'steam' && src.steamId ? `steam:${src.steamId}` : '') ||
         (src.kind === 'local' ? (src.assetId ? `local:${src.assetId}` : src.path ? `path:${String(src.path).toLowerCase()}` : '') : '') ||
         (st.mediaPath ? `path:${String(st.mediaPath).toLowerCase()}` : '') ||
-        `builtin:${src.builtinId || (sk === 'light' ? 'daylight-blinds' : 'obsidian-caustics')}`;
+        `builtin:${src.builtinId || 'obsidian-caustics'}`;
       if (!mk || mk.length > 512 || mk === '__proto__' || mk === 'constructor' || mk === 'prototype') return null;
       const adv = nextSlot?.advanced || {};
       const fm = adv.focalMode === 'left' || adv.focalMode === 'center' || adv.focalMode === 'right' ? adv.focalMode : 'auto';
@@ -265,7 +264,7 @@
     on(enSw.bOff, 'click', () => void savePatch({ enabled: false }));
     for (const [k, b] of Object.entries(moodB)) {
       on(b, 'click', () => {
-        const sk = st.activeSlotKey || 'dark', cs = st.slots?.[sk] || st.activeSlot || {}, ns = { ...cs, directorMood: k };
+        const sk = 'dark', cs = st.slots?.dark || st.activeSlot || {}, ns = { ...cs, directorMood: k };
         const rec = buildRecipePatch(sk, ns);
         getC()?.previewVisualVars?.({ directorMood: k });
         void savePatch({ enabled: true, slot: sk, slots: { [sk]: ns }, ...(rec ? { mediaRecipes: rec } : {}) }, { silentBusy: true });
@@ -279,7 +278,7 @@
       try { await fn(b); } finally { busy = false; render(); }
     };
     on(pickB, 'click', () => void runB('stPicking', async (b) => {
-      const res = await b.pickMedia({ autoEnable: true, slot: st.activeSlotKey || 'dark' });
+      const res = await b.pickMedia({ autoEnable: true, slot: 'dark' });
       if (res?.canceled) setSt('idle', 'stCanceled');
       else if (res?.manualRequired) { compatOpen = true; cmpBox.setAttribute('data-open', '1'); foldB.textContent = `${tx('moreFold')} ▴`; setSt('warn', 'stManualLinux'); try { pInp.focus?.(); } catch {} }
       else if (res?.ok && res.config) { custSt = null; pInp.value = res.config.mediaPath || ''; applyCfg(res.config); }
@@ -298,7 +297,7 @@
       on(ctrl.inp, 'change', () => {
         const v = Number(ctrl.inp.value);
         if (!Number.isFinite(v)) return;
-        const sk = st.activeSlotKey || 'dark', cs = st.slots?.[sk] || st.activeSlot || {};
+        const sk = 'dark', cs = st.slots?.dark || st.activeSlot || {};
         const ns = { ...cs, ...(key === 'opacity' ? { exposure: v } : key === 'blurPx' ? { blurPx: v } : {}) };
         const rec = buildRecipePatch(sk, ns);
         void savePatch({ slot: sk, [key]: v, ...(rec ? { mediaRecipes: rec } : {}) }, { silentBusy: true });
@@ -308,7 +307,7 @@
     bindSl(blC, 'blurPx', (v) => `${Math.round(v)}`);
     bindSl(dmC, 'dimOverlay', (v) => `${Math.round(v * 100)}%`);
     bindSl(coC, 'convOverlay', (v) => `${Math.round(v * 100)}%`);
-    for (const [b, f] of [[covB, 'cover'], [conB, 'contain']]) on(b, 'click', () => { getC()?.previewVisualVars?.({ fit: f }); void savePatch({ slot: st.activeSlotKey || 'dark', fit: f }, { silentBusy: true }); });
+    for (const [b, f] of [[covB, 'cover'], [conB, 'contain']]) on(b, 'click', () => { getC()?.previewVisualVars?.({ fit: f }); void savePatch({ slot: 'dark', fit: f }, { silentBusy: true }); });
     for (const [b, v] of [[pzSw.bOn, true], [pzSw.bOff, false]]) on(b, 'click', () => void savePatch({ pauseOnBlur: v }, { silentBusy: true }));
 
     let unsub = null; const c = getC();

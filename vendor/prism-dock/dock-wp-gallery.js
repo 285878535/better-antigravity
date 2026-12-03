@@ -10,8 +10,8 @@ const _st=(f,ms)=>(G.setTimeout||setTimeout)(f,ms),_ct=(id)=>{try{(G.clearTimeou
 const getF=()=>{const x=gw('__agPrismDockWpGalleryFilter');if(x)return x;try{if(typeof require==='function')return require('./dock-wp-gallery-filter.js');}catch{}return null;};
 const K='z1Title|z1Sub|z1SteamLight|z2Title|z2Sub|engReady|engNeed|steamDirSummary|dlcStripDesc|dlcDownloadBtn|dlcDownloadFor|dlcZipApply|pendingBadge|phaseConnecting|phaseDownloading|phaseVerifying|phaseExtracting|errTitle|errNet|errHttp|errSha|errWin|errZip|errGeneric|errRetry|dlcAutoApplied|dlcManageBtn|dlcUninstTitle|dlcUninstDesc|dlcUninstPurge|dlcUninstConfirm|dlcOpenAbout|webSectionTitle|webBadge|webUnsupportedToast'.split('|');
 const ROWS={
-  'zh-CN':'开箱即用 · 轻量壁纸|即点即用 · 低占用 · 零额外进程|Steam 轻量媒体|Wallpaper 引擎专区|Steam 实时动态场景 · 完整参数定制 · 较高 GPU 占用|引擎已就绪|需引擎拓展模块|创意工坊目录|需轻量引擎拓展 (~25 MB)，随时可卸载，不改桌面与 Steam 文件。|下载并启用 (~25 MB)|下载并启用，随后应用《{title}》|导入启用|待自动应用|正在连接下载…|正在下载… {info}|正在校验完整性…|正在解压启用…|引擎模块安装未完成|网络连接超时，请检查网络或代理后重试。|下载节点异常，请重试或改用离线 ZIP。|完整性校验未通过，已中止，请重试。|仅支持 Windows 系统。|离线 ZIP 无效或格式不符，请核对官方包。|安装遇临时异常，现有配置未变，请重试。|一键重试|引擎就绪，正在应用《{title}》|管理 / 卸载引擎扩展|卸载场景引擎扩展|仅移除 ~25 MB 拓展与缓存并重置场景槽位，不改桌面与 Steam 文件。|同时清除个人场景调参偏好|确认卸载|系统 → 关于|网页壁纸（暂不支持）|网页 · 暂不支持|因安全沙箱策略，暂不支持 Steam 网页壁纸。',
-  'zh-TW':'開箱即用 · 輕量桌布|即點即用 · 低佔用 · 零額外程序|Steam 輕量媒體|Wallpaper 引擎專區|Steam 即時動態場景 · 完整參數自訂 · 較高 GPU 佔用|引擎已就緒|需引擎擴充模組|工作坊目錄|需輕量引擎擴充 (~25 MB)，隨時可移除，不改桌面與 Steam 檔案。|下載並啟用 (~25 MB)|下載並啟用，隨後套用《{title}》|匯入啟用|待自動套用|正在連線下載…|正在下載… {info}|正在驗證完整性…|正在解壓啟用…|引擎模組安裝未完成|網路連線逾時，請檢查網路或代理後重試。|下載節點異常，請重試或改用離線 ZIP。|完整性驗證未通過，已中止，請重試。|僅支援 Windows 系統。|離線 ZIP 無效或格式不符，請核對官方包。|安裝遇暫時異常，現有設定未變，請重試。|一鍵重試|引擎就緒，正在套用《{title}》|管理 / 移除引擎擴充|移除場景引擎擴充|僅移除 ~25 MB 擴充與快取並重設場景槽位，不改桌面與 Steam 檔案。|同時清除個人場景調參偏好|確認移除|系統 → 關於|網頁桌布（暫不支援）|網頁 · 暫不支援|因安全沙箱原則，暫不支持 Steam 網頁桌布。',
+  'zh-CN':'开箱即用 · 轻量壁纸|即点即用 · 低占用 · 零额外进程|Steam 轻量媒体|Wallpaper 引擎专区|Steam 实时动态场景 · 完整参数定制 · 较高 GPU 占用|引擎已就绪|需引擎拓展模块|创意工坊目录|需轻量引擎扩展包 (~25 MB)，随时可卸载，不改桌面与 Steam 文件。|下载并启用 (~25 MB)|下载并启用，随后应用《{title}》|导入启用|待自动应用|正在连接下载…|正在下载… {info}|正在校验完整性…|正在解压启用…|引擎模块安装未完成|网络连接超时，请检查网络或代理后重试。|下载节点异常，请重试或改用离线 ZIP。|完整性校验未通过，已中止，请重试。|仅支持 Windows 系统。|离线 ZIP 无效或格式不符，请核对官方包。|安装遇临时异常，现有配置未变，请重试。|一键重试|引擎就绪，正在应用《{title}》|管理 / 卸载引擎扩展包|卸载场景引擎扩展包|仅移除 ~25 MB 扩展包与缓存并重置动态场景壁纸，不改桌面与 Steam 文件。|同时清除个人场景调参偏好|确认卸载|系统 → 关于|网页壁纸（暂不支持）|网页 · 暂不支持|因安全沙箱策略，暂不支持 Steam 网页壁纸。',
+  'zh-TW':'開箱即用 · 輕量桌布|即點即用 · 低佔用 · 零額外程序|Steam 輕量媒體|Wallpaper 引擎專區|Steam 即時動態場景 · 完整參數自訂 · 較高 GPU 佔用|引擎已就緒|需引擎擴充模組|工作坊目錄|需輕量引擎擴充包 (~25 MB)，隨時可移除，不改桌面與 Steam 檔案。|下載並啟用 (~25 MB)|下載並啟用，隨後套用《{title}》|匯入啟用|待自動套用|正在連線下載…|正在下載… {info}|正在驗證完整性…|正在解壓啟用…|引擎擴充包安裝未完成|網路連線逾時，請檢查網路或代理後重試。|下載節點異常，請重試或改用離線 ZIP。|完整性驗證未通過，已中止，請重試。|僅支援 Windows 系統。|離線 ZIP 無效或格式不符，請核對官方包。|安裝遇暫時異常，現有設定未變，請重試。|一鍵重試|引擎就緒，正在套用《{title}》|管理 / 移除引擎擴充包|移除場景引擎擴充包|僅移除 ~25 MB 擴充包與快取並重設動態場景桌布，不改桌面與 Steam 檔案。|同時清除個人場景調參偏好|確認移除|系統 → 關於|網頁桌布（暫不支援）|網頁 · 暫不支援|因安全沙箱原則，暫不支持 Steam 網頁桌布。',
   en:'Ready to Use · Lightweight|Instant · Low load · No extra process|Steam Lightweight Media|Wallpaper Engine Zone|Live Steam scenes · Full controls · Higher GPU|Engine Ready|Engine Add-on Needed|Workshop Folder|Needs ~25 MB add-on. Uninstall anytime; desktop & Steam stay untouched.|Download & Enable (~25 MB)|Enable & apply "{title}"|Import|Pending Apply|Connecting...|Downloading... {info}|Verifying...|Extracting...|Install Failed|Connection timed out. Check network & retry.|Server error. Retry or import a ZIP.|Integrity check failed; aborted safely. Retry.|Windows only.|Invalid or incompatible ZIP package.|Temporary error. Settings unchanged.|Retry Now|Engine ready, applying "{title}"|Manage / Uninstall Engine|Uninstall Scene Engine|Removes ~25 MB add-on & cache, resetting scene slots. Desktop & Steam untouched.|Also clear scene parameters & preferences|Uninstall|System -> About|Web Wallpapers (Unsupported)|Web · Unsupported|Steam Web wallpapers are unsupported under sandbox policy.',
   ja:'すぐ使える · 軽量壁紙|即時再生 · 低負荷 · 追加プロセス不要|Steam 軽量メディア|Wallpaper エンジン専用|ライブシーン · 詳細設定 · 高 GPU|エンジン準備完了|エンジン拡張が必要|ワークショップ設定|約 25 MB 拡張が必要。いつでも削除可、Steam 等は無変更。|ダウンロードして有効化 (~25 MB)|有効化して「{title}」を適用|導入|自動適用待ち|接続中…|ダウンロード中… {info}|検証中…|展開中…|導入失敗|接続タイムアウト。ネットワーク確認後に再試行。|サーバー異常。再試行か ZIP 導入をお試しください。|整合性検証に失敗し中止しました。再試行してください。|Windows 専用です。|無効な ZIP パッケージです。|一時エラー。既存設定は保持されます。|再試行|準備完了、「{title}」を適用中|エンジン拡張の管理 / 削除|シーンエンジン拡張を削除|約 25 MB 拡張とキャッシュのみ削除し既定へ戻します。Steam 等は無変更。|シーン壁紙のパラメーターと設定も削除|削除する|システム → 情報|Web 壁紙（未対応）|Web · 未対応|サンドボックス方針により Steam Web 壁紙は未対応です。',
   ko:'바로 사용 · 경량 배경|즉시 재생 · 저부하 · 추가 프로세스 없음|Steam 경량 미디어|Wallpaper 엔진 전용|실시간 장면 · 세부 설정 · 높은 GPU|엔진 준비 완료|엔진 확장 필요|창작마당 폴더|약 25 MB 확장 필요. 언제든 삭제 가능, 바탕화면/Steam 안전.|다운로드 및 활성화 (~25 MB)|활성화 후 "{title}" 적용|가져오기|자동 적용 대기|연결 중…|다운로드 중… {info}|검증 중…|압축 해제 중…|설치 실패|연결 시간 초과. 네트워크 확인 후 재시도하세요.|서버 오류. 재시도하거나 ZIP을 가져오세요.|무결성 검증 실패로 중단됨. 재시도하세요.|Windows 전용입니다.|유효하지 않은 ZIP입니다.|일시 오류. 기존 설정은 유지됩니다.|다시 시도|준비 완료, "{title}" 적용 중|엔진 확장 관리 / 제거|장면 엔진 확장 제거|약 25 MB 확장과 캐시만 삭제하고 슬롯을 초기화합니다. Steam 안전.|장면 매개변수와 설정도 함께 삭제|제거|시스템 -> 정보|웹 배경화면 (미지원)|웹 · 미지원|보안 샌드박스 정책상 Steam 웹 배경은 미지원입니다.',
@@ -50,9 +50,14 @@ function sDlc(redraw=true){
   const c=g.c,ui=g.b.state,ep=Number(c?.state?.dlcEpoch||0);if(ui.ep!==ep){ui.ep=ep;ui.dlcChk=false;}
   if(!Fn(c?.callDock))return Promise.resolve(ui.dlcOk);
   return Promise.resolve(c.callDock('dlc-state',{})).then((r)=>{
-    ui.dlcPackMeta=(A(r?.packs)&&r.packs.find((p)=>p?.id===DLC_ID))||(A(r?.installed)&&r.installed.find((p)=>p?.id===DLC_ID))||null;
-    const ok=!!(r&&((A(r.installed)&&r.installed.some((p)=>p?.id===DLC_ID))||(A(r.packs)&&r.packs.some((p)=>p?.id===DLC_ID&&p.installed))));
-    const was=ui.dlcOk,ch=was!==ok||!ui.dlcChk;ui.dlcOk=ok;ui.dlcChk=true;
+    const pk=(A(r?.packs)&&r.packs.find((p)=>p?.id===DLC_ID))||(A(r?.installed)&&r.installed.find((p)=>p?.id===DLC_ID))||null;
+    ui.dlcPackMeta=pk;
+    const rawInst=!!(r&&((pk&&pk.installed!==false)||(A(r.installed)&&r.installed.some((p)=>p?.id===DLC_ID))));
+    const crp=!!(pk&&(pk.corrupted||pk.status==='corrupted'));
+    const dis=!!(pk&&(pk.enabled===false||pk.disabled===true||pk.sleeping===true||pk.status==='disabled'||pk.status==='sleeping'));
+    const ok=rawInst&&!crp&&!dis;
+    const nextSt=ok?'ready':(crp?'corrupted':(rawInst&&dis?'disabled':'missing'));
+    const was=ui.dlcOk,wasSt=ui.dlcStatus,ch=was!==ok||wasSt!==nextSt||!ui.dlcChk;ui.dlcOk=ok;ui.dlcStatus=nextSt;ui.dlcChk=true;
     if(ok&&!g.in){rstP();g.er='';g.eh=null;}else if(!ok&&was)g.sc='';
     g.b.onDlcStateChanged?.(c,ok);if(ch&&redraw&&alive())uSt();return ok;
   }).catch(()=>ui.dlcOk);
@@ -93,29 +98,32 @@ async function rIns(mode,zipArg){
     const pl=async()=>{if(!g.in||g.pK!==tk)return;try{const st=await c.callDock('dlc-install-status',{id:DLC_ID});if(g.in&&g.pK===tk&&st&&st.ok!==false&&st.phase&&st.phase!=='idle'){g.pg={phase:st.phase,receivedBytes:+st.receivedBytes||0,totalBytes:+st.totalBytes||0,percent:+st.percent||0};const pb=q(g.h,'dlc-progress'),f=pb?.querySelector?.('.we-prog-fill'),t=q(g.h,'dlc-progress-text');pb?.setAttribute?.('data-phase',g.pg.phase);if(f?.style)f.style.width=pPct(g.pg)+'%';if(t)t.textContent=pLbl(g.pg);}}catch{}if(g.in&&g.pK===tk)g.pT=_st(pl,POLL_MS);};
     g.pT=_st(pl,POLL_MS);
   }
-  const lc=!!(ui.dlcPackMeta&&!ui.dlcPackMeta.url&&ui.dlcPackMeta.localBridgeSupported);let r=null;
-  try{r=mode==='zip'?await c.callDock('dlc-import-zip',{zipPath:zipArg}):await c.callDock('dlc-install',lc?{packId:DLC_ID,localBridge:true}:{packId:DLC_ID});}
+  const lc=!!(ui.dlcPackMeta&&!ui.dlcPackMeta.url&&ui.dlcPackMeta.localBridgeSupported),rep=mode==='repair';let r=null;
+  try{r=mode==='zip'?await c.callDock('dlc-import-zip',{zipPath:zipArg}):await c.callDock('dlc-install',lc?{packId:DLC_ID,localBridge:true,...(rep?{repair:true,forceLocalReceipt:true}:null)}:{packId:DLC_ID,...(rep?{repair:true,forceRemote:true}:null)});}
   catch(e){r={ok:false,error:S(e?.message||(mode==='zip'?'zip_error':'network_error'))};}finally{stopPoll();g.in=false;}
   if(r&&r.ok!==false){
-    ui.dlcOk=ui.dlcChk=true;g.er='';g.eh=null;g.zp=false;g.b.onDlcStateChanged?.(c,true);
+    ui.dlcOk=ui.dlcChk=true;ui.dlcStatus='ready';g.er='';g.eh=null;g.zp=false;g.b.onDlcStateChanged?.(c,true);
     const ok=!!(sn.id&&g.cg===sn.gen&&g.pi===sn.id&&alive()&&cSl()===sn.slot);rstP();
     if(ok){uSt();const ar=await apSc({id:sn.id,title:sn.title,type:'scene'},sn.slot);if(ar&&ar.ok!==false&&!ar.requiresSceneDlc&&alive())c.toast?.(fmt(lt(c,'dlcAutoApplied'),{title:sn.title||sn.id}),'ok');}
     else if(alive()){uSt();if(!sn.id)c.toast?.(tx('dock.sys.dlcInstalledToast'),'ok');}
   }else{g.eh=O(r?.humanError)&&(r.humanError.what||r.humanError.why||r.humanError.action)?r.humanError:null;g.er=g.eh?S(g.eh.what||''):mErr(r?.error||r?.code||(mode==='zip'?'invalid_zip':''));if(alive())uSt();}
 }
 const mkEN=(he,fb)=>{const fm=getF();return fm?.makeHumanErrNodes?fm.makeHumanErrNodes(g.c,g.b,he,fb):(O(he)&&(he.what||he.why||he.action)?[['err-what',he.what],['err-why',he.why],['err-action',he.action]].filter((x)=>x[1]).map(([cl,v])=>mk('div',{class:cl,text:S(v)})):[pD(fb)]);};
+const badgeMeta=(c,ui)=>ui.dlcOk?['micro-badge is-ok',lt(c,'engReady')]:ui.dlcStatus==='corrupted'?['micro-badge is-warn',tx('dlcStateCorrupted',lt(c,'engNeed'))]:ui.dlcStatus==='disabled'?['micro-badge is-muted',tx('dlcStateInactive',lt(c,'engNeed'))]:['micro-badge is-warn',lt(c,'engNeed')];
 function rUsl(host){
-  const c=g.c,wOk=isWin(c),gd=!!(g.pi||g.in||g.er||g.eh||g.zp),dis=g.in?{disabled:true}:null;
+  const c=g.c,ui=g.b.state,wOk=isWin(c),crp=ui.dlcStatus==='corrupted',gd=!!(g.pi||g.in||g.er||g.eh||g.zp||crp),dis=g.in?{disabled:true}:null;
   const{cfg}=g.b.getWp(c),showDlc=getF()?.isShowDlc?getF().isShowDlc(c,cfg):(cfg?.showDownloadableContent!==false&&c?.state?.config?.showDownloadableContent!==false);
   if(!gd&&!showDlc)return;
-  const mkI=()=>bt(g.in?'btn-primary is-loading':'p',g.pt?fmt(lt(c,'dlcDownloadFor'),{title:g.pt}):lt(c,'dlcDownloadBtn'),()=>void rIns('dlc'),{...dis,...td('scene-dlc-install')});
+  const mkI=()=>bt(g.in?'btn-primary is-loading':'p',crp?tx('dlcBtnRepair',lt(c,'dlcDownloadBtn')):(g.pt?fmt(lt(c,'dlcDownloadFor'),{title:g.pt}):lt(c,'dlcDownloadBtn')),()=>void rIns(crp?'repair':'dlc'),{...dis,...td(crp?'dlc-repair':'scene-dlc-install')});
   const mkZ=()=>bt('s',tx('sysDlcImportZip'),()=>{g.zp=!g.zp;uSt();},{...dis,...td('dlc-import-toggle')});
+  const mkF=()=>bt('btn-danger-quiet',tx('dlcBtnForceUninst',lt(c,'dlcUninstConfirm')),()=>openDlcUninstallModal(c,g.b),{...dis,...td('dlc-force-uninstall')});
   const desc=wOk?(showDlc?lt(c,'dlcStripDesc'):tx('wpSceneDlcHiddenHint',lt(c,'dlcStripDesc'))):tx('wpSceneDlcWinOnly');
   if(!gd){const a=dv('dock-btn-row',wOk?[mkI(),mkZ()]:[]);host.appendChild(dv('wp-dlc-strip',[pD(desc),a.firstChild?a:null],'dlc-strip'));return;}
-  const ks=[dv('we-dlc-banner-head',[sp('we-dlc-banner-title',g.pt?`${g.pt} \u00b7 ${tx('wpSceneDlcTitle')}`:tx('wpSceneDlcTitle')),sp('micro-badge is-warn',lt(c,'engNeed'))]),pD(desc)];
+  const [bCl,bTx]=badgeMeta(c,ui);
+  const ks=[dv('we-dlc-banner-head',[sp('we-dlc-banner-title',g.pt?`${g.pt} \u00b7 ${tx('wpSceneDlcTitle')}`:tx('wpSceneDlcTitle')),sp(bCl,bTx)]),pD(desc)];
   if(g.in)ks.push(dv('wp-dlc-progress',[dv('telemetry-bar-track',[dv('telemetry-bar-fill we-prog-fill',null,{style:{width:pPct(g.pg)+'%'}})]),dv('we-prog-text ctrl-desc',null,{...td('dlc-progress-text'),text:pLbl(g.pg)})],{...td('dlc-progress'),'data-phase':g.pg.phase}));
-  if(g.er||g.eh)ks.push(dv('wp-dlc-error',[dv('wp-dlc-error-title',null,{text:lt(c,'errTitle')}),...mkEN(g.eh,g.er),dv('dock-btn-row',[bt('p',lt(c,'errRetry'),()=>void rIns('dlc'),'dlc-retry'),mkZ(),bt('g',tx('actClose'),()=>{g.er='';g.eh=null;rstP();g.zp=false;uSt();})])],{role:'alert',...td('dlc-error')}));
-  else{const a=wOk?(showDlc?[mkI(),mkZ()]:[mkZ()]):[];if(!g.in)a.push(bt('g',tx('actClose'),()=>{rstP();g.zp=false;uSt();}));if(a.length)ks.push(dv('dock-btn-row',a));}
+  if(g.er||g.eh)ks.push(dv('wp-dlc-error',[dv('wp-dlc-error-title',null,{text:lt(c,'errTitle')}),...mkEN(g.eh,g.er),dv('dock-btn-row',[bt('p',lt(c,'errRetry'),()=>void rIns(crp?'repair':'dlc'),'dlc-retry'),mkZ(),...(crp?[mkF()]:[]),bt('g',tx('actClose'),()=>{g.er='';g.eh=null;rstP();g.zp=false;uSt();})])],{role:'alert',...td('dlc-error')}));
+  else{const a=wOk?(showDlc?[mkI(),mkZ(),...(crp?[mkF()]:[])]:[mkZ(),...(crp?[mkF()]:[])]):(crp?[mkF()]:[]);if(!g.in&&!crp)a.push(bt('g',tx('actClose'),()=>{rstP();g.zp=false;uSt();}));if(a.length)ks.push(dv('dock-btn-row',a));}
   if(g.zp&&!g.in){const ip=mkInp('',tx('dock.sys.dlcZipPh'),'dlc-zip-input',(el)=>void rIns('zip',el.value));ks.push(dv('wp-dlc-zip-row',[ip,bt('s',lt(c,'dlcZipApply'),()=>void rIns('zip',ip.value),'dlc-zip-submit')]));}
   host.appendChild(dv('we-dlc-banner wp-dlc-guide',ks,'scene-dlc-banner'));
 }
@@ -154,7 +162,7 @@ function uSt(){
   const z1=q(box,'zone-light');
   if(z1){const oL=q(z1,'steam-light-block');unobs(oL);oL?.remove?.();if(lt0.length){const b=sG(wp,cfg,eff,src,fav,sr,lt0,'steam-light-block','steam-light-grid','z1SteamLight'),rc=z1.querySelector?.('[data-dock-section="wp-recent"]');if(rc&&rc.parentNode===z1&&Fn(z1.insertBefore))z1.insertBefore(b,rc);else z1.appendChild(b);}}
   const z2=q(box,'zone-engine');if(!z2)return;
-  const bg=q(z2,'engine-status-badge');if(bg){bg.className=br.state.dlcOk?'micro-badge is-ok':'micro-badge is-warn';bg.textContent=lt(c,br.state.dlcOk?'engReady':'engNeed');}
+  const bg=q(z2,'engine-status-badge');if(bg){const[bCl,bTx]=badgeMeta(c,br.state);bg.className=bCl;bg.textContent=bTx;}
   const st=q(z2,'steam-status');if(st)st.textContent=br.state.steamBusy?tx('wpScanning'):its.length?S(its.length):wp?.steam?.authorized&&wp?.steam?.authorizedRoot?(wp.steam.scanned?'0':tx('wpSteamScan')):'';
   for(const k of['steam-grid','steam-web-block']){const o=q(z2,k);unobs(o);o?.remove?.();}
   mntS(z2);
@@ -177,7 +185,7 @@ function openDlcUninstallModal(c,br){
   const onConfirm=async()=>{
     if(!Fn(c.callDock))return false;br.clearNode(er);
     const fail=(r)=>{const he=r?.humanError;for(const n of mkEN(he,tx('dock.sys.dlcRemoveFail')))er.appendChild(n);const fm=getF();if(O(he)&&he.what)c.toast?.(S(he.what),'err');else if(fm?.showErr)fm.showErr(c,r||{code:'dlc_files_locked'});else c.toast?.(tx('dock.sys.dlcRemoveFail'),'err');return false;};
-    try{const r=await c.callDock('dlc-uninstall',{packId:DLC_ID,id:DLC_ID,purgePrefs:!!cb.checked});if(!r||r.ok===false)return fail(r);br.state.dlcOk=false;br.state.dlcChk=true;br.state.activeSceneId='';clrPend();weP()?.disposeActive?.();br.onDlcStateChanged?.(c,false);c.toast?.(tx('dock.sys.dlcRemoved'),'ok');if(g.h)uSt();c.refresh?.();return true;}catch{return fail(null);}
+    try{const r=await c.callDock('dlc-uninstall',{packId:DLC_ID,id:DLC_ID,purgePrefs:!!cb.checked});if(!r||r.ok===false)return fail(r);br.state.dlcOk=false;br.state.dlcStatus='missing';br.state.dlcChk=true;br.state.activeSceneId='';clrPend();weP()?.disposeActive?.();br.onDlcStateChanged?.(c,false);c.toast?.(tx('dock.sys.dlcRemoved'),'ok');if(g.h)uSt();c.refresh?.();return true;}catch{return fail(null);}
   };
   if(Fn(c.openModal))h=c.openModal({title:lt(c,'dlcUninstTitle'),content:dv('dock-modal-stack',kids),body:desc,confirmText:lt(c,'dlcUninstConfirm'),cancelText:tx('confirmCancel'),danger:true,onConfirm});else void onConfirm();
 }
@@ -191,8 +199,9 @@ function renderGallery(ct,c,br){
   g.fBar=fm?.renderFilterBar?fm.renderFilterBar(c,br,ui,applyFilter):null;
   if(g.fBar)ct.appendChild(g.fBar);
   const z1=fm?.buildZone1?fm.buildZone1(c,br,ctxObj):mk('section',{class:'dock-group wp-zone wp-zone-light',...td('zone-light')},[]);
+  const[bCl,bTx]=badgeMeta(c,ui);
   const z2=mk('section',{class:'dock-group wp-zone wp-zone-engine','data-dock-section':'wp-steam','data-prism-control':'wp.steam',...td('zone-engine')},[
-    dv('wp-zone-head',[dv('wp-zone-title-wrap',[mk('h3',{class:'wp-zone-title',text:lt(c,'z2Title')}),mk('p',{class:'wp-zone-sub',text:lt(c,'z2Sub')})]),sp(ui.dlcOk?'micro-badge is-ok':'micro-badge is-warn',lt(c,ui.dlcOk?'engReady':'engNeed'),'engine-status-badge')]),
+    dv('wp-zone-head',[dv('wp-zone-title-wrap',[mk('h3',{class:'wp-zone-title',text:lt(c,'z2Title')}),mk('p',{class:'wp-zone-sub',text:lt(c,'z2Sub')})]),sp(bCl,bTx,'engine-status-badge')]),
     fm?.buildSteamDirFold?fm.buildSteamDirFold(c,br,ctxObj):null,
   ]);
   ct.appendChild(z1);ct.appendChild(z2);uSt();aSc();
@@ -200,7 +209,7 @@ function renderGallery(ct,c,br){
 const openDisableModal=(c,br)=>{const fn=c?.disableModuleWithUndo||c?.bridges?.disableModuleWithUndo||gw('__agPrismDockBridges')?.disableModuleWithUndo;return Fn(fn)?fn({ctx:c,moduleId:'wallpaper',moduleLabel:br?.tx?br.tx(c,'tabWallpaper','Wallpaper'):'Wallpaper',fallbackTab:'appearance'}):null;};
 function syncFooter(c,br){
   const a=br?.state?.footerEl?.querySelector?.('.dock-footer-actions');if(!a)return;
-  const o=q(a,'dlc-manage-btn');if(!br.state.dlcOk)return o?.remove?.();
+  const o=q(a,'dlc-manage-btn'),canM=!!(br.state.dlcOk||br.state.dlcStatus==='corrupted'||br.state.dlcStatus==='disabled');if(!canM)return o?.remove?.();
   const lbl=lt(c,'dlcManageBtn');if(o){o.textContent=lbl;return;}
   g.c=c;g.b=br;const b=bt('g',lbl,()=>openDlcUninstallModal(c,br),'dlc-manage-btn'),d=q(a,'disable-btn');
   if(d&&d.parentNode===a&&Fn(a.insertBefore))a.insertBefore(b,d);else a.appendChild(b);

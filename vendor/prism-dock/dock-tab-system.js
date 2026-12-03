@@ -1,121 +1,127 @@
-// Obsidian Prism Dock -- System Tab (Subtabs: Modules & Extensions | General & About)
-(function(r,f){'use strict';
-const a=f(),g=r||(typeof globalThis!=='undefined'?globalThis:typeof window!=='undefined'?window:{});
-g.__agPrismDockModules=g.__agPrismDockModules||{};g.__agPrismDockModules.system=a;
-if(typeof window!=='undefined'&&window&&window!==g)window.__agPrismDockModules=g.__agPrismDockModules;
-if(typeof module==='object'&&module.exports)module.exports=a;
-})(typeof globalThis!=='undefined'?globalThis:typeof window!=='undefined'?window:this,function(){'use strict';
-const LANGS='auto|Auto;zh-CN|简体中文 (zh-CN);zh-TW|繁體中文 (zh-TW);en|English (en);ja|日本語 (ja);ko|한국어 (ko);es|Español (es);fr|Français (fr);de|Deutsch (de);tr|Türkçe (tr)'.split(';').map((x)=>x.split('|'));
-const gD=(c,x)=>x?.doc||c?.ownerDocument||(typeof document!=='undefined'?document:null);
-const gB=(x)=>x?.bridges||(typeof globalThis!=='undefined'?globalThis.__agPrismDockBridges:null)||(typeof window!=='undefined'?window.__agPrismDockBridges:null);
-const gK=(x)=>x?.uiKit||(typeof globalThis!=='undefined'?globalThis.__agPrismDockUiKit:null)||(typeof window!=='undefined'?window.__agPrismDockUiKit:null);
-const gC=(x)=>x?.state?.config||x?.state?.cfg||x?.cfg||x?.config||{};
-const t=(x,k,v)=>{if(typeof x?.t==='function'){try{const r=x.t(k,v);if(typeof r==='string'&&r&&r!==k)return r;}catch{}}return typeof v==='string'?v:k;};
-const clr=(n)=>{if(n)n.replaceChildren?n.replaceChildren():(n.textContent='');};
-const mk=(d,tag,cls,txt,at,ks)=>{const n=d.createElement(tag);if(cls)n.className=cls;if(txt!=null&&txt!=='')n.textContent=String(txt);if(at)for(const[k,v]of Object.entries(at))if(v!=null&&v!==false)n.setAttribute(k,v===true?'':String(v));if(ks)for(const c of ks)if(c)n.appendChild(c);return n;};
-const setC=(x,k,v)=>{try{gC(x)[k]=v;}catch{}if(typeof x?.patchConfig==='function')return Promise.resolve(x.patchConfig({[k]:v}));const fn=x?.setSetting||x?.updateSetting||x?.saveSetting;return typeof fn==='function'?Promise.resolve(fn.call(x,k,v)):Promise.resolve({ok:true});};
-const cd=(x,a,p)=>Promise.resolve(x?.callDock?x.callDock(a,p||{}):gB(x)?.callDock?.(a,p||{},x?.win)||{ok:false,offline:true});
-const cr=(x,a,p)=>Promise.resolve(x?.callRepo?x.callRepo(a,p||{}):gB(x)?.callRepo?.(a,p||{},x?.win,x?.state)||{ok:false,offline:true});
-const er=(x,e,cb)=>x?.showHumanError?x.showHumanError(e,cb?{onRetry:cb}:{}):gB(x)?.showHumanError?.(e,{ctx:x,onRetry:cb});
-const subMod=(gk,rp,fk)=>{const g=typeof globalThis!=='undefined'?globalThis:null,w=typeof window!=='undefined'?window:null,f=g?.[gk]||w?.[gk];if(typeof f?.[fk]==='function')return f;if(typeof module==='object'&&typeof require==='function'){try{const m=require(rp);if(typeof m?.[fk]==='function')return m;}catch{}}return null;};
-const mkSw=(d,on,al,cb,at,th)=>{const b=mk(d,'button','dock-switch'+(on?' is-on':''),'',{type:'button',role:'switch','aria-checked':on?'true':'false','aria-label':al||'',...at},th?[mk(d,'span','dock-switch-thumb')]:0);b.addEventListener('click',(ev)=>{ev?.stopPropagation?.();const nx=b.getAttribute('aria-checked')!=='true';if(th){b.setAttribute('aria-checked',nx?'true':'false');b.classList?.toggle?.('is-on',nx);}cb?.(nx,b);});return b;};
-const mkSeg=(d,os,val,cb,ak)=>mk(d,'div','dock-segment','',{role:'radiogroup','data-dock-setting':ak||'','data-seg-count':String(os.length)},os.map((o)=>{const on=o.value===val,b=mk(d,'button','dock-seg-btn'+(on?' is-active':''),o.label,{type:'button',role:'radio','aria-checked':on?'true':'false','data-value':o.value});b.addEventListener('click',()=>{if(o.value===val)return;val=o.value;for(const c of b.parentNode.children){const s=c.getAttribute('data-value')===val;c.setAttribute('aria-checked',s?'true':'false');c.classList?.toggle?.('is-active',s);}cb?.(val);});return b;}));
-const mkBt=(d,l,a,c,at)=>mk(d,'button','dock-btn dock-btn-sm'+(c?' '+c:''),l,{type:'button','data-dock-action':a,...at});
-const mkRow=(d,l,ctrl,st,k)=>mk(d,'div',st?'dock-row is-stacked':'dock-row','',k?{'data-prism-control':k}:0,[mk(d,'span','dock-row-label',l),ctrl]);
-const fTs=(iso,ts)=>typeof iso==='string'&&iso?iso.replace('T',' ').slice(0,19):(ts?(()=>{try{return new Date(ts).toISOString().replace('T',' ').slice(0,19);}catch{return'';}})():'');
-const dlJson=(d,tx,fn)=>{try{navigator?.clipboard?.writeText?.(tx)?.catch?.(()=>{});}catch{}try{if(typeof Blob==='function'&&typeof URL?.createObjectURL==='function'){const u=URL.createObjectURL(new Blob([tx],{type:'application/json'})),a=d.createElement('a');a.href=u;a.download=fn;d.body?.appendChild?.(a);a.click?.();a.remove?.();setTimeout(()=>{try{URL.revokeObjectURL(u);}catch{}},1500);}}catch{}};
-const H=Object.freeze({gD,gB,gK,t,clr,mk,cd,cr,er,mkSw,mkBt});
+// Obsidian Prism Dock -- System Tab
+(function(G){'use strict';
+const P=Promise,UE='unknown_error',BO='bridge_offline',J=JSON.stringify;
+const LANGS='auto|Auto;zh-CN|简体中文;zh-TW|繁體中文;en|English;ja|日本語;ko|한국어;es|Español;fr|Français;de|Deutsch;tr|Türkçe'.split(';').map((x)=>{const[v,l]=x.split('|');return[v,v==='auto'?l:`${l} (${v})`];});
+const gB=(x)=>x?.bridges||G.__agPrismDockBridges,gK=(x)=>x?.uiKit||G.__agPrismDockUiKit;
+const tx=(x,k,v)=>(gB(x)?.tx||/* CH20_ELIDE_START */((a,b,c)=>{try{const r=a?.t?.(b,c);if(typeof r==='string'&&r&&r!==b)return r;}catch{}return typeof c==='string'?c:b;})/* CH20_ELIDE_END */)(x,k,v);
+const clr=(n,x)=>(gK(x)?.clr||gB(x)?.clearNode||/* CH20_ELIDE_START */((e)=>{if(e)e.textContent='';})/* CH20_ELIDE_END */)(n);
+const mkE=(k,d)=>(tg,o,ks)=>k?.mk?k.mk(d,tg,o,ks):/* CH20_ELIDE_START */Object.assign(d.createElement(tg),typeof o==='string'?{className:o,textContent:typeof ks==='string'?ks:''}:{className:o?.class||'',textContent:o?.text||''})/* CH20_ELIDE_END */;
+const sm=(nm,rp)=>G['__agPrismDockSystem'+nm]||(/* CH20_ELIDE_START */(()=>{if(typeof require==='function')try{return require('./dock-tab-system-'+rp+'.js');}catch{}return 0;})()/* CH20_ELIDE_END */||null);
 
 function renderGen(ph,d,ctx,st,stale){
-  clr(ph);const cfg=gC(ctx),s=(k)=>t(ctx,'dock.sys.'+k),cm=(k)=>t(ctx,'dock.common.'+k);
-  const dk=(a,p)=>cd(ctx,a,p),rp=(a,p)=>cr(ctx,a,p),say=(m,tn)=>ctx?.toast?.(m,tn||'info'),sync=(r)=>ctx?.refresh?.(r?.config?{config:r.config}:void 0);
+  clr(ph,ctx);const cfg=ctx?.state?.config||ctx?.state?.cfg||ctx?.cfg||ctx?.config||{},k=gK(ctx),b=gB(ctx),ux=ctx?.doc?ctx:{...ctx,doc:d};
+  const T=(k0,v)=>tx(ctx,k0,v),s=(k0)=>T('dock.sys.'+k0),cm=(k0)=>T('dock.common.'+k0);
+  const dk=(a,p)=>(b?.callD||/* CH20_ELIDE_START */((c,m,q)=>P.resolve(c?.callDock?c.callDock(m,q||{}):{ok:false,offline:true}))/* CH20_ELIDE_END */)(ctx,a,p);
+  const rp=(a,p)=>(b?.callR||/* CH20_ELIDE_START */((c,m,q)=>P.resolve(c?.callRepo?c.callRepo(m,q||{}):{ok:false,offline:true}))/* CH20_ELIDE_END */)(ctx,a,p);
+  const shE=(e,cb)=>ctx?.showHumanError?ctx.showHumanError(e,cb?{onRetry:cb}:{}):b?.showHumanError?.(e,{ctx,onRetry:cb});
+  const say=(m,tn)=>ctx?.toast?.(m,tn||'info'),om=(o)=>ctx?.openModal?.({cancelText:cm('cancel'),...o}),E=mkE(k,d);
+  const dv=(cl,ks,at)=>E('div',at?{class:cl,...at}:cl,ks),sp=(cl,t0)=>E('span',cl,t0),mu=(t0)=>E('p','dock-muted',t0);
+  const sc=(id,tit,ks,at)=>E('section',{class:'dock-card',...at,'data-dock-section':id},[tit?E('h3','dock-card-title',tit):0,...ks]);
+  const rw=(l,ct,ky)=>dv('dock-row',[sp('dock-row-label',l),ct],{'data-prism-control':ky,'data-field-id':ky});
+  const bt=(l,a,fn,c,at)=>E('button',{type:'button',class:'dock-btn dock-btn-sm'+(c?' '+c:''),text:l,...(a?{'data-dock-action':a}:null),...at,...(fn?{on:{click:fn}}:null)});
+  const opt=(ls,cur)=>ls.map(([v,l])=>E('option',{text:l,value:v,selected:cur===v,attrs:{value:v}}));
+  const fTs=(i,n)=>{try{return(typeof i==='string'&&i?i:(n?new Date(n).toISOString():'')).replace('T',' ').slice(0,19);}catch{return'';}};
+  const setC=(ky,v)=>{const p=ctx?.patchConfig,f=ctx?.setSetting||ctx?.updateSetting||ctx?.saveSetting;try{if(p)return P.resolve(p.call(ctx,{[ky]:v})).catch(()=>({ok:false}));cfg[ky]=v;return P.resolve(f?f.call(ctx,ky,v):{ok:true}).catch(()=>({ok:false}));}catch{return P.resolve({ok:false});}};
+  const onD=(n,a,p,okF,erF)=>{n.disabled=true;void dk(a,p||{}).then((r)=>{n.disabled=false;if(r?.ok||(r?.navigated===false&&r?.openedSettings===true))okF?.(r);else if(!r||(!r.ok&&!r.openedSettings))shE(erF?erF(r):r||{code:UE});},(e)=>{n.disabled=false;shE(erF?erF(e):e);});};
+  const cfmDk=async(a,p,m)=>{const r=await dk(a,p);if(r?.ok){say(typeof m==='function'?m(r):m,r.rejectedKeys?.length?'warn':'ok');ctx?.refresh?.(r.config?{config:r.config}:void 0);return true;}shE(r||{code:'config_write_failed'});return false;};
+  const seg=(key,tk,val,options,def,ex)=>k?.segmentRow?.(ux,{key,fieldId:key,title:s(tk),value:val,options,defaultValue:def,skipSame:1,rowClass:'dock-row',segClass:'dock-segment',btnClass:'dock-seg-btn',role:'radiogroup',itemRole:'radio',settingAttr:key,onChange:(v)=>void setC(key,v),onReset:()=>void setC(key,def),...ex});
+  const tog=(key,tk,checked,def,onChange,onReset)=>k?.toggleRow?.(ux,{key,fieldId:key,title:s(tk),checked,defaultValue:def,rowClass:'dock-row',switchClass:'dock-switch',onChange,onReset:onReset||(()=>void setC(key,def))});
+  const mkHb=(l,a,tid,cl)=>{const n=bt(l,a,()=>onD(n,a,{},(r)=>{if(r?.navigated===false&&r?.openedSettings===true)say(T('dock.ai.bridgeFallbackToast'),'info');},(r)=>r||{code:'host_bridge_unavailable'}),cl,{'data-testid':tid});return n;};
 
-  const curL=cfg.language||cfg.lang||'auto',lS=mk(d,'select','prism-select dock-input','',{'data-dock-setting':'language'},LANGS.map(([v,l])=>{const o=mk(d,'option','',l,{value:v});if(curL===v)o.selected=true;return o;}));
-  lS.addEventListener('change',()=>{void setC(ctx,'language',lS.value);say(s('langUpdated'),'ok');});
-  const hl=mkSeg(d,[{value:'auto',label:cm('auto')},{value:'on',label:cm('on')},{value:'off',label:cm('off')}],cfg.hostLocalization||'auto',(v)=>void setC(ctx,'hostLocalization',v),'hostLocalization');
-  ph.appendChild(mk(d,'section','dock-card','',{'data-dock-section':'language'},[mk(d,'h3','dock-card-title',s('langTitle')),mkRow(d,s('language'),lS,0,'language'),mkRow(d,s('hostLoc'),hl,1,'hostLocalization')]));
+  const curL=cfg.language||cfg.lang||'auto',nL=(v)=>b?.normalizeLang?.(v,d,ctx?.win)||(/* CH20_ELIDE_START */(String(v||'').toLowerCase().startsWith('tr')?'tr':(/^zh(?:-|$)/i.test(String(v||''))&&!/tw|hk|hant/i.test(String(v||''))?'zh-CN':'en'))/* CH20_ELIDE_END */||'en');
+  const nav=ctx?.win?.navigator,sysRaw=curL==='auto'?[st.resolvedHostLocale,nav?.languages?.[0],nav?.language].find((v)=>typeof v==='string'&&v.trim()&&!/^auto$/i.test(v.trim())):'';
+  const effL=curL==='auto'?(sysRaw?nL(sysRaw):(b?.normalizeLang?.('auto',d,ctx?.win)||'en')):nL(curL),locOk=effL==='zh-CN'||effL==='tr';
+  const lS=E('select',{class:'prism-select dock-input','data-dock-setting':'language',on:{change:()=>{void setC('language',lS.value).then((r)=>{if(!r||r.ok!==false)say(s('langUpdated'),'ok');if(!stale())renderGen(ph,d,ctx,st,stale);});}}},opt(LANGS,curL));
+  lS.value=curL;
 
-  const fl=s('proxyFollowSystem'),dl=s('proxyDirect'),pb=mk(d,'span','dock-badge',fl);
-  const pm=mk(d,'select','prism-select dock-input','',{'data-dock-field':'proxyMode'},[['auto',fl],['direct',dl],['custom',s('proxyCustom')]].map(([v,l])=>mk(d,'option','',l,{value:v})));
-  const pu=mk(d,'input','dock-input','',{type:'text','data-dock-field':'proxyUrl',placeholder:'http://127.0.0.1:7890'});
-  const callTh=(a,p)=>{
-    const w=ctx?.win||(typeof window!=='undefined'?window:null),tb=w?.__agPrismThoughtBridge||(typeof globalThis!=='undefined'?globalThis.__agPrismThoughtBridge:null);
-    if(typeof tb?.call==='function')return Promise.resolve(tb.call(a,p||{}));
-    if(typeof w?.__agPrismThoughtCall==='function')return new Promise((res)=>{try{const rv=w.__agPrismThoughtCall(JSON.stringify({id:Date.now(),action:a,payload:p||{}}));typeof rv?.then==='function'?rv.then(res,()=>res({ok:false,code:'bridge_offline'})):res(rv&&typeof rv==='object'?rv:{ok:true});}catch{res({ok:false,code:'bridge_offline'});}});
-    return Promise.resolve({ok:false,code:'bridge_offline'});
-  };
-  const ps=mkBt(d,cm('save'),'proxy-save');
-  ps.addEventListener('click',()=>{
-    const m=pm.value||'auto',u=String(pu.value||'').trim();
-    pb.textContent=m==='custom'&&u?u:m==='direct'?dl:fl;
-    void callTh('save-config',{proxyMode:m,customProxyUrl:u}).then((r)=>{if(r?.ok!==false)say(s('proxySaved'),'ok');else er(ctx,r||{code:'bridge_offline'});});
-  });
-  ph.appendChild(mk(d,'section','dock-card','',{id:'sys-proxy-section','data-field-id':'sys-proxy-section','data-dock-section':'network-proxy'},[mk(d,'details','dock-fold','',0,[mk(d,'summary','dock-fold-summary','',0,[mk(d,'span','dock-card-title',s('proxyTitle')),pb]),mk(d,'div','dock-fold-body','',0,[mk(d,'div','dock-inline-group','',0,[pm,pu,ps])])])]));
-  void callTh('get-config',{}).then((r)=>{if(stale()||st.activeSubtab!=='general'||!r||r.ok===false)return;const tc=r.config||r;const m=tc.proxyMode==='direct'||tc.proxyMode==='custom'?tc.proxyMode:'auto';const u=String(tc.customProxyUrl||'').trim();pm.value=m;pu.value=u;pb.textContent=m==='custom'&&u?u:m==='direct'?dl:fl;}).catch(()=>{});
+  const fl=s('proxyFollowSystem'),dl=s('proxyDirect'),pb=sp('dock-badge',fl),setPb=(m,u)=>{pb.textContent=m==='custom'&&u?u:m==='direct'?dl:fl;};
+  const pm=E('select',{class:'prism-select dock-input','data-dock-field':'proxyMode'},opt([['auto',fl],['direct',dl],['custom',s('proxyCustom')]]));
+  const pu=E('input',{class:'dock-input',type:'text','data-dock-field':'proxyUrl',placeholder:'http://127.0.0.1:7890'});
+  const cTh=(a,p)=>{const w=ctx?.win||G,tb=w?.__agPrismThoughtBridge||G.__agPrismThoughtBridge,f=w?.__agPrismThoughtCall,off={ok:false,code:BO};return tb?.call?P.resolve(tb.call(a,p)):f?P.resolve().then(()=>f(J({id:Date.now(),action:a,payload:p}))).then((r)=>r&&typeof r==='object'?r:{ok:true},()=>off):P.resolve(off);};
+  const ps=bt(cm('save'),'proxy-save',()=>{const m=pm.value||'auto',u=String(pu.value||'').trim();setPb(m,u);void cTh('save-config',{proxyMode:m,customProxyUrl:u}).then((r)=>r?.ok!==false?say(s('proxySaved'),'ok'):shE(r||{code:BO}));});
+  void cTh('get-config',{}).then((r)=>{if(stale()||st.activeSubtab!=='general'||!r||r.ok===false)return;const tc=r.config||r,m=tc.proxyMode==='direct'||tc.proxyMode==='custom'?tc.proxyMode:'auto',u=String(tc.customProxyUrl||'').trim();pm.value=m;pu.value=u;setPb(m,u);}).catch(()=>{});
 
-  const aa=mkSw(d,cfg.autoArchiveOnExit===true,s('autoArchive'),(nx)=>{void setC(ctx,'autoArchiveOnExit',nx);void rp('storage-auto-exit',{autoArchiveOnExit:nx});},{'data-dock-setting':'autoArchiveOnExit'},1);
-  const an=mkBt(d,s('archiveNow'),'prepare-archive'),od=mkBt(d,s('openDir'),'storage-health');
-  an.addEventListener('click',()=>{an.disabled=true;void rp('prepare-archive',{}).then((r)=>{an.disabled=false;r?.ok?say(s('archiveDone'),'ok'):er(ctx,r||{code:'unknown_error'});}).catch((e)=>{an.disabled=false;er(ctx,e);});});
-  od.addEventListener('click',()=>void rp('storage-health',{}).then((r)=>{
-    const dir=String(r?.archiveDir||r?.health?.archiveDir||'').trim();
-    if(r?.ok&&dir){try{navigator?.clipboard?.writeText?.(dir)?.catch?.(()=>{});}catch{}say(dir,'info');}
-    else er(ctx,r||{code:'bridge_offline'});
-  }).catch((e)=>er(ctx,e)));
-  const cs=mkBt(d,s('createSnapshot'),'snapshot-create','dock-btn-primary'),sl=mk(d,'div','dock-snapshot-list');
+  const setArc=(nx)=>ctx?.patchConfig||ctx?.setSetting?void setC('autoArchiveOnExit',nx):void rp('storage-auto-exit',{autoArchiveOnExit:nx});
+  const aaRow=tog('autoArchiveOnExit','autoArchive',cfg.autoArchiveOnExit===true,false,setArc,()=>{const sw=aaRow?.querySelector?.('[role="switch"]');if(sw){sw.setAttribute('aria-checked','false');sw.classList?.remove?.('is-on');}setArc(false);});
+  const AR='archive-and-restart',aL=s('archiveNow'),an=bt(aL,AR,()=>{
+    if(!ctx?.openModal)return shE({code:UE});
+    om({title:aL,body:T('sysArchiveConfirmDesc'),confirmText:T('sysArchiveConfirmBtn'),onConfirm:async(cls)=>{
+      an.disabled=true;const r=await dk(AR,{confirm:true}).catch((e)=>({_e:e}));an.disabled=false;
+      if(!r._e&&r?.ok&&!r.watcherRequired&&r.scheduled!==false){say(T('sysArchiveStarted'),'ok');return true;}
+      let out=r._e?(r._e?.humanError||r._e?.code?r._e:{code:BO}):(r&&typeof r==='object'?r:{code:UE});
+      if(!r._e&&!out.humanError?.what){const rc=(out.reason||'')+'|'+(out.code||''),isW=out.watcherRequired||/watcher_required_win32_sidecar/i.test(rc),isB=/host_busy/i.test(rc),msg=String(out.error||out.message||'').trim();if(isW||isB||(msg&&!out.offline&&out.code!==BO))out={...out,humanError:{code:out.code||UE,what:T('er.gen.w'),why:msg||(isW?'Watcher required (watcher_required_win32_sidecar)':'Host busy (HOST_BUSY)'),action:T('er.gen.a')}};}
+      cls?.(true);shE(out);return true;
+    }});
+  },'',{'data-testid':'prism-sys-archive-now','data-field-id':AR});
+  const OA='open_archive_dir_failed',od=bt(s('openDir'),'open-archive-dir',()=>onD(od,'open-archive-dir',{},(r)=>say(r.archiveDir||s('openDir'),'ok'),(r)=>r&&!(r instanceof Error)?{...r,code:r.code||OA,archiveDir:r.archiveDir||''}:{code:OA,error:String(r?.message||r||'')}),'',{'data-testid':'prism-sys-open-archive-dir','data-field-id':'open-archive-dir'});
+  const sl=dv('dock-snapshot-list');
   const openDiff=(sn)=>void dk('snapshot-diff',{id:sn.id}).then((r)=>{
-    if(stale())return;if(!r?.ok||!r.diff)return er(ctx,r||{code:'unknown_error'});
-    const df=r.diff,ls=[...(df.changed||[]).map((c)=>`~ ${c.key}: ${JSON.stringify(c.after)} -> ${JSON.stringify(c.before)}`),...(df.removed||[]).map((i)=>`+ ${i.key}: ${JSON.stringify(i.value)}`),...(df.added||[]).map((i)=>`- ${i.key}: ${JSON.stringify(i.value)}`)];
-    const pre=mk(d,'div','dock-diff-box','',0,ls.length?ls.map((ln)=>mk(d,'div','dock-diff-line dock-mono',ln)):[mk(d,'p','dock-muted',s('diffNoChanges'))]);
-    ctx?.openModal?.({title:s('previewRestoreTitle'),content:mk(d,'div','dock-modal-stack','',0,[mk(d,'div','dock-muted',`${sn.reason||'manual'} · ${fTs(sn.createdAt,sn.timestampMs)}`),pre]),confirmText:s('restoreConfirm'),cancelText:cm('cancel'),onConfirm:async()=>{const x=await dk('snapshot-restore',{id:sn.id});if(x?.ok){say(s('restoredToast'),'ok');sync(x);return true;}er(ctx,x||{code:'config_write_failed'});return false;}});
+    if(stale())return;if(!r?.ok||!r.diff)return shE(r||{code:UE});
+    const df=r.diff,ls=[...(df.changed||[]).map((c)=>`~ ${c.key}: ${J(c.after)} -> ${J(c.before)}`),...[['removed','+'],['added','-']].flatMap(([k0,sg])=>(df[k0]||[]).map((i)=>`${sg} ${i.key}: ${J(i.value)}`))];
+    om({title:s('previewRestoreTitle'),content:dv('dock-modal-stack',[dv('dock-muted',`${sn.reason||'manual'} · ${fTs(sn.createdAt,sn.timestampMs)}`),dv('dock-diff-box',ls.length?ls.map((ln)=>dv('dock-diff-line dock-mono',ln)):[mu(s('diffNoChanges'))])]),confirmText:s('restoreConfirm'),onConfirm:()=>cfmDk('snapshot-restore',{id:sn.id},s('restoredToast'))});
   });
   const rfSnap=()=>void dk('snapshot-list',{}).then((r)=>{
-    if(stale()||st.activeSubtab!=='general')return;clr(sl);const ls=Array.isArray(r?.snapshots)?r.snapshots.slice(0,5):[];
-    if(!ls.length)return sl.appendChild(mk(d,'p','dock-muted',s('noSnapshots')));
-    for(const sn of ls){const b=mkBt(d,s('previewRestore'),'snapshot-diff','',{'data-snapshot-id':sn.id});b.addEventListener('click',()=>openDiff(sn));sl.appendChild(mk(d,'div','dock-row dock-snapshot-row','',{'data-snapshot-id':sn.id},[mk(d,'div','dock-row-info','',0,[mk(d,'span','dock-row-label',sn.reason||'manual'),mk(d,'span','dock-muted',fTs(sn.createdAt,sn.timestampMs))]),b]));}
+    if(stale()||st.activeSubtab!=='general')return;clr(sl,ctx);const ls=Array.isArray(r?.snapshots)?r.snapshots.slice(0,5):[];
+    if(!ls.length)return sl.appendChild(mu(s('noSnapshots')));
+    for(const sn of ls)sl.appendChild(dv('dock-row dock-snapshot-row',[dv('dock-row-info',[sp('dock-row-label',sn.reason||'manual'),sp('dock-muted',fTs(sn.createdAt,sn.timestampMs))]),bt(s('previewRestore'),'snapshot-diff',()=>openDiff(sn),'',{'data-snapshot-id':sn.id})],{'data-snapshot-id':sn.id}));
   }).catch(()=>{});
-  cs.addEventListener('click',()=>{cs.disabled=true;void dk('snapshot-create',{reason:'manual'}).then((r)=>{cs.disabled=false;if(r?.ok){say(s('snapCreated'),'ok');rfSnap();}else er(ctx,r||{code:'config_write_failed'});}).catch((e)=>{cs.disabled=false;er(ctx,e);});});
+  const cs=bt(s('createSnapshot'),'snapshot-create',()=>onD(cs,'snapshot-create',{reason:'manual'},()=>{say(s('snapCreated'),'ok');rfSnap();},(r)=>r instanceof Error?r:r||{code:'config_write_failed'}),'dock-btn-primary');
   rfSnap();
 
-  const ex=mkBt(d,s('exportCfg'),'config-export'),im=mkBt(d,s('importCfg'),'config-import'),rs=mkBt(d,s('resetDefaults'),'config-reset','dock-btn-danger');
-  ex.addEventListener('click',()=>void dk('config-export',{}).then((r)=>{if(!r?.ok)return er(ctx,r||{code:'unknown_error'});dlJson(d,JSON.stringify({version:r.version||1,exportedAt:r.exportedAt||new Date().toISOString(),config:r.config||{}},null,2),'obsidian-prism-config.json');say(s('exportedToast'),'ok');}));
-  im.addEventListener('click',()=>{
-    const ta=mk(d,'textarea','dock-textarea dock-mono','',{rows:'8','data-dock-field':'importJson',placeholder:'{"config":{...}}'});
-    ctx?.openModal?.({title:s('importCfg'),content:mk(d,'div','dock-modal-stack','',0,[mk(d,'p','dock-muted',s('importHint')),ta]),confirmText:s('importApply'),cancelText:cm('cancel'),onConfirm:async()=>{const raw=String(ta.value||'').trim();if(!raw){say(s('importEmpty'),'warn');return false;}const r=await dk('config-import',{json:raw});if(r?.ok){say(s('importedToast'),'ok');sync(r);return true;}er(ctx,r||{code:'config_write_failed'});return false;}});
+  const ex=bt(s('exportCfg'),'config-export',()=>void dk('config-export',{}).then((r)=>{
+    if(!r?.ok)return shE(r||{code:UE});
+    const body=J({version:r.version||1,exportedAt:r.exportedAt||new Date().toISOString(),config:r.config||{}},null,2);
+    try{navigator?.clipboard?.writeText?.(body)?.catch?.(()=>{});}catch{}
+    try{const u=URL?.createObjectURL?.(new Blob([body],{type:'application/json'}));if(u){const a=E('a',{href:u,download:'obsidian-prism-config.json'});d.body?.appendChild?.(a);a.click?.();a.remove?.();setTimeout(()=>{try{URL.revokeObjectURL(u);}catch{}},1500);}}catch{}
+    say(s('exportedToast'),'ok');
+  }));
+  const im=bt(s('importCfg'),'config-import',()=>{
+    let mh=0,ok0=0;
+    const ta=E('textarea',{class:'dock-textarea dock-mono',rows:'8','data-dock-field':'importJson',placeholder:'{"config":{...}}'});
+    const setH=(v)=>{db.hidden=v;v?db.setAttribute('hidden',''):db.removeAttribute('hidden');};
+    const db=dv('dock-dirty-confirm-bar',[sp('dock-dirty-confirm-text',T('dirtyLeaveDesc')),dv('dock-btn-row',[bt(T('dirtyLeaveDiscard'),0,()=>{ok0=1;mh?.close?.();},'dock-btn-danger'),bt(T('dirtyLeaveStay'),0,()=>setH(true))])],{role:'alert',hidden:true});
+    mh=om({title:s('importCfg'),content:dv('dock-modal-stack',[db,mu(s('importHint')),ta]),confirmText:s('importApply'),onBeforeClose:()=>{if(!ok0&&String(ta.value||'').trim()){setH(false);return false;}return true;},onConfirm:async()=>{const raw=String(ta.value||'').trim();if(!raw){say(s('importEmpty'),'warn');return false;}if(await cfmDk('config-import',{json:raw},(r)=>r.rejectedKeys?.length?T('sysImportPartial',{count:r.rejectedKeys.length}):s('importedToast'))){ok0=1;return true;}return false;}});
   });
-  rs.addEventListener('click',()=>{
-    const body=mk(d,'div','dock-modal-stack','',0,[mk(d,'p','',t(ctx,'sysResetProtectLead')),mk(d,'ul','dock-reset-keep-list','',0,['sysResetKeepAi','sysResetKeepWp','sysResetKeepDlc','sysResetKeepMascot'].map((k)=>mk(d,'li','',t(ctx,k))))]);
-    ctx?.openModal?.({title:t(ctx,'sysResetTitle'),content:body,confirmText:s('resetConfirm'),cancelText:cm('cancel'),danger:true,onConfirm:async()=>{await dk('snapshot-create',{reason:'before-reset'}).catch(()=>{});const r=await dk('config-reset',{});if(r?.ok){say(s('resetDone'),'ok');sync(r);return true;}er(ctx,r||{code:'config_write_failed'});return false;}});
-  });
-  ph.appendChild(mk(d,'section','dock-card','',{'data-dock-section':'storage-snapshots'},[mk(d,'h3','dock-card-title',s('storageTitle')),mkRow(d,s('autoArchive'),aa,0,'autoArchiveOnExit'),mk(d,'div','dock-btn-row','',0,[an,od]),mk(d,'div','dock-row dock-snap-head','',0,[mk(d,'span','dock-row-title',s('snapshotsTitle')),cs]),sl,mk(d,'div','dock-btn-row dock-cfg-ops','',0,[ex,im,rs])]));
+  const rs=bt(s('resetDefaults'),'config-reset',()=>om({title:T('sysResetTitle'),content:dv('dock-modal-stack',[E('p','',T('sysResetProtectLead')),E('ul','dock-reset-keep-list','Ai Wp Dlc Mascot'.split(' ').map((x)=>E('li','',T('sysResetKeep'+x))))]),confirmText:s('resetConfirm'),danger:true,onConfirm:async()=>{await dk('snapshot-create',{reason:'before-reset'}).catch(()=>{});return cfmDk('config-reset',{},s('resetDone'));}}),'dock-btn-danger');
 
-  const pi=mk(d,'input','dock-input dock-input-sm','',{type:'number',min:'500',max:'60000',step:'100','data-dock-setting':'pollIntervalMs'});
-  pi.value=String(Number(cfg.pollIntervalMs)||2500);
-  pi.addEventListener('change',()=>{const n=Math.round(Number(pi.value)),cl=Number.isFinite(n)?Math.max(500,Math.min(60000,n)):2500;pi.value=String(cl);void setC(ctx,'pollIntervalMs',cl);});
-  const au=mkSw(d,cfg.autoUpdate==='on'||cfg.autoUpdate===true,s('autoUpdate'),(nx)=>void setC(ctx,'autoUpdate',nx?'on':'off'),{'data-dock-setting':'autoUpdate'},1);
-  const ch=mkSeg(d,[{value:'stable',label:s('channelStable')},{value:'beta',label:s('channelBeta')}],cfg.updateChannel==='beta'?'beta':'stable',(v)=>void setC(ctx,'updateChannel',v),'updateChannel');
-  ph.appendChild(mk(d,'section','dock-card','',{'data-dock-section':'engine-advanced'},[mk(d,'details','dock-fold','',0,[mk(d,'summary','dock-fold-summary',s('advTitle')),mk(d,'div','dock-fold-body','',0,[mkRow(d,s('pollInterval'),pi,0,'pollIntervalMs'),mk(d,'div','dock-managed-update','',{'data-ag-prism-managed-hide':'update'},[mkRow(d,s('autoUpdate'),au,0,'autoUpdate'),mkRow(d,s('updateChannel'),ch,1,'updateChannel')])])])]));
+  const piV=Number(cfg.pollIntervalMs)||2500;
+  const pR=k?.resetButton?.(ux,{key:'pollIntervalMs',value:piV,defaultValue:2500,onReset:()=>{pi.value='2500';void setC('pollIntervalMs',2500);}});
+  const pi=E('input',{class:'dock-input dock-input-sm',type:'number',min:'500',max:'60000',step:'100',value:String(piV),'data-dock-setting':'pollIntervalMs',on:{change:()=>{const n=Math.round(+pi.value),cl=Number.isFinite(n)?Math.max(500,Math.min(60000,n)):2500;pi.value=String(cl);if(pR){const m=cl!==2500;pR.hidden=!m;pR.classList?.toggle?.('is-modified',m);}void setC('pollIntervalMs',cl);}}});
+  const ah=dv('dock-slot');sm('About','about')?.renderAbout?.(ah,ctx);
 
-  const ah=mk(d,'div','dock-slot'),am=subMod('__agPrismDockSystemAbout','./dock-tab-system-about.js','renderAbout');
-  if(am)am.renderAbout(ah,ctx,H);ph.appendChild(ah);
+  for(const n of[
+    sc('host-appearance-shortcut',0,[dv('dock-row is-stacked',[dv('dock-row-info',[sp('dock-card-title',T('appNativeAppearBtn')),E('p','ctrl-desc',T('appNativeAppearDesc'))]),dv('dock-btn-row',[mkHb(T('appNativeAppearBtn'),'host-bridge-open-appearance','prism-sys-open-native-appearance','dock-btn-primary'),mkHb(T('dock.ai.openNativeSettings'),'host-bridge-open-settings','prism-sys-open-native-settings')])])],{id:'host-appearance-shortcut','data-field-id':'host-appearance-shortcut'}),
+    sc('language',s('langTitle'),[rw(s('language'),lS,'language'),seg('hostLocalization','hostLoc',cfg.hostLocalization||'auto',[['auto',cm('auto')],['on',cm('on')],['off',cm('off')]],'auto',{disabled:!locOk,desc:!locOk?T('sysHostLocHint'):''})]),
+    sc('network-proxy',0,[E('details','dock-fold',[E('summary','dock-fold-summary',[sp('dock-card-title',s('proxyTitle')),pb]),dv('dock-fold-body',[dv('dock-inline-group',[pm,pu,ps])])])],{id:'sys-proxy-section','data-field-id':'sys-proxy-section'}),
+    sc('storage-snapshots',s('storageTitle'),[aaRow,dv('dock-btn-row',[an,od]),dv('dock-row dock-snap-head',[sp('dock-row-title',s('snapshotsTitle')),cs]),sl,dv('dock-btn-row dock-cfg-ops',[ex,im,rs])]),
+    sc('engine-advanced',0,[E('details','dock-fold',[E('summary','dock-fold-summary',s('advTitle')),dv('dock-fold-body',[rw(s('pollInterval'),pR?dv('dock-inline-group',[pi,pR]):pi,'pollIntervalMs'),dv('dock-managed-update',[tog('autoUpdate','autoUpdate',cfg.autoUpdate==='on'||cfg.autoUpdate===true,'off',(nx)=>void setC('autoUpdate',nx?'on':'off')),seg('updateChannel','updateChannel',cfg.updateChannel==='beta'?'beta':'stable',[['stable',s('channelStable')],['beta',s('channelBeta')]],'stable')],{'data-ag-prism-managed-hide':'update'})])])]),
+    ah,
+  ])ph.appendChild(n);
 }
+
+const GSRCH='native-appearance|host-appearance-shortcut|!appNativeAppearBtn|native appearance theme||;language|language|language|locale zh en||=;host-loc|language|hostLoc|sync localization||hostLocalization;proxy|sys-proxy-section|proxyTitle|proxy http||;storage|storage-snapshots|autoArchive|archive snapshot export import reset||autoArchiveOnExit;archive-now|archive-and-restart|archiveNow|archive restart||;open-archive|open-archive-dir|openDir|archive folder||;advanced|engine-advanced|pollInterval|interval poll||pollIntervalMs;update-channel|engine-advanced|autoUpdate|update|1|=;channel|engine-advanced|updateChannel|stable beta|1|='.split(';');
+const MS='modules dlc showDownloadableContent hiddenDockTabs dlc-offline-import periodic-keyboard-3d wallpaper-scene-engine'.split(' ');
+const GS=['host-bridge-open-settings','network-proxy','about-version','acknowledgements',...GSRCH.flatMap((r)=>{const a=r.split('|');return[a[1],a[5]==='='?a[2]:a[5]];}).filter(Boolean)];
 
 function render(ct,ctx){
-  if(!ct)return;const d=gD(ct,ctx);if(!d)return;
+  const d=ctx?.doc||ct?.ownerDocument||(typeof document!=='undefined'?document:null);if(!ct||!d)return;
   const seq=(Number(ct.__agDockSysSeq)||0)+1;ct.__agDockSysSeq=seq;const stale=()=>ct.__agDockSysSeq!==seq;
   if(ctx&&!ctx.state)ctx.state={};const st=(ctx&&ctx.state)||{},rs=String(st.activeSubtab||'').trim(),hl=String(st.highlightSection||'').trim();
-  let sub=/^(?:modules|dlc|showDownloadableContent|hiddenDockTabs|dlc-offline-import)$/.test(hl)?'modules':(/^(?:general|manage|about)$/.test(rs)||/^(?:sys-proxy-section|network-proxy|language|hostLocalization|autoArchiveOnExit|pollIntervalMs|autoUpdate|updateChannel|storage-snapshots|engine-advanced|about-version|acknowledgements)$/.test(hl))?'general':'modules';
-  st.activeSubtab=sub;clr(ct);
-  const ph=mk(d,'div','dock-subtab-pane'),its=[{id:'modules',label:t(ctx,'sysSubModules')},{id:'general',label:t(ctx,'sysSubGeneral')}];
-  const draw=()=>{if(sub==='modules'){const m=subMod('__agPrismDockSystemModules','./dock-tab-system-modules.js','renderModules');if(m)m.renderModules(ph,ctx,H);else{clr(ph);ph.appendChild(mk(d,'p','dock-muted',t(ctx,'dock.sys.noModules')));}}else renderGen(ph,d,ctx,st,stale);};
+  let sub=MS.includes(hl)?'modules':(/^(?:general|manage|about)$/.test(rs)||GS.includes(hl)?'general':'modules');
+  st.activeSubtab=sub;clr(ct,ctx);
+  const k=gK(ctx),E=mkE(k,d),ph=E('div','dock-subtab-pane'),its=[{id:'modules',label:tx(ctx,'sysSubModules')},{id:'general',label:tx(ctx,'sysSubGeneral')}];
+  const draw=()=>{if(sub==='modules'){const m=sm('Modules','modules');if(m?.renderModules)m.renderModules(ph,ctx);else{clr(ph,ctx);ph.appendChild(E('p','dock-muted',tx(ctx,'dock.sys.noModules')));}}else renderGen(ph,d,ctx,st,stale);};
   const onC=(id)=>{sub=id==='general'?'general':'modules';st.activeSubtab=sub;ctx?.onSubtabChange?.(sub);draw();};
-  const k=gK(ctx),bar=k?.createSubTabs?k.createSubTabs(its,sub,onC,ctx):mk(d,'div','dock-subtabs','',{role:'tablist'},its.map((x)=>{const b=mk(d,'button','dock-subtab-btn'+(sub===x.id?' is-active':''),x.label,{type:'button',role:'tab','data-subtab':x.id,'aria-selected':sub===x.id?'true':'false'});b.addEventListener('click',()=>onC(x.id));return b;}));
-  ct.appendChild(mk(d,'div','dock-tab-panel dock-tab-system','',{'data-dock-tab':'system'},[bar,ph]));draw();
+  const bar=k?.createSubTabs?k.createSubTabs(its,sub,onC,ctx):/* CH20_ELIDE_START */E('div',{class:'dock-subtabs',role:'tablist'},its.map((x)=>E('button',{type:'button',class:'dock-subtab-btn'+(sub===x.id?' is-active':''),text:x.label,role:'tab','data-subtab':x.id,'aria-selected':sub===x.id?'true':'false',on:{click:()=>onC(x.id)}})))/* CH20_ELIDE_END */;
+  ct.appendChild(E('div',{class:'dock-tab-panel dock-tab-system','data-dock-tab':'system'},[bar,ph]));draw();
 }
 
-const GSRCH='sys-language|language|language|locale zh en ja ko es fr de tr||language;sys-host-loc|language|hostLoc|sync localization||hostLocalization;sys-proxy|sys-proxy-section|proxyTitle|proxy http||;sys-storage|storage-snapshots|autoArchive|archive snapshot restore export import reset||autoArchiveOnExit;sys-advanced|engine-advanced|pollInterval|refresh poll||pollIntervalMs;sys-update-channel|engine-advanced|autoUpdate|update|update|autoUpdate;sys-channel|engine-advanced|updateChannel|stable beta|update|updateChannel'.split(';');
 function getSearchItems(ctx){
-  const mc=subMod('__agPrismDockSystemModules','./dock-tab-system-modules.js','getModulesSearchItems'),am=subMod('__agPrismDockSystemAbout','./dock-tab-system-about.js','getAboutSearchItems');
-  return[...(mc?mc.getModulesSearchItems(ctx):[]),...GSRCH.map((r)=>{const[id,sec,k,kw,mh,key]=r.split('|'),o={id,tab:'system',subtab:'general',section:sec,label:t(ctx,'dock.sys.'+k),keywords:kw};if(mh)o.managedHide=mh;if(key)o.key=key;return o;}),...(am?am.getAboutSearchItems(ctx):[])];
+  const mc=sm('Modules','modules'),am=sm('About','about'),gL=tx(ctx,'sysSubGeneral');
+  return[...(mc?.getModulesSearchItems?mc.getModulesSearchItems(ctx):[]),...GSRCH.map((r)=>{const[id,sec,k,kw,mh,rk]=r.split('|'),key=rk==='='?k:rk,lbl=k[0]==='!'?tx(ctx,k.slice(1)):tx(ctx,'dock.sys.'+k),o={id:'sys-'+id,tab:'system',subtab:'general',subTab:'general',section:sec,sectionId:sec,sectionLabel:gL,fieldId:key||sec,label:lbl,keywords:kw};if(mh)o.managedHide='update';if(key)o.key=key;return o;}),...(am?.getAboutSearchItems?am.getAboutSearchItems(ctx):[])];
 }
-return Object.freeze({id:'system',render,getSearchItems});
-});
+const api=Object.freeze({id:'system',render,getSearchItems});
+(G.__agPrismDockModules=G.__agPrismDockModules||{}).system=api;
+if(typeof window!=='undefined'&&window!==G)window.__agPrismDockModules=G.__agPrismDockModules;
+if(typeof module==='object'&&module.exports)module.exports=api;
+})(typeof globalThis!=='undefined'?globalThis:window);

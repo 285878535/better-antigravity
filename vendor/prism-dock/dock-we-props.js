@@ -14,6 +14,38 @@
   const _st = (f, ms) => G?.setTimeout?.(f, ms), _ct = (t) => { try { G?.clearTimeout?.(t); } catch {} };
   const langOf = (c) => c?.lang || c?.state?.config?.language || 'zh-CN';
   const isUnknownAction = (r) => B(r && r.ok === false && /unknown\s+\w+\s+action/i.test(S(r.error || '')));
+  const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+  const dirtyStateById = new Map();
+  const lastFlushErrorById = new Map();
+  const saveChainById = new Map();
+  const inFlightSaveById = new Map();
+  const getDirtyState = (wid) => {
+    let rec = dirtyStateById.get(wid);
+    if (!rec) { rec = { dirty: {}, dirtySeq: {}, editSeq: 0 }; dirtyStateById.set(wid, rec); }
+    return rec;
+  };
+  const enqueueById = (wid, task) => {
+    const prev = saveChainById.get(wid) || Promise.resolve();
+    const next = prev.then(task, task);
+    const settled = next.then(() => undefined, () => undefined);
+    saveChainById.set(wid, settled);
+    settled.then(() => { if (saveChainById.get(wid) === settled) saveChainById.delete(wid); });
+    return next;
+  };
+  const isBridgeDisposedErr = (err) => [err?.code, err?.error, err?.message, typeof err === 'string' ? err : ''].some((v) => /bridge_disposed/i.test(S(v || '')));
+  const normalizeErrObj = (err, fallbackCode = 'save_failed') => {
+    const base = obj(err) ? { ...err } : {};
+    const code = S(base.code || base.error || fallbackCode || 'save_failed');
+    return {
+      ...base,
+      ok: false,
+      code,
+      ...(base.error !== undefined ? { error: S(base.error) } : {}),
+      ...(obj(base.humanError) ? { humanError: base.humanError } : {}),
+      ...(base.offline ? { offline: true } : {}),
+      ...(base.timeout ? { timeout: true } : {}),
+    };
+  };
   const showErr = (c, err, fb) => {
     if (fn(c?.showHumanError)) return c.showHumanError(err);
     const br = c?.bridges || G.__agPrismDockBridges;
@@ -116,12 +148,29 @@
       errActEl,
       dv(ctx, 'dock-human-error-foot', [retrySaveBtn]),
     ], { role: 'alert', 'data-testid': 'prism-wp-we-save-error' });
+    const toDisplayErr = (err) => {
+      const norm = normalizeErrObj(err, 'config_write_failed');
+      if (!obj(norm.humanError)) {
+        const br = ctx?.bridges || G.__agPrismDockBridges;
+        const fmt = fn(br?.formatClientHumanError) ? br.formatClientHumanError(ctx, norm) : null;
+        const useSceneCopy = !fmt || fmt.code === 'unknown_error' || fmt.code === 'config_write_failed';
+        norm.humanError = {
+          code: fmt?.code && fmt.code !== 'unknown_error' ? fmt.code : (norm.offline ? 'bridge_offline' : 'config_write_failed'),
+          what: useSceneCopy ? lt('errTitle') : fmt.what,
+          why: useSceneCopy ? lt('errCause') : (fmt.why || lt('errCause')),
+          action: useSceneCopy ? lt('errAction') : (fmt.action || lt('errAction')),
+        };
+      }
+      return norm;
+    };
     const setErrCard = (err) => {
-      const he = obj(err?.humanError) ? err.humanError : null;
+      const de = toDisplayErr(err);
+      const he = obj(de?.humanError) ? de.humanError : null;
       errWhatEl.textContent = he?.what || lt('errTitle');
       errWhyEl.textContent = he?.why || lt('errCause');
       errActEl.textContent = he?.action || lt('errAction');
       vis(errBox, true);
+      return de;
     };
     vis(errBox, false);
     const body = dv(ctx, 'we-props-body', [dv(ctx, 'ctrl-desc', null, { text: '...' })]);
@@ -145,9 +194,11 @@
     ], { 'data-testid': 'prism-wp-we-props', 'data-workshop-id': wid });
     container.appendChild(panel);
 
+    const dRec = getDirtyState(wid);
     const st = {
-      props: [], values: {}, defaults: {}, dirty: {}, dirtySeq: {}, editSeq: 0,
-      saveChain: Promise.resolve(), conds: [], groups: [], ctrls: new Map(),
+      props: [], values: {}, defaults: {}, dirty: dRec.dirty, dirtySeq: dRec.dirtySeq,
+      get editSeq() { return dRec.editSeq; }, set editSeq(v) { dRec.editSeq = v; },
+      conds: [], groups: [], ctrls: new Map(),
       mode: 'baked-loop', wgcReady: false, cached: false,
       propsSource: 'default', hasWeNativeOverrides: false, syncing: false,
     };
@@ -162,32 +213,54 @@
       syncWeBtn.title = st.hasWeNativeOverrides ? lt('syncBtn') : lt('syncNone');
     };
 
-    const enqueueSaveOp = (fn) => {
-      const run = st.saveChain.then(fn, fn);
-      st.saveChain = run.then(() => undefined, () => undefined);
-      return run;
-    };
+    const enqueueSaveOp = (task) => enqueueById(wid, task);
 
     const flushSave = () => {
       _ct(saveT); saveT = null;
+      inFlightSaveById.set(wid, (inFlightSaveById.get(wid) || 0) + 1);
       return enqueueSaveOp(async () => {
-        const keys = Object.keys(st.dirty);
-        if (!keys.length) return { ok: true, skipped: true };
-        const sentDirty = {}, sentSeq = {};
-        for (const k of keys) { sentDirty[k] = st.dirty[k]; sentSeq[k] = st.dirtySeq[k]; }
-        const sv = { ...st.values }, payload = st.mode === 'live-wgc' ? { values: sv, properties: sv, liveProps: sentDirty, livePreview: true, delayMs: 100 } : { values: sv, properties: sv };
         try {
-          const r = await wp('we-scene-props-set', payload, Q);
-          if (r && r.ok !== false) {
-            for (const k of keys) if (st.dirtySeq[k] === sentSeq[k]) { delete st.dirty[k]; delete st.dirtySeq[k]; }
-            st.propsSource = r.propsSource || 'prism';
-            if (r.hasWeNativeOverrides !== undefined) st.hasWeNativeOverrides = B(r.hasWeNativeOverrides);
-            if (!dead) { if (!Object.keys(st.dirty).length) vis(errBox, false); syncSourceUi(); }
-            return r;
+          const keys = Object.keys(dRec.dirty);
+          if (!keys.length) {
+            lastFlushErrorById.delete(wid);
+            if (!dead) vis(errBox, false);
+            return { ok: true, skipped: true };
           }
-          if (!dead) vis(errBox, true); return { ok: false, code: S(r?.code || 'save_failed') };
-        } catch {
-          if (!dead) vis(errBox, true); return { ok: false, code: 'save_failed' };
+          const sentDirty = {}, sentSeq = {};
+          for (const k of keys) { sentDirty[k] = dRec.dirty[k]; sentSeq[k] = dRec.dirtySeq[k]; }
+          const payload = st.mode === 'live-wgc'
+            ? { values: sentDirty, properties: sentDirty, dirtyKeys: keys, liveProps: sentDirty, livePreview: true, delayMs: 100 }
+            : { values: sentDirty, properties: sentDirty, dirtyKeys: keys };
+          const handleFailure = (rawErr) => {
+            const errObj = toDisplayErr(rawErr || { code: 'config_write_failed' });
+            lastFlushErrorById.set(wid, errObj);
+            setErrCard(errObj);
+            const disposedErr = isBridgeDisposedErr(errObj);
+            const dockSt = (() => { try { return (ctx?.win?.__agPrismDock || G.__agPrismDock)?.getState?.(); } catch { return null; } })();
+            const hasToastFn = Boolean(fn(ctx?.toast) || fn(ctx?.showHumanError) || fn((ctx?.bridges || G.__agPrismDockBridges)?.showHumanError));
+            if (dead && !disposedErr && hasToastFn && !dockSt?.destroyed && !ctx?.isDestroyed?.()) {
+              showErr(ctx, errObj, lt('errTitle'));
+            }
+            return errObj;
+          };
+          try {
+            const r = await wp('we-scene-props-set', payload, Q);
+            if (r && r.ok !== false) {
+              for (const k of keys) if (dRec.dirtySeq[k] === sentSeq[k]) { delete dRec.dirty[k]; delete dRec.dirtySeq[k]; }
+              if (!Object.keys(dRec.dirty).length) lastFlushErrorById.delete(wid);
+              st.propsSource = r.propsSource || 'prism';
+              if (r.hasWeNativeOverrides !== undefined) st.hasWeNativeOverrides = B(r.hasWeNativeOverrides);
+              if (!dead) { if (!Object.keys(dRec.dirty).length) vis(errBox, false); syncSourceUi(); }
+              return r;
+            }
+            return handleFailure(r || { code: 'config_write_failed' });
+          } catch (e) {
+            return handleFailure(e || { code: 'config_write_failed' });
+          }
+        } finally {
+          const left = (inFlightSaveById.get(wid) || 1) - 1;
+          if (left > 0) inFlightSaveById.set(wid, left);
+          else inFlightSaveById.delete(wid);
         }
       });
     };
@@ -226,20 +299,22 @@
       for (const c of st.conds) vis(c.node, evalWeCondition(c.cond, st.values));
       for (const g of st.groups) vis(g.el, (!g.cond || evalWeCondition(g.cond, st.values)) && (!g.rows.length || g.rows.some((r) => !r.hidden)));
     };
-    const setV = (k, v) => { st.editSeq += 1; st.values[k] = v; st.dirty[k] = v; st.dirtySeq[k] = st.editSeq; refC(); scheduleSave(); };
+    const setV = (k, v) => { if (BAD_KEYS.has(k)) return; dRec.editSeq += 1; st.values[k] = v; dRec.dirty[k] = v; dRec.dirtySeq[k] = dRec.editSeq; refC(); scheduleSave(); };
     const applyHydratedValues = (rawVals, nextSource, nextHasWe, baseEditSeq = null) => {
       const rv = obj(rawVals) ? rawVals : {};
       for (const p of st.props) {
-        if (isDisp(p) || (baseEditSeq !== null && st.dirtySeq[p.key] > baseEditSeq)) continue;
-        delete st.dirty[p.key]; delete st.dirtySeq[p.key];
+        if (isDisp(p) || (baseEditSeq !== null && dRec.dirtySeq[p.key] > baseEditSeq)) continue;
+        delete dRec.dirty[p.key]; delete dRec.dirtySeq[p.key];
         const v = own(rv, p.key) ? rv[p.key] : (own(st.defaults, p.key) ? st.defaults[p.key] : p.value);
         const nv = p.type === 'color' ? normCol(v) : v;
         st.values[p.key] = nv; st.ctrls.get(p.key)?.(nv);
       }
-      if (baseEditSeq === null) { st.dirty = {}; st.dirtySeq = {}; }
+      if (baseEditSeq === null) {
+        for (const k of Object.keys(dRec.dirty)) { delete dRec.dirty[k]; delete dRec.dirtySeq[k]; }
+      }
       if (nextSource) st.propsSource = nextSource;
       if (nextHasWe !== undefined) st.hasWeNativeOverrides = B(nextHasWe);
-      if (!Object.keys(st.dirty).length) vis(errBox, false);
+      if (!Object.keys(dRec.dirty).length) { lastFlushErrorById.delete(wid); vis(errBox, false); }
       refC(); syncSourceUi();
     };
     const rw = (l, c, sk) => dv(ctx, sk ? 'ctrl-row is-stacked we-prop-row' : 'ctrl-row we-prop-row', l ? [sp(ctx, 'ctrl-label', l), c] : c);
@@ -312,7 +387,13 @@
           const lp = st.mode === 'live-wgc';
           let r = await wp(act, { lang, livePreview: lp, delayMs: 0 }, Q);
           if (isUnknownAction(r)) r = await wp('we-scene-props-set', { ...fbPatch, lang, livePreview: lp, delayMs: 0 }, Q);
-          if (dead) return;
+          if (dead) {
+            if (r && r.ok !== false) {
+              for (const k of Object.keys(dRec.dirty)) if (!(dRec.dirtySeq[k] > baseSeq)) { delete dRec.dirty[k]; delete dRec.dirtySeq[k]; }
+              if (!Object.keys(dRec.dirty).length) lastFlushErrorById.delete(wid);
+            }
+            return;
+          }
           if (r && r.ok !== false) {
             vis(errBox, false);
             applyHydratedValues(r.values || r.properties || (isReset ? st.defaults : null), r.propsSource || (isReset ? 'default' : 'we-imported'), isReset ? r.hasWeNativeOverrides : true, baseSeq);
@@ -363,7 +444,8 @@
       if (btn.disabled) return;
       setBusy(btn, true); setP(5, 'opening');
       try {
-        await flushSave(); if (dead) return;
+        const fsRes = await flushSave(); if (dead) return;
+        if (!fsRes || fsRes.ok === false) { doneBake(false, fsRes || { code: 'config_write_failed' }, btn); return; }
         const sn = { ...st.values }, sk = slotKey || 'dark';
         const r = await wp(action, { slot: sk, slotKey: sk, values: sn, properties: sn, autoEnable: true, ...extra }, { skipRefresh: true });
         if (dead) return;
@@ -378,7 +460,8 @@
       if (swLiveBtn.disabled) return;
       setBusy(swLiveBtn, true);
       try {
-        await flushSave(); if (dead) return;
+        const fsRes = await flushSave(); if (dead) return;
+        if (!fsRes || fsRes.ok === false) { showErr(ctx, fsRes || { code: 'config_write_failed' }, lt('errTitle')); return; }
         const sn = { ...st.values }, sk = slotKey || 'dark';
         const r = await wp('we-scene-switch-mode', { mode: 'live-wgc', slot: sk, slotKey: sk, values: sn, properties: sn, autoEnable: true }, { skipRefresh: true });
         if (dead) return;
@@ -388,11 +471,18 @@
       finally { if (!dead) setBusy(swLiveBtn, false); }
     });
 
+    if (!inFlightSaveById.get(wid) && lastFlushErrorById.has(wid) && Object.keys(dRec.dirty).length) {
+      setErrCard(lastFlushErrorById.get(wid));
+    }
+    const fetchProps = () => wp('we-scene-props-get', { lang }, Q);
+    const propsP = inFlightSaveById.get(wid) ? (saveChainById.get(wid) || Promise.resolve()).catch(() => null).then(fetchProps) : fetchProps();
     const envP = Promise.resolve(wp('we-scene-env', {}, Q)).catch(() => null);
-    void Promise.all([wp('we-scene-props-get', { lang }, Q), envP]).then(([r, envRes]) => {
+    void Promise.all([propsP, envP]).then(([r, envRes]) => {
       if (dead) return;
       if (!r || r.ok === false) {
         clr(body);
+        const prevErr = lastFlushErrorById.get(wid);
+        if (prevErr && Object.keys(dRec.dirty).length) setErrCard(prevErr);
         const kit = ctx.uiKit || G.__agPrismDockUiKit;
         return void body.appendChild(r?.humanError && kit?.createHumanErrorCard ? kit.createHumanErrorCard(ctx, r) : dv(ctx, 'ctrl-desc', null, { text: tx(ctx, 'wpSceneNoProps') }));
       }
@@ -405,13 +495,20 @@
       st.props = normSchema(r.schema || r.properties, st.defaults, lang);
       const rv = obj(r.values) ? r.values : (obj(r.properties) ? r.properties : {});
       st.values = {};
-      for (const p of st.props) { if (isDisp(p)) continue; const v = own(rv, p.key) ? rv[p.key] : (own(st.defaults, p.key) ? st.defaults[p.key] : p.value); st.values[p.key] = p.type === 'color' ? normCol(v) : v; }
+      for (const p of st.props) {
+        if (isDisp(p)) continue;
+        const v = own(dRec.dirty, p.key) ? dRec.dirty[p.key] : (own(rv, p.key) ? rv[p.key] : (own(st.defaults, p.key) ? st.defaults[p.key] : p.value));
+        st.values[p.key] = p.type === 'color' ? normCol(v) : v;
+      }
       rst.disabled = !st.props.length; syncSourceUi(); draw();
+      const prevErr = lastFlushErrorById.get(wid);
+      if (prevErr && Object.keys(dRec.dirty).length) setErrCard(prevErr);
     });
     return panel;
   }
 
-  const hasSceneDlc = (r) => B(r && ((A(r.installed) && r.installed.some((p) => p?.id === DLC_ID)) || (A(r.packs) && r.packs.some((p) => p?.id === DLC_ID && p.installed))));
+  const isPackReady = (p) => B(p && p.id === DLC_ID && p.installed !== false && !p.corrupted && p.status !== 'corrupted' && p.enabled !== false && p.disabled !== true && p.sleeping !== true && p.status !== 'disabled' && p.status !== 'sleeping');
+  const hasSceneDlc = (r) => B(r && ((A(r.packs) && r.packs.some((p) => p?.id === DLC_ID && p.installed && isPackReady(p))) || (!A(r.packs) && A(r.installed) && r.installed.some(isPackReady))));
   const syncSceneDlc = (ctx, ui, onChg) => {
     if (!fn(ctx?.callDock)) return;
     void Promise.resolve(ctx.callDock('dlc-state', {})).then((r) => {
@@ -435,6 +532,9 @@
   }
   function renderSceneTab(ct, c, o0) {
     if (!ct || !c) return null;
+    const prevSlot = ct.querySelector?.('[data-testid="prism-wp-we-slot"]');
+    if (prevSlot?.__agWePropsDispose) { try { prevSlot.__agWePropsDispose(); } catch {} prevSlot.__agWePropsDispose = null; }
+    activeDisposer = null;
     const o = obj(o0) ? o0 : {}; clr(ct);
     const h = dv(c, o.installed ? 'we-slot-host wp-scene-flat' : 'we-slot-host wp-scene-flat wp-scene-centered', null, { 'data-testid': 'prism-wp-we-slot', 'data-subtab': 'scene' });
     if (!o.installed) renderSceneDlcBanner(h, c, { steamItem: o.steamItem || null, showDownloadableContent: o.showDownloadableContent !== false, onInstalled: o.onInstalled, centered: true });
@@ -446,7 +546,8 @@
   let activeDisposer = null;
   const disposeActive = () => { const f = activeDisposer; activeDisposer = null; try { f?.(); } catch {} };
   const prevMount = mountSceneSlot;
-  const api = Object.freeze({ DLC_ID, hasSceneDlc, syncSceneDlc, evalWeCondition, extractSafeText, hexToWeRgb, weRgbToHex, renderSceneDlcBanner, renderWePropsPanel, renderSceneTab, mountSceneSlot: (c, s, o) => { const h = prevMount(c, s, o); activeDisposer = h?.__agWePropsDispose || null; return h; }, disposeActive });
+  const getFlushState = (wid) => { const id = S(wid || ''), d = dirtyStateById.get(id); return { dirtyKeys: d ? Object.keys(d.dirty) : [], lastError: lastFlushErrorById.get(id) || null }; };
+  const api = Object.freeze({ DLC_ID, hasSceneDlc, syncSceneDlc, evalWeCondition, extractSafeText, hexToWeRgb, weRgbToHex, renderSceneDlcBanner, renderWePropsPanel, renderSceneTab, mountSceneSlot: (c, s, o) => { const h = prevMount(c, s, o); activeDisposer = h?.__agWePropsDispose || null; return h; }, disposeActive, getFlushState });
   G.__agPrismDockWeProps = api;
   if (typeof window !== 'undefined' && window && window !== G) window.__agPrismDockWeProps = api;
   if (typeof module === 'object' && module.exports) module.exports = api;

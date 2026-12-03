@@ -36,7 +36,6 @@
   display: none;
 }
 :host([data-dock-layout="overlay"][data-dock-open="1"]) .dock-backdrop-scrim,
-:host([data-dock-layout="overlay"].is-dock-open) .dock-backdrop-scrim,
 .dock-backdrop-scrim.is-open { display: block; }
 
 /* Right dock shell (exact block-in grid inheritance) */
@@ -82,8 +81,7 @@
   z-index: 4;
 }
 
-:host([data-dock-layout="pinned"]) .prism-dock,
-.prism-dock[data-dock-layout="pinned"] {
+:host([data-dock-layout="pinned"]) .prism-dock {
   position: relative;
   top: auto;
   right: auto;
@@ -94,12 +92,10 @@
   grid-template-rows: auto 1fr;
   box-shadow: -1px 0 0 var(--hairline-strong);
 }
-:host([data-dock-layout="pinned"]) .dock-head,
-.prism-dock[data-dock-layout="pinned"] .dock-head {
+:host([data-dock-layout="pinned"]) .dock-head {
   padding-top: calc(var(--dock-titlebar-inset, 36px) + 6px);
 }
-:host([data-dock-layout="pinned"]) .dock-rail,
-.prism-dock[data-dock-layout="pinned"] .dock-rail {
+:host([data-dock-layout="pinned"]) .dock-rail {
   padding-top: calc(var(--dock-titlebar-inset, 36px) + 8px);
 }
 :host([data-dock-layout="drawer"]) .prism-dock {
@@ -152,13 +148,6 @@
 .dock-resize-handle.is-dragging::after { opacity: 0.92; }
 .dock-resize-handle:focus-visible { outline: none; }
 
-.dock-body-col {
-  grid-column: 1;
-  grid-row: 1 / -1;
-  display: flex; flex-direction: column;
-  min-width: 0; min-height: 0; overflow: hidden;
-}
-
 /* Ghost transparency (120ms slider drag and peek hold - class-driven) */
 .prism-dock.is-ghosting,
 .prism-dock.is-peeking {
@@ -175,8 +164,6 @@
 .prism-dock.is-ghosting .dock-footer-note,
 .prism-dock.is-ghosting .dock-footer-quiet,
 .prism-dock.is-ghosting .prism-quiet-strip,
-.prism-dock.is-ghosting .prism-quiet-footer,
-.prism-dock.is-ghosting .wp-quiet-footer,
 .prism-dock.is-ghosting .dock-subtabs,
 .prism-dock.is-ghosting .dock-group:not(.has-ghost-anchor),
 .prism-dock.is-ghosting .prism-group:not(.has-ghost-anchor),
@@ -192,8 +179,6 @@
 }
 .prism-dock.is-ghosting .dock-group.has-ghost-anchor > .group-head,
 .prism-dock.is-ghosting .dock-group.has-ghost-anchor > .ctrl-row:not(.is-ghost-anchor),
-.prism-dock.is-ghosting .dock-group.has-ghost-anchor > .group-divider,
-.prism-dock.is-ghosting .prism-group.has-ghost-anchor > .prism-group-title,
 .prism-dock.is-ghosting .prism-group.has-ghost-anchor > .prism-row:not(.is-ghost-anchor) {
   opacity: 0.12;
   transition: opacity 120ms ease-out;
@@ -281,7 +266,6 @@
 }
 .rail-btn.is-add-btn:hover { opacity: 1; background: var(--group-bg); color: var(--ink-primary); }
 .rail-btn.is-hidden-module { display: none; }
-.rail-btn.is-pulse { animation: prismPulse 720ms var(--ease-dock); }
 
 /* Left-floating single-line tooltip (120ms hover delay) */
 .rail-tooltip {
@@ -357,8 +341,6 @@
   min-width: 0;
   transition: background 140ms ease;
 }
-.dock-search-wrap.is-focused { background: var(--recessed-focus); }
-.dock-search-icon { color: var(--ink-muted); flex-shrink: 0; display: inline-flex; }
 .dock-search-input {
   flex: 1 1 auto;
   min-width: 0;
@@ -400,7 +382,6 @@
 .modified-pill:hover,
 .modified-pill.is-active { background: var(--accent); color: var(--ink-on-accent); }
 .modified-pill.is-hidden { display: none; }
-.modified-pill-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 
 /* Main scroll canvas & value-grouped sections (zero hard-bordered card walls) */
 .dock-main {
@@ -433,17 +414,16 @@
 .dock-group.is-subdominant { padding: 12px 14px; }
 .group-head, .dock-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .dock-card-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.group-title, .prism-group-title, .dock-card-title, .prism-card-title {
+.group-title, .dock-card-title, .prism-card-title {
   margin: 0; font-size: 12px; line-height: 1.4; font-weight: 600; color: var(--ink-secondary); letter-spacing: 0.02em;
 }
 .group-meta { font-size: 11px; color: var(--ink-muted); white-space: nowrap; }
 .dock-section-sub { font-size: 11px; font-weight: 600; color: var(--ink-muted); letter-spacing: 0.02em; margin-top: 2px; }
-.group-divider { height: 1px; background: var(--hairline); margin: 2px 0; }
 .group-notice { padding: 9px 12px; border-radius: 10px; background: var(--recessed); color: var(--ink-secondary); font-size: 12px; line-height: 1.65; }
 .group-notice.is-warn { background: var(--warn-soft); color: var(--ink-primary); }
 
 /* Footer quiet deactivation strip, subtabs, slots & overlay layers */
-.dock-footer-note, .prism-quiet-strip, .dock-footer-quiet, .prism-quiet-footer, .wp-quiet-footer {
+.dock-footer-note, .prism-quiet-strip, .dock-footer-quiet {
   display: flex; flex-direction: column; gap: 8px; padding: 4px 4px 6px;
 }
 .dock-footer-text, .prism-quiet-note { margin: 0; font-size: 11.5px; line-height: 1.65; color: var(--ink-muted); }
@@ -456,14 +436,10 @@
 }
 .dock-subtab-btn:hover { color: var(--ink-primary); }
 .dock-subtab-btn.is-active { background: var(--seg-active-bg); color: var(--seg-active-ink); box-shadow: var(--seg-active-shadow); }
-.dock-slot, .prism-slot { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.dock-slot { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .dock-modal-layer { position: fixed; inset: 0; z-index: 10040; pointer-events: none; }
 .dock-modal-layer[hidden] { display: none; }
 .dock-toast-layer {
   position: fixed; left: 50%; bottom: 20px; transform: translate3d(-50%, 0, 0); z-index: 10050;
   display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none;
-}
-
-@media (max-width: 980px) {
-  .prism-dock { width: min(var(--dock-width), 92vw); }
 }

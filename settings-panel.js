@@ -1374,11 +1374,16 @@
       for (const t of targets) try { const mo = new MO(onMut); mo.observe(t, { childList: true }); detachMos.push(mo); } catch {}
     };
 
+    const bindRectEv = (on) => {
+      const m = on ? 'addEventListener' : 'removeEventListener';
+      win?.[m]?.('resize', clrRect, on ? { passive: true } : void 0);
+      doc?.[m]?.('scroll', clrRect, on ? { passive: true, capture: true } : true);
+    };
     const openStage = () => {
       if (disposed || isOpen) return;
       isOpen = true;
       clrRect();
-      win?.addEventListener?.('resize', clrRect, { passive: true });
+      bindRectEv(true);
       for (const blk of getMainBlocks()) {
         if (!blk) continue;
         blk.hidden = true; sa(blk, 'hidden', '');
@@ -1402,7 +1407,7 @@
       if (!isOpen) return;
       isOpen = false; hoveredSlot = -1; ptrInside = false;
       clrRect();
-      win?.removeEventListener?.('resize', clrRect);
+      bindRectEv(false);
       stopDetachObserver();
       reclaimStageVram();
       doc.removeEventListener?.('keydown', onDocKeyDown, true);
@@ -1420,7 +1425,7 @@
     const disposeStage = () => {
       if (disposed) return;
       closeStage();
-      win?.removeEventListener?.('resize', clrRect);
+      bindRectEv(false);
       stopDetachObserver();
       disposed = true;
       unbindCanvasEvents(canvas);
@@ -2496,215 +2501,107 @@
             { id: 'beta', title: U('grpBeta'), keys: ['sidebarStudio'] },
           ];
 
-          const buildRow = (r) => {
-            const row = mkEl('div');
-            sa(row, 'data-ag-cs-row', r.key);
-            const tSpan = mkEl('span', '', r.title);
-            sa(tSpan, 'data-k', 't');
-            const dSpan = mkEl('span', 'whitespace-pre-wrap', r.desc);
-            sa(dSpan, 'data-k', 'd');
-            const textCol = ap(mkEl('div', 'flex-1'), ap(mkEl('div', 'ag-cs-settings-title-line'), tSpan), dSpan);
+let dlcQ=1;
+const closeDlg=(el)=>{const dlg=el?.closest?.('[role="dialog"]')||doc.querySelector?.('[role="dialog"]');if(!dlg)return;const cb=Array.from(dlg.querySelectorAll?.('button')||[]).find((x)=>!(sec.contains?.(x)||x.closest?.('#'+SETTINGS_SEC_ID))&&(/close|\u5173\u95ed|\u95dc\u9589/i.test(ga(x,'aria-label')||'')||/close/i.test(ga(x,'data-testid')||'')));if(cb)try{cb.click();}catch{}else try{const K=getWin()?.KeyboardEvent||G.KeyboardEvent;dlg.dispatchEvent?.(K?new K('keydown',{key:'Escape',bubbles:!0}):{type:'keydown',key:'Escape'});}catch{}};
+const go3dDock=(el)=>{closeDlg(el);try{(getWin()?.__agPrismDock||G.__agPrismDock)?.open?.({tab:'workspace',subtab:'models',highlightSection:'periodicModelPicker'});}catch{}};
+const find3d=(d)=>{if(!isObj(d))return null;const n=(x)=>typeof x==='string'?{id:x}:x,f=(a)=>isArr(a)?n(a.find((p)=>(p?.id||p)==='periodic-keyboard-3d')):(isObj(a)?n(a['periodic-keyboard-3d']):null),p=f(d.packs),i=f(d.installed);return p&&i?{...p,...i,installed:p.installed!==!1&&i.installed!==!1,verified:p.verified!==!1&&i.verified!==!1,corrupted:!!(p.corrupted||i.corrupted)}:(p||i);};
+const ok3d=(p)=>!!(p&&p.installed!==!1&&p.verified!==!1&&!p.corrupted&&p.status!=='corrupted'&&p.status!=='not_installed');
+const probe3d=(chkOnly)=>{const W=getWin(),br=W?.__agPrismDockBridge||G.__agPrismDockBridge,c=W?.__agPrismDockCall||G.__agPrismDockCall,brOk=isFn(br?.call)&&(!isFn(br?.isOnline)||br.isOnline()!==!1);if(chkOnly)return isFn(c)||brOk;if(brOk)return Promise.resolve(br.call('dlc-state',{})).catch(()=>null);if(!isFn(c))return Promise.resolve(null);return new Promise((rs)=>{const id=9e5+(dlcQ++&65535),pvW=W?.__agPrismDockResolve,pvG=G?.__agPrismDockResolve;let dn=0;const fin=(x)=>{if(dn)return;dn=1;clearTimeout(tm);if(W&&W.__agPrismDockResolve===onR){if(pvW)W.__agPrismDockResolve=pvW;else delete W.__agPrismDockResolve;}if(G&&G!==W&&G.__agPrismDockResolve===onR){if(pvG)G.__agPrismDockResolve=pvG;else delete G.__agPrismDockResolve;}rs(x);};const onR=(ri,x)=>{if(!dn&&+ri===id)fin(x);else if(isFn(pvW))pvW(ri,x);else if(isFn(pvG))pvG(ri,x);};const tm=setTimeout(()=>fin(null),5e3);try{if(W)W.__agPrismDockResolve=onR;if(G&&G!==W)G.__agPrismDockResolve=onR;const rv=c(JSON.stringify({id,action:'dlc-state',payload:{}}));if(isFn(rv?.then))rv.then(fin,()=>fin(null));else if(isObj(rv)&&('ok'in rv||isArr(rv.packs)||isArr(rv.installed)))fin(rv);}catch{fin(null);}});};
 
-            const group = mkEl('div', 'ag-cs-seg-group');
-            sa(group, 'role', 'group');
-            const curVal = effVal(r.key, lang);
-            const isSwitch =
-              r.key !== 'sidebarNavFold' &&
-              r.opts.length === 2 &&
-              ((r.opts[0][0] === true && r.opts[1][0] === false) || (r.opts[0][0] === 'on' && r.opts[1][0] === 'off'));
-            if (isSwitch) {
-              sa(group, 'data-ui-kind', 'switch');
-              sa(group, 'data-switch-on', isSwitchValOn(curVal) ? '1' : '0');
-              const thumb = mkEl('span', 'ag-cs-switch-thumb');
-              sa(thumb, 'aria-hidden', 'true');
-              ap(group, thumb);
-            }
-            for (const [val, lbl] of r.opts) {
-              const valJson = JSON.stringify(val);
-              const isTone = r.key === 'accentTone';
-              const b = mkB(BTN, isTone ? undefined : lbl, 'data-ag-cs-key', r.key);
-              if (isTone) {
-                const dot = mkEl('span', 'ag-cs-tone-dot');
-                sa(dot, 'data-tone', val);
-                sa(dot, 'aria-hidden', 'true');
-                ap(b, dot, mkEl('span', '', lbl));
-              }
-              sa(b, 'data-ag-cs-val', valJson);
-              const act = Boolean(matchBtn(r.key, valJson, curVal));
-              b.__agOn = act;
-              sa(b, 'aria-pressed', act);
-              if (act) sa(b, 'data-pressed');
-              if (isSwitch) {
-                b.tabIndex = act ? -1 : 0;
-                sa(b, 'tabindex', act ? '-1' : '0');
-              }
-              on(b, 'click', (ev) => {
-                if (ev && typeof ev === 'object' && handledGroupClicks) handledGroupClicks.add(ev);
-                const prevBtn = Array.from(group.children).find((s) => s.tagName === 'BUTTON' && (ga(s, 'aria-pressed') === 'true' || s.hasAttribute('data-pressed')));
-                if (prevBtn === b && matchBtn(r.key, valJson, effVal(r.key, getLang()))) return;
-                // Read-then-Write: 在任何 DOM 写入与 saveSetting 之前仅读取当前行的 prevBtn 与 b，其余 29 行 0 次回流！
-                const needGlide = !isSwitch && !!(prevBtn && prevBtn !== b && typeof runSettingsGroupGlide === 'function');
-                const prevRect = needGlide ? rc(prevBtn) : null;
-                const nextRect = needGlide ? rc(b) : null;
-                let nextFocusBtn = null;
-                for (const sib of group.children) {
-                  if (sib.tagName !== 'BUTTON') continue;
-                  const isCur = sib === b;
-                  sib.__agOn = isCur;
-                  sa(sib, 'aria-pressed', isCur);
-                  if (isCur) sa(sib, 'data-pressed');
-                  else ra(sib, 'data-pressed');
-                  if (isSwitch) {
-                    sib.tabIndex = isCur ? -1 : 0;
-                    sa(sib, 'tabindex', isCur ? '-1' : '0');
-                    if (!isCur) nextFocusBtn = sib;
-                  }
-                }
-                if (isSwitch) {
-                  sa(group, 'data-switch-on', isSwitchValOn(val) ? '1' : '0');
-                  if (nextFocusBtn && (doc.activeElement === b || ev?.detail === 0)) {
-                    try { nextFocusBtn.focus?.(); } catch {}
-                  }
-                }
-                saveSetting(r.key, val);
-                if (r.key === 'thoughtTranslate') {
-                  mountThoughtUiIfReady();
-                  getThoughtUiHandle()?.onModeSwitched?.(val);
-                }
-                if (r.key === 'thoughtView') getThoughtUiHandle()?.onViewSwitched?.(val);
-                if (r.key === 'updateChannel' && applyUpdateViewRef) {
-                  void invokePrismRepoAction('update-status', { version, channel: val }).then((st) => st && applyUpdateViewRef(st)).catch(() => {});
-                }
-                const lNow = getLang();
-                syncRootState(sec, lNow, uiText(lNow));
-                if (needGlide) runSettingsGroupGlide(group, prevBtn, b, prevRect, nextRect);
-              });
-              ap(group, b);
-            }
-            ap(row, ap(mkEl('div', 'py-2'), textCol, ap(mkEl('div', 'shrink-0'), group)));
-            if (r.key === 'mascot') {
-              const rosterBox = mkEl('div', 'ag-cs-mascot-roster');
-              sa(rosterBox, 'data-ag-mascot-roster', '1');
-              if (rosterBox.style) {
-                O.assign(rosterBox.style, {
-                  margin: '2px 0 10px',
-                  padding: '8px 10px',
-                  borderRadius: '10px',
-                  border: '1px solid var(--ag-cs-border, rgba(148,163,184,0.22))',
-                  background: 'var(--ag-cs-surface-2, rgba(148,163,184,0.06))',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '10px',
-                  flexWrap: 'wrap',
-                });
-              }
-              const leftMeta = mkEl('div');
-              if (leftMeta.style) O.assign(leftMeta.style, { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', flex: '1 1 200px', minWidth: '0' });
-              const countBadge = mkEl('span', '', String(U('mascotRosterCount', 'Main {n}/4')).replace('{n}', '2'));
-              sa(countBadge, 'data-ag-mascot-summary-count', '1');
-              if (countBadge.style) O.assign(countBadge.style, { fontSize: '11px', fontWeight: '600', fontVariantNumeric: 'tabular-nums', opacity: '0.82' });
-              const chipsWrap = mkEl('div');
-              sa(chipsWrap, 'data-ag-mascot-summary-chips', '1');
-              if (chipsWrap.style) O.assign(chipsWrap.style, { display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' });
-              ap(leftMeta, countBadge, chipsWrap);
+const buildRow=(r)=>{
+const row=mkEl('div');sa(row,'data-ag-cs-row',r.key);
+const tSpan=mkEl('span','',r.title);sa(tSpan,'data-k','t');
+const dSpan=mkEl('span','whitespace-pre-wrap',r.desc);sa(dSpan,'data-k','d');
+const textCol=ap(mkEl('div','flex-1'),ap(mkEl('div','ag-cs-settings-title-line'),tSpan),dSpan);
+const group=mkEl('div','ag-cs-seg-group');sa(group,'role','group');
+const curVal=effVal(r.key,lang);
+const isSwitch=r.key!=='sidebarNavFold'&&r.opts.length===2&&((r.opts[0][0]===!0&&r.opts[1][0]===!1)||(r.opts[0][0]==='on'&&r.opts[1][0]==='off'));
+if(isSwitch){sa(group,'data-ui-kind','switch');sa(group,'data-switch-on',isSwitchValOn(curVal)?'1':'0');const thumb=mkEl('span','ag-cs-switch-thumb');sa(thumb,'aria-hidden','true');ap(group,thumb);}
+for(const[val,lbl]of r.opts){
+const valJson=JSON.stringify(val),isTone=r.key==='accentTone',b=mkB(BTN,isTone?void 0:lbl,'data-ag-cs-key',r.key);
+if(isTone){const dot=mkEl('span','ag-cs-tone-dot');sa(dot,'data-tone',val);sa(dot,'aria-hidden','true');ap(b,dot,mkEl('span','',lbl));}
+sa(b,'data-ag-cs-val',valJson);
+const act=!!matchBtn(r.key,valJson,curVal);b.__agOn=act;sa(b,'aria-pressed',act);if(act)sa(b,'data-pressed');
+if(isSwitch){b.tabIndex=act?-1:0;sa(b,'tabindex',act?'-1':'0');}
+on(b,'click',(ev)=>{
+if(ev&&typeof ev==='object'&&handledGroupClicks)handledGroupClicks.add(ev);
+const is3dBtn=r.key==='periodicModelPicker'&&val==='keyboard3d';
+if(is3dBtn&&group.__ag3dBusy)return;
+group.__ag3dBusy=0;const seq=(group.__agProbeSeq=(group.__agProbeSeq||0)+1);
+const prevBtn=Array.from(group.children).find((s)=>s.tagName==='BUTTON'&&(ga(s,'aria-pressed')==='true'||s.hasAttribute('data-pressed')));
+if(prevBtn===b&&matchBtn(r.key,valJson,effVal(r.key,getLang())))return;
+const commit=()=>{
+const curPrev=Array.from(group.children).find((s)=>s.tagName==='BUTTON'&&(ga(s,'aria-pressed')==='true'||s.hasAttribute('data-pressed')));
+const needGlide=!isSwitch&&!!(curPrev&&curPrev!==b&&typeof runSettingsGroupGlide==='function'),prevRect=needGlide?rc(curPrev):null,nextRect=needGlide?rc(b):null;let nextFocusBtn=null;
+for(const sib of group.children){if(sib.tagName!=='BUTTON')continue;const isCur=sib===b;sib.__agOn=isCur;sa(sib,'aria-pressed',isCur);if(isCur)sa(sib,'data-pressed');else ra(sib,'data-pressed');if(isSwitch){sib.tabIndex=isCur?-1:0;sa(sib,'tabindex',isCur?'-1':'0');if(!isCur)nextFocusBtn=sib;}}
+if(isSwitch){sa(group,'data-switch-on',isSwitchValOn(val)?'1':'0');if(nextFocusBtn&&(doc.activeElement===b||ev?.detail===0))try{nextFocusBtn.focus?.();}catch{}}
+saveSetting(r.key,val);
+if(r.key==='thoughtTranslate'){mountThoughtUiIfReady();getThoughtUiHandle()?.onModeSwitched?.(val);}
+if(r.key==='thoughtView')getThoughtUiHandle()?.onViewSwitched?.(val);
+if(r.key==='updateChannel'&&applyUpdateViewRef)void invokePrismRepoAction('update-status',{version,channel:val}).then((st)=>st&&applyUpdateViewRef(st)).catch(()=>{});
+const lNow=getLang();syncRootState(sec,lNow,uiText(lNow));
+if(needGlide)runSettingsGroupGlide(group,curPrev,b,prevRect,nextRect);
+};
+if(is3dBtn){
+const dS=(getWin()?.__agPrismDock||G.__agPrismDock)?.getState?.()?.dlcState,pk=find3d(dS);
+if(pk){if(!ok3d(pk)){go3dDock(b);return;}}
+else if(doc.documentElement?.getAttribute?.('data-ag-pp-3d')!=='1'){
+if((isObj(dS)&&dS.ok!==!1&&(isArr(dS.packs)||isArr(dS.installed)))||!probe3d(!0)){go3dDock(b);return;}
+group.__ag3dBusy=1;
+void probe3d().then((res)=>{group.__ag3dBusy=0;if(seq!==group.__agProbeSeq||b.isConnected===!1)return;if(res&&res.ok!==!1&&ok3d(find3d(res)))commit();else go3dDock(b);});
+return;
+}
+}
+commit();
+});
+ap(group,b);
+}
+ap(row,ap(mkEl('div','py-2'),textCol,ap(mkEl('div','shrink-0'),group)));
+if(r.key==='mascot'){
+const rosterBox=mkEl('div','ag-cs-mascot-roster');sa(rosterBox,'data-ag-mascot-roster','1');
+if(rosterBox.style)O.assign(rosterBox.style,{margin:'2px 0 10px',padding:'8px 10px',borderRadius:'10px',border:'1px solid var(--ag-cs-border, rgba(148,163,184,0.22))',background:'var(--ag-cs-surface-2, rgba(148,163,184,0.06))',display:'flex',alignItems:'center',justifyContent:'space-between',gap:'10px',flexWrap:'wrap'});
+const leftMeta=mkEl('div');if(leftMeta.style)O.assign(leftMeta.style,{display:'flex',alignItems:'center',gap:'6px',flexWrap:'wrap',flex:'1 1 200px',minWidth:'0'});
+const countBadge=mkEl('span','',String(U('mascotRosterCount','Main {n}/4')).replace('{n}','2'));sa(countBadge,'data-ag-mascot-summary-count','1');if(countBadge.style)O.assign(countBadge.style,{fontSize:'11px',fontWeight:'600',fontVariantNumeric:'tabular-nums',opacity:'0.82'});
+const chipsWrap=mkEl('div');sa(chipsWrap,'data-ag-mascot-summary-chips','1');if(chipsWrap.style)O.assign(chipsWrap.style,{display:'flex',alignItems:'center',gap:'4px',flexWrap:'wrap'});
+ap(leftMeta,countBadge,chipsWrap);
+const openStageBtn=mkB(BTN,void 0,'data-ag-mascot-stage-open','1');
+if(openStageBtn.style)O.assign(openStageBtn.style,{display:'inline-flex',alignItems:'center',gap:'6px',padding:'5px 11px',borderRadius:'8px',fontSize:'11.5px',fontWeight:'600',border:'1px solid var(--ag-cs-accent, rgba(96,165,250,0.55))',background:'color-mix(in srgb, var(--ag-cs-accent, #60a5fa) 14%, transparent)',cursor:'pointer',flexShrink:'0'});
+const iconWrap=mkEl('span');sa(iconWrap,'aria-hidden','true');if(iconWrap.style)O.assign(iconWrap.style,{display:'inline-flex',alignItems:'center',lineHeight:'0'});
+ap(iconWrap,mkSvgNode(doc,'svg',{width:14,height:14,viewBox:'0 0 16 16',fill:'none','aria-hidden':'true'},[mkSvgNode(doc,'path',{d:'M5.5 2.5h5l-.8 2.6H6.3L5.5 2.5Z',fill:'currentColor'}),mkSvgNode(doc,'path',{d:'M6.2 5.4h3.6L13.5 14h-11L6.2 5.4Z',fill:'currentColor',opacity:'0.28'}),mkSvgNode(doc,'path',{d:'M7.2 5.4h1.6L10.4 14H5.6L7.2 5.4Z',fill:'currentColor',opacity:'0.55'}),mkSvgNode(doc,'ellipse',{cx:8,cy:14,rx:'5.2',ry:'1.1',fill:'currentColor',opacity:'0.45'})]));
+const openLbl=mkEl('span','',U('mascotStageOpenBtn','Open Casting Stage'));sa(openLbl,'data-ag-mascot-stage-open-label','1');ap(openStageBtn,iconWrap,openLbl);
+onClk(openStageBtn,(ev)=>{if(ev&&typeof ev==='object'&&handledGroupClicks)handledGroupClicks.add(ev);sec.__agMascotStageApi?.open?.();});
+ap(rosterBox,leftMeta,openStageBtn);ap(row,rosterBox);
+}
+return row;
+};
 
-              const openStageBtn = mkB(BTN, undefined, 'data-ag-mascot-stage-open', '1');
-              if (openStageBtn.style) O.assign(openStageBtn.style, { display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '5px 11px', borderRadius: '8px', fontSize: '11.5px', fontWeight: '600', border: '1px solid var(--ag-cs-accent, rgba(96,165,250,0.55))', background: 'color-mix(in srgb, var(--ag-cs-accent, #60a5fa) 14%, transparent)', cursor: 'pointer', flexShrink: '0' });
-              const iconWrap = mkEl('span'); sa(iconWrap, 'aria-hidden', 'true');
-              if (iconWrap.style) O.assign(iconWrap.style, { display: 'inline-flex', alignItems: 'center', lineHeight: '0' });
-              ap(iconWrap, mkSvgNode(doc, 'svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' }, [mkSvgNode(doc, 'path', { d: 'M5.5 2.5h5l-.8 2.6H6.3L5.5 2.5Z', fill: 'currentColor' }), mkSvgNode(doc, 'path', { d: 'M6.2 5.4h3.6L13.5 14h-11L6.2 5.4Z', fill: 'currentColor', opacity: '0.28' }), mkSvgNode(doc, 'path', { d: 'M7.2 5.4h1.6L10.4 14H5.6L7.2 5.4Z', fill: 'currentColor', opacity: '0.55' }), mkSvgNode(doc, 'ellipse', { cx: 8, cy: 14, rx: '5.2', ry: '1.1', fill: 'currentColor', opacity: '0.45' })]));
-              const openLbl = mkEl('span', '', U('mascotStageOpenBtn', 'Open Casting Stage'));
-              sa(openLbl, 'data-ag-mascot-stage-open-label', '1');
-              ap(openStageBtn, iconWrap, openLbl);
-              onClk(openStageBtn, (ev) => {
-                if (ev && typeof ev === 'object' && handledGroupClicks) handledGroupClicks.add(ev);
-                sec.__agMascotStageApi?.open?.();
-              });
-              ap(rosterBox, leftMeta, openStageBtn);
-              ap(row, rosterBox);
-            }
-            return row;
-          };
-
-const d={'zh-CN':'旧控制中心将于{v}迁至棱镜侧边栏|打开','zh-TW':'舊控制中心將於{v}遷至稜鏡側邊欄|開啟',en:'Moves to {d} in {v}|Open',ja:'{v}で{d}へ移行|開く',ko:'{v}에 {d} 이전|열기',es:'Pasa a {d} en {v}|Abrir',fr:'Migre vers {d} ({v})|Ouvrir',de:'Ab {v} im {d}|Öffnen',tr:'{v} ile {d}|Aç'},[t,b]=(d[getLang()]||d.en).split('|'),n=mkEl('div','ag-cs-beta-notice'),x=mkB('ag-cs-cfg-btn',b,'data-ag-cs-open-dock'),e='ag-prism-open-dock';sa(n,'data-ag-cs-migrate','1');if(n.style)n.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px';onClk(x,()=>{const W=getWin(),C=W?.CustomEvent||G.CustomEvent;try{W?.dispatchEvent?.(C?new C(e):{type:e});}catch{}try{W?.__agPrismDock?.open?.();}catch{}});ap(foldBody,ap(n,mkEl('span','',`${t.replace('{d}','Prism Dock').replace('{v}','v1.1.0')} (Alt+Shift+P)`),x));
-          const topDeck = mkEl('div', 'ag-cs-settings-topdeck');
-          sa(topDeck, 'data-ag-cs-topdeck', '1');
-          const presetPills = mkEl('div', 'ag-cs-preset-pills');
-          for (const [pid, plbl] of [['ultra', U('presetUltra', 'Full Optical')], ['focus', U('presetFocus', 'Deep Focus')], ['eco', U('presetEco', 'Silent Eco')]]) {
-            const pb = mkB('ag-cs-preset-btn', plbl, 'data-ag-cs-preset', pid);
-            onClk(pb, () => {
-              applyBatch({ ...SCENE_PRESETS[pid] });
-              const lNow = getLang();
-              runGuardedMut(() => syncRootState(sec, lNow, uiText(lNow)));
-            });
-            ap(presetPills, pb);
-          }
-          ap(topDeck, ap(mkEl('div', 'ag-cs-preset-row'), mkEl('span', 'ag-cs-preset-label', U('presetBarLabel', 'Scene Presets')), presetPills));
-
-          const subTabBar = mkEl('div', 'ag-cs-subtabs');
-          sa(subTabBar, 'role', 'tablist');
-          const subTabBtns = [];
-          const groupElsById = new Map();
-          const applySubTab = (sid) => {
-            activeSubTab = sid;
-            writeStore(STORAGE_SETTINGS_SUBTAB_KEY, sid);
-            for (const sb of subTabBtns) sa(sb, 'aria-selected', ga(sb, 'data-ag-cs-subtab') === sid);
-            for (const [gid, gel] of groupElsById.entries()) setVis(gel, sid === 'all' || sid === gid);
-            if (sid === 'beta' || sid === 'all') try { sec.__prismMountSg?.(); } catch {}
-          };
-          for (const [sid, slbl] of [
-            ['appearance', U('subTabAppearance', 'Appearance')],
-            ['interaction', U('subTabInteraction', 'Workspace')],
-            ['thought', U('subTabThought', 'Thought')],
-            ['modules', U('subTabModules', 'Modules')],
-            ['beta', U('subTabBeta', 'Beta')],
-            ['about', U('subTabAbout', 'Config & About')],
-            ['all', U('subTabAll', 'All')],
-          ]) {
-            const sb = mkB('ag-cs-subtab-btn', slbl, 'data-ag-cs-subtab', sid);
-            sa(sb, 'role', 'tab');
-            sa(sb, 'aria-selected', activeSubTab === sid);
-            onClk(sb, () => runGuardedMut(() => applySubTab(sid)));
-            subTabBtns.push(sb);
-            ap(subTabBar, sb);
-          }
-          const fileInput = mkEl('input');
-          fileInput.type = 'file';
-          sa(fileInput, 'accept', '.json,application/json');
-          setVis(fileInput, false);
-          ap(topDeck, subTabBar, fileInput);
-          ap(foldBody, topDeck);
-
-          const groupsWrap = mkEl('div', 'ag-cs-settings-groups');
-          for (const grp of groups) {
-            const grpEl = mkEl('div', 'ag-cs-settings-group');
-            sa(grpEl, 'data-ag-cs-group', grp.id);
-            groupElsById.set(grp.id, grpEl);
-            const list = mkEl('div', CARD_CLS);
-            for (const k of grp.keys) if (rowDefs[k]) ap(list, buildRow(rowDefs[k]));
-            if (grp.id === 'thought') {
-              thoughtListEl = list;
-            }
-            ap(grpEl, mkEl('div', 'ag-cs-settings-subhead', grp.title));
-            if (grp.id === 'beta') {
-              const bNote = mkEl('div', 'ag-cs-beta-notice', U('betaPlaceholderNotice', 'Note: This section contains experimental features that are off by default and may evolve across versions.'));
-              sa(bNote, 'data-testid', 'prism-beta-notice');
-              ap(grpEl, bNote);
-            }
-            ap(grpEl, list);
-            if (grp.id === 'beta') {
-              sgSlot = mkEl('div');
-              sa(sgSlot, 'data-testid', K_SG);
-              setVis(sgSlot, false);
-              ap(grpEl, sgSlot);
-              wpSlot = mkEl('div');
-              sa(wpSlot, 'data-testid', K_WP);
-              setVis(wpSlot, false);
-              ap(grpEl, wpSlot);
-            }
-            ap(groupsWrap, grpEl);
-          }
+const d={'zh-CN':'旧控制中心将于{v}迁至棱镜侧边栏|打开|暂未就绪','zh-TW':'舊控制中心將於{v}遷至稜鏡側邊欄|開啟|尚未就緒',en:'Moves to {d} in {v}|Open|not ready',ja:'{v}で{d}へ移行|開く|未準備',ko:'{v}에 {d} 이전|열기|준비 안 됨',es:'Pasa a {d} en {v}|Abrir|no listo',fr:'Migre vers {d} ({v})|Ouvrir|indisponible',de:'Ab {v} im {d}|Öffnen|nicht bereit',tr:'{v} ile {d}|Aç|hazır değil'},[t,b,r]=(d[getLang()]||d.en).split('|'),D0='Prism Dock',P0='Alt+Shift+P',nr=`${D0} ${r} (${P0})`,n=mkEl('div','ag-cs-beta-notice'),lbl=mkEl('span','',`${t.replace('{d}',D0).replace('{v}','v1.1.0')} (${P0})`),x=mkB('ag-cs-cfg-btn',b,'data-ag-cs-open-dock'),e='ag-prism-open-dock';sa(n,'data-ag-cs-migrate','1');if(n.style)n.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px';onClk(x,()=>{const W=getWin(),C=W?.CustomEvent||G.CustomEvent;let ok=0;try{W?.dispatchEvent?.(C?new C(e):{type:e});}catch{}try{const dk=W?.__agPrismDock||G.__agPrismDock;ok=!!(dk&&isFn(dk.open)&&dk.open({tab:'appearance'}));}catch{}if(ok)closeDlg(x);else{sa(n,'data-ag-dock-not-ready','1');lbl.textContent=nr;}});ap(foldBody,ap(n,lbl,x));
+const topDeck=mkEl('div','ag-cs-settings-topdeck');sa(topDeck,'data-ag-cs-topdeck','1');
+const presetPills=mkEl('div','ag-cs-preset-pills');
+for(const[pid,plbl]of[['ultra',U('presetUltra','Full Optical')],['focus',U('presetFocus','Deep Focus')],['eco',U('presetEco','Silent Eco')]]){
+const pb=mkB('ag-cs-preset-btn',plbl,'data-ag-cs-preset',pid);
+onClk(pb,()=>{applyBatch({...SCENE_PRESETS[pid]});const lNow=getLang();runGuardedMut(()=>syncRootState(sec,lNow,uiText(lNow)));});
+ap(presetPills,pb);
+}
+ap(topDeck,ap(mkEl('div','ag-cs-preset-row'),mkEl('span','ag-cs-preset-label',U('presetBarLabel','Scene Presets')),presetPills));
+const subTabBar=mkEl('div','ag-cs-subtabs');sa(subTabBar,'role','tablist');
+const subTabBtns=[],groupElsById=new Map();
+const applySubTab=(sid)=>{activeSubTab=sid;writeStore(STORAGE_SETTINGS_SUBTAB_KEY,sid);for(const sb of subTabBtns)sa(sb,'aria-selected',ga(sb,'data-ag-cs-subtab')===sid);for(const[gid,gel]of groupElsById.entries())setVis(gel,sid==='all'||sid===gid);if(sid==='beta'||sid==='all')try{sec.__prismMountSg?.();}catch{}};
+for(const[sid,slbl]of[['appearance',U('subTabAppearance','Appearance')],['interaction',U('subTabInteraction','Workspace')],['thought',U('subTabThought','Thought')],['modules',U('subTabModules','Modules')],['beta',U('subTabBeta','Beta')],['about',U('subTabAbout','Config & About')],['all',U('subTabAll','All')]]){
+const sb=mkB('ag-cs-subtab-btn',slbl,'data-ag-cs-subtab',sid);sa(sb,'role','tab');sa(sb,'aria-selected',activeSubTab===sid);onClk(sb,()=>runGuardedMut(()=>applySubTab(sid)));subTabBtns.push(sb);ap(subTabBar,sb);
+}
+const fileInput=mkEl('input');fileInput.type='file';sa(fileInput,'accept','.json,application/json');setVis(fileInput,!1);ap(topDeck,subTabBar,fileInput);ap(foldBody,topDeck);
+const groupsWrap=mkEl('div','ag-cs-settings-groups');
+for(const grp of groups){
+const grpEl=mkEl('div','ag-cs-settings-group');sa(grpEl,'data-ag-cs-group',grp.id);groupElsById.set(grp.id,grpEl);
+const list=mkEl('div',CARD_CLS);for(const k of grp.keys)if(rowDefs[k])ap(list,buildRow(rowDefs[k]));
+if(grp.id==='thought')thoughtListEl=list;
+ap(grpEl,mkEl('div','ag-cs-settings-subhead',grp.title));
+if(grp.id==='beta'){const bNote=mkEl('div','ag-cs-beta-notice',U('betaPlaceholderNotice','Note: This section contains experimental features that are off by default and may evolve across versions.'));sa(bNote,'data-testid','prism-beta-notice');ap(grpEl,bNote);}
+ap(grpEl,list);
+if(grp.id==='beta'){sgSlot=mkEl('div');sa(sgSlot,'data-testid',K_SG);setVis(sgSlot,!1);ap(grpEl,sgSlot);wpSlot=mkEl('div');sa(wpSlot,'data-testid',K_WP);setVis(wpSlot,!1);ap(grpEl,wpSlot);}
+ap(groupsWrap,grpEl);
+}
 
           const aboutGrp = mkEl('div', 'ag-cs-settings-group');
           sa(aboutGrp, 'data-ag-cs-group', 'about');

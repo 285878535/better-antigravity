@@ -8605,8 +8605,16 @@ test('Phase 2 tri-state config compatibility, Ch8 conditional 2D/3D bundling, ho
   const { doc: sDoc } = createSettingsMiniDom({ headingText: 'General' });
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
+  const dockOpenCalls = [];
   globalThis.document = sDoc;
-  globalThis.window = { document: sDoc, __agPrismI18nExtBeta4: i18nExt };
+  globalThis.window = {
+    document: sDoc,
+    __agPrismI18nExtBeta4: i18nExt,
+    __agPrismDock: {
+      getState: () => ({}),
+      open: (opts) => dockOpenCalls.push(opts),
+    },
+  };
   globalThis.__agPrismI18nExtBeta4 = i18nExt;
   const savedSettings = [];
   let liveMode = 'standard';
@@ -8647,7 +8655,21 @@ test('Phase 2 tri-state config compatibility, Ch8 conditional 2D/3D bundling, ho
       `periodicModelPicker labels must use clean standard default & high-load 3D wording (got: "${ppBtns[1].textContent}" / "${ppBtns[2].textContent}")`
     );
     ppBtns[2].click();
-    assert.deepEqual(savedSettings[savedSettings.length - 1], ['periodicModelPicker', 'keyboard3d']);
+    assert.equal(
+      savedSettings.some(([k, v]) => k === 'periodicModelPicker' && v === 'keyboard3d'),
+      false,
+      'clicking keyboard3d without 3D DLC must not save keyboard3d'
+    );
+    assert.equal(ppBtns[1].getAttribute('aria-pressed'), 'true', 'standard must remain aria-pressed="true" when 3D DLC is missing');
+    assert.deepEqual(
+      dockOpenCalls,
+      [{ tab: 'workspace', subtab: 'models', highlightSection: 'periodicModelPicker' }],
+      'clicking keyboard3d without 3D DLC must open Prism Dock workspace/models'
+    );
+
+    sDoc.documentElement.setAttribute('data-ag-pp-3d', '1');
+    ppBtns[2].click();
+    assert.deepEqual(savedSettings.at(-1), ['periodicModelPicker', 'keyboard3d']);
   } finally {
     if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
     if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
