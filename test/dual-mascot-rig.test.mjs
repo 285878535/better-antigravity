@@ -3654,3 +3654,254 @@ test('MRI Top 5: focused quiet-idle prunes redundant skeletal/lighting evals (ev
     h.stage.dispose();
   }
 });
+
+function createBoundaryDragHarness(opts = {}) {
+  const winEntries = [];
+  const docListeners = new Map();
+  const rootAttrs = new Map();
+  const isCapture = (opt) => (typeof opt === 'boolean' ? opt : Boolean(opt && opt.capture));
+  const mockWin = {
+    devicePixelRatio: 1,
+    matchMedia: () => ({ matches: false }),
+    addEventListener(type, fn, opt) {
+      const cap = isCapture(opt);
+      if (!winEntries.some((x) => x.type === type && x.fn === fn && x.cap === cap)) {
+        winEntries.push({ type, fn, cap });
+      }
+    },
+    removeEventListener(type, fn, opt) {
+      const cap = isCapture(opt);
+      const idx = winEntries.findIndex((x) => x.type === type && x.fn === fn && x.cap === cap);
+      if (idx >= 0) winEntries.splice(idx, 1);
+    },
+    countListeners(type, cap = true) {
+      return winEntries.filter((x) => x.type === type && x.cap === cap).length;
+    },
+    dispatch(type, evt = {}) {
+      const payload = { type, preventDefault() {}, stopPropagation() {}, ...evt };
+      for (const entry of [...winEntries]) {
+        if (entry.type === type) entry.fn(payload);
+      }
+      return payload;
+    },
+  };
+  const makeNode = (tag) => {
+    const listeners = new Map();
+    const attrs = new Map();
+    const children = [];
+    const captures = { set: [], release: [], syncLostOnRelease: false };
+    const node = {
+      tagName: tag.toUpperCase(),
+      ownerDocument: null,
+      clientWidth: 720,
+      width: 96,
+      height: 84,
+      className: '',
+      dataset: {},
+      style: {},
+      children,
+      _captures: captures,
+      get firstChild() { return children[0] || null; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      removeAttribute(k) { attrs.delete(k); },
+      appendChild(c) { children.push(c); return c; },
+      removeChild(c) { const i = children.indexOf(c); if (i >= 0) children.splice(i, 1); return c; },
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 720, bottom: 84, width: 720, height: 84 }),
+      setPointerCapture(id) { captures.set.push(id); },
+      releasePointerCapture(id) {
+        captures.release.push(id);
+        if (captures.syncLostOnRelease) node.dispatch('lostpointercapture', { pointerId: id });
+      },
+      addEventListener(t, f) { if (!listeners.has(t)) listeners.set(t, new Set()); listeners.get(t).add(f); },
+      removeEventListener(t, f) { listeners.get(t)?.delete(f); },
+      dispatch(t, ev = {}) {
+        const payload = { type: t, button: 0, preventDefault() {}, stopPropagation() {}, ...ev };
+        for (const fn of [...(listeners.get(t) || [])]) fn(payload);
+        return payload;
+      },
+      getContext: (k) => k === '2d' ? { save() {}, restore() {}, setTransform() {}, clearRect() {}, beginPath() {}, rect() {}, clip() {}, translate() {}, scale() {}, rotate() {}, fillRect() {}, drawImage() {} } : null,
+    };
+    return node;
+  };
+  const doc = {
+    hidden: false,
+    defaultView: mockWin,
+    documentElement: {
+      setAttribute(k, v) { rootAttrs.set(k, String(v)); },
+      getAttribute(k) { return rootAttrs.get(k) ?? null; },
+      removeAttribute(k) { rootAttrs.delete(k); },
+    },
+    createElement(tag) {
+      const n = makeNode(tag);
+      n.ownerDocument = doc;
+      return n;
+    },
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      docListeners.get(type)?.delete(fn);
+    },
+    dispatchDoc(type) {
+      for (const fn of [...(docListeners.get(type) || [])]) fn({ type });
+    },
+  };
+  const hostEl = doc.createElement('div');
+  const stage = rig.mountDualMascotStage(hostEl, {
+    camp: 'gemini',
+    miniPileEnabled: true,
+    reducedMotion: opts.reducedMotion ?? true,
+  });
+  const findActorEl = (id) => hostEl.children.find((n) => n.getAttribute('data-mascot-id') === id);
+  const findMiniEl = (id) => {
+    const group = hostEl.children.find((n) => n.className === 'ag-v2-mini-pile');
+    return group?.children.find((n) => n.dataset?.miniCrab === id) || null;
+  };
+  return { doc, mockWin, rootAttrs, hostEl, stage, findActorEl, findMiniEl };
+}
+
+test('PR #250: lostpointercapture, window pointerup, visibilitychange(hidden), and peek end drag with 0 window listener leaks and ground settle', () => {
+  const { doc, mockWin, rootAttrs, stage, findActorEl, findMiniEl } = createBoundaryDragHarness({ reducedMotion: true });
+  try {
+    const baseMove = mockWin.countListeners('pointermove', true);
+    const baseUp = mockWin.countListeners('pointerup', true);
+    const baseCancel = mockWin.countListeners('pointercancel', true);
+    assert.equal(baseMove, 0, 'Idle stage must hold 0 capture-phase window pointermove listeners');
+
+    const assertNoWinLeak = (ctx) => {
+      assert.equal(mockWin.countListeners('pointermove', true), baseMove, `${ctx}: pointermove capture listener leaked`);
+      assert.equal(mockWin.countListeners('pointerup', true), baseUp, `${ctx}: pointerup capture listener leaked`);
+      assert.equal(mockWin.countListeners('pointercancel', true), baseCancel, `${ctx}: pointercancel capture listener leaked`);
+    };
+
+    const catEl = findActorEl('cat');
+    const clawdEl = findActorEl('clawd');
+    const miniEl = findMiniEl('cowboy');
+
+    // 1) lostpointercapture during active drag resets dragging, clears root attr, unbinds window listeners, and drops pet to ground
+    catEl.dispatch('pointerdown', { pointerId: 11, buttons: 1, clientX: 500, clientY: 90 });
+    assert.equal(mockWin.countListeners('pointermove', true), baseMove + 1, 'Active drag must attach window capture pointermove');
+    assert.equal(mockWin.countListeners('pointerup', true), baseUp + 1, 'Active drag must attach window capture pointerup');
+    assert.equal(mockWin.countListeners('pointercancel', true), baseCancel + 1, 'Active drag must attach window capture pointercancel');
+
+    catEl.dispatch('pointermove', { pointerId: 11, buttons: 1, clientX: 450, clientY: 30 });
+    assert.equal(catEl.getAttribute('data-dragging'), '1');
+    assert.equal(rootAttrs.get('data-ag-cs-mascot-drag'), '1');
+    assert.ok(stage.getLayoutSnapshot().actors.find((a) => a.id === 'cat').y < 0);
+
+    catEl.dispatch('lostpointercapture', { pointerId: 11 });
+    assert.equal(catEl.getAttribute('data-dragging'), null, 'lostpointercapture must clear data-dragging');
+    assert.equal(rootAttrs.get('data-ag-cs-mascot-drag') ?? null, null, 'lostpointercapture must clear root drag attr');
+    assert.equal(stage.getLayoutSnapshot().actors.find((a) => a.id === 'cat').footY, 0, 'lostpointercapture must settle mascot back to ground');
+    assertNoWinLeak('after lostpointercapture');
+
+    // 2) Cross-boundary release via window capture pointerup settles pet and unbinds window listeners
+    catEl.dispatch('pointerdown', { pointerId: 12, buttons: 1, clientX: 460, clientY: 90 });
+    mockWin.dispatch('pointermove', { pointerId: 12, buttons: 1, clientX: 390, clientY: 20 });
+    assert.equal(catEl.getAttribute('data-dragging'), '1');
+    mockWin.dispatch('pointerup', { pointerId: 12, buttons: 0, clientX: 390, clientY: 20 });
+    assert.equal(catEl.getAttribute('data-dragging'), null, 'window pointerup must end active drag');
+    assert.equal(stage.getLayoutSnapshot().actors.find((a) => a.id === 'cat').footY, 0, 'window pointerup must settle mascot to ground');
+    assert.ok(catEl._captures.release.includes(12), 'pointerup must release pointer capture for active pointerId');
+    assertNoWinLeak('after window pointerup');
+
+    // 3) Synchronous lostpointercapture emitted inside releasePointerCapture must not interfere with pointerup poke/drag flow
+    catEl._captures.syncLostOnRelease = true;
+    const pokeBefore = stage.getLayoutSnapshot().actors.find((a) => a.id === 'cat').pokeCount;
+    catEl.dispatch('pointerdown', { pointerId: 13, buttons: 1, clientX: 400, clientY: 90 });
+    catEl.dispatch('pointerup', { pointerId: 13, buttons: 0, clientX: 400, clientY: 90 });
+    assert.equal(stage.getLayoutSnapshot().actors.find((a) => a.id === 'cat').pokeCount, pokeBefore + 1, 'Sync lostpointercapture inside releasePointerCapture must not break click poke');
+    catEl.dispatch('pointerdown', { pointerId: 14, buttons: 1, clientX: 400, clientY: 90 });
+    catEl.dispatch('pointermove', { pointerId: 14, buttons: 1, clientX: 360, clientY: 40 });
+    catEl.dispatch('pointerup', { pointerId: 14, buttons: 0, clientX: 360, clientY: 40 });
+    assert.equal(stage.getLayoutSnapshot().actors.find((a) => a.id === 'cat').pokeCount, pokeBefore + 1, 'Sync lostpointercapture inside releasePointerCapture must not fall through to poke after drag');
+    assertNoWinLeak('after sync lostpointercapture re-entrancy');
+    catEl._captures.syncLostOnRelease = false;
+
+    // 4) visibilitychange(hidden) & peek mode both route through releaseAllDrags()
+    clawdEl.dispatch('pointerdown', { pointerId: 15, buttons: 1, clientX: 520, clientY: 90 });
+    clawdEl.dispatch('pointermove', { pointerId: 15, buttons: 1, clientX: 480, clientY: 35 });
+    assert.equal(clawdEl.getAttribute('data-dragging'), '1');
+    doc.hidden = true;
+    doc.dispatchDoc('visibilitychange');
+    assert.equal(clawdEl.getAttribute('data-dragging'), null, 'visibilitychange(hidden) must release active drag');
+    assert.equal(stage.getLayoutSnapshot().actors.find((a) => a.id === 'clawd').footY, 0);
+    assertNoWinLeak('after visibilitychange(hidden)');
+    doc.hidden = false;
+    doc.dispatchDoc('visibilitychange');
+
+    clawdEl.dispatch('pointerdown', { pointerId: 16, buttons: 1, clientX: 520, clientY: 90 });
+    clawdEl.dispatch('pointermove', { pointerId: 16, buttons: 1, clientX: 470, clientY: 30 });
+    assert.equal(clawdEl.getAttribute('data-dragging'), '1');
+    stage.setState({ yieldMode: 'peek' });
+    assert.equal(clawdEl.getAttribute('data-dragging'), null, 'peek mode must release active drag');
+    assert.equal(stage.getLayoutSnapshot().actors.find((a) => a.id === 'clawd').footY, 0);
+    assertNoWinLeak('after peek release');
+    stage.setState({ yieldMode: 'none' });
+
+    // 5) Mini-crab drag lostpointercapture also unbinds window listeners and settles to ground
+    miniEl.dispatch('pointerdown', { pointerId: 17, buttons: 1, clientX: 200, clientY: 90 });
+    miniEl.dispatch('pointermove', { pointerId: 17, buttons: 1, clientX: 240, clientY: 45 });
+    assert.equal(miniEl.getAttribute('data-dragging'), '1');
+    miniEl.dispatch('lostpointercapture', { pointerId: 17 });
+    assert.equal(miniEl.getAttribute('data-dragging'), null, 'Mini-crab lostpointercapture must clear data-dragging');
+    assert.equal(stage.getLayoutSnapshot().minis.find((m) => m.id === 'cowboy').y, 0);
+    assertNoWinLeak('after mini lostpointercapture');
+  } finally {
+    stage.dispose();
+  }
+});
+
+test('PR #250: pointermove with buttons=0 terminates orphan drag while synthetic events without pointerId/buttons stay functional', () => {
+  const { mockWin, rootAttrs, stage, findActorEl } = createBoundaryDragHarness({ reducedMotion: true });
+  try {
+    const baseMove = mockWin.countListeners('pointermove', true);
+    const baseUp = mockWin.countListeners('pointerup', true);
+    const baseCancel = mockWin.countListeners('pointercancel', true);
+    const catEl = findActorEl('cat');
+
+    // 1) Active drag ignores mismatched pointerId and terminates cleanly on pointermove with buttons=0
+    catEl.dispatch('pointerdown', { pointerId: 21, buttons: 1, clientX: 500, clientY: 90 });
+    catEl.dispatch('pointermove', { pointerId: 21, buttons: 1, clientX: 430, clientY: 30 });
+    assert.equal(catEl.getAttribute('data-dragging'), '1');
+
+    // Mismatched pointerId with buttons=0 must be ignored
+    mockWin.dispatch('pointermove', { pointerId: 99, buttons: 0, clientX: 420, clientY: 30 });
+    assert.equal(catEl.getAttribute('data-dragging'), '1', 'Mismatched pointerId must not terminate active drag');
+
+    // Matching pointerId with buttons=0 signals mouse button was already released outside window -> end orphan drag
+    mockWin.dispatch('pointermove', { pointerId: 21, buttons: 0, clientX: 425, clientY: 30 });
+    assert.equal(catEl.getAttribute('data-dragging'), null, 'pointermove with buttons=0 must terminate orphan drag');
+    assert.equal(rootAttrs.get('data-ag-cs-mascot-drag') ?? null, null);
+    assert.equal(stage.getLayoutSnapshot().actors.find((a) => a.id === 'cat').footY, 0, 'Orphan drag termination must return mascot to ground');
+    assert.equal(mockWin.countListeners('pointermove', true), baseMove);
+    assert.equal(mockWin.countListeners('pointerup', true), baseUp);
+    assert.equal(mockWin.countListeners('pointercancel', true), baseCancel);
+
+    // 2) Synthetic events without pointerId (undefined) and without buttons (undefined) must not break click or drag
+    const setCapBefore = catEl._captures.set.length;
+    const pokeBefore = stage.getLayoutSnapshot().actors.find((a) => a.id === 'cat').pokeCount;
+    catEl.dispatch('pointerdown', { clientX: 450, clientY: 90 });
+    assert.equal(catEl._captures.set.length, setCapBefore, 'Synthetic pointerdown without pointerId should not call setPointerCapture(null)');
+    catEl.dispatch('pointerup', { clientX: 450, clientY: 90 });
+    assert.equal(stage.getLayoutSnapshot().actors.find((a) => a.id === 'cat').pokeCount, pokeBefore + 1, 'Synthetic click without pointerId/buttons must still trigger poke');
+    assert.equal(mockWin.countListeners('pointermove', true), baseMove);
+
+    catEl.dispatch('pointerdown', { clientX: 450, clientY: 90 });
+    const sharedMoveEvt = mockWin.dispatch('pointermove', { clientX: 390, clientY: 35 });
+    // Dispatching the exact same event instance to element bubble listener is deduplicated via lastEv
+    catEl.dispatch('pointermove', sharedMoveEvt);
+    assert.equal(catEl.getAttribute('data-dragging'), '1', 'Synthetic pointermove without buttons must keep drag active');
+    assert.ok(stage.getLayoutSnapshot().actors.find((a) => a.id === 'cat').y < 0);
+    catEl.dispatch('pointerup', { clientX: 390, clientY: 35 });
+    assert.equal(catEl.getAttribute('data-dragging'), null);
+    assert.equal(stage.getLayoutSnapshot().actors.find((a) => a.id === 'cat').footY, 0);
+    assert.equal(mockWin.countListeners('pointermove', true), baseMove);
+    assert.equal(mockWin.countListeners('pointerup', true), baseUp);
+    assert.equal(mockWin.countListeners('pointercancel', true), baseCancel);
+  } finally {
+    stage.dispose();
+  }
+});

@@ -28,7 +28,8 @@
   const RUNNING_SEL =
     '[data-testid="input-cancel-button"], [data-testid="stop-button"], [data-testid="cancel-button"], [data-testid="agent-loading"], [data-testid="thinking-collapsible-trigger"][data-op-thought-state="streaming"]';
   const DECISION_SEL = '[data-testid="interaction-takeover-card"], [data-testid="side-question-panel"]';
-  const SUBAGENT_SEL = '[data-testid="subagent-tab-conversation"]';
+  const SUBAGENT_SEL =
+    '[data-testid="subagent-tab-conversation"], [data-testid="side-question-tab-content"], [data-testid="side-question-tab-conversation"]';
   const CV_SEL = '[data-testid="conversation-view"]';
 
   const oneCv = (d) => { const a = isF(d?.querySelectorAll) ? d.querySelectorAll(CV_SEL) : null; return !a || a.length <= 1; };
@@ -416,7 +417,9 @@
         if (tid) state.recTimer = tid; else run();
       }
 
-      const resyncGlow = () => { if (state.width > 0 && state.height > 0) { resizeGlow(state.width, state.height, state.dpr || CONV_GLOW_SCALE); wake(true); } };
+      const okBuf = () => state.width > 0 && state.height > 0 && hasCvBuf();
+      const cDpr = (pm = getPerfMode()) => isF(rippleCore?.resolveHorizonDpr) ? rippleCore.resolveHorizonDpr((typeof window !== 'undefined' && +window.devicePixelRatio) || 1, .72, getD()) : (isPerf(pm) ? .4 : CONV_GLOW_SCALE);
+      const resyncGlow = () => { if (state.width > 0 && state.height > 0) { resizeGlow(state.width, state.height, state.dpr || cDpr()); wake(true); } };
 
       function mountGlow(p2d, sw) {
         if (sw) { try { state.glow?.dispose?.(true); } catch {} swapCv(); }
@@ -449,7 +452,7 @@
         const p2d = ++recTries >= 2;
         mountGlow(p2d, 1);
         if (state.width > 0 && state.height > 0 && state.glow?.mode !== 'none') {
-          resizeGlow(state.width, state.height, state.dpr || CONV_GLOW_SCALE);
+          resizeGlow(state.width, state.height, state.dpr || cDpr());
         }
         drawnOnce = false;
         state.glow?.invalidate?.();
@@ -501,7 +504,7 @@
       function applySize(w, parentH) {
         if (isH()) return relB();
         const h = parentH > 0 ? mx(1, rd(parentH * CONV_AURA_HEIGHT_RATIO)) : 0;
-        const pm = getPerfMode(), pmChg = pm !== lastPerfKey, dpr = isPerf(pm) ? 0.4 : CONV_GLOW_SCALE;
+        const pm = getPerfMode(), pmChg = pm !== lastPerfKey, dpr = cDpr(pm);
         lastPerfKey = pm;
         if (pmChg && rippleCore?.mountBrandHorizonGlow && (isPerf(pm) ? state.glow?.mode === '2d' : state.glow?.mode === 'none')) { mountGlow(0, 1); drawnOnce = false; }
         const need = bkRel || (w > 0 && h > 0 && !hasCvBuf());
@@ -520,7 +523,7 @@
         if (w > 0 && parentH > 0) applySize(w, parentH);
         else if (bkRel && state.width > 0 && state.height > 0) {
           bkRel = state.backingReleased = drawnOnce = false;
-          resizeGlow(state.width, state.height, state.dpr || CONV_GLOW_SCALE);
+          resizeGlow(state.width, state.height, state.dpr || cDpr());
         } else if (!bkRel) applySize(w, parentH);
       }
 
@@ -597,12 +600,13 @@
         const byp = fImm || pChg || !drawnOnce || stDec || stErr || stLng || stIdl;
         fImm = false;
         if (!byp && flow && effG > 0 && lastGpuDrawAt > 0 && now - lastGpuDrawAt < effG) {
+          if (!okBuf()) return slp('no-backing');
           if (sAct) return wake(false);
           clearTimeout(state.timer); state.timer = setTimeout(() => wake(false), mx(4, M.ceil(effG - (now - lastGpuDrawAt))));
           return;
         }
         lastGpuDrawAt = now; layout();
-        const hasBuf = state.width > 0 && state.height > 0 && hasCvBuf(), effAmb = w.l ? ambient * w.s : ambient, effSp = w.m ? 'mono' : spectrum;
+        const hasBuf = okBuf(), effAmb = w.l ? ambient * w.s : ambient, effSp = w.m ? 'mono' : spectrum;
         const paint = (o, st) => { if (!hasBuf) return; if (st) state.glow?.invalidate?.(); drawG(state.glow, now, dark, st, o, effAmb, effSp, w); state.drawCount += 1; drawnOnce = true; };
         if (stErr) {
           state.pendingErrorClear = false; if (hasCvBuf()) try { state.glow?.clear?.(); } catch {}
@@ -619,6 +623,7 @@
           if (!isFullLive()) { state.lastOptics = iO; paint(iO, true); return slp(); }
           opt = iO;
         }
+        if (!hasBuf) { state.lastOptics = opt; return slp('no-backing'); }
         const still = !flow || stIdl;
         state.lastOptics = opt; paint(opt, still);
         if (isD() || !flow || stIdl) { slp(!flow ? (isP() ? 'hidden' : 'motion-still') : 'settled'); return; }
@@ -643,6 +648,7 @@
           if (!drawnOnce && hasCvBuf()) drawImm();
           return slp('hidden');
         }
+        if (!immediate && state.width >= 0 && !okBuf()) { layout(true); if (!okBuf()) return slp('no-backing'); }
         if (immediate) { clrRaf(); frameWanted = false; return drawImm(); }
         if (frameWanted) return;
         frameWanted = true;

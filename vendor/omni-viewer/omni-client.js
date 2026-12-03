@@ -1,5 +1,4 @@
 // Obsidian Prism — Omni Native Browser Router, Context Menu & Streaming Workbench Client (Ch2)
-// Guarantees: 0 custom side-dock, right-click menu in #ag-prism-overlay-portal, CSS.highlights zero-DOM-mutation + span fallback, style.css token alignment & zero-residue destroy()/sync().
 
 (function (root, factory) {
   'use strict';
@@ -54,7 +53,6 @@
   }
   const isRemoteWindow = (win, doc) => Boolean(detectRemoteAuthority(win, doc));
 
-  // Compact 9-locale fallback table [zh-CN, zh-TW, en, ja, ko, es, fr, de, tr]; primary source is `window.__agCsLocales`
   const LANG_INDEX = { 'zh-CN': 0, 'zh-TW': 1, en: 2, ja: 3, ko: 4, es: 5, fr: 6, de: 7, tr: 8 };
   const FALLBACK_ROWS = {
     omniOpenBuiltin: ['在右侧面板打开', '在右側面板開啟', 'Open in Side Pane', '右パネルで開く', '오른쪽 패널에서 열기', 'Abrir en panel lateral', 'Ouvrir dans le panneau latéral', 'Im Seitenbereich öffnen', 'Yan panelde aç'],
@@ -726,7 +724,6 @@
     let auxLayoutRaf = null;
     let auxScrollTimer = null;
 
-    // Zero-DOM-mutation CSS Custom Highlight API state
     const textNodeTokenMap = new WeakMap();
     const excludedElCache = new WeakMap();
     const highlightedParentCount = new WeakMap();
@@ -745,7 +742,6 @@
     let activeMenuItems = [];
     let activeMenuIndex = -1;
 
-    // Observable native browser tab history & logical-to-host tabId map
     let lastOpenedTab = null;
     const openedNativeTabs = [];
     const logicalTabIdMap = new Map();
@@ -808,7 +804,6 @@
       };
     }
 
-    // ── Legacy `.ag-omni-dock` Residue Sweeper (#209) ────────────────────────
     function purgeLegacyOmniDock() {
       if (!D || typeof D.querySelectorAll !== 'function') return;
       try {
@@ -832,7 +827,6 @@
       } catch (_) {}
     }
 
-    // ── Bridge / RPC Client (`__agPrismOmniBridge` + `__agPrismOmniCall`) ────
     function installRpcResolver() {
       if (!W) return;
       const prevResolve = typeof W.__agPrismOmniResolve === 'function' ? W.__agPrismOmniResolve : null;
@@ -1002,7 +996,6 @@
       }
     }
 
-    // Native Host Right-Side Browser Tab Launcher (#208 + #209)
     function openInHostNativeBrowserTab(rawUrl, opts = {}) {
       const url = String(rawUrl || '').trim();
       if (!url) return false;
@@ -1261,7 +1254,6 @@
       };
     }
 
-    // SEC-7: Strictly lock postMessage targetOrigin to `serverMeta.baseUrl` (never `'*'`)
     function pushWorkbenchSyncToIframe(iframeEl, sessionOverride) {
       if (!iframeEl || !iframeEl.contentWindow || !serverMeta?.baseUrl) return;
       try {
@@ -1358,6 +1350,21 @@
         p.id = 'ag-prism-overlay-portal';
         p.setAttribute('data-ag-owned', '1');
         if (p.style) p.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:9990;contain:layout style';
+        D.body.appendChild(p);
+      }
+      return p || b;
+    }
+
+    function getAuxPortal() {
+      const b = D?.body || D?.documentElement;
+      if (!b) return null;
+      let p = D.getElementById?.('ag-prism-aux-portal') || b.querySelector?.('#ag-prism-aux-portal');
+      if (!p && D.body && typeof D.createElement === 'function') {
+        p = markNoTranslate(D.createElement('div'));
+        p.id = 'ag-prism-aux-portal';
+        p.setAttribute('data-ag-owned', '1');
+        p.setAttribute('data-ag-prism-omni-owned', '1');
+        if (p.style) p.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:20;contain:layout style';
         D.body.appendChild(p);
       }
       return p || b;
@@ -1492,7 +1499,6 @@
       return null;
     }
 
-    // ── Zero-DOM-Mutation CSS Highlight Hit-Testing ──────────────────────────
     function resolveCaretPoint(clientX, clientY) {
       if (!D || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
       try {
@@ -1546,7 +1552,6 @@
       }
     }
 
-    // Event Handlers
     function evalPointerHoverAt(rawTarget, x, y) {
       if (!enabled || !urlHighlight || (!urlHighlight.size && !pathHighlight?.size)) { lastHitCache = null; if (hoverTokenActive) setHoverTokenCursor(false); return; }
       const el = rawTarget && rawTarget.nodeType === 1 ? rawTarget : rawTarget?.parentElement;
@@ -1605,7 +1610,6 @@ if (!isHttpUrl(href) || !findClosest(anchor, '.ag-prism-thought-overlay')) retur
 ev.preventDefault(); ev.stopPropagation(); void openUrl(href, resolveEffectiveLinkMode(ev));
 return;
 }
-// 3. Check zero-DOM-mutation CSS Highlight token at click coordinates
 if ((urlHighlight?.size || pathHighlight?.size) && highlightedParentCount.get(el)) {
 let sel = '';
 try { sel = String(W?.getSelection?.()?.toString?.() || '').trim(); } catch (_) {}
@@ -1678,7 +1682,6 @@ openContextMenuAt(ev.clientX || 0, ev.clientY || 0, built.header, built.entries)
       }
     }
 
-    // ── Safe Incremental Scanner (`CSS.highlights` Primary + `<span>` Fallback) ─
     function isExcludedElement(el) {
       if (!el || el.nodeType !== 1) return true;
       if (SKIP_WALK_TAGS.has(el.tagName)) return true;
@@ -2343,7 +2346,7 @@ const ext = getFileExt(filePath);
 if (!ext || !AUX_SWITCHABLE_EXTS.has(ext)) continue;
 const hostEl = resolveAuxMountHost(viewEl);
 if (auxSwitchByHost.has(hostEl) || hasMountedAuxAncestor(hostEl)) continue;
-const portal = getOverlayPortal();
+const portal = getAuxPortal();
 if (!portal) continue;
 const layer = markNoTranslate(D.createElement('div'));
 layer.className = 'ag-omni-aux-layer';
@@ -2564,7 +2567,6 @@ if (!scanWorkSet.has(r)) { scanWorkSet.add(r); scanWorkQueue.push(r); }
 if (scanWorkHead < scanWorkQueue.length && !scanSliceTimer) drainScanWorkQueue();
 }, delay);
 }
-// Lifecycle & Zero-Residue Teardown
 function ensureStyleInjected() {
 if (!D) return;
 let styleEl = D.getElementById?.(STYLE_EL_ID);
@@ -2698,6 +2700,8 @@ D.removeEventListener('click', onDocClickCapture, true); D.removeEventListener('
 D.removeEventListener('keydown', onDocKeyDown, true); D.removeEventListener('mousemove', onDocPointerMove, { passive: true });
 D.removeEventListener('visibilitychange', onWindowBlurOrScroll); D.removeEventListener('scroll', onWindowBlurOrScroll, { capture: true, passive: true });
 try { D.getElementById?.(STYLE_EL_ID)?.remove?.(); } catch (_) {}
+const ap = D.getElementById?.('ag-prism-aux-portal') || D.body?.querySelector?.('#ag-prism-aux-portal');
+if (ap && !ap.children?.length) try { ap.remove(); } catch (_) {}
 if (removeRootAttrs) { const pr = D.getElementById?.('ag-prism-overlay-portal'); if (pr && !pr.children?.length) try { pr.remove(); } catch (_) {} }
 if (D.documentElement) {
 D.documentElement.removeAttribute?.('data-ag-omni-hover-token');

@@ -1585,8 +1585,7 @@ return hadAny;
 }
 function _cpwt() {
 _pffs = _psrs = _pcvr = false;
-if (rafId === 'bus') { try { var _b = getHostDomBus(); if (_b && isFn(_b.cancelTask)) _b.cancelTask('conv:host-i18n-flush'); } catch (e) {} rafId = null; }
-else if (rafId !== null) { try { cancelRafFn(rafId); } catch (e) {} rafId = null; }
+if (rafId !== null) { try { cancelRafFn(rafId); } catch (e) {} rafId = null; }
 if (hoverRafId !== null) { try { cancelRafFn(hoverRafId); } catch (e) {} hoverRafId = null; }
 hPT = hPB = null;
 if (hoverScanTimer !== null) { try { clearTimeoutFn(hoverScanTimer); } catch (e) {} hoverScanTimer = null; }
@@ -2278,13 +2277,7 @@ else _mwp = true;
 return;
 }
 if (rafId === null) {
-var _b = !hasCustomRaf ? getHostDomBus() : null;
-if (_b && isFn(_b.scheduleTask)) {
-rafId = 'bus';
-_b.scheduleTask('conv:host-i18n-flush', _fpn, { priority: 'background' });
-} else {
 rafId = rafFn(_fpn);
-}
 }
 }
 function _iedm(node) {
@@ -2582,9 +2575,11 @@ if (scheduled) _sf();
 };
 var FAST_ATTRS = ['title', 'placeholder', 'aria-label', 'data-tooltip', 'aria-description'];
 var FAST_ATTR_SET = toLookupMap(FAST_ATTRS);
-function _ifcsp(el, memo) {
+var STREAM_PROSE_TAGS = toLookupMap(['P', 'PRE', 'CODE', 'BLOCKQUOTE', 'STRONG', 'EM', 'B', 'I', 'S', 'DEL', 'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TD', 'TH']);
+function _ifcsp(el, memo, forChild) {
 if (!el || el.nodeType !== 1) return false;
 if (memo.has(el)) return memo.get(el);
+var startTag = forChild && el.tagName ? String(el.tagName).toUpperCase() : '';
 var cur = el, hop = 0, sawCtl = false, res = false;
 while (cur && cur.nodeType === 1 && hop < 12) {
 var tg = cur.tagName ? String(cur.tagName).toUpperCase() : '';
@@ -2595,7 +2590,7 @@ if (res) break;
 var tid = getAttr(cur, 'data-testid') || '';
 if (tid === 'planner-response-text') { res = true; break; }
 if (tg === 'BUTTON' || getAttr(cur, 'role') === 'button' || (tid && hasOwn.call(INTERACTIVE_CHAT_TESTIDS, tid)) || hasAttr(cur, 'data-step-rows') || hasAttr(cur, 'data-step-index')) sawCtl = true;
-if (tid === 'agent-response') { res = !sawCtl; break; }
+if (tid === 'agent-response') { res = !sawCtl && (!forChild || (cur !== el && Boolean(STREAM_PROSE_TAGS[startTag]))); break; }
 cur = cur.parentElement || cur.parentNode;
 hop++;
 }
@@ -2705,7 +2700,7 @@ else _mwp = _hd = true;
 if (!inLayer2b) return;
 }
 if (mNow - sBCAt > 500) { sBC = new WeakMap(); sBCAt = mNow; }
-var _bbc = sBC, charMemo = new WeakMap(), _ifn = [], sidebarNodes = [], _fc = [], realMut = false;
+var _bbc = sBC, charMemo = new WeakMap(), childProseMemo = new WeakMap(), _ifn = [], sidebarNodes = [], _fc = [], realMut = false;
 function _gcb(el) {
 var hit = _bbc.get(el);
 if (hit !== undefined) return hit;
@@ -2746,19 +2741,19 @@ for (var i = 0; i < mutations.length; i++) {
 if (!state.active || state.destroyed) return;
 var mutation = mutations[i];
 if (mutation.type === 'childList') {
-realMut = true;
 var targetEl = mutation.target;
 var added = mutation.addedNodes;
 if (targetEl && targetEl.nodeType === 1) {
 if (targetEl.isConnected === false || exemptElements.has(targetEl)) continue;
 var targetIsHoverCard = _ihcp(targetEl);
 if (targetIsHoverCard) {
-if (!pausedNow && added && added.length > 0) _shcn(targetEl);
+if (!pausedNow && added && added.length > 0) { realMut = true; _shcn(targetEl); }
 continue;
 }
-if (isChatProseSelf(targetEl)) continue;
+if (isChatProseSelf(targetEl) || _ifcsp(targetEl, childProseMemo, true)) continue;
 if (_idi(targetEl)) {
 if (getAttr(targetEl, 'data-testid') === 'conversation-list-sidebar') {
+realMut = true;
 _cdscn(targetEl, added, true);
 }
 continue;
@@ -2781,22 +2776,24 @@ if (targetBound.blocked || exemptNodes.has(addedNode)) continue;
 } else if (addedNode.nodeType === 1) {
 var addedTag = addedNode.tagName ? String(addedNode.tagName).toUpperCase() : '';
 if (addedTag === 'INPUT' || addedTag === 'TEXTAREA') {
-if (!pausedNow && targetBound.state !== -1 && targetBound.state !== 3 && (!targetBound.blocked || (targetBound.state === 1 && hasMatchingAncestor(targetEl, isAgentInputBoxSelf, 16))) && !exemptElements.has(addedNode)) _fc.push(addedNode);
+if (!pausedNow && targetBound.state !== -1 && targetBound.state !== 3 && (!targetBound.blocked || (targetBound.state === 1 && hasMatchingAncestor(targetEl, isAgentInputBoxSelf, 16))) && !exemptElements.has(addedNode)) { realMut = true; _fc.push(addedNode); }
 continue;
 }
 if (exemptElements.has(addedNode) || isChatProseSelf(addedNode) || _idi(addedNode) || isFocusGuard(addedNode)) continue;
 if (_ihcp(addedNode)) {
+realMut = true;
 if (!pausedNow) _shcn(addedNode);
 continue;
 }
 if (
 targetBound.canDescendConv &&
 !_iicc(addedNode, true) &&
-isOnlyIgnoredElemChildren(addedNode)
+(isOnlyIgnoredElemChildren(addedNode) || (STREAM_PROSE_TAGS[addedTag] && (!isFn(addedNode.querySelector) || !addedNode.querySelector('button,[role="button"],input,textarea,[data-step-rows],[data-step-index]'))))
 ) {
 continue;
 }
 if (!pausedNow && !targetBound.blocked && _iifm(addedNode, targetEl)) {
+realMut = true;
 if (inLayer2b && _iedm(addedNode)) return;
 _ifn.push(addedNode);
 continue;
@@ -2804,10 +2801,12 @@ continue;
 } else {
 continue;
 }
+realMut = true;
 if (inLayer2b && _iedm(addedNode)) return;
 if (!pausedNow) _fc.push(addedNode);
 }
 } else if (added && added.length > 0) {
+realMut = true;
 for (var k = 0; k < added.length; k++) {
 var rootAdded = added[k];
 if (!rootAdded || rootAdded.isConnected === false) continue;
@@ -2820,17 +2819,19 @@ var target = mutation.target;
 if (target.isConnected === false || exemptNodes.has(target)) continue;
 var parent = target.parentElement || target.parentNode;
 if (!parent || parent.nodeType !== 1 || parent.isConnected === false || exemptElements.has(parent)) continue;
-if (_ifcsp(parent, charMemo)) continue;
 var snap = textSnapshots.get(target);
 if (snap && snap.expected === target.nodeValue) continue;
-realMut = true;
+if (!snap && (!target.nodeValue || !target.nodeValue.trim())) continue;
+if (_ifcsp(parent, charMemo)) continue;
 if (_ihcp(parent)) {
+realMut = true;
 if (!pausedNow) _shcn(parent);
 continue;
 }
 if (isChatProseSelf(parent) || _idi(parent)) continue;
 var parentBound = _gcb(parent);
 if (parentBound.blocked) continue;
+realMut = true;
 if (inLayer2b && _iedm(target)) return;
 if (pausedNow) continue;
 if (checkNodeConflict(target)) continue;
@@ -2883,7 +2884,7 @@ if (!pausedNow && _pns.length > 0) _sf();
 if (domBusInst && isFn(domBusInst.subscribe)) {
 observer = {
 observe: function () {
-if (!busDomUnsub) busDomUnsub = domBusInst.subscribe('host-i18n-dom', onDomMutations, { doc: doc, win: win, priority: 'low', observeOptions: { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['title', 'placeholder', 'aria-label', 'data-tooltip', 'aria-description'] } });
+if (!busDomUnsub) busDomUnsub = domBusInst.subscribe('host-i18n-dom', onDomMutations, { doc: doc, win: win, priority: 'normal', observeOptions: { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['title', 'placeholder', 'aria-label', 'data-tooltip', 'aria-description'] } });
 },
 disconnect: function (hard) {
 if (hard && busDomUnsub) { try { busDomUnsub(); } catch (e) {} busDomUnsub = null; }

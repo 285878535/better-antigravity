@@ -4738,3 +4738,139 @@ test('side-question header promote & stop tooltips and aria-labels translate in 
     inst.destroy();
   }
 });
+
+test('dom-bus normal priority + rAF flush translates streaming/scroll mutations on next frame without background/idle delay while preserving frame slicing and hibernation', () => {
+  const domBusMod = require(path.join(ROOT, 'src', 'runtime', 'dom-bus.js'));
+  const env = createTestEnv(1000);
+  const dict = {
+    exact: {
+      Settings: '设置',
+      Save: '保存',
+      Cancel: '取消',
+    },
+    patterns: [
+      { regex: '^(\\d+) minutes ago$', replacement: '$1 分钟前' },
+    ],
+  };
+
+  let rafCalls = 0;
+  let ricCalls = 0;
+  env.win.requestAnimationFrame = (cb) => {
+    rafCalls++;
+    return env.rafFn(cb);
+  };
+  env.win.cancelAnimationFrame = (id) => env.cancelRafFn(id);
+  env.win.requestIdleCallback = (cb) => {
+    ricCalls++;
+    return env.setTimeoutFn(cb, 250);
+  };
+  env.win.cancelIdleCallback = (id) => env.clearTimeoutFn(id);
+
+  const rawBus = domBusMod.createInstance(env.doc, env.win);
+  const subscriptions = [];
+  const scheduleCalls = [];
+  const spyBus = Object.assign({}, rawBus, {
+    subscribe(id, cb, opts) {
+      subscriptions.push({ id, opts });
+      return rawBus.subscribe(id, cb, opts);
+    },
+    scheduleTask(id, fn, opts) {
+      scheduleCalls.push({ id, priority: opts?.priority });
+      return rawBus.scheduleTask(id, fn, opts);
+    },
+  });
+  env.win.__agDomBus = spyBus;
+  env.win.__agPrismDomBus = spyBus;
+
+  // Omit opts.rafFn so runtime takes the production window.requestAnimationFrame path (hasCustomRaf === false)
+  const inst = runtime.mountHostI18n({
+    root: env.win,
+    doc: env.doc,
+    dict,
+    mode: 'on',
+    nowFn: env.nowFn,
+    setTimeoutFn: env.setTimeoutFn,
+    clearTimeoutFn: env.clearTimeoutFn,
+  });
+
+  try {
+    // 1) host-i18n-dom subscription uses priority: 'normal' (not 'low') and keeps full observeOptions
+    const domSub = subscriptions.find((s) => s.id === 'host-i18n-dom');
+    assert.ok(domSub, 'host-i18n must subscribe host-i18n-dom via dom-bus');
+    assert.equal(domSub.opts?.priority, 'normal', 'host-i18n-dom must subscribe with priority: normal');
+    assert.deepEqual(domSub.opts?.observeOptions, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['title', 'placeholder', 'aria-label', 'data-tooltip', 'aria-description'],
+    });
+
+    // Advance past Layer 2b window and simulate active streaming + scrolling
+    env.advanceTime(1300);
+    rawBus.setStreaming(true);
+    rawBus.bumpScrollBusy(400);
+    env.doc.documentElement.setAttribute('data-ag-cs-stream-active', '1');
+    assert.equal(rawBus.isBusy(), true, 'dom-bus must report busy during streaming + scrolling');
+
+    // 2) Exact button translates synchronously on MO flush (no 180ms low-priority throttle),
+    //    and pattern node translates on the very next rAF frame (no background scheduleTask / requestIdleCallback)
+    const rafBefore = rafCalls;
+    const exactBtn = env.makeEl('button', { text: 'Settings' });
+    const patternSpan = env.makeEl('span', { text: '5 minutes ago' });
+    env.doc.body.append(exactBtn, patternSpan);
+    env.flushObservers();
+
+    assert.equal(exactBtn.textContent, '设置', 'priority:normal must allow fastExactPass pre-paint during streaming/scroll');
+    assert.equal(patternSpan.textContent, '5 minutes ago', 'pattern node queues for next-frame rAF flush');
+    assert.equal(ricCalls, 0, '_sf() must not enter requestIdleCallback 250ms queue');
+    assert.equal(
+      scheduleCalls.filter((c) => c.id === 'conv:host-i18n-flush' || c.priority === 'background').length,
+      0,
+      '_sf() must not schedule background dom-bus task'
+    );
+    assert.ok(rafCalls > rafBefore, '_sf() must schedule flush via requestAnimationFrame');
+
+    // Single next frame (1 rAF, no 180-400ms wait) completes pattern translation
+    env.flushRafOnly();
+    assert.equal(patternSpan.textContent, '5 分钟前', 'pattern node must translate on next animation frame during streaming/scroll');
+
+    // 3) Frame time-slicing (> MAX_NODES_PER_FRAME=80) spans multiple frames cleanly
+    const batchSpans = [];
+    for (let i = 0; i < 120; i++) {
+      const sp = env.makeEl('span', { text: `${i + 1} minutes ago` });
+      batchSpans.push(sp);
+      env.doc.body.append(sp);
+    }
+    env.flushObservers();
+    env.flushRafOnly();
+    const afterFirstFrame = batchSpans.filter((sp) => sp.textContent.endsWith('分钟前')).length;
+    assert.ok(
+      afterFirstFrame > 0 && afterFirstFrame < batchSpans.length,
+      `Expected frame time-slicing after 1 rAF (got ${afterFirstFrame}/${batchSpans.length})`
+    );
+    const pendingRafAfterFirst = [...env.timers.values()].filter((t) => t.isRaf).length;
+    assert.ok(pendingRafAfterFirst >= 1, 'Remaining sliced nodes must queue follow-up rAF');
+
+    env.flushRafOnly();
+    const afterSecondFrame = batchSpans.filter((sp) => sp.textContent.endsWith('分钟前')).length;
+    assert.equal(afterSecondFrame, batchSpans.length, 'Follow-up rAF must finish remaining sliced nodes');
+    assert.equal(ricCalls, 0, 'Multi-frame slicing must never fall back to requestIdleCallback');
+
+    // 4) 0fps hibernation on blur & catch-up on focus remain intact
+    env.win.dispatchEvent({ type: 'blur' });
+    const rafOnBlur = rafCalls;
+    const blurSpan = env.makeEl('span', { text: '12 minutes ago' });
+    env.doc.body.append(blurSpan);
+    env.flushObservers();
+    assert.equal(rafCalls, rafOnBlur, 'Hibernating window must schedule 0 rAF frames');
+    assert.equal(blurSpan.textContent, '12 minutes ago', 'Hibernating window must pause translation');
+
+    env.win.dispatchEvent({ type: 'focus' });
+    env.advanceTime(120);
+    assert.equal(blurSpan.textContent, '12 分钟前', 'Focus wake must catch up deferred nodes');
+  } finally {
+    inst.destroy();
+    rawBus.dispose(env.doc, env.win);
+  }
+});

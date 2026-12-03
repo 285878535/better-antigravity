@@ -784,12 +784,12 @@ states.push([r, run]);
       if (!c) return;
       const [w, dr] = c, seq = ++convSwapSeq, y = dr * -22;
       convDipEl = null; convSwapExitTm = cT(convSwapExitTm); clrAnims();
-      trackA(wa(w, [K1, kf(0, y, 1, .04)], 150, 'cubic-bezier(.4,0,1,1)', 'forwards'));
+      trackA(wa(w, [K1, kf(0, y * 0.6, 1, .92)], 150, 'cubic-bezier(.4,0,1,1)', 'forwards'));
       convSwapExitTm = ST(() => {
         convSwapExitTm = 0;
         if (seq !== convSwapSeq || isDestroyed()) return;
         clrAnims();
-        if (isConn(w)) wa(w, [{ opacity: .04 }, K1], 160, 'ease-out');
+        if (isConn(w)) wa(w, [{ opacity: .92 }, K1], 160, 'ease-out');
       }, 380);
     };
     const triggerSplitTransition = (splitEl, toDual) => {
@@ -857,7 +857,7 @@ states.push([r, run]);
             const dy = dir === 'down' ? -28 : 28, hs = [];
             for (const vp of targets) {
               const p = peOf(vp), w = p && ga(p, 'data-ag-cs-vp-wrap') === '1' ? p : vp;
-              hs.push(trackA(wa(w, [kf(0, dy, 1, 0), K1], 240, SP, 'backwards')));
+              hs.push(trackA(wa(w, [kf(0, dy, 1, .92), K1], 240, SP, 'backwards')));
             }
             deferPlay(hs, swapAnims);
           }

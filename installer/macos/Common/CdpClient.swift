@@ -291,7 +291,6 @@ final class CdpSession: NSObject, URLSessionWebSocketDelegate {
             lock.unlock()
             guard let callback = cb else { return }
             if let errVal = msg["error"], case .null = errVal {
-                // error is null -> treat as success
             } else if let errVal = msg["error"] {
                 let errMsg = errVal.objectValue?["message"]?.stringValue ?? MiniJson.stringify(errVal, pretty: false)
                 callback(.failure(CdpError(errMsg)))
@@ -322,8 +321,6 @@ final class CdpSession: NSObject, URLSessionWebSocketDelegate {
         }
         closeHandler?()
     }
-
-    // MARK: - URLSessionWebSocketDelegate
 
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
         lock.lock()
@@ -375,22 +372,27 @@ enum CdpHelper {
         return nil
     }
 
+    // Shared ephemeral session for /json/list probes.
+    private static let listPagesSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.connectionProxyDictionary = [:]
+        cfg.urlCache = nil
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.timeoutIntervalForRequest = 2.0
+        cfg.timeoutIntervalForResource = 2.0
+        return URLSession(configuration: cfg)
+    }()
+
     static func listPages(port: Int) throws -> [CdpPageInfo] {
         guard let url = URL(string: "http://127.0.0.1:\(port)/json/list") else {
             throw CdpError("Invalid CDP HTTP URL")
         }
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.connectionProxyDictionary = [:]
-        cfg.timeoutIntervalForRequest = 2.0
-        cfg.timeoutIntervalForResource = 2.0
-        let session = URLSession(configuration: cfg)
-        defer { session.finishTasksAndInvalidate() }
 
         let sem = DispatchSemaphore(value: 0)
         var fetchedData: Data?
         var fetchedError: Error?
 
-        let task = session.dataTask(with: url) { data, _, err in
+        let task = listPagesSession.dataTask(with: url) { data, _, err in
             fetchedData = data
             fetchedError = err
             sem.signal()
@@ -832,7 +834,7 @@ enum CdpHelper {
             process.standardOutput = output
             process.standardError = FileHandle.nullDevice
             try process.run()
-            // Drain stdout before waiting: a process listing can exceed the pipe capacity.
+            // Drain stdout before waiting.
             let data = output.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             return data
@@ -953,7 +955,7 @@ enum CdpHelper {
         return clean
     }
 
-    /// 通过 lstat 检查路径是否为符号链接；除 ENOENT（目标不存在）外，所有非 ENOENT 错误均 Fail-Closed 返回 true。
+    /// Fail-closed lstat symlink check.
     static func isSymbolicLinkOrUnsafePath(_ path: String) -> Bool {
         guard !path.isEmpty else { return true }
         var st = stat()
@@ -961,7 +963,7 @@ enum CdpHelper {
         return (st.st_mode & S_IFMT) == S_IFLNK
     }
 
-    /// 检查宿主配置目录祖先链（覆盖 ~/.gemini → cfgDir 或沙盒 .gemini → cfgDir）是否含符号链接或不可验证节点（Fail-Closed）。
+    /// Fail-closed symlink check along host config chain.
     static func hasSymbolicLinkInHostConfigChain(_ cfgDir: String) -> Bool {
         let normDir = normalizeHostSystemRootPrefix(cfgDir)
         if normDir.isEmpty { return true }
@@ -1141,7 +1143,7 @@ enum CdpHelper {
                     }
                 }
             }
-            // Remove ephemeral translation cache while strictly preserving user secret file obsidian-prism-thought.json
+            // Remove thought cache; keep user secret file.
             let cacheFile = (cfgDir as NSString).appendingPathComponent("obsidian-prism-thought-cache.json")
             if !isSymbolicLinkOrUnsafePath(cacheFile) && fm.fileExists(atPath: cacheFile) {
                 try? fm.removeItem(atPath: cacheFile)
@@ -1292,7 +1294,7 @@ enum CdpHelper {
                 guard let appRange = lowerCmd.range(of: ".app/contents/macos/antigravity") else { continue }
                 let afterSuffix = lowerCmd[appRange.upperBound...]
                 if !afterSuffix.isEmpty && afterSuffix.first != " " && afterSuffix.first != "\"" {
-                    // Excludes "Antigravity Helper" and other helper binaries
+                    // Skip helper binaries
                     continue
                 }
                 if lowerCmd.contains("--type=") ||
@@ -1542,8 +1544,7 @@ enum CdpHelper {
         let normalizedAppPath = normalizeAntigravityAppPath(host.appPath)
         let appBaseName = (normalizedAppPath as NSString).lastPathComponent
 
-        // Prefer native NSRunningApplication.terminate() to avoid macOS AppleEvents TCC prompts;
-        // fall back to AppleScript quit and SIGTERM if unavailable.
+        // Prefer native terminate(); fallback to AppleScript/SIGTERM.
         var quitSent = requestNativeGracefulQuit(pid: host.pid)
         if !quitSent {
             let quitScript: String
@@ -1616,7 +1617,7 @@ enum CdpHelper {
             ))
         }
 
-        // Wait an extra 0.5s after full exit so LaunchServices finishes unregistering the old instance.
+        // Buffer for LaunchServices unregister.
         Thread.sleep(forTimeInterval: 0.5)
 
         let launchStartedAt = Date()

@@ -192,7 +192,7 @@ test('W7-3: sticky-breaking whole-turn/pre contain-intrinsic-block-size virtuali
   );
 
   const cvLines = cssLines.filter((l) => l.includes('content-visibility:auto'));
-  assert.ok(cvLines.length >= 3, 'style.css must preserve legacy Issue #57 content-visibility:auto rules');
+  assert.ok(cvLines.length >= 2, 'style.css must preserve history & changed-files content-visibility:auto rules');
   for (const line of cvLines) {
     assert.ok(
       line.includes(':not([data-ag-cs-bleed="1"])'),
@@ -200,18 +200,31 @@ test('W7-3: sticky-breaking whole-turn/pre contain-intrinsic-block-size virtuali
     );
   }
 
-  // Sidebar conversation rows must NEVER have content-visibility
+  // Sidebar conversation rows & autoscroll-viewport streaming blocks must NEVER have content-visibility:auto
   const sidebarCvLines = cssLines.filter(
     (l) => l.includes('conversation-row-sidebar') && l.includes('content-visibility')
   );
   assert.equal(sidebarCvLines.length, 0, 'conversation-row-sidebar must have 0 content-visibility rules');
+  assert.equal(
+    rawCss.includes('autoscroll-viewport"] .relative.flex.flex-col>div.flex.items-start:not(:nth-last-child(-n+16))'),
+    false,
+    'autoscroll-viewport streaming blocks must not use content-visibility:auto (Issue #264)'
+  );
+  assert.equal(
+    cvLines.some((l) => l.includes('thinking-collapsible-trigger') || l.includes('tool-group-collapsible')),
+    false,
+    'autoscroll-viewport streaming thinking/tool blocks must have 0 content-visibility:auto rules'
+  );
 
-  // Preserve legacy history & markdown pre contracts
+  // Preserve legacy history & changed-files list contracts
   assert.ok(
     rawCss.includes('[data-testid="conversation-row-history"]:not([data-ag-cs-bleed="1"]){content-visibility:auto;contain-intrinsic-size:auto 44px;'),
     'must preserve legacy conversation-row-history content-visibility rule'
   );
-  assert.ok(rawCss.includes('contain-intrinsic-size:auto 26px'), 'must preserve legacy 26px intrinsic size contract');
+  assert.ok(
+    rawCss.includes('[data-testid="changed-files-card"] [role="listitem"]:not([data-ag-cs-bleed="1"]){content-visibility:auto;contain-intrinsic-size:auto 32px}'),
+    'must preserve changed-files-card listitem content-visibility rule'
+  );
 });
 
 test('W6-4: style.css hygiene (0 BOM/CRLF/:has/non-ASCII, balanced braces) and tight darkChatActive + Ch1 budgets', () => {

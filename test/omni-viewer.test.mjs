@@ -1873,3 +1873,246 @@ test('Remote SSH window exempts 127.0.0.1 /meta, aux overlay mount & openFile in
   assert.ok(localClient._getOpenedTabs()[0].url.startsWith('http://127.0.0.1:43199/viewer?'));
   localClient.destroy();
 });
+
+test('Aux HTML preview layer mounts in low-z #ag-prism-aux-portal (z-index:20) while context menu stays in #ag-prism-overlay-portal (z-index:9990) and destroy() removes both', async () => {
+  const { createOmniClient } = omniClientApi;
+
+  class PortalTestElement extends MockElement {
+    constructor(tag, ownerDoc) {
+      super(tag, ownerDoc);
+      this.nodeType = 1;
+      this.childNodes = this.children;
+    }
+    get parentElement() {
+      return this.parentNode;
+    }
+    get isConnected() {
+      let cur = this;
+      while (cur) {
+        if (cur === this.ownerDocument?.documentElement) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+    get firstElementChild() {
+      return this.children[0] || null;
+    }
+    get classList() {
+      const self = this;
+      return {
+        contains(cls) {
+          return String(self.className || '').split(/\s+/).filter(Boolean).includes(cls);
+        },
+        add(cls) {
+          const set = new Set(String(self.className || '').split(/\s+/).filter(Boolean));
+          set.add(cls);
+          self.className = Array.from(set).join(' ');
+        },
+      };
+    }
+    matchesSelector(sel) {
+      return this.matches(sel);
+    }
+    _matchesOne(part) {
+      if (this._isText) return false;
+      let rest = String(part || '').trim();
+      if (!rest || rest.includes('>') || rest.includes(' ')) return false;
+      const tagM = rest.match(/^[a-zA-Z0-9_-]+/);
+      if (tagM) {
+        if (this.tagName !== tagM[0].toUpperCase()) return false;
+        rest = rest.slice(tagM[0].length);
+      }
+      while (rest.length) {
+        if (rest[0] === '#') {
+          const m = rest.match(/^#([a-zA-Z0-9_-]+)/);
+          if (!m || this.id !== m[1]) return false;
+          rest = rest.slice(m[0].length);
+        } else if (rest[0] === '.') {
+          const m = rest.match(/^\.([a-zA-Z0-9_-]+)/);
+          if (!m || !this.classList.contains(m[1])) return false;
+          rest = rest.slice(m[0].length);
+        } else if (rest[0] === '[') {
+          const m = rest.match(/^\[([a-zA-Z0-9_-]+)(?:(\*|\^)?="([^"]*)")?\]/);
+          if (!m) return false;
+          const val = this.getAttribute(m[1]);
+          if (val === null) return false;
+          if (m[3] !== undefined) {
+            if (m[2] === '*') { if (!val.includes(m[3])) return false; }
+            else if (m[2] === '^') { if (!val.startsWith(m[3])) return false; }
+            else if (val !== m[3]) return false;
+          }
+          rest = rest.slice(m[0].length);
+        } else {
+          return false;
+        }
+      }
+      return true;
+    }
+    matches(selector) {
+      return String(selector || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .some((part) => this._matchesOne(part));
+    }
+    closest(selector) {
+      let cur = this;
+      while (cur && cur.nodeType === 1) {
+        if (cur.matches?.(selector)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    }
+    hasAttribute(k) {
+      return this._attrs.has(k);
+    }
+    focus() {}
+    getBoundingClientRect() {
+      return { left: 100, top: 40, width: 640, height: 480, right: 740, bottom: 520 };
+    }
+  }
+
+  const listeners = new Map();
+  const doc = {
+    title: 'preview.html - Antigravity',
+    documentElement: null,
+    body: null,
+    createElement(tag) {
+      return new PortalTestElement(tag, doc);
+    },
+    createTextNode(txt) {
+      const t = new PortalTestElement('#text', doc);
+      t.nodeType = 3;
+      t._isText = true;
+      t._text = String(txt ?? '');
+      t.nodeValue = t._text;
+      return t;
+    },
+    getElementById(id) {
+      return doc.documentElement.querySelector(`#${id}`);
+    },
+    querySelector(sel) {
+      return doc.documentElement.querySelector(sel);
+    },
+    querySelectorAll(sel) {
+      return doc.documentElement.querySelectorAll(sel);
+    },
+    addEventListener(t, fn) {
+      if (!listeners.has(t)) listeners.set(t, new Set());
+      listeners.get(t).add(fn);
+    },
+    removeEventListener(t, fn) {
+      listeners.get(t)?.delete(fn);
+    },
+    dispatch(t, ev) {
+      for (const fn of Array.from(listeners.get(t) || [])) fn(ev);
+    },
+  };
+
+  const htmlEl = new PortalTestElement('html', doc);
+  const bodyEl = new PortalTestElement('body', doc);
+  htmlEl.appendChild(bodyEl);
+  doc.documentElement = htmlEl;
+  doc.body = bodyEl;
+  htmlEl.setAttribute('data-ag-prism-scope', 'local');
+
+  const auxShell = doc.createElement('div');
+  auxShell.className = 'relative h-full w-full';
+  auxShell.setAttribute('data-omni-path', '/workspace/preview.html');
+  const previewLeaf = doc.createElement('div');
+  previewLeaf.setAttribute('data-testid', 'binary-file-no-preview');
+  previewLeaf.setAttribute('data-omni-aux-file', '/workspace/preview.html');
+  auxShell.appendChild(previewLeaf);
+  bodyEl.appendChild(auxShell);
+
+  const autoLink = doc.createElement('span');
+  autoLink.className = 'ag-omni-autolink';
+  autoLink.setAttribute('data-omni-url', 'https://example.com/docs');
+  bodyEl.appendChild(autoLink);
+
+  const win = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    document: doc,
+    __agPrismOmniDisableAutoBoot: true,
+    location: {
+      href: 'file:///C:/workspace/preview.html',
+      origin: 'file://',
+      search: '',
+      hash: '',
+      host: '',
+      hostname: '',
+    },
+    fetch: async () => ({ ok: true, status: 200, async json() { return { ok: true, size: 256 }; } }),
+    addEventListener() {},
+    removeEventListener() {},
+    requestAnimationFrame: (cb) => setTimeout(() => cb(16), 0),
+    cancelAnimationFrame: (id) => clearTimeout(id),
+  };
+
+  const client = createOmniClient({ window: win, document: doc });
+  client.sync(
+    { omniModule: 'on', linkTarget: 'builtin' },
+    { baseUrl: 'http://127.0.0.1:43199', token: 'tok-aux-portal' }
+  );
+  await new Promise((r) => setTimeout(r, 20));
+
+  // 1) HTML preview .ag-omni-aux-layer mounts inside low-z #ag-prism-aux-portal, NOT #ag-prism-overlay-portal
+  const auxPortal = doc.getElementById('ag-prism-aux-portal');
+  assert.ok(auxPortal, '#ag-prism-aux-portal must be lazily created for aux preview layers');
+  assert.equal(auxPortal.parentElement, bodyEl, '#ag-prism-aux-portal must mount directly under document.body');
+  assert.equal(auxPortal.getAttribute('data-ag-owned'), '1');
+  assert.equal(auxPortal.getAttribute('data-ag-prism-omni-owned'), '1');
+  assert.equal(auxPortal.getAttribute('translate'), 'no');
+  assert.match(auxPortal.style.cssText, /z-index:20\b/);
+  assert.match(auxPortal.style.cssText, /pointer-events:none\b/);
+  assert.match(auxPortal.style.cssText, /contain:layout style\b/);
+
+  const auxLayer = auxPortal.querySelector('[data-testid="ag-omni-aux-layer"]');
+  assert.ok(auxLayer, '.ag-omni-aux-layer must mount inside #ag-prism-aux-portal');
+  assert.equal(auxLayer.parentElement, auxPortal);
+  assert.equal(doc.getElementById('ag-prism-overlay-portal'), null, 'aux preview alone must not create #ag-prism-overlay-portal');
+
+  // 2) Right-click context menu .ag-omni-menu still mounts inside high-z #ag-prism-overlay-portal (z-index:9990)
+  let menuPrevented = false;
+  doc.dispatch('contextmenu', {
+    target: autoLink,
+    clientX: 160,
+    clientY: 80,
+    preventDefault() { menuPrevented = true; },
+    stopPropagation() {},
+  });
+  assert.equal(menuPrevented, true);
+
+  const overlayPortal = doc.getElementById('ag-prism-overlay-portal');
+  assert.ok(overlayPortal, '#ag-prism-overlay-portal must be created for context menu');
+  assert.match(overlayPortal.style.cssText, /z-index:9990\b/);
+  const menu = overlayPortal.querySelector('[data-testid="ag-omni-context-menu"]');
+  assert.ok(menu && menu.parentElement === overlayPortal, '.ag-omni-menu must remain mounted inside #ag-prism-overlay-portal');
+  assert.equal(overlayPortal.querySelector('[data-testid="ag-omni-aux-layer"]'), null, '#ag-prism-overlay-portal must never contain .ag-omni-aux-layer');
+  assert.equal(auxPortal.querySelector('[data-testid="ag-omni-context-menu"]'), null, '#ag-prism-aux-portal must never contain .ag-omni-menu');
+
+  // 3) Turning omniModule off (detachRuntime(false)) cleans empty #ag-prism-aux-portal
+  client.sync({ omniModule: 'off' });
+  assert.equal(doc.getElementById('ag-prism-aux-portal'), null, 'detachRuntime(false) must remove empty #ag-prism-aux-portal');
+
+  // 4) Re-enable both portals, then destroy() (detachRuntime(true)) removes both empty portals with 0 DOM residue
+  client.sync(
+    { omniModule: 'on', linkTarget: 'builtin' },
+    { baseUrl: 'http://127.0.0.1:43199', token: 'tok-aux-portal' }
+  );
+  await new Promise((r) => setTimeout(r, 20));
+  doc.dispatch('contextmenu', {
+    target: autoLink,
+    clientX: 160,
+    clientY: 80,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.ok(doc.getElementById('ag-prism-aux-portal'));
+  assert.ok(doc.getElementById('ag-prism-overlay-portal'));
+
+  client.destroy();
+  assert.equal(doc.getElementById('ag-prism-aux-portal'), null, 'destroy() must remove empty #ag-prism-aux-portal');
+  assert.equal(doc.getElementById('ag-prism-overlay-portal'), null, 'destroy() must remove empty #ag-prism-overlay-portal');
+});

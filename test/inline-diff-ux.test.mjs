@@ -654,3 +654,32 @@ test('inline-diff merged chip avoids negative horizontal margin self-clamping an
     'Merged diff chip file pill must zero inherited 1px entity-pill border width alongside transparent border-color'
   );
 });
+
+test('inline-diff file chip reserves 4px right padding and border-box to prevent 125% DPI last-glyph clipping', () => {
+  const css = inlineDiff.INLINE_DIFF_CSS;
+  assert.equal(/:has\(/.test(css), false, 'INLINE_DIFF_CSS must keep 0 :has()');
+  assert.equal(/[^\x00-\x7f]/.test(css), false, 'INLINE_DIFF_CSS must stay 100% pure ASCII');
+  const chipLine = css.split('\n').find((l) => l.includes('[data-ag-diff-chip="1"]{')) || '';
+  assert.ok(chipLine, 'INLINE_DIFF_CSS must define [data-ag-diff-chip="1"]');
+  const fileRuleMatch = chipLine.match(
+    /\[data-ag-diff-chip-file="1"\],& \[data-ag-diff-chip-file="1"\] :is\(\[data-testid="entity-pill"\],\.inline-pill\)\{([^}]+)\}/
+  );
+  assert.ok(fileRuleMatch, 'INLINE_DIFF_CSS must define shared [data-ag-diff-chip-file="1"] and inner pill rule');
+  const fileRuleBody = fileRuleMatch[1];
+  assert.ok(
+    fileRuleBody.includes('padding:0 4px 0 0 !important;'),
+    '[data-ag-diff-chip-file="1"] must reserve padding:0 4px 0 0 !important; against 125% DPI last-glyph clipping'
+  );
+  assert.ok(
+    fileRuleBody.includes('box-sizing:border-box;'),
+    '[data-ag-diff-chip-file="1"] must enforce box-sizing:border-box so right padding never overflows max-width:100%'
+  );
+  assert.ok(
+    chipLine.includes('[data-ag-diff-chip="1"]{display:inline-flex !important;align-items:center !important;box-sizing:border-box;'),
+    'Merged [data-ag-diff-chip="1"] container must also enforce box-sizing:border-box'
+  );
+  assert.ok(
+    chipLine.includes('&>:is(span,a,div),& :is([data-testid="entity-pill"],.inline-pill)>:is(span,a,div){box-sizing:border-box;padding-right:2px;}'),
+    'Inner text wrapper inside [data-ag-diff-chip-file="1"] must reserve border-box right breathing room against subpixel clipping'
+  );
+});

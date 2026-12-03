@@ -600,9 +600,9 @@ test('Conversation viewport stability: bottom-16 content-visibility exemption & 
   const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
   const flat = cssFlatten.flattenNestedCss(css);
 
-  // 1) Remove sticky-breaking whole-turn & markdown pre content-visibility:auto (PR #138),
-  //    while keeping expanded thinking/tool/step virtualization scoped outside bottom 16 turns (PR #127)
-  //    so dynamic takeover/ask_question viewport height changes never trigger Chromium DisplayLock blanking.
+  // 1) Remove sticky/scroll-breaking content-visibility:auto inside autoscroll-viewport
+  //    (PR #138 whole-turn/pre + Issue #264 streaming thinking/tool/step blocks),
+  //    while keeping offscreen history & changed-files list virtualization intact.
   const turnCvAnchor =
     '[data-testid="conversation-view"] [data-testid="autoscroll-viewport"] .relative.flex.flex-col>div.flex.items-start:not(:nth-last-child(-n+16)):not([data-ag-cs-bleed="1"])';
   assert.equal(
@@ -615,13 +615,28 @@ test('Conversation viewport stability: bottom-16 content-visibility exemption & 
     false,
     'flattened CSS must not apply content-visibility:auto on markdown pre blocks'
   );
-  assert.ok(
+  assert.equal(
     flat.includes(`html[data-ag-cs-style] ${turnCvAnchor} :is([data-testid="thinking-collapsible-trigger"],[data-testid="tool-group-collapsible"],[data-testid="worked-for-collapsible"])[aria-expanded="true"]+div:not([data-ag-cs-bleed="1"]){content-visibility:auto;contain-intrinsic-size:auto 140px`),
-    'flattened CSS must scope expanded thinking/tool body content-visibility:auto inside >16-from-bottom turns'
+    false,
+    'flattened CSS must not apply content-visibility:auto to expanded thinking/tool bodies inside autoscroll-viewport (Issue #264)'
+  );
+  assert.equal(
+    flat.includes(`html[data-ag-cs-style] ${turnCvAnchor} :is([data-testid="tool-group-collapsible"],[data-testid="worked-for-collapsible"])[aria-expanded="true"]+div:not([data-ag-cs-bleed="1"]) .flex.flex-col>div.flex.flex-row:not(:last-child):not([data-ag-cs-bleed="1"]){content-visibility:auto;contain-intrinsic-size:auto 26px`),
+    false,
+    'flattened CSS must not apply content-visibility:auto to expanded tool-group step rows inside autoscroll-viewport (Issue #264)'
+  );
+  assert.equal(
+    /autoscroll-viewport[^\n{}]*\{[^}]*content-visibility:\s*auto/.test(flat),
+    false,
+    'flattened CSS must contain zero content-visibility:auto rules under autoscroll-viewport'
   );
   assert.ok(
-    flat.includes(`html[data-ag-cs-style] ${turnCvAnchor} :is([data-testid="tool-group-collapsible"],[data-testid="worked-for-collapsible"])[aria-expanded="true"]+div:not([data-ag-cs-bleed="1"]) .flex.flex-col>div.flex.flex-row:not(:last-child):not([data-ag-cs-bleed="1"]){content-visibility:auto;contain-intrinsic-size:auto 26px`),
-    'flattened CSS must scope expanded tool-group step rows content-visibility:auto inside >16-from-bottom turns'
+    flat.includes('html[data-ag-cs-style] [data-testid="conversation-row-history"]:not([data-ag-cs-bleed="1"]){content-visibility:auto;contain-intrinsic-size:auto 44px'),
+    'flattened CSS must preserve conversation-row-history content-visibility:auto rule'
+  );
+  assert.ok(
+    flat.includes('html[data-ag-cs-style] [data-testid="changed-files-card"] [role="listitem"]:not([data-ag-cs-bleed="1"]){content-visibility:auto;contain-intrinsic-size:auto 32px'),
+    'flattened CSS must preserve changed-files-card listitem content-visibility:auto rule'
   );
 
   // 2) Eliminate double-counted native 48px spacer and recalibrate native 75cqh turn min-height under 76px crab clearance

@@ -62,11 +62,13 @@
   }
 
   const ambScale = () => pAmb(isF(getAmbientIntensity) ? getAmbientIntensity() : gH('data-ag-cs-ambient'));
+  const daSc = (d) => (d ? ({ subtle: .72, vivid: 1.24 }[gH('data-ag-cs-dark-aura')] || 1) : 1);
   function specMode(dark) {
     const t = (isF(getAccentTone) ? getAccentTone() : null) || gH('data-ag-cs-accent') || 'follow';
-    if (t === 'mono' || t === 'cobalt' || t === 'iris' || t === 'amber') return t;
+    if (t === 'mono' || t === 'cobalt' || t === 'iris' || t === 'amber' || t === 'neon') return t;
     const pal = gH('data-ag-cs-palette') || 'obsidian';
-    return pal === 'warm' || pal === 'claude' || (!dark && pal === 'obsidian' && gH('data-ag-cs-light-preset') === 'alabaster') ? 'warm' : 'default';
+    if (pal === 'warm' || pal === 'claude' || (!dark && pal === 'obsidian' && gH('data-ag-cs-light-preset') === 'alabaster')) return 'warm';
+    return dark && gH('data-ag-cs-dark-aura-style') === 'neon' ? 'neon' : 'default';
   }
 
   const defTok = (dark, sp) => ({ ink: dark ? [146, 148, 156] : [104, 114, 134], wave: dark ? [214, 218, 228] : sp === 'mono' ? [51, 65, 85] : sp === 'iris' ? [124, 58, 237] : sp === 'amber' ? [217, 119, 6] : sp === 'warm' ? [194, 89, 52] : [37, 99, 235], dark, fontFamily: 'ui-monospace, Consolas, monospace' });
@@ -80,13 +82,13 @@
   }
   const aB = { x: 0, y: 0, radius: 230, strength: 0, active: false };
   function buildPal(tok, as, now, aRaw, sp, mode, lv) {
-    const t = tok || defTok(isDarkTheme(), sp), amb = cl(isFin(aRaw) ? aRaw : 1, 0, 1);
+    const t = tok || defTok(isDarkTheme(), sp), amb = cl(isFin(aRaw) ? aRaw : 1, 0, 1), da = daSc(t.dark);
     const c = mode === 'conv', cp = c ? CP[lv] || CP.medium : null, fd = as?.f ?? 1, on = !!(as?.active && fd > 0.005 && !mRed() && amb > 0.001);
     aB.x = on ? as.x : 0; aB.y = on ? as.y : 0; aB.radius = cp ? cp[7] : 230; aB.strength = on ? amb * (cp ? cp[3] : 1) * fd : 0; aB.active = on;
     return {
-      ink: t.ink, wave: t.wave, dark: t.dark, fontFamily: t.fontFamily, conv: c,
+      ink: t.ink, wave: t.wave, dark: t.dark, fontFamily: t.fontFamily, conv: c, da,
       alphaScale: cp ? (amb <= 0.001 ? 0 : cp[0]) : 1, nebulaLiftScale: cp ? cp[1] : 1, auraLiftScale: cp ? cp[2] : 1,
-      prismStrength: amb * (sp === 'mono' ? 0.45 : 1) * (cp ? cp[8] : 1), ambientIntensity: amb, spectrum: sp, nebula: amb <= 0.001 ? false : undefined,
+      prismStrength: amb * (sp === 'mono' ? 0.45 : 1) * (cp ? cp[8] : 1) * da, ambientIntensity: amb, spectrum: sp, nebula: amb <= 0.001 ? false : undefined,
       aura: aB, auraPhase: (now || 0) * (cp ? 0.00045 + 0.00015 * cp[3] : 0.0006),
     };
   }
@@ -341,11 +343,13 @@
       if (str) as.active = false;
       const still = mRed() || str, vsDt = lastTs > 0 && now > lastTs ? now - lastTs : now - lastDraw;
       lastTs = now;
+      const amb = ambScale(), inI = !isC() && !still && amb > 0.001 && now - mAt < INTRO_MS;
       const rawGap = max(pGap(), +(getMinFrameGapMs?.() || 0) || 0);
-      const minGap = (!isC() || st.convLevel === 'full') && (wv?.active?.() || (as.active && lsa > 0 && now - lsa < 650) || (tideAt > 0 && now - tideAt < 480)) ? (isC() ? max(16, rawGap) : rawGap) : max(33, rawGap);
-      if (!still && drawn && !f1 && minGap > 0 && lastDraw > 0 && now - lastDraw < minGap && !hP()) {
-        const rem = minGap - (now - lastDraw);
-        if (isST() && rem > max(8, vsDt + 2)) { timer = cT(timer); timer = ST(() => { timer = 0; wake(); }, max(4, ceil(rem))); } else wake();
+      const hiF = !still && (!isC() || st.convLevel === 'full') && (wv?.active?.() || (!isC() && tideAt > 0 && now - tideAt < 480) || (amb > 0.001 && as.active && lsa > 0 && now - lsa < IDLE_MS));
+      const minGap = hiF ? (isC() ? max(16, rawGap) : rawGap) : max(33, rawGap);
+      if (!still && drawn && !f1 && lastDraw > 0 && !hP() && ((minGap > 0 && now - lastDraw < minGap) || now <= lastDraw)) {
+        const rem = now <= lastDraw ? max(16, minGap) : minGap - (now - lastDraw);
+        if (isST() && (now <= lastDraw || rem > max(8, vsDt + 2))) { timer = cT(timer); timer = ST(() => { timer = 0; wake(); }, max(4, ceil(rem))); } else wake();
         return;
       }
       lastDraw = now;
@@ -357,7 +361,6 @@
       if (tideAt > 0 && !inT) { tideAt = 0; au.reach = 0.47; au.strength = 1.0; f1 = true; }
       else if (inT) { const e = 1 - pow(1 - cl(te / 480, 0, 1), 2.2); au.reach = +(0.2 + 0.27 * e).toFixed(4); au.strength = +(0.32 + 0.68 * e).toFixed(4); }
 
-      const amb = ambScale();
       if (amb <= 0.001 && as.active) as.active = false;
       let aSet = 0;
       if (!str && amb > 0.001 && as.active && lsa > 0) {
@@ -366,7 +369,6 @@
         else { const u = age <= 750 ? 1 : (IDLE_MS - age) / 450; as.f = u * u * (3 - 2 * u) * (aWk && now - aWk < 180 ? cl((now - aWk) / 180, 0.12, 1) : 1); }
       }
       const aRec = !str && amb > 0.001 && as.active && lsa > 0 && now - lsa < IDLE_MS;
-      const inI = !isC() && !still && amb > 0.001 && now - mAt < INTRO_MS;
       const busy = !str && !!fl?.busy?.();
       const need = f1 || !drawn || aSet || (!!gc && amb <= 0.001 && !gZero) || inT || inI || aRec || (!str && !!fl?.needsDraw(aT, still));
 
@@ -376,7 +378,7 @@
         const sp = specMode(tok.dark), pal = buildPal(tok, as, aT, amb, sp, st.mode, st.convLevel);
         if (hasGSz()) {
           if (amb <= 0.001) { if (!gZero) { gl?.clear?.(); gZero = true; } }
-          else { gZero = false; gl?.draw?.(aT, { dark: pal.dark, still, strength: inT ? au.strength : 1, reach: au.reach, ambientIntensity: amb, spectrum: sp }); }
+          else { gZero = false; const go = { dark: pal.dark, still, strength: +((inT ? au.strength : 1) * pal.da).toFixed(4), reach: au.reach, ambientIntensity: amb, spectrum: sp }; if (pal.dark && pal.da > 1.05) go.prism = 0.28; gl?.draw?.(aT, go); }
         }
         if (cv && hasFSz()) fl.draw(aT, pal, still);
         drawn = true;
