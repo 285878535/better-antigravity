@@ -4,9 +4,21 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const zlib = require('zlib');
 const { getFileSig, sha256Text, computeHash, serializeJsonForEval } = require('../utils/fs-safe.cjs');
 const { DEFAULT_CONFIG, reconcileConfigAliases } = require('../config/schema.cjs');
 const DEFAULT_BOOT_CFG = reconcileConfigAliases(DEFAULT_CONFIG);
+const ALWAYS_BOOT_CFG_KEYS = new Set([
+  'configVersion',
+  'features',
+  'pollIntervalMs',
+  'lang',
+  'homeMode',
+  'ripple',
+  'composer',
+  'promptStyle',
+  'sidebar',
+]);
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
 const { minifyCss, packCssJsExpr } = require('../compiler/css-pack.cjs');
 const { packTextJsExpr } = require('../compiler/js-serializer.cjs');
@@ -24,7 +36,7 @@ const DOCK_OUTER_BODY_MIN = (
   minifySingleSource(
     `try{${CHANNEL_MAIN_FRAME_HOST_GUARD}
 const g=globalThis,w=typeof window!=='undefined'?window:g,d=document,DK='__agPrismDock',gD=()=>w[DK]||g[DK],sv=(k,v)=>{try{g[k]=w[k]=v}catch{}},cD=()=>{try{gD()?.destroy?.()}catch{}try{d.querySelectorAll?.('[data-testid="ag-prism-dock-host"],[data-testid="ag-prism-dock-trigger"],#ag-prism-theme-toggle,.ag-prism-theme-toast')?.forEach?.(n=>n.remove())}catch{}for(const s of'Dock DockHostTrigger DockBridges DockStore DockUiKit DockI18n DockModules DockWeProps DockWePropsHash DockWpGallery DockWpGalleryHash DockCssText DockCodeHash ThemeToggle ToggleTheme'.split(' ')){const k='__agPrism'+s;try{delete w[k];delete g[k]}catch{}}};
-const bC=__BC__,tH=__TH__,mR=()=>{if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(d.title||'')))return{ok:!1,status:'skipped-non-host'};let lC=null;try{const s=(w.__agPrism||w.__agClaudeStyle)?.getState?.();if(s?.cfg&&typeof s.cfg==='object')lC=s.cfg}catch{}const lp=lC?.prismDock;if(lp==='off'||lp===!1){cD();return{ok:!0,status:'off',skippedByLiveCfg:!0}}const gE=()=>lC||(g.__agPrismDockStore?.DEFAULT_CONFIG?{...g.__agPrismDockStore.DEFAULT_CONFIG,...bC}:bC),ex=gD();if(ex&&ex.__prismCodeHash===tH&&!ex.getState?.()?.destroyed){try{ex.sync?.(gE())}catch{}return{ok:!0,reused:!0,codeHash:tH}}cD();sv(DK+'CodeHash',tH);__RT__;const m=gD();if(m&&typeof m==='object'){m.__prismCodeHash=tH;sv(DK,m);try{m.sync?.(gE())}catch{}}return{ok:!0,status:'mounted',codeHash:tH}};
+const bC=__BC__,tH=__TH__,mR=()=>{if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(d.title||'')))return{ok:!1,status:'skipped-non-host'};let lC=null;try{const s=(w.__agPrism||w.__agClaudeStyle)?.getState?.();if(s?.cfg&&typeof s.cfg==='object')lC=s.cfg}catch{}const lp=lC?.prismDock;if(lp==='off'||lp===!1){cD();return{ok:!0,status:'off',skippedByLiveCfg:!0}}const gE=()=>{const bs=g.__agPrismDockStore?.DEFAULT_CONFIG?{...g.__agPrismDockStore.DEFAULT_CONFIG,...bC}:{...bC};if(!lC)return bs;const o={...bs,...lC};for(const k of['pollIntervalMs','features','configVersion'])if(o[k]==null){if(bC[k]!=null)o[k]=bC[k];else delete o[k]}return o},ex=gD();if(ex&&ex.__prismCodeHash===tH&&!ex.getState?.()?.destroyed){try{ex.sync?.(gE())}catch{}return{ok:!0,reused:!0,codeHash:tH}}cD();sv(DK+'CodeHash',tH);__RT__;const m=gD();if(m&&typeof m==='object'){m.__prismCodeHash=tH;sv(DK,m);try{m.sync?.(gE())}catch{}}return{ok:!0,status:'mounted',codeHash:tH}};
 if((needDomMarkerOnReady||!d.documentElement)&&d.addEventListener){d.addEventListener('DOMContentLoaded',()=>{try{mR()}catch{}},{once:!0});return{ok:!0,status:'deferred',codeHash:tH}}return mR()}catch(e){return __ERR_BND__(e)}`,
     { allowMemberProps: false }
   ).replace(/__ERR_BND__\(([^)]+)\)/, (_, v) => `{ok:!1,status: 'error', channel: 'prismDock',error:String(${v}&&${v}.message||${v}).slice(0,300),stack:String(${v}&&${v}.stack||'').slice(0,600)}`) +
@@ -207,7 +219,56 @@ const I18N_REL_SET = new Set([
   'vendor/prism-dock/dock-i18n-v2-latin.js',
 ]);
 
-// 在隔离沙箱中读取词典包并压缩为单表 LZSS 表达式，避免 223 个键名在 CJK/Latin 两份文件中重复占用体积
+// 91 字符安全 ASCII（32..126 剔除 " < > \），用于将 deflateRaw 字节流无损嵌入 JS 字符串
+const SAFE_B91_CHARS = (() => {
+  const out = [];
+  for (let c = 32; c <= 126; c++) if (c !== 34 && c !== 60 && c !== 62 && c !== 92) out.push(String.fromCharCode(c));
+  return out;
+})();
+
+function encodeSafeBase91(buf) {
+  let b = 0;
+  let n = 0;
+  let out = '';
+  for (let i = 0; i < buf.length; i++) {
+    b |= buf[i] << n;
+    n += 8;
+    if (n > 13) {
+      let v = b & 8191;
+      if (v > 88) { b >>= 13; n -= 13; }
+      else { v = b & 16383; b >>= 14; n -= 14; }
+      out += SAFE_B91_CHARS[v % 91] + SAFE_B91_CHARS[(v / 91) | 0];
+    }
+  }
+  if (n) {
+    out += SAFE_B91_CHARS[b % 91];
+    if (n > 7 || b > 90) out += SAFE_B91_CHARS[(b / 91) | 0];
+  }
+  return out;
+}
+
+// 零依赖纯 JS 同步 RFC 1951 Inflate + BasE91 解码器（无 eval/Function/atob，兼容裸 vm 沙箱与 Chromium）
+const PACK_DEFLATE_B91_DEC = minifySingleSource(
+  `(s,u)=>{const E=()=>{throw new Error('b91')};if(typeof s!=='string'||!(u>=0))E();const m=c=>c-32-(c>34)-(c>60)-(c>62)-(c>92),d=[],O=new Uint8Array(u);let v=-1,b=0,n=0,i=0,p=0,P=0,L=0,f=0,t,e,q,h,k;for(;i<s.length;i++){const x=s.charCodeAt(i),c=m(x);if(x<32||x>126||x===34||x===60||x===62||x===92||c<0||c>90)E();if(v<0)v=c;else{v+=c*91;b|=v<<n;n+=(v&8191)>88?13:14;do{d.push(b&255);b>>=8;n-=8}while(n>7);v=-1}}if(v>=0)d.push((b|v<<n)&255);const g=w=>{while(L<w){if(p>=d.length)E();P|=d[p++]<<L;L+=8}const r=P&((1<<w)-1);P>>>=w;L-=w;return r},H=a=>{let M=0,C=[],S=[],T={},j=0;for(;j<a.length;j++)if(a[j]>M)M=a[j];for(j=0;j<=M;j++)C[j]=0;for(j=0;j<a.length;j++)C[a[j]]++;C[0]=0;for(let c=0,z=1;z<=M;z++){c=(c+C[z-1])<<1;S[z]=c}for(j=0;j<a.length;j++){const l=a[j];if(l)T[(S[l]++<<4)|l]=j}return[T,M]},D=([T,M])=>{let c=0,l=1;for(;l<=M;l++){c=(c<<1)|g(1);const r=T[(c<<4)|l];if(r!==void 0)return r}E()};const FL=[],FD=[];for(i=0;i<288;i++)FL[i]=i<144?8:i<256?9:i<280?7:8;for(i=0;i<32;i++)FD[i]=5;const FH=H(FL),DH=H(FD),LO=[16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];for(q=0;!f;){f=g(1);t=g(2);if(t===3)E();if(!t){L&=~7;p-=L>>3;P=L=0;if(p+4>d.length)E();e=d[p]|(d[p+1]<<8);if((e^(d[p+2]|(d[p+3]<<8)))!==65535)E();p+=4;if(p+e>d.length||q+e>u)E();while(e--)O[q++]=d[p++]}else{if(t===1){h=FH;k=DH}else{const hl=g(5)+257,hd=g(5)+1,hc=g(4)+4,cl=new Uint8Array(19),ll=[];if(hl>286||hd>30)E();for(i=0;i<hc;i++)cl[LO[i]]=g(3);const CH=H(cl);for(i=0;i<hl+hd;){const x=D(CH);if(x<16)ll[i++]=x;else{if(x===16&&!i)E();const r=x===16?g(2)+3:x===17?g(3)+3:g(7)+11,z=x===16?ll[i-1]:0;if(i+r>hl+hd)E();for(let j=0;j<r;j++)ll[i++]=z}}h=H(ll.slice(0,hl));k=H(ll.slice(hl))}for(;;){const s0=D(h);if(s0<256){if(q>=u)E();O[q++]=s0}else if(s0===256)break;else{const eb=s0>264&&s0<285?(s0-261)>>2:0,ln=s0<265?s0-254:s0===285?258:((((s0-261)&3)|4)<<eb)+3+g(eb),ds=D(k),de=ds>3?(ds>>1)-1:0,db=ds<4?ds+1:(((ds&1)|2)<<de)+1+g(de);if(!db||db>q||q+ln>u)E();for(let j=0;j<ln;j++){O[q]=O[q-db];q++}}}}}if(typeof TextDecoder==='function')return new TextDecoder().decode(O.subarray(0,q));let R='';for(i=0;i<q;){const c=O[i++];if(c<128)R+=String.fromCharCode(c);else if(c<224)R+=String.fromCharCode(((c&31)<<6)|(O[i++]&63));else if(c<240)R+=String.fromCharCode(((c&15)<<12)|((O[i++]&63)<<6)|(O[i++]&63));else{const cp=(((c&7)<<18)|((O[i++]&63)<<12)|((O[i++]&63)<<6)|(O[i++]&63))-65536;R+=String.fromCharCode(55296|(cp>>10),56320|(cp&1023))}}return R}`,
+  { allowMemberProps: false }
+);
+
+function packI18nTextExpr(text) {
+  const lzExpr = packTextJsExpr(text, 5600);
+  try {
+    const raw = Buffer.from(text, 'utf8');
+    const def = zlib.deflateRawSync(raw, { level: 9 });
+    const b91 = encodeSafeBase91(def);
+    const expr = `(${PACK_DEFLATE_B91_DEC})("${b91}",${raw.length})`;
+    if (Buffer.byteLength(expr, 'utf8') + 64 < Buffer.byteLength(lzExpr, 'utf8')) {
+      const check = vm.runInNewContext(expr, {}, { timeout: 1000 });
+      if (check === text) return expr;
+    }
+  } catch {}
+  return lzExpr;
+}
+
+// 在隔离沙箱中读取词典包并压缩为单表表达式，避免键名在 CJK/Latin 文件中重复占用体积
 function compileCompactI18nChunk(i18nEntries) {
   if (!i18nEntries.length) return '';
   try {
@@ -230,11 +291,11 @@ function compileCompactI18nChunk(i18nEntries) {
         const canFlat = !keys.some((k) => /[|\n]/.test(k)) && langs.every((l) => rows[l].every((v) => !/[|\n]/.test(v)));
         if (canFlat) {
           const flat = [keys.join('|'), ...langs.map((l) => [l, ...rows[l]].join('|'))].join('\n');
-          const packed = packTextJsExpr(flat, 5600);
+          const packed = packI18nTextExpr(flat);
           return `(()=>{const l=${packed}.split("\\n"),k=l[0].split("|"),g=typeof globalThis!=="undefined"?globalThis:window,r=g.__agPrismDockI18n=g.__agPrismDockI18n||{packs:{}};if(!r.packs||typeof r.packs!=="object")r.packs={};for(let a=1;a<l.length;a++){const c=l[a].split("|"),p={};for(let i=0;i<k.length;i++)p[k[i]]=c[i+1]||"";r.packs[c[0]]=p}typeof window!=="undefined"&&window!==g&&(window.__agPrismDockI18n=r)})()`;
         }
         const json = JSON.stringify({ k: keys, r: rows }).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
-        const packed = packTextJsExpr(json, 5600);
+        const packed = packI18nTextExpr(json);
         return `(()=>{const d=JSON.parse(${packed}),g=typeof globalThis!=="undefined"?globalThis:window,r=g.__agPrismDockI18n=g.__agPrismDockI18n||{packs:{}};if(!r.packs||typeof r.packs!=="object")r.packs={};for(const l of Object.keys(d.r)){const p={},v=d.r[l];for(let i=0;i<d.k.length;i++)p[d.k[i]]=v[i]||"";r.packs[l]=p}typeof window!=="undefined"&&window!==g&&(window.__agPrismDockI18n=r)})()`;
       }
     }
@@ -308,24 +369,31 @@ function createPrismDockChannelBuilders({ rootDir, readConfig, detectSystemUiLoc
         const canElideEntry = (rel) => {
           if (rel === 'vendor/prism-dock/dock-shell.js') return hasHostTrig && hasStore;
           if (rel === 'vendor/prism-dock/dock-bridges.js') return hasI18n;
-          if (rel === 'vendor/prism-dock/dock-store.js' || rel === 'vendor/prism-dock/dock-ui-kit.js') return hasBridges;
+          if (rel === 'vendor/prism-dock/dock-store.js') return hasBridges;
+          if (rel === 'vendor/prism-dock/dock-ui-kit.js') return hasBridges && hasStore;
           return true;
         };
-        const combined = runtimeEntries.map((e) => {
+        const combinedBody = runtimeEntries.map((e) => {
           let src = fs.readFileSync(e.fullPath, 'utf8');
           if (canElideEntry(e.rel)) {
             src = src.replace(/\/\* CH20_ELIDE_START \*\/[\s\S]*?\/\* CH20_ELIDE_END \*\//g, '0');
           }
           src = src
+            .replace(/'use strict';/g, '')
             .replace(/\bif\s*\(\s*typeof\s+module\s*===\s*'object'\s*(?:&&\s*module\s*)?&&\s*module\.exports\s*\)\s*module\.exports\s*=\s*[^;]+;/g, '')
             .replace(/\bif\s*\(\s*typeof\s+globalThis\s*!==\s*'undefined'\s*&&\s*globalThis\s*&&\s*globalThis\s*!==\s*[A-Za-z_$][\w$]*\s*\)\s*globalThis\.[A-Za-z_$][\w$]*\s*=\s*[^;]+;/g, '')
             .replace(/typeof\s+globalThis\s*!==\s*'undefined'\s*\?\s*globalThis\s*:\s*\(\s*typeof\s+window\s*!==\s*'undefined'\s*\?\s*window\s*:\s*(?:this|null|\{\})\s*\)/g, 'globalThis')
             .replace(/typeof\s+globalThis\s*!==\s*'undefined'\s*\?\s*globalThis\s*:\s*typeof\s+window\s*!==\s*'undefined'\s*\?\s*window\s*:\s*(?:this|null|\{\})/g, 'globalThis')
             .replace(/typeof\s+globalThis\s*!==\s*'undefined'\s*\?\s*globalThis\s*:\s*window\b/g, 'globalThis')
             .replace(/typeof\s+globalThis\s*!==\s*'undefined'\s*\?\s*globalThis\.([A-Za-z_$][\w$]*)\s*:\s*null\b/g, 'globalThis.$1')
-            .replace(/typeof\s+globalThis\s*!==\s*'undefined'\s*\?\s*globalThis\[([^\]]+)\]\s*:\s*(?:\(\s*typeof\s+window\s*!==\s*'undefined'\s*\?\s*window\[\1\]\s*:\s*null\s*\)|null\b)/g, 'globalThis[$1]');
+            .replace(/typeof\s+globalThis\s*!==\s*'undefined'\s*\?\s*globalThis\[([^\]]+)\]\s*:\s*(?:\(\s*typeof\s+window\s*!==\s*'undefined'\s*\?\s*window\[\1\]\s*:\s*null\s*\)|null\b)/g, 'globalThis[$1]')
+            .replace(/typeof\s+window\s*!==\s*'undefined'\s*\?\s*window\s*:\s*null\b/g, '__W')
+            .replace(/typeof\s+window\s*!==\s*'undefined'\s*\?\s*window\s*:\s*globalThis\b/g, '(__W||globalThis)')
+            .replace(/typeof\s+window\s*!==\s*'undefined'\s*&&\s*window\s*&&\s*window\s*!==\s*([A-Za-z_$][\w$]*)/g, '__W&&__W!==$1')
+            .replace(/typeof\s+document\s*!==\s*'undefined'\s*\?\s*document\s*:\s*null\b/g, '__D');
           return src;
         }).join(';\n');
+        const combined = `(()=>{'use strict';const __W=typeof window!=='undefined'?window:null,__D=typeof document!=='undefined'?document:null;\n${combinedBody}\n})();`;
         const minCore = minifySingleSource(combined);
         if (minCore) parts.push(minCore);
       }
@@ -382,7 +450,7 @@ function createPrismDockChannelBuilders({ rootDir, readConfig, detectSystemUiLoc
     const bootCfg = {};
     for (const [k, v] of Object.entries(cfg)) {
       if (v === undefined) continue;
-      if (Object.prototype.hasOwnProperty.call(DEFAULT_BOOT_CFG, k) && v === DEFAULT_BOOT_CFG[k]) continue;
+      if (!ALWAYS_BOOT_CFG_KEYS.has(k) && Object.prototype.hasOwnProperty.call(DEFAULT_BOOT_CFG, k) && v === DEFAULT_BOOT_CFG[k]) continue;
       bootCfg[k] = v;
     }
     const bootCfgJson = serializeJsonForEval(bootCfg);

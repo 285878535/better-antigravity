@@ -1880,10 +1880,12 @@
       }
       try { return JSON.parse(valJson) === cur; } catch { return String(valJson) === String(cur); }
     };
+    const syncDock = (patch) => { try { (getWin()?.__agPrismDock || G.__agPrismDock)?.sync?.(patch); } catch {} };
     const applyBatch = (patch) => {
       if (!isObj(patch)) return;
       if (isFn(saveSettingsBatch)) saveSettingsBatch(patch);
       else if (isFn(saveSetting)) for (const [k, v] of O.entries(patch)) saveSetting(k, v);
+      syncDock(patch);
     };
     const K_IC = 'isConnected', K_TC = 'textContent', K_CL = 'classList', K_WP = 'prism-wallpaper-slot', K_SG = 'prism-suggester-slot';
     const sa = (e, k, v = '') => e.setAttribute(k, String(v));
@@ -2504,8 +2506,8 @@
 let dlcQ=1;
 const closeDlg=(el)=>{const dlg=el?.closest?.('[role="dialog"]')||doc.querySelector?.('[role="dialog"]');if(!dlg)return;const cb=Array.from(dlg.querySelectorAll?.('button')||[]).find((x)=>!(sec.contains?.(x)||x.closest?.('#'+SETTINGS_SEC_ID))&&(/close|\u5173\u95ed|\u95dc\u9589/i.test(ga(x,'aria-label')||'')||/close/i.test(ga(x,'data-testid')||'')));if(cb)try{cb.click();}catch{}else try{const K=getWin()?.KeyboardEvent||G.KeyboardEvent;dlg.dispatchEvent?.(K?new K('keydown',{key:'Escape',bubbles:!0}):{type:'keydown',key:'Escape'});}catch{}};
 const go3dDock=(el)=>{closeDlg(el);try{(getWin()?.__agPrismDock||G.__agPrismDock)?.open?.({tab:'workspace',subtab:'models',highlightSection:'periodicModelPicker'});}catch{}};
-const find3d=(d)=>{if(!isObj(d))return null;const n=(x)=>typeof x==='string'?{id:x}:x,f=(a)=>isArr(a)?n(a.find((p)=>(p?.id||p)==='periodic-keyboard-3d')):(isObj(a)?n(a['periodic-keyboard-3d']):null),p=f(d.packs),i=f(d.installed);return p&&i?{...p,...i,installed:p.installed!==!1&&i.installed!==!1,verified:p.verified!==!1&&i.verified!==!1,corrupted:!!(p.corrupted||i.corrupted)}:(p||i);};
-const ok3d=(p)=>!!(p&&p.installed!==!1&&p.verified!==!1&&!p.corrupted&&p.status!=='corrupted'&&p.status!=='not_installed');
+const find3d=(d)=>{if(!isObj(d))return null;const n=(x)=>typeof x==='string'?{id:x}:x,f=(a)=>isArr(a)?n(a.find((p)=>(p?.id||p)==='periodic-keyboard-3d')):(isObj(a)?n(a['periodic-keyboard-3d']):null),p=f(d.packs),i=f(d.installed);return p&&i?{...p,...i,installed:p.installed!==!1&&i.installed!==!1,verified:p.verified!==!1&&i.verified!==!1,corrupted:!!(p.corrupted||i.corrupted),enabled:p.enabled!==!1&&i.enabled!==!1,disabled:p.disabled===!0||i.disabled===!0,sleeping:p.sleeping===!0||i.sleeping===!0}:(p||i);};
+const ok3d=(p)=>!!(p&&p.installed!==!1&&p.verified!==!1&&!p.corrupted&&p.enabled!==!1&&p.disabled!==!0&&p.sleeping!==!0&&p.status!=='corrupted'&&p.status!=='not_installed'&&p.status!=='disabled'&&p.status!=='sleeping');
 const probe3d=(chkOnly)=>{const W=getWin(),br=W?.__agPrismDockBridge||G.__agPrismDockBridge,c=W?.__agPrismDockCall||G.__agPrismDockCall,brOk=isFn(br?.call)&&(!isFn(br?.isOnline)||br.isOnline()!==!1);if(chkOnly)return isFn(c)||brOk;if(brOk)return Promise.resolve(br.call('dlc-state',{})).catch(()=>null);if(!isFn(c))return Promise.resolve(null);return new Promise((rs)=>{const id=9e5+(dlcQ++&65535),pvW=W?.__agPrismDockResolve,pvG=G?.__agPrismDockResolve;let dn=0;const fin=(x)=>{if(dn)return;dn=1;clearTimeout(tm);if(W&&W.__agPrismDockResolve===onR){if(pvW)W.__agPrismDockResolve=pvW;else delete W.__agPrismDockResolve;}if(G&&G!==W&&G.__agPrismDockResolve===onR){if(pvG)G.__agPrismDockResolve=pvG;else delete G.__agPrismDockResolve;}rs(x);};const onR=(ri,x)=>{if(!dn&&+ri===id)fin(x);else if(isFn(pvW))pvW(ri,x);else if(isFn(pvG))pvG(ri,x);};const tm=setTimeout(()=>fin(null),5e3);try{if(W)W.__agPrismDockResolve=onR;if(G&&G!==W)G.__agPrismDockResolve=onR;const rv=c(JSON.stringify({id,action:'dlc-state',payload:{}}));if(isFn(rv?.then))rv.then(fin,()=>fin(null));else if(isObj(rv)&&('ok'in rv||isArr(rv.packs)||isArr(rv.installed)))fin(rv);}catch{fin(null);}});};
 
 const buildRow=(r)=>{
@@ -2535,7 +2537,7 @@ const curPrev=Array.from(group.children).find((s)=>s.tagName==='BUTTON'&&(ga(s,'
 const needGlide=!isSwitch&&!!(curPrev&&curPrev!==b&&typeof runSettingsGroupGlide==='function'),prevRect=needGlide?rc(curPrev):null,nextRect=needGlide?rc(b):null;let nextFocusBtn=null;
 for(const sib of group.children){if(sib.tagName!=='BUTTON')continue;const isCur=sib===b;sib.__agOn=isCur;sa(sib,'aria-pressed',isCur);if(isCur)sa(sib,'data-pressed');else ra(sib,'data-pressed');if(isSwitch){sib.tabIndex=isCur?-1:0;sa(sib,'tabindex',isCur?'-1':'0');if(!isCur)nextFocusBtn=sib;}}
 if(isSwitch){sa(group,'data-switch-on',isSwitchValOn(val)?'1':'0');if(nextFocusBtn&&(doc.activeElement===b||ev?.detail===0))try{nextFocusBtn.focus?.();}catch{}}
-saveSetting(r.key,val);
+saveSetting(r.key,val);syncDock({[r.key]:val});
 if(r.key==='thoughtTranslate'){mountThoughtUiIfReady();getThoughtUiHandle()?.onModeSwitched?.(val);}
 if(r.key==='thoughtView')getThoughtUiHandle()?.onViewSwitched?.(val);
 if(r.key==='updateChannel'&&applyUpdateViewRef)void invokePrismRepoAction('update-status',{version,channel:val}).then((st)=>st&&applyUpdateViewRef(st)).catch(()=>{});
@@ -2988,33 +2990,35 @@ ap(groupsWrap,grpEl);
             runGuardedMut(() => syncRestoreDesc());
           });
           onClk(archiveBtn, () => runStorage(archiveBtn, 'prepare-archive', { lang: getLang() }, (st) => st && applyStorageView(st, true)));
-          const toggleAutoExit = (enabled) => {
-            syncAutoExitButtons(enabled);
-            const win = getWin();
-            const repoBridge = win?.__agPrismRepoBridge;
-            const hasRepoBridge = isFn(repoBridge) || isFn(repoBridge?.['storage-auto-exit']) || isFn(repoBridge?.call);
-            const hasSettingBinding = isFn(win?.__agPrismSetting) || isFn(win?.__agClaudeStyleSetting);
-            if (!hasRepoBridge) {
-              try { saveSetting('autoArchiveOnExit', enabled); } catch {}
-              return;
-            }
-            if (!hasSettingBinding) {
-              try { saveSetting('autoArchiveOnExit', enabled); } catch {}
-            }
-            void invokePrismRepoAction('storage-auto-exit', version, { autoArchiveOnExit: enabled }).then((r) => {
-              if (r?.offline && hasSettingBinding) {
-                try { saveSetting('autoArchiveOnExit', enabled); } catch {}
-                return;
-              }
-              if (r && r.ok !== false && !r.offline && archActionChip[K_IC]) {
-                const u = uiText(getLang()) || ui;
-                runGuardedMut(() => {
-                  setVis(archActionChip, true);
-                  setChip(archActionChip, 'ok', enabled ? u.storageAutoExitEnabledMsg || 'On' : u.storageAutoExitOff || 'Off');
-                });
-              }
-            });
-          };
+  const toggleAutoExit = (enabled) => {
+    syncAutoExitButtons(enabled);
+    const win = getWin();
+    const repoBridge = win?.__agPrismRepoBridge;
+    const hasRepoBridge = isFn(repoBridge) || isFn(repoBridge?.['storage-auto-exit']) || isFn(repoBridge?.call);
+    const hasSettingBinding = isFn(win?.__agPrismSetting) || isFn(win?.__agClaudeStyleSetting);
+    if (!hasRepoBridge) {
+      try { saveSetting('autoArchiveOnExit', enabled); } catch {}
+      syncDock({ autoArchiveOnExit: enabled });
+      return;
+    }
+    if (!hasSettingBinding) {
+      try { saveSetting('autoArchiveOnExit', enabled); } catch {}
+    }
+    syncDock({ autoArchiveOnExit: enabled });
+    void invokePrismRepoAction('storage-auto-exit', version, { autoArchiveOnExit: enabled }).then((r) => {
+      if (r?.offline && hasSettingBinding) {
+        try { saveSetting('autoArchiveOnExit', enabled); } catch {}
+        return;
+      }
+      if (r && r.ok !== false && !r.offline && archActionChip[K_IC]) {
+        const u = uiText(getLang()) || ui;
+        runGuardedMut(() => {
+          setVis(archActionChip, true);
+          setChip(archActionChip, 'ok', enabled ? u.storageAutoExitEnabledMsg || 'On' : u.storageAutoExitOff || 'Off');
+        });
+      }
+    });
+  };
           onClk(autoExitOffBtn, () => toggleAutoExit(false));
           onClk(autoExitOnBtn, () => toggleAutoExit(true));
           onClk(archRestartBtn, () => toggleConfirmBox(archConfirmBox));
@@ -3226,110 +3230,105 @@ ap(groupsWrap,grpEl);
             setCfgStatus(uNow.cfgExportOk || 'OK', 'ok');
           });
 
-          const handleImportRaw = (rawText) => {
-            const lNow = getLang(), uNow = uiText(lNow), res = validateImportedConfigJson(rawText);
-            if (!res.ok) {
-              setCfgStatus(uNow.cfgImportErr || 'Invalid JSON', 'err');
-              return false;
-            }
-            pendingCfgToast = { key: 'cfgImportOk', fallback: 'OK', tone: 'ok', exp: Date.now() + 2500 };
-            if (O.keys(res.settings).length > 0) {
-              applyBatch(res.settings);
-              if (res.settings.thoughtTranslate) {
-                mountThoughtUiIfReady();
-                getThoughtUiHandle()?.onModeSwitched?.(res.settings.thoughtTranslate);
-              }
-              if (res.settings.thoughtView) getThoughtUiHandle()?.onViewSwitched?.(res.settings.thoughtView);
-            }
-            if (res.thought) {
-              const win = getWin();
-              try {
-                void Promise.resolve(
-                  win?.__agPrismThought?.saveConfig
-                    ? win.__agPrismThought.saveConfig(res.thought)
-                    : win?.__agPrismThoughtBridge?.call?.({ action: 'save-config', ...res.thought })
-                )
-                  .then(() => {
-                    const liveTh = doc.getElementById(SETTINGS_SEC_ID)?.__prismThoughtUiHandle || getThoughtUiHandle();
-                    liveTh?.reloadConfig?.();
-                    liveTh?.ensureLoaded?.(true);
-                  })
-                  .catch(() => {});
-              } catch {}
-              getThoughtUiHandle()?.reloadConfig?.();
-            }
-            const rl = getLang(), ru = uiText(rl);
-            if (sec[K_IC]) {
-              pendingCfgToast = null;
-              runGuardedMut(() => syncRootState(sec, rl, ru));
-              setCfgStatus(ru.cfgImportOk || 'OK', 'ok');
-            }
-            return true;
-          };
-          on(fileInput, 'change', () => {
-            const f = fileInput.files?.[0];
-            if (!f) return;
-            if (isFn(f.text)) void f.text().then(handleImportRaw).catch(() => handleImportRaw(''));
-            else if (isFn(FileReader)) {
-              const rd = new FileReader();
-              rd.onload = () => handleImportRaw(String(rd.result || ''));
-              rd.readAsText(f);
-            }
-            fileInput.value = '';
-          });
-
-          const importBtn = mkB('ag-cs-cfg-btn', U('cfgImportBtn', 'Import JSON'), 'data-ag-cs-cfg-action', 'import');
-          onClk(importBtn, () => fileInput.click?.());
-
-          const resetBtn = mkB('ag-cs-cfg-btn', U('cfgResetBtn', 'Reset Defaults'), 'data-ag-cs-cfg-action', 'reset');
-          onClk(resetBtn, () => {
-            const defs = getDefaultSettingsPatch();
-            pendingCfgToast = { key: 'cfgResetOk', fallback: 'OK', tone: 'ok', exp: Date.now() + 2500 };
-            applyBatch(defs);
-            const curTh = getThoughtUiHandle();
-            if (curTh) {
-              curTh.onModeSwitched?.(defs.thoughtTranslate);
-              curTh.onViewSwitched?.(defs.thoughtView);
-            }
-            const rl = getLang(), ru = uiText(rl);
-            if (sec[K_IC]) {
-              pendingCfgToast = null;
-              runGuardedMut(() => syncRootState(sec, rl, ru));
-              setCfgStatus(ru.cfgResetOk || 'OK', 'ok');
-            }
-          });
-
-          ap(foldBody, ap(cfgFooter, ap(mkEl('div', 'ag-cs-cfg-meta'), mkEl('span', 'ag-cs-cfg-title', U('cfgToolbarTitle', 'Config')), cfgHint), ap(mkEl('div', 'ag-cs-cfg-actions'), exportBtn, importBtn, resetBtn)));
-
-          createMascotCastingStage({
-            doc,
-            sec,
-            foldBody,
-            getMainBlocks: () => [topDeck, groupsWrap, cfgFooter],
-            getLang,
-            uiText,
-            getCurMascot: () => effVal('mascot', getLang()),
-            setMascotValue: (val) => saveSetting('mascot', val),
-            isLightThemeNow: () => {
-              const de = doc.documentElement;
-              const tAttr = de?.getAttribute?.('data-ag-cs-theme') || '';
-              return tAttr === 'light' || (!tAttr && (Boolean(de?.[K_CL]?.contains?.('light')) || Boolean(doc.body?.[K_CL]?.contains?.('light'))));
-            },
-            syncRoot: () => {
-              const curL = getLang();
-              syncRootState(sec, curL, uiText(curL));
-            },
-            handledGroupClicks,
-            BTN,
-          });
-
-          applySubTab(activeSubTab);
-          sec.__lastSyncSig = '';
-          const lNow = getLang();
-          syncRootState(sec, lNow, uiText(lNow));
-          if (cachedUpdStatus) applyUpdateView(cachedUpdStatus);
-        });
-      };
+  const handleImportRaw = (rawText) => {
+    const lNow = getLang(), uNow = uiText(lNow), res = validateImportedConfigJson(rawText);
+    if (!res.ok) {
+      setCfgStatus(uNow.cfgImportErr || 'Invalid JSON', 'err');
+      return false;
+    }
+    pendingCfgToast = { key: 'cfgImportOk', fallback: 'OK', tone: 'ok', exp: Date.now() + 2500 };
+    if (O.keys(res.settings).length > 0) {
+      applyBatch(res.settings);
+      if (res.settings.thoughtTranslate) {
+        mountThoughtUiIfReady();
+        getThoughtUiHandle()?.onModeSwitched?.(res.settings.thoughtTranslate);
+      }
+      if (res.settings.thoughtView) getThoughtUiHandle()?.onViewSwitched?.(res.settings.thoughtView);
+    }
+    if (res.thought) {
+      const win = getWin();
+      try {
+        void Promise.resolve(
+          win?.__agPrismThought?.saveConfig
+            ? win.__agPrismThought.saveConfig(res.thought)
+            : win?.__agPrismThoughtBridge?.call?.({ action: 'save-config', ...res.thought })
+        )
+          .then(() => {
+            const liveTh = doc.getElementById(SETTINGS_SEC_ID)?.__prismThoughtUiHandle || getThoughtUiHandle();
+            liveTh?.reloadConfig?.();
+            liveTh?.ensureLoaded?.(true);
+          })
+          .catch(() => {});
+      } catch {}
+      getThoughtUiHandle()?.reloadConfig?.();
+    }
+    const rl = getLang(), ru = uiText(rl);
+    if (sec[K_IC]) {
+      pendingCfgToast = null;
+      runGuardedMut(() => syncRootState(sec, rl, ru));
+      setCfgStatus(ru.cfgImportOk || 'OK', 'ok');
+    }
+    return true;
+  };
+  on(fileInput, 'change', () => {
+    const f = fileInput.files?.[0];
+    if (!f) return;
+    if (isFn(f.text)) void f.text().then(handleImportRaw).catch(() => handleImportRaw(''));
+    else if (isFn(FileReader)) {
+      const rd = new FileReader();
+      rd.onload = () => handleImportRaw(String(rd.result || ''));
+      rd.readAsText(f);
+    }
+    fileInput.value = '';
+  });
+  const importBtn = mkB('ag-cs-cfg-btn', U('cfgImportBtn', 'Import JSON'), 'data-ag-cs-cfg-action', 'import');
+  onClk(importBtn, () => fileInput.click?.());
+  const resetBtn = mkB('ag-cs-cfg-btn', U('cfgResetBtn', 'Reset Defaults'), 'data-ag-cs-cfg-action', 'reset');
+  onClk(resetBtn, () => {
+    const defs = getDefaultSettingsPatch();
+    pendingCfgToast = { key: 'cfgResetOk', fallback: 'OK', tone: 'ok', exp: Date.now() + 2500 };
+    applyBatch(defs);
+    const curTh = getThoughtUiHandle();
+    if (curTh) {
+      curTh.onModeSwitched?.(defs.thoughtTranslate);
+      curTh.onViewSwitched?.(defs.thoughtView);
+    }
+    const rl = getLang(), ru = uiText(rl);
+    if (sec[K_IC]) {
+      pendingCfgToast = null;
+      runGuardedMut(() => syncRootState(sec, rl, ru));
+      setCfgStatus(ru.cfgResetOk || 'OK', 'ok');
+    }
+  });
+  ap(foldBody, ap(cfgFooter, ap(mkEl('div', 'ag-cs-cfg-meta'), mkEl('span', 'ag-cs-cfg-title', U('cfgToolbarTitle', 'Config')), cfgHint), ap(mkEl('div', 'ag-cs-cfg-actions'), exportBtn, importBtn, resetBtn)));
+  createMascotCastingStage({
+    doc,
+    sec,
+    foldBody,
+    getMainBlocks: () => [topDeck, groupsWrap, cfgFooter],
+    getLang,
+    uiText,
+    getCurMascot: () => effVal('mascot', getLang()),
+    setMascotValue: (val) => { saveSetting('mascot', val); syncDock({ mascot: val }); },
+    isLightThemeNow: () => {
+      const de = doc.documentElement;
+      const tAttr = de?.getAttribute?.('data-ag-cs-theme') || '';
+      return tAttr === 'light' || (!tAttr && (Boolean(de?.[K_CL]?.contains?.('light')) || Boolean(doc.body?.[K_CL]?.contains?.('light'))));
+    },
+    syncRoot: () => {
+      const curL = getLang();
+      syncRootState(sec, curL, uiText(curL));
+    },
+    handledGroupClicks,
+    BTN,
+  });
+  applySubTab(activeSubTab);
+  sec.__lastSyncSig = '';
+  const lNow = getLang();
+  syncRootState(sec, lNow, uiText(lNow));
+  if (cachedUpdStatus) applyUpdateView(cachedUpdStatus);
+});
+};
 
       sec.__ensureFoldBody = ensureFoldBodyBuilt;
 

@@ -44,9 +44,12 @@
       const h = doc.documentElement; if (!h?.style?.setProperty) return;
       const cu = rt.curator, st = rt.state, prof = resolveDarkStageProfile(cu), slot = cu.getActiveSlot(), adv = slot.advanced || {};
       if (rt.appliedCssMode !== 'dark') ensureStyleTag();
-      if (!rt.dnaData) rt.dnaData = rt.paletteData = dMod.buildFallbackDna(prof.accentRgb, false);
-      if (!rt.paletteData) rt.paletteData = rt.dnaData;
-      const dna = rt.dnaData, pal = rt.paletteData, sws = pal.swatches || [];
+      const isFbDna = !rt.dnaData || Boolean(rt.dnaData.isFallbackDna);
+      const dna = isFbDna ? Object.assign(dMod.buildFallbackDna(prof.accentRgb, false), { isFallbackDna: true }) : rt.dnaData;
+      const staleFbPal = Boolean(rt.paletteData && (rt.paletteData.isFallbackDna || (!isFbDna && rt.paletteData !== dna && (rt.paletteData.pixelCount || 0) === 0)));
+      const pal = (!rt.paletteData || staleFbPal) ? dna : rt.paletteData;
+      if (!isFbDna && rt.paletteData !== pal) rt.paletteData = pal;
+      const sws = pal.swatches || [];
       const activeSw = sws[cl(adv.selectedSwatchIndex, 0, Math.max(0, sws.length - 1), 0)] || { rgb: prof.accentRgb };
       rt.activeRimRgb = (activeSw.rgb || prof.accentRgb).slice();
 

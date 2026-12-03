@@ -45,13 +45,30 @@ export function refreshLlmCacheFromLegacy(rpc, thoughtMode) {
 }
 
 export const REFRESH_DOCK_AI = "if (window.__agPrismDock?.getState?.()?.activeTab === 'ai') window.__agPrismDock.sync();";
-const REFRESH_LEGACY_AI = `(() => {
+function buildRefreshLegacyAiExpr(clearThoughtCache = false) {
+  const clearStmt = clearThoughtCache
+    ? "  try { window.__agPrismThought?.clearLocalCache?.(); } catch {}\n  try { localStorage?.removeItem?.('ag_prism_thought_zh_cache_v1'); } catch {}\n"
+    : '';
+  return `(() => {
   try { window.__agPrismSuggesterSettingsUi?.reloadProfiles?.(); } catch {}
   try { window.__agPrismSuggester?.sync?.(); } catch {}
+${clearStmt}  try { window.__agPrismThought?.reloadConfig?.(); } catch {}
+  try { window.__agPrismThought?.getConfig?.()?.catch?.(() => {}); } catch {}
+  try { window.__agPrismThought?.scan?.(); } catch {}
   try { (document.getElementById('ag-cs-settings-sec') || document.getElementById('ag-prism-settings-sec'))?.__prismThoughtUiHandle?.reloadConfig?.(); } catch {}
 })()`;
+}
+const REFRESH_LEGACY_AI = buildRefreshLegacyAiExpr(false);
 const LLM_SETTINGS_MUTATIONS = new Set(['llm-save-profile', 'llm-save-bindings', 'llm-validate-and-save',
   'llm-delete-profile', 'llm-disable-profile', 'llm-set-profile-enabled', 'llm-undo-delete', 'ai-clear-keys']);
+const AI_BROADCAST_MUTATIONS = new Set([
+  ...LLM_SETTINGS_MUTATIONS,
+  'config-reset',
+  'config-reset-preferences',
+  'config-import',
+  'snapshot-restore',
+  'proxy-save',
+]);
 function readCurrentConfig(ctx, baseDir) {
   if (typeof ctx.readConfig === 'function') {
     const c = ctx.readConfig();
@@ -371,13 +388,16 @@ export async function handlePrismDockBinding(rpc, entry, payload, executionConte
     const resolveExpr = `(() => { const r = ${formatJsonArgForEval(result)}; if (typeof window.__agPrismDockResolve === 'function') window.__agPrismDockResolve(${safeId}, r); else if (window.__agPrismDockBridge && typeof window.__agPrismDockBridge.resolve === 'function') window.__agPrismDockBridge.resolve(${safeId}, r); })()`;
     await sendFireAndForgetEval(entry.session, resolveExpr, executionContextId);
   }
-  if (result?.ok && LLM_SETTINGS_MUTATIONS.has(action)) {
+  const isAiDisableClear = action === 'module-disable' && (actionPayload.moduleId ?? actionPayload.id) === 'ai' && actionPayload.clearApiKeys === true;
+  if (result?.ok && (AI_BROADCAST_MUTATIONS.has(action) || isAiDisableClear)) {
+    try { rpc?.channelOrchestrator?.services?.reloadLlmConfig?.(); } catch {}
+    const refreshExpr = (LLM_SETTINGS_MUTATIONS.has(action) || isAiDisableClear) ? buildRefreshLegacyAiExpr(true) : REFRESH_LEGACY_AI;
     const tasks = [];
-    if (checkCtx()) tasks.push(sendFireAndForgetEval(entry.session, REFRESH_LEGACY_AI, executionContextId, 1000));
+    if (checkCtx()) tasks.push(sendFireAndForgetEval(entry.session, refreshExpr, executionContextId, 1000));
     for (const other of rpc?.sessionRegistry?.sessions?.values() || []) {
       const target = other !== entry && resolveTrustedBroadcastContextId(other);
       if (target?.ok) {
-        tasks.push(sendFireAndForgetEval(other.session, `(() => { ${REFRESH_LEGACY_AI}; ${REFRESH_DOCK_AI} })()`, target.contextId, 1000));
+        tasks.push(sendFireAndForgetEval(other.session, `(() => { ${refreshExpr}; ${REFRESH_DOCK_AI} })()`, target.contextId, 1000));
       }
     }
     await Promise.allSettled(tasks);

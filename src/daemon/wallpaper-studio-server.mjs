@@ -50,18 +50,82 @@ export const MASTER_ROUTE_TABLE = Object.freeze({
   '/masters/daylight-blinds-depth.png': Object.freeze({ file: 'daylight-blinds-depth.png', contentType: 'image/png', maxBytes: 1024 * 1024 }),
 });
 
+export function extractRuntimeHashFromExpr(expr) {
+  if (typeof expr !== 'string' || !expr) return '';
+  const m = /\bconst\s+targetHash\s*=\s*"([^"]+)"/.exec(expr);
+  return m ? m[1] : '';
+}
+
+export function getCurrentWallpaperRuntimeHash(rpc) {
+  const cdp = rpc?.getCdp?.();
+  if (!cdp) return '';
+  if (typeof cdp.getWallpaperRuntimeHash === 'function') {
+    try {
+      const h = cdp.getWallpaperRuntimeHash();
+      if (typeof h === 'string' && h) return h;
+    } catch {}
+  }
+  if (typeof cdp.buildWallpaperRuntimeExpression === 'function') {
+    try {
+      return extractRuntimeHashFromExpr(cdp.buildWallpaperRuntimeExpression());
+    } catch {}
+  }
+  return '';
+}
+
+export function needsWallpaperRuntimeMount(rpc, entry) {
+  if (!entry || !entry.wallpaperRuntimeMounted) return true;
+  const currentHash = getCurrentWallpaperRuntimeHash(rpc);
+  return Boolean(currentHash && entry.wallpaperRuntimeHash !== currentHash);
+}
+
+async function isWallpaperDisabled(rpc) {
+  try {
+    const mainCfg = rpc?.getCdp?.()?.readConfig?.();
+    if (mainCfg?.features?.wallpaper === false) return true;
+    const orch = rpc?.channelOrchestrator;
+    const svc = orch?.services?.wallpaperService;
+    if (svc && typeof svc.getConfigSync === 'function') return svc.getConfigSync()?.enabled === false;
+    if (typeof orch?.ensureWallpaperService === 'function') {
+      const s = await orch.ensureWallpaperService().catch(() => null);
+      const wpCfg = s?.getConfigSync?.() || (typeof s?.getConfig === 'function' ? await s.getConfig().catch(() => null) : null);
+      if (wpCfg && typeof wpCfg === 'object') return wpCfg.enabled === false;
+    }
+    const wp = mainCfg?.wallpaper;
+    return wp === false || wp?.enabled === false;
+  } catch { return false; }
+}
+
 async function deliverWallpaperBundleToEntry(rpc, entry, ctxId, spec) {
   if (!entry || entry.session?.closed || entry.wallpaperSkipped) return { ok: false, error: 'entry_unavailable' };
+  if (spec.tag === 'runtime' && await isWallpaperDisabled(rpc)) return { ok: true, skipped: true, reason: 'wallpaper_disabled' };
   const cdp = rpc.getCdp();
   if (typeof cdp?.[spec.builder] !== 'function') return { ok: false, error: `${spec.tag}_builder_unavailable` };
   const expr = cdp[spec.builder](...(spec.args || []));
   if (!expr) return { ok: false, error: `${spec.tag}_bundle_empty` };
+  const exprHash = spec.tag === 'runtime' ? extractRuntimeHashFromExpr(expr) : '';
   const p = { expression: expr, returnByValue: true, awaitPromise: false };
   if (typeof ctxId === 'number') p.contextId = ctxId;
   else if (typeof entry.sidebarHostContextId === 'number') p.contextId = entry.sidebarHostContextId;
   try {
     const val = (await entry.session.send('Runtime.evaluate', p, 4500))?.result?.value;
-    if (val && val.ok !== false) { if (val.status !== 'deferred') entry[spec.flag] = true; return val; }
+    if (val && val.ok !== false) {
+      if (val.status !== 'deferred') {
+        entry[spec.flag] = true;
+        if (spec.tag === 'runtime') {
+          let curHash = '';
+          if (typeof cdp.getWallpaperRuntimeHash === 'function') {
+            try { curHash = String(cdp.getWallpaperRuntimeHash() || ''); } catch {}
+          }
+          entry.wallpaperRuntimeHash = (typeof val.codeHash === 'string' && val.codeHash) || exprHash || curHash || '';
+        }
+      }
+      return val;
+    }
+    if (spec.tag === 'runtime') {
+      entry.wallpaperRuntimeMounted = false;
+      entry.wallpaperRuntimeHash = '';
+    }
     return val || { ok: false, error: `${spec.tag}_eval_failed` };
   } catch (err) { return { ok: false, error: sanitizeSecretText(err?.message || err) }; }
 }
@@ -85,7 +149,7 @@ export async function dispatchWallpaperUiCommand(rpc, rawCmd = {}, { preferredEn
   const { entry: chosen, ctxId } = picked;
 
   if (cmd) {
-    if (!chosen.wallpaperRuntimeMounted) await deliverWallpaperRuntimeToEntry(rpc, chosen, ctxId).catch(() => null);
+    if (!await isWallpaperDisabled(rpc) && needsWallpaperRuntimeMount(rpc, chosen)) await deliverWallpaperRuntimeToEntry(rpc, chosen, ctxId).catch(() => null);
     if ((cmd === 'toggle-hud' || cmd === 'open-hud' || cmd === 'close-hud') && !chosen.wallpaperHudMounted) {
       await deliverWallpaperHudToEntry(rpc, chosen, ctxId, { autoOpen: false }).catch(() => null);
     }
@@ -137,16 +201,19 @@ export async function broadcastWallpaperConfigToWindows(rpc, latestCfg, { exclud
   });
   const iframeStmt = buildStudioIframeSyncStatement(syncMsgJson, studioPort);
 
+  const cfgJson = serializeJsonForEval(broadcastCfg);
+  const dockSyncStmt = `try{window.__agPrismDock?.syncWp?.(${cfgJson});}catch{}`;
+
   if (excludeEntry && !excludeEntry.session?.closed && !excludeEntry.wallpaperSkipped) {
     const t = rpc.resolveTrustedBroadcastContextId(excludeEntry);
     if (t.ok) {
-      const p = { expression: `(()=>{${iframeStmt}})()`, returnByValue: true, awaitPromise: false };
+      const p = { expression: `(()=>{${dockSyncStmt}${iframeStmt}})()`, returnByValue: true, awaitPromise: false };
       if (typeof t.contextId === 'number') p.contextId = t.contextId;
       await excludeEntry.session.send('Runtime.evaluate', p, 2000).catch(() => {});
     }
   }
 
-  const peerExpr = `(()=>{try{window.__agPrismWallpaper?.applyConfig?.(${serializeJsonForEval(broadcastCfg)});}catch{}${iframeStmt}})()`;
+  const peerExpr = `(()=>{try{window.__agPrismWallpaper?.applyConfig?.(${cfgJson});}catch{}${dockSyncStmt}${iframeStmt}})()`;
   let delivered = 0;
   let sawInclude = false;
 
@@ -163,7 +230,7 @@ export async function broadcastWallpaperConfigToWindows(rpc, latestCfg, { exclud
       target = { ok: true, contextId: fallbackCtxId };
     }
     if (!target.ok) return;
-    if (broadcastCfg.enabled && !other.wallpaperRuntimeMounted) {
+    if (broadcastCfg.enabled && needsWallpaperRuntimeMount(rpc, other)) {
       await deliverWallpaperRuntimeToEntry(rpc, other, target.contextId).catch(() => null);
     }
     const p = { expression: peerExpr, returnByValue: true, awaitPromise: false };
@@ -187,6 +254,7 @@ export async function executeWallpaperRpc(rpc, action, actionPayload = {}, { ent
   if (act === 'set-theme') return dispatchSetThemeAction(rpc, safePayload, { preferredEntry: entry });
   if (act === 'request-scene-bundle') return { ok: false, delivered: false, reason: 'scene-engine-removed' };
   if (act === 'request-runtime-bundle') {
+    if (await isWallpaperDisabled(rpc)) return { ok: true, skipped: true, reason: 'wallpaper_disabled', mountedCount: 0 };
     if (entry) return deliverWallpaperRuntimeToEntry(rpc, entry, executionContextId);
     let mountedCount = 0;
     for (const item of rpc.sessionRegistry.sessions.values()) {
@@ -305,7 +373,7 @@ export async function executeWallpaperRpc(rpc, action, actionPayload = {}, { ent
     }
     if (latestCfg && typeof latestCfg === 'object') {
       let justMountedSelfRuntime = false;
-      if (latestCfg.enabled && entry && !entry.session?.closed && !entry.wallpaperRuntimeMounted) {
+      if (latestCfg.enabled && entry && !entry.session?.closed && needsWallpaperRuntimeMount(rpc, entry)) {
         const mountRes = await deliverWallpaperRuntimeToEntry(rpc, entry, executionContextId).catch(() => null);
         if (mountRes && mountRes.ok !== false) justMountedSelfRuntime = true;
       }

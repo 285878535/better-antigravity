@@ -668,10 +668,23 @@ test('uiFontSize schema validation and applyCustomFonts CSS injection across def
   for (const sz of ['12px', '14px', '16px']) {
     const res = fontCustomizer.applyCustomFonts({ uiFontSize: sz }, doc);
     assert.equal(res.active, true);
+    assert.ok(res.css.includes(`html[data-ag-cs-style]{--ag-ui-font-size:${sz}}`));
     assert.ok(res.css.includes(`html[data-ag-cs-style] .theme-standalone{--text-base:${sz};font-size:var(--text-base)!important}`));
+    assert.ok(
+      res.css.includes(
+        `html[data-ag-cs-style] :is(.agy-shell,.agy-inset-shell,[data-testid="conversation-view"],[data-testid="agent-input-box"],[data-testid="ag-prism-dock-host"]){--ag-ui-font-size:${sz};--text-base:${sz};font-size:${sz}}`
+      )
+    );
+    assert.ok(res.css.includes('html[data-ag-cs-style] :is(pre,code,.code-block,.code-line,.monaco-editor .view-lines){font-size:revert}'));
     assert.equal(doc.getElementById(fontCustomizer.STYLE_ID)?.textContent, res.css);
   }
-  const reset = fontCustomizer.applyCustomFonts({ uiFontSize: 'default' }, doc);
+  for (const invalidSz of ['default', '99px', '', null]) {
+    const cssInvalid = fontCustomizer.buildCustomFontsCss({ uiFontSize: invalidSz });
+    assert.equal(cssInvalid, '');
+    assert.equal(cssInvalid.includes('--ag-ui-font-size'), false);
+  }
+  const reset = fontCustomizer.applyCustomFonts({ chatFont: 'default', codeFont: 'default', uiFontSize: 'default' }, doc);
   assert.equal(reset.active, false);
+  assert.equal(reset.css, '');
   assert.equal(doc.getElementById(fontCustomizer.STYLE_ID), null);
 });

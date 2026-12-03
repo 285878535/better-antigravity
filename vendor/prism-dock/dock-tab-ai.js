@@ -74,15 +74,17 @@ function render(ct,x){
     if(!av.length){if(!w.firstChild)w.appendChild(E('div','dock-empty-inline',[E('span','dock-muted',t('dock.ai.zeroProfileHint')),E('button','dock-btn dock-btn-primary dock-btn-sm',t('dock.ai.createFirstProfile'),{type:'button','data-dock-action':'llm-create-first-profile','data-feature':fk,onClick:()=>openBind(fk)})]));return w;}
     const sel=E('select','prism-select dock-input','',{'data-binding-feature':fk,onChange:()=>onC({profileId:sel.value})},[opt('',t('dock.ai.selectProfile'),0),...av.map((p)=>opt(p.id,p.name+(p.defaultModel?` (${p.defaultModel})`:''),bd.profileId===p.id))]);
     sel.value=av.some((p)=>p.id===bd.profileId)?bd.profileId:'';
+    const bp=av.find((p)=>p.id===bd.profileId),ovM=S(bd.modelOverride||'').trim(),efM=S(ovM||bp?.defaultModel||'').trim();
+    const efR=bp&&efM?E('div','dock-row dock-effective-model','',{'data-testid':'prism-ai-effective-model-'+fk},[E('span','dock-muted',t('aiEffectiveModel')),E('span','dock-badge-subtle dock-mono',ovM?`${efM} (${t('dock.ai.modelOverrideFold')})`:efM)]):0;
     const ov=E('input','dock-input','',{type:'text','data-model-override':fk,placeholder:t('dock.ai.modelOverridePh'),value:bd.modelOverride||'',onChange:()=>onC({modelOverride:S(ov.value||'').trim()})});
-    return add(w,[E('div','dock-row',[E('span','dock-row-label',t('dock.ai.boundProfile')),sel]),E('details','dock-fold',[E('summary','dock-fold-summary',t('dock.ai.modelOverrideFold')),E('div','dock-fold-body',[ov])])]);
+    return add(w,[E('div','dock-row',[E('span','dock-row-label',t('dock.ai.boundProfile')),sel]),efR,E('details','dock-fold',[E('summary','dock-fold-summary',t('dock.ai.modelOverrideFold')),E('div','dock-fold-body',[ov])])]);
   };
   const togBlk=(fk,tk,act)=>{
     const bd=st.bindings[fk]||{enabled:false,profileId:'',modelOverride:''};
     return E('div','dock-subblock','',{'data-dock-feature':fk},[swR('dock-row',tk,Boolean(bd.enabled)&&bd.status!=='PAUSED_NEEDS_PROFILE',act,(on,b)=>{const av=avail();if(on&&!av.length){setSw(b,false);return openBind(fk);}const pid=bd.profileId||av[0]?.id||'';svBind({[fk]:{enabled:on&&!!pid,profileId:pid}});}),bBind(fk,bd,(dd)=>{const pid=dd.profileId!==void 0?dd.profileId:bd.profileId;svBind({[fk]:{enabled:pid?Boolean(bd.enabled||bd.status==='PAUSED_NEEDS_PROFILE'):false,profileId:pid,modelOverride:dd.modelOverride!==void 0?dd.modelOverride:bd.modelOverride}});})]);
   };
   const rFeat=()=>{
-    cln(fBody);const cfg=gCfg(x),av=avail(),bTh=st.bindings.thought||{},bAi=bTh.mode==='llm'&&!!bTh.profileId,m=(bAi&&(!cfg.thoughtTranslate||cfg.thoughtTranslate==='off'))?'ai':(cfg.thoughtTranslate||(bTh.mode==='llm'?'ai':bTh.mode)||'off');
+    cln(fBody);const cfg=gCfg(x),av=avail(),bTh=st.bindings.thought||{},bAi=bTh.mode==='llm'&&!!bTh.profileId,m=(cfg.thoughtTranslate==='off'||cfg.thoughtTranslate==='machine'||cfg.thoughtTranslate==='ai')?cfg.thoughtTranslate:(bAi?'ai':(bTh.mode==='llm'?'ai':bTh.mode)||'off');
     const svT=(o)=>{st.bindings.thought={...st.bindings.thought,...o};svBind({thought:o});};
     const ttB=E('div','dock-subblock','',{'data-dock-feature':'thought'},[
       seg('thoughtTranslate','dock.ai.thoughtTranslator','dock-row-title','off:dock.common.off machine:dock.ai.machine ai:dock.ai.aiMode',m,(nx)=>{
@@ -93,7 +95,7 @@ function render(ct,x){
       deg.thought&&m==='machine'?E('div','micro-badge is-ok',t('aiThoughtFallbackNote'),{'data-testid':'prism-ai-thought-fallback'}):0,
       ...(m==='ai'?[
         seg('thoughtTrigger','dock.ai.thoughtTrigger','dock-row-label','preload:dock.ai.preload expand:dock.ai.expand',cfg.thoughtTrigger||'preload',(v)=>setCfg(x,'thoughtTrigger',v)),
-        seg('thoughtView','dock.ai.thoughtView','dock-row-label','immersive:dock.ai.immersive bilingual:dock.ai.bilingual',cfg.thoughtView||'immersive',(v)=>setCfg(x,'thoughtView',v)),
+        seg('thoughtView','dock.ai.thoughtView','dock-row-label','immersive:dock.ai.immersive bilingual:dock.ai.bilingual',cfg.thoughtView||'immersive',(v)=>{setCfg(x,'thoughtView',v);const w=x?.win||G,tb=w?.__agPrismThoughtBridge||G.__agPrismThoughtBridge,f=w?.__agPrismThoughtCall;if(Fn(tb?.call))void Promise.resolve(tb.call('save-config',{viewMode:v})).catch(()=>{});else if(Fn(f))try{void Promise.resolve(f(JSON.stringify({id:Date.now(),action:'save-config',payload:{viewMode:v}}))).catch(()=>{});}catch{}}),
         bBind('thought',bTh,(dd)=>{const pid=dd.profileId!==void 0?dd.profileId:bTh.profileId;svBind({thought:{mode:pid?'llm':'off',profileId:pid,modelOverride:dd.modelOverride!==void 0?dd.modelOverride:bTh.modelOverride}});}),
       ]:[]),
     ]);

@@ -16,7 +16,7 @@ import { executePrismDockAction } from '../src/daemon/prism-dock-rpc.mjs';
 import { RpcDispatcher } from '../src/daemon/rpc-dispatcher.mjs';
 import { PRISM_DOCK_BINDING, SUGGESTER_BINDING, THOUGHT_BINDING } from '../src/daemon/constants.mjs';
 import { withCrossProcessConfigLock } from '../src/daemon/llm-legacy-sync.mjs';
-import { requestModelsViaProxy, resolveConfiguredProxy } from '../src/daemon/llm-profiles-ops.mjs';
+import { parseModels, requestModelsViaProxy, resolveConfiguredProxy } from '../src/daemon/llm-profiles-ops.mjs';
 import { ThoughtTranslatorService } from '../vendor/thought-translator/translator-service.mjs';
 import { createPromptSuggesterService } from '../vendor/prompt-suggester/suggester-service.mjs';
 
@@ -30,6 +30,7 @@ import {
   redactProfileSecrets,
   validateOutboundProfileUrl,
 } from '../src/daemon/llm-profiles-service.mjs';
+import { verifyOutboundUrlSafety } from '../src/security/net-guard.mjs';
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1429,4 +1430,825 @@ test('Clearing baseUrl or binding a new baseUrl onto an empty-URL legacy profile
   assert.equal(fetchedUrls.length, 0, 'Must never perform outbound fetch when key re-entry is required');
   assert.equal(svc.getProfileSecret('legacyEmpty').baseUrl, '');
   assert.equal(svc.getProfileSecret('legacyEmpty').apiKey, legacySecret);
+});
+
+test('Remote plain HTTP requires explicit allowInsecureHttp opt-in while SSRF, private IP and DNS rebinding remain strictly blocked', async (t) => {
+  const dir = mkTmp('prism-llm-insecure-http-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const fetched = [];
+  const svc = createLlmProfilesService({
+    configDir: dir,
+    dnsLookup: async () => [{ address: '216.36.109.246', family: 4 }],
+    fetchImpl: async (url) => {
+      fetched.push(String(url));
+      return { ok: true, status: 200, text: async () => JSON.stringify({ data: [{ id: 'relay-gpt-4o' }] }) };
+    },
+  });
+
+  // 1) Default remote plain http:// is rejected across saveProfile / testProfile / fetchModels / validateAndSaveProfile / validateOutboundProfileUrl
+  const draft = { id: 'relay1', name: 'Relay', protocol: 'openai-compat', baseUrl: 'http://example.com/v1', apiKey: 'sk-relay-secret-111', defaultModel: 'relay-gpt-4o' };
+  const saveDenied = svc.saveProfile(draft);
+  assert.equal(saveDenied.ok, false);
+  assert.equal(saveDenied.code, 'invalid_url');
+  assert.equal(saveDenied.reason, 'http_requires_opt_in');
+  assert.match(saveDenied.error, /HTTPS/i);
+
+  const testDenied = await svc.testProfile(draft);
+  assert.equal(testDenied.ok, false);
+  assert.equal(testDenied.blocked, true);
+  assert.equal(testDenied.reason, 'http_requires_opt_in');
+  assert.match(testDenied.error, /HTTPS/i);
+
+  const fetchDenied = await svc.fetchModels(draft);
+  assert.equal(fetchDenied.ok, false);
+  assert.equal(fetchDenied.code, 'invalid_url');
+  assert.equal(fetchDenied.reason, 'http_requires_opt_in');
+  assert.match(fetchDenied.error, /HTTPS/i);
+
+  const valSaveDenied = await svc.validateAndSaveProfile(draft);
+  assert.equal(valSaveDenied.ok, false);
+  assert.equal(valSaveDenied.code, 'invalid_url');
+  assert.equal(valSaveDenied.reason, 'http_requires_opt_in');
+  assert.match(valSaveDenied.error, /HTTPS/i);
+
+  await assert.rejects(() => validateOutboundProfileUrl('http://example.com/v1'), /HTTPS/i);
+  assert.equal(fetched.length, 0);
+
+  // 2) With allowInsecureHttp: true, full lifecycle succeeds
+  const optInDraft = { ...draft, allowInsecureHttp: true };
+  const valSaveOk = await svc.validateAndSaveProfile(optInDraft);
+  assert.equal(valSaveOk.ok, true, valSaveOk.error);
+  assert.equal(valSaveOk.profile.allowInsecureHttp, true);
+  assert.equal(svc.getSanitizedState().profiles[0].allowInsecureHttp, true);
+
+  const testOk = await svc.testProfile('relay1');
+  assert.equal(testOk.ok, true);
+  const fetchOk = await svc.fetchModels('relay1');
+  assert.equal(fetchOk.ok, true);
+  assert.deepEqual(fetchOk.models, ['relay-gpt-4o']);
+
+  const saveEditOk = svc.saveProfile({ id: 'relay1', name: 'Relay Updated' });
+  assert.equal(saveEditOk.ok, true);
+  assert.equal(saveEditOk.profile.allowInsecureHttp, true);
+
+  // 3) Even with allowInsecureHttp: true, SSRF / private IPs / cloud metadata / DNS rebinding MUST remain blocked
+  let fetchCalledOnSsrf = false;
+  for (const badUrl of [
+    'http://169.254.169.254/latest/meta-data',
+    'http://10.0.0.5/v1',
+    'http://metadata.google.internal/v1',
+  ]) {
+    const saveSsrf = svc.saveProfile({ id: 'bad-ssrf', baseUrl: badUrl, allowInsecureHttp: true });
+    assert.equal(saveSsrf.ok, false, `saveProfile must block SSRF even with allowInsecureHttp: ${badUrl}`);
+    assert.equal(saveSsrf.code, 'ssrf_blocked');
+
+    const testSsrf = await svc.testProfile(
+      { protocol: 'openai-compat', baseUrl: badUrl, allowInsecureHttp: true },
+      { fetchImpl: async () => { fetchCalledOnSsrf = true; return { ok: true, status: 200 }; } }
+    );
+    assert.equal(testSsrf.ok, false);
+    assert.equal(testSsrf.blocked, true);
+
+    await assert.rejects(() => validateOutboundProfileUrl(badUrl, { allowInsecureHttp: true }));
+  }
+
+  const rebindSsrf = await svc.testProfile(
+    { protocol: 'openai-compat', baseUrl: 'http://rebind.example/v1', allowInsecureHttp: true },
+    {
+      dnsLookup: async () => [{ address: '127.0.0.1', family: 4 }],
+      fetchImpl: async () => { fetchCalledOnSsrf = true; return { ok: true, status: 200 }; },
+    }
+  );
+  assert.equal(rebindSsrf.ok, false);
+  assert.equal(rebindSsrf.blocked, true);
+  assert.equal(fetchCalledOnSsrf, false);
+});
+
+test('Legacy persisted non-loopback http profiles auto-migrate allowInsecureHttp while explicit false stays denied', async (t) => {
+  const dir = mkTmp('prism-llm-legacy-http-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  // 1) Existing llm-profiles.json on disk without allowInsecureHttp field
+  const storePath = path.join(dir, DEFAULT_LLM_PROFILES_FILENAME);
+  fs.writeFileSync(storePath, JSON.stringify({
+    version: 1,
+    profiles: [
+      {
+        id: 'legacy-relay',
+        name: 'Legacy Relay',
+        protocol: 'openai-compat',
+        baseUrl: 'http://216.36.109.246/v1',
+        apiKey: 'sk-legacy-relay-7777',
+        defaultModel: 'old-relay-model',
+        timeoutMs: 12000,
+        useProxy: true,
+        enabled: true,
+        legacyOrigin: 'thought',
+      },
+      {
+        id: 'explicit-denied',
+        name: 'Explicit Denied',
+        protocol: 'openai-compat',
+        baseUrl: 'http://216.36.109.246/v1',
+        apiKey: 'sk-explicit-denied-8888',
+        defaultModel: 'm1',
+        allowInsecureHttp: false,
+        enabled: true,
+      },
+    ],
+    bindings: {
+      thought: { mode: 'llm', profileId: 'legacy-relay', modelOverride: '' },
+      suggester: { enabled: false, profileId: '', modelOverride: '' },
+      promptEnhancer: { enabled: false, profileId: '', modelOverride: '' },
+    },
+  }, null, 2), 'utf8');
+
+  const svc = createLlmProfilesService({
+    configDir: dir,
+    fetchImpl: async (url) => {
+      assert.equal(String(url), 'http://216.36.109.246/v1/models');
+      return { ok: true, status: 200, text: async () => JSON.stringify({ data: [{ id: 'new-relay-model' }] }) };
+    },
+  });
+
+  const state = svc.getSanitizedState();
+  const migrated = state.profiles.find((p) => p.id === 'legacy-relay');
+  const explicitFalse = state.profiles.find((p) => p.id === 'explicit-denied');
+  assert.equal(migrated.allowInsecureHttp, true);
+  assert.equal(explicitFalse.allowInsecureHttp, false);
+
+  const fetched = await svc.fetchModels('legacy-relay');
+  assert.equal(fetched.ok, true, fetched.error);
+  assert.deepEqual(fetched.models, ['new-relay-model']);
+
+  const edited = svc.saveProfile({ id: 'legacy-relay', defaultModel: 'new-relay-model' });
+  assert.equal(edited.ok, true);
+  assert.equal(edited.profile.allowInsecureHttp, true);
+  assert.equal(edited.profile.defaultModel, 'new-relay-model');
+
+  const deniedFetch = await svc.fetchModels('explicit-denied');
+  assert.equal(deniedFetch.ok, false);
+  assert.equal(deniedFetch.reason, 'http_requires_opt_in');
+
+  // 2) Migrating directly from legacy obsidian-prism-thought.json with remote http:// sets allowInsecureHttp: true
+  const legacyDir = mkTmp('prism-llm-legacy-thought-http-');
+  t.after(() => fs.rmSync(legacyDir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(legacyDir, LEGACY_THOUGHT_FILENAME), JSON.stringify({
+    mode: 'llm',
+    activeProfileId: 't-http',
+    profiles: [
+      { id: 't-http', name: 'Thought HTTP', baseUrl: 'http://216.36.109.246/v1', apiKey: 'sk-thought-http-999', model: 'm-http' },
+    ],
+  }, null, 2), 'utf8');
+  const svcLegacy = createLlmProfilesService({ configDir: legacyDir });
+  const imported = svcLegacy.getSanitizedState();
+  assert.equal(imported.profiles[0].allowInsecureHttp, true);
+
+  // 3) P1-2: Non-legacy profile in llm-profiles.json omitting allowInsecureHttp keeps false and is blocked on fetch/test
+  const nonLegacyDir = mkTmp('prism-llm-nonlegacy-http-');
+  t.after(() => fs.rmSync(nonLegacyDir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(nonLegacyDir, DEFAULT_LLM_PROFILES_FILENAME), JSON.stringify({
+    version: 1,
+    profiles: [
+      {
+        id: 'manual-http',
+        name: 'Manual HTTP',
+        protocol: 'openai-compat',
+        baseUrl: 'http://216.36.109.246/v1',
+        apiKey: 'sk-manual-http-111',
+        defaultModel: 'm-manual',
+        enabled: true,
+      },
+    ],
+    bindings: {
+      thought: { mode: 'off', profileId: '', modelOverride: '' },
+      suggester: { enabled: false, profileId: '', modelOverride: '' },
+      promptEnhancer: { enabled: false, profileId: '', modelOverride: '' },
+    },
+  }, null, 2), 'utf8');
+  let nonLegacyFetchCalled = false;
+  const svcNonLegacy = createLlmProfilesService({
+    configDir: nonLegacyDir,
+    fetchImpl: async () => { nonLegacyFetchCalled = true; return { ok: true, status: 200 }; },
+  });
+  assert.equal(svcNonLegacy.getSanitizedState().profiles[0].allowInsecureHttp, false);
+  const nonLegacyTest = await svcNonLegacy.testProfile('manual-http');
+  assert.equal(nonLegacyTest.ok, false);
+  assert.equal(nonLegacyTest.reason, 'http_requires_opt_in');
+  const nonLegacyFetch = await svcNonLegacy.fetchModels('manual-http');
+  assert.equal(nonLegacyFetch.ok, false);
+  assert.equal(nonLegacyFetch.reason, 'http_requires_opt_in');
+  assert.equal(nonLegacyFetchCalled, false);
+
+  // 4) P1-2: Re-syncing obsidian-prism-thought.json does NOT flip an existing profile's allowInsecureHttp: false back to true
+  const resyncDir = mkTmp('prism-llm-resync-http-');
+  t.after(() => fs.rmSync(resyncDir, { recursive: true, force: true }));
+  const resyncThoughtPath = path.join(resyncDir, LEGACY_THOUGHT_FILENAME);
+  fs.writeFileSync(resyncThoughtPath, JSON.stringify({
+    mode: 'llm',
+    activeProfileId: 't-resync',
+    profiles: [
+      { id: 't-resync', name: 'Thought Resync', baseUrl: 'http://216.36.109.246/v1', apiKey: 'sk-resync-111', model: 'm-1' },
+    ],
+  }, null, 2), 'utf8');
+  fs.writeFileSync(path.join(resyncDir, DEFAULT_LLM_PROFILES_FILENAME), JSON.stringify({
+    version: 1,
+    profiles: [
+      {
+        id: 't-resync',
+        name: 'Thought Resync',
+        protocol: 'openai-compat',
+        baseUrl: 'http://216.36.109.246/v1',
+        apiKey: 'sk-resync-111',
+        defaultModel: 'm-1',
+        allowInsecureHttp: false,
+        enabled: true,
+        legacyOrigin: 'thought',
+        legacyProfileId: 't-resync',
+      },
+    ],
+    bindings: {
+      thought: { mode: 'llm', profileId: 't-resync', modelOverride: '' },
+      suggester: { enabled: false, profileId: '', modelOverride: '' },
+      promptEnhancer: { enabled: false, profileId: '', modelOverride: '' },
+    },
+    legacySyncedIds: { thought: ['t-resync'], suggester: [] },
+  }, null, 2), 'utf8');
+  const svcResync = createLlmProfilesService({ configDir: resyncDir });
+  assert.equal(svcResync.getSanitizedState().profiles.find((p) => p.id === 't-resync')?.allowInsecureHttp, false);
+  const futureResync = new Date(Date.now() + 5000);
+  fs.writeFileSync(resyncThoughtPath, JSON.stringify({
+    mode: 'llm',
+    activeProfileId: 't-resync',
+    profiles: [
+      { id: 't-resync', name: 'Thought Resync', baseUrl: 'http://216.36.109.246/v1', apiKey: 'sk-resync-111', model: 'm-2' },
+    ],
+  }, null, 2), 'utf8');
+  fs.utimesSync(resyncThoughtPath, futureResync, futureResync);
+  const afterResync = svcResync.getSanitizedState().profiles.find((p) => p.id === 't-resync');
+  assert.equal(afterResync?.defaultModel, 'm-2');
+  assert.equal(afterResync?.allowInsecureHttp, false, 'Re-sync must preserve existing allowInsecureHttp: false');
+  assert.equal((await svcResync.fetchModels('t-resync')).reason, 'http_requires_opt_in');
+
+  // 5) P1-2: Legacy file with root allowInsecureHttp: false keeps migrated profiles allowInsecureHttp: false
+  const rootDeniedDir = mkTmp('prism-llm-legacy-root-denied-');
+  t.after(() => fs.rmSync(rootDeniedDir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(rootDeniedDir, LEGACY_THOUGHT_FILENAME), JSON.stringify({
+    mode: 'llm',
+    allowInsecureHttp: false,
+    activeProfileId: 't-root-denied',
+    profiles: [
+      { id: 't-root-denied', name: 'Root Denied', baseUrl: 'http://216.36.109.246/v1', apiKey: 'sk-root-denied-222', model: 'm-root' },
+    ],
+  }, null, 2), 'utf8');
+  const svcRootDenied = createLlmProfilesService({ configDir: rootDeniedDir });
+  const rootDeniedState = svcRootDenied.getSanitizedState();
+  assert.equal(rootDeniedState.profiles.length, 1);
+  assert.equal(rootDeniedState.profiles[0].allowInsecureHttp, false);
+  assert.equal((await svcRootDenied.testProfile('t-root-denied')).reason, 'http_requires_opt_in');
+});
+
+test('Proxied remote http endpoint tolerates Clash fake-ip / ENOTFOUND while still blocking DNS rebinding and proxy loopback SSRF', async (t) => {
+  const dir = mkTmp('prism-llm-proxy-http-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const seenRequests = [];
+  const proxyServer = http.createServer((req, res) => {
+    seenRequests.push({ method: req.method, url: req.url, auth: req.headers.authorization || '', proxyAuth: req.headers['proxy-authorization'] || '' });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ data: [{ id: 'proxied-http-model' }] }));
+  });
+  await new Promise((resolve) => proxyServer.listen(0, '127.0.0.1', resolve));
+  const proxyPort = proxyServer.address().port;
+  t.after(() => new Promise((resolve) => { try { proxyServer.closeAllConnections?.(); } catch {} proxyServer.close(resolve); }));
+
+  let dnsMode = 'fakeip';
+  let dnsCalls = 0;
+  const dynamicDns = async () => {
+    dnsCalls += 1;
+    if (dnsMode === 'fakeip') return [{ address: '198.18.0.42', family: 4 }];
+    if (dnsMode === 'enotfound') throw Object.assign(new Error('ENOTFOUND relay.unresolvable.example'), { code: 'ENOTFOUND' });
+    if (dnsMode === 'metadata') return [{ address: '169.254.169.254', family: 4 }];
+    if (dnsMode === 'private') return [{ address: '10.0.0.1', family: 4 }];
+    return [{ address: '93.184.216.34', family: 4 }];
+  };
+  const svc = createLlmProfilesService({ configDir: dir, dnsLookup: dynamicDns });
+
+  const proxyEnv = { HTTP_PROXY: `http://puser:pPass%2342@127.0.0.1:${proxyPort}` };
+
+  // (a1) Clash fake-ip 198.18.0.42 succeeds via proxy and forwards original hostname (never dials 198.18.0.42)
+  const fakeIpRes = await svc.fetchModels(
+    {
+      protocol: 'openai-compat',
+      baseUrl: 'http://relay.unresolvable.example/v1',
+      apiKey: 'sk-http-proxy-secret-42',
+      useProxy: true,
+      allowInsecureHttp: true,
+    },
+    { env: proxyEnv, platform: 'linux' }
+  );
+  assert.equal(fakeIpRes.ok, true, fakeIpRes.error);
+  assert.deepEqual(fakeIpRes.models, ['proxied-http-model']);
+  assert.ok(dnsCalls >= 1, 'Local DNS lookup must still run for SSRF / DNS rebinding inspection');
+  assert.equal(seenRequests.length, 1);
+  assert.equal(seenRequests[0].url, 'http://relay.unresolvable.example/v1/models');
+  assert.equal(seenRequests[0].auth, 'Bearer sk-http-proxy-secret-42');
+  assert.ok(seenRequests[0].proxyAuth.startsWith('Basic '));
+
+  // (a2) ENOTFOUND succeeds via proxy and forwards original hostname
+  dnsMode = 'enotfound';
+  const enotfoundRes = await svc.fetchModels(
+    {
+      protocol: 'openai-compat',
+      baseUrl: 'http://relay.unresolvable.example/v1',
+      apiKey: 'sk-http-proxy-secret-42',
+      useProxy: true,
+      allowInsecureHttp: true,
+    },
+    { env: proxyEnv, platform: 'linux' }
+  );
+  assert.equal(enotfoundRes.ok, true, enotfoundRes.error);
+  assert.equal(seenRequests.length, 2);
+  assert.equal(seenRequests[1].url, 'http://relay.unresolvable.example/v1/models');
+
+  // (b) Proxied hostname resolving to 169.254.169.254 or 10.0.0.1 is BLOCKED with 0 proxy requests sent
+  for (const mode of ['metadata', 'private']) {
+    dnsMode = mode;
+    const beforeCount = seenRequests.length;
+    const blockedRes = await svc.testProfile(
+      {
+        protocol: 'openai-compat',
+        baseUrl: 'http://rebind-proxy.example/v1',
+        useProxy: true,
+        allowInsecureHttp: true,
+      },
+      { env: proxyEnv, platform: 'linux' }
+    );
+    assert.equal(blockedRes.ok, false, `Proxied DNS rebinding (${mode}) must be blocked`);
+    assert.equal(blockedRes.blocked, true);
+    assert.equal(blockedRes.code, 'ssrf_blocked');
+    assert.equal(seenRequests.length, beforeCount, `0 proxy requests must be sent for ${mode}`);
+  }
+
+  // (c) Custom proxyResolver cannot be tricked into probing loopback or private IP literals through a proxy
+  const customResolver = async () => ({
+    href: `http://127.0.0.1:${proxyPort}/`,
+    protocol: 'http:',
+    hostname: '127.0.0.1',
+    port: proxyPort,
+    username: '',
+    password: '',
+  });
+  for (const badTarget of ['http://127.0.0.1:11434/v1', 'http://localhost:11434/v1', 'http://10.0.0.1/v1']) {
+    const beforeCount = seenRequests.length;
+    const blockedLoopback = await svc.testProfile(
+      { protocol: 'openai-compat', baseUrl: badTarget, useProxy: true, allowInsecureHttp: true },
+      { proxyResolver: customResolver }
+    );
+    assert.equal(blockedLoopback.ok, false, `Custom proxy resolver must block ${badTarget}`);
+    assert.equal(blockedLoopback.blocked, true);
+    assert.equal(blockedLoopback.code, 'ssrf_blocked');
+    assert.equal(seenRequests.length, beforeCount);
+  }
+
+  // (d) Valid resolved public IP (even alongside Clash fake-ip) pins CONNECT target to public IP while keeping Host/SNI
+  const tlsPair = createSelfSignedTlsPair('api.openai.com');
+  const httpsOrigin = https.createServer({ key: tlsPair.key, cert: tlsPair.cert }, (req, res) => {
+    assert.equal(req.headers.host, 'api.openai.com');
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ data: [{ id: 'pinned-connect-model' }] }));
+  });
+  await new Promise((r) => httpsOrigin.listen(0, '127.0.0.1', r));
+  const originPort = httpsOrigin.address().port;
+  t.after(() => new Promise((r) => { try { httpsOrigin.closeAllConnections?.(); } catch {} httpsOrigin.close(r); }));
+
+  const connectAuthorities = [];
+  const tunnelSockets = new Set();
+  const trackTunnelSocket = (sock) => {
+    tunnelSockets.add(sock);
+    sock.once('close', () => tunnelSockets.delete(sock));
+  };
+  const connectProxy = http.createServer((_req, res) => { res.writeHead(405); res.end(); });
+  connectProxy.on('connect', (req, clientSocket, head) => {
+    trackTunnelSocket(clientSocket);
+    connectAuthorities.push(req.url);
+    const upstream = net.connect(originPort, '127.0.0.1', () => {
+      clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (head?.length) upstream.write(head);
+      upstream.pipe(clientSocket);
+      clientSocket.pipe(upstream);
+    });
+    trackTunnelSocket(upstream);
+    upstream.on('error', () => clientSocket.destroy());
+    clientSocket.on('error', () => upstream.destroy());
+  });
+  await new Promise((r) => connectProxy.listen(0, '127.0.0.1', r));
+  const connectProxyPort = connectProxy.address().port;
+  t.after(() => new Promise((r) => {
+    for (const s of tunnelSockets) { try { s.destroy(); } catch {} }
+    try { connectProxy.closeAllConnections?.(); } catch {}
+    connectProxy.close(r);
+  }));
+
+  const svcMixed = createLlmProfilesService({
+    configDir: dir,
+    dnsLookup: async () => [{ address: '198.18.0.42', family: 4 }, { address: '93.184.216.34', family: 4 }],
+  });
+  const pinnedConnectRes = await svcMixed.fetchModels(
+    { protocol: 'openai-compat', baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-pin-connect-99', useProxy: true },
+    { env: { HTTPS_PROXY: `http://127.0.0.1:${connectProxyPort}` }, platform: 'linux', tlsOptions: { ca: tlsPair.cert } }
+  );
+  assert.equal(pinnedConnectRes.ok, true, pinnedConnectRes.error);
+  assert.deepEqual(pinnedConnectRes.models, ['pinned-connect-model']);
+  assert.deepEqual(connectAuthorities, ['93.184.216.34:443']);
+
+  // Direct (no proxy) with skipDnsLookup: true must STILL fail closed
+  const directBlocked = await svc.testProfile(
+    {
+      protocol: 'openai-compat',
+      baseUrl: 'http://relay.unresolvable.example/v1',
+      useProxy: false,
+      allowInsecureHttp: true,
+    },
+    { skipDnsLookup: true, env: {}, platform: 'linux' }
+  );
+  assert.equal(directBlocked.ok, false);
+  assert.equal(directBlocked.blocked, true);
+});
+
+test('fetchModels preserves real HTTP error codes, invalid_response details without leaking secrets, and parseModels supports array and data[].model', async (t) => {
+  const dir = mkTmp('prism-llm-http-errors-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const secret = 'sk-leak-guard-secret-554433';
+  const svc = createLlmProfilesService({
+    configDir: dir,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+  });
+
+  // 1) Upstream 400 / 404 / 405 / 500 / 502 / 503 return real http_<status> with redacted detail (never swallowed as network_unreachable)
+  for (const status of [400, 404, 405, 500, 502, 503]) {
+    const res = await svc.fetchModels(
+      { protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1', apiKey: secret },
+      {
+        fetchImpl: async () => ({
+          ok: false,
+          status,
+          text: async () => `Upstream error ${status} for ${secret}`,
+        }),
+      }
+    );
+    assert.equal(res.ok, false);
+    assert.equal(res.code, `http_${status}`);
+    assert.equal(res.status, status);
+    assert.match(res.error, new RegExp(`HTTP ${status}: Upstream error ${status}`));
+    assert.match(res.humanError.why, new RegExp(`HTTP ${status}`));
+    assert.equal(res.error.includes(secret), false, 'HTTP error detail must redact API key');
+    assert.equal(JSON.stringify(res).includes(secret), false);
+  }
+
+  // 2) Upstream 200 with invalid JSON returns code='invalid_response' with redacted snippet
+  const invalidJsonRes = await svc.fetchModels(
+    { protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1', apiKey: secret },
+    {
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        text: async () => `<html>Bad Gateway ${secret}</html>`,
+      }),
+    }
+  );
+  assert.equal(invalidJsonRes.ok, false);
+  assert.equal(invalidJsonRes.code, 'invalid_response');
+  assert.equal(invalidJsonRes.status, 200);
+  assert.match(invalidJsonRes.error, /Invalid JSON response/i);
+  assert.match(invalidJsonRes.humanError.why, /Invalid JSON response/i);
+  assert.equal(JSON.stringify(invalidJsonRes).includes(secret), false);
+
+  // 3) parseModels supports pure arrays (strings + objects), data[].model / id / name, models[].name, and empty-id fallback
+  const fromArray = await parseModels({
+    text: async () => JSON.stringify(['gpt-4o-mini', { id: 'claude-3-7-sonnet' }, { model: 'deepseek-r1' }, { name: 'gemini-2.5-pro' }, { id: '', model: 'qwen-max' }]),
+  });
+  assert.deepEqual(fromArray, ['claude-3-7-sonnet', 'deepseek-r1', 'gemini-2.5-pro', 'gpt-4o-mini', 'qwen-max']);
+
+  const fromDataModel = await parseModels({
+    text: async () => JSON.stringify({ data: [{ model: 'llama-3.3-70b' }, { id: 'o3-mini' }, { id: '  ', model: 'mistral-large' }] }),
+  });
+  assert.deepEqual(fromDataModel, ['llama-3.3-70b', 'mistral-large', 'o3-mini']);
+
+  const fromModels = await parseModels({
+    text: async () => JSON.stringify({ models: [{ name: 'models/gemini-2.5-flash' }, { name: 'models/gemini-2.5-pro' }, { id: 'gemini-2.5-pro' }, { id: 'g-id' }, { model: 'g-model' }] }),
+  });
+  assert.deepEqual(fromModels, ['g-id', 'g-model', 'gemini-2.5-flash', 'gemini-2.5-pro']);
+
+  // 4) P2: redactProfileSecrets redacts inline x-api-key / x-goog-api-key / apiKey, and redacts BEFORE truncation across boundary
+  const inlineRedacted = redactProfileSecrets(
+    'Failed with x-api-key: "customApiKeyVal123", x-goog-api-key=googKeyVal456; {"apiKey":"jsonApiKey789","api_key":"snakeKey012"}',
+    []
+  );
+  for (const leaked of ['customApiKeyVal123', 'googKeyVal456', 'jsonApiKey789', 'snakeKey012']) {
+    assert.equal(inlineRedacted.includes(leaked), false, `Inline key ${leaked} must be redacted`);
+  }
+
+  const boundarySecret = 'sk-boundary-secret-xyz987654321';
+  const boundaryCustom = 'myCustomBoundarySecret999999';
+  const pad500 = 'A'.repeat(500);
+  const longHttpErr = await svc.fetchModels(
+    { protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1', apiKey: boundaryCustom },
+    {
+      fetchImpl: async () => ({
+        ok: false,
+        status: 500,
+        text: async () => `${pad500} x-api-key=${boundarySecret} ${boundaryCustom}`,
+      }),
+    }
+  );
+  assert.equal(longHttpErr.ok, false);
+  assert.equal(longHttpErr.error.includes('sk-boundary'), false, 'Long HTTP body secret spanning 512B boundary must be redacted before slicing');
+  assert.equal(longHttpErr.error.includes('myCustomBoundary'), false, 'Long HTTP body custom secret must be redacted before slicing');
+
+  const pad150 = 'B'.repeat(150);
+  const longInvalidJson = await svc.fetchModels(
+    { protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1', apiKey: boundaryCustom },
+    {
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        text: async () => `${pad150} ${boundarySecret} ${boundaryCustom}`,
+      }),
+    }
+  );
+  assert.equal(longInvalidJson.ok, false);
+  assert.equal(longInvalidJson.code, 'invalid_response');
+  assert.equal(longInvalidJson.error.includes('sk-boundary'), false, 'Invalid JSON body secret spanning 160-char boundary must be redacted before slicing');
+  assert.equal(longInvalidJson.error.includes('myCustomBoundary'), false, 'Invalid JSON custom secret spanning 160-char boundary must be redacted before slicing');
+});
+
+test('Editing defaultModel skips probe on validateAndSaveProfile and clears stale modelOverride across bindings and legacy files', async (t) => {
+  const dir = mkTmp('prism-llm-model-smooth-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  let probeCount = 0;
+  const svc = createLlmProfilesService({
+    configDir: dir,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    fetchImpl: async () => {
+      probeCount += 1;
+      return { ok: true, status: 200, text: async () => '{"data":[{"id":"gpt-4.1"}]}' };
+    },
+  });
+
+  // Create initial profile via validateAndSaveProfile -> must probe
+  const created = await svc.validateAndSaveProfile({
+    id: 'main',
+    name: 'Main',
+    protocol: 'openai-compat',
+    baseUrl: 'https://api.example.com/v1',
+    apiKey: 'sk-smooth-secret-123',
+    defaultModel: 'gpt-4o-mini',
+  });
+  assert.equal(created.ok, true);
+  assert.equal(probeCount, 1);
+
+  // Bind thought (stale override === oldModel), suggester (custom override !== oldModel), promptEnhancer (empty override)
+  const bound = svc.saveBindings({
+    thought: { mode: 'llm', profileId: 'main', modelOverride: 'gpt-4o-mini' },
+    suggester: { enabled: true, profileId: 'main', modelOverride: 'custom-fast-model' },
+    promptEnhancer: { enabled: true, profileId: 'main', modelOverride: '' },
+  });
+  assert.equal(bound.ok, true);
+
+  // Edit ONLY defaultModel -> skips online probe, clears stale thought override (=== oldModel), preserves custom suggester override
+  const updated = await svc.validateAndSaveProfile({
+    id: 'main',
+    defaultModel: 'gpt-4.1',
+  });
+  assert.equal(updated.ok, true);
+  assert.equal(probeCount, 1, 'Editing only defaultModel must skip online /models probe');
+  assert.equal(updated.bindings.thought.modelOverride, '');
+  assert.equal(updated.bindings.suggester.modelOverride, 'custom-fast-model');
+  assert.equal(svc.resolveBinding('thought').effectiveModel, 'gpt-4.1');
+  assert.equal(svc.resolveBinding('suggester').effectiveModel, 'custom-fast-model');
+  assert.equal(svc.resolveBinding('promptEnhancer').effectiveModel, 'gpt-4.1');
+
+  const thoughtDisk = JSON.parse(fs.readFileSync(path.join(dir, LEGACY_THOUGHT_FILENAME), 'utf8'));
+  assert.equal(thoughtDisk.model, 'gpt-4.1');
+  assert.equal(thoughtDisk.modelOverride, '');
+
+  // Explicit clearStaleOverrides: true clears ALL bound overrides including custom ones
+  const forceCleared = await svc.validateAndSaveProfile({
+    id: 'main',
+    defaultModel: 'gpt-4.1',
+    clearStaleOverrides: true,
+  });
+  assert.equal(forceCleared.ok, true);
+  assert.equal(probeCount, 1);
+  assert.equal(forceCleared.bindings.suggester.modelOverride, '');
+  assert.equal(svc.resolveBinding('suggester').effectiveModel, 'gpt-4.1');
+
+  // Changing connection parameters (useProxy / apiKey / baseUrl) or passing requireProbe: true triggers probe again
+  const requireProbeRes = await svc.validateAndSaveProfile({ id: 'main', name: 'Main Renamed' }, { requireProbe: true });
+  assert.equal(requireProbeRes.ok, true);
+  assert.equal(probeCount, 2);
+
+  const proxyChangedRes = await svc.validateAndSaveProfile({ id: 'main', useProxy: false });
+  assert.equal(proxyChangedRes.ok, true);
+  assert.equal(probeCount, 3);
+});
+
+test('mergeThought preserves global proxyMode instead of overwriting it when a profile has useProxy=false', (t) => {
+  for (const initialMode of ['custom', 'auto', 'direct']) {
+    const dir = mkTmp(`prism-llm-proxymode-${initialMode}-`);
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const thoughtPath = path.join(dir, LEGACY_THOUGHT_FILENAME);
+    fs.writeFileSync(thoughtPath, JSON.stringify({
+      mode: 'llm',
+      proxyMode: initialMode,
+      customProxyUrl: 'http://127.0.0.1:7890',
+      activeProfileId: 'p-cloud',
+      profiles: [
+        { id: 'p-cloud', name: 'Cloud', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-cloud-111', model: 'gpt-4o-mini', useProxy: true },
+      ],
+    }, null, 2), 'utf8');
+
+    const svc = createLlmProfilesService({ configDir: dir });
+    // Save a local profile with useProxy: false and bind thought to it
+    assert.equal(svc.saveProfile({
+      id: 'p-local',
+      name: 'Local Ollama',
+      protocol: 'openai-compat',
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      apiKey: '',
+      defaultModel: 'qwen2.5:7b',
+      useProxy: false,
+    }).ok, true);
+    assert.equal(svc.saveBindings({ thought: { mode: 'llm', profileId: 'p-local' } }).ok, true);
+
+    const diskAfterLocal = JSON.parse(fs.readFileSync(thoughtPath, 'utf8'));
+    assert.equal(diskAfterLocal.proxyMode, initialMode, `Global proxyMode '${initialMode}' must NOT be overwritten by profile.useProxy=false`);
+    assert.equal(diskAfterLocal.customProxyUrl, 'http://127.0.0.1:7890');
+    assert.equal(diskAfterLocal.useProxy, false);
+
+    // Also verify switching back to useProxy: true does NOT clobber 'direct' or 'custom'
+    assert.equal(svc.saveBindings({ thought: { mode: 'llm', profileId: 'p-cloud' } }).ok, true);
+    const diskAfterCloud = JSON.parse(fs.readFileSync(thoughtPath, 'utf8'));
+    assert.equal(diskAfterCloud.proxyMode, initialMode, `Global proxyMode '${initialMode}' must remain intact after rebinding`);
+  }
+});
+
+test('Redteam R2 P1-1 & P1-4: 198.18.0.0/15 literal/direct SSRF blocked, allowUnresolvedForProxy only allows ENOTFOUND/EAI_AGAIN, HTTP proxy pins public IP, and legacy origin change clears apiKey', async (t) => {
+  const dir = mkTmp('prism-r2-p1-1-4-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  // P1-1(a): 198.18.0.0/15 literal & direct DNS blocked
+  for (const badLit of ['http://198.18.0.42/v1', 'http://198.19.255.1/v1', 'http://[::ffff:198.18.0.42]/v1']) {
+    await assert.rejects(
+      () => verifyOutboundUrlSafety(badLit, { allowUnresolvedForProxy: true }),
+      /private or reserved|SSRF/i,
+      `Literal ${badLit} must be blocked even with allowUnresolvedForProxy`
+    );
+  }
+  await assert.rejects(
+    () => verifyOutboundUrlSafety('https://fakeip-direct.example/v1', {
+      allowUnresolvedForProxy: false,
+      dnsLookup: async () => [{ address: '198.18.0.42', family: 4 }],
+    }),
+    /SSRF|DNS-resolved/i
+  );
+
+  // P1-1(b): allowUnresolvedForProxy rejects ECONNREFUSED & empty DNS []
+  await assert.rejects(
+    () => verifyOutboundUrlSafety('https://broken-dns.example/v1', {
+      allowUnresolvedForProxy: true,
+      dnsLookup: async () => { throw Object.assign(new Error('ECONNREFUSED'), { code: 'ECONNREFUSED' }); },
+    }),
+    /ECONNREFUSED/
+  );
+  await assert.rejects(
+    () => verifyOutboundUrlSafety('https://empty-dns.example/v1', {
+      allowUnresolvedForProxy: true,
+      dnsLookup: async () => [],
+    }),
+    /no addresses/i
+  );
+
+  // P1-1(c): HTTP proxy request with resolved public IP preserves RFC 9112 §3.2.2 hostname URL & Host header after validating DNS,
+  // and SOCKS5 with Clash fake-ip (198.18.0.1) passes via createConfiguredProxyFetch while rejecting ECONNREFUSED
+  const seenProxyReqs = [];
+  const httpProxy = http.createServer((req, res) => {
+    seenProxyReqs.push({ url: req.url, host: req.headers.host });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ data: [{ id: 'pinned-http-proxy-model' }] }));
+  });
+  await new Promise((r) => httpProxy.listen(0, '127.0.0.1', r));
+  const hpPort = httpProxy.address().port;
+  t.after(() => new Promise((r) => { try { httpProxy.closeAllConnections?.(); } catch {} httpProxy.close(r); }));
+
+  const svc = createLlmProfilesService({
+    configDir: dir,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+  });
+  const pinnedHttpRes = await svc.fetchModels(
+    { protocol: 'openai-compat', baseUrl: 'http://api.example.com/v1', apiKey: 'sk-http-pin', useProxy: true, allowInsecureHttp: true },
+    { env: { HTTP_PROXY: `http://127.0.0.1:${hpPort}` }, platform: 'linux' }
+  );
+  assert.equal(pinnedHttpRes.ok, true, pinnedHttpRes.error);
+  assert.deepEqual(pinnedHttpRes.models, ['pinned-http-proxy-model']);
+  assert.equal(seenProxyReqs.length, 1);
+  assert.equal(seenProxyReqs[0].url, 'http://api.example.com/v1/models');
+  assert.equal(seenProxyReqs[0].host, 'api.example.com');
+
+  // P1-1(d): SOCKS5 via proxy-fetch.mjs tolerates pure Clash fake-ip 198.18.0.1 and rejects ECONNREFUSED
+  const socksConnects = [];
+  const targetSrv = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ data: [{ id: 'socks5-fakeip-ok' }] }));
+  });
+  await new Promise((r) => targetSrv.listen(0, '127.0.0.1', r));
+  const tPort = targetSrv.address().port;
+  t.after(() => new Promise((r) => { try { targetSrv.closeAllConnections?.(); } catch {} targetSrv.close(r); }));
+  const socksConns = new Set();
+  const s5Srv = net.createServer((sock) => {
+    socksConns.add(sock);
+    sock.once('close', () => socksConns.delete(sock));
+    let stage = 0;
+    sock.on('data', (chunk) => {
+      if (stage === 0) { stage = 1; sock.write(Buffer.from([0x05, 0x00])); return; }
+      if (stage === 1) {
+        stage = 2;
+        const atyp = chunk[3];
+        let dest = '';
+        if (atyp === 0x03) dest = chunk.subarray(5, 5 + chunk[4]).toString('utf8');
+        socksConnects.push({ atyp, dest });
+        const up = net.connect(tPort, '127.0.0.1', () => {
+          sock.write(Buffer.from([0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 80]));
+          up.pipe(sock); sock.pipe(up);
+        });
+        socksConns.add(up);
+        up.once('close', () => { socksConns.delete(up); if (!sock.destroyed) sock.destroy(); });
+        up.on('error', () => sock.destroy());
+      }
+    });
+    sock.on('error', () => {});
+  });
+  await new Promise((r) => s5Srv.listen(0, '127.0.0.1', r));
+  const s5Port = s5Srv.address().port;
+  t.after(() => new Promise((r) => { for (const c of socksConns) try { c.destroy(); } catch {} s5Srv.close(r); }));
+
+  const svcFakeS5 = createLlmProfilesService({
+    configDir: dir,
+    dnsLookup: async () => [{ address: '198.18.0.1', family: 4 }],
+  });
+  const s5FakeRes = await svcFakeS5.fetchModels(
+    { protocol: 'openai-compat', baseUrl: 'http://fakeip-s5.example/v1', apiKey: 'sk-s5', useProxy: true, allowInsecureHttp: true },
+    { env: { ALL_PROXY: `socks5://127.0.0.1:${s5Port}` }, platform: 'linux' }
+  );
+  assert.equal(s5FakeRes.ok, true, s5FakeRes.error);
+  assert.deepEqual(s5FakeRes.models, ['socks5-fakeip-ok']);
+  assert.equal(socksConnects[0].atyp, 0x03);
+  assert.equal(socksConnects[0].dest, 'fakeip-s5.example');
+
+  // P1-4: legacy import changing baseUrl origin without providing new apiKey must NOT inherit old secret
+  // (also rejects **** star mask sentinel as new secret)
+  const dirLeg = mkTmp('prism-r2-p1-4-legacy-');
+  t.after(() => fs.rmSync(dirLeg, { recursive: true, force: true }));
+  const legThoughtPath = path.join(dirLeg, LEGACY_THOUGHT_FILENAME);
+  fs.writeFileSync(legThoughtPath, JSON.stringify({
+    mode: 'llm',
+    activeProfileId: 'relay1',
+    profiles: [{ id: 'relay1', name: 'Relay A', baseUrl: 'https://api-a.example.com/v1', apiKey: 'sk-secret-from-a', model: 'm1' }],
+  }, null, 2), 'utf8');
+
+  const legSvc = createLlmProfilesService({ configDir: dirLeg });
+  const initialState = legSvc.getSanitizedState();
+  const profBefore = initialState.profiles.find((p) => p.id === 'relay1');
+  assert.equal(profBefore?.hasApiKey, true);
+
+  // Simulate legacy file changing origin to api-b.example.com WITHOUT apiKey field
+  fs.writeFileSync(legThoughtPath, JSON.stringify({
+    mode: 'llm',
+    activeProfileId: 'relay1',
+    profiles: [{ id: 'relay1', name: 'Relay B', baseUrl: 'https://api-b.example.com/v1', model: 'm1' }],
+  }, null, 2), 'utf8');
+  const futureTime = new Date(Date.now() + 5000);
+  fs.utimesSync(legThoughtPath, futureTime, futureTime);
+
+  const afterOriginChange = legSvc.getSanitizedState();
+  const profAfter = afterOriginChange.profiles.find((p) => p.id === 'relay1');
+  assert.equal(profAfter?.baseUrl, 'https://api-b.example.com/v1');
+  assert.equal(profAfter?.hasApiKey, false, 'Cross-origin legacy update without new apiKey must clear old secret');
+  const diskStore = JSON.parse(fs.readFileSync(path.join(dirLeg, DEFAULT_LLM_PROFILES_FILENAME), 'utf8'));
+  assert.equal(diskStore.profiles.find((p) => p.id === 'relay1')?.apiKey, '');
+
+  // R3 P2: star-masked **** key in cross-origin legacy import must NOT be stored as literal apiKey
+  fs.writeFileSync(legThoughtPath, JSON.stringify({
+    mode: 'llm',
+    activeProfileId: 'relay1',
+    profiles: [{ id: 'relay1', name: 'Relay C', baseUrl: 'https://api-c.example.com/v1', apiKey: 'sk-****m-a', model: 'm1' }],
+  }, null, 2), 'utf8');
+  const futureTime2 = new Date(Date.now() + 9000);
+  fs.utimesSync(legThoughtPath, futureTime2, futureTime2);
+  const afterStarMask = legSvc.getSanitizedState();
+  assert.equal(afterStarMask.profiles.find((p) => p.id === 'relay1')?.hasApiKey, false);
+  const diskStore2 = JSON.parse(fs.readFileSync(path.join(dirLeg, DEFAULT_LLM_PROFILES_FILENAME), 'utf8'));
+  assert.equal(diskStore2.profiles.find((p) => p.id === 'relay1')?.apiKey, '');
 });

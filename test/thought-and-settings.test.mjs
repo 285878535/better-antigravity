@@ -1277,3 +1277,90 @@ test('mountOrSyncSettingsSection mounts via Turkish Görünüm fallback and prio
     globalThis.localStorage = prevStorage;
   }
 });
+
+test('settings-panel blocks keyboard3d when DLC is disabled/sleeping and notifies __agPrismDock.sync on commit & batch saves', () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevStorage = globalThis.localStorage;
+
+  try {
+    const { doc, win, storage } = createMockDomEnv('dark');
+    storage.setItem(settingsPanel.STORAGE_SETTINGS_OPEN_KEY, '1');
+    globalThis.document = doc;
+    globalThis.window = win;
+    globalThis.localStorage = storage;
+
+    const dockSyncCalls = [];
+    const dockOpenCalls = [];
+    let currentDlcPack = { id: 'periodic-keyboard-3d', installed: true, verified: true, enabled: false };
+    win.__agPrismDock = {
+      getState: () => ({ dlcState: { ok: true, packs: [currentDlcPack] } }),
+      open: (arg) => { dockOpenCalls.push(arg); return true; },
+      sync: (patch) => { dockSyncCalls.push(patch); return true; },
+    };
+
+    const state = settingsPanel.getDefaultSettingsPatch();
+    const savedSingle = [];
+    const savedBatch = [];
+    settingsPanel.mountOrSyncSettingsSection({
+      version: '1.0.9-beta.1',
+      getLang: () => 'en',
+      uiText: (l) => i18nLocales.getUiStrings(l),
+      isZh: () => false,
+      i18nCore,
+      formatSettingsSummary: () => 'en',
+      resolveSettingRowActiveValue: (k) => state[k],
+      isSettingButtonMatch: () => false,
+      saveSetting: (k, v) => { state[k] = v; savedSingle.push([k, v]); },
+      saveSettingsBatch: (p) => { Object.assign(state, p); savedBatch.push(p); },
+      getThoughtTranslateMode: () => 'off',
+      handledGroupClicks: new WeakSet(),
+      runSettingsGroupGlide: () => {},
+      runGuardedMut: (fn) => fn(),
+    });
+
+    const sec = doc.getElementById(settingsPanel.SETTINGS_SEC_ID);
+    assert.ok(sec);
+    const kb3dBtn = [...sec.querySelectorAll('button[data-ag-cs-key="periodicModelPicker"]')].find(
+      (b) => b.getAttribute('data-ag-cs-val') === '"keyboard3d"'
+    );
+    assert.ok(kb3dBtn, 'Expected keyboard3d option button');
+
+    // Blocked states: enabled:false, disabled:true, sleeping:true, status:'disabled', status:'sleeping'
+    for (const blockedPack of [
+      { id: 'periodic-keyboard-3d', installed: true, verified: true, enabled: false },
+      { id: 'periodic-keyboard-3d', installed: true, verified: true, disabled: true },
+      { id: 'periodic-keyboard-3d', installed: true, verified: true, sleeping: true },
+      { id: 'periodic-keyboard-3d', installed: true, verified: true, status: 'disabled' },
+      { id: 'periodic-keyboard-3d', installed: true, verified: true, status: 'sleeping' },
+    ]) {
+      currentDlcPack = blockedPack;
+      const openBefore = dockOpenCalls.length;
+      kb3dBtn.click();
+      assert.equal(state.periodicModelPicker, 'standard', `Must block keyboard3d for ${JSON.stringify(blockedPack)}`);
+      assert.equal(dockOpenCalls.length, openBefore + 1, 'Blocked keyboard3d must redirect user to Prism Dock');
+    }
+
+    // Active DLC allows keyboard3d commit and notifies __agPrismDock.sync({ periodicModelPicker: 'keyboard3d' })
+    currentDlcPack = { id: 'periodic-keyboard-3d', installed: true, verified: true, enabled: true, status: 'installed' };
+    kb3dBtn.click();
+    assert.equal(state.periodicModelPicker, 'keyboard3d');
+    assert.deepEqual(dockSyncCalls.at(-1), { periodicModelPicker: 'keyboard3d' });
+
+    // Scene preset & Reset Defaults call applyBatch -> __agPrismDock.sync(patch)
+    const ecoBtn = sec.querySelector('button[data-ag-cs-preset="eco"]');
+    assert.ok(ecoBtn);
+    ecoBtn.click();
+    assert.equal(dockSyncCalls.at(-1)?.motionLevel, 'off');
+
+    const resetBtn = sec.querySelector('button[data-ag-cs-cfg-action="reset"]');
+    assert.ok(resetBtn);
+    resetBtn.click();
+    assert.equal(Object.keys(dockSyncCalls.at(-1) || {}).length, 47);
+    assert.equal(dockSyncCalls.at(-1)?.palette, 'obsidian');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.localStorage = prevStorage;
+  }
+});

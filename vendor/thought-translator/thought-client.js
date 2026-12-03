@@ -11,7 +11,7 @@
   const SHORT_CACHE_LIMIT = 300;
   const SHORT_CACHE_MAX_BYTES = 16384;
   const VIEW_MODE_STORAGE_KEY = 'ag_prism_thought_view_mode_v1';
-  const STYLE_TAG_KEY = 'ag_prism_thought_style_tag_v1';
+  const STYLE_TAG_KEY = 'ag_prism_thought_style_tag_v1', MODEL_TAG_KEY = 'ag_prism_thought_model_tag_v1';
   const MEM_CACHE_LIMIT = 1500;
   const STORAGE_CACHE_LIMIT = 80;
   const MAX_STORAGE_TOTAL_CHARS = 120000;
@@ -34,7 +34,7 @@
   let translateTitles = false;
   let hasExplicitToolSummaries = false;
   let hasExplicitTitles = false;
-  let activeStyleTag = '';
+  let activeStyleTag = '', activeModelTag = '';
   let storedCount = 0;
   let cacheDirty = false;
   let cacheWarmed = false;
@@ -723,12 +723,8 @@ trackedWaitPanels.delete(panel);
 
   const getStore = () => W.localStorage || null;
 
-  function setActiveStyleTag(nextTag) {
-    if (!nextTag || nextTag === activeStyleTag) return false;
-    activeStyleTag = nextTag;
-    try { getStore()?.setItem(STYLE_TAG_KEY, nextTag); } catch (_) {}
-    return true;
-  }
+  function setActiveStyleTag(t) { if (!t || t === activeStyleTag) return false; activeStyleTag = t; try { getStore()?.setItem(STYLE_TAG_KEY, t); } catch (_) {} return true; }
+  function setActiveModelTag(t) { if (!t || t === activeModelTag) return false; const prev = activeModelTag; activeModelTag = t; try { getStore()?.setItem(MODEL_TAG_KEY, t); } catch (_) {} if (prev) clearLocalCache(); return Boolean(prev); }
 
   function loadViewModePreference() {
     if (viewModeLoaded || hasExplicitHostView) {
@@ -767,6 +763,7 @@ trackedWaitPanels.delete(panel);
     } catch (_) {}
     try {
       if (!activeStyleTag) { const st = store.getItem(STYLE_TAG_KEY); if (st) activeStyleTag = st; }
+      if (!activeModelTag) { const mt = store.getItem(MODEL_TAG_KEY); if (mt) activeModelTag = mt; }
       const raw = store.getItem(LOCAL_CACHE_KEY);
       if (raw) storedCount = fillMap(JSON.parse(raw), memCache);
     } catch (_) {}
@@ -1085,8 +1082,8 @@ trackedWaitPanels.delete(panel);
   }
 
   function syncRemoteCfgMeta(res) {
-    const nextTag = res?.styleTag || (res?.stylePreset ? `ai_${res.stylePreset}` : '');
-    const tagChanged = setActiveStyleTag(nextTag);
+    loadLocalStorageCache();
+    const tagChanged = Boolean(setActiveStyleTag(res?.styleTag || (res?.stylePreset ? `ai_${res.stylePreset}` : '')) | setActiveModelTag(res?.modelTag));
     if (!hasExplicitToolSummaries && res && typeof res.translateToolSummaries === 'boolean') {
       setTranslateToolSummariesFlag(res.translateToolSummaries, false);
     }
@@ -2131,7 +2128,8 @@ trackedWaitPanels.delete(panel);
  const activeLang = resolveActiveLang(), sig = sigFromBody(inf.k, currentMode, activeLang);
  clearTriggerStatusBadge(panel);
  memCache.delete(`${withLangSuffix('mt', activeLang)}${inf.k}`);
- memCache.delete(`${withLangSuffix(activeStyleTag || 'ai_technical', activeLang)}${inf.k}`);
+ const aiK = `${withLangSuffix(activeStyleTag || 'ai_technical', activeLang)}${inf.k}`;
+ memCache.delete(aiK); if (activeModelTag) memCache.delete(`${aiK}_${activeModelTag}`);
  resetPanelRetryState(panel, sig); persistLocalStorageCache();
  startOrJoinTranslation(panel, inf.t, currentMode, sig, `sig${inf.k}`, true, { force: true, bypassCache: true, priority: 30000 });
  }
@@ -2375,14 +2373,15 @@ trackedWaitPanels.delete(panel);
 
  const sigFromBody = (kb, mode, lang = currentLang) => {
  const base = mode === 'machine' ? 'mt' : activeStyleTag || 'ai_pending';
- return `${withLangSuffix(base, lang)}:sig${kb}`;
+ return `${withLangSuffix(base, lang)}:sig${kb}${mode !== 'machine' && activeModelTag ? `_${activeModelTag}` : ''}`;
  };
 
  function findCachedByBody(kb, mode, lang = currentLang) {
  if (!kb) return '';
  const base = mode === 'machine' ? 'mt' : activeStyleTag;
  if (!base) return '';
- return memCache.get(`${withLangSuffix(base, lang)}${kb}`) || '';
+ const k = `${withLangSuffix(base, lang)}${kb}`;
+ return memCache.get(mode !== 'machine' && activeModelTag ? `${k}_${activeModelTag}` : k) || '';
  }
 
  function claimPanelEntry(panel, entry) {
@@ -2705,8 +2704,8 @@ trackedWaitPanels.delete(panel);
  const isFb = res.engine === 'machine-fallback' || Boolean(res.fallback);
  const eng = isFb ? 'machine-fallback' : res.engine || (mode === 'machine' ? 'machine' : 'ai');
  failedSigs.delete(sig);
- const fallbackBase = isFb || mode === 'machine' ? 'mt' : activeStyleTag || 'ai_technical';
- putMemCache(res.key || `${withLangSuffix(fallbackBase, reqLang)}${skelBody}`, finalZh, true);
+ const isMt = isFb || mode === 'machine', fallbackBase = isMt ? 'mt' : activeStyleTag || 'ai_technical';
+ putMemCache(res.key || `${withLangSuffix(fallbackBase, reqLang)}${skelBody}${!isMt && activeModelTag ? `_${activeModelTag}` : ''}`, finalZh, true);
 
  const finalTrunc =
  entry.tr ||
@@ -3850,31 +3849,25 @@ trackedWaitPanels.delete(panel);
  clearCooldown: (sig) => clearSigCooldown(sig),
  getLocalCacheStats, clearLocalCache,
  getCacheStats() {
- const local = getLocalCacheStats();
- const mk = (localOnly, dEntries, dBytes) => ({ ok: true, localOnly, localEntries: local.memEntries, storageEntries: local.storageEntries, daemonEntries: dEntries, diskBytes: dBytes, totalEntries: Math.max(local.memEntries, dEntries) });
- return callDaemonRpc({ action: 'cache-stats' }).then((res) => (res && res.ok && typeof res.entries === 'number' ? mk(false, res.entries, res.diskBytes || 0) : mk(true, 0, 0))).catch(() => mk(true, 0, 0));
+ const l = getLocalCacheStats(), mk = (lo, d, b) => ({ ok: true, localOnly: lo, localEntries: l.memEntries, storageEntries: l.storageEntries, daemonEntries: d, diskBytes: b, totalEntries: Math.max(l.memEntries, d) });
+ return callDaemonRpc({ action: 'cache-stats' }).then((r) => (r?.ok && typeof r.entries === 'number' ? mk(false, r.entries, r.diskBytes || 0) : mk(true, 0, 0)), () => mk(true, 0, 0));
  },
  clearCache() {
- const localRes = clearLocalCache();
- const mk = (localOnly, dc) => ({ ok: true, localOnly, localCleared: localRes.cleared, daemonCleared: dc });
- return callDaemonRpc({ action: 'clear-cache' }).then((res) => (res && res.ok ? mk(false, typeof res.cleared === 'number' ? res.cleared : 0) : mk(true, 0))).catch(() => mk(true, 0));
+ const l = clearLocalCache(), mk = (lo, dc) => ({ ok: true, localOnly: lo, localCleared: l.cleared, daemonCleared: dc });
+ return callDaemonRpc({ action: 'clear-cache' }).then((r) => (r?.ok ? mk(false, typeof r.cleared === 'number' ? r.cleared : 0) : mk(true, 0)), () => mk(true, 0));
  },
  getConfig: () => brCall('get-config').then((res) => (syncRemoteCfgMeta(res), res)),
+ reloadConfig: () => brCall('get-config').then((res) => { if (syncRemoteCfgMeta(res)) { qsa(SEL_TRIGGER).forEach((b) => { const p = nextSib(b); if (p) { clearTriggerStatusBadge(b); raList(p, RESET_SIG_ATTRS); panelMeta.delete(p); } }); clearAllFailCooldowns(); scheduleScan(25); } return res; }),
  saveConfig(input) {
- if (typeof input?.translateToolSummaries === 'boolean') hasExplicitToolSummaries = true;
- if (typeof input?.translateTitles === 'boolean') hasExplicitTitles = true;
+ const bool = (v) => typeof v === 'boolean', ts = input?.translateToolSummaries, tt = input?.translateTitles;
+ if (bool(ts)) hasExplicitToolSummaries = true;
+ if (bool(tt)) hasExplicitTitles = true;
  return brCall('save-config', input).then((res) => {
- const tagChanged = setActiveStyleTag(res?.styleTag || (res?.stylePreset ? `ai_${res.stylePreset}` : ''));
- if (typeof res?.translateToolSummaries === 'boolean') setTranslateToolSummariesFlag(res.translateToolSummaries, false);
- else if (typeof input?.translateToolSummaries === 'boolean') setTranslateToolSummariesFlag(input.translateToolSummaries, false);
- if (typeof res?.translateTitles === 'boolean') setTranslateTitlesFlag(res.translateTitles, false);
- else if (typeof input?.translateTitles === 'boolean') setTranslateTitlesFlag(input.translateTitles, false);
- qsa(SEL_TRIGGER).forEach((b) => {
- const p = nextSib(b);
- if (p && (tagChanged || ga(p, A_FBK) === '1' || ga(p, A_FLD) === '1' || findChildByClass(b, C_TRG))) { clearTriggerStatusBadge(b); raList(p, RESET_SIG_ATTRS); panelMeta.delete(p); }
- });
- clearAllFailCooldowns(); scheduleScan(25);
- return res;
+ const tagChanged = setActiveStyleTag(res?.styleTag || (res?.stylePreset ? `ai_${res.stylePreset}` : '')) | setActiveModelTag(res?.modelTag);
+ if (bool(res?.translateToolSummaries) || bool(ts)) setTranslateToolSummariesFlag(bool(res?.translateToolSummaries) ? res.translateToolSummaries : ts, false);
+ if (bool(res?.translateTitles) || bool(tt)) setTranslateTitlesFlag(bool(res?.translateTitles) ? res.translateTitles : tt, false);
+ qsa(SEL_TRIGGER).forEach((b) => { const p = nextSib(b); if (p && (tagChanged || ga(p, A_FBK) === '1' || ga(p, A_FLD) === '1' || findChildByClass(b, C_TRG))) { clearTriggerStatusBadge(b); raList(p, RESET_SIG_ATTRS); panelMeta.delete(p); } });
+ clearAllFailCooldowns(); scheduleScan(25); return res;
  });
  },
  fetchModels: (input) => brCall('fetch-models', input),

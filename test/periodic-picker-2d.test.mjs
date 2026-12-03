@@ -1390,3 +1390,25 @@ test('v1.0.8 Opt #2/#3/#4: PR #182 click debounce + ringOn skip, zero-reflow ope
   assert.deepEqual(rpcLog[1], { action: 'request-periodic-picker', reason: 'click' });
   stub.destroy();
 });
+
+test('effortMemory="off" via data-ag-cs-effort-memory blocks ag.prism.effortMemory.v1 reads/writes in 2D picker', () => {
+  const sb = createDomSandbox({ lang: 'en' });
+  const { commits } = attachMockHost(sb.win, sb.triggerBtn);
+  sb.doc.documentElement.setAttribute('data-ag-cs-effort-memory', 'off');
+  sb.win.localStorage.setItem('ag.prism.effortMemory.v1', JSON.stringify({ gemini: 'high' }));
+
+  const ctrl = sb.win.__agPrismPeriodicPickerFactory.mountPeriodicPicker({ root: sb.win, doc: sb.doc, mode: 'on' });
+  try {
+    assert.equal(ctrl.open(sb.triggerBtn), true);
+    const rootEl = sb.doc.getElementById('ag-prism-periodic-picker-root');
+    const effBtns = [...rootEl.querySelectorAll('.ag-pp2d-effort-btn')];
+    assert.ok(effBtns.length > 0, 'Expected effort buttons in 2D picker');
+    effBtns[effBtns.length - 1].dispatchEvent(new sb.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+    rootEl.querySelector('[data-z="6"]')?.dispatchEvent(new sb.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+    const raw = sb.win.localStorage.getItem('ag.prism.effortMemory.v1');
+    assert.equal(raw, JSON.stringify({ gemini: 'high' }), 'effortMemory="off" must NOT mutate ag.prism.effortMemory.v1');
+    assert.ok(commits.length >= 1, 'Model switch must still commit normally when effortMemory is off');
+  } finally {
+    ctrl.destroy();
+  }
+});

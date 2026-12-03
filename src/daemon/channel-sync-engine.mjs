@@ -88,6 +88,7 @@ function resetEntryChannelState(entry, spec, markSkipped = false) {
   if (spec.id === 'periodicPicker') entry.periodicPickerFullDelivered = false;
   if (spec.id === 'wallpaper') {
     entry.wallpaperRuntimeMounted = false;
+    entry.wallpaperRuntimeHash = '';
     entry.wallpaperHudMounted = false;
   }
   recordChannelOff(entry, spec.id);
@@ -267,6 +268,11 @@ async function recordPersistentEvalOutcome(orch, entry, spec, evalRes, { chHash,
       if (f.sigField) entry[f.sigField] = chSig;
       recordChannelSuccess(entry, id, { codeHash: chHash || chSig, scriptId });
     }
+  } else if (evalRes?.status === 'skipped-non-host') {
+    if (f.mountedField) entry[f.mountedField] = false;
+    if (f.skippedField) entry[f.skippedField] = true;
+    const st = recordChannelSkipped(entry, id, { codeHash: chHash || chSig });
+    if (st) st.skippedDocGen = typeof entry.sidebarDocument === 'number' ? entry.sidebarDocument : 0;
   } else {
     if (id === 'thought' && resetThoughtOnFail) {
       entry.thoughtMounted = false;
@@ -392,7 +398,13 @@ export async function healSingleChannelOnEntry(orch, entry, spec, cfg, probe, { 
     }
   }
 
-  let needsEval = forceEval || afterCh1Heal || !probe;
+  const docSkip = entry?.channelStates?.[id];
+  const isSkipped = Boolean(
+    (spec.tracksSkippedNonHost && f.skippedField && entry[f.skippedField]) ||
+      (docSkip?.status === 'skipped' && docSkip.skippedDocGen === (typeof entry.sidebarDocument === 'number' ? entry.sidebarDocument : 0))
+  );
+  if (isSkipped) return;
+  let needsEval = !isSkipped && (forceEval || afterCh1Heal || !probe);
   if (!needsEval) {
     if (id === 'omni' || id === 'sidebar') needsEval = true;
     else if (id === 'thought') needsEval = !probe.hasThought || !probe.hasThoughtSettingsUi || !entry.thoughtMounted;
@@ -577,11 +589,7 @@ export async function runBroadcastConfigRefresh(orch) {
         perEntryAck.set(item, entryAck);
       }
 
-      const restoreAllAcks = () => {
-        for (const [item, ack] of perEntryAck.entries()) {
-          if (ack > 0) item.pendingAckEpoch = Math.max(Number(item.pendingAckEpoch || 0), ack);
-        }
-      };
+      const restoreAllAcks = () => { for (const [item, ack] of perEntryAck.entries()) if (ack > 0) item.pendingAckEpoch = Math.max(Number(item.pendingAckEpoch || 0), ack); };
 
       const cdpPre = orch.getCdp();
       const preCfg = typeof cdpPre?.readConfig === 'function' ? cdpPre.readConfig() : {};
@@ -663,7 +671,9 @@ export async function runBroadcastConfigRefresh(orch) {
             }
             if (abortIfStale()) return;
             if (!refreshedFast && !entry.session.closed) {
-              await entry.session.evaluate(injectSnap).catch(() => {});
+              const mk = '"__fromFile":true', idx = entryAck > 0 && typeof injectSnap === 'string' ? injectSnap.lastIndexOf(mk) : -1;
+              const injRes = await entry.session.evaluate(idx >= 0 ? `${injectSnap.slice(0, idx)}"__ackEpoch":${entryAck},${injectSnap.slice(idx)}` : injectSnap).catch(() => null);
+              if (entryAck > 0 && (!injRes || injRes.status === 'deferred' || idx < 0)) entry.pendingAckEpoch = Math.max(Number(entry.pendingAckEpoch || 0), entryAck);
             }
 
             for (const cs of channelSnaps) {
@@ -779,8 +789,6 @@ export async function runBroadcastConfigRefresh(orch) {
   } finally {
     orch._broadcastRunning = false;
     const waiters = orch._broadcastWaiters.splice(0);
-    for (const resolve of waiters) {
-      try { resolve(); } catch {}
-    }
+    for (const resolve of waiters) try { resolve(); } catch {}
   }
 }

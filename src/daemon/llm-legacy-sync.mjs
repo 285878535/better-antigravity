@@ -1,24 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash, randomBytes } from 'node:crypto';
-import { assertNoSymlink, atomicWriteFileExclusiveSync } from '../security/net-guard.mjs';
+import { createHash } from 'node:crypto';
+import { assertNoSymlink, atomicWriteFileExclusiveSync, isExplicitLoopbackHost, withCrossProcessConfigLock } from '../security/net-guard.mjs';
 
-const SLEEP_SAB = new Int32Array(new SharedArrayBuffer(4));
-const ACTIVE_LOCK_DEPTH = new Map();
-
-function syncSleepMs(ms) {
-  if (ms <= 0) return;
-  try { Atomics.wait(SLEEP_SAB, 0, 0, ms); } catch {}
-}
-
-function isPidAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err?.code === 'EPERM';
-  }
-}
+export { withCrossProcessConfigLock };
 
 function pathExistsOrSymlink(targetPath) {
   try {
@@ -26,179 +11,6 @@ function pathExistsOrSymlink(targetPath) {
     return true;
   } catch (err) {
     return err?.code !== 'ENOENT';
-  }
-}
-
-export function withCrossProcessConfigLock(targetFilePath, fn, opts = {}) {
-  const resolvedTarget = path.resolve(String(targetFilePath || ''));
-  const lockFile = `${resolvedTarget}.lock`;
-  const lockKey = process.platform === 'win32' ? lockFile.toLowerCase() : lockFile;
-  const currentDepth = ACTIVE_LOCK_DEPTH.get(lockKey) || 0;
-  if (currentDepth > 0) {
-    ACTIVE_LOCK_DEPTH.set(lockKey, currentDepth + 1);
-    let asyncHeld = false;
-    const dec = () => {
-      const left = (ACTIVE_LOCK_DEPTH.get(lockKey) || 1) - 1;
-      if (left <= 0) ACTIVE_LOCK_DEPTH.delete(lockKey);
-      else ACTIVE_LOCK_DEPTH.set(lockKey, left);
-    };
-    try {
-      const res = fn();
-      if (res && typeof res.then === 'function') { asyncHeld = true; return res.finally(dec); }
-      return res;
-    } finally {
-      if (!asyncHeld) dec();
-    }
-  }
-
-  const lockTimeoutMs = opts.lockTimeoutMs !== undefined ? Math.max(1, Number(opts.lockTimeoutMs) || 1) : 5000;
-  const staleTtlMs = opts.staleTtlMs !== undefined ? Math.max(1, Number(opts.staleTtlMs) || 1) : 10_000;
-  const lockDir = path.dirname(lockFile);
-  assertNoSymlink(lockDir, { expectDir: true });
-  fs.mkdirSync(lockDir, { recursive: true });
-  assertNoSymlink(lockDir, { expectDir: true });
-  assertNoSymlink(lockFile);
-
-  const nonce = randomBytes(12).toString('hex');
-  const deadline = Date.now() + lockTimeoutMs;
-  let acquired = false;
-  while (!acquired) {
-    assertNoSymlink(lockFile);
-    try {
-      const fd = fs.openSync(lockFile, 'wx', 0o600);
-      try {
-        fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, nonce, acquiredAt: Date.now() }), 'utf8');
-      } finally {
-        fs.closeSync(fd);
-      }
-      acquired = true;
-    } catch (err) {
-      if (err?.code !== 'EEXIST') throw err;
-      let stale = false;
-      try {
-        const st = fs.lstatSync(lockFile);
-        if (st.isSymbolicLink()) throw new Error(`Refusing symbolic link path: ${lockFile}`);
-        if (!st.isFile() || (typeof st.nlink === 'number' && st.nlink > 1)) {
-          throw new Error(`Refusing unsafe non-regular or hardlinked target: ${lockFile}`);
-        }
-        let rawText = '';
-        try {
-          rawText = fs.readFileSync(lockFile, 'utf8');
-        } catch (readErr) {
-          if (readErr?.code === 'ENOENT') stale = true;
-          else throw readErr;
-        }
-        if (!stale) {
-          let parsed = null;
-          try { parsed = rawText ? JSON.parse(rawText) : null; } catch {}
-          const now = Date.now();
-          const acquiredAt = Number(parsed?.acquiredAt);
-          const pid = Number(parsed?.pid);
-          const hasValidPid = Number.isInteger(pid) && pid > 0;
-          const pidAlive = hasValidPid ? (pid === process.pid ? true : isPidAlive(pid)) : false;
-          const ageMs = Number.isFinite(acquiredAt) ? now - acquiredAt : now - st.mtimeMs;
-          let staleMeta = null;
-          if (hasValidPid) {
-            // 活进程持有锁期间严禁仅按 TTL 抢删；仅当持有者进程已死才回收陈旧锁
-            if (!pidAlive && ((now - st.mtimeMs > 100) || ageMs > staleTtlMs)) {
-              stale = true;
-              staleMeta = { nonce: typeof parsed?.nonce === 'string' ? parsed.nonce : null, rawText, mtimeMs: st.mtimeMs };
-            }
-          } else if (ageMs > staleTtlMs || (now - st.mtimeMs > staleTtlMs)) {
-            stale = true;
-            staleMeta = { nonce: typeof parsed?.nonce === 'string' ? parsed.nonce : null, rawText, mtimeMs: st.mtimeMs };
-          }
-          if (stale && staleMeta) {
-            let unlinked = false;
-            const recoverLock = `${lockFile}.recover`;
-            const recoverNonce = randomBytes(8).toString('hex');
-            let recoverHeld = false;
-            try {
-              assertNoSymlink(recoverLock);
-              try {
-                const rfd = fs.openSync(recoverLock, 'wx', 0o600);
-                try {
-                  fs.writeFileSync(rfd, JSON.stringify({ pid: process.pid, nonce: recoverNonce, at: Date.now() }), 'utf8');
-                } finally {
-                  fs.closeSync(rfd);
-                }
-                recoverHeld = true;
-              } catch (rErr) {
-                if (rErr?.code === 'EEXIST') {
-                  try {
-                    const rst = fs.lstatSync(recoverLock);
-                    if (!rst.isSymbolicLink() && Date.now() - rst.mtimeMs > 2000) {
-                      let rpid = 0;
-                      try { rpid = Number(JSON.parse(fs.readFileSync(recoverLock, 'utf8'))?.pid); } catch {}
-                      if (!Number.isInteger(rpid) || rpid <= 0 || !isPidAlive(rpid)) {
-                        try { fs.unlinkSync(recoverLock); } catch {}
-                      }
-                    }
-                  } catch {}
-                  continue;
-                }
-                throw rErr;
-              }
-              const stCheck = fs.lstatSync(lockFile);
-              if (stCheck.isSymbolicLink()) throw new Error(`Refusing symbolic link path: ${lockFile}`);
-              if (!stCheck.isFile()) continue;
-              const curRaw = fs.readFileSync(lockFile, 'utf8');
-              let curParsed = null;
-              try { curParsed = curRaw ? JSON.parse(curRaw) : null; } catch {}
-              const sameOwner = staleMeta.nonce !== null
-                ? curParsed?.nonce === staleMeta.nonce
-                : (curRaw === staleMeta.rawText && stCheck.mtimeMs === staleMeta.mtimeMs);
-              if (!sameOwner) continue;
-              const staleTmp = `${lockFile}.stale-${process.pid}-${randomBytes(4).toString('hex')}`;
-              fs.renameSync(lockFile, staleTmp);
-              try { fs.unlinkSync(staleTmp); } catch {}
-              unlinked = true;
-            } catch (unlinkErr) {
-              if (unlinkErr?.code === 'ENOENT') unlinked = true;
-              else if (/symbolic link/i.test(String(unlinkErr?.message || ''))) throw unlinkErr;
-            } finally {
-              if (recoverHeld) {
-                try {
-                  const rParsed = JSON.parse(fs.readFileSync(recoverLock, 'utf8'));
-                  if (rParsed?.nonce === recoverNonce) fs.unlinkSync(recoverLock);
-                } catch {}
-              }
-            }
-            if (unlinked) continue;
-          }
-        }
-      } catch (statErr) {
-        if (statErr?.code === 'ENOENT') continue;
-        throw statErr;
-      }
-      if (Date.now() >= deadline) {
-        throw Object.assign(new Error('Config lock timeout'), { code: 'config_write_conflict' });
-      }
-      syncSleepMs(Math.min(25, Math.max(10, deadline - Date.now())));
-    }
-  }
-
-  ACTIVE_LOCK_DEPTH.set(lockKey, 1);
-  let asyncHeld = false;
-  const release = () => {
-    const left = (ACTIVE_LOCK_DEPTH.get(lockKey) || 1) - 1;
-    if (left <= 0) ACTIVE_LOCK_DEPTH.delete(lockKey);
-    else ACTIVE_LOCK_DEPTH.set(lockKey, left);
-    if (left > 0) return;
-    try {
-      const st = fs.lstatSync(lockFile);
-      if (st.isSymbolicLink() || !st.isFile()) return;
-      const raw = fs.readFileSync(lockFile, 'utf8');
-      const parsed = raw ? JSON.parse(raw) : null;
-      if (parsed?.nonce === nonce) fs.unlinkSync(lockFile);
-    } catch {}
-  };
-  try {
-    const res = fn();
-    if (res && typeof res.then === 'function') { asyncHeld = true; return res.finally(release); }
-    return res;
-  } finally {
-    if (!asyncHeld) release();
   }
 }
 
@@ -335,6 +147,28 @@ function rankFallback(a, b) {
   return (b.lastUsedAt || 0) - (a.lastUsedAt || 0) || (b.updatedAt || 0) - (a.updatedAt || 0);
 }
 
+function isRemotePlainHttp(rawUrl) {
+  try { const u = new URL(String(rawUrl || '')); return u.protocol === 'http:' && !isExplicitLoopbackHost(u.hostname); } catch { return false; }
+}
+
+function sameEndpointOrigin(aUrl, bUrl) {
+  try {
+    const originOf = (raw) => {
+      let s = clean(raw);
+      if (!s) return null;
+      if (!/^[a-z][a-z\d+.-]*:\/\//i.test(s)) {
+        s = (/^(localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)/i.test(s) ? 'http://' : 'https://') + s;
+      }
+      return new URL(s).origin;
+    };
+    const oa = originOf(aUrl);
+    const ob = originOf(bUrl);
+    return Boolean(oa && ob && oa === ob);
+  } catch {
+    return false;
+  }
+}
+
 function importProfiles(state, raw, origin, normalizeProfile) {
   const profiles = [...state.profiles];
   const ids = new Map();
@@ -361,15 +195,24 @@ function importProfiles(state, raw, origin, normalizeProfile) {
     if (!existing && (profiles.length >= MAX_PROFILES || profiles.some((profile) => profile.id === id))) continue;
     const thought = state.bindings.thought;
     const isThoughtOverride = origin === 'thought' && thought.profileId === id && thought.modelOverride === model;
+    const rawItemKey = typeof item.apiKey === 'string' ? clean(item.apiKey) : '';
+    const isMaskedKey = rawItemKey.includes('••••') || rawItemKey.includes('****');
+    const originChanged = Boolean(existing && !sameEndpointOrigin(baseUrl, existing.baseUrl));
+    const nextApiKey = originChanged
+      ? (rawItemKey && !isMaskedKey ? rawItemKey : '')
+      : (typeof item.apiKey === 'string' ? (isMaskedKey ? (existing?.apiKey || '') : rawItemKey) : existing?.apiKey);
     const built = {
       ...existing, id, baseUrl,
       name: clean(item.name) || existing?.name || (origin === 'thought' ? 'Thought ' : 'Suggester ') + (index + 1),
-      apiKey: typeof item.apiKey === 'string' ? clean(item.apiKey) : existing?.apiKey,
+      apiKey: nextApiKey,
       protocol: item.protocol || item.provider || (baseUrl === existing?.baseUrl ? existing.protocol : undefined),
       defaultModel: isThoughtOverride && existing ? existing.defaultModel : model,
       timeoutMs: item.timeoutMs ?? existing?.timeoutMs,
       useProxy: typeof item.useProxy === 'boolean' ? item.useProxy
         : typeof raw.proxyMode === 'string' ? raw.proxyMode !== 'direct' : existing?.useProxy,
+      allowInsecureHttp: typeof item.allowInsecureHttp === 'boolean' ? item.allowInsecureHttp
+        : existing ? Boolean(existing.allowInsecureHttp)
+        : (typeof raw.allowInsecureHttp === 'boolean' ? raw.allowInsecureHttp : isRemotePlainHttp(baseUrl)),
       enabled: existing?.enabled !== false && item.enabled !== false,
       legacyOrigin: existing?.legacyOrigin || origin,
       legacyProfileId: existing?.legacyProfileId || legacyId,
@@ -523,6 +366,7 @@ function legacyCredentials(profile, model) {
   return {
     baseUrl: profile.baseUrl, apiKey: profile.apiKey, model, defaultModel: profile.defaultModel,
     protocol: profile.protocol, timeoutMs: profile.timeoutMs, useProxy: profile.useProxy,
+    ...(typeof profile.allowInsecureHttp === 'boolean' ? { allowInsecureHttp: profile.allowInsecureHttp } : {}),
   };
 }
 
@@ -544,7 +388,7 @@ function mergeThought(raw, state, previous, thought, suggester) {
     const current = state.profiles.find((profile) => runtimeId(profile.id) === row?.id);
     rows.push(current ? { ...row, ...legacyCredentials(current, current.defaultModel), name: current.name } : row);
   }
-  const active = thought || suggester;
+  const proxyMode = raw.proxyMode === 'auto' || raw.proxyMode === 'custom' || raw.proxyMode === 'direct' ? raw.proxyMode : 'auto';
   return {
     ...raw,
     ...legacyCredentials(thought || { baseUrl: '', apiKey: '', defaultModel: '' }, thoughtBinding.modelOverride || thought?.defaultModel || ''),
@@ -552,7 +396,7 @@ function mergeThought(raw, state, previous, thought, suggester) {
     mode: thoughtBinding.mode,
     modelOverride: thoughtBinding.modelOverride,
     activeProfileId: activeId || rows[0]?.id || '',
-    proxyMode: !active ? raw.proxyMode : active.useProxy === false ? 'direct' : raw.proxyMode === 'custom' ? 'custom' : 'auto',
+    proxyMode,
     profiles: rows,
   };
 }

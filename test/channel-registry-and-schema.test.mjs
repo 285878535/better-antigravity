@@ -712,6 +712,10 @@ test('settings-panel PRISM_SETTINGS_SCHEMA stays 100% in sync with all non-dockO
   const RUNTIME_TOGGLE_KEYS = new Set(['themeOverride', 'themeId', 'showDownloadableContent', 'hiddenDockTabs', 'prismDockPinned']);
   const DOCK_ONLY_KEYS = new Set(['userBubbleStyle', 'permissionIconTone', 'uiFontSize']);
 
+  // Verify visualAccents channel tracks themeOverride for hot theme switching
+  const vaSpec = cdp.findChannel('visualAccents');
+  assert.ok(vaSpec && vaSpec.configKeys.includes('themeOverride'), 'visualAccents.configKeys must include themeOverride');
+
   // Verify exclusion sets match schema.cjs metadata exactly
   const actualAliases = Object.entries(cfgSchema).filter(([, s]) => Boolean(s.aliasOf)).map(([k]) => k).sort();
   const actualDaemonOnly = Object.entries(cfgSchema).filter(([, s]) => s.inValidators === false).map(([k]) => k).sort();

@@ -132,7 +132,11 @@ export function planChannelsForHeal(orch, entry, cfg, probe, now) {
     const available = isAlwaysOnTrackable
       ? Boolean(exprNow || hasFile)
       : cfgEnabled && (id === 'thought' ? true : hasFile);
-    const skipped = Boolean(spec.tracksSkippedNonHost && f.skippedField && entry[f.skippedField]);
+    const docSkip = entry?.channelStates?.[id];
+    const skipped = Boolean(
+      (spec.tracksSkippedNonHost && f.skippedField && entry[f.skippedField]) ||
+        (docSkip?.status === 'skipped' && docSkip.skippedDocGen === (typeof entry.sidebarDocument === 'number' ? entry.sidebarDocument : 0))
+    );
 
     if (available && !skipped && !exprNow && spec.probeHashKey) {
       orch.buildChannelExpr(spec, cfg);
@@ -168,6 +172,7 @@ export function planChannelsForHeal(orch, entry, cfg, probe, now) {
       spec,
       enabled: available,
       hasOnDisk: available,
+      skipped,
       needsHeal,
       needsCleanup,
       hashMismatch,
@@ -255,9 +260,17 @@ export async function healSecondaryChannels(orch, entry, cfg, probe, plan, { aft
     }
 
     // 3) 全部其余 13 条标准持久通道（Ch2/3/5/6/7/8/10/11/12/13/14/15/16）统一表驱动自愈与卸载！
-    const shouldMount = afterCh1Heal
-      ? item.enabled && item.hasOnDisk && (spec.tier === 'runtime' || id === 'omni' || id === 'sidebar' || id === 'thought' || spec.tracksSkippedNonHost || item.needsHeal)
-      : item.enabled && item.needsHeal;
+    const docSkip = entry?.channelStates?.[id];
+    const isSkipped = Boolean(
+      item.skipped ||
+        (spec.tracksSkippedNonHost && f.skippedField && entry[f.skippedField]) ||
+        (docSkip?.status === 'skipped' && docSkip.skippedDocGen === (typeof entry.sidebarDocument === 'number' ? entry.sidebarDocument : 0))
+    );
+    const shouldMount = isSkipped
+      ? false
+      : afterCh1Heal
+        ? item.enabled && item.hasOnDisk && (spec.tier === 'runtime' || id === 'omni' || id === 'sidebar' || id === 'thought' || spec.tracksSkippedNonHost || item.needsHeal)
+        : item.enabled && item.needsHeal;
 
     if (shouldMount) {
       if (isChannelInCooldown(entry, id, now)) continue;

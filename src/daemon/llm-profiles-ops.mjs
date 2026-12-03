@@ -1,7 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
 import path from 'node:path';
-import { assertNoSymlink, atomicWriteFileExclusiveSync } from '../security/net-guard.mjs';
+import { assertNoSymlink, atomicWriteFileExclusiveSync, isExplicitLoopbackHost } from '../security/net-guard.mjs';
+import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
 import { createProxyFetch, redactProxySecrets } from '../../sidecars/daemon/proxy-fetch.mjs';
 import { formatDockHumanError } from './dock-human-errors.mjs';
 
@@ -10,6 +14,7 @@ const CONFIG_KEYS = ['thoughtTranslate', 'suggester', 'promptEnhancer'];
 const UNDO_TTL_MS = 20_000;
 const MAX_UNDO_ENTRIES = 24;
 const MAX_MODELS_BODY_BYTES = 4 * 1024 * 1024;
+const MAX_PROBE_RESPONSE_BYTES = 8192;
 let proxyResolver;
 export const PAUSED_NEEDS_PROFILE = 'PAUSED_NEEDS_PROFILE';
 
@@ -17,38 +22,242 @@ export function cleanProfileInput(value) {
   return String(value ?? '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
 }
 
+export function isNonLoopbackHttpUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || ''));
+    return u.protocol === 'http:' && !isExplicitLoopbackHost(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** 掩码展示 API Key（绝不返回明文）：短密钥返回 ****，长密钥仅保留前后 3 字符。 */
+export function maskApiKey(rawKey) {
+  const s = String(rawKey || '').trim();
+  return !s ? '' : s.length <= 8 ? '****' : `${s.slice(0, 3)}****${s.slice(-3)}`;
+}
+
+/** 结合已知明文 API Key 与全局正则规则彻底脱敏，防止自定义格式密钥泄漏。 */
+export function redactProfileSecrets(text, secrets = []) {
+  let out = String(text || '');
+  const list = Array.from(
+    new Set((Array.isArray(secrets) ? secrets : [secrets]).map((k) => String(k || '').trim()).filter((k) => k.length >= 4))
+  ).sort((a, b) => b.length - a.length);
+  for (const secret of list) {
+    out = out.replace(new RegExp(secret.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), '***REDACTED***');
+  }
+  out = out.replace(
+    /(['"]?(?:x-api-key|x-goog-api-key|api_?key)['"]?\s*[:=]\s*['"]?)([^\s'",;}]{6,})(['"]?)/gi,
+    '$1***REDACTED***$3'
+  );
+  return sanitizeSecretText(out);
+}
+
+export function reconcileProfileModelOverrides(bindings, candidate, forceClear = false) {
+  const next = {
+    thought: { ...bindings.thought },
+    suggester: { ...bindings.suggester },
+    promptEnhancer: { ...bindings.promptEnhancer },
+  };
+  const prev = candidate?.previous;
+  const rec = candidate?.record;
+  if (!prev || !rec) return next;
+  const oldModel = String(prev.defaultModel || '');
+  const modelChanged = oldModel !== String(rec.defaultModel || '');
+  if (!modelChanged && !forceClear) return next;
+  for (const key of BINDINGS) {
+    const b = next[key];
+    if (!b || b.profileId !== rec.id) continue;
+    if (forceClear || !b.modelOverride || b.modelOverride === oldModel) {
+      next[key] = { ...b, modelOverride: '' };
+    }
+  }
+  return next;
+}
+
 export function profileFailure(result, opts = {}) {
   let code = result.code;
   if (!code) {
     if (result.status === 401 || result.status === 403) code = 'auth_invalid';
     else if (result.status === 429) code = 'rate_limited';
+    else if (Number(result.status) >= 400) code = `http_${Number(result.status)}`;
     else if (result.blocked) code = 'ssrf_blocked';
     else code = 'network_unreachable';
   }
   const humanCode = code === 'config_write_conflict' ? 'config_write_failed' : code;
-  const humanError = formatDockHumanError(humanCode, {}, opts.locale);
-  return { ok: false, code, humanError, error: humanError.message,
+  const baseHuman = formatDockHumanError(humanCode, { status: result.status }, opts.locale);
+  const detail = typeof result.error === 'string' ? result.error.trim() : '';
+  const attachDetail = Boolean(
+    detail && (code.startsWith('http_') || code === 'invalid_response' || result.reason === 'http_requires_opt_in')
+  );
+  const humanError = attachDetail
+    ? { ...baseHuman, why: `${baseHuman.why} (${detail})`, message: `${baseHuman.what} ${baseHuman.why} (${detail}) ${baseHuman.action}` }
+    : baseHuman;
+  return {
+    ok: false,
+    code,
+    humanError,
+    error: attachDetail ? detail : humanError.message,
+    ...(detail ? { detail } : {}),
+    ...(result.reason ? { reason: result.reason } : {}),
     ...(result.status ? { status: result.status } : {}),
     ...(result.blocked ? { blocked: true } : {}),
-    ...(result.latencyMs !== undefined ? { latencyMs: result.latencyMs } : {}) };
+    ...(result.latencyMs !== undefined ? { latencyMs: result.latencyMs } : {}),
+  };
 }
 
 function writeErrorCode(err) {
   return err?.code === 'config_write_conflict' ? 'config_write_conflict' : 'config_write_failed';
 }
 
-async function parseModels(response) {
+function makeInvalidResponseError(detail = '', secrets = []) {
+  const safe = redactProfileSecrets(String(detail || '').slice(0, 4096), secrets);
+  const snippet = safe.replace(/\s+/g, ' ').trim().slice(0, 160);
+  return Object.assign(
+    new Error(snippet ? `Invalid JSON response: ${snippet}` : 'Invalid JSON response'),
+    { code: 'invalid_response' }
+  );
+}
+
+export async function parseModels(response, secrets = []) {
   let body;
   if (typeof response.text === 'function') {
     const text = await response.text();
     if (Buffer.byteLength(text) > MAX_MODELS_BODY_BYTES) throw new Error('Model response exceeds size limit');
-    body = JSON.parse(text);
+    try { body = JSON.parse(text); } catch { throw makeInvalidResponseError(text, secrets); }
   } else if (typeof response.json === 'function') {
-    body = await response.json();
+    try { body = await response.json(); } catch (err) { throw makeInvalidResponseError(err?.message || '', secrets); }
+  } else {
+    throw makeInvalidResponseError('Missing response body', secrets);
   }
-  const models = [...(Array.isArray(body?.data) ? body.data.map((entry) => entry?.id) : []),
-    ...(Array.isArray(body?.models) ? body.models.map((entry) => entry?.name) : [])];
-  return [...new Set(models.filter((id) => typeof id === 'string').map((id) => id.trim()).filter(Boolean))].sort();
+  if (!body || typeof body !== 'object') throw makeInvalidResponseError(String(body), secrets);
+  const pick = (entry, preferName = false) => {
+    if (typeof entry === 'string') return entry;
+    const order = preferName ? [entry?.name, entry?.id, entry?.model] : [entry?.id, entry?.model, entry?.name];
+    return order.find((v) => typeof v === 'string' && v.trim()) || '';
+  };
+  const models = Array.isArray(body)
+    ? body.map((entry) => pick(entry, false))
+    : [
+        ...(Array.isArray(body.data) ? body.data.map((entry) => pick(entry, false)) : []),
+        ...(Array.isArray(body.models) ? body.models.map((entry) => pick(entry, true)) : []),
+      ];
+  return [
+    ...new Set(
+      models
+        .filter((id) => typeof id === 'string')
+        .map((id) => id.trim().replace(/^models\//, '').trim())
+        .filter(Boolean)
+    ),
+  ].sort();
+}
+
+/** 将已校验的 resolvedAddresses[0] 钉死在真实 TCP/TLS 连接中，防 DNS Rebinding TOCTOU，同时保留原始 Host 与 TLS SNI。 */
+export function pinnedProbeRequest(probeUrl, headers, pinnedIp, family, { timeoutMs, signal, requestImpl, maxResponseBytes } = {}) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(probeUrl);
+    const isHttps = parsed.protocol === 'https:';
+    const hostname = parsed.hostname.replace(/^\[|\]$/g, '');
+    const port = parsed.port ? Number(parsed.port) : isHttps ? 443 : 80;
+    const reqFn = typeof requestImpl === 'function' ? requestImpl : isHttps ? https.request : http.request;
+    const pinnedLookup = (_host, lookupOpts, cb) => {
+      const callback = typeof lookupOpts === 'function' ? lookupOpts : cb;
+      if (typeof callback !== 'function') return;
+      process.nextTick(() => {
+        if (lookupOpts && typeof lookupOpts === 'object' && lookupOpts.all) {
+          callback(null, [{ address: pinnedIp, family }]);
+        } else {
+          callback(null, pinnedIp, family);
+        }
+      });
+    };
+    const reqOptions = {
+      protocol: parsed.protocol,
+      hostname,
+      port,
+      path: `${parsed.pathname}${parsed.search}`,
+      method: 'GET',
+      headers: { ...headers, Host: parsed.host },
+      agent: false,
+      autoSelectFamily: false,
+      lookup: pinnedLookup,
+      timeout: timeoutMs,
+      ...(isHttps && net.isIP(hostname) === 0 ? { servername: hostname } : {}),
+    };
+
+    let settled = false;
+    let req = null;
+    const cleanup = () => {
+      if (signal) {
+        try { signal.removeEventListener('abort', onAbort); } catch {}
+      }
+    };
+    const finishResolve = (val) => { if (settled) return; settled = true; cleanup(); resolve(val); };
+    const finishReject = (err) => { if (settled) return; settled = true; cleanup(); reject(err); };
+    const onAbort = () => {
+      const reason = signal?.reason instanceof Error ? signal.reason : new Error(`Request timed out after ${timeoutMs}ms`);
+      if (req && typeof req.destroy === 'function') req.destroy(reason);
+      finishReject(reason);
+    };
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+    try {
+      req = reqFn(reqOptions, (res) => {
+        const status = Number(res?.statusCode || 0);
+        const ok = status >= 200 && status < 300;
+        if ((ok && !maxResponseBytes) || (status >= 300 && status < 400)) {
+          try { res.resume?.(); res.destroy?.(); } catch {}
+          finishResolve({ ok, status, text: async () => '' });
+          return;
+        }
+        const chunks = [];
+        let total = 0;
+        const bodyLimit = ok ? maxResponseBytes : MAX_PROBE_RESPONSE_BYTES;
+        const doneBody = () => {
+          const textStr = Buffer.concat(chunks, total).toString('utf8');
+          finishResolve({ ok, status, text: async () => textStr });
+        };
+        res.on('data', (chunk) => {
+          if (settled) return;
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          const rem = bodyLimit - total;
+          if (ok && buf.byteLength > rem) {
+            finishReject(new Error('Model response exceeds size limit'));
+            res.destroy?.();
+            return;
+          }
+          if (rem > 0) {
+            const slice = buf.byteLength > rem ? buf.subarray(0, rem) : buf;
+            chunks.push(slice);
+            total += slice.byteLength;
+          }
+          if (!ok && total >= bodyLimit) {
+            try { res.destroy?.(); } catch {}
+            doneBody();
+          }
+        });
+        res.on('end', doneBody);
+        res.on('close', () => { if (ok && !res.complete) finishReject(new Error('Incomplete model response')); else doneBody(); });
+        res.on('error', (err) => {
+          if (total > 0) doneBody();
+          else finishReject(err);
+        });
+      });
+      req.on('timeout', () => {
+        const err = new Error(`Request timed out after ${timeoutMs}ms`);
+        req.destroy(err);
+        finishReject(err);
+      });
+      req.on('error', finishReject);
+      req.end();
+    } catch (err) {
+      finishReject(err);
+    }
+  });
 }
 
 function resolveThoughtConfigFile(opts = {}) {
@@ -77,14 +286,14 @@ function formatProxyOverrideConfig(proxy) {
 function createConfiguredProxyFetch(opts = {}, proxyOverride = null) {
   const overrideCfg = formatProxyOverrideConfig(proxyOverride);
   return createProxyFetch({
-    env: opts.env || (overrideCfg && !opts.proxyConfig ? {} : process.env),
+    env: overrideCfg ? {} : (opts.env || process.env),
     platform: opts.platform,
     execFileFn: opts.execFileFn,
     execFileAsyncFn: opts.execFileAsyncFn,
     thoughtConfigFile: resolveThoughtConfigFile(opts),
     readFileFn: opts.readFileFn,
-    getConfig: opts.getConfig,
-    config: opts.proxyConfig || overrideCfg || undefined,
+    getConfig: overrideCfg ? undefined : opts.getConfig,
+    config: overrideCfg || opts.proxyConfig || undefined,
     dnsLookup: opts.dnsLookup,
     tlsOptions: opts.tlsOptions,
     maxResponseBytes: opts.maxResponseBytes,
@@ -104,7 +313,8 @@ export async function resolveConfiguredProxy(url, opts = {}) {
 }
 
 export async function requestModelsViaProxy(url, init = {}, pinnedIp = '', opts = {}) {
-  if (new URL(url).protocol !== 'https:') return null;
+  const proto = new URL(url).protocol;
+  if (proto !== 'http:' && proto !== 'https:') return null;
   const proxy = opts.proxy !== undefined ? opts.proxy : await resolveConfiguredProxy(url, { ...opts, signal: init?.signal });
   const hasCustomProxyFetch = typeof opts.proxyFetch === 'function';
   const customFetchFallback = hasCustomProxyFetch && typeof opts.proxyFetch.resolveProxyForUrl !== 'function' && Boolean(opts.allowUnresolvedForProxy);
@@ -116,7 +326,8 @@ export async function requestModelsViaProxy(url, init = {}, pinnedIp = '', opts 
     if (hasCustomProxyFetch) {
       return await opts.proxyFetch(url, reqInit);
     }
-    if (pinnedIp) {
+    const cleanPinned = String(pinnedIp || '').replace(/^\[|\]$/g, '').trim();
+    if (cleanPinned && net.isIP(cleanPinned) !== 0) {
       const { ThoughtTranslatorService } = await import('../../vendor/thought-translator/translator-service.mjs');
       const hasCustomTranslatorOpts = Boolean(
         opts.env || opts.platform || opts.execFileFn || opts.execFileAsyncFn
@@ -134,13 +345,8 @@ export async function requestModelsViaProxy(url, init = {}, pinnedIp = '', opts 
           })
         : (proxyResolver ??= new ThoughtTranslatorService());
       // Keep validation, TLS verification and Host on the original URL. Only the
-      // tunnel's destination uses the address vetted by the outbound guard.
-      const authorityHost = pinnedIp.includes(':') ? `[${pinnedIp}]` : pinnedIp;
-      const transport = Object.create(resolver);
-      transport._openConnectTunnel = (info, authority, authHeader, signal) =>
-        resolver._openConnectTunnel(info, `${authorityHost}${authority.slice(authority.lastIndexOf(':'))}`, authHeader, signal);
-      transport._resolveSocks5ConnectHost = () => pinnedIp;
-      return await transport._fetchViaProxy(url, reqInit, proxy);
+      // proxy destination uses the public IP vetted by the outbound guard.
+      return await resolver._fetchViaProxy(url, reqInit, proxy, cleanPinned);
     }
     const pf = createConfiguredProxyFetch(opts, proxy);
     return await pf(url, reqInit);
@@ -155,16 +361,31 @@ export async function fetchModels(service, draftOrId, opts = {}) {
     const result = await service.testProfile(draftOrId, { ...opts, readModels: parseModels, maxResponseBytes: MAX_MODELS_BODY_BYTES });
     if (!result.ok) return profileFailure(result, opts);
     return { ok: true, models: result.models, endpoint: result.endpoint };
-  } catch {
-    return profileFailure({ code: 'network_unreachable' }, opts);
+  } catch (err) {
+    const secrets = typeof service?._collectAllSecrets === 'function' ? service._collectAllSecrets(draftOrId?.apiKey) : [];
+    const safeErr = redactProfileSecrets(err?.message || String(err || ''), secrets);
+    return profileFailure({ code: err?.code || 'network_unreachable', error: safeErr }, opts);
   }
+}
+
+function connectionUnchanged(prev, next) {
+  return Boolean(
+    prev
+    && prev.baseUrl === next.baseUrl
+    && prev.protocol === next.protocol
+    && prev.apiKey === next.apiKey
+    && Boolean(prev.useProxy) === Boolean(next.useProxy)
+    && Boolean(prev.allowInsecureHttp) === Boolean(next.allowInsecureHttp)
+  );
 }
 
 export async function validateAndSaveProfile(service, draft, opts = {}) {
   try {
     let candidate = service._prepareProfile(draft);
     if (!candidate.ok) return profileFailure(candidate, opts);
-    if (opts.skipProbe !== true) {
+    const shouldSkipProbe = opts.skipProbe === true
+      || (opts.requireProbe !== true && connectionUnchanged(candidate.previous, candidate.record));
+    if (!shouldSkipProbe) {
       const verified = await service.testProfile({ ...candidate.record, clearApiKey: !candidate.record.apiKey }, opts);
       if (!verified.ok) return profileFailure(verified, opts);
     }
@@ -177,7 +398,9 @@ export async function validateAndSaveProfile(service, draft, opts = {}) {
       }
       candidate = { ...current, record: candidate.record };
     }
-    const result = service._insertPreparedProfile(candidate);
+    const result = service._insertPreparedProfile(candidate, {
+      clearStaleOverrides: Boolean(opts.clearStaleOverrides || draft?.clearStaleOverrides),
+    });
     return result.ok ? { ...result, ...result.state } : profileFailure(result, opts);
   } catch (err) {
     return profileFailure({ code: writeErrorCode(err) }, opts);

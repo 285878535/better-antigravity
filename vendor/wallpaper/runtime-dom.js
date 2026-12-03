@@ -214,7 +214,7 @@
       try {
         const SC = win.CSSStyleSheet || (typeof CSSStyleSheet === 'function' ? CSSStyleSheet : null);
         if (SC?.prototype?.replaceSync && doc?.adoptedStyleSheets?.[Symbol.iterator]) {
-          if (!rt.adoptedSheet) { const s = new SC(); s.replaceSync(css); rt.adoptedSheet = s; }
+          if (!rt.adoptedSheet) { const s = new SC(); s.__agWpSheet = 1; s.replaceSync(css); rt.adoptedSheet = s; }
           else if (chg) rt.adoptedSheet.replaceSync(css);
           rt.appliedCssMode = mode; rt.appliedCssText = css;
           const cur = Array.from(doc.adoptedStyleSheets);

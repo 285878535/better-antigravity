@@ -57,6 +57,7 @@ export class ChannelServiceManager {
     this._lazySuggesterService = suggesterService;
     this._suggesterServicePromise = null;
     this._suggesterStopped = false;
+    this._disposing = false;
   }
 
   setRootDir(dir) {
@@ -81,6 +82,7 @@ export class ChannelServiceManager {
   }
 
   markStarted() {
+    this._disposing = false;
     this._sidebarStopped = false;
     this._thoughtStopped = false;
     this._wallpaperStopped = false;
@@ -91,6 +93,7 @@ export class ChannelServiceManager {
   }
 
   markStopping() {
+    this._disposing = true;
     this._sidebarStopped = true;
     this._thoughtStopped = true;
     this._wallpaperStopped = true;
@@ -116,14 +119,16 @@ export class ChannelServiceManager {
   }
 
   async ensureThoughtService() {
-    if (this._thoughtStopped) return null;
+    if (this._disposing) return null;
     if (this._lazyThoughtService) return this._lazyThoughtService;
     if (this._thoughtServicePromise) return this._thoughtServicePromise;
     this._thoughtServicePromise = (async () => {
       const ThoughtTranslatorService = await this.loadTranslator();
-      if (this._thoughtStopped) return null;
+      if (this._disposing) return null;
       this._lazyThoughtService = new ThoughtTranslatorService({
         getLanguage: () => this._getCdp?.()?.readConfig?.()?.language || '',
+        allowInsecureHttp: false,
+        allowPrivateIp: false,
       });
       return this._lazyThoughtService;
     })();
@@ -155,7 +160,7 @@ export class ChannelServiceManager {
     const ThoughtTranslatorService = await this.loadTranslator();
     if (this._suggesterStopped) return null;
     if (!this._thoughtStopped) return this.ensureThoughtService();
-    return (this._suggesterTranslator ||= new ThoughtTranslatorService());
+    return (this._suggesterTranslator ||= new ThoughtTranslatorService({ allowInsecureHttp: false, allowPrivateIp: false }));
   }
 
   syncOptionalServices(cfg) {

@@ -148,22 +148,23 @@ function render(box,c){
   const sv=async(v)=>{
     const seq=++ui.svSeq,on=!!v,st0=gWp(c),baseCfg={...st0.cfg},h=c?.doc?.documentElement,wc=c?.win?.__agPrismWallpaper||gw('__agPrismWallpaper');
     if(!ui.svInFlight)setCommitted(c,st0.wp,baseCfg);
-    const curOv=okOv(c?.state?.config?.themeOverride)||'auto',pre=on?(baseCfg.enabled?pickPreTheme(c,st0.wp,baseCfg):curOv):pickPreTheme(c,st0.wp,baseCfg);
-    const ap=(en,pv=pre)=>{
-      const nx={...baseCfg,enabled:en,preWallpaperTheme:pv},wRef=O(c?.state?.wallpaper)?c.state.wallpaper:(O(c?.state?.wallpaperState)?c.state.wallpaperState:null);
+    const curOv=okOv(c?.state?.config?.themeOverride)||'auto',exPre=okOv(baseCfg.preWallpaperTheme)||okOv(st0.wp?.preWallpaperTheme)||okOv((c?.store||gw('__agPrismDockStore'))?.getState?.()?.wallpaper?.preWallpaperTheme),pre=(on&&!baseCfg.enabled)?(curOv==='light'&&exPre&&exPre!=='light'?exPre:curOv):pickPreTheme(c,st0.wp,baseCfg);
+    const ap=(en,pv=pre,allowWc=false,rCfg=null)=>{
+      const nx={...baseCfg,...(O(rCfg)?rCfg:null),enabled:en,preWallpaperTheme:pv},wRef=O(c?.state?.wallpaper)?c.state.wallpaper:(O(c?.state?.wallpaperState)?c.state.wallpaperState:null);
       if(wRef)try{wRef.enabled=en;wRef.preWallpaperTheme=pv;if(O(wRef.config)){wRef.config.enabled=en;wRef.config.preWallpaperTheme=pv;}}catch{}
       syncSt(c,{enabled:en,preWallpaperTheme:pv,config:nx});
       const msw=ui.stickyEl?.querySelector?.('[data-testid="prism-wp-master-enabled"][role="switch"],[data-testid="prism-wp-master-enabled"] [role="switch"],[data-prism-control="wp.enabled"] [role="switch"]');
       if(msw){msw.setAttribute?.('aria-checked',en?'true':'false');msw.classList?.toggle?.('is-on',en);}
-      if(Fn(wc?.applyConfig))try{wc.applyConfig(nx);}catch{}else if(h)try{en?h.setAttribute?.('data-ag-prism-wallpaper','on'):(h.removeAttribute?.('data-ag-prism-wallpaper'),h.removeAttribute?.('data-ag-wp-live'));}catch{}
+      if(Fn(wc?.applyConfig)){const un=Fn(wc.getDebugState)&&!wc.getDebugState()?.runtimeMounted;if(!en||!un)try{wc.applyConfig(nx);}catch{}else if(allowWc)try{(wc.requestRuntimeBundle||wc.bridge?.requestRuntimeBundle)?.();}catch{}}else if(h)try{en?h.setAttribute?.('data-ag-prism-wallpaper','on'):(h.removeAttribute?.('data-ag-prism-wallpaper'),h.removeAttribute?.('data-ag-wp-live'));}catch{}
     };
     ap(on,pre);
     let r;ui.svInFlight++;
     try{r=await callWp(c,'save-config',{enabled:on,preWallpaperTheme:pre,slot:'dark',slotKey:'dark'},{skipRefresh:true,accept:()=>seq===ui.svSeq});}
     finally{ui.svInFlight=Math.max(0,ui.svInFlight-1);}
-    if(r&&r.ok!==false&&seq>ui.committedSeq){ui.committedSeq=seq;const rc=O(r.config)?r.config:r;ui.committedCtx=c;ui.lastCommitted={enabled:rc.enabled!==undefined?!!rc.enabled:on,preWallpaperTheme:okOv(rc.preWallpaperTheme)||okOv(r.preWallpaperTheme)||pre};if(seq!==ui.svSeq&&!ui.svInFlight){syncR(c,r);ap(ui.lastCommitted.enabled,ui.lastCommitted.preWallpaperTheme);syncActiveSelection(c);}}
+    if(r&&r.ok!==false&&seq>ui.committedSeq){ui.committedSeq=seq;const rc=O(r.config)?r.config:r;ui.committedCtx=c;ui.lastCommitted={enabled:rc.enabled!==undefined?!!rc.enabled:on,preWallpaperTheme:okOv(rc.preWallpaperTheme)||okOv(r.preWallpaperTheme)||pre};if(seq!==ui.svSeq&&!ui.svInFlight){syncR(c,r);ap(ui.lastCommitted.enabled,ui.lastCommitted.preWallpaperTheme,true,rc);syncActiveSelection(c);}}
     if(seq!==ui.svSeq)return;
-    if(!r||r.ok===false){const lc=ui.lastCommitted||{enabled:false,preWallpaperTheme:pre};ap(lc.enabled,lc.preWallpaperTheme);syncActiveSelection(c);return;}
+    if(!r||r.ok===false){const lc=ui.lastCommitted||{enabled:false,preWallpaperTheme:pre};ap(lc.enabled,lc.preWallpaperTheme,true);syncActiveSelection(c);return;}
+    if(on&&Fn(wc?.applyConfig)){const rc=O(r.config)?r.config:r;ap(true,ui.lastCommitted?.preWallpaperTheme||pre,true,rc);}
     if(!on){
       const tg=c?.win?.__agPrismToggleTheme||gw('__agPrismToggleTheme');
       if(Fn(tg))try{tg(pre,null,null,true);}catch{}

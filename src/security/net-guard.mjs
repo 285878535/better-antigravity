@@ -37,8 +37,29 @@ export function isPrivateOrLoopbackIpv4(a, b, c, d) {
   if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
   if (a === 192 && b === 168) return true; // 192.168.0.0/16
   if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 基准测试/Clash fake-ip 段
   if (a >= 224) return true; // 组播与保留地址段
   return false;
+}
+
+export function isClashFakeIp(rawIp) {
+  let ip = String(rawIp || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!ip) return false;
+  if (ip.startsWith('::ffff:')) {
+    const tail = ip.slice(7);
+    const v4 = parseIpv4Octets(tail);
+    if (v4) return v4[0] === 198 && (v4[1] === 18 || v4[1] === 19);
+    const hexParts = tail.split(':');
+    if (hexParts.length === 2 && /^[0-9a-f]{1,4}$/.test(hexParts[0]) && /^[0-9a-f]{1,4}$/.test(hexParts[1])) {
+      const hi = parseInt(hexParts[0], 16);
+      const a = (hi >> 8) & 0xff;
+      const b = hi & 0xff;
+      return a === 198 && (b === 18 || b === 19);
+    }
+    return false;
+  }
+  const v4 = parseIpv4Octets(ip);
+  return Boolean(v4 && v4[0] === 198 && (v4[1] === 18 || v4[1] === 19));
 }
 
 export function parseIpv6Hextets(raw) {
@@ -238,7 +259,8 @@ export async function verifyOutboundUrlSafety(urlStr, opts = {}) {
   try {
     records = await lookupFn(host, { all: true });
   } catch (err) {
-    if (opts.allowUnresolvedForProxy) {
+    const code = err?.code;
+    if (opts.allowUnresolvedForProxy && (code === 'ENOTFOUND' || code === 'EAI_AGAIN')) {
       return { ok: true, host, unresolvedForProxy: true };
     }
     throw err;
@@ -250,18 +272,22 @@ export async function verifyOutboundUrlSafety(urlStr, opts = {}) {
     .filter(Boolean);
 
   if (addresses.length === 0) {
-    if (opts.allowUnresolvedForProxy) {
-      return { ok: true, host, unresolvedForProxy: true };
-    }
     throw new Error(`DNS resolution returned no addresses for ${host}`);
   }
 
+  const allowFakeIp = Boolean(opts.allowProxyFakeIp ?? opts.allowUnresolvedForProxy);
+  const usableAddresses = [];
   for (const ip of addresses) {
     if (isBlockedSsrfHost(ip) || isPrivateOrReservedIp(ip)) {
+      if (allowFakeIp && isClashFakeIp(ip)) continue;
       throw new Error(`Blocked DNS-resolved private/loopback/metadata IP for ${host} (SSRF / DNS Rebinding protection)`);
     }
+    usableAddresses.push(ip);
   }
-  return { ok: true, host, resolvedAddresses: addresses };
+  if (usableAddresses.length === 0) {
+    return { ok: true, host, unresolvedForProxy: true, fakeIpForProxy: true };
+  }
+  return { ok: true, host, resolvedAddresses: usableAddresses };
 }
 
 export function assertNoSymlink(filePath, { expectDir = false } = {}) {
@@ -351,5 +377,172 @@ export async function atomicWriteFileExclusiveAsync(filePath, content, mode = 0o
   } catch (err) {
     await fs.promises.unlink(tmp).catch(() => {});
     throw err;
+  }
+}
+
+const LOCK_SLEEP_SAB = new Int32Array(new SharedArrayBuffer(4));
+const ACTIVE_LOCK_DEPTH = new Map();
+
+function lockSyncSleepMs(ms) {
+  if (ms <= 0) return;
+  try { Atomics.wait(LOCK_SLEEP_SAB, 0, 0, ms); } catch {}
+}
+
+function isLockPidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (err) { return err?.code === 'EPERM'; }
+}
+
+export function withCrossProcessConfigLock(targetFilePath, fn, opts = {}) {
+  const resolvedTarget = path.resolve(String(targetFilePath || ''));
+  const lockFile = `${resolvedTarget}.lock`;
+  const lockKey = process.platform === 'win32' ? lockFile.toLowerCase() : lockFile;
+  const currentDepth = ACTIVE_LOCK_DEPTH.get(lockKey) || 0;
+  if (currentDepth > 0) {
+    ACTIVE_LOCK_DEPTH.set(lockKey, currentDepth + 1);
+    let asyncHeld = false;
+    const dec = () => {
+      const left = (ACTIVE_LOCK_DEPTH.get(lockKey) || 1) - 1;
+      if (left <= 0) ACTIVE_LOCK_DEPTH.delete(lockKey);
+      else ACTIVE_LOCK_DEPTH.set(lockKey, left);
+    };
+    try {
+      const res = fn();
+      if (res && typeof res.then === 'function') { asyncHeld = true; return res.finally(dec); }
+      return res;
+    } finally {
+      if (!asyncHeld) dec();
+    }
+  }
+
+  const lockTimeoutMs = opts.lockTimeoutMs !== undefined ? Math.max(1, Number(opts.lockTimeoutMs) || 1) : 5000;
+  const staleTtlMs = opts.staleTtlMs !== undefined ? Math.max(1, Number(opts.staleTtlMs) || 1) : 10_000;
+  const lockDir = path.dirname(lockFile);
+  assertNoSymlink(lockDir, { expectDir: true });
+  fs.mkdirSync(lockDir, { recursive: true });
+  assertNoSymlink(lockDir, { expectDir: true });
+  assertNoSymlink(lockFile);
+
+  const nonce = crypto.randomBytes(12).toString('hex');
+  const deadline = Date.now() + lockTimeoutMs;
+  let acquired = false;
+  while (!acquired) {
+    assertNoSymlink(lockFile);
+    try {
+      const fd = fs.openSync(lockFile, 'wx', 0o600);
+      try { fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, nonce, acquiredAt: Date.now() }), 'utf8'); } finally { fs.closeSync(fd); }
+      acquired = true;
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err;
+      let stale = false;
+      try {
+        const st = fs.lstatSync(lockFile);
+        if (st.isSymbolicLink()) throw new Error(`Refusing symbolic link path: ${lockFile}`);
+        if (!st.isFile() || (typeof st.nlink === 'number' && st.nlink > 1)) {
+          throw new Error(`Refusing unsafe non-regular or hardlinked target: ${lockFile}`);
+        }
+        let rawText = '';
+        try { rawText = fs.readFileSync(lockFile, 'utf8'); } catch (readErr) {
+          if (readErr?.code === 'ENOENT') stale = true;
+          else throw readErr;
+        }
+        if (!stale) {
+          let parsed = null;
+          try { parsed = rawText ? JSON.parse(rawText) : null; } catch {}
+          const now = Date.now(), acquiredAt = Number(parsed?.acquiredAt), pid = Number(parsed?.pid);
+          const hasValidPid = Number.isInteger(pid) && pid > 0;
+          const pidAlive = hasValidPid ? (pid === process.pid ? true : isLockPidAlive(pid)) : false;
+          const ageMs = Number.isFinite(acquiredAt) ? now - acquiredAt : now - st.mtimeMs;
+          let staleMeta = null;
+          if (hasValidPid) {
+            if (!pidAlive && ((now - st.mtimeMs > 100) || ageMs > staleTtlMs)) {
+              stale = true;
+              staleMeta = { nonce: typeof parsed?.nonce === 'string' ? parsed.nonce : null, rawText, mtimeMs: st.mtimeMs };
+            }
+          } else if (ageMs > staleTtlMs || (now - st.mtimeMs > staleTtlMs)) {
+            stale = true;
+            staleMeta = { nonce: typeof parsed?.nonce === 'string' ? parsed.nonce : null, rawText, mtimeMs: st.mtimeMs };
+          }
+          if (stale && staleMeta) {
+            let unlinked = false;
+            const recoverLock = `${lockFile}.recover`, recoverNonce = crypto.randomBytes(8).toString('hex');
+            let recoverHeld = false;
+            try {
+              assertNoSymlink(recoverLock);
+              try {
+                const rfd = fs.openSync(recoverLock, 'wx', 0o600);
+                try { fs.writeFileSync(rfd, JSON.stringify({ pid: process.pid, nonce: recoverNonce, at: Date.now() }), 'utf8'); } finally { fs.closeSync(rfd); }
+                recoverHeld = true;
+              } catch (rErr) {
+                if (rErr?.code === 'EEXIST') {
+                  try {
+                    const rst = fs.lstatSync(recoverLock);
+                    if (!rst.isSymbolicLink() && Date.now() - rst.mtimeMs > 2000) {
+                      let rpid = 0;
+                      try { rpid = Number(JSON.parse(fs.readFileSync(recoverLock, 'utf8'))?.pid); } catch {}
+                      if (!Number.isInteger(rpid) || rpid <= 0 || !isLockPidAlive(rpid)) { try { fs.unlinkSync(recoverLock); } catch {} }
+                    }
+                  } catch {}
+                  continue;
+                }
+                throw rErr;
+              }
+              const stCheck = fs.lstatSync(lockFile);
+              if (stCheck.isSymbolicLink()) throw new Error(`Refusing symbolic link path: ${lockFile}`);
+              if (!stCheck.isFile()) continue;
+              const curRaw = fs.readFileSync(lockFile, 'utf8');
+              let curParsed = null;
+              try { curParsed = curRaw ? JSON.parse(curRaw) : null; } catch {}
+              const sameOwner = staleMeta.nonce !== null
+                ? curParsed?.nonce === staleMeta.nonce
+                : (curRaw === staleMeta.rawText && stCheck.mtimeMs === staleMeta.mtimeMs);
+              if (!sameOwner) continue;
+              const staleTmp = `${lockFile}.stale-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+              fs.renameSync(lockFile, staleTmp);
+              try { fs.unlinkSync(staleTmp); } catch {}
+              unlinked = true;
+            } catch (unlinkErr) {
+              if (unlinkErr?.code === 'ENOENT') unlinked = true;
+              else if (/symbolic link/i.test(String(unlinkErr?.message || ''))) throw unlinkErr;
+            } finally {
+              if (recoverHeld) {
+                try {
+                  const rParsed = JSON.parse(fs.readFileSync(recoverLock, 'utf8'));
+                  if (rParsed?.nonce === recoverNonce) fs.unlinkSync(recoverLock);
+                } catch {}
+              }
+            }
+            if (unlinked) continue;
+          }
+        }
+      } catch (statErr) {
+        if (statErr?.code === 'ENOENT') continue;
+        throw statErr;
+      }
+      if (Date.now() >= deadline) throw Object.assign(new Error('Config lock timeout'), { code: 'config_write_conflict' });
+      lockSyncSleepMs(Math.min(25, Math.max(10, deadline - Date.now())));
+    }
+  }
+
+  ACTIVE_LOCK_DEPTH.set(lockKey, 1);
+  let asyncHeld = false;
+  const release = () => {
+    const left = (ACTIVE_LOCK_DEPTH.get(lockKey) || 1) - 1;
+    if (left <= 0) ACTIVE_LOCK_DEPTH.delete(lockKey);
+    else ACTIVE_LOCK_DEPTH.set(lockKey, left);
+    if (left > 0) return;
+    try {
+      const st = fs.lstatSync(lockFile);
+      if (st.isSymbolicLink() || !st.isFile()) return;
+      const raw = fs.readFileSync(lockFile, 'utf8');
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed?.nonce === nonce) fs.unlinkSync(lockFile);
+    } catch {}
+  };
+  try {
+    const res = fn();
+    if (res && typeof res.then === 'function') { asyncHeld = true; return res.finally(release); }
+    return res;
+  } finally {
+    if (!asyncHeld) release();
   }
 }

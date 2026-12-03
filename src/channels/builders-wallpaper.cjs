@@ -52,7 +52,7 @@ const WALLPAPER_L2_HUD_FILES = Object.freeze([
   'vendor/wallpaper/wallpaper-hud.js',
 ]);
 
-function compileOrderedVendorGroup(rootDir, relList, prevCache) {
+function compileOrderedVendorGroup(rootDir, relList, prevCache, hashOnly = false) {
   const present = [];
   const sigParts = [];
   for (const rel of relList) {
@@ -68,22 +68,31 @@ function compileOrderedVendorGroup(rootDir, relList, prevCache) {
     return { sig: '', minBundle: '', codeHash: '' };
   }
   const sig = sigParts.join('|');
-  if (prevCache && prevCache.sig === sig && prevCache.codeHash && prevCache.minBundle) {
+  if (prevCache && prevCache.sig === sig && prevCache.codeHash && (hashOnly || prevCache.minBundle)) {
     return prevCache;
   }
-  const chunks = [];
   const hasVarsApplier = present.some((item) => item.rel === 'vendor/wallpaper/optics-vars-applier.js');
+  const rawSources = [];
   for (const item of present) {
     let src = fs.readFileSync(item.abs, 'utf8');
     if (hasVarsApplier && item.rel === 'vendor/wallpaper/runtime-dom.js') {
       src = src.replace(/\/\* WP_VARS_FALLBACK_START \*\/[\s\S]*?\/\* WP_VARS_FALLBACK_END \*\//g, 'null');
     }
+    rawSources.push(src);
+  }
+  const codeHash = (prevCache && prevCache.sig === sig && prevCache.codeHash)
+    ? prevCache.codeHash
+    : computeHash(rawSources.join('\n'));
+  if (hashOnly) {
+    return { sig, minBundle: '', codeHash };
+  }
+  const chunks = [];
+  for (const src of rawSources) {
     const minPart = minifySingleSource(src);
     if (minPart) chunks.push(minPart);
   }
   const minBundle = chunks.join(';\n');
-  const codeHash = minBundle ? computeHash(minBundle) : '';
-  return { sig, minBundle, codeHash };
+  return { sig, minBundle, codeHash: minBundle ? codeHash : '' };
 }
 
 function createWallpaperChannelBuilders({ rootDir, readConfig, bundleCache }) {
@@ -180,6 +189,12 @@ function createWallpaperChannelBuilders({ rootDir, readConfig, bundleCache }) {
     }
 
     const hashJson = serializeJsonForEval(codeHash);
+    const expectedRuntimeHash =
+      (buildOpts && typeof buildOpts.customClientSource === 'string') ||
+      (cfg && typeof cfg === 'object' && cfg.enabled === false)
+        ? ''
+        : getWallpaperRuntimeHash(buildOpts);
+    const runtimeHashJson = serializeJsonForEval(expectedRuntimeHash);
 
     return `(() => {
   try {
@@ -244,6 +259,8 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       [
         '__agPrismWallpaper',
         '__agPrismWallpaperFactory',
+        '__agPrismWallpaperRuntimeFactory',
+        '__agPrismWallpaperProcedural',
         '__agPrismWallpaperSettingsUi',
         '__agPrismWallpaperSettingsI18n',
         '__agPrismWpSettingsI18n',
@@ -301,7 +318,11 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       if (procMod && mounted && typeof mounted.attachProceduralEngine === 'function') {
         try { mounted.attachProceduralEngine(procMod); } catch {}
       }
-      try { mounted?.attachRuntimeModules?.(); } catch {}
+      const expectedRtHash = ${runtimeHashJson};
+      const rtFactory = window.__agPrismWallpaperRuntimeFactory || globalThis.__agPrismWallpaperRuntimeFactory;
+      if (typeof rtFactory === 'function' && (rtFactory.__prismRuntimeHash === targetHash || (expectedRtHash && rtFactory.__prismRuntimeHash === expectedRtHash))) {
+        try { mounted?.attachRuntimeModules?.(rtFactory); } catch {}
+      }
       try { mounted?.sync?.(); } catch {}
       mountSettingsSlot();
       return { ok: true, status: 'mounted', codeHash: targetHash };
@@ -316,6 +337,20 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     return { ok: false, status: 'error', channel: 'wallpaper', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
   }
   })()`;
+  }
+
+  function getWallpaperRuntimeHash(opts = null) {
+    let l1Hash = '';
+    if (opts && typeof opts.customRuntimeSource === 'string') {
+      const minRuntime = opts.customRuntimeSource ? minifySingleSource(opts.customRuntimeSource) : '';
+      l1Hash = minRuntime ? computeHash(minRuntime) : '';
+    } else {
+      _l1RuntimeCache = compileOrderedVendorGroup(rootDir, WALLPAPER_L1_RUNTIME_FILES, _l1RuntimeCache, true);
+      l1Hash = _l1RuntimeCache.codeHash;
+    }
+    if (!l1Hash) return '';
+    const baseAssets = readCompiledWallpaperAssets(opts);
+    return computeHash(`${l1Hash}\n${baseAssets.codeHash || ''}`);
   }
 
   // Ch7 L1 光学策展与程序化场景按需合包（仅壁纸开启或请求 runtime bundle 时通过 RPC 下发）
@@ -352,7 +387,8 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       const rtReady = (existingRtFactory && existingRtFactory.__prismRuntimeHash === targetHash) || (existingProc && existingProc.__prismRuntimeHash === targetHash);
       if (rtReady && client && !client.getDebugState?.()?.destroyed) {
         if (existingProc) { try { client.attachProceduralEngine?.(existingProc); } catch {} }
-        try { window.__agPrismWallpaper?.attachRuntimeModules?.(existingRtFactory); } catch {}
+        const okReuse = typeof client.attachRuntimeModules === 'function' ? client.attachRuntimeModules(existingRtFactory) : true;
+        if (okReuse === false) return { ok: false, status: 'runtime-attach-failed', codeHash: '' };
         return { ok: true, reused: true, codeHash: targetHash };
       }
       ;${minRuntime};
@@ -378,7 +414,9 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       if (procMod && client && typeof client.attachProceduralEngine === 'function') {
         try { client.attachProceduralEngine(procMod); } catch {}
       }
-      try { window.__agPrismWallpaper?.attachRuntimeModules?.(rtFactory); } catch {}
+      if (!client || client.getDebugState?.()?.destroyed) return { ok: false, status: 'missing-client', codeHash: '' };
+      const okAttach = typeof client.attachRuntimeModules === 'function' ? client.attachRuntimeModules(rtFactory) : true;
+      if (okAttach === false) return { ok: false, status: 'runtime-attach-failed', codeHash: '' };
       return { ok: true, status: 'mounted-runtime', codeHash: targetHash };
     };
 
@@ -462,6 +500,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
   return {
     shouldEnableWallpaper,
+    getWallpaperRuntimeHash,
     buildWallpaperExpression,
     buildWallpaperRuntimeExpression,
     buildWallpaperHudExpression,

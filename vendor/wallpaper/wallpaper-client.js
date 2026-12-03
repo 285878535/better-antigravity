@@ -9,10 +9,12 @@
   const HTML_ATTR = 'data-ag-prism-wallpaper';
   const HOLE_ATTR = 'data-ag-prism-wallpaper-hole';
   const LIVE_ATTR = 'data-ag-wp-live';
+  const TINT_ATTR = 'data-ag-wp-tint';
   const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype']);
   const MAX_RECIPES = 64;
   const NO_TR = [['translate', 'no'], ['data-no-translate', 'true'], ['data-ag-localization-skip', 'true'], ['data-agy-no-translate', 'true'], ['data-antigravity-zh-skip', '1'], ['data-ag-no-i18n', '']];
-  const L0_VARS = ['--ag-prism-wp-opacity', '--ag-prism-wp-blur', '--ag-prism-wp-filter', '--ag-prism-wp-blur-pad', '--ag-prism-wp-dim', '--ag-prism-wp-fit'];
+  const L0_GLOW = ['196,210,232,0.58', '176,192,220,0.48', '164,178,204,0.38', '148,162,188,0.28'].map((v, i) => ['--ag-wp-glow-' + i, `rgba(${v})`]);
+  const L0_VARS = ['opacity', 'blur', 'filter', 'blur-pad', 'dim', 'fit'].map((k) => '--ag-prism-wp-' + k).concat(L0_GLOW.map((p) => p[0]));
 
   const L0_FALLBACK_CSS = [
     '@property --ag-prism-wp-opacity{syntax:"<number>";inherits:false;initial-value:0.28}',
@@ -25,11 +27,11 @@
     'html[data-ag-prism-wallpaper="on"] #ag-prism-wallpaper-root{opacity:1;visibility:visible;}',
     '#ag-prism-wallpaper-root .ag-prism-wp-media{position:absolute;inset:calc(-1 * var(--ag-prism-wp-blur-pad,0px));width:calc(100% + 2 * var(--ag-prism-wp-blur-pad,0px));height:calc(100% + 2 * var(--ag-prism-wp-blur-pad,0px));object-fit:var(--ag-prism-wp-fit,cover);object-position:center;opacity:var(--ag-prism-wp-opacity,0.28);filter:var(--ag-prism-wp-filter,blur(4px));transform:translateZ(0);pointer-events:none;user-select:none;display:block;}',
     '#ag-prism-wallpaper-root .ag-prism-wp-dim{position:absolute;inset:0;pointer-events:none;background-color:rgba(8,10,14,var(--ag-prism-wp-dim,0.45));}',
-    'html[data-ag-prism-wallpaper="on"]:not([data-ag-prism-wallpaper-hole="1"])>body:not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"]){background:transparent !important;background-color:transparent !important;}',
-    'html[data-ag-prism-wallpaper="on"]:not([data-ag-prism-wallpaper-hole="1"]) :is(.agy-shell,.agy-inset-shell,.agy-sheet,[data-ag-cs-home-sheet="1"],[data-main-content-body]):not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"]){background:transparent !important;background-color:transparent !important;}',
-    'html[data-ag-prism-wallpaper="on"]:not([data-ag-prism-wallpaper-hole="1"]) [data-testid="plugin-theme-home-wallpaper"],html[data-ag-prism-wallpaper="on"]:not([data-ag-prism-wallpaper-hole="1"]) .ag-cs-ripple-host{display:none !important;visibility:hidden !important;opacity:0 !important;pointer-events:none !important;}',
-    'body[data-has-browser-hole="true"] #ag-prism-wallpaper-root,body[data-has-drawer-browser-hole="true"] #ag-prism-wallpaper-root,html[data-ag-prism-wallpaper-hole="1"] #ag-prism-wallpaper-root{display:none !important;visibility:hidden !important;opacity:0 !important;}',
-  ].join('\n');
+    'html[data-ag-prism-wallpaper="on"]:not([data-ag-prism-wallpaper-hole="1"])>body:not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"]){background:transparent!important;background-color:transparent!important;}',
+    'html[data-ag-prism-wallpaper="on"]:not([data-ag-prism-wallpaper-hole="1"]) :is(.agy-shell,.agy-inset-shell,.agy-sheet,[data-ag-cs-home-sheet="1"],[data-main-content-body]):not([data-has-browser-hole="true"]):not([data-has-drawer-browser-hole="true"]){background:transparent!important;background-color:transparent!important;}',
+    'html[data-ag-prism-wallpaper="on"]:not([data-ag-prism-wallpaper-hole="1"]) [data-testid="plugin-theme-home-wallpaper"],html[data-ag-prism-wallpaper="on"]:not([data-ag-prism-wallpaper-hole="1"]) .ag-cs-ripple-host{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;}',
+    'body[data-has-browser-hole="true"] #ag-prism-wallpaper-root,body[data-has-drawer-browser-hole="true"] #ag-prism-wallpaper-root,html[data-ag-prism-wallpaper-hole="1"] #ag-prism-wallpaper-root{display:none!important;visibility:hidden!important;opacity:0!important;}',
+  ].join('');
 
   const isObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
   const isFn = (v) => typeof v === 'function';
@@ -70,15 +72,8 @@
 
   function cleanRecipe(r) {
     if (!isObj(r)) return null;
-    return {
-      stage: oneOf(r.stage, STAGES, 'melt'), directorMood: oneOf(r.directorMood, M_IDS, 'auto'),
-      depthSandwich: normDS(r.depthSandwich, 'auto'), exposure: clamp(r.exposure, 0.05, 0.95, 0.4),
-      blurPx: clamp(r.blurPx, 0, 24, 0), focalMode: oneOf(r.focalMode, FOCALS, 'auto'),
-      selectedSwatchIndex: Math.floor(clamp(r.selectedSwatchIndex, 0, 3, 0)),
-      customized: Boolean(r.customized), updatedAt: Number.isFinite(Number(r.updatedAt)) ? Number(r.updatedAt) : 0,
-    };
+    return { stage: oneOf(r.stage, STAGES, 'melt'), directorMood: oneOf(r.directorMood, M_IDS, 'auto'), depthSandwich: normDS(r.depthSandwich, 'auto'), exposure: clamp(r.exposure, 0.05, 0.95, 0.4), blurPx: clamp(r.blurPx, 0, 24, 0), focalMode: oneOf(r.focalMode, FOCALS, 'auto'), selectedSwatchIndex: Math.floor(clamp(r.selectedSwatchIndex, 0, 3, 0)), customized: Boolean(r.customized), updatedAt: Number.isFinite(Number(r.updatedAt)) ? Number(r.updatedAt) : 0 };
   }
-
   function cleanRecipes(raw, prev) {
     const out = {};
     for (const src of [prev, raw]) {
@@ -86,114 +81,46 @@
       for (const k of Object.keys(src)) {
         if (!k || FORBIDDEN.has(k) || k.length > 320) continue;
         if (src[k] === null) { delete out[k]; continue; }
-        const c = cleanRecipe(src[k]);
-        if (c) out[k] = c;
+        const c = cleanRecipe(src[k]); if (c) out[k] = c;
       }
     }
     const keys = Object.keys(out);
-    if (keys.length > MAX_RECIPES) {
-      keys.sort((a, b) => (out[b].updatedAt || 0) - (out[a].updatedAt || 0));
-      for (let i = MAX_RECIPES; i < keys.length; i++) delete out[keys[i]];
-    }
+    if (keys.length > MAX_RECIPES) { keys.sort((a, b) => (out[b].updatedAt || 0) - (out[a].updatedAt || 0)); for (let i = MAX_RECIPES; i < keys.length; i++) delete out[keys[i]]; }
     return out;
   }
-
-  function defSlot(isLight) {
-    return {
-      source: { kind: 'builtin', builtinId: isLight ? 'daylight-blinds' : 'obsidian-caustics', path: '', steamId: '', assetId: '' },
-      fit: 'cover', stage: 'melt', directorMood: 'auto', preset: 'balanced', vibe: 'ambient',
-      exposure: isLight ? 0.34 : 0.4, blurPx: 0, dimOverlay: 0.45,
-      advanced: {
-        wcagLock: true, zonalReadingMask: isLight ? 0.92 : 0.9, zonalSidebarTrans: isLight ? 0.62 : 0.64,
-        oklchTintStrength: isLight ? 0.08 : 0.1, selectedSwatchIndex: 0, mascotResonance: true,
-        focalMode: 'auto', depthSandwich: 'auto', surfaceCohesion: 0.75, filmGrain: true, brandResonance: true,
-        ambilight: true, homePlaque: true, bottomAura: true,
-      },
-    };
+  function defSlot(L) {
+    return { source: { kind: 'builtin', builtinId: L ? 'daylight-blinds' : 'obsidian-caustics', path: '', steamId: '', assetId: '' }, fit: 'cover', stage: 'melt', directorMood: 'auto', preset: 'balanced', vibe: 'ambient', exposure: L ? 0.34 : 0.4, blurPx: 0, dimOverlay: 0.45, advanced: { wcagLock: true, zonalReadingMask: L ? 0.92 : 0.9, zonalSidebarTrans: L ? 0.62 : 0.64, oklchTintStrength: L ? 0.08 : 0.1, selectedSwatchIndex: 0, mascotResonance: true, focalMode: 'auto', depthSandwich: 'auto', surfaceCohesion: 0.75, filmGrain: true, brandResonance: true, ambilight: true, homePlaque: true, bottomAura: true } };
   }
-
   function normSlot(raw, isLight, fb) {
-    const def = defSlot(isLight), src = isObj(raw) ? raw : {}, adv = isObj(src.advanced) ? src.advanced : {}, sSrc = isObj(src.source) ? src.source : {};
-    const da = def.advanced;
-    const a = {
-      wcagLock: bool(adv.wcagLock, da.wcagLock),
-      zonalReadingMask: clamp(adv.zonalReadingMask, 0.35, 0.96, da.zonalReadingMask),
-      zonalSidebarTrans: clamp(adv.zonalSidebarTrans, 0.15, 0.95, da.zonalSidebarTrans),
-      oklchTintStrength: clamp(adv.oklchTintStrength, 0, 0.12, da.oklchTintStrength),
-      selectedSwatchIndex: Math.floor(clamp(adv.selectedSwatchIndex, 0, 3, 0)),
-      focalMode: oneOf(adv.focalMode, FOCALS, da.focalMode),
-      depthSandwich: normDS(adv.depthSandwich, da.depthSandwich),
-      surfaceCohesion: clamp(adv.surfaceCohesion, 0, 1, da.surfaceCohesion),
-      filmGrain: bool(adv.filmGrain, da.filmGrain),
-    };
+    const def = defSlot(isLight), src = isObj(raw) ? raw : {}, adv = isObj(src.advanced) ? src.advanced : {}, sSrc = isObj(src.source) ? src.source : {}, da = def.advanced;
+    const a = { wcagLock: bool(adv.wcagLock, da.wcagLock), zonalReadingMask: clamp(adv.zonalReadingMask, 0.35, 0.96, da.zonalReadingMask), zonalSidebarTrans: clamp(adv.zonalSidebarTrans, 0.15, 0.95, da.zonalSidebarTrans), oklchTintStrength: clamp(adv.oklchTintStrength, 0, 0.12, da.oklchTintStrength), selectedSwatchIndex: Math.floor(clamp(adv.selectedSwatchIndex, 0, 3, 0)), focalMode: oneOf(adv.focalMode, FOCALS, da.focalMode), depthSandwich: normDS(adv.depthSandwich, da.depthSandwich), surfaceCohesion: clamp(adv.surfaceCohesion, 0, 1, da.surfaceCohesion), filmGrain: bool(adv.filmGrain, da.filmGrain) };
     for (const k of ADV_BOOLS) a[k] = bool(adv[k], true);
-    return {
-      source: {
-        kind: oneOf(sSrc.kind, ['local', 'steam', 'builtin', 'none'], fb?.mediaPath ? 'local' : def.source.kind),
-        builtinId: oneOf(sSrc.builtinId, B_IDS, def.source.builtinId),
-        path: str(sSrc.path, fb?.mediaPath || ''), steamId: str(sSrc.steamId), assetId: str(sSrc.assetId),
-      },
-      fit: src.fit === 'contain' ? 'contain' : 'cover',
-      stage: oneOf(src.stage, STAGES, def.stage),
-      directorMood: oneOf(src.directorMood, M_IDS, def.directorMood),
-      preset: oneOf(src.preset, ['focus', 'balanced', 'airy', 'custom'], def.preset),
-      vibe: oneOf(src.vibe, ['static', 'ambient', 'reactive'], def.vibe),
-      exposure: clamp(src.exposure ?? fb?.opacity, 0.05, 0.95, def.exposure),
-      blurPx: clamp(src.blurPx ?? fb?.blurPx, 0, 24, def.blurPx),
-      dimOverlay: clamp(src.dimOverlay ?? fb?.dimOverlay, 0, 0.85, def.dimOverlay),
-      mediaUrl: str(src.mediaUrl), mediaType: oneOf(src.mediaType, ['image', 'video', 'scene', 'live-scene'], ''), advanced: a,
-    };
+    return { source: { kind: oneOf(sSrc.kind, ['local', 'steam', 'builtin', 'none'], fb?.mediaPath ? 'local' : def.source.kind), builtinId: oneOf(sSrc.builtinId, B_IDS, def.source.builtinId), path: str(sSrc.path, fb?.mediaPath || ''), steamId: str(sSrc.steamId), assetId: str(sSrc.assetId) }, fit: src.fit === 'contain' ? 'contain' : 'cover', stage: oneOf(src.stage, STAGES, def.stage), directorMood: oneOf(src.directorMood, M_IDS, def.directorMood), preset: oneOf(src.preset, ['focus', 'balanced', 'airy', 'custom'], def.preset), vibe: oneOf(src.vibe, ['static', 'ambient', 'reactive'], def.vibe), exposure: clamp(src.exposure ?? fb?.opacity, 0.05, 0.95, def.exposure), blurPx: clamp(src.blurPx ?? fb?.blurPx, 0, 24, def.blurPx), dimOverlay: clamp(src.dimOverlay ?? fb?.dimOverlay, 0, 0.85, def.dimOverlay), mediaUrl: str(src.mediaUrl), mediaType: oneOf(src.mediaType, ['image', 'video', 'scene', 'live-scene'], ''), advanced: a };
   }
-
-  const mergeSlot = (prev, next) => (isObj(next) ? {
-    ...prev, ...next,
-    source: isObj(next.source) ? next.source : prev?.source,
-    advanced: isObj(next.advanced) ? { ...prev?.advanced, ...next.advanced } : prev?.advanced,
-  } : prev);
-
+  const mergeSlot = (prev, next) => (isObj(next) ? { ...prev, ...next, source: isObj(next.source) ? next.source : prev?.source, advanced: isObj(next.advanced) ? { ...prev?.advanced, ...next.advanced } : prev?.advanced } : prev);
   function normalizeWallpaperConfig(raw, prev) {
     const p = prev || {}, n = isObj(raw) ? raw : {}, hasV2 = isObj(n.slots), isV2 = Number(n.schemaVersion) >= 2 || hasV2;
-    const mPath = str(n.mediaPath, str(p.mediaPath));
-    const mType = oneOf(n.mediaType, ['image', 'video', 'scene', 'live-scene', ''], p.mediaType || '');
-    const mUrl = str(n.mediaUrl, str(p.mediaUrl));
-    const liveScene = hasOwn(n, 'liveScene')
-      ? (isObj(n.liveScene) ? { ...n.liveScene } : null)
-      : (isObj(p.liveScene) && mType === 'live-scene' ? { ...p.liveScene } : null);
+    const mPath = str(n.mediaPath, str(p.mediaPath)), mType = oneOf(n.mediaType, ['image', 'video', 'scene', 'live-scene', ''], p.mediaType || ''), mUrl = str(n.mediaUrl, str(p.mediaUrl));
+    const liveScene = hasOwn(n, 'liveScene') ? (isObj(n.liveScene) ? { ...n.liveScene } : null) : (isObj(p.liveScene) && mType === 'live-scene' ? { ...p.liveScene } : null);
     const leg = { mediaPath: mPath, opacity: n.opacity ?? p.opacity, blurPx: n.blurPx ?? p.blurPx, dimOverlay: n.dimOverlay ?? p.dimOverlay };
-    const dark = normSlot(hasV2 ? mergeSlot(p.slots?.dark, n.slots.dark) : p.slots?.dark, false, isV2 ? null : leg);
-    const light = normSlot(hasV2 ? mergeSlot(p.slots?.light, n.slots.light) : p.slots?.light, true, null);
+    const dark = normSlot(hasV2 ? mergeSlot(p.slots?.dark, n.slots.dark) : p.slots?.dark, false, isV2 ? null : leg), light = normSlot(hasV2 ? mergeSlot(p.slots?.light, n.slots.light) : p.slots?.light, true, null);
     const hasRec = isObj(n.mediaRecipes), hasDel = hasRec && Object.values(n.mediaRecipes).some((v) => v === null);
     const mediaRecipes = hasRec ? cleanRecipes(n.mediaRecipes, hasDel ? p.mediaRecipes : null) : cleanRecipes(p.mediaRecipes, null);
     if (typeof n.resetRecipeKey === 'string' && n.resetRecipeKey && !FORBIDDEN.has(n.resetRecipeKey)) delete mediaRecipes[n.resetRecipeKey];
     const rawP = isObj(n.mediaPresets) ? n.mediaPresets : p.mediaPresets, mediaPresets = {};
     if (isObj(rawP)) for (const k of Object.keys(rawP)) if (k && !FORBIDDEN.has(k) && isObj(rawP[k])) mediaPresets[k] = { ...rawP[k] };
     return {
-      version: 1, schemaVersion: isV2 ? 2 : (p.schemaVersion || 1),
-      enabled: bool(n.enabled, Boolean(p.enabled)),
-      preWallpaperTheme: oneOf(n.preWallpaperTheme, ['auto', 'dark', 'light', ''], p.preWallpaperTheme || ''),
-      syncLightDarkSlot: bool(n.syncLightDarkSlot, bool(p.syncLightDarkSlot, false)),
-      adaptiveTint: bool(n.adaptiveTint, bool(p.adaptiveTint, true)),
-      pauseOnBlur: bool(n.pauseOnBlur, bool(p.pauseOnBlur, true)),
-      peekHotkey: str(n.peekHotkey).trim() || p.peekHotkey || 'Alt+Shift+P',
-      slots: { dark, light },
-      slotMediaUrls: objOr(n.slotMediaUrls, p.slotMediaUrls, {}),
-      slotMediaMeta: objOr(n.slotMediaMeta, p.slotMediaMeta, {}),
-      slotMediaTypes: objOr(n.slotMediaTypes, p.slotMediaTypes, {}),
-      steam: objOr(n.steam, p.steam, { authorizedRoot: '', filter: 'all' }),
-      library: objOr(n.library, p.library, { recent: [], favorites: [] }),
-      mediaRecipes, mediaPresets,
-      mediaPath: mPath, mediaType: mType, mediaUrl: mUrl,
-      ...(liveScene ? { liveScene } : { liveScene: null }),
-      opacity: clamp(n.opacity, 0.05, 0.95, p.opacity ?? 0.28),
-      blurPx: clamp(n.blurPx, 0, 24, p.blurPx ?? 0),
-      dimOverlay: clamp(n.dimOverlay, 0, 0.85, p.dimOverlay ?? 0.45),
-      convOverlay: normConv(n.convOverlay, p.convOverlay ?? null),
-      fit: oneOf(n.fit, ['cover', 'contain'], p.fit || 'cover'),
-      rev: Number.isFinite(Number(n.rev)) ? Number(n.rev) : (p.rev || 0),
-      serverRunning: bool(n.serverRunning, Boolean(p.serverRunning)),
-      studioBaseUrl: str(n.studioBaseUrl, str(p.studioBaseUrl)),
-      masterAssets: objOr(n.masterAssets, p.masterAssets, {}),
-      mediaError: str(n.mediaError), _hasV2: isV2,
+      version: 1, schemaVersion: isV2 ? 2 : (p.schemaVersion || 1), enabled: bool(n.enabled, Boolean(p.enabled)),
+      preWallpaperTheme: oneOf(n.preWallpaperTheme, ['auto', 'dark', 'light', ''], p.preWallpaperTheme || ''), syncLightDarkSlot: bool(n.syncLightDarkSlot, bool(p.syncLightDarkSlot, false)),
+      adaptiveTint: bool(n.adaptiveTint, bool(p.adaptiveTint, true)), pauseOnBlur: bool(n.pauseOnBlur, bool(p.pauseOnBlur, true)),
+      peekHotkey: str(n.peekHotkey).trim() || p.peekHotkey || 'Alt+Shift+P', slots: { dark, light },
+      slotMediaUrls: objOr(n.slotMediaUrls, p.slotMediaUrls, {}), slotMediaMeta: objOr(n.slotMediaMeta, p.slotMediaMeta, {}), slotMediaTypes: objOr(n.slotMediaTypes, p.slotMediaTypes, {}),
+      steam: objOr(n.steam, p.steam, { authorizedRoot: '', filter: 'all' }), library: objOr(n.library, p.library, { recent: [], favorites: [] }), mediaRecipes, mediaPresets,
+      mediaPath: mPath, mediaType: mType, mediaUrl: mUrl, liveScene: liveScene || null,
+      opacity: clamp(n.opacity, 0.05, 0.95, p.opacity ?? 0.28), blurPx: clamp(n.blurPx, 0, 24, p.blurPx ?? 0), dimOverlay: clamp(n.dimOverlay, 0, 0.85, p.dimOverlay ?? 0.45),
+      convOverlay: normConv(n.convOverlay, p.convOverlay ?? null), fit: oneOf(n.fit, ['cover', 'contain'], p.fit || 'cover'),
+      rev: Number.isFinite(Number(n.rev)) ? Number(n.rev) : (p.rev || 0), serverRunning: bool(n.serverRunning, Boolean(p.serverRunning)),
+      studioBaseUrl: str(n.studioBaseUrl, str(p.studioBaseUrl)), masterAssets: objOr(n.masterAssets, p.masterAssets, {}), mediaError: str(n.mediaError), _hasV2: isV2,
     };
   }
 
@@ -223,18 +150,14 @@
       if (disposed) return Promise.resolve({ ok: false, offline: true, code: 'bridge-disposed', error: 'Wallpaper bridge disposed' });
       const fn = isFn(win.__agPrismWallpaperCall) ? win.__agPrismWallpaperCall : null;
       if (!fn) return Promise.resolve({ ok: false, offline: true, code: 'bridge-offline', error: 'Wallpaper daemon bridge offline' });
-      const id = seq++, ms = action === 'pick-media' ? 125000 : ((action === 'select-steam' || action === 'we-scene-switch-mode' || action === 'we-scene-render') ? 30000 : 10000);
+      const id = seq++, ms = action === 'pick-media' ? 125000 : (action === 'select-steam' || action === 'we-scene-switch-mode' || action === 'we-scene-render' ? 30000 : 10000);
       return new Promise((res) => {
-        const t = setTimeout(() => {
-          if (pending.delete(id)) res({ ok: false, timeout: true, code: 'rpc-timeout', error: 'Wallpaper request timed out' });
-        }, ms);
+        const t = setTimeout(() => { if (pending.delete(id)) res({ ok: false, timeout: true, code: 'rpc-timeout', error: 'Wallpaper request timed out' }); }, ms);
         pending.set(id, { r: res, t, a: action });
         try {
           const ret = fn(JSON.stringify({ id, action, payload: payload || {} }));
           if (ret && isFn(ret.then)) ret.then((v) => resolve(id, v), (e) => resolve(id, { ok: false, code: 'rpc-error', error: String(e?.message || e) }));
-        } catch (e) {
-          resolve(id, { ok: false, code: 'rpc-error', error: String(e?.message || e) });
-        }
+        } catch (e) { resolve(id, { ok: false, code: 'rpc-error', error: String(e?.message || e) }); }
       });
     }
 
@@ -245,28 +168,20 @@
 
     function dispose() {
       disposed = true;
-      for (const [id, ent] of pending.entries()) {
-        pending.delete(id);
-        if (ent.t) { try { clearTimeout(ent.t); } catch {} }
-        try { ent.r({ ok: false, offline: true, code: 'bridge-disposed' }); } catch {}
-      }
+      for (const [id, ent] of pending.entries()) { pending.delete(id); if (ent.t) { try { clearTimeout(ent.t); } catch {} } try { ent.r({ ok: false, offline: true, code: 'bridge-disposed' }); } catch {} }
     }
 
+    const c1 = (a, p) => call(a, p || {});
     const bridge = {
       call, resolve, isOnline, dispose,
       getConfig: () => callFb('get-config', 'get-state', {}),
       getState: () => callFb('get-state', 'get-config', {}),
       saveConfig: (p) => callFb('save-config', 'set-config', p || {}),
       setConfig: (p) => callFb('set-config', 'save-config', p || {}),
-      pickMedia: (o) => call('pick-media', o || {}),
-      clearMedia: () => call('clear-media', {}),
-      resetMediaPreset: (o) => call('reset-media-preset', o || {}),
-      getMediaBlob: (o) => call('get-media-blob', o || {}),
-      requestRuntimeBundle: () => call('request-runtime-bundle', {}),
-      requestHudBundle: () => call('request-hud-bundle', {}),
-      requestSceneBundle: () => call('request-scene-bundle', {}),
-      dispatchUi: (p) => call('dispatch-ui', p || {}),
-      status: () => call('status', {}),
+      pickMedia: (o) => c1('pick-media', o), clearMedia: () => c1('clear-media'),
+      resetMediaPreset: (o) => c1('reset-media-preset', o), getMediaBlob: (o) => c1('get-media-blob', o),
+      requestRuntimeBundle: () => c1('request-runtime-bundle'), requestHudBundle: () => c1('request-hud-bundle'),
+      requestSceneBundle: () => c1('request-scene-bundle'), dispatchUi: (p) => c1('dispatch-ui', p), status: () => c1('status'),
     };
     try { win.__agPrismWallpaperBridge = bridge; win.__agPrismWallpaperResolve = resolve; } catch {}
     return bridge;
@@ -282,12 +197,13 @@
     const bridge = opts.bridge || createWallpaperBridge(win, (cfg) => { if (!destroyed) applyConfig(cfg); });
     const subs = new Set(), qCmds = [];
     let state = normalizeWallpaperConfig({ enabled: false });
-    let destroyed = false, winBlurred = false, l1 = null, rtReq = false, lastError = '', lastConfigMutSeq = -1, applyEpoch = 0;
+    let destroyed = false, winBlurred = false, l1 = null, l1Factory = null, l1Hash = '', rtReq = false, pendHot = false, pendCfg = null, lastError = '', lastConfigMutSeq = -1, applyEpoch = 0;
     try { if (isFn(doc.hasFocus) && doc.hasFocus() === false) winBlurred = true; } catch {}
 
     let l0Root = null, l0Dim = null, l0Media = null, l0Tag = '', l0Src = '', l0Sheet = null;
 
     const notify = () => { const snap = getState(); for (const fn of subs) { try { fn(snap); } catch {} } };
+    const emitL0Vars = (on) => { try { const CE = win.CustomEvent || (typeof CustomEvent === 'function' ? CustomEvent : null), d = { detail: on ? { tint: '1', l0: true } : { tint: '0', persona: null, overlayBg: '', overlayFg: '', l0: true } }; win.dispatchEvent?.(CE ? new CE('ag-prism-wp-vars-updated', d) : { type: 'ag-prism-wp-vars-updated', ...d }); } catch {} };
     const isHole = () => Boolean(doc.body && (doc.body.getAttribute?.('data-has-browser-hole') === 'true' || doc.body.getAttribute?.('data-has-drawer-browser-hole') === 'true'));
     const detectSlotKey = () => 'dark';
     const getEffSlot = () => 'dark';
@@ -309,7 +225,7 @@
         const SC = win.CSSStyleSheet || (typeof CSSStyleSheet === 'function' ? CSSStyleSheet : null);
         if (SC && isFn(SC.prototype?.replaceSync) && 'adoptedStyleSheets' in doc && doc.adoptedStyleSheets && isFn(doc.adoptedStyleSheets[Symbol.iterator])) {
           if (!l0Sheet) {
-            const s = new SC(); s.replaceSync(L0_FALLBACK_CSS);
+            const s = new SC(); s.__agWpSheet = 1; s.replaceSync(L0_FALLBACK_CSS);
             const cur = Array.from(doc.adoptedStyleSheets);
             doc.adoptedStyleSheets = cur.includes(s) ? cur : cur.concat(s);
             l0Sheet = s;
@@ -333,12 +249,14 @@
         try { doc.getElementById?.(STYLE_ID)?.remove?.(); } catch {}
         const h = doc.documentElement;
         if (h) {
-          h.removeAttribute?.(HTML_ATTR); h.removeAttribute?.(HOLE_ATTR); h.removeAttribute?.(LIVE_ATTR); h.removeAttribute?.('data-ag-wp-bright-veil');
+          for (const k of [HTML_ATTR, HOLE_ATTR, LIVE_ATTR, TINT_ATTR, 'data-ag-wp-bright-veil']) h.removeAttribute?.(k);
           for (const k of L0_VARS) h.style?.removeProperty?.(k);
         }
         doc.body?.style?.removeProperty?.('--ag-prism-wp-conv-scrim');
+        emitL0Vars(false);
       }
     }
+    const setP = (el, pairs) => { if (el?.style?.setProperty) for (const [k, v] of pairs) el.style.setProperty(k, v); };
 
     function renderL0() {
       if (destroyed || l1) return;
@@ -362,8 +280,9 @@
       if (html) {
         html.setAttribute(HTML_ATTR, 'on');
         html.removeAttribute?.('data-ag-wp-bright-veil');
-        if (hole) { html.setAttribute(HOLE_ATTR, '1'); html.removeAttribute?.(LIVE_ATTR); }
-        else { html.removeAttribute?.(HOLE_ATTR); html.setAttribute(LIVE_ATTR, 'dark'); }
+        setP(html, L0_GLOW);
+        if (hole) { html.setAttribute(HOLE_ATTR, '1'); html.removeAttribute?.(LIVE_ATTR); html.removeAttribute?.(TINT_ATTR); }
+        else { html.removeAttribute?.(HOLE_ATTR); html.setAttribute(LIVE_ATTR, 'dark'); html.setAttribute(TINT_ATTR, '1'); }
       }
       const wantTag = mType === 'video' ? 'VIDEO' : 'IMG';
       if (!l0Media || l0Tag !== wantTag || l0Src !== url) {
@@ -387,7 +306,6 @@
       const blur = clamp(state._hasV2 ? slot.blurPx : state.blurPx, 0, 24, 0);
       const op = String(clamp(state._hasV2 ? slot.exposure : state.opacity, 0.05, 0.95, 0.28));
       const dimVal = String(clamp(state.dimOverlay, 0, 0.85, 0.45)), fitVal = state.fit === 'contain' ? 'contain' : 'cover';
-      const setP = (el, pairs) => { if (el?.style?.setProperty) for (const [k, v] of pairs) el.style.setProperty(k, v); };
       const wpPairs = [['--ag-prism-wp-opacity', op], ['--ag-prism-wp-blur', `${blur}px`], ['--ag-prism-wp-filter', blur > 0 ? `blur(${blur}px)` : 'none'], ['--ag-prism-wp-blur-pad', `${blur > 0 ? Math.min(48, Math.ceil(blur * 2)) : 0}px`], ['--ag-prism-wp-fit', fitVal]];
       setP(l0Root, [...wpPairs, ['--ag-prism-wp-dim', dimVal]]);
       setP(l0Media, wpPairs);
@@ -405,35 +323,57 @@
         if (hole || doc.hidden || ppOpen || (state.pauseOnBlur !== false && winBlurred)) l0Media.pause?.();
         else l0Media.play?.()?.catch?.(() => {});
       }
+      emitL0Vars(!hole);
       notify();
+    }
+
+    function failL1(err, nL1) {
+      try { (nL1 || l1)?.destroy?.(); } catch {}
+      l1 = l1Factory = null; l1Hash = ''; pendHot = rtReq = false; pendCfg = null;
+      lastError = String(err?.message || err || 'l1-err').slice(0, 120);
+      try { win?.console?.warn?.('[prism-wp] L1->L0:', lastError); } catch {}
+      if (state.enabled) renderL0(); else unmountL0(true);
     }
 
     function ensureL1() {
       if (destroyed) return null;
-      if (l1) return l1;
       const f = getFactory();
       if (isFn(f)) { attachRuntimeModules(f); return l1; }
+      if (l1) return l1;
       if (state.enabled && !rtReq && bridge.isOnline()) {
         rtReq = true;
+        const onFb = () => { rtReq = false; if (!destroyed && !l1 && pendHot && state.enabled) { pendHot = false; pendCfg = null; renderL0(); } };
         void bridge.requestRuntimeBundle().then((res) => {
+          if (destroyed) { rtReq = pendHot = false; pendCfg = null; return; }
           const f2 = getFactory();
-          if (!destroyed && !l1 && isFn(f2)) attachRuntimeModules(f2);
-          if (!l1 && (!res || !res.ok || res.status === 'deferred')) rtReq = false;
-        }).catch?.(() => { rtReq = false; });
+          if (!l1 && isFn(f2)) { attachRuntimeModules(f2); return; }
+          if (!l1 && (!res || !res.ok || res.status === 'deferred' || !bridge.isOnline() || pendHot)) onFb();
+        }).catch?.(onFb);
       }
       return null;
     }
 
     function attachRuntimeModules(fOrMod) {
-      if (destroyed || l1) return Boolean(l1);
+      if (destroyed) return false;
       const f = isFn(fOrMod) ? fOrMod : (isFn(fOrMod?.createWallpaperRuntime) ? fOrMod.createWallpaperRuntime : null) || getFactory();
       if (!isFn(f)) return false;
-      unmountL0(false);
-      l1 = f({ window: win, document: doc, bridge, normalizeWallpaperConfig, initialState: state, initialWinBlurred: winBlurred, onNotify: notify });
-      if (lastError) l1.setLastError(lastError);
-      if (state.enabled) l1.applyConfig(state);
-      while (qCmds.length > 0) l1.handleCommand(qCmds.shift(), openHud);
-      return true;
+      const h = String(fOrMod?.__prismRuntimeHash || f.__prismRuntimeHash || '');
+      if (l1 && f === l1Factory && (!h || h === l1Hash)) return true;
+      const cfg = pendCfg || (l1 ? l1.getState?.() || state : state), prev = l1;
+      let nL1 = null;
+      try {
+        if (prev) { try { prev.destroy?.(); } catch {} l1 = l1Factory = null; l1Hash = ''; }
+        nL1 = f({ window: win, document: doc, bridge, normalizeWallpaperConfig, initialState: state, initialWinBlurred: winBlurred, onNotify: notify });
+        if (!nL1 || !isFn(nL1.applyConfig)) throw 0;
+        if (lastError) nL1.setLastError?.(lastError);
+        if (state.enabled) nL1.applyConfig(cfg);
+        l1 = nL1; l1Factory = f; l1Hash = h; pendHot = rtReq = false; pendCfg = null; unmountL0(false);
+        while (qCmds.length) l1.handleCommand?.(qCmds.shift(), openHud);
+        return true;
+      } catch (err) {
+        failL1(err, nL1);
+        return false;
+      }
     }
 
     function applyConfig(nextCfg) {
@@ -441,17 +381,16 @@
       const rawSeq = nextCfg.configMutSeq;
       if (rawSeq !== undefined && rawSeq !== null && rawSeq !== '') {
         const seq = Number(rawSeq);
-        if (Number.isFinite(seq)) {
-          if (seq < lastConfigMutSeq) return getState();
-          lastConfigMutSeq = seq;
-        }
+        if (Number.isFinite(seq)) { if (seq < lastConfigMutSeq) return getState(); lastConfigMutSeq = seq; }
       }
       if (bridge.isOnline() && lastError === 'bridge-offline') { lastError = ''; l1?.setLastError(''); }
       applyEpoch += 1;
       state = normalizeWallpaperConfig(nextCfg, state);
-      if (!state.enabled && !l1) { unmountL0(true); notify(); return getState(); }
+      if (!state.enabled && !l1) { pendHot = false; pendCfg = null; unmountL0(true); notify(); return getState(); }
       const rt = ensureL1();
-      if (rt) return rt.applyConfig(nextCfg);
+      if (rt) { pendHot = false; pendCfg = null; try { return rt.applyConfig(nextCfg); } catch (err) { failL1(err); return getState(); } }
+      if (state.enabled && !isFn(getFactory()) && bridge.isOnline()) { pendHot = true; pendCfg = nextCfg; notify(); return getState(); }
+      pendHot = false; pendCfg = null;
       renderL0();
       return getState();
     }
@@ -466,7 +405,7 @@
       if (patch.dimOverlay !== undefined) state.dimOverlay = sl.dimOverlay = clamp(patch.dimOverlay, 0, 0.85, state.dimOverlay);
       if ('convOverlay' in patch) state.convOverlay = normConv(patch.convOverlay, state.convOverlay);
       if (patch.fit === 'cover' || patch.fit === 'contain') state.fit = sl.fit = patch.fit;
-      if (state.enabled) renderL0();
+      if (state.enabled && !pendHot) renderL0();
     }
 
     async function refresh() {
@@ -491,7 +430,7 @@
     function sync(bootCfg) {
       if (destroyed) return;
       if (bootCfg && typeof bootCfg === 'object' && (hasOwn(bootCfg, 'mediaPath') || hasOwn(bootCfg, 'slots'))) applyConfig(bootCfg);
-      else if (state.enabled) { if (l1) { l1.syncHoleAvoidance(); l1.syncVideoPlayback(); } else renderL0(); }
+      else if (state.enabled) { if (l1) { l1.syncHoleAvoidance(); l1.syncVideoPlayback(); } else if (!pendHot) renderL0(); }
       if (bridge.isOnline()) void refresh();
     }
 
@@ -563,18 +502,19 @@
 
     function destroy() {
       if (destroyed) return;
-      destroyed = true; subs.clear(); qCmds.length = 0;
+      destroyed = true; pendHot = rtReq = false; pendCfg = null; subs.clear(); qCmds.length = 0;
       try { (win.__agPrismWallpaperHud || G.__agPrismWallpaperHud)?.destroy?.(); } catch {}
       try { if (win && '__agPrismWallpaperHud' in win) win.__agPrismWallpaperHud = null; } catch {}
       try { if ('__agPrismWallpaperHud' in G) G.__agPrismWallpaperHud = null; } catch {}
-      if (l1) { l1.destroy(); l1 = null; }
-      unmountL0(true); bridge.dispose();
+      const hadL1 = Boolean(l1);
+      if (l1) { l1.destroy(); l1 = l1Factory = null; l1Hash = ''; }
+      unmountL0(!hadL1); bridge.dispose();
     }
 
     const api = {
       sync, refresh, applyConfig, previewVisualVars, resetMediaPreset,
       syncHoleAvoidance: () => (l1 ? l1.syncHoleAvoidance() : isHole()),
-      syncVideoPlayback: () => { if (l1) l1.syncVideoPlayback(); else if (state.enabled) renderL0(); },
+      syncVideoPlayback: () => { if (l1) l1.syncVideoPlayback(); else if (state.enabled && !pendHot) renderL0(); },
       shouldPauseVideo: () => (l1 ? l1.shouldPauseVideo() : true),
       setPeek: (a) => (ensureL1() ? l1.setPeek(a) : false),
       setSplit: (a, p) => (ensureL1() ? l1.setSplit(a, p) : false),

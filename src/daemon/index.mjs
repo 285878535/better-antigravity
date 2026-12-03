@@ -297,8 +297,20 @@ export class PrismDaemon extends PrismDaemonCompatBase {
       });
     this.channelOrchestrator.services.attachWallpaperStudioServer(this.wallpaperStudioServer);
 
+    const useDynamicPollInterval = opts.pollIntervalMs === undefined || opts.dynamicPollInterval === true;
+    const getPollIntervalMs = useDynamicPollInterval
+      ? () => {
+          try {
+            const v = this._cdp?.readConfig?.()?.pollIntervalMs;
+            if (typeof v === 'number' && Number.isInteger(v) && v >= 500 && v <= 60000) return v;
+          } catch {}
+          return readCliPollIntervalMs(this._rootDir);
+        }
+      : null;
+
     this.daemonLoop = new DaemonLoop({
       pollIntervalMs,
+      getPollIntervalMs,
       enabledCheck,
       pendingRunInBgMarkerPath,
       getRootDir: () => this._rootDir,
@@ -549,7 +561,7 @@ function resolveCliShardedBundleCachePath(rootDir, gitRepoDir) {
 
 export function readCliPollIntervalMs(rootDir) {
   try {
-    const raw = JSON.parse(fs.readFileSync(path.join(rootDir || DEFAULT_ROOT_DIR, 'config.json'), 'utf8'));
+    const raw = JSON.parse(fs.readFileSync(path.join(rootDir || DEFAULT_ROOT_DIR, 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
     const v = raw && typeof raw === 'object' ? raw.pollIntervalMs : undefined;
     if (typeof v === 'number' && Number.isInteger(v) && v >= 500 && v <= 60000) return v;
   } catch {}
@@ -564,6 +576,7 @@ export function runDaemonCli(argv = process.argv) {
     rootDir: cli.rootDir,
     gitRepoDir: cli.gitRepoDir,
     overridePort: cli.port,
+    dynamicPollInterval: true,
     ...(cfgPollMs !== undefined ? { pollIntervalMs: cfgPollMs } : {}),
     ...(shardedCachePath ? { bundleCachePath: shardedCachePath } : {}),
   });

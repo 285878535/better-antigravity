@@ -4,11 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { getDefaultArchiveDir } from '../../sidecars/daemon/conversation-archive.mjs';
+import { invalidateAllProxyFetchCaches, parseProxyUrl, validateProxyUrl } from '../../sidecars/daemon/proxy-fetch.mjs';
 import { assertNotSymlinkSync, writeFileAtomicSync } from './fs-atomic.mjs';
+import { withCrossProcessConfigLock } from './llm-legacy-sync.mjs';
 import { createSnapshot, diffSnapshot, listSnapshots, restoreSnapshot } from './config-snapshot-service.mjs';
 import { clearAiModuleApiKeys, disableModule, enableModule, getDlcLifecycleStatus, getModulesCatalog, readDockWidthPx, setModuleDlcEnabled, undoModuleDisable } from './module-lifecycle-service.mjs';
 import { createLlmProfilesService } from './llm-profiles-service.mjs';
 import { resolveWallpaperLifecycleOptions, stopWallpaperRuntime } from './wallpaper-runtime-lifecycle.mjs';
+import { detectActiveThemeFromConfig } from './wallpaper-theme-rpc.mjs';
 import { formatDockHumanError } from './dock-human-errors.mjs';
 import { isAutomatedTestRuntime } from './pid-lock.mjs';
 
@@ -16,16 +19,20 @@ const require = createRequire(import.meta.url);
 const { CONFIG_SCHEMA, DEFAULT_CONFIG, reconcileConfigAliases, validateConfigEntry } = require('../config/schema.cjs');
 const LLM_CACHE = new Map();
 const RESET_SNAPSHOTS = new Map();
+const WP_LIFECYCLE_GEN = new Map();
+const WP_LIFECYCLE_CHAIN = new Map();
+const DOCK_TAB_ORDER = ['wallpaper', 'mascot', 'ai'];
 const SENSITIVE_KEY = /(?:key|token|secret|password|auth)/i;
 const FAILURE_CODES = /^[a-z][a-z0-9_-]{0,63}$/i;
-const LEGACY_RESET_KEYS = (
+const LEGACY_RESET_KEYS = [...new Set((
   'language palette themeOverride lightPreset darkAuraStyle motionLevel performanceMode targetFps ' +
   'telemetryModule telemetryQuotaMode effortSliderModule effortMemory periodicModelPicker thoughtTranslate thoughtTrigger thoughtView ' +
   'homeLayout homeRipple homeGlow convRipple composerRestyle placeholderStyle mascot logoInk sidebarRestyle sidebarCompact ' +
-  'sidebarNavFold projectPartitions smoothCaret scrollBottomMotion contextMenu accentTone cornerStyle chatFont codeFont ' +
-  'codeLigatures ambientIntensity darkAura omniModule linkTarget sidebarStudio hostLocalization autoUpdate updateChannel ' +
-  'autoArchiveOnExit pollIntervalMs themeId showDownloadableContent hiddenDockTabs prismDockPinned'
-).split(' ');
+  'sidebarNavFold projectPartitions smoothCaret scrollBottomMotion contextMenu accentTone cornerStyle uiFontSize userBubbleStyle ' +
+  'permissionIconTone chatFont chatFontCustom codeFont codeFontCustom codeLigatures ambientIntensity darkAura omniModule linkTarget ' +
+  'sidebarStudio hostLocalization autoUpdate updateChannel autoArchiveOnExit pollIntervalMs themeId showDownloadableContent ' +
+  'hiddenDockTabs prismDockPinned'
+).split(' '))];
 
 const isObject = (value) => Boolean(value && typeof value === 'object' && !Array.isArray(value));
 const validPreference = (key, value) => !SENSITIVE_KEY.test(key) && validateConfigEntry(key, value);
@@ -144,19 +151,41 @@ function resolveLegacyConfigDir(ctx, configDir) {
   return path.resolve(ctx.legacyConfigDir || ctx.rpc?.legacyConfigDir || defaultLegacyDir);
 }
 
+function resolveServices(ctx) {
+  return ctx?.channelServices || ctx?.rpc?.channelOrchestrator?.services || null;
+}
+
+function resolveLogger(ctx) {
+  if (typeof ctx?.logger?.log === 'function') return (m) => ctx.logger.log(m);
+  if (typeof ctx?.rpc?.channelOrchestrator?._log === 'function') return (m) => ctx.rpc.channelOrchestrator._log(m);
+  if (typeof ctx?.channelServices?._log === 'function') return (m) => ctx.channelServices._log(m);
+  if (typeof ctx?.log === 'function') return (m) => ctx.log(m);
+  return null;
+}
+
 function getLlmService({ ctx, configDir }) {
   if (ctx.llmProfilesService) return ctx.llmProfilesService;
   const legacyConfigDir = resolveLegacyConfigDir(ctx, configDir);
   const cacheKey = JSON.stringify([configDir, legacyConfigDir]);
-  if (!LLM_CACHE.has(cacheKey)) {
-    const services = ctx.channelServices || ctx.rpc?.channelOrchestrator?.services;
-    LLM_CACHE.set(cacheKey, createLlmProfilesService({
+  const services = resolveServices(ctx);
+  const logger = resolveLogger(ctx);
+  let entry = LLM_CACHE.get(cacheKey);
+  if (!entry) {
+    const servicesRef = { current: services };
+    const loggerRef = { current: logger };
+    const service = createLlmProfilesService({
       configDir,
       legacyConfigDir,
-      onLegacyConfigSynced: () => services?.reloadLlmConfig?.(),
-    }));
+      logger: (msg) => loggerRef.current?.(msg),
+      onLegacyConfigSynced: () => servicesRef.current?.reloadLlmConfig?.(),
+    });
+    entry = { service, servicesRef, loggerRef };
+    LLM_CACHE.set(cacheKey, entry);
+  } else {
+    if (services) entry.servicesRef.current = services;
+    if (logger) entry.loggerRef.current = logger;
   }
-  return LLM_CACHE.get(cacheKey);
+  return entry.service;
 }
 
 export function refreshLegacyLlmState(ctx, configDir, thoughtMode) {
@@ -189,17 +218,139 @@ export function annotateDlcState(state, baseDir, cfg, configDir) {
 async function moduleResult(env, result, moduleId, enabled) {
   env.markConfig(result.config);
   if (moduleId === 'wallpaper') {
-    if (enabled) {
-      const services = env.ctx.rpc?.channelOrchestrator?.services;
-      if (services) {
-        services._wallpaperStopped = false;
-        void services.startWallpaperStudioServer?.()?.catch?.(() => {});
+    const key = env.baseDir || '';
+    const gen = (WP_LIFECYCLE_GEN.get(key) || 0) + 1;
+    WP_LIFECYCLE_GEN.set(key, gen);
+    const prev = WP_LIFECYCLE_CHAIN.get(key) || Promise.resolve();
+    const run = prev.catch(() => {}).then(async () => {
+      if (WP_LIFECYCLE_GEN.get(key) !== gen) return;
+      const services = resolveServices(env.ctx);
+      if (enabled) {
+        if (services) {
+          services._wallpaperStopped = false;
+          await services.startWallpaperStudioServer?.()?.catch?.(() => {});
+        }
+      } else {
+        await stopWallpaperRuntime(env.ctx, env.baseDir, env.getWeBridgeService);
       }
-    } else {
-      await stopWallpaperRuntime(env.ctx, env.baseDir, env.getWeBridgeService);
-    }
+    }).finally(() => {
+      if (WP_LIFECYCLE_CHAIN.get(key) === run) WP_LIFECYCLE_CHAIN.delete(key);
+    });
+    WP_LIFECYCLE_CHAIN.set(key, run);
+    await run;
   }
   return { ...result, refreshed: await env.refresh() };
+}
+
+async function syncFeaturesAndAiAfterConfigWrite(env, cfg, { persistIfChanged = true, preserveExplicitDisabledFeatures = false } = {}) {
+  const nextCfg = { ...cfg };
+  const hiddenSet = new Set(String(nextCfg.hiddenDockTabs || '').split(',').map((s) => s.trim()).filter(Boolean));
+  const prevFeatures = isObject(nextCfg.features) ? nextCfg.features : {};
+  let changed = false;
+  if (preserveExplicitDisabledFeatures) {
+    if (prevFeatures.ai === false && !hiddenSet.has('ai')) { hiddenSet.add('ai'); changed = true; }
+    if (prevFeatures.wallpaper === false && !hiddenSet.has('wallpaper')) { hiddenSet.add('wallpaper'); changed = true; }
+    if (changed) {
+      nextCfg.hiddenDockTabs = [
+        ...DOCK_TAB_ORDER.filter((t) => hiddenSet.has(t)),
+        ...[...hiddenSet].filter((t) => !DOCK_TAB_ORDER.includes(t)),
+      ].join(',');
+    }
+  }
+  const wantAi = !hiddenSet.has('ai');
+  const wantWp = !hiddenSet.has('wallpaper');
+  if (prevFeatures.ai !== wantAi || prevFeatures.wallpaper !== wantWp) {
+    nextCfg.features = { ...prevFeatures, ai: wantAi, wallpaper: wantWp };
+    changed = true;
+  }
+  if (changed && persistIfChanged) writeConfig(env, nextCfg);
+  const services = resolveServices(env.ctx);
+  if (typeof services?.syncOptionalServices === 'function') {
+    await Promise.resolve(services.syncOptionalServices(nextCfg)).catch(() => {});
+  }
+  try {
+    refreshLegacyLlmState(env.ctx, env.configDir, nextCfg.features?.ai === false ? 'off' : nextCfg.thoughtTranslate);
+  } catch {}
+  try { services?.reloadLlmConfig?.(); } catch {}
+  return nextCfg;
+}
+
+async function reconcileWallpaperThemeAfterPatch(ctx, patchInput, nextCfg) {
+  if (!Object.hasOwn(patchInput, 'themeOverride') && !Object.hasOwn(patchInput, 'skin') && !Object.hasOwn(patchInput, 'theme')) return;
+  const services = resolveServices(ctx);
+  if (services?._wallpaperStopped) return;
+  const wpSvc = services?._lazyWallpaperService;
+  if (typeof wpSvc?.reconcileActiveLiveScene !== 'function') return;
+  const hasSkin = Object.hasOwn(patchInput, 'skin');
+  const cfgOv = nextCfg?.themeOverride;
+  const det = detectActiveThemeFromConfig({ readConfig: () => nextCfg });
+  const activeTheme = !hasSkin && (!cfgOv || cfgOv === 'auto') && (ctx?.rpc?._lastHostTheme === 'light' || ctx?.rpc?._lastHostTheme === 'dark')
+    ? ctx.rpc._lastHostTheme
+    : det;
+  await wpSvc.reconcileActiveLiveScene('theme-change', { activeTheme }).catch(() => {});
+}
+
+function resolveThoughtProxyFile(env) {
+  const services = resolveServices(env.ctx);
+  const thoughtFile = env.ctx?.thoughtConfigFile
+    || services?._lazyThoughtService?.configFile
+    || env.ctx?.thoughtService?.configFile
+    || path.join(resolveLegacyConfigDir(env.ctx, env.configDir), 'obsidian-prism-thought.json');
+  return { thoughtFile, services };
+}
+
+function maskDockProxyUrl(rawProxy) {
+  const s = String(rawProxy || '').trim();
+  if (!s) return '';
+  const parsed = parseProxyUrl(s);
+  if (!parsed) return '';
+  const hostPart = parsed.hostname.includes(':') ? `[${parsed.hostname}]` : parsed.hostname;
+  return parsed.username || parsed.password
+    ? `${parsed.protocol}//••••@${hostPart}:${parsed.port}`
+    : `${parsed.protocol}//${hostPart}:${parsed.port}`;
+}
+
+function readThoughtProxySnapshot(thoughtFile) {
+  if (!fs.existsSync(thoughtFile)) {
+    return { ok: true, exists: false, rawObj: {}, proxyMode: 'auto', customProxyUrl: '', maskedProxyUrl: '', hasProxyCredentials: false };
+  }
+  assertNotSymlinkSync(thoughtFile, 'obsidian-prism-thought.json');
+  const rawText = fs.readFileSync(thoughtFile, 'utf8');
+  if (!rawText.trim()) {
+    return { ok: true, exists: true, rawObj: {}, proxyMode: 'auto', customProxyUrl: '', maskedProxyUrl: '', hasProxyCredentials: false };
+  }
+  let parsedJson;
+  try {
+    parsedJson = JSON.parse(rawText);
+  } catch {
+    return { ok: false, exists: true, rawObj: {}, proxyMode: 'auto', customProxyUrl: '', maskedProxyUrl: '', hasProxyCredentials: false };
+  }
+  if (!isObject(parsedJson)) {
+    return { ok: false, exists: true, rawObj: {}, proxyMode: 'auto', customProxyUrl: '', maskedProxyUrl: '', hasProxyCredentials: false };
+  }
+  const proxyMode = ['auto', 'custom', 'direct'].includes(parsedJson.proxyMode) ? parsedJson.proxyMode : 'auto';
+  const customProxyUrl = typeof parsedJson.customProxyUrl === 'string' ? parsedJson.customProxyUrl.trim() : '';
+  const parsedProxy = customProxyUrl ? parseProxyUrl(customProxyUrl) : null;
+  return {
+    ok: true,
+    exists: true,
+    rawObj: parsedJson,
+    proxyMode,
+    customProxyUrl,
+    maskedProxyUrl: customProxyUrl ? maskDockProxyUrl(customProxyUrl) : '',
+    hasProxyCredentials: Boolean(parsedProxy && (parsedProxy.username || parsedProxy.password)),
+  };
+}
+
+function syncResidentThoughtProxyState(env, services, proxyMode, customProxyUrl) {
+  for (const svc of [env.ctx?.thoughtService, services?._lazyThoughtService, services?._suggesterTranslator]) {
+    if (!svc) continue;
+    if (svc._config && typeof svc._config === 'object') {
+      svc._config.proxyMode = proxyMode;
+      svc._config.customProxyUrl = customProxyUrl;
+    }
+    try { svc.invalidateProxyCache?.(); } catch {}
+  }
 }
 
 function beforeResetSnapshot(env, cfg) {
@@ -217,14 +368,15 @@ async function resetPreferences(env, keys, resetWidth = false) {
   const snapshot = beforeResetSnapshot(env, current);
   const patch = Object.fromEntries(keys.map((key) => [key, DEFAULT_CONFIG[key]]));
   const nextCfg = { ...current, ...reconcileConfigAliases(patch) };
-  if (resetWidth && isObject(current.features)) {
-    nextCfg.features = { ...current.features };
-    delete nextCfg.features.dockWidthPx;
-  }
+  const baseFeatures = isObject(current.features) ? { ...current.features } : {};
+  if (resetWidth) delete baseFeatures.dockWidthPx;
+  const hiddenSet = new Set(String(nextCfg.hiddenDockTabs || '').split(',').map((s) => s.trim()).filter(Boolean));
+  nextCfg.features = { ...baseFeatures, ai: !hiddenSet.has('ai'), wallpaper: !hiddenSet.has('wallpaper') };
   writeConfig(env, nextCfg);
+  const syncedCfg = await syncFeaturesAndAiAfterConfigWrite(env, nextCfg);
   return {
     ok: true, snapshotId: snapshot.id, appliedKeys: keys, rejectedKeys: [],
-    config: safeConfig(nextCfg), refreshed: await env.refresh(),
+    config: safeConfig(syncedCfg), refreshed: await env.refresh(),
   };
 }
 
@@ -249,7 +401,9 @@ async function importPreferences(env, payload) {
   if (!appliedKeys.length) return { ok: false, code: 'empty_config_patch', appliedKeys, rejectedKeys };
   const nextCfg = { ...env.readConfig(), ...reconcileConfigAliases(patch) };
   writeConfig(env, nextCfg);
-  return { ok: true, appliedKeys, rejectedKeys, config: safeConfig(nextCfg), refreshed: await env.refresh() };
+  const preserveExplicitDisabledFeatures = Object.hasOwn(raw, 'features') || !Object.hasOwn(raw, 'hiddenDockTabs');
+  const syncedCfg = await syncFeaturesAndAiAfterConfigWrite(env, nextCfg, { preserveExplicitDisabledFeatures });
+  return { ok: true, appliedKeys, rejectedKeys, config: safeConfig(syncedCfg), refreshed: await env.refresh() };
 }
 
 async function llmAction(action, payload, env) {
@@ -318,10 +472,15 @@ export async function handleDockActions(action, payload, env) {
     }
     case 'module-disable': {
       const clearApiKeys = moduleId === 'ai' && payload.clearApiKeys === true;
+      const services = resolveServices(ctx);
       const result = disableModule(baseDir, moduleId, env.readConfig(), {
         ...lifecycleOptions(env, moduleId), clearCache: payload.clearCache === true, clearApiKeys,
-        ...(clearApiKeys ? { resetProfiles: () => getLlmService(env).clearAllApiKeys() } : {}),
+        ...(clearApiKeys ? {
+          resetProfiles: () => getLlmService(env).clearAllApiKeys(),
+          clearThoughtCache: () => services?._lazyThoughtService?.clearCache?.(),
+        } : {}),
       });
+      if (clearApiKeys) { try { services?.reloadLlmConfig?.(); } catch {} }
       return moduleResult(env, result, moduleId, false);
     }
     case 'module-enable': {
@@ -333,12 +492,147 @@ export async function handleDockActions(action, payload, env) {
       return moduleResult(env, result, result.moduleId, result.enabled);
     }
     case 'ai-clear-keys': {
+      const services = resolveServices(ctx);
       const result = clearAiModuleApiKeys(baseDir, env.readConfig(), {
         ...lifecycleOptions(env, 'ai'),
         resetProfiles: () => getLlmService(env).clearAllApiKeys({ pauseBindings: true }),
+        clearThoughtCache: () => services?._lazyThoughtService?.clearCache?.(),
       });
       env.markConfig(result.config);
+      try { services?.reloadLlmConfig?.(); } catch {}
       return { ...result, refreshed: await env.refresh() };
+    }
+    case 'proxy-get': {
+      if (env.ctx?.thoughtService && !env.ctx.thoughtService.configFile && typeof env.ctx.thoughtService.getSanitizedConfig === 'function') {
+        const cfg = env.ctx.thoughtService.getSanitizedConfig();
+        return {
+          ok: true,
+          proxyMode: cfg?.proxyMode || 'auto',
+          customProxyUrl: cfg?.customProxyUrl || '',
+          hasProxyCredentials: Boolean(cfg?.hasProxyCredentials),
+        };
+      }
+      const { thoughtFile } = resolveThoughtProxyFile(env);
+      const snap = readThoughtProxySnapshot(thoughtFile);
+      return {
+        ok: true,
+        proxyMode: snap.proxyMode,
+        customProxyUrl: snap.maskedProxyUrl,
+        hasProxyCredentials: snap.hasProxyCredentials,
+      };
+    }
+    case 'proxy-save': {
+      if (env.ctx?.thoughtService && !env.ctx.thoughtService.configFile && typeof env.ctx.thoughtService.saveConfig === 'function') {
+        const services = resolveServices(env.ctx);
+        const patch = {};
+        if (payload.proxyMode !== undefined) patch.proxyMode = payload.proxyMode;
+        if (payload.customProxyUrl !== undefined) patch.customProxyUrl = payload.customProxyUrl;
+        const res = env.ctx.thoughtService.saveConfig(patch);
+        if (!res?.ok) {
+          return {
+            ok: false,
+            code: 'invalid_proxy_url',
+            error: res?.error || 'Invalid proxy URL',
+            proxyMode: res?.proxyMode || 'auto',
+            customProxyUrl: res?.customProxyUrl || '',
+            hasProxyCredentials: Boolean(res?.hasProxyCredentials),
+          };
+        }
+        invalidateAllProxyFetchCaches();
+        try { services?.reloadLlmConfig?.(); } catch {}
+        try { services?._suggesterTranslator?.invalidateProxyCache?.(); } catch {}
+        return {
+          ok: true,
+          proxyMode: res.proxyMode || 'auto',
+          customProxyUrl: res.customProxyUrl || '',
+          hasProxyCredentials: Boolean(res.hasProxyCredentials),
+        };
+      }
+      const { thoughtFile, services } = resolveThoughtProxyFile(env);
+      const lockTarget = path.join(path.dirname(thoughtFile), 'llm-profiles.json');
+      const saveLocked = () => {
+        const cur = readThoughtProxySnapshot(thoughtFile);
+        if (!cur.ok) {
+          return {
+            ok: false,
+            code: 'invalid_thought_config',
+            error: 'Existing obsidian-prism-thought.json is malformed; proxy settings cannot be patched safely',
+            proxyMode: 'auto',
+            customProxyUrl: '',
+            hasProxyCredentials: false,
+          };
+        }
+        let nextCustomProxyUrl = cur.customProxyUrl;
+        if (payload.customProxyUrl !== undefined) {
+          const rawInputProxy = typeof payload.customProxyUrl === 'string' ? payload.customProxyUrl : '';
+          if (/[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(rawInputProxy)) {
+            return {
+              ok: false,
+              code: 'invalid_proxy_url',
+              error: 'Invalid proxy URL (control characters or newlines are not allowed)',
+              proxyMode: cur.proxyMode,
+              customProxyUrl: cur.maskedProxyUrl,
+              hasProxyCredentials: cur.hasProxyCredentials,
+            };
+          }
+          const trimmed = rawInputProxy.trim();
+          if (!trimmed) {
+            nextCustomProxyUrl = '';
+          } else if (trimmed.includes('••••')) {
+            if (cur.customProxyUrl && maskDockProxyUrl(cur.customProxyUrl) === trimmed) {
+              nextCustomProxyUrl = cur.customProxyUrl;
+            } else {
+              return {
+                ok: false,
+                code: 'invalid_proxy_url',
+                error: 'Invalid proxy URL',
+                proxyMode: cur.proxyMode,
+                customProxyUrl: cur.maskedProxyUrl,
+                hasProxyCredentials: cur.hasProxyCredentials,
+              };
+            }
+          } else {
+            const checked = validateProxyUrl(rawInputProxy);
+            if (!checked.ok) {
+              return {
+                ok: false,
+                code: 'invalid_proxy_url',
+                error: checked.error || 'Invalid proxy URL',
+                proxyMode: cur.proxyMode,
+                customProxyUrl: cur.maskedProxyUrl,
+                hasProxyCredentials: cur.hasProxyCredentials,
+              };
+            }
+            nextCustomProxyUrl = trimmed;
+          }
+        }
+        const nextProxyMode = payload.proxyMode !== undefined
+          ? (['auto', 'custom', 'direct'].includes(payload.proxyMode) ? payload.proxyMode : cur.proxyMode)
+          : payload.customProxyUrl !== undefined
+            ? (nextCustomProxyUrl ? 'custom' : (cur.proxyMode === 'direct' ? 'direct' : 'auto'))
+            : cur.proxyMode;
+        const nextDoc = { ...cur.rawObj, proxyMode: nextProxyMode, customProxyUrl: nextCustomProxyUrl };
+        assertNotSymlinkSync(thoughtFile, 'obsidian-prism-thought.json');
+        fs.mkdirSync(path.dirname(thoughtFile), { recursive: true });
+        writeFileAtomicSync(thoughtFile, JSON.stringify(nextDoc, null, 2) + '\n', { mode: 0o600 });
+        return { ok: true, nextProxyMode, nextCustomProxyUrl };
+      };
+      const primaryLock = path.join(env.configDir, 'llm-profiles.json');
+      const writeRes = path.resolve(primaryLock) === path.resolve(lockTarget)
+        ? withCrossProcessConfigLock(primaryLock, saveLocked)
+        : withCrossProcessConfigLock(primaryLock, () => withCrossProcessConfigLock(lockTarget, saveLocked));
+      if (!writeRes?.ok) return writeRes;
+      const { nextProxyMode, nextCustomProxyUrl } = writeRes;
+      syncResidentThoughtProxyState(env, services, nextProxyMode, nextCustomProxyUrl);
+      invalidateAllProxyFetchCaches();
+      try { services?.reloadLlmConfig?.(); } catch {}
+      const parsedNext = nextCustomProxyUrl ? parseProxyUrl(nextCustomProxyUrl) : null;
+      return {
+        ok: true,
+        proxyMode: nextProxyMode,
+        customProxyUrl: nextCustomProxyUrl ? maskDockProxyUrl(nextCustomProxyUrl) : '',
+        hasProxyCredentials: Boolean(parsedNext && (parsedNext.username || parsedNext.password)),
+      };
     }
     case 'archive-and-restart': {
       const runner = typeof ctx.executeRepoAction === 'function'
@@ -363,7 +657,14 @@ export async function handleDockActions(action, payload, env) {
       if (typeof orch?.updateConfigBatchWithResult === 'function') {
         const res = orch.updateConfigBatchWithResult(patchInput);
         if (!res.ok) return { ok: false, code: res.error || 'config_write_failed', config: res.config ? safeConfig(res.config) : safeConfig(env.readConfig()) };
-        return { ok: true, config: safeConfig(res.config), refreshed: await env.refresh() };
+        const hasFeatureTouch = Object.hasOwn(patchInput, 'hiddenDockTabs') || Object.hasOwn(patchInput, 'features');
+        const outCfg = hasFeatureTouch
+          ? await syncFeaturesAndAiAfterConfigWrite(env, res.config, {
+              preserveExplicitDisabledFeatures: Object.hasOwn(patchInput, 'features') || !Object.hasOwn(patchInput, 'hiddenDockTabs'),
+            })
+          : res.config;
+        await reconcileWallpaperThemeAfterPatch(ctx, patchInput, outCfg);
+        return { ok: true, config: safeConfig(outCfg), refreshed: await env.refresh() };
       }
       const validPatch = {}, appliedKeys = [], rejectedKeys = [];
       for (const [k, v] of Object.entries(patchInput)) {
@@ -374,7 +675,14 @@ export async function handleDockActions(action, payload, env) {
       if (!appliedKeys.length) return { ok: false, code: 'empty_config_patch', appliedKeys, rejectedKeys };
       const nextCfg = { ...env.readConfig(), ...reconcileConfigAliases(validPatch) };
       try { writeConfig(env, nextCfg); } catch { return { ok: false, code: 'config_write_failed', config: safeConfig(env.readConfig()) }; }
-      return { ok: true, appliedKeys, rejectedKeys, config: safeConfig(nextCfg), refreshed: await env.refresh() };
+      const hasFeatureTouch = Object.hasOwn(patchInput, 'hiddenDockTabs') || Object.hasOwn(patchInput, 'features');
+      const outCfg = hasFeatureTouch
+        ? await syncFeaturesAndAiAfterConfigWrite(env, nextCfg, {
+            preserveExplicitDisabledFeatures: Object.hasOwn(patchInput, 'features') || !Object.hasOwn(patchInput, 'hiddenDockTabs'),
+          })
+        : nextCfg;
+      await reconcileWallpaperThemeAfterPatch(ctx, patchInput, outCfg);
+      return { ok: true, appliedKeys, rejectedKeys, config: safeConfig(outCfg), refreshed: await env.refresh() };
     }
     case 'dlc-set-enabled': {
       const id = payload.packId ?? payload.id;
@@ -409,7 +717,8 @@ export async function handleDockActions(action, payload, env) {
       if (!payload.id) return { ok: false, code: 'snapshot_id_required' };
       const result = restoreSnapshot(baseDir, payload.id);
       env.markConfig(result.config);
-      return { ok: true, id: result.id, config: result.config, refreshed: await env.refresh() };
+      const syncedCfg = await syncFeaturesAndAiAfterConfigWrite(env, result.config, { preserveExplicitDisabledFeatures: true });
+      return { ok: true, id: result.id, config: syncedCfg, refreshed: await env.refresh() };
     }
     case 'config-export':
       return { ok: true, version: 1, exportedAt: new Date().toISOString(), config: safeConfig(env.readConfig()) };

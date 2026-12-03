@@ -1063,6 +1063,7 @@ test('Wave Q Track 1: prism-rim-canvas 优先消费 --ag-wp-glow-0..3（缺失�
   }
 });
 
+
 test('Wave S: 暗色壁纸主输入框 3 层水晶棱镜 (4.2*dpr 色散光晕 + 1.85*dpr 主棱镜 + nmc 1.15*dpr) 与切面微光 / 反射卡克制 0.52 & 1.2*dpr / 非壁纸浅色珍珠母贝零回归', () => {
   const { doc, html, boxes, makeEl } = createMockRimDom();
   const gradLog = [];
@@ -1199,6 +1200,79 @@ test('Wave S: 暗色壁纸主输入框 3 层水晶棱镜 (4.2*dpr 色散光晕 +
     assert.ok(lightGrad && lightGrad.args[5] / dpr >= 95 && lightGrad.args[5] / dpr <= 130, `非壁纸浅色半径必须保持 95..130px (got ${lightGrad?.args?.[5] / dpr})`);
     assert.equal(lightGrad.stops[0][1], 'rgba(255,255,255,.98)');
     assert.deepEqual(lightGrad.stops[1], [0.35, 'rgba(255,255,255,.92)']);
+  } finally {
+    ctl.teardown();
+    globalThis.document = prevDoc; globalThis.window = prevWin; globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancel; globalThis.performance = prevPerf; globalThis.devicePixelRatio = prevDpr; globalThis.getComputedStyle = prevGcs;
+  }
+});
+
+test('onWpVars clears cached canvas when !canDraw() and dark wallpaper without wpSpec uses neutral palette', () => {
+  const prevDoc = globalThis.document, prevWin = globalThis.window, prevRaf = globalThis.requestAnimationFrame;
+  const prevCancel = globalThis.cancelAnimationFrame, prevPerf = globalThis.performance, prevDpr = globalThis.devicePixelRatio, prevGcs = globalThis.getComputedStyle;
+  const { doc, html, boxes, makeEl } = createMockRimDom();
+  const gradStops = [];
+  const win = { document: doc, devicePixelRatio: 1, addEventListener() {}, removeEventListener() {} };
+  const rafQ = [];
+  globalThis.document = doc;
+  globalThis.window = win;
+  globalThis.requestAnimationFrame = (fn) => { rafQ.push(fn); return rafQ.length; };
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.performance = { now: () => 200 };
+  globalThis.devicePixelRatio = 1;
+  globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' });
+
+  const composer = makeEl('div', { 'data-ag-cs-prism-box': '1' }, { left: 100, top: 200, width: 400, height: 80, right: 500, bottom: 280 });
+  boxes.push(composer);
+
+  const origCe = doc.createElement.bind(doc);
+  doc.createElement = (t) => {
+    const el = origCe(t);
+    if (String(t).toLowerCase() === 'canvas') {
+      const ctx = el.getContext('2d');
+      ctx.createRadialGradient = (...a) => {
+        const stops = [];
+        ctx.ops.push(['radial', ...a]);
+        gradStops.push({ el, stops });
+        return { addColorStop(o, c) { stops.push([o, c]); } };
+      };
+    }
+    return el;
+  };
+
+  html.setAttribute('data-ag-prism-wallpaper', 'on');
+  const ctl = createPrismRimCanvasController({
+    isDestroyed: () => false,
+    isDarkTheme: () => true,
+    motionReduced: () => false,
+    getMinFrameGapMs: () => 0,
+    getAmbientIntensity: () => 1,
+    getAccentTone: () => 'follow',
+    canMountRealCanvas: () => true,
+    setAttrIfChanged: (e, k, v) => e.setAttribute(k, v),
+    runGuardedMut: (fn) => fn(),
+  });
+  try {
+    ctl.mountNewBoxes();
+    ctl.onPointerMove({ clientX: 250, clientY: 240, target: composer });
+    while (rafQ.length) rafQ.shift()(210);
+    const cv = composer.querySelector('.ag-cs-prism-rim-cv');
+    assert.ok(cv.width > 0 && cv.height > 0);
+    const firstStops = gradStops.at(-1)?.stops || [];
+    assert.equal(firstStops.some(([, c]) => c === '#4285F4' || c === '#EA4335'), false, 'Dark wallpaper without wpSpec must use neutral lattice instead of rainbow #4285F4/#EA4335');
+    assert.ok(firstStops.some(([, c]) => String(c).includes('218,226,240')), 'Dark wallpaper fallback must use neutral platinum stops');
+
+    // Move cursor to sidebar -> ptr becomes -9999 (!canDraw()), then trigger onWpVars -> must clear & shrink cached canvas immediately
+    const sidebarTarget = makeEl('div', {});
+    sidebarTarget.closest = (s) => (String(s).includes('aside') ? sidebarTarget : null);
+    ctl.onPointerMove({ clientX: 20, clientY: 20, target: sidebarTarget });
+    html.setAttribute('data-ag-wp-tint', '1');
+    globalThis.getComputedStyle = () => ({
+      getPropertyValue: (k) => ({ '--ag-wp-glow-0': '#112233', '--ag-wp-glow-1': '#223344', '--ag-wp-glow-2': '#334455', '--ag-wp-glow-3': '#445566' }[k] || ''),
+    });
+    ctl.refreshWpSpec();
+    assert.equal(cv.width, 0, 'onWpVars while !canDraw() must clear & shrink stale rim canvas immediately');
+    assert.equal(cv.height, 0);
   } finally {
     ctl.teardown();
     globalThis.document = prevDoc; globalThis.window = prevWin; globalThis.requestAnimationFrame = prevRaf;

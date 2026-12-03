@@ -1270,6 +1270,7 @@ test('get-state 与 get-config 透出 studioBaseUrl 与 masterAssets["daylight-b
   }
 });
 
+
 test('伴生 .fg.png/.depth.png 安全探测（魔数/8MiB/符号链接）与 /wallpaper/<token>/<rev>/fg|depth 流鉴权', async () => {
   const tmpDir = mkTempDir('prism-wp-companion-');
   const configPath = path.join(tmpDir, 'obsidian-prism-wallpaper.json');
@@ -1709,6 +1710,7 @@ test('WallpaperStudioServer: clientSessionId + clientMutationSeq 乱序拦截迟
   }
 });
 
+
 // ---------------------------------------------------------------------------
 // 6. 治本重构回归：Origin 预检/CORP、_writeQueue 串行保端口与 studio-api 超时熔断
 // ---------------------------------------------------------------------------
@@ -1796,6 +1798,7 @@ test('WallpaperStudioServer: daemon-* Origin OPTIONS 预检 204（ACAO/Vary/Allo
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
 
 test('WallpaperService: _writeQueue 20 并发 savePatch 严格 FIFO 串行不丢末写，切 builtin 走 deactivateMedia() 保端口且 enabled:false 停服', async () => {
   const tmpDir = mkTempDir('prism-wp-fifo-port-');
@@ -2161,6 +2164,7 @@ test('Phase 1: POST /api/wallpaper set-theme 与 GET /api/wallpaper/state 返回
   }
 });
 
+
 test('P0-1: WallpaperStudioServer 自举监听后 get-state 返回 diagnostics.serverRunning: true 且惰性扫描已授权 Steam 壁纸', async () => {
   const tmpDir = mkTempDir('prism-wp-p01-autostate-');
   const configPath = path.join(tmpDir, 'obsidian-prism-wallpaper.json');
@@ -2213,5 +2217,247 @@ test('P0-1: WallpaperStudioServer 自举监听后 get-state 返回 diagnostics.s
     await srv.stop();
     await svc.dispose();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Ch1 CSS anchor order before Ch7, Ch10 mascot hot-off cleanup, wallpaperRuntimeHash remount, syncWp broadcast & cleanupWallpaper', async () => {
+  const wpHash = cdp.getWallpaperRuntimeHash();
+  assert.ok(typeof wpHash === 'string' && wpHash.length >= 4);
+  const wpOffExpr = cdp.buildWallpaperExpression({ enabled: false });
+  assert.ok(wpOffExpr.includes('__agPrismWallpaperRuntimeFactory'));
+  assert.ok(wpOffExpr.includes('__agPrismWallpaperProcedural'));
+  assert.ok(wpOffExpr.includes('ag-prism-wp-vars-css'));
+
+  const evals = [];
+  const fakeEntry = createTrustedMockEntry({ id: 'w1', contextId: 1, runtimeMounted: true });
+  fakeEntry.wallpaperRuntimeHash = 'old-hash';
+  const origSend = fakeEntry.session.send;
+  fakeEntry.session.send = async (method, params) => {
+    if (method === 'Runtime.evaluate') evals.push(params.expression);
+    const r = await origSend(method, params);
+    return r?.result?.value ? r : { result: { value: { ok: true, status: 'mounted-runtime' } } };
+  };
+  const rpc = new RpcDispatcher({
+    getCdp: () => cdp,
+    sessionRegistry: { sessions: new Map([['t1', fakeEntry]]), getEntry: () => fakeEntry },
+    channelOrchestrator: { ensureWallpaperService: async () => ({ getConfig: () => ({ enabled: true }) }) },
+  });
+  await rpc.deliverWallpaperRuntimeToEntry(fakeEntry, 1);
+  assert.equal(fakeEntry.wallpaperRuntimeMounted, true);
+  assert.equal(fakeEntry.wallpaperRuntimeHash, wpHash, 'Hash mismatch must refresh wallpaperRuntimeHash');
+  assert.ok(evals.some((e) => e.includes('__agPrismWallpaperRuntimeFactory')), 'Hash change must deliver fresh L1 bundle');
+
+  evals.length = 0;
+  await broadcastWallpaperConfigToWindows(rpc, { enabled: true, rev: 7 });
+  assert.ok(evals.some((e) => e.includes('__agPrismDock?.syncWp?.')), 'Wallpaper broadcast must notify __agPrismDock.syncWp');
+
+  // Ch1 <style> anchors before Ch7 wallpaper CSS, Ch1 adoptedStyleSheets stays before __agWpSheet, configRefresh mascot=off cleans MascotHop
+  const ch1Expr = cdp.buildInjectExpression(cdp.DEFAULT_CONFIG, { noDiskCache: true });
+  const headChildren = [];
+  const makeFakeEl = (tag) => {
+    const attrs = new Map();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      id: '',
+      textContent: '',
+      parentNode: null,
+      style: { setProperty() {}, removeProperty() {}, getPropertyValue: () => '' },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      remove() {
+        const idx = headChildren.indexOf(el);
+        if (idx >= 0) headChildren.splice(idx, 1);
+        el.parentNode = null;
+      },
+      querySelectorAll: () => [],
+      closest: () => null,
+    };
+    return el;
+  };
+  const ch7Style = makeFakeEl('style');
+  ch7Style.id = 'ag-prism-wallpaper-css';
+  headChildren.push(ch7Style);
+  const wpSheet = { __agWpSheet: 1, replaceSync() {} };
+  const fakeHead = {
+    get children() { return headChildren; },
+    get lastElementChild() { return headChildren.at(-1) || null; },
+    appendChild(n) {
+      const idx = headChildren.indexOf(n);
+      if (idx >= 0) headChildren.splice(idx, 1);
+      headChildren.push(n);
+      n.parentNode = fakeHead;
+    },
+    insertBefore(n, ref) {
+      const old = headChildren.indexOf(n);
+      if (old >= 0) headChildren.splice(old, 1);
+      const ri = headChildren.indexOf(ref);
+      if (ri >= 0) headChildren.splice(ri, 0, n);
+      else headChildren.push(n);
+      n.parentNode = fakeHead;
+    },
+  };
+  ch7Style.parentNode = fakeHead;
+  const hopStyle = makeFakeEl('style');
+  hopStyle.id = 'ag-prism-mascot-hop-style';
+  headChildren.push(hopStyle);
+  hopStyle.parentNode = fakeHead;
+  const fakeHtml = makeFakeEl('html');
+  let hopDisposed = 0;
+  let ch1StyleNode = null;
+  class FakeSheet { replaceSync(t) { this.css = t; } }
+  const fakeDoc = {
+    readyState: 'complete',
+    documentElement: fakeHtml,
+    head: fakeHead,
+    body: makeFakeEl('body'),
+    adoptedStyleSheets: [wpSheet],
+    createElement: (t) => new Proxy(makeFakeEl(t), {
+      set(target, prop, val) {
+        target[prop] = val;
+        if (prop === 'id' && val === 'ag-prism-css') ch1StyleNode = target;
+        return true;
+      },
+    }),
+    getElementById: (id) => (id === 'ag-prism-css' ? ch1StyleNode : headChildren.find((c) => c.id === id) || null),
+    querySelector: () => fakeHtml,
+    querySelectorAll: (s) => (String(s).includes('ag-prism-mascot-hop-style') && headChildren.includes(hopStyle) ? [hopStyle] : []),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const sb = {
+    window: null,
+    globalThis: null,
+    document: fakeDoc,
+    CSSStyleSheet: FakeSheet,
+    location: { href: 'http://127.0.0.1/', pathname: '/' },
+    navigator: { language: 'en' },
+    localStorage: { _m: {}, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = String(v); } },
+    addEventListener() {},
+    removeEventListener() {},
+    getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    matchMedia: () => ({ matches: false }),
+    MutationObserver: class { observe() {} disconnect() {} },
+    __agPrismMascotHop: { dispose() { hopDisposed += 1; } },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    performance: { now: () => 0 },
+    Math, Date, JSON, Map, Set, Array, Object, String, Number, Boolean, Promise, RegExp, Event: class {},
+  };
+  sb.window = sb;
+  sb.globalThis = sb;
+  vm.runInNewContext(ch1Expr, sb);
+  assert.equal(fakeDoc.adoptedStyleSheets[0] === wpSheet, false, 'Ch1 adoptedStyleSheets must be inserted BEFORE __agWpSheet');
+  assert.equal(fakeDoc.adoptedStyleSheets[1], wpSheet);
+  delete sb.CSSStyleSheet;
+  sb.__agPrismCssMgr.sync();
+  assert.ok(headChildren.indexOf(ch1StyleNode) < headChildren.indexOf(ch7Style), 'Ch1 <style> fallback must stay before ag-prism-wallpaper-css');
+
+  const refOff = cdp.buildConfigRefreshExpression({ ...cdp.DEFAULT_CONFIG, mascot: 'off' });
+  vm.runInNewContext(refOff, sb);
+  assert.equal(hopDisposed, 1, 'configRefresh mascot=off must dispose __agPrismMascotHop');
+  assert.equal(sb.__agPrismMascotHop, undefined, 'configRefresh mascot=off must delete __agPrismMascotHop');
+  assert.equal(headChildren.includes(hopStyle), false, 'configRefresh mascot=off must remove #ag-prism-mascot-hop-style');
+
+  // P1-WP-Fallback & P1-WP-HotSwap: attachRuntimeModules rolls back cleanly to L0 on throw and hot-swaps L1 on hash change
+  const wpClientMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'wallpaper-client.js'));
+  const prevWpRtFactory = globalThis.__agPrismWallpaperRuntimeFactory;
+  delete globalThis.__agPrismWallpaperRuntimeFactory;
+  try {
+    const wpAttrs = new Map();
+    const wpHead = [];
+    const wpBody = [];
+    const makeWpEl = (t) => ({
+      nodeType: 1, tagName: String(t).toUpperCase(), style: { setProperty() {}, removeProperty() {} },
+      attrs: new Map(), children: [], dataset: {}, addEventListener() {}, removeEventListener() {},
+      setAttribute(k, v) { this.attrs.set(k, String(v)); }, getAttribute(k) { return this.attrs.get(k) ?? null; },
+      removeAttribute(k) { this.attrs.delete(k); }, appendChild(n) { this.children.push(n); n.parentElement = this; return n; },
+      insertBefore(n) { return this.appendChild(n); }, remove() {}, querySelectorAll: () => [],
+    });
+    const wpDoc = {
+      hidden: false,
+      documentElement: { setAttribute(k, v) { wpAttrs.set(k, String(v)); }, getAttribute(k) { return wpAttrs.get(k) ?? null; }, removeAttribute(k) { wpAttrs.delete(k); }, style: { setProperty() {}, removeProperty() {} } },
+      head: { appendChild(n) { wpHead.push(n); return n; } },
+      body: { firstChild: null, appendChild(n) { wpBody.push(n); return n; }, insertBefore(n) { wpBody.unshift(n); return n; }, style: { setProperty() {}, removeProperty() {} } },
+      createElement: makeWpEl, getElementById: () => null, querySelectorAll: () => [],
+    };
+    const wpWin = { document: wpDoc, console: { warn() {} }, dispatchEvent() {}, CustomEvent: class {} };
+    const wpCli = wpClientMod.createWallpaperClient({ window: wpWin, document: wpDoc, bridge: { isOnline: () => false, dispose() {}, call: async () => ({ ok: false }) } });
+    wpCli.applyConfig({ enabled: true, mediaUrl: 'http://127.0.0.1:45555/a.png', mediaType: 'image' });
+    const badFactory = Object.assign(() => { throw new Error('boom-l1'); }, { __prismRuntimeHash: 'bad1' });
+    assert.equal(wpCli.attachRuntimeModules(badFactory), false, 'Throwing L1 factory must return false');
+    assert.equal(wpCli.getDebugState().lastError, 'boom-l1');
+    assert.equal(wpAttrs.get('data-ag-prism-wallpaper'), 'on', 'Throwing L1 factory must keep L0 fallback active');
+
+    let l1Destroys = 0, l1Mounts = 0;
+    const makeL1 = (tag) => Object.assign(() => {
+      l1Mounts += 1;
+      return {
+        applyConfig: () => wpCli.getState(), previewVisualVars() {}, handleCommand: () => ({ ok: true }),
+        setLastError() {}, syncHoleAvoidance: () => false, syncVideoPlayback() {}, shouldPauseVideo: () => false,
+        setPeek: () => false, setSplit: () => false, attachProceduralEngine() {}, getEnvironmentTone: () => ({ active: true }),
+        getState: () => ({ enabled: true, stage: tag, runtimeMounted: true }),
+        getDebugState: () => ({ destroyed: false, runtimeMounted: true, stage: tag }),
+        destroy() { l1Destroys += 1; },
+      };
+    }, { __prismRuntimeHash: tag });
+    assert.equal(wpCli.attachRuntimeModules(makeL1('h1')), true);
+    assert.equal(wpCli.getDebugState().stage, 'h1');
+    assert.equal(wpCli.attachRuntimeModules(makeL1('h2')), true, 'New runtime hash must hot-swap L1 instance');
+    assert.equal(l1Destroys, 1, 'Hot-swap must destroy previous L1 instance');
+    assert.equal(l1Mounts, 2, 'Hot-swap must mount new L1 instance');
+    assert.equal(wpCli.getDebugState().stage, 'h2');
+
+    // P2-1: mounted L1 throwing inside applyConfig falls back smoothly to L0
+    let throwOnApply = true;
+    const errL1 = Object.assign(() => ({
+      applyConfig: () => { if (throwOnApply) throw new Error('apply-boom'); return wpCli.getState(); },
+      previewVisualVars() {}, handleCommand: () => ({ ok: true }), setLastError() {},
+      syncHoleAvoidance: () => false, syncVideoPlayback() {}, shouldPauseVideo: () => false,
+      setPeek: () => false, setSplit: () => false, attachProceduralEngine() {},
+      getEnvironmentTone: () => ({ active: true }),
+      getState: () => ({ enabled: true, runtimeMounted: true }),
+      getDebugState: () => ({ destroyed: false, runtimeMounted: true }),
+      destroy() {},
+    }), { __prismRuntimeHash: 'h3' });
+    wpWin.__agPrismWallpaperRuntimeFactory = errL1;
+    assert.equal(wpCli.attachRuntimeModules(errL1), false, 'Initial applyConfig throw during attach must roll back');
+    throwOnApply = false;
+    assert.equal(wpCli.attachRuntimeModules(errL1), true);
+    throwOnApply = true;
+    wpCli.applyConfig({ enabled: true, mediaUrl: 'http://127.0.0.1:45555/b.png', mediaType: 'image' });
+    assert.equal(wpCli.getDebugState().runtimeMounted, false, 'Mounted L1 applyConfig throw must roll back to L0');
+    assert.equal(wpCli.getDebugState().lastError, 'apply-boom');
+    assert.equal(wpAttrs.get('data-ag-prism-wallpaper'), 'on');
+    wpCli.destroy();
+
+    // P2-2 & P2-3: builders-wallpaper returns missing-client when client absent; request-runtime-bundle skips L1 compile when disabled
+    const noClientExpr = cdp.buildWallpaperRuntimeExpression({ enabled: true });
+    assert.ok(noClientExpr.includes("'missing-client'"), 'builders-wallpaper must report missing-client when client is absent');
+    let disabledBuilds = 0;
+    const rpcDis = new RpcDispatcher({
+      getCdp: () => ({ readConfig: () => ({ wallpaper: { enabled: false } }), buildWallpaperRuntimeExpression: () => { disabledBuilds += 1; return ''; } }),
+      sessionRegistry: { sessions: new Map([['t1', fakeEntry]]), getEntry: () => fakeEntry },
+      channelOrchestrator: { services: { wallpaperService: { getConfigSync: () => ({ enabled: false }) } } },
+    });
+    const skipRes = await executeWallpaperRpc(rpcDis, 'request-runtime-bundle', {}, { entry: fakeEntry, executionContextId: 1 });
+    assert.equal(skipRes.skipped, true);
+    assert.equal(skipRes.reason, 'wallpaper_disabled');
+    assert.equal(disabledBuilds, 0, 'request-runtime-bundle must not compile L1 when wallpaper is disabled');
+    const rpcFeatOff = new RpcDispatcher({
+      getCdp: () => ({ readConfig: () => ({ features: { wallpaper: false }, wallpaper: { enabled: true } }), buildWallpaperRuntimeExpression: () => { disabledBuilds += 1; return ''; } }),
+      sessionRegistry: { sessions: new Map([['t1', fakeEntry]]), getEntry: () => fakeEntry },
+      channelOrchestrator: { services: { wallpaperService: { getConfigSync: () => ({ enabled: true }) } } },
+    });
+    const featSkip = await executeWallpaperRpc(rpcFeatOff, 'request-runtime-bundle', {}, { entry: fakeEntry, executionContextId: 1 });
+    assert.equal(featSkip.skipped, true);
+    assert.equal(disabledBuilds, 0, 'features.wallpaper=false must also suppress L1 compile even if sidecar enabled=true');
+  } finally {
+    if (prevWpRtFactory !== undefined) globalThis.__agPrismWallpaperRuntimeFactory = prevWpRtFactory;
   }
 });

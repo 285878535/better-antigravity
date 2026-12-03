@@ -287,6 +287,8 @@ const HOST_INTERACTION_SELECTORS = Object.freeze({
   permissionsMenu: '[data-testid="permissions-menu"]',
   permissionsPresetOption: '[data-testid^="permissions-preset-option-"]',
   permissionsGlobalSettingsOption: '[data-testid="permissions-global-settings-option"]',
+  agySheet: '.agy-sheet',
+  browserHoleActive: '[data-browser-hole]:not([data-browser-hole="false"])',
 });
 
 module.exports = {

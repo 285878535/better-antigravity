@@ -2,8 +2,6 @@
 // 独立存盘 <configDir>/llm-profiles.json（0o600 原子写 + 防符号链接），支持旧版无感迁移与 SSRF 防护。
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import http from 'node:http';
-import https from 'node:https';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,14 +11,15 @@ import {
   atomicWriteFileExclusiveSync,
   BLOCKED_AI_PORTS,
   isBlockedSsrfHost,
+  isClashFakeIp,
   isExplicitLoopbackHost,
   isPrivateOrReservedIp,
   verifyOutboundUrlSafety,
 } from '../security/net-guard.mjs';
-import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
 import {
-  changeProfileAvailability, cleanProfileInput, clearAllProfileApiKeys, commitBindings, fetchModels, PAUSED_NEEDS_PROFILE,
-  requestModelsViaProxy, resolveConfiguredProxy, undoDeleteProfile, validateAndSaveProfile,
+  changeProfileAvailability, cleanProfileInput, clearAllProfileApiKeys, commitBindings, fetchModels,
+  isNonLoopbackHttpUrl, maskApiKey, PAUSED_NEEDS_PROFILE, pinnedProbeRequest, reconcileProfileModelOverrides,
+  redactProfileSecrets, requestModelsViaProxy, resolveConfiguredProxy, undoDeleteProfile, validateAndSaveProfile,
 } from './llm-profiles-ops.mjs';
 import {
   captureFileSnapshot, fileStamp, LEGACY_SUGGESTER_FILENAME, LEGACY_THOUGHT_FILENAME,
@@ -28,7 +27,7 @@ import {
 } from './llm-legacy-sync.mjs';
 
 export const DEFAULT_LLM_PROFILES_FILENAME = 'llm-profiles.json';
-export { LEGACY_SUGGESTER_FILENAME, LEGACY_THOUGHT_FILENAME };
+export { LEGACY_SUGGESTER_FILENAME, LEGACY_THOUGHT_FILENAME, maskApiKey, redactProfileSecrets };
 export const VALID_PROTOCOLS = Object.freeze(['openai-compat', 'gemini', 'anthropic']);
 export const VALID_THOUGHT_MODES = Object.freeze(['off', 'machine', 'llm']);
 export const BINDING_KEYS = Object.freeze(['thought', 'suggester', 'promptEnhancer']);
@@ -38,7 +37,6 @@ const MIN_TIMEOUT_MS = 1000;
 const MAX_TIMEOUT_MS = 120000;
 const MAX_PROFILES = 32;
 const MAX_ERROR_BODY_BYTES = 512;
-const MAX_PROBE_RESPONSE_BYTES = 8192;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const CTRL_CHAR_RE = /[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
@@ -64,12 +62,6 @@ function cloneBindings(b) {
   return { thought: { ...b.thought }, suggester: { ...b.suggester }, promptEnhancer: { ...b.promptEnhancer } };
 }
 
-/** 掩码展示 API Key（绝不返回明文）：短密钥返回 ****，长密钥仅保留前后 3 字符。 */
-export function maskApiKey(rawKey) {
-  const s = String(rawKey || '').trim();
-  return !s ? '' : s.length <= 8 ? '****' : `${s.slice(0, 3)}****${s.slice(-3)}`;
-}
-
 function isMaskedOrEmptyApiKey(rawVal, existingSecret = '') {
   if (rawVal === undefined || rawVal === null) return true;
   const s = cleanProfileInput(rawVal);
@@ -91,18 +83,6 @@ function resolveEffectiveApiKey(draft, existing = null) {
   if (draft.clearApiKey === true) return '';
   const key = isMaskedOrEmptyApiKey(draft.apiKey, existing?.apiKey) ? existing?.apiKey : draft.apiKey;
   return cleanProfileInput(key);
-}
-
-/** 结合已知明文 API Key 与全局正则规则彻底脱敏，防止自定义格式密钥泄漏。 */
-export function redactProfileSecrets(text, secrets = []) {
-  let out = String(text || '');
-  const list = Array.from(
-    new Set((Array.isArray(secrets) ? secrets : [secrets]).map((k) => String(k || '').trim()).filter((k) => k.length >= 4))
-  ).sort((a, b) => b.length - a.length);
-  for (const secret of list) {
-    out = out.replace(new RegExp(secret.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), '***REDACTED***');
-  }
-  return sanitizeSecretText(out);
 }
 
 function inferProtocol(rawProtocol, baseUrl = '') {
@@ -135,13 +115,21 @@ function normalizeBaseUrl(rawUrl) {
   return s.replace(/\/+$/, '');
 }
 
-function parseProfileEndpoint(text, allowLegacyHttp = false) {
+function parseProfileBaseUrl(text) {
   if (!text || CTRL_CHAR_RE.test(text) || text.length > 1024) throw new Error('Invalid endpoint URL');
   const parsed = new URL(text);
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('Unsupported endpoint protocol');
   if (parsed.username || parsed.password || parsed.search || parsed.hash) throw new Error('Endpoint URL must not embed credentials, a query or a fragment');
-  if (parsed.protocol === 'http:' && !allowLegacyHttp && !isExplicitLoopbackHost(parsed.hostname)) {
-    throw new Error('Remote endpoints must use HTTPS (plain HTTP is only allowed for 127.0.0.1 / localhost)');
+  return parsed;
+}
+
+function parseProfileEndpoint(text, allowInsecureHttp = false) {
+  const parsed = parseProfileBaseUrl(text);
+  if (parsed.protocol === 'http:' && !allowInsecureHttp && !isExplicitLoopbackHost(parsed.hostname)) {
+    throw Object.assign(
+      new Error('Remote endpoints must use HTTPS (plain HTTP is only allowed for 127.0.0.1 / localhost unless allowInsecureHttp is enabled)'),
+      { reason: 'http_requires_opt_in' }
+    );
   }
   return parsed;
 }
@@ -167,6 +155,7 @@ function normalizeProfileRecord(raw, index = 0, fallbackUseProxy = true) {
     defaultModel: cleanProfileInput(src.defaultModel ?? src.model).slice(0, 140),
     timeoutMs: clampTimeoutMs(src.timeoutMs, DEFAULT_TIMEOUT_MS),
     useProxy: typeof src.useProxy === 'boolean' ? src.useProxy : Boolean(fallbackUseProxy),
+    allowInsecureHttp: Boolean(src.allowInsecureHttp),
     enabled: src.enabled !== false,
     lastUsedAt: Number(src.lastUsedAt) || 0,
     updatedAt: Number(src.updatedAt) || 0,
@@ -228,6 +217,13 @@ function normalizeStore(raw) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     try {
       const rec = normalizeProfileRecord(item, profiles.length);
+      if (
+        item.allowInsecureHttp === undefined
+        && (item.legacyOrigin === 'thought' || item.legacyOrigin === 'suggester')
+        && isNonLoopbackHttpUrl(rec.baseUrl)
+      ) {
+        rec.allowInsecureHttp = true;
+      }
       if (seen.has(rec.id)) continue;
       seen.add(rec.id);
       profiles.push(rec);
@@ -256,8 +252,11 @@ export async function validateOutboundProfileUrl(rawUrl, opts = {}) {
   try { parsed = new URL(text); } catch { throw new Error('Invalid endpoint URL'); }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error(`Unsupported protocol: ${parsed.protocol}`);
   if (parsed.username || parsed.password) throw new Error('Endpoint URL must not embed credentials');
-  if (parsed.protocol === 'http:' && !isExplicitLoopbackHost(parsed.hostname)) {
-    throw new Error('Remote endpoints must use HTTPS (plain HTTP is only allowed for 127.0.0.1 / localhost)');
+  if (parsed.protocol === 'http:' && !isExplicitLoopbackHost(parsed.hostname) && opts.allowInsecureHttp !== true) {
+    throw Object.assign(
+      new Error('Remote endpoints must use HTTPS (plain HTTP is only allowed for 127.0.0.1 / localhost unless allowInsecureHttp is enabled)'),
+      { reason: 'http_requires_opt_in' }
+    );
   }
   const safety = await verifyOutboundUrlSafety(parsed.toString(), {
     dnsLookup: opts.dnsLookup,
@@ -270,114 +269,6 @@ export async function validateOutboundProfileUrl(rawUrl, opts = {}) {
     else if (!opts.skipDnsLookup) resolvedAddresses = ['127.0.0.1'];
   }
   return { ok: true, url: parsed.toString(), ...safety, ...(resolvedAddresses.length > 0 ? { resolvedAddresses } : {}) };
-}
-
-/** 将已校验的 resolvedAddresses[0] 钉死在真实 TCP/TLS 连接中，防 DNS Rebinding TOCTOU，同时保留原始 Host 与 TLS SNI。 */
-function pinnedProbeRequest(probeUrl, headers, pinnedIp, family, { timeoutMs, signal, requestImpl, maxResponseBytes } = {}) {
-  return new Promise((resolve, reject) => {
-    const parsed = new URL(probeUrl);
-    const isHttps = parsed.protocol === 'https:';
-    const hostname = parsed.hostname.replace(/^\[|\]$/g, '');
-    const port = parsed.port ? Number(parsed.port) : isHttps ? 443 : 80;
-    const reqFn = typeof requestImpl === 'function' ? requestImpl : isHttps ? https.request : http.request;
-    const pinnedLookup = (_host, lookupOpts, cb) => {
-      const callback = typeof lookupOpts === 'function' ? lookupOpts : cb;
-      if (typeof callback !== 'function') return;
-      process.nextTick(() => {
-        if (lookupOpts && typeof lookupOpts === 'object' && lookupOpts.all) {
-          callback(null, [{ address: pinnedIp, family }]);
-        } else {
-          callback(null, pinnedIp, family);
-        }
-      });
-    };
-    const reqOptions = {
-      protocol: parsed.protocol,
-      hostname,
-      port,
-      path: `${parsed.pathname}${parsed.search}`,
-      method: 'GET',
-      headers: { ...headers, Host: parsed.host },
-      agent: false,
-      autoSelectFamily: false,
-      lookup: pinnedLookup,
-      timeout: timeoutMs,
-      ...(isHttps && net.isIP(hostname) === 0 ? { servername: hostname } : {}),
-    };
-
-    let settled = false;
-    let req = null;
-    const cleanup = () => {
-      if (signal) {
-        try { signal.removeEventListener('abort', onAbort); } catch {}
-      }
-    };
-    const finishResolve = (val) => { if (settled) return; settled = true; cleanup(); resolve(val); };
-    const finishReject = (err) => { if (settled) return; settled = true; cleanup(); reject(err); };
-    const onAbort = () => {
-      const reason = signal?.reason instanceof Error ? signal.reason : new Error(`Request timed out after ${timeoutMs}ms`);
-      if (req && typeof req.destroy === 'function') req.destroy(reason);
-      finishReject(reason);
-    };
-    if (signal?.aborted) {
-      onAbort();
-      return;
-    }
-    if (signal) signal.addEventListener('abort', onAbort, { once: true });
-
-    try {
-      req = reqFn(reqOptions, (res) => {
-        const status = Number(res?.statusCode || 0);
-        const ok = status >= 200 && status < 300;
-        if ((ok && !maxResponseBytes) || (status >= 300 && status < 400)) {
-          try { res.resume?.(); res.destroy?.(); } catch {}
-          finishResolve({ ok, status, text: async () => '' });
-          return;
-        }
-        const chunks = [];
-        let total = 0;
-        const bodyLimit = ok ? maxResponseBytes : MAX_PROBE_RESPONSE_BYTES;
-        const doneBody = () => {
-          const textStr = Buffer.concat(chunks, total).toString('utf8');
-          finishResolve({ ok, status, text: async () => textStr });
-        };
-        res.on('data', (chunk) => {
-          if (settled) return;
-          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-          const rem = bodyLimit - total;
-          if (ok && buf.byteLength > rem) {
-            finishReject(new Error('Model response exceeds size limit'));
-            res.destroy?.();
-            return;
-          }
-          if (rem > 0) {
-            const slice = buf.byteLength > rem ? buf.subarray(0, rem) : buf;
-            chunks.push(slice);
-            total += slice.byteLength;
-          }
-          if (!ok && total >= bodyLimit) {
-            try { res.destroy?.(); } catch {}
-            doneBody();
-          }
-        });
-        res.on('end', doneBody);
-        res.on('close', () => { if (ok && !res.complete) finishReject(new Error('Incomplete model response')); else doneBody(); });
-        res.on('error', (err) => {
-          if (total > 0) doneBody();
-          else finishReject(err);
-        });
-      });
-      req.on('timeout', () => {
-        const err = new Error(`Request timed out after ${timeoutMs}ms`);
-        req.destroy(err);
-        finishReject(err);
-      });
-      req.on('error', finishReject);
-      req.end();
-    } catch (err) {
-      finishReject(err);
-    }
-  });
 }
 
 function buildProbeRequest(profile) {
@@ -517,7 +408,7 @@ export class LlmProfilesService {
       lockFilePath: this.filePath,
       normalizeProfile: (record, index) => {
         const profile = normalizeProfileRecord(record, index);
-        assertStaticProfileSafety(parseProfileEndpoint(profile.baseUrl, true));
+        assertStaticProfileSafety(parseProfileBaseUrl(profile.baseUrl));
         return profile;
       },
       onPrimaryRevisions: (revs) => { this._expectedLegacyRevisions = revs; },
@@ -545,7 +436,8 @@ export class LlmProfilesService {
       id: p.id, name: p.name, protocol: p.protocol, baseUrl: p.baseUrl,
       apiKey: maskApiKey(p.apiKey), hasApiKey: Boolean(p.apiKey),
       defaultModel: p.defaultModel, timeoutMs: p.timeoutMs, useProxy: Boolean(p.useProxy),
-      enabled: p.enabled !== false, lastUsedAt: p.lastUsedAt, updatedAt: p.updatedAt,
+      allowInsecureHttp: Boolean(p.allowInsecureHttp), enabled: p.enabled !== false,
+      lastUsedAt: p.lastUsedAt, updatedAt: p.updatedAt,
       usedBy: BINDING_KEYS.filter((k) => bindings[k] && bindings[k].profileId === p.id),
       ...(p.legacyOrigin ? { legacyOrigin: p.legacyOrigin } : {}),
     };
@@ -581,11 +473,13 @@ export class LlmProfilesService {
       return { ok: false, code: 'invalid_url', error: 'Unsupported protocol' };
     }
 
+    const allowInsecureHttp = typeof draft.allowInsecureHttp === 'boolean' ? draft.allowInsecureHttp : Boolean(existing?.allowInsecureHttp);
     let nextBaseUrl;
     try {
       nextBaseUrl = draft.baseUrl !== undefined ? normalizeBaseUrl(draft.baseUrl) : existing?.baseUrl || '';
-      if (nextBaseUrl) assertStaticProfileSafety(parseProfileEndpoint(nextBaseUrl));
+      if (nextBaseUrl) assertStaticProfileSafety(parseProfileEndpoint(nextBaseUrl, allowInsecureHttp));
     } catch (err) {
+      if (err?.reason === 'http_requires_opt_in') return { ok: false, code: 'invalid_url', reason: 'http_requires_opt_in', error: err.message };
       const code = err.message.includes('SSRF protection') ? 'ssrf_blocked' : 'invalid_url';
       return { ok: false, code, error: 'Invalid or unsupported endpoint URL' };
     }
@@ -603,6 +497,7 @@ export class LlmProfilesService {
       defaultModel: cleanProfileInput(rawModel ?? existing?.defaultModel).slice(0, 140),
       timeoutMs: draft.timeoutMs !== undefined ? clampTimeoutMs(draft.timeoutMs, DEFAULT_TIMEOUT_MS) : existing ? existing.timeoutMs : DEFAULT_TIMEOUT_MS,
       useProxy: typeof draft.useProxy === 'boolean' ? draft.useProxy : existing ? existing.useProxy : true,
+      allowInsecureHttp,
       enabled: existing?.enabled !== false,
       ...(existing?.legacyOrigin ? { legacyOrigin: existing.legacyOrigin, legacyProfileId: existing.legacyProfileId } : {}),
       lastUsedAt: Date.now(),
@@ -611,19 +506,22 @@ export class LlmProfilesService {
     return { ok: true, record: nextRecord, previous: existing, existingIdx, store };
   }
 
-  _insertPreparedProfile(candidate) {
+  _insertPreparedProfile(candidate, opts = {}) {
     const { record: nextRecord, existingIdx, store } = candidate;
     const nextProfiles = [...store.profiles];
     if (existingIdx >= 0) nextProfiles[existingIdx] = nextRecord;
     else nextProfiles.push(nextRecord);
-    const nextStore = { ...store, version: 1, profiles: nextProfiles, bindings: cloneBindings(store.bindings) };
+    const nextBindings = reconcileProfileModelOverrides(store.bindings, candidate, Boolean(opts.clearStaleOverrides));
+    const nextStore = { ...store, version: 1, profiles: nextProfiles, bindings: nextBindings };
     this._persist(nextStore);
     return { ok: true, profile: this._sanitizeProfile(nextRecord, nextStore.bindings), state: this.getSanitizedState() };
   }
 
-  saveProfile(draft) {
+  saveProfile(draft, opts = {}) {
     const candidate = this._prepareProfile(draft);
-    return candidate.ok ? this._insertPreparedProfile(candidate) : candidate;
+    return candidate.ok
+      ? this._insertPreparedProfile(candidate, { clearStaleOverrides: Boolean(opts.clearStaleOverrides || draft?.clearStaleOverrides) })
+      : candidate;
   }
 
   deleteProfile(id, opts) { return changeProfileAvailability(this, id, 'delete', opts); }
@@ -699,6 +597,8 @@ export class LlmProfilesService {
         apiKey: resolveEffectiveApiKey(profileIdOrDraft, existing),
         timeoutMs: clampTimeoutMs(profileIdOrDraft.timeoutMs ?? existing?.timeoutMs, DEFAULT_TIMEOUT_MS),
         useProxy: profileIdOrDraft.useProxy ?? existing?.useProxy ?? true,
+        allowInsecureHttp: typeof profileIdOrDraft.allowInsecureHttp === 'boolean'
+          ? profileIdOrDraft.allowInsecureHttp : Boolean(existing?.allowInsecureHttp),
       },
     };
   }
@@ -709,11 +609,16 @@ export class LlmProfilesService {
     const { target } = resolved;
     const secrets = this._collectAllSecrets(target.apiKey);
     if (!target.baseUrl) return { ok: false, code: 'invalid_url', error: 'Base URL is required', latencyMs: 0 };
+    const allowInsecureHttp = Boolean(target.allowInsecureHttp);
 
     let probe, safety;
-    try { parseProfileEndpoint(normalizeBaseUrl(target.baseUrl)); probe = buildProbeRequest(target); }
+    try { parseProfileEndpoint(normalizeBaseUrl(target.baseUrl), allowInsecureHttp); probe = buildProbeRequest(target); }
     catch (err) {
-      return { ok: false, code: 'invalid_url', blocked: true, error: redactProfileSecrets(err?.message || String(err), secrets), latencyMs: 0 };
+      return {
+        ok: false, code: 'invalid_url', blocked: true,
+        ...(err?.reason ? { reason: err.reason } : {}),
+        error: redactProfileSecrets(err?.message || String(err), secrets), latencyMs: 0,
+      };
     }
     const customFetch = typeof opts.fetchImpl === 'function' ? opts.fetchImpl : this._fetchImpl;
     const timeoutMs = clampTimeoutMs(opts.timeoutMs ?? target.timeoutMs, DEFAULT_TIMEOUT_MS);
@@ -731,11 +636,18 @@ export class LlmProfilesService {
       const activeProxy = !customFetch && !opts.requestImpl && target.useProxy
         ? await resolveConfiguredProxy(probe.url, proxyOpts)
         : null;
+      const probeHost = new URL(probe.url).hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+      if (activeProxy && (isExplicitLoopbackHost(probeHost) || (net.isIP(probeHost) && isPrivateOrReservedIp(probeHost)))) {
+        const safeErr = 'Blocked proxy target (SSRF protection)';
+        this._logError('test-blocked', safeErr, target.apiKey);
+        return { ok: false, code: 'ssrf_blocked', blocked: true, error: safeErr, latencyMs: 0 };
+      }
       try {
         safety = await validateOutboundProfileUrl(probe.url, {
           dnsLookup: proxyOpts.dnsLookup,
           skipDnsLookup: Boolean(opts.skipDnsLookup),
           allowUnresolvedForProxy: Boolean(opts.allowUnresolvedForProxy || activeProxy),
+          allowInsecureHttp,
         });
       } catch (err) {
         const safeErr = redactProfileSecrets(err?.message || String(err), secrets);
@@ -744,10 +656,13 @@ export class LlmProfilesService {
       }
       let pinnedIp = '', pinnedFamily = 0;
       if (!customFetch) {
-        pinnedIp = Array.isArray(safety?.resolvedAddresses) && safety.resolvedAddresses.length > 0
-          ? String(safety.resolvedAddresses[0] || '').trim().replace(/^\[|\]$/g, '') : '';
+        const rawAddrs = Array.isArray(safety?.resolvedAddresses)
+          ? safety.resolvedAddresses.map((addr) => String(addr || '').trim().replace(/^\[|\]$/g, '')).filter(Boolean)
+          : [];
+        const usableAddrs = activeProxy ? rawAddrs.filter((ip) => !isClashFakeIp(ip)) : rawAddrs;
+        pinnedIp = usableAddrs[0] || '';
         pinnedFamily = net.isIP(pinnedIp);
-        const willUseProxy = Boolean(activeProxy && new URL(probe.url).protocol === 'https:');
+        const willUseProxy = Boolean(activeProxy);
         if (!willUseProxy && pinnedFamily !== 4 && pinnedFamily !== 6) {
           const safeErr = 'Blocked outbound request: no validated resolved IP address for DNS pinning';
           this._logError('test-blocked', safeErr, target.apiKey);
@@ -769,14 +684,23 @@ export class LlmProfilesService {
         return { ok: false, blocked: true, status: res.status, latencyMs, error: msg };
       }
       if (!res.ok) {
-        let snippet = '';
-        try { if (typeof res.text === 'function') snippet = (await res.text()).slice(0, MAX_ERROR_BODY_BYTES).trim(); } catch {}
-        const safeErr = redactProfileSecrets(snippet ? `HTTP ${res.status}: ${snippet}` : `HTTP ${res.status}`, secrets);
+        let rawBody = '';
+        try { if (typeof res.text === 'function') rawBody = (await res.text()).slice(0, 4096); } catch {}
+        const snippet = redactProfileSecrets(rawBody, secrets).slice(0, MAX_ERROR_BODY_BYTES).trim();
+        const safeErr = snippet ? `HTTP ${res.status}: ${snippet}` : `HTTP ${res.status}`;
         this._logError('test-http', safeErr, target.apiKey);
         return { ok: false, status: res.status, latencyMs, error: safeErr };
       }
-      const models = opts.readModels ? (await opts.readModels(res)).filter((model) =>
-        !secrets.some((secret) => secret && model.includes(secret))) : undefined;
+      let models;
+      if (opts.readModels) {
+        try {
+          models = (await opts.readModels(res, secrets)).filter((model) => !secrets.some((secret) => secret && model.includes(secret)));
+        } catch (err) {
+          const safeErr = redactProfileSecrets(err?.message || String(err), secrets);
+          this._logError('test-parse', safeErr, target.apiKey);
+          return { ok: false, code: err?.code === 'invalid_response' ? 'invalid_response' : 'network_unreachable', status: res.status, latencyMs, error: safeErr };
+        }
+      }
       return { ok: true, status: res.status, latencyMs, protocol: probe.protocol,
         endpoint: redactProfileSecrets(probe.url, secrets), ...(models ? { models } : {}) };
     } catch (err) {

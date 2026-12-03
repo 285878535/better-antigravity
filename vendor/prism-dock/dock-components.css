@@ -12,7 +12,7 @@
 .is-stacked > .prism-row-ctrl, .is-stacked > .ctrl-action, .is-stacked > .seg-group, .is-stacked > .prism-seg, .is-stacked > .dock-segment { width: 100%; }
 .ctrl-label-wrap, .prism-row-title-wrap, .prism-row-meta, .dock-row-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
 .ctrl-label-line, .prism-row-title-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.ctrl-label, .prism-row-label, .prism-row-title, .dock-row-label, .dock-row-title { font-size: 13px; line-height: 1.56; color: var(--ink-primary); font-weight: 500; }
+.ctrl-label, .prism-row-label, .prism-row-title, .dock-row-label, .dock-row-title { font-size: var(--ag-dock-font-size, var(--ag-ui-font-size, 13px)); line-height: 1.56; color: var(--ink-primary); font-weight: 500; }
 .ctrl-desc, .prism-row-desc, .dock-muted { margin: 0; font-size: 11.5px; line-height: 1.65; color: var(--ink-muted); }
 .ctrl-override-hint { font-size: 11px; line-height: 1.45; color: var(--warn); margin-top: 2px; }
 .dock-notice-soft { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-radius: 9px; background: var(--recessed); font-size: 11.5px; line-height: 1.55; color: var(--ink-secondary); }
@@ -21,7 +21,7 @@
 .dock-zoom-btn:hover { background: var(--group-hover); color: var(--ink-primary); }
 .dock-zoom-val { min-width: 52px; font-family: var(--font-mono); font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--ink-primary); background: var(--seg-active-bg); box-shadow: var(--seg-active-shadow); }
 .dock-input.is-error-highlight { box-shadow: 0 0 0 1.5px var(--danger); background: var(--danger-soft); }
-.seg-group.is-disabled, .dock-segment.is-disabled { opacity: 0.48; pointer-events: none; }
+.seg-group.is-disabled, .dock-segment.is-disabled, .prism-seg.is-disabled, .prism-row.is-disabled { opacity: 0.48; pointer-events: none; }
 .dock-search-card.is-kb-active { background: var(--group-hover); box-shadow: inset 2px 0 0 var(--accent); }
 .dock-shortcut-row { padding: 8px 10px; border-radius: 10px; background: var(--recessed); }
 .empty-state-muted, .dock-empty-state { padding: 16px 12px; border-radius: 10px; background: var(--recessed); color: var(--ink-muted); font-size: 12px; line-height: 1.6; text-align: center; }

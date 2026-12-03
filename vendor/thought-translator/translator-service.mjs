@@ -22,14 +22,35 @@ import {
   parseIpv6Hextets,
   isExplicitLoopbackHost,
   isBlockedSsrfHost,
+  isClashFakeIp,
   isPrivateOrReservedIp,
   verifyOutboundUrlSafety,
   atomicWriteFileExclusiveSync,
   atomicWriteFileExclusiveAsync,
+  withCrossProcessConfigLock,
 } from '../../src/security/net-guard.mjs';
 import { MachineTranslateClient } from './machine-translate-client.mjs';
+import {
+  SYSTEM_PROXY_CACHE_TTL_MS,
+  parseNoProxyList,
+  shouldBypassProxy,
+  isLoopbackOrLocalHost,
+  parseWindowsRegProxyOutput,
+  parseMacScutilProxyOutput,
+  detectOsSystemProxyAsync,
+  invalidateAllProxyFetchCaches,
+} from '../../sidecars/daemon/proxy-fetch.mjs';
 import serviceLocale from '../../src/utils/service-locale.cjs';
 import serviceMessagesCore from '../../src/utils/service-messages-core.cjs';
+
+export {
+  SYSTEM_PROXY_CACHE_TTL_MS,
+  parseNoProxyList,
+  shouldBypassProxy,
+  parseWindowsRegProxyOutput,
+  parseMacScutilProxyOutput,
+  detectOsSystemProxyAsync,
+};
 
 const { resolveServiceLocale } = serviceLocale;
 const { getTranslatorMessage } = serviceMessagesCore;
@@ -155,31 +176,32 @@ function createManagedTimeoutSignal(timeoutMs) {
 
 function composeAbortSignal(timeoutMs, externalSignal = null) {
   if (!externalSignal) return createManagedTimeoutSignal(timeoutMs);
-  if (externalSignal.aborted) {
-    return { signal: externalSignal, cleanup() {} };
-  }
-  const managed = createManagedTimeoutSignal(timeoutMs);
-  const ctl = new AbortController();
+  if (externalSignal.aborted) return { signal: externalSignal, cleanup() {} };
+  const managed = createManagedTimeoutSignal(timeoutMs), ctl = new AbortController();
   const cleanup = () => {
     managed.cleanup();
-    try {
-      managed.signal.removeEventListener('abort', onTimeoutAbort);
-    } catch {}
-    try {
-      externalSignal.removeEventListener?.('abort', onExternalAbort);
-    } catch {}
+    try { managed.signal.removeEventListener('abort', onTimeoutAbort); } catch {}
+    try { externalSignal.removeEventListener?.('abort', onExternalAbort); } catch {}
   };
-  const onTimeoutAbort = () => {
-    cleanup();
-    if (!ctl.signal.aborted) ctl.abort(managed.signal.reason);
-  };
-  const onExternalAbort = () => {
-    cleanup();
-    if (!ctl.signal.aborted) ctl.abort(externalSignal.reason);
-  };
+  const onTimeoutAbort = () => { cleanup(); if (!ctl.signal.aborted) ctl.abort(managed.signal.reason); };
+  const onExternalAbort = () => { cleanup(); if (!ctl.signal.aborted) ctl.abort(externalSignal.reason); };
   managed.signal.addEventListener('abort', onTimeoutAbort, { once: true });
   externalSignal.addEventListener?.('abort', onExternalAbort, { once: true });
   return { signal: ctl.signal, cleanup };
+}
+
+function bindAbortController(signal) {
+  const abortController = new AbortController();
+  let detach = null;
+  if (signal && typeof signal.addEventListener === 'function') {
+    if (signal.aborted) abortController.abort();
+    else {
+      const onExt = () => abortController.abort();
+      signal.addEventListener('abort', onExt, { once: true });
+      detach = () => { try { signal.removeEventListener('abort', onExt); } catch {} };
+    }
+  }
+  return { abortController, detach };
 }
 
 export function maskApiKey(rawKey) {
@@ -208,6 +230,15 @@ export function redactSecrets(text, explicitKey = '') {
     } catch {}
   }
   return out;
+}
+
+export function normalizeAiProtocol(protocol, baseUrl = '') {
+  const p = String(protocol || '').trim().toLowerCase();
+  if (p === 'anthropic' || p === 'gemini' || p === 'openai-compat') return p;
+  const u = String(baseUrl || '').toLowerCase();
+  if (u.includes('generativelanguage.googleapis.com') && !/\/openai(?:\/|$)/i.test(u)) return 'gemini';
+  if (u.includes('api.anthropic.com')) return 'anthropic';
+  return 'openai-compat';
 }
 
 export function validateOpenAiBaseUrl(rawUrl, opts = {}) {
@@ -261,9 +292,11 @@ export function validateOpenAiBaseUrl(rawUrl, opts = {}) {
       while (s.endsWith('/')) s = s.slice(0, -1);
       return s;
     };
+    const proto = opts?.protocol ? normalizeAiProtocol(opts.protocol, u) : '';
     let pathname = stripTrailingSlashes(parsed.pathname);
     pathname = stripTrailingSlashes(pathname.replace(/\/chat\/completions$/i, '').replace(/\/models$/i, ''));
-    if (!pathname) pathname = '/v1';
+    if (proto === 'anthropic') pathname = stripTrailingSlashes(pathname.replace(/\/messages$/i, ''));
+    if (!pathname && proto !== 'gemini' && proto !== 'anthropic') pathname = '/v1';
     return { ok: true, url: `${parsed.origin}${pathname}`, isDefault: false, insecureHttp };
   } catch {
     return { ok: false, reason: 'invalid-url', error: 'Invalid Base URL format' };
@@ -363,7 +396,22 @@ export function canonicalizeThoughtSkeleton(str) {
     .toLowerCase();
 }
 
-export function hashThoughtKey(rawText, modeTag = 'ai') {
+export function computeModelBucketTag(profileId, model, protocol = '', baseUrl = '') {
+  const pid = String(profileId || '').trim();
+  const mdl = String(model || '').trim();
+  const proto = String(protocol || '').trim();
+  const base = String(baseUrl || '').trim();
+  if (!pid && !mdl && !proto && !base) return '';
+  const seed = proto || base ? `${pid}|${mdl}|${proto}|${base}` : `${pid}|${mdl}`;
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `m_${(h >>> 0).toString(36)}`;
+}
+
+export function hashThoughtKey(rawText, modeTag = 'ai', modelCtx = null) {
   const norm = String(rawText || '').trim();
   if (!norm) return '';
   const skel = canonicalizeThoughtSkeleton(norm) || norm;
@@ -372,7 +420,15 @@ export function hashThoughtKey(rawText, modeTag = 'ai') {
     h ^= skel.charCodeAt(i);
     h = Math.imul(h, 16777619);
   }
-  return `${modeTag}_v3_${(h >>> 0).toString(36)}_${skel.length}`;
+  const bucket =
+    typeof modelCtx === 'string'
+      ? /^m_[a-z0-9]+$/i.test(modelCtx.trim())
+        ? modelCtx.trim()
+        : computeModelBucketTag('', modelCtx)
+      : modelCtx && typeof modelCtx === 'object'
+      ? computeModelBucketTag(modelCtx.profileId, modelCtx.model, modelCtx.protocol, modelCtx.baseUrl)
+      : '';
+  return `${modeTag}_v3_${(h >>> 0).toString(36)}_${skel.length}${bucket ? `_${bucket}` : ''}`;
 }
 
 function stripNonProseForLangCheck(text) {
@@ -679,7 +735,6 @@ export function isToolSummaryTranslatable(text, targetLang = 'zh-CN') {
   return false;
 }
 
-export const SYSTEM_PROXY_CACHE_TTL_MS = 30_000;
 const MAX_CONNECT_HEADER_BYTES = 16 * 1024;
 const SOCKS5_HANDSHAKE_TIMEOUT_MS = 15_000;
 const CONNECT_HANDSHAKE_TIMEOUT_MS = 15_000;
@@ -780,248 +835,6 @@ export function maskProxyUrl(rawProxy) {
   return `${parsed.protocol}//${hostPart}:${parsed.port}`;
 }
 
-export function parseNoProxyList(rawList) {
-  if (Array.isArray(rawList)) {
-    return rawList.map((s) => String(s || '').trim()).filter(Boolean);
-  }
-  return String(rawList || '')
-    .split(/[,;\s]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
-function isLoopbackOrLocalHost(rawHost) {
-  const host = String(rawHost || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
-  if (!host) return true;
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
-  if (/^127(?:\.\d{1,3}){3}$/.test(host)) return true;
-  if (host === '::1' || host === '0:0:0:0:0:0:0:1') return true;
-  if (host.includes(':')) {
-    const h = parseIpv6Hextets(host);
-    if (h) {
-      if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0 && h[6] === 0 && h[7] === 1) {
-        return true;
-      }
-      if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0xffff && (h[6] >> 8) === 127) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-function matchIpv4Cidr(host, rule) {
-  const m = /^(\d{1,3}(?:\.\d{1,3}){0,3})\/(\d{1,2})$/.exec(rule);
-  if (!m) return false;
-  const hostOctets = parseIpv4Octets(host);
-  if (!hostOctets) return false;
-  const prefix = Number(m[2]);
-  if (!Number.isInteger(prefix) || prefix < 0 || prefix > 32) return false;
-  const rawParts = m[1].split('.');
-  while (rawParts.length < 4) rawParts.push('0');
-  const ruleOctets = parseIpv4Octets(rawParts.join('.'));
-  if (!ruleOctets) return false;
-  const hostInt = (((hostOctets[0] << 24) >>> 0) | (hostOctets[1] << 16) | (hostOctets[2] << 8) | hostOctets[3]) >>> 0;
-  const ruleInt = (((ruleOctets[0] << 24) >>> 0) | (ruleOctets[1] << 16) | (ruleOctets[2] << 8) | ruleOctets[3]) >>> 0;
-  const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
-  return (hostInt & mask) === (ruleInt & mask);
-}
-
-function splitRuleHostPort(pat) {
-  if (pat.startsWith('[')) {
-    const closeIdx = pat.indexOf(']');
-    if (closeIdx > 0) {
-      const h = pat.slice(1, closeIdx);
-      const rest = pat.slice(closeIdx + 1);
-      if (rest.startsWith(':') && /^\d+$/.test(rest.slice(1))) {
-        return { ruleHost: h, rulePort: Number(rest.slice(1)) };
-      }
-      return { ruleHost: h, rulePort: null };
-    }
-  }
-  const firstColon = pat.indexOf(':');
-  const lastColon = pat.lastIndexOf(':');
-  if (firstColon > 0 && firstColon === lastColon) {
-    const portStr = pat.slice(lastColon + 1);
-    if (/^\d+$/.test(portStr)) {
-      return { ruleHost: pat.slice(0, lastColon), rulePort: Number(portStr) };
-    }
-  }
-  return { ruleHost: pat, rulePort: null };
-}
-
-export function shouldBypassProxy(targetUrl, bypassEntries = []) {
-  let parsed;
-  try {
-    parsed = targetUrl instanceof URL ? targetUrl : new URL(String(targetUrl || ''));
-  } catch {
-    return true;
-  }
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
-  const targetPort = parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80;
-  if (isLoopbackOrLocalHost(host)) return true;
-
-  const list = parseNoProxyList(bypassEntries);
-  for (const rawEntry of list) {
-    if (!rawEntry || rawEntry.length > 256) continue;
-    const pat = rawEntry.toLowerCase();
-    if (!pat) continue;
-    if (pat === '*') return true;
-    if (pat === '<local>') {
-      if (!host.includes('.')) return true;
-      continue;
-    }
-    if (pat.includes('/') && matchIpv4Cidr(host, pat)) {
-      return true;
-    }
-    const { ruleHost: rawRuleHost, rulePort } = splitRuleHostPort(pat);
-    if (rulePort !== null && rulePort !== targetPort) continue;
-    const ruleHost = rawRuleHost.replace(/^\[|\]$/g, '').replace(/\.$/, '');
-    if (!ruleHost) continue;
-    if (ruleHost.includes('*')) {
-      const escaped = ruleHost.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*+/g, '.*');
-      if (new RegExp(`^${escaped}$`, 'i').test(host)) return true;
-      continue;
-    }
-    if (ruleHost.startsWith('.')) {
-      const suffix = ruleHost.slice(1);
-      if (suffix && (host === suffix || host.endsWith(`.${suffix}`))) return true;
-      continue;
-    }
-    if (net.isIP(ruleHost)) {
-      if (host === ruleHost) return true;
-    } else if (host === ruleHost || host.endsWith(`.${ruleHost}`)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function parseWindowsRegProxyOutput(stdout) {
-  const empty = { enabled: false, http: null, https: null, socks: null, bypass: [] };
-  const text = Buffer.isBuffer(stdout) ? stdout.toString('utf8') : String(stdout || '');
-  if (!text.trim()) return empty;
-
-  let proxyEnable = 0;
-  let proxyServerRaw = '';
-  let proxyOverrideRaw = '';
-
-  for (const line of text.split(/\r?\n/)) {
-    const m = /^\s*([A-Za-z0-9_]+)\s+REG_[A-Z_]+\s*(.*)$/i.exec(line);
-    if (!m) continue;
-    const key = m[1].toLowerCase();
-    const val = m[2].trim();
-    if (key === 'proxyenable') {
-      proxyEnable = /^0x/i.test(val) ? parseInt(val, 16) : Number(val);
-    } else if (key === 'proxyserver') {
-      proxyServerRaw = val;
-    } else if (key === 'proxyoverride') {
-      proxyOverrideRaw = val;
-    }
-  }
-
-  if (proxyEnable !== 1 || !proxyServerRaw) return empty;
-
-  const bypass = parseNoProxyList(proxyOverrideRaw);
-  let httpProxy = null;
-  let httpsProxy = null;
-  let socksProxy = null;
-
-  if (proxyServerRaw.includes('=')) {
-    for (const part of proxyServerRaw.split(';')) {
-      const trimmed = part.trim();
-      if (!trimmed) continue;
-      const kv = /^([a-z0-9_-]+)=(.+)$/i.exec(trimmed);
-      if (!kv) continue;
-      const proto = kv[1].toLowerCase();
-      const addr = kv[2].trim();
-      if (proto === 'http') {
-        httpProxy = parseProxyUrl(addr);
-      } else if (proto === 'https') {
-        httpsProxy = parseProxyUrl(addr);
-      } else if (proto === 'socks' || proto === 'socks5' || proto === 'socks5h') {
-        const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(addr);
-        socksProxy = parseProxyUrl(hasScheme ? addr : `socks5h://${addr}`);
-      }
-      // socks4 / ftp 等不支持协议安全忽略不崩溃
-    }
-  } else {
-    const shared = parseProxyUrl(proxyServerRaw);
-    if (shared && (shared.protocol === 'socks5:' || shared.protocol === 'socks5h:')) {
-      socksProxy = shared;
-    } else {
-      httpProxy = shared;
-      httpsProxy = shared;
-    }
-  }
-
-  return {
-    enabled: Boolean(httpProxy || httpsProxy || socksProxy),
-    http: httpProxy,
-    https: httpsProxy,
-    socks: socksProxy,
-    bypass,
-  };
-}
-
-export function parseMacScutilProxyOutput(stdout) {
-  const empty = { enabled: false, http: null, https: null, socks: null, bypass: [] };
-  const text = Buffer.isBuffer(stdout) ? stdout.toString('utf8') : String(stdout || '');
-  if (!text.trim()) return empty;
-
-  const map = new Map();
-  const bypass = [];
-  let inExceptions = false;
-
-  for (const line of text.split(/\r?\n/)) {
-    if (inExceptions) {
-      if (/^\s*\}/.test(line)) {
-        inExceptions = false;
-        continue;
-      }
-      const arrItem = /^\s*\d+\s*:\s*(.+)$/.exec(line);
-      if (arrItem && arrItem[1].trim()) {
-        bypass.push(arrItem[1].trim());
-      }
-      continue;
-    }
-    if (/^\s*ExceptionsList\s*:\s*<array>\s*\{/i.test(line)) {
-      inExceptions = true;
-      continue;
-    }
-    const m = /^\s*([A-Za-z0-9_]+)\s*:\s*(.+)$/.exec(line);
-    if (!m) continue;
-    const val = m[2].trim();
-    if (val.startsWith('<')) continue;
-    map.set(m[1], val);
-  }
-
-  const buildProxy = (enableKey, hostKey, portKey, defaultScheme = '') => {
-    if (map.get(enableKey) !== '1') return null;
-    const rawHost = (map.get(hostKey) || '').trim();
-    if (!rawHost) return null;
-    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(rawHost)) {
-      return parseProxyUrl(rawHost);
-    }
-    const rawPort = (map.get(portKey) || '').trim();
-    const formattedHost = rawHost.includes(':') && !rawHost.startsWith('[') ? `[${rawHost}]` : rawHost;
-    const hostPort = rawPort ? `${formattedHost}:${rawPort}` : formattedHost;
-    return parseProxyUrl(defaultScheme ? `${defaultScheme}${hostPort}` : hostPort);
-  };
-
-  const httpProxy = buildProxy('HTTPEnable', 'HTTPProxy', 'HTTPPort');
-  const httpsProxy = buildProxy('HTTPSEnable', 'HTTPSProxy', 'HTTPSPort');
-  const socksProxy = buildProxy('SOCKSEnable', 'SOCKSProxy', 'SOCKSPort', 'socks5h://');
-
-  return {
-    enabled: Boolean(httpProxy || httpsProxy || socksProxy),
-    http: httpProxy,
-    https: httpsProxy,
-    socks: socksProxy,
-    bypass,
-  };
-}
-
 export function detectOsSystemProxy(opts = {}) {
   const platform = opts.platform || process.platform;
   const execFn = typeof opts.execFileSyncFn === 'function' ? opts.execFileSyncFn : execFileSync;
@@ -1038,52 +851,6 @@ export function detectOsSystemProxy(opts = {}) {
     }
     if (platform === 'darwin') {
       const raw = execFn('/usr/sbin/scutil', ['--proxy'], { encoding: 'utf8', timeout: 1500 });
-      return parseMacScutilProxyOutput(raw);
-    }
-  } catch {
-    return empty;
-  }
-  return empty;
-}
-
-export async function detectOsSystemProxyAsync(opts = {}) {
-  const platform = opts.platform || process.platform;
-  const empty = { enabled: false, http: null, https: null, bypass: [] };
-  const runAsync = (file, args, execOpts) => {
-    if (typeof opts.execFileAsyncFn === 'function') {
-      return Promise.resolve(opts.execFileAsyncFn(file, args, execOpts));
-    }
-    const fn = typeof opts.execFileFn === 'function' ? opts.execFileFn : execFile;
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      const done = (err, stdout) => {
-        if (settled) return;
-        settled = true;
-        if (err) reject(err);
-        else resolve(stdout);
-      };
-      try {
-        const ret = fn(file, args, execOpts, done);
-        if (ret && typeof ret.then === 'function') {
-          ret.then((out) => done(null, out), (err) => done(err));
-        }
-      } catch (err) {
-        done(err);
-      }
-    });
-  };
-  try {
-    if (platform === 'win32') {
-      const regExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe');
-      const raw = await runAsync(
-        regExe,
-        ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'],
-        { encoding: 'utf8', timeout: 1500, windowsHide: true }
-      );
-      return parseWindowsRegProxyOutput(raw);
-    }
-    if (platform === 'darwin') {
-      const raw = await runAsync('/usr/sbin/scutil', ['--proxy'], { encoding: 'utf8', timeout: 1500 });
       return parseMacScutilProxyOutput(raw);
     }
   } catch {
@@ -1235,6 +1002,7 @@ export class ThoughtTranslatorService {
     this._hasDiskFile = false;
     this._cacheEpoch = 0;
     this._config = null;
+    this._lastActiveSig = null;
     // 缓存已确认拒绝 noThink 参数（400/422）的 `${baseUrl}|${model}` 组合
     this._noThinkRejectedKeys = new Set();
     this._machineTransport = typeof opts.machineTransport === 'function' ? opts.machineTransport : null;
@@ -1301,23 +1069,41 @@ export class ThoughtTranslatorService {
           baseUrl: 'https://api.openai.com/v1',
           apiKey: '',
           model: 'gpt-4o-mini',
+          protocol: 'openai-compat',
+          useProxy: true,
         },
       ],
     };
   }
 
+  _activeProfileSig(store) {
+    const p = store?.profiles?.find((x) => x.id === store.activeProfileId) || store?.profiles?.[0];
+    return `${store?.activeProfileId || ''}|${p?.model || ''}|${p?.baseUrl || ''}|${p?.protocol || 'openai-compat'}`;
+  }
+
+  _activeModelTag(store) {
+    const p = store?.profiles?.find((x) => x.id === store.activeProfileId) || store?.profiles?.[0];
+    return computeModelBucketTag(store?.activeProfileId, p?.model, p?.protocol, p?.baseUrl);
+  }
+
   loadStore() {
     if (this._config) return this._config;
+    let next = null;
     try {
       if (fs.existsSync(this.configFile)) {
         const parsed = JSON.parse(fs.readFileSync(this.configFile, 'utf8'));
-        if (parsed && typeof parsed === 'object' && Array.isArray(parsed.profiles) && parsed.profiles.length > 0) {
-          this._config = this._normalizeStore(parsed);
-          return this._config;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const hasProfiles = Array.isArray(parsed.profiles) && parsed.profiles.length > 0;
+          const hasLegacy = typeof parsed.baseUrl === 'string' || typeof parsed.apiKey === 'string' || typeof parsed.model === 'string'
+            || ['auto', 'custom', 'direct'].includes(parsed.proxyMode) || Boolean(typeof parsed.customProxyUrl === 'string' && parsed.customProxyUrl.trim());
+          if (hasProfiles || hasLegacy) next = this._normalizeStore(parsed);
         }
       }
     } catch {}
-    this._config = this._defaultStore();
+    this._config = next || this._defaultStore();
+    const sig = this._activeProfileSig(this._config);
+    if (this._lastActiveSig !== null && this._lastActiveSig !== sig) this.clearCache();
+    this._lastActiveSig = sig;
     return this._config;
   }
 
@@ -1330,66 +1116,39 @@ export class ThoughtTranslatorService {
     let customProxyUrl = '';
     if (typeof raw.customProxyUrl === 'string' && raw.customProxyUrl.trim()) {
       const checkedProxy = validateProxyUrl(raw.customProxyUrl);
-      if (checkedProxy.ok && checkedProxy.proxy) {
-        customProxyUrl = raw.customProxyUrl.trim().slice(0, 512);
-      }
+      if (checkedProxy.ok && checkedProxy.proxy) customProxyUrl = raw.customProxyUrl.trim().slice(0, 512);
     }
-    const proxyMode = ['auto', 'custom', 'direct'].includes(raw.proxyMode)
-      ? raw.proxyMode
-      : customProxyUrl
-      ? 'custom'
-      : 'auto';
-    const translateToolSummaries = Boolean(raw.translateToolSummaries);
-    const translateTitles = Boolean(raw.translateTitles);
-    const profiles = [];
-    const seen = new Set();
+    const proxyMode = ['auto', 'custom', 'direct'].includes(raw.proxyMode) ? raw.proxyMode : customProxyUrl ? 'custom' : 'auto';
+    const translateToolSummaries = Boolean(raw.translateToolSummaries), translateTitles = Boolean(raw.translateTitles);
+    const profiles = [], seen = new Set();
     for (const item of Array.isArray(raw.profiles) ? raw.profiles : []) {
       if (!item || typeof item !== 'object') continue;
-      const id =
-        String(item.id || `p_${profiles.length + 1}`)
-          .replace(/[^a-zA-Z0-9_\-]/g, '')
-          .slice(0, 36) || `p_${profiles.length + 1}`;
+      const id = String(item.id || `p_${profiles.length + 1}`).replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 36) || `p_${profiles.length + 1}`;
       if (seen.has(id)) continue;
       seen.add(id);
       const rawBaseUrl = typeof item.baseUrl === 'string' ? item.baseUrl.trim() : '';
-      const allowHttp =
-        item.allowInsecureHttp !== undefined
-          ? Boolean(item.allowInsecureHttp)
-          : raw.allowInsecureHttp !== undefined
-          ? Boolean(raw.allowInsecureHttp)
-          : this._allowInsecureHttp;
-      const checkedUrl = validateOpenAiBaseUrl(rawBaseUrl, { allowInsecureHttp: allowHttp });
+      const allowHttp = item.allowInsecureHttp !== undefined ? Boolean(item.allowInsecureHttp) : raw.allowInsecureHttp !== undefined ? Boolean(raw.allowInsecureHttp) : this._allowInsecureHttp;
+      const protocol = normalizeAiProtocol(item.protocol, rawBaseUrl);
+      const checkedUrl = validateOpenAiBaseUrl(rawBaseUrl, { allowInsecureHttp: allowHttp, protocol });
       const preservedError = !rawBaseUrl && typeof item.baseUrlError === 'string' ? item.baseUrlError.trim() : '';
       const fallbackName = this._msg('profileFallbackName', null, { n: profiles.length + 1 });
       const profileRec = {
-        id,
-        name: String(item.name || fallbackName).trim().slice(0, 48) || fallbackName,
+        id, name: String(item.name || fallbackName).trim().slice(0, 48) || fallbackName,
         baseUrl: checkedUrl.ok && !preservedError ? checkedUrl.url : '',
         apiKey: typeof item.apiKey === 'string' ? item.apiKey.trim() : '',
         model: String(item.model || '').trim().slice(0, 120),
+        protocol, useProxy: item.useProxy !== false,
         ...(typeof item.allowInsecureHttp === 'boolean' ? { allowInsecureHttp: item.allowInsecureHttp } : {}),
       };
-      if (!checkedUrl.ok) {
-        profileRec.baseUrlError = checkedUrl.error;
-      } else if (preservedError) {
-        profileRec.baseUrlError = preservedError;
-      }
+      if (!checkedUrl.ok) profileRec.baseUrlError = checkedUrl.error;
+      else if (preservedError) profileRec.baseUrlError = preservedError;
       profiles.push(profileRec);
       if (profiles.length >= 12) break;
     }
     if (!profiles.length) profiles.push(...def.profiles);
     const activeProfileId = profiles.some((p) => p.id === raw.activeProfileId) ? raw.activeProfileId : profiles[0].id;
     return {
-      version: 1,
-      stylePreset,
-      viewMode,
-      customPrompt,
-      proxyMode,
-      customProxyUrl,
-      translateToolSummaries,
-      translateTitles,
-      activeProfileId,
-      profiles,
+      version: 1, stylePreset, viewMode, customPrompt, proxyMode, customProxyUrl, translateToolSummaries, translateTitles, activeProfileId, profiles,
       ...(typeof raw.allowInsecureHttp === 'boolean' ? { allowInsecureHttp: raw.allowInsecureHttp } : {}),
     };
   }
@@ -1412,6 +1171,7 @@ export class ThoughtTranslatorService {
       stylePreset: store.stylePreset,
       viewMode: store.viewMode || 'immersive',
       styleTag: computePromptStyleTag(store),
+      modelTag: this._activeModelTag(store),
       customPrompt: store.customPrompt,
       proxyMode: store.proxyMode || 'auto',
       customProxyUrl: store.customProxyUrl ? maskProxyUrl(store.customProxyUrl) : '',
@@ -1425,6 +1185,8 @@ export class ThoughtTranslatorService {
         baseUrl: p.baseUrl,
         ...(p.baseUrlError ? { baseUrlError: p.baseUrlError } : {}),
         model: p.model,
+        protocol: normalizeAiProtocol(p.protocol, p.baseUrl),
+        useProxy: p.useProxy !== false,
         hasApiKey: Boolean(p.apiKey),
         keylessAllowed: isKeylessAllowedEndpoint(p.baseUrl),
         maskedKey: maskApiKey(p.apiKey),
@@ -1438,144 +1200,113 @@ export class ThoughtTranslatorService {
   }
 
   saveConfig(input = {}) {
-    const prev = this.loadStore();
-    const prevMap = new Map(prev.profiles.map((p) => [p.id, p]));
-
-    let nextCustomProxyUrl = prev.customProxyUrl || '';
-    if (input.customProxyUrl !== undefined) {
-      const rawInputProxy = typeof input.customProxyUrl === 'string' ? input.customProxyUrl : '';
-      if (/[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(rawInputProxy)) {
-        return { ...this.getSanitizedConfig(), ok: false, error: 'Invalid proxy URL (control characters or newlines are not allowed)' };
-      }
-      const rawProxy = rawInputProxy.trim();
-      if (!rawProxy) {
-        nextCustomProxyUrl = '';
-      } else if (rawProxy.includes('••••')) {
-        if (prev.customProxyUrl && maskProxyUrl(prev.customProxyUrl) === rawProxy) {
-          nextCustomProxyUrl = prev.customProxyUrl;
+    const lockTarget = path.join(path.dirname(this.configFile), 'llm-profiles.json');
+    return withCrossProcessConfigLock(lockTarget, () => {
+      this._config = null;
+      const prev = this.loadStore(), prevSig = this._activeProfileSig(prev), prevMap = new Map(prev.profiles.map((p) => [p.id, p]));
+      let nextCustomProxyUrl = prev.customProxyUrl || '';
+      if (input.customProxyUrl !== undefined) {
+        const rawInputProxy = typeof input.customProxyUrl === 'string' ? input.customProxyUrl : '';
+        if (/[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(rawInputProxy)) {
+          return { ...this.getSanitizedConfig(), ok: false, error: 'Invalid proxy URL (control characters or newlines are not allowed)' };
+        }
+        const rawProxy = rawInputProxy.trim();
+        if (!rawProxy) nextCustomProxyUrl = '';
+        else if (rawProxy.includes('••••')) {
+          if (prev.customProxyUrl && maskProxyUrl(prev.customProxyUrl) === rawProxy) nextCustomProxyUrl = prev.customProxyUrl;
+          else return { ...this.getSanitizedConfig(), ok: false, error: 'Invalid proxy URL' };
         } else {
-          return { ...this.getSanitizedConfig(), ok: false, error: 'Invalid proxy URL' };
+          const checkedProxy = validateProxyUrl(rawInputProxy);
+          if (!checkedProxy.ok) return { ...this.getSanitizedConfig(), ok: false, error: checkedProxy.error || 'Invalid proxy URL' };
+          nextCustomProxyUrl = rawProxy;
         }
-      } else {
-        const checkedProxy = validateProxyUrl(rawInputProxy);
-        if (!checkedProxy.ok) {
-          return { ...this.getSanitizedConfig(), ok: false, error: checkedProxy.error || 'Invalid proxy URL' };
+      }
+      const nextProxyMode = input.proxyMode !== undefined
+        ? (['auto', 'custom', 'direct'].includes(input.proxyMode) ? input.proxyMode : prev.proxyMode || 'auto')
+        : input.customProxyUrl !== undefined ? (nextCustomProxyUrl ? 'custom' : (prev.proxyMode === 'direct' ? 'direct' : 'auto')) : prev.proxyMode || 'auto';
+      const nextProfiles = Array.isArray(input.profiles)
+        ? input.profiles.map((p) => { const old = prevMap.get(p?.id); return p && typeof p === 'object' && p.baseUrl === undefined && old ? { ...p, baseUrl: old.baseUrl } : p; })
+        : null;
+      if (nextProfiles) {
+        for (const p of nextProfiles) {
+          const old = prevMap.get(p?.id);
+          if (!old || !old.apiKey || p?.clearApiKey === true || p?.baseUrl === undefined) continue;
+          const rawKey = typeof p?.apiKey === 'string' ? p.apiKey.trim() : '';
+          if (!((!rawKey && p?.keepExistingKey !== false) || rawKey.includes('••••'))) continue;
+          const rawNext = String(p.baseUrl || '').trim();
+          const oldCheck = old.baseUrl ? validateOpenAiBaseUrl(old.baseUrl, { allowInsecureHttp: true, protocol: old.protocol }) : null;
+          const nextCheck = rawNext ? validateOpenAiBaseUrl(rawNext, { allowInsecureHttp: true, protocol: p?.protocol ?? old.protocol }) : null;
+          let originChanged = false;
+          if (oldCheck?.ok) {
+            try { originChanged = !rawNext || !nextCheck?.ok || new URL(nextCheck.url).origin !== new URL(oldCheck.url).origin; } catch { originChanged = true; }
+          } else if (rawNext !== String(old.baseUrl || '').trim()) originChanged = true;
+          if (originChanged) return { ...this.getSanitizedConfig(), ok: false, code: 'ai_reenter_key_for_new_url', error: 'Base URL origin changed; please re-enter API key' };
         }
-        nextCustomProxyUrl = rawProxy;
       }
-    }
-
-    let nextProxyMode;
-    if (input.proxyMode !== undefined) {
-      nextProxyMode = ['auto', 'custom', 'direct'].includes(input.proxyMode)
-        ? input.proxyMode
-        : prev.proxyMode || 'auto';
-    } else if (input.customProxyUrl !== undefined) {
-      if (nextCustomProxyUrl) {
-        nextProxyMode = 'custom';
-      } else {
-        nextProxyMode = prev.proxyMode === 'direct' ? 'direct' : 'auto';
+      const nextRaw = {
+        stylePreset: input.stylePreset ?? prev.stylePreset, viewMode: input.viewMode ?? prev.viewMode,
+        customPrompt: input.customPrompt !== undefined ? String(input.customPrompt) : prev.customPrompt,
+        proxyMode: nextProxyMode, customProxyUrl: nextCustomProxyUrl,
+        translateToolSummaries: input.translateToolSummaries !== undefined ? Boolean(input.translateToolSummaries) : Boolean(prev.translateToolSummaries),
+        translateTitles: input.translateTitles !== undefined ? Boolean(input.translateTitles) : Boolean(prev.translateTitles),
+        activeProfileId: input.activeProfileId ?? prev.activeProfileId,
+        profiles: nextProfiles
+          ? nextProfiles.map((p) => {
+              const old = prevMap.get(p?.id), rawKey = typeof p?.apiKey === 'string' ? p.apiKey.trim() : '';
+              const isMaskedUnchanged = !rawKey && p?.keepExistingKey !== false && old, looksLikeMask = rawKey.includes('••••');
+              return {
+                id: p?.id, name: p?.name, baseUrl: p?.baseUrl, model: p?.model,
+                protocol: p?.protocol !== undefined ? p.protocol : old?.protocol,
+                useProxy: p?.useProxy !== undefined ? Boolean(p.useProxy) : old?.useProxy !== false,
+                apiKey: p?.clearApiKey === true ? '' : (looksLikeMask || isMaskedUnchanged ? (old ? old.apiKey : '') : rawKey),
+                ...(p?.allowInsecureHttp !== undefined ? { allowInsecureHttp: Boolean(p.allowInsecureHttp) } : typeof old?.allowInsecureHttp === 'boolean' ? { allowInsecureHttp: old.allowInsecureHttp } : {}),
+              };
+            })
+          : prev.profiles,
+        ...(input.allowInsecureHttp !== undefined ? { allowInsecureHttp: Boolean(input.allowInsecureHttp) } : typeof prev.allowInsecureHttp === 'boolean' ? { allowInsecureHttp: prev.allowInsecureHttp } : {}),
+      };
+      this._config = this._normalizeStore(nextRaw);
+      const nextSig = this._activeProfileSig(this._config);
+      this._lastActiveSig = nextSig;
+      if (prevSig !== nextSig) this.clearCache();
+      this.invalidateProxyCache();
+      invalidateAllProxyFetchCaches();
+      this._mtClient.clearCooldowns();
+      const persisted = this._persistStore(this._config), out = this.getSanitizedConfig();
+      if (persisted && persisted.ok === false) return { ...out, ok: false, error: persisted.error || 'Failed to persist translator config' };
+      if (Array.isArray(input.profiles)) {
+        const activeProf = this._config.profiles.find((p) => p.id === this._config.activeProfileId);
+        const invalidProf = activeProf?.baseUrlError ? activeProf : this._config.profiles.find((p) => p.baseUrlError);
+        if (invalidProf?.baseUrlError) return { ...out, ok: false, error: invalidProf.baseUrlError };
       }
-    } else {
-      nextProxyMode = prev.proxyMode || 'auto';
-    }
-
-    const nextRaw = {
-      stylePreset: input.stylePreset ?? prev.stylePreset,
-      viewMode: input.viewMode ?? prev.viewMode,
-      customPrompt: input.customPrompt !== undefined ? String(input.customPrompt) : prev.customPrompt,
-      proxyMode: nextProxyMode,
-      customProxyUrl: nextCustomProxyUrl,
-      translateToolSummaries:
-        input.translateToolSummaries !== undefined
-          ? Boolean(input.translateToolSummaries)
-          : Boolean(prev.translateToolSummaries),
-      translateTitles:
-        input.translateTitles !== undefined
-          ? Boolean(input.translateTitles)
-          : Boolean(prev.translateTitles),
-      activeProfileId: input.activeProfileId ?? prev.activeProfileId,
-      profiles: Array.isArray(input.profiles)
-        ? input.profiles.map((p) => {
-            const old = prevMap.get(p?.id);
-            const rawKey = typeof p?.apiKey === 'string' ? p.apiKey.trim() : '';
-            const isMaskedUnchanged = !rawKey && p?.keepExistingKey !== false && old;
-            const looksLikeMask = rawKey.includes('••••');
-            return {
-              id: p?.id,
-              name: p?.name,
-              baseUrl: p?.baseUrl,
-              model: p?.model,
-              apiKey: looksLikeMask || isMaskedUnchanged ? (old ? old.apiKey : '') : rawKey,
-              ...(p?.allowInsecureHttp !== undefined
-                ? { allowInsecureHttp: Boolean(p.allowInsecureHttp) }
-                : typeof old?.allowInsecureHttp === 'boolean'
-                ? { allowInsecureHttp: old.allowInsecureHttp }
-                : {}),
-            };
-          })
-        : prev.profiles,
-      ...(input.allowInsecureHttp !== undefined
-        ? { allowInsecureHttp: Boolean(input.allowInsecureHttp) }
-        : typeof prev.allowInsecureHttp === 'boolean'
-        ? { allowInsecureHttp: prev.allowInsecureHttp }
-        : {}),
-    };
-
-    this._config = this._normalizeStore(nextRaw);
-    this.invalidateProxyCache();
-    this._mtClient.clearCooldowns();
-    const persisted = this._persistStore(this._config);
-    const out = this.getSanitizedConfig();
-    if (persisted && persisted.ok === false) {
-      return { ...out, ok: false, error: persisted.error || 'Failed to persist translator config' };
-    }
-    if (Array.isArray(input.profiles)) {
-      const activeProf = this._config.profiles.find((p) => p.id === this._config.activeProfileId);
-      const invalidProf = activeProf?.baseUrlError
-        ? activeProf
-        : this._config.profiles.find((p) => p.baseUrlError);
-      if (invalidProf?.baseUrlError) {
-        return { ...out, ok: false, error: invalidProf.baseUrlError };
-      }
-    }
-    return out;
+      return out;
+    });
   }
 
   _resolveEffectiveCredentials(input = {}) {
-    const store = this.loadStore();
-    const targetId = input.profileId || store.activeProfileId;
+    const store = this.loadStore(), targetId = input.profileId || store.activeProfileId;
     const saved = store.profiles.find((p) => p.id === targetId) || store.profiles[0];
     const hasInputUrl = typeof input.baseUrl === 'string' && input.baseUrl.trim() !== '';
-    let baseUrl = 'https://api.openai.com/v1';
-    let baseUrlError = '';
-    const allowHttp =
-      input.allowInsecureHttp !== undefined
-        ? Boolean(input.allowInsecureHttp)
-        : saved?.allowInsecureHttp !== undefined
-        ? Boolean(saved.allowInsecureHttp)
-        : store.allowInsecureHttp !== undefined
-        ? Boolean(store.allowInsecureHttp)
-        : this._allowInsecureHttp;
+    let baseUrl = 'https://api.openai.com/v1', baseUrlError = '';
+    const allowHttp = input.allowInsecureHttp !== undefined ? Boolean(input.allowInsecureHttp)
+      : saved?.allowInsecureHttp !== undefined ? Boolean(saved.allowInsecureHttp)
+      : store.allowInsecureHttp !== undefined ? Boolean(store.allowInsecureHttp) : this._allowInsecureHttp;
+    const rawProtoInput = typeof input.protocol === 'string' && input.protocol.trim() ? input.protocol : '';
+    const protocol = rawProtoInput
+      ? normalizeAiProtocol(rawProtoInput, hasInputUrl ? input.baseUrl : saved?.baseUrl)
+      : hasInputUrl
+        ? normalizeAiProtocol(saved && !saved.baseUrlError && input.baseUrl === saved.baseUrl ? saved.protocol : '', input.baseUrl)
+        : normalizeAiProtocol(saved?.protocol, saved?.baseUrl);
     if (hasInputUrl) {
-      const checked = validateOpenAiBaseUrl(input.baseUrl, { allowInsecureHttp: allowHttp });
-      if (checked.ok) {
-        baseUrl = checked.url;
-      } else {
-        baseUrl = '';
-        baseUrlError = checked.error || 'Blocked Base URL';
-      }
+      const checked = validateOpenAiBaseUrl(input.baseUrl, { allowInsecureHttp: allowHttp, protocol });
+      if (checked.ok) baseUrl = checked.url;
+      else { baseUrl = ''; baseUrlError = checked.error || 'Blocked Base URL'; }
     } else if (saved?.baseUrlError) {
-      baseUrl = '';
-      baseUrlError = saved.baseUrlError;
+      baseUrl = ''; baseUrlError = saved.baseUrlError;
     } else {
-      const checked = validateOpenAiBaseUrl(saved?.baseUrl || '', { allowInsecureHttp: allowHttp });
-      if (checked.ok) {
-        baseUrl = checked.url;
-      } else {
-        baseUrl = '';
-        baseUrlError = checked.error || 'Blocked Base URL';
-      }
+      const checked = validateOpenAiBaseUrl(saved?.baseUrl || '', { allowInsecureHttp: allowHttp, protocol });
+      if (checked.ok) baseUrl = checked.url;
+      else { baseUrl = ''; baseUrlError = checked.error || 'Blocked Base URL'; }
     }
     const rawKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
     let canReuseSavedKey = Boolean(saved?.apiKey);
@@ -1584,24 +1315,20 @@ export class ThoughtTranslatorService {
         canReuseSavedKey = false;
       } else {
         try {
-          const savedChecked = validateOpenAiBaseUrl(saved?.baseUrl || '', { allowInsecureHttp: allowHttp });
-          if (!savedChecked.ok || new URL(baseUrl).origin !== new URL(savedChecked.url).origin) {
-            canReuseSavedKey = false;
-          }
-        } catch {
-          canReuseSavedKey = false;
-        }
+          const savedChecked = validateOpenAiBaseUrl(saved?.baseUrl || '', { allowInsecureHttp: allowHttp, protocol: saved?.protocol });
+          if (!savedChecked.ok || new URL(baseUrl).origin !== new URL(savedChecked.url).origin) canReuseSavedKey = false;
+        } catch { canReuseSavedKey = false; }
       }
     }
     const apiKey = rawKey && !rawKey.includes('••••') ? rawKey : canReuseSavedKey ? saved.apiKey : '';
     const model = String(input.model || saved?.model || '').trim();
-    return { baseUrl, baseUrlError, apiKey, model, store };
+    const useProxy = input.useProxy !== undefined ? Boolean(input.useProxy) : saved?.useProxy !== false;
+    return { baseUrl, baseUrlError, apiKey, model, protocol, useProxy, store };
   }
 
   async _readResponseTextBounded(res, maxBytes = 4 * 1024 * 1024) {
     if (res?.body && typeof res.body.getReader === 'function') {
-      const reader = res.body.getReader();
-      const chunks = [];
+      const reader = res.body.getReader(), chunks = [];
       let total = 0;
       try {
         while (true) {
@@ -1609,21 +1336,14 @@ export class ThoughtTranslatorService {
           if (done) break;
           const buf = Buffer.from(value);
           total += buf.byteLength;
-          if (total > maxBytes) {
-            try { await reader.cancel(); } catch {}
-            throw new Error('Upstream response exceeded size limit');
-          }
+          if (total > maxBytes) { try { await reader.cancel(); } catch {} throw new Error('Upstream response exceeded size limit'); }
           chunks.push(buf);
         }
-      } finally {
-        try { reader.releaseLock(); } catch {}
-      }
+      } finally { try { reader.releaseLock(); } catch {} }
       return Buffer.concat(chunks, total).toString('utf8');
     }
     const text = await res.text();
-    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
-      throw new Error('Upstream response exceeded size limit');
-    }
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) throw new Error('Upstream response exceeded size limit');
     return text;
   }
 
@@ -1773,81 +1493,63 @@ export class ThoughtTranslatorService {
       if (configured.handled) return configured.proxy;
 
       const env = this._proxyEnv || process.env;
-      const envBypass = parseNoProxyList(env.NO_PROXY || env.no_proxy || '');
-      if (shouldBypassProxy(targetUrl, envBypass)) return null;
-
+      if (shouldBypassProxy(targetUrl, parseNoProxyList(env.NO_PROXY || env.no_proxy || ''))) return null;
       if (this._customResolveSystemProxy) {
         const custom = await this._customResolveSystemProxy(targetUrl);
         if (!custom) return null;
-        if (typeof custom === 'string') {
-          return parseProxyUrl(custom);
-        }
+        if (typeof custom === 'string') return parseProxyUrl(custom);
         if (typeof custom === 'object') {
           const extraBypass = parseNoProxyList(custom.bypass || '');
-          if (extraBypass.length > 0 && shouldBypassProxy(targetUrl, extraBypass)) {
-            return null;
-          }
-          if (custom.href && custom.hostname && custom.port) {
-            return parseProxyUrl(custom.href);
-          }
+          if (extraBypass.length > 0 && shouldBypassProxy(targetUrl, extraBypass)) return null;
+          if (custom.href && custom.hostname && custom.port) return parseProxyUrl(custom.href);
           return parseProxyUrl(custom.url || custom.proxy || '');
         }
         return null;
       }
-
       let parsed;
-      try {
-        parsed = targetUrl instanceof URL ? targetUrl : new URL(String(targetUrl || ''));
-      } catch {
-        return null;
-      }
+      try { parsed = targetUrl instanceof URL ? targetUrl : new URL(String(targetUrl || '')); } catch { return null; }
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-
-      // 优先命中环境变量代理，无需拉起 OS 系统代理探测
       const envHit = resolveSystemProxy(parsed, { env, osConfig: null });
       if (envHit) return envHit;
-
-      const osCfg = await this._getCachedOsProxyConfigAsync();
-      return resolveSystemProxy(parsed, { env, osConfig: osCfg });
+      return resolveSystemProxy(parsed, { env, osConfig: await this._getCachedOsProxyConfigAsync() });
     } catch {
       return null;
     }
   }
 
   async _resolveSocks5ConnectHost(proxyInfo, targetHost, signal) {
-    if (proxyInfo.protocol !== 'socks5:' || net.isIP(targetHost)) {
-      return targetHost;
-    }
-    if (signal?.aborted) {
-      throw new Error('Request aborted');
-    }
+    if (proxyInfo.protocol !== 'socks5:' || net.isIP(targetHost)) return targetHost;
+    if (signal?.aborted) throw new Error('Request aborted');
     const lookupFn = this._dnsLookup || dns.promises.lookup;
-    let lookupResult = null;
-    let timer = null;
+    let lookupResult = null, timer = null;
     try {
-      const lookupPromise = Promise.resolve().then(() => lookupFn(targetHost, { verbatim: true }));
+      const lookupPromise = Promise.resolve().then(() => lookupFn(targetHost, { all: true, verbatim: true }));
       lookupPromise.catch(() => {});
       const timeoutPromise = new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error('DNS lookup timeout')), SOCKS5_DNS_LOOKUP_TIMEOUT_MS);
         if (timer.unref) timer.unref();
       });
       lookupResult = await Promise.race([lookupPromise, timeoutPromise]);
-    } catch {
-      return targetHost;
+    } catch (err) {
+      if (err?.code === 'ENOTFOUND' || err?.code === 'EAI_AGAIN') return targetHost;
+      throw err;
     } finally {
       if (timer) clearTimeout(timer);
     }
-    if (signal?.aborted) {
-      throw new Error('Request aborted');
+    if (signal?.aborted) throw new Error('Request aborted');
+    const list = (Array.isArray(lookupResult) ? lookupResult : [lookupResult])
+      .map((item) => (typeof item === 'string' ? item : item?.address || ''))
+      .filter((ip) => ip && net.isIP(ip) !== 0);
+    if (list.length === 0) throw new Error(`SOCKS5 DNS resolution returned no valid IP for ${targetHost}`);
+    const usable = [];
+    for (const ip of list) {
+      if (isBlockedSsrfHost(ip) || isPrivateOrReservedIp(ip)) {
+        if (isClashFakeIp(ip)) continue;
+        throw new Error('Blocked target host for proxy request (SSRF protection)');
+      }
+      usable.push(ip);
     }
-    const resolvedIp = typeof lookupResult === 'string' ? lookupResult : lookupResult?.address;
-    if (!resolvedIp || !net.isIP(resolvedIp)) {
-      return targetHost;
-    }
-    if (isBlockedSsrfHost(resolvedIp) || isPrivateOrReservedIp(resolvedIp)) {
-      throw new Error('Blocked target host for proxy request (SSRF protection)');
-    }
-    return resolvedIp;
+    return usable.length > 0 ? usable[0] : targetHost;
   }
 
   _openSocks5Tunnel(proxyInfo, targetHost, targetPort, signal) {
@@ -2119,11 +1821,7 @@ export class ThoughtTranslatorService {
         socket.removeListener('error', onError);
         socket.removeListener('end', onPrematureClose);
         socket.removeListener('close', onPrematureClose);
-        if (signal && typeof signal.removeEventListener === 'function') {
-          try {
-            signal.removeEventListener('abort', onAbort);
-          } catch {}
-        }
+        if (signal && typeof signal.removeEventListener === 'function') { try { signal.removeEventListener('abort', onAbort); } catch {} }
       };
 
       const fail = (err) => {
@@ -2131,9 +1829,7 @@ export class ThoughtTranslatorService {
         settled = true;
         cleanupListeners();
         socket.on('error', () => {});
-        try {
-          socket.destroy();
-        } catch {}
+        try { socket.destroy(); } catch {}
         reject(redactProxyErr(err, proxyInfo));
       };
 
@@ -2143,14 +1839,8 @@ export class ThoughtTranslatorService {
 
       const onConnect = () => {
         if (settled) return;
-        const lines = [
-          `CONNECT ${authority} HTTP/1.1`,
-          `Host: ${authority}`,
-          'Proxy-Connection: Keep-Alive',
-        ];
-        if (proxyAuthHeader) {
-          lines.push(`Proxy-Authorization: ${proxyAuthHeader}`);
-        }
+        const lines = [`CONNECT ${authority} HTTP/1.1`, `Host: ${authority}`, 'Proxy-Connection: Keep-Alive'];
+        if (proxyAuthHeader) lines.push(`Proxy-Authorization: ${proxyAuthHeader}`);
         lines.push('', '');
         socket.write(lines.join('\r\n'));
       };
@@ -2158,19 +1848,12 @@ export class ThoughtTranslatorService {
       const onData = (chunk) => {
         if (settled) return;
         headerBuf = headerBuf.length ? Buffer.concat([headerBuf, chunk]) : Buffer.from(chunk);
-        let sepIdx = headerBuf.indexOf('\r\n\r\n');
-        let sepLen = 4;
+        let sepIdx = headerBuf.indexOf('\r\n\r\n'), sepLen = 4;
+        if (sepIdx === -1) { sepIdx = headerBuf.indexOf('\n\n'); sepLen = 2; }
         if (sepIdx === -1) {
-          sepIdx = headerBuf.indexOf('\n\n');
-          sepLen = 2;
-        }
-        if (sepIdx === -1) {
-          if (headerBuf.length > MAX_CONNECT_HEADER_BYTES) {
-            fail(new Error('Proxy CONNECT response header exceeded size limit'));
-          }
+          if (headerBuf.length > MAX_CONNECT_HEADER_BYTES) fail(new Error('Proxy CONNECT response header exceeded size limit'));
           return;
         }
-
         const headerText = headerBuf.subarray(0, sepIdx).toString('latin1');
         const remainder = headerBuf.subarray(sepIdx + sepLen);
         const statusLine = headerText.split(/\r?\n/)[0] || '';
@@ -2181,26 +1864,18 @@ export class ThoughtTranslatorService {
           fail(new Error(`Proxy CONNECT rejected (HTTP ${statusCode || 'invalid'}${reason})`));
           return;
         }
-
         settled = true;
         cleanupListeners();
-        socket.on('error', (err) => {
-          if (!socket.__opHandoverErr) socket.__opHandoverErr = err;
-        });
+        socket.on('error', (err) => { if (!socket.__opHandoverErr) socket.__opHandoverErr = err; });
         socket.pause();
-        if (remainder.length > 0) {
-          socket.unshift(remainder);
-        }
+        if (remainder.length > 0) socket.unshift(remainder);
         resolve(socket);
       };
 
-      const connectTimeoutMs =
-        this._connectHandshakeTimeoutMs > 0 ? this._connectHandshakeTimeoutMs : CONNECT_HANDSHAKE_TIMEOUT_MS;
+      const connectTimeoutMs = this._connectHandshakeTimeoutMs > 0 ? this._connectHandshakeTimeoutMs : CONNECT_HANDSHAKE_TIMEOUT_MS;
       handshakeTimer = setTimeout(() => fail(new Error('Proxy CONNECT handshake timed out')), connectTimeoutMs);
       if (handshakeTimer.unref) handshakeTimer.unref();
-      if (signal && typeof signal.addEventListener === 'function') {
-        signal.addEventListener('abort', onAbort, { once: true });
-      }
+      if (signal && typeof signal.addEventListener === 'function') signal.addEventListener('abort', onAbort, { once: true });
       socket.once(proxyInfo.protocol === 'https:' ? 'secureConnect' : 'connect', onConnect);
       socket.on('data', onData);
       socket.once('error', onError);
@@ -2209,254 +1884,107 @@ export class ThoughtTranslatorService {
     });
   }
 
-  async _fetchViaProxy(urlStr, init = {}, proxyInfo) {
-    let target;
-    try {
-      target = new URL(String(urlStr || ''));
-    } catch {
-      throw new Error('Invalid request URL');
-    }
-    if (target.protocol !== 'http:' && target.protocol !== 'https:') {
-      throw new Error(`Unsupported protocol for proxy request: ${target.protocol}`);
-    }
-
+  _prepareNodeHttpRequest(target, init = {}) {
     const targetHost = target.hostname.replace(/^\[|\]$/g, '');
     const defaultPort = target.protocol === 'https:' ? 443 : 80;
     const targetPort = target.port ? Number(target.port) : defaultPort;
-    if (
-      !targetHost ||
-      /[\r\n\0\s]/.test(targetHost) ||
-      !Number.isInteger(targetPort) ||
-      targetPort < 1 ||
-      targetPort > 65535
-    ) {
-      throw new Error('Invalid target host or port for proxy request');
-    }
-    if (isBlockedSsrfHost(targetHost)) {
-      throw new Error('Blocked target host for proxy request (SSRF protection)');
-    }
-    if (BLOCKED_AI_PORTS.has(targetPort)) {
-      throw new Error(`Blocked target port for proxy request: ${targetPort}`);
-    }
-
-    const signal = init.signal || null;
-    if (signal?.aborted) {
-      throw new Error('Request aborted');
-    }
-
-    const method = String(init.method || 'GET').toUpperCase();
-    const reqHeaders = normalizeProxyRequestHeaders(init.headers);
     const formattedHost = targetHost.includes(':') ? `[${targetHost}]` : targetHost;
     const hostHeader = targetPort === defaultPort ? formattedHost : `${formattedHost}:${targetPort}`;
-    if (!hasHeaderIgnoreCase(reqHeaders, 'host')) {
-      reqHeaders.Host = hostHeader;
-    }
-    if (!hasHeaderIgnoreCase(reqHeaders, 'accept-encoding')) {
-      reqHeaders['Accept-Encoding'] = 'identity';
-    }
-    if (!hasHeaderIgnoreCase(reqHeaders, 'connection')) {
-      reqHeaders.Connection = 'close';
-    }
-
+    const method = String(init.method || 'GET').toUpperCase();
+    const reqHeaders = normalizeProxyRequestHeaders(init.headers);
+    if (!hasHeaderIgnoreCase(reqHeaders, 'host')) reqHeaders.Host = hostHeader;
+    if (!hasHeaderIgnoreCase(reqHeaders, 'accept-encoding')) reqHeaders['Accept-Encoding'] = 'identity';
+    if (!hasHeaderIgnoreCase(reqHeaders, 'connection')) reqHeaders.Connection = 'close';
     let bodyBuf = null;
     if (init.body !== undefined && init.body !== null) {
-      if (typeof init.body === 'string') {
-        bodyBuf = Buffer.from(init.body, 'utf8');
-      } else if (Buffer.isBuffer(init.body)) {
-        bodyBuf = init.body;
-      } else if (ArrayBuffer.isView(init.body)) {
-        bodyBuf = Buffer.from(init.body.buffer, init.body.byteOffset, init.body.byteLength);
-      } else {
-        bodyBuf = Buffer.from(String(init.body), 'utf8');
-      }
-      if (!hasHeaderIgnoreCase(reqHeaders, 'content-length')) {
-        reqHeaders['Content-Length'] = String(bodyBuf.byteLength);
-      }
+      if (typeof init.body === 'string') bodyBuf = Buffer.from(init.body, 'utf8');
+      else if (Buffer.isBuffer(init.body)) bodyBuf = init.body;
+      else if (ArrayBuffer.isView(init.body)) bodyBuf = Buffer.from(init.body.buffer, init.body.byteOffset, init.body.byteLength);
+      else bodyBuf = Buffer.from(String(init.body), 'utf8');
+      if (!hasHeaderIgnoreCase(reqHeaders, 'content-length')) reqHeaders['Content-Length'] = String(bodyBuf.byteLength);
     }
+    return { targetHost, targetPort, formattedHost, hostHeader, method, reqHeaders, bodyBuf };
+  }
 
-    const isSocks5 = proxyInfo.protocol === 'socks5:' || proxyInfo.protocol === 'socks5h:';
-    const proxyAuthHeader =
-      !isSocks5 && (proxyInfo.username || proxyInfo.password)
-        ? `Basic ${Buffer.from(`${proxyInfo.username}:${proxyInfo.password}`, 'utf8').toString('base64')}`
-        : '';
-
-    const isHttpsTarget = target.protocol === 'https:';
-    let tunnelSocket = null;
-    let tlsSocket = null;
-
-    if (isSocks5) {
-      const socksConnectHost = await this._resolveSocks5ConnectHost(proxyInfo, targetHost, signal);
-      tunnelSocket = await this._openSocks5Tunnel(proxyInfo, socksConnectHost, targetPort, signal);
-    } else if (isHttpsTarget) {
-      const authority = `${formattedHost}:${targetPort}`;
-      tunnelSocket = await this._openConnectTunnel(proxyInfo, authority, proxyAuthHeader, signal);
-    }
-
-    if (tunnelSocket && (tunnelSocket.__opHandoverErr || tunnelSocket.destroyed)) {
-      const handoverErr = tunnelSocket.__opHandoverErr || new Error('Proxy tunnel closed before request handover');
-      try {
-        tunnelSocket.destroy();
-      } catch {}
-      throw redactProxyErr(handoverErr, proxyInfo);
-    }
-
-    return await new Promise((resolve, reject) => {
-      let settled = false;
-      let activeReq = null;
-      let activeIncomingRes = null;
-      let activeBodyStream = null;
-      let abortListenerAttached = false;
-
+  _dispatchNodeHttpRequest({ init = {}, bodyBuf = null, createRequest, formatErr = (e) => e, onDestroy = null }) {
+    const signal = init.signal || null;
+    return new Promise((resolve, reject) => {
+      let settled = false, activeReq = null, activeIncomingRes = null, activeBodyStream = null, abortListenerAttached = false;
       const destroyAll = (destroyErr) => {
-        if (activeBodyStream && activeBodyStream !== activeIncomingRes) {
-          try {
-            activeBodyStream.destroy(destroyErr);
-          } catch {}
-        }
-        if (activeIncomingRes) {
-          activeIncomingRes.on('error', () => {});
-          try {
-            activeIncomingRes.destroy();
-          } catch {}
-        }
-        if (activeReq) {
-          activeReq.on('error', () => {});
-          try {
-            activeReq.destroy();
-          } catch {}
-        }
-        if (tlsSocket) {
-          tlsSocket.on('error', () => {});
-          try {
-            tlsSocket.destroy();
-          } catch {}
-        }
-        if (tunnelSocket) {
-          tunnelSocket.on('error', () => {});
-          try {
-            tunnelSocket.destroy();
-          } catch {}
-        }
+        if (activeBodyStream && activeBodyStream !== activeIncomingRes) { try { activeBodyStream.destroy(destroyErr); } catch {} }
+        if (activeIncomingRes) { activeIncomingRes.on('error', () => {}); try { activeIncomingRes.destroy(); } catch {} }
+        if (activeReq) { activeReq.on('error', () => {}); try { activeReq.destroy(); } catch {} }
+        if (typeof onDestroy === 'function') { try { onDestroy(destroyErr); } catch {} }
       };
-
       const cleanupAbort = () => {
-        if (abortListenerAttached && signal && typeof signal.removeEventListener === 'function') {
+        if (abortListenerAttached && signal?.removeEventListener) {
           abortListenerAttached = false;
-          try {
-            signal.removeEventListener('abort', onAbort);
-          } catch {}
+          try { signal.removeEventListener('abort', onAbort); } catch {}
         }
       };
-
       const failBeforeResponse = (err) => {
         if (settled) return;
-        settled = true;
-        cleanupAbort();
-        destroyAll();
-        reject(redactProxyErr(err, proxyInfo));
+        settled = true; cleanupAbort(); destroyAll(); reject(formatErr(err));
       };
-
+      const makeAbortErr = () => Object.assign(new Error('Request aborted'), { name: 'AbortError' });
       const onAbort = () => {
-        const abortErr = new Error('Request aborted');
-        if (!settled) {
-          failBeforeResponse(abortErr);
-        } else {
-          cleanupAbort();
-          destroyAll(abortErr);
-        }
+        const abortErr = makeAbortErr();
+        if (!settled) failBeforeResponse(abortErr);
+        else { cleanupAbort(); destroyAll(abortErr); }
       };
-
       if (signal) {
-        if (signal.aborted) {
-          failBeforeResponse(new Error('Request aborted'));
-          return;
-        }
-        if (typeof signal.addEventListener === 'function') {
-          signal.addEventListener('abort', onAbort, { once: true });
-          abortListenerAttached = true;
-        }
+        if (signal.aborted) { failBeforeResponse(makeAbortErr()); return; }
+        if (typeof signal.addEventListener === 'function') { signal.addEventListener('abort', onAbort, { once: true }); abortListenerAttached = true; }
       }
-
       const onResponse = (incomingRes) => {
-        if (settled) {
-          incomingRes.on('error', () => {});
-          incomingRes.destroy();
-          return;
-        }
+        if (settled) { incomingRes.on('error', () => {}); incomingRes.destroy(); return; }
         activeIncomingRes = incomingRes;
         const status = Number(incomingRes.statusCode) || 0;
-        const redirectMode = init.redirect || 'error';
-        if (redirectMode !== 'manual' && status >= 300 && status < 400) {
+        if ((init.redirect || 'error') !== 'manual' && status >= 300 && status < 400) {
           failBeforeResponse(new Error(`Redirect blocked (HTTP ${status})`));
           return;
         }
-
         const headers = new Headers();
         for (const [k, v] of Object.entries(incomingRes.headers || {})) {
           if (v === undefined) continue;
-          if (Array.isArray(v)) {
-            for (const item of v) headers.append(k, String(item));
-          } else {
-            headers.append(k, String(v));
-          }
+          if (Array.isArray(v)) { for (const item of v) headers.append(k, String(item)); }
+          else headers.append(k, String(v));
         }
-
         const enc = String(incomingRes.headers['content-encoding'] || '').trim().toLowerCase();
         let streamForBody = incomingRes;
-        let decompressor = null;
-        if (enc === 'gzip' || enc === 'x-gzip') {
-          decompressor = zlib.createGunzip({ maxOutputLength: MAX_STREAM_BYTES });
-        } else if (enc === 'deflate') {
-          decompressor = zlib.createInflate({ maxOutputLength: MAX_STREAM_BYTES });
-        } else if (enc === 'br') {
-          decompressor = zlib.createBrotliDecompress({ maxOutputLength: MAX_STREAM_BYTES });
-        }
+        const decompressor =
+          enc === 'gzip' || enc === 'x-gzip' ? zlib.createGunzip({ maxOutputLength: MAX_STREAM_BYTES })
+          : enc === 'deflate' ? zlib.createInflate({ maxOutputLength: MAX_STREAM_BYTES })
+          : enc === 'br' ? zlib.createBrotliDecompress({ maxOutputLength: MAX_STREAM_BYTES })
+          : null;
         if (decompressor) {
           let decompressedBytes = 0;
           const limiter = new Transform({
-            transform(chunk, _encoding, cb) {
+            transform(chunk, _enc, cb) {
               decompressedBytes += chunk.byteLength;
               if (decompressedBytes > MAX_STREAM_BYTES) {
-                const limitErr = new Error(
-                  `Decompressed proxy response exceeded size limit (${MAX_STREAM_BYTES} bytes)`
-                );
+                const limitErr = new Error(`Decompressed response exceeded size limit (${MAX_STREAM_BYTES} bytes)`);
                 if (!decompressor.destroyed) decompressor.destroy(limitErr);
                 if (!incomingRes.destroyed) incomingRes.destroy();
-                cb(limitErr);
-                return;
+                cb(limitErr); return;
               }
               cb(null, chunk);
             },
           });
-          incomingRes.on('error', (err) => {
-            if (!decompressor.destroyed) decompressor.destroy(err);
-            if (!limiter.destroyed) limiter.destroy(err);
-          });
-          decompressor.on('error', (err) => {
-            if (!limiter.destroyed) limiter.destroy(err);
-          });
+          incomingRes.on('error', (err) => { if (!decompressor.destroyed) decompressor.destroy(err); if (!limiter.destroyed) limiter.destroy(err); });
+          decompressor.on('error', (err) => { if (!limiter.destroyed) limiter.destroy(err); });
           streamForBody = incomingRes.pipe(decompressor).pipe(limiter);
-          streamForBody.once('close', () => {
-            if (!decompressor.destroyed) decompressor.destroy();
-          });
+          streamForBody.once('close', () => { if (!decompressor.destroyed) decompressor.destroy(); });
         }
         activeBodyStream = streamForBody;
-
-        streamForBody.once('close', () => {
-          cleanupAbort();
-          if (streamForBody !== incomingRes && !incomingRes.destroyed) {
-            incomingRes.destroy();
-          }
-        });
+        streamForBody.once('close', () => { cleanupAbort(); if (streamForBody !== incomingRes && !incomingRes.destroyed) incomingRes.destroy(); });
         streamForBody.once('end', cleanupAbort);
-
         const webBody = Readable.toWeb(streamForBody);
         let consumed = false;
         const readAllText = async () => {
           if (consumed) throw new Error('Body already consumed');
           consumed = true;
-          const reader = webBody.getReader();
-          const chunks = [];
+          const reader = webBody.getReader(), chunks = [];
           let total = 0;
           try {
             while (true) {
@@ -2464,168 +1992,140 @@ export class ThoughtTranslatorService {
               if (done) break;
               const buf = Buffer.from(value);
               total += buf.byteLength;
-              if (total > MAX_STREAM_BYTES) {
-                try {
-                  await reader.cancel();
-                } catch {}
-                throw new Error(`Proxy response body exceeded size limit (${MAX_STREAM_BYTES} bytes)`);
-              }
+              if (total > MAX_STREAM_BYTES) { try { await reader.cancel(); } catch {} throw new Error(`Response body exceeded size limit (${MAX_STREAM_BYTES} bytes)`); }
               chunks.push(buf);
             }
-          } finally {
-            try {
-              reader.releaseLock();
-            } catch {}
-            cleanupAbort();
-          }
+          } finally { try { reader.releaseLock(); } catch {} cleanupAbort(); }
           return Buffer.concat(chunks, total).toString('utf8');
         };
-
         settled = true;
         resolve({
-          ok: status >= 200 && status < 300,
-          status,
-          statusText: String(incomingRes.statusMessage || ''),
-          headers,
-          body: webBody,
-          async text() {
-            return readAllText();
-          },
-          async json() {
-            return JSON.parse(await readAllText());
-          },
+          ok: status >= 200 && status < 300, status, statusText: String(incomingRes.statusMessage || ''), headers, body: webBody,
+          async text() { return readAllText(); },
+          async json() { return JSON.parse(await readAllText()); },
         });
       };
-
-      try {
-        if (isHttpsTarget) {
-          // 注意：不得传 agent: false，否则 Node ClientRequest 会创建默认 Agent 并忽略 createConnection！
-          activeReq = http.request(
-            {
-              host: targetHost,
-              port: targetPort,
-              method,
-              path: `${target.pathname || '/'}${target.search || ''}`,
-              headers: reqHeaders,
-              createConnection: () => {
-                tlsSocket = tls.connect({
-                  socket: tunnelSocket,
-                  servername: net.isIP(targetHost) ? undefined : targetHost,
-                  ...(this._proxyTlsOptions || {}),
-                });
-                tlsSocket.once('close', () => {
-                  if (tunnelSocket && !tunnelSocket.destroyed) {
-                    tunnelSocket.destroy();
-                  }
-                });
-                return tlsSocket;
-              },
-            },
-            onResponse
-          );
-        } else if (isSocks5) {
-          // HTTP over SOCKS5 tunnel: origin-form path, zero Proxy-Authorization header leaked to target.
-          // tunnelSocket was paused at handshake completion; resume on nextTick after http.ClientRequest attaches its parser.
-          activeReq = http.request(
-            {
-              host: targetHost,
-              port: targetPort,
-              method,
-              path: `${target.pathname || '/'}${target.search || ''}`,
-              headers: reqHeaders,
-              createConnection: () => {
-                process.nextTick(() => {
-                  if (tunnelSocket && !tunnelSocket.destroyed) tunnelSocket.resume();
-                });
-                return tunnelSocket;
-              },
-            },
-            onResponse
-          );
-        } else {
-          const httpHeaders = { ...reqHeaders };
-          if (proxyAuthHeader && !hasHeaderIgnoreCase(httpHeaders, 'proxy-authorization')) {
-            httpHeaders['Proxy-Authorization'] = proxyAuthHeader;
-          }
-          const reqFn = proxyInfo.protocol === 'https:' ? https.request : http.request;
-          activeReq = reqFn(
-            {
-              host: proxyInfo.hostname,
-              port: proxyInfo.port,
-              method,
-              path: target.href,
-              headers: httpHeaders,
-              agent: false,
-              ...(proxyInfo.protocol === 'https:'
-                ? {
-                    // Node https.request 在 servername 为 undefined 时会回退取 headers.Host（即目标 HTTP 域名）；
-                    // 代理为 IP 时传入空串 '' 以禁发 SNI 并按 options.host 校验证书，域名代理则显式绑定 proxyInfo.hostname。
-                    servername: net.isIP(proxyInfo.hostname) ? '' : proxyInfo.hostname,
-                    ...(this._proxyTlsOptions || {}),
-                  }
-                : {}),
-            },
-            onResponse
-          );
-        }
-      } catch (err) {
-        failBeforeResponse(err);
-        return;
-      }
-
+      try { activeReq = createRequest(onResponse); } catch (err) { failBeforeResponse(err); return; }
       activeReq.on('error', (err) => {
-        if (!settled) {
-          failBeforeResponse(err);
-        } else if (activeBodyStream && !activeBodyStream.destroyed) {
-          activeBodyStream.destroy(redactProxyErr(err, proxyInfo));
-        }
+        if (!settled) failBeforeResponse(err);
+        else if (activeBodyStream && !activeBodyStream.destroyed) activeBodyStream.destroy(formatErr(err));
       });
-
-      if (bodyBuf && bodyBuf.byteLength > 0) {
-        activeReq.write(bodyBuf);
-      }
+      if (bodyBuf && bodyBuf.byteLength > 0) activeReq.write(bodyBuf);
       activeReq.end();
+    });
+  }
+
+  async _fetchViaProxy(urlStr, init = {}, proxyInfo, pinnedIp = '', unresolvedForProxy = false) {
+    let target;
+    try { target = new URL(String(urlStr || '')); } catch { throw new Error('Invalid request URL'); }
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') throw new Error(`Unsupported protocol for proxy request: ${target.protocol}`);
+    const { targetHost, targetPort, formattedHost, method, reqHeaders, bodyBuf } = this._prepareNodeHttpRequest(target, init);
+    if (!targetHost || /[\r\n\0\s]/.test(targetHost) || !Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) {
+      throw new Error('Invalid target host or port for proxy request');
+    }
+    if (isBlockedSsrfHost(targetHost)) throw new Error('Blocked target host for proxy request (SSRF protection)');
+    if (BLOCKED_AI_PORTS.has(targetPort)) throw new Error(`Blocked target port for proxy request: ${targetPort}`);
+    const signal = init.signal || null;
+    if (signal?.aborted) throw new Error('Request aborted');
+    const cleanPin = String(pinnedIp || '').replace(/^\[|\]$/g, '').trim();
+    const validPin = cleanPin && net.isIP(cleanPin) !== 0 && !isBlockedSsrfHost(cleanPin) && !isPrivateOrReservedIp(cleanPin) ? cleanPin : '';
+    const pinAuthHost = validPin ? (validPin.includes(':') ? `[${validPin}]` : validPin) : '';
+    const isSocks5 = proxyInfo.protocol === 'socks5:' || proxyInfo.protocol === 'socks5h:';
+    const proxyAuthHeader = !isSocks5 && (proxyInfo.username || proxyInfo.password)
+      ? `Basic ${Buffer.from(`${proxyInfo.username}:${proxyInfo.password}`, 'utf8').toString('base64')}` : '';
+    const isHttpsTarget = target.protocol === 'https:';
+    let tunnelSocket = null, tlsSocket = null;
+    if (isSocks5) {
+      const socksConnectHost = validPin || (unresolvedForProxy ? targetHost : await this._resolveSocks5ConnectHost(proxyInfo, targetHost, signal));
+      tunnelSocket = await this._openSocks5Tunnel(proxyInfo, socksConnectHost, targetPort, signal);
+    } else if (isHttpsTarget) {
+      tunnelSocket = await this._openConnectTunnel(proxyInfo, `${pinAuthHost || formattedHost}:${targetPort}`, proxyAuthHeader, signal);
+    }
+    if (tunnelSocket && (tunnelSocket.__opHandoverErr || tunnelSocket.destroyed)) {
+      const handoverErr = tunnelSocket.__opHandoverErr || new Error('Proxy tunnel closed before request handover');
+      try { tunnelSocket.destroy(); } catch {}
+      throw redactProxyErr(handoverErr, proxyInfo);
+    }
+    return this._dispatchNodeHttpRequest({
+      init, bodyBuf, formatErr: (err) => redactProxyErr(err, proxyInfo),
+      onDestroy: () => {
+        if (tlsSocket) { tlsSocket.on('error', () => {}); try { tlsSocket.destroy(); } catch {} }
+        if (tunnelSocket) { tunnelSocket.on('error', () => {}); try { tunnelSocket.destroy(); } catch {} }
+      },
+      createRequest: (onResponse) => {
+        if (isHttpsTarget) {
+          return http.request({
+            host: targetHost, port: targetPort, method, path: `${target.pathname || '/'}${target.search || ''}`, headers: reqHeaders,
+            createConnection: () => {
+              tlsSocket = tls.connect({ socket: tunnelSocket, servername: net.isIP(targetHost) ? undefined : targetHost, ...(this._proxyTlsOptions || {}) });
+              tlsSocket.once('close', () => { if (tunnelSocket && !tunnelSocket.destroyed) tunnelSocket.destroy(); });
+              return tlsSocket;
+            },
+          }, onResponse);
+        }
+        if (isSocks5) {
+          return http.request({
+            host: targetHost, port: targetPort, method, path: `${target.pathname || '/'}${target.search || ''}`, headers: reqHeaders,
+            createConnection: () => { process.nextTick(() => { if (tunnelSocket && !tunnelSocket.destroyed) tunnelSocket.resume(); }); return tunnelSocket; },
+          }, onResponse);
+        }
+        const httpHeaders = { ...reqHeaders };
+        if (proxyAuthHeader && !hasHeaderIgnoreCase(httpHeaders, 'proxy-authorization')) httpHeaders['Proxy-Authorization'] = proxyAuthHeader;
+        const reqFn = proxyInfo.protocol === 'https:' ? https.request : http.request;
+        return reqFn({
+          host: proxyInfo.hostname, port: proxyInfo.port, method, path: target.href, headers: httpHeaders, agent: false,
+          ...(proxyInfo.protocol === 'https:' ? { servername: net.isIP(proxyInfo.hostname) ? '' : proxyInfo.hostname, ...(this._proxyTlsOptions || {}) } : {}),
+        }, onResponse);
+      },
     });
   }
 
   async _requestMachineRoute({ url, init = {}, channel = 'direct', proxy = null, engine = 'google', routeId = '' }) {
     const safeInit = { ...(init && typeof init === 'object' ? init : {}), redirect: 'error' };
     const useProxy = channel === 'proxy' && Boolean(proxy);
-    const isSocks5 = Boolean(useProxy && (proxy.protocol === 'socks5:' || proxy.protocol === 'socks5h:'));
-    await verifyOutboundUrlSafety(url, {
-      dnsLookup: this._dnsLookup,
-      skipDnsLookup: isSocks5 || ((this._hasCustomFetch || Boolean(this._machineTransport)) && !this._dnsLookup),
-      allowUnresolvedForProxy: useProxy,
-      allowPrivateIp: this._allowPrivateIp,
-    });
-    if (this._machineTransport) {
-      return this._machineTransport({ url, init: safeInit, channel, proxy: useProxy ? proxy : null, engine, routeId });
-    }
-    if (useProxy && !this._hasCustomFetch) {
-      return this._fetchViaProxy(url, safeInit, proxy);
-    }
-    if (!this.fetchImpl) {
-      throw new Error('Fetch unavailable in runtime');
-    }
+    const isSocks5h = Boolean(useProxy && proxy.protocol === 'socks5h:');
+    const isSocks5Plain = Boolean(useProxy && proxy.protocol === 'socks5:');
+    const skipDns = isSocks5h || (!isSocks5Plain && (this._hasCustomFetch || Boolean(this._machineTransport)) && !this._dnsLookup);
+    const safety = await verifyOutboundUrlSafety(url, { dnsLookup: this._dnsLookup, skipDnsLookup: skipDns, allowUnresolvedForProxy: useProxy, allowPrivateIp: this._allowPrivateIp });
+    if (this._machineTransport) return this._machineTransport({ url, init: safeInit, channel, proxy: useProxy ? proxy : null, engine, routeId });
+    const pinnedIp = Array.isArray(safety?.resolvedAddresses) ? safety.resolvedAddresses[0] || '' : '';
+    if (useProxy && !this._hasCustomFetch) return this._fetchViaProxy(url, safeInit, proxy, pinnedIp, Boolean(safety?.unresolvedForProxy));
+    if (!this._hasCustomFetch && pinnedIp && !isExplicitLoopbackHost(safety.host)) return this._fetchPinnedDirect(url, safeInit, pinnedIp);
+    if (!this.fetchImpl) throw new Error('Fetch unavailable in runtime');
     return this.fetchImpl(url, safeInit);
+  }
+
+  _fetchPinnedDirect(targetUrl, init = {}, pinnedIp) {
+    let target;
+    try { target = new URL(String(targetUrl || '')); } catch { return Promise.reject(new Error('Invalid request URL')); }
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') return Promise.reject(new Error(`Unsupported protocol for direct request: ${target.protocol}`));
+    const cleanIp = String(pinnedIp || '').replace(/^\[|\]$/g, '').trim();
+    if (!net.isIP(cleanIp)) return Promise.reject(new Error('Invalid pinned IP address'));
+    const prep = this._prepareNodeHttpRequest(target, init), isHttps = target.protocol === 'https:';
+    const reqFn = isHttps ? https.request : http.request, servername = net.isIP(prep.targetHost) ? '' : prep.targetHost;
+    return this._dispatchNodeHttpRequest({
+      init, bodyBuf: prep.bodyBuf,
+      createRequest: (onResponse) => reqFn({
+        host: cleanIp, port: prep.targetPort, method: prep.method, path: `${target.pathname || '/'}${target.search || ''}`, headers: prep.reqHeaders, agent: false,
+        ...(isHttps ? { servername, rejectUnauthorized: true, ...(this._proxyTlsOptions || {}) } : {}),
+      }, onResponse),
+    });
   }
 
   async _request(url, init = {}, proxyOverride = null) {
     const safeInit = { ...(init && typeof init === 'object' ? init : {}), redirect: 'error' };
     const proxy = !this._hasCustomFetch ? await this._resolveProxyForUrlAsync(url, proxyOverride) : null;
-    const isSocks5 = Boolean(proxy && (proxy.protocol === 'socks5:' || proxy.protocol === 'socks5h:'));
-    await verifyOutboundUrlSafety(url, {
-      dnsLookup: this._dnsLookup,
-      skipDnsLookup: isSocks5 || (this._hasCustomFetch && !this._dnsLookup),
-      allowUnresolvedForProxy: Boolean(proxy),
-      allowPrivateIp: this._allowPrivateIp,
+    const isSocks5h = Boolean(proxy && proxy.protocol === 'socks5h:');
+    const isSocks5Plain = Boolean(proxy && proxy.protocol === 'socks5:');
+    const skipDns = isSocks5h || (!isSocks5Plain && this._hasCustomFetch && !this._dnsLookup);
+    const safety = await verifyOutboundUrlSafety(url, {
+      dnsLookup: this._dnsLookup, skipDnsLookup: skipDns,
+      allowUnresolvedForProxy: Boolean(proxy), allowPrivateIp: this._allowPrivateIp,
     });
-    if (proxy) {
-      return this._fetchViaProxy(url, safeInit, proxy);
-    }
-    if (!this.fetchImpl) {
-      throw new Error('Fetch unavailable in runtime');
-    }
+    const pinnedIp = Array.isArray(safety?.resolvedAddresses) ? safety.resolvedAddresses[0] || '' : '';
+    if (proxy) return this._fetchViaProxy(url, safeInit, proxy, pinnedIp, Boolean(safety?.unresolvedForProxy));
+    if (!this._hasCustomFetch && pinnedIp && !isExplicitLoopbackHost(safety.host)) return this._fetchPinnedDirect(url, safeInit, pinnedIp);
+    if (!this.fetchImpl) throw new Error('Fetch unavailable in runtime');
     return this.fetchImpl(url, safeInit);
   }
 
@@ -2705,67 +2205,185 @@ export class ThoughtTranslatorService {
     };
   }
 
+  _buildModelsRequest(baseUrl, apiKey, protocol = 'openai-compat') {
+    const p = normalizeAiProtocol(protocol, baseUrl);
+    const h = { Accept: 'application/json' };
+    if (p === 'anthropic') {
+      h['anthropic-version'] = '2023-06-01';
+      if (apiKey) h['x-api-key'] = apiKey;
+      const url = /\/models$/i.test(baseUrl) ? baseUrl : /\/v1$/i.test(baseUrl) ? `${baseUrl}/models` : `${baseUrl}/v1/models`;
+      return { url, headers: h, protocol: p };
+    }
+    if (p === 'gemini') {
+      if (apiKey) h['x-goog-api-key'] = apiKey;
+      const url = /\/models$/i.test(baseUrl) ? baseUrl : /\/v1(?:beta)?$/i.test(baseUrl) ? `${baseUrl}/models` : `${baseUrl}/v1beta/models`;
+      return { url, headers: h, protocol: p };
+    }
+    if (apiKey) h.Authorization = `Bearer ${apiKey}`;
+    return { url: /\/models$/i.test(baseUrl) ? baseUrl : `${baseUrl}/models`, headers: h, protocol: p };
+  }
+
+  _buildChatRequest({ baseUrl, apiKey = '', protocol = 'openai-compat', model, messages = [], temperature, maxTokens, stream = false, extraBody = null }) {
+    const p = normalizeAiProtocol(protocol, baseUrl);
+    const headers = { 'Content-Type': 'application/json', Accept: stream ? 'text/event-stream, application/json' : 'application/json' };
+    const sys = [];
+    const nonSys = [];
+    for (const m of Array.isArray(messages) ? messages : []) {
+      if (!m || typeof m.content !== 'string') continue;
+      if (m.role === 'system') sys.push(m.content);
+      else nonSys.push({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content });
+    }
+    const system = sys.join('\n\n').trim();
+    if (p === 'anthropic') {
+      headers['anthropic-version'] = '2023-06-01';
+      if (apiKey) headers['x-api-key'] = apiKey;
+      const url = /\/messages$/i.test(baseUrl) ? baseUrl : /\/v1$/i.test(baseUrl) ? `${baseUrl}/messages` : `${baseUrl}/v1/messages`;
+      const body = { model, max_tokens: maxTokens || 4096, ...(system ? { system } : {}), messages: nonSys, ...(temperature !== undefined ? { temperature } : {}), stream: Boolean(stream) };
+      return { url, headers, body, protocol: p };
+    }
+    if (p === 'gemini') {
+      if (apiKey) headers['x-goog-api-key'] = apiKey;
+      const basePrefix = /\/v1(?:beta)?$/i.test(baseUrl) ? baseUrl : `${baseUrl}/v1beta`;
+      const url = `${basePrefix}/models/${encodeURIComponent(model)}:${stream ? 'streamGenerateContent?alt=sse' : 'generateContent'}`;
+      const gc = { ...(temperature !== undefined ? { temperature } : {}), ...(maxTokens !== undefined ? { maxOutputTokens: maxTokens } : {}) };
+      const body = {
+        ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+        contents: nonSys.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+        ...(Object.keys(gc).length ? { generationConfig: gc } : {}),
+      };
+      return { url, headers, body, protocol: p };
+    }
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+    const body = { model, stream: Boolean(stream), ...chatSamplingParams(model, temperature, maxTokens), messages };
+    if (extraBody) Object.assign(body, extraBody);
+    return { url: `${baseUrl}/chat/completions`, headers, body, protocol: p };
+  }
+
+  _extractProtoReplyText(data, protocol = 'openai-compat') {
+    if (!data || typeof data !== 'object') return '';
+    if (protocol === 'anthropic') {
+      return Array.isArray(data.content)
+        ? data.content.filter((b) => b && (b.type === 'text' || typeof b.text === 'string')).map((b) => b.text || '').join('')
+        : '';
+    }
+    if (protocol === 'gemini') {
+      const parts = data?.candidates?.[0]?.content?.parts;
+      return Array.isArray(parts) ? parts.map((p) => p?.text || '').join('') : '';
+    }
+    return data?.choices?.[0]?.message?.content || data?.choices?.[0]?.text || '';
+  }
+
+  _createProtoSseScanner(protocol, maxBytes, maxChars) {
+    if (protocol === 'openai-compat') return createSseDeltaScanner({ maxBytes, maxChars });
+    const dec = new TextDecoder();
+    let buf = '', bytes = 0, evtName = '', dataLines = [];
+    const s = { acc: '', sawAngleTag: false };
+    const flushEvent = () => {
+      const ev = evtName; evtName = '';
+      const pl = dataLines.join('\n').trim(); dataLines = [];
+      if (!pl) { if (ev === 'error') throw new Error('Upstream stream error'); return 0; }
+      if (pl === '[DONE]') return 2;
+      let obj = null, parsedOk = false;
+      try { obj = JSON.parse(pl); parsedOk = true; } catch {}
+      if (!parsedOk) { if (ev === 'error') throw new Error(pl.slice(0, 200) || 'Upstream stream error'); return 0; }
+      if (ev === 'error' || obj?.error || obj?.type === 'error') {
+        throw new Error(String(obj?.error?.message || (typeof obj?.error === 'string' ? obj.error : '') || obj?.message || 'Upstream stream error'));
+      }
+      if (protocol === 'anthropic' && obj?.type === 'message_stop') return 2;
+      const d = protocol === 'anthropic'
+        ? (typeof obj?.delta?.text === 'string' ? obj.delta.text : '')
+        : Array.isArray(obj?.candidates?.[0]?.content?.parts) ? obj.candidates[0].content.parts.map((p) => p?.text || '').join('') : '';
+      if (d) { if (!s.sawAngleTag && d.includes('<')) s.sawAngleTag = true; s.acc += d; return 1; }
+      return 0;
+    };
+    const feed = (raw) => {
+      const line = raw.replace(/\r$/, '');
+      if (line === '') return flushEvent();
+      if (line.startsWith('event:')) { evtName = line.slice(6).trim().toLowerCase(); return 0; }
+      if (line.startsWith('data:')) { dataLines.push(line.slice(5).replace(/^ /, '')); return 0; }
+      return 0;
+    };
+    s.push = (chunk, isFinal = false) => {
+      if (chunk !== undefined && chunk !== null && chunk !== '') {
+        bytes += typeof chunk === 'string' ? Buffer.byteLength(chunk, 'utf8') : chunk?.byteLength ?? chunk?.length ?? 0;
+        if (bytes > maxBytes) return { appended: false, done: false, full: false, error: new Error(`AI stream exceeded size limit (${maxBytes} bytes)`) };
+        buf += typeof chunk === 'string' ? chunk : dec.decode(chunk, { stream: !isFinal });
+      }
+      if (isFinal) buf += dec.decode();
+      if (buf.length > maxChars) buf = buf.slice(0, maxChars);
+      let appended = false, done = false, pos = 0, nl = buf.indexOf('\n');
+      try {
+        while (nl !== -1) {
+          const st = feed(buf.slice(pos, nl));
+          if (st === 1) appended = true; else if (st === 2) { done = true; break; }
+          pos = nl + 1; nl = buf.indexOf('\n', pos);
+        }
+        buf = done ? '' : pos > 0 ? buf.slice(pos) : buf;
+        if (isFinal) {
+          if (buf) { const st = feed(buf); if (st === 1) appended = true; else if (st === 2) done = true; buf = ''; }
+          const st = flushEvent();
+          if (st === 1) appended = true; else if (st === 2) done = true;
+        }
+      } catch (err) { return { appended, done: true, full: false, error: err }; }
+      const full = s.acc.length >= maxChars;
+      if (full) s.acc = s.acc.slice(0, maxChars);
+      return { appended, done, full, error: null };
+    };
+    return s;
+  }
+
+  async requestChatCompletion({ baseUrl, apiKey = '', protocol = 'openai-compat', model, messages = [], temperature = 0.2, maxTokens, signal = null, timeoutMs = 15000, extraBody = null, proxyOverride = null, maxResponseBytes = 4 * 1024 * 1024 } = {}) {
+    const proto = normalizeAiProtocol(protocol, baseUrl);
+    const useExtra = proto === 'openai-compat' && Boolean(extraBody);
+    let activeAbort = null;
+    const clearAbort = () => { if (activeAbort) { activeAbort.cleanup(); activeAbort = null; } };
+    const send = (incExtra) => {
+      clearAbort();
+      const req = this._buildChatRequest({ baseUrl, apiKey, protocol: proto, model, messages, temperature, maxTokens, stream: false, extraBody: incExtra ? extraBody : null });
+      let effSignal = signal;
+      if (timeoutMs > 0) { activeAbort = composeAbortSignal(timeoutMs, signal); effSignal = activeAbort.signal; }
+      return this._request(req.url, { method: 'POST', headers: req.headers, redirect: 'error', body: JSON.stringify(req.body), signal: effSignal }, proxyOverride);
+    };
+    try {
+      let res = await send(useExtra);
+      if (!res.ok && useExtra && (res.status === 400 || res.status === 422)) {
+        try { await res.body?.cancel?.(); } catch {}
+        res = await send(false);
+      }
+      const text = await this._readResponseTextBounded(res, maxResponseBytes);
+      if (!res.ok) return { ok: false, status: res.status, error: `HTTP ${res.status}: ${redactSecrets(text.slice(0, 240), apiKey)}` };
+      let data;
+      try { data = JSON.parse(text); } catch { return { ok: false, code: 'INVALID_JSON', status: res.status, error: 'Invalid JSON response' }; }
+      const finishReason = data?.choices?.[0]?.finish_reason || data?.stop_reason || data?.candidates?.[0]?.finishReason || '';
+      return { ok: true, status: res.status, text: this._extractProtoReplyText(data, proto), data, finishReason };
+    } finally {
+      clearAbort();
+    }
+  }
+
   async fetchModels(input = {}) {
-    const { baseUrl, baseUrlError, apiKey } = this._resolveEffectiveCredentials(input);
+    const { baseUrl, baseUrlError, apiKey, protocol, useProxy } = this._resolveEffectiveCredentials(input);
     if (baseUrlError) return { ok: false, error: baseUrlError };
     const proxyCheck = this._extractProxyOverride(input);
     if (!proxyCheck.ok) return { ok: false, error: proxyCheck.error };
     if (!this.fetchImpl) return { ok: false, error: 'Fetch unavailable in runtime' };
-    const headers = { Accept: 'application/json' };
-    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+    const req = this._buildModelsRequest(baseUrl, apiKey, protocol);
+    const effProxy = !useProxy && !proxyCheck.override?.proxyMode ? { ...(proxyCheck.override || {}), proxyMode: 'direct' } : proxyCheck.override;
 
     const t0 = Date.now();
     const reqTimeout = createManagedTimeoutSignal(12000);
     try {
-      const res = await this._request(
-        `${baseUrl}/models`,
-        {
-          method: 'GET',
-          headers,
-          redirect: 'error',
-          signal: reqTimeout.signal,
-        },
-        proxyCheck.override
-      );
+      const res = await this._request(req.url, { method: 'GET', headers: req.headers, redirect: 'error', signal: reqTimeout.signal }, effProxy);
       const latencyMs = Date.now() - t0;
       const text = await this._readResponseTextBounded(res, 4 * 1024 * 1024);
-      if (!res.ok) {
-        return {
-          ok: false,
-          status: res.status,
-          latencyMs,
-          error: `HTTP ${res.status}: ${redactSecrets(text.slice(0, 220), apiKey)}`,
-        };
-      }
+      if (!res.ok) return { ok: false, status: res.status, latencyMs, error: `HTTP ${res.status}: ${redactSecrets(text.slice(0, 220), apiKey)}` };
       let body;
-      try {
-        body = JSON.parse(text);
-      } catch {
-        return { ok: false, status: res.status, latencyMs, error: 'Invalid JSON from /models endpoint' };
-      }
-      const list = Array.isArray(body?.data)
-        ? body.data
-        : Array.isArray(body?.models)
-        ? body.models
-        : Array.isArray(body)
-        ? body
-        : [];
-      const models = Array.from(
-        new Set(
-          list
-            .map((m) => (typeof m === 'string' ? m : m?.id || m?.name || ''))
-            .map((s) => String(s).replace(/^models\//, '').trim())
-            .filter(Boolean)
-        )
-      ).sort((a, b) => a.localeCompare(b));
-
+      try { body = JSON.parse(text); } catch { return { ok: false, status: res.status, latencyMs, error: 'Invalid JSON from /models endpoint' }; }
+      const list = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : Array.isArray(body) ? body : [];
+      const models = Array.from(new Set(list.map((m) => (typeof m === 'string' ? m : m?.id || m?.name || '')).map((s) => String(s).replace(/^models\//, '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b));
       return { ok: true, status: res.status, latencyMs, count: models.length, models };
     } catch (err) {
-      return {
-        ok: false,
-        latencyMs: Date.now() - t0,
-        error: redactSecrets(err?.message || String(err), apiKey),
-      };
+      return { ok: false, latencyMs: Date.now() - t0, error: redactSecrets(err?.message || String(err), apiKey) };
     } finally {
       reqTimeout.cleanup();
     }
@@ -2773,97 +2391,43 @@ export class ThoughtTranslatorService {
 
   async testConnection(input = {}) {
     const lang = this._resolveServiceLang(input);
-    const { baseUrl, baseUrlError, apiKey, model } = this._resolveEffectiveCredentials(input);
+    const { baseUrl, baseUrlError, apiKey, model, protocol, useProxy } = this._resolveEffectiveCredentials(input);
     if (baseUrlError) return { ok: false, model, error: baseUrlError };
     const proxyCheck = this._extractProxyOverride(input);
     if (!proxyCheck.ok) return { ok: false, model, error: proxyCheck.error };
     if (!model) return { ok: false, code: 'MISSING_MODEL', error: getTranslatorMessage('missingModel', lang) };
-    if (!apiKey && !isKeylessAllowedEndpoint(baseUrl)) {
-      return { ok: false, code: 'MISSING_API_KEY', error: getTranslatorMessage('missingApiKey', lang) };
-    }
+    if (!apiKey && !isKeylessAllowedEndpoint(baseUrl)) return { ok: false, code: 'MISSING_API_KEY', error: getTranslatorMessage('missingApiKey', lang) };
     if (!this.fetchImpl) return { ok: false, error: 'Fetch unavailable' };
-
-    const headers = { 'Content-Type': 'application/json' };
-    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-    const noThinkParams = buildNoThinkingParams(model, baseUrl);
-
-    const reqTimeout = createManagedTimeoutSignal(15000);
-    const sendTest = (includeNoThink) => {
-      const payload = {
-        model,
-        stream: false,
-        ...chatSamplingParams(model, 0.2, 160),
-        messages: [
-          {
-            role: 'user',
-            content: getTranslatorMessage('testPrompt', lang),
-          },
-        ],
-      };
-      if (includeNoThink && noThinkParams) {
-        Object.assign(payload, noThinkParams);
-      }
-      return this._request(
-        `${baseUrl}/chat/completions`,
-        {
-          method: 'POST',
-          headers,
-          redirect: 'error',
-          body: JSON.stringify(payload),
-          signal: reqTimeout.signal,
-        },
-        proxyCheck.override
-      );
-    };
+    const effProxy = !useProxy && !proxyCheck.override?.proxyMode ? { ...(proxyCheck.override || {}), proxyMode: 'direct' } : proxyCheck.override;
 
     const t0 = Date.now();
     try {
-      let res = await sendTest(Boolean(noThinkParams));
-      if (!res.ok && noThinkParams && (res.status === 400 || res.status === 422)) {
-        try { await res.body?.cancel?.(); } catch {}
-        res = await sendTest(false);
-      }
+      const r = await this.requestChatCompletion({
+        baseUrl, apiKey, protocol, model,
+        messages: [{ role: 'user', content: getTranslatorMessage('testPrompt', lang) }],
+        temperature: 0.2, maxTokens: 160, timeoutMs: 15000,
+        extraBody: buildNoThinkingParams(model, baseUrl),
+        proxyOverride: effProxy,
+      });
       const latencyMs = Date.now() - t0;
-      const text = await this._readResponseTextBounded(res, 4 * 1024 * 1024);
-      if (!res.ok) {
-        return {
-          ok: false,
-          status: res.status,
-          latencyMs,
-          model,
-          error: `HTTP ${res.status}: ${redactSecrets(text.slice(0, 240), apiKey)}`,
-        };
+      if (!r.ok) {
+        if (r.code === 'INVALID_JSON') return { ok: false, code: 'INVALID_JSON', status: r.status, latencyMs, model, error: getTranslatorMessage('invalidJson', lang) };
+        return { ok: false, status: r.status, latencyMs, model, error: r.error };
       }
-      let data;
-      try {
-        data = JSON.parse(text);
-      } catch {
-        return { ok: false, code: 'INVALID_JSON', status: res.status, latencyMs, model, error: getTranslatorMessage('invalidJson', lang) };
-      }
-      const replyRaw = data?.choices?.[0]?.message?.content || data?.choices?.[0]?.text || '';
-      const reply = stripThinkTagsAndQuotes(replyRaw).slice(0, 80);
+      const reply = stripThinkTagsAndQuotes(r.text).slice(0, 80);
       if (!reply) {
-        const reason = data?.choices?.[0]?.finish_reason;
-        const code = reason === 'length' ? 'EMPTY_REPLY_LENGTH' : 'EMPTY_REPLY';
-        const error = getTranslatorMessage(reason === 'length' ? 'emptyReplyLength' : 'emptyReply', lang);
-        return { ok: false, code, status: res.status, latencyMs, model, error };
+        const isLen = r.finishReason === 'length' || r.finishReason === 'max_tokens' || r.finishReason === 'MAX_TOKENS';
+        return { ok: false, code: isLen ? 'EMPTY_REPLY_LENGTH' : 'EMPTY_REPLY', status: r.status, latencyMs, model, error: getTranslatorMessage(isLen ? 'emptyReplyLength' : 'emptyReply', lang) };
       }
-      return { ok: true, status: res.status, latencyMs, model, reply };
+      return { ok: true, status: r.status, latencyMs, model, reply };
     } catch (err) {
-      return {
-        ok: false,
-        latencyMs: Date.now() - t0,
-        model,
-        error: redactSecrets(err?.message || String(err), apiKey),
-      };
-    } finally {
-      reqTimeout.cleanup();
+      return { ok: false, latencyMs: Date.now() - t0, model, error: redactSecrets(err?.message || String(err), apiKey) };
     }
   }
 
   async diagnose(input = {}) {
     const store = this.loadStore();
-    const { baseUrl, baseUrlError, apiKey, model } = this._resolveEffectiveCredentials(input);
+    const { baseUrl, baseUrlError, apiKey, model, protocol } = this._resolveEffectiveCredentials(input);
     const targetId = input.profileId || store.activeProfileId;
     const activeProf = store.profiles.find((p) => p.id === targetId) || store.profiles[0] || null;
 
@@ -3011,7 +2575,7 @@ export class ThoughtTranslatorService {
     };
 
     const gtxProbeUrl = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=ok';
-    const probeTargetUrl = mode === 'ai' && baseUrl && !baseUrlError ? `${baseUrl}/models` : gtxProbeUrl;
+    const probeTargetUrl = mode === 'ai' && baseUrl && !baseUrlError ? this._buildModelsRequest(baseUrl, apiKey, protocol).url : gtxProbeUrl;
 
     let osProxyDetected = '';
     try {
@@ -3332,14 +2896,18 @@ export class ThoughtTranslatorService {
       try {
         if (epoch !== this._cacheEpoch) return;
         await atomicWriteFileExclusiveAsync(this.cacheFile, jsonStr, 0o600);
-        if (epoch === this._cacheEpoch) {
+        if (epoch !== this._cacheEpoch) {
+          if (this.memCache.size === 0) {
+            try { if (fs.existsSync(this.cacheFile)) fs.unlinkSync(this.cacheFile); } catch {}
+          }
+        } else {
           this._lastDiskBytes = byteLen;
           this._hasDiskFile = true;
         }
       } catch {
       } finally {
         this._flushPromise = null;
-        if (this._flushDirty && epoch === this._cacheEpoch && this.memCache.size > 0) {
+        if (this._flushDirty && this.memCache.size > 0) {
           this._flushDirty = false;
           void this._flushCacheToDiskAsync();
         }
@@ -3429,6 +2997,7 @@ export class ThoughtTranslatorService {
       stylePreset: store.stylePreset,
       viewMode: store.viewMode || 'immersive',
       styleTag: computePromptStyleTag(store),
+      modelTag: this._activeModelTag(store),
       proxyMode: store.proxyMode || 'auto',
       hasCustomProxy: Boolean(store.customProxyUrl),
       translateToolSummaries: Boolean(store.translateToolSummaries),
@@ -3666,7 +3235,7 @@ export class ThoughtTranslatorService {
   async translateAiStream(rawText, onPartial, abortSignal = null, targetLang = 'zh-CN') {
     const tl = normalizeTargetLang(targetLang);
     const store = this.loadStore();
-    const { baseUrl, baseUrlError, apiKey, model } = this._resolveEffectiveCredentials({});
+    const { baseUrl, baseUrlError, apiKey, model, protocol, useProxy } = this._resolveEffectiveCredentials({});
     if (baseUrlError) {
       throw new Error(baseUrlError);
     }
@@ -3692,14 +3261,8 @@ export class ThoughtTranslatorService {
       .replace(/<\/?thought_source\b[^>]*>/gi, '');
     const userContent = `<thought_source>\n${cleanedSource}\n</thought_source>`;
 
-    const noThinkParams = buildNoThinkingParams(model, baseUrl);
-    const headers = {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream, application/json',
-    };
-    if (apiKey) {
-      headers.Authorization = `Bearer ${apiKey}`;
-    }
+    const proto = normalizeAiProtocol(protocol, baseUrl);
+    const noThinkParams = proto === 'openai-compat' ? buildNoThinkingParams(model, baseUrl) : null;
 
     let activeAbort = null;
     const cleanupActiveAbort = () => {
@@ -3710,26 +3273,27 @@ export class ThoughtTranslatorService {
     };
     const sendCompletion = (includeDisableThinking) => {
       cleanupActiveAbort();
-      const payload = {
+      const req = this._buildChatRequest({
+        baseUrl,
+        apiKey,
+        protocol: proto,
         model,
+        temperature: 0.32,
         stream: true,
-        ...chatSamplingParams(model, 0.32),
+        extraBody: includeDisableThinking && noThinkParams ? noThinkParams : null,
         messages: [
           { role: 'system', content: sysPrompt },
           { role: 'user', content: userContent },
         ],
-      };
-      if (includeDisableThinking && noThinkParams) {
-        Object.assign(payload, noThinkParams);
-      }
-      activeAbort = composeAbortSignal(45000, abortSignal);
-      return this._request(`${baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers,
-        redirect: 'error',
-        body: JSON.stringify(payload),
-        signal: activeAbort.signal,
       });
+      activeAbort = composeAbortSignal(45000, abortSignal);
+      return this._request(req.url, {
+        method: 'POST',
+        headers: req.headers,
+        redirect: 'error',
+        body: JSON.stringify(req.body),
+        signal: activeAbort.signal,
+      }, useProxy === false ? { proxyMode: 'direct' } : null);
     };
 
     const noThinkKey = noThinkParams ? `${baseUrl}|${model}` : '';
@@ -3754,12 +3318,12 @@ export class ThoughtTranslatorService {
       if (!ctype.includes('text/event-stream') || !res.body) {
         const jsonText = await this._readResponseTextBounded(res, 4 * 1024 * 1024);
         const json = JSON.parse(jsonText);
-        const full = stripThinkTagsAndQuotes(json?.choices?.[0]?.message?.content || '').slice(0, MAX_STREAM_CHARS);
+        const full = stripThinkTagsAndQuotes(this._extractProtoReplyText(json, proto)).slice(0, MAX_STREAM_CHARS);
         if (full && onPartial) onPartial(full);
         return { text: full, engine: 'ai', fallback: false };
       }
 
-      const sse = createSseDeltaScanner({ maxBytes: MAX_STREAM_BYTES, maxChars: MAX_STREAM_CHARS });
+      const sse = this._createProtoSseScanner(proto, MAX_STREAM_BYTES, MAX_STREAM_CHARS);
       const cleanAcc = () => (sse.sawAngleTag ? stripThinkTagsAndQuotes(sse.acc) : sse.acc.trim());
       let lastEmitAt = 0;
       const processChunkSync = (chunk, isFinalFlush = false) => {
@@ -3906,13 +3470,15 @@ export class ThoughtTranslatorService {
     }
 
     await this._ensureCacheLoadedAsync();
-    const { baseUrl, baseUrlError, apiKey, model } = this._resolveEffectiveCredentials({});
+    const startCacheEpoch = this._cacheEpoch;
+    const { baseUrl, baseUrlError, apiKey, model, protocol, useProxy, store } = this._resolveEffectiveCredentials({});
     const resolvedMode = mode === 'machine' ? 'machine' : 'ai';
     const allowEmptyKey = !baseUrlError && isKeylessAllowedEndpoint(baseUrl);
     const willFallbackMachine = resolvedMode === 'ai' && (Boolean(baseUrlError) || (!apiKey && !allowEmptyKey) || !model);
     const effectiveMode = willFallbackMachine ? 'machine' : resolvedMode;
     const baseTag = effectiveMode === 'machine' ? 'ts_mt' : 'ts_ai';
     const modeTag = tl === 'zh-CN' ? baseTag : `${baseTag}_${tl}`;
+    const modelCtx = effectiveMode === 'machine' ? null : { profileId: store.activeProfileId, model, protocol, baseUrl };
     const skipCache = Boolean(force || bypassCache);
 
     const details = list.map((raw) => ({
@@ -3933,7 +3499,7 @@ export class ThoughtTranslatorService {
         details[i].skipped = true;
         continue;
       }
-      const itemKey = hashThoughtKey(raw, modeTag);
+      const itemKey = hashThoughtKey(raw, modeTag, modelCtx);
       if (!skipCache && this.memCache.has(itemKey)) {
         details[i].text = this.memCache.get(itemKey);
         details[i].translated = true;
@@ -3968,21 +3534,8 @@ export class ThoughtTranslatorService {
       };
     }
 
-    const batchCacheKey = hashThoughtKey(pendingList.map((p) => p.raw).join('\n'), `${modeTag}_batch`);
-    const abortController = new AbortController();
-    let detachExternalAbort = null;
-    if (signal && typeof signal.addEventListener === 'function') {
-      if (signal.aborted) abortController.abort();
-      else {
-        const onExtAbort = () => abortController.abort();
-        signal.addEventListener('abort', onExtAbort, { once: true });
-        detachExternalAbort = () => {
-          try {
-            signal.removeEventListener('abort', onExtAbort);
-          } catch {}
-        };
-      }
-    }
+    const batchCacheKey = hashThoughtKey(pendingList.map((p) => p.raw).join('\n'), `${modeTag}_batch`, modelCtx);
+    const { abortController, detach: detachExternalAbort } = bindAbortController(signal);
 
     const entry = {
       cacheKey: batchCacheKey,
@@ -4031,59 +3584,21 @@ export class ThoughtTranslatorService {
         } else {
           const sysPrompt = TOOL_SUMMARY_PROMPTS_BY_LANG[tl] || TOOL_SUMMARY_PROMPTS_BY_LANG['zh-CN'];
           const numberedInput = pendingList.map((p, idx) => `[${idx}] ${p.masked}`).join('\n');
-          const noThinkParams = buildNoThinkingParams(model, baseUrl);
-          const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
-          if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-
-          let batchAbort = null;
-          const cleanupBatchAbort = () => {
-            if (batchAbort) {
-              batchAbort.cleanup();
-              batchAbort = null;
-            }
-          };
-          const sendAiBatch = (includeNoThink) => {
-            cleanupBatchAbort();
-            const payload = {
-              model,
-              stream: false,
-              ...chatSamplingParams(model, 0.1),
-              messages: [
-                { role: 'system', content: sysPrompt },
-                { role: 'user', content: numberedInput },
-              ],
-            };
-            if (includeNoThink && noThinkParams) Object.assign(payload, noThinkParams);
-            batchAbort = composeAbortSignal(30000, abortController.signal);
-            return this._request(`${baseUrl}/chat/completions`, {
-              method: 'POST',
-              headers,
-              redirect: 'error',
-              body: JSON.stringify(payload),
-              signal: batchAbort.signal,
-            });
-          };
-
-          try {
-            let res = await sendAiBatch(Boolean(noThinkParams));
-            if (!res.ok && noThinkParams && (res.status === 400 || res.status === 422)) {
-              try { await res.body?.cancel?.(); } catch {}
-              res = await sendAiBatch(false);
-            }
-            if (!res.ok) {
-              const errBody = await this._readResponseTextBounded(res, 4 * 1024 * 1024).catch(() => '');
-              throw new Error(`AI HTTP ${res.status}: ${redactSecrets(errBody.slice(0, 200), apiKey)}`);
-            }
-            const jsonText = await this._readResponseTextBounded(res, 4 * 1024 * 1024);
-            const json = JSON.parse(jsonText);
-            const rawReply = stripThinkTagsAndQuotes(json?.choices?.[0]?.message?.content || '');
-            const parsedLines = this._parseNumberedBatchLines(rawReply, pendingList.length);
-            for (let k = 0; k < pendingList.length; k++) {
-              translatedMasked[k] = parsedLines[k] || '';
-            }
-          } finally {
-            cleanupBatchAbort();
-          }
+          const r = await this.requestChatCompletion({
+            baseUrl, apiKey, protocol, model,
+            messages: [
+              { role: 'system', content: sysPrompt },
+              { role: 'user', content: numberedInput },
+            ],
+            temperature: 0.1,
+            signal: abortController.signal,
+            timeoutMs: 30000,
+            extraBody: buildNoThinkingParams(model, baseUrl),
+            proxyOverride: useProxy === false ? { proxyMode: 'direct' } : null,
+          });
+          if (!r.ok) throw new Error(r.status ? `AI ${r.error}` : r.error);
+          const parsedLines = this._parseNumberedBatchLines(stripThinkTagsAndQuotes(r.text), pendingList.length);
+          for (let k = 0; k < pendingList.length; k++) translatedMasked[k] = parsedLines[k] || '';
         }
 
         for (let k = 0; k < pendingList.length; k++) {
@@ -4091,7 +3606,7 @@ export class ThoughtTranslatorService {
           const candidate = translatedMasked[k];
           const restored = candidate ? restoreToolSummaryIdentifiers(candidate, rec.tokens) : { ok: false, text: '' };
           const finalStr = restored.ok && restored.text.trim() ? restored.text.trim() : '';
-          if (finalStr) {
+          if (finalStr && startCacheEpoch === this._cacheEpoch) {
             this._setCache(rec.key, finalStr);
           }
           for (const idx of rec.indices) {
@@ -4188,10 +3703,11 @@ export class ThoughtTranslatorService {
     const isChunked = splitPlan.chunks.length > 1;
 
     await this._ensureCacheLoadedAsync();
-    const { apiKey, store } = this._resolveEffectiveCredentials({});
+    const startCacheEpoch = this._cacheEpoch;
+    const { apiKey, model, protocol, baseUrl, store } = this._resolveEffectiveCredentials({});
     const baseModeTag = mode === 'machine' ? 'mt' : computePromptStyleTag(store);
     const modeTag = tl === 'zh-CN' ? baseModeTag : `${baseModeTag}_${tl}`;
-    const cacheKey = hashThoughtKey(effectiveRaw, modeTag);
+    const cacheKey = hashThoughtKey(effectiveRaw, modeTag, mode === 'machine' ? null : { profileId: store.activeProfileId, model, protocol, baseUrl });
     const skipCache = Boolean(force || bypassCache);
 
     if (!skipCache && this.memCache.has(cacheKey)) {
@@ -4209,7 +3725,7 @@ export class ThoughtTranslatorService {
 
     if (this.inflight.has(cacheKey)) {
       const existing = this.inflight.get(cacheKey);
-      if (!existing.aborted) {
+      if (!existing.aborted && existing.cacheEpoch === startCacheEpoch) {
         if (requestId) existing.requestIds.add(String(requestId));
         if (existing.queueItem && !existing.queueItem.cancelled) {
           const nextPrio = Number(priority) || 0;
@@ -4226,23 +3742,11 @@ export class ThoughtTranslatorService {
       }
     }
 
-    const abortController = new AbortController();
-    let detachExternalAbort = null;
-    if (signal && typeof signal.addEventListener === 'function') {
-      if (signal.aborted) abortController.abort();
-      else {
-        const onExtAbort = () => abortController.abort();
-        signal.addEventListener('abort', onExtAbort, { once: true });
-        detachExternalAbort = () => {
-          try {
-            signal.removeEventListener('abort', onExtAbort);
-          } catch {}
-        };
-      }
-    }
+    const { abortController, detach: detachExternalAbort } = bindAbortController(signal);
 
     const entry = {
       cacheKey,
+      cacheEpoch: startCacheEpoch,
       requestIds: new Set(requestId ? [String(requestId)] : []),
       queueItem: null,
       abortController,
@@ -4268,7 +3772,7 @@ export class ThoughtTranslatorService {
         if (mode === 'machine') {
           const out = await this.translateMachine(effectiveRaw, abortController.signal, tl);
           if (out) {
-            this._setCache(cacheKey, out);
+            if (startCacheEpoch === this._cacheEpoch) this._setCache(cacheKey, out);
             entry.listeners.forEach((cb) => {
               try {
                 cb(out);
@@ -4320,7 +3824,7 @@ export class ThoughtTranslatorService {
         const isFallback = finalEngine === 'machine-fallback' || anyFallback;
         const fbModeTag = tl === 'zh-CN' ? 'mt' : `mt_${tl}`;
         const effectiveKey = isFallback ? hashThoughtKey(effectiveRaw, fbModeTag) : cacheKey;
-        if (aiOut) {
+        if (aiOut && startCacheEpoch === this._cacheEpoch) {
           this._setCache(effectiveKey, aiOut);
         }
         return {

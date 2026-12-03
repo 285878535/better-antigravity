@@ -2158,7 +2158,7 @@ test('23. Wave U4 consumer polish: dismissible errors/toasts, 6-param wallpaper 
   assert.equal(wsState.config.periodicModelPicker, 'standard', 'uninstall must revert picker to standard');
   assert.equal(wsHost.querySelector('[data-prism-key="periodicModelPicker"]').querySelector('[data-value="keyboard3d"]').getAttribute('data-locked'), '1', 'uninstall must immediately re-lock 3D keyboard');
 
-  // 4) AI legacy sync auto-surfaces 'ai' mode when cfg.thoughtTranslate is still 'off' & hides promptEnhancer
+  // 4) AI thoughtTranslate="off" must NOT be overridden by bindings.thought.mode==="llm"; unset thoughtTranslate falls back to "ai"
   const aiHost = doc.createElement('div');
   aiMod.render(aiHost, makeCtx({
     state: { lang: 'zh-CN', config: { language: 'zh-CN', thoughtTranslate: 'off' } },
@@ -2174,10 +2174,23 @@ test('23. Wave U4 consumer polish: dismissible errors/toasts, 6-param wallpaper 
     },
   }));
   await new Promise((r) => setTimeout(r, 15));
-  assert.equal(aiHost.querySelector('[data-dock-setting="thoughtTranslate"]').querySelector('[data-value="ai"]')?.getAttribute('aria-checked'), 'true', 'legacy llm thought binding must surface AI mode');
+  assert.equal(aiHost.querySelector('[data-dock-setting="thoughtTranslate"]').querySelector('[data-value="off"]')?.getAttribute('aria-checked'), 'true', 'explicit cfg.thoughtTranslate="off" must stay off even when bindings.thought.mode==="llm"');
+  assert.equal(aiHost.querySelector('[data-dock-setting="thoughtTranslate"]').querySelector('[data-value="ai"]')?.getAttribute('aria-checked'), 'false');
   assert.equal(aiHost.querySelector('[data-dock-feature="promptEnhancer"]'), null);
   assert.equal(aiHost.textContent.includes('提示词增强'), false, 'profile badges must not leak promptEnhancer');
   assert.equal(aiMod.getSearchItems(makeCtx()).some((i) => i.id === 'ai-prompt-enhancer'), false);
+
+  const aiHostUnset = doc.createElement('div');
+  aiMod.render(aiHostUnset, makeCtx({
+    state: { lang: 'zh-CN', config: { language: 'zh-CN' } },
+    callDock: async (a) => a === 'llm-state' ? {
+      ok: true,
+      profiles: [{ id: 'leg-1', name: 'Legacy DeepSeek', protocol: 'openai-compat', baseUrl: 'https://api.deepseek.com/v1', apiKey: 'sk-****9999', hasApiKey: true, defaultModel: 'deepseek-chat', enabled: true, usedBy: ['thought'] }],
+      bindings: { thought: { mode: 'llm', profileId: 'leg-1', modelOverride: '' }, suggester: { enabled: false, profileId: '', modelOverride: '' } },
+    } : { ok: true },
+  }));
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(aiHostUnset.querySelector('[data-dock-setting="thoughtTranslate"]').querySelector('[data-value="ai"]')?.getAttribute('aria-checked'), 'true', 'unset thoughtTranslate with active llm binding must surface AI mode');
 
   // 5) System Modules: 7-item consumer groups & impactLevel badges with zero programmer jargon
   const modHost = doc.createElement('div');
@@ -2789,6 +2802,7 @@ test('27. Dock Track 2 regressions: Appearance zoom/font/native bridge, AI clear
   assert.equal(hostEl.querySelector('[data-testid="prism-dock-reset-cornerStyle"]').hidden, true);
 
   // Switch to AI tab while initial llm-state (#1) remains pending in-flight
+  dock.sync({ thoughtTranslate: 'ai' });
   dock.switchTab('ai');
   assert.equal(typeof resolveLateLlm, 'function', 'Initial llm-state request must be captured');
 
@@ -3496,5 +3510,196 @@ test('28. Redteam P1-2..P1-6 frontend regressions: AI draft retention & autoFetc
       if (hadGlobalDock) globalThis.__agPrismDock = prevGlobalDock;
       else delete globalThis.__agPrismDock;
     }
+  }
+});
+
+test('29. P0-B frontend broken-link regressions: allowInsecureHttp & HTTP errors & effectiveModel & thoughtView, WP no-L0-race & light-pause preTheme, uiFontSize & workspace disable & about update-status', async () => {
+  // A) AI profiles: nu() preserves explicit http://, non-loopback http:// requires allowInsecureHttp opt-in, clearStaleOverrides on model change, HTTP 502 error surfacing without Error.message leakage
+  {
+    const { doc, sandbox } = loadDockScripts([
+      'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+      'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js', 'dock-tab-ai-profiles.js', 'dock-tab-ai.js',
+    ]);
+    const profMod = sandbox.__agPrismDockAiProfiles;
+    const bridges = sandbox.__agPrismDockBridges;
+    assert.equal(profMod.normalizeBaseUrl('http://216.36.109.246/v1'), 'http://216.36.109.246/v1', 'nu() must preserve explicit http://');
+
+    const calls = [];
+    const thoughtCalls = [];
+    sandbox.__agPrismThoughtBridge = { call: async (a, p) => { thoughtCalls.push({ a, p }); return { ok: true }; } };
+    const state = { lang: 'zh-CN', config: { language: 'zh-CN', thoughtTranslate: 'ai', thoughtView: 'immersive' } };
+    const host = doc.createElement('div');
+    doc.body.appendChild(host);
+    let failHttp = false;
+    const ctx = {
+      doc, win: sandbox, lang: 'zh-CN',
+      uiKit: sandbox.__agPrismDockUiKit, bridges, store: sandbox.__agPrismDockStore,
+      el: bridges.createEl(doc), t: bridges.createTranslator(state, { doc, win: sandbox }),
+      state,
+      toast: () => {},
+      showHumanError: () => {},
+      patchConfig: (p) => { Object.assign(state.config, p); return Promise.resolve({ ok: true }); },
+      callDock: async (action, payload) => {
+        calls.push({ action, payload });
+        if (action === 'llm-state') {
+          return {
+            ok: true,
+            profiles: [{ id: 'p-http', name: 'Relay', protocol: 'openai-compat', baseUrl: 'http://216.36.109.246/v1', hasApiKey: true, apiKey: 'sk-...1234', defaultModel: 'glm-4.5', allowInsecureHttp: true, enabled: true }],
+            bindings: { thought: { mode: 'llm', profileId: 'p-http', modelOverride: 'glm-4.5-old' }, suggester: { enabled: false, profileId: '', modelOverride: '' } },
+          };
+        }
+        if (action === 'llm-fetch-models' && failHttp) {
+          return { ok: false, status: 502, code: 'http_error', upstreamMessage: 'Bad Gateway sk-secret9999999' };
+        }
+        if (action === 'llm-validate-and-save') {
+          return {
+            ok: true,
+            profile: { ...payload.profile, hasApiKey: true },
+            state: {
+              profiles: [{ ...payload.profile, hasApiKey: true, enabled: true }],
+              bindings: { thought: { mode: 'llm', profileId: payload.profile.id, modelOverride: '' }, suggester: { enabled: false, profileId: '', modelOverride: '' } },
+            },
+          };
+        }
+        return { ok: true, models: ['glm-5.3-flash'] };
+      },
+    };
+    sandbox.__agPrismDockModules.ai.render(host, ctx);
+    await new Promise((r) => setTimeout(r, 15));
+
+    // Effective model pill on binding card must expose modelOverride visibly outside <details>
+    const effPill = host.querySelector('[data-testid="prism-ai-effective-model-thought"]');
+    assert.ok(effPill && effPill.textContent.includes('glm-4.5-old'), 'Binding card must display active effective model');
+
+    // thoughtView change must persist viewMode to thought bridge
+    const tvBtn = host.querySelector('[data-dock-setting="thoughtView"]')?.querySelector('[data-value="bilingual"]');
+    assert.ok(tvBtn, 'thoughtView bilingual button must render');
+    tvBtn.click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(thoughtCalls.some((c) => c.a === 'save-config' && c.p?.viewMode === 'bilingual'), 'thoughtView must sync viewMode to thought bridge');
+
+    // Editing existing http:// profile preserves allowInsecureHttp row & sends clearStaleOverrides when defaultModel changes
+    host.querySelector('[data-dock-action="llm-edit-profile"][data-profile-id="p-http"]').click();
+    const ed = host.querySelector('[data-testid="prism-ai-profile-editor"]');
+    const httpRow = ed.querySelector('[data-testid="prism-ai-insecure-http-row"]');
+    const httpChk = ed.querySelector('[data-dock-field="allowInsecureHttp"]');
+    assert.equal(httpRow.hidden, false, 'Non-loopback http:// must reveal risk confirmation row');
+    assert.equal(httpChk.checked, true, 'Existing allowInsecureHttp=true must hydrate checked');
+
+    // Unchecking allowInsecureHttp blocks save locally
+    httpChk.checked = false;
+    httpChk.dispatchEvent({ type: 'change', target: httpChk });
+    ed.querySelector('[data-dock-action="llm-validate-and-save"]').click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(calls.some((c) => c.action === 'llm-validate-and-save'), false, 'Unchecked non-loopback http:// must block validate-and-save');
+
+    // Re-checking and changing defaultModel passes allowInsecureHttp: true & clearStaleOverrides: true
+    httpChk.checked = true;
+    httpChk.dispatchEvent({ type: 'change', target: httpChk });
+    const modInp = ed.querySelector('[data-dock-field="defaultModel"]');
+    modInp.value = 'glm-5.3-flash';
+    modInp.dispatchEvent({ type: 'input', target: modInp });
+    ed.querySelector('[data-dock-action="llm-validate-and-save"]').click();
+    await new Promise((r) => setTimeout(r, 15));
+    const saveCall = calls.find((c) => c.action === 'llm-validate-and-save');
+    assert.ok(saveCall, 'Checked allowInsecureHttp must allow validate-and-save');
+    assert.equal(saveCall.payload.profile.allowInsecureHttp, true);
+    assert.equal(saveCall.payload.clearStaleOverrides, true, 'Changing defaultModel on edit must pass clearStaleOverrides: true');
+
+    // HTTP 502 upstream error surfaces HTTP 502 + sanitized upstream summary without leaking Error.message
+    const err502 = bridges.formatClientHumanError({ ok: false, status: 502, code: 'http_error', upstreamMessage: 'Bad Gateway sk-secret123456' }, 'en', doc, sandbox);
+    assert.ok(err502.message.includes('HTTP 502') && err502.message.includes('Bad Gateway'), 'HTTP error must surface status and upstream summary');
+    assert.equal(err502.message.includes('sk-secret123456'), false, 'Secrets in upstreamMessage must be masked');
+    const errRaw = bridges.formatClientHumanError(new Error('Internal secret boom'), 'en', doc, sandbox);
+    assert.equal(errRaw.message.includes('Internal secret boom'), false, 'Raw JS Error.message must never leak');
+  }
+
+  // B) Wallpaper: blocks premature wc.applyConfig() L0 race before L1 ready & preserves preWallpaperTheme on light-paused re-enable
+  {
+    const { doc, sandbox } = loadDockScripts([
+      'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+      'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js', 'dock-tab-wallpaper.js',
+    ]);
+    const bridges = sandbox.__agPrismDockBridges;
+    const store = sandbox.__agPrismDockStore;
+    const wpApplyCalls = [];
+    let runtimeMounted = false;
+    let resolveSave = null;
+    sandbox.__agPrismWallpaper = {
+      getDebugState: () => ({ runtimeMounted }),
+      applyConfig: (cfg) => wpApplyCalls.push({ enabled: cfg.enabled, runtimeMounted }),
+    };
+    const state = {
+      lang: 'zh-CN',
+      config: { language: 'zh-CN', themeOverride: 'light' },
+      wallpaper: { enabled: false, preWallpaperTheme: 'auto', config: { enabled: false, preWallpaperTheme: 'auto', slots: { dark: {} } }, slots: { dark: {} } },
+    };
+    store.setWallpaperState(state.wallpaper);
+    const savePayloads = [];
+    const wpHost = doc.createElement('div');
+    doc.body.appendChild(wpHost);
+    sandbox.__agPrismDockModules.wallpaper.render(wpHost, {
+      doc, win: sandbox, lang: 'zh-CN',
+      store, uiKit: sandbox.__agPrismDockUiKit, bridges,
+      el: bridges.createEl(doc), t: bridges.createTranslator(state, { doc, win: sandbox }),
+      state, toast: () => {}, showHumanError: () => {}, refresh: () => {},
+      callWallpaper: (action, payload) => {
+        if (action === 'save-config') {
+          savePayloads.push(payload);
+          return new Promise((resolve) => { resolveSave = resolve; });
+        }
+        return Promise.resolve({ ok: true });
+      },
+    });
+    const sw = wpHost.querySelector('[data-testid="prism-wp-master-enabled"]');
+    sw.click();
+    assert.equal(wpApplyCalls.length, 0, 'Must NOT call wc.applyConfig() prematurely before save-config & L1 ready');
+    assert.equal(savePayloads[0]?.preWallpaperTheme, 'auto', 'Re-enabling from light-paused state must preserve historical preWallpaperTheme="auto" instead of overwriting with "light"');
+    runtimeMounted = true;
+    resolveSave({ ok: true, config: { enabled: true, preWallpaperTheme: 'auto', slots: { dark: {} } } });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(wpApplyCalls.length, 1, 'Once save-config & L1 ready, wc.applyConfig() runs with server config');
+  }
+
+  // C) Workspace disabled controls & System About auto update-status & Appearance dead themeId / uiFontSize
+  {
+    const { doc, sandbox } = loadDockScripts([
+      'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+      'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js',
+      'dock-tab-appearance.js', 'dock-tab-workspace.js', 'dock-tab-system-about.js',
+    ]);
+    const bridges = sandbox.__agPrismDockBridges;
+    const state = {
+      lang: 'zh-CN', activeSubtab: 'models',
+      dlcState: { installed: [{ id: 'bad-theme', kind: 'theme', installed: true, corrupted: true }, { id: 'sleep-theme', kind: 'theme', installed: true, sleeping: true }] },
+      config: { ...sandbox.__agPrismDockStore.DEFAULT_CONFIG, language: 'zh-CN', composerRestyle: false, sidebarRestyle: false },
+    };
+    const ctx = {
+      doc, win: sandbox, lang: 'zh-CN',
+      store: sandbox.__agPrismDockStore, uiKit: sandbox.__agPrismDockUiKit, bridges,
+      el: bridges.createEl(doc), t: bridges.createTranslator(state, { doc, win: sandbox }),
+      state, toast: () => {}, showHumanError: () => {},
+      patchConfig: (p) => { Object.assign(state.config, p); return Promise.resolve({ ok: true }); },
+      callRepo: async (a) => a === 'update-status' ? { ok: true, hasUpdate: true, latestVersion: '1.0.9-beta.3' } : { ok: true },
+    };
+    const appHost = doc.createElement('div');
+    sandbox.__agPrismDockModules.appearance.render(appHost, ctx);
+    assert.equal(appHost.querySelector('[data-testid="prism-dock-themeId-select"]'), null, 'Corrupted/sleeping theme packs must NOT expose themeId dropdown');
+    assert.equal(sandbox.__agPrismDockModules.appearance.getSearchItems(ctx).some((i) => i.key === 'themeId'), false);
+
+    const wsHost = doc.createElement('div');
+    sandbox.__agPrismDockModules.workspace.render(wsHost, ctx);
+    const phRow = wsHost.querySelector('[data-prism-key="placeholderStyle"]');
+    const nfRow = wsHost.querySelector('[data-prism-key="sidebarNavFold"]');
+    assert.equal(phRow.classList.contains('is-disabled'), true, 'placeholderStyle must grey out when composerRestyle is off');
+    assert.equal(nfRow.classList.contains('is-disabled'), true, 'sidebarNavFold must grey out when sidebarRestyle is off');
+    wsHost.querySelector('[data-prism-key="composerRestyle"]').querySelector('[role="switch"]').click();
+    assert.equal(phRow.classList.contains('is-disabled'), false, 'Enabling composerRestyle must re-enable placeholderStyle');
+
+    const aboutHost = doc.createElement('div');
+    sandbox.__agPrismDockSystemAbout.renderAbout(aboutHost, ctx);
+    await new Promise((r) => setTimeout(r, 15));
+    const applyBtn = aboutHost.querySelector('[data-dock-action="apply-update"]');
+    assert.equal(applyBtn.disabled, false, 'About tab auto update-status with hasUpdate=true must unlock apply-update button');
   }
 });

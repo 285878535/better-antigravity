@@ -652,3 +652,80 @@ test('style.css unified Module 2 classic warm/light polish & Module 4 ::before f
     'performance / motion="off" guard must disable backdrop-filter on extracted ::before glass layers'
   );
 });
+
+test('Ch22 accentTone cobalt/iris/amber dark+light CSS overrides & root attribute MutationObserver lifecycle', async () => {
+  const css = visualAccents.buildVisualAccentsCss();
+  for (const tone of ['cobalt', 'iris', 'amber']) {
+    const darkSel = `html[data-ag-cs-style][data-ag-cs-accent="${tone}"]:not([data-ag-cs-theme="light"])`;
+    const lightSel = `html[data-ag-cs-style][data-ag-cs-accent="${tone}"][data-ag-cs-theme="light"]`;
+    const darkIdx = css.indexOf(darkSel + '{');
+    const lightIdx = css.indexOf(lightSel + '{');
+    assert.ok(darkIdx >= 0, `Missing dark accentTone CSS block for ${tone}`);
+    assert.ok(lightIdx >= 0, `Missing light accentTone CSS block for ${tone}`);
+    for (const [label, idx] of [['dark', darkIdx], ['light', lightIdx]]) {
+      const end = css.indexOf('}', idx);
+      const body = css.slice(idx, end);
+      for (const vName of ['--ag-prism-va-prism-edge:', '--ag-prism-va-prism-hrim:', '--ag-prism-va-prism-hsheen:', '--ag-prism-va-aura-fill:', '--ag-prism-va-aura-hfill:']) {
+        assert.ok(body.includes(vName), `${tone} (${label}) missing ${vName}`);
+      }
+    }
+  }
+
+  // Root MutationObserver contract: single-node attributes only, zero extra domBus subscribers, clean disconnect on destroy
+  const { doc, html, body, makeNode } = createMiniDom();
+  const bus = domBus.createInstance(doc, {});
+  const observers = [];
+  class FakeMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.observed = [];
+      this.disconnected = false;
+      observers.push(this);
+    }
+    observe(target, opts) { this.observed.push({ target, opts }); }
+    disconnect() { this.disconnected = true; }
+  }
+  const win = { document: doc, __agPrismDomBus: bus, MutationObserver: FakeMutationObserver };
+
+  const trigger = makeNode('button');
+  trigger.setAttribute('data-testid', 'permissions-selector-trigger');
+  const trigOrigSvg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const trigLabel = makeNode('span');
+  trigLabel.textContent = 'Auto';
+  trigger.appendChild(trigOrigSvg);
+  trigger.appendChild(trigLabel);
+  body.appendChild(trigger);
+
+  const handle = visualAccents.mountVisualAccents({
+    root: win,
+    doc,
+    config: { userBubbleStyle: 'prism', permissionIconTone: 'duotone' },
+  });
+  assert.equal(bus.getDebugState().subscriberCount, 1, 'Root MO must not consume extra domBus subscription');
+  const rootObsList = observers.filter((o) => o.observed.some((x) => x.target === html && !x.opts.subtree && !x.opts.childList));
+  assert.equal(rootObsList.length, 1, 'Expected exactly 1 lightweight root MutationObserver');
+  const obs = rootObsList[0];
+  assert.equal(obs.observed.length, 1);
+  assert.equal(obs.observed[0].target, html);
+  assert.deepEqual(obs.observed[0].opts, {
+    attributes: true,
+    attributeFilter: ['data-ag-cs-theme', 'data-ag-cs-accent', 'data-ag-cs-palette', 'data-ag-cs-light-preset'],
+  });
+  assert.equal(obs.observed[0].opts.subtree, undefined);
+  assert.equal(obs.observed[0].opts.childList, undefined);
+
+  // Simulate style tag eviction + trigger label switch, then root theme attribute mutation
+  doc.getElementById(visualAccents.STYLE_ID)?.remove();
+  assert.equal(doc.getElementById(visualAccents.STYLE_ID), null);
+  trigLabel.textContent = 'Turbo';
+  obs.cb([{ type: 'attributes', attributeName: 'data-ag-cs-accent', target: html }]);
+  assert.ok(doc.getElementById(visualAccents.STYLE_ID), 'Root MO must re-ensure Ch22 style tag on root attr mutation');
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(trigger.querySelector('svg[data-ag-prism-va-icon="1"]')?.getAttribute('data-kind'), 'turbo', 'Root MO must schedule permission rescan when duotone is active');
+
+  // Turning both off destroys handle and disconnects root MO cleanly
+  handle.sync({ userBubbleStyle: 'classic', permissionIconTone: 'off' });
+  assert.equal(handle.getStatus().status, 'destroyed');
+  assert.equal(obs.disconnected, true, 'destroy() must disconnect root MutationObserver with zero leak');
+  bus.dispose();
+});

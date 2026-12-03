@@ -1453,3 +1453,62 @@ test('Wave U3: 6 golden controls live wiring (exposure/mediaOp, blur>0.2, Eco cu
     else globalThis.__agPrismWpLiveSceneStage = prevLiveMod;
   }
 });
+
+test('Hot-enable L0 guard: online client waits for L1 without premature L0 flash, and L0 fallback emits neutral --ag-wp-glow-0..3 + __agWpSheet', async () => {
+  const { createSettingsMiniDom } = require('./helpers/mini-dom.mjs');
+  const { doc } = createSettingsMiniDom();
+  const hMap = new Map();
+  doc.documentElement.style = {
+    setProperty(k, v) { hMap.set(k, String(v)); },
+    getPropertyValue(k) { return hMap.get(k) || ''; },
+    removeProperty(k) { hMap.delete(k); },
+  };
+  doc.adoptedStyleSheets = [];
+  const sb = {
+    document: doc,
+    location: { href: 'http://127.0.0.1/' },
+    setTimeout, clearTimeout,
+    CSSStyleSheet: class CSSStyleSheet { replaceSync(t) { this.css = t; } },
+    CustomEvent: class CustomEvent { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
+    dispatchEvent() {}, addEventListener() {}, removeEventListener() {},
+    __agPrismWallpaperCall: (raw) => {
+      const req = JSON.parse(raw);
+      setTimeout(() => sb.__agPrismWallpaperResolve(req.id, { ok: true, status: 'deferred' }), 0);
+    },
+    Math, Date, JSON, Map, Set, Array, Object, String, Number, Boolean, Promise, RegExp,
+  };
+  sb.window = sb;
+  sb.globalThis = sb;
+  for (const rel of ['optics-css.js', 'optics-color.js', 'wallpaper-client.js']) {
+    vm.runInNewContext(fs.readFileSync(path.join(WP_DIR, rel), 'utf8'), sb);
+  }
+  const client = sb.__agPrismWallpaperFactory({ window: sb, document: doc });
+  try {
+    client.applyConfig({
+      enabled: true,
+      slots: { dark: { source: { kind: 'local', path: 'x.jpg' }, mediaType: 'image', blurPx: 0, exposure: 0.4 } },
+      slotMediaUrls: { dark: 'http://127.0.0.1:9/wp.jpg' },
+      slotMediaTypes: { dark: 'image' },
+    });
+    // Online pending L1: must NOT mount L0 rainbow/live layer prematurely
+    assert.equal(doc.documentElement.getAttribute('data-ag-prism-wallpaper'), null);
+    assert.equal(doc.getElementById('ag-prism-wallpaper-root'), null);
+
+    // Wait for deferred L1 fallback -> mounts L0 with neutral glow vars + data-ag-wp-tint="1"
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(doc.documentElement.getAttribute('data-ag-prism-wallpaper'), 'on');
+    assert.equal(doc.documentElement.getAttribute('data-ag-wp-tint'), '1');
+    for (let i = 0; i < 4; i++) {
+      assert.ok(doc.documentElement.style.getPropertyValue(`--ag-wp-glow-${i}`), `Missing neutral --ag-wp-glow-${i}`);
+    }
+    const styleEl = doc.adoptedStyleSheets[0];
+    assert.equal(styleEl?.__agWpSheet, 1, 'L0 CSSStyleSheet must carry __agWpSheet marker');
+
+    // Disabling must clean L0 neutral vars and tint attr
+    client.applyConfig({ enabled: false });
+    assert.equal(doc.documentElement.getAttribute('data-ag-wp-tint'), null);
+    assert.equal(doc.documentElement.style.getPropertyValue('--ag-wp-glow-0'), '');
+  } finally {
+    client.destroy();
+  }
+});

@@ -122,6 +122,13 @@ function createDockTestEnv() {
         return on;
       },
     };
+    const styleProps = new Map();
+    node.style = {
+      cssText: '',
+      setProperty(k, v) { styleProps.set(String(k), String(v ?? '')); node.style[k] = String(v ?? ''); },
+      removeProperty(k) { const prev = styleProps.get(String(k)) || ''; styleProps.delete(String(k)); delete node.style[k]; return prev; },
+      getPropertyValue(k) { return styleProps.get(String(k)) || ''; },
+    };
     node.attachShadow = ({ mode = 'open' } = {}) => {
       const sr = patchEl(origCreateElement('shadow-root'));
       sr.nodeType = 11;
@@ -664,4 +671,207 @@ test('5. Stage 4 frontend regressions: P0-2 mascot modal, P0-3 openModal error r
   const searchCards = managedShadow.querySelectorAll('.dock-search-card');
   assert.equal(searchCards.some((c) => /uninstall|卸载|解除安裝/i.test(c.textContent)), false, 'managedHide search items must be hidden when agyDockManaged=true');
   managedDock.destroy();
+});
+
+test('6. P0-B regressions: browser WebContentsView dual-track yield, PR#104 scope minLeft, pinned closed zero-width, shared clientEpoch, bootCfg/FRESH_OVR & teardowns', async () => {
+  const hostSelectors = require(path.join(ROOT, 'src', 'compat', 'host-selectors.cjs'));
+  assert.equal(hostSelectors.HOST_SELECTOR_CONTRACTS.length, 13, 'Must preserve 13 core HOST_SELECTOR_CONTRACTS');
+  assert.equal(hostSelectors.HOST_INTERACTION_SELECTORS.agySheet, '.agy-sheet');
+  assert.equal(hostSelectors.HOST_INTERACTION_SELECTORS.browserHoleActive, '[data-browser-hole]:not([data-browser-hole="false"])');
+
+  // Verify OMNI_REMOVE_EXPRESSION & PRISM_DOCK_REMOVE_EXPRESSION clean #ag-prism-aux-portal and data-ag-dock-sheet-yield
+  {
+    const { doc } = createSettingsMiniDom();
+    const auxPortal = doc.createElement('div');
+    auxPortal.setAttribute('id', 'ag-prism-aux-portal');
+    doc.body.appendChild(auxPortal);
+    doc.documentElement.setAttribute('data-ag-dock-sheet-yield', '1');
+    const sb = { document: doc };
+    sb.window = sb;
+    sb.globalThis = sb;
+    vm.runInNewContext(cdp.OMNI_REMOVE_EXPRESSION, sb);
+    assert.equal(doc.getElementById('ag-prism-aux-portal'), null, 'OMNI_REMOVE_EXPRESSION must clean #ag-prism-aux-portal');
+    vm.runInNewContext(cdp.PRISM_DOCK_REMOVE_EXPRESSION, sb);
+    assert.equal(doc.documentElement.getAttribute('data-ag-dock-sheet-yield'), null, 'PRISM_DOCK_REMOVE_EXPRESSION must strip data-ag-dock-sheet-yield');
+  }
+
+  // Verify dock-layout.css & TRIG_CSS rules
+  const layoutCss = fs.readFileSync(path.join(VENDOR_DOCK_DIR, 'dock-layout.css'), 'utf8');
+  assert.ok(layoutCss.includes(':host([data-dock-layout="pinned"][data-dock-open="0"])'), 'dock-layout.css must hide closed pinned host');
+  assert.ok(layoutCss.includes('var(--dock-right-offset, 0px)'), 'dock-layout.css must bind --dock-right-offset');
+
+  // Verify browser yield, PR#104 scope minLeft, maximized flexYield, closed portal return, shared clientEpoch, uiFontSize & sync(cfg, wpState)
+  const { doc, sandbox, auxSplit, settingPatches, dockCalls, advanceTimersBy } = createDockTestEnv();
+  const sheet = doc.createElement('div');
+  sheet.className = 'agy-sheet';
+  auxSplit.parentNode.appendChild(sheet);
+  sheet.appendChild(auxSplit);
+
+  const scope = doc.createElement('div');
+  scope.setAttribute('data-side-panel-focus-scope', 'true');
+  const hole = doc.createElement('div');
+  hole.setAttribute('data-browser-hole', 'true');
+  scope.appendChild(hole);
+  sheet.appendChild(scope);
+  hole.closest = (sel) => (sel === '[data-side-panel-focus-scope="true"]' ? scope : null);
+
+  let holeRect = { left: 1320, right: 1800, width: 480, height: 900 };
+  let scopeRect = { left: 1260, right: 1800, width: 540, height: 900 };
+  hole.getBoundingClientRect = () => holeRect;
+  scope.getBoundingClientRect = () => scopeRect;
+  sandbox.innerWidth = 1800;
+
+  let roDisconnects = 0;
+  let roConnected = false;
+  let roCb = null;
+  sandbox.ResizeObserver = class {
+    constructor(cb) { roCb = cb; }
+    observe() { roConnected = true; }
+    disconnect() { roConnected = false; roDisconnects += 1; }
+  };
+
+  const dock = sandbox.__agPrismDock;
+  const hostEl = doc.querySelector('[data-testid="ag-prism-dock-host"]');
+  const trigCssText = doc.getElementById('ag-prism-dock-trigger-css')?.textContent || '';
+  assert.ok(trigCssText.includes('html[data-ag-dock-sheet-yield="1"] .agy-sheet>[data-testid="aux-pane-split"]'), 'TRIG_CSS must yield aux-pane-split inside .agy-sheet');
+
+  // 1) Active right browser hole + PR #104 scope (minLeft=1260 >= 396) -> overlay right offset = 1800 - 1260 = 540px
+  const getStyleVar = (el, k) => (typeof el.style.getPropertyValue === 'function' ? el.style.getPropertyValue(k) : el.style[k]) || '';
+  doc.body.setAttribute('data-has-browser-hole', 'true');
+  dock.open();
+  assert.equal(dock.getState().layout, 'overlay');
+  assert.equal(getStyleVar(hostEl, '--dock-right-offset'), '540px', 'Overlay yield must take Math.min(hole.left, scope.left)');
+  assert.equal(hostEl.getAttribute('data-dock-yield'), '1');
+  assert.equal(doc.documentElement.getAttribute('data-ag-dock-sheet-yield'), null);
+  assert.equal(roConnected, true, 'ResizeObserver must connect while open with active browser hole');
+  assert.equal(roDisconnects, 0, 'ResizeObserver must NOT disconnect when targets stay identical');
+
+  // Window resize while open must refresh browser hole right offset
+  sandbox.innerWidth = 1760;
+  sandbox.dispatchEvent({ type: 'resize' });
+  advanceTimersBy(20);
+  assert.equal(getStyleVar(hostEl, '--dock-right-offset'), '500px', 'Window resize must refresh --dock-right-offset');
+  sandbox.innerWidth = 1800;
+
+  // 2) Maximized / narrow browser (minLeft=320 < 396) -> ResizeObserver -> auto flexYield into .agy-sheet
+  holeRect = { left: 320, right: 1800, width: 1480, height: 900 };
+  scopeRect = { left: 320, right: 1800, width: 1480, height: 900 };
+  assert.equal(typeof roCb, 'function');
+  roCb();
+  advanceTimersBy(20);
+  assert.equal(roDisconnects, 0, 'ResizeObserver cycle with unchanged targets must NOT disconnect/re-observe');
+  assert.equal(hostEl.parentNode, sheet, 'Narrow/maximized browser hole must mount host into .agy-sheet');
+  assert.equal(doc.documentElement.getAttribute('data-ag-dock-sheet-yield'), '1');
+  assert.equal(getStyleVar(hostEl, '--dock-right-offset'), '');
+
+  // 3) Closing dock returns host to Portal, strips data-ag-dock-sheet-yield, and disconnects ResizeObserver
+  dock.close({ immediate: true });
+  assert.equal(hostEl.parentNode?.id, 'ag-prism-overlay-portal', 'Closed dock must return to overlay portal');
+  assert.equal(doc.documentElement.getAttribute('data-ag-dock-sheet-yield'), null);
+  assert.equal(roConnected, false, 'ResizeObserver must disconnect when dock closes');
+  assert.ok(roDisconnects >= 1);
+
+  // 4) uiFontSize syncs --ag-dock-font-size & shared __agPrismWriteEpoch prevents stale epoch drops
+  doc.body.removeAttribute('data-has-browser-hole');
+  sandbox.__agPrismWriteEpoch = 10;
+  dock.open();
+  const shadow = hostEl.shadowRoot;
+  shadow.querySelector('[data-testid="prism-dock-ctrl-uiFontSize"]').querySelector('[data-value="16px"]').click();
+  assert.equal(getStyleVar(hostEl, '--ag-dock-font-size'), '16px', 'uiFontSize must update --ag-dock-font-size on host');
+  assert.equal(settingPatches.at(-1)?.clientEpoch, 11, 'patchConfig must advance shared __agPrismWriteEpoch (10 -> 11)');
+  assert.equal(sandbox.__agPrismWriteEpoch, 11);
+  sandbox.__agPrismSettingResolve?.(settingPatches.at(-1).id, { ok: true });
+
+  // Verify dock-bridges callDock mirrors clientEpoch at top-level alongside payload.clientEpoch
+  const resizeHandle = shadow.querySelector('[data-testid="prism-dock-resize-handle"]');
+  assert.ok(resizeHandle, 'dock-resize-handle must exist');
+  resizeHandle.dispatchEvent({ type: 'keydown', key: 'ArrowLeft' });
+  const widthReq = dockCalls.filter((c) => c.action === 'dock-set-width').at(-1);
+  assert.ok(widthReq && widthReq.clientEpoch > 11 && widthReq.payload?.clientEpoch === widthReq.clientEpoch, 'callDock RPC must expose clientEpoch at both top-level and payload');
+
+  dock.sync({ language: 'zh-CN' }, { enabled: true, slots: { dark: { blurPx: 6 } } });
+  assert.equal(sandbox.__agPrismDockStore.getState().wallpaper.config.enabled, true, 'dock.sync(cfg, wpState) must sync wallpaper state');
+
+  // Verify rSt() aligns with FRESH_OVR for configVersion>=2 (reset dot hidden even if caller passes static DEFAULT_CONFIG)
+  const uiKit = sandbox.__agPrismDockUiKit;
+  const freshBtn = uiKit.resetButton({
+    doc, win: sandbox, uiKit, bridges: sandbox.__agPrismDockBridges, store: sandbox.__agPrismDockStore,
+    state: { config: { ...sandbox.__agPrismDockStore.DEFAULT_CONFIG, configVersion: 2, homeGlow: false, mascot: 'off' } },
+  }, { key: 'homeGlow', defaultValue: true });
+  assert.equal(freshBtn.hidden, true, 'rSt() must hide reset dot for FRESH_OVR keys when configVersion>=2');
+
+  // Verify open() silent get-state does NOT overwrite unpersisted pending kPd keys
+  dock.close({ immediate: true });
+  await new Promise((r) => setImmediate(r));
+  const prevDockCall = sandbox.__agPrismDockCall;
+  let resolveGetState = null;
+  sandbox.__agPrismDockCall = (raw) => {
+    const req = JSON.parse(raw);
+    dockCalls.push(req);
+    if (req.action === 'get-state') {
+      return new Promise((r) => { resolveGetState = () => r({ ok: true, config: { cornerStyle: 'soft', uiFontSize: '14px' } }); });
+    }
+    return prevDockCall(raw);
+  };
+  dock.open();
+  assert.equal(typeof resolveGetState, 'function', 'open() must trigger silent get-state');
+  // Trigger in-flight setting write for cornerStyle before get-state resolves
+  let resolvePatch = null;
+  sandbox.__agPrismSetting = (raw) => {
+    settingPatches.push(JSON.parse(raw));
+    return new Promise((r) => { resolvePatch = r; });
+  };
+  shadow.querySelector('[data-testid="prism-dock-ctrl-cornerStyle"]').querySelector('[data-value="sharp"]').click();
+  resolveGetState();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(dock.getState().config.cornerStyle, 'sharp', 'get-state must NOT overwrite in-flight kPd pending key');
+  assert.equal(dock.getState().config.uiFontSize, '14px', 'get-state must apply non-pending disk keys');
+  resolvePatch?.({ ok: true });
+  await new Promise((r) => setImmediate(r));
+
+  // Verify pSet > 32 eviction clears kPd instead of leaking permanent skip
+  sandbox.__agPrismSetting = (raw) => {
+    settingPatches.push(JSON.parse(raw));
+    return new Promise(() => {});
+  };
+  shadow.querySelector('[data-testid="prism-dock-ctrl-uiFontSize"]').querySelector('[data-value="12px"]').click();
+  for (let idx = 1; idx < 34; idx += 1) {
+    shadow.querySelector('[data-testid="prism-dock-ctrl-ambientIntensity"]').querySelector(`[data-value="${idx % 2 ? '35' : '70'}"]`).click();
+  }
+  let resolveEvictGetState = null;
+  sandbox.__agPrismDockCall = (raw) => {
+    const req = JSON.parse(raw);
+    dockCalls.push(req);
+    if (req.action === 'get-state') {
+      return new Promise((r) => { resolveEvictGetState = () => r({ ok: true, config: { uiFontSize: '14px' } }); });
+    }
+    return prevDockCall(raw);
+  };
+  dock.close({ immediate: true });
+  await new Promise((r) => setImmediate(r));
+  dock.open();
+  resolveEvictGetState?.();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(dock.getState().config.uiFontSize, '14px', 'Evicted pSet>32 write must clear kPd so subsequent get-state updates uiFontSize');
+
+  // Verify mid-drag destroy() cleans up window pointermove/pointerup listeners without ReferenceError
+  let movedAfterDestroy = 0;
+  resizeHandle.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 500, pointerId: 1 });
+  dock.destroy();
+  const origSetTimeout = sandbox.setTimeout;
+  sandbox.setTimeout = () => { movedAfterDestroy += 1; return 999; };
+  sandbox.dispatchEvent({ type: 'pointermove', clientX: 460 });
+  sandbox.setTimeout = origSetTimeout;
+  assert.equal(movedAfterDestroy, 0, 'Mid-drag destroy() must unbind window pointermove/pointerup listeners');
+
+  // 5) bootCfg + gE() + FRESH_OVR rSt alignment & malformed BasE91 guard
+  const schema = require(path.join(ROOT, 'src', 'config', 'schema.cjs'));
+  const freshCfg = schema.createFreshInstallConfig();
+  const freshExpr = cdp.buildPrismDockExpression(freshCfg, { noDiskCache: true });
+  assert.ok(freshExpr.includes('"configVersion":2') && freshExpr.includes('"pollIntervalMs":2500'), 'bootCfg must retain configVersion & pollIntervalMs');
+  const b91Match = freshExpr.match(/\(\(s,u\)=>\{(?:const|let) E=\(\)=>\{throw (?:new )?Error\(['"]b91['"]\)\};[\s\S]*?\}\)\(/);
+  assert.ok(b91Match, 'Compiled Ch20 must include hardened BasE91+Deflate decoder');
+  const decSrc = b91Match[0].slice(0, -1);
+  assert.throws(() => vm.runInNewContext(`${decSrc}("A",10)`, {}), /b91/, 'Truncated/empty stored block must throw cleanly');
+  assert.throws(() => vm.runInNewContext(`${decSrc}("bad\\"",10)`, {}), /b91/, 'Invalid BasE91 character must throw cleanly');
 });

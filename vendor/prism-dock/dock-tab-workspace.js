@@ -9,6 +9,7 @@ const brO=(c)=>c?.bridges||(typeof globalThis!=='undefined'?globalThis.__agPrism
 const tr=(c,k,v)=>brO(c)?.tx?brO(c).tx(c,k,v):(Fn(c?.t)?c.t(k,v):k);
 const sE=(c,e)=>Fn(c?.showHumanError)?c.showHumanError(e):(brO(c)?.showHumanError?brO(c).showHumanError(e,{ctx:c}):c?.toast?.(tr(c,'er.gen.w'),'error'));
 const sCol=(el,h)=>{if(!el)return;h=B(h);el.setAttribute('data-collapsed',h?'1':'0');if(h){el.setAttribute('aria-hidden','true');el.setAttribute('inert','');}else{el.removeAttribute('aria-hidden');el.removeAttribute('inert');}};
+const sDis=(r,off)=>{if(!r)return;const d=B(off);r.classList?.toggle?.('is-disabled',d);const sg=r.querySelector?.('.prism-seg');if(sg){sg.classList?.toggle?.('is-disabled',d);d?sg.setAttribute('aria-disabled','true'):sg.removeAttribute('aria-disabled');}for(const q of['.prism-seg-btn','[role="switch"]'])for(const n of r.querySelectorAll?.(q)||[]){n.disabled=d;d?(n.setAttribute('disabled',''),n.setAttribute('aria-disabled','true')):(n.removeAttribute('disabled'),n.removeAttribute('aria-disabled'));}};
 const rAOO=(c,k,d)=>(c[k]===true||c[k]==='on')?'on':(c[k]===false||c[k]==='off')?'off':c[k]==='auto'?'auto':d;
 const rOO=(c,k,d)=>(c[k]===true||c[k]==='on'||c[k]==='true')?'on':(c[k]===false||c[k]==='off'||c[k]==='false')?'off':d;
 const rB=(c,k,d)=>(c[k]===true||c[k]==='on'||c[k]==='true')?true:(c[k]===false||c[k]==='off'||c[k]==='false')?false:d;
@@ -75,19 +76,20 @@ function renderWorkspace(ct,c){
   if(!c?.state?.dlcState&&Fn(c?.callDock)){const rE=ep;if(!pDlc)pDlc=Promise.resolve(c.callDock('dlc-state',{showDownloadableContent:shD})).then((r)=>cEp!==rE?null:(r&&r.ok!==false?(cDlc=r):null),()=>null).finally(()=>{if(cEp===rE)pDlc=null;});pDlc.then((r)=>{if(r&&cEp===rE&&ct.__prismWsGen===gen)drawPk(r);});}
   const eV=rAOO(cfg,'effortSliderModule','auto'),eSub=subP(c,'effortSliderModule',eV==='off',[swR(c,'effortMemory','wsEffortMemory',rOO(cfg,'effortMemory','on')==='on',1)]);
   const sbOv=cfg.motionLevel==='off'?tr(c,'ovMotion'):(cfg.performanceMode==='performance'||cfg.performanceMode==='eco'?tr(c,'ovPerf'):'');
+  const cOn=rB(cfg,'composerRestyle',true),phR=segR(c,'placeholderStyle','wsPlaceholderStyle',[['studio','wsStudio'],['host','wsHost']],cfg.placeholderStyle==='host'?'host':'studio');sDis(phR,!cOn);
   rt.appendChild(pnl('models',[
-    card('composer','models','wsGrpModelInput',[pH,segR(c,'effortSliderModule','wsEffortModule',[['auto','wsAuto'],['on','wsOn'],['off','wsOff']],eV,(n)=>sCol(eSub,n==='off')),eSub,swR(c,'composerRestyle','wsComposerRestyle',rB(cfg,'composerRestyle',true),0),segR(c,'placeholderStyle','wsPlaceholderStyle',[['studio','wsStudio'],['host','wsHost']],cfg.placeholderStyle==='host'?'host':'studio'),swR(c,'smoothCaret','wsSmoothCaret',rB(cfg,'smoothCaret',true),0),rSl(c,'models-ext')]),
+    card('composer','models','wsGrpModelInput',[pH,segR(c,'effortSliderModule','wsEffortModule',[['auto','wsAuto'],['on','wsOn'],['off','wsOff']],eV,(n)=>sCol(eSub,n==='off')),eSub,swR(c,'composerRestyle','wsComposerRestyle',cOn,0,(n)=>sDis(phR,!n)),phR,swR(c,'smoothCaret','wsSmoothCaret',rB(cfg,'smoothCaret',true),0),rSl(c,'models-ext')]),
     card('interact','interact','wsGrpInteract',[segR(c,'scrollBottomMotion','wsScrollMotion',[['smooth','wsSmooth'],['instant','wsInstant']],cfg.scrollBottomMotion==='instant'?'instant':'smooth',0,'',0,sbOv),swR(c,'contextMenu','wsContextMenu',rB(cfg,'contextMenu',true),0)]),
   ]));
 
   const sbOn=rB(cfg,'sidebarRestyle',true),prOn=rOO(cfg,'projectPartitions','off')==='on',omOn=rOO(cfg,'omniModule','on')==='on',stOn=rOO(cfg,'sidebarStudio','off')==='on';
-  const sbS=subP(c,'sidebarRestyle',!sbOn,[swR(c,'sidebarCompact','wsSidebarCompact',rB(cfg,'sidebarCompact',false),0)]),prS=subP(c,'projectPartitions',!prOn,[rSl(c,'partitions-ext')]),omS=subP(c,'omniModule',!omOn,[segR(c,'linkTarget','wsLinkTarget',[['builtin','wsSidePane'],['external','wsExternal']],cfg.linkTarget==='external'?'external':'builtin')]),stS=subP(c,'sidebarStudio',!stOn,[rSl(c,'sidebar-studio-ext')]);
-  rt.appendChild(pnl('sidebar',[card('sidebar','sidebar','wsGrpSidebar',[swR(c,'sidebarRestyle','wsSidebarRestyle',sbOn,0,(n)=>sCol(sbS,!n)),sbS,swR(c,'sidebarNavFold','wsSidebarNavFold',rOO(cfg,'sidebarNavFold','off')==='on',1),swR(c,'projectPartitions','wsProjectPartitions',prOn,1,(n)=>sCol(prS,!n)),prS,swR(c,'omniModule','wsOmniModule',omOn,1,(n)=>sCol(omS,!n)),omS,swR(c,'sidebarStudio','wsSidebarStudio',stOn,1,(n)=>sCol(stS,!n)),stS,rSl(c,'sidebar-ext')])]));
+  const sbS=subP(c,'sidebarRestyle',!sbOn,[swR(c,'sidebarCompact','wsSidebarCompact',rB(cfg,'sidebarCompact',false),0)]),nfR=swR(c,'sidebarNavFold','wsSidebarNavFold',rOO(cfg,'sidebarNavFold','off')==='on',1),prS=subP(c,'projectPartitions',!prOn,[rSl(c,'partitions-ext')]),omS=subP(c,'omniModule',!omOn,[segR(c,'linkTarget','wsLinkTarget',[['builtin','wsSidePane'],['external','wsExternal']],cfg.linkTarget==='external'?'external':'builtin')]),stS=subP(c,'sidebarStudio',!stOn,[rSl(c,'sidebar-studio-ext')]);sDis(nfR,!sbOn);
+  rt.appendChild(pnl('sidebar',[card('sidebar','sidebar','wsGrpSidebar',[swR(c,'sidebarRestyle','wsSidebarRestyle',sbOn,0,(n)=>{sCol(sbS,!n);sDis(nfR,!n);}),sbS,nfR,swR(c,'projectPartitions','wsProjectPartitions',prOn,1,(n)=>sCol(prS,!n)),prS,swR(c,'omniModule','wsOmniModule',omOn,1,(n)=>sCol(omS,!n)),omS,swR(c,'sidebarStudio','wsSidebarStudio',stOn,1,(n)=>sCol(stS,!n)),stS,rSl(c,'sidebar-ext')])]));
 
   apSub(curSub);c?.renderSlots?.(rt,'workspace');ct.appendChild(rt);
 }
 function getWorkspaceSearchItems(c){
-  const cfg=gC(c),off={telemetryQuotaMode:rAOO(cfg,'telemetryModule','auto')==='off',effortMemory:rAOO(cfg,'effortSliderModule','auto')==='off',sidebarCompact:!rB(cfg,'sidebarRestyle',true),linkTarget:rOO(cfg,'omniModule','on')==='off'};
+  const cfg=gC(c),off={telemetryQuotaMode:rAOO(cfg,'telemetryModule','auto')==='off',effortMemory:rAOO(cfg,'effortSliderModule','auto')==='off',placeholderStyle:!rB(cfg,'composerRestyle',true),sidebarCompact:!rB(cfg,'sidebarRestyle',true),sidebarNavFold:!rB(cfg,'sidebarRestyle',true),linkTarget:rOO(cfg,'omniModule','on')==='off'};
   return META.map(([k,tk,sub,grp,kw])=>({id:`workspace:${k}`,tab:'workspace',subTab:sub,subtab:sub,fieldId:k,key:k,group:grp,sectionId:grp,section:grp,sectionLabel:tr(c,STK[sub]),title:tr(c,tk),label:tr(c,tk),description:'',folded:false,disabled:B(off[k]),selector:`[data-prism-key="${k}"]`,keywords:[...kw.split(' '),k,sub,tr(c,STK[sub])]}));
 }
 return{render:renderWorkspace,getSearchItems:getWorkspaceSearchItems};

@@ -1,8 +1,11 @@
 // Obsidian Prism 守护进程主循环、fs.watch 端口/配置实时唤醒、24h 自适应退避与启停生命周期（Tier 3，独立组合类）
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import * as conversationArchive from '../../sidecars/daemon/conversation-archive.mjs';
+import { invalidateAllProxyFetchCaches } from '../../sidecars/daemon/proxy-fetch.mjs';
+import { refreshLegacyLlmState } from './prism-dock-actions.mjs';
 import {
   DEFAULT_ROOT_DIR,
   resolvePortFileCandidates,
@@ -55,6 +58,8 @@ function isPortFileCompleteAndValid(filePath) {
 export class DaemonLoop {
   constructor({
     pollIntervalMs = 3000,
+    getPollIntervalMs = null,
+    legacyConfigDir = '',
     enabledCheck = () => isPluginEnabledInHostConfig(),
     pendingRunInBgMarkerPath = '',
     getRootDir = () => DEFAULT_ROOT_DIR,
@@ -84,6 +89,8 @@ export class DaemonLoop {
     compileCacheCleanupDelayMs = DEFAULT_COMPILE_CACHE_CLEANUP_DELAY_MS,
   } = {}) {
     this.pollIntervalMs = Math.max(200, Number(pollIntervalMs) || 3000);
+    this._getPollIntervalMs = typeof getPollIntervalMs === 'function' ? getPollIntervalMs : null;
+    this._legacyConfigDir = typeof legacyConfigDir === 'string' && legacyConfigDir.trim() ? legacyConfigDir.trim() : '';
     this.enabledCheck = enabledCheck;
     this._pendingRunInBgMarkerPath = typeof pendingRunInBgMarkerPath === 'string' ? pendingRunInBgMarkerPath : '';
     this._getRootDir = getRootDir;
@@ -114,9 +121,15 @@ export class DaemonLoop {
     this.busy = false;
     this.timer = null;
     this.fsw = null;
+    this._legacyThoughtFile = '';
+    this._legacyThoughtMtimeMs = 0;
+    this._lastLegacyThoughtCheckAt = 0;
+    this._skipFirstLegacyThoughtCheck = false;
     this._portWatchers = [];
     this._portRetryTimers = new Set();
     this._reloadTimer = null;
+    this._aiReloadTimer = null;
+    this._scheduleAiReload = null;
     this._pendingTick = false;
     this._enableCompileCacheGuard = Boolean(enableCompileCacheGuard);
     this._compileCacheDir = typeof compileCacheDir === 'string' && compileCacheDir.trim() ? compileCacheDir.trim() : '';
@@ -194,6 +207,12 @@ export class DaemonLoop {
 
   // 24h 长期驻留自适应轮询退避：事件通道在线时拉长至 20-25s，由 fs.watch / Target 事件即时唤醒
   _computeNextPollDelayMs() {
+    if (this._getPollIntervalMs) {
+      try {
+        const dyn = this._getPollIntervalMs();
+        if (typeof dyn === 'number' && Number.isInteger(dyn) && dyn >= 500 && dyn <= 60000) this.pollIntervalMs = dyn;
+      } catch {}
+    }
     if (this.pollIntervalMs < 1000) return this.pollIntervalMs;
     const reg = this.sessionRegistry;
     const rg = this.relaunchGuard;
@@ -316,6 +335,30 @@ export class DaemonLoop {
     this._portWatchers = [];
   }
 
+  _reloadAiConfigNow() {
+    if (!this.running) return;
+    const ch = this.channelOrchestrator;
+    try { invalidateAllProxyFetchCaches(); ch.services?.reloadLlmConfig?.(); ch.services?._lazyThoughtService?.invalidateProxyCache?.(); ch.services?._suggesterTranslator?.invalidateProxyCache?.(); } catch {}
+    try {
+      const c = this._getCdp?.()?.readConfig?.() || {};
+      refreshLegacyLlmState({ channelServices: ch.services, legacyConfigDir: this._legacyConfigDir || undefined }, path.dirname(ch.resolveWatchedConfigPath()), c?.features?.ai === false ? 'off' : c?.thoughtTranslate);
+    } catch {}
+  }
+
+  _checkLegacyThoughtDrift() {
+    if (!this.running || !this._legacyThoughtFile) return false;
+    if (this._skipFirstLegacyThoughtCheck) { this._skipFirstLegacyThoughtCheck = false; return false; }
+    const now = Date.now();
+    if (this._lastLegacyThoughtCheckAt > 0 && now - this._lastLegacyThoughtCheckAt < 250) return false;
+    this._lastLegacyThoughtCheckAt = now;
+    let nextMtime = 0;
+    try { nextMtime = fs.statSync(this._legacyThoughtFile).mtimeMs || 0; } catch {}
+    if (nextMtime === this._legacyThoughtMtimeMs) return false;
+    this._legacyThoughtMtimeMs = nextMtime;
+    this._reloadAiConfigNow();
+    return true;
+  }
+
   async tick() {
     const reg = this.sessionRegistry;
     const ch = this.channelOrchestrator;
@@ -346,6 +389,8 @@ export class DaemonLoop {
         }
         return { attached: 0, disabled: true };
       }
+
+      this._checkLegacyThoughtDrift();
 
       const port = discoverActivePort(this._getOverridePort(), this._getPortFile());
       if (!port) {
@@ -588,42 +633,42 @@ export class DaemonLoop {
       const devWatch = process.env.AG_PRISM_DEV_WATCH === '1';
       const watchTargetDir = resolveSafeWatchDir(devWatch ? rootDir : path.dirname(configPath));
       const configBaseName = path.basename(configPath);
+      const aiWatchFiles = new Set(['llm-profiles.json', 'obsidian-prism-thought.json']);
+      const scheduleAiReload = () => {
+        if (!this.running) return;
+        if (this._aiReloadTimer) clearTimeout(this._aiReloadTimer);
+        this._aiReloadTimer = setTimeout(() => { this._aiReloadTimer = null; this._reloadAiConfigNow(); }, 120);
+        this._aiReloadTimer?.unref?.();
+      };
       let lastConfigMtimeMs = 0;
-      try {
-        lastConfigMtimeMs = fs.statSync(configPath).mtimeMs || 0;
-      } catch {}
+      try { lastConfigMtimeMs = fs.statSync(configPath).mtimeMs || 0; } catch {}
       try {
         this.fsw = fs.watch(watchTargetDir, devWatch ? { recursive: true } : { persistent: false }, (_, filename) => {
           if (!this.running) return;
           const base = filename ? path.basename(String(filename)) : '';
+          const baseLower = base.toLowerCase();
+          if (baseLower && aiWatchFiles.has(baseLower)) { scheduleAiReload(); return; }
           if (!devWatch) {
-            if (base && base.toLowerCase() !== configBaseName.toLowerCase()) return;
+            if (base && baseLower !== configBaseName.toLowerCase()) return;
             if (!base) {
               let nextMtime = 0;
-              try {
-                nextMtime = fs.statSync(configPath).mtimeMs || 0;
-              } catch {}
+              try { nextMtime = fs.statSync(configPath).mtimeMs || 0; } catch {}
               if (nextMtime === lastConfigMtimeMs && ch.isWatchedConfigUnchangedPeek(configPath)) return;
               lastConfigMtimeMs = nextMtime;
             } else {
-              try {
-                lastConfigMtimeMs = fs.statSync(configPath).mtimeMs || 0;
-              } catch {}
+              try { lastConfigMtimeMs = fs.statSync(configPath).mtimeMs || 0; } catch {}
             }
             if (ch.isWatchedConfigUnchangedPeek(configPath)) return;
           } else {
             if (!base || base.startsWith('.') || !/\.(css|c?js|mjs|json)$/i.test(base)) return;
             if (base === 'daemon.log' || base === 'watch.log' || base === 'repo-meta.json') return;
-            if (base.toLowerCase() === configBaseName.toLowerCase()) {
+            if (baseLower === configBaseName.toLowerCase()) {
               if (ch.isWatchedConfigUnchangedPeek(configPath)) return;
             } else {
               pendingCodeChange = true;
             }
           }
-          if (this._reloadTimer) {
-            clearTimeout(this._reloadTimer);
-            this._reloadTimer = null;
-          }
+          if (this._reloadTimer) { clearTimeout(this._reloadTimer); this._reloadTimer = null; }
           const delayMs = pendingCodeChange ? 180 : 120;
           this._reloadTimer = setTimeout(async () => {
             this._reloadTimer = null;
@@ -646,6 +691,7 @@ export class DaemonLoop {
                     void ch.services.startWallpaperStudioServer?.()?.catch?.(() => {});
                   }
                 }
+                this._scheduleNextPollTimer();
                 return;
               }
               this._rebuildBundle();
@@ -653,15 +699,21 @@ export class DaemonLoop {
               await Promise.allSettled(activeItems.map((entry) => this._applyToEntry(entry)));
             } catch {}
           }, delayMs);
-          if (this._reloadTimer && typeof this._reloadTimer.unref === 'function') {
-            this._reloadTimer.unref();
-          }
+          this._reloadTimer?.unref?.();
         });
-        this.fsw.on?.('error', () => {
-          try { this.fsw?.close(); } catch {}
-          this.fsw = null;
-        });
-        if (this.fsw && typeof this.fsw.unref === 'function') this.fsw.unref();
+        this.fsw.on?.('error', () => { try { this.fsw?.close(); } catch {} this.fsw = null; });
+        this.fsw?.unref?.();
+      } catch {}
+
+      const rawLegacyDir = this._legacyConfigDir || path.join(os.homedir(), '.gemini', 'config');
+      this._legacyThoughtFile = ''; this._legacyThoughtMtimeMs = 0; this._lastLegacyThoughtCheckAt = 0; this._skipFirstLegacyThoughtCheck = false;
+      try {
+        const safeLegacyDir = resolveSafeWatchDir(rawLegacyDir);
+        if (safeLegacyDir && safeLegacyDir.toLowerCase() !== watchTargetDir.toLowerCase()) {
+          this._legacyThoughtFile = path.join(safeLegacyDir, 'obsidian-prism-thought.json');
+          try { this._legacyThoughtMtimeMs = fs.statSync(this._legacyThoughtFile).mtimeMs || 0; } catch {}
+          this._skipFirstLegacyThoughtCheck = true;
+        }
       } catch {}
 
       this._startPortFileWatchers();
@@ -699,23 +751,14 @@ export class DaemonLoop {
     this._compileCacheMaint?.cancel?.();
     this._compileCacheMaint = null;
     upd.stopTimers();
-    if (this.timer) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-    if (this._reloadTimer) {
-      clearTimeout(this._reloadTimer);
-      this._reloadTimer = null;
-    }
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    if (this._reloadTimer) { clearTimeout(this._reloadTimer); this._reloadTimer = null; }
+    if (this._aiReloadTimer) { clearTimeout(this._aiReloadTimer); this._aiReloadTimer = null; }
+    this._legacyThoughtFile = ''; this._legacyThoughtMtimeMs = 0; this._lastLegacyThoughtCheckAt = 0; this._skipFirstLegacyThoughtCheck = false;
     this._stopPortFileWatchers();
     ch.clearFlushTimer();
     reg.clearAllTimers();
-    if (this.fsw) {
-      try {
-        this.fsw.close();
-      } catch {}
-      this.fsw = null;
-    }
+    if (this.fsw) { try { this.fsw.close(); } catch {} this.fsw = null; }
     await this._detachAll(cleanPageDom);
     await tel.disposeAll();
     await ch.services.disposeAll();

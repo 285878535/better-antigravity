@@ -688,7 +688,7 @@ test('inject expression mounts cleanly without model-button or telemetry conflic
     assert.equal(html.hasAttribute('data-ag-cs-sidebar-collapsed'), false);
 
     // CP-2: file-driven config refresh updates mutable base config so cross-window `storage` events & zero-arg refreshConfig() never roll back to boot defaults
-    sandbox.window.__agPrism.refreshConfig({ ...cdp.DEFAULT_CONFIG, palette: 'warm', accentTone: 'cobalt', __fromFile: true });
+    sandbox.window.__agPrism.refreshConfig({ ...cdp.DEFAULT_CONFIG, palette: 'warm', accentTone: 'cobalt', __fromFile: true, __ackEpoch: sandbox.window.__agPrismWriteEpoch });
     assert.equal(html.getAttribute('data-ag-cs-palette'), 'warm');
     assert.equal(html.getAttribute('data-ag-cs-accent'), 'cobalt');
     sandbox.dispatchWin('storage', { key: 'ag-prism:config' });
@@ -4278,6 +4278,232 @@ test('Issue #175 / PR #114: home toolbarPlacement="top" stays compact (no 46px g
     vm.runInNewContext(cdp.REMOVE_EXPRESSION, sandbox);
     assert.equal(topToolbarWrap.hasAttribute('data-ag-cs-top-toolbar'), false, 'REMOVE_EXPRESSION must strip data-ag-cs-top-toolbar');
     assert.equal(topToolbarWrap.style.getPropertyValue('margin-bottom'), '', 'REMOVE_EXPRESSION must clear margin-bottom');
+  } finally {
+    for (const id of timers) clearTimeout(id);
+  }
+});
+
+test('SSOT sync (#258 light cold-start, shared __agPrismWriteEpoch, __fromFile wins over stale localStorage, pollIntervalMs kept, syncDock, effortMemory attr, RPC Dock epoch)', async () => {
+  const { RpcDispatcher } = await import('../src/daemon/rpc-dispatcher.mjs');
+  const timers = new Set();
+  const makeEnv = ({ colorScheme = '', computedBg = '', matchesDark = false, lsInit = {} } = {}) => {
+    const attrs = new Map();
+    const bodyAttrs = new Map();
+    const headChildren = [];
+    const bodyChildren = [];
+    const winListeners = new Map();
+    const dockSyncs = [];
+    const wireCalls = [];
+    const makeNode = (tag) => {
+      const m = new Map();
+      const ch = [];
+      return {
+        nodeType: 1, tagName: tag.toUpperCase(), style: { colorScheme: '', setProperty() {}, removeProperty() {}, getPropertyValue: () => '' },
+        classList: { contains: () => false, add() {}, remove() {} },
+        children: ch, childNodes: ch,
+        appendChild(n) { ch.push(n); n.parentElement = this; n.parentNode = this; return n; },
+        remove() {},
+        setAttribute(k, v) { m.set(k, String(v)); }, getAttribute(k) { return m.get(k) ?? null; },
+        hasAttribute(k) { return m.has(k); }, removeAttribute(k) { m.delete(k); },
+        querySelector: () => null, querySelectorAll: () => [], closest: () => null,
+      };
+    };
+    const html = makeNode('html');
+    html.style.colorScheme = colorScheme;
+    const head = makeNode('head');
+    const body = makeNode('body');
+    const doc = {
+      readyState: 'complete', hidden: false, documentElement: html, head, body,
+      createElement: (t) => makeNode(t),
+      getElementById: (id) => headChildren.find((x) => x.id === id) || null,
+      querySelector: () => null, querySelectorAll: () => [],
+      addEventListener() {}, removeEventListener() {},
+    };
+    const sb = {
+      document: doc, navigator: { language: 'en' }, location: { pathname: '/' },
+      innerWidth: 1200, innerHeight: 800, devicePixelRatio: 1,
+      localStorage: { _m: { ...lsInit }, getItem(k) { return this._m[k] ?? null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } },
+      matchMedia: () => ({ matches: matchesDark, addEventListener() {}, removeEventListener() {} }),
+      getComputedStyle: () => ({ backgroundColor: computedBg, getPropertyValue: () => '' }),
+      MutationObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} },
+      addEventListener(ev, fn) { if (!winListeners.has(ev)) winListeners.set(ev, new Set()); winListeners.get(ev).add(fn); },
+      removeEventListener(ev, fn) { winListeners.get(ev)?.delete(fn); },
+      requestAnimationFrame: () => 0, cancelAnimationFrame: () => {},
+      setTimeout: (fn, ms) => { const id = setTimeout(() => { timers.delete(id); fn(); }, ms); timers.add(id); return id; },
+      clearTimeout: (id) => { timers.delete(id); clearTimeout(id); },
+      setInterval: () => 1, clearInterval: () => {},
+      performance: { now: () => Date.now() },
+      __agPrismDock: { sync: (c) => dockSyncs.push(c) },
+      __agPrismSetting: (raw) => wireCalls.push(JSON.parse(raw)),
+      Math, Date, JSON, Map, Set, Array, Object, String, Number, Boolean, Promise, RegExp, Uint8Array, Float32Array, Intl,
+    };
+    sb.window = sb; sb.globalThis = sb;
+    return { sb, html, doc, dockSyncs, wireCalls, winListeners };
+  };
+
+  try {
+    // 1) #258 cold start: colorScheme='light' without theme classes -> light theme (not dark)
+    const e1 = makeEnv({ colorScheme: 'light', matchesDark: true });
+    vm.runInNewContext(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'en' }, { noDiskCache: true }), e1.sb);
+    assert.equal(e1.html.getAttribute('data-ag-cs-theme'), 'light', 'colorScheme="light" with no theme class must resolve to light theme');
+
+    // 2) #258 cold start: no classes, no colorScheme, matchMedia dark=false -> light theme
+    const e2 = makeEnv({
+      colorScheme: '', matchesDark: false,
+      lsInit: { 'ag-prism:config': JSON.stringify({ palette: 'warm', effortMemory: 'on', pollIntervalMs: 30000 }) },
+    });
+    vm.runInNewContext(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, palette: 'obsidian', effortMemory: 'off', pollIntervalMs: 45000, language: 'en' }, { noDiskCache: true }), e2.sb);
+    assert.equal(e2.html.getAttribute('data-ag-cs-theme'), 'light', 'matchMedia prefers-color-scheme:dark=false must resolve to light theme');
+    // __fromFile wins over stale localStorage and retains pollIntervalMs
+    const state = e2.sb.__agPrism.getState().cfg;
+    assert.equal(state.palette, 'obsidian', '__fromFile config.json must overwrite stale localStorage');
+    assert.equal(state.pollIntervalMs, 45000, 'stripRuntimeMetaKeys must retain pollIntervalMs');
+    assert.equal(e2.html.getAttribute('data-ag-cs-effort-memory'), 'off', 'effortMemory=off must stamp data-ag-cs-effort-memory="off"');
+
+    // 3) Shared __agPrismWriteEpoch advances monotonically and syncDock is called on saveSettingsBatch, storage, and sync
+    e2.sb.__agPrismWriteEpoch = 5;
+    e2.sb.__agPrism.saveSettingsBatch({ palette: 'warm' });
+    assert.equal(e2.wireCalls[0].clientEpoch, 6, 'saveSettingsBatch must advance shared window.__agPrismWriteEpoch (5 -> 6)');
+    assert.equal(e2.sb.__agPrismWriteEpoch, 6);
+    assert.equal(e2.dockSyncs.at(-1)?.palette, 'warm', 'applyLocalPatch must notify __agPrismDock.sync');
+
+    const syncCountBeforeStorage = e2.dockSyncs.length;
+    for (const fn of e2.winListeners.get('storage') || []) fn({ key: 'ag-prism:config' });
+    assert.ok(e2.dockSyncs.length > syncCountBeforeStorage, 'onWinStorage must notify __agPrismDock.sync');
+
+    const syncCountBeforeApiSync = e2.dockSyncs.length;
+    e2.sb.__agPrism.sync({ cornerStyle: 'soft' });
+    assert.ok(e2.dockSyncs.length > syncCountBeforeApiSync, 'api.sync must notify __agPrismDock.sync');
+
+    // 3b) Computed backgroundColor luma resolves light/dark before colorScheme/matchMedia fallback
+    const eBgLight = makeEnv({ computedBg: 'rgb(245, 245, 247)', colorScheme: 'dark', matchesDark: true });
+    vm.runInNewContext(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'en' }, { noDiskCache: true }), eBgLight.sb);
+    assert.equal(eBgLight.html.getAttribute('data-ag-cs-theme'), 'light', 'Light computed backgroundColor must beat dark fallback');
+    const eBgDark = makeEnv({ computedBg: 'rgb(11, 11, 14)', colorScheme: 'light', matchesDark: false });
+    vm.runInNewContext(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'en' }, { noDiskCache: true }), eBgDark.sb);
+    assert.equal(eBgDark.html.getAttribute('data-ag-cs-theme'), 'dark', 'Dark computed backgroundColor must resolve dark');
+    eBgLight.sb.__agPrism.destroy();
+    eBgDark.sb.__agPrism.destroy();
+
+    // 3c) P1-Stale: __fromFile with __ackEpoch=0 must not clobber unacked in-flight local write, localStorage, K_LC, or K_FCFG (even when other keys changed on disk, without __agEp, or across CODE_HASH rebuild)
+    e2.sb.localStorage.setItem('ag-prism:lastFileConfig', JSON.stringify({ palette: 'obsidian', accentTone: 'follow', __s: 1 }));
+    e2.sb.localStorage.setItem('ag-claude-style:config', JSON.stringify({ palette: 'warm' }));
+    e2.sb.__agPrism.refreshConfig({ ...cdp.DEFAULT_CONFIG, palette: 'obsidian', accentTone: 'cobalt', __fromFile: true });
+    assert.equal(e2.sb.__agPrism.getState().cfg.palette, 'warm', 'Unacked __fromFile snapshot must not clobber in-flight local write');
+    assert.equal(e2.sb.__agPrism.getState().cfg.accentTone, 'follow', 'Unacked __fromFile snapshot must skip disk writeback while local write is pending');
+    assert.equal(JSON.parse(e2.sb.localStorage.getItem('ag-prism:config')).palette, 'warm', 'In-flight localStorage must stay preserved');
+    assert.ok(e2.sb.localStorage.getItem('ag-claude-style:config'), 'pL early return must not prematurely delete legacy K_LC');
+    assert.equal(JSON.parse(e2.sb.localStorage.getItem('ag-prism:lastFileConfig')).__s, 1, 'Unacked refresh must not advance K_FCFG');
+    // Rebuild ui-runtime with different codeHash while epoch 6 is still unacked (also verify legacy __agPrismWriteEpoch without __agEp)
+    delete e2.sb.__agEp;
+    e2.sb.__agPrism.codeHash = 'old-hash-1';
+    vm.runInNewContext(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, palette: 'obsidian' }, { noDiskCache: true }), e2.sb);
+    assert.equal(e2.sb.__agPrism.getState().cfg.palette, 'warm', 'Reinject with legacy __agPrismWriteEpoch > 0 (even without __agEp) must preserve in-flight local write');
+    assert.equal(e2.sb.__agPrism.refreshConfig({ ...cdp.DEFAULT_CONFIG, palette: 'obsidian', accentTone: 'cobalt', __fromFile: true, __ackEpoch: 6 }), true, 'Acked snapshot >= localWriteEpoch must clear pending window');
+    assert.equal(e2.sb.__agPrism.getState().cfg.palette, 'obsidian');
+    assert.equal(e2.sb.__agPrism.getState().cfg.accentTone, 'cobalt');
+
+    // destroy() cleans data-ag-cs-effort-memory
+    e2.sb.__agPrism.destroy();
+    assert.equal(e2.html.hasAttribute('data-ag-cs-effort-memory'), false, 'destroy() must remove data-ag-cs-effort-memory');
+
+    // 4) dispatchPrismDockBinding sets entry.pendingAckEpoch only for write actions (after persistence / before broadcast, never re-filling after broadcast zeroes it)
+    const entry = {
+      session: { closed: false, send: async () => ({}) },
+      mainFrameId: 'f1',
+      sidebarHostVerified: true,
+      contextFrames: new Map([[1, { frameId: 'f1', isDefault: true, type: 'default' }]]),
+      pendingAckEpoch: 2,
+    };
+    let resolveSlowDock = null, slowMode = false, observedAckInBroadcast = 0;
+    const rpc = new RpcDispatcher({
+      getCdp: () => ({ SETTING_BINDING: '__agPrismSetting', readConfig: () => ({}) }),
+      sessionRegistry: { sessions: new Map([['t1', entry]]), getEntry: () => entry },
+      invokeBroadcastConfigRefresh: async () => {
+        observedAckInBroadcast = entry.pendingAckEpoch;
+        entry.pendingAckEpoch = 0; // simulate channel-sync-engine consuming & clearing pendingAckEpoch
+      },
+      channelOrchestrator: {
+        isRunning: () => true,
+        verifyAndHealEntry: async () => {},
+        ensureWallpaperService: () => (slowMode
+          ? new Promise((r) => { resolveSlowDock = r; })
+          : Promise.resolve({ handleAction: async () => ({ ok: true }) })),
+      },
+    });
+    await rpc.handleBindingCall(entry, {
+      name: '__agPrismDockCall',
+      payload: JSON.stringify({ id: 1, action: 'unknown-bad-action', clientEpoch: 9 }),
+      executionContextId: 1,
+    });
+    assert.equal(entry.pendingAckEpoch, 2, 'Failed Dock RPC must never advance pendingAckEpoch');
+    await rpc.handleBindingCall(entry, {
+      name: '__agPrismDockCall',
+      payload: JSON.stringify({ id: 10, action: 'host-bridge-spec', clientEpoch: 99 }),
+      executionContextId: 1,
+    });
+    assert.equal(entry.pendingAckEpoch, 2, 'Read-only Dock RPC must never advance pendingAckEpoch');
+    await rpc.handleBindingCall(entry, {
+      name: '__agPrismDockCall',
+      payload: JSON.stringify({ id: 2, action: 'we-scene-apply-baked', payload: { clientEpoch: 5 } }),
+      executionContextId: 1,
+    });
+    assert.equal(observedAckInBroadcast, 5, 'Nested payload.clientEpoch on write action must deliver pendingAckEpoch=5 to broadcast');
+    assert.equal(entry.pendingAckEpoch, 0, 'Consumed pendingAckEpoch=5 must stay 0 after broadcast');
+    entry.pendingAckEpoch = 5;
+    await rpc.handleBindingCall(entry, {
+      name: '__agPrismDockCall',
+      payload: JSON.stringify({ id: 3, action: 'unknown-bad-action', clientEpoch: 9 }),
+      executionContextId: 1,
+    });
+    assert.equal(entry.pendingAckEpoch, 5, 'Failed Dock RPC after epoch 5 must keep pendingAckEpoch at 5');
+    slowMode = true;
+    const inFlightRpc = rpc.handleBindingCall(entry, {
+      name: '__agPrismDockCall',
+      payload: JSON.stringify({ id: 4, action: 'we-scene-switch-mode', clientEpoch: 12 }),
+      executionContextId: 1,
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(entry.pendingAckEpoch, 5, 'pendingAckEpoch must NOT be pre-written while Dock RPC await is still pending');
+    resolveSlowDock({ handleAction: async (_a, _p, hooks) => { await hooks?.onConfigChanged?.({}); return { ok: true }; } });
+    await inFlightRpc;
+    assert.equal(observedAckInBroadcast, 12, 'First-round broadcast triggered after persistence must already observe pendingAckEpoch=12');
+    assert.equal(entry.pendingAckEpoch, 0, 'Once broadcast consumes pendingAckEpoch=12, handleBindingCall return must NOT re-fill 12');
+
+    // 5) channel-sync-engine preserves entryAck when fast refresh returns refreshed:false and falls back to injectSnap
+    const { runBroadcastConfigRefresh } = await import('../src/daemon/channel-sync-engine.mjs');
+    const syncEvals = [];
+    const syncEntry = {
+      session: { closed: false, send: async () => ({}), evaluate: async (expr) => { syncEvals.push(expr); return expr === 'FAST_EXPR' ? { refreshed: false } : { status: 'ok' }; } },
+      pendingAckEpoch: 7,
+      channelStates: {},
+    };
+    await runBroadcastConfigRefresh({
+      _broadcastPending: true,
+      _broadcastRunning: false,
+      _broadcastWaiters: [],
+      _configSeq: 1,
+      injectExpr: '(() => __agCsUiMain({"palette":"obsidian","__fromFile":true}))()',
+      sessionRegistry: { sessions: new Map([['s1', syncEntry]]), runExclusive: async (_e, fn) => fn() },
+      getCdp: () => ({
+        readConfig: () => ({ ...cdp.DEFAULT_CONFIG }),
+        buildConfigRefreshExpression: (_c, meta) => (meta?.__ackEpoch === 7 ? 'FAST_EXPR' : 'BAD'),
+        buildInjectExpression: () => '(() => __agCsUiMain({"palette":"obsidian","__fromFile":true}))()',
+      }),
+      services: { syncOptionalServices: async () => {}, stopOmniServer: async () => {} },
+      isChannelEnabled: () => false,
+      getRegisteredChannel: () => null,
+      getChannelExpr: () => '',
+      buildChannelExpr: () => '',
+      setChannelExpr: () => {},
+      getChannelExprHash: () => '',
+      getChannelCfgSig: () => '',
+      invokeRebuildBundle: () => {},
+      swarmManager: { syncSwarmSessionsForConfig: async () => {}, syncIsolatedHostI18n: async () => {} },
+      syncChannelsForEntry: async () => {},
+    });
+    assert.ok(syncEvals.some((e) => e.includes('"__ackEpoch":7,"__fromFile":true')), 'injectSnap fallback must carry __ackEpoch:7');
+    assert.equal(syncEntry.pendingAckEpoch, 0);
   } finally {
     for (const id of timers) clearTimeout(id);
   }

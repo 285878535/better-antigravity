@@ -40,7 +40,7 @@
     ctx.fillStyle = radG(ctx, cx, cy, r, st);
     ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
   };
-  const PB = 'data-ag-cs-prism-box', PM = 'data-ag-cs-prism-mirror', RF = 'data-ag-cs-prism-reflect', CV_A = 'data-ag-cs-prism-cv', CV_C = 'ag-cs-prism-rim-cv', CV_S = '.' + CV_C;
+  const CS = 'data-ag-cs-', PB = CS + 'prism-box', PM = CS + 'prism-mirror', RF = CS + 'prism-reflect', CV_A = CS + 'prism-cv', CV_C = 'ag-cs-prism-rim-cv', CV_S = '.' + CV_C, WA = 'data-ag-prism-wallpaper';
   const isP = (b) => ga(b, PB) === '1';
   const CAP = { capture: true, passive: true };
 
@@ -78,10 +78,12 @@
       try { onComposerRimUpdate(on ? { active: true, ...v } : { active: false, localX: -9999, strength: 0, toneKey: 'default', dark: true }); } catch {}
     };
 
+    const gh = (k) => ga(getHtml(), k);
+    const wpOn = () => gh(WA) === 'on' && gh(WA + '-hole') !== '1';
     const readWpSpec = () => {
-      const h = getHtml(), gcs = winOf()?.getComputedStyle || G.getComputedStyle, wa = 'data-ag-prism-wallpaper';
+      const h = getHtml(), gcs = winOf()?.getComputedStyle || G.getComputedStyle;
       let next = null, sig = '';
-      if (h && isFn(gcs) && ga(h, wa) === 'on' && ga(h, 'data-ag-wp-tint') === '1' && ga(h, wa + '-hole') !== '1') {
+      if (h && isFn(gcs) && wpOn() && ga(h, 'data-ag-wp-tint') === '1') {
         T(() => {
           const cs = gcs(h), g = (k) => (cs?.getPropertyValue?.('--ag-wp-' + k) || '').trim(), sp = [0,1,2,3].map((i) => g('glow-' + i) || g('prism-' + i));
           if (sp.every((v) => /^(?:#[\da-f]{3,8}|rgba?\()/i.test(v))) {
@@ -97,30 +99,29 @@
       return true;
     };
     const alive = (fn) => (...a) => { if (!isDestroyed()) return fn(...a); };
-    const onWpVars = alive(() => { if (readWpSpec() && canDraw()) schedRaf(); });
+    const onWpVars = alive(() => { if (readWpSpec()) { pDirty = true; if (canDraw()) schedRaf(); else clrAll(1); } });
 
-    const gh = (k) => ga(getHtml(), k);
-    const readAmb = () => parseAmbientScale(getAmbientIntensity ? getAmbientIntensity() : gh('data-ag-cs-ambient'));
+    const readAmb = () => parseAmbientScale(getAmbientIntensity ? getAmbientIntensity() : gh(CS + 'ambient'));
 
     const toneKeyOf = (dark) => {
-      const t = getAccentTone?.() || gh('data-ag-cs-accent') || 'follow';
+      const t = getAccentTone?.() || gh(CS + 'accent') || 'follow';
       if (t === 'mono' || t === 'cobalt' || t === 'iris' || t === 'amber') return t;
-      const p = gh('data-ag-cs-palette') || 'obsidian';
-      return p === 'warm' || p === 'claude' || (!dark && p === 'obsidian' && gh('data-ag-cs-light-preset') === 'alabaster') ? 'warm' : 'default';
+      const p = gh(CS + 'palette') || 'obsidian';
+      return p === 'warm' || p === 'claude' || (!dark && p === 'obsidian' && gh(CS + 'light-preset') === 'alabaster') ? 'warm' : 'default';
     };
 
     const rimOff = () => {
       if (motionReduced?.()) return true;
-      const m = gh('data-ag-cs-motion') || '', p = gh('data-ag-cs-perf-mode') || '';
+      const m = gh(CS + 'motion') || '', p = gh(CS + 'perf-mode') || '';
       return m === 'off' || m === 'subtle' || p === 'performance' || p === 'eco';
     };
 
     const isH = () => !!(getDoc()?.hidden);
-    const isWB = () => isH() || gh('data-ag-cs-win-blur') === '1';
+    const isWB = () => isH() || gh(CS + 'win-blur') === '1';
     const isRimOn = () => !rimOff() && readAmb() > 0.001;
     const ptrIn = () => ptr.x >= -1000;
     const hasLitRim = () => pBoxes.some((e) => !e.cl) || !!(orchE && !orchE.cl);
-    const dragOff = () => gh('data-ag-cs-resizing') === '1' || gh('data-ag-cs-mascot-drag') === '1';
+    const dragOff = () => gh(CS + 'resizing') === '1' || gh(CS + 'mascot-drag') === '1';
     const canDraw = () => !isWB() && !dragOff() && isRimOn() && ptrIn();
     const wake = () => { if (canDraw()) { drawAt = 0; schedRaf(); } };
     const clrT = (id) => (id ? (isFn(G.clearTimeout) && clearTimeout(id), 0) : 0);
@@ -315,7 +316,8 @@
       const h = mx(4, rn((e.rect.height + ip) * dpr));
       const cssR = e.br >= 0 ? e.br : 10, dk = dark ? 1 : 0;
       const effA = mx(0, mn(1, amb * (!isM && toneKey === 'mono' ? (wpSpec ? 0.96 : 0.58) : 1)));
-      const tkK = `${dk}|${toneKey}|${wpSig}`;
+      const wpFb = dark && !wpSpec && wpOn();
+      const tkK = `${dk}|${toneKey}|${wpSig || (wpFb ? 1 : '')}`;
       const sig = `${w}|${h}|${radius}|${isM ? `${dk}|m|` : tkK}|${isRB ? 'b' : isRT ? 't' : ''}|${effA.toFixed(3)}|${cssR}|${ip}`;
       const stC = e.cv.style, hCv = stC?.display === 'none';
       if (!e.cl && !hCv && e.cv.width === w && e.cv.height === h && e._s === sig && ab(lx - e._x) < 0.5 && ab(ly - e._y) < 0.5) return true;
@@ -350,7 +352,7 @@
         return resA();
       }
 
-      const mkPal = (x, y, rad) => palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark, wpSpec);
+      const mkPal = (x, y, rad) => wpFb ? radG(ctx, x, y, rad, [0, W98, .26, rg('218,226,240', .62), .6, rg('182,196,218', .38), 1, rz(NP)]) : palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark, wpSpec);
       if (isRB || isRT) {
         const gyR = isRT ? -16 * dpr : h + 16 * dpr, grR = (dark ? mx(radius * 1.15, 220) : mn(128, mx(98, radius * 1.05))) * dpr;
         const ob = ly - e.rect.height, md = isRT ? -ly : ob, cd = isRT ? ob : -ly;
@@ -507,7 +509,7 @@
       for (const e of pBoxes) prevM.set(e.box, e);
       for (const b of qsa(`[${PB}="1"]`)) if ((!spOn.has(b) || sp.des.has(b)) && !bSet.has(b)) { bSet.add(b); bList.push(b); }
       for (const s of sp.des) if (!bSet.has(s)) { bSet.add(s); bList.push(s); }
-      const trk = getActiveCrystalTrack ? getActiveCrystalTrack() : null;
+      const trk = getTrk();
       let nextO = null;
       const pre = bList.map((box) => {
         const prev = prevM.get(box);
@@ -563,7 +565,7 @@
         return;
       }
       const now = typeof rafNow === 'number' && rafNow > 0 ? rafNow : pNow();
-      const h = getHtml(), qGap = (ga(h, 'data-ag-prism-wallpaper') === 'on' || (ga(h, 'data-ag-cs-perf-mode') || busOf()?.getPerfCaps?.()?.mode) === 'quality') ? 8.3 : 0;
+      const qGap = (gh(WA) === 'on' || (gh(CS + 'perf-mode') || busOf()?.getPerfCaps?.()?.mode) === 'quality') ? 8.3 : 0;
       const minGap = mx(qGap, +(getMinFrameGapMs?.() || 0) || 0);
       const rem = minGap > 0 && drawAt > 0 ? minGap - (now - drawAt) : 0;
       if (rem > 0) {

@@ -14,7 +14,7 @@ import tls from 'node:tls';
 import zlib from 'node:zlib';
 import {
   BLOCKED_AI_PORTS, parseIpv4Octets, parseIpv6Hextets,
-  isExplicitLoopbackHost, isBlockedSsrfHost, isPrivateOrReservedIp,
+  isExplicitLoopbackHost, isBlockedSsrfHost, isClashFakeIp, isPrivateOrReservedIp,
 } from '../../src/security/net-guard.mjs';
 
 export const SYSTEM_PROXY_CACHE_TTL_MS = 30_000;
@@ -109,7 +109,7 @@ export function parseNoProxyList(rawList) {
   return String(rawList || '').split(/[,;\s]+/).map((s) => s.trim()).filter(Boolean);
 }
 
-function isLoopbackOrLocalHost(rawHost) {
+export function isLoopbackOrLocalHost(rawHost) {
   const host = String(rawHost || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (!host || host.endsWith('.local') || isExplicitLoopbackHost(host)) return true;
   if (host.includes(':')) {
@@ -315,21 +315,29 @@ async function resolveSocks5ConnectHost(proxyInfo, targetHost, signal, dnsLookup
   if (proxyInfo.protocol !== 'socks5:' || net.isIP(targetHost)) return targetHost;
   if (signal?.aborted) throw new Error('Request aborted');
   const lookupFn = typeof dnsLookup === 'function' ? dnsLookup : dns.promises.lookup;
-  let lookupResult = null;
-  let timer = null;
+  let lookupResult = null, timer = null;
   try {
-    const p = Promise.resolve().then(() => lookupFn(targetHost, { verbatim: true }));
+    const p = Promise.resolve().then(() => lookupFn(targetHost, { all: true, verbatim: true }));
     p.catch(() => {});
     lookupResult = await Promise.race([p, new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error('DNS lookup timeout')), SOCKS5_DNS_LOOKUP_TIMEOUT_MS);
       if (timer.unref) timer.unref();
     })]);
-  } catch { return targetHost; } finally { if (timer) clearTimeout(timer); }
+  } catch (err) {
+    if (err?.code === 'ENOTFOUND' || err?.code === 'EAI_AGAIN') return targetHost;
+    throw err;
+  } finally { if (timer) clearTimeout(timer); }
   if (signal?.aborted) throw new Error('Request aborted');
-  const ip = typeof lookupResult === 'string' ? lookupResult : lookupResult?.address;
-  if (!ip || !net.isIP(ip)) return targetHost;
-  if (isBlockedSsrfHost(ip) || isPrivateOrReservedIp(ip)) throw new Error('Blocked target host for proxy request (SSRF protection)');
-  return ip;
+  const list = (Array.isArray(lookupResult) ? lookupResult : [lookupResult])
+    .map((x) => (typeof x === 'string' ? x : x?.address || '')).filter((ip) => ip && net.isIP(ip) !== 0);
+  if (list.length === 0) throw new Error('SOCKS5 DNS resolution returned no valid IP');
+  const usable = [];
+  for (const ip of list) {
+    if (isClashFakeIp(ip)) continue;
+    if (isBlockedSsrfHost(ip) || isPrivateOrReservedIp(ip)) throw new Error('Blocked target host for proxy request (SSRF protection)');
+    usable.push(ip);
+  }
+  return usable[0] || targetHost;
 }
 
 function buildSocks5ConnectRequest(targetHost, targetPort) {
@@ -515,8 +523,7 @@ function buildProxyResponse(incomingRes, streamForBody, status, maxBytes, cleanu
   const readAllBuffer = async () => {
     if (consumed) throw new Error('Body already consumed');
     consumed = true;
-    const reader = webBody.getReader();
-    const chunks = [];
+    const reader = webBody.getReader(), chunks = [];
     let total = 0;
     try {
       while (true) {
@@ -547,11 +554,7 @@ function encodeBodyBuffer(rawBody) {
 }
 
 function destroyResources(list) {
-  for (const s of list) {
-    if (!s) continue;
-    s.on?.('error', () => {});
-    if (!s.destroyed) try { s.destroy(); } catch {}
-  }
+  for (const s of list) { if (s) { s.on?.('error', () => {}); if (!s.destroyed) try { s.destroy(); } catch {} } }
 }
 
 function parseTargetAndHeaders(urlStr, init) {
@@ -578,28 +581,22 @@ async function fetchViaProxy(urlStr, init = {}, proxyInfo, opts = {}) {
   const signal = init.signal || null;
   if (signal?.aborted) throw new Error('Request aborted');
   const { target, targetHost, targetPort, formattedHost, reqHeaders, bodyBuf } = parseTargetAndHeaders(urlStr, init);
-  const method = String(init.method || 'GET').toUpperCase();
+  const method = String(init.method || 'GET').toUpperCase(), isHttpsTarget = target.protocol === 'https:';
   const isSocks5 = proxyInfo.protocol === 'socks5:' || proxyInfo.protocol === 'socks5h:';
   const proxyAuthHeader = !isSocks5 && (proxyInfo.username || proxyInfo.password)
     ? `Basic ${Buffer.from(`${proxyInfo.username}:${proxyInfo.password}`, 'utf8').toString('base64')}` : '';
-  const isHttpsTarget = target.protocol === 'https:';
   const connectTimeoutMs = Math.max(100, Number(opts.connectTimeoutMs) || DEFAULT_HANDSHAKE_TIMEOUT_MS);
   const socks5TimeoutMs = Math.max(100, Number(opts.socks5TimeoutMs) || DEFAULT_HANDSHAKE_TIMEOUT_MS);
   const maxBytes = Math.max(1024, Number(opts.maxResponseBytes) || DEFAULT_MAX_RESPONSE_BYTES);
   const tlsOptions = opts.tlsOptions || null;
-
   let tunnelSocket = null, tlsSocket = null;
-  if (isSocks5) {
-    tunnelSocket = await openSocks5Tunnel(proxyInfo, await resolveSocks5ConnectHost(proxyInfo, targetHost, signal, opts.dnsLookup), targetPort, signal, socks5TimeoutMs);
-  } else if (isHttpsTarget) {
-    tunnelSocket = await openConnectTunnel(proxyInfo, `${formattedHost}:${targetPort}`, proxyAuthHeader, signal, connectTimeoutMs, tlsOptions);
-  }
+  if (isSocks5) tunnelSocket = await openSocks5Tunnel(proxyInfo, await resolveSocks5ConnectHost(proxyInfo, targetHost, signal, opts.dnsLookup), targetPort, signal, socks5TimeoutMs);
+  else if (isHttpsTarget) tunnelSocket = await openConnectTunnel(proxyInfo, `${formattedHost}:${targetPort}`, proxyAuthHeader, signal, connectTimeoutMs, tlsOptions);
   if (tunnelSocket && (tunnelSocket.__opHandoverErr || tunnelSocket.destroyed)) {
     const err = tunnelSocket.__opHandoverErr || new Error('Proxy tunnel closed');
     try { tunnelSocket.destroy(); } catch {}
     throw redactProxyError(err, proxyInfo);
   }
-
   return await new Promise((resolve, reject) => {
     let settled = false, activeReq = null, activeIncomingRes = null, activeBodyStream = null, decompressorRef = null, abortAttached = false;
     const destroyTransport = () => destroyResources([activeIncomingRes, activeReq, tlsSocket, tunnelSocket]);
@@ -657,46 +654,53 @@ async function fetchViaProxy(urlStr, init = {}, proxyInfo, opts = {}) {
 }
 
 function createTtlCachedLoader(ttlMs, nowFn, loadFn) {
-  let cache = { ts: 0, value: null, loaded: false };
-  let inflight = null;
+  let cache = { ts: 0, value: null, loaded: false }, inflight = null, gen = 0;
   return {
     async get() {
-      const now = nowFn();
-      if (cache.loaded && now - cache.ts < ttlMs) return cache.value;
+      if (cache.loaded && nowFn() - cache.ts < ttlMs) return cache.value;
       if (inflight) return inflight;
-      const task = (async () => { const value = await loadFn(); cache = { ts: nowFn(), value, loaded: true }; return value; })();
+      const myGen = gen, task = (async () => { const v = await loadFn(); if (myGen === gen) cache = { ts: nowFn(), value: v, loaded: true }; return v; })();
       inflight = task;
       try { return await task; } finally { if (inflight === task) inflight = null; }
     },
-    clear() { cache = { ts: 0, value: null, loaded: false }; },
+    clear() { gen += 1; inflight = null; cache = { ts: 0, value: null, loaded: false }; },
   };
 }
 
+let globalProxyCacheEpoch = 0;
+export function invalidateAllProxyFetchCaches() { globalProxyCacheEpoch += 1; }
+
 export function createProxyFetch(options = {}) {
-  const env = options.env || process.env;
-  const platform = options.platform || process.platform;
+  const env = options.env || process.env, platform = options.platform || process.platform;
   const execFileFn = typeof options.execFileFn === 'function' ? options.execFileFn : null;
   const execFileAsyncFn = typeof options.execFileAsyncFn === 'function' ? options.execFileAsyncFn : null;
   const directFetchFn = options.directFetchFn !== undefined ? options.directFetchFn : globalThis.fetch;
-  const config = options.config || null;
-  const getConfig = typeof options.getConfig === 'function' ? options.getConfig : null;
+  const config = options.config || null, getConfig = typeof options.getConfig === 'function' ? options.getConfig : null;
   const thoughtConfigFile = options.thoughtConfigFile || path.join(os.homedir(), '.gemini', 'config', 'obsidian-prism-thought.json');
   const readFileFn = typeof options.readFileFn === 'function' ? options.readFileFn : null;
   const nowFn = typeof options.nowFn === 'function' ? options.nowFn : Date.now;
   const cacheTtlMs = Math.max(0, Number(options.proxyCacheTtlMs ?? SYSTEM_PROXY_CACHE_TTL_MS));
-
   const osProxyLoader = createTtlCachedLoader(cacheTtlMs, nowFn, () =>
-    detectOsSystemProxyAsync({ platform, execFileFn, execFileAsyncFn, timeoutMs: options.osProxyTimeoutMs })
-  );
+    detectOsSystemProxyAsync({ platform, execFileFn, execFileAsyncFn, timeoutMs: options.osProxyTimeoutMs }));
   const thoughtConfigLoader = createTtlCachedLoader(cacheTtlMs, nowFn, () => readSafeConfigFile(thoughtConfigFile, readFileFn));
+  let observedEpoch = globalProxyCacheEpoch;
+  const syncEpoch = () => {
+    if (observedEpoch !== globalProxyCacheEpoch) {
+      observedEpoch = globalProxyCacheEpoch; osProxyLoader.clear(); thoughtConfigLoader.clear();
+    }
+  };
 
   const resolveProxyForUrl = async (targetUrl, signal) => {
+    syncEpoch();
     let parsed;
     try { parsed = targetUrl instanceof URL ? targetUrl : new URL(String(targetUrl || '')); } catch { return null; }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-
     if (shouldBypassProxy(parsed, parseNoProxyList(env.NO_PROXY || env.no_proxy || ''))) return null;
-
+    const callerCfg = getConfig ? getConfig() : config, callerExtracted = extractConfiguredCh5Proxy(callerCfg);
+    if (callerExtracted.disabled) return null;
+    const diskExtracted = callerExtracted.proxy || (callerCfg && callerCfg.proxyMode !== undefined)
+      ? null : extractConfiguredCh5Proxy(await thoughtConfigLoader.get());
+    if (diskExtracted?.disabled) return null;
     const isHttps = parsed.protocol === 'https:';
     const envOrder = isHttps
       ? ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy']
@@ -705,18 +709,11 @@ export function createProxyFetch(options = {}) {
       const candidate = env[key] && String(env[key]).trim() ? parseProxyUrl(env[key]) : null;
       if (candidate) return candidate;
     }
-
-    const callerExtracted = extractConfiguredCh5Proxy(getConfig ? getConfig() : config);
     if (callerExtracted.proxy) return callerExtracted.proxy;
-    if (!callerExtracted.disabled) {
-      const diskExtracted = extractConfiguredCh5Proxy(await thoughtConfigLoader.get());
-      if (diskExtracted.proxy) return diskExtracted.proxy;
-    }
-
+    if (diskExtracted?.proxy) return diskExtracted.proxy;
     if (signal?.aborted) throw new Error('Request aborted');
     const osCfg = await osProxyLoader.get();
-    if (!osCfg || !osCfg.enabled) return null;
-    if (osCfg.bypass?.length > 0 && shouldBypassProxy(parsed, osCfg.bypass)) return null;
+    if (!osCfg || !osCfg.enabled || (osCfg.bypass?.length > 0 && shouldBypassProxy(parsed, osCfg.bypass))) return null;
     return isHttps ? osCfg.https || osCfg.http || osCfg.socks || null : osCfg.http || osCfg.https || osCfg.socks || null;
   };
 
@@ -732,6 +729,6 @@ export function createProxyFetch(options = {}) {
   };
 
   proxyFetch.resolveProxyForUrl = resolveProxyForUrl;
-  proxyFetch.clearCache = () => { osProxyLoader.clear(); thoughtConfigLoader.clear(); };
+  proxyFetch.clearCache = () => { observedEpoch = globalProxyCacheEpoch; osProxyLoader.clear(); thoughtConfigLoader.clear(); };
   return proxyFetch;
 }

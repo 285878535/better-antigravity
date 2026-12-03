@@ -24,6 +24,7 @@ import {
   normalizeOpenAiBaseUrl,
   isKeylessAllowedEndpoint,
   buildNoThinkingParams,
+  computeModelBucketTag,
   hashThoughtKey,
   normalizeTargetLang,
   isAlreadyTargetLang,
@@ -37,6 +38,7 @@ import {
   detectOsSystemProxyAsync,
   resolveSystemProxy,
 } from '../vendor/thought-translator/translator-service.mjs';
+import { PromptSuggesterService } from '../vendor/prompt-suggester/suggester-service.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2127,7 +2129,8 @@ test('Cache jank root-cause guards: persisted custom styleTag 0ms hit, collapsed
     const customKey = hashThoughtKey(rawDemo, customTag);
     svc.saveConfig({ stylePreset: 'custom', customPrompt: '请输出第一人称精炼工程笔记。' });
     const actualTag = svc.getSanitizedConfig().styleTag;
-    svc._setCache(hashThoughtKey(rawDemo, actualTag), '首帧零延迟自定义风格命中译文');
+    const actualModelTag = svc.getSanitizedConfig().modelTag;
+    svc._setCache(hashThoughtKey(rawDemo, actualTag, actualModelTag), '首帧零延迟自定义风格命中译文');
     let partialCountOnCached = 0;
     const hitRes = await svc.translateThought({
       text: rawDemo,
@@ -2799,11 +2802,12 @@ test('8-locale targetLang adaptation: prompt/boundary routing, GTX tl= mapping, 
     assert.ok(aiFr.key.startsWith('ai_technical_fr_v3_'));
     assert.ok(aiDe.key.startsWith('ai_technical_de_v3_'));
     assert.ok(aiTw.key.startsWith('ai_technical_zh-TW_v3_'));
-    assert.equal(aiYue.key, hashThoughtKey(enThought, 'ai_technical'), 'Legacy yue must migrate to zh-CN cache namespace');
+    const expectedModelCtx = { profileId: 'p1', model: 'gpt-4o-mini', protocol: 'openai-compat', baseUrl: 'https://mock.ai/v1' };
+    assert.equal(aiYue.key, hashThoughtKey(enThought, 'ai_technical', expectedModelCtx), 'Legacy yue must migrate to zh-CN cache namespace (bucketed by active profile/model)');
 
-    // Cache isolation check: zh-CN keeps exact legacy key format, and different targetLangs do not collide
+    // Cache isolation check: zh-CN keeps model-bucketed key format, and different targetLangs do not collide
     const aiCn = await svc.translateThought({ text: enThought, mode: 'ai', targetLang: 'zh-CN' });
-    assert.equal(aiCn.key, hashThoughtKey(enThought, 'ai_technical'), 'zh-CN cache key must stay 100% backward compatible');
+    assert.equal(aiCn.key, hashThoughtKey(enThought, 'ai_technical', expectedModelCtx), 'zh-CN cache key must align with active profile/model bucket');
     assert.notEqual(aiCn.key, aiJa.key);
 
     // GTX tl= mapping across all 8 locales (+ yue->zh-CN, zh-HK->zh-TW cache unification)
@@ -4582,4 +4586,640 @@ test('PR #139 compromise: 9-locale concise English tool-summary prompts (incl. t
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('Model-bucketed thought cache: hashThoughtKey isolates profile/model, clears memory & disk on model switch, and thought-client reloadConfig invalidates localStorage', async () => {
+  const tmpDir = mkRealTempDir('prism-thought-modelbucket-');
+  try {
+    const thoughtText = 'Analyzing the asynchronous retry queue and state reconciliation paths before modifying cache eviction.';
+    const bucketA = computeModelBucketTag('prof-a', 'gpt-4.1', 'openai-compat', 'https://api.example.com/v1');
+    const bucketB = computeModelBucketTag('prof-a', 'gpt-5.3', 'openai-compat', 'https://api.example.com/v1');
+    const bucketC = computeModelBucketTag('prof-b', 'gpt-4.1', 'openai-compat', 'https://api.example.com/v1');
+    const bucketProtoChanged = computeModelBucketTag('prof-a', 'gpt-4.1', 'anthropic', 'https://api.example.com/v1');
+    const bucketUrlChanged = computeModelBucketTag('prof-a', 'gpt-4.1', 'openai-compat', 'https://other.example.com/v1');
+    const bucketCompat2Arg = computeModelBucketTag('prof-a', 'gpt-4.1');
+    assert.ok(bucketA.startsWith('m_') && bucketB.startsWith('m_') && bucketC.startsWith('m_') && bucketProtoChanged.startsWith('m_') && bucketCompat2Arg.startsWith('m_'));
+    assert.notEqual(bucketA, bucketB);
+    assert.notEqual(bucketA, bucketC);
+    assert.notEqual(bucketA, bucketProtoChanged);
+    assert.notEqual(bucketA, bucketUrlChanged);
+    assert.equal(bucketCompat2Arg, computeModelBucketTag('prof-a', 'gpt-4.1'));
+
+    const kA = hashThoughtKey(thoughtText, 'ai_technical', { profileId: 'prof-a', model: 'gpt-4.1', protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1' });
+    const kB = hashThoughtKey(thoughtText, 'ai_technical', { profileId: 'prof-a', model: 'gpt-5.3', protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1' });
+    const kMt = hashThoughtKey(thoughtText, 'mt', null);
+    assert.notEqual(kA, kB);
+    assert.ok(kA.endsWith(`_${bucketA}`));
+    assert.ok(!kMt.includes('_m_'));
+
+    let activeModelTag = bucketA;
+    let upstreamCount = 0;
+    const cacheFile = path.join(tmpDir, 'obsidian-prism-thought-cache.json');
+    const configFile = path.join(tmpDir, 'obsidian-prism-thought.json');
+    const svc = new ThoughtTranslatorService({
+      configDir: tmpDir,
+      configFile,
+      cacheFile,
+      fetchImpl: async (_url, init = {}) => {
+        upstreamCount += 1;
+        const body = JSON.parse(init.body || '{}');
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: `[${body.model}] 第${upstreamCount}次模型推理译文` } }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      },
+    });
+    svc.saveConfig({
+      activeProfileId: 'prof-a',
+      profiles: [{ id: 'prof-a', name: 'P-A', protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-bucket-1234', model: 'gpt-4.1' }],
+    });
+    assert.equal(svc.getSanitizedConfig().modelTag, bucketA);
+
+    const first = await svc.translateThought({ text: thoughtText, mode: 'ai', targetLang: 'zh-CN' });
+    assert.equal(first.ok, true);
+    assert.equal(first.key, kA);
+    assert.equal(upstreamCount, 1);
+    svc._flushCacheToDisk();
+    assert.equal(fs.existsSync(cacheFile), true);
+
+    // Switching model via saveConfig clears memCache + cacheFile & updates modelTag
+    svc.saveConfig({
+      activeProfileId: 'prof-a',
+      profiles: [{ id: 'prof-a', name: 'P-A', protocol: 'openai-compat', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-bucket-1234', model: 'gpt-5.3' }],
+    });
+    assert.equal(svc.memCache.size, 0, 'Switching model must clear backend memCache immediately');
+    assert.equal(fs.existsSync(cacheFile), false, 'Switching model must remove stale obsidian-prism-thought-cache.json');
+    assert.equal(svc.getSanitizedConfig().modelTag, bucketB);
+
+    const second = await svc.translateThought({ text: thoughtText, mode: 'ai', targetLang: 'zh-CN' });
+    assert.equal(second.ok, true);
+    assert.equal(Boolean(second.cached), false);
+    assert.equal(second.key, kB);
+    assert.equal(upstreamCount, 2);
+
+    // External disk reload changing model also clears memCache
+    assert.ok(svc.memCache.size > 0);
+    const diskCfg = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+    diskCfg.profiles[0].model = 'gpt-5.4';
+    fs.writeFileSync(configFile, JSON.stringify(diskCfg), 'utf8');
+    svc._config = null;
+    svc.loadStore();
+    assert.equal(svc.memCache.size, 0, 'Disk reload with changed model must clear backend memCache');
+
+    // Client localStorage bucket & reloadConfig() invalidation check
+    const clientSrc = fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'thought-translator', 'thought-client.js'), 'utf8');
+    let remoteTag = bucketA;
+    const streamCalls = [];
+    const { doc, docEl, rootBody, localStorage, sandbox } = createMockDomEnv({
+      __agPrismThoughtBridge: {
+        call: async (req) => {
+          if (req && req.action === 'get-config') {
+            return { ok: true, stylePreset: 'technical', styleTag: 'ai_technical', modelTag: remoteTag, viewMode: 'immersive' };
+          }
+          return { ok: true, stylePreset: 'technical', styleTag: 'ai_technical', modelTag: remoteTag, entries: {} };
+        },
+        translateStream: async (opts) => {
+          streamCalls.push(opts.text);
+          return { ok: true, text: `[${remoteTag}] 前端译文`, engine: 'ai' };
+        },
+      },
+    });
+    docEl.setAttribute('data-ag-cs-lang', 'zh-CN');
+    const btn = doc.createElement('button');
+    btn.setAttribute('data-testid', 'thinking-collapsible-trigger');
+    btn.setAttribute('aria-expanded', 'true');
+    btn.textContent = 'Thought for 2s';
+    const panel = doc.createElement('div');
+    const p = doc.createElement('p');
+    p.textContent = thoughtText;
+    panel.appendChild(p);
+    btn.nextElementSibling = panel;
+    rootBody.appendChild(btn);
+    rootBody.appendChild(panel);
+
+    vm.runInNewContext(clientSrc, sandbox);
+    const api = sandbox.__agPrismThought;
+    api.sync({ thoughtTranslate: 'ai', thoughtTrigger: 'expand', language: 'zh-CN' });
+    await new Promise((r) => setTimeout(r, 70));
+    assert.equal(localStorage.getItem('ag_prism_thought_model_tag_v1'), bucketA);
+    assert.ok(panel.textContent.includes(`[${bucketA}] 前端译文`));
+
+    // Verify stale localStorage cache is wiped immediately when modelTag changes on reloadConfig()
+    localStorage.setItem('ag_prism_thought_zh_cache_v1', JSON.stringify({ stale_bucketA_key: '旧缓存' }));
+    remoteTag = bucketB;
+    await api.reloadConfig();
+    assert.equal(localStorage.getItem('ag_prism_thought_zh_cache_v1'), null, 'reloadConfig with changed modelTag must clear ag_prism_thought_zh_cache_v1');
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(localStorage.getItem('ag_prism_thought_model_tag_v1'), bucketB);
+    assert.ok(streamCalls.length >= 2, 'reloadConfig with new modelTag must re-translate visible thought block');
+    assert.ok(panel.textContent.includes(`[${bucketB}] 前端译文`));
+
+    api.destroy();
+    svc.dispose();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Multi-protocol routing (anthropic / gemini): ThoughtTranslatorService & PromptSuggesterService adapt endpoints, auth headers, JSON & SSE streams', async () => {
+  const tmpDir = mkRealTempDir('prism-thought-multiproto-');
+  try {
+    const seen = [];
+    const mockFetch = async (url, init = {}) => {
+      const u = String(url);
+      const headers = Object.fromEntries(
+        Object.entries(init.headers || {}).map(([k, v]) => [k.toLowerCase(), v])
+      );
+      const body = init.body ? JSON.parse(init.body) : null;
+      seen.push({ url: u, method: init.method || 'GET', headers, body });
+
+      // Anthropic routes
+      if (u === 'https://api.anthropic.com/v1/models') {
+        assert.equal(headers['x-api-key'], 'sk-ant-test-key');
+        assert.equal(headers['anthropic-version'], '2023-06-01');
+        assert.equal(headers.authorization, undefined);
+        return new Response(JSON.stringify({ data: [{ id: 'claude-sonnet-4-5' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (u === 'https://api.anthropic.com/v1/messages') {
+        assert.equal(headers['x-api-key'], 'sk-ant-test-key');
+        assert.equal(headers['anthropic-version'], '2023-06-01');
+        if (body.stream) {
+          const sse = [
+            'event: content_block_delta',
+            'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Anthropic "}}',
+            '',
+            'event: content_block_delta',
+            'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"流式思考。"}}',
+            '',
+            'data: {"type":"message_stop"}',
+            '',
+          ].join('\n');
+          return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+        }
+        const reply = body.messages.some((m) => String(m.content).includes('SAMPLING_INSTRUCTION'))
+          ? 'Run tests now'
+          : 'Anthropic probe ok';
+        return new Response(JSON.stringify({ content: [{ type: 'text', text: reply }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      // Gemini routes
+      if (u === 'https://generativelanguage.googleapis.com/v1beta/models') {
+        assert.equal(headers['x-goog-api-key'], 'AIza-gemini-test-key');
+        assert.equal(headers.authorization, undefined);
+        return new Response(JSON.stringify({ models: [{ name: 'models/gemini-2.5-pro' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (u === 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse') {
+        assert.equal(headers['x-goog-api-key'], 'AIza-gemini-test-key');
+        const sse = [
+          'data: {"candidates":[{"content":{"parts":[{"text":"Gemini "}]}}]}',
+          '',
+          'data: {"candidates":[{"content":{"parts":[{"text":"流式推理。"}]}}]}',
+          '',
+        ].join('\n');
+        return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      if (u === 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent') {
+        assert.equal(headers['x-goog-api-key'], 'AIza-gemini-test-key');
+        const isSuggest = JSON.stringify(body.contents || []).includes('SAMPLING_INSTRUCTION');
+        const reply = isSuggest ? 'Inspect Gemini logs' : 'Gemini probe ok';
+        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: reply }] } }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      return new Response('Unexpected route: ' + u, { status: 404 });
+    };
+
+    const trSvc = new ThoughtTranslatorService({ configDir: tmpDir, fetchImpl: mockFetch });
+    const sgSvc = new PromptSuggesterService({ configDir: tmpDir, translatorService: trSvc });
+    sgSvc.saveConfig({ enabled: true });
+
+    // 1) Anthropic protocol end-to-end
+    trSvc.saveConfig({
+      activeProfileId: 'ant1',
+      profiles: [
+        { id: 'ant1', name: 'Anthropic', protocol: 'anthropic', baseUrl: 'https://api.anthropic.com', apiKey: 'sk-ant-test-key', model: 'claude-sonnet-4-5' },
+        { id: 'gem1', name: 'Gemini', protocol: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com', apiKey: 'AIza-gemini-test-key', model: 'gemini-2.5-pro' },
+      ],
+    });
+    const antModels = await trSvc.fetchModels({});
+    assert.equal(antModels.ok, true, antModels.error);
+    assert.deepEqual(antModels.models, ['claude-sonnet-4-5']);
+
+    const antConn = await trSvc.testConnection({});
+    assert.equal(antConn.ok, true, antConn.error);
+    assert.equal(antConn.reply, 'Anthropic probe ok');
+
+    const antStream = await trSvc.translateThought({
+      text: 'Inspecting anthropic SSE message stream extraction.',
+      mode: 'ai',
+      targetLang: 'zh-CN',
+    });
+    assert.equal(antStream.ok, true, antStream.error);
+    assert.equal(antStream.text, 'Anthropic 流式思考。');
+
+    const antSgModels = await sgSvc.fetchModels({ profileId: 'ant1' });
+    assert.equal(antSgModels.ok, true);
+    const antSug = await sgSvc.suggest({
+      turns: [
+        { role: 'user', text: 'Check why build failed' },
+        { role: 'assistant', text: 'Missing symbol export.' },
+      ],
+    });
+    assert.equal(antSug.ok, true, antSug.error);
+    assert.equal(antSug.suggestion, 'Run tests now');
+
+    // 2) Gemini protocol end-to-end
+    trSvc.saveConfig({ activeProfileId: 'gem1' });
+    const gemModels = await trSvc.fetchModels({});
+    assert.equal(gemModels.ok, true, gemModels.error);
+    assert.deepEqual(gemModels.models, ['gemini-2.5-pro']);
+
+    const gemConn = await trSvc.testConnection({});
+    assert.equal(gemConn.ok, true, gemConn.error);
+    assert.equal(gemConn.reply, 'Gemini probe ok');
+
+    const gemStream = await trSvc.translateThought({
+      text: 'Inspecting gemini SSE candidates delta extraction.',
+      mode: 'ai',
+      targetLang: 'zh-CN',
+    });
+    assert.equal(gemStream.ok, true, gemStream.error);
+    assert.equal(gemStream.text, 'Gemini 流式推理。');
+
+    const gemSug = await sgSvc.suggest({
+      turns: [
+        { role: 'user', text: 'Verify Gemini adapter' },
+        { role: 'assistant', text: 'Stream verified.' },
+      ],
+    });
+    assert.equal(gemSug.ok, true, gemSug.error);
+    assert.equal(gemSug.suggestion, 'Inspect Gemini logs');
+
+    assert.equal(seen.some((r) => r.url.includes('/chat/completions')), false, 'Anthropic/Gemini must never hardcode /chat/completions');
+    trSvc.dispose();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Red-team P1/P2 regressions: saveConfig origin-change key guard, _fetchPinnedDirect TOCTOU pinning, useProxy=false direct mode, clearCache epoch race & multi-line Anthropic SSE', async () => {
+  const tmpDir = mkRealTempDir('prism-thought-rt-p1p2-');
+  try {
+    // 1) saveConfig blocks origin change without new apiKey (prevents silent secret exfiltration)
+    const svc = new ThoughtTranslatorService({ configDir: tmpDir });
+    const s1 = svc.saveConfig({
+      activeProfileId: 'p1',
+      profiles: [{ id: 'p1', name: 'Origin', baseUrl: 'https://api.alpha.example/v1', apiKey: 'sk-origin-secret-1111', model: 'm1' }],
+    });
+    assert.equal(s1.ok, true);
+    const originBlocked = svc.saveConfig({
+      activeProfileId: 'p1',
+      profiles: [{ id: 'p1', name: 'Origin', baseUrl: 'https://evil.beta.example/v1', apiKey: '', model: 'm1' }],
+    });
+    assert.equal(originBlocked.ok, false);
+    assert.equal(originBlocked.code, 'ai_reenter_key_for_new_url');
+    assert.equal(svc.loadStore().profiles[0].baseUrl, 'https://api.alpha.example/v1');
+
+    // Same-origin path change keeps saved API key
+    const sSameOrigin = svc.saveConfig({
+      activeProfileId: 'p1',
+      profiles: [{ id: 'p1', name: 'Origin', baseUrl: 'https://api.alpha.example/v2', apiKey: '', model: 'm1' }],
+    });
+    assert.equal(sSameOrigin.ok, true);
+    assert.equal(svc.loadStore().profiles[0].apiKey, 'sk-origin-secret-1111');
+
+    // Explicit clearApiKey: true succeeds with empty key
+    const clearedOrigin = svc.saveConfig({
+      activeProfileId: 'p1',
+      profiles: [{ id: 'p1', name: 'Origin', baseUrl: 'https://api.gamma.example/v1', clearApiKey: true, model: 'm1' }],
+    });
+    assert.equal(clearedOrigin.ok, true);
+    assert.equal(svc.loadStore().profiles[0].apiKey, '');
+
+    // 2) _request captures resolvedAddresses[0] & dials pinned IP via _fetchPinnedDirect with original Host header, blocks 302 & respects AbortSignal
+    let sawHost = '';
+    const originSrv = http.createServer((req, res) => {
+      sawHost = req.headers.host || '';
+      if (req.url === '/redirect') {
+        res.writeHead(302, { Location: 'http://127.0.0.1:9/' });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'pinned-direct-model' }] }));
+    });
+    await new Promise((r) => originSrv.listen(0, '127.0.0.1', r));
+    const port = originSrv.address().port;
+    try {
+      let dnsCalls = 0;
+      let capturedPinnedIp = '';
+      const pinnedSvc = new ThoughtTranslatorService({
+        configDir: tmpDir,
+        allowInsecureHttp: true,
+        proxyEnv: {},
+        dnsLookup: async () => {
+          dnsCalls += 1;
+          return [{ address: dnsCalls === 1 ? '93.184.216.34' : '198.51.100.2', family: 4 }];
+        },
+        resolveSystemProxy: () => null,
+      });
+      const origPinned = pinnedSvc._fetchPinnedDirect.bind(pinnedSvc);
+      pinnedSvc._fetchPinnedDirect = async (targetUrl, init, pinnedIp) => {
+        capturedPinnedIp = pinnedIp;
+        return origPinned(targetUrl, init, '127.0.0.1');
+      };
+      const res = await pinnedSvc._request(`http://rebind-check.invalid:${port}/v1/models`, { method: 'GET' });
+      assert.equal(res.status, 200);
+      const parsed = await res.json();
+      assert.equal(parsed.data[0].id, 'pinned-direct-model');
+      assert.equal(capturedPinnedIp, '93.184.216.34', '_request must pin validated DNS IP from verifyOutboundUrlSafety');
+      assert.equal(sawHost, `rebind-check.invalid:${port}`);
+      assert.equal(dnsCalls, 1, 'verifyOutboundUrlSafety resolves once and _fetchPinnedDirect dials pinned IP directly without OS DNS');
+      await assert.rejects(() => pinnedSvc._request(`http://rebind-check.invalid:${port}/redirect`, { method: 'GET' }), /Redirect blocked/);
+      const abortedCtrl = new AbortController();
+      abortedCtrl.abort();
+      await assert.rejects(() => origPinned(`http://rebind-check.invalid:${port}/v1/models`, { method: 'GET', signal: abortedCtrl.signal }, '127.0.0.1'), /aborted/i);
+      pinnedSvc.dispose();
+    } finally {
+      await new Promise((r) => { try { originSrv.closeAllConnections?.(); } catch {} originSrv.close(r); });
+    }
+
+    // 3) useProxy=false profile overrides system proxy -> proxyMode='direct' across fetchModels, testConnection & translateThought
+    let proxyWasQueried = false;
+    const directProfSvc = new ThoughtTranslatorService({
+      configDir: tmpDir,
+      proxyEnv: { HTTPS_PROXY: 'http://127.0.0.1:9999' },
+      resolveSystemProxy: () => { proxyWasQueried = true; return 'http://127.0.0.1:9999'; },
+      fetchImpl: async (u) => new Response(
+        String(u).includes('/models')
+          ? JSON.stringify({ data: [{ id: 'direct-m' }] })
+          : JSON.stringify({ choices: [{ message: { content: '直连译文结果' } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      ),
+    });
+    directProfSvc.saveConfig({
+      activeProfileId: 'no-proxy',
+      profiles: [{ id: 'no-proxy', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-np-123', model: 'm1', useProxy: false }],
+    });
+    const npModels = await directProfSvc.fetchModels({});
+    const npTest = await directProfSvc.testConnection({});
+    const npTrans = await directProfSvc.translateThought({ text: 'Direct path translation verification.', mode: 'ai' });
+    assert.equal(npModels.ok, true);
+    assert.equal(npTest.ok, true);
+    assert.equal(npTrans.ok, true);
+    assert.equal(proxyWasQueried, false);
+    assert.equal(directProfSvc.getSanitizedConfig().profiles[0].useProxy, false);
+
+    // 4) clearCache() epoch race prevents in-flight translation & in-flight disk flush from resurrecting stale cache
+    let releaseUpstream;
+    const gate = new Promise((r) => { releaseUpstream = r; });
+    const raceSvc = new ThoughtTranslatorService({
+      configDir: tmpDir,
+      fetchImpl: async () => {
+        await gate;
+        return new Response(JSON.stringify({ choices: [{ message: { content: '旧请求译文' } }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      },
+    });
+    raceSvc.saveConfig({
+      activeProfileId: 'r1',
+      profiles: [{ id: 'r1', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-race-123', model: 'm1' }],
+    });
+    const pTrans = raceSvc.translateThought({ text: 'Inflight translation before cache clear race check.', mode: 'ai' });
+    await new Promise((r) => setTimeout(r, 20));
+    raceSvc.clearCache();
+    releaseUpstream();
+    await pTrans;
+    assert.equal(raceSvc.memCache.size, 0, 'In-flight translation started before clearCache() must NOT repopulate memCache');
+    raceSvc._setCache('stale-key', 'stale-val');
+    const flush1 = raceSvc._flushCacheToDiskAsync();
+    raceSvc.clearCache();
+    await flush1;
+    assert.equal(fs.existsSync(raceSvc.cacheFile), false, 'clearCache during in-flight async flush must leave cacheFile deleted');
+
+    // 5) Anthropic & Gemini SSE multi-line data: events, event: error & JSON error message propagation
+    const scannerOk = svc._createProtoSseScanner('anthropic', 65536, 65536);
+    const rOk = scannerOk.push('event: content_block_delta\ndata: {"type":"content_block_delta",\ndata: "delta":{"type":"text_delta","text":"多行SSE"}}\n\n', true);
+    assert.equal(rOk.error, null);
+    assert.equal(scannerOk.acc, '多行SSE');
+
+    const gemOk = svc._createProtoSseScanner('gemini', 65536, 65536);
+    const grOk = gemOk.push('data: {"candidates":[{"content":\ndata: {"parts":[{"text":"Gemini多行"}]}}]}\n\n', true);
+    assert.equal(grOk.error, null);
+    assert.equal(gemOk.acc, 'Gemini多行');
+
+    const scannerErr = svc._createProtoSseScanner('anthropic', 65536, 65536);
+    const rErr = scannerErr.push('event: error\ndata: {"error":{"message":"rate limit"}}\n\n', false);
+    assert.ok(rErr.error instanceof Error);
+    assert.match(rErr.error.message, /rate limit/);
+
+    const jsonWordErr = svc._createProtoSseScanner('gemini', 65536, 65536);
+    const rJsonErr = jsonWordErr.push('data: {"error":{"message":"Invalid JSON schema"}}\n\n', false);
+    assert.ok(rJsonErr.error instanceof Error);
+    assert.match(rJsonErr.error.message, /Invalid JSON schema/);
+
+    svc.dispose();
+    directProfSvc.dispose();
+    raceSvc.dispose();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Redteam R2 P1-2 & P1-3: saveConfig preserves omitted baseUrl + blocks empty override, SOCKS5 fails closed on timeout/error, and _requestMachineRoute pins direct DNS IP', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-r2-p1-2-3-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  // P1-3: omitting baseUrl in saveConfig backfills old.baseUrl instead of defaulting to api.openai.com
+  const cfgSvc = new ThoughtTranslatorService({ configDir: tmpDir, proxyEnv: {} });
+  const initSave = cfgSvc.saveConfig({
+    activeProfileId: 'p1',
+    profiles: [{ id: 'p1', name: 'Custom Relay', baseUrl: 'https://relay-a.example.com/v1', apiKey: 'sk-relay-secret-999', model: 'm1' }],
+  });
+  assert.equal(initSave.ok, true);
+
+  const renameOnly = cfgSvc.saveConfig({
+    profiles: [{ id: 'p1', name: 'Renamed Relay', model: 'm2', keepExistingKey: true }],
+  });
+  assert.equal(renameOnly.ok, true, renameOnly.error);
+  const p1After = renameOnly.profiles.find((p) => p.id === 'p1');
+  assert.equal(p1After?.baseUrl, 'https://relay-a.example.com/v1');
+  assert.equal(p1After?.hasApiKey, true);
+
+  const emptyOverride = cfgSvc.saveConfig({
+    profiles: [{ id: 'p1', name: 'Empty', baseUrl: '', model: 'm2', keepExistingKey: true }],
+  });
+  assert.equal(emptyOverride.ok, false);
+  assert.equal(emptyOverride.code, 'ai_reenter_key_for_new_url');
+  cfgSvc.dispose();
+
+  // P1-2(a): _resolveSocks5ConnectHost fails closed on timeout/ECONNREFUSED/empty while allowing ENOTFOUND
+  const s5TimeoutSvc = new ThoughtTranslatorService({
+    configDir: tmpDir,
+    proxyEnv: {},
+    dnsLookup: async () => { throw new Error('DNS lookup timeout'); },
+  });
+  await assert.rejects(
+    () => s5TimeoutSvc._resolveSocks5ConnectHost({ protocol: 'socks5:' }, 'api.example.com', null),
+    /DNS lookup timeout/
+  );
+  const s5RefusedSvc = new ThoughtTranslatorService({
+    configDir: tmpDir,
+    proxyEnv: {},
+    dnsLookup: async () => { throw Object.assign(new Error('ECONNREFUSED'), { code: 'ECONNREFUSED' }); },
+  });
+  await assert.rejects(
+    () => s5RefusedSvc._resolveSocks5ConnectHost({ protocol: 'socks5:' }, 'api.example.com', null),
+    /ECONNREFUSED/
+  );
+  const s5EmptySvc = new ThoughtTranslatorService({
+    configDir: tmpDir,
+    proxyEnv: {},
+    dnsLookup: async () => [],
+  });
+  await assert.rejects(
+    () => s5EmptySvc._resolveSocks5ConnectHost({ protocol: 'socks5:' }, 'api.example.com', null),
+    /no valid IP/i
+  );
+  const s5EnotfoundSvc = new ThoughtTranslatorService({
+    configDir: tmpDir,
+    proxyEnv: {},
+    dnsLookup: async () => { throw Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' }); },
+  });
+  assert.equal(
+    await s5EnotfoundSvc._resolveSocks5ConnectHost({ protocol: 'socks5:' }, 'remote-only.example', null),
+    'remote-only.example'
+  );
+  s5TimeoutSvc.dispose();
+  s5RefusedSvc.dispose();
+  s5EmptySvc.dispose();
+  s5EnotfoundSvc.dispose();
+
+  // P1-2(a2): socks5: checks ALL resolved records ({ all: true }) and rejects if any non-fake-ip record is SSRF/metadata
+  const s5MixedSsrf = new ThoughtTranslatorService({
+    configDir: tmpDir,
+    proxyEnv: {},
+    dnsLookup: async () => [{ address: '198.18.0.42', family: 4 }, { address: '169.254.169.254', family: 4 }],
+  });
+  await assert.rejects(
+    () => s5MixedSsrf._resolveSocks5ConnectHost({ protocol: 'socks5:' }, 'mixed-ssrf.example', null),
+    /SSRF/i
+  );
+  s5MixedSsrf.dispose();
+
+  // P1-2(b): _requestMachineRoute direct branch uses _fetchPinnedDirect with resolved public IP
+  const mrSvc = new ThoughtTranslatorService({
+    configDir: tmpDir,
+    proxyEnv: {},
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+  });
+  let pinnedTarget = '';
+  let pinnedHostArg = '';
+  mrSvc._fetchPinnedDirect = async (url, _init, ip) => {
+    pinnedTarget = url;
+    pinnedHostArg = ip;
+    return { ok: true, status: 200, async json() { return [[['ok']]]; }, async text() { return '[[["ok"]]]'; } };
+  };
+  const mrRes = await mrSvc._requestMachineRoute({
+    url: 'https://translate.googleapis.com/translate_a/single?q=hi',
+    init: { method: 'GET' },
+    channel: 'direct',
+  });
+  assert.equal(mrRes.status, 200);
+  assert.equal(pinnedHostArg, '93.184.216.34');
+  assert.ok(pinnedTarget.startsWith('https://translate.googleapis.com/'));
+  mrSvc.dispose();
+
+  // P1-2(c): HTTP proxy request in _fetchViaProxy keeps RFC 9112 §3.2.2 hostname URL & Host header after validating DNS
+  const proxySeen = [];
+  const hpSrv = http.createServer((req, res) => {
+    proxySeen.push({ url: req.url, host: req.headers.host });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true }));
+  });
+  await new Promise((r) => hpSrv.listen(0, '127.0.0.1', r));
+  const hpPort = hpSrv.address().port;
+  t.after(() => new Promise((r) => { try { hpSrv.closeAllConnections?.(); } catch {} hpSrv.close(r); }));
+
+  const proxyPinSvc = new ThoughtTranslatorService({
+    configDir: tmpDir,
+    proxyEnv: { HTTP_PROXY: `http://127.0.0.1:${hpPort}` },
+    proxyPlatform: 'linux',
+    allowInsecureHttp: true,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+  });
+  proxyPinSvc.saveConfig({ proxyMode: 'custom', customProxyUrl: `http://127.0.0.1:${hpPort}` });
+  const rProxy = await proxyPinSvc._request('http://api.example.com/v1/chat/completions', { method: 'GET' });
+  assert.equal(rProxy.status, 200);
+  assert.equal(proxySeen.length, 1);
+  assert.equal(proxySeen[0].url, 'http://api.example.com/v1/chat/completions');
+  assert.equal(proxySeen[0].host, 'api.example.com');
+  proxyPinSvc.dispose();
+
+  // R3 P1-4: loadStore() retains proxyMode/customProxyUrl from valid legacy top-level file without profiles array
+  const legProxyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-r3-p1-4-loadstore-'));
+  t.after(() => fs.rmSync(legProxyDir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(legProxyDir, 'obsidian-prism-thought.json'), JSON.stringify({
+    baseUrl: 'https://legacy-relay.example.com/v1',
+    apiKey: 'sk-leg-123',
+    model: 'm1',
+    proxyMode: 'direct',
+    customProxyUrl: '',
+  }, null, 2), 'utf8');
+  const svcLegLoad = new ThoughtTranslatorService({ configDir: legProxyDir, proxyEnv: {} });
+  assert.equal(svcLegLoad.loadStore().proxyMode, 'direct');
+  svcLegLoad.dispose();
+
+  // R4 P1-1: _requestMachineRoute with socks5: enforces DNS SSRF check even with _machineTransport, while socks5h: preserves remote DNS
+  let mrCalled = 0;
+  const mrSocks5Ssrf = new ThoughtTranslatorService({
+    configDir: tmpDir,
+    proxyEnv: {},
+    dnsLookup: async () => [{ address: '169.254.169.254', family: 4 }],
+    machineTransport: async () => { mrCalled += 1; return { ok: true, status: 200 }; },
+  });
+  await assert.rejects(
+    () => mrSocks5Ssrf._requestMachineRoute({
+      url: 'https://translate.googleapis.com/translate_a/single?q=hi',
+      channel: 'proxy',
+      proxy: { protocol: 'socks5:', hostname: '127.0.0.1', port: 1080 },
+    }),
+    /SSRF/i
+  );
+  assert.equal(mrCalled, 0, '_requestMachineRoute socks5: must block DNS SSRF before invoking transport');
+  const mr5hRes = await mrSocks5Ssrf._requestMachineRoute({
+    url: 'https://translate.googleapis.com/translate_a/single?q=hi',
+    channel: 'proxy',
+    proxy: { protocol: 'socks5h:', hostname: '127.0.0.1', port: 1080 },
+  });
+  assert.equal(mr5hRes.status, 200);
+  assert.equal(mrCalled, 1);
+  mrSocks5Ssrf.dispose();
+
+  // R4 P1-2: saveConfig reloads latest disk state under cross-process lock so concurrent proxyMode writes are not clobbered
+  const lockMergeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-r4-p1-2-lock-merge-'));
+  t.after(() => fs.rmSync(lockMergeDir, { recursive: true, force: true }));
+  const svcMerge = new ThoughtTranslatorService({ configDir: lockMergeDir, proxyEnv: {} });
+  assert.equal(svcMerge.saveConfig({ proxyMode: 'auto', stylePreset: 'technical' }).ok, true);
+  // External process (e.g. proxy-save) writes proxyMode: 'direct' directly to disk
+  const thoughtJsonPath = path.join(lockMergeDir, 'obsidian-prism-thought.json');
+  const onDisk = JSON.parse(fs.readFileSync(thoughtJsonPath, 'utf8'));
+  onDisk.proxyMode = 'direct';
+  onDisk.customProxyUrl = '';
+  fs.writeFileSync(thoughtJsonPath, JSON.stringify(onDisk, null, 2) + '\n', 'utf8');
+  const afterMerge = svcMerge.saveConfig({ stylePreset: 'concise' });
+  assert.equal(afterMerge.ok, true);
+  assert.equal(afterMerge.proxyMode, 'direct', 'saveConfig must reload disk state under lock and preserve concurrent proxyMode=direct');
+  assert.equal(afterMerge.stylePreset, 'concise');
+  svcMerge.dispose();
 });
