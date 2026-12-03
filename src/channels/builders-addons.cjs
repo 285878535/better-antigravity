@@ -12,9 +12,9 @@ const {
 const { VALIDATORS, PARTITIONS_BINDING, reconcileConfigAliases } = require('../config/schema.cjs');
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
 const { packTextJsExpr } = require('../compiler/js-serializer.cjs');
-const { minifyEmbeddedGlslTemplates } = require('../compiler/part-preprocess.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
+const { buildMascotStageBundleExpression } = require('./builders-prism-dock.cjs');
 
 function createAddonChannelBuilders({ rootDir, readConfig, readProjectPartitionsData = null, bundleCache }) {
   function shouldEnableThought(config = null) {
@@ -205,17 +205,13 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     }
     const locTrPath = path.join(rootDir, 'src', 'runtime', 'i18n-tr-locale.js');
     const brandPath = path.join(rootDir, 'assets', 'brand-mark-svg.js');
-    const atlasPath = path.join(rootDir, 'vendor', 'clawd-mascot', 'tavern-atlas-data.js');
-    const stageGlPath = path.join(rootDir, 'vendor', 'clawd-mascot', 'octopath-stage-webgl.js');
     const i18nExtPath = path.join(rootDir, 'src', 'runtime', 'i18n-ext-beta4.js');
     const setExtPath = path.join(rootDir, 'src', 'runtime', 'settings-ext-beta4.js');
     const hasLocTr = fs.existsSync(locTrPath);
     const hasBrand = fs.existsSync(brandPath);
-    const hasAtlas = fs.existsSync(atlasPath);
-    const hasStageGl = fs.existsSync(stageGlPath);
     const hasI18nExt = fs.existsSync(i18nExtPath);
     const hasSetExt = fs.existsSync(setExtPath);
-    const sig = `${hasLocTr ? getFileSig(locTrPath) : '0'}|${getFileSig(locPath)}|${hasBrand ? getFileSig(brandPath) : '0'}|${hasAtlas ? getFileSig(atlasPath) : '0'}|${hasStageGl ? getFileSig(stageGlPath) : '0'}|${getFileSig(setPath)}|${hasI18nExt ? getFileSig(i18nExtPath) : '0'}|${hasSetExt ? getFileSig(setExtPath) : '0'}`;
+    const sig = `${hasLocTr ? getFileSig(locTrPath) : '0'}|${getFileSig(locPath)}|${hasBrand ? getFileSig(brandPath) : '0'}|${getFileSig(setPath)}|${hasI18nExt ? getFileSig(i18nExtPath) : '0'}|${hasSetExt ? getFileSig(setExtPath) : '0'}`;
     const cachePath = resolveBundleCachePathOption(opts);
     const curMem = bundleCache.getChannelMemCache('settings');
     if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
@@ -225,8 +221,6 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     if (hasLocTr) fileEntries.push({ rel: 'src/runtime/i18n-tr-locale.js', fullPath: locTrPath });
     fileEntries.push({ rel: 'i18n-locales.js', fullPath: locPath });
     if (hasBrand) fileEntries.push({ rel: 'assets/brand-mark-svg.js', fullPath: brandPath });
-    if (hasAtlas) fileEntries.push({ rel: 'vendor/clawd-mascot/tavern-atlas-data.js', fullPath: atlasPath });
-    if (hasStageGl) fileEntries.push({ rel: 'vendor/clawd-mascot/octopath-stage-webgl.js', fullPath: stageGlPath });
     if (hasI18nExt) fileEntries.push({ rel: 'src/runtime/i18n-ext-beta4.js', fullPath: i18nExtPath });
     fileEntries.push({ rel: 'settings-panel.js', fullPath: setPath });
     if (hasSetExt) fileEntries.push({ rel: 'src/runtime/settings-ext-beta4.js', fullPath: setExtPath });
@@ -246,8 +240,6 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         }
         parts.push(minifySingleSource(fs.readFileSync(locPath, 'utf8'), { allowMemberProps: false }));
         if (hasBrand) parts.push(minifySingleSource(fs.readFileSync(brandPath, 'utf8'), { allowMemberProps: false }));
-        if (hasAtlas) parts.push(fs.readFileSync(atlasPath, 'utf8').trim());
-        if (hasStageGl) parts.push(minifySingleSource(minifyEmbeddedGlslTemplates(fs.readFileSync(stageGlPath, 'utf8')), { allowMemberProps: false }));
         if (hasI18nExt) {
           try { delete require.cache[require.resolve(i18nExtPath)]; } catch {}
           const extMod = require(i18nExtPath);
@@ -714,6 +706,7 @@ if((needDomMarkerOnReady||!D.documentElement)&&typeof D.addEventListener==='func
     shouldEnableThought,
     buildThoughtExpression,
     buildSettingsChannelExpression,
+    buildMascotStageBundleExpression: (o = null) => buildMascotStageBundleExpression({ rootDir, ...(o && typeof o === 'object' ? o : {}) }),
     shouldEnableMascot,
     buildMascotChannelExpression,
     buildSuggesterExpression,
@@ -724,4 +717,5 @@ if((needDomMarkerOnReady||!D.documentElement)&&typeof D.addEventListener==='func
 
 module.exports = {
   createAddonChannelBuilders,
+  buildMascotStageBundleExpression,
 };

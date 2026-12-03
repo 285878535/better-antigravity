@@ -1,23 +1,12 @@
-// Obsidian Prism 全 17 通道表驱动挂载、3 级关键路径流水线、按需 Ch8 下发、配置广播收敛与拆卸引擎（消费 CHANNEL_REGISTRY）
+// Obsidian Prism 全 18 通道表驱动挂载、3 级关键路径流水线、按需 Ch8 下发、配置广播收敛与拆卸引擎（消费 CHANNEL_REGISTRY）
 import { OMNI_BINDING } from '../../vendor/omni-viewer/omni-server.mjs';
 import {
-  THOUGHT_BINDING,
-  SIDEBAR_BINDING,
-  INLINE_DIFF_BINDING,
-  WALLPAPER_BINDING,
-  SUGGESTER_BINDING,
-  PARTITIONS_BINDING,
+  THOUGHT_BINDING, SIDEBAR_BINDING, INLINE_DIFF_BINDING,
+  WALLPAPER_BINDING, SUGGESTER_BINDING, PARTITIONS_BINDING, PRISM_DOCK_BINDING,
 } from './constants.mjs';
 import {
-  ENTRY_FSM_STATES,
-  ensureEntryFsm,
-  transitionEntryState,
-  recordEntryCh1Outcome,
-  resetAllChannelCircuits,
-  recordChannelSuccess,
-  recordChannelSkipped,
-  recordChannelOff,
-  recordChannelFailure,
+  ENTRY_FSM_STATES, ensureEntryFsm, transitionEntryState, recordEntryCh1Outcome,
+  resetAllChannelCircuits, recordChannelSuccess, recordChannelSkipped, recordChannelOff, recordChannelFailure,
 } from './session-fsm.mjs';
 import { CHANNEL_STATIC_SPECS, buildSidebarCleanupExpression } from './channel-coordinator.mjs';
 
@@ -29,7 +18,12 @@ const BINDING_BY_CHANNEL = Object.freeze({
   wallpaper: { name: (cdp) => cdp?.WALLPAPER_BINDING || WALLPAPER_BINDING, addedField: 'wallpaperBindingAdded' },
   suggester: { name: (cdp) => cdp?.SUGGESTER_BINDING || SUGGESTER_BINDING, addedField: 'suggesterBindingAdded' },
   projectPartitions: { name: (cdp) => cdp?.PARTITIONS_BINDING || PARTITIONS_BINDING, addedField: 'projectPartitionsBindingAdded' },
+  prismDock: { name: (cdp) => cdp?.PRISM_DOCK_BINDING || PRISM_DOCK_BINDING, addedField: 'prismDockBindingAdded' },
 });
+const BINDING_MANAGED_CHANNELS = Object.freeze(['wallpaper', 'suggester', 'projectPartitions', 'prismDock']);
+const BINDING_MANAGED_SET = new Set(BINDING_MANAGED_CHANNELS);
+const TEARDOWN_BINDING_CHANNELS = Object.freeze(['sidebar', 'inlineDiff', ...BINDING_MANAGED_CHANNELS]);
+const HASH_RECONCILE_CHANNELS = new Set(['wallpaper', 'projectPartitions', 'prismDock']);
 
 const PERSISTENT_SPECS = Object.freeze(
   CHANNEL_STATIC_SPECS.filter((s) => s.injectMode === 'main-page-persistent').sort((a, b) => a.order - b.order)
@@ -92,6 +86,10 @@ function resetEntryChannelState(entry, spec, markSkipped = false) {
   if (f.skippedField) entry[f.skippedField] = Boolean(markSkipped);
   if (spec.id === 'hostI18n') entry.hostI18nSkippedByLiveCfg = false;
   if (spec.id === 'periodicPicker') entry.periodicPickerFullDelivered = false;
+  if (spec.id === 'wallpaper') {
+    entry.wallpaperRuntimeMounted = false;
+    entry.wallpaperHudMounted = false;
+  }
   recordChannelOff(entry, spec.id);
 }
 
@@ -331,9 +329,7 @@ export async function cleanupChannelOnEntry(orch, entry, spec, { forceSidebarCle
   if (!entry || !spec) return;
   const f = spec.fields;
   if (f.scriptField) await replaceEntryNewDocScript(entry, f.scriptField, '');
-  if (spec.id === 'sidebar' || spec.id === 'wallpaper' || spec.id === 'suggester' || spec.id === 'projectPartitions') {
-    await removeChannelBinding(orch, entry, spec.id);
-  }
+  if (spec.id === 'sidebar' || BINDING_MANAGED_SET.has(spec.id)) await removeChannelBinding(orch, entry, spec.id);
   if (!entry.session.closed) {
     const cleanupExpr = buildEffectiveCleanupExpr(orch, spec, forceSidebarCleanup);
     if (cleanupExpr) await evalFireAndForgetSafe(entry.session, cleanupExpr, timeoutMs);
@@ -353,16 +349,12 @@ export async function teardownAllEntryChannelScripts(
   for (const spec of PERSISTENT_SPECS) {
     if ((spec.id === 'mascot' && !resetMascot) || (spec.id === 'homeStudio' && !resetHomeStudio)) continue;
     const f = spec.fields;
-    if (f.scriptField) {
-      await replaceEntryNewDocScript(entry, f.scriptField, '', session);
-    }
+    if (f.scriptField) await replaceEntryNewDocScript(entry, f.scriptField, '', session);
     resetEntryChannelState(entry, spec, markSkippedNonHost);
   }
 
   if (removeBindings) {
-    for (const id of ['sidebar', 'inlineDiff', 'wallpaper', 'suggester', 'projectPartitions']) {
-      await removeChannelBinding(orch, entry, id);
-    }
+    for (const id of TEARDOWN_BINDING_CHANNELS) await removeChannelBinding(orch, entry, id);
   }
 }
 
@@ -378,7 +370,7 @@ export async function healSingleChannelOnEntry(orch, entry, spec, cfg, probe, { 
     await ensureChannelBinding(orch, entry, 'sidebar', 2600, true);
   } else if ((id === 'thought' || id === 'inlineDiff') && !afterCh1Heal) {
     await ensureChannelBinding(orch, entry, id, 2600, true);
-  } else if (id === 'wallpaper' || id === 'suggester' || id === 'projectPartitions') {
+  } else if (BINDING_MANAGED_SET.has(id)) {
     await ensureChannelBinding(orch, entry, id, 2600, true);
   }
 
@@ -391,11 +383,12 @@ export async function healSingleChannelOnEntry(orch, entry, spec, cfg, probe, { 
   if (f.scriptField && id !== 'sidebar') {
     const needScriptReplace =
       !entry[f.scriptField] ||
-      ((id === 'wallpaper' || id === 'projectPartitions') && Boolean(chHash && entry[f.scriptSigField] !== chHash)) ||
+      (HASH_RECONCILE_CHANNELS.has(id) && Boolean(chHash && entry[f.scriptSigField] !== chHash)) ||
       (id !== 'omni' && id !== 'thought' && !spec.tracksSkippedNonHost && Boolean(chSig && entry[f.scriptSigField] !== chSig));
     if (needScriptReplace) {
       const addedId = await replaceEntryNewDocScript(entry, f.scriptField, activeExpr);
-      if (f.scriptSigField) entry[f.scriptSigField] = addedId ? chSig : '';
+      const nextScriptSig = id === 'wallpaper' && chHash ? chHash : chSig;
+      if (f.scriptSigField) entry[f.scriptSigField] = addedId ? nextScriptSig : '';
     }
   }
 
@@ -445,7 +438,8 @@ async function applySinglePersistentChannel(orch, entry, spec, getCurrentCfg) {
       const chHash = orch.getChannelExprHash(spec, activeExpr);
       const chSig = id === 'omni' ? activeExpr : orch.getChannelCfgSig(spec, cfgNow, activeExpr);
       const addedId = f.scriptField ? await replaceEntryNewDocScript(entry, f.scriptField, activeExpr) : null;
-      if (f.scriptSigField) entry[f.scriptSigField] = addedId ? chSig : '';
+      const nextScriptSig = id === 'wallpaper' && chHash ? chHash : chSig;
+      if (f.scriptSigField) entry[f.scriptSigField] = addedId ? nextScriptSig : '';
       const evalRes = await evalChannelExpressionSafe(entry.session, activeExpr, 0);
       await recordPersistentEvalOutcome(orch, entry, spec, evalRes, {
         chHash,
@@ -591,6 +585,8 @@ export async function runBroadcastConfigRefresh(orch) {
 
       const cdpPre = orch.getCdp();
       const preCfg = typeof cdpPre?.readConfig === 'function' ? cdpPre.readConfig() : {};
+      await orch.services.syncOptionalServices(preCfg || {});
+      if (orch._configSeq !== snapSeq) { restoreAllAcks(); orch._broadcastPending = true; continue; }
       if (orch.isChannelEnabled(orch.getRegisteredChannel('omni'), preCfg)) {
         await orch.ensureOmniServer().catch(() => null);
         if (orch._configSeq !== snapSeq) { restoreAllAcks(); orch._broadcastPending = true; continue; }
@@ -750,7 +746,7 @@ export async function runBroadcastConfigRefresh(orch) {
                   await recordPersistentEvalOutcome(orch, entry, spec, evalRes, { chHash: hash, chSig: sig, scriptId: entry[f.scriptField], stage: 'broadcast' });
                 }
               } else if ((hadBefore || (!isAlwaysOnTrackable(spec) && id !== 'omni' && id !== 'thought' && !orch.isChannelEnabled(spec, currentCfg))) && !skippedStale && !entry.session.closed) {
-                if (id === 'wallpaper' || id === 'suggester' || id === 'projectPartitions') await removeChannelBinding(orch, entry, id);
+                if (BINDING_MANAGED_SET.has(id)) await removeChannelBinding(orch, entry, id);
                 if (hadBefore) await evalFireAndForgetSafe(entry.session, buildEffectiveCleanupExpr(orch, spec), 0);
                 resetEntryChannelState(entry, spec, false);
               }
@@ -769,7 +765,8 @@ export async function runBroadcastConfigRefresh(orch) {
               if (cs.spec.id === 'sidebar') {
                 await replaceEntryNewDocScript(entry, 'sidebarScriptId', cs.enabled && cs.snap ? cs.snap : '');
               } else {
-                await syncPersistentNewDocScript(entry, Boolean(cs.enabled && cs.snap), cs.snap, f.scriptField, f.scriptSigField, cs.sig);
+                const targetScriptSig = cs.spec.id === 'wallpaper' && cs.hash ? cs.hash : cs.sig;
+                await syncPersistentNewDocScript(entry, Boolean(cs.enabled && cs.snap), cs.snap, f.scriptField, f.scriptSigField, targetScriptSig);
               }
             }
 

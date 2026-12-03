@@ -2,8 +2,11 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const {
+  assertSafeRegularFileSync,
   getFileSig,
   sha256Text,
   computeHash,
@@ -19,6 +22,7 @@ const {
   PERIODIC_PICKER_2D_MODULE_FILES,
   resolvePeriodicPickerMode,
 } = require('./registry.cjs');
+const { createWallpaperChannelBuilders } = require('./builders-wallpaper.cjs');
 
 const PERIODIC_PICKER_ALL_GLOBALS_STR =
   '__agPrismPeriodicPicker,__agPrismPeriodicPickerFactory,__prismPickerMode,' +
@@ -26,6 +30,62 @@ const PERIODIC_PICKER_ALL_GLOBALS_STR =
   '__agPrismKeyboard3D,__agPrismPeriodicKeyboard3D,__agPrismOledScreen,__agPrismGrainAssets,' +
   '__agPeriodicAudioFx,__agPeriodicModelCatalog,__agPeriodicHostBridge,__agPeriodicOrchLiveBadge,__agPeriodicBentoUi,' +
   '__agPeriodicPbrGrainAssets,__agPeriodicOledScreen,__agPeriodicKeyboard3D';
+
+const PERIODIC_3D_ONLY_FILES = Object.freeze(
+  PERIODIC_PICKER_MODULE_FILES.filter((name) => !PERIODIC_PICKER_2D_MODULE_FILES.includes(name))
+);
+const PERIODIC_3D_DLC_ID = 'periodic-keyboard-3d';
+const MAX_PERIODIC_DLC_BYTES = 64 * 1024 * 1024;
+const MAX_PERIODIC_METADATA_BYTES = 64 * 1024;
+const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
+
+function readVerifiedPeriodic3d({ homeDir = os.homedir(), dlcDir, rootDir = path.resolve(__dirname, '..', '..') } = {}) {
+  const dlcRoot = dlcDir || path.join(homeDir, '.gemini', 'antigravity', 'sidecar_data', 'obsidian-prism', 'dlc');
+  const dir = path.resolve(dlcRoot, PERIODIC_3D_DLC_ID);
+  function readFile(file, maxBytes) {
+    const { stat } = assertSafeRegularFileSync(file, maxBytes);
+    if (stat.nlink > 1 || stat.size <= 0) throw new Error('invalid_dlc_file');
+    return fs.readFileSync(file);
+  }
+  try {
+    const realDir = fs.realpathSync(dir);
+    if (path.relative(dir, realDir)) return null;
+    if (rootDir) {
+      const lifecyclePath = path.join(rootDir, 'backups', 'snapshots', 'module-memory.json');
+      try {
+        const lifecycle = JSON.parse(readFile(lifecyclePath, MAX_PERIODIC_METADATA_BYTES));
+        if (lifecycle?.sleepingDlcs?.[PERIODIC_3D_DLC_ID] || lifecycle?.disabledDlcs?.[PERIODIC_3D_DLC_ID]) return null;
+      } catch (error) {
+        if (error.code !== 'ENOENT') return null;
+      }
+    }
+    const meta = JSON.parse(readFile(path.join(dir, '.dlc-meta.json'), MAX_PERIODIC_METADATA_BYTES));
+    const manifestData = readFile(path.join(dir, 'dlc.manifest.json'), MAX_PERIODIC_METADATA_BYTES);
+    const manifestHash = sha256(manifestData);
+    if (meta?.id !== PERIODIC_3D_DLC_ID || meta.sleeping === true || meta.manifestSha256 !== manifestHash) return null;
+    const manifest = JSON.parse(manifestData.toString('utf8').replace(/^\uFEFF/, ''));
+    const files = manifest?.integrity?.files;
+    if (manifest?.id !== meta.id || manifest.kind !== 'ui-addon' || manifest.parentModule !== 'periodicModelPicker'
+      || manifest.version !== meta.version || manifest.sleeping === true || manifest.integrity?.algorithm !== 'sha256'
+      || !files || Object.keys(files).length !== PERIODIC_3D_ONLY_FILES.length) return null;
+    let remaining = MAX_PERIODIC_DLC_BYTES;
+    const contents = new Map();
+    for (const name of PERIODIC_3D_ONLY_FILES) {
+      if (remaining <= 0) return null;
+      const file = readFile(path.join(dir, name), remaining);
+      remaining -= file.length;
+      if (remaining < 0 || sha256(file) !== files[name]) return null;
+      contents.set(name, file);
+    }
+    return { dir, manifestHash, contents };
+  } catch {
+    return null;
+  }
+}
+
+function resolveVerifiedPeriodic3dDir(opts) {
+  return readVerifiedPeriodic3d(opts)?.dir ?? null;
+}
 
 function normalizeChannelLocale9(raw, detectSystemUiLocale) {
   const s0 = String(raw || 'auto').trim().toLowerCase().replace(/_/g, '-');
@@ -50,177 +110,7 @@ function normalizeChannelLocale9(raw, detectSystemUiLocale) {
 }
 
 function createStudioChannelBuilders({ rootDir, readConfig, detectSystemUiLocale, bundleCache }) {
-  function readCompiledWallpaperAssets(opts = null) {
-    const clientPath = path.join(rootDir, 'vendor', 'wallpaper', 'wallpaper-client.js');
-    const settingsUiPath = path.join(rootDir, 'vendor', 'wallpaper', 'wallpaper-settings-ui.js');
-    if (!fs.existsSync(clientPath) || !fs.existsSync(settingsUiPath)) {
-      return { sig: '', minClient: '', minSettingsUi: '', codeHash: '' };
-    }
-    const sig = `${getFileSig(clientPath)}|${getFileSig(settingsUiPath)}`;
-    const cachePath = resolveBundleCachePathOption(opts);
-    const curMem = bundleCache.getChannelMemCache('wallpaper');
-    if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
-      return curMem;
-    }
-    return bundleCache.resolveChannelAssetsWithDiskCache({
-      channelName: 'wallpaper',
-      sig,
-      fileEntries: [
-        { rel: 'vendor/wallpaper/wallpaper-client.js', fullPath: clientPath },
-        { rel: 'vendor/wallpaper/wallpaper-settings-ui.js', fullPath: settingsUiPath },
-      ],
-      opts,
-      compileFn: () => {
-        const minClient = minifySingleSource(fs.readFileSync(clientPath, 'utf8'), { allowMemberProps: false });
-        const minSettingsUi = minifySingleSource(fs.readFileSync(settingsUiPath, 'utf8'), { allowMemberProps: false });
-        const codeHash = computeHash(`${minClient}\n${minSettingsUi}`);
-        return { minClient, minSettingsUi, codeHash };
-      },
-      toCacheEntry: (assets, sourceHash) => ({
-        sourceHash,
-        codeHash: assets.codeHash,
-        minClient: assets.minClient,
-        minSettingsUi: assets.minSettingsUi,
-        payloadSha256: sha256Text(`${assets.codeHash}\0${assets.minClient}\0${assets.minSettingsUi}`),
-        updatedAt: Date.now(),
-      }),
-      fromCacheEntry: (entry) => ({
-        minClient: entry.minClient,
-        minSettingsUi: entry.minSettingsUi,
-        codeHash: entry.codeHash,
-      }),
-    });
-  }
-
-  // 第七通道独立注入（本地静态/动态背景壁纸引擎 + 5 语种设置卡片）：完全独立于 Channel 1，缺文件时安全返回 ''，支持 codeHash 幂等复用与零泄漏热卸载
-  function buildWallpaperExpression(config = null, opts = null) {
-    let minClient = '';
-    let minSettingsUi = '';
-    let codeHash = '';
-    if (opts && typeof opts.customClientSource === 'string' && typeof opts.customSettingsUiSource === 'string') {
-      minClient = opts.customClientSource ? minifySingleSource(opts.customClientSource, { allowMemberProps: false }) : '';
-      minSettingsUi = opts.customSettingsUiSource ? minifySingleSource(opts.customSettingsUiSource, { allowMemberProps: false }) : '';
-      codeHash = minClient && minSettingsUi ? computeHash(`${minClient}\n${minSettingsUi}`) : '';
-    } else {
-      const compiled = readCompiledWallpaperAssets(opts);
-      minClient = compiled.minClient;
-      minSettingsUi = compiled.minSettingsUi;
-      codeHash = compiled.codeHash;
-    }
-    if (!minClient || !minSettingsUi || !codeHash) {
-      return '';
-    }
-
-    const hashJson = serializeJsonForEval(codeHash);
-
-    return `(() => {
-  try {
-${CHANNEL_MAIN_FRAME_HOST_GUARD}
-
-    const mountSettingsSlot = () => {
-      try {
-        const sec = document.getElementById?.('ag-cs-settings-sec') || document.getElementById?.('ag-prism-settings-sec');
-        if (sec && typeof sec.__prismMountWp === 'function') {
-          sec.__prismMountWp();
-          return;
-        }
-        const slot = document.querySelector?.('[data-testid="prism-wallpaper-slot"]');
-        const fn = window.__prismMountWallpaperUi || globalThis.__prismMountWallpaperUi;
-        if (slot && typeof fn === 'function') fn(slot, {});
-      } catch {}
-    };
-
-    const cleanupWallpaper = () => {
-      try {
-        document.querySelectorAll?.('#ag-prism-wallpaper-root video')?.forEach?.((v) => {
-          try { v.pause?.(); } catch {}
-          try { v.removeAttribute?.('src'); } catch {}
-          try { v.src = ''; } catch {}
-          try { v.load?.(); } catch {}
-        });
-      } catch {}
-      try { (window.__agPrismWallpaper || globalThis.__agPrismWallpaper)?.destroy?.(); } catch {}
-      try { (window.__agPrismWallpaperBridge || globalThis.__agPrismWallpaperBridge)?.dispose?.(); } catch {}
-      try { document.getElementById?.('ag-prism-wallpaper-root')?.remove?.(); } catch {}
-      try { document.getElementById?.('ag-prism-wallpaper-css')?.remove?.(); } catch {}
-      try {
-        const slot = document.querySelector?.('[data-testid="prism-wallpaper-slot"]');
-        if (slot) {
-          try { slot.__agPrismWpUiHandle?.destroy?.(); } catch {}
-          slot.__agPrismWpUiHandle = null;
-          while (slot.firstChild) slot.removeChild(slot.firstChild);
-        }
-      } catch {}
-      try { delete window.__agPrismWallpaper; } catch {}
-      try { delete globalThis.__agPrismWallpaper; } catch {}
-      try { delete window.__agPrismWallpaperFactory; } catch {}
-      try { delete globalThis.__agPrismWallpaperFactory; } catch {}
-      try { delete window.__agPrismWallpaperSettingsUi; } catch {}
-      try { delete globalThis.__agPrismWallpaperSettingsUi; } catch {}
-      try { delete window.__prismMountWallpaperUi; } catch {}
-      try { delete globalThis.__prismMountWallpaperUi; } catch {}
-      try { delete window.__agPrismWallpaperBridge; } catch {}
-      try { delete globalThis.__agPrismWallpaperBridge; } catch {}
-      try { delete window.__agPrismWallpaperResolve; } catch {}
-      try { delete globalThis.__agPrismWallpaperResolve; } catch {}
-    };
-
-    const targetHash = ${hashJson};
-    const mountOrReuse = () => {
-      if (needDomMarkerOnReady && !hasDomMarker() && (isPlainHttpLocalhost || !/\\bantigravity\\b/i.test(String(document.title || '')))) {
-        return { ok: false, status: 'skipped-non-host' };
-      }
-      const existing = window.__agPrismWallpaper || globalThis.__agPrismWallpaper;
-      const existingUi = window.__agPrismWallpaperSettingsUi || globalThis.__agPrismWallpaperSettingsUi;
-      if (
-        existing &&
-        !existing.getDebugState?.()?.destroyed &&
-        existing.__prismCodeHash === targetHash &&
-        existingUi &&
-        existingUi.__prismCodeHash === targetHash
-      ) {
-        try { existing.sync?.(); } catch {}
-        mountSettingsSlot();
-        return { ok: true, reused: true, codeHash: targetHash };
-      }
-
-      cleanupWallpaper();
-      ;${minClient};
-      ;${minSettingsUi};
-
-      let mounted = window.__agPrismWallpaper || globalThis.__agPrismWallpaper;
-      const factory = window.__agPrismWallpaperFactory || globalThis.__agPrismWallpaperFactory;
-      if (!mounted && typeof factory === 'function') {
-        try {
-          mounted = factory({ window, document });
-        } catch {}
-      }
-      if (mounted && typeof mounted === 'object') {
-        mounted.__prismCodeHash = targetHash;
-        try { window.__agPrismWallpaper = mounted; } catch {}
-        try { globalThis.__agPrismWallpaper = mounted; } catch {}
-      }
-      const mountedUi = window.__agPrismWallpaperSettingsUi || globalThis.__agPrismWallpaperSettingsUi;
-      if (mountedUi && typeof mountedUi === 'object') {
-        mountedUi.__prismCodeHash = targetHash;
-        try { window.__agPrismWallpaperSettingsUi = mountedUi; } catch {}
-        try { globalThis.__agPrismWallpaperSettingsUi = mountedUi; } catch {}
-      }
-      try { mounted?.sync?.(); } catch {}
-      mountSettingsSlot();
-      return { ok: true, status: 'mounted', codeHash: targetHash };
-    };
-
-    if ((needDomMarkerOnReady || !document.documentElement) && typeof document.addEventListener === 'function') {
-      document.addEventListener('DOMContentLoaded', () => { try { mountOrReuse(); } catch {} }, { once: true });
-      return { ok: true, status: 'deferred', codeHash: targetHash };
-    }
-    return mountOrReuse();
-  } catch (err) {
-    return { ok: false, status: 'error', channel: 'wallpaper', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
-  }
-  })()`;
-  }
+  const wallpaperBuilders = createWallpaperChannelBuilders({ rootDir, readConfig, bundleCache });
 
   function shouldEnablePeriodicPicker(config) {
     const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
@@ -229,6 +119,14 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
   // 纯数据表模块（非热渲染循环）保留属性键池化，给 Ch8 820 KB 预算留足充裕安全余量，其余热交互/渲染模块恢复原生 V8 .prop IC
   const PERIODIC_PICKER_DATA_ONLY_MODULES = new Set(['pbr-grain-assets.js', 'model-catalog.js']);
+  function hasPeriodicPicker3dAssets(opts = {}) {
+    return Boolean(resolveVerifiedPeriodic3dDir({ ...opts, rootDir }));
+  }
+
+  function resolveEffectivePeriodicPickerMode(cfg, opts = {}) {
+    const requested = resolvePeriodicPickerMode(cfg);
+    return requested === 'keyboard3d' && !hasPeriodicPicker3dAssets(opts) ? 'standard' : requested;
+  }
 
   function readCompiledPeriodicPickerStubAssets(opts = null) {
     const stubPath = path.join(rootDir, 'vendor', 'periodic-picker', 'periodic-picker-stub.js');
@@ -267,10 +165,10 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     });
   }
 
-  // 第八通道首帧轻触发桩（<2 KB）：三态识别（standard/keyboard3d 启轻桩，off 零注入）；若页面已挂载模式与目标模式不一致则先对称拆旧再挂桩
+  // 第八通道首帧轻触发桩（<2 KB）：三态识别（standard/keyboard3d 启轻桩，off 零注入）；3D 资源缺失时自动平滑降级为 standard；若页面已挂载模式与目标模式不一致则先对称拆旧再挂桩
   function buildPeriodicPickerStubExpression(config = null, opts = null) {
     const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
-    const targetMode = resolvePeriodicPickerMode(cfg);
+    const targetMode = resolveEffectivePeriodicPickerMode(cfg, opts || {});
     if (targetMode === 'off') {
       return '';
     }
@@ -313,16 +211,17 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   })()`;
   }
 
-  function readCompiledPeriodicPickerAssets(opts = null, mode = 'standard', targetLang = 'en') {
-    const resolvedMode = mode === 'keyboard3d' || mode === '3d' ? 'keyboard3d' : 'standard';
-    const is3d = resolvedMode === 'keyboard3d';
+  function readCompiledPeriodicPickerAssets(opts, periodic3d, targetLang) {
+    const is3d = Boolean(periodic3d);
+    const resolvedMode = is3d ? 'keyboard3d' : 'standard';
     const resolvedLang = is3d ? normalizeChannelLocale9(targetLang, detectSystemUiLocale) : '';
     const moduleList = is3d ? PERIODIC_PICKER_MODULE_FILES : PERIODIC_PICKER_2D_MODULE_FILES;
     const entryFile = is3d ? 'periodic-picker.js' : 'periodic-2d-picker.js';
     const cacheChannelName = is3d ? 'periodicPicker' : 'periodicPicker2d';
 
     const baseDir = path.join(rootDir, 'vendor', 'periodic-picker');
-    const rtPath = path.join(baseDir, entryFile);
+    const sourceDir = is3d ? periodic3d.dir : baseDir;
+    const rtPath = path.join(sourceDir, entryFile);
     if (!fs.existsSync(rtPath)) {
       return { sig: '', minRuntime: '', codeHash: '', mode: resolvedMode };
     }
@@ -331,13 +230,20 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const presentModules = [];
     const sigParts = [`mode:${resolvedMode}`];
     if (is3d) {
-      sigParts.push(`lang:${resolvedLang}`);
+      sigParts.push(`dlc:${periodic3d.manifestHash}`, `lang:${resolvedLang}`);
       sigParts.push(`i18n9:${hasI18n9Loc ? getFileSig(i18n9LocPath) : 'none'}`);
     }
     for (const name of moduleList) {
+      if (is3d && PERIODIC_3D_ONLY_FILES.includes(name)) {
+        presentModules.push({
+          name, content: periodic3d.contents.get(name),
+          fullPath: path.join(periodic3d.dir, name), rel: `dlc/${PERIODIC_3D_DLC_ID}/${name}`,
+        });
+        continue;
+      }
       const filePath = path.join(baseDir, name);
       if (fs.existsSync(filePath)) {
-        presentModules.push({ name, filePath, rel: `vendor/periodic-picker/${name}` });
+        presentModules.push({ name, fullPath: filePath, rel: `vendor/periodic-picker/${name}` });
         sigParts.push(`${name}:${getFileSig(filePath)}`);
       } else {
         sigParts.push(`${name}:none`);
@@ -349,11 +255,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
       return curMem;
     }
-    const fileEntries = presentModules.map((mod) => ({
-      rel: mod.rel,
-      fullPath: mod.filePath,
-      name: mod.name,
-    }));
+    const fileEntries = [...presentModules];
     if (hasI18n9Loc) {
       fileEntries.push({
         rel: 'vendor/periodic-picker/periodic-i18n-9loc.js',
@@ -361,7 +263,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
         name: 'periodic-i18n-9loc.js',
       });
     }
-    const extraTag = `${resolvedMode}:${resolvedLang}:${presentModules.map((mod) => mod.name).join(',')}`;
+    const extraTag = `${resolvedMode}:${resolvedLang}:${presentModules.map((mod) => mod.name).join(',')}${is3d ? `:${periodic3d.manifestHash}` : ''}`;
     return bundleCache.resolveChannelAssetsWithDiskCache({
       channelName: cacheChannelName,
       sig,
@@ -405,14 +307,19 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     });
   }
 
-  // 第八通道按模式条件编译按需注入：standard 仅打 5 个轻量 2D 模块，keyboard3d 打完整 9 模块 3D 包，off 返回 ''；支持跨模式无缝对称热切
+  // 第八通道按模式条件编译按需注入：standard 仅打 2D 模块，keyboard3d 打完整 3D 包（3D 核心资源缺失/不可读时自动平滑降级回 standard 2D），off 返回 ''；支持跨模式无缝对称热切
   function buildPeriodicPickerExpression(config = null, opts = null) {
     const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
-    const targetMode = resolvePeriodicPickerMode(cfg);
-    if (targetMode === 'off') {
-      return '';
+    const requested = resolvePeriodicPickerMode(cfg);
+    if (requested === 'off') return '';
+    const periodic3d = requested === 'keyboard3d' ? readVerifiedPeriodic3d({ ...opts, rootDir }) : null;
+    const language = cfg.language || cfg.lang || 'auto';
+    let assets = readCompiledPeriodicPickerAssets(opts, periodic3d, language);
+    if (periodic3d && (!assets.minRuntime || !assets.codeHash)) {
+      assets = readCompiledPeriodicPickerAssets(opts, null, language);
     }
-    const { minRuntime, codeHash } = readCompiledPeriodicPickerAssets(opts, targetMode, cfg.language || cfg.lang || 'auto');
+    const targetMode = assets.mode;
+    const { minRuntime, codeHash } = assets;
     if (!minRuntime || !codeHash) {
       return '';
     }
@@ -679,8 +586,10 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   return {
     PERIODIC_PICKER_MODULE_FILES,
     PERIODIC_PICKER_2D_MODULE_FILES,
-    buildWallpaperExpression,
+    ...wallpaperBuilders,
     shouldEnablePeriodicPicker,
+    hasPeriodicPicker3dAssets,
+    resolveEffectivePeriodicPickerMode,
     buildPeriodicPickerStubExpression,
     buildPeriodicPickerExpression,
     shouldEnableHomeStudio,
@@ -692,4 +601,6 @@ module.exports = {
   PERIODIC_PICKER_MODULE_FILES,
   PERIODIC_PICKER_2D_MODULE_FILES,
   createStudioChannelBuilders,
+  PERIODIC_3D_ONLY_FILES,
+  resolveVerifiedPeriodic3dDir,
 };

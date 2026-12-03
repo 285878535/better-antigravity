@@ -12,6 +12,7 @@ const INLINE_DIFF_BINDING = '__agPrismInlineDiffCall';
 const WALLPAPER_BINDING = '__agPrismWallpaperCall';
 const SUGGESTER_BINDING = '__agPrismSuggestCall';
 const PARTITIONS_BINDING = '__agPrismPartitionsCall';
+const PRISM_DOCK_BINDING = '__agPrismDockCall';
 
 const CANONICAL_LANG_VALUES = Object.freeze(['auto', 'zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr']);
 const ON_OFF_VALUES = Object.freeze(['on', 'off']);
@@ -52,11 +53,52 @@ function normalizeMascotConfigValue(raw) {
   return 'r:' + parts.join(',') + (minis ? '+m' : '');
 }
 
+const THEME_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const DOCK_TAB_ORDER = Object.freeze(['wallpaper', 'mascot', 'ai']);
+
+function normalizeThemeId(raw) {
+  if (typeof raw !== 'string' || raw.length > 64) return null;
+  return THEME_ID_RE.test(raw) ? raw : null;
+}
+
+function normalizeHiddenDockTabs(raw) {
+  if (typeof raw !== 'string' || raw.length > 64 || /[\0\r\n]/.test(raw)) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const seen = new Set();
+  for (const part of trimmed.split(',')) {
+    const tok = part.trim();
+    if (!tok || !DOCK_TAB_ORDER.includes(tok)) return null;
+    seen.add(tok);
+  }
+  return DOCK_TAB_ORDER.filter((t) => seen.has(t)).join(',');
+}
+
+function validateFeaturesConfig(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') return null;
+    if (key === 'wallpaper') {
+      if (value === true || value === 'on' || value === 'true') out.wallpaper = true;
+      else if (value === false || value === 'off' || value === 'false') out.wallpaper = false;
+      else return null;
+    } else if (key === 'dockWidthPx') {
+      if (!Number.isInteger(value) || value < 380 || value > 560) return null;
+      out.dockWidthPx = value;
+    } else if (typeof value !== 'boolean') {
+      return null;
+    }
+  }
+  return out;
+}
+
 // 声明式配置 Schema：保持字段顺序与历史 DEFAULT_CONFIG / VALIDATORS / config.example.json 100% 对齐
-const CONFIG_SCHEMA = Object.freeze({
+const CONFIG_SCHEMA = {
   language: Object.freeze({ type: 'enum', values: CANONICAL_LANG_VALUES, default: 'auto', aliasPair: 'lang', aliasKind: 'string' }),
   lang: Object.freeze({ type: 'enum', values: CANONICAL_LANG_VALUES, default: 'auto', aliasOf: 'language' }),
   palette: Object.freeze({ type: 'enum', values: Object.freeze(['host', 'obsidian', 'warm', 'claude']), default: 'obsidian', legacyMap: Object.freeze({ claude: 'warm' }) }),
+  themeOverride: Object.freeze({ type: 'enum', values: Object.freeze(['auto', 'dark', 'light']), default: 'auto' }),
   lightPreset: Object.freeze({ type: 'enum', values: Object.freeze(['crystal', 'alabaster']), default: 'crystal' }),
   darkAuraStyle: Object.freeze({ type: 'enum', values: Object.freeze(['prism', 'neon']), default: 'prism' }),
   motionLevel: Object.freeze({ type: 'enum', values: Object.freeze(['off', 'subtle', 'standard', 'ultra']), default: 'ultra' }),
@@ -110,7 +152,16 @@ const CONFIG_SCHEMA = Object.freeze({
   pollIntervalMs: Object.freeze({ type: 'integer', default: 2500, min: 500, max: 60000, inValidators: false }),
   autoPromptCdpRelaunch: Object.freeze({ type: 'boolean', optional: true, strictBoolean: true, inValidators: false }),
   autoRelaunchOnBareLaunch: Object.freeze({ type: 'boolean', optional: true, strictBoolean: true, inValidators: false }),
+  themeId: Object.freeze({ type: 'string', default: 'classic', maxLength: 64, customValidate: normalizeThemeId }),
+  showDownloadableContent: Object.freeze({ type: 'boolean', default: true, stringBoolMode: 'notOff' }),
+  hiddenDockTabs: Object.freeze({ type: 'string', default: '', maxLength: 64, customValidate: normalizeHiddenDockTabs }),
+  prismDockPinned: Object.freeze({ type: 'boolean', default: false, stringBoolMode: 'strictOn' }),
+};
+Object.defineProperty(CONFIG_SCHEMA, 'features', {
+  value: Object.freeze({ type: 'object', optional: true, inValidators: false, customValidate: validateFeaturesConfig }),
+  enumerable: false,
 });
+Object.freeze(CONFIG_SCHEMA);
 
 const DEFAULT_CONFIG = {};
 const VALIDATORS = {};
@@ -191,6 +242,15 @@ function wasPerformanceModeAuto(config) {
 function reconcileConfigAliases(raw) {
   const out = raw && typeof raw === 'object' ? { ...raw } : {};
   const has = (k) => Object.prototype.hasOwnProperty.call(out, k);
+  if (has('features') && out.features && typeof out.features === 'object' && !Array.isArray(out.features)) {
+    out.features = { ...out.features };
+    if (Object.prototype.hasOwnProperty.call(out.features, 'wallpaper')) {
+      const value = out.features.wallpaper;
+      if (typeof value === 'string' && /^(?:on|true|off|false)$/i.test(value.trim())) {
+        out.features.wallpaper = /^(?:on|true)$/i.test(value.trim());
+      }
+    }
+  }
   const rawPerfAuto =
     has('performanceMode') && typeof out.performanceMode === 'string' && out.performanceMode.trim().toLowerCase() === 'auto';
 
@@ -282,6 +342,11 @@ function reconcileConfigAliases(raw) {
     if (normMascot !== null) out.mascot = normMascot;
   }
 
+  if (has('hiddenDockTabs') && typeof out.hiddenDockTabs === 'string') {
+    const normTabs = normalizeHiddenDockTabs(out.hiddenDockTabs);
+    if (normTabs !== null) out.hiddenDockTabs = normTabs;
+  }
+
   for (const strKey of ['chatFontCustom', 'codeFontCustom']) {
     if (has(strKey)) {
       const maxLen = CONFIG_SCHEMA[strKey].maxLength || 160;
@@ -304,10 +369,14 @@ module.exports = {
   WALLPAPER_BINDING,
   SUGGESTER_BINDING,
   PARTITIONS_BINDING,
+  PRISM_DOCK_BINDING,
   CONFIG_SCHEMA,
   DEFAULT_CONFIG,
   VALIDATORS,
   normalizeMascotConfigValue,
+  normalizeThemeId,
+  normalizeHiddenDockTabs,
+  validateFeaturesConfig,
   validateConfigEntry,
   isPerformanceModeExplicit,
   wasPerformanceModeAuto,

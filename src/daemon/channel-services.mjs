@@ -1,9 +1,18 @@
 // Obsidian Prism 通道专属本地后端服务懒启停管理器（Omni / Sidebar / Thought / Wallpaper / Suggester，无原型 Mixin）
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { OmniServer } from '../../vendor/omni-viewer/omni-server.mjs';
 import { PKG_VERSION, SIDEBAR_BINDING } from './constants.mjs';
+import { detectActiveThemeFromConfig } from './wallpaper-theme-rpc.mjs';
+import registry from '../channels/registry.cjs';
+import { refreshLegacyLlmState } from './prism-dock-actions.mjs';
+
+async function disposeService(service) {
+  const dispose = service?.dispose || service?.close || service?.stop;
+  try { await dispose?.call(service); } catch {}
+}
 
 export class ChannelServiceManager {
   constructor({
@@ -17,9 +26,14 @@ export class ChannelServiceManager {
     sidebarService = null,
     thoughtService = null,
     wallpaperService = null,
+    wallpaperStudioServer = null,
     suggesterService = null,
+    sidecarDataDir = '',
+    dlcDir = '',
   } = {}) {
     this._rootDir = rootDir;
+    this._sidecarDataDir = typeof sidecarDataDir === 'string' && sidecarDataDir.trim() ? path.resolve(sidecarDataDir.trim()) : '';
+    this._dlcDir = typeof dlcDir === 'string' && dlcDir.trim() ? path.resolve(dlcDir.trim()) : '';
     this._getCdp = getCdp;
     this._log = log;
     this._pickActiveSidebarHostEntry = pickActiveSidebarHostEntry;
@@ -33,9 +47,13 @@ export class ChannelServiceManager {
     this._sidebarServicePromise = null;
     this._sidebarStopped = false;
     this._lazyThoughtService = thoughtService;
+    this._thoughtServicePromise = null;
+    this._thoughtStopped = false;
+    this._suggesterTranslator = null;
     this._lazyWallpaperService = wallpaperService;
     this._wallpaperServicePromise = null;
     this._wallpaperStopped = false;
+    this.wallpaperStudioServer = wallpaperStudioServer;
     this._lazySuggesterService = suggesterService;
     this._suggesterServicePromise = null;
     this._suggesterStopped = false;
@@ -43,16 +61,38 @@ export class ChannelServiceManager {
 
   setRootDir(dir) {
     this._rootDir = dir;
+    this.wallpaperStudioServer?.setRootDir?.(dir);
+  }
+
+  attachWallpaperStudioServer(server) {
+    this.wallpaperStudioServer = server || null;
+  }
+
+  async startWallpaperStudioServer() {
+    if (this._wallpaperStopped || !this.wallpaperStudioServer) {
+      return { started: false, port: 0 };
+    }
+    return this.wallpaperStudioServer.start();
+  }
+
+  async stopWallpaperStudioServer() {
+    if (!this.wallpaperStudioServer) return;
+    await this.wallpaperStudioServer.stop?.().catch?.(() => {});
   }
 
   markStarted() {
     this._sidebarStopped = false;
+    this._thoughtStopped = false;
     this._wallpaperStopped = false;
     this._suggesterStopped = false;
+    if (this._rootDir) {
+      try { refreshLegacyLlmState({ channelServices: this }, this._rootDir); } catch {}
+    }
   }
 
   markStopping() {
     this._sidebarStopped = true;
+    this._thoughtStopped = true;
     this._wallpaperStopped = true;
     this._suggesterStopped = true;
   }
@@ -70,14 +110,67 @@ export class ChannelServiceManager {
     };
   }
 
+  async loadTranslator() {
+    const { ThoughtTranslatorService } = await import('../../vendor/thought-translator/translator-service.mjs');
+    return ThoughtTranslatorService;
+  }
+
   async ensureThoughtService() {
+    if (this._thoughtStopped) return null;
     if (this._lazyThoughtService) return this._lazyThoughtService;
-    const modUrl = new URL('../../vendor/thought-translator/translator-service.mjs', import.meta.url);
-    const { ThoughtTranslatorService } = await import(modUrl.href);
-    this._lazyThoughtService = new ThoughtTranslatorService({
-      getLanguage: () => this._getCdp?.()?.readConfig?.()?.language || '',
-    });
-    return this._lazyThoughtService;
+    if (this._thoughtServicePromise) return this._thoughtServicePromise;
+    this._thoughtServicePromise = (async () => {
+      const ThoughtTranslatorService = await this.loadTranslator();
+      if (this._thoughtStopped) return null;
+      this._lazyThoughtService = new ThoughtTranslatorService({
+        getLanguage: () => this._getCdp?.()?.readConfig?.()?.language || '',
+      });
+      return this._lazyThoughtService;
+    })();
+    try {
+      return await this._thoughtServicePromise;
+    } finally {
+      this._thoughtServicePromise = null;
+    }
+  }
+
+  async stopThoughtService() {
+    this._thoughtStopped = true;
+    await this._thoughtServicePromise?.catch(() => null);
+    const service = this._lazyThoughtService;
+    this._lazyThoughtService = null;
+    await disposeService(service);
+  }
+
+  reloadLlmConfig() {
+    if (this._lazyThoughtService) this._lazyThoughtService._config = null;
+    if (this._suggesterTranslator) this._suggesterTranslator._config = null;
+    if (this._lazySuggesterService) this._lazySuggesterService._configCache = null;
+  }
+
+  async resolveSuggesterTranslator() {
+    if (this._suggesterStopped) return null;
+    if (!this._thoughtStopped) return this.ensureThoughtService();
+    if (this._suggesterTranslator) return this._suggesterTranslator;
+    const ThoughtTranslatorService = await this.loadTranslator();
+    if (this._suggesterStopped) return null;
+    if (!this._thoughtStopped) return this.ensureThoughtService();
+    return (this._suggesterTranslator ||= new ThoughtTranslatorService());
+  }
+
+  syncOptionalServices(cfg) {
+    const aiEnabled = registry.shouldEnableSuggester(cfg);
+    this._thoughtStopped = !aiEnabled || cfg.thoughtTranslate === 'off' || cfg.thoughtTranslate === false;
+    this._suggesterStopped = !aiEnabled;
+    this._sidebarStopped = cfg.sidebarStudio !== 'on';
+    const oldTransport = !this._thoughtStopped ? this._suggesterTranslator : null;
+    if (oldTransport) this._suggesterTranslator = null;
+    return Promise.all([
+      oldTransport && disposeService(oldTransport),
+      this._thoughtStopped && this.stopThoughtService(),
+      this._suggesterStopped && this.stopSuggesterService(),
+      this._sidebarStopped && this.stopSidebarService(),
+    ]);
   }
 
   async ensureWallpaperService() {
@@ -90,7 +183,18 @@ export class ChannelServiceManager {
       const mod = await import(pathToFileURL(svcPath).href);
       const factory = mod?.createWallpaperService || mod?.default;
       if (this._wallpaperStopped || typeof factory !== 'function') return null;
-      const svc = factory({ logger: (m) => this._log(m) });
+      const sidecarDataDir = this._sidecarDataDir || path.join(os.homedir(), '.gemini', 'antigravity', 'sidecar_data', 'obsidian-prism');
+      const dlcDir = this._dlcDir || path.join(sidecarDataDir, 'dlc');
+      const svc = factory({
+        logger: (m) => this._log(m),
+        rootDir: this._rootDir,
+        pluginDir: this._rootDir,
+        sidecarDataDir,
+        baseDir: sidecarDataDir,
+        dlcDir,
+        ...(this._rootDir ? { legacyDlcDir: path.join(this._rootDir, 'dlc') } : {}),
+        getActiveTheme: () => detectActiveThemeFromConfig(this._getCdp?.()),
+      });
       if (this._wallpaperStopped) {
         try {
           if (typeof svc?.dispose === 'function') await svc.dispose();
@@ -117,7 +221,7 @@ export class ChannelServiceManager {
       const mod = await import(pathToFileURL(svcPath).href);
       const factory = mod?.createPromptSuggesterService || mod?.default;
       if (this._suggesterStopped || typeof factory !== 'function') return null;
-      const svc = factory({ getTranslatorService: () => this.ensureThoughtService() });
+      const svc = factory({ getTranslatorService: () => this.resolveSuggesterTranslator() });
       if (this._suggesterStopped) {
         try {
           if (typeof svc?.dispose === 'function') await svc.dispose();
@@ -163,6 +267,7 @@ export class ChannelServiceManager {
         } catch {}
       }
 
+      if (this._sidebarStopped) return null;
       const svc = new Ctor({
         logger: (m) => this._log(m),
         hostAdapter,
@@ -177,6 +282,14 @@ export class ChannelServiceManager {
     } finally {
       this._sidebarServicePromise = null;
     }
+  }
+
+  async stopSidebarService() {
+    this._sidebarStopped = true;
+    await this._sidebarServicePromise?.catch(() => null);
+    const service = this.sidebarService;
+    this.sidebarService = null;
+    await disposeService(service);
   }
 
   async ensureOmniServer() {
@@ -204,26 +317,23 @@ export class ChannelServiceManager {
     await oldSrv.stop?.().catch?.(() => {});
   }
 
+  async stopSuggesterService() {
+    this._suggesterStopped = true;
+    await this._suggesterServicePromise?.catch(() => null);
+    const service = this._lazySuggesterService;
+    const translator = this._suggesterTranslator;
+    this._lazySuggesterService = null;
+    this._suggesterTranslator = null;
+    await disposeService(service);
+    await disposeService(translator);
+  }
+
   async disposeAll() {
     this.markStopping();
-    if (this._lazyThoughtService) {
-      const th = this._lazyThoughtService;
-      this._lazyThoughtService = null;
-      try {
-        if (typeof th.dispose === 'function') await th.dispose();
-        else if (typeof th.close === 'function') await th.close();
-        else if (typeof th.stop === 'function') await th.stop();
-      } catch {}
-    }
+    await this.stopThoughtService();
     await this.stopOmniServer();
-    await this._sidebarServicePromise?.catch(() => null);
-    if (this.sidebarService) {
-      const sb = this.sidebarService;
-      this.sidebarService = null;
-      try {
-        if (typeof sb.dispose === 'function') await sb.dispose();
-      } catch {}
-    }
+    await this.stopWallpaperStudioServer();
+    await this.stopSidebarService();
     await this._wallpaperServicePromise?.catch(() => null);
     if (this._lazyWallpaperService) {
       const wp = this._lazyWallpaperService;
@@ -232,13 +342,6 @@ export class ChannelServiceManager {
         if (typeof wp.dispose === 'function') await wp.dispose();
       } catch {}
     }
-    await this._suggesterServicePromise?.catch(() => null);
-    if (this._lazySuggesterService) {
-      const sg = this._lazySuggesterService;
-      this._lazySuggesterService = null;
-      try {
-        if (typeof sg.dispose === 'function') await sg.dispose();
-      } catch {}
-    }
+    await this.stopSuggesterService();
   }
 }

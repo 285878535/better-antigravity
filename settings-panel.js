@@ -2627,6 +2627,7 @@
             return row;
           };
 
+const d={'zh-CN':'旧控制中心将于{v}迁至棱镜侧边栏|打开','zh-TW':'舊控制中心將於{v}遷至稜鏡側邊欄|開啟',en:'Moves to {d} in {v}|Open',ja:'{v}で{d}へ移行|開く',ko:'{v}에 {d} 이전|열기',es:'Pasa a {d} en {v}|Abrir',fr:'Migre vers {d} ({v})|Ouvrir',de:'Ab {v} im {d}|Öffnen',tr:'{v} ile {d}|Aç'},[t,b]=(d[getLang()]||d.en).split('|'),n=mkEl('div','ag-cs-beta-notice'),x=mkB('ag-cs-cfg-btn',b,'data-ag-cs-open-dock'),e='ag-prism-open-dock';sa(n,'data-ag-cs-migrate','1');if(n.style)n.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px';onClk(x,()=>{const W=getWin(),C=W?.CustomEvent||G.CustomEvent;try{W?.dispatchEvent?.(C?new C(e):{type:e});}catch{}try{W?.__agPrismDock?.open?.();}catch{}});ap(foldBody,ap(n,mkEl('span','',`${t.replace('{d}','Prism Dock').replace('{v}','v1.1.0')} (Alt+Shift+P)`),x));
           const topDeck = mkEl('div', 'ag-cs-settings-topdeck');
           sa(topDeck, 'data-ag-cs-topdeck', '1');
           const presetPills = mkEl('div', 'ag-cs-preset-pills');

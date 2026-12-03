@@ -2,6 +2,7 @@
   "language": "auto",
   "lang": "auto",
   "palette": "obsidian",
+  "themeOverride": "auto",
   "lightPreset": "crystal",
   "darkAuraStyle": "prism",
   "motionLevel": "ultra",
@@ -52,5 +53,9 @@
   "autoUpdate": "off",
   "updateChannel": "stable",
   "autoArchiveOnExit": false,
-  "pollIntervalMs": 2500
+  "pollIntervalMs": 2500,
+  "themeId": "classic",
+  "showDownloadableContent": true,
+  "hiddenDockTabs": "",
+  "prismDockPinned": false
 }

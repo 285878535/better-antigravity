@@ -21,6 +21,8 @@ import {
   createInstallManifestPayload,
 } from '../scripts/build-common.mjs';
 import { collectLinuxPortableEntries } from '../scripts/build-linux.mjs';
+import { buildPeriodic3dZip } from '../scripts/build-dlc-pack.mjs';
+import { importOfflineZip } from '../src/dlc/dlc-manager.mjs';
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -102,7 +104,16 @@ test('R2 Task 2: Ch8 periodicPicker <2KB stub prewarms/intercepts, upgrades via 
 
   const stubExpr = cdp.buildPeriodicPickerStubExpression(cdp.DEFAULT_CONFIG, { noDiskCache: true });
   const full2dExpr = cdp.buildPeriodicPickerExpression(cdp.DEFAULT_CONFIG, { noDiskCache: true });
-  const full3dExpr = cdp.buildPeriodicPickerExpression({ ...cdp.DEFAULT_CONFIG, periodicModelPicker: 'keyboard3d' }, { noDiskCache: true });
+  let full3dExpr = '';
+  const dlcTmp = mkTmp('prism-r2-periodic-dlc-');
+  try {
+    const dlcDir = path.join(dlcTmp, 'dlc');
+    const built = buildPeriodic3dZip({ rootDir: ROOT, outDir: path.join(dlcTmp, 'out') });
+    assert.equal(importOfflineZip(built.zipPath, { dlcDir }).ok, true);
+    full3dExpr = cdp.buildPeriodicPickerExpression({ ...cdp.DEFAULT_CONFIG, periodicModelPicker: 'keyboard3d' }, { noDiskCache: true, dlcDir });
+  } finally {
+    fs.rmSync(dlcTmp, { recursive: true, force: true });
+  }
   assert.ok(stubExpr.length > 0 && stubExpr.length < 10000, `Stub wrapper expr should be lightweight (got ${stubExpr.length})`);
   assert.ok(full2dExpr.length > stubExpr.length * 10 && full2dExpr.length < full3dExpr.length / 3, 'Standard 2D bundle must be offloaded from boot stub yet dramatically lighter than 3D');
   assert.ok(full3dExpr.length > stubExpr.length * 50, 'Full 3D Ch8 bundle must remain offloaded from boot stub');

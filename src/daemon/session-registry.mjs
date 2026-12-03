@@ -7,6 +7,7 @@ import {
   USAGE_BINDING,
   INLINE_DIFF_BINDING,
   SIDEBAR_BINDING,
+  PRISM_DOCK_BINDING,
   isEligibleTarget,
 } from './constants.mjs';
 import {
@@ -45,6 +46,7 @@ export class SessionRegistry {
   constructor(deps = {}) {
     this._deps = deps;
     this.sessions = new Map();
+    this._attachingTargets = new Map();
     this.ignoredTargets = new Map();
     this.browserSession = null;
     this.browserPort = null;
@@ -237,8 +239,22 @@ export class SessionRegistry {
   async attachTarget(target) {
     const wsUrl = target.webSocketDebuggerUrl;
     if (this.isTargetIgnored(target)) return null;
+    const inFlight = this._attachingTargets.get(wsUrl);
+    if (inFlight) return inFlight;
     if (this.sessions.has(wsUrl)) return this.sessions.get(wsUrl);
 
+    const task = this._attachTargetInner(target, wsUrl);
+    this._attachingTargets.set(wsUrl, task);
+    try {
+      return await task;
+    } finally {
+      if (this._attachingTargets.get(wsUrl) === task) {
+        this._attachingTargets.delete(wsUrl);
+      }
+    }
+  }
+
+  async _attachTargetInner(target, wsUrl) {
     const cdp = this._deps.getCdp();
     const session = await cdp.CdpSession.connect(wsUrl, 3500);
     const entry = ensureEntryFsm(
@@ -262,6 +278,8 @@ export class SessionRegistry {
           sidebarVerifiedDocument: -1,
           sidebarHostContextId: null,
           sidebarDocument: 0,
+          wallpaperRuntimeMounted: false,
+          wallpaperHudMounted: false,
           _rendererRpcInstalledDocGen: -1,
           lastOmniExpr: '',
           lastVerifyAt: 0,
@@ -310,8 +328,11 @@ export class SessionRegistry {
         entry._rendererRpcInstalledDocGen = -1;
         entry.inlineDiffSkipped = false;
         entry.wallpaperSkipped = false;
+        entry.wallpaperRuntimeMounted = false;
+        entry.wallpaperHudMounted = false;
         entry.suggesterSkipped = false;
         entry.projectPartitionsSkipped = false;
+        entry.prismDockSkipped = false;
         resetEntryForNewDocument(entry);
       };
 
@@ -472,12 +493,14 @@ export class SessionRegistry {
         addUniqueBinding(THOUGHT_BINDING),
         addUniqueBinding(USAGE_BINDING),
         addUniqueBinding(INLINE_DIFF_BINDING),
+        addUniqueBinding(PRISM_DOCK_BINDING),
         omniEnabled ? addUniqueBinding(OMNI_BINDING) : null,
         sidebarEnabled ? addUniqueBinding(SIDEBAR_BINDING) : null,
       ].filter(Boolean);
       await Promise.all(handshakeTasks);
       entry.thoughtBindingAdded = true;
       entry.inlineDiffBindingAdded = true;
+      entry.prismDockBindingAdded = true;
       if (omniEnabled) entry.omniBindingAdded = true;
       if (sidebarEnabled) entry.sidebarBindingAdded = true;
 

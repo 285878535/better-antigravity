@@ -16,6 +16,7 @@ const { minifyEmbeddedCssTemplate } = require('../compiler/js-serializer.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { minifyEmbeddedGlslTemplates, stripUnusedUpstreamMenuObserver } = require('../compiler/part-preprocess.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
+const { shouldEnableSuggester: isSuggesterEnabled, shouldEnableWorkbenchEnhancer: isEnhancerEnabled } = require('./registry.cjs');
 
 function unwrapConfigAndOpts(config, opts, cfgKeys) {
   let resolvedCfg = config;
@@ -34,6 +35,11 @@ function unwrapConfigAndOpts(config, opts, cfgKeys) {
 }
 
 function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
+  function shouldEnableSuggester(config = null) {
+    const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
+    return isSuggesterEnabled(cfg);
+  }
+
   // ── Channel 13: Telemetry (vial-core + pulse-vial-bridge + inline-fallback) ──
   function shouldEnableTelemetry(config = null) {
     const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
@@ -66,7 +72,7 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
       compileFn: () => {
         const minRuntime = absPaths.map(assetPath => {
           const source = fs.readFileSync(assetPath, 'utf8');
-          return minifySingleSource(minifyEmbeddedCssTemplate(source), { allowMemberProps: false });
+          return minifySingleSource(minifyEmbeddedCssTemplate(minifyEmbeddedGlslTemplates(source)), { allowMemberProps: false });
         }).join(';\n');
         const codeHash = computeHash(minRuntime);
         return { minRuntime, codeHash };
@@ -92,7 +98,12 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
     const { minRuntime, codeHash } = readCompiledTelemetryAssets(resolvedOpts);
     if (!minRuntime || !codeHash) return '';
 
-    const bootCfgJson = serializeJsonForEval(cfg);
+    const bootCfgJson = serializeJsonForEval({
+      telemetryModule: cfg.telemetryModule,
+      telemetryQuotaMode: cfg.telemetryQuotaMode,
+      language: cfg.language,
+      ...(cfg.__fallbackDelayMs !== undefined ? { __fallbackDelayMs: cfg.__fallbackDelayMs } : {}),
+    });
     const hashJson = serializeJsonForEval(codeHash);
 
     return `(() => {
@@ -327,16 +338,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   // ── Channel 15: Workbench Enhancer (host-workbench-enhancer.js) ────────────
   function shouldEnableWorkbenchEnhancer(config = null) {
     const cfg = config && typeof config === 'object' ? reconcileConfigAliases(config) : readConfig();
-    if (cfg.workbenchEnhancer === 'off' || cfg.workbenchEnhancer === false) return false;
-    if (
-      cfg.sidebarRestyle === false &&
-      (cfg.sidebarNavFold === 'off' || cfg.sidebarNavFold === false) &&
-      (cfg.scrollBottomMotion === 'instant' || cfg.scrollBottomMotion === 'off') &&
-      (cfg.motionLevel === 'off' || cfg.motionLevel === 'minimal')
-    ) {
-      return false;
-    }
-    return true;
+    return isEnhancerEnabled(cfg);
   }
 
   function readCompiledWorkbenchEnhancerAssets(opts = null) {
@@ -401,8 +403,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       try {
         const c = (window.__agPrism || window.__agClaudeStyle)?.getState?.()?.cfg;
         if (!c || typeof c !== 'object') return false;
-        if (c.workbenchEnhancer === 'off' || c.workbenchEnhancer === false) return true;
-        return c.sidebarRestyle === false && c.sidebarNavFold === 'off' && c.scrollBottomMotion === 'instant' && c.motionLevel === 'off';
+        return !(${isEnhancerEnabled})(c);
       } catch { return false; }
     };
 
@@ -571,6 +572,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   }
 
   return {
+    shouldEnableSuggester,
     shouldEnableTelemetry,
     buildTelemetryChannelExpression,
     shouldEnableEffortSlider,

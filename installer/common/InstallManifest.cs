@@ -30,6 +30,7 @@ namespace AgyClaudeStyle.Installer
             "repo-meta.json",
             "wallpapers/",
             "backups/",
+            "dlc/",
         };
 
         public static readonly string[] UserOwnedAssetPaths = new string[]

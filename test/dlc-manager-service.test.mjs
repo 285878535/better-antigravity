@@ -1,0 +1,677 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import {
+  BUILTIN_DLC_CATALOG,
+  DLC_MANIFEST_URL,
+  createDlcManagerService,
+  installPack,
+  resolveVerifiedPeriodic3dDir,
+  CLASSIC_THEME_MANIFEST,
+  BLOCKED_DLC_EXTENSIONS,
+  MAX_DLC_UNCOMPRESSED_BYTES,
+  getThemeManifest,
+  parseSafeZipBuffer,
+  validateDlcPackManifest,
+  getDlcState,
+  installRemotePack,
+  importOfflineZip,
+  uninstallDlcPackage,
+  uninstallPack,
+} from '../src/daemon/dlc-manager-service.mjs';
+import { DLC_PARADIGM_REGISTRY } from '../src/dlc/dlc-paradigm.mjs';
+import { buildPeriodic3dZip } from '../scripts/build-dlc-pack.mjs';
+import { collectNativePluginEntries, createInstallManifestPayload } from '../scripts/build-common.mjs';
+import { applyManifestAtomicUpgrade } from '../src/platform/install-manifest.cjs';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
+const require = createRequire(import.meta.url);
+
+function crc32Buf(buf) {
+  if (typeof zlib.crc32 === 'function') return zlib.crc32(buf) >>> 0;
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i += 1) {
+    crc ^= buf[i];
+    for (let j = 0; j < 8; j += 1) crc = (crc & 1) ? (0xedb88320 ^ (crc >>> 1)) : (crc >>> 1);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/**
+ * 纯 Node 构造测试用标准 ZIP Buffer（支持 Store/Deflate、自定义 externalFileAttributes 以构造 symlink 条目）
+ */
+function buildTestZip(entries) {
+  const localParts = [];
+  const cdParts = [];
+  let offset = 0;
+
+  for (const item of entries) {
+    const nameBuf = Buffer.from(item.name, 'utf8');
+    const rawData = Buffer.isBuffer(item.data) ? item.data : Buffer.from(String(item.data ?? ''), 'utf8');
+    const method = item.method === 0 ? 0 : 8;
+    const compData = method === 8 ? zlib.deflateRawSync(rawData) : rawData;
+    const crc = crc32Buf(rawData);
+    const extAttr = item.extAttr !== undefined ? item.extAttr : (0o100644 << 16);
+
+    const lfh = Buffer.alloc(30);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(0, 6);
+    lfh.writeUInt16LE(method, 8);
+    lfh.writeUInt16LE(0, 10);
+    lfh.writeUInt16LE(0, 12);
+    lfh.writeUInt32LE(crc, 14);
+    lfh.writeUInt32LE(compData.byteLength, 18);
+    lfh.writeUInt32LE(rawData.byteLength, 22);
+    lfh.writeUInt16LE(nameBuf.byteLength, 26);
+    lfh.writeUInt16LE(0, 28);
+
+    localParts.push(lfh, nameBuf, compData);
+
+    const cdh = Buffer.alloc(46);
+    cdh.writeUInt32LE(0x02014b50, 0);
+    cdh.writeUInt16LE((3 << 8) | 20, 4);
+    cdh.writeUInt16LE(20, 6);
+    cdh.writeUInt16LE(0, 8);
+    cdh.writeUInt16LE(method, 10);
+    cdh.writeUInt16LE(0, 12);
+    cdh.writeUInt16LE(0, 14);
+    cdh.writeUInt32LE(crc, 16);
+    cdh.writeUInt32LE(compData.byteLength, 20);
+    cdh.writeUInt32LE(rawData.byteLength, 24);
+    cdh.writeUInt16LE(nameBuf.byteLength, 28);
+    cdh.writeUInt16LE(0, 30);
+    cdh.writeUInt16LE(0, 32);
+    cdh.writeUInt16LE(0, 34);
+    cdh.writeUInt16LE(0, 36);
+    cdh.writeUInt32LE(extAttr >>> 0, 38);
+    cdh.writeUInt32LE(offset, 42);
+
+    cdParts.push(cdh, nameBuf);
+    offset += lfh.byteLength + nameBuf.byteLength + compData.byteLength;
+  }
+
+  const cdBuf = Buffer.concat(cdParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuf.byteLength, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localParts, cdBuf, eocd]);
+}
+
+function makeTempDir(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function makeSha256(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+function makeJsonResponse(obj, status = 200) {
+  const body = Buffer.from(JSON.stringify(obj), 'utf8');
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: new Headers({ 'content-type': 'application/json', 'content-length': String(body.byteLength) }),
+    async arrayBuffer() {
+      return body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
+    },
+  };
+}
+
+function makeBinResponse(buf, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: new Headers({ 'content-type': 'application/zip', 'content-length': String(buf.byteLength) }),
+    async arrayBuffer() {
+      return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    },
+  };
+}
+
+test('DLC_MANIFEST_URL constant & getThemeManifest builtin classic + installed theme + unknown fallback', () => {
+  assert.equal(DLC_MANIFEST_URL, 'https://rmvdesi.github.io/obsidian-prism/dlc/manifest.json');
+
+  const tmpBase = makeTempDir('prism-dlc-theme-');
+  try {
+    const classic = getThemeManifest('classic', { baseDir: tmpBase });
+    assert.equal(classic.id, 'classic');
+    assert.deepEqual(classic.capabilities, {
+      palette: true,
+      lightPreset: true,
+      darkAura: true,
+      accentTone: true,
+      cornerStyle: true,
+      logoInk: true,
+    });
+    assert.deepEqual(classic.capabilities, CLASSIC_THEME_MANIFEST.capabilities);
+
+    // 未知或未安装主题自动安全回退至 classic
+    assert.equal(getThemeManifest('non-existent-theme', { baseDir: tmpBase }).id, 'classic');
+    assert.equal(getThemeManifest('../escape', { baseDir: tmpBase }).id, 'classic');
+
+    // 安装自定义主题包后读取其 capabilities
+    const themeManifest = {
+      id: 'aurora-glass',
+      kind: 'theme',
+      name: 'Aurora Glass',
+      version: '1.2.0',
+      minPrismVersion: '1.0.9',
+      license: 'GPL-3.0-only',
+      capabilities: {
+        palette: true,
+        lightPreset: false,
+        darkAura: true,
+        accentTone: true,
+        cornerStyle: false,
+        logoInk: true,
+      },
+      integrity: { algorithm: 'sha256', files: { 'theme.css': makeSha256(Buffer.from(':root { --ag-prism-aurora: 1; }\n')) } },
+    };
+    const zipBuf = buildTestZip([
+      { name: 'manifest.json', data: JSON.stringify(themeManifest) },
+      { name: 'theme.css', data: ':root { --ag-prism-aurora: 1; }\n' },
+    ]);
+    const zipFile = path.join(tmpBase, 'aurora-glass.zip');
+    fs.writeFileSync(zipFile, zipBuf);
+
+    const imp = importOfflineZip(zipFile, { baseDir: tmpBase });
+    assert.equal(imp.ok, true);
+
+    const loaded = getThemeManifest('aurora-glass', { baseDir: tmpBase });
+    assert.equal(loaded.id, 'aurora-glass');
+    assert.equal(loaded.builtin, false);
+    assert.deepEqual(loaded.capabilities, themeManifest.capabilities);
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test('Pure Node ZIP parser blocks Zip-Slip, symlink entries, 64 MiB limit, and executable/backend extensions', () => {
+  const baseManifest = JSON.stringify({
+    id: 'safe-pack',
+    version: '1.0.0',
+    minPrismVersion: '1.0.9',
+    license: 'GPL-3.0-only',
+  });
+
+  // 1) Zip-Slip: .., drive letter, leading slash, backslash, null byte
+  for (const badName of ['../evil.txt', 'a/../../evil.txt', '/etc/passwd', 'C:/Windows/evil.txt', 'a\\b.txt', 'bad\0name.txt']) {
+    const z = buildTestZip([
+      { name: 'manifest.json', data: baseManifest },
+      { name: badName, data: 'x' },
+    ]);
+    const res = parseSafeZipBuffer(z);
+    assert.equal(res.ok, false, `Zip-Slip path must be rejected: ${badName}`);
+    assert.equal(res.error, 'zip_slip_detected');
+  }
+
+  // 2) Symlink 条目（Unix externalFileAttributes 0o120000）必须拦截
+  const symZip = buildTestZip([
+    { name: 'manifest.json', data: baseManifest },
+    { name: 'link.css', data: '/etc/passwd', extAttr: (0o120777 << 16) },
+  ]);
+  const symRes = parseSafeZipBuffer(symZip);
+  assert.equal(symRes.ok, false);
+  assert.equal(symRes.error, 'zip_symlink_not_allowed');
+
+  // 3) 64 MiB 超限拦截（利用高压缩比全零 Deflate 构造 >64 MiB 真实解压体积，内存极小）
+  const over64MiB = Buffer.alloc(MAX_DLC_UNCOMPRESSED_BYTES + 1024, 0);
+  const bombZip = buildTestZip([
+    { name: 'manifest.json', data: baseManifest },
+    { name: 'huge.bin', data: over64MiB, method: 8 },
+  ]);
+  assert.ok(bombZip.byteLength < 256 * 1024, 'Compressed test bomb should stay compact');
+  const bombRes = parseSafeZipBuffer(bombZip);
+  assert.equal(bombRes.ok, false);
+  assert.equal(bombRes.error, 'zip_size_limit_exceeded');
+
+  // 4) 严格黑名单拦截可执行与后端代码后缀（含大小写不敏感 .EXE / .MJS）
+  for (const ext of [...BLOCKED_DLC_EXTENSIONS, '.EXE', '.MJS', '.Cjs', '.Ps1']) {
+    const badZip = buildTestZip([
+      { name: 'manifest.json', data: baseManifest },
+      { name: `payload${ext}`, data: 'bad' },
+    ]);
+    const r = parseSafeZipBuffer(badZip);
+    assert.equal(r.ok, false, `Extension ${ext} must be blocked`);
+    assert.equal(r.error, 'dlc_disallowed_extension');
+  }
+
+  // 5) RMvdesi/prism-periodic-console GPL-3.0 声明规范校验
+  const gplOk = validateDlcPackManifest({
+    id: 'periodic-console-3d',
+    kind: 'ui-addon',
+    version: '1.0.0',
+    minPrismVersion: '1.0.9',
+    license: 'GPL-3.0-only',
+    upstream: 'RMvdesi/prism-periodic-console',
+    integrity: { algorithm: 'sha256', files: { 'license.txt': makeSha256(Buffer.from('GPL-3.0-only')) } },
+  });
+  assert.equal(gplOk.ok, true);
+  const gplBad = validateDlcPackManifest({
+    id: 'periodic-console-3d',
+    kind: 'ui-addon',
+    version: '1.0.0',
+    minPrismVersion: '1.0.9',
+    license: 'Proprietary',
+    upstream: 'RMvdesi/prism-periodic-console',
+    integrity: { algorithm: 'sha256', files: { 'license.txt': makeSha256(Buffer.from('license')) } },
+  });
+  assert.equal(gplBad.ok, false);
+  assert.equal(gplBad.error, 'gpl3_license_required');
+});
+
+test('installRemotePack enforces HTTPS + SHA-256 verification (0 disk write on mismatch) and atomic extract on match', async () => {
+  const tmpBase = makeTempDir('prism-dlc-remote-');
+  try {
+    const manifest = {
+      id: 'neon-pack',
+      kind: 'theme',
+      name: 'Neon Pack',
+      version: '1.0.1',
+      minPrismVersion: '1.0.9',
+      license: 'GPL-3.0-only',
+      capabilities: { palette: true, lightPreset: true, darkAura: true, accentTone: true, cornerStyle: true, logoInk: false },
+      integrity: { algorithm: 'sha256', files: { 'assets/palette.json': makeSha256(Buffer.from('{"tone":"neon"}\n')) } },
+    };
+    const zipBuf = buildTestZip([
+      { name: 'manifest.json', data: JSON.stringify(manifest) },
+      { name: 'assets/palette.json', data: '{"tone":"neon"}\n' },
+    ]);
+    const validSha = makeSha256(zipBuf);
+    const wrongSha = '0'.repeat(64);
+    const packUrl = 'https://rmvdesi.github.io/obsidian-prism/dlc/neon-pack-1.0.1.zip';
+
+    const mockDns = async () => [{ address: '185.199.108.153', family: 4 }];
+    const mockFetch = async (url) => {
+      if (url === DLC_MANIFEST_URL) {
+        return makeJsonResponse({
+          packs: [{ id: 'neon-pack', name: 'Neon Pack', version: '1.0.1', url: packUrl, sha256: wrongSha }],
+        });
+      }
+      if (url === packUrl) return makeBinResponse(zipBuf);
+      return makeJsonResponse({ error: 'not_found' }, 404);
+    };
+
+    // 1) SHA-256 校验失败：严格零落盘
+    const failRes = await installRemotePack('neon-pack', {
+      baseDir: tmpBase,
+      fetchFn: mockFetch,
+      dnsLookup: mockDns,
+    });
+    assert.equal(failRes.ok, false);
+    assert.equal(failRes.error, 'sha256_mismatch');
+    assert.equal(fs.existsSync(path.join(tmpBase, 'dlc', 'neon-pack')), false, 'SHA-256 mismatch must leave 0 files on disk');
+
+    // 2) DNS 重绑定/SSRF 私有 IP 拦截
+    const ssrfRes = await installRemotePack('neon-pack', {
+      baseDir: tmpBase,
+      packMeta: { id: 'neon-pack', url: packUrl, sha256: validSha },
+      fetchFn: mockFetch,
+      dnsLookup: async () => [{ address: '127.0.0.1', family: 4 }],
+    });
+    assert.equal(ssrfRes.ok, false);
+    assert.equal(fs.existsSync(path.join(tmpBase, 'dlc', 'neon-pack')), false);
+
+    // 3) SHA-256 完全匹配：原子解压落盘成功
+    const okRes = await installRemotePack('neon-pack', {
+      baseDir: tmpBase,
+      packMeta: { id: 'neon-pack', url: packUrl, sha256: validSha },
+      fetchFn: mockFetch,
+      dnsLookup: mockDns,
+    });
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.id, 'neon-pack');
+    assert.equal(fs.existsSync(path.join(tmpBase, 'dlc', 'neon-pack', 'assets', 'palette.json')), true);
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test('getDlcState showDownloadableContent=false (0 network, keeps installed & uninstallable), offline silent fallback & uninstallPack freedBytes', async () => {
+  const tmpBase = makeTempDir('prism-dlc-state-');
+  try {
+    const contentData = 'A'.repeat(4096);
+    const zipBuf = buildTestZip([
+      {
+        name: 'manifest.json',
+        data: JSON.stringify({
+          id: 'crystal-pack',
+          kind: 'theme',
+          name: 'Crystal Pack',
+          version: '1.0.0',
+          minPrismVersion: '1.0.9',
+          license: 'GPL-3.0-only',
+          integrity: { algorithm: 'sha256', files: { 'textures/grain.txt': makeSha256(Buffer.from(contentData)) } },
+        }),
+      },
+      { name: 'textures/grain.txt', data: contentData },
+    ]);
+    const zipPath = path.join(tmpBase, 'crystal-pack.zip');
+    fs.writeFileSync(zipPath, zipBuf);
+    assert.equal(importOfflineZip(zipPath, { baseDir: tmpBase }).ok, true);
+
+    // 1) showDownloadableContent === false：严格 0 联网，但保留已安装 DLC 且支持卸载
+    let fetchCalls = 0;
+    const hiddenState = await getDlcState({
+      showDownloadableContent: false,
+      baseDir: tmpBase,
+      fetchFn: async () => {
+        fetchCalls += 1;
+        throw new Error('must_not_fetch_when_disabled');
+      },
+    });
+    assert.equal(fetchCalls, 0, 'Must perform 0 network requests when showDownloadableContent=false');
+    assert.equal(hiddenState.ok, true);
+    assert.equal(hiddenState.offline, false);
+    assert.equal(hiddenState.installed.length, 1);
+    assert.equal(hiddenState.packs.length, 1);
+    assert.equal(hiddenState.installed[0].id, 'crystal-pack');
+    assert.equal(hiddenState.installed[0].removable, true);
+
+    // 2) 断网/请求异常静默返回 { ok: true, offline: true, packs, installed }（包含本地离线内置 DLC wallpaper-scene-engine），0 抛异常
+    const offlineState = await getDlcState({
+      showDownloadableContent: true,
+      baseDir: tmpBase,
+      dnsLookup: async () => [{ address: '185.199.108.153', family: 4 }],
+      fetchFn: async () => {
+        throw new Error('ENETUNREACH');
+      },
+    });
+    assert.equal(offlineState.ok, true);
+    assert.equal(offlineState.offline, true);
+    assert.equal(offlineState.installed.length, 1);
+    assert.equal(offlineState.installed[0].id, 'crystal-pack');
+    assert.ok(offlineState.packs.some((p) => p.id === 'crystal-pack' && p.installed === true));
+    assert.ok(offlineState.packs.some((p) => p.id === 'wallpaper-scene-engine' && p.installed === false));
+
+    // 3) uninstallPack 真删目录并返回释放字节数 freedBytes
+    const packDir = path.join(tmpBase, 'dlc', 'crystal-pack');
+    assert.equal(fs.existsSync(packDir), true);
+    const unRes = uninstallPack('crystal-pack', { baseDir: tmpBase });
+    assert.equal(unRes.ok, true);
+    assert.equal(unRes.removed, true);
+    assert.ok(unRes.freedBytes >= 4096, `Expected freedBytes >= 4096, got ${unRes.freedBytes}`);
+    assert.equal(fs.existsSync(packDir), false, 'Pack directory must be physically deleted');
+  } finally {
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test('builders-studio.cjs smoothly degrades keyboard3d to standard 2D when 3D assets (keyboard-3d-gl.js / pbr-grain-assets.js) are missing', () => {
+  const { createStudioChannelBuilders } = require(path.join(ROOT_DIR, 'src', 'channels', 'builders-studio.cjs'));
+  const srcPeriodicDir = path.join(ROOT_DIR, 'vendor', 'periodic-picker');
+
+  // 在隔离临时 rootDir 复制 2D 所需文件与 stub，故意缺失 keyboard-3d-gl.js 与 pbr-grain-assets.js
+  const tmpRoot = makeTempDir('prism-studio-fallback-');
+  try {
+    const dstPeriodicDir = path.join(tmpRoot, 'vendor', 'periodic-picker');
+    fs.mkdirSync(dstPeriodicDir, { recursive: true });
+    for (const f of [
+      'periodic-picker-stub.js',
+      'model-catalog.js',
+      'host-bridge.js',
+      'orch-live-badge.js',
+      'periodic-2d-style.js',
+      'periodic-2d-view.js',
+      'periodic-2d-sync.js',
+      'periodic-2d-picker.js',
+      'periodic-picker.js',
+    ]) {
+      fs.copyFileSync(path.join(srcPeriodicDir, f), path.join(dstPeriodicDir, f));
+    }
+
+    const memCache = new Map();
+    const bundleCache = {
+      getChannelMemCache: (name) => memCache.get(name) || null,
+      resolveChannelAssetsWithDiskCache: ({ channelName, sig, compileFn }) => {
+        const built = { sig, ...compileFn() };
+        memCache.set(channelName, built);
+        return built;
+      },
+    };
+    const builders = createStudioChannelBuilders({
+      rootDir: tmpRoot,
+      readConfig: () => ({ periodicModelPicker: 'keyboard3d', language: 'zh-CN' }),
+      detectSystemUiLocale: () => 'zh-CN',
+      bundleCache,
+    });
+
+    const opts = { dlcDir: path.join(tmpRoot, 'dlc'), noDiskCache: true };
+    assert.equal(builders.hasPeriodicPicker3dAssets(opts), false);
+
+    // 1) Stub 表达式自动平滑降级为 standard
+    const stubExpr = builders.buildPeriodicPickerStubExpression(
+      { periodicModelPicker: 'keyboard3d', language: 'zh-CN' },
+      opts
+    );
+    assert.ok(stubExpr.includes('targetMode="standard"'), 'Stub must degrade targetMode to standard when 3D assets missing');
+
+    // 2) Full 表达式自动平滑降级为 standard（打入 2D 模块，不含 3D 渲染器实现，与 standard 模式 100% 一致，不白屏返回空串）
+    const expr = builders.buildPeriodicPickerExpression(
+      { periodicModelPicker: 'keyboard3d', language: 'zh-CN' },
+      opts
+    );
+    const standardExpr = builders.buildPeriodicPickerExpression(
+      { periodicModelPicker: 'standard', language: 'zh-CN' },
+      opts
+    );
+    assert.ok(expr.length > 1000, 'Fallback 2D bundle expression must be non-empty');
+    assert.ok(expr.includes('const targetMode = "standard";'), 'Must smoothly degrade targetMode to standard');
+    assert.equal(expr.includes('__agPeriodic2dPicker'), true, 'Fallback expression must bundle 2D picker runtime');
+    assert.equal(expr.includes('createKeyboard3DRenderer'), false, 'Fallback expression must not embed missing 3D WebGL renderer');
+    assert.equal(expr, standardExpr, 'Degraded keyboard3d output must match standard 2D output identically');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('official 3D archive installs via explicit ZIP, hosted catalog, local archive and source checkout', async () => {
+  const root = makeTempDir('prism-periodic-install-');
+  const id = 'periodic-keyboard-3d';
+  const pluginDir = path.join(root, 'plugin');
+  const catalog = BUILTIN_DLC_CATALOG.find((pack) => pack.id === id);
+  const outDir = path.join(pluginDir, 'dist', 'dlc');
+  const built = buildPeriodic3dZip({ rootDir: ROOT_DIR, outDir });
+  const zip = fs.readFileSync(built.zipPath);
+  const catalogJson = JSON.parse(fs.readFileSync(built.manifestPath, 'utf8'));
+  const fetchFn = async (url) => url === DLC_MANIFEST_URL ? makeJsonResponse(catalogJson) : makeBinResponse(zip);
+  const missingCatalog = async () => makeJsonResponse({ packs: [] });
+  const offline = async () => { throw new Error('offline'); };
+  const dnsLookup = async () => [{ address: '185.199.108.153', family: 4 }];
+  const dlcOpts = (tag) => ({ dlcDir: path.join(root, tag), pluginDir, dnsLookup });
+  try {
+    assert.equal(catalog.estimatedBytes, 1510000);
+    assert.equal(catalog.localZipSupported, true);
+    assert.equal(built.sha256, makeSha256(zip));
+    assert.deepEqual(catalogJson.packs[0].files, built.files);
+    assert.equal(built.files.length, 6);
+    const explicit = await installPack(id, { ...dlcOpts('explicit'), zipPath: built.zipPath, fetchFn: () => assert.fail('explicit ZIP used network') });
+    assert.equal(explicit.ok, true);
+    for (const file of built.files) {
+      assert.equal(makeSha256(fs.readFileSync(path.join(explicit.installDir, file))), explicit.manifest.integrity.files[file]);
+    }
+    const service = createDlcManagerService(dlcOpts('remote'));
+    assert.equal((await service.installRemotePack(id, { fetchFn })).ok, true);
+    const badCatalog = { packs: [{ ...catalogJson.packs[0], sha256: '0'.repeat(64) }] };
+    const bad = await installPack(id, { ...dlcOpts('bad'), fetchFn: async (url) => url === DLC_MANIFEST_URL ? makeJsonResponse(badCatalog) : makeBinResponse(zip) });
+    assert.equal(bad.error, 'sha256_mismatch');
+    assert.equal(fs.existsSync(path.join(root, 'bad', id)), false);
+    assert.equal((await installPack(id, { ...dlcOpts('prebuilt'), fetchFn: missingCatalog })).ok, true);
+
+    const sourceRoot = path.join(root, 'source');
+    const pickerDir = path.join(sourceRoot, 'vendor', 'periodic-picker');
+    fs.mkdirSync(pickerDir, { recursive: true });
+    fs.writeFileSync(path.join(sourceRoot, '.git'), 'worktree fixture');
+    for (const name of built.files) {
+      fs.copyFileSync(path.join(ROOT_DIR, 'vendor', 'periodic-picker', name), path.join(pickerDir, name));
+    }
+    assert.equal((await installPack(id, { ...dlcOpts('built'), rootDir: sourceRoot, fetchFn: offline })).ok, true);
+    assert.equal(fs.existsSync(path.join(sourceRoot, 'dist')), false);
+
+    fs.unlinkSync(built.zipPath);
+    const unavailable = await installPack(id, { ...dlcOpts('unavailable'), fetchFn: offline });
+    assert.equal(unavailable.code, 'dlc_download_failed');
+    assert.deepEqual(Object.keys(unavailable.humanError), ['what', 'why', 'action']);
+    assert.equal(fs.existsSync(path.join(root, 'unavailable', id)), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Ch8 reads only verified DLC bytes and the install manifest removes old 3D source copies', () => {
+  const root = makeTempDir('prism-periodic-channel-');
+  const dlcDir = path.join(root, 'dlc');
+  const pluginDir = path.join(root, 'plugin');
+  const cdp = require('../cdp.js');
+  const cfg = { periodicModelPicker: 'keyboard3d', language: 'en' };
+  const opts = { dlcDir, noDiskCache: true };
+  const id = 'periodic-keyboard-3d';
+  try {
+    const built = buildPeriodic3dZip({ rootDir: ROOT_DIR, outDir: path.join(root, 'archive') });
+    const removedPaths = built.files.map((name) => `vendor/periodic-picker/${name}`);
+    const entries = collectNativePluginEntries();
+    const managedFiles = new Set(entries.map((entry) => entry.name));
+    for (const rel of removedPaths) assert.equal(managedFiles.has(`native-plugin/${rel}`), false, rel);
+    assert.ok(managedFiles.has('native-plugin/vendor/periodic-picker/periodic-2d-picker.js'));
+    const { manifest } = createInstallManifestPayload({ pluginEntries: entries });
+    for (const rel of removedPaths) {
+      assert.ok(manifest.obsoletePaths.includes(rel), rel);
+      const legacy = path.join(pluginDir, rel);
+      fs.mkdirSync(path.dirname(legacy), { recursive: true });
+      fs.writeFileSync(legacy, 'old 3D source');
+    }
+    const stagedFiles = new Map(entries.map(({ name, data }) => [name.slice('native-plugin/'.length), data]));
+    const configPath = path.join(pluginDir, 'config.json');
+    fs.writeFileSync(configPath, JSON.stringify(cfg));
+    applyManifestAtomicUpgrade({ targetDir: pluginDir, stagedFiles, manifest, scope: 'plugin' });
+    for (const rel of removedPaths) assert.equal(fs.existsSync(path.join(pluginDir, rel)), false, rel);
+    assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), cfg);
+
+    const standard = cdp.buildPeriodicPickerExpression({ ...cfg, periodicModelPicker: 'standard' }, opts);
+    assert.equal(cdp.buildPeriodicPickerExpression(cfg, opts), standard);
+    const install = importOfflineZip(built.zipPath, { dlcDir });
+    assert.equal(install.ok, true);
+    assert.equal(resolveVerifiedPeriodic3dDir({ dlcDir }), install.installDir);
+    const installedCdp = require(path.join(pluginDir, 'cdp.js'));
+    const expr = installedCdp.buildPeriodicPickerExpression(cfg, opts);
+    assert.ok(Buffer.byteLength(expr, 'utf8') <= 820 * 1024);
+    assert.match(expr, /const targetMode = "keyboard3d";/);
+    assert.match(expr, /createKeyboard3DRenderer/);
+    assert.match(cdp.buildPeriodicPickerStubExpression(cfg, opts), /targetMode="keyboard3d"/);
+    const memoryPath = path.join(pluginDir, 'backups', 'snapshots', 'module-memory.json');
+    fs.mkdirSync(path.dirname(memoryPath), { recursive: true });
+    fs.writeFileSync(memoryPath, JSON.stringify({ sleepingDlcs: { [id]: { parentModule: 'periodicModelPicker' } } }));
+    assert.equal(installedCdp.buildPeriodicPickerExpression(cfg, opts), standard);
+    fs.unlinkSync(memoryPath);
+    const metaPath = path.join(install.installDir, '.dlc-meta.json');
+    const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    fs.writeFileSync(metaPath, JSON.stringify({ ...meta, sleeping: true }));
+    assert.equal(cdp.buildPeriodicPickerExpression(cfg, opts), standard);
+    fs.writeFileSync(metaPath, JSON.stringify(meta));
+    fs.appendFileSync(path.join(install.installDir, 'keyboard-3d-gl.js'), '// changed');
+    assert.equal(resolveVerifiedPeriodic3dDir({ dlcDir }), null);
+    assert.equal(cdp.buildPeriodicPickerExpression(cfg, opts), standard);
+
+    assert.equal(uninstallPack(id, { pluginDir, dlcDir }).ok, true);
+    assert.equal(fs.existsSync(install.installDir), false);
+    assert.equal(JSON.parse(fs.readFileSync(configPath, 'utf8')).periodicModelPicker, 'standard');
+    assert.equal(cdp.buildPeriodicPickerExpression(cfg, opts), standard);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('officialTrustedReleases matches repo periodic-picker hashes & uninstall retry serializes with installPack while blocking importOfflineZip', async () => {
+  const root = makeTempDir('prism-periodic-b1-b3-');
+  const dlcDir = path.join(root, 'dlc');
+  const configDir = path.join(root, 'config');
+  fs.mkdirSync(configDir, { recursive: true });
+  const id = 'periodic-keyboard-3d';
+  try {
+    // 1) Verify officialTrustedReleases 6 file SHA-256 digests match vendor/periodic-picker/*
+    const trustedFiles = DLC_PARADIGM_REGISTRY['ui-addon'].officialTrustedReleases[id]?.files;
+    assert.ok(trustedFiles && Object.keys(trustedFiles).length === 6);
+    for (const [name, hashes] of Object.entries(trustedFiles)) {
+      const actual = makeSha256(fs.readFileSync(path.join(ROOT_DIR, 'vendor', 'periodic-picker', name)));
+      assert.deepEqual(hashes, [actual], `officialTrustedReleases mismatch for ${name}`);
+    }
+
+    // 2) Install once, then start uninstallDlcPackage with retryDelaysMs wait
+    const built = buildPeriodic3dZip({ rootDir: ROOT_DIR, outDir: path.join(root, 'archive') });
+    assert.equal(importOfflineZip(built.zipPath, { dlcDir }).ok, true);
+
+    let rmCalls = 0;
+    const uninstallPromise = uninstallDlcPackage(id, {
+      dlcDir,
+      geminiConfigDir: configDir,
+      retryDelaysMs: [90],
+      rmSyncImpl(target, options) {
+        rmCalls += 1;
+        if (rmCalls === 1) {
+          const err = new Error('busy');
+          err.code = 'EBUSY';
+          throw err;
+        }
+        fs.rmSync(target, options);
+      },
+    });
+    await new Promise((r) => setTimeout(r, 15));
+
+    // During retryDelaysMs wait, synchronous importOfflineZip and uninstallPack return dlc_operation_in_progress
+    const blockedImport = importOfflineZip(built.zipPath, { dlcDir });
+    assert.equal(blockedImport.ok, false);
+    assert.equal(blockedImport.code, 'dlc_operation_in_progress');
+
+    const blockedUninstall = uninstallPack(id, { dlcDir, geminiConfigDir: configDir });
+    assert.equal(blockedUninstall.ok, false);
+    assert.equal(blockedUninstall.code, 'dlc_operation_in_progress');
+
+    // Queued async installPack waits until uninstall finishes retrying and never gets deleted by the retry
+    const reinstallPromise = installPack(id, { dlcDir, zipPath: built.zipPath });
+    const [unRes, reRes] = await Promise.all([uninstallPromise, reinstallPromise]);
+    assert.equal(unRes.ok, true, unRes.error);
+    assert.equal(reRes.ok, true, reRes.error);
+    assert.equal(rmCalls, 2);
+    assert.equal(fs.existsSync(path.join(dlcDir, id, 'keyboard-3d-gl.js')), true, 'Reinstalled pack must survive prior uninstall retry');
+
+    // 3) Concurrent uninstallDlcPackage bumps epoch and supersedes prior waiting retry
+    let firstRmCalls = 0;
+    const firstUn = uninstallDlcPackage(id, {
+      dlcDir,
+      geminiConfigDir: configDir,
+      retryDelaysMs: [80],
+      rmSyncImpl() {
+        firstRmCalls += 1;
+        const err = new Error('busy');
+        err.code = 'EBUSY';
+        throw err;
+      },
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    const secondUn = uninstallDlcPackage(id, { dlcDir, geminiConfigDir: configDir });
+    const [r1, r2] = await Promise.all([firstUn, secondUn]);
+    assert.equal(r1.ok, false);
+    assert.equal(r1.code, 'dlc_uninstall_superseded');
+    assert.equal(firstRmCalls, 1);
+    assert.equal(r2.ok, true);
+    assert.equal(fs.existsSync(path.join(dlcDir, id)), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

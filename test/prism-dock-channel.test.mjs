@@ -1,0 +1,667 @@
+// Prism Dock Ch20 通道注册、文件/CSS 卫生、9 语种词典与 Shadow DOM 运行时集成测试
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
+import { createSettingsMiniDom, assertCssHygiene, assertFileHygiene } from './helpers/mini-dom.mjs';
+import { AGY_DOCK_MANAGED_HIDE_CSS } from '../scripts/build-agy-dock-zip.mjs';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(import.meta.dirname, '..');
+const VENDOR_DOCK_DIR = path.join(ROOT, 'vendor', 'prism-dock');
+const BUILDER_FILE = path.join(ROOT, 'src', 'channels', 'builders-prism-dock.cjs');
+const cdp = require(path.join(ROOT, 'cdp.js'));
+
+const CANONICAL_9_LOCALES = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr'];
+const CJK_RE = /[\u3400-\u9FFF\uF900-\uFAFF]/;
+const BANNED_TERM_RE = /octopath|八方旅人/i;
+const DOM_SINK_RE = /\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/;
+
+const DOCK_RUNTIME_FILES = [
+  'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js', 'dock-bridges.js',
+  'dock-store.js', 'dock-ui-kit.js',
+  'dock-tab-appearance.js', 'dock-tab-wallpaper-optics.js', 'dock-tab-wallpaper.js',
+  'dock-tab-workspace.js', 'dock-tab-mascot.js', 'dock-tab-ai-profiles.js',
+  'dock-tab-ai.js', 'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js',
+  'dock-host-trigger.js', 'dock-shell.js',
+];
+
+function findUniversalSelectors(css) {
+  const clean = String(css || '').replace(/\/\*[\s\S]*?\*\//g, '');
+  const hits = [];
+  let depth = 0;
+  let buf = '';
+  for (const ch of clean) {
+    if (ch === '{') {
+      if (depth === 0) {
+        const header = buf.trim();
+        if (header && !header.startsWith('@') && header.replace(/\[[^\]]*\]/g, '').includes('*')) {
+          hits.push(header);
+        }
+      }
+      depth += 1;
+      buf = '';
+    } else if (ch === '}') {
+      depth = Math.max(0, depth - 1);
+      buf = '';
+    } else if (depth === 0) {
+      buf += ch;
+    }
+  }
+  return hits;
+}
+
+function createDockTestEnv() {
+  const { doc } = createSettingsMiniDom();
+  const origCreateElement = doc.createElement.bind(doc);
+
+  const patchEl = (node) => {
+    if (!node || node.__agDockPatched) return node;
+    node.__agDockPatched = true;
+    const listeners = new Map();
+    Object.defineProperty(node, 'childNodes', { get: () => node.children, configurable: true });
+    node.focus = () => {};
+    node.select = () => {};
+    node.scrollIntoView = () => {};
+    const origAppend = node.appendChild.bind(node);
+    node.appendChild = (child) => {
+      if (child?.parentElement && child.parentElement !== node) child.parentElement.removeChild(child);
+      return origAppend(child);
+    };
+    node.insertBefore = (child, ref) => {
+      if (child?.parentElement) child.parentElement.removeChild(child);
+      const idx = ref ? node.children.indexOf(ref) : -1;
+      child.parentElement = node;
+      child.parentNode = node;
+      if (idx >= 0) node.children.splice(idx, 0, child);
+      else node.children.push(child);
+      return child;
+    };
+    node.replaceChildren = (...next) => {
+      while (node.children.length) node.removeChild(node.children[0]);
+      for (const ch of next) {
+        if (typeof ch === 'string') node.appendChild(doc.createTextNode(ch));
+        else if (ch) node.appendChild(ch);
+      }
+    };
+    node.addEventListener = (ev, fn) => {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    };
+    node.removeEventListener = (ev, fn) => {
+      const list = listeners.get(ev);
+      const idx = list ? list.indexOf(fn) : -1;
+      if (idx >= 0) list.splice(idx, 1);
+    };
+    node.dispatchEvent = (ev) => {
+      const e = ev && typeof ev === 'object' ? ev : { type: String(ev || '') };
+      if (!e.target) e.target = node;
+      if (!e.preventDefault) e.preventDefault = () => {};
+      if (!e.stopPropagation) e.stopPropagation = () => {};
+      for (const fn of [...(listeners.get(e.type) || [])]) fn(e);
+      return true;
+    };
+    node.click = () => { if (!node.disabled) node.dispatchEvent({ type: 'click', target: node }); };
+    node.classList = {
+      add(...cs) {
+        const set = new Set(node.className ? node.className.split(/\s+/).filter(Boolean) : []);
+        for (const c of cs) if (c) set.add(String(c));
+        node.className = [...set].join(' ');
+      },
+      remove(...cs) {
+        const drop = new Set(cs.map(String));
+        node.className = (node.className || '').split(/\s+/).filter((x) => x && !drop.has(x)).join(' ');
+      },
+      contains(c) { return (node.className || '').split(/\s+/).includes(String(c)); },
+      toggle(c, force) {
+        const on = force === undefined ? !this.contains(c) : Boolean(force);
+        if (on) this.add(c);
+        else this.remove(c);
+        return on;
+      },
+    };
+    node.attachShadow = ({ mode = 'open' } = {}) => {
+      const sr = patchEl(origCreateElement('shadow-root'));
+      sr.nodeType = 11;
+      sr.mode = mode;
+      sr.host = node;
+      node.shadowRoot = sr;
+      return sr;
+    };
+    return node;
+  };
+
+  doc.createElement = (tag) => patchEl(origCreateElement(tag));
+  doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  doc.createTextNode = (text) => {
+    const t = {
+      nodeType: 3, tagName: '#TEXT', id: '', textContent: String(text ?? ''),
+      children: [], parentElement: null, parentNode: null,
+      classList: { contains: () => false }, hasAttribute: () => false, getAttribute: () => null,
+      remove() { if (t.parentElement) t.parentElement.removeChild(t); },
+    };
+    return t;
+  };
+  patchEl(doc.documentElement);
+  patchEl(doc.head);
+  patchEl(doc.body);
+
+  const toolbar = doc.createElement('div');
+  toolbar.setAttribute('data-testid', 'pane-titlebar-toolbar');
+  const overviewBtn = doc.createElement('button');
+  overviewBtn.setAttribute('data-testid', 'toggle-overview-panel');
+  toolbar.appendChild(overviewBtn);
+  const auxSplit = doc.createElement('div');
+  auxSplit.setAttribute('data-testid', 'aux-pane-split');
+  doc.body.appendChild(toolbar);
+  doc.body.appendChild(auxSplit);
+
+  let now = 0;
+  let nextTid = 1;
+  const timers = new Map();
+  const fakeSetTimeout = (fn, ms = 0) => {
+    const id = nextTid++;
+    timers.set(id, { fn, due: now + Math.max(0, Number(ms) || 0) });
+    return id;
+  };
+  const fakeClearTimeout = (id) => { timers.delete(id); };
+  const advanceTimersBy = (ms) => {
+    const target = now + ms;
+    while (true) {
+      let pickedId = null;
+      let picked = null;
+      for (const [id, item] of timers.entries()) {
+        if (item.due <= target && (!picked || item.due < picked.due)) { pickedId = id; picked = item; }
+      }
+      if (!picked) break;
+      timers.delete(pickedId);
+      now = picked.due;
+      picked.fn();
+    }
+    now = target;
+  };
+
+  const winListeners = new Map();
+  const settingPatches = [];
+  const dockCalls = [];
+  const sandbox = {
+    document: doc,
+    navigator: { language: 'zh-CN' },
+    console,
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout,
+    requestAnimationFrame: (fn) => fakeSetTimeout(fn, 16),
+    cancelAnimationFrame: fakeClearTimeout,
+    MutationObserver: class MockMutationObserver { observe() {} disconnect() {} },
+    CustomEvent: class MockCustomEvent {
+      constructor(type, opts = {}) { this.type = type; this.detail = opts.detail ?? null; }
+    },
+    addEventListener(ev, fn) {
+      if (!winListeners.has(ev)) winListeners.set(ev, []);
+      winListeners.get(ev).push(fn);
+    },
+    removeEventListener(ev, fn) {
+      const list = winListeners.get(ev);
+      const idx = list ? list.indexOf(fn) : -1;
+      if (idx >= 0) list.splice(idx, 1);
+    },
+    dispatchEvent(ev) {
+      const e = ev && typeof ev === 'object' ? ev : { type: String(ev || '') };
+      if (!e.preventDefault) e.preventDefault = () => {};
+      if (!e.stopPropagation) e.stopPropagation = () => {};
+      for (const fn of [...(winListeners.get(e.type) || [])]) fn(e);
+      return true;
+    },
+    __agPrismSetting(raw) { settingPatches.push(JSON.parse(raw)); },
+    __agPrismDockCall(raw) {
+      const req = JSON.parse(raw);
+      dockCalls.push(req);
+      if (req.action === 'module-enable') {
+        const cur = String(sandbox.__agPrismDock?.getState?.()?.config?.hiddenDockTabs || '');
+        const next = cur.split(',').map((s) => s.trim()).filter((s) => s && s !== req.payload?.moduleId).join(',');
+        sandbox.__agPrismDockResolve?.(req.id, { ok: true, config: { hiddenDockTabs: next } });
+      } else if (req.action === 'module-overhead') {
+        sandbox.__agPrismDockResolve?.(req.id, { ok: true, modules: [] });
+      } else if (req.action === 'dlc-state') {
+        sandbox.__agPrismDockResolve?.(req.id, { ok: true, installed: [], packs: [] });
+      } else {
+        sandbox.__agPrismDockResolve?.(req.id, { ok: true });
+      }
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.self = sandbox;
+  sandbox.globalThis = sandbox;
+  const ctx = vm.createContext(sandbox);
+
+  for (const file of DOCK_RUNTIME_FILES) {
+    const fp = path.join(VENDOR_DOCK_DIR, file);
+    vm.runInContext(fs.readFileSync(fp, 'utf8'), ctx, { filename: fp });
+  }
+  return { doc, sandbox, toolbar, overviewBtn, auxSplit, settingPatches, dockCalls, advanceTimersBy };
+}
+
+test('1. Ch20 prismDock registration, compiled budget (<= 262,144 B), and PRISM_DOCK_REMOVE_EXPRESSION cleanup', () => {
+  const ch = cdp.findChannel('prismDock');
+  assert.ok(ch, 'cdp.findChannel("prismDock") must exist');
+  assert.equal(ch.channelNumber, 20);
+  assert.equal(ch.budgetBytes, 262144);
+  assert.equal(typeof cdp.buildPrismDockExpression, 'function');
+
+  const expr = cdp.buildPrismDockExpression(cdp.DEFAULT_CONFIG, { noDiskCache: true });
+  assert.equal(typeof expr, 'string');
+  const bytes = Buffer.byteLength(expr, 'utf8');
+  assert.ok(bytes > 0, 'buildPrismDockExpression must return a non-empty payload');
+  assert.ok(bytes <= 262144, `Ch20 compiled payload ${bytes} B must stay <= 262,144 B`);
+
+  assert.equal(typeof cdp.PRISM_DOCK_REMOVE_EXPRESSION, 'string');
+  const { doc } = createSettingsMiniDom();
+  const trig = doc.createElement('button');
+  trig.setAttribute('data-testid', 'ag-prism-dock-trigger');
+  const host = doc.createElement('div');
+  host.setAttribute('data-testid', 'ag-prism-dock-host');
+  const portal = doc.createElement('div');
+  portal.setAttribute('id', 'ag-prism-overlay-portal');
+  doc.body.appendChild(trig);
+  doc.body.appendChild(host);
+  doc.body.appendChild(portal);
+
+  let destroyed = 0;
+  let disposed = 0;
+  const sandbox = {
+    document: doc,
+    __agPrismDock: { destroy() { destroyed += 1; } },
+    __agPrismDockBridge: { dispose() { disposed += 1; } },
+    __agPrismDockModules: { appearance: {} },
+    __agPrismDockSlots: [],
+    __agPrismDockI18n: { packs: {} },
+    __agPrismDockBridges: {},
+    __agPrismDockStore: {},
+    __agPrismDockUiKit: {},
+    __agPrismDockCssText: '.prism-dock{}',
+    __agPrismDockCodeHash: 'abc123',
+    __agPrismDockWpGallery: { renderGallery() {} },
+    __agPrismDockWpGalleryHash: 'gal123',
+    __agPrismDockResolve: () => {},
+    __agPrismAgyDockManaged: true,
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  const res = vm.runInNewContext(cdp.PRISM_DOCK_REMOVE_EXPRESSION, sandbox);
+  assert.deepEqual({ ...res }, { ok: true, status: 'off' });
+  assert.equal(destroyed, 1);
+  assert.equal(disposed, 1);
+  assert.equal(doc.querySelector('[data-testid="ag-prism-dock-trigger"]'), null);
+  assert.equal(doc.querySelector('[data-testid="ag-prism-dock-host"]'), null);
+  assert.equal(doc.getElementById('ag-prism-overlay-portal'), null);
+  for (const key of [
+    '__agPrismDock', '__agPrismDockModules', '__agPrismDockSlots', '__agPrismDockI18n',
+    '__agPrismDockBridges', '__agPrismDockStore', '__agPrismDockUiKit', '__agPrismDockCssText', '__agPrismDockCodeHash',
+    '__agPrismDockBridge', '__agPrismDockResolve', '__agPrismAgyDockManaged',
+    '__agPrismHostSettingsBridge', '__agPrismDockSystemAbout',
+    '__agPrismDockAiProfiles', '__agPrismDockWallpaperOptics',
+    '__agPrismDockWpGallery', '__agPrismDockWpGalleryHash',
+  ]) {
+    assert.equal(sandbox[key], undefined, `${key} must be deleted by PRISM_DOCK_REMOVE_EXPRESSION`);
+  }
+
+  // Non-empty #ag-prism-overlay-portal (shared by other channels) MUST be preserved
+  const sharedPortal = doc.createElement('div');
+  sharedPortal.setAttribute('id', 'ag-prism-overlay-portal');
+  sharedPortal.appendChild(doc.createElement('div'));
+  doc.body.appendChild(sharedPortal);
+  const res2 = vm.runInNewContext(cdp.PRISM_DOCK_REMOVE_EXPRESSION, sandbox);
+  assert.deepEqual({ ...res2 }, { ok: true, status: 'off' });
+  assert.ok(doc.getElementById('ag-prism-overlay-portal'), 'non-empty #ag-prism-overlay-portal must be preserved');
+});
+
+test('2. File & CSS hygiene for vendor/prism-dock/* and src/channels/builders-prism-dock.cjs', () => {
+  assert.ok(fs.existsSync(BUILDER_FILE), 'src/channels/builders-prism-dock.cjs must exist');
+  const vendorFiles = fs.readdirSync(VENDOR_DOCK_DIR, { withFileTypes: true })
+    .filter((d) => d.isFile())
+    .map((d) => path.join(VENDOR_DOCK_DIR, d.name))
+    .sort();
+  assert.ok(vendorFiles.length > 0, 'vendor/prism-dock must contain files');
+
+  const allFiles = [...vendorFiles, BUILDER_FILE];
+  assertFileHygiene(allFiles);
+
+  let cssCount = 0;
+  for (const fp of allFiles) {
+    const rel = path.relative(ROOT, fp).replace(/\\/g, '/');
+    const buf = fs.readFileSync(fp);
+    assert.ok(buf.length <= 40960, `${rel} size ${buf.length} B must be <= 40,960 B`);
+    const text = buf.toString('utf8');
+    const lines = text.endsWith('\n') ? text.split('\n').length - 1 : text.split('\n').length;
+    assert.ok(lines <= 800, `${rel} lines ${lines} must be <= 800`);
+    assert.equal(DOM_SINK_RE.test(text), false, `${rel} must contain 0 innerHTML/outerHTML/insertAdjacentHTML`);
+    if (fp.endsWith('.css')) {
+      cssCount += 1;
+      assertCssHygiene(text, rel);
+      assert.deepEqual(findUniversalSelectors(text), [], `${rel} must contain 0 * universal selectors`);
+    }
+  }
+  assert.ok(cssCount >= 3, 'Expected at least 3 CSS files in vendor/prism-dock');
+});
+
+test('3. 9-locale parity, 0 Hanzi in dock-i18n-latin.js, and 0 banned game terms in vendor/prism-dock/*', () => {
+  const cjkPath = path.join(VENDOR_DOCK_DIR, 'dock-i18n-cjk.js');
+  const latinPath = path.join(VENDOR_DOCK_DIR, 'dock-i18n-latin.js');
+  const cjkV2Path = path.join(VENDOR_DOCK_DIR, 'dock-i18n-v2-cjk.js');
+  const latinV2Path = path.join(VENDOR_DOCK_DIR, 'dock-i18n-v2-latin.js');
+  const latinSrc = fs.readFileSync(latinPath, 'utf8');
+  const latinV2Src = fs.readFileSync(latinV2Path, 'utf8');
+  assert.equal(CJK_RE.test(latinSrc), false, 'dock-i18n-latin.js must have 0 Hanzi');
+  assert.equal(CJK_RE.test(latinV2Src), false, 'dock-i18n-v2-latin.js must have 0 Hanzi');
+
+  const box = {};
+  box.window = box;
+  box.globalThis = box;
+  const ctx = vm.createContext(box);
+  vm.runInContext(fs.readFileSync(cjkPath, 'utf8'), ctx, { filename: cjkPath });
+  vm.runInContext(latinSrc, ctx, { filename: latinPath });
+  vm.runInContext(fs.readFileSync(cjkV2Path, 'utf8'), ctx, { filename: cjkV2Path });
+  vm.runInContext(latinV2Src, ctx, { filename: latinV2Path });
+
+  const packs = box.__agPrismDockI18n?.packs;
+  assert.ok(packs && typeof packs === 'object', '__agPrismDockI18n.packs must be populated');
+  const enKeys = Object.keys(packs.en || {}).sort();
+  assert.ok(enKeys.length > 0, 'en pack must be non-empty');
+
+  for (const loc of CANONICAL_9_LOCALES) {
+    assert.ok(packs[loc] && typeof packs[loc] === 'object', `missing locale pack: ${loc}`);
+    assert.deepEqual(Object.keys(packs[loc]).sort(), enKeys, `locale ${loc} key parity mismatch vs en`);
+    for (const k of enKeys) {
+      assert.equal(typeof packs[loc][k], 'string', `${loc}.${k} must be a string`);
+      assert.ok(packs[loc][k].trim().length > 0, `${loc}.${k} must be non-empty`);
+    }
+  }
+
+  for (const name of fs.readdirSync(VENDOR_DOCK_DIR)) {
+    const fp = path.join(VENDOR_DOCK_DIR, name);
+    if (!fs.statSync(fp).isFile()) continue;
+    assert.equal(BANNED_TERM_RE.test(fs.readFileSync(fp, 'utf8')), false, `vendor/prism-dock/${name} banned term`);
+  }
+
+  // Verify dock-wp-gallery.js embedded 9-locale I18N parity & 0 Hanzi in non-CJK locales
+  const galBox = {};
+  galBox.window = galBox;
+  galBox.globalThis = galBox;
+  const galPath = path.join(VENDOR_DOCK_DIR, 'dock-wp-gallery.js');
+  vm.runInContext(fs.readFileSync(galPath, 'utf8'), vm.createContext(galBox), { filename: galPath });
+  const galI18n = galBox.__agPrismDockWpGallery?.I18N;
+  assert.ok(galI18n && typeof galI18n === 'object', 'dock-wp-gallery.js must export I18N');
+  assert.equal('yue' in galI18n, false, 'dock-wp-gallery.js I18N must not include standalone yue');
+  const galEnKeys = Object.keys(galI18n.en || {}).sort();
+  assert.ok(galEnKeys.length >= 20, 'dock-wp-gallery.js I18N en keys must be populated');
+  const NON_CJK = new Set(['en', 'ko', 'es', 'fr', 'de', 'tr']);
+  for (const loc of CANONICAL_9_LOCALES) {
+    assert.ok(galI18n[loc] && typeof galI18n[loc] === 'object', `dock-wp-gallery missing locale: ${loc}`);
+    assert.deepEqual(Object.keys(galI18n[loc]).sort(), galEnKeys, `dock-wp-gallery ${loc} key parity mismatch vs en`);
+    for (const k of galEnKeys) {
+      assert.equal(typeof galI18n[loc][k], 'string', `dock-wp-gallery ${loc}.${k} must be a string`);
+      assert.ok(galI18n[loc][k].trim().length > 0, `dock-wp-gallery ${loc}.${k} must be non-empty`);
+      if (NON_CJK.has(loc)) {
+        assert.equal(CJK_RE.test(galI18n[loc][k]), false, `dock-wp-gallery ${loc}.${k} must have 0 Hanzi`);
+      }
+    }
+  }
+
+  // Verify dock-bridges.js alias translation resolves sub-module namespace keys to zh-CN without falling back to English
+  vm.runInContext(fs.readFileSync(path.join(VENDOR_DOCK_DIR, 'dock-bridges.js'), 'utf8'), ctx);
+  const trZh = box.__agPrismDockBridges.createTranslator({ lang: 'zh-CN', config: { language: 'zh-CN' } });
+  assert.equal(trZh('dock.sys.subManage'), packs['zh-CN'].sysSubManage);
+  assert.equal(trZh('wallpaper.directorMood'), packs['zh-CN'].wpOpticsMood);
+  assert.equal(trZh('dock.ai.hostBridgeTitle'), packs['zh-CN'].aiHostBridgeTitle);
+  assert.equal(trZh('dock.common.save'), '保存');
+});
+
+test('4. Runtime Shadow DOM integration: trigger mount, shortcuts, pin, hidden tabs search, ghost slider, managed hide', async () => {
+  const { doc, sandbox, toolbar, overviewBtn, auxSplit, settingPatches, dockCalls, advanceTimersBy } = createDockTestEnv();
+  const dock = sandbox.__agPrismDock;
+  assert.ok(dock && typeof dock.open === 'function', '__agPrismDock must mount on sandbox');
+
+  const hostEl = doc.querySelector('[data-testid="ag-prism-dock-host"]');
+  assert.ok(hostEl && hostEl.shadowRoot, 'dock host must attach open Shadow DOM');
+  const shadow = hostEl.shadowRoot;
+  const dockEl = shadow.querySelector('.prism-dock');
+  assert.ok(dockEl, 'Shadow DOM must contain .prism-dock');
+
+  // 4a) Trigger button mounts BEFORE toggle-overview-panel with data-ag-no-i18n="1"
+  const triggerBtn = toolbar.querySelector('[data-testid="ag-prism-dock-trigger"]');
+  assert.ok(triggerBtn, 'trigger button must mount in pane-titlebar-toolbar');
+  assert.equal(triggerBtn.getAttribute('data-ag-no-i18n'), '1');
+  assert.ok(toolbar.children.indexOf(triggerBtn) < toolbar.children.indexOf(overviewBtn));
+
+  // 4b) Alt+Shift+P and CustomEvent('ag-prism-open-dock') open dock; Escape closes it
+  assert.equal(dock.getState().open, false);
+  sandbox.dispatchEvent({ type: 'keydown', altKey: true, shiftKey: true, ctrlKey: false, metaKey: false, code: 'KeyP', key: 'P' });
+  assert.equal(dock.getState().open, true);
+  assert.equal(dockEl.classList.contains('is-closed'), false);
+  sandbox.dispatchEvent({ type: 'keydown', key: 'Escape', code: 'Escape' });
+  assert.equal(dock.getState().open, false);
+  assert.equal(dockEl.classList.contains('is-closed'), true);
+
+  sandbox.dispatchEvent(new sandbox.CustomEvent('ag-prism-open-dock', { detail: { tab: 'appearance' } }));
+  assert.equal(dock.getState().open, true);
+  sandbox.dispatchEvent({ type: 'keydown', key: 'Escape', code: 'Escape' });
+  assert.equal(dock.getState().open, false);
+
+  // 4c) Pin button toggles layout between overlay & pinned and patches prismDockPinned
+  dock.open();
+  assert.equal(dock.getState().layout, 'overlay');
+  assert.equal(hostEl.getAttribute('data-dock-layout'), 'overlay');
+  const pinBtn = shadow.querySelector('[data-dock-action="pin"]');
+  assert.ok(pinBtn, 'pin button must exist');
+  pinBtn.click();
+  assert.equal(dock.getState().layout, 'pinned');
+  assert.equal(hostEl.getAttribute('data-dock-layout'), 'pinned');
+  assert.equal(hostEl.parentNode, auxSplit);
+  assert.deepEqual(
+    { key: settingPatches.at(-1)?.key, value: settingPatches.at(-1)?.value },
+    { key: 'prismDockPinned', value: true }
+  );
+
+  pinBtn.click();
+  assert.equal(dock.getState().layout, 'overlay');
+  assert.equal(hostEl.getAttribute('data-dock-layout'), 'overlay');
+  assert.equal(hostEl.parentNode?.id, 'ag-prism-overlay-portal');
+  assert.deepEqual(
+    { key: settingPatches.at(-1)?.key, value: settingPatches.at(-1)?.value },
+    { key: 'prismDockPinned', value: false }
+  );
+
+  // 4d) hiddenDockTabs="wallpaper,ai" hides rail buttons, search penetrates & re-enable calls module-enable
+  dock.sync({ hiddenDockTabs: 'wallpaper,ai' });
+  assert.equal(shadow.querySelector('.rail-btn[data-tab="wallpaper"]').hidden, true);
+  assert.equal(shadow.querySelector('.rail-btn[data-tab="ai"]').hidden, true);
+  assert.equal(shadow.querySelector('.rail-btn[data-tab="appearance"]').hidden, false);
+
+  const searchInput = shadow.querySelector('.dock-search-input');
+  searchInput.value = 'opacity';
+  searchInput.dispatchEvent({ type: 'input', target: searchInput });
+  advanceTimersBy(65);
+  const reenableBtn = shadow.querySelector('[data-reenable-module="wallpaper"]');
+  assert.ok(reenableBtn, 'search must penetrate disabled wallpaper module and show re-enable button');
+  reenableBtn.click();
+  await new Promise((r) => setImmediate(r));
+  assert.ok(dockCalls.some((c) => c.action === 'module-enable' && c.payload?.moduleId === 'wallpaper'));
+  assert.equal(shadow.querySelector('.rail-btn[data-tab="wallpaper"]').hidden, false);
+
+  // 4e) Ghost slider deadzone (4px) + 120ms timer adds .is-ghosting and pointerup clears it
+  dock.switchTab('wallpaper', 'optics');
+  const rangeEl = shadow.querySelector('[data-testid="prism-wp-slider-opacity"]');
+  assert.ok(rangeEl, 'wallpaper optics ghost slider must render');
+  rangeEl.dispatchEvent({ type: 'pointerdown', clientX: 100, clientY: 100 });
+  rangeEl.dispatchEvent({ type: 'pointermove', clientX: 103, clientY: 100 });
+  advanceTimersBy(200);
+  assert.equal(dockEl.classList.contains('is-ghosting'), false, 'movement < 4px must stay within deadzone');
+
+  rangeEl.dispatchEvent({ type: 'pointermove', clientX: 105, clientY: 100 });
+  advanceTimersBy(100);
+  assert.equal(dockEl.classList.contains('is-ghosting'), false, 'must wait for 120ms ghost delay');
+  advanceTimersBy(25);
+  assert.equal(dockEl.classList.contains('is-ghosting'), true, 'movement >= 4px + 120ms must add .is-ghosting');
+
+  rangeEl.dispatchEvent({ type: 'pointerup' });
+  advanceTimersBy(180);
+  assert.equal(dockEl.classList.contains('is-ghosting'), false, 'pointerup must clear .is-ghosting');
+
+  // 4f) Tab 6 about renders managed-hide hooks and AGY_DOCK_MANAGED_HIDE_CSS hides them
+  dock.switchTab('system', 'about');
+  assert.ok(shadow.querySelector('[data-ag-prism-managed-hide="update"]'));
+  assert.ok(shadow.querySelector('[data-ag-prism-managed-hide="uninstall"]'));
+  assertCssHygiene(AGY_DOCK_MANAGED_HIDE_CSS, 'AGY_DOCK_MANAGED_HIDE_CSS');
+  assert.ok(
+    AGY_DOCK_MANAGED_HIDE_CSS.includes('[data-ag-prism-managed-hide=update]') &&
+      AGY_DOCK_MANAGED_HIDE_CSS.includes('[data-ag-prism-managed-hide=uninstall]') &&
+      AGY_DOCK_MANAGED_HIDE_CSS.includes('display:none!important')
+  );
+
+  dock.destroy();
+});
+
+test('5. Stage 4 frontend regressions: P0-2 mascot modal, P0-3 openModal error retention, P1-5 lifecycle, P1-6 rerender, P1-8 polish & AGY Dock guard', async () => {
+  const { doc, sandbox, dockCalls, advanceTimersBy } = createDockTestEnv();
+  // Enable 220ms animated close by simulating prefers-reduced-motion: false
+  sandbox.matchMedia = () => ({ matches: false });
+  const prevCall = sandbox.__agPrismDockCall;
+  sandbox.__agPrismDockCall = (raw) => {
+    const req = JSON.parse(raw);
+    if (req.action === 'module-disable') {
+      dockCalls.push(req);
+      const cur = String(sandbox.__agPrismDock?.getState?.()?.config?.hiddenDockTabs || '');
+      const list = cur.split(',').map((s) => s.trim()).filter(Boolean);
+      if (req.payload?.moduleId && !list.includes(req.payload.moduleId)) list.push(req.payload.moduleId);
+      sandbox.__agPrismDockResolve?.(req.id, { ok: true, undoToken: 'undo-mascot-1', config: { hiddenDockTabs: list.join(',') } });
+      return;
+    }
+    if (req.action === 'module-undo') {
+      dockCalls.push(req);
+      const cur = String(sandbox.__agPrismDock?.getState?.()?.config?.hiddenDockTabs || '');
+      const next = cur.split(',').map((s) => s.trim()).filter((s) => s && s !== 'mascot').join(',');
+      sandbox.__agPrismDockResolve?.(req.id, { ok: true, moduleId: 'mascot', enabled: true, config: { hiddenDockTabs: next } });
+      return;
+    }
+    if (req.action === 'repo-command') {
+      dockCalls.push(req);
+      sandbox.__agPrismDockResolve?.(req.id, { ok: true, fromRepo: true });
+      return;
+    }
+    return prevCall(raw);
+  };
+
+  const dock = sandbox.__agPrismDock;
+  const bridges = sandbox.__agPrismDockBridges;
+  const hostEl = doc.querySelector('[data-testid="ag-prism-dock-host"]');
+  const shadow = hostEl.shadowRoot;
+  const dockEl = shadow.querySelector('.prism-dock');
+
+  // P1-8: modifiedPill starts hidden when modifiedCount === 0, un-hides when modified
+  const modPill = shadow.querySelector('.modified-pill');
+  assert.ok(modPill, 'modified-pill must exist');
+  assert.equal(modPill.classList.contains('is-hidden'), true, 'modifiedPill must have .is-hidden at 0 modified');
+  dock.sync({ themeOverride: 'light' });
+  assert.equal(modPill.classList.contains('is-hidden'), false, 'modifiedPill must show when config differs from default');
+  dock.sync({ themeOverride: cdp.DEFAULT_CONFIG.themeOverride || 'auto' });
+
+  // P1-8: renderResetDot uses subtle '\u21ba' button without .dot-core
+  const dot = bridges.renderResetDot(doc, 'themeMode', 'auto', () => {});
+  assert.equal(dot.querySelector('.dot-core'), null, 'reset button must NOT include .dot-core');
+  assert.ok(String(dot.textContent || '').includes('\u21ba'), 'reset button must include \\u21ba');
+
+  // P0-3: openModal keeps modal open and shows .dock-modal-error when onConfirm returns false or rejects
+  const modalLayer = shadow.querySelector('.dock-modal-layer');
+  let failMode = 'false';
+  bridges.openModal(modalLayer, {
+    title: 'Test Modal',
+    body: 'Body text',
+    confirmText: 'Save',
+    cancelText: 'Cancel',
+    async onConfirm() {
+      if (failMode === 'false') return false;
+      if (failMode === 'reject') throw new Error('Validation boom');
+      return true;
+    },
+  }, { doc });
+  assert.equal(modalLayer.hidden, false);
+  const modalBtns = modalLayer.querySelectorAll('button');
+  const confirmBtn = modalLayer.querySelector('.is-primary') || modalBtns[modalBtns.length - 1];
+  assert.ok(confirmBtn, 'modal confirm button must render');
+  confirmBtn.click();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(modalLayer.hidden, false, 'modal must stay open when onConfirm returns false');
+
+  failMode = 'reject';
+  confirmBtn.click();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(modalLayer.hidden, false, 'modal must stay open when onConfirm rejects');
+  const modalErrText = modalLayer.querySelector('.dock-modal-error')?.textContent || '';
+  assert.ok(modalErrText.trim().length > 0, 'modal error banner must show localized human error');
+  assert.equal(modalErrText.includes('Validation boom'), false, 'modal error banner must not leak raw internal Error message');
+
+  failMode = 'pass';
+  confirmBtn.click();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(modalLayer.hidden, true, 'modal must close once onConfirm succeeds');
+
+  // P0-2 & P1-6 (v2.1 Undo-first): Mascot disable takes effect immediately with 6s Undo Toast and 0 blocking modal
+  dock.open();
+  dock.switchTab('mascot');
+  assert.equal(dock.getState().activeTab, 'mascot');
+  const mascotDisableBtn = shadow.querySelector('[data-mascot-disable]') ||
+    Array.from(shadow.querySelectorAll('button')).find((b) => /Disable|停用/.test(b.textContent));
+  assert.ok(mascotDisableBtn, 'mascot disable button must exist');
+  mascotDisableBtn.click();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(modalLayer.hidden, true, 'v2.1 undo-first disable must not block with a confirmation modal');
+  assert.ok(dockCalls.some((c) => c.action === 'module-disable' && c.payload?.moduleId === 'mascot'));
+  assert.equal(shadow.querySelector('.rail-btn[data-tab="mascot"]').hidden, true, 'mascot tab must hide immediately');
+  assert.equal(dock.getState().activeTab, 'appearance', 'hidden activeTab must fall back to appearance');
+  const toastEl = shadow.querySelector('.dock-toast');
+  assert.ok(toastEl, '6s undo toast must render');
+  const toastBtns = toastEl.querySelectorAll('.dock-toast-btn');
+  assert.equal(toastBtns.length, 2, '6s undo toast must expose Undo and Clear Cache actions');
+  const undoToastBtn = toastEl.querySelector('.dock-toast-btn.is-primary');
+  assert.ok(undoToastBtn, 'undo toast primary action button must exist');
+  undoToastBtn.click();
+  await new Promise((r) => setImmediate(r));
+  assert.ok(dockCalls.some((c) => c.action === 'module-undo' && c.payload?.undoToken === 'undo-mascot-1'));
+  assert.equal(shadow.querySelector('.rail-btn[data-tab="mascot"]').hidden, false, 'mascot tab must restore after undo');
+  assert.equal(dock.getState().activeTab, 'mascot', 'undo must restore mascot tab focus');
+
+  // P1-5: Animated close adds .is-closing then .is-closed after 220ms; destroy() closes before dead=true
+  dock.open();
+  dock.switchTab('appearance');
+  assert.equal(dockEl.classList.contains('is-open'), true);
+  dock.close();
+  assert.equal(dockEl.classList.contains('is-closing'), true, 'close() must play .is-closing when reducedMotion=false');
+  advanceTimersBy(230);
+  assert.equal(dockEl.classList.contains('is-closed'), true, 'close() must transition to .is-closed after 220ms');
+
+  dock.open();
+  dock.destroy();
+  assert.equal(dock.getState().open, false, 'destroy() must close dock before setting dead=true');
+  assert.equal(dockEl.classList.contains('is-closed'), true, 'destroy() must close immediately');
+
+  // P1-8: AGY Dock managed short-circuit in callRepo + search filter skips managedHide items
+  sandbox.__agPrismAgyDockManaged = true;
+  const managedDock = dock.createDockShell({ agyDockManaged: true });
+  managedDock.open();
+  const managedShadow = doc.querySelector('[data-testid="ag-prism-dock-host"]').shadowRoot;
+  const repoCallsBefore = dockCalls.filter((c) => c.action === 'repo-command').length;
+  const updRes = await bridges.callRepo('update', {}, sandbox);
+  assert.equal(updRes.ok, false);
+  assert.equal(updRes.managedByAgyDock, true);
+  assert.equal(dockCalls.filter((c) => c.action === 'repo-command').length, repoCallsBefore, 'AGY Dock managed mode must short-circuit callRepo update');
+
+  const searchInput = managedShadow.querySelector('.dock-search-input');
+  searchInput.value = 'uninstall';
+  searchInput.dispatchEvent({ type: 'input', target: searchInput });
+  advanceTimersBy(65);
+  const searchCards = managedShadow.querySelectorAll('.dock-search-card');
+  assert.equal(searchCards.some((c) => /uninstall|卸载|解除安裝/i.test(c.textContent)), false, 'managedHide search items must be hidden when agyDockManaged=true');
+  managedDock.destroy();
+});

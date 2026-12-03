@@ -471,9 +471,9 @@ export function adaptSettingsPanelForAgyDock(sourceText) {
   return text;
 }
 
-const AGY_DOCK_MANAGED_HIDE_CSS =
+export const AGY_DOCK_MANAGED_HIDE_CSS =
   '\n/* AGY Dock managed mode: hide built-in updater & uninstall controls */\n' +
-  '[data-ag-cs-update-row],[data-ag-cs-update-note],[data-ag-cs-update-badge],[data-ag-cs-uninstall],[data-ag-cs-uninstall-box]{display:none!important}\n';
+  '[data-ag-cs-update-row],[data-ag-cs-update-note],[data-ag-cs-update-badge],[data-ag-cs-uninstall],[data-ag-cs-uninstall-box],[data-ag-prism-managed-hide=update],[data-ag-prism-managed-hide=uninstall]{display:none!important}\n';
 
 export function buildAgyPluginManifest({ version, description = AGY_DOCK_DESCRIPTION } = {}) {
   const cleanVer = String(version || '1.0.0').trim().replace(/^v/i, '');
@@ -534,6 +534,12 @@ function transformArchiveFile(normRel, rawBuf, cleanVer) {
   }
   if (normRel === 'style.css') {
     return Buffer.from(rawBuf.toString('utf8') + AGY_DOCK_MANAGED_HIDE_CSS, 'utf8');
+  }
+  if (normRel === 'vendor/prism-dock/dock-components.css') {
+    return Buffer.from(rawBuf.toString('utf8') + '\n[data-ag-prism-managed-hide="update"],[data-ag-prism-managed-hide="uninstall"]{display:none!important}\n', 'utf8');
+  }
+  if (normRel === 'vendor/prism-dock/dock-shell.js') {
+    return Buffer.from('globalThis.__agPrismAgyDockManaged=true;\n' + rawBuf.toString('utf8'), 'utf8');
   }
   if (normRel === 'sidecars/daemon/update-service.mjs') {
     return Buffer.from(createManagedUpdateServiceSource(cleanVer), 'utf8');

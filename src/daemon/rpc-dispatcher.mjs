@@ -2,19 +2,9 @@
 import { OMNI_BINDING } from '../../vendor/omni-viewer/omni-server.mjs';
 import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
 import {
-  METRICS_BINDING,
-  REPO_BINDING,
-  THOUGHT_BINDING,
-  USAGE_BINDING,
-  INLINE_DIFF_BINDING,
-  SIDEBAR_BINDING,
-  WALLPAPER_BINDING,
-  SUGGESTER_BINDING,
-  PARTITIONS_BINDING,
-  WALLPAPER_MAX_PAYLOAD_BYTES,
-  WALLPAPER_ALLOWED_ACTIONS,
-  SUGGESTER_MAX_PAYLOAD_BYTES,
-  SUGGESTER_ALLOWED_ACTIONS,
+  METRICS_BINDING, REPO_BINDING, THOUGHT_BINDING, USAGE_BINDING, INLINE_DIFF_BINDING,
+  SIDEBAR_BINDING, WALLPAPER_BINDING, SUGGESTER_BINDING, PARTITIONS_BINDING, PRISM_DOCK_BINDING,
+  WALLPAPER_MAX_PAYLOAD_BYTES, WALLPAPER_ALLOWED_ACTIONS, SUGGESTER_MAX_PAYLOAD_BYTES, SUGGESTER_ALLOWED_ACTIONS,
 } from './constants.mjs';
 import { serializeJsonForEval, formatJsonArgForEval } from './fs-atomic.mjs';
 import { isAutomatedTestRuntime } from './pid-lock.mjs';
@@ -23,6 +13,15 @@ import { readSafeInlineDiff } from './inline-diff-service.mjs';
 import { deliverPeriodicPickerFullToEntry } from './channel-sync-engine.mjs';
 import { buildMetricsBindingReply } from './metrics-delta.mjs';
 import { handleProjectPartitionsBinding } from './project-partitions-rpc.mjs';
+import { handlePrismDockBinding, REFRESH_DOCK_AI, refreshLlmCacheFromLegacy } from './prism-dock-rpc.mjs';
+import {
+  detectActiveThemeFromConfig, detectActiveSkinFromConfig, deliverWallpaperRuntimeToEntry,
+  deliverWallpaperHudToEntry, dispatchWallpaperUiCommand, broadcastWallpaperConfigToWindows, executeWallpaperRpc,
+} from './wallpaper-studio-server.mjs';
+export {
+  detectActiveThemeFromConfig, detectActiveSkinFromConfig, deliverWallpaperRuntimeToEntry,
+  deliverWallpaperHudToEntry, dispatchWallpaperUiCommand, broadcastWallpaperConfigToWindows, executeWallpaperRpc,
+};
 
 // 统一 Fire-and-Forget 回调派发：强制 returnByValue:false / awaitPromise:false 且表达式末尾 ;void 0，防 V8 Inspector objectId 泄漏
 function sendFireAndForgetEval(session, expr, executionContextId = null, timeoutMs = 0, { rethrow = false } = {}) {
@@ -135,23 +134,35 @@ export function resolveTrustedBroadcastContextId(other) {
   return { ok: true, contextId: other.sidebarHostContextId };
 }
 
+async function reconcileWallpaperOnThemeSetting(rpc, parsed) {
+  const e = parsed.action === 'patch-batch' ? parsed.entries : null;
+  const touches = e ? (Object.hasOwn(e, 'themeOverride') || Object.hasOwn(e, 'skin') || Object.hasOwn(e, 'theme')) : (parsed.key === 'themeOverride' || parsed.key === 'skin' || parsed.key === 'theme');
+  if (!touches) return;
+  const svcs = rpc.channelOrchestrator?.services;
+  if (svcs?._wallpaperStopped) return;
+  const wpSvc = svcs?._lazyWallpaperService || (svcs?._wallpaperServicePromise ? await svcs._wallpaperServicePromise.catch(() => null) : null) || (!svcs ? await rpc.channelOrchestrator?.ensureWallpaperService?.().catch(() => null) : null);
+  if (typeof wpSvc?.reconcileActiveLiveScene !== 'function') return;
+  const cdp = rpc.getCdp?.();
+  const ov = e ? e.themeOverride : (parsed.key === 'themeOverride' ? parsed.value : undefined);
+  const hasSkin = e ? Object.hasOwn(e, 'skin') : parsed.key === 'skin';
+  const cfgOv = cdp?.readConfig?.()?.themeOverride;
+  const det = detectActiveThemeFromConfig(cdp);
+  const baseT = !hasSkin && (!cfgOv || cfgOv === 'auto') && (rpc._lastHostTheme === 'light' || rpc._lastHostTheme === 'dark') ? rpc._lastHostTheme : det;
+  const activeTheme = ov === 'auto' && (parsed.effectiveTheme === 'light' || parsed.effectiveTheme === 'dark') ? parsed.effectiveTheme : baseT;
+  rpc._lastHostTheme = activeTheme;
+  await wpSvc.reconcileActiveLiveScene('theme-change', { activeTheme });
+  const latestCfg = wpSvc.getConfigSync?.(activeTheme);
+  if (latestCfg && typeof latestCfg === 'object') await broadcastWallpaperConfigToWindows(rpc, latestCfg, { excludeEntry: null });
+}
+
 async function handleSettingBinding(rpc, entry, payload, executionContextId) {
   if (typeof payload !== 'string' || payload.length > 8192) return;
   try {
     const parsed = JSON.parse(payload);
     if (!parsed || typeof parsed !== 'object') return;
-    if (parsed.action === 'request-settings-panel') {
-      await rpc.channelOrchestrator.deliverSettingsChannelToEntry(entry, executionContextId);
-      return;
-    }
-    if (parsed.action === 'request-home-studio-panel') {
-      await rpc.channelOrchestrator.deliverHomeStudioChannelToEntry(entry, executionContextId);
-      return;
-    }
-    if (parsed.action === 'request-periodic-picker') {
-      await deliverPeriodicPickerFullToEntry(rpc.channelOrchestrator, entry, executionContextId);
-      return;
-    }
+    if (parsed.action === 'request-settings-panel') { await rpc.channelOrchestrator.deliverSettingsChannelToEntry(entry, executionContextId); return; }
+    if (parsed.action === 'request-home-studio-panel') { await rpc.channelOrchestrator.deliverHomeStudioChannelToEntry(entry, executionContextId); return; }
+    if (parsed.action === 'request-periodic-picker') { await deliverPeriodicPickerFullToEntry(rpc.channelOrchestrator, entry, executionContextId); return; }
     const updated =
       parsed.action === 'patch-batch' && parsed.entries && typeof parsed.entries === 'object'
         ? rpc.channelOrchestrator.updateConfigBatch(parsed.entries)
@@ -160,7 +171,10 @@ async function handleSettingBinding(rpc, entry, payload, executionContextId) {
       if (entry && Number.isSafeInteger(parsed.clientEpoch) && parsed.clientEpoch > 0) {
         entry.pendingAckEpoch = parsed.clientEpoch;
       }
+      const mode = parsed.action === 'patch-batch' ? parsed.entries?.thoughtTranslate : parsed.key === 'thoughtTranslate' ? parsed.value : undefined;
+      if (mode !== undefined) refreshLlmCacheFromLegacy(rpc, mode);
       await rpc.invokeBroadcastConfigRefresh();
+      await reconcileWallpaperOnThemeSetting(rpc, parsed);
     }
   } catch {}
 }
@@ -256,7 +270,8 @@ async function handleThoughtBinding(rpc, entry, payload, executionContextId) {
   let result;
   try {
     const svc = await rpc.channelOrchestrator.ensureThoughtService();
-    if (action === 'get-config') {
+    if (!svc) result = { ok: false, error: 'thought_service_unavailable' };
+    else if (action === 'get-config') {
       result = svc.getSanitizedConfig();
     } else if (action === 'save-config') {
       result = svc.saveConfig(input);
@@ -365,16 +380,18 @@ async function handleThoughtBinding(rpc, entry, payload, executionContextId) {
   } catch (err) {
     result = { ok: false, error: sanitizeSecretText(err?.message || err) };
   }
-
+  const saved = action === 'save-config' && result?.ok;
+  if (saved) refreshLlmCacheFromLegacy(rpc);
   if (!entry.session.closed) {
     const safeId = Number(reqId) | 0;
     const payloadExpr = formatJsonArgForEval(result);
     const resolveExpr = `window.__agPrismThoughtResolve && window.__agPrismThoughtResolve(${safeId}, ${payloadExpr})`;
     await sendFireAndForgetEval(entry.session, resolveExpr, executionContextId);
   }
-  if (action === 'save-config' && result && result.ok) {
-    const selfNotifyExpr = '(() => { try { window.__agPrismSuggesterSettingsUi?.reloadProfiles?.(); } catch {} try { window.__agPrismSuggester?.sync?.(); } catch {} })()';
-    const peerNotifyExpr = "(() => { try { window.__agPrismSuggesterSettingsUi?.reloadProfiles?.(); } catch {} try { window.__agPrismSuggester?.sync?.(); } catch {} try { const sec = document.getElementById?.('ag-cs-settings-sec') || document.getElementById?.('ag-prism-settings-sec'); sec?.__prismThoughtUiHandle?.reloadConfig?.(); } catch {} })()";
+  if (saved) {
+    const sync = "try { window.__agPrismSuggesterSettingsUi?.reloadProfiles?.(); window.__agPrismSuggester?.sync?.(); } catch {}";
+    const selfNotifyExpr = `(() => { ${sync} ${REFRESH_DOCK_AI} })()`;
+    const peerNotifyExpr = `(() => { ${sync} ${REFRESH_DOCK_AI} try { (document.getElementById?.('ag-cs-settings-sec') || document.getElementById?.('ag-prism-settings-sec'))?.__prismThoughtUiHandle?.reloadConfig?.(); } catch {} })()`;
     const notifyTasks = [];
     if (!entry.session.closed) {
       notifyTasks.push(sendFireAndForgetEval(entry.session, selfNotifyExpr, executionContextId, 2000));
@@ -396,20 +413,19 @@ async function handleUsageBinding(rpc, entry, payload, executionContextId) {
   const reqId = parsed && Number.isSafeInteger(parsed.id) ? parsed.id : null;
   if (reqId === null) return;
   const tel = rpc.telemetrySubsystem;
-  tel.beginActivity();
-  let result;
-  try {
-    const reqScopeKey = typeof parsed.scopeKey === 'string' && parsed.scopeKey.trim() ? parsed.scopeKey.trim() : '';
-    result = await tel.fetchUsageRollupBatch(parsed.items, {
-      action: parsed.action || 'fetch-batch',
-      includeSummaries: Boolean(parsed.includeSummaries),
-      entry,
-      ...(reqScopeKey ? { scopeKey: reqScopeKey } : {}),
-    });
-  } catch (err) {
-    result = { ok: false, error: sanitizeSecretText(err?.message || err), records: [] };
-  } finally {
-    tel.endActivity();
+  const cfg = rpc.getCdp?.()?.readConfig?.() || {};
+  let result = { ok: true, disabled: true, usage: null };
+  if (cfg.telemetryModule !== 'off' && cfg.telemetryModule !== false && !tel.isDisabled?.(cfg)) {
+    tel.beginActivity();
+    try {
+      const scopeKey = typeof parsed.scopeKey === 'string' ? parsed.scopeKey.trim() : '';
+      result = await tel.fetchUsageRollupBatch(parsed.items, {
+        action: parsed.action || 'fetch-batch', includeSummaries: Boolean(parsed.includeSummaries), entry,
+        ...(scopeKey ? { scopeKey } : {}),
+      });
+    } catch (err) {
+      result = { ok: false, error: sanitizeSecretText(err?.message || err), records: [] };
+    } finally { tel.endActivity(); }
   }
   if (!entry.session.closed) {
     const safeId = Number(reqId) | 0;
@@ -559,7 +575,7 @@ async function handleWallpaperBinding(rpc, entry, payload, executionContextId) {
   const reqId = Number.isSafeInteger(parsed.id) && parsed.id >= 0 ? parsed.id : null;
   if (reqId === null) return;
   const action = typeof parsed.action === 'string' ? parsed.action.trim() : '';
-  if (!WALLPAPER_ALLOWED_ACTIONS.has(action)) {
+  if (action !== 'set-theme' && !WALLPAPER_ALLOWED_ACTIONS.has(action)) {
     const errRes = { ok: false, error: `Unknown wallpaper action: ${action || 'empty'}` };
     if (checkCtx()) {
       const safeId = Number(reqId) | 0;
@@ -572,40 +588,20 @@ async function handleWallpaperBinding(rpc, entry, payload, executionContextId) {
     parsed.payload && typeof parsed.payload === 'object' && !Array.isArray(parsed.payload)
       ? parsed.payload
       : parsed.input && typeof parsed.input === 'object' && !Array.isArray(parsed.input)
-      ? parsed.input
-      : {};
+        ? parsed.input
+        : {};
 
-  let result;
-  let svc = null;
-  try {
-    svc = await rpc.channelOrchestrator.ensureWallpaperService();
-    result = !svc || typeof svc.handleAction !== 'function'
-      ? { ok: false, error: 'wallpaper_service_unavailable' }
-      : await svc.handleAction(action, actionPayload);
-  } catch (err) {
-    result = { ok: false, error: sanitizeSecretText(err?.message || err) };
-  }
+  const result = await rpc.executeWallpaperRpc(action, actionPayload, {
+    entry,
+    executionContextId,
+    broadcastAll: true,
+  });
 
   if (checkCtx()) {
     const safeId = Number(reqId) | 0;
     const payloadExpr = formatJsonArgForEval(result);
     const resolveExpr = `(() => { const r = ${payloadExpr}; if (typeof window.__agPrismWallpaperResolve === 'function') window.__agPrismWallpaperResolve(${safeId}, r); else if (window.__agPrismWallpaperBridge && typeof window.__agPrismWallpaperBridge.resolve === 'function') window.__agPrismWallpaperBridge.resolve(${safeId}, r); })()`;
     await sendFireAndForgetEval(entry.session, resolveExpr, executionContextId);
-  }
-
-  if (result && result.ok && (action === 'save-config' || action === 'pick-media' || action === 'clear-media')) {
-    let latestCfg = result.config || null;
-    if (!latestCfg && svc && typeof svc.getConfigSync === 'function') {
-      try { latestCfg = svc.getConfigSync(); } catch {}
-    }
-    if (latestCfg && typeof latestCfg === 'object') {
-      const syncExpr = `window.__agPrismWallpaper?.applyConfig?.(${serializeJsonForEval(latestCfg)})`;
-      for (const other of rpc.sessionRegistry.sessions.values()) {
-        if (!other || other === entry || other.wallpaperSkipped) continue;
-        if (!isTrustedHostContext(other, other.sidebarHostContextId, null, { requireTrackedFrames: true })) continue;
-        void sendFireAndForgetEval(other.session, syncExpr, other.sidebarHostContextId, 2000);
-      }
-    }
   }
   return result;
 }
@@ -654,6 +650,8 @@ async function handleSuggesterBinding(rpc, entry, payload, executionContextId) {
   } catch (err) {
     result = { ok: false, error: sanitizeSecretText(err?.message || err) };
   }
+  const saved = action === 'save-config' && result?.ok;
+  if (saved) refreshLlmCacheFromLegacy(rpc);
 
   if (checkCtx()) {
     const safeId = Number(reqId) | 0;
@@ -663,7 +661,7 @@ async function handleSuggesterBinding(rpc, entry, payload, executionContextId) {
   }
 
   const shouldBroadcastSync =
-    (action === 'save-config' && Boolean(result && result.ok)) ||
+    saved ||
     (action === 'test-connection' && Boolean(Array.isArray(actionPayload?.profiles) || (result && result.ok)));
   if (shouldBroadcastSync) {
     let syncConfig = result?.config && typeof result.config === 'object' ? result.config : null;
@@ -686,8 +684,8 @@ async function handleSuggesterBinding(rpc, entry, payload, executionContextId) {
       : '';
     const thoughtReloadStmt =
       "try { const sec = document.getElementById?.('ag-cs-settings-sec') || document.getElementById?.('ag-prism-settings-sec'); sec?.__prismThoughtUiHandle?.reloadConfig?.(); } catch {}";
-    const selfSyncExpr = `(() => { ${thoughtReloadStmt} ${applyStmt} })()`;
-    const peerSyncExpr = `(() => { ${applyStmt} try { window.__agPrismSuggesterSettingsUi?.reloadProfiles?.(); } catch {} ${thoughtReloadStmt} })()`;
+    const selfSyncExpr = `(() => { ${thoughtReloadStmt} ${applyStmt} ${saved ? REFRESH_DOCK_AI : ''} })()`;
+    const peerSyncExpr = `(() => { ${applyStmt} try { window.__agPrismSuggesterSettingsUi?.reloadProfiles?.(); } catch {} ${thoughtReloadStmt} ${saved ? REFRESH_DOCK_AI : ''} })()`;
     const broadcastTasks = [];
     if (checkCtx()) {
       broadcastTasks.push(sendFireAndForgetEval(entry.session, selfSyncExpr, executionContextId, 2000));
@@ -705,6 +703,7 @@ async function handleSuggesterBinding(rpc, entry, payload, executionContextId) {
 
 const PARTITIONS_RPC_HELPERS = Object.freeze({ isTrustedHostContext, resolveTrustedBroadcastContextId, sendFireAndForgetEval });
 const dispatchProjectPartitionsBinding = (rpc, entry, payload, ctxId) => handleProjectPartitionsBinding(rpc, entry, payload, ctxId, PARTITIONS_RPC_HELPERS);
+const dispatchPrismDockBinding = (rpc, entry, payload, ctxId) => handlePrismDockBinding(rpc, entry, payload, ctxId, PARTITIONS_RPC_HELPERS);
 
 const STATIC_BINDING_TABLE = Object.freeze({
   [REPO_BINDING]: handleRepoBinding,
@@ -717,19 +716,14 @@ const STATIC_BINDING_TABLE = Object.freeze({
   [WALLPAPER_BINDING]: handleWallpaperBinding,
   [SUGGESTER_BINDING]: handleSuggesterBinding,
   [PARTITIONS_BINDING]: dispatchProjectPartitionsBinding,
+  [PRISM_DOCK_BINDING]: dispatchPrismDockBinding,
 });
 
 export class RpcDispatcher {
   constructor({
-    getCdp = () => null,
-    sessionRegistry = null,
-    channelOrchestrator = null,
-    telemetrySubsystem = null,
-    updateStorageSubsystem = null,
-    invokeExecuteRepoAction = null,
-    invokeBroadcastConfigRefresh = null,
-    invokeEnsureMainFrameId = null,
-    clock = null,
+    getCdp = () => null, sessionRegistry = null, channelOrchestrator = null, telemetrySubsystem = null,
+    updateStorageSubsystem = null, invokeExecuteRepoAction = null, invokeBroadcastConfigRefresh = null,
+    invokeEnsureMainFrameId = null, invokeVerifyAndHealEntry = null, clock = null,
   } = {}) {
     this._getCdp = getCdp;
     this.sessionRegistry = sessionRegistry;
@@ -739,12 +733,14 @@ export class RpcDispatcher {
     this._invokeExecuteRepoAction = invokeExecuteRepoAction;
     this._invokeBroadcastConfigRefresh = invokeBroadcastConfigRefresh;
     this._invokeEnsureMainFrameId = invokeEnsureMainFrameId;
+    this._invokeVerifyAndHealEntry = invokeVerifyAndHealEntry;
     this._now = typeof clock?.now === 'function' ? clock.now : Date.now;
     this._setTimeout = typeof clock?.setTimeout === 'function' ? clock.setTimeout : setTimeout;
     this._clearTimeout = typeof clock?.clearTimeout === 'function' ? clock.clearTimeout : clearTimeout;
   }
 
   getCdp() { return this._getCdp(); }
+  resolveTrustedBroadcastContextId(other) { return resolveTrustedBroadcastContextId(other); }
 
   invokeExecuteRepoAction(payload) {
     if (typeof this._invokeExecuteRepoAction === 'function') return this._invokeExecuteRepoAction(payload);
@@ -760,6 +756,15 @@ export class RpcDispatcher {
     if (typeof this._invokeEnsureMainFrameId === 'function') return this._invokeEnsureMainFrameId(entry, timeoutMs, retries);
     return this.sessionRegistry.ensureMainFrameId(entry, timeoutMs, retries);
   }
+
+  invokeVerifyAndHealEntry(entry, force = false) {
+    return typeof this._invokeVerifyAndHealEntry === 'function' ? this._invokeVerifyAndHealEntry(entry, force) : this.channelOrchestrator?.verifyAndHealEntry?.(entry, force);
+  }
+  deliverWallpaperRuntimeToEntry(e, ctx) { return deliverWallpaperRuntimeToEntry(this, e, ctx); }
+  deliverWallpaperHudToEntry(e, ctx, opts) { return deliverWallpaperHudToEntry(this, e, ctx, opts); }
+  dispatchWallpaperUiCommand(cmd, opts) { return dispatchWallpaperUiCommand(this, cmd, opts); }
+  broadcastWallpaperConfigToWindows(cfg, opts) { return broadcastWallpaperConfigToWindows(this, cfg, opts); }
+  executeWallpaperRpc(action, payload, opts) { return executeWallpaperRpc(this, action, payload, opts); }
 
   async handleBindingCall(entry, { name, payload, executionContextId }) {
     if (!isTrustedMainFrameBindingCall(entry, executionContextId)) {

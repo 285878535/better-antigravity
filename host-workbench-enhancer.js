@@ -269,6 +269,7 @@
     let openOutlineRaf = 0;
     let pendingOpenRail = null;
     let foldFeedbackTimer = 0;
+    let deferredThemeTimer = null;
     const sonarTimers = new Set();
 
     // Dedicated timer/rAF sets for non-Diff animations (strictly decoupled from Channel 6 Inline Diff)
@@ -503,12 +504,9 @@
     };
 
     function syncSidecarThemeBridge(forceSample = false) {
-      if (isDead() || !doc) return;
+      if (isDead() || !doc || doc.documentElement?.classList?.contains?.('no-transitions')) return;
       const iframes = querySidecarIframes();
-      if (!iframes.length) {
-        if (forceSample) sampleRootTheme(true);
-        return;
-      }
+      if (!iframes.length) { if (forceSample) sampleRootTheme(true); return; }
       pruneUnsubs(iframeUnsubscribers, false, boundIframes);
       const bus = getDomBus();
       if (!bus?.observeSize) ensureSharedRo();
@@ -516,37 +514,20 @@
       for (const frame of iframes) {
         if (!boundIframes.has(frame) && frame.addEventListener) {
           boundIframes.add(frame);
-          const onLoad = () => {
-            iframePushedSig.delete(frame);
-            pushIfVis(frame, true);
-          };
+          const onLoad = () => { iframePushedSig.delete(frame); pushIfVis(frame, true); };
           frame.addEventListener('load', onLoad);
           let offSize = null;
-          if (bus?.observeSize) {
-            try { offSize = bus.observeSize(frame, (sz) => onIframeResizeEntry(frame, { width: sz.width, height: sz.height })); } catch {}
-          } else {
-            try { iframeRo?.observe?.(frame); } catch {}
-          }
+          if (bus?.observeSize) { try { offSize = bus.observeSize(frame, (sz) => onIframeResizeEntry(frame, { width: sz.width, height: sz.height })); } catch {} }
+          else { try { iframeRo?.observe?.(frame); } catch {} }
           iframeUnsubscribers.push({
             el: frame,
-            unsub: () => {
-              iframeSizeCache.delete(frame);
-              try { frame.removeEventListener('load', onLoad); } catch {}
-              try { if (offSize) offSize(); else iframeRo?.unobserve?.(frame); } catch {}
-            },
+            unsub: () => { iframeSizeCache.delete(frame); try { frame.removeEventListener('load', onLoad); } catch {} try { if (offSize) offSize(); else iframeRo?.unobserve?.(frame); } catch {} },
           });
         }
         if (!isIframeHidden(frame)) vis.push(frame);
       }
-      if (!vis.length) {
-        if (forceSample) sampleRootTheme(true);
-        return;
-      }
-      const need =
-        forceSample ||
-        !cachedThemeSample ||
-        cachedAttrKey !== readRootAttrKey() ||
-        vis.some((f) => iframePushedSig.get(f) !== cachedThemeSample.sig);
+      if (!vis.length) { if (forceSample) sampleRootTheme(true); return; }
+      const need = forceSample || !cachedThemeSample || cachedAttrKey !== readRootAttrKey() || vis.some((f) => iframePushedSig.get(f) !== cachedThemeSample.sig);
       const sample = need ? sampleRootTheme(forceSample) : cachedThemeSample;
       if (sample) for (const f of vis) pushThemeToIframe(f, sample, false);
     }
@@ -558,14 +539,11 @@
         if (outlineFoldBtn && !foldFeedbackTimer) outlineFoldBtn.textContent = ui.foldSteps;
         qa(doc, S_TRIG).forEach((b) => setA(b, 'aria-label', ui.outlineBtn || 'Outline'));
       });
-      if (outlineOpen) {
-        renderOutlinePopover();
-      } else if (outlinePopover && outlineListEl) {
-        renderOutlineListOnly();
-      }
+      if (outlineOpen) renderOutlinePopover();
+      else if (outlinePopover && outlineListEl) renderOutlineListOnly();
     }
 
-    function onThemeChange(force = true) {
+    function flushThemeChangeNow(force) {
       if (isDead()) return;
       lastSyncedLang = String(getLang() || '');
       if (force) iframePushedSig = new WeakMap();
@@ -573,14 +551,20 @@
       refreshCodeFoldLabels();
       refreshOutlineLocaleTexts();
       syncSidebarOverflowTools();
-      try {
-        win?.__agPrismInlineDiff?.sync?.(getConfig(), {
-          t: tFn,
-          getLang,
-          runGuardedMut: mut,
-          setAttrIfChanged: setA,
-        });
-      } catch {}
+      try { win?.__agPrismInlineDiff?.sync?.(getConfig(), { t: tFn, getLang, runGuardedMut: mut, setAttrIfChanged: setA }); } catch {}
+    }
+
+    function onThemeChange(force = true) {
+      if (isDead()) return;
+      deferredThemeTimer = cTO(deferredThemeTimer);
+      if (doc?.documentElement?.classList?.contains?.('no-transitions')) {
+        deferredThemeTimer = setTimeout(() => {
+          deferredThemeTimer = 0;
+          if (!isDead()) (win?.requestIdleCallback ? win.requestIdleCallback(() => flushThemeChangeNow(force), { timeout: 240 }) : flushThemeChangeNow(force));
+        }, 380);
+        return;
+      }
+      flushThemeChangeNow(force);
     }
 
     // ── 2. Code Block Sticky Header & Manual Fold (>= 48 Lines) ────────────
@@ -590,37 +574,24 @@
       if (!isElementLike(card) || tagU(card) !== 'DIV') return null;
       const kids = card.children;
       if (!kids || kids.length < 2) return null;
-      const header = kids[0];
-      const body = kids[1];
+      const header = kids[0], body = kids[1];
       if (!isElementLike(header) || !isElementLike(body)) return null;
-      const hdrCls = String(header.className || '');
-      const hasHeaderShape =
-        hdrCls.includes('border-b') ||
-        hdrCls.includes('justify-between') ||
-        Boolean(header.querySelector?.('button'));
-      if (!hasHeaderShape) return null;
+      const hc = String(header.className || '');
+      if (!hc.includes('border-b') && !hc.includes('justify-between') && !header.querySelector?.('button')) return null;
       return { card, header, body };
     }
 
     function countCodeLines(bodyEl) {
       if (!bodyEl) return 0;
-      if (typeof bodyEl.querySelectorAll === 'function') {
-        const lineNodes = bodyEl.querySelectorAll('.code-line');
-        if (lineNodes && lineNodes.length > 0) return lineNodes.length;
-      }
-      const rawText = String(bodyEl.textContent || '');
-      const len = rawText.length;
-      const cached = codeLineCache.get(bodyEl);
+      const ln = bodyEl.querySelectorAll?.('.code-line');
+      if (ln?.length > 0) return ln.length;
+      const rawText = String(bodyEl.textContent || ''), len = rawText.length, cached = codeLineCache.get(bodyEl);
       if (cached && cached.textLen === len) return cached.lineCount;
       let count = 0;
       const end = len > 0 && rawText.charCodeAt(len - 1) === 10 ? len - 1 : len;
       if (end > 0) {
         count = 1;
-        let pos = 0;
-        while ((pos = rawText.indexOf('\n', pos)) !== -1 && pos < end) {
-          count += 1;
-          pos += 1;
-        }
+        for (let pos = 0; (pos = rawText.indexOf('\n', pos)) !== -1 && pos < end; pos += 1) count += 1;
       }
       codeLineCache.set(bodyEl, { textLen: len, lineCount: count });
       return count;
@@ -1161,10 +1132,10 @@ const isOvVis = (el) => !!(el && el.isConnected !== false && !el.hidden && ga(el
 const AMB_SEL = '[data-testid="subagent-node"],[data-testid="running-row"],[data-testid="background-task-row"],[data-testid="step-plan"],[data-testid="overview-panel"],[data-ag-cs-overview-shell="1"]';
 function syncSubagentRunningAmbient(force = false, scanScopes = null) {
   if (isDead() || !doc?.querySelectorAll) return;
-  const now = getNow();
-  if (!force && now - lastAmbientSyncAt < 120) {
+  const now = getNow(), wMs = getDomBus()?.isStreaming?.() ? 250 : 120;
+  if (!force && now - lastAmbientSyncAt < wMs) {
     if (!ambientThrottleTimer) {
-      ambientThrottleTimer = setTimeout(() => { nonDiffAnimTimers.delete(ambientThrottleTimer); ambientThrottleTimer = 0; syncSubagentRunningAmbient(true); }, Math.max(16, 120 - (now - lastAmbientSyncAt)));
+      ambientThrottleTimer = setTimeout(() => { nonDiffAnimTimers.delete(ambientThrottleTimer); ambientThrottleTimer = 0; syncSubagentRunningAmbient(true); }, Math.max(16, wMs - (now - lastAmbientSyncAt)));
       nonDiffAnimTimers.add(ambientThrottleTimer);
     }
     return;
@@ -1528,48 +1499,32 @@ win.addEventListener('keydown', onWinKeyDown);
 function sync(flags = null) {
 if (isDead()) return;
 const hasFlags = Boolean(flags && typeof flags === 'object');
-const isFull =
-!hasFlags ||
-Boolean(flags.f) ||
-(!flags.g && !flags.o && !flags.s && !flags.c && !flags.t && !flags.l && !flags.b && !flags.r);
-const curLang = String(getLang() || '');
-const langChanged = Boolean(lastSyncedLang && curLang !== lastSyncedLang);
+const isFull = !hasFlags || Boolean(flags.f) || (!flags.g && !flags.o && !flags.s && !flags.c && !flags.t && !flags.l && !flags.b && !flags.r);
+const curLang = String(getLang() || ''), langChanged = Boolean(lastSyncedLang && curLang !== lastSyncedLang);
 lastSyncedLang = curLang;
 const rawRoots = hasFlags && Array.isArray(flags.dirtyAddedRoots) ? flags.dirtyAddedRoots.filter((n) => n && n.isConnected !== false) : [];
 const activeConv = hasFlags && flags.activeConv && flags.activeConv.isConnected !== false ? flags.activeConv : null;
 const scanScopes = isFull || langChanged ? null : rawRoots.length ? rawRoots : activeConv ? [activeConv] : null;
 if (isFull || flags.c || flags.l || flags.r || flags.s) syncCascadeChange(true);
 if (isFull || flags.t || flags.r || flags.l) syncSidecarThemeBridge(false);
-      if (isFull || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) {
-        syncCodeBlocks(scanScopes, activeConv);
-        syncNavRails();
-        syncAutoScrollFloorGuard();
-      }
+if (isFull || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) {
+  syncCodeBlocks(scanScopes, activeConv); syncNavRails(); syncAutoScrollFloorGuard();
+}
 if (isFull || flags.o || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) syncSubagentRunningAmbient(Boolean(isFull || flags.o), flags?.o ? null : scanScopes);
 if (isFull || flags.s || flags.r || flags.t || langChanged) syncSidebarOverflowTools();
 if (isFull || flags.o || flags.c || flags.b || flags.r) syncPermissionsMenuState();
 if (isFull || flags.g || flags.o || flags.r) syncSettingsDialogChrome(doc, mut, setA);
 if (isFull || flags.c || flags.l || flags.b || flags.r || flags.t || langChanged) {
-try {
-win?.__agPrismInlineDiff?.sync?.(getConfig(), {
-t: tFn,
-getLang,
-runGuardedMut: mut,
-setAttrIfChanged: setA,
-...(scanScopes ? { scope: scanScopes } : {}),
-});
-} catch {}
+  try { win?.__agPrismInlineDiff?.sync?.(getConfig(), { t: tFn, getLang, runGuardedMut: mut, setAttrIfChanged: setA, ...(scanScopes ? { scope: scanScopes } : {}) }); } catch {}
 }
-if (langChanged) {
-refreshCodeFoldLabels();
-refreshOutlineLocaleTexts();
-}
+if (langChanged) { refreshCodeFoldLabels(); refreshOutlineLocaleTexts(); }
 }
     function destroy() {
       if (localDestroyed) return;
       localDestroyed = true;
       cancelFoldRaf(); cancelOpenOutlineRaf(); cancelHideOutlineTimer(); cancelScrollGlide();
       foldFeedbackTimer = cTO(foldFeedbackTimer);
+      deferredThemeTimer = cTO(deferredThemeTimer);
       ambientThrottleTimer = 0;
       [sonarTimers, nonDiffAnimTimers].forEach((s) => { s.forEach(clearTimeout); s.clear(); });
       if (typeof win?.cancelAnimationFrame === 'function') for (const rid of ovSecAnimRafs) try { win.cancelAnimationFrame(rid); } catch {}

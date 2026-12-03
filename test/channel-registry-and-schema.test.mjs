@@ -143,6 +143,17 @@ test('CONFIG_SCHEMA is the single source of truth for DEFAULT_CONFIG, VALIDATORS
   assert.equal(cdp.validateConfigEntry('autoPromptCdpRelaunch', true), true);
   assert.equal(cdp.validateConfigEntry('autoPromptCdpRelaunch', 'yes'), false);
   assert.equal(cdp.validateConfigEntry('unknownConfigKey', 'x'), false);
+  assert.equal(cdp.validateConfigEntry('themeId', 'classic'), true);
+  assert.equal(cdp.validateConfigEntry('themeId', 'dlc-cyber-01'), true);
+  assert.equal(cdp.validateConfigEntry('themeId', '-bad'), false);
+  assert.equal(cdp.validateConfigEntry('themeId', 'BadUpper'), false);
+  assert.equal(cdp.validateConfigEntry('themeId', 'a'.repeat(65)), false);
+  assert.equal(cdp.validateConfigEntry('showDownloadableContent', true), true);
+  assert.equal(cdp.validateConfigEntry('hiddenDockTabs', ''), true);
+  assert.equal(cdp.validateConfigEntry('hiddenDockTabs', 'ai,wallpaper'), true);
+  assert.equal(cdp.validateConfigEntry('hiddenDockTabs', 'wallpaper,appearance'), false);
+  assert.equal(cdp.validateConfigEntry('hiddenDockTabs', 'wallpaper,'), false);
+  assert.equal(cdp.validateConfigEntry('prismDockPinned', false), true);
 
   // reconcileConfigAliases handles legacy aliases cleanly
   const reconciled = cdp.reconcileConfigAliases({
@@ -152,6 +163,9 @@ test('CONFIG_SCHEMA is the single source of truth for DEFAULT_CONFIG, VALIDATORS
     homeMode: 'classic',
     convRipple: true,
     sidebar: 'off',
+    showDownloadableContent: 'off',
+    prismDockPinned: 'on',
+    hiddenDockTabs: 'ai,wallpaper,ai',
   });
   assert.equal(reconciled.palette, 'warm');
   assert.equal(reconciled.language, 'zh-CN');
@@ -162,6 +176,9 @@ test('CONFIG_SCHEMA is the single source of truth for DEFAULT_CONFIG, VALIDATORS
   assert.equal(reconciled.convRipple, 'medium');
   assert.equal(reconciled.sidebarRestyle, false);
   assert.equal(reconciled.sidebar, 'off');
+  assert.equal(reconciled.showDownloadableContent, false);
+  assert.equal(reconciled.prismDockPinned, true);
+  assert.equal(reconciled.hiddenDockTabs, 'wallpaper,ai');
 
   const strFalse = cdp.reconcileConfigAliases({ homeRipple: 'false', sidebarRestyle: 'FALSE', sidebar: 'FALSE' });
   assert.equal(strFalse.homeRipple, false);
@@ -193,6 +210,7 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
     'workbenchEnhancer',
     'contextMenu',
     'projectPartitions',
+    'prismDock',
   ];
 
   const descriptors = cdp.getChannelDescriptors();
@@ -516,10 +534,10 @@ test('Phase 4D: settings-panel schema aligns with schema.cjs, cdp.js prunes 8 zo
   assert.equal(rootAttrs.get('data-theme'), 'dark', 'REMOVE_EXPRESSION must NEVER delete host documentElement[data-theme]');
 });
 
-test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 56 keys in src/config/schema.cjs', () => {
+test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 61 keys in src/config/schema.cjs', () => {
   const schema = cdp.CONFIG_SCHEMA;
   const allSchemaKeys = Object.keys(schema).sort();
-  assert.equal(allSchemaKeys.length, 56, 'CONFIG_SCHEMA expected 56 keys');
+  assert.equal(allSchemaKeys.length, 61, 'CONFIG_SCHEMA expected 61 keys');
 
   const canonicalLangs = [...schema.language.values];
   const autoOnOff = ['auto', 'on', 'off'];
@@ -533,7 +551,7 @@ test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 
   };
 
   const verifyNativeSchema = (label, src, patterns) => {
-    // 1) All 54 schema keys must be explicitly present in native source
+    // 1) All 61 schema keys must be explicitly present in native source
     for (const k of allSchemaKeys) {
       assert.ok(src.includes(`"${k}"`), `${label} missing explicit schema key "${k}"`);
     }
@@ -561,19 +579,20 @@ test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 
       validators[k] = 'boolean';
     }
     for (const k of parseStringArray(src, patterns.strKeys, `${label} strKeys`)) {
-      defaults[k] = '';
+      defaults[k] = k === 'themeId' ? 'classic' : '';
       validators[k] = 'string';
     }
+    assert.match(src, patterns.themeIdDefault, `${label} must set default themeId = "classic"`);
     assert.match(src, patterns.pollDefault, `${label} must set default pollIntervalMs = 2500`);
     defaults.pollIntervalMs = 2500;
 
-    // Bidirectional 1:1 parity for all 52 non-optional keys & defaults and all 51 validators
+    // Bidirectional 1:1 parity for all non-optional keys & defaults and validators
     assert.deepEqual(Object.keys(defaults).sort(), Object.keys(cdp.DEFAULT_CONFIG).sort(), `${label} default keys must match DEFAULT_CONFIG 1:1`);
     assert.deepEqual(defaults, cdp.DEFAULT_CONFIG, `${label} default values must match DEFAULT_CONFIG 100%`);
     assert.deepEqual(Object.keys(validators).sort(), Object.keys(cdp.VALIDATORS).sort(), `${label} validator keys must match VALIDATORS 1:1`);
     assert.deepEqual(validators, cdp.VALIDATORS, `${label} validator rules must match VALIDATORS 100%`);
 
-    // Controlled non-validator keys (pollIntervalMs 500..60000 + 2 optional strictBoolean keys)
+    // Controlled non-validator keys (pollIntervalMs 500..60000 + 2 optional strictBoolean keys + themeId/hiddenDockTabs custom validators)
     for (const token of patterns.controlledTokens) {
       assert.ok(src.includes(token), `${label} missing controlled schema contract token: ${token}`);
     }
@@ -597,6 +616,7 @@ test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 
     boolTrue: /BoolSchemaDefaultTrueKeys\s*=\s*new\s+string\[\]\s*\{([^}]+)\}/,
     boolFalse: /BoolSchemaDefaultFalseKeys\s*=\s*new\s+string\[\]\s*\{([^}]+)\}/,
     strKeys: /StringSchemaKeys\s*=\s*new\s+string\[\]\s*\{([^}]+)\}/,
+    themeIdDefault: /d\["themeId"\]\s*=\s*"classic";/,
     pollDefault: /d\["pollIntervalMs"\]\s*=\s*2500L;/,
     strictOn: /StrictOnBoolKeys\s*=\s*new\s+string\[\]\s*\{([^}]+)\}/,
     notOff: /NotOffBoolKeys\s*=\s*new\s+string\[\]\s*\{([^}]+)\}/,
@@ -606,6 +626,9 @@ test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 
       'key == "autoPromptCdpRelaunch" || key == "autoRelaunchOnBareLaunch"',
       'NormalizeMascotConfigValue',
       'SanitizeCustomFont',
+      'IsValidThemeId',
+      'NormalizeHiddenDockTabs',
+      'd["themeId"] = "classic";',
       '"cantonese"',
       '"eco"',
     ],
@@ -618,6 +641,7 @@ test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 
     boolTrue: /boolSchemaDefaultTrueKeys\s*=\s*\[([^\]]+)\]/,
     boolFalse: /boolSchemaDefaultFalseKeys\s*=\s*\[([^\]]+)\]/,
     strKeys: /stringSchemaKeys\s*=\s*\[([^\]]+)\]/,
+    themeIdDefault: /d\["themeId"\]\s*=\s*\.string\("classic"\)/,
     pollDefault: /d\["pollIntervalMs"\]\s*=\s*\.int\(2500\)/,
     strictOn: /strictOnBoolKeys\s*=\s*\[([^\]]+)\]/,
     notOff: /notOffBoolKeys\s*=\s*\[([^\]]+)\]/,
@@ -627,6 +651,9 @@ test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 
       'key == "autoPromptCdpRelaunch" || key == "autoRelaunchOnBareLaunch"',
       'normalizeMascotConfigValue',
       'sanitizeCustomFont',
+      'isValidThemeId',
+      'normalizeHiddenDockTabs',
+      'd["themeId"] = .string("classic")',
       '"cantonese"',
       '"eco"',
     ],
@@ -665,6 +692,7 @@ test('settings-panel PRISM_SETTINGS_SCHEMA stays 100% in sync with all 47 user-f
 
   const INTERNAL_ALIASES = new Set(['lang', 'homeMode', 'ripple', 'composer', 'promptStyle', 'sidebar']);
   const DAEMON_ONLY_KEYS = new Set(['pollIntervalMs', 'autoPromptCdpRelaunch', 'autoRelaunchOnBareLaunch']);
+  const RUNTIME_TOGGLE_KEYS = new Set(['themeOverride', 'themeId', 'showDownloadableContent', 'hiddenDockTabs', 'prismDockPinned']);
 
   // Verify exclusion sets match schema.cjs metadata exactly
   const actualAliases = Object.entries(cfgSchema).filter(([, s]) => Boolean(s.aliasOf)).map(([k]) => k).sort();
@@ -672,16 +700,16 @@ test('settings-panel PRISM_SETTINGS_SCHEMA stays 100% in sync with all 47 user-f
   assert.deepEqual(actualAliases, [...INTERNAL_ALIASES].sort(), 'Internal alias exclusion list must match schema.cjs aliasOf keys');
   assert.deepEqual(actualDaemonOnly, [...DAEMON_ONLY_KEYS].sort(), 'Daemon-only exclusion list must match schema.cjs inValidators:false keys');
 
-  for (const excluded of [...INTERNAL_ALIASES, ...DAEMON_ONLY_KEYS]) {
+  for (const excluded of [...INTERNAL_ALIASES, ...DAEMON_ONLY_KEYS, ...RUNTIME_TOGGLE_KEYS]) {
     assert.equal(
       Object.prototype.hasOwnProperty.call(panelSchema, excluded),
       false,
-      `PRISM_SETTINGS_SCHEMA must exclude internal/daemon-only key '${excluded}'`
+      `PRISM_SETTINGS_SCHEMA must exclude internal/daemon-only/runtime-toggle key '${excluded}'`
     );
   }
 
   const expectedUserFacingKeys = Object.keys(cfgSchema)
-    .filter((k) => !INTERNAL_ALIASES.has(k) && !DAEMON_ONLY_KEYS.has(k))
+    .filter((k) => !INTERNAL_ALIASES.has(k) && !DAEMON_ONLY_KEYS.has(k) && !RUNTIME_TOGGLE_KEYS.has(k))
     .sort();
   assert.deepEqual(
     Object.keys(panelSchema).sort(),

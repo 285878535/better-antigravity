@@ -586,13 +586,14 @@ test('prism-rim-canvas (1A & #8b): follows targetFps (native/180/120/60) without
 
   let gapMs = 0;
   let isDark = true;
+  let accentTone = 'follow';
   const ctl = sb.__agPrismRimCanvas.createPrismRimCanvasController({
     isDestroyed: () => false,
     isDarkTheme: () => isDark,
     motionReduced: () => false,
     getMinFrameGapMs: () => gapMs,
     getAmbientIntensity: () => 1,
-    getAccentTone: () => 'follow',
+    getAccentTone: () => accentTone,
     canMountRealCanvas: () => true,
     setAttrIfChanged: (el, k, v) => el.setAttribute(k, v),
     runGuardedMut: (fn) => fn(),
@@ -655,8 +656,9 @@ test('prism-rim-canvas (1A & #8b): follows targetFps (native/180/120/60) without
   assert.equal(strokeCount, 1, '1.0px fine move must trigger crisp rim redraw');
   px += 1.3;
 
-  // 3f) #8b Light mode palette='host' vs 'obsidian' vs 'warm' under alabaster preset
+  // 3f) #8b + Wave J Light mode RIM_PALETTES.*.light: white specular core at stop 0 + luminous watercolor hue at stop 1
   isDark = false;
+  accentTone = 'follow';
   html.setAttribute('data-ag-cs-accent', 'follow');
   html.setAttribute('data-ag-cs-light-preset', 'alabaster');
 
@@ -664,19 +666,38 @@ test('prism-rim-canvas (1A & #8b): follows targetFps (native/180/120/60) without
   px += 12;
   ctl.onPointerMove({ clientX: px, clientY: 140 });
   clock.flushRafs(5);
-  assert.equal(lastGradientStops[0][1], '#9A3412', 'Light obsidian + alabaster must use warm rim stops');
+  assert.equal(lastGradientStops[0][1], 'rgba(255,255,255,.98)', 'Light obsidian + alabaster must use white specular core at stop 0');
+  assert.equal(lastGradientStops[1][1], 'rgba(255,255,255,.92)', 'Light obsidian + alabaster must use pearlescent halo at stop 1');
+  assert.equal(lastGradientStops[2][1], '#F3DAC4', 'Light obsidian + alabaster must carry luminous warm pearl hue at stop 2');
 
   html.setAttribute('data-ag-cs-palette', 'host');
   px += 12;
   ctl.onPointerMove({ clientX: px, clientY: 140 });
   clock.flushRafs(5);
-  assert.equal(lastGradientStops[0][1], '#2563EB', 'Light host + alabaster must stay default blue rim stops');
+  assert.equal(lastGradientStops[0][1], 'rgba(255,255,255,.98)', 'Light host + alabaster must use white specular core at stop 0');
+  assert.equal(lastGradientStops[1][1], 'rgba(255,255,255,.92)', 'Light host + alabaster must use pearlescent halo at stop 1');
+  assert.equal(lastGradientStops[2][1], '#C8DDF5', 'Light host + alabaster must stay default cool blue pearl hue at stop 2');
 
   html.setAttribute('data-ag-cs-palette', 'warm');
   px += 12;
   ctl.onPointerMove({ clientX: px, clientY: 140 });
   clock.flushRafs(5);
-  assert.equal(lastGradientStops[0][1], '#9A3412', 'Light warm palette must keep warm rim stops');
+  assert.equal(lastGradientStops[0][1], 'rgba(255,255,255,.98)', 'Light warm palette must keep white specular core at stop 0');
+  assert.equal(lastGradientStops[1][1], 'rgba(255,255,255,.92)', 'Light warm palette must keep pearlescent halo at stop 1');
+  assert.equal(lastGradientStops[2][1], '#F3DAC4', 'Light warm palette must keep luminous warm pearl hue at stop 2');
+
+  for (const [tone, expectedHue] of [['cobalt', '#C5E2F5'], ['iris', '#DCD2F5'], ['amber', '#F3E4BC'], ['mono', '#DCE2EA']]) {
+    accentTone = tone;
+    html.setAttribute('data-ag-cs-accent', tone);
+    px += 12;
+    ctl.onPointerMove({ clientX: px, clientY: 140 });
+    clock.flushRafs(5);
+    assert.equal(lastGradientStops[0][1], 'rgba(255,255,255,.98)', `Light ${tone} must use white specular core at stop 0`);
+    assert.equal(lastGradientStops[1][1], 'rgba(255,255,255,.92)', `Light ${tone} must use pearlescent halo at stop 1`);
+    assert.equal(lastGradientStops[2][1], expectedHue, `Light ${tone} must carry luminous pearl hue ${expectedHue} at stop 2`);
+  }
+  accentTone = 'follow';
+  html.setAttribute('data-ag-cs-accent', 'follow');
 
   // 3g) Idle VRAM reclaim after 1800ms when pointer leaves box range
   assert.ok(createdCanvases[0].width > 0);

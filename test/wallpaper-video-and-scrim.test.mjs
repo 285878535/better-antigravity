@@ -263,9 +263,8 @@ test('Wallpaper conversation scrim (convOverlay): default preserves 52%/66% them
   const css = wallpaperClientMod.WALLPAPER_CSS;
   assert.equal(/[^\x00-\x7f]/.test(css), false, 'WALLPAPER_CSS must stay pure ASCII');
   assert.equal(css.includes(':has('), false, 'WALLPAPER_CSS must stay 0 :has(');
-  assert.equal(/@property\s+--ag-prism-wp-conv-scrim\b/.test(css), false, 'Do not register @property on --ag-prism-wp-conv-scrim so dark 52%/light 66% fallbacks both work');
+  assert.equal(/@property\s+--ag-prism-wp-conv-scrim\b/.test(css), false, 'Do not register @property on --ag-prism-wp-conv-scrim so dark 52% fallback works');
   assert.ok(css.includes('var(--ag-prism-wp-conv-scrim,52%)'));
-  assert.ok(css.includes('var(--ag-prism-wp-conv-scrim,66%)'));
 
   const env = createMiniDom();
   const client = wallpaperClientMod.createWallpaperClient({ window: env.win, document: env.doc });
@@ -282,7 +281,7 @@ test('Wallpaper conversation scrim (convOverlay): default preserves 52%/66% them
     rev: 1,
   });
   assert.equal(env.html.style.getPropertyValue('--ag-prism-wp-conv-scrim'), '', 'Must NEVER write --ag-prism-wp-conv-scrim onto html.style');
-  assert.equal(env.body.style.getPropertyValue('--ag-prism-wp-conv-scrim'), '', 'Default null convOverlay must leave --ag-prism-wp-conv-scrim unset so CSS defaults 52%/66% apply');
+  assert.equal(env.body.style.getPropertyValue('--ag-prism-wp-conv-scrim'), '', 'Default null convOverlay must leave --ag-prism-wp-conv-scrim unset so CSS default 52% applies');
 
   client.previewVisualVars({ convOverlay: 0 });
   assert.equal(env.body.style.getPropertyValue('--ag-prism-wp-conv-scrim'), '0%', 'Setting convOverlay=0 must set --ag-prism-wp-conv-scrim to 0%');

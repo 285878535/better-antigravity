@@ -261,7 +261,8 @@ test('Obsidian Prism brand compliance, GPL-3.0 LICENSE, NOTICE, CITATION.cff, TH
   assert.deepEqual(sidecarJson.args, ['main.mjs']);
   assert.equal(sidecarJson.restart_policy, 'always');
   assert.equal(sidecarJson.display_name, 'Obsidian Prism Daemon');
-  assert.equal(sidecarJson.has_web_ui, false);
+  assert.equal(sidecarJson.has_web_ui, undefined);
+  assert.equal(sidecarJson.ui_config, undefined);
 
   // Verify GPL-3.0 LICENSE, NOTICE, CITATION.cff & upstream MIT credits + non-affiliation disclaimer
   const licenseTxt = fs.readFileSync(path.join(ROOT_DIR, 'LICENSE'), 'utf8');
@@ -1586,8 +1587,8 @@ test('PrismDaemon HS-1 & SEC-2: 68 rapid-fire setting updates, multi-window cros
     assert.equal(stB.vmWin.__agPrism.getState().cfg.palette, 'obsidian', 'Window B must sync with reloaded Window A');
     assert.equal(stB.vmWin.__agPrism.getState().cfg.accentTone, 'iris');
     assert.ok(
-      activeScripts.size <= 26,
-      `HS-1: Active NewDocument script handles across 2 windows × 13 dynamic channels (main + Omni + Sidebar Studio + Inline Diff + Wallpaper + Periodic Picker + Mascot + Suggester + Home Studio + Telemetry + Effort Slider + Workbench Enhancer + Context Menu) must never leak (got ${activeScripts.size})`
+      activeScripts.size <= 28,
+      `HS-1: Active NewDocument script handles across 2 windows × 14 dynamic channels (main + Omni + Sidebar Studio + Inline Diff + Wallpaper + Periodic Picker + Mascot + Suggester + Home Studio + Telemetry + Effort Slider + Workbench Enhancer + Context Menu + Prism Dock) must never leak (got ${activeScripts.size})`
     );
 
     await daemon.stop(false);

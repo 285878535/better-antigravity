@@ -28,16 +28,9 @@ enum InstallerI18n {
     private static var cachedLang: String? = nil
 
     static func normalizeLangCode(_ raw: String?) -> String? {
-        guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-              !s.isEmpty else {
-            return nil
-        }
-        if s == "zh" || s.hasPrefix("zh-") || s.hasPrefix("zh_") || s == "cn" {
-            return "zh"
-        }
-        if s == "en" || s.hasPrefix("en-") || s.hasPrefix("en_") {
-            return "en"
-        }
+        guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !s.isEmpty else { return nil }
+        if s == "zh" || s.hasPrefix("zh-") || s.hasPrefix("zh_") || s == "cn" { return "zh" }
+        if s == "en" || s.hasPrefix("en-") || s.hasPrefix("en_") { return "en" }
         return nil
     }
 
@@ -46,18 +39,10 @@ enum InstallerI18n {
         while i < args.count {
             let a = args[i]
             if a == "--lang", i + 1 < args.count {
-                if let norm = normalizeLangCode(args[i + 1]) {
-                    return norm
-                }
-                i += 2
-                continue
+                if let norm = normalizeLangCode(args[i + 1]) { return norm }
+                i += 2; continue
             }
-            if a.hasPrefix("--lang=") {
-                let val = String(a.dropFirst("--lang=".count))
-                if let norm = normalizeLangCode(val) {
-                    return norm
-                }
-            }
+            if a.hasPrefix("--lang="), let norm = normalizeLangCode(String(a.dropFirst("--lang=".count))) { return norm }
             i += 1
         }
         return nil
@@ -68,45 +53,27 @@ enum InstallerI18n {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         preferredLanguages: [String] = Locale.preferredLanguages
     ) -> String {
-        if let cli = parseCliLang(args) {
-            return cli
-        }
-        if let envVal = normalizeLangCode(environment["AG_PRISM_LANG"]) {
-            return envVal
-        }
-        if let first = preferredLanguages.first?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-           first.hasPrefix("zh") {
-            return "zh"
-        }
+        if let cli = parseCliLang(args) { return cli }
+        if let envVal = normalizeLangCode(environment["AG_PRISM_LANG"]) { return envVal }
+        if let first = preferredLanguages.first?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), first.hasPrefix("zh") { return "zh" }
         return "en"
     }
 
     static func setExplicitLanguage(_ raw: String?) {
         guard let norm = normalizeLangCode(raw) else { return }
-        lock.lock()
-        cachedLang = norm
-        lock.unlock()
+        lock.lock(); cachedLang = norm; lock.unlock()
     }
 
     static var currentLanguage: String {
         lock.lock()
-        if let existing = cachedLang {
-            lock.unlock()
-            return existing
-        }
+        if let existing = cachedLang { lock.unlock(); return existing }
         let resolved = detectLanguage()
-        cachedLang = resolved
-        lock.unlock()
+        cachedLang = resolved; lock.unlock()
         return resolved
     }
 
-    static var isChinese: Bool {
-        return currentLanguage == "zh"
-    }
-
-    static func tr(_ zh: String, _ en: String) -> String {
-        return isChinese ? zh : en
-    }
+    static var isChinese: Bool { currentLanguage == "zh" }
+    static func tr(_ zh: String, _ en: String) -> String { isChinese ? zh : en }
 }
 
 final class PluginManifest {
@@ -146,34 +113,19 @@ final class PluginManifest {
         let removeExpression = raw["removeExpression"]?.stringValue ?? ""
         var parts: [String] = []
         if let arr = raw["parts"]?.arrayValue {
-            for item in arr {
-                if let s = item.stringValue, !s.isEmpty {
-                    parts.append(s)
-                }
-            }
+            for item in arr { if let s = item.stringValue, !s.isEmpty { parts.append(s) } }
         }
         var defaultConfig = CdpHelper.createDefaultConfig()
         if let rawDef = raw["defaultConfig"]?.objectValue {
-            for (k, v) in rawDef {
-                if case .null = v { continue }
-                defaultConfig[k] = v
-            }
+            for (k, v) in rawDef { if case .null = v { continue }; defaultConfig[k] = v }
         }
         var validators = CdpHelper.createDefaultValidators()
         if let rawVal = raw["validators"]?.objectValue {
-            for (k, v) in rawVal {
-                if case .null = v { continue }
-                validators[k] = v
-            }
+            for (k, v) in rawVal { if case .null = v { continue }; validators[k] = v }
         }
         return PluginManifest(
-            version: version,
-            styleId: styleId,
-            settingBinding: settingBinding,
-            parts: parts,
-            defaultConfig: defaultConfig,
-            validators: validators,
-            removeExpression: removeExpression
+            version: version, styleId: styleId, settingBinding: settingBinding,
+            parts: parts, defaultConfig: defaultConfig, validators: validators, removeExpression: removeExpression
         )
     }
 }
@@ -189,17 +141,12 @@ final class CdpSession: NSObject, URLSessionWebSocketDelegate {
     private var closed = false
     private var opened = false
     private var openCallback: ((Error?) -> Void)?
-
     var onClose: (() -> Void)?
 
-    private override init() {
-        super.init()
-    }
+    private override init() { super.init() }
 
     static func connect(wsUrl: String, timeoutMs: Int = 3000) throws -> CdpSession {
-        guard let url = URL(string: wsUrl) else {
-            throw CdpError("Invalid WebSocket URL: \(wsUrl)")
-        }
+        guard let url = URL(string: wsUrl) else { throw CdpError("Invalid WebSocket URL: \(wsUrl)") }
         let session = CdpSession()
         let cfg = URLSessionConfiguration.ephemeral
         cfg.connectionProxyDictionary = [:]
@@ -207,36 +154,23 @@ final class CdpSession: NSObject, URLSessionWebSocketDelegate {
         let delegateQueue = OperationQueue()
         delegateQueue.maxConcurrentOperationCount = 1
         delegateQueue.name = "io.github.rmvdesi.obsidian-prism.cdp.ws"
-
         let sem = DispatchSemaphore(value: 0)
         var connectErr: Error?
-
         session.lock.lock()
-        session.openCallback = { err in
-            connectErr = err
-            sem.signal()
-        }
+        session.openCallback = { err in connectErr = err; sem.signal() }
         session.lock.unlock()
-
         let urlSession = URLSession(configuration: cfg, delegate: session, delegateQueue: delegateQueue)
         let task = urlSession.webSocketTask(with: url)
         task.maximumMessageSize = 64 * 1024 * 1024
         session.urlSession = urlSession
         session.wsTask = task
         task.resume()
-
-        let waitResult = sem.wait(timeout: .now() + .milliseconds(timeoutMs))
-        if waitResult == .timedOut {
-            session.lock.lock()
-            session.openCallback = nil
-            session.lock.unlock()
+        if sem.wait(timeout: .now() + .milliseconds(timeoutMs)) == .timedOut {
+            session.lock.lock(); session.openCallback = nil; session.lock.unlock()
             session.close()
             throw CdpError("CDP connect timeout")
         }
-        if let err = connectErr {
-            session.close()
-            throw err
-        }
+        if let err = connectErr { session.close(); throw err }
         return session
     }
 
@@ -250,27 +184,15 @@ final class CdpSession: NSObject, URLSessionWebSocketDelegate {
 
     func send(_ method: String, params: [String: JsonValue]? = nil, timeoutMs: Int = 5000) throws -> [String: JsonValue] {
         lock.lock()
-        if closed {
-            lock.unlock()
-            throw CdpError("CDP connection closed")
-        }
+        if closed { lock.unlock(); throw CdpError("CDP connection closed") }
         nextId += 1
         let id = nextId
         let sem = DispatchSemaphore(value: 0)
         var outcome: Result<[String: JsonValue], Error>?
-        pending[id] = { res in
-            outcome = res
-            sem.signal()
-        }
+        pending[id] = { res in outcome = res; sem.signal() }
         lock.unlock()
-
-        let payload: JsonValue = .object([
-            "id": .int(Int64(id)),
-            "method": .string(method),
-            "params": .object(params ?? [:])
-        ])
+        let payload: JsonValue = .object(["id": .int(Int64(id)), "method": .string(method), "params": .object(params ?? [:])])
         let json = MiniJson.stringify(payload, pretty: false)
-
         sendQueue.async { [weak self] in
             guard let self = self else { return }
             self.lock.lock()
@@ -279,61 +201,37 @@ final class CdpSession: NSObject, URLSessionWebSocketDelegate {
             self.lock.unlock()
             if isClosed || task == nil { return }
             task!.send(.string(json)) { [weak self] err in
-                if let err = err {
-                    self?.failPending(id: id, error: err)
-                }
+                if let err = err { self?.failPending(id: id, error: err) }
             }
         }
-
-        let waitRes = sem.wait(timeout: .now() + .milliseconds(timeoutMs))
-        if waitRes == .timedOut {
+        if sem.wait(timeout: .now() + .milliseconds(timeoutMs)) == .timedOut {
             lock.lock()
             pending.removeValue(forKey: id)
             let wasClosed = closed
             lock.unlock()
-            if wasClosed {
-                throw CdpError("CDP connection closed")
-            }
-            throw CdpError("CDP \(method) timeout")
+            throw CdpError(wasClosed ? "CDP connection closed" : "CDP \(method) timeout")
         }
-
         switch outcome {
-        case .success(let val):
-            return val
-        case .failure(let err):
-            throw err
-        case .none:
-            throw CdpError("CDP \(method) failed")
+        case .success(let val): return val
+        case .failure(let err): throw err
+        case .none: throw CdpError("CDP \(method) failed")
         }
     }
 
     func evaluate(_ expression: String, awaitPromise: Bool = false) throws -> JsonValue {
-        let res = try send("Runtime.evaluate", params: [
-            "expression": .string(expression),
-            "returnByValue": .bool(true),
-            "awaitPromise": .bool(awaitPromise)
-        ], timeoutMs: 15000)
-
+        let res = try send("Runtime.evaluate", params: ["expression": .string(expression), "returnByValue": .bool(true), "awaitPromise": .bool(awaitPromise)], timeoutMs: 15000)
         if let exDetails = res["exceptionDetails"]?.objectValue {
             var msg = exDetails["exception"]?.objectValue?["description"]?.stringValue
-            if msg == nil || msg!.isEmpty {
-                msg = exDetails["text"]?.stringValue
-            }
+            if msg == nil || msg!.isEmpty { msg = exDetails["text"]?.stringValue }
             throw CdpError(msg ?? "Runtime.evaluate exception")
         }
-
-        if let resultObj = res["result"]?.objectValue, let val = resultObj["value"] {
-            return val
-        }
+        if let resultObj = res["result"]?.objectValue, let val = resultObj["value"] { return val }
         return .null
     }
 
     func close() {
         markClosed()
-        lock.lock()
-        let task = wsTask
-        let session = urlSession
-        lock.unlock()
+        lock.lock(); let task = wsTask; let session = urlSession; lock.unlock()
         task?.cancel(with: .normalClosure, reason: nil)
         session?.invalidateAndCancel()
     }
@@ -499,28 +397,16 @@ enum CdpHelper {
         }
         task.resume()
 
-        if sem.wait(timeout: .now() + .milliseconds(2500)) == .timedOut {
-            task.cancel()
-            throw CdpError("CDP /json/list timeout")
-        }
-        if let err = fetchedError {
-            throw err
-        }
-        guard let data = fetchedData, let jsonText = String(data: data, encoding: .utf8) else {
-            throw CdpError("Empty response from /json/list")
-        }
-
+        if sem.wait(timeout: .now() + .milliseconds(2500)) == .timedOut { task.cancel(); throw CdpError("CDP /json/list timeout") }
+        if let err = fetchedError { throw err }
+        guard let data = fetchedData, let jsonText = String(data: data, encoding: .utf8) else { throw CdpError("Empty response from /json/list") }
         let targets = try MiniJson.parseArray(jsonText)
         var pages: [CdpPageInfo] = []
         for targetVal in targets {
             guard let t = targetVal.objectValue else { continue }
-            let type = t["type"]?.stringValue ?? ""
-            let wsUrl = t["webSocketDebuggerUrl"]?.stringValue ?? ""
-            let pageUrl = t["url"]?.stringValue ?? ""
-            let title = t["title"]?.stringValue ?? ""
+            let type = t["type"]?.stringValue ?? "", wsUrl = t["webSocketDebuggerUrl"]?.stringValue ?? "", pageUrl = t["url"]?.stringValue ?? "", title = t["title"]?.stringValue ?? ""
             if isEligibleTarget(type: type, wsUrl: wsUrl, title: title, pageUrl: pageUrl) {
-                let id = t["id"]?.stringValue ?? wsUrl
-                pages.append(CdpPageInfo(id: id, title: title, url: pageUrl, webSocketDebuggerUrl: wsUrl))
+                pages.append(CdpPageInfo(id: t["id"]?.stringValue ?? wsUrl, title: title, url: pageUrl, webSocketDebuggerUrl: wsUrl))
             }
         }
         return pages
@@ -528,27 +414,19 @@ enum CdpHelper {
 
     static func isBareAuxiliaryTarget(title: String, pageUrl: String) -> Bool {
         let ttl = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if ttl.caseInsensitiveCompare("Untitled") == .orderedSame ||
-           ttl.caseInsensitiveCompare("launchpad") == .orderedSame {
-            return true
-        }
+        if ttl.caseInsensitiveCompare("Untitled") == .orderedSame || ttl.caseInsensitiveCompare("launchpad") == .orderedSame { return true }
         let url = pageUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanEnd = url.firstIndex(where: { $0 == "?" || $0 == "#" }) ?? url.endIndex
         let cleanLower = String(url[..<cleanEnd]).lowercased()
-        if cleanLower.hasSuffix("/launchpad") || cleanLower.hasSuffix("/launchpad.html") {
-            return true
-        }
-        return false
+        return cleanLower.hasSuffix("/launchpad") || cleanLower.hasSuffix("/launchpad.html")
     }
 
     static func isEligibleTarget(type: String, wsUrl: String, title: String, pageUrl: String) -> Bool {
         if type != "page" || wsUrl.isEmpty { return false }
-        let url = pageUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-        let ttl = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = pageUrl.trimmingCharacters(in: .whitespacesAndNewlines), ttl = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if url.isEmpty { return false }
         let lowerUrl = url.lowercased()
-        let blockedPrefixes = ["devtools://", "data:", "about:", "chrome:", "chrome-extension:", "edge:", "blob:", "plugin:"]
-        for pfx in blockedPrefixes {
+        for pfx in ["devtools://", "data:", "about:", "chrome:", "chrome-extension:", "edge:", "blob:", "plugin:"] {
             if lowerUrl.hasPrefix(pfx) { return false }
         }
         if isBareAuxiliaryTarget(title: ttl, pageUrl: url) { return false }
@@ -556,42 +434,33 @@ enum CdpHelper {
         if lowerUrl.hasPrefix("file://") {
             return lowerUrl.contains("workbench") || lowerUrl.contains("antigravity") || ttl.lowercased().contains("antigravity")
         }
-        guard let parsed = URL(string: url), let scheme = parsed.scheme?.lowercased(), (scheme == "http" || scheme == "https") else {
-            return false
-        }
+        guard let parsed = URL(string: url), let scheme = parsed.scheme?.lowercased(), (scheme == "http" || scheme == "https") else { return false }
         let host = (parsed.host ?? "").lowercased()
         if host != "127.0.0.1" && host != "localhost" && host != "::1" && host != "[::1]" { return false }
         let lowerPath = parsed.path.lowercased()
-        if lowerPath == "/viewer" || lowerPath.hasPrefix("/viewer/") ||
-           lowerPath == "/sandbox" || lowerPath.hasPrefix("/sandbox/") ||
-           lowerPath == "/stream" || lowerPath.hasPrefix("/stream/") ||
-           lowerPath == "/api" || lowerPath.hasPrefix("/api/") {
-            return false
+        for p in ["/viewer", "/sandbox", "/stream", "/api"] {
+            if lowerPath == p || lowerPath.hasPrefix(p + "/") { return false }
         }
         if ttl.lowercased().contains("antigravity") { return true }
-        if scheme == "https" && (ttl.isEmpty || ttl.lowercased().hasPrefix("127.0.0.1")) { return true }
-        return false
+        return scheme == "https" && (ttl.isEmpty || ttl.lowercased().hasPrefix("127.0.0.1"))
     }
 
     static func computeHash(_ str: String) -> String {
         var h: UInt32 = 2166136261
-        for unit in str.utf16 {
-            h ^= UInt32(unit)
-            h = h &* 16777619
-        }
+        for unit in str.utf16 { h ^= UInt32(unit); h = h &* 16777619 }
         return String(h, radix: 36)
     }
 
     private static let canonicalLangValues = ["auto", "zh-CN", "zh-TW", "en", "ja", "ko", "es", "fr", "de", "tr"]
     private static let onOffValues = ["on", "off"]
     private static let autoOnOffValues = ["auto", "on", "off"]
-    private static let strictOnBoolKeys = ["ignoreReducedMotion", "sidebarCompact", "codeLigatures", "autoArchiveOnExit"]
-    private static let notOffBoolKeys = ["homeGlow", "smoothCaret", "contextMenu"]
+    private static let strictOnBoolKeys = ["ignoreReducedMotion", "sidebarCompact", "codeLigatures", "autoArchiveOnExit", "prismDockPinned"]
+    private static let notOffBoolKeys = ["homeGlow", "smoothCaret", "contextMenu", "showDownloadableContent"]
 
-    // 单源声明式 Schema 表（与 src/config/schema.cjs 全部 56 键 100% 对齐）
+    // 单源声明式 Schema 表（与 src/config/schema.cjs 全部 61 键 100% 对齐）
     private static let enumSchemaSpecs: [(String, String, String)] = [
         ("language", "auto", "L"), ("lang", "auto", "L"),
-        ("palette", "obsidian", "host,obsidian,warm,claude"), ("lightPreset", "crystal", "crystal,alabaster"),
+        ("palette", "obsidian", "host,obsidian,warm,claude"), ("themeOverride", "auto", "auto,dark,light"), ("lightPreset", "crystal", "crystal,alabaster"),
         ("darkAuraStyle", "prism", "prism,neon"), ("motionLevel", "ultra", "off,subtle,standard,ultra"),
         ("performanceMode", "balanced", "balanced,performance,quality,auto,eco"), ("targetFps", "180", "60,120,180,native"),
         ("telemetryModule", "auto", "A"), ("telemetryQuotaMode", "compact", "compact,both"),
@@ -610,9 +479,9 @@ enum CdpHelper {
         ("sidebarStudio", "off", "O"), ("hostLocalization", "auto", "A"),
         ("autoUpdate", "off", "O"), ("updateChannel", "stable", "stable,beta"),
     ]
-    private static let boolSchemaDefaultTrueKeys = ["homeRipple", "homeGlow", "composerRestyle", "sidebarRestyle", "smoothCaret", "contextMenu"]
-    private static let boolSchemaDefaultFalseKeys = ["ignoreReducedMotion", "sidebarCompact", "codeLigatures", "autoArchiveOnExit"]
-    private static let stringSchemaKeys = ["chatFontCustom", "codeFontCustom"]
+    private static let boolSchemaDefaultTrueKeys = ["homeRipple", "homeGlow", "composerRestyle", "sidebarRestyle", "smoothCaret", "contextMenu", "showDownloadableContent"]
+    private static let boolSchemaDefaultFalseKeys = ["ignoreReducedMotion", "sidebarCompact", "codeLigatures", "autoArchiveOnExit", "prismDockPinned"]
+    private static let stringSchemaKeys = ["chatFontCustom", "codeFontCustom", "themeId", "hiddenDockTabs"]
 
     private static func expandEnumSpec(_ spec: String) -> JsonValue {
         let items: [String]
@@ -629,6 +498,7 @@ enum CdpHelper {
         for k in boolSchemaDefaultTrueKeys { d[k] = .bool(true) }
         for k in boolSchemaDefaultFalseKeys { d[k] = .bool(false) }
         for k in stringSchemaKeys { d[k] = .string("") }
+        d["themeId"] = .string("classic")
         d["pollIntervalMs"] = .int(2500)
         return d
     }
@@ -712,6 +582,28 @@ enum CdpHelper {
         return out
     }
 
+    static func isValidThemeId(_ raw: String?) -> Bool {
+        guard let s = raw, !s.isEmpty, s.count <= 64 else { return false }
+        let sc = Array(s.unicodeScalars)
+        let isAz09: (UnicodeScalar) -> Bool = { ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") }
+        guard isAz09(sc[0]) else { return false }
+        return sc.dropFirst().allSatisfy { isAz09($0) || $0 == "-" }
+    }
+
+    static func normalizeHiddenDockTabs(_ raw: String?) -> String? {
+        guard let s = raw, s.utf16.count <= 64, !s.unicodeScalars.contains(where: { $0 == "\0" || $0 == "\r" || $0 == "\n" }) else { return nil }
+        let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "" }
+        let order = ["wallpaper", "mascot", "ai"]
+        var seen = Set<String>()
+        for part in trimmed.split(separator: ",", omittingEmptySubsequences: false) {
+            let tok = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !tok.isEmpty, order.contains(tok) else { return nil }
+            seen.insert(tok)
+        }
+        return order.filter { seen.contains($0) }.joined(separator: ",")
+    }
+
     private static func toBoolOnOff(_ val: JsonValue?) -> Bool {
         guard let v = val else { return true }
         if case .bool(let b) = v { return b }
@@ -784,6 +676,7 @@ enum CdpHelper {
         }
         if let cf = out["chatFontCustom"] { out["chatFontCustom"] = .string(sanitizeCustomFont(cf)) }
         if let kf = out["codeFontCustom"] { out["codeFontCustom"] = .string(sanitizeCustomFont(kf)) }
+        if let ht = out["hiddenDockTabs"]?.stringValue, let nt = normalizeHiddenDockTabs(ht) { out["hiddenDockTabs"] = .string(nt) }
         if let pv = out["pollIntervalMs"], let iv = extractSchemaInteger(pv) { out["pollIntervalMs"] = .int(iv) }
         return out
     }
@@ -824,9 +717,7 @@ enum CdpHelper {
         let cfgPath = (baseDir as NSString).appendingPathComponent("config.json")
         guard let text = try? String(contentsOfFile: cfgPath, encoding: .utf8),
               let raw = try? MiniJson.parseObject(text),
-              let pmStr = raw["performanceMode"]?.stringValue else {
-            return 1
-        }
+              let pmStr = raw["performanceMode"]?.stringValue else { return 1 }
         let norm = pmStr.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if norm == "performance" || norm == "eco" || norm == "balanced" || norm == "quality" { return 0 }
         return norm == "auto" ? 2 : 1
@@ -834,9 +725,9 @@ enum CdpHelper {
 
     static func validateConfigEntry(manifest: PluginManifest, key: String, value: JsonValue) -> Bool {
         guard !key.isEmpty else { return false }
-        if key == "mascot" {
-            return normalizeMascotConfigValue(value.stringValue) != nil
-        }
+        if key == "mascot" { return normalizeMascotConfigValue(value.stringValue) != nil }
+        if key == "themeId" { return isValidThemeId(value.stringValue) }
+        if key == "hiddenDockTabs" { return normalizeHiddenDockTabs(value.stringValue) != nil }
         if key == "pollIntervalMs" {
             guard let iv = extractSchemaInteger(value) else { return false }
             return iv >= 500 && iv <= 60000

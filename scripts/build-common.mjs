@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   INSTALL_MANIFEST_FILENAME,
   buildInstallManifest,
+  isPeriodic3dSourcePath,
   shouldExcludeSyncRelPath,
 } from '../src/platform/install-manifest.cjs';
 
@@ -31,6 +32,7 @@ function collectRegistryChannelFiles(channelId) {
   if (!ch || !Array.isArray(ch.files)) return [];
   const entries = [];
   for (const rel of ch.files) {
+    if (shouldExcludeSyncRelPath(rel)) continue;
     const abs = path.join(ROOT_DIR, ...rel.split('/'));
     if (!fs.existsSync(abs)) continue;
     try {
@@ -393,11 +395,13 @@ function buildIcns() {
 }
 
 function buildZip(entries) {
+  // The AGY archive also uses this writer. DLC ZIPs use bare payload names.
+  const shippable = entries.filter(({ name }) => !isPeriodic3dSourcePath(name.replace(/^native-plugin[/\\]/, '')));
   const localParts = [];
   const centralParts = [];
   let offset = 0;
 
-  for (const entry of entries) {
+  for (const entry of shippable) {
     const nameBuf = Buffer.from(entry.name.replace(/\\/g, '/'), 'utf8');
     const rawBuf = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data, 'utf8');
     const compBuf = zlib.deflateRawSync(rawBuf, { level: 9 });
@@ -446,8 +450,8 @@ function buildZip(entries) {
   eocd.writeUInt32LE(0x06054b50, 0);
   eocd.writeUInt16LE(0, 4);
   eocd.writeUInt16LE(0, 6);
-  eocd.writeUInt16LE(entries.length, 8);
-  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt16LE(shippable.length, 8);
+  eocd.writeUInt16LE(shippable.length, 10);
   eocd.writeUInt32LE(centralSize, 12);
   eocd.writeUInt32LE(offset, 16);
   eocd.writeUInt16LE(0, 20);

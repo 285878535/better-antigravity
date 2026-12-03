@@ -1,0 +1,152 @@
+using System;
+using System.Threading;
+
+namespace ObsidianPrism.WgcBridge;
+
+internal sealed class CaptureSourceRouter : ICaptureSource
+{
+    private readonly int _width;
+    private readonly int _height;
+    private readonly string _mode;
+    private readonly object _switchLock = new();
+    private ICaptureSource _active;
+    private long _deviceGeneration = 1;
+    private bool _disposed;
+
+    public CaptureSourceRouter(string mode, int width, int height)
+    {
+        _mode = mode;
+        _width = width;
+        _height = height;
+        _active = CreateInitialSource();
+        Hook(_active);
+    }
+
+    public string BackendName => _active.BackendName;
+    public bool BorderDisabled => _active.BorderDisabled;
+    public IntPtr CurrentHwnd => _active.CurrentHwnd;
+    public bool IsPaused => _active.IsPaused;
+    public long FrameCounter => _active.FrameCounter;
+    public bool HasRealFrame => _active.HasRealFrame;
+    public IntPtr D3D11Device { get { lock (_switchLock) return _disposed ? IntPtr.Zero : _active.D3D11Device; } }
+    public IntPtr D3D11Context { get { lock (_switchLock) return _disposed ? IntPtr.Zero : _active.D3D11Context; } }
+    public long DeviceGeneration => Volatile.Read(ref _deviceGeneration);
+
+    public event Action? TargetClosed;
+    public event Action<long>? FrameReady;
+
+    public void SetTargetFps(int fps) => _active.SetTargetFps(fps);
+
+    public void Start(IntPtr hwnd)
+    {
+        try
+        {
+            _active.Start(hwnd);
+        }
+        catch when (_mode == "auto" && IsWgcActive())
+        {
+            Console.Error.WriteLine("[capture-router] wgc_start_failed switching=printwindow-renderfull");
+            SwitchToPrintWindow(hwnd);
+            return;
+        }
+
+        if (_mode == "auto" && IsWgcActive() && !_active.BorderDisabled)
+        {
+            Console.Error.WriteLine("[capture-router] wgc_borderless_unavailable switching=printwindow-renderfull");
+            SwitchToPrintWindow(hwnd);
+        }
+    }
+
+    public void Rebind(IntPtr newHwnd)
+    {
+        try
+        {
+            _active.Rebind(newHwnd);
+        }
+        catch when (_mode == "auto" && IsWgcActive())
+        {
+            Console.Error.WriteLine("[capture-router] wgc_rebind_failed switching=printwindow-renderfull");
+            SwitchToPrintWindow(newHwnd);
+            return;
+        }
+
+        if (_mode == "auto" && IsWgcActive() && !_active.BorderDisabled)
+        {
+            Console.Error.WriteLine("[capture-router] wgc_borderless_unavailable_on_rebind switching=printwindow-renderfull");
+            SwitchToPrintWindow(newHwnd);
+        }
+    }
+
+    public void PauseCapture() => _active.PauseCapture();
+    public bool ResumeCapture(IntPtr fallbackHwnd = default) => _active.ResumeCapture(fallbackHwnd);
+    public void ResetFrameState() => _active.ResetFrameState();
+    public bool TryCopyLatestFrame(byte[] destination)
+    {
+        lock (_switchLock) return !_disposed && _active.TryCopyLatestFrame(destination);
+    }
+
+    public bool TryCopyLatestGpuTexture(IntPtr dstBgraTexture, out long frameSeq)
+    {
+        lock (_switchLock)
+        {
+            if (_disposed) { frameSeq = 0; return false; }
+            return _active.TryCopyLatestGpuTexture(dstBgraTexture, out frameSeq);
+        }
+    }
+
+    public bool TryUsePrintWindowFallback(IntPtr hwnd)
+    {
+        if (_mode != "auto" || !IsWgcActive()) return false;
+        SwitchToPrintWindow(hwnd);
+        return true;
+    }
+
+    private bool IsWgcActive() => _active.BackendName.StartsWith("wgc", StringComparison.Ordinal);
+
+    private ICaptureSource CreateInitialSource()
+    {
+        return _mode == "printwindow"
+            ? new PrintWindowCapturer(_width, _height)
+            : new WgcCapturer(_width, _height);
+    }
+
+    private void SwitchToPrintWindow(IntPtr hwnd)
+    {
+        var next = new PrintWindowCapturer(_width, _height);
+        ICaptureSource prev;
+        lock (_switchLock)
+        {
+            if (_disposed) { next.Dispose(); return; }
+            prev = _active;
+            Unhook(prev);
+            _active = next;
+            Interlocked.Increment(ref _deviceGeneration);
+            Hook(next);
+            try { prev.Dispose(); } catch { }
+        }
+        next.Start(hwnd);
+    }
+
+    private void Hook(ICaptureSource source)
+    {
+        source.TargetClosed += OnTargetClosed;
+        source.FrameReady += OnFrameReady;
+    }
+
+    private void Unhook(ICaptureSource source)
+    {
+        source.TargetClosed -= OnTargetClosed;
+        source.FrameReady -= OnFrameReady;
+    }
+
+    private void OnTargetClosed() => TargetClosed?.Invoke();
+    private void OnFrameReady(long frameSeq) => FrameReady?.Invoke(frameSeq);
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        Unhook(_active);
+        _active.Dispose();
+    }
+}
