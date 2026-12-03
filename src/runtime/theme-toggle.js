@@ -8,15 +8,15 @@
   'use strict';
 
   const TI = {
-    'zh-CN': '浅色|深色|右键自动|壁纸采用深色舞台 · 点击暂关壁纸并切至浅色|已暂关壁纸并切回浅色模式|恢复壁纸',
-    'zh-TW': '淺色|深色|右鍵自動|桌布採用深色舞台 · 點擊暫關桌布並切至淺色|已暫關桌布並切回淺色模式|恢復桌布',
-    en: 'Light|Dark|R-click: Auto|Wallpaper uses dark stage · Click to pause & switch to light|Wallpaper paused for light mode|Restore',
-    ja: 'ライト|ダーク|右クリック自動|壁紙はダーク舞台固定 · クリックで一時停止してライトへ|ライトモードのため壁紙を一時停止しました|壁紙を戻す',
-    ko: '라이트|다크|우클릭 자동|배경은 다크 무대 사용 · 클릭하여 일시 중지 후 라이트로|라이트 모드를 위해 배경을 일시 중지함|배경 복원',
-    es: 'Claro|Oscuro|Clic der.: Auto|El fondo usa escena oscura · Clic para pausar y cambiar a claro|Fondo pausado para modo claro|Restaurar',
-    fr: 'Clair|Sombre|Clic droit: Auto|Le fond utilise la scène sombre · Cliquer pour pauser et passer au clair|Fond en pause pour le mode clair|Rétablir',
-    de: 'Hell|Dunkel|Rechtsklick: Auto|Hintergrund nutzt dunkle Bühne · Klicken für hellen Modus|Hintergrund für hellen Modus pausiert|Wiederherstellen',
-    tr: 'Açık|Koyu|Sağ tık: Oto|Duvar kağıdı koyu sahne kullanır · Açık mod için duraklat|Duvar kağıdı açık mod için duraklatıldı|Geri Yükle',
+    'zh-CN': '浅色|深色|右键自动|壁纸模式（深色光学） · 点击切至浅色模式|已切换浅色模式，壁纸已暂停|切回壁纸模式',
+    'zh-TW': '淺色|深色|右鍵自動|桌布模式（深色光學） · 點擊切至淺色模式|已切換淺色模式，桌布已暫停|切回桌布模式',
+    en: 'Light|Dark|R-click: Auto|Wallpaper mode (dark optics) · Click for Light mode|Switched to Light mode, wallpaper paused|Back to Wallpaper',
+    ja: 'ライト|ダーク|右クリック自動|壁紙モード（ダーク光学） · クリックでライトへ|ライトモードに切替、壁紙を一時停止しました|壁紙モードへ戻す',
+    ko: '라이트|다크|우클릭 자동|배경 모드 (다크 광학) · 클릭하여 라이트로 전환|라이트 모드로 전환됨, 배경 일시 중지|배경 모드로 복귀',
+    es: 'Claro|Oscuro|Clic der.: Auto|Modo fondo (óptica oscura) · Clic para modo claro|Modo claro activado, fondo en pausa|Volver a fondo',
+    fr: 'Clair|Sombre|Clic droit: Auto|Mode fond (optique sombre) · Cliquer pour le mode clair|Mode clair activé, fond en pause|Retour au fond',
+    de: 'Hell|Dunkel|Rechtsklick: Auto|Hintergrundmodus (dunkle Optik) · Klicken für hellen Modus|Heller Modus aktiv, Hintergrund pausiert|Zurück zu Hintergrund',
+    tr: 'Açık|Koyu|Sağ tık: Oto|Duvar kağıdı modu (koyu optik) · Açık mod için tıklayın|Açık moda geçildi, duvar kağıdı duraklatıldı|Duvar kağıdına dön',
   };
   const TC = 'theme-dark|theme-light|dark|light|dark-theme|light-theme'.split('|');
   const NT = 'no-transitions';
@@ -88,14 +88,15 @@
     const sps = (e, s) => {
       if (e?.style) for (const p of s.split(';')) { const i = p.indexOf(':'); if (i > 0) sp(e, p.slice(0, i), p.slice(i + 1)); }
     };
-    const wpSave = (enabled) => {
+    const wpSave = (enabled, preTheme) => {
       const g = ++wg, h = de();
-      if (!syncWpClient(enabled) && h) {
+      const payload = { enabled, ...(preTheme === 'auto' || preTheme === 'dark' || preTheme === 'light' ? { preWallpaperTheme: preTheme } : {}) };
+      if (!syncWpClient(enabled, payload.preWallpaperTheme ? { ...(W?.__agPrismWallpaper?.getState?.() || null), ...payload } : null) && h) {
         if (enabled) sA(h, 'data-ag-prism-wallpaper', 'on');
         else { h.removeAttribute?.('data-ag-prism-wallpaper'); h.removeAttribute?.('data-ag-wp-live'); }
       }
       const b = ctx.wP || W?.__agPrismDockBridges?.callWallpaper || W?.__agPrismWallpaperBridge?.call;
-      const call = b ? () => b('save-config', { enabled }, W) : (typeof W?.__agPrismWallpaperCall === 'function' ? () => W.__agPrismWallpaperCall(JSON.stringify({ id: ++wpSeq, action: 'save-config', payload: { enabled } })) : null);
+      const call = b ? () => b('save-config', payload, W) : (typeof W?.__agPrismWallpaperCall === 'function' ? () => W.__agPrismWallpaperCall(JSON.stringify({ id: ++wpSeq, action: 'save-config', payload })) : null);
       if (!call) return Promise.resolve(null);
       try { return Promise.resolve(call()).then((r) => { if (!isD() && g === wg && r?.config) syncWpClient(enabled, r.config); return r; }).catch(() => null); } catch { return Promise.resolve(null); }
     };
@@ -106,7 +107,8 @@
         if (!t) { t = D.createElement('div'); t.className = 'ag-cs-ctx-toast ag-prism-theme-toast'; sA(t, 'data-ag-owned', 1); (D.body || de())?.appendChild?.(t); }
         while (t.firstChild) t.removeChild(t.firstChild);
         const ls = tx(), isDk = dk(), eco = gC().performanceMode === 'performance' || de()?.getAttribute?.('data-ag-cs-motion') === 'off';
-        const base = `top:54px;left:50%;transform:translateX(-50%);bottom:auto;border-radius:999px;display:flex;align-items:center;gap:10px;white-space:nowrap;backdrop-filter:${eco ? 'none' : 'blur(16px)'};` +
+        const pos = wpPrevOv !== null ? 'top:auto;bottom:24px;left:50%;transform:translateX(-50%);' : 'top:54px;bottom:auto;left:50%;transform:translateX(-50%);';
+        const base = `${pos}border-radius:999px;display:flex;align-items:center;gap:10px;white-space:nowrap;backdrop-filter:${eco ? 'none' : 'blur(16px)'};` +
           (isDk
             ? 'background:rgba(20,22,28,.88);color:#f4f4f6;border:1px solid #ffffff24;box-shadow:inset 0 1px 0 #ffffff1f,0 12px 30px -8px #00000085;'
             : 'background:rgba(255,255,255,.92);color:#18181b;border:1px solid #0f172a1a;box-shadow:inset 0 1px 0 #fffffff5,0 10px 28px -8px #0f172a2e,0 2px 6px #0f172a0f;');
@@ -124,11 +126,11 @@
             if (isD()) return;
             ++gn; clrTr();
             if (wpPrevOv && ov() !== wpPrevOv) { sO(wpPrevOv); eO(wpPrevOv); }
-            void wpSave(true); aR();
+            void wpSave(true, wpPrevOv); aR();
             try { oT(); W.dispatchEvent?.(new CustomEvent('ag-prism-theme-switch', { detail: { mode: ov(), resolvedTheme: 'dark', themeOverride: ov(), effectiveTheme: 'dark' } })); } catch {}
           };
           if (typeof rb.addEventListener === 'function') rb.addEventListener('click', onRestore); else rb.onclick = onRestore;
-          t.appendChild(msg); t.appendChild(rb); CT(tT); tT = ST(() => { tT = 0; try { t.remove(); } catch {} }, 4000);
+          t.appendChild(msg); t.appendChild(rb); CT(tT); tT = ST(() => { tT = 0; try { t.remove(); } catch {} }, 6000);
         } else {
           sps(t, base + 'padding:7px 16px;pointer-events:none');
           t.textContent = ls[2]; CT(tT); tT = ST(() => { tT = 0; try { t.remove(); } catch {} }, 1800);
@@ -142,9 +144,11 @@
       const wasWp = isWpOn(), prevOv = ov();
       const nv = m === 'dark' || m === 'light' || m === 'auto' ? m : (pd ?? dk()) ? 'light' : 'dark';
       const pauseWp = wasWp && nv === 'light';
+      const stPre = W?.__agPrismWallpaper?.getState?.()?.preWallpaperTheme;
+      const preWp = pauseWp ? (stPre === 'auto' || stPre === 'dark' || stPre === 'light' ? stPre : prevOv) : '';
       const ed = nv === 'auto' ? (wasWp && !pauseWp ? true : (sn ? hd(sn[0], sn[1]) : hd(rdC(D.body), rdC(h)))) : nv === 'dark';
       const rt = ed ? 'dark' : 'light';
-      const d = { mode: nv, resolvedTheme: rt, themeOverride: nv, effectiveTheme: rt, ...(pauseWp ? { pausedWallpaper: true } : {}) };
+      const d = { mode: nv, resolvedTheme: rt, themeOverride: nv, effectiveTheme: rt, ...(pauseWp ? { pausedWallpaper: true, preWallpaperTheme: preWp } : {}) };
       const g = ++gn, r = bt?.isConnected ? bt.getBoundingClientRect?.() : null, iw = W.innerWidth || 1280, ih = W.innerHeight || 800;
       const x = ox > 0 || ox === 0 ? ox : r?.width ? (r.left + r.width / 2) | 0 : iw - 110;
       const y = oy > 0 || oy === 0 ? oy : r?.height ? (r.top + r.height / 2) | 0 : 48;
@@ -155,11 +159,11 @@
         if (!ok()) return;
         if (pauseWp) {
           if (skipWp) syncWpClient(false);
-          else void wpSave(false);
+          else void wpSave(false, preWp);
         }
         sO(nv); aR();
         try { W.dispatchEvent?.(new CustomEvent('ag-prism-theme-switch', { detail: { ...d, forceSlotSync: true } })); } catch {}
-        if (pauseWp && !skipWp) tst(prevOv);
+        if (pauseWp && !skipWp) tst(preWp);
       };
 
       let dn = 0;

@@ -611,6 +611,7 @@ const PRISM_DOCK_REMOVE_EXPRESSION = `(() => {
 })()`;
 
 const VISUAL_ACCENTS_REMOVE_EXPRESSION = `(() => {
+  try { (window.__agPrismVisualAccentsPending || globalThis.__agPrismVisualAccentsPending)?.(); } catch {}
   try { (window.__agPrismVisualAccents || globalThis.__agPrismVisualAccents)?.destroy?.(); } catch {}
   try {
     const r = document.documentElement;
@@ -628,7 +629,7 @@ const VISUAL_ACCENTS_REMOVE_EXPRESSION = `(() => {
       n.removeAttribute?.('data-ag-prism-va-selected');
     });
   } catch {}
-  for (const k of ['__agPrismVisualAccents', '__agPrismVisualAccentsFactory']) {
+  for (const k of ['__agPrismVisualAccents', '__agPrismVisualAccentsFactory', '__agPrismVisualAccentsPending']) {
     try { delete window[k]; } catch {}
     try { delete globalThis[k]; } catch {}
   }

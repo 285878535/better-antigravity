@@ -146,9 +146,10 @@ function buildCard(c,br,o,attFn,sr){
 
 function buildZone1(c,br,ctx){
   const {wp,cfg,eff,src,fav,rec,its,sr,lt,mkC,mkSC,mkInp,sub,dv,sp,bt,cw,onClearScene}=ctx,ui=br.state,mk=(t,a,ch)=>br.mk(c,t,a,ch);
-  const saveSrc=async(source)=>{ui.autoScanTried=false;onClearScene();await cw('save-config',{enabled:true,slot:eff,slotKey:eff,source},{skipRefresh:true});br.syncActiveSelection?.(c);};
+  const preP=()=>Fn(br.prePayload)?br.prePayload(c):{};
+  const saveSrc=async(source)=>{ui.autoScanTried=false;onClearScene();await cw('save-config',{enabled:true,...preP(),slot:eff,slotKey:eff,source},{skipRefresh:true});br.syncActiveSelection?.(c);};
   const wC=(w,id)=>mkC({kind:'builtin',sourceKind:'builtin',id:w.id,title:tx(c,w.tKey,w.fb),grad:w.grad,thumb:br.buildMasterUrl(wp,cfg,w.id),sel:src.kind==='builtin'&&src.builtinId===w.id,fav:fav.has('builtin:'+w.id),tid:id||'',onSel:()=>void saveSrc({kind:'builtin',builtinId:w.id}),onFav:()=>void cw('toggle-favorite',{key:'builtin:'+w.id})},sr);
-  const rC=(x,rm)=>mkC({kind:'recent',sourceKind:'local',id:x.id,path:x.path||'',title:x.name||br.baseName(x.path),thumb:x.kind==='video'?'':br.buildThumbUrl(c,wp,cfg,'/api/wallpaper/media/recent/'+encodeURIComponent(x.id)),badge:tx(c,x.kind==='video'?'wpTypeVideo':'wpTypeImage'),sel:src.kind==='local'&&br.normPath(src.path||'')===br.normPath(x.path||''),fav:fav.has('recent:'+x.id),tid:rm?'recent-'+x.id:'',onSel:async()=>{ui.autoScanTried=false;onClearScene();await cw('select-recent',{id:x.id,slot:eff,slotKey:eff,autoEnable:true},{skipRefresh:true});br.syncActiveSelection?.(c);},onFav:()=>void cw('toggle-favorite',{key:'recent:'+x.id}),...(rm?{onRm:()=>void removeRecentWithUndo(c,br,x,eff)}:null)},sr);
+  const rC=(x,rm)=>mkC({kind:'recent',sourceKind:'local',id:x.id,path:x.path||'',title:x.name||br.baseName(x.path),thumb:x.kind==='video'?'':br.buildThumbUrl(c,wp,cfg,'/api/wallpaper/media/recent/'+encodeURIComponent(x.id)),badge:tx(c,x.kind==='video'?'wpTypeVideo':'wpTypeImage'),sel:src.kind==='local'&&br.normPath(src.path||'')===br.normPath(x.path||''),fav:fav.has('recent:'+x.id),tid:rm?'recent-'+x.id:'',onSel:async()=>{ui.autoScanTried=false;onClearScene();await cw('select-recent',{id:x.id,slot:eff,slotKey:eff,autoEnable:true,...preP()},{skipRefresh:true});br.syncActiveSelection?.(c);},onFav:()=>void cw('toggle-favorite',{key:'recent:'+x.id}),...(rm?{onRm:()=>void removeRecentWithUndo(c,br,x,eff)}:null)},sr);
   const goP=(el)=>{const p=S(el.value||'').trim();if(!p)return void c.toast?.(tx(c,'wpPathPlaceholder'),'warn');void saveSrc({kind:'local',path:p});};
   const pInp=mkInp(src.kind==='local'?S(src.path||''):'',tx(c,'wpPathPlaceholder'),'local-path',goP);
   const shownInGrids=new Set([...br.GOLDEN_WORLDS.map((w)=>'builtin:'+w.id),...its.filter((x)=>x&&x.type!=='web').map((x)=>'steam:'+S(x.id||''))]);
@@ -156,7 +157,7 @@ function buildZone1(c,br,ctx){
   return mk('section',{class:'dock-group wp-zone wp-zone-light',...td('zone-light')},[
     dv('wp-zone-head',[dv('wp-zone-title-wrap',[mk('h3',{class:'wp-zone-title',text:lt(c,'z1Title')}),mk('p',{class:'wp-zone-sub',text:lt(c,'z1Sub')})])]),
     sub(tx(c,'wpCuratedWorlds'),dv('wp-gallery-grid',br.GOLDEN_WORLDS.map((w)=>wC(w,'world-'+w.id)),'worlds-grid'),{'data-dock-section':'wp-worlds','data-prism-control':'wp.gallery'}),
-    sub(tx(c,'wpLocalImport'),[bt('btn-primary wp-pick-primary',tx(c,'wpPickFile'),()=>{onClearScene();void cw('pick-media',{autoEnable:true,slot:eff,slotKey:eff});},'pick-btn'),mk('details',{class:'wp-path-fold',...td('path-fold')},[mk('summary',{class:'wp-path-fold-summary'},[sp('',tx(c,'wpManualPathToggle')),sp('wp-path-fold-chevron','\u25b8',{'aria-hidden':'true'})]),dv('wp-path-fold-body',[pInp,bt('s',tx(c,'wpApplyPath'),()=>goP(pInp),'apply-path-btn')])])],{'data-dock-section':'wp-local','data-prism-control':'wp.local'}),
+    sub(tx(c,'wpLocalImport'),[bt('btn-primary wp-pick-primary',tx(c,'wpPickFile'),()=>{onClearScene();void cw('pick-media',{autoEnable:true,...preP(),slot:eff,slotKey:eff});},'pick-btn'),mk('details',{class:'wp-path-fold',...td('path-fold')},[mk('summary',{class:'wp-path-fold-summary'},[sp('',tx(c,'wpManualPathToggle')),sp('wp-path-fold-chevron','\u25b8',{'aria-hidden':'true'})]),dv('wp-path-fold-body',[pInp,bt('s',tx(c,'wpApplyPath'),()=>goP(pInp),'apply-path-btn')])])],{'data-dock-section':'wp-local','data-prism-control':'wp.local'}),
     dv('wp-subblock',[dv('group-head',[mk('h4',{class:'wp-subhead-title',text:tx(c,'wpRecentTitle')}),br.makeSeg(c,'recent-filter',ui.localFilter,[['all',tx(c,'wpRecentTitle')],['favorites','\u2605']],(v)=>{ui.localFilter=v;c.refresh?.();},true)]),rList.length?dv('wp-gallery-grid',rList,'recent-grid'):dv('empty-state-muted',null,{text:tx(c,ui.localFilter==='favorites'?'wpEmptyFav':'wpEmptyRecent')})],{'data-dock-section':'wp-recent','data-prism-control':'wp.recent'}),
   ]);
 }
@@ -187,7 +188,8 @@ function syncResp(c,r,ui,syncSt){
   if(typeof r.authorizedRoot==='string')Object.assign(st,{authorized:!!r.authorizedRoot,authorizedRoot:r.authorizedRoot});
   if(A(r.items))Object.assign(st,{authorized:true,authorizedRoot:r.root||st.authorizedRoot||nx.config?.steam?.authorizedRoot||'',scanned:true,items:r.items});
   if(Object.keys(st).length)nx.steam=st;
-  for(const k of'diagnostics masterAssets studioBaseUrl studioPort serverRunning activeSlotKey effectiveSlotKey'.split(' '))if(r[k]!==undefined)nx[k]=r[k];
+  for(const k of'diagnostics masterAssets studioBaseUrl studioPort serverRunning preWallpaperTheme'.split(' '))if(r[k]!==undefined)nx[k]=r[k];
+  nx.activeSlotKey='dark';nx.effectiveSlotKey='dark';
   if(t)nx.studioToken=c.state.studioToken=t;c.state.wallpaper=nx;syncSt?.(c,nx);
 }
 

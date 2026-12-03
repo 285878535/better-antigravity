@@ -536,10 +536,10 @@ test('d) reset-media-preset RPC 与 client.resetMediaPreset(): 删除对应 medi
     assert.equal(reselectA.config.slots.dark.stage, smartDark.stage);
     assert.equal(reselectA.mediaPresets[keyA], undefined);
 
-    // 5. 显式传入 mediaKey + slot 参数与 destroy 后保护
+    // 5. 显式传入 mediaKey 单槽锁定 dark 与 destroy 后保护
     const explicitRes = await client.resetMediaPreset('steam:9999', 'light');
     assert.equal(explicitRes.ok, true);
-    assert.ok(rpcLog.some((r) => r.action === 'reset-media-preset' && r.payload.slot === 'light' && r.payload.mediaKey === 'steam:9999'));
+    assert.ok(rpcLog.some((r) => r.action === 'reset-media-preset' && r.payload.slot === 'dark' && r.payload.mediaKey === 'steam:9999'));
 
     client.destroy();
     const afterDestroy = await client.resetMediaPreset();

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { assertNotSymlinkSync, writeFileAtomicSync } from './fs-atomic.mjs';
 import { createSnapshot, diffSnapshot, listSnapshots, restoreSnapshot } from './config-snapshot-service.mjs';
-import { disableModule, enableModule, getModulesCatalog, readDockWidthPx, setModuleDlcEnabled, undoModuleDisable } from './module-lifecycle-service.mjs';
+import { disableModule, enableModule, getDlcLifecycleStatus, getModulesCatalog, readDockWidthPx, setModuleDlcEnabled, undoModuleDisable } from './module-lifecycle-service.mjs';
 import { createLlmProfilesService } from './llm-profiles-service.mjs';
 import { resolveWallpaperLifecycleOptions, stopWallpaperRuntime } from './wallpaper-runtime-lifecycle.mjs';
 import { formatDockHumanError } from './dock-human-errors.mjs';
@@ -67,10 +67,14 @@ function writeConfig(env, cfg) {
   env.markConfig(cfg);
 }
 
+function resolveLegacyConfigDir(ctx, configDir) {
+  const defaultLegacyDir = isAutomatedTestRuntime() ? configDir : path.join(os.homedir(), '.gemini', 'config');
+  return path.resolve(ctx.legacyConfigDir || ctx.rpc?.legacyConfigDir || defaultLegacyDir);
+}
+
 function getLlmService({ ctx, configDir }) {
   if (ctx.llmProfilesService) return ctx.llmProfilesService;
-  const defaultLegacyDir = isAutomatedTestRuntime() ? configDir : path.join(os.homedir(), '.gemini', 'config');
-  const legacyConfigDir = path.resolve(ctx.legacyConfigDir || ctx.rpc?.legacyConfigDir || defaultLegacyDir);
+  const legacyConfigDir = resolveLegacyConfigDir(ctx, configDir);
   const cacheKey = JSON.stringify([configDir, legacyConfigDir]);
   if (!LLM_CACHE.has(cacheKey)) {
     const services = ctx.channelServices || ctx.rpc?.channelOrchestrator?.services;
@@ -91,8 +95,10 @@ function lifecycleOptions(env, moduleId) {
   const { ctx, baseDir, configDir, getDlcService } = env;
   const service = getDlcService(ctx, baseDir);
   const installedDlcs = service.discoverDlcPacks?.(ctx.dlcOpts || {})?.installed;
+  const legacyConfigDir = resolveLegacyConfigDir(ctx, configDir);
   return {
     ...(moduleId === 'wallpaper' ? resolveWallpaperLifecycleOptions(ctx, configDir) : { configDir }),
+    legacyConfigDir,
     installedDlcs,
   };
 }
@@ -102,8 +108,8 @@ export function annotateDlcState(state, baseDir, cfg, configDir) {
   const modules = getModulesCatalog(baseDir, cfg, { configDir, installedDlcs: state.installed });
   const byId = new Map(modules.flatMap(({ attachedDlcs }) => attachedDlcs.map((dlc) => [dlc.id, dlc])));
   const annotate = (pack) => {
-    const dlc = byId.get(pack.id);
-    return dlc ? { ...pack, parentModule: dlc.parentModule, verified: dlc.verified, corrupted: dlc.corrupted, enabled: dlc.enabled, sleeping: dlc.sleeping } : pack;
+    const dlc = byId.get(pack.id) || (pack.installed !== false ? getDlcLifecycleStatus(baseDir, pack, cfg, { configDir, installedDlcs: state.installed }) : null);
+    return dlc ? { ...pack, parentModule: dlc.parentModule, verified: dlc.verified, corrupted: dlc.corrupted, enabled: dlc.enabled, disabled: dlc.disabled, sleeping: dlc.sleeping } : pack;
   };
   return { ...state, packs: state.packs.map(annotate), installed: state.installed?.map(annotate) };
 }
@@ -256,9 +262,13 @@ export async function handleDockActions(action, payload, env) {
     }
     case 'dlc-set-enabled': {
       const id = payload.packId ?? payload.id;
-      const options = lifecycleOptions(env, id === 'wallpaper-scene-engine' ? 'wallpaper' : '');
+      const baseOpts = lifecycleOptions(env, id === 'wallpaper-scene-engine' ? 'wallpaper' : '');
+      const matched = baseOpts.installedDlcs?.find((item) => item?.id === id && item.installed !== false);
+      const options = matched?.parentModule === 'wallpaper' && id !== 'wallpaper-scene-engine'
+        ? lifecycleOptions(env, 'wallpaper')
+        : baseOpts;
       const result = setModuleDlcEnabled(baseDir, id, payload.enabled, env.readConfig(), options);
-      if (id === 'wallpaper-scene-engine' && !payload.enabled) {
+      if ((id === 'wallpaper-scene-engine' || result.kind === 'engine-dlc') && !payload.enabled) {
         await ctx.rpc?.channelOrchestrator?.services?._lazyWallpaperService?.suspendSceneDlc?.();
       }
       return moduleResult(env, result, result.autoEnabledParent, true);

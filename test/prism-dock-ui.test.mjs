@@ -133,7 +133,7 @@ test('3. dock-store.js state bus: subscription, defaults, per-slot wallpaper sta
   assert.equal(store.getDefaultValue('palette'), 'obsidian');
   assert.equal(store.getDefaultValue('themeOverride'), 'auto');
   assert.equal(store.getDefaultValue('wp.opacity', 'dark'), 0.36);
-  assert.equal(store.getDefaultValue('wp.opacity', 'light'), 0.3);
+  assert.equal(store.getDefaultValue('wp.opacity', 'light'), 0.36);
   assert.equal(store.getDefaultValue('wp.blurPx', 'dark'), 0);
   assert.equal(store.getDefaultValue('wp.convOverlay', 'light'), undefined);
   assert.equal(store.getDefaultValue('wp.dimOverlay', 'dark'), undefined);
@@ -158,20 +158,19 @@ test('3. dock-store.js state bus: subscription, defaults, per-slot wallpaper sta
   assert.equal(store.isModified('themeOverride'), false);
 
   store.setWallpaperState({
-    syncLightDarkSlot: false,
     activeSlotKey: 'light',
+    preWallpaperTheme: 'light',
     slots: {
-      dark: { exposure: 0.36, directorMood: 'auto' },
-      light: { exposure: 0.55, directorMood: 'editorial' },
+      dark: { exposure: 0.55, directorMood: 'editorial' },
     },
     mediaPresets: [{ id: 'p1', name: 'Sample' }],
   });
   const wp = store.getState().wallpaper;
-  assert.equal(wp.effectiveSlotKey, 'light');
+  assert.equal(wp.effectiveSlotKey, 'dark');
+  assert.equal(wp.preWallpaperTheme, 'light');
   assert.equal(wp.mediaPresets.length, 1);
-  assert.equal(store.isModified('wp.opacity', 'dark'), false);
-  assert.equal(store.isModified('wp.opacity', 'light'), true);
-  assert.equal(store.isModified('wp.directorMood', 'light'), true);
+  assert.equal(store.isModified('wp.opacity', 'dark'), true);
+  assert.equal(store.isModified('wp.directorMood', 'dark'), true);
 
   store.syncFromShell({ config: { palette: 'obsidian' }, resolvedTheme: 'dark', lang: 'en' });
   assert.equal(store.getState().lang, 'en');
@@ -535,7 +534,7 @@ test('7. Wave C2 mascot Star Tavern on-demand stage & zero raw roster code expos
   }
 });
 
-test('8. Dynamic dark/light wallpaper optics: mediaPresets supports object map & array, light slot saves to slots.light without clobbering dark', async () => {
+test('8. Single-slot wallpaper optics: mediaPresets supports object map & array, optics always writes canonical dark slot', async () => {
   const { doc, sandbox } = loadDockScripts([
     'dock-i18n-cjk.js',
     'dock-i18n-latin.js',
@@ -548,8 +547,7 @@ test('8. Dynamic dark/light wallpaper optics: mediaPresets supports object map &
     resolvedTheme: 'light',
     wallpaper: {
       activeSlotKey: 'light',
-      syncLightDarkSlot: false,
-      slots: { dark: { blurPx: 2, exposure: 0.36 }, light: { blurPx: 6, exposure: 0.44 } },
+      slots: { dark: { blurPx: 2, exposure: 0.36 } },
       mediaPresets: { 'local:hero': { exposure: 0.5, blurPx: 3 } },
     },
   });
@@ -560,7 +558,7 @@ test('8. Dynamic dark/light wallpaper optics: mediaPresets supports object map &
   wp0.mediaPresets['local:hero'].blurPx = 99;
   assert.equal(store.getState().wallpaper.mediaPresets['local:hero'].blurPx, 3, 'object map presets must be cloned');
 
-  // Optics subtab resolves real light slot and writes to slots.light without clobbering slots.dark
+  // Optics subtab always resolves single canonical dark slot
   const optPatches = [];
   const host = doc.createElement('div');
   const bridges = sandbox.__agPrismDockBridges;
@@ -574,18 +572,17 @@ test('8. Dynamic dark/light wallpaper optics: mediaPresets supports object map &
   sandbox.__agPrismDockWallpaperOptics.renderOptics(
     host,
     ctx,
-    { cfg: { activeSlotKey: 'light', syncLightDarkSlot: false, slots: store.getState().wallpaper.slots }, slotKey: 'light' },
+    { cfg: { activeSlotKey: 'light', slots: store.getState().wallpaper.slots }, slotKey: 'light' },
     (p) => { optPatches.push({ action: 'save', payload: p }); return Promise.resolve({ ok: true }); }
   );
-  assert.equal(store.getState().wallpaper.effectiveSlotKey, 'light', 'light slot optics must resolve effectiveSlotKey to light');
+  assert.equal(store.getState().wallpaper.effectiveSlotKey, 'dark', 'single-slot optics must always resolve effectiveSlotKey to dark');
   const blurSlider = host.querySelector('[data-testid="prism-wp-slider-blurPx"]');
   blurSlider.value = '14';
   blurSlider.dispatchEvent({ type: 'change', target: blurSlider });
-  assert.equal(store.getState().wallpaper.slots.light.blurPx, 14, 'light slot blurPx must update');
-  assert.equal(store.getState().wallpaper.slots.dark.blurPx, 2, 'dark slot blurPx must stay untouched');
+  assert.equal(store.getState().wallpaper.slots.dark.blurPx, 14, 'single-slot dark blurPx must update');
   const saveEntry = optPatches.find((x) => x.action === 'save');
-  assert.equal(saveEntry?.payload?.slot, 'light');
-  assert.equal(saveEntry?.payload?.slotKey, 'light');
+  assert.equal(saveEntry?.payload?.slot, 'dark');
+  assert.equal(saveEntry?.payload?.slotKey, 'dark');
 
   store.setWallpaperState({ mediaPresets: [{ id: 'arr-1' }] });
   assert.deepEqual(JSON.parse(JSON.stringify(store.getState().wallpaper.mediaPresets)), [{ id: 'arr-1' }]);
@@ -1459,8 +1456,7 @@ test('19. F2 Item 4: Wallpaper 3 flat subtabs (conditional Scene), local search 
         syncLightDarkSlot: false,
         showDownloadableContent: false,
         slots: {
-          dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' }, blurPx: 0 },
-          light: { source: { kind: 'builtin', builtinId: 'daylight-blinds' }, blurPx: 10, exposure: 0.48 },
+          dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' }, blurPx: 10, exposure: 0.48 },
         },
         library: {
           recent: [{ id: 'rec-1', name: 'Sunset Local.jpg', path: 'D:/wp/sunset.jpg', kind: 'image' }],
@@ -1515,7 +1511,7 @@ test('19. F2 Item 4: Wallpaper 3 flat subtabs (conditional Scene), local search 
   sandbox.__agPrismDockModules.wallpaper.render(host, ctx);
   await new Promise((r) => setTimeout(r, 15));
 
-  assert.equal(host.querySelector('[data-testid="prism-wp-current-strip"]')?.getAttribute('data-slot'), 'light');
+  assert.equal(host.querySelector('[data-testid="prism-wp-current-strip"]')?.getAttribute('data-slot'), 'dark');
   assert.equal(host.querySelector('[data-testid="prism-wp-subtab-scene"]'), null, 'Scene subtab must stay hidden for non-scene wallpaper');
   assert.equal(host.querySelector('[data-testid="prism-wp-dlc-strip"]'), null, 'showDownloadableContent=false must suppress promo DLC strip in Gallery');
 
@@ -1551,19 +1547,19 @@ test('19. F2 Item 4: Wallpaper 3 flat subtabs (conditional Scene), local search 
 
   host.querySelector('[data-testid="prism-wp-subtab-optics"]').click();
   const blurReset = host.querySelectorAll('button').find((b) => b.getAttribute('data-reset-key') === 'wp.blurPx');
-  assert.ok(blurReset && !blurReset.hidden, 'light slot modified blurPx=10 must show reset glyph');
+  assert.ok(blurReset && !blurReset.hidden, 'single-slot modified blurPx=10 must show reset glyph');
   blurReset.click();
   await new Promise((r) => setTimeout(r, 10));
-  assert.ok(wpCalls.some((c) => c.action === 'reset-optics-field' && c.payload.field === 'blurPx' && c.payload.slotKey === 'light'));
+  assert.ok(wpCalls.some((c) => c.action === 'reset-optics-field' && c.payload.field === 'blurPx' && c.payload.slotKey === 'dark'));
 
-  state.wallpaper.config.slots.light.source = { kind: 'steam', steamId: 's202' };
+  state.wallpaper.config.slots.dark.source = { kind: 'steam', steamId: 's202' };
   state.activeSubtab = 'scene';
   sandbox.__agPrismDockModules.wallpaper.render(host, ctx);
   assert.ok(host.querySelector('[data-testid="prism-wp-subtab-scene"]'), 'Scene subtab must appear when scene wallpaper is active');
   assert.ok(host.querySelector('[data-testid="prism-wp-scene-dlc-hidden"]'), 'Scene tab must show gentle hidden-DLC hint when showDownloadableContent=false');
   assert.ok(host.querySelector('[data-testid="prism-wp-scene-zip-input"]'), 'Scene tab must still allow offline ZIP import');
 
-  state.wallpaper.config.slots.light.source = { kind: 'builtin', builtinId: 'daylight-blinds' };
+  state.wallpaper.config.slots.dark.source = { kind: 'builtin', builtinId: 'obsidian-caustics' };
   sandbox.__agPrismDockModules.wallpaper.render(host, ctx);
   assert.equal(subtabSeen, 'gallery', 'Switching active wallpaper to non-scene must auto-fallback from Scene to Gallery');
   assert.equal(host.querySelector('[data-testid="prism-wp-subtab-scene"]'), null);
@@ -1926,25 +1922,23 @@ test('22. H2 Audit-Zero regressions: AI modal inline dirty confirm & copy guard,
   assert.equal(card.getAttribute('role'), 'button');
   assert.equal(card.getAttribute('tabindex'), '0');
 
-  const wpLightCtx = {
+  const wpNonSceneCtx = {
     ...baseCtx,
     state: {
       lang: 'zh-CN', config: { language: 'zh-CN' }, resolvedTheme: 'light',
       wallpaper: {
-        effectiveSlotKey: 'light', activeSlotKey: 'light', syncLightDarkSlot: false,
+        effectiveSlotKey: 'dark', activeSlotKey: 'dark',
         config: {
           slots: {
-            dark: { source: { kind: 'steam', steamId: '999' }, mediaType: 'live-scene' },
-            light: { source: { kind: 'builtin', builtinId: 'daylight-blinds' }, mediaType: 'image' },
+            dark: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' }, mediaType: 'image' },
           },
-          liveScene: { workshopId: '999' },
         },
-        steam: { items: [{ id: '999', title: 'Dark Scene', type: 'scene' }] },
+        steam: { items: [{ id: '999', title: 'Scene 999', type: 'scene' }] },
       },
     },
   };
-  const lightItems = wpMod.getSearchItems(wpLightCtx);
-  assert.equal(lightItems.some((i) => i.key === 'wp.sceneProps'), false, 'Light non-scene slot must not expose wp.sceneProps from dark slot');
+  const nonSceneItems = wpMod.getSearchItems(wpNonSceneCtx);
+  assert.equal(nonSceneItems.some((i) => i.key === 'wp.sceneProps'), false, 'Non-scene active wallpaper must not expose wp.sceneProps');
 
   // 4) Appearance strict kind==='theme' + dlcEpoch invalidation
   const appHost = doc.createElement('div');
@@ -2331,4 +2325,207 @@ test('25. Corrupted 3D DLC keeps Workspace keyboard3d locked, blocks enable, and
   assert.equal(dlcNode.querySelector('[data-dock-action="dlc-disable"]'), null, 'System Modules must NOT render Disable button for corrupted DLC');
   assert.ok(dlcNode.querySelector('[data-dock-action="dlc-uninstall"]'), 'System Modules must keep Uninstall button');
   assert.ok(dlcNode.querySelector('[data-dock-action="dlc-install"]'), 'System Modules must keep Reinstall capability');
+});
+
+test('26. Phase 2 UI/UX closure: Ch22 Appearance controls, stale themeId fallback, Wallpaper Mode 3-state & single-slot collectMods, IME & focusFieldIn uncollapse, AI dirty openEd & binding error, WE 3-part error, 9-module tree', async () => {
+  const vaSyncs = [];
+  const wpCalls = [];
+  const winListeners = new Map();
+  const { doc, sandbox: win } = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+    'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js',
+    'dock-tab-appearance.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery-filter.js',
+    'dock-wp-gallery.js', 'dock-tab-wallpaper.js', 'dock-we-props-parser.js', 'dock-we-props.js',
+    'dock-tab-workspace.js', 'dock-tab-ai-profiles.js', 'dock-tab-ai.js',
+    'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js',
+    'dock-host-trigger.js', 'dock-shell.js',
+  ], {
+    navigator: { language: 'zh-CN' },
+    MutationObserver: class { observe() {} disconnect() {} },
+    addEventListener(type, fn) { if (!winListeners.has(type)) winListeners.set(type, new Set()); winListeners.get(type).add(fn); },
+    removeEventListener(type, fn) { winListeners.get(type)?.delete(fn); },
+    __agPrismVisualAccents: { sync: (cfg) => vaSyncs.push({ ...cfg }) },
+    __agPrismWallpaperCall: (raw) => { wpCalls.push(JSON.parse(raw)); return Promise.resolve({ ok: true }); },
+  });
+
+  const bridges = win.__agPrismDockBridges;
+  const kit = win.__agPrismDockUiKit;
+  const ht = win.__agPrismDockHostTrigger;
+  const dock = win.__agPrismDock;
+  const appMod = win.__agPrismDockModules.appearance;
+  const aiMod = win.__agPrismDockModules.ai;
+  const sysMod = win.__agPrismDockSystemModules;
+  const weMod = win.__agPrismDockWeProps;
+
+  // 1) Ch22 visualAccents in Appearance -> Color & Atmosphere + hot-apply + search + modified pill + stale themeId zero-exposure
+  dock.sync({ language: 'zh-CN', themeId: 'removed-stale-theme', userBubbleStyle: 'classic', permissionIconTone: 'off' });
+  dock.open({ tab: 'appearance' });
+  const hostEl = doc.querySelector('[data-testid="ag-prism-dock-host"]');
+  assert.equal(hostEl.querySelector('[data-testid="prism-dock-themeId-select"]'), null, 'Stale/uninstalled themeId must smoothly fall back to classic without exposing theme dropdown');
+  const bubCtrl = hostEl.querySelector('[data-testid="prism-dock-ctrl-userBubbleStyle"]');
+  const permCtrl = hostEl.querySelector('[data-testid="prism-dock-ctrl-permissionIconTone"]');
+  assert.ok(bubCtrl && permCtrl, 'Appearance Color & Atmosphere must render userBubbleStyle and permissionIconTone');
+  assert.ok(bubCtrl.textContent.includes('用户气泡材质'));
+  assert.ok(permCtrl.textContent.includes('权限图标双色语义') && !permCtrl.textContent.includes('135°'));
+
+  hostEl.querySelector('[data-testid="prism-dock-userBubbleStyle-aura"]').click();
+  hostEl.querySelector('[data-testid="prism-dock-permissionIconTone-duotone"]').click();
+  assert.equal(dock.getState().config.userBubbleStyle, 'aura');
+  assert.equal(dock.getState().config.permissionIconTone, 'duotone');
+  assert.ok(vaSyncs.some((c) => c.userBubbleStyle === 'aura' && c.permissionIconTone === 'duotone'), 'patchConfig must hot-apply __agPrismVisualAccents.sync');
+  assert.equal(hostEl.querySelector('[data-testid="prism-dock-reset-userBubbleStyle"]').hidden, false, 'Modified userBubbleStyle must reveal reset glyph');
+  assert.equal(hostEl.querySelector('[data-testid="prism-dock-reset-permissionIconTone"]').hidden, false, 'Modified permissionIconTone must reveal reset glyph');
+  assert.ok(dock.getState().modifiedCount >= 2, 'Topbar modified pill must count userBubbleStyle & permissionIconTone');
+
+  const appSearch = appMod.getSearchItems({ state: { lang: 'zh-CN', config: dock.getState().config }, t: bridges.createTranslator({ lang: 'zh-CN' }) });
+  assert.ok(appSearch.some((i) => i.key === 'userBubbleStyle'), 'userBubbleStyle must be searchable');
+  assert.ok(appSearch.some((i) => i.key === 'permissionIconTone'), 'permissionIconTone must be searchable');
+  assert.equal(appSearch.some((i) => i.key === 'themeId'), false, 'Stale themeId must not appear in search when <=1 theme installed');
+
+  // 2) Dock shell IME guard: isComposing=true / keyCode=229 must ignore Escape, '/', and 1-6
+  for (const fn of winListeners.get('keydown') || []) {
+    fn({ key: 'Escape', code: 'Escape', isComposing: true, keyCode: 229, preventDefault() {} });
+  }
+  assert.equal(dock.getState().open, true, 'IME composing Escape must NOT close Dock');
+
+  // 3) Wallpaper Mode 3-state in Dock: Light -> Wallpaper Mode (remembers preWallpaperTheme='light') -> Light (6s undo toast) -> Back to Wallpaper -> Disable restores 'light'
+  doc.documentElement.setAttribute('data-ag-cs-theme', 'light');
+  dock.sync({ themeOverride: 'light' });
+  dock.open({ tab: 'wallpaper' });
+  const wpSwitch = hostEl.querySelector('[data-testid="prism-wp-master-enabled"]');
+  wpSwitch.click();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.ok(wpCalls.some((c) => c.action === 'save-config' && c.payload?.enabled === true && c.payload?.preWallpaperTheme === 'light'), 'Enabling Wallpaper Mode must save preWallpaperTheme="light"');
+  assert.equal(doc.documentElement.getAttribute('data-ag-prism-wallpaper'), 'on');
+
+  // Clicking header theme button while in Wallpaper Mode switches to light & emits 6s undo toast with Back to Wallpaper
+  hostEl.querySelector('[data-dock-action="theme"]').click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(doc.documentElement.getAttribute('data-ag-prism-wallpaper'), null);
+  const undoToast = hostEl.querySelector('.dock-toast');
+  assert.ok(undoToast && undoToast.textContent.includes('已切换浅色模式，壁纸已暂停'), 'Exiting Wallpaper Mode to Light in Dock must show pause toast');
+  const backBtn = Array.from(undoToast.querySelectorAll('button')).find((b) => b.textContent.includes('切回壁纸模式'));
+  assert.ok(backBtn, 'Pause toast must include [切回壁纸模式] undo button');
+  backBtn.click();
+  assert.equal(doc.documentElement.getAttribute('data-ag-prism-wallpaper'), 'on', 'Clicking undo must restore Wallpaper Mode');
+
+  // collectMods counts single-slot dark wallpaper optics cleanly without dual-slot drift
+  win.__agPrismDockStore.setWallpaperState({ activeSlotKey: 'light', slots: { dark: { blurPx: 8 } } });
+  const mods = ht.collectMods(dock.getState(), win.__agPrismDockStore.DEFAULT_CONFIG, new Set(), win.__agPrismDockStore);
+  assert.ok(mods.some((m) => m.key === 'wp.blurPx' && m.slotKey === 'dark' && m.current === 8), 'collectMods must track single canonical dark wallpaper slot');
+  dock.destroy();
+
+  // 4) focusFieldIn must automatically expand collapsed .ws-subparams[data-collapsed="1"][inert]
+  const fakeMain = doc.createElement('div');
+  const subWrap = doc.createElement('div');
+  subWrap.className = 'ws-subparams';
+  subWrap.setAttribute('data-collapsed', '1');
+  subWrap.setAttribute('inert', '');
+  subWrap.inert = true;
+  const targetRow = doc.createElement('div');
+  targetRow.setAttribute('data-prism-control', 'telemetryQuotaMode');
+  subWrap.appendChild(targetRow);
+  fakeMain.appendChild(subWrap);
+  const focused = ht.focusFieldIn(fakeMain, 'telemetryQuotaMode', 'prism-shuttle-pulse', new Set(), () => false);
+  assert.equal(focused, targetRow);
+  assert.equal(subWrap.getAttribute('data-collapsed'), '0', 'focusFieldIn must uncollapse .ws-subparams');
+  assert.equal(subWrap.getAttribute('inert'), null, 'focusFieldIn must remove inert attribute');
+  assert.equal(subWrap.inert, false);
+
+  // 5) AI Profiles: openEd dirty guard on switching profiles + IME guard on Ctrl+S/Esc + llm-save-bindings failure error (no false success toast)
+  const aiHost = doc.createElement('div');
+  const aiModals = [], aiToasts = [], aiErrs = [];
+  let bindingShouldFail = true;
+  const aiState = {
+    profiles: [
+      { id: 'p1', name: 'Alpha', protocol: 'openai-compat', baseUrl: 'https://a.example.com/v1', hasApiKey: true, enabled: true },
+      { id: 'p2', name: 'Beta', protocol: 'openai-compat', baseUrl: 'https://b.example.com/v1', hasApiKey: true, enabled: true },
+    ],
+    bindings: { thought: { mode: 'off', profileId: '' }, suggester: { enabled: false, profileId: '' }, promptEnhancer: { enabled: false, profileId: '' } },
+  };
+  const aiCtx = {
+    doc, win, lang: 'zh-CN', uiKit: kit, bridges, store: win.__agPrismDockStore,
+    el: bridges.createEl(doc), t: bridges.createTranslator({ lang: 'zh-CN' }),
+    state: { lang: 'zh-CN', config: { language: 'zh-CN', thoughtTranslate: 'off' } },
+    toast: (m, o) => aiToasts.push({ m, o }),
+    showHumanError: (e) => aiErrs.push(e),
+    openModal: (o) => { aiModals.push(o); return { close() {} }; },
+    registerDirtyGuard: () => () => {}, onTabCleanup: () => () => {}, patchConfig: () => {},
+    callDock: async (act) => {
+      if (act === 'llm-state') return { ok: true, ...aiState };
+      if (act === 'llm-validate-and-save') return { ok: true, profile: { id: 'p3', name: 'Gamma' }, state: { ...aiState, profiles: [...aiState.profiles, { id: 'p3', name: 'Gamma', enabled: true }] } };
+      if (act === 'llm-save-bindings') return bindingShouldFail ? { ok: false, code: 'config_write_failed' } : { ok: true, state: aiState };
+      return { ok: true, fallbackToNative: true };
+    },
+  };
+  aiMod.render(aiHost, aiCtx);
+  await new Promise((r) => setTimeout(r, 15));
+  aiHost.querySelector('[data-dock-action="llm-edit-profile"][data-profile-id="p1"]').click();
+  const edForm = aiHost.querySelector('[data-testid="prism-ai-profile-editor"]');
+  const nameIp = edForm.querySelector('[data-dock-field="name"]');
+  nameIp.value = 'Alpha Unsaved';
+  nameIp.dispatchEvent({ type: 'input', target: nameIp });
+  // IME composing Escape must NOT trigger askClose
+  edForm.dispatchEvent({ type: 'keydown', key: 'Escape', isComposing: true, keyCode: 229, preventDefault() {}, stopPropagation() {} });
+  assert.equal(aiModals.length, 0, 'IME composing Escape inside AI profile editor must be ignored');
+  // Switching to edit p2 while p1 draft is dirty must open dirty-leave modal
+  aiHost.querySelector('[data-dock-action="llm-edit-profile"][data-profile-id="p2"]').click();
+  assert.equal(aiModals.length, 1, 'openEd must trigger dirty-draft confirmation modal before replacing dirty inline editor');
+  // Discard switch, then test llm-save-bindings failure inside openBind
+  aiModals[0].actions[1].onClick(() => {});
+  const bindHost = doc.createElement('div');
+  const bindCtx = { ...aiCtx, callDock: async (act) => act === 'llm-state' ? { ok: true, profiles: [], bindings: aiState.bindings } : aiCtx.callDock(act) };
+  aiMod.render(bindHost, bindCtx);
+  await new Promise((r) => setTimeout(r, 15));
+  bindHost.querySelector('[data-dock-action="toggle-suggester"]').click();
+  await new Promise((r) => setTimeout(r, 15));
+  const bindEd = bindHost.querySelector('[data-testid="prism-ai-profile-editor"]');
+  bindEd.querySelector('[data-dock-field="name"]').value = 'Gamma';
+  bindEd.querySelector('[data-dock-field="baseUrl"]').value = 'https://c.example.com/v1';
+  bindEd.querySelector('[data-dock-field="apiKey"]').value = 'sk-test-123';
+  bindEd.querySelector('[data-dock-action="llm-validate-and-save"]').click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(aiToasts.some((x) => x.o === 'ok' && x.m.includes('绑定')), false, 'Failed llm-save-bindings must NEVER toast profileSavedBound success');
+  assert.ok(aiErrs.length >= 1, 'Failed llm-save-bindings must report unified 3-part human error');
+
+  // 6) dock-we-props runPropsAct failure shows 3-part .dock-human-error card + showHumanError
+  const weHost = doc.createElement('div');
+  const weErrs = [];
+  weMod.renderWePropsPanel(weHost, {
+    doc, win, lang: 'zh-CN', uiKit: kit, bridges, el: bridges.createEl(doc), t: bridges.createTranslator({ lang: 'zh-CN' }),
+    state: { lang: 'zh-CN', config: {} }, toast: () => {}, showHumanError: (e) => weErrs.push(e),
+  }, {
+    steamItem: { id: '42', title: 'Demo Scene' }, slotKey: 'dark',
+    callWp: async (act) => act === 'we-scene-props-get'
+      ? { ok: true, hasWeNativeOverrides: true, properties: [{ key: 'speed', type: 'slider', label: 'Speed', value: 1, min: 0, max: 2 }], values: { speed: 1 } }
+      : { ok: false, code: 'config_write_failed' },
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  weHost.querySelector('[data-testid="prism-wp-we-sync-btn"]').click();
+  await new Promise((r) => setTimeout(r, 20));
+  const weErrBox = weHost.querySelector('[data-testid="prism-wp-we-save-error"]');
+  assert.equal(weErrBox.hidden, false, 'runPropsAct failure must reveal 3-part .dock-human-error card');
+  assert.ok(weErrs.length >= 1, 'runPropsAct failure must route through showHumanError');
+
+  // 7) System -> Modules renders effortSlider & projectPartitions and removes hardcoded width:68% progress bar
+  const modHost = doc.createElement('div');
+  const sysSt = { lang: 'zh-CN', activeSubtab: 'modules', config: { language: 'zh-CN', showDownloadableContent: true } };
+  sysMod.renderModules(modHost, {
+    doc, win, lang: 'zh-CN', uiKit: kit, bridges, store: win.__agPrismDockStore,
+    el: bridges.createEl(doc), t: bridges.createTranslator(sysSt), state: sysSt, toast: () => {},
+    callDock: async (a) => a === 'modules-catalog' ? {
+      ok: true,
+      modules: [
+        { id: 'wallpaper', group: 'standalone', category: 'visual', enabled: false, impactLevel: 'high-gpu', attachedDlcs: [{ id: 'wallpaper-scene-engine', installed: true, enabled: false, sleeping: true }] },
+        { id: 'effortSlider', group: 'embedded', category: 'tools', enabled: true, impactLevel: 'light', attachedDlcs: [] },
+        { id: 'projectPartitions', group: 'embedded', category: 'tools', enabled: true, impactLevel: 'light', attachedDlcs: [] },
+      ],
+    } : { ok: true, packs: [], installed: [] },
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.ok(modHost.querySelector('[data-module-id="effortSlider"]'), 'System Modules must render effortSlider');
+  assert.ok(modHost.querySelector('[data-module-id="projectPartitions"]'), 'System Modules must render projectPartitions');
+  const wpSceneDlc = modHost.querySelector('[data-dlc-id="wallpaper-scene-engine"]');
+  assert.equal(wpSceneDlc.getAttribute('data-dlc-sleeping'), '1', 'wallpaper-scene-engine must display sleeping state when parent wallpaper disabled');
+  assert.equal(fs.readFileSync(path.join(DOCK_DIR, 'dock-tab-system-modules.js'), 'utf8').includes('width:68%'), false, 'System Modules must not hardcode fake width:68% progress');
 });

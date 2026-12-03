@@ -106,12 +106,23 @@
     const syncWeBtn = bt(ctx, 'btn-subtle dock-btn-sm', lt('syncBtn'), null, { disabled: true, 'data-testid': 'prism-wp-we-sync-btn' });
     const rst = bt(ctx, 'btn-subtle dock-btn-sm', tx(ctx, 'btnResetDefault', 'Reset'), null, { disabled: true, 'data-testid': 'prism-wp-we-reset' });
     const retrySaveBtn = bt(ctx, 'btn-subtle dock-btn-sm', lt('errRetry'), null, { 'data-testid': 'prism-wp-we-retry-save' });
+    const errCloseBtn = bt(ctx, 'dock-human-error-close', '\u00d7', () => vis(errBox, false), { title: tx(ctx, 'actClose', 'Close'), 'aria-label': tx(ctx, 'actClose', 'Close'), 'data-error-dismiss': '1' });
+    const errWhatEl = sp(ctx, 'err-what we-save-err-title', lt('errTitle'));
+    const errWhyEl = dv(ctx, 'err-why ctrl-desc we-save-err-cause', null, { text: lt('errCause') });
+    const errActEl = dv(ctx, 'err-action ctrl-desc', null, { text: lt('errAction') });
     const errBox = dv(ctx, 'dock-human-error we-save-error', [
-      sp(ctx, 'err-what we-save-err-title', lt('errTitle')),
-      dv(ctx, 'err-why ctrl-desc we-save-err-cause', null, { text: lt('errCause') }),
-      dv(ctx, 'err-action ctrl-desc', null, { text: lt('errAction') }),
+      dv(ctx, 'dock-human-error-head', [errWhatEl, errCloseBtn]),
+      errWhyEl,
+      errActEl,
       dv(ctx, 'dock-human-error-foot', [retrySaveBtn]),
     ], { role: 'alert', 'data-testid': 'prism-wp-we-save-error' });
+    const setErrCard = (err) => {
+      const he = obj(err?.humanError) ? err.humanError : null;
+      errWhatEl.textContent = he?.what || lt('errTitle');
+      errWhyEl.textContent = he?.why || lt('errCause');
+      errActEl.textContent = he?.action || lt('errAction');
+      vis(errBox, true);
+    };
     vis(errBox, false);
     const body = dv(ctx, 'we-props-body', [dv(ctx, 'ctrl-desc', null, { text: '...' })]);
     const modeLbl = dv(ctx, 'ctrl-desc we-mode-label', null, { text: '', 'data-testid': 'prism-wp-we-mode-label' });
@@ -303,16 +314,18 @@
           if (isUnknownAction(r)) r = await wp('we-scene-props-set', { ...fbPatch, lang, livePreview: lp, delayMs: 0 }, Q);
           if (dead) return;
           if (r && r.ok !== false) {
+            vis(errBox, false);
             applyHydratedValues(r.values || r.properties || (isReset ? st.defaults : null), r.propsSource || (isReset ? 'default' : 'we-imported'), isReset ? r.hasWeNativeOverrides : true, baseSeq);
             ctx.toast?.(lt(okKey), 'ok');
           } else if (!isReset && r?.code === 'we-native-overrides-not-found') {
+            vis(errBox, false);
             st.hasWeNativeOverrides = false; syncSourceUi(); ctx.toast?.(lt('syncNone'), 'warn');
           } else {
-            if (isReset) vis(errBox, true);
-            ctx.toast?.(lt('errTitle'), 'err');
+            setErrCard(r);
+            showErr(ctx, r || { code: 'config_write_failed' }, lt('errTitle'));
           }
-        } catch {
-          if (!dead) { if (isReset) vis(errBox, true); ctx.toast?.(lt('errTitle'), 'err'); }
+        } catch (e) {
+          if (!dead) { setErrCard(e); showErr(ctx, e || { code: 'bridge_offline' }, lt('errTitle')); }
         } finally {
           if (!isReset) st.syncing = false;
           if (!dead) { setBusy(btn, false); if (isReset) rst.disabled = !st.props.length; else syncSourceUi(); }

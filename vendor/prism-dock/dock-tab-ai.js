@@ -84,11 +84,12 @@ function render(ct,x){
     const onS=(r)=>{
       if(r?.state)applySt(r.state);const sid=r?.profile?.id;
       if(fk&&sid){
-        const bp={};
+        const bp={},prevTh=st.bindings.thought.mode==='llm'?'ai':(st.bindings.thought.mode||'off');
         if(fk==='thought'){bp.thought={mode:'llm',profileId:sid};setCfg(x,'thoughtTranslate','ai');}
         else bp[fk]={enabled:true,profileId:sid};
         deg[fk]=0;
-        return callD(x,'llm-save-bindings',{bindings:bp}).then((br)=>{if(br?.ok&&br.state)applySt(br.state);rAll(true);x?.toast?.(t('dock.ai.profileSavedBound'),'ok');return{toastHandled:true};});
+        const onFail=(e)=>{if(fk==='thought')setCfg(x,'thoughtTranslate',prevTh);rAll(true);sErr(x,e||{code:'config_write_failed'});return{toastHandled:true};};
+        return callD(x,'llm-save-bindings',{bindings:bp}).then((br)=>{if(!br||br.ok===false)return onFail(br);if(br.state)applySt(br.state);rAll(true);x?.toast?.(t('dock.ai.profileSavedBound'),'ok');return{toastHandled:true};}).catch((e)=>onFail(e||{code:'bridge_offline'}));
       }
       rAll(true);return null;
     };

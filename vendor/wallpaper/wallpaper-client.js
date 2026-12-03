@@ -170,6 +170,7 @@
     return {
       version: 1, schemaVersion: isV2 ? 2 : (p.schemaVersion || 1),
       enabled: bool(n.enabled, Boolean(p.enabled)),
+      preWallpaperTheme: oneOf(n.preWallpaperTheme, ['auto', 'dark', 'light', ''], p.preWallpaperTheme || ''),
       syncLightDarkSlot: bool(n.syncLightDarkSlot, bool(p.syncLightDarkSlot, false)),
       adaptiveTint: bool(n.adaptiveTint, bool(p.adaptiveTint, true)),
       pauseOnBlur: bool(n.pauseOnBlur, bool(p.pauseOnBlur, true)),
@@ -526,11 +527,10 @@
       l1?.attachProceduralEngine(mod);
     }
 
-    function resetMediaPreset(mediaKey, slotKey) {
+    function resetMediaPreset(mediaKey) {
       if (destroyed) return Promise.resolve({ ok: false, destroyed: true });
-      const s = slotKey === 'light' || slotKey === 'dark' ? slotKey : getEffSlot();
       const mk = typeof mediaKey === 'string' && mediaKey.trim() ? mediaKey.trim() : '';
-      return bridge.resetMediaPreset({ slot: s, ...(mk ? { mediaKey: mk } : {}) });
+      return bridge.resetMediaPreset({ slot: 'dark', ...(mk ? { mediaKey: mk } : {}) });
     }
 
     function getState() {

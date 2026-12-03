@@ -1558,7 +1558,8 @@ test('savePatch: 显式 slots.source 不被遗留 mediaPath 覆写、enabled:fal
 
     const syncedLight = await svc.handleRpc('save-config', { syncLightDarkSlot: true });
     assert.equal(syncedLight.ok, true);
-    assert.equal(syncedLight.config.slotMediaUrls.light, syncedLight.config.slotMediaUrls.dark);
+    assert.ok(syncedLight.config.slotMediaUrls.dark);
+    assert.equal(syncedLight.config.slotMediaUrls.light, '');
 
     // 主动传入缺失媒体路径仍须被拦截
     const badExplicitLight = await svc.handleRpc('save-config', {

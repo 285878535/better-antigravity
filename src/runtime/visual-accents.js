@@ -246,13 +246,19 @@
     return null;
   }
 
-  function detectPresetFromFiber(el) {
+  const FIBER_KEYS_TRIGGER = Object.freeze(['preset', 'selectedPreset', 'currentPreset', 'permissionPreset', 'value', 'mode', 'id']);
+  const FIBER_KEYS_OPTION = Object.freeze(['preset', 'permissionPreset', 'value', 'mode', 'id']);
+
+  function detectPresetFromFiber(el, isTrigger) {
     try {
-      for (let d = 0, f = readReactFiber(el); d < 8 && f; d++, f = f.return) {
+      const keys = isTrigger ? FIBER_KEYS_TRIGGER : FIBER_KEYS_OPTION;
+      const maxDepth = isTrigger ? 8 : 6;
+      for (let d = 0, f = readReactFiber(el); d < maxDepth && f; d++, f = f.return) {
         const p = f.memoizedProps;
+        if (!isTrigger && d > 0 && ((p && p['data-testid'] === 'permissions-menu') || ga(f.stateNode, 'data-testid') === 'permissions-menu')) break;
         if (!p || typeof p !== 'object') continue;
-        for (const k of ['preset', 'selectedPreset', 'currentPreset', 'permissionPreset', 'value', 'mode', 'id']) {
-          const hit = typeof p[k] === 'string' ? normalizePresetId(p[k]) : '';
+        for (let i = 0; i < keys.length; i++) {
+          const hit = typeof p[keys[i]] === 'string' ? normalizePresetId(p[keys[i]]) : '';
           if (hit) return hit;
         }
       }
@@ -291,7 +297,8 @@
 
   function detectPresetFromElement(el, isTrigger) {
     if (!el) return '';
-    return detectPresetFromTestId(ga(el, 'data-testid') || '') || detectPresetFromFiber(el) || detectPresetFromText(extractPrimaryLabelText(el, Boolean(isTrigger))) || '';
+    const trig = Boolean(isTrigger);
+    return detectPresetFromTestId(ga(el, 'data-testid') || '') || detectPresetFromFiber(el, trig) || detectPresetFromText(extractPrimaryLabelText(el, trig)) || '';
   }
 
   function makeSvgNode(doc, tag, attrs, children) {
@@ -501,16 +508,24 @@
       } finally { selfMutating = false; }
     }
 
+    function clearContainerIcon(container) {
+      if (!container) return;
+      for (const icon of qsa(container, '[' + ATTR_OWNED_ICON + ']')) { try { icon.remove?.(); } catch {} }
+      for (const orig of qsa(container, '[' + ATTR_ORIG_SVG + ']')) ra(orig, ATTR_ORIG_SVG);
+      ra(container, ATTR_PRESET);
+    }
+
     function applyIconToContainer(container, kind, size, isTrigger) {
       if (!container || !kind || !doc || typeof doc.createElementNS !== 'function') return false;
       const hostSvg = findHostIconSvg(container, isTrigger);
       const targetParent = (hostSvg && hostSvg.parentNode) || (!isTrigger && qs(container, '[data-icon]')) || null;
       if (!targetParent) return false;
+      for (const orig of qsa(container, '[' + ATTR_ORIG_SVG + ']')) { if (orig !== hostSvg) ra(orig, ATTR_ORIG_SVG); }
       if (ga(container, ATTR_PRESET) !== kind) sa(container, ATTR_PRESET, kind);
       if (hostSvg && ga(hostSvg, ATTR_ORIG_SVG) !== '1') sa(hostSvg, ATTR_ORIG_SVG, '1');
-      const existing = qs(container, 'svg[' + ATTR_OWNED_ICON + '="1"]');
-      if (existing && ga(existing, 'data-kind') === kind && existing.parentNode === targetParent) return true;
-      if (existing) { try { existing.remove?.(); } catch {} }
+      const owned = qsa(container, 'svg[' + ATTR_OWNED_ICON + '="1"]');
+      if (owned.length === 1 && ga(owned[0], 'data-kind') === kind && owned[0].parentNode === targetParent) return true;
+      for (const stale of owned) { try { stale.remove?.(); } catch {} }
       const nextSvg = createDuotonePermSvg(doc, kind, size);
       if (hostSvg && hostSvg.parentNode === targetParent && typeof targetParent.insertBefore === 'function') targetParent.insertBefore(nextSvg, hostSvg);
       else if (typeof targetParent.appendChild === 'function') targetParent.appendChild(nextSvg);
@@ -526,15 +541,20 @@
         for (const trig of qsa(doc, SEL_TRIGGER)) {
           const kind = detectPresetFromElement(trig, true);
           if (kind && applyIconToContainer(trig, kind, 15, true)) count += 1;
+          else clearContainerIcon(trig);
         }
         for (const menu of qsa(doc, SEL_MENU)) {
           for (const opt of qsa(menu, SEL_PRESET_OPT)) {
             const kind = detectPresetFromElement(opt, false);
             if (kind && applyIconToContainer(opt, kind, 19, false)) count += 1;
+            else clearContainerIcon(opt);
             if (isPermOptionSelected(opt)) { if (ga(opt, ATTR_VA_SELECTED) !== '1') sa(opt, ATTR_VA_SELECTED, '1'); }
             else if (opt.hasAttribute?.(ATTR_VA_SELECTED)) ra(opt, ATTR_VA_SELECTED);
           }
-          for (const gOpt of qsa(menu, SEL_GLOBAL_OPT)) if (applyIconToContainer(gOpt, 'globe', 18, false)) count += 1;
+          for (const gOpt of qsa(menu, SEL_GLOBAL_OPT)) {
+            if (applyIconToContainer(gOpt, 'globe', 18, false)) count += 1;
+            else clearContainerIcon(gOpt);
+          }
         }
         state.mountedIcons = count;
       } finally { selfMutating = false; }
@@ -552,20 +572,78 @@
       if (scanTimer) { clearTimeout(scanTimer); scanTimer = 0; }
     }
 
+    const SEL_ANY_PERM = SEL_TRIGGER + ',' + SEL_MENU + ',' + SEL_PRESET_OPT + ',' + SEL_GLOBAL_OPT;
+    const SKIP_ZONE_TAG_RE = /^(?:CODE|PRE|TEXTAREA|INPUT|SCRIPT|STYLE|P|LI|BLOCKQUOTE|H[1-6]|TABLE|THEAD|TBODY|TR|TD|TH)$/;
+    const LEAF_SKIP_TAG_RE = /^(?:SPAN|P|CODE|PRE|STRONG|EM|B|I|U|A|BR|HR|LI|PATH|CIRCLE|RECT|LINE|G|DEFS|STYLE|SCRIPT|LINK)$/;
+    const SKIP_ZONE_CLS_RE = /(?:^|\s)(?:monaco-editor|prose|markdown-body|rendered-markdown)(?:\s|$)/;
+    const SKIP_ZONE_TID_RE = /^(?:planner-response-text|agent-response|user-message-bubble|thought-content|thinking-collapsible-content|tool-call-card)$/;
+    const isPermTid = (tid) => typeof tid === 'string' && tid.startsWith('permissions-');
+    function isPermAncestor(node) {
+      for (let cur = node, n = 0; cur && n < 6; cur = cur.parentElement || cur.parentNode, n++) {
+        if (cur.nodeType === 1 && isPermTid(ga(cur, 'data-testid'))) return true;
+      }
+      return false;
+    }
+    function isStreamingOrTextZone(node) {
+      for (let cur = node, n = 0; cur && n < 10; cur = cur.parentElement || cur.parentNode, n++) {
+        if (cur.nodeType !== 1) continue;
+        const tid = ga(cur, 'data-testid') || '';
+        if (isPermTid(tid)) return false;
+        const tag = String(cur.tagName || '').toUpperCase();
+        if (SKIP_ZONE_TAG_RE.test(tag) || cur.isContentEditable === true || ga(cur, 'contenteditable') === 'true') return true;
+        if (SKIP_ZONE_TID_RE.test(tid) || ga(cur, 'data-markdown-root') != null || ga(cur, 'data-ag-owned') != null || ga(cur, 'data-prism-i18n') != null) return true;
+        const cls = typeof cur.className === 'string' ? cur.className : '';
+        if (cls && SKIP_ZONE_CLS_RE.test(cls)) return true;
+      }
+      return false;
+    }
+
     function attachDomBus() {
       if (unsubBus || state.status === 'destroyed' || state.permTone !== 'duotone') return;
       const bus = (win && win.__agPrismDomBus) || (typeof globalThis !== 'undefined' && globalThis.__agPrismDomBus) || null;
       if (!bus || typeof bus.subscribe !== 'function') return;
       const selfAttrs = new Set([ATTR_OWNED_ICON, ATTR_ORIG_SVG, ATTR_PRESET, ATTR_VA_SELECTED]);
+      const hasNonOwnedMutation = (list) => {
+        if (!list || !list.length) return false;
+        for (let i = 0; i < list.length; i++) {
+          const n = list[i];
+          if (n && ga(n, ATTR_OWNED_ICON) !== '1') return true;
+        }
+        return false;
+      };
+      const isPermMutationRelevant = (r) => {
+        if (!r || selfMutating) return false;
+        if (r.type === 'attributes') {
+          if (selfAttrs.has(r.attributeName)) return false;
+          return isPermAncestor(r.target) || (r.attributeName === 'data-testid' && isPermTid(ga(r.target, 'data-testid')));
+        }
+        if (r.type !== 'childList') return false;
+        const added = r.addedNodes, removed = r.removedNodes;
+        if (isPermAncestor(r.target)) {
+          if ((!added || !added.length) && (!removed || !removed.length)) return true;
+          return hasNonOwnedMutation(added) || hasNonOwnedMutation(removed);
+        }
+        if (isStreamingOrTextZone(r.target)) return false;
+        if (!added || !added.length) return false;
+        for (let i = 0; i < added.length; i++) {
+          const n = added[i];
+          if (!n || n.nodeType !== 1 || ga(n, ATTR_OWNED_ICON) === '1') continue;
+          if (isPermTid(ga(n, 'data-testid'))) return true;
+          const tag = String(n.tagName || '').toUpperCase();
+          if (tag === 'SVG' || (LEAF_SKIP_TAG_RE.test(tag) && !(n.children && n.children.length))) continue;
+          if (qs(n, SEL_ANY_PERM)) return true;
+        }
+        return false;
+      };
       unsubBus = bus.subscribe(
         'visual-accents',
         (records) => {
           if (selfMutating || state.status === 'destroyed' || state.permTone !== 'duotone') return;
-          if (Array.isArray(records) && records.length && !records.some((r) => r && (r.type === 'childList' || (r.type === 'attributes' && !selfAttrs.has(r.attributeName))))) return;
+          if (Array.isArray(records) && records.length && !records.some(isPermMutationRelevant)) return;
           scheduleScan();
         },
         {
-          doc, win, priority: 'low', throttleMs: 80,
+          doc, win, priority: 'low', throttleMs: 80, filter: isPermMutationRelevant,
           observeOptions: { childList: true, subtree: true, attributes: true, attributeFilter: ['data-ag-perm-selected', 'aria-checked', 'aria-selected', 'data-selected', 'aria-expanded', 'data-testid'] },
         }
       );

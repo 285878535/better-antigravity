@@ -72,8 +72,13 @@ const ALLOWED_PRESETS = new Set(['focus', 'balanced', 'airy', 'custom']);
 const ALLOWED_VIBES = new Set(['static', 'ambient', 'reactive']);
 export const ALLOWED_STEAM_FILTERS = new Set(['all', 'video', 'scene']);
 const ALLOWED_SLOT_MEDIA_TYPES = new Set(['image', 'video', 'scene', 'live-scene']);
+const ALLOWED_PRE_WALLPAPER_THEMES = new Set(['auto', 'dark', 'light']);
 export const PEEK_HOTKEY_RE = /^[A-Za-z0-9+\-_ ]{1,32}$/;
 const ADVANCED_CURATOR_BOOL_KEYS = ['brandResonance', 'ambilight', 'galleryCurtain', 'focusSink', 'homePlaque', 'bottomAura'];
+export function normalizePreWallpaperTheme(raw) {
+  const v = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return ALLOWED_PRE_WALLPAPER_THEMES.has(v) ? v : '';
+}
 
 function buildFrozenSlot(builtinId, exposure, zonalReadingMask, zonalSidebarTrans, oklchTintStrength) {
   return Object.freeze({
@@ -111,7 +116,7 @@ export const DEFAULT_WALLPAPER_CONFIG = Object.freeze({
 });
 
 export const DEFAULT_WALLPAPER_CONFIG_V2 = Object.freeze({
-  version: 1, schemaVersion: WALLPAPER_SCHEMA_VERSION, enabled: false, syncLightDarkSlot: false, adaptiveTint: true,
+  version: 1, schemaVersion: WALLPAPER_SCHEMA_VERSION, enabled: false, preWallpaperTheme: '', syncLightDarkSlot: false, adaptiveTint: true,
   mediaPath: '', path: '', mediaType: '', opacity: 0.36, blurPx: 0, dimOverlay: 0.45, convOverlay: null, fit: 'cover',
   pauseOnBlur: true, peekHotkey: 'Alt+Shift+P',
   steam: Object.freeze({ authorizedRoot: '', filter: 'all' }),
@@ -342,6 +347,7 @@ export function sanitizeStoredConfig(raw) {
     schemaVersion: WALLPAPER_SCHEMA_VERSION,
     singleSlotMigrated,
     enabled: Boolean(src.enabled),
+    preWallpaperTheme: normalizePreWallpaperTheme(src.preWallpaperTheme),
     syncLightDarkSlot: Boolean(src.syncLightDarkSlot),
     adaptiveTint: src.adaptiveTint === undefined ? true : Boolean(src.adaptiveTint),
     pauseOnBlur: src.pauseOnBlur === undefined ? true : Boolean(src.pauseOnBlur),
@@ -511,6 +517,7 @@ export function applySlotPatchObject(baseSlot, patchObj, slotKey) {
 
 export function applyTopAndSlotPatches(nextCfg, src, targetSlot) {
   if (hasOwn(src, 'enabled')) nextCfg.enabled = Boolean(src.enabled);
+  if (hasOwn(src, 'preWallpaperTheme')) nextCfg.preWallpaperTheme = normalizePreWallpaperTheme(src.preWallpaperTheme);
   if (hasOwn(src, 'syncLightDarkSlot')) nextCfg.syncLightDarkSlot = Boolean(src.syncLightDarkSlot);
   if (hasOwn(src, 'adaptiveTint')) nextCfg.adaptiveTint = Boolean(src.adaptiveTint);
   if (hasOwn(src, 'pauseOnBlur')) nextCfg.pauseOnBlur = Boolean(src.pauseOnBlur);

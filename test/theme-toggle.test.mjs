@@ -399,37 +399,39 @@ test('5. Wave O: ui-runtime locks dark stage on wallpaper without mutating theme
   assert.equal(ctl.isWpOn(), true);
   assert.equal(ctl.dk(), true);
   assert.equal(cfg.themeOverride, 'auto');
-  assert.ok(btn.getAttribute('title').includes('壁纸采用深色舞台'));
+  assert.ok(btn.getAttribute('title').includes('壁纸模式'));
 
   const res = W.__agPrismToggleTheme('toggle');
   assert.equal(res.ok, true);
   assert.equal(res.pausedWallpaper, true);
+  assert.equal(res.preWallpaperTheme, 'auto');
   assert.equal(res.resolvedTheme, 'light');
-  assert.deepEqual(wpCalls[0], { action: 'save-config', payload: { enabled: false } });
+  assert.deepEqual(wpCalls[0], { action: 'save-config', payload: { enabled: false, preWallpaperTheme: 'auto' } });
   assert.equal(h.getAttribute('data-ag-prism-wallpaper'), null);
   assert.equal(doc.body.classList.contains('theme-light'), true);
 
   const toast = doc.querySelector('.ag-prism-theme-toast');
-  assert.ok(toast && toast.textContent.includes('已暂关壁纸'));
-  assert.equal(toast.style.getPropertyValue('top'), '54px', 'undo toast must float as top-center island below titlebar');
-  assert.equal(toast.style.getPropertyValue('bottom'), 'auto', 'undo toast must clear bottom composer bar');
+  assert.ok(toast && toast.textContent.includes('已切换浅色模式，壁纸已暂停'));
+  assert.equal(toast.style.getPropertyValue('bottom'), '24px', 'undo toast must float at bottom-center');
+  assert.equal(toast.style.getPropertyValue('top'), 'auto', 'undo toast must anchor at bottom rather than top');
   assert.equal(toast.style.getPropertyValue('border-radius'), '999px', 'undo toast must use capsule pill radius');
   assert.ok(toast.style.getPropertyValue('background').includes('255,255,255'), 'light undo toast must use soft white frosted glass');
   const restoreBtn = toast.querySelector('[data-testid="ag-prism-wp-restore-btn"]');
-  assert.ok(restoreBtn && restoreBtn.textContent.includes('恢复壁纸'));
+  assert.ok(restoreBtn && restoreBtn.textContent.includes('切回壁纸模式'));
   assert.equal(restoreBtn.style.getPropertyValue('border-radius'), '999px', 'restore button must use refined capsule pill radius');
   assert.equal(restoreBtn.style.getPropertyValue('border'), '0', 'restore button must clear native border');
   assert.equal(restoreBtn.style.getPropertyValue('background'), '#18181b', 'light restore capsule must use obsidian fill');
   assert.equal(restoreBtn.style.getPropertyValue('color'), '#fff', 'light restore capsule must use crisp white ink');
 
   restoreBtn.click();
-  assert.deepEqual(wpCalls[1], { action: 'save-config', payload: { enabled: true } });
+  assert.deepEqual(wpCalls[1], { action: 'save-config', payload: { enabled: true, preWallpaperTheme: 'auto' } });
   assert.equal(h.getAttribute('data-ag-prism-wallpaper'), 'on');
   assert.equal(cfg.themeOverride, 'auto');
   assert.equal(ctl.dk(), true);
   assert.equal(doc.querySelector('.ag-prism-theme-toast'), null);
 
   const src = fs.readFileSync(path.join(ROOT, 'src', 'runtime', 'theme-toggle.js'), 'utf8');
+  assert.ok(src.includes('}, 6000);'), 'Wallpaper Mode exit undo toast must use 6000ms (6s) timeout');
   const codeOnly = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
   assert.equal(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(codeOnly), false);
   const cjkRe = /[\u3400-\u9FFF\uF900-\uFAFF]/;

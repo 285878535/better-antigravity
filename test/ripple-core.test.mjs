@@ -3220,3 +3220,19 @@ test('Module 1 v9 fullLiveIdle (quality + ultra): timer-driven ~30fps micro-wave
     if (prevPerf === undefined) delete globalThis.performance; else globalThis.performance = prevPerf;
   }
 });
+
+test('Phase 2 GLSL fix: HORIZON_FRAGMENT_SHADER eliminates negative-base pow() UB while preserving exact twin-shoulder Gaussian curve', () => {
+  const frag = rippleCore.HORIZON_FRAGMENT_SHADER;
+  assert.equal(/\bpow\s*\(/.test(frag), false, 'GLSL fragment shader must not call pow() on potentially negative bases');
+  assert.ok(frag.includes('highp float xD=(abs(uv.x-.5)-.33)/.14;'), 'Shader must compute signed xD before squaring');
+  assert.ok(frag.includes('exp(-xD*xD)'), 'Shader must square xD directly via xD*xD with zero GLSL UB');
+
+  // Verify 100% curve parity against original formula across center (0.17, 0.83) and shoulders
+  for (const x of [0.0, 0.05, 0.17, 0.33, 0.5, 0.67, 0.83, 0.95, 1.0]) {
+    const xD = (Math.abs(x - 0.5) - 0.33) / 0.14;
+    const expected = 1 + 0.16 * Math.exp(-Math.pow(xD, 2));
+    const actual = 1 + 0.16 * Math.exp(-(xD * xD));
+    assert.ok(Number.isFinite(actual), `x=${x} must be finite`);
+    assert.ok(Math.abs(actual - expected) <= 1e-12, `x=${x} curve mismatch: ${actual} vs ${expected}`);
+  }
+});

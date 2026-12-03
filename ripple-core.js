@@ -1647,8 +1647,9 @@ void main() {
   if (cv) topFeather *= 1. - ss(.68, .99, uv.y);
   highp float wA = sin(uv.x * 5.2 - t * .68), wB = sin(uv.x * 8.6 + t * .46 + 1.4);
   highp float cu = .5 + .32 * wA + .18 * wB;
+  highp float xD=(abs(uv.x-.5)-.33)/.14;
   highp float xE = cv
-    ? mix(.56, 1., ss(0., .16, uv.x) * (1. - ss(.84, 1., uv.x))) * (1. + .16 * exp(-pow((abs(uv.x - .5) - .33) / .14, 2.)))
+    ? mix(.56, 1., ss(0., .16, uv.x) * (1. - ss(.84, 1., uv.x))) * (1. + .16 * exp(-xD*xD))
     : mix(.35, 1., ss(0., .3, uv.x) * (1. - ss(.7, 1., uv.x)));
   highp float jW = (wA * .65 + wB * .35) * .24;
   highp float hMin = max(y + stretch * (.36 * (-.2975 + jW) - .048125), 0.);
@@ -1933,7 +1934,7 @@ void main() {
             const uX = px / w, cX0 = px / dS, wA = sin(uX * 5.2 - tS * .68), wB = sin(uX * 8.6 + tS * .46 + 1.4);
             const ct = .5 + .32 * wA + .18 * wB, jt = (valueNoise(cX0 / 220 + tS * .18, tS * .11) - .5) * .68 + (wA * .65 + wB * .35) * .24;
             const hJ = max(0, yN + .25 * stS * jt), eX = smooth(uX / (cv ? .16 : .3)) * (1 - smooth((uX - (cv ? .84 : .7)) / (cv ? .16 : .3)));
-            const eFd = cv ? (.56 + .44 * eX) * (1 + .16 * exp(-pow((abs(uX - .5) - .33) / .14, 2))) : .35 + .65 * eX;
+            const xD = (abs(uX - .5) - .33) / .14, eFd = cv ? (.56 + .44 * eX) * (1 + .16 * exp(-xD * xD)) : .35 + .65 * eX;
             const gV = cv ? (.76 * exp(-hJ * hJ * (2.75 + .7 * foc)) + .24 * exp(-hJ * 2.2)) * (.78 + .4 * ct) * eFd : exp(-hJ * hJ * 4) * (.76 + .42 * ct) * eFd;
             let fd = dk ? min(1, gV * 1.12 * dBM * pr) : min(1, gV * 1.12);
             if (!hS && (dk ? fd < .008 : fd * ePL < .008)) continue;

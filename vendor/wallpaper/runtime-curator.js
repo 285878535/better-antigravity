@@ -194,10 +194,10 @@
     }
 
     function resolveActiveMediaSpec() {
-      const slotKey = getActiveSlotKey();
-      const effKey = getEffectiveSlotKey();
-      const slot = rt.state.slots[effKey] || rt.state.slots.dark;
-      const src = slot.source || { kind: 'builtin', builtinId: effKey === 'light' ? 'daylight-blinds' : 'obsidian-caustics', path: '', steamId: '' };
+      const slotKey = 'dark';
+      const effKey = 'dark';
+      const slot = rt.state.slots.dark;
+      const src = slot.source || { kind: 'builtin', builtinId: 'obsidian-caustics', path: '', steamId: '' };
 
       if (!rt.state._hasV2) {
         if ((rt.state.mediaUrl || rt.activeObjectUrl) && (rt.state.mediaType === 'image' || rt.state.mediaType === 'video')) {
@@ -210,7 +210,7 @@
           kind: 'builtin',
           mediaType: 'builtin',
           mediaUrl: '',
-          builtinId: src.builtinId || (effKey === 'light' ? 'daylight-blinds' : 'obsidian-caustics'),
+          builtinId: src.builtinId || 'obsidian-caustics',
           slotKey,
           effectiveSlotKey: effKey,
           slot,
@@ -219,16 +219,16 @@
       if (src.kind === 'none') {
         return { kind: 'none', mediaType: '', mediaUrl: '', builtinId: '', slotKey, effectiveSlotKey: effKey, slot };
       }
-      const meta = (rt.state.slotMediaMeta && rt.state.slotMediaMeta[effKey]) || null;
-      const hasSlotUrl = Boolean(rt.state.slotMediaUrls && Object.prototype.hasOwnProperty.call(rt.state.slotMediaUrls, effKey));
+      const meta = (rt.state.slotMediaMeta && rt.state.slotMediaMeta.dark) || null;
+      const hasSlotUrl = Boolean(rt.state.slotMediaUrls && Object.prototype.hasOwnProperty.call(rt.state.slotMediaUrls, 'dark'));
       const url = hasSlotUrl
-        ? (rt.state.slotMediaUrls[effKey] || '')
-        : (slot.mediaUrl || (effKey === 'dark' ? rt.state.mediaUrl : '') || '');
+        ? (rt.state.slotMediaUrls.dark || '')
+        : (slot.mediaUrl || rt.state.mediaUrl || '');
       const mType =
         (meta && meta.mediaType) ||
-        (rt.state.slotMediaTypes && rt.state.slotMediaTypes[effKey]) ||
+        (rt.state.slotMediaTypes && rt.state.slotMediaTypes.dark) ||
         slot.mediaType ||
-        (!hasSlotUrl && effKey === 'dark' ? rt.state.mediaType : '') ||
+        (!hasSlotUrl ? rt.state.mediaType : '') ||
         '';
       const liveScene = (meta && meta.liveScene) || rt.state.liveScene || null;
       if (mType === 'live-scene' && liveScene) {
@@ -250,7 +250,7 @@
           slot,
         };
       }
-      return { kind: 'builtin', mediaType: 'builtin', mediaUrl: '', builtinId: effKey === 'light' ? 'daylight-blinds' : 'obsidian-caustics', slotKey, effectiveSlotKey: effKey, slot };
+      return { kind: 'builtin', mediaType: 'builtin', mediaUrl: '', builtinId: 'obsidian-caustics', slotKey, effectiveSlotKey: effKey, slot };
     }
 
     function getCurrentMediaKey() {

@@ -23,14 +23,13 @@ const bn=(p)=>S(p||'').trim().split(/[/\\]/).pop()||'';
 const nP=(p)=>S(p||'').trim().replace(/\\/g,'/').toLowerCase();
 const pS=(...a)=>a.find((v)=>St(v)&&v.trim())?.trim()||'';
 const gWp=(c)=>{const wp=O(c?.state?.wallpaper)?c.state.wallpaper:O(c?.state?.wallpaperState)?c.state.wallpaperState:{};return{wp,cfg:O(wp.config)?wp.config:wp};};
-const resolveSlotKey=(c)=>{
-  const{wp,cfg}=gWp(c),pk=(v)=>(v==='light'||v==='dark'?v:'');
-  const ex=pk(wp.effectiveSlotKey)||pk(cfg.effectiveSlotKey)||pk(wp.activeSlotKey)||pk(cfg.activeSlotKey);
-  if(ex)return ex;
-  const sy=cfg.syncLightDarkSlot!==undefined?cfg.syncLightDarkSlot:wp.syncLightDarkSlot,br=c?.bridges||gw('__agPrismDockBridges');
-  return(c?.state?.resolvedTheme||c?.state?.theme||(Fn(br?.resolveHostTheme)?br.resolveHostTheme(c?.doc):'dark'))==='light'&&sy===false?'light':'dark';
+const resolveSlotKey=()=>'dark';
+const gSc=(cfg)=>{const sl=cfg?.slots,r=sl?.dark||cfg?.activeSlot||sl?.light;return O(r)?r:{};};
+const pickPreTheme=(c,wp,cfg)=>{
+  const ok=(x)=>(x==='auto'||x==='dark'||x==='light'?x:'');
+  return ok(cfg?.preWallpaperTheme)||ok(wp?.preWallpaperTheme)||ok((c?.store||gw('__agPrismDockStore'))?.getState?.()?.wallpaper?.preWallpaperTheme)||ok(c?.state?.config?.themeOverride)||'auto';
 };
-const gSc=(cfg,sk)=>{const sl=cfg?.slots,r=sl?.[sk||'dark']||cfg?.activeSlot||sl?.dark||sl?.light;return O(r)?r:{};};
+const prePayload=(c)=>{const{cfg}=gWp(c);if(cfg.enabled)return{};const ov=c?.state?.config?.themeOverride;return{preWallpaperTheme:(ov==='auto'||ov==='dark'||ov==='light')?ov:'auto'};};
 const gIt=(wp)=>A(wp.steam?.items)&&wp.steam.items.length?wp.steam.items:ui.steamItems;
 const tdS=(s)=>'[data-testid="prism-wp-'+s+'"]',qs=(n,s)=>n?.querySelector?.(s),stSel=tdS('sticky');
 const showErr=(c,e)=>Fn(c?.showHumanError)?c.showHumanError(e):Fn((c?.bridges||gw('__agPrismDockBridges'))?.showHumanError)?(c?.bridges||gw('__agPrismDockBridges')).showHumanError(e,{ctx:c}):(c?.toast?.(tx(c,'er.gen.w'),'err'),null);
@@ -40,10 +39,10 @@ const thU=(c,w,g,rt)=>{const b=rBase(w,g);if(!b)return'';const r=rt[0]==='/'?rt:
 const mU=(w,g,id)=>{const b=pS(w.masterAssets?.[id]?.beauty,g.masterAssets?.[id]?.beauty);return LRE.test(b)?b:(id==='daylight-blinds'?thU(null,w,g,'/masters/daylight-blinds.avif'):'');};
 const syncSt=(c,o)=>{try{(c?.store||gw('__agPrismDockStore'))?.setWallpaperState?.(o);}catch{}};
 
-function resolveActiveScene(wp,cfg,slotKey){
-  const skKey=slotKey==='light'?'light':'dark';
+function resolveActiveScene(wp,cfg){
+  const skKey='dark';
   const hasSlots=O(cfg?.slots);
-  const sc=hasSlots?(O(cfg.slots[skKey])?cfg.slots[skKey]:{}):(O(cfg?.activeSlot)?cfg.activeSlot:{});
+  const sc=hasSlots?(O(cfg.slots.dark)?cfg.slots.dark:{}):(O(cfg?.activeSlot)?cfg.activeSlot:{});
   const src=O(sc.source)?sc.source:{},sm=O(cfg?.slotMediaMeta?.[skKey])?cfg.slotMediaMeta[skKey]:{};
   const it=gIt(wp),srcSid=src.kind==='steam'&&src.steamId?S(src.steamId):'';
   const liveSlotOk=sm.liveScene?.workshopId||(!hasSlots&&cfg?.liveScene?.workshopId)||'';
@@ -59,7 +58,8 @@ function syncR(c,r){
   const t=pS(r.studioToken,r.config?.studioToken,r.uiToken);if(t)ui.studioToken=t;
   if(!O(c?.state))return;
   const nx={...(O(c.state.wallpaper)?c.state.wallpaper:null),...(O(r.config)?{...r.config,config:r.config}:null),...(O(r.steam)?{steam:r.steam}:null)};
-  for(const k of'diagnostics masterAssets studioBaseUrl studioPort serverRunning activeSlotKey effectiveSlotKey'.split(' '))if(r[k]!==undefined)nx[k]=r[k];
+  for(const k of'diagnostics masterAssets studioBaseUrl studioPort serverRunning preWallpaperTheme'.split(' '))if(r[k]!==undefined)nx[k]=r[k];
+  nx.activeSlotKey='dark';nx.effectiveSlotKey='dark';
   if(t)nx.studioToken=c.state.studioToken=t;c.state.wallpaper=nx;syncSt(c,nx);
 }
 async function callWp(c,act,p,o){
@@ -125,7 +125,7 @@ function openSceneSubtab(c,sceneId){
   ui.subtab='scene';c?.onSubtabChange?.('scene');
   if(ui.box)render(ui.box,c);else c?.refresh?.();
 }
-const bridge=Object.freeze({GOLDEN_WORLDS,state:ui,tx,mk,clearNode:clr,baseName:bn,normPath:nP,getWp:gWp,resolveSlotKey,getSlotCfg:gSc,resolveLoopbackBase:rBase,resolveStudioToken:rTok,buildThumbUrl:thU,buildMasterUrl:mU,syncStoreWp:syncSt,syncResp:syncR,callWp,makeSeg:mkSeg,syncActiveSelection,openSceneSubtab,onDlcStateChanged:(c,on)=>{ui.dlcOk=!!on;ui.dlcChk=true;gal()?.syncFooter?.(c,bridge);}});
+const bridge=Object.freeze({GOLDEN_WORLDS,state:ui,tx,mk,clearNode:clr,baseName:bn,normPath:nP,getWp:gWp,resolveSlotKey,getSlotCfg:gSc,prePayload,resolveLoopbackBase:rBase,resolveStudioToken:rTok,buildThumbUrl:thU,buildMasterUrl:mU,syncStoreWp:syncSt,syncResp:syncR,callWp,makeSeg:mkSeg,syncActiveSelection,openSceneSubtab,onDlcStateChanged:(c,on)=>{ui.dlcOk=!!on;ui.dlcChk=true;gal()?.syncFooter?.(c,bridge);}});
 
 function mountGal(slot,c,gen){
   const m=gal();if(m)return m.renderGallery(slot,c,bridge);
@@ -176,8 +176,29 @@ function render(box,c){
     if(wp.slots||wp.config)ui.hydrated=true;
     else{ui.hydrating=true;const done=()=>{ui.hydrating=false;ui.hydrated=true;gal()?.onHydrated?.(c,bridge);};void callWp(c,'get-state',{},{silentError:true}).then(done,done);}
   }
-  syncSt(c,{activeSlotKey:eff,effectiveSlotKey:eff,config:cfg,slots:cfg.slots});
-  const sv=(v)=>void callWp(c,'save-config',{enabled:!!v,slot:eff,slotKey:eff},{skipRefresh:true}).then(()=>syncActiveSelection(c));
+  syncSt(c,{activeSlotKey:'dark',effectiveSlotKey:'dark',config:cfg,slots:cfg.slots});
+  const sv=(v)=>{
+    const on=!!v,st0=gWp(c),h=c?.doc?.documentElement,wc=c?.win?.__agPrismWallpaper||gw('__agPrismWallpaper');
+    const ov=c?.state?.config?.themeOverride,curOv=(ov==='auto'||ov==='dark'||ov==='light')?ov:'auto';
+    if(on){
+      const pre=st0.cfg.enabled?pickPreTheme(c,st0.wp,st0.cfg):curOv;
+      syncSt(c,{enabled:true,preWallpaperTheme:pre,config:{...st0.cfg,enabled:true,preWallpaperTheme:pre}});
+      if(Fn(wc?.applyConfig))try{wc.applyConfig({...st0.cfg,enabled:true,preWallpaperTheme:pre});}catch{}
+      else if(h)try{h.setAttribute?.('data-ag-prism-wallpaper','on');}catch{}
+      void callWp(c,'save-config',{enabled:true,preWallpaperTheme:pre,slot:'dark',slotKey:'dark'},{skipRefresh:true}).then(()=>{syncActiveSelection(c);c.refresh?.({preserveScroll:true});});
+    }else{
+      const restore=pickPreTheme(c,st0.wp,st0.cfg);
+      syncSt(c,{enabled:false,preWallpaperTheme:restore,config:{...st0.cfg,enabled:false,preWallpaperTheme:restore}});
+      if(Fn(wc?.applyConfig))try{wc.applyConfig({...st0.cfg,enabled:false});}catch{}
+      else if(h)try{h.removeAttribute?.('data-ag-prism-wallpaper');h.removeAttribute?.('data-ag-wp-live');}catch{}
+      void callWp(c,'save-config',{enabled:false,preWallpaperTheme:restore,slot:'dark',slotKey:'dark'},{skipRefresh:true}).then(()=>{
+        const tg=c?.win?.__agPrismToggleTheme||gw('__agPrismToggleTheme');
+        if(Fn(tg))try{tg(restore,null,null,true);}catch{}
+        else if(restore!==curOv&&Fn(c?.patchConfig))void c.patchConfig({themeOverride:restore},{rerender:false});
+        syncActiveSelection(c);c.refresh?.({preserveScroll:true});
+      });
+    }
+  };
   ui.subBarHost=dv(c,'wp-subtabs-host',[buildSubTabs(c,kit,sn.isScene)],'subtabs');
   const stEl=ui.stickyEl=kit.section(c,{
     id:'wp-sticky',className:'dock-group is-subdominant wp-sticky-card',attrs:td('sticky'),

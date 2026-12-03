@@ -51,25 +51,20 @@
     const b = r?.querySelector?.('[data-reset-key]'); if (!b) return;
     const m = !eqVal(cur, def); b.hidden = !m; m ? b.removeAttribute?.('hidden') : b.setAttribute?.('hidden', ''); b.classList?.toggle?.('is-modified', m);
   }
-  function resolveSlotKey(c, raw, cfg) {
-    const pk = (v) => (v === 'light' || v === 'dark' ? v : '');
-    const ex = pk(raw?.effectiveSlotKey) || pk(raw?.slotKey) || pk(raw?.activeSlotKey) || pk(cfg?.effectiveSlotKey) || pk(cfg?.activeSlotKey);
-    if (ex) return ex;
-    const sy = cfg?.syncLightDarkSlot !== undefined ? cfg.syncLightDarkSlot : raw?.syncLightDarkSlot;
-    const br = pickG(c, 'bridges', '__agPrismDockBridges');
-    return (c?.state?.resolvedTheme || c?.state?.theme || (isFn(br?.resolveHostTheme) ? br.resolveHostTheme(c?.doc) : 'dark')) === 'light' && sy === false ? 'light' : 'dark';
+  function resolveSlotKey() {
+    return 'dark';
   }
   function normalizeWpState(c, ws) {
-    const r = isObj(ws) ? ws : {}, cfg = isObj(r.cfg) ? r.cfg : (isObj(r.config) ? r.config : r), sk = resolveSlotKey(c, r, cfg);
-    const sl = isObj(cfg.slots) ? cfg.slots : {}, pk = isObj(r.slotCfg) ? r.slotCfg : (isObj(sl[sk]) ? sl[sk] : (isObj(cfg.activeSlot) ? cfg.activeSlot : (sl.dark || sl.light || {})));
+    const r = isObj(ws) ? ws : {}, cfg = isObj(r.cfg) ? r.cfg : (isObj(r.config) ? r.config : r), sk = 'dark';
+    const sl = isObj(cfg.slots) ? cfg.slots : {}, pk = isObj(r.slotCfg) ? r.slotCfg : (isObj(sl.dark) ? sl.dark : (isObj(cfg.activeSlot) ? cfg.activeSlot : (sl.light || {})));
     return { cfg, activeSlotKey: sk, slotKey: sk, slotCfg: isObj(pk) ? pk : {} };
   }
-  function extractOpticsValues(cfg, sk, sc) {
+  function extractOpticsValues(cfg, _sk, sc) {
     return {
       directorMood: ['auto', 'editorial', 'focus', 'immersive'].includes(sc.directorMood) ? sc.directorMood : 'auto',
       stage: ['melt', 'island', 'aperture'].includes(sc.stage) ? sc.stage : 'melt',
       adaptiveTint: cfg.adaptiveTint !== false, bottomAura: sc?.advanced?.bottomAura !== false,
-      opacity: clampNum(sc.exposure ?? sc.opacity ?? cfg.opacity, 0.10, 0.95, sk === 'light' ? 0.30 : 0.36),
+      opacity: clampNum(sc.exposure ?? sc.opacity ?? cfg.opacity, 0.10, 0.95, 0.36),
       blurPx: Math.round(clampNum(sc.blurPx ?? cfg.blurPx, 0, 18, 0)),
       fit: (sc.fit || cfg.fit) === 'contain' ? 'contain' : 'cover', pauseOnBlur: cfg.pauseOnBlur !== false,
     };
@@ -81,7 +76,8 @@
     const k = getUiKit(x), st = getStore(x);
     if (!k) return null;
     const { cfg, slotKey: sk, slotCfg: sc } = normalizeWpState(x, ws), v = extractOpticsValues(cfg, sk, sc);
-    const opD = sk === 'light' ? 0.30 : 0.36, showFit = hasCustomMedia(sc), pct = (n) => `${Math.round(n * 100)}%`, sm = { slot: sk, slotKey: sk };
+    const opD = 0.36, showFit = hasCustomMedia(sc), pct = (n) => `${Math.round(n * 100)}%`, sm = { slot: sk, slotKey: sk };
+    const preP = () => { if (cfg.enabled) return {}; const ov = x?.state?.config?.themeOverride; return { preWallpaperTheme: ov === 'auto' || ov === 'dark' || ov === 'light' ? ov : 'auto' }; };
     const pub = (p) => { if (isFn(st?.setWallpaperState)) try { st.setWallpaperState({ effectiveSlotKey: sk, activeSlotKey: sk, ...p }); } catch {} };
     pub({ slots: { [sk]: { ...sc, opacity: v.opacity, exposure: v.opacity } }, config: { ...cfg, adaptiveTint: v.adaptiveTint, pauseOnBlur: v.pauseOnBlur } });
     const syS = (f, nv, p0) => {
@@ -145,8 +141,8 @@
       });
       syncResetBtn(rw, s.value, s.defVal); up[s.f] = ap; return rw;
     };
-    const mdR = mC('seg', { key: 'wp.directorMood', f: 'directorMood', value: v.directorMood, defVal: 'auto', label: tx(x, 'wpOpticsMood'), tp: 'prism-wp-mood', opts: [['auto', 'wpMoodAuto'], ['editorial', 'wpMoodEditorial'], ['focus', 'wpMoodFocus'], ['immersive', 'wpMoodImmersive']].map(([value, lk]) => ({ value, label: tx(x, lk) })), bp: (n) => ({ enabled: true, ...sm, directorMood: n }) });
-    const stR = mC('seg', { key: 'wp.stage', f: 'stage', value: v.stage, defVal: 'melt', label: tx(x, 'wpOpticsStage'), tp: 'prism-wp-stage', opts: [['melt', 'wpStageMelt'], ['island', 'wpStageIsland'], ['aperture', 'wpStageAperture']].map(([value, lk]) => ({ value, label: tx(x, lk) })), bp: (n) => ({ enabled: true, ...sm, stage: n }) });
+    const mdR = mC('seg', { key: 'wp.directorMood', f: 'directorMood', value: v.directorMood, defVal: 'auto', label: tx(x, 'wpOpticsMood'), tp: 'prism-wp-mood', opts: [['auto', 'wpMoodAuto'], ['editorial', 'wpMoodEditorial'], ['focus', 'wpMoodFocus'], ['immersive', 'wpMoodImmersive']].map(([value, lk]) => ({ value, label: tx(x, lk) })), bp: (n) => ({ enabled: true, ...preP(), ...sm, directorMood: n }) });
+    const stR = mC('seg', { key: 'wp.stage', f: 'stage', value: v.stage, defVal: 'melt', label: tx(x, 'wpOpticsStage'), tp: 'prism-wp-stage', opts: [['melt', 'wpStageMelt'], ['island', 'wpStageIsland'], ['aperture', 'wpStageAperture']].map(([value, lk]) => ({ value, label: tx(x, lk) })), bp: (n) => ({ enabled: true, ...preP(), ...sm, stage: n }) });
     const atR = mC('toggle', { key: 'wp.adaptiveTint', f: 'adaptiveTint', value: v.adaptiveTint, defVal: true, label: tx(x, 'wpAdaptiveTint'), tid: 'prism-wp-adaptive-tint', bp: (n) => ({ adaptiveTint: n }) });
     const baR = mC('toggle', { key: 'wp.bottomAura', f: 'bottomAura', value: v.bottomAura, defVal: true, label: tx(x, 'wpBottomAura'), tid: 'prism-wp-bottom-aura', bp: (n) => ({ ...sm, advanced: { bottomAura: n } }) });
     const sls = [

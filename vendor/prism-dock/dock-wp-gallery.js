@@ -71,7 +71,7 @@ function mkC(o,sr){
 const applyFilter=()=>{const fm=getF();if(fm?.applyGalleryFilterDom&&g.h)fm.applyGalleryFilterDom(g.h,g.c,g.b,g.b.state,()=>{g.fBar?.resetControls?.();applyFilter();});};
 async function apSc(it,eff){
   const c=g.c,ui=g.b.state,id=S(it.id||''),sg=g.cg;ui.autoScanTried=false;
-  const r=await cw('select-steam',{workshopId:id,id,slot:eff,slotKey:eff,autoEnable:true},{skipRefresh:true});
+  const r=await cw('select-steam',{workshopId:id,id,slot:eff,slotKey:eff,autoEnable:true,...(Fn(g.b.prePayload)?g.b.prePayload(c):null)},{skipRefresh:true});
   if(g.cg!==sg||!alive()||cSl()!==eff)return r;
   if(r?.requiresSceneDlc){ui.dlcOk=false;ui.dlcChk=true;g.sc=ui.activeSceneId='';g.pi=id;g.pt=it.title||'Steam #'+id;g.ps=eff;g.sr=true;g.b.onDlcStateChanged?.(c,false);uSt();return r;}
   if(r&&r.ok!==false){
@@ -143,7 +143,7 @@ function syncActiveSelection(c,br){
 function mkSC(wp,cfg,eff,src,fav,sr,it,idTag){
   const c=g.c,ui=g.b.state,id=S(it.id||''),tt=it.title||'Steam #'+id,iS=it.type==='scene',iW=it.type==='web',pd=!!(iS&&!ui.dlcOk&&g.pi===id);
   const bg=iW?lt(c,'webBadge'):iS?(pd?lt(c,'pendingBadge'):tx(ui.dlcOk?'wpTypeScene':'wpSceneNeedDlc')):tx(it.type==='video'||it.playable?'wpTypeVideo':'wpTypeImage');
-  return mkC({kind:'steam',sourceKind:iS?'scene':(iW?'web':'steam-media'),id,title:tt,badge:bg,pend:pd,unsup:iW?'web':'',tid:idTag||'',fav:fav.has('steam:'+id),thumb:it.hasPreview!==false?g.b.buildThumbUrl(c,wp,cfg,'/api/wallpaper/media/steam-thumb/'+encodeURIComponent(id)):'',sel:!iW&&((src.kind==='steam'&&S(src.steamId)===id)||(iS&&ui.dlcOk&&g.sc===id)),onSel:async()=>{if(iW)return void c.toast?.(lt(c,'webUnsupportedToast'),'warn');if(iS){if(!ui.dlcChk&&Fn(c?.callDock))await sDlc(false);if(!ui.dlcOk&&Fn(c?.callDock)){if(g.in)return;g.pi=id;g.pt=tt;g.ps=eff;g.sc=g.er='';g.eh=null;g.sr=true;uSt();return;}await apSc(it,eff);return;}ui.autoScanTried=false;g.sc=ui.activeSceneId='';await cw('select-steam',{workshopId:id,id,slot:eff,slotKey:eff,autoEnable:true},{skipRefresh:true});g.b.syncActiveSelection?.(c);},onFav:iW?null:()=>void cw('toggle-favorite',{key:'steam:'+id})},sr);
+  return mkC({kind:'steam',sourceKind:iS?'scene':(iW?'web':'steam-media'),id,title:tt,badge:bg,pend:pd,unsup:iW?'web':'',tid:idTag||'',fav:fav.has('steam:'+id),thumb:it.hasPreview!==false?g.b.buildThumbUrl(c,wp,cfg,'/api/wallpaper/media/steam-thumb/'+encodeURIComponent(id)):'',sel:!iW&&((src.kind==='steam'&&S(src.steamId)===id)||(iS&&ui.dlcOk&&g.sc===id)),onSel:async()=>{if(iW)return void c.toast?.(lt(c,'webUnsupportedToast'),'warn');if(iS){if(!ui.dlcChk&&Fn(c?.callDock))await sDlc(false);if(!ui.dlcOk&&Fn(c?.callDock)){if(g.in)return;g.pi=id;g.pt=tt;g.ps=eff;g.sc=g.er='';g.eh=null;g.sr=true;uSt();return;}await apSc(it,eff);return;}ui.autoScanTried=false;g.sc=ui.activeSceneId='';await cw('select-steam',{workshopId:id,id,slot:eff,slotKey:eff,autoEnable:true,...(Fn(g.b.prePayload)?g.b.prePayload(c):null)},{skipRefresh:true});g.b.syncActiveSelection?.(c);},onFav:iW?null:()=>void cw('toggle-favorite',{key:'steam:'+id})},sr);
 }
 const sG=(wp,cfg,eff,src,fav,sr,list,bId,gId,tK)=>sub(lt(g.c,tK),dv('wp-gallery-grid',list.map((x)=>mkSC(wp,cfg,eff,src,fav,sr,x,'steam-item-'+x.id)),gId),bId,list.length);
 function uSt(){

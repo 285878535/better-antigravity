@@ -153,7 +153,7 @@ function buildDraftEditor(d,c,ex0,opts={}){
 
   const form=el(d,'div','dock-form dock-profile-editor','',{'data-testid':'prism-ai-profile-editor'});
   form.addEventListener('keydown',(e)=>{
-    if(!e)return;
+    if(!e||e.isComposing||e.keyCode===229)return;
     if((e.ctrlKey||e.metaKey)&&S(e.key||'').toLowerCase()==='s'){e.preventDefault?.();e.stopPropagation?.();void doSave();}
     else if(e.key==='Escape'||e.code==='Escape'){e.preventDefault?.();e.stopPropagation?.();askClose();}
   });
@@ -183,13 +183,23 @@ function openProfileModal(c,ex,onSaved,extra){
 function renderProfilesGroup(ct,c,llmSt,opts){
   if(!ct)return;const d=gDoc(ct,c);if(!d)return;
   if(Fn(ct.__agAiEditorDispose)){try{ct.__agAiEditorDispose();}catch{}ct.__agAiEditorDispose=null;}
+  ct.__agAiEditor=null;
   const o=opts&&typeof opts==='object'?opts:{},st=llmSt&&typeof llmSt==='object'?llmSt:{profiles:[],bindings:{}};
   const ps=Array.isArray(st.profiles)?st.profiles:[],bs=st.bindings||{},stale=Fn(o.isStale)?o.isStale:()=>false;
   const onSv=(r)=>Fn(o.onStateChange)?o.onStateChange(r?.state||r,{action:'save',res:r}):(r?.state&&renderProfilesGroup(ct,c,r.state,o));
 
   clr(ct);
   const edH=el(d,'div','dock-profile-editor-host','',{'data-testid':'prism-ai-editor-host'});
-  const openEd=(p,ov)=>{if(Fn(ct.__agAiEditorDispose))try{ct.__agAiEditorDispose();}catch{}clr(edH);const ed=buildDraftEditor(d,c,p,{onSaved:ov||onSv,onClose:()=>{clr(edH);ct.__agAiEditorDispose=null;}});ct.__agAiEditorDispose=ed.dispose;edH.appendChild(ed.el);try{ed.el.scrollIntoView?.({behavior:'smooth',block:'nearest'});}catch{}return ed;};
+  const mountEd=(p,ov)=>{if(Fn(ct.__agAiEditorDispose))try{ct.__agAiEditorDispose();}catch{}ct.__agAiEditor=null;ct.__agAiEditorDispose=null;clr(edH);const ed=buildDraftEditor(d,c,p,{onSaved:ov||onSv,onClose:()=>{clr(edH);ct.__agAiEditor=null;ct.__agAiEditorDispose=null;}});ct.__agAiEditor=ed;ct.__agAiEditorDispose=ed.dispose;edH.appendChild(ed.el);try{ed.el.scrollIntoView?.({behavior:'smooth',block:'nearest'});}catch{}return ed;};
+  const openEd=(p,ov)=>{
+    const cur=ct.__agAiEditor;
+    if(cur&&Fn(cur.isDirty)&&cur.isDirty()){
+      const go=()=>mountEd(p,ov);
+      if(Fn(c?.openModal)){c.openModal({title:tr(c,'dirtyLeaveTitle'),body:tr(c,'dirtyLeaveDesc'),actions:[{label:tr(c,'dirtyLeaveStay'),onClick:(cl)=>cl?.()},{label:tr(c,'dirtyLeaveDiscard'),danger:true,onClick:(cl)=>{cl?.();go();}},{label:tr(c,'aiSaveAndLeave'),primary:true,onClick:async(cl)=>{const ok=await cur.save();if(ok){cl?.();go();}return ok;}}]});return cur;}
+      if(Fn(c?.checkDirtyLeave)){c.checkDirtyLeave(go);return cur;}
+    }
+    return mountEd(p,ov);
+  };
   ct.__agOpenInlineEditor=openEd;
 
   const addB=el(d,'button','dock-btn dock-btn-primary',tr(c,'dock.ai.addProfile'),{type:'button','data-dock-action':'llm-add-profile'});

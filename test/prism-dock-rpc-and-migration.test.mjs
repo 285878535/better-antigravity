@@ -596,7 +596,7 @@ test('Dock lifecycle wakes an installed DLC, restores a module, and persists wid
   const call = (action, payload) => executePrismDockAction(action, payload, ctx);
   const picker = async () => (await call('modules-catalog')).modules.find(({ id }) => id === 'periodicModelPicker');
   const catalog = await call('modules-catalog');
-  assert.deepEqual(catalog.modules.map(({ id }) => id), ['wallpaper', 'mascot', 'ai', 'periodicModelPicker', 'telemetry', 'sidebarStudio', 'omniViewer']);
+  assert.deepEqual(catalog.modules.map(({ id }) => id), ['wallpaper', 'mascot', 'ai', 'periodicModelPicker', 'effortSlider', 'telemetry', 'sidebarStudio', 'projectPartitions', 'omniViewer']);
   const initial = await picker();
   assert.equal(initial.group, 'embedded');
   assert.equal(initial.attachedDlcs[0].installed, true);
@@ -705,27 +705,28 @@ test('Dock pulls normalized models, rebinds by last use, and undoes AI fallback'
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).thoughtTranslate, 'ai');
 });
 
-test('Wallpaper persists and resets light optics independently, and restores recent media', async (t) => {
+test('Wallpaper persists single-slot optics, preWallpaperTheme, resets optics cleanly, and restores recent media', async (t) => {
   const baseDir = tempDir(t);
   const mediaPath = path.join(baseDir, 'photo.png');
   fs.writeFileSync(mediaPath, PNG);
   const opts = { configPath: path.join(baseDir, 'wallpaper.json') };
   const svc = createWallpaperService(opts);
   t.after(() => svc.dispose());
-  const light = { slotKey: 'light' };
-  const initial = (await svc.handleRpc('get-state', light)).config;
-  const dark = (await svc.handleRpc('get-config')).config;
-  const saved = await svc.handleRpc('save-config', { ...light, mediaPath, opacity: 0.48, blurPx: 9, syncLightDarkSlot: false });
-  assert.equal(saved.config.slots.light.exposure, 0.48);
+  const initial = (await svc.handleRpc('get-state', { slotKey: 'light' })).config;
+  assert.equal(initial.activeSlotKey, 'dark');
+  const saved = await svc.handleRpc('save-config', { enabled: true, preWallpaperTheme: 'light', mediaPath, opacity: 0.48, blurPx: 9 });
+  assert.equal(saved.config.slots.dark.exposure, 0.48);
+  assert.equal(saved.config.preWallpaperTheme, 'light');
   const reopened = createWallpaperService(opts);
   t.after(() => reopened.dispose());
   const implicit = await reopened.handleRpc('get-state', { hostTheme: 'light' });
-  assert.equal(implicit.config.activeSlotKey, 'light');
+  assert.equal(implicit.config.activeSlotKey, 'dark');
+  assert.equal(implicit.config.effectiveSlotKey, 'dark');
+  assert.equal(implicit.config.preWallpaperTheme, 'light');
   assert.equal(implicit.config.blurPx, 9);
-  const reset = await reopened.handleRpc('reset-optics-field', { ...light, field: 'wp.opacity' });
+  const reset = await reopened.handleRpc('reset-optics-field', { field: 'wp.opacity' });
   assert.equal(reset.config.opacity, initial.opacity);
   assert.equal(reset.config.blurPx, 9);
-  assert.equal((await reopened.handleRpc('get-config')).config.opacity, dark.opacity);
   const id = saved.config.library.recent[0].id;
   const removed = await reopened.handleRpc('remove-recent', { id });
   assert.equal(removed.recent.length, 0);
@@ -872,4 +873,55 @@ test('Corrupted periodic-keyboard-3d is blocked from enabling and dlc-import-zip
   assert.equal(rpcBypassAttempt.ok, false);
   assert.equal(rpcBypassAttempt.code, 'dlc_untrusted_ui_addon');
   assert.equal(fs.existsSync(path.join(dlcDir, 'periodic-keyboard-3d')), false);
+});
+
+test('Phase 2 DLC lifecycle: wallpaper-scene-engine dynamically sleeps when wallpaper disabled, and dlc-set-enabled generalizes across DLC_PARADIGM_REGISTRY', async (t) => {
+  const baseDir = tempDir(t);
+  fs.writeFileSync(path.join(baseDir, 'config.json'), JSON.stringify({ hiddenDockTabs: 'wallpaper', themeId: 'classic' }));
+  const packs = [
+    { id: 'wallpaper-scene-engine', installed: true, kind: 'engine-dlc', parentModule: 'wallpaper', sizeBytes: 1024 },
+    { id: 'sakura-theme', installed: true, kind: 'theme', parentModule: 'appearance', sizeBytes: 512 },
+    { id: 'custom-ui-widget', installed: true, kind: 'ui-addon', parentModule: 'periodicModelPicker', sizeBytes: 256 },
+    { id: 'rogue-pack', installed: true, kind: 'unsupported-kind', sizeBytes: 128 },
+  ];
+  const ctx = { baseDir, dlcManagerService: { discoverDlcPacks: () => ({ installed: packs }) } };
+  const call = (action, payload) => executePrismDockAction(action, payload, ctx);
+
+  // 1) wallpaper-scene-engine dynamically derives sleeping=true when parent wallpaper is disabled
+  const cat = await call('modules-catalog', {});
+  const wpMod = cat.modules.find((m) => m.id === 'wallpaper');
+  assert.equal(wpMod.enabled, false);
+  assert.equal(wpMod.attachedDlcs[0].id, 'wallpaper-scene-engine');
+  assert.equal(wpMod.attachedDlcs[0].sleeping, true, 'wallpaper-scene-engine must dynamically derive sleeping=true when parent wallpaper is disabled');
+  assert.equal(wpMod.attachedDlcs[0].enabled, false);
+
+  // Waking wallpaper-scene-engine auto-enables parent wallpaper module
+  const wakeWp = await call('dlc-set-enabled', { id: 'wallpaper-scene-engine', enabled: true });
+  assert.equal(wakeWp.ok, true);
+  assert.equal(wakeWp.autoEnabledParent, 'wallpaper');
+  assert.equal(wakeWp.sleeping, false);
+
+  // 2) Registered theme DLC supports dlc-set-enabled (sets themeId on enable, reverts to classic on disable)
+  const enTheme = await call('dlc-set-enabled', { id: 'sakura-theme', enabled: true });
+  assert.equal(enTheme.ok, true);
+  assert.equal(enTheme.enabled, true);
+  assert.equal(enTheme.config.themeId, 'sakura-theme');
+
+  const disTheme = await call('dlc-set-enabled', { id: 'sakura-theme', enabled: false });
+  assert.equal(disTheme.ok, true);
+  assert.equal(disTheme.enabled, false);
+  assert.equal(disTheme.disabled, true);
+  assert.equal(disTheme.config.themeId, 'classic');
+
+  // 3) Registered custom ui-addon supports dlc-set-enabled
+  const disAddon = await call('dlc-set-enabled', { id: 'custom-ui-widget', enabled: false });
+  assert.equal(disAddon.ok, true);
+  assert.equal(disAddon.disabled, true);
+  const enAddon = await call('dlc-set-enabled', { id: 'custom-ui-widget', enabled: true });
+  assert.equal(enAddon.ok, true);
+  assert.equal(enAddon.enabled, true);
+
+  // 4) Unregistered paradigm kind is still rejected
+  const badKind = await call('dlc-set-enabled', { id: 'rogue-pack', enabled: true });
+  assert.equal(badKind.ok, false);
 });

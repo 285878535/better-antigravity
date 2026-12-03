@@ -30,53 +30,47 @@ function makeMp4(filePath) {
   fs.writeFileSync(filePath, buf);
 }
 
-test('light preset and optics resets preserve the dark recipe', async (t) => {
+test('single-slot Wallpaper Mode persists preWallpaperTheme, resets optics cleanly, and normalizes legacy slotKey inputs to dark', async (t) => {
   const tmp = makeTmp();
   const darkPath = path.join(tmp, 'dark.jpg');
-  const lightPath = path.join(tmp, 'light.jpg');
   makeJpg(darkPath);
-  makeJpg(lightPath);
   const svc = createWallpaperService({ baseDir: tmp, configPath: path.join(tmp, 'wallpaper.json') });
   t.after(async () => {
     await svc.dispose();
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  for (const [slotKey, file] of [['dark', darkPath], ['light', lightPath]]) {
-    const seeded = await svc.handleRpc('save-config', {
-      enabled: true, slotKey, patch: { source: { kind: 'local', path: file } },
-    });
-    assert.equal(seeded.ok, true, seeded.error);
-    const tuned = await svc.handleRpc('save-config', { slotKey, patch: { exposure: 0.72, blurPx: 9 } });
-    assert.equal(tuned.ok, true, tuned.error);
-  }
-  const darkRecipeKey = `path:${darkPath.toLowerCase()}`;
-  const lightRecipeKey = `path:${lightPath.toLowerCase()}`;
-  const before = (await svc.handleRpc('save-config', { mediaRecipes: {
-    [darkRecipeKey]: { exposure: 0.72, customized: true },
-    [lightRecipeKey]: { exposure: 0.72, customized: true },
-  } })).config;
-  assert.ok(before.mediaRecipes[darkRecipeKey]);
-  assert.ok(before.mediaRecipes[lightRecipeKey]);
-  const reset = await svc.handleRpc('reset-media-preset', { slotKey: 'light' });
-  assert.equal(reset.ok, true, reset.error);
-  assert.equal(reset.slot, 'light');
-  assert.equal(reset.config.slots.light.exposure, 0.30);
-  assert.deepEqual(reset.config.slots.dark, before.slots.dark);
-  assert.deepEqual(reset.config.mediaRecipes[darkRecipeKey], before.mediaRecipes[darkRecipeKey]);
-  assert.equal(reset.config.mediaRecipes[lightRecipeKey], undefined);
+  const seeded = await svc.handleRpc('save-config', {
+    enabled: true, preWallpaperTheme: 'light', slotKey: 'light', patch: { source: { kind: 'local', path: darkPath } },
+  });
+  assert.equal(seeded.ok, true, seeded.error);
+  assert.equal(seeded.activeSlotKey, 'dark');
+  assert.equal(seeded.effectiveSlotKey, 'dark');
+  assert.equal(seeded.preWallpaperTheme, 'light');
+  assert.equal(seeded.config.preWallpaperTheme, 'light');
+  assert.equal(seeded.config.slots.dark.source.kind, 'local');
 
-  const tuned = await svc.handleRpc('save-config', { slotKey: 'light', convOverlay: 0.31, dimOverlay: 0.22 });
+  const tuned = await svc.handleRpc('save-config', { slotKey: 'dark', patch: { exposure: 0.72, blurPx: 9 }, convOverlay: 0.31, dimOverlay: 0.22 });
+  assert.equal(tuned.ok, true, tuned.error);
+  assert.equal(tuned.config.slots.dark.exposure, 0.72);
   assert.equal(tuned.config.convOverlay, 0.31);
-  const resetConv = await svc.handleRpc('reset-optics-field', { slotKey: 'light', field: 'convOverlay' });
-  assert.equal(resetConv.config.convOverlay, 0.66);
+  assert.equal(tuned.config.dimOverlay, 0.22);
+
+  const resetConv = await svc.handleRpc('reset-optics-field', { field: 'convOverlay' });
+  assert.equal(resetConv.config.convOverlay, 0.52);
   assert.equal(resetConv.config.switchEpoch, tuned.config.switchEpoch + 1);
-  const resetDim = await svc.handleRpc('reset-optics-field', { slotKey: 'light', field: 'dimOverlay' });
+  const resetDim = await svc.handleRpc('reset-optics-field', { field: 'dimOverlay' });
   assert.equal(resetDim.config.dimOverlay, 0.45);
   assert.equal(resetDim.config.switchEpoch, resetConv.config.switchEpoch + 1);
+
+  const reset = await svc.handleRpc('reset-media-preset', { slotKey: 'light' });
+  assert.equal(reset.ok, true, reset.error);
+  assert.equal(reset.slot, 'dark');
+  assert.equal(reset.config.slots.dark.exposure, 0.36);
+  assert.equal(reset.config.preWallpaperTheme, 'light');
 });
 
-test('light snapshot inherits dark media only with slot sync enabled', async (t) => {
+test('single-slot snapshot serves canonical dark media regardless of hostTheme/slotKey and clears media on builtin switch', async (t) => {
   const tmp = makeTmp();
   const file = path.join(tmp, 'dark.jpg');
   makeJpg(file);
@@ -86,41 +80,26 @@ test('light snapshot inherits dark media only with slot sync enabled', async (t)
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  const seeded = await svc.handleRpc('save-config', { enabled: true, mediaPath: file, syncLightDarkSlot: true });
+  const seeded = await svc.handleRpc('save-config', { enabled: true, mediaPath: file, preWallpaperTheme: 'auto' });
   assert.equal(seeded.ok, true, seeded.error);
-  const light = (await svc.handleRpc('get-state', { slotKey: 'light' })).config;
-  assert.ok(light.mediaUrl);
-  assert.equal(light.mediaUrl, light.slotMediaUrls.dark);
-  assert.equal(light.mediaUrl, light.slotMediaUrls.light);
-  assert.equal(light.mediaType, 'image');
-  assert.deepEqual(light.slotMediaMeta.light, light.slotMediaMeta.dark);
+  const snapFromLight = (await svc.handleRpc('get-state', { slotKey: 'light', hostTheme: 'light' })).config;
+  assert.equal(snapFromLight.activeSlotKey, 'dark');
+  assert.equal(snapFromLight.effectiveSlotKey, 'dark');
+  assert.equal(snapFromLight.preWallpaperTheme, 'auto');
+  assert.ok(snapFromLight.mediaUrl);
+  assert.ok(snapFromLight.slotMediaUrls.dark);
+  assert.equal(snapFromLight.slotMediaUrls.light, '');
+  assert.equal(snapFromLight.mediaType, 'image');
+  assert.equal(snapFromLight.slotMediaMeta.dark?.mediaType, 'image');
+  assert.equal(snapFromLight.slotMediaMeta.light, null);
 
-  await svc.handleRpc('save-config', { syncLightDarkSlot: false });
-  const independent = (await svc.handleRpc('get-state', { slotKey: 'light' })).config;
-  assert.equal(independent.mediaUrl, '');
-  assert.equal(independent.mediaType, '');
-  assert.equal(independent.slotMediaMeta.light, null);
-  assert.equal(svc.getSlotMediaUrl('light'), '');
-
-  const lightFile = path.join(tmp, 'light.mp4');
-  makeMp4(lightFile);
-  const withLight = await svc.handleRpc('save-config', {
-    slotKey: 'light', patch: { source: { kind: 'local', path: lightFile } },
-  });
-  assert.equal(withLight.ok, true, withLight.error);
-  const dark = (await svc.handleRpc('get-state', { slotKey: 'dark' })).config;
-  assert.ok(dark.slotMediaUrls.light);
-  assert.notEqual(dark.slotMediaUrls.light, dark.slotMediaUrls.dark);
-  assert.equal(dark.slotMediaMeta.light.mediaType, 'video');
-  assert.equal(dark.slotMediaMeta.dark.mediaType, 'image');
-
-  const lightOnly = await svc.handleRpc('save-config', {
+  const backToBuiltin = await svc.handleRpc('save-config', {
     slotKey: 'dark', patch: { source: { kind: 'builtin', builtinId: 'obsidian-caustics' } },
   });
-  assert.equal(lightOnly.ok, true, lightOnly.error);
-  assert.equal(lightOnly.config.mediaUrl, '');
-  assert.equal(lightOnly.config.slotMediaMeta.dark, null);
-  assert.ok(lightOnly.config.slotMediaUrls.light);
+  assert.equal(backToBuiltin.ok, true, backToBuiltin.error);
+  assert.equal(backToBuiltin.config.mediaUrl, '');
+  assert.equal(backToBuiltin.config.slotMediaMeta.dark, null);
+  assert.equal(backToBuiltin.config.slotMediaUrls.light, '');
 });
 
 function createFakeEnv(tmp) {

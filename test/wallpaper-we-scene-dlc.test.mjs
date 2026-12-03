@@ -1866,3 +1866,147 @@ test('Codex 终审回归：cleanupSceneWindows 失败阻断卸载并保留 DLC�
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('P1-1 & P1-2: savePatch/clearMedia/pickMedia cancel pending we-scene-render, pre-stop covers starting/baking, and light-host routes single-slot dark', async () => {
+  const tmp = makeTmp('prism-we-p1-12-');
+  const dlcDir = path.join(tmp, 'dlc');
+  const steamRoot = path.join(tmp, 'workshop', '431960');
+  const sceneDir = path.join(steamRoot, '991100');
+  const imgPath = path.join(tmp, 'fresh.png');
+  try {
+    fs.mkdirSync(sceneDir, { recursive: true });
+    fs.writeFileSync(path.join(sceneDir, 'project.json'), JSON.stringify({ type: 'scene', title: 'P1 Scene', preview: 'preview.jpg' }));
+    fs.writeFileSync(path.join(sceneDir, 'preview.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]));
+    fs.writeFileSync(imgPath, Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+      0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x00, 0x00, 0x00,
+      0x02, 0x00, 0x01, 0xe5, 0x27, 0xde, 0xfc, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+      0x42, 0x60, 0x82,
+    ]));
+    assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32' }).ok, true);
+
+    const cacheMp4 = path.join(dlcDir, 'wallpaper-scene-engine', 'rendered-cache', '991100_000000000000.mp4');
+    makeSampleMp4(cacheMp4);
+    let cancelRenderCalls = 0;
+    let stopLiveCalls = 0;
+    let releaseRender = null;
+    let wgcState = { state: 'IDLE', starting: false, baking: false, activeBridge: null };
+    const startLiveArgs = [];
+
+    const svc = createWallpaperService({
+      baseDir: tmp,
+      dlcDir,
+      configPath: path.join(tmp, 'wallpaper.json'),
+      platform: 'win32',
+      getActiveTheme: () => 'light',
+      weBridge: {
+        computePropertiesHash: () => '000000000000',
+        detectEnvironment: async () => ({ ok: true, supported: true, wgcAvailable: true, weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe', preferredEncoder: 'libx264' }),
+        startSceneRender: async () => ({ ok: true, jobId: 'job-async-1', status: 'rendering', outputPath: cacheMp4 }),
+        waitForRender: () => new Promise((r) => { releaseRender = () => r({ status: 'completed', outputPath: cacheMp4 }); }),
+        cancelRender: async () => { cancelRenderCalls += 1; return { ok: true, cancelled: true }; },
+        closeSceneWindow: async () => ({ ok: true }),
+        cleanupForUninstall: async () => ({ ok: true }),
+        getRenderStatus: () => ({ ok: true, status: 'idle' }),
+      },
+      wgcRunner: {
+        isWgcBridgeReady: () => true,
+        getActiveBridge: () => wgcState.activeBridge,
+        getState: () => wgcState,
+        startLiveBridge: async (p) => {
+          startLiveArgs.push(p);
+          const br = { workshopId: p.workshopId, port: 59701, token: 'tok', width: 1280, height: 720, fps: 60, switchSeq: 1, state: 'ACTIVE_STREAMING' };
+          wgcState = { state: 'ACTIVE_STREAMING', starting: false, baking: false, activeBridge: br };
+          return { ok: true, ...br };
+        },
+        stopLiveBridge: async () => { stopLiveCalls += 1; wgcState = { state: 'IDLE', starting: false, baking: false, activeBridge: null }; return { ok: true }; },
+        enterWarmStandby: async () => ({ ok: true }),
+        cancelBake: () => true,
+        dispose: async () => {},
+      },
+    });
+    try {
+      await svc.handleRpc('authorize-steam', { path: steamRoot });
+      await svc.handleRpc('scan-steam');
+
+      const swRes = await svc.handleRpc('we-scene-switch-mode', { mode: 'live-wgc', workshopId: '991100' }, { getActiveTheme: () => 'light' });
+      assert.equal(swRes.ok, true);
+      assert.equal(swRes.slot, 'dark');
+      assert.equal(swRes.deferredUntilSlotActive, undefined);
+      assert.equal(startLiveArgs.length, 1);
+
+      const swExplicitLight = await svc.handleRpc('we-scene-switch-mode', { mode: 'live-wgc', workshopId: '991100', slot: 'light' }, { getActiveTheme: () => 'light' });
+      assert.equal(swExplicitLight.ok, true);
+      assert.equal(swExplicitLight.slot, 'dark');
+      assert.equal(swExplicitLight.deferredUntilSlotActive, undefined);
+
+      wgcState = { state: 'IDLE', starting: true, baking: false, activeBridge: null };
+      const prevStops = stopLiveCalls;
+      await svc.handleRpc('save-config', { enabled: false });
+      assert.ok(stopLiveCalls > prevStops, 'savePatch must stop WGC even when starting=true and activeBridge=null');
+
+      const origReqBake = svc.wgcRunner.requestBakeViaWgc;
+      svc.wgcRunner.requestBakeViaWgc = null;
+      const renderRes = await svc.handleRpc('we-scene-render', { workshopId: '991100', force: true });
+      assert.equal(renderRes.ok, true);
+      assert.equal(renderRes.jobId, 'job-async-1');
+      await svc.handleRpc('save-config', { enabled: true, mediaPath: imgPath });
+      assert.ok(cancelRenderCalls >= 1, 'save-config switching wallpaper must bump sceneSessionEpoch and cancel pending render');
+      releaseRender();
+      await new Promise((r) => setTimeout(r, 25));
+      const cfgAfter = await svc.handleRpc('get-state');
+      assert.equal(cfgAfter.config.slots.dark.source.kind, 'local', 'late waitForRender completion must NOT overwrite newer local wallpaper');
+      assert.equal(cfgAfter.config.slots.dark.source.path, fs.realpathSync.native(imgPath));
+      svc.wgcRunner.requestBakeViaWgc = origReqBake;
+
+      // P1-C: we-scene-render stalled in early detectEnvironment is cancelled & superseded when we-scene-switch-mode switches to live-wgc
+      let releaseEarlyDetect = null;
+      let earlyDetectEntered = null;
+      const enteredP = new Promise((r) => { earlyDetectEntered = r; });
+      const origDetect = svc.weBridge?.detectEnvironment;
+      let detectCallIdx = 0;
+      const customSvc = createWallpaperService({
+        baseDir: tmp, dlcDir, configPath: path.join(tmp, 'wallpaper-p1c.json'), platform: 'win32',
+        weBridge: {
+          computePropertiesHash: () => '000000000000',
+          detectEnvironment: async () => {
+            detectCallIdx += 1;
+            if (detectCallIdx === 1) { earlyDetectEntered(); await new Promise((r) => { releaseEarlyDetect = r; }); }
+            return { ok: true, supported: true, wgcAvailable: true, weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe', preferredEncoder: 'libx264' };
+          },
+          startSceneRender: async () => ({ ok: true, jobId: 'should-never-start' }),
+          cancelRender: async () => { cancelRenderCalls += 1; return { ok: true, cancelled: true }; },
+          closeSceneWindow: async () => ({ ok: true }),
+          cleanupForUninstall: async () => ({ ok: true }),
+          getRenderStatus: () => ({ ok: true, status: 'idle' }),
+        },
+        wgcRunner: {
+          isWgcBridgeReady: () => true, getActiveBridge: () => null, getState: () => ({ state: 'IDLE', starting: false, baking: false }),
+          startLiveBridge: async (p) => ({ ok: true, workshopId: p.workshopId, port: 59702, token: 'tok', width: 1280, height: 720, fps: 60, switchSeq: 1, state: 'ACTIVE_STREAMING' }),
+          stopLiveBridge: async () => ({ ok: true }), enterWarmStandby: async () => ({ ok: true }), cancelBake: () => true, dispose: async () => {},
+        },
+      });
+      try {
+        await customSvc.handleRpc('authorize-steam', { path: steamRoot });
+        await customSvc.handleRpc('scan-steam');
+        const prevCancelCount = cancelRenderCalls;
+        const stalledRenderP = customSvc.handleRpc('we-scene-render', { workshopId: '991100', force: true });
+        await enteredP;
+        const switchLiveRes = await customSvc.handleRpc('we-scene-switch-mode', { mode: 'live-wgc', workshopId: '991100' });
+        assert.equal(switchLiveRes.ok, true);
+        assert.ok(cancelRenderCalls > prevCancelCount, 'we-scene-switch-mode must cancel in-flight render even during early detect stage');
+        releaseEarlyDetect();
+        const stalledRes = await stalledRenderP;
+        assert.equal(stalledRes.ok, false);
+        assert.equal(stalledRes.code, 'scene_session_superseded');
+      } finally {
+        await customSvc.dispose();
+      }
+    } finally {
+      await svc.dispose();
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

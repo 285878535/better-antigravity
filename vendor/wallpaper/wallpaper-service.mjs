@@ -26,7 +26,7 @@ import {
 import { createMediaStreamController } from './media-stream.mjs';
 import { createSlotMediaResolver } from './slot-media-resolver.mjs';
 import { createSteamSelectionService } from './steam-selection.mjs';
-import { createWallpaperStateSnapshots, LIGHT_OPTICS_PRESET } from './wallpaper-state-snapshot.mjs';
+import { createWallpaperStateSnapshots } from './wallpaper-state-snapshot.mjs';
 import { applyMediaPresetsLifecycle } from './media-preset-lifecycle.mjs';
 import { createWallpaperActionsHelper } from './wallpaper-actions-helper.mjs';
 import { createWeBridgeService } from '../../src/daemon/wallpaper-we-bridge.mjs';
@@ -42,7 +42,7 @@ export {
   sanitizeStoredConfig, writeConfigFileAtomicSync, computeMediaKey, getSmartDefaultPreset,
   isValidMediaPresetKey, sanitizeMediaPresets,
 };
-const SLOTS = ['dark', 'light'];
+const SLOTS = ['dark'];
 const DEF_SIDE = () => path.join(os.homedir(), '.gemini', 'antigravity', 'sidecar_data', 'obsidian-prism');
 export function createWallpaperService(opts = {}) {
   const configPath = resolveWallpaperConfigPath(opts);
@@ -133,10 +133,7 @@ export function createWallpaperService(opts = {}) {
   const failCfg = (code, error, slot, extra) => fail(code, error, { config: getConfigSync(slot), ...extra });
   const disposedErr = () => fail('service-disposed', 'Wallpaper service is disposed');
   const builtinSrc = (k) => ({ kind: 'builtin', builtinId: k === 'light' ? DEFAULT_LIGHT_SLOT.source.builtinId : DEFAULT_DARK_SLOT.source.builtinId, path: '', steamId: '' });
-  const targetSlotOf = (input) => {
-    if (SLOTS.includes(input?.slotKey)) return input.slotKey;
-    return (input?.syncLightDarkSlot ?? config.syncLightDarkSlot) === false && input?.hostTheme === 'light' ? 'light' : 'dark';
-  };
+  const targetSlotOf = () => 'dark';
   const widOf = (p) => String(p?.workshopId || p?.steamId || p?.id || '').trim();
   const weSceneRpc = createWeSceneRpcHelper({
     configPath, baseDir, sidecarDataDir: opts.sidecarDataDir, homeDir: opts.homeDir,
@@ -153,8 +150,8 @@ export function createWallpaperService(opts = {}) {
     getSteamCache: () => steamCache,
     scanSteamLibrary: () => scanSteamLibrary(),
     normalizeSlotName,
-    getConfigSync: (s) => getConfigSync(s),
-    savePatch: (patch, options) => savePatch(patch?.slots?.light && !patch.slots.dark ? { ...patch, slotKey: 'light' } : patch, options),
+    getConfigSync: () => getConfigSync('dark'),
+    savePatch: (patch, options) => savePatch(patch, options),
     isDisposed: () => disposed,
   });
   const sceneDlcEnabled = () => {
@@ -168,10 +165,7 @@ export function createWallpaperService(opts = {}) {
       await stopLiveSceneIfActive({ reason: 'scene-dlc-disabled' });
       return { ok: true, action: 'stopped' };
     }
-    // The existing reconciler follows the dark theater. An explicit light read
-    // should leave a live bridge already running for that slot in place.
-    if (optsArg.activeTheme === 'light' && liveSceneState?.slot === 'light') return { ok: true, action: 'kept' };
-    return weSceneRpc.reconcileActiveLiveScene(reason, { ...optsArg, ...weSceneRpc.resolveSceneSize(optsArg) });
+    return weSceneRpc.reconcileActiveLiveScene(reason, { ...optsArg, activeTheme: 'dark', ...weSceneRpc.resolveSceneSize(optsArg) });
   };
   const isDlcReady = () => sceneDlcEnabled() && weSceneRpc.isSceneDlcInstalled();
   const inCacheDir = (raw) => weSceneRpc.isPathUnderRenderedCache(raw);
@@ -180,12 +174,11 @@ export function createWallpaperService(opts = {}) {
   let switchEpoch = 0;
   const writeOrFail = (nextCfg, slot) => {
     try {
-      const df = keepSteamFlags(nextCfg.slots?.dark?.source), lf = keepSteamFlags(nextCfg.slots?.light?.source);
+      const df = keepSteamFlags(nextCfg.slots?.dark?.source);
       const norm = sanitizeStoredConfig(nextCfg);
       writeConfigFileAtomicSync(configPath, norm);
       Object.assign(nextCfg, norm);
       if (df && nextCfg.slots?.dark?.source?.kind === 'steam') Object.assign(nextCfg.slots.dark.source, df);
-      if (lf && nextCfg.slots?.light?.source?.kind === 'steam') Object.assign(nextCfg.slots.light.source, lf);
       configMutSeq += 1;
       return null;
     } catch (err) { return failCfg('config-write-failed', String(err?.message || 'Failed to write wallpaper config'), slot); }
@@ -196,16 +189,14 @@ export function createWallpaperService(opts = {}) {
     _writeQueue = next.then(() => undefined, () => undefined);
     return next;
   };
-  const getEffMedia = (slot) => slot === 'light'
-    ? slotMedia.light || (config.syncLightDarkSlot ? slotMedia.dark : null)
-    : slotMedia.dark;
-  const hasExtMedia = () => Boolean(slotMedia.dark || slotMedia.light);
+  const getEffMedia = () => slotMedia.dark;
+  const hasExtMedia = () => Boolean(slotMedia.dark);
   const syncStream = async (rotate) => {
     if (!config.enabled) await streamCtrl.stopServerSync();
     else if (hasExtMedia()) await streamCtrl.ensureMediaServer(rotate);
     else streamCtrl.deactivateMedia();
   };
-  const slotFields = (snap) => ({ activeSlotKey: snap.activeSlotKey, effectiveSlotKey: snap.effectiveSlotKey, adaptiveTint: snap.adaptiveTint, mediaPresets: snap.mediaPresets });
+  const slotFields = (snap) => ({ activeSlotKey: 'dark', effectiveSlotKey: 'dark', preWallpaperTheme: snap.preWallpaperTheme || '', adaptiveTint: snap.adaptiveTint, mediaPresets: snap.mediaPresets });
   const streamCtrl = createMediaStreamController({
     validateOpts, isDisposed: () => disposed, isConfigEnabled: () => Boolean(config.enabled),
     hasAnyExternalActiveMedia: hasExtMedia, getActiveMedia: () => activeMedia, getEffectiveSlotMedia: getEffMedia,
@@ -222,12 +213,6 @@ export function createWallpaperService(opts = {}) {
   const { validateSlotSource } = slotResolver;
   function refreshSlotMedia(targetConfig) {
     slotResolver.refreshSlotMedia(targetConfig);
-    if (!targetConfig.enabled) return;
-    const checked = validateSlotSource(targetConfig.slots.light);
-    if (checked.ok) {
-      slotMedia.light = checked.media;
-      activeMedia ||= checked.media;
-    }
   }
   async function getMediaBlob(input) { return slotResolver.getMediaBlob(input); }
   const stateSnapshots = createWallpaperStateSnapshots({
@@ -297,37 +282,29 @@ export function createWallpaperService(opts = {}) {
 
   const isEnabledSync = () => !disposed && Boolean(config.enabled) && (Boolean(slotMedia.dark) || Boolean(liveSceneState) || config.slots?.dark?.source?.kind === 'builtin');
 
-  async function savePatchUnlocked(patch, { rotateOnPathChange = true, keepLiveScene = false, activeTheme } = {}) {
+  async function savePatchUnlocked(patch, { rotateOnPathChange = true, keepLiveScene = false, expectedSceneEpoch = null } = {}) {
+    if (Number.isInteger(expectedSceneEpoch) && expectedSceneEpoch !== weSceneRpc.getSceneSessionEpoch()) {
+      return { ok: false, code: 'scene_session_superseded', cancelled: true, error: 'Scene render superseded', config: getConfigSync('dark') };
+    }
     const src = isPlainObject(patch) ? { ...patch } : {};
     const nextCfg = sanitizeStoredConfig(config);
     const prevDark = config.slots?.dark?.source?.path || '';
     const prevSources = { dark: { ...config.slots.dark.source }, light: { ...config.slots.light.source } };
-    const targetSlot = targetSlotOf(src);
-    const resolvedTheme = targetSlot;
-    if (hasOwn(src, 'slotKey') || targetSlot === 'light') src.slot = targetSlot;
+    const targetSlot = 'dark';
+    if (hasOwn(src, 'slotKey') && !hasOwn(src, 'slot')) src.slot = 'dark';
     const { hasTopOpacity, hasTopBlur, hasTopFit } = applyTopAndSlotPatches(nextCfg, src, targetSlot);
-    if (targetSlot === 'light') {
-      const stored = config.mediaPresets[LIGHT_OPTICS_PRESET] || DEFAULT_WALLPAPER_CONFIG_V2;
-      const optics = src.patch || src.slots?.light || src;
-      if (hasOwn(optics, 'dimOverlay') || hasOwn(optics, 'convOverlay')) {
-        nextCfg.mediaPresets[LIGHT_OPTICS_PRESET] = {
-          dimOverlay: hasOwn(optics, 'dimOverlay') ? optics.dimOverlay : stored.dimOverlay,
-          convOverlay: hasOwn(optics, 'convOverlay') ? optics.convOverlay : stored.convOverlay,
-          updatedAt: Date.now(),
-        };
-      }
-    }
 
     // 保留 Steam 烘焙视频与未烘焙封面态标志
     const directPatch = hasOwn(src, 'slot') ? (isPlainObject(src.patch) ? src.patch : src) : null;
-    for (const key of SLOTS) {
-      const s = nextCfg.slots[key]?.source;
-      if (!s || s.kind !== 'steam') continue;
-      const rawS = isPlainObject(src.slots?.[key]?.source) ? src.slots[key].source : (targetSlot === key && isPlainObject(directPatch?.source) ? directPatch.source : null);
-      const prev = prevSources[key];
-      const baked = rawS && hasOwn(rawS, 'bakedScene') ? Boolean(rawS.bakedScene) : (!rawS && prev?.kind === 'steam' && Boolean(prev.bakedScene));
-      const pend = rawS && hasOwn(rawS, 'scenePendingBake') ? Boolean(rawS.scenePendingBake) : (!rawS && prev?.kind === 'steam' && Boolean(prev.scenePendingBake));
-      if (baked) { s.bakedScene = true; delete s.scenePendingBake; } else if (pend) { s.scenePendingBake = true; delete s.bakedScene; }
+    {
+      const s = nextCfg.slots.dark?.source;
+      if (s && s.kind === 'steam') {
+        const rawS = isPlainObject(src.slots?.dark?.source) ? src.slots.dark.source : (isPlainObject(directPatch?.source) ? directPatch.source : null);
+        const prev = prevSources.dark;
+        const baked = rawS && hasOwn(rawS, 'bakedScene') ? Boolean(rawS.bakedScene) : (!rawS && prev?.kind === 'steam' && Boolean(prev.bakedScene));
+        const pend = rawS && hasOwn(rawS, 'scenePendingBake') ? Boolean(rawS.scenePendingBake) : (!rawS && prev?.kind === 'steam' && Boolean(prev.scenePendingBake));
+        if (baked) { s.bakedScene = true; delete s.scenePendingBake; } else if (pend) { s.scenePendingBake = true; delete s.bakedScene; }
+      }
     }
 
     const hasSlotSrc = isPlainObject(src.slots) || Boolean(directPatch && isPlainObject(directPatch.source));
@@ -336,14 +313,14 @@ export function createWallpaperService(opts = {}) {
       const rawPath = typeof rawVal === 'string' ? rawVal.trim() : '';
       if (!rawPath) {
         nextCfg.mediaPath = ''; nextCfg.path = ''; nextCfg.mediaType = '';
-        nextCfg.slots[targetSlot].source = builtinSrc(targetSlot);
-        delete nextCfg.slots[targetSlot].mediaType;
+        nextCfg.slots.dark.source = builtinSrc('dark');
+        delete nextCfg.slots.dark.mediaType;
       } else {
         const chk = validateWallpaperMediaPath(rawPath, validateOpts);
         if (!chk.ok) { if (nextCfg.enabled) return failCfg(chk.code, chk.error, targetSlot); }
         else {
-          nextCfg.slots[targetSlot].source = { kind: 'local', builtinId: nextCfg.slots[targetSlot].source.builtinId || builtinSrc(targetSlot).builtinId, path: chk.realPath, steamId: '' };
-          delete nextCfg.slots[targetSlot].mediaType;
+          nextCfg.slots.dark.source = { kind: 'local', builtinId: nextCfg.slots.dark.source.builtinId || builtinSrc('dark').builtinId, path: chk.realPath, steamId: '' };
+          delete nextCfg.slots.dark.mediaType;
           recordRecentMedia(nextCfg, chk);
         }
       }
@@ -351,18 +328,18 @@ export function createWallpaperService(opts = {}) {
 
     const nextMedia = { dark: null, light: null }, warnings = {};
     let nextErr = '';
-    if (nextCfg.enabled) for (const key of SLOTS) {
-      const s = nextCfg.slots[key].source;
+    if (nextCfg.enabled) {
+      const s = nextCfg.slots.dark.source;
       if (s.kind !== 'builtin') {
-        const p = config.slots[key].source;
+        const p = config.slots.dark.source;
         const changed = s.kind !== p.kind || s.path !== p.path || s.steamId !== p.steamId || Boolean(s.bakedScene) !== Boolean(p.bakedScene);
-        const chk = validateSlotSource(nextCfg.slots[key]);
+        const chk = validateSlotSource(nextCfg.slots.dark);
         if (!chk.ok) {
           if (changed) return failCfg(chk.code, chk.error, targetSlot);
-          warnings[key] = chk.code || 'invalid-media';
-          if (key === targetSlot) nextErr = warnings[key];
+          warnings.dark = chk.code || 'invalid-media';
+          nextErr = warnings.dark;
         } else {
-          nextMedia[key] = chk.media;
+          nextMedia.dark = chk.media;
           if (chk.media) {
             s.path = chk.media.realPath;
             if (chk.media.isBakedSceneVideo && s.kind === 'steam') { s.bakedScene = true; delete s.scenePendingBake; }
@@ -374,29 +351,30 @@ export function createWallpaperService(opts = {}) {
 
     applySourceSwitchRecipesAndReset(nextCfg, src, prevSources, targetSlot);
     const dCh = !isSameSlotSource(prevSources.dark, nextCfg.slots.dark.source);
-    const mKey = targetSlot;
-    applyMediaPresetsLifecycle(nextCfg, src, prevSources, targetSlot, mKey, getExplicitTuningFlags, resolveCanonKey);
+    applyMediaPresetsLifecycle(nextCfg, src, prevSources, targetSlot, 'dark', getExplicitTuningFlags, resolveCanonKey);
     const resetRecipeKey = hasOwn(src, 'resetRecipeKey') && typeof src.resetRecipeKey === 'string' ? src.resetRecipeKey.trim() : '';
     const recipeNow = Date.now();
-    for (const key of SLOTS) {
-      const tf = getExplicitTuningFlags(src, key, targetSlot);
-      if (!tf.recipeTouched) continue;
-      const sl = nextCfg.slots[key];
-      const cands = getSlotMediaRecipeKeys(sl, nextCfg, key);
-      const isRst = Boolean(resetRecipeKey && cands.some((c) => c === resetRecipeKey || (c.startsWith('path:') && resetRecipeKey.startsWith('path:') && c.toLowerCase() === resetRecipeKey.toLowerCase())));
-      if (isRst) continue;
-      const recEntry = {
-        stage: sl.stage, directorMood: sl.directorMood, exposure: sl.exposure, blurPx: sl.blurPx,
-        focalMode: sl.advanced?.focalMode || 'auto', depthSandwich: sl.advanced?.depthSandwich || 'auto',
-        selectedSwatchIndex: sl.advanced?.selectedSwatchIndex ?? 0, customized: true, updatedAt: recipeNow,
-      };
-      const recMap = isPlainObject(nextCfg.mediaRecipes) ? nextCfg.mediaRecipes : (nextCfg.mediaRecipes = {});
-      const targets = new Set();
-      for (const c of cands) if (hasOwn(recMap, c) && isValidMediaRecipeKey(c)) targets.add(c);
-      const mk = computeMediaKey(sl, key);
-      if (isValidMediaRecipeKey(mk)) targets.add(mk);
-      else { const ck = resolveCanonKey(sl, nextCfg, key); if (isValidMediaRecipeKey(ck)) targets.add(ck); }
-      for (const tk of targets) recMap[tk] = { ...recEntry };
+    {
+      const tf = getExplicitTuningFlags(src, 'dark', targetSlot);
+      if (tf.recipeTouched) {
+        const sl = nextCfg.slots.dark;
+        const cands = getSlotMediaRecipeKeys(sl, nextCfg, 'dark');
+        const isRst = Boolean(resetRecipeKey && cands.some((c) => c === resetRecipeKey || (c.startsWith('path:') && resetRecipeKey.startsWith('path:') && c.toLowerCase() === resetRecipeKey.toLowerCase())));
+        if (!isRst) {
+          const recEntry = {
+            stage: sl.stage, directorMood: sl.directorMood, exposure: sl.exposure, blurPx: sl.blurPx,
+            focalMode: sl.advanced?.focalMode || 'auto', depthSandwich: sl.advanced?.depthSandwich || 'auto',
+            selectedSwatchIndex: sl.advanced?.selectedSwatchIndex ?? 0, customized: true, updatedAt: recipeNow,
+          };
+          const recMap = isPlainObject(nextCfg.mediaRecipes) ? nextCfg.mediaRecipes : (nextCfg.mediaRecipes = {});
+          const targets = new Set();
+          for (const c of cands) if (hasOwn(recMap, c) && isValidMediaRecipeKey(c)) targets.add(c);
+          const mk = computeMediaKey(sl, 'dark');
+          if (isValidMediaRecipeKey(mk)) targets.add(mk);
+          else { const ck = resolveCanonKey(sl, nextCfg, 'dark'); if (isValidMediaRecipeKey(ck)) targets.add(ck); }
+          for (const tk of targets) recMap[tk] = { ...recEntry };
+        }
+      }
     }
 
     const nextActive = nextMedia.dark || null;
@@ -408,54 +386,55 @@ export function createWallpaperService(opts = {}) {
     } else {
       nextCfg.mediaPath = ''; nextCfg.path = ''; nextCfg.mediaType = '';
     }
-    if (targetSlot === 'light') {
-      nextCfg.dimOverlay = config.dimOverlay;
-      nextCfg.convOverlay = config.convOverlay;
-    }
     const mObj = nextCfg.slots.dark;
-    if (!hasTopFit || targetSlot === 'light') nextCfg.fit = mObj.fit;
-    if (!hasTopOpacity || targetSlot === 'light') nextCfg.opacity = clampNumber(mObj.exposure, 0.05, 0.95, nextCfg.opacity, 2);
-    if (!hasTopBlur || targetSlot === 'light') nextCfg.blurPx = clampNumber(mObj.blurPx, 0, 24, nextCfg.blurPx, 0);
+    if (!hasTopFit) nextCfg.fit = mObj.fit;
+    if (!hasTopOpacity) nextCfg.opacity = clampNumber(mObj.exposure, 0.05, 0.95, nextCfg.opacity, 2);
+    if (!hasTopBlur) nextCfg.blurPx = clampNumber(mObj.blurPx, 0, 24, nextCfg.blurPx, 0);
 
-    const wErr = writeOrFail(nextCfg, resolvedTheme);
+    const wErr = writeOrFail(nextCfg, 'dark');
     if (wErr) return wErr;
 
     const wasEnabled = Boolean(config.enabled);
     const pathChanged = (nextCfg.slots.dark.source.path || '') !== prevDark;
-    config = nextCfg; slotMedia.dark = nextMedia.dark; slotMedia.light = nextMedia.light;
-    activeMedia = nextActive || nextMedia.light; mediaError = nextCfg.enabled ? nextErr : '';
-    const activeLiveSlot = liveSceneState?.slot === 'light' && (targetSlot === 'light' || activeTheme === 'light') ? 'light' : 'dark';
-    const effScNow = nextCfg.slots?.[activeLiveSlot];
+    config = nextCfg; slotMedia.dark = nextMedia.dark; slotMedia.light = null;
+    activeMedia = nextActive; mediaError = nextCfg.enabled ? nextErr : '';
+    const effScNow = nextCfg.slots.dark;
     const targetIsLive = Boolean(nextCfg.enabled) && effScNow?.mediaType === 'live-scene' && effScNow?.source?.kind === 'steam' && WORKSHOP_ID_RE.test(effScNow?.source?.steamId || '');
     if (!keepLiveScene) {
       if (!targetIsLive) {
-        if (liveSceneState || wgcRunner?.getActiveBridge?.()) {
+        const wgcSt = wgcRunner?.getState?.();
+        if (liveSceneState || wgcRunner?.getActiveBridge?.() || wgcSt?.starting || wgcSt?.baking) {
           await stopLiveSceneIfActive({ closeWeWindow: true, standby: false, reason: !nextCfg.enabled ? 'disable' : 'switch-away' });
         }
       } else if (liveSceneState && liveSceneState.workshopId === effScNow.source.steamId && wgcRunner?.getActiveBridge?.()?.workshopId === effScNow.source.steamId) {
-        liveSceneState.slot = activeLiveSlot;
+        liveSceneState.slot = 'dark';
       } else if (!wasEnabled || dCh || (liveSceneState && liveSceneState.workshopId !== effScNow.source.steamId)) {
-        await reconcileActiveLiveScene(!wasEnabled ? 'enable-toggle' : 'sync-slot', { activeTheme: activeLiveSlot });
+        await reconcileActiveLiveScene(!wasEnabled ? 'enable-toggle' : 'sync-slot', { activeTheme: 'dark' });
       }
     }
     await syncStream(rotateOnPathChange && pathChanged);
 
-    const snap = getConfigSync(targetSlot);
+    const snap = getConfigSync('dark');
     return {
       ok: true, config: snap, ...slotFields(snap), steam: getSteamSummary(), diagnostics: getDiagnostics(),
       serverRunning: streamCtrl.isRunning(), ...(Object.keys(warnings).length > 0 ? { warnings } : {}),
     };
   }
 
-  const savePatch = (patch, sOpts) => {
+  const bumpSwitchAndSceneEpoch = () => {
     switchEpoch += 1;
+    weSceneRpc.invalidatePendingSceneOps();
+    return switchEpoch;
+  };
+  const savePatch = (patch, sOpts) => {
+    if (!sOpts?.fromSceneRpc) bumpSwitchAndSceneEpoch();
     return enqueueWrite(() => savePatchUnlocked(patch, sOpts));
   };
 
   const resolveHostTheme = (p, hk = '') => hk || (hasOwn(p, 'activeTheme') ? p.activeTheme : '') || (typeof opts.getActiveTheme === 'function' ? opts.getActiveTheme() : '') || '';
   const steamSelection = createSteamSelectionService({
     enqueueWrite, getConfig: () => config, getSteamCache: () => steamCache,
-    getSwitchEpoch: () => switchEpoch, bumpSwitchEpoch: () => ++switchEpoch,
+    getSwitchEpoch: () => switchEpoch, bumpSwitchEpoch: bumpSwitchAndSceneEpoch,
     getConfigSync, getActiveTheme: () => (typeof opts.getActiveTheme === 'function' ? opts.getActiveTheme() : ''),
     detectEnvironment: (force) => weBridge.detectEnvironment(force),
     resolveItem: resolveAuthorizedSteamItem, isSceneDlcReady: isDlcReady,
@@ -474,33 +453,9 @@ export function createWallpaperService(opts = {}) {
   });
   const { selectSteamItem, selectRecent } = steamSelection;
 
-  async function selectLightSteamItem(input, hooks) {
-    const id = widOf(input);
-    const item = resolveAuthorizedSteamItem(steamCache, config.steam?.authorizedRoot, id, validateOpts);
-    if (!item.ok) return failCfg(item.status === 403 ? 'steam-not-authorized' : 'steam-item-not-found', item.error, 'light');
-    const info = item.internal;
-    if (info.type === 'web') return failCfg('steam-web-unsupported', 'Web wallpapers are disabled for security', 'light');
-    if (info.type === 'scene') {
-      if (!isDlcReady()) return failCfg('scene-dlc-required', 'Wallpaper Scene Engine DLC is required', 'light', { requiresSceneDlc: true });
-      const { propsHash, cacheHit } = weSceneRpc.inspectScenePropsAndCache(id, info.projectJsonPath, input.lang);
-      if (cacheHit) return weSceneRpc.handleAction('we-scene-apply-baked', { ...input, workshopId: id, slot: 'light', bakedPath: cacheHit.realPath }, hooks, opts);
-      const selection = { steamId: id, slot: 'light', sceneSelected: true, needsBake: true, scenePendingBake: true, propsHash };
-      if (!info.preview?.realPath) return { ok: true, ...selection, config: getConfigSync('light') };
-      const source = { kind: 'steam', steamId: id, path: info.preview.realPath, mediaType: 'scene', scenePendingBake: true };
-      const saved = await savePatch({ slotKey: 'light', patch: { source, mediaType: 'scene' }, enabled: input.autoEnable !== false || config.enabled });
-      return { ...saved, ...selection };
-    }
-    const picked = info.type === 'video' && info.video ? info.video : info.preview;
-    if (!picked?.realPath) return failCfg('steam-item-unplayable', 'Selected Steam workshop item has no playable media', 'light');
-    const coverOnly = picked === info.preview;
-    const source = { kind: 'steam', steamId: id, path: picked.realPath, coverOnly };
-    const result = await savePatch({ slotKey: 'light', patch: { source }, enabled: input.autoEnable !== false || config.enabled });
-    return { ...result, steamId: id, slot: 'light', coverOnly };
-  }
-
   const actionsHelper = createWallpaperActionsHelper({
     opts, platform, execFileImpl, validateOpts, builtinSrc, targetSlotOf, resolveHostTheme,
-    enqueueWrite, bumpSwitchEpoch: () => { switchEpoch += 1; }, isDisposed: () => disposed,
+    enqueueWrite, bumpSwitchEpoch: bumpSwitchAndSceneEpoch, isDisposed: () => disposed,
     disposedErr, fail, failCfg, writeOrFail,
     getConfig: () => config, setConfig: (next) => { config = next; },
     getSteamCache: () => steamCache, setSteamCache: (next) => { steamCache = next; },
@@ -522,32 +477,24 @@ export function createWallpaperService(opts = {}) {
 
     if (act === 'get-config' || act === 'get-state') {
       await _writeQueue;
-      const slot = targetSlotOf(input);
       if (config.enabled) refreshSlotMedia(config);
-      const effTheme = hTheme || (typeof input.activeTheme === 'string' && input.activeTheme.trim() ? input.activeTheme.trim() : '') || (typeof opts.getActiveTheme === 'function' ? opts.getActiveTheme() : '') || 'dark';
-      await reconcileActiveLiveScene(act, { activeTheme: slot === 'light' ? 'light' : effTheme });
+      await reconcileActiveLiveScene(act, { activeTheme: 'dark' });
       await syncStream(false);
-      return stateSnapshots.getStateSync(slot);
+      return stateSnapshots.getStateSync();
     }
-    if (act === 'save-config' || act === 'set-config') return savePatch(input, { activeTheme: hTheme });
-    if (act === 'reset-media-preset') return resetMediaPreset({ ...input, slotKey: input.slotKey ?? input.slot });
+    if (act === 'save-config' || act === 'set-config') return savePatch(input, { activeTheme: 'dark' });
+    if (act === 'reset-media-preset') return resetMediaPreset({ ...input, slotKey: 'dark' });
     if (act === 'pick-media') return pickMediaNative(withT(), hTheme);
     if (act === 'clear-media') return clearMedia(input);
     if (act === 'get-media-blob') return getMediaBlob(input);
     if (act === 'detect-steam') return detectSteamLibraries({ platform, execFileImpl, validateOpts, steamRegQueryImpl: opts.steamRegQueryImpl, steamRootsOverride: opts.steamRootsOverride });
     if (act === 'authorize-steam') return authorizeSteamRoot(hasOwn(input, 'path') ? input.path : (hasOwn(input, 'authorizedRoot') ? input.authorizedRoot : ''));
     if (act === 'scan-steam') return scanSteamLibrary();
-    if (act === 'select-steam') return targetSlotOf(input) === 'light' ? selectLightSteamItem(input, sh) : selectSteamItem(withT(), hTheme);
+    if (act === 'select-steam') return selectSteamItem(withT(), hTheme);
     if (act === 'toggle-favorite') return toggleFavorite(input);
     if (act === 'remove-recent') return removeRecent(input);
     if (act === 'restore-recent') return restoreRecent(input);
     if (act === 'reset-optics-field') return resetOpticsField(input);
-    if (act === 'select-recent' && targetSlotOf(input) === 'light') {
-      const id = String(input.id || input.recentId || '').trim();
-      const entry = RECENT_ID_RE.test(id) && config.library.recent.find((item) => item.id === id);
-      if (!entry) return failCfg('recent-not-found', 'Recent wallpaper was not found', 'light');
-      return savePatch({ slotKey: 'light', mediaPath: entry.path, enabled: input.autoEnable !== false || config.enabled });
-    }
     if (act === 'select-recent') return selectRecent(withT(), hTheme);
     if (act === 'dispatch-ui') return typeof sh.dispatchUi === 'function' ? sh.dispatchUi(input) : { ok: true, dispatched: false, command: String(input.command || '') };
     if (act === 'request-runtime-bundle') return typeof sh.deliverRuntimeBundle === 'function' ? sh.deliverRuntimeBundle(input) : { ok: true, delivered: false };
@@ -555,18 +502,17 @@ export function createWallpaperService(opts = {}) {
     if (act === 'request-scene-bundle') return { ok: false, delivered: false, reason: 'scene-engine-removed' };
     if (act.startsWith('we-scene-')) {
       if (act !== 'we-scene-close' && act !== 'we-scene-viewport' && !sceneDlcEnabled()) {
-        return failCfg('scene-dlc-disabled', 'The Wallpaper Scene Engine is disabled', targetSlotOf(input), { dlcInstalled: true });
+        return failCfg('scene-dlc-disabled', 'The Wallpaper Scene Engine is disabled', 'dark', { dlcInstalled: true });
       }
-      const targeted = SLOTS.includes(input.slotKey) || targetSlotOf(input) === 'light';
-      const sceneRes = await weSceneRpc.handleAction(act, targeted ? { ...input, slot: targetSlotOf(input) } : input, sh, opts);
+      const sceneRes = await weSceneRpc.handleAction(act, { ...input, slot: 'dark' }, sh, opts);
       if (sceneRes !== null) return sceneRes;
     }
     if (act === 'status') {
-      const snap = getConfigSync(targetSlotOf(input));
+      const snap = getConfigSync();
       return {
-        ok: true, enabled: snap.enabled, serverRunning: snap.serverRunning, mediaType: snap.mediaType,
+        ok: true, enabled: snap.enabled, preWallpaperTheme: snap.preWallpaperTheme || '', serverRunning: snap.serverRunning, mediaType: snap.mediaType,
         hasMedia: Boolean(activeMedia && snap.mediaPath), mediaUrl: snap.mediaUrl, slotMediaUrls: snap.slotMediaUrls,
-        activeSlotKey: snap.activeSlotKey, effectiveSlotKey: snap.effectiveSlotKey, adaptiveTint: snap.adaptiveTint,
+        activeSlotKey: 'dark', effectiveSlotKey: 'dark', adaptiveTint: snap.adaptiveTint,
         rev: snap.rev, mediaError: snap.mediaError, config: snap, steam: getSteamSummary(), diagnostics: getDiagnostics(),
       };
     }
@@ -590,7 +536,7 @@ export function createWallpaperService(opts = {}) {
     const isSc = (sl) => Boolean(sl && (sl.mediaType === 'scene' || sl.mediaType === 'live-scene' || sl.bakedScene === true || sl.source?.bakedScene === true || sl.source?.scenePendingBake === true || ['scene', 'live-scene', 'bakedScene'].includes(sl.source?.kind)));
     const nextCfg = sanitizeStoredConfig(config);
     let touched = false;
-    for (const sk of SLOTS) {
+    for (const sk of ['dark', 'light']) {
       const sl = nextCfg.slots?.[sk];
       if (!isSc(sl)) continue;
       sl.source = { kind: 'builtin', builtinId: 'obsidian-caustics', path: '', steamId: '' };

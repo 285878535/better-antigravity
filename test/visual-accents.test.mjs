@@ -460,8 +460,8 @@ test('Ch22 non-invasive mount, DOM bus sync, hot-switch, and zero-residue teardo
   bus.dispose();
 });
 
-test('i18n-ext-beta4 covers new userBubbleStyle & permissionIconTone keys across all 9 locales with 0 CJK leaks', () => {
-  const NEW_KEYS = [
+test('Ch22 dockOnly i18n keys migrated out of i18n-ext-beta4 into Dock 9-locale packs with accurate copy & 0 CJK leaks', () => {
+  const REMOVED_LEGACY_KEYS = [
     'setUserBubbleStyleTitle',
     'setUserBubbleStyleDesc',
     'optUserBubbleClassic',
@@ -474,16 +474,163 @@ test('i18n-ext-beta4 covers new userBubbleStyle & permissionIconTone keys across
   ];
   const NON_CJK = new Set(['en', 'ko', 'es', 'fr', 'de', 'tr']);
   const CJK_RE = /[\u3400-\u9FFF\uF900-\uFAFF]/;
+  const BAD_PERIODIC_RE = /微铭牌|微銘牌|click the badge|バッジをクリック|배지를 클릭|insignia|cliquez sur le badge|badge klicken|rozete tıklayın/i;
+  const BAD_STROKE_RE = /135°|135deg|双色描边|雙色描邊|二色描線|듀오톤 선|trazos duotono|tracés bicolores|duoton-linien|çift ton çizgi/i;
 
   for (const loc of i18nExtBeta4.LOCALES) {
     const dict = i18nExtBeta4.getStrings(loc);
-    for (const k of NEW_KEYS) {
-      assert.ok(typeof dict[k] === 'string' && dict[k].length > 0, `i18n-ext-beta4[${loc}].${k} must be non-empty`);
-      if (NON_CJK.has(loc)) {
-        assert.equal(CJK_RE.test(dict[k]), false, `i18n-ext-beta4[${loc}].${k} leaked CJK: "${dict[k]}"`);
-      }
+    for (const k of REMOVED_LEGACY_KEYS) {
+      assert.equal(dict[k], undefined, `Legacy i18n-ext-beta4[${loc}].${k} must be migrated out to Dock`);
+    }
+    assert.equal(BAD_PERIODIC_RE.test(dict.setPeriodicPickerDesc), false, `i18n-ext-beta4[${loc}].setPeriodicPickerDesc must remove obsolete badge click wording: "${dict.setPeriodicPickerDesc}"`);
+    if (NON_CJK.has(loc)) {
+      assert.equal(CJK_RE.test(dict.setPeriodicPickerDesc), false, `i18n-ext-beta4[${loc}].setPeriodicPickerDesc leaked CJK`);
     }
   }
+
+  // Load Dock 9-locale packs and verify all migrated visualAccents keys
+  const dockSb = {};
+  dockSb.globalThis = dockSb;
+  dockSb.window = dockSb;
+  for (const rel of ['dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js']) {
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'vendor', 'prism-dock', rel), 'utf8'), dockSb, { filename: rel });
+  }
+  const DOCK_KEYS = [
+    'appUserBubbleStyle', 'appUserBubbleStyleDesc', 'ao.classic', 'ao.prism', 'ao.aura',
+    'appPermissionIconTone', 'appPermissionIconToneDesc', 'ao.off', 'ao.duotone',
+  ];
+  for (const loc of i18nExtBeta4.LOCALES) {
+    const pack = dockSb.__agPrismDockI18n.packs[loc];
+    assert.ok(pack, `Missing Dock i18n pack for ${loc}`);
+    for (const k of DOCK_KEYS) {
+      assert.ok(typeof pack[k] === 'string' && pack[k].trim().length > 0, `Dock[${loc}].${k} must be non-empty`);
+      if (NON_CJK.has(loc)) {
+        assert.equal(CJK_RE.test(pack[k]), false, `Dock[${loc}].${k} leaked CJK: "${pack[k]}"`);
+      }
+    }
+    assert.equal(BAD_STROKE_RE.test(pack.appPermissionIconToneDesc), false, `Dock[${loc}].appPermissionIconToneDesc must not use stale 135deg stroke copy: "${pack.appPermissionIconToneDesc}"`);
+  }
+});
+
+test('Phase 2 Ch22 perf & correctness: 300Hz streaming filter skips scans, DOM reuse cleans stale icons, menu Fiber ignores ancestor selectedPreset, and deferred DCL cancels on teardown', async () => {
+  const { doc, body, makeNode } = createMiniDom();
+  const bus = domBus.createInstance(doc, {});
+  const win = { document: doc, __agPrismDomBus: bus };
+
+  // Build streaming chat area + permission trigger + permissions menu
+  const agentResp = makeNode('div');
+  agentResp.setAttribute('data-testid', 'agent-response');
+  const mdRoot = makeNode('div');
+  mdRoot.className = 'markdown-body prose';
+  const pre = makeNode('pre');
+  const code = makeNode('code');
+  pre.appendChild(code);
+  mdRoot.appendChild(pre);
+  agentResp.appendChild(mdRoot);
+  body.appendChild(agentResp);
+
+  const trigger = makeNode('button');
+  trigger.setAttribute('data-testid', 'permissions-selector-trigger');
+  const trigOrig = makeNode('svg');
+  const trigLbl = makeNode('span');
+  trigLbl.textContent = 'Auto';
+  trigger.appendChild(trigOrig);
+  trigger.appendChild(trigLbl);
+  body.appendChild(trigger);
+
+  const handle = visualAccents.mountVisualAccents({
+    root: win, doc, config: { userBubbleStyle: 'classic', permissionIconTone: 'duotone' },
+  });
+  assert.equal(trigger.getAttribute('data-ag-prism-perm-preset'), 'auto');
+
+  // 1) 300Hz streaming chat/code childList bursts must trigger ZERO querySelectorAll scans
+  let qsaCalls = 0;
+  const origQsa = doc.querySelectorAll.bind(doc);
+  doc.querySelectorAll = (sel) => { qsaCalls += 1; return origQsa(sel); };
+
+  const burst = [];
+  for (let i = 0; i < 300; i += 1) {
+    const tok = makeNode('span');
+    tok.textContent = 't' + i;
+    burst.push({ type: 'childList', target: i % 2 === 0 ? code : mdRoot, addedNodes: [tok], removedNodes: [] });
+  }
+  bus.replayRecords(burst);
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(qsaCalls, 0, '300Hz streaming chat/code mutations must trigger 0 document querySelectorAll scans');
+
+  // 2) Mounting a permissions-menu portal MUST pass the filter and trigger a scan
+  const menu = makeNode('div');
+  menu.setAttribute('data-testid', 'permissions-menu');
+  const menuFiber = { memoizedProps: { 'data-testid': 'permissions-menu', selectedPreset: 'turbo', currentPreset: 'turbo' }, stateNode: menu, return: null };
+  menu.__reactFiber$test = menuFiber;
+
+  const optUnknown = makeNode('div');
+  optUnknown.setAttribute('data-testid', 'permissions-preset-option-future');
+  optUnknown.__reactFiber$test = { memoizedProps: {}, return: menuFiber };
+  const unkSlot = makeNode('div');
+  unkSlot.setAttribute('data-icon', '1');
+  const unkSvg = makeNode('svg');
+  unkSlot.appendChild(unkSvg);
+  const unkTxt = makeNode('span');
+  unkTxt.textContent = 'Custom Policy';
+  optUnknown.appendChild(unkSlot);
+  optUnknown.appendChild(unkTxt);
+  menu.appendChild(optUnknown);
+
+  const optReview = makeNode('div');
+  optReview.setAttribute('data-testid', 'permissions-preset-option-review');
+  const revSlot = makeNode('div');
+  revSlot.setAttribute('data-icon', '1');
+  revSlot.appendChild(makeNode('svg'));
+  optReview.appendChild(revSlot);
+  menu.appendChild(optReview);
+  body.appendChild(menu);
+
+  bus.replayRecords([{ type: 'childList', target: body, addedNodes: [menu], removedNodes: [] }]);
+  await new Promise((r) => setTimeout(r, 140));
+  assert.ok(qsaCalls > 0, 'Mounting permissions-menu must pass DomBus filter and trigger scan');
+  assert.equal(optReview.getAttribute('data-ag-prism-perm-preset'), 'request_review');
+  assert.equal(optUnknown.getAttribute('data-ag-prism-perm-preset'), null, 'Unknown menu option must NOT inherit ancestor permissions-menu selectedPreset="turbo"');
+  assert.equal(optUnknown.querySelector('[data-ag-prism-va-icon]'), null);
+
+  // 3) DOM reuse / switching trigger to unknown preset must clean stale owned SVG & attributes
+  trigLbl.textContent = 'Unrecognized Future Mode';
+  handle.scanNow();
+  assert.equal(trigger.getAttribute('data-ag-prism-perm-preset'), null, 'DOM reuse to unknown preset must remove data-ag-prism-perm-preset');
+  assert.equal(trigger.querySelector('[data-ag-prism-va-icon]'), null, 'DOM reuse to unknown preset must remove stale owned SVG');
+  assert.equal(trigOrig.getAttribute('data-ag-prism-va-orig-svg'), null, 'DOM reuse to unknown preset must restore host SVG visibility attribute');
+
+  handle.destroy();
+  bus.dispose();
+
+  // 4) Deferred DOMContentLoaded listener in builder-visual-accents.cjs must cancel cleanly on teardown
+  const dclListeners = new Set();
+  let removedDcl = 0;
+  const mockDclDoc = createMiniDom().doc;
+  mockDclDoc.readyState = 'loading';
+  mockDclDoc.title = 'Antigravity';
+  mockDclDoc.addEventListener = (ev, fn) => { if (ev === 'DOMContentLoaded') dclListeners.add(fn); };
+  mockDclDoc.removeEventListener = (ev, fn) => { if (ev === 'DOMContentLoaded' && dclListeners.delete(fn)) removedDcl += 1; };
+  const dclSb = {
+    document: mockDclDoc,
+    location: { protocol: 'http:', href: 'http://127.0.0.1:3000/index.html', hostname: '127.0.0.1' },
+    setTimeout, clearTimeout,
+  };
+  dclSb.window = dclSb;
+  dclSb.globalThis = dclSb;
+  dclSb.top = dclSb;
+  dclSb.self = dclSb;
+  const expr = cdp.buildVisualAccentsExpression({ userBubbleStyle: 'prism', permissionIconTone: 'duotone' });
+  const bootRes = vm.runInNewContext(expr, dclSb);
+  assert.equal(bootRes.status, 'deferred');
+  assert.equal(dclListeners.size, 1);
+  assert.equal(typeof dclSb.__agPrismVisualAccentsPending, 'function');
+
+  vm.runInNewContext(cdp.VISUAL_ACCENTS_REMOVE_EXPRESSION, dclSb);
+  assert.equal(removedDcl, 1, 'Teardown must removeEventListener pending DOMContentLoaded handler');
+  assert.equal(dclListeners.size, 0);
+  assert.equal(dclSb.__agPrismVisualAccentsPending, undefined);
+  assert.equal(dclSb.__agPrismVisualAccents, undefined);
 });
 
 test('style.css unified Module 2 classic warm/light polish & Module 4 ::before frosted glass extraction', () => {
