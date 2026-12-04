@@ -36,14 +36,14 @@
     '.wVwwwwwwwbw.',
   ]);
 
-  const SHELL_SNOW_STD = Object.freeze(['Ew........aE', 'b..........b']);
-  const SHELL_SNOW_SQUASH = Object.freeze(['Ew........aE']);
-  const SHELL_SNOW_FLAT = Object.freeze(['Ew..aE..Ew.E']);
+  const SHELL_SNOW_STD = Object.freeze(['E..........E']);
+  const SHELL_SNOW_SQUASH = Object.freeze(['E..........E']);
+  const SHELL_SNOW_FLAT = Object.freeze(['E...aE..E..E']);
 
-  const CLAW_SNOW_L_STUB = Object.freeze({ rows: Object.freeze(['Ea']), ox: 0, oy: 5 });
-  const CLAW_SNOW_R_STUB = Object.freeze({ rows: Object.freeze(['aE']), ox: 14, oy: 5 });
-  const CLAW_SNOW_L_OPEN = Object.freeze({ rows: Object.freeze(['Ea']), ox: 0, oy: 4 });
-  const CLAW_SNOW_R_OPEN = Object.freeze({ rows: Object.freeze(['aE']), ox: 14, oy: 4 });
+  const CLAW_SNOW_L_STUB = Object.freeze({ rows: Object.freeze(['E']), ox: 0, oy: 5 });
+  const CLAW_SNOW_R_STUB = Object.freeze({ rows: Object.freeze(['E']), ox: 15, oy: 5 });
+  const CLAW_SNOW_L_OPEN = Object.freeze({ rows: Object.freeze(['E']), ox: 0, oy: 4 });
+  const CLAW_SNOW_R_OPEN = Object.freeze({ rows: Object.freeze(['E']), ox: 15, oy: 4 });
 
   const SCARF_STD_A = Object.freeze([
     '.rrRryrrRrrr.',

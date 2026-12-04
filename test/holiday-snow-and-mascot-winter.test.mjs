@@ -293,22 +293,48 @@ test('W1: streaming lowers snow rAF cadence to 66ms (~15fps) and restores 34ms w
   env.ctl.destroy();
 });
 
-test('W1: expanded isSnowRafCallback matches minified snow variants without touching normal or Prism rAF callbacks', () => {
+test('W1: tightened isSnowRafCallback matches official/strong snow fingerprints without touching generic canvas or Prism rAF callbacks', () => {
   const snowEnh = require(path.join(ROOT, 'src', 'runtime', 'holiday-snow-enhancer.js'));
 
-  const minifiedVariantA = function () { const holidaySnow = 1; return holidaySnow; };
-  const minifiedVariantB = function (ctx) { const snowDrift = 2; ctx.clearRect(0, 0, 10, 10); return snowDrift; };
+  const officialHost = (T) => { const x = { hasActivePuffs: () => true, stepAndDraw: () => T }; return x.hasActivePuffs() && x.stepAndDraw(); };
+  const strongVariantA = function () { const holidaySnow = 1; return holidaySnow; };
+  const strongVariantB = function () { const snowFlake = 1, snowRidge = 2; return snowFlake + snowRidge; };
+  const unrelatedSnowCanvas = function (ctx) { const snowBg = 2; ctx.clearRect(0, 0, 10, 10); return snowBg; };
   const normal300Hz = () => 42;
   const prismConvAura = function () { const convAura = 1; return convAura; };
   const prismMascot = function () { const mascot = { snow: true }; return mascot; };
   const prismShed = function stepShed() { return 'ag-cs-snow-shed-cv'; };
 
-  assert.equal(snowEnh.isSnowRafCallback(minifiedVariantA), true);
-  assert.equal(snowEnh.isSnowRafCallback(minifiedVariantB), true);
+  assert.equal(snowEnh.isSnowRafCallback(officialHost), true);
+  assert.equal(snowEnh.isSnowRafCallback(strongVariantA), true);
+  assert.equal(snowEnh.isSnowRafCallback(strongVariantB), true);
+  assert.equal(snowEnh.isSnowRafCallback(unrelatedSnowCanvas), false, 'Generic canvas animation mentioning snow + clearRect must pass through');
   assert.equal(snowEnh.isSnowRafCallback(normal300Hz), false);
   assert.equal(snowEnh.isSnowRafCallback(prismConvAura), false);
   assert.equal(snowEnh.isSnowRafCallback(prismMascot), false);
   assert.equal(snowEnh.isSnowRafCallback(prismShed), false);
+});
+
+test('W1/W3: removing last overlay cancels active shed rAF safely and triggerShed never falls back to another pane shell', () => {
+  const env = setupSnowHarness({ dpr: 1, theme: 'dark' });
+  const otherEd = env.doc.createElement('div');
+  env.body.appendChild(otherEd);
+
+  // Scoped editor outside snowEl parent shell must NOT trigger shed on unrelated pane
+  assert.equal(env.ctl.triggerTypingShed(otherEd, { caretRatio: 0.5 }), false, 'Must never fall back to unrelated pane shell');
+  assert.equal(env.ctl.getStatus().shedActive, false);
+
+  // Start active shed on owning shell, then disconnect overlay & syncOverlays() -> must clear shed rAF/DOM before unguarding
+  assert.equal(env.ctl.triggerTypingShed(env.ed, { caretRatio: 0.5 }), true);
+  assert.equal(env.ctl.getStatus().shedActive, true);
+  assert.equal(env.rafs.size, 1);
+
+  env.snowEl.remove();
+  env.ctl.syncOverlays();
+  assert.equal(env.ctl.getStatus().wrappedOverlays, 0);
+  assert.equal(env.ctl.getStatus().shedActive, false, 'Unmounting last overlay must clear active shed canvas');
+  assert.equal(env.rafs.size, 0, 'Unmounting last overlay must cancel active shed rAF before clearing oR');
+  env.ctl.destroy();
 });
 
 test('W1: composer="off" still mounts SnowEnhancer in ui-runtime.js and emits GPU isolation CSS', () => {

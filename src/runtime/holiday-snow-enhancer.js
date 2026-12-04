@@ -8,9 +8,9 @@
   const TYPE_COOLDOWN_MS = 80;
   const BURST_COOLDOWN_MS = 260;
   const PRISM_RAF_RE = /__agPrism|ag-cs-|convAura|smoothCaret|ripple|mascot|snow-shed|stepShed|__agSnowShed/i;
-  const SNOW_NAMED_RE = /\b(?:holidaySnow|snowFlake|snowPuff|snowOverlay|snowRidge)\b/i;
-  const SNOW_WORD_RE = /snow(?:flake|puff|drift|fall|ridge|overlay)?/i;
-  const CANVAS_DRAW_RE = /\b(?:clearRect|fillRect|beginPath|getContext)\b/;
+  const SNOW_STRONG_RE = /\b(?:holidaySnow|snowOverlay|snowRidge|flakePuffs|snowPuffs)\b/i;
+  const SNOW_COMBO_A_RE = /\b(?:snowFlake|snowPuff|holidayFrost)\b/i;
+  const SNOW_COMBO_B_RE = /\b(?:stepAndDraw|hasActivePuffs|snowRidge|flakePuffs|snowOverlay)\b/i;
 
   const isSnowRafCallback = (cb, cache) => {
     if (!fn(cb)) return false;
@@ -22,8 +22,8 @@
       if (!PRISM_RAF_RE.test(src)) {
         matched =
           (src.includes('hasActivePuffs') && src.includes('stepAndDraw')) ||
-          SNOW_NAMED_RE.test(src) ||
-          (SNOW_WORD_RE.test(src) && CANVAS_DRAW_RE.test(src));
+          SNOW_STRONG_RE.test(src) ||
+          (SNOW_COMBO_A_RE.test(src) && SNOW_COMBO_B_RE.test(src));
       }
     } catch {
       matched = false;
@@ -100,8 +100,18 @@
       return cachedSubtreeStreaming;
     };
 
+    const onVisChg = fn(o.onVisibilityChange) ? o.onVisibilityChange : null;
     const inv = () => {
       ep++;
+      if (cv && activeShell) {
+        for (const e of sn.keys()) {
+          if (e.parentElement === activeShell) {
+            const w = e.getBoundingClientRect().width | 0;
+            if (w >= 80 && w !== cvWidth) ensureCanvas(activeShell, w);
+            break;
+          }
+        }
+      }
     };
     const rF = (f) => oR.call(W, f);
     const cF = (k) => oC.call(W, k);
@@ -166,6 +176,7 @@
           W.cancelAnimationFrame = wC;
         }
       } else if (oR) {
+        clr();
         W.requestAnimationFrame === wR && (W.requestAnimationFrame = oR);
         W.cancelAnimationFrame === wC && (W.cancelAnimationFrame = oC);
         sl.forEach((s) => {
@@ -178,8 +189,26 @@
       }
     };
 
+    const isOverlayVisible = (el) => {
+      if (!el || el.isConnected === false) return false;
+      for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+        if (cur.hidden || cur.getAttribute?.('aria-hidden') === 'true') return false;
+        const st = cur.style;
+        if (st && (st.display === 'none' || st.visibility === 'hidden' || String(st.opacity) === '0')) return false;
+        if (fn(W.getComputedStyle)) {
+          try {
+            const cs = W.getComputedStyle(cur);
+            if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0)) return false;
+          } catch {}
+        }
+        if (cur === D.body || cur === h) break;
+      }
+      return true;
+    };
+
     const unwrap = (el, r) => {
       r.o?.disconnect();
+      r.mo?.disconnect();
       r.w ? (el.getBoundingClientRect = r.f) : delete el.getBoundingClientRect;
       sn.delete(el);
     };
@@ -194,11 +223,19 @@
       for (const el of cur) {
         const g = el.getBoundingClientRect;
         if (sn.has(el) || !fn(g)) continue;
-        const r = { f: g, w: Object.hasOwn(el, 'getBoundingClientRect') };
+        const r = { f: g, w: Object.hasOwn(el, 'getBoundingClientRect'), o: null, mo: null };
         el.getBoundingClientRect = function () {
           return r.b && r.e === ep ? r.b : ((r.e = ep), (r.b = r.f.call(this)));
         };
         if (fn(W.ResizeObserver)) (r.o = new W.ResizeObserver(inv)).observe(el);
+        if (onVisChg && fn(W.MutationObserver)) {
+          try {
+            r.mo = new W.MutationObserver(() => {
+              if (!dead) onVisChg();
+            });
+            r.mo.observe(el, { attributes: true, attributeFilter: ['style', 'class', 'hidden', 'aria-hidden'] });
+          } catch {}
+        }
         sn.set(el, r);
       }
       guard(sn.size > 0);
@@ -249,56 +286,57 @@
           px = pad + R() * usableW;
         }
         const roll = R();
-        if (roll < 0.35) {
-          // Layer 0: fluffy snow clump with upward hop arc
+        const hopUp = R() < 0.35;
+        if (roll < 0.36) {
+          // Layer 0: fluffy luminous snow clump (35% upward hop arc, 65% immediate gravity cascade)
           pushParticle({
             x: px,
             y: RIDGE_Y + (R() - 0.5) * 3,
-            vx: (R() - 0.5) * 72,
-            vy: -(14 + R() * 28),
-            r: 2.2 + R() * 1.8,
+            vx: (R() - 0.5) * 76,
+            vy: hopUp ? -(12 + R() * 24) : 14 + R() * 44,
+            r: 2.3 + R() * 1.9,
             kind: 0,
             age: 0,
-            life: 0.58 + R() * 0.28,
+            life: 0.62 + R() * 0.24,
             phase: R() * 6.283,
             sway: 0,
             freq: 0,
-            drag: 1.15,
-            g: 135 + R() * 40,
+            drag: 1.0,
+            g: 170 + R() * 52,
           });
-        } else if (roll < 0.7) {
-          // Layer 1: twinkling ice crystal with horizontal sinusoidal sway
+        } else if (roll < 0.72) {
+          // Layer 1: crisp twinkling ice crystal flake with horizontal sinusoidal sway
           pushParticle({
             x: px,
             y: RIDGE_Y + (R() - 0.5) * 4,
-            vx: (R() - 0.5) * 52,
-            vy: -24 + R() * 28,
-            r: 1.4 + R() * 1.1,
+            vx: (R() - 0.5) * 56,
+            vy: hopUp ? -(8 + R() * 18) : 16 + R() * 38,
+            r: 1.7 + R() * 1.2,
             kind: 1,
             age: 0,
-            life: 0.52 + R() * 0.32,
+            life: 0.58 + R() * 0.26,
             phase: R() * 6.283,
-            sway: 12 + R() * 14,
-            freq: 5.5 + R() * 3.5,
-            drag: 1.6,
-            g: 92 + R() * 36,
+            sway: 16 + R() * 16,
+            freq: 5.8 + R() * 3.4,
+            drag: 1.35,
+            g: 130 + R() * 44,
           });
         } else {
-          // Layer 2: light snow dust mist
+          // Layer 2: drifting snow dust mist
           pushParticle({
             x: px,
             y: RIDGE_Y + (R() - 0.5) * 3,
-            vx: (R() - 0.5) * 92,
-            vy: -16 + R() * 28,
-            r: 0.9 + R() * 0.65,
+            vx: (R() - 0.5) * 110,
+            vy: hopUp ? -(6 + R() * 14) : 10 + R() * 34,
+            r: 1.0 + R() * 0.8,
             kind: 2,
             age: 0,
-            life: 0.42 + R() * 0.32,
+            life: 0.48 + R() * 0.28,
             phase: R() * 6.283,
             sway: 0,
             freq: 0,
-            drag: 2.4,
-            g: 52 + R() * 30,
+            drag: 1.9,
+            g: 88 + R() * 38,
           });
         }
       }
@@ -316,7 +354,7 @@
 
     const stepShed = (ts) => {
       sR = 0;
-      if (dead || susp() || !cv || !ctx || cv.isConnected === false) return clr();
+      if (dead || susp() || !oR || !cv || !ctx || cv.isConnected === false) return clr();
       const dt = prevTs ? Math.min(0.05, Math.max(0.004, (ts - prevTs) / 1000)) : 0.016;
       prevTs = ts;
 
@@ -325,21 +363,21 @@
 
       const isLight = h?.getAttribute?.('data-ag-cs-theme') === 'light';
 
-      // Subtle vibrating snow ridge highlight along top edge of composer
+      // Crisp vibrating snow-ridge frost glint along top edge of composer
       if (ridgePulse > 0.02) {
-        const spanStart = ridgeFull ? 14 : Math.max(14, ridgeCenterX - 110);
-        const spanEnd = ridgeFull ? cvWidth - 14 : Math.min(cvWidth - 14, ridgeCenterX + 110);
-        const dots = ridgeFull ? 10 : 6;
+        const spanStart = ridgeFull ? 16 : Math.max(16, ridgeCenterX - 115);
+        const spanEnd = ridgeFull ? cvWidth - 16 : Math.min(cvWidth - 16, ridgeCenterX + 115);
+        const dots = ridgeFull ? 14 : 8;
         const stepX = dots > 1 ? (spanEnd - spanStart) / (dots - 1) : 0;
-        const glowColor = isLight ? '#93c5fd' : '#bae6fd';
-        const coreColor = isLight ? '#ffffff' : '#f0f9ff';
+        const glowColor = isLight ? '#60a5fa' : '#bae6fd';
+        const coreColor = '#ffffff';
         for (let i = 0; i < dots; i++) {
           const rx = spanStart + stepX * i;
-          const vibY = RIDGE_Y + Math.sin(ts * 0.042 + i * 1.35) * 1.15 * ridgePulse;
+          const vibY = RIDGE_Y + 0.5 + Math.sin(ts * 0.044 + i * 1.35) * 1.2 * ridgePulse;
           const falloff = ridgeFull ? 1 : 1 - Math.abs((i / (dots - 1)) * 2 - 1) * 0.45;
           const a = ridgePulse * falloff;
-          drawDot(ctx, rx, vibY, 2.8 + ridgePulse * 1.1, glowColor, a * (isLight ? 0.36 : 0.24));
-          drawDot(ctx, rx, vibY - 0.4, 1.35, coreColor, a * 0.72);
+          drawDot(ctx, rx, vibY, 2.0 + ridgePulse * 0.6, glowColor, a * (isLight ? 0.48 : 0.36));
+          drawDot(ctx, rx, vibY - 0.3, 1.15, coreColor, a * 0.9);
         }
         ridgePulse *= Math.exp(-dt * 8.5);
         if (ridgePulse <= 0.02) {
@@ -348,7 +386,8 @@
         }
       }
 
-      // Advance & render persistent particle pool
+      // Advance & render persistent particle pool (stay crisp for first 58% of life, then fade smoothly)
+      const canRect = fn(ctx.fillRect);
       let writeIdx = 0;
       for (let i = 0; i < pool.length; i++) {
         const p = pool[i];
@@ -363,28 +402,36 @@
         if (p.y > LOGIC_H + 8 || p.x < -12 || p.x > cvWidth + 12) continue;
 
         const rem = 1 - p.age / p.life;
-        const fadeIn = p.age < 0.05 ? p.age / 0.05 : 1;
-        const a = rem * rem * fadeIn;
+        const fadeIn = p.age < 0.04 ? p.age / 0.04 : 1;
+        const fadeOut = rem > 0.42 ? 1 : (rem / 0.42) * (rem / 0.42);
+        const a = fadeIn * fadeOut;
 
         if (p.kind === 0) {
           if (isLight) {
-            drawDot(ctx, p.x, p.y, p.r + 0.75, '#69a5fc', a * 0.62);
-            drawDot(ctx, p.x, p.y, p.r, '#ffffff', a * 0.96);
+            drawDot(ctx, p.x, p.y, p.r + 0.85, '#69a5fc', a * 0.72);
+            drawDot(ctx, p.x, p.y, p.r, '#ffffff', a * 0.98);
           } else {
-            drawDot(ctx, p.x, p.y, p.r * 1.55, '#bae0ff', a * 0.34);
-            drawDot(ctx, p.x, p.y, p.r, '#eef6ff', a * 0.95);
+            drawDot(ctx, p.x, p.y, p.r * 1.45, '#bae0ff', a * 0.28);
+            drawDot(ctx, p.x, p.y, p.r, '#eef6ff', a * 0.98);
           }
         } else if (p.kind === 1) {
-          const tw = 0.68 + 0.32 * Math.sin(p.age * 16 + p.phase);
+          const tw = 0.74 + 0.26 * Math.sin(p.age * 18 + p.phase);
           if (isLight) {
-            drawDot(ctx, p.x, p.y, p.r + 0.6, '#93c5fd', a * 0.56 * tw);
-            drawDot(ctx, p.x, p.y, p.r * 0.85, '#ffffff', a * 0.92 * tw);
+            drawDot(ctx, p.x, p.y, p.r + 0.65, '#93c5fd', a * 0.64 * tw);
+            drawDot(ctx, p.x, p.y, p.r * 0.88, '#ffffff', a * 0.96 * tw);
           } else {
-            drawDot(ctx, p.x, p.y, p.r * 1.35, '#bae6fd', a * 0.28 * tw);
-            drawDot(ctx, p.x, p.y, p.r, '#e0f2fe', a * 0.92 * tw);
+            drawDot(ctx, p.x, p.y, p.r * 1.3, '#bae6fd', a * 0.3 * tw);
+            drawDot(ctx, p.x, p.y, p.r, '#f0f9ff', a * 0.96 * tw);
+          }
+          if (canRect && p.r >= 1.7) {
+            const arm = p.r * 2.25;
+            ctx.globalAlpha = a * 0.78 * tw;
+            ctx.fillStyle = isLight ? '#60a5fa' : '#ffffff';
+            ctx.fillRect(p.x - arm, p.y - 0.5, arm * 2, 1);
+            ctx.fillRect(p.x - 0.5, p.y - arm, 1, arm * 2);
           }
         } else {
-          drawDot(ctx, p.x, p.y, p.r, isLight ? '#60a5fa' : '#dbeafe', a * (isLight ? 0.58 : 0.72));
+          drawDot(ctx, p.x, p.y, p.r, isLight ? '#60a5fa' : '#e0f2fe', a * (isLight ? 0.68 : 0.85));
         }
 
         pool[writeIdx++] = p;
@@ -430,6 +477,15 @@
       return true;
     };
 
+    const nodeContains = (parent, child) => {
+      if (!parent || !child) return false;
+      if (fn(parent.contains)) return parent.contains(child);
+      for (let cur = child; cur; cur = cur.parentElement || cur.parentNode) {
+        if (cur === parent) return true;
+      }
+      return false;
+    };
+
     const triggerShed = (sc, opts = null) => {
       const now = nowMs();
       const isType = Boolean(opts && opts.mode === 'type');
@@ -441,8 +497,16 @@
       }
       let el = null;
       for (const e of sn.keys()) {
-        el = e;
-        if (sc && e.parentElement?.contains?.(sc)) break;
+        if (!isOverlayVisible(e)) continue;
+        if (sc) {
+          if (nodeContains(e.parentElement, sc)) {
+            el = e;
+            break;
+          }
+        } else {
+          el = e;
+          break;
+        }
       }
       const sh = el?.parentElement;
       const w = sh ? el.getBoundingClientRect().width | 0 : 0;

@@ -487,15 +487,31 @@ if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opac
 }
 return false;
 };
+const isVisibleInTree = (el) => {
+if (!el || el.isConnected === false) return false;
+for (let cur = el; cur && cur.nodeType === 1; cur = cur[K_PE]) {
+if (isElHiddenByStyle(cur)) return false;
+if (cur === D.body || cur === de()) break;
+}
+if (isFn(el.getClientRects)) {
+const rects = safe(() => el.getClientRects());
+if (rects && rects.length === 0) return false;
+}
+if (isFn(el.getBoundingClientRect)) {
+const r = safe(() => el.getBoundingClientRect());
+if (r && isF(r.width) && isF(r.height) && (r.width <= 0 || r.height <= 0)) return false;
+}
+return true;
+};
 const isHostWinterVisible = () => {
 const ovs = qaD(_ts('holiday-snow-overlay'));
 if (!ovs?.length) return false;
 for (const ov of ovs) {
-if (isElHiddenByStyle(ov)) continue;
+if (!isVisibleInTree(ov)) continue;
 const hasKids = (ov.children?.length || 0) > 0;
 if (hasKids) {
 const cv = qs(ov, 'canvas');
-if (cv) { if (isElHiddenByStyle(cv)) continue; }
+if (cv) { if (!isVisibleInTree(cv)) continue; }
 else if (qs(ov, _ts('holiday-frost-dismiss-button'))) continue;
 }
 return true;
@@ -749,7 +765,7 @@ const syncTitleBarOv = (td = false) => safe(() => wMod('__agPrismTitleBarOverlay
 const syncSnowEnh = () => {
 const cur = wp('SnowEnhancer');
 if (destroyed || getMotLvl() === 'off') return cur && (dstr(cur), delete W.__agPrismSnowEnhancer);
-cur && cur.getStatus?.().status !== 'destroyed' ? cur.syncState?.() : (W.__agPrismSnowEnhancer = gMod('__agPrismSnowEnhancerFactory')?.mountHolidaySnowEnhancer?.({ root: W, doc: D }));
+cur && cur.getStatus?.().status !== 'destroyed' ? cur.syncState?.() : (W.__agPrismSnowEnhancer = gMod('__agPrismSnowEnhancerFactory')?.mountHolidaySnowEnhancer?.({ root: W, doc: D, onVisibilityChange: () => { if (!destroyed) { dirtyFlags.c = true; scheduleSync(); } } }));
 };
 const getThemeKey = () => `${getEffPal()}|${getLightPreset()}|${isDarkTheme() ? 'd' : 'l'}|${thOv()}|${getAccentTone()}|${cfg.ambientIntensity || '100'}|${cfg.darkAura}|${cfg.darkAuraStyle}|${getCornerStyle()}`;
 const CS_BASE_S = 'style|theme|theme-override|palette|light-preset|motion|perf-mode|target-fps|telemetry|telemetry-quota|effort-slider|effort-memory|thought-translate|accent|corners|scroll-bottom|code-font|ligatures|ambient|dark-aura|dark-aura-style|home|composer|logo-ink|sidebar|sidebar-compact|sb-fold|lang|telemetry-metrics|telemetry-speed-card|telemetry-card-order';
@@ -2152,7 +2168,19 @@ return cv;
   };
   let caretTypingFrame = 0, caretTypingEd = null, caretTypingNode = null, caretFrameRaf = 0, lastMascotTypeAt = 0, mascotTypeTm = 0, pendMascotTail = '';
   const snowEdHas = new WeakMap();
+  let lastSnowImeCommitAt = 0;
   const estimateSnowCaretRatio = (ed, fallbackCount) => {
+    const sh = ed ? cl(ed, `${S_IBX},${S_CC}`) : null;
+    const scEl = sh && qs(sh, '.ag-cs-smooth-caret');
+    const tf = scEl?.style?.transform;
+    if (isS(tf)) {
+      const m = /translate3d\(\s*([-\d.]+)px/.exec(tf) || /translateX\(\s*([-\d.]+)px/.exec(tf);
+      const sw = sh?.clientWidth || ed?.clientWidth || 0;
+      if (m && sw >= 80) {
+        const r = Number(m[1]) / sw;
+        if (isF(r)) return M.max(0.06, M.min(0.94, r));
+      }
+    }
     let off = -1;
     const sel = D.getSelection?.();
     const fnNode = sel?.focusNode;
@@ -2166,16 +2194,20 @@ return cv;
       const prevCnt = snowEdHas.get(ed) || 0;
       const isEmptyEd = !fc || (!fc.nextSibling && !String(fc.data ?? fc.nodeValue ?? '').trim());
       const inpType = String(ev?.inputType || '');
-      const hasCharData = isS(ev?.data) && ev.data.length > 0;
+      const isComposingStep = ev?.type === 'compositionupdate' || (ev?.type === 'input' && (ev?.isComposing === true || inpType === 'insertCompositionText'));
       const isImeCommit = ev?.type === 'compositionend' && isS(ev?.data) && !!ev.data.trim();
-      const isEditDelta = isImeCommit || hasCharData || /^(?:delete|insert|history)/i.test(inpType);
-      if (prevCnt >= 2 && isEmptyEd) {
+      const hasCharData = !isComposingStep && isS(ev?.data) && ev.data.length > 0;
+      const isEditDelta = !isComposingStep && (isImeCommit || hasCharData || /^(?:delete|insert|history)/i.test(inpType));
+      if (prevCnt >= 2 && isEmptyEd && !isComposingStep) {
         snowEdHas.set(ed, 0);
         !motionReduced() && safe(() => wp('SnowEnhancer')?.triggerShed?.(ed, { mode: 'burst' }));
       } else if (isEditDelta) {
+        const nowT = pNow();
+        const isDupAfterIme = ev?.type === 'input' && nowT - lastSnowImeCommitAt < 40;
+        if (isImeCommit) lastSnowImeCommitAt = nowT;
         const nextCnt = hasCharData ? prevCnt + ev.data.length : /^delete/i.test(inpType) ? mx(0, prevCnt - 1) : prevCnt + 1;
         snowEdHas.set(ed, nextCnt);
-        if (!motionReduced()) {
+        if (!isDupAfterIme && !motionReduced()) {
           const caretRatio = estimateSnowCaretRatio(ed, nextCnt);
           safe(() => {
             const sn = wp('SnowEnhancer');
@@ -2216,7 +2248,7 @@ return cv;
     if (ev?.target?.id === 'ag-prism-periodic-picker-root' && pn === 'height') markRim();
     if (isCaretOn() && cl(ev?.target, S_IB)) { invCaretLay(); qCaret(false, false, false); }
   });
-const ATTR_OBSERVED_TIDS = new Set([T_CV, T_SBR, T_WF, T_TH, T_CF, T_RP, T_TK, T_SQ, T_SQC, T_QM, T_AQO, T_SP, 'toggle-aux-sidebar', 'toggle-maximize-pane', ...OV_TIDS]);
+const ATTR_OBSERVED_TIDS = new Set([T_CV, T_SBR, T_WF, T_TH, T_CF, T_RP, T_TK, T_SQ, T_SQC, T_QM, T_AQO, T_SP, 'holiday-snow-overlay', 'toggle-aux-sidebar', 'toggle-maximize-pane', ...OV_TIDS]);
 let tkMicroQueued = false;
 const isTkOrQHit = (el) => {
 if (!isElementLike(el)) return false;
@@ -2288,6 +2320,7 @@ if (tid[0] === 't') dirtyFlags.tk = true;
 else if (tid[0] === 'c') dirtyFlags.cf = true;
 dColTgt.add(tgt);
 } else if (TK_TIDS.has(tid) && tid !== 'agent-loading') dirtyFlags.c = anyRelevant = true;
+else if (tid === 'holiday-snow-overlay') dirtyFlags.c = anyRelevant = true;
 else if (tid === T_SP || OV_TIDS.has(tid)) dirtyFlags.o = anyRelevant = true;
 else if (tid === 'toggle-aux-sidebar' || tid === 'toggle-maximize-pane') dirtyFlags.a = anyRelevant = true;
 continue;
