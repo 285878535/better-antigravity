@@ -271,10 +271,11 @@ test('1. conv-aura SUBAGENT_SEL excludes side-question-tab-content and side-ques
   }
 });
 
-test('2. conv-aura uses rippleCore.resolveHorizonDpr instead of hardcoded 0.5 and keeps fallback when resolveHorizonDpr is absent', () => {
+test('2. conv-aura delegates to rippleCore.resolveHorizonDpr with 0.5x half-res pixel-fill reduction (-75%) + smooth linear upscale & keeps unfocused/hidden sleep', () => {
   const convAuraSrc = fs.readFileSync(path.join(ROOT, 'conv-aura.js'), 'utf8');
   const clock = makeClock(1000);
-  const doc = { hidden: false, hasFocus: () => true };
+  let focused = true;
+  const doc = { hidden: false, hasFocus: () => focused };
   const html = makeMiniEl('html', doc);
   const body = makeMiniEl('body', doc);
   html.appendChild(body);
@@ -288,8 +289,9 @@ test('2. conv-aura uses rippleCore.resolveHorizonDpr instead of hardcoded 0.5 an
   doc.createElement = (tag) => makeMiniEl(tag, doc);
   doc.querySelector = (sel) => body.querySelector(sel);
   doc.querySelectorAll = (sel) => body.querySelectorAll(sel);
-  doc.addEventListener = () => {};
-  doc.removeEventListener = () => {};
+  const docLs = new Map(), winLs = new Map();
+  doc.addEventListener = (t, fn) => { if (!docLs.has(t)) docLs.set(t, new Set()); docLs.get(t).add(fn); };
+  doc.removeEventListener = (t, fn) => docLs.get(t)?.delete(fn);
 
   const sb = {
     document: doc,
@@ -299,8 +301,8 @@ test('2. conv-aura uses rippleCore.resolveHorizonDpr instead of hardcoded 0.5 an
     cancelAnimationFrame: clock.cancelAnimationFrame,
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener(t, fn) { if (!winLs.has(t)) winLs.set(t, new Set()); winLs.get(t).add(fn); },
+    removeEventListener(t, fn) { winLs.get(t)?.delete(fn); },
     WeakMap, WeakSet, Map, Set, Array, Object, Math, Number, String, Boolean, Date,
   };
   sb.window = sb;
@@ -309,6 +311,7 @@ test('2. conv-aura uses rippleCore.resolveHorizonDpr instead of hardcoded 0.5 an
 
   const resizeHistory = [];
   const dprCalls = [];
+  let drawCalls = 0;
   const ctl = sb.__agPrismConvAura.createConvAuraController({
     isDestroyed: () => false,
     isHomeRippleEnabled: () => true,
@@ -324,11 +327,11 @@ test('2. conv-aura uses rippleCore.resolveHorizonDpr instead of hardcoded 0.5 an
       mountBrandHorizonGlow: (cv) => ({
         mode: 'webgl2',
         resize(w, h, dpr) {
-          resizeHistory.push({ w, h, dpr });
           cv.width = Math.max(1, Math.round(w * dpr));
           cv.height = Math.max(1, Math.round(h * dpr));
+          resizeHistory.push({ w, h, dpr, pw: cv.width, ph: cv.height });
         },
-        invalidate() {}, clear() {}, draw() {}, drawStaticSnapshot() {}, dispose() {},
+        invalidate() {}, clear() {}, draw() { drawCalls += 1; }, drawStaticSnapshot() { drawCalls += 1; }, dispose() {},
       }),
     },
     setAttrIfChanged: (el, k, v) => el.setAttribute(k, v),
@@ -340,15 +343,48 @@ test('2. conv-aura uses rippleCore.resolveHorizonDpr instead of hardcoded 0.5 an
     ctl.sync();
     assert.ok(dprCalls.length >= 1, 'applySize must delegate DPR calculation to rippleCore.resolveHorizonDpr');
     assert.deepEqual(dprCalls[0], { raw: 2, scale: 0.72, hasDoc: true });
-    assert.equal(resizeHistory[resizeHistory.length - 1].dpr, 1.25, 'balanced @2x must resolve to 1.25 DPR rather than hardcoded 0.5');
+    assert.equal(resizeHistory.at(-1).dpr, 0.625, 'balanced @2x must apply 0.5x half-res scale (1.25 * 0.5 = 0.625, -75% pixels)');
+    assert.equal(ctl.getInstance().canvas.style.imageRendering, 'auto', 'conv-glow canvas must use smooth bilinear upscaling');
 
     html.setAttribute('data-ag-cs-perf-mode', 'quality');
     ctl.getInstance().relayout();
-    assert.equal(resizeHistory[resizeHistory.length - 1].dpr, 2, 'quality @2x must resolve to 2.0 DPR');
+    assert.equal(resizeHistory.at(-1).dpr, 1, 'quality @2x must apply 0.5x half-res scale (2.0 * 0.5 = 1.0, -75% pixels)');
 
     html.setAttribute('data-ag-cs-perf-mode', 'performance');
     ctl.getInstance().relayout();
-    assert.equal(resizeHistory[resizeHistory.length - 1].dpr, 0.95, 'performance @2x must resolve to 0.95 DPR via resolveHorizonDpr');
+    assert.equal(resizeHistory.at(-1).w, 1000, 'performance @2x must preserve logical width w=1000 (0.5 DPR floor)');
+    assert.equal(resizeHistory.at(-1).dpr, 0.5, 'performance @2x must floor half-res DPR at 0.5 (never scale down logical w)');
+    assert.equal(resizeHistory.at(-1).pw, 500, 'performance @2x effective backing width must be 0.5x (500px, -75% pixels)');
+
+    // @1x desktop (1000x600 -> 1000x192 CSS): quality renders at 0.5x = 500x96 (-75% GPU pixel fill!)
+    sb.devicePixelRatio = 1;
+    html.setAttribute('data-ag-cs-perf-mode', 'quality');
+    ctl.getInstance().relayout();
+    assert.equal(resizeHistory.at(-1).pw, 500, 'quality @1x must render half-resolution backing width (500px = 0.5x)');
+    assert.equal(resizeHistory.at(-1).ph, 96, 'quality @1x must render half-resolution backing height (96px = 0.5x)');
+
+    // Window blur -> strict 0fps sleep persists even if sync() runs while unfocused; document.hidden releases VRAM to 0x0
+    focused = false;
+    for (const fn of winLs.get('blur') || []) fn();
+    assert.equal(ctl.getInstance().sleeping, true, 'window blur must immediately sleep conv-aura');
+    const drawsAfterBlur = drawCalls;
+    ctl.sync();
+    assert.equal(ctl.getInstance().sleeping, true, 'sync() while unfocused must NOT wake blurred conv-aura');
+    assert.equal(drawCalls, drawsAfterBlur, 'unfocused sync() must perform 0 draws');
+
+    // Duplicate identical ag-prism-wp-vars-updated is 0-draw idempotent
+    focused = true;
+    for (const fn of winLs.get('focus') || []) fn();
+    const drawsBeforeDupWp = drawCalls;
+    for (const fn of winLs.get('ag-prism-wp-vars-updated') || []) fn({ type: 'ag-prism-wp-vars-updated' });
+    assert.equal(drawCalls, drawsBeforeDupWp, 'duplicate unchanged ag-prism-wp-vars-updated must be 0-draw idempotent');
+
+    // Hidden document immediately releases backing store to 0x0
+    doc.hidden = true;
+    for (const fn of docLs.get('visibilitychange') || []) fn();
+    assert.equal(ctl.getInstance().canvas.width, 0, 'document.hidden must release conv-aura canvas width to 0');
+    assert.equal(ctl.getInstance().canvas.height, 0, 'document.hidden must release conv-aura canvas height to 0');
+    assert.equal(ctl.getInstance().sleeping, true, 'document.hidden must enter strict 0fps sleep');
   } finally {
     ctl.unmount();
   }

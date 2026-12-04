@@ -399,15 +399,15 @@ function createTestEnv(initialTime = 1000) {
   };
 }
 
-test('dictionary hygiene: vendor/host-i18n/zh-CN.json has 4813 exact + 466 patterns, zero private terms, compact JSON, and safe regexes', () => {
+test('dictionary hygiene: vendor/host-i18n/zh-CN.json has 4830 exact + 469 patterns, zero private terms, compact JSON, and safe regexes', () => {
   const dictPath = path.join(ROOT, 'vendor', 'host-i18n', 'zh-CN.json');
   const raw = fs.readFileSync(dictPath, 'utf8');
   assert.equal(raw.includes('\n  '), false, 'zh-CN.json must be compact JSON without pretty-print indentation');
 
   const dict = JSON.parse(raw);
   const exactKeys = Object.keys(dict.exact || {});
-  assert.equal(exactKeys.length, 4813);
-  assert.equal((dict.patterns || []).length, 466);
+  assert.equal(exactKeys.length, 4830);
+  assert.equal((dict.patterns || []).length, 469);
   assert.equal(dict.exact.Uninstall, '卸载');
   assert.equal(dict.exact['You said'], '你说');
   assert.equal(dict.exact['Unlock the power of agent swarms.'], '解锁智能体 Swarm 协作的强大能力。');
@@ -432,6 +432,30 @@ test('dictionary hygiene: vendor/host-i18n/zh-CN.json has 4813 exact + 466 patte
   assert.equal(eng.translate('3 of 8'), '第 3 轮（共 8 轮）');
   assert.equal(eng.translate('Created worker alpha'), null, 'Negative lookahead must keep Swarm "Created worker ..." untranslated');
   assert.equal(eng.translate('Created 2026-11-24'), '创建于 2026-11-24');
+  // Antigravity v2.38.0 seasonal snow, turn navigator, subagents & model effort header coverage
+  assert.equal(eng.translate('Hide snow'), '隐藏飘雪');
+  assert.equal(eng.translate('Hide Seasonal Touches'), '隐藏季节彩蛋');
+  assert.equal(eng.translate('Scroll turns up'), '向上滚动轮次');
+  assert.equal(eng.translate('Scroll turns down'), '向下滚动轮次');
+  assert.equal(eng.translate('Turn 511 of 517'), '第 511 轮（共 517 轮）');
+  assert.equal(eng.translate('2 subagents running'), '2 个运行中的子智能体');
+  assert.equal(eng.translate('Pinned Actions'), '置顶操作');
+  assert.equal(eng.translate('Open in External Browser'), '在外部浏览器中打开');
+  assert.equal(eng.translate('Thinking effort'), '推理强度');
+  assert.equal(eng.translate('Model'), '模型');
+  assert.equal(eng.translate('View Usage'), '查看用量明细');
+  assert.equal(eng.translate('Load older messages, showing 170 of 19484'), '加载更早的消息（当前显示 170 / 19484）');
+
+  const trDict238 = JSON.parse(fs.readFileSync(path.join(ROOT, 'vendor', 'host-i18n', 'tr.json'), 'utf8'));
+  const trEng238 = runtime.createHostI18nEngine(trDict238);
+  assert.equal(trEng238.translate('Hide snow'), 'Karı gizle');
+  assert.equal(trEng238.translate('Hide Seasonal Touches'), 'Mevsimsel dokunuşları gizle');
+  assert.equal(trEng238.translate('Scroll turns up'), 'Turları yukarı kaydır');
+  assert.equal(trEng238.translate('Scroll turns down'), 'Turları aşağı kaydır');
+  assert.equal(trEng238.translate('Turn 511 of 517'), 'Tur 511 / 517');
+  assert.equal(trEng238.translate('2 subagents running'), '2 alt ajan çalışıyor');
+  assert.equal(trEng238.translate('Pinned Actions'), 'Sabitlenen Eylemler');
+  assert.equal(trEng238.translate('Open in External Browser'), 'Harici Tarayıcıda Aç');
 
   const privRe = /ema-persona|emoji_emma|C:\\Users\\Administrator|\/Users\/|\/home\/|\.hermes|obsidian-prism/i;
   for (const k of exactKeys) {
@@ -4937,4 +4961,50 @@ test('OPT-08: _dObs(true) genuinely invokes domBus unsubscribe on blur hibernati
     rawBus.dispose(env.doc, env.win);
   }
   assert.equal(subCount - unsubCount, 0, 'destroy() must invoke final _dObs(true) unsubscribe with 0 leaks');
+});
+
+test('2.38.0 Customize Sidebar i18n parity & dom-bus filter skips non-button editable childList mutations', () => {
+  const zh = JSON.parse(fs.readFileSync(path.join(ROOT, 'vendor', 'host-i18n', 'zh-CN.json'), 'utf8'));
+  const tr = JSON.parse(fs.readFileSync(path.join(ROOT, 'vendor', 'host-i18n', 'tr.json'), 'utf8'));
+  assert.equal(zh.exact['Inbox Mode'], '收件箱模式');
+  assert.equal(zh.exact['Locked while grouped by Status'], '按状态分组时已锁定');
+  assert.equal(zh.exact['Show Subtitles'], '显示副标题');
+  assert.equal(tr.exact['Inbox Mode'], 'Gelen Kutusu Modu');
+  assert.equal(tr.exact['Locked while grouped by Status'], 'Duruma göre gruplandırıldığında kilitli');
+  assert.equal(tr.exact['Show Subtitles'], 'Alt Başlıkları Göster');
+
+  const env = createTestEnv(1000);
+  let capturedFilter = null;
+  const fakeBus = {
+    subscribe(id, _cb, opts) {
+      if (id === 'host-i18n-dom') capturedFilter = opts?.filter || null;
+      return () => {};
+    },
+  };
+  env.win.__agDomBus = fakeBus;
+  env.win.__agPrismDomBus = fakeBus;
+  const inst = runtime.mountHostI18n({
+    root: env.win,
+    doc: env.doc,
+    dict: { exact: { Settings: '设置' }, patterns: [] },
+    mode: 'on',
+    nowFn: env.nowFn,
+    rafFn: env.rafFn,
+    cancelRafFn: env.cancelRafFn,
+    setTimeoutFn: env.setTimeoutFn,
+    clearTimeoutFn: env.clearTimeoutFn,
+  });
+  try {
+    assert.equal(typeof capturedFilter, 'function', 'host-i18n-dom must register a dom-bus filter');
+    const editor = env.makeEl('div', { attrs: { contenteditable: 'true', 'data-lexical-editor': 'true' } });
+    const p = env.makeEl('p', { text: 'hello' });
+    const btn = env.makeEl('button', { text: 'Settings' });
+    const nonEd = env.makeEl('div', {});
+    assert.equal(capturedFilter({ type: 'childList', target: editor, addedNodes: [p] }), false, 'Non-button childList inside editor must be filtered out');
+    assert.equal(capturedFilter({ type: 'childList', target: editor, addedNodes: [btn] }), true, 'Button insertion inside editor must still pass filter');
+    assert.equal(capturedFilter({ type: 'childList', target: nonEd, addedNodes: [p] }), true, 'Non-editable childList must pass filter');
+    assert.equal(capturedFilter({ type: 'attributes', target: editor, attributeName: 'aria-label' }), true, 'Attribute mutations must pass filter');
+  } finally {
+    inst.destroy();
+  }
 });

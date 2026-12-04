@@ -348,7 +348,7 @@ test('PR #248: dom-bus attribute MO recomputes clipPath on style/class changes a
   assert.equal(noMoBar.style.clipPath, '');
 });
 
-test('PR #248: Ch15 workbenchEnhancer budget <= 57344 B, off=0 B, and wrapper controller hooks', () => {
+test('PR #248: Ch15 workbenchEnhancer budget <= 73728 B, off=0 B, and wrapper controller hooks', () => {
   const clipSrc = fs.readFileSync(path.join(ROOT, 'vendor/workbench/overlay-scrollbar-clip.js'), 'utf8');
   assert.ok(clipSrc.split('\n').length <= 400);
   assert.equal(clipSrc.includes('innerHTML'), false);

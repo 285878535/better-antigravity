@@ -7,9 +7,9 @@ if (root && typeof root === "object") root.AntigravityCodexEffortSlider = export
 } catch (err) {}
 })(typeof globalThis !== "undefined" ? globalThis : typeof window !== "undefined" ? window : this, function (globalRoot) {
 var STYLE_ELEMENT_ID = "ag-codex-effort-slider-styles", KNOB_RADIUS = 14, ENERGY_START = 0, ENERGY_END = 0.5;
-var _A_HP = "data-ces-hide-panel", _A_EG = "data-ces-effort-group-item", _A_HI = "data-ces-has-icon", _A_L2 = "data-ag-cs-orch-l2", _A_L3 = "data-ag-cs-orch-l3", _A_SUB = "data-ag-cs-model-submenu", _A_OR = "data-ces-orch-row", _A_SEL = "data-ces-model-selected", _A_OT = "data-ces-orch-tunable", _S_MP = '[data-testid="model-selector-panel"]', _S_EG = '[data-testid="model-selector-effort-group"]', _S_EOPT = '[data-testid="model-selector-effort-option"]', _S_MI = '[data-testid="model-selector-item"]', _S_MO = '[data-testid="model-selector-orchestrator"]';
+var _A_HP = "data-ces-hide-panel", _A_EG = "data-ces-effort-group-item", _A_HI = "data-ces-has-icon", _A_L2 = "data-ag-cs-orch-l2", _A_L3 = "data-ag-cs-orch-l3", _A_SUB = "data-ag-cs-model-submenu", _A_OR = "data-ces-orch-row", _A_SEL = "data-ces-model-selected", _A_OT = "data-ces-orch-tunable", _S_MP = '[data-testid="model-selector-panel"]', _S_EG = '[data-testid="model-selector-effort-group"]', _S_ER = '[data-testid="model-selector-effort-group-row"]', _S_EH = '[data-testid="model-selector-effort-header"]', _S_EOPT = '[data-testid="model-selector-effort-option"]', _S_MI = '[data-testid="model-selector-item"]', _S_MO = '[data-testid="model-selector-orchestrator"]';
 var AG_EFFORT_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-var AG_EFFORT_LABELS = { off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra", max: "Max" };
+var AG_EFFORT_LABELS = { off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra High", max: "Max" };
 var AG_MODEL_LABEL_RE = /^(.*?)\s*\((off|minimal|low|medium|high|xhigh|extra(?:\s+high)?|max)(?:\s+thinking)?\)\s*$/i;
 var _EFF_ALIAS = Object.create(null);
 "xhigh:xhigh|extra|extra high|超高|极高|極高|特高|很高;high:high|高;medium:medium|med|中|中等;low:low|低;minimal:minimal|极低|極低|最小|最低|极简|極簡;max:max|最高|最大|极限|極限;off:off|关闭|關閉|关|關|不推理|无|無|none|disabled;auto:auto|自动|自動;adaptive:adaptive|自适应|自適應;thinking:thinking|深度思考|思考中|思考;fixed:fixed|固定".split(";").forEach(function (g) {
@@ -487,7 +487,7 @@ if (!tp && idx <= first) return lo;
 if (isClaude && n === 3 && idx === 1) return "#a78bfa";
 return mixHex(lo, hi, clamp01((idx - first) / Math.max(1, n - 1 - first)));
 }
-var SLIDER_CSS = "@keyframes ces-sweep{0%{transform:translateX(100%)}100%{transform:translateX(-100%)}}@keyframes ces-star-sweep{0%{transform:translate3d(0,0,0);opacity:0}6%,94%{opacity:1}100%{transform:translate3d(-100%,0,0);opacity:0}}.ces-inline,.ces-root,.ces-track,.ces-ag-section,.ces-ag-effort-row{box-sizing:border-box}.ces-inline,.ces-root,.ces-ag-section{user-select:none!important;-webkit-user-select:none!important;-webkit-tap-highlight-color:transparent!important}.ces-inline{width:100%;padding-top:6px}.ces-root{position:relative;width:100%;outline:none!important;box-shadow:none!important}.ces-track{position:relative;width:100%;height:28px;border-radius:999px;background:rgba(128,128,145,.18);box-shadow:inset 0 1px 2px rgba(0,0,0,.24),inset 0 0 0 1px rgba(255,255,255,.06);cursor:pointer;touch-action:none;transition:opacity .15s,box-shadow .2s}.ces-root[data-energy='1'] .ces-track{box-shadow:0 0 calc(var(--ces-energy,0) * 16px) rgba(168,85,247,.5),inset 0 1px 2px rgba(0,0,0,.24)}.ces-root[data-energy='0'] .ces-star,.ces-root[data-energy='0'] .ces-energy__sweep{animation-play-state:paused}.ces-track.is-locked{opacity:.45;cursor:not-allowed;filter:saturate(.25)}.ces-fill,.ces-energy,.ces-stars{position:absolute;top:0;left:0;bottom:0;width:var(--ces-fill,14px);border-radius:14px 0 0 14px;pointer-events:none}.ces-fill{background:var(--ces-fill-bg,#4d93f8);overflow:hidden}.ces-energy{overflow:hidden;opacity:var(--ces-energy,0);transition:opacity .2s;background:linear-gradient(90deg,#3b1178,#6d28d9 30%,#9333ea 62%,#c084fc)}.ces-energy__sweep{position:absolute;inset:0;background:linear-gradient(100deg,transparent 18%,rgba(255,255,255,.3) 50%,transparent 82%);transform:translateX(100%);animation:ces-sweep 2.4s linear infinite;pointer-events:none}.ces-stars{opacity:var(--ces-star-opacity,0);transition:opacity .2s;overflow:hidden}.ces-star{position:absolute;left:0;right:0;height:3px;margin-top:-1.5px;pointer-events:none;animation:ces-star-sweep linear infinite}.ces-star__dot{position:absolute;left:100%;top:0;width:3px;height:3px;margin-left:-1.5px;border-radius:50%;background:#f5f3ff;box-shadow:0 0 5px rgba(216,180,254,.95);opacity:var(--ces-b,1);transform:scale(var(--ces-b,1))}.ces-ticks{position:absolute;inset:0;pointer-events:none}.ces-tick{position:absolute;top:50%;width:3px;height:3px;margin:-1.5px 0 0 -1.5px;border-radius:50%;background:rgba(255,255,255,.28);pointer-events:none;transition:background-color .12s}.ces-tick.is-on{background:rgba(255,255,255,.65)}.ces-tick.is-dim{background:rgba(255,255,255,.28)}.ces-knob{position:absolute;top:50%;left:var(--ces-fill,14px);width:28px;height:28px;margin:-14px 0 0 -14px;border-radius:50%;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.34),0 0 0 .5px rgba(0,0,0,.06);pointer-events:none}.ces-root[data-ces-dragging='1'] .ces-knob{will-change:transform}.ces-root[data-theme='claude'] .ces-stars,.ces-root[data-theme='claude'] .ces-energy{display:none!important}.ces-root[data-theme='claude'] .ces-track{background:rgba(128,128,145,.16);box-shadow:inset 0 1px 2px rgba(0,0,0,.22),inset 0 0 0 1px rgba(255,255,255,.08)}.ces-root[data-theme='claude'][data-energy='1'] .ces-track{box-shadow:0 0 16px rgba(167,139,250,.45),inset 0 1px 2px rgba(0,0,0,.22)}.ces-root[data-theme='claude'] .ces-knob{width:24px;height:30px;margin:-15px 0 0 -12px;border-radius:7px;box-shadow:0 2px 6px rgba(0,0,0,.4),0 0 0 .5px rgba(0,0,0,.12);display:flex;align-items:center;justify-content:center}.ces-knob-notch{display:none;width:2px;height:10px;border-radius:999px;background:rgba(0,0,0,.28)}.ces-root[data-theme='claude'] .ces-knob-notch{display:block}.ces-claude-canvas{position:absolute;left:0;top:0;border-radius:14px 0 0 14px;display:none;pointer-events:none}.ces-root[data-theme='claude'][data-energy='1'] .ces-claude-canvas{display:block}@keyframes ces-claude-rise{0%{transform:translateY(20%) scale(.98);opacity:.15}60%{opacity:1}85%{transform:translateY(-2%) scale(1.01)}100%{transform:none;opacity:1}}.ces-ag-effort-value:is(.is-claude-changing,.ces-text-rise){animation:ces-claude-rise .24s cubic-bezier(.2,.85,.25,1)}[data-testid='model-selector-panel'].ces-ag-panel-enhanced{max-height:26rem!important}.ces-ag-section,.ces-ag-effort-row,.ces-track{outline:none!important}.ces-ag-section,.ces-ag-effort-row{display:flex;flex-direction:column;width:100%}.ces-ag-section{flex-shrink:0}.ces-ag-effort-row{padding:6px 8px 8px;border-radius:6px;transition:box-shadow .2s,background-color .2s}.ces-ag-effort-row:hover{background:rgba(128,128,145,.08)}.ces-ag-effort-row[data-ces-max='true'],[data-ces-effort-row='true'][data-ces-max='true']{box-shadow:inset 0 0 0 1px rgba(139,92,246,.42),0 0 14px -4px rgba(139,92,246,.45)!important;background:rgba(139,92,246,.06)}.ces-ag-effort-head{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:18px;padding:1px 0;font-size:12px;line-height:16px;overflow-y:clip;overflow-clip-margin:10px}.ces-ag-effort-title{display:inline-flex;align-items:center;gap:6px;color:inherit;font-weight:500;opacity:.9}.ces-ag-effort-value{position:relative;z-index:1;display:inline-block;font-size:12px;font-weight:600;transition:color .15s}.ces-ag-effort-value::before,.ces-ag-effort-value::after{content:'';position:absolute;border-radius:999px;pointer-events:none;opacity:0;z-index:-1}.ces-ag-effort-value::before{inset:-4px -8px;background:radial-gradient(ellipse,rgba(255,255,255,.45),var(--ces-glow-color,rgba(192,132,252,.55)) 48%,transparent 76%)}.ces-ag-effort-value::after{top:50%;left:50%;width:52px;height:26px;transform:translate(-50%,-50%) scale(.6);background:radial-gradient(ellipse,var(--ces-glow-color,rgba(168,85,247,.85)),var(--ces-glow-color,rgba(168,85,247,.45)) 45%,transparent 75%);filter:blur(8px)}@keyframes ces-glow-flash{0%{opacity:.95;transform:translate(-50%,-50%) scale(.65)}25%{opacity:1;transform:translate(-50%,-50%) scale(1.18)}100%{opacity:0;transform:translate(-50%,-50%) scale(1.55)}}@keyframes ces-text-bloom{0%{opacity:.85;transform:scale(.92)}30%{opacity:1;transform:scale(1.12)}100%{opacity:0;transform:scale(1.24)}}.ces-ag-effort-value.is-glowing::before{animation:ces-text-bloom .4s cubic-bezier(.16,1,.3,1) forwards}.ces-ag-effort-value.is-glowing::after{animation:ces-glow-flash .4s cubic-bezier(.16,1,.3,1) forwards}@media (prefers-reduced-motion:reduce){:root:not([data-ag-cs-ignore-rm='1']) :is(.ces-panel-shaking,.ces-ag-effort-value.is-glowing,.ces-ag-effort-value.is-glowing::before,.ces-ag-effort-value.is-glowing::after,.ces-ag-effort-value.ces-text-rise,.ces-ag-effort-value.is-claude-changing){animation:none!important}}html[data-ces-slider-ready='1'] [data-ces-hide-panel='1'],html[data-ces-slider-ready='1'] [data-ag-cs-orch-l3='1']{display:none!important;visibility:hidden!important;pointer-events:none!important;opacity:0!important}html[data-ces-slider-ready='1'] [role='menuitem'][data-ces-effort-group-item='1']>span.shrink-0:last-child,html[data-ces-slider-ready='1'] [data-ces-orch-row='1']>svg:last-child:not(:first-child):not(.lucide-check),html[data-ces-slider-ready='1'] [data-ces-orch-row='1']>span[data-ces-has-icon='1']:last-child:not(:first-child),html[data-ces-slider-ready='1'] [data-ces-orch-row='1']>:is(div,span):last-child>svg:last-child:not(.lucide-check){display:none!important}html[data-ces-slider-ready='1'] [role='menuitem'][data-ces-effort-group-item='1']>.group-hover\\:hidden{display:flex!important}[role='menuitem'][data-ces-model-selected='true'],[data-ces-orch-row='1'][data-ces-model-selected='true']{background:rgba(128,128,145,.14)}.ces-set{position:fixed;z-index:2147483646;width:268px;padding:12px;border-radius:10px;background:rgba(24,24,28,.96);color:#f4f4f6;border:1px solid rgba(255,255,255,.12);box-shadow:0 12px 32px rgba(0,0,0,.55);backdrop-filter:blur(12px);font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:12px;box-sizing:border-box;user-select:none}.ces-set-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,.08);font-weight:600;font-size:12.5px}.ces-set-ver{font-size:11px;font-weight:400;opacity:.55}.ces-set-group{margin-bottom:10px}.ces-set-label{margin-bottom:5px;font-size:11px;opacity:.72}.ces-set-opts{display:flex;gap:4px}.ces-set-opt{flex:1;padding:5px 6px;border-radius:6px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:#d4d4d8;font-size:11.5px;cursor:pointer;text-align:center;transition:background-color .12s ease,border-color .12s ease,color .12s ease}.ces-set-opt:hover{background:rgba(255,255,255,.1);color:#fff}.ces-set-opt.is-on{background:rgba(139,92,246,.28);border-color:rgba(139,92,246,.75);color:#fff;font-weight:600}.ces-set-actions{display:flex;gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.08)}.ces-set-btn{flex:1;padding:5px 8px;border-radius:6px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);color:#e4e4e7;font-size:11px;cursor:pointer}.ces-set-btn:hover{background:rgba(255,255,255,.14)}[data-testid='model-selector-panel'] .ces-ag-section[data-effort-slot='true']{grid-template-rows:auto auto}[data-testid='model-selector-panel'] .ces-ag-section[data-effort-slot='true']>[role='separator']{grid-row:1;grid-column:1}[data-testid='model-selector-panel'] .ces-ag-section[data-effort-slot='true']>:is(.ces-ag-effort-row,[data-testid='orchestrator-effort-bar']){grid-row:2!important;grid-column:1!important}html[data-ag-cs-style][data-ag-cs-win-blur='1']:is([data-ag-cs-perf-mode='performance'],[data-ag-cs-perf-mode='eco']) :is(.ces-star,.ces-energy__sweep){animation-play-state:paused!important}html[data-ag-cs-style][data-ag-cs-perf-mode='performance'] :is(.ces-star,.ces-energy__sweep){animation-timing-function:steps(24)!important}html[data-ag-cs-style]:is([data-ag-cs-perf-mode='performance'],[data-ag-cs-motion='off']) .ces-set{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:rgba(24,24,28,.99)}";
+var SLIDER_CSS = "@keyframes ces-sweep{0%{transform:translateX(100%)}100%{transform:translateX(-100%)}}@keyframes ces-star-sweep{0%{transform:translate3d(0,0,0);opacity:0}6%,94%{opacity:1}100%{transform:translate3d(-100%,0,0);opacity:0}}.ces-inline,.ces-root,.ces-track,.ces-ag-section,.ces-ag-effort-row{box-sizing:border-box}.ces-inline,.ces-root,.ces-ag-section{user-select:none!important;-webkit-user-select:none!important;-webkit-tap-highlight-color:transparent!important}.ces-inline{width:100%;padding-top:6px}.ces-root{position:relative;width:100%;outline:none!important;box-shadow:none!important}.ces-track{position:relative;width:100%;height:28px;border-radius:999px;background:rgba(128,128,145,.18);box-shadow:inset 0 1px 2px rgba(0,0,0,.24),inset 0 0 0 1px rgba(255,255,255,.06);cursor:pointer;touch-action:none;transition:opacity .15s,box-shadow .2s}.ces-root[data-energy='1'] .ces-track{box-shadow:0 0 calc(var(--ces-energy,0) * 16px) rgba(168,85,247,.5),inset 0 1px 2px rgba(0,0,0,.24)}.ces-root[data-energy='0'] .ces-star,.ces-root[data-energy='0'] .ces-energy__sweep{animation-play-state:paused}.ces-track.is-locked{opacity:.45;cursor:not-allowed;filter:saturate(.25)}.ces-fill,.ces-energy,.ces-stars{position:absolute;top:0;left:0;bottom:0;width:var(--ces-fill,14px);border-radius:14px 0 0 14px;pointer-events:none}.ces-fill{background:var(--ces-fill-bg,#4d93f8);overflow:hidden}.ces-energy{overflow:hidden;opacity:var(--ces-energy,0);transition:opacity .2s;background:linear-gradient(90deg,#3b1178,#6d28d9 30%,#9333ea 62%,#c084fc)}.ces-energy__sweep{position:absolute;inset:0;background:linear-gradient(100deg,transparent 18%,rgba(255,255,255,.3) 50%,transparent 82%);transform:translateX(100%);animation:ces-sweep 2.4s linear infinite;pointer-events:none}.ces-stars{opacity:var(--ces-star-opacity,0);transition:opacity .2s;overflow:hidden}.ces-star{position:absolute;left:0;right:0;height:3px;margin-top:-1.5px;pointer-events:none;animation:ces-star-sweep linear infinite}.ces-star__dot{position:absolute;left:100%;top:0;width:3px;height:3px;margin-left:-1.5px;border-radius:50%;background:#f5f3ff;box-shadow:0 0 5px rgba(216,180,254,.95);opacity:var(--ces-b,1);transform:scale(var(--ces-b,1))}.ces-ticks{position:absolute;inset:0;pointer-events:none}.ces-tick{position:absolute;top:50%;width:3px;height:3px;margin:-1.5px 0 0 -1.5px;border-radius:50%;background:rgba(255,255,255,.28);pointer-events:none;transition:background-color .12s}.ces-tick.is-on{background:rgba(255,255,255,.65)}.ces-tick.is-dim{background:rgba(255,255,255,.28)}.ces-knob{position:absolute;top:50%;left:var(--ces-fill,14px);width:28px;height:28px;margin:-14px 0 0 -14px;border-radius:50%;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.34),0 0 0 .5px rgba(0,0,0,.06);pointer-events:none}.ces-root[data-ces-dragging='1'] .ces-knob{will-change:transform}.ces-root[data-theme='claude'] .ces-stars,.ces-root[data-theme='claude'] .ces-energy{display:none!important}.ces-root[data-theme='claude'] .ces-track{background:rgba(128,128,145,.16);box-shadow:inset 0 1px 2px rgba(0,0,0,.22),inset 0 0 0 1px rgba(255,255,255,.08)}.ces-root[data-theme='claude'][data-energy='1'] .ces-track{box-shadow:0 0 16px rgba(167,139,250,.45),inset 0 1px 2px rgba(0,0,0,.22)}.ces-root[data-theme='claude'] .ces-knob{width:24px;height:30px;margin:-15px 0 0 -12px;border-radius:7px;box-shadow:0 2px 6px rgba(0,0,0,.4),0 0 0 .5px rgba(0,0,0,.12);display:flex;align-items:center;justify-content:center}.ces-knob-notch{display:none;width:2px;height:10px;border-radius:999px;background:rgba(0,0,0,.28)}.ces-root[data-theme='claude'] .ces-knob-notch{display:block}.ces-claude-canvas{position:absolute;left:0;top:0;border-radius:14px 0 0 14px;display:none;pointer-events:none}.ces-root[data-theme='claude'][data-energy='1'] .ces-claude-canvas{display:block}@keyframes ces-claude-rise{0%{transform:translateY(20%) scale(.98);opacity:.15}60%{opacity:1}85%{transform:translateY(-2%) scale(1.01)}100%{transform:none;opacity:1}}.ces-ag-effort-value:is(.is-claude-changing,.ces-text-rise){animation:ces-claude-rise .24s cubic-bezier(.2,.85,.25,1)}[data-testid='model-selector-panel'].ces-ag-panel-enhanced{max-height:26rem!important}.ces-ag-section,.ces-ag-effort-row,.ces-track{outline:none!important}.ces-ag-section,.ces-ag-effort-row{display:flex;flex-direction:column;width:100%}.ces-ag-section{flex-shrink:0;pointer-events:auto!important}.ces-ag-effort-row{padding:6px 8px 8px;border-radius:6px;transition:box-shadow .2s,background-color .2s}.ces-ag-effort-row:hover{background:rgba(128,128,145,.08)}.ces-ag-effort-row[data-ces-max='true'],[data-ces-effort-row='true'][data-ces-max='true']{box-shadow:inset 0 0 0 1px rgba(139,92,246,.42),0 0 14px -4px rgba(139,92,246,.45)!important;background:rgba(139,92,246,.06)}.ces-ag-effort-head{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:18px;padding:1px 2px;font-size:12px;line-height:16px;overflow-y:clip;overflow-clip-margin:10px}.ces-ag-effort-title{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:inherit;font-weight:500;opacity:.9}.ces-ag-effort-value{position:relative;z-index:1;display:inline-block;flex-shrink:0;white-space:nowrap;text-align:right;font-size:12px;font-weight:600;transition:color .15s}.ces-ag-effort-value::before,.ces-ag-effort-value::after{content:'';position:absolute;border-radius:999px;pointer-events:none;opacity:0;z-index:-1}.ces-ag-effort-value::before{inset:-4px -8px;background:radial-gradient(ellipse,rgba(255,255,255,.45),var(--ces-glow-color,rgba(192,132,252,.55)) 48%,transparent 76%)}.ces-ag-effort-value::after{top:50%;left:50%;width:74px;height:26px;transform:translate(-50%,-50%) scale(.6);background:radial-gradient(ellipse,var(--ces-glow-color,rgba(168,85,247,.85)),var(--ces-glow-color,rgba(168,85,247,.45)) 45%,transparent 75%);filter:blur(8px)}@keyframes ces-glow-flash{0%{opacity:.95;transform:translate(-50%,-50%) scale(.65)}25%{opacity:1;transform:translate(-50%,-50%) scale(1.18)}100%{opacity:0;transform:translate(-50%,-50%) scale(1.55)}}@keyframes ces-text-bloom{0%{opacity:.85;transform:scale(.92)}30%{opacity:1;transform:scale(1.12)}100%{opacity:0;transform:scale(1.24)}}.ces-ag-effort-value.is-glowing::before{animation:ces-text-bloom .4s cubic-bezier(.16,1,.3,1) forwards}.ces-ag-effort-value.is-glowing::after{animation:ces-glow-flash .4s cubic-bezier(.16,1,.3,1) forwards}@media (prefers-reduced-motion:reduce){:root:not([data-ag-cs-ignore-rm='1']) :is(.ces-panel-shaking,.ces-ag-effort-value.is-glowing,.ces-ag-effort-value.is-glowing::before,.ces-ag-effort-value.is-glowing::after,.ces-ag-effort-value.ces-text-rise,.ces-ag-effort-value.is-claude-changing){animation:none!important}}html[data-ces-slider-ready='1'] [data-ces-hide-panel='1'],html[data-ces-slider-ready='1'] [data-ag-cs-orch-l3='1']{display:none!important;visibility:hidden!important;pointer-events:none!important;opacity:0!important}html[data-ces-slider-ready='1'] [role='menuitem'][data-ces-effort-group-item='1']>span.shrink-0:last-child,html[data-ces-slider-ready='1'] [data-ces-orch-row='1']>svg:last-child:not(:first-child):not(.lucide-check),html[data-ces-slider-ready='1'] [data-ces-orch-row='1']>span[data-ces-has-icon='1']:last-child:not(:first-child),html[data-ces-slider-ready='1'] [data-ces-orch-row='1']>:is(div,span):last-child>svg:last-child:not(.lucide-check){display:none!important}html[data-ces-slider-ready='1'] [role='menuitem'][data-ces-effort-group-item='1']>.group-hover\\:hidden,html[data-ces-slider-ready='1'] [role='menuitem'][data-ces-effort-group-item='1']>.can-hover\\:group-hover\\:hidden{display:flex!important}html[data-ces-slider-ready='1'] :is([role='menuitem'][data-ces-effort-group-item='1'],[data-ces-orch-row='1']):not([data-disabled]):hover{background:var(--secondary,rgba(128,128,145,.12));color:var(--foreground,inherit)}[role='menuitem'][data-ces-model-selected='true'],[data-ces-orch-row='1'][data-ces-model-selected='true']{background:rgba(128,128,145,.14)}.ces-set{position:fixed;z-index:2147483646;width:268px;padding:12px;border-radius:10px;background:rgba(24,24,28,.96);color:#f4f4f6;border:1px solid rgba(255,255,255,.12);box-shadow:0 12px 32px rgba(0,0,0,.55);backdrop-filter:blur(12px);font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:12px;box-sizing:border-box;user-select:none}.ces-set-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,.08);font-weight:600;font-size:12.5px}.ces-set-ver{font-size:11px;font-weight:400;opacity:.55}.ces-set-group{margin-bottom:10px}.ces-set-label{margin-bottom:5px;font-size:11px;opacity:.72}.ces-set-opts{display:flex;gap:4px}.ces-set-opt{flex:1;padding:5px 6px;border-radius:6px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:#d4d4d8;font-size:11.5px;cursor:pointer;text-align:center;transition:background-color .12s ease,border-color .12s ease,color .12s ease}.ces-set-opt:hover{background:rgba(255,255,255,.1);color:#fff}.ces-set-opt.is-on{background:rgba(139,92,246,.28);border-color:rgba(139,92,246,.75);color:#fff;font-weight:600}.ces-set-actions{display:flex;gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.08)}.ces-set-btn{flex:1;padding:5px 8px;border-radius:6px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);color:#e4e4e7;font-size:11px;cursor:pointer}.ces-set-btn:hover{background:rgba(255,255,255,.14)}[data-testid='model-selector-panel'] .ces-ag-section[data-effort-slot='true']{grid-template-rows:auto auto}[data-testid='model-selector-panel'] .ces-ag-section[data-effort-slot='true']>[role='separator']{grid-row:1;grid-column:1}[data-testid='model-selector-panel'] .ces-ag-section[data-effort-slot='true']>:is(.ces-ag-effort-row,[data-testid='orchestrator-effort-bar']){grid-row:2!important;grid-column:1!important}html[data-ag-cs-style][data-ag-cs-win-blur='1']:is([data-ag-cs-perf-mode='performance'],[data-ag-cs-perf-mode='eco']) :is(.ces-star,.ces-energy__sweep){animation-play-state:paused!important}html[data-ag-cs-style][data-ag-cs-perf-mode='performance'] :is(.ces-star,.ces-energy__sweep){animation-timing-function:steps(24)!important}html[data-ag-cs-style]:is([data-ag-cs-perf-mode='performance'],[data-ag-cs-motion='off']) .ces-set{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:rgba(24,24,28,.99)}";
 function installStyles(doc) {
 var d = doc || _doc();
 if (!d || !d.head) return null;
@@ -614,18 +614,13 @@ return { base: base, effort: effort, effortLabel: AG_EFFORT_LABELS[effort] || ma
 var _AG_TRIG_SEL = '[data-testid="model-selector-trigger"],button[aria-label^="Select model"]';
 var _AG_PANE_SEL = '[data-testid="agent-input-box"],[data-testid="conversation-view"],.surface-composer-card,[data-tiling-pane]';
 var _lastTrigStateByDoc = typeof WeakMap === "function" ? new WeakMap() : null;
-function _isSubTrigger(el) { return Boolean(el && el.closest && el.closest('[data-testid="subagent-tab-conversation"]')); }
+var _isSubTrigger = (el) => Boolean(el?.closest?.('[data-testid="subagent-tab-conversation"]'));
 function _isTrigVisible(el) {
-if (!el || el.isConnected === false || el.hidden === true) return false;
-if (el.style && (el.style.display === "none" || el.style.visibility === "hidden")) return false;
-if (el.closest && el.closest("[hidden], .hidden")) return false;
-if (el.checkVisibility) { try { if (!el.checkVisibility()) return false; } catch (e) {} }
+if (!el || el.isConnected === false || el.hidden === true || el.style?.display === "none" || el.style?.visibility === "hidden" || el.closest?.("[hidden], .hidden")) return false;
+if (el.checkVisibility) { try { if (!el.checkVisibility()) return false; } catch {} }
 return true;
 }
-function _isTrigExpanded(el) {
-if (!el || !el.getAttribute) return false;
-return el.getAttribute("aria-expanded") === "true" || el.getAttribute("data-state") === "open" || (el.hasAttribute && el.hasAttribute("data-popup-open") && el.getAttribute("data-popup-open") !== "false");
-}
+var _isTrigExpanded = (el) => Boolean(el?.getAttribute && (el.getAttribute("aria-expanded") === "true" || el.getAttribute("data-state") === "open" || (el.hasAttribute?.("data-popup-open") && el.getAttribute("data-popup-open") !== "false")));
 function _rememberActiveTrigger(doc, triggerEl, paneEl) {
 if (!doc || !_lastTrigStateByDoc) return;
 var prev = _lastTrigStateByDoc.get(doc) || { trigger: null, pane: null };
@@ -644,10 +639,7 @@ if (scope.matches?.(_AG_TRIG_SEL) && !_isSubTrigger(scope) && scope.isConnected 
 if (scope.querySelectorAll) {
 var cs = _mainTrigs(scope), fb = null;
 if (cs.length <= 1) return cs[0] || null;
-for (var j = 0; j < cs.length; j++) {
-if (_isTrigVisible(cs[j])) return cs[j];
-if (!fb) fb = cs[j];
-}
+for (var c of cs) { if (_isTrigVisible(c)) return c; if (!fb) fb = c; }
 return fb;
 }
 var q = scope.querySelector?.(_AG_TRIG_SEL);
@@ -664,91 +656,62 @@ var visList = [], firstHidden = null;
 if (d.querySelectorAll) {
 var cands = _mainTrigs(d);
 if (cands.length === 1) return cands[0];
-for (var j = 0; j < cands.length; j++) {
-var cEl = cands[j];
-if (_isTrigVisible(cEl)) {
-if (_isTrigExpanded(cEl)) return cEl;
-visList.push(cEl);
-} else if (!firstHidden) firstHidden = cEl;
+for (var cEl of cands) {
+if (_isTrigVisible(cEl)) { if (_isTrigExpanded(cEl)) return cEl; visList.push(cEl); }
+else if (!firstHidden) firstHidden = cEl;
 }
 }
 if (visList.length > 1) {
-var openPanel = findAntigravityPanel(d);
-if (openPanel) {
-var pCtx = _rdAgFiber(openPanel);
-if (pCtx && pCtx.conversationId) {
-for (var pIdx = 0; pIdx < visList.length; pIdx += 1) {
-var tCtx = _rdAgFiber(visList[pIdx]);
-if (tCtx && tCtx.conversationId === pCtx.conversationId) return visList[pIdx];
-}
-}
-}
-var rec = _lastTrigStateByDoc ? _lastTrigStateByDoc.get(d) : null;
+var openPanel = findAntigravityPanel(d), pCtx = openPanel && _rdAgFiber(openPanel);
+if (pCtx?.conversationId) { for (var v of visList) if (_rdAgFiber(v)?.conversationId === pCtx.conversationId) return v; }
+var rec = _lastTrigStateByDoc?.get(d);
 if (rec) {
 if (rec.trigger && rec.trigger.isConnected !== false && !_isSubTrigger(rec.trigger) && _isTrigVisible(rec.trigger)) return rec.trigger;
-if (rec.pane && rec.pane.isConnected !== false && !_isSubTrigger(rec.pane)) {
-var fromRecPane = _findTriggerInNode(rec.pane);
-if (fromRecPane && _isTrigVisible(fromRecPane)) return fromRecPane;
-}
+var fRec = rec.pane && rec.pane.isConnected !== false && !_isSubTrigger(rec.pane) && _findTriggerInNode(rec.pane);
+if (fRec && _isTrigVisible(fRec)) return fRec;
 }
 var actEl = d.activeElement;
 if (actEl && actEl !== d.body && actEl !== d.documentElement) {
-var actDirect = _findTriggerInNode(actEl);
-if (actDirect && _isTrigVisible(actDirect)) return actDirect;
-var actPane = actEl.closest && actEl.closest(_AG_PANE_SEL);
-if (actPane && !_isSubTrigger(actPane)) {
-var fromActPane = _findTriggerInNode(actPane);
-if (fromActPane && _isTrigVisible(fromActPane)) return fromActPane;
+var aD = _findTriggerInNode(actEl);
+if (aD && _isTrigVisible(aD)) return aD;
+var aP = actEl.closest?.(_AG_PANE_SEL), fA = aP && !_isSubTrigger(aP) && _findTriggerInNode(aP);
+if (fA && _isTrigVisible(fA)) return fA;
 }
 }
-}
-if (visList.length > 0) return visList[0];
+if (visList.length) return visList[0];
 if (firstHidden) return firstHidden;
-var q = d.querySelector && (d.querySelector('[data-testid="model-selector-trigger"]') || d.querySelector('button[aria-label^="Select model"]'));
+var q = d.querySelector?.('[data-testid="model-selector-trigger"]') || d.querySelector?.('button[aria-label^="Select model"]');
 return q && !_isSubTrigger(q) ? q : null;
 }
 function _isTrigLocked(doc, hintEl) {
-var tr = (hintEl && hintEl.isConnected !== false && hintEl.matches && hintEl.matches(_AG_TRIG_SEL) && !_isSubTrigger(hintEl)) ? hintEl : findAntigravityTrigger(doc, hintEl);
+var tr = hintEl && hintEl.isConnected !== false && hintEl.matches?.(_AG_TRIG_SEL) && !_isSubTrigger(hintEl) ? hintEl : findAntigravityTrigger(doc, hintEl);
 if (!tr) return false;
-if (tr.disabled === true || (tr.hasAttribute && tr.hasAttribute("disabled")) || (tr.getAttribute && tr.getAttribute("aria-disabled") === "true")) return true;
-var dd = tr.getAttribute && tr.getAttribute("data-disabled");
+if (tr.disabled === true || tr.hasAttribute?.("disabled") || tr.getAttribute?.("aria-disabled") === "true") return true;
+var dd = tr.getAttribute?.("data-disabled");
 return dd !== null && dd !== undefined && dd !== "false";
 }
-function findAntigravityPanel(doc) {
-var d = doc || _doc();
-return d?.querySelector ? d.querySelector(_S_MP) : null;
-}
+var findAntigravityPanel = (doc) => (doc || _doc())?.querySelector?.(_S_MP) || null;
 function findInferenceRow(doc) {
 var d = doc || _doc();
-if (!d || typeof d.querySelectorAll !== "function") return null;
+if (!d?.querySelectorAll) return null;
 var explicit = d.querySelector('[data-ces-effort-row="true"]');
 if (explicit) return explicit;
-var menus = d.querySelectorAll('[role="menu"], .surface-menu, [data-testid="model-selector-panel"]');
-for (var mIdx = 0; mIdx < menus.length; mIdx += 1) {
-var menu = menus[mIdx];
-var items = menu.querySelectorAll('[role="menuitem"], .ces-ag-effort-row, div, button');
-for (var i = 0; i < items.length; i += 1) {
-var el = items[i];
+for (var menu of d.querySelectorAll('[role="menu"], .surface-menu, [data-testid="model-selector-panel"]')) {
+for (var el of menu.querySelectorAll('[role="menuitem"], .ces-ag-effort-row, div, button')) {
 var txt = (el.textContent || "").trim();
-for (var k = 0; k < INFERENCE_LABELS.length; k += 1) {
-var kw = INFERENCE_LABELS[k];
-if (txt === kw || txt.indexOf(kw) === 0) {
-return el.closest('[role="menuitem"]') || el;
-}
-}
+for (var kw of INFERENCE_LABELS) if (txt === kw || txt.indexOf(kw) === 0) return el.closest('[role="menuitem"]') || el;
 }
 }
 return null;
 }
 function findValueElement(row) {
-if (!row || typeof row.querySelector !== "function") return null;
+if (!row?.querySelector) return null;
 var ex = row.querySelector('[data-ces-part="value"], .ces-ag-effort-value');
 if (ex) return ex;
-var ch = row.querySelectorAll("span, div"), cand = null;
-for (var i = 0; i < ch.length; i += 1) {
-var c = ch[i], t = (c.textContent || "").trim();
-if (!t || (c.closest && c.closest(".ces-inline")) || (c.children && c.children.length)) continue;
-if (INFERENCE_LABELS.indexOf(t) < 0) cand = c;
+var cand = null;
+for (var c of row.querySelectorAll("span, div")) {
+var t = (c.textContent || "").trim();
+if (t && !c.closest?.(".ces-inline") && !c.children?.length && INFERENCE_LABELS.indexOf(t) < 0) cand = c;
 }
 return cand;
 }
@@ -1070,52 +1033,27 @@ var knobEl = _ce("div", "ces-knob", "knob", trackEl);
 _ce("div", "ces-knob-notch", null, knobEl);
 container.appendChild(rootEl);
 var destroyed = false, rafId = null, lastFrameMs = 0, claudeRafId = null, _clTm = null, _dLW = 0, claudeAnimStart = 0, claudeFlowTime = 0, claudeLastTs = 0, claudeIntensity = 0, claudeSpeed = 0, dragging = false, buttonDown = false, draftPct = null, draftIndex = null, snapIndex = null, detentIndex = -1, _lastCmtIdx = -1, lastPtrPct = null, lastPtrMs = 0, ptrSpeed = 0, motionState = null, tickNodes = [], _lastTicks = -1, _lastEng = -1, _lastSlow = -1, dragTrackRect = null, dragSnap = null, dragRafId = null, lastSnap = null, _lastShownIdx = -1, _lastFillCss = "", _lastFillBg = "", _knobTf = false;
-var _rAF = function (f) { return win && win.requestAnimationFrame ? win.requestAnimationFrame(f) : null; };
-var _cAF = function (id) { if (id !== null && win && win.cancelAnimationFrame) win.cancelAnimationFrame(id); };
-var _st = function (f, ms) { return (win && win.setTimeout || setTimeout)(f, ms); }, _ct = function (id) { if (id) (win && win.clearTimeout || clearTimeout)(id); };
-var _cT = function () { if (_clTm !== null) { _ct(_clTm); _clTm = null; } };
-function nowMs() {
-return win && win.performance && _isF(win.performance.now) ? win.performance.now() : Date.now();
-}
+var _rAF = (f) => (win?.requestAnimationFrame ? win.requestAnimationFrame(f) : null);
+var _cAF = (id) => { if (id !== null) win?.cancelAnimationFrame?.(id); };
+var _st = (f, ms) => (win?.setTimeout || setTimeout)(f, ms), _ct = (id) => { if (id) (win?.clearTimeout || clearTimeout)(id); };
+var _cT = () => { if (_clTm !== null) { _ct(_clTm); _clTm = null; } };
+var nowMs = () => (_isF(win?.performance?.now) ? win.performance.now() : Date.now());
 function readSeatSnapshot() {
-var _p = seat && _isF(seat._read) ? seat._read() : null, _s = _p || seat;
+var _s = (_isF(seat?._read) && seat._read()) || seat;
 var rawLevels = (_s && (Array.isArray(_s.effortLevels) ? _s.effortLevels : Array.isArray(_s.levels) ? _s.levels : []) || []).slice();
-var levels = rawLevels.map(function (item) {
-var key = extractEffortKey(item);
-return { raw: item, effort: key, label: _extEffLbl(item, key, _s) };
-});
-var count = levels.length, curEffort = extractEffortKey(_s && _s.currentEffort), officialIndex = 0;
-for (var i = 0; i < count; i += 1) {
-if (String(levels[i].effort).toLowerCase() === String(curEffort).toLowerCase()) { officialIndex = i; break; }
+var levels = rawLevels.map((item) => { var key = extractEffortKey(item); return { raw: item, effort: key, label: _extEffLbl(item, key, _s) }; });
+var count = levels.length, curEffort = extractEffortKey(_s?.currentEffort), officialIndex = 0;
+for (var i = 0; i < count; i += 1) if (String(levels[i].effort).toLowerCase() === String(curEffort).toLowerCase()) { officialIndex = i; break; }
+var locked = Boolean(_s?.locked || count <= 1), stops = energyStopsFor(levels);
+var baseName = _s?.baseName || _s?.modelName || "", isClaude = Boolean(_s?.isClaude || isClaudeModel(baseName));
+return { baseName, isClaude, theme: _s?.theme || (isClaude ? "claude" : "codex"), levels, count, officialIndex, locked, energyStart: stops.start, energyEnd: stops.end, hasOffFirst: stops.hasOffFirst };
 }
-var locked = Boolean((_s && _s.locked) || count <= 1), stops = energyStopsFor(levels);
-var baseName = (_s && (_s.baseName || _s.modelName)) || "", isClaude = Boolean((_s && _s.isClaude) || isClaudeModel(baseName));
-return {
-baseName: baseName, isClaude: isClaude, theme: (_s && _s.theme) || (isClaude ? "claude" : "codex"),
-levels: levels, count: count, officialIndex: officialIndex, locked: locked,
-energyStart: stops.start, energyEnd: stops.end, hasOffFirst: stops.hasOffFirst
-};
-}
-function currentShownIndex(snap) {
-if (dragging && draftIndex !== null) return draftIndex;
-if (snapIndex !== null) return snapIndex;
-return snap.officialIndex;
-}
+var currentShownIndex = (snap) => (dragging && draftIndex !== null ? draftIndex : snapIndex !== null ? snapIndex : snap.officialIndex);
 function ensureMotion(snap) {
-if (!motionState) {
-var initPct = pctFromIndex(currentShownIndex(snap), snap.count);
-motionState = {
-x: initPct,
-v: 0,
-a: 0,
-target: initPct
-};
-}
+if (!motionState) { var p0 = pctFromIndex(currentShownIndex(snap), snap.count); motionState = { x: p0, v: 0, a: 0, target: p0 }; }
 return motionState;
 }
-function _rowEl() {
-return opts.row || (container.closest && container.closest('.ces-ag-effort-row,[data-ces-effort-row="true"],[role="menuitem"]'));
-}
+var _rowEl = () => opts.row || container.closest?.('.ces-ag-effort-row,[data-ces-effort-row="true"],[role="menuitem"]');
 function _reAnim(el, cls, k, ms) {
 if (!el || !el.classList || destroyed) return;
 var cl = el.classList, tk = k + "t", rk = k + "r", had = false;
@@ -1167,18 +1105,7 @@ return;
 _lastShownIdx = safeIdx;
 var st = _syncValOnly(snap, safeIdx);
 syncTriggerColor(doc, st.label, safeIdx, count, st.isMax, snap.hasOffFirst, snap.isClaude);
-if (_isF(opts.onVisualChange)) {
-try {
-opts.onVisualChange({
-index: safeIdx,
-count: count,
-label: st.label,
-effort: st.levelItem ? st.levelItem.effort : "",
-isMax: st.isMax,
-locked: snap.locked
-});
-} catch (err) {}
-}
+if (_isF(opts.onVisualChange)) { try { opts.onVisualChange({ index: safeIdx, count, label: st.label, effort: st.levelItem?.effort || "", isMax: st.isMax, locked: snap.locked }); } catch {} }
 }
 function renderTicks(snap, effectivePct) {
 var tickMode = readSettings(win).ticks || "highlight", count = snap.count;
@@ -1262,16 +1189,9 @@ function applyVisualPct(snap, effectivePct, showIdx) {
 lastSnap = snap;
 var p = clamp01(effectivePct), count = snap.count, safeIdx = Math.max(0, Math.min(Math.max(0, count - 1), showIdx));
 var levelItem = snap.levels[safeIdx], label = levelItem ? levelItem.label : "", theme = snap.theme || "codex";
-_sa(rootEl, "data-theme", theme);
+for (var [ak, av] of [["data-theme", theme], ["tabindex", "-1"], ["aria-valuemin", "0"], ["aria-valuemax", String(Math.max(0, count - 1))], ["aria-valuenow", String(safeIdx)], ["aria-valuetext", label], ["aria-disabled", snap.locked ? "true" : "false"]]) _sa(rootEl, ak, av);
 _sa(trackEl, "data-theme", theme);
-_sa(rootEl, "tabindex", "-1");
-_sa(rootEl, "aria-valuemin", "0");
-_sa(rootEl, "aria-valuemax", String(Math.max(0, count - 1)));
-_sa(rootEl, "aria-valuenow", String(safeIdx));
-_sa(rootEl, "aria-valuetext", label);
-_sa(rootEl, "aria-disabled", snap.locked ? "true" : "false");
-if (snap.locked) { if (!trackEl.classList.contains("is-locked")) trackEl.classList.add("is-locked"); }
-else if (trackEl.classList.contains("is-locked")) trackEl.classList.remove("is-locked");
+trackEl.classList.toggle ? trackEl.classList.toggle("is-locked", snap.locked) : (snap.locked ? trackEl.classList.add("is-locked") : trackEl.classList.remove("is-locked"));
 var curTone = resolvePrismAccentTone(doc, win), motOff = isPrismMotionOff(doc, win);
 var offsetCss = knobOffsetOf(p, KNOB_RADIUS), fillBg = fillBackgroundFor(p, snap.energyStart, snap.energyEnd, snap.isClaude, curTone);
 if (offsetCss !== _lastFillCss) { _lastFillCss = offsetCss; for (var _fi of [trackEl, fillEl, energyEl, starsEl, knobEl]) _fi.style.setProperty("--ces-fill", offsetCss); }
@@ -1295,9 +1215,7 @@ if (Math.abs(energy - _lastEng) > 1e-5 || slowdown !== _lastSlow) {
 _lastEng = energy; _lastSlow = slowdown;
 _sa(rootEl, "data-energy", energy > 0 ? "1" : "0");
 var eStr = String(Math.round(energy * 1000) / 1000);
-rootEl.style.setProperty("--ces-energy", eStr);
-trackEl.style.setProperty("--ces-energy", eStr);
-energyEl.style.setProperty("--ces-energy", eStr);
+for (var _ee of [rootEl, trackEl, energyEl]) _ee.style.setProperty("--ces-energy", eStr);
 var slo = String(starLayerOpacityFor(energy)), vc = Math.round(energy * PARTICLES.length), sf = speedFor(p, snap.energyStart);
 trackEl.style.setProperty("--ces-star-opacity", slo);
 starsEl.style.setProperty("--ces-star-opacity", slo);
@@ -1440,64 +1358,43 @@ snapIndex = finalIndex;
 if (finalIndex !== snap.officialIndex) commitAtIndex(finalIndex, "release");
 _settle(readSeatSnapshot(), finalIndex, mode === "quick", ptrPct);
 }
-function swallowEvent(ev) { if (ev && _isF(ev.stopPropagation)) ev.stopPropagation(); }
+var swallowEvent = (ev) => ev?.stopPropagation?.();
 function onPointerDown(ev) {
 if (ev && _isN(ev.button) && ev.button !== 0) return;
 var snap = readSeatSnapshot();
 if (snap.locked || snap.count <= 1) return;
-swallowEvent(ev);
-if (_isF(ev.preventDefault)) ev.preventDefault();
-dragging = buttonDown = true;
-_sa(rootEl, "data-ces-dragging", "1");
-dragSnap = snap;
-dragTrackRect = trackEl.getBoundingClientRect ? trackEl.getBoundingClientRect() : null;
-_dLW = trackEl.clientWidth || (dragTrackRect && dragTrackRect.width) || 0;
-if (dragTrackRect && dragTrackRect.width > 0) { cachedTrackRect = dragTrackRect; cachedTrackRectAt = nowMs(); }
-_lastCmtIdx = detentIndex = snap.officialIndex;
-snapIndex = lastPtrPct = null;
-try { if (trackEl.setPointerCapture && ev.pointerId !== undefined) trackEl.setPointerCapture(ev.pointerId); } catch (err) {}
+swallowEvent(ev); ev?.preventDefault?.();
+dragging = buttonDown = true; _sa(rootEl, "data-ces-dragging", "1"); dragSnap = snap;
+dragTrackRect = trackEl.getBoundingClientRect?.() || null;
+_dLW = trackEl.clientWidth || dragTrackRect?.width || 0;
+if (dragTrackRect?.width > 0) { cachedTrackRect = dragTrackRect; cachedTrackRectAt = nowMs(); }
+_lastCmtIdx = detentIndex = snap.officialIndex; snapIndex = lastPtrPct = null;
+try { if (ev.pointerId !== undefined) trackEl.setPointerCapture?.(ev.pointerId); } catch {}
 moveToClientX(ev.clientX, true);
 }
-function onPointerMove(ev) {
-if (!dragging || (ev && ev.buttons === 0 && !buttonDown)) return;
-swallowEvent(ev);
-moveToClientX(ev.clientX, false);
-}
+function onPointerMove(ev) { if (!dragging || (ev?.buttons === 0 && !buttonDown)) return; swallowEvent(ev); moveToClientX(ev.clientX, false); }
 function onPointerUp(ev) {
 if (!dragging) return;
-swallowEvent(ev);
-buttonDown = false;
-try { if (trackEl.releasePointerCapture && ev && ev.pointerId !== undefined) trackEl.releasePointerCapture(ev.pointerId); } catch (err) {}
+swallowEvent(ev); buttonDown = false;
+try { if (ev?.pointerId !== undefined) trackEl.releasePointerCapture?.(ev.pointerId); } catch {}
 endDrag(ev && _isN(ev.clientX) ? ev.clientX : undefined);
 }
-function onPointerCancel(ev) {
-if (!dragging) return;
-if (!ev || ev.type !== "blur") swallowEvent(ev);
-buttonDown = false;
-endDrag();
-}
+function onPointerCancel(ev) { if (!dragging) return; if (ev?.type !== "blur") swallowEvent(ev); buttonDown = false; endDrag(); }
 function onKeyDown(ev) {
 var snap = readSeatSnapshot();
 if (snap.locked || snap.count <= 1) return;
-var key = ev && ev.key, curIdx = currentShownIndex(snap), nextIdx = null;
-if (key === "ArrowLeft" || key === "ArrowDown") nextIdx = Math.max(0, curIdx - 1);
-else if (key === "ArrowRight" || key === "ArrowUp") nextIdx = Math.min(snap.count - 1, curIdx + 1);
-else if (key === "Home") nextIdx = 0;
-else if (key === "End") nextIdx = snap.count - 1;
-else return;
-swallowEvent(ev);
-if (_isF(ev.preventDefault)) ev.preventDefault();
-snapIndex = nextIdx;
-commitAtIndex(nextIdx, "key");
-_settle(readSeatSnapshot(), nextIdx, motionMode(win, null, doc) === "quick");
+var k = ev?.key, ci = currentShownIndex(snap);
+var nx = k === "ArrowLeft" || k === "ArrowDown" ? Math.max(0, ci - 1) : k === "ArrowRight" || k === "ArrowUp" ? Math.min(snap.count - 1, ci + 1) : k === "Home" ? 0 : k === "End" ? snap.count - 1 : null;
+if (nx === null) return;
+swallowEvent(ev); ev?.preventDefault?.();
+snapIndex = nx; commitAtIndex(nx, "key"); _settle(readSeatSnapshot(), nx, motionMode(win, null, doc) === "quick");
 }
-function onBlockMenuClose(ev) { swallowEvent(ev); }
-var _trkEvs = [["pointerdown", onPointerDown], ["pointermove", onPointerMove], ["pointerup", onPointerUp], ["pointercancel", onPointerCancel], ["lostpointercapture", onPointerCancel], ["click", onBlockMenuClose], ["mouseup", onBlockMenuClose]];
-for (var _ei = 0; _ei < _trkEvs.length; _ei += 1) trackEl.addEventListener(_trkEvs[_ei][0], _trkEvs[_ei][1]);
+var _trkEvs = [["pointerdown", onPointerDown], ["pointermove", onPointerMove], ["pointerup", onPointerUp], ["pointercancel", onPointerCancel], ["lostpointercapture", onPointerCancel], ["click", swallowEvent], ["mouseup", swallowEvent]];
+for (var [en, ef] of _trkEvs) trackEl.addEventListener(en, ef);
 rootEl.addEventListener("keydown", onKeyDown);
-function onWinResize() { dragTrackRect = cachedTrackRect = null; _dLW = cachedTrackRectAt = 0; }
-function onWpUpd() { _clrWp(); if (!destroyed) { var s = lastSnap || readSeatSnapshot(); lastClaudePaintAt = 0; applyVisualPct(s, ensureMotion(s).x, currentShownIndex(s)); } }
-function _wEv(m) { if (win && win[m]) { win[m]("resize", onWinResize); win[m]("blur", onPointerCancel); win[m]("ag-prism-wp-vars-updated", onWpUpd); } }
+var onWinResize = () => { dragTrackRect = cachedTrackRect = null; _dLW = cachedTrackRectAt = 0; };
+var onWpUpd = () => { _clrWp(); if (!destroyed) { var s = lastSnap || readSeatSnapshot(); lastClaudePaintAt = 0; applyVisualPct(s, ensureMotion(s).x, currentShownIndex(s)); } };
+var _wEv = (m) => { if (win?.[m]) { win[m]("resize", onWinResize); win[m]("blur", onPointerCancel); win[m]("ag-prism-wp-vars-updated", onWpUpd); } };
 _wEv("addEventListener");
 function syncFromExternal() {
 if (destroyed || dragging) return;
@@ -1505,53 +1402,30 @@ var snap = readSeatSnapshot(), m = ensureMotion(snap), idx = snap.officialIndex,
 m.target = pctFromIndex(idx, snap.count);
 _settle(snap, idx, snap.locked || mode === "quick" || motionSettled(m, motionParamsForMode(mode)));
 }
-var offSeat =
-seat && _isF(seat.subscribe)
-? seat.subscribe(function () {
-syncFromExternal();
-})
-: function () {};
-var offSettings = onSettingsChange(function () {
-var snap = readSeatSnapshot();
-var m = ensureMotion(snap);
-applyVisualPct(snap, m.x, currentShownIndex(snap));
-}, win);
-var initSnap = readSeatSnapshot();
-var initMotion = ensureMotion(initSnap);
-initMotion.x = pctFromIndex(initSnap.officialIndex, initSnap.count);
-initMotion.target = initMotion.x;
+var offSeat = _isF(seat?.subscribe) ? seat.subscribe(syncFromExternal) : () => {};
+var offSettings = onSettingsChange(() => { var s = readSeatSnapshot(); applyVisualPct(s, ensureMotion(s).x, currentShownIndex(s)); }, win);
+var initSnap = readSeatSnapshot(), initMotion = ensureMotion(initSnap);
+initMotion.x = initMotion.target = pctFromIndex(initSnap.officialIndex, initSnap.count);
 applyVisualPct(initSnap, initMotion.x, initSnap.officialIndex);
 return {
-unmount: function () {
-destroyed = true;
-rootEl.removeAttribute?.("data-ces-dragging");
-stopFrames();
-_cancelDragRaf();
-_stopClRaf(1);
-cachedClaudeCtx = null;
-dragTrackRect = dragSnap = lastSnap = null;
-_dLW = 0;
-clearMaxEffects();
+unmount() {
+destroyed = true; rootEl.removeAttribute?.("data-ces-dragging"); stopFrames(); _cancelDragRaf(); _stopClRaf(1);
+cachedClaudeCtx = dragTrackRect = dragSnap = lastSnap = null; _dLW = 0; clearMaxEffects();
 var valEl = opts.valueElement || findValueElement(_rowEl());
 if (valEl) {
 _ct(valEl._ct); valEl._ct = null;
 if (valEl._cr) { _cAF(valEl._cr); valEl._cr = null; }
-if (valEl.classList) { valEl.classList.remove("ces-text-rise", "is-claude-changing"); }
-delete valEl.__cesLastLabel;
-delete valEl.__cesLastKey;
+valEl.classList?.remove("ces-text-rise", "is-claude-changing");
+delete valEl.__cesLastLabel; delete valEl.__cesLastKey;
 }
 if (_isF(offSeat)) offSeat();
 if (_isF(offSettings)) offSettings();
 _wEv("removeEventListener");
 for (var _ri = 0; _ri < _trkEvs.length; _ri += 1) trackEl.removeEventListener(_trkEvs[_ri][0], _trkEvs[_ri][1]);
 rootEl.removeEventListener("keydown", onKeyDown);
-if (rootEl.parentNode === container) {
-container.removeChild(rootEl);
-}
+if (rootEl.parentNode === container) container.removeChild(rootEl);
 },
-refresh: function () {
-syncFromExternal();
-}
+refresh: syncFromExternal
 };
 }
 function installMenuObserver(options) {
@@ -1904,7 +1778,7 @@ return _okOpt(fb) ? { opt: fb, base: mb, fam: true } : null;
 var _SUB_BOX = '[role="menu"],[role="listbox"],[data-testid="context-menu-submenu-popup"],.agy-overlay,[data-side]';
 var _SUB_IT = '[role^="menuitem"],[role="option"],.agy-overlay-item';
 var _S_ML = '[role="menu"],[role="listbox"]', _S_OV = '.agy-overlay,[data-radix-popper-content-wrapper],[role="presentation"],[data-side]', _OP_R = "orchestrator-picker-row", _OP_E = "orchestrator-picker-effort", _S_OR = '[data-testid="' + _OP_R + '"]', _S_OE = '[data-testid="' + _OP_E + '"]';
-var _L3_RE = /^(?:off|minimal|low|medium|high|xhigh|extra|max)(?:\s+thinking)?$|^(?:关闭|关|极低|最低|最小|低|中|中等|高|超高|极高|特高|最高|最大)(?:思考|推理|强度)?$/i;
+var _L3_RE = /^(?:off|minimal|low|medium|high|xhigh|extra(?:\s+high)?|max)(?:\s+thinking)?$|^(?:关闭|关|极低|最低|最小|低|中|中等|高|超高|极高|特高|最高|最大)(?:思考|推理|强度)?$/i;
 function _subIts(m) {
 if (!m?.querySelectorAll) return [];
 var raw = m.querySelectorAll(_SUB_IT);
@@ -1987,17 +1861,20 @@ return { ctx: c, oo: oo, po: h.opt, need: need };
 }
 function onUp(ev) { if (rAct(ev.target)) _stp(ev); }
 function onMd(ev) { if (rAct(ev.target)) { ev.preventDefault(); _stp(ev); } }
+var fOr = (t) => { var r = t?.closest?.(_S_OR + '[aria-haspopup="menu"],[' + _A_OR + '="1"][aria-haspopup="menu"]'); return r && m.contains(r) ? r : null; };
+function onHv(ev) { if (fOr(ev.target)) _stp(ev); }
+function onKd(ev) { if (ev.key === "ArrowRight" && fOr(ev.target)) { ev.preventDefault(); _stp(ev); } }
 function onCk(ev) {
 var a = rAct(ev.target);
 if (!a || (a.need && !_commitAgOpt(a.ctx, a.oo, false)) || !_commitAgOpt(a.ctx, a.po, true)) return;
 ev.preventDefault(); _stp(ev);
 activeBaseOverride = null; _actOptOvr = a.oo; _lastHostLbl = (a.ctx.selectedModel && a.ctx.selectedModel.label) || ""; _orchPlanOvr = a.po;
-_withMut(function () {
+_withMut(() => {
 var p = resolveModelEffortProfile(a.ctx, a.oo, _curEffMap(), a.po);
 _syncAgDom(a.ctx, p); _sySubDom(m, a.ctx, p); _sySubs(activePanel, a.ctx, p); notifySeatListeners(); _syP();
 });
 }
-var evs = [["pointerdown", onUp], ["mousedown", onMd], ["pointerup", onUp], ["mouseup", onUp], ["click", onCk]], i;
+var evs = [["pointerenter", onHv], ["pointerover", onHv], ["pointermove", onHv], ["mouseenter", onHv], ["mouseover", onHv], ["mousemove", onHv], ["keydown", onKd], ["pointerdown", onUp], ["mousedown", onMd], ["pointerup", onUp], ["mouseup", onUp], ["click", onCk]], i;
 for (i = 0; i < evs.length; i += 1) m.addEventListener(evs[i][0], evs[i][1], true);
 m.__cesSubUb = function () {
 for (var u = 0; u < evs.length; u += 1) m.removeEventListener(evs[u][0], evs[u][1], true);
@@ -2013,11 +1890,14 @@ _boundSubs.add(m);
 }
 function _syHide(p) {
 var nh = new Set(), ga = (e, k) => e?.getAttribute?.(k), hp = (e) => !!(e && (e === p || e.contains?.(p) || e.querySelector?.(_S_MP))), l2 = (e) => { if (!e) return false; if (ga(e, _A_L2) === "1" || e.querySelector?.("[" + _A_L2 + '="1"],' + _S_OR)) return true; for (var b of _boundSubs) if (b && (b === e || e.contains?.(b))) return true; return false; }, isPr = (e) => e && /^div$/i.test(e.tagName) && ga(e, "role") === "presentation", m, q, oe, c, isO;
-if (p) for (oe of doc?.querySelectorAll?.(_S_EOPT + "," + _S_OE) || []) {
+if (p) {
+if (activeSection?.hasAttribute?.("data-base-ui-inert")) activeSection.removeAttribute("data-base-ui-inert");
+for (oe of doc?.querySelectorAll?.(_S_EOPT + "," + _S_OE + "," + _S_EH) || []) {
 isO = ga(oe, "data-testid") === _OP_E;
 if (isO && !hp(oe) && ga(oe, _A_L2) !== "1") nh.add(oe);
 if ((m = oe.closest?.('[role="menu"]')) && !hp(m) && (!isO || !l2(m))) { nh.add(m); if (!isO && isPr(q = m.parentElement) && !hp(q)) nh.add(q); }
 if (isO) for (c = oe.parentElement; c && c !== doc.body; c = c.parentElement) if (isPr(c) && !hp(c) && !l2(c)) nh.add(c);
+}
 }
 for (c of _hiddenEffSubs) if (!c || c.isConnected === false || !nh.has(c)) { try { c?.removeAttribute(_A_HP); } catch {} _hiddenEffSubs.delete(c); }
 for (c of nh) { try { if (ga(c, _A_HP) !== "1") c.setAttribute(_A_HP, "1"); } catch {} _hiddenEffSubs.add(c); }
@@ -2086,23 +1966,25 @@ var cur = getActiveProfile(ctx);
 if (cur && !cur.isOrchestrator && cur.baseName === prof.baseName) return null;
 return { ctx: ctx, base: prof.baseName || base, targetOption: opt, isOrch: false };
 }
-function onUpC(ev) {
-if (rKeep(ev.target)) _stp(ev);
+function fEg(target) {
+if (!target || typeof target.closest !== "function") return null;
+var r = target.closest(_S_ER + ',[role="menuitem"][' + _A_EG + '="1"]');
+return r && panel.contains(r) && !r.matches?.(_S_MO) ? r : null;
 }
+function onMdC(ev) { if (rKeep(ev.target)) { ev.preventDefault(); _stp(ev); } }
+function onUpC(ev) { if (rKeep(ev.target)) _stp(ev); }
+function onKdC(ev) { if (ev.key === "ArrowRight" && fEg(ev.target)) { ev.preventDefault(); _stp(ev); } }
 function onCkC(ev) {
 var act = rKeep(ev.target);
 if (!act || !_commitAgOpt(act.ctx, act.targetOption)) return;
-ev.preventDefault();
-_stp(ev);
+ev.preventDefault(); _stp(ev);
 activeBaseOverride = act.isOrch ? null : act.base;
 _actOptOvr = act.targetOption;
 _lastHostLbl = (act.ctx.selectedModel && act.ctx.selectedModel.label) || "";
 _orchPlanOvr = null;
-_withMut(function () {
+_withMut(() => {
 var nextProf = resolveModelEffortProfile(act.ctx, act.targetOption, _curEffMap());
-_syncAgDom(act.ctx, nextProf);
-_sySubs(panel, act.ctx, nextProf);
-notifySeatListeners();
+_syncAgDom(act.ctx, nextProf); _sySubs(panel, act.ctx, nextProf); notifySeatListeners();
 });
 }
 var uTm = null, uEl = null, uOk = false, uSyn = false;
@@ -2115,45 +1997,35 @@ if (dt && /^(?:View Usage|Usage$|查看用量)/.test(dt) && !/Claude|Gemini|GPT/
 }
 return item && item !== panel && panel.contains(item) && uRe.test((item.textContent || "").trim()) ? item : null;
 }
-function rstUsg() {
-if (uTm) { clearTimeout(uTm); uTm = null; }
-uOk = false; uEl = null;
-}
+var rstUsg = () => { if (uTm) { clearTimeout(uTm); uTm = null; } uOk = false; uEl = null; };
 function onPeC(ev) {
 if (uSyn) return;
+if (fEg(ev.target)) { rstUsg(); _stp(ev); return; }
 var trigger = fUsg(ev.target);
 if (!trigger) { rstUsg(); return; }
 if (uOk && uEl === trigger) return;
-_stp(ev);
-rstUsg();
-uEl = trigger;
-try {
-trigger.addEventListener("pointerleave", rstUsg, { once: true });
-trigger.addEventListener("mouseleave", rstUsg, { once: true });
-} catch (e) {}
+_stp(ev); rstUsg(); uEl = trigger;
+try { trigger.addEventListener("pointerleave", rstUsg, { once: true }); trigger.addEventListener("mouseleave", rstUsg, { once: true }); } catch {}
 var cx = ev.clientX, cy = ev.clientY, pid = ev.pointerId || 1, pt = ev.pointerType || "mouse";
-uTm = setTimeout(function () {
+uTm = setTimeout(() => {
 uTm = null;
 if (trigger && panel.contains(trigger)) {
 uOk = true; uSyn = true;
 try {
-var PE = (win && win.PointerEvent) || (typeof PointerEvent !== "undefined" ? PointerEvent : null);
-var ME = (win && win.MouseEvent) || (typeof MouseEvent !== "undefined" ? MouseEvent : null);
-var EV = (win && win.Event) || (typeof Event !== "undefined" ? Event : null);
-if (_isF(PE)) {
-[["pointerenter", false], ["pointerover", true], ["pointermove", true]].forEach(function (it) {
-trigger.dispatchEvent(new PE(it[0], { bubbles: it[1], cancelable: true, pointerId: pid, pointerType: pt, clientX: cx, clientY: cy }));
-});
-} else if (_isF(ME)) trigger.dispatchEvent(new ME("mouseenter", { bubbles: false, cancelable: true, clientX: cx, clientY: cy }));
+var PE = win?.PointerEvent || (typeof PointerEvent !== "undefined" ? PointerEvent : null);
+var ME = win?.MouseEvent || (typeof MouseEvent !== "undefined" ? MouseEvent : null);
+var EV = win?.Event || (typeof Event !== "undefined" ? Event : null);
+if (_isF(PE)) [["pointerenter", false], ["pointerover", true], ["pointermove", true]].forEach((it) => trigger.dispatchEvent(new PE(it[0], { bubbles: it[1], cancelable: true, pointerId: pid, pointerType: pt, clientX: cx, clientY: cy })));
+else if (_isF(ME)) trigger.dispatchEvent(new ME("mouseenter", { bubbles: false, cancelable: true, clientX: cx, clientY: cy }));
 else if (_isF(EV)) trigger.dispatchEvent(new EV("pointerenter", { bubbles: false, cancelable: true }));
-} catch (err) {} finally { uSyn = false; }
+} catch {} finally { uSyn = false; }
 }
 }, 300);
 }
 function onPoC(ev) {
 if (uSyn) return;
-var trigger = fUsg(ev.target);
-if (!trigger) { if (uOk || uTm) rstUsg(); return; }
+if (fEg(ev.target)) { if (uOk || uTm) rstUsg(); _stp(ev); return; }
+if (!fUsg(ev.target)) { if (uOk || uTm) rstUsg(); return; }
 if (!uOk) _stp(ev);
 }
 function onPouC(ev) {
@@ -2163,20 +2035,14 @@ if (trigger && (!ev.relatedTarget || !trigger.contains(ev.relatedTarget))) rstUs
 }
 function onPmC(ev) {
 if (uSyn) return;
+if (fEg(ev.target)) { _stp(ev); return; }
 if (fUsg(ev.target) && !uOk) _stp(ev);
 }
-function onPlC(ev) {
-if (!ev.relatedTarget || !panel.contains(ev.relatedTarget)) rstUsg();
-}
+function onPlC(ev) { if (!ev.relatedTarget || !panel.contains(ev.relatedTarget)) rstUsg(); }
 var evPairs = [
-["pointerenter", onPeC],
-["pointerover", onPoC],
-["pointerout", onPouC],
-["pointerleave", onPlC],
-["pointermove", onPmC],
-["pointerup", onUpC],
-["mouseup", onUpC],
-["click", onCkC]
+["pointerenter", onPeC], ["mouseenter", onPeC], ["pointerover", onPoC], ["mouseover", onPoC],
+["pointerout", onPouC], ["pointerleave", onPlC], ["pointermove", onPmC], ["mousemove", onPmC],
+["keydown", onKdC], ["pointerdown", onMdC], ["mousedown", onMdC], ["pointerup", onUpC], ["mouseup", onUpC], ["click", onCkC]
 ];
 for (var ei = 0; ei < evPairs.length; ei++) panel.addEventListener(evPairs[ei][0], evPairs[ei][1], true);
 panel.__cesAgResetUsageHover = rstUsg;

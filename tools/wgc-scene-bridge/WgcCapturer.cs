@@ -33,6 +33,7 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
     private volatile bool _isPaused;
     private volatile bool _suppressClosedEvent;
     private long _frameCounter;
+    private long _lastFrameTick;
     private int _loggedFirstFrame;
 
     private readonly byte[] _latestFrame;
@@ -53,6 +54,7 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
     public IntPtr CurrentHwnd => _currentHwnd;
     public bool IsPaused => _isPaused;
     public long FrameCounter => Interlocked.Read(ref _frameCounter);
+    public long LastFrameTick => Interlocked.Read(ref _lastFrameTick);
     public IntPtr D3D11Device => _d3dDevice;
     public IntPtr D3D11Context => _d3dContext;
     public long DeviceGeneration => 1;
@@ -82,6 +84,7 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
             EnsureD3D11InitializedLocked();
             TryRequestBorderlessAccess();
             BindCaptureTargetLocked(hwnd, maxAttempts: 10, retryDelayMs: 200);
+            Interlocked.Exchange(ref _lastFrameTick, Environment.TickCount64);
             _isPaused = false;
         }
     }
@@ -100,6 +103,7 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
             TeardownCaptureObjectsLocked();
             ClearLatestFrameState();
             BindCaptureTargetLocked(newHwnd, maxAttempts: 10, retryDelayMs: 120);
+            Interlocked.Exchange(ref _lastFrameTick, Environment.TickCount64);
             _isPaused = false;
         }
     }
@@ -166,6 +170,7 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
                     _session = _framePool.CreateCaptureSession(_captureItem);
                     _borderDisabled = TryDisableCursorAndBorder(_session);
                     _session.StartCapture();
+                    Interlocked.Exchange(ref _lastFrameTick, Environment.TickCount64);
                     _isPaused = false;
                     return true;
                 }
@@ -182,6 +187,7 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
 
             TeardownCaptureObjectsLocked();
             BindCaptureTargetLocked(targetHwnd, maxAttempts: 8, retryDelayMs: 100);
+            Interlocked.Exchange(ref _lastFrameTick, Environment.TickCount64);
             _isPaused = false;
             return true;
         }
@@ -303,7 +309,8 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
 
     private void BindCaptureTargetLocked(IntPtr hwnd, int maxAttempts, int retryDelayMs)
     {
-        // 先于 WS_EX_TOOLWINDOW 调 CreateForWindow，若返回 0x0 则短退避重试
+        // 目标窗口全程保留 WS_EX_TOOLWINDOW/NOACTIVATE/TRANSPARENT，直接 CreateForWindow 即可稳定获取合成面；
+        // 若极罕见环境仍返回 0x0，外层 CaptureSourceRouter 的 auto 模式会平滑切到 PrintWindowCapturer。
         GraphicsCaptureItem? item = null;
         for (var attempt = 0; attempt < maxAttempts; attempt++)
         {
@@ -594,6 +601,7 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
 
         if (frameSeq > 0)
         {
+            Interlocked.Exchange(ref _lastFrameTick, Environment.TickCount64);
             FrameReady?.Invoke(frameSeq);
         }
     }

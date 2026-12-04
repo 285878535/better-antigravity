@@ -444,21 +444,42 @@
 
     const refreshLabels = () => { for (const e of entries.values()) syncEntryBtn(e); panelState?.renderLabels?.(); };
 
+    const getDomBus = () => win?.__agPrismDomBus || win?.__agDomBus || G.__agPrismDomBus || null;
+    const isEditorTarget = (t, bus) => {
+      if (!t) return false;
+      if (isFn(bus?.isEditorChildListTarget)) return bus.isEditorChildListTarget(t);
+      const el = t.nodeType === 1 ? t : t.nodeType === 3 ? (t.parentElement || t.parentNode) : null;
+      if (!el || el.nodeType !== 1) return false;
+      const tg = el.tagName;
+      return tg === 'TEXTAREA' || tg === 'INPUT' || el.isContentEditable === true || el.getAttribute?.('contenteditable') === 'true' || el.getAttribute?.('data-lexical-editor') === 'true' || Boolean(el.closest?.('[contenteditable="true"],[data-lexical-editor="true"]'));
+    };
+    const isRelevantMutation = (m, bus) => {
+      if (destroyed || !cfg.enabled || !m || (m.type && m.type !== 'childList')) return false;
+      const tg = m.target;
+      if (!tg || isOwnNode(tg) || isEditorTarget(tg, bus)) return false;
+      const add = m.addedNodes || [], rem = m.removedNodes || [];
+      if (!add.length && !rem.length) return true;
+      for (let i = 0; i < add.length; i++) if (!isOwnNode(add[i])) return true;
+      for (let i = 0; i < rem.length; i++) if (!isOwnNode(rem[i])) return true;
+      return false;
+    };
+
     function onDomMutations(muts) {
       if (destroyed || !cfg.enabled) return;
-      if (Array.isArray(muts) && muts.length && !muts.some((m) => {
-        if (!m || isOwnNode(m.target)) return false;
-        const add = m.addedNodes || [], rem = m.removedNodes || [];
-        return (!add.length && !rem.length) || [...add, ...rem].some((n) => !isOwnNode(n));
-      })) return;
+      const domBus = getDomBus();
+      if (Array.isArray(muts) && muts.length && !muts.some((m) => isRelevantMutation(m, domBus))) return;
       reconcile();
     }
 
     function subscribeDom() {
       if (domBusUnsub || destroyed) return;
-      const domBus = win?.__agPrismDomBus || win?.__agDomBus || G.__agPrismDomBus || null, obsOpts = { childList: true, subtree: true };
+      const domBus = getDomBus(), obsOpts = { childList: true, subtree: true };
       if (isFn(domBus?.subscribe)) {
-        domBusUnsub = domBus.subscribe('prompt-enhancer-dom', onDomMutations, { doc, win, priority: 'low', throttleMs: 120, observeOptions: obsOpts });
+        domBusUnsub = domBus.subscribe('prompt-enhancer-dom', onDomMutations, {
+          doc, win, priority: 'low', throttleMs: 120, ignoreEditor: true,
+          observeOptions: obsOpts,
+          filter: (m) => isRelevantMutation(m, domBus),
+        });
         return;
       }
       const MO = win?.MutationObserver || G.MutationObserver || null, target = doc.documentElement || doc.body;

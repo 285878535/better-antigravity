@@ -62,4 +62,26 @@ function defineSpec(cfg) {
   });
 }
 
-module.exports = { defineSpec, resolveChannelLocaleSig, resolvePeriodicPickerMode };
+const CHANNEL_HASH_HEADER_RE = /^\/\*#h:([A-Za-z0-9._-]+)\*\//;
+
+function tagChannelExpressionHash(expr, codeHash) {
+  if (typeof expr !== 'string' || !expr) return '';
+  const h = typeof codeHash === 'string' ? codeHash.trim() : '';
+  if (!h || !/^[A-Za-z0-9._-]+$/.test(h)) return expr;
+  if (CHANNEL_HASH_HEADER_RE.test(expr)) return expr;
+  return `/*#h:${h}*/${expr}`;
+}
+
+function extractTaggedChannelHash(expr) {
+  if (typeof expr !== 'string' || !expr) return '';
+  const m = CHANNEL_HASH_HEADER_RE.exec(expr);
+  return m ? m[1] : '';
+}
+
+module.exports = {
+  defineSpec,
+  resolveChannelLocaleSig,
+  resolvePeriodicPickerMode,
+  tagChannelExpressionHash,
+  extractTaggedChannelHash,
+};

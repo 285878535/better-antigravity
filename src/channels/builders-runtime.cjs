@@ -30,6 +30,7 @@ const {
 } = require('../compiler/part-preprocess.cjs');
 const { packDeflateBase91Expr } = require('../compiler/pack-deflate-b91.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
+const { tagChannelExpressionHash } = require('./channel-spec.cjs');
 const { shouldEnableSuggester: isSuggesterEnabled, shouldEnableWorkbenchEnhancer: isEnhancerEnabled } = require('./registry.cjs');
 const { createTelemetryChannelBuilders } = require('./builders-telemetry.cjs');
 
@@ -71,24 +72,26 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
 
   function readCompiledEffortSliderAssets(opts = null) {
     const cpRel = 'crystal-prism-core.js';
+    const ocpRel = 'src/runtime/orch-crystal-panel.js';
     const eiRel = 'vendor/effort-slider/effort-i18n.js';
     const upRel = 'vendor/effort-slider/upstream-client.js';
     const coRel = 'vendor/effort-slider/slider-coexist.js';
     const cpPath = path.join(rootDir, cpRel);
+    const ocpPath = path.join(rootDir, 'src', 'runtime', 'orch-crystal-panel.js');
     const eiPath = path.join(rootDir, 'vendor', 'effort-slider', 'effort-i18n.js');
     const upPath = path.join(rootDir, 'vendor', 'effort-slider', 'upstream-client.js');
     const coPath = path.join(rootDir, 'vendor', 'effort-slider', 'slider-coexist.js');
-    if (!fs.existsSync(cpPath) || !fs.existsSync(upPath) || !fs.existsSync(coPath)) {
+    if (!fs.existsSync(cpPath) || !fs.existsSync(ocpPath) || !fs.existsSync(upPath) || !fs.existsSync(coPath)) {
       return { sig: '', minRuntime: '', codeHash: '' };
     }
     const hasEi = fs.existsSync(eiPath);
-    const sig = `${getFileSig(cpPath)}|${hasEi ? getFileSig(eiPath) : 'noei'}|${getFileSig(upPath)}|${getFileSig(coPath)}`;
+    const sig = `${getFileSig(cpPath)}|${getFileSig(ocpPath)}|${hasEi ? getFileSig(eiPath) : 'noei'}|${getFileSig(upPath)}|${getFileSig(coPath)}`;
     const cachePath = resolveBundleCachePathOption(opts);
     const curMem = bundleCache.getChannelMemCache('effortSlider');
     if (!cachePath && curMem && curMem.sig === sig && curMem.codeHash) {
       return curMem;
     }
-    const fileEntries = [{ rel: cpRel, fullPath: cpPath }];
+    const fileEntries = [{ rel: cpRel, fullPath: cpPath }, { rel: ocpRel, fullPath: ocpPath }];
     if (hasEi) fileEntries.push({ rel: eiRel, fullPath: eiPath });
     fileEntries.push({ rel: upRel, fullPath: upPath }, { rel: coRel, fullPath: coPath });
     return bundleCache.resolveChannelAssetsWithDiskCache({
@@ -99,12 +102,13 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
       compileFn: () => {
         const cpPre = minifyEmbeddedGlslTemplates(fs.readFileSync(cpPath, 'utf8'));
         const cpMin = minifySingleSource(cpPre, { allowMemberProps: false });
+        const ocpMin = minifySingleSource(fs.readFileSync(ocpPath, 'utf8'));
         const eiMin = hasEi ? minifySingleSource(fs.readFileSync(eiPath, 'utf8'), { allowMemberProps: false }) : '';
         const upPre = stripUnusedUpstreamMenuObserver(fs.readFileSync(upPath, 'utf8'));
         const upMin = minifySingleSource(upPre, { allowMemberProps: false });
         const coMin = minifySingleSource(fs.readFileSync(coPath, 'utf8'), { allowMemberProps: false });
         const minRuntime =
-          `${cpMin};\n` +
+          `${cpMin};\n${ocpMin};\n` +
           (eiMin ? `${eiMin};\n` : '') +
           'globalThis.__agCodexEffortSliderDisableAutoBoot=!0;if(typeof window!=="undefined")window.__agCodexEffortSliderDisableAutoBoot=!0;\n' +
           `${upMin};\n${coMin}`;
@@ -135,7 +139,7 @@ function createRuntimeChannelBuilders({ rootDir, readConfig, bundleCache }) {
     const bootCfgJson = serializeJsonForEval(cfg);
     const hashJson = serializeJsonForEval(codeHash);
 
-    return `(() => {
+    return tagChannelExpressionHash(`(() => {
   try {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
@@ -150,7 +154,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       try { document.querySelector?.('#ag-codex-effort-slider-styles[data-ag-prism-slider="1"]')?.remove?.(); } catch {}
       try { document.getElementById?.('ag-prism-effort-slider-hide')?.remove?.(); } catch {}
       try { document.documentElement?.removeAttribute?.('data-ces-slider-ready'); } catch {}
-      for (const k of ['__agCrystalPrismCore','__agEffortSliderI18n','__agPrismEffortSlider','AntigravityCodexEffortSlider','__agCodexEffortSliderDisableAutoBoot']) {
+      for (const k of ['__agCrystalPrismCore','__agOrchCrystalPanel','__agEffortSliderI18n','__agPrismEffortSlider','AntigravityCodexEffortSlider','__agCodexEffortSliderDisableAutoBoot']) {
         try { delete window[k]; } catch {}
         try { delete globalThis[k]; } catch {}
       }
@@ -176,7 +180,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       }
       const effectiveCfg = liveCfg || bootCfg;
       const existing = window.__agPrismEffortSlider || globalThis.__agPrismEffortSlider;
-      const hasCrystal = Boolean(window.__agCrystalPrismCore || globalThis.__agCrystalPrismCore);
+      const hasCrystal = Boolean((window.__agCrystalPrismCore || globalThis.__agCrystalPrismCore) && (window.__agOrchCrystalPanel || globalThis.__agOrchCrystalPanel));
       if (existing && existing.__prismCodeHash === targetHash && hasCrystal && typeof existing.sync === 'function') {
         try { existing.sync(effectiveCfg); } catch {}
         try { (window.__agPrism || window.__agClaudeStyle)?.syncAbsorbed?.(); } catch {}
@@ -188,6 +192,8 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
       const cp = globalThis.__agCrystalPrismCore || window.__agCrystalPrismCore;
       if (cp) { try { window.__agCrystalPrismCore = cp; globalThis.__agCrystalPrismCore = cp; } catch {} }
+      const ocp = globalThis.__agOrchCrystalPanel || window.__agOrchCrystalPanel;
+      if (ocp) { try { window.__agOrchCrystalPanel = ocp; globalThis.__agOrchCrystalPanel = ocp; } catch {} }
       const mounted = window.__agPrismEffortSlider || globalThis.__agPrismEffortSlider;
       if (mounted && typeof mounted === 'object') {
         mounted.__prismCodeHash = targetHash;
@@ -207,7 +213,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   } catch (err) {
     return { ok: false, status: 'error', channel: 'effortSlider', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
   }
-  })()`;
+  })()`, codeHash);
   }
 
   // ── Channel 15: Workbench Enhancer (overlay-scrollbar-clip.js + host-workbench-enhancer.js) ──
@@ -246,7 +252,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 const _w=window,_g=globalThis,_a=()=>_w.__agPrism||_w.__agClaudeStyle,sc=()=>_w.__agPrismScrollbarClip||_g.__agPrismScrollbarClip,_s=()=>{try{const a=_a();typeof a?.syncHostEnhancer==='function'?a.syncHostEnhancer():a?.sync?.()}catch{}};
 const _c=()=>{try{_a()?.detachHostEnhancer?.()}catch{}try{const c=sc();c?.__activeGuard?.destroy?.();c?.c?.(document)}catch{}try{document.querySelectorAll?.('.ag-cs-code-fold-btn,.ag-cs-nav-outline-popover,.ag-cs-nav-outline-trigger,.ag-cs-sb-more-wrap')?.forEach?.(n=>n.remove())}catch{}for(const g of[_w,_g])try{delete g.__agPrismHostEnhancer;delete g.__agPrismScrollbarClip}catch{}};
 const _d=()=>{try{const c=_a()?.getState?.()?.cfg;return !!(c&&typeof c==='object'&&!(${isEnhancerEnabled})(c))}catch{return !1}};
-const _m=()=>{if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(String(document.title||''))))return{ok:!1,status:'skipped-non-host'};if(_d()){_c();return{ok:!0,status:'off',skippedByLiveCfg:!0}}const ex=_w.__agPrismHostEnhancer||_g.__agPrismHostEnhancer;if(ex&&ex.__prismCodeHash===_h){_s();return{ok:!0,reused:!0,codeHash:_h}}_c();_cl&&_cl();${bodyExpr};const mod=_g.__agPrismHostEnhancer||_w.__agPrismHostEnhancer;if(mod&&typeof mod==='object'){sc()?.w?.(mod);mod.__prismCodeHash=_h;for(const g of[_w,_g])try{g.__agPrismHostEnhancer=mod}catch{}}_s();return{ok:!0,status:'mounted',codeHash:_h}};
+const _m=()=>{if(needDomMarkerOnReady&&!hasDomMarker()&&(isPlainHttpLocalhost||!/\\bantigravity\\b/i.test(String(document.title||''))))return{ok:!1,status:'skipped-non-host'};if(_d()){_c();return{ok:!0,status:'off',skippedByLiveCfg:!0}}const ex=_w.__agPrismHostEnhancer||_g.__agPrismHostEnhancer;if(ex&&ex.__prismCodeHash===_h){try{_a()?.syncHostEnhancer?.()}catch{}return{ok:!0,reused:!0,codeHash:_h}}_c();_cl&&_cl();${bodyExpr};const mod=_g.__agPrismHostEnhancer||_w.__agPrismHostEnhancer;if(mod&&typeof mod==='object'){sc()?.w?.(mod);mod.__prismCodeHash=_h;for(const g of[_w,_g])try{g.__agPrismHostEnhancer=mod}catch{}}_s();return{ok:!0,status:'mounted',codeHash:_h}};
 if((needDomMarkerOnReady||!document.documentElement)&&typeof document.addEventListener==='function'){document.addEventListener('DOMContentLoaded',()=>{try{_m()}catch{}},{once:!0});return{ok:!0,status:'deferred',codeHash:_h}}return _m();`;
         const combined = buildCombined(mangledEnh);
         const baseEnh = minifySingleSource(`(()=>{${enhRaw}})()`, { allowMemberProps: false });
@@ -306,7 +312,10 @@ if((needDomMarkerOnReady||!document.documentElement)&&typeof document.addEventLi
 
     const hashJson = serializeJsonForEval(codeHash);
 
-    return `((_h)=>{try{return(${minRuntime})(_h)}catch(err){return{ok:!1,status: 'error', channel: 'workbenchEnhancer',error:String(err&&err.message||err).slice(0,300),stack:String(err&&err.stack||'').slice(0,600)}}})(${hashJson})`;
+    return tagChannelExpressionHash(
+      `((_h)=>{try{return(${minRuntime})(_h)}catch(err){return{ok:!1,status: 'error', channel: 'workbenchEnhancer',error:String(err&&err.message||err).slice(0,300),stack:String(err&&err.stack||'').slice(0,600)}}})(${hashJson})`,
+      codeHash
+    );
   }
 
   // ── Channel 16: Context Menu & /btw (context-menu-btw.js) ──────────────────
@@ -360,7 +369,7 @@ if((needDomMarkerOnReady||!document.documentElement)&&typeof document.addEventLi
     const bootCfgJson = serializeJsonForEval(cfg);
     const hashJson = serializeJsonForEval(codeHash);
 
-    return `(() => {
+    return tagChannelExpressionHash(`(() => {
   try {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
@@ -423,7 +432,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   } catch (err) {
     return { ok: false, status: 'error', channel: 'contextMenu', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
   }
-  })()`;
+  })()`, codeHash);
   }
 
   return {

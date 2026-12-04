@@ -101,7 +101,7 @@
     const doc = opts.doc || win?.document || (typeof document !== 'undefined' ? document : null);
     const en = win?.electronNative, h = doc?.documentElement || null, td = opts.teardown === true;
     if (!en) return td && wc(h), null;
-    const cc = en.customWindowControls === true;
+    const cc = en.customWindowControls === true || Boolean(doc?.querySelector?.('[data-testid="custom-window-controls"]'));
     if (!cc && typeof en.setTitleBarOverlay !== 'function') return wc(h), null;
     if (td && cc) return ub(), wc(h), lO = null;
 

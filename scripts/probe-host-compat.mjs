@@ -261,7 +261,7 @@ export const V237_UI_SURFACE_SPECS = Object.freeze([
   Object.freeze({ id: 'askQuestionReadonly', selector: '[data-testid="ask-question-entry-readonly"]' }),
   Object.freeze({ id: 'sidecarIframe', selector: '[data-testid="sidecar-iframe-slot"], iframe[data-testid="sidecar-iframe"]' }),
   Object.freeze({ id: 'xtermTerminal', selector: '.xterm, [data-testid="bottom-terminal-panel"]' }),
-  Object.freeze({ id: 'titlebarWindowControls', selector: '[data-testid="pane-titlebar-toolbar"], [data-testid="window-controls"], .agy-window-controls' }),
+  Object.freeze({ id: 'titlebarWindowControls', selector: '[data-testid="custom-window-controls"], [data-testid="pane-titlebar-toolbar"], [data-testid="window-controls"], .agy-window-controls' }),
   Object.freeze({ id: 'overviewReviewDetail', selector: '[data-testid="overview-panel-row-review-detail"]' }),
   Object.freeze({ id: 'overviewDecoratorRow', selector: '[data-testid="overview-decorator-row"]' }),
 ]);
@@ -344,7 +344,7 @@ function fetchLoopbackJson(port, urlPath, timeoutMs = 2500) {
 export async function runLiveProbe(opts = {}) {
   const cdp = require(path.join(ROOT_DIR, 'cdp.js'));
   const port = opts.port || cdp.readPort();
-  if (!port) throw new Error(`未发现本机 Antigravity CDP 调试端口（检查 ${cdp.PORT_FILE}）`);
+  if (!port) throw new Error(`未发现本机 Antigravity CDP 调试端口（检查 ${cdp.PORT_FILE}）。请先启动 Antigravity 并确保已启用调试端口，或使用 --snapshot <htmlPath> 进行离线快照探测`);
   const versionInfo = await fetchLoopbackJson(port, '/json/version');
   const pages = await cdp.listPages(port);
   const eligible = pages.filter((p) => cdp.isEligibleTarget(p));
@@ -431,14 +431,13 @@ function parseCliArgs(argv) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {
   const args = parseCliArgs(process.argv.slice(2));
-  const usage = '用法: node scripts/probe-host-compat.mjs --snapshot <htmlPath> [--json] [--strict-all] | --live [--json] [--port <n>] [--help]';
+  const usage = '用法: node scripts/probe-host-compat.mjs [--live] [--json] [--port <n>] | --snapshot <htmlPath> [--json] [--strict-all] [--help]';
   if (args.help) {
     console.log(usage);
     process.exit(0);
   }
   if (!args.snapshot && !args.live) {
-    console.error(usage);
-    process.exit(1);
+    args.live = true;
   }
   (async () => {
     const report = args.live

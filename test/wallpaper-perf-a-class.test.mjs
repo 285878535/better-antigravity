@@ -707,7 +707,7 @@ test('Top 3: 300Hz quality cap (<=120fps) in conv-aura & prism-rim-canvas, and 2
     ctl.unmount();
   }
 
-  // 2) prism-rim-canvas quality mode 300Hz cap <= 120fps
+  // 2) prism-rim-canvas quality + native (0ms) runs full 300Hz with 0 setTimeout, and explicit minGap>0 aligns via native rAF
   {
     const clock = createFakeClock(1000);
     const { doc } = createCanvasDom();
@@ -749,11 +749,12 @@ test('Top 3: 300Hz quality cap (<=120fps) in conv-aura & prism-rim-canvas, and 2
     globalThis.setTimeout = clock.setTimer;
     globalThis.clearTimeout = clock.clearTimer;
     globalThis.performance = { now: clock.getNow };
+    let minGapMs = 0;
     let ctl = null;
     try {
       ctl = rimMod.createPrismRimCanvasController({
         isDestroyed: () => false, isDarkTheme: () => true, motionReduced: () => false,
-        getMinFrameGapMs: () => 0, getAmbientIntensity: () => 1, getAccentTone: () => 'default',
+        getMinFrameGapMs: () => minGapMs, getAmbientIntensity: () => 1, getAccentTone: () => 'default',
         canMountRealCanvas: () => true,
         setAttrIfChanged: (el, k, v) => el.setAttribute(k, v),
         runGuardedMut: (fn) => fn(),
@@ -762,7 +763,16 @@ test('Top 3: 300Hz quality cap (<=120fps) in conv-aura & prism-rim-canvas, and 2
         ctl.onPointerMove({ clientX: 150 + (i % 200), clientY: 180, target: box });
         clock.advance(3.333, 3.333);
       }
-      assert.ok(paintCount > 0 && paintCount <= 122, `prism-rim-canvas quality 300Hz must cap <= 120fps, got ${paintCount}`);
+      assert.ok(paintCount >= 295, `prism-rim-canvas quality+native 300Hz must paint full 300fps without 8.3ms cap, got ${paintCount}`);
+      // Explicit 60fps user target (minGap=16.67) aligns via native rAF without setTimeout double-hop
+      minGapMs = 16.67;
+      const beforeCap = paintCount;
+      for (let i = 0; i < 300; i++) {
+        ctl.onPointerMove({ clientX: 150 + (i % 200), clientY: 180, target: box });
+        clock.advance(3.333, 3.333);
+      }
+      const cappedFps = paintCount - beforeCap;
+      assert.ok(cappedFps >= 55 && cappedFps <= 65, `prism-rim-canvas explicit 60fps minGap must align cleanly via rAF (~60fps), got ${cappedFps}`);
     } finally {
       ctl?.teardown();
       globalThis.document = prevDoc; globalThis.window = prevWin;

@@ -86,7 +86,7 @@ function createDockHostTrigger(R){
   return{syncInset:sI,syncWidth:sW,bindResize:bR,lay:ly,thm:tm,setThemeMode:sTM,onThemeSwitch:onTS,trig:tr,bindObservers:bO,getTriggerBtn:()=>tB,destroy:ds};
 }
 const unp=(s,sp)=>{const o={};for(const p of s.split(';')){const[g,vs]=p.split('=');if(!sp)o[g]=vs;else for(const x of vs.split(' ')){const[k,v]=x.split(':');o[k]=g+(v||k);}}return F(o);};
-const keyToTab=(k)=>(k==='mascot'?'mascot':(k==='promptEnhancer'||k.startsWith('thought'))?'ai':/^(?:palette|theme|light|dark|motion|accent|corner|chatFont|codeFont|codeLig|uiFont|terminalFont|customCss|ambient|logoInk|home|convRipple|userBubbleStyle|permissionIconTone)/.test(k)?'appearance':/^(?:telemetry|effort|periodic|composer|placeholder|sidebar|sidePanel|contextGuard|compactThreshold|project|smoothCaret|scrollBottom|contextMenu|omni|linkTarget)/.test(k)?'workspace':'system');
+const keyToTab=(k)=>(k==='mascot'?'mascot':(k==='promptEnhancer'||k.startsWith('thought'))?'ai':/^(?:palette|theme|light|dark|motion|accent|corner|chatFont|codeFont|codeLig|uiFont|terminalFont|customCss|customAssets|visualAccents|ambient|logoInk|home|convRipple|userBubbleStyle|permissionIconTone)/.test(k)?'appearance':/^(?:telemetry|effort|periodic|composer|placeholder|sidebar|sidePanel|contextGuard|compactThreshold|project|smoothCaret|scrollBottom|contextMenu|omni|linkTarget)/.test(k)?'workspace':'system');
 const[WP_I18N,KEY_I18N,VAL_I18N]=[
   'wp=enabled:MasterEnable directorMood:OpticsMood stage:OpticsStage fit:Fit opacity:Opacity blurPx:Blur pauseOnBlur:PauseBlur adaptiveTint:AdaptiveTint bottomAura:BottomAura',
   'app=themeId:ThemeId uiFontSize:UiFontSize userBubbleStyle:UserBubbleStyle permissionIconTone:PermissionIconTone uiFont:UiFont uiFontCustom:UiFontCustom terminalFont:TerminalFont terminalFontCustom:TerminalFontCustom customCss:CustomCss;=pollIntervalMs:sysPollInterval prismDockPinned:actPin mascot:masGrpRoster hiddenDockTabs:sysModulesTitle features.dockWidthPx:dockResizeLabel telemetryCardOrder:wsTelCardOrder telemetryMetrics:wsTelMetrics',
@@ -196,6 +196,75 @@ function renderModified(R,m){
   }
   m.appendChild(l);
 }
-const api={ICONS,TRIG_CSS_ID,FRESH_OVR,mkIcon,getPortal,isMac,measureTitlebarInset:mInset,isPrev,keyToTab,collectMods,formatModVal,resolveModTitle,focusFieldIn,resetModItem,renderSearch,renderModified,createDockHostTrigger,createHostTrigger:createDockHostTrigger};
+const eqCfg=(a,b)=>{
+  if(a===b)return true;
+  if(a&&b&&typeof a==='object'&&typeof b==='object'){
+    const aa=Array.isArray(a);if(aa!==Array.isArray(b))return false;
+    if(aa)return a.length===b.length&&a.every((v,i)=>eqCfg(v,b[i]));
+    const ka=Object.keys(a),kb=Object.keys(b);
+    return ka.length===kb.length&&ka.every((k)=>Object.prototype.hasOwnProperty.call(b,k)&&eqCfg(a[k],b[k]));
+  }
+  return gB0()?.eqVal?gB0().eqVal(a,b):false;
+};
+const hasNode=(r,n)=>{if(!r||!n)return false;if(isF(r.contains))return!!r.contains(n);for(let c=n;c;c=c.parentNode||c.parentElement)if(c===r)return true;return false;};
+const isFormEd=(m,sr,D)=>{
+  const ae=(sr?.activeElement&&hasNode(m,sr.activeElement)?sr.activeElement:null)||(D?.activeElement&&hasNode(m,D.activeElement)?D.activeElement:null);
+  if(!ae)return false;
+  const tn=String(ae.tagName||'').toUpperCase();
+  if(tn==='TEXTAREA'||tn==='SELECT'||ae.isContentEditable||ga(ae,'contenteditable')==='true')return true;
+  if(tn==='INPUT'){const tp=String(ae.type||ga(ae,'type')||'text').toLowerCase();return!/^(?:range|button|submit|reset|checkbox|radio)$/.test(tp);}
+  return false;
+};
+const keyHitsTab=(k,tab)=>{
+  if(k==='language'||k==='lang'||k==='hiddenDockTabs')return true;
+  if(k==='showDownloadableContent')return tab==='system'||tab==='wallpaper'||tab==='workspace';
+  if(k==='performanceMode'||k==='motionLevel')return tab==='appearance'||tab==='workspace';
+  if(k==='ignoreReducedMotion'||k==='targetFps')return tab==='appearance';
+  if(k==='features')return tab==='system'||tab==='wallpaper'||tab==='mascot'||tab==='ai';
+  return keyToTab(k)===tab;
+};
+function syncNeedsDraw(S,m,sr,D,chKs,meta){
+  if(!S?.open)return false;
+  if(meta?.tabChanged)return true;
+  const any=Boolean((chKs&&chKs.length)||meta?.wpCh||meta?.thCh||meta?.layCh);
+  if(!any)return false;
+  if(isFormEd(m,sr,D))return false;
+  if(meta?.langCh||meta?.mgrCh||S.modifiedOnly||String(S.searchQuery||'').trim())return true;
+  if(meta?.themeCh&&(S.activeTab==='appearance'||S.activeTab==='wallpaper'))return true;
+  if(meta?.wpCh&&S.activeTab==='wallpaper')return true;
+  return Array.isArray(chKs)&&chKs.some((k)=>keyHitsTab(k,S.activeTab));
+}
+const normWp=(r,isO)=>isO(r?.config)?{...r,...r.config,config:r.config,...(isO(r.steam)?{steam:r.steam}:null),...(isO(r.slots)?{slots:r.slots}:null)}:r;
+function syncShell(R,cfg,wpState){
+  const{S,D,isO,ok,aCfg,css,dPr,init,ht,gS,hidSet}=R;
+  const force=cfg===void 0&&wpState===void 0;
+  const pT=S.theme,pL=S.lang,pP=S.pinned,pM=S.agyDockManaged,pAt=S.activeTab,pH=(S.hiddenTabs||[]).join(',');
+  const pW=isO(wpState)?ok(()=>JSON.stringify(S.wallpaper||null))||'':'';
+  const u=isO(cfg)?aCfg(cfg):null;
+  let wpCh=0;
+  if(isO(wpState)){const w=gS?.()?.setWallpaperState?.(normWp(wpState,isO));if(w){S.wallpaper=w;wpCh=(ok(()=>JSON.stringify(w))||'')!==pW?1:0;}}
+  if(!init())return false;
+  css();ht.thm();
+  const chKs=u?Object.keys(u):[],nxH=[...hidSet(S.config.hiddenDockTabs)].join(',');
+  const themeCh=S.theme!==pT,langCh=S.lang!==pL,mgrCh=S.agyDockManaged!==pM,thCh=themeCh||langCh||mgrCh,layCh=S.pinned!==pP||nxH!==pH;
+  if(!force&&!chKs.length&&!wpCh&&!thCh&&!layCh){ht.trig();return true;}
+  ht.lay();R.uH();ht.syncWidth?.();ht.trig();
+  if((force&&S.open&&!isFormEd(R.m,R.sr,D))||syncNeedsDraw(S,R.m,R.sr,D,chKs,{tabChanged:S.activeTab!==pAt,wpCh,thCh,themeCh,langCh,mgrCh,layCh}))dPr();
+  return true;
+}
+function hydCfg(R,cfg,bEp){
+  const{S,D,aCfg,dPr,ht,sAT,uH}=R;
+  const pT=S.theme,pL=S.lang,pM=S.agyDockManaged,pAt=S.activeTab;
+  const u=aCfg(cfg,!0,bEp,!1),ks=u?Object.keys(u):[];
+  if(!ks.length)return;
+  sAT();ht.thm();ht.lay();uH();ht.syncWidth?.();
+  if(syncNeedsDraw(S,R.m,R.sr,D,ks,{tabChanged:S.activeTab!==pAt,thCh:S.theme!==pT||S.lang!==pL||S.agyDockManaged!==pM,themeCh:S.theme!==pT,langCh:S.lang!==pL,mgrCh:S.agyDockManaged!==pM}))dPr();
+}
+function hydWp(R,r){
+  const{S,D,isO,ok,gS,uH,dPr}=R,st0=gS?.();if(!st0)return;
+  const pW=ok(()=>JSON.stringify(S.wallpaper||null))||'',w=st0.setWallpaperState?.(normWp(r,isO));
+  if(w){S.wallpaper=w;if((ok(()=>JSON.stringify(w))||'')!==pW){uH();S.activeTab==='wallpaper'&&!isFormEd(R.m,R.sr,D)&&dPr();}}
+}
+const api={ICONS,TRIG_CSS_ID,FRESH_OVR,mkIcon,getPortal,isMac,measureTitlebarInset:mInset,isPrev,keyToTab,eqCfg,isFormEd,syncNeedsDraw,syncShell,hydCfg,hydWp,collectMods,formatModVal,resolveModTitle,focusFieldIn,resetModItem,renderSearch,renderModified,createDockHostTrigger,createHostTrigger:createDockHostTrigger};
 G.__agPrismDockHostTrigger=api;if(typeof window!=='undefined'&&window!==G)window.__agPrismDockHostTrigger=api;if(typeof module==='object'&&module.exports)module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:window);

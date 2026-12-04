@@ -12,6 +12,7 @@ const {
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
+const { tagChannelExpressionHash } = require('./channel-spec.cjs');
 const { reconcileConfigAliases } = require('../config/schema.cjs');
 
 const WALLPAPER_L0_FILES = Object.freeze([
@@ -196,7 +197,7 @@ function createWallpaperChannelBuilders({ rootDir, readConfig, bundleCache }) {
         : getWallpaperRuntimeHash(buildOpts);
     const runtimeHashJson = serializeJsonForEval(expectedRuntimeHash);
 
-    return `(() => {
+    return tagChannelExpressionHash(`(() => {
   try {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
@@ -336,7 +337,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   } catch (err) {
     return { ok: false, status: 'error', channel: 'wallpaper', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
   }
-  })()`;
+  })()`, codeHash);
   }
 
   function getWallpaperRuntimeHash(opts = null) {
@@ -372,7 +373,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const combinedHash = computeHash(`${l1Hash}\n${baseAssets.codeHash || ''}`);
     const hashJson = serializeJsonForEval(combinedHash);
 
-    return `(() => {
+    return tagChannelExpressionHash(`(() => {
   try {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
@@ -428,7 +429,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   } catch (err) {
     return { ok: false, status: 'error', channel: 'wallpaperRuntime', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
   }
-  })()`;
+  })()`, combinedHash);
   }
 
   // Ch7 L2 悬浮 Optical HUD 按需合包（仅用户唤起悬浮调光或刀锋分屏时通过 RPC 下发）
@@ -449,7 +450,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const hashJson = serializeJsonForEval(hudHash);
     const autoOpen = Boolean(opts && opts.autoOpen === true);
 
-    return `(() => {
+    return tagChannelExpressionHash(`(() => {
   try {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
@@ -495,7 +496,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   } catch (err) {
     return { ok: false, status: 'error', channel: 'wallpaperHud', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
   }
-  })()`;
+  })()`, hudHash);
   }
 
   return {

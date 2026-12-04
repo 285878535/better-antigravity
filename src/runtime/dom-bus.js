@@ -29,6 +29,7 @@
   const CD_SKIP_CLS_RE = /(?:^|\s)(?:monaco-editor|prose|markdown-body|rendered-markdown)(?:\s|$)/;
   const CD_CTL_TID_RE = /^(?:worked-for-collapsible|step-plan-chip|tool-group-collapsible|(?:thinking-collapsible|permissions-selector)-trigger|plan-command-fyi-alert|changed-files-card-header)$/;
   const CD_SKIP_ATTRS = ['data-prism-i18n', 'data-ag-owned', 'data-ag-no-i18n', 'data-markdown-root'];
+  const ED_CTL_RE = /^(?:BUTTON|STYLE|IFRAME)$/;
   const SCROLL_CLS_RE = /(?:^|\s)overflow-y-(?:auto|scroll)(?:\s|$)/;
   const isF = (v) => typeof v === 'function', isS = (v) => typeof v === 'string', isN = (v) => typeof v === 'number';
   const isO = (v) => !!(v && typeof v === 'object'), isA = Array.isArray, isFin = Number.isFinite;
@@ -71,7 +72,7 @@
     let bDoc = envDoc || null, bWin = envWin || null, subSeq = 0;
     const subs = new Map(), mQ = new Map(), wQ = new Map(), tasks = new Map(), szCbs = new Map(), vMap = new Map(), ioPools = new Map();
     const slots = [0, 1, 1].map((f) => ({ m: null, t: null, k: '', cb: (r) => dispatchMo(r, !!f) }));
-    let szCache = new WeakMap(), skEls = new WeakSet(), ioSkEls = new WeakSet(), scopedIoPools = new WeakMap();
+    let szCache = new WeakMap(), edCache = new WeakMap(), skEls = new WeakSet(), ioSkEls = new WeakSet(), scopedIoPools = new WeakMap();
     let szRo = null, dvOn = false, dvTgt = null, lastVEv = null;
     let bSeq = 0, tSeq = 0, bSched = false, bRaf = 0, bTmr = 0, bFlush = false;
     let scBusy = false, stBusy = false, lsOn = false, curPerf = '', chkEp = 0, mc = null, lastPruneAt = 0;
@@ -111,14 +112,14 @@
     const pA = (a, b) => { for (const x of b) a.push(x); };
     const isBsy = () => scBusy || isStr() || isMb();
 
-    function calcMoOpts(isRa, bodyOnly) {
+    function calcMoOpts(isRa, bodyOnly, rootTg) {
       let cL = 0, sb = 0, at = 0, cd = 0, allF = 1, cnt = 0;
       const as = new Set();
       for (const s of subs.values()) {
         if (s.ra !== isRa || (bodyOnly && !s.wB)) continue;
         cnt++;
         const o = s.o;
-        if (!isRa) { cL |= o.childList !== false; sb |= o.subtree !== false; cd |= !!o.characterData; }
+        if (!isRa) { cL |= o.childList !== false; sb |= o.subtree !== false || !!(s.t && rootTg && s.t !== rootTg) || (!s.t && s.wB && rootTg && rootTg !== getDoc()?.body); cd |= !!o.characterData; }
         if (o.attributes) {
           at = 1;
           if (isA(o.attributeFilter) && o.attributeFilter.length) for (const a of o.attributeFilter) as.add(a);
@@ -136,8 +137,8 @@
       const t = m.type;
       if (t === 'childList' ? !s.wC : t === 'characterData' ? !s.wD : t === 'attributes' && (!s.wA || (s.aS && m.attributeName && !s.aS.has(m.attributeName)))) return false;
       if (s.rO && m.target) {
-        const rt = s.ra ? slots[1].t : slots[0].t;
-        if (rt && m.target !== rt && !(s.wB && slots[2].t && m.target === slots[2].t)) return false;
+        const rt = s.t || (s.ra ? slots[1].t : slots[0].t), bt = s.wB && (slots[2].t || getDoc()?.body);
+        if (rt && m.target !== rt && (!bt || m.target !== bt)) return false;
       }
       return s.f ? !!s.f(m) : true;
     }
@@ -167,15 +168,54 @@
       memo.set(p, r);
       return r;
     };
+    const upEl = (e) => e?.parentElement || e?.parentNode || null;
+    const isEdCtl = (n) => !!(n && n.nodeType === 1 && (ED_CTL_RE.test(n.tagName) || gA(n, 'role') === 'button' || gA(n, 'contenteditable') === 'false'));
+    const isEdRoot = (e) => !!(e && e.nodeType === 1 && (e.tagName === 'TEXTAREA' || e.tagName === 'INPUT' || e.isContentEditable === true || gA(e, 'contenteditable') === 'true' || gA(e, 'data-lexical-editor') === 'true'));
+    const hasEdCtl = (ls) => {
+      if (!ls?.length) return false;
+      for (let i = 0, len = M.min(ls.length, 6); i < len; i++) if (isEdCtl(ls[i]) || (ls[i]?.nodeType === 1 && hA(ls[i], 'data-testid'))) return true;
+      return false;
+    };
+    const hitEdCache = (el, p0, c) => !!(c && c.p === p0 && c.r && c.r.isConnected !== false && isEdRoot(c.r) && (c.r === el || p0 === c.r || (p0 && upEl(p0) === c.r && !isEdCtl(p0))));
+    function findEdRoot(t, memo) {
+      const el = t?.nodeType === 1 ? t : t?.nodeType === 3 ? upEl(t) : null;
+      if (!el || el.nodeType !== 1) return null;
+      if (memo?.has(el)) return memo.get(el);
+      const c = edCache.get(el), p0 = upEl(el);
+      if (hitEdCache(el, p0, c) && !isEdCtl(el)) { memo?.set(el, c.r); return c.r; }
+      let r = null;
+      const tr = [];
+      for (let cur = el, n = 0; cur && cur.nodeType === 1 && n < 10; cur = upEl(cur), n++) {
+        if (isEdCtl(cur)) { r = null; break; }
+        if (isEdRoot(cur)) { r = cur; break; }
+        const tg = cur.tagName;
+        if (tg === 'BODY' || tg === 'HTML') break;
+        const cp = upEl(cur), hc = edCache.get(cur);
+        if (hitEdCache(cur, cp, hc)) { r = hc.r; break; }
+        tr.push(cur);
+      }
+      if (r) {
+        edCache.set(el, { p: p0, r });
+        for (let i = 0; i < tr.length; i++) edCache.set(tr[i], { p: upEl(tr[i]), r });
+      } else if (c) edCache.delete(el);
+      memo?.set(el, r);
+      return r;
+    }
+    const isEdTarget = (t, memo) => !!findEdRoot(t, memo);
+    const isEdMutSkip = (m, memo) => !!(m && m.type === 'childList' && isEdTarget(m.target, memo) && !hasEdCtl(m.addedNodes) && !hasEdCtl(m.removedNodes));
     function dispatchMo(muts, isRa) {
       if (!muts?.length || !subs.size) return;
-      let hm = 0, nCd = null, wCd = null, cdMemo = null;
+      let hm = 0, nCd = null, wCd = null, cdMemo = null, noEd = null, noEdNCd = null, noEdWCd = null, edMemo = null;
       for (const m of muts) { const t = m?.type; hm |= t === 'childList' ? 1 : t === 'attributes' ? 2 : t === 'characterData' ? 4 : 0; }
       const hi = isStr() || scBusy, caps = gCaps(), now = nowMs();
       const fCd = (k) => muts.filter((m) => m && (m.type !== 'characterData' || (k && !isCdSkip(m, cdMemo || (cdMemo = new Map())))));
+      const fEd = (arr) => arr.filter((m) => m && !isEdMutSkip(m, edMemo || (edMemo = new Map())));
       for (const s of subs.values()) {
         if ((isRa !== undefined && s.ra !== isRa) || (hm && !(hm & s.wM))) continue;
-        const src = !(hm & 4) ? muts : s.wD ? (wCd || (wCd = fCd(1))) : (nCd || (nCd = fCd(0)));
+        let src = !(hm & 4) ? muts : s.wD ? (wCd || (wCd = fCd(1))) : (nCd || (nCd = fCd(0)));
+        if (s.iE && (hm & 1) && src.length) {
+          src = !(hm & 4) ? (noEd || (noEd = fEd(src))) : s.wD ? (noEdWCd || (noEdWCd = fEd(src))) : (noEdNCd || (noEdNCd = fEd(src)));
+        }
         if (!src.length) continue;
         let hit = null;
         if (s.pa || (!s.f && !s.rO && (!(hm & 1) || s.wC) && (!(hm & 2) || (s.wA && !s.aS)))) hit = src;
@@ -200,7 +240,6 @@
       return out;
     };
     // 仅丢弃 rootMo (slots[0])，保留根属性通道
-    const drainM = () => takeAll(1), discardM = () => takeAll(0, 1), replayM = (r) => isA(r) && dispatchMo(r, false);
     const dropSl = (sl) => { if (sl.m) { T(() => sl.m.disconnect()); sl.m = null; } sl.t = null; sl.k = ''; };
     function syncSl(sl, tg, opts, MO) {
       if (!opts || !tg) return dropSl(sl);
@@ -214,7 +253,10 @@
       if (!subs.size) { for (const sl of slots) dropSl(sl); return; }
       const d = getDoc(), w = getWin(null, d), tg = getHtml(d) || d?.body || null, MO = gFn('MutationObserver', w);
       if (!tg || !MO) return;
-      [tg, tg, d?.body && d.body !== tg ? d.body : null].forEach((t, i) => syncSl(slots[i], t, calcMoOpts(i > 0, i > 1), MO));
+      let t0 = 0;
+      for (const s of subs.values()) if (!s.ra) t0 = t0 === 0 ? (s.t || null) : t0 === s.t ? t0 : null;
+      const rt0 = t0 || tg;
+      [rt0, tg, d?.body && d.body !== tg ? d.body : null].forEach((t, i) => syncSl(slots[i], t, calcMoOpts(i > 0, i > 1, i ? null : rt0), MO));
     }
     function sub(a1, a2, a3) {
       let [id, h, o] = parseA(a1, a2, a3, 1);
@@ -227,8 +269,11 @@
       const mo = isO(o.observeOptions) ? o.observeOptions : { childList: true, subtree: true, attributes: !!o.attributes, attributeFilter: o.attributeFilter };
       const wC = mo.childList !== false, wD = !!mo.characterData, wA = !!mo.attributes, wM = wC | (wA * 2) | (wD * 4);
       const aS = wA && isA(mo.attributeFilter) && mo.attributeFilter.length ? new Set(mo.attributeFilter) : null;
-      const rO = mo.subtree === false, ra = rO && !wC && !wD && wA, wB = !!(ra && o.observeBody), f = isF(o.filter) ? o.filter : null;
-      const en = { id, h, p: o.priority === 'high' || o.priority === 'low' ? o.priority : 'normal', f, th: isN(o.throttleMs) && o.throttleMs > 0 ? o.throttleMs : 0, o: mo, wC, wD, wA, wM, aS, rO, ra, wB, pa: !f && !rO && wC && wD && wA && !aS, q: [], tm: 0, at: 0 };
+      const bd = getDoc()?.body, rO = mo.subtree === false, ra = rO && !wC && !wD && wA;
+      const t = o.target || (!ra && o.observeBody && bd ? bd : null), wB = !!(o.observeBody || (t && t === bd)), f = isF(o.filter) ? o.filter : null;
+      const p = o.priority === 'high' || o.priority === 'low' ? o.priority : 'normal';
+      const iE = o.ignoreEditor !== undefined ? !!o.ignoreEditor : o.includeEditorChildList !== undefined ? !o.includeEditorChildList : p !== 'high';
+      const en = { id, h, p, f, th: isN(o.throttleMs) && o.throttleMs > 0 ? o.throttleMs : 0, o: mo, wC, wD, wA, wM, aS, rO, ra, wB, t, iE, pa: !f && !rO && !iE && wC && wD && wA && !aS, q: [], tm: 0, at: 0 };
       subs.set(id, en);
       att(); reconcileMo();
       return () => { const c = subs.get(id); if (c !== en) return; c.tm = clrT(c.tm); c.q.length = 0; subs.delete(id); reconcileMo(); };
@@ -249,8 +294,6 @@
       if (raf) bRaf = raf(flushBatch); else bTmr = setTimeout(flushBatch, 0);
     }
     const enq = (q, pf, k, fn) => { const cb = isF(k) ? k : fn; if (!isF(cb)) return; q.set(isF(k) || !k ? pf + ++bSeq : k, cb); schedBatch(); };
-    const meas = (k, f) => enq(mQ, '__m_', k, f), mut = (k, f) => enq(wQ, '__w_', k, f);
-    const flushN = () => { cancelBRaf(); bTmr = clrT(bTmr); flushBatch(); };
 
     function postMc(cb) {
       const MC = gFn('MessageChannel');
@@ -551,7 +594,7 @@
       if (szRo) { T(() => szRo.disconnect()); szRo = null; }
       for (const r of vMap.values()) { if (r.u) T(r.u); if (r.pl) { T(() => r.pl.io.disconnect()); r.pl.els.clear(); } }
       for (const x of [subs, szCbs, vMap, ioPools, mQ, wQ]) x.clear();
-      szCache = new WeakMap(); scopedIoPools = new WeakMap();
+      szCache = new WeakMap(); edCache = new WeakMap(); scopedIoPools = new WeakMap();
       skEls = new WeakSet(); ioSkEls = new WeakSet(); lastVEv = null;
       cancelBRaf(wO);
       bTmr = clrT(bTmr); clrSc(); clrMb();
@@ -565,7 +608,7 @@
 
     return {
       BUSY_ATTR, PERF_MODE_ATTR, STREAM_ATTR, MOTION_OFF_SCOPED_CSS, PERF_CAPS_TABLE,
-      attach: att, subscribe: sub, drainMutations: () => takeAll(1), discardMutations: () => takeAll(0, 1), replayRecords: (r) => isA(r) && dispatchMo(r, false),
+      attach: att, subscribe: sub, isEditorChildListTarget: (t) => isEdTarget(t), drainMutations: () => takeAll(1), discardMutations: () => takeAll(0, 1), replayRecords: (r) => isA(r) && dispatchMo(r, false),
       measure: (k, f) => enq(mQ, '__m_', k, f), mutate: (k, f) => enq(wQ, '__w_', k, f), flushNow: () => { cancelBRaf(); bTmr = clrT(bTmr); flushBatch(); },
       scheduleTask: schTask, cancelTask: cTask, cancelGroup: cGrp, reprioritizeTask: repriTask, yieldSlice: ySlice, runChunked: runChk,
       observeSize: obsSz, getSize: (el) => (el ? szCache.get(el) || null : null), readBoxSize: rdBox, observeVisibility: obsVis, observeViewportVisibility: obsVpVis, isSkipped: isSk, pruneOffUnsubs,

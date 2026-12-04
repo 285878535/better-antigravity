@@ -432,10 +432,19 @@ test('1) dual-mascot-rig: typing keeps Canvas rc frame cache 100% hit (0 redraws
   assert.equal(snap1.perf.canvasDraws, drawsBefore, `Typing nod must NOT break Canvas rc cache (draws ${drawsBefore} -> ${snap1.perf.canvasDraws})`);
   assert.ok(snap1.perf.canvasSkips > skipsBefore, `Typing frame must hit rc cache (skips ${skipsBefore} -> ${snap1.perf.canvasSkips})`);
 
-  // 超长字符串末尾 ? / ! 仅看末尾 <=4 字符即可触发同步倾斜 / 惊讶
+  // P1-1 快速连击：已处于打字态（typeWriteUntil > now + 400）且非 ?/! 标点时，跨帧连敲跳过逐键 schedTypeRender（0 额外 rAF）
+  const rafsActiveTyping = env.rafs.size;
+  for (const ch of ['w', 'o', 'r', 'l', 'd']) {
+    env.advance(50);
+    stage.onUserType(ch);
+  }
+  assert.equal(env.rafs.size, rafsActiveTyping, 'Rapid non-punctuation typing while already in active write window must skip per-key schedTypeRender rAFs');
+
+  // 超长字符串末尾 ? / ! 仅看末尾 <=4 字符即可触发同步倾斜 / 惊讶并立即调度渲染
   stage.onUserType('a'.repeat(5000) + '?');
   const cv = host.querySelector('.ag-v2-mascot-canvas');
   assert.equal(cv.style.transform, 'rotate(-9deg)', 'Tail "?" must synchronously tilt actor canvas');
+  assert.ok(env.rafs.size > rafsActiveTyping, 'Punctuation ?/! must still schedule immediate render');
   stage.dispose();
 });
 

@@ -21,6 +21,7 @@ const {
   CHANNEL_OMNI_SIDEBAR_HOST_GUARD,
   CHANNEL_MAIN_FRAME_HOST_GUARD,
 } = require('./host-guard.cjs');
+const { tagChannelExpressionHash } = require('./channel-spec.cjs');
 
 const SIDEBAR_LOCALES_9 = new Set(['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr']);
 function normalizeSidebarLocale9(raw, detectSystemUiLocale) {
@@ -110,7 +111,7 @@ function createCoreChannelBuilders({ rootDir, pluginVersion, readConfig, bundleC
     const hashJson = JSON.stringify(codeHash);
     const verJson = JSON.stringify(pluginVersion);
 
-    return `(() => {
+    return tagChannelExpressionHash(`(() => {
   try {
 ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
 
@@ -216,7 +217,7 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
   } catch (err) {
     return { ok: false, status: 'error', channel: 'omni', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
   }
-  })()`;
+  })()`, codeHash);
   }
 
   function buildSidebarI18nPrefix(i18nPath, targetLang) {
@@ -311,7 +312,7 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
     const hashJson = serializeJsonForEval(codeHash);
     const verJson = serializeJsonForEval(pluginVersion);
 
-    return `(() => {
+    return tagChannelExpressionHash(`(() => {
   try {
 ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
 
@@ -439,7 +440,7 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
   } catch (err) {
     return { ok: false, status: 'error', channel: 'sidebar', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
   }
-  })()`;
+  })()`, codeHash);
   }
 
   function readCompiledInlineDiffClient(opts = null) {
@@ -497,7 +498,7 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
     const bootCfgJson = serializeJsonForEval(cfg);
     const hashJson = serializeJsonForEval(codeHash);
 
-    return `(() => {
+    return tagChannelExpressionHash(`(() => {
   try {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
@@ -564,7 +565,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   } catch (err) {
     return { ok: false, status: 'error', channel: 'inlineDiff', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
   }
-  })()`;
+  })()`, codeHash);
   }
 
   return {

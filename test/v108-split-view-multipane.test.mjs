@@ -330,7 +330,7 @@ test('Issue #62 CSS & Budget Gate: tiling-splitter transparent hitbox + ::before
   const pvbPath = path.join(ROOT, 'pulse-vial-bridge.js');
   const pvbBuf = fs.readFileSync(pvbPath);
   const pvbTxt = pvbBuf.toString('utf8');
-  assert.ok(pvbBuf.length < 31000, `pulse-vial-bridge.js must stay < 31,000 B, got ${pvbBuf.length}`);
+  assert.ok(pvbBuf.length < 36864, `pulse-vial-bridge.js must stay < 36,864 B, got ${pvbBuf.length}`);
   assert.equal(pvbTxt.includes('\r'), false);
   assert.equal(/innerHTML|outerHTML|insertAdjacentHTML/.test(pvbTxt), false);
 

@@ -27,6 +27,7 @@ internal sealed class CaptureSourceRouter : ICaptureSource
     public IntPtr CurrentHwnd => _active.CurrentHwnd;
     public bool IsPaused => _active.IsPaused;
     public long FrameCounter => _active.FrameCounter;
+    public long LastFrameTick { get { lock (_switchLock) return _disposed ? 0 : _active.LastFrameTick; } }
     public bool HasRealFrame => _active.HasRealFrame;
     public IntPtr D3D11Device { get { lock (_switchLock) return _disposed ? IntPtr.Zero : _active.D3D11Device; } }
     public IntPtr D3D11Context { get { lock (_switchLock) return _disposed ? IntPtr.Zero : _active.D3D11Context; } }
@@ -99,6 +100,17 @@ internal sealed class CaptureSourceRouter : ICaptureSource
         if (_mode != "auto" || !IsWgcActive()) return false;
         SwitchToPrintWindow(hwnd);
         return true;
+    }
+
+    /// <summary>WGC 后端是否超过 stallMs 未产出新帧（切换到 PrintWindow 离屏后永远返回 false）。</summary>
+    public bool IsWgcStalled(int stallMs)
+    {
+        lock (_switchLock)
+        {
+            if (_disposed || !_active.BackendName.StartsWith("wgc", StringComparison.Ordinal)) return false;
+            var lastTick = _active.LastFrameTick;
+            return lastTick > 0 && Environment.TickCount64 - lastTick > Math.Max(1, stallMs);
+        }
     }
 
     private bool IsWgcActive() => _active.BackendName.StartsWith("wgc", StringComparison.Ordinal);

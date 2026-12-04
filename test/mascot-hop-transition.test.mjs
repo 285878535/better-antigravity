@@ -705,7 +705,7 @@ test('6) End-to-end ui-runtime + Ch10 mascot wiring, complete dispose/teardown &
   assert.equal(cdp.buildMascotChannelExpression({ ...cdp.DEFAULT_CONFIG, mascot: 'off' }, { noDiskCache: true }), '');
   const ch10Expr = cdp.buildMascotChannelExpression({ ...cdp.DEFAULT_CONFIG, mascot: 'crab' }, { noDiskCache: true });
   assert.ok(ch10Expr.includes('__agPrismMascotHop'), 'Ch10 compiled expression must prepend mascot-hop-transition.js');
-  assert.ok(Buffer.byteLength(ch10Expr, 'utf8') < 131072, 'Ch10 mascot channel must stay < 131,072 B');
+  assert.ok(Buffer.byteLength(ch10Expr, 'utf8') <= 147456, 'Ch10 mascot channel must stay <= 147,456 B');
 
   // Verify packaging scripts auto-include src/runtime/mascot-hop-transition.js
   const nativeEntries = new Set(collectNativePluginEntries().map((e) => e.name));

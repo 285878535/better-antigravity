@@ -84,17 +84,17 @@
   const SAFE_TRUNCATE_BUDGET = 46000;
   const INFLIGHT_TTL_MS = 185000;
 
-  const ZH_TW_PACK = '原文|收起原文|機翻降級|AI 未就緒，已降級機翻|重新轉譯|轉譯未完成|↻ 重試|機翻中…|AI 轉譯中…|思考輸出中…|收束中…|代理或網路不可達|請求限流冷卻中|金鑰或權限異常|轉譯逾時|後台服務未連線|代理失敗 · 重試|限流冷卻 · 重試|驗證失敗 · 重試|逾時 · 重試|服務離線 · 重試|轉譯失敗 · 重試|已安全分段譯前 {0}k 字（共 {1}k）|免費機翻出口限流（可換節點或切直連）|機翻限流 · 重試'.split('|');
+  const ZH_TW_PACK = '原文|收起原文|機翻降級|AI 未就緒，已降級機翻|重新轉譯|轉譯未完成|↻ 重試|機翻中…|AI 轉譯中…|思考輸出中…|收束中…|代理或網路不可達|請求限流冷卻中|金鑰或權限異常|轉譯逾時|後台服務未連線|代理失敗 · 重試|限流冷卻 · 重試|驗證失敗 · 重試|逾時 · 重試|服務離線 · 重試|轉譯失敗 · 重試|已安全分段譯前 {0}k 字（共 {1}k）|免費機翻出口限流（可換節點或切直連）|機翻限流 · 重試|明文 HTTP 未開啟允許開關|明文 HTTP 被攔 · 重試'.split('|');
   const CLIENT_I18N = {
-    'zh-CN': '原文|收起原文|机翻降级|AI 未就绪，已降级机翻|重新转译|转译未完成|↻ 重试|机翻中…|AI 转译中…|思考输出中…|收束中…|代理或网络不可达|请求限流冷却中|密钥或权限异常|转译超时|后台服务未连接|代理失败 · 重试|限流冷却 · 重试|鉴权失败 · 重试|超时 · 重试|服务离线 · 重试|转译失败 · 重试|已安全分段译前 {0}k 字（共 {1}k）|免费机翻出口限流（可换节点或切直连）|机翻限流 · 重试'.split('|'),
+    'zh-CN': '原文|收起原文|机翻降级|AI 未就绪，已降级机翻|重新转译|转译未完成|↻ 重试|机翻中…|AI 转译中…|思考输出中…|收束中…|代理或网络不可达|请求限流冷却中|密钥或权限异常|转译超时|后台服务未连接|代理失败 · 重试|限流冷却 · 重试|鉴权失败 · 重试|超时 · 重试|服务离线 · 重试|转译失败 · 重试|已安全分段译前 {0}k 字（共 {1}k）|免费机翻出口限流（可换节点或切直连）|机翻限流 · 重试|明文 HTTP 未开启允许开关|明文 HTTP 被拦 · 重试'.split('|'),
     'zh-TW': ZH_TW_PACK,
-    en: 'Raw|Hide Raw|Fallback|AI unavailable; machine fallback|Retranslate|Translation incomplete|↻ Retry|Translating…|AI polishing…|Streaming…|Settling…|Proxy or network unreachable|Rate-limited (cooling down)|API key or auth error|Translation timed out|Daemon service offline|Proxy error · Retry|Rate limit · Retry|Auth error · Retry|Timed out · Retry|Offline · Retry|Failed · Retry|Translated first {0}k / {1}k chars|Free MT exit rate-limited (switch proxy or use direct)|MT limit · Retry'.split('|'),
-    ja: '原文|原文を隠す|機械翻訳代替|AI未設定・機械翻訳代替|再翻訳|翻訳未完了|↻ 再試行|翻訳中…|AI翻訳中…|出力中…|整理中…|プロキシまたは接続不可|レート制限クールダウン中|APIキーまたは認証エラー|翻訳タイムアウト|バックグラウンド未接続|プロキシ失敗 · 再試行|制限中 · 再試行|認証エラー · 再試行|タイムアウト · 再試行|オフライン · 再試行|失敗 · 再試行|先頭 {0}k 字を翻訳済（全 {1}k 字）|無料機械翻訳が制限中（ノード変更か直結へ切替）|機翻制限 · 再試行'.split('|'),
-    ko: '원문|원문 숨기기|기계 번역 대체|AI 미준비로 기계 번역 사용|재번역|번역 미완료|↻ 재시도|번역 중…|AI 다듬는 중…|출력 중…|정리 중…|프록시 또는 네트워크 연결 불가|요청 제한 대기 중|API 키 또는 인증 오류|번역 시간 초과|백그라운드 서비스 오프라인|프록시 오류 · 재시도|요청 제한 · 재시도|인증 실패 · 재시도|시간 초과 · 재시도|오프라인 · 재시도|번역 실패 · 재시도|앞부분 {0}k / 전체 {1}k자 번역 완료|무료 기계 번역 속도 제한(노드 변경 또는 직접 연결)|기계 번역 제한 · 재시도'.split('|'),
-    es: 'Original|Ocultar original|Respaldo MT|IA no disponible; traducción automática|Retraducir|Traducción incompleta|↻ Reintentar|Traduciendo…|Puliendo con IA…|Transmitiendo…|Finalizando…|Proxy o red inaccesible|Límite de tasa (en espera)|Error de clave API o autenticación|Tiempo de espera agotado|Servicio en segundo plano desconectado|Error de proxy · Reintentar|Límite · Reintentar|Error auth · Reintentar|Tiempo agotado · Reintentar|Sin conexión · Reintentar|Error · Reintentar|Primeros {0}k / {1}k caracteres traducidos|Límite en MT gratuita (cambia de nodo o usa conexión directa)|Límite MT · Reintentar'.split('|'),
-    fr: 'Original|Masquer l’original|Secours MT|IA indisponible ; traduction auto|Retraduire|Traduction incomplète|↻ Réessayer|Traduction…|Affinage IA…|Diffusion…|Finalisation…|Proxy ou réseau inaccessible|Limite atteinte (refroidissement)|Erreur de clé API ou d’authentification|Délai dépassé|Service d’arrière-plan hors ligne|Erreur proxy · Réessayer|Limite · Réessayer|Erreur auth · Réessayer|Délai · Réessayer|Hors ligne · Réessayer|Échec · Réessayer|Premiers {0}k / {1}k caractères traduits|Limite sur la MT gratuite (changez de nœud ou passez en direct)|Limite MT · Réessayer'.split('|'),
-    de: 'Original|Original ausblenden|MT-Fallback|KI nicht verfügbar; maschineller Fallback|Neu übersetzen|Übersetzung unvollständig|↻ Erneut|Übersetze…|KI-Feinschliff…|Streaming…|Abschluss…|Proxy oder Netzwerk nicht erreichbar|Rate-Limit (Abkühlung)|API-Schlüssel- oder Auth-Fehler|Zeitüberschreitung|Hintergrunddienst offline|Proxy-Fehler · Erneut|Rate-Limit · Erneut|Auth-Fehler · Erneut|Zeitlimit · Erneut|Offline · Erneut|Fehlgeschlagen · Erneut|Erste {0}k / {1}k Zeichen übersetzt|Gratis-MT-Limit erreicht (Proxy wechseln oder Direktverbindung)|MT-Limit · Erneut'.split('|'),
-    tr: 'Ham|Ham Gizle|Yedek|YZ kullanılamıyor; makine yedeği|Yeniden çevir|Çeviri tamamlanmadı|↻ Tekrar|Çevriliyor…|YZ iyileştiriyor…|Akışta…|Sonlanıyor…|Proxy veya ağ erişilemiyor|Hız sınırı (beklemede)|API anahtarı veya kimlik hatası|Çeviri zaman aşımına uğradı|Arka plan servisi çevrimdışı|Proxy hatası · Tekrar|Hız sınırı · Tekrar|Kimlik hatası · Tekrar|Zaman aşımı · Tekrar|Çevrimdışı · Tekrar|Başarısız · Tekrar|İlk {0}k / {1}k karakter çevrildi|Ücretsiz MT hız sınırı (düğümü değiştirin veya doğrudan bağlanın)|MT sınırı · Tekrar'.split('|'),
+    en: 'Raw|Hide Raw|Fallback|AI unavailable; machine fallback|Retranslate|Translation incomplete|↻ Retry|Translating…|AI polishing…|Streaming…|Settling…|Proxy or network unreachable|Rate-limited (cooling down)|API key or auth error|Translation timed out|Daemon service offline|Proxy error · Retry|Rate limit · Retry|Auth error · Retry|Timed out · Retry|Offline · Retry|Failed · Retry|Translated first {0}k / {1}k chars|Free MT exit rate-limited (switch proxy or use direct)|MT limit · Retry|Plain HTTP blocked (enable allowInsecureHttp)|Plain HTTP · Retry'.split('|'),
+    ja: '原文|原文を隠す|機械翻訳代替|AI未設定・機械翻訳代替|再翻訳|翻訳未完了|↻ 再試行|翻訳中…|AI翻訳中…|出力中…|整理中…|プロキシまたは接続不可|レート制限クールダウン中|APIキーまたは認証エラー|翻訳タイムアウト|バックグラウンド未接続|プロキシ失敗 · 再試行|制限中 · 再試行|認証エラー · 再試行|タイムアウト · 再試行|オフライン · 再試行|失敗 · 再試行|先頭 {0}k 字を翻訳済（全 {1}k 字）|無料機械翻訳が制限中（ノード変更か直結へ切替）|機翻制限 · 再試行|平文HTTPがブロックされました|平文HTTP · 再試行'.split('|'),
+    ko: '원문|원문 숨기기|기계 번역 대체|AI 미준비로 기계 번역 사용|재번역|번역 미완료|↻ 재시도|번역 중…|AI 다듬는 중…|출력 중…|정리 중…|프록시 또는 네트워크 연결 불가|요청 제한 대기 중|API 키 또는 인증 오류|번역 시간 초과|백그라운드 서비스 오프라인|프록시 오류 · 재시도|요청 제한 · 재시도|인증 실패 · 재시도|시간 초과 · 재시도|오프라인 · 재시도|번역 실패 · 재시도|앞부분 {0}k / 전체 {1}k자 번역 완료|무료 기계 번역 속도 제한(노드 변경 또는 직접 연결)|기계 번역 제한 · 재시도|평문 HTTP가 차단됨(허용 필요)|평문 HTTP · 재시도'.split('|'),
+    es: 'Original|Ocultar original|Respaldo MT|IA no disponible; traducción automática|Retraducir|Traducción incompleta|↻ Reintentar|Traduciendo…|Puliendo con IA…|Transmitiendo…|Finalizando…|Proxy o red inaccesible|Límite de tasa (en espera)|Error de clave API o autenticación|Tiempo de espera agotado|Servicio en segundo plano desconectado|Error de proxy · Reintentar|Límite · Reintentar|Error auth · Reintentar|Tiempo agotado · Reintentar|Sin conexión · Reintentar|Error · Reintentar|Primeros {0}k / {1}k caracteres traducidos|Límite en MT gratuita (cambia de nodo o usa conexión directa)|Límite MT · Reintentar|HTTP sin cifrar bloqueado|HTTP bloqueado · Reintentar'.split('|'),
+    fr: 'Original|Masquer l’original|Secours MT|IA indisponible ; traduction auto|Retraduire|Traduction incomplète|↻ Réessayer|Traduction…|Affinage IA…|Diffusion…|Finalisation…|Proxy ou réseau inaccessible|Limite atteinte (refroidissement)|Erreur de clé API ou d’authentification|Délai dépassé|Service d’arrière-plan hors ligne|Erreur proxy · Réessayer|Limite · Réessayer|Erreur auth · Réessayer|Délai · Réessayer|Hors ligne · Réessayer|Échec · Réessayer|Premiers {0}k / {1}k caractères traduits|Limite sur la MT gratuite (changez de nœud ou passez en direct)|Limite MT · Réessayer|HTTP en clair bloqué|HTTP bloqué · Réessayer'.split('|'),
+    de: 'Original|Original ausblenden|MT-Fallback|KI nicht verfügbar; maschineller Fallback|Neu übersetzen|Übersetzung unvollständig|↻ Erneut|Übersetze…|KI-Feinschliff…|Streaming…|Abschluss…|Proxy oder Netzwerk nicht erreichbar|Rate-Limit (Abkühlung)|API-Schlüssel- oder Auth-Fehler|Zeitüberschreitung|Hintergrunddienst offline|Proxy-Fehler · Erneut|Rate-Limit · Erneut|Auth-Fehler · Erneut|Zeitlimit · Erneut|Offline · Erneut|Fehlgeschlagen · Erneut|Erste {0}k / {1}k Zeichen übersetzt|Gratis-MT-Limit erreicht (Proxy wechseln oder Direktverbindung)|MT-Limit · Erneut|Klartext-HTTP blockiert|HTTP blockiert · Erneut'.split('|'),
+    tr: 'Ham|Ham Gizle|Yedek|YZ kullanılamıyor; makine yedeği|Yeniden çevir|Çeviri tamamlanmadı|↻ Tekrar|Çevriliyor…|YZ iyileştiriyor…|Akışta…|Sonlanıyor…|Proxy veya ağ erişilemiyor|Hız sınırı (beklemede)|API anahtarı veya kimlik hatası|Çeviri zaman aşımına uğradı|Arka plan servisi çevrimdışı|Proxy hatası · Tekrar|Hız sınırı · Tekrar|Kimlik hatası · Tekrar|Zaman aşımı · Tekrar|Çevrimdışı · Tekrar|Başarısız · Tekrar|İlk {0}k / {1}k karakter çevrildi|Ücretsiz MT hız sınırı (düğümü değiştirin veya doğrudan bağlanın)|MT sınırı · Tekrar|Düz HTTP engellendi|HTTP engelli · Tekrar'.split('|'),
   };
 
   const memCache = new Map();
@@ -170,160 +170,73 @@
   const ap = (p, c) => p.appendChild(c);
   const clearEl = (e) => { while (e && e[K_FC]) e.removeChild(e[K_FC]); };
   const getTnStr = (tn) => (tn ? tn[K_NV] ?? tn[K_TC] ?? '' : '');
-  const setTn = (tn, v) => {
-    if (!tn) return;
-    if (K_NV in tn) tn[K_NV] = v;
-    if (K_TC in tn && tn[K_TC] !== v) tn[K_TC] = v;
-  };
-  const appendTn = (tn, d) => {
-    if (!tn || !d) return;
-    if (typeof tn.appendData === 'function') tn.appendData(d);
-    else setTn(tn, getTnStr(tn) + d);
-  };
+  const setTn = (tn, v) => { if (!tn) return; if (K_NV in tn) tn[K_NV] = v; if (K_TC in tn && tn[K_TC] !== v) tn[K_TC] = v; };
+  const appendTn = (tn, d) => { if (!tn || !d) return; if (typeof tn.appendData === 'function') tn.appendData(d); else setTn(tn, getTnStr(tn) + d); };
   const qsa = (s) => (typeof document !== 'undefined' ? document.querySelectorAll(s) : []);
   const onClk = (e, fn) => e.addEventListener('click', fn);
-  const stopEv = (ev) => {
-    if (ev) {
-      if (typeof ev.preventDefault === 'function') ev.preventDefault();
-      if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
-    }
-  };
-  const unlockHeight = (p) => {
-    if (!p) return;
-    lockedHeights.delete(p);
-    if (p[K_ST] && p[K_ST].minHeight) p[K_ST].removeProperty('min-height');
-  };
-
+  const stopEv = (ev) => { ev?.preventDefault?.(); ev?.stopPropagation?.(); };
+  const unlockHeight = (p) => { if (!p) return; lockedHeights.delete(p); if (p[K_ST]?.minHeight) p[K_ST].removeProperty('min-height'); };
   function queryTriggers() {
     if (typeof document === 'undefined') return [];
-    if (!isConn(cachedConvRoot)) {
-      cachedConvRoot = document.querySelector ? document.querySelector('[data-testid="conversation-view"]') : null;
-    }
-    const scope = cachedConvRoot && cachedConvRoot.querySelectorAll ? cachedConvRoot : document;
-    const list = scope.querySelectorAll(SEL_TRIGGER);
-    return list && list.length ? list : scope !== document ? qsa(SEL_TRIGGER) : [];
+    if (!isConn(cachedConvRoot)) cachedConvRoot = document.querySelector?.('[data-testid="conversation-view"]') || null;
+    const scope = cachedConvRoot?.querySelectorAll ? cachedConvRoot : document, list = scope.querySelectorAll(SEL_TRIGGER);
+    return list?.length ? list : scope !== document ? qsa(SEL_TRIGGER) : [];
   }
-
-  const hlItems = [];
-  let hlTimer = null;
-  let hlBks = null;
-
+  const hlItems = []; let hlTimer = null, hlBks = null;
   function getCssHlBuckets() {
     if (hlBks) return hlBks;
-    const c = W.CSS || (typeof CSS !== 'undefined' ? CSS : null);
-    const H = W.Highlight || (typeof Highlight === 'function' ? Highlight : null);
+    const c = W.CSS || (typeof CSS !== 'undefined' ? CSS : null), H = W.Highlight || (typeof Highlight === 'function' ? Highlight : null);
     if (!c?.highlights?.set || typeof H !== 'function' || typeof document === 'undefined' || !document.createRange) return null;
     hlBks = [];
-    for (let i = 0; i < 5; i++) {
-      const nm = `ag-stream-f${i}`;
-      let h = c.highlights.get && c.highlights.get(nm);
-      if (!h) c.highlights.set(nm, (h = new H()));
-      hlBks.push(h);
-    }
+    for (let i = 0; i < 5; i++) { const nm = `ag-stream-f${i}`; let h = c.highlights.get?.(nm); if (!h) c.highlights.set(nm, (h = new H())); hlBks.push(h); }
     return hlBks;
   }
-
-  function dropHlItem(it, bs) {
-    if (bs && it.b >= 0) {
-      try { bs[it.b].delete(it.r); } catch (_) {}
-    }
-    it.b = -1;
-  }
-
+  function dropHlItem(it, bs) { if (bs && it.b >= 0) { try { bs[it.b].delete(it.r); } catch (_) {} } it.b = -1; }
   function clearPanelHlItems(panel) {
     if (!hlItems.length) return;
     const bs = getCssHlBuckets();
-    for (let i = hlItems.length - 1; i >= 0; i--) {
-      if (!panel || hlItems[i].p === panel) {
-        dropHlItem(hlItems[i], bs);
-        hlItems.splice(i, 1);
-      }
-    }
-    if (!hlItems.length && hlTimer) {
-      clearTimeout(hlTimer);
-      hlTimer = null;
-    }
+    for (let i = hlItems.length - 1; i >= 0; i--) if (!panel || hlItems[i].p === panel) { dropHlItem(hlItems[i], bs); hlItems.splice(i, 1); }
+    if (!hlItems.length && hlTimer) { clearTimeout(hlTimer); hlTimer = null; }
   }
-
   function stepHlFade() {
     hlTimer = null;
     const bs = !isMotionOff() && currentMode !== 'off' ? getCssHlBuckets() : null;
     if (!hlItems.length || !bs) return clearPanelHlItems(null);
     const now = nowMs();
     for (let i = hlItems.length - 1; i >= 0; i--) {
-      const it = hlItems[i];
-      const val = getTnStr(it.tn);
-      const age = now - it.at;
-      if (!isConn(it.p) || val.length < it.e || age >= 300) {
-        dropHlItem(it, bs);
-        hlItems.splice(i, 1);
-      } else {
-        const nb = Math.min(4, 1 + Math.max(0, (age / 75) | 0));
-        if (it.b !== nb) {
-          dropHlItem(it, bs);
-          try { bs[nb].add(it.r); it.b = nb; } catch (_) {}
-        }
-      }
+      const it = hlItems[i], val = getTnStr(it.tn), age = now - it.at;
+      if (!isConn(it.p) || val.length < it.e || age >= 300) { dropHlItem(it, bs); hlItems.splice(i, 1); }
+      else { const nb = Math.min(4, 1 + Math.max(0, (age / 75) | 0)); if (it.b !== nb) { dropHlItem(it, bs); try { bs[nb].add(it.r); it.b = nb; } catch (_) {} } }
     }
     if (hlItems.length) (hlTimer = setTimeout(stepHlFade, 64))?.unref?.();
   }
-
   function pushHlSlice(panel, doc, tn, s, e, now, bs) {
     if (!bs || e <= s || !doc?.createRange) return;
     const last = hlItems[hlItems.length - 1];
     if (last && last.p === panel && last.tn === tn && last.e === s && now - last.at <= 42) {
-      try {
-        if (last.r.startOffset !== last.s) last.r.setStart(tn, last.s);
-        last.r.setEnd(tn, (last.e = e));
-        return;
-      } catch (_) {}
+      try { if (last.r.startOffset !== last.s) last.r.setStart(tn, last.s); last.r.setEnd(tn, (last.e = e)); return; } catch (_) {}
     }
     while (hlItems.length >= 24) dropHlItem(hlItems.shift(), bs);
     try {
-      const r = doc.createRange();
-      r.setStart(tn, s);
-      r.setEnd(tn, e);
-      bs[1].add(r);
+      const r = doc.createRange(); r.setStart(tn, s); r.setEnd(tn, e); bs[1].add(r);
       hlItems.push({ p: panel, tn, r, s, e, b: 1, at: now });
       if (!hlTimer) (hlTimer = setTimeout(stepHlFade, 64))?.unref?.();
     } catch (_) {}
   }
-
-  let syncHydrateBudget = 99;
-  const hydrateQueue = [];
-  let hydrateHandle = null;
-
-  function clearHydrateQueue() {
-    if (hydrateHandle) {
-      clearTimeout(hydrateHandle);
-      hydrateHandle = null;
-    }
-    hydrateQueue.length = 0;
-  }
-
+  let syncHydrateBudget = 99, hydrateHandle = null; const hydrateQueue = [];
+  function clearHydrateQueue() { if (hydrateHandle) { clearTimeout(hydrateHandle); hydrateHandle = null; } hydrateQueue.length = 0; }
   const SCAN_SLICE_BUDGET_MS = 4;
   const nowMs = () => (W.Date?.now ? W.Date.now() : Date.now());
   const perfNow = () => (W.performance?.now ? W.performance.now() : typeof performance !== 'undefined' && performance.now ? performance.now() : nowMs());
-  const isMotionOff = () => {
-    try {
-      return ga(docRoot(), 'data-ag-cs-motion') === 'off' || W.__agPrism?.getState?.()?.cfg?.motionLevel === 'off';
-    } catch (_) {
-      return false;
-    }
-  };
+  const isMotionOff = () => { try { return ga(docRoot(), 'data-ag-cs-motion') === 'off' || W.__agPrism?.getState?.()?.cfg?.motionLevel === 'off'; } catch (_) { return false; } };
   const getRafFn = () => (W.requestAnimationFrame ? W.requestAnimationFrame.bind(W) : typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null);
   const getCafFn = () => (W.cancelAnimationFrame ? W.cancelAnimationFrame.bind(W) : typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null);
   const canUseSmoothStream = () => Boolean(getRafFn()) && !isMotionOff();
-
   function clearPanelStreamState(panel) {
     if (!panel) return;
     const t = panelSettleTimers.get(panel);
-    if (t) {
-      clearTimeout(t);
-      panelSettleTimers.delete(panel);
-    }
-    panelStreamStates.delete(panel);
-    clearPanelHlItems(panel);
+    if (t) { clearTimeout(t); panelSettleTimers.delete(panel); }
+    panelStreamStates.delete(panel); clearPanelHlItems(panel);
   }
 
   function normalizeLangCode(raw) {
@@ -338,48 +251,30 @@
     if (/^fr(?:\b|-)/.test(s) || s === 'french') return 'fr';
     if (/^de(?:\b|-)/.test(s) || s === 'german') return 'de';
     if (/^tr(?:\b|-)/.test(s) || s === 'turkish' || s === 'türkçe') return 'tr';
-    if (/^en(?:\b|-)/.test(s) || s === 'english') return 'en';
-    return '';
+    return /^en(?:\b|-)/.test(s) || s === 'english' ? 'en' : '';
   }
-
   function resolveActiveLang(explicitLang) {
     const fromArg = normalizeLangCode(explicitLang);
     if (fromArg) return fromArg;
     const argIsAuto = typeof explicitLang === 'string' && explicitLang.trim().toLowerCase() === 'auto';
+    const navLang = () => normalizeLangCode((W && 'navigator' in W ? W.navigator : null)?.language || '');
     try {
       const rootEl = docRoot();
-      if (rootEl) {
-        const csLang = normalizeLangCode(ga(rootEl, 'data-ag-cs-lang')) || normalizeLangCode(ga(rootEl, 'data-ag-prism-lang'));
-        if (csLang) return csLang;
-      }
-      const rawStateLang = W.__agPrism?.getState?.()?.cfg?.language;
-      const stateLang = normalizeLangCode(rawStateLang);
+      const csLang = rootEl && (normalizeLangCode(ga(rootEl, 'data-ag-cs-lang')) || normalizeLangCode(ga(rootEl, 'data-ag-prism-lang')));
+      if (csLang) return csLang;
+      const rawStateLang = W.__agPrism?.getState?.()?.cfg?.language, stateLang = normalizeLangCode(rawStateLang);
       if (stateLang) return stateLang;
-      if (argIsAuto || (typeof rawStateLang === 'string' && rawStateLang.trim().toLowerCase() === 'auto')) {
-        const navObj = W && 'navigator' in W ? W.navigator : null;
-        return normalizeLangCode(navObj?.language || '') || 'en';
-      }
+      if (argIsAuto || (typeof rawStateLang === 'string' && rawStateLang.trim().toLowerCase() === 'auto')) return navLang() || 'en';
     } catch (_) {}
     if (currentLang) return currentLang;
-    try {
-      const navObj = W && 'navigator' in W ? W.navigator : null;
-      const navLang = normalizeLangCode(navObj?.language || '');
-      if (navLang) return navLang;
-    } catch (_) {}
+    try { const nl = navLang(); if (nl) return nl; } catch (_) {}
     return 'zh-CN';
   }
-
-  function getClientPack(explicitLang) {
-    return CLIENT_I18N[resolveActiveLang(explicitLang)] || CLIENT_I18N.en;
-  }
-
+  const getClientPack = (explicitLang) => CLIENT_I18N[resolveActiveLang(explicitLang)] || CLIENT_I18N.en;
   function isDocHiddenOrSleep() {
     try {
-      if (typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden')) return true;
-      const rootEl = docRoot();
-      if (rootEl && ga(rootEl, 'data-ag-prism-mode') === 'chat') return true;
-    } catch (_) {}
-    return false;
+      return Boolean((typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden')) || ga(docRoot(), 'data-ag-prism-mode') === 'chat');
+    } catch (_) { return false; }
   }
 
 function disconnectWaitPanelObserver(panel) {
@@ -900,11 +795,13 @@ trackedWaitPanels.delete(panel);
       if (resOrErr.offline) return 'offline';
       if (resOrErr.timeout) return 'timeout';
       if (resOrErr.code === 'MT_RATE_LIMITED' || resOrErr.reason === 'mt_ratelimit') return 'mt_ratelimit';
+      if (resOrErr.code === 'INSECURE_HTTP' || resOrErr.reason === 'insecure_http') return 'insecure_http';
     }
     const msg = String((resOrErr && (resOrErr.error || resOrErr.message)) || resOrErr || '');
     const isRate = /429|rate.?limit|too many requests/i.test(msg);
     if (isRate && (/machine\s*translate|free\s*mt|translate\.googleapis\.com|microsofttranslator|mt_ratelimit|\bgtx\b/i.test(msg) || (currentMode === 'machine' && !/\bAI\s+HTTP\b/i.test(msg)))) return 'mt_ratelimit';
     if (isRate || /quota/i.test(msg)) return 'ratelimit';
+    if (/allowInsecureHttp|plain(?:text)?\s*http|insecure[-_ ]?http/i.test(msg)) return 'insecure_http';
     if (/401|403|api.?key|unauthorized|forbidden|invalid.?key/i.test(msg)) return 'auth';
     if (/timed?\s*out|timeout/i.test(msg)) return 'timeout';
     if (/offline|disconnected/i.test(msg)) return 'offline';
@@ -912,8 +809,8 @@ trackedWaitPanels.delete(panel);
     return 'generic';
   }
 
-  const ERR_REASON_IDX = { proxy: 11, ratelimit: 12, mt_ratelimit: 23, auth: 13, timeout: 14, offline: 15, generic: 5 };
-  const BADGE_REASON_IDX = { proxy: 16, ratelimit: 17, mt_ratelimit: 24, auth: 18, timeout: 19, offline: 20, generic: 21 };
+  const ERR_REASON_IDX = { proxy: 11, ratelimit: 12, mt_ratelimit: 23, auth: 13, timeout: 14, offline: 15, insecure_http: 25, generic: 5 };
+  const BADGE_REASON_IDX = { proxy: 16, ratelimit: 17, mt_ratelimit: 24, auth: 18, timeout: 19, offline: 20, insecure_http: 26, generic: 21 };
   const getFailureErrorText = (reason, pack = getClientPack()) => pack[ERR_REASON_IDX[reason] || 5] || pack[5];
   const getTriggerBadgeText = (reason, pack = getClientPack()) => pack[BADGE_REASON_IDX[reason] || 21] || pack[21];
 

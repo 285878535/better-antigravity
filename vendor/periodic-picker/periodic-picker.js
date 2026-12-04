@@ -947,7 +947,7 @@
 
       function placeMiniBadgeInButton(btn, badge) {
         if (!btn || !badge) return;
-        var glyph = isFn(btn.querySelector) ? btn.querySelector('.ag-cs-model-glyph') : null;
+        var glyph = isFn(btn.querySelector) ? btn.querySelector('[data-testid="model-selector-icon"]') : null;
         if (glyph && glyph.parentNode === btn && isFn(btn.insertBefore)) {
           if (badge.parentNode !== btn || glyph.nextSibling !== badge) {
             if (glyph.nextSibling) btn.insertBefore(badge, glyph.nextSibling);

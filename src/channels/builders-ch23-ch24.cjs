@@ -14,6 +14,7 @@ const { DEFAULT_CONFIG, reconcileConfigAliases } = require('../config/schema.cjs
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
+const { tagChannelExpressionHash } = require('./channel-spec.cjs');
 
 const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..', '..');
 const STANDALONE_MEM_CACHE = new Map();
@@ -279,10 +280,11 @@ function wrapChannelRuntimeIife({
   cleanupOffArg,
   cleanupRemountArg,
   bootCfgJson,
+  codeHash,
   hashJson,
   minRuntime,
 }) {
-  return `(() => {
+  return tagChannelExpressionHash(`(() => {
   try {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
@@ -384,7 +386,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   } catch (err) {
     return { ok: false, status: 'error', channel: '${channelName}', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
   }
-})()`;
+})()`, codeHash);
 }
 
 function createCh23Ch24Builders({ rootDir = DEFAULT_ROOT_DIR, readConfig = null, bundleCache = null } = {}) {
@@ -451,6 +453,7 @@ function createCh23Ch24Builders({ rootDir = DEFAULT_ROOT_DIR, readConfig = null,
       cleanupOffArg: 'true',
       cleanupRemountArg: 'false',
       bootCfgJson: serializeJsonForEval(bootCfg),
+      codeHash,
       hashJson: serializeJsonForEval(codeHash),
       minRuntime,
     });
@@ -491,6 +494,7 @@ function createCh23Ch24Builders({ rootDir = DEFAULT_ROOT_DIR, readConfig = null,
       cleanupOffArg: '',
       cleanupRemountArg: '',
       bootCfgJson: serializeJsonForEval(bootCfg),
+      codeHash,
       hashJson: serializeJsonForEval(codeHash),
       minRuntime,
     });

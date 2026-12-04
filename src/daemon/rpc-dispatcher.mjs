@@ -188,6 +188,19 @@ async function handleMetricsBinding(rpc, entry, payload, executionContextId) {
   await sendFireAndForgetEval(entry.session, `window.__agPrismMetricsResolve && window.__agPrismMetricsResolve(${Number(reqId) | 0}, ${formatJsonArgForEval(result)})`, executionContextId);
 }
 
+function logThoughtFailure(rpc, action, res) {
+  if (res?.ok !== false || res?.cancelled) return;
+  const host = typeof rpc?.log === 'function' ? rpc : typeof rpc?.channelOrchestrator?.log === 'function' ? rpc.channelOrchestrator : typeof rpc?.updateStorageSubsystem?.log === 'function' ? rpc.updateStorageSubsystem : null;
+  if (!host) return;
+  const err = sanitizeSecretText(res.error || res.reason || res.code || 'unknown').replace(/\s+/g, ' ').slice(0, 160);
+  const now = typeof rpc._now === 'function' ? rpc._now() : Date.now();
+  const key = `${action}|${err}`, prev = rpc._thoughtErrLog;
+  if (prev && prev.key === key && now - prev.at < 15000) { prev.suppressed += 1; return; }
+  const sup = prev && prev.key === key && prev.suppressed > 0 ? ` (+${prev.suppressed} suppressed)` : '';
+  rpc._thoughtErrLog = { key, at: now, suppressed: 0 };
+  host.log(`[!] thought:${action} failed: ${err}${sup}`);
+}
+
 async function handleThoughtBinding(rpc, entry, payload, executionContextId) {
   if (typeof payload !== 'string' || payload.length > 131072) return;
   let parsed;
@@ -201,58 +214,29 @@ async function handleThoughtBinding(rpc, entry, payload, executionContextId) {
   try {
     const svc = await rpc.channelOrchestrator.ensureThoughtService();
     if (!svc) result = { ok: false, error: 'thought_service_unavailable' };
-    else if (action === 'get-config') {
-      result = svc.getSanitizedConfig();
-    } else if (action === 'save-config') {
-      result = svc.saveConfig(input);
-    } else if (action === 'get-cache') {
+    else if (action === 'get-config') result = svc.getSanitizedConfig();
+    else if (action === 'save-config') result = svc.saveConfig(input);
+    else if (action === 'get-cache') {
       if (typeof svc._ensureCacheLoadedAsync === 'function') await svc._ensureCacheLoadedAsync();
-      result = svc.getWarmCacheSnapshot(
-        Number(input.limit) > 0 ? Number(input.limit) : 40,
-        Number(input.maxChars) > 0 ? Number(input.maxChars) : 80000
-      );
+      result = svc.getWarmCacheSnapshot(Number(input.limit) > 0 ? Number(input.limit) : 40, Number(input.maxChars) > 0 ? Number(input.maxChars) : 80000);
     } else if (action === 'cache-stats') {
       if (typeof svc._ensureCacheLoadedAsync === 'function') await svc._ensureCacheLoadedAsync();
       result = svc.getCacheStats();
-    } else if (action === 'clear-cache') {
-      result = svc.clearCache();
-    } else if (action === 'cancel-translate') {
-      result = svc.cancelPending(
-        input.requestId !== undefined || input.key !== undefined ? input : parsed?.requestId ?? parsed?.key ?? input
-      );
-    } else if (action === 'fetch-models') {
-      result = await svc.fetchModels(input);
-    } else if (action === 'test-connection') {
-      result = await svc.testConnection(input);
-    } else if (action === 'diagnose') {
-      result = typeof svc.diagnose === 'function' ? await svc.diagnose(input) : { ok: false, error: 'diagnose_not_supported' };
-    } else if (action === 'translate-stream') {
+    } else if (action === 'clear-cache') result = svc.clearCache();
+    else if (action === 'cancel-translate') result = svc.cancelPending(input.requestId !== undefined || input.key !== undefined ? input : parsed?.requestId ?? parsed?.key ?? input);
+    else if (action === 'fetch-models') result = await svc.fetchModels(input);
+    else if (action === 'test-connection') result = await svc.testConnection(input);
+    else if (action === 'diagnose') result = typeof svc.diagnose === 'function' ? await svc.diagnose(input) : { ok: false, error: 'diagnose_not_supported' };
+    else if (action === 'translate-stream') {
       const THOUGHT_STREAM_FRAME_MS = 56;
-      let lastSent = '';
-      let pendingPartial = null;
-      let sendingPartial = false;
-      let lastFrameAt = 0;
-      let frameTimer = null;
-      let streamDone = false;
-      const clearFrameTimer = () => {
-        if (frameTimer !== null) {
-          rpc._clearTimeout(frameTimer);
-          frameTimer = null;
-        }
-      };
+      let lastSent = '', pendingPartial = null, sendingPartial = false, lastFrameAt = 0, frameTimer = null, streamDone = false;
+      const clearFrameTimer = () => { if (frameTimer !== null) { rpc._clearTimeout(frameTimer); frameTimer = null; } };
       const scheduleFlushPartial = () => {
         if (streamDone || sendingPartial || pendingPartial === null || !entry || entry.session.closed) return;
         const elapsed = lastFrameAt > 0 ? rpc._now() - lastFrameAt : THOUGHT_STREAM_FRAME_MS;
-        if (elapsed >= THOUGHT_STREAM_FRAME_MS) {
-          clearFrameTimer();
-          void flushPartial();
-          return;
-        }
+        if (elapsed >= THOUGHT_STREAM_FRAME_MS) { clearFrameTimer(); void flushPartial(); return; }
         if (frameTimer === null) {
-          frameTimer = rpc._setTimeout(() => {
-            frameTimer = null;
-            if (!streamDone && pendingPartial !== null) void flushPartial();
-          }, THOUGHT_STREAM_FRAME_MS - elapsed);
+          frameTimer = rpc._setTimeout(() => { frameTimer = null; if (!streamDone && pendingPartial !== null) void flushPartial(); }, THOUGHT_STREAM_FRAME_MS - elapsed);
           frameTimer?.unref?.();
         }
       };
@@ -272,12 +256,8 @@ async function handleThoughtBinding(rpc, entry, payload, executionContextId) {
               await sendFireAndForgetEval(entry.session, chunkExpr, executionContextId, 0, { rethrow: true });
               lastSent = target;
               lastFrameAt = rpc._now();
-            } catch {
-              lastSent = '';
-            }
-            if (pendingPartial !== null && !streamDone && rpc._now() - lastFrameAt < THOUGHT_STREAM_FRAME_MS) {
-              break;
-            }
+            } catch { lastSent = ''; }
+            if (pendingPartial !== null && !streamDone && rpc._now() - lastFrameAt < THOUGHT_STREAM_FRAME_MS) break;
           }
         } finally {
           sendingPartial = false;
@@ -286,53 +266,39 @@ async function handleThoughtBinding(rpc, entry, payload, executionContextId) {
       };
       try {
         result = await svc.translateThought({
-          text: input.text || '',
-          mode: input.mode || 'ai',
-          priority: Number(input.priority || 0),
-          requestId: input.requestId ? String(input.requestId) : '',
-          force: Boolean(input.force),
-          bypassCache: Boolean(input.bypassCache),
-          targetLang: input.targetLang || input.lang || '',
+          text: input.text || '', mode: input.mode || 'ai', priority: Number(input.priority || 0),
+          requestId: input.requestId ? String(input.requestId) : '', force: Boolean(input.force),
+          bypassCache: Boolean(input.bypassCache), targetLang: input.targetLang || input.lang || '',
           onPartial: (partialText) => {
             if (streamDone || !entry || entry.session.closed) return;
             pendingPartial = String(partialText || '');
             scheduleFlushPartial();
           },
         });
-      } finally {
-        streamDone = true;
-        pendingPartial = null;
-        clearFrameTimer();
-      }
+      } finally { streamDone = true; pendingPartial = null; clearFrameTimer(); }
     } else {
       result = { ok: false, error: `Unknown thought action: ${action}` };
     }
   } catch (err) {
     result = { ok: false, error: sanitizeSecretText(err?.message || err) };
   }
+  logThoughtFailure(rpc, action, result);
   const saved = action === 'save-config' && result?.ok;
   if (saved) refreshLlmCacheFromLegacy(rpc, rpc.getCdp?.()?.readConfig?.()?.features?.ai === false ? 'off' : undefined);
   if (!entry.session.closed) {
-    const safeId = Number(reqId) | 0;
-    const payloadExpr = formatJsonArgForEval(result);
-    const resolveExpr = `window.__agPrismThoughtResolve && window.__agPrismThoughtResolve(${safeId}, ${payloadExpr})`;
-    await sendFireAndForgetEval(entry.session, resolveExpr, executionContextId);
+    await sendFireAndForgetEval(entry.session, `window.__agPrismThoughtResolve && window.__agPrismThoughtResolve(${Number(reqId) | 0}, ${formatJsonArgForEval(result)})`, executionContextId);
   }
   if (saved) {
     const sync = "try { window.__agPrismSuggesterSettingsUi?.reloadProfiles?.(); window.__agPrismSuggester?.sync?.(); } catch {}";
-    const selfNotifyExpr = `(() => { ${sync} ${REFRESH_DOCK_AI} })()`;
-    const peerNotifyExpr = `(() => { ${sync} ${REFRESH_DOCK_AI} try { (document.getElementById?.('ag-cs-settings-sec') || document.getElementById?.('ag-prism-settings-sec'))?.__prismThoughtUiHandle?.reloadConfig?.(); } catch {} })()`;
-    const notifyTasks = [];
-    if (!entry.session.closed) {
-      notifyTasks.push(sendFireAndForgetEval(entry.session, selfNotifyExpr, executionContextId, 2000));
-    }
+    const selfExpr = `(() => { ${sync} ${REFRESH_DOCK_AI} })()`;
+    const peerExpr = `(() => { ${sync} ${REFRESH_DOCK_AI} try { (document.getElementById?.('ag-cs-settings-sec') || document.getElementById?.('ag-prism-settings-sec'))?.__prismThoughtUiHandle?.reloadConfig?.(); } catch {} })()`;
+    const tasks = entry.session.closed ? [] : [sendFireAndForgetEval(entry.session, selfExpr, executionContextId, 2000)];
     for (const other of rpc.sessionRegistry.sessions.values()) {
       if (!other || other === entry) continue;
       const target = resolveTrustedBroadcastContextId(other);
-      if (!target.ok) continue;
-      notifyTasks.push(sendFireAndForgetEval(other.session, peerNotifyExpr, target.contextId, 2000));
+      if (target.ok) tasks.push(sendFireAndForgetEval(other.session, peerExpr, target.contextId, 2000));
     }
-    if (notifyTasks.length > 0) await Promise.allSettled(notifyTasks);
+    if (tasks.length > 0) await Promise.allSettled(tasks);
   }
 }
 

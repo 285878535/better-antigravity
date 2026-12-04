@@ -124,7 +124,7 @@ export function createWeRecorder({
 
   async function startSceneRender({
     workshopId, projectJsonPath, properties = {}, width = 1920, height = 1080,
-    fps = 60, durationSec = 15, force = false, windowTitle,
+    fps = 60, durationSec = 15, force = false, windowTitle, x = -32000, y = -32000, edgePosition = false,
   } = {}) {
     const id = assertValidWorkshopId(workshopId);
     const cleanProps = sanitizePropertiesObject(properties);
@@ -187,7 +187,7 @@ export function createWeRecorder({
       let tmpPath = '';
       try {
         await execWeCommand(envInfo.weExe, buildOpenWallpaperArgs({
-          projectJsonPath: filePath, windowTitle: targetTitle, width: w, height: h, borderless: true, activate: false,
+          projectJsonPath: filePath, windowTitle: targetTitle, width: w, height: h, borderless: true, activate: false, x, y, edgePosition,
         }), { execFileImpl });
         if (renderCtrl.cancelled) throw new Error('cancelled');
 

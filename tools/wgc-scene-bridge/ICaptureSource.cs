@@ -9,6 +9,7 @@ internal interface ICaptureSource : IDisposable
     IntPtr CurrentHwnd { get; }
     bool IsPaused { get; }
     long FrameCounter { get; }
+    long LastFrameTick { get; }
     bool HasRealFrame { get; }
     IntPtr D3D11Device { get; }
     IntPtr D3D11Context { get; }

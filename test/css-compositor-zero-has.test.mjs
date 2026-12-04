@@ -226,12 +226,13 @@ test('2. All target animations use pure GPU compositor transform/opacity while p
   assert.equal(/@property\s+--_fa\b/.test(styleCss), false, 'style.css must remove @property --_fa');
   assert.equal(/var\(--_fa\)/.test(styleCss), false, 'style.css must remove all var(--_fa) references');
 
-  // Overview running breathing preserves 4s ease-in-out + isolated paint layer (0 will-change)
+  // Overview shell stays free of static idle will-change; running-only ::after promotes opacity to compositor
   const ovShellLine = styleCss.split('\n').find((l) => l.includes('& [data-ag-cs-overview-shell="1"]{')) || '';
   const ovBrLine = styleCss.split('\n').find((l) => l.includes('[data-ag-overview-running="1"]::after') && l.includes('ag-ov-br 4s ease-in-out infinite')) || '';
   assert.ok(ovShellLine.includes('isolation:isolate;'), 'overview shell must set isolation:isolate');
+  assert.equal(ovShellLine.includes('will-change'), false, 'idle overview shell must not declare static will-change');
   assert.ok(ovBrLine.includes('contain:paint;transform:translateZ(0);'), 'ag-ov-br::after must isolate paint & promote compositor layer');
-  assert.equal(ovBrLine.includes('will-change'), false, 'ag-ov-br::after must not declare static will-change');
+  assert.ok(ovBrLine.includes('will-change:opacity;'), 'running-only ag-ov-br::after must promote opacity to compositor');
 
   // Preserve default frosted-glass backdrop-filter (300Hz quality redline)
   assert.ok(styleCss.includes('backdrop-filter:blur(16px) saturate(140%)!important'), 'default frosted-glass backdrop-filter must remain intact');

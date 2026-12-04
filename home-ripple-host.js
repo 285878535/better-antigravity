@@ -8,7 +8,7 @@
   const HA = 'data-has-browser-hole', DHA = 'data-has-drawer-browser-hole', PMA = 'data-ag-cs-perf-mode', RZA = 'data-ag-cs-resizing';
   const CA = 'data-ag-cs-conv-ripple', HHA = 'data-ag-cs-conv-ripple-host', LA = 'data-conv-level', WB = 'data-ag-cs-win-blur';
   const PP_OPEN = 'data-ag-pp-open';
-  const SB = 'aside,[data-side-panel-body]', GCLS = 'ag-cs-brand-glow', GTID = 'onboarding-brand-glow', RCLS = 'ag-cs-ripple-canvas';
+  const SB = 'aside,[data-side-panel-body]', FG_CARD = '.surface-composer-card,.ag-cs-home-panel', GCLS = 'ag-cs-brand-glow', GTID = 'onboarding-brand-glow', RCLS = 'ag-cs-ripple-canvas';
   const CP = { subtle: [0.6, 0.4, 0.45, 0.55, 32, 340, 72, 196, 0.62, 0.28, 0.72], medium: [0.85, 0.75, 0.75, 0.82, 22, 270, 54, 215, 0.85, 0.34, 0.88], full: [1, 1, 1, 1, 16, 220, 42, 230, 1, 0.4, 1] };
   const isF = (v) => typeof v === 'function', isFin = Number.isFinite, ga = (e, k) => e?.getAttribute?.(k), T = (f) => { try { return f(); } catch {} }, gbr = (e) => e?.getBoundingClientRect?.();
   const ra = (e, k) => { if (e?.hasAttribute?.(k)) e.removeAttribute(k); }, hasH = (e) => ga(e, HA) === 'true' || ga(e, DHA) === 'true';
@@ -23,7 +23,7 @@
   const pAmb = (r) => G.__agPrismRipple?.parseAmbientScale ? G.__agPrismRipple.parseAmbientScale(r) : r == null || r === '' ? 1 : cl(+r > 1 ? +r / 100 : isFin(+r) ? +r : 1, 0, 1);
 
   function createHomeRippleController({ rippleCore: rc, isDestroyed: isD, isAllowed, isGlowAllowed, isConvAllowed, getConvLevel, isConvRunning, isDarkTheme, motionReduced: mRed, getMinFrameGapMs, getAmbientIntensity, getAccentTone, setAttrIfChanged: sa, onPointerPressMascot }) {
-  let rm = null, cHost = null, timer = 0, rRaf = 0, recT = 0, recRaf = 0, rzT = 0, mAt = 0, tideAt = 0, ro = null, unWin = null, syncMFn = null, strChk = null, refLv = null;
+  let rm = null, cHost = null, rRaf = 0, recT = 0, recRaf = 0, rzT = 0, mAt = 0, tideAt = 0, ro = null, unWin = null, syncMFn = null, strChk = null, refLv = null;
   const html = () => docOf()?.documentElement || null, rw = () => G.__agPrismRippleWorker || null, gH = (k) => ga(html(), k);
   const fAll = () => !!isAllowed(), gAll = () => (isF(isGlowAllowed) ? !!isGlowAllowed() : fAll());
   const pMode = () => String(html()?.dataset?.agCsPerfMode || gH(PMA) || '').trim().toLowerCase();
@@ -93,7 +93,7 @@
     };
   }
   const bindR = (el, m, add) => { const fn = add ? 'addEventListener' : 'removeEventListener', o = add ? { passive: true } : undefined; el[fn]('pointerdown', m.onPress, o); m.onMove && el[fn]('pointermove', m.onMove, o); m.onLeave && el[fn]('pointerleave', m.onLeave, o); };
-  const stopT = (m) => { timer = cT(timer); m.rafId = cAF(m.rafId); rRaf = cAF(rRaf); };
+  const stopT = (m) => { m.rafId = cAF(m.rafId); rRaf = cAF(rRaf); };
   const clrRec = () => { recT = cT(recT); recRaf = cAF(recRaf); };
   const detR = (m) => { if (m?.root) { bindR(m.root, m, false); m.root = null; } };
   const stopM = (m) => { stopT(m); clrRec(); rzT = cT(rzT); ro?.disconnect(); };
@@ -149,7 +149,7 @@
     const as = { x: 0, y: 0, active: false };
     mAt = nowOf(); tideAt = 0;
     let lx = null, ly = null, lsa = 0, lcma = 0, carry = 0, tok = null, cRect = null, cRectAt = 0, ignT = null, ignR = false, ignAt = 0;
-    let prev = mAt, lastDraw = 0, lastTs = 0, wanted = false, drawn = false, f1 = true, gZero = false;
+    let prev = mAt, lastDraw = 0, lastTs = 0, wanted = false, drawn = false, f1 = true, gZero = false, onFg = false;
     let wb = false, pw = 0, ph = 0, shrunk = false, fLost = false, gLost = false, recN = 0, aT = null, wSlp = 0, aWk = 0;
     let rzPend = false, lastLayAt = -1, lastPM = pMode(), wFail = false, fWFail = false;
 
@@ -314,13 +314,12 @@
 
     const SL = 'data-ripple-sleep';
     function enterIdleSleep() {
-      if (slp && !rid && !timer && !wanted && ga(host, SL) === '1') return;
+      if (slp && !rid && !wanted && ga(host, SL) === '1') return;
       stopT(st); rid = 0; wanted = false; wSlp = 1; setSlp(1); gl?.setPaused?.(true); sa(host, SL, '1');
     }
 
     const noRen = () => (!cv || isNo(fl)) && (!gc || isNo(gl));
     function wake(imm = false) {
-      timer = cT(timer);
       if (dead()) return;
       if (d.hidden) return reclaim();
       if (isC() && isCB()) return parkRipple();
@@ -341,15 +340,14 @@
       if (isC() && isCB()) return parkRipple();
       const str = isStr();
       if (str) as.active = false;
-      const still = mRed() || str, vsDt = lastTs > 0 && now > lastTs ? now - lastTs : now - lastDraw;
+      const still = mRed() || str, sameT = now === lastTs;
       lastTs = now;
       const amb = ambScale(), inI = !isC() && !still && amb > 0.001 && now - mAt < INTRO_MS;
       const rawGap = max(pGap(), +(getMinFrameGapMs?.() || 0) || 0);
-      const hiF = !still && (!isC() || st.convLevel === 'full') && (wv?.active?.() || (!isC() && tideAt > 0 && now - tideAt < 480) || (amb > 0.001 && as.active && lsa > 0 && now - lsa < IDLE_MS));
+      const hiF = !still && (!isC() || st.convLevel === 'full') && (wv?.active?.() || (!isC() && tideAt > 0 && now - tideAt < 480) || (amb > 0.001 && as.active && !onFg && lsa > 0 && now - lsa < IDLE_MS));
       const minGap = hiF ? (isC() ? max(16, rawGap) : rawGap) : max(33, rawGap);
       if (!still && drawn && !f1 && lastDraw > 0 && !hP() && ((minGap > 0 && now - lastDraw < minGap) || now <= lastDraw)) {
-        const rem = now <= lastDraw ? max(16, minGap) : minGap - (now - lastDraw);
-        if (isST() && (now <= lastDraw || rem > max(8, vsDt + 2))) { timer = cT(timer); timer = ST(() => { timer = 0; wake(); }, max(4, ceil(rem))); } else wake();
+        if (!(now <= lastDraw && sameT)) wake();
         return;
       }
       lastDraw = now;
@@ -389,7 +387,7 @@
     st.wake = wake; st.reclaim = reclaim;
     refLv = () => { f1 = true; invAll(); d.hidden ? reclaim() : wake(); };
     st.reattach = () => {
-      timer = cT(timer); clrRec(); rzT = cT(rzT); rzPend = false; fLost = gLost = false; recN = 0; prev = nowOf(); wSlp = 1; aWk = 0; wanted = false; f1 = true; as.active = false; lx = ly = cRect = ignT = null; carry = 0;
+      clrRec(); rzT = cT(rzT); rzPend = false; fLost = gLost = false; recN = 0; prev = nowOf(); wSlp = 1; aWk = 0; wanted = false; f1 = true; as.active = false; onFg = false; lx = ly = cRect = ignT = null; carry = 0;
       const runRe = () => { if (dead()) return; const pw0 = sw0, ph0 = sh0; layout(); if (cv && (sw0 !== pw0 || sh0 !== ph0 || isC())) updateCalm(); invAll(); wake(true); };
       if (!shrunk && hasDim() && !d.hidden && hasRaf()) { setRid(cAF(rid)); setRid(rAF(() => { setRid(0); runRe(); })); } else runRe();
     };
@@ -400,14 +398,24 @@
       if (!cv || mRed()) return;
       if (!isAB()) wb = false;
       if (hP() || isStr()) return;
-      const c = isC(), cp = c ? CP[st.convLevel] || CP.medium : null, nr = nowOf();
+      const c = isC(), cp = c ? CP[st.convLevel] || CP.medium : null, nr = nowOf(), t = ev.target;
       if (c) {
-        const t = ev.target;
         if (t !== ignT || nr - ignAt > 120) { ignT = t; ignR = isIgnC(t, false); ignAt = nr; }
         if (ignR) return;
-      }
+      } else if (t !== ignT || nr - ignAt > 120) { ignT = t; ignR = !!(t?.closest?.(FG_CARD)); ignAt = nr; }
       const r = rectAt(nr), x = ev.clientX - r.left, y = ev.clientY - r.top;
-      if (x < 0 || y < 0 || x > r.width || y > r.height) { lx = ly = null; carry = 0; if (as.active) { as.active = false; f1 = true; invNG(); wake(); } return; }
+      if (x < 0 || y < 0 || x > r.width || y > r.height) { lx = ly = null; carry = 0; onFg = false; if (as.active) { as.active = false; f1 = true; invNG(); wake(); } return; }
+      if (!c && ignR) {
+        onFg = true; lx = x; ly = y; carry = 0;
+        if (ambScale() > 0.001) {
+          const fresh = !as.active || slp;
+          if (fresh) { aWk = nr; if (slp) prev = nr; }
+          as.x = x; as.y = y; as.active = true;
+          if (fresh || nr - lsa >= 33) { lsa = nr; invNG(); wake(); }
+        } else if (wv.active()) { if (slp) prev = nr; fl.invalidate(); wake(); }
+        return;
+      }
+      onFg = false;
       if (!c || lcma === 0 || nr - lcma >= cp[4]) {
         if (lx !== null && ly !== null) {
           const dist = hypot(x - lx, y - ly), spd = dist / max(0.004, (nr - (c ? lcma : lsa)) / 1000), ms = cp ? cp[5] : 220, cs = cp ? cp[6] : 42;
@@ -420,7 +428,7 @@
       if (ambScale() > 0.001) { if (!as.active || slp) aWk = nr; as.x = x; as.y = y; as.active = true; if (slp) prev = nr; invNG(); wake(); }
       else if (wv.active()) { if (slp) prev = nr; fl.invalidate(); wake(); }
     };
-    st.onLeave = () => { lx = ly = ignT = null; carry = 0; if (as.active) { as.active = false; f1 = true; invNG(); wake(); } };
+    st.onLeave = () => { lx = ly = ignT = null; carry = 0; onFg = false; if (as.active) { as.active = false; f1 = true; invNG(); wake(); } };
     st.onPress = (ev) => {
       if (ev.button !== 0 || mRed() || ambScale() <= 0.001 || hP() || isStr()) return;
       const c = isC();

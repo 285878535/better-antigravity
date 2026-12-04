@@ -1296,7 +1296,7 @@ export class ThoughtTranslatorService {
     const apiKey = rawKey && !rawKey.includes('••••') ? rawKey : canReuseSavedKey ? saved.apiKey : '';
     const model = String(input.model || saved?.model || '').trim();
     const useProxy = input.useProxy !== undefined ? Boolean(input.useProxy) : saved?.useProxy !== false;
-    return { baseUrl, baseUrlError, apiKey, model, protocol, useProxy, store };
+    return { baseUrl, baseUrlError, apiKey, model, protocol, useProxy, allowInsecureHttp: allowHttp, store };
   }
 
   async _readResponseTextBounded(res, maxBytes = 4 * 1024 * 1024) {
@@ -1546,12 +1546,13 @@ export class ThoughtTranslatorService {
     });
   }
 
-  async _fetchViaProxy(urlStr, init = {}, proxyInfo, pinnedIp = '', unresolvedForProxy = false) {
+  async _fetchViaProxy(urlStr, init = {}, proxyInfo, pinnedIp = '', unresolvedForProxy = false, reqOpts = null) {
     try {
+      const allowHttp = reqOpts?.allowInsecureHttp !== undefined ? Boolean(reqOpts.allowInsecureHttp) : this._allowInsecureHttp;
       const res = await fetchViaProxy(urlStr, init, proxyInfo, {
         pinnedIp,
         unresolvedForProxy,
-        allowInsecureHttp: this._allowInsecureHttp,
+        allowInsecureHttp: allowHttp,
         allowPrivateIp: this._allowPrivateIp,
         dnsLookup: this._dnsLookup,
         tlsOptions: this._proxyTlsOptions,
@@ -1583,10 +1584,11 @@ export class ThoughtTranslatorService {
     return this.fetchImpl(url, safeInit);
   }
 
-  async _fetchPinnedDirect(targetUrl, init = {}, pinnedIp) {
+  async _fetchPinnedDirect(targetUrl, init = {}, pinnedIp, reqOpts = null) {
     try {
+      const allowHttp = reqOpts?.allowInsecureHttp !== undefined ? Boolean(reqOpts.allowInsecureHttp) : this._allowInsecureHttp;
       const res = await fetchPinnedDirect(targetUrl, init, pinnedIp, {
-        allowInsecureHttp: this._allowInsecureHttp,
+        allowInsecureHttp: allowHttp,
         allowPrivateIp: this._allowPrivateIp,
         tlsOptions: this._proxyTlsOptions,
         maxResponseBytes: MAX_STREAM_BYTES,
@@ -1597,8 +1599,9 @@ export class ThoughtTranslatorService {
     }
   }
 
-  async _request(url, init = {}, proxyOverride = null) {
+  async _request(url, init = {}, proxyOverride = null, reqOpts = null) {
     const safeInit = { ...(init && typeof init === 'object' ? init : {}), redirect: 'error' };
+    const allowHttp = reqOpts?.allowInsecureHttp !== undefined ? Boolean(reqOpts.allowInsecureHttp) : this._allowInsecureHttp;
     const proxy = !this._hasCustomFetch ? await this._resolveProxyForUrlAsync(url, proxyOverride) : null;
     const isSocks5h = Boolean(proxy && proxy.protocol === 'socks5h:');
     const isSocks5Plain = Boolean(proxy && proxy.protocol === 'socks5:');
@@ -1608,11 +1611,11 @@ export class ThoughtTranslatorService {
       allowUnresolvedForProxy: Boolean(proxy), allowPrivateIp: this._allowPrivateIp,
     });
     const pinnedIp = Array.isArray(safety?.resolvedAddresses) ? safety.resolvedAddresses[0] || '' : '';
-    if (proxy) return this._fetchViaProxy(url, safeInit, proxy, pinnedIp, Boolean(safety?.unresolvedForProxy));
+    if (proxy) return this._fetchViaProxy(url, safeInit, proxy, pinnedIp, Boolean(safety?.unresolvedForProxy), { allowInsecureHttp: allowHttp });
     const directPin = pinnedIp && !isExplicitLoopbackHost(safety.host)
       ? pinnedIp
       : (safety?.loopback && net.isIP(safety.host) === 0 ? '127.0.0.1' : '');
-    if (!this._hasCustomFetch && directPin) return this._fetchPinnedDirect(url, safeInit, directPin);
+    if (!this._hasCustomFetch && directPin) return this._fetchPinnedDirect(url, safeInit, directPin, { allowInsecureHttp: allowHttp });
     if (!this.fetchImpl) throw new Error('Fetch unavailable in runtime');
     return this.fetchImpl(url, safeInit);
   }
@@ -1820,9 +1823,10 @@ export class ThoughtTranslatorService {
     return s;
   }
 
-  async requestChatCompletion({ baseUrl, apiKey = '', protocol = 'openai-compat', model, messages = [], temperature = 0.2, maxTokens, signal = null, timeoutMs = 15000, extraBody = null, proxyOverride = null, maxResponseBytes = 4 * 1024 * 1024 } = {}) {
+  async requestChatCompletion({ baseUrl, apiKey = '', protocol = 'openai-compat', model, messages = [], temperature = 0.2, maxTokens, signal = null, timeoutMs = 15000, extraBody = null, proxyOverride = null, allowInsecureHttp = undefined, maxResponseBytes = 4 * 1024 * 1024 } = {}) {
     const proto = normalizeAiProtocol(protocol, baseUrl);
     const useExtra = proto === 'openai-compat' && Boolean(extraBody);
+    const reqOpts = allowInsecureHttp !== undefined ? { allowInsecureHttp: Boolean(allowInsecureHttp) } : null;
     let activeAbort = null;
     const clearAbort = () => { if (activeAbort) { activeAbort.cleanup(); activeAbort = null; } };
     const send = (incExtra) => {
@@ -1830,7 +1834,7 @@ export class ThoughtTranslatorService {
       const req = this._buildChatRequest({ baseUrl, apiKey, protocol: proto, model, messages, temperature, maxTokens, stream: false, extraBody: incExtra ? extraBody : null });
       let effSignal = signal;
       if (timeoutMs > 0) { activeAbort = composeAbortSignal(timeoutMs, signal); effSignal = activeAbort.signal; }
-      return this._request(req.url, { method: 'POST', headers: req.headers, redirect: 'error', body: JSON.stringify(req.body), signal: effSignal }, proxyOverride);
+      return this._request(req.url, { method: 'POST', headers: req.headers, redirect: 'error', body: JSON.stringify(req.body), signal: effSignal }, proxyOverride, reqOpts);
     };
     try {
       let res = await send(useExtra);
@@ -1850,7 +1854,7 @@ export class ThoughtTranslatorService {
   }
 
   async fetchModels(input = {}) {
-    const { baseUrl, baseUrlError, apiKey, protocol, useProxy } = this._resolveEffectiveCredentials(input);
+    const { baseUrl, baseUrlError, apiKey, protocol, useProxy, allowInsecureHttp } = this._resolveEffectiveCredentials(input);
     if (baseUrlError) return { ok: false, error: baseUrlError };
     const proxyCheck = this._extractProxyOverride(input);
     if (!proxyCheck.ok) return { ok: false, error: proxyCheck.error };
@@ -1861,7 +1865,7 @@ export class ThoughtTranslatorService {
     const t0 = Date.now();
     const reqTimeout = createManagedTimeoutSignal(12000);
     try {
-      const res = await this._request(req.url, { method: 'GET', headers: req.headers, redirect: 'error', signal: reqTimeout.signal }, effProxy);
+      const res = await this._request(req.url, { method: 'GET', headers: req.headers, redirect: 'error', signal: reqTimeout.signal }, effProxy, { allowInsecureHttp });
       const latencyMs = Date.now() - t0;
       const text = await this._readResponseTextBounded(res, 4 * 1024 * 1024);
       if (!res.ok) return { ok: false, status: res.status, latencyMs, error: `HTTP ${res.status}: ${redactSecrets(text.slice(0, 220), apiKey)}` };
@@ -1879,7 +1883,7 @@ export class ThoughtTranslatorService {
 
   async testConnection(input = {}) {
     const lang = this._resolveServiceLang(input);
-    const { baseUrl, baseUrlError, apiKey, model, protocol, useProxy } = this._resolveEffectiveCredentials(input);
+    const { baseUrl, baseUrlError, apiKey, model, protocol, useProxy, allowInsecureHttp } = this._resolveEffectiveCredentials(input);
     if (baseUrlError) return { ok: false, model, error: baseUrlError };
     const proxyCheck = this._extractProxyOverride(input);
     if (!proxyCheck.ok) return { ok: false, model, error: proxyCheck.error };
@@ -1896,6 +1900,7 @@ export class ThoughtTranslatorService {
         temperature: 0.2, maxTokens: 160, timeoutMs: 15000,
         extraBody: buildNoThinkingParams(model, baseUrl),
         proxyOverride: effProxy,
+        allowInsecureHttp,
       });
       const latencyMs = Date.now() - t0;
       if (!r.ok) {
@@ -1915,7 +1920,7 @@ export class ThoughtTranslatorService {
 
   async diagnose(input = {}) {
     const store = this.loadStore();
-    const { baseUrl, baseUrlError, apiKey, model, protocol, useProxy } = this._resolveEffectiveCredentials(input);
+    const { baseUrl, baseUrlError, apiKey, model, protocol, useProxy, allowInsecureHttp } = this._resolveEffectiveCredentials(input);
     const targetId = input.profileId || store.activeProfileId;
     const activeProf = store.profiles.find((p) => p.id === targetId) || store.profiles[0] || null;
     const keylessAllowed = Boolean(!baseUrlError && baseUrl && isKeylessAllowedEndpoint(baseUrl));
@@ -2061,6 +2066,7 @@ export class ThoughtTranslatorService {
     const classifyErrReason = (err) => {
       const msg = String(err?.message || err || '');
       if (err?.name === 'TimeoutError' || err?.name === 'AbortError' || /timed?\s*out|timeout|aborted/i.test(msg)) return 'timeout';
+      if (/allowInsecureHttp|plain(?:text)?\s*http|insecure[-_ ]?http/i.test(msg)) return 'insecure_http';
       if (/proxy|socks|tunnel|407/i.test(msg)) return 'proxy_error';
       return 'network_error';
     };
@@ -2085,7 +2091,8 @@ export class ThoughtTranslatorService {
           const res = await this._request(
             modelReq.url,
             { method: 'GET', headers: modelReq.headers, redirect: 'error', signal: reqTimeout.signal },
-            effectiveProxyOverride
+            effectiveProxyOverride,
+            { allowInsecureHttp }
           );
           const latencyMs = Date.now() - t0;
           if (res.ok) {
@@ -2599,7 +2606,7 @@ export class ThoughtTranslatorService {
   async translateAiStream(rawText, onPartial, abortSignal = null, targetLang = 'zh-CN') {
     const tl = normalizeTargetLang(targetLang);
     const store = this.loadStore();
-    const { baseUrl, baseUrlError, apiKey, model, protocol, useProxy } = this._resolveEffectiveCredentials({});
+    const { baseUrl, baseUrlError, apiKey, model, protocol, useProxy, allowInsecureHttp } = this._resolveEffectiveCredentials({});
     if (baseUrlError) {
       throw new Error(baseUrlError);
     }
@@ -2657,7 +2664,7 @@ export class ThoughtTranslatorService {
         redirect: 'error',
         body: JSON.stringify(req.body),
         signal: activeAbort.signal,
-      }, useProxy === false ? { proxyMode: 'direct' } : null);
+      }, useProxy === false ? { proxyMode: 'direct' } : null, { allowInsecureHttp });
     };
 
     const noThinkKey = noThinkParams ? `${baseUrl}|${model}` : '';
@@ -2835,7 +2842,7 @@ export class ThoughtTranslatorService {
 
     await this._ensureCacheLoadedAsync();
     const startCacheEpoch = this._cacheEpoch;
-    const { baseUrl, baseUrlError, apiKey, model, protocol, useProxy, store } = this._resolveEffectiveCredentials({});
+    const { baseUrl, baseUrlError, apiKey, model, protocol, useProxy, allowInsecureHttp, store } = this._resolveEffectiveCredentials({});
     const resolvedMode = mode === 'machine' ? 'machine' : 'ai';
     const allowEmptyKey = !baseUrlError && isKeylessAllowedEndpoint(baseUrl);
     const willFallbackMachine = resolvedMode === 'ai' && (Boolean(baseUrlError) || (!apiKey && !allowEmptyKey) || !model);
@@ -2959,6 +2966,7 @@ export class ThoughtTranslatorService {
             timeoutMs: 30000,
             extraBody: buildNoThinkingParams(model, baseUrl),
             proxyOverride: useProxy === false ? { proxyMode: 'direct' } : null,
+            allowInsecureHttp,
           });
           if (!r.ok) throw new Error(r.status ? `AI ${r.error}` : r.error);
           const parsedLines = this._parseNumberedBatchLines(stripThinkTagsAndQuotes(r.text), pendingList.length);

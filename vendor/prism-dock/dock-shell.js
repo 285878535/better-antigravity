@@ -66,7 +66,7 @@ function createDockShell(io={}){
  const chkD=(go)=>{const tab=S[AT],ds=aDG(tab);if(!ds.length){go?.();return!0;}const sv=ds.filter((g)=>iF(g?.save)),drop=(cl)=>{dG.delete(tab);cl?.();go?.();},b={title:t('dirtyLeaveTitle'),body:t('dirtyLeaveDesc')};oM(sv.length?{...b,actions:[{label:t('dirtyLeaveStay'),onClick:(cl)=>cl?.()},{label:t('dirtyLeaveDiscard'),danger:!0,onClick:drop},{label:t('aiSaveAndLeave'),primary:!0,onClick:async(cl)=>{for(const g of sv)if(!(await g.save()))return!1;drop(cl);return!0;}}]}:{...b,confirmText:t('dirtyLeaveDiscard'),cancelText:t('dirtyLeaveStay'),danger:!0,onConfirm:()=>{drop();return!0;}});return!1;};
  const cQT=()=>{qDebT=cTm(qDebT);},clrQ=()=>{cQT();kbIdx=-1;S[SQ]='';mem.lastSearchQuery='';if(qEl)qEl.value='';if(cBtn)cBtn.hidden=!0;};
  const sS=()=>{if(inSS||dead)return;const s=gSt();if(!iF(s?.syncFromShell))return;inSS=1;try{ok(()=>s.syncFromShell({config:S.config,themeOverride:S.config.themeOverride,resolvedTheme:S.theme,lang:S.lang}));}finally{inSS=0;}};
- const aCfg=(r,auth=!0,bEp=-1,frc=!1)=>{if(!iO(r))return null;const n=nPt(r),out={};for(const[k,v]of E(n)){if(auth&&((bEp>=0&&(kEp.get(k)||0)>bEp)||(!frc&&kPd.has(k))))continue;S.config[k]=v;out[k]=v;if(auth){lCfg[k]=v;if(frc&&kPd.has(k)){kPd.delete(k);kEp.set(k,ep);}}}if(PK in out)S.pinned=!!out[PK];K(out).length&&sS();return out;};
+ const aCfg=(r,auth=!0,bEp=-1,frc=!1)=>{if(!iO(r))return null;const n=nPt(r),out={},eq=hm?.eqCfg||B.eqVal;for(const[k,v]of E(n)){if(k[0]==='_'&&k[1]==='_')continue;if(auth&&((bEp>=0&&(kEp.get(k)||0)>bEp)||(!frc&&kPd.has(k))))continue;const ch=!eq(S.config[k],v);if(ch)S.config[k]=v;if(auth){lCfg[k]=v;if(frc&&kPd.has(k)){kPd.delete(k);kEp.set(k,ep);}}if(ch)out[k]=v;}if(PK in out)S.pinned=!!out[PK];K(out).length&&sS();return out;};
  const gMod=()=>hm?.collectMods?hm.collectMods(S,dfc,SKM,gSt()):[];
  const clrFR=()=>{if(fRT){tT.delete(fRT);fRT=cTm(fRT);}};
  const cTb=()=>{clrFR();main?.querySelectorAll?.(`[${TI}="prism-wp-we-slot"]`)?.forEach?.((n)=>{const d=n.__agWePropsDispose;if(d){n.__agWePropsDispose=0;ok(d);}});while(clns.length)ok(()=>clns.pop()());clrT(gT);dock?.classList?.remove?.('is-ghosting','has-ghost-anchor');};
@@ -76,7 +76,7 @@ function createDockShell(io={}){
  const tipEv=(gB0,gL)=>({onPointerenter:()=>sTip(gB0(),gL()),onPointerleave:hTip,onFocus:()=>sTip(gB0(),gL()),onBlur:hTip});
  const qA=(f,c)=>c?ok(()=>(iF(W?.cancelAnimationFrame)?W.cancelAnimationFrame:clearTimeout)(f)):(iF(W?.requestAnimationFrame)?W.requestAnimationFrame(f):sT(f,16));
  const eTC=()=>{if(dead||!D)return;let s=D.getElementById?.(TRIG_CSS_ID);if(!s){s=el('style',{id:TRIG_CSS_ID,'data-ag-owned':'1'});(D.head||D.documentElement)?.appendChild?.(s);}if(s.textContent!==TRIG_CSS)s.textContent=TRIG_CSS;};
- const R={W,D,B,S,io,ALL_TABS:TABS,h:0,sc:0,pB:0,tC:0,d:0,el:0,dv,bt,ic,t,tabLbl,hidSet:hSet,gMod,clrQ,reenable,switchTab:swT,setPinned:sPn,shErr,empty,reg,qA,eTC,sS,pC:pCf,cW,cD,ts:toast,gS:gSt,uH:()=>uH(),dr:(o)=>draw(o),tg:(o)=>toggle(o),isD,gB,gT:getTh,isO:iO,yn,ok,ra,oA:(n,k,v)=>(v?sa(n,k,v):ra(n,k)),tC0:tog,wO:isWpOn};
+ const R={W,D,B,S,io,ALL_TABS:TABS,h:0,sc:0,pB:0,tC:0,d:0,el:0,m:0,sr:0,dv,bt,ic,t,tabLbl,hidSet:hSet,gMod,clrQ,reenable,switchTab:swT,setPinned:sPn,shErr,empty,reg,qA,eTC,sS,aCfg,sAT,pC:pCf,cW,cD,ts:toast,gS:gSt,uH:()=>uH(),css:()=>css(),dPr:()=>dPr(),init:()=>init(),dr:(o)=>draw(o),tg:(o)=>toggle(o),isD,gB,gT:getTh,isO:iO,yn,ok,ra,oA:(n,k,v)=>(v?sa(n,k,v):ra(n,k)),tC0:tog,wO:isWpOn};
  const ht=R.ht=hm?.createDockHostTrigger?hm.createDockHostTrigger(R):/* CH20_ELIDE_START */(()=>{let b=0;const P='ag-prism-overlay-portal',p=()=>D.getElementById?.(P)||qs(D,'#'+P)||(D?.body?D.body.appendChild(el('div',{id:P})):0),lay=()=>{if(!host||!D)return;const a=S.pinned&&(qs(D,`[${TI}="aux-pane-split"]`)||qs(D,`[${TI}="overview-panel-host"]`)?.parentNode),r=a||p()||D.body,y=a?'pinned':'overlay';S.layout=y;sa(host,'data-dock-layout',y);r&&host.parentNode!==r&&r.appendChild(host);},thm=()=>{S.theme=isWpOn(D)?'dark':(S.config.themeOverride==='light'?'light':'dark');host&&sas(host,{'data-theme':S.theme,[OPEN]:S.open?'1':'0'});},trig=()=>{const w=qs(D,`[${TI}="pane-titlebar-toolbar"]`);if(!dead&&w){if(!b)b=bt('ag-prism-dock-trigger',{[TI]:'ag-prism-dock-trigger','data-ag-no-i18n':'1',onClick:()=>toggle()},ic('prism',18));const o=qs(w,`[${TI}="toggle-overview-panel"]`);o&&o.parentNode===w?w.insertBefore(b,o):w.appendChild(b);return 1;}};return{syncInset:()=>36,lay,thm,setThemeMode:m=>{const nx=m==='toggle'?(S.theme==='dark'?'light':'dark'):m;if(isWpOn(D)&&nx==='light'){const h=D?.documentElement;ra(h,'data-ag-prism-wallpaper');ra(h,'data-ag-wp-live');void cW('save-config',{enabled:!1});}pCf({themeOverride:nx});},onThemeSwitch:thm,trig,bindObservers:trig,getTriggerBtn:()=>b,destroy:()=>ok(()=>b?.remove?.())};})()/* CH20_ELIDE_END */;
  const css=()=>{if(!sty)return;const x=gf('__agPrismDockCssText',W),n=iS(x)?x:iCss||FB_CSS;if(sty.textContent!==n)sty.textContent=n;};
  const uH=()=>{const hid=sAT(),tB=ht.getTriggerBtn();sa(dock,'data-active-tab',S[AT]);if(tit)tit.textContent=tabLbl(S[AT])||t('dockTitle');for(const[b,k]of[[thB,'actToggleTheme'],[pkB,'actPeek'],[clB,'actClose'],[tB,'dockTriggerTooltip']])b&&lbl(b,t(k));if(thB&&IC){const p=qs(thB,'path');p&&sa(p,'d',IC[S.theme==='light'?'sun':'theme']);}if(qEl){const ph=t('searchPlaceholder');qEl.placeholder=ph;sa(qEl,AL,ph);}if(cBtn){cBtn.hidden=!S[SQ];sa(cBtn,AL,t('searchClear'));}const n=gMod().length;S.modifiedCount=n;if(mPill){const l=t('modifiedPill',{n});mPill.textContent=l;sas(mPill,{'data-count':n,title:l,[AL]:l,[AP]:yn(S[MO])});tog(mPill,ACT,S[MO]);tog(mPill,'has-modified',n>0);tog(mPill,'is-hidden',n===0);}for(const[id,b]of rBtns.entries()){const isHid=!CTB.has(id)&&hid.has(id);b.hidden=isHid;tog(b,'is-hidden-module',isHid);const on=!S[SQ].trim()&&!S[MO]&&S[AT]===id;tog(b,ACT,on);sas(b,{'aria-selected':yn(on),[AL]:tabLbl(id)});}sa(addB,AL,t('railAddTooltip'));};
@@ -92,9 +92,8 @@ function createDockShell(io={}){
  const stlP=(e,r)=>{const{ep:qEp,keys,prev,ap,o}=e,rc=iO(r?.config)?nPt(r.config):null,okR=!!(r&&r.ok!==!1),upd={};let any=0;for(const k of keys){if(kEp.get(k)!==qEp)continue;if(kPd.get(k)===qEp)kPd.delete(k);const has=rc&&(k in rc),v=has?rc[k]:(okR?ap[k]:(k in lCfg?lCfg[k]:prev[k]));if(okR||has)lCfg[k]=v;if(!okR||(has&&!B.eqVal(S.config[k],v))){upd[k]=v;any=1;}}if(okR&&rc)aCfg(rc,!0,qEp,!1);if(any){aCfg(upd,!1);if(okR||o?.syncHost!==!1)sH(upd);chr();ht.syncWidth?.();dPr();if(!okR&&!r?.silent)shErr((r?.humanError||r?.code||r?.error||r?.offline||r?.timeout)?r:{code:'config_write_failed'});}if(!okR)aFl();};
  const errO=(e)=>({ok:!1,error:St(e?.message||e||'config_write_failed')}),finId=(id,r)=>{const e=pSet.get(+id);if(!e)return 0;pSet.delete(+id);if(e.t)e.t=cTm(e.t);stlP(e,r);return 1;},onSettingRes=(id,res)=>finId(id,res)?!0:(pSR?ok(()=>pSR(id,res)):!1);
  const hasDB=()=>iF(W?.__agPrismDockCall)||(iF(W?.__agPrismDockBridge?.call)&&(!iF(W.__agPrismDockBridge.isOnline)||W.__agPrismDockBridge.isOnline()));
- const normWp=(r)=>iO(r.config)?{...r,...r.config,config:r.config,...(iO(r.steam)?{steam:r.steam}:null),...(iO(r.slots)?{slots:r.slots}:null)}:r;
- const hydCfg=()=>{if(cfgHyd||!hasDB())return;cfgHyd=1;const bEp=ep;void B.callDock('get-state',{},W).then((r)=>{if(!dead&&r&&r.ok!==!1&&iO(r.config)){const u=aCfg(r.config,!0,bEp,!1);if(u&&K(u).length){sAT();chr();ht.syncWidth?.();dPr();}}}).catch(()=>{}).finally(()=>{cfgHyd=0;});};
- const hydWp=()=>{const st0=gSt();if(wpHyd||cHd().has('wallpaper')||!st0||!iF(W?.__agPrismWallpaperCall))return;wpHyd=1;void cW('get-state',{}).then((r)=>{if(!dead&&r&&r.ok!==!1){const w=st0.setWallpaperState?.(normWp(r));w&&(S.wallpaper=w);uH();S[AT]==='wallpaper'&&dPr();}}).catch(()=>{}).finally(()=>{wpHyd=0;});};
+ const hydCfg=()=>{if(cfgHyd||!hasDB())return;cfgHyd=1;const bEp=ep;void B.callDock('get-state',{},W).then((r)=>{if(!dead&&r&&r.ok!==!1&&iO(r.config))hm?.hydCfg?.(R,r.config,bEp);}).catch(()=>{}).finally(()=>{cfgHyd=0;});};
+ const hydWp=()=>{if(wpHyd||cHd().has('wallpaper')||!gSt()||!iF(W?.__agPrismWallpaperCall))return;wpHyd=1;void cW('get-state',{}).then((r)=>{if(!dead&&r&&r.ok!==!1)hm?.hydWp?.(R,r);}).catch(()=>{}).finally(()=>{wpHyd=0;});};
  function pCf(p,o={}){
   if(!iO(p))return;const ap=nPt(p),ks=K(p),keys=K(ap);if(!keys.length)return;
   const prev={};for(const k of keys)prev[k]=S.config[k];
@@ -122,7 +121,7 @@ function createDockShell(io={}){
  const bUi=()=>{
   if(mnt||!D)return;if(!el)el=B.createEl(D);R.el=el;
   host=R.h=el('div',{'data-ag-owned':'1','data-ag-no-i18n':'1','data-ag-prism-ui':'1',[TI]:'ag-prism-dock-host','data-dock-layout':'overlay',[OPEN]:'0'});
-  sr=iF(host.attachShadow)?host.attachShadow({mode:'open'}):host;sty=el('style',{'data-ag-prism-dock-style':'1'});css();sr.appendChild(sty);
+  sr=R.sr=iF(host.attachShadow)?host.attachShadow({mode:'open'}):host;sty=el('style',{'data-ag-prism-dock-style':'1'});css();sr.appendChild(sty);
   scrim=R.sc=el('div',{class:`dock-backdrop-scrim ${CL}`,onClick:()=>S.open&&S.layout!=='pinned'&&rCl()});tit=el('h2',{class:'dock-title'},t('dockTitle'));
   const mkH=(a,i,x,c='head-btn')=>bt(c,{'data-dock-action':a,...x},ic(i,15));
   thB=mkH('theme',S.theme==='light'?'sun':'theme',{onClick:()=>ht.setThemeMode('toggle')});
@@ -135,7 +134,7 @@ function createDockShell(io={}){
   cBtn=bt('dock-search-clear',{hidden:!0,onClick:()=>{clrQ();oFl();ok(()=>qEl.focus());}},ic('close',12));
   mPill=bt('modified-pill is-hidden',{[AP]:'false',onClick:()=>{const go=()=>{S[MO]=!S[MO];oFl();};!S[MO]&&isD()?chkD(go):go();}},'0');
   const hd=dv('dock-head',dv('dock-head-top',tit,dv('dock-head-actions',thB,pnB,pkB,clB)),dv('dock-search-wrap',ic('search',14),qEl,cBtn,mPill));
-  main=el('div',{class:'dock-main',role:'tabpanel'});tip=el('div',{class:'rail-tooltip',role:'tooltip',hidden:!0});
+  main=R.m=el('div',{class:'dock-main',role:'tabpanel'});tip=el('div',{class:'rail-tooltip',role:'tooltip',hidden:!0});
   const topG=dv('rail-top-group'),botG=dv('rail-bottom-group');
   rail=el('nav',{class:'dock-rail',role:'tablist'},topG,botG,tip);rBtns.clear();
   for(const id of TABS){const b=bt('rail-btn',{role:'tab','data-tab':id,onClick:()=>{hTip();swT(id);},...tipEv(()=>b,()=>tabLbl(id))},ic(id,17));rBtns.set(id,b);topG.appendChild(b);}
@@ -186,7 +185,7 @@ function createDockShell(io={}){
  }
  const toggle=(o)=>(S.open?rCl():open(o));
  function sPn(p,o={}){const nx=!!p;if(o.persist!==!1)pCf({[PK]:nx},{rerender:!1});else{S.pinned=nx;S.config[PK]=nx;if(!kPd.has(PK))lCfg[PK]=nx;sS();mnt&&ht.lay();}return S.layout;}
- function sync(cfg,wpState){if(dead)return!1;iO(cfg)&&aCfg(cfg);if(iO(wpState)){const w=gSt()?.setWallpaperState?.(normWp(wpState));w&&(S.wallpaper=w);}if(!init())return!1;css();chr();ht.syncWidth?.();ht.trig();dPr();return!0;}
+ function sync(c,w){return dead?!1:(hm?.syncShell?hm.syncShell(R,c,w):(iO(c)&&aCfg(c),init()&&(css(),chr(),ht.trig(),dPr(),!0)));}
  const getState=()=>({...S,hiddenTabs:[...S.hiddenTabs],destroyed:dead,config:{...S.config}});
  function destroy(){
   if(dead)return;close({immediate:!0,restoreFocus:!1});dead=R.d=1;cCT();cQT();clrFR();
@@ -195,7 +194,7 @@ function createDockShell(io={}){
   if(W&&W.__agPrismSettingResolve===onSettingRes)ok(()=>{if(pSR)W.__agPrismSettingResolve=pSR;else delete W.__agPrismSettingResolve;});
   clrT(tT);ht.destroy();bound&&setEv(0);B.disposeWindowRpcs?.(W);
   for(const x of[G,W])ok(()=>{if(x?.__agPrismDockShuttle===shuttle)delete x.__agPrismDockShuttle;});
-  ok(()=>{thC?.dispose?.();thC=R.tC=0;host?.remove?.();});host=sr=R.h=R.sc=R.pB=0;mnt=0;
+  ok(()=>{thC?.dispose?.();thC=R.tC=0;host?.remove?.();});host=sr=main=R.h=R.sc=R.pB=R.m=R.sr=0;mnt=0;
  }
  D&&init();
  return{open,close,toggle,setPinned:sPn,switchTab:swT,sync,destroy,getState,registerDirtyGuard:regDG,checkDirtyLeave:chkD,shuttle,__prismCodeHash:St(G.__agPrismDockCodeHash||''),createDockShell};

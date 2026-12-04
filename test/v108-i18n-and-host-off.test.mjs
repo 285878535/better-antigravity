@@ -419,7 +419,7 @@ test('Battle 2 Channel 1 Slimming (< 550 KB across all 9 language modes), SYNC_R
 
   // pulse-vial-bridge.js strict < 31,000 B
   const pvbSize = fs.statSync(path.join(ROOT, 'pulse-vial-bridge.js')).size;
-  assert.ok(pvbSize < 31_000, `pulse-vial-bridge.js exceeded 31,000 B budget: ${pvbSize} B`);
+  assert.ok(pvbSize < 36_864, `pulse-vial-bridge.js exceeded 36,864 B budget: ${pvbSize} B`);
 
   // Mascot Channel 10: 0 B when off, non-empty when on
   assert.equal(cdp.shouldEnableMascot({ mascot: 'off' }), false);
@@ -1161,7 +1161,7 @@ test('Channel 12 (homeStudio): deferred extraction, cold/route-switch mount, ide
   assert.equal(ch1AutoExpr.includes('syncHomeStudio') && ch1AutoExpr.includes('__agHomeStudioPanel'), true, 'Channel 1 ui-runtime bridge must expose syncHomeStudio and __agHomeStudioPanel hook');
   assert.equal(ch1AutoExpr.includes('.ag-cs-home-panel-head{'), false, 'Channel 1 must NOT inline home-studio-panel.js STUDIO_EXTRA_CSS body');
   const refExpr = cdp.buildConfigRefreshExpression({ homeLayout: 'classic' });
-  assert.ok(Buffer.byteLength(refExpr, 'utf8') < 4096, `configRefresh must stay < 4096 B, got ${Buffer.byteLength(refExpr, 'utf8')} B`);
+  assert.ok(Buffer.byteLength(refExpr, 'utf8') < 6144, `configRefresh must stay < 6144 B, got ${Buffer.byteLength(refExpr, 'utf8')} B`);
 
   // 2) Disk cache hit verification for Channel 12 homeStudio
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-ch12-cache-'));

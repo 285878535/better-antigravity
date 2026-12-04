@@ -24,6 +24,7 @@ const {
 } = require('../compiler/js-string-pool.cjs');
 const { packDeflateBase91Expr } = require('../compiler/pack-deflate-b91.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
+const { tagChannelExpressionHash } = require('./channel-spec.cjs');
 const { buildMascotStageBundleExpression } = require('./builders-prism-dock.cjs');
 const { createVisualAccentsBuilder } = require('./builder-visual-accents.cjs');
 
@@ -107,7 +108,7 @@ function createAddonChannelBuilders({ rootDir, readConfig, readProjectPartitions
     const bootCfgJson = serializeJsonForEval(bootCfg);
     const hashJson = serializeJsonForEval(codeHash);
 
-    return `(() => {
+    return tagChannelExpressionHash(`(() => {
   try {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
@@ -206,7 +207,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   } catch (err) {
     return { ok: false, status: 'error', channel: 'thought', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
   }
-  })()`;
+  })()`, codeHash);
   }
 
   function readCompiledSettingsChannelAssets(opts = null) {
@@ -290,7 +291,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       return '';
     }
     const hashJson = serializeJsonForEval(codeHash);
-    return `(() => {
+    return tagChannelExpressionHash(`(() => {
   try {
     try {
       if (window.self !== window.top) return { ok: false, status: 'skipped-subframe' };
@@ -301,7 +302,9 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const existingPanel = globalThis.__agPrismSettingsPanel || window.__agPrismSettingsPanel;
     const existingLoc = globalThis.__agCsLocales || window.__agCsLocales;
     if (existingPanel && existingPanel.__prismCodeHash === targetHash && existingLoc && existingLoc.__isFullLocales) {
-      try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {}
+      if (!document.getElementById?.('ag-cs-settings-sec')) {
+        try { (window.__agPrism || window.__agClaudeStyle)?.sync?.(); } catch {}
+      }
       return { ok: true, reused: true, codeHash: targetHash };
     }
     try {
@@ -335,7 +338,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   } catch (err) {
     return { ok: false, status: 'error', channel: 'settings', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
   }
-  })()`;
+  })()`, codeHash);
   }
 
   function shouldEnableMascot(config = null) {
@@ -428,7 +431,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   const MASCOT_WRAPPER_TPL = (
     '(()=>{' +
     minifySingleSource(
-      `try{const w=window,g=globalThis,d=document,p=()=>w.__agPrism||w.__agClaudeStyle;try{if(w.self!==w.top)return{ok:!1,status:'skipped-subframe'}}catch{return{ok:!1,status:'skipped-subframe'}}try{const c=p()?.getState?.()?.cfg;if(c&&(c.mascot==='off'||c.mascot===!1||c.features?.mascot===!1)){try{(w.__agPrismMascotHop||g.__agPrismMascotHop)?.dispose?.()}catch{}try{w.__agDualMascotRig?.dispose?.()}catch{}try{p()?.sync?.()}catch{}try{d.getElementById?.('ag-prism-mascot-hop-style')?.remove?.()}catch{}try{d.querySelectorAll?.('.ag-cs-crab, .ag-cs-dual-stage, .ag-cs-crab-stage, .ag-cs-mascot-stage, .ag-v2-mascot-stage, .ag-v2-habitat-prop, .ag-prism-mascot-hop-layer').forEach(n=>{try{n.__agMascotApi?.dispose?.()}catch{}n.remove?.()})}catch{}try{d.querySelectorAll?.('[data-ag-cs-crab-anchor]').forEach(n=>n.removeAttribute?.('data-ag-cs-crab-anchor'))}catch{}try{d.documentElement?.removeAttribute?.('data-ag-cs-has-crab');d.documentElement?.removeAttribute?.('data-ag-cs-mascot-drag')}catch{}try{delete w.__agDualMascotRig;delete g.__agDualMascotRig;delete w.__agPrismMascotArt;delete g.__agPrismMascotArt;delete w.__agPrismMascotHop;delete g.__agPrismMascotHop}catch{}return{ok:!0,status:'off',skippedByLiveCfg:!0}}}catch{}const tH=__TH__,ex=g.__agDualMascotRig||w.__agDualMascotRig;if(ex&&ex.__prismCodeHash===tH){try{p()?.sync?.()}catch{}return{ok:!0,reused:!0,codeHash:tH}}__RT__;try{const m=g.__agDualMascotRig||w.__agDualMascotRig;if(m&&typeof m==='object'){m.__prismCodeHash=tH;w.__agDualMascotRig=m}}catch{}try{p()?.sync?.()}catch{}return{ok:!0,codeHash:tH}}catch(err){return __ERR__(err)}`,
+      `try{const w=window,g=globalThis,d=document,p=()=>w.__agPrism||w.__agClaudeStyle;try{if(w.self!==w.top)return{ok:!1,status:'skipped-subframe'}}catch{return{ok:!1,status:'skipped-subframe'}}try{const c=p()?.getState?.()?.cfg;if(c&&(c.mascot==='off'||c.mascot===!1||c.features?.mascot===!1)){try{(w.__agPrismMascotHop||g.__agPrismMascotHop)?.dispose?.()}catch{}try{w.__agDualMascotRig?.dispose?.()}catch{}try{p()?.sync?.()}catch{}try{d.getElementById?.('ag-prism-mascot-hop-style')?.remove?.()}catch{}try{d.querySelectorAll?.('.ag-cs-crab, .ag-cs-dual-stage, .ag-cs-crab-stage, .ag-cs-mascot-stage, .ag-v2-mascot-stage, .ag-v2-habitat-prop, .ag-prism-mascot-hop-layer').forEach(n=>{try{n.__agMascotApi?.dispose?.()}catch{}n.remove?.()})}catch{}try{d.querySelectorAll?.('[data-ag-cs-crab-anchor]').forEach(n=>n.removeAttribute?.('data-ag-cs-crab-anchor'))}catch{}try{d.documentElement?.removeAttribute?.('data-ag-cs-has-crab');d.documentElement?.removeAttribute?.('data-ag-cs-mascot-drag')}catch{}try{delete w.__agDualMascotRig;delete g.__agDualMascotRig;delete w.__agPrismMascotArt;delete g.__agPrismMascotArt;delete w.__agPrismMascotHop;delete g.__agPrismMascotHop}catch{}return{ok:!0,status:'off',skippedByLiveCfg:!0}}}catch{}const tH=__TH__,ex=g.__agDualMascotRig||w.__agDualMascotRig;if(ex&&ex.__prismCodeHash===tH)return{ok:!0,reused:!0,codeHash:tH};__RT__;try{const m=g.__agDualMascotRig||w.__agDualMascotRig;if(m&&typeof m==='object'){m.__prismCodeHash=tH;w.__agDualMascotRig=m}}catch{}try{p()?.sync?.()}catch{}return{ok:!0,codeHash:tH}}catch(err){return __ERR__(err)}`,
       { allowMemberProps: false }
     ).replace(
       /__ERR__\(([^)]+)\)/,
@@ -449,7 +452,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     }
     const hashJson = serializeJsonForEval(codeHash);
     const tplMap = { __TH__: hashJson, __RT__: minRuntime };
-    return MASCOT_WRAPPER_TPL.replace(/__TH__|__RT__/g, (m) => tplMap[m]);
+    return tagChannelExpressionHash(MASCOT_WRAPPER_TPL.replace(/__TH__|__RT__/g, (m) => tplMap[m]), codeHash);
   }
 
   function readCompiledSuggesterAssets(opts = null) {
@@ -528,7 +531,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
     const hashJson = serializeJsonForEval(codeHash);
 
-    return `(() => {
+    return tagChannelExpressionHash(`(() => {
   try {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
@@ -633,7 +636,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   } catch (err) {
     return { ok: false, status: 'error', channel: 'suggester', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
   }
-  })()`;
+  })()`, codeHash);
   }
 
   function shouldEnableProjectPartitions(config = null) {
@@ -713,12 +716,15 @@ if((needDomMarkerOnReady||!D.documentElement)&&typeof D.addEventListener==='func
     const bootPartitionsExists = Boolean(persisted && persisted.exists);
     const persistBindingJson = serializeJsonForEval(PARTITIONS_BINDING);
 
-    return minRuntime
-      .replace('__BC__', () => bootCfgJson)
-      .replace('__TH__', () => hashJson)
-      .replace('__BP__', () => bootPartitionsJson)
-      .replace('__BPE__', () => (bootPartitionsExists ? 'true' : 'false'))
-      .replace('__PB__', () => persistBindingJson);
+    return tagChannelExpressionHash(
+      minRuntime
+        .replace('__BC__', () => bootCfgJson)
+        .replace('__TH__', () => hashJson)
+        .replace('__BP__', () => bootPartitionsJson)
+        .replace('__BPE__', () => (bootPartitionsExists ? 'true' : 'false'))
+        .replace('__PB__', () => persistBindingJson),
+      codeHash
+    );
   }
 
   const visualAccentsBuilder = createVisualAccentsBuilder({ rootDir, readConfig, bundleCache });

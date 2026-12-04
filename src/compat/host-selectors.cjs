@@ -42,9 +42,9 @@ const HOST_SELECTOR_CONTRACTS = Object.freeze([
   mkContract(
     'modelSelectorPanel', 'optional', 'overlay', '2.33.0',
     ['style.css', 'ui-runtime.js', 'vendor/periodic-picker/periodic-picker.js'],
-    ['[data-testid="model-selector-panel"]', '模型选择浮层面板稳定锚点'],
+    ['[data-testid="model-selector-panel"]', '模型选择浮层面板稳定锚点（2.38.0 迁移至 Base UI Portal 级联菜单）'],
     ['[role="listbox"][aria-label*="model" i], .agy-fastpick', '模型列表角色或快速选择浮层语义类'],
-    ['[data-radix-popper-content-wrapper] [role="menu"]', 'Radix 弹出菜单结构兜底']
+    ['[data-base-ui-portal] [role="menu"], [data-radix-popper-content-wrapper] [role="menu"]', 'Base UI / Radix 弹出菜单结构兜底']
   ),
   mkContract(
     'composerFooter', 'major', 'conversation', '2.33.0',
@@ -98,7 +98,7 @@ const HOST_SELECTOR_CONTRACTS = Object.freeze([
   mkContract(
     'sideQuestionButton', 'optional', 'overlay', '2.35.0',
     ['context-menu-btw.js', 'ui-runtime.js'],
-    ['[data-testid="side-question-toolbar-button"], [data-testid="side-question-button"], [data-testid="btw-button"]', '侧边追问 (/btw) 原生触发按钮锚点（含 2.37.0 真实 testid 与 2.35/2.36 兼容）'],
+    ['[data-testid="side-question-toolbar-button"], [data-testid="side-question-button"], [data-testid="btw-button"]', '侧边追问 (/btw) 原生触发按钮锚点（2.38.0 空闲态按需隐藏，仅运行态/侧边追问态挂出，保留 2.35~2.37 兼容）'],
     ['button[aria-label*="side question" i], button[aria-label*="/btw" i]', '侧边追问 ARIA 标签语义兜底'],
     ['.agy-composer-footer button[title*="btw" i], [data-testid="composer-footer"] button[title*="btw" i]', '底栏 title 模糊结构兜底']
   ),
@@ -297,6 +297,17 @@ const HOST_INTERACTION_SELECTORS = Object.freeze({
   statusLoadingSpinner: '[data-testid="status-loading-spinner"], [data-testid="status-task-running"]',
   inputCancelButton: '[data-testid="input-cancel-button"]',
   tilingFocusedCascade: '[data-tiling-pane][data-focused="true"] [data-cascade-id]',
+  // Antigravity 2.38.0 官方模型图标、级联推理子菜单、自绘窗口控制与冬季雪景彩蛋锚点（@host-compat）
+  modelSelectorIcon: '[data-testid="model-selector-icon"]',
+  modelSelectorEffortGroupRow: '[data-testid="model-selector-effort-group-row"]',
+  modelSelectorEffortHeader: '[data-testid="model-selector-effort-header"]',
+  customWindowControls: '[data-testid="custom-window-controls"]',
+  holidaySnowOverlay: '[data-testid="holiday-snow-overlay"]',
+  holidaySnowRidgeHit: '[data-testid="holiday-snow-ridge-hit"]',
+  holidayFrostOverlay: '[data-testid="holiday-frost-overlay"]',
+  holidayFrostDismissButton: '[data-testid="holiday-frost-dismiss-button"]',
+  conversationNavigator: '[data-testid="conversation-navigator"]',
+  voiceLivePill: '[data-testid="voice-live-pill"]',
 });
 
 module.exports = {

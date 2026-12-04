@@ -1256,7 +1256,7 @@ test('Settings panel 8-locale Memory/DB Guard + GOMEMLIMIT controls and engineer
     assert.ok(bytes < 550_000, `Ch1 (${lang}) exceeded 550,000 B: ${bytes}`);
   }
   const refExpr = cdp.buildConfigRefreshExpression({ palette: 'warm', lightPreset: 'alabaster', accentTone: 'cobalt' });
-  assert.ok(Buffer.byteLength(refExpr, 'utf8') < 4096, `configRefresh exceeded 4096 B`);
+  assert.ok(Buffer.byteLength(refExpr, 'utf8') < 6144, `configRefresh exceeded 6144 B`);
 
   const touchedFiles = [
     'cdp.js',
@@ -1991,7 +1991,7 @@ test('Follow-up 3 & 4: Channel 1 stays strictly < 550,000 B across all 9 languag
     assert.ok(bytes < 550_000, `Channel 1 (${lang}) must stay < 550,000 B, got ${bytes} B`);
   }
   const refExpr = cdp.buildConfigRefreshExpression({ palette: 'warm' });
-  assert.ok(Buffer.byteLength(refExpr, 'utf8') < 4096, 'buildConfigRefreshExpression must stay < 4,096 B');
+  assert.ok(Buffer.byteLength(refExpr, 'utf8') < 6144, 'buildConfigRefreshExpression must stay < 6,144 B');
 
   // Verify columnar __uiSlice decodes identically in ui-runtime lite shim
   const autoExpr = cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'auto' });

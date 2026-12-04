@@ -36,6 +36,7 @@ const {
   applyModulePoolReplacements,
 } = require('../compiler/js-string-pool.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
+const { tagChannelExpressionHash } = require('./channel-spec.cjs');
 
 const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..', '..');
 const MASCOT_STAGE_BUNDLE_CACHE = new Map();
@@ -737,10 +738,13 @@ function createPrismDockChannelBuilders({ rootDir, readConfig, detectSystemUiLoc
     const bootCfgJson = serializeJsonForEval(bootCfg);
     const hashJson = serializeJsonForEval(codeHash);
 
-    return DOCK_OUTER_BODY_MIN
-      .replace('__BC__', () => bootCfgJson)
-      .replace('__TH__', () => hashJson)
-      .replace('__RT__', () => minRuntime);
+    return tagChannelExpressionHash(
+      DOCK_OUTER_BODY_MIN
+        .replace('__BC__', () => bootCfgJson)
+        .replace('__TH__', () => hashJson)
+        .replace('__RT__', () => minRuntime),
+      codeHash
+    );
   }
 
   const buildMascotStageBundle = (opts = null) =>

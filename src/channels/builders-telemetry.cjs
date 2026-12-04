@@ -28,6 +28,7 @@ const {
 } = require('../compiler/js-string-pool.cjs');
 const { packDeflateBase91Expr } = require('../compiler/pack-deflate-b91.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
+const { tagChannelExpressionHash } = require('./channel-spec.cjs');
 
 const TELEMETRY_FILES = Object.freeze([
   'vial-core.js',
@@ -341,7 +342,10 @@ function createTelemetryChannelBuilders({ rootDir, readConfig, bundleCache }) {
     const hashJson = serializeJsonForEval(codeHash);
     const tplMap = { __BC__: bootCfgJson, __TH__: hashJson, __RT__: minRuntime };
 
-    return TELEMETRY_WRAPPER_TPL.replace(/__BC__|__TH__|__RT__/g, (m) => tplMap[m]);
+    return tagChannelExpressionHash(
+      TELEMETRY_WRAPPER_TPL.replace(/__BC__|__TH__|__RT__/g, (m) => tplMap[m]),
+      codeHash
+    );
   }
 
   return {

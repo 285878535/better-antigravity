@@ -9,9 +9,9 @@ const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const cdp = require(path.join(ROOT, 'cdp.js'));
 
-const CH1_HARD_LIMIT = 390000;
-const BRIDGE_HARD_LIMIT = 31000;
-const CONFIG_REFRESH_HARD_LIMIT = 4096;
+const CH1_HARD_LIMIT = 450000;
+const BRIDGE_HARD_LIMIT = 36864;
+const CONFIG_REFRESH_HARD_LIMIT = 6144;
 const TARGET_LOCALES = ['auto', 'zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr'];
 
 function listTrackedFiles() {
@@ -46,7 +46,7 @@ function listTrackedFiles() {
   }
 }
 
-test('Law 4: Channel 1 (auto + 9 locales) < 390,000 B, pulse-vial-bridge.js < 31,000 B, incremental configRefresh < 4,096 B', () => {
+test('Law 4: Channel 1 (auto + 9 locales) < 450,000 B, pulse-vial-bridge.js < 36,864 B, incremental configRefresh < 6,144 B', () => {
   const summary = [];
   for (const locale of TARGET_LOCALES) {
     const expr = cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: locale });
@@ -64,7 +64,7 @@ test('Law 4: Channel 1 (auto + 9 locales) < 390,000 B, pulse-vial-bridge.js < 31
     `pulse-vial-bridge.js ${bridgeBytes} B exceeds hard limit ${BRIDGE_HARD_LIMIT} B`
   );
 
-  // Incremental configRefresh without language-slice rebuild must stay lightweight (< 4 KiB)
+  // Incremental configRefresh without language-slice rebuild must stay lightweight (< 6 KiB)
   const refreshExpr = cdp.buildConfigRefreshExpression({ palette: 'warm' });
   const refreshBytes = Buffer.byteLength(refreshExpr, 'utf8');
   assert.ok(

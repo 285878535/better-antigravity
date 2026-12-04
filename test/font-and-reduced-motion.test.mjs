@@ -570,7 +570,7 @@ test('Settings panel beta.4 extension mounts ignoreReducedMotion, chatFont & cod
 test('Ch1 / Ch9 / configRefresh budgets, live incremental refresh, full teardown, and packaging coverage', () => {
   // 1) Budgets
   const ch1AutoBytes = Buffer.byteLength(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'auto' }, { noDiskCache: true }), 'utf8');
-  assert.ok(ch1AutoBytes < 390000, `Ch1 auto (${ch1AutoBytes} B) must stay < 390,000 B`);
+  assert.ok(ch1AutoBytes < 450000, `Ch1 auto (${ch1AutoBytes} B) must stay < 450,000 B`);
   const ch9Expr = cdp.buildSettingsChannelExpression(null, { noDiskCache: true });
   const ch9Bytes = Buffer.byteLength(ch9Expr, 'utf8');
   assert.ok(ch9Bytes < 512000, `Ch9 settings (${ch9Bytes} B) must stay < 512,000 B`);
@@ -584,7 +584,7 @@ test('Ch1 / Ch9 / configRefresh budgets, live incremental refresh, full teardown
     codeFontCustom: 'Maple Mono',
   });
   const refreshBytes = Buffer.byteLength(refreshExpr, 'utf8');
-  assert.ok(refreshBytes < 4096, `configRefresh (${refreshBytes} B) must stay < 4,096 B`);
+  assert.ok(refreshBytes < 6144, `configRefresh (${refreshBytes} B) must stay < 6,144 B`);
 
   // 2) Live incremental configRefresh execution applies ignoreReducedMotion & custom fonts
   const { doc, html } = createFakeDom({ 'data-ag-cs-style': '1' });

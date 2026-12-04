@@ -13,6 +13,7 @@ const { resolveBundleCachePathOption, CHANNEL_CACHE_NAMES } = require('../compil
 const { minifyCss, packCssJsExpr } = require('../compiler/css-pack.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
+const { tagChannelExpressionHash } = require('./channel-spec.cjs');
 
 const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..', '..');
 const SIDE_PANEL_VTABS_JS_FILES = Object.freeze([
@@ -173,7 +174,7 @@ function createCh18Ch19ChannelBuilders({ rootDir = DEFAULT_ROOT_DIR, readConfig 
     if (!minRuntime || !codeHash) return '';
     const hashJson = serializeJsonForEval(codeHash);
 
-    return `(() => {
+    return tagChannelExpressionHash(`(() => {
   try {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     let liveCfg = null;
@@ -236,7 +237,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const msg = String((err && err.message) || err).slice(0, 300);
     return { ok: false, status: 'error', channel: 'sidePanelVtabs', message: msg, error: msg, stack: String((err && err.stack) || '').slice(0, 600) };
   }
-})()`;
+})()`, codeHash);
   }
 
   function readCompiledCustomAssets(opts = null) {
@@ -304,7 +305,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const hashJson = serializeJsonForEval(targetHash);
     const runtimeHashJson = serializeJsonForEval(runtimeCodeHash);
 
-    return `(() => {
+    return tagChannelExpressionHash(`(() => {
   try {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const cleanupCustomAssets = () => {\n      ${CUSTOM_ASSETS_CLEANUP_BODY}\n    };
@@ -316,7 +317,9 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const getLiveCfg = () => {
       try { const st = (window.__agPrism || window.__agClaudeStyle)?.getState?.(); return st && st.cfg && typeof st.cfg === 'object' ? st.cfg : null; } catch { return null; }
     };
-    const bootCfg = ${bootCfgJson}, customCssPayload = ${payloadJson}, targetHash = ${hashJson}, runtimeHash = ${runtimeHashJson};
+    const bootCfg = ${bootCfgJson}, customCssPayload = ${payloadJson};
+    const targetHash = ${hashJson};
+    const runtimeHash = ${runtimeHashJson};
     const mountOrReuse = () => {
       if (needDomMarkerOnReady && !hasDomMarker() && (isPlainHttpLocalhost || !/\\bantigravity\\b/i.test(String(document.title || '')))) {
         return { ok: false, status: 'skipped-non-host' };
@@ -366,7 +369,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const msg = String((err && err.message) || err).slice(0, 300);
     return { ok: false, status: 'error', channel: 'customAssets', message: msg, error: msg, stack: String((err && err.stack) || '').slice(0, 600) };
   }
-})()`;
+})()`, targetHash);
   }
 
   return {

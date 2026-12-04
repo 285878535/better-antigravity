@@ -32,6 +32,7 @@ internal sealed unsafe class PrintWindowCapturer : ICaptureSource
     private volatile bool _disposed;
     private int _targetFps = 60;
     private long _frameCounter;
+    private long _lastFrameTick;
     private int _loggedFirstFrame;
 
     private CancellationTokenSource? _loopCts;
@@ -42,6 +43,7 @@ internal sealed unsafe class PrintWindowCapturer : ICaptureSource
     public IntPtr CurrentHwnd => _currentHwnd;
     public bool IsPaused => _isPaused;
     public long FrameCounter => Interlocked.Read(ref _frameCounter);
+    public long LastFrameTick => Interlocked.Read(ref _lastFrameTick);
     public bool HasRealFrame => _hasRealFrame;
     public IntPtr D3D11Device => _d3dDevice;
     public IntPtr D3D11Context => _d3dContext;
@@ -78,6 +80,7 @@ internal sealed unsafe class PrintWindowCapturer : ICaptureSource
             _currentHwnd = hwnd;
             _isPaused = false;
             _hasRealFrame = false;
+            Interlocked.Exchange(ref _lastFrameTick, Environment.TickCount64);
             Interlocked.Exchange(ref _loggedFirstFrame, 0);
             StartCaptureThreadLocked();
         }
@@ -96,6 +99,7 @@ internal sealed unsafe class PrintWindowCapturer : ICaptureSource
             EnsureResourcesLocked();
             _currentHwnd = newHwnd;
             _isPaused = false;
+            Interlocked.Exchange(ref _lastFrameTick, Environment.TickCount64);
             ResetFrameState();
             Interlocked.Exchange(ref _loggedFirstFrame, 0);
             StartCaptureThreadLocked();
@@ -116,6 +120,7 @@ internal sealed unsafe class PrintWindowCapturer : ICaptureSource
             if (target == IntPtr.Zero || !NativeInterop.IsWindow(target)) return false;
             _currentHwnd = target;
             _isPaused = false;
+            Interlocked.Exchange(ref _lastFrameTick, Environment.TickCount64);
             StartCaptureThreadLocked();
             return true;
         }
@@ -340,6 +345,7 @@ internal sealed unsafe class PrintWindowCapturer : ICaptureSource
         }
 
         var seq = Interlocked.Increment(ref _frameCounter);
+        Interlocked.Exchange(ref _lastFrameTick, Environment.TickCount64);
         if (Interlocked.Exchange(ref _loggedFirstFrame, 1) == 0)
         {
             Console.Error.WriteLine($"[printwindow-diag] first_frame hwnd=0x{hwnd.ToInt64():X8} size=({_width}x{_height})");

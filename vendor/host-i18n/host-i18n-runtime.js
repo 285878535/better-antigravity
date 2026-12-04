@@ -256,7 +256,7 @@ return null;
 }
 function isAllowedStaticUriLabel(el) {
 if (!el || el.nodeType !== 1) return false;
-var tag = el.tagName ? String(el.tagName).toUpperCase() : '';
+var tag = tagOf(el);
 var role = getAttr(el, 'role');
 if (tag !== 'BUTTON' && tag !== 'SPAN' && role !== 'button') return false;
 if (getChildElementCount(el) > 2) return false;
@@ -294,7 +294,7 @@ return Boolean(el && el.nodeType === 1 && (hasAttr(el, 'data-step-rows') || hasA
 }
 function _istc(el) {
 if (!el || el.nodeType !== 1) return false;
-var tag = el.tagName ? String(el.tagName).toUpperCase() : '';
+var tag = tagOf(el);
 if (tag === 'BUTTON') return true;
 var role = getAttr(el, 'role');
 if (role === 'button' || role === 'menu' || role === 'menuitem' || role === 'tooltip' || role === 'toolbar' || role === 'tab' || role === 'tablist') return true;
@@ -319,7 +319,7 @@ if (ttl && ttl.length <= 260 && looksLikeStepPathOrCmd(ttl.trim())) return true;
 var pSib = prevElemSib(el);
 for (var hops = 0; pSib && hops < 3; hops++, pSib = prevElemSib(pSib)) {
 if (_istb(pSib)) break;
-var pt = pSib.tagName ? String(pSib.tagName).toUpperCase() : '';
+var pt = tagOf(pSib);
 if (pt === 'SVG' || pt === 'I') continue;
 if (getChildElementCount(pSib) <= 2) {
 var pv = String(pSib.textContent || '').trim();
@@ -338,7 +338,7 @@ return tag === 'DIV' || tag === 'SECTION' || tag === 'ARTICLE' || tag === 'P';
 function hasNoFollowingBlockSib(node, stopAt) {
 for (var cur = node, d = 0; cur && cur !== stopAt && d < 4; cur = cur.parentElement, d++) {
 for (var nxt = nextElemSib(cur); nxt; nxt = nextElemSib(nxt)) {
-if (isBlockTagName(nxt.tagName ? String(nxt.tagName).toUpperCase() : '')) return false;
+if (isBlockTagName(tagOf(nxt))) return false;
 }
 }
 return true;
@@ -373,7 +373,7 @@ var prev = prevElemSib(el);
 for (var hops = 0; prev && hops < 2; hops++, prev = prevElemSib(prev)) {
 if (isThinkingTriggerHeader(prev)) return true;
 if (hasAttr(prev, 'data-step-index') || hasAttr(prev, 'data-step-rows')) break;
-if (isBlockTagName(prev.tagName ? String(prev.tagName).toUpperCase() : '')) break;
+if (isBlockTagName(tagOf(prev))) break;
 }
 var elId = el.id || getAttr(el, 'id');
 if (elId && el.parentElement) {
@@ -411,11 +411,13 @@ return false;
 function isFocusGuardSelf(el) {
 return Boolean(el && el.nodeType === 1 && (hasAttr(el, 'data-floating-ui-focus-guard') || hasAttr(el, 'data-base-ui-focus-guard')));
 }
+function tagOf(el) { return el && el.tagName ? String(el.tagName).toUpperCase() : ''; }
+function isEdEl(el) { return Boolean(el && (el.isContentEditable === true || getAttr(el, 'contenteditable') === 'true')); }
 function _idi(el, preTid) {
 if (!el || el.nodeType !== 1) return false;
-var tag = el.tagName ? String(el.tagName).toUpperCase() : '';
+var tag = tagOf(el);
 if (IGNORED_TAGS[tag]) return true;
-if (el.isContentEditable === true || getAttr(el, 'contenteditable') === 'true') return true;
+if (isEdEl(el)) return true;
 if (isFocusGuardSelf(el)) return true;
 var tokens = getClassTokens(el);
 var tid = preTid !== undefined ? preTid : getAttr(el, 'data-testid');
@@ -490,7 +492,7 @@ function matchesChromeControl(el, tags, roles, tids) {
 if (!el || el.nodeType !== 1) return false;
 var tid = getAttr(el, 'data-testid');
 if (tid === 'sidebar-split' || tid === 'aux-pane-split' || _iucs(el, null, tid)) return false;
-var tag = el.tagName ? String(el.tagName).toUpperCase() : '';
+var tag = tagOf(el);
 if (tags[tag]) return true;
 var role = getAttr(el, 'role');
 if (role && roles[role]) return true;
@@ -1366,7 +1368,7 @@ return getAttr(cur, 'role') === 'dialog';
 }
 function isSmallHoverControlSelf(el) {
 if (!el || el.nodeType !== 1) return false;
-var tag = el.tagName ? String(el.tagName).toUpperCase() : '';
+var tag = tagOf(el);
 if (tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY') return true;
 var role = getAttr(el, 'role');
 if (
@@ -1523,7 +1525,7 @@ if (saved.hansSwitched && win && isFn(win.__antigravityZhSetLang)) { try { win._
 }
 function markTier2SkipElement(el) {
 if (state.mode !== 'off' || !el || el.nodeType !== 1 || typeof el.setAttribute !== 'function' || (doc && el === doc.documentElement)) return;
-var tag = el.tagName ? String(el.tagName).toUpperCase() : '';
+var tag = tagOf(el);
 if (IGNORED_TAGS[tag] || tag === 'HEAD' || tag === 'META' || tag === 'LINK') return;
 var snap = _t2ss.get(el);
 if (!snap) {
@@ -2029,7 +2031,7 @@ function _mtia(node, parentCtx) {
 if (!node || node.nodeType !== 1 || node.isConnected === false) return false;
 if (!parentCtx || parentCtx.state === 3 || parentCtx.state === -1) return false;
 if (parentCtx.blocked && !(parentCtx.state === 1 && hasMatchingAncestor(node, isAgentInputBoxSelf, 16))) return false;
-var tg = node.tagName ? String(node.tagName).toUpperCase() : '';
+var tg = tagOf(node);
 if (tg !== 'INPUT' && tg !== 'TEXTAREA') return false;
 if (exemptElements.has(node) || hasAttr(node, 'data-uri') || isPrismOwnedElement(node) || isExternalOwnedElement(node) || isUserContentBoundary(node)) return false;
 _trAt(node, parentCtx, 'placeholder');
@@ -2146,7 +2148,7 @@ if (isFn(rootScope.closest) && rootScope.closest(SIDEBAR_USER_SEL)) return;
 }
 var walkSubtree = function (el, checkAncestors) {
 if (!el || el.nodeType !== 1 || el.isConnected === false || exemptElements.has(el)) return;
-if (el.isContentEditable === true || getAttr(el, 'contenteditable') === 'true') return;
+if (isEdEl(el)) return;
 if (IGNORED_TAGS[String(el.tagName || '').toUpperCase()]) return;
 if (checkAncestors ? isPrismOwnedElement(el) || isExternalOwnedElement(el) : _ipos(el) || _iepo(el)) return;
 var tid = getAttr(el, 'data-testid');
@@ -2595,11 +2597,11 @@ var STREAM_PROSE_TAGS = toLookupMap(['P', 'PRE', 'CODE', 'BLOCKQUOTE', 'STRONG',
 function _ifcsp(el, memo, forChild) {
 if (!el || el.nodeType !== 1) return false;
 if (memo.has(el)) return memo.get(el);
-var startTag = forChild && el.tagName ? String(el.tagName).toUpperCase() : '';
+var startTag = forChild && tagOf(el);
 var cur = el, hop = 0, sawCtl = false, res = false;
 while (cur && cur.nodeType === 1 && hop < 12) {
-var tg = cur.tagName ? String(cur.tagName).toUpperCase() : '';
-if (IGNORED_TAGS[tg] || cur.isContentEditable === true || getAttr(cur, 'contenteditable') === 'true' || hasAttr(cur, 'data-prism-i18n') || hasAttr(cur, 'data-ag-owned') || hasAttr(cur, 'data-ag-no-i18n') || hasAttr(cur, 'data-markdown-root')) { res = true; break; }
+var tg = tagOf(cur);
+if (IGNORED_TAGS[tg] || isEdEl(cur) || hasAttr(cur, 'data-prism-i18n') || hasAttr(cur, 'data-ag-owned') || hasAttr(cur, 'data-ag-no-i18n') || hasAttr(cur, 'data-markdown-root')) { res = true; break; }
 var toks = getClassTokens(cur);
 for (var ti = 0; ti < toks.length; ti++) { var tk = toks[ti]; if (tk === 'monaco-editor' || CHAT_PROSE_CLASS_MAP[tk]) { res = true; break; } }
 if (res) break;
@@ -2660,7 +2662,7 @@ if (ctx && !ctx.blocked && ctx.state !== 3 && (!ctx.inStep || ctx.inStepControl)
 return true;
 }
 if (el.nodeType !== 1 || el.isConnected === false || exemptElements.has(el)) return true;
-var tg = el.tagName ? String(el.tagName).toUpperCase() : '';
+var tg = tagOf(el);
 if (tg === 'INPUT' || tg === 'TEXTAREA') {
 if (ctx && ctx.state !== -1 && ctx.state !== 3 && (!ctx.blocked || (ctx.state === 1 && hasMatchingAncestor(el, isAgentInputBoxSelf, 16))) && !isPrismOwnedElement(el) && !isExternalOwnedElement(el) && !isUserContentBoundary(el)) {
 if (_fea(el, 'placeholder')) done++;
@@ -2683,7 +2685,7 @@ var nCtx = advanceBoundaryForChild(ctx, ch);
 if (nCtx && (nCtx.state !== 1 || _iicc(ch, true) || String(getAttr(ch, 'data-testid') || '').indexOf('overview-panel') === 0)) {
 if (!walk(ch, nCtx, depth + 1)) return false;
 } else if (!nCtx) {
-var ctg = ch.tagName ? String(ch.tagName).toUpperCase() : '';
+var ctg = tagOf(ch);
 if (ctg === 'INPUT' || ctg === 'TEXTAREA') walk(ch, ctx, depth + 1);
 }
 }
@@ -2695,7 +2697,7 @@ try {
 for (var ri = 0; ri < roots.length && done < 40 && perfNowFn() < deadline; ri++) {
 var r = roots[ri];
 if (!r || r.isConnected === false) continue;
-var rTag = r.nodeType === 1 && r.tagName ? String(r.tagName).toUpperCase() : '';
+var rTag = r.nodeType === 1 && tagOf(r);
 var rCtx = (r.nodeType === 3 || rTag === 'INPUT' || rTag === 'TEXTAREA') ? measureSafeBoundaryDepth(r.parentElement || r.parentNode) : measureSafeBoundaryDepth(r);
 if (!rCtx || rCtx.state === -1 || rCtx.state === 3) continue;
 if (r.nodeType === 3) { if (!rCtx.blocked && (!rCtx.inStep || rCtx.inStepControl) && tryText(r)) { done++; handled.add(r); } }
@@ -2790,7 +2792,7 @@ if (!addedNode || addedNode.isConnected === false) continue;
 if (addedNode.nodeType === 3) {
 if (targetBound.blocked || exemptNodes.has(addedNode)) continue;
 } else if (addedNode.nodeType === 1) {
-var addedTag = addedNode.tagName ? String(addedNode.tagName).toUpperCase() : '';
+var addedTag = tagOf(addedNode);
 if (addedTag === 'INPUT' || addedTag === 'TEXTAREA') {
 if (!pausedNow && targetBound.state !== -1 && targetBound.state !== 3 && (!targetBound.blocked || (targetBound.state === 1 && hasMatchingAncestor(targetEl, isAgentInputBoxSelf, 16))) && !exemptElements.has(addedNode)) { realMut = true; _fc.push(addedNode); }
 continue;
@@ -2862,7 +2864,7 @@ var aRec = attrSnapshots.get(at), aSnap = aRec && an && aRec.entries ? aRec.entr
 if (aSnap && aSnap.expected === getAttr(at, an)) continue;
 realMut = true;
 if (pausedNow || isChatProseSelf(at)) continue;
-var atTag = at.tagName ? String(at.tagName).toUpperCase() : '';
+var atTag = tagOf(at);
 if (atTag === 'INPUT' || atTag === 'TEXTAREA') {
 var pCtx = at.parentElement ? _gcb(at.parentElement) : null;
 if (pCtx && pCtx.state !== -1 && pCtx.state !== 3 && (!pCtx.blocked || (pCtx.state === 1 && hasMatchingAncestor(at, isAgentInputBoxSelf, 16)))) _fc.push(at);
@@ -2899,9 +2901,21 @@ _rObs();
 if (!pausedNow && _pns.length > 0) _sf();
 };
 if (domBusInst && isFn(domBusInst.subscribe)) {
+var _dbf = function (m) {
+if (!m || m.type !== 'childList') return true;
+var t = m.target;
+if (!t || t.nodeType !== 1) return true;
+if (exemptElements.has(t)) return false;
+if (!isEdEl(t) && (!isFn(t.closest) || !t.closest('[contenteditable="true"],[data-lexical-editor="true"]'))) return true;
+for (var a = m.addedNodes, k = 0; a && k < a.length; k++) {
+var n = a[k];
+if (n && n.nodeType === 1 && (tagOf(n) === 'BUTTON' || getAttr(n, 'role') === 'button' || (isFn(n.querySelector) && n.querySelector('button,[role="button"]')))) return true;
+}
+return false;
+};
 observer = {
 observe: function () {
-if (!busDomUnsub) busDomUnsub = domBusInst.subscribe('host-i18n-dom', onDomMutations, { doc: doc, win: win, priority: 'normal', observeOptions: { childList: true, subtree: true, attributes: true, attributeFilter: ['title', 'placeholder', 'aria-label', 'data-tooltip', 'aria-description'] } });
+if (!busDomUnsub) busDomUnsub = domBusInst.subscribe('host-i18n-dom', onDomMutations, { doc: doc, win: win, priority: 'normal', filter: _dbf, observeOptions: { childList: true, subtree: true, attributes: true, attributeFilter: ['title', 'placeholder', 'aria-label', 'data-tooltip', 'aria-description'] } });
 },
 disconnect: function (hard) {
 if (hard && busDomUnsub) { try { busDomUnsub(); } catch (e) {} busDomUnsub = null; }

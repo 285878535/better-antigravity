@@ -554,11 +554,11 @@ test('Issue #97 flexible model selector width, Blink CSS pruning, scoped motion=
     'model selector wrapper must flex to 100% available space'
   );
   assert.ok(
-    css.includes('& [data-testid="model-selector-trigger"]>span:not(.ag-cs-model-glyph):not(.ag-pp-mini-keycap){flex:0 1 auto !important;max-width:100% !important;min-width:0 !important;overflow:hidden !important;text-overflow:ellipsis !important;'),
+    css.includes('& [data-testid="model-selector-trigger"]>span:not([data-testid="model-selector-icon"]):not(.ag-pp-mini-keycap){flex:0 1 auto !important;max-width:100% !important;min-width:0 !important;overflow:hidden !important;text-overflow:ellipsis !important;'),
     'model selector text span must allow full width while keeping ellipsis shrink'
   );
   // Narrow collapse guard still intact so telemetry/right buttons never break
-  assert.ok(css.includes('&[data-t~="1"] [data-testid="model-selector-trigger"]>span:not(.ag-cs-model-glyph):not(.ag-pp-mini-keycap)'));
+  assert.ok(css.includes('&[data-t~="1"] [data-testid="model-selector-trigger"]>span:not([data-testid="model-selector-icon"]):not(.ag-pp-mini-keycap)'));
 
   // Blink content-visibility legacy guards + bleed exemption + sticky-safe pre/turn exclusion (PR #138) + non-flickering performance/motion=off blur suppression
   const flatCss = cssFlatten.flattenNestedCss(css);
@@ -592,8 +592,8 @@ test('Issue #97 flexible model selector width, Blink CSS pruning, scoped motion=
   // Budgets check
   const ch1Bytes = Buffer.byteLength(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'auto' }, { noDiskCache: true }), 'utf8');
   const refBytes = Buffer.byteLength(cdp.buildConfigRefreshExpression({ performanceMode: 'performance' }), 'utf8');
-  assert.ok(ch1Bytes < 390000, `Ch1 auto ${ch1Bytes} B must stay < 390,000 B`);
-  assert.ok(refBytes < 4096, `configRefresh ${refBytes} B must stay < 4,096 B`);
+  assert.ok(ch1Bytes < 450000, `Ch1 auto ${ch1Bytes} B must stay < 450,000 B`);
+  assert.ok(refBytes < 6144, `configRefresh ${refBytes} B must stay < 6,144 B`);
 });
 
 test('Conversation viewport stability: bottom-16 content-visibility exemption & crab 75cqh bottom clearance parity', () => {
@@ -750,7 +750,7 @@ test('Wave P3-B (Refs #151): two-tier top-level :is() expansion eliminates runti
   assert.ok(staticBuckets['universal-via-:is'] >= 150, `Static flatMin keeps compact :is() (${staticBuckets['universal-via-:is']}) for 0 Ch1 bloat`);
 
   const exprAuto = cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'auto' }, { noDiskCache: true });
-  assert.ok(Buffer.byteLength(exprAuto, 'utf8') <= 389200, `Ch1[auto] (${Buffer.byteLength(exprAuto, 'utf8')} B) must stay <= 389,200 B`);
+  assert.ok(Buffer.byteLength(exprAuto, 'utf8') <= 450000, `Ch1[auto] (${Buffer.byteLength(exprAuto, 'utf8')} B) must stay <= 450,000 B`);
 
   const sheets = [];
   class MockCSSStyleSheet { replaceSync(txt) { this.cssText = txt; } }

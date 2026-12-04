@@ -8,6 +8,7 @@ const { reconcileConfigAliases } = require('../config/schema.cjs');
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
+const { tagChannelExpressionHash } = require('./channel-spec.cjs');
 
 function createVisualAccentsBuilder({ rootDir, readConfig, bundleCache }) {
   function shouldEnableVisualAccents(config = null) {
@@ -88,9 +89,12 @@ if((needDomMarkerOnReady||!D.documentElement)&&typeof D.addEventListener==='func
     });
     const hashJson = serializeJsonForEval(codeHash);
 
-    return minRuntime
-      .replace('__BC__', () => bootCfgJson)
-      .replace('__TH__', () => hashJson);
+    return tagChannelExpressionHash(
+      minRuntime
+        .replace('__BC__', () => bootCfgJson)
+        .replace('__TH__', () => hashJson),
+      codeHash
+    );
   }
 
   return {

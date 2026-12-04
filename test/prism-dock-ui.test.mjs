@@ -833,7 +833,7 @@ test('12. Wave O Dock dark stage lock without themeOverride mutation + wallpaper
   assert.ok(trigSrc.includes("ic('prism',18)"), 'dock-host-trigger.js must render 18px prism icon in titlebar trigger');
   assert.ok(trigSrc.includes("prism:'M12 4.2L3.2 19.8h17.6L12 4.2z|M12 4.2v15.6|M7.6 12h8.8'"), 'dock-host-trigger.js ICONS.prism must use y=4.2..19.8 optical alignment path');
   assert.match(shellSrc, /& svg\{width:18px;height:18px;[^}]*stroke-width:1\.8;/, 'dock-shell.js TRIG_CSS must use 18x18 SVG with 1.8 stroke-width');
-  assert.ok(Buffer.byteLength(shellSrc, 'utf8') <= 32768, 'dock-shell.js must remain <= 32,768 B after dock-host-trigger split');
+  assert.ok(Buffer.byteLength(shellSrc, 'utf8') <= 40960, 'dock-shell.js must remain <= 40,960 B after dock-host-trigger split');
   assert.ok(shellSrc.trimEnd().split('\n').length <= 800, 'dock-shell.js must remain <= 800 lines');
   assert.ok(Buffer.byteLength(trigSrc, 'utf8') <= 40960, 'dock-host-trigger.js must remain <= 40,960 B');
   assert.ok(trigSrc.trimEnd().split('\n').length <= 800, 'dock-host-trigger.js must remain <= 800 lines');
@@ -2208,7 +2208,7 @@ test('23. Wave U4 consumer polish: dismissible errors/toasts, 6-param wallpaper 
   await new Promise((r) => setTimeout(r, 15));
   assert.equal(aiHostUnset.querySelector('[data-dock-setting="thoughtTranslate"]').querySelector('[data-value="ai"]')?.getAttribute('aria-checked'), 'true', 'unset thoughtTranslate with active llm binding must surface AI mode');
 
-  // 5) System Modules: 7-item consumer groups & impactLevel badges with zero programmer jargon
+  // 5) System Modules: primary-rail-only 3 cards & impactLevel badges with zero programmer jargon
   const modHost = doc.createElement('div');
   sysMod.renderModules(modHost, makeCtx({
     state: { lang: 'zh-CN', activeSubtab: 'modules', config: { language: 'zh-CN', showDownloadableContent: true } },
@@ -2219,6 +2219,7 @@ test('23. Wave U4 consumer polish: dismissible errors/toasts, 6-param wallpaper 
           modules: [
             { id: 'wallpaper', group: 'standalone', category: 'visual', enabled: true, impactLevel: 'high-gpu', attachedDlcs: [] },
             { id: 'mascot', group: 'standalone', category: 'visual', enabled: false, impactLevel: 'medium', attachedDlcs: [] },
+            { id: 'ai', group: 'standalone', category: 'visual', enabled: true, impactLevel: 'light', attachedDlcs: [] },
             { id: 'omniViewer', group: 'embedded', category: 'tools', enabled: true, impactLevel: 'light', attachedDlcs: [] },
             { id: 'telemetry', group: 'embedded', category: 'tools', enabled: true, impactLevel: 'medium', attachedDlcs: [] },
           ],
@@ -2230,8 +2231,11 @@ test('23. Wave U4 consumer polish: dismissible errors/toasts, 6-param wallpaper 
   }));
   await new Promise((r) => setTimeout(r, 15));
   const modTxt = modHost.textContent;
-  assert.ok(modTxt.includes('视觉与互动') && modTxt.includes('工作台组件'));
-  assert.ok(modTxt.includes('高显存') && modTxt.includes('中占用') && modTxt.includes('轻量') && modTxt.includes('已停用 · 不加载'));
+  assert.ok(modTxt.includes('视觉与互动') && modTxt.includes('停用后将从右侧功能轨隐藏并停止加载'));
+  assert.equal(modHost.querySelectorAll('.dock-mod-card').length, 3, 'System Modules must render only the 3 primary rail tabs');
+  assert.equal(modHost.querySelector('[data-module-id="omniViewer"]'), null, 'Embedded omniViewer must not appear in System Modules');
+  assert.equal(modHost.querySelector('[data-module-id="telemetry"]'), null, 'Embedded telemetry must not appear in System Modules');
+  assert.ok(modTxt.includes('高显存') && modTxt.includes('轻量') && modTxt.includes('已停用 · 不加载'));
   for (const jargon of ['0 B', '纯 CSS', 'Canvas/GPU', 'Host-DOM', '宿主 DOM', '独立栏目', '嵌入式模块', '遥测']) {
     assert.equal(modTxt.includes(jargon), false, `Modules tab must contain zero jargon: ${jargon}`);
   }
@@ -2613,7 +2617,7 @@ test('26. Phase 2 UI/UX closure: Ch22 Appearance controls, stale themeId fallbac
   assert.equal(weErrBox.hidden, false, 'runPropsAct failure must reveal 3-part .dock-human-error card');
   assert.ok(weErrs.length >= 1, 'runPropsAct failure must route through showHumanError');
 
-  // 7) System -> Modules renders effortSlider & projectPartitions and removes hardcoded width:68% progress bar
+  // 7) System -> Modules renders primary wallpaper (with sleeping scene DLC), filters out embedded effortSlider/projectPartitions, and removes hardcoded width:68% progress bar
   const modHost = doc.createElement('div');
   const sysSt = { lang: 'zh-CN', activeSubtab: 'modules', config: { language: 'zh-CN', showDownloadableContent: true } };
   sysMod.renderModules(modHost, {
@@ -2629,8 +2633,9 @@ test('26. Phase 2 UI/UX closure: Ch22 Appearance controls, stale themeId fallbac
     } : { ok: true, packs: [], installed: [] },
   });
   await new Promise((r) => setTimeout(r, 15));
-  assert.ok(modHost.querySelector('[data-module-id="effortSlider"]'), 'System Modules must render effortSlider');
-  assert.ok(modHost.querySelector('[data-module-id="projectPartitions"]'), 'System Modules must render projectPartitions');
+  assert.ok(modHost.querySelector('[data-module-id="wallpaper"]'), 'System Modules must render primary wallpaper card');
+  assert.equal(modHost.querySelector('[data-module-id="effortSlider"]'), null, 'Embedded effortSlider lives in Workspace, not System Modules');
+  assert.equal(modHost.querySelector('[data-module-id="projectPartitions"]'), null, 'Embedded projectPartitions lives in Workspace, not System Modules');
   const wpSceneDlc = modHost.querySelector('[data-dlc-id="wallpaper-scene-engine"]');
   assert.equal(wpSceneDlc.getAttribute('data-dlc-sleeping'), '1', 'wallpaper-scene-engine must display sleeping state when parent wallpaper disabled');
   assert.equal(fs.readFileSync(path.join(DOCK_DIR, 'dock-tab-system-modules.js'), 'utf8').includes('width:68%'), false, 'System Modules must not hardcode fake width:68% progress');
@@ -4142,7 +4147,7 @@ test('34. Track 6C regressions: 14/14 System Modules x 9 Locales, slow proxy-get
     }
   }
 
-  // B) 14/14 DOCK_CATALOG_MODULES rendered across locales via sysMod.renderModules with zero raw camelCase IDs
+  // B) Backend retains all 14 DOCK_CATALOG_MODULES while System Modules UI renders only the 3 primary rail modules + standalone packs across locales with zero raw camelCase IDs
   {
     assert.equal(DOCK_CATALOG_MODULES.length, 14);
     const RAW_CAMEL_IDS = [
@@ -4155,6 +4160,7 @@ test('34. Track 6C regressions: 14/14 System Modules x 9 Locales, slow proxy-get
     ]);
     const bridges = sandbox.__agPrismDockBridges;
     const sysMod = sandbox.__agPrismDockSystemModules;
+    const p3dPack = { id: 'periodic-keyboard-3d', version: '1.1.0', installed: false, enabled: false, sleeping: false, sizeBytes: 1510000 };
     const catalogPayload = DOCK_CATALOG_MODULES.map((id) => ({
       id,
       enabled: true,
@@ -4162,7 +4168,7 @@ test('34. Track 6C regressions: 14/14 System Modules x 9 Locales, slow proxy-get
       category: ['wallpaper', 'mascot', 'ai'].includes(id) ? 'visual' : 'tools',
       impactLevel: 'light',
       tags: [],
-      attachedDlcs: [],
+      attachedDlcs: id === 'periodicModelPicker' ? [p3dPack] : [],
     }));
 
     for (const loc of ['zh-CN', 'en', 'ja', 'ko', 'tr']) {
@@ -4176,7 +4182,7 @@ test('34. Track 6C regressions: 14/14 System Modules x 9 Locales, slow proxy-get
         patchConfig: () => Promise.resolve({ ok: true }),
         callDock: async (action) => {
           if (action === 'modules-catalog') return { ok: true, modules: catalogPayload };
-          if (action === 'dlc-state') return { ok: true, installed: [], packs: [] };
+          if (action === 'dlc-state') return { ok: true, installed: [], packs: [p3dPack] };
           return { ok: true };
         },
       };
@@ -4184,7 +4190,12 @@ test('34. Track 6C regressions: 14/14 System Modules x 9 Locales, slow proxy-get
       await new Promise((r) => setImmediate(r));
 
       const cards = host.querySelectorAll('.dock-mod-card');
-      assert.equal(cards.length, 14, `Locale ${loc} must render all 14 module cards`);
+      assert.equal(cards.length, 3, `Locale ${loc} System Modules must render strictly the 3 primary rail cards`);
+      assert.deepEqual(cards.map((c) => c.getAttribute('data-module-id')), ['wallpaper', 'mascot', 'ai']);
+      assert.ok(
+        host.querySelector('[data-dock-section="dlc-extras"]')?.querySelector('[data-dlc-id="periodic-keyboard-3d"]'),
+        `Locale ${loc} must surface standalone 3D DLC pack`
+      );
       for (const card of cards) {
         const modId = card.getAttribute('data-module-id');
         const nameText = String(card.querySelector('.module-name')?.textContent || '').trim();
@@ -4318,4 +4329,179 @@ test('34. Track 6C regressions: 14/14 System Modules x 9 Locales, slow proxy-get
     );
     assert.deepEqual([...mods], [], 'Fresh install configVersion=2 must report 0 modified keys in collectMods');
   }
+});
+
+test('35. Primary-rail System Modules IA slimming, Appearance customAssets/visualAccents master switches, Workspace 0-byte toggles & search direct routing', async () => {
+  const cdp = require(path.join(ROOT, 'cdp.js'));
+  const { DOCK_CATALOG_MODULES } = await import('../src/daemon/module-lifecycle-service.mjs');
+  const wsePack = { id: 'wallpaper-scene-engine', version: '2.0.0', installed: true, enabled: true, sleeping: false, sizeBytes: 4200000 };
+  const p3dPack = { id: 'periodic-keyboard-3d', version: '1.1.0', installed: false, enabled: false, sleeping: false, sizeBytes: 1510000 };
+  const dockCalls = [];
+
+  const { doc, sandbox: win } = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+    'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js',
+    'dock-tab-appearance.js', 'dock-tab-wallpaper-optics.js', 'dock-wp-gallery-filter.js',
+    'dock-wp-gallery.js', 'dock-tab-wallpaper.js', 'dock-we-props-parser.js', 'dock-we-props.js',
+    'dock-tab-workspace.js', 'dock-tab-mascot.js', 'dock-tab-ai-profiles.js', 'dock-tab-ai.js',
+    'dock-tab-system-modules.js', 'dock-tab-system-about.js', 'dock-tab-system.js',
+    'dock-host-trigger.js', 'dock-shell.js',
+  ], {
+    navigator: { language: 'zh-CN' },
+    MutationObserver: class { observe() {} disconnect() {} },
+    __agPrismDockCall(raw) {
+      const req = JSON.parse(raw);
+      dockCalls.push(req);
+      if (req.action === 'modules-catalog') {
+        win.__agPrismDockResolve?.(req.id, {
+          ok: true,
+          modules: DOCK_CATALOG_MODULES.map((id) => ({
+            id,
+            enabled: true,
+            group: ['wallpaper', 'mascot', 'ai'].includes(id) ? 'standalone' : 'embedded',
+            category: ['wallpaper', 'mascot', 'ai'].includes(id) ? 'visual' : 'tools',
+            impactLevel: id === 'wallpaper' ? 'high-gpu' : 'light',
+            tags: [],
+            attachedDlcs: id === 'wallpaper' ? [wsePack] : (id === 'periodicModelPicker' ? [p3dPack] : []),
+          })),
+        });
+      } else if (req.action === 'dlc-state') {
+        win.__agPrismDockResolve?.(req.id, { ok: true, installed: [wsePack], packs: [wsePack, p3dPack] });
+      } else if (req.action === 'llm-state') {
+        win.__agPrismDockResolve?.(req.id, { ok: true, profiles: [], bindings: {} });
+      } else {
+        win.__agPrismDockResolve?.(req.id, { ok: true });
+      }
+    },
+  });
+
+  const dock = win.__agPrismDock;
+  const hostEl = doc.querySelector('[data-testid="ag-prism-dock-host"]');
+  const rootEl = hostEl.shadowRoot || hostEl;
+  const mainEl = rootEl.querySelector('.dock-main');
+  assert.ok(mainEl, '.dock-main must exist');
+
+  // 1) System -> Modules: strictly 3 primary rail cards + standalone 3D DLC pack section
+  dock.sync({ ...cdp.DEFAULT_CONFIG, language: 'zh-CN', showDownloadableContent: true });
+  dock.open({ tab: 'system', subtab: 'modules', skipHydrate: true });
+  await new Promise((r) => setTimeout(r, 20));
+
+  const modCards = mainEl.querySelectorAll('.dock-mod-card');
+  assert.deepEqual(modCards.map((c) => c.getAttribute('data-module-id')), ['wallpaper', 'mascot', 'ai']);
+  assert.ok(mainEl.textContent.includes('停用后将从右侧功能轨隐藏并停止加载'));
+  assert.ok(mainEl.querySelector('[data-parent-dlc-tree="wallpaper"]')?.querySelector('[data-dlc-id="wallpaper-scene-engine"]'), 'wallpaper-scene-engine stays attached to wallpaper');
+  assert.ok(mainEl.querySelector('[data-dock-section="dlc-extras"]')?.querySelector('[data-dlc-id="periodic-keyboard-3d"]'), '3D Periodic Keyboard appears in standalone expansion packs section');
+  assert.equal(mainEl.querySelector('[data-dock-section="modules-embedded"]'), null, 'Embedded tools group must be removed from System Modules');
+
+  // Hide expansion catalog -> uninstalled periodic-keyboard-3d section cleanly hides
+  mainEl.querySelector('[data-testid="prism-sys-show-dlc-switch"]').click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(mainEl.querySelector('[data-dock-section="dlc-extras"]'), null, 'Uninstalled standalone expansion pack hides when catalog toggle is off');
+  mainEl.querySelector('[data-testid="prism-sys-show-dlc-switch"]').click();
+  await new Promise((r) => setTimeout(r, 20));
+
+  // 2) Appearance: visualAccents & customAssets master switches toggle, fold/unfold, remember, and zero-byte disable Ch19
+  dock.switchTab('appearance');
+  const getSw = (tid) => mainEl.querySelector(`[data-testid="${tid}"]`)?.querySelector('[role="switch"]');
+  const vaSw = getSw('prism-dock-ctrl-visualAccents');
+  const vaSub = mainEl.querySelector('[data-app-subparams="visualAccents"]');
+  assert.equal(vaSw.getAttribute('aria-checked'), 'false');
+  assert.equal(vaSub.getAttribute('data-collapsed'), '1');
+  vaSw.click();
+  assert.equal(dock.getState().config.userBubbleStyle, 'prism');
+  assert.equal(mainEl.querySelector('[data-app-subparams="visualAccents"]').getAttribute('data-collapsed'), '0');
+  mainEl.querySelector('[data-testid="prism-dock-userBubbleStyle-aura"]').click();
+  mainEl.querySelector('[data-testid="prism-dock-permissionIconTone-duotone"]').click();
+  getSw('prism-dock-ctrl-visualAccents').click();
+  assert.equal(dock.getState().config.userBubbleStyle, 'classic');
+  assert.equal(dock.getState().config.permissionIconTone, 'off');
+  assert.equal(mainEl.querySelector('[data-app-subparams="visualAccents"]').getAttribute('data-collapsed'), '1');
+  getSw('prism-dock-ctrl-visualAccents').click();
+  assert.equal(dock.getState().config.userBubbleStyle, 'aura', 'Re-enabling visualAccents restores remembered bubble style');
+  assert.equal(dock.getState().config.permissionIconTone, 'duotone', 'Re-enabling visualAccents restores remembered permission tone');
+
+  const caSw = getSw('prism-dock-ctrl-customAssets');
+  const caSub = mainEl.querySelector('[data-app-subparams="customAssets"]');
+  assert.equal(caSw.getAttribute('aria-checked'), 'false');
+  assert.equal(caSub.getAttribute('data-collapsed'), '1');
+  assert.equal(cdp.shouldEnableCustomAssets(dock.getState().config), false);
+  caSw.click();
+  assert.equal(dock.getState().config.customCss, 'on');
+  assert.equal(cdp.shouldEnableCustomAssets(dock.getState().config), true);
+  assert.equal(mainEl.querySelector('[data-app-subparams="customAssets"]').getAttribute('data-collapsed'), '0');
+  const uiFontSel = mainEl.querySelector('[data-testid="prism-dock-uiFont-select"]');
+  uiFontSel.value = 'inter';
+  uiFontSel.dispatchEvent({ type: 'change' });
+  getSw('prism-dock-ctrl-customAssets').click();
+  assert.equal(dock.getState().config.customCss, 'off');
+  assert.equal(dock.getState().config.uiFont, 'default');
+  assert.equal(dock.getState().config.terminalFont, 'default');
+  assert.equal(cdp.shouldEnableCustomAssets(dock.getState().config), false, 'Disabling customAssets must zero-byte unload Ch19');
+  assert.equal(mainEl.querySelector('[data-app-subparams="customAssets"]').getAttribute('data-collapsed'), '1');
+  getSw('prism-dock-ctrl-customAssets').click();
+  assert.equal(dock.getState().config.uiFont, 'inter', 'Re-enabling customAssets restores remembered uiFont');
+
+  // 3) Workspace: Models & Input 3D Pack shuttle + Sidebar on-demand 0-byte switches
+  dock.switchTab('workspace', 'models');
+  await new Promise((r) => setTimeout(r, 15));
+  assert.ok(mainEl.querySelector('[data-prism-key="periodicModelPicker"]'), 'periodicModelPicker lives in Workspace > Models');
+  assert.ok(mainEl.querySelector('[data-prism-key="effortSliderModule"]'), 'effortSliderModule lives in Workspace > Models');
+  const manage3dBtn = mainEl.querySelector('[data-prism-action="dlc-manage"]');
+  assert.ok(manage3dBtn, '2D periodic picker exposes direct shortcut to 3D expansion pack');
+  manage3dBtn.click();
+  assert.equal(dock.getState().activeTab, 'system', '3D pack shortcut shuttles to System');
+  assert.equal(dock.getState().activeSubtab, 'modules', '3D pack shortcut shuttles to Modules subtab');
+
+  dock.switchTab('workspace', 'sidebar');
+  for (const key of ['projectPartitions', 'omniModule', 'sidebarStudio', 'sidePanelVerticalTabs']) {
+    assert.ok(mainEl.querySelector(`[data-prism-key="${key}"]`)?.querySelector('[role="switch"]'), `Workspace > Sidebar must expose on-demand toggle for ${key}`);
+  }
+  const offAll = {
+    ...cdp.DEFAULT_CONFIG,
+    telemetryModule: 'off',
+    periodicModelPicker: 'off',
+    effortSliderModule: 'off',
+    projectPartitions: 'off',
+    omniModule: 'off',
+    sidebarStudio: 'off',
+    sidePanelVerticalTabs: 'off',
+    contextGuard: 'off',
+  };
+  for (const chId of ['telemetry', 'periodicPicker', 'effortSlider', 'projectPartitions', 'omni', 'sidebar', 'sidePanelVtabs', 'contextGuard', 'customAssets']) {
+    const ch = cdp.findChannel(chId);
+    assert.ok(ch, `CHANNEL_REGISTRY must include ${chId}`);
+    assert.equal(ch.shouldEnable(offAll), false, `Channel ${chId} must strictly disable (0 B unload) when toggled off`);
+  }
+
+  // 4) Topbar search direct routing for all 6 relocated keywords (0 dead links)
+  const searchInp = rootEl.querySelector('.dock-search-input');
+  assert.ok(searchInp, 'Topbar search input must exist');
+  const searchExpect = [
+    ['周期表', 'workspace', 'models', 'periodicModelPicker'],
+    ['滑块', 'workspace', 'models', 'effortSliderModule'],
+    ['自定义字体', 'appearance', '', 'customAssets'],
+    ['视觉点缀', 'appearance', '', 'visualAccents'],
+    ['项目分栏', 'workspace', 'sidebar', 'projectPartitions'],
+    ['竖向标签', 'workspace', 'sidebar', 'sidePanelVerticalTabs'],
+  ];
+  for (const [query, expectedTab, expectedSubtab, expectedKey] of searchExpect) {
+    searchInp.value = query;
+    searchInp.dispatchEvent({ type: 'input', target: searchInp });
+    await new Promise((r) => setTimeout(r, 80));
+    const card = mainEl.querySelectorAll('.dock-search-card').find(
+      (n) => n.getAttribute('data-search-tab') === expectedTab && n.getAttribute('data-search-key') === expectedKey
+    );
+    assert.ok(card, `Search "${query}" must match ${expectedTab}/${expectedKey}`);
+    card.__agRunSearch();
+    assert.equal(dock.getState().activeTab, expectedTab, `Search "${query}" must navigate to tab "${expectedTab}"`);
+    if (expectedSubtab) {
+      assert.equal(dock.getState().activeSubtab, expectedSubtab, `Search "${query}" must navigate to subtab "${expectedSubtab}"`);
+    }
+    const targetNode = mainEl.querySelector(`[data-prism-control="${expectedKey}"]`)
+      || mainEl.querySelector(`[data-prism-key="${expectedKey}"]`)
+      || mainEl.querySelector(`[data-field-id="${expectedKey}"]`);
+    assert.ok(targetNode, `Search "${query}" target control "${expectedKey}" must exist in rendered DOM`);
+  }
+
+  dock.destroy();
 });

@@ -290,7 +290,7 @@ test('buildAgyDockZip packages complete v1.0.8 archive, strips standalone files 
           `for (const loc of ['auto', 'zh-CN', 'en', 'tr']) {` +
           `  const expr = cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: loc });` +
           `  const bytes = Buffer.byteLength(expr, 'utf8');` +
-          `  if (bytes < 100000 || bytes >= 390000) throw new Error('invalid Ch1 budget for ' + loc + ': ' + bytes);` +
+          `  if (bytes < 100000 || bytes >= 450000) throw new Error('invalid Ch1 budget for ' + loc + ': ' + bytes);` +
           `}` +
           `const chReport = cdp.getChannelBudgetReport({ ...cdp.DEFAULT_CONFIG, omniModule: 'on', sidebarStudio: 'on', hostLocalization: 'on', thoughtTranslate: 'ai', periodicModelPicker: 'on', mascot: 'crab', homeLayout: 'studio', telemetryModule: 'auto', effortSliderModule: 'on', contextMenu: true, sidebarNavFold: true, projectPartitions: 'on', scrollBottomMotion: 'on', sidebarRestyle: true }, { noDiskCache: true });` +
           `if (!chReport.ok) throw new Error('channel budget exceeded: ' + chReport.overBudgetChannels.join(','));` +

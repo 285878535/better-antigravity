@@ -28,6 +28,7 @@ const {
 } = require('../compiler/js-string-pool.cjs');
 const { packDeflateBase91Expr } = require('../compiler/pack-deflate-b91.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
+const { tagChannelExpressionHash } = require('./channel-spec.cjs');
 const {
   PERIODIC_PICKER_MODULE_FILES,
   PERIODIC_PICKER_2D_MODULE_FILES,
@@ -227,7 +228,7 @@ function createStudioChannelBuilders({ rootDir, readConfig, detectSystemUiLocale
     const hashJson = serializeJsonForEval(codeHash);
     const modeJson = serializeJsonForEval(targetMode);
 
-    return `(() => {
+    return tagChannelExpressionHash(`(() => {
   try {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const targetMode=${modeJson};
@@ -256,7 +257,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   } catch (err) {
     return { ok: false, status: 'error', channel: 'periodicPicker', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
   }
-  })()`;
+  })()`, codeHash);
   }
 
   function readCompiledPeriodicPickerAssets(opts, periodic3d, targetLang) {
@@ -374,7 +375,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     const hashJson = serializeJsonForEval(codeHash);
     const modeJson = serializeJsonForEval(targetMode);
 
-    return `(() => {
+    return tagChannelExpressionHash(`(() => {
   try {
 ${CHANNEL_MAIN_FRAME_HOST_GUARD}
 
@@ -502,7 +503,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
   } catch (err) {
     return { ok: false, status: 'error', channel: 'periodicPicker', error: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').slice(0, 600) };
   }
-  })()`;
+  })()`, codeHash);
   }
 
   function shouldEnableHomeStudio(config = null) {
@@ -541,6 +542,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       channelName: 'homeStudio',
       sig,
       fileEntries,
+      extraTag: 'hs-v2',
       opts,
       compileFn: () => {
         const stripNodeCjs = (src) =>
@@ -599,19 +601,19 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
           const W = window, G = globalThis, D = document, T = (f) => { try { f(); } catch {} }, K = '__agPrismHomeStudioPanel', L = '__agHomeStudioPanel';
           let sf = 1;
           try { sf = W.self !== W.top; } catch {}
-          if (sf) return R(false, 'skipped-subframe');
-          if (/^(?:devtools:\\/\\/|(?:data|chrome(?:-extension)?|edge|blob|plugin):)/i.test(String(W.location?.href || ''))) return R(false, 'skipped-non-host');
-          const a = W.__agPrism || W.__agClaudeStyle, getM = () => G[K] || W[K] || G[L] || W[L], syncA = () => T(() => (a?.syncHomeStudio || a?.sync)?.call(a)), lc = a?.getState?.()?.cfg;
+          if (sf) return R(!1, 'skipped-subframe');
+          if (/^(?:devtools:\\/\\/|(?:data|chrome(?:-extension)?|edge|blob|plugin):)/i.test(String(W.location?.href || ''))) return R(!1, 'skipped-non-host');
+          const a = W.__agPrism || W.__agClaudeStyle, M = () => G[K] || W[K] || G[L] || W[L], S = (f) => T(() => (a?.syncHomeStudio || (f && a?.sync))?.call(a)), lc = a?.getState?.()?.cfg;
           if (lc && typeof lc === 'object' && (lc.homeLayout || lc.homeMode || 'studio') !== 'studio') {
             T(() => { const p = '.ag-cs-home-'; a?.detachHomeStudio?.(); D.getElementById?.('ag-prism-studio-v101-css')?.remove?.(); D.querySelectorAll?.(p + 'panel-seat,' + p + 'panel')?.forEach?.((n) => n.remove()); D.documentElement?.removeAttribute?.('data-ag-prism-scope'); for (const o of [W, G]) { delete o[K]; delete o[L]; delete o.__agPrismHomeStorage; } });
-            return R(true, 'off', { skippedByLiveCfg: true });
+            return R(!0, 'off', { skippedByLiveCfg: !0 });
           }
-          if (getM()?.__prismCodeHash === targetHash) { syncA(); return { ok: true, reused: true, codeHash: targetHash }; }
+          if (M()?.__prismCodeHash === targetHash) { S(); return { ok: !0, reused: !0, codeHash: targetHash }; }
           T(() => a?.detachHomeStudio?.());
           ${body};
-          T(() => { const m = getM(); if (m && typeof m === 'object') { m.__prismCodeHash = targetHash; W[K] = G[K] = W[L] = G[L] = m; } });
-          syncA();
-          return R(true, 'mounted', { codeHash: targetHash });
+          T(() => { const m = M(); if (m && typeof m === 'object') { m.__prismCodeHash = targetHash; W[K] = G[K] = W[L] = G[L] = m; } });
+          S(1);
+          return R(!0, 'mounted', { codeHash: targetHash });
         })()`;
         const baseline = minifySingleSource(wrapRaw(combinedParts));
         const pooledMin = packedParts ? minifyJs(wrapRaw(packedParts)) : '';
@@ -657,7 +659,7 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
       return '';
     }
     const hashJson = serializeJsonForEval(codeHash);
-    return `(()=>{try{const targetHash = ${hashJson};${minRuntime}}catch(e){return{ok:!1,status: 'error', channel: 'homeStudio',error:String(e&&e.message||e).slice(0,300),stack:String(e&&e.stack||'').slice(0,600)}}})()`;
+    return tagChannelExpressionHash(`(()=>{try{const targetHash = ${hashJson};${minRuntime}}catch(e){return{ok:!1,status: 'error', channel: 'homeStudio',error:String(e?.message||e).slice(0,300),stack:String(e?.stack||'').slice(0,600)}}})()`, codeHash);
   }
 
   return {

@@ -682,9 +682,16 @@
         renderCardSection();
         if (cdState && getSafetyBlocker()) { blockedReason = getSafetyBlocker(); stopCountdown(); }
       }, {
-        doc, win, priority: 'low', throttleMs: 120,
+        doc, win, priority: 'low', throttleMs: 120, ignoreEditor: true,
         observeOptions: { childList: true, subtree: true },
-        filter: (m) => !destroyed && cfg.enabled && !isHibernated() && m?.type === 'childList' && (!(uiState.cardSectionEl && uiState.cardSectionEl.isConnected !== false) || Boolean(cdState)),
+        filter: (m) => {
+          if (destroyed || !cfg.enabled || isHibernated() || m?.type !== 'childList') return false;
+          if (!cdState && uiState.cardSectionEl && uiState.cardSectionEl.isConnected !== false) return false;
+          const tg = m.target;
+          if (tg && (tg.hasAttribute?.('data-ag-prism-cg-owned') || tg.closest?.('[data-ag-prism-cg-owned="1"]'))) return false;
+          if (!cdState && tg && (typeof bus.isEditorChildListTarget === 'function' ? bus.isEditorChildListTarget(tg) : isEditableTarget(tg))) return false;
+          return true;
+        },
       });
     };
 

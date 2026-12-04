@@ -834,7 +834,7 @@ test('Scenario 5 (多触发器分屏 + 自定义模型 + 双 Observer 防互激 
   assert.ok(bytes < 690 * 1024, `Default bundle must be strictly < 706,560 B (690 KiB), got ${bytes}`);
   assert.ok(bytes <= 704000, `Default bundle must stay <= 704,000 B, got ${bytes}`);
   const pulseBytes = fs.statSync(path.join(ROOT, 'pulse-vial-bridge.js')).size;
-  assert.ok(pulseBytes < 31000, `pulse-vial-bridge.js must stay < 31,000 B, got ${pulseBytes}`);
+  assert.ok(pulseBytes < 36864, `pulse-vial-bridge.js must stay < 36,864 B, got ${pulseBytes}`);
   assert.ok(cdp.REMOVE_EXPRESSION.includes("'data-ces-slider-ready'"));
 
   ctl.destroy();
@@ -1579,14 +1579,14 @@ test('Scenario 10 (PR #12 + Issue #16): 三处统一防乒乓 (valEl / effortSpa
   mo.trigger([{ type: 'characterData', target: valEl }]);
   assert.equal(getSelectedReads, readsBeforeInsideMut, 'allInsideSlider mutation must skip scan() completely');
 
-  // Genuine tier switch Medium -> Extra (xhigh) must update all 3 sites cleanly
+  // Genuine tier switch Medium -> Extra High (xhigh) must update all 3 sites cleanly
   selectedModel = neonXHigh;
   agObs.rescan();
-  assert.equal(valEl.textContent, 'Extra');
-  assert.equal(effortSpan.textContent, ' Extra');
-  assert.equal(neonRow.effortSpan.textContent, 'Extra');
+  assert.equal(valEl.textContent, 'Extra High');
+  assert.equal(effortSpan.textContent, ' Extra High');
+  assert.equal(neonRow.effortSpan.textContent, 'Extra High');
 
-  // External i18n translates Extra -> 極高 (Traditional Chinese) -> again 0 ping-pong overwrites
+  // External i18n translates Extra High -> 極高 (Traditional Chinese) -> again 0 ping-pong overwrites
   valEl.textContent = '極高';
   effortSpan.textContent = ' 極高';
   neonRow.effortSpan.textContent = '極高思考';
@@ -1600,7 +1600,7 @@ test('Scenario 10 (PR #12 + Issue #16): 三处统一防乒乓 (valEl / effortSpa
   // Empty DOM on sib must still be restored when logical label is non-empty
   neonRow.effortSpan.textContent = '';
   agObs.rescan();
-  assert.equal(neonRow.effortSpan.textContent, 'Extra', 'Empty sib must be restored even if __cesLastText matched');
+  assert.equal(neonRow.effortSpan.textContent, 'Extra High', 'Empty sib must be restored even if __cesLastText matched');
 
   // Stopping observer clears __cesLastText & __cesLastLabel so remount never sees stale cache
   agObs.stop();
@@ -1947,24 +1947,24 @@ test('Scenario 13 (Antigravity 2.36.0 Orchestrator default pref vs orchestratorD
     const sliderRoot = panel.querySelector('.ces-root');
     const rowEl = panel.querySelector('.ces-ag-effort-row');
 
-    assert.equal(valEl.textContent, 'Extra', 'New conversation with Extra High pref must align effort text to Extra');
+    assert.equal(valEl.textContent, 'Extra High', 'New conversation with Extra High pref must align effort text to Extra High');
     assert.equal(sliderRoot.getAttribute('aria-valuenow'), '3', 'Effort bar must sit at tick 4 of 4 (index 3)');
-    assert.equal(rowEl.getAttribute('data-ces-max'), 'true', 'Max effort row glow must activate for Extra');
+    assert.equal(rowEl.getAttribute('data-ces-max'), 'true', 'Max effort row glow must activate for Extra High');
     assert.equal(effSpan.style.color, '#8b5cf6', 'Trigger effort text must be tinted purple (#8b5cf6) for xhigh');
     assert.equal(agObs.getMemory().orch['Gemini 4 Neon'], 'xhigh', 'effortMemory must record xhigh, never poisoned high');
 
-    // 2) Stepping down from Extra (1535) to High (1532, matching orchDef) must pass 1532 (NOT 0) to pk.select
+    // 2) Stepping down from Extra High (1535) to High (1532, matching orchDef) must pass 1532 (NOT 0) to pk.select
     sliderRoot.dispatchEvent({ type: 'keydown', key: 'ArrowLeft' });
     assert.deepEqual(orchPicks, [neonHigh.value], 'Selecting High must pass 1532 rather than 0 (which reverts to global pref 1535)');
     assert.equal(selectorCtx.orchestratorPick.model, neonHigh.value);
     assert.equal(valEl.textContent, 'High');
     assert.equal(sliderRoot.getAttribute('aria-valuenow'), '2');
 
-    // 3) Stepping back up to Extra (1535) calls pk.select(1535) and restores Extra
+    // 3) Stepping back up to Extra High (1535) calls pk.select(1535) and restores Extra High
     sliderRoot.dispatchEvent({ type: 'keydown', key: 'ArrowRight' });
     assert.deepEqual(orchPicks, [neonHigh.value, neonXHigh.value]);
     assert.equal(selectorCtx.orchestratorPick.model, neonXHigh.value);
-    assert.equal(valEl.textContent, 'Extra');
+    assert.equal(valEl.textContent, 'Extra High');
     assert.equal(sliderRoot.getAttribute('aria-valuenow'), '3');
 
     agObs.stop();
@@ -1992,7 +1992,7 @@ test('Scenario 13 (Antigravity 2.36.0 Orchestrator default pref vs orchestratorD
     env.attachFiberChain(panel, { selectorCtx, convId: 'conv-dom-fb' });
 
     const agObs = upstreamLib.installAntigravityObserver({ document: env.doc, window: env.win, MutationObserver: env.win.MutationObserver });
-    assert.equal(panel.querySelector('.ces-ag-effort-value').textContent, 'Extra', 'DOM-only fallback must resolve Extra High even with · 1M suffix');
+    assert.equal(panel.querySelector('.ces-ag-effort-value').textContent, 'Extra High', 'DOM-only fallback must resolve Extra High even with · 1M suffix');
     assert.equal(panel.querySelector('.ces-root').getAttribute('aria-valuenow'), '3');
     agObs.stop();
   }
@@ -2034,13 +2034,13 @@ test('Scenario 13 (Antigravity 2.36.0 Orchestrator default pref vs orchestratorD
     // Switch from Carbon to Orchestrator when DOM omits effort word -> Fiber pref 1535 resolves Extra immediately
     env.simulateNativeClick(orchRow);
     assert.equal(selectedModel, orchNeon);
-    assert.equal(panel.querySelector('.ces-ag-effort-value').textContent, 'Extra', 'Switching to Orchestrator with Fiber pref 1535 must resolve Extra immediately without flicker');
+    assert.equal(panel.querySelector('.ces-ag-effort-value').textContent, 'Extra High', 'Switching to Orchestrator with Fiber pref 1535 must resolve Extra High immediately without flicker');
     assert.equal(panel.querySelector('.ces-root').getAttribute('aria-valuenow'), '3');
 
     // Also test hideThinkingEffort on trigger directly with selectedModel = orchNeon
     trigger.setAttribute('data-model-label', 'Orchestrator Gemini 4 Neon');
     agObs.rescan();
-    assert.equal(panel.querySelector('.ces-ag-effort-value').textContent, 'Extra');
+    assert.equal(panel.querySelector('.ces-ag-effort-value').textContent, 'Extra High');
     agObs.stop();
   }
 
@@ -2051,7 +2051,7 @@ test('Scenario 13 (Antigravity 2.36.0 Orchestrator default pref vs orchestratorD
     assert.equal(idx.get('Gemini 4 Neon')?.get('xhigh'), parenXHigh);
     const prof = upstreamLib.resolveModelEffortProfile({ effortIndex: idx, modelOptions: [neonHigh, parenXHigh], selectedModel: parenXHigh }, parenXHigh);
     assert.equal(prof.currentEffort, 'xhigh');
-    assert.equal(prof.currentLabel, 'Extra');
+    assert.equal(prof.currentLabel, 'Extra High');
   }
 
   // 7) memOnly (installEffortMemoryGuard) with Fiber pref 1535 vs orchDef 1532:

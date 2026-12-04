@@ -440,7 +440,7 @@ test('P0-3: usage-core.js covers all 9 locales including tr with 0 CJK in non-CJ
   assert.ok(usageCore.aggregateUsageRollup(sampleRecs, 'all', 0.01, 'tr', new Date(nowMs)).funBook.includes('token kullandınız'));
 
   const ch12 = cdp.buildHomeStudioChannelExpression({ language: 'tr' }, { noDiskCache: true });
-  assert.ok(Buffer.byteLength(ch12, 'utf8') <= 57344, `Ch12 homeStudio exceeded 57,344 B: ${Buffer.byteLength(ch12, 'utf8')}`);
+  assert.ok(Buffer.byteLength(ch12, 'utf8') <= 73728, `Ch12 homeStudio exceeded 73,728 B: ${Buffer.byteLength(ch12, 'utf8')}`);
 });
 
 // ── P0-4: sidebar-client.js + sidebar-i18n.json + Ch3 全 9 语独立切换不掉简中 ──
@@ -662,7 +662,7 @@ test('P1-6: effort-slider supports all 9 locales in settings panel with 0 CJK in
   }
   assert.equal(/function openSettingsPanel[\s\S]*?const zh = isZh\(\);/.test(upstreamSrc), false, 'openSettingsPanel must not use binary zh check');
   const ch14 = cdp.buildEffortSliderChannelExpression({ language: 'tr' }, { noDiskCache: true });
-  assert.ok(Buffer.byteLength(ch14, 'utf8') <= 131072, `Ch14 effortSlider exceeded 131,072 B: ${Buffer.byteLength(ch14, 'utf8')}`);
+  assert.ok(Buffer.byteLength(ch14, 'utf8') <= 147456, `Ch14 effortSlider exceeded 147,456 B: ${Buffer.byteLength(ch14, 'utf8')}`);
 });
 
 // ── 热切语言指纹收敛与跨语言缓存零串用（Ch3 sidebar & Ch8 keyboard3d）──

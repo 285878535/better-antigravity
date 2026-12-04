@@ -746,3 +746,79 @@ test('Ch24 regression (c): destroy() mid Lexical /compact slash poll and mid /cl
   assert.equal(edClr.value, '', 'pending brief must not inject after destroy()');
   assert.equal(ssClr.getItem(PENDING_KEY), null);
 });
+
+test('Ch24 P1-3 regression: context-guard domBus filter short-circuits Lexical typing childList even before pulse card mounts while still mounting late pulse card', () => {
+  const domBusMod = require('../src/runtime/dom-bus.js');
+  const { win, doc, body, makeEl } = createMockCgEnv({ cascadeId: '33333333-3333-4444-5555-666666666666' });
+
+  // Remove initial pulse bar so cardSectionEl is NOT mounted (the exact hot path where filter used to stay open!)
+  const pulseHost = doc.getElementById('ag-prism-pulse-bar');
+  pulseHost.remove();
+
+  // Mount Lexical contenteditable editor
+  const inputBox = doc.querySelector('[data-testid="agent-input-box"]');
+  doc.querySelector('[data-testid="composer-editor-input"]').remove();
+  const lexEd = makeEl('div');
+  lexEd.setAttribute('data-lexical-editor', 'true');
+  lexEd.setAttribute('contenteditable', 'true');
+  const p = makeEl('p');
+  lexEd.appendChild(p);
+  inputBox.appendChild(lexEd);
+
+  const mos = [];
+  win.MutationObserver = class RealMockMO {
+    constructor(cb) { this.cb = cb; this.connected = false; mos.push(this); }
+    observe(t, o) { this.connected = true; this.target = t; this.opts = o; }
+    disconnect() { this.connected = false; }
+    takeRecords() { return []; }
+    emit(recs) { if (this.connected) this.cb(recs); }
+  };
+
+  const realBus = domBusMod.createInstance(doc, win);
+  let subFilter = null;
+  let subIgnoreEditor = false;
+  let cbInvocations = 0;
+  const origSubscribe = realBus.subscribe.bind(realBus);
+  win.__agPrismDomBus = Object.assign(Object.create(realBus), {
+    subscribe(id, cb, opts) {
+      subFilter = opts?.filter || null;
+      subIgnoreEditor = Boolean(opts?.ignoreEditor);
+      return origSubscribe(id, (recs) => { cbInvocations += 1; return cb(recs); }, opts);
+    },
+  });
+
+  const ctrl = cgClient.createContextGuardController({
+    win, doc, enabled: true, compactThreshold: '80', autoPoll: false,
+  });
+  assert.equal(typeof subFilter, 'function', 'context-guard must register a domBus filter');
+  assert.equal(subIgnoreEditor, true, 'context-guard must opt into domBus ignoreEditor');
+
+  // 1) Pure Lexical typing childList while cardSectionEl is unmounted: 0 callbacks and filter === false
+  const typedSpan = makeEl('span');
+  p.appendChild(typedSpan);
+  const typingMut = { type: 'childList', target: p, addedNodes: [typedSpan], removedNodes: [] };
+  const ownEl = makeEl('div');
+  ownEl.setAttribute('data-ag-prism-cg-owned', '1');
+  const ownMut = { type: 'childList', target: ownEl, addedNodes: [makeEl('span')], removedNodes: [] };
+  assert.equal(subFilter(typingMut), false, 'context-guard filter must skip editor typing childList when !cdState');
+  assert.equal(subFilter(ownMut), false, 'context-guard filter must skip own cg-owned node mutations');
+
+  const rootMo = mos.find((m) => m.connected);
+  assert.ok(rootMo);
+  rootMo.emit([typingMut, ownMut]);
+  assert.equal(cbInvocations, 0, 'Lexical typing must incur 0 context-guard domBus callbacks');
+
+  // 2) Mounting pulseHost on body (non-editor childList) passes filter and renders context-guard card section
+  body.appendChild(pulseHost);
+  const pulseMut = { type: 'childList', target: body, addedNodes: [pulseHost], removedNodes: [] };
+  assert.equal(subFilter(pulseMut), true, 'Non-editor pulse host mount must pass filter while card is unmounted');
+  rootMo.emit([pulseMut]);
+  assert.equal(cbInvocations, 1, 'Late pulse host mount must trigger context-guard renderCardSection');
+  assert.ok(pulseHost.shadowRoot.querySelector('[data-testid="ag-prism-context-guard-sec"]'));
+
+  // 3) Once cardSectionEl is connected and !cdState, even non-editor childList short-circuits to false
+  assert.equal(subFilter(pulseMut), false, 'Once card section is mounted and !cdState, filter must stay closed');
+
+  ctrl.destroy();
+  realBus.dispose(doc, win);
+});

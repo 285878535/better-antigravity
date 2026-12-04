@@ -1,5 +1,6 @@
 // Obsidian Prism Swarm 汉化独立生命周期管理器（OOPIF + 同进程子 Frame + 隔离世界 host-i18n 协调，独立组合类，无原型 Mixin）
 import { serializeJsonForEval } from './fs-atomic.mjs';
+import { extractTargetCodeHash } from './channel-coordinator.mjs';
 
 export class SwarmSessionManager {
   constructor({
@@ -94,8 +95,7 @@ export class SwarmSessionManager {
     const expr = chOpts ? cdp.buildSwarmI18nExpression(cfg, null, chOpts) : cdp.buildSwarmI18nExpression(cfg);
     if (chOpts && this._isRunning()) this._scheduleBundleCacheFlush();
     this.swarmI18nExpr = expr || '';
-    const hm = this.swarmI18nExpr.match(/targetHash\s*=\s*"([^"]+)"/);
-    this.swarmI18nCodeHash = hm ? hm[1] : '';
+    this.swarmI18nCodeHash = this.swarmI18nExpr ? extractTargetCodeHash(this.swarmI18nExpr) : '';
     return this.swarmI18nExpr;
   }
 

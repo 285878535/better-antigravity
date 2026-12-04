@@ -1219,6 +1219,7 @@ test('Wave 3 home-studio-panel P2-3: quota telemetry refreshes perform 0 panel r
 // ── 6. model-glyph-crystal: P2-4 stepCrystalLoop 先读后写 + 缓存 knob/宽度 ─
 test('Wave 3 model-glyph-crystal P2-4: stepCrystalLoop reads fillRatio before writing --knob-px/--knob-py and caches knob ref & track width', () => {
   const src = fs.readFileSync(path.join(ROOT, 'model-glyph-crystal.js'), 'utf8');
+  const ocpSrc = fs.readFileSync(path.join(ROOT, 'src', 'runtime', 'orch-crystal-panel.js'), 'utf8');
   const html = makeDomNode('html', { 'data-ag-cs-ambient': '1' });
   const body = makeDomNode('body');
   html.appendChild(body);
@@ -1289,6 +1290,7 @@ test('Wave 3 model-glyph-crystal P2-4: stepCrystalLoop reads fillRatio before wr
   };
   sb.window = sb;
   sb.globalThis = sb;
+  vm.runInNewContext(ocpSrc, sb);
   vm.runInNewContext(src, sb);
 
   let stepFillRatios = [];

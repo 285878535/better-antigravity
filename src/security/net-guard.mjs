@@ -422,17 +422,30 @@ export function withCrossProcessConfigLock(targetFilePath, fn, opts = {}) {
   assertNoSymlink(lockDir, { expectDir: true });
   assertNoSymlink(lockFile);
 
+  const isWinLockRace = (e) => process.platform === 'win32' && (e?.code === 'EPERM' || e?.code === 'EBUSY');
   const nonce = crypto.randomBytes(12).toString('hex');
   const deadline = Date.now() + lockTimeoutMs;
-  let acquired = false;
+  const sleepBackoff = () => {
+    const rem = deadline - Date.now();
+    if (rem > 0) lockSyncSleepMs(Math.min(25, Math.max(10, rem)));
+  };
+  let acquired = false, attempts = 0, lastWinErr = null;
   while (!acquired) {
+    if (attempts > 0 && Date.now() >= deadline) break;
+    attempts += 1;
     assertNoSymlink(lockFile);
     try {
       const fd = fs.openSync(lockFile, 'wx', 0o600);
       try { fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, nonce, acquiredAt: Date.now() }), 'utf8'); } finally { fs.closeSync(fd); }
       acquired = true;
     } catch (err) {
-      if (err?.code !== 'EEXIST') throw err;
+      if (err?.code !== 'EEXIST') {
+        if (!isWinLockRace(err) || Date.now() >= deadline) throw err;
+        lastWinErr = err;
+        sleepBackoff();
+        continue;
+      }
+      lastWinErr = null;
       let stale = false;
       try {
         const st = fs.lstatSync(lockFile);
@@ -473,7 +486,7 @@ export function withCrossProcessConfigLock(targetFilePath, fn, opts = {}) {
                 try { fs.writeFileSync(rfd, JSON.stringify({ pid: process.pid, nonce: recoverNonce, at: Date.now() }), 'utf8'); } finally { fs.closeSync(rfd); }
                 recoverHeld = true;
               } catch (rErr) {
-                if (rErr?.code === 'EEXIST') {
+                if (rErr?.code === 'EEXIST' || isWinLockRace(rErr)) {
                   try {
                     const rst = fs.lstatSync(recoverLock);
                     if (!rst.isSymbolicLink() && Date.now() - rst.mtimeMs > 2000) {
@@ -482,24 +495,28 @@ export function withCrossProcessConfigLock(targetFilePath, fn, opts = {}) {
                       if (!Number.isInteger(rpid) || rpid <= 0 || !isLockPidAlive(rpid)) { try { fs.unlinkSync(recoverLock); } catch {} }
                     }
                   } catch {}
-                  continue;
+                } else {
+                  throw rErr;
                 }
-                throw rErr;
               }
-              const stCheck = fs.lstatSync(lockFile);
-              if (stCheck.isSymbolicLink()) throw new Error(`Refusing symbolic link path: ${lockFile}`);
-              if (!stCheck.isFile()) continue;
-              const curRaw = fs.readFileSync(lockFile, 'utf8');
-              let curParsed = null;
-              try { curParsed = curRaw ? JSON.parse(curRaw) : null; } catch {}
-              const sameOwner = staleMeta.nonce !== null
-                ? curParsed?.nonce === staleMeta.nonce
-                : (curRaw === staleMeta.rawText && stCheck.mtimeMs === staleMeta.mtimeMs);
-              if (!sameOwner) continue;
-              const staleTmp = `${lockFile}.stale-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
-              fs.renameSync(lockFile, staleTmp);
-              try { fs.unlinkSync(staleTmp); } catch {}
-              unlinked = true;
+              if (recoverHeld) {
+                const stCheck = fs.lstatSync(lockFile);
+                if (stCheck.isSymbolicLink()) throw new Error(`Refusing symbolic link path: ${lockFile}`);
+                if (stCheck.isFile()) {
+                  const curRaw = fs.readFileSync(lockFile, 'utf8');
+                  let curParsed = null;
+                  try { curParsed = curRaw ? JSON.parse(curRaw) : null; } catch {}
+                  const sameOwner = staleMeta.nonce !== null
+                    ? curParsed?.nonce === staleMeta.nonce
+                    : (curRaw === staleMeta.rawText && stCheck.mtimeMs === staleMeta.mtimeMs);
+                  if (sameOwner) {
+                    const staleTmp = `${lockFile}.stale-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+                    fs.renameSync(lockFile, staleTmp);
+                    try { fs.unlinkSync(staleTmp); } catch {}
+                    unlinked = true;
+                  }
+                }
+              }
             } catch (unlinkErr) {
               if (unlinkErr?.code === 'ENOENT') unlinked = true;
               else if (/symbolic link/i.test(String(unlinkErr?.message || ''))) throw unlinkErr;
@@ -516,12 +533,13 @@ export function withCrossProcessConfigLock(targetFilePath, fn, opts = {}) {
         }
       } catch (statErr) {
         if (statErr?.code === 'ENOENT') continue;
-        throw statErr;
+        if (!isWinLockRace(statErr) || Date.now() >= deadline) throw statErr;
       }
-      if (Date.now() >= deadline) throw Object.assign(new Error('Config lock timeout'), { code: 'config_write_conflict' });
-      lockSyncSleepMs(Math.min(25, Math.max(10, deadline - Date.now())));
+      if (Date.now() >= deadline) break;
+      sleepBackoff();
     }
   }
+  if (!acquired) throw lastWinErr || Object.assign(new Error('Config lock timeout'), { code: 'config_write_conflict' });
 
   ACTIVE_LOCK_DEPTH.set(lockKey, 1);
   let asyncHeld = false;

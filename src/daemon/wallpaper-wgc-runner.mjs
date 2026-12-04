@@ -39,6 +39,13 @@ const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const DEFAULT_READY_TIMEOUT_MS = 25000, DEFAULT_WAIT_WINDOW_MS = 18000, DEFAULT_OPEN_WAIT_MS = 300;
 const DEFAULT_STOP_GRACE_MS = 600, DEFAULT_STANDBY_MS = 45000;
 
+function canReuseBridgeSize(br, nextW, nextH, req) {
+  if (!br || br.exited || br.width <= 0 || br.height <= 0 || req.forceResize === true) return false;
+  const explicit = Number.isFinite(Number(req.width)) && Number.isFinite(Number(req.height));
+  const ratio = explicit ? 0.06 : 0.25, min = explicit ? 48 : 160;
+  return Math.abs(nextW - br.width) <= Math.max(min, Math.round(br.width * ratio)) && Math.abs(nextH - br.height) <= Math.max(min, Math.round(br.height * ratio));
+}
+
 function resolveWgcDlcDir({ rootDir, baseDir, sidecarDataDir, dlcDir, homeDir } = {}) {
   if (typeof dlcDir === 'string' && dlcDir.trim()) return path.resolve(dlcDir.trim());
   return path.join(
@@ -147,7 +154,7 @@ export function createWgcRunner(opts = {}) {
     if (!log) return;
     for (const ln of String(chunk || '').split(/\r?\n/)) if (ln.trim()) log(`[wgc-bridge] ${ln.trim()}`);
   };
-  let runnerState = WGC_RUNNER_STATES.IDLE, isPaused = false, throttledFps = null;
+  let runnerState = WGC_RUNNER_STATES.IDLE, isPaused = false, throttledFps = null, hostAutoPaused = false;
   let standbyTimer = null, standbyReason = null, standbyDeadlineAt = 0, disposed = false, watchdogBound = false;
   let activeStartOp = null, activeBake = null;
   const propRetryTimers = new Set();
@@ -170,7 +177,7 @@ export function createWgcRunner(opts = {}) {
     ...(typeof opts.sidecarDataDir === 'string' ? { sidecarDataDir: opts.sidecarDataDir } : {}),
     ...(opts.enableSceneLedger === true ? { enableSceneLedger: true } : {}),
   };
-  const resetToIdleState = () => { clearStandbyTimer(); clearPropRetryTimers(); runnerState = WGC_RUNNER_STATES.IDLE; isPaused = false; throttledFps = null; standbyReason = null; };
+  const resetToIdleState = () => { clearStandbyTimer(); clearPropRetryTimers(); runnerState = WGC_RUNNER_STATES.IDLE; isPaused = false; hostAutoPaused = false; throttledFps = null; standbyReason = null; };
   const onProcessExit = () => {
     clearStandbyTimer(); clearPropRetryTimers();
     if (activeBridge && !activeBridge.exited) { activeBridge.exited = true; killChildSync(activeBridge.child); activeBridge = null; }
@@ -193,11 +200,13 @@ export function createWgcRunner(opts = {}) {
   async function openWeSceneWindow({ weExe, projectJsonPath, windowTitle, width, height, x, y, edgePosition = false, waitMs }) {
     const settleWaitMs = waitMs !== undefined ? clampInt(waitMs, 0, 5000, openWaitMs) : openWaitMs;
     const sleepWait = () => (settleWaitMs > 0 ? new Promise((r) => { const t = setTimeout(r, settleWaitMs); t.unref?.(); }) : Promise.resolve());
+    const px = edgePosition === true ? x : (x ?? -32000);
+    const py = edgePosition === true ? y : (y ?? -32000);
     if (typeof weBridge?.openSceneWindow === 'function') {
-      await weBridge.openSceneWindow({ projectJsonPath, windowTitle, width, height, borderless: true, activate: false, edgePosition, x, y });
+      await weBridge.openSceneWindow({ projectJsonPath, windowTitle, width, height, borderless: true, activate: false, edgePosition, x: px, y: py });
       await sleepWait(); return;
     }
-    const openArgs = buildOpenWallpaperArgs({ projectJsonPath, windowTitle, width, height, borderless: true, activate: false, edgePosition, x, y });
+    const openArgs = buildOpenWallpaperArgs({ projectJsonPath, windowTitle, width, height, borderless: true, activate: false, edgePosition, x: px, y: py });
     assertSafeWeArgs(openArgs);
     let spawnErr = null;
     const weChild = spawnImpl(weExe, openArgs, { detached: true, stdio: 'ignore', windowsHide: true });
@@ -323,7 +332,9 @@ export function createWgcRunner(opts = {}) {
       const failS = (code, error, extra) => ({ ok: false, code, error, ...extra });
       if (disposed) return failS('runner_disposed', 'WGC runner is disposed');
       const hasExplicitTitle = typeof params.windowTitle === 'string' && Boolean(params.windowTitle.trim());
-      const { width: w, height: h } = resolveSceneBridgeSize(params, activeBridge);
+      let { width: w, height: h } = resolveSceneBridgeSize(params, activeBridge);
+      // 微抖动/拖拽视口变化直接复用现有桥尺寸，避免无谓冷重启 wallpaper64.exe
+      if (canReuseBridgeSize(activeBridge, w, h, params)) { w = activeBridge.width; h = activeBridge.height; }
       const safeFps = clampInt(params.fps, 1, 60, 60);
       let id, safeTitle;
       try {
@@ -405,7 +416,7 @@ export function createWgcRunner(opts = {}) {
         recordSceneWindow(safeTitle, { workshopId: id, weExe: nextWeExe, pid: process.pid, wePid: bridge.wePid }, sceneLedgerOptions);
         if (wasPausedOrStandby) await sendBridgeControl(bridge, { type: 'resume', switchSeq });
 
-        isPaused = false; throttledFps = null; runnerState = WGC_RUNNER_STATES.ACTIVE_STREAMING;
+        isPaused = false; hostAutoPaused = false; throttledFps = null; runnerState = WGC_RUNNER_STATES.ACTIVE_STREAMING;
         schedulePropsReplay({ bridge, weExe: nextWeExe, workshopId: id, windowTitle: safeTitle, props: effectiveProps || {}, retryDelaysMs: params.propRetryDelaysMs });
         return formatBridgeResult(bridge, true);
       }
@@ -469,6 +480,8 @@ export function createWgcRunner(opts = {}) {
           spawnArgs.push('--bake-dir', path.join(resolvedDlcDir, 'wallpaper-scene-engine', 'rendered-cache'));
         }
         if (captureMode) spawnArgs.push('--capture', captureMode);
+        const hostProc = trimStr(params.hostProcessName ?? opts.hostProcessName, trust.supportsControlToken ? 'Antigravity' : '');
+        if (hostProc && !CONTROL_CHAR_RE.test(hostProc)) spawnArgs.push('--host-process', hostProc);
         try { child = spawnImpl(wgcExe, spawnArgs, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
         catch (err) {
           removeSceneWindow(safeTitle, sceneLedgerOptions);
@@ -486,25 +499,23 @@ export function createWgcRunner(opts = {}) {
           targetChild?.once?.('exit', clear);
           targetChild?.once?.('close', clear);
         };
+        const cleanupFailedStart = async (shouldCloseWe) => {
+          const termOk = await terminateChildAndAwaitExit(child, { graceMs: 0, waitExitTimeoutMs: Math.max(500, stopGraceMs) });
+          if (!termOk) trackUnreapedOnExit(child, safeTitle, weExe);
+          if (shouldCloseWe) await closeWeSceneWindowSafe(safeTitle, weExe, null, { force: true });
+          removeSceneWindow(safeTitle, sceneLedgerOptions);
+          await cleanupAllSceneWindows({ keepTitle: '', weExe, ...sceneLedgerOptions }).catch(() => {});
+          return termOk;
+        };
         const handshake = await waitTransportBridgeReady(child, readyTimeoutMs, startOp, triggerOpenWe, logBridgeStderr);
         if (openPromise) {
           try { await openPromise; } catch (err) {
-            const termOk = await terminateChildAndAwaitExit(child, { graceMs: 0, waitExitTimeoutMs: Math.max(500, stopGraceMs) });
-            if (!termOk) trackUnreapedOnExit(child, safeTitle, weExe);
-            await closeWeSceneWindowSafe(safeTitle, weExe, null, { force: true });
-            removeSceneWindow(safeTitle, sceneLedgerOptions);
-            await cleanupAllSceneWindows({ keepTitle: '', weExe, ...sceneLedgerOptions }).catch(() => {});
+            const termOk = await cleanupFailedStart(true);
             return { ok: false, code: termOk ? 'we_open_failed' : 'wgc_stop_failed', unreaped: !termOk, error: String(err?.message || err) };
           }
         }
         if (disposed || startOp.cancelled || !handshake.ok) {
-          const termOk = await terminateChildAndAwaitExit(child, { graceMs: 0, waitExitTimeoutMs: Math.max(500, stopGraceMs) });
-          if (!termOk) trackUnreapedOnExit(child, safeTitle, weExe);
-          if (openPromise) {
-            await closeWeSceneWindowSafe(safeTitle, weExe, null, { force: true });
-          }
-          removeSceneWindow(safeTitle, sceneLedgerOptions);
-          await cleanupAllSceneWindows({ keepTitle: '', weExe, ...sceneLedgerOptions }).catch(() => {});
+          const termOk = await cleanupFailedStart(Boolean(openPromise));
           return {
             ok: false,
             unreaped: !termOk,
@@ -530,6 +541,9 @@ export function createWgcRunner(opts = {}) {
           onSwitchAck: (target, message) => {
             if (Number(message.wePid) > 0) target.wePid = clampInt(message.wePid, 0, 0x7fffffff, target.wePid || 0);
           },
+          onHostVisibility: (t, m) => {
+            if (t === activeBridge && !disposed) void syncHostVisibility({ minimized: m.minimized === true, hidden: m.hidden === true, standbyOnMinimize: m.standby === true, reason: m.reason || 'host-minimized' });
+          },
           onTargetClosed: (target, message) => {
             if (activeBake?.bridge === target) activeBake.cancel('we_target_closed');
             if (!target.exited) {
@@ -540,7 +554,7 @@ export function createWgcRunner(opts = {}) {
             try { onBridgeExit?.({ workshopId: target.workshopId, port: target.port, epoch: target.epoch, reason: message.reason || 'target_closed' }); } catch {}
           },
         });
-        activeBridge = bridge; isPaused = false; throttledFps = null; standbyReason = null;
+        activeBridge = bridge; isPaused = false; hostAutoPaused = false; throttledFps = null; standbyReason = null;
         runnerState = WGC_RUNNER_STATES.ACTIVE_STREAMING;
         bindWatchdog();
 
@@ -564,50 +578,69 @@ export function createWgcRunner(opts = {}) {
     });
   }
 
-  function enterWarmStandby({ standbyMs = DEFAULT_STANDBY_MS, reason = 'switch-away' } = {}) {
-    if (activeBake) activeBake.cancel('standby');
-    return runSerialized(async () => {
-      if (disposed || !activeBridge || activeBridge.exited) return { ok: true, standby: false, state: runnerState };
-      const bridge = activeBridge;
-      clearStandbyTimer(); clearPropRetryTimers();
-      standbyReason = String(reason || 'switch-away'); isPaused = true; runnerState = WGC_RUNNER_STATES.WARM_STANDBY;
-      await sendBridgeControl(bridge, { type: 'standby', pause: true, reason: standbyReason });
+  async function _enterWarmStandbyUnlocked({ standbyMs = DEFAULT_STANDBY_MS, reason = 'switch-away', hostAuto = false } = {}) {
+    if (disposed || !activeBridge || activeBridge.exited) return { ok: true, standby: false, state: runnerState };
+    const bridge = activeBridge;
+    clearStandbyTimer(); clearPropRetryTimers();
+    standbyReason = String(reason || 'switch-away'); isPaused = true; runnerState = WGC_RUNNER_STATES.WARM_STANDBY;
+    await sendBridgeControl(bridge, { type: 'standby', pause: true, reason: standbyReason, ...(hostAuto ? { hostAuto: true } : {}) });
 
-      const safeStandbyMs = clampInt(standbyMs, 0, 3600000, DEFAULT_STANDBY_MS);
-      if (safeStandbyMs === 0) {
-        const stopRes = await _stopUnlocked({ closeWeWindow: true });
-        if (!stopRes.ok) return { ...stopRes, standby: false, recycled: false };
-        return { ok: true, standby: false, recycled: true, state: runnerState };
-      }
-      const expectedEpoch = bridge.epoch, expectedSeq = bridge.switchSeq;
-      standbyDeadlineAt = Date.now() + safeStandbyMs;
-      standbyTimer = setTimeout(() => {
-        standbyTimer = null; standbyDeadlineAt = 0;
-        void runSerialized(async () => {
-          if (disposed || activeBridge !== bridge || bridge.exited || runnerState !== WGC_RUNNER_STATES.WARM_STANDBY) return;
-          if (sessionEpoch !== expectedEpoch || bridge.switchSeq !== expectedSeq) return;
-          await _stopUnlocked({ closeWeWindow: true });
-        });
-      }, safeStandbyMs);
-      standbyTimer.unref?.();
-      return { ok: true, standby: true, standbyMs: safeStandbyMs, reason: standbyReason, state: runnerState };
-    });
+    const safeStandbyMs = clampInt(standbyMs, 0, 3600000, DEFAULT_STANDBY_MS);
+    if (safeStandbyMs === 0) {
+      const stopRes = await _stopUnlocked({ closeWeWindow: true });
+      if (!stopRes.ok) return { ...stopRes, standby: false, recycled: false };
+      return { ok: true, standby: false, recycled: true, state: runnerState };
+    }
+    const expectedEpoch = bridge.epoch, expectedSeq = bridge.switchSeq;
+    standbyDeadlineAt = Date.now() + safeStandbyMs;
+    standbyTimer = setTimeout(() => {
+      standbyTimer = null; standbyDeadlineAt = 0;
+      void runSerialized(async () => {
+        if (disposed || activeBridge !== bridge || bridge.exited || runnerState !== WGC_RUNNER_STATES.WARM_STANDBY) return;
+        if (sessionEpoch !== expectedEpoch || bridge.switchSeq !== expectedSeq) return;
+        await _stopUnlocked({ closeWeWindow: true });
+      });
+    }, safeStandbyMs);
+    standbyTimer.unref?.();
+    return { ok: true, standby: true, standbyMs: safeStandbyMs, reason: standbyReason, state: runnerState };
+  }
+
+  function enterWarmStandby(optsArg = {}) {
+    if (activeBake) activeBake.cancel('standby');
+    return runSerialized(() => _enterWarmStandbyUnlocked(optsArg));
   }
 
   const syncNonStandbyState = () => {
-    if (runnerState !== WGC_RUNNER_STATES.WARM_STANDBY) {
-      runnerState = (isPaused || throttledFps !== null) ? WGC_RUNNER_STATES.PAUSED_THROTTLED : WGC_RUNNER_STATES.ACTIVE_STREAMING;
-    }
+    if (runnerState !== WGC_RUNNER_STATES.WARM_STANDBY || !isPaused) runnerState = (isPaused || throttledFps !== null) ? WGC_RUNNER_STATES.PAUSED_THROTTLED : WGC_RUNNER_STATES.ACTIVE_STREAMING;
   };
   const notRunningRes = () => ({ ok: false, reason: 'wgc_not_running', state: runnerState });
-  function setPaused(paused) {
+  async function _setPausedUnlocked(paused, { hostAuto = false } = {}) {
+    if (disposed || !activeBridge || activeBridge.exited) return notRunningRes();
+    isPaused = Boolean(paused);
+    if (!isPaused) {
+      hostAutoPaused = false;
+      if (runnerState === WGC_RUNNER_STATES.WARM_STANDBY) { clearStandbyTimer(); standbyReason = null; throttledFps = null; }
+    } else if (!hostAuto) hostAutoPaused = false;
+    await sendBridgeControl(activeBridge, {
+      type: isPaused ? 'pause' : 'resume',
+      ...(hostAuto ? { hostAuto: true, reason: isPaused ? 'host_minimized' : 'host_restored' } : {}),
+    });
+    syncNonStandbyState();
+    return { ok: true, paused: isPaused, state: runnerState };
+  }
+  const setPaused = (paused) => runSerialized(() => _setPausedUnlocked(paused, { hostAuto: false }));
+
+  function syncHostVisibility({ minimized = false, hidden = false, standbyOnMinimize = false, standbyMs = DEFAULT_STANDBY_MS, reason = 'host-minimized' } = {}) {
     return runSerialized(async () => {
-      if (disposed || !activeBridge || activeBridge.exited) return notRunningRes();
-      isPaused = Boolean(paused);
-      if (!isPaused && runnerState === WGC_RUNNER_STATES.WARM_STANDBY) { clearStandbyTimer(); standbyReason = null; }
-      await sendBridgeControl(activeBridge, { type: isPaused ? 'pause' : 'resume' });
-      syncNonStandbyState();
-      return { ok: true, paused: isPaused, state: runnerState };
+      if (disposed || !activeBridge || activeBridge.exited) return { ok: true, paused: false, standby: false, state: runnerState };
+      if (minimized || hidden) {
+        if (standbyOnMinimize === true) { hostAutoPaused = true; return _enterWarmStandbyUnlocked({ standbyMs, reason, hostAuto: true }); }
+        if (!isPaused && runnerState === WGC_RUNNER_STATES.ACTIVE_STREAMING) { hostAutoPaused = true; return _setPausedUnlocked(true, { hostAuto: true }); }
+        return { ok: true, paused: isPaused, standby: runnerState === WGC_RUNNER_STATES.WARM_STANDBY, state: runnerState };
+      }
+      if (hostAutoPaused && (isPaused || runnerState === WGC_RUNNER_STATES.WARM_STANDBY)) return _setPausedUnlocked(false, { hostAuto: true });
+      hostAutoPaused = false;
+      return { ok: true, paused: isPaused, standby: false, state: runnerState };
     });
   }
 
@@ -671,7 +704,7 @@ export function createWgcRunner(opts = {}) {
   }
 
   return {
-    resolveExePath, startLiveBridge, enterWarmStandby, setPaused, setThrottle,
+    resolveExePath, startLiveBridge, enterWarmStandby, setPaused, setThrottle, syncHostVisibility,
     requestBakeViaWgc, cancelBake, stopLiveBridge, getActiveBridge, getState, isWgcBridgeReady, dispose,
   };
 }

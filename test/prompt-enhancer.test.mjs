@@ -651,3 +651,81 @@ test('Ch23 regression: 3-arg domBus onDomMutations mounts late editors, refresh(
 
   rt.destroy();
 });
+
+test('Ch23 P1-3 regression: domBus filter and onDomMutations short-circuit Lexical editor typing childList with 0 reconcile scans while mounting new composers', () => {
+  const domBusMod = require('../src/runtime/dom-bus.js');
+  const { win, doc, rootBox } = createMockDom({ initialText: '', language: 'en' });
+
+  // Replace textarea with Lexical contenteditable editor inside rootBox
+  const oldTa = rootBox.querySelector('textarea');
+  oldTa.remove();
+  const lexEd = doc.createElement('div');
+  lexEd.setAttribute('data-lexical-editor', 'true');
+  lexEd.setAttribute('contenteditable', 'true');
+  const p = doc.createElement('p');
+  lexEd.appendChild(p);
+  rootBox.appendChild(lexEd);
+
+  const mos = [];
+  win.MutationObserver = class RealMockMO {
+    constructor(cb) { this.cb = cb; this.connected = false; mos.push(this); }
+    observe(t, o) { this.connected = true; this.target = t; this.opts = o; }
+    disconnect() { this.connected = false; }
+    takeRecords() { return []; }
+    emit(recs) { if (this.connected) this.cb(recs); }
+  };
+
+  const realBus = domBusMod.createInstance(doc, win);
+  let subFilter = null;
+  let subIgnoreEditor = false;
+  const origSubscribe = realBus.subscribe.bind(realBus);
+  win.__agPrismDomBus = Object.assign(Object.create(realBus), {
+    subscribe(id, cb, opts) {
+      subFilter = opts?.filter || null;
+      subIgnoreEditor = Boolean(opts?.ignoreEditor);
+      return origSubscribe(id, cb, opts);
+    },
+  });
+
+  const rt = peClient.createRuntime({ win, doc, config: { enabled: true, lang: 'en' } });
+  assert.equal(rt.getDebugState().entryCount, 1);
+  assert.equal(typeof subFilter, 'function', 'prompt-enhancer must register a lightweight domBus filter');
+  assert.equal(subIgnoreEditor, true, 'prompt-enhancer must opt into domBus ignoreEditor');
+
+  // Instrument doc.querySelectorAll to prove 0 reconcile/discoverPairs scans run during typing
+  let qsaCalls = 0;
+  const origQsa = doc.querySelectorAll;
+  doc.querySelectorAll = (sel) => { qsaCalls += 1; return origQsa(sel); };
+
+  const typedSpan = doc.createElement('span');
+  p.appendChild(typedSpan);
+  const typingMut = { type: 'childList', target: p, addedNodes: [typedSpan], removedNodes: [] };
+  const rootTypingMut = { type: 'childList', target: lexEd, addedNodes: [doc.createElement('p')], removedNodes: [] };
+  assert.equal(subFilter(typingMut), false, 'filter must reject inner Lexical <p> typing childList');
+  assert.equal(subFilter(rootTypingMut), false, 'filter must reject Lexical root typing childList');
+
+  const rootMo = mos.find((m) => m.connected);
+  assert.ok(rootMo);
+  rootMo.emit([typingMut, rootTypingMut]);
+  assert.equal(qsaCalls, 0, 'Pure Lexical typing mutations must trigger 0 reconcile()/querySelectorAll scans');
+
+  // External new composer box mount must still pass filter and trigger reconcile()
+  const lateBox = doc.createElement('div');
+  lateBox.setAttribute('data-testid', 'agent-input-box');
+  const lateEd = doc.createElement('textarea');
+  const lateFoot = doc.createElement('div');
+  lateFoot.className = 'agy-composer-footer';
+  lateBox.appendChild(lateEd);
+  lateBox.appendChild(lateFoot);
+  doc.body.appendChild(lateBox);
+
+  const mountMut = { type: 'childList', target: doc.body, addedNodes: [lateBox], removedNodes: [] };
+  assert.equal(subFilter(mountMut), true, 'filter must allow external composer mount childList');
+  rootMo.emit([mountMut]);
+  assert.ok(qsaCalls > 0, 'External composer mount must invoke reconcile()');
+  assert.equal(rt.getDebugState().entryCount, 2);
+
+  doc.querySelectorAll = origQsa;
+  rt.destroy();
+  realBus.dispose(doc, win);
+});

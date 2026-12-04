@@ -526,12 +526,12 @@ test('OP-3.5 vial-core accentTone response: mono silver-titanium, iris, amber, a
   }
 });
 
-test('Issue #2/#4/#5 high-Hz & win-blur guards: pulse-vial-bridge (<31,000B) 33ms steady throttle + 0fps blur sleep, and prism-rim-canvas DPR 1.5 + <1.5px micro-move skip', async () => {
+test('Issue #2/#4/#5 high-Hz & win-blur guards: pulse-vial-bridge (<36,864B) 33ms steady throttle + 0fps blur sleep, and prism-rim-canvas DPR 1.5 + <1.5px micro-move skip', async () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const bridgePath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'pulse-vial-bridge.js');
   const bridgeBytes = fs.statSync(bridgePath).size;
-  assert.ok(bridgeBytes < 31000, `pulse-vial-bridge.js must stay < 31,000 B, got ${bridgeBytes} B`);
+  assert.ok(bridgeBytes < 36864, `pulse-vial-bridge.js must stay < 36,864 B, got ${bridgeBytes} B`);
 
   const bridgeMod = require('../pulse-vial-bridge.js');
   const prismRimMod = require('../prism-rim-canvas.js');

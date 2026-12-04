@@ -1214,6 +1214,78 @@ test('Task B3: withCrossProcessConfigLock enforces wx mutual exclusion, reentran
   });
   await Promise.all([runChild(), runChild()]);
   assert.equal(JSON.parse(fs.readFileSync(counterFile, 'utf8')).count, 16);
+
+  // 7) Carbon P1-2 regression: recoverLock EEXIST & Windows EPERM/EBUSY contention MUST respect lockTimeoutMs with backoff (0 busy-spin)
+  const recoverTarget = path.join(dir, 'recover-race.json');
+  const recoverLockFile = `${recoverTarget}.lock`;
+  const recoverGuardFile = `${recoverLockFile}.recover`;
+  fs.writeFileSync(recoverLockFile, JSON.stringify({ pid: 999999991, nonce: 'stale-dead-pid', acquiredAt: Date.now() - 500 }), 'utf8');
+  const stalePast = new Date(Date.now() - 300);
+  fs.utimesSync(recoverLockFile, stalePast, stalePast);
+  fs.writeFileSync(recoverGuardFile, JSON.stringify({ pid: process.pid, nonce: 'active-recoverer', at: Date.now() }), 'utf8');
+
+  const origOpenSync = fs.openSync;
+  let recoverOpenCount = 0;
+  fs.openSync = function spyOpenSync(p, flags, mode) {
+    if (String(p) === recoverGuardFile && flags === 'wx') recoverOpenCount += 1;
+    return origOpenSync.call(fs, p, flags, mode);
+  };
+  try {
+    const t0 = Date.now();
+    assert.throws(
+      () => withCrossProcessConfigLock(recoverTarget, () => 'never', { lockTimeoutMs: 70, staleTtlMs: 100 }),
+      (err) => err?.code === 'config_write_conflict'
+    );
+    const elapsed = Date.now() - t0;
+    assert.ok(elapsed >= 55 && elapsed < 1000, `recoverLock EEXIST timeout elapsed out of range: ${elapsed}ms`);
+    assert.ok(recoverOpenCount >= 2 && recoverOpenCount <= 12, `recoverLock EEXIST must backoff without 0ms CPU spin (saw ${recoverOpenCount} opens)`);
+  } finally {
+    fs.openSync = origOpenSync;
+  }
+  fs.unlinkSync(recoverGuardFile);
+
+  // Simulated Windows EPERM on recoverLock also falls through to deadline + backoff instead of spinning
+  if (process.platform === 'win32') {
+    let epermCount = 0;
+    fs.openSync = function spyWinRaceOpenSync(p, flags, mode) {
+      if (String(p) === recoverGuardFile && flags === 'wx') {
+        epermCount += 1;
+        throw Object.assign(new Error('EPERM: simulated NTFS DELETE_PENDING'), { code: 'EPERM' });
+      }
+      return origOpenSync.call(fs, p, flags, mode);
+    };
+    try {
+      const t0 = Date.now();
+      assert.throws(
+        () => withCrossProcessConfigLock(recoverTarget, () => 'never', { lockTimeoutMs: 70, staleTtlMs: 100 }),
+        (err) => err?.code === 'config_write_conflict'
+      );
+      const elapsed = Date.now() - t0;
+      assert.ok(elapsed >= 55 && elapsed < 1000, `recoverLock EPERM timeout elapsed out of range: ${elapsed}ms`);
+      assert.ok(epermCount >= 2 && epermCount <= 12, `recoverLock EPERM must backoff without 0ms CPU spin (saw ${epermCount} opens)`);
+    } finally {
+      fs.openSync = origOpenSync;
+    }
+
+    // Transient EPERM on primary lockFile wx open still recovers cleanly on next attempt
+    const transientTarget = path.join(dir, 'transient-eperm.json');
+    const transientLock = `${transientTarget}.lock`;
+    let firstEperm = true;
+    fs.openSync = function spyTransientOpenSync(p, flags, mode) {
+      if (String(p) === transientLock && flags === 'wx' && firstEperm) {
+        firstEperm = false;
+        throw Object.assign(new Error('EPERM: transient DELETE_PENDING'), { code: 'EPERM' });
+      }
+      return origOpenSync.call(fs, p, flags, mode);
+    };
+    try {
+      assert.equal(withCrossProcessConfigLock(transientTarget, () => 'recovered-win-race', { lockTimeoutMs: 200 }), 'recovered-win-race');
+    } finally {
+      fs.openSync = origOpenSync;
+    }
+    assert.equal(fs.existsSync(transientLock), false);
+  }
+  try { fs.unlinkSync(recoverLockFile); } catch {}
 });
 
 test('P1-3 & P1-4: module-disable AI clearApiKeys succeeds without CAS rollback, and loadStore cache refreshes external master writes before legacy sync', async (t) => {

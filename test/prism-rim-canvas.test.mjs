@@ -321,7 +321,7 @@ test('同一 surface-composer-card 节点圆角从 28px 切换为 10px/14px/6px 
   );
 });
 
-test('prism-rim-canvas 事件驱动矩形与圆角缓存、setTimeout 限帧、空闲 display:none 消灭幽灵合成层', () => {
+test('prism-rim-canvas 事件驱动矩形与圆角缓存、原生 rAF 节拍对齐、15s 热纹理复用与隐身/失焦立即显存回收', () => {
   const { doc, boxes, makeEl } = createMockRimDom();
   const prevDoc = globalThis.document;
   const prevRaf = globalThis.requestAnimationFrame;
@@ -400,32 +400,34 @@ test('prism-rim-canvas 事件驱动矩形与圆角缓存、setTimeout 限帧、�
     assert.equal(rectCalls, rectAfterInit, 'Timed 64ms getBoundingClientRect must stay disabled when ResizeObserver is active');
     assert.equal(gcsCalls, gcsAfterInit, 'borderRadius must stay cached across frames without redundant getComputedStyle');
 
-    // 3) 限帧等待期间走 setTimeout，不空转 requestAnimationFrame
+    // 3) 显式低帧率限帧（minGap=20）走原生 rAF vsync 对齐，严禁 setTimeout 双跳抖动
     minGap = 20;
     now += 4;
     ctl.onPointerMove({ clientX: 330, clientY: 770, target: composerCard });
     assert.equal(rafs.length, 1);
-    rafs.shift()(now); // < minGap -> schedules setTimeout, 0 extra rAF
-    assert.equal(rafs.length, 0, 'Throttled frame must NOT spin schedRaf()');
+    rafs.shift()(now); // < minGap - 1.2 -> native schedRaf() alignment, 0 setTimeout
+    assert.equal(rafs.length, 1, 'Throttled frame must align cleanly via native rAF without setTimeout double-hop');
     const gapEntry = [...timers.entries()].find(([, t]) => t.ms < 100);
-    assert.ok(gapEntry, 'Throttled wait must arm short setTimeout');
-    timers.delete(gapEntry[0]);
+    assert.equal(gapEntry, undefined, 'Throttled wait must NOT arm short setTimeout double-hop timer');
     now += 22;
-    gapEntry[1].fn();
-    assert.equal(rafs.length, 1, 'Gap timer expiration schedules single repaint rAF');
     rafs.shift()(now);
+    assert.equal(rafs.length, 0, 'Painted frame must settle to 0 pending rAF');
     minGap = 0;
 
-    // 4) 移出远区并经历 1800ms 空闲收缩：0x0 清零并设 display:none，之后远区跨越 >1500ms 移动 0 rAF、0 rect
+    // 4) 移出远区先保持热纹理（display="" + visibility:hidden + opacity:0），经历 15000ms 空闲后 0x0 收缩并设 display:none
     ctl.onPointerMove({ clientX: 10, clientY: 10, target: doc.documentElement });
     while (rafs.length) rafs.shift()(now += 16);
-    const idleEntry = [...timers.entries()].find(([, t]) => t.ms === 1800);
-    assert.ok(idleEntry, 'Cleared rim must arm 1800ms VRAM reclamation timer');
+    assert.ok(cv.width > 0 && cv.height > 0, 'Short pause must keep backing texture warm for instant reuse');
+    assert.equal(cv.style.display, '', 'Short pause must avoid toggling display:none');
+    assert.equal(cv.style.visibility, 'hidden', 'Short pause must hide cleared canvas via visibility:hidden');
+    assert.equal(cv.style.opacity, '0', 'Short pause must hide cleared canvas via opacity:0');
+    const idleEntry = [...timers.entries()].find(([, t]) => t.ms === 15000);
+    assert.ok(idleEntry, 'Cleared rim must arm 15000ms VRAM reclamation timer');
     timers.delete(idleEntry[0]);
     idleEntry[1].fn();
     assert.equal(cv.width, 0);
     assert.equal(cv.height, 0);
-    assert.equal(cv.style.display, 'none', 'Idle 0x0 shrink must set display:none to eliminate ghost compositor layer');
+    assert.equal(cv.style.display, 'none', 'Idle 0x0 shrink after 15s must set display:none to eliminate ghost compositor layer');
 
     now += 2500;
     for (let i = 0; i < 6; i++) {
@@ -435,12 +437,14 @@ test('prism-rim-canvas 事件驱动矩形与圆角缓存、setTimeout 限帧、�
     assert.equal(rafs.length, 0, 'farIdle past 1500ms must schedule 0 rAF');
     assert.equal(rectCalls, rectAfterInit, 'farIdle past 1500ms must trigger 0 getBoundingClientRect');
 
-    // 5) ResizeObserver 通知后失效圆角与矩形缓存，再次移入立刻恢复 display='' 并读取新圆角
+    // 5) ResizeObserver 通知后失效圆角与矩形缓存，再次移入立刻恢复 display=""/visibility=""/opacity="" 并读取新圆角
     curRadius = '12px';
     roCb([]);
     ctl.onPointerMove({ clientX: 280, clientY: 770, target: composerCard });
     while (rafs.length) rafs.shift()(now += 16);
     assert.equal(cv.style.display, '', 'Re-entering box after idle shrink must restore display=""');
+    assert.equal(cv.style.visibility, '', 'Re-entering box must restore visibility=""');
+    assert.equal(cv.style.opacity, '', 'Re-entering box must restore opacity=""');
     assert.ok(gcsCalls > gcsAfterInit, 'ResizeObserver must refresh cached borderRadius');
     assert.ok(rectCalls > rectAfterInit, 'ResizeObserver must refresh cached rect');
   } finally {
@@ -1277,5 +1281,195 @@ test('onWpVars clears cached canvas when !canDraw() and dark wallpaper without w
     ctl.teardown();
     globalThis.document = prevDoc; globalThis.window = prevWin; globalThis.requestAnimationFrame = prevRaf;
     globalThis.cancelAnimationFrame = prevCancel; globalThis.performance = prevPerf; globalThis.devicePixelRatio = prevDpr; globalThis.getComputedStyle = prevGcs;
+  }
+});
+
+test('P0-3 & P1-2: onAnimEnd blocks smooth-caret/editor/crab/spinner/descendant bubbling (0 reflow/getComputedStyle), win-blur reclaims 0x0 immediately', () => {
+  const { doc, boxes, makeEl } = createMockRimDom();
+  const prevDoc = globalThis.document, prevWin = globalThis.window, prevRaf = globalThis.requestAnimationFrame;
+  const prevCancel = globalThis.cancelAnimationFrame, prevPerf = globalThis.performance, prevGcs = globalThis.getComputedStyle, prevDpr = globalThis.devicePixelRatio;
+  const docLs = new Map(), winLs = new Map(), rafs = [];
+  let now = 200, gcsCalls = 0, rectCalls = 0;
+  doc.addEventListener = (t, fn) => { if (!docLs.has(t)) docLs.set(t, new Set()); docLs.get(t).add(fn); };
+  doc.removeEventListener = (t, fn) => docLs.get(t)?.delete(fn);
+  const win = {
+    document: doc, devicePixelRatio: 1,
+    addEventListener: (t, fn) => { if (!winLs.has(t)) winLs.set(t, new Set()); winLs.get(t).add(fn); },
+    removeEventListener: (t, fn) => winLs.get(t)?.delete(fn),
+    getComputedStyle: () => { gcsCalls++; return { borderTopLeftRadius: '14px', getPropertyValue: () => '' }; },
+  };
+  doc.defaultView = win;
+  globalThis.document = doc; globalThis.window = win;
+  globalThis.getComputedStyle = win.getComputedStyle;
+  globalThis.requestAnimationFrame = (cb) => { rafs.push(cb); return rafs.length; };
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.performance = { now: () => now };
+  globalThis.devicePixelRatio = 1;
+
+  const parentWrap = makeEl('div', { class: 'composer-shell' });
+  const card = makeEl('div', { class: 'surface-composer-card', 'data-ag-cs-prism-box': '1' }, { left: 100, top: 600, width: 600, height: 100, right: 700, bottom: 700 });
+  card.getBoundingClientRect = () => { rectCalls++; return { left: 100, top: 600, width: 600, height: 100, right: 700, bottom: 700 }; };
+  const caret = makeEl('div', { class: 'ag-cs-smooth-caret' });
+  const editor = makeEl('div', { 'data-lexical-editor': 'true', contenteditable: 'true' });
+  const innerBtn = makeEl('button', { class: 'action-btn' });
+  const spinner = makeEl('span', { 'data-testid': 'status-loading-spinner' });
+  const crab = makeEl('div', { class: 'ag-cs-crab' });
+  parentWrap.appendChild(card);
+  card.appendChild(caret); card.appendChild(editor); card.appendChild(innerBtn); card.appendChild(spinner); card.appendChild(crab);
+  parentWrap.contains = (o) => o === parentWrap || o === card || card.children.includes(o);
+  card.contains = (o) => o === card || card.children.includes(o);
+  const attachClosest = (el, matchMap) => { el.closest = (sel) => (matchMap.some((tok) => sel.includes(tok)) ? el : null); };
+  attachClosest(caret, ['.ag-cs-smooth-caret']);
+  attachClosest(editor, ['data-lexical-editor', 'contenteditable']);
+  attachClosest(spinner, ['status-loading-spinner']);
+  attachClosest(crab, ['.ag-cs-crab']);
+  innerBtn.closest = () => null;
+  card.closest = () => null;
+  parentWrap.closest = () => null;
+  boxes.push(card);
+
+  const ctl = createPrismRimCanvasController({
+    isDestroyed: () => false, isDarkTheme: () => true, motionReduced: () => false,
+    getMinFrameGapMs: () => 0, getAmbientIntensity: () => 1, getAccentTone: () => 'default',
+    canMountRealCanvas: () => true, setAttrIfChanged: (e, k, v) => e.setAttribute(k, v), runGuardedMut: (fn) => fn(),
+  });
+  const emitDoc = (type, ev) => { for (const fn of [...(docLs.get(type) || [])]) fn({ type, ...ev }); };
+  const emitWin = (type, ev = {}) => { for (const fn of [...(winLs.get(type) || [])]) fn({ type, ...ev }); };
+  try {
+    ctl.onPointerMove({ clientX: 250, clientY: 640, target: card });
+    while (rafs.length) rafs.shift()(now += 16);
+    const cv = card.querySelector('.ag-cs-prism-rim-cv');
+    assert.ok(cv && cv.width > 0);
+    const baseGcs = gcsCalls, baseRect = rectCalls;
+    rafs.length = 0;
+
+    // Descendant transitionend/animationend (smooth-caret 55ms transform, editor, spinner, crab, inner button) -> 0 wake, 0 rect, 0 getComputedStyle
+    for (const target of [caret, editor, spinner, crab, innerBtn]) {
+      emitDoc('transitionend', { target, propertyName: 'transform' });
+      emitDoc('transitionend', { target, propertyName: 'width' });
+      emitDoc('animationend', { target });
+    }
+    // Non-geometric transitionend on card itself -> 0 wake
+    for (const prop of ['color', 'opacity', 'box-shadow', 'border-color', 'filter']) {
+      emitDoc('transitionend', { target: card, propertyName: prop });
+    }
+    assert.equal(rafs.length, 0, 'Child/caret/spinner/paint-only transitionend must trigger 0 rim wakeups');
+    assert.equal(gcsCalls, baseGcs, 'Child/caret transitionend must trigger 0 getComputedStyle');
+    assert.equal(rectCalls, baseRect, 'Child/caret transitionend must trigger 0 getBoundingClientRect');
+
+    // Geometric transitionend on card itself or ancestor DOES wake and preserves cached e.br (0 extra getComputedStyle!)
+    emitDoc('transitionend', { target: parentWrap, propertyName: 'width' });
+    assert.equal(rafs.length, 1, 'Ancestor geometric transitionend must wake rim canvas');
+    while (rafs.length) rafs.shift()(now += 16);
+    assert.ok(rectCalls > baseRect, 'Ancestor geometric transitionend must refresh rect');
+    assert.equal(gcsCalls, baseGcs, 'Non-border-radius geometric transitionend must reuse cached e.br with 0 getComputedStyle');
+
+    // window blur immediately reclaims VRAM to 0x0 + display:none
+    emitWin('blur');
+    assert.equal(cv.width, 0, 'window blur must immediately shrink rim canvas to 0x0');
+    assert.equal(cv.height, 0);
+    assert.equal(cv.style.display, 'none', 'window blur shrink must set display:none');
+  } finally {
+    ctl.teardown();
+    globalThis.document = prevDoc; globalThis.window = prevWin; globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancel; globalThis.performance = prevPerf; globalThis.devicePixelRatio = prevDpr; globalThis.getComputedStyle = prevGcs;
+  }
+});
+
+test('#1753 P0: onWpVars avoids synchronous getComputedStyle reflow (inline/detail/bus.measure + idempotent), 0.5px pointer deadzone & stationary clrRaf at 300Hz', () => {
+  const { doc, html, boxes, makeEl } = createMockRimDom();
+  const prevDoc = globalThis.document, prevWin = globalThis.window, prevRaf = globalThis.requestAnimationFrame;
+  const prevCancel = globalThis.cancelAnimationFrame, prevPerf = globalThis.performance, prevGcs = globalThis.getComputedStyle, prevDpr = globalThis.devicePixelRatio;
+  const prevBus = globalThis.__agDomBus;
+  const winLs = new Map(), rafs = [], measureQ = [];
+  let now = 500, gcsHtmlCalls = 0, cancels = 0;
+
+  const inlineVars = new Map([
+    ['--ag-wp-glow-0', '#11AAFF'],
+    ['--ag-wp-glow-1', '#6633EE'],
+    ['--ag-wp-glow-2', '#FF5588'],
+    ['--ag-wp-glow-3', '#FFCC22'],
+  ]);
+  html.style.getPropertyValue = (k) => inlineVars.get(k) || '';
+  html.setAttribute('data-ag-prism-wallpaper', 'on');
+  html.setAttribute('data-ag-wp-tint', '1');
+
+  let sheetVars = {};
+  const mockGcs = (el) => {
+    if (el === html) { gcsHtmlCalls += 1; return { getPropertyValue: (k) => sheetVars[k] || '' }; }
+    return { borderTopLeftRadius: '12px', getPropertyValue: () => '' };
+  };
+  const win = {
+    document: doc, devicePixelRatio: 1, getComputedStyle: mockGcs,
+    addEventListener(t, fn) { if (!winLs.has(t)) winLs.set(t, new Set()); winLs.get(t).add(fn); },
+    removeEventListener(t, fn) { winLs.get(t)?.delete(fn); },
+  };
+  doc.defaultView = win;
+  globalThis.__agDomBus = {
+    measure(_k, fn) { measureQ.push(fn); },
+    isSkipped: () => false,
+  };
+  globalThis.document = doc; globalThis.window = win; globalThis.getComputedStyle = mockGcs;
+  globalThis.devicePixelRatio = 1; globalThis.performance = { now: () => now };
+  globalThis.requestAnimationFrame = (fn) => { rafs.push(fn); return rafs.length; };
+  globalThis.cancelAnimationFrame = () => { cancels += 1; };
+
+  const card = makeEl('div', { 'data-ag-cs-prism-box': '1' }, { left: 100, top: 200, right: 500, bottom: 280, width: 400, height: 80 });
+  boxes.push(card);
+  const ctl = createPrismRimCanvasController({
+    isDestroyed: () => false, isDarkTheme: () => true, motionReduced: () => false,
+    getMinFrameGapMs: () => 0, getAmbientIntensity: () => 1, getAccentTone: () => 'follow',
+    canMountRealCanvas: () => true, setAttrIfChanged: (e, k, v) => e.setAttribute(k, v), runGuardedMut: (fn) => fn(),
+  });
+  const emitWp = (detail) => { for (const fn of winLs.get('ag-prism-wp-vars-updated') || []) fn({ type: 'ag-prism-wp-vars-updated', detail }); };
+  const drain = () => { while (rafs.length) rafs.shift()(now += 3.3); };
+
+  try {
+    // 1) Initial inline html.style read incurs 0 getComputedStyle(html)
+    assert.equal(gcsHtmlCalls, 0, 'Inline html.style --ag-wp-glow-* must incur 0 getComputedStyle(html) on init');
+    ctl.onPointerMove({ clientX: 250, clientY: 240, target: card });
+    drain();
+    assert.equal(gcsHtmlCalls, 0);
+
+    // 2) Duplicate identical ag-prism-wp-vars-updated event is 100% idempotent (0 getComputedStyle, 0 rAF)
+    emitWp({ tint: '1' });
+    assert.equal(gcsHtmlCalls, 0, 'Duplicate inline wp event must incur 0 getComputedStyle(html)');
+    assert.equal(rafs.length, 0, 'Duplicate wp event with unchanged signature must schedule 0 rAF');
+
+    // 3) Stylesheet-only fallback (inline cleared) defers getComputedStyle(html) into dom-bus.measure (0 sync reflow!)
+    inlineVars.clear();
+    sheetVars = { '--ag-wp-prism-0': '#22DD99', '--ag-wp-prism-1': '#0099CC', '--ag-wp-prism-2': '#EE7733', '--ag-wp-prism-3': '#AA44FF' };
+    emitWp({ tint: '1', l0: true });
+    assert.equal(gcsHtmlCalls, 0, 'onWpVars must NEVER call getComputedStyle(html) synchronously when dom-bus.measure is available');
+    assert.equal(measureQ.length, 1, 'Fallback stylesheet read must defer into dom-bus.measure');
+    measureQ.shift()();
+    assert.equal(gcsHtmlCalls, 1, 'Deferred dom-bus.measure performs single clean getComputedStyle(html) read');
+    assert.equal(rafs.length, 1, 'Changed stylesheet spectrum schedules redraw after deferred measure');
+    drain();
+
+    // 4) 0.5px pointer deadzone skips rAF on sub-0.5px jitter, draws immediately at 300Hz (3.3ms) on >=0.5px move
+    ctl.onPointerMove({ clientX: 250.3, clientY: 240.2, target: card });
+    assert.equal(rafs.length, 0, 'Sub-0.5px jitter must skip scheduling rAF completely');
+    ctl.onPointerMove({ clientX: 250.8, clientY: 240.0, target: card });
+    assert.equal(rafs.length, 1, '>=0.5px pointer move must schedule native 300Hz rAF immediately');
+    drain();
+    assert.equal(rafs.length, 0, 'Stationary pointer after native 300Hz draw must hold 0 pending rAF');
+
+    // 5) Moving into sidebar with no lit rim cancels pending rAF immediately via clrRaf()
+    ctl.onPointerMove({ clientX: 260, clientY: 240, target: card });
+    assert.equal(rafs.length, 1);
+    const sbEl = makeEl('div', {});
+    sbEl.closest = (s) => (String(s).includes('aside') ? sbEl : null);
+    // Clear existing lit rim first to test !hasLitRim() cancel path
+    drain();
+    ctl.onPointerMove({ clientX: 20, clientY: 20, target: sbEl });
+    drain();
+    ctl.onPointerMove({ clientX: 20, clientY: 20, target: sbEl });
+    assert.equal(rafs.length, 0, 'Sidebar hover with no lit rim must schedule 0 rAF');
+  } finally {
+    ctl.teardown();
+    globalThis.document = prevDoc; globalThis.window = prevWin; globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancel; globalThis.performance = prevPerf; globalThis.devicePixelRatio = prevDpr; globalThis.getComputedStyle = prevGcs;
+    if (prevBus === undefined) delete globalThis.__agDomBus; else globalThis.__agDomBus = prevBus;
   }
 });

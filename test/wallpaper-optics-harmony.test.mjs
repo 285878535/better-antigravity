@@ -710,15 +710,13 @@ test('prism-rim-canvas: unified dark 4-color jewel prism + 120fps ceiling + non-
       'Dark jewel prism must span all 4 wallpaper spectrum stops clearly'
     );
 
-    // 2) Global 120fps ceiling: firing 2ms later defers via setTimeout rather than drawing at 500fps
+    // 2) Native 300Hz zero-setTimeout pacing: when getMinFrameGapMs()===0 under wallpaper, 3.3ms frames paint 1:1 with 0 setTimeout double-hop
     timers.length = 0;
+    const strokesBefore300 = ops.filter((o) => o[0] === 'stroke').length;
     ctl.onPointerMove({ clientX: 280, clientY: 750, target: reflCard });
-    while (rafs.length) rafs.shift()(now += 2);
-    assert.ok(timers.length >= 1 && timers[0].ms >= 6, '120fps ceiling must defer sub-8.3ms frames even when getMinFrameGapMs()===0');
-    // Drain deferred timer so tId clears before switching to non-wallpaper light test
-    now += 20;
-    while (timers.length) timers.shift().fn();
-    while (rafs.length) rafs.shift()(now += 16);
+    while (rafs.length) rafs.shift()(now += 3.33);
+    assert.equal(timers.length, 0, 'Native 300Hz wallpaper mode must NOT arm setTimeout double-hop timer');
+    assert.ok(ops.filter((o) => o[0] === 'stroke').length > strokesBefore300, 'Native 300Hz wallpaper mode must paint 1:1 on 3.3ms frame');
 
     // 3) Non-wallpaper light theme preserves native light Nacreous Pearl RIM_PALETTES compatibility
     html.removeAttribute('data-ag-prism-wallpaper');

@@ -349,14 +349,14 @@ test('model-selector trigger uses flexible 100% container cap (Issue #97) and ex
     css.includes('div.no-focus-agent-input{flex:0 1 auto !important;min-width:0 !important;max-width:100% !important;overflow:hidden !important;}'),
     'no-focus-agent-input must use flex:0 1 auto and flexible max-width:100% (Issue #97)',
   );
-  // 2) 常规与窄窗 data-t~="1" 折叠规则均排除 .ag-pp-mini-keycap，防止迷你快捷键徽章被截断或隐藏
+  // 2) 常规与窄窗 data-t~="1" 折叠规则均排除 [data-testid="model-selector-icon"] 与 .ag-pp-mini-keycap，防止官方图标或迷你快捷键徽章被截断或隐藏
   assert.ok(
-    css.includes('& [data-testid="model-selector-trigger"]>span:not(.ag-cs-model-glyph):not(.ag-pp-mini-keycap){'),
-    'normal model-selector label span rule must exclude .ag-pp-mini-keycap',
+    css.includes('& [data-testid="model-selector-trigger"]>span:not([data-testid="model-selector-icon"]):not(.ag-pp-mini-keycap){'),
+    'normal model-selector label span rule must exclude official model-selector-icon and .ag-pp-mini-keycap',
   );
   assert.ok(
-    css.includes('&[data-t~="1"] [data-testid="model-selector-trigger"]>span:not(.ag-cs-model-glyph):not(.ag-pp-mini-keycap),&[data-t~="2"] [data-testid="permissions-selector-trigger"]>span{'),
-    'compact data-t~="1" collapse rule must exclude .ag-pp-mini-keycap',
+    css.includes('&[data-t~="1"] [data-testid="model-selector-trigger"]>span:not([data-testid="model-selector-icon"]):not(.ag-pp-mini-keycap),&[data-t~="2"] [data-testid="permissions-selector-trigger"]>span{'),
+    'compact data-t~="1" collapse rule must exclude official model-selector-icon and .ag-pp-mini-keycap',
   );
 });
 
@@ -599,7 +599,14 @@ test('PR #153 安全拆拣：两段切页 GPU 动效、双分屏滑入、发送�
   assert.match(styleCss, /:is\(\[data-ag-cs-overview-shell="1"\],\.animate-overview-panel\)\{[^}]*&::before\{[^}]*contain:layout style paint;[^}]*backdrop-filter:blur\(16px\)/, 'Wave P3-B overview-shell 静态 ::before 毛玻璃必须完整保留');
   assert.ok(scSrc.includes("setAttrIfChanged(p, 'data-ag-cs-prism-box', '1')") && scSrc.includes("setAttrIfChanged(p, 'data-ag-cs-prism-mirror', '1')"), 'overview-panel prism 边框与镜面必须保留');
   assert.ok(scSrc.includes('if (idx >= 12) break;'), '弹窗交错入场必须保持 12 条上限');
-  assert.ok(uiSrc.includes("ga(ov, 'data-ag-cs-model-overlay') === '1'"), 'syncPopupOverlayMirrors 必须跳过模型面板 overlay 避免双重镜像');
+  assert.ok(
+    uiSrc.includes("tidOf(ov) === 'model-selector-panel'") && !uiSrc.includes("ga(ov, 'data-ag-cs-model-overlay') === '1'"),
+    'syncPopupOverlayMirrors 必须仅跳过内层 model-selector-panel 避免双重镜像，同时恢复外层 model-overlay 棱镜边框'
+  );
+  assert.ok(
+    styleCss.includes('position:relative;') && styleCss.includes('.agy-overlay:not([data-hover-card-popup]):not([data-testid="model-selector-panel"])'),
+    'style.css 必须为外层 .agy-overlay 提供非 !important 的 position:relative 以锚定 ::before 毛玻璃与 prism-rim-cv'
+  );
   assert.ok(uiSrc.includes('const maybeBumpAuxResize ='), 'ui-runtime 必须使用 maybeBumpAuxResize 避免单击分屏误触发 resizing 脉冲');
   const auraSrc = fs.readFileSync(path.join(ROOT, 'conv-aura.js'), 'utf8');
   assert.equal(auraSrc.includes('!switchedPane'), false, 'conv-aura 切入第 2 分屏必须避免 !switchedPane 同步回流强制阻断');
@@ -951,8 +958,8 @@ test('composer horizontal inset and narrow footer 28px rail alignment contracts'
   assert.ok(spLight.includes('--ag-prism-sps:') && spLight.includes('var(--ag-prism-sps)!important'), 'light-mode step-plan must use tight grounded shadow (--ag-prism-sps) instead of bare --_fs2');
   assert.ok(
     css.includes('&[data-t~="2"] [data-testid="model-selector-trigger"]{gap:3px!important;padding:0 6px!important;&>svg:last-of-type{display:none!important}}') &&
-      css.includes('&>svg{flex-shrink:0!important}'),
-    'narrow data-t~="2" model trigger must keep SVG icons unshrunk and hide trailing chevron so quota gauge does not clip during running tasks'
+      css.includes('&>svg,&>[data-testid="model-selector-icon"]{flex-shrink:0!important}'),
+    'narrow data-t~="2" model trigger must keep SVG and official icon unshrunk and hide trailing chevron so quota gauge does not clip during running tasks'
   );
   const modelTrigBase = css.split('\n').find((l) => l.startsWith('& [data-testid="model-selector-trigger"]{')) || '';
   assert.ok(
@@ -961,7 +968,7 @@ test('composer horizontal inset and narrow footer 28px rail alignment contracts'
   );
   assert.ok(
     css.includes(
-      '&[data-t~="2"] [data-testid="model-selector-trigger"]{min-width:28px!important;padding:0 4px!important;justify-content:center!important;&>span:not(.ag-cs-model-glyph):not(.ag-pp-mini-keycap){display:none!important;margin:0!important}&>.ag-pp-mini-keycap{margin-right:0!important}}'
+      '&[data-t~="2"] [data-testid="model-selector-trigger"]{min-width:28px!important;padding:0 4px!important;justify-content:center!important;&>span:not([data-testid="model-selector-icon"]):not(.ag-pp-mini-keycap){display:none!important;margin:0!important}&>.ag-pp-mini-keycap{margin-right:0!important}}'
     ),
     'narrow data-t~="2" model trigger must remove zero-width text span & keycap right margin and center icon symmetrically'
   );
@@ -991,4 +998,452 @@ test('L6 v2.37 default-tier style.css covers 6 native selectors across dark/ligh
   assert.ok(matrixMd.includes('AGY_CUSTOM_WINDOW_CONTROLS') && matrixMd.includes('已补齐'));
   assert.ok(matrixMd.includes('ask-question-entry-readonly') && matrixMd.includes('load-older-messages-button') && matrixMd.includes('system-message-row'));
   assert.ok(matrixMd.includes('data-ag-perm-sandbox-sep="1"'));
+});
+
+test('2.38.0 holiday snow/frost seamless composer alignment, official model-selector-icon anchor & custom-window-controls CSS', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  const cssFlatten = require('../src/compiler/css-flatten.cjs');
+  const cssPack = require('../src/compiler/css-pack.cjs');
+  const flat = cssPack.minifyCss(cssFlatten.flattenNestedCss(cssPack.minifyCss(css)));
+
+  assert.equal(css.includes('.ag-cs-model-glyph'), false, 'Legacy .ag-cs-model-glyph CSS must be completely retired');
+  assert.equal(css.includes('.ag-cs-panel-row-glyph'), false, 'Legacy .ag-cs-panel-row-glyph CSS must be completely retired');
+  assert.equal(css.includes(':has('), false, 'style.css must contain 0 :has(');
+  assert.ok(
+    flat.includes('html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\\.agentSidePanelInputBox [data-testid="holiday-snow-overlay"]{top:var(--ag-cs-snow-top,0px)!important}') &&
+      flat.includes('html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\\.agentSidePanelInputBox [data-testid="holiday-snow-overlay"]>canvas{contain:strict;transform:translateY(5.5px) translateZ(0)!important}') &&
+      flat.includes('html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\\.agentSidePanelInputBox [data-testid="holiday-snow-overlay"] [data-testid="holiday-snow-ridge-hit"]{transform:translateY(5.5px)!important}') &&
+      flat.includes('html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\\.agentSidePanelInputBox [data-testid="holiday-snow-overlay"] [data-testid="holiday-frost-dismiss-button"]{top:-30px!important;left:8px!important;right:auto!important;') &&
+      flat.includes('html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\\.agentSidePanelInputBox[data-ag-cs-snow-off="1"] [data-testid="holiday-snow-overlay"] [data-testid="holiday-frost-dismiss-button"]{top:-72px!important}') &&
+      flat.includes('.ag-cs-snow-shed-cv{position:absolute!important;left:0!important;top:var(--ag-cs-snow-top,0px)!important;'),
+    'Flattened CSS must align 2.38.0 holiday snow overlay, relocate dismiss button off dual mascots, isolate GPU layer, and style transient shed canvas'
+  );
+  assert.ok(
+    flat.includes('html[data-ag-cs-style][data-ag-cs-composer="on"] #antigravity\\.agentSidePanelInputBox [data-testid="input-box-bottom-toolbar"]{padding:0 0 12px!important;'),
+    'Home input-box-bottom-toolbar must reserve 12px bottom clearance above the 6px snow ridge peaks'
+  );
+  assert.ok(
+    flat.includes('html[data-ag-cs-style][data-ag-cs-composer="on"] .surface-composer-card>[data-testid="holiday-frost-overlay"]{z-index:0!important;border-radius:inherit!important;overflow:hidden!important;contain:strict;transform:translateZ(0)}') &&
+      flat.includes('[data-ag-cs-palette="warm"] .surface-composer-card>[data-testid="holiday-frost-overlay"]{opacity:.74!important;filter:saturate(.72) sepia(.16)}') &&
+      flat.includes('.surface-composer-card>[data-testid="holiday-frost-overlay"]{opacity:.82!important}') &&
+      flat.includes('[data-ag-cs-doc-hidden="1"] :is([data-testid="holiday-snow-overlay"],[data-testid="holiday-frost-overlay"],.ag-cs-snow-shed-cv){display:none!important}'),
+    'Flattened CSS must lift/clip holiday-frost-overlay, soften warm/light palettes, and hide snow/frost on doc-hidden/performance/motion=off'
+  );
+  assert.ok(
+    css.includes('position:relative!important;z-index:auto!important;contain:style;') &&
+      !css.includes('position:relative!important;z-index:auto!important;contain:layout'),
+    '.surface-composer-card must use contain:style (never contain:layout) so z-index:22 mascots are never trapped under z-index:2 snow overlay'
+  );
+  assert.ok(
+    css.includes('z-index:20!important;contain:strict;transform:translateZ(0);') &&
+      css.includes('z-index:7 !important;contain:strict;transform:translateZ(0);') &&
+      css.includes('.ag-cs-smooth-caret{position:absolute;inset:0 auto auto 0;width:2px;height:20px;border-radius:1px;contain:layout style;will-change:transform,opacity;'),
+    '300Hz GPU compositing isolation must cover .ag-cs-prism-rim-cv and .ag-cs-smooth-caret'
+  );
+  assert.ok(
+    css.includes('[data-testid="custom-window-controls"] button'),
+    'style.css must cover 2.38.0 [data-testid="custom-window-controls"] buttons under data-ag-custom-win-controls="1"'
+  );
+});
+
+test('Home snow --ag-cs-snow-top sync (mascot-independent), targetFps native fallback, and same-frame caret coalescing in ui-runtime.js', () => {
+  const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
+  assert.ok(
+    uiSrc.includes("const getTargetFps = () => cfg.targetFps || (curPm() === 'performance' ? '180' : 'native');"),
+    'getTargetFps() must default to native (0ms gap) in balanced/quality modes'
+  );
+
+  // Self-contained minimal DOM sandbox for ui-runtime.js Home snow + same-frame caret coalescing
+  let nowMs = 1000, rafSeq = 1, timerSeq = 1, docRef = null;
+  const rafs = new Map(), timers = new Map(), docLs = new Map(), mos = [];
+  const makeEl = (tag, opts = {}) => {
+    const attrs = new Map(Object.entries(opts.attrs || {}));
+    const cls = new Set(String(opts.className || '').split(/\s+/).filter(Boolean));
+    const st = new Map();
+    const el = {
+      nodeType: 1, tagName: tag.toUpperCase(), id: opts.id || '', children: [], childNodes: [], parentElement: null, isConnected: true, dataset: {},
+      get ownerDocument() { return docRef; },
+      classList: { contains: (c) => cls.has(c), add: (c) => cls.add(c), remove: (c) => cls.delete(c) },
+      get className() { return [...cls].join(' '); },
+      set className(v) { cls.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach((c) => cls.add(c)); },
+      style: {
+        setProperty: (k, v) => st.set(k, String(v)),
+        getPropertyValue: (k) => st.get(k) || '',
+        removeProperty: (k) => st.delete(k),
+      },
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      hasAttribute: (k) => attrs.has(k),
+      removeAttribute: (k) => attrs.delete(k),
+      appendChild(c) { c.parentElement = this; this.children.push(c); this.childNodes.push(c); return c; },
+      removeChild(c) { this.children = this.children.filter((x) => x !== c); this.childNodes = this.childNodes.filter((x) => x !== c); c.parentElement = null; return c; },
+      remove() { if (this.parentElement) { this.parentElement.children = this.parentElement.children.filter((x) => x !== this); this.parentElement = null; } },
+      contains(x) { for (let p = x; p; p = p.parentElement) if (p === this) return true; return false; },
+      get firstElementChild() { return this.children[0] || null; },
+      getContext: tag.toLowerCase() === 'canvas' ? () => ({}) : undefined,
+      getBoundingClientRect: () => ({ top: 0, left: 0, right: 600, bottom: 80, width: 600, height: 80 }),
+    };
+    const matchOne = (n, sel) => {
+      const s = sel.trim();
+      if (!s) return false;
+      if (s === '*') return true;
+      if (s.includes(' ')) {
+        const parts = s.split(/\s+/);
+        if (!matchOne(n, parts[parts.length - 1])) return false;
+        let cur = n.parentElement;
+        for (let i = parts.length - 2; i >= 0; i--) {
+          while (cur && !matchOne(cur, parts[i])) cur = cur.parentElement;
+          if (!cur) return false;
+          cur = cur.parentElement;
+        }
+        return true;
+      }
+      if (s.startsWith('#')) return n.id === s.slice(1).replace(/\\/g, '');
+      if (s.startsWith('.')) return n.classList.contains(s.slice(1));
+      const am = /^\[([^\]=]+)(?:="([^"]*)")?\]$/.exec(s);
+      if (am) return am[2] !== undefined ? n.getAttribute(am[1]) === am[2] : n.hasAttribute(am[1]);
+      return n.tagName === s.toUpperCase();
+    };
+    el.matches = (sel) => String(sel).split(',').some((p) => matchOne(el, p));
+    el.closest = (sel) => { for (let p = el; p; p = p.parentElement) if (p.matches?.(sel)) return p; return null; };
+    el.querySelectorAll = (sel) => {
+      const out = [];
+      const walk = (n) => { for (const c of n.children || []) { if (c.matches?.(sel)) out.push(c); walk(c); } };
+      walk(el);
+      return out;
+    };
+    el.querySelector = (sel) => el.querySelectorAll(sel)[0] || null;
+    return el;
+  };
+
+  const html = makeEl('html'), head = makeEl('head'), body = makeEl('body');
+  html.appendChild(head); html.appendChild(body);
+  const inputBox = makeEl('div', { attrs: { 'data-testid': 'agent-input-box' } });
+  const shell = makeEl('div', { id: 'antigravity.agentSidePanelInputBox', className: 'surface-composer' });
+  const snowOv = makeEl('div', { attrs: { 'data-testid': 'holiday-snow-overlay' } });
+  const topTb = makeEl('div', { attrs: { 'data-testid': 'input-box-bottom-toolbar' } });
+  const card = makeEl('div', { className: 'surface-composer-card' });
+  const ed = makeEl('div', { attrs: { contenteditable: 'true', 'data-lexical-editor': 'true' } });
+  card.appendChild(ed); shell.appendChild(snowOv); shell.appendChild(topTb); shell.appendChild(card); inputBox.appendChild(shell); body.appendChild(inputBox);
+
+  let mockOffsetTop = 40;
+  Object.defineProperty(card, 'offsetTop', { configurable: true, get: () => mockOffsetTop });
+  Object.defineProperty(card, 'offsetParent', { configurable: true, get: () => shell });
+
+  const doc = {
+    documentElement: html, head, body, hidden: false, activeElement: null,
+    hasFocus: () => true,
+    getElementById: (id) => html.querySelectorAll('*').concat([html]).find((x) => x.id === id) || null,
+    createElement: (t) => makeEl(t),
+    querySelector: (s) => html.querySelector(s),
+    querySelectorAll: (s) => html.querySelectorAll(s),
+    addEventListener: (t, fn) => { if (!docLs.has(t)) docLs.set(t, new Set()); docLs.get(t).add(fn); },
+    removeEventListener: (t, fn) => docLs.get(t)?.delete(fn),
+    dispatch: (t, ev) => { for (const fn of [...(docLs.get(t) || [])]) fn({ type: t, ...ev }); },
+  };
+  docRef = doc;
+  class FakeMO {
+    constructor(cb) { this.cb = cb; this.active = false; this.target = null; mos.push(this); }
+    observe(t) { this.target = t; this.active = true; }
+    disconnect() { this.active = false; }
+    takeRecords() { return []; }
+    emit(recs) { if (this.active) this.cb(recs); }
+  }
+  const caretQueueCalls = [];
+  let caretInvalidateCalls = 0;
+  const typedPayloads = [];
+  const win = {
+    document: doc, location: { pathname: '/' }, navigator: { language: 'zh-CN' },
+    performance: { now: () => nowMs },
+    HTMLCanvasElement: function () {},
+    MutationObserver: FakeMO,
+    requestAnimationFrame: (fn) => { const id = rafSeq++; rafs.set(id, fn); return id; },
+    cancelAnimationFrame: (id) => rafs.delete(id),
+    setTimeout: (fn, ms) => { const id = timerSeq++; timers.set(id, { fn, due: nowMs + (ms || 0) }); return id; },
+    clearTimeout: (id) => timers.delete(id),
+    setInterval: () => 0, clearInterval: () => {},
+    addEventListener: () => {}, removeEventListener: () => {},
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', position: 'relative' }),
+    __agPrismStreamChoreography: {
+      createStreamChoreographyController: () => ({
+        heroState: {},
+        measureSidebarSelectionSnapshot: () => null,
+      }),
+    },
+    __agPrismSmoothCaret: {
+      createSmoothCaretController: () => ({
+        queue(isTyping, force, focusIn, scroll) { caretQueueCalls.push({ isTyping, force, focusIn, scroll }); },
+        invalidateSelection() { caretInvalidateCalls += 1; },
+        measureSnapshot() { return null; },
+        applyMutations() {}, sync() {}, bumpMetricsEpoch() {}, teardown() {},
+      }),
+    },
+    __agDualMascotRig: {
+      mountDualMascotStage: () => ({ setState() {}, notify() {}, syncPowerState() {}, onUserType(s) { typedPayloads.push(s); }, dispose() {} }),
+    },
+    Set, Map, WeakMap, WeakSet, Array, Object, Number, Math, String, Boolean, RegExp, Date, JSON, Promise, Error,
+  };
+  win.window = win; win.globalThis = win;
+  const flushRafs = () => { nowMs += 16; const q = [...rafs.entries()]; rafs.clear(); for (const [, fn] of q) fn(nowMs); };
+  const advanceTimers = (ms) => { nowMs += ms; for (const [id, t] of [...timers.entries()]) { if (t.due <= nowMs) { timers.delete(id); t.fn(); } } };
+
+  // 1) Verify --ag-cs-snow-top works even when mascot is OFF
+  vm.runInNewContext(uiSrc, win);
+  win.__agCsUiMain({ ...cdp.DEFAULT_CONFIG, mascot: 'off', composerRestyle: true, smoothCaret: true });
+  flushRafs();
+  assert.equal(shell.style.getPropertyValue('--ag-cs-snow-top'), '40px', 'Home composer with top toolbar must stamp --ag-cs-snow-top:40px even when mascot=off');
+
+  mockOffsetTop = 0;
+  win.__agPrism.sync();
+  assert.equal(shell.style.getPropertyValue('--ag-cs-snow-top'), '', 'Normal conversation (offsetTop=0) must clear --ag-cs-snow-top');
+
+  // 2) Same-frame caret coalescing (input + selectionchange + keyup + in-editor MO -> 1 queue call!)
+  caretQueueCalls.length = 0;
+  caretInvalidateCalls = 0;
+  doc.activeElement = ed;
+  const rootMo = mos.find((m) => m.active && m.target === html);
+  assert.ok(rootMo, 'ui-runtime root MO must be active');
+  doc.dispatch('input', { target: ed, data: 'a' });
+  doc.dispatch('selectionchange', { target: doc });
+  doc.dispatch('keyup', { target: ed, key: 'a' });
+  const pNode = makeEl('p');
+  ed.appendChild(pNode);
+  rootMo.emit([{ type: 'childList', target: ed, addedNodes: [pNode], removedNodes: [] }]);
+  assert.equal(caretQueueCalls.length, 1, 'Same-frame input + selectionchange + keyup + MO must coalesce to 1 smoothCaretCtl.queue call');
+  assert.equal(caretQueueCalls[0].isTyping, true);
+  assert.equal(caretInvalidateCalls, 1, 'in-editor MO must still invoke invalidateSelection()');
+
+  // Next frame after rAF clears caretTypingFrame -> selectionchange queues normally again
+  flushRafs();
+  doc.dispatch('selectionchange', { target: doc });
+  assert.equal(caretQueueCalls.length, 2, 'Next frame selectionchange must queue smoothCaretCtl normally');
+
+  // 3) Mascot onUserType rapid burst throttling vs immediate punctuation
+  win.__agPrism.sync({ mascot: 'crab' });
+  flushRafs();
+  typedPayloads.length = 0;
+  nowMs += 100;
+  doc.dispatch('input', { target: ed, data: 'a' });
+  nowMs += 10;
+  doc.dispatch('input', { target: ed, data: 'b' });
+  nowMs += 10;
+  doc.dispatch('input', { target: ed, data: 'c' });
+  assert.deepEqual(typedPayloads, ['a'], 'Rapid non-punctuation keystrokes within 60ms must coalesce mascot onUserType');
+  advanceTimers(60);
+  assert.deepEqual(typedPayloads, ['a', 'c'], 'Trailing non-punctuation tail must flush once after 60ms');
+  nowMs += 5;
+  doc.dispatch('input', { target: ed, data: '?' });
+  assert.deepEqual(typedPayloads, ['a', 'c', '?'], 'Punctuation (?/!) must bypass 60ms throttle immediately');
+
+  // 4) destroy() cleans up --ag-cs-snow-top
+  mockOffsetTop = 40;
+  win.__agPrism.sync();
+  assert.equal(shell.style.getPropertyValue('--ag-cs-snow-top'), '40px');
+  win.__agPrism.destroy();
+  assert.equal(shell.style.getPropertyValue('--ag-cs-snow-top'), '', 'destroy() must remove --ag-cs-snow-top');
+});
+
+test('Round 3 polish (#1753/#1755): Overview close+reopen restores subagent ambient glow, Ctrl+Enter/cross-node caret invalidateLayout, applyRootAttrs idempotency, doc-hidden pause without freezing win-blur', () => {
+  const uiSrc = fs.readFileSync(path.join(ROOT, 'ui-runtime.js'), 'utf8');
+  const enhancerMod = require('../host-workbench-enhancer.js');
+  const scMod = require('../stream-choreography.js');
+
+  let nowMs = 2000, rafSeq = 1, timerSeq = 1, docRef = null, htmlSetAttrCount = 0;
+  const rafs = new Map(), timers = new Map(), docLs = new Map(), winLs = new Map(), mos = [];
+  const makeEl = (tag, opts = {}) => {
+    const attrs = new Map(Object.entries(opts.attrs || {}));
+    const cls = new Set(String(opts.className || '').split(/\s+/).filter(Boolean));
+    const st = new Map();
+    const el = {
+      nodeType: 1, tagName: tag.toUpperCase(), id: opts.id || '', children: [], childNodes: [], parentElement: null, isConnected: true, dataset: {},
+      get ownerDocument() { return docRef; },
+      classList: { contains: (c) => cls.has(c), add: (c) => cls.add(c), remove: (c) => cls.delete(c) },
+      get className() { return [...cls].join(' '); },
+      set className(v) { cls.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach((c) => cls.add(c)); },
+      style: {
+        setProperty: (k, v) => st.set(k, String(v)),
+        getPropertyValue: (k) => st.get(k) || '',
+        removeProperty: (k) => st.delete(k),
+      },
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      setAttribute: (k, v) => { if (el === html) htmlSetAttrCount += 1; attrs.set(k, String(v)); },
+      hasAttribute: (k) => attrs.has(k),
+      removeAttribute: (k) => attrs.delete(k),
+      appendChild(c) { c.parentElement = this; c.isConnected = this.isConnected; this.children.push(c); this.childNodes.push(c); return c; },
+      removeChild(c) { this.children = this.children.filter((x) => x !== c); this.childNodes = this.childNodes.filter((x) => x !== c); c.parentElement = null; c.isConnected = false; return c; },
+      remove() { if (this.parentElement) this.parentElement.removeChild(this); },
+      contains(x) { for (let p = x; p; p = p.parentElement) if (p === this) return true; return false; },
+      get firstElementChild() { return this.children[0] || null; },
+      getBoundingClientRect: () => ({ top: 0, left: 0, right: 600, bottom: 80, width: 600, height: 80 }),
+    };
+    const matchOne = (n, sel) => {
+      const s = sel.trim();
+      if (!s) return false;
+      if (s === '*') return true;
+      if (s.includes(' ')) {
+        const parts = s.split(/\s+/);
+        if (!matchOne(n, parts[parts.length - 1])) return false;
+        let cur = n.parentElement;
+        for (let i = parts.length - 2; i >= 0; i--) {
+          while (cur && !matchOne(cur, parts[i])) cur = cur.parentElement;
+          if (!cur) return false;
+          cur = cur.parentElement;
+        }
+        return true;
+      }
+      if (s.startsWith('#')) return n.id === s.slice(1).replace(/\\/g, '');
+      if (s.startsWith('.')) return n.classList.contains(s.slice(1));
+      const am = /^\[([^\]=]+)(?:="([^"]*)")?\]$/.exec(s);
+      if (am) return am[2] !== undefined ? n.getAttribute(am[1]) === am[2] : n.hasAttribute(am[1]);
+      return n.tagName === s.toUpperCase();
+    };
+    el.matches = (sel) => String(sel).split(',').some((p) => matchOne(el, p));
+    el.closest = (sel) => { for (let p = el; p; p = p.parentElement) if (p.matches?.(sel)) return p; return null; };
+    el.querySelectorAll = (sel) => {
+      const out = [];
+      const walk = (n) => { for (const c of n.children || []) { if (c.matches?.(sel)) out.push(c); walk(c); } };
+      walk(el);
+      return out;
+    };
+    el.querySelector = (sel) => el.querySelectorAll(sel)[0] || null;
+    return el;
+  };
+
+  const html = makeEl('html'), head = makeEl('head'), body = makeEl('body');
+  html.appendChild(head); html.appendChild(body);
+  const inputBox = makeEl('div', { attrs: { 'data-testid': 'agent-input-box' } });
+  const card = makeEl('div', { className: 'surface-composer-card' });
+  const ed = makeEl('div', { attrs: { contenteditable: 'true' } });
+  const line1 = makeEl('p'), line2 = makeEl('p');
+  ed.appendChild(line1); ed.appendChild(line2); card.appendChild(ed); inputBox.appendChild(card); body.appendChild(inputBox);
+
+  const buildOverviewSubtree = () => {
+    const gutter = makeEl('div', { attrs: { 'data-testid': 'overview-panel-host-gutter' } });
+    const panel = makeEl('div', { attrs: { 'data-testid': 'overview-panel' } });
+    const subNode = makeEl('div', { attrs: { 'data-testid': 'subagent-node' } });
+    const spinner = makeEl('span', { attrs: { 'data-testid': 'status-loading-spinner' } });
+    subNode.appendChild(spinner);
+    panel.appendChild(subNode);
+    gutter.appendChild(panel);
+    return { gutter, panel, subNode };
+  };
+  const ov1 = buildOverviewSubtree();
+  body.appendChild(ov1.gutter);
+
+  let selNode = line1;
+  const doc = {
+    documentElement: html, head, body, hidden: false, activeElement: ed,
+    hasFocus: () => true,
+    getSelection: () => ({ focusNode: selNode, rangeCount: 0 }),
+    getElementById: (id) => html.querySelectorAll('*').concat([html]).find((x) => x.id === id) || null,
+    createElement: (t) => makeEl(t),
+    querySelector: (s) => html.querySelector(s),
+    querySelectorAll: (s) => html.querySelectorAll(s),
+    addEventListener: (t, fn) => { if (!docLs.has(t)) docLs.set(t, new Set()); docLs.get(t).add(fn); },
+    removeEventListener: (t, fn) => docLs.get(t)?.delete(fn),
+    dispatch: (t, ev) => { for (const fn of [...(docLs.get(t) || [])]) fn({ type: t, ...ev }); },
+  };
+  docRef = doc;
+  class FakeMO {
+    constructor(cb) { this.cb = cb; this.active = false; this.target = null; mos.push(this); }
+    observe(t) { this.target = t; this.active = true; }
+    disconnect() { this.active = false; }
+    takeRecords() { return []; }
+    emit(recs) { if (this.active) this.cb(recs); }
+  }
+  let invalidateLayoutCalls = 0;
+  const caretQueueCalls = [];
+  const win = {
+    document: doc, location: { pathname: '/c/11111111-1111-1111-1111-111111111111' }, navigator: { language: 'zh-CN' },
+    performance: { now: () => nowMs },
+    HTMLCanvasElement: function () {},
+    MutationObserver: FakeMO,
+    requestAnimationFrame: (fn) => { const id = rafSeq++; rafs.set(id, fn); return id; },
+    cancelAnimationFrame: (id) => rafs.delete(id),
+    setTimeout: (fn, ms) => { const id = timerSeq++; timers.set(id, { fn, due: nowMs + (ms || 0) }); return id; },
+    clearTimeout: (id) => timers.delete(id),
+    setInterval: () => 0, clearInterval: () => {},
+    addEventListener: (t, fn) => { if (!winLs.has(t)) winLs.set(t, new Set()); winLs.get(t).add(fn); },
+    removeEventListener: (t, fn) => winLs.get(t)?.delete(fn),
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', position: 'relative' }),
+    __agPrismStreamChoreography: scMod,
+    __agPrismHostEnhancer: enhancerMod,
+    __agPrismSmoothCaret: {
+      createSmoothCaretController: () => ({
+        queue(isTyping, force, focusIn, scroll) { caretQueueCalls.push({ isTyping, force, focusIn, scroll }); },
+        invalidateSelection() {},
+        invalidateLayout() { invalidateLayoutCalls += 1; },
+        measureSnapshot() { return null; },
+        applyMutations() {}, sync() {}, bumpMetricsEpoch() {}, teardown() {},
+      }),
+    },
+    Set, Map, WeakMap, WeakSet, Array, Object, Number, Math, String, Boolean, RegExp, Date, JSON, Promise, Error,
+  };
+  win.window = win; win.globalThis = win;
+  const flushRafs = () => {
+    for (let k = 0; k < 4 && rafs.size; k++) {
+      nowMs += 16;
+      const q = [...rafs.entries()]; rafs.clear();
+      for (const [, fn] of q) fn(nowMs);
+    }
+  };
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    vm.runInNewContext(uiSrc, win);
+    win.__agCsUiMain({ ...cdp.DEFAULT_CONFIG, mascot: 'off', performanceMode: 'balanced', smoothCaret: true });
+    flushRafs();
+    assert.equal(ov1.gutter.getAttribute('data-ag-cs-overview-shell'), '1', 'Initial overview gutter stamped');
+    assert.equal(ov1.gutter.getAttribute('data-ag-overview-running'), '1', 'Initial overview receives running horizon glow');
+    assert.equal(ov1.subNode.getAttribute('data-ag-sub-running'), '1', 'Initial subagent row receives running glow');
+
+    // 1) #1755: Simulate closing Overview panel (remove) and reopening (new gutter/panel/subagent-node appended)
+    const rootMo = mos.find((m) => m.active && m.target === html);
+    assert.ok(rootMo, 'root MO active');
+    body.removeChild(ov1.gutter);
+    rootMo.emit([{ type: 'childList', target: body, addedNodes: [], removedNodes: [ov1.gutter] }]);
+    flushRafs();
+    const ov2 = buildOverviewSubtree();
+    body.appendChild(ov2.gutter);
+    rootMo.emit([{ type: 'childList', target: body, addedNodes: [ov2.gutter], removedNodes: [] }]);
+    flushRafs();
+    assert.equal(ov2.gutter.getAttribute('data-ag-cs-overview-shell'), '1', 'Reopened overview gutter must immediately regain overview-shell');
+    assert.equal(ov2.gutter.getAttribute('data-ag-overview-running'), '1', 'Reopened overview gutter must immediately regain data-ag-overview-running="1" without switching conversation');
+    assert.equal(ov2.subNode.getAttribute('data-ag-sub-running'), '1', 'Reopened subagent row must immediately regain data-ag-sub-running="1"');
+
+    // 2) Ctrl+Enter keyup & cross-node selectionchange bypass caretTypingFrame and invoke invalidateLayout
+    caretQueueCalls.length = 0;
+    invalidateLayoutCalls = 0;
+    selNode = line1;
+    doc.dispatch('input', { target: ed, data: '\n' });
+    assert.equal(caretQueueCalls.length, 1);
+    selNode = line2;
+    doc.dispatch('selectionchange', { target: doc });
+    assert.equal(caretQueueCalls.length, 2, 'Cross-node selectionchange on newline must NOT be swallowed by caretTypingFrame');
+    doc.dispatch('keyup', { target: ed, key: 'Enter', ctrlKey: true });
+    assert.equal(caretQueueCalls.length, 3, 'Enter keyup must NOT be swallowed by caretTypingFrame');
+    assert.ok(invalidateLayoutCalls >= 1, 'Enter keyup must invoke smoothCaretCtl.invalidateLayout()');
+
+    // 3) applyRootAttrs idempotency (0 html.setAttribute writes on unchanged sync)
+    flushRafs();
+    htmlSetAttrCount = 0;
+    win.__agPrism.sync();
+    assert.equal(htmlSetAttrCount, 0, 'Unchanged sync must perform 0 root html.setAttribute writes (zero-FSL idempotency)');
+
+    // 4) document.hidden pauses animations via data-ag-cs-doc-hidden + data-ag-cs-blur-p, while balanced win-blur stays live
+    doc.hidden = true;
+    doc.dispatch('visibilitychange', { target: doc });
+    assert.equal(html.getAttribute('data-ag-cs-doc-hidden'), '1');
+    assert.equal(html.getAttribute('data-ag-cs-blur-p'), '1');
+    html.setAttribute('data-ag-cs-win-blur', '1');
+    doc.hidden = false;
+    doc.dispatch('visibilitychange', { target: doc });
+    assert.equal(html.hasAttribute('data-ag-cs-doc-hidden'), false);
+    assert.equal(html.hasAttribute('data-ag-cs-blur-p'), false, 'Balanced win-blur when visible must NOT keep data-ag-cs-blur-p="1" (dual-monitor live indicators)');
+
+    win.__agPrism.destroy();
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
 });

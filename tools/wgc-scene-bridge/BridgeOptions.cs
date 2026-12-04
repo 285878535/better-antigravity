@@ -20,6 +20,7 @@ internal sealed class BridgeOptions
     public string Encoder { get; init; } = "h264_nvenc";
     public int ParentPid { get; init; }
     public int WaitWindowMs { get; init; } = 18000;
+    public string HostProcessName { get; init; } = string.Empty;
 
     public static bool TryParse(string[] args, out BridgeOptions options, out string error)
     {
@@ -38,6 +39,7 @@ internal sealed class BridgeOptions
         var encoder = "h264_nvenc";
         var parentPid = 0;
         var waitWindowMs = 18000;
+        var hostProcessName = string.Empty;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -134,6 +136,13 @@ internal sealed class BridgeOptions
                         return false;
                     }
                     break;
+                case "--host-process":
+                    hostProcessName = val.Trim();
+                    if (hostProcessName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hostProcessName = hostProcessName[..^4];
+                    }
+                    break;
                 default:
                     options = new BridgeOptions();
                     error = $"Unknown option: {key}";
@@ -200,7 +209,8 @@ internal sealed class BridgeOptions
             FfmpegPath = string.IsNullOrEmpty(ffmpegPath) ? "ffmpeg.exe" : ffmpegPath,
             Encoder = encoder,
             ParentPid = parentPid,
-            WaitWindowMs = waitWindowMs
+            WaitWindowMs = waitWindowMs,
+            HostProcessName = hostProcessName
         };
         error = string.Empty;
         return true;

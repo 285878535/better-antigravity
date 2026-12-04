@@ -37,7 +37,7 @@
 
 ### ① 新增功能、按需通道与配置契约
 - **PR/PM 双闸门与 `Ch18+` 先领号**：改动 `> 3` 个文件的新功能或新增 `Ch18+` 按需通道动工前必须先提交 Issue / RFC 对齐 [`docs/ROADMAP.md`](./docs/ROADMAP.md)（遵循 Non-Goals 边界并预约通道槽位）；所有 PR 均须过「**第一闸门（产品必要性 / 长期维护税 / 按需隔离度 / 视觉克制）** + **第二闸门（代码、安全与 300Hz 体验红线）**」双闸门审查。
-- **唯一通道注册与 Wave P3 性能约束**：仅在 [`src/channels/registry.cjs`](./src/channels/registry.cjs) 注册新通道（当前已登记 **24 条按需通道（`Ch2–Ch17` 含 `Ch4.5`/`Ch10.5`、`Ch18 sidePanelVtabs`、`Ch19 customAssets`、`Ch20 prismDock`、`Ch22 visualAccents`、`Ch23 promptEnhancer`、`Ch24 contextGuard`；`Ch21` 合并至 `Ch20` 预留）**，配齐 `configKeys`、`files`、`budgetBytes`、`shouldEnable()`、`build()` 及 [`src/channels/channel-teardowns.cjs`](./src/channels/channel-teardowns.cjs) 清理函数）；开关 `off` 时必须 **0 编译、0 注入、0 常驻内存**；严禁把非首屏重模块硬塞进 Channel 1（[`ui-runtime.js`](./ui-runtime.js)，W6 棘轮 `<= 389,200 B`，当前实测 `388,842 B`）。同时严守 Wave P3 防性能回退红线（编译期展开顶层 `:is()` 保持零运行时通用规则、禁止全页 `characterData` 广播、禁止鼠标/指针热路径触发同步布局回流）。
+- **唯一通道注册、合理预算与反混淆红线**：仅在 [`src/channels/registry.cjs`](./src/channels/registry.cjs) 注册新通道（当前已登记 **24 条按需通道（`Ch2–Ch17` 含 `Ch4.5`/`Ch10.5`、`Ch18 sidePanelVtabs`、`Ch19 customAssets`、`Ch20 prismDock`、`Ch22 visualAccents`、`Ch23 promptEnhancer`、`Ch24 contextGuard`；`Ch21` 合并至 `Ch20` 预留）**，配齐 `configKeys`、`files`、`budgetBytes`、`shouldEnable()`、`build()` 及 [`src/channels/channel-teardowns.cjs`](./src/channels/channel-teardowns.cjs) 清理函数）；开关 `off` 时必须 **0 编译、0 注入、0 常驻内存**；严禁把非首屏重模块硬塞进 Channel 1（[`ui-runtime.js`](./ui-runtime.js)，预算上限 `< 450,000 B`，见 [`ADR-008`](./docs/adr/ADR-008-budget-headroom-and-anti-obfuscation.md)），**且严禁靠将可读变量名缩成单字母或拆碎关键选择器字面量来凑预算**。同时严守 Wave P3 防性能回退红线（编译期展开顶层 `:is()` 保持零运行时通用规则、禁止全页 `characterData` 广播、禁止鼠标/指针热路径触发同步布局回流）。
 - **配置单源同步**：在 [`src/config/schema.cjs`](./src/config/schema.cjs) 声明键、默认值与校验器，同步更新 [`config.example.json`](./config.example.json)，并检查原生端 [`installer/common/CdpClient.cs`](./installer/common/CdpClient.cs) 与 [`installer/macos/Common/CdpClient.swift`](./installer/macos/Common/CdpClient.swift) 配置同步状态，防止漂移扩大。
 - **9 语种一等公民**：完整覆盖 `zh-CN` / `zh-TW` / `en` / `ja` / `ko` / `es` / `fr` / `de` / `tr`（非 CJK 语种 **0 汉字**，严禁新增 `yue` 独立词典或语言选项，严禁出现禁用项目外游戏术语）。
 
@@ -68,7 +68,7 @@
 编写与审查代理交卷前必须逐项核对（任一失败即退回）：
 
 - [ ] **1. 分层与边界**：0 外部依赖、`src/` 单向无环、`.cjs`/`.mjs` 不混用、新建模块 `<= 800` 行 / `<= 40 KB`；
-- [ ] **2. 通道与预算**：`Ch1` 全 9 语（+`auto`）`< 390,000 B`（W6 棘轮 `<= 389,200 B`，当前实测 `388,842 B`）、`configRefresh < 4,096 B`（当前实测 `3,740 B`）、当前 **24 条按需通道（`Ch2–Ch24` 含 `Ch4.5`/`Ch10.5`，`Ch21` 合并至 `Ch20` 预留）** 各通道不破预算、开关 `off` 为 `0 B`；
+- [ ] **2. 通道与预算**：`Ch1` 全 9 语（+`auto`）`< 450,000 B`、`pulse-vial-bridge.js < 36,864 B`、`configRefresh < 6,144 B`、当前 **24 条按需通道（`Ch2–Ch24` 含 `Ch4.5`/`Ch10.5`，`Ch21` 合并至 `Ch20` 预留）** 各通道不破预算、开关 `off` 为 `0 B`，且**绝不靠把可读变量名缩成单字母来凑预算**（[`ADR-008`](./docs/adr/ADR-008-budget-headroom-and-anti-obfuscation.md)）；
 - [ ] **3. 体验与 Wave P3 红线**：无默认档低帧 `steps()`、无默认砍核心毛玻璃/滚轮闪屏、无切窗冻死宿主运行圈、无破 `sticky` 的 `content-visibility: auto`；严守 Wave P3 防回退约束（编译期展开顶层 `:is()` 零通用规则、禁止全页 `characterData` 广播、禁止鼠标热路径同步回流）；
 - [ ] **4. 契约与 9 语种**：`schema.cjs` 与 `config.example.json` 100% 对齐、9 语种齐全且非 CJK 0 汉字、0 `yue` 独立词典；
 - [ ] **5. 安全与原子落盘**：0 `innerHTML`、0 `:has(`、0 新增 AV 红线、保护全部用户配置与壁纸资产；

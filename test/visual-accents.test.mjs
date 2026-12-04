@@ -832,3 +832,161 @@ test('Ch22 registry visualAccents channel: <= 40,960 B when enabled, 0 B when of
   assert.equal(doc.querySelectorAll('[data-ag-prism-perm-preset],[data-ag-prism-va-selected]').length, 0);
   bus.dispose();
 });
+
+test('Ch1 holiday-snow-enhancer (#1754/#1753): instance-scoped gBR cache (0 Element.prototype), targeted snow rAF throttle (300Hz passthrough), 0fps suspend/resume, 0.9s shed FX & clean destroy()', () => {
+  const snowEnh = require(path.join(ROOT, 'src', 'runtime', 'holiday-snow-enhancer.js'));
+  const { doc, html, body, makeNode } = createMiniDom();
+
+  const shell = makeNode('div');
+  shell.id = 'antigravity.agentSidePanelInputBox';
+  const inputBox = makeNode('div');
+  inputBox.setAttribute('data-testid', 'agent-input-box');
+  const snowEl = makeNode('div');
+  snowEl.setAttribute('data-testid', 'holiday-snow-overlay');
+  const otherEl = makeNode('div');
+  const card = makeNode('div');
+  card.className = 'surface-composer-card';
+  const ed = makeNode('div');
+  ed.setAttribute('contenteditable', 'true');
+  ed.textContent = 'Hello snow';
+  card.appendChild(ed);
+  shell.appendChild(snowEl);
+  shell.appendChild(card);
+  inputBox.appendChild(shell);
+  body.appendChild(inputBox);
+  body.appendChild(otherEl);
+
+  let snowGbrCalls = 0, otherGbrCalls = 0;
+  const protoGbr = function protoGetBoundingClientRect() {
+    if (this === snowEl) { snowGbrCalls += 1; return { left: 10, top: 20, width: 520, height: 180 }; }
+    otherGbrCalls += 1;
+    return { left: 0, top: 0, width: 100, height: 40 };
+  };
+  const ElemProto = { getBoundingClientRect: protoGbr };
+  Object.setPrototypeOf(snowEl, ElemProto);
+  Object.setPrototypeOf(otherEl, ElemProto);
+
+  let nowMs = 5000, rafSeq = 1, timerSeq = 1;
+  const rafs = new Map(), timers = new Map(), roCbs = [];
+  const winLs = new Map(), docLs = new Map();
+  const origRaf = (fn) => { const id = rafSeq++; rafs.set(id, fn); return id; };
+  const origCaf = (id) => { rafs.delete(id); };
+  const origCreateEl = doc.createElement.bind(doc);
+  let shedDrawCalls = 0;
+  doc.createElement = (tag) => {
+    const el = origCreateEl(tag);
+    if (String(tag).toLowerCase() === 'canvas') {
+      el.getContext = () => ({
+        scale() {}, clearRect() {}, beginPath() {}, arc() {},
+        fill() { shedDrawCalls += 1; },
+      });
+    }
+    return el;
+  };
+  doc.addEventListener = (t, fn) => { if (!docLs.has(t)) docLs.set(t, new Set()); docLs.get(t).add(fn); };
+  doc.removeEventListener = (t, fn) => docLs.get(t)?.delete(fn);
+  const win = {
+    document: doc,
+    devicePixelRatio: 1,
+    performance: { now: () => nowMs },
+    requestAnimationFrame: origRaf,
+    cancelAnimationFrame: origCaf,
+    setTimeout: (fn, ms) => { const id = timerSeq++; timers.set(id, { fn, due: nowMs + (ms || 0) }); return id; },
+    clearTimeout: (id) => timers.delete(id),
+    ResizeObserver: class FakeRO {
+      constructor(cb) { this.cb = cb; this.disconnected = false; roCbs.push(this); }
+      observe() {}
+      disconnect() { this.disconnected = true; }
+    },
+    addEventListener: (t, fn) => { if (!winLs.has(t)) winLs.set(t, new Set()); winLs.get(t).add(fn); },
+    removeEventListener: (t, fn) => winLs.get(t)?.delete(fn),
+  };
+
+  const ctl = snowEnh.mountHolidaySnowEnhancer({ root: win, doc });
+  assert.equal(ElemProto.getBoundingClientRect, protoGbr, 'Must NEVER mutate Element.prototype');
+  assert.equal(Object.prototype.hasOwnProperty.call(otherEl, 'getBoundingClientRect'), false, 'Must NEVER wrap unrelated DOM elements');
+  assert.equal(Object.prototype.hasOwnProperty.call(snowEl, 'getBoundingClientRect'), true, 'Must install instance-scoped cache on holiday-snow-overlay');
+
+  // 1) Instance-scoped getBoundingClientRect cache + invalidation
+  const r1 = snowEl.getBoundingClientRect();
+  const r2 = snowEl.getBoundingClientRect();
+  const r3 = snowEl.getBoundingClientRect();
+  assert.equal(snowGbrCalls, 1, 'Repeated pointermove reads must hit instance cache (1 real reflow instead of 3)');
+  assert.equal(r1, r3);
+  otherEl.getBoundingClientRect();
+  otherEl.getBoundingClientRect();
+  assert.equal(otherGbrCalls, 2, 'Other elements remain completely uncached');
+  ctl.invalidateRects();
+  snowEl.getBoundingClientRect();
+  assert.equal(snowGbrCalls, 2, 'invalidateRects() must bust snowEl cache');
+  roCbs[0].cb();
+  snowEl.getBoundingClientRect();
+  assert.equal(snowGbrCalls, 3, 'ResizeObserver callback must bust snowEl cache');
+
+  // 2) Targeted snow rAF throttle vs 300Hz passthrough
+  let normalRuns = 0, snowRuns = 0;
+  const normal300HzCb = () => { normalRuns += 1; };
+  const hostSnowLoopCb = (T) => {
+    const x = { hasActivePuffs: () => false, stepAndDraw: () => { snowRuns += 1; } };
+    if (!(!x.hasActivePuffs() && T < 0)) x.stepAndDraw();
+  };
+  assert.equal(snowEnh.isSnowRafCallback(normal300HzCb), false);
+  assert.equal(snowEnh.isSnowRafCallback(hostSnowLoopCb), true);
+
+  win.requestAnimationFrame(normal300HzCb);
+  assert.equal(rafs.size, 1, 'Normal 300Hz rAF must pass directly to native rAF with 0 delay');
+  assert.equal(timers.size, 0, 'Normal 300Hz rAF must NOT create setTimeout');
+  for (const [, fn] of [...rafs]) { rafs.clear(); fn(nowMs); }
+  assert.equal(normalRuns, 1);
+
+  const sId = win.requestAnimationFrame(hostSnowLoopCb);
+  assert.equal(rafs.size, 0, 'Host snow loop must coalesce into ~30ms timer instead of burning 300Hz rAF');
+  assert.equal(timers.size, 1);
+  // Cancel works cleanly
+  win.cancelAnimationFrame(sId);
+  assert.equal(timers.size, 0, 'cancelAnimationFrame must clear pending snow throttle timer');
+
+  // Re-arm and advance 30ms -> fires 1 origRaf -> runs snow loop once
+  win.requestAnimationFrame(hostSnowLoopCb);
+  nowMs += 30;
+  for (const [id, t] of [...timers]) { if (t.due <= nowMs) { timers.delete(id); t.fn(); } }
+  assert.equal(rafs.size, 1, 'After 30ms timer, snow loop schedules 1 native rAF');
+  for (const [, fn] of [...rafs]) { rafs.clear(); fn(nowMs); }
+  assert.equal(snowRuns, 1);
+
+  // 3) 0fps suspend under motion="off" / performance + auto-resume on restore
+  html.setAttribute('data-ag-cs-motion', 'off');
+  win.requestAnimationFrame(hostSnowLoopCb);
+  assert.equal(timers.size, 0, 'motion="off" must suspend snow loop at 0 timers / 0fps');
+  assert.equal(rafs.size, 0, 'motion="off" must suspend snow loop at 0 rAF / 0fps');
+  assert.equal(ctl.getStatus().heldSlots, 1);
+  html.setAttribute('data-ag-cs-motion', 'ultra');
+  ctl.syncState();
+  assert.equal(rafs.size, 1, 'Restoring motion must automatically resume held snow loop');
+  for (const [, fn] of [...rafs]) { rafs.clear(); fn(nowMs); }
+  assert.equal(snowRuns, 2);
+
+  // 4) Transient 0.9s snow shed FX -> auto-removes back to 0 DOM / 0 rAF
+  const countShed = () => shell.children.filter((c) => String(c.className || '').includes('ag-cs-snow-shed-cv')).length;
+  const triggered = ctl.triggerShed(ed);
+  assert.equal(triggered, true, 'triggerShed must create transient .ag-cs-snow-shed-cv');
+  assert.equal(countShed(), 1);
+  assert.equal(rafs.size, 1);
+  for (let i = 0; i < 65 && rafs.size; i++) {
+    nowMs += 16;
+    const batch = [...rafs.entries()]; rafs.clear();
+    for (const [, fn] of batch) fn(nowMs);
+  }
+  assert.ok(shedDrawCalls > 0, 'Snow shed canvas must draw falling snow particles');
+  assert.equal(countShed(), 0, 'Snow shed canvas must auto-remove after ~0.9s back to 0 DOM');
+  assert.equal(rafs.size, 0, 'Snow shed must leave 0 active rAF when finished');
+
+  // 5) destroy() cleanly restores snowEl.getBoundingClientRect and win.requestAnimationFrame/cancelAnimationFrame
+  ctl.destroy();
+  assert.equal(ctl.getStatus().status, 'destroyed');
+  assert.equal(Object.prototype.hasOwnProperty.call(snowEl, 'getBoundingClientRect'), false, 'destroy() must delete instance override on snowEl');
+  assert.equal(snowEl.getBoundingClientRect, protoGbr, 'snowEl must fall back to original prototype getBoundingClientRect');
+  assert.equal(win.requestAnimationFrame, origRaf, 'destroy() must restore exact original window.requestAnimationFrame');
+  assert.equal(win.cancelAnimationFrame, origCaf, 'destroy() must restore exact original window.cancelAnimationFrame');
+  assert.equal(roCbs[0].disconnected, true, 'destroy() must disconnect ResizeObserver');
+});

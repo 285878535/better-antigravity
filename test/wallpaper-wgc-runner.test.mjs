@@ -206,8 +206,9 @@ test('startLiveBridge 互斥锁防并发双击、CLI 传参规范、stdout 分�
     assert.ok(weSp.args.includes('openWallpaper'));
     assert.ok(weSp.args.includes('-playInWindow'));
     assert.match(String(weSp.args[weSp.args.indexOf('-playInWindow') + 1] || ''), /^ObsidianPrismScene_[a-z0-9]+_\d+$/);
-    assert.equal(weSp.args.includes('-x'), false, '默认冷启禁止传递猜测的 1919/1079 坐标');
-    assert.equal(weSp.args.includes('-y'), false);
+    assert.equal(weSp.args[weSp.args.indexOf('-x') + 1], '-32000', '默认冷启必须离屏压底');
+    assert.equal(weSp.args[weSp.args.indexOf('-y') + 1], '-32000');
+    assert.equal(weSp.args.includes('-activate'), false, '默认冷启不得传 -activate');
     await new Promise((r) => setTimeout(r, 690));
     const propsCall = execCalls.find((c) => c.args.includes('applyProperties'));
     assert.ok(propsCall);
@@ -1335,6 +1336,188 @@ test('Wave N Track 3: startLiveBridge 按视口宽高比启动偶数分辨率且
     assert.equal(r3.width, 1280);
     assert.equal(r3.height, 720);
     assert.equal(spawnArgsList.length, 2);
+  } finally {
+    await runner.dispose();
+  }
+});
+
+test('场景壁纸无感回归：waitBridgeReady 无 180ms 盲退避，listening 前绝不抢跑 openWallpaper', async () => {
+  const openAt = [];
+  const startedAt = Date.now();
+  const runner = createWgcRunner({
+    dlcDir: 'C:\\PrismTest\\dlc',
+    existsSync: () => true,
+    stopGraceMs: 10,
+    readyTimeoutMs: 1500,
+    weBridge: { closeSceneWindow: async () => ({ ok: true }) },
+    execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+    spawnImpl: (_f, args) => {
+      if (Array.isArray(args) && args.includes('openWallpaper')) {
+        openAt.push(Date.now() - startedAt);
+        const w = new EventEmitter(); w.unref = () => {}; return w;
+      }
+      const child = createFakeWgcChild({ autoReadyPort: 0 });
+      setTimeout(() => {
+        if (child.killed) return;
+        child.stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'listening' })}\n`));
+        setTimeout(() => child.stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'ready', port: 59877, fps: 60 })}\n`)), 10);
+      }, 400);
+      return child;
+    },
+  });
+  try {
+    const startP = runner.startLiveBridge({
+      workshopId: '941001', projectJsonPath: 'D:\\W\\941001\\project.json',
+      weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(openAt.length, 0, '200ms 时不得因 180ms 盲退避抢跑 openWallpaper');
+    const res = await startP;
+    assert.equal(res.ok, true);
+    assert.equal(openAt.length, 1);
+    assert.ok(openAt[0] >= 350, 'openWallpaper 必须在 listening 之后才触发');
+  } finally {
+    await runner.dispose();
+  }
+});
+
+test('场景壁纸无感回归：拖拽/缩放微抖动复用现有桥，不冷重启 WGC 进程', async () => {
+  const spawnArgsList = [];
+  let spawnSeq = 0;
+  const runner = createWgcRunner({
+    dlcDir: 'C:\\PrismTest\\dlc',
+    existsSync: () => true,
+    stopGraceMs: 10,
+    readyTimeoutMs: 500,
+    weBridge: { closeSceneWindow: async () => ({ ok: true }) },
+    execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+    spawnImpl: (_f, args) => {
+      if (Array.isArray(args) && args.includes('openWallpaper')) {
+        const w = new EventEmitter(); w.unref = () => {}; return w;
+      }
+      spawnArgsList.push([...args]);
+      spawnSeq += 1;
+      const wVal = Number(args[args.indexOf('--width') + 1]);
+      const hVal = Number(args[args.indexOf('--height') + 1]);
+      const child = createFakeWgcChild({ autoReadyPort: 0 });
+      setTimeout(() => {
+        if (child.killed) return;
+        child.stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'listening' })}\n`));
+        child.stdout.emit('data', Buffer.from(`${JSON.stringify({
+          event: 'ready', port: 59980 + spawnSeq, width: wVal, height: hVal, fps: 60, capabilities: ['switch_ack'],
+        })}\n`));
+      }, 5);
+      child.stdin.write = (chunk) => {
+        child.stdinWrites.push(String(chunk));
+        try {
+          const cmd = JSON.parse(String(chunk).trim());
+          if (cmd.type === 'rebind') setTimeout(() => child.stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'scene_switched', ok: true, switchSeq: cmd.switchSeq, workshopId: cmd.workshopId })}\n`)), 5);
+        } catch {}
+        return true;
+      };
+      return child;
+    },
+  });
+  const base = { weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe' };
+  try {
+    // 1) 视口 1804x1196 冷启 1628x1080
+    const r1 = await runner.startLiveBridge({ ...base, workshopId: '961001', projectJsonPath: 'D:\\W\\961001\\project.json', viewportWidth: 1804, viewportHeight: 1196 });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.width, 1628);
+    assert.equal(spawnArgsList.length, 1);
+
+    // 2) 跨比例拖拽 1440x1200 -> 复用 1628x1080 桥，不重启
+    const r2 = await runner.startLiveBridge({ ...base, workshopId: '961002', projectJsonPath: 'D:\\W\\961002\\project.json', viewportWidth: 1440, viewportHeight: 1200 });
+    assert.equal(r2.ok, true);
+    assert.equal(r2.reusedBridge, true);
+    assert.equal(r2.width, 1628);
+    assert.equal(spawnArgsList.length, 1, '跨比例视口拖拽不得重启 WGC 桥');
+
+    // 3) 显式大幅切分辨率 1920x1080 -> 重建
+    const r3 = await runner.startLiveBridge({ ...base, workshopId: '961003', projectJsonPath: 'D:\\W\\961003\\project.json', width: 1920, height: 1080 });
+    assert.equal(r3.ok, true);
+    assert.equal(spawnArgsList.length, 2);
+
+    // 4) 显式 1890x1060 微抖动 -> 复用 1920x1080 桥，不重启
+    const r4 = await runner.startLiveBridge({ ...base, workshopId: '961004', projectJsonPath: 'D:\\W\\961004\\project.json', width: 1890, height: 1060 });
+    assert.equal(r4.ok, true);
+    assert.equal(r4.reusedBridge, true);
+    assert.equal(r4.width, 1920);
+    assert.equal(r4.height, 1080);
+    assert.equal(spawnArgsList.length, 2, '显式宽高微抖动不得重启 WGC 桥');
+  } finally {
+    await runner.dispose();
+  }
+});
+
+test('场景壁纸无感回归：宿主最小化/Win+D 联动暂停与温备，恢复可见自动恢复且不误解除手动暂停', async () => {
+  const spawnCalls = [];
+  const runner = createWgcRunner({
+    dlcDir: 'C:\\PrismTest\\dlc',
+    existsSync: () => true,
+    stopGraceMs: 10,
+    readyTimeoutMs: 300,
+    weBridge: { closeSceneWindow: async () => ({ ok: true }) },
+    execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
+    spawnImpl: (_f, args) => {
+      if (Array.isArray(args) && args.includes('openWallpaper')) {
+        const w = new EventEmitter(); w.unref = () => {}; return w;
+      }
+      const child = createFakeWgcChild({ autoReadyPort: 59770, readyDelayMs: 5 });
+      spawnCalls.push(child);
+      return child;
+    },
+  });
+  const cmds = () => spawnCalls[0].stdinWrites.map((l) => JSON.parse(l.trim())).map((m) => m.type);
+  try {
+    const r1 = await runner.startLiveBridge({
+      workshopId: '942001', projectJsonPath: 'D:\\W\\942001\\project.json',
+      weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
+    });
+    assert.equal(r1.ok, true);
+
+    const minimized = await runner.syncHostVisibility({ minimized: true });
+    assert.equal(minimized.ok, true);
+    assert.equal(runner.getState().paused, true);
+    assert.equal(runner.getState().state, WGC_RUNNER_STATES.PAUSED_THROTTLED);
+    assert.deepEqual(cmds().slice(-1), ['pause']);
+    const minCmd = JSON.parse(spawnCalls[0].stdinWrites.slice(-1)[0].trim());
+    assert.equal(minCmd.hostAuto, true);
+    assert.equal(minCmd.reason, 'host_minimized');
+
+    const restored = await runner.syncHostVisibility({ minimized: false });
+    assert.equal(restored.paused, false);
+    assert.equal(runner.getState().state, WGC_RUNNER_STATES.ACTIVE_STREAMING);
+    assert.deepEqual(cmds().slice(-1), ['resume']);
+    const resCmd = JSON.parse(spawnCalls[0].stdinWrites.slice(-1)[0].trim());
+    assert.equal(resCmd.hostAuto, true);
+    assert.equal(resCmd.reason, 'host_restored');
+
+    await runner.setPaused(true);
+    await runner.syncHostVisibility({ minimized: true });
+    await runner.syncHostVisibility({ minimized: false });
+    assert.equal(runner.getState().paused, true, '手动暂停不得被宿主恢复可见误解除');
+    await runner.setPaused(false);
+
+    // 模拟真实 C# 桥最小化->pause->还原->resume 全闭环（含 host_visibility 事件驱动）
+    spawnCalls[0].stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'host_visibility', minimized: true, hidden: true, reason: 'host_minimized' })}\n`));
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(runner.getState().state, WGC_RUNNER_STATES.PAUSED_THROTTLED);
+    assert.equal(runner.getState().paused, true);
+    assert.equal(JSON.parse(spawnCalls[0].stdinWrites.slice(-1)[0].trim()).hostAuto, true);
+    spawnCalls[0].stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'host_visibility', minimized: false, hidden: false, reason: 'host_restored' })}\n`));
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(runner.getState().state, WGC_RUNNER_STATES.ACTIVE_STREAMING);
+    assert.equal(runner.getState().paused, false);
+    assert.equal(JSON.parse(spawnCalls[0].stdinWrites.slice(-1)[0].trim()).type, 'resume');
+
+    spawnCalls[0].stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'host_visibility', minimized: true, standby: true })}\n`));
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(runner.getState().state, WGC_RUNNER_STATES.WARM_STANDBY);
+    spawnCalls[0].stdout.emit('data', Buffer.from(`${JSON.stringify({ event: 'host_visibility', minimized: false })}\n`));
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(runner.getState().state, WGC_RUNNER_STATES.ACTIVE_STREAMING);
+    assert.equal(runner.getState().paused, false);
   } finally {
     await runner.dispose();
   }

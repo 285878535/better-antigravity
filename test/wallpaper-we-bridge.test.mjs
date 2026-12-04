@@ -53,18 +53,27 @@ test('CLI 参数构造：openWallpaper / applyProperties RAW~(...)~END / closeWa
     '-width', '1920',
     '-height', '1080',
     '-borderless', 'true',
-    '-activate', 'false',
+    '-x', '-32000',
+    '-y', '-32000',
   ]);
-  assert.equal(openArgs.includes('-x'), false);
-  assert.equal(openArgs.includes('-y'), false);
+  assert.equal(openArgs.includes('-activate'), false, '默认绝不附加 -activate');
+  assert.equal(openArgs.includes('false'), false, '不得回传遗留的 activate false 值');
 
-  // edgePosition 默认 false（不传猜测的 1919/1079 屏外偏移）；仅显式 edgePosition:true 或显式 x/y 时透传
+  const activateArgs = buildOpenWallpaperArgs({
+    projectJsonPath: 'D:\\Workshop\\1\\project.json',
+    activate: true,
+  });
+  const activateIdx = activateArgs.indexOf('-activate');
+  assert.ok(activateIdx > 0, '显式 activate:true 才附加 -activate');
+  assert.equal(['true', 'false'].includes(activateArgs[activateIdx + 1]), false, '-activate 必须为无值开关');
+
+  // 默认离屏压底：edgePosition:false 仍强制注入 -32000/-32000
   const noEdgeArgs = buildOpenWallpaperArgs({
     projectJsonPath: 'D:\\Workshop\\1\\project.json',
     edgePosition: false,
   });
-  assert.equal(noEdgeArgs.includes('-x'), false);
-  assert.equal(noEdgeArgs.includes('-y'), false);
+  assert.equal(noEdgeArgs[noEdgeArgs.indexOf('-x') + 1], '-32000');
+  assert.equal(noEdgeArgs[noEdgeArgs.indexOf('-y') + 1], '-32000');
 
   const customDimEdgeArgs = buildOpenWallpaperArgs({
     projectJsonPath: 'D:\\Workshop\\1\\project.json',
@@ -495,6 +504,9 @@ test('缓存命中直接复用 + 完整 mock 录制流水线（进度解析、NV
     // 验证严格命令序列：openWallpaper -> applyProperties -> closeWallpaper
     assert.equal(weCalls.length, 3);
     assert.equal(weCalls[0].args[1], 'openWallpaper');
+    assert.equal(weCalls[0].args.includes('-activate'), false, 'gdigrab 录制 openWallpaper 不得带 -activate');
+    assert.equal(weCalls[0].args[weCalls[0].args.indexOf('-x') + 1], '-32000');
+    assert.equal(weCalls[0].args[weCalls[0].args.indexOf('-y') + 1], '-32000');
     assert.equal(weCalls[1].args[1], 'applyProperties');
     assert.deepEqual(weCalls[2].args, ['-control', 'closeWallpaper', '-location', DEFAULT_WE_WINDOW_TITLE]);
     assert.equal(ffCalls.length, 2, 'NVENC 失败后应自动回退 libx264');

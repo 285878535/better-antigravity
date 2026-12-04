@@ -6,11 +6,12 @@ namespace ObsidianPrism.WgcBridge;
 
 /// <summary>
 /// 基于公开 Win32 SetWinEventHook(OUTOFCONTEXT | SKIPOWNPROCESS) 的零注入 STA 窗口事件监听器。
-/// 以 1-10ms 延迟捕获目标场景窗口的新建/显示并立即移除任务栏图标。
+/// 双钩子：全局 EVENT_SYSTEM_FOREGROUND 守护前台抢占 + 按 PID 过滤的 EVENT_OBJECT_CREATE..NAMECHANGE 捕获场景窗口新建/显示/改名/重排/移动。
 /// </summary>
 internal sealed class WinEventWatcher : IDisposable
 {
     private const uint WM_APP_REHOOK = 0x8001;
+    private const int ObservedDispatchThrottleMs = 25;
 
     private readonly object _sync = new();
     private readonly ManualResetEventSlim _started = new(false);
@@ -19,14 +20,22 @@ internal sealed class WinEventWatcher : IDisposable
     private Thread? _staThread;
     private uint _staThreadId;
     private uint _targetProcessId;
-    private IntPtr _hookHandle;
+    private IntPtr _foregroundHookHandle;
+    private IntPtr _objectHookHandle;
     private volatile string _targetTitle;
     private IntPtr _lastObservedHwnd;
     private long _lastObservedTick;
+    private long _lastObservedDispatchTick;
     private TaskCompletionSource<IntPtr>? _pendingWaiter;
     private bool _disposed;
 
     public event Action<IntPtr, uint>? TargetWindowObserved;
+
+    /// <summary>前台切换至 Wallpaper Engine 窗口时立即触发（用于秒还宿主焦点与压底）。</summary>
+    public event Action<IntPtr>? WeForegroundDetected;
+
+    /// <summary>前台切换至非 WE 的外部窗口时触发（用于实时刷新最近用户前台窗口句柄）。</summary>
+    public event Action<IntPtr>? ExternalForegroundChanged;
 
     public WinEventWatcher(string targetTitle, uint targetProcessId = 0)
     {
@@ -112,13 +121,23 @@ internal sealed class WinEventWatcher : IDisposable
         return await tcs.Task.ConfigureAwait(false);
     }
 
+    private void UnhookAllOnStaThread()
+    {
+        if (_foregroundHookHandle != IntPtr.Zero)
+        {
+            NativeInterop.UnhookWinEvent(_foregroundHookHandle);
+            _foregroundHookHandle = IntPtr.Zero;
+        }
+        if (_objectHookHandle != IntPtr.Zero)
+        {
+            NativeInterop.UnhookWinEvent(_objectHookHandle);
+            _objectHookHandle = IntPtr.Zero;
+        }
+    }
+
     private void ReinstallHookOnStaThread()
     {
-        if (_hookHandle != IntPtr.Zero)
-        {
-            NativeInterop.UnhookWinEvent(_hookHandle);
-            _hookHandle = IntPtr.Zero;
-        }
+        UnhookAllOnStaThread();
 
         uint targetPid;
         lock (_sync)
@@ -128,15 +147,28 @@ internal sealed class WinEventWatcher : IDisposable
         }
 
         if (_hookCallback is null) return;
+        const uint hookFlags = NativeInterop.WINEVENT_OUTOFCONTEXT | NativeInterop.WINEVENT_SKIPOWNPROCESS;
+
+        // 全局前台钩子（idProcess = 0）：任何前台切换都能第一时间发现 WE 抢焦点
+        _foregroundHookHandle = NativeInterop.SetWinEventHook(
+            NativeInterop.EVENT_SYSTEM_FOREGROUND,
+            NativeInterop.EVENT_SYSTEM_FOREGROUND,
+            IntPtr.Zero,
+            _hookCallback,
+            0,
+            0,
+            hookFlags);
+
+        // 对象钩子（按当前目标 PID 过滤；prepare_switch 时 idProcess = 0 亦由前台钩子全程守卫）
         var idProcess = targetPid > 0 ? targetPid : 0u;
-        _hookHandle = NativeInterop.SetWinEventHook(
+        _objectHookHandle = NativeInterop.SetWinEventHook(
             NativeInterop.EVENT_OBJECT_CREATE,
-            NativeInterop.EVENT_OBJECT_SHOW,
+            NativeInterop.EVENT_OBJECT_NAMECHANGE,
             IntPtr.Zero,
             _hookCallback,
             idProcess,
             0,
-            NativeInterop.WINEVENT_OUTOFCONTEXT | NativeInterop.WINEVENT_SKIPOWNPROCESS);
+            hookFlags);
     }
 
     private void RunStaMessageLoop()
@@ -178,11 +210,7 @@ internal sealed class WinEventWatcher : IDisposable
         }
         finally
         {
-            if (_hookHandle != IntPtr.Zero)
-            {
-                NativeInterop.UnhookWinEvent(_hookHandle);
-                _hookHandle = IntPtr.Zero;
-            }
+            UnhookAllOnStaThread();
             if (needUninit)
             {
                 NativeInterop.CoUninitialize();
@@ -202,32 +230,101 @@ internal sealed class WinEventWatcher : IDisposable
     {
         if (_disposed || hwnd == IntPtr.Zero) return;
         if (idObject != NativeInterop.OBJID_WINDOW || idChild != 0) return;
-        if (eventType != NativeInterop.EVENT_OBJECT_CREATE && eventType != NativeInterop.EVENT_OBJECT_SHOW) return;
+        if (eventType != NativeInterop.EVENT_SYSTEM_FOREGROUND
+            && eventType != NativeInterop.EVENT_OBJECT_CREATE
+            && eventType != NativeInterop.EVENT_OBJECT_SHOW
+            && eventType != NativeInterop.EVENT_OBJECT_REORDER
+            && eventType != NativeInterop.EVENT_OBJECT_LOCATIONCHANGE
+            && eventType != NativeInterop.EVENT_OBJECT_NAMECHANGE)
+        {
+            return;
+        }
 
         var title = _targetTitle;
-        if (!WindowManager.IsTrustedTargetWindow(hwnd, title, requireTitleMatch: true)) return;
 
-        // 1-10ms 零延迟先消任务栏图标，防止闪现（仅对已验证属于 WE 且匹配当前隔离标题的窗口）
-        if (_disposed || !WindowManager.IsTrustedTargetWindow(hwnd, _targetTitle, requireTitleMatch: true)) return;
-        NativeInterop.TryDeleteTaskbarTab(hwnd);
+        if (eventType == NativeInterop.EVENT_SYSTEM_FOREGROUND)
+        {
+            if (WindowManager.IsWallpaperEngineProcess(hwnd))
+            {
+                try
+                {
+                    WeForegroundDetected?.Invoke(hwnd);
+                }
+                catch
+                {
+                    // 回调异常不得影响 WinEvent STA 消息循环
+                }
+            }
+            else
+            {
+                try
+                {
+                    ExternalForegroundChanged?.Invoke(hwnd);
+                }
+                catch
+                {
+                    // 回调异常不得影响 WinEvent STA 消息循环
+                }
+            }
+            return;
+        }
 
-        TaskCompletionSource<IntPtr>? waiter;
+        var titleMatches = WindowManager.IsTrustedTargetWindow(hwnd, title, requireTitleMatch: true);
+        if (titleMatches)
+        {
+            // 1-10ms 零延迟先消任务栏图标，防止闪现（仅对已验证属于 WE 且匹配当前隔离标题的窗口）
+            NativeInterop.TryDeleteTaskbarTab(hwnd);
+
+            TaskCompletionSource<IntPtr>? waiter;
+            lock (_sync)
+            {
+                _lastObservedHwnd = hwnd;
+                _lastObservedTick = Environment.TickCount64;
+                waiter = _pendingWaiter;
+                _pendingWaiter = null;
+            }
+            waiter?.TrySetResult(hwnd);
+
+            // LOCATIONCHANGE / REORDER 由自身 SetWindowPos 高频触发，派发前做 >= 25ms 节流防自激风暴
+            if ((eventType == NativeInterop.EVENT_OBJECT_LOCATIONCHANGE || eventType == NativeInterop.EVENT_OBJECT_REORDER)
+                && IsDispatchThrottled())
+            {
+                return;
+            }
+
+            try
+            {
+                TargetWindowObserved?.Invoke(hwnd, eventType);
+            }
+            catch
+            {
+                // 回调异常不得影响 WinEvent STA 消息循环
+            }
+            return;
+        }
+
+        // CREATE 时标题尚未 SetWindowText：WPEOverlappedWallpaper 类窗口提前唤醒隐身（不写入 _lastObservedHwnd）
+        if (eventType == NativeInterop.EVENT_OBJECT_CREATE && WindowManager.IsWeWindowForEarlyStealth(hwnd, title))
+        {
+            try
+            {
+                TargetWindowObserved?.Invoke(hwnd, eventType);
+            }
+            catch
+            {
+                // 回调异常不得影响 WinEvent STA 消息循环
+            }
+        }
+    }
+
+    private bool IsDispatchThrottled()
+    {
+        var now = Environment.TickCount64;
         lock (_sync)
         {
-            _lastObservedHwnd = hwnd;
-            _lastObservedTick = Environment.TickCount64;
-            waiter = _pendingWaiter;
-            _pendingWaiter = null;
-        }
-        waiter?.TrySetResult(hwnd);
-
-        try
-        {
-            TargetWindowObserved?.Invoke(hwnd, eventType);
-        }
-        catch
-        {
-            // 回调异常不得影响 WinEvent STA 消息循环
+            if (now - _lastObservedDispatchTick < ObservedDispatchThrottleMs) return true;
+            _lastObservedDispatchTick = now;
+            return false;
         }
     }
 

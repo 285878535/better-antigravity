@@ -215,11 +215,14 @@
           if (t === doc?.body && typeof bus?.subscribe === 'function') {
             if (unBus) { try { unBus(); } catch {} unBus = null; }
             try {
+              const directBody = normOpts?.subtree === false;
               unBus = bus.subscribe(subId, onRecords, {
-                priority: 'low',
+                priority: directBody ? 'normal' : 'low',
+                target: t,
+                observeBody: true,
                 observeOptions: {
                   childList: normOpts?.childList !== false,
-                  subtree: normOpts?.subtree !== false,
+                  subtree: !directBody,
                   attributes: !!normOpts?.attributes,
                   attributeFilter: normOpts?.attributeFilter,
                 },

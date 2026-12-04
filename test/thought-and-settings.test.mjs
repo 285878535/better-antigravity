@@ -1364,3 +1364,228 @@ test('settings-panel blocks keyboard3d when DLC is disabled/sleeping and notifie
     globalThis.localStorage = prevStorage;
   }
 });
+
+test('Thought AI allowInsecureHttp passthrough, daemon RPC failure logging (redacted+throttled), and client insecure_http triage', async (t) => {
+  const fs = await import('node:fs');
+  const http = await import('node:http');
+  const os = await import('node:os');
+  const { ThoughtTranslatorService } = await import('../vendor/thought-translator/translator-service.mjs');
+  const { RpcDispatcher } = await import('../src/daemon/rpc-dispatcher.mjs');
+  const { THOUGHT_BINDING } = await import('../src/daemon/constants.mjs');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-thought-http-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  // 1) Local HTTP proxy forwarding http://203.0.113.10/v1/* (real proxy-fetch-transport path, 0 transport stub)
+  const proxiedPaths = [];
+  const proxyServer = http.createServer((req, res) => {
+    proxiedPaths.push(`${req.method} ${req.url}`);
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      if (req.url.endsWith('/v1/models')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ id: 'glm-5.3-flash' }] }));
+        return;
+      }
+      let parsed = {};
+      try { parsed = JSON.parse(body || '{}'); } catch {}
+      if (parsed.stream) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '我先检查一下配置文件。' } }] })}\n\n`);
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
+      const userMsg = String(parsed?.messages?.find((m) => m.role === 'user')?.content || '');
+      const reply = userMsg.startsWith('[0]') ? '[0] 正在检查配置文件' : '你好';
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: reply }, finish_reason: 'stop' }] }));
+    });
+  });
+  await new Promise((resolve) => proxyServer.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => proxyServer.close(resolve)));
+  const proxyPort = proxyServer.address().port;
+
+  const cfgPath = path.join(tmpDir, 'thought.json');
+  const cachePath = path.join(tmpDir, 'cache.json');
+  fs.writeFileSync(cfgPath, JSON.stringify({
+    activeProfileId: 'p-http',
+    proxyMode: 'auto',
+    profiles: [{
+      id: 'p-http', name: 'HTTP Relay', protocol: 'openai-compat',
+      baseUrl: 'http://203.0.113.10/v1', apiKey: 'sk-test-http-passthrough-key-1234',
+      model: 'glm-5.3-flash', useProxy: true, allowInsecureHttp: true,
+    }],
+  }), 'utf8');
+
+  const svc = new ThoughtTranslatorService({
+    configDir: tmpDir,
+    configFile: cfgPath,
+    cacheFile: cachePath,
+    allowInsecureHttp: false,
+    allowPrivateIp: false,
+    proxyEnv: { HTTP_PROXY: `http://127.0.0.1:${proxyPort}` },
+    dnsLookup: async () => [{ address: '203.0.113.10', family: 4 }],
+  });
+
+  // Instance default remains false, while profile opt-in allowInsecureHttp:true succeeds across all AI entrypoints
+  assert.equal(svc._allowInsecureHttp, false);
+  const creds = svc._resolveEffectiveCredentials({});
+  assert.equal(creds.allowInsecureHttp, true);
+
+  const diag = await svc.diagnose({ mode: 'ai' });
+  assert.equal(diag.connectivity.ok, true, diag.connectivity.error);
+  assert.equal(diag.connectivity.status, 200);
+
+  const modelsRes = await svc.fetchModels({});
+  assert.equal(modelsRes.ok, true, modelsRes.error);
+  assert.deepEqual(modelsRes.models, ['glm-5.3-flash']);
+
+  const connRes = await svc.testConnection({});
+  assert.equal(connRes.ok, true, connRes.error);
+  assert.equal(connRes.status, 200);
+
+  const trRes = await svc.translateThought({
+    text: 'Let me inspect the configuration files before updating the runtime behavior.',
+    mode: 'ai',
+    force: true,
+  });
+  assert.equal(trRes.ok, true, trRes.error);
+  assert.equal(trRes.engine, 'ai');
+  assert.equal(trRes.text, '我先检查一下配置文件。');
+
+  const toolRes = await svc.translateToolSummariesBatch({
+    items: ['Inspecting configuration files in workspace'],
+    mode: 'ai',
+    force: true,
+  });
+  assert.equal(toolRes.ok, true, toolRes.error);
+  assert.equal(toolRes.engine, 'ai');
+  assert.equal(toolRes.items[0], '正在检查配置文件');
+  assert.ok(proxiedPaths.length >= 5, `expected real proxied requests, got ${proxiedPaths.length}`);
+
+  // Direct calls without profile opt-in STILL fail closed on plain http:// (both proxy & pinned direct)
+  await assert.rejects(
+    () => svc._request('http://203.0.113.10/v1/models', { method: 'GET' }),
+    /Plain HTTP requires allowInsecureHttp/
+  );
+  await assert.rejects(
+    () => svc._request('http://203.0.113.10/v1/models', { method: 'GET' }, { proxyMode: 'direct' }),
+    /Plain HTTP requires allowInsecureHttp/
+  );
+  await assert.rejects(
+    () => svc.requestChatCompletion({
+      baseUrl: 'http://203.0.113.10/v1', apiKey: 'sk-test-key', model: 'glm-5.3-flash',
+      messages: [{ role: 'user', content: 'hi' }],
+    }),
+    /Plain HTTP requires allowInsecureHttp/
+  );
+
+  // Profile with allowInsecureHttp:false stays strictly blocked on a fresh service instance
+  const blockedCfgPath = path.join(tmpDir, 'thought-blocked.json');
+  fs.writeFileSync(blockedCfgPath, JSON.stringify({
+    activeProfileId: 'p-blocked',
+    proxyMode: 'auto',
+    profiles: [{
+      id: 'p-blocked', name: 'Blocked HTTP', protocol: 'openai-compat',
+      baseUrl: 'http://203.0.113.10/v1', apiKey: 'sk-test-blocked-key-1234',
+      model: 'glm-5.3-flash', useProxy: true, allowInsecureHttp: false,
+    }],
+  }), 'utf8');
+  const blockedSvc = new ThoughtTranslatorService({
+    configDir: tmpDir,
+    configFile: blockedCfgPath,
+    cacheFile: path.join(tmpDir, 'cache-blocked.json'),
+    allowInsecureHttp: false,
+    allowPrivateIp: false,
+    proxyEnv: { HTTP_PROXY: `http://127.0.0.1:${proxyPort}` },
+    dnsLookup: async () => [{ address: '203.0.113.10', family: 4 }],
+  });
+  const blockedDiag = await blockedSvc.diagnose({ mode: 'ai' });
+  assert.equal(blockedDiag.connectivity.ok, false);
+  assert.equal(blockedDiag.connectivity.reason, 'invalid_base_url');
+  const blockedTr = await blockedSvc.translateThought({
+    text: 'Checking whether plaintext http stays blocked when opt-in is false.',
+    mode: 'ai',
+    force: true,
+  });
+  assert.equal(blockedTr.ok, false);
+  assert.match(blockedTr.error, /Plaintext http:\/\//i);
+
+  // 2) RpcDispatcher handleThoughtBinding logs redacted & throttled failures to daemon log and skips cancelled
+  const rpcLogs = [];
+  let fakeNow = 100000;
+  let mockOutcome = { ok: false, error: 'Plain HTTP requires allowInsecureHttp token=sk-supersecret1234567890' };
+  const rpc = new RpcDispatcher({
+    channelOrchestrator: {
+      log: (m) => rpcLogs.push(m),
+      ensureThoughtService: async () => ({
+        async translateThought() {
+          if (mockOutcome instanceof Error) throw mockOutcome;
+          return mockOutcome;
+        },
+      }),
+    },
+    clock: { now: () => fakeNow, setTimeout, clearTimeout },
+  });
+  const evals = [];
+  const fakeEntry = {
+    session: { closed: false, send: async (_m, p) => { evals.push(p.expression); return {}; } },
+    contextFrames: new Map(),
+  };
+  const sendThoughtRpc = (id) => rpc.handleBindingCall(fakeEntry, {
+    name: THOUGHT_BINDING,
+    payload: JSON.stringify({ id, action: 'translate-stream', input: { text: 'hello', mode: 'ai' } }),
+    executionContextId: undefined,
+  });
+
+  await sendThoughtRpc(1);
+  assert.equal(rpcLogs.length, 1);
+  assert.ok(rpcLogs[0].includes('[!] thought:translate-stream failed: Plain HTTP requires allowInsecureHttp'));
+  assert.equal(rpcLogs[0].includes('sk-supersecret1234567890'), false, 'daemon log must redact API keys');
+
+  // Same error within 15s is suppressed; after 15s logs once with (+1 suppressed)
+  fakeNow += 5000;
+  await sendThoughtRpc(2);
+  assert.equal(rpcLogs.length, 1);
+  fakeNow += 16000;
+  await sendThoughtRpc(3);
+  assert.equal(rpcLogs.length, 2);
+  assert.ok(rpcLogs[1].includes('(+1 suppressed)'));
+
+  // Cancelled translation produces 0 error logs
+  mockOutcome = { ok: false, cancelled: true };
+  fakeNow += 20000;
+  await sendThoughtRpc(4);
+  assert.equal(rpcLogs.length, 2);
+
+  // Thrown exception is caught, redacted, and logged
+  mockOutcome = new Error('Crash with Bearer secret_bearer_token_987654321');
+  fakeNow += 20000;
+  await sendThoughtRpc(5);
+  assert.equal(rpcLogs.length, 3);
+  assert.equal(rpcLogs[2].includes('secret_bearer_token_987654321'), false);
+
+  // 3) thought-client.js classifies Plain HTTP / allowInsecureHttp as insecure_http with 9-locale non-CJK purity
+  const clientSrc = fs.readFileSync(path.join(ROOT, 'vendor/thought-translator/thought-client.js'), 'utf8');
+  const classifyMatch = clientSrc.match(/function classifyFailureReason\(resOrErr\) \{[\s\S]*?\n  \}/);
+  assert.ok(classifyMatch, 'classifyFailureReason must exist');
+  const classify = vm.runInNewContext(`(() => { const currentMode = 'ai'; ${classifyMatch[0]}; return classifyFailureReason; })()`);
+  assert.equal(classify({ ok: false, error: 'Plain HTTP requires allowInsecureHttp' }), 'insecure_http');
+  assert.equal(classify({ ok: false, error: 'Plaintext http:// is blocked for non-loopback endpoints' }), 'insecure_http');
+  assert.equal(classify({ ok: false, reason: 'insecure_http' }), 'insecure_http');
+  assert.equal(classify({ ok: false, error: 'AI HTTP 500: internal error' }), 'generic');
+  assert.equal(classify({ ok: false, error: 'HTTP 401: invalid api key' }), 'auth');
+  const packMatch = clientSrc.match(/const ZH_TW_PACK = ([\s\S]*?);\n  const CLIENT_I18N = (\{[\s\S]*?\n  \});/);
+  assert.ok(packMatch, 'CLIENT_I18N block must be parseable');
+  const packs = vm.runInNewContext(`(() => { const ZH_TW_PACK = ${packMatch[1]}; return ${packMatch[2]}; })()`);
+  const hanRe = /[\u4e00-\u9fff]/;
+  for (const loc of ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr']) {
+    assert.equal(packs[loc].length, 27, `CLIENT_I18N[${loc}] must have 27 entries (0..26)`);
+    assert.ok(packs[loc][25] && packs[loc][26], `CLIENT_I18N[${loc}] must define insecure_http error & badge text`);
+    if (['en', 'es', 'fr', 'de', 'tr'].includes(loc)) {
+      assert.equal(hanRe.test(packs[loc][25]) || hanRe.test(packs[loc][26]), false, `Non-CJK ${loc} must contain 0 Han chars`);
+    }
+  }
+});

@@ -19,6 +19,7 @@ export {
 } from './wallpaper-we-env.mjs';
 
 export const DEFAULT_WE_WINDOW_TITLE = 'ObsidianPrismScene';
+export const DEFAULT_OFFSCREEN_WINDOW_POS = -32000;
 export const FORBIDDEN_GLOBAL_WE_COMMANDS = new Set(['pause', 'play', 'stop', 'mute', 'unmute']);
 export const WORKSHOP_ID_RE = /^\d{1,20}$/;
 
@@ -115,7 +116,7 @@ export function assertSafeWeArgs(args) {
 
 export function buildOpenWallpaperArgs({
   projectJsonPath, windowTitle = DEFAULT_WE_WINDOW_TITLE, width = 1920, height = 1080, borderless = true, activate = false,
-  x, y, edgePosition = false,
+  x, y, edgePosition = false, skipPosition = false,
 } = {}) {
   const filePath = typeof projectJsonPath === 'string' ? projectJsonPath.trim() : '';
   if (!filePath || CONTROL_CHAR_RE.test(filePath)) throw new Error('projectJsonPath must be a valid non-empty file path');
@@ -123,13 +124,19 @@ export function buildOpenWallpaperArgs({
   const args = [
     '-control', 'openWallpaper', '-file', filePath, '-playInWindow', sanitizeWindowTitle(windowTitle),
     '-width', String(safeW), '-height', String(safeH),
-    '-borderless', borderless ? 'true' : 'false', '-activate', activate ? 'true' : 'false',
+    '-borderless', borderless ? 'true' : 'false',
   ];
+  // 无值 -activate 开关：仅显式激活时附加，绝不回传 'true'/'false' 值污染 WE CLI
+  if (activate === true) args.push('-activate');
   const hasX = x !== undefined && x !== null && x !== '' && Number.isFinite(Number(x));
   const hasY = y !== undefined && y !== null && y !== '' && Number.isFinite(Number(y));
-  if (hasX || hasY || edgePosition === true) {
-    const px = hasX ? clampInt(x, -32768, 32768, 0) : (edgePosition === true ? safeW - 1 : 0);
-    const py = hasY ? clampInt(y, -32768, 32768, 0) : (edgePosition === true ? safeH - 1 : 0);
+  if (skipPosition !== true) {
+    let px; let py;
+    if (hasX || hasY) {
+      px = hasX ? clampInt(x, -32768, 32768, DEFAULT_OFFSCREEN_WINDOW_POS) : DEFAULT_OFFSCREEN_WINDOW_POS;
+      py = hasY ? clampInt(y, -32768, 32768, DEFAULT_OFFSCREEN_WINDOW_POS) : DEFAULT_OFFSCREEN_WINDOW_POS;
+    } else if (edgePosition === true) { px = safeW - 1; py = safeH - 1; }
+    else { px = DEFAULT_OFFSCREEN_WINDOW_POS; py = DEFAULT_OFFSCREEN_WINDOW_POS; }
     args.push('-x', String(px), '-y', String(py));
   }
   return assertSafeWeArgs(args);

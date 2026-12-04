@@ -339,7 +339,7 @@
           return;
         }
         const prevPhase = a.phase, nextPhase = advancePhase(readNowMs());
-        if (!isAB()) wb = false;
+        if (!isAB() && checkWindowFocused()) wb = false;
         if (isH()) { a.releaseBacking?.(); return; }
         const act = isMS() && !isP();
         if (!a.sleeping && !act) { a.wake(true); return; }
@@ -368,6 +368,7 @@
 
       let glowCanvas = docRef.createElement('canvas');
       glowCanvas.className = 'ag-cs-conv-glow';
+      if (glowCanvas.style) glowCanvas.style.imageRendering = 'auto';
       host.appendChild(glowCanvas);
       seatParent.insertBefore(host, seatParent.firstChild);
 
@@ -399,6 +400,7 @@
       function swapCv() {
         const next = (getD() || docRef).createElement('canvas');
         next.className = 'ag-cs-conv-glow';
+        if (next.style) next.style.imageRendering = 'auto';
         if (glowCanvas?.replaceWith) glowCanvas.replaceWith(next);
         else if (glowCanvas?.parentNode?.replaceChild) glowCanvas.parentNode.replaceChild(next, glowCanvas);
         else { glowCanvas?.remove?.(); host.appendChild(next); }
@@ -418,7 +420,11 @@
       }
 
       const okBuf = () => state.width > 0 && state.height > 0 && hasCvBuf();
-      const cDpr = (pm = getPerfMode()) => isF(rippleCore?.resolveHorizonDpr) ? rippleCore.resolveHorizonDpr((typeof window !== 'undefined' && +window.devicePixelRatio) || 1, .72, getD()) : (isPerf(pm) ? .4 : CONV_GLOW_SCALE);
+      const cDpr = (pm = getPerfMode()) => {
+        if (!isF(rippleCore?.resolveHorizonDpr)) return isPerf(pm) ? .4 : CONV_GLOW_SCALE;
+        const raw = (typeof window !== 'undefined' && +window.devicePixelRatio) || 1;
+        return mx(.5, +(rippleCore.resolveHorizonDpr(raw, .72, getD()) * CONV_GLOW_SCALE).toFixed(3));
+      };
       const resyncGlow = () => { if (state.width > 0 && state.height > 0) { resizeGlow(state.width, state.height, state.dpr || cDpr()); wake(true); } };
 
       function mountGlow(p2d, sw) {
@@ -689,13 +695,18 @@
         docRef.addEventListener('pointerdown', onPaneAct, capOpt);
       }
       const wRef = typeof window !== 'undefined' ? window : null;
-      const onWp = () => { wD = 1; if (!isD() && convAura === state) state.refreshTheme(); };
+      const onWp = () => {
+        if (isD() || convAura !== state) return;
+        const pK = wC.k, pO = wC.o; wD = 1;
+        const nw = wpA();
+        if (nw.k !== pK || nw.o !== pO) state.refreshTheme();
+      };
       wRef?.addEventListener?.('blur', onBlur);
       wRef?.addEventListener?.('focus', onFocus);
       wRef?.addEventListener?.('ag-prism-wp-vars-updated', onWp);
       let bMo = null, unBus = null;
       const dBus = wRef && (wRef.__agDomBus || wRef.__agPrismDomBus), aF = [WB, PP_OPEN, PM_A, MO_A, ...WA];
-      const onAttr = (rs) => { const pO = wC.o, pL = wC.l, pR = wC.r, pA = wC.a; wD = 1; if (!isAB()) wb = false; const w = wpA(); if (w.o !== pO || w.l !== pL || w.r !== pR || w.a !== pA || rs?.some?.((r) => WA.includes(r?.attributeName))) state.refreshTheme(); else onVis(); };
+      const onAttr = (rs) => { const pO = wC.o, pL = wC.l, pR = wC.r, pA = wC.a; wD = 1; if (!isAB() && checkWindowFocused()) wb = false; const w = wpA(); if (w.o !== pO || w.l !== pL || w.r !== pR || w.a !== pA || rs?.some?.((r) => WA.includes(r?.attributeName))) state.refreshTheme(); else onVis(); };
       if (dBus?.subscribe) {
         try { unBus = dBus.subscribe('conv-aura-root', onAttr, { priority: 'high', attributes: true, attributeFilter: aF, filter: (m) => m?.type === 'attributes' && m.target === getHtml() && aF.includes(m.attributeName), observeOptions: { childList: false, subtree: false, attributes: true, attributeFilter: aF } }); } catch { unBus = null; }
       }

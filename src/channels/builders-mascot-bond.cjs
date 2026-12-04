@@ -13,6 +13,7 @@ const { reconcileConfigAliases } = require('../config/schema.cjs');
 const { minifySingleSource } = require('../compiler/js-string-pool.cjs');
 const { resolveBundleCachePathOption } = require('../compiler/cache-validate.cjs');
 const { CHANNEL_MAIN_FRAME_HOST_GUARD } = require('./host-guard.cjs');
+const { tagChannelExpressionHash } = require('./channel-spec.cjs');
 
 const DEFAULT_ROOT_DIR = path.resolve(__dirname, '..', '..');
 
@@ -167,9 +168,12 @@ function createMascotBondBuilder({ rootDir = DEFAULT_ROOT_DIR, readConfig = null
     const { minRuntime, codeHash } = readCompiledMascotBondAssets(mergedOpts);
     if (!minRuntime || !codeHash) return '';
     const hashJson = serializeJsonForEval(codeHash);
-    return CORE_WRAPPER_TPL
-      .replace('__TH__', () => hashJson)
-      .replace('__RAW_BODY__', () => minRuntime);
+    return tagChannelExpressionHash(
+      CORE_WRAPPER_TPL
+        .replace('__TH__', () => hashJson)
+        .replace('__RAW_BODY__', () => minRuntime),
+      codeHash
+    );
   }
 
   function buildMascotBondChannelExpression(config = null, opts = null) {
@@ -185,9 +189,12 @@ function createMascotBondBuilder({ rootDir = DEFAULT_ROOT_DIR, readConfig = null
     const { minRuntime, codeHash } = readCompiledMascotBondAssets(options);
     if (!minRuntime || !codeHash) return '';
     const hashJson = serializeJsonForEval(codeHash);
-    return FULL_WRAPPER_TPL
-      .replace('__TH__', () => hashJson)
-      .replace('__RAW_BODY__', () => minRuntime);
+    return tagChannelExpressionHash(
+      FULL_WRAPPER_TPL
+        .replace('__TH__', () => hashJson)
+        .replace('__RAW_BODY__', () => minRuntime),
+      codeHash
+    );
   }
 
   return {

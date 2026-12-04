@@ -881,14 +881,15 @@
       return Boolean(node.closest('#' + ROOT_ID + ', .ag-cs-settings-sec, #ag-cs-settings-modal'));
     }
 
+    var TRIGGER_SEL = '[data-testid="model-selector-trigger"], [data-ag-pp-trigger="1"]';
+    var MODEL_ICON_SEL = '[data-testid="model-selector-icon"]';
     function isOwnedDecorationNode(node) {
       if (!node || typeof node !== 'object') return false;
       var cl = node.classList;
-      if (cl && typeof cl.contains === 'function') {
-        if (cl.contains('ag-cs-model-glyph') || cl.contains('ag-pp-mini-keycap')) return true;
-      }
+      if (cl && typeof cl.contains === 'function' && cl.contains('ag-pp-mini-keycap')) return true;
       if (typeof node.getAttribute === 'function') {
-        if (node.getAttribute('data-ag-owned') === '1') return true;
+        var tid = node.getAttribute('data-testid');
+        if (node.getAttribute('data-ag-owned') === '1' || tid === 'model-selector-icon') return true;
       }
       return false;
     }
@@ -1031,12 +1032,10 @@
       if (!btn) return null;
       if (isInsideExcludedZone(btn)) return null;
 
-      if (elementMatches(btn, '[data-testid="model-selector-trigger"], [data-ag-pp-trigger="1"]')) {
+      if (elementMatches(btn, TRIGGER_SEL)) {
         return btn;
       }
-      if (typeof btn.querySelector === 'function' && btn.querySelector('.ag-cs-model-glyph')) {
-        return btn;
-      }
+      if (typeof btn.querySelector === 'function' && btn.querySelector(MODEL_ICON_SEL)) return btn;
       var hasPopup = typeof btn.hasAttribute === 'function' && btn.hasAttribute('aria-haspopup');
       if (hasPopup || isLikelyComposerToolbar(btn)) {
         var labelText = readCleanButtonLabel(btn, true);
@@ -1076,7 +1075,7 @@
 
     function findTriggerWithinScope(scope) {
       if (!scope) return null;
-      var sel = '[data-testid="model-selector-trigger"], [data-ag-pp-trigger="1"]';
+      var sel = TRIGGER_SEL;
       if (
         elementMatches(scope, sel) &&
         !isInsideExcludedZone(scope) &&
@@ -1095,7 +1094,7 @@
           if (!fallback) fallback = cand;
         }
         if (fallback) return fallback;
-        var glyphs = scope.querySelectorAll('.ag-cs-model-glyph');
+        var glyphs = scope.querySelectorAll(MODEL_ICON_SEL);
         for (var j = 0; j < glyphs.length; j += 1) {
           var g = glyphs[j];
           var gBtn = g && typeof g.closest === 'function' ? g.closest('button, [role="button"]') : null;
@@ -1146,7 +1145,7 @@
       var allTriggers = [];
       if (typeof doc.querySelectorAll === 'function') {
         try {
-          var nodes = doc.querySelectorAll('[data-testid="model-selector-trigger"], [data-ag-pp-trigger="1"]');
+          var nodes = doc.querySelectorAll(TRIGGER_SEL);
           for (var i = 0; i < nodes.length; i += 1) {
             var n = nodes[i];
             if (!n || isInsideExcludedZone(n) || isSubagentTriggerNode(n)) continue;
@@ -1175,9 +1174,9 @@
         if (!firstHidden) firstHidden = allTriggers[k];
       }
       if (firstHidden) return firstHidden;
-      var explicit = doc.querySelector('[data-testid="model-selector-trigger"], [data-ag-pp-trigger="1"]');
+      var explicit = doc.querySelector(TRIGGER_SEL);
       if (explicit && !isInsideExcludedZone(explicit)) return explicit;
-      var glyph = doc.querySelector('.ag-cs-model-glyph');
+      var glyph = doc.querySelector(MODEL_ICON_SEL);
       if (glyph && typeof glyph.closest === 'function') {
         var gBtn = glyph.closest('button, [role="button"]');
         if (gBtn && !isInsideExcludedZone(gBtn)) return gBtn;
@@ -1237,11 +1236,11 @@
         if (found.indexOf(btn) === -1) found.push(btn);
       };
       try {
-        var triggers = doc.querySelectorAll('[data-testid="model-selector-trigger"], [data-ag-pp-trigger="1"]');
+        var triggers = doc.querySelectorAll(TRIGGER_SEL);
         for (var i = 0; i < triggers.length; i += 1) {
           pushUnique(triggers[i]);
         }
-        var glyphs = doc.querySelectorAll('.ag-cs-model-glyph');
+        var glyphs = doc.querySelectorAll(MODEL_ICON_SEL);
         for (var j = 0; j < glyphs.length; j += 1) {
           var g = glyphs[j];
           if (g && typeof g.closest === 'function') {

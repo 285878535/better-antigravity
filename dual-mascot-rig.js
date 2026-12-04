@@ -4348,8 +4348,12 @@
           for (const a of mains) a.typeWriteUntil = 0;
           for (const w of workers) { startClip(w, isQ ? 'tilt' : 'wow', isQ ? 750 : 700, isQ ? { rot: -9, sym: 'q' } : { sym: 'bang' }); applyActorTransform(w, now); }
           rb('typing_punct', 1, now);
+          schedTypeRender();
         } else {
           const sc = mains.find((a) => a.kind === 'clawd') || workers[0];
+          const wasTyping = !!(sc && !sc.dragging && !sc.stackedOn && !workers.some((w) => w.eyeScan) && (
+            sc.typeWriteUntil > now + 400 || (sc.overridePose === 'write' && sc.overrideUntil > now + 400)
+          ));
           if (sc && !sc.dragging && !sc.stackedOn) {
             if (sc.overridePose === 'write' && now < sc.overrideUntil) {
               sc.overrideUntil = now + 1200;
@@ -4364,8 +4368,8 @@
             schedTypeRender();
             later(500, () => { for (const w of activeMainActors()) w.eyeScan = 0; });
           }, 450);
+          if (!wasTyping) schedTypeRender();
         }
-        schedTypeRender();
       },
       setRimLight(n = null) {
         if (disposed) return;

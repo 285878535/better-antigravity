@@ -92,7 +92,6 @@ export function waitBridgeReady(child, timeoutMs, startOp = null, onListening = 
     let stderrTail = '';
     let listeningFired = false;
     let timer;
-    let listenFallbackTimer;
     const fireListening = () => {
       if (listeningFired) return;
       listeningFired = true;
@@ -102,7 +101,6 @@ export function waitBridgeReady(child, timeoutMs, startOp = null, onListening = 
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      clearTimeout(listenFallbackTimer);
       if (startOp && startOp.abortFn === onAbort) startOp.abortFn = null;
       child?.stdout?.removeListener?.('data', onStdout);
       child?.stderr?.removeListener?.('data', onStderr);
@@ -119,10 +117,8 @@ export function waitBridgeReady(child, timeoutMs, startOp = null, onListening = 
     const handleMessage = (message) => {
       if (settled) return;
       if (message.event === 'listening') {
-        clearTimeout(listenFallbackTimer);
         void Promise.resolve(fireListening()).catch(() => {});
       } else if (message.event === 'ready') {
-        clearTimeout(listenFallbackTimer);
         const port = Number(message.port);
         const finishReady = () => finish(Number.isInteger(port) && port >= 1 && port <= 65535
           ? { ok: true, port, readyMsg: message }
@@ -151,8 +147,6 @@ export function waitBridgeReady(child, timeoutMs, startOp = null, onListening = 
         error: `WGC bridge exited before ready (code=${code ?? 'null'}, signal=${signal ?? 'none'})${tail ? `: ${tail}` : ''}`,
       });
     };
-    listenFallbackTimer = setTimeout(() => { void Promise.resolve(fireListening()).catch(() => {}); }, Math.min(180, timeoutMs));
-    listenFallbackTimer.unref?.();
     timer = setTimeout(() => finish({ ok: false, code: 'wgc_ready_timeout', error: `WGC bridge ready handshake timed out after ${timeoutMs}ms` }), timeoutMs);
     timer.unref?.();
     child?.stdout?.on?.('data', onStdout);
@@ -163,7 +157,7 @@ export function waitBridgeReady(child, timeoutMs, startOp = null, onListening = 
   });
 }
 
-export function attachBridgeEventListener(bridge, { logStderr, onSwitchAck, onTargetClosed } = {}) {
+export function attachBridgeEventListener(bridge, { logStderr, onSwitchAck, onTargetClosed, onHostVisibility } = {}) {
   let stdoutBuffer = '';
   const settleWaiter = (sequence, result) => {
     const waiter = bridge.switchWaiters?.get(sequence);
@@ -190,6 +184,8 @@ export function attachBridgeEventListener(bridge, { logStderr, onSwitchAck, onTa
           try { waiter({ ok: false, code: 'wgc_bridge_exited', error: 'WGC bridge target closed' }); } catch {}
         }
         onTargetClosed?.(bridge, message);
+      } else if (message.event === 'host_visibility') {
+        onHostVisibility?.(bridge, message);
       }
     });
   };
