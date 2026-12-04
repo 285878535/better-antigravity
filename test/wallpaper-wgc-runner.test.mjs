@@ -2110,6 +2110,8 @@ test('P1-6, P1-7 & P1-8: legacy 1.0.0 WGC omits --control-token/--bake-dir, bake
     let tcStubbornChild = null;
     const capRunner = createWgcRunner({
       dlcDir,
+      platform: 'win32',
+      arch: 'x64',
       trustedEngineReleases: { 'wallpaper-scene-engine': { files: { 'bin/obsidian-prism-wgc-bridge.exe': [signed105Hash] } } },
       stopGraceMs: 10, openWaitMs: 0, readyTimeoutMs: 250,
       weBridge: { closeSceneWindow: async () => ({ ok: true }) },
