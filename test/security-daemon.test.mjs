@@ -2130,3 +2130,87 @@ test('security-daemon 28: openExternalFileSafe & handleCustomCssOpen block explo
     fs.rmSync(workDir, { recursive: true, force: true });
   }
 });
+
+test('security-daemon 29: assertNoSymlink allows verified macOS /var, /tmp & /etc system symlinks while rejecting nested, hardlinked, mismatched, and non-darwin symlinks', async () => {
+  const { assertNoSymlink } = await import('../src/security/net-guard.mjs');
+  const makeMockFs = ({ links = new Map(), dirs = new Set(), files = new Set(), nlinks = new Map(), realpathThrows = new Set() } = {}) => ({
+    lstatSync(p) {
+      if (links.has(p)) return { isSymbolicLink: () => true, isDirectory: () => false, isFile: () => false, nlink: 1 };
+      if (dirs.has(p)) return { isSymbolicLink: () => false, isDirectory: () => true, isFile: () => false, nlink: 1 };
+      if (files.has(p)) return { isSymbolicLink: () => false, isDirectory: () => false, isFile: () => true, nlink: nlinks.get(p) ?? 1 };
+      const err = new Error(`ENOENT: ${p}`);
+      err.code = 'ENOENT';
+      throw err;
+    },
+    statSync(p) {
+      const real = links.get(p) || p;
+      if (dirs.has(real)) return { isSymbolicLink: () => false, isDirectory: () => true, isFile: () => false, nlink: 1 };
+      if (files.has(real)) return { isSymbolicLink: () => false, isDirectory: () => false, isFile: () => true, nlink: nlinks.get(real) ?? 1 };
+      const err = new Error(`ENOENT: ${p}`);
+      err.code = 'ENOENT';
+      throw err;
+    },
+    realpathSync(p) {
+      if (realpathThrows.has(p)) throw new Error(`EACCES: ${p}`);
+      return links.get(p) || p;
+    },
+  });
+
+  // 1) macOS standard /var -> /private/var, /tmp -> /private/tmp, /etc -> /private/etc prefixes succeed for regular files & dirs underneath
+  const macFs = makeMockFs({
+    links: new Map([
+      ['/var', '/private/var'],
+      ['/tmp', '/private/tmp'],
+      ['/etc', '/private/etc'],
+      ['/var/folders/evil-link', '/etc'],
+    ]),
+    dirs: new Set(['/private', '/private/var', '/private/tmp', '/private/etc', '/var/folders', '/var/folders/xx', '/tmp/prism', '/etc/prism']),
+    files: new Set(['/var/folders/xx/config.json', '/var/folders/xx/hardlinked.json', '/tmp/prism/state.json', '/etc/prism/hosts.json']),
+    nlinks: new Map([['/var/folders/xx/hardlinked.json', 2]]),
+  });
+
+  assert.equal(assertNoSymlink('/var/folders/xx/config.json', { platform: 'darwin', fsOps: macFs }), '/var/folders/xx/config.json');
+  assert.equal(assertNoSymlink('/tmp/prism/state.json', { platform: 'darwin', fsOps: macFs }), '/tmp/prism/state.json');
+  assert.equal(assertNoSymlink('/etc/prism/hosts.json', { platform: 'darwin', fsOps: macFs }), '/etc/prism/hosts.json');
+  assert.equal(assertNoSymlink('/var/folders/xx', { expectDir: true, platform: 'darwin', fsOps: macFs }), '/var/folders/xx');
+  assert.equal(assertNoSymlink('/var', { expectDir: true, platform: 'darwin', fsOps: macFs }), '/var');
+
+  // 2) Nested symlink and hardlinked leaf inside /var/folders MUST still be rejected on darwin
+  assert.throws(
+    () => assertNoSymlink('/var/folders/evil-link/passwd', { platform: 'darwin', fsOps: macFs }),
+    /Refusing symbolic link path: \/var\/folders\/evil-link/
+  );
+  assert.throws(
+    () => assertNoSymlink('/var/folders/xx/hardlinked.json', { platform: 'darwin', fsOps: macFs }),
+    /Refusing unsafe non-regular or hardlinked target/
+  );
+  // 3) Calling assertNoSymlink('/var') expecting a regular file MUST still fail
+  assert.throws(
+    () => assertNoSymlink('/var', { expectDir: false, platform: 'darwin', fsOps: macFs }),
+    /Refusing unsafe non-regular/
+  );
+  // 4) Spoofed /var symlink or realpathSync failure MUST be rejected even on darwin
+  const spoofFs = makeMockFs({
+    links: new Map([['/var', '/attacker/var']]),
+    dirs: new Set(['/attacker/var']),
+    files: new Set(['/var/test.json']),
+  });
+  assert.throws(
+    () => assertNoSymlink('/var/test.json', { platform: 'darwin', fsOps: spoofFs }),
+    /Refusing symbolic link path: \/var/
+  );
+  const brokenRealpathFs = makeMockFs({
+    links: new Map([['/var', '/private/var']]),
+    files: new Set(['/var/test.json']),
+    realpathThrows: new Set(['/var']),
+  });
+  assert.throws(
+    () => assertNoSymlink('/var/test.json', { platform: 'darwin', fsOps: brokenRealpathFs }),
+    /Refusing symbolic link path: \/var/
+  );
+  // 5) Non-darwin platforms MUST reject /var symlink
+  assert.throws(
+    () => assertNoSymlink('/var/folders/xx/config.json', { platform: 'linux', fsOps: macFs }),
+    /Refusing symbolic link path: \/var/
+  );
+});

@@ -938,6 +938,10 @@ test('v5 Pillar 1 (optics-vision): APCA-W3 precision, |Lc|>=85 solver, extreme c
   const convMetrics = { scene: 'conv', viewportW: 1440, viewportH: 900, sidebarWidth: 257, topBarHeight: 70, seatWidth: 1183, colRight: 860, narrow: false };
   const narrowMetrics = { scene: 'conv', viewportW: 820, viewportH: 760, sidebarWidth: 52, topBarHeight: 70, seatWidth: 768, colRight: 720, narrow: true };
 
+  // Warm up V8 JIT once so cold compile jitter on shared CI runners does not trip the <15ms steady-state budget
+  const coldWarmup = vision.analyzeSmartComposition(snowPx, 128, 72, convMetrics);
+  assert.ok(coldWarmup.elapsedMs < 100, `cold smart composition must finish <100ms (got ${coldWarmup.elapsedMs}ms)`);
+
   for (const [label, px] of [
     ['bright-snow', snowPx],
     ['dark-night', nightPx],

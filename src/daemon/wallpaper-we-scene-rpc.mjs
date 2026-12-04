@@ -26,6 +26,7 @@ import { verifyDlcPackage } from './dlc-manager-service.mjs';
 export function createWeSceneRpcHelper(deps) {
   const {
     configPath, baseDir, sidecarDataDir, homeDir, weConfigPath, legacyDirs, pluginDir, legacyDlcDir, dlcDir, renderedCacheDir,
+    platform = process.platform, arch,
     validateOpts, weBridge, wgcRunner = null, setLiveSlotState = null, clearLiveSlotState = null,
     getLiveSceneState = null, toPublicLiveScene = null, getSlotMediaUrl = null, getActiveTheme = null,
     hasLiveReconcileMocks = false, allowMockWgcReady = false, getConfig, getSteamCache, scanSteamLibrary,
@@ -60,7 +61,7 @@ export function createWeSceneRpcHelper(deps) {
 
   function isSceneDlcInstalled() {
     try {
-      return Boolean(verifyDlcPackage('wallpaper-scene-engine', { dlcDir, pluginDir, legacyDlcDir }).ok);
+      return Boolean(verifyDlcPackage('wallpaper-scene-engine', { dlcDir, pluginDir, legacyDlcDir, platform, arch }).ok);
     } catch { return false; }
   }
 

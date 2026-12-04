@@ -290,18 +290,50 @@ export async function verifyOutboundUrlSafety(urlStr, opts = {}) {
   return { ok: true, host, resolvedAddresses: usableAddresses };
 }
 
-export function assertNoSymlink(filePath, { expectDir = false } = {}) {
-  const resolved = path.resolve(String(filePath || ''));
-  const root = path.parse(resolved).root;
-  const rel = path.relative(root, resolved);
-  const parts = rel ? rel.split(path.sep).filter(Boolean) : [];
+const DARWIN_SYSTEM_ROOT_SYMLINKS = new Map([
+  ['/var', '/private/var'],
+  ['/tmp', '/private/tmp'],
+  ['/etc', '/private/etc'],
+]);
+
+function isAllowedDarwinSystemSymlink(curPath, platform, f) {
+  if (platform !== 'darwin') return false;
+  const expectedTarget = DARWIN_SYSTEM_ROOT_SYMLINKS.get(curPath);
+  if (!expectedTarget) return false;
+  try {
+    return f.realpathSync(curPath) === expectedTarget;
+  } catch {
+    return false;
+  }
+}
+
+export function assertNoSymlink(filePath, { expectDir = false, platform = process.platform, fsOps = null } = {}) {
+  const f = fsOps || fs;
+  const raw = String(filePath || '');
+  const pathImpl = platform !== 'win32' && process.platform === 'win32' && raw.startsWith('/') ? path.posix : path;
+  const resolved = pathImpl.resolve(raw);
+  const root = pathImpl.parse(resolved).root;
+  const rel = pathImpl.relative(root, resolved);
+  const parts = rel ? rel.split(pathImpl.sep).filter(Boolean) : [];
   let cur = root;
   for (const part of parts) {
-    cur = path.join(cur, part);
+    cur = pathImpl.join(cur, part);
     try {
-      const st = fs.lstatSync(cur);
+      const st = f.lstatSync(cur);
       if (st.isSymbolicLink()) {
-        throw new Error(`Refusing symbolic link path: ${cur}`);
+        if (!isAllowedDarwinSystemSymlink(cur, platform, f)) {
+          throw new Error(`Refusing symbolic link path: ${cur}`);
+        }
+        if (cur === resolved) {
+          if (!expectDir) {
+            throw new Error(`Refusing unsafe non-regular or hardlinked target: ${cur}`);
+          }
+          const realSt = f.statSync(cur);
+          if (!realSt.isDirectory()) {
+            throw new Error(`Refusing non-directory path: ${cur}`);
+          }
+        }
+        continue;
       }
       if (cur === resolved) {
         if (expectDir) {

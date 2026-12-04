@@ -221,7 +221,7 @@ export async function broadcastWallpaperConfigToWindows(rpc, latestCfg, { exclud
     if (!other || other === excludeEntry || other.session?.closed || other.wallpaperSkipped) return;
     if (!other.sidebarHostVerified && other.verifyDirty) {
       let tid = null;
-      const guard = new Promise((r) => { tid = setTimeout(() => r(null), 2500); tid.unref?.(); });
+      const guard = new Promise((r) => { tid = setTimeout(() => r(null), 2500); });
       await Promise.race([rpc.invokeVerifyAndHealEntry(other, true), guard]).catch(() => null);
       if (tid) clearTimeout(tid);
     }

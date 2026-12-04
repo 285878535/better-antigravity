@@ -432,6 +432,10 @@ test('moat-1-subject-yield: avoids left sidebar and emits negative yieldShiftX w
   const lmClosed = { scene: 'conv', viewportW: 1440, viewportH: 900, sidebarWidth: 280, topBarHeight: 68, seatWidth: 1160, colRight: 860, dockOpen: false };
   const lmOpen = { ...lmClosed, dockOpen: true };
 
+  // Warm up V8 JIT once so cold compile jitter on shared CI runners does not trip the <10ms steady-state budget
+  const coldRes = vision.analyzeSmartComposition(leftSubjectPx, 128, 72, lmClosed);
+  assert.ok(coldRes.elapsedMs < 100, `cold smart composition must stay <100ms (got ${coldRes.elapsedMs}ms)`);
+
   const resClosed = vision.analyzeSmartComposition(leftSubjectPx, 128, 72, lmClosed);
   const resOpen = vision.analyzeSmartComposition(leftSubjectPx, 128, 72, lmOpen);
 

@@ -475,7 +475,6 @@ export class SwarmSessionManager {
           .then(() => finish(true))
           .catch(() => finish(false));
       }, this._attachDebounceMs);
-      if (typeof timer.unref === 'function') timer.unref();
       pending.timer = timer;
       this._getManagedTimers()?.add(timer);
     });

@@ -419,7 +419,7 @@ test('wallpaper-service 与 we-scene-rpc 视口匹配分辨率联动（select-st
   const sceneDir = path.join(steamRoot, '300001');
   const dlcDir = path.join(tmpRoot, 'dlc');
   fs.mkdirSync(sceneDir, { recursive: true });
-  assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmpRoot, dlcDir, platform: 'win32' }).ok, true);
+  assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmpRoot, dlcDir, platform: 'win32', arch: 'x64' }).ok, true);
   const mockWgcExe = path.join(tmpRoot, 'mock-bin', 'obsidian-prism-wgc-bridge.exe');
   fs.mkdirSync(path.dirname(mockWgcExe), { recursive: true });
   fs.writeFileSync(mockWgcExe, 'stub');
@@ -455,6 +455,8 @@ test('wallpaper-service 与 we-scene-rpc 视口匹配分辨率联动（select-st
   const svc = createWallpaperService({
     baseDir: tmpRoot,
     dlcDir,
+    platform: 'win32',
+    arch: 'x64',
     configPath: path.join(tmpRoot, 'wallpaper.json'),
     wgcRunner: mockRunner,
     weBridge: {

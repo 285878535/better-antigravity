@@ -186,7 +186,7 @@ export async function execWeCommand(weExe, args, opts = {}) {
     if (batches.length === 0) return { stdout: '', stderr: '' };
     let last = { stdout: '', stderr: '' };
     for (let i = 0; i < batches.length; i += 1) {
-      if (i > 0 && batchDelayMs > 0) await new Promise((r) => { const t = setTimeout(r, batchDelayMs); t.unref?.(); });
+      if (i > 0 && batchDelayMs > 0) await new Promise((r) => setTimeout(r, batchDelayMs));
       const subArgs = args.slice(); subArgs[pIdx + 1] = `RAW~(${JSON.stringify(batches[i])})~END`;
       last = await runBatch(subArgs);
     }

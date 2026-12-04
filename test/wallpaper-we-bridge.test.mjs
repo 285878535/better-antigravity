@@ -243,7 +243,7 @@ test('detectWeEnvironment：Steam libraryfolders.vdf 精准定位 AppID 431960 +
   const vdfFile = 'C:\\Program Files (x86)\\Steam\\steamapps\\libraryfolders.vdf';
   const steamWeExe = 'D:\\SteamLibrary\\steamapps\\common\\wallpaper_engine\\wallpaper64.exe';
   const ffmpegExe = 'C:\\ffmpeg\\bin\\ffmpeg.exe';
-  const dlcDir = 'C:\\PrismData\\dlc';
+  const dlcDir = path.join(os.tmpdir(), 'prism-we-bridge-dlc');
   const wgcExe = path.join(dlcDir, 'wallpaper-scene-engine', 'wgc-bridge.exe');
   const existing = new Set([vdfFile, steamWeExe, ffmpegExe, wgcExe].map((p) => p.toLowerCase()));
 

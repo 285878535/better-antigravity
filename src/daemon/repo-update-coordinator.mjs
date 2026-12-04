@@ -595,7 +595,6 @@ export async function executeRepoAction(upd, rawInput = {}, secondArg = undefine
             timedOut = true;
             resolve({ done: false, res: null });
           }, waitMs);
-          if (typeof timer.unref === 'function') timer.unref();
         }),
       ]);
       if (timer) clearTimeout(timer);

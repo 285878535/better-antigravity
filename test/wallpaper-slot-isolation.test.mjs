@@ -142,7 +142,7 @@ function createFakeEnv(tmp) {
   const localVideo = path.join(tmp, 'local-calm.mp4');
   makeMp4(localVideo);
 
-  assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32' }).ok, true);
+  assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32', arch: 'x64' }).ok, true);
 
   let active = null;
   let seq = 0;
@@ -239,6 +239,7 @@ test('Wave O Track 1 #1: 单槽 live-scene 在宿主主题切换时保持零重�
     sidecarDataDir: env.sidecarDataDir,
     dlcDir: env.dlcDir,
     platform: 'win32',
+    arch: 'x64',
     wgcRunner: env.wgcRunner,
     getActiveTheme: () => (hostCfgRef.themeOverride === 'light' ? 'light' : 'dark'),
     detectEnvironmentImpl: async () => ({
@@ -360,6 +361,7 @@ test('Wave O Track 1 #2: 单槽无损继承旧 slots.light（slots.dark 为空�
       sidecarDataDir: env.sidecarDataDir,
       dlcDir: env.dlcDir,
       platform: 'win32',
+      arch: 'x64',
       wgcRunner: env.wgcRunner,
       detectEnvironmentImpl: async () => ({
         ok: true, supported: true, weExe: env.weExe, ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
@@ -400,6 +402,7 @@ test('Wave O Track 1 #3: 关闭总开关、切回本地视频/builtin、clear-me
     sidecarDataDir: env.sidecarDataDir,
     dlcDir: env.dlcDir,
     platform: 'win32',
+    arch: 'x64',
     wgcRunner: env.wgcRunner,
     getActiveTheme: () => 'dark',
     detectEnvironmentImpl: async () => ({

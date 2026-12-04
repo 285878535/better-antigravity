@@ -47,7 +47,6 @@ export function connectLoopbackWebSocket(urlStr, handlers = {}, opts = {}) {
     const timer = setTimeout(() => {
       if (settled) return; settled = true; try { req.destroy(); } catch {} reject(new Error('ws_connect_timeout'));
     }, connectTimeoutMs);
-    timer.unref?.();
     const clearTimer = () => { try { clearTimeout(timer); } catch {} };
 
     const closeSocket = (code = 1000) => {

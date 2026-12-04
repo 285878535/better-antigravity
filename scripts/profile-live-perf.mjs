@@ -257,7 +257,6 @@ export async function probeTargetLiveness(session, timeoutMs = LIVENESS_PROBE_TI
       Promise.resolve().then(() => session.evaluate(LIVENESS_PROBE_EXPRESSION, false, ms)),
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error(`liveness probe timeout (${ms}ms)`)), ms);
-        timer?.unref?.();
       }),
     ]);
     const ok = res === 2 || Boolean(res && res.ok === true);

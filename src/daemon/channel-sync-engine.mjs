@@ -45,8 +45,7 @@ const yieldBootStagger = (entry, ms) =>
   !entry || entry.session?.closed || !(ms > 0)
     ? Promise.resolve()
     : new Promise((r) => {
-        const t = setTimeout(r, ms);
-        t?.unref?.();
+        setTimeout(r, ms);
       });
 
 const PERSISTENT_SPECS = Object.freeze(

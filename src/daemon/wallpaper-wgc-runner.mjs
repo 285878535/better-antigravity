@@ -199,7 +199,7 @@ export function createWgcRunner(opts = {}) {
 
   async function openWeSceneWindow({ weExe, projectJsonPath, windowTitle, width, height, x, y, edgePosition = false, waitMs }) {
     const settleWaitMs = waitMs !== undefined ? clampInt(waitMs, 0, 5000, openWaitMs) : openWaitMs;
-    const sleepWait = () => (settleWaitMs > 0 ? new Promise((r) => { const t = setTimeout(r, settleWaitMs); t.unref?.(); }) : Promise.resolve());
+    const sleepWait = () => (settleWaitMs > 0 ? new Promise((r) => setTimeout(r, settleWaitMs)) : Promise.resolve());
     const px = edgePosition === true ? x : (x ?? -32000);
     const py = edgePosition === true ? y : (y ?? -32000);
     if (typeof weBridge?.openSceneWindow === 'function') {

@@ -61,7 +61,6 @@ export function createWgcBakeController({
       };
       setActiveBake(bakeHandle);
       timer = setTimeout(() => bakeHandle.cancel('wgc_bake_timeout'), timeout);
-      timer.unref?.();
       function handleJson(message) {
         if (!isPlainObject(message) || settled) return;
         const msgReqId = typeof message.requestId === 'string' ? message.requestId.trim() : '';

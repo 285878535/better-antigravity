@@ -40,12 +40,12 @@ test('installLocalEngineDlc 零网络本地安装 + non-win32/非法ID拦截', a
     assert.equal(installLocalEngineDlc('unknown-pack', { baseDir: tmp, platform: 'win32' }).ok, false);
     assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, platform: 'darwin' }).error, 'unsupported_platform');
 
-    const res = installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, platform: 'win32' });
+    const res = installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, platform: 'win32', arch: 'x64' });
     assert.equal(res.ok, true);
     assert.equal(res.id, 'wallpaper-scene-engine');
     assert.equal(fs.existsSync(path.join(tmp, 'dlc', 'wallpaper-scene-engine', 'manifest.json')), true);
 
-    const state = await getDlcState({ baseDir: tmp, showDownloadableContent: false });
+    const state = await getDlcState({ baseDir: tmp, showDownloadableContent: false, platform: 'win32', arch: 'x64' });
     assert.equal(state.installed.some((p) => p.id === 'wallpaper-scene-engine' && p.kind === 'engine-dlc'), true);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -140,6 +140,7 @@ test('WallpaperService + media-stream: DLC 拦截、WE 属性读写、缓存命�
     configPath,
     dlcDir,
     platform: 'win32',
+    arch: 'x64',
     execFileImpl: (_f, _a, _o, cb) => cb(new Error('mock'), '', ''),
   });
   try {
@@ -154,7 +155,7 @@ test('WallpaperService + media-stream: DLC 拦截、WE 属性读写、缓存命�
     assert.equal(blockedRender.ok, false);
     assert.equal(blockedRender.code, 'scene-dlc-required');
 
-    assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32' }).ok, true);
+    assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32', arch: 'x64' }).ok, true);
 
     const getRes = await svc.handleRpc('we-scene-props-get', { workshopId: '556677', lang: 'zh-CN' });
     assert.equal(getRes.ok, true);
@@ -321,7 +322,7 @@ test('P1-1 & P1-4 安全门禁：we-scene RPC 无 wpSvc 时 fail-closed，且卸
     assert.equal(blocked.code, 'wallpaper_service_unavailable');
 
     // 2) P1-1: dlc-uninstall 通过真实 wpSvc.cleanupSceneDlc 中止活跃 ffmpeg 并阻断 waitForRender 迟到写回
-    assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32' }).ok, true);
+    assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32', arch: 'x64' }).ok, true);
     let activeChild = null;
     let closeCalls = 0;
     const svc = createWallpaperService({
@@ -329,6 +330,7 @@ test('P1-1 & P1-4 安全门禁：we-scene RPC 无 wpSvc 时 fail-closed，且卸
       configPath,
       dlcDir,
       platform: 'win32',
+      arch: 'x64',
       warmupMs: 0,
       detectEnvironmentImpl: async () => ({
         ok: true, supported: true, weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
@@ -391,7 +393,7 @@ test('ChannelServiceManager + createWallpaperService(rootDir) 共享插件 dlc �
 
   try {
     // 1) 通过 rootDir/baseDir 安装 DLC（模拟 Prism Dock dlc-install 落盘路径）
-    assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, platform: 'win32' }).ok, true);
+    assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, platform: 'win32', arch: 'x64' }).ok, true);
     fs.mkdirSync(sceneDir, { recursive: true });
     fs.writeFileSync(path.join(sceneDir, 'project.json'), JSON.stringify({
       title: 'RootDir Scene',
@@ -406,6 +408,7 @@ test('ChannelServiceManager + createWallpaperService(rootDir) 共享插件 dlc �
       rootDir: tmp,
       configPath: cfgPath,
       platform: 'win32',
+      arch: 'x64',
       execFileImpl: (_f, _a, _o, cb) => cb(new Error('mock'), '', ''),
     });
     const envRes = await directSvc.handleRpc('we-scene-env', {});
@@ -935,6 +938,7 @@ test('Wave L #2/#3/#4/#5 (后端): 跨切换记忆、enabled 复开/主题切换
     weConfigPath: weCfgPath,
     dlcDir,
     platform: 'win32',
+    arch: 'x64',
     wgcRunner: mockWgc,
     detectEnvironmentImpl: async () => ({
       ok: true, supported: true, weExe, ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
@@ -1138,7 +1142,7 @@ test('Codex P1/P2 回归：白名单路由 sync-we/reset、reconcile 并发目�
   let curTheme = 'dark';
   let gateDetect = false;
   const svc = createWallpaperService({
-    baseDir: tmp, configPath, dlcDir, platform: 'win32', wgcRunner: mockWgc,
+    baseDir: tmp, configPath, dlcDir, platform: 'win32', arch: 'x64', wgcRunner: mockWgc,
     getActiveTheme: () => curTheme,
     detectEnvironmentImpl: () => (!gateDetect
       ? Promise.resolve({ ok: true, supported: true, weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe', preferredEncoder: 'libx264', wgcAvailable: true })
@@ -1231,7 +1235,7 @@ test('Wave L P0/P2 回归：200 项多属性场景仅下发最小差异键（含
     dispose: async () => {},
   };
   const svc = createWallpaperService({
-    baseDir: tmp, configPath, sidecarDataDir, weConfigPath: weCfgPath, dlcDir, platform: 'win32', wgcRunner: mockWgc,
+    baseDir: tmp, configPath, sidecarDataDir, weConfigPath: weCfgPath, dlcDir, platform: 'win32', arch: 'x64', wgcRunner: mockWgc,
     detectEnvironmentImpl: async () => ({ ok: true, supported: true, weExe, ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe', preferredEncoder: 'libx264', wgcAvailable: true }),
     execFileImpl: (_f, _a, _o, cb) => cb(null, '', ''),
   });
@@ -1808,7 +1812,7 @@ test('Codex 终审回归：cleanupSceneWindows 失败阻断卸载并保留 DLC�
   const ledgerPath = path.join(tmp, 'scene-windows.json');
   const propsDir = path.join(tmp, 'we-scene-props');
   try {
-    assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32' }).ok, true);
+    assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32', arch: 'x64' }).ok, true);
     fs.writeFileSync(wpCfgPath, JSON.stringify({
       enabled: true,
       slots: { dark: { source: { kind: 'steam', steamId: '445566' }, mediaType: 'scene' } },
@@ -1884,7 +1888,7 @@ test('P1-1 & P1-2: savePatch/clearMedia/pickMedia cancel pending we-scene-render
       0x02, 0x00, 0x01, 0xe5, 0x27, 0xde, 0xfc, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
       0x42, 0x60, 0x82,
     ]));
-    assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32' }).ok, true);
+    assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32', arch: 'x64' }).ok, true);
 
     const cacheMp4 = path.join(dlcDir, 'wallpaper-scene-engine', 'rendered-cache', '991100_000000000000.mp4');
     makeSampleMp4(cacheMp4);
@@ -1899,6 +1903,7 @@ test('P1-1 & P1-2: savePatch/clearMedia/pickMedia cancel pending we-scene-render
       dlcDir,
       configPath: path.join(tmp, 'wallpaper.json'),
       platform: 'win32',
+      arch: 'x64',
       getActiveTheme: () => 'light',
       weBridge: {
         computePropertiesHash: () => '000000000000',

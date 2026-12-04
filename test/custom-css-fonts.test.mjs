@@ -1036,16 +1036,33 @@ test('openExternalFileSafe enforces path/type/size/symlink security & test-runti
     assert.equal(openExternalFileSafe(validCss), false);
 
     // Allowed dispatch across win32 / darwin / linux with mock spawnFn
-    assert.equal(openExternalFileSafe(validCss, { platform: 'win32', allowInTest: true, spawnFn: mockSpawn }), true);
-    assert.equal(openExternalFileSafe(validCss, { platform: 'darwin', allowInTest: true, spawnFn: mockSpawn }), true);
-    assert.equal(openExternalFileSafe(validCss, { platform: 'linux', allowInTest: true, spawnFn: mockSpawn }), true);
-    assert.equal(spawnCalls.length, 3);
-    assert.equal(spawnCalls[0].cmd, 'explorer.exe');
-    assert.equal(spawnCalls[0].args[0], validCss.replace(/\//g, '\\'));
-    assert.deepEqual(spawnCalls[0].opts, { detached: true, stdio: 'ignore', windowsHide: true });
-    assert.equal(spawnCalls[0].unrefCalled, true);
-    assert.equal(spawnCalls[1].cmd, 'open');
-    assert.equal(spawnCalls[2].cmd, 'xdg-open');
+    const realValidCss = fs.realpathSync(validCss);
+    if (process.platform === 'win32') {
+      assert.equal(openExternalFileSafe(validCss, { platform: 'win32', allowInTest: true, spawnFn: mockSpawn }), true);
+      assert.equal(openExternalFileSafe(validCss, { platform: 'darwin', allowInTest: true, spawnFn: mockSpawn }), true);
+      assert.equal(openExternalFileSafe(validCss, { platform: 'linux', allowInTest: true, spawnFn: mockSpawn }), true);
+      assert.equal(spawnCalls.length, 3);
+      assert.equal(spawnCalls[0].cmd, 'explorer.exe');
+      assert.equal(spawnCalls[0].args[0], realValidCss.replace(/\//g, '\\'));
+      assert.deepEqual(spawnCalls[0].opts, { detached: true, stdio: 'ignore', windowsHide: true });
+      assert.equal(spawnCalls[0].unrefCalled, true);
+      assert.equal(spawnCalls[1].cmd, 'open');
+      assert.deepEqual(spawnCalls[1].args, ['--', realValidCss]);
+      assert.equal(spawnCalls[2].cmd, 'xdg-open');
+      assert.deepEqual(spawnCalls[2].args, [realValidCss]);
+    } else {
+      // On POSIX hosts, validCss is a POSIX path so platform:'win32' must reject it as non-Windows absolute path
+      assert.equal(openExternalFileSafe(validCss, { platform: 'win32', allowInTest: true, spawnFn: mockSpawn }), false);
+      assert.equal(openExternalFileSafe(validCss, { platform: 'darwin', allowInTest: true, spawnFn: mockSpawn }), true);
+      assert.equal(openExternalFileSafe(validCss, { platform: 'linux', allowInTest: true, spawnFn: mockSpawn }), true);
+      assert.equal(spawnCalls.length, 2);
+      assert.equal(spawnCalls[0].cmd, 'open');
+      assert.deepEqual(spawnCalls[0].args, ['--', realValidCss]);
+      assert.deepEqual(spawnCalls[0].opts, { detached: true, stdio: 'ignore', windowsHide: true });
+      assert.equal(spawnCalls[0].unrefCalled, true);
+      assert.equal(spawnCalls[1].cmd, 'xdg-open');
+      assert.deepEqual(spawnCalls[1].args, [realValidCss]);
+    }
   });
 });
 

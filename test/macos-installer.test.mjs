@@ -94,15 +94,29 @@ function createMockCdpServer() {
             value: { ok: true, status: 'mounted' },
           },
         };
+      } else if (expr.includes('const targetHash =') && expr.includes('__agPrismInlineDiff')) {
+        result = {
+          result: {
+            type: 'object',
+            value: { ok: true, status: 'mounted' },
+          },
+        };
       } else if (
-        expr.includes('const targetHash =') &&
-        (expr.includes('__agPrismInlineDiff') ||
-          expr.includes('__agPrismThoughtSettingsUi') ||
-          expr.includes('__agPrismTelemetry') ||
+        !expr.includes('globalThis.__agCsUiMain') &&
+        !expr.includes('"codeHash":') &&
+        expr.includes('__prismCodeHash') &&
+        (expr.includes('__agPrismTelemetry') ||
           expr.includes('__agPrismEffortSlider') ||
           expr.includes('__agPrismHostEnhancer') ||
           expr.includes('__agPrismContextMenu'))
       ) {
+        result = {
+          result: {
+            type: 'object',
+            value: { ok: true, status: 'mounted' },
+          },
+        };
+      } else if (expr.includes('const targetHash =') && expr.includes('__agPrismThoughtSettingsUi')) {
         result = {
           result: {
             type: 'object',

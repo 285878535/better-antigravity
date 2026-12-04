@@ -18,7 +18,6 @@ function waitForExit(child, timeoutMs) {
     };
     const onExit = () => finish(true);
     const timer = setTimeout(() => finish(false), Math.max(0, timeoutMs));
-    timer.unref?.();
     child.once('exit', onExit);
     child.once('close', onExit);
   });
@@ -148,7 +147,6 @@ export function waitBridgeReady(child, timeoutMs, startOp = null, onListening = 
       });
     };
     timer = setTimeout(() => finish({ ok: false, code: 'wgc_ready_timeout', error: `WGC bridge ready handshake timed out after ${timeoutMs}ms` }), timeoutMs);
-    timer.unref?.();
     child?.stdout?.on?.('data', onStdout);
     child?.stderr?.on?.('data', onStderr);
     child?.on?.('error', onError);
@@ -214,7 +212,6 @@ export function waitSwitchAck(bridge, sequence, timeoutMs = 4500) {
       resolve(result);
     };
     const timer = setTimeout(() => finish({ ok: false, code: 'wgc_rebind_timeout', error: `Timed out waiting for switchSeq=${sequence}` }), timeoutMs);
-    timer.unref?.();
     bridge.switchWaiters.set(sequence, finish);
   });
 }
