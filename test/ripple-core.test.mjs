@@ -2530,10 +2530,25 @@ test('HORIZON_FRAGMENT_SHADER decouples home vs conv via uPre1.x, uses 6-color G
   const src = fs.readFileSync(path.join(__dirname, '..', 'ripple-core.js'), 'utf8');
   const frag = rippleCore.HORIZON_FRAGMENT_SHADER;
   assert.equal(src.includes('mix(PRISM_AMBER, SKY_BLUE'), false, 'prismLoop must never mix amber directly into sky blue');
+  assert.equal(frag.includes('PRISM_AMBER') || /prismLoop[\s\S]*?\bam\s*=/.test(frag), false, '0a0b353: prismLoop must stay yellow-free without amber stop');
+  assert.equal(rippleCore.HORIZON_PRISM_STOPS.length, 6, '0a0b353: HORIZON_PRISM_STOPS must keep 6 jewel stops');
+  assert.equal(
+    rippleCore.HORIZON_PRISM_STOPS.some(([r, g, b]) => r === 204 && g === 154 && b === 72),
+    false,
+    '0a0b353: HORIZON_PRISM_STOPS must exclude darkroom yellow [204,154,72]'
+  );
   assert.ok(frag.includes('vec3 neonLoop(') && frag.includes('vec3 warmLoop(') && frag.includes('highp vec3 q4('), 'shader must define linear-light prismLoop, neonLoop, and warmLoop');
   assert.ok(frag.includes('cv=dk&&uPre1.x>4.'), 'shader must decouple home vs conv via uPre1.x without adding new uniforms');
-  assert.equal(frag.includes('vec3(1.14, .94, .66)'), false, 'Issue #263: conv shader must NOT apply warm-gold yellow multiplier to cool blue base');
-  assert.ok(frag.includes('cL = mix(cL, mix(vec3(lu(pL)), pL, pu), pm);'), 'Issue #263: conv shader must blend linear blue base directly with linear prism');
+  assert.ok(
+    frag.includes('wM = cl((pL.r - max(pL.b, isP ? pL.g * .82 : 0.)) * 1.65)'),
+    '0a0b353: conv WebGL2 shader must preserve crimson lobe isolation mask wM'
+  );
+  assert.ok(
+    frag.includes('bL * vec3(1.14, .94, .66), wM * ss(.04, .52, pm)'),
+    '0a0b353: conv WebGL2 shader must preserve anti-gray crimson bridge matching 2D fallback'
+  );
+  assert.ok(src.includes('wT = [1.14, .94, .66]'), '2D fallback path must match WebGL2 crimson bridge vector [1.14, .94, .66]');
+  assert.ok(frag.includes('halftone(px,res,uv.y,t,cv?10.5:7.,dotMsk)'), '0a0b353: conv halftone must preserve 10.5px dot-matrix cell');
   assert.ok(frag.includes('xQ=uv.x+.055*sin(uv.x*PI2)'), 'shader must apply dual-wing non-linear phase expansion around centered composer');
   assert.equal(rippleCore.resolveHorizonSpectrumCode(6), 6);
   assert.equal(rippleCore.resolveHorizonSpectrumCode('neon'), 6);

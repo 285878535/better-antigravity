@@ -786,7 +786,7 @@ test('6. conv-aura settles cleanly to 0fps after complete, unfocused/hidden long
   }
 });
 
-test('7. Issue #263: conv-aura tightens idlePrism, defaults unset darkAura to subtle, and stages Worker upgrade with zero black-flash', () => {
+test('7. Issue #263: conv-aura restores 0a0b353 idlePrism (DA_S=0.76, DA_B=0.86), defaults unset darkAura to subtle, and stages Worker upgrade with zero black-flash', () => {
   const convAuraSrc = fs.readFileSync(path.join(ROOT, 'conv-aura.js'), 'utf8');
   const clock = makeClock(1000);
   const doc = { hidden: false, hasFocus: () => true };
@@ -868,8 +868,9 @@ test('7. Issue #263: conv-aura tightens idlePrism, defaults unset darkAura to su
   const { computeConvAuraOptics, createConvAuraController } = sb.__agPrismConvAura;
   const subtleIdle = computeConvAuraOptics('idle', 0, 1000, true, false, {}, 'subtle');
   const balancedIdle = computeConvAuraOptics('idle', 0, 1000, true, false, {}, 'balanced');
-  assert.ok(subtleIdle.prism >= 0.24 && subtleIdle.prism <= 0.32, `DA_S idlePrism (${subtleIdle.prism}) must stay within 0.24..0.32`);
-  assert.ok(balancedIdle.prism >= 0.42 && balancedIdle.prism <= 0.50, `DA_B idlePrism (${balancedIdle.prism}) must stay within 0.42..0.50`);
+  assert.equal(subtleIdle.prism, 0.76, `DA_S[3] idlePrism (${subtleIdle.prism}) must restore 0a0b353 value 0.76`);
+  assert.equal(balancedIdle.prism, 0.86, `DA_B[3] idlePrism (${balancedIdle.prism}) must restore 0a0b353 value 0.86`);
+  assert.ok(subtleIdle.strength < balancedIdle.strength, 'DA_S idle strength must stay subtler than DA_B');
 
   const ctl = createConvAuraController({
     isDestroyed: () => false,
@@ -884,9 +885,9 @@ test('7. Issue #263: conv-aura tightens idlePrism, defaults unset darkAura to su
   });
 
   try {
-    // Unset data-ag-cs-dark-aura defaults to 'subtle'
+    // Unset data-ag-cs-dark-aura defaults to 'subtle' (DA_S[3] = 0.76)
     ctl.sync();
-    assert.ok(lastDrawOpt && lastDrawOpt.prism >= 0.24 && lastDrawOpt.prism <= 0.32, 'Unset data-ag-cs-dark-aura must default to subtle idlePrism');
+    assert.equal(lastDrawOpt?.prism, 0.76, 'Unset data-ag-cs-dark-aura must default to subtle idlePrism (0.76)');
     const inst = ctl.getInstance();
     const oldCv = inst.canvas;
     assert.equal(inst.glow.mode, 'webgl2');

@@ -2470,9 +2470,9 @@ test('v3.7 orchestrates 4-tier motionLevel, Hero A~E optical transitions, dual-t
     const stSettledLiftoff = sandbox.window.__agClaudeStyle.getState();
     assert.ok(
       stSettledLiftoff.convAuraOptics.strength >= 0.30 &&
-        stSettledLiftoff.convAuraOptics.prism >= 0.25 &&
-        stSettledLiftoff.convAuraOptics.prism <= 0.40,
-      `Expected 720ms lens-focus lift to settle crisply into subtle default dark aura at 720ms, got ${JSON.stringify(stSettledLiftoff.convAuraOptics)}`
+        stSettledLiftoff.convAuraOptics.strength <= 0.40 &&
+        Math.abs(stSettledLiftoff.convAuraOptics.prism - 0.76) < 1e-6,
+      `Expected 720ms lens-focus lift to settle crisply into subtle default dark aura (prism=0.76) at 720ms, got ${JSON.stringify(stSettledLiftoff.convAuraOptics)}`
     );
 
     // 3. Hero B2: Sidebar session switch -> .ag-cs-sidebar-glide-pill + data-ag-cs-stage-glide="up"
