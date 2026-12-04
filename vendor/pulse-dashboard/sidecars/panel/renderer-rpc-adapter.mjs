@@ -805,45 +805,38 @@ if (params.method === 'CheckHostIdleState') {
   } catch {}
   let domBusy = false;
   try {
-    if (typeof document !== 'undefined' && document) {
-      const busySel = [
-        '[data-ag-sub-running="1"]',
-        '.ag-cs-conv-aura-host[data-state="thinking"]',
-        '.ag-cs-conv-aura-host[data-state="streaming"]',
-        '.ag-cs-conv-aura-host[data-state="swarm"]',
-        '[data-testid="running-row"]',
-        '[data-testid="background-task-row"]',
-        '[data-testid="input-cancel-button"]',
-        '[data-testid="stop-button"]',
-        '[data-testid="agent-loading"]',
-        '[data-testid="thinking-collapsible-trigger"][data-op-thought-state="streaming"]',
-        '[data-testid="agent-input-box"] [data-testid="cancel-button"]',
-        '[data-testid="stop-generation-button"]',
-      ].join(',');
-      const isVis = (el) => {
-        if (!el) return false;
-        if (el.hidden === true) return false;
-        try {
-          if (typeof el.closest === 'function' && el.closest('[hidden]')) return false;
-          if (el.style && (el.style.display === 'none' || el.style.visibility === 'hidden')) return false;
-          if (typeof getComputedStyle === 'function') {
-            const cs = getComputedStyle(el);
-            if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
-          }
-        } catch {}
-        return true;
-      };
-      let firstMatch = typeof document.querySelector === 'function' ? document.querySelector(busySel) : null;
-      if (firstMatch && isVis(firstMatch)) {
-        domBusy = true;
-        if (reason === 'idle') reason = 'dom-busy';
-      } else if (typeof document.querySelectorAll === 'function' && (firstMatch || typeof document.querySelector !== 'function')) {
-        const list = document.querySelectorAll(busySel);
-        for (let i = 0; i < list.length; i += 1) {
-          if (isVis(list[i])) { domBusy = true; if (reason === 'idle') reason = 'dom-busy'; break; }
-        }
-      }
-    }
+if (typeof document !== 'undefined' && document) {
+  const ti = (s) => '[data-testid="' + s + '"]', sp = (s) => s.split(',');
+  const busySel = [
+    '[data-ag-sub-running="1"]',
+    ...sp('thinking,streaming,swarm').map((s) => '.ag-cs-conv-aura-host[data-state="' + s + '"]'),
+    ...sp('running-row,background-task-row').flatMap((r) => [
+      ...sp('[data-status="running"],[data-state="running"],[aria-busy="true"]').map((a) => ti(r) + a),
+      ...sp('status-loading-spinner,status-task-running').map((c) => ti(r) + ' ' + ti(c)),
+      ti(r) + ' .animate-spin',
+    ]),
+    ...sp('input-cancel-button,stop-button,agent-loading,stop-generation-button').map(ti),
+    ti('thinking-collapsible-trigger') + '[data-op-thought-state="streaming"]',
+    ti('agent-input-box') + ' ' + ti('cancel-button'),
+  ].join(',');
+  const isVis = (el) => {
+    if (!el || el.hidden === true) return false;
+    try {
+      const cl = typeof el.closest === 'function' ? (s) => el.closest(s) : null;
+      const rp = cl && cl(ti('running-items-panel')), z = 'grid-rows-[0fr]';
+      if (cl && (sp('[hidden],[aria-hidden="true"],[data-state="closed"]').some(cl) || (rp && (rp.classList?.contains?.(z) || String(rp.className || '').includes(z))))) return false;
+      if (el.style?.display === 'none' || el.style?.visibility === 'hidden') return false;
+      if (typeof getComputedStyle === 'function') { const cs = getComputedStyle(el); if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false; }
+    } catch {}
+    return true;
+  };
+  const firstMatch = typeof document.querySelector === 'function' ? document.querySelector(busySel) : null;
+  const markBusy = () => { domBusy = true; if (reason === 'idle') reason = 'dom-busy'; };
+  if (firstMatch && isVis(firstMatch)) markBusy();
+  else if (typeof document.querySelectorAll === 'function' && (firstMatch || typeof document.querySelector !== 'function')) {
+    for (const el of document.querySelectorAll(busySel)) if (isVis(el)) { markBusy(); break; }
+  }
+}
   } catch {}
   return { ok: true, data: { idle: runningCount === 0 && !domBusy, runningCount, domBusy, reason } };
 }

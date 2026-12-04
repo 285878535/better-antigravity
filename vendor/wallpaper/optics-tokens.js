@@ -386,13 +386,13 @@
       }
     }
 
-    // 3) 顶栏 topbarAlpha：clear 态轻盈通透（浅色 0.22..0.38），smoked 态稳重护字
+    // 3) 顶栏 topbarAlpha：暗色态深度稳锚（严禁浅于侧栏与会话标题栏），浅色态轻盈护字
     const clearShift = moodId === 'immersive' ? -0.045 : (moodId === 'editorial' ? -0.02 : 0);
     const smokedShift = moodId === 'focus' ? 0.05 : (moodId === 'immersive' ? -0.04 : (moodId === 'editorial' ? -0.02 : 0));
     const topbarAlpha = !light
       ? (!isSmoked
-        ? clampNum(0.49 + topGlare * 0.14 + clearShift - (expT - 0.389) * 0.06, 0.42, 0.66, 0.52)
-        : clampNum(0.58 + topGlare * 0.16 + smokedShift - (expT - 0.389) * 0.06, 0.54, 0.76, 0.62))
+        ? clampNum(Math.max(sidebarAlpha + 0.02, 0.62 + topGlare * 0.12 + clearShift - (expT - 0.389) * 0.05), 0.56, 0.82, 0.66)
+        : clampNum(Math.max(sidebarAlpha + 0.02, 0.72 + topGlare * 0.10 + smokedShift - (expT - 0.389) * 0.05), 0.66, 0.85, 0.76))
       : (!isSmoked
         ? clampNum(0.28 + (1 - topGlare) * 0.09 + clearShift * 0.6 - (expT - 0.389) * 0.04, 0.22, 0.38, 0.28)
         : clampNum(0.68 + (1 - topGlare) * 0.12 + smokedShift * 0.7 - (expT - 0.389) * 0.05, 0.66, 0.80, 0.72));

@@ -1828,7 +1828,7 @@ const runSync = (forceFull = false) => {
           if (hp && (ga(hp, A_PB) !== '1' || ga(hp, A_PM) !== '1')) { sas(hp, [[A_PB, '1'], [A_PM, '1']]); markRim(); }
         } else { homeStudioCtl.parkPanelSeat(); markRim(); }
       }
-      if (f || t || (r && (inHome || prevWasInHome || cfg.convRipple !== 'off'))) safe(() => rippleCtl.sync?.());
+      if (f || t || (r && (inHome || prevWasInHome || cfg.convRipple !== 'off' || rippleCtl.getMount?.()))) safe(() => rippleCtl.sync?.());
       if (frc || t) safe(() => convAuraCtl.sync?.(true));
       if (effectiveFull || c || o) { hadModelPanelOpen = !!mp; syncModelMenuRootAttrs(mp); }
       if (f || c) syncComposers(measured, deferHeavyConvWork);

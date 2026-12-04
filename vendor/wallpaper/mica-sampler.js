@@ -14,7 +14,7 @@
   const MICA_ATTR = 'data-ag-wp-mica';
   const MICA_VARS = ['--ag-wp-mica-top', '--ag-wp-mica-side', '--ag-wp-mica-aux', '--ag-wp-mica-input', '--ag-wp-mica-read'];
   const MICA_SHELL_SELS = [
-    '.agy-shell>div.shrink-0.flex.bg-sidebar,.agy-inset-shell>div.shrink-0.flex.bg-sidebar,[data-testid="title-menu-bar"],[data-main-content-header="true"]',
+    '.agy-shell>div.shrink-0.flex,.agy-inset-shell>div.shrink-0.flex,.agy-shell>div.shrink-0.flex.bg-sidebar,.agy-inset-shell>div.shrink-0.flex.bg-sidebar,[data-testid="title-menu-bar"]',
     'first:[data-testid="sidebar-split"]',
     'last:[data-testid="aux-pane-split"]',
     '.surface-composer-card,.ag-cs-home-panel',
@@ -40,9 +40,10 @@
     return n > 0 ? [Math.round(r / n), Math.round(g / n), Math.round(b / n)] : null;
   }
 
-  function softenMicaRgb(rgb) {
+  function softenMicaRgb(rgb, isTop) {
     const ok = rgbToOklch(rgb);
-    return oklchToRgb(clampNum(0.16 + ok.L * 0.14, 0.16, 0.30, 0.21), clampNum(ok.C * 0.55, 0.008, 0.075, 0.032), ok.H);
+    if (isTop) return oklchToRgb(clampNum(0.10 + ok.L * 0.06, 0.10, 0.16, 0.13), clampNum(ok.C * 0.36, 0.004, 0.042, 0.018), ok.H);
+    return oklchToRgb(clampNum(0.13 + ok.L * 0.08, 0.13, 0.21, 0.16), clampNum(ok.C * 0.45, 0.006, 0.055, 0.024), ok.H);
   }
 
   const blendMicaRgb = (p, c) => (p ? [Math.round(p[0] * 0.75 + c[0] * 0.25), Math.round(p[1] * 0.75 + c[1] * 0.25), Math.round(p[2] * 0.75 + c[2] * 0.25)] : c.slice());
@@ -72,8 +73,14 @@
       !isEcoMode() && !isReducedMotion() && !isBrowserHoleActive() &&
       !(isFn(isPeekOrSplitActive) && isPeekOrSplitActive()) && !isAdmireActive()
     );
+    const isSidecarFocused = () => {
+      const ae = doc?.activeElement;
+      if (!ae || String(ae.tagName || '').toUpperCase() !== 'IFRAME') return false;
+      const tid = String(ae.getAttribute?.('data-testid') || '');
+      return tid === 'sidecar-iframe' || tid.includes('sidecar-iframe') || /^plugin:\/\//i.test(String(ae.src || ae.getAttribute?.('src') || ''));
+    };
     const isLoopPaused = (m) => {
-      if (!m || doc.hidden === true || (isFn(doc.hasFocus) && !doc.hasFocus())) return true;
+      if (!m || doc.hidden === true || (isFn(doc.hasFocus) && !doc.hasFocus() && !isSidecarFocused())) return true;
       if (getMediaTag() === 'LIVE_SCENE') return isFn(getIsLivePaused) ? Boolean(getIsLivePaused()) : false;
       return m.paused === true;
     };
@@ -178,22 +185,24 @@
         [sx(0.18), sx(0.40), yI, effH - 1], [sx(0.40), sx(0.60), yI, effH - 1], [sx(0.60), sx(0.82), yI, effH - 1],
         [sx(0.26), sx(0.74), sy(0.22), sy(0.74)],
       ];
-      const nextEma = boxes.map((b, i) => blendMicaRgb(micaEma?.[i], softenMicaRgb(sampleRegionAvg(data, effW, effH, b[0], b[1], b[2], b[3]) || fb)));
+      const nextEma = boxes.map((b, i) => blendMicaRgb(micaEma?.[i], softenMicaRgb(sampleRegionAvg(data, effW, effH, b[0], b[1], b[2], b[3]) || fb, i < 3)));
       micaEma = nextEma; micaSampledOnce = true;
+      const html = doc.documentElement;
+      if (html && html.getAttribute?.(MICA_ATTR) !== '1') html.setAttribute?.(MICA_ATTR, '1');
       const mkLin = (deg, a, i0, i1, i2) => `linear-gradient(${deg}deg,rgba(${rgbTuple(nextEma[i0])},${a}) 0%,rgba(${rgbTuple(nextEma[i1])},${a}) 50%,rgba(${rgbTuple(nextEma[i2])},${a}) 100%)`;
       const fmtVal = (i) => (
-        i === 0 ? mkLin(90, '0.72', 0, 1, 2)
-          : i === 1 ? mkLin(180, '0.74', 3, 4, 5)
-            : i === 2 ? mkLin(180, '0.74', 6, 7, 8)
+        i === 0 ? mkLin(90, '0.86', 0, 1, 2)
+          : i === 1 ? mkLin(180, '0.76', 3, 4, 5)
+            : i === 2 ? mkLin(180, '0.76', 6, 7, 8)
               : i === 3 ? mkLin(90, '0.80', 9, 10, 11)
                 : `radial-gradient(88% 72% at 50% 48%,rgba(${rgbTuple(nextEma[12])},0.50) 0%,rgba(${rgbTuple(nextEma[12])},0.22) 100%)`
       );
       for (let i = 0; i < MICA_VARS.length; i++) {
         const nodes = getMicaNodes(i);
-        if (nodes.length === 0) { lastMicaNodes[i] = null; continue; }
-        if (sameNodes(lastMicaNodes[i], nodes) && nodes.every((n) => micaApplied.has(n)) && isZoneRgbClean(i, nextEma)) continue;
         const p = MICA_VARS[i], v = fmtVal(i);
         lastMicaVars[p] = v;
+        if (nodes.length === 0) { lastMicaNodes[i] = null; continue; }
+        if (sameNodes(lastMicaNodes[i], nodes) && nodes.every((n) => micaApplied.has(n)) && isZoneRgbClean(i, nextEma)) continue;
         lastMicaNodes[i] = nodes.slice();
         lastMicaRgbs[i] = MICA_ZONE_SWATCHES[i].map((idx) => nextEma[idx].slice());
         for (const node of nodes) {
@@ -205,23 +214,40 @@
       return true;
     }
 
+    function reapplyCachedMicaNodes() {
+      if (!micaSampledOnce) return;
+      for (let i = 0; i < MICA_VARS.length; i++) {
+        const p = MICA_VARS[i], v = lastMicaVars[p];
+        if (!v) continue;
+        const nodes = getMicaNodes(i);
+        if (nodes.length === 0) { lastMicaNodes[i] = null; continue; }
+        if (sameNodes(lastMicaNodes[i], nodes) && nodes.every((n) => micaApplied.has(n))) continue;
+        lastMicaNodes[i] = nodes.slice();
+        for (const node of nodes) {
+          if (!node?.style?.setProperty) continue;
+          micaApplied.add(node);
+          if (!node.style.getPropertyValue || node.style.getPropertyValue(p) !== v) node.style.setProperty(p, v);
+        }
+      }
+    }
+
     function applyExternalMicaPixels(rgba, w, h) {
       if (!canEnableMica() || !rgba || rgba.length < 16) return false;
-      const html = doc.documentElement;
       ensureScrollListener?.(); micaActive = true; micaTimer = clrT(micaTimer);
-      if (html && html.getAttribute?.(MICA_ATTR) !== '1') html.setAttribute?.(MICA_ATTR, '1');
       micaMode = isLoopPaused(getMediaEl()) ? 'frozen' : 'worker';
-      if (micaSampledOnce && isMicaFrozen()) return false;
+      if (micaSampledOnce && isMicaFrozen()) { reapplyCachedMicaNodes(); return false; }
       return applyMicaRgba(rgba, w, h);
     }
 
     function sampleMicaFrame(allowInitial) {
       if (!canEnableMica()) return false;
       const mediaEl = getMediaEl();
-      if (!allowInitial && isMicaFrozen()) return false;
-      if (allowInitial && isLoopPaused(mediaEl)) return false;
+      const initial = Boolean(allowInitial || !micaSampledOnce);
+      if (!initial && isMicaFrozen()) return false;
+      if (doc.hidden === true) return false;
       if (getMediaTag() === 'LIVE_SCENE') {
         if (!mediaEl || !(Number(mediaEl.width) > 0 && Number(mediaEl.height) > 0)) return false;
+        if (initial && isFn(getIsLivePaused) && getIsLivePaused()) return false;
       } else if (!mediaEl || (typeof mediaEl.readyState === 'number' && mediaEl.readyState < 2)) return false;
       try {
         if (!micaCanvas1 && isFn(doc.createElement)) {
@@ -246,7 +272,7 @@
       micaTimer = null;
       if (!canEnableMica()) { stopMica(true); return; }
       if (isLoopPaused(getMediaEl())) { micaMode = 'frozen'; return; }
-      sampleMicaFrame();
+      sampleMicaFrame(!micaSampledOnce);
       if (canEnableMica() && !isLoopPaused(getMediaEl())) micaTimer = setTimeout(onMicaTick, MICA_MIN_INTERVAL_MS);
       else micaMode = canEnableMica() ? 'frozen' : 'off';
     }
@@ -255,15 +281,26 @@
       if (!canEnableMica()) { stopMica(true); return; }
       const html = doc.documentElement, mediaEl = getMediaEl(), wasActive = micaActive;
       ensureScrollListener?.(); micaActive = true;
-      if (html && html.getAttribute?.(MICA_ATTR) !== '1') html.setAttribute?.(MICA_ATTR, '1');
-      if (mediaEl !== lastMicaVideoEl) { lastMicaVideoEl = mediaEl; micaSampledOnce = false; micaEma = null; lastMicaRvfcMs = 0; lastMicaRgbs = [null, null, null, null, null]; }
+      if (mediaEl !== lastMicaVideoEl) {
+        lastMicaVideoEl = mediaEl; micaSampledOnce = false; micaEma = null; lastMicaRvfcMs = 0; lastMicaRgbs = [null, null, null, null, null]; lastMicaVars = {};
+        if (html && (!html.hasAttribute || html.hasAttribute(MICA_ATTR))) html.removeAttribute?.(MICA_ATTR);
+      }
       if (getMediaTag() === 'LIVE_SCENE' && isFn(isLiveSceneWorkerMica) && isLiveSceneWorkerMica()) {
         micaTimer = clrT(micaTimer);
         if (!(isFn(isAmbilightActive) && isAmbilightActive())) cancelRvfcLoop?.();
+        if (micaSampledOnce) {
+          if (html && html.getAttribute?.(MICA_ATTR) !== '1') html.setAttribute?.(MICA_ATTR, '1');
+          reapplyCachedMicaNodes();
+        }
         micaMode = isLoopPaused(mediaEl) ? 'frozen' : 'worker';
         return;
       }
-      if ((!wasActive || !micaSampledOnce) && (!micaSampledOnce || !isMicaFrozen())) sampleMicaFrame(!micaSampledOnce);
+      if (!micaSampledOnce) sampleMicaFrame(true);
+      else {
+        if (html && html.getAttribute?.(MICA_ATTR) !== '1') html.setAttribute?.(MICA_ATTR, '1');
+        reapplyCachedMicaNodes();
+        if (!wasActive && !isMicaFrozen()) sampleMicaFrame(false);
+      }
       if (isLoopPaused(mediaEl)) { micaTimer = clrT(micaTimer); if (!(isFn(isAmbilightActive) && isAmbilightActive())) cancelRvfcLoop?.(); micaMode = 'frozen'; return; }
       if (mediaEl && isFn(mediaEl.requestVideoFrameCallback)) {
         micaTimer = clrT(micaTimer); micaMode = 'rvfc';
@@ -281,7 +318,7 @@
       onRvfcBind: (videoEl) => { if (micaActive && !isLoopPaused(videoEl)) micaMode = 'rvfc'; },
       onRvfcTick: (ts) => {
         const micaOk = canEnableMica();
-        if (micaOk && (lastMicaRvfcMs === 0 || ts - lastMicaRvfcMs >= MICA_MIN_INTERVAL_MS || ts < lastMicaRvfcMs)) { lastMicaRvfcMs = ts; sampleMicaFrame(); }
+        if (micaOk && (!micaSampledOnce || lastMicaRvfcMs === 0 || ts - lastMicaRvfcMs >= MICA_MIN_INTERVAL_MS || ts < lastMicaRvfcMs)) { lastMicaRvfcMs = ts; sampleMicaFrame(!micaSampledOnce); }
         if (!micaOk && micaActive) stopMica(true);
         return canEnableMica() && !isLoopPaused(getMediaEl());
       },

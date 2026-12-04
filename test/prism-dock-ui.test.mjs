@@ -2041,6 +2041,32 @@ test('22. H2 Audit-Zero regressions: AI modal inline dirty confirm & copy guard,
   assert.equal(repoCalls.some((c) => c.a === 'storage-archive' || c.a === 'proxy-set'), false, 'Must never call nonexistent repo actions');
   assert.equal(dockCalls.some((c) => c.a === 'storage-archive' || c.a === 'proxy-set'), false, 'Must never call nonexistent dock actions');
 
+  // 6b) HOST_BUSY on archive-and-restart passes structured host_busy humanError to showHumanError and auto-expands storage-workbench fold
+  const busyErrors = [];
+  const busyModals = [];
+  const busySysHost = doc.createElement('div');
+  const { formatDockHumanError } = await import('../src/daemon/dock-human-errors.mjs');
+  const busyHuman = formatDockHumanError('host_busy', {}, 'zh-CN');
+  sysMod.render(busySysHost, {
+    ...baseCtx,
+    state: { lang: 'zh-CN', activeSubtab: 'general', config: { language: 'zh-CN' } },
+    openModal(o) { busyModals.push(o); return { close() {} }; },
+    showHumanError(e) { busyErrors.push(e); },
+    callRepo: async () => ({ ok: true, batches: [], detailText: 'ok' }),
+    callDock: async (a) => (a === 'archive-and-restart'
+      ? { ok: false, code: 'HOST_BUSY', error: busyHuman.message, humanError: busyHuman }
+      : { ok: true, snapshots: [] }),
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  const stFold = busySysHost.querySelector('[data-dock-section="storage-workbench"]');
+  assert.equal(Boolean(stFold?.open), false, 'Storage workbench fold starts collapsed');
+  busySysHost.querySelector('[data-dock-action="archive-and-restart"]').click();
+  await busyModals[0].onConfirm(() => {});
+  assert.equal(busyErrors.length, 1);
+  assert.equal(busyErrors[0].humanError.code, 'host_busy');
+  assert.equal(busyErrors[0].humanError.message.includes('服务返回了意外结果'), false);
+  assert.equal(Boolean(stFold?.open), true, 'HOST_BUSY must auto-expand storage-workbench fold for one-click offline script access');
+
   // 7) disableModuleWithUndo clear-cache modal uses module-specific title and size
   const cacheModals = [];
   const cacheToasts = [];

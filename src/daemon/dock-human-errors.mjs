@@ -1,4 +1,6 @@
-const ACTION_IDS = Object.freeze({
+import { ARCHIVE_ACTION_IDS, ARCHIVE_COPY } from './dock-archive-errors.mjs';
+
+const CORE_ACTION_IDS = Object.freeze({
   "auth_invalid": "review-key",
   "rate_limited": "retry",
   "network_unreachable": "open-proxy",
@@ -25,10 +27,12 @@ const ACTION_IDS = Object.freeze({
   "open_archive_dir_failed": "copy-archive-path"
 });
 
+const ACTION_IDS = Object.freeze({ ...CORE_ACTION_IDS, ...ARCHIVE_ACTION_IDS });
+
 const ERROR_CODES = Object.keys(ACTION_IDS);
 
-// Each locale lists what happened, why, and what to do, in ERROR_CODES order.
-const COPY = {
+// Each locale lists what happened, why, and what to do, in CORE_ACTION_IDS order; ARCHIVE_COPY is appended per locale.
+const CORE_COPY = {
   "en": [
     ["Credentials rejected.","The API key is invalid or lacks permission.","Check the API key and its permissions."],
     ["Requests are limited.","The service reached its request or quota limit.","Wait a moment and retry."],
@@ -264,6 +268,10 @@ const COPY = {
     ["Arşiv klasörü açılamadı.","Sistem dosya yöneticisi arşiv dizinini açamadı.","Arşiv yolunu kopyalayıp el ile açın."],
   ],
 };
+
+const COPY = Object.fromEntries(
+  Object.keys(CORE_COPY).map((loc) => [loc, [...CORE_COPY[loc], ...(ARCHIVE_COPY[loc] || ARCHIVE_COPY.en)]])
+);
 
 export function formatDockHumanError(code, ctx = {}, locale = 'en') {
   const status = Number(ctx?.status ?? code);

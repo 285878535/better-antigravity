@@ -178,7 +178,7 @@
       admireCtl.onDocPointerDown(); if (rt.winBlurred) { rt.winBlurred = false; syncPlayback(); }
       if (!rt.state.enabled) return;
       scheduleLayoutRefresh(90, true); clearT('sceneFollowupTimer');
-      rt.sceneFollowupTimer = setTimeout(() => { rt.sceneFollowupTimer = null; if (alive()) { refreshLayout(); if (rt.lastLayoutChanged) dom.applyCssVars(); } }, 280);
+      rt.sceneFollowupTimer = setTimeout(() => { rt.sceneFollowupTimer = null; if (alive()) { refreshLayout(); if (rt.lastLayoutChanged) dom.applyCssVars(); else livingStage.syncMicaLoop?.(); } }, 280);
     };
     const flushParallaxFrame = () => {
       rt.parallaxRafId = 0; const nx = rt.pendingParallax; rt.pendingParallax = null;
@@ -189,34 +189,34 @@
       if (rt.mediaTag !== 'VIDEO') { rt.procEngine?.setPointer?.(nx.nx, nx.ny); rt.stageBridge?.setPointer?.(nx.nx, nx.ny); }
     };
     const getRaf = () => win.requestAnimationFrame || (isFn(typeof requestAnimationFrame !== 'undefined' ? requestAnimationFrame : null) ? requestAnimationFrame : null);
-    const onDocPointerMove = (ev) => {
-      if (!alive() || shouldPauseDynamic()) return;
-      const sl = curator.getActiveSlot();
-      if (!sl || sl.vibe === 'static') return;
-      rt.liveSceneCtl?.forwardPointer?.(ev?.clientX, ev?.clientY);
-      const m = curator.detectHostThemeMeta();
-      if (m.motion === 'off' || m.motion === 'subtle' || isPerformanceEcoMode(doc, win)) return;
-      const vw = Math.max(1, Number(win.innerWidth) || 1280), vh = Math.max(1, Number(win.innerHeight) || 720);
-      const nx = clampNum((Number(ev?.clientX) / vw) * 2 - 1, -1, 1, 0), ny = clampNum((Number(ev?.clientY) / vh) * 2 - 1, -1, 1, 0);
-      const maxS = m.motion === 'ultra' ? 6 : 4.5;
-      rt.pendingParallax = { px: (-nx * maxS).toFixed(2), py: (-ny * maxS).toFixed(2), scale: rt.currentParallaxScale || 1.022, nx, ny };
-      if (!rt.parallaxRafId) { const raf = getRaf(); if (isFn(raf)) rt.parallaxRafId = raf(flushParallaxFrame); else flushParallaxFrame(); }
-      clearT('pointerIdleTimer'); rt.pointerIdleTimer = setTimeout(() => { rt.pointerIdleTimer = null; }, 1200);
+    const onDocPointerMove=(ev)=>{
+      if(!alive()||shouldPauseDynamic())return;
+      const sl=curator.getActiveSlot();
+      if(!sl||sl.vibe==='static')return;
+      rt.liveSceneCtl?.forwardPointer?.(ev?.clientX,ev?.clientY);
+      const m=curator.detectHostThemeMeta();
+      if(m.motion==='off'||m.motion==='subtle'||isPerformanceEcoMode(doc,win))return;
+      const vw=Math.max(1,Number(win.innerWidth)||1280),vh=Math.max(1,Number(win.innerHeight)||720);
+      const nx=clampNum((Number(ev?.clientX)/vw)*2-1,-1,1,0),ny=clampNum((Number(ev?.clientY)/vh)*2-1,-1,1,0);
+      const maxS=m.motion==='ultra'?6:4.5;
+      rt.pendingParallax={px:(-nx*maxS).toFixed(2),py:(-ny*maxS).toFixed(2),scale:rt.currentParallaxScale||1.022,nx,ny};
+      if(!rt.parallaxRafId){const raf=getRaf();if(isFn(raf))rt.parallaxRafId=raf(flushParallaxFrame);else flushParallaxFrame();}
+      clearT('pointerIdleTimer');rt.pointerIdleTimer=setTimeout(()=>{rt.pointerIdleTimer=null;},1200);
     };
-    const onKeyDown = (ev) => {
-      if (!alive() || !ev) return;
-      const k = String(ev.key || '').toLowerCase();
-      if (rt.peekActive && k === 'escape') { setPeek(false); return; }
-      if (admireCtl.handleKeyDown(ev, k) || isEditableTarget(doc.activeElement) || isEditableTarget(ev.target)) return;
-      const hk = parseHotkeySpec(rt.state.peekHotkey);
-      if (!!ev.altKey === hk.alt && !!ev.shiftKey === hk.shift && !!ev.ctrlKey === hk.ctrl && !!ev.metaKey === hk.meta && k === hk.key && !rt.peekActive) setPeek(true);
+    const onKeyDown=(ev)=>{
+      if(!alive()||!ev)return;
+      const k=String(ev.key||'').toLowerCase();
+      if(rt.peekActive&&k==='escape'){setPeek(false);return;}
+      if(admireCtl.handleKeyDown(ev,k)||isEditableTarget(doc.activeElement)||isEditableTarget(ev.target))return;
+      const hk=parseHotkeySpec(rt.state.peekHotkey);
+      if(!!ev.altKey===hk.alt&&!!ev.shiftKey===hk.shift&&!!ev.ctrlKey===hk.ctrl&&!!ev.metaKey===hk.meta&&k===hk.key&&!rt.peekActive)setPeek(true);
     };
-    const onKeyUp = (ev) => {
-      if (rt.destroyed || !ev) return;
-      const k = String(ev.key || '').toLowerCase();
+    const onKeyUp=(ev)=>{
+      if(rt.destroyed||!ev)return;
+      const k=String(ev.key||'').toLowerCase();
       admireCtl.handleKeyUp(k);
-      if (rt.peekActive) { const hk = parseHotkeySpec(rt.state.peekHotkey); if (k === hk.key || k === 'alt' || k === 'shift' || k === 'control' || k === 'meta') setPeek(false); }
-      if (rt.state.enabled && (ev.ctrlKey || ev.metaKey || ev.altKey)) scheduleLayoutRefresh(120);
+      if(rt.peekActive){const hk=parseHotkeySpec(rt.state.peekHotkey);if(k===hk.key||k==='alt'||k==='shift'||k==='control'||k==='meta')setPeek(false);}
+      if(rt.state.enabled&&(ev.ctrlKey||ev.metaKey||ev.altKey))scheduleLayoutRefresh(120);
     };
     const DOC_EVENTS = [['visibilitychange', onVisibilityChange], ['pointerdown', onDocPointerDown, { passive: true }], ['dblclick', onDocDblClick], ['keydown', onKeyDown], ['keyup', onKeyUp]];
     const WIN_EVENTS = [['blur', onWindowBlur], ['focus', onWindowFocus], ['resize', onWindowResize, { passive: true }], ['popstate', onRouteChange], ['hashchange', onRouteChange], ['message', onWindowMessage], ['ag-prism-theme-switch', onThemeSwitch], ['ag-prism-rm-change', onPerfOrRmChange], ['ag-prism-perf-mode-change', onPerfOrRmChange]];
@@ -334,37 +334,33 @@
             if (rt.videoRetryCount < 1) { rt.videoRetryCount += 1; rt.videoRetryTimer = setTimeout(() => { if (isCur(el)) try { el.src = targetKey; el.load?.(); dom.syncVideoPlayback(); } catch { dom.activateBuiltinFallback('video-stream-blocked'); } }, 240); return; }
             dom.activateBuiltinFallback('video-stream-blocked');
           };
-          let rsmp = false, rsTry = 0, tuDone = false;
-          const syncV = () => { dom.applyCssVars(); livingStage.syncAmbilightLoop(); dom.syncProceduralState(false); syncD(); };
-          const doRs = (fin) => { if (rsmp || !isCur(el)) return; const p = curator.sampleSourceDna(el, { forceResample: true }); if (fin || !p || p.meanLuma >= 0.015) { rsmp = true; clearT('videoResampleTimer'); } else if (rsTry < 2) { rsTry += 1; clearT('videoResampleTimer'); rt.videoResampleTimer = setTimeout(() => doRs(rsTry >= 2), rsTry === 1 ? 160 : 450); } else rsmp = true; syncV(); };
-          const stopAmb = () => { if (!rt.destroyed && el === rt.mediaEl) livingStage.stopAmbilight(false); };
-          el.addEventListener('loadeddata', () => {
-            if (!isCur(el)) return;
-            dom.clearVideoTimers(); rt.videoRetryCount = rsTry = 0; tuDone = false;
-            const p = curator.sampleSourceDna(el);
-            if (p && p.meanLuma < 0.015) { rsmp = false; const raf = getRaf(); if (isFn(raf)) raf(() => doRs(false)); else rt.videoResampleTimer = setTimeout(() => doRs(false), 80); } else rsmp = true;
-            syncV();
-          });
-          el.addEventListener('play', () => { if (isCur(el)) livingStage.syncAmbilightLoop(); });
-          el.addEventListener('pause', stopAmb); el.addEventListener('ended', stopAmb);
-          el.addEventListener('timeupdate', () => { if (!rsmp && !tuDone && isCur(el) && Number(el.currentTime) >= 0.08) { tuDone = true; clearT('videoResampleTimer'); doRs(false); } });
-          el.addEventListener('error', onVF);
-          el.src = targetKey; mountStageNode(el, false);
-          rt.mediaEl = el; rt.mediaTag = 'VIDEO'; rt.activeSrc = targetKey; rt.renderMode = 'http'; rt.lastError = '';
+          let rsmp=false,rsTry=0,tuDone=false;
+          const badD=(p)=>!p||p.isFallbackDna||(p.pixelCount||0)<4||p.meanLuma<0.015;
+          const syncV=()=>{dom.applyCssVars({forceSync:true});livingStage.syncAmbilightLoop();dom.syncProceduralState(false);syncD();};
+          const doRs=(fin)=>{if(rsmp||!isCur(el))return;const p=curator.sampleSourceDna(el,{forceResample:true});if(!badD(p)){rsmp=true;clearT('videoResampleTimer');}else if(!fin&&rsTry<3){rsTry+=1;clearT('videoResampleTimer');rt.videoResampleTimer=setTimeout(()=>doRs(rsTry>=3),rsTry===1?120:rsTry===2?280:520);}else if(fin&&p&&!p.isFallbackDna&&(p.pixelCount||0)>=4)rsmp=true;syncV();};
+          const stopAmb=()=>{if(!rt.destroyed&&el===rt.mediaEl)livingStage.stopAmbilight(false);};
+          const onReady=()=>{if(!isCur(el))return;dom.clearVideoTimers();rt.videoRetryCount=rsTry=0;tuDone=false;const p=curator.sampleSourceDna(el);if(badD(p)){rsmp=false;const raf=getRaf();if(isFn(raf))raf(()=>doRs(false));else rt.videoResampleTimer=setTimeout(()=>doRs(false),80);}else rsmp=true;syncV();};
+          el.addEventListener('loadeddata',onReady);
+          el.addEventListener('canplay',()=>{if(!rsmp&&isCur(el)&&el.readyState>=2)doRs(false);});
+          el.addEventListener('playing',()=>{if(isCur(el)){if(!rsmp)doRs(false);else livingStage.syncMicaLoop?.();}});
+          el.addEventListener('play',()=>{if(isCur(el))livingStage.syncAmbilightLoop();});
+          el.addEventListener('pause',stopAmb);el.addEventListener('ended',stopAmb);
+          el.addEventListener('timeupdate',()=>{if(!rsmp&&!tuDone&&isCur(el)&&Number(el.currentTime)>=0.05){tuDone=true;clearT('videoResampleTimer');doRs(false);}});
+          el.addEventListener('error',onVF);
+          el.src=targetKey;mountStageNode(el,false);
+          rt.mediaEl=el;rt.mediaTag='VIDEO';rt.activeSrc=targetKey;rt.renderMode='http';rt.lastError='';
           dom.releaseFxCanvas();
-          if (typeof el.readyState === 'number') rt.videoLoadTimer = setTimeout(() => { if (isCur(el) && el.readyState < 2 && !shouldPauseDynamic()) onVF(); }, VIDEO_LOAD_TIMEOUT_MS);
+          if(typeof el.readyState==='number')rt.videoLoadTimer=setTimeout(()=>{if(isCur(el)&&el.readyState<2&&!shouldPauseDynamic())onVF();},VIDEO_LOAD_TIMEOUT_MS);
         } else {
-          const el = mkMedia('img', [['draggable', 'false'], ['alt', ''], ['decoding', 'async'], ['crossorigin', 'anonymous']]);
-          const curRev = rt.state.rev;
-          el.addEventListener('load', () => { if (isCur(el)) { curator.sampleSourceDna(el); dom.applyCssVars(); rt.stageBridge?.attachStaticImage?.(el, spec); dom.syncProceduralState(false); syncD(); } });
-          el.addEventListener('error', () => {
-            if (!isCur(el)) return;
-            if (rt.activeObjectUrl && el.src === rt.activeObjectUrl) { rt.renderMode = 'error'; rt.lastError = 'image-decode-failed'; notify(); return; }
-            void dom.tryImageBlobFallback(el, curRev, blobKey, ep);
-          });
-          el.src = targetKey; mountStageNode(el, true);
-          rt.mediaEl = el; rt.mediaTag = 'IMG'; rt.activeSrc = targetKey; rt.renderMode = 'http'; rt.lastError = '';
+          const el=mkMedia('img',[['draggable','false'],['alt',''],['decoding','async'],['crossorigin','anonymous']]);
+          const curRev=rt.state.rev;
+          const onImg=()=>{if(isCur(el)){curator.sampleSourceDna(el);dom.applyCssVars({forceSync:true});rt.stageBridge?.attachStaticImage?.(el,spec);dom.syncProceduralState(false);syncD();}};
+          el.addEventListener('load',onImg);
+          el.addEventListener('error',()=>{if(!isCur(el))return;if(rt.activeObjectUrl&&el.src===rt.activeObjectUrl){rt.renderMode='error';rt.lastError='image-decode-failed';notify();return;}void dom.tryImageBlobFallback(el,curRev,blobKey,ep);});
+          el.src=targetKey;mountStageNode(el,true);
+          rt.mediaEl=el;rt.mediaTag='IMG';rt.activeSrc=targetKey;rt.renderMode='http';rt.lastError='';
           dom.releaseFxCanvas();
+          if(el.complete&&el.naturalWidth>0)onImg();
         }
       } else dom.syncProceduralState(false);
       dom.applyCssVars({ batch: false, forceSync: true });

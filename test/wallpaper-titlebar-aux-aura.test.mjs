@@ -89,20 +89,21 @@ test('1. Fig.1 Titlebar continuity, v2.37 selectors, single-pane header bleed (0
   assert.ok(WALLPAPER_CSS.includes('div.shrink-0.flex [class*="shell-canvas"]'), 'Must clear inner v2.37 shell-canvas topbar slab');
   assert.ok(WALLPAPER_CSS.includes('[data-testid="legacy-window-controls-reserve"]'), 'Must clear legacy-window-controls-reserve');
 
-  // Seamless y=0..30..70 opacity & blur(12px) continuity (unified dark cinema stage)
-  assert.ok(stageCss.includes('var(--ag-wp-glass-top-a,0.48)*0.78') && stageCss.includes('var(--ag-wp-glass-top-a,0.48)*0.56'), 'Dark y=0..30 top bar must transition 0.78 -> 0.56');
+  // Anchored dark y=0..30 top menu bar (strictly deeper than header/sidebar) + frosted floating y=30..70 session titlebar
+  assert.ok(stageCss.includes('var(--ag-wp-glass-top-a,0.68)*1.08') && stageCss.includes('var(--ag-wp-glass-top-a,0.68)*0.96'), 'Dark y=0..30 top bar must stay deeply anchored (1.08 -> 0.96)');
   assert.ok(stageCss.includes('[data-main-content-header="true"]{position:relative !important;z-index:40 !important;'), 'Header must stay z-index:40 clickable');
   assert.ok(
     stageCss.includes('[data-main-content-header="true"]::before{content:"";position:absolute;inset:0 0 -14px 0;z-index:-1;pointer-events:none;-webkit-mask-image:linear-gradient(to bottom,#000 58%,transparent 100%);mask-image:linear-gradient(to bottom,#000 58%,transparent 100%);'),
     'Feathered mask-image must live exclusively on [data-main-content-header="true"]::before'
   );
-  assert.ok(stageCss.includes('backdrop-filter:blur(12px) saturate(var(--ag-wp-glass-sat,108%)) !important;'), 'Header & top bar must share blur(12px) in unified dark stage');
+  assert.ok(stageCss.includes('backdrop-filter:blur(12px) saturate(var(--ag-wp-glass-sat,108%)) !important;'), 'Top bar must keep blur(12px) in unified dark stage');
+  assert.ok(stageCss.includes('backdrop-filter:blur(18px) saturate(122%) !important;'), 'Floating session header::before must keep frosted blur(18px) saturate(122%)');
 
-  // Single-pane clear bleed gated away from split-panes, admire, peek & smoked
+  // Single-pane clear bleed works even when Overview panel is open, gated away from split-panes, admire, peek & smoked
   const bodyBleed = opticsStages.STAGE_CSS_RULES.find((r) => r.includes('[data-main-content-body]{margin-top:-40px !important;padding-top:0 !important;}'));
   assert.ok(bodyBleed, 'Must pull [data-main-content-body] up -40px in single-pane clear conv mode');
-  assert.ok(bodyBleed.includes('[data-ag-wp-surface="clear"]') && bodyBleed.includes('[data-ag-wp-split-panes="1"]') && bodyBleed.includes('[data-ag-wp-overview="1"]'), 'Header bleed must gate on clear mode and exclude split-panes and overview');
-  assert.ok(stageCss.includes('[data-testid="overview-panel-host-gutter"]{top:calc(40px + 0.75rem) !important;}'), 'Must compensate overview-panel-host-gutter by 40px');
+  assert.ok(bodyBleed.includes('[data-ag-wp-surface="clear"]') && bodyBleed.includes('[data-ag-wp-split-panes="1"]') && !bodyBleed.includes('[data-ag-wp-overview="1"]'), 'Header bleed must gate on clear mode, exclude split-panes, and stay active with overview open');
+  assert.ok(stageCss.includes('[data-testid="overview-panel-host-gutter"]{top:calc(40px + 0.75rem) !important;max-height:calc(100% - 94px) !important;}'), 'Must compensate overview-panel-host-gutter top & max-height by 40px');
   assert.ok(stageCss.includes(':is([data-testid="overlay-scrollbar"],nav[data-testid="conversation-navigator"],[data-ag-cs-code-sticky="1"]){top:40px !important;}'), 'Must compensate overlay-scrollbar, navigator & sticky code header');
   assert.ok(WALLPAPER_CSS.includes('[data-testid="autoscroll-viewport"]{scroll-padding-top:48px !important;}'), 'Must set scroll-padding-top:48px on clear autoscroll-viewport');
   assert.ok(WALLPAPER_CSS.includes('[data-testid="autoscroll-viewport"]>:is(div.mx-auto.w-full,div.relative.flex.flex-col){padding-top:40px !important;}'), 'Must pad inner scroll child by 40px');

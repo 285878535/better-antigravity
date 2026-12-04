@@ -1340,14 +1340,14 @@ test('v5 Pillar 3 (stage-bridge, living-stage, home-plaque, i18n): Four-Act thea
   assert.equal(thCssAct.includes('#ag-prism-wp-hitl-rim'), false, 'optics-css-theater must emit 0 #ag-prism-wp-hitl-rim CSS');
   assert.equal(thCssAct.includes('agentic-hitl'), false, 'optics-css-theater must emit 0 agentic-hitl orange inset borders');
 
-  // Completion ripple (600ms) -> 0fps sleep
+  // Fullscreen completion ripple strictly disabled during wallpaper mode (0 overlay, 0 timers)
   agentSig = { phase: 'done', streaming: false, vialFill: 0.2 };
   ls.syncAgentBreathing(agentSig);
   assert.equal(env.doc.getElementById('ag-prism-wp-hitl-rim'), null);
-  assert.equal(env.html.getAttribute('data-ag-wp-ripple'), '1');
-  assert.ok(env.doc.getElementById('ag-prism-wp-ripple-ring'));
-  assert.equal(ls.getStatus().rippleActive, true);
-  advanceTimers(600);
+  assert.equal(env.html.getAttribute('data-ag-wp-ripple'), null);
+  assert.equal(env.doc.getElementById('ag-prism-wp-ripple-ring'), null);
+  assert.equal(ls.getStatus().rippleActive, false);
+  assert.equal(ls.triggerCompletionRipple(600), false);
   assert.equal(env.html.getAttribute('data-ag-wp-ripple'), null);
   assert.equal(env.doc.getElementById('ag-prism-wp-ripple-ring'), null);
   assert.equal(ls.getStatus().rippleActive, false);

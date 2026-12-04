@@ -5,6 +5,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { getDefaultArchiveDir } from '../../sidecars/daemon/conversation-archive.mjs';
 import { invalidateAllProxyFetchCaches } from '../../sidecars/daemon/proxy-fetch.mjs';
+import { sanitizeLogLine } from '../../sidecars/daemon/redact.mjs';
 import { assertNotSymlinkSync, writeFileAtomicSync } from './fs-atomic.mjs';
 import { getResetPreferenceKeys, handleSnapshotAndResetAction, safeConfig, validPreference } from './prism-dock-reset.mjs';
 import { readProxySnapshotSync, saveNetworkProxySync } from './network-proxy-store.mjs';
@@ -31,6 +32,17 @@ const DLC_MANIFEST_MISMATCH_CODES = new Set([
   'sha256_mismatch', 'invalid_manifest_json', 'missing_pack_manifest',
 ]);
 const DLC_ZIP_TOO_LARGE_CODES = new Set(['zip_archive_too_large', 'zip_size_limit_exceeded', 'payload_too_large']);
+const ARCHIVE_BUSY_CODES = new Set(['archive_busy', 'archive_in_progress', 'archive_scheduled']);
+const ARCHIVE_SPAWN_FAILED_CODES = new Set(['archive_spawn_failed', 'spawn_failed', 'watcher_handoff_failed']);
+
+function extractSafeBackendReason(error, code) {
+  if (typeof error !== 'string') return '';
+  const cleaned = sanitizeLogLine(error).replace(/\s+/g, ' ').trim();
+  if (!cleaned || cleaned === code || cleaned === 'Unknown Prism Dock action') return '';
+  if (FAILURE_CODES.test(cleaned)) return '';
+  if (/(?:^|\s)(?:at\s+\S+\s+\(|(?:TypeError|ReferenceError|SyntaxError|RangeError|EvalError|URIError):)/i.test(cleaned)) return '';
+  return cleaned.length > 240 ? `${cleaned.slice(0, 237)}...` : cleaned;
+}
 
 export function withDockHumanError(result, locale, action) {
   if (result?.ok !== false) return result;
@@ -38,8 +50,13 @@ export function withDockHumanError(result, locale, action) {
   const code = [details.code, error, reason].find((value) => typeof value === 'string' && FAILURE_CODES.test(value));
   const prevCode = typeof previous?.code === 'string' && FAILURE_CODES.test(previous.code) ? previous.code : code;
   const rawFriendly = prevCode?.replaceAll('-', '_');
+  const lowerFriendly = String(rawFriendly || '').toLowerCase();
   let friendlyCode = rawFriendly;
   if (['EACCES', 'EPERM', 'ENOSPC', 'EROFS', 'EIO'].includes(code)) friendlyCode = 'config_write_failed';
+  else if (lowerFriendly === 'host_busy') friendlyCode = 'host_busy';
+  else if (ARCHIVE_BUSY_CODES.has(lowerFriendly)) friendlyCode = 'archive_busy';
+  else if (lowerFriendly === 'watcher_required_win32_sidecar' || details.watcherRequired === true) friendlyCode = 'watcher_required_win32_sidecar';
+  else if (ARCHIVE_SPAWN_FAILED_CODES.has(lowerFriendly)) friendlyCode = 'archive_spawn_failed';
   else if (rawFriendly === 'DLC_CORRUPTED') friendlyCode = 'dlc_integrity_failed';
   else if (rawFriendly === 'dlc_untrusted_engine_binary' || rawFriendly === 'dlc_untrusted_ui_addon') friendlyCode = 'dlc_untrusted_engine_binary';
   else if (rawFriendly === 'dlc_unknown_kind') friendlyCode = 'dlc_unsupported_kind';
@@ -61,7 +78,17 @@ export function withDockHumanError(result, locale, action) {
     && typeof previous.action === 'string' && previous.action
     && typeof previous.message === 'string' && previous.message
   );
-  const humanError = hasRichPrev ? previous : formatDockHumanError(friendlyCode, details, locale);
+  let humanError = hasRichPrev ? previous : formatDockHumanError(friendlyCode, details, locale);
+  if (!hasRichPrev && humanError.code === 'unknown_error' && lowerFriendly !== 'unknown_error') {
+    const safeReason = extractSafeBackendReason(error, code);
+    if (safeReason) {
+      humanError = {
+        ...humanError,
+        why: safeReason,
+        message: `${humanError.what} ${safeReason} ${humanError.action}`,
+      };
+    }
+  }
   const safeDetail = (value) => {
     if (!isObject(value)) return value;
     const { error: detailError, stack: _detailStack, ...fields } = value;

@@ -1881,3 +1881,112 @@ test('N4 archive lock prevents Windows PID-reuse permanent deadlock via TTL and 
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('CheckHostIdleState & storage-guard-ui: ignore idle/completed background-task-row & collapsed 0fr panel, detect active spinner', async () => {
+  const vm = await import('node:vm');
+  const { buildRendererRpcExpression } = await import('../vendor/pulse-dashboard/sidecars/panel/renderer-rpc-adapter.mjs');
+
+  const matchCompound = (node, compound) => {
+    let rest = compound.trim();
+    if (!rest) return false;
+    if (rest.startsWith('#')) return node.id === rest.slice(1);
+    const tm = rest.match(/^[a-zA-Z0-9-]+/);
+    if (tm) {
+      if (node.tagName !== tm[0].toUpperCase()) return false;
+      rest = rest.slice(tm[0].length);
+    }
+    for (const m of rest.matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+      if (!node.classList.contains(m[1])) return false;
+    }
+    for (const m of rest.matchAll(/\[([^\]=]+)(?:="([^"]*)")?\]/g)) {
+      if (!node.hasAttribute(m[1])) return false;
+      if (m[2] !== undefined && node.getAttribute(m[1]) !== m[2]) return false;
+    }
+    return true;
+  };
+  const matchesComplex = (node, selList) =>
+    String(selList || '').split(',').some((raw) => {
+      const parts = raw.trim().split(/\s+/).filter(Boolean);
+      if (!parts.length) return false;
+      if (!matchCompound(node, parts[parts.length - 1])) return false;
+      let cur = node.parentElement;
+      for (let i = parts.length - 2; i >= 0; i -= 1) {
+        while (cur && !matchCompound(cur, parts[i])) cur = cur.parentElement;
+        if (!cur) return false;
+        cur = cur.parentElement;
+      }
+      return true;
+    });
+
+  const { doc } = createMiniDom();
+  const patchQuery = (el) => {
+    el.querySelectorAll = (sel) => {
+      const out = [];
+      const walk = (n) => {
+        for (const c of n.children || []) {
+          if (matchesComplex(c, sel)) out.push(c);
+          walk(c);
+        }
+      };
+      walk(el);
+      return out;
+    };
+    el.querySelector = (sel) => el.querySelectorAll(sel)[0] || null;
+    el.closest = (sel) => {
+      let cur = el;
+      while (cur) {
+        if (matchesComplex(cur, sel)) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    };
+    return el;
+  };
+  patchQuery(doc.documentElement);
+  patchQuery(doc.body);
+  const origCreate = doc.createElement.bind(doc);
+  doc.createElement = (tag) => patchQuery(origCreate(tag));
+  doc.querySelectorAll = (sel) => doc.documentElement.querySelectorAll(sel);
+  doc.querySelector = (sel) => doc.documentElement.querySelector(sel);
+
+  // 1) Completed/idle background-task-row & running-row (no spinner/running attr) must NOT trigger domBusy
+  const bgRowIdle = doc.createElement('div');
+  bgRowIdle.setAttribute('data-testid', 'background-task-row');
+  const runRowIdle = doc.createElement('div');
+  runRowIdle.setAttribute('data-testid', 'running-row');
+  doc.body.appendChild(bgRowIdle);
+  doc.body.appendChild(runRowIdle);
+
+  const idleCheckExpr = buildRendererRpcExpression('CheckHostIdleState', {});
+  const bannerExpr = buildStorageGuardBannerExpression({ autoArchiveOnExit: false, copy: {} });
+
+  const resIdleRows = await vm.runInContext(idleCheckExpr, vm.createContext({ document: doc, Promise }));
+  assert.equal(resIdleRows.ok, true);
+  assert.equal(resIdleRows.data.idle, true, 'Idle background-task-row/running-row must not false-positive busy');
+  assert.equal(resIdleRows.data.domBusy, false);
+  assert.equal(vm.runInNewContext(bannerExpr, { document: doc, window: {} }).mounted, true, 'Banner should mount when rows are idle');
+
+  // 2) Collapsed running-items-panel (grid-rows-[0fr]) containing status-task-running must NOT block idle
+  const collapsedPanel = doc.createElement('div');
+  collapsedPanel.setAttribute('data-testid', 'running-items-panel');
+  collapsedPanel.className = 'grid grid-rows-[0fr]';
+  const bgRowCollapsed = doc.createElement('div');
+  bgRowCollapsed.setAttribute('data-testid', 'background-task-row');
+  const collapsedSpin = doc.createElement('svg');
+  collapsedSpin.setAttribute('data-testid', 'status-task-running');
+  bgRowCollapsed.appendChild(collapsedSpin);
+  collapsedPanel.appendChild(bgRowCollapsed);
+  doc.body.appendChild(collapsedPanel);
+
+  const resCollapsed = await vm.runInContext(idleCheckExpr, vm.createContext({ document: doc, Promise }));
+  assert.equal(resCollapsed.data.idle, true, 'Collapsed 0fr running-items-panel must not block idle');
+  assert.equal(resCollapsed.data.domBusy, false);
+
+  // 3) Expanding panel to grid-rows-[1fr] with active status-task-running MUST trigger domBusy
+  collapsedPanel.className = 'grid grid-rows-[1fr]';
+  const resActive = await vm.runInContext(idleCheckExpr, vm.createContext({ document: doc, Promise }));
+  assert.equal(resActive.data.idle, false, 'Visible background-task-row with status-task-running must trigger domBusy');
+  assert.equal(resActive.data.domBusy, true);
+  assert.equal(resActive.data.reason, 'dom-busy');
+  assert.equal(vm.runInNewContext(bannerExpr, { document: doc, window: {} }).reason, 'busy');
+});

@@ -432,12 +432,12 @@
         }
       }
       const srcTag = String(sourceEl?.tagName || '').toUpperCase();
+      const isFb = Boolean(!sampled || sampled.isFallbackDna || (sampled.pixelCount || 0) < 4);
+      if (isFb && rt.activeMediaKey === mk && rt.dnaData && !rt.dnaData.isFallbackDna && (rt.dnaData.pixelCount || 0) >= 4) return sampled;
       const isDarkFrame = (srcTag === 'VIDEO' || rt.mediaTag === 'LIVE_SCENE') && sampled.meanLuma < 0.015;
-      if (mk && sampled.pixelCount >= 4 && !isDarkFrame && typeof setCachedDna === 'function') {
-        setCachedDna(mk, polarity, sampled);
-      }
+      if (mk && !isFb && !isDarkFrame && typeof setCachedDna === 'function') setCachedDna(mk, polarity, sampled);
       commitDnaSnapshot(sampled, mk);
-      applyDirectorAutoCurate(sampled, mk, false);
+      if (!isFb) applyDirectorAutoCurate(sampled, mk, false);
       return sampled;
     }
 

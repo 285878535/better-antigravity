@@ -30,9 +30,15 @@
   const setCS = (on, el) => { const h = html(); if (h) on ? sa(h, CA, '1') : ra(h, CA); if (cHost && cHost !== el) ra(cHost, HHA); cHost = on && el ? el : null; if (cHost) sa(cHost, HHA, '1'); };
   let hAt = -1, hV = false;
   const HS = `[${HA}="true"],[${DHA}="true"]`;
+  const isWpOn = () => {
+    const h = html();
+    if (!h || ga(h, 'data-ag-prism-wallpaper-hole') === '1') return false;
+    const lv = ga(h, 'data-ag-wp-live');
+    return ga(h, 'data-ag-prism-wallpaper') === 'on' || lv === '1' || lv === 'dark';
+  };
   const isCB = (f) => {
     const d = docOf(), h = html();
-    if (mRed() || ga(h, 'data-ag-cs-motion') === 'off' || ga(h, 'data-ag-prism-wallpaper') === 'on' || hasH(h) || hasH(d?.body)) return true;
+    if (mRed() || ga(h, 'data-ag-cs-motion') === 'off' || isWpOn() || hasH(h) || hasH(d?.body)) return true;
     const n = nowOf();
     if (!f && hAt >= 0 && abs(n - hAt) < 250) return hV;
     hAt = n;
@@ -42,7 +48,7 @@
 
   function resolveTarget() {
     const d = docOf();
-    if (!d) return null;
+    if (!d || isWpOn()) return null;
     const home = d.querySelector('.agy-home');
     if (home) { const wf = fAll(), wg = gAll(); return wf || wg ? { mode: 'home', root: home, level: 'off', wf, wg } : null; }
     const lv = convLv();
@@ -159,7 +165,7 @@
     const { cellWidth: CW, cellHeight: CH } = rc.RIPPLE;
     const dead = () => isD() || st.parked, hasDim = () => sw0 > 0 && sh0 > 0, isPerf = (m = pMode()) => m === 'performance' || m === 'eco', isC = () => st.mode === 'conv';
     const isAB = () => gH(WB) === '1', isPp = () => gH(PP_OPEN) === '1' && (!isC() || isPerf()), isRz = () => gH(RZA) === '1';
-    const isStr = () => isC() && isF(isConvRunning) && !!isConvRunning(true), hP = () => !!(d.hidden || wb || isAB() || isPp() || (isC() && isCB()));
+    const isStr = () => isC() && isF(isConvRunning) && !!isConvRunning(true), hP = () => !!(d.hidden || wb || isAB() || isPp() || isWpOn() || (isC() && isCB()));
     const hasSz = (c) => !!(c && c.width > 0 && c.height > 0), mOf = (i) => i?.mode, isW = (i) => mOf(i) === 'worker-webgl2', isNo = (i) => mOf(i) === 'none';
     const hasBuf = (c, i) => !!(c && (isW(i) ? i.getBufferSize?.().width > 0 && i.getBufferSize?.().height > 0 : hasSz(c)));
     const hasFSz = () => hasBuf(cv, fl), hasGSz = () => hasBuf(gc, gl), hasAnySz = () => hasFSz() || hasGSz();
@@ -444,8 +450,9 @@
 
     const onVis = () => {
       if (d.hidden) return reclaim();
+      if (isWpOn()) { if (!st.parked) parkRipple(); return; }
       if (isC() || convLv() !== 'off') { if (isCB(true)) { if (!st.parked) parkRipple(); return; } if (st.parked) return syncRipple(); }
-      if (st.parked) return;
+      if (st.parked) return syncRipple();
       const s = shrunk, pChg = pMode() !== lastPM;
       if (s || pChg || !hasAnySz()) layout();
       const ok = (s || pChg) && hasAnySz();
@@ -456,7 +463,7 @@
     const onBlur = () => { wb = true; enterIdleSleep(); }, onFocus = () => { wb = false; onVis(); };
     const wRef = winOf(), wEv = (add) => { const m = add ? 'addEventListener' : 'removeEventListener'; d[m]('visibilitychange', onVis); wRef?.[m]?.('blur', onBlur); wRef?.[m]?.('focus', onFocus); };
     wEv(1);
-    const mos = [], unsubs = [], hA = [WB, PP_OPEN, PMA, 'data-ag-prism-wallpaper', HA, DHA, 'data-ag-cs-motion'];
+    const mos = [], unsubs = [], hA = [WB, PP_OPEN, PMA, 'data-ag-prism-wallpaper', 'data-ag-wp-live', 'data-ag-prism-wallpaper-hole', HA, DHA, 'data-ag-cs-motion'];
     const onAttr = () => { if (!isAB()) wb = false; onVis(); };
     const dBus = wRef && (wRef.__agDomBus || wRef.__agPrismDomBus);
     if (dBus?.subscribe) T(() => unsubs.push(dBus.subscribe('home-ripple-root', onAttr, { priority: 'high', observeBody: true, observeOptions: { childList: false, subtree: false, attributes: true, attributeFilter: hA } })));
@@ -479,16 +486,17 @@
     wake();
   }
 
-  function refreshTheme() { rm?.refreshTheme?.(); }
+  function refreshTheme() { if (!isWpOn()) rm?.refreshTheme?.(); }
   function triggerLiftoffBurst(cr) {
-    if (!rm || rm.mode !== 'home' || !isF(rm.field?.triggerLiftoffBurst)) return;
+    if (isWpOn() || !rm || rm.parked || rm.mode !== 'home' || !isF(rm.field?.triggerLiftoffBurst)) return;
     const r = gbr(rm.canvas), ok = cr && r?.width > 0 && r?.height > 0;
     const nx = ok ? cl((cr.left + cr.width * 0.5 - r.left) / r.width, 0.05, 0.95) : 0.5, ny = ok ? cl((cr.top + cr.height * 0.5 - r.top) / r.height, 0.05, 0.95) : 0.62;
     T(() => { rm.field.triggerLiftoffBurst(nx, ny); rm.field.invalidate?.(); rm.wake?.(); });
   }
   function triggerTideSwell() {
+    if (isWpOn()) return;
     if (!rm) syncRipple();
-    if (!rm || rm.mode !== 'home') return;
+    if (!rm || rm.parked || rm.mode !== 'home') return;
     tideAt = nowOf(); rm.aura.reach = 0.2; rm.aura.strength = 0.32;
     T(() => { rm.field?.triggerTideSwell?.(); rm.field?.invalidate?.(); rm.wake?.(); });
   }

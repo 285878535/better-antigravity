@@ -66,8 +66,18 @@ export function buildStorageGuardBannerExpression(payload = {}) {
         '.ag-cs-conv-aura-host[data-state="thinking"]',
         '.ag-cs-conv-aura-host[data-state="streaming"]',
         '.ag-cs-conv-aura-host[data-state="swarm"]',
-        '[data-testid="running-row"]',
-        '[data-testid="background-task-row"]',
+        '[data-testid="running-row"][data-status="running"]',
+        '[data-testid="running-row"][data-state="running"]',
+        '[data-testid="running-row"][aria-busy="true"]',
+        '[data-testid="running-row"] [data-testid="status-loading-spinner"]',
+        '[data-testid="running-row"] [data-testid="status-task-running"]',
+        '[data-testid="running-row"] .animate-spin',
+        '[data-testid="background-task-row"][data-status="running"]',
+        '[data-testid="background-task-row"][data-state="running"]',
+        '[data-testid="background-task-row"][aria-busy="true"]',
+        '[data-testid="background-task-row"] [data-testid="status-loading-spinner"]',
+        '[data-testid="background-task-row"] [data-testid="status-task-running"]',
+        '[data-testid="background-task-row"] .animate-spin',
         '[data-testid="input-cancel-button"]',
         '[data-testid="stop-button"]',
         '[data-testid="agent-loading"]',
@@ -83,7 +93,11 @@ export function buildStorageGuardBannerExpression(payload = {}) {
           const el = list[i];
           if (!el || el.hidden === true) continue;
           try {
-            if (typeof el.closest === 'function' && el.closest('[hidden]')) continue;
+            if (typeof el.closest === 'function') {
+              if (el.closest('[hidden]') || el.closest('[aria-hidden="true"]') || el.closest('[data-state="closed"]')) continue;
+              const runPanel = el.closest('[data-testid="running-items-panel"]');
+              if (runPanel && (runPanel.classList?.contains?.('grid-rows-[0fr]') || String(runPanel.className || '').includes('grid-rows-[0fr]'))) continue;
+            }
             if (el.style && (el.style.display === 'none' || el.style.visibility === 'hidden')) continue;
           } catch {}
           return true;

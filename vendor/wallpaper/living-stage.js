@@ -420,15 +420,10 @@
       if (rippleRingEl) { try { rippleRingEl.remove?.(); } catch {} rippleRingEl = null; }
       try { doc.getElementById?.(WALLPAPER_RIPPLE_RING_ID)?.remove?.(); } catch {}
     }
-    function triggerCompletionRipple(durationMs) {
-      if (isDestroyed() || !isEnabled() || isBrowserHoleActive() || isPeriodicPickerOpen() || shouldPauseDynamic() || isReducedMotionActive(doc, win) || isPerformanceEcoMode(doc, win)) return false;
-      const ms = clampNum(durationMs, 240, 900, RIPPLE_DURATION_MS);
+    function triggerCompletionRipple() {
+      // Fullscreen ripple overlays are strictly disabled while wallpaper is active (0 overlay, 0 rAF/GPU spin).
       clearCompletionRipple();
-      if (doc.body) rippleRingEl = mountOverlayDiv(WALLPAPER_RIPPLE_RING_ID);
-      rippleActive = true; getH()?.setAttribute?.(THEATER_RIPPLE_ATTR, '1');
-      if (isFn(onCompletionRipple)) { try { onCompletionRipple(ms); } catch {} }
-      rippleTimer = setTimeout(clearCompletionRipple, ms);
-      return true;
+      return false;
     }
     function syncTheaterAct(agentSigOverride) {
       const html = getH();
@@ -464,7 +459,7 @@
         breathIdleTimer = setTimeout(() => { breathIdleTimer = null; if (!isDestroyed()) getH()?.removeAttribute?.(WALLPAPER_BREATH_ATTR); }, 1200);
       }
       if (isThinking) lastAuraThinking = true;
-      else if (!paused && (lastAuraThinking || isExplicitDone)) { lastAuraThinking = false; triggerCompletionRipple(RIPPLE_DURATION_MS); }
+      else if (!paused && (lastAuraThinking || isExplicitDone)) { lastAuraThinking = false; clearCompletionRipple(); }
       else if (paused) lastAuraThinking = false;
       syncTheaterAct(agentSig);
     }

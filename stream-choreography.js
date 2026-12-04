@@ -561,8 +561,15 @@
       return lastHomeRect;
     };
 
+    const isWpActive = () => {
+      const h = docOf()?.documentElement;
+      if (!h || ga(h, 'data-ag-prism-wallpaper-hole') === '1') return false;
+      const lv = ga(h, 'data-ag-wp-live');
+      return ga(h, 'data-ag-prism-wallpaper') === 'on' || lv === '1' || lv === 'dark';
+    };
+
     const triggerHomeLiftoffRippleBurst = () => {
-      if (!qs(docOf(), S_HM)) return;
+      if (isWpActive() || !qs(docOf(), S_HM)) return;
       const r = sampleHomeComposerRect();
       if (isMotionUltra() && rippleCtl) rippleCtl.triggerLiftoffBurst(r);
     };
@@ -581,15 +588,17 @@
       if (!isMotionUltra() || !formalConv || !d) return;
       const now = nowOf();
       rmAll(d, '.ag-cs-liftoff-veil');
-      const veil = mkOv(d, 'ag-cs-liftoff-veil');
       const r = lastHomeRect;
-      setProp(veil, '--ag-lift-x', r && r.width > 0 ? `${rd(r.left + r.width / 2)}px` : '50%');
-      setProp(veil, '--ag-lift-y', r && r.height > 0 ? `${rd(r.top + r.height / 2)}px` : '58%');
-      const ring = d.createElement('div');
-      ring.className = 'ag-cs-liftoff-ring';
-      ac(veil, ring);
-      ac(portalOf(d), veil);
-      scheduleTransient(() => veil.remove(), 540);
+      if (!isWpActive()) {
+        const veil = mkOv(d, 'ag-cs-liftoff-veil');
+        setProp(veil, '--ag-lift-x', r && r.width > 0 ? `${rd(r.left + r.width / 2)}px` : '50%');
+        setProp(veil, '--ag-lift-y', r && r.height > 0 ? `${rd(r.top + r.height / 2)}px` : '58%');
+        const ring = d.createElement('div');
+        ring.className = 'ag-cs-liftoff-ring';
+        ac(veil, ring);
+        ac(portalOf(d), veil);
+        scheduleTransient(() => veil.remove(), 540);
+      }
 
       const inputBox = qs(formalConv, S_IB) || qs(d, S_IB);
       if (inputBox && isF(motionEngine?.spring)) {

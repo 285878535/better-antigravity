@@ -1041,6 +1041,60 @@ test('Dock ai-clear-keys, archive-and-restart, open-archive-dir, granular DLC er
     }
   }
 
+  // 3b) archive-and-restart error codes (HOST_BUSY / ARCHIVE_BUSY / WATCHER_REQUIRED_WIN32_SIDECAR / SPAWN_FAILED) & unmapped readable fallback
+  const { withDockHumanError } = await import('../src/daemon/prism-dock-actions.mjs');
+  const archiveErrorCases = [
+    [{ ok: false, action: 'archive-and-restart', code: 'HOST_BUSY', error: '检测到运行中的对话', idleState: { idle: false, runningCount: 3, domBusy: false, reason: 'redux-running' } }, 'HOST_BUSY', 'host_busy'],
+    [{ ok: false, action: 'archive-and-restart', code: 'ARCHIVE_IN_PROGRESS', error: '已有归档任务' }, 'ARCHIVE_IN_PROGRESS', 'archive_busy'],
+    [{ ok: false, action: 'archive-and-restart', code: 'ARCHIVE_BUSY', error: 'Archive busy' }, 'ARCHIVE_BUSY', 'archive_busy'],
+    [{ ok: false, action: 'archive-and-restart', code: 'ARCHIVE_SCHEDULED', error: 'Archive scheduled' }, 'ARCHIVE_SCHEDULED', 'archive_busy'],
+    [{ ok: false, action: 'archive-and-restart', code: 'WATCHER_REQUIRED_WIN32_SIDECAR', watcherRequired: true, error: 'Watcher required' }, 'WATCHER_REQUIRED_WIN32_SIDECAR', 'watcher_required_win32_sidecar'],
+    [{ ok: false, action: 'archive-and-restart', watcherRequired: true, error: 'Watcher required without code' }, 'watcher_required_win32_sidecar', 'watcher_required_win32_sidecar'],
+    [{ ok: false, action: 'archive-and-restart', code: 'SPAWN_FAILED', error: 'Failed to launch detached archive task' }, 'SPAWN_FAILED', 'archive_spawn_failed'],
+    [{ ok: false, action: 'archive-and-restart', code: 'ARCHIVE_SPAWN_FAILED', error: 'Spawn failed' }, 'ARCHIVE_SPAWN_FAILED', 'archive_spawn_failed'],
+    [{ ok: false, action: 'archive-and-restart', code: 'WATCHER_HANDOFF_FAILED', error: 'Handoff failed' }, 'WATCHER_HANDOFF_FAILED', 'archive_spawn_failed'],
+  ];
+  for (const [payloadRes, expectedCode, expectedHumanCode] of archiveErrorCases) {
+    for (const loc of CANONICAL_9_LOCALES) {
+      const res = await executePrismDockAction('archive-and-restart', { confirm: true, locale: loc }, {
+        baseDir,
+        executeRepoAction: async () => ({ ...payloadRes }),
+      });
+      assert.equal(res.ok, false);
+      assert.equal(res.code, expectedCode, `Original code ${expectedCode} must be preserved`);
+      assert.equal(res.humanError.code, expectedHumanCode, `${expectedCode} must map to ${expectedHumanCode}`);
+      assert.ok(res.humanError.what && res.humanError.why && res.humanError.action);
+      assert.equal(res.error.includes('服务返回了意外结果'), false, `${expectedCode}/${loc} must never swallow error into unexpected result`);
+      assert.equal(res.error.includes('unexpected result'), false, `${expectedCode}/${loc} must never swallow error into unexpected result`);
+      if (NON_CJK_LOCALES.includes(loc)) {
+        assert.equal(CJK_RE.test(res.humanError.message), false, `CJK leak in ${loc}/${expectedHumanCode}`);
+      }
+    }
+  }
+  const zhBusyRes = await executePrismDockAction('archive-and-restart', { confirm: true, locale: 'zh-CN' }, {
+    baseDir,
+    executeRepoAction: async () => ({ ok: false, action: 'archive-and-restart', code: 'HOST_BUSY', error: 'busy' }),
+  });
+  assert.ok(zhBusyRes.humanError.message.includes('存储明细与离线归档工具'), 'zh-CN host_busy must guide user to Storage Details & Scripts');
+
+  const unmappedSafe = withDockHumanError({
+    ok: false,
+    code: 'CUSTOM_ARCHIVE_BLOCK',
+    error: '检测到自定义归档前置条件未满足，token=sk-secret123456',
+  }, 'zh-CN', 'archive-and-restart');
+  assert.equal(unmappedSafe.code, 'CUSTOM_ARCHIVE_BLOCK');
+  assert.equal(unmappedSafe.humanError.code, 'unknown_error');
+  assert.ok(unmappedSafe.humanError.why.includes('检测到自定义归档前置条件未满足'));
+  assert.equal(unmappedSafe.humanError.why.includes('sk-secret123456'), false);
+  assert.equal(unmappedSafe.error.includes('服务返回了意外结果'), false);
+
+  const unmappedRawStack = withDockHumanError({
+    ok: false,
+    code: 'INTERNAL_CRASH',
+    error: 'TypeError: Cannot read properties of undefined at foo (file.mjs:10:2)',
+  }, 'zh-CN', 'archive-and-restart');
+  assert.equal(unmappedRawStack.humanError.why.includes('TypeError:'), false, 'Raw stack traces must not surface to user');
+
   // 4) handleSettingBinding authoritative result & shouldEnableThought features.ai=false guard & disableModule('ai') thought sync
   assert.equal(cdp.shouldEnableThought({ thoughtTranslate: 'ai', features: { ai: false } }), false);
   assert.equal(cdp.shouldEnableThought({ thoughtTranslate: 'machine', features: { ai: false } }), false);

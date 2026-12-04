@@ -32,14 +32,14 @@
       let c = sCache.get(el); if (!c) { c = new Map(); sCache.set(el, c); }
       for (let i = 0; i < pairs.length; i++) {
         const k = pfx ? pfx + pairs[i][0] : pairs[i][0], v = String(pairs[i][1]);
-        if (c.get(k) === v) continue;
+        if (c.get(k) === v && (!st.getPropertyValue || st.getPropertyValue(k) === v)) continue;
         c.set(k, v); st.setProperty(k, v);
       }
     };
     const setAD = (h, a, v) => {
       if (!h) return;
       if (v === null || v === false) { if (aCache.get(a) === null && !h.hasAttribute?.(a)) return; aCache.set(a, null); h.removeAttribute?.(a); }
-      else { const s = String(v); if (aCache.get(a) === s) return; aCache.set(a, s); h.setAttribute?.(a, s); }
+      else { const s = String(v); if (aCache.get(a) === s && (!h.getAttribute || h.getAttribute(a) === s)) return; aCache.set(a, s); h.setAttribute?.(a, s); }
     };
     const clrRaf = (k) => { if (!rt[k]) return; try { (win.cancelAnimationFrame || (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null))?.(rt[k]); } catch {} rt[k] = 0; };
     const cancelCssBatchRaf = () => clrRaf('cssBatchRafId');

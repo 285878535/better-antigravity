@@ -134,7 +134,7 @@
       recommendedDirectorMood: selectRecommendedDirectorMood(archetype, polarityPressure, 0.04, isLight, smartComposition),
       apcaDiagnostics, swatches: pal.swatches, toneKey: classifyToneKey(baseRgb, 0.06), archetype,
       groundRgb: baseRgb.slice(), groundHex: rgbToHex(baseRgb), groundOklch: baseOk, groundHue: baseOk.H, groundCoverage: 1, figureAccents: [],
-      recommendedStage: 'melt', recommendedExposure: isLight ? 0.34 : 0.40, recommendedFocal: 'auto', recommendedTopSpanPx: isLight ? 96 : 82,
+      recommendedStage: 'melt', recommendedExposure: isLight ? 0.34 : 0.40, recommendedFocal: 'auto', recommendedTopSpanPx: isLight ? 96 : 82, isFallbackDna: true,
     };
   }
 
@@ -387,7 +387,40 @@
     };
   }
 
-  const MAX_DNA_CACHE_SIZE = 64, _dnaLruCache = new Map();
+  const MAX_DNA_CACHE_SIZE = 64, PERSIST_DNA_KEY = 'ag_prism_wp_dna_v1', MAX_PERSIST_DNA = 12, _dnaLruCache = new Map();
+  let _persistLoaded = false;
+  const getStorage = () => { try { return G?.localStorage || (typeof window !== 'undefined' ? window.localStorage : null) || null; } catch { return null; } };
+  function loadPersistedDna() {
+    if (_persistLoaded) return;
+    _persistLoaded = true;
+    const st = getStorage();
+    if (!st?.getItem) return;
+    try {
+      const raw = st.getItem(PERSIST_DNA_KEY);
+      if (!raw) return;
+      const obj = JSON.parse(raw);
+      if (!obj || typeof obj !== 'object') return;
+      for (const [k, v] of Object.entries(obj)) {
+        if (k && v && typeof v === 'object' && !v.isFallbackDna && Number(v.pixelCount) >= 4 && Array.isArray(v.swatches) && v.swatches.length) {
+          _dnaLruCache.set(k, v);
+        }
+      }
+    } catch {}
+  }
+  function savePersistedDna() {
+    const st = getStorage();
+    if (!st?.setItem) return;
+    try {
+      const entries = [];
+      for (const [k, v] of _dnaLruCache.entries()) {
+        if (v && !v.isFallbackDna && Number(v.pixelCount) >= 4) entries.push([k, v]);
+      }
+      const keep = entries.slice(-MAX_PERSIST_DNA);
+      const out = {};
+      for (const [k, v] of keep) out[k] = v;
+      st.setItem(PERSIST_DNA_KEY, JSON.stringify(out));
+    } catch {}
+  }
   function buildDnaCacheKey(mediaKey, polarity) {
     const mk = typeof mediaKey === 'string' ? mediaKey.trim() : '';
     if (!mk) return '';
@@ -396,6 +429,7 @@
     return `${mk}|${pol}`;
   }
   function getCachedDna(mediaKey, polarity) {
+    loadPersistedDna();
     const key = buildDnaCacheKey(mediaKey, polarity);
     if (!key || !_dnaLruCache.has(key)) return null;
     const val = _dnaLruCache.get(key);
@@ -403,6 +437,7 @@
     return val;
   }
   function setCachedDna(mediaKey, polarityOrDna, maybeDna) {
+    loadPersistedDna();
     const two = maybeDna === undefined && polarityOrDna && typeof polarityOrDna === 'object';
     const key = two ? buildDnaCacheKey(mediaKey) : buildDnaCacheKey(mediaKey, polarityOrDna);
     const dna = two ? polarityOrDna : maybeDna;
@@ -413,9 +448,14 @@
       if (oldest !== undefined) _dnaLruCache.delete(oldest);
     }
     _dnaLruCache.set(key, dna);
+    if (!dna.isFallbackDna && Number(dna.pixelCount) >= 4) savePersistedDna();
     return dna;
   }
-  const clearDnaCache = () => { _dnaLruCache.clear(); };
+  const clearDnaCache = () => {
+    _dnaLruCache.clear();
+    _persistLoaded = false;
+    try { getStorage()?.removeItem?.(PERSIST_DNA_KEY); } catch {}
+  };
 
   const exported = {
     MAX_DNA_CACHE_SIZE, computeMediaKey, buildFallbackPalette, buildFallbackDna, analyzeImageSaliency,

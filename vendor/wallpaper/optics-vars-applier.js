@@ -44,7 +44,17 @@
       const h = doc.documentElement; if (!h?.style?.setProperty) return;
       const cu = rt.curator, st = rt.state, prof = resolveDarkStageProfile(cu), slot = cu.getActiveSlot(), adv = slot.advanced || {};
       if (rt.appliedCssMode !== 'dark') ensureStyleTag();
-      const isFbDna = !rt.dnaData || Boolean(rt.dnaData.isFallbackDna);
+      const curMk = cu.getCurrentMediaKey();
+      const rawFbDna = !rt.dnaData || Boolean(rt.dnaData.isFallbackDna) || (rt.dnaData.pixelCount || 0) < 4;
+      if (rawFbDna && curMk && dMod.getCachedDna) {
+        const pol = cu.getThemeProfile?.()?.isLight ? 'light' : 'dark';
+        const cached = dMod.getCachedDna(curMk, pol) || (pol !== 'dark' ? dMod.getCachedDna(curMk, 'dark') : null);
+        if (cached && !cached.isFallbackDna && (cached.pixelCount || 0) >= 4) {
+          rt.dnaData = cached;
+          if (!rt.paletteData || rt.paletteData.isFallbackDna || (rt.paletteData.pixelCount || 0) < 4) rt.paletteData = cached;
+        }
+      }
+      const isFbDna = !rt.dnaData || Boolean(rt.dnaData.isFallbackDna) || (rt.dnaData.pixelCount || 0) < 4;
       const dna = isFbDna ? Object.assign(dMod.buildFallbackDna(prof.accentRgb, false), { isFallbackDna: true }) : rt.dnaData;
       const staleFbPal = Boolean(rt.paletteData && (rt.paletteData.isFallbackDna || (!isFbDna && rt.paletteData !== dna && (rt.paletteData.pixelCount || 0) === 0)));
       const pal = (!rt.paletteData || staleFbPal) ? dna : rt.paletteData;
@@ -56,7 +66,6 @@
       const useV2 = Boolean(st._hasV2), stage = slot.stage === 'island' || slot.stage === 'aperture' ? slot.stage : 'melt';
       const exp = cl(useV2 ? slot.exposure : st.opacity, 0.05, 0.95, 0.4), expT = cl((exp - 0.05) / 0.9, 0, 1, 0.39);
       const rawB = cl(useV2 ? slot.blurPx : st.blurPx, 0, 24, 0), eco = isEco(doc, win);
-      const curMk = cu.getCurrentMediaKey();
       const isCust = cu.isMediaCustomized(curMk) || (rawB > 0 && rt.lastCuratedMediaKey === curMk);
       const blurPx = eco && useV2 && !isCust ? 0 : rawB;
       const mediaOp = useV2 ? cl(0.28 + Math.pow(expT, 0.72) * 0.72, 0.28, 1, 0.64) : exp;
@@ -81,12 +90,15 @@
         if (fp.length) fExpr = fp.join(' ');
       }
 
-      const z = tMod.computeZonalSmokedGlassAlphas ? tMod.computeZonalSmokedGlassAlphas(dna, mood, exp, false, wcag, sMode) : fallbackZonal(mood, exp, sMode);
+      const zDna = (isFbDna && rt.mediaTag && rt.mediaTag !== 'CANVAS')
+        ? { ...dna, meanLuma: 0.58, p85Luma: 0.72, topRowGlare: 0.58, gridLuma: [[0.58, 0.58, 0.58, 0.58], [0.58, 0.58, 0.58, 0.58], [0.58, 0.58, 0.58, 0.58]] }
+        : dna;
+      const z = tMod.computeZonalSmokedGlassAlphas ? tMod.computeZonalSmokedGlassAlphas(zDna, mood, exp, false, wcag, sMode) : fallbackZonal(mood, exp, sMode);
       const gRgb = Array.isArray(tok.glassRgb) && tok.glassRgb.length >= 3 ? tok.glassRgb : tok.l1, gCss = tok.glassCss || rgbTuple(gRgb);
       const gRim = tok.glassRimCss || 'rgba(255,255,255,0.09)', gBd = tok.glassBorderCss || 'rgba(255,255,255,0.08)';
       const lm = rt.layoutMetrics;
       const readA = cl(z.readingAlpha, 0.1, 0.86, 0.36);
-      const sideA = cl(z.sidebarAlpha, 0.34, 0.88, 0.54), topA = cl(z.topbarAlpha, 0.2, 0.84, 0.52);
+      const sideA = cl(z.sidebarAlpha, 0.34, 0.88, 0.54), topA = cl(z.topbarAlpha, 0.2, 0.90, 0.68);
       const auxA = cl(z.auxAlpha, 0.44, 0.88, 0.56), inA = cl(z.inputAlpha, 0.5, 0.9, 0.65);
       const sDim = cl(z.scrimDimAlpha, 0.02, sMode === 'smoked' ? 0.30 : 0.24, 0.09);
       const dimOv = useV2 ? sDim : cl(st.dimOverlay, 0, 0.85, 0.45);
@@ -119,7 +131,7 @@
       const sp = tintOn ? (vMod?.derivePrismSpectrumTokens?.(sws, rt.activeRimRgb, false, isMonoP, dna) || { sp0: fbSp, sp1: fbSp, sp2: fbSp, sp3: fbSp, glow0: fbSp, glow1: fbSp, glow2: fbSp, glow3: fbSp, persona: resolvedPersona }) : null;
       const persona = tintOn ? (sp?.persona || resolvedPersona) : null;
       const trSrc = Array.isArray(dna?.topRightRgb) && dna.topRightRgb.length >= 3 ? dna.topRightRgb : (dna?.edgeColors?.top || [14, 16, 22]);
-      const ro = rt.highlightRolloff > 0 ? rt.highlightRolloff : 1, barA = cl(topA * 0.88, 0.15, 0.92, 0.45);
+      const ro = rt.highlightRolloff > 0 ? rt.highlightRolloff : 1, barA = cl(topA * 0.96, 0.56, 0.94, 0.72);
       const ovRgb = [0, 1, 2].map((i) => Math.round(cl((cl(trSrc[i] * ro, 0, 255, 0) * (1 - dimOv) + gRgb[i] * dimOv) * (1 - barA) + gRgb[i] * barA, 0, 255, 18)));
       const ovBg = toHex(ovRgb), apcaFn = vMod?.computeApcaLc || cMod.computeApcaLc;
       const ovFg = apcaFn ? (Math.abs(apcaFn([250, 250, 250], ovRgb)) >= Math.abs(apcaFn([24, 24, 27], ovRgb)) ? '#FAFAFA' : '#18181B') : '#FAFAFA';
