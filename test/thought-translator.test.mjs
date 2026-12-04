@@ -37,6 +37,7 @@ import {
   detectOsSystemProxy,
   detectOsSystemProxyAsync,
   resolveSystemProxy,
+  normalizeAiProtocol,
 } from '../vendor/thought-translator/translator-service.mjs';
 import { PromptSuggesterService } from '../vendor/prompt-suggester/suggester-service.mjs';
 
@@ -5501,4 +5502,11 @@ test('thought-client destroy() deletes ag-stream-f0..4 from CSS.highlights while
     assert.equal(hlMap.has('ag-stream-f' + i), false, `ag-stream-f${i} must be deleted on destroy()`);
   }
   assert.equal(hlMap.has('host-unrelated-hl'), true, 'Unrelated host CSS highlights must stay intact');
+});
+
+test('normalizeAiProtocol handles trailing DNS root dot and blocks substring host spoofing', () => {
+  assert.equal(normalizeAiProtocol('', 'https://api.anthropic.com./v1'), 'anthropic');
+  assert.equal(normalizeAiProtocol('', 'https://generativelanguage.googleapis.com./v1beta'), 'gemini');
+  assert.equal(normalizeAiProtocol('', 'https://generativelanguage.googleapis.com./v1beta/openai'), 'openai-compat');
+  assert.equal(normalizeAiProtocol('', 'https://evil.example/?x=api.anthropic.com'), 'openai-compat');
 });

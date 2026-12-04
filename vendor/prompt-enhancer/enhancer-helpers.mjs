@@ -55,7 +55,7 @@ const hostOf = (raw) => {
   if (!s) return '';
   try {
     const withScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(s) ? s : `https://${s}`;
-    return new URL(withScheme).hostname.toLowerCase();
+    return new URL(withScheme).hostname.toLowerCase().replace(/\.$/, '');
   } catch {
     return '';
   }

@@ -21,6 +21,7 @@ import {
   detectOutputIssue,
   sanitizeEnhancerTurns,
 } from '../vendor/prompt-enhancer/enhancer-service.mjs';
+import { inferProto } from '../vendor/prompt-enhancer/enhancer-helpers.mjs';
 
 function createMockDom({ initialText = '', cascadeId = 'cid-alpha', language = 'en' } = {}) {
   const listeners = [];
@@ -728,4 +729,11 @@ test('Ch23 P1-3 regression: domBus filter and onDomMutations short-circuit Lexic
   doc.querySelectorAll = origQsa;
   rt.destroy();
   realBus.dispose(doc, win);
+});
+
+test('inferProto handles trailing DNS root dot and blocks substring host spoofing', () => {
+  assert.equal(inferProto('', 'https://api.anthropic.com./v1'), 'anthropic');
+  assert.equal(inferProto('', 'https://generativelanguage.googleapis.com./v1beta'), 'gemini');
+  assert.equal(inferProto('', 'https://generativelanguage.googleapis.com./v1beta/openai'), 'openai-compat');
+  assert.equal(inferProto('', 'https://evil.example/?x=generativelanguage.googleapis.com'), 'openai-compat');
 });

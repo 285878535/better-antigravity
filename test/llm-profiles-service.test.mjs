@@ -2435,3 +2435,20 @@ test('llm-profiles-ops has no translator-service coupling and requestModelsViaPr
     (err) => err?.code === 'proxy_error' && /SSRF/.test(err.message),
   );
 });
+
+test('inferProtocol via saveProfile handles trailing DNS root dot and rejects substring host spoofing', (t) => {
+  const dir = mkTmp('prism-llm-trailing-dot-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const svc = createLlmProfilesService({ configDir: dir });
+
+  assert.equal(svc.saveProfile({ id: 'ant-dot', baseUrl: 'https://api.anthropic.com./v1', apiKey: 'sk-ant-dot-123456' }).ok, true);
+  assert.equal(svc.saveProfile({ id: 'gem-dot', baseUrl: 'https://generativelanguage.googleapis.com./v1beta', apiKey: 'AIza-gem-dot-123456' }).ok, true);
+  assert.equal(svc.saveProfile({ id: 'gem-oai-dot', baseUrl: 'https://generativelanguage.googleapis.com./v1beta/openai', apiKey: 'AIza-oai-dot-123456' }).ok, true);
+  assert.equal(svc.saveProfile({ id: 'spoof-host', baseUrl: 'https://api.anthropic.com.evil.example/v1', apiKey: 'sk-spoof-123456' }).ok, true);
+
+  const profiles = svc.loadStore().profiles;
+  assert.equal(profiles.find((p) => p.id === 'ant-dot')?.protocol, 'anthropic');
+  assert.equal(profiles.find((p) => p.id === 'gem-dot')?.protocol, 'gemini');
+  assert.equal(profiles.find((p) => p.id === 'gem-oai-dot')?.protocol, 'openai-compat');
+  assert.equal(profiles.find((p) => p.id === 'spoof-host')?.protocol, 'openai-compat');
+});
