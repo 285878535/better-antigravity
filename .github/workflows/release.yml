@@ -16,6 +16,8 @@ jobs:
   build-windows:
     if: github.event.repository.private == false
     runs-on: windows-latest
+    outputs:
+      wgc_sha256: ${{ steps.wgc-trust.outputs.sha256 }}
     permissions:
       contents: read
       actions: read
@@ -27,20 +29,108 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+
+      # SignPath preflight validation: fail closed if required credentials are missing
+      # or if a stable release tag tries to run with an empty or test-signing policy.
+      - name: "[SignPath Preflight] Validate signing configuration"
+        if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SIGNPATH_API_TOKEN)) {
+            Write-Error "SIGNPATH_API_TOKEN secret is required when SIGNPATH_ENABLED=true."
+            exit 1
+          }
+          if ([string]::IsNullOrWhiteSpace($env:SIGNPATH_ORGANIZATION_ID)) {
+            Write-Error "SIGNPATH_ORGANIZATION_ID variable is required when SIGNPATH_ENABLED=true."
+            exit 1
+          }
+          $isStable = -not $env:TAG_NAME.Contains('-')
+          $policy = if ($null -ne $env:SIGNPATH_SIGNING_POLICY_SLUG) { $env:SIGNPATH_SIGNING_POLICY_SLUG.Trim() } else { '' }
+          if ($isStable -and ([string]::IsNullOrWhiteSpace($policy) -or $policy -eq 'test-signing')) {
+            Write-Error "Stable release tag '$($env:TAG_NAME)' requires a non-empty production SIGNPATH_SIGNING_POLICY_SLUG (cannot be empty or 'test-signing')."
+            exit 1
+          }
+          Write-Host "SignPath preflight passed (tag=$($env:TAG_NAME), stable=$isStable)."
+
+      # Optional SignPath Foundation three-step code signing pipeline:
+      # Enable by setting repository variable SIGNPATH_ENABLED=true plus:
+      #   secrets.SIGNPATH_API_TOKEN, vars.SIGNPATH_ORGANIZATION_ID,
+      #   vars.SIGNPATH_PROJECT_SLUG, vars.SIGNPATH_SIGNING_POLICY_SLUG
+      # Critical order:
+      #   1) Build & sign obsidian-prism-wgc-bridge.exe FIRST -> register signed SHA-256 into src/config/dlc-trust-roots.cjs -> package wallpaper-scene-engine DLC;
+      #   2) Build & sign obsidian-prism-watcher.exe;
+      #   3) Build obsidian-prism-installer.exe embedding signed watcher.exe & updated dlc-trust-roots.cjs -> sign installer.exe.
+      - name: Build unsigned obsidian-prism-wgc-bridge.exe
+        run: dotnet publish tools/wgc-scene-bridge/ObsidianPrismWgcBridge.csproj -c Release -r win-x64 -o dist/unsigned/wgc-bridge
+
+      - name: "[SignPath Step 1/6] Upload unsigned wgc-bridge.exe artifact"
+        id: upload-unsigned-wgc-bridge
+        if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-wgc-bridge
+          path: dist/unsigned/wgc-bridge/obsidian-prism-wgc-bridge.exe
+          retention-days: 1
+      - name: "[SignPath Step 2/6] Sign obsidian-prism-wgc-bridge.exe via SignPath Foundation"
+        if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'obsidian-prism' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG_WGC_BRIDGE || vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'initial' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || (contains(github.ref_name, '-') && 'test-signing' || '') }}
+          github-artifact-id: ${{ steps.upload-unsigned-wgc-bridge.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/signed-wgc-bridge
+      - name: "[SignPath Step 2.5/6] Register signed wgc-bridge.exe SHA-256 into trust roots"
+        id: wgc-trust
+        if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
+        shell: pwsh
+        run: |
+          $raw = node scripts/build-dlc-pack.mjs --register-wgc-exe dist/signed-wgc-bridge/obsidian-prism-wgc-bridge.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $parsed = $raw | ConvertFrom-Json
+          if (-not $parsed.ok -or -not ($parsed.sha256 -match '^[0-9a-f]{64}$')) {
+            Write-Error "Failed to parse registered WGC SHA-256: $raw"
+            exit 1
+          }
+          "sha256=$($parsed.sha256)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "Registered signed WGC bridge SHA-256: $($parsed.sha256)"
+      - name: "[SignPath Step 2.8/6] Package signed wallpaper-scene-engine DLC archive"
+        if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
+        shell: pwsh
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: node scripts/build-dlc-pack.mjs --pack wallpaper-scene-engine --exe dist/signed-wgc-bridge/obsidian-prism-wgc-bridge.exe --out-dir dist/dlc --release-tag "$env:TAG_NAME"
+
       # Default unsigned build path (active whenever SignPath Foundation repo variable is not enabled)
+      - name: Stage unsigned obsidian-prism-wgc-bridge.exe (SignPath disabled)
+        if: ${{ vars.SIGNPATH_ENABLED != 'true' }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/signed-wgc-bridge | Out-Null
+          Copy-Item dist/unsigned/wgc-bridge/obsidian-prism-wgc-bridge.exe dist/signed-wgc-bridge/obsidian-prism-wgc-bridge.exe -Force
+      - name: Package unsigned wallpaper-scene-engine DLC archive (SignPath disabled)
+        if: ${{ vars.SIGNPATH_ENABLED != 'true' }}
+        shell: pwsh
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: node scripts/build-dlc-pack.mjs --pack wallpaper-scene-engine --exe dist/signed-wgc-bridge/obsidian-prism-wgc-bridge.exe --out-dir dist/dlc --release-tag "$env:TAG_NAME" --allow-unregistered-dev-exe
       - name: Build standalone Windows installer (unsigned default)
         if: ${{ vars.SIGNPATH_ENABLED != 'true' }}
         run: npm run build:installer
 
-      # Optional SignPath Foundation two-step code signing pipeline:
-      # Enable by setting repository variable SIGNPATH_ENABLED=true plus:
-      #   secrets.SIGNPATH_API_TOKEN, vars.SIGNPATH_ORGANIZATION_ID,
-      #   vars.SIGNPATH_PROJECT_SLUG, vars.SIGNPATH_SIGNING_POLICY_SLUG
-      # Critical order: sign watcher.exe FIRST -> embed signed watcher.exe into AGY_PAYLOAD.zip -> build & sign installer.exe.
-      - name: "[SignPath Step 1/4] Build unsigned watcher.exe"
+      # Signed watcher.exe & installer.exe (built AFTER src/config/dlc-trust-roots.cjs is updated with signed WGC SHA-256)
+      - name: "[SignPath Step 3/6] Build unsigned watcher.exe"
         if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
         run: node scripts/build-installer.mjs --watcher-only --out dist/unsigned/obsidian-prism-watcher.exe
-      - name: "[SignPath Step 1.5/4] Upload unsigned watcher.exe artifact"
+      - name: "[SignPath Step 3.5/6] Upload unsigned watcher.exe artifact"
         id: upload-unsigned-watcher
         if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
         uses: actions/upload-artifact@v7
@@ -48,22 +138,22 @@ jobs:
           name: unsigned-watcher
           path: dist/unsigned/obsidian-prism-watcher.exe
           retention-days: 1
-      - name: "[SignPath Step 2/4] Sign watcher.exe via SignPath Foundation"
+      - name: "[SignPath Step 4/6] Sign watcher.exe via SignPath Foundation"
         if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
         uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'obsidian-prism' }}
-          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'initial' }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'test-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG_WATCHER || vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'initial' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || (contains(github.ref_name, '-') && 'test-signing' || '') }}
           github-artifact-id: ${{ steps.upload-unsigned-watcher.outputs.artifact-id }}
           wait-for-completion: true
           output-artifact-directory: dist/signed-watcher
-      - name: "[SignPath Step 3/4] Build installer.exe embedding signed watcher.exe"
+      - name: "[SignPath Step 5/6] Build installer.exe embedding signed watcher.exe"
         if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
         run: node scripts/build-installer.mjs --prebuilt-watcher dist/signed-watcher/obsidian-prism-watcher.exe --out dist/unsigned/obsidian-prism-installer.exe
-      - name: "[SignPath Step 3.5/4] Upload unsigned installer.exe artifact"
+      - name: "[SignPath Step 5.5/6] Upload unsigned installer.exe artifact"
         id: upload-unsigned-installer
         if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
         uses: actions/upload-artifact@v7
@@ -71,15 +161,15 @@ jobs:
           name: unsigned-installer
           path: dist/unsigned/obsidian-prism-installer.exe
           retention-days: 1
-      - name: "[SignPath Step 4/4] Sign installer.exe via SignPath Foundation"
+      - name: "[SignPath Step 6/6] Sign installer.exe via SignPath Foundation"
         if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
         uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'obsidian-prism' }}
-          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'initial' }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'test-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG_INSTALLER || vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'initial' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || (contains(github.ref_name, '-') && 'test-signing' || '') }}
           github-artifact-id: ${{ steps.upload-unsigned-installer.outputs.artifact-id }}
           wait-for-completion: true
           output-artifact-directory: dist
@@ -88,37 +178,6 @@ jobs:
         with:
           name: windows-installer
           path: dist/obsidian-prism-installer.exe
-
-      # WGC Scene Bridge (.NET 8) & wallpaper-scene-engine DLC package (signed via SignPath when enabled)
-      - name: Build unsigned obsidian-prism-wgc-bridge.exe
-        run: dotnet publish tools/wgc-scene-bridge/ObsidianPrismWgcBridge.csproj -c Release -r win-x64 -o dist/unsigned/wgc-bridge
-      - name: "[SignPath WGC 1/2] Upload unsigned wgc-bridge.exe artifact"
-        id: upload-unsigned-wgc-bridge
-        if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: unsigned-wgc-bridge
-          path: dist/unsigned/wgc-bridge/obsidian-prism-wgc-bridge.exe
-          retention-days: 1
-      - name: "[SignPath WGC 2/2] Sign obsidian-prism-wgc-bridge.exe via SignPath Foundation"
-        if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
-        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'obsidian-prism' }}
-          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'initial' }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'test-signing' }}
-          github-artifact-id: ${{ steps.upload-unsigned-wgc-bridge.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: dist/signed-wgc-bridge
-      - name: Stage unsigned obsidian-prism-wgc-bridge.exe (SignPath disabled)
-        if: ${{ vars.SIGNPATH_ENABLED != 'true' }}
-        run: |
-          New-Item -ItemType Directory -Force dist/signed-wgc-bridge | Out-Null
-          Copy-Item dist/unsigned/wgc-bridge/obsidian-prism-wgc-bridge.exe dist/signed-wgc-bridge/obsidian-prism-wgc-bridge.exe -Force
-      - name: Package wallpaper-scene-engine DLC archive
-        run: node scripts/build-dlc-pack.mjs --pack wallpaper-scene-engine --exe dist/signed-wgc-bridge/obsidian-prism-wgc-bridge.exe --out-dir dist/dlc --release-tag "${{ github.ref_name }}"
       - uses: actions/upload-artifact@v7
         with:
           name: wgc-bridge-exe
@@ -172,6 +231,11 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
+      - name: Sync signed WGC bridge SHA-256 into trust roots for plugin zip
+        if: ${{ needs.build-windows.outputs.wgc_sha256 != '' }}
+        env:
+          WGC_SHA256: ${{ needs.build-windows.outputs.wgc_sha256 }}
+        run: node scripts/build-dlc-pack.mjs --register-wgc-sha256 "${WGC_SHA256}"
       - name: Build plugin zip (stable releases only)
         env:
           TAG_NAME: ${{ github.ref_name }}

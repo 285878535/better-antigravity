@@ -2,7 +2,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { revertDlcConfig, revertWallpaperConfig } from './dlc-config.mjs';
-import { PERIODIC_3D_MIN_VERSION, PERIODIC_3D_TRUSTED_FILES } from '../config/dlc-trust-roots.cjs';
+import {
+  PERIODIC_3D_MIN_VERSION,
+  PERIODIC_3D_TRUSTED_FILES,
+  WGC_BRIDGE_REL,
+  WGC_TRUSTED_EXE_SHA256,
+} from '../config/dlc-trust-roots.cjs';
 import { PERIODIC_3D_ONLY_FILES } from '../channels/builders-studio.cjs';
 import { humanError } from './dlc-errors.mjs';
 
@@ -73,25 +78,81 @@ function scanJs(buffer) {
   return null;
 }
 
+function extractBalancedParens(source, openParenIndex) {
+  if (source[openParenIndex] !== '(') return null;
+  let depth = 0;
+  let quote = '';
+  for (let i = openParenIndex; i < source.length; i += 1) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (quote) {
+      if (ch === '\\') i += 1;
+      else if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      const end = source.indexOf('*/', i + 2);
+      if (end === -1) return null;
+      i = end + 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) return { content: source.slice(openParenIndex + 1, i), endIndex: i + 1 };
+    }
+  }
+  return null;
+}
+
 function scanThemeCssUrls(source, relPath) {
   // Ignore CSS comments and ordinary strings. Reject escapes in syntax so a
   // resource token cannot be spelled differently from what the scanner sees.
-  const tokens = /\/\*[\s\S]*?(?:\*\/|$)|"(?:(?:\\[\s\S])|[^"\\])*"|'(?:(?:\\[\s\S])|[^'\\])*'|\\|@import(?![\w-])|(?<![\w-])url\s*\(/gi;
+  const tokens = /\/\*[\s\S]*?(?:\*\/|$)|"(?:(?:\\[\s\S])|[^"\\])*"|'(?:(?:\\[\s\S])|[^'\\])*'|\\|@import(?![\w-])|(?<![\w-])(?:url|(?:-webkit-)?image(?:-set)?)\s*\(/gi;
   const urlValue = /^url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^()\s"'\\]+))\s*\)/i;
   const importValue = /^\s*(?:"([^"]*)"|'([^']*)')/;
   const skipSpaceAndComments = /^(?:\s+|\/\*[\s\S]*?\*\/)*/;
+  const isValidLocalTarget = (target) => {
+    const resolved = path.posix.join(path.posix.dirname(relPath), target);
+    return /^[\w.~][\w.~ /-]*$/.test(target) && resolved !== '..' && !resolved.startsWith('../');
+  };
   for (let token; (token = tokens.exec(source));) {
     const spelling = token[0].toLowerCase();
     if (spelling === '\\') return 'active_css_content';
+    if (spelling.startsWith('/*') || spelling.startsWith('"') || spelling.startsWith("'")) continue;
     const isImport = spelling === '@import';
     if (!isImport && !spelling.endsWith('(')) continue;
+    if (!isImport && !spelling.startsWith('url')) {
+      const balanced = extractBalancedParens(source, tokens.lastIndex - 1);
+      if (!balanced) return 'external_css_url';
+      const innerTokens = /\/\*[\s\S]*?(?:\*\/|$)|"(?:(?:\\[\s\S])|[^"\\])*"|'(?:(?:\\[\s\S])|[^'\\])*'|\\|(?<![\w-])url\s*\(/gi;
+      const body = balanced.content;
+      for (let inner; (inner = innerTokens.exec(body));) {
+        const innerSpelling = inner[0].toLowerCase();
+        if (innerSpelling === '\\') return 'active_css_content';
+        if (innerSpelling.startsWith('/*')) continue;
+        if (innerSpelling.startsWith('"') || innerSpelling.startsWith("'")) {
+          if (!isValidLocalTarget(inner[0].slice(1, -1))) return 'external_css_url';
+          continue;
+        }
+        const urlMatch = urlValue.exec(body.slice(inner.index));
+        const target = urlMatch?.[1] ?? urlMatch?.[2] ?? urlMatch?.[3] ?? '';
+        if (!isValidLocalTarget(target)) return 'external_css_url';
+        innerTokens.lastIndex = inner.index + urlMatch[0].length;
+      }
+      tokens.lastIndex = balanced.endIndex;
+      continue;
+    }
     const value = isImport
       ? source.slice(tokens.lastIndex).replace(skipSpaceAndComments, '')
       : source.slice(token.index);
     const match = urlValue.exec(value) || (isImport && importValue.exec(value));
     const target = match?.[1] ?? match?.[2] ?? match?.[3] ?? '';
-    const resolved = path.posix.join(path.posix.dirname(relPath), target);
-    if (!/^[\w.~][\w.~ /-]*$/.test(target) || resolved === '..' || resolved.startsWith('../')) {
+    if (!isValidLocalTarget(target)) {
       return isImport ? 'external_css_import' : 'external_css_url';
     }
   }
@@ -148,10 +209,7 @@ const engineDlc = Object.freeze({
   officialTrustedBinaries: Object.freeze({
     'wallpaper-scene-engine': Object.freeze({
       files: Object.freeze({
-        // v1.0.0 signed legacy binary hash (keeps --token-only protocol compat).
-        // When CI rebuilds WGC C# v1.1.0 (--control-token / --bake-dir / /control + requestId),
-        // append or update the newly signed binary SHA-256 here alongside the release manifest.
-        'bin/obsidian-prism-wgc-bridge.exe': freezeList(['11a2cb29bef0986125dd916ec77bc45dd9ce8bd06b241499e0c3f99e997d4b83']),
+        [WGC_BRIDGE_REL]: WGC_TRUSTED_EXE_SHA256,
       }),
     }),
   }),

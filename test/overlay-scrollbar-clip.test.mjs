@@ -226,23 +226,126 @@ test('PR #248: dom-bus integration, MutationObserver fallback, and destroy clean
 
   guardBus.sync();
   assert.equal(bar.style.clipPath, 'inset(20px 0px 0px 0px)');
+  assert.equal(env.moCalls.length, 1);
+  assert.deepEqual(env.moCalls[0].observed, [
+    { target: bar, config: { attributes: true, attributeFilter: ['style', 'data-testid', 'class'] } },
+  ]);
   guardBus.destroy();
   assert.equal(unsubCalled, true);
+  assert.equal(env.moCalls[0].disconnected, true);
   assert.equal(bar.style.clipPath, '');
   assert.equal(bar.hasAttribute('data-ag-sb-clip'), false);
   assert.equal(env.docListeners.get('scroll')?.size ?? 0, 0);
   assert.equal(env.winListeners.get('resize')?.size ?? 0, 0);
 
   // Fallback MutationObserver without domBus
-  const guardMo = clipMod.createOverlayScrollbarClipGuard({ doc: env.doc, win: env.win, useDomBus: false });
+  const moEnv = makeEnv({ disableEfp: true });
+  moEnv.addVp({ left: 0, top: 40, right: 300, bottom: 300, width: 300, height: 260 });
+  const moBar = moEnv.addFixedBar({ left: 292, top: 20, right: 300, bottom: 250, width: 8, height: 230 });
+  const guardMo = clipMod.createOverlayScrollbarClipGuard({ doc: moEnv.doc, win: moEnv.win, useDomBus: false });
   assert.equal(guardMo.getStats().usingDomBus, false);
-  assert.equal(env.moCalls.length, 1);
-  assert.deepEqual(env.moCalls[0].observed[0].config, { childList: true });
+  assert.equal(moEnv.moCalls.length, 1);
+  assert.deepEqual(moEnv.moCalls[0].observed[0].config, { childList: true });
   guardMo.sync();
-  assert.equal(bar.style.clipPath, 'inset(20px 0px 0px 0px)');
+  assert.equal(moEnv.moCalls.length, 1);
+  assert.deepEqual(moEnv.moCalls[0].observed[1], {
+    target: moBar,
+    config: { attributes: true, attributeFilter: ['style', 'data-testid', 'class'] },
+  });
+  assert.equal(moBar.style.clipPath, 'inset(20px 0px 0px 0px)');
   guardMo.destroy();
-  assert.equal(env.moCalls[0].disconnected, true);
+  assert.equal(moEnv.moCalls[0].disconnected, true);
+  assert.equal(moBar.style.clipPath, '');
+});
+
+test('PR #248: dom-bus attribute MO recomputes clipPath on style/class changes and handles edge cases', () => {
+  const env = makeEnv({ disableEfp: true });
+  let pendingRaf = null;
+  let cancelledRafId = 0;
+  env.win.requestAnimationFrame = (fn) => { pendingRaf = fn; return 77; };
+  env.win.cancelAnimationFrame = (id) => { cancelledRafId = id; };
+
+  env.addVp({ left: 0, top: 40, right: 300, bottom: 300, width: 300, height: 260 });
+  const bar = env.addFixedBar({ left: 292, top: 20, right: 300, bottom: 250, width: 8, height: 230 });
+  const disconnectedBar = env.addFixedBar(
+    { left: 292, top: 20, right: 300, bottom: 250, width: 8, height: 230 },
+    { isConnected: false },
+  );
+
+  let unsubCalled = false;
+  const domBus = {
+    subscribe: () => () => { unsubCalled = true; },
+  };
+
+  const guardBus = clipMod.createOverlayScrollbarClipGuard({ doc: env.doc, win: env.win, domBus });
+  assert.equal(guardBus.getStats().usingDomBus, true);
+  assert.equal(env.moCalls.length, 0);
+
+  guardBus.sync();
+  assert.equal(env.moCalls.length, 1);
+  const attrMo = env.moCalls[0];
+  assert.deepEqual(attrMo.observed, [
+    { target: bar, config: { attributes: true, attributeFilter: ['style', 'data-testid', 'class'] } },
+  ]);
+  assert.equal(bar.style.clipPath, 'inset(20px 0px 0px 0px)');
+  assert.ok(!attrMo.observed.some((entry) => entry.target === disconnectedBar));
+
+  // Re-syncing must not re-observe an already-watched bar or create extra MOs
+  guardBus.sync();
+  assert.equal(env.moCalls.length, 1);
+  assert.equal(attrMo.observed.length, 1);
+
+  // Style change triggers attribute MO callback -> recomputes clipPath via rAF
+  bar.setRect({ left: 292, top: 10, right: 300, bottom: 320, width: 8, height: 310 });
+  attrMo.trigger([{ type: 'attributes', target: bar, attributeName: 'style' }]);
+  assert.equal(typeof pendingRaf, 'function');
+  const styleRaf = pendingRaf;
+  pendingRaf = null;
+  styleRaf();
+  assert.equal(bar.style.clipPath, 'inset(30px 0px 20px 0px)');
+
+  // Class change removing 'fixed' clears clipPath; re-adding 'fixed' restores clipping
+  bar.classList.remove('fixed');
+  attrMo.trigger([{ type: 'attributes', target: bar, attributeName: 'class' }]);
+  const classOffRaf = pendingRaf;
+  pendingRaf = null;
+  classOffRaf();
   assert.equal(bar.style.clipPath, '');
+  assert.equal(bar.hasAttribute('data-ag-sb-clip'), false);
+
+  bar.classList.add('fixed');
+  attrMo.trigger([{ type: 'attributes', target: bar, attributeName: 'class' }]);
+  const classOnRaf = pendingRaf;
+  pendingRaf = null;
+  classOnRaf();
+  assert.equal(bar.style.clipPath, 'inset(30px 0px 20px 0px)');
+
+  // Schedule a pending rAF, then destroy before it fires -> cancel + short-circuit
+  attrMo.trigger([{ type: 'attributes', target: bar, attributeName: 'style' }]);
+  const staleRaf = pendingRaf;
+  pendingRaf = null;
+  guardBus.destroy();
+  assert.equal(unsubCalled, true);
+  assert.equal(cancelledRafId, 77);
+  assert.equal(attrMo.disconnected, true);
+  assert.equal(bar.style.clipPath, '');
+
+  // Stale rAF or late MO callback after destroy must no-op
+  staleRaf();
+  attrMo.trigger([{ type: 'attributes', target: bar, attributeName: 'style' }]);
+  assert.equal(bar.style.clipPath, '');
+  assert.equal(bar.hasAttribute('data-ag-sb-clip'), false);
+
+  // Environment without MutationObserver safely skips observer creation
+  const noMoEnv = makeEnv({ disableEfp: true });
+  noMoEnv.win.MutationObserver = undefined;
+  noMoEnv.addVp({ left: 0, top: 40, right: 300, bottom: 300, width: 300, height: 260 });
+  const noMoBar = noMoEnv.addFixedBar({ left: 292, top: 20, right: 300, bottom: 250, width: 8, height: 230 });
+  const guardNoMo = clipMod.createOverlayScrollbarClipGuard({ doc: noMoEnv.doc, win: noMoEnv.win, domBus });
+  assert.equal(guardNoMo.sync().clippedScrollbars, 1);
+  assert.equal(noMoBar.style.clipPath, 'inset(20px 0px 0px 0px)');
+  guardNoMo.destroy();
+  assert.equal(noMoBar.style.clipPath, '');
 });
 
 test('PR #248: Ch15 workbenchEnhancer budget <= 57344 B, off=0 B, and wrapper controller hooks', () => {
@@ -288,4 +391,78 @@ test('PR #248: Ch15 workbenchEnhancer budget <= 57344 B, off=0 B, and wrapper co
   assert.equal(ctl.destroy(), 'destroyed');
   assert.equal(origDestroyCount, 1);
   assert.equal(sandbox.__agPrismScrollbarClip.__activeGuard, null);
+});
+
+test('P1-1: Chromium CSSOM clipPath shorthand folding triggers 0 redundant style writes and 0 self-retrigger loops', () => {
+  const env = makeEnv({ disableEfp: true });
+  let pendingRafs = 0;
+  env.win.requestAnimationFrame = () => { pendingRafs += 1; return pendingRafs; };
+
+  const vp = env.addVp({ left: 0, top: 44.5, right: 300, bottom: 45.2, width: 300, height: 0.7 });
+  const bar = env.addFixedBar({ left: 292, top: 40, right: 300, bottom: 48, width: 8, height: 8 });
+
+  // Simulate Chromium CSSOM normalizing 'inset(100% 0 0 0)' -> 'inset(100% 0px 0px)' and 'inset(20px 0px 0px 0px)' -> 'inset(20px 0px 0px)'
+  let styleWrites = 0;
+  let attrWrites = 0;
+  let queuedAttrRecords = [];
+  let clipBacking = '';
+  Object.defineProperty(bar.style, 'clipPath', {
+    configurable: true,
+    enumerable: true,
+    get() { return clipBacking; },
+    set(val) {
+      styleWrites += 1;
+      clipBacking = String(val || '').replace('inset(100% 0 0 0)', 'inset(100% 0px 0px)').replace('inset(20px 0px 0px 0px)', 'inset(20px 0px 0px)');
+      if (env.moCalls[0]) {
+        queuedAttrRecords.push({ type: 'attributes', target: bar, attributeName: 'style' });
+      }
+    },
+  });
+  const origSetAttr = bar.setAttribute.bind(bar);
+  bar.setAttribute = (k, v) => {
+    if (k === 'data-ag-sb-clip') attrWrites += 1;
+    return origSetAttr(k, v);
+  };
+
+  // Augment MockMO with takeRecords()
+  const OrigMO = env.win.MutationObserver;
+  env.win.MutationObserver = class MockMOWithTake extends OrigMO {
+    takeRecords() {
+      const out = queuedAttrRecords;
+      queuedAttrRecords = [];
+      return out;
+    }
+  };
+
+  const domBus = { subscribe: () => () => {} };
+  const guard = clipMod.createOverlayScrollbarClipGuard({ doc: env.doc, win: env.win, domBus });
+
+  // 1st sync writes 'inset(100% 0 0 0)' (normalized by CSSOM to 'inset(100% 0px 0px)') and drains self-records
+  assert.equal(guard.sync().clippedScrollbars, 1);
+  assert.equal(bar.style.clipPath, 'inset(100% 0px 0px)');
+  assert.equal(styleWrites, 1);
+  assert.equal(attrWrites, 1);
+  assert.equal(queuedAttrRecords.length, 0);
+  assert.equal(pendingRafs, 0);
+
+  // 2nd sync must NOT re-write style or setAttribute despite CSSOM normalized string !== 'inset(100% 0 0 0)'
+  assert.equal(guard.sync().clippedScrollbars, 1);
+  assert.equal(styleWrites, 1);
+  assert.equal(attrWrites, 1);
+  assert.equal(pendingRafs, 0);
+
+  // Changing geometry to 4-value 'inset(20px 0px 0px 0px)' -> CSSOM 'inset(20px 0px 0px)' updates once and settles
+  vp.setRect({ left: 0, top: 40, right: 300, bottom: 300, width: 300, height: 260 });
+  bar.setRect({ left: 292, top: 20, right: 300, bottom: 250, width: 8, height: 230 });
+  assert.equal(guard.sync().clippedScrollbars, 1);
+  assert.equal(bar.style.clipPath, 'inset(20px 0px 0px)');
+  assert.equal(styleWrites, 2);
+  assert.equal(attrWrites, 1);
+  assert.equal(queuedAttrRecords.length, 0);
+
+  assert.equal(guard.sync().clippedScrollbars, 1);
+  assert.equal(styleWrites, 2);
+  assert.equal(pendingRafs, 0);
+
+  guard.destroy();
 });

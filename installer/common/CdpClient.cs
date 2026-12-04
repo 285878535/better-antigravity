@@ -940,7 +940,7 @@ namespace AgyClaudeStyle
             return "r:" + string.Join(",", parts.ToArray()) + (minis ? "+m" : "");
         }
 
-        private static bool TryGetSchemaInteger(object value, out long intVal)
+        public static bool TryGetSchemaInteger(object value, out long intVal)
         {
             intVal = 0L;
             if (value is int) { intVal = (int)value; return true; }
@@ -959,14 +959,24 @@ namespace AgyClaudeStyle
             return false;
         }
 
-        private static string SanitizeCustomFont(object value)
-        {
-            string s = value as string;
+        private static string SanitizeCustomFont(object v) {
+            string s = v as string;
             if (s == null) return "";
-            string cleaned = s.Replace("\0", "").Replace("\r", "").Replace("\n", "");
-            return cleaned.Length > 160 ? cleaned.Substring(0, 160) : cleaned;
+            string c = s.Replace("\0", "").Replace("\r", "").Replace("\n", "");
+            return c.Length > 160 ? c.Substring(0, 160) : c;
         }
-
+        private static string NormalizeListStr(object v) {
+            if (v is string) return SanitizeCustomFont(v);
+            List<object> a = v as List<object>;
+            if (a == null) return "";
+            List<string> p = new List<string>(a.Count);
+            foreach (object x in a) {
+                if (x == null || (x is bool && !(bool)x) || (x is long && (long)x == 0L) || (x is int && (int)x == 0) || (x is double && (double)x == 0.0)) continue;
+                string t = Convert.ToString(x, CultureInfo.InvariantCulture).Trim().ToLowerInvariant();
+                if (t.Length > 0) p.Add(t);
+            }
+            return SanitizeCustomFont(string.Join(",", p.ToArray()));
+        }
         public static bool IsValidThemeId(string s) {
             if (string.IsNullOrEmpty(s) || s.Length > 64) return false;
             for (int i = 0; i < s.Length; i++) {
@@ -976,16 +986,30 @@ namespace AgyClaudeStyle
             }
             return true;
         }
-        public static string NormalizeHiddenDockTabs(string raw) {
-            if (raw == null || raw.Length > 64 || raw.IndexOfAny(new char[] { '\0', '\r', '\n' }) >= 0) return null;
-            string t = raw.Trim();
-            if (t.Length == 0) return "";
+        public static string NormalizeHiddenDockTabs(object raw) {
+            char[] bad = new char[] { '\0', '\r', '\n' };
+            List<string> parts = new List<string>();
+            if (raw is List<object>) {
+                List<object> a = (List<object>)raw;
+                if (a.Count > 16) return null;
+                foreach (object x in a) {
+                    string s = x as string;
+                    if (s == null || s.Length > 64 || s.IndexOfAny(bad) >= 0) return null;
+                    parts.Add(s);
+                }
+            } else if (raw is string) {
+                string s = (string)raw;
+                if (s.Length > 64 || s.IndexOfAny(bad) >= 0) return null;
+                string t = s.Trim();
+                if (t.Length == 0) return "";
+                parts.AddRange(t.Split(','));
+            } else return null;
+            if (parts.Count == 0) return "";
             string[] order = new string[] { "wallpaper", "mascot", "ai" };
             bool[] seen = new bool[3];
-            foreach (string p in t.Split(',')) {
-                string tok = p.Trim();
-                int idx = Array.IndexOf(order, tok);
-                if (tok.Length == 0 || idx < 0) return null;
+            foreach (string p in parts) {
+                int idx = Array.IndexOf(order, p.Trim());
+                if (idx < 0) return null;
                 seen[idx] = true;
             }
             List<string> o = new List<string>(3);
@@ -1034,108 +1058,53 @@ namespace AgyClaudeStyle
             return s != null && (string.Equals(s, "on", StringComparison.OrdinalIgnoreCase) || string.Equals(s, "true", StringComparison.OrdinalIgnoreCase));
         }
 
-        public static Dictionary<string, object> ReconcileConfigAliases(Dictionary<string, object> raw)
-        {
-            Dictionary<string, object> res = raw != null
-                ? new Dictionary<string, object>(raw, StringComparer.Ordinal)
-                : new Dictionary<string, object>(StringComparer.Ordinal);
-            object featObj;
-            if (res.TryGetValue("features", out featObj) && featObj is Dictionary<string, object>) {
-                Dictionary<string, object> featCopy = new Dictionary<string, object>((Dictionary<string, object>)featObj, StringComparer.Ordinal);
-                object wpObj;
-                if (featCopy.TryGetValue("wallpaper", out wpObj) && wpObj is string) {
-                    string ws = ((string)wpObj).Trim().ToLowerInvariant();
-                    if (ws == "on" || ws == "true") featCopy["wallpaper"] = true;
-                    else if (ws == "off" || ws == "false") featCopy["wallpaper"] = false;
+        public static Dictionary<string, object> ReconcileConfigAliases(Dictionary<string, object> raw) {
+            Dictionary<string, object> res = raw != null ? new Dictionary<string, object>(raw, StringComparer.Ordinal) : new Dictionary<string, object>(StringComparer.Ordinal);
+            object o;
+            if (res.TryGetValue("features", out o) && o is Dictionary<string, object>) {
+                Dictionary<string, object> fc = new Dictionary<string, object>((Dictionary<string, object>)o, StringComparer.Ordinal);
+                object wp;
+                if (fc.TryGetValue("wallpaper", out wp) && wp is string) {
+                    string ws = ((string)wp).Trim().ToLowerInvariant();
+                    if (ws == "on" || ws == "true") fc["wallpaper"] = true;
+                    else if (ws == "off" || ws == "false") fc["wallpaper"] = false;
                 }
-                res["features"] = featCopy;
+                res["features"] = fc;
             }
-            if (res.ContainsKey("language")) res["lang"] = res["language"];
-            else if (res.ContainsKey("lang")) res["language"] = res["lang"];
-
-            object langObj;
-            if (res.TryGetValue("language", out langObj) && langObj is string)
-            {
-                string lowLang = ((string)langObj).Trim().ToLowerInvariant().Replace('_', '-');
-                if (lowLang == "yue" || lowLang.StartsWith("yue-", StringComparison.Ordinal) || lowLang == "zh-yue" || lowLang.IndexOf("cantonese", StringComparison.Ordinal) >= 0)
-                {
-                    res["language"] = "zh-CN";
-                    res["lang"] = "zh-CN";
-                }
+            if (res.ContainsKey("language")) res["lang"] = res["language"]; else if (res.ContainsKey("lang")) res["language"] = res["lang"];
+            if (res.TryGetValue("language", out o) && o is string) {
+                string ll = ((string)o).Trim().ToLowerInvariant().Replace('_', '-');
+                if (ll == "yue" || ll.StartsWith("yue-", StringComparison.Ordinal) || ll == "zh-yue" || ll.IndexOf("cantonese", StringComparison.Ordinal) >= 0) { res["language"] = "zh-CN"; res["lang"] = "zh-CN"; }
             }
-
-            if (res.ContainsKey("homeLayout")) res["homeMode"] = res["homeLayout"];
-            else if (res.ContainsKey("homeMode")) res["homeLayout"] = res["homeMode"];
-
-            if (res.ContainsKey("homeRipple") || res.ContainsKey("ripple"))
-            {
-                bool on = res.ContainsKey("homeRipple") ? ToBoolOnOff(res["homeRipple"]) : ToBoolOnOff(res["ripple"]);
-                res["homeRipple"] = on;
-                res["ripple"] = on ? "on" : "off";
+            if (res.ContainsKey("homeLayout")) res["homeMode"] = res["homeLayout"]; else if (res.ContainsKey("homeMode")) res["homeLayout"] = res["homeMode"];
+            foreach (string[] bp in new string[][]{new string[]{"homeRipple","ripple"},new string[]{"composerRestyle","composer"},new string[]{"sidebarRestyle","sidebar"}}) {
+                if (res.ContainsKey(bp[0]) || res.ContainsKey(bp[1])) { bool on = ToBoolOnOff(res.ContainsKey(bp[0]) ? res[bp[0]] : res[bp[1]]); res[bp[0]] = on; res[bp[1]] = on ? "on" : "off"; }
             }
-            if (res.ContainsKey("composerRestyle") || res.ContainsKey("composer"))
-            {
-                bool on = res.ContainsKey("composerRestyle") ? ToBoolOnOff(res["composerRestyle"]) : ToBoolOnOff(res["composer"]);
-                res["composerRestyle"] = on;
-                res["composer"] = on ? "on" : "off";
+            if (res.ContainsKey("placeholderStyle")) res["promptStyle"] = res["placeholderStyle"]; else if (res.ContainsKey("promptStyle")) res["placeholderStyle"] = res["promptStyle"];
+            if (res.TryGetValue("convRipple", out o)) {
+                if (o is bool) res["convRipple"] = (bool)o ? "medium" : "off";
+                else if (o is string) { string lc = ((string)o).Trim().ToLowerInvariant(); if (lc == "on" || lc == "true") res["convRipple"] = "medium"; else if (lc == "off" || lc == "false") res["convRipple"] = "off"; else if (lc == "subtle" || lc == "medium" || lc == "full") res["convRipple"] = lc; }
             }
-            if (res.ContainsKey("placeholderStyle")) res["promptStyle"] = res["placeholderStyle"];
-            else if (res.ContainsKey("promptStyle")) res["placeholderStyle"] = res["promptStyle"];
-
-            if (res.ContainsKey("sidebarRestyle") || res.ContainsKey("sidebar"))
-            {
-                bool on = res.ContainsKey("sidebarRestyle") ? ToBoolOnOff(res["sidebarRestyle"]) : ToBoolOnOff(res["sidebar"]);
-                res["sidebarRestyle"] = on;
-                res["sidebar"] = on ? "on" : "off";
+            if (res.TryGetValue("periodicModelPicker", out o)) {
+                if (o is bool) res["periodicModelPicker"] = (bool)o ? "standard" : "off";
+                else if (o is string) { string lp = ((string)o).Trim().ToLowerInvariant(); if (lp == "on" || lp == "true" || lp == "2d" || lp == "lowpower" || lp == "standard") res["periodicModelPicker"] = "standard"; else if (lp == "3d" || lp == "keyboard3d") res["periodicModelPicker"] = "keyboard3d"; else if (lp == "off" || lp == "false") res["periodicModelPicker"] = "off"; }
             }
-            object cr;
-            if (res.TryGetValue("convRipple", out cr))
-            {
-                if (cr is bool) res["convRipple"] = (bool)cr ? "medium" : "off";
-                else if (cr is string) { string lc = ((string)cr).Trim().ToLowerInvariant(); if (lc == "on" || lc == "true") res["convRipple"] = "medium"; else if (lc == "off" || lc == "false") res["convRipple"] = "off"; else if (lc == "subtle" || lc == "medium" || lc == "full") res["convRipple"] = lc; }
-            }
-            object pp;
-            if (res.TryGetValue("periodicModelPicker", out pp))
-            {
-                if (pp is bool) res["periodicModelPicker"] = (bool)pp ? "standard" : "off";
-                else if (pp is string) { string lp = ((string)pp).Trim().ToLowerInvariant(); if (lp == "on" || lp == "true" || lp == "2d" || lp == "lowpower" || lp == "standard") res["periodicModelPicker"] = "standard"; else if (lp == "3d" || lp == "keyboard3d") res["periodicModelPicker"] = "keyboard3d"; else if (lp == "off" || lp == "false") res["periodicModelPicker"] = "off"; }
-            }
-            for (int i = 0; i < StrictOnBoolKeys.Length; i++) { object sv; if (res.TryGetValue(StrictOnBoolKeys[i], out sv) && (sv is bool || sv is string)) res[StrictOnBoolKeys[i]] = ToStrictOnBool(sv); }
-            for (int i = 0; i < NotOffBoolKeys.Length; i++) { object sv; if (res.TryGetValue(NotOffBoolKeys[i], out sv) && (sv is bool || sv is string)) res[NotOffBoolKeys[i]] = ToBoolOnOff(sv); }
-            for (int i = 0; i < BoolToOnOffKeys.Length; i++) { object bv; if (res.TryGetValue(BoolToOnOffKeys[i], out bv) && bv is bool) res[BoolToOnOffKeys[i]] = (bool)bv ? "on" : "off"; }
-            object palVal;
-            if (res.TryGetValue("palette", out palVal) && string.Equals(palVal as string, "claude", StringComparison.Ordinal))
-            {
-                res["palette"] = "warm";
-            }
-            object perfVal;
-            if (res.TryGetValue("performanceMode", out perfVal) && perfVal is string)
-            {
-                string ps = (string)perfVal;
-                if (ps == "auto") res["performanceMode"] = "balanced";
-                else if (ps == "eco") res["performanceMode"] = "performance";
-            }
-            object mascotVal;
-            if (res.TryGetValue("mascot", out mascotVal) && mascotVal is string)
-            {
-                string ms = (string)mascotVal;
-                if (string.Equals(ms, "dual", StringComparison.Ordinal))
-                {
-                    res["mascot"] = "crab";
-                }
-                else
-                {
-                    string normMascot = NormalizeMascotConfigValue(ms);
-                    if (normMascot != null) res["mascot"] = normMascot;
-                }
+            for (int i = 0; i < StrictOnBoolKeys.Length; i++) if (res.TryGetValue(StrictOnBoolKeys[i], out o) && (o is bool || o is string)) res[StrictOnBoolKeys[i]] = ToStrictOnBool(o);
+            for (int i = 0; i < NotOffBoolKeys.Length; i++) if (res.TryGetValue(NotOffBoolKeys[i], out o) && (o is bool || o is string)) res[NotOffBoolKeys[i]] = ToBoolOnOff(o);
+            for (int i = 0; i < BoolToOnOffKeys.Length; i++) if (res.TryGetValue(BoolToOnOffKeys[i], out o) && o is bool) res[BoolToOnOffKeys[i]] = (bool)o ? "on" : "off";
+            if (res.TryGetValue("palette", out o) && string.Equals(o as string, "claude", StringComparison.Ordinal)) res["palette"] = "warm";
+            if (res.TryGetValue("performanceMode", out o) && o is string) { string ps = (string)o; if (ps == "auto") res["performanceMode"] = "balanced"; else if (ps == "eco") res["performanceMode"] = "performance"; }
+            if (res.TryGetValue("mascot", out o) && o is string) {
+                string ms = (string)o;
+                if (string.Equals(ms, "dual", StringComparison.Ordinal)) res["mascot"] = "crab";
+                else { string nm = NormalizeMascotConfigValue(ms); if (nm != null) res["mascot"] = nm; }
             }
             foreach (string fk in new string[]{"chatFontCustom","codeFontCustom","uiFontCustom","terminalFontCustom"}) if (res.ContainsKey(fk)) res[fk] = SanitizeCustomFont(res[fk]);
-            object htObj; string normTabs;
-            if (res.TryGetValue("hiddenDockTabs", out htObj) && htObj is string && (normTabs = NormalizeHiddenDockTabs((string)htObj)) != null) res["hiddenDockTabs"] = normTabs;
-            object pollObj; long pollInt;
-            if (res.TryGetValue("pollIntervalMs", out pollObj) && TryGetSchemaInteger(pollObj, out pollInt)) res["pollIntervalMs"] = pollInt;
-            object cvObj; long cvInt;
-            if (res.TryGetValue("configVersion", out cvObj) && TryGetSchemaInteger(cvObj, out cvInt)) res["configVersion"] = cvInt;
+            foreach (string lk in new string[]{"telemetryMetrics","telemetryCardOrder"}) if (res.ContainsKey(lk)) res[lk] = NormalizeListStr(res[lk]);
+            string nt; if (res.TryGetValue("hiddenDockTabs", out o) && (nt = NormalizeHiddenDockTabs(o)) != null) res["hiddenDockTabs"] = nt;
+            long iv;
+            if (res.TryGetValue("pollIntervalMs", out o) && TryGetSchemaInteger(o, out iv)) res["pollIntervalMs"] = iv;
+            if (res.TryGetValue("configVersion", out o) && TryGetSchemaInteger(o, out iv)) res["configVersion"] = iv;
             return res;
         }
 
@@ -1215,7 +1184,7 @@ namespace AgyClaudeStyle
             if (key == "features") { Dictionary<string, object> normFeat; return TryNormalizeFeaturesValue(value, out normFeat); }
             if (key == "mascot") return value is string && NormalizeMascotConfigValue((string)value) != null;
             if (key == "themeId") return value is string && IsValidThemeId((string)value);
-            if (key == "hiddenDockTabs") return value is string && NormalizeHiddenDockTabs((string)value) != null;
+            if (key == "hiddenDockTabs") return NormalizeHiddenDockTabs(value) != null;
             if (key == "pollIntervalMs") { long iv; return TryGetSchemaInteger(value, out iv) && iv >= 500L && iv <= 60000L; }
             if (key == "configVersion") { long iv; return TryGetSchemaInteger(value, out iv) && iv >= 1L && iv <= 10L; }
             if (key == "autoPromptCdpRelaunch" || key == "autoRelaunchOnBareLaunch") return value is bool;
@@ -2573,7 +2542,6 @@ namespace AgyClaudeStyle
                 psi.WorkingDirectory = Path.GetDirectoryName(mainMjs);
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
-                psi.WindowStyle = ProcessWindowStyle.Hidden;
                 if (useElectronAsNode)
                 {
                     psi.EnvironmentVariables["ELECTRON_RUN_AS_NODE"] = "1";
@@ -3547,7 +3515,7 @@ namespace AgyClaudeStyle
             return sb.ToString();
         }
 
-        public static string BuildConfigRefreshExpression(string baseDir, PluginManifest manifest)
+        public static string BuildConfigRefreshExpression(string baseDir, PluginManifest manifest, long ackEpoch = 0)
         {
             Dictionary<string, object> nextCfg = new Dictionary<string, object>(ReadConfig(baseDir, manifest), StringComparer.Ordinal);
             string codeHash = "";
@@ -3555,6 +3523,7 @@ namespace AgyClaudeStyle
             nextCfg["binding"] = manifest.SettingBinding;
             if (!string.IsNullOrEmpty(codeHash)) nextCfg["codeHash"] = codeHash;
             nextCfg["__fromFile"] = true;
+            if (ackEpoch > 0) nextCfg["__ackEpoch"] = ackEpoch;
             int pmAuto = ResolvePerfModeAutoTag(baseDir);
             if (pmAuto > 0) nextCfg["__pmAuto"] = pmAuto;
             string cfgJson = MiniJson.Stringify(nextCfg, false);

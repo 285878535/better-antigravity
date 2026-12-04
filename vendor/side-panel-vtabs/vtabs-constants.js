@@ -166,6 +166,7 @@
         if (res && Object.prototype.hasOwnProperty.call(VTABS_I18N, res)) return res;
       }
       if (/^zh-(?:tw|hant|hk|mo)/.test(low) || low === 'tw' || low === 'hant') return 'zh-TW';
+      if (low === 'yue' || low.startsWith('yue-') || low === 'zh-yue' || low.includes('cantonese')) return 'zh-CN';
       if (low === 'zh' || low.startsWith('zh-')) return 'zh-CN';
       if (low === 'ja' || low.startsWith('ja-') || low === 'jp' || low === 'japanese') return 'ja';
       if (low === 'ko' || low.startsWith('ko-') || low === 'kr' || low === 'korean') return 'ko';

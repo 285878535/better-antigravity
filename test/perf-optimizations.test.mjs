@@ -1500,9 +1500,6 @@ test('perf guard 20: Host Turbo alert.css dedup+restore, async img, hidden sidec
   fireBlurTimers();
   assert.equal(html.getAttribute('data-ag-cs-win-blur'), '1', 're-armed blur timer must return unfocused window to low-power pause');
 
-  // Verify initial-blur boot: if window is already unfocused on mount, onWinBlur arms automatically
-  assert.ok(uiSrc.includes("if (typeof document.hasFocus === 'function' && !document.hasFocus()) onWinBlur();"), 'startLifecycle must arm blur timer when mounted while already unfocused');
-
   // Verify destroy() restores 100% of deduped styles and removes singleton & blur listeners
   hasFocusVal = false;
   win.dispatch('blur');
@@ -1518,6 +1515,20 @@ test('perf guard 20: Host Turbo alert.css dedup+restore, async img, hidden sidec
   assert.equal(html.hasAttribute('data-ag-cs-win-blur'), false, 'destroy() must remove data-ag-cs-win-blur');
   assert.equal((winListeners.get('blur') || new Set()).size, 0, 'destroy() must unbind window blur listener');
   assert.equal((winListeners.get('focus') || new Set()).size, 0, 'destroy() must unbind window focus listener');
+
+  // Verify initial-blur boot: if window is already unfocused on mount, startLifecycle arms blur timer automatically
+  assert.match(uiSrc, /\bhasFoc\s*=\s*\(\)\s*=>\s*!isFn\(D\.hasFocus\)\s*\|\|\s*D\.hasFocus\(\)/, 'hasFoc helper must safely guard document.hasFocus');
+  assert.match(uiSrc, /if\s*\(\s*!hasFoc\(\)\s*\)\s*onWinBlur\(\)/, 'startLifecycle must guard initial unfocused state via hasFoc()');
+  hasFocusVal = false;
+  timers.clear();
+  delete win.__agPrism;
+  delete win.__agClaudeStyle;
+  sbUi.__agCsUiMain({ codeHash: 'test-blur-boot' });
+  assert.equal([...timers.values()].filter((t) => t.ms === 1200).length, 1, 'startLifecycle must arm 1200ms blur timer when mounted while already unfocused');
+  assert.equal(fireBlurTimers(), 1);
+  assert.equal(html.getAttribute('data-ag-cs-win-blur'), '1', 'initial unfocused mount must set data-ag-cs-win-blur="1" after 1200ms debounce');
+  win.__agPrism.destroy();
+  assert.equal(html.hasAttribute('data-ag-cs-win-blur'), false, 'destroy() after initial-blur boot must remove data-ag-cs-win-blur');
 
   // 4) T3: Hidden 0x0 sidecar iframe skips theme sampling & postMessage, then hydrates immediately on ResizeObserver reveal
   let roCallback = null;

@@ -22,6 +22,7 @@ import { attachStudioMetaToResult } from '../src/daemon/wallpaper-theme-rpc.mjs'
 import { WallpaperStudioServer, executeWallpaperRpc } from '../src/daemon/wallpaper-studio-server.mjs';
 import { createWallpaperService } from '../vendor/wallpaper/wallpaper-service.mjs';
 import { clearAiModuleApiKeys } from '../src/daemon/module-lifecycle-service.mjs';
+import { getResetPreferenceKeys } from '../src/daemon/prism-dock-reset.mjs';
 import { writeFileAtomicSync } from '../src/daemon/fs-atomic.mjs';
 
 const require = createRequire(import.meta.url);
@@ -29,6 +30,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const cdp = require(path.join(ROOT, 'cdp.js'));
 const settingsPanel = require(path.join(ROOT, 'settings-panel.js'));
 const i18nLocales = require(path.join(ROOT, 'i18n-locales.js'));
+const { CHANNEL_STATIC_SPECS } = require(path.join(ROOT, 'src/channels/registry.cjs'));
 
 const CANONICAL_9_LOCALES = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr'];
 const NON_CJK_LOCALES = ['en', 'ko', 'es', 'fr', 'de', 'tr'];
@@ -1593,6 +1595,17 @@ test('Wave A+B wiring: Dock custom-css-* actions, PROMPT_ENHANCER_BINDING routin
     for (const id of ['customAssets', 'sidePanelVtabs', 'contextGuard', 'mascotBond', 'promptEnhancer']) {
       assert.equal(channelIds.has(id), true, `module-overhead missing channel ${id}`);
     }
+    // visualAccents belongs to the appearance module (home studio channel family)
+    const appearanceModule = ov.modules.find((m) => m.id === 'appearance');
+    assert.ok(appearanceModule, 'module-overhead must expose the appearance module');
+    assert.equal(appearanceModule.channels.some((c) => c.id === 'visualAccents'), true, 'appearance module must include visualAccents');
+    assert.equal(channelIds.has('visualAccents'), true, 'module-overhead channelIds must include visualAccents');
+    // Every statically registered channel must be owned by exactly one module (no orphan channels)
+    const coveredIds = ov.modules.flatMap((m) => m.channels.map((c) => c.id));
+    assert.equal(coveredIds.length, new Set(coveredIds).size, 'each channel must belong to exactly one module');
+    for (const spec of CHANNEL_STATIC_SPECS) {
+      assert.equal(channelIds.has(spec.id), true, `module-overhead missing CHANNEL_STATIC_SPECS channel ${spec.id}`);
+    }
 
     // 3) llm-save-profile + llm-save-bindings with promptEnhancer invokes services.reloadLlmConfig()
     let reloadLlmCalls = 0;
@@ -1761,4 +1774,68 @@ test('P0-B2 & P2-B11: llm-validate-and-save forwards clearStaleOverrides and wit
   assert.equal(richErr.code, 'http_502');
   assert.ok(richErr.humanError.why.includes('HTTP 502: Bad Gateway upstream'));
   assert.equal(richErr.error, 'HTTP 502: Bad Gateway upstream');
+});
+
+test('getResetPreferenceKeys dynamically matches non-sensitive CONFIG_SCHEMA/DEFAULT_CONFIG keys and config-reset/config-import round-trip cleanly', async (t) => {
+  const dir = makeTempDir('ag-prism-reset-keys-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  // 1) Reset keys are derived from CONFIG_SCHEMA ∩ DEFAULT_CONFIG, excluding sensitive keys — never a stale hardcoded list
+  const SENSITIVE_KEY_RE = /(?:key|token|secret|password|auth)/i;
+  const expectedResetKeys = Object.keys(cdp.CONFIG_SCHEMA).filter(
+    (key) => Object.hasOwn(cdp.DEFAULT_CONFIG, key)
+      && !SENSITIVE_KEY_RE.test(key)
+      && cdp.validateConfigEntry(key, cdp.DEFAULT_CONFIG[key])
+  );
+  const resetKeys = getResetPreferenceKeys();
+  assert.deepEqual(resetKeys, expectedResetKeys, 'getResetPreferenceKeys must track CONFIG_SCHEMA/DEFAULT_CONFIG dynamically');
+  assert.equal(resetKeys.some((key) => SENSITIVE_KEY_RE.test(key)), false, 'sensitive keys must never be resettable preferences');
+  // CONFIG_SCHEMA keys absent from DEFAULT_CONFIG cannot be reset (nothing to reset to)
+  for (const key of Object.keys(cdp.CONFIG_SCHEMA)) {
+    if (!Object.hasOwn(cdp.DEFAULT_CONFIG, key)) assert.equal(resetKeys.includes(key), false, `${key} must not be a reset key`);
+  }
+
+  // 2) config-reset applies every dynamic reset key back to defaults via prism-dock-actions
+  let currentCfg = { ...cdp.DEFAULT_CONFIG, palette: 'warm', mascot: 'off', homeGlow: false };
+  const cfgPath = path.join(dir, 'config.json');
+  const writeCfg = (cfg) => {
+    currentCfg = cfg;
+    fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+  };
+  writeCfg(currentCfg);
+  const ctx = {
+    baseDir: dir,
+    configDir: dir,
+    legacyConfigDir: dir,
+    readConfig: () => currentCfg,
+    writeConfig: (cfg) => writeCfg(cfg),
+    broadcastConfigRefresh: async () => {},
+  };
+
+  const resetRes = await executePrismDockAction('config-reset', {}, ctx);
+  assert.equal(resetRes.ok, true);
+  assert.deepEqual(resetRes.appliedKeys, resetKeys, 'config-reset must apply exactly the dynamic reset preference keys');
+  assert.equal(resetRes.config.palette, cdp.DEFAULT_CONFIG.palette);
+  assert.equal(resetRes.config.mascot, cdp.DEFAULT_CONFIG.mascot);
+  assert.equal(resetRes.config.homeGlow, cdp.DEFAULT_CONFIG.homeGlow);
+  assert.equal(currentCfg.palette, cdp.DEFAULT_CONFIG.palette);
+  assert.equal(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).mascot, cdp.DEFAULT_CONFIG.mascot);
+
+  // 3) config-import applies a partial non-sensitive patch and rejects sensitive/unknown keys
+  const imported = await executePrismDockAction('config-import', {
+    config: { palette: 'warm', mascot: 'off', hiddenDockTabs: 'wallpaper', apiKey: 'sk-should-not-land' },
+  }, ctx);
+  assert.equal(imported.ok, true);
+  assert.equal(imported.config.palette, 'warm');
+  assert.equal(imported.config.mascot, 'off');
+  assert.equal(imported.config.hiddenDockTabs, 'wallpaper');
+  assert.equal(imported.config.apiKey, undefined, 'sensitive keys must never be imported into config.json');
+  assert.equal(imported.rejectedKeys.includes('apiKey'), true);
+  assert.equal(imported.appliedKeys.includes('apiKey'), false);
+  assert.equal(imported.config.features.wallpaper, false, 'hiddenDockTabs=wallpaper must reconcile features.wallpaper');
+  const onDisk = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+  assert.equal(onDisk.palette, 'warm');
+  assert.equal(onDisk.mascot, 'off');
+  assert.equal(onDisk.hiddenDockTabs, 'wallpaper');
+  assert.equal(onDisk.apiKey, undefined);
 });

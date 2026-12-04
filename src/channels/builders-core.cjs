@@ -88,6 +88,13 @@ function createCoreChannelBuilders({ rootDir, pluginVersion, readConfig, bundleC
   // 第二通道独立注入：绝不挤占静态主包 680KiB 配额，支持服务端 serverMeta 热同步与 codeHash 快速跳过重挂载
   function buildOmniClientExpression(serverMeta = null, customClientSource = null, opts = null) {
     const resolvedOpts = opts || (customClientSource && typeof customClientSource === 'object' ? customClientSource : null);
+    const explicitCfg = resolvedOpts && resolvedOpts.config && typeof resolvedOpts.config === 'object'
+      ? resolvedOpts.config
+      : (serverMeta && typeof serverMeta === 'object' && ('omniModule' in serverMeta || 'configVersion' in serverMeta || 'features' in serverMeta) ? serverMeta : null);
+    if (explicitCfg) {
+      const normCfg = reconcileConfigAliases(explicitCfg);
+      if (normCfg.omniModule === 'off' || normCfg.omniModule === false) return '';
+    }
     let minCode = '';
     let codeHash = '';
     if (typeof customClientSource === 'string') {
@@ -280,9 +287,12 @@ ${CHANNEL_OMNI_SIDEBAR_HOST_GUARD}
   // 第三通道独立注入（Sidebar Studio）：绝不挤占静态主包 670KiB 配额，支持服务端 meta 热同步、codeHash 快速跳过与热启停卸载
   function buildSidebarStudioExpression(serverMeta = null, customClientSource = null, opts = null) {
     const resolvedOpts = opts || (customClientSource && typeof customClientSource === 'object' ? customClientSource : null);
-    const cfg = resolvedOpts && resolvedOpts.config && typeof resolvedOpts.config === 'object'
-      ? reconcileConfigAliases(resolvedOpts.config)
-      : readConfig();
+    const explicitCfg = resolvedOpts && resolvedOpts.config && typeof resolvedOpts.config === 'object'
+      ? resolvedOpts.config
+      : (serverMeta && typeof serverMeta === 'object' && ('sidebarStudio' in serverMeta || 'configVersion' in serverMeta || 'features' in serverMeta) ? serverMeta : null);
+    const normExplicitCfg = explicitCfg ? reconcileConfigAliases(explicitCfg) : null;
+    if (normExplicitCfg && normExplicitCfg.sidebarStudio !== 'on') return '';
+    const cfg = normExplicitCfg || readConfig();
     const targetLang = normalizeSidebarLocale9(cfg?.language || cfg?.lang || 'auto', detectSystemUiLocale);
     let minCode = '';
     let codeHash = '';

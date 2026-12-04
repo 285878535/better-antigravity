@@ -10,12 +10,15 @@ namespace ObsidianPrism.WgcBridge;
 /// </summary>
 internal sealed class WinEventWatcher : IDisposable
 {
+    private const uint WM_APP_REHOOK = 0x8001;
+
     private readonly object _sync = new();
     private readonly ManualResetEventSlim _started = new(false);
     private readonly ManualResetEventSlim _exited = new(false);
     private NativeInterop.WinEventDelegate? _hookCallback;
     private Thread? _staThread;
     private uint _staThreadId;
+    private uint _targetProcessId;
     private IntPtr _hookHandle;
     private volatile string _targetTitle;
     private IntPtr _lastObservedHwnd;
@@ -25,9 +28,10 @@ internal sealed class WinEventWatcher : IDisposable
 
     public event Action<IntPtr, uint>? TargetWindowObserved;
 
-    public WinEventWatcher(string targetTitle)
+    public WinEventWatcher(string targetTitle, uint targetProcessId = 0)
     {
         _targetTitle = targetTitle;
+        _targetProcessId = targetProcessId;
     }
 
     public void UpdateTargetTitle(string targetTitle)
@@ -35,6 +39,21 @@ internal sealed class WinEventWatcher : IDisposable
         if (!string.IsNullOrWhiteSpace(targetTitle))
         {
             _targetTitle = targetTitle.Trim();
+        }
+    }
+
+    public void UpdateTargetProcessId(uint processId)
+    {
+        uint tid;
+        lock (_sync)
+        {
+            if (_disposed || _targetProcessId == processId) return;
+            _targetProcessId = processId;
+            tid = _staThreadId;
+        }
+        if (tid != 0)
+        {
+            NativeInterop.PostThreadMessageW(tid, WM_APP_REHOOK, IntPtr.Zero, IntPtr.Zero);
         }
     }
 
@@ -93,36 +112,62 @@ internal sealed class WinEventWatcher : IDisposable
         return await tcs.Task.ConfigureAwait(false);
     }
 
+    private void ReinstallHookOnStaThread()
+    {
+        if (_hookHandle != IntPtr.Zero)
+        {
+            NativeInterop.UnhookWinEvent(_hookHandle);
+            _hookHandle = IntPtr.Zero;
+        }
+
+        uint targetPid;
+        lock (_sync)
+        {
+            if (_disposed) return;
+            targetPid = _targetProcessId;
+        }
+
+        if (_hookCallback is null) return;
+        var idProcess = targetPid > 0 ? targetPid : 0u;
+        _hookHandle = NativeInterop.SetWinEventHook(
+            NativeInterop.EVENT_OBJECT_CREATE,
+            NativeInterop.EVENT_OBJECT_SHOW,
+            IntPtr.Zero,
+            _hookCallback,
+            idProcess,
+            0,
+            NativeInterop.WINEVENT_OUTOFCONTEXT | NativeInterop.WINEVENT_SKIPOWNPROCESS);
+    }
+
     private void RunStaMessageLoop()
     {
         var coHr = NativeInterop.CoInitializeEx(IntPtr.Zero, NativeInterop.COINIT_APARTMENTTHREADED);
         var needUninit = coHr == 0 || coHr == 1;
-        _staThreadId = NativeInterop.GetCurrentThreadId();
         _hookCallback = OnWinEvent;
 
         try
         {
-            // 先显式强制创建 Win32 消息队列，保证随后 PostThreadMessageW(WM_QUIT) 与 SetWinEventHook 必成功
+            // 先显式强制创建 Win32 消息队列，再发布 _staThreadId，保证随后 PostThreadMessageW(WM_APP_REHOOK / WM_QUIT) 必成功
             NativeInterop.PeekMessageW(out _, IntPtr.Zero, 0, 0, NativeInterop.PM_NOREMOVE);
 
-            if (!_disposed)
+            var currentTid = NativeInterop.GetCurrentThreadId();
+            lock (_sync)
             {
-                _hookHandle = NativeInterop.SetWinEventHook(
-                    NativeInterop.EVENT_OBJECT_CREATE,
-                    NativeInterop.EVENT_OBJECT_SHOW,
-                    IntPtr.Zero,
-                    _hookCallback,
-                    0,
-                    0,
-                    NativeInterop.WINEVENT_OUTOFCONTEXT | NativeInterop.WINEVENT_SKIPOWNPROCESS);
+                _staThreadId = currentTid;
             }
 
+            ReinstallHookOnStaThread();
             _started.Set();
 
             while (!_disposed)
             {
                 var ret = NativeInterop.GetMessageW(out var msg, IntPtr.Zero, 0, 0);
                 if (ret <= 0) break;
+                if (msg.hwnd == IntPtr.Zero && msg.message == WM_APP_REHOOK)
+                {
+                    ReinstallHookOnStaThread();
+                    continue;
+                }
                 NativeInterop.TranslateMessage(ref msg);
                 NativeInterop.DispatchMessageW(ref msg);
             }

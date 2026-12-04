@@ -2105,3 +2105,30 @@ test('auto-preview circuit breaker skips >128KB HTML/SVG via sync hint, resolveP
     client3.destroy();
   }
 });
+
+test('fallback MutationObserver without dom-bus observes body without characterData: true', () => {
+  const { window, document } = createFakeDomEnvironment();
+  assert.equal(window.__agDomBus, undefined, 'test requires no __agDomBus');
+  assert.equal(window.__agPrismDomBus, undefined, 'test requires no __agPrismDomBus');
+  const observeCalls = [];
+  const BaseMO = window.MutationObserver;
+  window.MutationObserver = class SpyMutationObserver extends BaseMO {
+    observe(target, options = {}) {
+      observeCalls.push({ target, options });
+      return super.observe(target, options);
+    }
+  };
+  const client = omniMod.createOmniClient({ window, document });
+  try {
+    client.sync({ omniModule: 'on' }, { baseUrl: 'http://127.0.0.1:46707', token: 'tok_mo_fallback' });
+    const bodyCall = observeCalls.find((c) => c.target === document.body);
+    assert.ok(bodyCall, 'fallback MutationObserver must observe document.body');
+    assert.notEqual(bodyCall.options.characterData, true, 'fallback body MutationObserver must not enable characterData');
+    assert.equal(bodyCall.options.childList, true);
+    assert.equal(bodyCall.options.subtree, true);
+    assert.equal(bodyCall.options.attributes, true);
+    assert.ok(Array.isArray(bodyCall.options.attributeFilter) && bodyCall.options.attributeFilter.length > 0);
+  } finally {
+    client.destroy();
+  }
+});

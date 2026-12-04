@@ -49,12 +49,23 @@
     '[data-testid="approve-tool-button"]',
     '[data-testid="takeover-continue-button"]',
   ].join(', ');
+  const DIALOG_SKIP_SEL = '[role="dialog"], .agy-overlay, [data-testid="overview-panel"]';
+  const STREAM_INDICATOR_SEL = '[data-testid="input-cancel-button"], [data-testid="stop-button"], [data-testid="cancel-button"], [data-is-streaming="true"], [data-streaming="true"], [aria-busy="true"]';
+  const HIDDEN_CLASS_RE = /(?:^|\s)(?:hidden|invisible)(?:\s|$)/;
   const inSidePanel = (n) => Boolean(n?.closest?.(SIDE_PANEL_SEL));
   const isNodeVisible = (el) => {
     if (!el || el.hidden === true || el.isConnected === false) return false;
     if (ga(el, 'aria-hidden') === 'true' || ga(el, 'hidden') !== null) return false;
     if (el.style && (el.style.display === 'none' || el.style.visibility === 'hidden')) return false;
-    if (el.closest?.('[hidden], [inert], [aria-hidden="true"]')) return false;
+    if (el.classList?.contains?.('hidden') || el.classList?.contains?.('invisible') || (!el.classList && HIDDEN_CLASS_RE.test(String(el.className || '')))) return false;
+    if (el.closest?.('[hidden], [inert], [aria-hidden="true"], .hidden, .invisible')) return false;
+    if (typeof el.checkVisibility === 'function') {
+      try { if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false; } catch {}
+    }
+    if (typeof el.getBoundingClientRect === 'function') {
+      const rect = safe(() => el.getBoundingClientRect());
+      if (rect && (rect.width <= 0 || rect.height <= 0)) return false;
+    }
     return true;
   };
   const isClickable = (b) => Boolean(b && !inSidePanel(b) && !b.disabled && !b.hasAttribute?.('disabled') && ga(b, 'aria-disabled') !== 'true' && typeof b.click === 'function');
@@ -111,8 +122,14 @@
 
     const isStreaming = () => {
       if (ga(doc?.documentElement, 'data-ag-cs-stream-active') === '1') return true;
-      for (const el of qa(doc, '[data-testid="input-cancel-button"], [data-testid="stop-button"], [data-testid="cancel-button"], [data-is-streaming="true"], [data-streaming="true"], [aria-busy="true"]')) {
-        if (el && !inSidePanel(el) && isNodeVisible(el)) return true;
+      const convScope = findConvView();
+      const candidates = convScope
+        ? (convScope.matches?.(STREAM_INDICATOR_SEL) ? [convScope, ...qa(convScope, STREAM_INDICATOR_SEL)] : qa(convScope, STREAM_INDICATOR_SEL))
+        : qa(doc, STREAM_INDICATOR_SEL);
+      for (const el of candidates) {
+        if (!el || el.disabled === true || el.hasAttribute?.('disabled') || ga(el, 'aria-disabled') === 'true') continue;
+        if (inSidePanel(el) || el.closest?.(DIALOG_SKIP_SEL) || !isNodeVisible(el)) continue;
+        return true;
       }
       return false;
     };
@@ -499,7 +516,6 @@
         const curCid = detectCascadeId();
         if (p.fromCid && p.fromCid !== 'default-session' && curCid === p.fromCid) return false;
         if (p.hadBubbles && curCid === 'default-session' && countConvBubbles() > 0) return false;
-        if (p.hadBubbles && curCid === 'default-session') return false;
         if (!findComposer() || readDraft().length > 0) return false;
         if (writeComposer(p.prompt, { allowEmptyOnly: true }).ok) { storage.removeItem(PENDING_CLEAR_KEY); return true; }
         return false;
@@ -688,7 +704,7 @@
       if (next.enabled !== undefined) cfg.enabled = Boolean(next.enabled);
       if (next.compactThreshold !== undefined) cfg.threshold = normTh(next.compactThreshold);
       if (next.lang !== undefined) cfg.lang = String(next.lang || 'auto');
-      if (!cfg.enabled) { stopPoll(); stopCountdown(); cancelActiveCompactTx(true); clearPendingBrief(); cancelActiveCompactTx(true); clearPendingBrief(); releaseShield(); detachCardSection(); unsubDomBus(); return; }
+      if (!cfg.enabled) { stopPoll(); stopCountdown(); cancelActiveCompactTx(true); clearPendingBrief(); releaseShield(); detachCardSection(); unsubDomBus(); return; }
       renderCardSection(); subDomBus(); startPoll();
       if (cdState) renderCountdownBanner();
       if (options.autoPoll !== false) void evaluateNow();
@@ -698,7 +714,7 @@
       if (destroyed) return;
       destroyed = true;
       stopPoll(); stopCountdown();
-      if (clearFillTimer) { clearTimeout(clearFillTimer); clearFillTimer = null; }
+      cancelActiveCompactTx(true); clearPendingBrief();
       for (const t of slashTimers) safe(() => clearTimeout(t));
       slashTimers.clear();
       releaseShield(); detachCardSection(); unsubDomBus();

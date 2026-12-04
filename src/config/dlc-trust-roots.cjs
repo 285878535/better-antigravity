@@ -12,7 +12,19 @@ const PERIODIC_3D_TRUSTED_FILES = Object.freeze({
   'periodic-picker.js': Object.freeze(['fe072b1e6dd7da3c23def262245aa9d7d493aed920920b7fb4125ff413923d9c']),
 });
 
+const WGC_BRIDGE_REL = 'bin/obsidian-prism-wgc-bridge.exe';
+
+// v1.0.0 signed legacy binary hash (keeps --token-only protocol compat).
+// CI build-time updater (scripts/build-dlc-pack.mjs --register-wgc-exe / --register-wgc-sha256)
+// appends v1.1.0+ SignPath-signed binary SHA-256 entries into WGC_TRUSTED_EXE_SHA256 below.
+const WGC_TRUSTED_EXE_SHA256 = Object.freeze([
+  '11a2cb29bef0986125dd916ec77bc45dd9ce8bd06b241499e0c3f99e997d4b83',
+  // WGC_TRUSTED_EXE_SHA256_APPEND_MARKER
+]);
+
 module.exports = {
   PERIODIC_3D_MIN_VERSION,
   PERIODIC_3D_TRUSTED_FILES,
+  WGC_BRIDGE_REL,
+  WGC_TRUSTED_EXE_SHA256,
 };

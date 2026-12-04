@@ -981,3 +981,208 @@ test('7. Track B runtime alignment: store/schema 13-key parity and positional op
   assert.equal(st.activeSubtab, 'telemetry');
   dock.destroy();
 });
+
+test('8. P0-2 dock-shell + ui-runtime 4 epoch paths and browser hole without .agy-sheet anti-oscillation', async () => {
+  // Part A: dock-shell + ui-runtime sharing the same window/sandbox (__agEp & __agPrismWriteEpoch)
+  {
+    const { doc, sandbox, advanceTimersBy } = createDockTestEnv();
+    const lsMap = new Map();
+    doc.readyState = 'complete';
+    doc.hidden = false;
+    doc.addEventListener = () => {};
+    doc.removeEventListener = () => {};
+    Object.assign(sandbox, {
+      location: { pathname: '/' },
+      innerWidth: 1200,
+      innerHeight: 800,
+      devicePixelRatio: 1,
+      localStorage: {
+        getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
+        setItem: (k, v) => { lsMap.set(k, String(v)); },
+        removeItem: (k) => { lsMap.delete(k); },
+      },
+      matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+      getComputedStyle: () => ({ backgroundColor: 'rgb(11, 11, 14)', getPropertyValue: () => '' }),
+      ResizeObserver: class { observe() {} disconnect() {} },
+      setInterval: () => 1,
+      clearInterval: () => {},
+      performance: { now: () => Date.now() },
+    });
+
+    const wpCalls = [];
+    sandbox.__agPrismWallpaperCall = (raw) => {
+      const req = JSON.parse(raw);
+      wpCalls.push(req);
+      sandbox.__agPrismWallpaperResolve?.(req.id, { ok: true, config: { enabled: !!req.payload?.enabled } });
+    };
+
+    vm.runInContext(
+      cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, palette: 'obsidian', language: 'en' }, { noDiskCache: true }),
+      sandbox
+    );
+    assert.equal(sandbox.__agPrism.getState().cfg.palette, 'obsidian');
+
+    let capturedCtx = null;
+    sandbox.__agPrismDockSlots.push({
+      id: 'epoch-probe-slot',
+      tab: 'appearance',
+      render(_w, c) { capturedCtx = c; },
+    });
+    const dock = sandbox.__agPrismDock;
+    dock.open('appearance');
+    assert.ok(capturedCtx, 'dock slot must capture real dock-shell ctx');
+
+    // (a) cW('save-config') uses independent wpEp and must NOT advance window.__agPrismWriteEpoch
+    const baseEpoch = Number(sandbox.__agPrismWriteEpoch || 0);
+    const wpRes = await capturedCtx.callWallpaper('save-config', { enabled: true });
+    assert.equal(wpRes.ok, true);
+    assert.equal(wpCalls.at(-1)?.action, 'save-config');
+    assert.equal(Number(sandbox.__agPrismWriteEpoch || 0), baseEpoch, 'cW("save-config") must NOT increment window.__agPrismWriteEpoch');
+    sandbox.__agPrism.refreshConfig({ ...cdp.DEFAULT_CONFIG, palette: 'warm', __fromFile: true, __ackEpoch: 0 });
+    assert.equal(sandbox.__agPrism.getState().cfg.palette, 'warm', 'External __fromFile refresh must apply warm (preserveLocal === false)');
+
+    // (b) config-reset (frc=true) with pending kPd increments writeEpoch ONLY ONCE
+    let resolveInFlightPatch = null;
+    sandbox.__agPrismSetting = () => new Promise((r) => { resolveInFlightPatch = r; });
+    capturedCtx.patchConfig({ cornerStyle: 'sharp' });
+    const epBeforeReset = Number(sandbox.__agPrismWriteEpoch || 0);
+    assert.ok(epBeforeReset > baseEpoch, 'in-flight patchConfig must advance writeEpoch');
+
+    let resetResp = { ok: true, config: { ...cdp.DEFAULT_CONFIG, cornerStyle: 'balanced' } };
+    const origDockCall = sandbox.__agPrismDockCall;
+    sandbox.__agPrismDockCall = (raw) => {
+      const req = JSON.parse(raw);
+      if (req.action === 'config-reset') {
+        sandbox.__agPrismDockResolve?.(req.id, resetResp);
+        return;
+      }
+      return origDockCall(raw);
+    };
+
+    const resetOut = await capturedCtx.callDock('config-reset', {});
+    assert.equal(resetOut.ok, true);
+    assert.equal(
+      Number(sandbox.__agPrismWriteEpoch || 0),
+      epBeforeReset + 1,
+      'config-reset (frc=true) must increment __agPrismWriteEpoch ONLY ONCE (not twice inside aCfg)'
+    );
+    assert.equal(dock.getState().config.cornerStyle, 'balanced', 'config-reset frc=true must override pending kPd key');
+
+    sandbox.__agPrism.refreshConfig({
+      ...cdp.DEFAULT_CONFIG,
+      palette: 'obsidian',
+      __fromFile: true,
+      __ackEpoch: sandbox.__agPrismWriteEpoch,
+    });
+    sandbox.__agPrism.refreshConfig({
+      ...cdp.DEFAULT_CONFIG,
+      palette: 'warm',
+      __fromFile: true,
+      __ackEpoch: 0,
+    });
+    assert.equal(sandbox.__agPrism.getState().cfg.palette, 'warm', 'After acking reset epoch, external __fromFile refresh must apply warm');
+
+    // Settle the earlier in-flight patch so pSet is empty for (c)
+    resolveInFlightPatch?.({ ok: true });
+    await new Promise((r) => setImmediate(r));
+
+    // (c1) Write RPC failure via patchConfig (__agPrismSetting returns ok:false)
+    sandbox.__agPrismSetting = () => Promise.resolve({ ok: false, code: 'config_write_failed' });
+    capturedCtx.patchConfig({ accentTone: 'iris' });
+    await new Promise((r) => setImmediate(r));
+    assert.ok(
+      Number(sandbox.__agEp?.a || 0) >= Number(sandbox.__agPrismWriteEpoch || 0),
+      'Failed patchConfig must advance __agEp.a >= __agPrismWriteEpoch so preserveLocal never locks'
+    );
+    sandbox.__agPrism.refreshConfig({ ...cdp.DEFAULT_CONFIG, accentTone: 'amber', __fromFile: true, __ackEpoch: 0 });
+    assert.equal(sandbox.__agPrism.getState().cfg.accentTone, 'amber', 'External refreshConfig must apply amber after failed patchConfig');
+
+    // (c2) Write RPC failure via callDock('config-reset') returning ok:false
+    resetResp = { ok: false, code: 'config_write_failed' };
+    const failReset = await capturedCtx.callDock('config-reset', {});
+    assert.equal(failReset.ok, false);
+    assert.ok(
+      Number(sandbox.__agEp?.a || 0) >= Number(sandbox.__agPrismWriteEpoch || 0),
+      'Failed callDock write must advance __agEp.a >= __agPrismWriteEpoch'
+    );
+    sandbox.__agPrism.refreshConfig({ ...cdp.DEFAULT_CONFIG, accentTone: 'cobalt', __fromFile: true, __ackEpoch: 0 });
+    assert.equal(sandbox.__agPrism.getState().cfg.accentTone, 'cobalt', 'External refreshConfig must apply cobalt after failed callDock');
+
+    // (c3) Write RPC timeout via patchConfig (15s timeout fires aFl)
+    sandbox.__agPrismSetting = () => new Promise(() => {});
+    capturedCtx.patchConfig({ accentTone: 'iris' });
+    advanceTimersBy(15100);
+    assert.ok(
+      Number(sandbox.__agEp?.a || 0) >= Number(sandbox.__agPrismWriteEpoch || 0),
+      'Timed-out patchConfig must advance __agEp.a >= __agPrismWriteEpoch'
+    );
+    sandbox.__agPrism.refreshConfig({ ...cdp.DEFAULT_CONFIG, accentTone: 'mono', __fromFile: true, __ackEpoch: 0 });
+    assert.equal(sandbox.__agPrism.getState().cfg.accentTone, 'mono', 'External refreshConfig must apply mono after timed-out patchConfig');
+
+    // (c4) Offline fallback (both transports removed)
+    delete sandbox.__agPrismSetting;
+    delete sandbox.__agPrismDockCall;
+    delete sandbox.__agPrismDockBridge;
+    capturedCtx.patchConfig({ accentTone: 'iris' });
+    assert.ok(
+      Number(sandbox.__agEp?.a || 0) >= Number(sandbox.__agPrismWriteEpoch || 0),
+      'Offline patchConfig must advance __agEp.a >= __agPrismWriteEpoch'
+    );
+    sandbox.__agPrism.refreshConfig({ ...cdp.DEFAULT_CONFIG, accentTone: 'amber', __fromFile: true, __ackEpoch: 0 });
+    assert.equal(sandbox.__agPrism.getState().cfg.accentTone, 'amber', 'External refreshConfig must apply amber after offline patchConfig');
+
+    dock.destroy();
+    sandbox.__agPrism.destroy();
+  }
+
+  // Part B: Browser hole without .agy-sheet mounted into aux-pane-split anti-oscillation
+  {
+    const { doc, sandbox, auxSplit, advanceTimersBy } = createDockTestEnv();
+    assert.equal(doc.querySelector('.agy-sheet'), null, 'DOM must NOT contain .agy-sheet');
+    assert.equal(auxSplit.parentNode, doc.body, 'aux-pane-split must sit directly in doc.body');
+
+    const hole = doc.createElement('div');
+    hole.setAttribute('data-browser-hole', 'true');
+    doc.body.appendChild(hole);
+
+    let holeRect = { left: 320, right: 1800, width: 1480, height: 900 };
+    hole.getBoundingClientRect = () => holeRect;
+    sandbox.innerWidth = 1800;
+
+    let roCb = null;
+    sandbox.ResizeObserver = class {
+      constructor(cb) { roCb = cb; }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+
+    const dock = sandbox.__agPrismDock;
+    const hostEl = doc.querySelector('[data-testid="ag-prism-dock-host"]');
+    doc.body.setAttribute('data-has-browser-hole', 'true');
+
+    dock.open();
+    assert.equal(dock.getState().layout, 'pinned', 'Narrow browser hole without .agy-sheet must enter pinned layout');
+    assert.equal(hostEl.parentNode, auxSplit, 'Host must mount directly into aux-pane-split when .agy-sheet is absent');
+    assert.ok(!doc.documentElement.getAttribute('data-ag-dock-sheet-yield'), 'data-ag-dock-sheet-yield must stay empty without .agy-sheet');
+
+    // Simulate next frame after Dock squeezed the hole
+    hostEl.getBoundingClientRect = () => ({ width: 420, height: 900 });
+    holeRect = { left: 320, right: 1380, width: 1060, height: 900 };
+    assert.equal(typeof roCb, 'function', 'ResizeObserver callback must be registered');
+    roCb();
+    advanceTimersBy(20);
+    assert.equal(dock.getState().layout, 'pinned', 'Squeezed hole without .agy-sheet must stay pinned with ZERO oscillation');
+    assert.equal(hostEl.parentNode, auxSplit, 'Host must remain mounted in aux-pane-split after ResizeObserver');
+
+    // Manual dock.setPinned(true) with a right-side hole (left=1260, right=1380, hostEl width=420)
+    holeRect = { left: 1260, right: 1380, width: 120, height: 900 };
+    dock.setPinned(true, { persist: false });
+    roCb();
+    advanceTimersBy(20);
+    assert.equal(dock.getState().layout, 'pinned', 'Manual setPinned(true) with right-side hole must remain pinned');
+    assert.equal(hostEl.parentNode, auxSplit, 'Manual setPinned(true) must stay mounted in aux-pane-split');
+
+    dock.destroy();
+  }
+});

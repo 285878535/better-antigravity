@@ -5,6 +5,7 @@ else root.__agCsUiMain = factory;
 const VERSION = '1.0.9-beta.2';
 const D = document, W = window, GT = globalThis, ST = setTimeout, CT = clearTimeout, O = Object, AF = Array.from, isA = Array.isArray, M = Math, mx = M.max, mn = M.min, rd = M.round, SJ = JSON.stringify, LS = typeof localStorage !== 'undefined' ? localStorage : null;
 const cT = (t) => { if (t) CT(t); return 0; }, dNow = () => Date.now(), pNow = () => performance.now();
+const isFn = (v) => typeof v === 'function', isS = (v) => typeof v === 'string', isO = (v) => !!(v && typeof v === 'object');
 const rAF = (f) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(f) : 0), cAF = (id) => { if (id && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id); return 0; };
 const LEGACY_API_VERSION = 3;
 const CODE_HASH = initialConfig?.codeHash || '';
@@ -25,17 +26,17 @@ const getTel = () => wp('Telemetry'), getTh = () => wp('Thought'), getCtx = () =
 
 const runtimeSliceStore = { active: 'en', byLang: O.create(null) }, sliceByLang = runtimeSliceStore.byLang;
 const mergeRuntimeUiSlice = (p) => {
-if (!p || typeof p !== 'object') return;
-if (typeof p.active === 'string' && p.active) runtimeSliceStore.active = p.active;
-if (isA(p.keys) && p.vals && typeof p.vals === 'object') {
+if (!isO(p)) return;
+if (isS(p.active) && p.active) runtimeSliceStore.active = p.active;
+if (isA(p.keys) && isO(p.vals)) {
 for (const [l, arr] of O.entries(p.vals)) {
 if (!isA(arr)) continue;
 const dst = { ...(sliceByLang[l] || {}) };
-for (let i = 0; i < p.keys.length; i++) if (typeof arr[i] === 'string' && arr[i]) dst[p.keys[i]] = arr[i];
+for (let i = 0; i < p.keys.length; i++) if (isS(arr[i]) && arr[i]) dst[p.keys[i]] = arr[i];
 sliceByLang[l] = dst;
 }
 }
-if (p.byLang && typeof p.byLang === 'object') for (const [k, v] of O.entries(p.byLang)) if (v && typeof v === 'object') sliceByLang[k] = { ...(sliceByLang[k] || {}), ...v };
+if (isO(p.byLang)) for (const [k, v] of O.entries(p.byLang)) if (isO(v)) sliceByLang[k] = { ...(sliceByLang[k] || {}), ...v };
 };
 const LITE_SWARM_FMT = { 'zh-CN': '主会话 {0}% · 子代理 {1}%', 'zh-TW': '主工作階段 {0}% · 子代理 {1}%', ja: 'メイン {0}% · サブ {1}%', ko: '메인 {0}% · 서브 {1}%', es: 'Principal {0}% · Sub {1}%', fr: 'Principal {0}% · Sous {1}%', de: 'Haupt {0}% · Sub {1}%', tr: 'Ana {0}% · Swarm {1}%' };
 const LITE_MORE_FMT = { 'zh-CN': '再显示 {0} 个', 'zh-TW': '再顯示 {0} 個', ja: 'さらに {0} 件表示', ko: '{0}개 더 보기', es: 'Mostrar {0} más', fr: 'Afficher {0} de plus', de: '{0} weitere anzeigen', tr: '{0} tane daha göster' };
@@ -46,7 +47,7 @@ if (cur && (cur.__isFullLocales || cur.UI_TABLE || cur.__isLiteShim)) return;
 const shim = {
 __isLiteShim: true,
 getUiStrings(lang) {
-const l = typeof lang === 'string' && lang ? lang : runtimeSliceStore.active || 'en';
+const l = isS(lang) && lang ? lang : runtimeSliceStore.active || 'en';
 const out = { ...(sliceByLang[l] || sliceByLang.en || sliceByLang[runtimeSliceStore.active] || {}) };
 if (out.optThoughtImmersive && !out.optViewImmersive) out.optViewImmersive = out.optThoughtImmersive;
 if (out.optThoughtBilingual && !out.optViewBilingual) out.optViewBilingual = out.optThoughtBilingual;
@@ -67,15 +68,15 @@ const _ts = (s) => `[data-testid="${s}"]`, pfx = (p, s) => s.split(',').map((x) 
 const T_CV = 'conversation-view', T_IB = 'agent-input-box', T_SBR = 'conversation-row-sidebar', T_TH = 'thinking-collapsible-trigger', T_CF = 'changed-files-card-header', T_WF = 'worked-for-collapsible', T_AP = 'aux-pane-split', T_BGC = 'background-task-command', T_SP = 'step-plan', T_MS = 'model-selector-panel';
 const MODEL_PANEL_SEL = _ts(T_MS), S_CV = _ts(T_CV), S_IB = _ts(T_IB), S_SBR = _ts(T_SBR), S_DLG = '[role="dialog"]', S_VP = _ts('autoscroll-viewport'), S_TKT = _ts(T_TH), S_WF = _ts(T_WF), S_AP = _ts(T_AP), S_HG = _ts('home-greeting'), S_CC = '.surface-composer-card', S_IBCC = `${S_IB} ${S_CC}`;
 const K_IC = 'isConnected', K_PE = 'parentElement', K_TC = 'textContent', K_CL = 'classList';
-const isFn = (v) => typeof v === 'function', de = () => D.documentElement, byId = (id) => D.getElementById?.(id) || null, mkEl = (t) => D.createElement?.(t) || null, fe = (e) => e?.firstElementChild, lcw = (s) => String(s || '').toLowerCase(), hasFoc = () => !isFn(D.hasFocus) || D.hasFocus(), isDis = (e) => !e || e[K_IC] === false;
+const de = () => D.documentElement, byId = (id) => D.getElementById?.(id) || null, mkEl = (t) => D.createElement?.(t) || null, fe = (e) => e?.firstElementChild, lcw = (s) => String(s || '').toLowerCase(), hasFoc = () => !isFn(D.hasFocus) || D.hasFocus(), isDis = (e) => !e || e[K_IC] === false;
 const ga = (e, k) => e?.getAttribute?.(k), sa = (e, k, v = '') => e?.setAttribute?.(k, String(v)), sas = (e, a) => { for (const [k, v] of a) sa(e, k, v); }, ha = (e, k) => !!(e?.hasAttribute?.(k)), ra = (e, k) => e?.removeAttribute?.(k);
 const qs = (e, s) => e?.querySelector?.(s) || null, qa = (e, s) => e?.querySelectorAll?.(s) || [], cl = (e, s) => e?.closest?.(s) || null, qaE = (r, s, f) => { for (const e of qa(r, s)) f(e); };
-const sp = (e, k, v, p) => e?.style?.setProperty?.(k, v, p), rp = (e, k) => e?.style?.removeProperty?.(k), gp = (e, p) => e?.style?.getPropertyValue?.(p) || e?.style?.[p] || '', clHas = (e, c) => !!(e?.[K_CL]?.contains?.(c)), clsOf = (e) => (typeof e?.className === 'string' ? e.className : ''), chOf = (e) => e?.children, hasIn = (a, b) => !!a?.contains?.(b), incS = (a, b) => a.includes(b), strNe = (v) => (typeof v === 'string' && v ? v : '');
+const sp = (e, k, v, p) => e?.style?.setProperty?.(k, v, p), rp = (e, k) => e?.style?.removeProperty?.(k), gp = (e, p) => e?.style?.getPropertyValue?.(p) || e?.style?.[p] || '', clHas = (e, c) => !!(e?.[K_CL]?.contains?.(c)), clsOf = (e) => (isS(e?.className) ? e.className : ''), chOf = (e) => e?.children, hasIn = (a, b) => !!a?.contains?.(b), incS = (a, b) => a.includes(b), strNe = (v) => (isS(v) && v ? v : '');
 const rmAll = (s) => qaE(D, s, (e) => e.remove()), raAll = (a, s = `[${a}]`) => qaE(D, s, (e) => ra(e, a));
 const evOp = (t, add, ls) => { if (!t) return; for (const [e, f, o] of ls) safe(() => (add ? t.addEventListener(e, f, o) : t.removeEventListener(e, f, o))); };
 const rc = (e) => (isFn(e?.getBoundingClientRect) ? e.getBoundingClientRect() : null), tidOf = (e) => String(ga(e, 'data-testid') || ''), tagU = (e) => String(e?.tagName || '').toUpperCase();
-const isElementLike = (n) => !!(n && (n.nodeType === 1 || (n.nodeType === undefined && typeof n.tagName === 'string')));
-const pj = (raw) => { if (!raw || typeof raw !== 'string') return null; try { const p = JSON.parse(raw); return p && typeof p === 'object' && !isA(p) ? p : null; } catch { return null; } };
+const isElementLike = (n) => !!(n && (n.nodeType === 1 || (n.nodeType === undefined && isS(n.tagName))));
+const pj = (raw) => { if (!raw || !isS(raw)) return null; try { const p = JSON.parse(raw); return isO(p) && !isA(p) ? p : null; } catch { return null; } };
 
 const ALIAS_PAIRS = [['homeLayout', 'homeMode'], ['placeholderStyle', 'promptStyle'], ['language', 'lang'], ['homeRipple', 'ripple', 1], ['composerRestyle', 'composer', 1], ['sidebarRestyle', 'sidebar', 1]];
 const ONOFF_STR_KEYS = 'telemetryModule|effortSliderModule|effortMemory|omniModule|sidebarStudio|autoUpdate|sidebarNavFold|projectPartitions'.split('|');
@@ -102,11 +103,11 @@ out.convRipple = normConvRipple(out.convRipple);
 for (const k of BF_KEYS) out[k] = out[k] === true || out[k] === 'on';
 for (const k of ONOFF_STR_KEYS.slice(4)) out[k] = out[k] === 'on' || out[k] === true ? 'on' : 'off';
 for (const k of BT_KEYS) out[k] = out[k] !== false && out[k] !== 'off';
-for (const k of ['chatFontCustom', 'codeFontCustom']) out[k] = typeof out[k] === 'string' ? out[k].replace(/[\0\r\n]/g, '').slice(0, 160) : '';
+for (const k of ['chatFontCustom', 'codeFontCustom']) out[k] = isS(out[k]) ? out[k].replace(/[\0\r\n]/g, '').slice(0, 160) : '';
 for (const k of ONOFF_STR_KEYS.slice(2, 4)) out[k] = out[k] === 'off' || out[k] === false ? 'off' : 'on';
 out.periodicModelPicker = normPeriodicPicker(out.periodicModelPicker);
 for (const s of 'lightPreset:alabaster:crystal;darkAuraStyle:neon:prism;thoughtTrigger:expand:preload;scrollBottomMotion:instant:smooth;thoughtView:bilingual:immersive;linkTarget:external:builtin;updateChannel:beta:stable;telemetryQuotaMode:both:compact'.split(';')) { const [k, a, b] = s.split(':'); out[k] = out[k] === a ? a : b; }
-const mig = (v) => { const t = typeof v === 'string' ? v.trim() : ''; return !t ? '' : /^(?:yue(?:$|[-_])|zh[-_]yue$|.*cantonese)/i.test(t) ? 'zh-CN' : t; };
+const mig = (v) => { const t = isS(v) ? v.trim() : ''; return !t ? '' : /^(?:yue(?:$|[-_])|zh[-_]yue$|.*cantonese)/i.test(t) ? 'zh-CN' : t; };
 const rawLang = mig(out.language !== 'auto' && out.language) || mig(out.lang !== 'auto' && out.lang);
 if (rawLang) out.language = out.lang = rawLang;
 return out;
@@ -123,8 +124,8 @@ for (const [a, b, isB] of ALIAS_PAIRS) {
 }
 if ('convRipple' in patch) patch.convRipple = normConvRipple(patch.convRipple);
 if ('periodicModelPicker' in patch) patch.periodicModelPicker = normPeriodicPicker(patch.periodicModelPicker);
-for (const k of BF_KEYS) if (typeof patch[k] === 'string') patch[k] = patch[k] === 'on' || patch[k] === 'true';
-for (const k of BT_KEYS) if (typeof patch[k] === 'string') patch[k] = patch[k] !== 'off' && patch[k] !== 'false';
+for (const k of BF_KEYS) if (isS(patch[k])) patch[k] = patch[k] === 'on' || patch[k] === 'true';
+for (const k of BT_KEYS) if (isS(patch[k])) patch[k] = patch[k] !== 'off' && patch[k] !== 'false';
 for (const k of ONOFF_STR_KEYS) if (typeof patch[k] === 'boolean') patch[k] = patch[k] ? 'on' : 'off';
 return patch;
 };
@@ -136,13 +137,13 @@ return clean;
 const wCfg = (obj) => { const s = SJ(obj); LS.setItem(K_PR, s); LS.setItem(K_LV3, s); };
 
 const lsG = (k) => LS.getItem(k), readLsObj = (k) => pj(lsG(k));
-const loadSettings = (b, ov = null, fF = false, pL = false) => {
+const loadSettings = (b, ov = null, fF = false, pL = false, ro = false) => {
 try {
 const isF = !!(fF || b?.__fromFile), cb = expAlias(stripMeta(b)), bJ = SJ(cb);
 const pR = lsG(K_FCFG), pO = pj(pR), sLC = readLsObj(K_LC), sP = readLsObj(K_PR);
 const ms = { ...(readLsObj(K_LV3) || {}), ...(sLC || {}), ...(sP || {}) };
-const co = ov && typeof ov === 'object' ? stripMeta(ov) : null, ho = !!(co && O.keys(co).length);
-if (pL) return normCfg({ ...cb, ...ms });
+const co = isO(ov) ? stripMeta(ov) : null, ho = !!(co && O.keys(co).length);
+if (pL || ro) return normCfg({ ...cb, ...ms });
 if (sLC) LS.removeItem?.(K_LC);
 if (isF && (!pR || pR !== bJ)) LS.setItem(K_FCFG, bJ);
 if (isF && !ho) { const nx = { ...ms, ...cb }; wCfg(nx); return normCfg(nx); }
@@ -159,7 +160,7 @@ return normCfg({ ...stripMeta(b), ...stripMeta(ov) });
 let baseCfg = { ...(initialConfig || {}) };
 delete baseCfg.__fromFile;
 delete baseCfg.__ackEpoch;
-const K_WE = '__agPrismWriteEpoch', hEs = typeof W.__agEp === 'object' && W.__agEp;
+const K_WE = '__agPrismWriteEpoch', hEs = isO(W.__agEp) && W.__agEp;
 const iWe = +W[K_WE] || 0, iAe = +initialConfig?.__ackEpoch || 0, mWe = mx(iWe, iAe);
 const epS = hEs || (W.__agEp = { a: iAe, p: mWe });
 if (iAe > epS.a) epS.a = iAe;
@@ -199,7 +200,7 @@ const markAllDirty = () => setAllDirty(true);
 const resolveWireSettingPair = (key, value) => {
 const base = baseCfg || {};
 for (const [a, b, boolStr] of ALIAS_PAIRS) if (key === a && b in base && !(a in base)) return [b, boolStr ? (value ? 'on' : 'off') : value];
-if (incS('sidebarCompact|smoothCaret|contextMenu'.split('|'), key) && typeof base[key] === 'string') return [key, value ? 'on' : 'off'];
+if (incS('sidebarCompact|smoothCaret|contextMenu'.split('|'), key) && isS(base[key])) return [key, value ? 'on' : 'off'];
 if (key === 'periodicModelPicker') return [key, normPeriodicPicker(value)];
 if (incS(ONOFF_STR_KEYS, key) && typeof value === 'boolean') return [key, value ? 'on' : 'off'];
 if (key === 'palette' && value === 'claude') return ['palette', 'warm'];
@@ -221,18 +222,24 @@ O.assign(saved, patch); wCfg(saved); LS.removeItem?.(K_LC);
 });
 const getWriteEp = () => mx(+W[K_WE] || 0, epS.p);
 const nextWriteEpoch = () => (W[K_WE] = epS.p = getWriteEp() + 1);
+const wPd = new Map(), K_SR = '__agPrismSettingResolve';
+let wSq = 1e6;
+const finW = (id, ok, ack = 0) => { const e = wPd.get(id); if (!e) return; wPd.delete(id); cT(e.t); const nx = ok ? mx(e.ep, +ack || 0) : (wPd.size ? 0 : epS.p); if (nx > epS.a) epS.a = nx; };
+const pWR = isFn(W[K_SR]) ? W[K_SR] : 0;
+const onWRes = (a, b) => { const o = isO(a) ? a : 0, id = +(o ? o.id : a), r = o || b; return wPd.has(id) ? (finW(id, r?.ok !== false, r?.epoch), true) : (pWR ? pWR(a, b) : false); };
+safe(() => { W[K_SR] = onWRes; });
 const syncDock = () => safe(() => wp('Dock')?.sync?.(normCfg(cfg)));
-const sendWire = (obj) => safe(() => { const send = W[cfg.binding] || wp('Setting') || W.__agClaudeStyleSetting; if (isFn(send)) send(SJ({ ...obj, clientEpoch: nextWriteEpoch() })); });
+const sendWire = (obj) => safe(() => { const send = W[cfg.binding] || wp('Setting') || W.__agClaudeStyleSetting; if (!isFn(send)) return; const ep = nextWriteEpoch(), id = ++wSq; wPd.set(id, { ep, t: ST(() => finW(id, 0), 15000) }); try { const x = send(SJ({ id, ...obj, clientEpoch: ep })); if (isFn(x?.then)) x.then((r) => isO(r) && finW(id, r.ok !== false, r.epoch), () => finW(id, 0)); } catch { finW(id, 0); } });
 const emitWire = (key, value) => { const [wk, wv] = resolveWireSettingPair(key, value); sendWire({ key: wk, value: wv }); };
 const applyLocalPatch=(r)=>{const p={...cfg},c=expAlias(r);O.assign(baseCfg,stripMeta(c));cfg=normCfg({...cfg,...c});writeLsPatch(c);routeConfigDirtyFlags(p,cfg,c);applyRootAttrs();syncDock();};
 const persistAndApplyConfigPatch=(r,e=null)=>{applyLocalPatch(r);if(e!==null)emitWire(e,r[e]);else{const m={};for(const[k,v]of O.entries(r||{})){const[wk,wv]=resolveWireSettingPair(k,v);m[wk]=wv;}if(O.keys(m).length)sendWire({action:'patch-batch',entries:m});}scheduleSync();};
 
 const saveSetting = (key, value) => persistAndApplyConfigPatch({ [key]: value }, key);
-const saveSettingsBatch = (patchObj) => { if (patchObj && typeof patchObj === 'object') persistAndApplyConfigPatch(patchObj, null); };
+const saveSettingsBatch = (patchObj) => { if (isO(patchObj)) persistAndApplyConfigPatch(patchObj, null); };
 
 const getLang = () => {
 let raw = '';
-for (const v of [cfg.language, cfg.lang, baseCfg?.language, baseCfg?.lang]) { const t = typeof v === 'string' && v.trim(); if (t && lcw(t) !== 'auto') { raw = t; break; } }
+for (const v of [cfg.language, cfg.lang, baseCfg?.language, baseCfg?.lang]) { const t = isS(v) && v.trim(); if (t && lcw(t) !== 'auto') { raw = t; break; } }
 if (!raw) raw = (typeof navigator !== 'undefined' && (navigator.language || navigator.languages?.[0])) || 'en';
 if (isFn(i18nCore?.normalizeLanguage)) return i18nCore.normalizeLanguage(raw, 'en');
 const low = lcw(raw).trim().replace(/_/g, '-');
@@ -356,7 +363,7 @@ const p = f.memoizedProps;
 if (!cachedStore && isFn(p?.store?.getState)) cachedStore = p.store;
 for (let d = f.dependencies?.firstContext; d; d = d.next) {
 const v = d.memoizedValue;
-if (!v || typeof v !== 'object') continue;
+if (!isO(v)) continue;
 if (!cachedSvc && isFn(v.getCascadeTrajectory)) cachedSvc = v;
 if (!cachedStore && isFn(v.store?.getState)) cachedStore = v.store;
 }
@@ -429,7 +436,7 @@ syncRigPwr();
 if (msAnc) { ra(msAnc, A_CA); msAnc = null; }
 prevRoofKind = '';
 if (ha(html, 'data-ag-cs-has-crab')) {
-if (typeof ST === 'function' && !destroyed) {
+if (isFn(ST) && !destroyed) {
 if (!crabRmT) crabRmT = ST(() => { crabRmT = 0; if (!destroyed && !msAnc) runGuardedMut(() => ra(html, 'data-ag-cs-has-crab')); }, 220);
 } else ra(html, 'data-ag-cs-has-crab');
 }
@@ -691,7 +698,7 @@ syncAbsorbedModules(); syncMP(latestPrimaryModelInfo); ensurePulseBridge(true);
 const syncMotionSpringTokens = () => {
 const h = de();
 if (!isFn(h?.style?.setProperty) || !isFn(motionEngine?.springLinear)) return;
-safe(() => { const r = motionEngine.springLinear({ stiffness: 420, damping: 32, mass: 1 }), easing = typeof r === 'string' ? r : r?.easing; if (easing) { sp(h, '--ag-spring-sidebar-ease', easing); sp(h, '--ag-spring-sidebar-dur', `${rd((typeof r === 'object' && r?.durationMs) || 300)}ms`); } });
+safe(() => { const r = motionEngine.springLinear({ stiffness: 420, damping: 32, mass: 1 }), easing = isS(r) ? r : r?.easing; if (easing) { sp(h, '--ag-spring-sidebar-ease', easing); sp(h, '--ag-spring-sidebar-dur', `${rd((isO(r) && r.durationMs) || 300)}ms`); } });
 };
 function syncAbsorbedModules(force = false) {
 const tel = getTel(), eff = wp('EffortSlider'), cp = gMod('__agCrystalPrismCore'), th = getTh(), thUi = wp('ThoughtSettingsUi');
@@ -1184,7 +1191,7 @@ for (const el of qa(r, HOST_BTN_QUERY)) if (!isThoughtIsolatedNode(el)) set.add(
       if (isThoughtIsolatedNode(btn)) continue;
       const ex = ga(btn, A_IC), origSvg = findOriginalHostSvg(btn);
       if (!ex && !origSvg) continue;
-      const rawSvgCls = origSvg ? (ga(origSvg, 'class') || (typeof origSvg.className === 'string' ? origSvg.className : origSvg.className?.baseVal) || '') : '-';
+      const rawSvgCls = origSvg ? (ga(origSvg, 'class') || (isS(origSvg.className) ? origSvg.className : origSvg.className?.baseVal) || '') : '-';
       const bSig = `${tidOf(btn)}|${ga(btn, 'aria-label') || ''}|${ga(btn, 'title') || ''}|${ga(btn, 'data-tooltip-id') || ''}|${ga(btn, 'role') || ''}|${+ha(btn, 'data-ag-cs-filter-btn')}|${rawSvgCls}`;
       const eqSig = '=' + bSig, hit = iconSigMap.get(btn), p = btn[K_PE], origOk = !origSvg || ha(origSvg, A_OS), hasAnim = !!(ex && qs(btn, '.ag-anim-icon'));
       if (hit && hit.s === (ex ? eqSig : bSig) && hit.p === p && hit.v === origSvg && (!ex || (origOk && hasAnim))) continue;
@@ -1913,7 +1920,7 @@ return cv;
   const onWinPointerMove = (ev) => safe(() => { wakeWinBlur(); if (!isDragSuspendedRoot()) prismRimCtl.onPointerMove?.(ev); });
   const onWinPointerUp = () => safe(() => { if (!destroyed) { scCtl.prepareConvPressDip?.(null); if (spDrag) { spDrag = false; scheduleResizingEnd(); } } });
   const onWinResize = () => safe(() => { if (!destroyed) { markRim(); smoothCaretCtl.bumpMetricsEpoch?.(); smoothCaretCtl.queue?.(false, false, true); if (hasTt) { dirtyFlags.c = true; scheduleSync(); } } });
-  const onWinStorage = (ev) => safe(() => { if (!destroyed && (ev?.key === K_PR || ev?.key === K_FCFG)) { cfg = loadSettings(baseCfg); markAllDirty(); applyRootAttrs(); scheduleSync(); syncDock(); } });
+  const onWinStorage = (ev) => safe(() => { if (!destroyed && (ev?.key === K_PR || ev?.key === K_FCFG)) { if (ev.key === K_FCFG && getWriteEp() <= epS.a) { const f = readLsObj(K_FCFG); if (f) O.assign(baseCfg, expAlias(stripMeta(f))); } cfg = loadSettings(baseCfg, null, false, false, true); markAllDirty(); applyRootAttrs(); scheduleSync(); syncDock(); } });
   const onWpVars = () => safe(() => { if (!destroyed) { syncTitleBarOv(false); prismRimCtl.refreshWpSpec?.(); } });
   const cPoll = () => { if (pollTimer !== null) { clearInterval(pollTimer); pollTimer = null; } };
   const onDocVisibilityChange = () => safe(() => {
@@ -2033,7 +2040,7 @@ return cv;
   });
   const MODIFIER_ONLY_KEYS = new Set('Shift|Control|Alt|Meta|CapsLock|NumLock|ScrollLock'.split('|'));
   const readTypeTail = (ev, ed) => {
-    if (typeof ev?.data === 'string' && ev.data) return ev.data.slice(-4);
+    if (isS(ev?.data) && ev.data) return ev.data.slice(-4);
     const s = D.getSelection?.(), r = s?.rangeCount ? s.getRangeAt?.(0) : null, n = r ? r.endContainer : s?.focusNode;
     if (n?.nodeType === 3 && (!ed || ed.contains?.(n) !== false)) { const o = r ? r.endOffset : s?.focusOffset || 0; return (n.data ?? n.nodeValue ?? '').slice(mx(0, o - 4), o); }
     for (let c = ed, d = 0; c && d < 8; d++) { if (c.nodeType === 3) return (c.data ?? c.nodeValue ?? '').slice(-4); c = c.lastChild || c.childNodes?.[c.childNodes.length - 1]; }
@@ -2222,6 +2229,8 @@ let pollTimer = null, coreTornDown = false;
 const teardownCore = () => {
 if (coreTornDown) return;
 coreTornDown = destroyed = true;
+for (const e of wPd.values()) cT(e.t); wPd.clear();
+safe(() => { if (W[K_SR] === onWRes) { if (pWR) W[K_SR] = pWR; else delete W[K_SR]; } });
 actPane = activeConvView = lastNotifiedPaneCard = lastNotifiedConvView = null; latestPaneModelMap.clear(); lastCrystalPrismCore = null;
 cancelScheduledSync(); scCtl.clearTransientTimers?.();
 blRaf = cAF(blRaf); pendBlVps.clear(); clrS(bleedEls);
@@ -2285,7 +2294,7 @@ motionBinding = safe(() => motionEngine?.bindMicroInteractions?.(W)) || null;
 }
 syncMotionSpringTokens();
 restartPollTimer();
-if (typeof document.hasFocus === 'function' && !document.hasFocus()) onWinBlur();
+if (!hasFoc()) onWinBlur();
 ensureHooks(true);
 markAllDirty();
 runSync(true);
@@ -2295,7 +2304,7 @@ const prismRuntimeApi={
 brand:'Obsidian Prism',version:VERSION,legacyApiVersion:LEGACY_API_VERSION,codeHash:CODE_HASH,
 flattenCss:flattenMainStyleSheet,saveSettingsBatch,
 refreshConfig(n){
-if(n&&typeof n==='object'){
+if(isO(n)){
 if(n.__uiSlice)ensureLiteLocalesShim(n.__uiSlice);
 const ff=!!n.__fromFile,ae=+n.__ackEpoch||0,ce=getWriteEp();
 if(ff&&ae>0&&ae<ce)return false;
@@ -2309,7 +2318,7 @@ if(lcStarted&&!destroyed)restartPollTimer();
 markAllDirty();lastAbsorbedSyncKey='';applyRootAttrs(true);runSync(true);
 return true;
 },
-sync(n){if(destroyed)return;if(n&&typeof n==='object')applyLocalPatch(n);lastAbsorbedSyncKey='';runSync(true);syncDock();},
+sync(n){if(destroyed)return;if(isO(n))applyLocalPatch(n);lastAbsorbedSyncKey='';runSync(true);syncDock();},
 syncHomeStudio(){if(destroyed)return;resolveHomeStudioCtl();if(!lcStarted)return;markAllDirty();runSync(true);},
 detachHomeStudio:disposeActiveHomeStudio,
 syncTelemetry(){if(destroyed)return;ensurePulseBridge(true);syncAbsorbedModules(true);},

@@ -17,13 +17,28 @@ const { buildMascotStageBundleExpression, buildWePropsBundleExpression, buildWpG
 const DOCK_RPC_DLC_CACHE = new WeakMap();
 const DOCK_RPC_WE_BRIDGE_CACHE = new WeakMap();
 
+const CHANNEL_MODULE_OVERRIDES = Object.freeze({
+  homeStudio: 'appearance', periodicPicker: 'appearance', customAssets: 'appearance', visualAccents: 'appearance',
+  settings: 'system', hostI18n: 'system', swarmI18n: 'system', prismDock: 'system',
+  wallpaper: 'wallpaper',
+  mascot: 'mascot', mascotBond: 'mascot',
+  thought: 'ai', suggester: 'ai', promptEnhancer: 'ai',
+});
+const CHANNEL_IDS_BY_MODULE = Object.freeze(
+  Object.fromEntries(
+    ['appearance', 'workspace', 'system', 'wallpaper', 'mascot', 'ai'].map((modId) => [
+      modId,
+      Object.freeze(CHANNEL_STATIC_SPECS.filter((s) => (CHANNEL_MODULE_OVERRIDES[s.id] || 'workspace') === modId).map((s) => s.id)),
+    ])
+  )
+);
 const MODULE_OVERHEAD_DEFINITIONS = Object.freeze([
-  Object.freeze({ id: 'appearance', tier: 'core', removable: false, channelIds: Object.freeze(['homeStudio', 'periodicPicker', 'customAssets']), hostDependencies: Object.freeze(['document.documentElement[data-theme]', '.agy-home', '[data-testid="model-selector-trigger"]']) }),
-  Object.freeze({ id: 'workspace', tier: 'core', removable: false, channelIds: Object.freeze(['omni', 'sidebar', 'inlineDiff', 'telemetry', 'effortSlider', 'workbenchEnhancer', 'contextMenu', 'projectPartitions', 'sidePanelVtabs', 'contextGuard']), hostDependencies: Object.freeze(['.agy-shell', '[data-testid="conversation-view"]', '[data-testid="agent-input-box"]']) }),
-  Object.freeze({ id: 'system', tier: 'core', removable: false, channelIds: Object.freeze(['settings', 'hostI18n', 'swarmI18n']), hostDependencies: Object.freeze(['[role="dialog"]', 'config.json', 'backups/snapshots/']) }),
-  Object.freeze({ id: 'wallpaper', tier: 'optional', removable: true, channelIds: Object.freeze(['wallpaper']), hostDependencies: Object.freeze(['__agPrismWallpaperCall', 'obsidian-prism-wallpaper.json', 'wallpapers/']) }),
-  Object.freeze({ id: 'mascot', tier: 'optional', removable: true, channelIds: Object.freeze(['mascot', 'mascotBond']), hostDependencies: Object.freeze(['[data-testid="agent-input-box"]', 'dual-mascot-rig']) }),
-  Object.freeze({ id: 'ai', tier: 'optional', removable: true, channelIds: Object.freeze(['thought', 'suggester', 'promptEnhancer']), hostDependencies: Object.freeze(['__agPrismThoughtCall', '__agPrismSuggestCall', 'llm-profiles.json']) }),
+  Object.freeze({ id: 'appearance', tier: 'core', removable: false, channelIds: CHANNEL_IDS_BY_MODULE.appearance, hostDependencies: Object.freeze(['document.documentElement[data-theme]', '.agy-home', '[data-testid="model-selector-trigger"]']) }),
+  Object.freeze({ id: 'workspace', tier: 'core', removable: false, channelIds: CHANNEL_IDS_BY_MODULE.workspace, hostDependencies: Object.freeze(['.agy-shell', '[data-testid="conversation-view"]', '[data-testid="agent-input-box"]']) }),
+  Object.freeze({ id: 'system', tier: 'core', removable: false, channelIds: CHANNEL_IDS_BY_MODULE.system, hostDependencies: Object.freeze(['[role="dialog"]', 'config.json', 'backups/snapshots/']) }),
+  Object.freeze({ id: 'wallpaper', tier: 'optional', removable: true, channelIds: CHANNEL_IDS_BY_MODULE.wallpaper, hostDependencies: Object.freeze(['__agPrismWallpaperCall', 'obsidian-prism-wallpaper.json', 'wallpapers/']) }),
+  Object.freeze({ id: 'mascot', tier: 'optional', removable: true, channelIds: CHANNEL_IDS_BY_MODULE.mascot, hostDependencies: Object.freeze(['[data-testid="agent-input-box"]', 'dual-mascot-rig']) }),
+  Object.freeze({ id: 'ai', tier: 'optional', removable: true, channelIds: CHANNEL_IDS_BY_MODULE.ai, hostDependencies: Object.freeze(['__agPrismThoughtCall', '__agPrismSuggestCall', 'llm-profiles.json']) }),
 ]);
 
 const isPlainObject = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));

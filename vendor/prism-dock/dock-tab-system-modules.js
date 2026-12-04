@@ -1,7 +1,7 @@
 // Obsidian Prism Dock -- System Subtab: Tree-Structured Modules & Extensions Center
 (function(G){'use strict';
 const WSE='wallpaper-scene-engine',P3D='periodic-keyboard-3d',BO='bridge_offline';
-const M=Object.fromEntries('wallpaper:tWallpaper mascot:tMascot ai:tAi telemetry:wTelModule:Telemetry periodicModelPicker:wPicker2d:Periodic effortSlider:wEffortModule:EffortSlider projectPartitions:wProjectPartitions omniViewer:wOmniModule:Omni sidebarStudio:wSidebarStudio'.split(' ').map((s)=>{const[k,a,b]=s.split(':');return[k,[(a[0]==='t'?'tab':'ws')+a.slice(1),'modDesc'+(b||a.slice(1))]];}));
+const M={...Object.fromEntries('wallpaper:tWallpaper mascot:tMascot ai:tAi telemetry:wTelModule:Telemetry periodicModelPicker:wPicker2d:Periodic effortSlider:wEffortModule:EffortSlider projectPartitions:wProjectPartitions omniViewer:wOmniModule:Omni sidebarStudio:wSidebarStudio:Sidebar'.split(' ').map((s)=>{const[k,a,b]=s.split(':');return[k,[(a[0]==='t'?'tab':'ws')+a.slice(1),'modDesc'+(b||a.slice(1))]];})),sidePanelVtabs:['wsSidePanelVtabs','wsSidePanelVtabsDesc'],customAssets:['modTitleCustomAssets','modDescCustomAssets'],visualAccents:['modTitleVisualAccents','modDescVisualAccents'],promptEnhancer:['dock.ai.promptEnhancer','modDescPromptEnhancer'],contextGuard:['wsGrpContextGuard','modDescContextGuard']};
 const DN={[WSE]:'dlcSceneName',[P3D]:'dlcPeriodic3dName'};
 const IMP={'high-gpu':['modTagGpu','dock-tag-gpu'],medium:['modTagMedium','dock-tag-medium'],light:['modTagLight','dock-tag-light']};
 const impactOf=(m)=>{const ts=m?.tags||[];return IMP[m?.impactLevel]||(ts.includes?.('canvas-gpu')||ts.includes?.('gpu')?IMP['high-gpu']:ts.includes?.('pure-css')||ts.includes?.('css')?IMP.light:IMP.medium);};

@@ -4106,3 +4106,216 @@ test('33. Track 5B regressions: P0-B1 system proxy dk action channel, P1-B5 tele
     }
   }
 });
+
+test('34. Track 6C regressions: 14/14 System Modules x 9 Locales, slow proxy-get guard, and FRESH_OVR configVersion>=2', async () => {
+  const { DOCK_CATALOG_MODULES } = await import('../src/daemon/module-lifecycle-service.mjs');
+  const schema = require(path.join(ROOT, 'src', 'config', 'schema.cjs'));
+  const CANONICAL_9_LOCALES = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr'];
+  const NON_CJK_LOCALES = ['en', 'ko', 'es', 'fr', 'de', 'tr'];
+  const CJK_RE = /[\u3400-\u9FFF\uF900-\uFAFF]/;
+  const BANNED_TERM_RE = /octopath|八方旅人/i;
+
+  // A) Verify dock-i18n-v2-cjk.js & dock-i18n-v2-latin.js pack lengths match K, cover 9 locales, 0 CJK in Latin/ko, 0 banned terms
+  {
+    const inspectPack = (fileName) => {
+      const src = fs.readFileSync(path.join(DOCK_DIR, fileName), 'utf8');
+      const wrapped = src.replace(/\}\)\(typeof globalThis[\s\S]*$/, 'return { K, R };})({})');
+      return vm.runInNewContext(wrapped, {});
+    };
+    const cjkPack = inspectPack('dock-i18n-v2-cjk.js');
+    const latinPack = inspectPack('dock-i18n-v2-latin.js');
+    assert.deepEqual([...cjkPack.K], [...latinPack.K], 'v2 CJK and Latin packs must share identical key list K');
+
+    const allR = { ...cjkPack.R, ...latinPack.R };
+    assert.deepEqual(Object.keys(allR).sort(), [...CANONICAL_9_LOCALES].sort(), 'v2 packs must cover all 9 canonical locales');
+    for (const loc of CANONICAL_9_LOCALES) {
+      const vals = allR[loc];
+      assert.equal(vals.length, cjkPack.K.length, `v2 i18n pack for ${loc} must match K.length (${cjkPack.K.length})`);
+      for (let i = 0; i < vals.length; i += 1) {
+        const val = String(vals[i] || '');
+        assert.ok(val.trim().length > 0, `v2 i18n pack ${loc}[${cjkPack.K[i]}] must be non-empty`);
+        assert.equal(BANNED_TERM_RE.test(val), false, `v2 i18n pack ${loc}[${cjkPack.K[i]}] must not contain banned term`);
+        if (NON_CJK_LOCALES.includes(loc)) {
+          assert.equal(CJK_RE.test(val), false, `v2 i18n pack ${loc}[${cjkPack.K[i]}] must contain 0 CJK chars: ${val}`);
+        }
+      }
+    }
+  }
+
+  // B) 14/14 DOCK_CATALOG_MODULES rendered across locales via sysMod.renderModules with zero raw camelCase IDs
+  {
+    assert.equal(DOCK_CATALOG_MODULES.length, 14);
+    const RAW_CAMEL_IDS = [
+      'sidePanelVtabs', 'customAssets', 'visualAccents', 'promptEnhancer', 'contextGuard',
+      'periodicModelPicker', 'effortSlider', 'sidebarStudio', 'projectPartitions', 'omniViewer',
+    ];
+    const { doc, sandbox } = loadDockScripts([
+      'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+      'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js', 'dock-tab-system-modules.js',
+    ]);
+    const bridges = sandbox.__agPrismDockBridges;
+    const sysMod = sandbox.__agPrismDockSystemModules;
+    const catalogPayload = DOCK_CATALOG_MODULES.map((id) => ({
+      id,
+      enabled: true,
+      group: ['wallpaper', 'mascot', 'ai'].includes(id) ? 'standalone' : 'embedded',
+      category: ['wallpaper', 'mascot', 'ai'].includes(id) ? 'visual' : 'tools',
+      impactLevel: 'light',
+      tags: [],
+      attachedDlcs: [],
+    }));
+
+    for (const loc of ['zh-CN', 'en', 'ja', 'ko', 'tr']) {
+      const host = doc.createElement('div');
+      const state = { lang: loc, activeSubtab: 'modules', config: { language: loc, showDownloadableContent: true } };
+      const ctx = {
+        doc, win: sandbox, lang: loc, state,
+        uiKit: sandbox.__agPrismDockUiKit, bridges, store: sandbox.__agPrismDockStore,
+        el: bridges.createEl(doc), t: bridges.createTranslator(state, { doc, win: sandbox }),
+        toast: () => {}, showHumanError: () => {},
+        patchConfig: () => Promise.resolve({ ok: true }),
+        callDock: async (action) => {
+          if (action === 'modules-catalog') return { ok: true, modules: catalogPayload };
+          if (action === 'dlc-state') return { ok: true, installed: [], packs: [] };
+          return { ok: true };
+        },
+      };
+      sysMod.renderModules(host, ctx);
+      await new Promise((r) => setImmediate(r));
+
+      const cards = host.querySelectorAll('.dock-mod-card');
+      assert.equal(cards.length, 14, `Locale ${loc} must render all 14 module cards`);
+      for (const card of cards) {
+        const modId = card.getAttribute('data-module-id');
+        const nameText = String(card.querySelector('.module-name')?.textContent || '').trim();
+        const descText = String(card.querySelector('.ctrl-desc')?.textContent || '').trim();
+        assert.ok(nameText.length > 0, `${loc}/${modId} .module-name must be non-empty`);
+        assert.ok(descText.length > 0, `${loc}/${modId} .ctrl-desc must be non-empty`);
+        for (const rawId of RAW_CAMEL_IDS) {
+          assert.equal(nameText.includes(rawId), false, `${loc}/${modId} .module-name must never expose raw ID ${rawId} (got "${nameText}")`);
+          assert.equal(descText.includes(rawId), false, `${loc}/${modId} .ctrl-desc must never expose raw ID ${rawId} (got "${descText}")`);
+        }
+      }
+    }
+  }
+
+  // C) Slow proxy-get dirty / focus (doc.activeElement & shadow.activeElement) / saving protection
+  {
+    const { doc, sandbox } = loadDockScripts([
+      'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+      'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js', 'dock-tab-system.js',
+    ]);
+    const bridges = sandbox.__agPrismDockBridges;
+    const makeSysCtx = (state, callDock, extra = {}) => ({
+      doc, win: sandbox, lang: 'zh-CN', state,
+      uiKit: sandbox.__agPrismDockUiKit, bridges, store: sandbox.__agPrismDockStore,
+      el: bridges.createEl(doc), t: bridges.createTranslator(state, { doc, win: sandbox }),
+      toast: () => {}, showHumanError: () => {},
+      patchConfig: (p) => { Object.assign(state.config, p); return Promise.resolve({ ok: true }); },
+      callDock,
+      ...extra,
+    });
+
+    // Case 1: dirty edit while proxy-get is pending
+    {
+      let resolveProxyGet = null;
+      const host = doc.createElement('div');
+      const state = { lang: 'zh-CN', activeSubtab: 'general', config: { language: 'zh-CN', storageGuard: 'on' } };
+      sandbox.__agPrismDockModules.system.render(host, makeSysCtx(state, (action) => {
+        if (action === 'proxy-get') return new Promise((r) => { resolveProxyGet = r; });
+        return Promise.resolve({ ok: true, snapshots: [] });
+      }));
+      const pm = host.querySelector('[data-dock-field="proxyMode"]');
+      const pu = host.querySelector('[data-dock-field="proxyUrl"]');
+      pm.value = 'custom';
+      pm.dispatchEvent({ type: 'change', target: pm });
+      pu.value = 'http://127.0.0.1:7890';
+      pu.dispatchEvent({ type: 'input', target: pu });
+      resolveProxyGet({ ok: true, proxyMode: 'direct', customProxyUrl: '' });
+      await new Promise((r) => setImmediate(r));
+      assert.equal(pm.value, 'custom', 'Slow proxy-get must NOT overwrite dirty proxyMode');
+      assert.equal(pu.value, 'http://127.0.0.1:7890', 'Slow proxy-get must NOT overwrite dirty proxyUrl');
+    }
+
+    // Case 2a: doc.activeElement focus guard
+    {
+      let resolveProxyGet = null;
+      const host = doc.createElement('div');
+      const state = { lang: 'zh-CN', activeSubtab: 'general', config: { language: 'zh-CN', storageGuard: 'on' } };
+      sandbox.__agPrismDockModules.system.render(host, makeSysCtx(state, (action) => {
+        if (action === 'proxy-get') return new Promise((r) => { resolveProxyGet = r; });
+        return Promise.resolve({ ok: true, snapshots: [] });
+      }));
+      const pu = host.querySelector('[data-dock-field="proxyUrl"]');
+      pu.value = 'http://127.0.0.1:8080';
+      doc.activeElement = pu;
+      resolveProxyGet({ ok: true, proxyMode: 'custom', customProxyUrl: 'http://127.0.0.1:9999' });
+      await new Promise((r) => setImmediate(r));
+      assert.equal(pu.value, 'http://127.0.0.1:8080', 'Slow proxy-get must NOT overwrite focused doc.activeElement proxyUrl');
+      doc.activeElement = null;
+    }
+
+    // Case 2b: shadow.activeElement focus guard
+    {
+      let resolveProxyGet = null;
+      const host = doc.createElement('div');
+      const shadow = { activeElement: null };
+      const state = { lang: 'zh-CN', activeSubtab: 'general', config: { language: 'zh-CN', storageGuard: 'on' } };
+      sandbox.__agPrismDockModules.system.render(host, makeSysCtx(state, (action) => {
+        if (action === 'proxy-get') return new Promise((r) => { resolveProxyGet = r; });
+        return Promise.resolve({ ok: true, snapshots: [] });
+      }, { shadow }));
+      const pu = host.querySelector('[data-dock-field="proxyUrl"]');
+      pu.value = 'http://127.0.0.1:8181';
+      shadow.activeElement = pu;
+      resolveProxyGet({ ok: true, proxyMode: 'custom', customProxyUrl: 'http://127.0.0.1:9999' });
+      await new Promise((r) => setImmediate(r));
+      assert.equal(pu.value, 'http://127.0.0.1:8181', 'Slow proxy-get must NOT overwrite focused shadow.activeElement proxyUrl');
+    }
+
+    // Case 3: proxy-save clicked before slow initial proxy-get resolves
+    {
+      let resolveProxyGet = null;
+      const host = doc.createElement('div');
+      const state = { lang: 'zh-CN', activeSubtab: 'general', config: { language: 'zh-CN', storageGuard: 'on' } };
+      sandbox.__agPrismDockModules.system.render(host, makeSysCtx(state, (action, payload) => {
+        if (action === 'proxy-get') return new Promise((r) => { resolveProxyGet = r; });
+        if (action === 'proxy-save') return Promise.resolve({ ok: true, proxyMode: payload.proxyMode, customProxyUrl: payload.customProxyUrl });
+        return Promise.resolve({ ok: true, snapshots: [] });
+      }));
+      const pm = host.querySelector('[data-dock-field="proxyMode"]');
+      const ps = host.querySelector('[data-dock-action="proxy-save"]');
+      pm.value = 'direct';
+      ps.click();
+      await new Promise((r) => setImmediate(r));
+      resolveProxyGet({ ok: true, proxyMode: 'custom', customProxyUrl: 'http://127.0.0.1:7777' });
+      await new Promise((r) => setImmediate(r));
+      assert.equal(pm.value, 'direct', 'Slow initial proxy-get must NOT overwrite proxy-save result');
+    }
+  }
+
+  // D) FRESH_OVR configVersion>=2, ripple, isModified('features'), and collectMods === []
+  {
+    const { sandbox } = loadDockScripts(['dock-bridges.js', 'dock-store.js', 'dock-host-trigger.js']);
+    const storeMod = sandbox.__agPrismDockStore;
+    const htMod = sandbox.__agPrismDockHostTrigger;
+    const freshCfg = schema.createFreshInstallConfig();
+    const store = storeMod.createDockStore({ config: freshCfg });
+
+    assert.equal(store.getDefaultValue('configVersion'), 2);
+    assert.equal(store.isModified('configVersion'), false);
+    assert.equal(store.getDefaultValue('ripple'), 'off');
+    assert.equal(store.isModified('ripple'), false);
+    assert.deepEqual({ ...store.getDefaultValue('features') }, { wallpaper: false, mascot: false, ai: false });
+    assert.equal(store.isModified('features'), false);
+
+    const skipSet = new Set('lang homeMode ripple composer promptStyle sidebar features autoPromptCdpRelaunch autoRelaunchOnBareLaunch binding'.split(' '));
+    const mods = htMod.collectMods(
+      { config: schema.createFreshInstallConfig(), dlcState: null },
+      storeMod.DEFAULT_CONFIG,
+      skipSet,
+      store
+    );
+    assert.deepEqual([...mods], [], 'Fresh install configVersion=2 must report 0 modified keys in collectMods');
+  }
+});

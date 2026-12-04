@@ -7,7 +7,13 @@ import path from 'node:path';
 import {
   createProxyFetch,
   invalidateAllProxyFetchCaches,
+  fetchViaProxy,
+  fetchPinnedDirect,
 } from '../sidecars/daemon/proxy-fetch.mjs';
+import {
+  readProxySnapshotSync,
+  saveNetworkProxySync,
+} from '../src/daemon/network-proxy-store.mjs';
 
 function makeTmpDir(prefix = 'prism-proxy-fetch-') {
   return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -223,4 +229,99 @@ test('proxyMode="direct" (via getConfig or disk thoughtConfigFile) wins BEFORE e
     thoughtConfigFile: thoughtFile,
   });
   assert.equal((await pfDiskCustom.resolveProxyForUrl('https://api.openai.com/v1/models'))?.port, 7777);
+});
+
+test('network proxy SSOT: proxy.json wins over legacy thought.json after one-time migration that leaves thought config untouched', async (t) => {
+  const dir = makeTmpDir('prism-proxy-ssot-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const proxyFile = path.join(dir, 'obsidian-prism-proxy.json');
+  const thoughtFile = path.join(dir, 'obsidian-prism-thought.json');
+  const legacyDoc = {
+    proxyMode: 'custom',
+    customProxyUrl: 'http://alice:pw123@127.0.0.1:7890',
+    apiKey: 'sk-keep',
+  };
+  const legacyRaw = `${JSON.stringify(legacyDoc, null, 2)}\n`;
+  fs.writeFileSync(thoughtFile, legacyRaw, 'utf8');
+  assert.equal(fs.existsSync(proxyFile), false, 'proxy SSOT file must be absent before migration');
+
+  const snap = readProxySnapshotSync({ configDir: dir });
+  assert.equal(snap.ok, true);
+  assert.equal(snap.source, 'thought-legacy');
+  assert.equal(snap.migrated, true);
+  assert.equal(snap.proxyMode, 'custom');
+  assert.equal(snap.maskedProxyUrl, 'http://\u2022\u2022\u2022\u2022@127.0.0.1:7890');
+  assert.equal(snap.customProxyUrl, 'http://alice:pw123@127.0.0.1:7890');
+  assert.equal(snap.hasProxyCredentials, true);
+
+  assert.ok(fs.existsSync(proxyFile), 'migration must create obsidian-prism-proxy.json');
+  const created = JSON.parse(fs.readFileSync(proxyFile, 'utf8'));
+  assert.deepEqual(created, {
+    version: 1,
+    proxyMode: 'custom',
+    customProxyUrl: 'http://alice:pw123@127.0.0.1:7890',
+  });
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(proxyFile).mode & 0o777, 0o600, 'migrated proxy SSOT file must be 0600');
+  }
+  assert.equal(fs.readFileSync(thoughtFile, 'utf8'), legacyRaw, 'legacy thought config must stay byte-for-byte untouched');
+
+  // Subsequent reads must come from the proxy SSOT and must not re-migrate.
+  const second = readProxySnapshotSync({ configDir: dir });
+  assert.equal(second.source, 'proxy');
+  assert.equal(second.proxyMode, 'custom');
+  assert.equal(second.customProxyUrl, 'http://alice:pw123@127.0.0.1:7890');
+  assert.equal(fs.readFileSync(thoughtFile, 'utf8'), legacyRaw);
+});
+
+test('network proxy SSOT: saveNetworkProxySync writes proxy.json only and direct mode beats legacy thought custom + env proxies', async (t) => {
+  const dir = makeTmpDir('prism-proxy-save-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const proxyFile = path.join(dir, 'obsidian-prism-proxy.json');
+  const thoughtFile = path.join(dir, 'obsidian-prism-thought.json');
+  const legacyRaw = `${JSON.stringify({ proxyMode: 'custom', customProxyUrl: 'http://127.0.0.1:7890' }, null, 2)}\n`;
+  fs.writeFileSync(thoughtFile, legacyRaw, 'utf8');
+
+  const saved = saveNetworkProxySync({ proxyMode: 'direct' }, { configDir: dir });
+  assert.equal(saved.ok, true);
+  assert.equal(saved.proxyMode, 'direct');
+  assert.equal(fs.readFileSync(thoughtFile, 'utf8'), legacyRaw, 'saving proxy SSOT must never touch thought config');
+
+  const onDisk = JSON.parse(fs.readFileSync(proxyFile, 'utf8'));
+  assert.equal(onDisk.version, 1);
+  assert.equal(onDisk.proxyMode, 'direct');
+  assert.deepEqual(Object.keys(onDisk).sort(), ['customProxyUrl', 'proxyMode', 'version']);
+  // 仅切换 proxyMode 时保留已存档的自定义代理地址（direct 模式下不会启用），但不回写 thought 配置。
+  assert.equal(onDisk.customProxyUrl, 'http://127.0.0.1:7890');
+
+  // direct from the SSOT file must win over env proxies and the legacy thought 'custom' entry.
+  const pf = createProxyFetch({
+    configDir: dir,
+    env: { HTTPS_PROXY: 'http://127.0.0.1:9999' },
+    platform: 'linux',
+  });
+  assert.equal(await pf.resolveProxyForUrl('https://api.example.com/v1/models'), null);
+  assert.equal(await pf.resolveProxyForUrl('http://api.example.com/v1/models'), null);
+  assert.equal(fs.readFileSync(thoughtFile, 'utf8'), legacyRaw);
+});
+
+test('fetchViaProxy / fetchPinnedDirect fail closed on remote plain HTTP and private pinned IPs', async () => {
+  const proxyInfo = { protocol: 'http:', hostname: '127.0.0.1', port: 7890 };
+
+  await assert.rejects(
+    () => fetchViaProxy('http://api.example.com/v1', {}, proxyInfo, { allowInsecureHttp: false }),
+    /Plain HTTP requires allowInsecureHttp/
+  );
+  await assert.rejects(
+    () => fetchViaProxy('https://api.example.com/v1', {}, proxyInfo, { pinnedIp: '10.0.0.1', allowPrivateIp: false }),
+    /Blocked target host for proxy request \(SSRF protection\)/
+  );
+  await assert.rejects(
+    () => fetchPinnedDirect('http://api.example.com/v1', {}, '93.184.216.34', { allowInsecureHttp: false }),
+    /Plain HTTP requires allowInsecureHttp/
+  );
+  await assert.rejects(
+    () => fetchPinnedDirect('https://api.example.com/v1', {}, '10.0.0.1', { allowPrivateIp: false }),
+    /Blocked target host \(SSRF\)/
+  );
 });

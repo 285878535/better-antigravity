@@ -35,10 +35,11 @@ function renderGen(ph,d,ctx,st,stale){
   lS.value=curL;
 
   const fl=s('proxyFollowSystem'),dl=s('proxyDirect'),pb=sp('dock-badge',fl),setPb=(m,u)=>{pb.textContent=m==='custom'&&u?u:m==='direct'?dl:fl;};
-  const pm=E('select',{class:'prism-select dock-input','data-dock-field':'proxyMode'},opt([['auto',fl],['direct',dl],['custom',s('proxyCustom')]]));
-  const pu=E('input',{class:'dock-input',type:'text','data-dock-field':'proxyUrl',placeholder:'http://127.0.0.1:7890'});
-  const ps=bt(cm('save'),'proxy-save',()=>{const m=pm.value||'auto',u=String(pu.value||'').trim();ps.disabled=true;void dk('proxy-save',{proxyMode:m,customProxyUrl:u}).then((r)=>{ps.disabled=false;if(r&&r.ok!==false){const nm=r.proxyMode==='direct'||r.proxyMode==='custom'?r.proxyMode:m,nu=r.customProxyUrl!==void 0?String(r.customProxyUrl||'').trim():u;pm.value=nm;pu.value=nu;setPb(nm,nu);say(s('proxySaved'),'ok');}else shE(r||{code:BO});},(e)=>{ps.disabled=false;shE(e||{code:BO});});});
-  void dk('proxy-get',{}).then((r)=>{if(stale()||st.activeSubtab!=='general'||!r||r.ok===false)return;const tc=r.config||r,m=tc.proxyMode==='direct'||tc.proxyMode==='custom'?tc.proxyMode:'auto',u=String(tc.customProxyUrl||'').trim();pm.value=m;pu.value=u;setPb(m,u);}).catch(()=>{});
+  let pDrt=0,pSv=0;
+  const pm=E('select',{class:'prism-select dock-input','data-dock-field':'proxyMode',on:{change:()=>{pDrt=1;}}},opt([['auto',fl],['direct',dl],['custom',s('proxyCustom')]]));
+  const pu=E('input',{class:'dock-input',type:'text','data-dock-field':'proxyUrl',placeholder:'http://127.0.0.1:7890',on:{input:()=>{pDrt=1;},change:()=>{pDrt=1;}}});
+  const ps=bt(cm('save'),'proxy-save',()=>{const m=pm.value||'auto',u=String(pu.value||'').trim();pDrt=1;pSv=1;ps.disabled=true;void dk('proxy-save',{proxyMode:m,customProxyUrl:u}).then((r)=>{pSv=0;ps.disabled=false;if(r&&r.ok!==false){const nm=r.proxyMode==='direct'||r.proxyMode==='custom'?r.proxyMode:m,nu=r.customProxyUrl!==void 0?String(r.customProxyUrl||'').trim():u;pm.value=nm;pu.value=nu;setPb(nm,nu);say(s('proxySaved'),'ok');}else shE(r||{code:BO});},(e)=>{pSv=0;ps.disabled=false;shE(e||{code:BO});});});
+  void dk('proxy-get',{}).then((r)=>{const ae=ctx?.shadow?.activeElement||d.activeElement;if(stale()||st.activeSubtab!=='general'||pDrt||pSv||ae===pu||ae===pm||!r||r.ok===false)return;const tc=r.config||r,m=tc.proxyMode==='direct'||tc.proxyMode==='custom'?tc.proxyMode:'auto',u=String(tc.customProxyUrl||'').trim();pm.value=m;pu.value=u;setPb(m,u);}).catch(()=>{});
 
   const setArc=(nx)=>ctx?.patchConfig||/* CH20_ELIDE_START */ctx?.setSetting/* CH20_ELIDE_END */?void setC('autoArchiveOnExit',nx):void rp('storage-auto-exit',{autoArchiveOnExit:nx});
   const aaRow=tog('autoArchiveOnExit','autoArchive',cfg.autoArchiveOnExit===true,false,setArc,()=>{const sw=aaRow?.querySelector?.('[role="switch"]');if(sw){sw.setAttribute('aria-checked','false');sw.classList?.remove?.('is-on');}setArc(false);});

@@ -773,6 +773,7 @@ test('Redteam R2 P1-5: proxy-get and proxy-save patch ONLY proxyMode/customProxy
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-r2-p1-5-proxy-legacy-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const thoughtFile = path.join(dir, 'obsidian-prism-thought.json');
+  const proxyFile = path.join(dir, 'obsidian-prism-proxy.json');
   const legacyPayload = {
     baseUrl: 'https://legacy-relay.example.com/v1',
     apiKey: 'sk-legacy-top-9999',
@@ -781,6 +782,7 @@ test('Redteam R2 P1-5: proxy-get and proxy-save patch ONLY proxyMode/customProxy
     customFieldKeep: 42,
   };
   fs.writeFileSync(thoughtFile, JSON.stringify(legacyPayload, null, 2) + '\n', 'utf8');
+  const thoughtRawBefore = fs.readFileSync(thoughtFile, 'utf8');
 
   const services = { _thoughtStopped: true, _lazyThoughtService: null, reloadLlmConfigCalled: 0, reloadLlmConfig() { this.reloadLlmConfigCalled += 1; } };
   const ctx = {
@@ -796,6 +798,7 @@ test('Redteam R2 P1-5: proxy-get and proxy-save patch ONLY proxyMode/customProxy
   assert.equal(g0.ok, true);
   assert.equal(g0.proxyMode, 'auto');
   assert.equal(g0.customProxyUrl, '');
+  assert.equal(fs.existsSync(proxyFile), false, 'legacy thought config without proxy fields must NOT synthesize obsidian-prism-proxy.json');
 
   const s1 = await executePrismDockAction('proxy-save', {
     proxyMode: 'custom',
@@ -808,22 +811,27 @@ test('Redteam R2 P1-5: proxy-get and proxy-save patch ONLY proxyMode/customProxy
   assert.equal(services._lazyThoughtService, null);
   assert.ok(services.reloadLlmConfigCalled >= 1);
 
+  // proxy-save writes ONLY the dedicated SSOT file; obsidian-prism-thought.json stays byte-for-byte untouched
+  const onDiskProxy1 = JSON.parse(fs.readFileSync(proxyFile, 'utf8'));
+  assert.equal(onDiskProxy1.proxyMode, 'custom');
+  assert.equal(onDiskProxy1.customProxyUrl, 'http://user1:pwSecret1@127.0.0.1:7899');
   const onDisk1 = JSON.parse(fs.readFileSync(thoughtFile, 'utf8'));
   assert.equal(onDisk1.profiles, undefined, 'proxy-save must NOT synthesize profiles onto legacy top-level thought config');
+  assert.equal(onDisk1.proxyMode, undefined, 'proxy-save must NOT write proxyMode into obsidian-prism-thought.json');
   assert.equal(onDisk1.baseUrl, legacyPayload.baseUrl);
   assert.equal(onDisk1.apiKey, legacyPayload.apiKey);
   assert.equal(onDisk1.model, legacyPayload.model);
   assert.equal(onDisk1.stylePreset, legacyPayload.stylePreset);
   assert.equal(onDisk1.customFieldKeep, 42);
-  assert.equal(onDisk1.proxyMode, 'custom');
-  assert.equal(onDisk1.customProxyUrl, 'http://user1:pwSecret1@127.0.0.1:7899');
+  assert.deepEqual(onDisk1, legacyPayload, 'obsidian-prism-thought.json must remain the exact original legacy payload');
+  assert.equal(fs.readFileSync(thoughtFile, 'utf8'), thoughtRawBefore, 'thought config bytes must remain untouched after proxy-save');
 
   const g1 = await executePrismDockAction('proxy-get', {}, ctx);
   assert.equal(g1.proxyMode, 'custom');
   assert.equal(g1.customProxyUrl, 'http://••••@127.0.0.1:7899');
   assert.equal(g1.hasProxyCredentials, true);
 
-  // Saving masked sentinel back while switching to direct must retain stored credentials and preserve legacy fields
+  // Saving masked sentinel back while switching to direct must retain stored credentials in the proxy SSOT only
   const s2 = await executePrismDockAction('proxy-save', {
     proxyMode: 'direct',
     customProxyUrl: 'http://••••@127.0.0.1:7899',
@@ -831,10 +839,135 @@ test('Redteam R2 P1-5: proxy-get and proxy-save patch ONLY proxyMode/customProxy
   assert.equal(s2.ok, true);
   assert.equal(s2.proxyMode, 'direct');
   assert.equal(s2.hasProxyCredentials, true);
+  const onDiskProxy2 = JSON.parse(fs.readFileSync(proxyFile, 'utf8'));
+  assert.equal(onDiskProxy2.proxyMode, 'direct');
+  assert.equal(onDiskProxy2.customProxyUrl, 'http://user1:pwSecret1@127.0.0.1:7899');
   const onDisk2 = JSON.parse(fs.readFileSync(thoughtFile, 'utf8'));
   assert.equal(onDisk2.profiles, undefined);
+  assert.equal(onDisk2.proxyMode, undefined);
   assert.equal(onDisk2.apiKey, legacyPayload.apiKey);
-  assert.equal(onDisk2.customProxyUrl, 'http://user1:pwSecret1@127.0.0.1:7899');
+  assert.equal(onDisk2.customProxyUrl, undefined, 'proxy URL must never leak into obsidian-prism-thought.json');
+  assert.deepEqual(onDisk2, legacyPayload, 'obsidian-prism-thought.json must remain the exact original legacy payload');
+  assert.equal(fs.readFileSync(thoughtFile, 'utf8'), thoughtRawBefore, 'thought config bytes must remain untouched after switching proxy mode');
+});
+
+test('Redteam R2 P1-5: proxy-get one-time migrates legacy thought proxy into obsidian-prism-proxy.json without mutating thought config, and DaemonLoop drift watches the proxy SSOT', async (t) => {
+  const dir = makeTmpDir('prism-r2-p1-5-proxy-migrate-');
+  const legacyDir = makeTmpDir('prism-r2-p1-5-proxy-migrate-leg-');
+  t.after(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(legacyDir, { recursive: true, force: true });
+  });
+
+  const thoughtFile = path.join(legacyDir, 'obsidian-prism-thought.json');
+  const proxyFile = path.join(legacyDir, 'obsidian-prism-proxy.json');
+  const legacyPayload = { proxyMode: 'custom', customProxyUrl: 'http://127.0.0.1:7891', apiKey: 'sk-old' };
+  const legacyRaw = JSON.stringify(legacyPayload, null, 2) + '\n';
+  fs.writeFileSync(thoughtFile, legacyRaw, 'utf8');
+
+  // 1) proxy-get migrates legacy proxy fields into the dedicated SSOT file exactly once
+  const ctx = {
+    baseDir: legacyDir,
+    configDir: legacyDir,
+    legacyConfigDir: legacyDir,
+    channelServices: { _thoughtStopped: true, _lazyThoughtService: null, reloadLlmConfig() {} },
+    readConfig: () => ({ ...DEFAULT_CONFIG }),
+    writeConfig: () => {},
+  };
+  const g0 = await executePrismDockAction('proxy-get', {}, ctx);
+  assert.equal(g0.ok, true);
+  assert.equal(g0.proxyMode, 'custom');
+  assert.equal(g0.customProxyUrl, 'http://127.0.0.1:7891');
+  assert.equal(g0.hasProxyCredentials, false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(proxyFile, 'utf8')), {
+    version: 1,
+    proxyMode: 'custom',
+    customProxyUrl: 'http://127.0.0.1:7891',
+  });
+  assert.equal(fs.readFileSync(thoughtFile, 'utf8'), legacyRaw, 'one-time migration must never rewrite obsidian-prism-thought.json');
+  assert.deepEqual(JSON.parse(fs.readFileSync(thoughtFile, 'utf8')), legacyPayload);
+
+  // Subsequent reads come from the proxy SSOT and do not migrate again
+  const migratedRaw = fs.readFileSync(proxyFile, 'utf8');
+  const g1 = await executePrismDockAction('proxy-get', {}, ctx);
+  assert.equal(g1.ok, true);
+  assert.equal(g1.proxyMode, 'custom');
+  assert.equal(g1.customProxyUrl, 'http://127.0.0.1:7891');
+  assert.equal(fs.readFileSync(proxyFile, 'utf8'), migratedRaw, 'proxy-get must not rewrite an existing proxy SSOT file');
+
+  // 2) DaemonLoop drift check watches both obsidian-prism-thought.json and obsidian-prism-proxy.json
+  const cfgPath = path.join(dir, 'config.json');
+  fs.writeFileSync(cfgPath, JSON.stringify({ ...DEFAULT_CONFIG, pollIntervalMs: 3000 }), 'utf8');
+  fs.writeFileSync(proxyFile, JSON.stringify({ version: 1, proxyMode: 'custom', customProxyUrl: 'http://127.0.0.1:8123' }, null, 2) + '\n', 'utf8');
+
+  let reloadLlmCalls = 0;
+  const fakeServices = {
+    _wallpaperStopped: true,
+    markStarted() {},
+    markStopping() {},
+    reloadLlmConfig() { reloadLlmCalls += 1; },
+    disposeAll: async () => {},
+  };
+  const loop = new DaemonLoop({
+    pollIntervalMs: 3000,
+    legacyConfigDir: legacyDir,
+    getRootDir: () => dir,
+    getOverridePort: () => null,
+    getPortFile: () => path.join(dir, 'nonexistent.port'),
+    getCdp: () => ({ readConfig: () => ({ ...DEFAULT_CONFIG, features: { wallpaper: false }, pollIntervalMs: 3000 }) }),
+    pidLock: { claimOwnership() {}, isCurrentOwner: () => true, releaseOwnership() {} },
+    relaunchGuard: { _noPortSinceMs: 0, resetShortcutBackoff() {}, handleMissingCdpPort: async () => {} },
+    sessionRegistry: {
+      hostFsmState: 'IDLE',
+      sessions: new Map(),
+      clearAllTimers() {},
+      closeBrowserDiscovery() {},
+      detachAll: async () => {},
+      scheduleImmediateTick() {},
+    },
+    channelOrchestrator: {
+      services: fakeServices,
+      swarmManager: { swarmSessions: new Map() },
+      rebuildBundle() {},
+      resolveWatchedConfigPath: () => cfgPath,
+      syncConfigFingerprintFromDisk() {},
+      isWatchedConfigUnchangedPeek: () => false,
+      handleWatchedConfigChange: async () => {},
+      clearFlushTimer() {},
+    },
+    telemetrySubsystem: { flushUsageDiskCache() {}, disposeAll: async () => {}, releaseIdle() {}, isDisabled: () => true },
+    updateStorageSubsystem: { startTimers() {}, stopTimers() {}, triggerDetachedExitArchiveSync() {} },
+    enableCompileCacheGuard: false,
+  });
+
+  loop.start({ claimPid: false, watchFiles: true });
+  try {
+    assert.equal(fs.realpathSync.native(loop._legacyThoughtFile).toLowerCase(), fs.realpathSync.native(thoughtFile).toLowerCase());
+    assert.equal(fs.realpathSync.native(loop._legacyProxyFile).toLowerCase(), fs.realpathSync.native(proxyFile).toLowerCase(), 'DaemonLoop must track obsidian-prism-proxy.json for drift');
+
+    const pf = createProxyFetch({ env: {}, platform: 'linux', proxyConfigFile: loop._legacyProxyFile, nowFn: () => 20_000 });
+    assert.equal((await pf.resolveProxyForUrl('https://api.example.com/x'))?.port, 8123);
+
+    // Editing the dedicated proxy SSOT triggers AI reload + proxyFetch cache invalidation
+    loop._skipFirstLegacyThoughtCheck = false;
+    loop._lastLegacyThoughtCheckAt = 0;
+    const reloadsBeforeProxyEdit = reloadLlmCalls;
+    fs.writeFileSync(loop._legacyProxyFile, JSON.stringify({ version: 1, proxyMode: 'direct', customProxyUrl: '' }, null, 2) + '\n', 'utf8');
+    fs.utimesSync(loop._legacyProxyFile, new Date(), new Date(Date.now() + 2000));
+    assert.equal(loop._checkLegacyThoughtDrift(), true);
+    assert.ok(reloadLlmCalls > reloadsBeforeProxyEdit, 'proxy SSOT edit must trigger reloadLlmConfig');
+    assert.equal(await pf.resolveProxyForUrl('https://api.example.com/x'), null, 'proxyFetch cache must be invalidated by proxy SSOT drift');
+
+    // Legacy thought config edits are still detected by the same drift check
+    loop._lastLegacyThoughtCheckAt = 0;
+    fs.writeFileSync(loop._legacyThoughtFile, JSON.stringify({ proxyMode: 'custom', customProxyUrl: 'http://127.0.0.1:7891' }, null, 2) + '\n', 'utf8');
+    fs.utimesSync(loop._legacyThoughtFile, new Date(), new Date(Date.now() + 4000));
+    assert.equal(loop._checkLegacyThoughtDrift(), true);
+    assert.ok(reloadLlmCalls >= reloadsBeforeProxyEdit + 2, 'legacy thought edit must still trigger reloadLlmConfig');
+  } finally {
+    await loop.stop(false, { skipAutoArchive: true });
+  }
+  assert.equal(loop._legacyProxyFile, '');
 });
 
 test('config-reset preserves v2 FRE defaults for configVersion>=2 and supports Ch18/19/22/23/24 module lifecycle', async (t) => {

@@ -639,7 +639,10 @@ test('Ch18 9-locale i18n completeness, 0 CJK in non-CJK, 0 yue dict & 0 forbidde
   const { VTABS_I18N, normalizeLang } = vtabsApi;
   assert.deepEqual(Object.keys(VTABS_I18N).sort(), [...CANONICAL_9_LOCALES].sort());
   assert.equal(Object.prototype.hasOwnProperty.call(VTABS_I18N, 'yue'), false);
-  assert.equal(normalizeLang('yue'), 'en');
+  assert.equal(normalizeLang('yue'), 'zh-CN');
+  assert.equal(normalizeLang('yue-HK'), 'zh-CN');
+  assert.equal(normalizeLang('zh-yue'), 'zh-CN');
+  assert.equal(normalizeLang('cantonese'), 'zh-CN');
   assert.equal(normalizeLang('zh-HK'), 'zh-TW');
   assert.equal(normalizeLang('zh-CN'), 'zh-CN');
   assert.equal(normalizeLang('ja-JP'), 'ja');
@@ -737,9 +740,15 @@ test('Ch18 100% zero-residue teardown via SIDE_PANEL_VTABS_REMOVE_EXPRESSION & d
   assert.equal(env2.roInstances.size, 0);
 });
 
-test('Ch18 vtabs-fiber enforces read-only peek(), extractUnsubFn===null circuit breaker, rAF throttling & host-selectors.cjs registration', () => {
+test('Ch18 vtabs-fiber enforces read-only peek(), zero Redux subscribe, extractUnsubFn===null circuit breaker, rAF throttling & host-selectors.cjs registration', () => {
   const fiberSrc = fs.readFileSync(path.join(VENDOR_DIR, 'vtabs-fiber.js'), 'utf8');
   assert.equal(/agentMgr\s*\.\s*subscribe/.test(fiberSrc), false, 'vtabs-fiber.js must NEVER invoke host agentMgr.subscribe()');
+  assert.equal(
+    /(?:reduxStore|targetStore)\s*\.\s*subscribe/.test(fiberSrc),
+    false,
+    'vtabs-fiber.js must NEVER invoke host reduxStore.subscribe() / targetStore.subscribe()'
+  );
+  assert.equal(/\.\s*subscribe\s*\(/.test(fiberSrc), false, 'vtabs-fiber.js must NEVER call .subscribe() on any host store or manager');
 
   const hostSelectors = require(path.join(ROOT, 'src', 'compat', 'host-selectors.cjs'));
   assert.equal(hostSelectors.HOST_SELECTOR_CONTRACTS.length, 13);
@@ -776,24 +785,21 @@ test('Ch18 vtabs-fiber enforces read-only peek(), extractUnsubFn===null circuit 
   assert.equal(ns.isAgentStateMgr({ getAgentStates: () => ({}), peek: () => null }), true);
   assert.deepEqual(ns.detectBtwRunning(null, null, null, false, null, null, agentMgr, 'sq-1', null), { running: true, scope: 'tab' });
 
-  // 2) extractUnsubFn === null hard circuit breaker prevents repeated subscribe / onDidChange
+  // 2) Zero reduxStore.subscribe() calls & extractUnsubFn === null hard circuit breaker on onDidChange
   let reduxSubCalls = 0;
-  let reduxCb = null;
   let syncCount = 0;
-  let rafQueue = [];
+  const rafQueue = [];
   const win = {
     requestAnimationFrame: (cb) => { rafQueue.push(cb); return rafQueue.length; },
     cancelAnimationFrame: () => {},
     setTimeout: (cb) => { rafQueue.push(cb); return rafQueue.length; },
     clearTimeout: () => {},
   };
-  let curSnap = { sidePanelV2: { a: 1 }, sidePanel: null, sideQuestion: null, multiConvoLayout: null };
+  const curSnap = { sidePanelV2: { a: 1 }, sidePanel: null, sideQuestion: null, multiConvoLayout: null };
   const reduxStore = {
     getState: () => curSnap,
-    subscribe: (cb) => {
+    subscribe: () => {
       reduxSubCalls += 1;
-      reduxCb = cb;
-      if (reduxSubCalls === 1) return { invalid: true }; // trips redux circuit breaker first
       return () => {};
     },
   };
@@ -807,23 +813,37 @@ test('Ch18 vtabs-fiber enforces read-only peek(), extractUnsubFn===null circuit 
   const sqSet = new Set(['sq-1']);
   for (let i = 0; i < 4; i++) mgr.syncBtwLiveSubscriptions(agentMgr, reduxStore, curSnap, sqSet);
   assert.equal(subscribeCalled, 0, 'Must perform 0 agentMgr.subscribe() calls');
+  assert.equal(reduxSubCalls, 0, 'Must perform 0 reduxStore.subscribe() calls');
   assert.equal(onDidChangeCalls, 1, 'Invalid onDidChange unsub must trip circuit breaker after 1st attempt');
-  assert.equal(reduxSubCalls, 1, 'Invalid reduxStore.subscribe unsub must trip circuit breaker after 1st attempt');
-  assert.deepEqual(mgr.isSubscriptionCircuitBroken(), { agentDidChangeUnsupported: true, reduxSubUnsupported: true });
+  assert.deepEqual(mgr.isSubscriptionCircuitBroken(), { agentDidChangeUnsupported: true, reduxSubUnsupported: false });
 
-  // 3) After invalidate() with valid unsub, burst Redux notifications coalesce via rAF throttle
+  // 3) After invalidate() with valid prov.onDidChange unsub, burst notifications coalesce via rAF throttle
   mgr.invalidate();
-  const validStore = {
-    getState: () => curSnap,
-    subscribe: (cb) => { reduxCb = cb; return () => {}; },
+  assert.deepEqual(mgr.isSubscriptionCircuitBroken(), { agentDidChangeUnsupported: false, reduxSubUnsupported: false });
+  let didChangeCb = null;
+  let unsubCalled = 0;
+  const validProv = {
+    getState: () => ({ status: 2 }),
+    onDidChange: (cb) => {
+      didChangeCb = cb;
+      return () => { unsubCalled += 1; };
+    },
   };
-  mgr.syncBtwLiveSubscriptions(null, validStore, curSnap, sqSet);
-  for (let i = 0; i < 15; i++) {
-    curSnap = { sidePanelV2: { a: i + 2 }, sidePanel: null, sideQuestion: null, multiConvoLayout: null };
-    reduxCb();
-  }
-  assert.equal(syncCount, 0, 'Burst Redux notifications must coalesce until rAF/timer flushes');
+  const validAgentMgr = {
+    getAgentStates: () => ({}),
+    peek: (id) => (id === 'sq-1' ? validProv : null),
+    subscribe: () => { subscribeCalled += 1; return () => {}; },
+  };
+  mgr.syncBtwLiveSubscriptions(validAgentMgr, reduxStore, curSnap, sqSet);
+  assert.equal(subscribeCalled, 0, 'Must perform 0 agentMgr.subscribe() calls');
+  assert.equal(reduxSubCalls, 0, 'Must perform 0 reduxStore.subscribe() calls even with active BTW tab');
+  assert.equal(mgr.hasActiveSubscriptions(), true);
+  assert.equal(typeof didChangeCb, 'function', 'Valid prov.onDidChange must register callback');
+  for (let i = 0; i < 15; i++) didChangeCb();
+  assert.equal(syncCount, 0, 'Burst prov.onDidChange notifications must coalesce until rAF/timer flushes');
   while (rafQueue.length) rafQueue.shift()();
   assert.equal(syncCount, 1, 'Coalesced burst must trigger only 1 scheduleSync');
   mgr.teardownAll();
+  assert.equal(unsubCalled, 1, 'teardownAll must invoke provider unsubscribe');
+  assert.equal(mgr.hasActiveSubscriptions(), false);
 });

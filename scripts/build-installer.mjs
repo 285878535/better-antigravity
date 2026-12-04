@@ -4,7 +4,7 @@
 // Supports SignPath Foundation two-step signing:
 //   Step 1: node scripts/build-installer.mjs --watcher-only --out dist/unsigned/obsidian-prism-watcher.exe
 //   (Sign obsidian-prism-watcher.exe via SignPath)
-//   Step 2: node scripts/build-installer.mjs --prebuilt-watcher dist/signed/obsidian-prism-watcher.exe --out dist/unsigned/obsidian-prism-installer.exe
+//   Step 2: node scripts/build-installer.mjs --prebuilt-watcher dist/signed-watcher/obsidian-prism-watcher.exe --out dist/unsigned/obsidian-prism-installer.exe
 //   (Sign obsidian-prism-installer.exe via SignPath)
 import fs from 'node:fs';
 import os from 'node:os';

@@ -40,15 +40,15 @@ const SYCOPHANTIC_PREFIX_RE =
 const BRACKET_PLACEHOLDER_RE =
   /\[[^\]\n]{1,24}(?:数据|结果|输出|日志|内容|路径|代码|data|result|output|log|path|here)[^\]\n]*\]/i;
 
-// 拦截用户自言自语式独白（例如“我先去看看”），仅保留面向 AI 的明确指令
+// 过滤独白
 const SELF_NARRATION_RE =
   /^(?:我(?:先|去|先去|现在去|去打开|去看看|去看下|去试下|去试试|自己去)|让我(?:先)?(?:去|自己去)|(?:let\s+me|i\s+will|i'll)\s+go\s+(?:check|look|test|try|open)\b)/i;
 
-// 严格互斥的简/繁高频特征字集合（不含简繁共用字）
+// 简/繁互斥特征字
 const SIMP_ONLY_RE = /[这们个说请让给对发会时过还开关验证设档实际显处点线与为么仅没记认种现动页选闭体国语]/g;
 const TRAD_ONLY_RE = /[這們個說請讓給對發會時過還開關驗證設檔實際顯處點線與為麼僅沒記認種現動頁選閉體國語]/g;
 
-// 西/法/德拉丁语系特征字符与常用词，避免西/法/德对话被误判覆写为英文
+// 西/法/德特征词
 const DE_DIACRITIC_RE = /[äöüßÄÖÜ]/g;
 const DE_WORD_RE =
   /\b(?:der|die|das|und|oder|nicht|bitte|für|mit|von|den|dem|ein|eine|einen|ist|sind|wir|ich|kann|prüfe|prüfen|führe|ausführen|behebe|beheben|fehler|datei|änderungen|weiter)\b/gi;
@@ -59,7 +59,7 @@ const ES_DIACRITIC_RE = /[¿¡ñÑáéíóúÁÉÍÓÚ]/g;
 const ES_WORD_RE =
   /\b(?:el|la|los|las|del|una|para|por|con|sin|pero|que|qué|cómo|esto|esta|este|favor|ejecuta|ejecutar|revisa|revisar|corrige|corregir|archivo|pruebas|prueba|código|errores|continúa|continuar)\b/gi;
 
-// 过滤非对话专用模型（嵌入、语音、图像/视频生成、审核等），并优先排序低延迟轻量对话模型
+// 过滤非对话模型并优先低延迟模型
 const NON_CHAT_MODEL_RE = new RegExp(
   [
     '(?:^|[-_/:.])(?:embedding|embeddings|rerank|moderation|whisper|tts|transcribe|imagen|dall-e|veo|sora|lyria|aqa)(?:$|[-_/:.\\d])',
@@ -121,7 +121,7 @@ function assertNoSymlinkSync(targetPath, label = 'path') {
   }
 }
 
-// 使用随机临时文件与 Windows 锁冲突退避重试实现原子写盘（对齐 translator-service.mjs）
+// 原子写盘（Windows 锁退避重试）
 function atomicWriteJsonSync(filePath, dataObj) {
   const dir = path.dirname(filePath);
   if (!fs.existsSync(dir)) {
@@ -166,7 +166,7 @@ function sameUrlOrigin(u1, u2) {
   }
 }
 
-// 联合脱敏所有已知密钥与内置凭据正则，避免任意已保存渠道的 API Key 外泄
+// 联合脱敏所有密钥
 function redactWithKeys(text, keys = []) {
   const list = Array.isArray(keys)
     ? Array.from(new Set(keys.map((k) => String(k || '').trim()).filter(Boolean)))
@@ -182,7 +182,7 @@ function redactWithKeys(text, keys = []) {
 
 export function sanitizeSuggesterConfig(raw = {}) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-  // Beta 功能严格 Fail-Closed：缺失 enabled 字段时一律默认为 false，杜绝残缺配置静默耗配额
+  // Fail-Closed：缺 enabled 默认 false
   const enabled = Boolean(src.enabled);
   const rawTtl = Number(src.ttlMinutes);
   const ttlMinutes = Number.isFinite(rawTtl)
@@ -715,9 +715,17 @@ export class PromptSuggesterService {
     return { ok: true, cleared, count: 0 };
   }
 
-  _getCache(key) {
+  _getCache(key, ttlMinutes = null) {
     if (!this._memCache.has(key)) return null;
     const val = this._memCache.get(key);
+    const rawTtl = ttlMinutes == null || ttlMinutes === '' ? NaN : Number(ttlMinutes);
+    const ttl = Number.isFinite(rawTtl) ? Math.max(1, Math.min(120, Math.round(rawTtl))) : this.loadConfig().ttlMinutes;
+    const ttlMs = (ttl || 15) * 60_000;
+    const ts = Number(val?.cachedAt ?? val?.createdAt ?? 0);
+    if (!ts || Date.now() - ts >= ttlMs) {
+      this._memCache.delete(key);
+      return null;
+    }
     this._memCache.delete(key);
     this._memCache.set(key, val);
     return val;
@@ -725,10 +733,10 @@ export class PromptSuggesterService {
 
   _setCache(key, val) {
     if (this._memCache.has(key)) this._memCache.delete(key);
-    this._memCache.set(key, val);
+    const entry = val && typeof val === 'object' ? { ...val, cachedAt: Number(val.cachedAt) || Date.now() } : { value: val, cachedAt: Date.now() };
+    this._memCache.set(key, entry);
     while (this._memCache.size > MAX_CACHE_ENTRIES) {
-      const oldest = this._memCache.keys().next().value;
-      this._memCache.delete(oldest);
+      this._memCache.delete(this._memCache.keys().next().value);
     }
   }
 
@@ -759,7 +767,7 @@ export class PromptSuggesterService {
     const cacheKey = crypto.createHash('sha256').update(cacheSeed).digest('hex').slice(0, 24);
 
     if (!forceRefresh) {
-      const hit = this._getCache(cacheKey);
+      const hit = this._getCache(cacheKey, cfg.ttlMinutes);
       if (hit && hit.suggestion) {
         return {
           ok: true,

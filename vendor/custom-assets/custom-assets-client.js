@@ -16,14 +16,9 @@
   const UI_FONT_ATTR = 'data-ag-cs-ui-font';
   const TERMINAL_FONT_ATTR = 'data-ag-cs-terminal-font';
   const USER_CSS_ATTR = 'data-ag-prism-custom-css';
-  const MAX_CUSTOM_LEN = 160;
-  const MAX_FAMILY_ITEMS = 8;
-  const MAX_FAMILY_NAME_LEN = 64;
 
   const DEFAULT_UI_FALLBACK =
     "'Google Sans Flex', 'Google Sans', 'Google Sans Text', 'Inter', 'Segoe UI Variable', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif";
-  const DEFAULT_CODE_FALLBACK =
-    "'Cascadia Code', 'JetBrains Mono', 'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, ui-monospace, monospace";
   const TERMINAL_GLYPH_STACK_CSS =
     'html[data-ag-cs-style] .xterm-rows span:is([style*="letter-spacing:-"],[style*="letter-spacing: -"]){position:relative;z-index:1}';
 
@@ -38,20 +33,6 @@
     harmony:
       "'HarmonyOS Sans SC', 'HarmonyOS Sans', 'MiSans', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei UI', system-ui, sans-serif",
   });
-
-  const DANGEROUS_TOKEN_RE =
-    /[;{}()\\<>`$\r\n\0\x01-\x1f\x7f]|url\s*\(|expression\s*\(|@import|@charset|@font-face|@media|@layer|javascript:|data:/i;
-  const SAFE_FAMILY_NAME_RE = /^[\p{L}\p{N} ._-]+$/u;
-  const RESERVED_CSS_KEYWORDS = new Set([
-    'inherit',
-    'initial',
-    'unset',
-    'revert',
-    'revert-layer',
-    'default',
-    'none',
-    'auto',
-  ]);
 
   function createInitialCustomCssState() {
     return {
@@ -104,51 +85,7 @@
     if (termSync && typeof termSync.sanitizeFontFamilyList === 'function') {
       return termSync.sanitizeFontFamilyList(raw);
     }
-    if (typeof raw !== 'string') return { families: [], hadRejected: false };
-    const clipped = raw.slice(0, MAX_CUSTOM_LEN);
-    if (!clipped.trim()) return { families: [], hadRejected: false };
-
-    const segments = clipped.split(',');
-    const families = [];
-    const seen = new Set();
-    let hadRejected = false;
-
-    for (let i = 0; i < segments.length; i++) {
-      const trimmedRaw = segments[i].trim();
-      if (!trimmedRaw) continue;
-      if (DANGEROUS_TOKEN_RE.test(trimmedRaw)) {
-        hadRejected = true;
-        continue;
-      }
-      let unwrapped = trimmedRaw;
-      while (
-        unwrapped.length >= 2 &&
-        ((unwrapped[0] === '"' && unwrapped[unwrapped.length - 1] === '"') ||
-          (unwrapped[0] === "'" && unwrapped[unwrapped.length - 1] === "'"))
-      ) {
-        unwrapped = unwrapped.slice(1, -1).trim();
-      }
-      if (/['"]/.test(unwrapped)) {
-        hadRejected = true;
-        continue;
-      }
-      const collapsed = unwrapped.replace(/\s+/g, ' ').trim();
-      if (!collapsed || collapsed.length > MAX_FAMILY_NAME_LEN || !SAFE_FAMILY_NAME_RE.test(collapsed)) {
-        hadRejected = true;
-        continue;
-      }
-      const lower = collapsed.toLowerCase();
-      if (RESERVED_CSS_KEYWORDS.has(lower)) {
-        hadRejected = true;
-        continue;
-      }
-      if (seen.has(lower)) continue;
-      seen.add(lower);
-      families.push(collapsed);
-      if (families.length >= MAX_FAMILY_ITEMS) break;
-    }
-
-    return { families, hadRejected };
+    return { families: [], hadRejected: false };
   }
 
   function sanitizeFontFamilyInput(raw, kind = 'ui') {
@@ -156,12 +93,7 @@
     if (termSync && typeof termSync.sanitizeFontFamilyInput === 'function') {
       return termSync.sanitizeFontFamilyInput(raw, kind);
     }
-    const { families } = sanitizeFontFamilyList(raw);
-    if (families.length === 0) return '';
-    const quoted = families.map((name) => JSON.stringify(name)).join(', ');
-    if (kind === 'none') return quoted;
-    const fallback = kind === 'code' ? DEFAULT_CODE_FALLBACK : DEFAULT_UI_FALLBACK;
-    return `${quoted}, ${fallback}`;
+    return '';
   }
 
   function resolveUiFontStack(uiFont, uiFontCustom) {
@@ -187,17 +119,6 @@
       return termSync.resolveTerminalFontStack(cfg);
     }
     return '';
-  }
-
-  function sanitizeUserCss(rawCss) {
-    if (typeof rawCss !== 'string' || !rawCss) return '';
-    const cleaned = rawCss
-      .replace(/\0/g, '')
-      .replace(/(^|[;{}])\s*@import\b[^;{}]*(?:;|$)/gim, '$1')
-      .replace(/url\s*\(\s*['"]?\s*(?:https?:|\/\/|\\\\|javascript:|vbscript:)[^)]*\)/gi, '/* blocked remote url */')
-      .replace(/\bexpression\s*\([^)]*\)/gi, '/* blocked expression */')
-      .trim();
-    return cleaned;
   }
 
   // Build lightweight, icon-safe global UI font CSS (minimal selector cost; never sets .xterm font-family)
@@ -372,9 +293,10 @@
       typeof lastCfg.terminalFont === 'string' && lastCfg.terminalFont.trim()
         ? lastCfg.terminalFont.trim()
         : 'default';
-    const sanitizedUserCss =
-      cssEnabled && lastCustomCssState.status === 'active' ? sanitizeUserCss(lastCustomCssState.css) : '';
-    const activeUserCss = sanitizedUserCss || '';
+    const activeUserCss =
+      cssEnabled && lastCustomCssState.status === 'active' && typeof lastCustomCssState.css === 'string'
+        ? lastCustomCssState.css.replace(/\0/g, '').trim()
+        : '';
 
     if (de) {
       try {

@@ -639,7 +639,7 @@ export function trajectoryMetrics(response, storage = null) {
   const responseTps = responseStreamingSeconds > 0 ? sampledResponseTokens / responseStreamingSeconds : null;
   const latestSample = latestNonComp || latest;
   const tools = steps.filter(s => /SEARCH_WEB|BROWSE|RUN_COMMAND|COMMAND|READ|WRITE|EDIT|CODE_ACTION|TOOL|MCP|LIST|GREP|VIEW|FIND|TERMINAL/i.test(String(s.type || '')) || s.metadata?.toolCall);
-  const toolSeconds = storage ? storage.toolSeconds() : unionSeconds(tools.map(s => [Date.parse(s.metadata.startedAt || s.metadata.createdAt), Date.parse(s.metadata.completedAt)]));
+  const toolSeconds = storage ? storage.toolSeconds() : unionSeconds(tools.map(s => [Date.parse(s.metadata?.startedAt || s.metadata?.createdAt), Date.parse(s.metadata?.completedAt)]));
   const lastChat = lastChatInfo?.chat || (storage ? storage.lastChat() : null);
   if (!lastChatInfo && lastChat && typeof lastChat === 'object') {
     const startStepIndex = safeNonNegInt(lastChat.chatStartMetadata?.startStepIndex);

@@ -6,7 +6,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { assertNoSymlink, atomicWriteFileExclusiveSync, isExplicitLoopbackHost } from '../security/net-guard.mjs';
 import { sanitizeSecretText } from '../../sidecars/daemon/redact.mjs';
-import { createProxyFetch, redactProxySecrets } from '../../sidecars/daemon/proxy-fetch.mjs';
+import { createProxyFetch, fetchViaProxy, redactProxySecrets } from '../../sidecars/daemon/proxy-fetch.mjs';
 import { formatDockHumanError } from './dock-human-errors.mjs';
 
 const BINDINGS = ['thought', 'suggester', 'promptEnhancer'];
@@ -15,7 +15,6 @@ const UNDO_TTL_MS = 20_000;
 const MAX_UNDO_ENTRIES = 24;
 const MAX_MODELS_BODY_BYTES = 4 * 1024 * 1024;
 const MAX_PROBE_RESPONSE_BYTES = 8192;
-let proxyResolver;
 export const PAUSED_NEEDS_PROFILE = 'PAUSED_NEEDS_PROFILE';
 
 export function cleanProfileInput(value) {
@@ -260,16 +259,6 @@ export function pinnedProbeRequest(probeUrl, headers, pinnedIp, family, { timeou
   });
 }
 
-function resolveThoughtConfigFile(opts = {}) {
-  if (opts.thoughtConfigFile) return opts.thoughtConfigFile;
-  if (opts.configDir) {
-    const primary = path.join(opts.configDir, 'obsidian-prism-thought.json');
-    if (!opts.legacyConfigDir || fs.existsSync(primary)) return primary;
-    return path.join(opts.legacyConfigDir, 'obsidian-prism-thought.json');
-  }
-  return undefined;
-}
-
 function formatProxyOverrideConfig(proxy) {
   if (!proxy || typeof proxy !== 'object') return null;
   let url = proxy.href || '';
@@ -285,18 +274,24 @@ function formatProxyOverrideConfig(proxy) {
 
 function createConfiguredProxyFetch(opts = {}, proxyOverride = null) {
   const overrideCfg = formatProxyOverrideConfig(proxyOverride);
+  // 网络代理 SSOT：obsidian-prism-proxy.json 优先，缺失时只读回退/单次迁移旧 thought 配置。
   return createProxyFetch({
     env: overrideCfg ? {} : (opts.env || process.env),
     platform: opts.platform,
     execFileFn: opts.execFileFn,
     execFileAsyncFn: opts.execFileAsyncFn,
-    thoughtConfigFile: resolveThoughtConfigFile(opts),
+    proxyConfigFile: opts.proxyConfigFile,
+    thoughtConfigFile: opts.thoughtConfigFile,
+    configDir: opts.configDir,
+    legacyConfigDir: opts.legacyConfigDir,
     readFileFn: opts.readFileFn,
     getConfig: overrideCfg ? undefined : opts.getConfig,
     config: overrideCfg || opts.proxyConfig || undefined,
     dnsLookup: opts.dnsLookup,
     tlsOptions: opts.tlsOptions,
     maxResponseBytes: opts.maxResponseBytes,
+    allowInsecureHttp: opts.allowInsecureHttp === true,
+    allowPrivateIp: opts.allowPrivateIp === true,
     directFetchFn: () => { throw new Error('Proxy unavailable'); },
   });
 }
@@ -328,25 +323,19 @@ export async function requestModelsViaProxy(url, init = {}, pinnedIp = '', opts 
     }
     const cleanPinned = String(pinnedIp || '').replace(/^\[|\]$/g, '').trim();
     if (cleanPinned && net.isIP(cleanPinned) !== 0) {
-      const { ThoughtTranslatorService } = await import('../../vendor/thought-translator/translator-service.mjs');
-      const hasCustomTranslatorOpts = Boolean(
-        opts.env || opts.platform || opts.execFileFn || opts.execFileAsyncFn
-        || opts.thoughtConfigFile || opts.configDir || opts.legacyConfigDir || opts.tlsOptions || opts.dnsLookup
-      );
-      const resolver = hasCustomTranslatorOpts
-        ? new ThoughtTranslatorService({
-            configFile: resolveThoughtConfigFile(opts),
-            proxyEnv: opts.env,
-            proxyPlatform: opts.platform,
-            proxyExecFile: opts.execFileFn,
-            proxyExecFileAsync: opts.execFileAsyncFn,
-            proxyTlsOptions: opts.tlsOptions,
-            dnsLookup: opts.dnsLookup,
-          })
-        : (proxyResolver ??= new ThoughtTranslatorService());
       // Keep validation, TLS verification and Host on the original URL. Only the
       // proxy destination uses the public IP vetted by the outbound guard.
-      return await resolver._fetchViaProxy(url, reqInit, proxy, cleanPinned);
+      return await fetchViaProxy(url, reqInit, proxy, {
+        pinnedIp: cleanPinned,
+        allowInsecureHttp: opts.allowInsecureHttp === true,
+        allowPrivateIp: opts.allowPrivateIp === true,
+        unresolvedForProxy: Boolean(opts.unresolvedForProxy),
+        dnsLookup: opts.dnsLookup,
+        tlsOptions: opts.tlsOptions,
+        maxResponseBytes: opts.maxResponseBytes,
+        connectTimeoutMs: opts.connectTimeoutMs,
+        socks5TimeoutMs: opts.socks5TimeoutMs,
+      });
     }
     const pf = createConfiguredProxyFetch(opts, proxy);
     return await pf(url, reqInit);

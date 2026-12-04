@@ -14,7 +14,7 @@ var K=[].concat(
   'appUiFont|appUiFontCustom|appTerminalFont|appTerminalFontCustom|ao.nerdMono|appCustomCss|appCustomCssDesc|appCustomCssOpen|appCustomCssTemplate|appCustomCssReload|appCustomCssOpened|appCustomCssTemplated|appCustomCssReloaded'.split('|'),
   'wsTelSpeedCard|wsTelSpeedCardDesc|wsTelMetrics|wsTelMetricsDesc|wsTelMetricsMinOne|wsMetAuto|wsMetFive|wsMetWeek|wsMetSpeed|wsMetTtft|wsMetCache|wsMetTokens|wsMetContext|wsGrpContextGuard|wsContextGuard|wsCompactThreshold|wsContextGuardSafeHint|wsSidePanelVtabs|wsSidePanelVtabsDesc'.split('|'),
   'dock.ai.promptEnhancer|masCodexTitle|masCodexDesc|masCodexBtn|masCodexSummary|masCodexUnavailable|dock.sys.storageGuard|dock.sys.storageGuardDesc'.split('|'),
-  'wsTelCardOrder|wsTelCardOrderDesc|wsOrdCtx|wsOrdPerf|wsOrdQuota|wsOrdUp|wsOrdDown'.split('|')
+  'wsTelCardOrder|wsTelCardOrderDesc|wsOrdCtx|wsOrdPerf|wsOrdQuota|wsOrdUp|wsOrdDown|modTitleCustomAssets|modDescCustomAssets|modTitleVisualAccents|modDescVisualAccents|modDescPromptEnhancer|modDescContextGuard'.split('|')
 );
 var R={
   en:[
@@ -30,7 +30,7 @@ var R={
     'UI Font|Custom UI Font|Terminal Font|Custom Terminal Font|Nerd Font Mono|Custom Stylesheet (custom.css)|Auto-applies local custom.css (blocks external @import).|Open File|Create Template|Reload|Opened custom.css|Created custom.css template|Reloaded custom.css',
     'Floating Speed Card|Show live speed, TTFT, and cache hit rate card|Bottom Bar Metrics|Select bottom bar and speed card metrics (min 1)|Keep at least 1 visible metric|Smart Quota|5h Quota|Weekly Quota|Gen Speed|TTFT|Cache Hit|Tokens|Context %|Auto-Compact Guard|Auto-Compact Near Limit|Compact Threshold|Automatically pauses when unsent drafts or pending approvals exist|Right Vertical Tabs|Collapsible vertical tab rail for the right panel',
     'AI Prompt Enhancer|Bond & Interaction Codex|Raise bond levels and unlock all 18 codex entries|Open Codex|Max Bond Lv.{lv} · Unlocked {done}/{total}|Enable mascots first to load the interaction codex|Auto-Archive Reminder|Notify on large history; off stays silent',
-    'Card Order|Reorder the 3 sections in the telemetry popover|Context|Speed & Perf|Quota|Move up|Move down'
+    'Card Order|Reorder the 3 sections in the telemetry popover|Context|Speed & Perf|Quota|Move up|Move down|Custom Fonts & Styles|Custom UI/terminal fonts and local stylesheet|Visual Accents|User bubble textures and colored permission icons|One-click prompt polish and rewriting|Auto-compact context near the limit'
   ].join('|').split('|'),
   es:[
     'Cangrejo+Gato|Dúo+minis|Las 4|Todas+minis|Solo ocultar|Preajuste|Cangrejo|Gato sombra|Dragón estelar|Ballena abisal|Mini cangrejos x3|Pulsa focos|En escena|Reposo|Modo 2D|Desactiva cuando quieras|Ancho|Sin guardar|Sin guardar|Salir borra cambios.|Seguir|Descartar|Deshacer|Limpiar caché...',
@@ -45,7 +45,7 @@ var R={
     'Fuente de interfaz|Fuente de interfaz propia|Fuente de terminal|Fuente de terminal propia|Nerd Font Mono|Hoja de estilos (custom.css)|Aplica custom.css local al guardar (@import externo bloqueado).|Abrir archivo|Crear plantilla|Recargar|custom.css abierto|Plantilla custom.css creada|custom.css recargado',
     'Tarjeta de velocidad flotante|Muestra velocidad, TTFT y caché en tarjeta flotante|Métricas de barra inferior|Elige métricas para la barra y tarjeta (mín. 1)|Mantén al menos 1 métrica visible|Cuota inteligente|Cuota 5h|Cuota semanal|Velocidad|Primer token|Aciertos caché|Tokens|Contexto %|Guarda de autocompactación|Autocompactar al límite|Umbral de compactación|Se pospone automáticamente si hay borradores sin enviar o aprobaciones pendientes|Pestañas verticales derechas|Riel vertical plegable para el panel derecho',
     'Mejorador de prompts IA|Códice de vínculo e interacción|Sube el vínculo y desbloquea las 18 entradas|Abrir códice|Vínculo máx. Nv.{lv} · Desbloqueadas {done}/{total}|Activa primero las mascotas para cargar el códice de interacción|Aviso de autoarchivo|Avisa si el historial crece; apagado queda en silencio',
-    'Orden de tarjetas|Reordena las 3 secciones del panel emergente|Contexto|Velocidad|Cuota|Subir|Bajar'
+    'Orden de tarjetas|Reordena las 3 secciones del panel emergente|Contexto|Velocidad|Cuota|Subir|Bajar|Fuentes y estilos|Fuentes de interfaz/terminal y hoja local|Acentos visuales|Texturas de burbuja e iconos de permiso a color|Mejora y reescritura de prompts en un clic|Compacta el contexto al acercarse al límite'
   ].join('|').split('|'),
   fr:[
     'Crabe+Chat|Duo+minis|Les 4|Toutes+minis|Masquer seul|Préréglage|Crabe ardent|Chat d\'ombre|Dragon stellaire|Baleine abyssale|Mini crabes x3|Cliquez spots|En scène|Repos|Scène 2D|Désactivable|Largeur|Non sauvé|Non sauvé|Quitter efface tout.|Rester|Ignorer|Annuler|Vider cache...',
@@ -60,7 +60,7 @@ var R={
     'Police d\'interface|Police d\'interface perso|Police du terminal|Police du terminal perso|Nerd Font Mono|Feuille de style (custom.css)|Applique custom.css local à l\'enregistrement (@import externe bloqué).|Ouvrir le fichier|Créer un modèle|Recharger|custom.css ouvert|Modèle custom.css créé|custom.css rechargé',
     'Carte de vitesse flottante|Affiche débit, 1er jeton et cache en carte flottante|Indicateurs barre inférieure|Choisissez les indicateurs barre et carte (min. 1)|Conservez au moins 1 indicateur|Quota intelligent|Quota 5h|Quota hebdo|Débit|1er jeton|Cache|Jetons|Contexte %|Garde d\'auto-compaction|Auto-compacter près du seuil|Seuil de compaction|Se met en pause automatiquement en cas de brouillon non envoyé ou d\'approbation en attente|Onglets verticaux à droite|Rail vertical repliable pour le panneau droit',
     'Améliorateur de prompt IA|Codex de lien et d\'interaction|Montez le lien et débloquez les 18 entrées|Ouvrir le codex|Lien max Niv.{lv} · Débloquées {done}/{total}|Activez d\'abord les mascottes pour charger le codex d\'interaction|Rappel d\'archivage auto|Avertit si l\'historique grandit ; désactivé reste silencieux',
-    'Ordre des cartes|Réorganiser les 3 sections du panneau|Contexte|Vitesse|Quota|Monter|Descendre'
+    'Ordre des cartes|Réorganiser les 3 sections du panneau|Contexte|Vitesse|Quota|Monter|Descendre|Polices et styles|Polices d\'interface/terminal et feuille locale|Accents visuels|Textures de bulles et icônes d\'accès colorées|Optimise et reformule vos prompts en un clic|Compacte le contexte près de la limite'
   ].join('|').split('|'),
   de:[
     'Krabbe+Katze|Duo+Minis|Alle 4|Alle+Minis|Nur ausblenden|Preset|Feuerkrabbe|Schattenkatze|Sternendrache|Tiefseewal|Mini-Krabben x3|Klick Spots|Aktiv|Ruhend|2D-Bühne|Jederzeit aus|Breite|Ungespeichert|Ungespeichert|Verlassen verwirft.|Bleiben|Verwerfen|Rückgängig|Cache leeren...',
@@ -75,7 +75,7 @@ var R={
     'UI-Schriftart|Eigene UI-Schriftart|Terminal-Schriftart|Eigene Terminal-Schrift|Nerd Font Mono|Eigenes Stylesheet (custom.css)|Wendet lokale custom.css beim Speichern an (@import blockiert).|Datei öffnen|Vorlage erstellen|Neu laden|custom.css geöffnet|custom.css-Vorlage erstellt|custom.css neu geladen',
     'Schwebende Tempokarte|Zeigt Tempo, TTFT und Cache-Quote als schwebende Karte|Statusleisten-Metriken|Metriken für Leiste und Karte wählen (mind. 1)|Mindestens 1 Metrik muss aktiv bleiben|Smart-Kontingent|5h-Kontingent|Wochenkontingent|Tempo|Erstes Token|Cache-Quote|Tokens|Kontext %|Auto-Kompakt-Schutz|Bei Limit automatisch komprimieren|Auslöseschwelle|Pausiert automatisch bei ungesendeten Entwürfen oder offenen Freigaben|Vertikale Tabs rechts|Einklappbare vertikale Tab-Leiste für das rechte Panel',
     'KI-Prompt-Verbesserer|Bindungs- & Interaktions-Kodex|Steigere die Bindung und schalte alle 18 Einträge frei|Kodex öffnen|Max. Bindung Lv.{lv} · Freigeschaltet {done}/{total}|Aktiviere zuerst Maskottchen, um den Interaktions-Kodex zu laden|Auto-Archiv-Hinweis|Warnt bei großem Verlauf; deaktiviert bleibt still',
-    'Kartenreihenfolge|Ordnet die 3 Bereiche im Popover neu|Kontext|Tempo|Kontingent|Nach oben|Nach unten'
+    'Kartenreihenfolge|Ordnet die 3 Bereiche im Popover neu|Kontext|Tempo|Kontingent|Nach oben|Nach unten|Eigene Schriften & Stile|UI-/Terminalschriften und lokales Stylesheet|Visuelle Akzente|Blasen-Texturen und farbige Rechte-Symbole|Prompts mit einem Klick verfeinern|Komprimiert den Kontext nahe am Limit'
   ].join('|').split('|'),
   tr:[
     'Yengeç+Kedi|İkili+mini|4 maskot|Tümü+mini|Yalnızca gizle|Ön ayar|Ateş Yengeci|Gölge Kedi|Yıldız Ejderi|Derin Balina|Mini Yengeç x3|Spot tıkla|Sahnede|Dinlenmede|2B sahne|İstediğinizde kapatın|Genişlik|Kaydedilmedi|Kaydedilmedi|Ayrılırsanız silinir.|Kal|Vazgeç|Geri Al|Önbellek Temizle...',
@@ -90,7 +90,7 @@ var R={
     'Arayüz Yazı Tipi|Özel Arayüz Yazı Tipi|Terminal Yazı Tipi|Özel Terminal Yazı Tipi|Nerd Font Mono|Özel Stil Sayfası (custom.css)|Yerel custom.css kaydedince uygulanır (@import engelli).|Dosyayı Aç|Şablon Oluştur|Yeniden Yükle|custom.css açıldı|custom.css şablonu oluşturuldu|custom.css yeniden yüklendi',
     'Yüzen Hız Kartı|Canlı hız, TTFT ve önbellek oranını yüzen kartta gösterir|Alt Çubuk Metrikleri|Çubuk ve kart metriklerini seçin (en az 1)|En az 1 görünür metrik bırakın|Akıllı Kota|5s Kota|Haftalık Kota|Üretim Hızı|İlk Belirteç|Önbellek|Belirteç|Bağlam %|Otomatik Sıkıştırma Koruması|Sınırda Otomatik Sıkıştır|Sıkıştırma Eşiği|Gönderilmemiş taslak veya bekleyen onay varsa otomatik olarak ertelenir|Sağ Dikey Sekmeler|Sağ panel için katlanabilir dikey sekme çubuğu',
     'YZ İstemi Geliştirici|Bağ ve Etkileşim Kodeksi|Bağı yükseltin ve 18 etkileşim kaydının tümünü açın|Kodeksi Aç|En Yüksek Bağ Sv.{lv} · Açılan {done}/{total}|Etkileşim kodeksini yüklemek için önce maskotları etkinleştirin|Otomatik Arşiv Hatırlatıcısı|Geçmiş büyüdüğünde uyarır; kapalıyken sessiz kalır',
-    'Kart Sırası|Açılır paneldeki 3 bölümün sırasını ayarlayın|Bağlam|Hız ve Perf.|Kota|Yukarı|Aşağı'
+    'Kart Sırası|Açılır paneldeki 3 bölümün sırasını ayarlayın|Bağlam|Hız ve Perf.|Kota|Yukarı|Aşağı|Özel Yazı Tipleri ve Stiller|Özel arayüz/terminal yazı tipleri ve stil dosyası|Görsel Vurgular|Balon dokuları ve renkli izin simgeleri|Tek tıkla istem iyileştirme ve düzenleme|Sınıra yaklaşınca bağlamı otomatik sıkıştır'
   ].join('|').split('|'),
 };
 var reg=G?(G.__agPrismDockI18n=G.__agPrismDockI18n||{packs:{}}):{packs:{}};

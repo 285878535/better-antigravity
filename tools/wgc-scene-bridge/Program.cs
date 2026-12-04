@@ -106,14 +106,14 @@ internal static class Program
             if (Interlocked.Exchange(ref targetClosedNotified, 1) != 0) return;
             var curWid = Volatile.Read(ref activeWorkshopId);
             var wePid = windowManager.TargetPid;
-            try { wsServer?.BroadcastTextJson(JsonSerializer.Serialize(new { type = "target_closed", reason, workshopId = curWid, wePid })); } catch { }
+            try { wsServer?.BroadcastControlTextJson(JsonSerializer.Serialize(new { type = "target_closed", reason, workshopId = curWid, wePid })); } catch { }
             EmitJson(new { @event = "target_closed", reason, workshopId = curWid, wePid });
             try { cts.Cancel(); } catch { }
         }
 
         void BroadcastState(string status, long seq = 0, string? widOverride = null, IntPtr? boundHwnd = null, bool? sameHwnd = null)
         {
-            wsServer?.BroadcastTextJson(JsonSerializer.Serialize(new
+            wsServer?.BroadcastControlTextJson(JsonSerializer.Serialize(new
             {
                 type = "scene_state",
                 workshopId = widOverride ?? Volatile.Read(ref activeWorkshopId),
@@ -129,7 +129,7 @@ internal static class Program
             var hwndHex = boundHwnd.HasValue ? $"0x{boundHwnd.Value.ToInt64():X8}" : null;
             var wePid = windowManager.TargetPid;
             var payload = new { type = "scene_switched", ok, workshopId = wid, switchSeq = seq, previewUrl = preview, hwnd = hwndHex, sameHwnd, wePid, error };
-            wsServer?.BroadcastTextJson(JsonSerializer.Serialize(payload));
+            wsServer?.BroadcastControlTextJson(JsonSerializer.Serialize(payload));
             EmitJson(new { @event = "scene_switched", ok, workshopId = wid, switchSeq = seq, previewUrl = preview, hwnd = hwndHex, sameHwnd, wePid, error });
         }
 
@@ -213,6 +213,7 @@ internal static class Program
 
                 var sameHwnd = resolvedHwnd == prevHwnd && prevHwnd != IntPtr.Zero;
                 windowManager.BindWindow(resolvedHwnd);
+                winEventWatcher.UpdateTargetProcessId(windowManager.TargetPid > 0 ? (uint)windowManager.TargetPid : 0u);
 
                 if (sameHwnd)
                 {
@@ -287,6 +288,7 @@ internal static class Program
                 if (targetHwnd != IntPtr.Zero && WindowManager.IsTrustedTargetWindow(targetHwnd, curTitle, requireTitleMatch: true))
                 {
                     windowManager.BindWindow(targetHwnd);
+                    winEventWatcher.UpdateTargetProcessId(windowManager.TargetPid > 0 ? (uint)windowManager.TargetPid : 0u);
                     windowManager.ApplyPreCaptureStealth(targetHwnd, curTitle);
                     capturer.ResumeCapture(targetHwnd);
                     windowManager.ApplyPostCaptureStealth(targetHwnd, curTitle);
@@ -331,6 +333,7 @@ internal static class Program
                                     winEventWatcher.UpdateTargetTitle(cmd.WindowTitle);
                                 }
                                 Volatile.Write(ref switching, 1);
+                                winEventWatcher.UpdateTargetProcessId(0);
                                 winEventWatcher.ResetObservation();
                                 BroadcastState("switching", cmd.Seq, !string.IsNullOrWhiteSpace(cmd.WorkshopId) ? cmd.WorkshopId : null);
                             }
@@ -475,6 +478,7 @@ internal static class Program
 
             // 两段式零闪隐身锁：捕获前先 DeleteTab + 无激活/穿透 + 虚拟屏边缘 1px 交集置底
             windowManager.BindWindow(hwnd);
+            winEventWatcher.UpdateTargetProcessId(windowManager.TargetPid > 0 ? (uint)windowManager.TargetPid : 0u);
             windowManager.ApplyPreCaptureStealth(hwnd, activeWindowTitle);
             capturer.Start(hwnd);
             if (opts.CaptureMode == "auto" && !capturer.BorderDisabled && capturer is CaptureSourceRouter borderRouter)
@@ -505,6 +509,7 @@ internal static class Program
                 {
                     hwnd = nextHwnd;
                     windowManager.BindWindow(hwnd);
+                    winEventWatcher.UpdateTargetProcessId(windowManager.TargetPid > 0 ? (uint)windowManager.TargetPid : 0u);
                     windowManager.ApplyPreCaptureStealth(hwnd, activeWindowTitle);
                     capturer.Rebind(hwnd);
                     windowManager.ApplyPostCaptureStealth(hwnd, activeWindowTitle);

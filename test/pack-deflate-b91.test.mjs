@@ -16,9 +16,8 @@ const {
   packDeflateBase91Expr,
 } = packMod;
 
-function runDecoder(b91, len, withTextDecoder = true) {
-  const sandbox = withTextDecoder ? { TextDecoder } : {};
-  const fn = vm.runInNewContext(`(${PACK_DEFLATE_B91_DEC})`, sandbox, { timeout: 2000 });
+function runDecoder(b91, len) {
+  const fn = vm.runInNewContext(`(${PACK_DEFLATE_B91_DEC})`, { TextDecoder }, { timeout: 2000 });
   return fn(b91, len);
 }
 
@@ -34,9 +33,10 @@ test('pack-deflate-b91 exports, SAFE_B91_CHARS, and zero forbidden runtime primi
   assert.equal(typeof PACK_DEFLATE_B91_DEC, 'string');
   assert.equal(typeof packDeflateBase91Expr, 'function');
   assert.equal(/\beval\b|\bFunction\b|\batob\b/.test(PACK_DEFLATE_B91_DEC), false);
+  assert.equal(/fromCharCode/.test(PACK_DEFLATE_B91_DEC), false);
 });
 
-test('PACK_DEFLATE_B91_DEC roundtrips empty, stored, fixed, dynamic, and multilingual astral UTF-8 with and without TextDecoder', () => {
+test('PACK_DEFLATE_B91_DEC roundtrips empty, stored, fixed, dynamic, and multilingual astral UTF-8 via TextDecoder', () => {
   const samples = [
     '',
     'a',
@@ -54,8 +54,7 @@ test('PACK_DEFLATE_B91_DEC roundtrips empty, stored, fixed, dynamic, and multili
     ];
     for (const def of variants) {
       const b91 = encodeSafeBase91(def);
-      assert.equal(runDecoder(b91, raw.length, true), sample);
-      assert.equal(runDecoder(b91, raw.length, false), sample);
+      assert.equal(runDecoder(b91, raw.length), sample);
     }
   }
 });
@@ -129,7 +128,7 @@ test('PACK_DEFLATE_B91_DEC enforces q === u, valid Base91 chars, reserved symbol
     assert.throws(() => runDecoder(encodeSafeBase91(packBits(bits)), 4, true), /b91/);
   }
 
-  // Invalid UTF-8 sequences rejected both with and without TextDecoder
+  // Invalid UTF-8 sequences rejected via strict TextDecoder
   const invalidUtf8Payloads = [
     Buffer.from([0xff, 0xfe]),
     Buffer.from([0xc0, 0xaf]), // overlong
@@ -140,8 +139,7 @@ test('PACK_DEFLATE_B91_DEC enforces q === u, valid Base91 chars, reserved symbol
   ];
   for (const badBuf of invalidUtf8Payloads) {
     const badB91 = encodeSafeBase91(zlib.deflateRawSync(badBuf, { level: 9 }));
-    assert.throws(() => runDecoder(badB91, badBuf.length, true), /b91/);
-    assert.throws(() => runDecoder(badB91, badBuf.length, false), /b91/);
+    assert.throws(() => runDecoder(badB91, badBuf.length), /b91/);
   }
 });
 

@@ -1169,3 +1169,56 @@ test('importOfflineZip allows official/trusted engine-dlc ZIP without expectedSh
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('scanThemeCssUrls blocks external/file/escape targets in image(), image-set(), -webkit-image-set(), and url() while allowing local relative assets', () => {
+  const root = tmp('css-image-set-scan');
+  try {
+    const blockedCssList = [
+      'a { background-image: image-set("https://evil.example/a.png" 1x); }',
+      "a { background-image: -webkit-image-set('file:///etc/passwd' 1x); }",
+      'a { background-image: image("https://evil.example/b.png"); }',
+      'a { background: url(file:///C:/x.png); }',
+      'a { background-image: image-set("../escape.png" 1x); }',
+      'a { background-image: image-set(url("https://evil.example/nested.png") 1x); }',
+      'a { background-image: image-set(url(file:///C:/nested.png) 1x); }',
+      'a { background-image: image-set(url(../escape.png) 1x); }',
+      'a { background-image: image-set("assets/bg.png" 1x, "https://evil.example/hi.png" 2x); }',
+    ];
+    for (const kind of ['theme', 'ui-addon']) {
+      const paradigm = DLC_PARADIGM_REGISTRY[kind];
+      for (const [index, css] of blockedCssList.entries()) {
+        const directScan = paradigm.staticSecurityScan('theme.css', Buffer.from(css, 'utf8'));
+        assert.equal(directScan.ok, false, `${kind} must reject: ${css}`);
+        assert.equal(directScan.code, 'dlc_static_security_failed');
+        assert.equal(directScan.reason, 'external_css_url');
+
+        const id = `blocked-imgset-${kind}-${index}`;
+        const files = { 'theme.css': css };
+        const res = importOfflineZip(writePackageZip(root, packageManifest(id, kind, files), files), {
+          dlcDir: path.join(root, 'dlc', id),
+        });
+        assert.equal(res.ok, false, `${kind} ZIP must reject: ${css}`);
+        assert.equal(res.code, 'dlc_static_security_failed');
+        assert.equal(res.reason, 'external_css_url');
+      }
+    }
+
+    const allowedFiles = {
+      'theme.css': [
+        'a { background-image: image-set("assets/bg.png" 1x); }',
+        'b { background-image: -webkit-image-set(\'assets/bg.png\' 1x, url("assets/bg2.png") 2x); }',
+        'c { background-image: image(/* ignored "https://evil.example/c.png" */ "assets/bg.png"); }',
+      ].join('\n'),
+      'assets/bg.png': 'png1',
+      'assets/bg2.png': 'png2',
+    };
+    const allowedScan = DLC_PARADIGM_REGISTRY.theme.staticSecurityScan('theme.css', Buffer.from(allowedFiles['theme.css'], 'utf8'));
+    assert.equal(allowedScan.ok, true, allowedScan.reason);
+    const allowedRes = importOfflineZip(writePackageZip(root, packageManifest('local-image-set', 'theme', allowedFiles), allowedFiles), {
+      dlcDir: path.join(root, 'dlc', 'local-image-set'),
+    });
+    assert.equal(allowedRes.ok, true, allowedRes.error);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

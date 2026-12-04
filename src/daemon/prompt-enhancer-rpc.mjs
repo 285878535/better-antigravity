@@ -98,16 +98,22 @@ export async function handlePromptEnhancerBinding(
   }
 
   if (saved) {
-    let syncConfig = isPlainObject(result?.config) ? result.config : null;
-    if (!syncConfig && svc) {
+    let syncConfig = isPlainObject(result?.config) ? { ...result.config } : null;
+    let syncEnabled = typeof result?.enabled === 'boolean' ? result.enabled : undefined;
+    if ((!syncConfig || syncEnabled === undefined) && svc) {
       try {
         if (typeof svc.getPublicState === 'function') {
           const pub = await svc.getPublicState();
-          if (isPlainObject(pub?.config)) syncConfig = pub.config;
-        } else if (typeof svc.getConfigSync === 'function') {
-          syncConfig = svc.getConfigSync();
+          if (!syncConfig && isPlainObject(pub?.config)) syncConfig = { ...pub.config };
+          if (syncEnabled === undefined && typeof pub?.enabled === 'boolean') syncEnabled = pub.enabled;
+        } else if (!syncConfig && typeof svc.getConfigSync === 'function') {
+          const cfgSync = svc.getConfigSync();
+          if (isPlainObject(cfgSync)) syncConfig = { ...cfgSync };
         }
       } catch {}
+    }
+    if (typeof syncEnabled === 'boolean') {
+      syncConfig = syncConfig ? { ...syncConfig, enabled: syncEnabled } : { enabled: syncEnabled };
     }
     const applyStmt = syncConfig
       ? `try { window.__agPrismPromptEnhancer?.applyConfig?.(${serializeJsonForEval(syncConfig)}); } catch {}`

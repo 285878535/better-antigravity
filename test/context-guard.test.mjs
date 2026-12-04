@@ -515,3 +515,234 @@ test('Ch24 9 locales complete, non-CJK zero Han chars, yue mapped cleanly, files
     assert.equal(buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf, false, `${rel} has BOM`);
   }
 });
+
+test('Ch24 regression (a): default-session /clear defers while old bubbles remain, injects brief & clears sessionStorage once bubbles clear', async () => {
+  const PENDING_KEY = 'agPrism.pendingCleanRestart.v1';
+  const { win, doc, editor, convView, sessionStorage } = createMockCgEnv({ cascadeId: '' });
+  convView.removeAttribute('data-cascade-id');
+  const bubbles = convView.querySelectorAll('[data-testid="user-message-bubble"], [data-testid="planner-response-text"], [data-testid="agent-response"]');
+  assert.ok(bubbles.length > 0, 'precondition: non-empty conversation must have bubbles');
+
+  let navArgs = null;
+  const ctrl = cgClient.createContextGuardController({
+    win, doc, enabled: true, lang: 'en', autoPoll: false,
+    clearInitialDelayMs: 15, clearRetryMs: 15,
+    onNavigateNewConversation: (payload) => { navArgs = payload; },
+  });
+
+  const res = ctrl.triggerCleanRestart({ mode: 'keep', focus: 'verify default-session handoff' });
+  assert.equal(res.ok, true);
+  assert.equal(navArgs?.fromCid, 'default-session');
+  assert.equal(navArgs?.hadBubbles, true);
+  assert.ok(sessionStorage.getItem(PENDING_KEY), 'pending brief must be stored in sessionStorage');
+
+  // While old bubbles remain, retry timer & evaluateNow MUST defer injection
+  await new Promise((r) => setTimeout(r, 40));
+  await ctrl.evaluateNow();
+  assert.equal(editor.value, '', 'must not inject brief before old bubbles are cleared');
+  assert.ok(sessionStorage.getItem(PENDING_KEY), 'pending brief must remain until injected');
+
+  // Once old bubbles clear (countConvBubbles() === 0), brief injects & clears sessionStorage
+  for (const b of bubbles) b.remove();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(editor.value.includes('[Clean Restart]'), 'brief must be injected after bubbles clear');
+  assert.ok(editor.value.includes('verify default-session handoff'), 'focus text must be preserved in injected brief');
+  assert.equal(sessionStorage.getItem(PENDING_KEY), null, 'sessionStorage key must be cleared after injection');
+
+  ctrl.destroy();
+});
+
+test('Ch24 regression (b): hidden, disabled, aria-disabled, or dialog/outside-conv cancel buttons never stall isStreaming / blockedReason', async () => {
+  const { win, doc, body, convView, makeEl } = createMockCgEnv({ cascadeId: '11111111-2222-3333-4444-555555555555' });
+  const ctrl = cgClient.createContextGuardController({
+    win, doc, enabled: true, compactThreshold: '80', lang: 'en',
+    countdownMs: 60, scrollSettleMs: 0, autoPoll: false,
+    getContextSnapshot: async ({ cascadeId }) => ({ cascadeId, usedFraction: 0.9, compactedCount: 0 }),
+    onSubmitCompact: () => {},
+  });
+
+  const resetCountdown = () => {
+    ctrl.cancelCountdown();
+    doc.querySelector('#ag-prism-pulse-bar').shadowRoot.querySelector('button[data-ag-pcg-th="80"]').click();
+  };
+
+  const nonBlockingCases = [
+    ['className .hidden', () => {
+      const b = makeEl('button');
+      b.setAttribute('data-testid', 'cancel-button');
+      b.className = 'btn hidden';
+      convView.appendChild(b);
+      return b;
+    }],
+    ['classList .hidden', () => {
+      const b = makeEl('button');
+      b.setAttribute('data-testid', 'stop-button');
+      b.classList = { contains: (c) => c === 'hidden' };
+      convView.appendChild(b);
+      return b;
+    }],
+    ['className .invisible', () => {
+      const b = makeEl('button');
+      b.setAttribute('data-testid', 'input-cancel-button');
+      b.className = 'invisible';
+      convView.appendChild(b);
+      return b;
+    }],
+    ['ancestor .hidden', () => {
+      const wrap = makeEl('div');
+      wrap.className = 'hidden';
+      const b = makeEl('button');
+      b.setAttribute('data-testid', 'cancel-button');
+      wrap.appendChild(b);
+      convView.appendChild(wrap);
+      return wrap;
+    }],
+    ['checkVisibility() === false', () => {
+      const b = makeEl('button');
+      b.setAttribute('data-testid', 'cancel-button');
+      b.checkVisibility = () => false;
+      convView.appendChild(b);
+      return b;
+    }],
+    ['0x0 bounding rect', () => {
+      const b = makeEl('button');
+      b.setAttribute('data-testid', 'cancel-button');
+      b.getBoundingClientRect = () => ({ width: 0, height: 0 });
+      convView.appendChild(b);
+      return b;
+    }],
+    ['disabled property true', () => {
+      const b = makeEl('button');
+      b.setAttribute('data-testid', 'cancel-button');
+      b.disabled = true;
+      convView.appendChild(b);
+      return b;
+    }],
+    ['disabled attribute', () => {
+      const b = makeEl('button');
+      b.setAttribute('data-testid', 'cancel-button');
+      b.setAttribute('disabled', '');
+      convView.appendChild(b);
+      return b;
+    }],
+    ['aria-disabled="true"', () => {
+      const b = makeEl('button');
+      b.setAttribute('data-testid', 'cancel-button');
+      b.setAttribute('aria-disabled', 'true');
+      convView.appendChild(b);
+      return b;
+    }],
+    ['dialog cancel button outside conversation-view', () => {
+      const dlg = makeEl('div');
+      dlg.setAttribute('role', 'dialog');
+      const b = makeEl('button');
+      b.setAttribute('data-testid', 'cancel-button');
+      dlg.appendChild(b);
+      body.appendChild(dlg);
+      return dlg;
+    }],
+    ['dialog cancel button inside conversation-view', () => {
+      const dlg = makeEl('div');
+      dlg.setAttribute('role', 'dialog');
+      const b = makeEl('button');
+      b.setAttribute('data-testid', 'cancel-button');
+      dlg.appendChild(b);
+      convView.appendChild(dlg);
+      return dlg;
+    }],
+    ['agy-overlay cancel button inside conversation-view', () => {
+      const ov = makeEl('div');
+      ov.className = 'agy-overlay';
+      const b = makeEl('button');
+      b.setAttribute('data-testid', 'cancel-button');
+      ov.appendChild(b);
+      convView.appendChild(ov);
+      return ov;
+    }],
+    ['overview-panel cancel button when convScope falls back to doc', () => {
+      convView.removeAttribute('data-testid');
+      const ov = makeEl('div');
+      ov.setAttribute('data-testid', 'overview-panel');
+      const b = makeEl('button');
+      b.setAttribute('data-testid', 'cancel-button');
+      ov.appendChild(b);
+      body.appendChild(ov);
+      return { remove() { ov.remove(); convView.setAttribute('data-testid', 'conversation-view'); } };
+    }],
+  ];
+
+  for (const [label, mount] of nonBlockingCases) {
+    const handle = mount();
+    await ctrl.evaluateNow();
+    const st = ctrl.getDebugState();
+    assert.equal(st.blockedReason, '', `expected non-blocking for: ${label}`);
+    assert.equal(st.countdownActive, true, `countdown must start for: ${label}`);
+    handle.remove();
+    resetCountdown();
+  }
+
+  // Positive control: visible, enabled cancel button inside conversation-view with non-zero rect MUST block
+  const liveCancel = makeEl('button');
+  liveCancel.setAttribute('data-testid', 'cancel-button');
+  liveCancel.checkVisibility = () => true;
+  liveCancel.getBoundingClientRect = () => ({ width: 24, height: 24 });
+  convView.appendChild(liveCancel);
+  await ctrl.evaluateNow();
+  assert.equal(ctrl.getDebugState().blockedReason, 'streaming');
+  assert.equal(ctrl.getDebugState().countdownActive, false);
+  liveCancel.remove();
+
+  ctrl.destroy();
+});
+
+test('Ch24 regression (c): destroy() mid Lexical /compact slash poll and mid /clear pending brief rolls back draft & clears sessionStorage', async () => {
+  const PENDING_KEY = 'agPrism.pendingCleanRestart.v1';
+
+  // 1. Mid Lexical /compact slash poll -> destroy() must immediately roll back /compact & never click Send
+  const { win: wLex, doc: dLex, makeEl: mkLex } = createMockCgEnv({ cascadeId: '22222222-2222-3333-4444-555555555555' });
+  const lexBox = dLex.querySelector('[data-testid="agent-input-box"]');
+  dLex.querySelector('[data-testid="composer-editor-input"]').remove();
+  const lexEd = mkLex('div');
+  lexEd.setAttribute('data-lexical-editor', 'true');
+  lexEd.setAttribute('contenteditable', 'true');
+  lexBox.appendChild(lexEd);
+  let sendClicks = 0;
+  const sendBtn = mkLex('button');
+  sendBtn.setAttribute('data-testid', 'input-send-button');
+  sendBtn.click = () => { sendClicks += 1; };
+  lexBox.appendChild(sendBtn);
+
+  const ctrlLex = cgClient.createContextGuardController({
+    win: wLex, doc: dLex, enabled: true, compactThreshold: '80',
+    countdownMs: 0, scrollSettleMs: 0, slashPollMs: 40, slashSubmitDelayMs: 40, autoPoll: false,
+  });
+  const compactRes = ctrlLex.triggerSilentCompact();
+  assert.equal(compactRes.ok, true);
+  assert.equal(compactRes.pendingSlashOption, true);
+  assert.equal(lexEd.textContent, '/compact');
+
+  ctrlLex.destroy();
+  assert.equal(lexEd.textContent, '', 'destroy() must roll back pending /compact draft immediately');
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(sendClicks, 0, 'Send button must never be clicked after destroy()');
+  assert.equal(lexEd.textContent, '');
+
+  // 2. Mid /clear pending brief -> destroy() must immediately remove sessionStorage pending key & stop retry injection
+  const { win: wClr, doc: dClr, editor: edClr, convView: cvClr, sessionStorage: ssClr } = createMockCgEnv({ cascadeId: '' });
+  cvClr.removeAttribute('data-cascade-id');
+  const ctrlClr = cgClient.createContextGuardController({
+    win: wClr, doc: dClr, enabled: true, lang: 'en', autoPoll: false,
+    clearInitialDelayMs: 40, clearRetryMs: 40,
+    onNavigateNewConversation: () => {},
+  });
+  const clrRes = ctrlClr.triggerCleanRestart({ mode: 'keep', focus: 'should cancel on destroy' });
+  assert.equal(clrRes.ok, true);
+  assert.ok(ssClr.getItem(PENDING_KEY), 'pending /clear key must exist before destroy()');
+
+  ctrlClr.destroy();
+  assert.equal(ssClr.getItem(PENDING_KEY), null, 'destroy() must remove pending /clear key from sessionStorage');
+  for (const b of cvClr.querySelectorAll('[data-testid="user-message-bubble"], [data-testid="planner-response-text"], [data-testid="agent-response"]')) b.remove();
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(edClr.value, '', 'pending brief must not inject after destroy()');
+  assert.equal(ssClr.getItem(PENDING_KEY), null);
+});

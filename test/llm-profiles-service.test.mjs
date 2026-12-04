@@ -2272,3 +2272,72 @@ test('testProfile classifies aborted/timed-out probe as code="timeout" rather th
   assert.equal(res.ok, false);
   assert.equal(res.code, 'timeout');
 });
+
+test('Google endpoint protocol inference: /v1beta/openai uses Bearer while /v1beta uses x-goog-api-key', async (t) => {
+  const dir = mkTmp('prism-llm-google-protocol-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const svc = createLlmProfilesService({ configDir: dir });
+
+  // 1) OpenAI-compatible route (no explicit protocol) must infer openai-compat and use Authorization: Bearer.
+  const openaiSaved = svc.saveProfile({
+    id: 'google-openai',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    apiKey: 'AIza-openai-route-key',
+  });
+  assert.equal(openaiSaved.ok, true);
+  assert.equal(svc.loadStore().profiles.find((p) => p.id === 'google-openai')?.protocol, 'openai-compat');
+
+  const openaiCalls = [];
+  const openaiModels = await svc.fetchModels('google-openai', {
+    skipDnsLookup: true,
+    fetchImpl: async (url, init) => {
+      openaiCalls.push({ url, headers: init.headers });
+      return { ok: true, status: 200, text: async () => '{"data":[{"id":"gemini-2.5-pro"}]}' };
+    },
+  });
+  assert.equal(openaiModels.ok, true);
+  assert.deepEqual(openaiModels.models, ['gemini-2.5-pro']);
+  const openaiCall = openaiCalls.at(-1);
+  assert.match(openaiCall.url, /\/v1beta\/openai\/models$/);
+  assert.equal(openaiCall.headers.Authorization, 'Bearer AIza-openai-route-key');
+  assert.equal(openaiCall.headers['x-goog-api-key'], undefined);
+
+  // 2) Native Gemini route must infer gemini and use x-goog-api-key (no Bearer).
+  const geminiSaved = svc.saveProfile({
+    id: 'google-gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    apiKey: 'AIza-gemini-route-key',
+  });
+  assert.equal(geminiSaved.ok, true);
+  assert.equal(svc.loadStore().profiles.find((p) => p.id === 'google-gemini')?.protocol, 'gemini');
+
+  const geminiCalls = [];
+  const geminiModels = await svc.fetchModels('google-gemini', {
+    skipDnsLookup: true,
+    fetchImpl: async (url, init) => {
+      geminiCalls.push({ url, headers: init.headers });
+      return { ok: true, status: 200, text: async () => '{"models":[{"name":"models/gemini-2.5-flash"}]}' };
+    },
+  });
+  assert.equal(geminiModels.ok, true);
+  assert.deepEqual(geminiModels.models, ['gemini-2.5-flash']);
+  const geminiCall = geminiCalls.at(-1);
+  assert.match(geminiCall.url, /\/v1beta\/models$/);
+  assert.equal(geminiCall.headers['x-goog-api-key'], 'AIza-gemini-route-key');
+  assert.equal(geminiCall.headers.Authorization, undefined);
+});
+
+test('llm-profiles-ops has no translator-service coupling and requestModelsViaProxy fails closed on unsafe targets', async () => {
+  const opsSource = fs.readFileSync(path.join(ROOT, 'src', 'daemon', 'llm-profiles-ops.mjs'), 'utf8');
+  assert.equal(/translator-service/.test(opsSource), false, 'llm-profiles-ops.mjs must not reference translator-service');
+
+  const proxy = { protocol: 'http:', hostname: '127.0.0.1', port: 7890 };
+  await assert.rejects(
+    () => requestModelsViaProxy('http://api.example.com/v1/models', {}, '93.184.216.34', { proxy }),
+    (err) => err?.code === 'proxy_error' && /Plain HTTP requires allowInsecureHttp/.test(err.message),
+  );
+  await assert.rejects(
+    () => requestModelsViaProxy('https://api.example.com/v1/models', {}, '10.0.0.1', { proxy }),
+    (err) => err?.code === 'proxy_error' && /SSRF/.test(err.message),
+  );
+});

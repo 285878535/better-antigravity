@@ -1,4 +1,4 @@
-// Obsidian Prism — Octopath Traveler HD-2D WebGL2 3D Parallax Pixel Tavern Stage Engine
+// Obsidian Prism — 3D 视差黑曜石星辰酒馆像素舞台 (WebGL2)
 (function (root, factory) {
   const api = factory(root);
   if (typeof module === 'object' && module.exports) {

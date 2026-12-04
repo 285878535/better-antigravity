@@ -75,6 +75,56 @@ export function buildPeriodic3dZip({ rootDir = ROOT_DIR, outDir = null } = {}) {
   return { ...summary, fileHashes: manifest.integrity.files, ok: true, zipPath, manifestPath };
 }
 
+const TRUST_ROOTS_REL = path.join('src', 'config', 'dlc-trust-roots.cjs');
+const WGC_TRUST_ARRAY_RE = /(const\s+WGC_TRUSTED_EXE_SHA256\s*=\s*Object\.freeze\(\s*\[)([\s\S]*?)(\]\s*\)\s*;)/;
+
+export function computeExeSha256(exePath) {
+  if (typeof exePath !== 'string' || !exePath.trim() || exePath.includes('\0')) {
+    throw new Error('missing_wgc_bridge_exe');
+  }
+  const resolvedExe = assertNoSymlink(path.resolve(exePath.trim()));
+  const exeStat = fs.lstatSync(resolvedExe);
+  if (exeStat.isSymbolicLink() || !exeStat.isFile() || exeStat.size <= 0) {
+    throw new Error(`invalid_wgc_bridge_exe:${resolvedExe}`);
+  }
+  return sha256Hex(fs.readFileSync(resolvedExe));
+}
+
+export function registerWgcTrustedExeSha256(sha256, { rootDir = ROOT_DIR } = {}) {
+  const raw = String(sha256 || '').trim();
+  if (!/^[0-9a-f]{64}$/i.test(raw)) {
+    throw new Error(`invalid_wgc_sha256:${raw}`);
+  }
+  const hex = raw.toLowerCase();
+  const targetPath = path.join(path.resolve(rootDir), TRUST_ROOTS_REL);
+  const orig = fs.readFileSync(targetPath, 'utf8');
+  const match = WGC_TRUST_ARRAY_RE.exec(orig);
+  if (!match) {
+    throw new Error(`missing_wgc_trust_roots_anchor:${targetPath}`);
+  }
+  const [, prefix, body, suffix] = match;
+  const existingHashes = [...body.matchAll(/['"]([0-9a-f]{64})['"]/gi)].map((m) => m[1].toLowerCase());
+  if (existingHashes.includes(hex)) {
+    return { ok: true, sha256: hex, updated: false, path: targetPath };
+  }
+  let nextBody;
+  if (body.includes('// WGC_TRUSTED_EXE_SHA256_APPEND_MARKER')) {
+    nextBody = body.replace(
+      /([ \t]*)\/\/ WGC_TRUSTED_EXE_SHA256_APPEND_MARKER/,
+      (_, indent) => `${indent}'${hex}',\n${indent}// WGC_TRUSTED_EXE_SHA256_APPEND_MARKER`,
+    );
+  } else {
+    const trimmed = body.trim();
+    const needsComma = trimmed.length > 0 && !trimmed.endsWith(',');
+    nextBody = trimmed.length > 0
+      ? `\n  ${trimmed.replace(/\r?\n/g, '\n')}${needsComma ? ',' : ''}\n  '${hex}',\n`
+      : `\n  '${hex}',\n`;
+  }
+  const next = `${orig.slice(0, match.index)}${prefix}${nextBody}${suffix}${orig.slice(match.index + match[0].length)}`.replace(/\r\n/g, '\n');
+  fs.writeFileSync(targetPath, next, 'utf8');
+  return { ok: true, sha256: hex, updated: true, path: targetPath };
+}
+
 export function buildWallpaperSceneEngineZip({
   exePath,
   rootDir = ROOT_DIR,
@@ -82,6 +132,7 @@ export function buildWallpaperSceneEngineZip({
   version = ENGINE_PACK_VERSION,
   releaseTag = '',
   url = '',
+  allowUnregisteredDevExe = false,
 } = {}) {
   if (typeof exePath !== 'string' || !exePath.trim() || exePath.includes('\0')) {
     throw new Error('missing_wgc_bridge_exe');
@@ -118,18 +169,18 @@ export function buildWallpaperSceneEngineZip({
     { name: ENGINE_BRIDGE_REL, data: exeData },
   ];
   const zip = buildZip(entries);
-  const trustedEngineReleases = {
-    [ENGINE_PACK_ID]: { files: { [ENGINE_BRIDGE_REL]: [exeSha256] } },
-  };
-  const prepared = prepareDlcZipInstall(zip, {
+  const prepareOpts = {
     expectedPackId: ENGINE_PACK_ID,
     expectedKind: 'engine-dlc',
     currentPrismVersion: '1.0.9',
     platform: 'win32',
     arch: 'x64',
-    trustedEngineReleases,
     sha256Verified: true,
-  }, {
+    ...(allowUnregisteredDevExe === true
+      ? { trustedEngineReleases: { [ENGINE_PACK_ID]: { files: { [ENGINE_BRIDGE_REL]: [exeSha256] } } } }
+      : {}),
+  };
+  const prepared = prepareDlcZipInstall(zip, prepareOpts, {
     parseSafeZipBuffer, validateDlcPackManifest, validateZipEntryPath, sha256Hex,
   });
   if (!prepared.ok) throw new Error(`wallpaper_scene_engine_zip_self_check_failed:${prepared.error}`);
@@ -176,6 +227,10 @@ function parseCliArgs(args) {
     else if (arg === '--version') opts.version = args[++i] || '';
     else if (arg === '--release-tag') opts.releaseTag = args[++i] || '';
     else if (arg === '--url') opts.url = args[++i] || '';
+    else if (arg === '--root-dir') opts.rootDir = args[++i] || '';
+    else if (arg === '--register-wgc-exe') opts.registerWgcExe = args[++i] || '';
+    else if (arg === '--register-wgc-sha256') opts.registerWgcSha256 = args[++i] || '';
+    else if (arg === '--allow-unregistered-dev-exe') opts.allowUnregisteredDevExe = true;
   }
   return opts;
 }
@@ -183,7 +238,14 @@ function parseCliArgs(args) {
 function cli() {
   const opts = parseCliArgs(process.argv.slice(2));
   let result;
-  if (opts.pack === PACK_ID) {
+  if (opts.registerWgcExe) {
+    const sha256 = computeExeSha256(opts.registerWgcExe);
+    registerWgcTrustedExeSha256(sha256, opts.rootDir ? { rootDir: opts.rootDir } : {});
+    result = { ok: true, sha256 };
+  } else if (opts.registerWgcSha256) {
+    const registered = registerWgcTrustedExeSha256(opts.registerWgcSha256, opts.rootDir ? { rootDir: opts.rootDir } : {});
+    result = { ok: true, sha256: registered.sha256 };
+  } else if (opts.pack === PACK_ID) {
     result = buildPeriodic3dZip({ ...(opts.outDir ? { outDir: opts.outDir } : {}) });
   } else if (opts.pack === ENGINE_PACK_ID) {
     result = buildWallpaperSceneEngineZip({
@@ -192,6 +254,7 @@ function cli() {
       ...(opts.version ? { version: opts.version } : {}),
       ...(opts.releaseTag ? { releaseTag: opts.releaseTag } : {}),
       ...(opts.url ? { url: opts.url } : {}),
+      allowUnregisteredDevExe: opts.allowUnregisteredDevExe === true,
     });
   } else {
     throw new Error(`unsupported_pack:${opts.pack || ''}`);

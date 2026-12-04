@@ -37,7 +37,7 @@ function shouldStackSegment(os){
 }
 /* CH20_ELIDE_START */const bV=(v)=>v===true||v==='true'||v==='on'?true:(v===false||v==='false'||v==='off'?false:null),nNum=(v)=>typeof v==='number'?(Number.isFinite(v)?v:NaN):(typeof v==='string'&&v.trim()!==''?Number(v):NaN),eqFb=(a,b)=>{if(a==null||b==null)return a===b;if((typeof a==='number'&&!Number.isFinite(a))||(typeof b==='number'&&!Number.isFinite(b)))return false;if(a===b)return true;const ba=bV(a),bb=bV(b);if(typeof a==='boolean'||typeof b==='boolean'||(ba!==null&&bb!==null))return ba!==null&&ba===bb;if(typeof a==='number'||typeof b==='number'){const na=nNum(a),nb=nNum(b);return Number.isFinite(na)&&Number.isFinite(nb)&&Math.abs(na-nb)<=1e-6;}return false;};/* CH20_ELIDE_END */;
 const eqV=(a,b,x)=>{const f=gB(x)?.eqVal;return isF(f)?f(a,b):(typeof eqFb==='function'?eqFb(a,b):a===b);};
-const FR_OVR=/* CH20_ELIDE_START */{homeRipple:false,homeGlow:false,hiddenDockTabs:'wallpaper,mascot,ai',mascot:'off',convRipple:'off'}/* CH20_ELIDE_END */||0;
+const FR_OVR=/* CH20_ELIDE_START */{configVersion:2,homeRipple:false,ripple:'off',homeGlow:false,hiddenDockTabs:'wallpaper,mascot,ai',mascot:'off',convRipple:'off',features:{wallpaper:false,mascot:false,ai:false}}/* CH20_ELIDE_END */||0;
 const rSt=(x,o)=>{
   const k=o.key||'',st=gS(x),sCfg=x?.state?.config||x?.state?.cfg||null,cfg=sCfg||st?.getState?.()?.config||null,fo=st?.FRESH_OVR||G?.__agPrismDockStore?.FRESH_OVR||FR_OVR;
   const dv=k&&!k.startsWith('wp.')&&Number(cfg?.configVersion)>=2&&fo&&Object.prototype.hasOwnProperty.call(fo,k)?fo[k]:(o.defaultValue!==undefined?o.defaultValue:(o.defVal!==undefined?o.defVal:(st&&k?st.getDefaultValue(k,o.slotKey):undefined)));

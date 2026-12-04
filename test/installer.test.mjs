@@ -619,6 +619,8 @@ test(
           codeLigatures: true,
         },
       });
+      mockCdp.emitBindingCalled(cdp.SETTING_BINDING, { id: 901, clientEpoch: 7, key: 'palette', value: 'warm' });
+      mockCdp.emitBindingCalled(cdp.SETTING_BINDING, { id: 902, clientEpoch: 8, key: 'palette', value: 'hacker-invalid' });
 
       const updatedCfg = await waitFor(() => {
         const parsed = JSON.parse(fs.readFileSync(path.join(installDir, 'config.json'), 'utf8'));
@@ -649,6 +651,31 @@ test(
         const newer = mockCdp.getCalls().slice(beforeCallCount);
         return newer.some((c) => c.method === 'Page.removeScriptToEvaluateOnNewDocument') ? true : null;
       });
+
+      // 3-ack. __agPrismSettingResolve two-arg ack protocol (id + clientEpoch) & per-entry hot-reload ack epoch
+      const resolveCalls = await waitFor(() => {
+        const hits = mockCdp.getCalls().filter((c) => c.method === 'Runtime.evaluate' && typeof c.params?.expression === 'string' && c.params.expression.includes('window.__agPrismSettingResolve?.('));
+        return hits.some((c) => c.params.expression.includes('(901,')) && hits.some((c) => c.params.expression.includes('(902,')) ? hits : null;
+      });
+      const okResolve = resolveCalls.find((c) => c.params.expression.includes('(901,')).params.expression;
+      const errResolve = resolveCalls.find((c) => c.params.expression.includes('(902,')).params.expression;
+      const okArg = JSON.parse(okResolve.slice(okResolve.indexOf('(901,') + 5, okResolve.lastIndexOf(')')));
+      const errArg = JSON.parse(errResolve.slice(errResolve.indexOf('(902,') + 5, errResolve.lastIndexOf(')')));
+      assert.equal(okArg.ok, true, 'id:901 resolve payload must report ok:true');
+      assert.equal(okArg.epoch, 7, 'id:901 resolve payload must echo clientEpoch 7');
+      assert.equal(okArg.config.palette, 'warm', 'id:901 resolve payload must carry refreshed config');
+      assert.equal(errArg.ok, false, 'id:902 resolve payload must report ok:false');
+      assert.equal(errArg.epoch, 8, 'id:902 resolve payload must echo clientEpoch 8');
+      assert.equal(errArg.error, 'config_write_failed', 'id:902 resolve payload must report config_write_failed');
+      assert.equal(errArg.config, null, 'id:902 resolve payload must carry null config');
+      await waitFor(() => {
+        return mockCdp.getCalls().some((c) => c.method === 'Runtime.evaluate' && typeof c.params?.expression === 'string' && c.params.expression.includes('"__ackEpoch":7')) ? true : null;
+      });
+      assert.equal(
+        mockCdp.getCalls().some((c) => c.method === 'Runtime.evaluate' && typeof c.params?.expression === 'string' && c.params.expression.includes('"__ackEpoch":8')),
+        false,
+        'Failed id:902 write must never leak epoch 8 into hot-reload config refresh'
+      );
 
       // 3a. Channel 5 (thought-translator): default off must not inject; hot-toggle ai -> off injects then removes cleanly
       assert.equal(
@@ -1290,6 +1317,7 @@ test('Windows C# CdpClient ReconcileConfigAliases (#5) & BuildConfigRefreshExpre
     cdpCs.includes("removeAttribute('data-ag-prism-thought-view')"),
     'C# BuildConfigRefreshExpression removes data-ag-prism-thought-view when thoughtTranslate is off'
   );
+  assert.ok(cdpCs.includes('public static bool TryGetSchemaInteger'), 'C# TryGetSchemaInteger must be public for Watcher clientEpoch parsing');
 
   // Live C# execution verification on Windows via csc.exe
   if (process.platform === 'win32') {
@@ -1342,9 +1370,11 @@ test('Windows C# CdpClient ReconcileConfigAliases (#5) & BuildConfigRefreshExpre
           '    };',
           '    var cfg = CdpHelper.ReadConfig(args[0], m);',
           '    var exprOff = CdpHelper.BuildConfigRefreshExpression(args[0], m);',
+          '    var exprAck = CdpHelper.BuildConfigRefreshExpression(args[0], m, 9);',
           '    var outObj = new Dictionary<string, object>(StringComparer.Ordinal) {',
           '      { "cfg", cfg },',
-          '      { "exprOff", exprOff }',
+          '      { "exprOff", exprOff },',
+          '      { "exprAck", exprAck }',
           '    };',
           '    Console.Write(MiniJson.Stringify(outObj, false));',
           '  }',
@@ -1380,6 +1410,8 @@ test('Windows C# CdpClient ReconcileConfigAliases (#5) & BuildConfigRefreshExpre
       assert.equal(parsed.cfg.omniModule, 'off');
       assert.equal(parsed.cfg.sidebarStudio, 'on');
       assert.equal(parsed.cfg.autoUpdate, 'on');
+      assert.ok(parsed.exprAck.includes('"__ackEpoch":9'), 'BuildConfigRefreshExpression must serialize __ackEpoch when ackEpoch > 0');
+      assert.equal(parsed.exprOff.includes('__ackEpoch'), false, 'BuildConfigRefreshExpression must omit __ackEpoch by default');
 
       // Execute C#-generated BuildConfigRefreshExpression in VM for off vs ai
       assert.doesNotThrow(() => new vm.Script(parsed.exprOff), 'C# BuildConfigRefreshExpression must be valid JS');
@@ -2782,6 +2814,148 @@ test('C# & Swift features 嵌套校验、63 键对齐与 InstallManifest 默认�
     assert.equal(out.protLlm, true);
     assert.equal(out.protCacheDir, true);
     assert.equal(out.protUnrelated, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('C# CdpClient array hiddenDockTabs, telemetryMetrics/telemetryCardOrder list normalization, zero ProcessWindowStyle.Hidden, and byte budget', (t) => {
+  const cdpCs = fs.readFileSync(path.join(ROOT_DIR, 'installer', 'common', 'CdpClient.cs'), 'utf8');
+  assert.equal(cdpCs.includes('\r\n'), false, 'CdpClient.cs must use pure LF');
+  assert.equal(cdpCs.includes('ProcessWindowStyle.Hidden'), false, 'CdpClient.cs must not contain redundant ProcessWindowStyle.Hidden');
+  assert.ok(
+    Buffer.byteLength(cdpCs, 'utf8') <= 230283,
+    `CdpClient.cs exceeded 230283 byte budget: ${Buffer.byteLength(cdpCs, 'utf8')}`
+  );
+  const watcherCs = fs.readFileSync(path.join(ROOT_DIR, 'installer', 'watcher', 'Program.cs'), 'utf8');
+  assert.equal(watcherCs.includes('\r\n'), false, 'Program.cs must use pure LF');
+  assert.ok(
+    Buffer.byteLength(watcherCs, 'utf8') <= 99905,
+    `Program.cs exceeded 99905 byte budget: ${Buffer.byteLength(watcherCs, 'utf8')}`
+  );
+
+  if (process.platform !== 'win32') {
+    t.skip('Windows C# compiler (csc.exe) unavailable on this platform');
+    return;
+  }
+  const winDir = process.env.WINDIR || 'C:\\Windows';
+  const csc = [
+    path.join(winDir, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'),
+    path.join(winDir, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe'),
+  ].find((p) => fs.existsSync(p));
+  if (!csc) {
+    t.skip('Windows C# compiler (csc.exe) unavailable on this platform');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-cs-listnorm-'));
+  try {
+    const cfgDir = path.join(tmpDir, 'cfg');
+    fs.mkdirSync(cfgDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(cfgDir, 'manifest.json'),
+      JSON.stringify({ version: cdp.PLUGIN_VERSION, styleId: cdp.STYLE_ID, settingBinding: cdp.SETTING_BINDING, parts: ['ui-runtime.js'] }),
+      'utf8'
+    );
+
+    const probeCs = path.join(tmpDir, 'ListNormProbe.cs');
+    const probeExe = path.join(tmpDir, 'listnorm-probe.exe');
+    fs.writeFileSync(
+      probeCs,
+      [
+        'using System;',
+        'using System.Collections.Generic;',
+        'using AgyClaudeStyle;',
+        'class ListNormProbe {',
+        '  static void Main(string[] args) {',
+        '    Console.OutputEncoding = System.Text.Encoding.UTF8;',
+        '    var m = PluginManifest.Load(args[0]);',
+        '    var okArr = new List<object> { " ai ", "wallpaper" };',
+        '    var emptyArr = new List<object>();',
+        '    var badTooMany = new List<object>();',
+        '    for (int i = 0; i < 17; i++) badTooMany.Add("ai");',
+        '    var badItem = new List<object> { "wallpaper", "unknown" };',
+        '    var badNonStr = new List<object> { "ai", 123 };',
+        '    var badCtrl = new List<object> { "ai\\n" };',
+        '    var badLong = new List<object> { new string(\'a\', 65) };',
+        '    var badComma = new List<object> { "wallpaper,ai" };',
+        '    var longMetrics = new List<object>();',
+        '    for (int i = 0; i < 30; i++) longMetrics.Add(" METRIC_" + i + "\\r\\n ");',
+        '    longMetrics.Add(""); longMetrics.Add(null); longMetrics.Add(false); longMetrics.Add(0);',
+        '    var orderArr = new List<object> { " Speed\\r\\nCard ", "QUOTA\\0X", "   ", "Tokens" };',
+        '    var rec1 = CdpHelper.ReconcileConfigAliases(new Dictionary<string, object>(StringComparer.Ordinal) {',
+        '      { "hiddenDockTabs", okArr },',
+        '      { "telemetryMetrics", longMetrics },',
+        '      { "telemetryCardOrder", orderArr }',
+        '    });',
+        '    var rec2 = CdpHelper.ReconcileConfigAliases(new Dictionary<string, object>(StringComparer.Ordinal) {',
+        '      { "hiddenDockTabs", emptyArr },',
+        '      { "telemetryMetrics", "KeepCase\\r\\n\\0" + new string(\'Z\', 200) },',
+        '      { "telemetryCardOrder", 999 }',
+        '    });',
+        '    var outObj = new Dictionary<string, object>(StringComparer.Ordinal) {',
+        '      { "recTabs", rec1["hiddenDockTabs"] },',
+        '      { "recEmptyTabs", rec2["hiddenDockTabs"] },',
+        '      { "recMetrics", rec1["telemetryMetrics"] },',
+        '      { "recOrder", rec1["telemetryCardOrder"] },',
+        '      { "recMetricsStr", rec2["telemetryMetrics"] },',
+        '      { "recOrderNum", rec2["telemetryCardOrder"] },',
+        '      { "valOkArr", CdpHelper.ValidateConfigEntry(m, "hiddenDockTabs", okArr) },',
+        '      { "valEmptyArr", CdpHelper.ValidateConfigEntry(m, "hiddenDockTabs", emptyArr) },',
+        '      { "valStr", CdpHelper.ValidateConfigEntry(m, "hiddenDockTabs", "mascot,wallpaper") },',
+        '      { "valBadTooMany", CdpHelper.ValidateConfigEntry(m, "hiddenDockTabs", badTooMany) },',
+        '      { "valBadItem", CdpHelper.ValidateConfigEntry(m, "hiddenDockTabs", badItem) },',
+        '      { "valBadNonStr", CdpHelper.ValidateConfigEntry(m, "hiddenDockTabs", badNonStr) },',
+        '      { "valBadCtrl", CdpHelper.ValidateConfigEntry(m, "hiddenDockTabs", badCtrl) },',
+        '      { "valBadLong", CdpHelper.ValidateConfigEntry(m, "hiddenDockTabs", badLong) },',
+        '      { "valBadComma", CdpHelper.ValidateConfigEntry(m, "hiddenDockTabs", badComma) }',
+        '    };',
+        '    Console.Write(MiniJson.Stringify(outObj, false));',
+        '  }',
+        '}',
+      ].join('\n'),
+      'utf8'
+    );
+
+    execFileSync(
+      csc,
+      [
+        '/nologo',
+        '/utf8output',
+        '/codepage:65001',
+        '/warnaserror',
+        '/target:exe',
+        `/out:${probeExe}`,
+        '/r:System.dll',
+        '/r:System.Core.dll',
+        '/r:System.Net.Http.dll',
+        path.join(ROOT_DIR, 'installer', 'common', 'MiniJson.cs'),
+        path.join(ROOT_DIR, 'installer', 'common', 'CdpClient.cs'),
+        probeCs,
+      ],
+      { stdio: 'pipe' }
+    );
+
+    const out = JSON.parse(execFileSync(probeExe, [cfgDir], { encoding: 'utf8' }));
+    assert.equal(out.recTabs, 'wallpaper,ai');
+    assert.equal(out.recEmptyTabs, '');
+    assert.equal(out.recMetrics.length, 160);
+    assert.equal(/[\0\r\n]/.test(out.recMetrics), false);
+    assert.ok(out.recMetrics.startsWith('metric_0,metric_1,metric_2,'));
+    assert.equal(out.recOrder, 'speedcard,quotax,tokens');
+    assert.equal(out.recMetricsStr.length, 160);
+    assert.equal(/[\0\r\n]/.test(out.recMetricsStr), false);
+    assert.ok(out.recMetricsStr.startsWith('KeepCaseZZZZ'));
+    assert.equal(out.recOrderNum, '');
+    assert.equal(out.valOkArr, true);
+    assert.equal(out.valEmptyArr, true);
+    assert.equal(out.valStr, true);
+    assert.equal(out.valBadTooMany, false);
+    assert.equal(out.valBadItem, false);
+    assert.equal(out.valBadNonStr, false);
+    assert.equal(out.valBadCtrl, false);
+    assert.equal(out.valBadLong, false);
+    assert.equal(out.valBadComma, false);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

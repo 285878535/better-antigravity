@@ -488,52 +488,57 @@ async function sendStudioResolve(entry, ctxId, reqId, payload, ns, raw = false) 
   await sendFireAndForgetEval(entry.session, expr, ctxId);
 }
 
-async function handleWallpaperBinding(rpc, entry, payload, executionContextId) {
-  const initialCtx = typeof executionContextId === 'number' ? entry.contextFrames?.get(executionContextId) : undefined;
+function parseStudioBinding(rpc, entry, payload, ctxId, maxBytes, stopKey) {
+  const expectedContext = typeof ctxId === 'number' ? entry.contextFrames?.get(ctxId) : undefined;
   const expectedDocGen = typeof entry.sidebarDocument === 'number' ? entry.sidebarDocument : null;
   const services = rpc.channelOrchestrator.services;
-  const checkCtx = () => isTrustedHostContext(entry, executionContextId, expectedDocGen, { stopped: Boolean(services._wallpaperStopped), expectedContext: initialCtx });
-  if (!checkCtx()) return;
-  if (typeof payload !== 'string' || payload.length > WALLPAPER_MAX_PAYLOAD_BYTES) return;
-  if (Buffer.byteLength(payload, 'utf8') > WALLPAPER_MAX_PAYLOAD_BYTES) return;
+  const checkCtx = () => isTrustedHostContext(entry, ctxId, expectedDocGen, { stopped: Boolean(services[stopKey]), expectedContext });
+  if (!checkCtx() || typeof payload !== 'string' || payload.length > maxBytes || Buffer.byteLength(payload, 'utf8') > maxBytes) return null;
   let parsed;
-  try { parsed = JSON.parse(payload); } catch { return; }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+  try { parsed = JSON.parse(payload); } catch { return null; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
   const reqId = Number.isSafeInteger(parsed.id) && parsed.id >= 0 ? parsed.id : null;
-  if (reqId === null) return;
+  if (reqId === null) return null;
   const action = typeof parsed.action === 'string' ? parsed.action.trim() : '';
+  const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+  return { checkCtx, parsed, reqId, action, actionPayload: isObj(parsed.payload) ? parsed.payload : (isObj(parsed.input) ? parsed.input : {}) };
+}
+
+async function handleWallpaperBinding(rpc, entry, payload, executionContextId) {
+  const req = parseStudioBinding(rpc, entry, payload, executionContextId, WALLPAPER_MAX_PAYLOAD_BYTES, '_wallpaperStopped');
+  if (!req) return;
+  const { checkCtx, parsed, reqId, action, actionPayload } = req;
   if (action !== 'set-theme' && !WALLPAPER_ALLOWED_ACTIONS.has(action)) {
     const errRes = { ok: false, error: `Unknown wallpaper action: ${action || 'empty'}` };
     if (checkCtx()) await sendStudioResolve(entry, executionContextId, reqId, errRes, 'Wallpaper', true);
     return errRes;
   }
-  const actionPayload = parsed.payload && typeof parsed.payload === 'object' && !Array.isArray(parsed.payload) ? parsed.payload : (parsed.input && typeof parsed.input === 'object' && !Array.isArray(parsed.input) ? parsed.input : {});
-  const result = await rpc.executeWallpaperRpc(action, actionPayload, { entry, executionContextId, broadcastAll: true });
-
+  const rawEp = Number(parsed.clientEpoch ?? parsed.payload?.clientEpoch ?? parsed.input?.clientEpoch);
+  const clientEp = Number.isSafeInteger(rawEp) && rawEp > 0 ? rawEp : 0;
+  let prevAck = 0, acked = false;
+  if (clientEp > 0 && action === 'set-theme' && checkCtx()) {
+    prevAck = Number(entry.pendingAckEpoch || 0);
+    entry.pendingAckEpoch = Math.max(prevAck, clientEp);
+    acked = true;
+  }
+  const revertAck = () => { if (acked && entry.pendingAckEpoch === clientEp && prevAck < clientEp) entry.pendingAckEpoch = prevAck; };
+  let result;
+  try { result = await rpc.executeWallpaperRpc(action, actionPayload, { entry, executionContextId, broadcastAll: true }); }
+  catch (err) { revertAck(); throw err; }
+  if (result?.ok === false) revertAck();
   if (checkCtx()) await sendStudioResolve(entry, executionContextId, reqId, result, 'Wallpaper');
   return result;
 }
 
 async function handleSuggesterBinding(rpc, entry, payload, executionContextId) {
-  const initialCtx = typeof executionContextId === 'number' ? entry.contextFrames?.get(executionContextId) : undefined;
-  const expectedDocGen = typeof entry.sidebarDocument === 'number' ? entry.sidebarDocument : null;
-  const services = rpc.channelOrchestrator.services;
-  const checkCtx = () => isTrustedHostContext(entry, executionContextId, expectedDocGen, { stopped: Boolean(services._suggesterStopped), expectedContext: initialCtx });
-  if (!checkCtx()) return;
-  if (typeof payload !== 'string' || payload.length > SUGGESTER_MAX_PAYLOAD_BYTES) return;
-  if (Buffer.byteLength(payload, 'utf8') > SUGGESTER_MAX_PAYLOAD_BYTES) return;
-  let parsed;
-  try { parsed = JSON.parse(payload); } catch { return; }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
-  const reqId = Number.isSafeInteger(parsed.id) && parsed.id >= 0 ? parsed.id : null;
-  if (reqId === null) return;
-  const action = typeof parsed.action === 'string' ? parsed.action.trim() : '';
+  const req = parseStudioBinding(rpc, entry, payload, executionContextId, SUGGESTER_MAX_PAYLOAD_BYTES, '_suggesterStopped');
+  if (!req) return;
+  const { checkCtx, reqId, action, actionPayload } = req;
   if (!SUGGESTER_ALLOWED_ACTIONS.has(action)) {
     const errRes = { ok: false, error: `Unknown suggester action: ${action || 'empty'}` };
     if (checkCtx()) await sendStudioResolve(entry, executionContextId, reqId, errRes, 'Suggester', true);
     return errRes;
   }
-  const actionPayload = parsed.payload && typeof parsed.payload === 'object' && !Array.isArray(parsed.payload) ? parsed.payload : (parsed.input && typeof parsed.input === 'object' && !Array.isArray(parsed.input) ? parsed.input : {});
 
   let result;
   let svc = null;
@@ -597,7 +602,7 @@ const dispatchPromptEnhancerBinding = (rpc, entry, payload, ctxId) => handleProm
 const DOCK_WRITE_ACTIONS = new Set([
   'dock-set-width', 'module-disable', 'module-enable', 'module-undo',
   'config-patch', 'dlc-set-enabled', 'snapshot-restore', 'config-import',
-  'config-reset', 'config-reset-preferences', 'dlc-install', 'dlc-import-zip',
+  'config-reset', 'config-reset-preferences', 'ai-clear-keys', 'dlc-install', 'dlc-import-zip',
   'dlc-uninstall', 'we-scene-switch-mode', 'we-scene-apply-baked', 'we-scene-render',
 ]);
 async function dispatchPrismDockBinding(rpc, entry, payload, ctxId) {

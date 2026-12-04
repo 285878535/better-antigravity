@@ -3,143 +3,144 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import schema from '../config/schema.cjs';
-import { assertNotSymlinkSync, hasSymlinkSegment, isPathWithinRoot, writeFileAtomicSync } from './fs-atomic.mjs';
-import { MODULE_MEMORY_FILENAME, createSnapshot } from './config-snapshot-service.mjs';
+import { assertNotSymlinkSync as noSym, hasSymlinkSegment as hasSymSeg, isPathWithinRoot as inRoot, writeFileAtomicSync as writeAtomic } from './fs-atomic.mjs';
+import { MODULE_MEMORY_FILENAME as MEM_FILE, createSnapshot } from './config-snapshot-service.mjs';
 import { DLC_PARADIGM_REGISTRY } from '../dlc/dlc-paradigm.mjs';
 import {
-  ALLOWED_DOCK_MODULES,
-  PROTECTED_CORE_MODULES,
-  EMBEDDED_MODULES,
-  DOCK_CATALOG_MODULES,
-  MODULE_IMPACT_LEVELS,
-  DLC_PARENTS,
-  isManageableParentModule,
-  isRegisteredDlcKind,
+  ALLOWED_DOCK_MODULES, PROTECTED_CORE_MODULES, EMBEDDED_MODULES, DOCK_CATALOG_MODULES,
+  MODULE_IMPACT_LEVELS, DLC_PARENTS, isManageableParentModule as isManageableParent, isRegisteredDlcKind as isDlcKind,
 } from './module-catalog-defs.mjs';
 
 export { ALLOWED_DOCK_MODULES, PROTECTED_CORE_MODULES, DOCK_CATALOG_MODULES };
-const moduleUndos = new Map();
-const MODULE_UNDO_MS = 20_000;
-const MAX_UNDO_ENTRIES = 24;
 
-const SENSITIVE_KEY_RE = /(?:key|token|secret|password|auth)/i;
+const undos = new Map();
+const UNDO_MS = 20_000, MAX_UNDOS = 24;
+const SECRET_KEY_RE = /(?:key|token|secret|password|auth)/i;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-const THOUGHT_FILE = 'obsidian-prism-thought.json', SUGG_FILE = 'obsidian-prism-suggester.json', LLM_FILE = 'llm-profiles.json', WP_FILE = 'obsidian-prism-wallpaper.json';
-const THOUGHT_CACHE_FILES = ['obsidian-prism-thought-cache.json', 'obsidian-prism-thought-cache.json.tmp'];
+const SECRET_FIELDS = ['apiKey', 'key', 'token', 'secret'];
+const THOUGHT_FILE = 'obsidian-prism-thought.json', SUGG_FILE = 'obsidian-prism-suggester.json';
+const LLM_FILE = 'llm-profiles.json', WP_FILE = 'obsidian-prism-wallpaper.json';
+const AI_FILES = [LLM_FILE, THOUGHT_FILE, SUGG_FILE];
+const THOUGHT_CACHES = ['obsidian-prism-thought-cache.json', 'obsidian-prism-thought-cache.json.tmp'];
+const CACHE_RELS = {
+  // 严格只清缩略图与 .cache，绝不删用户 wallpapers 原图或任何 Steam 目录
+  wallpaper: ['wallpapers/.cache', 'wallpapers/thumbnails', '.cache/wallpaper', '.cache/scene', 'thumbnails'],
+  mascot: ['.cache/mascot', 'obsidian-prism-mascot-cache.json', 'mascot-cache.json'],
+  ai: ['obsidian-prism-thought-cache.json', 'obsidian-prism-suggester-cache.json', '.cache/ai', '.cache/thought', '.cache/suggester'],
+};
+
+const has = Object.hasOwn;
 const isObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
-const strTrim = (v) => (typeof v === 'string' ? v.trim() : '');
+const trim = (v) => (typeof v === 'string' ? v.trim() : '');
+const resOpt = (v) => (trim(v) ? path.resolve(v.trim()) : '');
 const isPreTheme = (v) => v === 'auto' || v === 'dark' || v === 'light';
-const getSidecarRoots = (configDir, root, opts) => [...new Set([configDir, root, strTrim(opts?.legacyConfigDir) ? path.resolve(opts.legacyConfigDir.trim()) : ''].filter(Boolean))];
+const isSceneMedia = (v) => v === 'scene' || v === 'live-scene';
+const isSceneSlot = (s) => isObj(s) && (isSceneMedia(s.mediaType) || s.bakedScene === true || s.source?.mediaType === 'scene' || s.source?.bakedScene === true);
+const modErr = (code, msg) => Object.assign(new Error(msg), { code });
+const findDlc = (dlcs, id) => dlcs?.find((x) => x?.id === id && x.installed !== false) || null;
+const childDlcs = (id) => Object.keys(DLC_PARENTS).filter((d) => DLC_PARENTS[d] === id);
+const withFeat = (cfg, k, v) => ({ ...(isObj(cfg.features) ? cfg.features : {}), [k]: v });
+const getRoots = (cfgDir, root, opts) => [...new Set([cfgDir, root, resOpt(opts?.legacyConfigDir)].filter(Boolean))];
+const sameBuf = (a, b) => (a === null ? b === null : Boolean(b && a.equals(b)));
+const toJson = (v) => `${JSON.stringify(v, null, 2)}\n`;
+const nowIso = () => new Date().toISOString();
+const readBuf = (fp) => (noSym(fp, path.basename(fp))?.isFile() ? fs.readFileSync(fp) : null);
+const stripSecrets = (obj) => Object.fromEntries(Object.entries(obj || {}).filter(([k]) => !FORBIDDEN_KEYS.has(k) && !SECRET_KEY_RE.test(k)));
+const readMainCfg = (root, cur) => (isObj(cur) ? { ...cur } : readJson(path.join(root, 'config.json'), 'config.json') || {});
+const findSidecars = (dirs, name) => [...new Set(dirs.map((d) => path.join(d, name)))].filter((p) => Boolean(noSym(p, name)?.isFile()));
+const validateStrict = (roots, names) => names.forEach((n) => findSidecars(roots, n).forEach((fp) => readJson(fp, n, true)));
+const clearCaches = (id, root, cfgDir) => [...cacheTargets(id, root, cfgDir)].filter(([t, d]) => rmCacheSafe(d, t)).map(([t]) => t);
 
-function makeModuleError(code, message) {
-  return Object.assign(new Error(message), { code });
-}
-
-function assertValidModuleId(moduleId) {
-  const id = strTrim(moduleId);
-  if (!id) throw makeModuleError('INVALID_MODULE', 'Module id must be a non-empty string');
-  if (PROTECTED_CORE_MODULES.includes(id)) throw makeModuleError('PROTECTED_MODULE', `Refusing to modify protected core module: ${id}`);
-  if (!ALLOWED_DOCK_MODULES.includes(id) && !Object.hasOwn(EMBEDDED_MODULES, id)) throw makeModuleError('UNKNOWN_MODULE', `Unknown module id: ${id}`);
+function assertModuleId(moduleId) {
+  const id = trim(moduleId);
+  if (!id) throw modErr('INVALID_MODULE', 'Module id must be a non-empty string');
+  if (PROTECTED_CORE_MODULES.includes(id)) throw modErr('PROTECTED_MODULE', `Refusing to modify protected core module: ${id}`);
+  if (!ALLOWED_DOCK_MODULES.includes(id) && !has(EMBEDDED_MODULES, id)) throw modErr('UNKNOWN_MODULE', `Unknown module id: ${id}`);
   return id;
 }
-
-function normalizeHiddenDockTabsList(raw, mutateFn = null) {
+function normHiddenTabs(raw, mutate = null) {
   const seen = new Set();
-  const items = strTrim(raw) ? raw.split(',') : (Array.isArray(raw) ? raw : []);
-  for (const part of items) {
-    const tok = strTrim(part);
+  for (const part of trim(raw) ? raw.split(',') : (Array.isArray(raw) ? raw : [])) {
+    const tok = trim(part);
     if (ALLOWED_DOCK_MODULES.includes(tok)) seen.add(tok);
   }
-  mutateFn?.(seen);
+  mutate?.(seen);
   return ALLOWED_DOCK_MODULES.filter((m) => seen.has(m)).join(',');
 }
-
 function resolveDirs(baseDir, opts = {}) {
-  const base = strTrim(baseDir);
+  const base = trim(baseDir);
   if (!base) throw new Error('baseDir must be a non-empty string');
   const root = path.resolve(base);
-  assertNotSymlinkSync(root, 'base directory');
-  const rawCfgDir = strTrim(opts?.configDir);
-  const configDir = rawCfgDir ? path.resolve(rawCfgDir) : root;
-  if (configDir !== root) assertNotSymlinkSync(configDir, 'config directory');
-  const snapshotsDir = path.join(root, 'backups', 'snapshots');
-  return { root, configDir, snapshotsDir, memoryPath: path.join(snapshotsDir, MODULE_MEMORY_FILENAME) };
+  noSym(root, 'base directory');
+  const configDir = resOpt(opts?.configDir) || root;
+  if (configDir !== root) noSym(configDir, 'config directory');
+  const snapDir = path.join(root, 'backups', 'snapshots');
+  return { root, configDir, snapDir, memPath: path.join(snapDir, MEM_FILE) };
 }
-
-function readJsonSafeSync(filePath, label) {
-  const st = assertNotSymlinkSync(filePath, label);
-  if (!st || !st.isFile()) return null;
+function readJson(fp, label, strict = false) {
+  if (!noSym(fp, label)?.isFile()) return null;
   try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
-    return isObj(parsed) ? parsed : null;
-  } catch { return null; }
+    const parsed = JSON.parse(fs.readFileSync(fp, 'utf8').replace(/^\uFEFF/, ''));
+    if (isObj(parsed)) return parsed;
+  } catch {
+    if (strict) throw modErr('config_write_failed', `Invalid JSON in ${label || path.basename(fp)}`);
+    return null;
+  }
+  if (strict) throw modErr('config_write_failed', 'Invalid API key store');
+  return null;
 }
-
-function writeJsonSafeSync(filePath, data, label) {
-  assertNotSymlinkSync(filePath, label);
-  writeFileAtomicSync(filePath, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
+function writeJson(fp, data, label) {
+  noSym(fp, label);
+  writeAtomic(fp, toJson(data), { mode: 0o600 });
 }
-
-function readMainConfig(root, currentCfg) {
-  return isObj(currentCfg) ? { ...currentCfg } : (readJsonSafeSync(path.join(root, 'config.json'), 'config.json') || {});
-}
-
-function readModuleMemory(root, snapshotsDir, memoryPath) {
-  if (hasSymlinkSegment(root, snapshotsDir)) throw new Error(`Refusing symbolic link segment in snapshots path: ${snapshotsDir}`);
-  const parsed = readJsonSafeSync(memoryPath, MODULE_MEMORY_FILENAME);
+function readMem(root, snapDir, memPath) {
+  if (hasSymSeg(root, snapDir)) throw new Error(`Refusing symbolic link segment in snapshots path: ${snapDir}`);
+  const p = readJson(memPath, MEM_FILE);
   return {
-    ...parsed, version: parsed?.version ?? 1, modules: { ...parsed?.modules },
-    sleepingDlcs: { ...parsed?.sleepingDlcs }, disabledDlcs: { ...parsed?.disabledDlcs },
+    ...p, version: p?.version ?? 1, modules: { ...p?.modules },
+    sleepingDlcs: { ...p?.sleepingDlcs }, disabledDlcs: { ...p?.disabledDlcs },
   };
+}
+function loadState(baseDir, cur, opts = {}) {
+  const d = resolveDirs(baseDir, opts);
+  return { ...d, cfg: readMainCfg(d.root, cur), mem: readMem(d.root, d.snapDir, d.memPath) };
 }
 
 export function readDockWidthPx(config) {
-  const width = config?.features?.dockWidthPx;
-  return Number.isInteger(width) && width >= 380 && width <= 560 ? width : undefined;
+  const w = config?.features?.dockWidthPx;
+  return Number.isInteger(w) && w >= 380 && w <= 560 ? w : undefined;
 }
 
 export function isAttachedDlcDisabled(baseDir, id) {
-  const { root, snapshotsDir, memoryPath } = resolveDirs(baseDir);
-  const memory = readModuleMemory(root, snapshotsDir, memoryPath);
-  return Boolean(memory.disabledDlcs[id] || memory.sleepingDlcs[id]);
+  const { root, snapDir, memPath } = resolveDirs(baseDir);
+  const mem = readMem(root, snapDir, memPath);
+  return Boolean(mem.disabledDlcs[id] || mem.sleepingDlcs[id]);
 }
 
 function moduleEnabled(id, cfg) {
-  const embedded = EMBEDDED_MODULES[id];
-  if (embedded) {
-    const offVal = embedded.offValue || 'off';
-    const mode = cfg[embedded.configKey] ?? schema.DEFAULT_CONFIG[embedded.configKey];
-    if (mode !== offVal && mode !== false) return true;
-    if (embedded.extraOffDefaults) {
-      for (const [k, defOff] of Object.entries(embedded.extraOffDefaults)) {
-        const cur = cfg[k] ?? schema.DEFAULT_CONFIG[k];
-        if (cur !== undefined && cur !== defOff && cur !== false) return true;
-      }
+  const emb = EMBEDDED_MODULES[id];
+  if (emb) {
+    const mode = cfg[emb.configKey] ?? schema.DEFAULT_CONFIG[emb.configKey];
+    if (mode !== (emb.offValue || 'off') && mode !== false) return true;
+    for (const [k, defOff] of Object.entries(emb.extraOffDefaults || {})) {
+      const cur = cfg[k] ?? schema.DEFAULT_CONFIG[k];
+      if (cur !== undefined && cur !== defOff && cur !== false) return true;
     }
     return false;
   }
-  if (normalizeHiddenDockTabsList(cfg.hiddenDockTabs).split(',').includes(id)) return false;
+  if (normHiddenTabs(cfg.hiddenDockTabs).split(',').includes(id)) return false;
   if (id === 'ai' && cfg.features?.ai === false) return false;
   return id !== 'wallpaper' || cfg.features?.wallpaper !== false;
 }
 
-function resolveDlcMeta(id, pack = null) {
-  const kind = pack?.kind || (id === 'wallpaper-scene-engine' ? 'engine-dlc' : id === 'periodic-keyboard-3d' ? 'ui-addon' : '');
-  const paradigm = isRegisteredDlcKind(kind) ? DLC_PARADIGM_REGISTRY[kind] : null;
-  const parentModule = DLC_PARENTS[id] || (typeof pack?.parentModule === 'string' && pack.parentModule.trim()) || paradigm?.parentModule || '';
-  return { kind: kind || 'engine', parentModule, paradigm };
-}
-
-function dlcStatus(id, cfg, memoryStore, installedDlcs, packOverride = null) {
-  const pack = packOverride || installedDlcs?.find((item) => item?.id === id && item.installed !== false) || null;
-  const { kind, parentModule } = resolveDlcMeta(id, pack);
-  const installed = Boolean(pack);
-  const corrupted = installed && (pack?.corrupted === true || pack?.verified === false);
-  const verified = installed && !corrupted;
-  const hasManageableParent = isManageableParentModule(parentModule);
-  const parentOn = !hasManageableParent || moduleEnabled(parentModule, cfg);
-  const sleeping = installed && (Boolean(memoryStore.sleepingDlcs[id]) || !parentOn);
-  const disabled = Boolean(memoryStore.disabledDlcs[id]);
+function dlcStatus(id, cfg, mem, dlcs, packOverride = null) {
+  const pack = packOverride || findDlc(dlcs, id);
+  const rawKind = pack?.kind || (id === 'wallpaper-scene-engine' ? 'engine-dlc' : id === 'periodic-keyboard-3d' ? 'ui-addon' : '');
+  const kind = rawKind || 'engine';
+  const parentModule = DLC_PARENTS[id] || trim(pack?.parentModule) || (isDlcKind(rawKind) ? DLC_PARADIGM_REGISTRY[rawKind]?.parentModule : '') || '';
+  const installed = Boolean(pack), corrupted = installed && (pack?.corrupted === true || pack?.verified === false);
+  const verified = installed && !corrupted, parentOn = !isManageableParent(parentModule) || moduleEnabled(parentModule, cfg);
+  const sleeping = installed && (Boolean(mem.sleepingDlcs[id]) || !parentOn), disabled = Boolean(mem.disabledDlcs[id]);
   let enabled = false;
   if (verified && !sleeping && !disabled) {
     if (kind === 'theme') enabled = cfg.themeId === id;
@@ -153,374 +154,308 @@ function dlcStatus(id, cfg, memoryStore, installedDlcs, packOverride = null) {
 }
 
 export function getDlcLifecycleStatus(baseDir, pack, currentCfg = null, opts = {}) {
-  const id = typeof pack === 'string' ? pack.trim() : (typeof pack?.id === 'string' ? pack.id.trim() : '');
+  const id = trim(typeof pack === 'string' ? pack : pack?.id);
   if (!id) return null;
-  const { root, snapshotsDir, memoryPath } = resolveDirs(baseDir, opts);
-  const packObj = pack && typeof pack === 'object' ? pack : null;
-  return dlcStatus(id, readMainConfig(root, currentCfg), readModuleMemory(root, snapshotsDir, memoryPath), opts.installedDlcs, packObj && packObj.installed !== false ? packObj : null);
+  const { cfg, mem } = loadState(baseDir, currentCfg, opts);
+  const packObj = pack && typeof pack === 'object' && pack.installed !== false ? pack : null;
+  return dlcStatus(id, cfg, mem, opts.installedDlcs, packObj);
 }
 
 /** 重装或离线导入 DLC 后清理 module-memory.json 中遗留的 disabledDlcs / sleepingDlcs 标记，防止状态陈旧。 */
 export function clearStaleDlcLifecycleMemory(baseDir, dlcId, currentCfg = null, opts = {}) {
-  const id = typeof dlcId === 'string' ? dlcId.trim() : '';
+  const id = trim(dlcId);
   if (!id) return false;
-  const { root, snapshotsDir, memoryPath } = resolveDirs(baseDir, opts);
-  if (!fs.existsSync(memoryPath)) return false;
-  const memoryStore = readModuleMemory(root, snapshotsDir, memoryPath);
-  const cfg = readMainConfig(root, currentCfg);
-  const parentModule = DLC_PARENTS[id] || '';
-  let changed = false;
-  if (Object.hasOwn(memoryStore.disabledDlcs, id)) { delete memoryStore.disabledDlcs[id]; changed = true; }
-  if ((!parentModule || moduleEnabled(parentModule, cfg)) && Object.hasOwn(memoryStore.sleepingDlcs, id)) { delete memoryStore.sleepingDlcs[id]; changed = true; }
-  if (changed) writeJsonSafeSync(memoryPath, memoryStore, MODULE_MEMORY_FILENAME);
-  return changed;
+  const { root, snapDir, memPath } = resolveDirs(baseDir, opts);
+  if (!fs.existsSync(memPath)) return false;
+  const mem = readMem(root, snapDir, memPath), cfg = readMainCfg(root, currentCfg), parent = DLC_PARENTS[id] || '';
+  const clearDis = has(mem.disabledDlcs, id), clearSlp = (!parent || moduleEnabled(parent, cfg)) && has(mem.sleepingDlcs, id);
+  if (!clearDis && !clearSlp) return false;
+  if (clearDis) delete mem.disabledDlcs[id];
+  if (clearSlp) delete mem.sleepingDlcs[id];
+  writeJson(memPath, mem, MEM_FILE);
+  return true;
 }
 
 export function getModulesCatalog(baseDir, currentCfg = null, opts = {}) {
-  const { root, configDir, snapshotsDir, memoryPath } = resolveDirs(baseDir, opts);
-  const cfg = readMainConfig(root, currentCfg);
-  const memoryStore = readModuleMemory(root, snapshotsDir, memoryPath);
+  const { root, configDir, cfg, mem } = loadState(baseDir, currentCfg, opts);
   return DOCK_CATALOG_MODULES.map((id) => {
-    const embedded = EMBEDDED_MODULES[id];
-    const enabled = moduleEnabled(id, cfg);
-    const attachedDlcs = Object.keys(DLC_PARENTS).filter((dlcId) => DLC_PARENTS[dlcId] === id)
-      .map((dlcId) => dlcStatus(dlcId, cfg, memoryStore, opts.installedDlcs));
+    const emb = EMBEDDED_MODULES[id], enabled = moduleEnabled(id, cfg);
     return {
-      id, group: embedded ? 'embedded' : 'standalone', category: embedded ? 'tools' : 'visual', enabled,
-      ...(embedded ? { configKey: embedded.configKey, offValue: embedded.offValue || 'off', onValue: embedded.onValue } : {}),
-      tags: embedded ? [...embedded.tags] : [id === 'ai' ? 'pure-css' : 'canvas-gpu'],
+      id, group: emb ? 'embedded' : 'standalone', category: emb ? 'tools' : 'visual', enabled,
+      ...(emb ? { configKey: emb.configKey, offValue: emb.offValue || 'off', onValue: emb.onValue } : {}),
+      tags: emb ? [...emb.tags] : [id === 'ai' ? 'pure-css' : 'canvas-gpu'],
       impactLevel: MODULE_IMPACT_LEVELS[id], suspendedLabelKey: enabled ? '' : 'searchDisabledModule',
-      attachedDlcs, ...getModuleCacheStats(id, root, configDir),
+      attachedDlcs: childDlcs(id).map((d) => dlcStatus(d, cfg, mem, opts.installedDlcs)),
+      ...getCacheStats(id, root, configDir),
     };
   });
 }
 
-function executeTransactionalJsonWrites(entries, opts = {}) {
-  const { preSnapshotPaths = [], beforeWrites, afterWrites, writeFile = writeFileAtomicSync, wrapErrorCode = '' } = opts;
-  const snapshots = new Map(), written = [], preResolved = [...new Set(preSnapshotPaths.map((fp) => path.resolve(fp)))];
-  const readBuf = (r) => { const st = assertNotSymlinkSync(r, path.basename(r)); return st && st.isFile() ? fs.readFileSync(r) : null; };
-  const capture = (fp) => { const r = path.resolve(fp); if (!snapshots.has(r)) snapshots.set(r, readBuf(r)); return r; };
-  const sameBuf = (a, b) => (a === null ? b === null : Boolean(b && a.equals(b)));
-  const recordBeforeDiff = (ignoreErr = false) => {
-    for (const r of preResolved) {
+function rollbackWrites(written, snaps) {
+  const errs = [], seen = new Set();
+  for (const [r, writtenBuf] of written.reverse()) {
+    if (seen.has(r)) continue;
+    seen.add(r);
+    try {
+      const prev = snaps.get(r), curBuf = readBuf(r);
+      if (!sameBuf(writtenBuf, curBuf)) errs.push(new Error(`Rollback conflict on ${path.basename(r)}`));
+      else if (prev === null) { if (curBuf !== null) fs.unlinkSync(r); }
+      else if (!sameBuf(curBuf, prev)) writeAtomic(r, prev, { mode: 0o600 });
+    } catch (rbErr) {
+      errs.push(rbErr);
+    }
+  }
+  return errs;
+}
+
+function txWriteJson(entries, opts = {}) {
+  const { preSnapshotPaths = [], beforeWrites, afterWrites, writeFile = writeAtomic, wrapErrorCode = '' } = opts;
+  const snaps = new Map(), written = [], preRes = [...new Set(preSnapshotPaths.map((fp) => path.resolve(fp)))];
+  const capture = (fp) => {
+    const r = path.resolve(fp);
+    if (!snaps.has(r)) snaps.set(r, readBuf(r));
+    return r;
+  };
+  const diffPre = (ignoreErr) => {
+    for (const r of preRes) {
       try {
         const curBuf = readBuf(r);
-        if (!sameBuf(snapshots.get(r), curBuf)) written.push([r, curBuf]);
-        else snapshots.delete(r);
-      } catch (err) { if (!ignoreErr) throw err; }
+        if (!sameBuf(snaps.get(r), curBuf)) written.push([r, curBuf]);
+        else snaps.delete(r);
+      } catch (err) {
+        if (!ignoreErr) throw err;
+      }
     }
   };
   try {
-    for (const r of preResolved) capture(r);
+    for (const r of preRes) capture(r);
     if (Array.isArray(entries)) for (const [fp] of entries) capture(fp);
     if (typeof beforeWrites === 'function') {
-      try { beforeWrites(); } catch (err) { recordBeforeDiff(true); throw err; }
-      recordBeforeDiff(false);
+      try { beforeWrites(); } catch (err) { diffPre(true); throw err; }
+      diffPre(false);
     }
-    for (const [fp, value] of typeof entries === 'function' ? entries() : entries) {
-      const resolved = capture(fp), writtenText = `${JSON.stringify(value, null, 2)}\n`;
-      assertNotSymlinkSync(resolved, path.basename(resolved));
-      writeFile(resolved, writtenText, { mode: 0o600 });
-      written.push([resolved, Buffer.from(writtenText, 'utf8')]);
+    for (const [fp, val] of typeof entries === 'function' ? entries() : entries) {
+      const r = capture(fp), text = toJson(val);
+      noSym(r, path.basename(r));
+      writeFile(r, text, { mode: 0o600 });
+      written.push([r, Buffer.from(text, 'utf8')]);
     }
     afterWrites?.();
-  } catch (error) {
-    const rollbackErrors = [], seen = new Set();
-    for (const [resolved, writtenBuf] of written.reverse()) {
-      if (seen.has(resolved)) continue;
-      seen.add(resolved);
-      try {
-        const prev = snapshots.get(resolved), curBuf = readBuf(resolved);
-        if (!sameBuf(writtenBuf, curBuf)) { rollbackErrors.push(new Error(`Rollback conflict on ${path.basename(resolved)}`)); continue; }
-        if (prev === null) { if (curBuf !== null) fs.unlinkSync(resolved); }
-        else if (!sameBuf(curBuf, prev)) writeFileAtomicSync(resolved, prev, { mode: 0o600 });
-      } catch (rollbackError) { rollbackErrors.push(rollbackError); }
+  } catch (err) {
+    const rbErrs = rollbackWrites(written, snaps);
+    if (rbErrs.length) {
+      throw Object.assign(new AggregateError([err, ...rbErrs], 'Module lifecycle rollback failed'), wrapErrorCode ? { code: wrapErrorCode } : {});
     }
-    if (rollbackErrors.length) throw Object.assign(new AggregateError([error, ...rollbackErrors], 'Module lifecycle rollback failed'), wrapErrorCode ? { code: wrapErrorCode } : {});
-    if (wrapErrorCode && error?.code !== wrapErrorCode) throw makeModuleError(wrapErrorCode, error?.message || 'Transactional JSON write failed');
-    throw error;
+    if (wrapErrorCode && err?.code !== wrapErrorCode) throw modErr(wrapErrorCode, err?.message || 'Transactional JSON write failed');
+    throw err;
   }
 }
 
-function writeLifecycleState(root, memoryPath, memoryStore, nextCfg, sidecarWrites = [], txOpts = {}) {
-  fs.mkdirSync(path.dirname(memoryPath), { recursive: true, mode: 0o700 });
-  executeTransactionalJsonWrites([...sidecarWrites, [memoryPath, memoryStore], [path.join(root, 'config.json'), nextCfg]], txOpts);
+function writeState(root, memPath, mem, nextCfg, writes = [], txOpts = {}) {
+  fs.mkdirSync(path.dirname(memPath), { recursive: true, mode: 0o700 });
+  txWriteJson([...writes, [memPath, mem], [path.join(root, 'config.json'), nextCfg]], txOpts);
 }
 
-function rememberUndo(root, moduleId, cfg, memoryStore, sidecarWrites, extraPatch = null) {
-  const token = randomUUID();
-  const sidecars = sidecarWrites.map(([filePath]) => {
-    const base = path.basename(filePath);
-    const cur = readJsonSafeSync(filePath, base);
-    return base === THOUGHT_FILE ? [filePath, cur?.mode, 'mode'] : [filePath, cur?.enabled, 'enabled'];
+function rememberUndo(root, id, cfg, mem, writes, extraPatch = null) {
+  const sidecars = writes.map(([fp]) => {
+    const base = path.basename(fp), cur = readJson(fp, base);
+    return base === THOUGHT_FILE ? [fp, cur?.mode, 'mode'] : [fp, cur?.enabled, 'enabled'];
   });
-  const prevConfigPatch = { hidden: normalizeHiddenDockTabsList(cfg.hiddenDockTabs).split(',').includes(moduleId), ...(extraPatch || {}) };
-  const embedded = EMBEDDED_MODULES[moduleId];
-  const keys = embedded
-    ? [embedded.configKey, ...(embedded.extraOffDefaults ? Object.keys(embedded.extraOffDefaults) : [])]
-    : moduleId === 'ai' ? ['thoughtTranslate'] : moduleId === 'mascot' ? ['mascot'] : [];
-  for (const key of keys) prevConfigPatch[key] = cfg[key];
-  if (moduleId === 'wallpaper') prevConfigPatch.featuresWallpaper = cfg.features?.wallpaper;
-  if (moduleId === 'ai') prevConfigPatch.featuresAi = cfg.features?.ai;
+  const prevConfigPatch = { hidden: normHiddenTabs(cfg.hiddenDockTabs).split(',').includes(id), ...(extraPatch || {}) };
+  const emb = EMBEDDED_MODULES[id];
+  const keys = emb ? [emb.configKey, ...Object.keys(emb.extraOffDefaults || {})] : id === 'ai' ? ['thoughtTranslate'] : id === 'mascot' ? ['mascot'] : [];
+  for (const k of keys) prevConfigPatch[k] = cfg[k];
+  if (id === 'wallpaper') prevConfigPatch.featuresWallpaper = cfg.features?.wallpaper;
+  if (id === 'ai') prevConfigPatch.featuresAi = cfg.features?.ai;
   return {
-    token, root, moduleId, prevConfigPatch, sidecars, prevModule: memoryStore.modules[moduleId],
-    prevSleepingDlcs: { ...memoryStore.sleepingDlcs }, expiresAt: Date.now() + MODULE_UNDO_MS,
+    token: randomUUID(), root, moduleId: id, prevConfigPatch, sidecars, prevModule: mem.modules[id],
+    prevSleepingDlcs: { ...mem.sleepingDlcs }, expiresAt: Date.now() + UNDO_MS,
   };
 }
-
-function clearModuleUndo(root, moduleId) {
-  for (const [token, prior] of moduleUndos) {
-    if (prior.root === root && prior.moduleId === moduleId) deleteModuleUndo(token);
-  }
+function delUndo(token) {
+  clearTimeout(undos.get(token)?.timer);
+  undos.delete(token);
 }
-
-function deleteModuleUndo(token) {
-  clearTimeout(moduleUndos.get(token)?.timer);
-  moduleUndos.delete(token);
+function clearUndo(root, id) {
+  for (const [token, prior] of undos) if (prior.root === root && prior.moduleId === id) delUndo(token);
 }
-
 function publishUndo(undo) {
-  clearModuleUndo(undo.root, undo.moduleId);
-  if (moduleUndos.size >= MAX_UNDO_ENTRIES) deleteModuleUndo(moduleUndos.keys().next().value);
-  undo.timer = setTimeout(() => deleteModuleUndo(undo.token), MODULE_UNDO_MS).unref();
-  moduleUndos.set(undo.token, undo);
+  clearUndo(undo.root, undo.moduleId);
+  if (undos.size >= MAX_UNDOS) delUndo(undos.keys().next().value);
+  undo.timer = setTimeout(() => delUndo(undo.token), UNDO_MS).unref();
+  undos.set(undo.token, undo);
 }
 
-function stripSecretsShallow(obj) {
-  const out = {};
-  for (const [k, v] of Object.entries(obj || {})) {
-    if (!FORBIDDEN_KEYS.has(k) && !SENSITIVE_KEY_RE.test(k)) out[k] = v;
-  }
-  return out;
+function findWpConfigs(roots, opts = {}) {
+  const extraDir = trim(opts.sidecarConfigDir), explicit = resOpt(opts.wallpaperConfigPath);
+  return [...new Set([
+    ...(explicit && noSym(explicit, WP_FILE)?.isFile() ? [explicit] : []),
+    ...findSidecars(extraDir ? [extraDir, ...roots] : roots, WP_FILE).map((fp) => path.resolve(fp)),
+  ])];
 }
-
-function findSidecarFiles(dirs, fileName) {
-  const paths = [];
-  const seen = new Set();
-  for (const dir of dirs) {
-    const p = path.join(dir, fileName);
-    if (seen.has(p)) continue;
-    seen.add(p);
-    const st = assertNotSymlinkSync(p, fileName);
-    if (st && st.isFile()) paths.push(p);
+function patchFiles(files, label, writes, fn) {
+  for (const p of files) {
+    const doc = readJson(p, label);
+    if (doc && fn(doc) !== false) writes.push([p, doc]);
   }
-  return paths;
 }
+const patchSidecar = (roots, name, writes, fn) => patchFiles(findSidecars(roots, name), name, writes, fn);
 
-function findWallpaperConfigFiles(sidecarRoots, opts = {}) {
-  const paths = [], seen = new Set();
-  const explicitPath = typeof opts.wallpaperConfigPath === 'string' && opts.wallpaperConfigPath.trim() ? path.resolve(opts.wallpaperConfigPath.trim()) : '';
-  if (explicitPath) {
-    const st = assertNotSymlinkSync(explicitPath, WP_FILE);
-    if (st && st.isFile()) { paths.push(explicitPath); seen.add(explicitPath); }
-  }
-  const roots = typeof opts.sidecarConfigDir === 'string' && opts.sidecarConfigDir.trim() ? [opts.sidecarConfigDir, ...sidecarRoots] : sidecarRoots;
-  for (const filePath of findSidecarFiles(roots, WP_FILE)) {
-    const resolved = path.resolve(filePath);
-    if (!seen.has(resolved)) { seen.add(resolved); paths.push(resolved); }
-  }
-  return paths;
-}
-
-function removeCacheTargetSafe(rootDir, targetPath) {
-  if (!isPathWithinRoot(rootDir, targetPath) || hasSymlinkSegment(rootDir, targetPath)) return false;
-  const st = assertNotSymlinkSync(targetPath, 'cache target');
+function rmCacheSafe(rootDir, target) {
+  if (!inRoot(rootDir, target) || hasSymSeg(rootDir, target)) return false;
+  const st = noSym(target, 'cache target');
   if (!st) return false;
-  if (st.isDirectory()) { fs.rmSync(targetPath, { recursive: true, force: true }); return true; }
-  if (st.isFile()) { fs.unlinkSync(targetPath); return true; }
-  return false;
+  if (st.isDirectory()) fs.rmSync(target, { recursive: true, force: true });
+  else if (st.isFile()) fs.unlinkSync(target);
+  else return false;
+  return true;
 }
-
-function moduleCacheTargets(moduleId, root, configDir) {
+function cacheTargets(id, root, cfgDir) {
   const targets = new Map();
-  const searchRoots = configDir !== root ? [root, configDir] : [root];
-  const relByModule = {
-    // 严格只清缩略图与 .cache，绝不删用户 wallpapers 原图或任何 Steam 目录
-    wallpaper: [path.join('wallpapers', '.cache'), path.join('wallpapers', 'thumbnails'), path.join('.cache', 'wallpaper'), path.join('.cache', 'scene'), 'thumbnails'],
-    mascot: [path.join('.cache', 'mascot'), 'obsidian-prism-mascot-cache.json', 'mascot-cache.json'],
-    ai: ['obsidian-prism-thought-cache.json', 'obsidian-prism-suggester-cache.json', path.join('.cache', 'ai'), path.join('.cache', 'thought'), path.join('.cache', 'suggester')],
-  };
-  const dirs = moduleId === 'wallpaper' ? [root] : searchRoots;
-  for (const dir of dirs) {
-    for (const rel of relByModule[moduleId] || []) {
-      const target = path.join(dir, rel);
-      targets.set(target, dir);
-    }
-  }
-  if (moduleId === 'wallpaper' && configDir !== root) {
-    const cfgSceneCache = path.join(configDir, '.cache', 'scene');
-    targets.set(cfgSceneCache, configDir);
-  }
+  const dirs = id === 'wallpaper' || cfgDir === root ? [root] : [root, cfgDir];
+  for (const dir of dirs) for (const rel of CACHE_RELS[id] || []) targets.set(path.join(dir, rel), dir);
+  if (id === 'wallpaper' && cfgDir !== root) targets.set(path.join(cfgDir, '.cache', 'scene'), cfgDir);
   return targets;
 }
-
-function getModuleCacheStats(moduleId, root, configDir) {
-  const pending = [...moduleCacheTargets(moduleId, root, configDir).keys()];
-  const visited = new Set();
-  let cacheSizeBytes = 0;
-  let cacheFiles = 0;
+function getCacheStats(id, root, cfgDir) {
+  const pending = [...cacheTargets(id, root, cfgDir).keys()], visited = new Set();
+  let cacheSizeBytes = 0, cacheFiles = 0;
   while (pending.length) {
-    const target = pending.pop();
-    if (visited.has(target) || hasSymlinkSegment(path.parse(target).root, target)) continue;
-    visited.add(target);
+    const t = pending.pop();
+    if (visited.has(t) || hasSymSeg(path.parse(t).root, t)) continue;
+    visited.add(t);
     try {
-      const stat = fs.lstatSync(target);
-      if (stat.isDirectory()) {
-        for (const child of fs.readdirSync(target)) pending.push(path.join(target, child));
-      } else if (stat.isFile()) {
-        cacheSizeBytes += stat.size;
+      const st = fs.lstatSync(t);
+      if (st.isDirectory()) for (const c of fs.readdirSync(t)) pending.push(path.join(t, c));
+      else if (st.isFile()) {
+        cacheSizeBytes += st.size;
         cacheFiles += 1;
       }
     } catch {}
   }
   return { cacheSizeBytes, cacheFiles };
 }
-
-function clearModuleCaches(moduleId, root, configDir) {
-  const cleared = [];
-  for (const [target, dir] of moduleCacheTargets(moduleId, root, configDir)) {
-    if (removeCacheTargetSafe(dir, target)) cleared.push(target);
-  }
-  return cleared;
+function clearThoughtCache(roots, opts) {
+  for (const d of roots) for (const n of THOUGHT_CACHES) try { rmCacheSafe(d, path.join(d, n)); } catch {}
+  try { opts?.clearThoughtCache?.(); } catch {}
 }
 
-function clearThoughtCaches(sidecarRoots, opts) {
-  for (const dir of sidecarRoots) {
-    for (const name of THOUGHT_CACHE_FILES) {
-      try { removeCacheTargetSafe(dir, path.join(dir, name)); } catch {}
-    }
-  }
-  if (typeof opts?.clearThoughtCache === 'function') {
-    try { opts.clearThoughtCache(); } catch {}
-  }
-}
-
-function parseJsonObjectStrictSync(filePath, label) {
-  const st = assertNotSymlinkSync(filePath, label);
-  if (!st || !st.isFile()) return null;
-  let parsed;
-  try { parsed = JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '')); } catch {
-    throw makeModuleError('config_write_failed', `Invalid JSON in ${label || path.basename(filePath)}`);
-  }
-  if (!isObj(parsed)) throw makeModuleError('config_write_failed', 'Invalid API key store');
-  return parsed;
-}
-function scrubApiKeysInObject(parsed) {
-  let touched = false;
-  if (Array.isArray(parsed.profiles)) {
-    for (const prof of parsed.profiles) {
-      if (!isObj(prof)) continue;
-      for (const f of ['apiKey', 'key', 'token', 'secret']) {
-        if (Object.hasOwn(prof, f) && prof[f] !== '') { prof[f] = ''; touched = true; }
+function scrubApiKeys(parsed, { countApiKeys = false, scrubTopLevel = true } = {}) {
+  let touched = false, clearedCount = 0;
+  for (const prof of Array.isArray(parsed.profiles) ? parsed.profiles : []) {
+    if (!isObj(prof)) continue;
+    if (countApiKeys && typeof prof.apiKey === 'string' && prof.apiKey !== '') clearedCount += 1;
+    for (const f of SECRET_FIELDS) {
+      if (has(prof, f) && prof[f] !== '') {
+        prof[f] = '';
+        touched = true;
       }
     }
   }
-  if (typeof parsed.apiKey === 'string' && parsed.apiKey !== '') { parsed.apiKey = ''; touched = true; }
-  return touched;
+  if (scrubTopLevel && typeof parsed.apiKey === 'string' && parsed.apiKey !== '') {
+    parsed.apiKey = '';
+    touched = true;
+  }
+  return { touched, clearedCount };
 }
-function profileApiKeyRemoval(filePath) {
-  const parsed = parseJsonObjectStrictSync(filePath, path.basename(filePath));
-  return parsed && scrubApiKeysInObject(parsed) ? parsed : null;
+function resetTxOpts(root, configDir, roots, opts, onReset = null) {
+  return {
+    preSnapshotPaths: roots.flatMap((d) => AI_FILES.map((f) => path.join(d, f))),
+    wrapErrorCode: 'config_write_failed',
+    beforeWrites: () => {
+      const res = opts.resetProfiles({ baseDir: root, configDir, legacyConfigDir: opts.legacyConfigDir });
+      if (res?.ok === false || res === false) throw modErr('config_write_failed', 'API key cleanup failed');
+      onReset?.(res);
+    },
+  };
+}
+function pauseLlmBindings(b, paused) {
+  if (!isObj(b)) return;
+  if (b.thought?.mode === 'llm') {
+    b.thought = { ...b.thought, mode: 'machine', profileId: '', modelOverride: '' };
+    paused.add('thought');
+  }
+  for (const k of ['suggester', 'promptEnhancer']) {
+    if (b[k] && (b[k].enabled || b[k].profileId)) {
+      b[k] = { enabled: false, profileId: '', modelOverride: '', status: 'PAUSED_NEEDS_PROFILE' };
+      paused.add(k);
+    }
+  }
 }
 
 /** 停用指定专享模块：先落盘快照与记忆，再关停开关、写入 hiddenDockTabs 并按选项隔离清理缓存/密钥。 */
 export function disableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
-  const id = assertValidModuleId(moduleId);
-  const { root, configDir, snapshotsDir, memoryPath } = resolveDirs(baseDir, opts);
-  const cfg = readMainConfig(root, currentCfg);
-  const snapshot = createSnapshot(root, `disable:${id}`, cfg);
-  const memoryStore = readModuleMemory(root, snapshotsDir, memoryPath);
-  const nextCfg = { ...cfg }, rememberedConfig = {}, rememberedSidecar = {}, sidecarWrites = [];
-  const sidecarRoots = getSidecarRoots(configDir, root, opts);
-  const embedded = EMBEDDED_MODULES[id];
+  const id = assertModuleId(moduleId);
+  const { root, configDir, snapDir, memPath } = resolveDirs(baseDir, opts);
+  const cfg = readMainCfg(root, currentCfg), snapshot = createSnapshot(root, `disable:${id}`, cfg);
+  const mem = readMem(root, snapDir, memPath);
+  const nextCfg = { ...cfg }, remCfg = {}, remSide = {}, writes = [];
+  const roots = getRoots(configDir, root, opts), emb = EMBEDDED_MODULES[id];
   let undoExtra = null;
 
-  if (embedded) {
-    const offVal = embedded.offValue || 'off';
-    rememberedConfig[embedded.configKey] = cfg[embedded.configKey] ?? embedded.onValue;
-    nextCfg[embedded.configKey] = offVal;
-    if (embedded.extraOffDefaults) {
-      for (const [ek, eOff] of Object.entries(embedded.extraOffDefaults)) {
-        if (Object.hasOwn(cfg, ek)) rememberedConfig[ek] = cfg[ek];
-        nextCfg[ek] = eOff;
-      }
+  if (emb) {
+    remCfg[emb.configKey] = cfg[emb.configKey] ?? emb.onValue;
+    nextCfg[emb.configKey] = emb.offValue || 'off';
+    for (const [ek, eOff] of Object.entries(emb.extraOffDefaults || {})) {
+      if (has(cfg, ek)) remCfg[ek] = cfg[ek];
+      nextCfg[ek] = eOff;
     }
   } else if (id === 'mascot') {
-    rememberedConfig.mascot = strTrim(cfg.mascot) || 'crab';
+    remCfg.mascot = trim(cfg.mascot) || 'crab';
     nextCfg.mascot = 'off';
   } else if (id === 'ai') {
-    rememberedConfig.thoughtTranslate = typeof cfg.thoughtTranslate === 'string' ? cfg.thoughtTranslate : 'off';
-    if (cfg.thoughtTrigger !== undefined) rememberedConfig.thoughtTrigger = cfg.thoughtTrigger;
-    if (cfg.thoughtView !== undefined) rememberedConfig.thoughtView = cfg.thoughtView;
+    remCfg.thoughtTranslate = typeof cfg.thoughtTranslate === 'string' ? cfg.thoughtTranslate : 'off';
+    if (cfg.thoughtTrigger !== undefined) remCfg.thoughtTrigger = cfg.thoughtTrigger;
+    if (cfg.thoughtView !== undefined) remCfg.thoughtView = cfg.thoughtView;
     nextCfg.thoughtTranslate = 'off';
-    nextCfg.features = { ...(isObj(cfg.features) ? cfg.features : {}), ai: false };
-    for (const p of findSidecarFiles(sidecarRoots, SUGG_FILE)) {
-      const c = readJsonSafeSync(p, SUGG_FILE);
-      if (c) { rememberedSidecar.suggesterEnabled = Boolean(c.enabled); c.enabled = false; sidecarWrites.push([p, c]); }
-    }
-    for (const p of findSidecarFiles(sidecarRoots, THOUGHT_FILE)) {
-      const c = readJsonSafeSync(p, THOUGHT_FILE);
-      if (c) { if (strTrim(c.mode)) rememberedSidecar.thoughtMode = c.mode; c.mode = 'off'; sidecarWrites.push([p, c]); }
-    }
+    nextCfg.features = withFeat(cfg, 'ai', false);
+    patchSidecar(roots, SUGG_FILE, writes, (c) => { remSide.suggesterEnabled = Boolean(c.enabled); c.enabled = false; });
+    patchSidecar(roots, THOUGHT_FILE, writes, (c) => { if (trim(c.mode)) remSide.thoughtMode = c.mode; c.mode = 'off'; });
   } else if (id === 'wallpaper') {
-    rememberedConfig.featuresWallpaper = cfg?.features?.wallpaper !== false;
-    nextCfg.features = { ...(isObj(cfg.features) ? cfg.features : {}), wallpaper: false };
-    for (const p of findWallpaperConfigFiles(sidecarRoots, opts)) {
-      const c = readJsonSafeSync(p, WP_FILE);
-      if (c) {
-        rememberedSidecar.wallpaperEnabled = c.enabled !== false;
-        if (isPreTheme(c.preWallpaperTheme) && cfg.themeOverride !== c.preWallpaperTheme && !Object.hasOwn(rememberedConfig, 'themeOverride')) {
-          rememberedConfig.themeOverride = cfg.themeOverride ?? 'auto';
-          nextCfg.themeOverride = c.preWallpaperTheme;
-          undoExtra = { themeOverride: cfg.themeOverride };
-        }
-        c.enabled = false;
-        sidecarWrites.push([p, c]);
+    remCfg.featuresWallpaper = cfg?.features?.wallpaper !== false;
+    nextCfg.features = withFeat(cfg, 'wallpaper', false);
+    patchFiles(findWpConfigs(roots, opts), WP_FILE, writes, (c) => {
+      remSide.wallpaperEnabled = c.enabled !== false;
+      if (isPreTheme(c.preWallpaperTheme) && cfg.themeOverride !== c.preWallpaperTheme && !has(remCfg, 'themeOverride')) {
+        remCfg.themeOverride = cfg.themeOverride ?? 'auto';
+        nextCfg.themeOverride = c.preWallpaperTheme;
+        undoExtra = { themeOverride: cfg.themeOverride };
       }
-    }
+      c.enabled = false;
+    });
   }
 
-  if (!embedded) nextCfg.hiddenDockTabs = normalizeHiddenDockTabsList(cfg.hiddenDockTabs, (set) => set.add(id));
-
-  const undo = rememberUndo(root, id, cfg, memoryStore, sidecarWrites, undoExtra);
-  const memEntry = { disabledAt: new Date().toISOString(), config: stripSecretsShallow(rememberedConfig), sidecar: stripSecretsShallow(rememberedSidecar) };
-  if (moduleEnabled(id, cfg) || !memoryStore.modules[id]) memoryStore.modules[id] = memEntry;
-  for (const [dlcId, parentModule] of Object.entries(DLC_PARENTS)) {
-    if (parentModule === id && dlcStatus(dlcId, cfg, memoryStore, opts.installedDlcs).installed) {
-      memoryStore.sleepingDlcs[dlcId] ??= { parentModule, prevEnabled: true, sleepingAt: new Date().toISOString() };
+  if (!emb) nextCfg.hiddenDockTabs = normHiddenTabs(cfg.hiddenDockTabs, (s) => s.add(id));
+  const undo = rememberUndo(root, id, cfg, mem, writes, undoExtra);
+  if (moduleEnabled(id, cfg) || !mem.modules[id]) {
+    mem.modules[id] = { disabledAt: nowIso(), config: stripSecrets(remCfg), sidecar: stripSecrets(remSide) };
+  }
+  for (const d of childDlcs(id)) {
+    if (dlcStatus(d, cfg, mem, opts.installedDlcs).installed) {
+      mem.sleepingDlcs[d] ??= { parentModule: id, prevEnabled: true, sleepingAt: nowIso() };
     }
   }
-  const cacheStats = getModuleCacheStats(id, root, configDir);
-  const keyWrites = [];
+  const cacheStats = getCacheStats(id, root, configDir), keyWrites = [];
+  const clearKeys = id === 'ai' && opts?.clearApiKeys === true;
   let scrubbed = false, txOpts = typeof opts?.writeFileAtomicSync === 'function' ? { writeFile: opts.writeFileAtomicSync } : {};
-  if (id === 'ai' && opts?.clearApiKeys === true) {
+  if (clearKeys) {
     const hasReset = typeof opts.resetProfiles === 'function';
-    for (const f of hasReset ? [THOUGHT_FILE, SUGG_FILE] : [LLM_FILE, THOUGHT_FILE, SUGG_FILE]) {
-      for (const p of findSidecarFiles(sidecarRoots, f)) parseJsonObjectStrictSync(p, f);
-    }
-    for (const [, c] of sidecarWrites) if (scrubApiKeysInObject(c)) scrubbed = true;
-    if (hasReset) {
-      txOpts = {
-        ...txOpts,
-        preSnapshotPaths: sidecarRoots.flatMap((d) => [LLM_FILE, THOUGHT_FILE, SUGG_FILE].map((f) => path.join(d, f))),
-        wrapErrorCode: 'config_write_failed',
-        beforeWrites: () => {
-          const result = opts.resetProfiles({ baseDir: root, configDir, legacyConfigDir: opts.legacyConfigDir });
-          if (result?.ok === false || result === false) throw makeModuleError('config_write_failed', 'API key cleanup failed');
-        },
-      };
-    } else {
-      for (const p of findSidecarFiles(sidecarRoots, LLM_FILE)) { const u = profileApiKeyRemoval(p); if (u) keyWrites.push([p, u]); }
+    validateStrict(roots, hasReset ? [THOUGHT_FILE, SUGG_FILE] : AI_FILES);
+    for (const [, c] of writes) if (scrubApiKeys(c).touched) scrubbed = true;
+    if (hasReset) txOpts = { ...txOpts, ...resetTxOpts(root, configDir, roots, opts) };
+    else for (const p of findSidecars(roots, LLM_FILE)) {
+      const parsed = readJson(p, LLM_FILE, true);
+      if (parsed && scrubApiKeys(parsed).touched) keyWrites.push([p, parsed]);
     }
   }
-  writeLifecycleState(root, memoryPath, memoryStore, nextCfg, [...sidecarWrites, ...keyWrites], txOpts);
+  writeState(root, memPath, mem, nextCfg, [...writes, ...keyWrites], txOpts);
   publishUndo(undo);
-  if (id === 'ai' && opts?.clearApiKeys === true) clearThoughtCaches(sidecarRoots, opts);
-  const clearedCaches = opts?.clearCache === true ? clearModuleCaches(id, root, configDir) : [];
-
+  if (clearKeys) clearThoughtCache(roots, opts);
+  const clearedCaches = opts?.clearCache === true ? clearCaches(id, root, configDir) : [];
   return {
-    ok: true, moduleId: id, config: nextCfg, snapshotId: snapshot.id, memory: { ...memoryStore.modules[id], ...cacheStats },
-    undoToken: undo.token, cacheCleared: opts?.clearCache === true, clearedCaches, ...cacheStats,
+    ok: true, moduleId: id, config: nextCfg, snapshotId: snapshot.id,
+    memory: { ...mem.modules[id], ...cacheStats }, undoToken: undo.token,
+    cacheCleared: opts?.clearCache === true, clearedCaches, ...cacheStats,
     apiKeysCleared: scrubbed || keyWrites.length > 0 || Boolean(txOpts.beforeWrites),
   };
 }
@@ -528,258 +463,224 @@ export function disableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
 /** 仅清空 AI 密钥并安全暂停依赖 AI 渠道的活跃绑定，绝不隐藏 AI 页签也不把 features.ai 设为 false。 */
 export function clearAiModuleApiKeys(baseDir, currentCfg = null, opts = {}) {
   const { root, configDir } = resolveDirs(baseDir, opts);
-  const cfg = readMainConfig(root, currentCfg), hasReset = typeof opts.resetProfiles === 'function';
-  const sidecarRoots = getSidecarRoots(configDir, root, opts);
-  const sidecarSpecs = [[THOUGHT_FILE, (c) => c.mode !== 'off' && c.mode !== 'machine' ? ((c.mode = 'machine'), true) : false], [SUGG_FILE, (c) => c.enabled !== false ? ((c.enabled = false), true) : false]];
-  const cfgPath = path.join(root, 'config.json');
-  const preSnapshotPaths = hasReset ? sidecarRoots.flatMap((d) => [LLM_FILE, THOUGHT_FILE, SUGG_FILE].map((f) => path.join(d, f))) : [];
+  const cfg = readMainCfg(root, currentCfg), hasReset = typeof opts.resetProfiles === 'function';
+  const roots = getRoots(configDir, root, opts);
+  const specs = [
+    [THOUGHT_FILE, (c) => (c.mode !== 'off' && c.mode !== 'machine' ? ((c.mode = 'machine'), true) : false)],
+    [SUGG_FILE, (c) => (c.enabled !== false ? ((c.enabled = false), true) : false)],
+  ];
   let llmFiles = [], clearedCount = 0, pausedBindings = [], state = null;
   try {
-    llmFiles = findSidecarFiles(sidecarRoots, LLM_FILE);
-    if (!hasReset) for (const fp of llmFiles) parseJsonObjectStrictSync(fp, LLM_FILE);
-    for (const [name] of sidecarSpecs) for (const fp of findSidecarFiles(sidecarRoots, name)) parseJsonObjectStrictSync(fp, name);
-  } catch (err) { throw err?.code === 'config_write_failed' ? err : makeModuleError('config_write_failed', err?.message || 'API key cleanup failed'); }
-  const nextCfg = { ...cfg }, patchConfig = nextCfg.thoughtTranslate === 'ai';
-  if (patchConfig) nextCfg.thoughtTranslate = 'machine';
-  executeTransactionalJsonWrites(() => {
-    const entries = [];
-    if (!hasReset) {
-      for (const fp of llmFiles) {
-        const parsed = parseJsonObjectStrictSync(fp, LLM_FILE);
-        if (!parsed) continue;
-        for (const p of Array.isArray(parsed.profiles) ? parsed.profiles : []) {
-          if (!isObj(p)) continue;
-          if (typeof p.apiKey === 'string' && p.apiKey !== '') clearedCount += 1;
-          for (const f of ['apiKey', 'key', 'token', 'secret']) if (Object.hasOwn(p, f)) p[f] = '';
-        }
-        if (isObj(parsed.bindings)) {
-          if (parsed.bindings.thought?.mode === 'llm') { parsed.bindings.thought = { ...parsed.bindings.thought, mode: 'machine', profileId: '', modelOverride: '' }; if (!pausedBindings.includes('thought')) pausedBindings.push('thought'); }
-          for (const key of ['suggester', 'promptEnhancer']) {
-            const b = parsed.bindings[key];
-            if (b && (b.enabled || b.profileId)) { parsed.bindings[key] = { enabled: false, profileId: '', modelOverride: '', status: 'PAUSED_NEEDS_PROFILE' }; if (!pausedBindings.includes(key)) pausedBindings.push(key); }
-          }
-        }
-        entries.push([fp, parsed]);
-        if (!state) state = { version: parsed.version || 1, profiles: (parsed.profiles || []).map((p) => ({ ...p, apiKey: '', hasApiKey: false })), bindings: parsed.bindings || {} };
-      }
-    }
-    for (const [name, patch] of sidecarSpecs) {
-      for (const fp of findSidecarFiles(sidecarRoots, name)) {
-        const target = parseJsonObjectStrictSync(fp, name);
-        if (!target) continue;
-        const scrubbed = scrubApiKeysInObject(target), patched = patch(target);
-        if (scrubbed || patched) entries.push([fp, target]);
-      }
-    }
-    if (patchConfig) entries.push([cfgPath, nextCfg]);
-    return entries;
-  }, {
-    preSnapshotPaths,
-    writeFile: typeof opts.writeFileAtomicSync === 'function' ? opts.writeFileAtomicSync : writeFileAtomicSync,
+    llmFiles = findSidecars(roots, LLM_FILE);
+    validateStrict(roots, hasReset ? [THOUGHT_FILE, SUGG_FILE] : AI_FILES);
+  } catch (err) {
+    throw err?.code === 'config_write_failed' ? err : modErr('config_write_failed', err?.message || 'API key cleanup failed');
+  }
+  const nextCfg = { ...cfg }, patchCfg = nextCfg.thoughtTranslate === 'ai';
+  if (patchCfg) nextCfg.thoughtTranslate = 'machine';
+  const txOpts = {
+    writeFile: typeof opts.writeFileAtomicSync === 'function' ? opts.writeFileAtomicSync : writeAtomic,
     wrapErrorCode: 'config_write_failed',
-    beforeWrites: hasReset ? () => {
-      const res = opts.resetProfiles({ baseDir: root, configDir, legacyConfigDir: opts.legacyConfigDir });
-      if (res?.ok === false || res === false) throw makeModuleError('config_write_failed', 'API key cleanup failed');
+    ...(hasReset ? resetTxOpts(root, configDir, roots, opts, (res) => {
       clearedCount = Number(res?.clearedCount) || 0;
       pausedBindings = Array.isArray(res?.pausedBindings) ? [...res.pausedBindings] : [];
       state = res?.state || null;
-    } : null,
-  });
-  clearThoughtCaches(sidecarRoots, opts);
+    }) : {}),
+  };
+
+  txWriteJson(() => {
+    const entries = [];
+    if (!hasReset) {
+      const paused = new Set();
+      for (const fp of llmFiles) {
+        const parsed = readJson(fp, LLM_FILE, true);
+        if (!parsed) continue;
+        clearedCount += scrubApiKeys(parsed, { countApiKeys: true, scrubTopLevel: false }).clearedCount;
+        pauseLlmBindings(parsed.bindings, paused);
+        entries.push([fp, parsed]);
+        state ??= {
+          version: parsed.version || 1,
+          profiles: (parsed.profiles || []).map((p) => ({ ...p, apiKey: '', hasApiKey: false })),
+          bindings: parsed.bindings || {},
+        };
+      }
+      pausedBindings = [...paused];
+    }
+    for (const [name, patch] of specs) {
+      for (const fp of findSidecars(roots, name)) {
+        const target = readJson(fp, name, true);
+        if (target && (scrubApiKeys(target).touched || patch(target))) entries.push([fp, target]);
+      }
+    }
+    if (patchCfg) entries.push([path.join(root, 'config.json'), nextCfg]);
+    return entries;
+  }, txOpts);
+
+  clearThoughtCache(roots, opts);
   return { ok: true, clearedCount, pausedBindings, apiKeysCleared: true, config: nextCfg, state };
 }
 
 /** 恢复指定专享模块：从 module-memory.json 回填停用前记忆子开关并移出 hiddenDockTabs。 */
-function enableModuleInternal(baseDir, moduleId, currentCfg, opts, wakeDlcId) {
-  const id = assertValidModuleId(moduleId);
-  const { root, configDir, snapshotsDir, memoryPath } = resolveDirs(baseDir, opts);
-  const cfg = readMainConfig(root, currentCfg);
-  const memoryStore = readModuleMemory(root, snapshotsDir, memoryPath);
-  const memEntry = isObj(memoryStore.modules[id]) ? memoryStore.modules[id] : null;
-  const nextCfg = { ...cfg }, restoredKeys = [], sidecarWrites = [], embedded = EMBEDDED_MODULES[id];
-  const memConfig = isObj(memEntry?.config) ? memEntry.config : {};
-  const memSidecar = isObj(memEntry?.sidecar) ? memEntry.sidecar : {};
-  const sidecarRoots = getSidecarRoots(configDir, root, opts);
-  if (embedded) {
-    const key = embedded.configKey, saved = memConfig[key], offVal = embedded.offValue || 'off';
-    const hasExtraEnabled = embedded.extraOffDefaults && Object.entries(embedded.extraOffDefaults).some(([ek, eOff]) => Object.hasOwn(memConfig, ek) && memConfig[ek] !== eOff && memConfig[ek] !== false);
-    nextCfg[key] = wakeDlcId ? 'keyboard3d' : (saved && saved !== offVal && saved !== false) ? saved : (hasExtraEnabled && (saved === offVal || saved === false)) ? saved : embedded.onValue;
-    restoredKeys.push(key);
-    if (embedded.extraOffDefaults) {
-      for (const ek of Object.keys(embedded.extraOffDefaults)) {
-        if (Object.hasOwn(memConfig, ek)) { nextCfg[ek] = memConfig[ek]; restoredKeys.push(ek); }
-      }
+function enableMod(baseDir, moduleId, currentCfg, opts, wakeDlc = null) {
+  const id = assertModuleId(moduleId);
+  const { root, configDir, memPath, cfg, mem } = loadState(baseDir, currentCfg, opts);
+  const memEntry = isObj(mem.modules[id]) ? mem.modules[id] : null;
+  const memCfg = isObj(memEntry?.config) ? memEntry.config : {}, memSide = isObj(memEntry?.sidecar) ? memEntry.sidecar : {};
+  const nextCfg = { ...cfg }, restoredKeys = [], writes = [];
+  const emb = EMBEDDED_MODULES[id], roots = getRoots(configDir, root, opts);
+  const restoreKeys = (keys) => {
+    for (const k of keys) if (has(memCfg, k)) {
+      nextCfg[k] = memCfg[k];
+      restoredKeys.push(k);
     }
+  };
+
+  if (emb) {
+    const key = emb.configKey, saved = memCfg[key], offVal = emb.offValue || 'off';
+    const hasExtraOn = emb.extraOffDefaults && Object.entries(emb.extraOffDefaults).some(
+      ([ek, eOff]) => has(memCfg, ek) && memCfg[ek] !== eOff && memCfg[ek] !== false,
+    );
+    nextCfg[key] = wakeDlc?.as3d ? 'keyboard3d'
+      : (saved && saved !== offVal && saved !== false) ? saved
+        : (hasExtraOn && (saved === offVal || saved === false)) ? saved : emb.onValue;
+    restoredKeys.push(key);
+    restoreKeys(Object.keys(emb.extraOffDefaults || {}));
   } else if (id === 'mascot') {
-    nextCfg.mascot = strTrim(memConfig.mascot) && memConfig.mascot !== 'off' ? memConfig.mascot : 'crab';
+    nextCfg.mascot = trim(memCfg.mascot) && memCfg.mascot !== 'off' ? memCfg.mascot : 'crab';
     restoredKeys.push('mascot');
   } else if (id === 'ai') {
-    for (const key of ['thoughtTranslate', 'thoughtTrigger', 'thoughtView']) {
-      if (Object.hasOwn(memConfig, key)) { nextCfg[key] = memConfig[key]; restoredKeys.push(key); }
-    }
-    nextCfg.features = { ...(isObj(cfg.features) ? cfg.features : {}), ai: true };
+    restoreKeys(['thoughtTranslate', 'thoughtTrigger', 'thoughtView']);
+    nextCfg.features = withFeat(cfg, 'ai', true);
     restoredKeys.push('features.ai');
-    if (Object.hasOwn(memSidecar, 'suggesterEnabled')) {
-      for (const p of findSidecarFiles(sidecarRoots, SUGG_FILE)) {
-        const c = readJsonSafeSync(p, SUGG_FILE);
-        if (c) { c.enabled = Boolean(memSidecar.suggesterEnabled); sidecarWrites.push([p, c]); }
-      }
-    }
-    if (strTrim(memSidecar.thoughtMode) && memSidecar.thoughtMode !== 'off') {
-      for (const p of findSidecarFiles(sidecarRoots, THOUGHT_FILE)) {
-        const c = readJsonSafeSync(p, THOUGHT_FILE);
-        if (c) { c.mode = memSidecar.thoughtMode; sidecarWrites.push([p, c]); }
-      }
-    }
+    if (has(memSide, 'suggesterEnabled')) patchSidecar(roots, SUGG_FILE, writes, (c) => { c.enabled = Boolean(memSide.suggesterEnabled); });
+    if (trim(memSide.thoughtMode) && memSide.thoughtMode !== 'off') patchSidecar(roots, THOUGHT_FILE, writes, (c) => { c.mode = memSide.thoughtMode; });
   } else if (id === 'wallpaper') {
-    nextCfg.features = { ...(isObj(cfg.features) ? cfg.features : {}), wallpaper: true };
+    nextCfg.features = withFeat(cfg, 'wallpaper', true);
     restoredKeys.push('features.wallpaper');
-    if (Object.hasOwn(memSidecar, 'wallpaperEnabled')) {
-      for (const p of findWallpaperConfigFiles(sidecarRoots, opts)) {
-        const c = readJsonSafeSync(p, WP_FILE);
-        if (c) { c.enabled = Boolean(memSidecar.wallpaperEnabled); sidecarWrites.push([p, c]); }
-      }
-    }
+    if (has(memSide, 'wallpaperEnabled')) patchFiles(findWpConfigs(roots, opts), WP_FILE, writes, (c) => { c.enabled = Boolean(memSide.wallpaperEnabled); });
   }
 
-  if (!embedded) nextCfg.hiddenDockTabs = normalizeHiddenDockTabsList(cfg.hiddenDockTabs, (set) => set.delete(id));
-  delete memoryStore.modules[id];
-  for (const [dlcId, parentModule] of Object.entries(DLC_PARENTS)) if (parentModule === id) delete memoryStore.sleepingDlcs[dlcId];
-  if (wakeDlcId) delete memoryStore.disabledDlcs[wakeDlcId];
-  writeLifecycleState(root, memoryPath, memoryStore, nextCfg, sidecarWrites);
-  clearModuleUndo(root, id);
+  if (!emb) nextCfg.hiddenDockTabs = normHiddenTabs(cfg.hiddenDockTabs, (s) => s.delete(id));
+  delete mem.modules[id];
+  for (const d of childDlcs(id)) delete mem.sleepingDlcs[d];
+  if (wakeDlc?.id) {
+    delete mem.disabledDlcs[wakeDlc.id];
+    delete mem.sleepingDlcs[wakeDlc.id];
+  }
+  writeState(root, memPath, mem, nextCfg, writes);
+  clearUndo(root, id);
   return { ok: true, moduleId: id, config: nextCfg, restoredKeys, memoryRestored: Boolean(memEntry) };
 }
 
-export function enableModule(baseDir, moduleId, currentCfg = null, opts = {}) {
-  return enableModuleInternal(baseDir, moduleId, currentCfg, opts);
-}
+export const enableModule = (baseDir, moduleId, currentCfg = null, opts = {}) => enableMod(baseDir, moduleId, currentCfg, opts);
 
 export function setModuleDlcEnabled(baseDir, dlcId, enabled, currentCfg = null, opts = {}) {
-  const id = strTrim(dlcId);
-  if (!id || typeof enabled !== 'boolean') throw makeModuleError('INVALID_DLC', 'A valid DLC id and a boolean enabled flag are required');
-  const { root, snapshotsDir, memoryPath } = resolveDirs(baseDir, opts);
-  const cfg = readMainConfig(root, currentCfg);
-  const memoryStore = readModuleMemory(root, snapshotsDir, memoryPath);
-  const pack = opts.installedDlcs?.find((item) => item?.id === id && item.installed !== false) || null;
-  if (!Object.hasOwn(DLC_PARENTS, id)) {
-    if (!pack) throw makeModuleError('DLC_NOT_INSTALLED', 'The requested DLC is not installed');
-    if (!isRegisteredDlcKind(pack.kind)) throw makeModuleError('INVALID_DLC', `Unsupported DLC paradigm kind: ${String(pack.kind || 'unknown')}`);
+  const id = trim(dlcId);
+  if (!id || typeof enabled !== 'boolean') throw modErr('INVALID_DLC', 'A valid DLC id and a boolean enabled flag are required');
+  const { root, memPath, cfg, mem } = loadState(baseDir, currentCfg, opts);
+  const pack = findDlc(opts.installedDlcs, id);
+  if (!has(DLC_PARENTS, id)) {
+    if (!pack) throw modErr('DLC_NOT_INSTALLED', 'The requested DLC is not installed');
+    if (!isDlcKind(pack.kind)) throw modErr('INVALID_DLC', `Unsupported DLC paradigm kind: ${String(pack.kind || 'unknown')}`);
   }
-  const status = dlcStatus(id, cfg, memoryStore, opts.installedDlcs, pack);
-  if (!status.installed) throw makeModuleError('DLC_NOT_INSTALLED', 'The requested DLC is not installed');
-  if (enabled === true && status.corrupted) throw makeModuleError('DLC_CORRUPTED', 'The requested DLC is corrupted and must be reinstalled');
+  const status = dlcStatus(id, cfg, mem, opts.installedDlcs, pack);
+  if (!status.installed) throw modErr('DLC_NOT_INSTALLED', 'The requested DLC is not installed');
+  if (enabled && status.corrupted) throw modErr('DLC_CORRUPTED', 'The requested DLC is corrupted and must be reinstalled');
   const { parentModule, kind } = status;
-  if (enabled && isManageableParentModule(parentModule) && !moduleEnabled(parentModule, cfg)) {
-    const wake3d = id === 'periodic-keyboard-3d' ? id : '';
-    const res = enableModuleInternal(baseDir, parentModule, cfg, opts, wake3d);
-    if (!wake3d) {
-      const memAfter = readModuleMemory(root, snapshotsDir, memoryPath);
-      delete memAfter.disabledDlcs[id]; delete memAfter.sleepingDlcs[id];
-      writeLifecycleState(root, memoryPath, memAfter, res.config);
-    }
+  if (enabled && isManageableParent(parentModule) && !moduleEnabled(parentModule, cfg)) {
+    const res = enableMod(baseDir, parentModule, cfg, opts, { id, as3d: id === 'periodic-keyboard-3d' });
     return { ...res, id, kind, enabled: true, disabled: false, sleeping: false, autoEnabledParent: parentModule };
   }
-  const nextCfg = { ...cfg };
+  const nextCfg = { ...cfg }, isKbd3d = id === 'periodic-keyboard-3d' && parentModule === 'periodicModelPicker';
   if (enabled) {
-    delete memoryStore.disabledDlcs[id]; delete memoryStore.sleepingDlcs[id];
-    if (id === 'periodic-keyboard-3d' && parentModule === 'periodicModelPicker') nextCfg.periodicModelPicker = 'keyboard3d';
+    delete mem.disabledDlcs[id];
+    delete mem.sleepingDlcs[id];
+    if (isKbd3d) nextCfg.periodicModelPicker = 'keyboard3d';
     else if (kind === 'theme') nextCfg.themeId = id;
   } else {
-    memoryStore.disabledDlcs[id] = true;
-    if (id === 'periodic-keyboard-3d' && cfg.periodicModelPicker === 'keyboard3d' && parentModule === 'periodicModelPicker') nextCfg.periodicModelPicker = 'standard';
+    mem.disabledDlcs[id] = true;
+    if (isKbd3d && cfg.periodicModelPicker === 'keyboard3d') nextCfg.periodicModelPicker = 'standard';
     else if (kind === 'theme' && cfg.themeId === id) nextCfg.themeId = 'classic';
   }
-  writeLifecycleState(root, memoryPath, memoryStore, nextCfg);
-  return { ok: true, ...dlcStatus(id, nextCfg, memoryStore, opts.installedDlcs, pack), config: nextCfg };
+  writeState(root, memPath, mem, nextCfg);
+  return { ok: true, ...dlcStatus(id, nextCfg, mem, opts.installedDlcs, pack), config: nextCfg };
 }
 
 export function undoModuleDisable(baseDir, undoToken, currentCfg = null, opts = {}) {
-  const { root, snapshotsDir, memoryPath } = resolveDirs(baseDir, opts);
-  const undo = moduleUndos.get(undoToken);
-  if (!undo || undo.root !== root || undo.expiresAt <= Date.now()) throw makeModuleError('INVALID_UNDO_TOKEN', 'The undo token is invalid or expired');
+  const { root, snapDir, memPath } = resolveDirs(baseDir, opts);
+  const undo = undos.get(undoToken);
+  if (!undo || undo.root !== root || undo.expiresAt <= Date.now()) throw modErr('INVALID_UNDO_TOKEN', 'The undo token is invalid or expired');
   const { moduleId, prevConfigPatch, prevSleepingDlcs, prevModule, sidecars } = undo;
-  const nextCfg = readMainConfig(root, currentCfg);
-  const memoryStore = readModuleMemory(root, snapshotsDir, memoryPath);
-  if (!Object.hasOwn(EMBEDDED_MODULES, moduleId)) {
-    nextCfg.hiddenDockTabs = normalizeHiddenDockTabsList(nextCfg.hiddenDockTabs, (set) => {
-      if (prevConfigPatch.hidden) set.add(moduleId); else set.delete(moduleId);
-    });
+  const nextCfg = readMainCfg(root, currentCfg), mem = readMem(root, snapDir, memPath);
+  if (!has(EMBEDDED_MODULES, moduleId)) {
+    nextCfg.hiddenDockTabs = normHiddenTabs(nextCfg.hiddenDockTabs, (s) => (prevConfigPatch.hidden ? s.add(moduleId) : s.delete(moduleId)));
   }
-  for (const [key, value] of Object.entries(prevConfigPatch)) {
-    if (key === 'hidden') continue;
-    if (key === 'featuresWallpaper') {
+  for (const [k, v] of Object.entries(prevConfigPatch)) {
+    if (k === 'hidden') continue;
+    if (k === 'featuresWallpaper') {
       nextCfg.features = { ...nextCfg.features };
-      if (value === undefined) delete nextCfg.features.wallpaper; else nextCfg.features.wallpaper = value;
-    } else if (key === 'featuresAi') {
-      nextCfg.features = { ...(isObj(nextCfg.features) ? nextCfg.features : {}), ai: true };
-    } else if (value === undefined) delete nextCfg[key];
-    else nextCfg[key] = value;
+      if (v === undefined) delete nextCfg.features.wallpaper;
+      else nextCfg.features.wallpaper = v;
+    } else if (k === 'featuresAi') nextCfg.features = withFeat(nextCfg, 'ai', true);
+    else if (v === undefined) delete nextCfg[k];
+    else nextCfg[k] = v;
   }
-  for (const [dlcId, parentModule] of Object.entries(DLC_PARENTS)) {
-    if (parentModule !== moduleId) continue;
-    if (prevSleepingDlcs[dlcId]) memoryStore.sleepingDlcs[dlcId] = prevSleepingDlcs[dlcId];
-    else delete memoryStore.sleepingDlcs[dlcId];
+  for (const d of childDlcs(moduleId)) {
+    if (prevSleepingDlcs[d]) mem.sleepingDlcs[d] = prevSleepingDlcs[d];
+    else delete mem.sleepingDlcs[d];
   }
-  if (prevModule) memoryStore.modules[moduleId] = prevModule;
-  else delete memoryStore.modules[moduleId];
-  const sidecarWrites = [];
-  for (const [filePath, val, field = 'enabled'] of sidecars) {
-    const sidecar = readJsonSafeSync(filePath, path.basename(filePath));
-    if (!sidecar) continue;
-    if (val === undefined) delete sidecar[field]; else sidecar[field] = val;
-    sidecarWrites.push([filePath, sidecar]);
+  if (prevModule) mem.modules[moduleId] = prevModule;
+  else delete mem.modules[moduleId];
+  const writes = [];
+  for (const [fp, val, field = 'enabled'] of sidecars) {
+    const doc = readJson(fp, path.basename(fp));
+    if (!doc) continue;
+    if (val === undefined) delete doc[field];
+    else doc[field] = val;
+    writes.push([fp, doc]);
   }
-  writeLifecycleState(root, memoryPath, memoryStore, nextCfg, sidecarWrites);
-  deleteModuleUndo(undoToken);
+  writeState(root, memPath, mem, nextCfg, writes);
+  delUndo(undoToken);
   return { ok: true, moduleId, enabled: moduleEnabled(moduleId, nextCfg), config: nextCfg };
 }
 
-function isSceneOrBakedSlot(slot) {
-  if (!isObj(slot)) return false;
-  const src = isObj(slot.source) ? slot.source : null;
-  return slot.mediaType === 'scene' || slot.mediaType === 'live-scene' || slot.bakedScene === true || src?.mediaType === 'scene' || src?.bakedScene === true;
-}
-
-/**
- * 卸载 wallpaper-scene-engine DLC 时安全清理渲染与场景缓存，并将正在使用 scene/bakedScene 的壁纸槽位回退为内置默认壁纸。
- * 绝不触碰用户 Steam 目录与 wallpapers/ 原图。
- */
+/** 卸载 wallpaper-scene-engine DLC 时安全清理场景缓存并将 scene/bakedScene 槽位回退为内置默认壁纸。绝不触碰 Steam 与原图。 */
 export function cleanupWallpaperSceneDlcOnUninstall(baseDir, opts = {}) {
   const { root, configDir } = resolveDirs(baseDir, opts);
-  const rawDlcDir = strTrim(opts?.dlcDir);
-  const dlcRoot = rawDlcDir ? path.resolve(rawDlcDir) : path.join(root, 'dlc');
-  if (fs.existsSync(dlcRoot)) assertNotSymlinkSync(dlcRoot, 'dlc directory');
-
-  const clearedCaches = [];
-  const tryClear = (r, t) => { if (removeCacheTargetSafe(r, t)) clearedCaches.push(t); };
-  tryClear(dlcRoot, path.join(dlcRoot, 'wallpaper-scene-engine', 'rendered-cache'));
-  tryClear(root, path.join(root, '.cache', 'scene'));
-  if (configDir !== root) tryClear(configDir, path.join(configDir, '.cache', 'scene'));
-
+  const dlcRoot = resOpt(opts?.dlcDir) || path.join(root, 'dlc');
+  if (fs.existsSync(dlcRoot)) noSym(dlcRoot, 'dlc directory');
+  const clearPairs = [
+    [dlcRoot, path.join(dlcRoot, 'wallpaper-scene-engine', 'rendered-cache')],
+    [root, path.join(root, '.cache', 'scene')],
+    ...(configDir !== root ? [[configDir, path.join(configDir, '.cache', 'scene')]] : []),
+  ];
+  const clearedCaches = clearPairs.filter(([r, t]) => rmCacheSafe(r, t)).map(([, t]) => t);
   const revertedSlots = [], updatedConfigPaths = [];
-  for (const wpPath of findWallpaperConfigFiles(getSidecarRoots(configDir, root, opts), opts)) {
-    const wpCfg = readJsonSafeSync(wpPath, WP_FILE);
+  for (const wpPath of findWpConfigs(getRoots(configDir, root, opts), opts)) {
+    const wpCfg = readJson(wpPath, WP_FILE);
     if (!wpCfg) continue;
     let touched = false;
     if (isObj(wpCfg.slots)) {
       for (const slotKey of ['dark', 'light']) {
         const slot = wpCfg.slots[slotKey];
-        if (!isSceneOrBakedSlot(slot)) continue;
+        if (!isSceneSlot(slot)) continue;
         slot.source = { kind: 'builtin', builtinId: 'obsidian-caustics' };
-        if (slot.mediaType === 'scene' || slot.mediaType === 'live-scene') delete slot.mediaType;
+        if (isSceneMedia(slot.mediaType)) delete slot.mediaType;
         delete slot.bakedScene;
         revertedSlots.push(slotKey);
         touched = true;
       }
     }
-    if (wpCfg.mediaType === 'scene' || wpCfg.mediaType === 'live-scene' || wpCfg.bakedScene === true) {
-      wpCfg.mediaType = ''; wpCfg.mediaPath = '';
-      if (Object.hasOwn(wpCfg, 'path')) wpCfg.path = '';
+    if (isSceneMedia(wpCfg.mediaType) || wpCfg.bakedScene === true) {
+      wpCfg.mediaType = wpCfg.mediaPath = '';
+      if (has(wpCfg, 'path')) wpCfg.path = '';
       delete wpCfg.bakedScene;
       touched = true;
     }
-    if (touched) { writeJsonSafeSync(wpPath, wpCfg, WP_FILE); updatedConfigPaths.push(wpPath); }
+    if (touched) {
+      writeJson(wpPath, wpCfg, WP_FILE);
+      updatedConfigPaths.push(wpPath);
+    }
   }
   return { ok: true, clearedCaches, revertedSlots, updatedConfigPaths };
 }

@@ -48,7 +48,7 @@ const LOCAL_BRIDGE_RECEIPT_SHA256 = crypto.createHash('sha256').update(LOCAL_BRI
 export const WALLPAPER_SCENE_ENGINE_PACK = Object.freeze({
   compat: Object.freeze({ platforms: Object.freeze(['win32']), arch: Object.freeze(['x64']) }),
   integrity: Object.freeze({ algorithm: 'sha256', files: Object.freeze({ 'local-bridge.txt': LOCAL_BRIDGE_RECEIPT_SHA256 }) }),
-  id: 'wallpaper-scene-engine', kind: 'engine-dlc', name: 'Wallpaper 场景引擎', version: '1.0.0', minPrismVersion: '1.0.9',
+  id: 'wallpaper-scene-engine', kind: 'engine-dlc', name: 'Wallpaper 场景引擎', version: '1.1.0', minPrismVersion: '1.0.9',
   license: 'GPL-3.0-only', highResource: true, platform: 'win32', localBridgeSupported: true,
   description: '支持原版 Wallpaper Engine 场景属性定制与高清循环录播（高占用外挂引擎）。',
 });

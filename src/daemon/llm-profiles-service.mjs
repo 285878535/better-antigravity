@@ -89,7 +89,7 @@ function inferProtocol(rawProtocol, baseUrl = '') {
   const p = String(rawProtocol || '').trim().toLowerCase();
   if (VALID_PROTOCOLS.includes(p)) return p;
   const u = String(baseUrl || '').trim().toLowerCase();
-  if (u.includes('generativelanguage.googleapis.com')) return 'gemini';
+  if (u.includes('generativelanguage.googleapis.com') && !/\/openai(?:\/|$)/i.test(u)) return 'gemini';
   if (u.includes('api.anthropic.com')) return 'anthropic';
   return 'openai-compat';
 }
@@ -673,7 +673,7 @@ export class LlmProfilesService {
       }
       const init = { method: 'GET', headers: probe.headers, redirect: 'manual', signal: controller.signal };
       const proxyResponse = !customFetch && !opts.requestImpl && target.useProxy &&
-        await requestModelsViaProxy(probe.url, init, pinnedIp, { ...proxyOpts, proxy: activeProxy });
+        await requestModelsViaProxy(probe.url, init, pinnedIp, { ...proxyOpts, proxy: activeProxy, allowInsecureHttp, allowPrivateIp: false });
       const res = customFetch
         ? await customFetch(probe.url, init)
         : proxyResponse || await pinnedProbeRequest(probe.url, probe.headers, pinnedIp, pinnedFamily, {

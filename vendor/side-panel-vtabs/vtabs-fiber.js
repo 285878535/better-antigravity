@@ -327,31 +327,6 @@
       return isFn(sub) ? sub : null;
     }
 
-    function captureReduxRelevantSnap(st, sqIds) {
-      if (!st || typeof st !== 'object') return null;
-      return safe(() => {
-        let sqSig = '';
-        if (Array.isArray(sqIds) && sqIds.length > 0) {
-          const parts = [];
-          const ts = st.trajectorySummaries;
-          for (let i = 0; i < sqIds.length; i++) {
-            const id = sqIds[i];
-            const efRun = isCascadeStatusRunning(readEphemeralForkQueryData(st, id)) ? '1' : '0';
-            const tsAct = ts?.indexes?.active?.[id] ? '1' : '0';
-            const tsSum = isCascadeStatusRunning(ts?.summaries?.[id]) ? '1' : '0';
-            parts.push(`${id}:${efRun}${tsAct}${tsSum}`);
-          }
-          sqSig = parts.join('|');
-        }
-        return { sidePanelV2: st.sidePanelV2, sidePanel: st.sidePanel, sideQuestion: st.sideQuestion, multiConvoLayout: st.multiConvoLayout, sqSig };
-      }) || null;
-    }
-
-    function hasReduxRelevantChange(prev, next) {
-      if (!prev || !next) return prev !== next;
-      return prev.sidePanelV2 !== next.sidePanelV2 || prev.sidePanel !== next.sidePanel || prev.sideQuestion !== next.sideQuestion || prev.multiConvoLayout !== next.multiConvoLayout || prev.sqSig !== next.sqSig;
-    }
-
     function createHostSubscriptionManager(ctx) {
       let cachedReduxStore = null;
       let cachedAgentMgr = null;
@@ -359,12 +334,7 @@
       let lastAgentMissAt = 0;
       const btwAgentSubs = new Map();
       let syncingSubs = false;
-      let reduxSubStore = null;
-      let reduxUnsub = null;
-      let lastReduxSnap = null;
-      let trackedBtwSqIds = [];
       let agentDidChangeUnsupported = false;
-      let reduxSubUnsupported = false;
       let throttleTimer = null;
       let throttleIsRaf = false;
       let lastSyncAt = 0;
@@ -408,7 +378,7 @@
       function invalidate() {
         cachedReduxStore = null; cachedAgentMgr = null;
         lastStoreMissAt = 0; lastAgentMissAt = 0;
-        agentDidChangeUnsupported = false; reduxSubUnsupported = false;
+        agentDidChangeUnsupported = false;
       }
 
       function getCachedHostContext(strip) {
@@ -432,20 +402,10 @@
         if (d) safe(d);
       }
 
-      function teardownReduxSub() {
-        const u = reduxUnsub;
-        reduxUnsub = null;
-        reduxSubStore = null;
-        lastReduxSnap = null;
-        trackedBtwSqIds = [];
-        if (u) safe(u);
-      }
-
       function teardownAll() {
         cancelThrottle();
         for (const entry of btwAgentSubs.values()) disposeEntry(entry);
         btwAgentSubs.clear();
-        teardownReduxSub();
       }
 
       function attachProviderDidChange(entry, prov) {
@@ -469,18 +429,18 @@
         entry.dispose = disp;
       }
 
-      function syncBtwLiveSubscriptions(agentMgr, reduxStore, reduxState, activeBtwSqIds) {
+      function syncBtwLiveSubscriptions(agentMgr, _reduxStore, _reduxState, activeBtwSqIds) {
         const prevSyncing = syncingSubs;
         syncingSubs = true;
         try {
           for (const [sqId, entry] of Array.from(btwAgentSubs.entries())) {
-            if (!activeBtwSqIds.has(sqId) || !agentMgr || agentDidChangeUnsupported) {
+            if (!activeBtwSqIds || !activeBtwSqIds.has(sqId) || !agentMgr || agentDidChangeUnsupported) {
               disposeEntry(entry);
               btwAgentSubs.delete(sqId);
             }
           }
           // 严守宪章 §四-1 红线：绝不主动订阅宿主内部状态，仅通过只读 peek() 观察已有 provider
-          if (agentMgr && !agentDidChangeUnsupported && activeBtwSqIds.size > 0) {
+          if (agentMgr && !agentDidChangeUnsupported && activeBtwSqIds && activeBtwSqIds.size > 0) {
             for (const sqId of activeBtwSqIds) {
               const prov = safe(() => agentMgr.peek?.(sqId)) || null;
               let entry = btwAgentSubs.get(sqId) || null;
@@ -498,36 +458,6 @@
               attachProviderDidChange(entry, prov);
             }
           }
-          if (!reduxSubUnsupported && activeBtwSqIds.size > 0 && reduxStore && isFn(reduxStore.subscribe)) {
-            trackedBtwSqIds = Array.from(activeBtwSqIds);
-            lastReduxSnap = captureReduxRelevantSnap(reduxState, trackedBtwSqIds);
-            if (reduxSubStore !== reduxStore || !reduxUnsub) {
-              const oldU = reduxUnsub; reduxUnsub = null; reduxSubStore = null; if (oldU) safe(oldU);
-              const targetStore = reduxStore;
-              let rawSub = null;
-              try {
-                rawSub = targetStore.subscribe(() => {
-                  if (!ctx.isActive() || !ctx.getBoundStrip() || trackedBtwSqIds.length === 0) return;
-                  const nextSnap = captureReduxRelevantSnap(safe(() => targetStore.getState?.()) || null, trackedBtwSqIds);
-                  if (!hasReduxRelevantChange(lastReduxSnap, nextSnap)) return;
-                  lastReduxSnap = nextSnap;
-                  scheduleThrottledSync();
-                });
-              } catch {
-                reduxSubUnsupported = true;
-                rawSub = null;
-              }
-              const unsub = extractUnsubFn(rawSub);
-              if (!unsub) {
-                // extractUnsubFn === null 硬熔断：停止后续重订，零报错静默退回 DOM 模式
-                reduxSubUnsupported = true;
-                teardownReduxSub();
-              } else {
-                reduxSubStore = targetStore;
-                reduxUnsub = unsub;
-              }
-            }
-          } else teardownReduxSub();
         } finally { syncingSubs = prevSyncing; }
       }
 
@@ -535,8 +465,8 @@
         invalidate, getCachedHostContext,
         getBtwSubProvider: (sqId) => (sqId ? btwAgentSubs.get(sqId)?.provider || null : null),
         syncBtwLiveSubscriptions,
-        hasActiveSubscriptions: () => btwAgentSubs.size > 0 || Boolean(reduxUnsub),
-        isSubscriptionCircuitBroken: () => ({ agentDidChangeUnsupported, reduxSubUnsupported }),
+        hasActiveSubscriptions: () => btwAgentSubs.size > 0,
+        isSubscriptionCircuitBroken: () => ({ agentDidChangeUnsupported, reduxSubUnsupported: false }),
         teardownAll,
       };
     }

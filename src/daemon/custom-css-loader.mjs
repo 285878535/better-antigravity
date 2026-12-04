@@ -16,6 +16,11 @@ const {
   createDefaultCustomCssTemplate,
   readCustomCssMetadata,
 } = require('../channels/builders-ch18-ch19.cjs');
+const {
+  isPathStrictlyInside,
+  isRemoteUncOrDevicePath,
+  isSafeAbsoluteLocalPath,
+} = require('../utils/custom-css-io.cjs');
 
 export {
   CUSTOM_CSS_FILENAME,
@@ -30,21 +35,6 @@ export {
 
 const ALLOWED_OPEN_STATUSES = new Set(['active', 'empty']);
 
-function isPathStrictlyInside(rootReal, targetReal) {
-  const rel = path.relative(rootReal, targetReal);
-  return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
-}
-
-function isRemoteUncOrDevicePath(targetPath) {
-  if (typeof targetPath !== 'string' || !targetPath) return true;
-  if (/^[\\/]{2}/.test(targetPath)) {
-    const rest = targetPath.replace(/^[\\/]+/, '');
-    if (/^\?[\\/][A-Za-z]:[\\/]/.test(rest)) return false;
-    return true;
-  }
-  return false;
-}
-
 /**
  * Zero-AV OS file opener (Windows explorer.exe, macOS open, Linux xdg-open).
  * Uses child_process.spawn with detached:true, stdio:'ignore', windowsHide:true, .unref(), 0 shell:true.
@@ -56,13 +46,20 @@ export function openExternalFileSafe(
 ) {
   if (typeof verifiedFilePath !== 'string') return false;
   const targetPath = verifiedFilePath.trim();
-  if (!targetPath || /[\x00-\x1f\x7f]/.test(targetPath)) return false;
-  if (!path.isAbsolute(targetPath) || isRemoteUncOrDevicePath(targetPath)) return false;
+  if (!isSafeAbsoluteLocalPath(targetPath, platform)) return false;
   if (path.extname(targetPath).toLowerCase() !== '.css') return false;
+  if (platform === 'win32' && targetPath.includes(',')) return false;
 
+  let realPath = '';
   try {
     const st = fs.lstatSync(targetPath);
     if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_CUSTOM_CSS_BYTES) return false;
+    realPath = fs.realpathSync(targetPath);
+    if (!isSafeAbsoluteLocalPath(realPath, platform)) return false;
+    if (path.extname(realPath).toLowerCase() !== '.css') return false;
+    const realSt = fs.statSync(realPath);
+    if (!realSt.isFile() || realSt.size > MAX_CUSTOM_CSS_BYTES) return false;
+    if (platform === 'win32' && realPath.includes(',')) return false;
   } catch {
     return false;
   }
@@ -75,12 +72,12 @@ export function openExternalFileSafe(
     const spawnOpts = { detached: true, stdio: 'ignore', windowsHide: true };
     let child;
     if (platform === 'win32') {
-      const winPath = targetPath.replace(/\//g, '\\');
+      const winPath = realPath.replace(/\//g, '\\');
       child = spawnFn('explorer.exe', [winPath], spawnOpts);
     } else if (platform === 'darwin') {
-      child = spawnFn('open', [targetPath], spawnOpts);
+      child = spawnFn('open', ['--', realPath], spawnOpts);
     } else {
-      child = spawnFn('xdg-open', [targetPath], spawnOpts);
+      child = spawnFn('xdg-open', [realPath], spawnOpts);
     }
     child?.on?.('error', () => {});
     child?.unref?.();
@@ -185,6 +182,8 @@ function verifyCustomCssForOpen(pluginRoot) {
     const realRoot = fs.realpathSync(absRoot);
     const realPath = fs.realpathSync(filePath);
     if (
+      isRemoteUncOrDevicePath(realRoot) ||
+      isRemoteUncOrDevicePath(realPath) ||
       !isPathStrictlyInside(realRoot, realPath) ||
       path.basename(realPath).toLowerCase() !== CUSTOM_CSS_FILENAME
     ) {

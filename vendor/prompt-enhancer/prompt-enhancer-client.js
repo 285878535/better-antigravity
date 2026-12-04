@@ -101,12 +101,18 @@
         catch (err) { clearTimeout(timer); pending.delete(id); resFn({ ok: false, reason: 'rpc-throw', error: String(err?.message || err) }); }
       });
     };
-    const dispose = () => {
-      disposed = true;
-      for (const [, e] of pending.entries()) { clearTimeout(e.timer); T(() => e.resolve({ ok: false, reason: 'bridge-disposed' })); }
+    const clearPending = (reason = 'cancelled') => {
+      for (const [, e] of pending.entries()) {
+        clearTimeout(e.timer);
+        T(() => e.resolve({ ok: false, reason }));
+      }
       pending.clear();
     };
-    return { call, resolve, dispose, isDisposed: () => disposed };
+    const dispose = () => {
+      disposed = true;
+      clearPending('bridge-disposed');
+    };
+    return { call, resolve, clearPending, dispose, isDisposed: () => disposed };
   }
 
   function isVisibleNode(el) {
@@ -571,7 +577,12 @@
       if (destroyed) return { ok: false, reason: 'destroyed' };
       const res = await callBridge('get-config', {}, 6000);
       if (destroyed) return { ok: false, reason: 'destroyed' };
-      if (res?.ok) applyConfig(res.config && typeof res.config === 'object' ? res.config : res);
+      if (res?.ok) {
+        const nextCfg = res.config && typeof res.config === 'object'
+          ? { ...res.config, ...(typeof res.enabled === 'boolean' ? { enabled: res.enabled } : null) }
+          : res;
+        applyConfig(nextCfg);
+      }
       else if (cfg.enabled) sync();
       return res;
     }

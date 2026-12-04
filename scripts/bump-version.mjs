@@ -135,6 +135,13 @@ function buildAnchorSpecs(parsed) {
       replace: (_, pre, _cur, post) => `${pre}${windows4}${post}`,
     },
     {
+      rel: 'tools/wgc-scene-bridge/app.manifest',
+      label: 'wgc-scene-bridge app.manifest assemblyIdentity 4-part version',
+      pattern: /(<assemblyIdentity\s+version=")([^"]+)(")/,
+      expected: windows4,
+      replace: (_, pre, _cur, post) => `${pre}${windows4}${post}`,
+    },
+    {
       rel: 'tools/wgc-scene-bridge/ObsidianPrismWgcBridge.csproj',
       label: 'ObsidianPrismWgcBridge.csproj Version',
       pattern: /(<Version>)([^<]+)(<\/Version>)/,

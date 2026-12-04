@@ -26,7 +26,13 @@ import {
   uninstallPack,
 } from '../src/daemon/dlc-manager-service.mjs';
 import { DLC_PARADIGM_REGISTRY } from '../src/dlc/dlc-paradigm.mjs';
-import { buildPeriodic3dZip, buildWallpaperSceneEngineZip } from '../scripts/build-dlc-pack.mjs';
+import { execFileSync } from 'node:child_process';
+import {
+  buildPeriodic3dZip,
+  buildWallpaperSceneEngineZip,
+  computeExeSha256,
+  registerWgcTrustedExeSha256,
+} from '../scripts/build-dlc-pack.mjs';
 import { executePrismDockAction } from '../src/daemon/prism-dock-rpc.mjs';
 import { collectNativePluginEntries, createInstallManifestPayload } from '../scripts/build-common.mjs';
 import { applyManifestAtomicUpgrade } from '../src/platform/install-manifest.cjs';
@@ -888,6 +894,7 @@ test('buildWallpaperSceneEngineZip builds compliant v1.1.0 engine-dlc archive wi
       outDir,
       version: '1.1.0',
       releaseTag: 'v1.0.9-beta.2',
+      allowUnregisteredDevExe: true,
     });
     assert.equal(built.ok, true);
     assert.equal(built.id, 'wallpaper-scene-engine');
@@ -909,6 +916,85 @@ test('buildWallpaperSceneEngineZip builds compliant v1.1.0 engine-dlc archive wi
     assert.equal(manifest.capabilities.controlToken, true);
     assert.equal(manifest.capabilities.bakeDir, true);
     assert.equal(manifest.integrity.files['bin/obsidian-prism-wgc-bridge.exe'], makeSha256(exeBytes));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('buildWallpaperSceneEngineZip fails closed by default on unregistered exe and registerWgcTrustedExeSha256 updates dlc-trust-roots.cjs cleanly', () => {
+  const root = makeTempDir('prism-wgc-trust-reg-');
+  const fakeExePath = path.join(root, 'obsidian-prism-wgc-bridge.exe');
+  const outDir = path.join(root, 'out');
+  const tempRepo = path.join(root, 'repo');
+  const tempTrustPath = path.join(tempRepo, 'src', 'config', 'dlc-trust-roots.cjs');
+  try {
+    const exeBytes = Buffer.from('MZ-UNREGISTERED-WGC-BRIDGE-V110');
+    fs.writeFileSync(fakeExePath, exeBytes);
+    const exeSha = computeExeSha256(fakeExePath);
+    assert.equal(exeSha, makeSha256(exeBytes));
+
+    // Default mode (allowUnregisteredDevExe: false) must reject unregistered binary
+    assert.throws(
+      () => buildWallpaperSceneEngineZip({ exePath: fakeExePath, outDir, version: '1.1.0', releaseTag: 'v1.0.9-beta.2' }),
+      /dlc_untrusted_engine_binary/,
+    );
+
+    // Register SHA-256 into a temp copy of src/config/dlc-trust-roots.cjs
+    fs.mkdirSync(path.dirname(tempTrustPath), { recursive: true });
+    fs.copyFileSync(path.join(ROOT_DIR, 'src', 'config', 'dlc-trust-roots.cjs'), tempTrustPath);
+
+    assert.throws(() => registerWgcTrustedExeSha256('not-a-valid-hash', { rootDir: tempRepo }), /invalid_wgc_sha256/);
+
+    const reg1 = registerWgcTrustedExeSha256(exeSha.toUpperCase(), { rootDir: tempRepo });
+    assert.equal(reg1.ok, true);
+    assert.equal(reg1.updated, true);
+    assert.equal(reg1.sha256, exeSha);
+
+    const updatedText = fs.readFileSync(tempTrustPath, 'utf8');
+    assert.equal(updatedText.includes('\r\n'), false, 'dlc-trust-roots.cjs must stay LF-only');
+    const loadedRoots = require(tempTrustPath);
+    assert.equal(loadedRoots.WGC_BRIDGE_REL, 'bin/obsidian-prism-wgc-bridge.exe');
+    assert.ok(loadedRoots.WGC_TRUSTED_EXE_SHA256.includes('11a2cb29bef0986125dd916ec77bc45dd9ce8bd06b241499e0c3f99e997d4b83'));
+    assert.ok(loadedRoots.WGC_TRUSTED_EXE_SHA256.includes(exeSha));
+
+    // Re-registering the same hash is idempotent
+    const reg2 = registerWgcTrustedExeSha256(exeSha, { rootDir: tempRepo });
+    assert.equal(reg2.ok, true);
+    assert.equal(reg2.updated, false);
+    assert.equal(fs.readFileSync(tempTrustPath, 'utf8').split(exeSha).length - 1, 1);
+
+    // Built ZIP validates cleanly against the updated trust roots table
+    const devBuilt = buildWallpaperSceneEngineZip({
+      exePath: fakeExePath,
+      outDir,
+      version: '1.1.0',
+      releaseTag: 'v1.0.9-beta.2',
+      allowUnregisteredDevExe: true,
+    });
+    const imp = importOfflineZip(devBuilt.zipPath, {
+      dlcDir: path.join(root, 'dlc'),
+      platform: 'win32',
+      arch: 'x64',
+      trustedEngineReleases: {
+        'wallpaper-scene-engine': {
+          files: { [loadedRoots.WGC_BRIDGE_REL]: loadedRoots.WGC_TRUSTED_EXE_SHA256 },
+        },
+      },
+    });
+    assert.equal(imp.ok, true, imp.error);
+
+    // CLI --register-wgc-exe prints { ok: true, sha256 } and updates target trust roots
+    const tempRepoCli = path.join(root, 'repo-cli');
+    const cliTrustPath = path.join(tempRepoCli, 'src', 'config', 'dlc-trust-roots.cjs');
+    fs.mkdirSync(path.dirname(cliTrustPath), { recursive: true });
+    fs.copyFileSync(path.join(ROOT_DIR, 'src', 'config', 'dlc-trust-roots.cjs'), cliTrustPath);
+    const cliOut = execFileSync(process.execPath, [
+      path.join(ROOT_DIR, 'scripts', 'build-dlc-pack.mjs'),
+      '--register-wgc-exe', fakeExePath,
+      '--root-dir', tempRepoCli,
+    ], { encoding: 'utf8' });
+    assert.deepEqual(JSON.parse(cliOut.trim()), { ok: true, sha256: exeSha });
+    assert.ok(fs.readFileSync(cliTrustPath, 'utf8').includes(exeSha));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

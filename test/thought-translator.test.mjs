@@ -5223,3 +5223,249 @@ test('Redteam R2 P1-2 & P1-3: saveConfig preserves omitted baseUrl + blocks empt
   assert.equal(afterMerge.stylePreset, 'concise');
   svcMerge.dispose();
 });
+
+test('Track 6B regression: diagnose() native Anthropic/Gemini headers + useProxy:false direct, translateToolSummariesBatch inflight dedup & *.localhost loopback pinning', async (t) => {
+  const tmpDir = mkRealTempDir('prism-thought-track6b-');
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  // 1) diagnose(): native Anthropic/Gemini protocol requests keep native auth headers and useProxy:false forces direct,
+  //    never dialing the configured (broken) custom proxy 127.0.0.1:1.
+  const diagCalls = [];
+  let diagProxyCalls = 0;
+  const diagSvc = new ThoughtTranslatorService({
+    configDir: tmpDir,
+    proxyEnv: {},
+    allowInsecureHttp: true,
+    resolveSystemProxy: () => null,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+  });
+  const diagSaved = diagSvc.saveConfig({
+    proxyMode: 'custom',
+    customProxyUrl: 'http://127.0.0.1:1',
+    activeProfileId: 'anthropic-diag',
+    profiles: [
+      {
+        id: 'anthropic-diag',
+        name: 'Anthropic Native',
+        protocol: 'anthropic',
+        baseUrl: 'https://api.anthropic.com',
+        apiKey: 'sk-ant-diag-123',
+        model: 'claude-3-5-sonnet',
+        useProxy: false,
+      },
+      {
+        id: 'gemini-diag',
+        name: 'Gemini Native',
+        protocol: 'gemini',
+        baseUrl: 'https://generativelanguage.googleapis.com',
+        apiKey: 'gm-diag-123',
+        model: 'gemini-2.5-flash',
+        useProxy: false,
+      },
+    ],
+  });
+  assert.equal(diagSaved.ok, true, diagSaved.error);
+  diagSvc._fetchViaProxy = async () => {
+    diagProxyCalls += 1;
+    throw new Error('diagnose() must not dial the broken custom proxy when profile useProxy is false');
+  };
+  diagSvc._fetchPinnedDirect = async (url, init = {}, pinnedIp) => {
+    diagCalls.push({
+      url,
+      method: String(init.method || 'GET').toUpperCase(),
+      headers: { ...(init.headers || {}) },
+      pinnedIp,
+      redirect: init.redirect,
+    });
+    return { ok: true, status: 200, body: { cancel() {} } };
+  };
+
+  const anthDiag = await diagSvc.diagnose();
+  assert.equal(anthDiag.ok, true);
+  assert.equal(anthDiag.mode, 'ai');
+  assert.equal(anthDiag.proxyMode, 'direct');
+  assert.equal(anthDiag.proxySource, 'direct');
+  assert.equal(anthDiag.effectiveProxy, '');
+  assert.equal(anthDiag.connectivity?.ok, true);
+  assert.equal(anthDiag.connectivity?.status, 200);
+  assert.equal(anthDiag.activeProfile?.id, 'anthropic-diag');
+  assert.equal(diagCalls.length, 1);
+  assert.equal(diagCalls[0].url, 'https://api.anthropic.com/v1/models');
+  assert.equal(diagCalls[0].method, 'GET');
+  assert.equal(diagCalls[0].redirect, 'error');
+  assert.equal(diagCalls[0].pinnedIp, '93.184.216.34');
+  assert.equal(diagCalls[0].headers['x-api-key'], 'sk-ant-diag-123');
+  assert.equal(diagCalls[0].headers['anthropic-version'], '2023-06-01');
+  assert.equal(diagCalls[0].headers.Authorization, undefined);
+  assert.equal(diagCalls[0].headers.authorization, undefined);
+
+  const gemDiag = await diagSvc.diagnose({ profileId: 'gemini-diag' });
+  assert.equal(gemDiag.ok, true);
+  assert.equal(gemDiag.mode, 'ai');
+  assert.equal(gemDiag.proxyMode, 'direct');
+  assert.equal(gemDiag.proxySource, 'direct');
+  assert.equal(gemDiag.effectiveProxy, '');
+  assert.equal(gemDiag.connectivity?.ok, true);
+  assert.equal(gemDiag.connectivity?.status, 200);
+  assert.equal(gemDiag.activeProfile?.id, 'gemini-diag');
+  assert.equal(diagCalls.length, 2);
+  assert.equal(diagCalls[1].url, 'https://generativelanguage.googleapis.com/v1beta/models');
+  assert.equal(diagCalls[1].method, 'GET');
+  assert.equal(diagCalls[1].redirect, 'error');
+  assert.equal(diagCalls[1].pinnedIp, '93.184.216.34');
+  assert.equal(diagCalls[1].headers['x-goog-api-key'], 'gm-diag-123');
+  assert.equal(diagCalls[1].headers.Authorization, undefined);
+  assert.equal(diagCalls[1].headers.authorization, undefined);
+  assert.equal(diagProxyCalls, 0, 'useProxy:false must never touch the configured 127.0.0.1:1 proxy');
+  diagSvc.dispose();
+
+  // 2a) translateToolSummariesBatch(): two identical concurrent callers share ONE inflight upstream request,
+  //     both receive their own complete items/details and the inflight entry is cleaned up afterwards.
+  const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-thought-batch-dedup-a-'));
+  t.after(() => fs.rmSync(dirA, { recursive: true, force: true }));
+  let releaseA = null;
+  const gateA = new Promise((resolve) => { releaseA = resolve; });
+  let fetchA = 0;
+  const svcA = new ThoughtTranslatorService({
+    configDir: dirA,
+    proxyEnv: {},
+    fetchImpl: async (_url, init = {}) => {
+      fetchA += 1;
+      await gateA;
+      const body = JSON.parse(String(init.body || '{}'));
+      const userMsg = String((body.messages || []).find((m) => m && m.role === 'user')?.content || '');
+      const count = Math.max(1, (userMsg.match(/^\[\d+\]/gm) || []).length);
+      const reply = Array.from({ length: count }, (_, i) => `[${i}] 并发译文${i}`).join('\n');
+      return new Response(JSON.stringify({ choices: [{ message: { content: reply } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+  });
+  svcA.saveConfig({
+    activeProfileId: 'pa',
+    profiles: [{ id: 'pa', name: 'A', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-batch-dedup-a', model: 'm1' }],
+  });
+  const sameRaw = 'Refactoring the streaming tokenizer pipeline.';
+  const sameP1 = svcA.translateToolSummariesBatch({ items: [sameRaw], mode: 'ai', requestId: 'req-b1', targetLang: 'zh-CN' });
+  assert.equal(await waitUntil(() => svcA.inflight.size === 1), true, 'caller 1 must register its batch inflight');
+  const sameP2 = svcA.translateToolSummariesBatch({ items: [sameRaw], mode: 'ai', requestId: 'req-b2', targetLang: 'zh-CN' });
+  assert.equal(
+    await waitUntil(() => {
+      const entry = svcA.inflight.values().next().value;
+      return Boolean(entry && entry.requestIds.has('req-b1') && entry.requestIds.has('req-b2'));
+    }),
+    true,
+    'caller 2 must join the existing inflight batch instead of starting a second one'
+  );
+  releaseA();
+  const [sameR1, sameR2] = await Promise.all([sameP1, sameP2]);
+  assert.equal(fetchA, 1, 'identical concurrent batches must fire exactly one upstream AI request');
+  assert.equal(svcA.inflight.size, 0, 'inflight entry must be removed after batch completion');
+  assert.deepEqual(sameR1.items, ['并发译文0']);
+  assert.deepEqual(sameR2.items, ['并发译文0']);
+  assert.equal(sameR1.details[0].translated, true);
+  assert.equal(sameR2.details[0].translated, true);
+  assert.equal(sameR1.details[0].text, '并发译文0');
+  assert.equal(sameR2.details[0].text, '并发译文0');
+  svcA.dispose();
+
+  // 2b) partial-cache overlap: caller 1 = [uncachedA], caller 2 = [cachedX, uncachedA] (different requestIds).
+  //     Caller 2 must join caller 1's pending uncachedA batch, reuse cachedX locally, and still fire only 1 request.
+  const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-thought-batch-dedup-b-'));
+  t.after(() => fs.rmSync(dirB, { recursive: true, force: true }));
+  let releaseB = null;
+  let gateB = null;
+  let fetchB = 0;
+  const svcB = new ThoughtTranslatorService({
+    configDir: dirB,
+    proxyEnv: {},
+    fetchImpl: async (_url, init = {}) => {
+      fetchB += 1;
+      if (gateB) await gateB;
+      const body = JSON.parse(String(init.body || '{}'));
+      const userMsg = String((body.messages || []).find((m) => m && m.role === 'user')?.content || '');
+      const count = Math.max(1, (userMsg.match(/^\[\d+\]/gm) || []).length);
+      const reply = Array.from({ length: count }, (_, i) => `[${i}] 译文行${i}`).join('\n');
+      return new Response(JSON.stringify({ choices: [{ message: { content: reply } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+  });
+  svcB.saveConfig({
+    activeProfileId: 'pb',
+    profiles: [{ id: 'pb', name: 'B', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-batch-dedup-b', model: 'm1' }],
+  });
+  const cachedRaw = 'Cached tool summary line.';
+  const preCached = await svcB.translateToolSummariesBatch({ items: [cachedRaw], mode: 'ai', requestId: 'req-pre', targetLang: 'zh-CN' });
+  assert.equal(preCached.ok, true);
+  assert.equal(preCached.items[0], '译文行0');
+  fetchB = 0;
+  gateB = new Promise((resolve) => { releaseB = resolve; });
+  const uncachedRaw = 'Retry the flaky websocket reconnect path.';
+  const overlapP1 = svcB.translateToolSummariesBatch({ items: [uncachedRaw], mode: 'ai', requestId: 'req-b1', targetLang: 'zh-CN' });
+  assert.equal(await waitUntil(() => svcB.inflight.size === 1), true, 'caller 1 must register its pending uncached batch');
+  const overlapP2 = svcB.translateToolSummariesBatch({ items: [cachedRaw, uncachedRaw], mode: 'ai', requestId: 'req-b2', targetLang: 'zh-CN' });
+  assert.equal(
+    await waitUntil(() => {
+      const entry = svcB.inflight.values().next().value;
+      return Boolean(entry && entry.requestIds.has('req-b1') && entry.requestIds.has('req-b2'));
+    }),
+    true,
+    'caller 2 must join the pending uncached item while resolving cachedX from its own cache'
+  );
+  releaseB();
+  const [overlapR1, overlapR2] = await Promise.all([overlapP1, overlapP2]);
+  assert.equal(fetchB, 1, 'partial-cache overlap must still dedupe to exactly one upstream AI request');
+  assert.equal(svcB.inflight.size, 0, 'inflight entry must be removed after partial-cache overlap completion');
+  assert.deepEqual(overlapR1.items, ['译文行0']);
+  assert.deepEqual(overlapR2.items, ['译文行0', '译文行0']);
+  assert.equal(overlapR2.details[0].cached, true, 'cachedX must stay a local cache hit for caller 2');
+  assert.equal(overlapR2.details[0].translated, true);
+  assert.equal(overlapR2.details[0].text, '译文行0');
+  assert.equal(overlapR2.details[1].cached, false);
+  assert.equal(overlapR2.details[1].translated, true);
+  assert.equal(overlapR2.details[1].text, '译文行0');
+  svcB.dispose();
+
+  // 3) *.localhost loopback DNS pinning: a real local server on 127.0.0.1 must be reached through
+  //    _fetchPinnedDirect('127.0.0.1') without any system DNS dependency.
+  const loopSrv = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ data: [{ id: 'localhost-pinned-model' }] }));
+  });
+  await new Promise((resolve) => loopSrv.listen(0, '127.0.0.1', resolve));
+  const loopPort = loopSrv.address().port;
+  try {
+    let pinnedIpSeen = '';
+    let dnsQueries = 0;
+    const loopSvc = new ThoughtTranslatorService({
+      configDir: tmpDir,
+      allowInsecureHttp: true,
+      proxyEnv: {},
+      resolveSystemProxy: () => null,
+    });
+    loopSvc._dnsLookup = async () => {
+      dnsQueries += 1;
+      return [{ address: '203.0.113.9', family: 4 }];
+    };
+    const origPinnedDirect = loopSvc._fetchPinnedDirect.bind(loopSvc);
+    loopSvc._fetchPinnedDirect = async (url, init, pinnedIp) => {
+      pinnedIpSeen = pinnedIp;
+      return origPinnedDirect(url, init, pinnedIp);
+    };
+    const loopRes = await loopSvc._request(`http://sub.localhost:${loopPort}/v1/models`, { method: 'GET' });
+    assert.equal(loopRes.status, 200);
+    const loopBody = await loopRes.json();
+    assert.equal(loopBody.data[0].id, 'localhost-pinned-model');
+    assert.equal(pinnedIpSeen, '127.0.0.1', '*.localhost must be pinned to loopback 127.0.0.1');
+    assert.equal(dnsQueries, 0, '*.localhost loopback pinning must not depend on system DNS');
+    loopSvc.dispose();
+  } finally {
+    await new Promise((resolve) => {
+      try { loopSrv.closeAllConnections?.(); } catch {}
+      loopSrv.close(resolve);
+    });
+  }
+});

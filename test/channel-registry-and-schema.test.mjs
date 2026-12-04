@@ -886,3 +886,100 @@ test('Registry aligns Ch3/Ch20 tiers and allows Ch8 periodicPicker to consume ef
   assert.equal(ch8.cfgSig({ periodicModelPicker: 'standard', effortSliderModule: 'off', effortMemory: 'on' }), 'standard');
   assert.equal(ch8.cfgSig({ periodicModelPicker: 'standard', effortSliderModule: 'off', effortMemory: 'off' }), 'standard:memOff');
 });
+
+test('Teardown expressions clean all Track 6C DOM nodes/globals and Ch2/Ch3 build(offCfg) short-circuits to empty string', () => {
+  const byIdMap = new Map();
+  const makeNode = (tag, id = '') => {
+    const node = {
+      tagName: tag.toUpperCase(),
+      id,
+      children: [],
+      parentNode: null,
+      parentElement: null,
+      style: { removeProperty() {} },
+      remove() {
+        if (this.id) byIdMap.delete(this.id);
+        if (this.parentNode) {
+          const idx = this.parentNode.children.indexOf(this);
+          if (idx >= 0) this.parentNode.children.splice(idx, 1);
+          this.parentNode = null;
+          this.parentElement = null;
+        }
+      },
+      appendChild(ch) {
+        ch.parentNode = this;
+        ch.parentElement = this;
+        this.children.push(ch);
+        if (ch.id) byIdMap.set(ch.id, ch);
+        return ch;
+      },
+      removeAttribute() {},
+      querySelectorAll: () => [],
+      querySelector: () => null,
+    };
+    return node;
+  };
+  const head = makeNode('head');
+  const body = makeNode('body');
+  const html = makeNode('html');
+  html.appendChild(head);
+  html.appendChild(body);
+  const v101Style = makeNode('style', 'ag-prism-settings-v101-css');
+  head.appendChild(v101Style);
+
+  const doc = {
+    documentElement: html,
+    head,
+    body,
+    getElementById: (id) => byIdMap.get(id) || null,
+    querySelectorAll: () => [],
+    querySelector: () => null,
+  };
+
+  const trackedGlobals = [
+    '__agPrismI18nTr',
+    '__agPrismHomeStorage',
+    '__agCsUsageCore',
+    '__agCsPulseCardLayout',
+    '__agCsTelemetrySpeedCard',
+    '__agPrismDockSystemModules',
+    '__agPrismDockHostTrigger',
+    '__agPrismDockShuttle',
+    '__agStarTavernStage',
+  ];
+
+  const sb = { document: doc };
+  sb.window = sb;
+  sb.globalThis = sb;
+  for (const k of trackedGlobals) sb[k] = { sentinel: k };
+
+  const channelTeardowns = require(path.join(ROOT, 'src', 'channels', 'channel-teardowns.cjs'));
+  const teardownExprs = [
+    channelTeardowns.SETTINGS_REMOVE_EXPRESSION,
+    channelTeardowns.HOME_STUDIO_REMOVE_EXPRESSION,
+    channelTeardowns.TELEMETRY_REMOVE_EXPRESSION,
+    channelTeardowns.PRISM_DOCK_REMOVE_EXPRESSION,
+  ];
+  assert.ok(doc.getElementById('ag-prism-settings-v101-css'), 'precondition: #ag-prism-settings-v101-css must exist');
+  for (const expr of teardownExprs) {
+    assert.ok(typeof expr === 'string' && expr.length > 0, 'teardown expression must be a non-empty string');
+    vm.runInNewContext(expr, sb);
+  }
+
+  assert.equal(doc.getElementById('ag-prism-settings-v101-css'), null, 'SETTINGS_REMOVE_EXPRESSION must remove #ag-prism-settings-v101-css');
+  for (const k of trackedGlobals) {
+    assert.equal(sb[k], undefined, `Teardown expressions must delete global ${k}`);
+  }
+
+  // Ch2 omni & Ch3 sidebar build(offCfg) short-circuit to ''
+  assert.equal(
+    cdp.findChannel('omni').build({ ...cdp.DEFAULT_CONFIG, omniModule: 'off' }),
+    '',
+    'Ch2 omni build(offCfg) must short-circuit to empty string'
+  );
+  assert.equal(
+    cdp.findChannel('sidebar').build({ ...cdp.DEFAULT_CONFIG, sidebarStudio: 'off' }),
+    '',
+    'Ch3 sidebar build(offCfg) must short-circuit to empty string'
+  );
+});

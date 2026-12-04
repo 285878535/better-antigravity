@@ -208,12 +208,7 @@ final class CdpSession: NSObject, URLSessionWebSocketDelegate {
         return .null
     }
 
-    func close() {
-        markClosed()
-        lock.lock(); let task = wsTask; let session = urlSession; lock.unlock()
-        task?.cancel(with: .normalClosure, reason: nil)
-        session?.invalidateAndCancel()
-    }
+    func close() { markClosed() }
 
     private func failPending(id: Int, error: Error) {
         lock.lock()
@@ -281,24 +276,13 @@ final class CdpSession: NSObject, URLSessionWebSocketDelegate {
     }
 
     private func markClosed() {
-        lock.lock()
-        if closed {
-            lock.unlock()
-            return
-        }
-        closed = true
-        let pendingCallbacks = pending
-        pending.removeAll()
-        let closeHandler = onClose
-        let openCb = openCallback
-        openCallback = nil
+        lock.lock(); if closed { lock.unlock(); return }; closed = true
+        let s = urlSession, t = wsTask, ps = pending, ch = onClose, oc = openCallback
+        urlSession = nil; wsTask = nil; onClose = nil; openCallback = nil; pending.removeAll(); listeners.removeAll()
         lock.unlock()
-
-        openCb?(CdpError("CDP connection closed"))
-        for (_, cb) in pendingCallbacks {
-            cb(.failure(CdpError("CDP connection closed")))
-        }
-        closeHandler?()
+        t?.cancel(with: .normalClosure, reason: nil); s?.invalidateAndCancel()
+        let e = CdpError("CDP connection closed")
+        oc?(e); for (_, cb) in ps { cb(.failure(e)) }; ch?()
     }
 
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
@@ -534,7 +518,7 @@ enum CdpHelper {
         return "r:" + parts.joined(separator: ",") + (minis ? "+m" : "")
     }
 
-    private static func extractSchemaInteger(_ value: JsonValue) -> Int64? {
+    static func extractSchemaInteger(_ value: JsonValue) -> Int64? {
         switch value {
         case .int(let n): return n
         case .double(let d):
@@ -545,110 +529,95 @@ enum CdpHelper {
         }
     }
 
-    private static func sanitizeCustomFont(_ value: JsonValue) -> String {
-        guard let raw = value.stringValue else { return "" }
-        var out = ""
-        var u16 = 0
-        for sc in raw.unicodeScalars {
-            if sc == "\0" || sc == "\r" || sc == "\n" { continue }
-            let cost = sc.utf16.count
-            if u16 + cost > 160 { break }
-            out.unicodeScalars.append(sc)
-            u16 += cost
+    private static func trim(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private static func sanitizeCustomFont(_ v: JsonValue) -> String {
+        guard let raw = v.stringValue else { return "" }
+        var out = "", n = 0
+        for c in raw.unicodeScalars where c != "\0" && c != "\r" && c != "\n" {
+            let w = c.utf16.count; if n + w > 160 { break }; out.unicodeScalars.append(c); n += w
         }
         return out
     }
-
+    private static func normListStr(_ v: JsonValue) -> String {
+        if case .string = v { return sanitizeCustomFont(v) }
+        guard let a = v.arrayValue else { return "" }
+        return sanitizeCustomFont(.string(a.compactMap { x -> String? in
+            let r: String
+            switch x {
+            case .string(let t): r = t
+            case .bool(let b): r = b ? "true" : ""
+            case .int(let n): r = n == 0 ? "" : "\(n)"
+            case .double(let d): r = d == 0 ? "" : "\(d)"
+            default: return nil
+            }
+            let t = trim(r).lowercased(); return t.isEmpty ? nil : t
+        }.joined(separator: ",")))
+    }
     static func isValidThemeId(_ raw: String?) -> Bool {
         guard let s = raw, !s.isEmpty, s.count <= 64 else { return false }
-        let sc = Array(s.unicodeScalars)
-        let isAz09: (UnicodeScalar) -> Bool = { ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") }
-        guard isAz09(sc[0]) else { return false }
-        return sc.dropFirst().allSatisfy { isAz09($0) || $0 == "-" }
+        let sc = Array(s.unicodeScalars), az: (UnicodeScalar) -> Bool = { ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") }
+        return az(sc[0]) && sc.dropFirst().allSatisfy { az($0) || $0 == "-" }
     }
-
-    static func normalizeHiddenDockTabs(_ raw: String?) -> String? {
-        guard let s = raw, s.utf16.count <= 64, !s.unicodeScalars.contains(where: { $0 == "\0" || $0 == "\r" || $0 == "\n" }) else { return nil }
-        let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "" }
-        let order = ["wallpaper", "mascot", "ai"]
-        var seen = Set<String>()
-        for part in trimmed.split(separator: ",", omittingEmptySubsequences: false) {
-            let tok = part.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !tok.isEmpty, order.contains(tok) else { return nil }
-            seen.insert(tok)
-        }
-        return order.filter { seen.contains($0) }.joined(separator: ",")
+    static func normalizeHiddenDockTabs(_ raw: JsonValue) -> String? {
+        let bad: (String) -> Bool = { $0.utf16.count > 64 || $0.unicodeScalars.contains(where: { c in c == "\0" || c == "\r" || c == "\n" }) }
+        var parts: [String] = []
+        if let a = raw.arrayValue {
+            guard a.count <= 16 else { return nil }
+            for x in a { guard let s = x.stringValue, !bad(s) else { return nil }; parts.append(s) }
+        } else if let s = raw.stringValue {
+            guard !bad(s) else { return nil }
+            let t = trim(s); if t.isEmpty { return "" }
+            parts = t.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        } else { return nil }
+        if parts.isEmpty { return "" }
+        let ord = ["wallpaper","mascot","ai"]; var seen = Set<String>()
+        for p in parts { let t = trim(p); guard ord.contains(t) else { return nil }; seen.insert(t) }
+        return ord.filter { seen.contains($0) }.joined(separator: ",")
     }
-
     static func validateFeaturesConfig(_ value: JsonValue) -> [String: JsonValue]? {
-        guard case .object(let dict) = value else { return nil }
+        guard case .object(let d) = value else { return nil }
         var out: [String: JsonValue] = [:]
-        for (k, v) in dict {
+        for (k, v) in d {
             if k == "__proto__" || k == "constructor" || k == "prototype" { return nil }
             if k == "wallpaper" {
                 if case .bool(let b) = v { out[k] = .bool(b) }
-                else if let s = v.stringValue, s == "on" || s == "true" || s == "off" || s == "false" {
-                    out[k] = .bool(s == "on" || s == "true")
-                } else { return nil }
+                else if let s = v.stringValue, s == "on" || s == "true" || s == "off" || s == "false" { out[k] = .bool(s == "on" || s == "true") }
+                else { return nil }
             } else if k == "dockWidthPx" {
-                guard let iv = extractSchemaInteger(v), iv >= 380 && iv <= 560 else { return nil }
-                out[k] = .int(iv)
-            } else if case .bool = v { out[k] = v }
-            else { return nil }
+                guard let iv = extractSchemaInteger(v), iv >= 380 && iv <= 560 else { return nil }; out[k] = .int(iv)
+            } else if case .bool = v { out[k] = v } else { return nil }
         }
         return out
     }
-
     private static func toBoolOnOff(_ val: JsonValue?) -> Bool {
-        guard let v = val else { return true }
-        if case .bool(let b) = v { return b }
-        if let s = v.stringValue?.lowercased() { return s != "off" && s != "false" }
+        if let b = val?.boolValue { return b }
+        if let s = val?.stringValue?.lowercased() { return s != "off" && s != "false" }
         return true
     }
-
     private static func toStrictOnBool(_ val: JsonValue?) -> Bool {
-        guard let v = val else { return false }
-        if case .bool(let b) = v { return b }
-        if let s = v.stringValue?.lowercased() { return s == "on" || s == "true" }
+        if let b = val?.boolValue { return b }
+        if let s = val?.stringValue?.lowercased() { return s == "on" || s == "true" }
         return false
     }
-
     static func reconcileConfigAliases(_ raw: [String: JsonValue]) -> [String: JsonValue] {
         var out = raw
-        if case .object(var featDict) = out["features"] {
-            if let wVal = featDict["wallpaper"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-               wVal == "on" || wVal == "true" || wVal == "off" || wVal == "false" {
-                featDict["wallpaper"] = .bool(wVal == "on" || wVal == "true")
-            }
-            out["features"] = .object(featDict)
+        if case .object(var f) = out["features"] {
+            if let w = f["wallpaper"]?.stringValue.map({ trim($0).lowercased() }), w == "on" || w == "true" || w == "off" || w == "false" { f["wallpaper"] = .bool(w == "on" || w == "true") }
+            out["features"] = .object(f)
         }
-        if let lang = out["language"] { out["lang"] = lang }
-        else if let lang = out["lang"] { out["language"] = lang }
-
-        if let langStr = out["language"]?.stringValue {
-            let lowLang = langStr.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: "_", with: "-")
-            if lowLang == "yue" || lowLang.hasPrefix("yue-") || lowLang == "zh-yue" || lowLang.contains("cantonese") {
-                out["language"] = .string("zh-CN")
-                out["lang"] = .string("zh-CN")
-            }
+        for (a, b) in [("language","lang"),("homeLayout","homeMode"),("placeholderStyle","promptStyle")] {
+            if let v = out[a] { out[b] = v } else if let v = out[b] { out[a] = v }
         }
-
-        if let hl = out["homeLayout"] { out["homeMode"] = hl }
-        else if let hm = out["homeMode"] { out["homeLayout"] = hm }
-
-        for (bk, sk) in [("homeRipple", "ripple"), ("composerRestyle", "composer"), ("sidebarRestyle", "sidebar")] {
-            if out[bk] != nil || out[sk] != nil {
-                let on = toBoolOnOff(out[bk] ?? out[sk])
-                out[bk] = .bool(on)
-                out[sk] = .string(on ? "on" : "off")
-            }
+        if let s = out["language"]?.stringValue {
+            let l = trim(s).lowercased().replacingOccurrences(of: "_", with: "-")
+            if l == "yue" || l.hasPrefix("yue-") || l == "zh-yue" || l.contains("cantonese") { out["language"] = .string("zh-CN"); out["lang"] = .string("zh-CN") }
         }
-        if let ps = out["placeholderStyle"] { out["promptStyle"] = ps }
-        else if let pr = out["promptStyle"] { out["placeholderStyle"] = pr }
+        for (bk, sk) in [("homeRipple","ripple"),("composerRestyle","composer"),("sidebarRestyle","sidebar")] {
+            if out[bk] != nil || out[sk] != nil { let on = toBoolOnOff(out[bk] ?? out[sk]); out[bk] = .bool(on); out[sk] = .string(on ? "on" : "off") }
+        }
         if let cr = out["convRipple"] {
             if case .bool(let b) = cr { out["convRipple"] = .string(b ? "medium" : "off") }
-            else if let s = cr.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            else if let s = cr.stringValue.map({ trim($0).lowercased() }) {
                 if s == "on" || s == "true" { out["convRipple"] = .string("medium") }
                 else if s == "off" || s == "false" { out["convRipple"] = .string("off") }
                 else if s == "subtle" || s == "medium" || s == "full" { out["convRipple"] = .string(s) }
@@ -656,29 +625,24 @@ enum CdpHelper {
         }
         if let pp = out["periodicModelPicker"] {
             if case .bool(let b) = pp { out["periodicModelPicker"] = .string(b ? "standard" : "off") }
-            else if let s = pp.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            else if let s = pp.stringValue.map({ trim($0).lowercased() }) {
                 if s == "on" || s == "true" || s == "2d" || s == "lowpower" || s == "standard" { out["periodicModelPicker"] = .string("standard") }
                 else if s == "3d" || s == "keyboard3d" { out["periodicModelPicker"] = .string("keyboard3d") }
                 else if s == "off" || s == "false" { out["periodicModelPicker"] = .string("off") }
             }
         }
-        for k in strictOnBoolKeys { if let v = out[k], (v.boolValue != nil || v.stringValue != nil) { out[k] = .bool(toStrictOnBool(v)) } }
-        for k in notOffBoolKeys { if let v = out[k], (v.boolValue != nil || v.stringValue != nil) { out[k] = .bool(toBoolOnOff(v)) } }
+        for k in strictOnBoolKeys { if let v = out[k], v.boolValue != nil || v.stringValue != nil { out[k] = .bool(toStrictOnBool(v)) } }
+        for k in notOffBoolKeys { if let v = out[k], v.boolValue != nil || v.stringValue != nil { out[k] = .bool(toBoolOnOff(v)) } }
         for k in ["telemetryModule","effortSliderModule","effortMemory","omniModule","sidebarStudio","autoUpdate","sidebarNavFold","projectPartitions","sidePanelVerticalTabs","customCss","promptEnhancer","contextGuard","storageGuard"] {
             if let v = out[k], case .bool(let b) = v { out[k] = .string(b ? "on" : "off") }
         }
         if out["palette"]?.stringValue == "claude" { out["palette"] = .string("warm") }
-        if let pm = out["performanceMode"]?.stringValue {
-            if pm == "auto" { out["performanceMode"] = .string("balanced") }
-            else if pm == "eco" { out["performanceMode"] = .string("performance") }
-        }
-        if out["mascot"]?.stringValue == "dual" {
-            out["mascot"] = .string("crab")
-        } else if let ms = out["mascot"]?.stringValue, let normMascot = normalizeMascotConfigValue(ms) {
-            out["mascot"] = .string(normMascot)
-        }
+        if let pm = out["performanceMode"]?.stringValue { if pm == "auto" { out["performanceMode"] = .string("balanced") } else if pm == "eco" { out["performanceMode"] = .string("performance") } }
+        if out["mascot"]?.stringValue == "dual" { out["mascot"] = .string("crab") }
+        else if let ms = out["mascot"]?.stringValue, let nm = normalizeMascotConfigValue(ms) { out["mascot"] = .string(nm) }
         for fk in ["chatFontCustom","codeFontCustom","uiFontCustom","terminalFontCustom"] { if let v = out[fk] { out[fk] = .string(sanitizeCustomFont(v)) } }
-        if let ht = out["hiddenDockTabs"]?.stringValue, let nt = normalizeHiddenDockTabs(ht) { out["hiddenDockTabs"] = .string(nt) }
+        for lk in ["telemetryMetrics","telemetryCardOrder"] { if let v = out[lk] { out[lk] = .string(normListStr(v)) } }
+        if let ht = out["hiddenDockTabs"], let nt = normalizeHiddenDockTabs(ht) { out["hiddenDockTabs"] = .string(nt) }
         if let pv = out["pollIntervalMs"], let iv = extractSchemaInteger(pv) { out["pollIntervalMs"] = .int(iv) }
         if let cv = out["configVersion"], let iv = extractSchemaInteger(cv) { out["configVersion"] = .int(iv) }
         return out
@@ -716,7 +680,7 @@ enum CdpHelper {
         if key == "features" { return validateFeaturesConfig(value) != nil }
         if key == "mascot" { return normalizeMascotConfigValue(value.stringValue) != nil }
         if key == "themeId" { return isValidThemeId(value.stringValue) }
-        if key == "hiddenDockTabs" { return normalizeHiddenDockTabs(value.stringValue) != nil }
+        if key == "hiddenDockTabs" { return normalizeHiddenDockTabs(value) != nil }
         if key == "pollIntervalMs" { guard let iv = extractSchemaInteger(value) else { return false }; return iv >= 500 && iv <= 60000 }
         if key == "configVersion" { guard let iv = extractSchemaInteger(value) else { return false }; return iv >= 1 && iv <= 10 }
         if key == "autoPromptCdpRelaunch" || key == "autoRelaunchOnBareLaunch" { if case .bool = value { return true }; return false }
@@ -1670,12 +1634,13 @@ enum CdpHelper {
         return partsContent.joined(separator: "\n")
     }
 
-    static func buildConfigRefreshExpression(baseDir: String, manifest: PluginManifest) -> String {
+    static func buildConfigRefreshExpression(baseDir: String, manifest: PluginManifest, ackEpoch: Int64 = 0) -> String {
         var nextCfg = readConfig(baseDir: baseDir, manifest: manifest)
         let codeHash = (try? readRuntimeBundle(baseDir: baseDir, manifest: manifest)).map { computeHash($0) } ?? ""
         nextCfg["binding"] = .string(manifest.settingBinding)
         if !codeHash.isEmpty { nextCfg["codeHash"] = .string(codeHash) }
         nextCfg["__fromFile"] = .bool(true)
+        if ackEpoch > 0 { nextCfg["__ackEpoch"] = .int(ackEpoch) }
         let pmAuto = resolvePerfModeAutoTag(baseDir: baseDir)
         if pmAuto > 0 { nextCfg["__pmAuto"] = .int(Int64(pmAuto)) }
         let cfgJson = MiniJson.stringify(.object(nextCfg), pretty: false)

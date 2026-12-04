@@ -4,10 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { getDefaultArchiveDir } from '../../sidecars/daemon/conversation-archive.mjs';
-import { invalidateAllProxyFetchCaches, parseProxyUrl, validateProxyUrl } from '../../sidecars/daemon/proxy-fetch.mjs';
+import { invalidateAllProxyFetchCaches } from '../../sidecars/daemon/proxy-fetch.mjs';
 import { assertNotSymlinkSync, writeFileAtomicSync } from './fs-atomic.mjs';
-import { withCrossProcessConfigLock } from './llm-legacy-sync.mjs';
-import { createSnapshot, diffSnapshot, listSnapshots, restoreSnapshot } from './config-snapshot-service.mjs';
+import { getResetPreferenceKeys, handleSnapshotAndResetAction, safeConfig, validPreference } from './prism-dock-reset.mjs';
+import { readProxySnapshotSync, saveNetworkProxySync } from './network-proxy-store.mjs';
 import { clearAiModuleApiKeys, disableModule, enableModule, getDlcLifecycleStatus, getModulesCatalog, readDockWidthPx, setModuleDlcEnabled, undoModuleDisable } from './module-lifecycle-service.mjs';
 import { createLlmProfilesService } from './llm-profiles-service.mjs';
 import { resolveWallpaperLifecycleOptions, stopWallpaperRuntime } from './wallpaper-runtime-lifecycle.mjs';
@@ -17,33 +17,14 @@ import { dismissStorageGuardBanners } from './storage-guard-coordinator.mjs';
 import { isAutomatedTestRuntime } from './pid-lock.mjs';
 
 const require = createRequire(import.meta.url);
-const { CONFIG_SCHEMA, DEFAULT_CONFIG, createFreshInstallConfig, reconcileConfigAliases, validateConfigEntry } = require('../config/schema.cjs');
+const { reconcileConfigAliases } = require('../config/schema.cjs');
 const LLM_CACHE = new Map();
-const RESET_SNAPSHOTS = new Map();
 const WP_LIFECYCLE_GEN = new Map();
 const WP_LIFECYCLE_CHAIN = new Map();
 const DOCK_TAB_ORDER = ['wallpaper', 'mascot', 'ai'];
-const SENSITIVE_KEY = /(?:key|token|secret|password|auth)/i;
 const FAILURE_CODES = /^[a-z][a-z0-9_-]{0,63}$/i;
-const LEGACY_RESET_KEYS = [...new Set((
-  'language lang palette themeOverride lightPreset darkAuraStyle motionLevel performanceMode targetFps ' +
-  'telemetryModule telemetryQuotaMode telemetryMetrics telemetrySpeedCard telemetryCardOrder ' +
-  'effortSliderModule effortMemory periodicModelPicker thoughtTranslate thoughtTrigger thoughtView ' +
-  'homeLayout homeMode homeRipple homeGlow convRipple ripple composerRestyle composer placeholderStyle promptStyle ' +
-  'mascot logoInk sidebarRestyle sidebar sidebarCompact sidebarNavFold projectPartitions scrollBottomMotion smoothCaret ' +
-  'contextMenu accentTone cornerStyle uiFontSize userBubbleStyle permissionIconTone chatFont chatFontCustom ' +
-  'codeFont codeFontCustom codeLigatures ambientIntensity darkAura omniModule linkTarget sidebarStudio ' +
-  'hostLocalization autoUpdate updateChannel autoArchiveOnExit pollIntervalMs configVersion themeId ' +
-  'showDownloadableContent hiddenDockTabs prismDockPinned sidePanelVerticalTabs customCss uiFont uiFontCustom ' +
-  'terminalFont terminalFontCustom promptEnhancer contextGuard compactThreshold storageGuard ignoreReducedMotion'
-).split(' '))];
 
 const isObject = (value) => Boolean(value && typeof value === 'object' && !Array.isArray(value));
-const validPreference = (key, value) => !SENSITIVE_KEY.test(key) && validateConfigEntry(key, value);
-
-function safeConfig(cfg) {
-  return Object.fromEntries(Object.entries(cfg).filter(([key, value]) => validPreference(key, value)));
-}
 
 const DLC_MANIFEST_MISMATCH_CODES = new Set([
   'dlc_undeclared_file', 'dlc_integrity_missing', 'dlc_integrity_failed',
@@ -307,55 +288,20 @@ async function reconcileWallpaperThemeAfterPatch(ctx, patchInput, nextCfg) {
   await wpSvc.reconcileActiveLiveScene('theme-change', { activeTheme }).catch(() => {});
 }
 
-function resolveThoughtProxyFile(env) {
+function resolveProxyStoreOpts(env) {
   const services = resolveServices(env.ctx);
-  const thoughtFile = env.ctx?.thoughtConfigFile
+  const thoughtConfigFile = env.ctx?.thoughtConfigFile
     || services?._lazyThoughtService?.configFile
     || env.ctx?.thoughtService?.configFile
-    || path.join(resolveLegacyConfigDir(env.ctx, env.configDir), 'obsidian-prism-thought.json');
-  return { thoughtFile, services };
-}
-
-function maskDockProxyUrl(rawProxy) {
-  const s = String(rawProxy || '').trim();
-  if (!s) return '';
-  const parsed = parseProxyUrl(s);
-  if (!parsed) return '';
-  const hostPart = parsed.hostname.includes(':') ? `[${parsed.hostname}]` : parsed.hostname;
-  return parsed.username || parsed.password
-    ? `${parsed.protocol}//••••@${hostPart}:${parsed.port}`
-    : `${parsed.protocol}//${hostPart}:${parsed.port}`;
-}
-
-function readThoughtProxySnapshot(thoughtFile) {
-  if (!fs.existsSync(thoughtFile)) {
-    return { ok: true, exists: false, rawObj: {}, proxyMode: 'auto', customProxyUrl: '', maskedProxyUrl: '', hasProxyCredentials: false };
-  }
-  assertNotSymlinkSync(thoughtFile, 'obsidian-prism-thought.json');
-  const rawText = fs.readFileSync(thoughtFile, 'utf8');
-  if (!rawText.trim()) {
-    return { ok: true, exists: true, rawObj: {}, proxyMode: 'auto', customProxyUrl: '', maskedProxyUrl: '', hasProxyCredentials: false };
-  }
-  let parsedJson;
-  try {
-    parsedJson = JSON.parse(rawText);
-  } catch {
-    return { ok: false, exists: true, rawObj: {}, proxyMode: 'auto', customProxyUrl: '', maskedProxyUrl: '', hasProxyCredentials: false };
-  }
-  if (!isObject(parsedJson)) {
-    return { ok: false, exists: true, rawObj: {}, proxyMode: 'auto', customProxyUrl: '', maskedProxyUrl: '', hasProxyCredentials: false };
-  }
-  const proxyMode = ['auto', 'custom', 'direct'].includes(parsedJson.proxyMode) ? parsedJson.proxyMode : 'auto';
-  const customProxyUrl = typeof parsedJson.customProxyUrl === 'string' ? parsedJson.customProxyUrl.trim() : '';
-  const parsedProxy = customProxyUrl ? parseProxyUrl(customProxyUrl) : null;
+    || undefined;
   return {
-    ok: true,
-    exists: true,
-    rawObj: parsedJson,
-    proxyMode,
-    customProxyUrl,
-    maskedProxyUrl: customProxyUrl ? maskDockProxyUrl(customProxyUrl) : '',
-    hasProxyCredentials: Boolean(parsedProxy && (parsedProxy.username || parsedProxy.password)),
+    services,
+    storeOpts: {
+      configDir: env.configDir,
+      legacyConfigDir: resolveLegacyConfigDir(env.ctx, env.configDir),
+      proxyConfigFile: env.ctx?.proxyConfigFile,
+      thoughtConfigFile,
+    },
   };
 }
 
@@ -370,16 +316,6 @@ function syncResidentThoughtProxyState(env, services, proxyMode, customProxyUrl)
   }
 }
 
-function beforeResetSnapshot(env, cfg) {
-  const scrubbed = safeConfig(cfg);
-  const previous = RESET_SNAPSHOTS.get(env.baseDir);
-  RESET_SNAPSHOTS.delete(env.baseDir);
-  if (previous && Date.now() - previous.timestampMs < 20000 &&
-      JSON.stringify(previous.config) === JSON.stringify(scrubbed) &&
-      listSnapshots(env.baseDir).some(({ id }) => id === previous.id)) return previous;
-  return createSnapshot(env.baseDir, 'before-reset', scrubbed);
-}
-
 async function dismissStorageGuardIfDisabled(ctx, prevCfg, nextCfg) {
   const offNow = nextCfg?.storageGuard === 'off' || nextCfg?.storageGuard === false;
   const offBefore = prevCfg?.storageGuard === 'off' || prevCfg?.storageGuard === false;
@@ -391,60 +327,6 @@ async function dismissStorageGuardIfDisabled(ctx, prevCfg, nextCfg) {
   if (ctx?.rpc?.sessionRegistry?.sessions && !ctx?.rpc?.channelOrchestrator) {
     await dismissStorageGuardBanners(ctx.rpc.sessionRegistry.sessions);
   }
-}
-
-async function resetPreferences(env, keys, resetWidth = false) {
-  const current = env.readConfig();
-  const snapshot = beforeResetSnapshot(env, current);
-  const isFreshV2 = Number(current?.configVersion) >= 2;
-  const baseDefaults = isFreshV2 ? createFreshInstallConfig() : DEFAULT_CONFIG;
-  const patch = Object.fromEntries(keys.map((key) => [key, baseDefaults[key]]));
-  if (isFreshV2) patch.configVersion = Math.max(2, Number(current.configVersion) || 2);
-  const nextCfg = { ...current, ...reconcileConfigAliases(patch) };
-  const baseFeatures = isObject(current.features) ? { ...current.features } : {};
-  if (resetWidth) delete baseFeatures.dockWidthPx;
-  const hiddenSet = new Set(String(nextCfg.hiddenDockTabs || '').split(',').map((s) => s.trim()).filter(Boolean));
-  nextCfg.features = isFreshV2
-    ? { ...baseFeatures, wallpaper: !hiddenSet.has('wallpaper'), mascot: !hiddenSet.has('mascot'), ai: !hiddenSet.has('ai') }
-    : { ...baseFeatures, ai: !hiddenSet.has('ai'), wallpaper: !hiddenSet.has('wallpaper') };
-  writeConfig(env, nextCfg);
-  const syncedCfg = await syncFeaturesAndAiAfterConfigWrite(env, nextCfg);
-  await dismissStorageGuardIfDisabled(env.ctx, current, syncedCfg);
-  return {
-    ok: true, snapshotId: snapshot.id, appliedKeys: keys, rejectedKeys: [],
-    config: safeConfig(syncedCfg), refreshed: await env.refresh(),
-  };
-}
-
-async function importPreferences(env, payload) {
-  let raw = payload.config ?? payload.data ?? payload.entries;
-  if (typeof raw === 'string' || typeof payload.json === 'string') {
-    try { raw = JSON.parse(typeof raw === 'string' ? raw : payload.json); }
-    catch { return { ok: false, code: 'invalid_config_json' }; }
-  }
-  if (isObject(raw?.config) && Object.keys(raw).every((key) => ['version', 'exportedAt', 'config'].includes(key))) raw = raw.config;
-  if (!isObject(raw)) return { ok: false, code: 'invalid_config' };
-  const entries = Object.entries(raw);
-  if (
-    (entries.length === LEGACY_RESET_KEYS.length && LEGACY_RESET_KEYS.every((key) => raw[key] === DEFAULT_CONFIG[key]))
-    || (entries.length === 55 && entries.every(([k, v]) => LEGACY_RESET_KEYS.includes(k) && v === DEFAULT_CONFIG[k]))
-  ) {
-    return resetPreferences(env, entries.length === 55 ? entries.map(([k]) => k) : LEGACY_RESET_KEYS);
-  }
-  const patch = {}, appliedKeys = [], rejectedKeys = [];
-  for (const [key, value] of entries) {
-    if (!validPreference(key, value)) { rejectedKeys.push(key); continue; }
-    patch[key] = value;
-    appliedKeys.push(key);
-  }
-  if (!appliedKeys.length) return { ok: false, code: 'empty_config_patch', appliedKeys, rejectedKeys };
-  const prevCfg = env.readConfig();
-  const nextCfg = { ...prevCfg, ...reconcileConfigAliases(patch) };
-  writeConfig(env, nextCfg);
-  const preserveExplicitDisabledFeatures = Object.hasOwn(raw, 'features') || !Object.hasOwn(raw, 'hiddenDockTabs');
-  const syncedCfg = await syncFeaturesAndAiAfterConfigWrite(env, nextCfg, { preserveExplicitDisabledFeatures });
-  await dismissStorageGuardIfDisabled(env.ctx, prevCfg, syncedCfg);
-  return { ok: true, appliedKeys, rejectedKeys, config: safeConfig(syncedCfg), refreshed: await env.refresh() };
 }
 
 async function llmAction(action, payload, env) {
@@ -498,6 +380,13 @@ async function llmAction(action, payload, env) {
 export async function handleDockActions(action, payload, env) {
   const { baseDir, configDir, ctx } = env;
   if (action.startsWith('llm-')) return llmAction(action, payload, env);
+  const resetHooks = {
+    writeConfig,
+    syncFeaturesAndAiAfterConfigWrite,
+    dismissStorageGuardIfDisabled,
+  };
+  const resetResult = await handleSnapshotAndResetAction(action, payload, env, resetHooks);
+  if (resetResult !== undefined) return resetResult;
   const moduleId = typeof (payload.moduleId ?? payload.id) === 'string' ? (payload.moduleId ?? payload.id).trim() : '';
   switch (action) {
     case 'get-state':
@@ -562,8 +451,8 @@ export async function handleDockActions(action, payload, env) {
           hasProxyCredentials: Boolean(cfg?.hasProxyCredentials),
         };
       }
-      const { thoughtFile } = resolveThoughtProxyFile(env);
-      const snap = readThoughtProxySnapshot(thoughtFile);
+      const { storeOpts } = resolveProxyStoreOpts(env);
+      const snap = readProxySnapshotSync(storeOpts);
       return {
         ok: true,
         proxyMode: snap.proxyMode,
@@ -598,90 +487,17 @@ export async function handleDockActions(action, payload, env) {
           hasProxyCredentials: Boolean(res.hasProxyCredentials),
         };
       }
-      const { thoughtFile, services } = resolveThoughtProxyFile(env);
-      const lockTarget = path.join(path.dirname(thoughtFile), 'llm-profiles.json');
-      const saveLocked = () => {
-        const cur = readThoughtProxySnapshot(thoughtFile);
-        if (!cur.ok) {
-          return {
-            ok: false,
-            code: 'invalid_thought_config',
-            error: 'Existing obsidian-prism-thought.json is malformed; proxy settings cannot be patched safely',
-            proxyMode: 'auto',
-            customProxyUrl: '',
-            hasProxyCredentials: false,
-          };
-        }
-        let nextCustomProxyUrl = cur.customProxyUrl;
-        if (payload.customProxyUrl !== undefined) {
-          const rawInputProxy = typeof payload.customProxyUrl === 'string' ? payload.customProxyUrl : '';
-          if (/[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(rawInputProxy)) {
-            return {
-              ok: false,
-              code: 'invalid_proxy_url',
-              error: 'Invalid proxy URL (control characters or newlines are not allowed)',
-              proxyMode: cur.proxyMode,
-              customProxyUrl: cur.maskedProxyUrl,
-              hasProxyCredentials: cur.hasProxyCredentials,
-            };
-          }
-          const trimmed = rawInputProxy.trim();
-          if (!trimmed) {
-            nextCustomProxyUrl = '';
-          } else if (trimmed.includes('••••')) {
-            if (cur.customProxyUrl && maskDockProxyUrl(cur.customProxyUrl) === trimmed) {
-              nextCustomProxyUrl = cur.customProxyUrl;
-            } else {
-              return {
-                ok: false,
-                code: 'invalid_proxy_url',
-                error: 'Invalid proxy URL',
-                proxyMode: cur.proxyMode,
-                customProxyUrl: cur.maskedProxyUrl,
-                hasProxyCredentials: cur.hasProxyCredentials,
-              };
-            }
-          } else {
-            const checked = validateProxyUrl(rawInputProxy);
-            if (!checked.ok) {
-              return {
-                ok: false,
-                code: 'invalid_proxy_url',
-                error: checked.error || 'Invalid proxy URL',
-                proxyMode: cur.proxyMode,
-                customProxyUrl: cur.maskedProxyUrl,
-                hasProxyCredentials: cur.hasProxyCredentials,
-              };
-            }
-            nextCustomProxyUrl = trimmed;
-          }
-        }
-        const nextProxyMode = payload.proxyMode !== undefined
-          ? (['auto', 'custom', 'direct'].includes(payload.proxyMode) ? payload.proxyMode : cur.proxyMode)
-          : payload.customProxyUrl !== undefined
-            ? (nextCustomProxyUrl ? 'custom' : (cur.proxyMode === 'direct' ? 'direct' : 'auto'))
-            : cur.proxyMode;
-        const nextDoc = { ...cur.rawObj, proxyMode: nextProxyMode, customProxyUrl: nextCustomProxyUrl };
-        assertNotSymlinkSync(thoughtFile, 'obsidian-prism-thought.json');
-        fs.mkdirSync(path.dirname(thoughtFile), { recursive: true });
-        writeFileAtomicSync(thoughtFile, JSON.stringify(nextDoc, null, 2) + '\n', { mode: 0o600 });
-        return { ok: true, nextProxyMode, nextCustomProxyUrl };
-      };
-      const primaryLock = path.join(env.configDir, 'llm-profiles.json');
-      const writeRes = path.resolve(primaryLock) === path.resolve(lockTarget)
-        ? withCrossProcessConfigLock(primaryLock, saveLocked)
-        : withCrossProcessConfigLock(primaryLock, () => withCrossProcessConfigLock(lockTarget, saveLocked));
+      const { services, storeOpts } = resolveProxyStoreOpts(env);
+      const writeRes = saveNetworkProxySync(payload, storeOpts);
       if (!writeRes?.ok) return writeRes;
-      const { nextProxyMode, nextCustomProxyUrl } = writeRes;
-      syncResidentThoughtProxyState(env, services, nextProxyMode, nextCustomProxyUrl);
+      syncResidentThoughtProxyState(env, services, writeRes.proxyMode, writeRes.rawCustomProxyUrl);
       invalidateAllProxyFetchCaches();
       try { services?.reloadLlmConfig?.(); } catch {}
-      const parsedNext = nextCustomProxyUrl ? parseProxyUrl(nextCustomProxyUrl) : null;
       return {
         ok: true,
-        proxyMode: nextProxyMode,
-        customProxyUrl: nextCustomProxyUrl ? maskDockProxyUrl(nextCustomProxyUrl) : '',
-        hasProxyCredentials: Boolean(parsedNext && (parsedNext.username || parsedNext.password)),
+        proxyMode: writeRes.proxyMode,
+        customProxyUrl: writeRes.customProxyUrl,
+        hasProxyCredentials: writeRes.hasProxyCredentials,
       };
     }
     case 'archive-and-restart': {
@@ -750,37 +566,6 @@ export async function handleDockActions(action, payload, env) {
       }
       return moduleResult(env, result, result.autoEnabledParent, true);
     }
-    case 'snapshot-list': return { ok: true, snapshots: listSnapshots(baseDir) };
-    case 'snapshot-create': {
-      const reason = typeof payload.reason === 'string' ? payload.reason : 'manual';
-      const current = env.readConfig();
-      const snapshot = createSnapshot(baseDir, reason, reason === 'before-reset' ? safeConfig(current) : current);
-      if (reason === 'before-reset') {
-        RESET_SNAPSHOTS.set(baseDir, snapshot);
-        setTimeout(() => {
-          if (RESET_SNAPSHOTS.get(baseDir) === snapshot) RESET_SNAPSHOTS.delete(baseDir);
-        }, 20000).unref();
-      }
-      return { ok: true, id: snapshot.id, snapshot };
-    }
-    case 'snapshot-diff':
-      if (!payload.id) return { ok: false, code: 'snapshot_id_required' };
-      return { ok: true, diff: diffSnapshot(baseDir, payload.id, env.readConfig()) };
-    case 'snapshot-restore': {
-      if (!payload.id) return { ok: false, code: 'snapshot_id_required' };
-      const prevCfg = env.readConfig();
-      const result = restoreSnapshot(baseDir, payload.id);
-      env.markConfig(result.config);
-      const syncedCfg = await syncFeaturesAndAiAfterConfigWrite(env, result.config, { preserveExplicitDisabledFeatures: true });
-      await dismissStorageGuardIfDisabled(ctx, prevCfg, syncedCfg);
-      return { ok: true, id: result.id, config: syncedCfg, refreshed: await env.refresh() };
-    }
-    case 'config-export':
-      return { ok: true, version: 1, exportedAt: new Date().toISOString(), config: safeConfig(env.readConfig()) };
-    case 'config-import': return importPreferences(env, payload);
-    case 'config-reset':
-    case 'config-reset-preferences':
-      return resetPreferences(env, Object.keys(CONFIG_SCHEMA).filter((key) => Object.hasOwn(DEFAULT_CONFIG, key) && validPreference(key, DEFAULT_CONFIG[key])), true);
     default: return undefined;
   }
 }

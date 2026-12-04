@@ -4516,3 +4516,420 @@ test('SSOT sync (#258 light cold-start, shared __agPrismWriteEpoch, __fromFile w
     for (const id of timers) clearTimeout(id);
   }
 });
+
+test('P0-2 epoch dispatcher paths (ai-clear-keys & WALLPAPER_BINDING) and two-window onWinStorage anti-ping-pong', async () => {
+  const { RpcDispatcher } = await import('../src/daemon/rpc-dispatcher.mjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-p02-epoch-'));
+  const timers = new Set();
+
+  try {
+    // 1) RpcDispatcher: ai-clear-keys & handleWallpaperBinding clientEpoch handling
+    const entry = {
+      session: { closed: false, send: async () => ({}) },
+      mainFrameId: 'f1',
+      sidebarHostVerified: true,
+      contextFrames: new Map([[1, { frameId: 'f1', isDefault: true, type: 'default' }]]),
+      pendingAckEpoch: 0,
+    };
+    let observedAckInBroadcast = 0;
+    const rpc = new RpcDispatcher({
+      getCdp: () => ({
+        SETTING_BINDING: '__agPrismSetting',
+        WALLPAPER_BINDING: '__agPrismWallpaperCall',
+        readConfig: () => ({ ...cdp.DEFAULT_CONFIG }),
+      }),
+      sessionRegistry: { sessions: new Map([['t1', entry]]), getEntry: () => entry },
+      invokeBroadcastConfigRefresh: async () => {
+        observedAckInBroadcast = entry.pendingAckEpoch;
+        entry.pendingAckEpoch = 0;
+      },
+      channelOrchestrator: {
+        _rootDir: tmpDir,
+        isRunning: () => true,
+        services: {},
+      },
+    });
+
+    await rpc.handleBindingCall(entry, {
+      name: '__agPrismDockCall',
+      payload: JSON.stringify({ id: 21, action: 'ai-clear-keys', clientEpoch: 15 }),
+      executionContextId: 1,
+    });
+    assert.equal(observedAckInBroadcast, 15, 'ai-clear-keys must deliver pendingAckEpoch=15 during broadcast');
+    assert.equal(entry.pendingAckEpoch, 0, 'entry.pendingAckEpoch must reset to 0 after broadcast consumes it');
+
+    // WALLPAPER_BINDING set-theme mutating success -> advances pendingAckEpoch monotonically
+    entry.pendingAckEpoch = 10;
+    rpc.executeWallpaperRpc = async () => ({ ok: true });
+    await rpc.handleBindingCall(entry, {
+      name: '__agPrismWallpaperCall',
+      payload: JSON.stringify({ id: 220, action: 'set-theme', clientEpoch: 4 }),
+      executionContextId: 1,
+    });
+    assert.equal(entry.pendingAckEpoch, 10, 'WALLPAPER_BINDING set-theme must preserve higher pendingAckEpoch via Math.max');
+
+    entry.pendingAckEpoch = 0;
+    await rpc.handleBindingCall(entry, {
+      name: '__agPrismWallpaperCall',
+      payload: JSON.stringify({ id: 22, action: 'set-theme', clientEpoch: 18 }),
+      executionContextId: 1,
+    });
+    assert.equal(entry.pendingAckEpoch, 18, 'WALLPAPER_BINDING set-theme ok:true must advance pendingAckEpoch to 18');
+
+    // WALLPAPER_BINDING set-theme failure -> reverts pendingAckEpoch to prevAck (3)
+    entry.pendingAckEpoch = 3;
+    rpc.executeWallpaperRpc = async () => ({ ok: false, error: 'boom' });
+    await rpc.handleBindingCall(entry, {
+      name: '__agPrismWallpaperCall',
+      payload: JSON.stringify({ id: 23, action: 'set-theme', clientEpoch: 18 }),
+      executionContextId: 1,
+    });
+    assert.equal(entry.pendingAckEpoch, 3, 'WALLPAPER_BINDING set-theme ok:false must revert pendingAckEpoch to prevAck=3');
+
+    // P0-1: WALLPAPER_BINDING save-config must NOT write pendingAckEpoch (isolated wpEp=1 must not pollute main config ack)
+    entry.pendingAckEpoch = 0;
+    rpc.executeWallpaperRpc = async () => ({ ok: true });
+    await rpc.handleBindingCall(entry, {
+      name: '__agPrismWallpaperCall',
+      payload: JSON.stringify({ id: 231, action: 'save-config', clientEpoch: 1, payload: { enabled: false } }),
+      executionContextId: 1,
+    });
+    assert.equal(entry.pendingAckEpoch, 0, 'WALLPAPER_BINDING save-config must NOT touch entry.pendingAckEpoch');
+
+    entry.pendingAckEpoch = 3;
+    await rpc.handleBindingCall(entry, {
+      name: '__agPrismWallpaperCall',
+      payload: JSON.stringify({ id: 232, action: 'save-config', clientEpoch: 99, payload: { enabled: true } }),
+      executionContextId: 1,
+    });
+    assert.equal(entry.pendingAckEpoch, 3, 'WALLPAPER_BINDING save-config must leave existing entry.pendingAckEpoch=3 untouched');
+
+    // WALLPAPER_BINDING read-only action (get-state) -> must NOT advance pendingAckEpoch
+    rpc.executeWallpaperRpc = async () => ({ ok: true, config: { enabled: false } });
+    await rpc.handleBindingCall(entry, {
+      name: '__agPrismWallpaperCall',
+      payload: JSON.stringify({ id: 24, action: 'get-state', clientEpoch: 99 }),
+      executionContextId: 1,
+    });
+    assert.equal(entry.pendingAckEpoch, 3, 'Read-only WALLPAPER_BINDING get-state must NOT advance pendingAckEpoch');
+
+    // P0-1 end-to-end: main config write (ce=5) -> wallpaper save-config (wpEp=1) -> subsequent main broadcast refresh NOT skippedStale
+    entry.pendingAckEpoch = 0;
+    observedAckInBroadcast = 0;
+    let livePalette = 'obsidian';
+    rpc.getCdp = () => ({
+      SETTING_BINDING: '__agPrismSetting',
+      WALLPAPER_BINDING: '__agPrismWallpaperCall',
+      readConfig: () => ({ ...cdp.DEFAULT_CONFIG, palette: livePalette }),
+    });
+    rpc.channelOrchestrator.updateConfigBatchWithResult = (entries) => {
+      if (entries?.palette) livePalette = entries.palette;
+      return { ok: true, config: { ...cdp.DEFAULT_CONFIG, palette: livePalette } };
+    };
+    await rpc.handleBindingCall(entry, {
+      name: '__agPrismSetting',
+      payload: JSON.stringify({ id: 101, key: 'palette', value: 'warm', clientEpoch: 5 }),
+      executionContextId: 1,
+    });
+    assert.equal(observedAckInBroadcast, 5, 'Main config write must broadcast with pendingAckEpoch=5');
+    assert.equal(entry.pendingAckEpoch, 0, 'Main config broadcast must clear pendingAckEpoch');
+    await rpc.handleBindingCall(entry, {
+      name: '__agPrismWallpaperCall',
+      payload: JSON.stringify({ id: 25, action: 'save-config', clientEpoch: 1, payload: { enabled: false } }),
+      executionContextId: 1,
+    });
+    assert.equal(entry.pendingAckEpoch, 0, 'Wallpaper save-config with clientEpoch=1 must NOT re-arm pendingAckEpoch=1');
+
+    // 2) Two-window shared localStorage onWinStorage zero write-back & zero ping-pong
+    const sharedLs = new Map();
+    const writes = [];
+    const w2StorageWrites = [];
+    let inW2StorageHandler = false;
+    const windows = [];
+
+    const makeWinSandbox = (winId) => {
+      const winListeners = new Map();
+      const makeNode = (tag) => {
+        const m = new Map();
+        const ch = [];
+        return {
+          nodeType: 1,
+          tagName: tag.toUpperCase(),
+          style: { colorScheme: '', setProperty() {}, removeProperty() {}, getPropertyValue: () => '' },
+          classList: { contains: () => false, add() {}, remove() {} },
+          children: ch,
+          childNodes: ch,
+          appendChild(n) { ch.push(n); n.parentElement = this; n.parentNode = this; return n; },
+          remove() {},
+          setAttribute(k, v) { m.set(k, String(v)); },
+          getAttribute(k) { return m.get(k) ?? null; },
+          hasAttribute(k) { return m.has(k); },
+          removeAttribute(k) { m.delete(k); },
+          querySelector: () => null,
+          querySelectorAll: () => [],
+          closest: () => null,
+        };
+      };
+      const html = makeNode('html');
+      const head = makeNode('head');
+      const body = makeNode('body');
+      const doc = {
+        readyState: 'complete',
+        hidden: false,
+        documentElement: html,
+        head,
+        body,
+        createElement: (t) => makeNode(t),
+        getElementById: () => null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener() {},
+        removeEventListener() {},
+      };
+      const sb = {
+        document: doc,
+        navigator: { language: 'en' },
+        location: { pathname: '/' },
+        innerWidth: 1200,
+        innerHeight: 800,
+        devicePixelRatio: 1,
+        localStorage: {
+          getItem(k) { return sharedLs.has(k) ? sharedLs.get(k) : null; },
+          setItem(k, v) {
+            const strVal = String(v);
+            writes.push({ winId, key: k, value: strVal });
+            if (winId === 'w2' && inW2StorageHandler) {
+              w2StorageWrites.push({ key: k, value: strVal });
+            }
+            sharedLs.set(k, strVal);
+            for (const peer of windows) {
+              if (peer.id === winId) continue;
+              const prevInW2 = inW2StorageHandler;
+              if (peer.id === 'w2') inW2StorageHandler = true;
+              try {
+                for (const fn of [...(peer.winListeners.get('storage') || [])]) {
+                  fn({ key: k, newValue: strVal });
+                }
+              } finally {
+                inW2StorageHandler = prevInW2;
+              }
+            }
+          },
+          removeItem(k) { sharedLs.delete(k); },
+        },
+        matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+        getComputedStyle: () => ({ backgroundColor: 'rgb(11, 11, 14)', getPropertyValue: () => '' }),
+        MutationObserver: class { observe() {} disconnect() {} },
+        ResizeObserver: class { observe() {} disconnect() {} },
+        addEventListener(ev, fn) {
+          if (!winListeners.has(ev)) winListeners.set(ev, new Set());
+          winListeners.get(ev).add(fn);
+        },
+        removeEventListener(ev, fn) { winListeners.get(ev)?.delete(fn); },
+        requestAnimationFrame: () => 0,
+        cancelAnimationFrame: () => {},
+        setTimeout: (fn, ms) => {
+          const id = setTimeout(() => { timers.delete(id); fn(); }, ms);
+          timers.add(id);
+          return id;
+        },
+        clearTimeout: (id) => { timers.delete(id); clearTimeout(id); },
+        setInterval: () => 1,
+        clearInterval: () => {},
+        performance: { now: () => Date.now() },
+        Math, Date, JSON, Map, Set, Array, Object, String, Number, Boolean, Promise, RegExp, Uint8Array, Float32Array, Intl,
+      };
+      sb.window = sb;
+      sb.globalThis = sb;
+      const winObj = { id: winId, sb, winListeners };
+      windows.push(winObj);
+      return winObj;
+    };
+
+    const w1 = makeWinSandbox('w1');
+    const w2 = makeWinSandbox('w2');
+    const bootExpr = cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, palette: 'obsidian', language: 'en' }, { noDiskCache: true });
+    vm.runInNewContext(bootExpr, w1.sb);
+    vm.runInNewContext(bootExpr, w2.sb);
+    assert.equal(w1.sb.__agPrism.getState().cfg.palette, 'obsidian');
+    assert.equal(w2.sb.__agPrism.getState().cfg.palette, 'obsidian');
+
+    writes.length = 0;
+    w2StorageWrites.length = 0;
+
+    w1.sb.__agPrism.refreshConfig({
+      ...cdp.DEFAULT_CONFIG,
+      palette: 'warm',
+      accentTone: 'cobalt',
+      __fromFile: true,
+      __ackEpoch: 0,
+    });
+
+    assert.equal(w2.sb.__agPrism.getState().cfg.palette, 'warm', 'w2 must adopt palette=warm via storage event');
+    assert.equal(w2.sb.__agPrism.getState().cfg.accentTone, 'cobalt', 'w2 must adopt accentTone=cobalt via storage event');
+    assert.equal(w2StorageWrites.length, 0, 'w2 must perform 0 localStorage.setItem calls inside onWinStorage');
+    assert.equal(writes.filter((w) => w.winId === 'w2').length, 0, 'w2 must never write back to localStorage or ping-pong w1');
+    assert.equal(w1.sb.__agPrism.getState().cfg.palette, 'warm', 'w1 palette must stay warm without rollback');
+
+    w1.sb.__agPrism.destroy();
+    w2.sb.__agPrism.destroy();
+  } finally {
+    for (const id of timers) clearTimeout(id);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('P0-2 ui-runtime sendWire failure, exception, timeout, and multi-inflight guard prevent permanent preserveLocal lockup', async () => {
+  const prevTimers = new Map();
+  let nextTimerId = 1;
+  const clearedIds = [];
+  const lsMap = new Map();
+  let prevResolveCalledWith = null;
+  const makeNode = (tag) => {
+    const m = new Map();
+    const ch = [];
+    return {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      style: { colorScheme: '', setProperty() {}, removeProperty() {}, getPropertyValue: () => '' },
+      classList: { contains: () => false, add() {}, remove() {} },
+      children: ch,
+      childNodes: ch,
+      appendChild(n) { ch.push(n); n.parentElement = this; n.parentNode = this; return n; },
+      remove() {},
+      setAttribute(k, v) { m.set(k, String(v)); },
+      getAttribute(k) { return m.get(k) ?? null; },
+      hasAttribute(k) { return m.has(k); },
+      removeAttribute(k) { m.delete(k); },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      closest: () => null,
+    };
+  };
+  const doc = {
+    readyState: 'complete',
+    hidden: false,
+    documentElement: makeNode('html'),
+    head: makeNode('head'),
+    body: makeNode('body'),
+    createElement: (t) => makeNode(t),
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  let settingHandler = () => {};
+  const timers15s = [];
+  const sb = {
+    document: doc,
+    navigator: { language: 'en' },
+    location: { pathname: '/' },
+    innerWidth: 1200,
+    innerHeight: 800,
+    devicePixelRatio: 1,
+    localStorage: {
+      getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
+      setItem: (k, v) => lsMap.set(k, String(v)),
+      removeItem: (k) => lsMap.delete(k),
+    },
+    matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+    getComputedStyle: () => ({ backgroundColor: 'rgb(11, 11, 14)', getPropertyValue: () => '' }),
+    MutationObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    addEventListener() {},
+    removeEventListener() {},
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
+    setTimeout: (fn, ms) => {
+      const id = nextTimerId++;
+      const rec = { id, fn, ms };
+      prevTimers.set(id, rec);
+      if (ms === 15000) timers15s.push(rec);
+      return id;
+    },
+    clearTimeout: (id) => {
+      clearedIds.push(id);
+      prevTimers.delete(id);
+    },
+    setInterval: () => 1,
+    clearInterval: () => {},
+    performance: { now: () => Date.now() },
+    __agPrismSetting: (raw) => settingHandler(raw),
+    __agPrismSettingResolve: (a, b) => { prevResolveCalledWith = [a, b]; return 'prev'; },
+    Math, Date, JSON, Map, Set, Array, Object, String, Number, Boolean, Promise, RegExp, Uint8Array, Float32Array, Intl,
+  };
+  sb.window = sb;
+  sb.globalThis = sb;
+
+  const bootExpr = cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, palette: 'obsidian', accentTone: 'cobalt', language: 'en' }, { noDiskCache: true });
+  vm.runInNewContext(bootExpr, sb);
+
+  // Unknown id delegates to prior resolver
+  assert.equal(sb.__agPrismSettingResolve(999, { ok: true }), 'prev');
+  assert.deepEqual(prevResolveCalledWith, [999, { ok: true }]);
+
+  // 1) Synchronous throw in __agPrismSetting -> advances ack immediately, no preserveLocal lockup
+  settingHandler = () => { throw new Error('binding_disconnected'); };
+  sb.__agPrism.saveSettingsBatch({ palette: 'warm' });
+  assert.equal(sb.__agPrismWriteEpoch, 1);
+  assert.equal(
+    sb.__agPrism.refreshConfig({ ...cdp.DEFAULT_CONFIG, palette: 'obsidian', __fromFile: true, __ackEpoch: 0 }),
+    true,
+  );
+  assert.equal(sb.__agPrism.getState().cfg.palette, 'obsidian', 'External file refresh must apply after sendWire sync throw');
+
+  // 2) __agPrismSettingResolve({ id: String(id), ok: false }) unlocks after failure while inflight still preserves local
+  const sent = [];
+  settingHandler = (raw) => { sent.push(JSON.parse(raw)); };
+  sb.__agPrism.saveSettingsBatch({ palette: 'warm' });
+  const p2 = sent.at(-1);
+  assert.equal(p2.clientEpoch, 2);
+  assert.equal(
+    sb.__agPrism.refreshConfig({ ...cdp.DEFAULT_CONFIG, palette: 'obsidian', __fromFile: true, __ackEpoch: 0 }),
+    true,
+  );
+  assert.equal(sb.__agPrism.getState().cfg.palette, 'warm', 'In-flight write must still preserve local before resolve');
+
+  assert.equal(sb.__agPrismSettingResolve({ id: String(p2.id), ok: false, error: 'disk_err' }), true);
+  sb.__agPrism.refreshConfig({ ...cdp.DEFAULT_CONFIG, palette: 'obsidian', __fromFile: true, __ackEpoch: 0 });
+  assert.equal(sb.__agPrism.getState().cfg.palette, 'obsidian', 'Explicit failure resolve must release preserveLocal');
+
+  // 3) Promise rejection in __agPrismSetting unlocks preserveLocal
+  settingHandler = () => Promise.reject(new Error('ipc_closed'));
+  sb.__agPrism.saveSettingsBatch({ accentTone: 'amber' });
+  await Promise.resolve();
+  await Promise.resolve();
+  sb.__agPrism.refreshConfig({ ...cdp.DEFAULT_CONFIG, accentTone: 'cobalt', __fromFile: true, __ackEpoch: 0 });
+  assert.equal(sb.__agPrism.getState().cfg.accentTone, 'cobalt', 'Rejected sendWire Promise must release preserveLocal');
+
+  // 4) 15s timeout fallback & multi-inflight guard
+  timers15s.length = 0;
+  settingHandler = (raw) => { sent.push(JSON.parse(raw)); };
+  sb.__agPrism.saveSettingsBatch({ palette: 'warm' });
+  sb.__agPrism.saveSettingsBatch({ accentTone: 'emerald' });
+  assert.equal(timers15s.length, 2, 'Two pending writes must arm two 15000ms fallback timers');
+
+  // Timeout #1 fires while #2 is still inflight -> must NOT drop preserveLocal yet
+  timers15s[0].fn();
+  sb.__agPrism.refreshConfig({ ...cdp.DEFAULT_CONFIG, palette: 'obsidian', accentTone: 'cobalt', __fromFile: true, __ackEpoch: 0 });
+  assert.equal(sb.__agPrism.getState().cfg.palette, 'warm', 'First timeout while second write still pending must keep preserveLocal');
+
+  // Timeout #2 drains wPd -> ack advances to epS.p and releases preserveLocal
+  timers15s[1].fn();
+  sb.__agPrism.refreshConfig({ ...cdp.DEFAULT_CONFIG, palette: 'obsidian', accentTone: 'cobalt', __fromFile: true, __ackEpoch: 0 });
+  assert.equal(sb.__agPrism.getState().cfg.palette, 'obsidian', 'Final timeout draining wPd must release preserveLocal');
+  assert.equal(sb.__agPrism.getState().cfg.accentTone, 'cobalt');
+
+  // 5) Positional resolve (id, { ok: true, epoch }) + teardownCore cleans pending timers and restores previous resolver
+  sb.__agPrism.saveSettingsBatch({ palette: 'warm' });
+  const p5 = sent.at(-1);
+  assert.equal(sb.__agPrismSettingResolve(p5.id, { ok: true, epoch: 9 }), true);
+  sb.__agPrism.saveSettingsBatch({ accentTone: 'amber' });
+  const sizeBeforeDestroy = prevTimers.size;
+  assert.ok(sizeBeforeDestroy >= 1);
+  sb.__agPrism.destroy();
+  assert.equal(typeof sb.__agPrismSettingResolve, 'function');
+  assert.equal(sb.__agPrismSettingResolve(1, { ok: true }), 'prev', 'destroy() must restore prior __agPrismSettingResolve');
+  assert.ok(clearedIds.length > 0, 'destroy() must clear pending sendWire timeout timers');
+});

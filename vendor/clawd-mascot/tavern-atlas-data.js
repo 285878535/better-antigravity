@@ -1,4 +1,4 @@
-/* Octopath Traveler HD-2D Maximalist Obsidian Starry Tavern Pixel Atlas (Ch9 on-demand) */
+/* 3D 视差黑曜石星辰酒馆像素舞台图集 */
 (function (root) {
   'use strict';
   var ATLAS = Object.freeze({

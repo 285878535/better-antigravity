@@ -567,3 +567,21 @@ test('inline-fallback + pulse-vial-bridge co-mount stays consistent on TTFT and 
     ctl.destroy();
   }
 });
+
+test('trajectoryMetrics tolerates tool steps with null/undefined metadata when storage is absent', () => {
+  const m = trajectoryMetrics({
+    trajectory: {
+      cascadeId: '55555555-6666-7777-8888-999999999999',
+      steps: [
+        { type: 'CORTEX_STEP_TYPE_RUN_COMMAND', metadata: null },
+        { type: 'CORTEX_STEP_TYPE_TOOL', metadata: undefined },
+        { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', metadata: {} },
+      ],
+      generatorMetadata: [
+        makeGen({ stepIndices: [2], outputTokens: 120, thinkingOutputTokens: 20, responseOutputTokens: 100, ttft: 1.0, stream: 1.0, responseId: 'null-meta-1' }),
+      ],
+    },
+  });
+  assert.equal(m.steps, 3);
+  assert.equal(m.toolSeconds, 0);
+});

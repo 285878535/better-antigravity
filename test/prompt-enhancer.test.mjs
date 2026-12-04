@@ -198,10 +198,16 @@ function createMockDom({ initialText = '', cascadeId = 'cid-alpha', language = '
       disconnect() {}
     },
     __agPrismDomBus: {
-      subscribe(opts) {
-        domBusHandlers.add(opts.onMatch);
-        return () => domBusHandlers.delete(opts.onMatch);
+      subscribe(id, cb, opts) {
+        const sub = { id, cb, opts };
+        domBusHandlers.add(sub);
+        return () => domBusHandlers.delete(sub);
       },
+    },
+    emitDomMutations(muts) {
+      for (const sub of [...domBusHandlers]) {
+        if (typeof sub?.cb === 'function') sub.cb(muts);
+      }
     },
     get listenerBalance() { return listenerBalance; },
     get domBusCount() { return domBusHandlers.size; },
@@ -537,4 +543,111 @@ test('Ch23 9 locales complete, non-CJK zero Han chars, yue mapped cleanly, files
     assert.equal(txt.includes('\r'), false, `${rel} contains CRLF`);
     assert.equal(buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf, false, `${rel} has BOM`);
   }
+});
+
+test('Ch23 regression: 3-arg domBus onDomMutations mounts late editors, refresh() preserves top-level enabled, and deactivate() clears pending RPCs', async () => {
+  const { handlePromptEnhancerBinding } = await import('../src/daemon/prompt-enhancer-rpc.mjs');
+  const { win, doc, editor } = createMockDom({ initialText: 'hello world', language: 'en' });
+
+  // 1) Start disabled -> refresh() receives getPublicState() shape { ok: true, enabled: true, config: { lang: 'zh-CN' } } (enabled at top-level!)
+  let bridgeAction = '';
+  win.__agPrismPromptEnhancerCall = (jsonStr) => {
+    const req = JSON.parse(jsonStr);
+    bridgeAction = req.action;
+    if (req.action === 'get-config') {
+      queueMicrotask(() => {
+        win.__agPrismPromptEnhancerResolve(req.id, {
+          ok: true,
+          enabled: true,
+          config: { lang: 'zh-CN', includeRecentContext: false, recentContextCount: 1, profileId: '', model: '' },
+        });
+      });
+    }
+    // Note: 'enhance' intentionally stays pending to test clearPending() on deactivate()
+  };
+
+  const rt = peClient.createRuntime({ win, doc, config: { enabled: false, lang: 'en' } });
+  assert.equal(rt.getDebugState().active, false);
+  assert.equal(win.domBusCount, 0);
+
+  const ref1 = await rt.refresh();
+  assert.equal(ref1.ok, true);
+  assert.equal(bridgeAction, 'get-config');
+  assert.equal(rt.getDebugState().active, true);
+  assert.equal(rt.getDebugState().enabled, true);
+  assert.equal(win.domBusCount, 1);
+  assert.equal(doc.querySelector('[data-testid="prism-prompt-enhancer-btn"]').getAttribute('aria-label'), '优化当前提示词');
+
+  // 2) Real 3-arg domBus.subscribe invokes onDomMutations when a second composer box appears (ignores own-node mutations)
+  const ownBtn = doc.querySelector('[data-testid="prism-prompt-enhancer-btn"]');
+  win.emitDomMutations([{ type: 'childList', target: ownBtn, addedNodes: [doc.createElement('span')], removedNodes: [] }]);
+  assert.equal(rt.getDebugState().entryCount, 1);
+
+  const lateBox = doc.createElement('div');
+  lateBox.setAttribute('data-testid', 'agent-input-box');
+  const lateEd = doc.createElement('textarea');
+  lateEd.value = 'second box';
+  const lateFoot = doc.createElement('div');
+  lateFoot.className = 'agy-composer-footer';
+  lateBox.appendChild(lateEd);
+  lateBox.appendChild(lateFoot);
+  doc.body.appendChild(lateBox);
+  win.emitDomMutations([{ type: 'childList', target: doc.body, addedNodes: [lateBox], removedNodes: [] }]);
+  assert.equal(rt.getDebugState().entryCount, 2);
+  assert.ok(lateFoot.querySelector('[data-testid="prism-prompt-enhancer-btn"]'));
+
+  // 3) In-flight enhance RPC resolves immediately with reason:'deactivated' when refresh() gets enabled:false (calls deactivate -> clearPending)
+  editor.value = 'enhance me while deactivating';
+  const enhancePromise = rt.triggerEnhancement({ preview: false });
+  assert.equal(rt.getDebugState().loading, true);
+
+  win.__agPrismPromptEnhancerCall = (jsonStr) => {
+    const req = JSON.parse(jsonStr);
+    if (req.action === 'get-config') {
+      queueMicrotask(() => {
+        win.__agPrismPromptEnhancerResolve(req.id, { ok: true, enabled: false, config: { lang: 'zh-CN' } });
+      });
+    }
+  };
+  await rt.refresh();
+  assert.equal(rt.getDebugState().active, false);
+  assert.equal(rt.getDebugState().enabled, false);
+  const enhanceRes = await Promise.race([
+    enhancePromise,
+    new Promise((_, rej) => setTimeout(() => rej(new Error('clearPending timed out')), 500)),
+  ]);
+  assert.equal(enhanceRes.ok, false);
+  assert.equal(enhanceRes.cancelled, true);
+
+  // 4) RPC save-config broadcast merges top-level pub.enabled into applyConfig payload
+  const evalExprs = [];
+  const fakeRpc = {
+    getCdp: () => ({ readConfig: () => ({ features: { ai: true } }) }),
+    channelOrchestrator: {
+      services: {},
+      async ensurePromptEnhancerService() {
+        return {
+          async handleAction() { return { ok: true }; },
+          async getPublicState() { return { ok: true, enabled: false, config: { lang: 'en', includeRecentContext: false } }; },
+        };
+      },
+    },
+    sessionRegistry: { sessions: new Map() },
+  };
+  await handlePromptEnhancerBinding(
+    fakeRpc,
+    { session: {}, contextFrames: new Map([[1, 'ctx']]), sidebarDocument: 1 },
+    JSON.stringify({ id: 7, action: 'save-config', payload: { enabled: false } }),
+    1,
+    {
+      isTrustedHostContext: () => true,
+      resolveTrustedBroadcastContextId: () => ({ ok: false }),
+      sendFireAndForgetEval: async (_s, expr) => { evalExprs.push(expr); },
+    }
+  );
+  const broadcastExpr = evalExprs.find((e) => e.includes('applyConfig'));
+  assert.ok(broadcastExpr, 'RPC save-config must broadcast applyConfig');
+  assert.ok(broadcastExpr.includes('"enabled":false'), `broadcast applyConfig must include top-level enabled:false: ${broadcastExpr}`);
+
+  rt.destroy();
 });

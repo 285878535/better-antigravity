@@ -294,6 +294,51 @@ test('sanitizeCustomCssContent normalizes BOM/CRLF/NUL, preserves Unicode & comm
   assert.equal(res.css.includes('-moz-binding:'), false);
 });
 
+test('sanitizeCustomCssContent blocks image-set/-webkit-image-set/image/url remote & file: schemes while allowing local image-set', () => {
+  const raw = [
+    ':root {',
+    '  --a: image-set("https://evil.test/a.png" 1x);',
+    "  --b: -webkit-image-set('http://evil.test/b.png' 1x);",
+    '  --c: image("file:///etc/passwd");',
+    '  --d: url("file:///C:/Windows/win.ini");',
+    '  --e: image-set(url("https://evil.test/nested.png") 1x, "./fallback.png" 2x);',
+    '  --f: image-set("\\68 ttps://evil.test/escaped.png" 1x);',
+    '  --safe-set: image-set("./local.png" 1x);',
+    '  --safe-url: url("./local.png");',
+    '}',
+  ].join('\n');
+
+  const res = sanitizeCustomCssContent(raw);
+  assert.equal(res.blockedImports, 0);
+  assert.equal(res.blockedDangerousExprs, 0);
+  assert.equal(res.blockedRemoteUrls, 6);
+
+  assert.equal(res.css.includes('evil.test'), false);
+  assert.equal(res.css.includes('file:///'), false);
+  assert.ok(res.css.includes('--safe-set: image-set("./local.png" 1x);'));
+  assert.ok(res.css.includes('--safe-url: url("./local.png");'));
+});
+
+test('customAssetsClient.sync preserves legal CSS string literals containing @import without regex corruption', () => {
+  const env = createMockDom();
+  const cssWithLiteral = ':root { --note: "a; @import b"; --accent: #7aa2f7; }';
+  try {
+    const syncRes = customAssetsClient.sync(
+      { customCss: 'on' },
+      { status: 'active', css: `${cssWithLiteral}\0`, bytes: Buffer.byteLength(cssWithLiteral, 'utf8') },
+      env.doc
+    );
+    assert.equal(syncRes.ok, true);
+    assert.equal(syncRes.customCssActive, true);
+    const styleEl = env.doc.getElementById('ag-prism-custom-css');
+    assert.ok(styleEl);
+    assert.equal(styleEl.textContent, cssWithLiteral);
+    assert.ok(styleEl.textContent.includes('--note: "a; @import b"'));
+  } finally {
+    customAssetsClient.destroy(env.doc);
+  }
+});
+
 test('createDefaultCustomCssTemplate uses wx non-overwrite semantics and readCustomCssMetadata reports stats', () => {
   withTempDir((tmpDir) => {
     const created = createDefaultCustomCssTemplate(tmpDir);
