@@ -21,10 +21,14 @@ const hexToWeRgb=(hx,fb='0 0 0')=>{
 const normCol=(v)=>(typeof v==='string'&&v.includes(' ')?v:hexToWeRgb(weRgbToHex(v)));
 function extractSafeText(raw,lang){
   if(typeof raw!=='string'||!raw)return{label:'',text:'',isDivider:false};
-  let s=raw.slice(0,8192);const isDivider=/<\s*hr\b/i.test(s);
-  s=s.replace(/<!--[\s\S]*?-->|<\s*(script|style|svg|iframe)\b[\s\S]*?(?:<\/\s*\1\s*>|$)/gi,'')
-    .replace(/<\s*(?:br|hr)\b[^>]*\/?>|<\/\s*(?:p|div|h[1-6]|li)\s*>/gi,'\n')
-    .replace(/<[a-zA-Z/!?][^>]*>/g,'').replace(/<[a-zA-Z/!?][^>]*>/g,'').replace(/<[a-zA-Z/!?][\s\S]*$/,'');
+  let s=raw.slice(0,8192);const isDivider=/<\s*hr\b/i.test(s);let prev;
+  do{
+    prev=s;
+    s=s.replace(/<!--[\s\S]*?-->|<\s*(script|style|svg|iframe)\b[\s\S]*?(?:<\/\s*\1\s*>|$)/gi,'')
+      .replace(/<\s*(?:br|hr)\b[^>]*\/?>|<\/\s*(?:p|div|h[1-6]|li)\s*>/gi,'\n')
+      .replace(/<[a-zA-Z/!?][^>]*>/g,'')
+      .replace(/<[a-zA-Z/!?][\s\S]*$/,'');
+  }while(s!==prev);
   const sg=s.split(/\r?\n/).map((l)=>l.replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|([a-z]{2,6}));/gi,(m,x,d,nm)=>{
     if(nm)return ENT[nm.toLowerCase()]||m;
     const cp=x?parseInt(x,16):parseInt(d,10);

@@ -134,11 +134,16 @@ function extractSnapshotMetadata(html) {
   }
 
   // 提取静态 HTML 中标签之间的可见 UI 文本片段（跳过 script/style/注释与长对话正文容器）
-  const cleanHtml = String(html || '')
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<title\b[^>]*>[\s\S]*?<\/title>/gi, ' ');
+  let cleanHtml = String(html || '');
+  let prevHtml;
+  do {
+    prevHtml = cleanHtml;
+    cleanHtml = cleanHtml
+      .replace(/<!--[\s\S]*?-->/g, ' ')
+      .replace(/<\s*script\b[^>]*>[\s\S]*?(?:<\/\s*script\b[^>]*>|$)/gi, ' ')
+      .replace(/<\s*style\b[^>]*>[\s\S]*?(?:<\/\s*style\b[^>]*>|$)/gi, ' ')
+      .replace(/<\s*title\b[^>]*>[\s\S]*?(?:<\/\s*title\b[^>]*>|$)/gi, ' ');
+  } while (cleanHtml !== prevHtml);
   const skipTagStack = [];
   const skipTagSet = new Set(['code', 'pre', 'svg', 'textarea']);
   const skipTestIds = new Set([

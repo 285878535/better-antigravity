@@ -50,11 +50,22 @@ export const mkErr = (m, p) => Object.assign(new Error(m), p);
 export const fileRev = (p) => { try { const st = fs.statSync(assertNoSymlink(p)); return `${st.mtimeMs}|${st.ctimeMs}|${st.ino}|${st.size}`; } catch { return null; } };
 export const httpCode = (r) => r.code || (r.status === 401 || r.status === 403 ? 'auth_invalid' : r.status === 429 ? 'rate_limited' : r.status ? `http_${r.status}` : 'network_unreachable');
 export const fmtFail = (r, ex) => ({ ok: false, code: httpCode(r), ...(r.blocked && { blocked: true }), ...(r.reason && { reason: r.reason }), ...(r.status && { status: r.status }), latencyMs: r.latencyMs, error: r.error, ...ex });
+const hostOf = (raw) => {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  try {
+    const withScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(s) ? s : `https://${s}`;
+    return new URL(withScheme).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+};
 export const inferProto = (raw, base = '') => {
   const p = String(raw || '').trim().toLowerCase();
   if (PROTOS.has(p)) return p;
   const u = String(base || '').trim().toLowerCase();
-  return u.includes('generativelanguage.googleapis.com') && !/\/openai(?:\/|$)/i.test(u) ? 'gemini' : u.includes('api.anthropic.com') ? 'anthropic' : 'openai-compat';
+  const h = hostOf(u);
+  return h === 'generativelanguage.googleapis.com' && !/\/openai(?:\/|$)/i.test(u) ? 'gemini' : h === 'api.anthropic.com' ? 'anthropic' : 'openai-compat';
 };
 export function normUrl(raw) {
   let s = cleanProfileInput(raw);

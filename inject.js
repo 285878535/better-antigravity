@@ -81,7 +81,7 @@ function buildChannelProbeCheck(id, mg) {
 }
 async function evalBatchProbe(session, checks) {
   if (!checks.length) return null;
-  const b = checks.map(([id, mg]) => `${JSON.stringify(id)}:${buildChannelProbeCheck(id, mg)}`).join(',');
+  const b = checks.map(([i, m]) => `${serializeJsonForEval(i)}:${buildChannelProbeCheck(i, m)}`).join(',');
   const p = await session.evaluate(`(()=>{const w=typeof window!=="undefined"?window:{},g=typeof globalThis!=="undefined"?globalThis:{},d=typeof document!=="undefined"?document:null;return{__probe:true,active:{${b}}};})()`).catch(() => null);
   return p && p.__probe === true && p.active && typeof p.active === 'object' ? p.active : null;
 }

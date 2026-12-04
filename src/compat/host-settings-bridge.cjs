@@ -7,6 +7,12 @@
 })(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this, function () {
   'use strict';
 
+  const serializeJsonForEval = (val) =>
+    String(JSON.stringify(val === undefined ? null : val)).replace(
+      /[<>/\u2028\u2029]/g,
+      (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`
+    );
+
   const CANONICAL_LOCALES = Object.freeze(['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr']);
   const IGNORED_ANCESTOR_SELECTORS = Object.freeze([
     '#ag-cs-settings-sec', '#ag-prism-periodic-picker-root', '.ag-cs-home-panel',
@@ -279,7 +285,7 @@
   }
 
   function buildLiveBridgeProbeExpression() {
-    const specJson = JSON.stringify({
+    const specJson = serializeJsonForEval({
       ignored: IGNORED_ANCESTOR_SELECTORS, thinkingSelectors: HOST_SETTINGS_BRIDGE_SPEC.showThinking.selectors,
       controlSelector: HOST_SETTINGS_BRIDGE_SPEC.showThinking.controlSelector, thinkingTerms: ALL_THINKING_TERMS,
       settingsSelectors: HOST_SETTINGS_BRIDGE_SPEC.openNativeSettings.selectors, iconSelectors: HOST_SETTINGS_BRIDGE_SPEC.openNativeSettings.iconSelectors,
@@ -289,7 +295,7 @@
   }
 
   function buildOpenAppearanceSettingsExpression() {
-    const specJson = JSON.stringify({
+    const specJson = serializeJsonForEval({
       ignored: IGNORED_ANCESTOR_SELECTORS,
       settingsSelectors: HOST_SETTINGS_BRIDGE_SPEC.openNativeSettings.selectors,
       iconSelectors: HOST_SETTINGS_BRIDGE_SPEC.openNativeSettings.iconSelectors,

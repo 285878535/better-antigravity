@@ -85,12 +85,24 @@ function resolveEffectiveApiKey(draft, existing = null) {
   return cleanProfileInput(key);
 }
 
+function hostOf(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  try {
+    const withScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(s) ? s : `https://${s}`;
+    return new URL(withScheme).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
 function inferProtocol(rawProtocol, baseUrl = '') {
   const p = String(rawProtocol || '').trim().toLowerCase();
   if (VALID_PROTOCOLS.includes(p)) return p;
   const u = String(baseUrl || '').trim().toLowerCase();
-  if (u.includes('generativelanguage.googleapis.com') && !/\/openai(?:\/|$)/i.test(u)) return 'gemini';
-  if (u.includes('api.anthropic.com')) return 'anthropic';
+  const h = hostOf(u);
+  if (h === 'generativelanguage.googleapis.com' && !/\/openai(?:\/|$)/i.test(u)) return 'gemini';
+  if (h === 'api.anthropic.com') return 'anthropic';
   return 'openai-compat';
 }
 

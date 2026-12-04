@@ -1,6 +1,6 @@
 // Obsidian Prism Dock Bridges (i18n, DOM, RPC, Modal/Toast, Ghost Slider, Theme Attrs)
 (function(R,F){const a=F(R);if(R)R.__agPrismDockBridges=a;if(typeof window!=='undefined'&&window&&window!==R)window.__agPrismDockBridges=a;if(typeof module==='object'&&module&&module.exports)module.exports=a;})(typeof globalThis!=='undefined'?globalThis:window,function(G){'use strict';
-const O=(v)=>!!(v&&typeof v==='object'&&!Array.isArray(v)),Fn=(v)=>typeof v==='function',S=(v)=>typeof v==='string',NF=Number.isFinite,isNd=(a)=>!!(a&&(a.nodeType||Fn(a.appendChild))),ct=(i)=>{if(i)try{clearTimeout(i);}catch{}};
+const O=(v)=>!!(v&&typeof v==='object'&&!Array.isArray(v)),Fn=(v)=>typeof v==='function',S=(v)=>typeof v==='string',NF=Number.isFinite,isEr=(e)=>e instanceof Error||Object.prototype.toString.call(e)==='[object Error]',isNd=(a)=>!!(a&&typeof a==='object'&&!(a instanceof Error)&&!isEr(a)&&(Number.isInteger(a.nodeType)||Fn(a.appendChild))),isDomNode=(c)=>Boolean(c&&typeof c==='object'&&!(c instanceof Error)&&!isEr(c)&&Number.isInteger(c.nodeType)&&(c.nodeType===1||c.nodeType===3||c.nodeType===11)&&(typeof c.nodeName==='string'||typeof c.tagName==='string')),ct=(i)=>{if(i)try{clearTimeout(i);}catch{}};
 const dW=(w)=>w||(typeof window!=='undefined'&&window?window:G),dD=(d,w)=>d||dW(w)?.document||(typeof document!=='undefined'?document:null);
 const bV=(v)=>v===true||v==='true'||v==='on'?true:(v===false||v==='false'||v==='off'?false:null);
 const nNum=(v)=>typeof v==='number'?(NF(v)?v:NaN):(S(v)&&v.trim()!==''?Number(v):NaN);
@@ -32,7 +32,7 @@ function mkTr(st,o={}){
 const gT=(c,s,doc,win)=>Fn(c?.t)?c.t:mkTr(s||{},{doc,win});
 const DP=new Set('value checked disabled selected hidden type placeholder title'.split(' ')),BA=new Set('disabled hidden checked'.split(' '));
 function cEl(doc){
-  const ap=(p,c,d)=>{if(c==null||typeof c==='boolean')return;if(Array.isArray(c))for(const x of c)ap(p,x,d);else if(c.nodeType)p.appendChild(c);else p.appendChild(d.createTextNode(String(c)));};
+  const ap=(p,c,d)=>{if(c==null||typeof c==='boolean')return;if(Array.isArray(c))for(const x of c)ap(p,x,d);else if(isDomNode(c))p.appendChild(c);else p.appendChild(d.createTextNode(String(c)));};
   return function el(tg,at,...ch){
     const d=dD(doc),n=d.createElement(tg);
     if(O(at))for(const[k,v]of Object.entries(at)){
@@ -92,11 +92,11 @@ function opM(a,b,c={}){
     const can=()=>fin(false,true),cls=(ok=true)=>fin(!!ok,false),tryCan=()=>{if(bs||dn)return false;if(Fn(o.onBeforeClose)&&o.onBeforeClose()===false)return false;can();return true;};
     ent.can=can;ent.tryCan=tryCan;cF=can;aM.set(ly,ent);
     const eb=e('div',{class:'dock-modal-error dock-inline-status is-err',role:'alert',hidden:true});
-    const sE=(m)=>{const he=fmtE(m,cg.state||{},doc,cg.win);eb.textContent=he.message||he.what||t('er.gen.w');eb.hidden=false;},cE=()=>{eb.textContent='';eb.hidden=true;};
+    const sE=(m)=>{const he=fmtE(m,cg.state||{},doc,cg.win);eb.textContent=String(he.message||he.what||t('er.gen.w'));eb.hidden=false;},cE=()=>{eb.textContent='';eb.hidden=true;};
     let card;
     if(Fn(raw)){card=e('div',{class:'dock-modal-card',role:'dialog','aria-modal':'true',tabindex:'-1'});try{raw(card,cls);}catch(er){sE(er);card.appendChild(eb);}}
     else{
-      const bd0=o.content?.nodeType?o.content:e('div',{class:'dock-modal-body'},String(o.body||'')),ar=e('div',{class:'dock-modal-actions'});
+      const bd0=isDomNode(o.content)?o.content:e('div',{class:'dock-modal-body'},String(o.body||'')),ar=e('div',{class:'dock-modal-actions'});
       if(Array.isArray(o.actions)&&o.actions.length){
         const ab=[],sd=(f)=>{for(const x of ab)x.disabled=f;};
         for(const ac of o.actions)if(O(ac)){
@@ -137,7 +137,6 @@ function sTst(a,m,to='info',h={}){
 const EM=Object.freeze(Object.fromEntries('auth_invalid:review-key:auth ai_reenter_key_for_new_url:review-key:auth rate_limited:retry:net dlc_http_429:retry:net network_unreachable:open-proxy:net http_error:open-proxy:net proxy_error:open-proxy:net timeout:open-proxy:net dlc_network_timeout:open-proxy:net invalid_url:review-url:net ssrf_blocked:review-url:net invalid_response:retry:gen dlc_download_failed:import-zip:dlc dlc_integrity_failed:import-zip:dlc dlc_untrusted_engine_binary:import-zip:dlc dlc_unsupported_kind:import-zip:dlc dlc_unsupported_file_type:import-zip:dlc dlc_manifest_mismatch:import-zip:dlc dlc_zip_too_large:import-zip:dlc dlc_files_locked:retry-uninstall:dlc host_bridge_unavailable:open-native-settings:host appearance_nav_missing:open-native-settings:host profile_not_found:choose-profile:gen config_write_failed:retry:cfg open_archive_dir_failed:copy-archive-path:cfg host_busy:retry:gen archive_busy:retry:gen watcher_required_win32_sidecar:retry:gen archive_spawn_failed:retry:gen bridge_offline:retry:cfg unknown_error:retry:gen'.split(' ').map((s)=>{const[c,a,b]=s.split(':');return[c,[a,b]];})));
 const NA=new Set('review-key open-proxy import-zip open-native-settings open-native-appearance copy-archive-path choose-profile review-url'.split(' '));
 const ER=[[/reenter_key/,'ai_reenter_key_for_new_url'],[/open_archive_dir/,'open_archive_dir_failed'],[/host_busy/,'host_busy'],[/archive_in_progress|archive_busy|archive_scheduled/,'archive_busy'],[/watcher_required/,'watcher_required_win32_sidecar'],[/archive_spawn_failed|spawn_failed|watcher_handoff_failed/,'archive_spawn_failed'],[/timeout|timed_out|etimedout/,'timeout'],[/offline|bridge_unavailable|bridge_disposed/,'bridge_offline'],[/auth|unauth|forbidden|invalid_key/,'auth_invalid'],[/rate|quota|429/,'rate_limited'],[/proxy/,'proxy_error'],[/ssrf|blocked_url|untrusted/,'ssrf_blocked'],[/invalid_url|bad_url/,'invalid_url'],[/invalid_response/,'invalid_response'],[/http_error/,'http_error'],[/econn|enotfound|network|fetch/,'network_unreachable'],[/lock|ebusy|eperm_uninst/,'dlc_files_locked'],[/corrupt|integrity/,'dlc_integrity_failed'],[/dlc|pack|zip/,'dlc_download_failed'],[/host_bridge|anchor_missing|trigger_missing|appearance_nav_missing/,'host_bridge_unavailable'],[/profile_not_found|no_profile/,'profile_not_found'],[/eacces|eperm|enospc|erofs|config_write/,'config_write_failed']];
-const isEr=(e)=>e instanceof Error||Object.prototype.toString.call(e)==='[object Error]';
 const mkD=(e)=>{if(!O(e)||isEr(e))return'';const st=+e.status||+e.httpStatus||0,u=S(e.upstreamMessage)?e.upstreamMessage:(S(e.detail)?e.detail:''),p=[];if(NF(st)&&st>=400)p.push('HTTP '+st);if(u.trim())p.push(u.replace(/sk-[A-Za-z0-9_-]{6,}|Bearer\s+\S+/gi,'***').replace(/\s+/g,' ').trim().slice(0,120));return p.join(': ');};
 const infE=(e)=>{if(O(e?.humanError)&&EM[e.humanError.code])return e.humanError.code;if(e?.offline)return'bridge_offline';if(e?.timeout)return'timeout';const st=+e?.status||+e?.httpStatus||0;if(st===401||st===403)return'auth_invalid';if(st===429)return'rate_limited';const r=String(e?.code||e?.reason||e?.error||(S(e)?e:'')||'').trim().toLowerCase().replace(/-/g,'_');if(EM[r]&&(st<400||r!=='network_unreachable'))return r;if(st>=400)return'http_error';for(const[re,c]of ER)if(re.test(r))return c;return'unknown_error';};
 function fmtE(e,loc,doc,win){
@@ -151,7 +150,7 @@ function runEA(id,o={}){
   const c=o?.ctx||o,w=dW(c?.win||o?.win),sh=w?.__agPrismDockShuttle||G.__agPrismDockShuttle,t0=AS[id];
   if(t0){sh?.open?.({tab:t0[0],subTab:t0[1],fieldId:t0[2]});return true;}
   const sObj=Fn(c?.toast)?c:(Fn(o?.toast)?o:null),st=o?.state||c?.state||o?.locale||'en',doc=o?.doc||c?.doc,tf=gT(c,st,doc,w);
-  if(id==='open-native-settings'||id==='open-native-appearance'){const ac=id==='open-native-appearance'?'host-bridge-open-appearance':'host-bridge-open-settings',er=(e)=>{const x=O(e)&&(e.code||e.reason||e.error||e.humanError||e.offline||e.timeout)?e:{code:'host_bridge_unavailable'};if(Fn(c?.showHumanError))c.showHumanError(x);else sObj?.toast(fmtE(x,st,doc,w).message||tf('er.host.w'),'error');};try{Promise.resolve(Fn(c?.callDock)?c.callDock(ac,{}):cD(ac,{},w)).then((r)=>{if(r&&r.navigated===false&&r.openedSettings===true)sObj?.toast(tf('dock.ai.bridgeFallbackToast'),'info');else if(!r||(!r.ok&&!r.openedSettings))er(r);},er);}catch(e){er(e);}return true;}
+  if(id==='open-native-settings'||id==='open-native-appearance'){const ac=id==='open-native-appearance'?'host-bridge-open-appearance':'host-bridge-open-settings',er=(e)=>{const x=O(e)&&(e.code||e.reason||e.error||e.humanError||e.offline||e.timeout)?e:{code:'host_bridge_unavailable'};if(Fn(c?.showHumanError))c.showHumanError(x);else sObj?.toast(String(fmtE(x,st,doc,w).message||tf('er.host.w')),'error');};try{Promise.resolve(Fn(c?.callDock)?c.callDock(ac,{}):cD(ac,{},w)).then((r)=>{if(r&&r.navigated===false&&r.openedSettings===true)sObj?.toast(tf('dock.ai.bridgeFallbackToast'),'info');else if(!r||(!r.ok&&!r.openedSettings))er(r);},er);}catch(e){er(e);}return true;}
   if(id==='copy-archive-path'){const dir=String(o?.archiveDir||'').trim();if(dir){const wt=w?.navigator?.clipboard?.writeText,warn=()=>{const l=tf('sysCopyPath','');sObj?.toast(l?`${l}: ${dir}`:dir,'warn');};if(!Fn(wt))warn();else try{Promise.resolve(wt.call(w.navigator.clipboard,dir)).then(()=>sObj?.toast(dir,'ok'),warn);}catch{warn();}}return true;}
   if((id==='retry'||id==='retry-uninstall')&&Fn(o?.onRetry)){o.onRetry();return true;}
   return false;
@@ -163,7 +162,7 @@ function shE(e,o={}){
   const okA=(he.actionId==='copy-archive-path'?!!ad:NA.has(he.actionId))||Fn(o?.onRetry)||Fn(o?.onAction);
   const acts=okA?[{label:eAL(he.actionId,c||st,d,w),primary:true,onClick:()=>(Fn(o?.onAction)?o.onAction(he.actionId,he):runEA(he.actionId,{ctx:c,win:w,onRetry:o?.onRetry,archiveDir:ad}))}]:[];
   const to={tone:o?.tone||'error',durationMs:o?.durationMs||6500,actions:acts};
-  if(o?.toastLayer)sTst(o.toastLayer,he.message,to,o);else c?.toast?.(he.message,to);return he;
+  const msg=String(he.message||'');if(o?.toastLayer)sTst(o.toastLayer,msg,to,o);else c?.toast?.(msg,to);return he;
 }
 const fB=(n)=>{const v=+n;return!NF(v)||v<=0?'':v<1024?`${Math.round(v)} B`:v<1048576?`${(v/1024).toFixed(1)} KB`:v<1073741824?`${(v/1048576).toFixed(1)} MB`:`${(v/1073741824).toFixed(2)} GB`;};
 async function disM(o={}){

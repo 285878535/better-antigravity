@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { getFileSig, sha256Text, computeHash } = require('../utils/fs-safe.cjs');
+const { getFileSig, sha256Text, computeHash, serializeJsonForEval } = require('../utils/fs-safe.cjs');
 const { flattenNestedCss, minifyCss, serializeJsValue, packCssJsExpr } = require('./css-pack.cjs');
 const { PACK_DEFLATE_B91_DEC, packDeflateBase91Expr } = require('./pack-deflate-b91.cjs');
 const { tokenizeJs } = require('./js-tokenizer.cjs');
@@ -211,8 +211,8 @@ function createCh1Compiler({
     const sharedPoolRaw = sharedPoolList.join(SEP);
     const packedPoolExpr = packTextJsExpr(sharedPoolRaw, 5600);
     const agMExpr = `globalThis.__agM=s=>{let p=globalThis.__agSP,r=[],i=0;for(;i<s.length;i++){let c=s.charCodeAt(i);r.push(p[c<${POOL_IDX_BASE}?(c<60?c-35:c<92?c-38:c-39):c<${HI_CHAR_BASE}?c-${POOL_IDX_BASE - ASCII_SLOT_COUNT}:${SINGLE_TOTAL_LIMIT}+((c-${HI_CHAR_BASE})<<6)+s.charCodeAt(++i)-${POOL_IDX_BASE}])}return r};`;
-    const bootstrapHeader = `globalThis.__agSP=${packedPoolExpr}.split(${JSON.stringify(SEP)});${agMExpr}`;
-    const deferredPoolHeader = `globalThis.__agSP=(()=>{const p=_U(),s=p[1];p[1]='';return s})().split(${JSON.stringify(SEP)});${agMExpr}`;
+    const bootstrapHeader = `globalThis.__agSP=${packedPoolExpr}.split(${serializeJsonForEval(SEP)});${agMExpr}`;
+    const deferredPoolHeader = `globalThis.__agSP=(()=>{const p=_U(),s=p[1];p[1]='';return s})().split(${serializeJsonForEval(SEP)});${agMExpr}`;
 
     const partCodeByName = new Map();
     const orderedCodes = [];

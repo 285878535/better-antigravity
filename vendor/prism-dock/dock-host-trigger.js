@@ -136,7 +136,7 @@ function resolveModTitle(o,ms,ctx,t){
 }
 function focusFieldIn(m,raw,cls,tT,dead,o){
   const s=String(raw||'').trim().replace(/[^a-zA-Z0-9_:.-]/g,'');if(!s||!m)return null;
-  let g=q(m,`[data-field-id="${s}"]`)||q(m,`#${s.replace(/[:.]/g,'\\$&')}`);
+  let g=q(m,`[data-field-id="${s}"]`)||q(m,`#${s.replace(/[\\:.]/g,'\\$&')}`);
   if(!g)for(const a of'prism-control prism-key dock-section dock-control dock-setting dock-group profile-id dlc-id module-id'.split(' '))if((g=q(m,`[data-${a}="${s}"]`)))break;
   if(!g)return null;
   const op=(n)=>{if(n&&!n.open){n.open=true;sa(n,'open','');}},isB=(n)=>!!(n&&(ga(n,'data-collapsed')==='1'||n.inert===true||n.hasAttribute?.('inert'))),tn=(n)=>String(n?.tagName||'').toUpperCase();

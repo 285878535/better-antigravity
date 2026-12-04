@@ -232,12 +232,24 @@ export function redactSecrets(text, explicitKey = '') {
   return out;
 }
 
+function hostOf(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  try {
+    const withScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(s) ? s : `https://${s}`;
+    return new URL(withScheme).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
 export function normalizeAiProtocol(protocol, baseUrl = '') {
   const p = String(protocol || '').trim().toLowerCase();
   if (p === 'anthropic' || p === 'gemini' || p === 'openai-compat') return p;
   const u = String(baseUrl || '').toLowerCase();
-  if (u.includes('generativelanguage.googleapis.com') && !/\/openai(?:\/|$)/i.test(u)) return 'gemini';
-  if (u.includes('api.anthropic.com')) return 'anthropic';
+  const host = hostOf(baseUrl);
+  if (host === 'generativelanguage.googleapis.com' && !/\/openai(?:\/|$)/i.test(u)) return 'gemini';
+  if (host === 'api.anthropic.com') return 'anthropic';
   return 'openai-compat';
 }
 

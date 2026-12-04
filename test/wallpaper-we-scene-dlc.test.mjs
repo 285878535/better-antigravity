@@ -21,6 +21,7 @@ import { dispatchSetThemeAction } from '../src/daemon/wallpaper-theme-rpc.mjs';
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..');
 const { buildWePropsBundleExpression } = require(path.join(ROOT, 'src', 'channels', 'builders-prism-dock.cjs'));
+const { serializeJsonForEval } = require(path.join(ROOT, 'src', 'utils', 'fs-safe.cjs'));
 
 function makeTmp(prefix = 'prism-we-dlc-') {
   return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -427,7 +428,7 @@ test('ChannelServiceManager + createWallpaperService(rootDir) 共享插件 dlc �
     const markerFile = path.join(tmp, 'captured-opts.json');
     fs.writeFileSync(path.join(vendorWpDir, 'wallpaper-service.mjs'), [
       "import fs from 'node:fs';",
-      `export function createWallpaperService(o) { fs.writeFileSync(${JSON.stringify(markerFile)}, JSON.stringify({ rootDir: o.rootDir, baseDir: o.baseDir, sidecarDataDir: o.sidecarDataDir, dlcDir: o.dlcDir, legacyDlcDir: o.legacyDlcDir })); return { async handleRpc() { return { ok: true }; }, async dispose() {} }; }`,
+      `export function createWallpaperService(o) { fs.writeFileSync(${serializeJsonForEval(markerFile)}, JSON.stringify({ rootDir: o.rootDir, baseDir: o.baseDir, sidecarDataDir: o.sidecarDataDir, dlcDir: o.dlcDir, legacyDlcDir: o.legacyDlcDir })); return { async handleRpc() { return { ok: true }; }, async dispose() {} }; }`,
     ].join('\n'));
     const sidecarDir = path.join(tmp, 'sidecar_data', 'obsidian-prism');
     const mgr = new ChannelServiceManager({ rootDir: tmp, sidecarDataDir: sidecarDir });

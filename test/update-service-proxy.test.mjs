@@ -391,7 +391,7 @@ test('UpdateService transparently routes checkForUpdates & 6MB binary download v
       clientSocket.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n');
       return;
     }
-    if (String(req.url).startsWith('evil.example.com')) {
+    if (String(req.url).split(':')[0].toLowerCase() === 'evil.example.com') {
       evilAttempted.push(req.url);
       clientSocket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
       return;
@@ -657,7 +657,7 @@ test('dlc-zip safeTrustedFetch routes through proxy without local DNS, strips au
     activeSockets.add(clientSocket);
     clientSocket.once('close', () => activeSockets.delete(clientSocket));
     connectHosts.push(req.url);
-    if (String(req.url).startsWith('evil.example.com')) {
+    if (String(req.url).split(':')[0].toLowerCase() === 'evil.example.com') {
       clientSocket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
       return;
     }

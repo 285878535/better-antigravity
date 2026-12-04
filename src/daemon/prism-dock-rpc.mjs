@@ -200,8 +200,8 @@ function buildModuleOverheadReport(cfg) {
 }
 
 function buildToggleThinkingExpression(nextVal) {
-  const arg = typeof nextVal === 'boolean' ? String(nextVal) : 'undefined';
-  const cfgJson = JSON.stringify({
+  const arg = nextVal === true ? 'true' : nextVal === false ? 'false' : 'undefined';
+  const cfgJson = formatJsonArgForEval({
     ignored: HOST_SETTINGS_BRIDGE_SPEC.ignoredAncestors,
     selectors: HOST_SETTINGS_BRIDGE_SPEC.showThinking.selectors,
     controlSelector: HOST_SETTINGS_BRIDGE_SPEC.showThinking.controlSelector,
@@ -211,7 +211,7 @@ function buildToggleThinkingExpression(nextVal) {
 }
 
 function buildOpenNativeSettingsExpression() {
-  const cfgJson = JSON.stringify({
+  const cfgJson = formatJsonArgForEval({
     ignored: HOST_SETTINGS_BRIDGE_SPEC.ignoredAncestors,
     selectors: HOST_SETTINGS_BRIDGE_SPEC.openNativeSettings.selectors,
     iconSelectors: HOST_SETTINGS_BRIDGE_SPEC.openNativeSettings.iconSelectors,
