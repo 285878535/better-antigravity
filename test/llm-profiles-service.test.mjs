@@ -1233,12 +1233,12 @@ test('Task B3: withCrossProcessConfigLock enforces wx mutual exclusion, reentran
   try {
     const t0 = Date.now();
     assert.throws(
-      () => withCrossProcessConfigLock(recoverTarget, () => 'never', { lockTimeoutMs: 70, staleTtlMs: 100 }),
+      () => withCrossProcessConfigLock(recoverTarget, () => 'never', { lockTimeoutMs: 180, staleTtlMs: 100 }),
       (err) => err?.code === 'config_write_conflict'
     );
     const elapsed = Date.now() - t0;
-    assert.ok(elapsed >= 55 && elapsed < 1000, `recoverLock EEXIST timeout elapsed out of range: ${elapsed}ms`);
-    assert.ok(recoverOpenCount >= 2 && recoverOpenCount <= 12, `recoverLock EEXIST must backoff without 0ms CPU spin (saw ${recoverOpenCount} opens)`);
+    assert.ok(elapsed >= 120 && elapsed < 1500, `recoverLock EEXIST timeout elapsed out of range: ${elapsed}ms`);
+    assert.ok(recoverOpenCount >= 2 && recoverOpenCount <= 25, `recoverLock EEXIST must backoff without 0ms CPU spin (saw ${recoverOpenCount} opens)`);
   } finally {
     fs.openSync = origOpenSync;
   }

@@ -919,7 +919,7 @@ test('P1-9: commitValidatedDlcEntries preserves .backup-* and returns recovery g
     ];
     const res = commitValidatedDlcEntries(entries, manifest, dlcDir, { source: 'offline', totalBytes: mBuf.length + themeBuf.length }, {
       assertNoSymlink: () => {},
-      resolveSafePackTarget: () => ({ realDlc: dlcDir, targetDir, exists: true }),
+      resolveSafePackTarget: () => ({ realDlc: fs.realpathSync(dlcDir), targetDir, exists: true }),
       isWithinDir: (a, b) => path.resolve(a).startsWith(path.resolve(b)),
       clearMigrationTombstone: () => {},
       renameSync(from, to) {

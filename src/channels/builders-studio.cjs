@@ -71,8 +71,14 @@ function readVerifiedPeriodic3d({ homeDir = os.homedir(), dlcDir, rootDir = path
     return fs.readFileSync(file);
   }
   try {
+    const rootStat = fs.lstatSync(dlcRoot);
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return null;
+    const dirStat = fs.lstatSync(dir);
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return null;
+    const realRoot = fs.realpathSync(dlcRoot);
     const realDir = fs.realpathSync(dir);
-    if (path.relative(dir, realDir)) return null;
+    const expectedRealDir = path.join(realRoot, PERIODIC_3D_DLC_ID);
+    if (path.relative(expectedRealDir, realDir)) return null;
     if (rootDir) {
       const lifecyclePath = path.join(rootDir, 'backups', 'snapshots', 'module-memory.json');
       try {

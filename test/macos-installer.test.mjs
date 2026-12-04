@@ -104,11 +104,10 @@ function createMockCdpServer() {
       } else if (
         !expr.includes('globalThis.__agCsUiMain') &&
         !expr.includes('"codeHash":') &&
-        expr.includes('__prismCodeHash') &&
-        (expr.includes('__agPrismTelemetry') ||
-          expr.includes('__agPrismEffortSlider') ||
-          expr.includes('__agPrismHostEnhancer') ||
-          expr.includes('__agPrismContextMenu'))
+        (expr.includes("channel: 'telemetry'") ||
+          expr.includes("channel: 'effortSlider'") ||
+          expr.includes("channel: 'workbenchEnhancer'") ||
+          expr.includes("channel: 'contextMenu'"))
       ) {
         result = {
           result: {

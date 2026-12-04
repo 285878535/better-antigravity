@@ -16,7 +16,7 @@
 1. **已进仓**：代码已合入唯一集成仓，跑通 `npm run test:gates`（28/28）与全量单元测试（`0 fail`）；
 2. **已热同步实机**：通过 [`src/platform/install-manifest.cjs`](./src/platform/install-manifest.cjs) 或全量扫描实现实机目录 **0-DIFF 同步**（严禁手写易漏白名单、严禁留死文件、100% 校验受保护用户配置与壁纸 SHA-256 未变），清空 `.bundle-cache` 并仅重启 `.daemon.pid`；
 3. **原生二进制已重编**：凡改动 `installer/` 下 C# / Swift 源码（Watcher / Installer），必须重新编译并替换实机可执行文件后才算生效，否则一律标注「**实机仍失效（旧二进制）**」；
-4. **实机真验通过**：在真实 Antigravity 窗口通过 CDP DOM/CSSOM 读取与肉眼/2x 截图核验效果（`profile-live-perf.mjs` 为 `HEALTHY` 且 `probe-host-compat.mjs --live` `brokenCritical=0`）。
+4. **实机真验通过**：在真实 Antigravity 窗口通过 CDP DOM/CSSOM 读取与肉眼/2x 截图核验效果（`profile-live-perf.mjs` 为 `HEALTHY` 且 `probe-host-compat.mjs --live` `brokenCritical=0`）；**浮层/弹窗类改动额外强制两项铁律**：① 必查至最外层带背景/边框的可视外壳并实测几何包含不变量（全子元素 `childRect.left >= outerRect.left && childRect.right <= outerRect.right`，0px 穿框，严禁仅给内层硬锁像素宽）；② 必同时出具目标区域局部特写图核对四边外框完整闭合，杜绝全屏缩略审图漏检。
 
 > **阶段备份与边界**：每轮大合入后必查 `RMvdesi/obsidian-prism-dev` 备份落差并主动呈报（只从集成仓推 `HEAD:refs/heads/main`，不碰本地 `obsidian-prism-dev` 未提交草稿）；一切公开云端写操作（push / tag / Release / 评论 / 关单）必须获维护者明示批准。
 

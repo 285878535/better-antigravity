@@ -438,13 +438,22 @@ test('5. style.css .agy-overlay button sizing rule uses zero :has(), skips palet
     flatSel.includes(':not([data-testid="agy-context-popup"]):not([data-testid="agy-subagent-popover"]):not([data-testid="agy-stats-popup"])'),
     'flattened selector must exempt all 3 agy-powertools popup containers'
   );
-  assert.ok(flatSel.includes('button:not(.ces-knob):not([data-testid^="permissions-"]):not([data-testid^="agy-subagent-ctx-"]):not([data-testid="agy-subagent-open-btn"])'), 'flattened selector must exempt agy-powertools subagent buttons');
+  assert.ok(flatSel.includes('button:not(.ces-knob):not([data-testid^="permissions-"]):not([data-testid^="agy-subagent-ctx-"]):not([data-testid="agy-subagent-open-btn"]):not([role="switch"])'), 'flattened selector must exempt agy-powertools subagent buttons and host [role="switch"] toggles');
   assert.ok(
     flatSel.includes(':not(:is([data-testid="agy-context-popup"],[data-testid="agy-subagent-popover"],[data-testid="agy-stats-popup"]) :is(.agy-overlay-item,[role],button))'),
     'flattened selector must preserve all 3 agy-powertools descendant exclusions using explicit tags/attrs without universal *'
   );
   assert.equal(flatSel.replace(/\[[^\]]*\*[^\]]*\]/g, '').includes('*'), false, '.agy-overlay flattened selector must contain 0 universal *');
   assert.ok(flatSel.includes('.agy-overlay-item') && flatSel.includes('[role="menuitem"]'), 'normal host overlay menu items must stay styled');
+
+  // PR #286: dark & light .rounded-full badge-pill rules must exempt [role="switch"] tracks and thumbs
+  const pillExcl = '.rounded-full:not([role="switch"]):not([role="switch"] .rounded-full)';
+  const rawPillLines = styleCss.split('\n').filter((l) => l.includes('[data-testid="model-selector-panel"] [role="menuitem"]) .rounded-full'));
+  assert.equal(rawPillLines.length, 2, 'style.css must have dark and light overlay .rounded-full badge rules');
+  for (const l of rawPillLines) {
+    assert.ok(l.includes(pillExcl), `overlay .rounded-full rule must exempt [role="switch"]: ${l}`);
+  }
+  assert.ok(flatStyleCss.includes(pillExcl), 'flattened CSS must retain [role="switch"] exemption on .rounded-full badge rules');
 });
 
 test('6. style.css bottom-0 fade overlay mask rule excludes [data-testid="conversation-navigator"] and full-height side rails with 0 :has()', () => {

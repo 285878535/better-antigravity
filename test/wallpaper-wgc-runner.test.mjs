@@ -1524,11 +1524,13 @@ test('场景壁纸无感回归：宿主最小化/Win+D 联动暂停与温备，�
 });
 
 test('Live-QA 回归：resolveWgcBridgeExePath 优先 sidecarDataDir，且 rebind 超时退化时强制清窗', async () => {
+  const legacyRoot = path.join(os.tmpdir(), 'prism-legacy-plugins', 'obsidian-prism');
+  const sidecarRoot = path.join(os.tmpdir(), 'prism-sidecar-root', 'obsidian-prism');
   const sidecarExe = resolveWgcBridgeExePath({
-    rootDir: 'C:\\Legacy\\plugins\\obsidian-prism',
-    sidecarDataDir: 'C:\\Sidecar\\obsidian-prism',
+    rootDir: legacyRoot,
+    sidecarDataDir: sidecarRoot,
   });
-  assert.equal(sidecarExe, path.join('C:\\Sidecar\\obsidian-prism', 'dlc', 'wallpaper-scene-engine', 'bin', 'obsidian-prism-wgc-bridge.exe'));
+  assert.equal(sidecarExe, path.join(sidecarRoot, 'dlc', 'wallpaper-scene-engine', 'bin', 'obsidian-prism-wgc-bridge.exe'));
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-wgc-fallback-close-'));
   const steamRoot = path.join(tmp, 'workshop', '431960');
@@ -1544,7 +1546,7 @@ test('Live-QA 回归：resolveWgcBridgeExePath 优先 sidecarDataDir，且 rebin
     const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
     fs.writeFileSync(path.join(itemA, 'preview.jpg'), jpg);
     fs.writeFileSync(path.join(itemB, 'preview.jpg'), jpg);
-    assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32' }).ok, true);
+    assert.equal(installLocalEngineDlc('wallpaper-scene-engine', { baseDir: tmp, dlcDir, platform: 'win32', arch: 'x64' }).ok, true);
 
     const { createWallpaperService } = await import('../vendor/wallpaper/wallpaper-service.mjs');
     let activeBridge = null;
@@ -1554,6 +1556,7 @@ test('Live-QA 回归：resolveWgcBridgeExePath 优先 sidecarDataDir，且 rebin
       dlcDir,
       configPath: path.join(tmp, 'wallpaper.json'),
       platform: 'win32',
+      arch: 'x64',
       detectEnvironmentImpl: async () => ({
         ok: true, supported: true, weExe: 'C:\\WE\\wallpaper64.exe', ffmpegExe: 'C:\\ffmpeg\\ffmpeg.exe',
         preferredEncoder: 'libx264', wgcAvailable: true, wgcBridgeExe: path.join(dlcDir, 'wallpaper-scene-engine', 'bin', 'obsidian-prism-wgc-bridge.exe'),
@@ -1670,6 +1673,8 @@ test('Task B4: legacy manifest.json without integrity fails isSceneDlcInstalled,
     let activeChild = null;
     const trustedRunner = createWgcRunner({
       dlcDir,
+      platform: 'win32',
+      arch: 'x64',
       trustedEngineReleases,
       stopGraceMs: 10,
       openWaitMs: 0,
@@ -1939,6 +1944,8 @@ test('P1-6, P1-7 & P1-8: legacy 1.0.0 WGC omits --control-token/--bake-dir, bake
     const legacyUrls = [];
     const legacyRunner = createWgcRunner({
       dlcDir,
+      platform: 'win32',
+      arch: 'x64',
       trustedEngineReleases: { 'wallpaper-scene-engine': { files: { 'bin/obsidian-prism-wgc-bridge.exe': [legacyHash] } } },
       stopGraceMs: 10,
       openWaitMs: 0,

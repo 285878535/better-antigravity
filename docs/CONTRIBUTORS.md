@@ -61,6 +61,8 @@
 | **[@mrxYan6](https://github.com/mrxYan6)** | [PR #250](https://github.com/RMvdesi/obsidian-prism/pull/250) | 修复像素桌宠拖拽出窗口边界后因指针捕获丢失导致的卡死问题。<br>*Fixed desktop mascot drag deadlock when pointer capture leaves window bounds.* |
 | **[@beihuNF](https://github.com/beihuNF)** | [PR #259](https://github.com/RMvdesi/obsidian-prism/pull/259) | 修复 macOS Watcher `URLSession` 复用与 `autoreleasepool` 排空内存/句柄泄漏。<br>*Fixed macOS Watcher `URLSession` reuse and `autoreleasepool` drain leaks.* |
 | **[@Laz1do](https://github.com/Laz1do)** | [PR #285](https://github.com/RMvdesi/obsidian-prism/pull/285) · [#256](https://github.com/RMvdesi/obsidian-prism/issues/256) | 将 Home Studio 中已删除与已归档会话历史用量标签正名为「已归档与已删除 / Archived & Deleted」并补全 9 语提示说明。<br>*Clarified Home Studio historical usage labels as "Archived & Deleted" with exact cached-telemetry tooltips across all 9 locales.* |
+| **[@pan11123](https://github.com/pan11123)**（Pan Hongjie） | [PR #288](https://github.com/RMvdesi/obsidian-prism/pull/288) | 修复模型选择器底部「查看用量明细 / View Usage」在 300ms 悬停防抖期间被捕获/子元素事件打断导致无法打开的问题。<br>*Restored Model Selector "View Usage" hover-debounce completion and click triggering under capture listeners.* |
+| **[@whitenew1610-max](https://github.com/whitenew1610-max)**（Triis） | [PR #286](https://github.com/RMvdesi/obsidian-prism/pull/286) | 豁免 `.agy-overlay` 浮层内 `[role="switch"]` 原生开关及其 `.rounded-full` 免受按钮拉伸与胶囊徽章样式挤压。<br>*Exempted `[role="switch"]` native toggles and their `.rounded-full` descendants from `.agy-overlay` button sizing and pill-badge rules.* |
 
 ---
 

@@ -126,6 +126,8 @@ export function createWgcRunner(opts = {}) {
         pluginDir: opts.pluginDir,
         legacyDlcDir: opts.legacyDlcDir,
         trustedEngineReleases: opts.trustedEngineReleases,
+        platform: opts.platform,
+        arch: opts.arch,
       });
       if (!pkgRes?.ok) return { ok: false, supportsControlToken: false };
       assertNoSymlink(wgcExe);

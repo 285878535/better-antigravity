@@ -5,6 +5,35 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.0.9-beta.4] - 2026-12-04
+
+> **Pre-release Beta Train (`v1.0.9-beta.4`)**: Hotfix release following `v1.0.9-beta.3` that completely eliminates the model-selector outer-shell clipping regression ([#257](https://github.com/RMvdesi/obsidian-prism/issues/257)), integrates **2 community PRs** ([PR #288](https://github.com/RMvdesi/obsidian-prism/pull/288) & [PR #286](https://github.com/RMvdesi/obsidian-prism/pull/286)), fixes macOS `/var -> /private/var` symlink rejections across `net-guard.mjs` / `builders-studio.cjs`, and brings Windows / Ubuntu / macOS CI runs to full cross-platform green. **`v1.0.8` remains the active Stable release**; this pre-release does **not** ship an AGY Dock `.zip` package.
+>
+> **预发布 Beta 班车（`v1.0.9-beta.4`）**：紧跟 `v1.0.9-beta.3` 的高优热修版本。彻底根治模型选择器外层可视壳与内层滑块宽度冲突引发的向右破框回归（[#257](https://github.com/RMvdesi/obsidian-prism/issues/257)），合并 **2 项社区 PR**（[PR #288](https://github.com/RMvdesi/obsidian-prism/pull/288) 与 [PR #286](https://github.com/RMvdesi/obsidian-prism/pull/286)），修复 macOS `/var -> /private/var` 系统符号链接在 `net-guard.mjs` 与 `builders-studio.cjs` 导致的误拦截，并补齐 Windows / Ubuntu / macOS 三平台 CI 全绿兼容。**`v1.0.8` 仍为当前最新正式版**；Beta 预发布版不构建 AGY Dock 托管 `.zip` 包。
+
+### English Summary
+
+- **Fix Model Selector Outer-Shell Overflow & Tier-Switch Jitter ([#257](https://github.com/RMvdesi/obsidian-prism/issues/257))**: Resolves the conflict between the host `.agy-overlay.max-w-80` (`320px`) / `@layer utilities` `.!w-max` outer shell and the inner `478px` model-selector rule by locking `min-width === max-width === min(368px, calc(100vw - 24px)) !important` on the outer visible shell (`data-ces-panel-shell="1"`) while setting nested `[data-testid="model-selector-panel"].ces-ag-panel-enhanced` to `width: 100% !important`, achieving `0px` overflow and `0px` tier-switch jitter.
+- **Restore "View Usage" Trigger in Model Selector ([PR #288](https://github.com/RMvdesi/obsidian-prism/pull/288), thanks [@pan11123](https://github.com/pan11123))**: Prevents paired `mouseenter` / child `pointerenter` events from canceling the 300ms hover debounce on `View Usage`, emits the full `PointerEvent` + `MouseEvent` hover sequence, and flushes immediately on `pointerdown` without blocking propagation.
+- **Exempt `[role="switch"]` Toggles in `.agy-overlay` ([PR #286](https://github.com/RMvdesi/obsidian-prism/pull/286), thanks [@whitenew1610-max](https://github.com/whitenew1610-max))**: Adds `:not([role="switch"])` / `:not([role="switch"] .rounded-full)` exemptions to `.agy-overlay` button sizing and pill-badge rules in `style.css` so native overlay switches keep their original geometry (strictly `0 :has()` and 100% ASCII).
+- **Fix macOS `/var -> /private/var` System Symlink Guard (`net-guard.mjs` & `builders-studio.cjs`)**: Allows verified macOS root system symlinks (`/var -> /private/var`, `/tmp -> /private/tmp`, `/etc -> /private/etc`) during path containment and `readVerifiedPeriodic3d()` validation while still rejecting nested symlinks and hardlinks (`nlink > 1`), ensuring reliable macOS `.dmg` / DLC / config operation.
+- **Cross-Platform CI Parity & Test Stabilization**: Eliminates all 68 Node 22 `cancelledByParent` failures caused by `.unref()` on awaited short timers, forwards `platform`/`arch` through `createWgcRunner`, replaces hardcoded Windows fixture paths and string-pool-sensitive mock checks, and stabilizes runner timing checks.
+
+---
+
+### 中文更新摘要
+
+- **彻底根治模型选择器破框与切档抖动（[#257](https://github.com/RMvdesi/obsidian-prism/issues/257)）**：解决 `v1.0.9-beta.3` 中外层 `.agy-overlay.max-w-80`（`320px`）与 `@layer utilities` `.!w-max` 同内层 `478px` 规则冲突导致的滑块/对勾向右破框问题；改为同步标记外层可视壳（`data-ces-panel-shell="1"`）并施以 `368px`（窄屏自适应）数学夹逼、嵌套内层 `100%` 自适应对齐，实现四边 `0px` 穿框与全档位切换 `0px` 抖动。
+- **修复模型弹窗底部「查看用量明细 / View Usage」无法触发（[PR #288](https://github.com/RMvdesi/obsidian-prism/pull/288)，致谢 [@pan11123](https://github.com/pan11123)）**：修复 300ms 悬停防抖期间被配对 `mouseenter` 与子元素 `pointerenter` 打断的问题，补发完整指针+鼠标悬停序列并在按下时立即透传触发。
+- **豁免 `.agy-overlay` 浮层内 `[role="switch"]` 原生开关（[PR #286](https://github.com/RMvdesi/obsidian-prism/pull/286)，致谢 [@whitenew1610-max](https://github.com/whitenew1610-max)）**：在 `style.css` 浮层按钮尺寸与胶囊徽章规则中排除 `[role="switch"]` 及其子元素 `.rounded-full`，保持开关原生尺寸不受挤压。
+- **修复 macOS `/var -> /private/var` 系统符号链接误拦截（`net-guard.mjs` & `builders-studio.cjs`）**：在 `process.platform === 'darwin'` 下经 `realpathSync` 精确校验后仅放行系统根软链前缀并继续 100% 拦截任意子目录符号链接逃逸与硬链接，保障 macOS `.dmg` 与 DLC/配置读写链路稳定。
+- **三平台 CI 全绿兼容加固**：移除被 `await` 短定时器上的 `.unref()` 彻底消灭 Node 22 全部 68 处 `cancelledByParent`、修复 `createWgcRunner` 跨平台 `platform`/`arch` 透传与测试路径/池化兼容，并消除 Windows / Ubuntu / macOS CI 慢机计时抖动。
+
+### Acknowledgements / 社区致谢（Community Credits）
+
+- **Code Contributors (PRs)**: **[@pan11123](https://github.com/pan11123)** ([PR #288](https://github.com/RMvdesi/obsidian-prism/pull/288)) and **[@whitenew1610-max](https://github.com/whitenew1610-max)** ([PR #286](https://github.com/RMvdesi/obsidian-prism/pull/286)).
+- **Issue Reporters**: **[@zengas7](https://github.com/zengas7)** ([#257](https://github.com/RMvdesi/obsidian-prism/issues/257)).
+
 ## [1.0.9-beta.3] - 2026-12-04
 
 > **Pre-release Beta Train (`v1.0.9-beta.3`)**: Major architectural transition release introducing the unified right-hand **Prism Dock** (`Ch20`), promoted **Wallpaper Mode** (`Ch7`) with a strict **Official DLC Paradigm** and two installable/removable DLC packs, **Antigravity `v2.37.0` / `v2.38.0`** full visual & seasonal compatibility, **6 newly integrated on-demand channels (`Ch18`/`Ch19`/`Ch22`/`Ch23`/`Ch24` + lazy `mascotBond`)**, **300Hz Class-A runtime performance engineering**, **AI thought streaming & multi-profile channel hardening**, and **35 absorbed community PRs + 22 resolved issues**. **`v1.0.8` remains the active Stable release**; this pre-release does **not** ship an AGY Dock `.zip` package (stable releases only).
