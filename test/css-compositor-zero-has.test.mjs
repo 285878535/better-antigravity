@@ -557,15 +557,15 @@ test('6. style.css bottom-0 fade overlay mask rule excludes [data-testid="conver
   }
 });
 
-test('sidebar conversation rows unify padding-left:30px!important so pinned rows align with grouped rows and clear the left accent bar', () => {
+test('sidebar conversation rows use balanced padding-left:10px!important without double-indenting .pl-5 grouped rows and distinguish project vs conversation hierarchy', () => {
   const targetSel = 'html[data-ag-cs-style][data-ag-cs-sidebar="on"] [data-testid="conversation-row-sidebar"]';
   const flatRules = [...flatStyleCss.matchAll(/([^{}]+)\{([^{}]+)\}/g)];
   const baseRowRule = flatRules.find((m) => m[1].trim() === targetSel && m[2].includes('padding-block:4px!important'));
   assert.ok(baseRowRule, `flattened CSS must contain base sidebar row rule for ${targetSel}`);
   const decls = baseRowRule[2];
   assert.ok(
-    decls.includes('padding-left:30px!important'),
-    `base sidebar row rule must enforce padding-left:30px!important to align px-2 pinned rows with pl-[30px] normal rows: ${decls}`
+    decls.includes('padding-left:10px!important'),
+    `base sidebar row rule must use padding-left:10px!important so .pl-5 grouped rows align with project titles and clear the left accent bar without double-indenting: ${decls}`
   );
   assert.equal(
     /(?:^|;)padding(?:-right|-inline)?\s*:/.test(decls),
@@ -573,27 +573,38 @@ test('sidebar conversation rows unify padding-left:30px!important so pinned rows
     `base sidebar row rule must not use padding/padding-right/padding-inline shorthand that could clobber host pr-2 or trigger CSSOM bugs: ${decls}`
   );
 
-  // Compact sidebar mode must keep inheriting padding-left:30px without resetting horizontal padding
+  // Compact sidebar mode must keep inheriting padding-left:10px without resetting horizontal padding
   const compactSel = 'html[data-ag-cs-style][data-ag-cs-sidebar="on"][data-ag-cs-sidebar-compact="on"] [data-testid="conversation-row-sidebar"]';
   const compactRowRule = flatRules.find((m) => m[1].trim() === compactSel);
   assert.ok(compactRowRule, `flattened CSS must retain compact sidebar row rule for ${compactSel}`);
   assert.equal(
     /padding-left\s*:/.test(compactRowRule[2]),
     false,
-    `compact sidebar row rule must inherit padding-left:30px!important without overriding it: ${compactRowRule[2]}`
+    `compact sidebar row rule must inherit padding-left:10px!important without overriding it: ${compactRowRule[2]}`
   );
 
-  // Top sidebar nav buttons and project headers must NEVER receive padding-left:30px!important
-  const pl30Rules = flatRules.filter((m) => m[2].includes('padding-left:30px!important'));
-  assert.equal(pl30Rules.length, 1, `expected exactly 1 padding-left:30px!important rule, got ${pl30Rules.length}`);
-  assert.equal(pl30Rules[0][1].trim(), targetSel);
+  // Top sidebar nav buttons and project headers must NEVER receive padding-left:10px!important from the row rule
+  const pl10Rules = flatRules.filter((m) => m[2].includes('padding-left:10px!important'));
+  assert.ok(pl10Rules.some((m) => m[1].trim() === targetSel), `expected ${targetSel} to declare padding-left:10px!important`);
   for (const excluded of ['new-conversation-button', 'automations-button', 'project-header']) {
-    assert.equal(
-      pl30Rules[0][1].includes(excluded),
-      false,
-      `padding-left:30px!important must never target ${excluded}`
-    );
+    for (const rule of pl10Rules) {
+      assert.equal(
+        rule[1].includes(excluded),
+        false,
+        `padding-left:10px!important must never target ${excluded}: ${rule[1]}`
+      );
+    }
   }
+
+  // Project headers must carry stronger typographic weight than child conversation rows, and grouped rows must render a tree guide rail
+  const projSel = 'html[data-ag-cs-style][data-ag-cs-sidebar="on"] button[data-testid="project-header"]';
+  const projRule = flatRules.find((m) => m[1].trim() === projSel);
+  assert.ok(projRule, `flattened CSS must contain project header rule for ${projSel}`);
+  assert.ok(projRule[2].includes('font-size:13px!important') && projRule[2].includes('font-weight:600!important'), `project header must use 13px/600 weight: ${projRule[2]}`);
+  assert.ok(decls.includes('font-size:12.5px!important'), `conversation row must use subordinate 12.5px size: ${decls}`);
+  const railSel = 'html[data-ag-cs-style][data-ag-cs-sidebar="on"] [data-testid="conversation-list-sidebar"] [data-sidebar-row-id].pl-5::before';
+  const railRule = flatRules.find((m) => m[1].trim() === railSel);
+  assert.ok(railRule && railRule[2].includes('left:15px!important'), `grouped conversation rows must render vertical tree guide rail at left:15px`);
 });
 
 test('Wave P3-B: overview-panel frosted-glass GPU layer decoupling & Top expensive selector pruning (0 :has, 0 steps, 100% ASCII)', () => {

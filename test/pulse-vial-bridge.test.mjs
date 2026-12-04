@@ -945,7 +945,8 @@ test('v1.0.1 interactive slice hover, >=80% /compact button, 5h+weekly quota for
     assert.match(sr.querySelector('[data-ag-pulse-telemetry="1"]').textContent, /Tool Output/);
     segs[2].dispatchEvent({ type: 'pointerleave' });
     assert.equal(bridge.getDebugState().hoveredSlice, -1);
-    assert.match(sr.querySelector('[data-ag-pulse-telemetry="1"]').textContent, /TTFT/);
+    assert.match(sr.querySelector('[data-ag-pulse-telemetry="1"]').textContent, /System & Rules · Messages · Tool Output/);
+    assert.equal(sr.querySelector('.pv-ft'), null, 'Vial rail footer must not show redundant tok/s rate');
 
     // 4. Lower-half quota panel (#256): 100% true remaining solid bars (zero zebra hatch), health-tier badge (>35% ok, <=35% tight, <=15% low), sibling switcher, and pill Swarm tag
     const qtSec = sr.querySelector('[data-ag-pulse-quotas="1"]');

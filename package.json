@@ -1,6 +1,6 @@
 {
   "name": "better-antigravity",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "description": "Better Antigravity — Enhanced UI hierarchy, neutral inline code, and IDE-style top-bar Git branch switcher for Google Antigravity (built upon Obsidian Prism, GPL-3.0-only).",
   "license": "GPL-3.0-only",
   "author": "jiaxingxing (derivative of Obsidian Prism by RMvdesi)",

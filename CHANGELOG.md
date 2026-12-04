@@ -5,6 +5,16 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.0.13] - 2026-12-04
+
+### ✨ Improvements & Fixes / 体验优化与修复
+1. **Context Popover Redesign & Quota Priority / 底部上下文弹窗精简与额度优先布局**：
+   - Promoted the quota progress panel (`.pv-qt` with 5h / weekly bars, status badge, and Gemini/Claude switcher) directly below the context progress bar in `pulse-vial-bridge.js`, and refined the label spacing (`5h 窗口`).
+   - Removed duplicate `5h` / `weekly` quota rows, duplicate `#context-tokens` readout, and redundant vial-footer `tok/s` text while keeping a single clean `Throughput / TTFT` row in the bottom metadata section (`vendor/pulse-dashboard/inline-fallback.js` & `pulse-vial-bridge.js`).
+   - Replaced the default progress-bar sub-label with the 3-segment legend (`System & Rules · Messages · Tool Output`, switching to per-segment token estimates on hover) and tightened the vial card `min-height` from `284px` to `248px` to eliminate bottom whitespace.
+2. **Sidebar Conversation Hierarchy & Model Selector Icon Dedup / 侧边栏会话层级与模型图标去重**：
+   - Refined sidebar conversation row indentation (`padding-left: 10px`) with subtle vertical hierarchy guide lines for grouped `.pl-5` rows, and hid the native `model-selector-icon` when custom `.ag-cs-model-glyph` is mounted in `style.css`.
+
 ## [1.0.12] - 2026-12-04
 
 ### 🐛 Fixes / 缺陷修复

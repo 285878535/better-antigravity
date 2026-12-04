@@ -1871,3 +1871,12 @@ test('Scenario 12 (Issue #80 / v2.35.1 nested Orchestrator L3 inside L2): L2 nev
   assert.equal(l2Pos3.hasAttribute('data-ag-cs-model-submenu'), false);
   assert.equal(sharedL3.hasAttribute('data-ag-cs-orch-l3'), false);
 });
+
+test('style.css hides native model-selector-icon only when custom .ag-cs-model-glyph sibling is mounted', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  assert.ok(
+    css.includes('.ag-cs-model-glyph~[data-testid="model-selector-icon"],.ag-cs-model-glyph~img[data-icon]{display:none!important}'),
+    'style.css must suppress duplicate native model icon when .ag-cs-model-glyph is mounted'
+  );
+  assert.equal(css.includes(':has('), false, 'style.css must keep zero :has()');
+});
