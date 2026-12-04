@@ -58,7 +58,7 @@ function renderModules(ct,ctx){
     const db=(l,a,fn,cl,ex)=>bt(l,a,fn,cl,{'data-dlc-id':id,...ex});
     const repPay={packId:id,repair:true,...(id===WSE&&!p.url&&p.localBridgeSupported?{localBridge:true,forceLocalReceipt:true}:{forceRemote:true})};
     const mkInst=(lk,ex,bc)=>{
-      const go=()=>callB(ib,'dlc-install',ex||(id===WSE?{packId:id,localBridge:true}:{packId:id}),(r)=>okReload(r,s('dlcInstalledToast')),(e)=>showE(eS,e||{code:'dlc_download_failed'},go),pr);
+      const go=()=>callB(ib,'dlc-install',ex||(id===WSE&&!p.url&&p.localBridgeSupported?{packId:id,localBridge:true}:{packId:id}),(r)=>okReload(r,s('dlcInstalledToast')),(e)=>showE(eS,e||{code:'dlc_download_failed'},go),pr);
       const ib=db(t(lk),'dlc-install',go,bc||'dock-btn-primary',ex?.repair?{'data-dlc-repair':'1','data-testid':`prism-dlc-repair-${id}`}:null);
       return ib;
     };

@@ -4745,3 +4745,71 @@ test('Wallpaper tab preview card syncs real covers across builtin/local-image/lo
     dock.destroy();
   }
 });
+
+test('System Modules DLC install routes remote ZIP when url is present and falls back to localBridge only when url is absent', async () => {
+  const { DOCK_CATALOG_MODULES } = await import('../src/daemon/module-lifecycle-service.mjs');
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js', 'dock-i18n-latin.js', 'dock-i18n-v2-cjk.js', 'dock-i18n-v2-latin.js',
+    'dock-bridges.js', 'dock-store.js', 'dock-ui-kit.js', 'dock-tab-system-modules.js',
+  ]);
+  const bridges = sandbox.__agPrismDockBridges;
+  const sysMod = sandbox.__agPrismDockSystemModules;
+
+  const runInstallClick = async (wsePack) => {
+    const host = doc.createElement('div');
+    const state = { lang: 'zh-CN', activeSubtab: 'modules', config: { language: 'zh-CN', showDownloadableContent: true } };
+    const calls = [];
+    const ctx = {
+      doc, win: sandbox, lang: 'zh-CN', state,
+      uiKit: sandbox.__agPrismDockUiKit, bridges, store: sandbox.__agPrismDockStore,
+      el: bridges.createEl(doc), t: bridges.createTranslator(state, { doc, win: sandbox }),
+      toast: () => {}, showHumanError: () => {}, refresh: () => {},
+      patchConfig: () => Promise.resolve({ ok: true }),
+      callDock: async (action, payload) => {
+        calls.push({ action, payload });
+        if (action === 'modules-catalog') {
+          return {
+            ok: true,
+            modules: DOCK_CATALOG_MODULES.map((id) => ({
+              id, enabled: true,
+              group: ['wallpaper', 'mascot', 'ai'].includes(id) ? 'standalone' : 'embedded',
+              category: ['wallpaper', 'mascot', 'ai'].includes(id) ? 'visual' : 'tools',
+              impactLevel: 'light', tags: [], attachedDlcs: [],
+            })),
+          };
+        }
+        if (action === 'dlc-state') return { ok: true, installed: [], packs: [wsePack] };
+        return { ok: true };
+      },
+    };
+    sysMod.renderModules(host, ctx);
+    await new Promise((r) => setImmediate(r));
+    const btn = host.querySelector('[data-dlc-id="wallpaper-scene-engine"][data-dock-action="dlc-install"]');
+    assert.ok(btn, 'wallpaper-scene-engine install button must render');
+    btn.click();
+    await new Promise((r) => setImmediate(r));
+    return calls.find((c) => c.action === 'dlc-install');
+  };
+
+  const remoteCall = await runInstallClick({
+    id: 'wallpaper-scene-engine',
+    kind: 'engine-dlc',
+    parentModule: 'wallpaper',
+    version: '1.1.0',
+    installed: false,
+    localBridgeSupported: true,
+    url: 'https://github.com/RMvdesi/obsidian-prism/releases/download/v1.0.9-beta.3/wallpaper-scene-engine-v1.1.0.zip',
+  });
+  assert.deepEqual({ ...remoteCall?.payload }, { packId: 'wallpaper-scene-engine' });
+
+  const localCall = await runInstallClick({
+    id: 'wallpaper-scene-engine',
+    kind: 'engine-dlc',
+    parentModule: 'wallpaper',
+    version: '1.1.0',
+    installed: false,
+    localBridgeSupported: true,
+    url: '',
+  });
+  assert.deepEqual({ ...localCall?.payload }, { packId: 'wallpaper-scene-engine', localBridge: true });
+});
