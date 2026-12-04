@@ -140,6 +140,40 @@ export async function fetchBackendTrajectorySummaries(tel, client, usageCore, fo
       return hit.pack;
     }
   }
+  const sessions = typeof tel?._getSessions === 'function' ? tel._getSessions() : null;
+  let hasActiveBootOrHealSession = false;
+  if (
+    entry &&
+    !entry.session?.closed &&
+    (entry.sidebarHostVerified === false ||
+      entry._healing === true ||
+      entry._applyingChannels === true ||
+      Number(entry._coldBootUntilMs || 0) > now)
+  ) {
+    hasActiveBootOrHealSession = true;
+  } else if (sessions && typeof sessions.values === 'function') {
+    for (const s of sessions.values()) {
+      if (!s || s.session?.closed) continue;
+      if (
+        s.sidebarHostVerified === false ||
+        s._healing === true ||
+        s._applyingChannels === true ||
+        Number(s._coldBootUntilMs || 0) > now
+      ) {
+        hasActiveBootOrHealSession = true;
+        break;
+      }
+    }
+  }
+  if (!force && (ctx?.deferColdStart === true || hasActiveBootOrHealSession)) {
+    if (tel._backendSummariesCache instanceof Map) {
+      const staleHit = tel._backendSummariesCache.get(initialBucketKey);
+      if (staleHit && now - staleHit.at < 120000) {
+        return staleHit.pack;
+      }
+    }
+    return { list: [], byId: new Map(), rawMap: {}, deferred: true };
+  }
   try {
     const raw = await client.call('GetAllCascadeTrajectories', {});
     const mapOrList = raw?.trajectorySummaries || {};

@@ -5,9 +5,9 @@
     module.exports = api;
   }
   if (root) {
-    root.__agOctopathStageWebGL = api;
+    root.__agStarTavernStageWebGL = api;
     if (typeof window !== 'undefined' && window && window !== root) {
-      window.__agOctopathStageWebGL = api;
+      window.__agStarTavernStageWebGL = api;
     }
   }
 })(typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : this, function (root) {
@@ -1184,9 +1184,9 @@ void main() {
     let atlasBoundRef = null;
     const pendingImages = [];
 
-    // 无缝热插拔外部美术图集（globalThis.__agOctopathTavernAtlas）
+    // 无缝热插拔外部美术图集（globalThis.__agStarTavernAtlas）
     const tryBindExternalAtlas = () => {
-      const ext = (root && root.__agOctopathTavernAtlas) || (win && win.__agOctopathTavernAtlas) || null;
+      const ext = (root && root.__agStarTavernAtlas) || (win && win.__agStarTavernAtlas) || null;
       if (!ext || ext === atlasBoundRef || typeof Image !== 'function') return;
       atlasBoundRef = ext;
       const loadInto = (url, targetInfo, wrapRepeat, onReady) => {

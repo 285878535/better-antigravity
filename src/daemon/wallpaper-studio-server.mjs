@@ -34,7 +34,7 @@ export {
 const STUDIO_LOOPBACK_HOST = '127.0.0.1';
 const LOOPBACK_HOST_HEADER_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i;
 const ALLOWED_STUDIO_ORIGIN_RE = /^(?:https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?|vscode-file:\/\/[a-z0-9._-]+|app:\/\/[a-z0-9._-]+|plugin:\/\/[a-z0-9._-]+)$/i;
-const MEDIA_ROUTE_RE = /^\/api\/wallpaper\/(?:media\/(steam-thumb|steam-video|recent|local-thumb)\/([A-Za-z0-9_-]{1,64})|(steam-thumb|local-thumb)(?:\/([A-Za-z0-9_-]{1,64}))?)$/;
+const MEDIA_ROUTE_RE = /^\/api\/wallpaper\/(?:media\/(steam-thumb|steam-video|recent|local-thumb|slot-preview)\/([A-Za-z0-9_-]{1,64})|(steam-thumb|local-thumb)(?:\/([A-Za-z0-9_-]{1,64}))?)$/;
 const MAX_TRACKED_CLIENT_SESSIONS = 32;
 const MUTATION_SEQ_ACTIONS = new Set(['set-config', 'save-config', 'select-steam', 'select-recent', 'pick-media', 'clear-media', 'we-scene-switch-mode', 'we-scene-apply-baked']);
 const WE_SCENE_ALLOWED_ACTIONS = new Set([
@@ -654,6 +654,7 @@ export class WallpaperStudioServer {
         if (kind === 'steam-thumb' && typeof svc.serveSteamThumb === 'function') return svc.serveSteamThumb(req, res, mediaId, hdr);
         if (kind === 'steam-video' && typeof svc.serveSteamVideo === 'function') return svc.serveSteamVideo(req, res, mediaId, hdr);
         if (kind === 'recent' && typeof svc.serveRecentMedia === 'function') return svc.serveRecentMedia(req, res, mediaId, hdr);
+        if (kind === 'slot-preview' && typeof svc.serveSlotPreview === 'function') return svc.serveSlotPreview(req, res, mediaId, hdr);
         return json(404, { ok: false, error: 'media_handler_unavailable' }, headOnly);
       }
     }

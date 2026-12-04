@@ -546,6 +546,22 @@ export function createMediaStreamController(ctx) {
     streamVerifiedMedia(req, res, checked, extraHeaders);
   }
 
+  function serveSlotPreview(req, res, slotName, extraHeaders = {}) {
+    const raw = String(slotName || '').trim().toLowerCase();
+    if (raw !== 'dark' && raw !== 'light') return sendRouteError(res, 400, 'Invalid slot name', extraHeaders);
+    const src = typeof ctx.getSlotSource === 'function' ? ctx.getSlotSource(raw) : null;
+    if (!src || typeof src !== 'object') return sendRouteError(res, 404, 'Slot preview not found', extraHeaders);
+    if (src.kind === 'steam' && src.steamId) return serveSteamThumb(req, res, String(src.steamId), extraHeaders);
+    if (src.kind === 'local' && src.path) {
+      const checked = validateWallpaperMediaPath(src.path, ctx.validateOpts);
+      if (!checked.ok) {
+        return sendRouteError(res, checked.code === 'file-not-found' ? 404 : 403, checked.error || 'Invalid media', extraHeaders);
+      }
+      return streamVerifiedMedia(req, res, checked, extraHeaders);
+    }
+    return sendRouteError(res, 404, 'Slot preview not available', extraHeaders);
+  }
+
   function buildMediaUrl() {
     if (!ctx.isConfigEnabled() || !activeFile || !ctx.getActiveMedia() || !server || !serverPort || !token || rev <= 0) return '';
     return `http://127.0.0.1:${serverPort}/wallpaper/${token}/${rev}`;
@@ -598,5 +614,6 @@ export function createMediaStreamController(ctx) {
     serveSteamThumb,
     serveSteamVideo,
     serveRecentMedia,
+    serveSlotPreview,
   };
 }

@@ -202,6 +202,7 @@ export function createWallpaperService(opts = {}) {
     hasAnyExternalActiveMedia: hasExtMedia, getActiveMedia: () => activeMedia, getEffectiveSlotMedia: getEffMedia,
     setMediaError: (c) => { mediaError = c; }, getSteamCache: () => steamCache,
     getSteamAuthorizedRoot: () => config.steam?.authorizedRoot || '', getRecentList: () => config.library?.recent || [],
+    getSlotSource: (s) => config.slots?.[s === 'light' ? 'light' : 'dark']?.source || null,
   });
   const slotResolver = createSlotMediaResolver({
     validateOpts, renderedCacheDir, getConfig: () => config, getSteamCache: () => steamCache,
@@ -568,6 +569,6 @@ export function createWallpaperService(opts = {}) {
     getSlotMediaUrl: streamCtrl.getSlotMediaUrl,
     isEnabledSync, authorizeSteamRoot, scanSteamLibrary, weBridge, wgcRunner, reconcileActiveLiveScene, cleanupSceneDlc, suspendSceneDlc, revertSceneConfigOnDlcUninstall, dispose,
     detectSteamLibraries: () => detectSteamLibraries({ platform, execFileImpl, validateOpts, steamRegQueryImpl: opts.steamRegQueryImpl, steamRootsOverride: opts.steamRootsOverride }),
-    serveSteamThumb: streamCtrl.serveSteamThumb, serveSteamVideo: streamCtrl.serveSteamVideo, serveRecentMedia: streamCtrl.serveRecentMedia,
+    serveSteamThumb: streamCtrl.serveSteamThumb, serveSteamVideo: streamCtrl.serveSteamVideo, serveRecentMedia: streamCtrl.serveRecentMedia, serveSlotPreview: streamCtrl.serveSlotPreview,
   };
 }

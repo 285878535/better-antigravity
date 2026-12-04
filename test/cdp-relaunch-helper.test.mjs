@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -897,5 +897,65 @@ test('端到端纯 Node 脱离重启 Helper (cdp.js --run-relaunch-task) + src/p
       await mockCdp.close().catch(() => {});
     }
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 15, retryDelay: 50 });
+  }
+});
+
+test('host-relaunch invokes standalone cdp-port-probe.cjs (zero node -e probe) and probe script validates /json/version accurately', async () => {
+  const hostRelaunchSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'platform', 'host-relaunch.cjs'), 'utf8');
+  assert.equal(hostRelaunchSrc.includes("'-e'"), false, 'host-relaunch.cjs must not spawn inline node -e');
+  assert.equal(hostRelaunchSrc.includes('"-e"'), false, 'host-relaunch.cjs must not spawn inline node -e');
+  assert.ok(hostRelaunchSrc.includes('cdp-port-probe.cjs'), 'host-relaunch.cjs must reference standalone cdp-port-probe.cjs');
+
+  const probeCalls = [];
+  let server = null;
+  let closedPort = 0;
+  try {
+    server = http.createServer((req, res) => {
+      if (req.url === '/json/version') {
+        const addr = server.address();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          Browser: 'Antigravity/1.0',
+          webSocketDebuggerUrl: `ws://127.0.0.1:${addr.port}/devtools/browser/probe-test`,
+        }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const livePort = server.address().port;
+
+    const syncRes = cdp.probeLoopbackCdpVersionSync(livePort, {
+      execFileSyncFn: (exe, args) => {
+        probeCalls.push({ exe, args });
+        return '';
+      },
+    });
+    assert.equal(syncRes, true);
+    assert.equal(probeCalls.length, 1);
+    assert.ok(probeCalls[0].args[0].endsWith('cdp-port-probe.cjs'));
+    assert.equal(probeCalls[0].args.includes('-e'), false);
+
+    // Run real cdp-port-probe.cjs async so our in-process HTTP server stays responsive
+    const liveExitCode = await new Promise((resolve) => {
+      execFile(process.execPath, [probeCalls[0].args[0], String(livePort), '1000'], { windowsHide: true }, (err) => {
+        resolve(err ? (err.code || 1) : 0);
+      });
+    });
+    assert.equal(liveExitCode, 0, 'Live Antigravity CDP server must exit 0');
+
+    await new Promise((resolve) => server.close(resolve));
+    closedPort = livePort;
+    server = null;
+
+    const deadExitCode = await new Promise((resolve) => {
+      execFile(process.execPath, [probeCalls[0].args[0], String(closedPort), '500'], { windowsHide: true }, (err) => {
+        resolve(err ? (err.code || 1) : 0);
+      });
+    });
+    assert.notEqual(deadExitCode, 0, 'Closed loopback CDP port must exit non-zero');
+  } finally {
+    if (server) await new Promise((resolve) => server.close(resolve));
   }
 });

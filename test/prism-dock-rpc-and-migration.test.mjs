@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { createSettingsMiniDom } from './helpers/mini-dom.mjs';
 import { buildZip } from '../scripts/build-common.mjs';
@@ -22,6 +23,7 @@ import { attachStudioMetaToResult } from '../src/daemon/wallpaper-theme-rpc.mjs'
 import { WallpaperStudioServer, executeWallpaperRpc } from '../src/daemon/wallpaper-studio-server.mjs';
 import { createWallpaperService } from '../vendor/wallpaper/wallpaper-service.mjs';
 import { clearAiModuleApiKeys } from '../src/daemon/module-lifecycle-service.mjs';
+import { withDockHumanError } from '../src/daemon/prism-dock-actions.mjs';
 import { getResetPreferenceKeys } from '../src/daemon/prism-dock-reset.mjs';
 import { writeFileAtomicSync } from '../src/daemon/fs-atomic.mjs';
 
@@ -1892,4 +1894,78 @@ test('getResetPreferenceKeys dynamically matches non-sensitive CONFIG_SCHEMA/DEF
   assert.equal(onDisk.mascot, 'off');
   assert.equal(onDisk.hiddenDockTabs, 'wallpaper');
   assert.equal(onDisk.apiKey, undefined);
+});
+
+test('DLC 404/fetch failures map to dlc_download_failed with import-zip guide, WALLPAPER_REMOVE_EXPRESSION cleans DOM/adoptedStyleSheets, and dock DOMContentLoaded aborts after teardown', async (t) => {
+  for (const errCode of ['manifest_http_404', 'pack_http_404', 'manifest_fetch_failed', 'pack_fetch_failed']) {
+    const wrapped = withDockHumanError({ ok: false, code: errCode, error: errCode }, 'en', 'dlc-install');
+    assert.equal(wrapped.humanError.code, 'dlc_download_failed', `${errCode} must map to dlc_download_failed`);
+    assert.equal(wrapped.humanError.actionId, 'import-zip', `${errCode} must guide user to import-zip`);
+  }
+  const rateErr = withDockHumanError({ ok: false, code: 'manifest_http_429', error: 'HTTP 429' }, 'en', 'dlc-install');
+  assert.equal(rateErr.humanError.code, 'dlc_http_429');
+
+  const dir = makeTempDir('ag-prism-dlc-404-');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const rpcErrRes = await executePrismDockAction('dlc-install', {
+    packId: 'wallpaper-scene-engine',
+    forceRemote: true,
+  }, {
+    baseDir: dir,
+    configDir: dir,
+    dlcDir: path.join(dir, 'dlc'),
+    readConfig: () => ({ ...cdp.DEFAULT_CONFIG, language: 'en' }),
+    dlcManagerService: {
+      async installRemotePack() {
+        return { ok: false, code: 'manifest_http_404', error: 'manifest_http_404' };
+      },
+    },
+  });
+  assert.equal(rpcErrRes.ok, false);
+  assert.equal(rpcErrRes.humanError.code, 'dlc_download_failed');
+  assert.equal(rpcErrRes.humanError.actionId, 'import-zip');
+
+  // Verify WALLPAPER_REMOVE_EXPRESSION cleans split-curtain, data-ag-dock-open, body conv-scrim, and adoptedStyleSheets
+  const sbWp = createSettingsMiniDom();
+  const bodyProps = new Map();
+  sbWp.doc.body.style = {
+    setProperty(k, v) { bodyProps.set(k, String(v)); },
+    removeProperty(k) { bodyProps.delete(k); },
+    getPropertyValue(k) { return bodyProps.get(k) || ''; },
+  };
+  const winWp = { document: sbWp.doc, globalThis: null, window: null, self: null, top: null };
+  winWp.globalThis = winWp; winWp.window = winWp; winWp.self = winWp; winWp.top = winWp;
+  const curtain = sbWp.doc.createElement('div');
+  curtain.id = 'ag-prism-wp-split-curtain';
+  sbWp.doc.body.appendChild(curtain);
+  sbWp.doc.documentElement.setAttribute('data-ag-dock-open', '1');
+  sbWp.doc.body.style.setProperty('--ag-prism-wp-conv-scrim', 'rgba(0,0,0,0.4)');
+  sbWp.doc.adoptedStyleSheets = [{ __agWpSheet: true }, { id: 'host-keep' }];
+  vm.runInNewContext(cdp.WALLPAPER_REMOVE_EXPRESSION, winWp);
+  assert.equal(sbWp.doc.getElementById('ag-prism-wp-split-curtain'), null, '#ag-prism-wp-split-curtain must be removed');
+  assert.equal(sbWp.doc.documentElement.getAttribute('data-ag-dock-open'), null, 'data-ag-dock-open must be cleared');
+  assert.equal(sbWp.doc.body.style.getPropertyValue('--ag-prism-wp-conv-scrim'), '', '--ag-prism-wp-conv-scrim must be cleared');
+  assert.deepEqual([...sbWp.doc.adoptedStyleSheets], [{ id: 'host-keep' }], 'Only __agWpSheet entries should be pruned from adoptedStyleSheets');
+
+  // Verify prism-dock DOMContentLoaded stale generation guard after PRISM_DOCK_REMOVE_EXPRESSION
+  const sbDock = createSettingsMiniDom();
+  sbDock.doc.readyState = 'loading';
+  const docListeners = new Map();
+  sbDock.doc.addEventListener = (k, fn) => {
+    if (!docListeners.has(k)) docListeners.set(k, []);
+    docListeners.get(k).push(fn);
+  };
+  const winDock = {
+    document: sbDock.doc,
+    location: { href: 'http://127.0.0.1:9999/', protocol: 'http:' },
+    setTimeout, clearTimeout,
+  };
+  winDock.globalThis = winDock; winDock.window = winDock; winDock.self = winDock; winDock.top = winDock;
+  const dockExpr = cdp.buildPrismDockExpression(cdp.DEFAULT_CONFIG, { noDiskCache: true });
+  const dockRes = vm.runInNewContext(dockExpr, winDock);
+  assert.equal(dockRes?.status, 'deferred', 'Loading http loopback doc should defer mount until DOMContentLoaded');
+  assert.ok((docListeners.get('DOMContentLoaded') || []).length >= 1, 'Loading document should queue DOMContentLoaded callback');
+  vm.runInNewContext(cdp.PRISM_DOCK_REMOVE_EXPRESSION, winDock);
+  for (const fn of docListeners.get('DOMContentLoaded') || []) fn();
+  assert.equal(winDock.__agPrismDock, undefined, 'Stale DOMContentLoaded callback after PRISM_DOCK_REMOVE_EXPRESSION must abort cleanly');
 });

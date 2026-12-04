@@ -18,6 +18,9 @@ const {
   isAntigravityLinuxTarget,
   isMainAntigravityProcessSignature,
 } = require('./shortcut-flags.cjs');
+const { isAntigravityCdpVersionInfo } = require('./cdp-port-probe.cjs');
+
+const CDP_PORT_PROBE_SCRIPT = path.join(__dirname, 'cdp-port-probe.cjs');
 
 function isElectronHostBinaryPath(rawPath) {
   const s = String(rawPath || '').trim();
@@ -80,24 +83,6 @@ function readPortFromCustomOrDefaultFile(portFile = null) {
   return normalizeLoopbackPort(readPort()) || null;
 }
 
-function isAntigravityCdpVersionInfo(info, port) {
-  if (!info || typeof info !== 'object') return false;
-  const browserSig = `${String(info.Browser || '')} ${String(info['User-Agent'] || '')}`;
-  if (/\bEdg\//i.test(browserSig) && !/\bAntigravity\b/i.test(browserSig)) {
-    return false;
-  }
-  const wsUrl = typeof info.webSocketDebuggerUrl === 'string' ? info.webSocketDebuggerUrl.trim() : '';
-  if (!wsUrl) return false;
-  try {
-    const parsed = new URL(wsUrl);
-    const hostOk = parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]';
-    const portNum = parsed.port ? Number(parsed.port) : 80;
-    return parsed.protocol === 'ws:' && hostOk && portNum === port && parsed.pathname.startsWith('/devtools/browser/');
-  } catch {
-    return false;
-  }
-}
-
 async function probeLoopbackCdpVersionAsync(port, opts = {}) {
   const p = normalizeLoopbackPort(port);
   if (!p) return false;
@@ -127,34 +112,15 @@ function probeLoopbackCdpVersionSync(port, opts = {}) {
   if (typeof opts.probeCdpVersionSync === 'function') {
     return Boolean(opts.probeCdpVersionSync(p));
   }
+  if (!fs.existsSync(CDP_PORT_PROBE_SCRIPT)) return false;
   const timeoutMs = Math.max(200, Math.min(4000, Number(opts.timeoutMs) || 1000));
   const runtime = resolveWindowsDetachedNodeRuntime(opts);
+  const execSyncFn = typeof opts.execFileSyncFn === 'function' ? opts.execFileSyncFn : execFileSync;
   const env = { ...process.env };
   if (runtime.useElectronAsNode) env.ELECTRON_RUN_AS_NODE = '1';
   else delete env.ELECTRON_RUN_AS_NODE;
-  const probeCode = [
-    "const http = require('node:http');",
-    `const req = http.get({ host: '127.0.0.1', port: ${p}, path: '/json/version', timeout: ${timeoutMs} }, (res) => {`,
-    "  if (res.statusCode !== 200) { process.exit(1); }",
-    "  let body = '';",
-    "  res.setEncoding('utf8');",
-    "  res.on('data', (c) => { body += c; if (body.length > 65536) process.exit(1); });",
-    "  res.on('end', () => {",
-    "    try {",
-    "      const info = JSON.parse(body);",
-    "      const sig = String(info.Browser || '') + ' ' + String(info['User-Agent'] || '');",
-    "      if (/\\bEdg\\//i.test(sig) && !/\\bAntigravity\\b/i.test(sig)) process.exit(1);",
-    "      const u = new URL(String(info.webSocketDebuggerUrl || ''));",
-    `      const ok = u.protocol === 'ws:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]') && Number(u.port || 80) === ${p} && u.pathname.startsWith('/devtools/browser/');`,
-    "      process.exit(ok ? 0 : 1);",
-    "    } catch { process.exit(1); }",
-    "  });",
-    "});",
-    "req.on('timeout', () => { try { req.destroy(); } catch {} process.exit(1); });",
-    "req.on('error', () => process.exit(1));",
-  ].join(' ');
   try {
-    execFileSync(runtime.execPath, ['-e', probeCode], {
+    execSyncFn(runtime.execPath, [CDP_PORT_PROBE_SCRIPT, String(p), String(timeoutMs)], {
       env,
       windowsHide: true,
       timeout: timeoutMs + 1000,

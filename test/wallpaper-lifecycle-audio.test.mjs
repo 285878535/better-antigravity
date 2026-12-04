@@ -17,6 +17,8 @@ import { createWeBridgeService } from '../src/daemon/wallpaper-we-bridge.mjs';
 import { installLocalEngineDlc } from '../src/daemon/dlc-manager-service.mjs';
 import { clearWeConfigParseCache, readWeNativeOverrides } from '../src/daemon/wallpaper-we-props-store.mjs';
 import { createWallpaperService } from '../vendor/wallpaper/wallpaper-service.mjs';
+import { ChannelServiceManager } from '../src/daemon/channel-services.mjs';
+import { WallpaperStudioServer } from '../src/daemon/wallpaper-studio-server.mjs';
 
 function tempDir(prefix) {
   return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -490,6 +492,59 @@ test('cleanupAllSceneWindows closes unregistered live scene windows via resolveW
     assert.equal(commands.length, 1);
     assert.deepEqual(commands[0].args, ['-control', 'closeWallpaper', '-location', 'ObsidianPrismScene_Ghost99']);
   } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('ChannelServiceManager.syncOptionalServices stops WallpaperStudioServer (real ECONNREFUSED) when features.wallpaper=false or hiddenDockTabs includes wallpaper, and restarts on re-enable', async () => {
+  const root = tempDir('prism-wp-sync-disable-');
+  let disposed = 0;
+  let mgr = null;
+  try {
+    const studioSrv = new WallpaperStudioServer({
+      rootDir: path.resolve(import.meta.dirname, '..'),
+      studioWebPort: 0,
+      studioUiToken: 'test-wp-token',
+      executeWallpaperRpc: async () => ({ ok: true, config: { enabled: true } }),
+    });
+    mgr = new ChannelServiceManager({
+      rootDir: path.resolve(import.meta.dirname, '..'),
+      sidecarDataDir: root,
+      wallpaperStudioServer: studioSrv,
+      wallpaperService: { dispose: async () => { disposed += 1; } },
+    });
+    mgr.markStarted();
+    const startRes = await mgr.startWallpaperStudioServer();
+    assert.equal(startRes.started, true);
+    const firstPort = studioSrv.getPort();
+    assert.ok(firstPort > 0, 'WallpaperStudioServer should listen on ephemeral loopback port');
+    const liveRes = await fetch(`http://127.0.0.1:${firstPort}/api/wallpaper/state?token=test-wp-token`);
+    assert.equal(liveRes.status, 200);
+
+    await mgr.syncOptionalServices({ features: { wallpaper: false }, hiddenDockTabs: '', sidebarStudio: 'off', aiChannel: 'off' });
+    assert.equal(disposed, 1, 'disabling wallpaper must dispose _lazyWallpaperService');
+    assert.equal(studioSrv.getPort(), 0, 'disabling wallpaper must close WallpaperStudioServer');
+    assert.equal(mgr._wallpaperStopped, true);
+    await assert.rejects(
+      fetch(`http://127.0.0.1:${firstPort}/api/wallpaper/state?token=test-wp-token`),
+      (err) => err?.cause?.code === 'ECONNREFUSED' || err?.code === 'ECONNREFUSED'
+    );
+
+    await mgr.syncOptionalServices({ features: { wallpaper: true }, hiddenDockTabs: '', sidebarStudio: 'off', aiChannel: 'off' });
+    assert.equal(mgr._wallpaperStopped, false);
+    const restartedPort = studioSrv.getPort();
+    assert.ok(restartedPort > 0, 're-enabling wallpaper must restart WallpaperStudioServer');
+    const reLiveRes = await fetch(`http://127.0.0.1:${restartedPort}/api/wallpaper/state?token=test-wp-token`);
+    assert.equal(reLiveRes.status, 200);
+
+    await mgr.syncOptionalServices({ features: { wallpaper: true }, hiddenDockTabs: 'wallpaper', sidebarStudio: 'off', aiChannel: 'off' });
+    assert.equal(studioSrv.getPort(), 0, 'hiddenDockTabs=wallpaper must close WallpaperStudioServer');
+    await assert.rejects(
+      fetch(`http://127.0.0.1:${restartedPort}/api/wallpaper/state?token=test-wp-token`),
+      (err) => err?.cause?.code === 'ECONNREFUSED' || err?.code === 'ECONNREFUSED'
+    );
+  } finally {
+    await mgr?.disposeAll?.();
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

@@ -15,6 +15,7 @@ const dnaMod = require(path.join(WP_DIR, 'optics-dna.js'));
 const tokensMod = require(path.join(WP_DIR, 'optics-tokens.js'));
 const opticsCss = require(path.join(WP_DIR, 'optics-css.js'));
 const opticsStages = require(path.join(WP_DIR, 'optics-css-stages.js'));
+const opticsSurfaces = require(path.join(WP_DIR, 'optics-css-surfaces.js'));
 const opticsTheater = require(path.join(WP_DIR, 'optics-css-theater.js'));
 const micaMod = require(path.join(WP_DIR, 'mica-sampler.js'));
 const livingStageMod = require(path.join(WP_DIR, 'living-stage.js'));
@@ -491,4 +492,192 @@ test('Fix 4: fullscreen ripple is 100% disabled on Home, Conv, and Wallpaper The
     if (prevPerf === undefined) delete globalThis.performance; else globalThis.performance = prevPerf;
     if (prevGCS === undefined) delete globalThis.getComputedStyle; else globalThis.getComputedStyle = prevGCS;
   }
+});
+
+test('Scheme A unified deep obsidian frosted top chrome: excludes absolute left/right icon clusters from TOP_ROW/Mica, lifts sidebar sash clear to WP_4, and aligns HDR::before alpha with Row 1', () => {
+  const { WALLPAPER_CSS } = opticsCss;
+  const stageCss = opticsStages.STAGE_CSS_RULES.join('\n');
+  const surfCss = opticsSurfaces.SURFACE_CSS_RULES.join('\n');
+
+  // 1) TOP_ROW_CORE, WP_MICA_ALL, WP_ECO exclude .absolute floating clusters so top-left 5 icons & top-right [|] never get dead-black fills
+  assert.ok(stageCss.includes(':is(.agy-shell,.agy-inset-shell)>div.shrink-0.flex:not(.absolute)'), 'TOP_ROW_CORE & WP_MICA_ALL must exclude .absolute clusters');
+  assert.ok(stageCss.includes('div.shrink-0.flex.bg-sidebar:not(.absolute)'), 'TOP_ROW_CORE bg-sidebar fallback must exclude .absolute clusters');
+  assert.ok(stageCss.includes('div.shrink-0.flex:not(.absolute),[data-testid="title-menu-bar"]'), 'Eco rule must exclude .absolute clusters');
+
+  // 2) optics-css.js explicitly clears both left-0 and right-0 absolute icon clusters without adding any new [class*=] selector
+  assert.ok(WALLPAPER_CSS.includes('.agy-inset-shell>div.absolute.left-0,.agy-inset-shell>div.absolute.left-0>div,.agy-inset-shell>div.absolute.left-0>*'));
+  assert.equal(WALLPAPER_CSS.includes('.agy-inset-shell>div.absolute.left-0 [class*="shell-canvas"]'), false, 'Must not add new [class*=] selector for left-0 cluster');
+  assert.ok(WALLPAPER_CSS.includes('.agy-inset-shell>div.absolute.right-0,.agy-inset-shell>div.absolute.right-0>div,.agy-inset-shell>div.absolute.right-0>*'));
+  assert.ok(WALLPAPER_CSS.includes('background:transparent!important;background-image:none!important;backdrop-filter:none!important;box-shadow:none!important'));
+
+  // 3) Sidebar split sash clear lifted to WP_4 (beats style.css (0,5,2)) to remove vertical bright white seam
+  assert.ok(
+    stageCss.includes('html[data-ag-wp-live][data-ag-wp-live][data-ag-wp-live][data-ag-wp-live] :is([data-testid="sidebar-split"],[data-testid="aux-pane-split"])>div:nth-child(2):not([data-sash-handle]){background:transparent !important;opacity:0 !important;}'),
+    'Sidebar sash clear rule must live at WP_4 specificity to beat style.css'
+  );
+
+  // 4) Unified Row 1 -> Row 2 deep obsidian frosted glass alpha curve (eliminates washed-out milky-grey middle bar)
+  assert.ok(stageCss.includes('min(0.88,calc(var(--ag-wp-glass-top-a,0.68)*0.96))) 0,rgba(var(--ag-wp-glass-rgb,22,26,36),min(0.78,calc(var(--ag-wp-glass-top-a,0.68)*0.82))) 58%'));
+  assert.ok(surfCss.includes('min(0.88,calc(var(--ag-wp-glass-top-a,.68)*.96))) 0,rgba(var(--ag-sr),min(0.78,calc(var(--ag-wp-glass-top-a,.68)*.82))) 58%'));
+  const cssBytes = Buffer.byteLength(WALLPAPER_CSS, 'utf8');
+  assert.ok(cssBytes >= 85000 && cssBytes <= 94000, `WALLPAPER_CSS must stay within [85000, 94000] B budget (got ${cssBytes})`);
+
+  // 5) Runtime Mica sampler skips .absolute floating top-left & top-right clusters while still painting true Row 1
+  const { doc, mk } = makeMiniDom();
+  const realTopRow = mk('div', { class: 'shrink-0 flex' });
+  const absLeft = mk('div', { class: 'absolute left-0 top-0 flex items-center shrink-0 z-50' });
+  const absRight = mk('div', { class: 'absolute right-0 z-50 flex items-center shrink-0' });
+  const origQsa = doc.querySelectorAll.bind(doc);
+  doc.querySelectorAll = (sel) => {
+    if (String(sel).includes('.agy-shell>div.shrink-0.flex')) return [realTopRow];
+    if (String(sel).includes('.agy-inset-shell>div.shrink-0.flex')) return [absLeft, absRight];
+    return origQsa(sel);
+  };
+  const mica = micaMod.createMicaSamplerController({
+    win: { document: doc }, doc,
+    isDestroyed: () => false, isEnabled: () => true, isBrowserHoleActive: () => false,
+    getActiveSlot: () => ({}), getMediaEl: () => ({ paused: false }), getMediaTag: () => 'VIDEO',
+    getRenderMode: () => 'http', getIsLivePaused: () => false, isLiveSceneWorkerMica: () => false,
+    isPeekOrSplitActive: () => false, isReducedMotion: () => false, isEcoMode: () => false,
+    isStreamActive: () => false, getLastInputAt: () => ({ scrollAt: 0, keyAt: 0 }),
+    ensureScrollListener() {}, scheduleRvfcFrame() {}, cancelRvfcLoop() {},
+    isAmbilightActive: () => false, getRvfcHandle: () => 0, getRvfcVideoEl: () => null, clearTimer: () => null,
+  });
+  const frame = new Uint8ClampedArray(30 * 17 * 4);
+  for (let i = 0; i < frame.length; i += 4) { frame[i] = 240; frame[i + 1] = 180; frame[i + 2] = 210; frame[i + 3] = 255; }
+  assert.equal(mica.applyMicaRgba(frame, 30, 17), true);
+  assert.ok(realTopRow.style.getPropertyValue('--ag-wp-mica-top').startsWith('linear-gradient('), 'Real Row 1 must receive --ag-wp-mica-top');
+  assert.equal(absLeft.style.getPropertyValue('--ag-wp-mica-top'), '', 'Absolute top-left 5-icon cluster must NEVER receive --ag-wp-mica-top');
+  assert.equal(absRight.style.getPropertyValue('--ag-wp-mica-top'), '', 'Absolute top-right [|] cluster must NEVER receive --ag-wp-mica-top');
+  mica.stopMica(true);
+});
+
+test('Atomic cold-OFF -> first hot-ON enable: skips duplicate L1 teardown on hash stamp, preloads video frame 0, writes vars before html attr, and suppresses cobalt flash before real DNA', () => {
+  const clientMod = require(path.join(WP_DIR, 'wallpaper-client.js'));
+  const runtimeMod = require(path.join(WP_DIR, 'wallpaper-runtime.js'));
+  const { createSettingsMiniDom } = require('./helpers/mini-dom.mjs');
+
+  // 1) attachRuntimeModules stamps hash onto existing same-factory L1 without destroy/recreate thrash
+  const { doc: d1 } = createSettingsMiniDom();
+  const win1 = { document: d1, location: { href: 'http://127.0.0.1/' }, addEventListener() {}, removeEventListener() {}, dispatchEvent() {} };
+  const cli = clientMod.createWallpaperClient({ window: win1, document: d1 });
+  let mounts = 0, destroys = 0;
+  const fakeFactory = () => {
+    mounts += 1;
+    return {
+      applyConfig: () => ({ enabled: true, runtimeMounted: true }),
+      previewVisualVars() {}, handleCommand: () => ({ ok: true }), setLastError() {},
+      syncHoleAvoidance: () => false, syncVideoPlayback() {}, shouldPauseVideo: () => false,
+      setPeek: () => false, setSplit: () => false, attachProceduralEngine() {},
+      getEnvironmentTone: () => ({ active: true }),
+      getState: () => ({ enabled: true, runtimeMounted: true }),
+      getDebugState: () => ({ destroyed: false, runtimeMounted: true }),
+      destroy() { destroys += 1; },
+    };
+  };
+  // Simulates wallpaper-runtime.js auto-registering before builders-wallpaper stamps __prismRuntimeHash
+  assert.equal(cli.attachRuntimeModules(fakeFactory), true);
+  fakeFactory.__prismRuntimeHash = 'cold-hot-hash-1';
+  assert.equal(cli.attachRuntimeModules(fakeFactory), true);
+  assert.equal(mounts, 1, 'Same factory receiving initial hash stamp must not mount twice');
+  assert.equal(destroys, 0, 'Same factory receiving initial hash stamp must not destroy & recreate L1');
+  cli.destroy();
+
+  // 2) Cold-OFF -> first hot-ON video: preload="auto", CSS vars written BEFORE data-ag-prism-wallpaper="on",
+  //    cobalt brand flash suppressed while decoding frame 0, then revealed atomically with fresh event on loadeddata
+  const { doc: d2 } = createSettingsMiniDom();
+  const patchStyle = (el) => {
+    const map = new Map();
+    if (!el.style) el.style = {};
+    el.style.setProperty = (p, v) => { map.set(String(p), String(v)); el.style[p] = String(v); };
+    el.style.getPropertyValue = (p) => map.get(String(p)) || '';
+    el.style.removeProperty = (p) => { map.delete(String(p)); delete el.style[p]; };
+    return el;
+  };
+  const html = patchStyle(d2.documentElement);
+  patchStyle(d2.body);
+  const origCreate2 = d2.createElement.bind(d2);
+  d2.createElement = (tag) => patchStyle(origCreate2(tag));
+  const origSetAttr = html.setAttribute.bind(html);
+  let varsCssPresentWhenWallpaperOn = false;
+  html.setAttribute = (k, v) => {
+    if (k === 'data-ag-prism-wallpaper' && v === 'on') {
+      varsCssPresentWhenWallpaperOn = Boolean(d2.getElementById('ag-prism-wp-vars-css')?.textContent) && Boolean(html.style.getPropertyValue('--ag-wp-glass-top-a'));
+    }
+    return origSetAttr(k, v);
+  };
+  const varsEvents = [];
+  const win2 = {
+    document: d2, innerWidth: 1920, innerHeight: 1080,
+    location: { href: 'http://127.0.0.1/' },
+    addEventListener() {}, removeEventListener() {},
+    dispatchEvent(ev) { if (ev?.type === 'ag-prism-wp-vars-updated') varsEvents.push(ev.detail); },
+  };
+  const rt = runtimeMod.createWallpaperRuntime({
+    window: win2, document: d2,
+    bridge: { isOnline: () => false, call: async () => ({ ok: false }) },
+    normalizeWallpaperConfig: clientMod.normalizeWallpaperConfig,
+    initialState: clientMod.normalizeWallpaperConfig({ enabled: false }),
+  });
+
+  try {
+    rt.applyConfig({
+      enabled: true,
+      schemaVersion: 2,
+      adaptiveTint: true,
+      slots: { dark: { source: { kind: 'local', path: 'E:/Videos/pink-anime.mp4' }, mediaType: 'video', exposure: 0.4, blurPx: 0 } },
+      slotMediaUrls: { dark: 'http://127.0.0.1:52002/wallpaper/tok/1?slot=dark' },
+      slotMediaTypes: { dark: 'video' },
+    });
+
+    assert.equal(varsCssPresentWhenWallpaperOn, true, 'renderMedia must populate CSS vars & vars-style tag BEFORE stamping data-ag-prism-wallpaper="on"');
+    assert.equal(html.getAttribute('data-ag-prism-wallpaper'), 'on');
+    assert.equal(html.getAttribute('data-ag-wp-live'), 'dark');
+    assert.equal(html.getAttribute('data-ag-prism-wp-brand'), null, 'Cold-start external video waiting for frame 0 must suppress fallback cobalt brand flash');
+    const vid = d2.getElementById('ag-prism-wallpaper-root')?.querySelector?.('video');
+    assert.ok(vid, 'Video element must be mounted');
+    assert.equal(vid.getAttribute('preload'), 'auto', 'Active wallpaper video must use preload="auto" so frame 0 decodes immediately');
+    assert.equal(vid.style.opacity, '0', 'Undecoded cold video must stay hidden until frame 0 decodes');
+    assert.ok(varsEvents.length >= 1, 'Cold enable must emit fresh ag-prism-wp-vars-updated event');
+
+    // Frame 0 decodes -> reveals cleanly
+    vid.readyState = 2;
+    vid.dispatchEvent({ type: 'loadeddata' });
+    assert.equal(vid.style.opacity, '', 'Video must reveal cleanly once loadeddata fires');
+  } finally {
+    rt.destroy();
+  }
+
+  // 3) wallpaper-hud.js: closing/destroying HUD mid-drag unbinds all window pointer listeners (0 leak)
+  const hudMod = require(path.join(WP_DIR, 'wallpaper-hud.js'));
+  const { doc: d3 } = createSettingsMiniDom();
+  const winPtr = new Map();
+  const win3 = {
+    document: d3, innerWidth: 1280, innerHeight: 720,
+    addEventListener(ev, fn) { if (!winPtr.has(ev)) winPtr.set(ev, new Set()); winPtr.get(ev).add(fn); },
+    removeEventListener(ev, fn) { winPtr.get(ev)?.delete(fn); },
+  };
+  const hud = hudMod.createWallpaperHud({
+    window: win3, document: d3,
+    client: {
+      getState: () => ({ enabled: true, activeSlotKey: 'dark', slots: { dark: { stage: 'melt', directorMood: 'auto', exposure: 0.4, blurPx: 0 } } }),
+      subscribe: () => () => {},
+      previewVisualVars() {},
+      handleCommand: () => ({ ok: true }),
+    },
+    bridge: { isOnline: () => false },
+  });
+  hud.open();
+  const hudRoot = d3.getElementById(hudMod.HUD_ROOT_ID);
+  const dragBar = hudRoot?.querySelector?.('.hud-fresnel-pill');
+  assert.ok(dragBar, 'HUD drag pill bar must exist when open');
+  dragBar.dispatchEvent({ type: 'pointerdown', clientX: 900, clientY: 660, target: dragBar });
+  assert.equal(winPtr.get('pointermove')?.size || 0, 1, 'Drag start must bind window pointermove');
+  assert.equal(winPtr.get('pointerup')?.size || 0, 1, 'Drag start must bind window pointerup');
+  assert.equal(winPtr.get('pointercancel')?.size || 0, 1, 'Drag start must bind window pointercancel');
+  hud.close();
+  assert.equal(winPtr.get('pointermove')?.size || 0, 0, 'HUD close mid-drag must unbind window pointermove');
+  assert.equal(winPtr.get('pointerup')?.size || 0, 0, 'HUD close mid-drag must unbind window pointerup');
+  assert.equal(winPtr.get('pointercancel')?.size || 0, 0, 'HUD close mid-drag must unbind window pointercancel');
+  hud.destroy();
 });

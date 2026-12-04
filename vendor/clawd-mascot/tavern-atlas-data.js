@@ -31,8 +31,8 @@
     rug: {"x": 218, "y": 427, "w": 208, "h": 62, "anchorY": 0.5, "emissive": false}
     })
   });
-  if (typeof globalThis !== 'undefined') globalThis.__agOctopathTavernAtlas = ATLAS;
-  if (typeof window !== 'undefined') window.__agOctopathTavernAtlas = ATLAS;
-  if (root && typeof root === 'object') root.__agOctopathTavernAtlas = ATLAS;
+  if (typeof globalThis !== 'undefined') globalThis.__agStarTavernAtlas = ATLAS;
+  if (typeof window !== 'undefined') window.__agStarTavernAtlas = ATLAS;
+  if (root && typeof root === 'object') root.__agStarTavernAtlas = ATLAS;
   if (typeof module !== 'undefined' && module.exports) module.exports = ATLAS;
 })(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this));

@@ -294,7 +294,7 @@
           lockMuted();
           m.loop = m.playsInline = true;
           for (const a of ['muted', 'loop', 'playsinline']) m.setAttribute(a, '');
-          m.setAttribute('preload', 'metadata');
+          m.setAttribute('preload', 'auto');
           m.addEventListener?.('volumechange', () => { if (!m.muted || m.volume !== 0) lockMuted(); });
         } else {
           m.setAttribute('alt', ''); m.setAttribute('decoding', 'async');
@@ -358,7 +358,10 @@
       const f = isFn(fOrMod) ? fOrMod : (isFn(fOrMod?.createWallpaperRuntime) ? fOrMod.createWallpaperRuntime : null) || getFactory();
       if (!isFn(f)) return false;
       const h = String(fOrMod?.__prismRuntimeHash || f.__prismRuntimeHash || '');
-      if (l1 && f === l1Factory && (!h || h === l1Hash)) return true;
+      if (l1 && f === l1Factory) {
+        if (!h || h === l1Hash) return true;
+        if (!l1Hash) { l1Hash = h; return true; }
+      }
       const cfg = pendCfg || (l1 ? l1.getState?.() || state : state), prev = l1;
       let nL1 = null;
       try {

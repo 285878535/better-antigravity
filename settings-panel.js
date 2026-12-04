@@ -926,7 +926,7 @@
 
     const ensureWebglStage = () => {
       if (webglStage || webglBlocked || disposed) return webglStage;
-      const glEngine = G.__agOctopathStageWebGL || win?.__agOctopathStageWebGL;
+      const glEngine = G.__agStarTavernStageWebGL || win?.__agStarTavernStageWebGL;
       if (!glEngine || !isFn(glEngine.createStage)) return null;
       try {
         const inst = glEngine.createStage({

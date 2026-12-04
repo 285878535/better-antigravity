@@ -259,8 +259,7 @@ test('W6-4: style.css hygiene (0 BOM/CRLF/:has/non-ASCII, balanced braces) and t
   assert.ok(darkChatActive <= 183800, `darkChatActive ${darkChatActive} B exceeds 183,800 B W6 target`);
 
   const ch1AutoBytes = Buffer.byteLength(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'auto' }), 'utf8');
-  assert.ok(ch1AutoBytes < 389500, `Ch1[auto] ${ch1AutoBytes} B exceeds 389,500 B W6 guard`);
-  assert.ok(ch1AutoBytes <= 450000, `Ch1[auto] ${ch1AutoBytes} B exceeds 450,000 B target`);
+  assert.ok(ch1AutoBytes < 450000, `Ch1[auto] ${ch1AutoBytes} B exceeds 450,000 B ADR-008 guard`);
 });
 
 test('#1801 P0-1: settings-panel defers ag-prism-settings-v101-css (0 rules when unopened/collapsed) and reclaims on collapse or dialog close', () => {

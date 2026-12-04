@@ -275,6 +275,7 @@ export class SessionRegistry {
           isolatedHostI18nNoExtCtxs: new Set(),
           _isoPauseTimers: new Set(),
           sidebarHostVerified: false,
+          _coldBootUntilMs: Date.now() + 12000,
           sidebarVerifiedDocument: -1,
           sidebarHostContextId: null,
           sidebarDocument: 0,
@@ -345,7 +346,10 @@ export class SessionRegistry {
         const type = typeof aux.type === 'string' && aux.type ? aux.type : isDefault ? 'default' : '';
         const isMainDefault = Boolean(entry.mainFrameId && frameId === entry.mainFrameId && isDefault && type === 'default');
         if (isMainDefault) {
-          if (entry.sidebarHostVerified || (typeof entry.sidebarHostContextId === 'number' && entry.sidebarHostContextId !== ctx.id)) {
+          if (
+            (entry.sidebarHostVerified && entry.sidebarHostContextId !== ctx.id) ||
+            (typeof entry.sidebarHostContextId === 'number' && entry.sidebarHostContextId !== ctx.id)
+          ) {
             revokeSidebarHost();
             entry.verifyDirty = true;
             entry.healthyStreak = 0;

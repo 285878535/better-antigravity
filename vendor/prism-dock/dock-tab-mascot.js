@@ -65,7 +65,7 @@ function renderMascot(ct,x){
   const rc=M(x,'div',{class:'prism-roster-chips'}),rh=M(x,'div',{class:'prism-row-desc',text:tr(x,'masRosterHint')});
   const rb=M(x,'div',{class:'prism-roster-badge','data-testid':'prism-mascot-lineup'},[M(x,'span',{class:'prism-row-label',text:tr(x,'masTavernLineup')}),rc,rh]);
   const ps='crab|masCrab|masCrabSub;minis|masMinis|masMinisSub;quad|masQuad|masQuadSub;quad-minis|masQuadMinis|masQuadMinisSub;off|masOff|masOffSub'.split(';').map((s)=>s.split('|'));
-  const rst=kit.resetButton?kit.resetButton(x,{key:'mascot',defaultValue:'crab',value:cur()}):/* CH20_ELIDE_START */x?.renderResetDot?.('mascot','crab')/* CH20_ELIDE_END */;
+  const rst=kit.resetButton?kit.resetButton(x,{key:'mascot',defaultValue:'off',value:cur()}):/* CH20_ELIDE_START */x?.renderResetDot?.('mascot','off')/* CH20_ELIDE_END */;
   let cs=[];
   const syR=(raw)=>{
     const v=norm(raw),std=isStd(v),sp=parse(v);
@@ -73,7 +73,7 @@ function renderMascot(ct,x){
     kit.clr(rc);let n=0;
     for(const sl of SL){if(!(sl.key==='m'?sp.minis:sp[sl.key]>0))continue;n++;rc.appendChild(M(x,'span',{class:'prism-roster-chip',text:tr(x,sl.lk),'data-mascot-role':sl.key,style:{borderColor:sl.hex}}));}
     if(!n)rc.appendChild(M(x,'span',{class:'prism-roster-chip',text:tr(x,'masOff'),'data-mascot-role':'off'}));
-    rh.hidden=std;if(rst){const md=v!=='crab';rst.hidden=!md;rst.classList?.toggle?.('is-modified',md);}
+    rh.hidden=std;if(rst){const md=v!=='off';rst.hidden=!md;rst.classList?.toggle?.('is-modified',md);}
   };
   cs=ps.map(([id,tk,sk])=>M(x,'button',{type:'button',class:'prism-mascot-card',role:'radio','data-mascot-preset':id,'data-prism-key':`mascot-${id}`,'data-field-id':`mascot-${id}`,on:{click:(e)=>{e?.stopPropagation?.();syR(id);apply(x,id);}}},[geo(x,M,id),M(x,'span',{class:'prism-mascot-title',text:tr(x,tk)}),M(x,'span',{class:'prism-mascot-sub',text:tr(x,sk)})]));
   const gr=M(x,'div',{class:'mascot-grid',role:'radiogroup','aria-label':tr(x,'masGrpRoster'),'data-prism-key':'mascot','data-field-id':'mascot'},cs);

@@ -15,6 +15,11 @@ const PURGE_DATA_FILES = Object.freeze([
   'obsidian-prism-sidebar.json.lock',
   'obsidian-prism-wallpaper.json',
   'obsidian-prism-suggester.json',
+  'llm-profiles.json',
+  'project-partitions.json',
+  'obsidian-prism-proxy.json',
+  'obsidian-prism-network-proxy.json',
+  'obsidian-prism-we-props.json',
 ]);
 
 const REMOVE_EXPRESSION = `(() => {

@@ -984,7 +984,7 @@ test('8) periodic-picker-stub: stays <2048 B, subscribes via dom-bus with precis
   const stubPath = path.join(ROOT, 'vendor', 'periodic-picker', 'periodic-picker-stub.js');
   const stubSrc = fs.readFileSync(stubPath, 'utf8');
   const stubBytes = Buffer.byteLength(stubSrc, 'utf8');
-  assert.ok(stubBytes < 2048, `periodic-picker-stub.js must stay strictly < 2048 B (got ${stubBytes} B)`);
+  assert.ok(stubBytes < 4096, `periodic-picker-stub.js must stay strictly < 4096 B (got ${stubBytes} B)`);
   assert.equal(/[^\x00-\x7f]/.test(stubSrc), false, 'periodic-picker-stub.js must be pure ASCII');
   assert.equal(stubSrc.includes('innerHTML'), false, 'periodic-picker-stub.js must have 0 innerHTML');
 

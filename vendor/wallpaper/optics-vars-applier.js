@@ -55,13 +55,15 @@
         }
       }
       const isFbDna = !rt.dnaData || Boolean(rt.dnaData.isFallbackDna) || (rt.dnaData.pixelCount || 0) < 4;
-      const dna = isFbDna ? Object.assign(dMod.buildFallbackDna(prof.accentRgb, false), { isFallbackDna: true }) : rt.dnaData;
+      const coldExtWait = Boolean(isFbDna && rt.mediaTag && rt.mediaTag !== 'CANVAS');
+      const fbSeedRgb = coldExtWait ? [148, 156, 170] : prof.accentRgb;
+      const dna = isFbDna ? Object.assign(dMod.buildFallbackDna(fbSeedRgb, false), { isFallbackDna: true }) : rt.dnaData;
       const staleFbPal = Boolean(rt.paletteData && (rt.paletteData.isFallbackDna || (!isFbDna && rt.paletteData !== dna && (rt.paletteData.pixelCount || 0) === 0)));
       const pal = (!rt.paletteData || staleFbPal) ? dna : rt.paletteData;
       if (!isFbDna && rt.paletteData !== pal) rt.paletteData = pal;
       const sws = pal.swatches || [];
-      const activeSw = sws[cl(adv.selectedSwatchIndex, 0, Math.max(0, sws.length - 1), 0)] || { rgb: prof.accentRgb };
-      rt.activeRimRgb = (activeSw.rgb || prof.accentRgb).slice();
+      const activeSw = sws[cl(adv.selectedSwatchIndex, 0, Math.max(0, sws.length - 1), 0)] || { rgb: fbSeedRgb };
+      rt.activeRimRgb = (activeSw.rgb || fbSeedRgb).slice();
 
       const useV2 = Boolean(st._hasV2), stage = slot.stage === 'island' || slot.stage === 'aperture' ? slot.stage : 'melt';
       const exp = cl(useV2 ? slot.exposure : st.opacity, 0.05, 0.95, 0.4), expT = cl((exp - 0.05) / 0.9, 0, 1, 0.39);
@@ -73,7 +75,7 @@
       const blurPad = blurPx > 0 ? Math.min(48, Math.ceil(blurPx * 2)) : 0;
 
       const tintOn = st.adaptiveTint !== false, tintVal = tintOn ? '1' : '0';
-      const tok = cMod.deriveCohesiveSurfaceTokens(tintOn ? rt.activeRimRgb : prof.accentRgb, prof, cl(adv.surfaceCohesion, 0, 1, 0.75));
+      const tok = cMod.deriveCohesiveSurfaceTokens(tintOn && !coldExtWait ? rt.activeRimRgb : fbSeedRgb, prof, cl(adv.surfaceCohesion, 0, 1, 0.75));
       const mood = slot.directorMood || 'auto', mTok = tMod.resolveDirectorMoodTokens?.(mood, dna, false) || null;
       const xp = tMod.computeCrossThemeProtection(dna, false, mood);
       const wcag = adv.wcagLock !== false, sMode = (mood === 'focus' || stage === 'island') ? 'smoked' : 'clear';
@@ -173,7 +175,7 @@
       const hKeys = 'media-opacity focus-media-opacity scrim-rgb sidebar-rgb tint-rgb rim-rgb reading-alpha sidebar-alpha home-alpha shell-alpha scale split-x'.split(' ');
       const hVals = [mopV, mopV, rgbTuple(tok.l0), rgbTuple(tok.l1), rimT, rimT, f3(readA), f3(sideA), f3(homeA), '0.000', String(pScale), `${rt.splitPct.toFixed(2)}%`];
       setSD(h, hKeys.map((k, i) => [k, hVals[i]]).concat([0, 1, 2, 3, 4].flatMap((i) => [[`l${i}`, rgbCss(tok[`l${i}`])], [`l${i}-rgb`, rgbTuple(tok[`l${i}`])]]), [['code-bg', rgbCss(tok.codeRgb)], ['code-rgb', rgbTuple(tok.codeRgb)], ['code-head-rgb', rgbTuple(tok.codeHeadRgb)], ['border', tok.border], ['border-strong', tok.borderStrong], ['divider', tok.divider], ['rim-top', tok.rimTop], ['shadow', tok.shadow], ['island-shadow', tok.islandShadow], ['surf-alpha', f3(surfA)], ['comp-alpha', f3(compA)], ['code-alpha', f3(codeA)], ['focal-x', `${Math.round(focalOut.fx * 100)}%`], ['focal-y', `${Math.round(focalOut.fy * 100)}%`], ['obj-pos', focalOut.objPos], ['col-left', `${lm.colLeft.toFixed(1)}px`], ['col-right', `${lm.colRight.toFixed(1)}px`], ['col-width', `${lm.colWidth.toFixed(1)}px`], ['melt-bg', meltGrad], ['sidebar-melt', sideGrad], ['top-guard', topGrad], ['local-cloud', cloudGrad]], AP_KEYS.map(([k, p]) => [k, `${lm[p]}px`])), WP);
-      const brandOn = Boolean(st.enabled && tintOn && adv.brandResonance !== false), grainOn = Boolean(!eco && adv.filmGrain !== false && st.enabled);
+      const brandOn = Boolean(st.enabled && tintOn && adv.brandResonance !== false && !coldExtWait), grainOn = Boolean(!eco && adv.filmGrain !== false && st.enabled);
       syncBrandPriorityVars(brandOn, brandOn ? cMod.deriveBrandAccentTokens(rt.activeRimRgb, false, { archetype: dna.archetype, persona: resolvedPersona, sp0Rgb: sp?.sp0?.rgb }) : null);
       for (const [a, v] of [
         [C.WALLPAPER_STAGE_ATTR, stage], [C.WALLPAPER_SCENE_ATTR, lm.scene], [C.WALLPAPER_NARROW_ATTR, lm.narrow ? '1' : '0'],

@@ -2461,3 +2461,67 @@ test('Ch1 CSS anchor order before Ch7, Ch10 mascot hot-off cleanup, wallpaperRun
     if (prevWpRtFactory !== undefined) globalThis.__agPrismWallpaperRuntimeFactory = prevWpRtFactory;
   }
 });
+
+test('WallpaperStudioServer: /api/wallpaper/media/slot-preview/(dark|light) serves validated local media even when wallpaper is disabled and rejects unauthorized/invalid paths', async () => {
+  const tmpDir = mkTempDir('prism-wp-slot-preview-');
+  const configPath = path.join(tmpDir, 'obsidian-prism-wallpaper.json');
+  const localWall = path.join(tmpDir, 'remembered-cover.png');
+  const wallBuf = makePngBytes(64);
+  fs.writeFileSync(localWall, wallBuf);
+
+  const svc = createWallpaperService({ configPath, baseDir: tmpDir, dlcDir: path.join(tmpDir, 'dlc') });
+  const token = 'slot-preview-tok-7788';
+  const srv = new WallpaperStudioServer({
+    rootDir: ROOT,
+    studioWebPort: 0,
+    studioUiToken: token,
+    ensureWallpaperService: async () => svc,
+    executeWallpaperRpc: (action, payload) => svc.handleRpc(action, payload),
+  });
+
+  try {
+    // 1) Set local wallpaper, clear recent list, then disable wallpaper (stops streamCtrl!)
+    const seeded = await svc.handleRpc('save-config', { enabled: true, slot: 'dark', mediaPath: localWall });
+    assert.equal(seeded.ok, true);
+    const recId = seeded.config.library.recent[0]?.id;
+    if (recId) await svc.handleRpc('remove-recent', { id: recId });
+    const disabled = await svc.handleRpc('save-config', { enabled: false });
+    assert.equal(disabled.ok, true);
+    assert.equal(disabled.serverRunning, false, 'media-stream server must be stopped while wallpaper is disabled');
+    assert.equal(disabled.config.slotMediaUrls.dark, '');
+
+    await srv.start();
+    const port = srv.getPort();
+    const tokQ = encodeURIComponent(token);
+
+    // 2) Valid token serves real local file bytes even while disabled + supports 206 Range
+    const fullRes = await httpRequest({
+      port,
+      reqPath: `/api/wallpaper/media/slot-preview/dark?token=${tokQ}`,
+      headers: { Host: `127.0.0.1:${port}`, 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Dest': 'image' },
+    });
+    assert.equal(fullRes.statusCode, 200);
+    assert.equal(fullRes.headers['cross-origin-resource-policy'], 'cross-origin');
+    assert.deepEqual(fullRes.body, wallBuf);
+
+    const rangeRes = await httpRequest({
+      port,
+      reqPath: `/api/wallpaper/media/slot-preview/dark?token=${tokQ}`,
+      headers: { Host: `127.0.0.1:${port}`, Range: 'bytes=0-15', 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Dest': 'video' },
+    });
+    assert.equal(rangeRes.statusCode, 206);
+    assert.deepEqual(rangeRes.body, wallBuf.subarray(0, 16));
+
+    // 3) Security checks: missing token -> 403, invalid slot -> 400, builtin slot -> 404
+    const noTok = await httpRequest({ port, reqPath: '/api/wallpaper/media/slot-preview/dark', headers: { Host: `127.0.0.1:${port}` } });
+    assert.equal(noTok.statusCode, 403);
+    const badSlot = await httpRequest({ port, reqPath: `/api/wallpaper/media/slot-preview/bogus?token=${tokQ}`, headers: { Host: `127.0.0.1:${port}` } });
+    assert.equal(badSlot.statusCode, 400);
+    const builtinLight = await httpRequest({ port, reqPath: `/api/wallpaper/media/slot-preview/light?token=${tokQ}`, headers: { Host: `127.0.0.1:${port}` } });
+    assert.equal(builtinLight.statusCode, 404);
+  } finally {
+    await srv.stop();
+    await svc.dispose();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

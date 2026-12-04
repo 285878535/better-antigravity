@@ -1688,3 +1688,26 @@ test('ttlMinutes cache expiration: fresh entry hit keeps cachedAt, backdated ent
   assert.equal(expired, null, 'Entry older than ttlMinutes must return null');
   assert.equal(svc._memCache.has('k1'), false, 'Expired entry must be evicted from _memCache');
 });
+
+test('buildSuggesterExpression emits 0B no-op early-exit guard when features.ai=false or ai tab hidden', () => {
+  const disabledExpr = cdp.buildSuggesterExpression({
+    ...cdp.DEFAULT_CONFIG,
+    features: { ...(cdp.DEFAULT_CONFIG.features || {}), ai: false },
+  });
+  assert.ok(disabledExpr.length < 512, `Expected tiny no-op guard for features.ai=false, got ${disabledExpr.length}B`);
+  assert.equal(disabledExpr.includes('prompt-suggester'), false);
+
+  const hiddenExpr = cdp.buildSuggesterExpression({
+    ...cdp.DEFAULT_CONFIG,
+    features: { ...(cdp.DEFAULT_CONFIG.features || {}), ai: true },
+    hiddenDockTabs: ['ai'],
+  });
+  assert.ok(hiddenExpr.length < 512, `Expected tiny no-op guard when ai dock tab hidden, got ${hiddenExpr.length}B`);
+
+  const enabledExpr = cdp.buildSuggesterExpression({
+    ...cdp.DEFAULT_CONFIG,
+    features: { ...(cdp.DEFAULT_CONFIG.features || {}), ai: true },
+    hiddenDockTabs: [],
+  });
+  assert.ok(enabledExpr.length > 10000, 'Enabled prompt-suggester expression must include full runtime');
+});

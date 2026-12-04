@@ -24,11 +24,24 @@ function normalizeDocUrlWithoutHashOrTab(rawUrl) {
 
 const SPA_CONV_PATH_RE = /^\/(?:c\/[0-9a-f-]{8,}\/?)?$/i;
 
-function normalizeSwarmUrlKey(rawUrl) {
+export function normalizeSwarmUrlKey(rawUrl) {
   const s = String(rawUrl || '').trim();
   if (!s) return '';
   const hashIdx = s.indexOf('#');
-  return hashIdx >= 0 ? s.slice(0, hashIdx) : s;
+  const noHash = hashIdx >= 0 ? s.slice(0, hashIdx) : s;
+  try {
+    const u = new URL(noHash);
+    const params = [];
+    for (const [k, v] of u.searchParams.entries()) {
+      if (k.toLowerCase() === 'conversationid') continue;
+      params.push([k, v]);
+    }
+    params.sort((a, b) => (a[0] === b[0] ? (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0) : a[0] < b[0] ? -1 : 1));
+    const q = params.length ? `?${params.map(([k, v]) => `${k}=${v}`).join('&')}` : '';
+    return `${u.protocol.toLowerCase()}//${u.host.toLowerCase()}${u.pathname}${q}`;
+  } catch {
+    return noHash.replace(/([?&])conversationId=[^&#]*(&|$)/gi, (_, p1, p2) => (p1 === '?' && p2 ? '?' : p2 ? p1 : '')).replace(/[?&]$/, '');
+  }
 }
 
 /**

@@ -8055,7 +8055,7 @@ test('W6 PP-UX: (1) wallpaper/conv-aura stay alive under balanced pp-open & paus
 test('Stub SPA re-badge: auto-paints left-pinned [10Ne] on new trigger after SPA navigation without hover/click, throttles mutations, and cleans up 100% on full bundle load or destroy', () => {
   const stubPath = path.join(PERIODIC_PICKER_DIR, 'periodic-picker-stub.js');
   const stubBytes = fs.statSync(stubPath).size;
-  assert.ok(stubBytes < 2048, `periodic-picker-stub.js must stay strictly < 2048 B (got ${stubBytes} B)`);
+  assert.ok(stubBytes < 4096, `periodic-picker-stub.js must stay strictly < 4096 B (ADR-008, got ${stubBytes} B)`);
   const stubMod = require(stubPath);
 
   // 1) Mount on home view (no trigger initially), settle initial follow-up timer

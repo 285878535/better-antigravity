@@ -56,10 +56,10 @@
 2. **按需延迟通道优先**：新功能与重型交互能力优先设计为独立按需通道（`CHANNEL_REGISTRY` 注册的按需通道，或独立 Sidecar / DLC），而非塞入主入口 Channel 1。
 3. **开关关闭三零保障**：功能开关处于 `off` 时，必须保证 **0 编译开销、0 页面注入、0 运行期常驻内存**。
 4. **核心入口与按需通道独立字节预算（实测基线）**：
-   - **Channel 1 全语种（`auto` + 9 语：`zh-CN`/`zh-TW`/`en`/`ja`/`ko`/`es`/`fr`/`de`/`tr`）**：硬上限 `< 390,000 B`（W6 棘轮 `<= 389,200 B`，`crystal-prism-core.js` 已归位 Ch14，当前实测 `auto = 388,842 B`，9 语单包 `387,989–388,320 B`，含 `tr = 388,176 B`）；
-   - **`pulse-vial-bridge.js`**：硬上限 `< 31,000 B`（当前实测 `30,941 B`）；
-   - **增量 `configRefresh` 表达式**（不含语言包切换）：硬上限 `< 4,096 B`（当前实测 `3,740 B`）；
-   - **24 条按需通道实测 / 预算对照**：`omni` `77,786 / 81,920 B`、`sidebar` `145,087 / 147,456 B`、`hostI18n` `312,704 B`（`tr` `305,792 B`）`/ 573,440 B`、`swarmI18n` `34,790 B`（`tr` `35,632 B`）`/ 49,152 B`、`thought` `157,976 / 163,840 B`、`inlineDiff` `55,633 / 57,344 B`、`wallpaper` `60,067 / 65,536 B`、`periodicPicker` `165,807 B`（2D 默认）`/ 839,680 B`、`settings` `239,428 / 512,000 B`、`mascot` `129,085 / 131,072 B`、`mascotBond` `49,182 / 65,536 B`、`suggester` `60,968 / 73,728 B`、`homeStudio` `57,327 / 57,344 B`、`telemetry` `130,652 / 131,072 B`、`effortSlider` `122,004 / 131,072 B`（`128 KiB`，已含归位的 `crystal-prism-core.js`）、`workbenchEnhancer` `56,530 / 57,344 B`、`contextMenu` `25,616 / 28,672 B`、`projectPartitions` `59,199 / 65,536 B`、`sidePanelVtabs` `92,496 / 114,688 B`、`customAssets` `46,387 / 49,152 B`、`prismDock` `255,887 / 262,144 B`、`visualAccents` `30,654 / 40,960 B`、`promptEnhancer` `50,543 / 65,536 B`、`contextGuard` `48,131 / 65,536 B`；
+   - **Channel 1 全语种（`auto` + 9 语：`zh-CN`/`zh-TW`/`en`/`ja`/`ko`/`es`/`fr`/`de`/`tr`）**：硬上限 `< 450,000 B`（依 [`ADR-008`](../docs/adr/ADR-008-budget-headroom-and-anti-obfuscation.md) 放宽反可读性压缩余量）；
+   - **`pulse-vial-bridge.js`**：硬上限 `< 36,864 B`；
+   - **增量 `configRefresh` 表达式**（不含语言包切换）：硬上限 `< 6,144 B`；
+   - **24 条按需通道独立预算对照（含 `ADR-008` 放宽上限）**：`omni` `<= 81,920 B`、`sidebar` `<= 147,456 B`、`hostI18n` `<= 573,440 B`、`swarmI18n` `<= 49,152 B`、`thought` `<= 163,840 B`、`inlineDiff` `<= 57,344 B`、`wallpaper` `<= 65,536 B`、`periodicPicker` `<= 839,680 B`、`settings` `<= 512,000 B`、`mascot` `<= 147,456 B`（144 KB）、`mascotBond` `<= 65,536 B`、`suggester` `<= 73,728 B`、`homeStudio` `<= 73,728 B`（72 KB）、`telemetry` `<= 147,456 B`（144 KB）、`effortSlider` `<= 147,456 B`（144 KB，已含归位的 `crystal-prism-core.js`）、`workbenchEnhancer` `<= 73,728 B`（72 KB）、`contextMenu` `<= 28,672 B`、`projectPartitions` `<= 65,536 B`、`sidePanelVtabs` `<= 114,688 B`、`customAssets` `<= 49,152 B`、`prismDock` `<= 294,912 B`（288 KB）、`visualAccents` `<= 40,960 B`、`promptEnhancer` `<= 65,536 B`、`contextGuard` `<= 65,536 B`；
    - 任何涉及 Channel 1 的变更须保持字节中性或同步无损瘦身。
 
 ---
@@ -169,7 +169,7 @@ obsidian-prism/
 | --- | --- | --- |
 | [`repo-hygiene.test.mjs`](../test/gates/repo-hygiene.test.mjs) | ② ⑩ | 目录规范、根目录白名单棘轮、`AGENTS.md`/宪法/ADR 相对链接有效、测试命名棘轮 |
 | [`architecture-fitness.test.mjs`](../test/gates/architecture-fitness.test.mjs) | ① ② ⑥ | 0 外部依赖、0 循环依赖（含 Worker 边）、`L0→L4` 与 `src/` 四级内部单向分层、`src/` 扩展名统一与 Node 22.0 CJS 兼容、文件行数/体积棘轮、CSS 变量/卫生棘轮、运行期 0 `innerHTML`、0 原型 Mixin、唯一通道 SSOT、`config.example.json` 100% 对齐 `schema.cjs` |
-| [`bundle-budget.test.mjs`](../test/gates/bundle-budget.test.mjs) | ④ ⑩ | Ch1 (`auto` + 9 语) `< 390,000 B`（W6 棘轮 `<= 389,200 B`，实测 `387,989–388,842 B`）、24 条按需通道分通道预算（含 `tr` 语种包与 `Ch17–Ch24` 新通道）及关闭态 `0 B`、`pulse-vial-bridge.js < 31,000 B`、`configRefresh < 4,096 B`、全仓 0 BOM / 0 CRLF |
+| [`bundle-budget.test.mjs`](../test/gates/bundle-budget.test.mjs) | ④ ⑩ | Ch1 (`auto` + 9 语) `< 450,000 B`（对齐 `ADR-008`）、24 条按需通道分通道预算（含 `tr` 语种包与 `Ch17–Ch24` 新通道）及关闭态 `0 B`、`pulse-vial-bridge.js < 36,864 B`、`configRefresh < 6,144 B`、全仓 0 BOM / 0 CRLF |
 | [`security-redteam.test.mjs`](../test/gates/security-redteam.test.mjs) | ⑦ | 全仓严苛 CDP Domain 白名单（仅 `Page.*`/`Runtime.*`/`Target.*`/`Browser.close`，探针仅放行只读 `Performance`）、宿主 `.db` 物理绝缘、全仓 AV 红线 0 债（含变量名无关 `-e` 防护）、本地 HTTP 强制 `127.0.0.1` 绑定、PE 元数据与 SignPath 双步钩子 |
 | [`i18n-and-version-sync.test.mjs`](../test/gates/i18n-and-version-sync.test.mjs) | ③ ⑨ | 9 语种（`+tr`）完整度 + 非 CJK 0 汉字 + 0 `yue` 独立词典、0 禁用词（覆盖文档/UI 运行时/全量 `src/`）、`bump-version.mjs` 全部 41 处静态版本锚点与 `CHANGELOG.md` 卫生校验 |
 | [`performance-fitness.test.mjs`](../test/gates/performance-fitness.test.mjs) | ⑥ | 首页/对话 WebGL2 原地 resize 与 0fps 休眠、`ripple-worker` 1×1 探针缓存与零泄漏释放、`vial-core` 零 `drawImage`、`crystal-prism-core` MSAA/DPR 上限、R2 V8 IC / 0 `preserveDrawingBuffer` / 暗色 CSS 与 stub 预算硬红线 |

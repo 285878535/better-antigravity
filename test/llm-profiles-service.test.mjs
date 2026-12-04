@@ -1596,11 +1596,11 @@ test('Remote plain HTTP requires explicit allowInsecureHttp opt-in while SSRF, p
   assert.equal(fetchCalledOnSsrf, false);
 });
 
-test('Legacy persisted non-loopback http profiles auto-migrate allowInsecureHttp while explicit false stays denied', async (t) => {
+test('Legacy persisted non-loopback http profiles default allowInsecureHttp to false unless explicitly opted in', async (t) => {
   const dir = mkTmp('prism-llm-legacy-http-');
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  // 1) Existing llm-profiles.json on disk without allowInsecureHttp field
+  // 1) Existing llm-profiles.json on disk: omitted allowInsecureHttp stays false; explicit true is preserved
   const storePath = path.join(dir, DEFAULT_LLM_PROFILES_FILENAME);
   fs.writeFileSync(storePath, JSON.stringify({
     version: 1,
@@ -1614,6 +1614,19 @@ test('Legacy persisted non-loopback http profiles auto-migrate allowInsecureHttp
         defaultModel: 'old-relay-model',
         timeoutMs: 12000,
         useProxy: true,
+        enabled: true,
+        legacyOrigin: 'thought',
+      },
+      {
+        id: 'legacy-opted-in',
+        name: 'Legacy Opted In',
+        protocol: 'openai-compat',
+        baseUrl: 'http://216.36.109.246/v1',
+        apiKey: 'sk-legacy-opted-in-6666',
+        defaultModel: 'old-relay-model',
+        timeoutMs: 12000,
+        useProxy: true,
+        allowInsecureHttp: true,
         enabled: true,
         legacyOrigin: 'thought',
       },
@@ -1644,16 +1657,22 @@ test('Legacy persisted non-loopback http profiles auto-migrate allowInsecureHttp
   });
 
   const state = svc.getSanitizedState();
-  const migrated = state.profiles.find((p) => p.id === 'legacy-relay');
+  const migratedOmitted = state.profiles.find((p) => p.id === 'legacy-relay');
+  const migratedOptedIn = state.profiles.find((p) => p.id === 'legacy-opted-in');
   const explicitFalse = state.profiles.find((p) => p.id === 'explicit-denied');
-  assert.equal(migrated.allowInsecureHttp, true);
+  assert.equal(migratedOmitted.allowInsecureHttp, false);
+  assert.equal(migratedOptedIn.allowInsecureHttp, true);
   assert.equal(explicitFalse.allowInsecureHttp, false);
 
-  const fetched = await svc.fetchModels('legacy-relay');
+  const blockedOmitted = await svc.fetchModels('legacy-relay');
+  assert.equal(blockedOmitted.ok, false);
+  assert.equal(blockedOmitted.reason, 'http_requires_opt_in');
+
+  const fetched = await svc.fetchModels('legacy-opted-in');
   assert.equal(fetched.ok, true, fetched.error);
   assert.deepEqual(fetched.models, ['new-relay-model']);
 
-  const edited = svc.saveProfile({ id: 'legacy-relay', defaultModel: 'new-relay-model' });
+  const edited = svc.saveProfile({ id: 'legacy-opted-in', defaultModel: 'new-relay-model' });
   assert.equal(edited.ok, true);
   assert.equal(edited.profile.allowInsecureHttp, true);
   assert.equal(edited.profile.defaultModel, 'new-relay-model');
@@ -1662,7 +1681,7 @@ test('Legacy persisted non-loopback http profiles auto-migrate allowInsecureHttp
   assert.equal(deniedFetch.ok, false);
   assert.equal(deniedFetch.reason, 'http_requires_opt_in');
 
-  // 2) Migrating directly from legacy obsidian-prism-thought.json with remote http:// sets allowInsecureHttp: true
+  // 2) Migrating directly from legacy obsidian-prism-thought.json with remote http:// defaults allowInsecureHttp to false unless explicitly true
   const legacyDir = mkTmp('prism-llm-legacy-thought-http-');
   t.after(() => fs.rmSync(legacyDir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(legacyDir, LEGACY_THOUGHT_FILENAME), JSON.stringify({
@@ -1670,11 +1689,14 @@ test('Legacy persisted non-loopback http profiles auto-migrate allowInsecureHttp
     activeProfileId: 't-http',
     profiles: [
       { id: 't-http', name: 'Thought HTTP', baseUrl: 'http://216.36.109.246/v1', apiKey: 'sk-thought-http-999', model: 'm-http' },
+      { id: 't-http-opt', name: 'Thought HTTP Opt', baseUrl: 'http://216.36.109.246/v1', apiKey: 'sk-thought-opt-999', model: 'm-http-opt', allowInsecureHttp: true },
     ],
   }, null, 2), 'utf8');
   const svcLegacy = createLlmProfilesService({ configDir: legacyDir });
   const imported = svcLegacy.getSanitizedState();
-  assert.equal(imported.profiles[0].allowInsecureHttp, true);
+  assert.equal(imported.profiles.find((p) => p.id === 't-http')?.allowInsecureHttp, false);
+  assert.equal(imported.profiles.find((p) => p.id === 't-http-opt')?.allowInsecureHttp, true);
+  assert.equal((await svcLegacy.fetchModels('t-http')).reason, 'http_requires_opt_in');
 
   // 3) P1-2: Non-legacy profile in llm-profiles.json omitting allowInsecureHttp keeps false and is blocked on fetch/test
   const nonLegacyDir = mkTmp('prism-llm-nonlegacy-http-');

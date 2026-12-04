@@ -2409,11 +2409,11 @@ test('Octopath HD-2D 16:9 Mascot Casting Stage sub-panel: Ch9 fallback when masc
   const prevDoc = globalThis.document;
   const prevArt = globalThis.__agPrismMascotArt;
   const prevRig = globalThis.__agDualMascotRig;
-  const prevGl = globalThis.__agOctopathStageWebGL;
+  const prevGl = globalThis.__agStarTavernStageWebGL;
   delete globalThis.__agPrismMascotArt;
   delete globalThis.__agDualMascotRig;
   // Mount WebGL2 engine module into globalThis to verify strict Mock 2D Canvas rejection -> graceful 2.5D fallback
-  globalThis.__agOctopathStageWebGL = require('../vendor/clawd-mascot/octopath-stage-webgl.js');
+  globalThis.__agStarTavernStageWebGL = require('../vendor/clawd-mascot/octopath-stage-webgl.js');
   globalThis.document = doc;
   try {
     sp.mountOrSyncSettingsSection({
@@ -2568,8 +2568,8 @@ test('Octopath HD-2D 16:9 Mascot Casting Stage sub-panel: Ch9 fallback when masc
     else globalThis.__agPrismMascotArt = prevArt;
     if (prevRig === undefined) delete globalThis.__agDualMascotRig;
     else globalThis.__agDualMascotRig = prevRig;
-    if (prevGl === undefined) delete globalThis.__agOctopathStageWebGL;
-    else globalThis.__agOctopathStageWebGL = prevGl;
+    if (prevGl === undefined) delete globalThis.__agStarTavernStageWebGL;
+    else globalThis.__agStarTavernStageWebGL = prevGl;
     if (prevDoc === undefined) delete globalThis.document;
     else globalThis.document = prevDoc;
   }
@@ -2733,11 +2733,11 @@ test('Octopath WebGL2 HD-2D engine: 4-FBO MRT pipeline, GL_NEAREST pixel filteri
   const path = require('node:path');
   const atlasFile = path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), 'vendor', 'clawd-mascot', 'tavern-atlas-data.js');
   if (fs.existsSync(atlasFile)) {
-    const prevAtlas = globalThis.__agOctopathTavernAtlas;
+    const prevAtlas = globalThis.__agStarTavernAtlas;
     const prevImg = globalThis.Image;
     try {
       const atlas = require(atlasFile);
-      globalThis.__agOctopathTavernAtlas = atlas;
+      globalThis.__agStarTavernAtlas = atlas;
       globalThis.Image = class MockImage {
         set src(val) {
           this._src = val;
@@ -2750,8 +2750,8 @@ test('Octopath WebGL2 HD-2D engine: 4-FBO MRT pipeline, GL_NEAREST pixel filteri
       assert.equal(okAtlas, true);
       assert.deepEqual(inst.getStats().atlasLoaded, { wall: true, floor: true, props: true }, 'External tavern-atlas-data.js must hot-swap all 3 textures');
     } finally {
-      if (prevAtlas === undefined) delete globalThis.__agOctopathTavernAtlas;
-      else globalThis.__agOctopathTavernAtlas = prevAtlas;
+      if (prevAtlas === undefined) delete globalThis.__agStarTavernAtlas;
+      else globalThis.__agStarTavernAtlas = prevAtlas;
       if (prevImg === undefined) delete globalThis.Image;
       else globalThis.Image = prevImg;
     }
@@ -2768,8 +2768,9 @@ test('Octopath WebGL2 HD-2D engine: 4-FBO MRT pipeline, GL_NEAREST pixel filteri
 
   // Channel 9 expression embeds WebGL2 stage module and SETTINGS_REMOVE_EXPRESSION cleans globals
   const ch9Expr = cdp.buildSettingsChannelExpression();
-  assert.ok(ch9Expr.includes('__agOctopathStageWebGL'), 'Channel 9 must bundle octopath-stage-webgl.js');
-  assert.ok(cdp.SETTINGS_REMOVE_EXPRESSION.includes('__agOctopathStageWebGL'), 'SETTINGS_REMOVE_EXPRESSION must clean WebGL global');
+  assert.ok(ch9Expr.includes('__agStarTavernStageWebGL'), 'Channel 9 must bundle stage WebGL module');
+  assert.ok(!ch9Expr.includes('__agOctopathStageWebGL'), 'Channel 9 must not emit legacy symbol');
+  assert.ok(cdp.SETTINGS_REMOVE_EXPRESSION.includes('__agStarTavernStageWebGL'), 'SETTINGS_REMOVE_EXPRESSION must clean WebGL global');
 });
 
 test('Mascot Casting Stage under prefers-reduced-motion: detaching dialog immediately reclaims 0x0 VRAM and unbinds document listeners + MutationObserver', () => {

@@ -1047,3 +1047,38 @@ test('prism-dock-rpc dlc-install stops wallpaper runtime before upgrading wallpa
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('periodic-keyboard-3d manifest embeds GPL-3.0 + RMvdesi/prism-periodic-console attribution, and release.yml fails closed on unsigned stable tags', () => {
+  const tmpOut = path.join(os.tmpdir(), `prism-3d-gpl-test-${process.pid}-${Date.now()}`);
+  try {
+    const built = buildPeriodic3dZip({ outDir: tmpOut });
+    assert.ok(fs.existsSync(built.zipPath));
+    assert.ok(fs.existsSync(built.manifestPath));
+    const entries = parseSafeZipBuffer(fs.readFileSync(built.zipPath)).entries;
+    const dlcManifestEntry = entries.find((e) => e.path === 'dlc.manifest.json');
+    assert.ok(dlcManifestEntry, 'periodic-keyboard-3d ZIP must contain dlc.manifest.json');
+    const parsedInner = JSON.parse(dlcManifestEntry.data.toString('utf8'));
+    assert.equal(parsedInner.license, 'GPL-3.0-only');
+    assert.ok(String(parsedInner.upstream || '').includes('RMvdesi/prism-periodic-console'));
+    assert.ok(String(parsedInner.repository || '').includes('RMvdesi/prism-periodic-console'));
+    assert.ok(String(parsedInner.description || '').includes('RMvdesi/prism-periodic-console'));
+
+    const parsedOuter = JSON.parse(fs.readFileSync(built.manifestPath, 'utf8'));
+    const packMeta = parsedOuter.packs?.find((p) => p.id === 'periodic-keyboard-3d');
+    assert.ok(packMeta, 'outer manifest.json must include periodic-keyboard-3d');
+    assert.equal(packMeta.license, 'GPL-3.0-only');
+    assert.ok(String(packMeta.upstream || '').includes('RMvdesi/prism-periodic-console'));
+    assert.ok(String(packMeta.repository || '').includes('RMvdesi/prism-periodic-console'));
+  } finally {
+    fs.rmSync(tmpOut, { recursive: true, force: true });
+  }
+
+  const releaseYml = fs.readFileSync(path.join(ROOT_DIR, '.github', 'workflows', 'release.yml'), 'utf8');
+  assert.ok(releaseYml.includes('[SignPath Preflight]'), 'release.yml must retain SignPath Preflight gate');
+  const preflightBlock = releaseYml.slice(
+    releaseYml.indexOf('[SignPath Preflight]'),
+    releaseYml.indexOf('Build unsigned obsidian-prism-wgc-bridge.exe')
+  );
+  assert.equal(/if:\s*\$\{\{\s*vars\.SIGNPATH_ENABLED\s*==\s*'true'\s*\}\}/.test(preflightBlock), false, 'SignPath Preflight must not be gated off when SIGNPATH_ENABLED is unset');
+  assert.ok(preflightBlock.includes("$enabled -ne 'true'") && preflightBlock.includes('if ($isStable)'), 'SignPath Preflight must enforce SIGNPATH_ENABLED == true on stable tags');
+});

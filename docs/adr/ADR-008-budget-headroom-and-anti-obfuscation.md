@@ -12,6 +12,7 @@
    - `Ch10 mascot` / `Ch13 telemetry` / `Ch14 effortSlider`：`<= 147,456 B`（144 KB）；
    - `Ch12 homeStudio` / `Ch15 workbenchEnhancer`：`<= 73,728 B`（72 KB）；`Ch20 prismDock <= 294,912 B`（288 KB）；
    - `dock-shell.js` 对齐标准 `<= 40,960 B`，并为高活跃紧绷旧单文件预留 `~4–12 KB` 健康余量。
+   - `vendor/periodic-picker/periodic-picker-stub.js` 解除 `2,047` 列单行混淆、恢复清晰多行命名并补齐 IME 守卫（`isComposing`/`keyCode === 229`），按 `< 4,096 B`（`4 KB`）预算放行（`Ch16` 运行期仍自动 `minifySingleSource`）。
 2. **反可读性压缩红线**：严禁为了凑字节预算而将可读变量名/函数名压缩为无意义单字母或拆碎关键字面量；逼近预算时必须通过按需通道解耦或模块拆分治理，而非人为丑化源码。
 3. **安全与架构红线 0 放宽**：零外部依赖、DAG 分层、0 `innerHTML`、0 `:has(`、9 语种非 CJK 0 汉字、版本真相源与四防安全门禁永久锁死。
 

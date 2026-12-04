@@ -176,6 +176,7 @@
       if (ico) b.appendChild(svgIcon(doc, ico));
       return b;
     };
+    const dragCleanups = new Set();
     const bindPtr = (onM, onU, on) => {
       const m = on ? 'addEventListener' : 'removeEventListener';
       try { for (const ev of ['pointermove', 'pointerup', 'pointercancel']) win[m]?.(ev, ev === 'pointermove' ? onM : onU); } catch {}
@@ -195,7 +196,9 @@
         hudEl.style.right = 'auto';
         hudEl.style.bottom = 'auto';
       };
-      const onU = () => { if (drag) { drag = false; bindPtr(onM, onU, false); } };
+      const stopDrag = () => { if (!drag) return; drag = false; bindPtr(onM, onU, false); };
+      const onU = () => stopDrag();
+      dragCleanups.add(stopDrag);
       hEl.addEventListener('pointerdown', (ev) => {
         if (ev.target?.closest?.('button')) return;
         const r = hudEl.getBoundingClientRect ? hudEl.getBoundingClientRect() : { left: 820, top: 640 };
@@ -456,6 +459,8 @@
     }
 
     function close() {
+      for (const fn of dragCleanups) { try { fn(); } catch {} }
+      dragCleanups.clear();
       opened = false;
       advOpen = false;
       commitTm = clrTm(commitTm);

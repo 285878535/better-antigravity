@@ -245,6 +245,7 @@ const WALLPAPER_REMOVE_EXPRESSION = `(() => {
     'ag-prism-wp-fg-canvas',
     'ag-prism-wp-hitl-rim',
     'ag-prism-wp-ripple-ring',
+    'ag-prism-wp-split-curtain',
   ].forEach((id) => {
     try { document.getElementById?.(id)?.remove?.(); } catch {}
   });
@@ -282,6 +283,7 @@ const WALLPAPER_REMOVE_EXPRESSION = `(() => {
         'data-ag-prism-wp-curated',
         'data-ag-wp-live',
         'data-ag-wp-video-blur',
+        'data-ag-dock-open',
       ].forEach((a) => de.removeAttribute?.(a));
       if (de.attributes && typeof de.attributes.length === 'number') {
         Array.from(de.attributes).forEach((attr) => {
@@ -372,6 +374,12 @@ const WALLPAPER_REMOVE_EXPRESSION = `(() => {
         ['--ag-prism-wp-opacity', '--ag-wp-prism-0-rgb', '--ag-wp-glow-0-rgb'].forEach((p) => de.style.removeProperty(p));
       }
     }
+    try { document.body?.style?.removeProperty?.('--ag-prism-wp-conv-scrim'); } catch {}
+    try {
+      if (document.adoptedStyleSheets && typeof document.adoptedStyleSheets[Symbol.iterator] === 'function') {
+        document.adoptedStyleSheets = Array.from(document.adoptedStyleSheets).filter((s) => !s || !s.__agWpSheet);
+      }
+    } catch {}
   } catch {}
   [
     '__agPrismWallpaper',
@@ -449,10 +457,10 @@ const SETTINGS_REMOVE_EXPRESSION = `(() => {
   try { delete globalThis.__agPrismI18nTr; } catch {}
   try { delete window.__agPrismBrandLogoSvg; } catch {}
   try { delete globalThis.__agPrismBrandLogoSvg; } catch {}
-  try { delete window.__agOctopathStageWebGL; } catch {}
-  try { delete globalThis.__agOctopathStageWebGL; } catch {}
-  try { delete window.__agOctopathTavernAtlas; } catch {}
-  try { delete globalThis.__agOctopathTavernAtlas; } catch {}
+  try { delete window.__agStarTavernStageWebGL; } catch {}
+  try { delete globalThis.__agStarTavernStageWebGL; } catch {}
+  try { delete window.__agStarTavernAtlas; } catch {}
+  try { delete globalThis.__agStarTavernAtlas; } catch {}
   return { ok: true, status: 'off' };
 })()`;
 
@@ -616,6 +624,11 @@ const PROJECT_PARTITIONS_REMOVE_EXPRESSION = `(() => {
 })()`;
 
 const PRISM_DOCK_REMOVE_EXPRESSION = `(() => {
+  try {
+    const gen = (Number(globalThis.__agPrismDockMountGen || window.__agPrismDockMountGen) || 0) + 1;
+    globalThis.__agPrismDockMountGen = gen;
+    window.__agPrismDockMountGen = gen;
+  } catch {}
   try { (window.__agPrismDock || globalThis.__agPrismDock)?.destroy?.(); } catch {}
   try { (window.__agPrismDockBridge || globalThis.__agPrismDockBridge)?.dispose?.(); } catch {}
   try { document.getElementById?.('ag-prism-dock-trigger-css')?.remove?.(); } catch {}

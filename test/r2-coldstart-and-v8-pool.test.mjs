@@ -89,12 +89,12 @@ test('R2 Task 1: allowMemberProps=false preserves native V8 .prop IC while keepi
   assert.equal(report.ok, true, `Over-budget channels: ${report.overBudgetChannels.join(', ')}`);
 });
 
-test('R2 Task 2: Ch8 periodicPicker <2KB stub prewarms/intercepts, upgrades via on-demand RPC, 0-injects on off, and ships in all 3 platforms', async () => {
+test('R2 Task 2: Ch8 periodicPicker <4KB stub prewarms/intercepts, upgrades via on-demand RPC, 0-injects on off, and ships in all 3 platforms', async () => {
   const stubPath = path.join(ROOT, 'vendor', 'periodic-picker', 'periodic-picker-stub.js');
   assert.equal(fs.existsSync(stubPath), true, 'periodic-picker-stub.js must exist');
   const stubSrc = fs.readFileSync(stubPath, 'utf8');
   const stubBytes = Buffer.byteLength(stubSrc, 'utf8');
-  assert.ok(stubBytes < 2048, `periodic-picker-stub.js must be < 2 KB, got ${stubBytes} B`);
+  assert.ok(stubBytes < 4096, `periodic-picker-stub.js must be < 4 KB (ADR-008), got ${stubBytes} B`);
   assert.equal(/[^\x00-\x7f]/.test(stubSrc), false, 'periodic-picker-stub.js must be pure ASCII');
   assert.equal(/innerHTML|outerHTML|insertAdjacentHTML/.test(stubSrc), false, 'periodic-picker-stub.js must have 0 innerHTML');
 
@@ -114,7 +114,7 @@ test('R2 Task 2: Ch8 periodicPicker <2KB stub prewarms/intercepts, upgrades via 
   } finally {
     fs.rmSync(dlcTmp, { recursive: true, force: true });
   }
-  assert.ok(stubExpr.length > 0 && stubExpr.length < 10000, `Stub wrapper expr should be lightweight (got ${stubExpr.length})`);
+  assert.ok(stubExpr.length > 0 && stubExpr.length < 12288, `Stub wrapper expr should be lightweight (< 12 KB per ADR-008, got ${stubExpr.length})`);
   assert.ok(full2dExpr.length > stubExpr.length * 10 && full2dExpr.length < full3dExpr.length / 3, 'Standard 2D bundle must be offloaded from boot stub yet dramatically lighter than 3D');
   assert.ok(full3dExpr.length > stubExpr.length * 50, 'Full 3D Ch8 bundle must remain offloaded from boot stub');
 

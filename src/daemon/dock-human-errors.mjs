@@ -277,6 +277,8 @@ export function formatDockHumanError(code, ctx = {}, locale = 'en') {
   const status = Number(ctx?.status ?? code);
   const requested = typeof code === 'string' ? code.toLowerCase() : '';
   let normalized = Object.hasOwn(ACTION_IDS, requested) && requested !== 'unknown_error' ? requested : '';
+  if (!normalized && (requested === 'manifest_http_429' || requested === 'pack_http_429')) normalized = 'dlc_http_429';
+  if (!normalized && /^(?:manifest_http_\d+|pack_http_\d+|manifest_fetch_failed|pack_fetch_failed)$/.test(requested)) normalized = 'dlc_download_failed';
   if (!normalized && (status === 401 || status === 403)) normalized = 'auth_invalid';
   if (!normalized && status === 429) normalized = 'rate_limited';
   normalized ||= 'unknown_error';

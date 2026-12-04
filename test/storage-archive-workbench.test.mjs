@@ -1990,3 +1990,71 @@ test('CheckHostIdleState & storage-guard-ui: ignore idle/completed background-ta
   assert.equal(resActive.data.reason, 'dom-busy');
   assert.equal(vm.runInNewContext(bannerExpr, { document: doc, window: {} }).reason, 'busy');
 });
+
+test('storage-health defers GetAllCascadeTrajectories during active session cold-boot / heal window', async () => {
+  const { handleStorageAction } = await import('../src/daemon/storage-guard-actions.mjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-storage-boot-defer-'));
+  try {
+    const convDir = path.join(tmpDir, 'conversations');
+    const archiveDir = path.join(tmpDir, 'conversations_archive');
+    fs.mkdirSync(convDir, { recursive: true });
+    fs.mkdirSync(archiveDir, { recursive: true });
+    const cid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    fs.writeFileSync(path.join(convDir, `${cid}.db`), Buffer.alloc(1024, 1));
+
+    let lsCalls = 0;
+    let rendererCalls = 0;
+    const bootEntry = {
+      wsUrl: 'ws://127.0.0.1:8837/page/1',
+      sidebarHostVerified: false,
+      _coldBootUntilMs: Date.now() + 12000,
+      session: {
+        closed: false,
+        send: async () => {
+          rendererCalls += 1;
+          return { result: { value: { ok: true, data: {} } } };
+        },
+      },
+    };
+    const upd = {
+      rootDir: tmpDir,
+      _storageGuardStateFile: path.join(tmpDir, 'guard.json'),
+      getCdp: () => ({ readConfig: () => ({}) }),
+      getSessions: () => new Map([[bootEntry.wsUrl, bootEntry]]),
+      telemetry: {
+        getWarmReaderSummaries: () => ({}),
+        beginActivity() {},
+        endActivity() {},
+        ensureLsClient: async () => ({
+          async call(method) {
+            if (method === 'GetAllCascadeTrajectories') lsCalls += 1;
+            return { trajectorySummaries: {} };
+          },
+        }),
+        getDiscoveredSubagents: () => new Map(),
+        getStoreSessions: () => new Map(),
+        rememberDiscoveredSubagentList() {},
+      },
+      invalidateStorageHealthCache() {
+        this._storageHealthCache = null;
+        this._storageHealthAt = 0;
+      },
+    };
+
+    const duringBoot = await handleStorageAction(upd, 'storage-health', { convDir, archiveDir });
+    assert.equal(duringBoot.ok, true);
+    assert.equal(lsCalls, 0, 'Must defer heavy LS GetAllCascadeTrajectories while session is booting');
+    assert.equal(rendererCalls, 0, 'Must defer renderer signalsOnly RPC while session is booting');
+    assert.equal(upd._lastStorageIndexRefreshAt, undefined, 'Must leave _lastStorageIndexRefreshAt unset for post-boot refresh');
+
+    // Simulate boot window finished & session verified
+    bootEntry.sidebarHostVerified = true;
+    bootEntry._coldBootUntilMs = 0;
+    upd.invalidateStorageHealthCache();
+    const afterBoot = await handleStorageAction(upd, 'storage-health', { convDir, archiveDir });
+    assert.equal(afterBoot.ok, true);
+    assert.equal(lsCalls, 1, 'Post-boot storage-health must refresh catalog index normally');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

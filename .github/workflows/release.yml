@@ -30,17 +30,27 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      # SignPath preflight validation: fail closed if required credentials are missing
-      # or if a stable release tag tries to run with an empty or test-signing policy.
+      # SignPath preflight validation: fail closed if a stable release tag runs with SIGNPATH_ENABLED!=true,
+      # if required credentials are missing, or if a stable release tag uses an empty/test-signing policy.
       - name: "[SignPath Preflight] Validate signing configuration"
-        if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
         shell: pwsh
         env:
+          SIGNPATH_ENABLED: ${{ vars.SIGNPATH_ENABLED }}
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
           SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
+          $isStable = -not $env:TAG_NAME.Contains('-')
+          $enabled = if ($null -ne $env:SIGNPATH_ENABLED) { $env:SIGNPATH_ENABLED.Trim().ToLowerInvariant() } else { '' }
+          if ($enabled -ne 'true') {
+            if ($isStable) {
+              Write-Error "Stable release tag '$($env:TAG_NAME)' requires vars.SIGNPATH_ENABLED == 'true' (SignPath signing cannot be skipped for stable releases)."
+              exit 1
+            }
+            Write-Host "Prerelease tag '$($env:TAG_NAME)' with SIGNPATH_ENABLED='$enabled': unsigned prerelease build allowed."
+            exit 0
+          }
           if ([string]::IsNullOrWhiteSpace($env:SIGNPATH_API_TOKEN)) {
             Write-Error "SIGNPATH_API_TOKEN secret is required when SIGNPATH_ENABLED=true."
             exit 1
@@ -49,7 +59,6 @@ jobs:
             Write-Error "SIGNPATH_ORGANIZATION_ID variable is required when SIGNPATH_ENABLED=true."
             exit 1
           }
-          $isStable = -not $env:TAG_NAME.Contains('-')
           $policy = if ($null -ne $env:SIGNPATH_SIGNING_POLICY_SLUG) { $env:SIGNPATH_SIGNING_POLICY_SLUG.Trim() } else { '' }
           if ($isStable -and ([string]::IsNullOrWhiteSpace($policy) -or $policy -eq 'test-signing')) {
             Write-Error "Stable release tag '$($env:TAG_NAME)' requires a non-empty production SIGNPATH_SIGNING_POLICY_SLUG (cannot be empty or 'test-signing')."

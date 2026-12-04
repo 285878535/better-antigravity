@@ -497,7 +497,7 @@ test('Unified 2D / 3D / Stub long-press contract: .ag-pp-mini-keycap is strictly
   // 4) Stub: strictly < 2048 B, treats badge and trigger uniformly (short tap sets releasedEarly=true, hold keeps autoOpen=true)
   const stubPath = path.join(PP_DIR, 'periodic-picker-stub.js');
   const stubBuf = fs.readFileSync(stubPath);
-  assert.ok(stubBuf.length < 2048, `periodic-picker-stub.js must stay < 2048 B, got ${stubBuf.length} B`);
+  assert.ok(stubBuf.length < 4096, `periodic-picker-stub.js must stay < 4096 B, got ${stubBuf.length} B`);
   const sbStub = createInteractionSandbox();
   sbStub.load(['periodic-picker-stub.js']);
   const stub = sbStub.win.__agPrismPeriodicStubFactory.mountPeriodicPickerStub({ root: sbStub.win, doc: sbStub.doc });

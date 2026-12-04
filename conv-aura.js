@@ -263,9 +263,9 @@
 
       const age = now - a.phaseAt, ap = a.phase;
       if (ap === 'start' && age >= START_MS) sp(a.wasRunning ? 'running' : 'idle');
-      else if ((ap === 'complete' && age >= COMP_MS) || (ap === 'decision-clear' && age >= DEC_CLR_MS)) sp('idle');
+      else if ((ap === 'complete' && age >= COMP_MS) || (ap === 'decision-clear' && age >= DEC_CLR_MS)) sp('idle', now - IDLE_MS);
       else if (ap === 'error-halted' && age >= ERR_MS) { a.pendingErrorClear = true; sp('idle', now - IDLE_MS); }
-      else if ((ap === 'focus-fade' && age >= FOC_MS) || (ap === 'long-task-complete' && !a.unfocusedHold && age >= LONG_C_MS && checkWindowFocused())) sp('idle', now - IDLE_MS);
+      else if ((ap === 'focus-fade' && age >= FOC_MS) || (ap === 'long-task-complete' && !a.unfocusedHold && age >= LONG_C_MS && (checkWindowFocused() || isP()))) sp('idle', now - IDLE_MS);
 
       if (a.host.getAttribute('data-aura-phase') !== a.phase) runGuardedMut(() => { a.host.setAttribute('data-aura-phase', a.phase); });
       return a.phase;
@@ -335,7 +335,7 @@
           try { a.ro?.observe(seatParent); } catch {}
           if (!canDeferRelayout) { if (reW > 0 && reH > 0 && a.applySize) a.applySize(reW, reH); else a.relayout?.(); }
           a.wasRunning = runRe; a.runStartedAt = runRe ? nowRe : 0; a.decisionHolding = a.unfocusedHold = false;
-          a.sleepReason = ''; a.phase = phaseRe; a.phaseAt = nowRe;
+          a.sleepReason = ''; a.phase = phaseRe; a.phaseAt = phaseRe === 'idle' ? (nowRe - IDLE_MS) : nowRe;
           setA(a.host, 'data-aura-phase', phaseRe); a.wake(!canDeferRelayout);
           return;
         }
@@ -344,11 +344,13 @@
         if (isH()) { a.releaseBacking?.(); return; }
         const act = isMS() && !isP();
         if (!a.sleeping && !act) { a.wake(true); return; }
-        const idleSettledNow = nextPhase === 'idle' && (readNowMs() - a.phaseAt >= IDLE_MS);
-        const idleDrop = !a.sleeping && idleSettledNow;
+        const nowSync = readNowMs();
+        const idleSettledNow = nextPhase === 'idle' && (nowSync - a.phaseAt >= IDLE_MS);
+        const longSettledNow = nextPhase === 'long-task-complete' && !a.unfocusedHold && (nowSync - a.phaseAt >= LONG_C_MS);
+        const idleDrop = !a.sleeping && (idleSettledNow || longSettledNow);
         const shouldResume = act && a.sleeping && a.sleepReason !== 'settled' && a.sleepReason !== 'ambient-zero';
         if (nextPhase !== prevPhase || shouldResume || idleDrop || (!isH() && a.backingReleased)) {
-          if (shouldResume && nextPhase === 'idle' && a.sleepReason === 'motion-still') a.phaseAt = readNowMs();
+          if (shouldResume && nextPhase === 'idle' && a.sleepReason === 'motion-still') a.phaseAt = nowSync;
           wakeUp(a);
         }
         return;
@@ -586,7 +588,7 @@
         const sGpu = isGpu && isF(getMinFrameGapMs), rawPG = rw()?.getPerfMinGapMs?.(getD() || docRef) || 0;
         const pGap = mx(getPerfMode() === 'quality' ? 8.3 : 0, rawPG > 0 ? rawPG * 0.88 : (isPerf() ? 14.5 : 0)), minG = sGpu ? mx(pGap, Number(getMinFrameGapMs()) || 0) : pGap;
         const preSl = !inLift && (phase === 'idle' || phase === 'awaiting-decision' || phase === 'long-task-complete');
-        const sAct = sGpu && !preSl, sPre = sGpu && preSl, burst = inLift || phase === 'start';
+        const sAct = sGpu && !preSl, sPre = preSl, burst = inLift || phase === 'start';
         const sMs = sPre ? mx(33, minG) : sAct ? mx(16, minG) : (phase === 'idle' ? mx(160, opt.frameMs || 160) : opt.frameMs || 32);
         const bGap = mx(minG, inLift ? 16 : 20);
         const effG = sPre ? mx(31, sMs - 2) : sAct ? mx(14.5, minG) : burst ? bGap : mx(minG, mx(0, sMs - 2));
@@ -615,7 +617,7 @@
         const hold = (l, r, p, m, f) => { const o = fillOptics(OPTICS_BUF, l, scaleConvReach(r), p, 0, 0, m, 0); state.lastOptics = o; state[f] = true; paint(o, true); };
         if (stDec) { hold(dark ? .22 : .42, .18, .3, 'awaiting-decision', 'decisionHolding'); return slp(); }
         if (stLng) {
-          if (!checkWindowFocused()) { hold(dark ? .16 : .3, .17, .24, 'long-task-complete', 'unfocusedHold'); attFW(state); return slp('settled'); }
+          if (!checkWindowFocused() && !isP()) { hold(dark ? .16 : .3, .17, .24, 'long-task-complete', 'unfocusedHold'); attFW(state); return slp('settled'); }
           setPh(state, 'idle', now - IDLE_MS);
           const iO = computeConvAuraOptics('idle', state.phaseAt, now, dark, false, OPTICS_BUF, da);
           state.lastOptics = iO; paint(iO, true); return slp('settled');

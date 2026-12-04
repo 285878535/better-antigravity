@@ -5469,3 +5469,29 @@ test('Track 6B regression: diagnose() native Anthropic/Gemini headers + useProxy
     });
   }
 });
+
+test('thought-client destroy() deletes ag-stream-f0..4 from CSS.highlights while keeping host highlights', () => {
+  const clientSrc = fs.readFileSync(
+    path.join(ROOT_DIR, 'vendor', 'thought-translator', 'thought-client.js'),
+    'utf8'
+  );
+  const hlMap = new Map([
+    ['ag-stream-f0', { size: 1 }],
+    ['ag-stream-f1', { size: 1 }],
+    ['ag-stream-f2', { size: 1 }],
+    ['ag-stream-f3', { size: 1 }],
+    ['ag-stream-f4', { size: 1 }],
+    ['host-unrelated-hl', { size: 1 }],
+  ]);
+  const { sandbox } = createMockDomEnv({
+    CSS: { highlights: hlMap },
+  });
+  vm.runInNewContext(clientSrc, sandbox);
+  const api = sandbox.__agPrismThought;
+  assert.ok(api, '__agPrismThought must mount');
+  api.destroy();
+  for (let i = 0; i < 5; i++) {
+    assert.equal(hlMap.has('ag-stream-f' + i), false, `ag-stream-f${i} must be deleted on destroy()`);
+  }
+  assert.equal(hlMap.has('host-unrelated-hl'), true, 'Unrelated host CSS highlights must stay intact');
+});

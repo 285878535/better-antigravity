@@ -3777,6 +3777,9 @@ trackedWaitPanels.delete(panel);
  clrScan(); getDomBus()?.cancelGroup?.('conv:thought'); clrVis(); stopTitleObserver();
  if (cacheDirty || persistTimer || persistIdle || memCache.size > storedCount) flushLocalStorageCacheNow();
  if (shortDirty || shortTimer || shortIdle) flushShortCacheNow();
+ if (W.CSS && W.CSS.highlights && typeof W.CSS.highlights.delete === 'function') {
+  for (let i = 0; i < 5; i++) W.CSS.highlights.delete('ag-stream-f' + i);
+ }
  releasePrismOverlays(); hlBks = null;
  },
  };

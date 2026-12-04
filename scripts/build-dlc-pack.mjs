@@ -38,6 +38,9 @@ function makeManifest(files) {
     version: PACK_VERSION,
     compat: { minPrismVersion: '1.0.9' },
     license: 'GPL-3.0-only',
+    upstream: 'https://github.com/RMvdesi/prism-periodic-console',
+    repository: 'https://github.com/RMvdesi/prism-periodic-console',
+    description: '3D Periodic Keyboard UI add-on (GPL-3.0-only), integrated from RMvdesi/prism-periodic-console.',
     integrity: {
       algorithm: 'sha256',
       files: Object.fromEntries([...files].map(([name, data]) => [name, sha256Hex(data)])),
@@ -66,7 +69,9 @@ export function buildPeriodic3dZip({ rootDir = ROOT_DIR, outDir = null } = {}) {
   fs.writeFileSync(zipPath, zip);
   const summary = {
     id: PACK_ID, kind: manifest.kind, parentModule: manifest.parentModule, name: manifest.name,
-    version: PACK_VERSION, license: manifest.license, minPrismVersion: manifest.compat.minPrismVersion,
+    version: PACK_VERSION, license: manifest.license, upstream: manifest.upstream,
+    repository: manifest.repository, description: manifest.description,
+    minPrismVersion: manifest.compat.minPrismVersion,
     url: `https://rmvdesi.github.io/obsidian-prism/dlc/${path.basename(zipPath)}`,
     sha256: packageSha256, sizeBytes: zip.length, files: [...files.keys()],
   };

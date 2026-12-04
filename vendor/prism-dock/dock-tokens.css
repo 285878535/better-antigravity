@@ -203,11 +203,13 @@
 /* Dual-mood darkroom shift when Wallpaper Studio tab is active */
 .prism-dock[data-active-tab="wallpaper"] {
   --dock-bg: oklch(0.146 0.006 260 / 0.92);
+  --dock-solid: oklch(0.146 0.006 260);
   --group-bg: oklch(0.204 0.007 260 / 0.88);
   --recessed: oklch(0.118 0.005 260);
 }
 :host([data-theme="light"]) .prism-dock[data-active-tab="wallpaper"] {
   --dock-bg: oklch(0.934 0.005 250 / 0.92);
+  --dock-solid: oklch(0.934 0.005 250);
   --group-bg: oklch(0.984 0.003 250 / 0.94);
   --recessed: oklch(0.896 0.006 250);
 }

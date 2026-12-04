@@ -1366,8 +1366,11 @@ test('Wave P3-D: Swarm OOPIF skips 34KB re-injection when presence probe confirm
   const dupRes = handleBrowserTargetEvent(reg, { targetInfo: { ...target, title: 'Noisy title update' } });
   assert.equal(dupRes.skipped, true, 'Duplicate Swarm targetInfoChanged with identical URL must short-circuit');
   assert.equal(discoveredCalls, 1, 'Unchanged Swarm iframe URL must not re-trigger onSwarmTargetEvent on title churn');
-  handleBrowserTargetEvent(reg, { targetInfo: { ...target, url: 'plugin://swarm--swarm_board-4808/?token=t1&conversationId=c2' } });
-  assert.equal(discoveredCalls, 2, 'Changed Swarm iframe URL must trigger onSwarmTargetEvent');
+  const convChurnRes = handleBrowserTargetEvent(reg, { targetInfo: { ...target, url: 'plugin://swarm--swarm_board-4808/?token=t1&conversationId=c2' } });
+  assert.equal(convChurnRes.skipped, true, 'conversationId-only query churn on same Swarm target must short-circuit');
+  assert.equal(discoveredCalls, 1, 'conversationId-only URL change must not re-trigger onSwarmTargetEvent');
+  handleBrowserTargetEvent(reg, { targetInfo: { ...target, url: 'plugin://swarm--swarm_board-4808/?token=t2&conversationId=c2' } });
+  assert.equal(discoveredCalls, 2, 'Real Swarm iframe token/path change must still trigger onSwarmTargetEvent');
 });
 
 test('Security regression (CodeQL #44): SwarmSessionManager._buildPresenceProbeExpr escapes script/line-separator chars via serializeJsonForEval', async () => {

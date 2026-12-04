@@ -14,7 +14,7 @@
   const MICA_ATTR = 'data-ag-wp-mica';
   const MICA_VARS = ['--ag-wp-mica-top', '--ag-wp-mica-side', '--ag-wp-mica-aux', '--ag-wp-mica-input', '--ag-wp-mica-read'];
   const MICA_SHELL_SELS = [
-    '.agy-shell>div.shrink-0.flex,.agy-inset-shell>div.shrink-0.flex,.agy-shell>div.shrink-0.flex.bg-sidebar,.agy-inset-shell>div.shrink-0.flex.bg-sidebar,[data-testid="title-menu-bar"]',
+    '.agy-shell>div.shrink-0.flex,.agy-inset-shell>div.shrink-0.flex:not(.absolute),.agy-shell>div.shrink-0.flex.bg-sidebar,.agy-inset-shell>div.shrink-0.flex.bg-sidebar:not(.absolute),[data-testid="title-menu-bar"]',
     'first:[data-testid="sidebar-split"]',
     'last:[data-testid="aux-pane-split"]',
     '.surface-composer-card,.ag-cs-home-panel',
@@ -106,7 +106,7 @@
             if (!item) continue;
             if (isFirst) { const c = item.firstElementChild || item.children?.[0]; if (c) res.push(c); }
             else if (isLast) { const c = item.lastElementChild || item.children?.[item.children.length - 1]; if (c) res.push(c); }
-            else res.push(item);
+            else if (!(item.classList?.contains?.('absolute') || (typeof item.className === 'string' && /\babsolute\b/.test(item.className)))) res.push(item);
           }
         } catch {}
       }
@@ -191,7 +191,7 @@
       if (html && html.getAttribute?.(MICA_ATTR) !== '1') html.setAttribute?.(MICA_ATTR, '1');
       const mkLin = (deg, a, i0, i1, i2) => `linear-gradient(${deg}deg,rgba(${rgbTuple(nextEma[i0])},${a}) 0%,rgba(${rgbTuple(nextEma[i1])},${a}) 50%,rgba(${rgbTuple(nextEma[i2])},${a}) 100%)`;
       const fmtVal = (i) => (
-        i === 0 ? mkLin(90, '0.86', 0, 1, 2)
+        i === 0 ? mkLin(90, '0.82', 0, 1, 2)
           : i === 1 ? mkLin(180, '0.76', 3, 4, 5)
             : i === 2 ? mkLin(180, '0.76', 6, 7, 8)
               : i === 3 ? mkLin(90, '0.80', 9, 10, 11)

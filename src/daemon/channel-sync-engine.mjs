@@ -32,10 +32,22 @@ const BINDING_BY_CHANNEL = Object.freeze({
   projectPartitions: { name: (cdp) => cdp?.PARTITIONS_BINDING || PARTITIONS_BINDING, addedField: 'projectPartitionsBindingAdded' },
   prismDock: { name: (cdp) => cdp?.PRISM_DOCK_BINDING || PRISM_DOCK_BINDING, addedField: 'prismDockBindingAdded' },
 });
-const BINDING_MANAGED_CHANNELS = Object.freeze(['wallpaper', 'suggester', 'promptEnhancer', 'projectPartitions', 'prismDock']);
+const BINDING_MANAGED_CHANNELS = Object.freeze(['thought', 'wallpaper', 'suggester', 'promptEnhancer', 'projectPartitions', 'prismDock']);
 const BINDING_MANAGED_SET = new Set(BINDING_MANAGED_CHANNELS);
 const TEARDOWN_BINDING_CHANNELS = Object.freeze(['sidebar', 'inlineDiff', ...BINDING_MANAGED_CHANNELS]);
 const HASH_RECONCILE_CHANNELS = new Set(['wallpaper', 'projectPartitions', 'prismDock']);
+const BOOT_AFTER_CH1_YIELD_MS = 16;
+const BOOT_TIER2_STAGGER_MS = 32;
+const BOOT_TIER3_STAGGER_MS = 40;
+const BOOT_STAGGER_BATCH_SIZE = 2;
+
+const yieldBootStagger = (entry, ms) =>
+  !entry || entry.session?.closed || !(ms > 0)
+    ? Promise.resolve()
+    : new Promise((r) => {
+        const t = setTimeout(r, ms);
+        t?.unref?.();
+      });
 
 const PERSISTENT_SPECS = Object.freeze(
   CHANNEL_STATIC_SPECS.filter((s) => s.injectMode === 'main-page-persistent').sort((a, b) => a.order - b.order)
@@ -523,15 +535,28 @@ export async function applyAllChannelsToEntry(orch, entry) {
       return mainRes;
     }
 
-    // Tier 2：核心可见交互通道（core / i18n / telemetry / homeStudio）并发注入
-    const tier2Specs = PERSISTENT_SPECS.filter(isTier2PipelineSpec);
-    const tier3Specs = PERSISTENT_SPECS.filter((s) => !isTier2PipelineSpec(s));
-    if (!entry.session.closed && tier2Specs.length > 0) {
-      await Promise.allSettled(tier2Specs.map((spec) => applySinglePersistentChannel(orch, entry, spec, getCurrentCfg)));
+    // Tier 2/3：关闭通道跳过清理，启用通道错峰分批（每批2个，让出32–40ms防t=0阻塞）
+    const curBootCfg = getCurrentCfg(), dockPinned = curBootCfg?.prismDockPinned === true;
+    const t2 = [], t3 = [], off = [];
+    for (const s of PERSISTENT_SPECS) {
+      if (!isPersistentChannelEnabled(orch, s, curBootCfg)) off.push(s);
+      else if (isTier2PipelineSpec(s) && (s.id !== 'prismDock' || dockPinned)) t2.push(s);
+      else t3.push(s);
     }
-    // Tier 3：次级与轻桩通道分批并发（每批 4 个）
-    for (let i = 0; i < tier3Specs.length && !entry.session.closed; i += 4) {
-      await Promise.allSettled(tier3Specs.slice(i, i + 4).map((spec) => applySinglePersistentChannel(orch, entry, spec, getCurrentCfg)));
+    if (!entry.session.closed && off.length) {
+      await Promise.allSettled(off.map((s) => applySinglePersistentChannel(orch, entry, s, getCurrentCfg)));
+    }
+    const runBootBatches = async (list, gapMs) => {
+      for (let i = 0; i < list.length && !entry.session.closed; i += BOOT_STAGGER_BATCH_SIZE) {
+        if (i > 0) await yieldBootStagger(entry, gapMs);
+        await Promise.allSettled(list.slice(i, i + BOOT_STAGGER_BATCH_SIZE).map((s) => applySinglePersistentChannel(orch, entry, s, getCurrentCfg)));
+      }
+    };
+    if (!entry.session.closed && (t2.length || t3.length)) {
+      await yieldBootStagger(entry, BOOT_AFTER_CH1_YIELD_MS);
+      await runBootBatches(t2, BOOT_TIER2_STAGGER_MS);
+      if (t2.length && t3.length) await yieldBootStagger(entry, BOOT_TIER3_STAGGER_MS);
+      await runBootBatches(t3, BOOT_TIER3_STAGGER_MS);
     }
 
     entry.lastVerifyAt = Date.now();
@@ -641,10 +666,7 @@ export async function runBroadcastConfigRefresh(orch) {
             if (hostI18nOffNow && !entry.session.closed) isoPauseRes = await orch.swarmManager.syncIsolatedHostI18n(entry, true);
             if (abortIfStale()) return;
 
-            const refreshExpr =
-              canFastRefresh && entryAck > 0
-                ? cdp.buildConfigRefreshExpression(null, { __ackEpoch: entryAck })
-                : baseRefreshExpr;
+            const refreshExpr = canFastRefresh && entryAck > 0 ? cdp.buildConfigRefreshExpression(null, { __ackEpoch: entryAck }) : baseRefreshExpr;
             let refreshedFast = false;
             let skippedStale = false;
             if (refreshExpr) {
@@ -653,6 +675,7 @@ export async function runBroadcastConfigRefresh(orch) {
               if (fastRes && fastRes.refreshed) {
                 refreshedFast = true;
                 skippedStale = Boolean(fastRes.skippedStale);
+                if (skippedStale) entry._configConvergenceDirty = true;
               }
             }
             if (abortIfStale()) return;
@@ -667,18 +690,10 @@ export async function runBroadcastConfigRefresh(orch) {
               const { spec, enabled, snap, hash, sig } = cs;
               const id = spec.id;
               const f = spec.fields;
-              const hadBefore = Boolean(
-                (f.scriptField && entry[f.scriptField]) ||
-                  (f.mountedField && entry[f.mountedField]) ||
-                  (id === 'omni' && entry.lastOmniExpr) ||
-                  (id === 'sidebar' && entry.sidebarBindingAdded)
-              );
+              const hadBefore = Boolean((f.scriptField && entry[f.scriptField]) || (f.mountedField && entry[f.mountedField]) || (id === 'omni' && entry.lastOmniExpr) || (id === 'sidebar' && entry.sidebarBindingAdded));
 
               if (id === 'sidebar') {
-                const sidebarChanged = Boolean(
-                  enabled && snap &&
-                    (forceFullConvergence || !refreshedFast || entry.lastSidebarSig !== sig || !entry.sidebarScriptId || !entry.sidebarMounted)
-                );
+                const sidebarChanged = Boolean(enabled && snap && (forceFullConvergence || !refreshedFast || entry.lastSidebarSig !== sig || !entry.sidebarScriptId || !entry.sidebarMounted));
                 if (enabled) {
                   if (!skippedStale && !entry.session.closed && sidebarChanged) {
                     await ensureChannelBinding(orch, entry, 'sidebar');
@@ -689,23 +704,15 @@ export async function runBroadcastConfigRefresh(orch) {
                   }
                 } else if (!skippedStale) {
                   await removeChannelBinding(orch, entry, 'sidebar');
-                  if (hadBefore && !entry.session.closed) {
-                    await evalFireAndForgetSafe(entry.session, buildSidebarCleanupExpression(true), 0);
-                  }
-                  entry.sidebarMounted = false;
-                  entry.lastSidebarSig = '';
-                  entry.lastSidebarScriptSig = '';
-                  recordChannelOff(entry, 'sidebar');
+                  if (hadBefore && !entry.session.closed) await evalFireAndForgetSafe(entry.session, buildSidebarCleanupExpression(true), 0);
+                  entry.sidebarMounted = false; entry.lastSidebarSig = entry.lastSidebarScriptSig = ''; recordChannelOff(entry, 'sidebar');
                 }
                 continue;
               }
 
               if (id === 'hostI18n') {
                 const skippedSameSig = Boolean(entry.hostI18nSkippedByLiveCfg && entry.lastHostI18nSig === sig);
-                const changed = Boolean(
-                  enabled && snap && !skippedSameSig &&
-                    (forceFullConvergence || entry.lastHostI18nSig !== sig || !entry.hostI18nScriptId || !entry.hostI18nMounted)
-                );
+                const changed = Boolean(enabled && snap && !skippedSameSig && (forceFullConvergence || entry.lastHostI18nSig !== sig || !entry.hostI18nScriptId || !entry.hostI18nMounted));
                 if (enabled && snap) {
                   let evaluatedFresh = false;
                   if (!skippedStale && !entry.session.closed && (!refreshedFast || changed)) {
@@ -727,18 +734,12 @@ export async function runBroadcastConfigRefresh(orch) {
               }
 
               const isSkipped = Boolean(spec.tracksSkippedNonHost && f.skippedField && entry[f.skippedField]);
-              const changed = Boolean(
-                enabled && snap && !isSkipped &&
-                  (forceFullConvergence || (f.sigField && entry[f.sigField] !== sig) || (f.scriptField && !entry[f.scriptField]) || (f.mountedField && !entry[f.mountedField]))
-              );
+              const changed = Boolean(enabled && snap && !isSkipped && (forceFullConvergence || (f.sigField && entry[f.sigField] !== sig) || (f.scriptField && !entry[f.scriptField]) || (f.mountedField && !entry[f.mountedField])));
               if (enabled && snap) {
                 if (!skippedStale && !entry.session.closed && !isSkipped && (!refreshedFast || changed)) {
                   if (id === 'periodicPicker' && entry.lastPeriodicPickerSig && entry.lastPeriodicPickerSig !== sig) {
-                    const prevMode = String(entry.lastPeriodicPickerSig).split(':')[0];
-                    const nextMode = String(sig || '').split(':')[0];
-                    const modeChanged = Boolean(prevMode && nextMode && prevMode !== nextMode);
-                    // 模式切换或 keyboard3d 已投递单语全量切片后热切语言，均须清理旧实例并重置投递标记，由轻桩按新语言重新懒加载
-                    if (modeChanged || (nextMode === 'keyboard3d' && entry.periodicPickerFullDelivered)) {
+                    const prevMode = String(entry.lastPeriodicPickerSig).split(':')[0], nextMode = String(sig || '').split(':')[0];
+                    if ((prevMode && nextMode && prevMode !== nextMode) || (nextMode === 'keyboard3d' && entry.periodicPickerFullDelivered)) {
                       await evalFireAndForgetSafe(entry.session, buildEffectiveCleanupExpr(orch, spec), 0);
                       entry.periodicPickerFullDelivered = false;
                     }
@@ -747,7 +748,7 @@ export async function runBroadcastConfigRefresh(orch) {
                   const evalRes = await evalChannelExpressionSafe(entry.session, snap, 0);
                   await recordPersistentEvalOutcome(orch, entry, spec, evalRes, { chHash: hash, chSig: sig, scriptId: entry[f.scriptField], stage: 'broadcast' });
                 }
-              } else if ((hadBefore || (!isAlwaysOnTrackable(spec) && id !== 'omni' && id !== 'thought' && !orch.isChannelEnabled(spec, currentCfg))) && !skippedStale && !entry.session.closed) {
+              } else if ((hadBefore || (!isAlwaysOnTrackable(spec) && id !== 'omni' && !orch.isChannelEnabled(spec, currentCfg))) && !skippedStale && !entry.session.closed) {
                 if (BINDING_MANAGED_SET.has(id)) await removeChannelBinding(orch, entry, id);
                 if (hadBefore) await evalFireAndForgetSafe(entry.session, buildEffectiveCleanupExpr(orch, spec), 0);
                 resetEntryChannelState(entry, spec, false);
@@ -765,16 +766,13 @@ export async function runBroadcastConfigRefresh(orch) {
               channelSnaps.map((cs) => {
                 const f = cs.spec.fields;
                 if (!f.scriptField) return Promise.resolve();
-                if (cs.spec.id === 'sidebar') {
-                  return syncPersistentNewDocScript(entry, Boolean(cs.enabled && cs.snap), cs.snap, 'sidebarScriptId', 'lastSidebarScriptSig', cs.sig);
-                }
-                const targetScriptSig = cs.spec.id === 'wallpaper' && cs.hash ? cs.hash : cs.sig;
-                return syncPersistentNewDocScript(entry, Boolean(cs.enabled && cs.snap), cs.snap, f.scriptField, f.scriptSigField, targetScriptSig);
+                if (cs.spec.id === 'sidebar') return syncPersistentNewDocScript(entry, Boolean(cs.enabled && cs.snap), cs.snap, 'sidebarScriptId', 'lastSidebarScriptSig', cs.sig);
+                return syncPersistentNewDocScript(entry, Boolean(cs.enabled && cs.snap), cs.snap, f.scriptField, f.scriptSigField, cs.spec.id === 'wallpaper' && cs.hash ? cs.hash : cs.sig);
               })
             );
 
-            entry.appliedConfigSeq = snapSeq;
-            entry._configConvergenceDirty = false;
+            entry._configConvergenceDirty = Boolean(skippedStale);
+            if (!skippedStale) entry.appliedConfigSeq = snapSeq;
           })
         )
       );

@@ -217,13 +217,6 @@ function normalizeStore(raw) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     try {
       const rec = normalizeProfileRecord(item, profiles.length);
-      if (
-        item.allowInsecureHttp === undefined
-        && (item.legacyOrigin === 'thought' || item.legacyOrigin === 'suggester')
-        && isNonLoopbackHttpUrl(rec.baseUrl)
-      ) {
-        rec.allowInsecureHttp = true;
-      }
       if (seen.has(rec.id)) continue;
       seen.add(rec.id);
       profiles.push(rec);
@@ -273,6 +266,12 @@ export async function validateOutboundProfileUrl(rawUrl, opts = {}) {
 
 function buildProbeRequest(profile) {
   const cleanBase = normalizeBaseUrl(profile.baseUrl);
+  if (isNonLoopbackHttpUrl(cleanBase) && profile?.allowInsecureHttp !== true) {
+    throw Object.assign(
+      new Error('Remote endpoints must use HTTPS (plain HTTP is only allowed for 127.0.0.1 / localhost unless allowInsecureHttp is enabled)'),
+      { reason: 'http_requires_opt_in' }
+    );
+  }
   const protocol = inferProtocol(profile.protocol, cleanBase);
   const headers = { Accept: 'application/json' };
   let url;

@@ -6,7 +6,9 @@ import {
   runBroadcastConfigRefresh,
   healSingleChannelOnEntry,
   applyAllChannelsToEntry,
+  cleanupChannelOnEntry,
 } from '../src/daemon/channel-sync-engine.mjs';
+import { verifyAndHealEntryUnlocked } from '../src/daemon/session-heal.mjs';
 import { healSecondaryChannels } from '../src/daemon/session-heal-channels.mjs';
 
 const require = createRequire(import.meta.url);
@@ -216,4 +218,197 @@ test('OPT-07: healSecondaryChannels runs concurrently and healSingleChannelOnEnt
     },
   }, applyEntry);
   assert.equal(sawCh1BeforeSecondary, true, 'Ch1 must finish before Tier 2 channels execute');
+});
+
+test('Surgery 1 & 2: thought binding teardown, staggered Tier 2/3 batches, skippedStale dirty preservation, and probeCh1Intact zero-eval heal', async () => {
+  // 1) thought tears down its CDP binding via cleanupChannelOnEntry (BINDING_MANAGED_SET includes 'thought')
+  const removedBindings = [];
+  const tdEntry = {
+    thoughtBindingAdded: true,
+    thoughtMounted: true,
+    channelStates: { thought: { mounted: true } },
+    session: {
+      closed: false,
+      async evaluate() { return { status: 'removed' }; },
+      async send(method, params) {
+        if (method === 'Runtime.removeBinding') removedBindings.push(params?.name);
+        return {};
+      },
+    },
+  };
+  await cleanupChannelOnEntry({
+    services: {},
+    getCdp: () => cdp,
+    getChannelCleanupExpression: () => '(() => {})()',
+    getChannelExpr: () => '',
+    setChannelExpr: () => {},
+    getChannelCacheOpts: () => null,
+  }, tdEntry, cdp.findChannel('thought'));
+  assert.ok(removedBindings.includes('__agPrismThoughtCall'), 'cleanupChannelOnEntry(thought) must invoke Runtime.removeBinding');
+
+  // 2) Staggered boot injection: Ch1 first, then enabled channels in batches of 2 with timer yields
+  const evalLog = [];
+  const enabledIds = new Set(['telemetry', 'inlineDiff', 'thought', 'homeStudio', 'projectPartitions']);
+  const staggerEntry = {
+    channelStates: {},
+    session: {
+      closed: false,
+      async evaluate(expr) {
+        evalLog.push(expr);
+        if (expr === 'CH1') return { status: 'ok' };
+        return { ok: true, status: 'mounted' };
+      },
+      async send(method) {
+        if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 's1' };
+        return {};
+      },
+    },
+  };
+  await applyAllChannelsToEntry({
+    _configSeq: 1,
+    injectExpr: 'CH1',
+    codeHash: 'h1',
+    getCdp: () => ({ readConfig: () => ({ ...cdp.DEFAULT_CONFIG, mascot: 'off', homeLayout: 'off' }) }),
+    getRegisteredChannel: (id) => cdp.findChannel(id),
+    isChannelEnabled: (spec) => enabledIds.has(spec.id),
+    hasChannelFile: () => true,
+    getChannelExpr: (id) => `EXPR:${id}`,
+    ensureChannelExpr: (spec) => `EXPR:${spec.id}`,
+    setChannelExpr: () => {},
+    buildChannelExpr: () => '',
+    getChannelExprHash: (id) => `h:${id}`,
+    getChannelCfgSig: () => 'on',
+    getChannelCacheOpts: () => null,
+    ensureOmniServer: async () => null,
+    ensureSidebarService: async () => null,
+    services: {},
+    swarmManager: { syncIsolatedHostI18n: async () => null },
+    sessionRegistry: {
+      runExclusive: (_e, fn) => fn(),
+      markSidebarHostVerified: () => {},
+    },
+  }, staggerEntry);
+  assert.equal(evalLog[0], 'CH1');
+  for (const id of enabledIds) {
+    assert.ok(evalLog.includes(`EXPR:${id}`), `Expected enabled channel ${id} to be evaluated`);
+  }
+
+  // 3) skippedStale preserves _configConvergenceDirty = true instead of clearing it
+  const staleEntry = {
+    _configConvergenceDirty: false,
+    telemetryScriptId: 'tel-s1',
+    telemetryMounted: true,
+    lastTelemetrySig: 'on',
+    channelStates: { telemetry: { mounted: true } },
+    session: {
+      closed: false,
+      async evaluate(expr) {
+        if (expr === 'FAST_REFRESH') return { refreshed: true, skippedStale: true };
+        return { status: 'ok' };
+      },
+      async send() { return {}; },
+    },
+  };
+  const staleOrch = {
+    _broadcastPending: false,
+    _broadcastRunning: false,
+    _broadcastWaiters: [],
+    _configSeq: 1,
+    _cdpFileSig: 'sig-1',
+    _lastBroadcastCfg: { ...cdp.DEFAULT_CONFIG, language: 'zh-CN' },
+    injectExpr: 'CH1',
+    codeHash: 'h1',
+    readCdpFileSig: () => 'sig-1',
+    scheduleBundleCacheFlush: () => {},
+    isRunning: () => true,
+    invokeRebuildBundle: () => {},
+    getCdp: () => ({
+      readConfig: () => ({ ...cdp.DEFAULT_CONFIG }),
+      buildInjectExpression: () => 'CH1',
+      buildConfigRefreshExpression: () => 'FAST_REFRESH',
+    }),
+    getSessions: () => new Map([['ws://1', staleEntry]]),
+    getRegisteredChannel: (id) => cdp.findChannel(id),
+    isChannelEnabled: (spec) => spec.id === 'telemetry',
+    hasChannelFile: () => true,
+    getChannelExpr: () => 'TEL_EXPR',
+    ensureChannelExpr: () => 'TEL_EXPR',
+    setChannelExpr: () => {},
+    buildChannelExpr: () => 'TEL_EXPR',
+    getChannelExprHash: () => 'h',
+    getChannelCfgSig: () => 'on',
+    getChannelCacheOpts: () => ({ deferCacheWrite: true }),
+    ensureOmniServer: async () => null,
+    ensureSidebarService: async () => null,
+    services: { syncOptionalServices: async () => {}, stopOmniServer: async () => {} },
+    swarmManager: { syncSwarmSessionsForConfig: async () => {}, syncIsolatedHostI18n: async () => null, resetCompiledCache: () => {} },
+    sessionRegistry: {
+      sessions: new Map([['ws://1', staleEntry]]),
+      runExclusive: (_e, fn) => fn(),
+    },
+  };
+  await runBroadcastConfigRefresh(staleOrch);
+  assert.equal(staleEntry._configConvergenceDirty, true, 'skippedStale broadcast must mark entry._configConvergenceDirty=true');
+
+  // 4) verifyAndHealEntryUnlocked restores sidebarHostVerified=true via probeCh1Intact without re-evaluating Ch1
+  const healEvals = [];
+  let verifiedCount = 0;
+  const healEntry = {
+    wsUrl: 'ws://heal/1',
+    mainFrameId: 'frame-1',
+    sidebarHostVerified: false,
+    sidebarHostContextId: 7,
+    sidebarDocument: 1,
+    sidebarVerifiedDocument: 1,
+    verifyDirty: true,
+    channelStates: {},
+    session: {
+      closed: false,
+      close() { this.closed = true; },
+      async evaluate(expr) {
+        healEvals.push(expr);
+        if (expr.includes('__agPrism') && expr.includes('hasPrism')) {
+          return {
+            ready: true,
+            isHostDom: true,
+            hasPrism: true,
+            hasRepoBridge: true,
+            hasThoughtBridge: true,
+            hasUsageBridge: true,
+            prismAttr: cdp.PLUGIN_VERSION,
+            hasLegacyCss: false,
+            codeHash: 'ch1-hash-ok',
+          };
+        }
+        return { status: 'ok' };
+      },
+      async send() { return {}; },
+    },
+  };
+  await verifyAndHealEntryUnlocked({
+    injectExpr: 'CH1_SHOULD_NOT_RUN',
+    codeHash: 'ch1-hash-ok',
+    getCdp: () => ({ PLUGIN_VERSION: cdp.PLUGIN_VERSION, readConfig: () => ({ ...cdp.DEFAULT_CONFIG }) }),
+    getChannelStatesSignature: () => 'sig',
+    getRegisteredChannel: () => null,
+    getChannelExpr: () => '',
+    getChannelCacheOpts: () => null,
+    hasChannelFile: () => false,
+    isChannelEnabled: () => false,
+    services: {},
+    swarmManager: { syncIsolatedHostI18n: async () => null },
+    redact: (s) => String(s || ''),
+    log: () => {},
+    sessionRegistry: {
+      sessions: new Map(),
+      markSidebarHostVerified(e) {
+        e.sidebarHostVerified = true;
+        verifiedCount += 1;
+      },
+      recordEntryCh1Outcome() {},
+    },
+  }, healEntry, true);
+  assert.equal(healEntry.sidebarHostVerified, true, 'probeCh1Intact must restore sidebarHostVerified=true');
+  assert.equal(verifiedCount, 1);
+  assert.equal(healEvals.includes('CH1_SHOULD_NOT_RUN'), false, 'Intact Ch1 probe must NOT re-evaluate 388KB Ch1');
 });

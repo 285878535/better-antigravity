@@ -20,7 +20,6 @@
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-2563eb?style=flat-square" alt="License: GPL-3.0" /></a>
   <a href="../NOTICE"><img src="https://img.shields.io/badge/Attribution-Required%20(NOTICE)-8b5cf6?style=flat-square" alt="Attribution Required" /></a>
 </p>
-<p><sub>🟡 <strong>v1.0.8 正式版收口稳定期</strong> — 当前仅接收 Bug 修复、宿主兼容与 A 类零降质性能减负；新功能统一排入 <code>v1.0.9-beta.1</code> · <a href="./ROADMAP.md">路线图与通道预约</a> · <a href="./host-compat/matrix.md">宿主版本兼容矩阵</a></sub></p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/screenshots/hero-dark.webp" />
@@ -95,7 +94,7 @@
 
 ### 5. 更多能力
 
-- **外观设置中心（设置 → 外观）**：双栏光学布局、**9 种界面语言**（`en` / `zh-CN` / `zh-TW` / `ja` / `ko` / `es` / `fr` / `de` / `tr`）、面板 `PRISM_SETTINGS_SCHEMA` **47 项**核心设置（底层 `CONFIG_SCHEMA` 共 **56 项**配置契约键，`DEFAULT_CONFIG` 默认键 **54 项**，覆盖侧栏导航折叠 `sidebarNavFold`、滚底动效 `scrollBottomMotion`、首页底部光晕独立开关 `homeGlow`、2D/3D 周期表切换 `periodicModelPicker`、项目分区 `projectPartitions` 与「正式版 / Beta 尝鲜版」双更新通道）、三档场景预设、脱敏配置备份恢复与面板内一键更新。
+- **外观设置中心（设置 → 外观）**：双栏布局，支持 **9 种界面语言**（`en` / `zh-CN` / `zh-TW` / `ja` / `ko` / `es` / `fr` / `de` / `tr`）、主题配色与字体调节、场景预设、更新通道切换（正式版 / Beta）、脱敏配置备份恢复与一键更新。
 - **2D 扁平周期表模型选择器（默认）& 3D 键盘模式（`Ch8`）**：默认启用纯 DOM 2D 扁平模式（载荷 `-80%+`，`~160 KB vs ~831 KB`，0 WebGL 常驻），同时保留基于原作者独立设计稿仓库 [`RMvdesi/prism-periodic-console`](https://github.com/RMvdesi/prism-periodic-console) 集成并以 `GPL-3.0` 开源的 **3D 键盘模式**随时切回体验。
 - **侧栏项目三级分区（`Ch17 projectPartitions`，默认关闭 0 B）**：按需加载模块（关闭态零编译、零注入、零常驻内存），开启后支持自定义项目分区创建/重命名/删除、原生项目菜单移动归类及跨端口重启的 `project-partitions.json` 原子持久化。
 - **思考转译与标题翻译（`Ch5`）**：按需加载模块，关闭态默认零注入；内置免配置机器翻译与本地/兼容模型流式转译，支持 OS 系统代理自动检测与手动 HTTP/SOCKS5 代理、可选工具摘要与会话标题自动翻译、卡片顶部「一键诊断」及源码路径/行号跳转。
@@ -115,7 +114,7 @@
 - **纵深安全边界与本地隔离**：CDP 特权绑定强制校验顶层主 Frame 上下文；本地流式网关与守护服务实施 Fail-Closed `Host` 与跨站校验、UNC/NT 设备路径拦截、`realpath` 敏感凭据防护与更新包 SHA-256 内存校验；行内 Diff 强制校验 Git 仓边界；本地 HTML 预览采用单目录 `HMAC-SHA256` 只读子令牌与受限 `sandbox` 隔离；思考转译防跨源 `apiKey` 复用并阻断内网/云元数据 SSRF。
 - **双窗口配额遥测与 512K 上下文指示**：对齐上游 [`ATtacK030130/antigrative-dashboard`](https://github.com/ATtacK030130/antigrative-dashboard) `v0.9.1`，支持 **5 小时 + 周度双窗口配额监控与线性耗尽预测**、**主会话与 Swarm/子代理 Token 消耗拆分**、**Cache 命中率**及多实例识别，并在外部插件启用时自动礼貌避让。
 - **双模思考转译工作台**：独立按需加载模块（关闭态 `0 B`），支持免配置机器翻译与 OpenAI 兼容流式转译、异步 OS 代理检测与免密本地端点（Ollama/LM Studio/vLLM），`file://` 白名单还原源码跳转，`0600` 权限保存配置。
-- **按需模块化微内核、零-`eval` LZSS 与毫秒级热刷新**：前端拆解为 `ui-runtime.js` 微内核与 6 个控制器，结合零-`eval` UTF-16 LZSS 压缩与 **17 条按需通道（`Ch2–Ch17`）** 及 `.bundle-cache.json` 实现 `~26 ms` 冷启动编译；设置覆盖面板 `47` 项（`CONFIG_SCHEMA` `56` 键、`DEFAULT_CONFIG` `54` 键），变更通过单飞增量广播在 `< 10 ms` 内生效。
+- **按需模块化微内核、零-`eval` LZSS 与毫秒级热刷新**：前端拆解为 `ui-runtime.js` 微内核与按需控制器模块，结合零-`eval` UTF-16 LZSS 压缩与统一磁盘缓存（`.bundle-cache.json`）加快冷启动，配置变更通过单飞增量广播在 `< 10 ms` 内生效，并支持 API 密钥脱敏的 JSON 导出/导入。
 
 </details>
 
@@ -215,7 +214,7 @@ obsidian-prism/
 ├── smooth-caret.js / dual-mascot-rig.js# 读写分离编辑器光标跟随与桌面像素双宠模块
 ├── usage-core.js / vial-core.js        # 用量统计/双窗口配额预测纯函数与 512K 浅水波胶囊
 ├── pulse-vial-bridge.js                # 上下文切片拆分与 5h/周配额浮窗桥接器
-├── settings-panel.js                   # 外观设置中心（PRISM_SETTINGS_SCHEMA 47 项 + 扩展项、场景预设、脱敏备份）
+├── settings-panel.js                   # 外观设置中心（主题、场景预设、脱敏备份）
 ├── home-studio-panel.js                # 控制器 1：Studio 新建会话看板（概览/趋势/配额三视图）
 ├── home-ripple-host.js                 # 控制器 2：首页字符波纹矩阵宿主控制器
 ├── model-glyph-crystal.js              # 控制器 3：模型星标与 WebGL2 棱镜状态栏控制器

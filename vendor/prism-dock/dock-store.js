@@ -13,7 +13,8 @@ const nP=(r,fb='')=>isO(r)?r:(isO(fb)?fb:'');
 const cS=(o)=>O(o)?{...o,...(O(o.source)?{source:{...o.source}}:null)}:{};
 const cM=(r,fb)=>Array.isArray(r)?r.map((x)=>O(x)?{...x}:x):O(r)?Object.fromEntries(Object.entries(r).map(([k,v])=>[k,O(v)?{...v}:v])):(fb!==void 0?cM(fb,{}):{});
 const cSt=(s)=>O(s)?{...s,...(Array.isArray(s.items)?{items:s.items.map((x)=>O(x)?{...x}:x)}:null)}:null;
-const cW=(w)=>{const s=cSt(w.steam),o={effectiveSlotKey:'dark',activeSlotKey:'dark',preWallpaperTheme:nP(w.preWallpaperTheme),syncLightDarkSlot:false,slots:{dark:cS(w.slots?.dark),light:cS(w.slots?.light)},mediaPresets:cM(w.mediaPresets,{}),config:O(w.config)?{...w.config}:{}};if(s)o.steam=s;if(O(w.diagnostics))o.diagnostics={...w.diagnostics};for(const k of['studioBaseUrl','studioToken'])if(typeof w[k]==='string'&&w[k])o[k]=w[k];if(w.serverRunning!==void 0)o.serverRunning=!!w.serverRunning;return o;};
+const cO=(o)=>O(o)?{...o}:null;
+const cW=(w)=>{const s=cSt(w.steam),sl={dark:cS(w.slots?.dark),light:cS(w.slots?.light)},cf=O(w.config)?{...w.config}:{};cf.slots={dark:cS(sl.dark),light:cS(sl.light)};const o={effectiveSlotKey:'dark',activeSlotKey:'dark',preWallpaperTheme:nP(w.preWallpaperTheme),syncLightDarkSlot:false,slots:sl,mediaPresets:cM(w.mediaPresets,{}),config:cf};if(s)o.steam=s;for(const k of['diagnostics','masterAssets','slotMediaUrls','slotMediaTypes','slotMediaMeta'])if(O(w[k]))o[k]=cO(w[k]);for(const k of['studioBaseUrl','studioToken','mediaUrl','mediaPath','mediaType'])if(typeof w[k]==='string'&&w[k])o[k]=w[k];if(Number.isInteger(+w.studioPort)&&+w.studioPort>0)o.studioPort=+w.studioPort;if(w.serverRunning!==void 0)o.serverRunning=!!w.serverRunning;return o;};
 /* CH20_ELIDE_START */const bV=(v)=>v===true||v==='true'||v==='on'?true:(v===false||v==='false'||v==='off'?false:null),nNum=(v)=>typeof v==='number'?(Number.isFinite(v)?v:NaN):(typeof v==='string'&&v.trim()!==''?Number(v):NaN),eqFb=(a,b)=>{if(a==null||b==null)return a===b;if((typeof a==='number'&&!Number.isFinite(a))||(typeof b==='number'&&!Number.isFinite(b)))return false;if(a===b)return true;const ba=bV(a),bb=bV(b);if(typeof a==='boolean'||typeof b==='boolean'||(ba!==null&&bb!==null))return ba!==null&&ba===bb;if(typeof a==='number'||typeof b==='number'){const na=nNum(a),nb=nNum(b);return Number.isFinite(na)&&Number.isFinite(nb)&&Math.abs(na-nb)<=1e-6;}return false;};/* CH20_ELIDE_END */;
 const eq=(a,b)=>{const f=G?.__agPrismDockBridges?.eqVal||(typeof window!=='undefined'?window.__agPrismDockBridges?.eqVal:null);return Fn(f)?f(a,b):(typeof eqFb==='function'?eqFb(a,b):a===b);};
 const dHT=(x)=>{try{const a=(x?.doc||x?.win?.document||(typeof document!=='undefined'?document:null))?.documentElement?.getAttribute?.('data-ag-cs-theme');if(isT(a))return a;}catch{}return'dark';};
@@ -32,11 +33,13 @@ function mkStore(init={}){
     const pre=nP(ws.preWallpaperTheme!==void 0?ws.preWallpaperTheme:src.preWallpaperTheme,cw.preWallpaperTheme);
     const pr=(Array.isArray(ws.mediaPresets)||O(ws.mediaPresets))?ws.mediaPresets:((Array.isArray(src.mediaPresets)||O(src.mediaPresets))?src.mediaPresets:null),mc={...cw.config};
     for(const[k,v]of Object.entries(src))if(!/^(?:slots|mediaPresets|config|cfg|slotCfg)$/.test(k))mc[k]=v;
-    mc.syncLightDarkSlot=false;mc.activeSlotKey=mc.effectiveSlotKey='dark';if(pre)mc.preWallpaperTheme=pre;
+    mc.syncLightDarkSlot=false;mc.activeSlotKey=mc.effectiveSlotKey='dark';mc.slots={dark:cS(nD),light:cS(nL)};if(pre)mc.preWallpaperTheme=pre;
     const nw={effectiveSlotKey:'dark',activeSlotKey:'dark',preWallpaperTheme:pre,syncLightDarkSlot:false,slots:{dark:nD,light:nL},mediaPresets:pr!==null?cM(pr):cM(cw.mediaPresets,{}),config:mc};
     if(O(ws.steam))nw.steam=cSt(ws.steam);else if(cw.steam)nw.steam=cw.steam;
-    if(O(ws.diagnostics))nw.diagnostics={...ws.diagnostics};else if(cw.diagnostics)nw.diagnostics=cw.diagnostics;
-    for(const k of['studioBaseUrl','studioToken'])if(typeof ws[k]==='string'&&ws[k])nw[k]=ws[k];else if(cw[k])nw[k]=cw[k];
+    for(const k of['diagnostics','masterAssets','slotMediaUrls','slotMediaTypes','slotMediaMeta']){const v=O(ws[k])?ws[k]:(O(src[k])?src[k]:null);if(v)nw[k]=cO(v);else if(cw[k])nw[k]=cO(cw[k]);}
+    for(const k of['studioBaseUrl','studioToken']){const v=(typeof ws[k]==='string'&&ws[k])?ws[k]:((typeof src[k]==='string'&&src[k])?src[k]:'');if(v)nw[k]=v;else if(cw[k])nw[k]=cw[k];}
+    for(const k of['mediaUrl','mediaPath','mediaType']){if(own(ws,k)&&typeof ws[k]==='string')nw[k]=ws[k];else if(own(src,k)&&typeof src[k]==='string')nw[k]=src[k];else if(typeof cw[k]==='string'&&cw[k])nw[k]=cw[k];}
+    const sp=+ws.studioPort||+src.studioPort||+cw.studioPort||0;if(Number.isInteger(sp)&&sp>0)nw.studioPort=sp;
     if(ws.serverRunning!==void 0)nw.serverRunning=!!ws.serverRunning;else if(cw.serverRunning!==void 0)nw.serverRunning=cw.serverRunning;
     st.wallpaper=nw;if(!si)nt({type:'wallpaper'});return gS().wallpaper;
   };

@@ -127,18 +127,23 @@ export async function verifyAndHealEntryUnlocked(orch, entry, force = false) {
     const omniEnabled = Boolean(omniPlan?.enabled);
     const sidebarEnabled = Boolean(sidebarPlan?.enabled);
 
-    const needsCh1Heal =
-      (entry.sidebarHostVerified === false && probe.isHostDom) ||
-      !probe.hasPrism ||
-      !probe.hasRepoBridge ||
-      !probe.hasThoughtBridge ||
-      !probe.hasUsageBridge ||
-      probe.prismAttr !== cdp.PLUGIN_VERSION ||
-      probe.hasLegacyCss ||
-      (orch.codeHash && probe.codeHash && probe.codeHash !== orch.codeHash);
+    const probeCh1Intact = Boolean(
+      probe.hasPrism &&
+        probe.hasRepoBridge &&
+        probe.hasThoughtBridge &&
+        probe.hasUsageBridge &&
+        probe.prismAttr === cdp.PLUGIN_VERSION &&
+        !probe.hasLegacyCss &&
+        !(orch.codeHash && probe.codeHash && probe.codeHash !== orch.codeHash)
+    );
+    const needsCh1Heal = !probeCh1Intact;
 
     let healed = false;
     let deferredThisPass = false;
+    if (!needsCh1Heal && entry.sidebarHostVerified === false && probe.isHostDom) {
+      reg.markSidebarHostVerified(entry, entry.sidebarDocument, true);
+      recordEntryCh1Outcome(entry, { status: 'ok' }, entry.sidebarDocument);
+    }
     if (needsCh1Heal) {
       transitionEntryState(entry, ENTRY_FSM_STATES.HEALING, 'ch1-heal');
       healed = true;

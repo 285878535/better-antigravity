@@ -197,7 +197,7 @@ function createDockShell(io={}){
   ok(()=>{thC?.dispose?.();thC=R.tC=0;host?.remove?.();});host=sr=main=R.h=R.sc=R.pB=R.m=R.sr=0;mnt=0;
  }
  D&&init();
- return{open,close,toggle,setPinned:sPn,switchTab:swT,sync,destroy,getState,registerDirtyGuard:regDG,checkDirtyLeave:chkD,shuttle,__prismCodeHash:St(G.__agPrismDockCodeHash||''),createDockShell};
+ return{open,close,toggle,setPinned:sPn,switchTab:swT,sync,syncWp:(wp)=>sync(U,wp),destroy,getState,registerDirtyGuard:regDG,checkDirtyLeave:chkD,shuttle,__prismCodeHash:St(G.__agPrismDockCodeHash||''),createDockShell};
 }
 ok(()=>{const prev=G.__agPrismDock||(WIN?WIN.__agPrismDock:null);if(prev&&iF(prev.destroy))prev.destroy();});
 reg(WIN||G);

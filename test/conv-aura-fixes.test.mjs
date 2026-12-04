@@ -662,3 +662,113 @@ test('5. home-ripple-host honors darkAuraStyle="neon", darkAura scaling in dark 
     ctl.unmount();
   }
 });
+
+test('6. conv-aura settles cleanly to 0fps after complete, unfocused/hidden long-task-complete, and idle convView session-switch', () => {
+  const convAuraSrc = fs.readFileSync(path.join(ROOT, 'conv-aura.js'), 'utf8');
+  const clock = makeClock(1000);
+  let focused = true;
+  let running = false;
+  const doc = { hidden: false, hasFocus: () => focused };
+  const html = makeMiniEl('html', doc);
+  const body = makeMiniEl('body', doc);
+  html.appendChild(body);
+  const seat = makeMiniEl('div', doc, { w: 1000, h: 600 });
+  const conv1 = makeMiniEl('div', doc, { w: 1000, h: 600 });
+  conv1.setAttribute('data-testid', 'conversation-view');
+  const runMark = makeMiniEl('div', doc, { w: 10, h: 10 });
+  runMark.setAttribute('data-testid', 'agent-loading');
+  const conv2 = makeMiniEl('div', doc, { w: 1000, h: 600 });
+  conv2.setAttribute('data-testid', 'conversation-view');
+  seat.appendChild(conv1);
+  body.appendChild(seat);
+  doc.documentElement = html;
+  doc.body = body;
+  doc.createElement = (tag) => makeMiniEl(tag, doc);
+  doc.querySelector = (sel) => body.querySelector(sel);
+  doc.querySelectorAll = (sel) => body.querySelectorAll(sel);
+  const docLs = new Map(), winLs = new Map();
+  doc.addEventListener = (t, fn) => { if (!docLs.has(t)) docLs.set(t, new Set()); docLs.get(t).add(fn); };
+  doc.removeEventListener = (t, fn) => docLs.get(t)?.delete(fn);
+
+  const sb = {
+    document: doc,
+    devicePixelRatio: 1,
+    performance: clock.performance,
+    requestAnimationFrame: clock.requestAnimationFrame,
+    cancelAnimationFrame: clock.cancelAnimationFrame,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    addEventListener(t, fn) { if (!winLs.has(t)) winLs.set(t, new Set()); winLs.get(t).add(fn); },
+    removeEventListener(t, fn) { winLs.get(t)?.delete(fn); },
+    WeakMap, WeakSet, Map, Set, Array, Object, Math, Number, String, Boolean, Date,
+  };
+  sb.window = sb;
+  sb.globalThis = sb;
+  vm.runInNewContext(convAuraSrc, sb);
+
+  const ctl = sb.__agPrismConvAura.createConvAuraController({
+    isDestroyed: () => false,
+    isHomeRippleEnabled: () => true,
+    isMotionStandardOrUltra: () => true,
+    isDarkTheme: () => true,
+    getAmbientIntensity: () => 1,
+    getSpectrumMode: () => 'default',
+    rippleCore: {
+      resolveHorizonDpr: rippleCore.resolveHorizonDpr,
+      mountBrandHorizonGlow: (cv) => ({
+        mode: '2d',
+        resize(w, h, dpr) { cv.width = Math.max(1, Math.round(w * dpr)); cv.height = Math.max(1, Math.round(h * dpr)); },
+        invalidate() {}, clear() {}, draw() {}, drawStaticSnapshot() {}, dispose() {},
+      }),
+    },
+    setAttrIfChanged: (el, k, v) => el.setAttribute(k, v),
+    runGuardedMut: (fn) => fn(),
+  });
+
+  try {
+    ctl.sync();
+    const inst = ctl.getInstance();
+    clock.advance(1400, 16);
+    assert.equal(inst.sleeping, true, 'Initial idle must settle to sleep');
+
+    // A) Short run -> complete -> settles directly to idle sleep without 1200ms extra idle tail
+    conv1.appendChild(runMark);
+    ctl.sync();
+    clock.advance(1000, 16);
+    runMark.remove();
+    ctl.sync();
+    assert.equal(inst.phase, 'complete');
+    clock.advance(1600, 16);
+    assert.equal(inst.phase, 'idle');
+    assert.equal(inst.sleeping, true);
+    assert.equal(inst.sleepReason, 'settled');
+    assert.equal(clock.timers.size, 0);
+
+    // B) Long run -> long-task-complete -> window hidden past LONG_C_MS -> settles cleanly to idle sleep
+    conv1.appendChild(runMark);
+    ctl.sync();
+    clock.advance(16000, 160);
+    runMark.remove();
+    ctl.sync();
+    assert.equal(inst.phase, 'long-task-complete');
+    doc.hidden = true;
+    clock.advance(1500, 32);
+    ctl.sync();
+    assert.equal(inst.phase, 'idle', 'Hidden/paused long-task-complete past LONG_C_MS must advance to idle');
+    assert.equal(inst.sleeping, true);
+    assert.equal(clock.timers.size, 0);
+
+    // C) Session switch while idle -> re-mounted convView2 starts already settled (0fps, no 1200ms burst)
+    doc.hidden = false;
+    conv1.remove();
+    seat.appendChild(conv2);
+    ctl.sync();
+    assert.equal(inst.phase, 'idle');
+    assert.equal(inst.sleeping, true);
+    assert.equal(inst.sleepReason, 'settled');
+    assert.equal(clock.timers.size, 0);
+    assert.equal(clock.rafs.size, 0);
+  } finally {
+    ctl.unmount();
+  }
+});

@@ -170,6 +170,28 @@ export class ChannelServiceManager {
     return (this._suggesterTranslator ||= new ThoughtTranslatorService({ allowInsecureHttp: false, allowPrivateIp: false }));
   }
 
+  async stopWallpaperService() {
+    this._wallpaperStopped = true;
+    this._wallpaperDlcPauseOwner = null;
+    await this._wallpaperServicePromise?.catch(() => null);
+    const wpSvc = this._lazyWallpaperService;
+    let weExe = '';
+    try {
+      const environment = await wpSvc?.weBridge?.detectEnvironment?.(false);
+      weExe = typeof environment?.weExe === 'string' ? environment.weExe : '';
+    } catch {}
+    this._lazyWallpaperService = null;
+    await disposeService(wpSvc);
+    await this.stopWallpaperStudioServer();
+    try {
+      const { cleanupAllSceneWindows } = await import('./wallpaper-scene-ledger.mjs');
+      await cleanupAllSceneWindows({
+        ...(this._sidecarDataDir ? { sidecarDataDir: this._sidecarDataDir } : {}),
+        ...(weExe ? { weExe } : {}),
+      }).catch(() => {});
+    } catch {}
+  }
+
   syncOptionalServices(cfg) {
     const aiEnabled = registry.shouldEnableSuggester(cfg);
     this._thoughtStopped = !aiEnabled || cfg.thoughtTranslate === 'off' || cfg.thoughtTranslate === false;
@@ -180,6 +202,18 @@ export class ChannelServiceManager {
         : Boolean(aiEnabled && (cfg?.promptEnhancer === 'on' || cfg?.promptEnhancer === true));
     this._promptEnhancerStopped = !peEnabled;
     this._sidebarStopped = cfg.sidebarStudio !== 'on';
+    const hiddenTabs = Array.isArray(cfg?.hiddenDockTabs)
+      ? cfg.hiddenDockTabs.map((s) => String(s || '').trim())
+      : String(cfg?.hiddenDockTabs || '').split(',').map((s) => s.trim());
+    const wallpaperDisabled = cfg?.features?.wallpaper === false || hiddenTabs.includes('wallpaper');
+    const wasWallpaperStopped = this._wallpaperStopped;
+    this._wallpaperStopped = wallpaperDisabled;
+    const shouldStartWallpaper =
+      !wallpaperDisabled &&
+      wasWallpaperStopped &&
+      !this._disposing &&
+      !this._wallpaperDlcPauseOwner &&
+      Boolean(this.wallpaperStudioServer);
     const oldTransport = !this._thoughtStopped ? this._suggesterTranslator : null;
     if (oldTransport) this._suggesterTranslator = null;
     return Promise.all([
@@ -188,6 +222,8 @@ export class ChannelServiceManager {
       this._suggesterStopped && this.stopSuggesterService(),
       this._promptEnhancerStopped && this.stopPromptEnhancerService(),
       this._sidebarStopped && this.stopSidebarService(),
+      wallpaperDisabled && this.stopWallpaperService(),
+      shouldStartWallpaper && this.startWallpaperStudioServer(),
     ]);
   }
 

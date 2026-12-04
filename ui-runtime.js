@@ -1276,7 +1276,19 @@ scCtl.scheduleTransient(() => pill.remove(), 240);
   const formatSettingsSummary = (lang, ui) => `${({ host: ui.optHost || 'Host', warm: ui.optWarm || 'Alabaster' })[getEffPal()] || ui.optObsidian || 'Obsidian'} · ${getLightPreset() === 'alabaster' ? ui.optLightAlabaster || 'Warm Alabaster' : ui.optLightCrystal || 'Daylight Crystal'} · ${({ off: ui.optMotionOff || 'Off', subtle: ui.optMotionSubtle || 'Subtle', standard: ui.optMotionStandard || 'Standard' })[getMotLvl()] || ui.optMotionUltra || 'Ultra'}`;
   const resolveSettingRowActiveValue = (key, lang) => key === 'language' ? lang : key === 'mascot' && cfg.mascot === 'dual' ? 'crab' : normCfg(cfg)[key];
 const isSettingButtonMatch = (key, btnValJson, curVal) => SJ(curVal) === btnValJson || (key === 'palette' && (curVal === 'warm' || curVal === 'claude') && (btnValJson === '"warm"' || btnValJson === '"claude"'));
-const requestSettingsChannelIfDialogOpen = () => reqCh('request-settings-panel', () => qsD(S_DLG) || byId(SETTINGS_SEC_ID));
+const SETTINGS_DLG_TITLES = new Set(['Appearance', '外观', '外觀', '外観', '외관', '모양', 'Apariencia', 'Apparence', 'Darstellung', 'Erscheinungsbild', 'Görünüm', 'Settings', '设置', '設定', '설정', 'Configuración', 'Paramètres', 'Einstellungen', 'Configurações', 'Настройки', 'Ayarlar']);
+const isHostSettingsDialog = (dlg) => {
+  if (!dlg) return false;
+  if (qs(dlg, '[data-prism-anchor="appearance"], #' + SETTINGS_SEC_ID)) return true;
+  for (const h2 of qa(dlg, 'h2')) { if (SETTINGS_DLG_TITLES.has(String(h2[K_TC] || '').trim())) return true; }
+  return false;
+};
+const hasSettingsDialogOpen = () => {
+  if (byId(SETTINGS_SEC_ID)) return true;
+  for (const dlg of qaD(S_DLG)) if (isHostSettingsDialog(dlg)) return true;
+  return false;
+};
+const requestSettingsChannelIfDialogOpen = () => reqCh('request-settings-panel', hasSettingsDialogOpen);
   function ensureSettingsSection() {
     const spm = gMod('__agPrismSettingsPanel'), loc = getLocalesMod();
     if (!spm || !isFn(spm.mountOrSyncSettingsSection) || !(loc && (loc.__isFullLocales || loc.UI_TABLE))) return requestSettingsChannelIfDialogOpen();
@@ -1807,6 +1819,7 @@ const runSync = (forceFull = false) => {
     else if (fc) { lastFmCv = fc; if (ci) lastFormalCascadeId = ci; }
     if (sw || (inHome && prevWasInConv)) { sc.cancelDeferredHydration(); getDomBus()?.cancelGroup?.('conv:'); }
     const actualRouteJump = sw || inHome !== prevWasInHome || !!fc !== prevWasInConv, routeJumped = effectiveFull || actualRouteJump;
+    const deferRoutePostSync = !effectiveFull && routeJumped && !deferHeavyConvWork && perfStats.syncCount > 0 && isFn(getDomBus()?.scheduleTask);
     const { f, r, c, l, o, t, s, g, a, b, m, tk, cf } = flags, frc = !!(f || r || c);
     runGuardedMut(() => {
       applyRootAttrs(effectiveFull);
@@ -1816,7 +1829,7 @@ const runSync = (forceFull = false) => {
       }
       if (effectiveFull || m) stampBgCmdWrap(effectiveFull ? D : bgCmdNodes);
       if (!deferHeavyConvWork && (frc || l)) syncBleedTables(effectiveFull || routeJumped || tableRemoved ? null : tableRoots);
-      if (effectiveFull || turboRoots) syncHostTurbo(effectiveFull ? D : turboRoots);
+      if (!deferRoutePostSync && (effectiveFull || turboRoots)) syncHostTurbo(effectiveFull ? D : turboRoots);
       if (effectiveFull || r || s || a || isDis(axE)) syncAuxSplit();
       if (isStudioHome() && (ih || inHome) && !hsMod()) reqHsCh();
       if (f || r || ih !== homeStudioCtl.wasHero()) {
@@ -1868,21 +1881,35 @@ return cv;
           syncWf();
           scanTh();
         });
+      } else if (deferRoutePostSync) {
+        const expCi = ci || '', expHome = inHome, jr = [qsD(S_HM), fc, ...addedRoots].filter(Boolean);
+        const snapTurbo = turboRoots, snapTh = !!(f || l || routeJumped || ((flags.s || flags.g || flags.o) && W.__agPrismThought?.getTranslateTitles?.()));
+        const snapOff = !!(effectiveFull || s || c || o || r), snapWf = !!(f || routeJumped), snapCol = collapsibleScope;
+        getDomBus().scheduleTask('ui:route-post-sync', () => {
+          if (destroyed || sc.heroState.wasInHome !== expHome || (expCi && lastFormalCascadeId && lastFormalCascadeId !== expCi)) return;
+          runGuardedMut(() => {
+            if (snapTurbo) syncHostTurbo(snapTurbo);
+            if (jr.length) syncHostAnimatedIcons(jr);
+            if (snapTh) scanTh();
+            if (snapOff) syncOffscreenRunningIo();
+          });
+          if (snapWf) syncWf(); else if (l) syncWf(snapCol);
+        }, { priority: 'background' });
       } else {
-        if (f || routeJumped || (b && addedRoots.length)) { const jr = routeJumped ? [qsD(S_HM), fc, ...addedRoots].filter(Boolean) : addedRoots; syncHostAnimatedIcons(f ? null : (jr.length ? jr : null)); }
+        if (f || routeJumped || (b && addedRoots.length)) { const jr = routeJumped ? [qsD(S_HM), fc, ...addedRoots].filter(Boolean) : addedRoots; if (f) syncHostAnimatedIcons(null); else if (jr.length) syncHostAnimatedIcons(jr); }
         if (f || l || routeJumped || ((flags.s || flags.g || flags.o) && W.__agPrismThought?.getTranslateTitles?.())) scanTh();
       }
       if (f || g) ensureSettingsSection();
       if (frc || t) ensurePulseBridge(!!(f || t));
-      if (effectiveFull || s || c || o || r) syncOffscreenRunningIo();
+      if (!deferRoutePostSync && (effectiveFull || s || c || o || r)) syncOffscreenRunningIo();
     });
     if (effectiveFull || c || r || routeJumped) safe(() => wp('PeriodicPicker')?.onHostTriggerChanged?.());
     if (!deferHeavyConvWork) {
       if (frc || l || b || t || s || g || o) {
         const ef = routeJumped ? { ...flags, f: true } : flags, sr = !ef.f && (addedRoots.length || collapsibleScope) ? [...addedRoots, ...(collapsibleScope || [])] : null;
-        scheduleHostEnhancerSync(!!(f || routeJumped || g || o || (t && !isConvRunning(true))), ef, sr, fc || activeConvView);
+        scheduleHostEnhancerSync(!!(f || (!deferRoutePostSync && routeJumped) || g || o || (t && !isConvRunning(true))), ef, sr, fc || activeConvView);
       }
-      if (f || routeJumped) syncWf(); else if (l) syncWf(collapsibleScope);
+      if (!deferRoutePostSync) { if (f || routeJumped) syncWf(); else if (l) syncWf(collapsibleScope); }
     }
 
     perfStats.lastSyncMs = +(pNow() - t0).toFixed(3);
@@ -2048,7 +2075,8 @@ return cv;
       const grp = cl(grpBtn, '[role="group"]'), gp = sc.heroState.lastGroupPress;
       if (gp?.group === grp && gp.prevBtn && gp.prevBtn !== grpBtn) runSettingsGroupGlide(grp, gp.prevBtn, grpBtn, gp.prevRect);
     }
-    if (!byId(SETTINGS_SEC_ID) && cl(t, `${S_DLG} button,${S_DLG} [role="tab"]`) && !cl(t, '#' + SETTINGS_SEC_ID)) { dirtyFlags.g = true; scheduleSync(); }
+    const dlgHit = cl(t, `${S_DLG} button,${S_DLG} [role="tab"]`);
+    if (!byId(SETTINGS_SEC_ID) && dlgHit && !cl(t, '#' + SETTINGS_SEC_ID) && isHostSettingsDialog(cl(dlgHit, S_DLG))) { dirtyFlags.g = true; scheduleSync(); }
     if (cl(t, S_WF) && isCompOn()) sc.scheduleWorkedForClickSync?.();
     if (cl(t, _ts('toggle-overview-panel'))) { const q = () => { if (!destroyed) { dirtyFlags.o = true; scheduleSync(); } }; q(); ST(q, 80); }
   });

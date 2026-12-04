@@ -64,6 +64,7 @@ export function withDockHumanError(result, locale, action) {
   else if (DLC_MANIFEST_MISMATCH_CODES.has(rawFriendly)) friendlyCode = 'dlc_manifest_mismatch';
   else if (DLC_ZIP_TOO_LARGE_CODES.has(rawFriendly)) friendlyCode = 'dlc_zip_too_large';
   else if (rawFriendly === 'pack_http_429' || rawFriendly === 'manifest_http_429') friendlyCode = 'dlc_http_429';
+  else if (/^(?:manifest_http_\d+|pack_http_\d+|manifest_fetch_failed|pack_fetch_failed)$/.test(lowerFriendly)) friendlyCode = 'dlc_download_failed';
   else if (action.startsWith('dlc-') && (['TimeoutError', 'ETIMEDOUT', 'timeout'].includes(rawFriendly) || /timeout|ETIMEDOUT/i.test(String(error || '')))) {
     friendlyCode = 'dlc_network_timeout';
   } else if (['TimeoutError', 'ETIMEDOUT', 'timeout'].includes(rawFriendly)) {

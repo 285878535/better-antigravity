@@ -1013,107 +1013,108 @@ test('wallpaper-client.js: 0 innerHTML, 0 :has(), balanced CSS, Browser Hole avo
   };
 
   const client = wallpaperClientMod.createWallpaperClient({ window: env.sandbox, document: env.doc });
+  try {
+    // Disabled state -> zero wallpaper root, zero html[data-ag-prism-wallpaper]
+    assert.equal(env.doc.getElementById('ag-prism-wallpaper-root'), null);
+    assert.equal(env.html.getAttribute('data-ag-prism-wallpaper'), null);
 
-  // Disabled state -> zero wallpaper root, zero html[data-ag-prism-wallpaper]
-  assert.equal(env.doc.getElementById('ag-prism-wallpaper-root'), null);
-  assert.equal(env.html.getAttribute('data-ag-prism-wallpaper'), null);
+    // 1) Activate video wallpaper -> inserted beneath host content with 5+1 anti-translation attrs
+    client.applyConfig({
+      enabled: true,
+      mediaPath: 'C:/wall/demo.mp4',
+      mediaType: 'video',
+      mediaUrl: 'http://127.0.0.1:45555/wallpaper/abc/1',
+      opacity: 0.4,
+      blurPx: 6,
+      dimOverlay: 0.5,
+      fit: 'cover',
+      pauseOnBlur: true,
+      rev: 1,
+      serverRunning: true,
+    });
 
-  // 1) Activate video wallpaper -> inserted beneath host content with 5+1 anti-translation attrs
-  client.applyConfig({
-    enabled: true,
-    mediaPath: 'C:/wall/demo.mp4',
-    mediaType: 'video',
-    mediaUrl: 'http://127.0.0.1:45555/wallpaper/abc/1',
-    opacity: 0.4,
-    blurPx: 6,
-    dimOverlay: 0.5,
-    fit: 'cover',
-    pauseOnBlur: true,
-    rev: 1,
-    serverRunning: true,
-  });
+    const wpRoot = env.doc.getElementById('ag-prism-wallpaper-root');
+    assert.ok(wpRoot, 'Wallpaper root must be mounted when enabled');
+    assert.equal(env.body.children[0], wpRoot, 'Wallpaper root must be first child at bottom of document.body');
+    assert.equal(env.html.getAttribute('data-ag-prism-wallpaper'), 'on');
+    for (const [k, v] of NO_TR_ATTRS) {
+      assert.equal(wpRoot.getAttribute(k), v, `#ag-prism-wallpaper-root must stamp ${k}="${v}"`);
+    }
 
-  const wpRoot = env.doc.getElementById('ag-prism-wallpaper-root');
-  assert.ok(wpRoot, 'Wallpaper root must be mounted when enabled');
-  assert.equal(env.body.children[0], wpRoot, 'Wallpaper root must be first child at bottom of document.body');
-  assert.equal(env.html.getAttribute('data-ag-prism-wallpaper'), 'on');
-  for (const [k, v] of NO_TR_ATTRS) {
-    assert.equal(wpRoot.getAttribute(k), v, `#ag-prism-wallpaper-root must stamp ${k}="${v}"`);
+    const videoEl = wpRoot.querySelector('video');
+    assert.ok(videoEl, 'Must render <video> for video wallpaper');
+    assert.equal(videoEl.muted, true);
+    assert.equal(videoEl.loop, true);
+    assert.equal(videoEl.playsInline, true);
+    assert.equal(videoEl.getAttribute('preload'), 'auto');
+    assert.equal(videoEl.paused, false, 'Video should play while visible/focused/home/motion-on');
+
+    // 2) 0fps sleep triggers: document.hidden, win-blur, chat mode, motion=off, browser hole
+    env.doc.hidden = true;
+    env.doc.dispatchEvent('visibilitychange');
+    assert.equal(videoEl.paused, true, 'Video must pause on document.hidden');
+    env.doc.hidden = false;
+    env.doc.dispatchEvent('visibilitychange');
+    assert.equal(videoEl.paused, false, 'Video must resume when document becomes visible');
+
+    env.html.setAttribute('data-ag-cs-win-blur', '1');
+    assert.equal(videoEl.paused, true, 'Video must pause on html[data-ag-cs-win-blur="1"]');
+    env.html.removeAttribute('data-ag-cs-win-blur');
+    assert.equal(videoEl.paused, false, 'Video must resume when win-blur clears');
+
+    env.html.setAttribute('data-ag-prism-mode', 'chat');
+    assert.equal(videoEl.paused, true, 'Video must pause in chat mode');
+    env.html.setAttribute('data-ag-prism-mode', 'home');
+    assert.equal(videoEl.paused, false, 'Video must resume leaving chat mode');
+
+    env.html.setAttribute('data-ag-cs-motion', 'off');
+    assert.equal(videoEl.paused, true, 'Video must pause on motion=off');
+    env.html.setAttribute('data-ag-cs-motion', 'ultra');
+    assert.equal(videoEl.paused, false, 'Video must resume when motion re-enabled');
+
+    // 3) Browser Hole avoidance (main + drawer)
+    env.body.setAttribute('data-has-browser-hole', 'true');
+    assert.equal(wpRoot.hidden, true);
+    assert.equal(env.html.getAttribute('data-ag-prism-wallpaper-hole'), '1');
+    assert.equal(videoEl.paused, true, 'Video must pause during browser hole');
+    env.body.removeAttribute('data-has-browser-hole');
+    assert.equal(wpRoot.hidden, false);
+    assert.equal(videoEl.paused, false);
+
+    env.body.setAttribute('data-has-drawer-browser-hole', 'true');
+    assert.equal(wpRoot.hidden, true);
+    assert.equal(videoEl.paused, true);
+    env.body.removeAttribute('data-has-drawer-browser-hole');
+    assert.equal(wpRoot.hidden, false);
+
+    // 4) Switch to static image -> old video must be properly released (pause -> removeAttribute('src') -> load)
+    const prevVideoOps = videoEl._ops;
+    client.applyConfig({
+      enabled: true,
+      mediaPath: 'C:/wall/photo.png',
+      mediaType: 'image',
+      mediaUrl: 'http://127.0.0.1:45555/wallpaper/def/2',
+      rev: 2,
+      serverRunning: true,
+    });
+    const pauseIdx = prevVideoOps.lastIndexOf('pause');
+    const rmSrcIdx = prevVideoOps.lastIndexOf('removeAttribute:src');
+    const loadIdx = prevVideoOps.lastIndexOf('load');
+    assert.ok(pauseIdx >= 0 && rmSrcIdx > pauseIdx && loadIdx > rmSrcIdx, 'Video teardown must call pause -> removeAttribute(src) -> load');
+
+    // 5) CSP <img> onerror triggers single get-media-blob -> Blob ObjectURL fallback
+    const imgEl = wpRoot.querySelector('img');
+    assert.ok(imgEl, 'Must render <img> for image wallpaper');
+    imgEl.dispatchEvent('error');
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(blobCalls, 1);
+    assert.equal(env.createdUrls.length, 1);
+    assert.equal(imgEl.src, env.createdUrls[0].url);
+    assert.equal(client.getState().renderMode, 'blob-fallback');
+  } finally {
+    // 6) destroy() revokes ObjectURL, removes DOM + <style> + html attr + CSS vars + listeners
+    client.destroy();
   }
-
-  const videoEl = wpRoot.querySelector('video');
-  assert.ok(videoEl, 'Must render <video> for video wallpaper');
-  assert.equal(videoEl.muted, true);
-  assert.equal(videoEl.loop, true);
-  assert.equal(videoEl.playsInline, true);
-  assert.equal(videoEl.getAttribute('preload'), 'metadata');
-  assert.equal(videoEl.paused, false, 'Video should play while visible/focused/home/motion-on');
-
-  // 2) 0fps sleep triggers: document.hidden, win-blur, chat mode, motion=off, browser hole
-  env.doc.hidden = true;
-  env.doc.dispatchEvent('visibilitychange');
-  assert.equal(videoEl.paused, true, 'Video must pause on document.hidden');
-  env.doc.hidden = false;
-  env.doc.dispatchEvent('visibilitychange');
-  assert.equal(videoEl.paused, false, 'Video must resume when document becomes visible');
-
-  env.html.setAttribute('data-ag-cs-win-blur', '1');
-  assert.equal(videoEl.paused, true, 'Video must pause on html[data-ag-cs-win-blur="1"]');
-  env.html.removeAttribute('data-ag-cs-win-blur');
-  assert.equal(videoEl.paused, false, 'Video must resume when win-blur clears');
-
-  env.html.setAttribute('data-ag-prism-mode', 'chat');
-  assert.equal(videoEl.paused, true, 'Video must pause in chat mode');
-  env.html.setAttribute('data-ag-prism-mode', 'home');
-  assert.equal(videoEl.paused, false, 'Video must resume leaving chat mode');
-
-  env.html.setAttribute('data-ag-cs-motion', 'off');
-  assert.equal(videoEl.paused, true, 'Video must pause on motion=off');
-  env.html.setAttribute('data-ag-cs-motion', 'ultra');
-  assert.equal(videoEl.paused, false, 'Video must resume when motion re-enabled');
-
-  // 3) Browser Hole avoidance (main + drawer)
-  env.body.setAttribute('data-has-browser-hole', 'true');
-  assert.equal(wpRoot.hidden, true);
-  assert.equal(env.html.getAttribute('data-ag-prism-wallpaper-hole'), '1');
-  assert.equal(videoEl.paused, true, 'Video must pause during browser hole');
-  env.body.removeAttribute('data-has-browser-hole');
-  assert.equal(wpRoot.hidden, false);
-  assert.equal(videoEl.paused, false);
-
-  env.body.setAttribute('data-has-drawer-browser-hole', 'true');
-  assert.equal(wpRoot.hidden, true);
-  assert.equal(videoEl.paused, true);
-  env.body.removeAttribute('data-has-drawer-browser-hole');
-  assert.equal(wpRoot.hidden, false);
-
-  // 4) Switch to static image -> old video must be properly released (pause -> removeAttribute('src') -> load)
-  const prevVideoOps = videoEl._ops;
-  client.applyConfig({
-    enabled: true,
-    mediaPath: 'C:/wall/photo.png',
-    mediaType: 'image',
-    mediaUrl: 'http://127.0.0.1:45555/wallpaper/def/2',
-    rev: 2,
-    serverRunning: true,
-  });
-  const pauseIdx = prevVideoOps.lastIndexOf('pause');
-  const rmSrcIdx = prevVideoOps.lastIndexOf('removeAttribute:src');
-  const loadIdx = prevVideoOps.lastIndexOf('load');
-  assert.ok(pauseIdx >= 0 && rmSrcIdx > pauseIdx && loadIdx > rmSrcIdx, 'Video teardown must call pause -> removeAttribute(src) -> load');
-
-  // 5) CSP <img> onerror triggers single get-media-blob -> Blob ObjectURL fallback
-  const imgEl = wpRoot.querySelector('img');
-  assert.ok(imgEl, 'Must render <img> for image wallpaper');
-  imgEl.dispatchEvent('error');
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(blobCalls, 1);
-  assert.equal(env.createdUrls.length, 1);
-  assert.equal(imgEl.src, env.createdUrls[0].url);
-  assert.equal(client.getState().renderMode, 'blob-fallback');
-
-  // 6) destroy() revokes ObjectURL, removes DOM + <style> + html attr + CSS vars + listeners
-  client.destroy();
   assert.deepEqual(env.revokedUrls, [env.createdUrls[0].url], 'destroy() must revoke active ObjectURL');
   assert.equal(env.doc.getElementById('ag-prism-wallpaper-root'), null);
   assert.equal(env.doc.getElementById('ag-prism-wallpaper-css'), null);

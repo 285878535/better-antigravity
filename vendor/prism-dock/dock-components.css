@@ -207,12 +207,13 @@
   display: flex; flex-direction: column; gap: 11px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--hairline);
 }
 
-.wp-sticky-card{position:sticky;top:0;z-index:6;background:linear-gradient(var(--group-bg),var(--group-bg)),var(--dock-solid);}
-.wp-sticky-card::before{content:"";position:absolute;left:-16px;right:-16px;top:-14px;height:28px;background:var(--dock-solid);z-index:-1;pointer-events:none}
+.wp-sticky-card{position:sticky;top:0;z-index:6;isolation:isolate;background:linear-gradient(var(--group-bg),var(--group-bg)),var(--dock-solid);border:1px solid var(--hairline-strong);box-shadow:0 12px 24px -10px oklch(0.03 0.006 260 / 0.72),0 1px 0 var(--hairline)}
+:host([data-theme="light"]) .wp-sticky-card{box-shadow:0 10px 22px -10px oklch(0.2 0.01 255 / 0.16),0 1px 0 var(--hairline)}
+.wp-sticky-card::before{content:"";position:absolute;left:-16px;right:-16px;top:-14px;bottom:-10px;background:linear-gradient(180deg,var(--dock-solid) 0%,var(--dock-solid) calc(100% - 10px),transparent 100%);z-index:-2;pointer-events:none}
 .wp-sticky-card::after{content:"";position:absolute;inset:0;border-radius:inherit;background:linear-gradient(var(--group-bg),var(--group-bg)),var(--dock-solid);z-index:-1;pointer-events:none}
 .wp-current-strip{display:grid;grid-template-columns:56px minmax(0,1fr);gap:10px;align-items:center;padding:8px;border-radius:10px;background:var(--recessed)}
-.wp-thumb-mini{position:relative;width:56px;height:36px;border-radius:6px;display:block;overflow:hidden;background-size:cover;background-position:center;background-repeat:no-repeat;flex-shrink:0}
-.wp-thumb-mini img{width:100%;height:100%;display:block;object-fit:cover}
+.wp-thumb-mini{position:relative;width:56px;height:36px;border-radius:6px;display:block;overflow:hidden;background-color:var(--recessed);background-size:cover;background-position:center;background-repeat:no-repeat;flex-shrink:0}
+.wp-thumb-mini img,.wp-thumb-mini video{width:100%;height:100%;display:block;object-fit:cover}
 .wp-strip-meta{display:flex;flex-direction:column;gap:4px;min-width:0}
 .wp-strip-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
 .wp-strip-titles,.wp-strip-info{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1 1 0;overflow:hidden}

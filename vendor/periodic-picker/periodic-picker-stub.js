@@ -1,1 +1,106 @@
-{let G=globalThis,[S,A,K,C,V,Q,F,J,U,O,T,M,X,W,Y,B]='[data-testid="model-selector-trigger"]|__agPeriodic|__agPrismPeriodicStub|ag-pp-mini-keycap|ag-pp-mk-|pointer|EventListener|querySelector|etAttribute|off|stub|add|remove|textContent|destroy| hydr1H bery4Be carb6C neon10Ne argo18Ar iron26Fe kryp36Kr xeno54Xe orchOR flasFL opusOP sonnSN haikHK clauCL gptGP codeGP'.split('|'),L=A+'FullLoaded',P=A+'PendingOpen',a=Q+'DownAt',H=J+'All',N=Date.now;(typeof module<'u'?module:{}).exports=G[K+'Factory']={TRIGGER_SELECTOR:S,mountPeriodicPickerStub({root:r=G,doc:d=r?.document}={}){let x,w,t,o,m,v,g=()=>r[L]&&D(1),h=e=>g()?0:(e=e.target||e,e.closest?e:e.parentNode)?.closest?.(S),c=(p,k,y,j,n=d.createElement('span'))=>(n.className=k,n[W]=y,p.insertBefore?.(n,j)||p.appendChild(n)),p=o=>{if(t=0,!g())for(o of d[H](S))if(!o[J]('.'+C)&&(v=0,`${o[W]} ${o['g'+U]('aria-label')}`.toLowerCase().replace(/\b[a-z]{3,4}/g,k=>v=B.match(` ${k}(\\d*)([A-Z]\\w*)`)||v),v)){let[,z,y]=v,e=c(o,C,'',(v=o[J](S.slice(0,-9)+'icon"]'))?v.nextSibling:o.firstChild);e['s'+U]('data-symbol',y);z&&e['s'+U]('data-z',z);c(e,V+'z',z);c(e,V+'sym',y)}},k=()=>x||g()||(t||=r.setTimeout(p,99)),E=[Q+'down','click','keydown',Q+'up',Q+'cancel'].map((y,i)=>[y,i>2?()=>(v=r[P])&&(v.releasedAt||=N())-v[a]<260&&(v.autoOpen=!(v.releasedEarly=!0)):e=>e.button|e.ctrlKey|e.metaKey|e.altKey|e.shiftKey||i>1&&!/^(Enter| |ArrowD)/.test(e.key)||!(v=h(e))||i&&N()-w<2e3||(w=N(),i||(r[P]={trigger:v,[a]:w,autoOpen:!0}),r.__agPrismSetting?.(`{"action":"request-periodic-picker","reason":"${y}"}`))]),l=e=>(e+=F,E.map(n=>d[e](...n,!0)),r[e]?.('popstate',k)),D=e=>x||(x=Y+'ed',r.clearTimeout(t),l(X),m?.(),e||r[L]||d[H]('.'+C).forEach(n=>n[X]()),delete r[K],1),I={[Y]:D,getStatus:()=>({status:x||T,mode:x?x<'u'?O:'on':T})};if(!d?.[M+F]||r[L])return x=r[L]?'upgraded':O,I;r[K]?.[Y]();l(M);try{m=(o=r.__agDomBus)?o.subscribe(k,{filter:e=>[...e.addedNodes].some(n=>n[J]?.(S)||h(n))}):(o=new r.MutationObserver(k),o.observe(d.body,{childList:1,subtree:1}),()=>o.disconnect())}catch{}p();return r[K]=I}}}
+(function (scope) {
+'use strict';
+const TRIG = '[data-testid="model-selector-trigger"]';
+const ICON = '[data-testid="model-selector-icon"]';
+const CLS = 'ag-pp-mini-keycap';
+const KEY = '__agPrismPeriodicStub';
+const FULL = '__agPeriodicFullLoaded';
+const PEND = '__agPeriodicPendingOpen';
+const TABLE = ' hydr1H bery4Be carb6C neon10Ne argo18Ar iron26Fe kryp36Kr xeno54Xe orchOR flasFL opusOP sonnSN haikHK clauCL gptGP codeGP';
+
+const factory = {
+ TRIGGER_SELECTOR: TRIG,
+ mountPeriodicPickerStub({ root = scope, doc = root?.document } = {}) {
+  let state = '', lastAt = 0, timer = 0, unsub = null;
+  const upgraded = () => Boolean(root[FULL]) && destroy(true);
+  const findTrig = (ev) => {
+   if (upgraded()) return null;
+   const n = ev?.target || ev;
+   return (n?.closest ? n : n?.parentNode)?.closest?.(TRIG) || null;
+  };
+  const addSpan = (p, cls, text, ref) => {
+   const el = doc.createElement('span');
+   el.className = cls;
+   el.textContent = text;
+   return p.insertBefore?.(el, ref) || p.appendChild(el);
+  };
+  const paint = () => {
+   timer = 0;
+   if (upgraded()) return;
+   for (const el of doc.querySelectorAll(TRIG)) {
+    if (el.querySelector('.' + CLS)) continue;
+    let m = null;
+    `${el.textContent} ${el.getAttribute('aria-label')}`.toLowerCase().replace(/\b[a-z]{3,4}/g, (w) => {
+     m = TABLE.match(` ${w}(\\d*)([A-Z]\\w*)`) || m;
+    });
+    if (!m) continue;
+    const [, z, sym] = m;
+    const ico = el.querySelector(ICON);
+    const badge = addSpan(el, CLS, '', ico ? ico.nextSibling : el.firstChild);
+    badge.setAttribute('data-symbol', sym);
+    if (z) badge.setAttribute('data-z', z);
+    addSpan(badge, 'ag-pp-mk-z', z);
+    addSpan(badge, 'ag-pp-mk-sym', sym);
+   }
+  };
+  const sched = () => { if (!state && !upgraded() && !timer) timer = root.setTimeout(paint, 99); };
+  const onRel = () => {
+   const p = root[PEND];
+   if (p && ((p.releasedAt ||= Date.now()) - p.pointerDownAt < 260)) {
+    p.releasedEarly = true;
+    p.autoOpen = false;
+   }
+  };
+  const onAct = (type) => (ev) => {
+   if (ev.button || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
+   if (type === 'keydown' && (ev.isComposing || ev.keyCode === 229 || !/^(Enter| |ArrowD)/.test(ev.key))) return;
+   const trig = findTrig(ev), now = Date.now();
+   if (!trig || (type !== 'pointerdown' && now - lastAt < 2000)) return;
+   lastAt = now;
+   if (type === 'pointerdown') root[PEND] = { trigger: trig, pointerDownAt: now, autoOpen: true };
+   root.__agPrismSetting?.(`{"action":"request-periodic-picker","reason":"${type}"}`);
+  };
+  const evs = [['pointerdown', onAct('pointerdown')], ['click', onAct('click')], ['keydown', onAct('keydown')], ['pointerup', onRel], ['pointercancel', onRel]];
+  const bind = (on) => {
+   const fn = on ? 'addEventListener' : 'removeEventListener';
+   for (const [k, h] of evs) doc[fn](k, h, true);
+   root[fn]?.('popstate', sched);
+  };
+  const destroy = (keep) => {
+   if (state) return 1;
+   state = 'destroyed';
+   root.clearTimeout(timer);
+   bind(false);
+   unsub?.();
+   if (!keep && !root[FULL]) doc.querySelectorAll('.' + CLS).forEach((n) => n.remove());
+   delete root[KEY];
+   return 1;
+  };
+  const api = {
+   destroy,
+   getStatus: () => ({ status: state || 'stub', mode: state === 'upgraded' ? 'on' : state ? 'off' : 'stub' }),
+  };
+  if (!doc?.addEventListener || root[FULL]) {
+   state = root[FULL] ? 'upgraded' : 'off';
+   return api;
+  }
+  root[KEY]?.destroy?.();
+  bind(true);
+  try {
+   if (root.__agDomBus) {
+    unsub = root.__agDomBus.subscribe(sched, {
+     filter: (r) => [...r.addedNodes].some((n) => n.querySelector?.(TRIG) || findTrig(n)),
+    });
+   } else {
+    const mo = new root.MutationObserver(sched);
+    mo.observe(doc.body, { childList: true, subtree: true });
+    unsub = () => mo.disconnect();
+   }
+  } catch {}
+  paint();
+  return (root[KEY] = api);
+ },
+};
+scope[KEY + 'Factory'] = factory;
+if (typeof module === 'object' && module && module.exports) module.exports = factory;
+})(globalThis);

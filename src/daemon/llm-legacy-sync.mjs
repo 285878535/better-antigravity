@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { assertNoSymlink, atomicWriteFileExclusiveSync, isExplicitLoopbackHost, withCrossProcessConfigLock } from '../security/net-guard.mjs';
+import { assertNoSymlink, atomicWriteFileExclusiveSync, withCrossProcessConfigLock } from '../security/net-guard.mjs';
 
 export { withCrossProcessConfigLock };
 
@@ -147,10 +147,6 @@ function rankFallback(a, b) {
   return (b.lastUsedAt || 0) - (a.lastUsedAt || 0) || (b.updatedAt || 0) - (a.updatedAt || 0);
 }
 
-function isRemotePlainHttp(rawUrl) {
-  try { const u = new URL(String(rawUrl || '')); return u.protocol === 'http:' && !isExplicitLoopbackHost(u.hostname); } catch { return false; }
-}
-
 function sameEndpointOrigin(aUrl, bUrl) {
   try {
     const originOf = (raw) => {
@@ -212,7 +208,7 @@ function importProfiles(state, raw, origin, normalizeProfile) {
         : typeof raw.proxyMode === 'string' ? raw.proxyMode !== 'direct' : existing?.useProxy,
       allowInsecureHttp: typeof item.allowInsecureHttp === 'boolean' ? item.allowInsecureHttp
         : existing ? Boolean(existing.allowInsecureHttp)
-        : (typeof raw.allowInsecureHttp === 'boolean' ? raw.allowInsecureHttp : isRemotePlainHttp(baseUrl)),
+        : (typeof raw.allowInsecureHttp === 'boolean' ? raw.allowInsecureHttp : false),
       enabled: existing?.enabled !== false && item.enabled !== false,
       legacyOrigin: existing?.legacyOrigin || origin,
       legacyProfileId: existing?.legacyProfileId || legacyId,

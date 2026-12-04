@@ -3244,34 +3244,24 @@ namespace AgyClaudeStyle
                 if (string.IsNullOrEmpty(raw)) return false;
                 Dictionary<string, object> obj = MiniJson.ParseObject(raw);
                 if (obj == null) return false;
-                string expectedKey = hostPid + ":" + startTimeMs;
-                string pidPrefix = hostPid + ":";
-                object hkObj;
-                if (obj.TryGetValue("hostKey", out hkObj) && hkObj is string)
+                string expectedKey = hostPid + ":" + startTimeMs, pidPrefix = hostPid + ":";
+                object v;
+                foreach (string kName in new string[] { "hostKey", "key" })
                 {
-                    string hk = (string)hkObj;
-                    if (string.Equals(hk, expectedKey, StringComparison.Ordinal)) return true;
-                    if (startTimeMs <= 0L && hk.StartsWith(pidPrefix, StringComparison.Ordinal)) return true;
-                }
-                object kObj;
-                if (obj.TryGetValue("key", out kObj) && kObj is string)
-                {
-                    string k = (string)kObj;
-                    if (string.Equals(k, expectedKey, StringComparison.Ordinal)) return true;
-                    if (startTimeMs <= 0L && k.StartsWith(pidPrefix, StringComparison.Ordinal)) return true;
+                    if (obj.TryGetValue(kName, out v) && v is string)
+                    {
+                        string s = (string)v;
+                        if (string.Equals(s, expectedKey, StringComparison.Ordinal) || (startTimeMs <= 0L && s.StartsWith(pidPrefix, StringComparison.Ordinal))) return true;
+                    }
                 }
                 object pidObj;
                 if (obj.TryGetValue("hostPid", out pidObj) && pidObj != null && Convert.ToInt32(pidObj) == hostPid)
                 {
                     long savedStart = 0L;
-                    object st1;
-                    object st2;
-                    if (obj.TryGetValue("hostStartMs", out st1) && st1 != null) savedStart = Convert.ToInt64(st1);
-                    else if (obj.TryGetValue("startTimeMs", out st2) && st2 != null) savedStart = Convert.ToInt64(st2);
-                    if (savedStart <= 0L || startTimeMs <= 0L || Math.Abs(savedStart - startTimeMs) <= 15000L)
-                    {
-                        return true;
-                    }
+                    object st;
+                    if (obj.TryGetValue("hostStartMs", out st) && st != null) savedStart = Convert.ToInt64(st);
+                    else if (obj.TryGetValue("startTimeMs", out st) && st != null) savedStart = Convert.ToInt64(st);
+                    if (savedStart <= 0L || startTimeMs <= 0L || Math.Abs(savedStart - startTimeMs) <= 15000L) return true;
                 }
             }
             catch { }
@@ -3284,8 +3274,7 @@ namespace AgyClaudeStyle
         private static bool IsHostKeyPromptedInMemory(int hostPid, long startTimeMs)
         {
             if (hostPid <= 0) return true;
-            string expectedKey = hostPid + ":" + startTimeMs;
-            string pidPrefix = hostPid + ":";
+            string expectedKey = hostPid + ":" + startTimeMs, pidPrefix = hostPid + ":";
             lock (_promptedHostLock)
             {
                 if (_promptedHostKeys.Contains(expectedKey)) return true;
@@ -3294,13 +3283,7 @@ namespace AgyClaudeStyle
                     if (string.IsNullOrEmpty(hk) || !hk.StartsWith(pidPrefix, StringComparison.Ordinal)) continue;
                     if (startTimeMs <= 0L) return true;
                     long savedStart;
-                    if (long.TryParse(hk.Substring(pidPrefix.Length), out savedStart))
-                    {
-                        if (savedStart <= 0L || Math.Abs(savedStart - startTimeMs) <= 15000L)
-                        {
-                            return true;
-                        }
-                    }
+                    if (long.TryParse(hk.Substring(pidPrefix.Length), out savedStart) && (savedStart <= 0L || Math.Abs(savedStart - startTimeMs) <= 15000L)) return true;
                 }
             }
             return false;
@@ -3310,31 +3293,16 @@ namespace AgyClaudeStyle
         {
             if (hostPid <= 0) return;
             string hostKey = hostPid + ":" + startTimeMs;
-            lock (_promptedHostLock)
-            {
-                if (_promptedHostKeys.Count >= 256)
-                {
-                    _promptedHostKeys.Clear();
-                }
-                _promptedHostKeys.Add(hostKey);
-            }
+            lock (_promptedHostLock) { if (_promptedHostKeys.Count >= 256) _promptedHostKeys.Clear(); _promptedHostKeys.Add(hostKey); }
         }
 
         public static bool HasPromptedForHost(int hostPid, long startTimeMs, string installDir, string pluginDir)
         {
             if (hostPid <= 0) return true;
             if (IsHostKeyPromptedInMemory(hostPid, startTimeMs)) return true;
-            if (!string.IsNullOrEmpty(pluginDir))
+            foreach (string d in new string[] { pluginDir, installDir })
             {
-                if (StateFileMatchesHost(Path.Combine(pluginDir, ".relaunch-prompt-state.json"), hostPid, startTimeMs))
-                {
-                    RememberPromptedHostInMemory(hostPid, startTimeMs);
-                    return true;
-                }
-            }
-            if (!string.IsNullOrEmpty(installDir))
-            {
-                if (StateFileMatchesHost(Path.Combine(installDir, ".relaunch-prompt-state.json"), hostPid, startTimeMs))
+                if (!string.IsNullOrEmpty(d) && StateFileMatchesHost(Path.Combine(d, ".relaunch-prompt-state.json"), hostPid, startTimeMs))
                 {
                     RememberPromptedHostInMemory(hostPid, startTimeMs);
                     return true;
@@ -3349,25 +3317,16 @@ namespace AgyClaudeStyle
             // 先记内存防磁盘只读时重复弹窗
             RememberPromptedHostInMemory(hostPid, startTimeMs);
             string hostKey = hostPid + ":" + startTimeMs;
-            Dictionary<string, object> obj = new Dictionary<string, object>(StringComparer.Ordinal);
-            obj["hostPid"] = hostPid;
-            obj["hostStartMs"] = startTimeMs;
-            obj["startTimeMs"] = startTimeMs;
-            obj["hostKey"] = hostKey;
-            obj["key"] = hostKey;
-            obj["decision"] = string.IsNullOrEmpty(decision) ? "prompted" : decision;
-            obj["updatedAt"] = NowEpochMs();
-
-            string[] dirs = new string[] { pluginDir, installDir };
-            for (int i = 0; i < dirs.Length; i++)
+            var obj = new Dictionary<string, object>(StringComparer.Ordinal) {
+                { "hostPid", hostPid }, { "hostStartMs", startTimeMs }, { "startTimeMs", startTimeMs },
+                { "hostKey", hostKey }, { "key", hostKey },
+                { "decision", string.IsNullOrEmpty(decision) ? "prompted" : decision },
+                { "updatedAt", NowEpochMs() },
+            };
+            foreach (string d in new string[] { pluginDir, installDir })
             {
-                if (string.IsNullOrEmpty(dirs[i])) continue;
-                try
-                {
-                    Directory.CreateDirectory(dirs[i]);
-                    AtomicWriteJson(Path.Combine(dirs[i], ".relaunch-prompt-state.json"), obj);
-                }
-                catch { }
+                if (string.IsNullOrEmpty(d)) continue;
+                try { Directory.CreateDirectory(d); AtomicWriteJson(Path.Combine(d, ".relaunch-prompt-state.json"), obj); } catch { }
             }
         }
 
@@ -3417,6 +3376,7 @@ namespace AgyClaudeStyle
             }
             try
             {
+                int gracefulWaitMs = Math.Max(1000, waitExitMs);
                 Process target = null;
                 try
                 {
@@ -3424,15 +3384,23 @@ namespace AgyClaudeStyle
                     if (!target.HasExited)
                     {
                         try { target.CloseMainWindow(); } catch { }
-                        int softWait = Math.Min(8000, Math.Max(1000, waitExitMs));
-                        if (!target.WaitForExit(softWait) && !target.HasExited)
+                        if (!target.WaitForExit(gracefulWaitMs) && !target.HasExited)
                         {
-                            try { target.Kill(); } catch { }
-                            target.WaitForExit(4000);
+                            if (log != null)
+                            {
+                                log(InstallerI18n.TrFormat(
+                                    "等待 Antigravity (PID {0}) 体面退出超时（{1} ms），已中止自动重启以免数据受损，请手动关闭后重开",
+                                    "Timed out waiting {1} ms for Antigravity (PID {0}) to exit gracefully; aborted relaunch to protect session state",
+                                    host.Pid,
+                                    gracefulWaitMs
+                                ));
+                            }
+                            return false;
                         }
                     }
                 }
-                catch { }
+                catch (ArgumentException) { }
+                catch (InvalidOperationException) { }
                 finally
                 {
                     if (target != null) { try { target.Dispose(); } catch { } }
@@ -3447,6 +3415,19 @@ namespace AgyClaudeStyle
                     Thread.Sleep(150);
                     waited += 150;
                 }
+                BareHostProcessInfo stillRunning = FindBareAntigravityMainProcess();
+                if (stillRunning != null && stillRunning.Pid == host.Pid)
+                {
+                    if (log != null)
+                    {
+                        log(InstallerI18n.TrFormat(
+                            "Antigravity (PID {0}) 仍持有单实例锁，已取消自动重启，请手动关闭后重开",
+                            "Antigravity (PID {0}) is still holding the single-instance lock; aborted relaunch",
+                            host.Pid
+                        ));
+                    }
+                    return false;
+                }
                 Thread.Sleep(250);
 
                 string launchArgs = Environment.GetEnvironmentVariable("AG_PRISM_MOCK_RELAUNCH_ARGS");
@@ -3456,19 +3437,21 @@ namespace AgyClaudeStyle
                 psi.Arguments = launchArgs;
                 psi.WorkingDirectory = Path.GetDirectoryName(host.ExePath);
                 psi.UseShellExecute = false;
-                Process spawned = Process.Start(psi);
-                if (spawned != null)
+                using (Process spawned = Process.Start(psi))
                 {
-                    if (log != null)
+                    if (spawned != null)
                     {
-                        log(InstallerI18n.TrFormat(
-                            "已带 {0} 重新打开 Antigravity (PID {1})",
-                            "Relaunched Antigravity with {0} (PID {1})",
-                            CdpOptInFlag,
-                            spawned.Id
-                        ));
+                        if (log != null)
+                        {
+                            log(InstallerI18n.TrFormat(
+                                "已带 {0} 重新打开 Antigravity (PID {1})",
+                                "Relaunched Antigravity with {0} (PID {1})",
+                                CdpOptInFlag,
+                                spawned.Id
+                            ));
+                        }
+                        return true;
                     }
-                    return true;
                 }
             }
             catch { }

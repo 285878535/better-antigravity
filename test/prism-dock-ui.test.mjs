@@ -829,7 +829,7 @@ test('12. Wave O Dock dark stage lock without themeOverride mutation + wallpaper
   const wpSrc = fs.readFileSync(path.join(DOCK_DIR, 'dock-tab-wallpaper.js'), 'utf8');
   assertCssHygiene(compCss, 'dock-components.css');
   assert.match(compCss, /\.wp-sticky-card\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;[^}]*z-index:\s*6;[^}]*background:\s*linear-gradient\(var\(--group-bg\),\s*var\(--group-bg\)\),\s*var\(--dock-solid\);/, 'dock-components.css must define opaque .wp-sticky-card at z-index 6');
-  assert.match(compCss, /\.wp-sticky-card::before\s*\{[^}]*top:\s*-14px;[^}]*height:\s*28px;[^}]*background:\s*var\(--dock-solid\);[^}]*z-index:\s*-1;/, 'dock-components.css must define .wp-sticky-card::before top mask');
+  assert.match(compCss, /\.wp-sticky-card::before\s*\{[^}]*left:\s*-16px;[^}]*right:\s*-16px;[^}]*top:\s*-14px;[^}]*bottom:\s*-10px;[^}]*var\(--dock-solid\)[^}]*z-index:\s*-2;/, 'dock-components.css must define full-height .wp-sticky-card::before opaque shield');
   assert.ok(trigSrc.includes("ic('prism',18)"), 'dock-host-trigger.js must render 18px prism icon in titlebar trigger');
   assert.ok(trigSrc.includes("prism:'M12 4.2L3.2 19.8h17.6L12 4.2z|M12 4.2v15.6|M7.6 12h8.8'"), 'dock-host-trigger.js ICONS.prism must use y=4.2..19.8 optical alignment path');
   assert.match(shellSrc, /& svg\{width:18px;height:18px;[^}]*stroke-width:1\.8;/, 'dock-shell.js TRIG_CSS must use 18x18 SVG with 1.8 stroke-width');
@@ -2720,12 +2720,11 @@ test('27. Dock Track 2 regressions: Appearance zoom/font/native bridge, AI clear
 
   appHost.querySelector('[data-testid="prism-dock-uiFontSize-14px"]').click();
   assert.equal(appPatches.some((p) => p.uiFontSize === '14px'), true, 'Switching uiFontSize must write to patchConfig');
-
-  appHost.querySelector('[data-testid="prism-app-open-native-appearance"]').click();
-  await new Promise((r) => setTimeout(r, 15));
-  const openAppearCall = appDockCalls.find((c) => c.a === 'host-bridge-open-appearance');
-  assert.ok(openAppearCall, 'Clicking native appearance button must call host-bridge-open-appearance');
-  assert.deepEqual({ ...openAppearCall.p }, {});
+  assert.equal(appHost.querySelector('[data-testid="prism-app-open-native-appearance"]'), null, 'Appearance tab must not duplicate Native Appearance shortcut card (kept in System tab)');
+  appHost.querySelector('[data-testid="prism-dock-preset-ultra"]').click();
+  const ultraPatch = appPatches[appPatches.length - 1] || {};
+  assert.equal(ultraPatch.motionLevel, 'ultra');
+  assert.equal('mascot' in ultraPatch, false, 'Ultra scene preset must not silently enable mascot');
 
   // 2) System: language='auto' + navigator.languages=['en-US'] disables hostLocalization, switching to 'zh-CN' re-enables it
   const { doc: sysDoc, sandbox: sysWin } = loadDockScripts([
@@ -3366,17 +3365,7 @@ test('28. Redteam P1-2..P1-6 frontend regressions: AI draft retention & autoFetc
         return { ok: true };
       },
     });
-    const appNavBtn = appHost.querySelector('[data-testid="prism-app-open-native-appearance"]');
-    appNavBtn.click();
-    await new Promise((r) => setTimeout(r, 15));
-    assert.ok(appToasts.length >= 1 && appToasts.some((x) => x.tone === 'info'), 'P1-A: Appearance must show info toast when navigated=false & openedSettings=true');
-    assert.equal(appErrs.length, 0, 'P1-A: Appearance must not invoke showHumanError when openedSettings=true');
-
-    appBridgeResp = { ok: false, navigated: false, openedSettings: false, reason: 'trigger_missing', fallbackToNative: true };
-    appNavBtn.click();
-    await new Promise((r) => setTimeout(r, 15));
-    assert.equal(appErrs.length, 1, 'P1-A: Appearance must invoke showHumanError when openedSettings=false');
-    assert.equal(appErrs[0].reason, 'trigger_missing');
+    assert.equal(appHost.querySelector('[data-testid="prism-app-open-native-appearance"]'), null, 'Appearance tab must omit redundant Native Appearance card');
 
     // 2) System tab (general): openedSettings=true + navigated=false -> info toast, 0 errors; openedSettings=false -> showHumanError
     const { doc: sysDoc, sandbox: sysWin } = loadDockScripts([
@@ -4530,4 +4519,229 @@ test('35. Primary-rail System Modules IA slimming, Appearance customAssets/visua
   }
 
   dock.destroy();
+});
+
+test('Wallpaper tab preview card syncs real covers across builtin/local-image/local-video/steam, remembers last wallpaper when disabled, and dock-shell.syncWp updates live', async () => {
+  const { doc, sandbox } = loadDockScripts([
+    'dock-i18n-cjk.js',
+    'dock-i18n-latin.js',
+    'dock-i18n-v2-cjk.js',
+    'dock-i18n-v2-latin.js',
+    'dock-bridges.js',
+    'dock-store.js',
+    'dock-ui-kit.js',
+    'dock-host-trigger.js',
+    'dock-tab-wallpaper-optics.js',
+    'dock-wp-gallery-filter.js',
+    'dock-wp-gallery.js',
+    'dock-tab-wallpaper.js',
+    'dock-shell.js',
+  ]);
+  const lsMap = new Map();
+  sandbox.localStorage = {
+    getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
+    setItem: (k, v) => lsMap.set(k, String(v)),
+    removeItem: (k) => lsMap.delete(k),
+  };
+
+  // Mock canvas frame extraction support for mini-DOM video poster capture
+  const origCreate = doc.createElement.bind(doc);
+  doc.createElement = (tag) => {
+    const el = origCreate(tag);
+    if (String(tag).toLowerCase() === 'canvas') {
+      el.getContext = () => ({ drawImage() {} });
+      el.toDataURL = () => 'data:image/jpeg;base64,/9j/FAKEPOSTERFRAME==';
+    }
+    return el;
+  };
+
+  // 1) dock-store preserves slots, studioBaseUrl, studioPort, masterAssets, slotMediaUrls without stripping slots from config
+  const store = sandbox.__agPrismDockStore;
+  const savedStore = store.setWallpaperState({
+    studioBaseUrl: 'http://127.0.0.1:41001',
+    studioPort: 41001,
+    studioToken: 'tok-preview-1',
+    masterAssets: { 'daylight-blinds': { beauty: 'http://127.0.0.1:41001/masters/daylight-blinds.avif' } },
+    config: {
+      enabled: true,
+      mediaPath: 'E:/Videos/コンポ 1.mp4',
+      mediaType: 'video',
+      mediaUrl: 'http://127.0.0.1:52002/wallpaper/tok/1',
+      slotMediaUrls: { dark: 'http://127.0.0.1:52002/wallpaper/tok/1?slot=dark' },
+      slotMediaTypes: { dark: 'video' },
+      slots: { dark: { source: { kind: 'local', path: 'E:/Videos/コンポ 1.mp4' }, mediaType: 'video' } },
+      library: { recent: [{ id: 'rec_vid1', kind: 'video', name: 'コンポ 1.mp4', path: 'E:/Videos/コンポ 1.mp4' }], favorites: [] },
+    },
+  });
+  assert.equal(savedStore.slots.dark.source.kind, 'local');
+  assert.equal(savedStore.config.slots.dark.source.path, 'E:/Videos/コンポ 1.mp4');
+  assert.equal(savedStore.studioBaseUrl, 'http://127.0.0.1:41001');
+  assert.equal(savedStore.studioPort, 41001);
+
+  // 2) Full Dock shell + wallpaper tab roundtrip across video, image, steam, builtin, disable-remember, and syncWp
+  let liveWp = {
+    ok: true,
+    studioBaseUrl: 'http://127.0.0.1:41001',
+    studioPort: 41001,
+    studioToken: 'tok-preview-1',
+    steam: { authorized: true, authorizedRoot: 'D:/Steam/431960', scanned: true, items: [{ id: '778899', title: 'Sakura Shrine', type: 'video', hasPreview: true }] },
+    config: {
+      enabled: true,
+      mediaPath: 'E:/Videos/コンポ 1.mp4',
+      mediaType: 'video',
+      mediaUrl: 'http://127.0.0.1:52002/wallpaper/tok/1',
+      slotMediaUrls: { dark: 'http://127.0.0.1:52002/wallpaper/tok/1?slot=dark' },
+      slotMediaTypes: { dark: 'video' },
+      slots: { dark: { source: { kind: 'local', path: 'E:/Videos/コンポ 1.mp4' }, mediaType: 'video' } },
+      library: {
+        recent: [
+          { id: 'rec_vid1', kind: 'video', name: 'コンポ 1.mp4', path: 'E:/Videos/コンポ 1.mp4' },
+          { id: 'rec_img1', kind: 'image', name: 'sunset-hill.png', path: 'E:/Walls/sunset-hill.png' },
+        ],
+        favorites: [],
+      },
+    },
+  };
+  const handleWpRpc = (action, payload = {}) => {
+    if (action === 'get-state') return liveWp;
+    if (action === 'save-config') {
+      const nextCfg = { ...liveWp.config, ...payload };
+      if (payload.enabled === false) {
+        nextCfg.enabled = false;
+        nextCfg.mediaUrl = '';
+        nextCfg.slotMediaUrls = { dark: '', light: '' };
+      } else if (payload.source) {
+        nextCfg.slots = { ...nextCfg.slots, dark: { ...nextCfg.slots.dark, source: payload.source } };
+        if (payload.source.kind === 'builtin') {
+          nextCfg.mediaPath = '';
+          nextCfg.mediaType = '';
+          nextCfg.mediaUrl = '';
+          nextCfg.slotMediaUrls = { dark: '', light: '' };
+        }
+      }
+      liveWp = { ...liveWp, config: nextCfg };
+      return liveWp;
+    }
+    if (action === 'select-recent' && payload.id === 'rec_img1') {
+      liveWp = {
+        ...liveWp,
+        config: {
+          ...liveWp.config,
+          enabled: true,
+          mediaPath: 'E:/Walls/sunset-hill.png',
+          mediaType: 'image',
+          mediaUrl: 'http://127.0.0.1:52002/wallpaper/tok/2',
+          slotMediaUrls: { dark: 'http://127.0.0.1:52002/wallpaper/tok/2?slot=dark' },
+          slotMediaTypes: { dark: 'image' },
+          slots: { dark: { source: { kind: 'local', path: 'E:/Walls/sunset-hill.png' }, mediaType: 'image' } },
+        },
+      };
+      return liveWp;
+    }
+    if (action === 'select-steam' && String(payload.workshopId) === '778899') {
+      liveWp = {
+        ...liveWp,
+        config: {
+          ...liveWp.config,
+          enabled: true,
+          mediaPath: 'D:/Steam/431960/778899/sakura.mp4',
+          mediaType: 'video',
+          mediaUrl: 'http://127.0.0.1:52002/wallpaper/tok/3',
+          slotMediaUrls: { dark: 'http://127.0.0.1:52002/wallpaper/tok/3?slot=dark' },
+          slotMediaTypes: { dark: 'video' },
+          slots: { dark: { source: { kind: 'steam', steamId: '778899', path: 'D:/Steam/431960/778899/sakura.mp4' }, mediaType: 'video' } },
+        },
+      };
+      return liveWp;
+    }
+    return liveWp;
+  };
+  sandbox.__agPrismWallpaperCall = (raw) => {
+    const req = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    const res = handleWpRpc(req.action, req.payload || {});
+    if (typeof sandbox.__agPrismWallpaperResolve === 'function') {
+      queueMicrotask(() => sandbox.__agPrismWallpaperResolve(req.id, res));
+    }
+    return Promise.resolve(res);
+  };
+  sandbox.__agPrismDockCall = (raw) => {
+    const req = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    const res = req.action === 'dlc-state' ? { ok: true, packs: [] } : { ok: true };
+    if (typeof sandbox.__agPrismDockResolve === 'function') {
+      queueMicrotask(() => sandbox.__agPrismDockResolve(req.id, res));
+    }
+    return Promise.resolve(res);
+  };
+
+  const dock = sandbox.__agPrismDock;
+  try {
+    assert.equal(typeof dock.syncWp, 'function', 'dock-shell must export syncWp for daemon broadcasts');
+    dock.open({ tab: 'wallpaper' });
+    await new Promise((r) => setTimeout(r, 25));
+
+    const host = doc.querySelector('[data-testid="ag-prism-dock-host"]');
+    const root = host?.shadowRoot || host;
+    const thumb = () => root.querySelector('.wp-thumb-mini');
+    const nameEl = () => root.querySelector('.wp-strip-name');
+
+    // Local video shows real video cover element (NEVER blue gradient fallback), and upgrades to JPEG poster on loadeddata
+    assert.equal(nameEl().textContent, 'コンポ 1.mp4');
+    assert.equal(thumb().style.backgroundImage, 'none', 'Local video preview must never fall back to blue gradient');
+    const vidCover = thumb().querySelector('video');
+    assert.ok(vidCover && vidCover.getAttribute('data-wp-video-cover') === '1', 'Local video preview must mount real video cover element before poster capture');
+    assert.ok(vidCover.src.startsWith('http://127.0.0.1:52002/wallpaper/tok/1'), `Expected active loopback video src, got ${vidCover.src}`);
+    vidCover.readyState = 2;
+    vidCover.videoWidth = 1920;
+    vidCover.videoHeight = 1080;
+    vidCover.dispatchEvent({ type: 'loadeddata' });
+    const posterImg = thumb().querySelector('img');
+    assert.ok(posterImg && posterImg.getAttribute('data-wp-poster') === '1' && posterImg.src.startsWith('data:image/jpeg;base64,'), 'Video loadeddata must capture JPEG poster frame and replace <video>');
+    assert.equal(thumb().querySelector('video'), null, 'Video decoder element must be released after poster capture');
+
+    // Disable master toggle -> remembers & keeps showing exact real video poster + name (NEVER resets to blue gradient!)
+    root.querySelector('[data-testid="prism-wp-master-enabled"]').click();
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(nameEl().textContent, 'コンポ 1.mp4', 'Disabling wallpaper must remember last wallpaper name');
+    assert.equal(thumb().style.backgroundImage, 'none', 'Disabling wallpaper must never revert to blue gradient');
+    assert.equal(thumb().querySelector('img')?.getAttribute('data-wp-poster'), '1', 'Disabling wallpaper must preserve captured real video poster');
+
+    // Switch to local static image -> updates immediately to real image cover
+    root.querySelector('[data-testid="prism-wp-recent-rec_img1"]').click();
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(nameEl().textContent, 'sunset-hill.png');
+    assert.ok(thumb().querySelector('img')?.src.startsWith('http://127.0.0.1:52002/wallpaper/tok/2'));
+
+    // Disable while on local image (stream stopped) -> falls back to studioBaseUrl recent/slot-preview image URL (NEVER blue gradient!)
+    root.querySelector('[data-testid="prism-wp-master-enabled"]').click();
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(nameEl().textContent, 'sunset-hill.png');
+    assert.equal(thumb().style.backgroundImage, 'none');
+    assert.ok(thumb().querySelector('img')?.src.startsWith('http://127.0.0.1:41001/api/wallpaper/media/recent/rec_img1'), 'Disabled local image must use studioBaseUrl media route');
+
+    // Switch to Steam item -> uses studioBaseUrl (41001, NOT stream port 52002!) steam-thumb + item title
+    root.querySelector('[data-testid="prism-wp-steam-item-778899"]').click();
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(nameEl().textContent, 'Sakura Shrine');
+    assert.ok(thumb().querySelector('img')?.src.startsWith('http://127.0.0.1:41001/api/wallpaper/media/steam-thumb/778899?token=tok-preview-1'));
+
+    // External daemon broadcast via dock.syncWp updates preview immediately to builtin world
+    dock.syncWp({
+      enabled: true,
+      studioBaseUrl: 'http://127.0.0.1:41001',
+      studioToken: 'tok-preview-1',
+      slots: { dark: { source: { kind: 'builtin', builtinId: 'liquid-mica' } } },
+      mediaPath: '',
+      mediaType: '',
+      mediaUrl: '',
+      slotMediaUrls: { dark: '' },
+    });
+    assert.ok(thumb().style.backgroundImage.includes('#3c4d73'), 'syncWp builtin switch must show exact builtin gradient');
+    assert.equal(thumb().querySelector('img'), null);
+
+    // Darkroom --dock-solid alignment check in dock-tokens.css
+    const tokCss = fs.readFileSync(path.join(DOCK_DIR, 'dock-tokens.css'), 'utf8');
+    assert.match(tokCss, /\.prism-dock\[data-active-tab="wallpaper"\]\s*\{[^}]*--dock-solid:\s*oklch\(0\.146 0\.006 260\);/, 'Wallpaper tab must align --dock-solid with darkroom --dock-bg');
+  } finally {
+    dock.destroy();
+  }
 });

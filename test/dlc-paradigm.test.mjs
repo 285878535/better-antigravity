@@ -350,8 +350,7 @@ test('synchronous uninstall compatibility and Ch7 disable path remain intact', (
     const disabled = { ...cdp.DEFAULT_CONFIG, features: { wallpaper: false } };
     assert.equal(wallpaper.shouldEnable(disabled), false); assert.equal(wallpaper.build(disabled, { noDiskCache: true }), '');
     const expression = teardowns.WALLPAPER_REMOVE_EXPRESSION;
-    for (const token of ['--ag-wp-', '--ag-wp-glow-', 'data-ag-wp-', 'ag-prism-wp-fg-canvas', 'ag-prism-wp-plaque']) assert.ok(expression.includes(token));
-    assert.equal(expression.includes('ag-prism-wp-split-curtain'), false);
+    for (const token of ['--ag-wp-', '--ag-wp-glow-', 'data-ag-wp-', 'ag-prism-wp-fg-canvas', 'ag-prism-wp-plaque', 'ag-prism-wp-split-curtain']) assert.ok(expression.includes(token));
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

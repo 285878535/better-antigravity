@@ -1190,3 +1190,37 @@ test('Issue #221: multimodal PDF 512K context calibrates non-compacted usage whi
   });
   assert.equal(intentCpOnly.context.usedTokens, 163000, 'Checkpoint generator must not override main PLANNER_RESPONSE calibration');
 });
+
+test('fetchBackendTrajectorySummaries defers GetAllCascadeTrajectories during cold boot / unverified session heal unless force=true', async () => {
+  const { fetchBackendTrajectorySummaries } = await import('../src/daemon/telemetry-service.mjs');
+  let lsCalls = 0;
+  const fakeClient = {
+    async call(method) {
+      if (method === 'GetAllCascadeTrajectories') lsCalls += 1;
+      return {
+        trajectorySummaries: {
+          [CID_1]: { stepCount: 5, lastModifiedTime: { seconds: '1700000000' } },
+        },
+      };
+    },
+  };
+  const liveSession = { wsUrl: 'ws://127.0.0.1:8837/page/1', sidebarHostVerified: false, _coldBootUntilMs: Date.now() + 12000 };
+  const tel = {
+    _getSessions: () => new Map([[liveSession.wsUrl, liveSession]]),
+    _backendSummariesCache: new Map(),
+  };
+
+  const deferredPack = await fetchBackendTrajectorySummaries(tel, fakeClient, null, false, { scopeKey: 'local' });
+  assert.equal(lsCalls, 0, 'Background summary fetch must defer GetAllCascadeTrajectories while session is booting/unverified');
+  assert.equal(deferredPack.deferred, true);
+  assert.equal(deferredPack.list.length, 0);
+
+  const forcedPack = await fetchBackendTrajectorySummaries(tel, fakeClient, null, true, { scopeKey: 'local' });
+  assert.equal(lsCalls, 1, 'Explicit force=true summary fetch must still query GetAllCascadeTrajectories');
+  assert.equal(forcedPack.list.length, 1);
+
+  // Subsequent deferred call inside 120s must return stale cached forcedPack without calling LS again
+  const cachedPack = await fetchBackendTrajectorySummaries(tel, fakeClient, null, false, { scopeKey: 'local' });
+  assert.equal(lsCalls, 1);
+  assert.equal(cachedPack.list.length, 1);
+});

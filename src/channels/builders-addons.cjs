@@ -497,25 +497,44 @@ ${CHANNEL_MAIN_FRAME_HOST_GUARD}
     });
   }
 
+  function shouldEnableSuggesterCfg(cfg) {
+    const hidden = Array.isArray(cfg?.hiddenDockTabs)
+      ? cfg.hiddenDockTabs
+      : String(cfg?.hiddenDockTabs || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+    return cfg?.features?.ai !== false && !hidden.includes('ai');
+  }
+
   // 第十一通道独立注入（对话续写幽灵补全 + 8 语种 Beta 设置卡片）
   function buildSuggesterExpression(config = null, opts = null) {
+    let resolvedCfg = config;
     let resolvedOpts = opts;
     if (
       !resolvedOpts &&
       config &&
       typeof config === 'object' &&
-      ('cachePath' in config || 'noDiskCache' in config || 'deferCacheWrite' in config || 'customClientSource' in config)
+      ('cachePath' in config || 'noDiskCache' in config || 'deferCacheWrite' in config || 'customClientSource' in config) &&
+      !('features' in config) &&
+      !('hiddenDockTabs' in config)
     ) {
       resolvedOpts = config;
+      resolvedCfg = null;
+    }
+    const hasCustomSource = Boolean(
+      resolvedOpts &&
+        typeof resolvedOpts.customClientSource === 'string' &&
+        typeof resolvedOpts.customSettingsUiSource === 'string'
+    );
+    const cfg = resolvedCfg && typeof resolvedCfg === 'object' ? reconcileConfigAliases(resolvedCfg) : readConfig();
+    if (!hasCustomSource && !shouldEnableSuggesterCfg(cfg)) {
+      return '';
     }
     let minClient = '';
     let minSettingsUi = '';
     let codeHash = '';
-    if (
-      resolvedOpts &&
-      typeof resolvedOpts.customClientSource === 'string' &&
-      typeof resolvedOpts.customSettingsUiSource === 'string'
-    ) {
+    if (hasCustomSource) {
       minClient = resolvedOpts.customClientSource ? minifySingleSource(resolvedOpts.customClientSource, { allowMemberProps: false }) : '';
       minSettingsUi = resolvedOpts.customSettingsUiSource ? minifySingleSource(resolvedOpts.customSettingsUiSource, { allowMemberProps: false }) : '';
       codeHash = minClient && minSettingsUi ? computeHash(`${minClient}\n${minSettingsUi}`) : '';
