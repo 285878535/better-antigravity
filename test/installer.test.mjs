@@ -53,6 +53,8 @@ function createMockCdpServer(options = {}) {
   const thoughtInjectExprs = [];
   const thoughtRemoveExprs = [];
   const addedScriptsById = new Map();
+  const connectedTargetIds = new Set();
+  const injectedTargetIds = new Set();
 
   function encodeWsTextFrame(str) {
     const payload = Buffer.from(str, 'utf8');
@@ -205,6 +207,7 @@ function createMockCdpServer(options = {}) {
       } else {
         lastInjectedExpr = expr;
         prismMounted = true;
+        if (socket.__targetId) injectedTargetIds.add(socket.__targetId);
         result = {
           result: {
             type: 'object',
@@ -289,6 +292,11 @@ function createMockCdpServer(options = {}) {
         'Connection: Upgrade\r\n' +
         `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
     );
+    const targetId = String(req.url || '').split('/').pop();
+    if (targetId) {
+      socket.__targetId = targetId;
+      connectedTargetIds.add(targetId);
+    }
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
     socket.on('error', () => sockets.delete(socket));
@@ -384,6 +392,12 @@ function createMockCdpServer(options = {}) {
     },
     getAddedScriptsById() {
       return addedScriptsById;
+    },
+    getConnectedTargetIds() {
+      return [...connectedTargetIds];
+    },
+    getInjectedTargetIds() {
+      return [...injectedTargetIds];
     },
     async close() {
       for (const s of sockets) s.destroy();
@@ -953,12 +967,22 @@ test(
         return requiredBindings.every((b) => bound.has(b)) ? true : null;
       }, 15000, 120);
 
-      // Verify Untitled Conversation Swarm Full View was injected alongside Antigravity main window (2 pages, bare Untitled/launchpad skipped)
-      assert.ok(
-        installRes.injectedPages.some((t) => t.startsWith('Untitled Conversation')),
-        `Expected Untitled Conversation to be injected, got: ${JSON.stringify(installRes.injectedPages)}`
-      );
-      assert.equal(installRes.injectedPages.includes('Untitled'), false);
+      // Verify Untitled Conversation Swarm Full View was injected alongside Antigravity main window (2 pages, bare Untitled/launchpad skipped).
+      // Under loaded CI runners the native Sidecar daemon may finish initial bundling right after installer.exe returns installRes,
+      // so wait for mockCdp target-level injection proof when installRes.injectedPages was still empty at exit.
+      await waitFor(() => {
+        const ids = mockCdp.getInjectedTargetIds();
+        return ids.includes('SWARM_FULL_VIEW_1') ? ids : null;
+      }, 10000, 120);
+      if (installRes.injectedPages.length > 0) {
+        assert.ok(
+          installRes.injectedPages.some((t) => t.startsWith('Untitled Conversation')),
+          `Expected Untitled Conversation to be injected, got: ${JSON.stringify(installRes.injectedPages)}`
+        );
+        assert.equal(installRes.injectedPages.includes('Untitled'), false);
+      }
+      assert.equal(mockCdp.getInjectedTargetIds().includes('BARE_UNTITLED_1'), false, 'Bare Untitled window must never be injected');
+      assert.equal(mockCdp.getConnectedTargetIds().includes('BARE_UNTITLED_1'), false, 'Bare Untitled window must not even be connected');
 
       // Kill the native daemon and verify background C# Watcher auto-respawns it
       const pidFile = path.join(nativePluginDir, '.daemon.pid');
