@@ -506,8 +506,10 @@ test('Battle 2 hostLocalization="off": reverse English restoration, 3-tier gentl
     reversePatterns,
   });
 
-  // Allow rAF / initial scan to complete
-  await new Promise((r) => setTimeout(r, 30));
+  // Allow rAF / initial scan to complete (poll to avoid fixed 30ms race on busy macOS CI runners)
+  for (let i = 0; i < 40 && (hostTime.textContent !== '5 minutes ago' || env.rootEl.getAttribute('data-ag-prism-host-i18n') !== 'off-enforced'); i++) {
+    await new Promise((r) => setTimeout(r, 20));
+  }
 
   const st = inst.getStatus();
   assert.equal(st.mode, 'off');
