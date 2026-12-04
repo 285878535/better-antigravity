@@ -477,11 +477,36 @@ prevRoofKind = ak;
 if (html) setAttrIfChanged(html, 'data-ag-cs-has-crab', '1');
 const nextYield = yieldMode === 'peek' || yieldMode === 'leap' ? yieldMode : 'none';
 tA(msRoot, 'data-ag-mascot-peek', nextYield === 'peek');
+const isElHiddenByStyle = (el) => {
+if (!el || el.hidden || ga(el, 'aria-hidden') === 'true') return true;
+const st = el.style;
+if (st && (st.display === 'none' || st.visibility === 'hidden' || String(st.opacity) === '0')) return true;
+if (isFn(W.getComputedStyle)) {
+const cs = safe(() => W.getComputedStyle(el));
+if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0)) return true;
+}
+return false;
+};
+const isHostWinterVisible = () => {
+const ovs = qaD(_ts('holiday-snow-overlay'));
+if (!ovs?.length) return false;
+for (const ov of ovs) {
+if (isElHiddenByStyle(ov)) continue;
+const hasKids = (ov.children?.length || 0) > 0;
+if (hasKids) {
+const cv = qs(ov, 'canvas');
+if (cv) { if (isElHiddenByStyle(cv)) continue; }
+else if (qs(ov, _ts('holiday-frost-dismiss-button'))) continue;
+}
+return true;
+}
+return false;
+};
 const isOrch = !!(modelInfo?.isOrchestrator), curTier = lcw(modelInfo?.tier);
 const nextState = {
 camp: modelInfo?.mascotCamp || modelInfo?.camp || 'gemini', mascot: cfg.mascot, streaming: !!(activeInfo?.r),
 streamTier: curTier === 'high' || curTier === 'xhigh' || isOrch ? 3 : 2, hasError: !!(activeInfo?.e), yieldMode: nextYield,
-leapOffsetY: 0, popoverRightWidth: 0, leftReserveWidth: lRes || 0, rightReserveWidth: rRes || 0, miniPileEnabled: /minis$|\+m$/.test(cfg.mascot), orchestrator: isOrch, reducedMotion: motionReduced(),
+leapOffsetY: 0, popoverRightWidth: 0, leftReserveWidth: lRes || 0, rightReserveWidth: rRes || 0, miniPileEnabled: /minis$|\+m$/.test(cfg.mascot), orchestrator: isOrch, reducedMotion: motionReduced(), winter: isHostWinterVisible(),
 };
 const rigMod = gMod('__agDualMascotRig'), mountFn = rigMod && (rigMod.mountDualMascotStage || rigMod.createDualMascotRig), rigHash = rigMod?.__prismCodeHash || '';
 if (msRig && rigMod && (msRig.__r !== rigMod || (rigHash && msRig.__h !== rigHash))) {
@@ -723,7 +748,7 @@ const markRim = (d) => prismRimCtl.markDirty?.(d), invRim = () => { prismRimCtl.
 const syncTitleBarOv = (td = false) => safe(() => wMod('__agPrismTitleBarOverlay')?.syncTitleBarOverlay?.({ win: W, doc: D, isDark: isDarkTheme(), palette: getEffPal(), lightPreset: getLightPreset(), teardown: td }));
 const syncSnowEnh = () => {
 const cur = wp('SnowEnhancer');
-if (destroyed || !isCompOn() || getMotLvl() === 'off') return cur && (dstr(cur), delete W.__agPrismSnowEnhancer);
+if (destroyed || getMotLvl() === 'off') return cur && (dstr(cur), delete W.__agPrismSnowEnhancer);
 cur && cur.getStatus?.().status !== 'destroyed' ? cur.syncState?.() : (W.__agPrismSnowEnhancer = gMod('__agPrismSnowEnhancerFactory')?.mountHolidaySnowEnhancer?.({ root: W, doc: D }));
 };
 const getThemeKey = () => `${getEffPal()}|${getLightPreset()}|${isDarkTheme() ? 'd' : 'l'}|${thOv()}|${getAccentTone()}|${cfg.ambientIntensity || '100'}|${cfg.darkAura}|${cfg.darkAuraStyle}|${getCornerStyle()}`;
@@ -1957,6 +1982,7 @@ return cv;
     if (ha(h, BLUR_ATTR)) {
       runGuardedMut(() => { ra(h, BLUR_ATTR); syncBlurCss(h); });
       syncRigPwr();
+      safe(() => wp('SnowEnhancer')?.syncState?.());
       safe(() => { convAuraCtl.wake?.(false); convAuraCtl.sync?.(true); getTel()?.refresh?.(); });
     }
   });
@@ -1977,7 +2003,7 @@ return cv;
       blurTm = ST(() => safe(() => {
         blurTm = 0;
         const h = de();
-        if (!destroyed && !hasFoc() && ga(h, BLUR_ATTR) !== '1') { runGuardedMut(() => { sa(h, BLUR_ATTR, '1'); syncBlurCss(h); }); syncRigPwr(); }
+        if (!destroyed && !hasFoc() && ga(h, BLUR_ATTR) !== '1') { runGuardedMut(() => { sa(h, BLUR_ATTR, '1'); syncBlurCss(h); }); syncRigPwr(); safe(() => wp('SnowEnhancer')?.syncState?.()); }
       }), 1200);
     });
   }
@@ -2015,7 +2041,7 @@ return cv;
     const box = cl(scopeEl, `${S_IB},${S_CC},${_ts(T_SQ)},[data-side-panel-focus-scope="true"]`);
     const ed = (box && qs(box, `${S_CE},textarea,input`)) || scopeEl;
     const rawTxt = String(ed?.innerText ?? ed?.[K_TC] ?? ed?.value ?? '').trim();
-    if (rawTxt.length >= 2 && !motionReduced()) safe(() => wp('SnowEnhancer')?.triggerShed?.(scopeEl));
+    if (rawTxt.length >= 2 && !motionReduced()) safe(() => wp('SnowEnhancer')?.triggerShed?.(scopeEl, { mode: 'burst' }));
     const m = SLASH_CMD_RE.exec(rawTxt);
     if (m) {
       const cmd = lcw(m[1]), now = dNow();
@@ -2079,6 +2105,7 @@ return cv;
     if (!byId(SETTINGS_SEC_ID) && dlgHit && !cl(t, '#' + SETTINGS_SEC_ID) && isHostSettingsDialog(cl(dlgHit, S_DLG))) { dirtyFlags.g = true; scheduleSync(); }
     if (cl(t, S_WF) && isCompOn()) sc.scheduleWorkedForClickSync?.();
     if (cl(t, _ts('toggle-overview-panel'))) { const q = () => { if (!destroyed) { dirtyFlags.o = true; scheduleSync(); } }; q(); ST(q, 80); }
+    if (cl(t, _ts('holiday-frost-dismiss-button'))) { const q = () => { if (!destroyed) { dirtyFlags.c = true; scheduleSync(); } }; q(); ST(q, 60); }
   });
 
   const onWinFocusIn = (ev) => safe(() => { if (!destroyed) trackActivePaneFromTarget(ev?.target, true); });
@@ -2125,11 +2152,38 @@ return cv;
   };
   let caretTypingFrame = 0, caretTypingEd = null, caretTypingNode = null, caretFrameRaf = 0, lastMascotTypeAt = 0, mascotTypeTm = 0, pendMascotTail = '';
   const snowEdHas = new WeakMap();
+  const estimateSnowCaretRatio = (ed, fallbackCount) => {
+    let off = -1;
+    const sel = D.getSelection?.();
+    const fnNode = sel?.focusNode;
+    if (fnNode && (!ed || ed.contains?.(fnNode) !== false) && isF(sel?.focusOffset)) off = sel.focusOffset;
+    const basis = off >= 0 ? off : mx(0, Number(fallbackCount) || 0);
+    return M.max(0.06, M.min(0.94, 0.08 + ((basis % 44) / 44) * 0.8));
+  };
   const queueMascotUserType = (ev, tgt) => {
     const ed = cl(tgt, S_CE) || tgt, fc = ed?.firstChild;
     if (ed) {
-      if (isS(ev?.data) && ev.data) snowEdHas.set(ed, (snowEdHas.get(ed) || 0) + ev.data.length);
-      else if ((snowEdHas.get(ed) || 0) >= 2 && (!fc || (!fc.nextSibling && !String(fc.data ?? fc.nodeValue ?? '').trim()))) { snowEdHas.set(ed, 0); !motionReduced() && safe(() => wp('SnowEnhancer')?.triggerShed?.(ed)); }
+      const prevCnt = snowEdHas.get(ed) || 0;
+      const isEmptyEd = !fc || (!fc.nextSibling && !String(fc.data ?? fc.nodeValue ?? '').trim());
+      const inpType = String(ev?.inputType || '');
+      const hasCharData = isS(ev?.data) && ev.data.length > 0;
+      const isImeCommit = ev?.type === 'compositionend' && isS(ev?.data) && !!ev.data.trim();
+      const isEditDelta = isImeCommit || hasCharData || /^(?:delete|insert|history)/i.test(inpType);
+      if (prevCnt >= 2 && isEmptyEd) {
+        snowEdHas.set(ed, 0);
+        !motionReduced() && safe(() => wp('SnowEnhancer')?.triggerShed?.(ed, { mode: 'burst' }));
+      } else if (isEditDelta) {
+        const nextCnt = hasCharData ? prevCnt + ev.data.length : /^delete/i.test(inpType) ? mx(0, prevCnt - 1) : prevCnt + 1;
+        snowEdHas.set(ed, nextCnt);
+        if (!motionReduced()) {
+          const caretRatio = estimateSnowCaretRatio(ed, nextCnt);
+          safe(() => {
+            const sn = wp('SnowEnhancer');
+            if (isFn(sn?.triggerTypingShed)) sn.triggerTypingShed(ed, { caretRatio });
+            else sn?.triggerShed?.(ed, { mode: 'type', caretRatio });
+          });
+        }
+      }
     }
     if (!msRig?.onUserType) return;
     const t = readTypeTail(ev, ed), now = pNow();
@@ -2154,7 +2208,7 @@ return cv;
       qCaret(isTyping, false, type === 'focusin', type === 'scroll');
       if (isInp) { caretTypingFrame = 1; caretTypingEd = curEd || null; caretTypingNode = curNode; if (!caretFrameRaf) caretFrameRaf = rAF(() => { caretFrameRaf = caretTypingFrame = 0; caretTypingEd = caretTypingNode = null; }); }
     }
-    if (type === 'input' && cl(tg, S_IB)) queueMascotUserType(ev, tg);
+    if ((type === 'input' || type === 'compositionend') && cl(tg, S_IB)) queueMascotUserType(ev, tg);
   });
   const onDocTransitionEnd = (ev) => safe(() => {
     const pn = ev?.propertyName || '';

@@ -484,6 +484,8 @@ const MASCOT_REMOVE_EXPRESSION = `(() => {
   try { delete globalThis.__agPrismMascotArt; } catch {}
   try { delete window.__agPrismMascotHop; } catch {}
   try { delete globalThis.__agPrismMascotHop; } catch {}
+  try { delete window.__agPrismMascotWinterDecor; } catch {}
+  try { delete globalThis.__agPrismMascotWinterDecor; } catch {}
   return { ok: true, status: 'off' };
 })()`;
 

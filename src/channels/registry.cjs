@@ -261,7 +261,7 @@ const CHANNEL_STATIC_SPECS = Object.freeze([
   }),
   defineSpec({
     id: 'mascot', channelNumber: 10, order: 100, tier: 'addon',
-    label: 'Dual Mascot Rig', configKeys: ['mascot'], files: ['src/runtime/mascot-hop-transition.js', 'dual-mascot-rig.js'],
+    label: 'Dual Mascot Rig', configKeys: ['mascot'], files: ['src/runtime/mascot-hop-transition.js', 'src/runtime/mascot-winter-decor.js', 'dual-mascot-rig.js'],
     mountGlobal: '__agDualMascotRig', budgetBytes: 144 * 1024,
     probeLines: stdProbe('hasMascot', 'mascotCodeHash', '__agDualMascotRig'),
     fieldOverrides: {

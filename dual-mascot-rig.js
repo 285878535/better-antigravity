@@ -886,7 +886,13 @@
       if (opts.crystal && !CRYSTAL_HIDE_POSES.has(poseKey) && !(extraSym && !CRYSTAL_OK_SYMS.has(extraSym))) {
         crystal = opts.crystalBob ? PROPS.iceCrystalHi : PROPS.iceCrystal;
       }
-      return [backProp, shadow, legs, sh(body), sh(mouth), sh(eyes), sh(clawL), sh(clawR), prop1, prop2, crystal, extraSym].filter(Boolean);
+      const wDec = opts.winter
+        ? G.__agPrismMascotWinterDecor?.buildWinterLayers?.({
+            kind, poseKey, bodyKey: s.body, body, clawLKey: s.clawL, clawRKey: s.clawR,
+            tickIdx, reduced: !!opts.reduced, crystal: !!crystal, hasTopProp: !!(prop1 || prop2),
+          })
+        : null;
+      return [backProp, shadow, legs, sh(body), sh(mouth), sh(eyes), sh(clawL), sh(clawR), ...(wDec ? wDec.map(sh) : []), prop1, prop2, crystal, extraSym].filter(Boolean);
     }
 
     const ears = resolvePart(p.ears, s.ears), paws = resolvePart(p.paws, s.paws), tail = resolvePart(p.tail, s.tail);
@@ -1455,6 +1461,7 @@
     let popoverRightWidth = nR(options.popoverRightWidth), leftReserveWidth = nR(options.leftReserveWidth), rightReserveWidth = nR(options.rightReserveWidth);
     let miniPileEnabled = !!roster.minis;
     let orchestrator = !!options.orchestrator;
+    let winter = !!options.winter;
     let prismaticCoat = readChromaSaved();
     const sharedSessionGates =
       !options.storage && hostEl && typeof hostEl === 'object'
@@ -2671,7 +2678,7 @@
         const snappedTy = round(Number(nodOffset || 0) / PX) * PX;
         const rc = a.lastRender, cw = a.canvas.width, ch = a.canvas.height;
         const ek = !inspectState && !st && !a.dragging && !a.ballisticActive && !a.leap && !(a.y < -3) && (effectivePose === 'idle' || effectivePose === 'sleep' || effectivePose === 'loaf')
-          ? [effectivePose, effectivePose === 'idle' ? (a.kind === 'clawd' || reducedMotion ? 0 : floor(localTick / 3) & 1) : effectivePose === 'loaf' && a.kind === 'cat' ? (floor(localTick / 4) & 1) : 0, sym, blinkStage, breath, earTwitch, clawSnap, eyeScan, crystalActive && (cBob ? 2 : 1), noSh, flip, hasRider, isChromaCat && `${phaseBucket}_${earSparkPhase}`, rimSig, eSig, round(a.x), round(a.stackedOn ? footYOf(a) : (a.y || 0))].join('|')
+          ? [effectivePose, effectivePose === 'idle' ? (a.kind === 'clawd' || reducedMotion ? 0 : floor(localTick / 3) & 1) : effectivePose === 'loaf' && a.kind === 'cat' ? (floor(localTick / 4) & 1) : 0, sym, blinkStage, breath, earTwitch, clawSnap, eyeScan, crystalActive && (cBob ? 2 : 1), noSh, flip, hasRider, isChromaCat && `${phaseBucket}_${earSparkPhase}`, rimSig, eSig, round(a.x), round(a.stackedOn ? footYOf(a) : (a.y || 0)), a.kind === 'clawd' && winter ? 1 : 0].join('|')
           : null;
         if (ek && rc.poseKey === effectivePose && rc.ek === ek && rc.cw === cw && rc.ch === ch) {
           perfStats.canvasSkips += 1; perfStats.evalSkips += 1; continue;
@@ -2681,6 +2688,7 @@
           sym, blinkStage, breath, earTwitch, clawSnap,
           clipParam: a.clipParam, reduced: reducedMotion,
           crystal: crystalActive, crystalBob: cBob, eyeScan, noShadow: noSh,
+          winter: a.kind === 'clawd' && winter,
           dir: a.faceDir || (a.vx < 0 || a.patrolDir < 0 ? 'left' : 'right'),
         });
 
@@ -4141,11 +4149,11 @@
     renderAllFrames();
     syncHeartbeat();
 
-    const stVec = () => [popoverRightWidth, camp, streaming, streamTier, hasError, yieldMode, leapOffsetY, miniPileEnabled, quadEnabled, orchestrator, reducedMotion, mascotSpec, leftReserveWidth, rightReserveWidth];
+    const stVec = () => [popoverRightWidth, camp, streaming, streamTier, hasError, yieldMode, leapOffsetY, miniPileEnabled, quadEnabled, orchestrator, reducedMotion, mascotSpec, leftReserveWidth, rightReserveWidth, winter];
     return {
       setState(next = {}) {
         const prev = stVec();
-        const { camp: c, streaming: st, streamTier: tr, hasError: er, yieldMode: ym, leapOffsetY: ly, popoverRightWidth: pw, leftReserveWidth: lw, rightReserveWidth: rw, orchestrator: or, reducedMotion: rm, mascot: ms, quadEnabled: qe, miniPileEnabled: mp } = next;
+        const { camp: c, streaming: st, streamTier: tr, hasError: er, yieldMode: ym, leapOffsetY: ly, popoverRightWidth: pw, leftReserveWidth: lw, rightReserveWidth: rw, orchestrator: or, reducedMotion: rm, mascot: ms, quadEnabled: qe, miniPileEnabled: mp, winter: wn } = next;
         if (c !== undefined) camp = normalizeCamp(c);
         if (st !== undefined) streaming = !!st;
         if (tr !== undefined) streamTier = Number(tr || 2);
@@ -4156,6 +4164,7 @@
         if (lw !== undefined) leftReserveWidth = nR(lw);
         if (rw !== undefined) rightReserveWidth = nR(rw);
         if (or !== undefined) orchestrator = !!or;
+        if (wn !== undefined) winter = !!wn;
         if (rm !== undefined) {
           reducedMotion = resolveRm(rm);
           if (reducedMotion && !prev[10]) freezeMotion();
