@@ -5,6 +5,15 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 本项目遵循语义化版本（SemVer）规范，记录各正式版本的新增功能、架构变更、安全加固与缺陷修复。
 
+## [1.0.12] - 2026-12-04
+
+### 🐛 Fixes / 缺陷修复
+1. **Sidebar Footer Account Switch Sync / 左下角账号信息切换实时同步**：
+   - Added `fetchRendererUserProfile()` in `src/daemon/telemetry-scope.mjs` and wired `workspace-user-profile` in `src/daemon/rpc-dispatcher.mjs` to query live `GetUserStatus` on demand (`force: true`) with a short 15s cache and clean sign-out reset.
+   - Updated `host-workbench-enhancer.js` to force-refresh the sidebar footer profile on window load, `focus`, `visibilitychange` (throttled), and foreground 60s polling, comparing `avatarUrl` + `email` and clearing stale tier badges when switching accounts.
+2. **New Conversation Button Centering / 新会话按钮居中修复**：
+   - Positioned the `<kbd>` / `.agy-sidebar-shortcut-hint` (`⌘N`) absolutely at the right edge of `[data-testid="new-conversation-button"]` under the Harness theme in `style.css`, preventing `ml-auto` from pushing the icon and label off-center while smoothly revealing the shortcut hint on hover/focus.
+
 ## [1.0.11] - 2026-12-03
 
 ### ✨ New Features / 新增功能

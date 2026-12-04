@@ -5412,27 +5412,41 @@ cachedThemeSig: cachedThemeSample?.sig || null,
 
       // 3) Bottom-left sidebar footer: Codex-style user name + plan badge
       let cachedUserProfile = null;
+      let cachedUserProfileAt = 0;
       let userFooterTimer = null;
+      let userFooterPollTimer = null;
+      let userFooterInFlight = false;
       function applySidebarUserFooter(profile) {
         const customName = String(document.documentElement?.getAttribute?.('data-ag-cs-footer-name') || '').trim();
         const customPlan = String(document.documentElement?.getAttribute?.('data-ag-cs-footer-plan') || '').trim();
         const btn = document.querySelector('[data-testid="settings-button"]');
         if (!btn) return;
-        const autoName = profile?.name || String(profile?.email || '').split('@')[0] || btn.dataset.agUserFooterAutoName || '';
+        const hasProfile = Boolean(profile && typeof profile === 'object');
+        const autoName = hasProfile
+          ? (profile.name || String(profile.email || '').split('@')[0] || '')
+          : (btn.dataset.agUserFooterAutoName || '');
         const displayName = customName || autoName;
         if (!displayName) return;
-        const tierRaw = String(profile?.tier || '').trim();
-        const autoPlan = tierRaw
-          ? tierRaw.replace(/^Google\s+AI\s+/i, '').replace(/^Antigravity\s+/i, '').trim()
+        const tierRaw = hasProfile ? String(profile.tier || '').trim() : '';
+        const autoPlan = hasProfile
+          ? (tierRaw ? tierRaw.replace(/^Google\s+AI\s+/i, '').replace(/^Antigravity\s+/i, '').trim() : '')
           : (btn.dataset.agUserFooterAutoPlan || '');
         const planText = customPlan || autoPlan;
-        const avatarUrl = typeof profile?.avatar === 'string' ? profile.avatar.trim() : (btn.querySelector('.ag-ba-user-avatar-img')?.getAttribute('src') || '');
-        if (autoName) btn.dataset.agUserFooterAutoName = autoName;
-        if (autoPlan) btn.dataset.agUserFooterAutoPlan = autoPlan;
+        const avatarUrl = hasProfile
+          ? (typeof profile.avatar === 'string' ? profile.avatar.trim() : '')
+          : (btn.querySelector('.ag-ba-user-avatar-img')?.getAttribute('src') || '');
+        const emailText = hasProfile
+          ? (typeof profile.email === 'string' ? profile.email.trim() : '')
+          : (btn.dataset.agUserFooterEmail || '');
+        if (hasProfile) {
+          btn.dataset.agUserFooterAutoName = autoName;
+          btn.dataset.agUserFooterAutoPlan = autoPlan;
+        }
         if (
           btn.dataset.agUserFooterName === displayName &&
           btn.dataset.agUserFooterPlan === planText &&
-          btn.dataset.agUserFooterHasAvatar === (avatarUrl ? '1' : '0') &&
+          btn.dataset.agUserFooterAvatar === avatarUrl &&
+          btn.dataset.agUserFooterEmail === emailText &&
           btn.querySelector('.ag-ba-user-name')
         ) {
           return;
@@ -5440,9 +5454,11 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         btn.classList.add('ag-ba-user-footer-btn');
         btn.dataset.agUserFooterName = displayName;
         btn.dataset.agUserFooterPlan = planText;
+        btn.dataset.agUserFooterAvatar = avatarUrl;
+        btn.dataset.agUserFooterEmail = emailText;
         btn.dataset.agUserFooterHasAvatar = avatarUrl ? '1' : '0';
         btn.setAttribute('data-ag-no-i18n', '');
-        btn.title = profile.email ? `${displayName} (${profile.email})` : displayName;
+        btn.title = emailText ? `${displayName} (${emailText})` : displayName;
         while (btn.firstChild) btn.removeChild(btn.firstChild);
         if (avatarUrl) {
           const img = document.createElement('img');
@@ -5475,29 +5491,41 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         }
       }
 
-      async function fetchAndApplyUserFooter(retries = 2) {
-        if (cachedUserProfile) {
+      async function fetchAndApplyUserFooter(retries = 2, opts = null) {
+        const force = Boolean(opts && opts.force);
+        if (!force && cachedUserProfile && Date.now() - cachedUserProfileAt < 15000) {
           applySidebarUserFooter(cachedUserProfile);
           return;
         }
+        if (userFooterInFlight) return;
+        userFooterInFlight = true;
         try {
           const bridge = window.__agPrismRepoBridge;
           if (bridge && typeof bridge.call === 'function') {
-            let res = await bridge.call('workspace-user-profile', {});
-            if ((!res?.profile || !res.profile.avatar) && window.__agPrismMetricsBridge?.getMetrics) {
+            let res = await bridge.call('workspace-user-profile', force ? { force: true } : {});
+            if ((!res?.profile || (!res.profile.name && !res.profile.email)) && window.__agPrismMetricsBridge?.getMetrics) {
               try { await window.__agPrismMetricsBridge.getMetrics({ force: true }); } catch {}
-              res = await bridge.call('workspace-user-profile', {});
+              res = await bridge.call('workspace-user-profile', { force: true });
             }
             if (res && res.ok && res.profile && (res.profile.name || res.profile.email)) {
               cachedUserProfile = res.profile;
+              cachedUserProfileAt = Date.now();
               applySidebarUserFooter(cachedUserProfile);
               return;
             }
           }
-        } catch {}
-        if (retries > 0) {
-          userFooterTimer = setTimeout(() => fetchAndApplyUserFooter(retries - 1), 2500);
+        } catch {} finally {
+          userFooterInFlight = false;
         }
+        if (retries > 0) {
+          clearTimeout(userFooterTimer);
+          userFooterTimer = setTimeout(() => fetchAndApplyUserFooter(retries - 1, opts), 2500);
+        }
+      }
+      function refreshUserFooterIfStale() {
+        if (document.hidden) return;
+        if (Date.now() - cachedUserProfileAt < 10000) return;
+        fetchAndApplyUserFooter(0, { force: true });
       }
 
       // 4) 5h <-> Weekly quota vertical ticker in #ag-prism-pulse-bar (every 2.8s, pauses on hover/open card)
@@ -5797,7 +5825,12 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         dlgHintMo.observe(document.body, { childList: true, subtree: true });
       }
       ensureCreateDialogDropHint();
-      fetchAndApplyUserFooter(8);
+      fetchAndApplyUserFooter(8, { force: true });
+      const onUserFooterFocus = () => refreshUserFooterIfStale();
+      const onUserFooterVisibility = () => { if (!document.hidden) refreshUserFooterIfStale(); };
+      window.addEventListener('focus', onUserFooterFocus);
+      document.addEventListener('visibilitychange', onUserFooterVisibility);
+      userFooterPollTimer = setInterval(refreshUserFooterIfStale, 60000);
 
       // 4b) Portal tooltip on document.body for [data-ag-tip] top-bar buttons (never clipped by overflow)
       let topbarTipEl = null;
@@ -5859,7 +5892,10 @@ cachedThemeSig: cachedThemeSample?.sig || null,
         hideDropOverlay();
         clearTimeout(toastTimer);
         clearTimeout(userFooterTimer);
+        clearInterval(userFooterPollTimer);
         clearInterval(quotaTickerTimer);
+        window.removeEventListener('focus', onUserFooterFocus);
+        document.removeEventListener('visibilitychange', onUserFooterVisibility);
         if (dlgHintRaf) { cancelAnimationFrame(dlgHintRaf); dlgHintRaf = 0; }
         if (footerAttrMo) { footerAttrMo.disconnect(); footerAttrMo = null; }
         if (dlgHintMo) { dlgHintMo.disconnect(); dlgHintMo = null; }

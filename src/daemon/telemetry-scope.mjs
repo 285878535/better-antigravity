@@ -16,7 +16,49 @@ const { resolveServiceLocale } = serviceLocale;
 const { getStorageMessage } = storageMessages;
 
 let lastRendererUserProfile = null;
+let lastRendererUserProfileAt = 0;
+
+function extractRendererUserProfile(raw) {
+  const us = raw?.userStatus && typeof raw.userStatus === 'object' ? raw.userStatus : null;
+  if (!us) return null;
+  const name = typeof us.name === 'string' ? us.name.trim() : '';
+  const email = typeof us.email === 'string' ? us.email.trim() : '';
+  const avatar = typeof us.profilePictureUrl === 'string' ? us.profilePictureUrl.trim() : '';
+  const tier =
+    (typeof us.userTier?.name === 'string' && us.userTier.name.trim()) ||
+    (typeof us.planStatus?.planInfo?.planName === 'string' && us.planStatus.planInfo.planName.trim()) ||
+    '';
+  if (!name && !email && !tier && !avatar) return null;
+  return { name, email, tier, avatar };
+}
+
 export function getCachedUserProfile() {
+  return lastRendererUserProfile;
+}
+
+export function resetCachedUserProfile() {
+  lastRendererUserProfile = null;
+  lastRendererUserProfileAt = 0;
+}
+
+export async function fetchRendererUserProfile(tel, entry = null, { force = false, maxAgeMs = 15000 } = {}) {
+  if (!force && lastRendererUserProfile && Date.now() - lastRendererUserProfileAt < maxAgeMs) {
+    return lastRendererUserProfile;
+  }
+  try {
+    if (tel && typeof tel.getRendererRpcCandidates === 'function') {
+      await invokeRendererLsRpc(tel, 'GetUserStatus', {}, entry ? { preferredEntry: entry } : null);
+      return lastRendererUserProfile;
+    }
+    if (entry?.session) {
+      const res = await evalRendererRpcOnEntry(entry, 'GetUserStatus', {}, 6000, { useSend: false });
+      if (res && res.ok === true && res.data && typeof res.data === 'object' && 'userStatus' in res.data) {
+        lastRendererUserProfile = extractRendererUserProfile(res.data);
+        lastRendererUserProfileAt = Date.now();
+        return lastRendererUserProfile;
+      }
+    }
+  } catch {}
   return lastRendererUserProfile;
 }
 
@@ -379,19 +421,10 @@ export async function invokeRendererLsRpc(tel, method, body = {}, opts = null) {
       const raw = res.data;
       if (method === 'Probe') return raw;
       if (method === 'GetUserStatus') {
-        const us = raw?.userStatus && typeof raw.userStatus === 'object' ? raw.userStatus : null;
-        if (us) {
-          const name = typeof us.name === 'string' ? us.name.trim() : '';
-          const email = typeof us.email === 'string' ? us.email.trim() : '';
-          const avatar = typeof us.profilePictureUrl === 'string' ? us.profilePictureUrl.trim() : '';
-          const tier =
-            (typeof us.userTier?.name === 'string' && us.userTier.name.trim()) ||
-            (typeof us.planStatus?.planInfo?.planName === 'string' && us.planStatus.planInfo.planName.trim()) ||
-            '';
-          if (name || email || tier || avatar) {
-            lastRendererUserProfile = { name, email, tier, avatar };
-            tel._rendererUserProfile = lastRendererUserProfile;
-          }
+        if (raw && typeof raw === 'object' && 'userStatus' in raw) {
+          lastRendererUserProfile = extractRendererUserProfile(raw);
+          lastRendererUserProfileAt = Date.now();
+          tel._rendererUserProfile = lastRendererUserProfile;
         }
         const normalized = normalizeRendererUserStatus(raw);
         const labels = extractModelLabelMap(normalized);

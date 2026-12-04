@@ -27,7 +27,7 @@ import { handleProjectPartitionsBinding } from './project-partitions-rpc.mjs';
 // Route git-branch-* and workspace-* RPC actions in handleRepoBinding.
 import { handleGitBranchAction } from './git-branch-service.mjs';
 import { handleWorkspaceAction } from './workspace-explorer-service.mjs';
-import { getCachedUserProfile } from './telemetry-scope.mjs';
+import { fetchRendererUserProfile } from './telemetry-scope.mjs';
 
 // 统一 Fire-and-Forget 回调派发：强制 returnByValue:false / awaitPromise:false 且表达式末尾 ;void 0，防 V8 Inspector objectId 泄漏
 function sendFireAndForgetEval(session, expr, executionContextId = null, timeoutMs = 0, { rethrow = false } = {}) {
@@ -201,7 +201,7 @@ async function handleRepoBinding(rpc, entry, payload, executionContextId) {
   if (inputPayload.version === undefined && typeof parsed?.input === 'string') inputPayload.version = parsed.input;
 
   const result = action === 'workspace-user-profile'
-    ? { ok: true, profile: getCachedUserProfile() }
+    ? { ok: true, profile: await fetchRendererUserProfile(rpc?.telemetrySubsystem, entry, { force: Boolean(inputPayload?.force) }) }
     : typeof action === 'string' && action.startsWith('git-branch-')
       ? await handleGitBranchAction(action, inputPayload)
       : typeof action === 'string' && action.startsWith('workspace-')
