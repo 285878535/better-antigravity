@@ -22,6 +22,15 @@ const NON_CJK_6 = ['en', 'ko', 'es', 'fr', 'de', 'tr'];
 const CJK_RE = /[\u3400-\u9FFF\uF900-\uFAFF]/;
 const BANNED_RE = /八方旅人|octopath/i;
 
+async function waitForCondition(pred, timeoutMs = 1200, stepMs = 15) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (pred()) return true;
+    await new Promise((r) => setTimeout(r, stepMs));
+  }
+  return Boolean(pred());
+}
+
 function makeMiniNode(tagName, nodeType = 1, textValue = '') {
   const attrs = new Map();
   const classes = new Set();
@@ -544,11 +553,14 @@ test('P0-4: sidebar-client + sidebar-i18n.json + Ch3 support all 9 locales indep
     sandbox.window = sandbox;
     sandbox.globalThis = sandbox;
     vm.runInNewContext(ch3, sandbox);
-    await new Promise((r) => setTimeout(r, 45));
+    const homeMounted = await waitForCondition(
+      () => Boolean(doc.body.querySelector('[data-testid="prism-live-chat-home"]')),
+      1200
+    );
 
     // Verify rendered Chat Home & Sidebar UI text match target locale
     const home = doc.body.querySelector('[data-testid="prism-live-chat-home"]');
-    assert.ok(home, `Ch3 (${lang}) must mount Chat Home`);
+    assert.ok(homeMounted && home, `Ch3 (${lang}) must mount Chat Home`);
     const pane = doc.body.querySelector('[data-testid="prism-bipolar-chat-pane"]');
     assert.ok(pane, `Ch3 (${lang}) must mount Chat Pane`);
 

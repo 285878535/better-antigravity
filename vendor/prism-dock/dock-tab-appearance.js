@@ -9,7 +9,7 @@ const SCENE_PRESETS=F({
 const gR=(x,ck,gk)=>x?.[ck]||G[gk]||(typeof window!=='undefined'?window[gk]:null)||null;
 const gK=(x)=>gR(x,'uiKit','__agPrismDockUiKit'),gB=(x)=>gR(x,'bridges','__agPrismDockBridges'),gS=(x)=>gR(x,'store','__agPrismDockStore');
 const gW=(x)=>x?.win||(typeof window!=='undefined'?window:G),dEl=(x)=>(x?.doc||(typeof document!=='undefined'?document:null))?.documentElement;
-const DF=F({themeOverride:'auto',themeId:'classic',homeGlow:!0,homeRipple:!0,codeLigatures:!1,ignoreReducedMotion:!1,uiFont:'default',uiFontCustom:'',terminalFont:'default',terminalFontCustom:'',customCss:'off',...(G.__agPrismDockStore?.DEFAULT_CONFIG||null)});
+const DF=F({themeOverride:'auto',themeId:'classic',darkAura:'subtle',homeGlow:!0,homeRipple:!0,codeLigatures:!1,ignoreReducedMotion:!1,uiFont:'default',uiFontCustom:'',terminalFont:'default',terminalFontCustom:'',customCss:'off',...(G.__agPrismDockStore?.DEFAULT_CONFIG||null)});
 const dF=(x)=>{const s=gS(x)?.DEFAULT_CONFIG;return s?{...DF,...s}:DF;};
 const C={mt:'',m:null,mp:'',dl:0,dp:0,ep:-1,ps:[],va:null,ca:null};
 const sCol=(el,h)=>{if(!el)return;h=!!h;el.setAttribute('data-collapsed',h?'1':'0');if(h){el.setAttribute('aria-hidden','true');el.setAttribute('inert','');}else{el.removeAttribute('aria-hidden');el.removeAttribute('inert');}};

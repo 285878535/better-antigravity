@@ -1680,10 +1680,9 @@ void main() {
       float ca = .62 + .38 * ss(-.24, .26, jut);
       if (cv) {
         highp vec3 pL = pC * pC, cL = base * base;
-        float pm = ss(0., 1., eP), bL = lu(cL);
+        float pm = ss(0., 1., eP);
         float pu = .82 + .14 * ss(.25, .92, uPresence * .55 + eP * .45);
-        float wM=cl((pL.r-max(pL.b,isP?pL.g*.82:0.))*1.65);
-        cL = mix(mix(cL, bL * vec3(1.14, .94, .66), wM * ss(.04, .52, pm)), mix(vec3(lu(pL)), pL, pu), pm);
+        cL = mix(cL, mix(vec3(lu(pL)), pL, pu), pm);
         base = sqrt(max(cL, vec3(0.)));
       } else if (dk) {
         float wing = ss(.04, .34, fd) * (1. - .18 * ss(.76, .99, fd));

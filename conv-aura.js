@@ -10,7 +10,7 @@
   const ERR_MS = 900, LONG_TH_MS = 15000, LONG_C_MS = 1200, FOC_MS = 600, LIFT_MS = 720;
   const scaleConvReach = (r) => clR(r / CONV_AURA_HEIGHT_RATIO);
   const clamp01 = (v, fb = 1) => { const n = Number(v); return Number.isFinite(n) ? mx(0, mn(1, n)) : fb; };
-  const CONV_GLOW_SCALE = 0.5;
+  const CONV_PERF_GLOW_SCALE = 0.5;
   function visEl(el, syncVis = false) {
     if (!el || el.hidden === true || el.isConnected === false || el.getAttribute?.('aria-hidden') === 'true') return false;
     const off = el.getAttribute?.('data-ag-offscreen'), st = el.style;
@@ -97,7 +97,7 @@
     return out;
   }
 
-  const DA_V = [.7, .82, .94, .92, .98, .265, .298], DA_B = [.52, .63, .76, .86, .93, .23, .26], DA_S = [.34, .44, .58, .76, .84, .195, .222], DA_FL = [0, .64, 0, 0, .7, 0, .22];
+  const DA_V = [.7, .82, .94, .92, .98, .265, .298], DA_B = [.52, .63, .76, .46, .93, .23, .26], DA_S = [.34, .44, .58, .28, .84, .195, .222], DA_FL = [0, .64, 0, 0, .7, 0, .22];
   const gDa = (d, a) => (d ? (a === 'vivid' ? DA_V : a === 'balanced' ? DA_B : DA_S) : 0);
   const sm01 = (a, b, x) => { const t = clamp01((x - a) / (b - a), 0); return t * t * (3 - 2 * t); };
 
@@ -273,6 +273,7 @@
 
     const stopTimers = (a) => {
       detFW(a);
+      a?.abortStage?.();
       for (const k of ['timer', 'resizeTimer', 'recTimer']) if (a[k]) { clearTimeout(a[k]); a[k] = 0; }
       if (a.rafId && isF(G.cancelAnimationFrame)) { cancelAnimationFrame(a.rafId); a.rafId = 0; }
     };
@@ -368,9 +369,13 @@
       host.setAttribute('data-aura-phase', initPhase);
       for (const [k, v] of [['top', 'auto'], ['bottom', '0'], ['left', '0'], ['right', '0'], ['height', '32%']]) host.style.setProperty(k, v, 'important');
 
-      let glowCanvas = docRef.createElement('canvas');
-      glowCanvas.className = 'ag-cs-conv-glow';
-      if (glowCanvas.style) glowCanvas.style.imageRendering = 'auto';
+      const makeCanvas = (hidden) => {
+        const cv = (getD() || docRef).createElement('canvas');
+        cv.className = 'ag-cs-conv-glow';
+        if (cv.style) { cv.style.imageRendering = 'auto'; if (hidden) cv.style.opacity = '0'; }
+        return cv;
+      };
+      let glowCanvas = makeCanvas(false);
       host.appendChild(glowCanvas);
       seatParent.insertBefore(host, seatParent.firstChild);
 
@@ -388,7 +393,7 @@
 
       let frameWanted = false, drawnOnce = false, lastGpuDrawAt = 0, fImm = false;
       let bkRel = false, pendingW = 0, pendingH = 0, hasPendingResize = false, lastRoAt = -1;
-      let gLost = false, recTries = 0, workerFailed = false, lastPerfKey = getPerfMode();
+      let gLost = false, recTries = 0, workerFailed = false, lastPerfKey = getPerfMode(), stageUp = null;
 
       const RESIZE_DEBOUNCE_MS = 120;
       const RESIZE_BURST_WINDOW_MS = 180;
@@ -400,9 +405,7 @@
       };
 
       function swapCv() {
-        const next = (getD() || docRef).createElement('canvas');
-        next.className = 'ag-cs-conv-glow';
-        if (next.style) next.style.imageRendering = 'auto';
+        const next = makeCanvas(false);
         if (glowCanvas?.replaceWith) glowCanvas.replaceWith(next);
         else if (glowCanvas?.parentNode?.replaceChild) glowCanvas.parentNode.replaceChild(next, glowCanvas);
         else { glowCanvas?.remove?.(); host.appendChild(next); }
@@ -423,22 +426,95 @@
 
       const okBuf = () => state.width > 0 && state.height > 0 && hasCvBuf();
       const cDpr = (pm = getPerfMode()) => {
-        if (!isF(rippleCore?.resolveHorizonDpr)) return isPerf(pm) ? .4 : CONV_GLOW_SCALE;
+        if (!isF(rippleCore?.resolveHorizonDpr)) return isPerf(pm) ? CONV_PERF_GLOW_SCALE : pm === 'quality' ? 1 : .75;
         const raw = (typeof window !== 'undefined' && +window.devicePixelRatio) || 1;
-        return mx(.5, +(rippleCore.resolveHorizonDpr(raw, .72, getD()) * CONV_GLOW_SCALE).toFixed(3));
+        if (isPerf(pm)) return mx(.5, +(rippleCore.resolveHorizonDpr(raw, .72, getD()) * CONV_PERF_GLOW_SCALE).toFixed(3));
+        if (pm === 'quality') return rippleCore.resolveHorizonDpr(raw, .9, getD());
+        return mx(.75, rippleCore.resolveHorizonDpr(raw, .75, getD()));
       };
       const resyncGlow = () => { if (state.width > 0 && state.height > 0) { resizeGlow(state.width, state.height, state.dpr || cDpr()); wake(true); } };
 
+      function clearStage(tok, dropGlow) {
+        if (!tok) return;
+        if (stageUp === tok) stageUp = null;
+        if (tok.raf && isF(G.cancelAnimationFrame)) { cancelAnimationFrame(tok.raf); tok.raf = 0; }
+        if (tok.tm) { clearTimeout(tok.tm); tok.tm = 0; }
+        if (dropGlow) { try { tok.glow?.dispose?.(true); } catch {} try { tok.cv?.remove?.(); } catch {} }
+      }
+      const abortStage = () => clearStage(stageUp, true);
+      state.abortStage = abortStage;
+
+      function sizeGlowTarget(targetGlow, targetCv, w, h, dpr) {
+        const sc = dpr < 0.5 ? dpr * 2 : 1;
+        try { targetGlow?.resize?.(sc < 1 ? mx(1, rd(w * sc)) : w, sc < 1 ? mx(1, rd(h * sc)) : h, dpr < 0.5 ? 0.5 : dpr); } catch {}
+        if (targetGlow?.mode !== 'worker-webgl2' && targetCv && (!targetCv.width || !targetCv.height)) {
+          targetCv.width = mx(1, rd(w * dpr));
+          targetCv.height = mx(1, rd(h * dpr));
+        }
+      }
+
+      const onWorkerFail = () => {
+        workerFailed = true;
+        if (isD() || convAura !== state) return;
+        try { state.glow?.dispose?.(); } catch {}
+        mountGlow(0, 1); resyncGlow();
+      };
+      const baseManagedCfg = () => ({ rippleCore, doc: getD() || docRef, antialias: false, onContextLost: onLost });
+
+      function upgradeToWorker() {
+        if (isD() || convAura !== state || workerFailed || state.glow?.mode !== 'webgl2' || stageUp) return;
+        const wm = rw();
+        if (!wm?.mountManagedGlow) return;
+        const amb = resolveAmbient(), wp = wpA();
+        if (isH() || bkRel || state.width <= 0 || state.height <= 0 || amb <= 0 || wp.o) { mountGlow(0, 1); resyncGlow(); return; }
+        const nextCv = makeCanvas(true);
+        host.appendChild(nextCv);
+        const stW = state.width, stH = state.height, stDpr = state.dpr || cDpr();
+        const tok = { cv: nextCv, glow: null, raf: 0, tm: 0, committed: false };
+        stageUp = tok;
+        const commitStage = () => {
+          if (tok.committed) return;
+          if (stageUp !== tok || isD() || convAura !== state) return clearStage(tok, true);
+          tok.committed = true; clearStage(tok, false);
+          const oldGlow = state.glow, oldCv = glowCanvas;
+          if (nextCv.style) nextCv.style.opacity = '';
+          glowCanvas = state.canvas = nextCv; state.glow = tok.glow; gLost = false; drawnOnce = true;
+          try { oldGlow?.dispose?.(true); } catch {}
+          if (oldCv && oldCv !== nextCv) try { oldCv.remove?.(); } catch {}
+          if (state.width !== stW || state.height !== stH || state.dpr !== stDpr) { resizeGlow(state.width, state.height, state.dpr || cDpr()); wake(true); }
+          else if (state.sleeping) state.glow?.setPaused?.(true);
+        };
+        const ng = wm.mountManagedGlow({
+          ...baseManagedCfg(), getCanvas: () => nextCv, swapCanvas: () => nextCv,
+          prefer2D: false, allowWorker: true, onFirstFrame: commitStage,
+          onFallbackDone: () => {
+            if (stageUp === tok && !tok.committed) { workerFailed = true; return abortStage(); }
+            if (state.glow === tok.glow) onWorkerFail();
+          },
+        });
+        tok.glow = ng;
+        if (!ng || ng.mode !== 'worker-webgl2') return clearStage(tok, true);
+        sizeGlowTarget(ng, nextCv, stW, stH, stDpr);
+        const nowUp = readNowMs(), dark = isDarkTheme(), sp = resolveSpectrum(), da = ga('data-ag-cs-dark-aura') || 'subtle';
+        const curOpt = state.lastOptics || computeConvAuraOptics(state.phase, state.phaseAt, nowUp, dark, state.wasRunning, OPTICS_BUF, da);
+        drawG(ng, nowUp, dark, true, curOpt, wp.l ? amb * wp.s : amb, wp.m ? 'mono' : sp, wp);
+        if (!tok.committed && stageUp === tok) {
+          if (!isF(ng.getStats)) {
+            if (isF(G.requestAnimationFrame)) tok.raf = requestAnimationFrame(() => { tok.raf = 0; commitStage(); });
+            else commitStage();
+          } else if (isF(G.setTimeout)) tok.tm = setTimeout(() => { if (stageUp === tok && !tok.committed) abortStage(); }, 1500);
+        }
+      }
+
       function mountGlow(p2d, sw) {
+        abortStage();
         if (sw) { try { state.glow?.dispose?.(true); } catch {} swapCv(); }
         const wm = rw();
         let g = null;
         if (wm?.mountManagedGlow) {
           g = wm.mountManagedGlow({
-            getCanvas: () => glowCanvas, swapCanvas: swapCv, rippleCore, doc: getD() || docRef,
-            prefer2D: !!p2d, allowWorker: !workerFailed, antialias: false, onContextLost: onLost,
-            onFallbackDone: () => { workerFailed = true; if (isD() || convAura !== state) return; try { state.glow?.dispose?.(); } catch {} mountGlow(0, 1); resyncGlow(); },
-            onUpgradeReady: () => { if (!isD() && convAura === state && !workerFailed && state.glow?.mode === 'webgl2') { mountGlow(0, 1); resyncGlow(); } },
+            ...baseManagedCfg(), getCanvas: () => glowCanvas, swapCanvas: swapCv,
+            prefer2D: !!p2d, allowWorker: !workerFailed, onFallbackDone: onWorkerFail, onUpgradeReady: upgradeToWorker,
           });
         } else {
           const mk = (u) => {
@@ -488,6 +564,7 @@
       }
 
       function relB(reason = 'hidden') {
+        abortStage();
         clrT('resizeTimer');
         clrPend();
         slp(reason);
@@ -501,12 +578,7 @@
       function resizeGlow(w, h, dpr) {
         if (w <= 0 || h <= 0) return;
         if (gLost || state.glow?.isContextLost?.()) mountGlow(recTries >= 2, 1);
-        const sc = dpr < 0.5 ? dpr * 2 : 1;
-        try { state.glow?.resize?.(sc < 1 ? mx(1, rd(w * sc)) : w, sc < 1 ? mx(1, rd(h * sc)) : h, dpr < 0.5 ? 0.5 : dpr); } catch {}
-        if (!isWorkerGlow() && (!glowCanvas.width || !glowCanvas.height)) {
-          glowCanvas.width = mx(1, rd(w * dpr));
-          glowCanvas.height = mx(1, rd(h * dpr));
-        }
+        sizeGlowTarget(state.glow, glowCanvas, w, h, dpr);
       }
 
       function applySize(w, parentH) {
@@ -566,7 +638,7 @@
         const hitT = (r) => !!(r && r.ep === cacheEpoch && r.at >= 0 && ab(now - r.at) < 200);
         const cacheHitRun = !!(pBefore === 'running' && !inLift && !fImm && !externalAwaiting && !externalErrorPending && hitT(rRec) && rRec.val && hitT(dRec) && !dRec.val && cachedErrorAt >= 0 && ab(now - cachedErrorAt) < 200);
         const phase = cacheHitRun ? 'running' : advancePhase(now), pChg = phase !== pBefore;
-        const dark = isDarkTheme(), spectrum = resolveSpectrum(), da = ga('data-ag-cs-dark-aura') || 'balanced';
+        const dark = isDarkTheme(), spectrum = resolveSpectrum(), da = ga('data-ag-cs-dark-aura') || 'subtle';
         const pal = String(ga('data-ag-cs-palette') || '').toLowerCase(), spDef = !spectrum || spectrum === 'follow' || spectrum === 'default';
         const isWarmD = dark && (spectrum === 'warm' || spectrum === 'claude' || (spDef && (pal === 'warm' || pal === 'claude')));
         const wS = isWarmD ? .9 : 1, wR = isWarmD ? .93 : 1;

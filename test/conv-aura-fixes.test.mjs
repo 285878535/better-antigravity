@@ -271,7 +271,7 @@ test('1. conv-aura SUBAGENT_SEL excludes side-question-tab-content and side-ques
   }
 });
 
-test('2. conv-aura delegates to rippleCore.resolveHorizonDpr with 0.5x half-res pixel-fill reduction (-75%) + smooth linear upscale & keeps unfocused/hidden sleep', () => {
+test('2. conv-aura delegates to rippleCore.resolveHorizonDpr (0.5x half-res ONLY in performance; crisp 0.75x-1.0x in balanced/quality) & keeps unfocused/hidden sleep', () => {
   const convAuraSrc = fs.readFileSync(path.join(ROOT, 'conv-aura.js'), 'utf8');
   const clock = makeClock(1000);
   let focused = true;
@@ -342,26 +342,39 @@ test('2. conv-aura delegates to rippleCore.resolveHorizonDpr with 0.5x half-res 
     html.setAttribute('data-ag-cs-perf-mode', 'balanced');
     ctl.sync();
     assert.ok(dprCalls.length >= 1, 'applySize must delegate DPR calculation to rippleCore.resolveHorizonDpr');
-    assert.deepEqual(dprCalls[0], { raw: 2, scale: 0.72, hasDoc: true });
-    assert.equal(resizeHistory.at(-1).dpr, 0.625, 'balanced @2x must apply 0.5x half-res scale (1.25 * 0.5 = 0.625, -75% pixels)');
+    assert.deepEqual(dprCalls[0], { raw: 2, scale: 0.75, hasDoc: true });
+    assert.equal(resizeHistory.at(-1).dpr, 1.25, 'balanced @2x must use crisp resolveHorizonDpr (>= 0.75, 1.25 @2x) without 0.5x halftone blur');
     assert.equal(ctl.getInstance().canvas.style.imageRendering, 'auto', 'conv-glow canvas must use smooth bilinear upscaling');
 
     html.setAttribute('data-ag-cs-perf-mode', 'quality');
     ctl.getInstance().relayout();
-    assert.equal(resizeHistory.at(-1).dpr, 1, 'quality @2x must apply 0.5x half-res scale (2.0 * 0.5 = 1.0, -75% pixels)');
+    assert.equal(resizeHistory.at(-1).dpr, 2, 'quality @2x must use full resolveHorizonDpr (2.0 @2x) without 0.5x downsampling');
 
     html.setAttribute('data-ag-cs-perf-mode', 'performance');
     ctl.getInstance().relayout();
     assert.equal(resizeHistory.at(-1).w, 1000, 'performance @2x must preserve logical width w=1000 (0.5 DPR floor)');
-    assert.equal(resizeHistory.at(-1).dpr, 0.5, 'performance @2x must floor half-res DPR at 0.5 (never scale down logical w)');
+    assert.equal(resizeHistory.at(-1).dpr, 0.5, 'performance @2x must keep 0.5x half-res DPR floor');
     assert.equal(resizeHistory.at(-1).pw, 500, 'performance @2x effective backing width must be 0.5x (500px, -75% pixels)');
 
-    // @1x desktop (1000x600 -> 1000x192 CSS): quality renders at 0.5x = 500x96 (-75% GPU pixel fill!)
+    // @1x desktop (1000x600 -> 1000x192 CSS): quality renders full 1.0x (1000x192), balanced >= 0.75x (750x144), performance 0.5x (500x96)
     sb.devicePixelRatio = 1;
     html.setAttribute('data-ag-cs-perf-mode', 'quality');
     ctl.getInstance().relayout();
-    assert.equal(resizeHistory.at(-1).pw, 500, 'quality @1x must render half-resolution backing width (500px = 0.5x)');
-    assert.equal(resizeHistory.at(-1).ph, 96, 'quality @1x must render half-resolution backing height (96px = 0.5x)');
+    assert.equal(resizeHistory.at(-1).dpr, 1, 'quality @1x must render full 1.0x DPR');
+    assert.equal(resizeHistory.at(-1).pw, 1000, 'quality @1x must render crisp 1.0x backing width (1000px)');
+    assert.equal(resizeHistory.at(-1).ph, 192, 'quality @1x must render crisp 1.0x backing height (192px)');
+
+    html.setAttribute('data-ag-cs-perf-mode', 'balanced');
+    ctl.getInstance().relayout();
+    assert.equal(resizeHistory.at(-1).dpr, 0.75, 'balanced @1x must floor at crisp 0.75x DPR');
+    assert.equal(resizeHistory.at(-1).pw, 750, 'balanced @1x must render 0.75x backing width (750px)');
+    assert.equal(resizeHistory.at(-1).ph, 144, 'balanced @1x must render 0.75x backing height (144px)');
+
+    html.setAttribute('data-ag-cs-perf-mode', 'performance');
+    ctl.getInstance().relayout();
+    assert.equal(resizeHistory.at(-1).dpr, 0.5, 'performance @1x must keep 0.5x half-res DPR');
+    assert.equal(resizeHistory.at(-1).pw, 500, 'performance @1x must keep 0.5x backing width (500px)');
+    assert.equal(resizeHistory.at(-1).ph, 96, 'performance @1x must keep 0.5x backing height (96px)');
 
     // Window blur -> strict 0fps sleep persists even if sync() runs while unfocused; document.hidden releases VRAM to 0x0
     focused = false;
@@ -768,6 +781,137 @@ test('6. conv-aura settles cleanly to 0fps after complete, unfocused/hidden long
     assert.equal(inst.sleepReason, 'settled');
     assert.equal(clock.timers.size, 0);
     assert.equal(clock.rafs.size, 0);
+  } finally {
+    ctl.unmount();
+  }
+});
+
+test('7. Issue #263: conv-aura tightens idlePrism, defaults unset darkAura to subtle, and stages Worker upgrade with zero black-flash', () => {
+  const convAuraSrc = fs.readFileSync(path.join(ROOT, 'conv-aura.js'), 'utf8');
+  const clock = makeClock(1000);
+  const doc = { hidden: false, hasFocus: () => true };
+  const html = makeMiniEl('html', doc);
+  const body = makeMiniEl('body', doc);
+  html.appendChild(body);
+  const seat = makeMiniEl('div', doc, { w: 960, h: 600 });
+  const conv = makeMiniEl('div', doc, { w: 960, h: 600 });
+  conv.setAttribute('data-testid', 'conversation-view');
+  seat.appendChild(conv);
+  body.appendChild(seat);
+  doc.documentElement = html;
+  doc.body = body;
+  doc.createElement = (tag) => makeMiniEl(tag, doc);
+  doc.querySelector = (sel) => body.querySelector(sel);
+  doc.querySelectorAll = (sel) => body.querySelectorAll(sel);
+  doc.addEventListener = () => {};
+  doc.removeEventListener = () => {};
+
+  let savedUpgrade = null;
+  let savedFirstFrame = null;
+  let savedWorkerFallback = null;
+  let mountSeq = 0;
+  let oldDisposed = 0;
+  let workerDisposed = 0;
+  let workerDrawn = 0;
+  let lastDrawOpt = null;
+
+  const mockWorkerMgr = {
+    getPerfMinGapMs: () => 0,
+    mountManagedGlow(cfg) {
+      mountSeq += 1;
+      const cv = cfg.getCanvas();
+      if (mountSeq === 1) {
+        savedUpgrade = cfg.onUpgradeReady;
+        return {
+          mode: 'webgl2',
+          resize(w, h, dpr) { cv.width = Math.max(1, Math.round(w * dpr)); cv.height = Math.max(1, Math.round(h * dpr)); },
+          invalidate() {}, clear() {},
+          draw(_now, _dk, _str, extra) { lastDrawOpt = { ...extra }; },
+          drawStaticSnapshot(_now, _dk, _str, extra) { lastDrawOpt = { ...extra }; },
+          dispose() { oldDisposed += 1; },
+        };
+      }
+      savedFirstFrame = cfg.onFirstFrame;
+      savedWorkerFallback = cfg.onFallbackDone;
+      let bw = 0, bh = 0;
+      return {
+        mode: 'worker-webgl2',
+        getStats: () => ({ ready: false }),
+        getBufferSize: () => ({ width: bw, height: bh }),
+        resize(w, h, dpr) { bw = Math.max(1, Math.round(w * dpr)); bh = Math.max(1, Math.round(h * dpr)); },
+        setPaused() {},
+        invalidate() {}, clear() {},
+        draw() { workerDrawn += 1; },
+        drawStaticSnapshot() { workerDrawn += 1; },
+        dispose() { workerDisposed += 1; },
+      };
+    },
+  };
+
+  const sb = {
+    document: doc,
+    devicePixelRatio: 1,
+    performance: clock.performance,
+    requestAnimationFrame: clock.requestAnimationFrame,
+    cancelAnimationFrame: clock.cancelAnimationFrame,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    addEventListener() {},
+    removeEventListener() {},
+    __agPrismRippleWorker: mockWorkerMgr,
+    WeakMap, WeakSet, Map, Set, Array, Object, Math, Number, String, Boolean, Date,
+  };
+  sb.window = sb;
+  sb.globalThis = sb;
+  vm.runInNewContext(convAuraSrc, sb);
+
+  const { computeConvAuraOptics, createConvAuraController } = sb.__agPrismConvAura;
+  const subtleIdle = computeConvAuraOptics('idle', 0, 1000, true, false, {}, 'subtle');
+  const balancedIdle = computeConvAuraOptics('idle', 0, 1000, true, false, {}, 'balanced');
+  assert.ok(subtleIdle.prism >= 0.24 && subtleIdle.prism <= 0.32, `DA_S idlePrism (${subtleIdle.prism}) must stay within 0.24..0.32`);
+  assert.ok(balancedIdle.prism >= 0.42 && balancedIdle.prism <= 0.50, `DA_B idlePrism (${balancedIdle.prism}) must stay within 0.42..0.50`);
+
+  const ctl = createConvAuraController({
+    isDestroyed: () => false,
+    isHomeRippleEnabled: () => true,
+    isMotionStandardOrUltra: () => true,
+    isDarkTheme: () => true,
+    getAmbientIntensity: () => 1,
+    getSpectrumMode: () => 'default',
+    rippleCore: { resolveHorizonDpr: rippleCore.resolveHorizonDpr, mountBrandHorizonGlow: () => ({ mode: 'none' }) },
+    setAttrIfChanged: (el, k, v) => el.setAttribute(k, v),
+    runGuardedMut: (fn) => fn(),
+  });
+
+  try {
+    // Unset data-ag-cs-dark-aura defaults to 'subtle'
+    ctl.sync();
+    assert.ok(lastDrawOpt && lastDrawOpt.prism >= 0.24 && lastDrawOpt.prism <= 0.32, 'Unset data-ag-cs-dark-aura must default to subtle idlePrism');
+    const inst = ctl.getInstance();
+    const oldCv = inst.canvas;
+    assert.equal(inst.glow.mode, 'webgl2');
+    assert.equal(typeof savedUpgrade, 'function');
+
+    // Trigger Worker upgrade: old canvas MUST remain connected, visible, and undisposed until first-frame arrives!
+    savedUpgrade();
+    assert.equal(oldDisposed, 0, 'Old WebGL2 glow must NOT be disposed before Worker first-frame');
+    assert.equal(inst.canvas, oldCv, 'Active canvas must remain old canvas while Worker boots');
+    assert.equal(oldCv.isConnected, true, 'Old canvas must stay mounted in DOM while Worker boots (zero black flash)');
+    assert.equal(inst.host.children.length, 2, 'Staging canvas must mount alongside old canvas');
+    const stageCv = inst.host.children[1];
+    assert.equal(stageCv.style.opacity, '0', 'Staging canvas must stay hidden (opacity:0) until first-frame completes');
+    assert.equal(workerDrawn, 1, 'Staging Worker must receive initial snapshot draw immediately');
+
+    // Worker completes first frame -> seamless swap!
+    savedFirstFrame();
+    assert.equal(inst.glow.mode, 'worker-webgl2', 'Active glow must switch to worker-webgl2 after first-frame');
+    assert.equal(inst.canvas, stageCv, 'Active canvas must switch to staged canvas after first-frame');
+    assert.equal(stageCv.style.opacity, '', 'Promoted Worker canvas must be revealed cleanly');
+    assert.equal(oldDisposed, 1, 'Old WebGL2 glow must be disposed only after seamless swap');
+    assert.equal(oldCv.isConnected, false, 'Old canvas must be removed after seamless swap');
+    assert.equal(inst.host.children.length, 1, 'Host must contain exactly 1 active canvas after swap');
+    assert.equal(workerDisposed, 0);
+    assert.equal(typeof savedWorkerFallback, 'function');
   } finally {
     ctl.unmount();
   }

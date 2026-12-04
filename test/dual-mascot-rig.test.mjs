@@ -1096,12 +1096,12 @@ test('Red-team regressions: wide rebound (reducedMotion=false), narrower restore
       const q = rafQueue.splice(0);
       for (const fn of q) fn(performance.now());
     };
+    let fakeNow = performance.now();
     const flushBallistic = async (steps = 90) => {
-      let now = performance.now();
       for (let i = 0; i < steps && rafQueue.length > 0; i++) {
-        now += 16.7;
+        fakeNow += 16.7;
         const q = rafQueue.splice(0);
-        for (const fn of q) fn(now);
+        for (const fn of q) fn(fakeNow);
       }
     };
     const waitRebound = async (pred, maxMs = 1200) => {
@@ -4091,5 +4091,215 @@ test('Issue #132 regression: single-pet (r:c1) hover under subtle/performance/do
     assert.equal(actorEl.style.transform, initialTransform, 'Waking single pet on hover must keep translate3d unchanged');
   } finally {
     stage.dispose();
+  }
+});
+
+test('Issue #283: composer="off" unseals .surface-composer-card stacking context so mascot stage and pulse cards layer above holiday-snow-overlay', () => {
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const cssPack = require(path.join(rootDir, 'src', 'compiler', 'css-pack.cjs'));
+  const cssFlatten = require(path.join(rootDir, 'src', 'compiler', 'css-flatten.cjs'));
+  const cdp = require(path.join(rootDir, 'cdp.js'));
+
+  const rawCss = fs.readFileSync(path.join(rootDir, 'style.css'), 'utf8');
+  const flatMin = cssPack.minifyCss(cssFlatten.flattenNestedCss(cssPack.minifyCss(rawCss)));
+  const buckets = cssPack.splitCssIntoBuckets(flatMin);
+  const coreRules = cssPack.splitTopLevelCssRules(buckets.core);
+
+  const expectedComposerIndependentRules = [
+    'html[data-ag-cs-style] .z-10[data-ag-cs-input-layer="1"]{z-index:25!important}',
+    'html[data-ag-cs-style] .surface-composer-card{z-index:auto!important}',
+    'html[data-ag-cs-style] :is(.agy-composer-footer,[data-testid="input-box-bottom-toolbar"]){position:relative!important;z-index:32!important}',
+    'html[data-ag-cs-style] [data-testid="input-box-bottom-toolbar"]{pointer-events:none!important}',
+    'html[data-ag-cs-style] :is(#ag-prism-pulse-bar,[data-ag-prism-pulse-bar],#ag-pulse-status-bar):not([data-layout="blocked"]){z-index:36!important}',
+  ];
+  for (const rule of expectedComposerIndependentRules) {
+    assert.ok(
+      coreRules.includes(rule),
+      `Expected core bucket rule independent of [data-ag-cs-composer="on"] so composer="off" unseals stacking context: ${rule}`
+    );
+  }
+  assert.ok(
+    coreRules.some(
+      (r) =>
+        r.startsWith('html[data-ag-cs-style] [data-ag-prism-hidden="1"],') &&
+        r.includes('.agy-home:not(#_)') &&
+        !r.includes('[data-ag-cs-composer="on"]')
+    ),
+    'Home pulse-bar hide rule must stay active when composer="off"'
+  );
+  assert.equal(
+    flatMin.includes('[data-ag-cs-composer="on"] .surface-composer-card{z-index:auto'),
+    false,
+    '.surface-composer-card z-index:auto must NOT remain locked behind [data-ag-cs-composer="on"]'
+  );
+
+  // Mascot stage (z-index:22) and peek fallback (z-index:8) both sit strictly above host holiday-snow-overlay (z-index:2)
+  assert.ok(
+    /\.ag-cs-dual-stage\{[^}]*z-index:22/.test(flatMin),
+    'Dual mascot stage must sit at z-index:22 above holiday-snow-overlay (z-index:2)'
+  );
+  assert.ok(
+    /\.ag-cs-crab\[data-ag-mascot-peek="1"\][^{]*\{z-index:8!important/.test(flatMin),
+    'Peek mascot stage must sit at z-index:8 above holiday-snow-overlay (z-index:2)'
+  );
+
+  // Runtime check with composerRestyle: false ("composer=off"), telemetryModule: 'on', mascot: 'crab'
+  const makeEl = (tag, opts = {}) => {
+    const attrs = new Map(Object.entries(opts.attrs || {}));
+    const children = [];
+    const styles = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      nodeType: 1,
+      parentElement: null,
+      parentNode: null,
+      children,
+      _offsetHeight: opts.offsetHeight ?? 96,
+      _offsetWidth: opts.offsetWidth ?? 640,
+      _rect: opts.rect || { left: 0, top: 200, width: 640, height: 96, right: 640, bottom: 296 },
+      _text: opts.text || '',
+      get id() { return attrs.get('id') || ''; },
+      set id(v) { if (v) attrs.set('id', String(v)); else attrs.delete('id'); },
+      get className() { return attrs.get('class') || ''; },
+      set className(v) { attrs.set('class', String(v || '')); },
+      get hidden() { return attrs.has('hidden'); },
+      set hidden(v) { if (v) attrs.set('hidden', ''); else attrs.delete('hidden'); },
+      get childElementCount() { return children.length; },
+      get firstChild() { return children[0] || null; },
+      get firstElementChild() { return children[0] || null; },
+      get offsetHeight() { return this._offsetHeight; },
+      get offsetWidth() { return this._offsetWidth; },
+      get textContent() { return this._text + children.map((c) => c.textContent).join(''); },
+      set textContent(v) { this._text = String(v); children.length = 0; },
+      get isConnected() {
+        let cur = this;
+        while (cur) { if (cur === html) return true; cur = cur.parentElement; }
+        return false;
+      },
+      classList: {
+        contains: (c) => (attrs.get('class') || '').split(/\s+/).filter(Boolean).includes(c),
+        add: (...cs) => { const s = new Set((attrs.get('class') || '').split(/\s+/).filter(Boolean)); cs.forEach((c) => s.add(c)); attrs.set('class', [...s].join(' ')); },
+        remove: (...cs) => { const s = new Set((attrs.get('class') || '').split(/\s+/).filter(Boolean)); cs.forEach((c) => s.delete(c)); attrs.set('class', [...s].join(' ')); },
+      },
+      style: {
+        get display() { return styles.get('display') || ''; },
+        set display(v) { if (v) styles.set('display', String(v)); else styles.delete('display'); },
+        get visibility() { return styles.get('visibility') || ''; },
+        set visibility(v) { if (v) styles.set('visibility', String(v)); else styles.delete('visibility'); },
+        setProperty(k, v) { styles.set(String(k), String(v)); },
+        getPropertyValue: (k) => styles.get(String(k)) || '',
+        removeProperty(k) { styles.delete(String(k)); },
+      },
+      getBoundingClientRect() { return this._rect; },
+      checkVisibility() { return !this.hidden && styles.get('display') !== 'none' && styles.get('visibility') !== 'hidden'; },
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      hasAttribute: (k) => attrs.has(k),
+      removeAttribute(k) { attrs.delete(k); },
+      appendChild(c) { if (c.parentElement) c.remove(); c.parentElement = this; c.parentNode = this; children.push(c); return c; },
+      insertBefore(c, ref) { if (c.parentElement) c.remove(); c.parentElement = this; c.parentNode = this; const i = children.indexOf(ref); if (i >= 0) children.splice(i, 0, c); else children.push(c); return c; },
+      removeChild(c) { const i = children.indexOf(c); if (i >= 0) { children.splice(i, 1); c.parentElement = null; c.parentNode = null; } return c; },
+      remove() { if (!this.parentElement) return; const i = this.parentElement.children.indexOf(this); if (i >= 0) this.parentElement.children.splice(i, 1); this.parentElement = null; this.parentNode = null; },
+      matches(sel) {
+        return String(sel).split(',').map((s) => s.trim()).filter(Boolean).some((s) => {
+          const leaf = s.split(/\s+/).pop();
+          if (leaf.startsWith('#')) return this.id === leaf.slice(1).replace(/\\/g, '');
+          if (leaf.startsWith('.')) return this.classList.contains(leaf.slice(1));
+          const am = leaf.match(/^([a-zA-Z0-9_-]*)\[([^=\]]+)(?:="([^"]*)")?\]$/);
+          if (am) {
+            if (am[1] && this.tagName !== am[1].toUpperCase()) return false;
+            return am[3] !== undefined ? this.getAttribute(am[2]) === am[3] : this.hasAttribute(am[2]);
+          }
+          return this.tagName === leaf.toUpperCase();
+        });
+      },
+      closest(sel) { let c = this; while (c) { if (c.matches(sel)) return c; c = c.parentElement; } return null; },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => {
+          for (const ch of n.children) {
+            if (ch.matches(sel)) out.push(ch);
+            walk(ch);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    return el;
+  };
+
+  const html = makeEl('html');
+  const head = makeEl('head');
+  const body = makeEl('body');
+  html.appendChild(head);
+  html.appendChild(body);
+  const convView = makeEl('div', { attrs: { 'data-testid': 'conversation-view' } });
+  const inputBox = makeEl('div', { attrs: { 'data-testid': 'agent-input-box' } });
+  const zLayer = makeEl('div', { attrs: { class: 'z-10' } });
+  const composerShell = makeEl('div', { attrs: { id: 'antigravity.agentSidePanelInputBox', class: 'surface-composer' } });
+  const snowOverlay = makeEl('div', { attrs: { 'data-testid': 'holiday-snow-overlay' } });
+  const card = makeEl('div', { attrs: { class: 'surface-composer-card' } });
+  card.appendChild(makeEl('div', { attrs: { class: 'agy-composer-footer' } }));
+  composerShell.appendChild(snowOverlay);
+  composerShell.appendChild(card);
+  zLayer.appendChild(inputBox);
+  inputBox.appendChild(composerShell);
+  convView.appendChild(zLayer);
+  body.appendChild(convView);
+
+  const timers = new Set();
+  const doc = {
+    documentElement: html,
+    head,
+    body,
+    hidden: false,
+    hasFocus: () => true,
+    createElement: (t) => makeEl(t),
+    getElementById: (id) => html.querySelector(`#${id}`),
+    querySelector: (s) => html.querySelector(s),
+    querySelectorAll: (s) => html.querySelectorAll(s),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const sandbox = {
+    console,
+    document: doc,
+    location: { pathname: '/conv' },
+    navigator: { language: 'en-US' },
+    performance: { now: () => Date.now() },
+    CSS: { highlights: new Map() },
+    MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } },
+    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame() {},
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', position: 'static', borderTopLeftRadius: '10px', getPropertyValue: () => '' }),
+    matchMedia: () => ({ matches: false }),
+    setTimeout: (fn, ms) => { const id = setTimeout(fn, ms); timers.add(id); return id; },
+    clearTimeout: (id) => { timers.delete(id); clearTimeout(id); },
+    setInterval: () => 0,
+    clearInterval() {},
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+
+  try {
+    const cfgOffComposer = { ...cdp.DEFAULT_CONFIG, composerRestyle: false, telemetryModule: 'on', mascot: 'crab' };
+    const res = vm.runInNewContext(cdp.buildInjectExpression(cfgOffComposer, { bundleCachePath: '' }), sandbox);
+    assert.equal(res.status, 'ok');
+    assert.equal(html.getAttribute('data-ag-cs-composer'), 'off');
+    assert.equal(zLayer.getAttribute('data-ag-cs-input-layer'), '1', 'z-10 layer must be marked even when composer="off"');
+    assert.equal(card.getAttribute('data-ag-cs-crab-anchor'), 'composer');
+    const stage = card.querySelector('.ag-cs-crab');
+    assert.ok(stage && stage.classList.contains('ag-cs-dual-stage'), 'mascot stage must mount on .surface-composer-card when composer="off"');
+  } finally {
+    try { sandbox.__agPrism?.destroy?.(); } catch {}
+    for (const id of timers) clearTimeout(id);
   }
 });

@@ -2532,7 +2532,8 @@ test('HORIZON_FRAGMENT_SHADER decouples home vs conv via uPre1.x, uses 6-color G
   assert.equal(src.includes('mix(PRISM_AMBER, SKY_BLUE'), false, 'prismLoop must never mix amber directly into sky blue');
   assert.ok(frag.includes('vec3 neonLoop(') && frag.includes('vec3 warmLoop(') && frag.includes('highp vec3 q4('), 'shader must define linear-light prismLoop, neonLoop, and warmLoop');
   assert.ok(frag.includes('cv=dk&&uPre1.x>4.'), 'shader must decouple home vs conv via uPre1.x without adding new uniforms');
-  assert.ok(frag.includes('wM=cl((pL.r-max(pL.b,isP?pL.g*.82:0.))*1.65)'), 'shader must isolate warm lobes cleanly without muddying emerald bridge');
+  assert.equal(frag.includes('vec3(1.14, .94, .66)'), false, 'Issue #263: conv shader must NOT apply warm-gold yellow multiplier to cool blue base');
+  assert.ok(frag.includes('cL = mix(cL, mix(vec3(lu(pL)), pL, pu), pm);'), 'Issue #263: conv shader must blend linear blue base directly with linear prism');
   assert.ok(frag.includes('xQ=uv.x+.055*sin(uv.x*PI2)'), 'shader must apply dual-wing non-linear phase expansion around centered composer');
   assert.equal(rippleCore.resolveHorizonSpectrumCode(6), 6);
   assert.equal(rippleCore.resolveHorizonSpectrumCode('neon'), 6);

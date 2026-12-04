@@ -251,7 +251,7 @@
     homeScopeAll: "Tümü",
     homeScopeActive: "Geçerli",
     homeScopeActiveCount: "Etkin",
-    homeScopeArchivedCount: "Arşivlenen",
+    homeScopeArchivedCount: "Geçmiş",
     homeLocalOnlyTag: "Yalnızca yerel",
     homeLocalScopeNote: "Yalnızca kayıtlı yerel oturumları sayar (bulut hariç)",
     fiveHourLabel: "5 saatlik pencere",

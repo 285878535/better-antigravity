@@ -151,7 +151,7 @@
     accentTone: mkSp(['follow', 'cobalt', 'iris', 'amber', 'mono']),
     cornerStyle: mkSp(['sharp', 'balanced', 'soft'], 'balanced'),
     ambientIntensity: mkSp(['0', '35', '70', '100'], '100'),
-    darkAura: mkSp(['subtle', 'balanced', 'vivid'], 'balanced'),
+    darkAura: mkSp(['subtle', 'balanced', 'vivid'], 'subtle'),
     motionLevel: mkSp(['off', 'subtle', 'standard', 'ultra'], 'ultra'),
     performanceMode: mkSp(['balanced', 'performance', 'quality'], null, { auto: 'balanced', eco: 'performance' }),
     ignoreReducedMotion: S_F,

@@ -2398,7 +2398,7 @@ test('conv-aura multi-scope WeakMap isolation, zero-reflow isVisibleAuraNode, an
   assert.equal(api.isConvRunning({ syncVis: true }, scopeA), false, 'Explicit { syncVis: true } must consult checkVisibility()');
   assert.ok(checkVisCalls >= 1, 'Explicit { syncVis: true } must invoke checkVisibility()');
 
-  // 3) ag-cs-conv-glow 0.5x (quality) & 0.4x (performance) downscaled backing + antialias:false
+  // 3) ag-cs-conv-glow 1.0x (quality), 0.75x (balanced) & 0.5x (performance) backing + antialias:false
   const ctl = api.createConvAuraController({
     isDestroyed: () => false,
     isHomeRippleEnabled: () => true,
@@ -2414,14 +2414,21 @@ test('conv-aura multi-scope WeakMap isolation, zero-reflow isVisibleAuraNode, an
     ctl.sync(false);
     assert.equal(mountedOpts.length, 1);
     assert.equal(mountedOpts[0].antialias, false, 'ag-cs-conv-glow must disable MSAA (antialias: false)');
-    assert.deepEqual(resizeCalls[0], { w: 1600, h: 320, dpr: 0.5 }, 'Quality/balanced conv-glow must render at 0.5x scale');
+    assert.deepEqual(resizeCalls[0], { w: 1600, h: 320, dpr: 1 }, 'Quality conv-glow must render at 1.0x scale');
 
-    // Switch to performance mode -> 0.4x effective backing (w*0.8 at 0.5 dpr => 640x128)
+    // Switch to balanced mode -> 0.75x scale
+    perfMode = 'balanced';
+    ctl.getInstance().relayout();
+    const balR = resizeCalls[resizeCalls.length - 1];
+    assert.deepEqual(balR, { w: 1600, h: 320, dpr: 0.75 }, 'Balanced conv-glow must render at 0.75x scale');
+
+    // Switch to performance mode -> 0.5x downscaled backing (1600x320 at 0.5 dpr => 800x160)
     perfMode = 'performance';
     ctl.getInstance().relayout();
     const lastR = resizeCalls[resizeCalls.length - 1];
-    assert.equal(lastR.w * lastR.dpr, 640, 'Performance mode must scale backing width to 0.4x (1600 * 0.4 = 640)');
-    assert.equal(lastR.h * lastR.dpr, 128, 'Performance mode must scale backing height to 0.4x (320 * 0.4 = 128)');
+    assert.equal(lastR.dpr, 0.5, 'Performance mode must downscale dpr to 0.5');
+    assert.equal(lastR.w * lastR.dpr, 800, 'Performance mode must scale backing width to 0.5x (1600 * 0.5 = 800)');
+    assert.equal(lastR.h * lastR.dpr, 160, 'Performance mode must scale backing height to 0.5x (320 * 0.5 = 160)');
   } finally {
     ctl.unmount();
   }

@@ -2254,7 +2254,14 @@ test('Cache jank root-cause guards: persisted custom styleTag 0ms hit, collapsed
     const scrollHook = scrollListeners.find((x) => x.type === 'scroll' && x.opts?.capture === true && x.opts?.passive === true);
     assert.ok(scrollHook, 'Must bind capture+passive scroll listener for non-bubbling inner scroll container');
 
-    // Verify collapsed latest preload block does 0 subtree extractions on 15 subsequent scanImmediate() calls!
+    // Verify collapsed latest preload block does 0 subtree extractions on 15 subsequent scanImmediate() calls.
+    // A heavily loaded CI runner may hit the frame-time scan budget before reaching the latest block;
+    // wait for its deferred scan slice instead of assuming the initial synchronous slice completed.
+    assert.equal(
+      await waitUntil(() => latestSubtreeExtracts >= 1, 1500, 15),
+      true,
+      'Initial preload scan should extract collapsed block once'
+    );
     assert.equal(latestSubtreeExtracts, 1, 'Initial preload scan should extract collapsed block once');
     for (let i = 0; i < 15; i++) {
       api.scanImmediate();
