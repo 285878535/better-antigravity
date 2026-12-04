@@ -344,11 +344,11 @@ test('5. All 15 segmented rows across workspace(7), wallpaper-optics(3), ai(3), 
   }
   assert.equal(wpHost.querySelector('.dot-core'), null, 'wallpaper optics tab must render 0 .dot-core nodes');
 
-  // 3) AI: 3 segmented rows (when thoughtTranslate === 'ai')
+  // 3) AI: 4 segmented rows (when thoughtTranslate === 'ai': mode, trigger, view, stylePreset)
   const aiHost = doc.createElement('div');
   sandbox.__agPrismDockModules.ai.render(aiHost, makeCtx({ thoughtTranslate: 'ai' }));
   const aiSegs = aiHost.querySelectorAll('.dock-segment');
-  assert.equal(aiSegs.length, 3, 'ai tab must render 3 segmented controls when thoughtTranslate is ai');
+  assert.equal(aiSegs.length, 4, 'ai tab must render 4 segmented controls when thoughtTranslate is ai');
   for (const seg of aiSegs) {
     const row = seg.closest('.dock-row');
     assert.ok(row && row.classList.contains('is-stacked'), 'every ai segmented row must carry .is-stacked');
@@ -364,7 +364,7 @@ test('5. All 15 segmented rows across workspace(7), wallpaper-optics(3), ai(3), 
     assert.ok(row && row.classList.contains('is-stacked'), 'every system segmented row must carry .is-stacked');
   }
 
-  assert.equal(wsSegs.length + wpSegs.length + aiSegs.length + sysSegs.length, 15, 'total stacked segmented rows must equal 15');
+  assert.equal(wsSegs.length + wpSegs.length + aiSegs.length + sysSegs.length, 16, 'total stacked segmented rows must equal 16');
 
   // 5) Appearance: themeOverride clicks & reset prefer __agPrismToggleTheme and preserve 'auto'
   const appHost = doc.createElement('div');

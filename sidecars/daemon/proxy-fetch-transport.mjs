@@ -483,16 +483,18 @@ function dispatchNodeHttpRequest({ init, bodyBuf, maxBytes, formatErr, getExtraR
     const extras = () => (typeof getExtraResources === 'function' ? getExtraResources() : []);
     const destroyTransport = () => destroyResources([activeIncomingRes, activeReq, ...extras()]);
     const destroyAll = (err = null) => {
-      if (activeBodyStream && activeBodyStream !== activeIncomingRes && !activeBodyStream.destroyed) {
+      if (activeBodyStream && !activeBodyStream.destroyed) {
+        activeBodyStream.on?.('error', () => {});
         try { activeBodyStream.destroy(err || undefined); } catch {}
       }
       destroyResources([decompressorRef, activeIncomingRes, activeReq, ...extras()]);
     };
     const cleanupAbort = () => { if (abortAttached && signal?.removeEventListener) { abortAttached = false; try { signal.removeEventListener('abort', onAbort); } catch {} } };
     const failBeforeResponse = (err) => { if (!settled) { settled = true; cleanupAbort(); destroyAll(); reject(safeFormat(err)); } };
-    const onAbort = () => { const err = new Error('Request aborted'); if (!settled) failBeforeResponse(err); else { cleanupAbort(); destroyAll(err); } };
+    const makeAbortErr = () => (signal?.reason?.name === 'TimeoutError' ? signal.reason : new Error('Request aborted'));
+    const onAbort = () => { const err = makeAbortErr(); if (!settled) failBeforeResponse(err); else { cleanupAbort(); destroyAll(err); } };
     if (signal) {
-      if (signal.aborted) return failBeforeResponse(new Error('Request aborted'));
+      if (signal.aborted) return failBeforeResponse(makeAbortErr());
       if (signal.addEventListener) { signal.addEventListener('abort', onAbort, { once: true }); abortAttached = true; }
     }
     const onResponse = (incomingRes) => {

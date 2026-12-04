@@ -5008,3 +5008,68 @@ test('2.38.0 Customize Sidebar i18n parity & dom-bus filter skips non-button edi
     inst.destroy();
   }
 });
+
+test('#1801 P1-1: host-i18n skips sync addedNode.querySelector on conversation prose & bulk mounts while still translating interactive controls on chunked flush', () => {
+  const env = createTestEnv(1000);
+  const convView = env.makeEl('div', { attrs: { 'data-testid': 'conversation-view' } });
+  const viewport = env.makeEl('div', { attrs: { 'data-testid': 'autoscroll-viewport' } });
+  convView.append(viewport);
+  env.doc.body.append(convView);
+
+  const inst = runtime.mountHostI18n({
+    root: env.win,
+    doc: env.doc,
+    dict: { exact: { Settings: '设置', Cancel: '取消', 'Worked for 12s': '已处理 12s' }, patterns: [] },
+    mode: 'on',
+    nowFn: env.nowFn,
+    rafFn: env.rafFn,
+    cancelRafFn: env.cancelRafFn,
+    setTimeoutFn: env.setTimeoutFn,
+    clearTimeoutFn: env.clearTimeoutFn,
+  });
+
+  try {
+    env.flushRafOnly();
+    let syncQsCalls = 0;
+    let syncQsaCalls = 0;
+
+    // 1) Mount 20 nested prose <p> nodes directly into conversation viewport (each has child <strong> so isOnlyIgnoredElemChildren is false)
+    const proseBatch = [];
+    for (let i = 0; i < 20; i++) {
+      const p = env.makeEl('p');
+      const strong = env.makeEl('strong', { text: 'Settings' });
+      p.append(strong);
+      p.querySelector = () => { syncQsCalls += 1; return null; };
+      p.querySelectorAll = () => { syncQsaCalls += 1; return []; };
+      viewport.append(p);
+      proseBatch.push(p);
+    }
+    env.flushObservers();
+    assert.equal(syncQsCalls, 0, 'Prose mounts inside conversation must perform 0 synchronous addedNode.querySelector calls');
+    assert.equal(syncQsaCalls, 0, 'Prose mounts inside conversation must perform 0 synchronous addedNode.querySelectorAll calls');
+    assert.equal(env.timers.size, 0, 'Pure prose mounts without interactive descendants must schedule 0 flush rAFs');
+    assert.equal(proseBatch[0].textContent, 'Settings', 'Conversation prose text must stay untouched');
+
+    // 2) Mount a bulk conversation container (turn-cards-container) with interactive button + prose -> 0 sync querySelector in MO callback, translates cleanly on chunked rAF flush
+    const bulkWrap = env.makeEl('div', { attrs: { 'data-testid': 'turn-cards-container' } });
+    const bulkBtn = env.makeEl('button', { text: 'Cancel' });
+    const bulkProse = env.makeEl('p', { text: 'Settings' });
+    bulkWrap.append(bulkBtn, bulkProse);
+    let bulkSyncQs = 0;
+    let bulkSyncQsa = 0;
+    const origQsa = bulkWrap.querySelectorAll.bind(bulkWrap);
+    bulkWrap.querySelector = () => { bulkSyncQs += 1; return null; };
+    bulkWrap.querySelectorAll = (sel) => { bulkSyncQsa += 1; return origQsa(sel); };
+    viewport.append(bulkWrap);
+    env.flushObservers();
+    assert.equal(bulkSyncQs, 0, 'Bulk conversation container mount must perform 0 sync querySelector in MO callback');
+    assert.equal(bulkSyncQsa, 0, 'Bulk conversation container mount must defer querySelectorAll out of MO callback');
+
+    // Chunked flush translates the interactive button while keeping prose protected
+    env.flushRafOnly();
+    assert.equal(bulkBtn.textContent, '取消', 'Interactive button inside bulk conversation mount must still translate on chunked flush');
+    assert.equal(bulkProse.textContent, 'Settings', 'Prose inside bulk conversation mount must stay protected');
+  } finally {
+    inst.destroy();
+  }
+});

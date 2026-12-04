@@ -803,7 +803,7 @@ trackedWaitPanels.delete(panel);
     if (isRate || /quota/i.test(msg)) return 'ratelimit';
     if (/allowInsecureHttp|plain(?:text)?\s*http|insecure[-_ ]?http/i.test(msg)) return 'insecure_http';
     if (/401|403|api.?key|unauthorized|forbidden|invalid.?key/i.test(msg)) return 'auth';
-    if (/timed?\s*out|timeout/i.test(msg)) return 'timeout';
+    if (/timed?\s*out|timeout|operation was aborted/i.test(msg)) return 'timeout';
     if (/offline|disconnected/i.test(msg)) return 'offline';
     if (/proxy|socks|connect|econnrefused|enotfound|econnreset|etimedout|tunnel|network|fetch failed|socket/i.test(msg)) return 'proxy';
     return 'generic';

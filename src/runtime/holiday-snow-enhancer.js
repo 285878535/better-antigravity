@@ -19,7 +19,7 @@
       if (!isSnowRafCallback(cb, cc)) return rF(cb);
       const k = ++sq, s = { c: cb, h: +!!susp() };
       sl.set(k, s);
-      if (!s.h) s.t = (W.setTimeout || setTimeout)(() => { if (sl.has(k)) susp() ? (s.h = 1) : run(k, s); }, 30);
+      if (!s.h) s.t = (W.setTimeout || setTimeout)(() => { if (sl.has(k)) susp() ? (s.h = 1) : run(k, s); }, 34);
       return k;
     }
     function wC(k) {

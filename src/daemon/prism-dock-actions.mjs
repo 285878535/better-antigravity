@@ -153,6 +153,122 @@ function resolveServices(ctx) {
   return ctx?.channelServices || ctx?.rpc?.channelOrchestrator?.services || null;
 }
 
+async function resolveThoughtSvc(env) {
+  if (env.ctx?.thoughtService) return env.ctx.thoughtService;
+  const services = resolveServices(env.ctx);
+  if (typeof services?.ensureThoughtService === 'function') {
+    const svc = await services.ensureThoughtService().catch(() => null);
+    if (svc) return svc;
+  }
+  return null;
+}
+
+async function resolveSuggesterSvc(env) {
+  if (env.ctx?.suggesterService) return env.ctx.suggesterService;
+  const services = resolveServices(env.ctx);
+  if (typeof services?.ensureSuggesterService === 'function') {
+    const svc = await services.ensureSuggesterService().catch(() => null);
+    if (svc) return svc;
+  }
+  return null;
+}
+
+function pickThoughtPrefs(sanitized) {
+  const src = isObject(sanitized) ? sanitized : {};
+  const rawStyle = typeof src.stylePreset === 'string' ? src.stylePreset.trim() : '';
+  const stylePreset = rawStyle === 'concise' || rawStyle === 'custom' ? rawStyle : 'technical';
+  return {
+    translateToolSummaries: Boolean(src.translateToolSummaries),
+    translateTitles: Boolean(src.translateTitles),
+    stylePreset,
+    customPrompt: typeof src.customPrompt === 'string' ? src.customPrompt : '',
+    viewMode: src.viewMode === 'bilingual' ? 'bilingual' : 'immersive',
+  };
+}
+
+async function handleThoughtAndSuggesterMaintenance(action, payload, env) {
+  if (action.startsWith('thought-')) {
+    const svc = await resolveThoughtSvc(env);
+    if (!svc) return { ok: false, code: 'bridge_offline', error: 'Thought translator service is unavailable' };
+    if (action === 'thought-prefs-get') {
+      const cfg = typeof svc.getSanitizedConfig === 'function' ? svc.getSanitizedConfig() : {};
+      return { ok: true, ...pickThoughtPrefs(cfg) };
+    }
+    if (action === 'thought-prefs-save') {
+      const patch = {};
+      if (typeof payload.translateToolSummaries === 'boolean') patch.translateToolSummaries = payload.translateToolSummaries;
+      if (typeof payload.translateTitles === 'boolean') patch.translateTitles = payload.translateTitles;
+      if (typeof payload.stylePreset === 'string' && ['technical', 'concise', 'custom'].includes(payload.stylePreset.trim())) {
+        patch.stylePreset = payload.stylePreset.trim();
+      }
+      if (typeof payload.customPrompt === 'string') patch.customPrompt = payload.customPrompt.slice(0, 2000);
+      if (payload.viewMode === 'immersive' || payload.viewMode === 'bilingual') patch.viewMode = payload.viewMode;
+      const saved = typeof svc.saveConfig === 'function' ? svc.saveConfig(patch) : null;
+      if (!saved || saved.ok === false) {
+        return { ok: false, code: saved?.code || 'config_write_failed', error: saved?.error || 'Failed to save thought preferences' };
+      }
+      try { resolveServices(env.ctx)?.reloadLlmConfig?.(); } catch {}
+      return { ok: true, ...pickThoughtPrefs(saved) };
+    }
+    if (action === 'thought-cache-stats') {
+      if (typeof svc._ensureCacheLoadedAsync === 'function') await svc._ensureCacheLoadedAsync().catch(() => {});
+      const st = typeof svc.getCacheStats === 'function' ? svc.getCacheStats() : { entries: 0, diskBytes: 0, maxEntries: 0 };
+      const entries = Number(st?.entries ?? st?.count) || 0;
+      return { ok: true, entries, count: entries, maxEntries: Number(st?.maxEntries) || 0, diskBytes: Number(st?.diskBytes) || 0 };
+    }
+    if (action === 'thought-clear-cache') {
+      const cleared = typeof svc.clearCache === 'function' ? svc.clearCache() : { ok: true, cleared: 0 };
+      return { ok: cleared?.ok !== false, cleared: Number(cleared?.cleared) || 0, entries: 0, count: 0, diskBytes: 0 };
+    }
+    if (action === 'thought-diagnose') {
+      if (typeof svc.diagnose !== 'function') return { ok: false, code: 'bridge_offline', error: 'Diagnostics unavailable' };
+      const mode = typeof payload.mode === 'string' && payload.mode.trim()
+        ? payload.mode.trim()
+        : String(env.readConfig()?.thoughtTranslate || 'off');
+      const diag = await svc.diagnose({ mode, timeoutMs: 8000 });
+      return isObject(diag) ? { ok: diag.ok !== false, ...diag } : { ok: false, code: 'diagnose_failed' };
+    }
+  }
+  if (action.startsWith('suggester-')) {
+    const svc = await resolveSuggesterSvc(env);
+    if (!svc) return { ok: false, code: 'bridge_offline', error: 'Prompt suggester service is unavailable' };
+    const readStats = async () => {
+      if (typeof svc.getPublicState === 'function') {
+        const st = await svc.getPublicState();
+        return { ttlMinutes: Number(st?.config?.ttlMinutes) || 15, cacheCount: Number(st?.cacheCount) || 0 };
+      }
+      const cfg = typeof svc.loadConfig === 'function' ? svc.loadConfig() : {};
+      return { ttlMinutes: Number(cfg?.ttlMinutes) || 15, cacheCount: Number(svc._memCache?.size) || 0 };
+    };
+    if (action === 'suggester-prefs-get') {
+      const st = await readStats();
+      return { ok: true, ...st };
+    }
+    if (action === 'suggester-prefs-save') {
+      const rawTtl = Number(payload.ttlMinutes);
+      if (!Number.isFinite(rawTtl)) return { ok: false, code: 'invalid_config', error: 'Invalid ttlMinutes' };
+      const ttlMinutes = Math.max(1, Math.min(120, Math.round(rawTtl)));
+      if (typeof svc.saveConfig === 'function') svc.saveConfig({ ttlMinutes });
+      else if (typeof svc.handleAction === 'function') await svc.handleAction('save-config', { ttlMinutes });
+      const st = await readStats();
+      return { ok: true, ttlMinutes: st.ttlMinutes, cacheCount: st.cacheCount };
+    }
+    if (action === 'suggester-cache-stats') {
+      const st = await readStats();
+      return { ok: true, count: st.cacheCount, cacheCount: st.cacheCount, ttlMinutes: st.ttlMinutes };
+    }
+    if (action === 'suggester-clear-cache') {
+      const res = typeof svc.clearCache === 'function'
+        ? svc.clearCache()
+        : typeof svc.handleAction === 'function'
+          ? await svc.handleAction('clear-cache', {})
+          : { ok: true, cleared: 0 };
+      return { ok: res?.ok !== false, cleared: Number(res?.cleared) || 0, count: 0, cacheCount: 0 };
+    }
+  }
+  return undefined;
+}
+
 function resolveLogger(ctx) {
   if (typeof ctx?.logger?.log === 'function') return (m) => ctx.logger.log(m);
   if (typeof ctx?.rpc?.channelOrchestrator?._log === 'function') return (m) => ctx.rpc.channelOrchestrator._log(m);
@@ -380,6 +496,8 @@ async function llmAction(action, payload, env) {
 export async function handleDockActions(action, payload, env) {
   const { baseDir, configDir, ctx } = env;
   if (action.startsWith('llm-')) return llmAction(action, payload, env);
+  const maintResult = await handleThoughtAndSuggesterMaintenance(action, payload, env);
+  if (maintResult !== undefined) return maintResult;
   const resetHooks = {
     writeConfig,
     syncFeaturesAndAiAfterConfigWrite,

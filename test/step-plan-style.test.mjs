@@ -50,7 +50,7 @@ test('step-plan checklist card and home-panel align with Obsidian Prism floating
   assert.ok(baseSection.includes('[data-ag-overview-running="1"]::after,& [data-ag-sp-running="1"]::after,') && baseSection.includes('animation-play-state:paused !important;'), 'win-blur/pp-open must pause running ambient breathing');
   assert.match(baseSection, /html\[data-ag-cs-style\]:not\(#_\) :is\(\.no-transitions,\.no-transitions :is\([a-z0-9,]+\)\)\{transition:none\s*!important;animation:none\s*!important;?\}/, 'must preserve v2.35.1 .no-transitions session-switch freeze with zero universal *');
   assert.match(baseSection, /& \[data-lexical-editor="true"\]\{min-height:40px\s*!important;font-size:14px\s*!important;line-height:22px\s*!important;transition:none\s*!important;?\}/, 'must disable lexical editor 100ms collapse transition');
-  assert.ok(baseSection.includes(':not([data-testid*="home-wallpaper"]):not([class*="home-wallpaper"])'), 'must yield to v2.35.1 native home-wallpaper layer');
+  assert.ok(baseSection.includes(':not([data-testid*="home-wallpaper"]):not(.home-wallpaper):not(.plugin-theme-home-wallpaper)'), 'must yield to v2.35.1 native home-wallpaper layer with 0 [class*=]');
 
   // State transition keyframe, reduced-motion (--_sa:none), and Windows High Contrast fallback
   const kfLine = css.split('\n').find((l) => l.includes('@keyframes ag-sp-in{')) || '';
@@ -1446,4 +1446,39 @@ test('Round 3 polish (#1753/#1755): Overview close+reopen restores subagent ambi
     if (prevDoc === undefined) delete globalThis.document;
     else globalThis.document = prevDoc;
   }
+});
+
+test('#1790 overview-panel floating geometry guard: zero position:relative clobber on overview/drawer/toast, compact auto-height + max-height clearance, static .agy-overlay containment, and frosted-glass preservation', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  const vaSrc = fs.readFileSync(path.join(ROOT, 'src', 'runtime', 'visual-accents.js'), 'utf8');
+  const cssFlatten = require('../src/compiler/css-flatten.cjs');
+  const cssPack = require('../src/compiler/css-pack.cjs');
+  const flat = cssPack.minifyCss(cssFlatten.flattenNestedCss(cssPack.minifyCss(css)));
+
+  // 1) Parse flattened top-level rules and verify NO rule matching overview-shell / animate-overview-panel / aux-drawer-popup / agy-toast / toast-root forces position:relative
+  const offending = [];
+  for (const m of flat.matchAll(/([^{}@]+)\{([^{}]+)\}/g)) {
+    const sel = m[1];
+    const body = m[2];
+    if (/(?:^|;)\s*position\s*:\s*relative\b/.test(body)) {
+      if (/(?:data-ag-cs-overview-shell|animate-overview-panel|aux-drawer-popup|agy-toast|toast-root)/.test(sel) && !/::(?:before|after)/.test(sel)) {
+        offending.push(`${sel}{${body}}`);
+      }
+    }
+  }
+  assert.deepEqual(offending, [], `Overview/drawer/toast must NEVER be forced to position:relative (breaks native absolute floating & stretches/squishes layout): ${offending.join(' | ')}`);
+
+  // 2) Static Base UI popups (.agy-overlay without .absolute/.fixed) still get position:relative for ::before frosted glass & prism rim
+  assert.ok(
+    css.includes('& .agy-overlay:not([data-hover-card-popup]):not(.absolute):not(.fixed){position:relative}'),
+    'Static Base UI popups (.agy-overlay without .absolute/.fixed) must retain position:relative for ::before frosted glass'
+  );
+
+  // 3) Overview shell enforces compact auto-height, align-self:flex-start, and max-height clearance above bottom-right pill
+  const ovShellLine = css.split('\n').find((l) => l.includes('& [data-ag-cs-overview-shell="1"]{')) || '';
+  assert.ok(ovShellLine.includes('height:auto!important;bottom:auto!important;align-self:flex-start!important;max-height:calc(100% - 54px)!important;'), 'overview-shell must lock auto-height, align-self:flex-start, and bottom clearance max-height');
+
+  // 4) .agy-sheet .rounded-xl.bg-card must exclude overview shell in both style.css and visual-accents.js so frosted-glass ::before is not painted over
+  assert.ok(css.includes('.agy-sheet .rounded-xl.bg-card:not([data-ag-cs-overview-shell="1"]):not(.animate-overview-panel)'), 'style.css .rounded-xl.bg-card must exclude overview shell');
+  assert.ok(vaSrc.includes('.agy-sheet .rounded-xl.bg-card:not([data-ag-cs-overview-shell="1"]):not(.animate-overview-panel)'), 'visual-accents.js .rounded-xl.bg-card must exclude overview shell');
 });

@@ -362,10 +362,17 @@ function chatSamplingParams(model, temperature, tokenLimit) {
   return tokenLimit === undefined ? { temperature } : { temperature, max_tokens: tokenLimit };
 }
 
+const ALWAYS_THINKING_ERR_RE =
+  /(?:始终思考|不支持关闭思考|cannot\s+disable\s+thinking|always[\s-]?think|reasoning_effort|\blow\b[\s\S]{0,24}\b(?:high|medium|max)\b)/i;
+const LOW_REASONING_EFFORT_PARAMS = Object.freeze({ reasoning_effort: 'low' });
+
 export function buildNoThinkingParams(model, baseUrl = '') {
   const m = String(model || '').trim().toLowerCase();
   if (!m) return null;
   const isOllamaPort = /:11434(?:\/|$)/.test(String(baseUrl || ''));
+  if (/(?:^|[/:])glm-5(?:\.\d+)?(?:[-_.]|$)/i.test(m)) {
+    return { reasoning_effort: 'low' };
+  }
   if (/qwen3|qwq|qwen/i.test(m)) {
     const params = {
       enable_thinking: false,
@@ -976,8 +983,9 @@ export class ThoughtTranslatorService {
     this._cacheEpoch = 0;
     this._config = null;
     this._lastActiveSig = null;
-    // 缓存已确认拒绝 noThink 参数（400/422）的 `${baseUrl}|${model}` 组合
+    // 缓存已确认拒绝 noThink 参数（400/422）或改用 low reasoning_effort 的 `${baseUrl}|${model}` 组合
     this._noThinkRejectedKeys = new Set();
+    this._thinkingParamOverrides = new Map();
     this._machineTransport = typeof opts.machineTransport === 'function' ? opts.machineTransport : null;
     this._mtClient = new MachineTranslateClient({
       getProxyMode: (overrideOpts) => {
@@ -1823,25 +1831,57 @@ export class ThoughtTranslatorService {
     return s;
   }
 
+  async _sendWithThinkingFallback(noThinkKey, defaultExtra, sendFn, useRejectedCache = true) {
+    const hasOverride = Boolean(noThinkKey && this._thinkingParamOverrides?.has(noThinkKey));
+    const rejected = Boolean(useRejectedCache && noThinkKey && this._noThinkRejectedKeys?.has(noThinkKey));
+    const initialExtra = hasOverride ? this._thinkingParamOverrides.get(noThinkKey) : rejected ? null : defaultExtra;
+    let res = await sendFn(initialExtra);
+    if (!res.ok && initialExtra && (res.status === 400 || res.status === 422)) {
+      const errSnippet = await this._readResponseTextBounded(res, 1024).catch(() => '');
+      const needsLowEffort =
+        initialExtra.reasoning_effort !== 'low' && ALWAYS_THINKING_ERR_RE.test(errSnippet);
+      if (needsLowEffort) {
+        res = await sendFn(LOW_REASONING_EFFORT_PARAMS);
+        if (res.ok && noThinkKey && this._thinkingParamOverrides) {
+          if (this._thinkingParamOverrides.size >= 64) this._thinkingParamOverrides.clear();
+          this._thinkingParamOverrides.set(noThinkKey, LOW_REASONING_EFFORT_PARAMS);
+          this._noThinkRejectedKeys?.delete(noThinkKey);
+          return res;
+        }
+        if (!res.ok && (res.status === 400 || res.status === 422)) {
+          try { await res.body?.cancel?.(); } catch {}
+          res = await sendFn(null);
+        }
+      } else {
+        res = await sendFn(null);
+      }
+      if (res.ok && useRejectedCache && noThinkKey && this._noThinkRejectedKeys) {
+        if (this._noThinkRejectedKeys.size >= 64) this._noThinkRejectedKeys.clear();
+        this._noThinkRejectedKeys.add(noThinkKey);
+        this._thinkingParamOverrides?.delete(noThinkKey);
+      }
+    }
+    return res;
+  }
+
   async requestChatCompletion({ baseUrl, apiKey = '', protocol = 'openai-compat', model, messages = [], temperature = 0.2, maxTokens, signal = null, timeoutMs = 15000, extraBody = null, proxyOverride = null, allowInsecureHttp = undefined, maxResponseBytes = 4 * 1024 * 1024 } = {}) {
     const proto = normalizeAiProtocol(protocol, baseUrl);
     const useExtra = proto === 'openai-compat' && Boolean(extraBody);
     const reqOpts = allowInsecureHttp !== undefined ? { allowInsecureHttp: Boolean(allowInsecureHttp) } : null;
     let activeAbort = null;
     const clearAbort = () => { if (activeAbort) { activeAbort.cleanup(); activeAbort = null; } };
-    const send = (incExtra) => {
+    const send = (eb) => {
       clearAbort();
-      const req = this._buildChatRequest({ baseUrl, apiKey, protocol: proto, model, messages, temperature, maxTokens, stream: false, extraBody: incExtra ? extraBody : null });
+      const req = this._buildChatRequest({ baseUrl, apiKey, protocol: proto, model, messages, temperature, maxTokens, stream: false, extraBody: eb || null });
       let effSignal = signal;
       if (timeoutMs > 0) { activeAbort = composeAbortSignal(timeoutMs, signal); effSignal = activeAbort.signal; }
       return this._request(req.url, { method: 'POST', headers: req.headers, redirect: 'error', body: JSON.stringify(req.body), signal: effSignal }, proxyOverride, reqOpts);
     };
     try {
-      let res = await send(useExtra);
-      if (!res.ok && useExtra && (res.status === 400 || res.status === 422)) {
-        try { await res.body?.cancel?.(); } catch {}
-        res = await send(false);
-      }
+      const noThinkKey = useExtra ? `${baseUrl}|${model}` : '';
+      const res = useExtra
+        ? await this._sendWithThinkingFallback(noThinkKey, extraBody, send, false)
+        : await send(null);
       const text = await this._readResponseTextBounded(res, maxResponseBytes);
       if (!res.ok) return { ok: false, status: res.status, error: `HTTP ${res.status}: ${redactSecrets(text.slice(0, 240), apiKey)}` };
       let data;
@@ -2642,7 +2682,7 @@ export class ThoughtTranslatorService {
         activeAbort = null;
       }
     };
-    const sendCompletion = (includeDisableThinking) => {
+    const sendCompletion = (extraBody) => {
       cleanupActiveAbort();
       const req = this._buildChatRequest({
         baseUrl,
@@ -2651,7 +2691,7 @@ export class ThoughtTranslatorService {
         model,
         temperature: 0.32,
         stream: true,
-        extraBody: includeDisableThinking && noThinkParams ? noThinkParams : null,
+        extraBody: extraBody || null,
         messages: [
           { role: 'system', content: sysPrompt },
           { role: 'user', content: userContent },
@@ -2668,17 +2708,10 @@ export class ThoughtTranslatorService {
     };
 
     const noThinkKey = noThinkParams ? `${baseUrl}|${model}` : '';
-    const shouldTryNoThink = Boolean(noThinkParams && !this._noThinkRejectedKeys?.has(noThinkKey));
     try {
-      let res = await sendCompletion(shouldTryNoThink);
-      if (!res.ok && shouldTryNoThink && (res.status === 400 || res.status === 422)) {
-        try { await res.body?.cancel?.(); } catch {}
-        res = await sendCompletion(false);
-        if (res.ok && this._noThinkRejectedKeys) {
-          if (this._noThinkRejectedKeys.size >= 64) this._noThinkRejectedKeys.clear();
-          this._noThinkRejectedKeys.add(noThinkKey);
-        }
-      }
+      const res = noThinkParams
+        ? await this._sendWithThinkingFallback(noThinkKey, noThinkParams, sendCompletion)
+        : await sendCompletion(null);
 
       if (!res.ok) {
         const errBody = await this._readResponseTextBounded(res, 4 * 1024 * 1024).catch(() => '');
@@ -2711,6 +2744,7 @@ export class ThoughtTranslatorService {
         return { stop: r.done, error: null };
       };
 
+      const streamSig = activeAbort?.signal || abortSignal;
       if (typeof res.body.getReader === 'function') {
         const reader = res.body.getReader();
         const onStreamAbort = () => {
@@ -2718,9 +2752,9 @@ export class ThoughtTranslatorService {
             void reader.cancel().catch(() => {});
           } catch {}
         };
-        if (abortSignal && typeof abortSignal.addEventListener === 'function') {
-          if (abortSignal.aborted) onStreamAbort();
-          else abortSignal.addEventListener('abort', onStreamAbort, { once: true });
+        if (streamSig && typeof streamSig.addEventListener === 'function') {
+          if (streamSig.aborted) onStreamAbort();
+          else streamSig.addEventListener('abort', onStreamAbort, { once: true });
         }
         try {
           while (true) {
@@ -2730,9 +2764,18 @@ export class ThoughtTranslatorService {
               } catch {}
               throw new Error('Translation aborted');
             }
+            if (activeAbort?.signal?.aborted) {
+              try {
+                await reader.cancel();
+              } catch {}
+              throw activeAbort.signal.reason || new Error('The operation was aborted due to timeout');
+            }
             const { done, value } = await reader.read();
             if (done) {
               if (abortSignal?.aborted) throw new Error('Translation aborted');
+              if (activeAbort?.signal?.aborted) {
+                throw activeAbort.signal.reason || new Error('The operation was aborted due to timeout');
+              }
               const flushRes = processChunkSync(null, true);
               if (flushRes.error) throw flushRes.error;
               break;
@@ -2746,10 +2789,15 @@ export class ThoughtTranslatorService {
               break;
             }
           }
+        } catch (readErr) {
+          if (!abortSignal?.aborted && activeAbort?.signal?.aborted && activeAbort.signal.reason?.name === 'TimeoutError') {
+            throw activeAbort.signal.reason;
+          }
+          throw readErr;
         } finally {
-          if (abortSignal && typeof abortSignal.removeEventListener === 'function') {
+          if (streamSig && typeof streamSig.removeEventListener === 'function') {
             try {
-              abortSignal.removeEventListener('abort', onStreamAbort);
+              streamSig.removeEventListener('abort', onStreamAbort);
             } catch {}
           }
           try {

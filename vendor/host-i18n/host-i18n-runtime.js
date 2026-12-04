@@ -173,6 +173,35 @@ ch = nextElemSib(ch);
 }
 return true;
 }
+function _hasConvInteractiveDesc(el, maxVisit) {
+var first = firstElemChild(el);
+if (!first) return 0;
+var stack = [first];
+var visited = 0;
+while (stack.length > 0) {
+var cur = stack.pop();
+while (cur) {
+if (++visited > maxVisit) return 2;
+var tg = tagOf(cur);
+if (
+tg === 'BUTTON' ||
+tg === 'INPUT' ||
+tg === 'TEXTAREA' ||
+getAttr(cur, 'role') === 'button' ||
+hasAttr(cur, 'data-step-rows') ||
+hasAttr(cur, 'data-step-index')
+) {
+return 1;
+}
+var child = firstElemChild(cur);
+if (child) stack.push(child);
+cur = nextElemSib(cur);
+}
+}
+return 0;
+}
+var CONV_BULK_TESTIDS = toLookupMap(['conversation-view', 'autoscroll-viewport', 'turn-cards-container']);
+var STREAM_PROSE_TAGS = toLookupMap(['P', 'PRE', 'CODE', 'BLOCKQUOTE', 'STRONG', 'EM', 'B', 'I', 'S', 'DEL', 'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TD', 'TH']);
 function isChatProseSelf(el, preTokens, preTid) {
 if (!el || el.nodeType !== 1) return false;
 var tid = preTid !== undefined ? preTid : getAttr(el, 'data-testid');
@@ -1564,9 +1593,9 @@ if (mapRec) attrCount += mapRec.count;
 });
 return textCount + attrCount;
 }
-var busDomUnsub = null, _onDomMut = null, _scObs = [], _scEls = new WeakSet();
+var busDomUnsub = null, _onDomMut = null, _scObs = [], _scEls = new WeakSet(), _pendingScAttach = new WeakSet();
 var _SC_SEL = '[data-testid="worked-for-collapsible"],[data-testid="step-plan-chip"],[data-testid="thinking-collapsible-trigger"],[data-testid="tool-group-collapsible"],[data-testid="pane-titlebar-toolbar"],[data-testid="title-menu-bar"],[data-testid="status-loading-spinner"]';
-function _clrScChar() { while (_scObs.length) { try { _scObs.pop().disconnect(); } catch (e) {} } _scEls = new WeakSet(); }
+function _clrScChar() { while (_scObs.length) { try { _scObs.pop().disconnect(); } catch (e) {} } _scEls = new WeakSet(); _pendingScAttach = new WeakSet(); }
 function _attachScChar(root) {
 if (!root || !_onDomMut || state.destroyed || !state.active || state.mode === 'off' || _scObs.length >= 48) return;
 var MO = customMutationObserver || (win && win.MutationObserver) || (typeof MutationObserver !== 'undefined' ? MutationObserver : null);
@@ -1577,7 +1606,7 @@ _scEls.add(el);
 try { var m = new MO(_onDomMut); m.observe(el, { childList: true, characterData: true, subtree: true }); _scObs.push(m); } catch (e) {}
 };
 if (isFn(root.matches) && root.matches(_SC_SEL)) addOne(root);
-if (isFn(root.querySelectorAll)) { try { var ls = root.querySelectorAll(_SC_SEL); for (var i = 0; i < ls.length && _scObs.length < 48; i++) addOne(ls[i]); } catch (e) {} }
+if (hasElementChild(root) && !STREAM_PROSE_TAGS[tagOf(root)] && isFn(root.querySelectorAll)) { try { var ls = root.querySelectorAll(_SC_SEL); for (var i = 0; i < ls.length && _scObs.length < 48; i++) addOne(ls[i]); } catch (e) {} }
 }
 function getHostDomBus() { return (!customMutationObserver && win && (win.__agDomBus || win.__agPrismDomBus)) || null; }
 function _dObs(hard) { if (observer && (observing || hard)) { try { observer.disconnect(hard); } catch (e) {} observing = false; } if (hard) { _clrScChar(); lastFastPassAt = 0; lastFastPassCount = 0; sBC = new WeakMap(); } }
@@ -2271,6 +2300,10 @@ _enqn(batch[r]);
 break;
 }
 if (node.nodeType === 1) {
+if (_pendingScAttach.has(node)) {
+_pendingScAttach.delete(node);
+_attachScChar(node);
+}
 _trEl(node, visitedSet, null, budget);
 } else if (node.nodeType === 3) {
 _trTx(node, false);
@@ -2593,7 +2626,6 @@ if (scheduled) _sf();
 };
 var FAST_ATTRS = ['title', 'placeholder', 'aria-label', 'data-tooltip', 'aria-description'];
 var FAST_ATTR_SET = toLookupMap(FAST_ATTRS);
-var STREAM_PROSE_TAGS = toLookupMap(['P', 'PRE', 'CODE', 'BLOCKQUOTE', 'STRONG', 'EM', 'B', 'I', 'S', 'DEL', 'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TD', 'TH']);
 function _ifcsp(el, memo, forChild) {
 if (!el || el.nodeType !== 1) return false;
 if (memo.has(el)) return memo.get(el);
@@ -2718,7 +2750,7 @@ else _mwp = _hd = true;
 if (!inLayer2b) return;
 }
 if (mNow - sBCAt > 500) { sBC = new WeakMap(); sBCAt = mNow; }
-var _bbc = sBC, charMemo = new WeakMap(), childProseMemo = new WeakMap(), _ifn = [], sidebarNodes = [], _fc = [], realMut = false;
+var _bbc = sBC, charMemo = new WeakMap(), childProseMemo = new WeakMap(), _ifn = [], sidebarNodes = [], _fc = [], bulkDeferred = [], convAddedCount = 0, realMut = false;
 function _gcb(el) {
 var hit = _bbc.get(el);
 if (hit !== undefined) return hit;
@@ -2798,19 +2830,33 @@ if (!pausedNow && targetBound.state !== -1 && targetBound.state !== 3 && (!targe
 continue;
 }
 if (exemptElements.has(addedNode) || isChatProseSelf(addedNode) || _idi(addedNode) || isFocusGuard(addedNode)) continue;
-if (!pausedNow) _attachScChar(addedNode);
 if (_ihcp(addedNode)) {
 realMut = true;
 if (!pausedNow) _shcn(addedNode);
 continue;
 }
-if (
-targetBound.canDescendConv &&
-!_iicc(addedNode, true) &&
-(isOnlyIgnoredElemChildren(addedNode) || (STREAM_PROSE_TAGS[addedTag] && (!isFn(addedNode.querySelector) || !addedNode.querySelector('button,[role="button"],input,textarea,[data-step-rows],[data-step-index]'))))
-) {
+if (targetBound.canDescendConv) {
+convAddedCount++;
+if (!_iicc(addedNode, true)) {
+if (isOnlyIgnoredElemChildren(addedNode)) continue;
+if (STREAM_PROSE_TAGS[addedTag]) {
+var proseDesc = _hasConvInteractiveDesc(addedNode, 24);
+if (proseDesc === 0) continue;
+if (proseDesc === 2) {
+realMut = true;
+if (inLayer2b && _iedm(addedNode)) return;
+if (!pausedNow) { _pendingScAttach.add(addedNode); bulkDeferred.push(addedNode); }
 continue;
 }
+} else if (convAddedCount > 16 || CONV_BULK_TESTIDS[getAttr(addedNode, 'data-testid')] || getChildElementCount(addedNode) >= 16) {
+realMut = true;
+if (inLayer2b && _iedm(addedNode)) return;
+if (!pausedNow) { _pendingScAttach.add(addedNode); bulkDeferred.push(addedNode); }
+continue;
+}
+}
+}
+if (!pausedNow) _attachScChar(addedNode);
 if (!pausedNow && !targetBound.blocked && _iifm(addedNode, targetEl)) {
 realMut = true;
 if (inLayer2b && _iedm(addedNode)) return;
@@ -2883,6 +2929,11 @@ var fcNode = _fc[fci];
 if (!fastDoneSet || !fastDoneSet.has(fcNode)) _enqn(fcNode);
 }
 }
+if (!pausedNow && bulkDeferred.length > 0) {
+for (var bi = 0; bi < bulkDeferred.length; bi++) {
+_enqn(bulkDeferred[bi]);
+}
+}
 if (!pausedNow && (_ifn.length > 0 || sidebarNodes.length > 0)) {
 var immediateVisited = new WeakSet();
 _dObs();
@@ -2909,7 +2960,7 @@ if (exemptElements.has(t)) return false;
 if (!isEdEl(t) && (!isFn(t.closest) || !t.closest('[contenteditable="true"],[data-lexical-editor="true"]'))) return true;
 for (var a = m.addedNodes, k = 0; a && k < a.length; k++) {
 var n = a[k];
-if (n && n.nodeType === 1 && (tagOf(n) === 'BUTTON' || getAttr(n, 'role') === 'button' || (isFn(n.querySelector) && n.querySelector('button,[role="button"]')))) return true;
+if (n && n.nodeType === 1 && (tagOf(n) === 'BUTTON' || getAttr(n, 'role') === 'button' || (firstElemChild(n) && isFn(n.querySelector) && n.querySelector('button,[role="button"]')))) return true;
 }
 return false;
 };

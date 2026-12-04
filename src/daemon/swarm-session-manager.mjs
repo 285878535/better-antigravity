@@ -13,6 +13,7 @@ export class SwarmSessionManager {
     getManagedTimers = () => null,
     getChannelCacheOpts = () => null,
     scheduleBundleCacheFlush = () => {},
+    attachDebounceMs = 250,
   } = {}) {
     this._getCdp = getCdp;
     this._isRunning = isRunning;
@@ -23,11 +24,40 @@ export class SwarmSessionManager {
     this._getManagedTimers = getManagedTimers;
     this._getChannelCacheOpts = getChannelCacheOpts;
     this._scheduleBundleCacheFlush = scheduleBundleCacheFlush;
+    this._attachDebounceMs =
+      typeof attachDebounceMs === 'number' && Number.isFinite(attachDebounceMs) && attachDebounceMs >= 0
+        ? attachDebounceMs
+        : 250;
 
     this.swarmSessions = new Map();
     this._swarmAttaching = new Set();
+    this._pendingAttachTimers = new Map();
     this.swarmI18nExpr = '';
     this.swarmI18nCodeHash = '';
+  }
+
+  _cancelPendingAttach(targetId) {
+    if (!targetId) return false;
+    const pending = this._pendingAttachTimers.get(targetId);
+    if (!pending) return false;
+    this._pendingAttachTimers.delete(targetId);
+    if (pending.timer) {
+      clearTimeout(pending.timer);
+      this._getManagedTimers()?.delete(pending.timer);
+      pending.timer = null;
+    }
+    const resolvers = pending.resolvers || [];
+    pending.resolvers = [];
+    for (const resolve of resolvers) {
+      try { resolve(false); } catch {}
+    }
+    return true;
+  }
+
+  _cancelAllPendingAttaches() {
+    for (const tid of [...this._pendingAttachTimers.keys()]) {
+      this._cancelPendingAttach(tid);
+    }
   }
 
   resetCompiledCache() {
@@ -101,6 +131,7 @@ export class SwarmSessionManager {
 
   cleanupSwarmSessionLocal(targetId) {
     if (!targetId) return;
+    this._cancelPendingAttach(targetId);
     this._swarmAttaching.delete(targetId);
     const entry = this.swarmSessions.get(targetId);
     if (!entry) return;
@@ -121,6 +152,7 @@ export class SwarmSessionManager {
   }
 
   cleanupAllSwarmSessionsLocal() {
+    this._cancelAllPendingAttaches();
     for (const tid of [...this.swarmSessions.keys()]) {
       this.cleanupSwarmSessionLocal(tid);
     }
@@ -140,6 +172,7 @@ export class SwarmSessionManager {
 
   async detachSwarmSession(targetId, cleanDom = true) {
     if (!targetId) return;
+    this._cancelPendingAttach(targetId);
     this._swarmAttaching.delete(targetId);
     const entry = this.swarmSessions.get(targetId);
     if (!entry) return;
@@ -179,6 +212,7 @@ export class SwarmSessionManager {
   }
 
   async detachAllSwarmSessions(cleanDom = false) {
+    this._cancelAllPendingAttaches();
     const ids = [...this.swarmSessions.keys()];
     this._swarmAttaching.clear();
     if (ids.length === 0) return;
@@ -237,6 +271,7 @@ export class SwarmSessionManager {
     if (!bSession || bSession.closed || !this._isRunning()) return null;
     const targetId = String(info?.targetId || info?.id || '').trim();
     if (!targetId || !this.isSwarmTargetInfo(info)) return null;
+    this._cancelPendingAttach(targetId);
 
     const cdp = this._getCdp();
     const cfg = cfgOverride || (typeof cdp?.readConfig === 'function' ? cdp.readConfig() : null);
@@ -380,6 +415,7 @@ export class SwarmSessionManager {
     const tid = String(info.targetId || info.id || '').trim();
     if (!tid) return;
     if (!this.isSwarmTargetInfo(info)) {
+      this._cancelPendingAttach(tid);
       if (this.swarmSessions.has(tid)) {
         await this.detachSwarmSession(tid, true);
       }
@@ -388,12 +424,61 @@ export class SwarmSessionManager {
     const cdp = this._getCdp();
     const cfg = typeof cdp?.readConfig === 'function' ? cdp.readConfig() : null;
     if (!this.isSwarmI18nEnabled(cfg)) {
+      this._cancelPendingAttach(tid);
       if (this.swarmSessions.has(tid)) {
         await this.detachSwarmSession(tid, true);
       }
       return;
     }
-    await this.attachSwarmTarget(info, cfg);
+    if (this._attachDebounceMs <= 0 || this.swarmSessions.has(tid)) {
+      await this.attachSwarmTarget(info, cfg);
+      return;
+    }
+    return new Promise((resolve) => {
+      let pending = this._pendingAttachTimers.get(tid);
+      if (pending) {
+        if (pending.timer) {
+          clearTimeout(pending.timer);
+          this._getManagedTimers()?.delete(pending.timer);
+          pending.timer = null;
+        }
+        pending.info = info;
+        pending.cfg = cfg;
+        pending.resolvers.push(resolve);
+      } else {
+        pending = { timer: null, info, cfg, resolvers: [resolve] };
+        this._pendingAttachTimers.set(tid, pending);
+      }
+      const timer = setTimeout(() => {
+        if (this._pendingAttachTimers.get(tid) !== pending) return;
+        this._pendingAttachTimers.delete(tid);
+        this._getManagedTimers()?.delete(timer);
+        pending.timer = null;
+        const finish = (ok) => {
+          const list = pending.resolvers || [];
+          pending.resolvers = [];
+          for (const done of list) {
+            try { done(ok); } catch {}
+          }
+        };
+        if (!this._isRunning() || this._getBrowserSession()?.closed) {
+          finish(false);
+          return;
+        }
+        const liveCdp = this._getCdp();
+        const latestCfg = typeof liveCdp?.readConfig === 'function' ? liveCdp.readConfig() : pending.cfg;
+        if (!this.isSwarmI18nEnabled(latestCfg)) {
+          finish(false);
+          return;
+        }
+        void this.attachSwarmTarget(pending.info, latestCfg)
+          .then(() => finish(true))
+          .catch(() => finish(false));
+      }, this._attachDebounceMs);
+      if (typeof timer.unref === 'function') timer.unref();
+      pending.timer = timer;
+      this._getManagedTimers()?.add(timer);
+    });
   }
 
   async scanExistingSwarmTargets(bSession = null) {

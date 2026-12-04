@@ -156,7 +156,7 @@ test('W7-2: default animations restore smooth GPU linear/ease-in-out (0 low-FPS 
     '.animate-spin',
     '.animate-pulse',
     '.animate-bounce',
-    '[class*="agentStateCaret"]',
+    '[data-agent-state-caret]',
     '[data-ag-cs-sonar="1"]',
     '[data-ag-overview-running="1"]::after',
     '[data-ag-sp-running="1"]::after',
@@ -243,8 +243,10 @@ test('W6-4: style.css hygiene (0 BOM/CRLF/:has/non-ASCII, balanced braces) and t
   }
   assert.equal(balance, 0, 'style.css braces must be strictly balanced');
 
-  // Flattened CSS has zero residual CSS Nesting &
+  // Flattened CSS has zero residual CSS Nesting & and zero [class*=] / [class^=] / [class$=] substring triggers
   assert.equal(/(?:^|[\s,{])&/.test(flatCss), false, 'flattened CSS must contain 0 residual & selectors');
+  assert.equal(/\[class[\*\^\$]=/.test(rawCss), false, 'style.css must contain 0 [class*=]/[class^=]/[class$=] Blink invalidation triggers');
+  assert.equal(/\[class[\*\^\$]=/.test(flatCss), false, 'flattened style.css must contain 0 [class*=]/[class^=]/[class$=] triggers');
 
   // Size & line budgets
   const lineCount = rawCss.split(/\r?\n/).length;
@@ -259,4 +261,154 @@ test('W6-4: style.css hygiene (0 BOM/CRLF/:has/non-ASCII, balanced braces) and t
   const ch1AutoBytes = Buffer.byteLength(cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'auto' }), 'utf8');
   assert.ok(ch1AutoBytes < 389500, `Ch1[auto] ${ch1AutoBytes} B exceeds 389,500 B W6 guard`);
   assert.ok(ch1AutoBytes <= 450000, `Ch1[auto] ${ch1AutoBytes} B exceeds 450,000 B target`);
+});
+
+test('#1801 P0-1: settings-panel defers ag-prism-settings-v101-css (0 rules when unopened/collapsed) and reclaims on collapse or dialog close', () => {
+  const settingsPanel = require(path.join(ROOT, 'settings-panel.js'));
+  const i18nCore = require(path.join(ROOT, 'i18n-core.js'));
+  const i18nLocales = require(path.join(ROOT, 'i18n-locales.js'));
+
+  const makeEl = (tag, id = '') => {
+    const el = {
+      tagName: String(tag || 'div').toUpperCase(),
+      nodeType: 1,
+      id,
+      className: '',
+      textContent: '',
+      hidden: false,
+      isConnected: true,
+      parentNode: null,
+      parentElement: null,
+      children: [],
+      attrs: new Map(),
+      listeners: new Map(),
+      style: { setProperty() {}, removeProperty() {} },
+      classList: {
+        add(c) { const s = new Set(el.className.split(/\s+/).filter(Boolean)); s.add(c); el.className = [...s].join(' '); },
+        remove(c) { el.className = el.className.split(/\s+/).filter((x) => x && x !== c).join(' '); },
+        contains(c) { return el.className.split(/\s+/).includes(c); },
+      },
+      setAttribute(k, v) { if (k === 'id') el.id = String(v); el.attrs.set(k, String(v)); },
+      getAttribute(k) { return k === 'id' ? (el.id || null) : (el.attrs.has(k) ? el.attrs.get(k) : null); },
+      hasAttribute(k) { return k === 'id' ? Boolean(el.id) : el.attrs.has(k); },
+      removeAttribute(k) { el.attrs.delete(k); },
+      appendChild(c) { c.parentNode = el; c.parentElement = el; c.isConnected = el.isConnected; el.children.push(c); return c; },
+      remove() {
+        el.isConnected = false;
+        if (el.parentElement) {
+          el.parentElement.children = el.parentElement.children.filter((x) => x !== el);
+          el.parentElement = el.parentNode = null;
+        }
+      },
+      addEventListener(t, fn) { if (!el.listeners.has(t)) el.listeners.set(t, []); el.listeners.get(t).push(fn); },
+      removeEventListener(t, fn) { if (el.listeners.has(t)) el.listeners.set(t, el.listeners.get(t).filter((x) => x !== fn)); },
+      click() { for (const fn of [...(el.listeners.get('click') || [])]) fn({ preventDefault() {}, stopPropagation() {} }); },
+      matches(sel) {
+        if (sel === '[role="dialog"]') return el.getAttribute('role') === 'dialog';
+        if (sel === 'div.p-6') return el.tagName === 'DIV' && el.classList.contains('p-6');
+        if (sel === 'div.space-y-2') return el.tagName === 'DIV' && el.classList.contains('space-y-2');
+        if (sel === '#ag-cs-settings-sec') return el.id === 'ag-cs-settings-sec';
+        if (sel === '[data-ag-cs-fold-toggle]') return el.hasAttribute('data-ag-cs-fold-toggle');
+        if (sel === '[data-ag-cs-fold-summary]') return el.hasAttribute('data-ag-cs-fold-summary');
+        return false;
+      },
+      closest(sel) { let c = el; while (c) { if (c.matches?.(sel)) return c; c = c.parentElement; } return null; },
+      querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => {
+          for (const ch of n.children || []) {
+            if (sel === '[role="dialog"] h2') { if (ch.tagName === 'H2' && ch.closest('[role="dialog"]')) out.push(ch); }
+            else if (ch.matches?.(sel)) out.push(ch);
+            walk(ch);
+          }
+        };
+        walk(el);
+        return out;
+      },
+    };
+    return el;
+  };
+
+  const docEl = makeEl('html');
+  docEl.setAttribute('data-ag-cs-style', '1');
+  const head = makeEl('head');
+  const body = makeEl('body');
+  docEl.appendChild(head);
+  docEl.appendChild(body);
+  const findById = (n, id) => { if (n.id === id) return n; for (const c of n.children || []) { const h = findById(c, id); if (h) return h; } return null; };
+  const doc = {
+    documentElement: docEl,
+    head,
+    body,
+    adoptedStyleSheets: [{}],
+    createElement: (tag) => makeEl(tag),
+    createElementNS: (_ns, tag) => makeEl(tag),
+    getElementById: (id) => findById(docEl, id),
+    querySelector: (sel) => docEl.querySelector(sel),
+    querySelectorAll: (sel) => docEl.querySelectorAll(sel),
+  };
+  const storageMap = new Map();
+  const storage = { getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null), setItem: (k, v) => storageMap.set(k, String(v)), removeItem: (k) => storageMap.delete(k) };
+  const state = settingsPanel.getDefaultSettingsPatch();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevLS = globalThis.localStorage;
+  const ctx = {
+    version: cdp.PLUGIN_VERSION,
+    getLang: () => state.language,
+    uiText: (l) => i18nLocales.getUiStrings(l),
+    isZh: () => true,
+    i18nCore,
+    formatSettingsSummary: () => 'summary',
+    resolveSettingRowActiveValue: (k) => state[k],
+    isSettingButtonMatch: (_k, valJson, cur) => JSON.parse(valJson) === cur,
+    saveSetting: (k, v) => { state[k] = v; },
+    saveSettingsBatch: (p) => Object.assign(state, p),
+    getThoughtTranslateMode: () => 'off',
+    handledGroupClicks: new WeakSet(),
+    runSettingsGroupGlide: () => {},
+    runGuardedMut: (fn) => fn(),
+  };
+
+  try {
+    globalThis.document = doc;
+    globalThis.window = { document: doc, localStorage: storage };
+    globalThis.localStorage = storage;
+
+    // 1) Dialog closed -> 0 style injected
+    settingsPanel.mountOrSyncSettingsSection(ctx);
+    assert.equal(doc.getElementById('ag-prism-settings-v101-css'), null, 'Unopened legacy settings must inject 0 #ag-prism-settings-v101-css');
+
+    // 2) Dialog open, fold collapsed (default initOpen=false) -> 0 style injected
+    const dlg = makeEl('div'); dlg.setAttribute('role', 'dialog');
+    const panel = makeEl('div'); panel.className = 'p-6';
+    const h2 = makeEl('h2'); h2.textContent = 'Appearance'; h2.setAttribute('data-prism-anchor', 'appearance');
+    const anchor = makeEl('div'); anchor.className = 'space-y-2';
+    panel.appendChild(h2); panel.appendChild(anchor); dlg.appendChild(panel); body.appendChild(dlg);
+    settingsPanel.mountOrSyncSettingsSection(ctx);
+    const sec = doc.getElementById('ag-cs-settings-sec');
+    assert.ok(sec, 'Fold header section must mount when settings dialog opens');
+    assert.equal(doc.getElementById('ag-prism-settings-v101-css'), null, 'Collapsed legacy settings fold must still inject 0 #ag-prism-settings-v101-css when main CSS is active');
+
+    // 3) User expands legacy settings fold -> injects #ag-prism-settings-v101-css instantaneously
+    const toggleBtn = sec.querySelector('[data-ag-cs-fold-toggle]');
+    toggleBtn.click();
+    assert.ok(doc.getElementById('ag-prism-settings-v101-css'), 'Expanding legacy settings fold must inject #ag-prism-settings-v101-css on demand');
+
+    // 4) User collapses fold -> reclaims #ag-prism-settings-v101-css back to 0 rules
+    toggleBtn.click();
+    assert.equal(doc.getElementById('ag-prism-settings-v101-css'), null, 'Collapsing legacy settings fold must reclaim #ag-prism-settings-v101-css');
+
+    // 5) Re-expand then close dialog -> next sync reclaims stale #ag-prism-settings-v101-css back to 0 rules
+    toggleBtn.click();
+    assert.ok(doc.getElementById('ag-prism-settings-v101-css'));
+    dlg.remove();
+    settingsPanel.mountOrSyncSettingsSection(ctx);
+    assert.equal(doc.getElementById('ag-prism-settings-v101-css'), null, 'Closing legacy settings dialog must reclaim #ag-prism-settings-v101-css back to 0');
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
+    if (prevLS === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevLS;
+  }
 });

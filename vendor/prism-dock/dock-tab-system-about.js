@@ -29,8 +29,10 @@ function renderAbout(ct,ctx,H0){
   nb.addEventListener('click',()=>void cd(ctx,'host-bridge-open-settings',{}).then((r)=>{if(!r?.ok)er(ctx,r||{code:'host_bridge_unavailable'});}).catch((e)=>er(ctx,e)));
   const ub=mk(d,'button','dock-btn dock-btn-quiet dock-btn-danger',t(ctx,'dock.sys.uninstallPlugin'),{type:'button','data-dock-action':'uninstall-plugin'});
   ub.addEventListener('click',()=>{
-    const go=async()=>{const r=await cr(ctx,'uninstall',{confirm:true});if(r?.ok){ctx?.toast?.(t(ctx,'dock.sys.uninstallDone'),'ok');return true;}er(ctx,r||{code:'unknown_error'});return false;};
-    ctx?.openModal?ctx.openModal({title:t(ctx,'dock.sys.uninstallPlugin'),body:t(ctx,'dock.sys.uninstallWarn'),confirmText:t(ctx,'dock.sys.uninstallConfirm'),cancelText:t(ctx,'dock.common.cancel'),danger:true,onConfirm:go}):void go();
+    const purgeCb=mk(d,'input','','',{type:'checkbox','data-dock-field':'purgeData','data-testid':'prism-uninstall-purge-checkbox'});
+    const go=async()=>{const r=await cr(ctx,'uninstall',{confirm:true,purgeData:Boolean(purgeCb.checked)});if(r?.ok){ctx?.toast?.(t(ctx,'dock.sys.uninstallDone'),'ok');return true;}er(ctx,r||{code:'unknown_error'});return false;};
+    const bodyEl=mk(d,'div','dock-modal-stack','',0,[mk(d,'p','',t(ctx,'dock.sys.uninstallWarn')),mk(d,'label','dock-check-row','',0,[purgeCb,mk(d,'span','',t(ctx,'sysUninstPurge'))])]);
+    ctx?.openModal?ctx.openModal({title:t(ctx,'dock.sys.uninstallPlugin'),body:t(ctx,'dock.sys.uninstallWarn'),content:bodyEl,confirmText:t(ctx,'dock.sys.uninstallConfirm'),cancelText:t(ctx,'dock.common.cancel'),danger:true,onConfirm:go}):void go();
   });
   ct.appendChild(mk(d,'section','dock-card','',{'data-dock-section':'about-version','data-field-id':'about-version'},[
     mk(d,'div','dock-row','',0,[mk(d,'h3','dock-card-title',t(ctx,'dock.sys.aboutTitle')),mk(d,'span','dock-badge','v'+String(ver).replace(/^v/i,''))]),

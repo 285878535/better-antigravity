@@ -1577,6 +1577,8 @@ test('Thought AI allowInsecureHttp passthrough, daemon RPC failure logging (reda
   assert.equal(classify({ ok: false, reason: 'insecure_http' }), 'insecure_http');
   assert.equal(classify({ ok: false, error: 'AI HTTP 500: internal error' }), 'generic');
   assert.equal(classify({ ok: false, error: 'HTTP 401: invalid api key' }), 'auth');
+  assert.equal(classify({ ok: false, error: 'The operation was aborted' }), 'timeout');
+  assert.equal(classify({ ok: false, error: 'The operation was aborted due to timeout' }), 'timeout');
   const packMatch = clientSrc.match(/const ZH_TW_PACK = ([\s\S]*?);\n  const CLIENT_I18N = (\{[\s\S]*?\n  \});/);
   assert.ok(packMatch, 'CLIENT_I18N block must be parseable');
   const packs = vm.runInNewContext(`(() => { const ZH_TW_PACK = ${packMatch[1]}; return ${packMatch[2]}; })()`);
@@ -1587,5 +1589,115 @@ test('Thought AI allowInsecureHttp passthrough, daemon RPC failure logging (reda
     if (['en', 'es', 'fr', 'de', 'tr'].includes(loc)) {
       assert.equal(hanRe.test(packs[loc][25]) || hanRe.test(packs[loc][26]), false, `Non-CJK ${loc} must contain 0 Han chars`);
     }
+  }
+});
+
+test('Thought stream always-thinking models use reasoning_effort=low directly/via 400 fallback & mid-stream TimeoutError is preserved', async (t) => {
+  const fs = await import('node:fs');
+  const http = await import('node:http');
+  const os = await import('node:os');
+  const { ThoughtTranslatorService, buildNoThinkingParams } = await import('../vendor/thought-translator/translator-service.mjs');
+  const { fetchViaProxy } = await import('../sidecars/daemon/proxy-fetch-transport.mjs');
+
+  // 1) GLM-5+ directly maps to reasoning_effort:'low', while GLM-4.x retains thinking.type='disabled'
+  assert.deepEqual(buildNoThinkingParams('glm-5.3-flash', 'http://216.36.109.246/v1'), { reasoning_effort: 'low' });
+  assert.deepEqual(buildNoThinkingParams('zhipu/glm-5', 'https://open.bigmodel.cn/api/paas/v4'), { reasoning_effort: 'low' });
+  assert.deepEqual(buildNoThinkingParams('glm-4.5', 'https://open.bigmodel.cn/api/paas/v4'), { thinking: { type: 'disabled' } });
+
+  // 2) Generic always-thinking model rejecting thinking.type='disabled' with 400 upgrades to reasoning_effort:'low' & caches it
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-always-think-'));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const sentBodies = [];
+  const enc = new TextEncoder();
+  const svc = new ThoughtTranslatorService({
+    configDir: tmpDir,
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      sentBodies.push(body);
+      if (body.thinking?.type === 'disabled') {
+        return new Response(
+          JSON.stringify({ error: { message: '该模型始终思考，不支持关闭思考；请使用 low、high 或 max。', code: '1210' } }),
+          { status: 400, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (body.reasoning_effort !== 'low') {
+        throw new Error('Must NOT drop to unbounded thinking when upstream requested low/high/max effort');
+      }
+      if (body.stream) {
+        const stream = new ReadableStream({
+          start(c) {
+            c.enqueue(enc.encode('data: {"choices":[{"delta":{"reasoning_content":"brief"}}]}\n\n'));
+            c.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"我先核对布局缓存。"}}]}\n\n'));
+            c.enqueue(enc.encode('data: [DONE]\n\n'));
+            c.close();
+          },
+        });
+        return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      }
+      return new Response(JSON.stringify({ choices: [{ message: { content: '[0] 核对缓存' }, finish_reason: 'stop' }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+  svc.saveConfig({
+    activeProfileId: 'always-think',
+    proxyMode: 'direct',
+    profiles: [{
+      id: 'always-think', name: 'Always Think', protocol: 'openai-compat',
+      baseUrl: 'https://relay.example.com/v1', apiKey: 'sk-test-always-think-1234', model: 'deepseek-r2-thinking',
+    }],
+  });
+
+  const partials = [];
+  const r1 = await svc.translateAiStream('Check layout cache before rendering sidebar.', (p) => partials.push(p));
+  assert.equal(r1.text, '我先核对布局缓存。');
+  assert.equal(sentBodies.length, 2, 'First call upgrades 400 thinking.disabled -> reasoning_effort:low');
+  assert.deepEqual(sentBodies[0].thinking, { type: 'disabled' });
+  assert.equal(sentBodies[1].reasoning_effort, 'low');
+  assert.equal(sentBodies[1].thinking, undefined);
+  assert.equal(svc._thinkingParamOverrides.get('https://relay.example.com/v1|deepseek-r2-thinking')?.reasoning_effort, 'low');
+  assert.equal(svc._noThinkRejectedKeys.has('https://relay.example.com/v1|deepseek-r2-thinking'), false);
+
+  // Second call & non-stream requestChatCompletion reuse cached reasoning_effort:'low' directly in 1 request
+  sentBodies.length = 0;
+  const r2 = await svc.translateAiStream('Second thought block to translate.');
+  assert.equal(r2.text, '我先核对布局缓存。');
+  assert.equal(sentBodies.length, 1);
+  assert.equal(sentBodies[0].reasoning_effort, 'low');
+
+  sentBodies.length = 0;
+  const batchRes = await svc.translateToolSummariesBatch({ items: ['Inspecting cache state'], mode: 'ai', force: true });
+  assert.equal(batchRes.ok, true);
+  assert.equal(sentBodies.length, 1);
+  assert.equal(sentBodies[0].reasoning_effort, 'low');
+
+  // 3) Mid-stream TimeoutError through proxy-fetch-transport preserves TimeoutError instead of generic AbortError
+  const stallProxy = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.write('data: {"choices":[{"delta":{"reasoning_content":"still thinking"}}]}\n\n');
+    // Intentionally keep stream open to trigger mid-stream TimeoutError
+  });
+  await new Promise((resolve) => stallProxy.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => stallProxy.close(resolve)));
+  const stallPort = stallProxy.address().port;
+
+  const ctl = new AbortController();
+  const timeoutTimer = setTimeout(() => {
+    ctl.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+  }, 80);
+  try {
+    const res = await fetchViaProxy(
+      'http://203.0.113.10/v1/chat/completions',
+      { method: 'POST', body: '{}', signal: ctl.signal },
+      { protocol: 'http:', hostname: '127.0.0.1', port: stallPort },
+      { allowInsecureHttp: true, allowPrivateIp: false }
+    );
+    const reader = res.body.getReader();
+    const first = await reader.read();
+    assert.equal(first.done, false);
+    await assert.rejects(() => reader.read(), (err) => err?.name === 'TimeoutError' && /timeout/i.test(String(err?.message || '')));
+  } finally {
+    clearTimeout(timeoutTimer);
   }
 });

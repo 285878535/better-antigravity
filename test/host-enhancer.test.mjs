@@ -2353,7 +2353,7 @@ test('侧栏出现时 .agy-scroll-bottom 层级/过渡/分屏宽度防裁切与 
     'aux-pane-split 双栏夹紧右侧栏宽度时，内层绝对定位 [data-split-sized] 必须限制 max-width:100% 防止按钮右偏裁切'
   );
   assert.ok(
-    css.includes(':is([data-testid="conversation-view"],[data-side-panel-body]) div.pointer-events-none[class*="bottom-0"]'),
+    css.includes(':is([data-testid="conversation-view"],[data-side-panel-body]) div.pointer-events-none.bottom-0'),
     '侧栏底部 pointer-events-none 渐隐遮罩必须透明化避免压暗按钮'
   );
 

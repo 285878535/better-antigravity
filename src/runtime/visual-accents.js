@@ -265,7 +265,7 @@ push(R + ' ' + chipSel + ':is([aria-expanded="true"],[data-state="open"])', 'bac
 push(R + ' ' + askRoSel, BC + v('twbd') + I + ';' + BS + IS + v('rtop') + ',0 1px 2px ' + cmP('8%') + I + ';' + TR + 'border-color ' + PEASE + ',box-shadow ' + PEASE);
 push(R + ' ' + ovRevSel + ',' + R + ' ' + ovDecSel, 'border-radius:8px;' + TR + 'background-color ' + PEASE + ',box-shadow ' + PEASE);
 push(R + ' ' + ovRevSel + ':hover,' + R + ' ' + ovDecSel + ':hover', 'background-color:' + v('rhov') + I + ';' + BI + LG + '90deg,' + cmP('9%') + ' 0%,' + T + ' 72%)' + I + ';' + BS + IS + v('rtop') + ',inset 0 0 0 1px ' + v('twbd') + I);
-push(R + ' .agy-sheet .rounded-xl.bg-card', 'border-radius:12px' + I + ';' + BG + 'var(--_k0)' + I + ';border:1px solid var(--_kb)' + I);
+push(R + ' .agy-sheet .rounded-xl.bg-card:not([data-ag-cs-overview-shell="1"]):not(.animate-overview-panel)', 'border-radius:12px' + I + ';' + BG + 'var(--_k0)' + I + ';border:1px solid var(--_kb)' + I);
 const pRoot = R + ':is([data-ag-cs-perf-mode="performance"],[data-ag-cs-motion="off"])', rRoot = R + ':not([data-ag-cs-ignore-rm="1"])';
 const p237 = (rt) => rt + ' ' + chipSel + ',' + rt + ' ' + askRoSel + ',' + rt + ' ' + ovRevSel + ',' + rt + ' ' + ovDecSel;
 const pseudos = (rt) => rt + ' ' + bub + '::before,' + rt + ' ' + bub + '::after,' + rt + ' ' + opt + '::after';
