@@ -414,13 +414,11 @@ test('prism-rim-canvas 事件驱动矩形与圆角缓存、原生 rAF 节拍对�
     assert.equal(rafs.length, 0, 'Painted frame must settle to 0 pending rAF');
     minGap = 0;
 
-    // 4) 移出远区先保持热纹理（display="" + visibility:hidden + opacity:0），经历 15000ms 空闲后 0x0 收缩并设 display:none
+    // 4) 移出远区立即设 display:none 卸载空 GPU 合成层，同时保持热纹理 (cv.width>0) 至 15000ms 空闲后收缩为 0x0
     ctl.onPointerMove({ clientX: 10, clientY: 10, target: doc.documentElement });
     while (rafs.length) rafs.shift()(now += 16);
     assert.ok(cv.width > 0 && cv.height > 0, 'Short pause must keep backing texture warm for instant reuse');
-    assert.equal(cv.style.display, '', 'Short pause must avoid toggling display:none');
-    assert.equal(cv.style.visibility, 'hidden', 'Short pause must hide cleared canvas via visibility:hidden');
-    assert.equal(cv.style.opacity, '0', 'Short pause must hide cleared canvas via opacity:0');
+    assert.equal(cv.style.display, 'none', 'Short pause must immediately set display:none to drop empty compositor layer');
     const idleEntry = [...timers.entries()].find(([, t]) => t.ms === 15000);
     assert.ok(idleEntry, 'Cleared rim must arm 15000ms VRAM reclamation timer');
     timers.delete(idleEntry[0]);

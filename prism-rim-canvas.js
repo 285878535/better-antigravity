@@ -166,8 +166,9 @@
       const cv = e?.cv, st = cv?.style;
       if (!e) return;
       e._s = '';
-      if (e.ctx && cv?.width > 0 && cv.height > 0 && !e.cl) { T(() => e.ctx.clearRect(0, 0, cv.width, cv.height)); e.cl = true; }
-      if (st && st.display !== 'none') { if (st.visibility !== 'hidden') st.visibility = 'hidden'; if (st.opacity !== '0') st.opacity = '0'; }
+      if (e.ctx && cv?.width > 0 && cv.height > 0 && !e.cl) T(() => e.ctx.clearRect(0, 0, cv.width, cv.height));
+      e.cl = true;
+      if (st && st.display !== 'none') st.display = 'none';
     };
 
     const clrAll = (imm = false) => {
@@ -310,12 +311,24 @@
       if (!e || !e.ctx || !e.cv || !e.rect) return false;
       if (!active || amb <= 0.001) { clrEnt(e); return true; }
       const isM = !!e.mm, isRB = !isM && !!e.rb, isRT = !isM && !!e.rt, ip = e.ip || 0;
+      const effA = mx(0, mn(1, amb * (!isM && toneKey === 'mono' ? (wpSpec ? 0.96 : 0.58) : 1)));
+      if (!isRB && !isRT) {
+        const dEdge = Math.hypot(lx < 0 ? -lx : lx > e.rect.width ? lx - e.rect.width : 0, ly < 0 ? -ly : ly > e.rect.height ? ly - e.rect.height : 0);
+        const maxDrawR = isM ? mx(radius, dark ? 210 : 120) : (dark && wpSpec ? radius * 1.16 : radius);
+        if (dEdge >= maxDrawR) { clrEnt(e); return true; }
+      }
+      let aR = 0;
+      if (isRB || isRT) {
+        const ob = ly - e.rect.height, md = isRT ? -ly : ob, cd = isRT ? ob : -ly;
+        const att = md > 150 ? mx(0, 1 - (md - 150) / 190) : cd > 0 ? mx(0, 1 - cd / 80) : 1;
+        aR = effA * (dark ? (wpSpec ? .52 : .46) : .30) * att;
+        if (aR <= .004) { clrEnt(e); return true; }
+      }
       const dprCap = busOf()?.getAdaptiveDprCap?.(1.5) || 1.5;
       const dpr = mn(winOf()?.devicePixelRatio || G.devicePixelRatio || 1, dprCap);
       const w = mx(4, rn((e.rect.width + ip) * dpr));
       const h = mx(4, rn((e.rect.height + ip) * dpr));
       const cssR = e.br >= 0 ? e.br : 10, dk = dark ? 1 : 0;
-      const effA = mx(0, mn(1, amb * (!isM && toneKey === 'mono' ? (wpSpec ? 0.96 : 0.58) : 1)));
       const wpFb = dark && !wpSpec && wpOn();
       const tkK = `${dk}|${toneKey}|${wpSig || (wpFb ? 1 : '')}`;
       const sig = `${w}|${h}|${radius}|${isM ? `${dk}|m|` : tkK}|${isRB ? 'b' : isRT ? 't' : ''}|${effA.toFixed(3)}|${cssR}|${ip}`;
@@ -370,9 +383,6 @@
       const mkPal = (x, y, rad) => wpFb ? radG(ctx, x, y, rad, [0, W98, .26, rg('218,226,240', .62), .6, rg('182,196,218', .38), 1, rz(NP)]) : palS(ctx.createRadialGradient(x, y, 0, x, y, rad), toneKey, dark, wpSpec);
       if (isRB || isRT) {
         const gyR = isRT ? -16 * dpr : h + 16 * dpr, grR = (dark ? mx(radius * 1.15, 220) : mn(128, mx(98, radius * 1.05))) * dpr;
-        const ob = ly - e.rect.height, md = isRT ? -ly : ob, cd = isRT ? ob : -ly;
-        const att = md > 150 ? mx(0, 1 - (md - 150) / 190) : cd > 0 ? mx(0, 1 - cd / 80) : 1;
-        const aR = effA * (dark ? (wpSpec ? .52 : .46) : .30) * att;
         if (aR > .004) {
           strokeRad(isRT ? 'rt' : 'rb', `${grR}|${tkK}`, gx, gyR, grR, (wpSpec && dark ? 1.2 : 1.15) * dpr, aR, mkPal);
           if (canClip) {
@@ -534,7 +544,7 @@
         const reuse = !!(prev?.cv?.isConnected), rim = reuse ? prev : ensureCv(box);
         return {
           box, rect, cv: rim?.cv || null, ctx: rim?.ctx || null, ip, mm, rb, rt, br,
-          cl: !!prev?.cl, _s: prev?._s || '', _x: prev?._x ?? -9999, _y: prev?._y ?? -9999,
+          cl: prev ? !!prev.cl : !(rim?.cv?.width > 0 && rim?.cv?.height > 0), _s: prev?._s || '', _x: prev?._x ?? -9999, _y: prev?._y ?? -9999,
           _gc: (reuse && prev._gc) || null, px: prev?.px || '', py: prev?.py || '',
         };
       };
@@ -612,6 +622,9 @@
     let sbT = null, sbR = false, sbAt = 0;
     const inSb = (t, now) => (t && t === sbT && now - sbAt < 120) ? sbR : (sbT = t || null, sbAt = now, sbR = !!T(() => t?.closest?.(SB_SEL)));
 
+    const farRect = (e, d, px0 = ptr.x, py0 = ptr.y) => { const r = e?.rect; return !!(r && !dis(e.box) && (r.width < 4 || r.height < 4 || px0 < r.left - d || px0 > r.right + d || py0 < r.top - d || py0 > r.bottom + d)); };
+    const farAll = (px0 = ptr.x, py0 = ptr.y) => rectAt > 0 && pB.every((e) => e.cl && farRect(e, 360, px0, py0)) && (!oE || (oE.cl && farRect(oE, 200, px0, py0)));
+
     const onPointerMove = (ev) => {
       if (dead() || isWB()) return;
       const x = +ev.clientX, y = +ev.clientY;
@@ -626,8 +639,8 @@
       }
       if (rimOn && !raf) {
         if (!pD && dpx > -9000 && ab(x - dpx) < 0.5 && ab(y - dpy) < 0.5) { onAct?.(now); return; }
-        const far = (e, d) => { const r = e.rect; return e.cl && !dis(e.box) && r && (r.width < 4 || r.height < 4 || x < r.left - d || x > r.right + d || y < r.top - d || y > r.bottom + d); };
-        if (!(!pD && pB.length > 0 && rectAt > 0 && pB.every((e) => far(e, 360)) && (!oE || far(oE, 200)))) schedRaf();
+        const idleBoxes = !pD && !hasLitRim() && ((pB.length > 0 && farAll(x, y)) || (!pB.length && !oE && !getTrk() && cacheAt > 0 && now - cacheAt < 2500));
+        if (!idleBoxes) schedRaf();
       }
       onAct?.(now);
     };
@@ -642,7 +655,12 @@
       const t = ev?.target, d = getDoc(), w = winOf(d);
       if (!isRootT(t, d, w) && !pB.some((e) => ancOf(t, e?.box)) && !ancOf(t, oE?.box)) return;
       rectAt = 0; rstP();
-      if (canDraw()) { const bus = busOf(); if ((pB.length || oE) && bus?.measure) bus.measure('rim:rects', syncBusRects); schedRaf(); }
+      if (canDraw() && (pB.length || oE)) {
+        if (!hasLitRim() && !oE && pB.every((e) => dis(e.box))) return;
+        const bus = busOf();
+        if (bus?.measure) bus.measure('rim:rects', syncBusRects);
+        schedRaf();
+      }
     });
     const ANIM_IGN = '.ag-cs-smooth-caret,[data-lexical-editor="true"],[contenteditable="true"],.ag-cs-crab,[data-testid="status-loading-spinner"]';
     const GEOM_TR = /^(?:width|height|(?:max|min)-(?:width|height)|padding|margin|border-(?:width|top-width|right-width|bottom-width|left-width|radius)|flex|grid|inset|top|left|right|bottom|transform|translate|scale)(?:-|$)/i;
@@ -656,7 +674,9 @@
       const hit = (b) => !!(b && (b === t || ancOf(t, b)));
       if (!pB.some((e) => hit(e?.box)) && !hit(oE?.box)) return;
       if (/border.*radius/i.test(pName)) { for (const e of pB) if (hit(e?.box)) e.br = -1; }
-      rectAt = 0; pD = true; rstP(); wake();
+      const allFarIdle = !hasLitRim() && (!ptrIn() || farAll());
+      rectAt = 0; pD = true; rstP();
+      if (!allFarIdle && (hasLitRim() || canDraw())) wake();
     };
     const bindEv = (m) => {
       const d = getDoc(), w = winOf(d);
