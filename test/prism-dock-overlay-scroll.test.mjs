@@ -45,6 +45,7 @@ test('W11-U3: Prism Dock overlay scrim keeps pointer-events:none for native left
       insertBefore(c, ref) { c.parentNode = el; const i = el.children.indexOf(ref); if (i >= 0) el.children.splice(i, 0, c); else el.children.push(c); return c; },
       remove() { if (el.parentNode) el.parentNode.children = el.parentNode.children.filter((x) => x !== el); el.parentNode = null; },
       contains(target) {
+        if (target && !target.nodeType) throw new TypeError("Failed to execute 'contains' on 'Node': parameter 1 is not of type 'Node'.");
         for (let cur = target; cur; cur = cur.parentNode) if (cur === el) return true;
         return false;
       },
@@ -136,9 +137,9 @@ test('W11-U3: Prism Dock overlay scrim keeps pointer-events:none for native left
   doc.emit('click', { target: leftPage, composedPath: () => [leftPage, body] });
   assert.equal(shell.getState().open, true, 'Pointer drag starting inside Dock and releasing outside must NOT dismiss Dock');
 
-  // 3) Clicking outside on left main page cleanly closes overlay Dock
-  doc.emit('pointerdown', { target: leftPage, composedPath: () => [leftPage, body] });
-  doc.emit('click', { target: leftPage, composedPath: () => [leftPage, body] });
+  // 3) Clicking outside on left main page cleanly closes overlay Dock (even when composedPath ends with Document & Window like real Chromium)
+  doc.emit('pointerdown', { target: leftPage, composedPath: () => [leftPage, body, html, doc, win] });
+  doc.emit('click', { target: leftPage, composedPath: () => [leftPage, body, html, doc, win] });
   assert.equal(shell.getState().open, false, 'Clicking blank left page in overlay mode must close Dock');
 
   // 4) In pinned mode, clicking left page must NOT close Dock
