@@ -31,11 +31,11 @@ internal sealed class WindowManager
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ScreenToClient(IntPtr hWnd, ref NativeInterop.POINT lpPoint);
 
-    public WindowManager(int width, int height, string? hostProcessName = null)
+    public WindowManager(int width, int height, string? hostProcessName = null, int parentPid = 0)
     {
         _width = width;
         _height = height;
-        _foregroundTracker = new HostForegroundTracker(hostProcessName);
+        _foregroundTracker = new HostForegroundTracker(hostProcessName, parentPid);
     }
 
     /// <summary>
@@ -160,14 +160,14 @@ internal sealed class WindowManager
         {
             // 优先精确标题枚举（防旧观测或宽泛类名抢占）
             var found = FindMatchingWindow(targetTitle);
-            if (found != IntPtr.Zero && IsTrustedTargetWindow(found, targetTitle, requireTitleMatch: true) && IsReadyTargetWindow(found))
+            if (found != IntPtr.Zero && IsTrustedTargetWindow(found, targetTitle, requireTitleMatch: true) && IsReadyTargetWindow(found, MainHwnd))
             {
                 BindWindow(found);
                 return found;
             }
 
             var observed = watcher?.LastObservedHwnd ?? IntPtr.Zero;
-            if (observed != IntPtr.Zero && IsTrustedTargetWindow(observed, targetTitle, requireTitleMatch: true) && IsReadyTargetWindow(observed))
+            if (observed != IntPtr.Zero && IsTrustedTargetWindow(observed, targetTitle, requireTitleMatch: true) && IsReadyTargetWindow(observed, MainHwnd))
             {
                 BindWindow(observed);
                 return observed;
@@ -203,6 +203,22 @@ internal sealed class WindowManager
         => _foregroundTracker.UpdateExternalForeground(this, hwnd, expectedTitle, allowOverlappedDuringSwitch);
 
     public bool IsHostMinimized() => _foregroundTracker.IsHostMinimized();
+
+    public void InvalidateHostVisibilityCache() => _foregroundTracker.InvalidateCache();
+
+    public string LastHostHiddenReason => _foregroundTracker.LastHiddenReason;
+
+    public bool EnsureReadyForCapture(IntPtr hwnd, string? expectedTitle = null)
+    {
+        if (hwnd == IntPtr.Zero || !NativeInterop.IsWindow(hwnd)) return false;
+        if (NativeInterop.IsIconic(hwnd))
+        {
+            NativeInterop.ShowWindow(hwnd, NativeInterop.SW_SHOWNOACTIVATE);
+            ApplyPreCaptureStealth(hwnd, expectedTitle);
+            RestoreHostForegroundIfNeeded(hwnd, expectedTitle, allowOverlappedDuringSwitch: false);
+        }
+        return IsReadyTargetWindow(hwnd, MainHwnd);
+    }
 
     public void RestoreHostForegroundIfNeeded(IntPtr stolenHwnd = default, string? expectedTitle = null, bool allowOverlappedDuringSwitch = false)
         => _foregroundTracker.RestoreIfNeeded(this, stolenHwnd, expectedTitle, allowOverlappedDuringSwitch);
@@ -495,16 +511,34 @@ internal sealed class WindowManager
         return exactMatch != IntPtr.Zero ? exactMatch : containsMatch;
     }
 
-    public static bool IsReadyTargetWindow(IntPtr hwnd)
+    public static bool IsReadyTargetWindow(IntPtr hwnd, IntPtr boundHwnd = default)
     {
-        // 不再 ShowWindow 反最小化：仅校验可见性与有效客户区尺寸，最小化窗口由上层暂停/恢复流程处理
         if (hwnd == IntPtr.Zero || !NativeInterop.IsWindow(hwnd) || !NativeInterop.IsWindowVisible(hwnd))
         {
             return false;
         }
-        return NativeInterop.GetClientRect(hwnd, out var rect)
+        if (NativeInterop.GetClientRect(hwnd, out var rect)
             && (rect.Right - rect.Left) >= 64
-            && (rect.Bottom - rect.Top) >= 64;
+            && (rect.Bottom - rect.Top) >= 64)
+        {
+            return true;
+        }
+        // 临时最小化（如 Win+D）导致客户区 0x0：对已绑定窗口或有效正常尺寸窗口保留唤醒资格，供 Rebind/Resume 恢复后重测
+        if (NativeInterop.IsIconic(hwnd))
+        {
+            if (boundHwnd != IntPtr.Zero && hwnd == boundHwnd) return true;
+            var placement = new NativeInterop.WINDOWPLACEMENT
+            {
+                length = (uint)Marshal.SizeOf<NativeInterop.WINDOWPLACEMENT>()
+            };
+            if (NativeInterop.GetWindowPlacement(hwnd, ref placement))
+            {
+                var nw = placement.rcNormalPosition.Right - placement.rcNormalPosition.Left;
+                var nh = placement.rcNormalPosition.Bottom - placement.rcNormalPosition.Top;
+                if (nw >= 64 && nh >= 64) return true;
+            }
+        }
+        return false;
     }
 
     private static bool IsStealthEligible(IntPtr target, string? expectedTitle)

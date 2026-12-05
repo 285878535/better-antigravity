@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Windows.Graphics;
@@ -42,6 +43,7 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
     private long _cpuCacheFrameSeq;
     private bool _disposed;
     private int _targetFps = 60;
+    private long _lastCaptureTimestamp;
     private bool _borderDisabled;
     private static int _borderlessAccessRequested;
     private static int _borderlessAccessAllowed = 1;
@@ -73,7 +75,24 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
 
     public void SetTargetFps(int fps)
     {
-        _targetFps = Math.Clamp(fps, 1, 120);
+        var next = fps <= 0 ? 0 : Math.Clamp(fps, 1, 120);
+        var prev = Interlocked.Exchange(ref _targetFps, next);
+        if (prev == next) return;
+        Interlocked.Exchange(ref _lastCaptureTimestamp, 0);
+        if (next > 0 && Monitor.TryEnter(_d3dLock, 50))
+        {
+            try
+            {
+                if (!_disposed && _session is not null)
+                {
+                    TrySetMinUpdateInterval(_session, next);
+                }
+            }
+            finally
+            {
+                Monitor.Exit(_d3dLock);
+            }
+        }
     }
 
     public void Start(IntPtr hwnd)
@@ -83,6 +102,7 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
             if (_disposed) throw new ObjectDisposedException(nameof(WgcCapturer));
             EnsureD3D11InitializedLocked();
             TryRequestBorderlessAccess();
+            Interlocked.Exchange(ref _lastCaptureTimestamp, 0);
             BindCaptureTargetLocked(hwnd, maxAttempts: 10, retryDelayMs: 200);
             Interlocked.Exchange(ref _lastFrameTick, Environment.TickCount64);
             _isPaused = false;
@@ -102,6 +122,7 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
             EnsureD3D11InitializedLocked();
             TeardownCaptureObjectsLocked();
             ClearLatestFrameState();
+            Interlocked.Exchange(ref _lastCaptureTimestamp, 0);
             BindCaptureTargetLocked(newHwnd, maxAttempts: 10, retryDelayMs: 120);
             Interlocked.Exchange(ref _lastFrameTick, Environment.TickCount64);
             _isPaused = false;
@@ -110,6 +131,7 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
 
     public void ResetFrameState()
     {
+        Interlocked.Exchange(ref _lastCaptureTimestamp, 0);
         lock (_frameLock)
         {
             _hasRealFrame = false;
@@ -169,7 +191,9 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
                     _session?.Dispose();
                     _session = _framePool.CreateCaptureSession(_captureItem);
                     _borderDisabled = TryDisableCursorAndBorder(_session);
+                    TrySetMinUpdateInterval(_session, Volatile.Read(ref _targetFps));
                     _session.StartCapture();
+                    Interlocked.Exchange(ref _lastCaptureTimestamp, 0);
                     Interlocked.Exchange(ref _lastFrameTick, Environment.TickCount64);
                     _isPaused = false;
                     return true;
@@ -186,6 +210,7 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
             }
 
             TeardownCaptureObjectsLocked();
+            Interlocked.Exchange(ref _lastCaptureTimestamp, 0);
             BindCaptureTargetLocked(targetHwnd, maxAttempts: 8, retryDelayMs: 100);
             Interlocked.Exchange(ref _lastFrameTick, Environment.TickCount64);
             _isPaused = false;
@@ -351,6 +376,7 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
 
         _session = _framePool.CreateCaptureSession(_captureItem);
         _borderDisabled = TryDisableCursorAndBorder(_session);
+        TrySetMinUpdateInterval(_session, Volatile.Read(ref _targetFps));
         _session.StartCapture();
     }
 
@@ -526,8 +552,42 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
         return borderDisabled;
     }
 
+    private static void TrySetMinUpdateInterval(GraphicsCaptureSession session, int fps)
+    {
+        if (fps <= 0) return;
+        try
+        {
+            var sessionObj = (IWinRTObject)session;
+            var abiPtr = sessionObj.NativeObject.ThisPtr;
+            var iid5 = NativeInterop.IID_IGraphicsCaptureSession5;
+            if (Marshal.QueryInterface(abiPtr, ref iid5, out var session5Ptr) == 0 && session5Ptr != IntPtr.Zero)
+            {
+                try
+                {
+                    var interval100ns = fps >= 60 ? 0L : Math.Max(0L, (long)Math.Round(10_000_000.0 / fps) - 40_000L);
+                    NativeInterop.CaptureSession5PutMinUpdateInterval(session5Ptr, interval100ns);
+                }
+                finally
+                {
+                    NativeInterop.SafeRelease(ref session5Ptr);
+                }
+            }
+        }
+        catch
+        {
+            // Win10 或无 IGraphicsCaptureSession5 时静默回退 OnFrameArrived 前置节流
+        }
+    }
+
     private void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
     {
+        var preFps = Volatile.Read(ref _targetFps);
+        if (_disposed || _isPaused || preFps <= 0)
+        {
+            try { sender.TryGetNextFrame()?.Dispose(); } catch { }
+            return;
+        }
+
         Direct3D11CaptureFrame? frame;
         try
         {
@@ -544,7 +604,17 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
         long frameSeq = 0;
         lock (_d3dLock)
         {
-            if (_disposed || _isPaused || !ReferenceEquals(sender, _framePool) || _d3dContext == IntPtr.Zero || _latestGpuTexture == IntPtr.Zero) return;
+            var curFps = Volatile.Read(ref _targetFps);
+            if (_disposed || _isPaused || curFps <= 0 || !ReferenceEquals(sender, _framePool) || _d3dContext == IntPtr.Zero || _latestGpuTexture == IntPtr.Zero) return;
+
+            var nowTs = Stopwatch.GetTimestamp();
+            var prevTs = Interlocked.Read(ref _lastCaptureTimestamp);
+            var intervalMs = 1000.0 / curFps;
+            var minIntervalMs = Math.Max(1.0, intervalMs - 4.0);
+            if (prevTs != 0 && (nowTs - prevTs) * 1000.0 / Stopwatch.Frequency < minIntervalMs)
+            {
+                return;
+            }
 
             var surfaceObj = (IWinRTObject)frame.Surface;
             var accessIid = NativeInterop.IID_IDirect3DDxgiInterfaceAccess;
@@ -581,6 +651,12 @@ internal sealed unsafe class WgcCapturer : ICaptureSource
                     Back = 1
                 };
                 NativeInterop.CopySubresourceRegion(_d3dContext, _latestGpuTexture, 0, 0, srcTex, &box);
+
+                var elapsedMs = prevTs != 0 ? (nowTs - prevTs) * 1000.0 / Stopwatch.Frequency : double.MaxValue;
+                var nextTs = (prevTs != 0 && elapsedMs < intervalMs * 1.5)
+                    ? Math.Min(nowTs, prevTs + (long)Math.Round(intervalMs * Stopwatch.Frequency / 1000.0))
+                    : nowTs;
+                Interlocked.Exchange(ref _lastCaptureTimestamp, nextTs);
 
                 lock (_frameLock)
                 {

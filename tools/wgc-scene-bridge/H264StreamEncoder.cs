@@ -16,7 +16,10 @@ internal sealed class H264StreamEncoder : IVideoStreamEncoder
     private readonly string _ffmpegPath;
     private readonly int _width;
     private readonly int _height;
-    private readonly int _fps;
+    private int _targetFps;
+    private int _spawnedFps;
+    private int _spawnedGop;
+    private long _pendingGopSwitchSinceTick;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly object _procLock = new();
     private readonly object _writeLock = new();
@@ -45,7 +48,28 @@ internal sealed class H264StreamEncoder : IVideoStreamEncoder
         ActiveEncoder = preferredEncoder;
         _width = width;
         _height = height;
-        _fps = fps;
+        _targetFps = Math.Clamp(fps, 1, 120);
+    }
+
+    private static int ComputeGopFrames(int fps) => Math.Clamp(fps, 12, 30);
+
+    public void UpdateTargetFps(int fps)
+    {
+        if (fps <= 0) return;
+        var nextFps = Math.Clamp(fps, 1, 120);
+        Volatile.Write(ref _targetFps, nextFps);
+        var nextGop = ComputeGopFrames(nextFps);
+        lock (_procLock)
+        {
+            if (nextGop != _spawnedGop)
+            {
+                if (_pendingGopSwitchSinceTick == 0) _pendingGopSwitchSinceTick = Environment.TickCount64;
+            }
+            else
+            {
+                _pendingGopSwitchSinceTick = 0;
+            }
+        }
     }
 
     public void Start(CancellationToken parentCt)
@@ -75,6 +99,16 @@ internal sealed class H264StreamEncoder : IVideoStreamEncoder
             lock (_procLock)
             {
                 if (_disposed) return false;
+                var desiredFps = Math.Clamp(Volatile.Read(ref _targetFps), 1, 120);
+                var desiredGop = ComputeGopFrames(desiredFps);
+                if (_process is not null && !_process.HasExited
+                    && _pendingGopSwitchSinceTick > 0
+                    && desiredGop != _spawnedGop
+                    && Environment.TickCount64 - _pendingGopSwitchSinceTick >= 500)
+                {
+                    KillProcessLocked();
+                    SpawnProcessLocked(ActiveEncoder);
+                }
                 proc = _process;
                 stdin = _stdin;
             }
@@ -150,6 +184,12 @@ internal sealed class H264StreamEncoder : IVideoStreamEncoder
             RedirectStandardError = true
         };
 
+        var spawnFps = Math.Clamp(Volatile.Read(ref _targetFps), 1, 120);
+        var spawnGop = ComputeGopFrames(spawnFps);
+        _spawnedFps = spawnFps;
+        _spawnedGop = spawnGop;
+        _pendingGopSwitchSinceTick = 0;
+
         var args = psi.ArgumentList;
         args.Add("-hide_banner");
         args.Add("-loglevel");
@@ -167,7 +207,7 @@ internal sealed class H264StreamEncoder : IVideoStreamEncoder
         args.Add("-s");
         args.Add($"{_width}x{_height}");
         args.Add("-r");
-        args.Add(_fps.ToString());
+        args.Add(spawnFps.ToString());
         args.Add("-i");
         args.Add("pipe:0");
         args.Add("-c:v");
@@ -211,7 +251,7 @@ internal sealed class H264StreamEncoder : IVideoStreamEncoder
         args.Add("-bf");
         args.Add("0");
         args.Add("-g");
-        args.Add(_fps.ToString());
+        args.Add(spawnGop.ToString());
         args.Add("-pix_fmt");
         args.Add("yuv420p");
         args.Add("-flush_packets");

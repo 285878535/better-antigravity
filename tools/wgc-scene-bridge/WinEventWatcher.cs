@@ -22,6 +22,7 @@ internal sealed class WinEventWatcher : IDisposable
     private uint _targetProcessId;
     private IntPtr _foregroundHookHandle;
     private IntPtr _objectHookHandle;
+    private IntPtr _systemStateHookHandle;
     private volatile string _targetTitle;
     private IntPtr _lastObservedHwnd;
     private long _lastObservedTick;
@@ -36,6 +37,9 @@ internal sealed class WinEventWatcher : IDisposable
 
     /// <summary>前台切换至非 WE 的外部窗口时触发（用于实时刷新最近用户前台窗口句柄）。</summary>
     public event Action<IntPtr>? ExternalForegroundChanged;
+
+    /// <summary>最小化/还原/桌面切换/前台变更时立即唤醒宿主可见性重检。</summary>
+    public event Action<uint>? HostVisibilityDirty;
 
     public WinEventWatcher(string targetTitle, uint targetProcessId = 0)
     {
@@ -133,6 +137,11 @@ internal sealed class WinEventWatcher : IDisposable
             NativeInterop.UnhookWinEvent(_objectHookHandle);
             _objectHookHandle = IntPtr.Zero;
         }
+        if (_systemStateHookHandle != IntPtr.Zero)
+        {
+            NativeInterop.UnhookWinEvent(_systemStateHookHandle);
+            _systemStateHookHandle = IntPtr.Zero;
+        }
     }
 
     private void ReinstallHookOnStaThread()
@@ -167,6 +176,16 @@ internal sealed class WinEventWatcher : IDisposable
             IntPtr.Zero,
             _hookCallback,
             idProcess,
+            0,
+            hookFlags);
+
+        // 全局最小化/还原与虚拟桌面/桌面切换钩子，毫秒级唤醒宿主可见性重检
+        _systemStateHookHandle = NativeInterop.SetWinEventHook(
+            NativeInterop.EVENT_SYSTEM_MINIMIZESTART,
+            NativeInterop.EVENT_SYSTEM_DESKTOPSWITCH,
+            IntPtr.Zero,
+            _hookCallback,
+            0,
             0,
             hookFlags);
     }
@@ -228,8 +247,20 @@ internal sealed class WinEventWatcher : IDisposable
         uint dwEventThread,
         uint dwmsEventTime)
     {
-        if (_disposed || hwnd == IntPtr.Zero) return;
+        if (_disposed) return;
+        if (eventType == NativeInterop.EVENT_SYSTEM_DESKTOPSWITCH)
+        {
+            try { HostVisibilityDirty?.Invoke(eventType); } catch { }
+            return;
+        }
+        if (hwnd == IntPtr.Zero) return;
         if (idObject != NativeInterop.OBJID_WINDOW || idChild != 0) return;
+        if (eventType == NativeInterop.EVENT_SYSTEM_MINIMIZESTART
+            || eventType == NativeInterop.EVENT_SYSTEM_MINIMIZEEND)
+        {
+            try { HostVisibilityDirty?.Invoke(eventType); } catch { }
+            return;
+        }
         if (eventType != NativeInterop.EVENT_SYSTEM_FOREGROUND
             && eventType != NativeInterop.EVENT_OBJECT_CREATE
             && eventType != NativeInterop.EVENT_OBJECT_SHOW
@@ -266,6 +297,7 @@ internal sealed class WinEventWatcher : IDisposable
                     // 回调异常不得影响 WinEvent STA 消息循环
                 }
             }
+            try { HostVisibilityDirty?.Invoke(eventType); } catch { }
             return;
         }
 

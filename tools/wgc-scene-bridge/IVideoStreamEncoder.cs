@@ -12,6 +12,7 @@ internal interface IVideoStreamEncoder : IDisposable
     event Action<string>? EncoderFailed;
 
     void Start(CancellationToken parentCt);
+    void UpdateTargetFps(int fps);
     byte[]? GetLatestKeyframePacket();
     bool TryWriteFrame(byte[] bgraFrame);
     bool TryEncodeFromSource(ICaptureSource source, long frameSeq);

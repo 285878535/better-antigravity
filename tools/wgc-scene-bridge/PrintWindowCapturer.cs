@@ -63,7 +63,8 @@ internal sealed unsafe class PrintWindowCapturer : ICaptureSource
 
     public void SetTargetFps(int fps)
     {
-        _targetFps = Math.Clamp(fps, 1, 120);
+        var next = fps <= 0 ? 0 : Math.Clamp(fps, 1, 120);
+        Interlocked.Exchange(ref _targetFps, next);
     }
 
     public void Start(IntPtr hwnd)
@@ -277,13 +278,14 @@ internal sealed unsafe class PrintWindowCapturer : ICaptureSource
         {
             while (!ct.IsCancellationRequested && !_disposed)
             {
-                var intervalMs = 1000.0 / Math.Clamp(_targetFps, 1, 120);
-                if (_isPaused)
+                var curFps = Volatile.Read(ref _targetFps);
+                if (_isPaused || curFps <= 0)
                 {
                     Thread.Sleep(25);
                     nextTickMs = sw.Elapsed.TotalMilliseconds;
                     continue;
                 }
+                var intervalMs = 1000.0 / Math.Clamp(curFps, 1, 120);
 
                 var hwnd = _currentHwnd;
                 if (hwnd == IntPtr.Zero || !NativeInterop.IsWindow(hwnd))

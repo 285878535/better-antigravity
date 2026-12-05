@@ -11,6 +11,7 @@ internal sealed class CaptureSourceRouter : ICaptureSource
     private readonly object _switchLock = new();
     private ICaptureSource _active;
     private long _deviceGeneration = 1;
+    private int _targetFps = 60;
     private bool _disposed;
 
     public CaptureSourceRouter(string mode, int width, int height)
@@ -36,7 +37,12 @@ internal sealed class CaptureSourceRouter : ICaptureSource
     public event Action? TargetClosed;
     public event Action<long>? FrameReady;
 
-    public void SetTargetFps(int fps) => _active.SetTargetFps(fps);
+    public void SetTargetFps(int fps)
+    {
+        var next = fps <= 0 ? 0 : Math.Clamp(fps, 1, 120);
+        Volatile.Write(ref _targetFps, next);
+        _active.SetTargetFps(next);
+    }
 
     public void Start(IntPtr hwnd)
     {
@@ -125,6 +131,7 @@ internal sealed class CaptureSourceRouter : ICaptureSource
     private void SwitchToPrintWindow(IntPtr hwnd)
     {
         var next = new PrintWindowCapturer(_width, _height);
+        next.SetTargetFps(Volatile.Read(ref _targetFps));
         ICaptureSource prev;
         lock (_switchLock)
         {

@@ -97,8 +97,31 @@ internal static class BridgeProcessHelpers
             ? (prop.GetString() ?? string.Empty)
             : string.Empty;
 
-    public static int TryReadInt32(JsonElement root, string propName) =>
-        root.ValueKind == JsonValueKind.Object && root.TryGetProperty(propName, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out var n) ? n : 0;
+    public static bool TryReadNullableInt32(JsonElement root, string propName, out int value)
+    {
+        value = 0;
+        return root.ValueKind == JsonValueKind.Object
+            && root.TryGetProperty(propName, out var prop)
+            && prop.ValueKind == JsonValueKind.Number
+            && prop.TryGetInt32(out value);
+    }
+
+    public static int ResolveThrottleFps(JsonElement root, int maxBridgeFps, out bool isZeroPause)
+    {
+        var safeMax = Math.Clamp(maxBridgeFps, 1, 120);
+        if (!TryReadNullableInt32(root, "fps", out var reqFps) || reqFps < 0)
+        {
+            isZeroPause = false;
+            return safeMax;
+        }
+        if (reqFps == 0)
+        {
+            isZeroPause = true;
+            return 0;
+        }
+        isZeroPause = false;
+        return Math.Clamp(reqFps, 1, safeMax);
+    }
 
     public static long TryReadInt64(JsonElement root, string propName) =>
         root.ValueKind == JsonValueKind.Object && root.TryGetProperty(propName, out var prop) && prop.ValueKind == JsonValueKind.Number && prop.TryGetInt64(out var n) ? n : 0;
@@ -106,7 +129,106 @@ internal static class BridgeProcessHelpers
     public static bool TryReadBool(JsonElement root, string propName) =>
         root.ValueKind == JsonValueKind.Object && root.TryGetProperty(propName, out var prop) && prop.ValueKind == JsonValueKind.True;
 
+    public static bool IsHostAutoCommand(JsonElement root)
+    {
+        if (TryReadBool(root, "hostAuto")) return true;
+        var reason = TryReadString(root, "reason").Trim();
+        return string.Equals(reason, "host_minimized", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(reason, "host-minimized", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(reason, "host_cloaked", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(reason, "host_occluded", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static void EmitJson(object payload) { Console.Out.WriteLine(JsonSerializer.Serialize(payload)); Console.Out.Flush(); }
+
+    public static bool IsHostOrTargetHidden(WindowManager windowManager) =>
+        windowManager.IsHostMinimized() || (windowManager.IsTargetValid() && NativeInterop.IsIconic(windowManager.MainHwnd));
+
+    public static bool TryEncodeNextFrame(
+        ICaptureSource capturer,
+        IVideoStreamEncoder encoder,
+        byte[] frameBuffer,
+        ref long lastEncodedSeq)
+    {
+        if (encoder.TryEncodeFromSource(capturer, lastEncodedSeq))
+        {
+            lastEncodedSeq = capturer.FrameCounter;
+            return true;
+        }
+        var curSeq = capturer.FrameCounter;
+        if (curSeq > lastEncodedSeq && capturer.TryCopyLatestFrame(frameBuffer))
+        {
+            encoder.TryWriteFrame(frameBuffer);
+            lastEncodedSeq = curSeq;
+            return true;
+        }
+        return false;
+    }
+
+    public static async Task<bool> TryRestoreHostIfNeededAsync(
+        BridgeControlState ctrlState,
+        WindowManager windowManager,
+        SemaphoreSlim controlGate,
+        Func<Task> resumeCaptureLockedAsync,
+        CancellationToken ct)
+    {
+        var hostMinNow = !ctrlState.IsSwitching && IsHostOrTargetHidden(windowManager);
+        if (!ctrlState.IsHostAutoPaused || ctrlState.IsSwitching || hostMinNow) return false;
+
+        await controlGate.WaitAsync(ct).ConfigureAwait(false);
+        long restoreSeq = 0;
+        var exited = false;
+        try
+        {
+            exited = ctrlState.TryExitHostMinimize(IsHostOrTargetHidden(windowManager), out var shouldResumeCapture, out restoreSeq);
+            if (exited && shouldResumeCapture)
+            {
+                await resumeCaptureLockedAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            controlGate.Release();
+        }
+        if (exited)
+        {
+            EmitJson(new { @event = "host_visibility", minimized = false, hidden = false, reason = "host_restored", controlSeq = restoreSeq });
+        }
+        return exited;
+    }
+
+    public static async Task<bool> TryEnterHostHiddenStandbyAsync(
+        BridgeControlState ctrlState,
+        WindowManager windowManager,
+        ICaptureSource capturer,
+        SemaphoreSlim controlGate,
+        Action broadcastStandby,
+        CancellationToken ct)
+    {
+        if (ctrlState.IsSwitching || ctrlState.IsHostMinimizedPaused || !IsHostOrTargetHidden(windowManager)) return false;
+
+        await controlGate.WaitAsync(ct).ConfigureAwait(false);
+        long minSeq = 0;
+        var entered = false;
+        try
+        {
+            entered = ctrlState.TryEnterHostMinimizeStandby(IsHostOrTargetHidden(windowManager), out minSeq);
+            if (entered)
+            {
+                capturer.PauseCapture();
+                broadcastStandby();
+            }
+        }
+        finally
+        {
+            controlGate.Release();
+        }
+        if (entered)
+        {
+            EmitJson(new { @event = "host_visibility", minimized = true, hidden = true, standby = true, reason = windowManager.LastHostHiddenReason, controlSeq = minSeq });
+        }
+        return entered;
+    }
 
     public static async Task FlushEncoderAfterWakeAsync(
         ICaptureSource capturer,

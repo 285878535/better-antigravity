@@ -49,23 +49,23 @@ internal static class Program
         var activeWindowTitle = opts.WindowTitle;
         var activeWorkshopId = string.Empty;
         var activePreviewUrl = string.Empty;
-        var windowManager = new WindowManager(opts.Width, opts.Height, opts.HostProcessName);
+        var windowManager = new WindowManager(opts.Width, opts.Height, opts.HostProcessName, opts.ParentPid);
+        using var visibilitySignal = new AutoResetEvent(false);
         using var winEventWatcher = new WinEventWatcher(activeWindowTitle);
+        winEventWatcher.HostVisibilityDirty += _ =>
+        {
+            windowManager.InvalidateHostVisibilityCache();
+            try { visibilitySignal.Set(); } catch { }
+        };
         winEventWatcher.Start();
 
-        var switching = 0;
-        var standby = 0;
-        var paused = 0;
-        var hostMinimizedPaused = 0;
-        var hostPausedByMinimize = 0;
+        var ctrlState = new BridgeControlState(opts.Fps);
         var startupDone = 0;
-        var targetFps = Math.Clamp(opts.Fps, 1, 120);
-        long currentSwitchSeq = 0;
         BindWinEventStealthHandlers(
             winEventWatcher,
             windowManager,
             () => Volatile.Read(ref activeWindowTitle),
-            () => Volatile.Read(ref startupDone) == 0 || Volatile.Read(ref switching) == 1);
+            () => Volatile.Read(ref startupDone) == 0 || ctrlState.IsSwitching);
 
         // 启动时先快照宿主前台窗口，供 WE 抢焦点时秒还焦点与最小化检测
         windowManager.CaptureHostForegroundWindow();
@@ -84,17 +84,16 @@ internal static class Program
         }
 
         using ICaptureSource capturer = new CaptureSourceRouter(opts.CaptureMode, opts.Width, opts.Height);
-        capturer.SetTargetFps(opts.Fps);
+        capturer.SetTargetFps(ctrlState.MaxFps);
         using var frameSignal = new AutoResetEvent(false);
-        capturer.FrameReady += _ => frameSignal.Set();
-        using IVideoStreamEncoder encoder = VideoStreamEncoderFactory.Create(capturer, opts.FfmpegPath, opts.Encoder, opts.Width, opts.Height, opts.Fps);
+        capturer.FrameReady += _ => { try { frameSignal.Set(); } catch { } };
+        using IVideoStreamEncoder encoder = VideoStreamEncoderFactory.Create(capturer, opts.FfmpegPath, opts.Encoder, opts.Width, opts.Height, ctrlState.MaxFps);
         var bakeRecorder = new BakeRecorder(opts.FfmpegPath, opts.Encoder, opts.Width, opts.Height, capturer, opts.BakeDir);
         using var controlGate = new SemaphoreSlim(1, 1);
-        var controlChannel = Channel.CreateUnbounded<(string Type, long Seq, string WorkshopId, string PreviewUrl, string WindowTitle, long Generation, bool HostAuto)>(
+        var controlChannel = Channel.CreateUnbounded<(string Type, long Seq, string WorkshopId, string PreviewUrl, string WindowTitle, long CmdGen, long RebindGen, bool HostAuto)>(
             new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
         var flushBuffer = new byte[opts.Width * opts.Height * 4];
         var flushLock = new object();
-        long commandGeneration = 0;
         var targetClosedNotified = 0;
         var rebindCancelLock = new object();
         CancellationTokenSource? activeRebindCts = null;
@@ -117,7 +116,7 @@ internal static class Program
                 type = "scene_state",
                 workshopId = widOverride ?? Volatile.Read(ref activeWorkshopId),
                 status,
-                switchSeq = seq > 0 ? seq : Interlocked.Read(ref currentSwitchSeq),
+                switchSeq = seq > 0 ? seq : ctrlState.CurrentSwitchSeq,
                 hwnd = boundHwnd.HasValue ? $"0x{boundHwnd.Value.ToInt64():X8}" : null,
                 sameHwnd
             }));
@@ -146,7 +145,7 @@ internal static class Program
             }
         }
 
-        async Task PerformRebindAsync(string reqTitle, long seq, string widSnapshot, string previewSnapshot, long genSnapshot)
+        async Task PerformRebindAsync(string reqTitle, long seq, string widSnapshot, string previewSnapshot, long rebindGenSnapshot)
         {
             CancellationTokenSource linkedCts;
             lock (rebindCancelLock)
@@ -164,9 +163,9 @@ internal static class Program
                 var targetTitle = !string.IsNullOrWhiteSpace(reqTitle) ? reqTitle.Trim() : Volatile.Read(ref activeWindowTitle);
                 var targetWid = !string.IsNullOrWhiteSpace(widSnapshot) ? widSnapshot : Volatile.Read(ref activeWorkshopId);
                 var targetPreview = !string.IsNullOrWhiteSpace(previewSnapshot) ? previewSnapshot : Volatile.Read(ref activePreviewUrl);
-                var effectiveSeq = seq > 0 ? seq : Interlocked.Read(ref currentSwitchSeq);
+                var effectiveSeq = seq > 0 ? seq : ctrlState.CurrentSwitchSeq;
 
-                if (opCt.IsCancellationRequested || Interlocked.Read(ref commandGeneration) > genSnapshot)
+                if (opCt.IsCancellationRequested || ctrlState.RebindGen > rebindGenSnapshot)
                 {
                     EmitSwitchAck(false, effectiveSeq, targetWid, targetPreview, error: "SWITCH_SUPERSEDED");
                     return;
@@ -179,7 +178,7 @@ internal static class Program
                 }
                 Volatile.Write(ref activeWorkshopId, targetWid);
                 Volatile.Write(ref activePreviewUrl, targetPreview);
-                if (seq > 0) Interlocked.Exchange(ref currentSwitchSeq, seq);
+                effectiveSeq = ctrlState.CommitSwitchSeq(seq);
 
                 var prevCounter = capturer.FrameCounter;
                 var prevHwnd = capturer.CurrentHwnd;
@@ -195,7 +194,7 @@ internal static class Program
                     resolvedHwnd = prevHwnd;
                 }
 
-                if (opCt.IsCancellationRequested || Interlocked.Read(ref commandGeneration) > genSnapshot)
+                if (opCt.IsCancellationRequested || ctrlState.RebindGen > rebindGenSnapshot)
                 {
                     EmitSwitchAck(false, effectiveSeq, targetWid, targetPreview, error: "SWITCH_SUPERSEDED");
                     return;
@@ -203,7 +202,7 @@ internal static class Program
 
                 if (resolvedHwnd == IntPtr.Zero || !WindowManager.IsTrustedTargetWindow(resolvedHwnd, targetTitle, requireTitleMatch: true))
                 {
-                    Volatile.Write(ref switching, 0);
+                    ctrlState.ClearSwitching();
                     EmitSwitchAck(false, effectiveSeq, targetWid, targetPreview, error: "WINDOW_NOT_FOUND");
                     return;
                 }
@@ -211,6 +210,7 @@ internal static class Program
                 var sameHwnd = resolvedHwnd == prevHwnd && prevHwnd != IntPtr.Zero;
                 windowManager.BindWindow(resolvedHwnd);
                 winEventWatcher.UpdateTargetProcessId(windowManager.TargetPid > 0 ? (uint)windowManager.TargetPid : 0u);
+                windowManager.EnsureReadyForCapture(resolvedHwnd, targetTitle);
 
                 if (sameHwnd)
                 {
@@ -232,11 +232,13 @@ internal static class Program
 
                 ApplyBackendPlacement();
 
-                Volatile.Write(ref standby, 0);
-                Volatile.Write(ref paused, 0);
-                Volatile.Write(ref hostPausedByMinimize, 0);
-                Volatile.Write(ref hostMinimizedPaused, 0);
-                Volatile.Write(ref switching, 0);
+                ctrlState.CompleteRebind(out var restoredFps);
+                if (restoredFps > 0)
+                {
+                    capturer.SetTargetFps(restoredFps);
+                    encoder.UpdateTargetFps(restoredFps);
+                }
+                try { visibilitySignal.Set(); } catch { }
 
                 await FlushAfterWakeAsync(prevCounter, opCt).ConfigureAwait(false);
 
@@ -247,15 +249,15 @@ internal static class Program
             {
                 if (!cts.IsCancellationRequested)
                 {
-                    Volatile.Write(ref switching, 0);
-                    var effectiveSeq = seq > 0 ? seq : Interlocked.Read(ref currentSwitchSeq);
+                    ctrlState.ClearSwitching();
+                    var effectiveSeq = seq > 0 ? seq : ctrlState.CurrentSwitchSeq;
                     EmitSwitchAck(false, effectiveSeq, widSnapshot, previewSnapshot, error: "SWITCH_CANCELLED");
                 }
             }
             catch (Exception ex)
             {
-                Volatile.Write(ref switching, 0);
-                var effectiveSeq = seq > 0 ? seq : Interlocked.Read(ref currentSwitchSeq);
+                ctrlState.ClearSwitching();
+                var effectiveSeq = seq > 0 ? seq : ctrlState.CurrentSwitchSeq;
                 EmitSwitchAck(false, effectiveSeq, widSnapshot, previewSnapshot, error: ex.Message);
             }
             finally
@@ -272,20 +274,13 @@ internal static class Program
             }
         }
 
-        async Task PerformResumeAsync()
+        async Task ResumeCaptureLockedAsync()
         {
-            await controlGate.WaitAsync(cts.Token).ConfigureAwait(false);
             try
             {
                 windowManager.CaptureHostForegroundWindow();
                 var prevCounter = capturer.FrameCounter;
                 var curTitle = Volatile.Read(ref activeWindowTitle);
-                Volatile.Write(ref standby, 0);
-                Volatile.Write(ref paused, 0);
-                Volatile.Write(ref hostPausedByMinimize, 0);
-                Volatile.Write(ref hostMinimizedPaused, 0);
-                Volatile.Write(ref switching, 0);
-
                 var targetHwnd = windowManager.IsTargetValid() && WindowManager.IsTrustedTargetWindow(windowManager.MainHwnd, curTitle, requireTitleMatch: true)
                     ? windowManager.MainHwnd
                     : WindowManager.FindMatchingWindow(curTitle);
@@ -293,6 +288,7 @@ internal static class Program
                 {
                     windowManager.BindWindow(targetHwnd);
                     winEventWatcher.UpdateTargetProcessId(windowManager.TargetPid > 0 ? (uint)windowManager.TargetPid : 0u);
+                    windowManager.EnsureReadyForCapture(targetHwnd, curTitle);
                     windowManager.ApplyPreCaptureStealth(targetHwnd, curTitle);
                     capturer.ResumeCapture(targetHwnd);
                     windowManager.ApplyPostCaptureStealth(targetHwnd, curTitle);
@@ -311,10 +307,6 @@ internal static class Program
             {
                 // 忽略恢复瞬时异常
             }
-            finally
-            {
-                controlGate.Release();
-            }
         }
 
         _ = Task.Run(async () =>
@@ -331,7 +323,7 @@ internal static class Program
                             try
                             {
                                 windowManager.CaptureHostForegroundWindow();
-                                if (cmd.Seq > 0) Interlocked.Exchange(ref currentSwitchSeq, cmd.Seq);
+                                if (!ctrlState.BeginPrepareSwitch(cmd.Seq, out _)) break;
                                 if (!string.IsNullOrWhiteSpace(cmd.WorkshopId)) Volatile.Write(ref activeWorkshopId, cmd.WorkshopId);
                                 if (!string.IsNullOrWhiteSpace(cmd.PreviewUrl)) Volatile.Write(ref activePreviewUrl, cmd.PreviewUrl);
                                 if (!string.IsNullOrWhiteSpace(cmd.WindowTitle))
@@ -339,9 +331,6 @@ internal static class Program
                                     Volatile.Write(ref activeWindowTitle, cmd.WindowTitle);
                                     winEventWatcher.UpdateTargetTitle(cmd.WindowTitle);
                                 }
-                                Volatile.Write(ref switching, 1);
-                                Volatile.Write(ref hostPausedByMinimize, 0);
-                                Volatile.Write(ref hostMinimizedPaused, 0);
                                 // 放宽为全局对象钩子（idProcess = 0），但前台切换始终由 EVENT_SYSTEM_FOREGROUND 全程守卫，绝非无保护空窗
                                 winEventWatcher.UpdateTargetProcessId(0);
                                 winEventWatcher.ResetObservation();
@@ -354,38 +343,79 @@ internal static class Program
                             break;
                         }
                         case "rebind":
-                            await PerformRebindAsync(cmd.WindowTitle, cmd.Seq, cmd.WorkshopId, cmd.PreviewUrl, cmd.Generation).ConfigureAwait(false);
+                            await PerformRebindAsync(cmd.WindowTitle, cmd.Seq, cmd.WorkshopId, cmd.PreviewUrl, cmd.RebindGen).ConfigureAwait(false);
                             break;
                         case "pause":
                         {
                             await controlGate.WaitAsync(cts.Token).ConfigureAwait(false);
                             try
                             {
-                                Volatile.Write(ref paused, 1);
-                                Volatile.Write(ref hostPausedByMinimize, cmd.HostAuto ? 1 : 0);
-                                if (!cmd.HostAuto) Volatile.Write(ref hostMinimizedPaused, 0);
+                                if (ctrlState.ShouldSkipPauseOrStandby(cmd.Seq, cmd.CmdGen, cmd.HostAuto, IsHostOrTargetHidden(windowManager))) break;
+                                var broadcastPaused = ctrlState.ApplyPause(cmd.HostAuto);
                                 capturer.PauseCapture();
-                                if (Volatile.Read(ref standby) == 0) BroadcastState("paused");
+                                if (broadcastPaused) BroadcastState("paused");
+                                try { visibilitySignal.Set(); } catch { }
                             }
                             finally { controlGate.Release(); }
                             break;
                         }
                         case "resume":
-                            await PerformResumeAsync().ConfigureAwait(false);
+                        {
+                            await controlGate.WaitAsync(cts.Token).ConfigureAwait(false);
+                            try
+                            {
+                                if (ctrlState.ShouldSkipResume(cmd.Seq, cmd.CmdGen, cmd.HostAuto)) break;
+                                ctrlState.ApplyResume(cmd.HostAuto, out var restoredFps);
+                                if (restoredFps > 0)
+                                {
+                                    capturer.SetTargetFps(restoredFps);
+                                    encoder.UpdateTargetFps(restoredFps);
+                                }
+                                await ResumeCaptureLockedAsync().ConfigureAwait(false);
+                                try { visibilitySignal.Set(); } catch { }
+                            }
+                            finally { controlGate.Release(); }
                             break;
+                        }
                         case "standby":
                         {
                             await controlGate.WaitAsync(cts.Token).ConfigureAwait(false);
                             try
                             {
-                                Volatile.Write(ref standby, 1);
-                                Volatile.Write(ref paused, 1);
-                                Volatile.Write(ref switching, 0);
-                                Volatile.Write(ref hostPausedByMinimize, cmd.HostAuto ? 1 : 0);
-                                if (!cmd.HostAuto) Volatile.Write(ref hostMinimizedPaused, 0);
-                                bakeRecorder.CancelActiveBake();
+                                if (ctrlState.ShouldSkipPauseOrStandby(cmd.Seq, cmd.CmdGen, cmd.HostAuto, IsHostOrTargetHidden(windowManager))) break;
+                                ctrlState.ApplyStandby(cmd.HostAuto);
+                                if (!cmd.HostAuto) bakeRecorder.CancelActiveBake();
                                 capturer.PauseCapture();
                                 BroadcastState("standby");
+                                try { visibilitySignal.Set(); } catch { }
+                            }
+                            finally { controlGate.Release(); }
+                            break;
+                        }
+                        case "throttle_pause":
+                        {
+                            await controlGate.WaitAsync(cts.Token).ConfigureAwait(false);
+                            try
+                            {
+                                if (ctrlState.ShouldRunThrottlePause(cmd.CmdGen))
+                                {
+                                    capturer.PauseCapture();
+                                    BroadcastState("paused");
+                                }
+                            }
+                            finally { controlGate.Release(); }
+                            break;
+                        }
+                        case "throttle_resume":
+                        {
+                            await controlGate.WaitAsync(cts.Token).ConfigureAwait(false);
+                            try
+                            {
+                                if (ctrlState.ShouldRunThrottleResume() && capturer.IsPaused)
+                                {
+                                    await ResumeCaptureLockedAsync().ConfigureAwait(false);
+                                    try { visibilitySignal.Set(); } catch { }
+                                }
                             }
                             finally { controlGate.Release(); }
                             break;
@@ -406,28 +436,35 @@ internal static class Program
                 case "resume":
                 case "standby":
                 {
-                    var gen = Interlocked.Increment(ref commandGeneration);
-                    if (type is "prepare_switch" or "standby")
+                    var seq = TryReadInt64(root, "switchSeq");
+                    var hostAuto = IsHostAutoCommand(root);
+                    if (!ctrlState.TryAcceptControlCommand(type, seq, hostAuto, out var cmdGen, out var rebindGen, out var cancelRebind)) break;
+                    if (cancelRebind)
                     {
                         lock (rebindCancelLock) { try { activeRebindCts?.Cancel(); } catch { } }
                     }
-                    var seq = TryReadInt64(root, "switchSeq");
                     var reqWid = TryReadString(root, "workshopId").Trim();
                     var reqPreview = TryReadString(root, "previewUrl").Trim();
                     var reqTitle = TryReadString(root, "windowTitle").Trim();
-                    var reqReason = TryReadString(root, "reason").Trim();
-                    var hostAuto = TryReadBool(root, "hostAuto")
-                        || string.Equals(reqReason, "host_minimized", StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(reqReason, "host-minimized", StringComparison.OrdinalIgnoreCase);
-                    controlChannel.Writer.TryWrite((type, seq, reqWid, reqPreview, reqTitle, gen, hostAuto));
+                    controlChannel.Writer.TryWrite((type, seq, reqWid, reqPreview, reqTitle, cmdGen, rebindGen, hostAuto));
                     break;
                 }
                 case "throttle":
                 {
-                    var reqFps = TryReadInt32(root, "fps");
-                    var nextFps = reqFps > 0 ? Math.Clamp(reqFps, 1, 120) : Math.Clamp(opts.Fps, 1, 120);
+                    var seq = TryReadInt64(root, "switchSeq");
+                    var nextFps = ResolveThrottleFps(root, ctrlState.MaxFps, out var isZeroPause);
+                    if (!ctrlState.TryApplyThrottle(seq, nextFps, isZeroPause, out var cmdGen, out var needPause, out var needResume)) break;
                     capturer.SetTargetFps(nextFps);
-                    Interlocked.Exchange(ref targetFps, nextFps);
+                    if (nextFps > 0) encoder.UpdateTargetFps(nextFps);
+                    if (needPause)
+                    {
+                        controlChannel.Writer.TryWrite(("throttle_pause", seq, string.Empty, string.Empty, string.Empty, cmdGen, 0, false));
+                    }
+                    else if (needResume)
+                    {
+                        controlChannel.Writer.TryWrite(("throttle_resume", seq, string.Empty, string.Empty, string.Empty, cmdGen, 0, false));
+                    }
+                    try { visibilitySignal.Set(); } catch { }
                     break;
                 }
                 case "cancel_bake":
@@ -449,7 +486,7 @@ internal static class Program
         capturer.TargetClosed += () =>
         {
             // 热切或温热待命期间旧窗口可能重建，不触发常驻桥退出
-            if (Volatile.Read(ref switching) == 1 || Volatile.Read(ref standby) == 1) return;
+            if (ctrlState.IsSwitching || ctrlState.IsStandby) return;
             NotifyTargetClosed("capture_item_closed");
         };
 
@@ -555,15 +592,7 @@ internal static class Program
             // 必须在所有捕获后端（含 auto -> PrintWindow 回退）稳定后再启动编码器，确保绑定最终 D3D11Device
             encoder.Start(cts.Token);
             long lastEncodedSeq = 0;
-            if (encoder.TryEncodeFromSource(capturer, 0))
-            {
-                lastEncodedSeq = capturer.FrameCounter;
-            }
-            else if (capturer.TryCopyLatestFrame(frameBuffer))
-            {
-                encoder.TryWriteFrame(frameBuffer);
-                lastEncodedSeq = capturer.FrameCounter;
-            }
+            TryEncodeNextFrame(capturer, encoder, frameBuffer, ref lastEncodedSeq);
             Console.Error.WriteLine($"[wgc-diag] ready port={wsServer.BoundPort} hwnd=0x{hwnd.ToInt64():X8} wePid={windowManager.TargetPid} capture={capturer.BackendName} borderDisabled={capturer.BorderDisabled} encoder={encoder.ActiveEncoder} backend={encoder.EncoderBackend} hasRealFrame={capturer.HasRealFrame} counter={capturer.FrameCounter}");
 
             EmitJson(new
@@ -574,7 +603,7 @@ internal static class Program
                 wePid = windowManager.TargetPid,
                 width = opts.Width,
                 height = opts.Height,
-                fps = targetFps,
+                fps = ctrlState.TargetFps,
                 encoder = encoder.ActiveEncoder,
                 encoderBackend = encoder.EncoderBackend,
                 captureBackend = capturer.BackendName,
@@ -586,50 +615,30 @@ internal static class Program
             var paceSw = Stopwatch.StartNew();
             var lastEncodeMs = -1000.0;
             long invalidWindowSinceTick = 0;
-            WaitHandle[] waitHandles = { frameSignal, cts.Token.WaitHandle };
+            WaitHandle[] waitHandles = { frameSignal, visibilitySignal, cts.Token.WaitHandle };
+            WaitHandle[] inactiveWaitHandles = { visibilitySignal, cts.Token.WaitHandle };
 
             while (!cts.IsCancellationRequested)
             {
-                // 优先检测宿主最小化/还原：即使已联动 pause/standby，也必须持续轮询恢复，彻底消除恢复死锁
-                var isHostAutoPaused = Volatile.Read(ref hostMinimizedPaused) == 1 || Volatile.Read(ref hostPausedByMinimize) == 1;
-                var hostMinNow = Volatile.Read(ref switching) == 0
-                    && (windowManager.IsHostMinimized() || (windowManager.IsTargetValid() && NativeInterop.IsIconic(windowManager.MainHwnd)));
-                if (isHostAutoPaused && Volatile.Read(ref switching) == 0 && !hostMinNow && !windowManager.IsHostMinimized())
+                // 优先检测宿主最小化/遮挡/Cloak 与还原：即使已联动 pause/standby，也必须持续响应恢复，彻底消除恢复死锁
+                if (await TryRestoreHostIfNeededAsync(ctrlState, windowManager, controlGate, ResumeCaptureLockedAsync, cts.Token).ConfigureAwait(false))
                 {
-                    Volatile.Write(ref hostMinimizedPaused, 0);
-                    if (Volatile.Read(ref hostPausedByMinimize) == 1)
-                    {
-                        Volatile.Write(ref hostPausedByMinimize, 0);
-                        Volatile.Write(ref paused, 0);
-                        Volatile.Write(ref standby, 0);
-                    }
-                    if (Volatile.Read(ref paused) == 0 && Volatile.Read(ref standby) == 0)
-                    {
-                        capturer.ResumeCapture(windowManager.MainHwnd);
-                        BroadcastState("streaming", boundHwnd: windowManager.MainHwnd);
-                    }
-                    EmitJson(new { @event = "host_visibility", minimized = false, hidden = false, reason = "host_restored" });
+                    lastEncodeMs = -1000.0;
                 }
 
-                var isInactive = Volatile.Read(ref paused) == 1
-                    || Volatile.Read(ref standby) == 1
-                    || Volatile.Read(ref switching) == 1;
-
-                if (isInactive)
+                if (ctrlState.IsInactive)
                 {
-                    if (Volatile.Read(ref hostPausedByMinimize) == 0) Volatile.Write(ref hostMinimizedPaused, 0);
+                    ctrlState.ClearTransientHostMinimizedIfManualPause();
                     invalidWindowSinceTick = 0;
                     windowManager.EnsureBackgroundAlive(isPausedOrStandby: true, Volatile.Read(ref activeWindowTitle));
-                    await Task.Delay(40, cts.Token).ConfigureAwait(false);
-                    lastEncodeMs = paceSw.Elapsed.TotalMilliseconds;
+                    WaitHandle.WaitAny(inactiveWaitHandles, 40);
+                    lastEncodeMs = -1000.0;
                     continue;
                 }
 
-                if (hostMinNow && Volatile.Read(ref hostMinimizedPaused) == 0)
+                if (await TryEnterHostHiddenStandbyAsync(ctrlState, windowManager, capturer, controlGate, () => BroadcastState("standby"), cts.Token).ConfigureAwait(false))
                 {
-                    Volatile.Write(ref hostMinimizedPaused, 1);
-                    capturer.PauseCapture();
-                    EmitJson(new { @event = "host_visibility", minimized = true, hidden = true, reason = "host_minimized" });
+                    continue;
                 }
 
                 if (!windowManager.IsTargetValid())
@@ -638,13 +647,12 @@ internal static class Program
                     var recovered = WindowManager.FindMatchingWindow(curTitle);
                     if (recovered != IntPtr.Zero
                         && WindowManager.IsTrustedTargetWindow(recovered, curTitle, requireTitleMatch: true)
-                        && WindowManager.IsReadyTargetWindow(recovered))
+                        && WindowManager.IsReadyTargetWindow(recovered, windowManager.MainHwnd))
                     {
                         invalidWindowSinceTick = 0;
                         var curWid = Volatile.Read(ref activeWorkshopId);
                         var curPrev = Volatile.Read(ref activePreviewUrl);
-                        var gen = Interlocked.Read(ref commandGeneration);
-                        await PerformRebindAsync(curTitle, 0, curWid, curPrev, gen).ConfigureAwait(false);
+                        await PerformRebindAsync(curTitle, 0, curWid, curPrev, ctrlState.RebindGen).ConfigureAwait(false);
                         continue;
                     }
                     if (!windowManager.IsTargetProcessAlive())
@@ -663,7 +671,7 @@ internal static class Program
                 }
                 invalidWindowSinceTick = 0;
 
-                var isHostMinPaused = Volatile.Read(ref hostMinimizedPaused) == 1;
+                var isHostMinPaused = ctrlState.IsHostMinimizedPaused;
                 windowManager.EnsureBackgroundAlive(isHostMinPaused, Volatile.Read(ref activeWindowTitle));
 
                 // WGC 3s 无新帧自动平滑降级 PrintWindow 离屏，窗口立即推到 (-w-128, -h-128)
@@ -682,30 +690,19 @@ internal static class Program
                     }
                 }
 
-                var curFps = Math.Clamp(Volatile.Read(ref targetFps), 1, 120);
-                var minIntervalMs = (1000.0 / curFps) * 0.78;
+                var curFps = Math.Clamp(ctrlState.TargetFps, 1, ctrlState.MaxFps);
+                var intervalMs = 1000.0 / curFps;
+                var minIntervalMs = Math.Max(1.0, intervalMs - 4.0);
                 var nowMs = paceSw.Elapsed.TotalMilliseconds;
                 if (!isHostMinPaused && nowMs - lastEncodeMs >= minIntervalMs)
                 {
-                    var encoded = encoder.TryEncodeFromSource(capturer, lastEncodedSeq);
-                    if (encoded)
+                    if (TryEncodeNextFrame(capturer, encoder, frameBuffer, ref lastEncodedSeq))
                     {
-                        lastEncodedSeq = capturer.FrameCounter;
-                        lastEncodeMs = nowMs;
-                    }
-                    else
-                    {
-                        var curSeq = capturer.FrameCounter;
-                        if (curSeq > lastEncodedSeq && capturer.TryCopyLatestFrame(frameBuffer))
-                        {
-                            encoder.TryWriteFrame(frameBuffer);
-                            lastEncodedSeq = curSeq;
-                            lastEncodeMs = nowMs;
-                        }
+                        lastEncodeMs = (nowMs - lastEncodeMs < intervalMs * 1.5) ? Math.Min(nowMs, lastEncodeMs + intervalMs) : nowMs;
                     }
                 }
 
-                var waitBudgetMs = Math.Clamp((int)Math.Ceiling(1000.0 / curFps), 4, 80);
+                var waitBudgetMs = Math.Clamp((int)Math.Ceiling(intervalMs), 4, 80);
                 WaitHandle.WaitAny(waitHandles, waitBudgetMs);
             }
         }
