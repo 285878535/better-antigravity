@@ -25,6 +25,7 @@ import {
   buildSidebarCleanupExpression,
 } from './channel-coordinator.mjs';
 import { ChannelServiceManager } from './channel-services.mjs';
+import { ComposerDraftsStore, purgeComposerDraftsFileSync } from './composer-drafts-store.mjs';
 import { SwarmSessionManager } from './swarm-session-manager.mjs';
 import {
   ensureChannelBinding,
@@ -615,6 +616,9 @@ export class ChannelOrchestrator {
       for (const entry of this.sessionRegistry.sessions.values()) {
         resetAllChannelCircuits(entry);
       }
+      if (expandedPatch.composerDrafts === 'off' || ((current?.composerDrafts === 'on' || current?.composerDrafts === true) && next?.composerDrafts !== 'on' && next?.composerDrafts !== true)) {
+        try { this.releaseComposerDraftsOnOff({ purge: true }); } catch {}
+      }
       return { ok: true, config: next };
     } catch {
       return { ok: false, config: current, error: 'config_write_failed' };
@@ -731,6 +735,30 @@ export class ChannelOrchestrator {
   ensureWallpaperService() { return this.services.ensureWallpaperService(); }
   ensureSuggesterService() { return this.services.ensureSuggesterService(); }
   ensurePromptEnhancerService() { return this.services.ensurePromptEnhancerService(); }
+  ensureComposerDraftsStore() {
+    if (this._deps && this._deps.composerDraftsStore) {
+      return this._deps.composerDraftsStore;
+    }
+    const cfg = this.getCdp()?.readConfig?.();
+    if (cfg && cfg.composerDrafts !== 'on' && cfg.composerDrafts !== true) {
+      return null;
+    }
+    if (!this._composerDraftsStore) this._composerDraftsStore = new ComposerDraftsStore();
+    return this._composerDraftsStore;
+  }
+  getComposerDraftsStore() { return this.ensureComposerDraftsStore(); }
+  releaseComposerDraftsOnOff({ purge = false } = {}) {
+    if (purge) {
+      try {
+        if (this._deps?.composerDraftsStore) this._deps.composerDraftsStore.purgeDraftsSync();
+        else if (this._composerDraftsStore) this._composerDraftsStore.purgeDraftsSync();
+        else purgeComposerDraftsFileSync();
+      } catch {}
+    }
+    this._composerDraftsStore = null;
+    try { this.setChannelExpr('composerDrafts', ''); } catch {}
+    try { this.getCdp()?.clearComposerDraftsMemCache?.(); } catch {}
+  }
 
   async refreshCustomAssetsChannel(opts = {}) {
     const cdp = this.getCdp();

@@ -16,6 +16,7 @@ import { detectActiveThemeFromConfig } from './wallpaper-theme-rpc.mjs';
 import { formatDockHumanError } from './dock-human-errors.mjs';
 import { dismissStorageGuardBanners } from './storage-guard-coordinator.mjs';
 import { isAutomatedTestRuntime } from './pid-lock.mjs';
+import { purgeComposerDraftsFileSync } from './composer-drafts-store.mjs';
 
 const require = createRequire(import.meta.url);
 const { reconcileConfigAliases } = require('../config/schema.cjs');
@@ -358,7 +359,11 @@ export function annotateDlcState(state, baseDir, cfg, configDir) {
 }
 
 async function moduleResult(env, result, moduleId, enabled) {
+  const prevCfg = env.readConfig?.() || {};
   env.markConfig(result.config);
+  if (!enabled) {
+    purgeComposerDraftsIfDisabled(env.ctx, moduleId === 'composerDrafts' ? { ...prevCfg, composerDrafts: 'on' } : prevCfg, result.config);
+  }
   if (moduleId === 'wallpaper') {
     const key = env.baseDir || '';
     const gen = (WP_LIFECYCLE_GEN.get(key) || 0) + 1;
@@ -460,7 +465,23 @@ function syncResidentThoughtProxyState(env, services, proxyMode, customProxyUrl)
   }
 }
 
+function purgeComposerDraftsIfDisabled(ctx, prevCfg, nextCfg) {
+  const wasOn = prevCfg?.composerDrafts === 'on' || prevCfg?.composerDrafts === true;
+  const isOn = nextCfg?.composerDrafts === 'on' || nextCfg?.composerDrafts === true;
+  if (!wasOn || isOn) return;
+  try {
+    if (typeof ctx?.rpc?.channelOrchestrator?.releaseComposerDraftsOnOff === 'function') {
+      ctx.rpc.channelOrchestrator.releaseComposerDraftsOnOff({ purge: true });
+    } else if (ctx?.composerDraftsStore?.purgeDraftsSync) {
+      ctx.composerDraftsStore.purgeDraftsSync();
+    } else if (!isAutomatedTestRuntime() || ctx?.composerDraftsFile) {
+      purgeComposerDraftsFileSync(ctx?.composerDraftsFile ? { filePath: ctx.composerDraftsFile } : {});
+    }
+  } catch {}
+}
+
 async function dismissStorageGuardIfDisabled(ctx, prevCfg, nextCfg) {
+  purgeComposerDraftsIfDisabled(ctx, prevCfg, nextCfg);
   const offNow = nextCfg?.storageGuard === 'off' || nextCfg?.storageGuard === false;
   const offBefore = prevCfg?.storageGuard === 'off' || prevCfg?.storageGuard === false;
   if (!offNow || offBefore) return;
@@ -558,7 +579,8 @@ export async function handleDockActions(action, payload, env) {
     case 'module-disable': {
       const clearApiKeys = moduleId === 'ai' && payload.clearApiKeys === true;
       const services = resolveServices(ctx);
-      const result = disableModule(baseDir, moduleId, env.readConfig(), {
+      const prevCfg = env.readConfig();
+      const result = disableModule(baseDir, moduleId, prevCfg, {
         ...lifecycleOptions(env, moduleId), clearCache: payload.clearCache === true, clearApiKeys,
         ...(clearApiKeys ? {
           resetProfiles: () => getLlmService(env).clearAllApiKeys(),
@@ -566,6 +588,7 @@ export async function handleDockActions(action, payload, env) {
         } : {}),
       });
       if (clearApiKeys) { try { services?.reloadLlmConfig?.(); } catch {} }
+      if (result?.ok) purgeComposerDraftsIfDisabled(ctx, prevCfg, result.config);
       return moduleResult(env, result, moduleId, false);
     }
     case 'module-enable': {

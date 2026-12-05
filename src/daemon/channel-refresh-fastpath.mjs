@@ -76,8 +76,12 @@ export function syncBundleForConfigRefresh(orch, preCfg, persistentSpecs, isEnab
 
   for (const spec of persistentSpecs) {
     if (!shouldRebuildSpecOnDiff(orch, spec, currentCfg, changedKeys)) continue;
-    if (!isEnabledFn(orch, spec, currentCfg) && spec.id !== 'omni' && !spec.tracksSkippedNonHost) {
+    if (!isEnabledFn(orch, spec, currentCfg) && spec.id !== 'omni' && (!spec.tracksSkippedNonHost || spec.id === 'composerDrafts')) {
       orch.setChannelExpr?.(spec.id, '');
+      if (spec.id === 'composerDrafts') {
+        const wasOn = Boolean(orch._lastBroadcastCfg && (orch._lastBroadcastCfg.composerDrafts === 'on' || orch._lastBroadcastCfg.composerDrafts === true));
+        try { orch.releaseComposerDraftsOnOff?.({ purge: wasOn }); } catch {}
+      }
       continue;
     }
     orch.buildChannelExpr(spec, currentCfg, cacheOpts, { allowSidebarWithoutReadConfig: true });

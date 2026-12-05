@@ -61,6 +61,7 @@ export class ChannelServiceManager {
     this._lazyPromptEnhancerService = promptEnhancerService;
     this._promptEnhancerServicePromise = null;
     this._promptEnhancerStopped = false;
+    this._composerDraftsStopped = false;
     this._disposing = false;
   }
 
@@ -92,6 +93,7 @@ export class ChannelServiceManager {
     this._wallpaperStopped = false;
     this._suggesterStopped = false;
     this._promptEnhancerStopped = false;
+    this._composerDraftsStopped = false;
     if (this._rootDir) {
       try { refreshLegacyLlmState({ channelServices: this }, this._rootDir); } catch {}
     }
@@ -104,6 +106,7 @@ export class ChannelServiceManager {
     this._wallpaperStopped = true;
     this._suggesterStopped = true;
     this._promptEnhancerStopped = true;
+    this._composerDraftsStopped = true;
   }
 
   getSidebarServerMeta() {
@@ -201,6 +204,7 @@ export class ChannelServiceManager {
         ? Boolean(registry.shouldEnablePromptEnhancer(cfg))
         : Boolean(aiEnabled && (cfg?.promptEnhancer === 'on' || cfg?.promptEnhancer === true));
     this._promptEnhancerStopped = !peEnabled;
+    this._composerDraftsStopped = !(cfg?.composerDrafts === 'on' || cfg?.composerDrafts === true);
     this._sidebarStopped = cfg.sidebarStudio !== 'on';
     const hiddenTabs = Array.isArray(cfg?.hiddenDockTabs)
       ? cfg.hiddenDockTabs.map((s) => String(s || '').trim())

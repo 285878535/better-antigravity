@@ -819,6 +819,7 @@ test('Phase 4D: all 16 channel builders wrap execution in structured try/catch e
     customCss: 'on',
     promptEnhancer: 'on',
     contextGuard: 'on',
+    composerDrafts: 'on',
   };
 
   for (const ch of cdp.CHANNEL_REGISTRY) {
@@ -861,7 +862,7 @@ test('Phase 4D: all 16 channel builders wrap execution in structured try/catch e
         ? { protocol: 'plugin:', hostname: 'swarm--swarm_board-1', pathname: '/', port: '', username: '', password: '' }
         : { href: 'vscode-file://vscode-app/workbench.html' },
       document: hostileDoc,
-      __agPrism: { getState: () => ({ cfg: { sidebarStudio: 'on', omniModule: 'on', thoughtTranslate: 'ai', homeLayout: 'studio', mascot: 'crab', telemetryModule: 'on', effortSliderModule: 'on', workbenchEnhancer: 'on', contextMenu: true, periodicModelPicker: 'on', hostLocalization: 'on', projectPartitions: 'on', sidePanelVerticalTabs: 'on', customCss: 'on', promptEnhancer: 'on', contextGuard: 'on', language: 'zh-CN' } }) },
+      __agPrism: { getState: () => ({ cfg: { sidebarStudio: 'on', omniModule: 'on', thoughtTranslate: 'ai', homeLayout: 'studio', mascot: 'crab', telemetryModule: 'on', effortSliderModule: 'on', workbenchEnhancer: 'on', contextMenu: true, periodicModelPicker: 'on', hostLocalization: 'on', projectPartitions: 'on', sidePanelVerticalTabs: 'on', customCss: 'on', promptEnhancer: 'on', contextGuard: 'on', composerDrafts: 'on', language: 'zh-CN' } }) },
       __agPrismOmni: trapExisting,
       __agPrismSidebar: trapExisting,
       __agPrismInlineDiff: trapExisting,
@@ -886,6 +887,7 @@ test('Phase 4D: all 16 channel builders wrap execution in structured try/catch e
       __agPrismCustomAssets: trapExisting,
       __agPrismPromptEnhancer: trapExisting,
       __agPrismContextGuard: trapExisting,
+      __agPrismComposerDrafts: trapExisting,
     };
     hostileWin.self = hostileWin;
     hostileWin.top = hostileWin;

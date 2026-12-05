@@ -2,7 +2,7 @@
 import { OMNI_BINDING } from '../../vendor/omni-viewer/omni-server.mjs';
 import {
   THOUGHT_BINDING, SIDEBAR_BINDING, INLINE_DIFF_BINDING,
-  WALLPAPER_BINDING, SUGGESTER_BINDING, PROMPT_ENHANCER_BINDING, PARTITIONS_BINDING, PRISM_DOCK_BINDING,
+  WALLPAPER_BINDING, SUGGESTER_BINDING, PROMPT_ENHANCER_BINDING, COMPOSER_DRAFTS_BINDING, PARTITIONS_BINDING, PRISM_DOCK_BINDING,
 } from './constants.mjs';
 import {
   ENTRY_FSM_STATES, ensureEntryFsm, transitionEntryState, recordEntryCh1Outcome,
@@ -29,10 +29,11 @@ const BINDING_BY_CHANNEL = Object.freeze({
   wallpaper: { name: (cdp) => cdp?.WALLPAPER_BINDING || WALLPAPER_BINDING, addedField: 'wallpaperBindingAdded' },
   suggester: { name: (cdp) => cdp?.SUGGESTER_BINDING || SUGGESTER_BINDING, addedField: 'suggesterBindingAdded' },
   promptEnhancer: { name: (cdp) => cdp?.PROMPT_ENHANCER_BINDING || PROMPT_ENHANCER_BINDING, addedField: 'promptEnhancerBindingAdded' },
+  composerDrafts: { name: (cdp) => cdp?.COMPOSER_DRAFTS_BINDING || COMPOSER_DRAFTS_BINDING, addedField: 'composerDraftsBindingAdded' },
   projectPartitions: { name: (cdp) => cdp?.PARTITIONS_BINDING || PARTITIONS_BINDING, addedField: 'projectPartitionsBindingAdded' },
   prismDock: { name: (cdp) => cdp?.PRISM_DOCK_BINDING || PRISM_DOCK_BINDING, addedField: 'prismDockBindingAdded' },
 });
-const BINDING_MANAGED_CHANNELS = Object.freeze(['thought', 'wallpaper', 'suggester', 'promptEnhancer', 'projectPartitions', 'prismDock']);
+const BINDING_MANAGED_CHANNELS = Object.freeze(['thought', 'wallpaper', 'suggester', 'promptEnhancer', 'composerDrafts', 'projectPartitions', 'prismDock']);
 const BINDING_MANAGED_SET = new Set(BINDING_MANAGED_CHANNELS);
 const TEARDOWN_BINDING_CHANNELS = Object.freeze(['sidebar', 'inlineDiff', ...BINDING_MANAGED_CHANNELS]);
 const HASH_RECONCILE_CHANNELS = new Set(['wallpaper', 'projectPartitions', 'prismDock']);

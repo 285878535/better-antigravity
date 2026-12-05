@@ -115,6 +115,8 @@ test('Law 4+: Declarative CHANNEL_REGISTRY multi-channel payloads stay within pe
     customCss: 'on',
     promptEnhancer: 'on',
     contextGuard: 'on',
+    composerDrafts: 'on',
+    hostPerf: 'on',
   };
   const report = cdp.getChannelBudgetReport(allEnabledCfg, { noDiskCache: true });
   assert.equal(report.ok, true, `Over-budget channels: ${report.overBudgetChannels.join(', ')}`);
@@ -146,9 +148,11 @@ test('Law 4+: Declarative CHANNEL_REGISTRY multi-channel payloads stay within pe
     customCss: 'off',
     promptEnhancer: 'off',
     contextGuard: 'off',
+    composerDrafts: 'off',
+    hostPerf: 'off',
   };
   const offReport = cdp.getChannelBudgetReport(offloadedDisabledCfg, { noDiskCache: true });
-  for (const id of ['telemetry', 'effortSlider', 'workbenchEnhancer', 'contextMenu', 'projectPartitions', 'visualAccents', 'sidePanelVtabs', 'customAssets', 'promptEnhancer', 'contextGuard']) {
+  for (const id of ['telemetry', 'effortSlider', 'workbenchEnhancer', 'contextMenu', 'projectPartitions', 'visualAccents', 'sidePanelVtabs', 'customAssets', 'promptEnhancer', 'contextGuard', 'composerDrafts', 'hostPerf']) {
     const ch = cdp.findChannel(id);
     assert.ok(ch, `Offloaded channel ${id} must be registered`);
     assert.equal(ch.shouldEnable(offloadedDisabledCfg), false, `${id} shouldEnable must be false when gated off`);

@@ -217,6 +217,7 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
     'visualAccents',
     'promptEnhancer',
     'contextGuard',
+    'composerDrafts',
     'hostPerf',
   ];
 
@@ -293,6 +294,8 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
     customCss: 'off',
     promptEnhancer: 'off',
     contextGuard: 'off',
+    composerDrafts: 'off',
+    hostPerf: 'off',
   };
   assert.equal(cdp.findChannel('omni').shouldEnable(gatedOffCfg), false);
   assert.equal(cdp.findChannel('sidebar').shouldEnable(gatedOffCfg), false);
@@ -328,10 +331,14 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
   assert.equal(cdp.findChannel('promptEnhancer').build(gatedOffCfg), '');
   assert.equal(cdp.findChannel('contextGuard').shouldEnable(gatedOffCfg), false);
   assert.equal(cdp.findChannel('contextGuard').build(gatedOffCfg), '');
+  assert.equal(cdp.findChannel('composerDrafts').shouldEnable(gatedOffCfg), false);
+  assert.equal(cdp.findChannel('composerDrafts').build(gatedOffCfg), '');
+  assert.equal(cdp.findChannel('hostPerf').shouldEnable(gatedOffCfg), false);
+  assert.equal(cdp.findChannel('hostPerf').build(gatedOffCfg), '');
 
   const offReport = cdp.getChannelBudgetReport(gatedOffCfg, { noDiskCache: true });
   assert.equal(offReport.ok, true);
-  for (const id of ['omni', 'sidebar', 'swarmI18n', 'thought', 'periodicPicker', 'mascot', 'mascotBond', 'homeStudio', 'telemetry', 'effortSlider', 'workbenchEnhancer', 'contextMenu', 'projectPartitions', 'sidePanelVtabs', 'customAssets', 'visualAccents', 'promptEnhancer', 'contextGuard']) {
+  for (const id of ['omni', 'sidebar', 'swarmI18n', 'thought', 'periodicPicker', 'mascot', 'mascotBond', 'homeStudio', 'telemetry', 'effortSlider', 'workbenchEnhancer', 'contextMenu', 'projectPartitions', 'sidePanelVtabs', 'customAssets', 'visualAccents', 'promptEnhancer', 'contextGuard', 'composerDrafts', 'hostPerf']) {
     const row = offReport.channels.find((c) => c.id === id);
     assert.equal(row.enabled, false);
     assert.equal(row.bytes, 0);
@@ -344,9 +351,11 @@ test('CHANNEL_REGISTRY contract covers all 16 delayed/on-demand channels with va
     customCss: 'on',
     promptEnhancer: 'on',
     contextGuard: 'on',
+    composerDrafts: 'on',
+    hostPerf: 'on',
   };
   const newOnReport = cdp.getChannelBudgetReport(newOnCfg, { noDiskCache: true });
-  for (const id of ['mascotBond', 'sidePanelVtabs', 'customAssets', 'promptEnhancer', 'contextGuard']) {
+  for (const id of ['mascotBond', 'sidePanelVtabs', 'customAssets', 'promptEnhancer', 'contextGuard', 'composerDrafts', 'hostPerf']) {
     const row = newOnReport.channels.find((c) => c.id === id);
     assert.equal(row.enabled, true, `${id} should be enabled`);
     assert.ok(row.bytes > 0 && row.bytes <= row.budgetBytes, `${id} bytes ${row.bytes} must fit budget ${row.budgetBytes}`);
@@ -572,10 +581,10 @@ test('Phase 4D: settings-panel schema aligns with schema.cjs, cdp.js prunes 8 zo
   assert.equal(rootAttrs.get('data-theme'), 'dark', 'REMOVE_EXPRESSION must NEVER delete host documentElement[data-theme]');
 });
 
-test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 79 keys in src/config/schema.cjs', () => {
+test('Native CdpClient.cs & CdpClient.swift align 100% bidirectionally with all 80 keys in src/config/schema.cjs', () => {
   const schema = cdp.CONFIG_SCHEMA;
   const allSchemaKeys = Object.keys(schema).sort();
-  assert.equal(allSchemaKeys.length, 79, 'CONFIG_SCHEMA expected 79 keys');
+  assert.equal(allSchemaKeys.length, 80, 'CONFIG_SCHEMA expected 80 keys');
 
   const canonicalLangs = [...schema.language.values];
   const autoOnOff = ['auto', 'on', 'off'];
@@ -749,7 +758,7 @@ test('settings-panel PRISM_SETTINGS_SCHEMA stays 100% in sync with all non-dockO
     'userBubbleStyle', 'permissionIconTone', 'uiFontSize',
     'sidePanelVerticalTabs', 'customCss', 'uiFont', 'uiFontCustom',
     'terminalFont', 'terminalFontCustom', 'promptEnhancer', 'contextGuard',
-    'compactThreshold', 'telemetryMetrics', 'telemetrySpeedCard', 'telemetryCardOrder', 'storageGuard', 'hostPerf',
+    'compactThreshold', 'telemetryMetrics', 'telemetrySpeedCard', 'telemetryCardOrder', 'storageGuard', 'hostPerf', 'composerDrafts',
   ]);
 
   // Verify visualAccents channel tracks themeOverride for hot theme switching

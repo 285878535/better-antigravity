@@ -9,6 +9,7 @@ const {
   PROMPT_ENHANCER_REMOVE_EXPRESSION: RAW_PROMPT_ENHANCER_REMOVE_EXPRESSION,
   CONTEXT_GUARD_REMOVE_EXPRESSION,
 } = require('./builders-ch23-ch24.cjs');
+const { COMPOSER_DRAFTS_REMOVE_EXPRESSION } = require('./builders-ch25.cjs');
 const PROMPT_ENHANCER_REMOVE_EXPRESSION = RAW_PROMPT_ENHANCER_REMOVE_EXPRESSION.replace(
   "document.querySelectorAll?.('[data-testid^=\"prism-prompt-enhancer-\"],[data-ag-prism-pe-owned=\"1\"]')?.forEach?.((n) => n.remove?.());",
   "document.querySelectorAll?.('[data-ag-prism-pe-owned=\"1\"],[data-testid^=\"prism-prompt-enhancer-\"]')?.forEach?.((n) => { if (n?.getAttribute?.('data-ag-prism-pe-owned') === '1' || String(n?.getAttribute?.('data-testid') || '').startsWith('prism-prompt-enhancer-')) n.remove?.(); });"
@@ -699,6 +700,7 @@ const CHANNEL_TEARDOWN_MAP = Object.freeze({
   visualAccents: VISUAL_ACCENTS_REMOVE_EXPRESSION,
   promptEnhancer: PROMPT_ENHANCER_REMOVE_EXPRESSION,
   contextGuard: CONTEXT_GUARD_REMOVE_EXPRESSION,
+  composerDrafts: COMPOSER_DRAFTS_REMOVE_EXPRESSION,
   hostPerf: require('./builders-ch26.cjs').HOST_PERF_REMOVE_EXPRESSION,
 });
 
@@ -729,6 +731,7 @@ module.exports = {
   VISUAL_ACCENTS_REMOVE_EXPRESSION,
   PROMPT_ENHANCER_REMOVE_EXPRESSION,
   CONTEXT_GUARD_REMOVE_EXPRESSION,
+  COMPOSER_DRAFTS_REMOVE_EXPRESSION,
   HOST_PERF_REMOVE_EXPRESSION: require('./builders-ch26.cjs').HOST_PERF_REMOVE_EXPRESSION,
   CHANNEL_TEARDOWN_MAP,
 };

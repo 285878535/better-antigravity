@@ -20,6 +20,7 @@ const PURGE_DATA_FILES = Object.freeze([
   'obsidian-prism-proxy.json',
   'obsidian-prism-network-proxy.json',
   'obsidian-prism-we-props.json',
+  'obsidian-prism-drafts.json',
 ]);
 
 const REMOVE_EXPRESSION = `(() => {
