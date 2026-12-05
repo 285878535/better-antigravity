@@ -27,13 +27,13 @@
   pointer-events: auto;
 }
 
-/* Overlay click-outside scrim */
+/* Overlay click-outside scrim (pointer-events:none preserves native left-page wheel scroll; click-outside handled by dock-shell) */
 .dock-backdrop-scrim {
   position: fixed;
   inset: 0;
   z-index: 9990;
   background: transparent;
-  pointer-events: auto;
+  pointer-events: none;
   display: none;
 }
 :host([data-dock-layout="overlay"][data-dock-open="1"]) .dock-backdrop-scrim,

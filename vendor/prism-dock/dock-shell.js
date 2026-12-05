@@ -35,7 +35,7 @@ function createDockShell(io={}){
  let W=io.window||WIN||G,D=io.document||W?.document||DOC;
  const B=gBdg(W),hm=getHT(W),IC=hm?.ICONS,{sa,sas}=B;
  reg(W);B.ensureDockBridge?.(W);
- let dead=0,mnt=0,bound=0,ep=0,wpEp=0,dInF=0,sReq=1,cfgHyd=0,wpHyd=0,kbIdx=-1,pSR=0,hadTr=0,host=0,sr=0,sty=0,scrim=0,dock=0,tit=0,thB=0,pnB=0,pkB=0,clB=0,qEl=0,cBtn=0,mPill=0,addB=0,main=0,rail=0,tip=0,modL=0,tstL=0,thC=0,rzR=0,tipT=0,clsT=0,qDebT=0,fRT=0,qComp=0,inSS=0,stUnsub=0,rAn=0;
+ let dead=0,mnt=0,bound=0,docB=0,pDownIn=0,ep=0,wpEp=0,dInF=0,sReq=1,cfgHyd=0,wpHyd=0,kbIdx=-1,pSR=0,hadTr=0,host=0,sr=0,sty=0,scrim=0,dock=0,tit=0,thB=0,pnB=0,pkB=0,clB=0,qEl=0,cBtn=0,mPill=0,addB=0,main=0,rail=0,tip=0,modL=0,tstL=0,thC=0,rzR=0,tipT=0,clsT=0,qDebT=0,fRT=0,qComp=0,inSS=0,stUnsub=0,rAn=0;
  const nEp=()=>{const c=M(Nu(W?.__agPrismWriteEpoch)||0,Nu(ep)||0)+1;ep=c;W&&ok(()=>{W.__agPrismWriteEpoch=c;});return c;};
  const aFl=()=>{if(!(ep>0)||pSet.size||dInF||!W)return;ok(()=>{const g=W.__agEp;if(iO(g)){g.a=M(Nu(g.a)||0,ep);g.p=M(Nu(g.p)||0,g.a);}else W.__agEp={a:ep,p:ep};});};
  const getTh=()=>(!thC&&!dead&&D&&(thC=R.tC=ok(()=>gf('__agPrismThemeToggle',W)?.mountForDock?.({W,D,S,sa,patchConfig:pCf,ok,isDead:()=>dead,callWp:cW}))||null),thC);
@@ -151,8 +151,25 @@ function createDockShell(io={}){
   if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&!inEdit(e,sr)&&!B.hasOpenModal?.(modL)){if(e.key==='/'){e.preventDefault?.();chkD(()=>ok(()=>{qEl?.focus?.();qEl?.select?.();}));return;}const inF=sr?.activeElement||(host&&D?.activeElement&&(D.activeElement===host||host.contains?.(D.activeElement)));if(inF&&/^[1-6]$/.test(St(e.key||''))){const h=cHd(),vis=TABS.filter((i)=>CTB.has(i)||!h.has(i)),tg=vis[Nu(e.key)-1];if(tg){e.preventDefault?.();swT(tg);}}}
  };
  const onRz=()=>{if(dead||!S.open||rzR)return;rzR=qA(()=>{rzR=0;if(!dead&&S.open){ht.syncInset();ht.lay();}});};
+ const isEvInDock=(ev)=>{
+  const path=iF(ev?.composedPath)?ev.composedPath():null,tg=ev?.target,tb=ht.getTriggerBtn?.(),tt=D?.getElementById?.('ag-prism-theme-toggle');
+  const hit=(n)=>!!(n&&(n===host||n===dock||n===modL||n===tstL||n===tb||n===tt||host?.contains?.(n)||dock?.contains?.(n)||tb?.contains?.(n)||tt?.contains?.(n)));
+  if(path&&path.length){for(let i=0;i<path.length;i++)if(hit(path[i]))return!0;return!1;}
+  return hit(tg);
+ };
+ const onDocPd=(ev)=>{pDownIn=(!dead&&S.open&&isEvInDock(ev))?1:0;};
+ const onDocClick=(ev)=>{
+  const wasIn=pDownIn;pDownIn=0;
+  if(dead||!S.open||S.layout!=='overlay'||wasIn||B.hasOpenModal?.(modL))return;
+  if(isEvInDock(ev))return;
+  rCl();
+ };
  const wE=[['keydown',onKey],['ag-prism-open-dock',(ev)=>!dead&&open(iO(ev?.detail)?ev.detail:{})],['ag-prism-theme-switch',(ev)=>ht.onThemeSwitch(ev)],['resize',onRz],['blur',stP]];
- const setEv=(a)=>{const m=a?'addEventListener':'removeEventListener';if(W&&iF(W[m])){for(const[e,f]of wE)W[m](e,f);bound=a;}};
+ const setEv=(a)=>{
+  const m=a?'addEventListener':'removeEventListener';
+  if(W&&iF(W[m])){for(const[e,f]of wE)W[m](e,f);bound=a;}
+  if(D&&iF(D[m])){D[m]('pointerdown',onDocPd,!0);D[m]('click',onDocClick,!0);docB=a;}
+ };
  const init=()=>{
   if(!D){W=io.window||WIN||G;D=io.document||W?.document||DOC;if(D&&!el)el=B.createEl(D);}
   if(!D||dead)return!1;R.W=W;R.D=D;R.el=el;bO.win=W;bO.doc=D;bO.el=el;reg(W);B.ensureDockBridge?.(W);
@@ -173,7 +190,7 @@ function createDockShell(io={}){
   ht.trig();return!0;
  }
  function close(o={}){
-  if(dead)return!1;cCT();const w=S.open;w&&svM();S.open=!1;stP();hTip();cM();cTb();
+  if(dead)return!1;cCT();pDownIn=0;const w=S.open;w&&svM();S.open=!1;stP();hTip();cM();cTb();
   tog(scrim,IO,0);tog(scrim,CL,1);sa(host,OPEN,'0');ht.lay();sas(ht.getTriggerBtn(),{'aria-expanded':'false',[OPEN]:'0'});
   const hm0=iF(W?.matchMedia),rd=!S.config.ignoreReducedMotion&&hm0&&!!ok(()=>W.matchMedia('(prefers-reduced-motion: reduce)')?.matches);
   tog(dock,IO,0);
@@ -192,7 +209,7 @@ function createDockShell(io={}){
   rzR&&qA(rzR,1);rzR=0;if(stUnsub){ok(stUnsub);stUnsub=0;}dG.clear();
   for(const e of pSet.values())cTm(e?.t);pSet.clear();kPd.clear();
   if(W&&W.__agPrismSettingResolve===onSettingRes)ok(()=>{if(pSR)W.__agPrismSettingResolve=pSR;else delete W.__agPrismSettingResolve;});
-  clrT(tT);ht.destroy();bound&&setEv(0);B.disposeWindowRpcs?.(W);
+  clrT(tT);ht.destroy();(bound||docB)&&setEv(0);B.disposeWindowRpcs?.(W);
   for(const x of[G,W])ok(()=>{if(x?.__agPrismDockShuttle===shuttle)delete x.__agPrismDockShuttle;});
   ok(()=>{thC?.dispose?.();thC=R.tC=0;host?.remove?.();});host=sr=main=R.h=R.sc=R.pB=R.m=R.sr=0;mnt=0;
  }
