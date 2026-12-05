@@ -221,6 +221,7 @@ test('1) Prop on RIGHT (hDir > 0): illuminates ONLY right cheek/flank edge, 0 wa
   try {
     // Push Clawd to the left of right-corner prop (habX=320) via popoverRightWidth=110 => cx ~ 210, dxH ~ -110 < -24 => hDir > 0
     stage.setState({ popoverRightWidth: 110 });
+    stage.setHabitatPreview('books');
     env.clearLog();
     stage.setHabitatPreview('lamp');
 
@@ -258,6 +259,7 @@ test('2) Prop DIRECTLY BEHIND (hDir === 0): 0 frontal chest wash, outer top/side
     assert.ok(actorEl, 'Clawd actor element must exist');
     // Drag Clawd all the way to the right edge so cx sits directly in front of habX=320 (abs(dxH) <= 24 => hDir === 0)
     dragActorToDeltaX(actorEl, env.win, 260);
+    stage.setHabitatPreview('books');
     env.clearLog();
     stage.setHabitatPreview('lantern');
     stage.stepTick(0);
@@ -301,6 +303,7 @@ test('3) Prop on LEFT (hDir < 0): illuminates ONLY left cheek/flank edge, 0 wash
   try {
     const actorEl = env.hostEl.children.find((n) => n.className && n.className.includes('ag-v2-mascot-actor'));
     dragActorToDeltaX(actorEl, env.win, 120);
+    stage.setHabitatPreview('books');
     env.clearLog();
     stage.setHabitatPreview('lamp');
     stage.stepTick(0);
