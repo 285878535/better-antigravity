@@ -5073,3 +5073,672 @@ test('#1801 P1-1: host-i18n skips sync addedNode.querySelector on conversation p
     inst.destroy();
   }
 });
+
+test('Attribute conflict circuit breaker: prevents infinite synchronous microtask ping-pong with external localizers (mode=off & mode=on)', () => {
+  const domBusMod = require('../src/runtime/dom-bus.js');
+  const revMod = require('../vendor/host-i18n/reverse-patterns.js');
+  const dict = {
+    exact: { Settings: '设置', Search: '搜索', Save: '保存', Copy: '复制', Close: '关闭', Expand: '展开', Collapse: '收起' },
+    patterns: [],
+  };
+
+  function createMicrotaskEnv() {
+    let now = 1000;
+    let timerSeq = 1;
+    const observers = [];
+    const microtasks = [];
+    const timers = new Map();
+
+    const emitAttr = (rec) => {
+      for (const obs of observers) {
+        if (!obs.active) continue;
+        if (rec.type === 'attributes' && obs.opts?.attributes) {
+          if (Array.isArray(obs.opts.attributeFilter) && !obs.opts.attributeFilter.includes(rec.attributeName)) continue;
+          obs.records.push(rec);
+          if (!obs.pending) {
+            obs.pending = true;
+            microtasks.push(() => {
+              obs.pending = false;
+              if (obs.active && obs.records.length) obs.cb(obs.records.splice(0, obs.records.length), obs);
+            });
+          }
+        }
+      }
+    };
+
+    class MicroMO {
+      constructor(cb) { this.cb = cb; this.active = false; this.records = []; this.pending = false; this.opts = null; observers.push(this); }
+      observe(target, opts) { this.target = target; this.opts = opts || {}; this.active = true; }
+      disconnect() { this.active = false; this.records.length = 0; }
+      takeRecords() { return this.records.splice(0, this.records.length); }
+    }
+
+    function mkEl(tag, attrs = {}) {
+      const map = new Map(Object.entries(attrs));
+      const el = {
+        nodeType: 1, tagName: String(tag).toUpperCase(), isConnected: true, className: '', childNodes: [], children: [],
+        parentElement: null, parentNode: null, firstChild: null, nextSibling: null,
+        getAttribute: (k) => (map.has(k) ? map.get(k) : null),
+        hasAttribute: (k) => map.has(k),
+        setAttribute: (k, v) => {
+          const prev = map.get(k);
+          const next = String(v);
+          map.set(k, next);
+          if (prev !== next) emitAttr({ type: 'attributes', target: el, attributeName: k });
+        },
+        removeAttribute: (k) => map.delete(k),
+        closest: () => null, matches: () => false, querySelector: () => null, querySelectorAll: () => [],
+        addEventListener: () => {}, removeEventListener: () => {},
+      };
+      return el;
+    }
+
+    const append = (parent, child) => {
+      child.parentElement = child.parentNode = parent;
+      if (parent.childNodes.length) parent.childNodes[parent.childNodes.length - 1].nextSibling = child;
+      else parent.firstChild = child;
+      parent.childNodes.push(child);
+      if (child.nodeType === 1) parent.children.push(child);
+      return child;
+    };
+
+    const html = mkEl('HTML');
+    const body = append(html, mkEl('BODY'));
+    const doc = {
+      documentElement: html, body, hidden: false, readyState: 'complete',
+      addEventListener: () => {}, removeEventListener: () => {},
+      querySelector: () => null, querySelectorAll: () => [],
+    };
+    const setTimeoutFn = (fn, ms = 0) => { const id = timerSeq++; timers.set(id, { fn, at: now + ms }); return id; };
+    const clearTimeoutFn = (id) => { timers.delete(id); };
+    const rafFn = (fn) => setTimeoutFn(fn, 16);
+    const cancelRafFn = (id) => clearTimeoutFn(id);
+    const win = {
+      document: doc, MutationObserver: MicroMO,
+      requestAnimationFrame: rafFn, cancelAnimationFrame: cancelRafFn,
+      addEventListener: () => {}, removeEventListener: () => {},
+      __agPrismHostI18nReversePatterns: revMod,
+      __agDomBus: domBusMod, __agPrismDomBus: domBusMod,
+    };
+
+    const drainMicrotasks = (limit = 200) => {
+      let ticks = 0;
+      while (microtasks.length > 0 && ticks < limit) {
+        microtasks.shift()();
+        ticks += 1;
+      }
+      return { ticks, remaining: microtasks.length };
+    };
+
+    const drainAllTimers = (maxRounds = 20) => {
+      let rounds = 0;
+      let totalTicks = drainMicrotasks().ticks;
+      while (timers.size > 0 && rounds < maxRounds) {
+        let nextId = null;
+        let nextTask = null;
+        for (const [id, t] of timers.entries()) {
+          if (!nextTask || t.at < nextTask.at) { nextId = id; nextTask = t; }
+        }
+        timers.delete(nextId);
+        now = Math.max(now + 1, nextTask.at);
+        nextTask.fn();
+        const m = drainMicrotasks();
+        assert.equal(m.remaining, 0, 'Microtask queue must terminate without infinite ping-pong');
+        totalTicks += m.ticks;
+        rounds += 1;
+      }
+      return { rounds, totalTicks };
+    };
+
+    return {
+      doc, win, body, mkEl, append, MicroMO,
+      nowFn: () => now, setTimeoutFn, clearTimeoutFn, rafFn, cancelRafFn,
+      drainMicrotasks, drainAllTimers,
+      dispose: () => domBusMod.dispose(doc, win),
+    };
+  }
+
+  // 1) mode="off" + hostile external observer (like agy-powertools native-i18n.js) on button[title] and input[placeholder]
+  for (const spec of [
+    { tag: 'BUTTON', attr: 'title', zh: '设置', en: 'Settings' },
+    { tag: 'INPUT', attr: 'placeholder', zh: '搜索', en: 'Search' },
+  ]) {
+    const env = createMicrotaskEnv();
+    let syncCalls = 0;
+    env.win.__agyLocalization = { language: 'zh-CN' };
+    env.win.__agPrism = { sync: () => { syncCalls += 1; } };
+    const target = env.append(env.body, env.mkEl(spec.tag, { [spec.attr]: spec.zh }));
+
+    let extReverts = 0;
+    const extObs = new env.MicroMO((records) => {
+      for (const r of records) {
+        if (r.type === 'attributes' && r.attributeName === spec.attr && r.target.getAttribute(spec.attr) === spec.en) {
+          extReverts += 1;
+          r.target.setAttribute(spec.attr, spec.zh);
+        }
+      }
+    });
+    extObs.observe(env.doc, { attributes: true, subtree: true, attributeFilter: ['placeholder', 'title', 'aria-label'] });
+
+    const inst = runtime.mountHostI18n({
+      root: env.win, doc: env.doc, dict, mode: 'off',
+      nowFn: env.nowFn, setTimeoutFn: env.setTimeoutFn, clearTimeoutFn: env.clearTimeoutFn,
+      rafFn: env.rafFn, cancelRafFn: env.cancelRafFn,
+    });
+    try {
+      const firstMicro = env.drainMicrotasks(100);
+      assert.equal(firstMicro.remaining, 0, `${spec.tag}[${spec.attr}] must not deadlock inside initial microtask checkpoint`);
+      assert.ok(firstMicro.ticks < 20, `Expected bounded initial microtask ticks, got ${firstMicro.ticks}`);
+
+      const settled = env.drainAllTimers(15);
+      assert.ok(settled.rounds <= 4, `Expected <= 4 retry rounds before off-blocked, got ${settled.rounds}`);
+      assert.equal(extReverts, 3, 'External observer should only revert 3 times before circuit breaker trips');
+      const st = inst.getStatus();
+      assert.equal(st.status, 'off-blocked');
+      assert.equal(st.reason, 'external-override-blocked');
+      assert.equal(st.detectedProvider, 'agy-powertools');
+      assert.equal(st.blockedCount, 1);
+      assert.equal(st.restoredCount, 0);
+      assert.ok(syncCalls >= 1, 'off-blocked must notify window.__agPrism.sync()');
+    } finally {
+      inst.destroy();
+      env.dispose();
+    }
+  }
+
+  // 2) mode="on" single-node attribute ping-pong breaks cleanly after 3 strikes; 5-node ping-pong trips global conflict-breaker
+  {
+    const env = createMicrotaskEnv();
+    const btn = env.append(env.body, env.mkEl('BUTTON', { title: 'Settings' }));
+    let extReverts = 0;
+    const extObs = new env.MicroMO((records) => {
+      for (const r of records) {
+        if (r.type === 'attributes' && r.attributeName === 'title' && r.target.getAttribute('title') === '设置') {
+          extReverts += 1;
+          r.target.setAttribute('title', 'Settings');
+        }
+      }
+    });
+    extObs.observe(env.doc, { attributes: true, subtree: true, attributeFilter: ['title'] });
+
+    const inst = runtime.mountHostI18n({
+      root: env.win, doc: env.doc, dict, mode: 'on',
+      nowFn: env.nowFn, setTimeoutFn: env.setTimeoutFn, clearTimeoutFn: env.clearTimeoutFn,
+      rafFn: env.rafFn, cancelRafFn: env.cancelRafFn,
+    });
+    try {
+      const m = env.drainMicrotasks(100);
+      assert.equal(m.remaining, 0, 'mode="on" attribute ping-pong must not deadlock microtask queue');
+      assert.equal(extReverts, 3, 'Single-node attribute conflict must trip exemption after 3 strikes');
+      assert.equal(inst.getStatus().status, 'active');
+      assert.equal(btn.getAttribute('title'), 'Settings');
+    } finally {
+      inst.destroy();
+      env.dispose();
+    }
+  }
+
+  {
+    const env = createMicrotaskEnv();
+    const pairs = [
+      ['Settings', '设置'],
+      ['Search', '搜索'],
+      ['Save', '保存'],
+      ['Copy', '复制'],
+      ['Close', '关闭'],
+    ];
+    const reverseMap = new Map(pairs.map(([en, zh]) => [zh, en]));
+    for (const [en] of pairs) env.append(env.body, env.mkEl('BUTTON', { title: en }));
+    const extObs = new env.MicroMO((records) => {
+      for (const r of records) {
+        if (r.type === 'attributes' && r.attributeName === 'title') {
+          const orig = reverseMap.get(r.target.getAttribute('title'));
+          if (orig) r.target.setAttribute('title', orig);
+        }
+      }
+    });
+    extObs.observe(env.doc, { attributes: true, subtree: true, attributeFilter: ['title'] });
+
+    const inst = runtime.mountHostI18n({
+      root: env.win, doc: env.doc, dict, mode: 'on',
+      nowFn: env.nowFn, setTimeoutFn: env.setTimeoutFn, clearTimeoutFn: env.clearTimeoutFn,
+      rafFn: env.rafFn, cancelRafFn: env.cancelRafFn,
+    });
+    try {
+      const m = env.drainMicrotasks(200);
+      assert.equal(m.remaining, 0, 'Global 5-node attribute ping-pong must not deadlock');
+      const st = inst.getStatus();
+      assert.equal(st.status, 'yielded');
+      assert.equal(st.reason, 'conflict-breaker');
+    } finally {
+      inst.destroy();
+      env.dispose();
+    }
+  }
+});
+
+function createConflictDomEnv(envOpts = {}) {
+  const domBusMod = require('../src/runtime/dom-bus.js');
+  const revMod = require('../vendor/host-i18n/reverse-patterns.js');
+  const useDomBus = !envOpts.standaloneCharData;
+  let now = 1000;
+  let timerSeq = 1;
+  const observers = [];
+  const microtasks = [];
+  const timers = new Map();
+
+  const emitMut = (rec) => {
+    for (const obs of observers) {
+      if (!obs.active || !obs.opts) continue;
+      if (rec.type === 'attributes') {
+        if (!obs.opts.attributes) continue;
+        if (Array.isArray(obs.opts.attributeFilter) && !obs.opts.attributeFilter.includes(rec.attributeName)) continue;
+      } else if (rec.type === 'characterData' && !obs.opts.characterData && (useDomBus || !obs.opts.subtree)) {
+        continue;
+      } else if (rec.type === 'childList' && !obs.opts.childList) {
+        continue;
+      }
+      obs.records.push(rec);
+      if (!obs.pending) {
+        obs.pending = true;
+        microtasks.push(() => {
+          obs.pending = false;
+          if (obs.active && obs.records.length) obs.cb(obs.records.splice(0, obs.records.length), obs);
+        });
+      }
+    }
+  };
+
+  class MicroMO {
+    constructor(cb) { this.cb = cb; this.active = false; this.records = []; this.pending = false; this.opts = null; observers.push(this); }
+    observe(target, opts) { this.target = target; this.opts = opts || {}; this.active = true; }
+    disconnect() { this.active = false; this.records.length = 0; }
+    takeRecords() { return this.records.splice(0, this.records.length); }
+  }
+
+  function mkText(val) {
+    let raw = String(val);
+    const node = {
+      nodeType: 3, parentElement: null, parentNode: null, isConnected: true, previousSibling: null, nextSibling: null,
+      get nodeValue() { return raw; },
+      set nodeValue(v) {
+        const next = String(v);
+        if (next === raw) return;
+        raw = next;
+        emitMut({ type: 'characterData', target: node });
+      },
+      get textContent() { return raw; },
+      set textContent(v) { node.nodeValue = v; },
+    };
+    return node;
+  }
+
+  function syncLinks(parent) {
+    parent.firstChild = parent.childNodes[0] || null;
+    parent.children = [];
+    for (let i = 0; i < parent.childNodes.length; i++) {
+      const c = parent.childNodes[i];
+      c.parentElement = c.parentNode = parent;
+      c.previousSibling = i > 0 ? parent.childNodes[i - 1] : null;
+      c.nextSibling = i + 1 < parent.childNodes.length ? parent.childNodes[i + 1] : null;
+      if (c.nodeType === 1) parent.children.push(c);
+    }
+  }
+
+  function mkEl(tag, opts = {}) {
+    const attrs = new Map(Object.entries(opts.attrs || {}));
+    const el = {
+      nodeType: 1, tagName: String(tag).toUpperCase(), isConnected: true, className: '',
+      childNodes: [], children: [], parentElement: null, parentNode: null, firstChild: null, nextSibling: null, previousSibling: null,
+      get textContent() {
+        return el.childNodes.map((c) => (c.nodeType === 3 ? c.nodeValue : c.textContent)).join('');
+      },
+      set textContent(v) {
+        const removed = el.childNodes.slice();
+        el.childNodes.length = 0;
+        const t = mkText(v);
+        el.childNodes.push(t);
+        syncLinks(el);
+        emitMut({ type: 'childList', target: el, addedNodes: [t], removedNodes: removed });
+      },
+      append(child) {
+        const node = typeof child === 'string' ? mkText(child) : child;
+        el.childNodes.push(node);
+        syncLinks(el);
+        emitMut({ type: 'childList', target: el, addedNodes: [node], removedNodes: [] });
+        return node;
+      },
+      appendChild(child) { return el.append(child); },
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      hasAttribute: (k) => attrs.has(k),
+      setAttribute: (k, v) => {
+        const prev = attrs.get(k);
+        const next = String(v);
+        attrs.set(k, next);
+        if (prev !== next) emitMut({ type: 'attributes', target: el, attributeName: k });
+      },
+      removeAttribute: (k) => {
+        if (!attrs.delete(k)) return;
+        emitMut({ type: 'attributes', target: el, attributeName: k });
+      },
+      closest: () => null, matches: () => false, querySelector: () => null, querySelectorAll: () => [],
+      addEventListener: () => {}, removeEventListener: () => {},
+    };
+    if (opts.text !== undefined) {
+      el.childNodes.push(mkText(opts.text));
+      syncLinks(el);
+    }
+    return el;
+  }
+
+  const html = mkEl('HTML');
+  const body = html.append(mkEl('BODY'));
+  const doc = {
+    documentElement: html, body, hidden: false, readyState: 'complete',
+    addEventListener: () => {}, removeEventListener: () => {},
+    querySelector: () => null, querySelectorAll: () => [],
+  };
+  const setTimeoutFn = (fn, ms = 0) => { const id = timerSeq++; timers.set(id, { fn, at: now + ms }); return id; };
+  const clearTimeoutFn = (id) => { timers.delete(id); };
+  const rafFn = (fn) => setTimeoutFn(fn, 16);
+  const cancelRafFn = (id) => clearTimeoutFn(id);
+  const win = {
+    document: doc, MutationObserver: MicroMO,
+    requestAnimationFrame: rafFn, cancelAnimationFrame: cancelRafFn,
+    addEventListener: () => {}, removeEventListener: () => {},
+    __agPrismHostI18nReversePatterns: revMod,
+    ...(useDomBus ? { __agDomBus: domBusMod, __agPrismDomBus: domBusMod } : {}),
+  };
+
+  const drainMicrotasks = (limit = 200) => {
+    let ticks = 0;
+    while (microtasks.length > 0 && ticks < limit) {
+      microtasks.shift()();
+      ticks += 1;
+    }
+    return { ticks, remaining: microtasks.length };
+  };
+
+  const drainAllTimers = (maxRounds = 20) => {
+    let rounds = 0;
+    let totalTicks = drainMicrotasks().ticks;
+    while (timers.size > 0 && rounds < maxRounds) {
+      let nextId = null;
+      let nextTask = null;
+      for (const [id, t] of timers.entries()) {
+        if (!nextTask || t.at < nextTask.at) { nextId = id; nextTask = t; }
+      }
+      timers.delete(nextId);
+      now = Math.max(now + 1, nextTask.at);
+      nextTask.fn();
+      const m = drainMicrotasks();
+      assert.equal(m.remaining, 0, 'Microtask queue must terminate without infinite ping-pong');
+      totalTicks += m.ticks;
+      rounds += 1;
+    }
+    return { rounds, totalTicks };
+  };
+
+  return {
+    doc, win, body, mkEl, mkText, MicroMO, revMod, timers,
+    nowFn: () => now, setTimeoutFn, clearTimeoutFn, rafFn, cancelRafFn,
+    drainMicrotasks, drainAllTimers,
+    dispose: () => domBusMod.dispose(doc, win),
+  };
+}
+
+test('Reverse mode (mode=off): normal source label transitions renew snapshots without false off-blocked', () => {
+  const dict = {
+    exact: { Expand: '展开', Collapse: '收起', Settings: '设置', Save: '保存' },
+    patterns: [],
+  };
+
+  // A) Rapid attribute transitions (展开 <-> 收起) stay off-enforced and destroy() restores latest source value (收起)
+  {
+    const env = createConflictDomEnv();
+    const btn = env.body.append(env.mkEl('button', { attrs: { title: '展开' } }));
+    const inst = runtime.mountHostI18n({
+      root: env.win, doc: env.doc, dict, mode: 'off', reversePatterns: env.revMod,
+      nowFn: env.nowFn, setTimeoutFn: env.setTimeoutFn, clearTimeoutFn: env.clearTimeoutFn,
+      rafFn: env.rafFn, cancelRafFn: env.cancelRafFn,
+    });
+    try {
+      env.drainAllTimers(10);
+      assert.equal(btn.getAttribute('title'), 'Expand');
+      assert.equal(inst.getStatus().status, 'off-enforced');
+
+      for (let i = 0; i < 5; i++) {
+        const nextZh = i % 2 === 0 ? '收起' : '展开';
+        const nextEn = i % 2 === 0 ? 'Collapse' : 'Expand';
+        btn.setAttribute('title', nextZh);
+        env.drainAllTimers(10);
+        assert.equal(btn.getAttribute('title'), nextEn, `Toggle #${i + 1} should restore ${nextEn}`);
+        assert.equal(inst.getStatus().status, 'off-enforced', `Toggle #${i + 1} must not trip off-blocked`);
+        assert.equal(inst.getStatus().blockedCount, 0);
+      }
+
+      inst.destroy();
+      assert.equal(btn.getAttribute('title'), '收起', 'destroy() must restore latest source label 收起 instead of stale 展开');
+    } finally {
+      if (inst.getStatus().active) inst.destroy();
+      env.dispose();
+    }
+  }
+
+  // B) Rapid characterData text transitions (展开 <-> 收起) stay off-enforced and destroy() restores latest source value
+  {
+    const env = createConflictDomEnv({ standaloneCharData: true });
+    const btn = env.body.append(env.mkEl('button', { text: '展开' }));
+    const inst = runtime.mountHostI18n({
+      root: env.win, doc: env.doc, dict, mode: 'off', reversePatterns: env.revMod,
+      nowFn: env.nowFn, setTimeoutFn: env.setTimeoutFn, clearTimeoutFn: env.clearTimeoutFn,
+      rafFn: env.rafFn, cancelRafFn: env.cancelRafFn,
+    });
+    try {
+      env.drainAllTimers(10);
+      assert.equal(btn.textContent, 'Expand');
+
+      const txtNode = btn.firstChild;
+      for (let i = 0; i < 5; i++) {
+        const nextZh = i % 2 === 0 ? '收起' : '展开';
+        const nextEn = i % 2 === 0 ? 'Collapse' : 'Expand';
+        txtNode.nodeValue = nextZh;
+        env.drainAllTimers(10);
+        assert.equal(btn.textContent, nextEn, `Text toggle #${i + 1} should restore ${nextEn}`);
+        assert.equal(inst.getStatus().status, 'off-enforced');
+        assert.equal(inst.getStatus().blockedCount, 0);
+      }
+
+      inst.destroy();
+      assert.equal(btn.textContent, '收起', 'destroy() must restore latest source text 收起');
+    } finally {
+      if (inst.getStatus().active) inst.destroy();
+      env.dispose();
+    }
+  }
+
+  // C) Rapid childList text-node replacements (展开 <-> 收起) stay off-enforced and destroy() restores latest source value
+  {
+    const env = createConflictDomEnv();
+    const btn = env.body.append(env.mkEl('button', { text: '展开' }));
+    const inst = runtime.mountHostI18n({
+      root: env.win, doc: env.doc, dict, mode: 'off', reversePatterns: env.revMod,
+      nowFn: env.nowFn, setTimeoutFn: env.setTimeoutFn, clearTimeoutFn: env.clearTimeoutFn,
+      rafFn: env.rafFn, cancelRafFn: env.cancelRafFn,
+    });
+    try {
+      env.drainAllTimers(10);
+      assert.equal(btn.textContent, 'Expand');
+
+      for (let i = 0; i < 5; i++) {
+        const nextZh = i % 2 === 0 ? '收起' : '展开';
+        const nextEn = i % 2 === 0 ? 'Collapse' : 'Expand';
+        btn.textContent = nextZh;
+        env.drainAllTimers(10);
+        assert.equal(btn.textContent, nextEn, `childList toggle #${i + 1} should restore ${nextEn}`);
+        assert.equal(inst.getStatus().status, 'off-enforced');
+        assert.equal(inst.getStatus().blockedCount, 0);
+      }
+
+      inst.destroy();
+      assert.equal(btn.textContent, '收起', 'destroy() must restore latest childList source text 收起');
+    } finally {
+      if (inst.getStatus().active) inst.destroy();
+      env.dispose();
+    }
+  }
+
+  // D) Deferred strike #1 + host switches title to 收起 before retry settles -> snapshot renews to 收起
+  {
+    const env = createConflictDomEnv();
+    const btn = env.body.append(env.mkEl('button', { attrs: { title: '展开' } }));
+    const inst = runtime.mountHostI18n({
+      root: env.win, doc: env.doc, dict, mode: 'off', reversePatterns: env.revMod,
+      nowFn: env.nowFn, setTimeoutFn: env.setTimeoutFn, clearTimeoutFn: env.clearTimeoutFn,
+      rafFn: env.rafFn, cancelRafFn: env.cancelRafFn,
+    });
+    try {
+      env.drainAllTimers(10);
+      assert.equal(btn.getAttribute('title'), 'Expand');
+
+      // Strike 1: revert back to 展开 -> schedules deferred off-retry timer
+      btn.setAttribute('title', '展开');
+      env.drainMicrotasks(50);
+      assert.ok(env.timers.size >= 1, 'Strike 1 revert must schedule deferred off-retry timer');
+
+      // Before off-retry fires, host updates label directly to 收起
+      btn.setAttribute('title', '收起');
+      env.drainAllTimers(10);
+      assert.equal(btn.getAttribute('title'), 'Collapse');
+      assert.equal(inst.getStatus().status, 'off-enforced');
+
+      inst.destroy();
+      assert.equal(btn.getAttribute('title'), '收起', 'destroy() after retry must restore 收起 instead of stale 展开');
+    } finally {
+      if (inst.getStatus().active) inst.destroy();
+      env.dispose();
+    }
+  }
+});
+
+test('Conflict circuit breaker preserves rollback snapshots for unconflicted attributes and text on the same element', () => {
+  const dict = {
+    exact: { Settings: '设置', Save: '保存', Close: '关闭', Expand: '展开' },
+    patterns: [],
+  };
+
+  // A) Text hits conflict threshold (mode=on): unconflicted attributes keep rollback snapshots so destroy() restores Save & Close
+  {
+    const env = createConflictDomEnv({ standaloneCharData: true });
+    const btn = env.body.append(env.mkEl('button', { text: 'Settings', attrs: { title: 'Save', 'aria-label': 'Close' } }));
+    let textReverts = 0;
+    const extObs = new env.MicroMO((records) => {
+      for (const r of records) {
+        if (r.type === 'characterData' && r.target.nodeValue === '设置') {
+          textReverts += 1;
+          r.target.nodeValue = 'Settings';
+        }
+      }
+    });
+    extObs.observe(env.doc, { characterData: true, childList: true, subtree: true });
+
+    const inst = runtime.mountHostI18n({
+      root: env.win, doc: env.doc, dict, mode: 'on',
+      nowFn: env.nowFn, setTimeoutFn: env.setTimeoutFn, clearTimeoutFn: env.clearTimeoutFn,
+      rafFn: env.rafFn, cancelRafFn: env.cancelRafFn,
+    });
+    try {
+      env.drainAllTimers(15);
+      assert.equal(textReverts, 3, 'Competing text localizer must terminate after 3 reverts');
+      assert.equal(btn.textContent, 'Settings', 'Conflicted text must yield back to Settings');
+      assert.equal(btn.getAttribute('title'), '保存');
+      assert.equal(btn.getAttribute('aria-label'), '关闭');
+
+      inst.destroy();
+      assert.equal(btn.getAttribute('title'), 'Save', 'destroy() must restore unconflicted title attribute');
+      assert.equal(btn.getAttribute('aria-label'), 'Close', 'destroy() must restore unconflicted aria-label attribute');
+    } finally {
+      if (inst.getStatus().active) inst.destroy();
+      env.dispose();
+    }
+  }
+
+  // B) Text hits off-blocked (mode=off): unconflicted attributes keep Chinese snapshots so destroy() restores 保存 & 关闭
+  {
+    const env = createConflictDomEnv({ standaloneCharData: true });
+    const btn = env.body.append(env.mkEl('button', { text: '设置', attrs: { title: '保存', 'aria-label': '关闭' } }));
+    let textReverts = 0;
+    const extObs = new env.MicroMO((records) => {
+      for (const r of records) {
+        if (r.type === 'characterData' && r.target.nodeValue === 'Settings') {
+          textReverts += 1;
+          r.target.nodeValue = '设置';
+        }
+      }
+    });
+    extObs.observe(env.doc, { characterData: true, childList: true, subtree: true });
+
+    const inst = runtime.mountHostI18n({
+      root: env.win, doc: env.doc, dict, mode: 'off', reversePatterns: env.revMod,
+      nowFn: env.nowFn, setTimeoutFn: env.setTimeoutFn, clearTimeoutFn: env.clearTimeoutFn,
+      rafFn: env.rafFn, cancelRafFn: env.cancelRafFn,
+    });
+    try {
+      env.drainAllTimers(15);
+      assert.equal(textReverts, 3);
+      assert.equal(inst.getStatus().status, 'off-blocked');
+      assert.equal(btn.getAttribute('title'), 'Save');
+      assert.equal(btn.getAttribute('aria-label'), 'Close');
+
+      inst.destroy();
+      assert.equal(btn.getAttribute('title'), '保存', 'mode=off destroy() must restore unconflicted title snapshot');
+      assert.equal(btn.getAttribute('aria-label'), '关闭', 'mode=off destroy() must restore unconflicted aria-label snapshot');
+    } finally {
+      if (inst.getStatus().active) inst.destroy();
+      env.dispose();
+    }
+  }
+
+  // C) Single attribute (title) hits conflict threshold (mode=on & mode=off): unconflicted aria-label and text keep snapshots so destroy() restores them
+  for (const modeSpec of [
+    { mode: 'on', initTitle: 'Save', revertTitle: 'Save', targetTitle: '保存', initLabel: 'Close', targetLabel: '关闭', initText: 'Settings', targetText: '设置', expectedStatus: 'active' },
+    { mode: 'off', initTitle: '保存', revertTitle: '保存', targetTitle: 'Save', initLabel: '关闭', targetLabel: 'Close', initText: '设置', targetText: 'Settings', expectedStatus: 'off-blocked' },
+  ]) {
+    const env = createConflictDomEnv();
+    const btn = env.body.append(env.mkEl('button', {
+      text: modeSpec.initText,
+      attrs: { title: modeSpec.initTitle, 'aria-label': modeSpec.initLabel },
+    }));
+    let titleReverts = 0;
+    const extObs = new env.MicroMO((records) => {
+      for (const r of records) {
+        if (r.type === 'attributes' && r.attributeName === 'title' && r.target.getAttribute('title') === modeSpec.targetTitle) {
+          titleReverts += 1;
+          r.target.setAttribute('title', modeSpec.revertTitle);
+        }
+      }
+    });
+    extObs.observe(env.doc, { attributes: true, subtree: true, attributeFilter: ['title'] });
+
+    const inst = runtime.mountHostI18n({
+      root: env.win, doc: env.doc, dict, mode: modeSpec.mode, reversePatterns: env.revMod,
+      nowFn: env.nowFn, setTimeoutFn: env.setTimeoutFn, clearTimeoutFn: env.clearTimeoutFn,
+      rafFn: env.rafFn, cancelRafFn: env.cancelRafFn,
+    });
+    try {
+      env.drainAllTimers(15);
+      assert.equal(titleReverts, 3, `${modeSpec.mode}: title should revert 3 times before exempt`);
+      assert.equal(inst.getStatus().status, modeSpec.expectedStatus);
+      assert.equal(btn.getAttribute('title'), modeSpec.initTitle);
+      assert.equal(btn.getAttribute('aria-label'), modeSpec.targetLabel);
+      assert.equal(btn.textContent, modeSpec.targetText);
+
+      inst.destroy();
+      assert.equal(btn.getAttribute('aria-label'), modeSpec.initLabel, `${modeSpec.mode}: destroy() must restore unconflicted sibling aria-label`);
+      assert.equal(btn.textContent, modeSpec.initText, `${modeSpec.mode}: destroy() must restore unconflicted direct text child`);
+    } finally {
+      if (inst.getStatus().active) inst.destroy();
+      env.dispose();
+    }
+  }
+});
